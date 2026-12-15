@@ -1,32 +1,32 @@
-# Ý nghĩa FEATURE, INTERIM, UPDATE và PATCH trong mô hình phiên bản Java
+# Meaning of FEATURE, INTERIM, UPDATE, and PATCH in the Java Version Model
 
-## 1. Mục tiêu và bối cảnh Java 10
+## 1. Purpose and Java 10 context
 
-Từ **Java 10**, JDK và nền tảng Java SE sử dụng mô hình đánh số phiên bản phù hợp với nhịp phát hành dựa trên thời gian, được chuẩn hóa trong **OpenJDK JEP 322 — Time-Based Release Versioning**. Bốn thành phần đầu của số phiên bản có ý nghĩa riêng:
+Since **Java 10**, the JDK and Java SE platform have used a version-numbering model aligned with the time-based release cadence, standardized in **OpenJDK JEP 322 — Time-Based Release Versioning**. The first four components of a version number each have a distinct meaning:
 
 ~~~text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ~~~
 
-Mô hình này vẫn áp dụng trong Java hiện đại. Khi đọc các chuỗi như `21`, `21.0.2` hoặc `21.0.2.1`, cần hiểu **vị trí của từng số**, không diễn giải giống các bộ số major/minor/patch của những sản phẩm khác.
+This model still applies in modern Java. When reading strings such as `21`, `21.0.2`, or `21.0.2.1`, you must understand **each number's position**, rather than interpreting them like major/minor/patch triplets from other products.
 
-**Ví dụ minh họa, không phải lời khẳng định về bản JDK đang cài trên máy:**
+**Illustrative examples, not claims about the JDK installed on your machine:**
 
-| Version number | FEATURE | INTERIM | UPDATE | PATCH | Ý nghĩa về cấu trúc |
+| Version number | FEATURE | INTERIM | UPDATE | PATCH | Structural meaning |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `21` | 21 | 0 | 0 | 0 | Bản feature số 21, không có các thành phần khác được ghi |
-| `21.0.1` | 21 | 0 | 1 | 0 | Bản update thứ nhất thuộc dòng feature 21 |
-| `21.0.2` | 21 | 0 | 2 | 0 | Bản update thứ hai thuộc dòng feature 21 |
-| `21.0.2.1` | 21 | 0 | 2 | 1 | Bản emergency patch của mức update 21.0.2 |
-| `17.0.10` | 17 | 0 | 10 | 0 | Dòng feature 17, update counter 10 |
-| `21.1` | 21 | 1 | 0 | 0 | Dạng số có INTERIM=1 về mặt cú pháp; không hàm ý đã có bản phát hành JDK thực tế như vậy |
+| `21` | 21 | 0 | 0 | 0 | Feature release 21, with no other components written |
+| `21.0.1` | 21 | 0 | 1 | 0 | First update release on feature line 21 |
+| `21.0.2` | 21 | 0 | 2 | 0 | Second update release on feature line 21 |
+| `21.0.2.1` | 21 | 0 | 2 | 1 | Emergency patch for update level 21.0.2 |
+| `17.0.10` | 17 | 0 | 10 | 0 | Feature line 17, update counter 10 |
+| `21.1` | 21 | 1 | 0 | 0 | Syntactic numeric form with INTERIM=1; does not imply such an actual JDK release existed |
 
-**Một lưu ý quan trọng:** phiên bản ví dụ có thể **được phân tích cú pháp** mà không nhất thiết đại diện một gói JDK đã từng được phát hành. `Runtime.Version.parse` không kiểm tra kho phát hành của hãng; nó chỉ xử lý một **chuỗi hợp lệ theo format**.
+**An important note:** an example version can **be parsed** without necessarily representing a JDK package ever released by a vendor. `Runtime.Version.parse` does not query a vendor's release repository; it only processes a **syntactically valid string**.
 
-Để kiểm tra phiên bản JDK thực sự được sử dụng khi chạy ứng dụng:
+To inspect the JDK version actually used when running an application:
 
 ~~~java
-// Java 10+, trong một phương thức.
+// Java 10+, inside a method.
 Runtime.Version runtime = Runtime.version();
 
 System.out.println(runtime.feature());
@@ -35,11 +35,11 @@ System.out.println(runtime.update());
 System.out.println(runtime.patch());
 ~~~
 
-Bốn dòng in phụ thuộc **JVM đang chạy**, nên không có stdout số cụ thể chung cho mọi máy. Bài có một chương trình Java 17+ ở mục 10, sử dụng các chuỗi phiên bản mẫu cố định để đưa ra stdout có thể kiểm chứng chính xác.
+These four printed lines depend on **the running JVM**, so there is no single concrete numeric stdout across all machines. Section 10 provides a Java 17+ program using fixed sample version strings to produce exact, verifiable stdout.
 
-## 2. FEATURE: bộ đếm của bản phát hành tính năng
+## 2. FEATURE: counter for feature releases
 
-**`FEATURE`** là phần tử đầu tiên của số phiên bản và tăng mỗi khi có một **feature release**, bất kể số lượng tính năng cụ thể được bổ sung nhiều hay ít.
+**`FEATURE`** is the first element of the version number and increments with every **feature release**, regardless of whether few or many specific features are added.
 
 ~~~text
 17
@@ -50,14 +50,14 @@ Bốn dòng in phụ thuộc **JVM đang chạy**, nên không có stdout số c
 ...
 ~~~
 
-Trong mô hình phát hành sáu tháng của OpenJDK:
+In OpenJDK's six-month release model:
 
-- Các feature release thường xuất hiện vào khoảng **tháng 3** và **tháng 9**.
-- Bộ đếm `FEATURE` tăng từ bản feature này sang bản feature tiếp theo.
-- Một feature release có thể bổ sung API, công cụ, tính năng ngôn ngữ/JVM, hoặc những thay đổi khác theo quá trình chuẩn hóa tương ứng.
-- Theo chính sách phát hành đã công bố, một feature release có thể chứa thay đổi không tương thích hoặc loại bỏ thành phần đã được thông báo theo quy trình; đừng coi mọi bước tăng FEATURE là một bản cập nhật sửa lỗi nhỏ.
+- Feature releases typically arrive around **March** and **September**.
+- The `FEATURE` counter increments from one feature release to the next.
+- A feature release may add APIs, tools, language/JVM features, or other changes through the corresponding standardization process.
+- Under published release policies, a feature release may include incompatible changes or removals announced through the proper process; do not treat every FEATURE increment as a minor bug-fix update.
 
-Ví dụ: `17` và `21` là **hai giá trị FEATURE khác nhau**. Con số `21` không có nghĩa “phiên bản 2.1” hay “21 bản vá”. Đây là chỉ số dòng phát hành theo mô hình Java từ JDK 10.
+For example, `17` and `21` are **two different FEATURE values**. The number `21` does not mean "version 2.1" or "21 patches." It is the release-line index under the Java model since JDK 10.
 
 ~~~java
 Runtime.Version v = Runtime.Version.parse("21.0.2");
@@ -65,39 +65,39 @@ Runtime.Version v = Runtime.Version.parse("21.0.2");
 System.out.println(v.feature()); // 21
 ~~~
 
-### FEATURE khác việc ứng dụng đã tương thích
+### FEATURE is different from application compatibility
 
-Nếu ứng dụng chạy trên JDK có `feature() == 21`, điều đó **không chứng minh** mọi thư viện, bytecode, module và cấu hình của ứng dụng đều tương thích với Java 21. Các vấn đề tương thích còn phụ thuộc:
+If an application runs on a JDK with `feature() == 21`, that **does not prove** all of the application's libraries, bytecode, modules, and configuration are compatible with Java 21. Compatibility also depends on:
 
-- Cấp bytecode của file `.class` và `--release` dùng khi biên dịch.
-- API của nền tảng mà code đang gọi.
-- Quy tắc module, reflective access và các thay đổi hành vi.
-- Thư viện/framework/native dependency đi cùng.
-- Lựa chọn compiler, runtime image và các cờ JVM.
+- Bytecode level of `.class` files and the `--release` used at compile time.
+- Platform APIs invoked by the code.
+- Module rules, reflective access, and behavioral changes.
+- Bundled libraries, frameworks, and native dependencies.
+- Choice of compiler, runtime image, and JVM flags.
 
-`feature()` là một **số phiên bản nền tảng**, không phải chứng chỉ tương thích tự động.
+`feature()` is a **platform version number**, not an automatic compatibility certificate.
 
-### FEATURE và LTS là hai thông tin khác nhau
+### FEATURE and LTS are two separate pieces of information
 
-Một số dòng JDK được từng nhà phân phối cung cấp **hỗ trợ dài hạn (LTS)**, nhưng `FEATURE` **không tự mã hóa** chính sách hỗ trợ hoặc hạn sử dụng của nhà phân phối. Ví dụ, ứng dụng có thể chọn một dòng LTS theo tiêu chuẩn vận hành, nhưng lịch cập nhật bảo mật, phạm vi hỗ trợ và điều kiện phân phối phải được xác minh theo **nhà cung cấp và gói sản phẩm cụ thể**.
+Some JDK lines receive **long-term support (LTS)** from individual distributors, but `FEATURE` **does not encode** a distributor's support policy or expiration date. For instance, an application may select an LTS line under operational standards, but security update schedules, support scope, and distribution terms must be verified against **the specific vendor and product offering**.
 
-Đừng viết logic “`feature()%4 == ...` nghĩa là luôn là LTS” hoặc giả định mọi hãng cam kết vòng đời hỗ trợ giống nhau.
+Do not write logic like "`feature() % 4 == ...` means always LTS" or assume every vendor commits to identical support lifecycles.
 
-## 3. INTERIM: bộ đếm dành cho phát hành trung gian
+## 3. INTERIM: counter reserved for interim releases
 
-**`INTERIM`** là phần tử thứ hai. Theo JEP 322, nó được dành cho những **interim releases** có thể chứa sửa lỗi và cải tiến tương thích nhưng không thay đổi API chuẩn, không loại bỏ tính năng hay đưa vào thay đổi không tương thích theo hợp đồng của nhóm phát hành này.
+**`INTERIM`** is the second element. Under JEP 322, it is reserved for **interim releases** that may contain bug fixes and compatible enhancements without changing standard APIs, removing features, or introducing incompatible changes under that release group's contract.
 
-Đây là **khả năng được thiết kế cho mô hình tổng quát**, chứ **không phải một chu kỳ phát hành trung gian đang diễn ra định kỳ** trong nhịp OpenJDK sáu tháng.
+This is a **capability designed into the general model**, **not a recurring interim-release cycle** taking place in OpenJDK's six-month cadence.
 
-Trong mô hình sáu tháng đang áp dụng:
+In the six-month model in effect:
 
 ~~~text
 $INTERIM = 0
 ~~~
 
-Vị trí này được giữ để mô hình có thể hỗ trợ một nhịp phát hành khác nếu chính sách phát hành thay đổi. Không nhầm `INTERIM` với bản update bảo mật phát hành ba tháng một lần.
+This slot is kept so the model can support another release cadence if release policy changes. Do not confuse `INTERIM` with quarterly security update releases.
 
-### Vì sao thấy một số 0 giữa phiên bản?
+### Why does a 0 appear in the middle of a version?
 
 ~~~text
 21.0.2
@@ -105,7 +105,7 @@ Vị trí này được giữ để mô hình có thể hỗ trợ một nhịp 
    INTERIM = 0
 ~~~
 
-Đây là số `0` **ở giữa**, phải giữ để phân biệt `UPDATE` là thành phần thứ ba. Nếu tự xóa nó và đổi `21.0.2` thành `21.2`, bạn đã biến `UPDATE=2` thành `INTERIM=2`. Hai số có **ý nghĩa khác nhau** và không phải cùng phiên bản.
+This is an **intermediate `0`**, which must be preserved so `UPDATE` remains the third component. If you strip it out and turn `21.0.2` into `21.2`, you have turned `UPDATE=2` into `INTERIM=2`. The two numbers have **different meanings** and are not the same version.
 
 ~~~java
 var update = Runtime.Version.parse("21.0.2");
@@ -118,28 +118,28 @@ System.out.println(interimExample.interim()); // 2
 System.out.println(interimExample.update());  // 0
 ~~~
 
-`21.2` được dùng như **ví dụ phân tích số**, không phải khẳng định có JDK 21.2 chính thức. Đây là lý do không nên tự cắt các thành phần `0` nằm **giữa** số phiên bản.
+`21.2` is used as a **numeric parsing example**, not a claim that an official JDK 21.2 exists. This is why you should never strip `0` components that sit **in the middle** of a version number.
 
-### INTERIM không phải minor theo nghĩa cũ
+### INTERIM is not minor in the old sense
 
-Các tên phương thức `major()`, `minor()`, `security()` của `Runtime.Version` vẫn tồn tại vì tương thích với code cũ, nhưng đã được **đánh dấu deprecated từ Java 10** do ý nghĩa những vị trí phiên bản đã thay đổi.
+The `Runtime.Version` methods `major()`, `minor()`, and `security()` still exist for compatibility with legacy code, but they have been **marked deprecated since Java 10** because the meaning of the version positions changed.
 
-Cách viết được Javadoc hiện hành hướng dẫn là:
+The style recommended by current Javadoc is:
 
 ~~~java
-v.feature(); // Thay cho major()
-v.interim(); // Thay cho minor()
-v.update();  // Thay cho security()
-v.patch();   // Thành phần thứ tư
+v.feature(); // Replaces major()
+v.interim(); // Replaces minor()
+v.update();  // Replaces security()
+v.patch();   // Fourth component
 ~~~
 
-Không hướng dẫn dùng `minor()` để đọc bản vá, bởi giá trị đó tương ứng INTERIM, và trong mô hình hiện tại thường bằng `0`.
+Do not use `minor()` to read patch releases, because that value corresponds to INTERIM and in the current model is typically `0`.
 
-## 4. UPDATE: bộ đếm các bản cập nhật tương thích
+## 4. UPDATE: counter for compatible update releases
 
-**`UPDATE`** là phần tử thứ ba. Một **update release** chủ yếu chứa những sửa chữa tương thích: lỗi bảo mật, regression hoặc bug trong các tính năng mới được phát hành.
+**`UPDATE`** is the third element. An **update release** primarily contains compatible fixes: security vulnerabilities, regressions, or bugs in newly released features.
 
-Ví dụ trong cùng một dòng feature:
+Examples within the same feature line:
 
 ~~~text
 21       -> FEATURE=21, INTERIM=0, UPDATE=0, PATCH=0
@@ -148,9 +148,9 @@ Ví dụ trong cùng một dòng feature:
 21.0.3   -> FEATURE=21, INTERIM=0, UPDATE=3, PATCH=0
 ~~~
 
-Đây là **giá trị update counter**, không phải chỉ số ngày hay tháng. `UPDATE=3` không có nghĩa là ba lỗ hổng đã sửa hoặc rằng mọi phát hành đều chứa cùng số bản vá.
+This is an **update counter value**, not a day or month indicator. `UPDATE=3` does not mean three vulnerabilities were fixed or that every release contains the same number of patches.
 
-Trong nhịp phát hành JDK hiện hành, các bản update được lên lịch sau feature release khoảng một tháng và theo các đợt cập nhật hàng quý tiếp theo. **Lịch dự kiến không bảo đảm máy của bạn tự động được nâng cấp**: nhà phân phối, cơ chế cập nhật, vùng triển khai và chính sách doanh nghiệp vẫn quyết định phiên bản thực đang chạy.
+In the current JDK release cadence, updates are scheduled roughly one month after a feature release and on subsequent quarterly cycles. **A planned schedule does not guarantee your machine is automatically upgraded**: the distributor, update mechanism, deployment region, and enterprise policy still govern the actual version running.
 
 ~~~java
 var v = Runtime.Version.parse("21.0.12");
@@ -161,35 +161,35 @@ System.out.println(v.update());  // 12
 System.out.println(v.patch());   // 0
 ~~~
 
-### UPDATE không phải PATCH
+### UPDATE is not PATCH
 
-Bản cập nhật theo lịch có thể chứa sửa lỗi bảo mật hoặc các lỗi tương thích khác; đó là **UPDATE**, chứ không vì có chữ “security patch” trong release note mà thành phần thứ tư `PATCH` phải tăng. Đặt đúng tên các mức phát hành giúp không nhầm **loại đợt phát hành** với **nội dung sửa lỗi**.
+A scheduled update may include security fixes or other compatible fixes; that is **UPDATE**, not that the fourth `PATCH` component must increment just because "security patch" appears in the release notes. Naming each release level accurately avoids confusing **the type of release cycle** with **the fix content**.
 
-### UPDATE và “đã an toàn” không đồng nghĩa
+### UPDATE and "already safe" are not synonymous
 
-Cùng FEATURE nhưng UPDATE cao hơn thường là bản mới hơn trong dòng tương ứng. Tuy nhiên chỉ dựa vào `update()` không đủ để kết luận sản phẩm có được vá mọi CVE, hỗ trợ đến thời điểm nào hoặc đã triển khai đúng bản của nhà cung cấp.
+Within the same FEATURE, a higher UPDATE is generally a newer release on that line. However, relying on `update()` alone is insufficient to conclude that a product is patched against all CVEs, supported until a given date, or running the vendor's proper build.
 
-Cần kết hợp:
+You must combine:
 
-- Phiên bản đầy đủ (gồm FEATURE/INTERIM/UPDATE/PATCH nếu có).
-- Build và thông tin nhà phân phối nếu cần phân tích khác biệt nhị phân.
-- Ngày phát hành và release notes/security advisories.
-- Chính sách patch deployment và số phiên bản JDK thực chạy trong môi trường sản xuất.
+- Full version (including FEATURE/INTERIM/UPDATE/PATCH if present).
+- Build and distributor information if binary differences matter.
+- Release date and release notes/security advisories.
+- Patch deployment policy and the actual JDK version running in production.
 
-Nếu một tổ chức dùng nhiều JDK vendor, sự khác biệt về build và backport có thể quan trọng; tránh suy luận quá mức từ ba chữ số đầu.
+If an organization uses multiple JDK vendors, differences in builds and backports can matter; avoid over-inferring from the first three numbers.
 
-## 5. PATCH: bộ đếm của bản vá khẩn cấp
+## 5. PATCH: counter for emergency patch releases
 
-**`PATCH`** là phần tử thứ tư và tăng khi cần phát hành một bản vá **khẩn cấp** để xử lý vấn đề nghiêm trọng (*emergency patch release*).
+**`PATCH`** is the fourth element and increments when an **emergency** release is needed to fix a critical issue (*emergency patch release*).
 
-Ví dụ:
+Example:
 
 ~~~text
 21.0.2     -> PATCH = 0
 21.0.2.1   -> PATCH = 1
 ~~~
 
-Số `21.0.2.1` có ý nghĩa: dòng feature 21, không có interim, update 2, sau đó có emergency patch mức 1. Nó **không** có nghĩa phát hành một feature mới và cũng không đồng nghĩa update counter tăng thành 3.
+`21.0.2.1` means: feature line 21, no interim, update 2, followed by emergency patch level 1. It does **not** mean a new feature release was issued, nor does it mean the update counter incremented to 3.
 
 ~~~java
 var regular = Runtime.Version.parse("21.0.2");
@@ -200,37 +200,37 @@ System.out.println(emergency.patch());    // 1
 System.out.println(emergency.update());   // 2
 ~~~
 
-### PATCH khác UPDATE về mục đích
+### PATCH differs from UPDATE in purpose
 
-| Tiêu chí | UPDATE | PATCH |
+| Criterion | UPDATE | PATCH |
 | --- | --- | --- |
-| Thành phần | Thứ ba | Thứ tư |
-| Loại phát hành | Bản cập nhật tương thích, thường theo lịch | Bản vá khẩn cấp khi cần |
-| Nội dung điển hình | Bảo mật, regression, bug fixes | Vấn đề nghiêm trọng cần sửa ngoài chu kỳ |
-| Ví dụ cấu trúc | `21.0.3` | `21.0.2.1` |
-| Điều gì không được suy ra? | Không tự khẳng định không còn lỗ hổng | Không nhất thiết có mặt ở mọi chu kỳ update |
+| Component | Third | Fourth |
+| Release type | Compatible update release, usually scheduled | Emergency patch when needed |
+| Typical content | Security, regressions, bug fixes | Critical issue requiring an out-of-cycle fix |
+| Structural example | `21.0.3` | `21.0.2.1` |
+| What must not be inferred? | Does not guarantee zero remaining vulnerabilities | Does not necessarily appear in every update cycle |
 
-**Đừng giả định PATCH luôn bằng 0.** Dù nhiều phiên bản dùng tên ba thành phần như `21.0.12`, mô hình vẫn cho phép thành phần thứ tư khi cần. Ngược lại, không tự thêm `.0` thành phần cuối cho mọi version string.
+**Do not assume PATCH is always 0.** Although many releases use three-component names like `21.0.12`, the model allows a fourth component when needed. Conversely, do not manually append `.0` as a trailing component to every version string.
 
-### Khi PATCH tăng, những thành phần khác có giữ nguyên?
+### When PATCH increments, do the other components stay the same?
 
-Trong ví dụ `21.0.2` → `21.0.2.1`, FEATURE/INTERIM/UPDATE giữ nguyên và PATCH tăng. Theo quy tắc mô hình, khi một thành phần cao hơn được tăng thì những thành phần phía sau bị loại bỏ để bắt đầu dòng phiên bản tiếp theo.
+In `21.0.2` → `21.0.2.1`, FEATURE/INTERIM/UPDATE remain unchanged and PATCH increments. By the model's rules, when a higher-order component increments, all following components are dropped to begin the next version line.
 
-Ví dụ về **thứ tự số phiên bản**:
+Example of **version numeric ordering**:
 
 ~~~text
 21.0.2   < 21.0.2.1 < 21.0.3 < 22
 ~~~
 
-Đây là quan hệ thứ tự **numeric version**. Khi so sánh bản dựng EA/GA và metadata, cần hiểu thêm các thành phần sau số phiên bản ở mục 7–8.
+This is a **numeric version** ordering relationship. When comparing EA/GA builds and metadata, you also need to understand the components after the version number in sections 7–8.
 
-## 6. Số 0 được lược bỏ ở cuối, không lược số 0 ở giữa
+## 6. Trailing zeros are omitted, middle zeros are kept
 
-Theo JEP 322, các thành phần số phiên bản là những số nguyên không âm hợp lệ, không có **leading zero**, và một **version number không có thành phần 0 ở cuối**.
+Under JEP 322, numeric version components are valid non-negative integers without **leading zeros**, and a **version number has no trailing 0 components**.
 
-Điều đó có hai hệ quả quan trọng.
+This has two important consequences.
 
-### 6.1. Thành phần vắng ở cuối có giá trị logic bằng 0
+### 6.1. Missing trailing components have a logical value of 0
 
 ~~~text
 21             -> FEATURE=21, INTERIM=0, UPDATE=0, PATCH=0
@@ -238,7 +238,7 @@ Theo JEP 322, các thành phần số phiên bản là những số nguyên khô
 21.0.2.1       -> FEATURE=21, INTERIM=0, UPDATE=2, PATCH=1
 ~~~
 
-Khi đọc bằng `Runtime.Version`:
+When read via `Runtime.Version`:
 
 ~~~java
 var onlyFeature = Runtime.Version.parse("21");
@@ -251,11 +251,11 @@ System.out.println(onlyFeature.patch());   // 0
 System.out.println(oneUpdate.patch());     // 0
 ~~~
 
-Cặp số `21.0.1` hợp lệ vì có `0` ở giữa, còn thành phần cuối là `1`.
+`21.0.1` is valid because `0` is in the middle while the final component is `1`.
 
-### 6.2. Không thêm số 0 ở cuối vào version number
+### 6.2. Do not append trailing zeros to version numbers
 
-Những chuỗi minh họa sau **không đúng dạng canonical của version number**:
+The following illustrative strings are **not in canonical version-number form**:
 
 ~~~text
 21.0
@@ -263,28 +263,28 @@ Những chuỗi minh họa sau **không đúng dạng canonical của version nu
 21.0.2.0
 ~~~
 
-Thay thế lần lượt bằng `21`, `21` và `21.0.2`. Đừng tự suy ra rằng “đủ bốn số mới đúng”. Trên Java 17, `Runtime.Version.parse` kiểm tra cú pháp version string và có thể ném `IllegalArgumentException` với các ví dụ có trailing-zero trái định dạng này.
+Replace them with `21`, `21`, and `21.0.2`, respectively. Do not assume "all four numbers are needed to be valid." On Java 17, `Runtime.Version.parse` validates version-string syntax and throws `IllegalArgumentException` for these malformed trailing-zero examples.
 
-### 6.3. Không bỏ số 0 ở giữa
+### 6.3. Do not omit middle zeros
 
 ~~~text
 21.0.2     -> INTERIM=0, UPDATE=2
 21.2       -> INTERIM=2, UPDATE=0
 ~~~
 
-Hai chuỗi có ý nghĩa và thứ tự so sánh khác nhau. Nếu xây version string bằng nối chuỗi thủ công, phải giữ đúng **vị trí** mỗi thành phần, không `split` rồi loại mọi phần tử bằng chuỗi `"0"`.
+The two strings have different meanings and comparison order. If you build version strings by manual concatenation, preserve each component's **position** rather than calling `split` and dropping every element equal to `"0"`.
 
-### 6.4. Có thể có thành phần thứ năm trở đi
+### 6.4. Fifth and subsequent components may exist
 
-JEP 322 cho phép phần tử thứ năm trở đi để các nhà triển khai/nền tảng sử dụng theo chính sách của họ, ví dụ bản vá đặc thù của downstream distributor. Bốn accessor chuẩn `feature()/interim()/update()/patch()` chỉ lấy **bốn vị trí đầu**; khi cần xem đầy đủ dãy số, dùng `Runtime.Version.version()`.
+JEP 322 allows a fifth and subsequent elements for implementors/platforms to use under their own policies, such as downstream-distributor-specific patches. The four standard accessors `feature()/interim()/update()/patch()` retrieve only **the first four positions**; when you need the full numeric sequence, use `Runtime.Version.version()`.
 
-Không tự gán ý nghĩa quốc tế chung cho vị trí thứ năm, và không kết luận hai bản build có cùng bốn số đầu là hoàn toàn giống nhau.
+Do not assign a universal international meaning to the fifth position, and do not conclude that two builds sharing the first four numbers are completely identical.
 
-## 7. Phân biệt VERSION NUMBER và VERSION STRING
+## 7. Distinguishing VERSION NUMBER from VERSION STRING
 
-Một **version number** bao gồm dãy số theo vị trí; một **version string** có thể chứa thêm thông tin khác.
+A **version number** consists of the positional numeric sequence; a **version string** may contain additional information.
 
-Dạng tổng quan:
+General forms:
 
 ~~~text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -292,16 +292,16 @@ $VNUM-$PRE(-$OPT)?
 $VNUM(+-$OPT)?
 ~~~
 
-Đây là cách diễn đạt các dạng hỗ trợ của JEP 322; ký hiệu `?` là “có thể có” chứ không phải ký tự cần gõ nguyên văn. Các thành phần:
+This expresses the forms supported by JEP 322; the `?` symbol means "optional," not a literal character to type. The components are:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `$VNUM` | `21.0.2` | Dãy số phiên bản; bốn vị trí đầu là FEATURE/INTERIM/UPDATE/PATCH |
-| `$PRE` | `ea` | Pre-release identifier, ví dụ bản early access |
-| `$BUILD` | `13` | Số build |
-| `$OPT` | `LTS` | Thông tin build tùy chọn do nhà triển khai cung cấp |
+| `$VNUM` | `21.0.2` | Version number sequence; first four positions are FEATURE/INTERIM/UPDATE/PATCH |
+| `$PRE` | `ea` | Pre-release identifier, such as an early-access build |
+| `$BUILD` | `13` | Build number |
+| `$OPT` | `LTS` | Optional build information supplied by the implementor |
 
-Ví dụ:
+Examples:
 
 ~~~text
 21
@@ -312,7 +312,7 @@ Ví dụ:
 21.0.2.1+1
 ~~~
 
-`+13` là **số build**, không phải `UPDATE=13`. `-ea` là dấu hiệu bản phát hành trước GA, không phải `INTERIM`. `-LTS` ở sau build là **thông tin build tùy chọn**, không trở thành số thứ năm của version number.
+`+13` is the **build number**, not `UPDATE=13`. `-ea` marks a pre-GA release, not `INTERIM`. `-LTS` after the build is **optional build information**, and does not become the fifth number of the version number.
 
 ~~~java
 var release = Runtime.Version.parse("21.0.2+13-LTS");
@@ -325,13 +325,13 @@ System.out.println(release.build().orElse(-1)); // 13
 System.out.println(release.optional().orElse("")); // LTS
 ~~~
 
-### LTS là thông tin từ nhà phân phối
+### LTS is distributor-supplied information
 
-JEP 322 có quy ước để nhà triển khai có thể đánh dấu một dòng có hỗ trợ dài hạn bằng thông tin `$OPT` bắt đầu bằng `LTS`. Tuy nhiên, **sự có mặt/vắng mặt của chuỗi LTS trong version string không tự chứng minh mọi quyền hỗ trợ, lịch vá, điều khoản sử dụng hoặc tính tương đương của các bản phân phối**.
+JEP 322 defines a convention allowing implementors to mark a long-term support line with `$OPT` information starting with `LTS`. However, **the presence or absence of `LTS` in a version string does not by itself prove support rights, patch schedules, terms of use, or equivalence across distributions**.
 
-Để đưa ra quyết định vận hành (ví dụ phải duy trì JDK trong 24 tháng), cần tham khảo thông báo chính thức của nhà cung cấp, phạm vi sản phẩm và chính sách an ninh; không chỉ viết điều kiện tìm chữ `LTS` trong chuỗi.
+To make operational decisions (such as maintaining a JDK for 24 months), consult the vendor's official announcements, product scope, and security policies rather than just checking for `LTS` in a string.
 
-### PRE khác UPDATE/PATCH
+### PRE differs from UPDATE/PATCH
 
 ~~~java
 var early = Runtime.Version.parse("21-ea+3");
@@ -341,11 +341,11 @@ System.out.println(early.pre().orElse("")); // ea
 System.out.println(early.build().orElse(-1)); // 3
 ~~~
 
-Giá trị `21-ea+3` không phải bản `UPDATE=3`. Dấu cộng mở phần build; chỉ thành phần thứ ba **bên trong dãy số** `$VNUM` mới là UPDATE.
+`21-ea+3` is not `UPDATE=3`. The plus sign starts the build part; only the third component **inside `$VNUM`** is UPDATE.
 
-## 8. Dùng Runtime.Version thay vì so sánh chuỗi
+## 8. Use Runtime.Version instead of string comparison
 
-### 8.1. Đọc phiên bản JVM đang chạy
+### 8.1. Reading the running JVM version
 
 ~~~java
 Runtime.Version runtime = Runtime.version();
@@ -356,11 +356,11 @@ int update = runtime.update();
 int patch = runtime.patch();
 ~~~
 
-`Runtime.version()` trả về một đối tượng `Runtime.Version` mô tả phiên bản **runtime hiện tại**. Giá trị phụ thuộc JDK/JRE đang chạy ứng dụng; không suy từ tên file nguồn hoặc từ `--release` khi biên dịch.
+`Runtime.version()` returns a `Runtime.Version` object describing **the current runtime's** version. The value depends on the JDK/JRE executing the application; do not infer it from source file names or from `--release` at compile time.
 
-Có thể dùng `java --version` trong terminal để xem runtime/VM build và thông tin phân phối tương ứng. Đầu ra là **dữ liệu thực của máy**, không nên đặt vào “stdout chính xác” của ví dụ giả định.
+You can run `java --version` in a terminal to see the corresponding runtime/VM build and distribution info. Its output is **live machine data** and should not be treated as a fixed "exact stdout" for a hypothetical example.
 
-### 8.2. Phân tích một chuỗi bất kỳ theo format
+### 8.2. Parsing any syntactically valid string
 
 ~~~java
 Runtime.Version parsed = Runtime.Version.parse("17.0.10");
@@ -371,33 +371,33 @@ System.out.println(parsed.update());  // 10
 System.out.println(parsed.patch());   // 0
 ~~~
 
-`parse(String)` chỉ phân tích cú pháp. Nó **không tải JDK**, không gọi website nhà phân phối và **không xác minh một gói phát hành có thật hay đang được hỗ trợ**.
+`parse(String)` only parses syntax. It **does not download a JDK**, contact a distributor's website, or **verify whether a release package actually exists or is currently supported**.
 
-### 8.3. Không so sánh lexicographic
+### 8.3. Do not compare lexicographically
 
-Chuỗi:
+Strings:
 
 ~~~text
 "21.0.10"
 "21.0.9"
 ~~~
 
-Nếu so bằng `String.compareTo`, chữ `'1'` của `10` có thể được coi nhỏ hơn chữ `'9'`, dẫn tới thứ tự sai về mặt version number.
+When compared with `String.compareTo`, the character `'1'` of `10` is treated as smaller than `'9'`, leading to an incorrect version-number order.
 
 ~~~java
 String a = "21.0.10";
 String b = "21.0.9";
 
-System.out.println(a.compareTo(b) > 0); // false — sai về thứ tự version
+System.out.println(a.compareTo(b) > 0); // false — wrong for version order
 System.out.println(
         Runtime.Version.parse(a)
                 .compareTo(Runtime.Version.parse(b)) > 0
-); // true — đúng theo các thành phần số
+); // true — correct by numeric components
 ~~~
 
-`Runtime.Version.compareTo` so các thành phần phiên bản theo quy tắc JDK. Không dùng các phép so chuỗi thủ công nếu cần phân loại phiên bản chính xác.
+`Runtime.Version.compareTo` compares version components according to JDK rules. Do not use manual string comparisons when accurate version sorting is needed.
 
-### 8.4. Thứ tự trong cùng một dòng FEATURE
+### 8.4. Ordering within the same FEATURE line
 
 ~~~java
 var base = Runtime.Version.parse("21.0.2");
@@ -410,11 +410,11 @@ System.out.println(nextUpdate.compareTo(emergency) > 0); // true
 System.out.println(nextFeature.compareTo(nextUpdate) > 0); // true
 ~~~
 
-Đừng cắt chuỗi thành hai đoạn rồi so `UPDATE` riêng lẻ. Một phiên bản ở FEATURE mới có thể có UPDATE bằng 0 mà vẫn mới hơn một phiên bản ở FEATURE cũ với UPDATE lớn.
+Do not split strings into pieces and compare `UPDATE` in isolation. A version on a newer FEATURE can have UPDATE equal to 0 and still be newer than an older FEATURE with a large UPDATE.
 
-### 8.5. Pre-release, build và optional metadata
+### 8.5. Pre-release, build, and optional metadata
 
-`Runtime.Version` có:
+`Runtime.Version` provides:
 
 ~~~java
 v.pre();      // Optional<String>
@@ -422,7 +422,7 @@ v.build();    // Optional<Integer>
 v.optional(); // Optional<String>
 ~~~
 
-Khi so sánh hai version strings, `compareTo` xử lý cả thông tin phù hợp theo quy tắc API. Nếu muốn **bỏ qua riêng phần thông tin tùy chọn `$OPT`**, dùng `compareToIgnoreOptional` hoặc `equalsIgnoreOptional` thay vì tự xóa ký tự cuối chuỗi.
+When comparing two version strings, `compareTo` processes the relevant metadata according to the API rules. If you want to **ignore only the optional `$OPT` information**, use `compareToIgnoreOptional` or `equalsIgnoreOptional` instead of manually trimming the end of the string.
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -432,13 +432,13 @@ System.out.println(a.equalsIgnoreOptional(b)); // true
 System.out.println(a.compareToIgnoreOptional(b) == 0); // true
 ~~~
 
-**Lưu ý:** `IgnoreOptional` không có nghĩa “bỏ qua mọi thứ sau dấu +” hoặc “chỉ so FEATURE”. Nó bỏ qua **optional build information**, nhưng pre-release và build number vẫn có quy tắc riêng. Đọc Javadoc khi kiểm tra một chính sách so sánh phức tạp.
+**Note:** `IgnoreOptional` does not mean "ignore everything after `+`" or "compare only FEATURE." It ignores **optional build information**, while pre-release and build numbers still follow their own rules. Consult the Javadoc when verifying a complex comparison policy.
 
-## 9. Ví dụ quyết định phiên bản trong ứng dụng
+## 9. Examples of version decisions in an application
 
-### 9.1. Kiểm yêu cầu tối thiểu về FEATURE
+### 9.1. Checking a minimum FEATURE requirement
 
-Nếu một ứng dụng cần **API được bổ sung từ Java 17**, có thể kiểm tra runtime:
+If an application requires **APIs introduced in Java 17**, it can check the runtime:
 
 ~~~java
 if (Runtime.version().feature() < 17) {
@@ -447,11 +447,11 @@ if (Runtime.version().feature() < 17) {
 }
 ~~~
 
-Đoạn mã này phù hợp khi yêu cầu nghiệp vụ là **không thấp hơn Java 17 về mức feature**. Tuy nhiên nó không thay cho kiểm bytecode: nếu class đã biên dịch bằng target Java 17, một JVM quá cũ có thể từ chối nạp class bằng `UnsupportedClassVersionError` **trước khi** chạy tới câu `if`.
+This snippet is suitable when the business requirement is **no lower than Java 17 at the feature level**. However, it does not replace bytecode checks: if the class was compiled targeting Java 17, a much older JVM may reject loading the class with `UnsupportedClassVersionError` **before** ever reaching the `if` statement.
 
-### 9.2. Đặt điều kiện cho một mức cập nhật cụ thể
+### 9.2. Requiring a specific update level
 
-Giả sử nhà phân phối đưa ra khuyến nghị bảo mật trên dòng Java 21 và cần so với `21.0.12`:
+Suppose a distributor issues a security recommendation on the Java 21 line and you need to compare against `21.0.12`:
 
 ~~~java
 Runtime.Version installed = Runtime.version();
@@ -463,11 +463,11 @@ if (installed.feature() == 21
 }
 ~~~
 
-Đoạn này **chỉ minh họa cách so sánh**, không phải một thông báo rằng `21.0.12` là mức tối thiểu bảo mật hiện tại. Trước khi đặt ngưỡng, cần xác định patch, build, vendor và thời điểm theo advisories thật.
+This snippet **only illustrates how to compare**; it is not an announcement that `21.0.12` is the current minimum security baseline. Before setting a threshold, verify the patch, build, vendor, and date against real advisories.
 
-**Không** đặt điều kiện đơn giản `installed.update() < 12` cho **mọi FEATURE**: một JDK feature mới có `update()==0`, nhưng không vì thế bị xem là cũ hơn toàn bộ JDK dòng 21.
+**Do not** set a simplistic condition like `installed.update() < 12` across **all FEATUREs**: a newer feature JDK can have `update() == 0`, which does not make it older than all JDK 21 releases.
 
-### 9.3. Ghi thông tin môi trường vào log
+### 9.3. Logging environment information
 
 ~~~java
 Runtime.Version version = Runtime.version();
@@ -476,33 +476,33 @@ System.out.println("JDK version: " + version);
 System.out.println("Feature level: " + version.feature());
 ~~~
 
-Khi cần phân tích sự cố, còn có thể ghi giá trị từ `System.getProperty("java.vendor")`, `System.getProperty("java.vendor.version")`, `System.getProperty("java.version.date")` nếu môi trường cung cấp, và kết quả `java --version`. Đừng log thông tin cấu hình nhạy cảm không liên quan.
+When troubleshooting incidents, you can also log values from `System.getProperty("java.vendor")`, `System.getProperty("java.vendor.version")`, `System.getProperty("java.version.date")` if provided by the environment, and the output of `java --version`. Avoid logging unrelated sensitive configuration details.
 
-`java.version.date` là thuộc tính do JEP 322 bổ sung giúp nhận biết ngày GA dự kiến/thực tế của bản phát hành. Nó khác `UPDATE` và không nên được biến thành một phần tử số phiên bản thứ năm.
+`java.version.date` is a property added by JEP 322 that helps identify the planned/actual GA date of the release. It differs from `UPDATE` and should not be turned into a fifth numeric version element.
 
-### 9.4. Java source/target khác Runtime.Version
+### 9.4. Java source/target differs from Runtime.Version
 
-Ba điều độc lập:
+Three independent things:
 
-- **Ngôn ngữ**: cú pháp nguồn được compiler hỗ trợ.
-- **Bytecode**: cấp class-file được JVM hỗ trợ.
-- **Runtime API và bản vá**: phiên bản runtime thật đang thực thi.
+- **Language**: source syntax supported by the compiler.
+- **Bytecode**: class-file level supported by the JVM.
+- **Runtime APIs and patches**: the actual runtime version executing.
 
 ~~~bash
-# Ví dụ dùng một JDK mới để biên dịch chương trình nhắm Java 17:
+# Example using a newer JDK to compile a program targeting Java 17:
 javac --release 17 MyApp.java
 
-# Xem runtime được chọn bởi PATH/JAVA_HOME khi chạy:
+# Inspect the runtime selected by PATH/JAVA_HOME when running:
 java --version
 ~~~
 
-`--release 17` giới hạn API/cú pháp/target theo Java 17, nhưng **không tự cài bản cập nhật bảo mật Java 17 mới nhất** trên máy chạy. Các công cụ `javac` và `java` trên PATH cũng có thể trỏ tới hai JDK khác nhau; hãy xác nhận môi trường build và deployment.
+`--release 17` restricts API/syntax/target to Java 17, but **does not automatically install the latest Java 17 security updates** on the host machine. The `javac` and `java` tools on `PATH` may also point to two different JDKs; verify both build and deployment environments.
 
-## 10. Chương trình Java 17+ hoàn chỉnh, có stdout chính xác
+## 10. Complete Java 17+ program with exact stdout
 
-File này phân tích một tập hợp **version strings cố định**, do đó kết quả không phụ thuộc JDK mới nhất hay nhà phân phối đang cài. Chỉ dòng cuối kiểm mức feature của runtime bằng điều kiện `>= 17` khi chạy đúng yêu cầu.
+This file parses a set of **fixed version strings**, so the results do not depend on the latest JDK or installed distributor. Only the last line checks the runtime's feature level using `>= 17` when run as instructed.
 
-Lưu file đúng tên **`JavaVersionComponentsDemo.java`**:
+Save the file as **`JavaVersionComponentsDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -605,14 +605,14 @@ public class JavaVersionComponentsDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run commands on JDK 17 or newer:
 
 ~~~bash
 javac --release 17 JavaVersionComponentsDemo.java
 java JavaVersionComponentsDemo
 ~~~
 
-**Stdout chính xác trên JDK 17+ theo hợp đồng Runtime.Version:**
+**Exact stdout on JDK 17+ per the Runtime.Version contract:**
 
 ~~~text
 featureOnly=21.0.0.0
@@ -637,136 +637,136 @@ trailingZeroRejected=true
 runtimeAtLeast17=true
 ~~~
 
-### Giải thích đầu ra
+### Output explanation
 
-1. Hàm `components` **chủ động in đủ bốn vị trí** để dễ học, nên `21` được hiển thị là `21.0.0.0` **trong output bài demo**. Đó không phải chuỗi version canonical cần đem dùng để parse hay công bố; version number chuẩn vẫn lược các số `0` ở cuối.
-2. `updated.version()` trả danh sách các thành phần số **được ghi trực tiếp** trong version number: `[21,0,2]`, không tự nối thành bốn phần tử chỉ vì có bốn accessor.
-3. `interimExample=21.2.0.0` biểu diễn cách các accessor đọc `21.2`: INTERIM=2, UPDATE=0. Đây là **ví dụ cú pháp**, không phải thông báo về một phát hành thực tế.
-4. `emergency` mới hơn `updated` theo thứ tự số, và `21.0.3` mới hơn `21.0.2.1`. `22` là FEATURE lớn hơn các version thuộc dòng `21`.
-5. So sánh chuỗi `21.0.10` với `21.0.9` bằng `String.compareTo` cho kết luận sai về số phiên bản; `Runtime.Version.compareTo` xử lý đúng vị trí số nguyên.
-6. `+13` được đọc bằng `build()`; `LTS` được đọc bằng `optional()`; `equalsIgnoreOptional` và `compareToIgnoreOptional` coi hai chuỗi có cùng số version và build là tương đương khi bỏ qua metadata tùy chọn.
-7. `21-ea+3` cho `preRelease=ea` và `preBuild=3`; số 3 ở đây **không** phải UPDATE.
-8. Chuỗi `21.0.2.0` có trailing zero không hợp lệ với quy tắc version number, nên `Runtime.Version.parse` ném `IllegalArgumentException`.
-9. Dòng `runtimeAtLeast17=true` chỉ được bảo đảm **khi làm đúng yêu cầu chạy bằng JDK 17+**. Trên máy thật, `Runtime.version()` trả version của JVM đang chạy, không phải `21` trong chuỗi mẫu.
+1. The `components` helper **deliberately prints all four positions** for learning clarity, so `21` appears as `21.0.0.0` **in the demo output**. That is not a canonical version string to feed into `parse` or publish; standard version numbers still omit trailing `0`s.
+2. `updated.version()` returns the list of numeric components **explicitly written** in the version number: `[21, 0, 2]`, without padding to four elements simply because four accessors exist.
+3. `interimExample=21.2.0.0` shows how the accessors read `21.2`: INTERIM=2, UPDATE=0. This is a **syntactic example**, not an announcement of an actual release.
+4. `emergency` is newer than `updated` numerically, and `21.0.3` is newer than `21.0.2.1`. `22` is a higher FEATURE than versions in the `21` line.
+5. Comparing `"21.0.10"` with `"21.0.9"` via `String.compareTo` yields the wrong conclusion about version numbers; `Runtime.Version.compareTo` handles integer positions properly.
+6. `+13` is read by `build()`; `LTS` is read by `optional()`; `equalsIgnoreOptional` and `compareToIgnoreOptional` treat two strings with the same version numbers and build as equivalent when ignoring optional metadata.
+7. `21-ea+3` produces `preRelease=ea` and `preBuild=3`; the 3 here is **not** UPDATE.
+8. The string `21.0.2.0` has an invalid trailing zero under the version-number rules, so `Runtime.Version.parse` throws `IllegalArgumentException`.
+9. `runtimeAtLeast17=true` is guaranteed only **when meeting the requirement of running on JDK 17+**. On a real machine, `Runtime.version()` returns the version of the running JVM, not `21` from the sample string.
 
-## 11. Lỗi phổ biến khi đọc version string
+## 11. Common mistakes when reading version strings
 
-| Nhận định hoặc cách làm sai | Vì sao sai? | Cách đúng |
+| Misconception or bad practice | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “`21.0.2` có minor=2.” | Thành phần thứ ba là UPDATE, còn INTERIM=0 | Đọc `feature/interim/update/patch` |
-| “`INTERIM` là quý tiếp theo.” | Không có chu kỳ interim thường kỳ trong mô hình sáu tháng | Hiểu INTERIM là bộ đếm dự phòng cho phát hành trung gian |
-| “`UPDATE` là hotfix ngoài lịch.” | UPDATE thường là đợt cập nhật tương thích; PATCH dành cho emergency | Phân biệt mục đích từng vị trí |
-| “`PATCH` có từ Java 10 nhưng không được dùng nữa.” | JEP 322 vẫn có PATCH cho emergency release | Vẫn parse/read `patch()` |
-| “`21` phải được viết thành `21.0.0.0`.” | Không có trailing zero trong version number canonical | Dùng `21` |
-| “Có thể bỏ mọi số 0.” | Xóa số 0 ở giữa làm thay đổi vị trí thành phần | Giữ `21.0.2`, không đổi thành `21.2` |
-| “`+13` nghĩa là update 13.” | `+BUILD` là metadata build, không thuộc $VNUM | Đọc `build()` riêng |
-| “`-ea` nghĩa là interim release.” | `PRE` là pre-release label, không phải INTERIM | Đọc `pre()` riêng |
-| “`-LTS` chắc chắn được hỗ trợ đến một ngày nhất định.” | Metadata từ vendor không thay thế hợp đồng hỗ trợ | Đọc lịch và điều khoản của nhà cung cấp |
-| “`major()/minor()/security()` là tên chuẩn nên dùng cho Java hiện đại.” | Các tên đã deprecated từ Java 10 | Ưu tiên `feature()/interim()/update()` |
-| “So hai version bằng `String.compareTo` là đủ.” | Từng ký tự không biểu diễn so sánh numeric component | Dùng `Runtime.Version.compareTo` |
-| “`parse` chỉ nhận những bản JDK từng phát hành.” | Parser kiểm cú pháp, không kết nối release registry | Tách parse hợp lệ với xác minh phát hành |
-| “Update cao hơn luôn là bản mới hơn trên mọi FEATURE.” | Cần so FEATURE trước | So cả `Runtime.Version` |
-| “JDK cài có FEATURE mới thì đã được vá mọi CVE.” | Patch trạng thái phụ thuộc full version/build/vendor | Kiểm advisories và bản thực được triển khai |
-| “`--release 17` khiến runtime tự thành Java 17.” | Flag biên dịch không đổi JVM khi chạy | Kiểm riêng `java --version` và `Runtime.version()` |
-| “Dùng dấu `.0` ở cuối để chuẩn hóa output rồi parse lại.” | Trailing zero là dạng không chuẩn | Giữ `toString()` gốc hoặc format theo mục đích hiển thị |
+| "`21.0.2` has minor=2." | The third component is UPDATE, while INTERIM=0 | Read `feature/interim/update/patch` |
+| "`INTERIM` is the next quarter." | There is no regular interim cycle in the six-month model | Understand INTERIM as a reserved counter for interim releases |
+| "`UPDATE` is an unscheduled hotfix." | UPDATE is usually a scheduled compatible update; PATCH is for emergencies | Distinguish the purpose of each position |
+| "`PATCH` existed in Java 10 but is no longer used." | JEP 322 still includes PATCH for emergency releases | Still parse/read `patch()` |
+| "`21` must be written as `21.0.0.0`." | Canonical version numbers have no trailing zeros | Use `21` |
+| "All `0`s can be stripped." | Removing middle `0`s shifts component positions | Keep `21.0.2`, do not turn it into `21.2` |
+| "`+13` means update 13." | `+BUILD` is build metadata, outside `$VNUM` | Read `build()` separately |
+| "`-ea` means interim release." | `PRE` is a pre-release label, not INTERIM | Read `pre()` separately |
+| "`-LTS` guarantees support until a specific date." | Vendor metadata does not replace a support contract | Read the vendor's schedule and terms |
+| "`major()/minor()/security()` are the standard names for modern Java." | Those names have been deprecated since Java 10 | Prefer `feature()/interim()/update()` |
+| "Comparing two versions with `String.compareTo` is enough." | Character-by-character order does not compare numeric components | Use `Runtime.Version.compareTo` |
+| "`parse` only accepts JDK versions that were actually released." | The parser checks syntax, not a release registry | Separate valid parsing from release verification |
+| "A higher update is always newer across all FEATUREs." | Must compare FEATURE first | Compare full `Runtime.Version` objects |
+| "A JDK with a newer FEATURE has all CVEs patched." | Patch status depends on full version/build/vendor | Check advisories and actually deployed builds |
+| "`--release 17` turns the runtime into Java 17." | The compiler flag does not change the executing JVM | Check `java --version` and `Runtime.version()` separately |
+| "Append `.0` at the end to normalize output and re-parse it." | Trailing zeros are non-canonical | Keep the original `toString()` or format solely for display |
 
-### Không đọc `java.version` bằng thao tác tách chuỗi thô khi có API sẵn
+### Do not parse `java.version` with raw string splitting when an API exists
 
 ~~~java
-// Không dùng một parser tự chế dựa vào index/split tùy tiện:
+// Do not write a custom parser using arbitrary indexOf/split:
 String versionText = System.getProperty("java.version");
 
-// Với JDK 10+, nên dùng trực tiếp:
+// On JDK 10+, use directly:
 Runtime.Version version = Runtime.version();
 ~~~
 
-`System.getProperty("java.version")` vẫn có ích để hiển thị/chẩn đoán, nhưng nếu mục tiêu là lấy đúng các thành phần version mới, `Runtime.version()` có accessor có nghĩa rõ ràng. Với **chuỗi version từ nơi khác** tuân theo format JDK, dùng `Runtime.Version.parse` và xử lý `IllegalArgumentException` nếu nguồn không hợp lệ.
+`System.getProperty("java.version")` remains useful for display/diagnostics, but if the goal is accurately obtaining the modern version components, `Runtime.version()` provides clearly named accessors. For **version strings from external sources** conforming to the JDK format, use `Runtime.Version.parse` and handle `IllegalArgumentException` if the input is invalid.
 
-Không tự áp parser này lên một phiên bản **thư viện tùy ý**: không phải mọi sản phẩm hoặc dependency tuân theo format JDK `FEATURE.INTERIM.UPDATE.PATCH`.
+Do not apply this parser to an **arbitrary library version**: not every product or dependency follows the JDK `FEATURE.INTERIM.UPDATE.PATCH` format.
 
-## 12. Checklist triển khai và kiểm thử
+## 12. Implementation and testing checklist
 
-### Khi kiểm tra JVM đang chạy
+### When inspecting the running JVM
 
-1. Gọi `Runtime.version()` để có đối tượng mô tả runtime thực.
-2. Đọc `feature()` để xác định dòng Java; không dùng tên cũ `major()` trong code mới.
-3. Đọc `interim()`, `update()`, `patch()` khi cần mức bản sửa chính xác.
-4. Nếu cần phân biệt build hoặc pre-release, đọc `build()`, `pre()`, `optional()`.
-5. Giữ thông tin JDK vendor và release date thích hợp cho chẩn đoán, đặc biệt khi có nhiều bản phân phối.
-6. Không đánh đồng version với bảo đảm về hỗ trợ LTS, binary compatibility hoặc trạng thái an ninh.
-7. Nếu đặt minimum supported version, so toàn bộ thành phần hợp lý bằng `compareTo`, không so chuỗi.
-8. Kiểm xem phiên bản Java ở container, máy build và máy production có thật sự là phiên bản mong muốn.
+1. Call `Runtime.version()` to obtain the object describing the actual runtime.
+2. Read `feature()` to identify the Java line; do not use the legacy `major()` name in new code.
+3. Read `interim()`, `update()`, and `patch()` when exact fix levels matter.
+4. When needing to distinguish builds or pre-releases, read `build()`, `pre()`, and `optional()`.
+5. Retain appropriate JDK vendor and release-date information for diagnostics, especially with multiple distributions.
+6. Do not equate a version with guarantees about LTS support, binary compatibility, or security posture.
+7. When enforcing a minimum supported version, compare all relevant components via `compareTo`, not string comparison.
+8. Verify that the Java versions in containers, build machines, and production hosts match expectations.
 
-### Khi phân tích một chuỗi do người dùng/đối tác cung cấp
+### When parsing a string supplied by a user or partner
 
-1. Xác định đó có phải **JDK version string** theo JEP 322 không.
-2. Không bỏ `0` ở giữa, không tự thêm `0` ở cuối.
-3. Gọi `Runtime.Version.parse(text)` trong một khối xử lý input không hợp lệ.
-4. Phân biệt `$VNUM` và `$PRE` / `$BUILD` / `$OPT`.
-5. Đừng kết luận một phiên bản parse được chắc chắn là một bản phát hành tồn tại.
-6. Xác định chính sách xử lý pre-release và metadata optional khi so sánh.
-7. Không đưa thông tin metadata/vendor thành các số UPDATE/PATCH.
-8. Viết test trường hợp `21.0.9`, `21.0.10` và `21.0.2.1` để bắt lỗi so sánh chuỗi.
+1. Verify whether it is a **JDK version string** under JEP 322.
+2. Do not strip middle `0`s, and do not append trailing `0`s.
+3. Call `Runtime.Version.parse(text)` inside invalid-input handling.
+4. Distinguish `$VNUM` from `$PRE` / `$BUILD` / `$OPT`.
+5. Do not conclude that a syntactically parseable version necessarily corresponds to an existing release.
+6. Define a policy for handling pre-release and optional metadata during comparisons.
+7. Do not turn metadata/vendor details into UPDATE/PATCH numbers.
+8. Write test cases for `21.0.9`, `21.0.10`, and `21.0.2.1` to catch string-comparison bugs.
 
-### Bài tập tự đánh giá
+### Self-assessment exercises
 
-**Câu 1.** `21.0.2` có FEATURE, INTERIM, UPDATE và PATCH lần lượt bằng bao nhiêu?
+**Q1.** What are FEATURE, INTERIM, UPDATE, and PATCH for `21.0.2`?
 
-**Đáp án:** `21, 0, 2, 0`. PATCH vắng mặt trong string nhưng accessor trả `0`.
+**Answer:** `21, 0, 2, 0`. PATCH is absent from the string, but the accessor returns `0`.
 
-**Câu 2.** `21.2` có giống `21.0.2` không?
+**Q2.** Is `21.2` the same as `21.0.2`?
 
-**Đáp án:** Không. `21.2` có INTERIM=2 và UPDATE=0; `21.0.2` có INTERIM=0 và UPDATE=2.
+**Answer:** No. `21.2` has INTERIM=2 and UPDATE=0; `21.0.2` has INTERIM=0 and UPDATE=2.
 
-**Câu 3.** Trong mô hình phát hành JDK sáu tháng, INTERIM thường có giá trị nào?
+**Q3.** In the six-month JDK release model, what value does INTERIM normally have?
 
-**Đáp án:** `0`. Vị trí được giữ cho những mô hình có interim releases, không phải bộ đếm bản update hàng quý.
+**Answer:** `0`. The slot is reserved for models with interim releases, not a counter for quarterly update releases.
 
-**Câu 4.** `21.0.2.1` biểu diễn điều gì?
+**Q4.** What does `21.0.2.1` represent?
 
-**Đáp án:** FEATURE 21, INTERIM 0, UPDATE 2, PATCH 1; PATCH dùng cho một đợt vá khẩn cấp.
+**Answer:** FEATURE 21, INTERIM 0, UPDATE 2, PATCH 1; PATCH is used for an emergency patch release.
 
-**Câu 5.** Tại sao không viết `21.0.2.0` để luôn có bốn số?
+**Q5.** Why not write `21.0.2.0` so there are always four numbers?
 
-**Đáp án:** Version number chuẩn không cho thành phần `0` ở cuối. Dạng canonical của nó là `21.0.2`.
+**Answer:** Standard version numbers forbid trailing `0` components. Its canonical form is `21.0.2`.
 
-**Câu 6.** `21.0.2+13-LTS` có UPDATE=13 không?
+**Q6.** Does `21.0.2+13-LTS` have UPDATE=13?
 
-**Đáp án:** Không. UPDATE=2; build=13; `LTS` là metadata tùy chọn.
+**Answer:** No. UPDATE=2; build=13; `LTS` is optional metadata.
 
-**Câu 7.** `21-ea+3` có PATCH hoặc UPDATE bằng 3 không?
+**Q7.** Does `21-ea+3` have PATCH or UPDATE equal to 3?
 
-**Đáp án:** Không. FEATURE=21, INTERIM/UPDATE/PATCH=0; `ea` là pre-release identifier và `3` là build number.
+**Answer:** No. FEATURE=21, INTERIM/UPDATE/PATCH=0; `ea` is the pre-release identifier and `3` is the build number.
 
-**Câu 8.** Vì sao `"21.0.10".compareTo("21.0.9")` không phù hợp?
+**Q8.** Why is `"21.0.10".compareTo("21.0.9")` inappropriate?
 
-**Đáp án:** Vì so ký tự theo từ điển không phải so các thành phần số nguyên. Dùng `Runtime.Version.parse(...).compareTo(...)`.
+**Answer:** Because lexicographical character comparison does not compare integer components. Use `Runtime.Version.parse(...).compareTo(...)`.
 
-**Câu 9.** `Runtime.Version.parse("21.2")` có chứng minh JDK 21.2 từng phát hành không?
+**Q9.** Does `Runtime.Version.parse("21.2")` prove that JDK 21.2 was ever released?
 
-**Đáp án:** Không. `parse` chỉ xác nhận và xử lý format version, không kiểm tra lịch sử phát hành.
+**Answer:** No. `parse` only validates and parses the version format; it does not check release history.
 
-**Câu 10.** Nên gọi `major()` hay `feature()` cho code mới từ Java 10 trở lên?
+**Q10.** Should new code from Java 10 onward call `major()` or `feature()`?
 
-**Đáp án:** `feature()`, vì `major()` đã deprecated và có tên không phản ánh đúng mô hình phát hành theo thời gian.
+**Answer:** `feature()`, because `major()` is deprecated and its name does not reflect the time-based release model.
 
-**Câu 11.** Nếu `Runtime.version().feature()` trả `21`, có đủ kết luận runtime đã được cập nhật bảo mật không?
+**Q11.** If `Runtime.version().feature()` returns `21`, is that enough to conclude the runtime has received security updates?
 
-**Đáp án:** Không. Cần biết UPDATE/PATCH, build, vendor, release notes và lịch hỗ trợ theo bản triển khai.
+**Answer:** No. You also need UPDATE/PATCH, build, vendor, release notes, and the deployment's support schedule.
 
-**Câu 12.** PATCH có phải “mọi lần sửa lỗi đều làm PATCH tăng” không?
+**Q12.** Does PATCH mean "every bug fix increments PATCH"?
 
-**Đáp án:** Không. Bản UPDATE thường chứa những sửa lỗi và bảo mật định kỳ; PATCH theo mô hình là emergency patch release cho vấn đề nghiêm trọng.
+**Answer:** No. UPDATE releases normally carry regular bug and security fixes; under the model, PATCH is for emergency patch releases addressing critical issues.
 
-## 13. Tài liệu chuẩn còn áp dụng hiện nay
+## 13. Authoritative references still in force
 
-- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): tài liệu thiết kế chính thức từ Java 10, định nghĩa FEATURE/INTERIM/UPDATE/PATCH, quy tắc số 0, pre-release/build/optional và thay đổi API `Runtime.Version`.
-- [Oracle Java SE 26 — Runtime.Version](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): đặc tả hiện đại cho `feature()`, `interim()`, `update()`, `patch()`, `parse`, `version`, `compareTo`, `build`, `pre`, `optional` và các phương thức cũ đã deprecated.
-- [Oracle Java SE 17 — Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): hợp đồng API đúng target của chương trình minh họa Java 17+.
-- [Oracle Java SE 25 — JDK Installation Guide, Version-String Format](https://docs.oracle.com/en/java/javase/25/install/version-string-format.html): giải thích nhịp feature release, INTERIM=0, update định kỳ, patch khẩn cấp và quy tắc không có trailing zero.
-- [Oracle Java SE 17 — Version-String Format](https://docs.oracle.com/en/java/javase/17/install/version-string-format.html): mô hình bốn thành phần còn được áp dụng trên dòng Java 17.
-- [Oracle Java SE 17 — Runtime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#version()): API lấy version của JVM hiện đang chạy.
-- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): tùy chọn `--version` và `-version` để xem JVM được dùng khi thực thi.
-- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): giải thích `--release` để biên dịch với API và target của Java được chỉ định.
+- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): official design document from Java 10 defining FEATURE/INTERIM/UPDATE/PATCH, zero rules, pre-release/build/optional, and `Runtime.Version` API changes.
+- [Oracle Java SE 26 — Runtime.Version](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): modern specification for `feature()`, `interim()`, `update()`, `patch()`, `parse`, `version`, `compareTo`, `build`, `pre`, `optional`, and deprecated legacy methods.
+- [Oracle Java SE 17 — Runtime.Version](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.Version.html): exact API contract matching the Java 17+ demo program's target.
+- [Oracle Java SE 25 — JDK Installation Guide, Version-String Format](https://docs.oracle.com/en/java/javase/25/install/version-string-format.html): explains the feature release cadence, INTERIM=0, scheduled updates, emergency patches, and no-trailing-zero rule.
+- [Oracle Java SE 17 — Version-String Format](https://docs.oracle.com/en/java/javase/17/install/version-string-format.html): four-component model applied on the Java 17 line.
+- [Oracle Java SE 17 — Runtime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#version()): API to retrieve the currently running JVM's version.
+- [Oracle Java SE 17 — java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `--version` and `-version` options to inspect the JVM used at execution time.
+- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): explains `--release` to compile against the API and target of a specified Java release.
 
-**Kết luận:** trong Java 10+ theo JEP 322, **FEATURE** đếm bản phát hành tính năng, **INTERIM** dành cho phát hành trung gian (hiện bằng 0 trong nhịp sáu tháng), **UPDATE** đếm bản cập nhật tương thích, và **PATCH** đếm bản vá khẩn cấp. Các số `0` cuối chuỗi được lược bỏ nhưng số `0` ở giữa phải giữ để định vị chính xác UPDATE/PATCH. Dùng `Runtime.Version` thay cho parser hoặc phép so chuỗi tự viết; đồng thời phân biệt version number với `$PRE`, `$BUILD` và `$OPT` khi phân tích JDK thực tế.
+**Conclusion:** in Java 10+ under JEP 322, **FEATURE** counts feature releases, **INTERIM** is reserved for interim releases (currently 0 in the six-month cadence), **UPDATE** counts compatible update releases, and **PATCH** counts emergency patches. Trailing `0`s are omitted while middle `0`s must be kept to position UPDATE/PATCH accurately. Use `Runtime.Version` instead of custom parsers or string comparisons, and distinguish the version number from `$PRE`, `$BUILD`, and `$OPT` when analyzing real JDKs.

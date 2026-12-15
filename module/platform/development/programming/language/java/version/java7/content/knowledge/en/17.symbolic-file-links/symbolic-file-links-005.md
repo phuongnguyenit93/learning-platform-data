@@ -1,28 +1,28 @@
-# Liên kết không còn đích và vòng tham chiếu trong Java NIO.2
+# Dangling Links and Reference Cycles in Java NIO.2
 
-> **Chủ đề:** Nhận biết, chẩn đoán và xử lý **dangling/broken symbolic link** (liên kết tượng trưng không phân giải được đích) và **symbolic-link cycle** (vòng tham chiếu liên kết). Trọng tâm là các API Java NIO.2 còn hiện hành: `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.exists` / `Files.notExists` với `LinkOption.NOFOLLOW_LINKS`, `Files.readAttributes`, `Path.toRealPath`, cùng `Files.walkFileTree` và `FileSystemLoopException` khi duyệt cây có `FOLLOW_LINKS`. NIO.2 có từ **Java 7**, vẫn áp dụng trong Java 17+. Các ví dụ chạy với **JDK 17** và ghi rõ trường hợp hệ điều hành không cho tạo symbolic links.
+> **Topic:** Identify, diagnose, and handle **dangling/broken symbolic links** (symbolic links whose targets cannot be resolved) and **symbolic-link cycles** (circular link references). The focus is on current Java NIO.2 APIs: `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.exists` / `Files.notExists` with `LinkOption.NOFOLLOW_LINKS`, `Files.readAttributes`, `Path.toRealPath`, along with `Files.walkFileTree` and `FileSystemLoopException` when traversing a tree with `FOLLOW_LINKS`. NIO.2 has existed since **Java 7** and still applies in Java 17+. Examples run with **JDK 17** and explicitly note cases where the operating system does not allow creating symbolic links.
 
-## 1. Bài toán: tên link còn nhưng đích không đến được
+## 1. The Problem: The Link Name Remains, but the Target Is Unreachable
 
-Hãy tưởng tượng một chương trình lưu liên kết đến tài liệu:
+Imagine a program storing a link to a document:
 
 ```text
 workspace/
-  final.txt                [có dữ liệu]
+  final.txt                [has data]
   latest.txt -> final.txt  [symbolic link]
 ```
 
-Khi `final.txt` tồn tại, ứng dụng đọc `latest.txt` và filesystem tìm đến file đích. Nhưng điều gì xảy ra nếu `final.txt` bị xóa hoặc đổi tên?
+When `final.txt` exists, the application reads `latest.txt` and the filesystem locates the target file. What happens if `final.txt` is deleted or renamed?
 
 ```text
 workspace/
-  latest.txt -> final.txt  [entry link vẫn còn]
-  final.txt                [đã bị xóa]
+  latest.txt -> final.txt  [link entry still exists]
+  final.txt                [deleted]
 ```
 
-Lúc này entry `latest.txt` có thể **vẫn tồn tại**, nhưng khi đi theo link, hệ thống không tìm được file đích. Đây là hình thức điển hình của **dangling symbolic link**.
+At this point, the `latest.txt` entry may **still exist**, yet when following the link, the system cannot find the target file. This is the classic form of a **dangling symbolic link**.
 
-Một tình huống khác:
+Another situation:
 
 ```text
 workspace/
@@ -30,70 +30,70 @@ workspace/
   b -> a
 ```
 
-Việc tìm theo target của `a` dẫn tới `b`, từ `b` quay về `a`, và cứ như vậy. Đây là **vòng tham chiếu**. Tùy API, filesystem provider và hệ điều hành, thao tác follow có thể phát sinh `IOException` hoặc một subclass cụ thể, hoặc Java báo vòng lặp khi duyệt cây với `FOLLOW_LINKS`.
+Following `a`'s target leads to `b`, from `b` back to `a`, and so on. This is a **reference cycle**. Depending on the API, filesystem provider, and operating system, following operations may throw an `IOException` or a specific subclass, or Java may report a loop when traversing a tree with `FOLLOW_LINKS`.
 
-Điểm cần nắm: **tồn tại của directory entry**, **khả năng phân giải đến target**, và **tính hợp lệ/an toàn của thao tác I/O** là ba câu hỏi khác nhau.
+Key point to grasp: **directory entry existence**, **ability to resolve to a target**, and **validity/safety of an I/O operation** are three different questions.
 
-## 2. Nhắc lại bản chất symbolic link và hard link
+## 2. Recap of Symbolic Link vs Hard Link Nature
 
-### 2.1. Symbolic link lưu tham chiếu đường dẫn
+### 2.1. Symbolic Links Store a Path Reference
 
-`Files.createSymbolicLink(link, target)` tạo **entry liên kết tượng trưng** tại `link`. Target có thể là absolute hoặc relative Path; trong mô hình NIO.2, không bắt buộc target đã tồn tại khi tạo.
+`Files.createSymbolicLink(link, target)` creates a **symbolic link entry** at `link`. The target can be an absolute or relative `Path`; in the NIO.2 model, the target does not have to exist upon creation.
 
-Một symbolic link có thể:
-- Trỏ tới regular file hoặc directory, tùy provider.
-- Trỏ tới một tên đích hiện **chưa có**.
-- Trỏ tới entry khác cũng là symbolic link.
-- Trỏ qua chuỗi nhiều symbolic links.
-- Trỏ tới chính nó hoặc tới một vòng gồm nhiều links.
-- Trỏ tới nơi không đủ quyền truy cập.
-- Bị di chuyển khiến target tương đối đổi ý nghĩa.
+A symbolic link can:
+- Point to a regular file or directory, depending on the provider.
+- Point to a target name that **does not currently exist**.
+- Point to another entry that is also a symbolic link.
+- Point through a chain of multiple symbolic links.
+- Point to itself or into a cycle of multiple links.
+- Point to a location lacking access permissions.
+- Be moved, causing a relative target to change meaning.
 
-### 2.2. Hard link không có “đích theo tên” để bị đứt kiểu symlink
+### 2.2. Hard Links Have No "Target by Name" to Break Like a Symlink
 
-`Files.createLink(newName, existing)` tạo một directory entry khác tới **cùng đối tượng file đã tồn tại**, khi provider hỗ trợ. Nếu bạn xóa `existing` nhưng `newName` còn, bản thân `newName` vẫn là tên trực tiếp tới file. Nó **không trở thành dangling chỉ vì tên được tạo đầu tiên biến mất**.
+`Files.createLink(newName, existing)` creates another directory entry to **the same existing file object**, when supported by the provider. If you delete `existing` while `newName` remains, `newName` itself remains a direct name to the file. It **does not become dangling just because the first-created name disappeared**.
 
-Ví dụ:
+Example:
 
 ```text
 HARD LINK:
 original.txt ──┐
 alias.txt ─────┴──> same file object
 
-Xóa original.txt:
-alias.txt ─────────> same file object (vẫn truy cập được)
+Delete original.txt:
+alias.txt ─────────> same file object (still accessible)
 
 SYMBOLIC LINK:
 original.txt ──────> file object
 alias.txt --"original.txt"--> target name
 
-Xóa original.txt:
-alias.txt --"original.txt"--> không tìm thấy target
+Delete original.txt:
+alias.txt --"original.txt"--> target not found
 ```
 
-Đây là sơ đồ khái niệm. Một hard link vẫn có thể không đọc được do quyền/thiết bị bị lỗi; ý ở đây chỉ là **nó không cần resolve một target path riêng** như symbolic link.
+This is a conceptual diagram. A hard link can still be unreadable due to permissions or device failure; the point here is simply that **it does not need to resolve a separate target path** like a symbolic link.
 
-### 2.3. Phạm vi của bài
+### 2.3. Scope of This Lesson
 
-Tập trung vào **symbolic link không phân giải được và vòng tham chiếu**. Hard link chỉ xuất hiện như một trường hợp đối chiếu, để tránh hiểu sai “xóa file gốc làm hỏng mọi loại liên kết”.
+Focus on **unresolvable symbolic links and reference cycles**. Hard links appear only as a contrasting case to avoid the misconception that "deleting the original file breaks every kind of link."
 
-## 3. Ba trạng thái khác nhau: link hợp lệ, dangling và cycle
+## 3. Three Different States: Valid Link, Dangling, and Cycle
 
-| Trạng thái | Hình dung | Đọc target bình thường | Điều cần kiểm tra |
+| State | Visualization | Normal target read | What to inspect |
 | --- | --- | --- | --- |
-| **Link hợp lệ** | `shortcut -> data.txt`, target có thể truy cập | Thường thành công | Raw target, file type, quyền |
-| **Dangling/missing target** | `shortcut -> missing.txt`, target chưa có hoặc bị xóa | Thường thất bại | Entry link còn không, target path nào |
-| **Circular reference** | `a -> b -> a` | Không phân giải thành file cuối | Số bước, khả năng nhận diện vòng và IOException |
-| **Không đủ quyền** | Link/ancestor có, nhưng không đọc được thông tin | Có thể thất bại | Quyền filesystem, loại IOException |
-| **Đích ngoài phạm vi cho phép** | Link dưới root nhưng target nằm ngoài root | Có thể thành công về I/O nhưng không được phép nghiệp vụ | Real-path containment và authorization |
+| **Valid link** | `shortcut -> data.txt`, target accessible | Usually succeeds | Raw target, file type, permissions |
+| **Dangling/missing target** | `shortcut -> missing.txt`, target missing or deleted | Usually fails | Does link entry remain, what is target path |
+| **Circular reference** | `a -> b -> a` | Does not resolve to a final file | Step count, loop detection, and `IOException` |
+| **Insufficient permission** | Link/ancestor exists, but info unreadable | May fail | Filesystem permissions, `IOException` subtype |
+| **Target outside allowed scope** | Link under root but target lies outside root | May succeed at I/O yet forbidden by business rules | Real-path containment and authorization |
 
-**Cực kỳ quan trọng:** “không đọc được target” **không tự chứng minh** link dangling. Có thể là thiếu quyền, lỗi mạng, vòng lặp, provider không hỗ trợ hoặc hệ thống đang thay đổi đồng thời. Trong log và API nghiệp vụ, phân biệt **TARGET_MISSING**, **UNRESOLVED_IO**, **LOOP** và **UNKNOWN** khi có đủ thông tin.
+**Critically important:** "cannot read the target" **does not automatically prove** the link is dangling. It could be insufficient permissions, a network error, a cycle, an unsupported provider, or concurrent filesystem changes. In business logs and APIs, distinguish **TARGET_MISSING**, **UNRESOLVED_IO**, **LOOP**, and **UNKNOWN** when sufficient information is available.
 
-## 4. Cách filesystem phân giải symbolic link
+## 4. How Filesystems Resolve Symbolic Links
 
-Khi chương trình mở `link` theo chế độ mặc định có follow, filesystem cố gắng thay entry link bằng target mà link biểu diễn. Nếu target cũng là symlink, quá trình có thể tiếp tục.
+When a program opens `link` in default follow mode, the filesystem attempts to substitute the link entry with the target represented by the link. If that target is also a symlink, the process can continue.
 
-Sơ đồ một chuỗi bình thường:
+Diagram of a normal chain:
 
 ```text
 app/latest -> versions/current -> versions/2026/report.txt
@@ -104,17 +104,17 @@ Follow "app/latest"
   -> regular file
 ```
 
-Trong trường hợp target không có:
+When the target is absent:
 
 ```text
 app/latest -> versions/current -> versions/2027/report.txt (missing)
 
 Follow link
   -> ... 
-  -> không tìm được target cuối
+  -> cannot find final target
 ```
 
-Trong trường hợp vòng:
+When there is a cycle:
 
 ```text
 app/latest -> a
@@ -122,13 +122,13 @@ a -> b
 b -> a
 ```
 
-Vòng không có regular file cuối để trả về. Hệ điều hành và provider không được phép đi theo liên kết vô hạn; thao tác có thể báo lỗi sau khi nhận ra vòng hoặc sau khi vượt quá giới hạn follow links nội bộ.
+A cycle has no final regular file to return. Operating systems and providers are not allowed to follow links infinitely; the operation may fail upon detecting a cycle or after exceeding an internal follow-links limit.
 
-**Không giả định mọi API đều ném đúng `FileSystemLoopException`**. Java tài liệu hóa exception đó rõ nhất cho **traversal với `Files.walkFileTree(..., FOLLOW_LINKS, ...)` khi gặp vòng directory-to-ancestor**. Với `Path.toRealPath()` hoặc đọc file qua một chuỗi links, loại `IOException` cụ thể có thể khác provider.
+**Do not assume every API throws specifically `FileSystemLoopException`**. Java documents that exception most explicitly for **traversal with `Files.walkFileTree(..., FOLLOW_LINKS, ...)` upon encountering a directory-to-ancestor cycle**. For `Path.toRealPath()` or reading a file through a link chain, the exact `IOException` subtype may vary by provider.
 
-## 5. Liên kết đích tương đối được hiểu từ nơi chứa link
+## 5. Relative-Target Links Are Interpreted from Where the Link Resides
 
-Giả sử:
+Suppose:
 
 ```text
 workspace/
@@ -138,9 +138,9 @@ workspace/
     latest.txt -> ../shared/report.txt
 ```
 
-Entry `views/latest.txt` giữ raw target `../shared/report.txt`. Path đó được hiểu **từ thư mục `views` chứa link**, không phải từ working directory tùy ý của ứng dụng khi mở link.
+Entry `views/latest.txt` holds raw target `../shared/report.txt`. That path is interpreted **from the `views` directory containing the link**, not from whatever arbitrary working directory the application uses when opening the link.
 
-Cách giải thích bằng `Path`:
+Interpreting with `Path`:
 
 ```java
 Path storedTarget = Files.readSymbolicLink(link);
@@ -148,23 +148,23 @@ Path resolvedFromParent =
         link.getParent().resolve(storedTarget).normalize();
 ```
 
-Đây là snippet với `Path link` là symlink thật, trong method xử lý `IOException`. `resolvedFromParent` là kết quả **lexical** của việc ghép; chưa chứng minh file thật tồn tại hoặc không có symbolic links khác nằm ở ancestor/target.
+This is a snippet where `Path link` is a real symlink, inside a method handling `IOException`. `resolvedFromParent` is the **lexical** result of joining; it does not yet prove the real file exists or that no other symbolic links exist in ancestors/targets.
 
-### 5.1. Vì sao symlink có thể đứt sau khi move?
+### 5.1. Why Can a Symlink Break After Moving?
 
-Nếu chỉ move `views/latest.txt` sang `archive/2026/latest.txt` mà vẫn giữ raw target `../shared/report.txt`, raw target giờ được hiểu từ `archive/2026`, nên dẫn tới `archive/shared/report.txt`. Nếu vị trí đó không có file, link trở thành dangling.
+If only `views/latest.txt` is moved to `archive/2026/latest.txt` while keeping raw target `../shared/report.txt`, the raw target is now interpreted from `archive/2026`, leading to `archive/shared/report.txt`. If no file exists at that location, the link becomes dangling.
 
-Không phải Java tự “thay target trong link” khi move; target vẫn là một đường dẫn tương đối nhưng có **điểm neo khác**.
+Java does not automatically "rewrite the target inside the link" during a move; the target remains a relative path, now with a **different anchor point**.
 
-### 5.2. Đường dẫn tuyệt đối có luôn an toàn hơn không?
+### 5.2. Are Absolute Paths Always Safer?
 
-Không. Target absolute tránh biến đổi theo vị trí thư mục chứa link, nhưng có thể kém portable khi di chuyển cả cây sang máy khác, volume khác hoặc môi trường container khác. Nó cũng có thể đưa ứng dụng ra ngoài root được phép khi một user kiểm soát link.
+No. An absolute target avoids shifting with the link's parent directory, yet can be less portable when moving an entire tree to another machine, volume, or container environment. It can also lead an application outside the allowed root when a user controls the link.
 
-Lựa chọn absolute/relative là **quyết định thiết kế**, không phải bản thân một phép bảo mật.
+Choosing absolute vs relative is a **design decision**, not a security measure in itself.
 
-## 6. Chương trình 1: phân giải raw target tương đối, không cần symlink thật
+## 6. Program 1: Resolving a Relative Raw Target Without Real Symlinks
 
-Lưu thành `LinkPathSemanticsDemo.java`:
+Save as `LinkPathSemanticsDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -194,14 +194,14 @@ public class LinkPathSemanticsDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17:
+Compile/run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 LinkPathSemanticsDemo.java
 java LinkPathSemanticsDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 rawIsRelative=true
@@ -211,28 +211,28 @@ afterMovingOnlyLink=archive/shared/report.txt
 meaningChanged=true
 ```
 
-Đây là phép tính **Path thuần túy**, không tạo symlink thật nên vẫn chạy được khi hệ điều hành không cho phép tạo symbolic link. Nó chứng minh ý nghĩa của raw relative target đổi khi **thư mục chứa link** thay đổi.
+This is pure **`Path` arithmetic**, creating no real symlinks so it still runs when the OS disallows symbolic link creation. It proves that the meaning of a raw relative target changes when **the directory containing the link** changes.
 
-**Giới hạn:** kết quả `normalize()` ở đây chỉ là thao tác lexical. Nếu một ancestor như `views` hoặc `archive` là symlink, ý nghĩa của `..` khi filesystem thật phân giải có thể khác phép normalize đã làm. Vì vậy không dùng đoạn trên làm kiểm tra security toàn diện.
+**Limitation:** `normalize()` here is only a lexical operation. If an ancestor such as `views` or `archive` is a symlink, the meaning of `..` when resolved by the real filesystem can differ from lexical normalization. Therefore, do not use the snippet above as a comprehensive security check.
 
-## 7. Bộ API quan trọng nhất để phát hiện và chẩn đoán
+## 7. Most Important APIs for Detection and Diagnosis
 
-| Method | Câu hỏi | Có theo symbolic link không? |
+| Method | Question | Follows symbolic link? |
 | --- | --- | --- |
-| `Files.isSymbolicLink(path)` | Entry tại Path có phải symlink? | Xét entry link, không cần mở target cuối |
-| `Files.readSymbolicLink(link)` | Trong entry link lưu raw target nào? | Không cần target tồn tại |
-| `Files.exists(path)` | Theo semantics mặc định, file có tồn tại? | Mặc định theo link |
-| `Files.exists(path, NOFOLLOW_LINKS)` | Entry tại path có tồn tại? | Không theo link cuối theo option |
-| `Files.notExists(path)` | Có thể xác minh file không tồn tại? | Mặc định theo link |
-| `Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS)` | Metadata của entry là gì? | Xem chính link/entry |
-| `Files.readAttributes(path, BasicFileAttributes.class)` | Metadata của target được phân giải? | Mặc định theo link |
-| `path.toRealPath()` | Real path của file thật đã tồn tại? | Mặc định giải symlink |
-| `path.toRealPath(NOFOLLOW_LINKS)` | Lấy real path theo policy không giải symlink? | Không theo link, semantics có khác |
-| `Files.walkFileTree(root, FOLLOW_LINKS, depth, visitor)` | Duyệt cây khi đi theo symbolic links | Theo links và có phát hiện directory cycles |
+| `Files.isSymbolicLink(path)` | Is the entry at `Path` a symlink? | Inspects the link entry; no need to open final target |
+| `Files.readSymbolicLink(link)` | What raw target is stored in the link entry? | Does not require target to exist |
+| `Files.exists(path)` | Under default semantics, does the file exist? | Follows the link by default |
+| `Files.exists(path, NOFOLLOW_LINKS)` | Does the entry at `path` exist? | Does not follow the final link per option |
+| `Files.notExists(path)` | Can it be verified that the file does not exist? | Follows the link by default |
+| `Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS)` | What is the metadata of the entry? | Inspects the link/entry itself |
+| `Files.readAttributes(path, BasicFileAttributes.class)` | What is the metadata of the resolved target? | Follows the link by default |
+| `path.toRealPath()` | Real path of the existing real file? | Resolves symlinks by default |
+| `path.toRealPath(NOFOLLOW_LINKS)` | Obtain real path under a no-symlink-resolution policy? | Does not follow links; semantics differ |
+| `Files.walkFileTree(root, FOLLOW_LINKS, depth, visitor)` | Traverse tree while following symbolic links | Follows links and detects directory cycles |
 
-Các phương thức `Files.exists` / `Files.notExists` và `Files.isSymbolicLink` trả boolean để thuận tiện. **Boolean không thay thế việc xử lý lỗi I/O** nếu bạn thật sự cần phân biệt thiếu quyền, I/O error và target missing.
+`Files.exists` / `Files.notExists` and `Files.isSymbolicLink` return booleans for convenience. **Booleans do not replace I/O error handling** when you genuinely need to distinguish insufficient permissions, I/O errors, and missing targets.
 
-### 7.1. Các import thường dùng
+### 7.1. Common Imports
 
 ```java
 import java.io.IOException;
@@ -248,11 +248,11 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.EnumSet;
 ```
 
-Tất cả API chính trong danh sách thuộc NIO.2 có từ Java 7; `Path.of` có từ Java 11, nên đoạn chạy JDK 17 dùng cách viết hiện đại. Với dự án target Java 7, dùng `Paths.get` để tạo Path.
+All main APIs in this list belong to NIO.2 since Java 7; `Path.of` has existed since Java 11, so the JDK 17 snippets use modern syntax. For projects targeting Java 7, use `Paths.get` to construct `Path`s.
 
-## 8. Bẫy lớn nhất: `exists` và `notExists` không luôn là phủ định của nhau
+## 8. Biggest Trap: `exists` and `notExists` Are Not Always Negations of Each Other
 
-Với một link đã bị đứt nhưng entry vẫn còn, trong một môi trường đọc metadata thành công thông thường:
+For a broken link whose entry still exists, in a typical environment where metadata reads succeed:
 
 ```java
 boolean follows = Files.exists(link);
@@ -260,7 +260,7 @@ boolean ownEntry = Files.exists(link, LinkOption.NOFOLLOW_LINKS);
 boolean knownMissing = Files.notExists(link);
 ```
 
-Bạn **có thể** quan sát:
+You **might** observe:
 
 ```text
 follows      = false
@@ -268,72 +268,72 @@ ownEntry     = true
 knownMissing = true
 ```
 
-Nhưng Javadoc có một sắc thái cực quan trọng: `Files.exists` và `Files.notExists` **không phải hai giá trị đảo nhau trong mọi trường hợp**. Khi không thể xác định trạng thái tồn tại, **cả hai cùng có thể là false**. Ví dụ quyền bị từ chối hoặc I/O hỏng.
+However, the Javadoc notes a vital nuance: `Files.exists` and `Files.notExists` **are not logical inverses in every case**. When existence status cannot be determined, **both can be `false`**. For example, permission denied or broken I/O.
 
-| `Files.exists(path)` | `Files.notExists(path)` | Có thể diễn giải |
+| `Files.exists(path)` | `Files.notExists(path)` | Possible interpretation |
 | --- | --- | --- |
-| true | false | Xác định path hiện tồn tại theo cách kiểm tra |
-| false | true | Xác định path không tồn tại theo cách kiểm tra |
-| false | false | **Không xác định được** trạng thái |
-| true | true | Không phải kết quả nhất quán cho cùng một trạng thái; có thể do thay đổi giữa hai lần gọi hoặc giả định sai |
+| `true` | `false` | Confirmed path currently exists under the check mode |
+| `false` | `true` | Confirmed path does not exist under the check mode |
+| `false` | `false` | Status **could not be determined** |
+| `true` | `true` | Not a consistent result for a single state; can result from changes between the two calls or wrong assumptions |
 
-Hai method được gọi **riêng biệt**, không có một snapshot nguyên tử chung. Khi file đang thay đổi đồng thời, kết quả có thể không còn mô tả cùng một trạng thái thời điểm.
+The two methods are called **separately**, without a shared atomic snapshot. When files are changing concurrently, the results may no longer describe the same point-in-time state.
 
-### 8.1. Vì sao `Files.exists(link)==false` chưa đủ để gọi link dangling?
+### 8.1. Why Is `Files.exists(link)==false` Not Enough to Call a Link Dangling?
 
-Vì ít nhất những khả năng sau:
+Because of at least these possibilities:
 
-- **Không hề có entry `link`** tại đường dẫn đó.
-- Entry là symlink nhưng target không tồn tại.
-- Target có nhưng không có quyền traverse ancestor.
-- Metadata query gặp lỗi I/O.
-- Link bị thay/xóa khi đang kiểm tra.
-- Phép follow link rơi vào vòng tham chiếu.
-- Provider không thể xác minh tồn tại.
+- **No `link` entry exists at all** at that path.
+- The entry is a symlink, yet the target does not exist.
+- The target exists, yet permission to traverse an ancestor is missing.
+- The metadata query encountered an I/O error.
+- The link was replaced/deleted during the check.
+- Following the link fell into a reference cycle.
+- The provider cannot determine existence.
 
-Muốn phân loại, bắt đầu bằng việc đọc **entry không theo link**, sau đó kiểm tra/giải target riêng và xử lý ngoại lệ rõ ràng.
+To classify properly, start by reading the **entry without following links**, then inspect/resolve the target separately with explicit exception handling.
 
-### 8.2. `Files.isSymbolicLink(link)` có phải chứng cứ tuyệt đối?
+### 8.2. Is `Files.isSymbolicLink(link)` Absolute Proof?
 
-Khi trả true, nó nhận diện link entry. Khi trả false, không nhất thiết chứng minh “entry là regular file”; có thể là directory, file loại khác, entry không tồn tại hoặc I/O/permission không xác định. Khi cần chẩn đoán chi tiết, dùng `Files.readAttributes(..., NOFOLLOW_LINKS)` và xử lý IOException.
+When it returns `true`, it identifies a link entry. When it returns `false`, it does not necessarily prove "the entry is a regular file"; it could be a directory, another file type, a non-existent entry, or undetermined due to I/O/permissions. When detailed diagnosis is needed, use `Files.readAttributes(..., NOFOLLOW_LINKS)` and handle `IOException`.
 
-## 9. `readSymbolicLink` đọc raw target ngay cả khi đích không tồn tại
+## 9. `readSymbolicLink` Reads the Raw Target Even When the Target Does Not Exist
 
-`Files.readSymbolicLink(link)` trả `Path` mà symlink lưu để tham chiếu; method **không mở nội dung target cuối**.
+`Files.readSymbolicLink(link)` returns the `Path` that the symlink stores as its reference; the method **does not open the final target's content**.
 
-Ví dụ:
+Example:
 
 ```java
 Path stored = Files.readSymbolicLink(link);
 System.out.println("storedTarget=" + stored);
 ```
 
-Đây là snippet trong method khai báo/ xử lý `IOException` và với `link` là symbolic link thực. Nếu target `future.txt` chưa có nhưng entry link được tạo đúng, method vẫn có thể trả `future.txt`.
+This is a snippet inside a method declaring/handling `IOException`, with `link` being a real symbolic link. If target `future.txt` does not exist yet while the link entry was created properly, the method can still return `future.txt`.
 
-### 9.1. Khi link không còn hoặc không phải symbolic link
+### 9.1. When the Link No Longer Exists or Is Not a Symbolic Link
 
-Nếu entry không tồn tại, bạn có thể gặp `NoSuchFileException` hoặc IOException tương ứng. Nếu entry không phải symlink, có thể gặp `NotLinkException` hoặc IOException khác tùy provider. Javadoc xếp `readSymbolicLink` vào **optional operation**, nên cũng cần dự liệu môi trường không hỗ trợ.
+If the entry does not exist, you may encounter `NoSuchFileException` or a corresponding `IOException`. If the entry is not a symlink, you may encounter `NotLinkException` or another `IOException` depending on the provider. The Javadoc classifies `readSymbolicLink` as an **optional operation**, so also plan for unsupported environments.
 
-**Đừng viết:**
+**Do not write:**
 
 ```java
 Path target = Files.readSymbolicLink(anyFile);
 ```
 
-và giả định mọi Path hợp lệ đều là symlink. Đây chỉ là **snippet minh họa tiền điều kiện còn thiếu**, không phải pattern production; hãy xác minh loại entry và xử lý lỗi.
+and assume every valid `Path` is a symlink. This is only a **snippet illustrating missing preconditions**, not a production pattern; verify the entry type and handle errors.
 
-### 9.2. Raw target không đồng nghĩa final target
+### 9.2. Raw Target Does Not Equal Final Target
 
-Nếu `a -> b` và `b -> final.txt`:
-- `readSymbolicLink(a)` trả `b`;
-- nó không tự trả `final.txt`, vì method **chỉ đọc một link**;
-- `a.toRealPath()` (mặc định follow) mới cố gắng phân giải toàn chuỗi đến file cuối đang tồn tại.
+If `a -> b` and `b -> final.txt`:
+- `readSymbolicLink(a)` returns `b`;
+- it does not automatically return `final.txt`, because the method **only reads one link**;
+- `a.toRealPath()` (following by default) is what attempts to resolve the full chain to the existing final file.
 
-Khi vòng hoặc đích không thể truy cập, `toRealPath()` có thể ném IOException. Đó là sự khác nhau giữa **metadata của liên kết** và **truy cập file đích**.
+When there is a cycle or inaccessible target, `toRealPath()` can throw `IOException`. That is the difference between **link metadata** and **accessing the target file**.
 
-## 10. Chương trình 2: dangling link, phục hồi khi target xuất hiện và đứt lại
+## 10. Program 2: Dangling Link, Recovering When Target Appears, and Breaking Again
 
-Lưu thành `DanglingLinkDemo.java`:
+Save as `DanglingLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -384,14 +384,14 @@ public class DanglingLinkDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17:
+Compile/run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 DanglingLinkDemo.java
 java DanglingLinkDemo
 ```
 
-**Khi filesystem cho phép tạo symlink**, kết quả kỳ vọng ở thư mục tạm thông thường:
+**When the filesystem allows creating symlinks**, expected output in a normal temporary directory:
 
 ```text
 isSymbolic=true
@@ -406,38 +406,38 @@ danglingAgain=true
 linkRemoved=true
 ```
 
-**Kết quả đã chạy trên máy Windows kiểm thử hiện tại** là:
+**Actual result run on the current Windows test machine:**
 
 ```text
 symlink=SKIPPED
 ```
 
-Nhánh supported được mô tả theo hợp đồng Java và giả định thư mục tạm không bị sửa/khóa bởi tác nhân khác; **không tuyên bố đã kiểm thử nó trên máy bị giới hạn quyền**. Để kiểm chứng link thật, chạy cùng chương trình trong môi trường có quyền tạo symlink.
+The supported branch is described per the Java contract and assumes the temp directory is not modified/locked by another actor; **we do not claim to have tested it on a permission-restricted machine**. To verify real links, run the same program in an environment with symlink creation permissions.
 
-### 10.1. Diễn biến từng bước
+### 10.1. Step-by-Step Progression
 
-1. Tạo thư mục tạm riêng mà chương trình sở hữu.
-2. Tạo symlink `shortcut.txt` trỏ bằng raw target `future.txt`, **không tạo target ngay**.
-3. `readSymbolicLink` xem raw target. `exists(..., NOFOLLOW_LINKS)` có thể xác nhận entry link còn, dù `exists(link)` chưa follow đến file.
-4. `link.toRealPath()` thất bại vì target chưa tồn tại ở thời điểm đó; demo **không** ép một subclass IOException cụ thể cho mọi provider.
-5. Tạo file `future.txt` với nội dung `READY`, không thay đổi link.
-6. Link đã có **bắt đầu phân giải đến target**, nên đọc qua shortcut nhận `READY`.
-7. Xóa target làm shortcut **dangling lần nữa**.
-8. Xóa chính entry link và dọn thư mục tạm.
+1. Create a private temporary directory owned by the program.
+2. Create symlink `shortcut.txt` with raw target `future.txt`, **without creating the target immediately**.
+3. `readSymbolicLink` inspects the raw target. `exists(..., NOFOLLOW_LINKS)` can confirm the link entry remains, even though `exists(link)` cannot follow to a file yet.
+4. `link.toRealPath()` fails because the target does not exist at that time; the demo **does not** enforce one specific `IOException` subclass across all providers.
+5. Create file `future.txt` with content `READY`, without modifying the link.
+6. The now-existing link **starts resolving to the target**, so reading through `shortcut` yields `READY`.
+7. Deleting the target makes `shortcut` **dangling again**.
+8. Delete the link entry itself and clean up the temporary directory.
 
-**Hàm ý thiết kế:** symlink không lưu “trạng thái broken” như một flag vĩnh viễn; kết quả phụ thuộc **khả năng phân giải target ở thời điểm gọi**.
+**Design implication:** a symlink does not store a "broken state" as a permanent flag; the outcome depends on **target resolvability at the moment of the call**.
 
-### 10.2. Vì sao dùng `Files.createSymbolicLink(link, Path.of("future.txt"))`?
+### 10.2. Why Use `Files.createSymbolicLink(link, Path.of("future.txt"))`?
 
-Raw target tương đối sẽ được hiểu từ thư mục chứa `link`. Với `link` và `target` cùng trong thư mục tạm, `future.txt` là đúng tên. Không cần hard-code full path của temp directory, vốn có phần đuôi ngẫu nhiên.
+A relative raw target is interpreted from the directory containing `link`. With `link` and `target` in the same temp directory, `future.txt` is the exact name. There is no need to hardcode the full path of the temp directory, which has a random suffix.
 
-### 10.3. Vì sao cleanup có `deleteIfExists(link)` và `deleteIfExists(target)` riêng?
+### 10.3. Why Does Cleanup Have Separate `deleteIfExists(link)` and `deleteIfExists(target)`?
 
-Nếu symlink đã tạo thành công nhưng target chưa có, `Files.deleteIfExists(link)` cần xóa **entry link**, không phải xóa file đích. Với link đang tồn tại, `Files.delete`/`deleteIfExists` thao tác trên link entry theo hợp đồng. Demo chỉ dọn **những tên do chính nó tạo**, không xóa đường dẫn do user cung cấp.
+If the symlink was created successfully while the target does not yet exist, `Files.deleteIfExists(link)` must delete the **link entry**, not the target file. For an existing link, `Files.delete`/`deleteIfExists` operates on the link entry per contract. The demo cleans up only **the names it created itself**, never deleting user-supplied paths.
 
-## 11. Phân loại trạng thái bằng `readAttributes(..., NOFOLLOW_LINKS)`
+## 11. Classifying State with `readAttributes(..., NOFOLLOW_LINKS)`
 
-Muốn phân biệt “không có entry” với “entry là symlink nhưng target không phân giải được”, nên bắt đầu bằng metadata của **chính entry**:
+To distinguish "no entry exists" from "the entry is a symlink whose target cannot be resolved," start with metadata of **the entry itself**:
 
 ```java
 BasicFileAttributes attrs =
@@ -448,51 +448,51 @@ BasicFileAttributes attrs =
 
 if (attrs.isSymbolicLink()) {
     Path raw = Files.readSymbolicLink(path);
-    // Phần tiếp theo tùy policy: thử toRealPath, xác định quyền, v.v.
+    // Next steps depend on policy: try toRealPath, check permissions, etc.
 }
 ```
 
-Đây là **snippet** trong method xử lý `IOException`. Một ngoại lệ từ `readAttributes` là dữ kiện cần xử lý; không nên lén thay bằng một boolean false để caller tưởng entry chắc chắn không tồn tại.
+This is a **snippet** inside a method handling `IOException`. An exception from `readAttributes` is a fact to handle; do not quietly turn it into a boolean `false` making the caller think the entry definitely does not exist.
 
-### 11.1. Sơ đồ quyết định hợp lý
+### 11.1. Sound Decision Tree
 
 ```text
-Bắt đầu với Path được phép kiểm tra
+Start with an authorized Path to inspect
      |
      v
 readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS)
      |
      +-- NoSuchFileException --> ENTRY_MISSING_NOW
      |
-     +-- IOException khác --> ENTRY_UNREADABLE/UNKNOWN
+     +-- Other IOException --> ENTRY_UNREADABLE/UNKNOWN
      |
      +-- attrs.isSymbolicLink()==false --> NOT_SYMLINK
      |
      +-- attrs.isSymbolicLink()==true
               |
               v
-            path.toRealPath() [follow mặc định]
+            path.toRealPath() [default follow]
               |
-              +-- Thành công --> LINK_RESOLVES_NOW
+              +-- Success --> LINK_RESOLVES_NOW
               +-- NoSuchFileException --> LINK_TARGET_MISSING_NOW
-              +-- IOException khác --> LINK_UNRESOLVED_IO
+              +-- Other IOException --> LINK_UNRESOLVED_IO
 ```
 
-Đây là **cách phân loại tại thời điểm quan sát**, không phải chứng nhận bảo mật. Cần có policy riêng với `SecurityException` nếu môi trường bảo mật có thể ném runtime exception đó.
+This is a **point-in-time classification**, not a security certification. Handle `SecurityException` with its own policy if a security environment can throw that runtime exception.
 
-### 11.2. Vì sao trạng thái có chữ “NOW”?
+### 11.2. Why Do the States Include "NOW"?
 
-Bởi filesystem có thể thay đổi ngay sau khi method trả:
-- Target bị xóa hoặc tạo.
-- Một symlink bị đổi sang target khác.
-- Permission của thư mục cha được thay.
-- Một đường dẫn bị thay thế bằng file hoặc link khác.
+Because the filesystem can change immediately after the method returns:
+- The target is deleted or created.
+- A symlink is changed to another target.
+- Parent directory permissions are changed.
+- A path is replaced with a different file or link.
 
-Không bao giờ hứa “trả `LINK_RESOLVES_NOW` thì mọi open trong tương lai chắc chắn thành công”. Muốn truy cập dữ liệu, hãy mở tệp theo chính sách và xử lý IOException của **chính thao tác mở**.
+Never promise that "returning `LINK_RESOLVES_NOW` guarantees every future open will succeed." To access data, open the file according to policy and handle `IOException` on **the open operation itself**.
 
-## 12. Chương trình 3: bộ phân loại có xử lý entry missing và I/O
+## 12. Program 3: A Classifier Handling Missing Entries and I/O
 
-Lưu thành `LinkStateInspectorDemo.java`:
+Save as `LinkStateInspectorDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -559,7 +559,7 @@ javac -encoding UTF-8 --release 17 LinkStateInspectorDemo.java
 java LinkStateInspectorDemo
 ```
 
-**Stdout thực nghiệm trên máy hiện tại:**
+**Observed stdout on the current machine:**
 
 ```text
 ordinary=NOT_SYMLINK
@@ -567,34 +567,34 @@ missing=ENTRY_MISSING_NOW
 symlink=SKIPPED
 ```
 
-**Nhánh kỳ vọng thêm nếu provider cho tạo symlink:**
+**Additional expected branch if the provider allows creating symlinks:**
 
 ```text
 beforeTarget=LINK_TARGET_MISSING_NOW
 afterTarget=LINK_RESOLVES_NOW
 ```
 
-Hai dòng này chỉ là **kỳ vọng của nhánh supported**, không được gán nhãn đã kiểm thử thực tế trong môi trường Windows thiếu quyền.
+These two lines are only **expectations for the supported branch**, not labeled as actually tested in an unprivileged Windows environment.
 
-### 12.1. Diễn giải các lớp lỗi
+### 12.1. Interpreting Error Classes
 
-- `ENTRY_MISSING_NOW` được trả khi không thể tìm entry và provider thông báo `NoSuchFileException` trong bước đọc attributes **không follow**.
-- `NOT_SYMLINK` là entry hiện hữu nhưng không mang cờ symbolic-link, có thể là regular file, directory hoặc loại file khác.
-- `LINK_TARGET_MISSING_NOW` là symlink entry đã được xác minh, nhưng `toRealPath()` theo link báo target path không tồn tại ở thời điểm đó.
-- `LINK_UNRESOLVED_IO` là những IOException còn lại khi follow: có thể gồm loop, permission, lỗi provider. Không tự gắn nhãn dangling.
-- `ENTRY_UNREADABLE` là lỗi I/O khi đọc metadata của chính entry.
+- `ENTRY_MISSING_NOW` is returned when the entry cannot be found and the provider reports `NoSuchFileException` during the **no-follow** attribute read.
+- `NOT_SYMLINK` is an existing entry without the symbolic-link flag; it may be a regular file, directory, or another file type.
+- `LINK_TARGET_MISSING_NOW` is a verified symlink entry where `toRealPath()` following the link reports the target path did not exist at that moment.
+- `LINK_UNRESOLVED_IO` covers remaining `IOException`s when following: potentially loops, permissions, or provider errors. Do not blindly label them dangling.
+- `ENTRY_UNREADABLE` is an I/O error reading metadata of the entry itself.
 
-Tên trạng thái là **quy ước của chương trình demo**, không phải enum có sẵn trong Java SE. Một ứng dụng thật có thể dùng `enum`/sealed hierarchy/Result object thay String và cần ghi nguyên nhân lỗi vào kênh log có kiểm soát.
+The state names are **conventions of this demo program**, not built-in Java SE enums. A real application can use an `enum`/sealed hierarchy/Result object instead of `String` and should log failure causes to a controlled logging channel.
 
-### 12.2. Có nên dùng method demo như một hàm cấp quyền?
+### 12.2. Should This Demo Method Be Used as an Authorization Function?
 
-Không. Nó chưa xác minh path containment/authorization, chưa bảo vệ race giữa các thao tác, và có thể trả một trạng thái rồi filesystem đổi ngay. Khi quyền truy cập là vấn đề quan trọng, tách **classification for diagnostics** khỏi **secure access policy**.
+No. It does not verify path containment/authorization, does not protect against races between operations, and can return a status right before the filesystem changes. When access control matters, separate **classification for diagnostics** from **secure access policy**.
 
-## 13. Phân biệt broken target với lỗi do permission
+## 13. Distinguishing Broken Targets from Permission Errors
 
-Giả sử target **có thật**, nhưng tài khoản ứng dụng không được phép duyệt một directory cha. Từ phía ứng dụng, một số API có thể không xác minh được trạng thái tồn tại hoặc không phân giải được real path.
+Suppose the target **actually exists**, yet the application account is not allowed to traverse a parent directory. From the application's perspective, some APIs may fail to confirm existence or resolve the real path.
 
-Nếu code viết:
+If code writes:
 
 ```java
 if (!Files.exists(link)) {
@@ -602,75 +602,75 @@ if (!Files.exists(link)) {
 }
 ```
 
-thì thông báo có thể **sai**: false có thể là thiếu quyền chứ không phải target chắc chắn đã bị xóa.
+then the message can be **wrong**: `false` can mean missing permissions rather than certainty that the target was deleted.
 
-### 13.1. Thiết kế thông báo chính xác hơn
+### 13.1. Designing More Accurate Messages
 
-- Khi `readAttributes(..., NOFOLLOW_LINKS)` xác nhận link entry vẫn tồn tại và `toRealPath()` ném `NoSuchFileException`: có thể báo “target không tìm thấy ở thời điểm kiểm tra” với caveat race.
-- Khi `toRealPath()` ném `AccessDeniedException`: báo “không có quyền xác minh/truy cập target”.
-- Khi gặp `FileSystemLoopException` hoặc lỗi OS tương ứng: báo “không thể phân giải do vòng/giới hạn follow”.
-- Khi không phân biệt được: báo “link không phân giải được”, **không khẳng định chắc chắn target bị xóa**.
-- Không tiết lộ full path server/sensitive target cho client công khai.
+- When `readAttributes(..., NOFOLLOW_LINKS)` confirms the link entry exists and `toRealPath()` throws `NoSuchFileException`: you can report "target not found at time of check" with a race caveat.
+- When `toRealPath()` throws `AccessDeniedException`: report "no permission to verify/access target."
+- When encountering `FileSystemLoopException` or the corresponding OS error: report "cannot resolve due to cycle/follow limit."
+- When indeterminate: report "link cannot be resolved," **without asserting the target was definitely deleted**.
+- Do not expose full server paths or sensitive target paths to public clients.
 
-### 13.2. Có thể đọc raw target mà không đọc được nội dung target không?
+### 13.2. Can You Read the Raw Target Without Being Able to Read the Target Content?
 
-Có thể. `Files.readSymbolicLink(link)` chỉ đọc metadata của link; việc theo link mở file cuối là một thao tác khác, có thể thất bại vì quyền, target thiếu hoặc vòng tham chiếu.
+Yes. `Files.readSymbolicLink(link)` only reads the link's metadata; following the link to open the final file is a separate operation that can fail due to permissions, a missing target, or a reference cycle.
 
-Vì vậy một công cụ kiểm tra links có thể hiển thị raw target cho quản trị viên được phép, nhưng vẫn phải tách “raw target biết được” với “target truy cập được”.
+Thus a link-inspection tool can display the raw target to an authorized administrator while still separating "raw target known" from "target accessible."
 
-## 14. `Path.toRealPath()` và `NOFOLLOW_LINKS` có ngữ nghĩa khác nhau
+## 14. `Path.toRealPath()` and `NOFOLLOW_LINKS` Have Different Semantics
 
-`path.toRealPath()` được thiết kế để lấy **đường dẫn thực của file đang tồn tại**, mặc định giải symbolic links đến target cuối.
+`path.toRealPath()` is designed to obtain the **real path of an existing file**, resolving symbolic links to the final target by default.
 
 ```java
 Path finalTarget = link.toRealPath();
 ```
 
-Đây là snippet với `link` là `Path` và method có xử lý IOException.
+This is a snippet with `link` as a `Path` inside a method handling `IOException`.
 
-Ngược lại:
+By contrast:
 
 ```java
 Path linkPath = link.toRealPath(LinkOption.NOFOLLOW_LINKS);
 ```
 
-yêu cầu **không giải symbolic links** theo policy của method. Nó có thể trả đường dẫn tới **entry link** đã tồn tại, ngay cả khi target cuối chưa tồn tại, tùy provider/cấu trúc path. Đừng nhầm `toRealPath(NOFOLLOW_LINKS)` là “cách khôi phục file target đã mất”. Nó không theo tới target.
+requests **not resolving symbolic links** per the method's policy. It can return the path to the existing **link entry**, even when the final target does not yet exist, depending on the provider and path structure. Do not mistake `toRealPath(NOFOLLOW_LINKS)` for "a way to recover a lost target file." It does not follow through to the target.
 
-### 14.1. `normalize()` không phát hiện broken link hoặc cycle
+### 14.1. `normalize()` Does Not Detect Broken Links or Cycles
 
-`link.normalize()` chỉ là thao tác trên cấu trúc tên Path: xử lý các đoạn `.`, `..` theo quy tắc provider. Nó **không truy cập filesystem**, nên không thể tự biết:
-- Link entry có tồn tại hay không.
-- Link trỏ đi đâu.
-- Target có tồn tại hay không.
-- Một target lại là link khác hay không.
-- Chuỗi references có vòng hay không.
+`link.normalize()` only operates on `Path` name structure: eliminating `.`, `..` segments per provider rules. It **does not access the filesystem**, so it cannot know:
+- Whether the link entry exists.
+- Where the link points.
+- Whether the target exists.
+- Whether a target is itself another link.
+- Whether a reference chain has a cycle.
 
-Muốn biết các điều đó, cần I/O thực hoặc mô hình dữ liệu riêng. Đặc biệt, `normalize()` có thể thay nghĩa đường dẫn khi xóa `..` đứng sau một symbolic-link component; vì vậy không dùng normalize như một phép “giải link thật”.
+To know those things, real I/O or a dedicated data model is needed. Specifically, `normalize()` can alter a path's meaning when removing `..` following a symbolic-link component; thus never use `normalize` as a "real link resolver."
 
-### 14.2. `toAbsolutePath()` cũng không phải giải link
+### 14.2. `toAbsolutePath()` Does Not Resolve Links Either
 
-`toAbsolutePath()` cho một biểu diễn absolute theo ngữ cảnh filesystem, thường dựa trên working directory. Nó không yêu cầu target tồn tại và không tự xác định final file object. Nếu cần follow link tới real target, `toRealPath()` khác hẳn.
+`toAbsolutePath()` gives an absolute representation in the filesystem context, usually based on the working directory. It does not require the target to exist and does not determine the final file object. When you need to follow links to a real target, `toRealPath()` is completely different.
 
-## 15. Vòng tham chiếu: tự trỏ, hai link, nhiều link và directory ancestor
+## 15. Reference Cycles: Self-Reference, Two Links, Multiple Links, and Directory Ancestors
 
-### 15.1. Vòng tự tham chiếu
+### 15.1. Self-Referencing Cycle
 
 ```text
 self -> self
 ```
 
-Entry là link và raw target có thể được đọc. Nhưng theo link không dẫn đến regular file cuối. API follow phải ngừng theo quy tắc OS/provider thay vì đi vô tận.
+The entry is a link and its raw target can be read. However, following the link never reaches a final regular file. Follow APIs must stop according to OS/provider rules instead of looping forever.
 
-### 15.2. Vòng hai link
+### 15.2. Two-Link Cycle
 
 ```text
 a -> b
 b -> a
 ```
 
-Đây là vòng rất trực quan. Từng entry `a` và `b` tồn tại theo `NOFOLLOW_LINKS`, nhưng không có final target. `readSymbolicLink(a)` trả `b` và `readSymbolicLink(b)` trả `a`. `toRealPath` qua chúng sẽ không giải được một file thật bình thường.
+This is a very intuitive cycle. Each entry `a` and `b` exists under `NOFOLLOW_LINKS`, yet there is no final target. `readSymbolicLink(a)` returns `b` and `readSymbolicLink(b)` returns `a`. Calling `toRealPath` through them will not resolve to a normal real file.
 
-### 15.3. Vòng ba hoặc nhiều link
+### 15.3. Three- or Multi-Link Cycle
 
 ```text
 a -> b
@@ -678,23 +678,23 @@ b -> c
 c -> a
 ```
 
-Nếu bạn tự duyệt **một graph metadata độc lập** (không phải filesystem thật), có thể nhận ra vòng bằng một tập `visited`. Nhưng filesystem thực có thể có alias, directory links, relative targets và quyền thay đổi đồng thời; thuật toán “lần theo một chuỗi tên thô” có những giới hạn không có ở graph đơn giản.
+If you traverse an **independent metadata graph** (not the real filesystem), you can detect cycles using a `visited` set. However, real filesystems can have aliases, directory links, relative targets, and concurrently changing permissions; "following a chain of raw names" has limitations absent in simple graphs.
 
-### 15.4. Vòng quay lại directory ancestor
+### 15.4. Cycle Back to a Directory Ancestor
 
 ```text
 root/
   branch/
-    back -> ..  [trỏ về root]
+    back -> ..  [points back to root]
 ```
 
-Nếu duyệt `root` mà bật `FOLLOW_LINKS`, walker đi vào `branch` rồi gặp link tới `root`, tức directory **đã là ancestor** của vị trí đang duyệt. Đây là trường hợp `Files.walkFileTree` phát hiện vòng và báo tới `visitFileFailed` bằng `FileSystemLoopException` theo hợp đồng API.
+If traversing `root` with `FOLLOW_LINKS` enabled, the walker enters `branch` and encounters a link to `root`, a directory **already an ancestor** of the current traversal position. This is the scenario where `Files.walkFileTree` detects a cycle and reports `FileSystemLoopException` to `visitFileFailed` per API contract.
 
-**Điểm phân biệt:** `FileSystemLoopException` có quy định rõ ở API traversal khi `FOLLOW_LINKS` tạo cycle về directory ancestor; không bắt buộc mọi thao tác khác với vòng symlink đơn giản luôn trả đúng exception đó.
+**Distinction:** `FileSystemLoopException` is explicitly specified in the traversal API when `FOLLOW_LINKS` creates a cycle to a directory ancestor; not every other operation on simple symlink cycles is required to throw that exact exception.
 
-## 16. Chương trình 4: vòng a → b → a với hai symbolic links
+## 16. Program 4: Cycle `a -> b -> a` with Two Symbolic Links
 
-Lưu thành `TwoLinkCycleDemo.java`:
+Save as `TwoLinkCycleDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -745,7 +745,7 @@ javac -encoding UTF-8 --release 17 TwoLinkCycleDemo.java
 java TwoLinkCycleDemo
 ```
 
-**Nhánh kỳ vọng ở provider cho phép tạo symlink**:
+**Expected branch on a provider allowing symlink creation**:
 
 ```text
 aEntry=true
@@ -756,33 +756,33 @@ aIsSymbolic=true
 follow=UNRESOLVED
 ```
 
-**Kết quả thật trên máy kiểm thử Windows thiếu quyền tạo symbolic link:**
+**Actual result on the Windows test machine lacking symlink creation permissions:**
 
 ```text
 symlink=SKIPPED
 ```
 
-Hai đường dẫn riêng `a` và `b` trong demo trỏ đến nhau. `Files.readSymbolicLink` vẫn đọc được raw target của từng entry, nhưng `toRealPath()` không thể dẫn tới final regular file. Demo bắt `IOException` thay vì đòi một exception subtype cố định để tránh phụ thuộc thông điệp và khả năng provider.
+Two separate paths `a` and `b` in the demo point to each other. `Files.readSymbolicLink` still reads each entry's raw target, yet `toRealPath()` cannot reach a final regular file. The demo catches `IOException` instead of demanding a fixed exception subtype to avoid relying on provider-specific messages and capabilities.
 
-### 16.1. Nếu lần tạo symlink thứ hai thất bại thì sao?
+### 16.1. What If the Second Symlink Creation Fails?
 
-`finally` dọn cả `a` và `b` nếu chúng được tạo một phần. Không thể coi hai bước `createSymbolicLink` là một transaction. Trong ứng dụng thật, nếu tạo một **chuỗi links** nhiều bước, cần thiết kế cleanup/rollback khi lỗi và tránh để lại entry gây hiểu lầm.
+`finally` cleans up both `a` and `b` if they were partially created. Two `createSymbolicLink` steps cannot be treated as a single transaction. In real applications, when creating a multi-step **link chain**, design cleanup/rollback on failure and avoid leaving misleading entries behind.
 
-### 16.2. Vì sao không dùng `Files.exists(a)` để kết luận vòng?
+### 16.2. Why Not Use `Files.exists(a)` to Conclude a Cycle?
 
-Vì `Files.exists(a)==false` có thể có nhiều nguyên nhân. Muốn chẩn đoán vòng, phải xem ít nhất **raw target và khả năng resolve**, hoặc để API được thiết kế cho file-tree traversal báo vòng directory khi thích hợp. Không xây hệ thống giám sát chỉ dựa vào một boolean.
+Because `Files.exists(a)==false` can have many causes. To diagnose a cycle, you must inspect at least **the raw target and resolution behavior**, or let a tree-traversal API report directory cycles where appropriate. Never build a monitoring system relying solely on a boolean.
 
-## 17. Duyệt cây với `FOLLOW_LINKS` và `FileSystemLoopException`
+## 17. Tree Traversal with `FOLLOW_LINKS` and `FileSystemLoopException`
 
-`Files.walkFileTree` là API Java 7 vẫn dùng phổ biến cho traversal có callbacks. Dạng cơ bản:
+`Files.walkFileTree` is the Java 7 API still widely used for callback-based traversal. Basic form:
 
 ```java
 Files.walkFileTree(root, visitor);
 ```
 
-**Không theo symbolic links mặc định.** Symlink có thể được chuyển tới `visitFile` với `BasicFileAttributes.isSymbolicLink()==true`.
+**Does not follow symbolic links by default.** A symlink may be passed to `visitFile` with `BasicFileAttributes.isSymbolicLink()==true`.
 
-Khi chủ động bật follow:
+When explicitly enabling follow:
 
 ```java
 Files.walkFileTree(
@@ -793,9 +793,9 @@ Files.walkFileTree(
 );
 ```
 
-Walker phải xét các directory đã gặp trên nhánh ancestor hiện tại. Khi theo link dẫn trở lại một directory ancestor, Java có cơ chế phát hiện loop và gọi `visitFileFailed` với `FileSystemLoopException`.
+The walker must track directories visited along the current ancestor branch. When following a link leads back to an ancestor directory, Java detects the loop and calls `visitFileFailed` with `FileSystemLoopException`.
 
-### 17.1. Xử lý đúng callback
+### 17.1. Properly Handling the Callback
 
 ```java
 @Override
@@ -809,23 +809,23 @@ public FileVisitResult visitFileFailed(Path file, IOException failure)
 }
 ```
 
-Đây là snippet bên trong `SimpleFileVisitor<Path>`. Trả `CONTINUE` chỉ có ý nghĩa khi ứng dụng **có chủ đích bỏ qua nhánh lỗi** và báo partial scan. Nếu tạo backup hoặc thực hiện thao tác cần đầy đủ mọi file, ném lại có thể phù hợp hơn.
+This is a snippet inside `SimpleFileVisitor<Path>`. Returning `CONTINUE` only makes sense when the application **intentionally skips the failing branch** and reports a partial scan. If creating a backup or performing an operation requiring all files, rethrowing may be more appropriate.
 
-### 17.2. Cách walker phát hiện cycle
+### 17.2. How the Walker Detects Cycles
 
-Javadoc mô tả khi bật `FOLLOW_LINKS`, walker theo dõi các directory đã thăm trên nhánh hiện tại: sử dụng `fileKey` khi provider hỗ trợ hoặc `Files.isSameFile` để xác định một directory có trùng với **ancestor** không.
+The Javadoc states that when `FOLLOW_LINKS` is enabled, the walker tracks visited directories on the current branch: using `fileKey` when supported by the provider or `Files.isSameFile` to determine whether a directory matches an **ancestor**.
 
-Vì vậy vòng link tới directory ancestor được báo với `FileSystemLoopException`. Nhưng đừng suy rộng rằng mọi chuỗi symlink hỏng đều biến thành `FileSystemLoopException`: khi target không đọc được, walker còn có cơ chế fallback để đọc attributes của chính symlink và gọi `visitFile`, thay vì nhất định gọi `visitFileFailed`.
+Thus a link cycle back to a directory ancestor is reported with `FileSystemLoopException`. However, do not overgeneralize that every broken symlink chain becomes `FileSystemLoopException`: when a target's attributes cannot be read, the walker also has a fallback to read attributes of the symlink itself and call `visitFile`, rather than necessarily calling `visitFileFailed`.
 
-### 17.3. Một bẫy: broken symlink có thể xuất hiện như file entry ngay cả khi bật `FOLLOW_LINKS`
+### 17.3. A Trap: Broken Symlinks Can Appear as File Entries Even with `FOLLOW_LINKS` Enabled
 
-Theo hợp đồng `walkFileTree`, nếu `FOLLOW_LINKS` được bật mà **không đọc được attributes của target**, walker thử đọc `BasicFileAttributes` của **chính link**. Nếu đọc được, nó **có thể gọi `visitFile` với attrs của symlink**. Do đó không mặc định mọi broken symlink đều đi qua `visitFileFailed`.
+By the `walkFileTree` contract, if `FOLLOW_LINKS` is enabled yet **the target's attributes cannot be read**, the walker attempts to read `BasicFileAttributes` of **the link itself**. If readable, it **may call `visitFile` with the symlink's attributes**. Therefore, do not assume every broken symlink goes through `visitFileFailed`.
 
-Nếu visitor cần đếm dangling links, phải thiết kế theo **entry type, khả năng follow và policy**, không chỉ đếm exceptions.
+If a visitor needs to count dangling links, design around **entry type, followability, and policy**, rather than merely counting exceptions.
 
-## 18. Chương trình 5: vòng directory khi duyệt cây
+## 18. Program 5: Directory Cycle During Tree Traversal
 
-Lưu thành `DirectoryCycleWalkDemo.java`:
+Save as `DirectoryCycleWalkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -889,57 +889,57 @@ javac -encoding UTF-8 --release 17 DirectoryCycleWalkDemo.java
 java DirectoryCycleWalkDemo
 ```
 
-**Nhánh kỳ vọng ở provider hỗ trợ tạo symlink**:
+**Expected branch on a provider supporting symlink creation**:
 
 ```text
 defaultLinkEntries=1
 loopsDetected=1
 ```
 
-**Kết quả đã quan sát trên máy hiện tại:**
+**Observed result on the current machine:**
 
 ```text
 symlink=SKIPPED
 ```
 
-Sự khác biệt:
-- Lượt đầu không bật FOLLOW_LINKS → thấy `back` như một symbolic link entry, không đi theo vòng.
-- Lượt sau bật FOLLOW_LINKS → link `back -> ..` dẫn về `root` là ancestor. Walker phát hiện cycle và gọi `visitFileFailed`.
-- Ví dụ **chỉ** bỏ qua `FileSystemLoopException`, lỗi I/O khác được ném lại để không biến lỗi đọc dữ liệu thành một báo cáo “duyệt đầy đủ”.
+The difference:
+- The first pass has `FOLLOW_LINKS` off → sees `back` as a symbolic link entry without following into the cycle.
+- The second pass has `FOLLOW_LINKS` on → link `back -> ..` leads back to `root`, which is an ancestor. The walker detects the cycle and invokes `visitFileFailed`.
+- The example **only** skips `FileSystemLoopException`; other I/O errors are rethrown so read failures are not disguised as a "complete scan" report.
 
-### 18.1. Vì sao không bỏ qua mọi IOException?
+### 18.1. Why Not Ignore Every `IOException`?
 
-Nếu quyền bị từ chối, ổ đĩa bị ngắt hoặc directory stream hỏng, bỏ qua mọi lỗi có thể khiến chương trình lầm tưởng đã quét hết cây. Một hệ thống bảo mật/backup nên báo partial scan hoặc fail-fast theo hợp đồng.
+If permission is denied, a disk disconnects, or a directory stream fails, ignoring all errors can trick a program into thinking it scanned the entire tree. A security/backup system should report a partial scan or fail fast per contract.
 
-### 18.2. Có nên bật `FOLLOW_LINKS` mặc định cho công cụ cleanup?
+### 18.2. Should `FOLLOW_LINKS` Be Enabled by Default for Cleanup Tools?
 
-Thường không. Nếu người dùng tạo symlink trong cây được dọn và target nằm ngoài cây, việc follow links có thể đưa traversal sang nơi không định xử lý. Với một công cụ xóa tài nguyên, quyền truy cập và containment phải được phân tích kỹ hơn cả việc phát hiện cycles.
+Usually no. If a user creates a symlink in the cleaned tree whose target lies outside the tree, following links can send traversal where it was never meant to operate. For a resource-deletion tool, access permissions and containment must be analyzed even more carefully than cycle detection.
 
-## 19. Thuật toán mô phỏng graph để hiểu bản chất vòng lặp
+## 19. Graph Simulation Algorithm to Understand the Nature of Cycles
 
-Một cách học vòng tham chiếu mà không cần quyền tạo symbolic link là biểu diễn chuỗi aliases bằng `Map<String,String>`. Ví dụ:
+One way to study reference cycles without symlink creation privileges is representing an alias chain via `Map<String,String>`. Example:
 
 ```text
 short -> long -> data.txt  (regular file)
-dangling -> missing.txt   (file không có)
+dangling -> missing.txt   (file does not exist)
 a -> b -> a               (cycle)
 self -> self              (cycle)
 ```
 
-Thuật toán thường dùng:
+Typical algorithm:
 
-1. Bắt đầu ở tên yêu cầu.
-2. Ghi tên hiện tại vào `visited`.
-3. Nếu tên đã có trong `visited` → vòng trong **graph giả lập**.
-4. Nếu không có edge alias và tên là file thường đã biết → resolve thành công.
-5. Nếu không có edge alias và tên không tồn tại → missing.
-6. Nếu số bước follow vượt một giới hạn an toàn → dừng vì hop limit.
+1. Start at the requested name.
+2. Record the current name in `visited`.
+3. If the name is already in `visited` → cycle in the **simulated graph**.
+4. If there is no alias edge and the name is a known regular file → resolved successfully.
+5. If there is no alias edge and the name does not exist → missing.
+6. If the number of follow steps exceeds a safety limit → stop for hop limit.
 
-**Đây là mô hình kiến thức, không phải một resolver filesystem production**. Filesystem thật có Path components, relative targets, directory symlinks, normalization khác nhau theo provider, permissions, mount points và khả năng đổi dữ liệu đồng thời.
+**This is a conceptual learning model, not a production filesystem resolver**. Real filesystems have `Path` components, relative targets, directory symlinks, provider-specific normalization, permissions, mount points, and concurrent data changes.
 
-## 20. Chương trình 6: mô phỏng cycle/missing/hop limit mà không cần symbolic links
+## 20. Program 6: Simulating Cycle/Missing/Hop Limit Without Symbolic Links
 
-Lưu thành `LinkGraphSimulationDemo.java`:
+Save as `LinkGraphSimulationDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -990,7 +990,7 @@ javac -encoding UTF-8 --release 17 LinkGraphSimulationDemo.java
 java LinkGraphSimulationDemo
 ```
 
-Stdout **đã biên dịch và kiểm thử độc lập, không cần quyền symbolic link**:
+Stdout **independently compiled and tested, requiring no symbolic link permissions**:
 
 ```text
 chain=RESOLVED:data.txt
@@ -1001,63 +1001,63 @@ limit=HOP_LIMIT
 missingEntry=MISSING:unknown
 ```
 
-### 20.1. Giải thích
+### 20.1. Explanation
 
-- `short -> long -> data.txt` gặp một tên trong tập file hiện hữu, nên trả `RESOLVED:data.txt`.
-- `dangling -> missing.txt` kết thúc ở tên không phải link và không có file giả lập, nên trả `MISSING:missing.txt`.
-- `a -> b -> a` lần thứ hai gặp `a`, có vòng.
-- `self -> self` gặp lại tên `self` ngay bước kế tiếp.
-- `hopLimit=1` chỉ cho follow một liên kết, nhưng chuỗi short → long → data cần hai bước, nên trả `HOP_LIMIT`.
-- `unknown` không có alias edge và không nằm trong tập files, nên `MISSING:unknown`.
+- `short -> long -> data.txt` hits a name in the existing-files set, returning `RESOLVED:data.txt`.
+- `dangling -> missing.txt` ends at a non-link name absent from simulated files, returning `MISSING:missing.txt`.
+- `a -> b -> a` encounters `a` a second time, forming a cycle.
+- `self -> self` hits `self` again on the very next step.
+- `hopLimit=1` permits following only one link, whereas the `short -> long -> data` chain needs two steps, returning `HOP_LIMIT`.
+- `unknown` has no alias edge and is not in `files`, yielding `MISSING:unknown`.
 
-### 20.2. Phân biệt CYCLE với HOP_LIMIT
+### 20.2. Distinguishing `CYCLE` from `HOP_LIMIT`
 
-Không phải cứ vượt giới hạn follow links là chứng minh có vòng. Có thể có **chuỗi dài nhưng không chu kỳ**, hoặc provider áp đặt giới hạn số link thấp hơn chiều dài chuỗi. Vì thế trạng thái `HOP_LIMIT` khác với `CYCLE`.
+Exceeding the follow-links limit does not automatically prove a cycle. There can be a **long non-cyclic chain**, or a provider may impose a link limit lower than the chain length. Thus `HOP_LIMIT` is a distinct state from `CYCLE`.
 
-Ngược lại, một vòng có thể được phát hiện sớm bằng tập visited khi graph đơn giản có các node/tên ổn định. Dùng một hạn mức hop vẫn là một cơ chế **phòng vệ về tài nguyên**, không phải phép chứng minh không có vòng trong filesystem thật.
+Conversely, a cycle can be detected early via a `visited` set in simple graphs with stable nodes/names. Enforcing a hop limit remains a **resource-protection safeguard**, not proof of cycle absence in a real filesystem.
 
-### 20.3. Có nên áp dụng nguyên thuật toán này cho đường dẫn thật?
+### 20.3. Should This Algorithm Be Applied Directly to Real Paths?
 
-Không trực tiếp. Nếu ứng dụng phải giải chuỗi symlinks thật, còn phải xử lý:
-- Target relative từ parent của từng link.
-- Link nằm tại một **directory component**, không chỉ final filename.
-- Tên khác nhau có thể trỏ cùng directory/file.
-- `..` đi sau symbolic component có semantics khác lexical normalize.
-- Race giữa `isSymbolicLink` và `readSymbolicLink`.
-- Permission, file store, provider và khả năng hỗ trợ.
-- Chuỗi dài hoặc thay đổi liên tục.
+Not directly. If an application must resolve real symlink chains, it must also handle:
+- Relative targets from each link's parent.
+- Links sitting at a **directory component**, not only the final filename.
+- Different names pointing to the same directory/file.
+- `..` following a symbolic component having different semantics from lexical `normalize`.
+- Races between `isSymbolicLink` and `readSymbolicLink`.
+- Permissions, file stores, providers, and capability support.
+- Long or continuously changing chains.
 
-Dùng API có sẵn như `Path.toRealPath()`, `Files.readAttributes` và `Files.walkFileTree` khi phù hợp; nếu cần giải theo policy bảo mật đặc biệt, phải thiết kế và kiểm thử trên provider mục tiêu, không tự quảng cáo Map-based resolver là secure filesystem resolver.
+Use built-in APIs like `Path.toRealPath()`, `Files.readAttributes`, and `Files.walkFileTree` when suitable; if resolution under special security policies is required, design and test on the target provider, never advertising a `Map`-based resolver as a secure filesystem resolver.
 
-## 21. Vì sao vòng tham chiếu chưa chắc là một entry “không tồn tại”?
+## 21. Why Is a Reference Cycle Not Necessarily a "Non-Existent" Entry?
 
-Trong vòng `a -> b -> a`, các **directory entries `a` và `b` đều có thể tồn tại**. Điều thất bại là **quá trình follow để tìm final file**.
+In the cycle `a -> b -> a`, **both directory entries `a` and `b` can exist**. What fails is **the follow process to find a final file**.
 
-Do đó:
-- `Files.exists(a, NOFOLLOW_LINKS)` có thể là true.
-- `Files.isSymbolicLink(a)` có thể là true.
-- `Files.readSymbolicLink(a)` có thể trả `b`.
-- `Files.exists(a)` có thể trả false nếu provider không phân giải được, nhưng đó không phải chẩn đoán đặc thù vòng.
-- `a.toRealPath()` có thể ném IOException, với loại cụ thể tùy provider.
+Therefore:
+- `Files.exists(a, NOFOLLOW_LINKS)` can be `true`.
+- `Files.isSymbolicLink(a)` can be `true`.
+- `Files.readSymbolicLink(a)` can return `b`.
+- `Files.exists(a)` can return `false` if the provider cannot resolve it, yet that is not a cycle-specific diagnosis.
+- `a.toRealPath()` can throw `IOException`, with the specific type depending on the provider.
 
-Đừng viết logic “nếu `!Files.exists(a)` thì xóa a” khi chưa phân biệt entry, target và quyền sửa link.
+Do not write logic like "if `!Files.exists(a)` then delete `a`" without distinguishing the entry, target, and link-modification permissions.
 
-## 22. Điều gì xảy ra khi link được sửa hay đích được tạo sau?
+## 22. What Happens When a Link Is Fixed or the Target Is Created Later?
 
-Một symlink không tự nhớ “đã từng bị broken”. Khi target xuất hiện đúng đường dẫn, link có thể bắt đầu hoạt động. Khi target biến mất, link có thể lại hỏng. Khi entry bị thay, raw target có thể thay đổi.
+A symlink does not remember "having once been broken." When the target appears at the right path, the link can begin working. When the target disappears, the link can break again. When the entry is replaced, its raw target can change.
 
 ```text
-T0: shortcut -> future.txt; future.txt chưa có   → không follow được
-T1: tạo future.txt                               → follow được
-T2: xóa future.txt                               → lại không follow được
-T3: tạo future.txt với dữ liệu khác               → follow tới object mới
+T0: shortcut -> future.txt; future.txt absent   → cannot follow
+T1: create future.txt                           → can follow
+T2: delete future.txt                           → cannot follow again
+T3: create future.txt with different data       → follows to new object
 ```
 
-**Bài học về identity:** symlink bám theo **đường dẫn**, không giữ một danh tính bất biến cho object được trỏ tới ở T1. Vì thế link “latest/current” có thể thay file đích khi tên được cập nhật, và ứng dụng phải kiểm soát version/authorization.
+**Identity lesson:** a symlink tracks a **path**, rather than holding an immutable identity bond to the object pointed to at T1. Thus a "latest/current" link can switch target files when the name is updated, and the application must enforce version/authorization checks.
 
-### 22.1. Vì sao không sửa target liên tục bằng check-and-use?
+### 22.1. Why Not Fix Changing Targets with Check-and-Use?
 
-Một chương trình dùng:
+A program using:
 
 ```java
 if (Files.exists(link)) {
@@ -1065,17 +1065,17 @@ if (Files.exists(link)) {
 }
 ```
 
-Đây là snippet, **không bảo đảm** lần đọc thành công. Đích có thể bị xóa hoặc link bị thay giữa check và read. Hãy xử lý IOException tại `readString` và giữ quyền filesystem phù hợp. Với dữ liệu nhạy cảm, có thể cần một thiết kế mở file dựa trên directory handle hoặc cơ chế khác để giảm TOCTOU.
+is a snippet that **does not guarantee** the read succeeds. The target can be deleted or the link swapped between check and read. Handle `IOException` at `readString` and maintain appropriate filesystem permissions. For sensitive data, a file-opening design based on directory handles or similar mechanisms may be needed to reduce TOCTOU.
 
-### 22.2. Link target có thể xuất hiện với loại khác
+### 22.2. A Link Target Can Appear with a Different Type
 
-Một đường dẫn trước đó là regular file có thể bị xóa rồi thay bằng **directory** hoặc entry khác. Một symlink có thể vẫn follow đến path đó, nhưng thao tác `Files.readString` trên directory có thể thất bại. **“Target tồn tại” không đồng nghĩa “target là regular file và phù hợp với thao tác”.**
+A path that was previously a regular file can be deleted and replaced with a **directory** or another entry type. A symlink can still follow to that path, yet `Files.readString` on a directory will fail. **"Target exists" does not mean "target is a regular file suitable for the operation."**
 
-Khi loại tài nguyên quan trọng, đọc attributes và kiểm tra `isRegularFile`/`isDirectory` theo policy; xử lý race sau khi kiểm tra.
+When resource type matters, read attributes and check `isRegularFile`/`isDirectory` per policy; handle races occurring after the check.
 
-## 23. Chương trình 7: hard link còn sau khi xóa tên đầu tiên
+## 23. Program 7: A Hard Link Remains After Deleting the First Name
 
-Lưu thành `HardLinkNotDanglingDemo.java`:
+Save as `HardLinkNotDanglingDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -1115,7 +1115,7 @@ javac -encoding UTF-8 --release 17 HardLinkNotDanglingDemo.java
 java HardLinkNotDanglingDemo
 ```
 
-Stdout **đã kiểm thử trên máy hỗ trợ hard link**:
+Stdout **verified on a machine supporting hard links**:
 
 ```text
 sameBefore=true
@@ -1124,72 +1124,72 @@ hardStillExists=true
 hardContent=STILL HERE
 ```
 
-Nếu provider/quyền không cho tạo hard link, demo in:
+If the provider/permissions disallow creating hard links, the demo prints:
 
 ```text
 hardLink=SKIPPED
 ```
 
-Kết quả nhấn mạnh một điểm nền tảng: **xóa một hard-link name** không tạo ra dangling link theo nghĩa symbolic link. Nó chỉ xóa một directory entry, còn hard-link name khác vẫn tham chiếu file object. Khi mọi tên cuối đều bị xóa, việc thu hồi tài nguyên phụ thuộc hệ điều hành/file handles.
+The result emphasizes a foundational point: **deleting a hard-link name** does not create a dangling link in the symbolic-link sense. It only deletes one directory entry, while the remaining hard-link name still references the file object. Once the very last name is deleted, resource reclamation depends on the OS and open file handles.
 
-### 23.1. Có nên dùng hard link để thay symbolic link tránh dangling?
+### 23.1. Should Hard Links Replace Symbolic Links to Avoid Dangling?
 
-Không tự động. Hai loại có tính chất nghiệp vụ khác:
-- Hard link yêu cầu file có sẵn, thường cùng filesystem và không portable với directory.
-- Symbolic link có thể trỏ qua file stores và có thể mang đích chưa tồn tại.
-- Hard link bám **object**, symbolic link bám **target path**.
-- Hard link không thích hợp nếu bạn muốn alias “latest” theo một tên đích được thay thế bằng file mới.
+Not automatically. The two types have different business properties:
+- Hard links require an existing file, usually the same filesystem, and are not portable for directories.
+- Symbolic links can point across file stores and carry targets that do not yet exist.
+- Hard links bind to the **object**, whereas symbolic links bind to the **target path**.
+- Hard links are unsuitable if you want a "latest" alias tracking a target name that gets replaced with a new file.
 
-Nếu ứng dụng cần theo version bằng tên, symlink có thể đúng hơn, nhưng phải quản lý broken states và quyền truy cập. Nếu cần cùng file identity, hard link có thể phù hợp khi provider hỗ trợ.
+If an application needs to track versions by name, symlinks may fit better, provided broken states and access permissions are managed. If identical file identity is required, hard links may fit when supported by the provider.
 
-## 24. Những hạn chế của quyền và file-system provider
+## 24. Permission and File-System Provider Limitations
 
-### 24.1. Vì sao Java code đúng mà vẫn không tạo được symlink?
+### 24.1. Why Can Valid Java Code Still Fail to Create Symlinks?
 
-`Files.createSymbolicLink` là API chuẩn, nhưng thao tác cần **hệ điều hành/provider cho phép**. Trên một số Windows, tạo symbolic link có thể yêu cầu quyền, chính sách hệ thống hoặc môi trường cấu hình tương ứng. Provider khác có thể không hỗ trợ symlink.
+`Files.createSymbolicLink` is a standard API, yet the operation requires **OS/provider permission**. On some Windows setups, creating symbolic links may require specific privileges, system policies, or environment configuration. Other providers may not support symlinks at all.
 
-Do đó:
-- `UnsupportedOperationException` cho biết optional operation không được hỗ trợ theo provider.
-- `IOException` có thể mô tả lỗi tạo link, quyền, tên đã có hoặc điều kiện khác.
-- `SecurityException` có thể phản ánh chính sách bảo mật.
-- Một **test demo** có thể báo `SKIPPED` khi không thể tạo link.
-- Một **dịch vụ production** không nên nuốt mọi IOException rồi âm thầm coi thao tác đã thành công.
+Therefore:
+- `UnsupportedOperationException` indicates the optional operation is not supported by the provider.
+- `IOException` can describe link-creation failure, permission issues, existing names, or other conditions.
+- `SecurityException` can reflect a security policy.
+- A **demo test** can report `SKIPPED` when unable to create links.
+- A **production service** must not swallow every `IOException` and silently treat the operation as successful.
 
-### 24.2. Cần test ở đâu?
+### 24.2. Where Must Testing Be Done?
 
-Nếu ứng dụng thật phải quản lý symbolic links, hãy kiểm thử trên:
-- OS/version được sản phẩm hỗ trợ.
-- File store/provider thực sẽ dùng, gồm network mounts nếu có.
-- Quyền của **tài khoản chạy dịch vụ**, không chỉ tài khoản admin phát triển.
-- Tình huống target missing, chain dài, directory loop, quyền bị từ chối.
-- Cùng quy tắc relative path sau khi move/rename.
-- Cleanup/recovery khi thao tác chỉ hoàn thành một phần.
+If a real application must manage symbolic links, test on:
+- OS/versions supported by the product.
+- The actual file stores/providers to be used, including network mounts if any.
+- Permissions of **the service runtime account**, not just a developer's admin account.
+- Scenarios with missing targets, long chains, directory loops, and denied permissions.
+- Relative path rules after move/rename.
+- Cleanup/recovery when an operation only partially completes.
 
-Một chương trình in `symlink=SKIPPED` vẫn **biên dịch và thoát bình thường**; nhưng nó không chứng minh các nhánh symlink-supported hoạt động trên môi trường đó.
+A program printing `symlink=SKIPPED` still **compiles and exits cleanly**, yet it does not prove symlink-supported branches work in that environment.
 
-### 24.3. Không làm yếu bảo mật máy chỉ để test
+### 24.3. Do Not Weaken Machine Security Just to Test
 
-Không khuyến khích vô hiệu hóa protections hoặc cấp quyền không cần thiết trên máy làm việc thật. Dùng một CI/container/test VM có capability phù hợp hoặc để quản trị viên cấp quyền theo chính sách tổ chức khi yêu cầu.
+Disabling protections or granting unnecessary privileges on a real workstation is discouraged. Use a CI runner, container, or test VM with appropriate capabilities, or have administrators grant permissions per organizational policy when required.
 
-## 25. Phân biệt vòng link với vòng thư mục trong `walkFileTree`
+## 25. Distinguishing Link Cycles from Directory Loops in `walkFileTree`
 
-Có thể có một chuỗi `a -> b -> a` không chứa directory ancestor đã duyệt, và có thể có một link `branch/back -> ..` trỏ về root đang duyệt. Cả hai khiến việc follow gặp vấn đề, nhưng **cách API báo lỗi có thể khác**.
+You can have an `a -> b -> a` chain involving no traversed directory ancestor, and you can have a `branch/back -> ..` link pointing back to the root being walked. Both cause following to fail, yet **how APIs report errors can differ**.
 
-| Tình huống | API kiểm tra phù hợp | Kết quả nên dự liệu |
+| Situation | Appropriate inspection API | Expected outcome |
 | --- | --- | --- |
-| `a -> b -> a` ở final filename | `readSymbolicLink` để xem raw links; `toRealPath` để thử final target | Không phân giải được, IOException theo provider |
-| Directory `back -> ancestor` khi walker bật FOLLOW_LINKS | `Files.walkFileTree` + `visitFileFailed` | `FileSystemLoopException` theo hợp đồng traversal |
-| Target của link bị xóa | `readAttributes(..., NOFOLLOW_LINKS)`, `toRealPath` | Entry còn; target missing hoặc I/O |
-| Link trỏ ra ngoài allowed root | `toRealPath`/authorization theo policy | Có thể resolve thành công nhưng bị từ chối quyền |
-| Chuỗi link quá dài | Provider/JDK path resolution | Có thể IOException hoặc giới hạn nội bộ; không mặc định là cycle |
+| `a -> b -> a` at final filename | `readSymbolicLink` to inspect raw links; `toRealPath` to test final target | Unresolvable; provider-dependent `IOException` |
+| Directory `back -> ancestor` with walker `FOLLOW_LINKS` on | `Files.walkFileTree` + `visitFileFailed` | `FileSystemLoopException` per traversal contract |
+| Link's target deleted | `readAttributes(..., NOFOLLOW_LINKS)`, `toRealPath` | Entry remains; target missing or I/O error |
+| Link pointing outside allowed root | `toRealPath`/authorization per policy | May resolve successfully yet be denied by permissions |
+| Excessively long link chain | Provider/JDK path resolution | Possible `IOException` or internal limit; not necessarily a cycle |
 
-**Không dùng tên exception làm bằng chứng duy nhất để phân biệt toàn bộ các tình huống.** Mô hình quyền, loại operation, raw link entries và trạng thái filesystem mới xác định ý nghĩa thực tế.
+**Do not use exception names as the sole evidence to distinguish all scenarios.** The permission model, operation type, raw link entries, and filesystem state together determine the real meaning.
 
-## 26. Bảo mật: broken links, vòng lặp và traversal không thay được kiểm soát quyền
+## 26. Security: Broken Links, Cycles, and Traversal Do Not Replace Access Control
 
-### 26.1. Symlink có thể trỏ ra khỏi root đã cho phép
+### 26.1. A Symlink Can Point Outside the Allowed Root
 
-Giả sử ứng dụng chỉ được đọc dưới `/srv/app/uploads`, nhưng user có thể tạo `uploads/shortcut -> /srv/private`. Lexical path `uploads/shortcut/file.txt` nằm dưới root, nhưng real target có thể ở ngoài.
+Suppose an application is only allowed to read under `/srv/app/uploads`, yet a user can create `uploads/shortcut -> /srv/private`. Lexical path `uploads/shortcut/file.txt` lies under root, yet the real target may be outside.
 
 ```java
 Path realBase = allowedRoot.toRealPath();
@@ -1199,34 +1199,34 @@ if (!realTarget.startsWith(realBase)) {
 }
 ```
 
-Đây là snippet trong method có biến `allowedRoot`/`candidate` và xử lý IOException. Nó **kiểm tra real containment ở thời điểm gọi**, không phải phép bảo mật hoàn chỉnh nếu attacker có quyền đổi filesystem trong thời gian check-use.
+This is a snippet inside a method with `allowedRoot`/`candidate` variables and `IOException` handling. It **checks real containment at call time**, not a complete security measure if an attacker has permission to alter the filesystem between check and use.
 
-### 26.2. TOCTOU: link có thể bị đổi giữa kiểm tra và mở tệp
+### 26.2. TOCTOU: A Link Can Be Swapped Between Inspection and File Open
 
-Ví dụ:
+Example:
 
 ```text
-T1: kiểm tra shortcut -> safe.txt
-T2: tác nhân có quyền sửa shortcut để trỏ tới secret.txt
-T3: ứng dụng mở shortcut
+T1: check shortcut -> safe.txt
+T2: authorized actor modifies shortcut to point to secret.txt
+T3: application opens shortcut
 ```
 
-Ngay cả `toRealPath` trước đó cũng không tự bảo đảm một open sau đó **không đi tới object khác**. Cần:
-- Thư mục cha và root có ownership/permissions đáng tin.
-- Không cho tác nhân không tin cậy đổi symlink entries khi có thao tác nhạy cảm.
-- Xem xét directory-handle-relative APIs như `SecureDirectoryStream` khi provider hỗ trợ.
-- Giới hạn quyền tiến trình chạy ứng dụng.
-- Có authorization theo người dùng/tài liệu riêng; path containment không thay role/ACL checks.
+Even `toRealPath` beforehand does not guarantee a subsequent open **will not reach a different object**. Required measures:
+- Trusted ownership/permissions on parent directories and root.
+- Do not let untrusted actors modify symlink entries during sensitive operations.
+- Consider directory-handle-relative APIs like `SecureDirectoryStream` when supported by the provider.
+- Limit privileges of the application process.
+- Enforce user/document-level authorization separately; path containment does not replace role/ACL checks.
 
-### 26.3. Bảo vệ công cụ cleanup và backup
+### 26.3. Protecting Cleanup and Backup Tools
 
-Nếu đi qua cây để xóa file hoặc backup, việc bật `FOLLOW_LINKS` có thể làm walker chạm directory ngoài root hoặc gặp vòng. Đối với cleanup, thường nên **không theo symbolic links**, xử lý trực tiếp entry link khi cần và xác nhận phạm vi được phép.
+When walking a tree to delete files or perform backups, enabling `FOLLOW_LINKS` can cause the walker to touch directories outside root or hit cycles. For cleanup, usually **do not follow symbolic links**, handle link entries directly when needed, and verify the authorized scope.
 
-**Chú ý:** trong `Files.walkFileTree`, việc không follow links là mặc định, nhưng không tự tạo snapshot hoặc bảo vệ mọi race. Nếu source tree có thể bị sửa đồng thời, từng thao tác đọc/copy/delete vẫn cần policy và exception handling.
+**Note:** in `Files.walkFileTree`, not following links is the default, yet it does not create a snapshot or prevent all races. If the source tree can be modified concurrently, individual read/copy/delete operations still require policies and exception handling.
 
-## 27. Thiết kế một API chẩn đoán link rõ hợp đồng
+## 27. Designing a Link-Diagnosis API with a Clear Contract
 
-Thay vì một hàm `boolean isBroken(Path p)` mơ hồ, hãy dùng kết quả biểu đạt trạng thái:
+Instead of an ambiguous `boolean isBroken(Path p)` function, use a result expressing the state:
 
 ```java
 enum LinkStatus {
@@ -1240,237 +1240,237 @@ enum LinkStatus {
 }
 ```
 
-Đây là **snippet enum**, không phải một ứng dụng chạy độc lập. Ý nghĩa các trạng thái phải được document kỹ:
+This is an **enum snippet**, not a standalone runnable application. State meanings must be thoroughly documented:
 
-- `NOT_FOUND`: entry được xác minh không tồn tại tại thời điểm đọc.
-- `NOT_SYMLINK`: entry tồn tại nhưng không phải symlink.
-- `RESOLVED`: symlink được follow thành công ở thời điểm kiểm tra.
-- `TARGET_MISSING`: metadata link có nhưng target theo path không tìm thấy.
-- `LOOP_OR_HOP_ERROR`: lỗi giải link do vòng/giới hạn, có bằng chứng thích hợp.
-- `ACCESS_DENIED`: quyền không cho xác minh hoặc đọc.
-- `UNKNOWN_IO`: những lỗi còn lại chưa thể phân loại.
+- `NOT_FOUND`: entry verified non-existent at the time of read.
+- `NOT_SYMLINK`: entry exists but is not a symlink.
+- `RESOLVED`: symlink followed successfully at check time.
+- `TARGET_MISSING`: link metadata exists, yet the target at the path was not found.
+- `LOOP_OR_HOP_ERROR`: link resolution failed due to a cycle/limit, with appropriate evidence.
+- `ACCESS_DENIED`: permissions forbid verification or reading.
+- `UNKNOWN_IO`: remaining unclassifiable errors.
 
-### 27.1. Phân biệt API dùng để hiển thị với API dùng để quyết định quyền
+### 27.1. Distinguish Display APIs from Authorization APIs
 
-Một UI quản trị có thể chấp nhận `UNKNOWN_IO` và hiển thị “chưa xác minh được”. Nhưng code thực sự **đọc/ghi/xóa file** cần thực hiện thao tác có kiểm soát và xử lý IOException của thao tác đó.
+An admin UI can accept `UNKNOWN_IO` and display "could not verify." However, code that actually **reads/writes/deletes files** must perform controlled operations and handle `IOException` on the operation itself.
 
-Đừng lưu kết quả `RESOLVED` như một “chứng chỉ” mà mọi thao tác sau đều tin tưởng. Link có thể đổi theo thời gian.
+Do not cache a `RESOLVED` result as a "certificate" that all later operations blindly trust. Links can change over time.
 
-### 27.2. Đừng để debug endpoint lộ raw paths
+### 27.2. Do Not Let Debug Endpoints Leak Raw Paths
 
-`readSymbolicLink` có thể trả path tới cấu trúc nội bộ. Khi log lỗi:
-- Giữ thông tin đủ chẩn đoán trong log có kiểm soát.
-- Không gửi full path máy chủ, thông tin user riêng hoặc stack trace thô cho client.
-- Dùng ID/tên tương đối đã được sanitize trong response công khai khi cần.
+`readSymbolicLink` can return paths pointing to internal structures. When logging errors:
+- Keep sufficient diagnostic detail in controlled logs.
+- Do not send full server paths, private user info, or raw stack traces to clients.
+- Use sanitized IDs/relative names in public responses when needed.
 
-## 28. Lỗi thường gặp và cách sửa
+## 28. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách tiếp cận đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| `!Files.exists(link)` → kết luận entry đã mất | Dangling link có thể còn entry | `NOFOLLOW_LINKS` và attributes |
-| Nghĩ `exists` và `notExists` luôn đảo nhau | Cả hai có thể false khi không biết | Thiết kế trạng thái UNKNOWN |
-| Nghĩ `readSymbolicLink` phải follow được target | Method chỉ đọc raw target | Dùng `toRealPath` khi cần final target |
-| Coi `isSymbolicLink==false` là regular file | Có nhiều loại entry/lỗi | `BasicFileAttributes` |
-| Nghĩ `normalize` phát hiện broken/loop | Nó chỉ xử lý lexical path | I/O metadata và resolution |
-| Nhầm relative target dựa vào CWD | Relative dựa vào thư mục link | `link.getParent().resolve(rawTarget)` |
-| Chỉ move link rồi tin raw relative target vẫn đúng | Parent thay đổi | Tính lại target sau move |
-| Nghĩ link chỉ đứt một lần vĩnh viễn | Target có thể xuất hiện lại | Kiểm tra trạng thái hiện tại |
-| Nghĩ hard link thành dangling khi tên đầu tiên bị xóa | Hard link là tên độc lập tới file | Phân biệt hard vs symlink |
-| Nghĩ mọi vòng đều báo `FileSystemLoopException` từ mọi API | API/provider có thể khác | Nêu rõ trường hợp walker FOLLOW_LINKS |
-| Bật `FOLLOW_LINKS` không xét ancestor | Có loop và thoát root | Policy symlink, exception handling |
-| Chỉ đếm `visitFileFailed` để tìm mọi broken symlinks | Walker có thể fallback attrs của link | Kiểm tra entry/attrs riêng |
-| Nuốt mọi IOException và gọi là “link missing” | Có thể thiếu quyền/I/O khác | Phân loại nguyên nhân |
-| Tự giải link bằng Map rồi dùng như sandbox | Bỏ qua directory links/races | API filesystem đúng ngữ cảnh |
-| Không giới hạn chuỗi link tự kiểm tra | Có thể tốn tài nguyên | Hop limit + cycle detection trong graph |
-| Thấy HOP_LIMIT và báo chắc chắn CYCLE | Chuỗi có thể dài không vòng | Hai trạng thái riêng |
-| Dùng `toRealPath(NOFOLLOW_LINKS)` để lấy final target | Không theo symbolic links | `toRealPath()` nếu muốn follow |
-| Tin `Path.equals` là cùng file identity | Chỉ so biểu diễn Path | `Files.isSameFile` khi cần |
-| Đọc/mở sau `exists` và không catch IOException | TOCTOU | Xử lý lỗi ở thao tác thực |
-| Xóa “broken” link không xác minh ownership | Có thể xóa nhầm entry của user khác | Phạm vi/ủy quyền và race policy |
-| Dùng code `Path.of` với target Java 7 | API này từ Java 11 | Java 7 dùng `Paths.get` |
-| Ghi test SKIPPED thành PASS của symlink branch | Chưa thực thi nhánh thật | CI có capability, báo rõ |
-| Dùng symlink như backup độc lập | Chỉ là alias đường dẫn | Copy/snapshot/version riêng |
+| `!Files.exists(link)` → conclude entry is gone | Dangling link may still have an entry | `NOFOLLOW_LINKS` and attributes |
+| Thinking `exists` and `notExists` are always opposites | Both can be `false` when unknown | Design an `UNKNOWN` state |
+| Thinking `readSymbolicLink` must be able to follow the target | Method only reads the raw target | Use `toRealPath` when final target is needed |
+| Treating `isSymbolicLink==false` as a regular file | Many entry types/errors exist | `BasicFileAttributes` |
+| Thinking `normalize` detects broken links or loops | It only processes lexical paths | Metadata I/O and resolution |
+| Confusing relative target base as CWD | Relative is based on the link's directory | `link.getParent().resolve(rawTarget)` |
+| Moving only the link and trusting raw relative target stays right | Parent changed | Recompute target after move |
+| Thinking a link breaks permanently once broken | Target can reappear later | Check current state |
+| Thinking hard links become dangling when the first name is deleted | Hard links are independent names to the file | Distinguish hard vs symlink |
+| Thinking every loop throws `FileSystemLoopException` from every API | APIs/providers may differ | Specify the `walkFileTree` `FOLLOW_LINKS` case |
+| Enabling `FOLLOW_LINKS` without considering ancestors | Loops and escaping root | Symlink policy, exception handling |
+| Counting only `visitFileFailed` to find all broken symlinks | Walker may fall back to link attrs | Check entries/attrs separately |
+| Swallowing all `IOException`s and calling it "link missing" | Could be permission or other I/O error | Classify causes |
+| Resolving links via `Map` and using it as a sandbox | Ignores directory links/races | Context-appropriate filesystem APIs |
+| Not bounding manual link-chain checks | Can waste resources | Hop limit + cycle detection in graphs |
+| Seeing `HOP_LIMIT` and definitely reporting `CYCLE` | Chain may be long without a cycle | Two distinct states |
+| Using `toRealPath(NOFOLLOW_LINKS)` to get the final target | Does not follow symbolic links | `toRealPath()` when following is desired |
+| Trusting `Path.equals` for same file identity | Only compares `Path` representation | `Files.isSameFile` when needed |
+| Reading/opening after `exists` without catching `IOException` | TOCTOU | Handle errors on the actual operation |
+| Deleting "broken" links without verifying ownership | May delete another user's entry by mistake | Scope/authorization and race policy |
+| Using `Path.of` in code targeting Java 7 | This API is from Java 11 | Java 7 uses `Paths.get` |
+| Recording `SKIPPED` test as `PASS` for symlink branch | Real branch never executed | CI with capability, report accurately |
+| Using symlinks as independent backups | Merely a path alias | Separate copy/snapshot/versioning |
 
-## 29. Ma trận kiểm thử đề xuất
+## 29. Recommended Test Matrix
 
-Một bộ kiểm thử chẩn đoán symbolic link nên có cả **kết quả thành công** và **kết quả không xác định**:
+A symbolic-link diagnostic test suite should cover both **successful** and **indeterminate** outcomes:
 
-1. Regular file bình thường: không phải symlink.
-2. Không có entry: `NoSuchFileException` từ thao tác đọc attributes.
-3. Symlink hợp lệ tới regular file cùng directory.
-4. Symlink trỏ tới target chưa tạo.
-5. Target xuất hiện sau khi link đã tạo: link bắt đầu hoạt động.
-6. Target bị xóa: link trở thành dangling.
-7. Target đổi tên: link có thể trở thành dangling.
-8. Raw target relative có `..`: được tính từ parent của link.
-9. Chỉ di chuyển link tới parent khác: ý nghĩa raw target thay đổi.
-10. Link A → B → C → regular file: chuỗi dài nhưng hợp lệ.
-11. Link A → B → A: vòng hai entry.
-12. Link self → self: vòng một entry.
-13. Directory symlink trỏ về ancestor khi walker bật `FOLLOW_LINKS`: phát hiện loop.
-14. Duyệt cùng cây khi không follow: xem link entry, không đi vòng.
-15. Permission denied ở target hoặc ancestor: không báo nhầm target missing.
-16. `Files.exists` và `Files.notExists` ở trạng thái không xác minh được: xử lý UNKNOWN.
-17. Chuỗi link rất dài nhưng không có vòng: phân biệt HOP_LIMIT với CYCLE.
-18. User có quyền đổi link/target trong lúc kiểm tra: thử nghiệm race trên môi trường được kiểm soát.
-19. Provider không hỗ trợ tạo symlink: ghi `SKIPPED/UNSUPPORTED`, không đánh dấu behavior PASS.
-20. Hard link còn sau khi xóa một tên: không phải dangling symbolic link.
-21. Cleanup: chỉ xóa resource test tự tạo, không xóa target nằm ngoài phạm vi.
-22. Quyền truy cập/tenant: link resolve thành công vẫn phải bị từ chối nếu vi phạm authorization.
-23. Khả năng theo link khi directory entries đổi liên tục: IOException được xử lý.
-24. Network filesystem hoặc provider khác: phân biệt optional operation và errors.
+1. Normal regular file: not a symlink.
+2. Absent entry: `NoSuchFileException` from attribute read.
+3. Valid symlink to a regular file in the same directory.
+4. Symlink pointing to an uncreated target.
+5. Target appearing after link creation: link starts working.
+6. Target deleted: link becomes dangling.
+7. Target renamed: link may become dangling.
+8. Relative raw target with `..`: resolved from the link's parent.
+9. Moving only the link to a different parent: raw target meaning changes.
+10. Link A → B → C → regular file: long yet valid chain.
+11. Link A → B → A: two-entry cycle.
+12. Link self → self: single-entry cycle.
+13. Directory symlink pointing to an ancestor when walker enables `FOLLOW_LINKS`: loop detected.
+14. Traversing the same tree without following: sees link entry without looping.
+15. Permission denied on target or ancestor: not misreported as target missing.
+16. `Files.exists` and `Files.notExists` in an indeterminate state: handled as `UNKNOWN`.
+17. Very long non-cyclic link chain: distinguishes `HOP_LIMIT` from `CYCLE`.
+18. User permitted to swap link/target during checks: race testing in controlled environment.
+19. Provider not supporting symlink creation: records `SKIPPED/UNSUPPORTED`, does not mark behavior `PASS`.
+20. Hard link remaining after deleting one name: not a dangling symbolic link.
+21. Cleanup: deletes only self-created test resources, never targets outside scope.
+22. Access permissions/tenant: a link resolving successfully must still be denied if authorization fails.
+23. Following links while directory entries change continuously: `IOException` handled.
+24. Network filesystems or other providers: distinguish optional operations and errors.
 
-### 29.1. Test cần tách ba lớp kết quả
+### 29.1. Tests Must Separate Three Outcome Layers
 
-- **Compile PASS:** Java source có cú pháp và API hợp lệ.
-- **Run PASS:** chương trình khởi chạy và thoát bình thường.
-- **Symlink behavior PASS:** nhánh thật đã tạo symlink và xác minh kết quả.
+- **Compile PASS:** Java source has valid syntax and APIs.
+- **Run PASS:** program launches and exits cleanly.
+- **Symlink behavior PASS:** real branch created a symlink and verified results.
 
-Một chương trình có `symlink=SKIPPED` có thể đạt hai lớp đầu nhưng **chưa đạt lớp thứ ba**. Báo cáo kiểm thử cần nói rõ điều đó.
+A program outputting `symlink=SKIPPED` may achieve the first two layers yet **has not achieved the third layer**. Test reports must state that explicitly.
 
-### 29.2. Test giả lập graph có giá trị gì?
+### 29.2. What Is the Value of Simulated Graph Tests?
 
-`LinkGraphSimulationDemo` không yêu cầu quyền tạo symlink, nên có thể chạy trên bất kỳ máy JDK 17 bình thường nào. Nó xác minh thuật toán cycle detection, missing và hop limit ở **mô hình dữ liệu**. Tuy nhiên không thay cho integration test real filesystem khi chức năng production phụ thuộc symbolic links thật.
+`LinkGraphSimulationDemo` requires no symlink creation privileges, so it runs on any ordinary JDK 17 machine. It verifies cycle detection, missing handling, and hop-limit logic at the **data-model level**. However, it does not replace real-filesystem integration tests when production features depend on real symbolic links.
 
-## 30. Bài tập thực hành và lời giải định hướng
+## 30. Practice Exercises and Guiding Solutions
 
-**Câu 1.** Khi nào symbolic link được gọi là dangling?  
-**Đáp án:** Khi entry link còn nhưng target path không phân giải được thành đối tượng đích theo hoàn cảnh đó; thường do target bị xóa/chưa tạo/đổi vị trí. Cần phân biệt với thiếu quyền hoặc lỗi I/O chưa xác minh.
+**Q1.** When is a symbolic link called dangling?  
+**Answer:** When the link entry remains, yet the target path cannot resolve to a target object under those circumstances; typically because the target was deleted, not yet created, or relocated. Must be distinguished from missing permissions or undetermined I/O errors.
 
-**Câu 2.** `Files.readSymbolicLink(link)` có yêu cầu target đang tồn tại không?  
-**Đáp án:** Không. Nó đọc raw target path của chính link.
+**Q2.** Does `Files.readSymbolicLink(link)` require the target to currently exist?  
+**Answer:** No. It reads the raw target path of the link itself.
 
-**Câu 3.** Vì sao `Files.exists(link)==false` chưa đủ để xác nhận entry link không có?  
-**Đáp án:** Mặc định theo link; target có thể mất, quyền bị chặn hoặc trạng thái không thể xác định.
+**Q3.** Why is `Files.exists(link)==false` insufficient to confirm the link entry is absent?  
+**Answer:** It follows the link by default; the target may be missing, permissions blocked, or status undetermined.
 
-**Câu 4.** Muốn kiểm tra entry có tồn tại không đi theo link, dùng gì?  
-**Đáp án:** `Files.exists(link, LinkOption.NOFOLLOW_LINKS)` hoặc tốt hơn khi cần chẩn đoán lỗi là `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)`.
+**Q4.** How do you check whether an entry exists without following links?  
+**Answer:** `Files.exists(link, LinkOption.NOFOLLOW_LINKS)` or, better when error diagnosis is needed, `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)`.
 
-**Câu 5.** `Files.exists` và `Files.notExists` có luôn là hai trạng thái đối nghịch không?  
-**Đáp án:** Không. Cả hai có thể false khi trạng thái không xác định được.
+**Q5.** Are `Files.exists` and `Files.notExists` always opposite states?  
+**Answer:** No. Both can be `false` when status cannot be determined.
 
-**Câu 6.** Có thể tạo symlink trỏ tới file chưa có không?  
-**Đáp án:** Có, nếu provider và quyền cho phép. Link có thể bắt đầu hoạt động khi target xuất hiện.
+**Q6.** Can a symlink be created pointing to a file that does not exist yet?  
+**Answer:** Yes, if the provider and permissions allow it. The link can start working once the target appears.
 
-**Câu 7.** Sau khi tạo target rồi xóa lại, raw target path trong symlink có tự đổi không?  
-**Đáp án:** Không. Symlink có thể hợp lệ, dangling rồi hợp lệ tiếp theo trạng thái filesystem.
+**Q7.** After creating the target and then deleting it again, does the raw target path inside the symlink change automatically?  
+**Answer:** No. The symlink can transition from valid to dangling and back to valid depending on filesystem state.
 
-**Câu 8.** Vòng `a -> b -> a` có làm hai entry `a` và `b` biến mất không?  
-**Đáp án:** Không. Entries vẫn có thể tồn tại; chính việc follow đến file cuối thất bại.
+**Q8.** Does the cycle `a -> b -> a` make entries `a` and `b` disappear?  
+**Answer:** No. The entries can still exist; it is following to a final file that fails.
 
-**Câu 9.** `Path.normalize()` có phát hiện vòng không?  
-**Đáp án:** Không. Nó không truy cập filesystem và không theo symlinks.
+**Q9.** Does `Path.normalize()` detect cycles?  
+**Answer:** No. It does not access the filesystem and does not follow symlinks.
 
-**Câu 10.** Khi nào `FileSystemLoopException` được tài liệu hóa rõ?  
-**Đáp án:** Khi `Files.walkFileTree` được bật `FOLLOW_LINKS` và theo link dẫn đến directory ancestor đang trong nhánh traversal.
+**Q10.** When is `FileSystemLoopException` explicitly documented?  
+**Answer:** When `Files.walkFileTree` has `FOLLOW_LINKS` enabled and following a link leads to a directory ancestor on the current traversal branch.
 
-**Câu 11.** Trong walker bật FOLLOW_LINKS, mọi broken link đều vào `visitFileFailed` đúng không?  
-**Đáp án:** Không. Khi target attrs không đọc được, walker thử attrs của link; nếu đọc được thì có thể gọi `visitFile` với link attrs.
+**Q11.** In a walker with `FOLLOW_LINKS` enabled, do all broken links enter `visitFileFailed`?  
+**Answer:** No. When target attributes cannot be read, the walker tries the link's attributes; if readable, it may call `visitFile` with the link's attributes.
 
-**Câu 12.** Vì sao phải có hop limit nếu đã dùng Set visited trong graph simulation?  
-**Đáp án:** Chuỗi có thể rất dài nhưng chưa lặp; hop limit giúp giới hạn tài nguyên. Vượt giới hạn không tự chứng minh có vòng.
+**Q12.** Why have a hop limit if a `visited` `Set` is already used in graph simulation?  
+**Answer:** A chain may be very long without repeating; a hop limit caps resources. Exceeding the limit does not by itself prove a cycle.
 
-**Câu 13.** Target relative được tính từ đâu?  
-**Đáp án:** Từ thư mục chứa symlink, không phải working directory của ứng dụng ở thời điểm đọc.
+**Q13.** Where is a relative target computed from?  
+**Answer:** From the directory containing the symlink, not the application's working directory at read time.
 
-**Câu 14.** Nếu chỉ move symlink tới thư mục mới, target relative có thể đổi ý nghĩa không?  
-**Đáp án:** Có, vì parent dùng làm gốc của raw relative target đã thay đổi.
+**Q14.** If only the symlink is moved to a new directory, can a relative target change meaning?  
+**Answer:** Yes, because the parent serving as the base for the raw relative target has changed.
 
-**Câu 15.** Hard link đến regular file có thành dangling khi xóa một hard-link name khác không?  
-**Đáp án:** Không theo cùng nghĩa symlink. Tên hard link còn vẫn tham chiếu cùng object file.
+**Q15.** Does a hard link to a regular file become dangling when another hard-link name is deleted?  
+**Answer:** Not in the symlink sense. The remaining hard-link name still references the same file object.
 
-**Câu 16.** `toRealPath(NOFOLLOW_LINKS)` có trả đường dẫn final target không?  
-**Đáp án:** Không khi nó được yêu cầu không follow symlinks; cần chọn semantics phù hợp với mục đích.
+**Q16.** Does `toRealPath(NOFOLLOW_LINKS)` return the final target's path?  
+**Answer:** No, since it is instructed not to follow symlinks; choose semantics fitting your goal.
 
-**Câu 17.** Nếu `toRealPath()` ném IOException, có thể luôn báo “target missing” không?  
-**Đáp án:** Không. Có thể loop, permission hoặc lỗi provider; phân loại theo nguyên nhân khi có thể.
+**Q17.** If `toRealPath()` throws `IOException`, can you always report "target missing"?  
+**Answer:** No. It could be a loop, permission, or provider error; classify by cause when possible.
 
-**Câu 18.** Kiểm tra link rồi mở file có chống hoàn toàn TOCTOU không?  
-**Đáp án:** Không. Directory entry/target có thể bị đổi giữa hai thời điểm.
+**Q18.** Does checking the link and then opening the file completely prevent TOCTOU?  
+**Answer:** No. Directory entries/targets can be swapped between the two moments.
 
-**Câu 19.** Một link resolve thành công có nghĩa caller đủ quyền đọc dữ liệu nghiệp vụ không?  
-**Đáp án:** Không. Còn cần authorization theo user, tenant, tài liệu và filesystem permissions.
+**Q19.** Does a link resolving successfully mean the caller has permission to read the business data?  
+**Answer:** No. Authorization by user, tenant, document, and filesystem permissions is still required.
 
-**Câu 20.** Một chương trình in `symlink=SKIPPED` có chứng minh nhánh link thật đã hoạt động không?  
-**Đáp án:** Không. Nó chỉ chứng minh chương trình xử lý môi trường không hỗ trợ quyền/capability; cần test bổ sung.
+**Q20.** Does a program printing `symlink=SKIPPED` prove the real link branch works?  
+**Answer:** No. It only proves the program handles environments lacking permissions/capabilities; additional testing is needed.
 
-### Thực hành A — Đọc raw target
+### Exercise A — Reading the Raw Target
 
-Trên môi trường có quyền tạo symlink, chạy `DanglingLinkDemo` và ghi nhận `storedTarget` trước/sau tạo/xóa target. Giải thích tại sao raw target không đổi dù `Files.exists(link)` đổi.
+In an environment with symlink creation permissions, run `DanglingLinkDemo` and observe `storedTarget` before and after creating and deleting the target. Explain why the raw target stays unchanged even though `Files.exists(link)` changes.
 
-### Thực hành B — Vòng hai link
+### Exercise B — Two-Link Cycle
 
-Chạy `TwoLinkCycleDemo` trên filesystem hỗ trợ. Thêm một link `c -> a` và thử đọc raw targets. Phân biệt **chỉ đọc metadata** với **follow link**.
+Run `TwoLinkCycleDemo` on a supporting filesystem. Add a link `c -> a` and try reading raw targets. Distinguish **metadata-only reads** from **following links**.
 
-### Thực hành C — Directory loop và visitor
+### Exercise C — Directory Loop and Visitor
 
-Chạy `DirectoryCycleWalkDemo` trên provider hỗ trợ. Đổi handler để ném lại `FileSystemLoopException`, so sánh lượt duyệt fail-fast với policy tiếp tục nhưng báo partial scan.
+Run `DirectoryCycleWalkDemo` on a supporting provider. Change the handler to rethrow `FileSystemLoopException`, comparing fail-fast traversal with a continue-and-report-partial-scan policy.
 
-### Thực hành D — Graph không có quyền symlink
+### Exercise D — Graph Without Symlink Privileges
 
-Chạy `LinkGraphSimulationDemo`, thêm `x -> y -> z -> data.txt` và kiểm tra số bước. Thêm một chuỗi dài không vòng, thử hopLimit=2 và giải thích khác biệt `HOP_LIMIT`/`CYCLE`.
+Run `LinkGraphSimulationDemo`, add `x -> y -> z -> data.txt`, and check step counts. Add a long acyclic chain, test `hopLimit=2`, and explain the difference between `HOP_LIMIT` and `CYCLE`.
 
-### Thực hành E — Chẩn đoán thiếu entry
+### Exercise E — Diagnosing Missing Entries
 
-Chạy `LinkStateInspectorDemo`; in trạng thái trước khi tạo `ordinary.txt`, sau khi tạo và sau khi xóa. Chỉ trong thư mục tạm mà chương trình sở hữu.
+Run `LinkStateInspectorDemo`; print states before creating `ordinary.txt`, after creation, and after deletion. Operate only inside the program-owned temporary directory.
 
-### Thực hành F — Relative targets
+### Exercise F — Relative Targets
 
-Chạy `LinkPathSemanticsDemo`. Thay raw target thành `../../shared/report.txt` rồi tính kết quả khi link ở hai thư mục khác nhau. Đừng nối string bằng ký tự `/` để xây native Path.
+Run `LinkPathSemanticsDemo`. Change the raw target to `../../shared/report.txt` and compute results when the link resides in two different directories. Do not concatenate strings with `/` to build native `Path`s.
 
-### Thực hành G — Hard vs symlink
+### Exercise G — Hard vs Symlink
 
-Chạy `HardLinkNotDanglingDemo` và so sánh với `DanglingLinkDemo`. Viết ngắn sự khác nhau giữa xóa một directory entry và làm hỏng target path.
+Run `HardLinkNotDanglingDemo` and compare it with `DanglingLinkDemo`. Write a brief note on the difference between deleting one directory entry and breaking a target path.
 
-### Thực hành H — Trạng thái UNKNOWN
+### Exercise H — `UNKNOWN` State
 
-Thiết kế `enum` có `ENTRY_MISSING`, `TARGET_MISSING`, `RESOLVED`, `UNKNOWN_IO` và `LOOP`. Đảm bảo các lỗi quyền/I/O không bị lẫn vào `TARGET_MISSING`.
+Design an `enum` containing `ENTRY_MISSING`, `TARGET_MISSING`, `RESOLVED`, `UNKNOWN_IO`, and `LOOP`. Ensure permission/I/O errors are never conflated into `TARGET_MISSING`.
 
-### Thực hành I — Không theo link khi xóa
+### Exercise I — Not Following Links on Cleanup
 
-Dựng một cây tạm có symlink trỏ ra một thư mục tạm riêng; viết visitor chỉ liệt kê entries mà **không** theo link. Xác minh không mở/đụng file ngoài cây. Không dùng ví dụ này trực tiếp để xóa dữ liệu người dùng.
+Build a temporary tree with a symlink pointing out to a separate temporary directory; write a visitor that lists entries **without** following links. Verify no files outside the tree are opened or touched. Do not use this example directly to delete user data.
 
-### Thực hành J — TOCTOU và bảo mật
+### Exercise J — TOCTOU and Security
 
-Lập bảng hai attacker models: (1) caller chỉ gửi tên file nhưng không được phép sửa filesystem; (2) caller được phép đổi symlink trong vùng upload. Giải thích vì sao kiểm tra `toRealPath` trước rồi mở file là **rủi ro khác nhau** giữa hai mô hình và có thể cần handle-relative ops.
+Tabulate two attacker models: (1) the caller only submits filenames and cannot modify the filesystem; (2) the caller can modify symlinks in the upload area. Explain why checking `toRealPath` before opening a file carries **different risks** in the two models and may require handle-relative operations.
 
-## 31. Checklist trước khi triển khai một link inspector
+## 31. Pre-Deployment Checklist for a Link Inspector
 
-1. Root và Path do ai kiểm soát?
-2. Bạn cần xem **entry link** hay **final target**?
-3. Đã dùng `NOFOLLOW_LINKS` ở bước đọc metadata link khi cần chưa?
-4. Đã xử lý trạng thái `exists==false` và `notExists==false` cùng lúc chưa?
-5. Có phân biệt entry missing với target missing không?
-6. Có lưu raw target do `readSymbolicLink` trả không, và có kiểm soát việc lộ path không?
-7. Target relative có được phân giải từ parent của link không?
-8. Có thử `toRealPath()` khi cần target thật và xử lý IOException cụ thể không?
-9. Có kiểm soát quyền và trường hợp không đọc được ancestor không?
-10. Có kiểm tra file type của final target trước operation không?
-11. Có bật `FOLLOW_LINKS` khi duyệt cây không? Có policy rõ chưa?
-12. Có handler `FileSystemLoopException` trong `visitFileFailed` không?
-13. Có xử lý trường hợp broken link đi qua `visitFile` khi walker fallback attrs không?
-14. Nếu tự duyệt graph, có `visited` và hop limit tách biệt không?
-15. Có coi `normalize()`/`toAbsolutePath()` chỉ là lexical operations không?
-16. Có mô hình permission/TOCTOU cho phần filesystem không tin cậy không?
-17. Có bao giờ xóa/ghi đè link mà chưa xác minh ownership/authorization không?
-18. Có phân biệt hard link và symbolic link trong nghiệp vụ không?
-19. Có tạo mọi fixture test trong thư mục tạm riêng không?
-20. Có báo `SKIPPED` thay vì giả định symlink branch đã chạy nếu OS không hỗ trợ không?
-21. Có integration test trên các OS/providers mục tiêu không?
-22. Có giới hạn thông tin full path trong log/response không?
-23. Có giữ nguyên link API NIO.2 hiện đại thay vì dùng cách kiểm tra legacy không?
-24. Có chỉ mở file thật sau khi áp dụng quyền và xử lý exception tại thao tác I/O không?
+1. Who controls the root and `Path`?
+2. Do you need to inspect the **link entry** or the **final target**?
+3. Did you use `NOFOLLOW_LINKS` when reading link metadata if needed?
+4. Did you handle the state where both `exists==false` and `notExists==false` simultaneously?
+5. Do you distinguish entry missing from target missing?
+6. Do you store raw targets returned by `readSymbolicLink`, and control path disclosure?
+7. Are relative targets resolved from the link's parent?
+8. Do you test `toRealPath()` when a real target is needed and handle specific `IOException`s?
+9. Do you handle permissions and unreadable ancestors?
+10. Do you verify the final target's file type before operating?
+11. Is `FOLLOW_LINKS` enabled during tree traversal? Is there an explicit policy?
+12. Is there a `FileSystemLoopException` handler in `visitFileFailed`?
+13. Do you handle broken links passing through `visitFile` when the walker falls back to link attrs?
+14. If traversing a graph manually, are `visited` and hop limit kept separate?
+15. Are `normalize()`/`toAbsolutePath()` treated strictly as lexical operations?
+16. Is there a permission/TOCTOU model for untrusted parts of the filesystem?
+17. Do you ever delete/overwrite a link without verifying ownership/authorization?
+18. Are hard links and symbolic links distinguished in business logic?
+19. Are all test fixtures created inside private temporary directories?
+20. Is `SKIPPED` reported instead of assuming the symlink branch ran when the OS lacks support?
+21. Are there integration tests on target OSes/providers?
+22. Is full path disclosure restricted in logs/responses?
+23. Are modern NIO.2 link APIs preserved rather than legacy checks?
+24. Are real files opened only after applying permission checks and handling exceptions on I/O?
 
-## 32. Tài liệu chính thức
+## 32. Official Documentation
 
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `exists`, `notExists`, `readAttributes`, `walkFileTree`, `delete` và `createLink`.
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `relativize`, `normalize`, `toRealPath` và ngữ nghĩa follow link.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` ở các API hỗ trợ.
-- [Java SE 17 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemLoopException.html): checked exception khi phát hiện filesystem cycle.
-- [Java SE 17 — FileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemException.html): thông tin file/otherFile/reason phục vụ chẩn đoán.
-- [Java SE 17 — FileVisitor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitor.html): các callback và xử lý traversal errors.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `exists`, `notExists`, `readAttributes`, `walkFileTree`, `delete`, and `createLink`.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `relativize`, `normalize`, `toRealPath`, and link-following semantics.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` on supporting APIs.
+- [Java SE 17 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemLoopException.html): checked exception when a filesystem cycle is detected.
+- [Java SE 17 — FileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemException.html): `file`/`otherFile`/`reason` info for diagnostics.
+- [Java SE 17 — FileVisitor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitor.html): callbacks and handling traversal errors.
 - [Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isSymbolicLink`, `isDirectory`, `isRegularFile`.
 - [Java SE 17 — FileVisitOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS`.
-- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): tài liệu hiện đại về traversal, directory cycles và `visitFileFailed`.
+- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): modern documentation on traversal, directory cycles, and `visitFileFailed`.
 
-**Kết luận:** Dangling symbolic link là **entry link còn nhưng target không phân giải được**, còn circular reference là **chuỗi links dẫn trở lại đối tượng đã gặp hoặc đường duyệt directory ancestor**. Dùng `NOFOLLOW_LINKS` để xem entry, `readSymbolicLink` để đọc raw target, `toRealPath` để thử phân giải final target, và `Files.walkFileTree` với `FOLLOW_LINKS`/`FileSystemLoopException` khi duyệt cây có chủ đích. `Files.exists` không phải chứng nhận an toàn hay kết luận missing tuyệt đối; luôn phân biệt lỗi quyền, I/O, race và mô hình bảo mật. Các API NIO.2 từ Java 7 vẫn phù hợp trong Java hiện đại.
+**Conclusion:** A dangling symbolic link is **a link entry that remains while its target cannot be resolved**, and a circular reference is **a chain of links leading back to a previously encountered object or directory ancestor traversal path**. Use `NOFOLLOW_LINKS` to inspect the entry, `readSymbolicLink` to read the raw target, `toRealPath` to attempt resolving the final target, and `Files.walkFileTree` with `FOLLOW_LINKS`/`FileSystemLoopException` when purposefully walking a tree. `Files.exists` is neither a security guarantee nor absolute proof of missing status; always distinguish permission errors, I/O errors, races, and security models. NIO.2 APIs from Java 7 remain appropriate in modern Java.

@@ -1,294 +1,294 @@
-# Kiểm tra overhead và giới hạn suy diễn từ dữ liệu lấy mẫu
+# Checking Overhead and Inference Limits from Sampled Data
 
-Java Flight Recorder (JFR) được thiết kế để thu thập thông tin runtime với chi phí thấp, nhưng recording vẫn có thể ảnh hưởng tới CPU, bộ nhớ, I/O và thời gian phản hồi. Mức ảnh hưởng phụ thuộc ứng dụng, cấu hình event và thời gian ghi. Đồng thời, dữ liệu lấy mẫu chỉ phản ánh một phần hoạt động; nó hữu ích để nhận diện xu hướng nhưng không phải bản ghi đầy đủ của mọi lần cấp phát hay mọi lần thực thi.
+Java Flight Recorder (JFR) is designed to collect runtime information at low cost, yet a recording can still impact CPU, memory, I/O, and response times. The degree of impact depends on the application, event configuration, and recording duration. At the same time, sampled data reflects only part of the activity; it is useful for spotting trends, not a complete log of every allocation or every execution.
 
-Khi dùng JFR để đánh giá hiệu năng, cần kiểm tra cả hai mặt: overhead do công cụ tạo ra và giới hạn của dữ liệu thu thập. Bài học này giải thích các yếu tố làm tăng overhead, cách so sánh recording bật/tắt trong điều kiện tương đương và những kết luận không nên rút ra chỉ từ sample count, weight hoặc stack trace.
+When using JFR to evaluate performance, you must examine both sides: overhead introduced by the tool and the limits of the collected data. This lesson explains factors that increase overhead, how to compare recording on vs. off under equivalent conditions, and conclusions you should not draw solely from sample counts, weights, or stack traces.
 
-## 1. Vì sao công cụ profiling cũng có thể ảnh hưởng tới ứng dụng?
+## 1. Why Can a Profiling Tool Also Impact the Application?
 
-Một công cụ profiling phải quan sát hoạt động của JVM. Để ghi dữ liệu, JVM cần tạo event, lấy timestamp, thu thập field, có thể chụp stack trace, đưa dữ liệu vào buffer và ghi buffer ra file.
+A profiling tool must observe JVM activity. To record data, the JVM must create events, capture timestamps, collect fields, potentially capture stack traces, write data into buffers, and flush buffers to files.
 
-Các thao tác này tiêu tốn tài nguyên. Mức overhead phụ thuộc vào:
+These operations consume resources. Overhead depends on:
 
-- Số loại event được bật.
-- Tần suất event xuất hiện.
-- Có thu stack trace hay không và độ sâu stack trace.
-- Ngưỡng thời lượng của duration event.
-- Tần suất flush buffer và ghi dữ liệu ra đĩa.
-- Các event cần thu thập thông tin bổ sung từ heap hoặc runtime.
-- Tải CPU, số thread và đặc điểm workload của ứng dụng.
+- Number of enabled event types.
+- Frequency at which events occur.
+- Whether stack traces are captured and stack trace depth.
+- Duration threshold for duration events.
+- Frequency of flushing buffers and writing data to disk.
+- Events that require collecting additional data from the heap or runtime.
+- CPU load, thread count, and application workload characteristics.
 
-Một recording nhẹ có thể gần như không ảnh hưởng tới ứng dụng. Một recording bật nhiều event chi tiết, tần suất cao hoặc thu thập heap statistics có thể làm tăng overhead rõ rệt.
+A lightweight recording may have almost no noticeable impact on an application. A recording enabling many detailed, high-frequency events or heap statistics can noticeably increase overhead.
 
-Vì vậy, kết quả đo trong lúc bật JFR cần được hiểu là kết quả của ứng dụng trong điều kiện có instrumentation. Trước khi dùng nó để kết luận về hiệu năng production, hãy xác minh mức ảnh hưởng bằng workload đại diện.
+Therefore, measurements taken while JFR is enabled must be understood as application results under instrumentation. Before using them to draw conclusions about production performance, verify the impact using a representative workload.
 
-## 2. default.jfc và profile.jfc có mức chi tiết khác nhau
+## 2. default.jfc and profile.jfc Have Different Levels of Detail
 
-JDK cung cấp hai cấu hình JFR tiêu chuẩn trong thư mục **JAVA_HOME/lib/jfr**:
+The JDK provides two standard JFR configurations in the **JAVA_HOME/lib/jfr** directory:
 
-| Cấu hình | Mục tiêu | Đặc điểm |
+| Configuration | Goal | Characteristics |
 | --- | --- | --- |
-| **default.jfc** | Recording liên tục, giám sát dài hạn | Thu thập nhóm event nền tảng với overhead thấp |
-| **profile.jfc** | Điều tra hiệu năng trong khoảng thời gian giới hạn | Thu thập nhiều event và dữ liệu chi tiết hơn, có thể ảnh hưởng hiệu năng nhiều hơn |
+| **default.jfc** | Continuous recording, long-term monitoring | Collects baseline event groups with low overhead |
+| **profile.jfc** | Time-bounded performance investigation | Collects more events and finer details, can have greater performance impact |
 
-Tài liệu JDK hiện hành mô tả **default.jfc** phù hợp với continuous recording và thường có overhead dưới 1% trong cấu hình chuẩn. Tài liệu troubleshooting cũng mô tả một recording profiling tiêu chuẩn có overhead dưới 2% đối với phần lớn ứng dụng. Đây là số liệu tham khảo của cấu hình và workload tiêu chuẩn, không phải cam kết cho mọi ứng dụng hoặc mọi môi trường.
+Current JDK documentation describes **default.jfc** as suitable for continuous recording, typically incurring less than 1% overhead in standard configurations. Troubleshooting documentation also describes a standard profiling recording as having under 2% overhead for most applications. These are reference figures for standard configurations and workloads, not guarantees for every application or environment.
 
-Một service có nhiều thread, event tần suất cao hoặc I/O rất nhạy với latency có thể có mức ảnh hưởng khác. Container có CPU quota thấp cũng có thể thể hiện overhead rõ hơn khi CPU đã gần bão hòa.
+A service with many threads, high-frequency events, or latency-sensitive I/O may see different impact. Containers with low CPU quotas can also show more pronounced overhead when CPU is already near saturation.
 
-Nguyên tắc chọn cấu hình:
+Guidelines for choosing a configuration:
 
-- Dùng **default** làm điểm bắt đầu cho recording liên tục.
-- Dùng **profile** trong một phiên điều tra có mục tiêu và thời lượng phù hợp.
-- Không bật mọi event chỉ vì muốn có càng nhiều dữ liệu càng tốt.
-- Khi cần thêm dữ liệu, bật đúng event đang thiếu và đo lại overhead.
-- Tạo bản sao cấu hình JFC riêng thay vì sửa trực tiếp file mẫu trong JDK.
+- Use **default** as the starting point for continuous recordings.
+- Use **profile** in a targeted investigation session with an appropriate duration.
+- Do not enable every event just to get as much data as possible.
+- When more data is needed, enable only the missing events and re-measure overhead.
+- Create a custom copy of a JFC configuration rather than editing template files directly inside the JDK.
 
-Ví dụ recording liên tục với cấu hình nhẹ:
+Example continuous recording with a lightweight configuration:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=default.jfr,settings=default,dumponexit=true -jar app.jar
 ~~~
 
-Ví dụ profiling trong khoảng thời gian giới hạn:
+Example time-bounded profiling:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=profile.jfr,settings=profile,duration=5m -jar app.jar
 ~~~
 
-Không nên dùng kết quả của một recording **profile** để đại diện cho hiệu năng của ứng dụng khi không bật profiling mà không kiểm tra overhead.
+Do not use results from a **profile** recording to represent unprofiled application performance without verifying overhead.
 
-## 3. Những thành phần recording thường làm tăng overhead
+## 3. Recording Components That Commonly Increase Overhead
 
-### Event có tần suất cao
+### High-frequency events
 
-Event phát sinh thường xuyên làm JVM phải tạo và ghi nhiều dữ liệu hơn. Ví dụ, event ghi nhận một hoạt động nhỏ mỗi lần lặp trong một vòng lặp nóng có thể tạo lượng dữ liệu rất lớn.
+Frequently occurring events force the JVM to create and record more data. For instance, an event logging a small operation on every iteration of a hot loop can generate huge volumes of data.
 
-Trước khi bật event, hãy xác định câu hỏi cần trả lời. Nếu chỉ cần biết allocation hot spot, **jdk.ObjectAllocationSample** có thể hữu ích hơn việc bật nhiều event allocation chi tiết cùng lúc.
+Before enabling events, define the question to answer. If you only need to locate allocation hot spots, **jdk.ObjectAllocationSample** can be more practical than enabling multiple detailed allocation events simultaneously.
 
-### Stack trace
+### Stack traces
 
-Stack trace giúp truy ngược call site, nhưng thu thập stack trace cũng có chi phí. Bật stack trace cho quá nhiều event tần suất cao có thể làm tăng CPU và kích thước recording.
+Stack traces help trace back to call sites, but capturing stack traces also carries cost. Enabling stack traces for too many high-frequency events can increase CPU usage and recording size.
 
-Chỉ bật stack trace cho các event cần xác định nguồn phát sinh. Nếu event đã cho biết thông tin cần thiết qua field, không nhất thiết phải thu thêm stack trace.
+Enable stack traces only for events where identifying the origin is necessary. If an event already provides needed information through its fields, capturing an extra stack trace is not always required.
 
-### Duration threshold
+### Duration thresholds
 
-Nhiều Java Application duration event trong cấu hình tiêu chuẩn chỉ ghi các hoạt động dài hơn một ngưỡng nhất định; tài liệu troubleshooting của Oracle nêu ngưỡng thường gặp là 20 ms và có thể điều chỉnh. Ngưỡng này giúp giảm số event ngắn và giảm overhead, nhưng đồng thời làm các thao tác ngắn hơn ngưỡng không xuất hiện trong recording.
+Many Java Application duration events in standard configurations only record operations exceeding a specific threshold; Oracle troubleshooting documentation notes a common threshold of 20 ms, which can be adjusted. This threshold reduces short events and lowers overhead, while simultaneously omitting operations shorter than the threshold from the recording.
 
-Ví dụ, nếu một lần chờ monitor chỉ kéo dài 2 ms trong khi ngưỡng đang là 20 ms, event tương ứng có thể không được ghi. Không thể kết luận rằng ứng dụng không có contention chỉ vì recording không hiển thị event chờ ngắn.
+For example, if a monitor wait lasts only 2 ms while the threshold is 20 ms, the corresponding event may not be recorded. You cannot conclude the application has no contention simply because the recording shows no short wait events.
 
-### Ghi dữ liệu ra đĩa
+### Writing data to disk
 
-JFR sử dụng buffer để thu thập event và ghi dữ liệu theo từng phần. Ghi quá nhiều dữ liệu hoặc lưu file trên storage chậm có thể làm tăng I/O và dung lượng recording.
+JFR uses buffers to collect events and writes data in chunks. Writing excessive data or storing files on slow storage can increase I/O and recording size.
 
-Với continuous recording, dùng cấu hình nhẹ và giới hạn dung lượng/thời gian lưu khi cần. Tránh bật event chi tiết trong thời gian dài nếu chưa có đánh giá tác động.
+For continuous recordings, use a lightweight configuration and cap retention size/time as needed. Avoid enabling detailed events long-term without evaluating their impact.
 
 ### Heap Statistics
 
-Heap Statistics có thể gây overhead đáng kể. Theo tài liệu Oracle, bật tính năng này có thể kích hoạt một old/full garbage collection ở đầu và cuối quá trình thu thập, làm phát sinh pause ngoài hoạt động thông thường của ứng dụng.
+Heap Statistics can incur significant overhead. According to Oracle documentation, enabling this feature may trigger an old/full garbage collection at the start and end of collection, introducing pauses beyond normal application behavior.
 
-Do đó:
+Accordingly:
 
-- Không bật Heap Statistics trong phép đo latency hoặc benchmark hiệu năng thông thường.
-- Chỉ dùng khi cần điều tra live set hoặc memory leak.
-- Nếu bật, phải ghi rõ rằng recording có thể làm thay đổi hành vi GC.
-- Không so sánh trực tiếp pause time của lần chạy có Heap Statistics với baseline không bật tính năng này mà không tính tới tác động của nó.
+- Do not enable Heap Statistics during normal latency measurements or performance benchmarks.
+- Use it only when investigating live sets or memory leaks.
+- If enabled, explicitly document that the recording may alter GC behavior.
+- Do not directly compare pause times from a run with Heap Statistics against a baseline without it while ignoring its impact.
 
-## 4. Allocation sample không phải bản ghi đầy đủ mọi allocation
+## 4. Allocation Samples Are Not a Complete Log of All Allocations
 
-Event **jdk.ObjectAllocationSample** lấy mẫu hoạt động cấp phát và cung cấp **objectClass**, **weight**, thread và stack trace. Nó không tạo một event cho mọi object được cấp phát.
+The **jdk.ObjectAllocationSample** event samples allocation activity and provides **objectClass**, **weight**, thread, and stack trace. It does not emit an event for every allocated object.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Sample count:** số event sample được ghi.
-- **Weight:** trọng số tương đối của mẫu, dùng để ước lượng allocation pressure.
-- **Allocation count thực tế:** tổng số object được tạo, không thể suy ra trực tiếp bằng cách đếm sample.
-- **Object size:** kích thước của một object cụ thể, không thể coi weight là kích thước chính xác của object trong event.
+- **Sample count:** number of sample events recorded.
+- **Weight:** relative weight of the sample, used to estimate allocation pressure.
+- **Actual allocation count:** total objects created, which cannot be derived directly by counting samples.
+- **Object size:** size of a specific object; weight cannot be treated as the exact size of the object in the event.
 
-Khi tổng hợp weight qua đủ nhiều mẫu, theo class, thread hoặc stack trace, kết quả có thể tạo ra một ước lượng thống kê hữu ích về allocation pressure. Tuy nhiên, một recording ngắn hoặc workload ít mẫu có thể chưa đủ đại diện.
+When aggregating weight across enough samples by class, thread, or stack trace, the result can yield a useful statistical estimate of allocation pressure. However, a short recording or a low-sample workload may not be sufficiently representative.
 
-Ví dụ:
+Example:
 
-| Class | Sample count | Tổng weight |
+| Class | Sample count | Total weight |
 | --- | ---: | ---: |
 | **byte[]** | 30 | 420 MB |
 | **String** | 75 | 260 MB |
 | **OrderDto** | 18 | 110 MB |
 
-Bảng này chỉ minh họa cách diễn giải. Không thể kết luận rằng ứng dụng tạo chính xác 30 mảng byte hoặc tổng kích thước các object byte array là đúng 420 MB. Weight là đại lượng ước lượng được đại diện bởi các sample.
+This table only illustrates interpretation. You cannot conclude the application created exactly 30 byte arrays or that the total size of byte array objects is precisely 420 MB. Weight is an estimated quantity represented by the samples.
 
-Một class có sample count thấp vẫn có thể có tổng weight cao. Vì vậy, khi xếp hạng allocation hot spot, hãy xem cả count và weight; dùng weight để ước lượng áp lực cấp phát và stack trace để tìm call site.
+A class with a low sample count can still have a high total weight. Therefore, when ranking allocation hot spots, examine both count and weight; use weight to estimate allocation pressure and stack traces to locate call sites.
 
-## 5. Giới hạn của stack trace và method sampling
+## 5. Limits of Stack Traces and Method Sampling
 
-Stack trace cho biết đường gọi được ghi nhận tại thời điểm event. Nó giúp tìm nơi phát sinh hoạt động, nhưng không phải lúc nào cũng thể hiện toàn bộ bối cảnh nghiệp vụ.
+A stack trace shows the call path recorded at the moment of the event. It helps pinpoint where activity originates, but does not always capture full business context.
 
-Một số giới hạn:
+Some limitations:
 
-- Stack trace có thể bị giới hạn độ sâu.
-- Một recording có thể không bật stack trace cho event đang quan tâm.
-- Một call site hiếm có thể không xuất hiện trong khoảng thời gian ngắn.
-- Một frame thư viện có thể là nơi cấp phát trực tiếp, còn frame ứng dụng phía trên mới cho biết nghiệp vụ kích hoạt nó.
-- Tên class nội bộ của JDK hoặc Stream implementation có thể thay đổi giữa các phiên bản.
+- Stack traces may be truncated by depth limits.
+- A recording may not have stack traces enabled for the event of interest.
+- A rare call site may not appear during a short window.
+- A library frame may be the direct allocation site, while upper application frames reveal the business action that triggered it.
+- Internal JDK or Stream implementation class names can change across versions.
 
-Đối với **jdk.ExecutionSample**, JFR lấy mẫu thread đang thực thi code. Thread đang chờ I/O, sleep, park hoặc monitor thường không được tính như thread đang chạy code trong mẫu thực thi. Vì vậy, số method sample cao thường là dấu hiệu sử dụng CPU nhiều hơn, nhưng không phải phép đo CPU time chính xác cho từng thread.
+For **jdk.ExecutionSample**, JFR samples threads actively executing code. Threads waiting on I/O, sleeping, parked, or waiting on monitors are generally not counted as executing code in execution samples. Consequently, high method sample counts usually indicate heavier CPU usage, but are not an exact CPU time measurement per thread.
 
-Khi cần điều tra thread đang chờ, hãy xem duration event phù hợp như **jdk.JavaMonitorEnter**, **jdk.ThreadPark**, **jdk.SocketRead** hoặc **jdk.FileRead**, nếu các event đó được bật và thời lượng vượt ngưỡng cấu hình.
+When investigating waiting threads, check appropriate duration events such as **jdk.JavaMonitorEnter**, **jdk.ThreadPark**, **jdk.SocketRead**, or **jdk.FileRead**, provided those events are enabled and durations exceed the configured threshold.
 
-Không dùng method sample để kết luận một thread không hoạt động chỉ vì thread đó không xuất hiện. Thread có thể đang chờ, event có thể không được bật hoặc khoảng recording chưa bao phủ hoạt động đó.
+Do not use method samples to conclude a thread is idle merely because it does not appear. The thread may be waiting, the event may be disabled, or the recording window may not have covered that activity.
 
-## 6. Workload và thời gian ghi ảnh hưởng tới tính đại diện
+## 6. Workload and Recording Duration Affect Representativeness
 
-Một recording chỉ mô tả những gì xảy ra trong khoảng thời gian được thu thập. Nếu workload không giống tình huống production, kết luận có thể không áp dụng cho production.
+A recording only describes what happened during the captured window. If the workload does not resemble production scenarios, conclusions may not apply to production.
 
-Các tình huống dễ làm recording thiếu đại diện:
+Situations that easily make recordings unrepresentative:
 
-- Ghi trong lúc ứng dụng ít request nhưng cần kết luận về giờ cao điểm.
-- Recording quá ngắn nên không bao phủ batch job hoặc tác vụ định kỳ.
-- Chỉ thử một loại request trong khi production có nhiều route và kích thước dữ liệu.
-- Không ghi giai đoạn warm-up, khiến JIT compilation và trạng thái cache khác với lúc ứng dụng ổn định.
-- Tải request giữa hai lần recording không giống nhau.
-- Một sự cố hiếm không xuất hiện trong cửa sổ ghi.
+- Recording during low traffic when trying to draw conclusions about peak hours.
+- Recording too briefly to cover batch jobs or scheduled tasks.
+- Testing only one request type when production has diverse routes and data sizes.
+- Omitting the warm-up phase, leaving JIT compilation and cache state different from steady state.
+- Different request loads between two recordings.
+- A rare incident not occurring inside the recording window.
 
-Để tăng tính đại diện:
+To improve representativeness:
 
-1. Chọn workload theo đúng vấn đề cần điều tra.
-2. Bao phủ các loại request, kích thước input và tỷ lệ lỗi liên quan.
-3. Ghi đủ lâu để quan sát các tác vụ định kỳ nếu chúng có liên quan.
-4. Phân biệt warm-up với steady state.
-5. Lặp lại recording nếu cần kiểm tra một xu hướng.
-6. Ghi lại throughput, số request, phiên bản JDK và cấu hình JVM để hiểu điều kiện thử nghiệm.
+1. Select a workload matching the problem under investigation.
+2. Cover relevant request types, input sizes, and error rates.
+3. Record long enough to observe periodic tasks if they are relevant.
+4. Distinguish warm-up from steady state.
+5. Repeat recordings when verifying a trend.
+6. Document throughput, request count, JDK version, and JVM settings to understand test conditions.
 
-Một sample không xuất hiện không chứng minh hoạt động đó không xảy ra. Nó có thể không được chọn, không xảy ra trong khoảng ghi hoặc bị loại bởi event settings.
+The absence of a sample does not prove an activity did not occur. It may simply not have been sampled, may not have occurred in the window, or may have been filtered out by event settings.
 
-## 7. Đo overhead bằng cách so sánh recording bật và tắt
+## 7. Measuring Overhead by Comparing Recording On vs. Off
 
-Không nên áp dụng một tỷ lệ overhead cố định cho mọi ứng dụng. Cách đáng tin cậy hơn là đo trên workload đại diện.
+Do not apply a fixed overhead percentage to every application. A more reliable approach is to measure on a representative workload.
 
-Có thể thiết kế hai nhóm chạy:
+You can set up two test groups:
 
-| Nhóm | JFR | Mục đích |
+| Group | JFR | Purpose |
 | --- | --- | --- |
-| Baseline | Tắt recording | Đo hành vi nền của ứng dụng |
-| Recording | Bật **default** hoặc **profile** | Đo hành vi khi thu thập dữ liệu |
+| Baseline | Recording off | Measure baseline application behavior |
+| Recording | **default** or **profile** enabled | Measure behavior while collecting data |
 
-Giữ các điều kiện còn lại càng giống nhau càng tốt:
+Keep all other conditions as identical as possible:
 
-- Cùng phiên bản JDK và GC.
-- Cùng heap size, CPU quota và cấu hình container.
-- Cùng phiên bản ứng dụng và dữ liệu đầu vào.
-- Cùng số request hoặc cùng tốc độ phát tải.
-- Cùng warm-up và thời gian đo.
-- Cùng điều kiện cache, database và dịch vụ phụ thuộc.
+- Same JDK and GC version.
+- Same heap size, CPU quota, and container configuration.
+- Same application version and input data.
+- Same request count or load generation rate.
+- Same warm-up and measurement duration.
+- Same cache, database, and downstream dependency conditions.
 
-Các chỉ số cần so sánh:
+Metrics to compare:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 | --- | --- |
-| Throughput | Số request hoàn thành mỗi giây |
-| p50/p95/p99 | Độ trễ trung vị và phần đuôi |
-| CPU usage | CPU của JVM và mức sử dụng CPU tổng |
-| GC frequency | Số lần GC trong cùng khoảng thời gian |
-| GC pause | Tổng pause và pause dài nhất |
-| Allocation rate | Tốc độ cấp phát hoặc weight được chuẩn hóa |
-| Recording size | Dung lượng file và tốc độ tăng dữ liệu |
+| Throughput | Requests completed per second |
+| p50/p95/p99 | Median and tail latency |
+| CPU usage | JVM CPU and overall CPU utilization |
+| GC frequency | Number of GCs in the same time window |
+| GC pause | Total pause time and longest pause |
+| Allocation rate | Allocation rate or normalized weight |
+| Recording size | File size and data growth rate |
 
-Có thể dùng bảng kết quả minh họa:
+An illustrative results table:
 
-| Chỉ số | Baseline | JFR default | JFR profile |
+| Metric | Baseline | JFR default | JFR profile |
 | --- | ---: | ---: | ---: |
-| Throughput | 10.000 req/s | 9.980 req/s | 9.850 req/s |
+| Throughput | 10,000 req/s | 9,980 req/s | 9,850 req/s |
 | p95 | 80 ms | 81 ms | 84 ms |
-| CPU | 62% | 62,5% | 65% |
-| GC pause tổng | 420 ms | 422 ms | 430 ms |
+| CPU | 62% | 62.5% | 65% |
+| Total GC pause | 420 ms | 422 ms | 430 ms |
 
-Đây là số liệu giả định để minh họa, không phải benchmark JFR. Khi đo thật, cần lặp lại các lần chạy và xem độ dao động tự nhiên của hệ thống. Chênh lệch nhỏ hơn độ nhiễu giữa các lần chạy chưa đủ để kết luận JFR tạo ra overhead tương ứng.
+These are hypothetical figures for illustration, not a JFR benchmark. In real measurements, repeat runs and check natural system variance. Differences smaller than run-to-run noise are insufficient to conclude JFR caused that overhead.
 
-### Trình tự đo đề xuất
+### Recommended measurement sequence
 
-1. Chạy workload baseline nhiều lần để xác định độ dao động bình thường.
-2. Chạy cùng workload với **default.jfc**.
-3. So sánh throughput, latency, CPU và GC.
-4. Nếu cần thêm chi tiết, chạy một phiên riêng với **profile.jfc**.
-5. Đo lại và ghi nhận phần overhead tăng thêm so với default.
-6. Chỉ bật event chi tiết hoặc Heap Statistics khi câu hỏi điều tra yêu cầu và chấp nhận được tác động.
+1. Run the baseline workload multiple times to establish normal variance.
+2. Run the same workload with **default.jfc**.
+3. Compare throughput, latency, CPU, and GC.
+4. If more detail is needed, run a separate session with **profile.jfc**.
+5. Re-measure and note the incremental overhead relative to default.
+6. Enable detailed events or Heap Statistics only when the investigation question demands it and the impact is acceptable.
 
-Không chạy baseline và recording đồng thời trên cùng một máy nếu chúng tranh chấp CPU, heap, database hoặc I/O. Hai tiến trình sẽ làm sai lệch phép so sánh.
+Do not run baseline and recording simultaneously on the same host if they contend for CPU, heap, database, or I/O. Two competing processes will skew the comparison.
 
-## 8. Không nhầm overhead của JFR với biến động tự nhiên
+## 8. Do Not Confuse JFR Overhead with Natural Variance
 
-Hiệu năng ứng dụng thay đổi ngay cả khi không bật profiling. Những yếu tố có thể gây nhiễu:
+Application performance fluctuates even without profiling enabled. Sources of noise include:
 
-- JIT compilation và deoptimization.
-- GC timing và heap occupancy.
-- Cache nóng/lạnh.
-- Thread scheduling và CPU contention.
-- Database query plan hoặc cache phía database.
+- JIT compilation and deoptimization.
+- GC timing and heap occupancy.
+- Warm/cold caches.
+- Thread scheduling and CPU contention.
+- Database query plans or database-side caching.
 - Network latency.
-- Tải nền trên máy hoặc node container.
-- Thay đổi số request và kích thước payload.
+- Background load on the host or container node.
+- Variations in request counts and payload sizes.
 
-Vì vậy, một lần chạy baseline và một lần chạy có JFR chưa đủ để kết luận chính xác. Hãy lặp lại và so sánh phân phối kết quả. Nếu baseline dao động 3% giữa các lần chạy, chênh lệch 0,5% ở một lần recording không phải bằng chứng chắc chắn về overhead.
+Therefore, a single baseline run and a single JFR run are not enough for accurate conclusions. Repeat runs and compare distributions. If the baseline varies by 3% across runs, a 0.5% difference in one recording is not solid evidence of overhead.
 
-Trong benchmark micro, dùng JMH để kiểm soát warm-up, fork và iteration. Nếu muốn đo overhead của JFR, có thể chạy các fork với cùng benchmark một lần không recording và một lần có recording. Không bật profiler chỉ ở một số benchmark method rồi so sánh các method có workload khác nhau.
+In microbenchmarks, use JMH to control warm-up, forks, and iterations. If you want to measure JFR overhead, run forks of the same benchmark once without recording and once with recording. Do not enable the profiler on only some benchmark methods and then compare methods with different workloads.
 
-## 9. Giới hạn khi suy diễn nguyên nhân từ sample
+## 9. Limits When Inferring Causation from Samples
 
-Một số kết luận thường gặp nhưng không được dữ liệu lấy mẫu bảo đảm:
+Some common conclusions that are not warranted by sampled data alone:
 
-| Kết luận vội vàng | Vì sao chưa đủ căn cứ | Cần kiểm tra thêm |
+| Hasty conclusion | Why evidence is insufficient | What else to check |
 | --- | --- | --- |
-| Class có nhiều sample nhất là class gây latency | Allocation có thể không nằm trên đường request chậm | Route, thread, request duration và GC pause |
-| Weight là số byte chính xác đã cấp phát | Weight là trọng số mẫu | Workload, số mẫu và cách tổng hợp |
-| Không có sample nghĩa là không có allocation | Sampling không ghi mọi object | Recording dài hơn, event settings và workload |
-| Một stack trace là nguồn duy nhất | Nhiều call site có thể tạo cùng class | Nhóm theo stack trace, thread và thời gian |
-| Thread có nhiều ExecutionSample chắc chắn dùng đúng tỷ lệ CPU tương ứng | Sampling không phải phép đo CPU time chính xác | CPU metrics và **jdk.ThreadCPULoad** |
-| Allocation cao chứng minh memory leak | Allocation không cho biết object có được giữ lại hay không | Live set, heap dump và GC root |
-| GC xuất hiện cùng latency spike chứng minh GC là nguyên nhân | Cả hai có thể cùng bị ảnh hưởng bởi tải | Pause overlap, CPU, lock, I/O và workload |
-| Recording không có event chờ nghĩa là không có contention | Duration event có threshold và event settings | Hạ threshold có mục tiêu hoặc xem thread dump/trace |
+| The class with the most samples is causing latency | Allocations may not be on the slow request path | Route, thread, request duration, and GC pauses |
+| Weight is the exact number of bytes allocated | Weight is a sample weight | Workload, sample count, and aggregation method |
+| No samples means no allocations | Sampling does not record every object | Longer recording, event settings, and workload |
+| One stack trace is the sole source | Multiple call sites can create the same class | Group by stack trace, thread, and time |
+| A thread with many ExecutionSamples definitely uses that exact CPU share | Sampling is not an exact CPU time measurement | CPU metrics and **jdk.ThreadCPULoad** |
+| High allocation proves a memory leak | Allocation does not show whether objects are retained | Live set, heap dumps, and GC roots |
+| GC occurring alongside latency spikes proves GC is the cause | Both may be simultaneously affected by load | Pause overlap, CPU, locks, I/O, and workload |
+| No wait events in recording means no contention | Duration events have thresholds and event settings | Targeted lower threshold or check thread dumps/traces |
 
-Đặc biệt, **allocation pressure** và **object retention** là hai vấn đề khác nhau. Allocation sample giúp tìm nơi tạo object. Muốn biết object có bị giữ lại lâu, cần phân tích live object, heap dump, GC root hoặc event phù hợp như **jdk.OldObjectSample** khi được cấu hình.
+In particular, **allocation pressure** and **object retention** are two different issues. Allocation samples help find where objects are created. To know whether objects are retained long-term, analyze live objects, heap dumps, GC roots, or an appropriate event such as **jdk.OldObjectSample** when configured.
 
-## 10. Chọn mức thu thập theo câu hỏi điều tra
+## 10. Choosing Collection Level Based on the Investigation Question
 
-Không nên dùng cùng một cấu hình cho mọi tình huống. Hãy bắt đầu với câu hỏi:
+Do not use the exact same configuration for every situation. Start with the question:
 
-| Câu hỏi | Hướng thu thập |
+| Question | Collection direction |
 | --- | --- |
-| Ứng dụng có dấu hiệu CPU bottleneck? | Method/Execution sampling, CPU load và stack trace |
-| Class nào tạo nhiều allocation? | **jdk.ObjectAllocationSample**, weight và stack trace |
-| Có thread chờ monitor lâu? | **jdk.JavaMonitorEnter** với threshold phù hợp |
-| I/O hoặc network có làm request chờ? | **jdk.FileRead**, **jdk.FileWrite**, **jdk.SocketRead**, **jdk.SocketWrite** |
-| Có memory leak hoặc live set tăng? | Heap analysis, Heap Statistics khi chấp nhận được overhead, Old Object Sample hoặc heap dump |
-| JFR ảnh hưởng hiệu năng bao nhiêu? | So sánh baseline với recording trên workload tương đương |
+| Does the application show CPU bottlenecks? | Method/Execution sampling, CPU load, and stack traces |
+| Which classes create high allocations? | **jdk.ObjectAllocationSample**, weight, and stack traces |
+| Are threads waiting long on monitors? | **jdk.JavaMonitorEnter** with an appropriate threshold |
+| Is I/O or network causing requests to wait? | **jdk.FileRead**, **jdk.FileWrite**, **jdk.SocketRead**, **jdk.SocketWrite** |
+| Is there a memory leak or growing live set? | Heap analysis, Heap Statistics when overhead is acceptable, Old Object Sample, or heap dump |
+| How much performance impact does JFR have? | Compare baseline against recording on an equivalent workload |
 
-Khi cần điều tra sâu, tạo một JFC riêng từ template hiện có. Bật đúng event, điều chỉnh threshold có chủ đích và giữ lại cấu hình cùng với kết quả thử nghiệm để có thể tái lập.
+When deep investigation is needed, create a custom JFC from an existing template. Enable the exact events, adjust thresholds intentionally, and keep the configuration alongside test results for reproducibility.
 
-## 11. Checklist trước khi kết luận từ JFR
+## 11. Checklist Before Drawing Conclusions from JFR
 
-Trước khi đưa ra kết luận kỹ thuật, hãy tự kiểm tra:
+Before stating technical conclusions, verify:
 
-- Recording dùng **default** hay **profile**?
-- Những event quan trọng có được bật không?
-- Stack trace có được ghi và đủ độ sâu không?
-- Có duration threshold khiến event ngắn bị bỏ qua không?
-- Recording có bao phủ workload và thời điểm xảy ra vấn đề không?
-- Số sample đủ để xem xu hướng hay chỉ là vài event đơn lẻ?
-- Weight có được diễn giải là ước lượng thay vì object size chính xác không?
-- Có so sánh với baseline không bật JFR không?
-- Các lần chạy có cùng JDK, heap, CPU quota và input không?
-- Có đối chiếu thêm GC, response time, CPU, I/O và thread state không?
-- Có nhầm allocation với object retention hoặc correlation với causation không?
+- Did the recording use **default** or **profile**?
+- Were the critical events enabled?
+- Were stack traces recorded with sufficient depth?
+- Could duration thresholds have filtered out short events?
+- Did the recording cover the workload and the time when the issue occurred?
+- Are there enough samples to show a trend rather than just a few isolated events?
+- Is weight interpreted as an estimate rather than exact object size?
+- Was it compared against a baseline without JFR?
+- Did the runs share the same JDK, heap, CPU quota, and input?
+- Were GC, response times, CPU, I/O, and thread states cross-checked?
+- Was allocation confused with object retention, or correlation with causation?
 
-Nếu một trong các điều kiện quan trọng chưa đáp ứng, hãy ghi rõ giới hạn trong kết luận và thu thập thêm dữ liệu trước khi thay đổi code hoặc cấu hình JVM.
+If one of the key conditions is unmet, state the limitation clearly in your conclusion and gather additional data before changing code or JVM settings.
 
-## 12. Kết luận
+## 12. Conclusion
 
-JFR được thiết kế để profiling với overhead thấp, nhưng không phải công cụ miễn phí về tài nguyên. **default.jfc** phù hợp với recording liên tục; **profile.jfc** cung cấp nhiều chi tiết hơn và có thể ảnh hưởng hiệu năng rõ hơn. Event tần suất cao, stack trace, ghi đĩa và Heap Statistics là những yếu tố cần cân nhắc khi đánh giá overhead.
+JFR is designed for low-overhead profiling, yet it is not resource-free. **default.jfc** suits continuous recordings; **profile.jfc** provides greater detail and can have a more noticeable performance impact. High-frequency events, stack traces, disk writes, and Heap Statistics are factors to weigh when evaluating overhead.
 
-Dữ liệu lấy mẫu cũng có giới hạn: sample count không phải allocation count, weight là ước lượng, stack trace không luôn cho toàn bộ bối cảnh và event vắng mặt không chứng minh hoạt động không xảy ra. Hãy đo overhead bằng cách so sánh baseline và recording trên workload tương đương, lặp lại phép đo và đối chiếu JFR với GC, CPU, thread state cùng response time. Kết luận tốt cần nêu rõ bằng chứng, điều kiện đo và giới hạn suy diễn.
+Sampled data also has limits: sample count is not allocation count, weight is an estimate, stack traces do not always give full context, and an absent event does not prove an activity did not happen. Measure overhead by comparing baseline and recording on an equivalent workload, repeat measurements, and correlate JFR with GC, CPU, thread states, and response times. A sound conclusion clearly states evidence, measurement conditions, and inference limits.
 
-## Tài liệu tham khảo
+## References
 
 - [Flight Recorder Configurations — Java SE 26](https://docs.oracle.com/en/java/javase/26/jfapi/flight-recorder-configurations.html)
 - [Troubleshoot Performance Issues Using Flight Recorder — Java SE 26](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
@@ -297,4 +297,3 @@ Dữ liệu lấy mẫu cũng có giới hạn: sample count không phải alloc
 - [JFR Event Collection for JDK 25 — ObjectAllocationSample](https://sap.github.io/jfrevents/25.html)
 - [Configuring the JDK Flight Recorder — dev.java](https://dev.java/learn/jvm/jfr/configure/)
 - [JEP 328: Flight Recorder](https://openjdk.org/jeps/328)
-

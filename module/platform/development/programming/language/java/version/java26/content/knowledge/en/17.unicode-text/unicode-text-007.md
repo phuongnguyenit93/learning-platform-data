@@ -1,22 +1,22 @@
-# NumberFormat.setStrict và việc phân tích dấu âm theo locale
+# NumberFormat.setStrict and Locale-Aware Minus Sign Parsing
 
-## 1. Mục tiêu và trạng thái API
+## 1. Objectives and API Status
 
-`NumberFormat` hỗ trợ định dạng và phân tích số theo quy ước của `Locale`. Chuỗi số có thể khác nhau giữa các locale về dấu thập phân, dấu phân nhóm, chữ số, tiền tố/hậu tố tiền tệ và dấu âm.
+`NumberFormat` supports formatting and parsing numbers according to `Locale` conventions. Number strings can vary across locales in decimal separators, grouping separators, digits, currency prefixes/suffixes, and minus signs.
 
-`NumberFormat.setStrict(boolean)` và `isStrict()` điều khiển chế độ phân tích nghiêm ngặt. Hai phương thức này đã có từ Java 23, tiếp tục được hỗ trợ trên JDK 26 và JDK 27. Đây là API Java SE ổn định, không phải preview hoặc incubator.
+`NumberFormat.setStrict(boolean)` and `isStrict()` control strict parsing mode. Both methods have been available since Java 23 and continue to be supported on JDK 26 and JDK 27. This is a stable Java SE API, not a preview or incubator feature.
 
-Bài học tập trung vào ba điểm:
+The lesson focuses on three points:
 
-- **Lenient parsing** ưu tiên đọc được giá trị từ chuỗi có thêm nội dung hoặc ký tự tương đương theo quy tắc loose matching.
-- **Strict parsing** yêu cầu chuỗi tuân theo quy ước của format và locale, chẳng hạn grouping, prefix/suffix và dấu âm.
-- `U+002D HYPHEN-MINUS` và `U+2212 MINUS SIGN` là hai code point khác nhau dù thường trông gần giống nhau. Lenient parsing có thể coi chúng tương đương; strict parsing theo dấu của locale.
+- **Lenient parsing** prioritizes reading a value from strings containing trailing content or equivalent characters under loose matching rules.
+- **Strict parsing** requires the string to conform to the format's and locale's conventions, such as grouping, prefixes/suffixes, and the minus sign.
+- `U+002D HYPHEN-MINUS` and `U+2212 MINUS SIGN` are two different code points even though they often look nearly identical. Lenient parsing may treat them as equivalent; strict parsing enforces the locale's sign.
 
-## 2. NumberFormat mặc định phân tích lenient
+## 2. NumberFormat Parses Leniently by Default
 
-Theo mặc định, `NumberFormat` phân tích theo chế độ lenient. Mục tiêu của chế độ này là lấy được giá trị số khi chuỗi có phần văn bản không liên quan hoặc một số ký tự có thể được so khớp linh hoạt.
+By default, `NumberFormat` parses in lenient mode. The goal of this mode is to extract a numeric value when the string contains unrelated text or when certain characters can be matched flexibly.
 
-Ví dụ với locale Mỹ:
+Example with the US locale:
 
 ~~~java
 NumberFormat currency = NumberFormat.getCurrencyInstance(Locale.US);
@@ -25,13 +25,13 @@ Number value = currency.parse("$1,000.00 was paid");
 System.out.println(value);
 ~~~
 
-Một implementation có thể đọc được giá trị 1000 từ chuỗi có thêm phần văn bản. Điều này hữu ích khi trích số từ văn bản tự do, nhưng không phù hợp nếu chuỗi đầu vào phải là một số hợp lệ hoàn chỉnh theo locale.
+An implementation may read the value 1000 from a string containing extra text. This is useful when extracting numbers from free-form text, yet unsuitable when the input string must be a complete, valid number according to the locale.
 
-Lenient parsing cũng cho phép loose matching một số ký tự. Ví dụ được tài liệu Java nêu là implementation có thể chấp nhận dấu U+2212 thay cho dấu U+002D trong negative prefix.
+Lenient parsing also allows loose matching of certain characters. An example noted in Java documentation is that an implementation may accept U+2212 in place of U+002D in a negative prefix.
 
-## 3. Bật strict parsing
+## 3. Enabling Strict Parsing
 
-Có thể cấu hình trực tiếp trên format nhận từ factory:
+Strict mode can be configured directly on a format returned by a factory:
 
 ~~~java
 NumberFormat format = NumberFormat.getNumberInstance(Locale.GERMANY);
@@ -41,7 +41,7 @@ Number value = format.parse("1.234,50");
 System.out.println(value);
 ~~~
 
-`setStrict(true)` yêu cầu parser kiểm tra chuỗi theo quy ước của format. `isStrict()` cho biết trạng thái hiện tại:
+`setStrict(true)` instructs the parser to validate the string against the format's conventions. `isStrict()` reports the current state:
 
 ~~~java
 format.setStrict(true);
@@ -51,13 +51,13 @@ format.setStrict(false);
 System.out.println(format.isStrict()); // false
 ~~~
 
-Strict mode ảnh hưởng đến parsing, không thay đổi cách `format()` tạo chuỗi.
+Strict mode affects parsing; it does not change how `format()` produces strings.
 
-### 3.1. Chú ý implementation của NumberFormat
+### 3.1. Notes on NumberFormat implementations
 
-`NumberFormat` là lớp trừu tượng. Các phương thức `setStrict()` và `isStrict()` là các phương thức tùy chọn: implementation mặc định của lớp cơ sở ném `UnsupportedOperationException`. Subclass cần override nếu hỗ trợ strict parsing.
+`NumberFormat` is an abstract class. `setStrict()` and `isStrict()` are optional methods: the default implementation on the base class throws `UnsupportedOperationException`. Subclasses must override them if they support strict parsing.
 
-Các factory method trả về implementation phụ thuộc locale service provider đang cài đặt; không phải lúc nào cũng là `DecimalFormat` hoặc `CompactNumberFormat`. Vì vậy, code dùng provider tùy chỉnh nên kiểm tra khả năng hỗ trợ:
+Factory methods return an implementation depending on the installed locale service provider; it is not always `DecimalFormat` or `CompactNumberFormat`. Therefore, code using custom providers should check for support:
 
 ~~~java
 NumberFormat format = NumberFormat.getNumberInstance(locale);
@@ -66,55 +66,55 @@ try {
     format.setStrict(true);
 } catch (UnsupportedOperationException ex) {
     throw new IllegalStateException(
-            "Locale provider không hỗ trợ strict parsing", ex
+            "Locale provider does not support strict parsing", ex
     );
 }
 ~~~
 
-Với JDK mặc định, các implementation chuẩn như `DecimalFormat` hỗ trợ `setStrict`. Không nên giả định mọi provider bên thứ ba đều triển khai phương thức tùy chọn này.
+With the default JDK, standard implementations such as `DecimalFormat` support `setStrict`. Do not assume every third-party provider implements this optional method.
 
-## 4. Strict parsing kiểm tra những gì?
+## 4. What Does Strict Parsing Check?
 
-Với `DecimalFormat`, strict parsing kiểm tra chuỗi có khớp cấu trúc format và quy ước locale hay không.
+With `DecimalFormat`, strict parsing checks whether the string matches the format structure and locale conventions.
 
-| Thành phần | Hành vi khi strict |
+| Component | Behavior in strict mode |
 |---|---|
-| Prefix | Phải có prefix được format yêu cầu, ví dụ ký hiệu tiền tệ $ |
-| Suffix | Phải có suffix được format yêu cầu, ví dụ % |
-| Grouping separator | Nếu bật grouping, các nhóm phải theo đúng grouping size |
-| Grouping bị tắt | Không chấp nhận grouping separator trong chuỗi |
-| Grouping sau decimal separator | Không hợp lệ |
-| Ký tự không mong đợi | Không chấp nhận ký tự ngoài symbol/digit được phép trong phần số |
-| Dấu âm | Phải tuân theo negative pattern và dấu mà format sử dụng |
+| Prefix | Must include the prefix required by the format, e.g., currency symbol $ |
+| Suffix | Must include the suffix required by the format, e.g., % |
+| Grouping separator | If grouping is enabled, groups must follow the exact grouping size |
+| Grouping disabled | Grouping separators are not accepted in the string |
+| Grouping after decimal separator | Invalid |
+| Unexpected characters | Characters outside allowed symbols/digits in the numeric part are rejected |
+| Minus sign | Must follow the negative pattern and sign used by the format |
 
-Ví dụ với locale Mỹ và number format:
+Example with the US locale and number format:
 
 ~~~java
 NumberFormat us = NumberFormat.getNumberInstance(Locale.US);
 us.setStrict(true);
 
-us.parse("1,234.5");  // Theo quy ước US
-us.parse("1.234,5");  // Sai quy ước decimal/grouping của US
+us.parse("1,234.5");  // Follows US conventions
+us.parse("1.234,5");  // Violates US decimal/grouping conventions
 ~~~
 
-Với `Locale.GERMANY`, dấu chấm thường là dấu phân nhóm và dấu phẩy là dấu thập phân:
+With `Locale.GERMANY`, the period is typically the grouping separator and the comma is the decimal separator:
 
 ~~~java
 NumberFormat germany =
         NumberFormat.getNumberInstance(Locale.GERMANY);
 germany.setStrict(true);
 
-germany.parse("1.234,5"); // Theo quy ước Germany
-germany.parse("1,234.5"); // Sai quy ước Germany
+germany.parse("1.234,5"); // Follows Germany conventions
+germany.parse("1,234.5"); // Violates Germany conventions
 ~~~
 
-Nếu bật grouping, nhóm chữ số phải tuân theo grouping size của format. Nếu tắt grouping bằng `setGroupingUsed(false)`, chuỗi có grouping separator sẽ không hợp lệ trong strict mode.
+If grouping is enabled, digit groups must adhere to the format's grouping size. If grouping is disabled via `setGroupingUsed(false)`, strings containing grouping separators are invalid in strict mode.
 
-## 5. ParsePosition và yêu cầu tiêu thụ toàn bộ chuỗi
+## 5. ParsePosition and Consuming the Entire String
 
-`parse(String, ParsePosition)` được thiết kế để phân tích từ vị trí bắt đầu và trả về vị trí đã đọc. Theo hợp đồng API, parsing thành công không nhất thiết phải tiêu thụ hết chuỗi; phần còn lại có thể được dành cho lần parse tiếp theo.
+`parse(String, ParsePosition)` is designed to parse from a starting position and return the index read up to. By the API contract, a successful parse does not necessarily consume the entire string; the remainder may be intended for subsequent parsing.
 
-Nếu ứng dụng cần xác nhận toàn bộ input là một số hợp lệ, hãy kiểm tra `ParsePosition.getIndex()` bằng độ dài chuỗi.
+If the application needs to confirm that the entire input is a valid number, check that `ParsePosition.getIndex()` equals the string's length.
 
 ~~~java
 import java.text.NumberFormat;
@@ -133,7 +133,7 @@ static Number parseEntire(NumberFormat format, String text)
                 : position.getIndex();
 
         throw new ParseException(
-                "Chuỗi số không hợp lệ hoặc còn ký tự thừa",
+                "Invalid number string or trailing characters remain",
                 errorIndex
         );
     }
@@ -142,7 +142,7 @@ static Number parseEntire(NumberFormat format, String text)
 }
 ~~~
 
-Dùng với strict mode:
+Using it with strict mode:
 
 ~~~java
 NumberFormat format = NumberFormat.getNumberInstance(Locale.US);
@@ -151,24 +151,24 @@ format.setStrict(true);
 Number amount = parseEntire(format, "1,234.50");
 ~~~
 
-Nếu input là chuỗi có thêm hậu tố, chẳng hạn "1,234.50 USD", helper trên từ chối khi parser không tiêu thụ hết chuỗi. Cách này làm rõ điều kiện xác thực và vị trí lỗi.
+If the input is a string with an extra suffix, such as `"1,234.50 USD"`, the helper above rejects it when the parser does not consume the whole string. This makes the validation condition and error position explicit.
 
-## 6. Dấu âm là ký tự Unicode theo locale
+## 6. The Minus Sign Is a Locale-Specific Unicode Character
 
-### 6.1. Những ký tự thường bị nhầm
+### 6.1. Commonly confused characters
 
-| Ký tự | Code point | Tên Unicode | Vai trò |
+| Character | Code point | Unicode name | Role |
 |---|---|---|---|
-| - | U+002D | HYPHEN-MINUS | Dấu gạch nối/dấu trừ ASCII thường dùng trong chuỗi kỹ thuật |
-| − | U+2212 | MINUS SIGN | Dấu trừ toán học |
-| ‐ | U+2010 | HYPHEN | Dấu nối |
-| – | U+2013 | EN DASH | Dấu gạch ngang dài hơn |
+| - | U+002D | HYPHEN-MINUS | ASCII hyphen/minus commonly used in technical strings |
+| − | U+2212 | MINUS SIGN | Mathematical minus sign |
+| ‐ | U+2010 | HYPHEN | Hyphen |
+| – | U+2013 | EN DASH | Longer dash |
 
-U+002D và U+2212 có thể hiển thị gần giống nhau nhưng không bằng nhau khi so sánh chuỗi. U+2010 và U+2013 cũng không phải dấu âm chỉ vì hình dáng giống dấu trừ.
+U+002D and U+2212 can look nearly identical yet are not equal in string comparison. U+2010 and U+2013 are also not minus signs merely because they resemble a dash.
 
-### 6.2. Lấy dấu âm thực tế từ DecimalFormatSymbols
+### 6.2. Reading the actual minus sign from DecimalFormatSymbols
 
-Không hard-code dấu trừ ASCII để đại diện cho mọi locale. Hãy đọc symbol do locale provider cung cấp:
+Do not hard-code the ASCII hyphen-minus to represent every locale. Read the symbol provided by the locale provider:
 
 ~~~java
 NumberFormat numberFormat =
@@ -188,7 +188,7 @@ if (numberFormat instanceof DecimalFormat decimalFormat) {
 }
 ~~~
 
-`DecimalFormatSymbols.getMinusSign()` trả về ký tự mà format dùng để biểu diễn dấu âm. Các symbol khác cũng lấy từ cùng đối tượng:
+`DecimalFormatSymbols.getMinusSign()` returns the character that the format uses to represent the minus sign. Other symbols are obtained from the same object:
 
 ~~~java
 char decimalSeparator = symbols.getDecimalSeparator();
@@ -196,49 +196,49 @@ char groupingSeparator = symbols.getGroupingSeparator();
 char zeroDigit = symbols.getZeroDigit();
 ~~~
 
-Các symbol này có thể khác theo locale, numbering system và locale provider. Unicode locale extensions như `nu` có thể thay numbering system; khả năng hỗ trợ extension phụ thuộc locale service provider.
+These symbols can differ by locale, numbering system, and locale provider. Unicode locale extensions such as `nu` can change the numbering system; extension support depends on the locale service provider.
 
-### 6.3. Dấu âm trong DecimalFormat pattern
+### 6.3. Minus signs in DecimalFormat patterns
 
-Trong non-localized pattern, dấu U+002D biểu thị vị trí của negative prefix. Khi pattern không khai báo negative subpattern riêng, `DecimalFormat` tạo negative subpattern bằng cách thêm dấu âm vào positive pattern.
+In a non-localized pattern, U+002D denotes the position of the negative prefix. When a pattern does not declare a separate negative subpattern, `DecimalFormat` constructs the negative subpattern by prepending the minus sign to the positive pattern.
 
-Ví dụ:
+For example:
 
 ~~~java
 DecimalFormat format = new DecimalFormat("0.00");
 ~~~
 
-Negative value được định dạng với dấu âm theo `DecimalFormatSymbols` của format. Khi dùng factory theo locale, pattern và symbols được lấy từ locale data.
+Negative values are formatted with the minus sign from the format's `DecimalFormatSymbols`. When using locale factories, patterns and symbols are loaded from locale data.
 
-Có thể định nghĩa negative subpattern riêng, chẳng hạn:
+You can define a separate negative subpattern, for instance:
 
 ~~~java
 DecimalFormat accounting = new DecimalFormat("#,##0.00;(#,##0.00)");
 ~~~
 
-Trong ví dụ này, số âm được biểu diễn bằng dấu ngoặc thay vì dấu trừ. Strict parsing phải tuân theo negative prefix/suffix đã cấu hình; không nên giả định mọi số âm đều bắt đầu bằng một ký tự minus.
+In this example, negative numbers are represented with parentheses instead of a minus sign. Strict parsing must follow the configured negative prefix/suffix; do not assume every negative number begins with a minus character.
 
-## 7. Lenient và strict khi gặp U+2212/U+002D
+## 7. Lenient vs. Strict with U+2212/U+002D
 
-Giả sử format của locale đang dùng U+002D. Input từ một tài liệu PDF có thể chứa U+2212. Hai chuỗi nhìn gần giống nhau:
+Suppose a locale's format uses U+002D. Input from a PDF document may contain U+2212. The two strings look nearly identical:
 
 ~~~java
 String asciiMinus = "-1234.5";        // U+002D
 String unicodeMinus = "\u22121234.5"; // U+2212
 ~~~
 
-Trong lenient mode, `DecimalFormat` dùng loose matching của LDML cho dấu âm trong negative subpattern. Vì vậy, implementation có thể chấp nhận dấu U+2212 như một biến thể của U+002D.
+In lenient mode, `DecimalFormat` uses LDML loose matching for the minus sign in negative subpatterns. Thus, an implementation may accept U+2212 as a variant of U+002D.
 
-Trong strict mode, parser yêu cầu dấu theo quy ước của format. Nếu locale đang dùng U+002D thì U+2212 không phải cùng ký tự; nếu locale dùng U+2212 thì U+002D không phải cùng ký tự.
+In strict mode, the parser requires the sign prescribed by the format. If the locale uses U+002D, then U+2212 is not the same character; if the locale uses U+2212, then U+002D is not the same character.
 
-Ví dụ kiểm tra dựa trên symbol thực tế:
+Example testing against the actual symbol:
 
 ~~~java
 Locale locale = Locale.US;
 
 NumberFormat numberFormat = NumberFormat.getNumberInstance(locale);
 if (!(numberFormat instanceof DecimalFormat decimalFormat)) {
-    throw new IllegalStateException("Cần DecimalFormat để kiểm tra symbol");
+    throw new IllegalStateException("DecimalFormat required to inspect symbols");
 }
 
 DecimalFormatSymbols symbols = decimalFormat.getDecimalFormatSymbols();
@@ -260,41 +260,41 @@ String alternateInput =
 decimalFormat.setStrict(true);
 Number strictValue = parseEntire(decimalFormat, localeMinusInput);
 
-// Nếu alternateMinus khác dấu của locale, strict parsing phải từ chối.
+// If alternateMinus differs from the locale's sign, strict parsing must reject it.
 try {
     parseEntire(decimalFormat, alternateInput);
-    throw new AssertionError("Strict mode đã chấp nhận dấu không theo locale");
+    throw new AssertionError("Strict mode accepted a non-locale sign");
 } catch (ParseException expected) {
-    System.out.println("Dấu âm khác locale bị từ chối");
+    System.out.println("Non-locale minus sign rejected");
 }
 
 decimalFormat.setStrict(false);
-// Lenient mode có thể chấp nhận alternateMinus theo loose matching.
+// Lenient mode may accept alternateMinus via loose matching.
 try {
     Number lenientValue = parseEntire(decimalFormat, alternateInput);
-    System.out.println("Lenient mode chấp nhận dấu âm thay thế: " + lenientValue);
+    System.out.println("Lenient mode accepted alternate minus sign: " + lenientValue);
 } catch (ParseException notAcceptedByProvider) {
-    System.out.println("Locale provider này không chấp nhận biến thể dấu âm");
+    System.out.println("This locale provider does not accept the minus sign variant");
 }
 ~~~
 
-Kết quả lenient phụ thuộc loose-matching implementation và locale data. Nếu ứng dụng cần hợp đồng input chặt chẽ, hãy bật strict mode và chỉ nhận ký tự được format quy định.
+Lenient results depend on the loose-matching implementation and locale data. If an application needs a strict input contract, enable strict mode and accept only the character specified by the format.
 
-Không nên thay thế mọi dấu gạch ngang Unicode bằng dấu trừ ASCII. Việc chuẩn hóa mù có thể biến dấu nối trong văn bản thành dấu âm. Nếu nghiệp vụ chấp nhận một tập biến thể cụ thể, hãy xác định rõ code point được phép rồi chuẩn hóa đúng các ký tự đó trước khi parse.
+Do not replace every Unicode dash with an ASCII hyphen-minus. Blind normalization can turn a hyphen in text into a minus sign. If business rules accept a specific set of variants, explicitly define the allowed code points and normalize only those exact characters before parsing.
 
-## 8. Strict mode và grouping/decimal separator
+## 8. Strict Mode and Grouping/Decimal Separators
 
-Dấu âm không phải khác biệt locale duy nhất. Dấu phân nhóm và dấu thập phân cũng quyết định chuỗi hợp lệ.
+The minus sign is not the only locale difference. Grouping and decimal separators also determine valid strings.
 
-| Locale | Ví dụ số theo locale | Dấu thập phân | Dấu phân nhóm |
+| Locale | Localized number example | Decimal separator | Grouping separator |
 |---|---|---|---|
 | `Locale.US` | 1,234.50 | . | , |
 | `Locale.GERMANY` | 1.234,50 | , | . |
-| `Locale.FRANCE` | Phụ thuộc locale data của runtime | Lấy từ symbols | Có thể là khoảng trắng Unicode |
+| `Locale.FRANCE` | Depends on runtime locale data | Taken from symbols | May be a Unicode space |
 
-Không tự thay dấu phẩy thành dấu chấm bằng thao tác chuỗi. Hãy để locale-specific parser đọc đúng symbol.
+Do not manually replace commas with periods using string manipulation. Let the locale-specific parser read the proper symbols.
 
-Có thể in các code point để chẩn đoán input lấy từ Excel, PDF, trình duyệt hoặc hệ thống khác:
+You can print code points to diagnose input copied from Excel, PDF, browsers, or external systems:
 
 ~~~java
 static void printSymbols(Locale locale) {
@@ -311,13 +311,13 @@ static void printSymbols(Locale locale) {
 }
 ~~~
 
-Một số locale sử dụng non-breaking space hoặc narrow no-break space làm grouping separator. Hai ký tự khoảng trắng có thể trông giống nhau nhưng có code point khác nhau. Strict parsing giúp phát hiện input không tuân theo symbol và grouping convention mà format đang dùng.
+Some locales use a non-breaking space or narrow no-break space as a grouping separator. Two space characters can look identical while having different code points. Strict parsing helps detect input that does not adhere to the symbols and grouping conventions used by the format.
 
-## 9. Currency format và accounting style
+## 9. Currency Formats and Accounting Style
 
-Currency format có thể có prefix/suffix khác nhau giữa locale. Một số locale có accounting style: số âm được bao trong dấu ngoặc thay vì có dấu trừ.
+Currency formats can have different prefixes/suffixes across locales. Some locales have an accounting style: negative amounts are enclosed in parentheses instead of having a minus sign.
 
-Ví dụ:
+For example:
 
 ~~~java
 Locale accountingLocale =
@@ -329,13 +329,13 @@ NumberFormat currency =
 currency.setStrict(true);
 ~~~
 
-Locale extension `cf-account` yêu cầu accounting currency style nếu locale provider hỗ trợ. Trong trường hợp này, chuỗi âm có thể được định dạng như ($123.45) thay vì -$123.45.
+The `cf-account` locale extension requests the accounting currency style if the locale provider supports it. In that case, negative strings may be formatted like `($123.45)` instead of `-$123.45`.
 
-Strict parsing phải khớp prefix/suffix của currency format thực tế. Không tự thêm dấu âm vào đầu chuỗi currency khi format đang dùng accounting pattern.
+Strict parsing must match the prefix/suffix of the actual currency format. Do not prepend a minus sign to currency strings when the format uses an accounting pattern.
 
-## 10. Kiểu Number trả về và độ chính xác
+## 10. Returned Number Types and Precision
 
-Mặc định, `DecimalFormat.parse()` có thể trả về `Long` nếu giá trị nguyên phù hợp; trong các trường hợp khác có thể trả về `Double`. Nếu cần giữ chính xác phần thập phân, có thể bật `setParseBigDecimal(true)` khi format là `DecimalFormat`:
+By default, `DecimalFormat.parse()` may return `Long` if an integer value fits; in other cases it may return `Double`. If exact decimal precision must be preserved, enable `setParseBigDecimal(true)` when the format is `DecimalFormat`:
 
 ~~~java
 NumberFormat format = NumberFormat.getNumberInstance(Locale.GERMANY);
@@ -349,45 +349,45 @@ if (format instanceof DecimalFormat decimalFormat) {
 }
 ~~~
 
-`setParseBigDecimal` là phương thức của `DecimalFormat`, không phải của `NumberFormat`. Kiểm tra kiểu trước khi gọi.
+`setParseBigDecimal` is a method on `DecimalFormat`, not on `NumberFormat`. Check the type before calling it.
 
-Có một trường hợp đặc biệt cần lưu ý: khi parse negative zero:
+There is a special case to note when parsing negative zero:
 
-- `BigDecimal(0)` được trả về nếu `isParseBigDecimal()` là `true`; dấu âm của zero bị mất.
-- `Long(0)` được trả về nếu parse integer only.
-- `Double(-0.0)` được trả về nếu parse BigDecimal và parse integer only đều tắt.
+- `BigDecimal(0)` is returned if `isParseBigDecimal()` is `true`; the negative sign of zero is lost.
+- `Long(0)` is returned when parsing integer only.
+- `Double(-0.0)` is returned when both BigDecimal parsing and integer-only parsing are disabled.
 
-Nếu nghiệp vụ cần phân biệt -0.0 với 0.0, không chuyển kết quả sang `BigDecimal` trước khi bảo toàn thông tin dấu âm zero.
+If business logic needs to distinguish `-0.0` from `0.0`, do not convert the result to `BigDecimal` before preserving the negative-zero sign information.
 
-## 11. Những cấu hình parsing dễ bị hiểu nhầm
+## 11. Commonly Misunderstood Parsing Configurations
 
-### 11.1. setParseIntegerOnly không phải strict validation
+### 11.1. setParseIntegerOnly is not strict validation
 
-`setParseIntegerOnly(true)` chỉ yêu cầu parser lấy phần nguyên và dừng ở dấu thập phân. Ví dụ 123.45 theo locale Mỹ có thể được parse thành 123.
+`setParseIntegerOnly(true)` only tells the parser to read the integer part and stop at the decimal separator. For example, `123.45` in the US locale can be parsed as `123`.
 
-Nếu nghiệp vụ yêu cầu số nguyên thuần, hãy kết hợp strict parsing và kiểm tra toàn bộ input; đừng dùng `setParseIntegerOnly` như một cách từ chối phần thập phân.
+If business logic requires pure integers, combine strict parsing with full-input consumption checking; do not use `setParseIntegerOnly` as a way to reject fractional parts.
 
-### 11.2. setGroupingUsed(false) ảnh hưởng cả parse
+### 11.2. setGroupingUsed(false) also affects parsing
 
-`setGroupingUsed(false)` không chỉ tắt dấu phân nhóm khi format. Nó còn làm parser không mong đợi grouping separator. Trong strict mode, chuỗi vẫn có dấu phân nhóm sẽ bị từ chối.
+`setGroupingUsed(false)` does not merely turn off grouping separators during formatting. It also makes the parser not expect grouping separators. In strict mode, strings that still contain grouping separators are rejected.
 
-### 11.3. Strict không thay thế kiểm tra nghiệp vụ
+### 11.3. Strict does not replace business validation
 
-Strict parsing kiểm tra hình thức theo locale, không xác nhận:
+Strict parsing validates locale-based syntax, not:
 
-- Giá trị có nằm trong miền nghiệp vụ hay không.
-- Số tiền có lớn hơn 0 hoặc nằm trong hạn mức hay không.
-- Đơn vị tiền tệ có đúng với giao dịch hay không.
-- Số chữ số thập phân có phù hợp quy tắc nghiệp vụ hay không.
-- Dữ liệu có hợp lệ về quyền truy cập hoặc nguồn gốc hay không.
+- Whether the value lies within the valid business domain.
+- Whether the amount is greater than 0 or within limits.
+- Whether the currency unit matches the transaction.
+- Whether the number of decimal places meets business rules.
+- Whether the data is valid with respect to authorization or provenance.
 
-Sau khi parse, ứng dụng vẫn cần kiểm tra range, scale, sign và các ràng buộc nghiệp vụ.
+After parsing, the application still needs to validate range, scale, sign, and business constraints.
 
-### 11.4. NumberFormat không thread-safe
+### 11.4. NumberFormat is not thread-safe
 
-`NumberFormat` và `DecimalFormat` nhìn chung không synchronized. Không chia sẻ cùng một instance cho nhiều thread nếu không có đồng bộ hóa bên ngoài. Tốt hơn là tạo instance riêng theo request/thread hoặc dùng cơ chế quản lý formatter an toàn.
+`NumberFormat` and `DecimalFormat` are generally unsynchronized. Do not share the same instance across multiple threads without external synchronization. It is better to create a dedicated instance per request/thread or use a safe formatter management mechanism.
 
-## 12. Ví dụ hoàn chỉnh: parse số theo locale và kiểm tra dấu âm
+## 12. Complete Example: Parsing Locale Numbers and Testing Minus Signs
 
 ~~~java
 import java.math.BigDecimal;
@@ -420,7 +420,7 @@ public class StrictLocaleNumberParsing {
 
         if (!(format instanceof DecimalFormat decimalFormat)) {
             throw new IllegalStateException(
-                    "Locale provider không trả về DecimalFormat"
+                    "Locale provider did not return a DecimalFormat"
             );
         }
 
@@ -450,76 +450,76 @@ public class StrictLocaleNumberParsing {
 
         try {
             parseEntire(format, invalidGrouping);
-            throw new AssertionError("Grouping sai đã được chấp nhận");
+            throw new AssertionError("Invalid grouping was accepted");
         } catch (ParseException expected) {
-            System.out.println("Grouping sai bị từ chối");
+            System.out.println("Invalid grouping rejected");
         }
 
         String trailingText = valid + " EUR";
 
         try {
             parseEntire(format, trailingText);
-            throw new AssertionError("Ký tự thừa đã được chấp nhận");
+            throw new AssertionError("Trailing characters were accepted");
         } catch (ParseException expected) {
-            System.out.println("Ký tự thừa bị từ chối");
+            System.out.println("Trailing characters rejected");
         }
     }
 }
 ~~~
 
-Ví dụ dùng `Locale.GERMANY` để parser tự lấy dấu âm và dấu thập phân từ symbols. Không giả định code point của dấu âm hoặc separator giống nhau giữa các runtime.
+The example uses `Locale.GERMANY` so the parser pulls the minus sign and decimal separator from symbols. Do not assume the code points of the minus sign or separators are identical across runtimes.
 
-## 13. Bộ kiểm thử nên có
+## 13. Recommended Test Suite
 
-| Nhóm | Input | Mục đích |
+| Category | Input | Purpose |
 |---|---|---|
-| Locale đúng | 1,234.50 với US | Chấp nhận grouping/decimal đúng |
-| Locale khác | 1.234,50 với US | Từ chối quy ước của locale khác |
-| Grouping sai | 12,34.50 với US | Từ chối grouping size không đúng |
-| Grouping bị tắt | Có dấu grouping trong input | Từ chối khi `setGroupingUsed(false)` |
-| Dấu âm locale | Dùng `getMinusSign()` | Chấp nhận dấu âm đúng |
-| Unicode minus khác locale | Đổi U+002D ↔ U+2212 | Strict từ chối dấu khác locale |
-| Lenient minus | Cùng input có dấu thay thế | Kiểm tra loose matching |
-| Prefix/suffix | Currency hoặc percent | Bắt buộc có prefix/suffix theo format |
-| Literal thừa | 123.45abc | Không bỏ qua hậu tố |
-| Negative zero | -0 | Kiểm tra yêu cầu bảo toàn dấu âm |
-| Unicode digits | Chữ số thuộc numbering system khác | Xác minh locale/numbering system |
-| Provider khác | Locale service provider tùy chỉnh | Kiểm tra hỗ trợ `setStrict` |
+| Valid locale | 1,234.50 with US | Accept proper grouping/decimal |
+| Other locale | 1.234,50 with US | Reject conventions of another locale |
+| Invalid grouping | 12,34.50 with US | Reject incorrect grouping size |
+| Grouping disabled | Grouping separator in input | Reject when `setGroupingUsed(false)` |
+| Locale minus sign | Use `getMinusSign()` | Accept the proper minus sign |
+| Non-locale Unicode minus | Swap U+002D ↔ U+2212 | Strict rejects the non-locale sign |
+| Lenient minus | Same input with alternate sign | Verify loose matching |
+| Prefix/suffix | Currency or percent | Require prefix/suffix per format |
+| Trailing literal | 123.45abc | Do not ignore trailing text |
+| Negative zero | -0 | Check negative sign preservation requirement |
+| Unicode digits | Digits from another numbering system | Verify locale/numbering system |
+| Other provider | Custom locale service provider | Verify `setStrict` support |
 
-Kết quả test locale phụ thuộc JDK build và locale service provider. Nên chạy trên chính runtime production, không hard-code output của một máy phát triển làm chuẩn cho tất cả môi trường.
+Locale test results depend on the JDK build and locale service provider. Run tests on the actual production runtime rather than hard-coding output from one development machine as the baseline for all environments.
 
-## 14. Chọn parser theo loại dữ liệu
+## 14. Choosing a Parser by Data Type
 
-| Dữ liệu | Cách tiếp cận |
+| Data | Approach |
 |---|---|
-| Người dùng nhập số theo ngôn ngữ/locale giao diện | `NumberFormat` theo locale, strict mode và kiểm tra toàn chuỗi |
-| Người dùng nhập tiền tệ có ký hiệu | `getCurrencyInstance(locale)` với strict mode |
-| Import CSV có quy ước locale đã biết | Chọn locale rõ ràng, kiểm tra grouping và decimal separator |
-| JSON/API/wire format dùng dấu chấm và cú pháp cố định | Dùng parser theo format giao thức, chẳng hạn `BigDecimal(String)` cho decimal canonical |
-| Số nguyên ASCII theo giao thức | Dùng `Integer.parseInt` hoặc `Long.parseLong` |
-| Văn bản tự do cần trích số | Lenient parsing có kiểm soát và xác minh kết quả theo ngữ cảnh |
+| User-entered numbers per UI language/locale | Locale-aware `NumberFormat`, strict mode, and full-string validation |
+| User-entered currency with symbol | `getCurrencyInstance(locale)` with strict mode |
+| CSV import with known locale conventions | Choose an explicit locale, validate grouping and decimal separators |
+| JSON/API/wire formats using dot and fixed syntax | Use protocol-format parsers, such as `BigDecimal(String)` for canonical decimals |
+| Protocol ASCII integers | Use `Integer.parseInt` or `Long.parseLong` |
+| Free text requiring number extraction | Controlled lenient parsing with contextual verification of the result |
 
-Không dùng locale của máy chủ làm mặc định ngầm cho dữ liệu lưu trữ hoặc giao tiếp giữa dịch vụ. Với giao thức máy-máy, định nghĩa format bất biến; với giao diện người dùng, chọn locale theo người dùng hoặc theo cấu hình nghiệp vụ.
+Do not use the server's default locale implicitly for stored data or inter-service communication. For machine-to-machine protocols, define an invariant format; for user interfaces, choose the locale per user or business configuration.
 
-## 15. Kết luận
+## 15. Conclusion
 
-`NumberFormat.setStrict(true)` giúp parser kiểm tra chuỗi số theo quy ước của format và locale. Nó đặc biệt quan trọng khi ứng dụng cần xác thực dữ liệu nhập thay vì chỉ cố trích một giá trị số từ văn bản.
+`NumberFormat.setStrict(true)` makes the parser validate numeric strings against the format's and locale's conventions. It is especially important when the application needs to validate entered input rather than merely trying to extract a numeric value from text.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `setStrict` và `isStrict` đã có từ Java 23, vẫn dùng được trên JDK 26/27 và là API ổn định.
-- Lenient parsing mặc định cho phép một số loose matching, bao gồm biến thể dấu âm U+2212 và U+002D.
-- Strict parsing kiểm tra prefix/suffix, grouping, separator, ký tự và dấu âm theo locale.
-- Lấy dấu âm từ `DecimalFormatSymbols.getMinusSign()`; không hard-code dấu trừ ASCII cho mọi locale.
-- U+2212 MINUS SIGN khác U+002D HYPHEN-MINUS; U+2010 HYPHEN và U+2013 EN DASH cũng không phải cùng ký tự.
-- Dùng `ParsePosition` và kiểm tra `getIndex()` để chắc chắn toàn bộ input được tiêu thụ.
-- Với dữ liệu thập phân cần chính xác, cân nhắc `DecimalFormat.setParseBigDecimal(true)` và hiểu tác động của negative zero.
-- Kiểm tra provider có hỗ trợ strict mode; implementation không hỗ trợ có thể ném `UnsupportedOperationException`.
-- Formatter không thread-safe; không chia sẻ instance không đồng bộ giữa các thread.
+- `setStrict` and `isStrict` have been available since Java 23, remain usable on JDK 26/27, and are stable APIs.
+- Default lenient parsing permits some loose matching, including U+2212 and U+002D minus variants.
+- Strict parsing checks prefixes/suffixes, grouping, separators, characters, and the minus sign per locale.
+- Obtain the minus sign from `DecimalFormatSymbols.getMinusSign()`; do not hard-code the ASCII hyphen-minus for all locales.
+- U+2212 MINUS SIGN differs from U+002D HYPHEN-MINUS; U+2010 HYPHEN and U+2013 EN DASH are not the same characters either.
+- Use `ParsePosition` and check `getIndex()` to ensure the entire input was consumed.
+- When exact decimal precision is needed, consider `DecimalFormat.setParseBigDecimal(true)` and understand negative-zero behavior.
+- Check whether the provider supports strict mode; unsupported implementations may throw `UnsupportedOperationException`.
+- Formatters are not thread-safe; do not share instances across threads without synchronization.
 
-Strict parsing giúp xác thực hình thức số theo locale. Sau khi parse thành công, ứng dụng vẫn cần kiểm tra miền giá trị, độ chính xác và quy tắc nghiệp vụ.
+Strict parsing validates numeric syntax according to locale. After a successful parse, the application must still validate value ranges, precision, and business rules.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [NumberFormat — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html)
 - [DecimalFormat — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html)
@@ -528,4 +528,3 @@ Strict parsing giúp xác thực hình thức số theo locale. Sau khi parse th
 - [DecimalFormat — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/DecimalFormat.html)
 - [New API List — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html)
 - [Unicode Locale Data Markup Language (LDML), Numbers](https://www.unicode.org/reports/tr35/tr35-78/tr35-numbers.html)
-

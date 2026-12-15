@@ -1,30 +1,30 @@
-# Accessor được gọi khi deconstruction và tác động của accessor tùy chỉnh
+# Accessor Invocations During Deconstruction and Impact of Custom Accessors
 
-Record pattern giúp lấy các thành phần của một record ngay trong biểu thức kiểm tra kiểu hoặc nhánh `switch`. Cú pháp trông giống như đọc trực tiếp các trường, nhưng theo đặc tả Java, quá trình deconstruction lấy từng giá trị bằng cách gọi accessor tương ứng của record.
+Record patterns let you extract the components of a record right inside a type-check expression or a `switch` branch. The syntax looks like reading fields directly, but according to the Java specification, deconstruction retrieves each value by invoking the record's corresponding accessor.
 
-Điểm này đặc biệt quan trọng khi record khai báo accessor tường minh. Accessor có thể ghi log, tạo bản sao phòng vệ, tính toán giá trị hoặc ném ngoại lệ. Những hành vi đó vẫn xảy ra khi record pattern được kiểm tra, dù mã nguồn tại vị trí sử dụng chỉ viết một pattern ngắn gọn.
+This point is especially important when a record declares an explicit accessor. An accessor might log, create a defensive copy, compute a value, or throw an exception. Those behaviors still occur when a record pattern is tested, even though the source code at the call site writes only a concise pattern.
 
-Record Patterns đã là tính năng chính thức từ Java 21, vì vậy các ví dụ trong bài không cần bật preview feature.
+Record Patterns have been a standard feature since Java 21, so the examples in this lesson do not require enabling preview features.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao record pattern gọi accessor thay vì đọc trực tiếp component field.
-- Xác định trường hợp accessor được gọi trong `instanceof`, `switch` và record pattern lồng nhau.
-- Phân tích tác động của accessor tùy chỉnh, bao gồm logging, defensive copy và ngoại lệ.
-- Giữ đúng hợp đồng của record khi khai báo accessor tường minh.
-- Thiết kế accessor dễ dự đoán để pattern matching không gây tác dụng phụ ngoài ý muốn.
+- Explain why record patterns call accessors instead of reading component fields directly.
+- Identify cases where accessors are invoked in `instanceof`, `switch`, and nested record patterns.
+- Analyze the effects of custom accessors, including logging, defensive copies, and exceptions.
+- Preserve the record contract when declaring explicit accessors.
+- Design predictable accessors so pattern matching does not cause unintended side effects.
 
-## 1. Deconstruction lấy giá trị qua accessor
+## 1. Deconstruction Retrieves Values via Accessors
 
-Khai báo record sau:
+Declare the following record:
 
 ```java
 record User(String id, String displayName) {}
 ```
 
-Với mỗi component, Java cung cấp một trường `private final` và một accessor `public` không tham số. Vì record không khai báo accessor riêng, compiler sinh các accessor trả về giá trị của component field tương ứng. Có thể gọi chúng trực tiếp:
+For each component, Java provides a `private final` field and a `public` no-argument accessor. Because the record does not declare custom accessors, the compiler generates accessors that return the corresponding component field values. You can call them directly:
 
 ```java
 User user = new User("u-101", "An");
@@ -33,7 +33,7 @@ String id = user.id();
 String name = user.displayName();
 ```
 
-Record pattern thực hiện việc lấy các giá trị này tự động:
+A record pattern retrieves these values automatically:
 
 ```java
 static void printUser(Object value) {
@@ -43,38 +43,38 @@ static void printUser(Object value) {
 }
 ```
 
-Khi `value` là một `User` khác `null`, quá trình matching gọi `id()` và `displayName()` để lấy giá trị tương ứng rồi kiểm tra các component pattern. Trong ví dụ trên, `String id` và `String displayName` là các pattern variable được khởi tạo từ kết quả accessor.
+When `value` is a non-null `User`, matching calls `id()` and `displayName()` to obtain their corresponding values and then tests the component patterns. In the example above, `String id` and `String displayName` are pattern variables initialized from the accessor results.
 
-Record pattern không truy cập trực tiếp các trường component. Vì thế, nếu một accessor được khai báo tường minh và có hành vi khác accessor mặc định, hành vi đó ảnh hưởng trực tiếp đến kết quả deconstruction.
+Record patterns do not access component fields directly. Consequently, if an accessor is declared explicitly and behaves differently from the default accessor, that behavior directly affects the deconstruction result.
 
-### 1.1. Các điều kiện trước khi gọi accessor
+### 1.1. Conditions Before Invoking Accessors
 
-Trước khi lấy component, giá trị phải phù hợp với kiểu record của pattern:
+Before extracting components, the value must be compatible with the pattern's record type:
 
-- Nếu giá trị là `null`, record pattern không khớp. Không có accessor nào của record được gọi.
-- Nếu giá trị không thể chuyển sang kiểu record được nêu trong pattern, pattern không khớp và accessor không được gọi.
-- Nếu giá trị là instance phù hợp, quá trình matching lấy từng component thông qua accessor tương ứng.
+- If the value is `null`, the record pattern does not match. No accessors of the record are invoked.
+- If the value cannot be cast to the record type named in the pattern, the pattern does not match and accessors are not invoked.
+- If the value is a compatible instance, matching retrieves each component via its corresponding accessor.
 
-Danh sách component pattern phải có số phần tử bằng số component trong khai báo record. Các pattern lồng nhau tiếp tục được kiểm tra trên giá trị do accessor của record bên ngoài trả về.
+The component pattern list must have the same number of elements as the components in the record declaration. Nested patterns continue to be tested against the values returned by the outer record's accessors.
 
 ```mermaid
 flowchart TD
-    A[Giá trị cần kiểm tra] --> B{Khác null và đúng kiểu record?}
-    B -- Không --> C[Record pattern không khớp]
-    B -- Có --> D[Gọi accessor để lấy component]
-    D --> E[Kiểm tra từng component pattern]
-    E --> F{Các pattern đều khớp?}
-    F -- Có --> G[Khởi tạo pattern variables]
-    F -- Không --> C
-    D --> H{Accessor ném ngoại lệ?}
-    H -- Có --> I[Matching ném MatchException]
+    A[Value to test] --> B{Non-null and matching record type?}
+    B -- No --> C[Record pattern does not match]
+    B -- Yes --> D[Invoke accessors to retrieve components]
+    D --> E[Test each component pattern]
+    E --> F{All patterns match?}
+    F -- Yes --> G[Initialize pattern variables]
+    F -- No --> C
+    D --> H{Accessor throws exception?}
+    H -- Yes --> I[Matching throws MatchException]
 ```
 
-Các pattern variable trong danh sách component chỉ được khởi tạo khi toàn bộ component pattern khớp. Nếu một component không khớp, kết quả của record pattern là không khớp; đây là tình huống khác với accessor ném ngoại lệ.
+Pattern variables in the component list are initialized only when all component patterns match. If a component does not match, the result of the record pattern is a normal non-match; this situation differs from an accessor throwing an exception.
 
-## 2. Accessor mặc định và accessor tùy chỉnh
+## 2. Default Accessors and Custom Accessors
 
-Nếu record không khai báo accessor cho một component, accessor do compiler sinh ra chỉ trả về component field. Ví dụ:
+If a record does not declare an accessor for a component, the compiler-generated accessor simply returns the component field. Example:
 
 ```java
 record Product(String code, int quantity) {}
@@ -86,21 +86,21 @@ if (product instanceof Product(var code, var quantity)) {
 }
 ```
 
-Ở đây, hai accessor được sinh tự động. Không có logic nghiệp vụ bổ sung nào được chạy ngoài việc lấy giá trị component.
+Here, both accessors are automatically generated. No extra business logic runs beyond retrieving the component values.
 
-Record cũng cho phép khai báo accessor tường minh. Accessor đó phải tuân thủ các điều kiện của ngôn ngữ:
+A record also allows explicit accessor declarations. Such an accessor must satisfy the language's rules:
 
-- Là phương thức instance `public` và không có tham số.
-- Kiểu trả về phải giống kiểu khai báo của component.
-- Không được khai báo generic.
-- Không có mệnh đề `throws`.
+- Must be a `public` instance method with no parameters.
+- Return type must be identical to the component's declared type.
+- Must not be declared generic.
+- Must not have a `throws` clause.
 
-Ví dụ, accessor `displayName()` có thể ghi log trước khi trả về component field:
+For example, the `displayName()` accessor can log before returning the component field:
 
 ```java
 record User(String id, String displayName) {
     public String displayName() {
-        System.out.println("Đang đọc displayName");
+        System.out.println("Reading displayName");
         return this.displayName;
     }
 }
@@ -112,17 +112,17 @@ static void printUser(Object value) {
 }
 ```
 
-Khi pattern khớp với một `User`, lời gọi accessor `displayName()` sẽ ghi log. Người đọc mã tại vị trí `instanceof` có thể không nhìn thấy lời gọi phương thức này, nhưng nó vẫn là một phần của quá trình matching.
+When the pattern matches a `User`, calling the `displayName()` accessor writes the log output. A reader looking at the `instanceof` site might not see this method call, yet it is still part of the matching process.
 
-Nếu cùng đối tượng được kiểm tra bằng record pattern ở hai vị trí khác nhau, accessor được thực thi trong mỗi lần matching tương ứng. Không nên coi kết quả accessor đã được lưu lại hoặc tự động tái sử dụng giữa các lần kiểm tra.
+If the same object is tested with a record pattern at two different sites, the accessor executes during each respective match. Do not assume accessor results are cached or automatically reused across checks.
 
-## 3. Giá trị accessor trả về là giá trị pattern nhận được
+## 3. The Accessor's Return Value Is What the Pattern Receives
 
-Vì deconstruction gọi accessor, pattern variable nhận kết quả trả về từ phương thức đó. Với accessor tùy chỉnh, kết quả có thể là một bản sao hoặc một giá trị được chuẩn hóa, miễn là accessor vẫn tuân thủ hợp đồng của record.
+Because deconstruction calls accessors, pattern variables receive the return values of those methods. With a custom accessor, the result might be a copy or a normalized value, provided the accessor still adheres to the record contract.
 
-### 3.1. Defensive copy
+### 3.1. Defensive copies
 
-Một tình huống hợp lệ là trả về bản sao để bên gọi có thể thao tác mà không làm thay đổi dữ liệu được lưu trong record:
+A valid use case is returning a copy so callers can manipulate it without mutating data stored inside the record:
 
 ```java
 import java.util.ArrayList;
@@ -139,7 +139,7 @@ record Labels(List<String> values) {
 }
 ```
 
-Constructor tạo một bản sao không thể thay đổi để lưu trong component field. Accessor trả về một `ArrayList` mới. Record pattern vì thế nhận bản sao có thể thay đổi:
+The constructor creates an unmodifiable copy to store in the component field. The accessor returns a new `ArrayList`. The record pattern therefore receives the mutable copy:
 
 ```java
 Labels labels = new Labels(List.of("java", "records"));
@@ -151,13 +151,13 @@ if (labels instanceof Labels(var extracted)) {
 System.out.println(labels.values());
 ```
 
-Việc thêm `temporary` chỉ thay đổi danh sách `extracted`. Component được lưu trong `labels` vẫn giữ nguyên. Ví dụ này vẫn đáp ứng hợp đồng sao chép của record vì danh sách mới có cùng nội dung và `List.equals` so sánh theo giá trị phần tử.
+Adding `"temporary"` only mutates the `extracted` list. The component stored inside `labels` remains unchanged. This example still satisfies the record copy invariant because the new list has the same contents and `List.equals` compares element-by-element equality.
 
-Điểm cần nhớ là kiểu của pattern variable được xác định từ kiểu component trong khai báo record, còn đối tượng thực tế mà biến nhận được là kết quả accessor. Với `Labels(var extracted)`, biến có kiểu `List<String>` và tham chiếu đến danh sách mới do accessor tạo ra.
+A point to remember is that the type of the pattern variable is determined from the component type in the record declaration, while the actual runtime object received by the variable is the accessor's return value. With `Labels(var extracted)`, the variable has type `List<String>` and references the new list created by the accessor.
 
-### 3.2. Accessor trả về giá trị không tương ứng với component
+### 3.2. Accessors returning values inconsistent with the component
 
-Đoạn mã sau vẫn có thể biên dịch:
+The following code still compiles:
 
 ```java
 record Temperature(int celsius) {
@@ -173,20 +173,20 @@ if (temperature instanceof Temperature(var value)) {
 }
 ```
 
-Pattern variable nhận `21` vì record pattern gọi `celsius()`. Tuy nhiên, accessor này làm sai hợp đồng của record: tạo một bản sao bằng các giá trị accessor trả về sẽ cho `new Temperature(21)`, không bằng record ban đầu có component field `20`.
+The pattern variable receives `21` because the record pattern invokes `celsius()`. However, this accessor violates the record contract: creating a copy using the values returned by accessors produces `new Temperature(21)`, which is not equal to the original record whose component field is `20`.
 
-Không nên viết accessor theo cách này. Một accessor tùy chỉnh cần trả về biểu diễn đúng của component để các thao tác đọc record nhất quán với constructor và các phương thức mặc định của record.
+Do not write accessors this way. A custom accessor should return a faithful representation of the component so that reading the record remains consistent with the constructor and the record's default methods.
 
-## 4. Side effect trong accessor ảnh hưởng đến pattern matching
+## 4. Side Effects in Accessors Affect Pattern Matching
 
-Accessor là phương thức Java thông thường. Nếu thân phương thức ghi log, tăng bộ đếm, đọc dữ liệu bên ngoài, thay đổi trạng thái dùng chung hoặc thực hiện tính toán tốn kém, những việc đó có thể xảy ra khi pattern matching.
+Accessors are ordinary Java methods. If a method body logs, increments counters, reads external data, mutates shared state, or performs expensive computations, those actions can happen during pattern matching.
 
-Ví dụ:
+Example:
 
 ```java
 record Request(String requestId) {
     public String requestId() {
-        System.out.println("requestId() được gọi");
+        System.out.println("requestId() called");
         return this.requestId;
     }
 }
@@ -196,28 +196,28 @@ static boolean isKnownRequest(Object value) {
 }
 ```
 
-Mặc dù `isKnownRequest` chỉ có vẻ như kiểm tra kiểu và cấu trúc, lời gọi record pattern vẫn in ra log từ `requestId()`. Nếu hàm được gọi nhiều lần với cùng một đối tượng, dòng log có thể xuất hiện nhiều lần.
+Even though `isKnownRequest` appears merely to check a type and structure, the record pattern still prints logs from `requestId()`. If the method is called multiple times on the same object, the log line can appear multiple times.
 
-Các tác động cần cân nhắc:
+Effects to consider:
 
-- **Logging và metrics:** mỗi lần matching có thể tạo thêm log hoặc tăng bộ đếm. Điều này có thể làm số liệu phản ánh số lần đọc component thay vì số đối tượng duy nhất.
-- **Truy cập tài nguyên bên ngoài:** đọc file, gọi dịch vụ hoặc truy vấn cơ sở dữ liệu khiến một thao tác kiểm tra pattern có độ trễ và phụ thuộc môi trường.
-- **Thay đổi trạng thái:** sửa trạng thái dùng chung trong accessor có thể làm kết quả phụ thuộc vào thứ tự các thao tác khác trong chương trình.
-- **Tính toán tốn kém:** một accessor tính lại dữ liệu phức tạp có thể bị gọi trong nhiều lần matching và làm tăng chi phí không dễ nhận ra ở nơi sử dụng pattern.
+- **Logging and metrics:** each match can emit extra log lines or increment counters. This can make metrics reflect the number of component reads rather than unique objects.
+- **External resource access:** reading files, calling services, or querying databases introduces latency and environmental dependencies into a pattern check.
+- **State mutation:** modifying shared state in an accessor can make results depend on the order of other operations in the program.
+- **Expensive computation:** an accessor that recomputes complex data may be called across multiple matches and introduce hidden costs at pattern usage sites.
 
-Vì record pattern được dùng trong `instanceof` và `switch`, side effect có thể xuất hiện trong điều kiện `if`, biểu thức chọn nhánh hoặc một pattern lồng sâu. Thiết kế an toàn là giữ accessor ngắn, xác định, ít tốn kém và không có side effect quan sát được.
+Because record patterns are used in `instanceof` and `switch`, side effects can occur inside `if` conditions, branch selection expressions, or deeply nested patterns. A safe design keeps accessors short, deterministic, inexpensive, and free of observable side effects.
 
-Nếu cần logging hoặc metrics cho một luồng nghiệp vụ, hãy đặt chúng ở nơi gọi có chủ đích thay vì ẩn trong accessor. Nếu cần một phép tính có chi phí đáng kể, hãy đặt nó trong phương thức có tên thể hiện rõ hành động để người đọc nhận biết khi nào phép tính được thực hiện.
+If logging or metrics are needed for a business flow, place them at intentional call sites rather than hiding them inside an accessor. If an expensive calculation is needed, put it in a method whose name clearly indicates the action so readers know when the computation runs.
 
-## 5. Accessor ném ngoại lệ
+## 5. Accessors Throwing Exceptions
 
-Accessor tường minh không được khai báo mệnh đề `throws`, nhưng thân phương thức vẫn có thể ném unchecked exception. Ví dụ:
+An explicit accessor cannot declare a `throws` clause, but its method body can still throw unchecked exceptions. Example:
 
 ```java
 record Token(String value) {
     public String value() {
         if (this.value == null) {
-            throw new IllegalStateException("Token chưa có giá trị");
+            throw new IllegalStateException("Token has no value yet");
         }
         return this.value;
     }
@@ -230,36 +230,36 @@ static void inspect(Object input) {
 }
 ```
 
-Nếu accessor ném `IllegalStateException`, quá trình matching không coi record pattern là không khớp. Theo JLS 21 §14.30.2, nếu lời gọi accessor hoàn tất bất thường vì lý do `S`, quá trình pattern matching hoàn tất bất thường bằng cách ném `MatchException` có `S` làm cause.
+If the accessor throws `IllegalStateException`, matching does not treat the record pattern as a non-match. According to JLS 21 §14.30.2, if an accessor invocation completes abruptly for reason `S`, pattern matching completes abruptly by throwing `MatchException` with `S` as its cause.
 
-Có thể xử lý tại ranh giới phù hợp của ứng dụng:
+You can handle this at an appropriate application boundary:
 
 ```java
 try {
     inspect(input);
 } catch (MatchException ex) {
     Throwable cause = ex.getCause();
-    System.err.println("Không thể deconstruct Token: " + cause);
+    System.err.println("Cannot deconstruct Token: " + cause);
 }
 ```
 
-Hãy phân biệt hai tình huống:
+Distinguish between the two situations:
 
-| Tình huống | Kết quả |
+| Situation | Result |
 |---|---|
-| Accessor trả về giá trị nhưng component pattern không khớp | Record pattern không khớp bình thường |
-| Accessor ném ngoại lệ trong lúc được gọi | Pattern matching ném `MatchException` với nguyên nhân gốc làm cause |
+| Accessor returns a value, but component pattern does not match | Record pattern fails to match normally |
+| Accessor throws an exception when invoked | Pattern matching throws `MatchException` with the original exception as cause |
 
-Trong `switch`, `MatchException` phát sinh từ accessor cũng làm quá trình đánh giá pattern hoàn tất bất thường. Nhánh `default` không phải cơ chế thay thế cho việc xử lý lỗi accessor.
+In a `switch`, a `MatchException` originating from an accessor also causes pattern evaluation to complete abruptly. A `default` branch is not a fallback mechanism for handling accessor errors.
 
-## 6. Record pattern lồng nhau cũng gọi accessor
+## 6. Nested Record Patterns Also Invoke Accessors
 
-Deconstruction có thể diễn ra nhiều cấp. Mỗi record pattern lồng nhau lấy component từ accessor của record tương ứng:
+Deconstruction can span multiple levels. Each nested record pattern retrieves components from its corresponding record's accessors:
 
 ```java
 record Address(String city) {
     public String city() {
-        System.out.println("Đọc city");
+        System.out.println("Reading city");
         return this.city;
     }
 }
@@ -268,54 +268,54 @@ record Customer(String id, Address address) {}
 
 static void printCity(Object value) {
     if (value instanceof Customer(var id, Address(var city))) {
-        System.out.println(id + " sống tại " + city);
+        System.out.println(id + " lives in " + city);
     }
 }
 ```
 
-Để khớp pattern này, quá trình deconstruction lấy `id` và `address` qua accessor của `Customer`. Sau đó, pattern `Address(var city)` được kiểm tra trên giá trị `address` vừa nhận và lấy `city` qua accessor của `Address`.
+To match this pattern, deconstruction retrieves `id` and `address` through `Customer`'s accessors. Then the pattern `Address(var city)` is checked against the received `address` value and retrieves `city` via `Address`'s accessor.
 
-Nếu accessor `Customer.address()` trả về `null`, record pattern lồng `Address(...)` không khớp vì `null` không khớp record pattern. Nếu accessor `Address.city()` ném unchecked exception, quá trình matching hoàn tất bất thường bằng `MatchException` như các trường hợp khác.
+If the `Customer.address()` accessor returns `null`, the nested `Address(...)` record pattern does not match because `null` does not match a record pattern. If the `Address.city()` accessor throws an unchecked exception, matching completes abruptly with `MatchException` just like in other cases.
 
-Khi phân tích một pattern lồng nhau, hãy lần theo từng cấp record để xác định accessor nào được gọi và giá trị trả về của accessor cấp trước được chuyển cho pattern cấp sau.
+When analyzing a nested pattern, trace each record level to see which accessors are called and how the return value of an outer accessor is passed to the inner pattern.
 
-## 7. Hợp đồng của record khi khai báo accessor riêng
+## 7. The Record Contract When Declaring Custom Accessors
 
-Record được thiết kế như một carrier minh bạch cho các component đã khai báo. Ngoài các ràng buộc về chữ ký accessor, Java API quy định một invariant cho record `R`: nếu tạo một bản sao bằng cách truyền các giá trị accessor của record ban đầu vào constructor canonical, bản sao phải bằng record ban đầu.
+A record is designed as a transparent carrier for its declared components. In addition to accessor signature constraints, the Java API specifies an invariant for a record `R`: if a copy is constructed by passing the original record's accessor values into its canonical constructor, that copy must equal the original record.
 
-Ví dụ với `Labels` ở phần trước:
+For example, with `Labels` above:
 
 ```java
 Labels copy = new Labels(labels.values());
 assert labels.equals(copy);
 ```
 
-Đây là hợp đồng quan trọng khi accessor trả về defensive copy hoặc giá trị đã được chuẩn hóa. Giá trị accessor trả về phải đủ để tái tạo một record tương đương.
+This is an important contract when an accessor returns a defensive copy or a normalized value. The value returned by the accessor must be sufficient to reconstruct an equivalent record.
 
-Một điểm dễ bỏ sót là các implementation mặc định của `equals`, `hashCode` và `toString` sử dụng component field trực tiếp. Chúng không gọi accessor. Vì vậy, accessor tùy chỉnh có thể khiến record pattern quan sát một giá trị khác với giá trị mà các phương thức mặc định này sử dụng nếu accessor được viết sai hợp đồng.
+An easily overlooked detail is that the default implementations of `equals`, `hashCode`, and `toString` use the component fields directly. They do not call accessors. Therefore, a custom accessor can cause a record pattern to observe a different value than what those default methods use if the accessor violates the contract.
 
-Ví dụ `Temperature` ở phần trước cho thấy sự khác biệt đó: pattern nhận `celsius + 1`, trong khi `equals` mặc định so sánh component field thực tế. Điều này có thể làm code khó hiểu khi một đoạn xử lý dùng record pattern còn đoạn khác dùng `equals` hoặc `toString`.
+The `Temperature` example earlier illustrates that discrepancy: the pattern receives `celsius + 1`, whereas the default `equals` compares the actual component field. This can make code confusing when one part uses record patterns and another uses `equals` or `toString`.
 
-Khi cần accessor tường minh, hãy kiểm tra các điểm sau:
+When explicit accessors are needed, verify the following points:
 
-1. Accessor trả về đúng kiểu component và có ý nghĩa tương ứng với component đó.
-2. Nếu accessor trả về bản sao, constructor và `equals` vẫn phải bảo đảm invariant sao chép.
-3. Không để giá trị accessor thay đổi theo thời điểm, trạng thái toàn cục hoặc lần gọi.
-4. Không dùng accessor để thực hiện I/O, gọi mạng hoặc thay đổi trạng thái nghiệp vụ.
-5. Viết kiểm thử cho cả lời gọi accessor trực tiếp và deconstruction bằng record pattern.
+1. The accessor returns the exact component type and preserves the component's meaning.
+2. If the accessor returns a copy, the constructor and `equals` still preserve the copy invariant.
+3. Do not allow accessor return values to vary by time, global state, or invocation count.
+4. Do not use accessors to perform I/O, network calls, or business state mutations.
+5. Write tests for both direct accessor calls and deconstruction via record patterns.
 
-## 8. Cách kiểm tra và chẩn đoán
+## 8. How to Inspect and Diagnose
 
-Khi pattern cho ra giá trị bất ngờ hoặc có side effect không rõ nguồn gốc, hãy kiểm tra theo trình tự:
+When a pattern yields an unexpected value or produces untraced side effects, check in order:
 
-1. Xác nhận đối tượng có đúng kiểu record và không phải `null` tại thời điểm pattern được đánh giá.
-2. Mở khai báo record và tìm accessor tường minh cho từng component trong pattern.
-3. Gọi accessor trực tiếp trên cùng đối tượng để so sánh giá trị trả về với giá trị mà pattern variable nhận được.
-4. Kiểm tra accessor có logging, metrics, truy cập tài nguyên, thay đổi trạng thái hoặc ném unchecked exception không.
-5. Với pattern lồng nhau, tiếp tục kiểm tra accessor của từng record con.
-6. Nếu nhận `MatchException`, xem `getCause()` để tìm lỗi phát sinh trong accessor.
+1. Confirm that the object has the right record type and is non-null when the pattern is evaluated.
+2. Open the record declaration and look for explicit accessors for every component in the pattern.
+3. Call the accessor directly on the same object to compare its return value with the value received by the pattern variable.
+4. Check whether the accessor performs logging, metrics, resource access, state mutation, or throws unchecked exceptions.
+5. For nested patterns, continue checking the accessors of each child record.
+6. If a `MatchException` is thrown, inspect `getCause()` to find the error thrown inside the accessor.
 
-Một kiểm thử nhỏ có thể xác nhận giá trị deconstruction:
+A small test can verify the deconstructed value:
 
 ```java
 static String extractName(Object value) {
@@ -326,27 +326,27 @@ static String extractName(Object value) {
 }
 ```
 
-Đặt một `User` có accessor tùy chỉnh vào `extractName` rồi xác minh kết quả. Nếu accessor tạo defensive copy, kiểm tra thêm rằng thay đổi pattern variable không làm thay đổi dữ liệu được giữ trong record. Nếu accessor có thể ném unchecked exception, kiểm tra `MatchException` và cause trong một test riêng.
+Pass a `User` with a custom accessor into `extractName` and verify the result. If the accessor creates a defensive copy, also verify that modifying the pattern variable does not mutate the data stored inside the record. If an accessor can throw an unchecked exception, test `MatchException` and its cause in a separate test.
 
-Không nên dùng số lần log trong accessor làm hợp đồng nghiệp vụ. Log có thể giúp quan sát lúc phát triển, nhưng kiểm thử nên tập trung vào giá trị accessor trả về, invariant của record và kết quả matching.
+Do not treat the number of log messages inside an accessor as a business contract. Logs can aid observation during development, but tests should focus on accessor return values, record invariants, and matching outcomes.
 
-## 9. Nguyên tắc thiết kế
+## 9. Design Principles
 
-| Nguyên tắc | Lý do |
+| Principle | Reason |
 |---|---|
-| Ưu tiên accessor mặc định | Giá trị deconstruction khớp trực tiếp với component field và dễ dự đoán |
-| Chỉ khai báo accessor riêng khi có nhu cầu rõ ràng | Mọi record pattern dùng component đó đều thực thi logic accessor |
-| Giữ accessor không có side effect | Kiểm tra pattern không làm phát sinh log, I/O hoặc thay đổi trạng thái ngoài ý muốn |
-| Trả về giá trị ổn định và tương ứng với component | Pattern variable, constructor và các phương thức record giữ được ý nghĩa nhất quán |
-| Tuân thủ invariant sao chép | Record tạo lại từ các giá trị accessor phải bằng record ban đầu |
-| Xử lý `MatchException` ở ranh giới thích hợp | Lỗi accessor là lỗi trong quá trình matching, không phải một kết quả không khớp thông thường |
+| Prefer default accessors | Deconstructed values match component fields directly and are predictable |
+| Declare custom accessors only when clearly needed | Every record pattern using that component executes the accessor logic |
+| Keep accessors free of side effects | Pattern checks will not trigger unintended logging, I/O, or state mutations |
+| Return stable values faithful to the component | Pattern variables, constructors, and record methods preserve consistent semantics |
+| Honor the copy invariant | A record reconstructed from accessor values must equal the original record |
+| Handle `MatchException` at appropriate boundaries | An accessor failure is an error during matching, not a normal non-matching result |
 
-Record pattern giúp mã nguồn ngắn gọn, nhưng không loại bỏ chi phí và hành vi của accessor. Hãy xem mỗi component pattern như một lời yêu cầu lấy dữ liệu qua API công khai của record. Khi accessor đơn giản và ổn định, deconstruction cũng đơn giản và ổn định.
+Record patterns keep source code concise, but they do not eliminate accessor costs or behavior. Treat every component pattern as a request to read data through the record's public API. When accessors are simple and stable, deconstruction is also simple and stable.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 21 — §14.30.2 Pattern Matching](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.2): quy tắc matching record pattern, lời gọi accessor và `MatchException`.
-- [Java Language Specification, Java SE 21 — §8.10.3 Record Members](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.3): component field, accessor mặc định và điều kiện của accessor khai báo tường minh.
-- [Java SE 21 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): invariant sao chép của record và vai trò của constructor/accessor tùy chỉnh.
-- [Java SE 21 Language Guide — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): cú pháp record pattern, accessor tự động và pattern lồng nhau.
-- [Java Language Changes for Java SE 21](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): xác nhận Record Patterns là tính năng chính thức trong Java 21.
+- [Java Language Specification, Java SE 21 — §14.30.2 Pattern Matching](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30.2): record pattern matching rules, accessor invocations, and `MatchException`.
+- [Java Language Specification, Java SE 21 — §8.10.3 Record Members](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.3): component fields, default accessors, and constraints on explicitly declared accessors.
+- [Java SE 21 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html): record copy invariant and the role of custom constructors/accessors.
+- [Java SE 21 Language Guide — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): record pattern syntax, implicit accessors, and nested patterns.
+- [Java Language Changes for Java SE 21](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): confirms Record Patterns as a standard feature in Java 21.

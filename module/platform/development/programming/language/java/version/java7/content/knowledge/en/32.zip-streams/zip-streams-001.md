@@ -1,92 +1,92 @@
-# Chọn `ZipFile` hay các luồng đọc/ghi ZIP trong Java
+# Choosing Between `ZipFile` and ZIP Read/Write Streams in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-ZIP là định dạng lưu trữ gồm nhiều *entry* (tệp hoặc thư mục), có thể nén từng entry. Khi làm việc với ZIP trong Java, hãy chọn API dựa trên **nguồn dữ liệu** và **cách cần truy cập**, thay vì chỉ dựa vào đuôi `.zip`.
+ZIP is an archive format consisting of multiple *entries* (files or directories), where each entry can be compressed individually. When working with ZIP in Java, choose the API based on the **data source** and **required access pattern**, rather than just the `.zip` file extension.
 
-Bài này dùng `java.util.zip`, `java.io` và `java.nio.file` còn được hỗ trợ trên Java hiện đại; ví dụ hoàn chỉnh chạy với **Java 17 trở lên**. Các API `ZipFile`, `ZipInputStream`, `ZipOutputStream` và `ZipEntry` vẫn thích hợp cho ứng dụng mới. Không dùng thư viện nội bộ `sun.*`, cách đóng tài nguyên thủ công dễ rò rỉ, hoặc kỹ thuật đã lỗi thời.
+This lesson uses `java.util.zip`, `java.io`, and `java.nio.file`, which remain supported in modern Java; the complete example runs on **Java 17 or later**. The `ZipFile`, `ZipInputStream`, `ZipOutputStream`, and `ZipEntry` APIs remain appropriate for new applications. Do not use internal `sun.*` libraries, leak-prone manual resource closing, or obsolete techniques.
 
-Sau bài học, bạn cần phân biệt được đọc ZIP theo tên entry với đọc tuần tự, hiểu chi phí I/O và bộ nhớ, tạo ZIP bằng luồng ghi, xử lý charset, đóng tài nguyên và bảo vệ ứng dụng khi nhận ZIP từ bên ngoài.
+After this lesson, you should be able to distinguish reading a ZIP by entry name from sequential reading, understand I/O and memory costs, create a ZIP with an output stream, handle charsets, close resources properly, and protect your application when receiving ZIPs from external sources.
 
-## 2. Chọn API theo tình huống
+## 2. Choosing an API by Scenario
 
-| Nhu cầu | Nên chọn | Lý do |
+| Requirement | Recommended Choice | Reason |
 | --- | --- | --- |
-| Có **tệp ZIP trên đĩa** và muốn tìm `images/logo.png` theo tên, chọn một vài entry hoặc truy cập lại nhiều lần | `ZipFile` | Đọc danh mục ZIP (central directory) và lấy entry theo tên; không cần giải nén tuần tự mọi entry trước đó |
-| Có **`InputStream`** từ HTTP upload, mạng hoặc một nguồn dữ liệu một chiều; xử lý từng entry theo thứ tự | `ZipInputStream` | Đọc ZIP tuần tự từ luồng byte, không bắt buộc có tệp ZIP trên đĩa |
-| Muốn **tạo ZIP mới** để lưu xuống đĩa hoặc gửi qua HTTP | `ZipOutputStream` | Ghi từng `ZipEntry`, nén dữ liệu và hoàn tất cấu trúc ZIP khi đóng |
-| Cần duyệt, sao chép, sửa nội dung archive như một hệ tệp | Cân nhắc ZIP File System (`FileSystems.newFileSystem`) | Dùng giao diện `Path`/`Files` khi thao tác hệ tệp hợp lý hơn; không cần cho việc chỉ đọc một vài entry |
+| You have a **ZIP file on disk** and want to look up `images/logo.png` by name, pick a few entries, or access entries repeatedly | `ZipFile` | Reads the ZIP central directory and retrieves entries by name; no need to sequentially decompress every preceding entry |
+| You have an **`InputStream`** from an HTTP upload, network, or one-way data source; processing entries in order | `ZipInputStream` | Reads ZIP sequentially from a byte stream; does not require a ZIP file on disk |
+| You want to **create a new ZIP** to write to disk or send over HTTP | `ZipOutputStream` | Writes each `ZipEntry`, compresses data, and finalizes the ZIP structure when closed |
+| You need to traverse, copy, or modify archive contents like a file system | Consider the ZIP File System (`FileSystems.newFileSystem`) | Uses the `Path`/`Files` interface when file-system operations make more sense; unnecessary for simply reading a few entries |
 
-**Quy tắc nhớ nhanh:** cần đọc tùy ý từ một *file* → `ZipFile`; cần xử lý một *stream* đầu vào theo thứ tự → `ZipInputStream`; cần *tạo* ZIP → `ZipOutputStream`. Không có một API duy nhất tốt nhất cho mọi trường hợp.
+**Rule of thumb:** need random access from a *file* → `ZipFile`; need to process an input *stream* sequentially → `ZipInputStream`; need to *create* a ZIP → `ZipOutputStream`. There is no single best API for all cases.
 
-Một ZIP có thể chứa entry thư mục (thường có tên kết thúc bằng `/`) và entry tệp. `ZipEntry` cung cấp tên, cờ thư mục và một số thông tin như kích thước, CRC; nó **không chứa sẵn toàn bộ byte đã giải nén**.
+A ZIP can contain directory entries (usually with names ending in `/`) and file entries. `ZipEntry` provides the name, directory flag, and metadata such as size and CRC; it **does not hold all decompressed bytes in advance**.
 
-## 3. `ZipFile`: đọc các entry từ tệp ZIP có sẵn
+## 3. `ZipFile`: Reading Entries from an Existing ZIP File
 
-`ZipFile` mở tệp ZIP trên hệ tệp và sử dụng danh mục ở cuối archive để xác định entry. Các thao tác tiêu biểu:
+`ZipFile` opens a ZIP file on the file system and uses the directory at the end of the archive to locate entries. Typical operations:
 
-- `getEntry("path/in/zip.txt")`: tra cứu theo tên, trả `null` nếu không có.
-- `entries()` hoặc `stream()`: liệt kê các entry; đây là duyệt **metadata**, chưa có nghĩa đã đọc hết nội dung tệp bên trong.
-- `getInputStream(entry)`: mở luồng để đọc byte đã giải nén của đúng entry.
-- `close()`: giải phóng tài nguyên và đóng các luồng entry liên quan.
+- `getEntry("path/in/zip.txt")`: looks up by name, returning `null` if not found.
+- `entries()` or `stream()`: lists entries; this iterates over **metadata**, and does not mean all inner file contents have been read.
+- `getInputStream(entry)`: opens a stream to read the decompressed bytes of that specific entry.
+- `close()`: releases resources and closes associated entry streams.
 
-`ZipFile` thuận tiện khi ứng dụng đọc một tệp cấu hình trong bản ZIP rất lớn, cần hiển thị danh sách tệp, hoặc lặp lại việc truy xuất nhiều entry. Truy cập tùy ý ở đây là **theo entry**; không đồng nghĩa có thể nhảy đến vị trí bất kỳ trong nội dung *đã giải nén* của một entry.
+`ZipFile` is convenient when an application reads a configuration file inside a very large ZIP, needs to display a file listing, or repeatedly accesses multiple entries. Random access here is **by entry**; it does not mean you can seek to an arbitrary position within the *decompressed* content of a single entry.
 
-Mẫu thường gặp:
+Common pattern:
 
 ```java
 try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
     ZipEntry entry = zip.getEntry("config/app.properties");
     if (entry == null || entry.isDirectory()) {
-        throw new FileNotFoundException("Thiếu config/app.properties trong ZIP");
+        throw new FileNotFoundException("Missing config/app.properties in ZIP");
     }
     try (InputStream in = zip.getInputStream(entry)) {
-        // Đọc entry bằng bộ đệm hoặc chuyển sang OutputStream.
+        // Read the entry using a buffer or transfer it to an OutputStream.
         in.transferTo(destination);
     }
 }
 ```
 
-Đây là **đoạn minh họa**, giả định `zipPath` và `destination` đã được khai báo, `destination` do caller quản lý. Khi đọc dữ liệu không tin cậy, phải giới hạn số byte được giải nén; `transferTo` không tự áp đặt hạn mức.
+This is an **illustrative snippet**, assuming `zipPath` and `destination` are already declared, and `destination` is managed by the caller. When reading untrusted data, you must limit the number of decompressed bytes; `transferTo` does not enforce a limit on its own.
 
-**Giới hạn:** `ZipFile` cần một tệp để mở (qua `File` hoặc đường dẫn dạng chuỗi), không nhận trực tiếp một `InputStream` tùy ý; nó cũng không phải API để thêm entry và ghi lại ZIP.
+**Limitation:** `ZipFile` requires a file to open (via `File` or a string path) and does not directly accept an arbitrary `InputStream`; it is also not an API for adding entries and rewriting a ZIP.
 
-## 4. `ZipInputStream`: đọc tuần tự từ một luồng byte
+## 4. `ZipInputStream`: Sequential Reading from a Byte Stream
 
-`ZipInputStream` bọc một `InputStream` có nội dung định dạng ZIP. Với mỗi vòng lặp:
+`ZipInputStream` wraps an `InputStream` containing ZIP-formatted content. In each loop iteration:
 
-1. `getNextEntry()` chuyển tới entry kế tiếp; trả `null` khi hết.
-2. Kiểm tra `entry.isDirectory()` trước khi xử lý dữ liệu tệp.
-3. Gọi `read(...)` để đọc **nội dung của entry hiện tại** đến `-1`; chuyển byte sang nơi xử lý hoặc lưu trữ.
-4. `closeEntry()` kết thúc entry hiện tại trước khi chuyển tiếp.
+1. `getNextEntry()` advances to the next entry; returns `null` when exhausted.
+2. Check `entry.isDirectory()` before processing file data.
+3. Call `read(...)` to read the **content of the current entry** until `-1`; pass the bytes to processing or storage.
+4. `closeEntry()` finishes the current entry before moving on.
 
-Điểm quan trọng là `ZipInputStream` **không tra cứu trực tiếp theo tên**. Muốn tìm `config/app.properties`, bạn phải duyệt các entry cho đến khi gặp nó; những entry phía trước vẫn được đọc/bỏ qua theo thứ tự. Nếu yêu cầu liên tục truy vấn nhiều entry trong cùng tệp, thường nên dùng `ZipFile`.
+The key point is that `ZipInputStream` **cannot look up directly by name**. To find `config/app.properties`, you must iterate through entries until you encounter it; preceding entries are still read/skipped in order. If your requirement involves repeatedly querying multiple entries in the same file, `ZipFile` is usually better.
 
-Trong lúc đọc tuần tự, metadata của entry có thể **chưa đầy đủ**: `getSize()` và `getCompressedSize()` có thể trả `-1` vì thông tin chưa có trong phần header đang đọc. Không dùng các giá trị này làm giới hạn bảo mật duy nhất; hãy **đếm byte giải nén thực tế** khi đọc.
+During sequential reading, entry metadata may be **incomplete**: `getSize()` and `getCompressedSize()` may return `-1` because the information is not present in the header currently being read. Do not rely on these values as the sole security limit; **count the actual decompressed bytes** while reading.
 
-`ZipInputStream` đặc biệt hữu ích khi server nhận ZIP qua `InputStream` rồi xử lý từng tệp một lần, hoặc khi dữ liệu nguồn không hỗ trợ truy cập ngẫu nhiên. Nếu nghiệp vụ cần tìm nhiều entry theo tên hoặc tái sử dụng archive, có thể lưu luồng đầu vào thành một tệp tạm **có hạn mức dung lượng**, rồi mở bằng `ZipFile`.
+`ZipInputStream` is especially useful when a server receives a ZIP via an `InputStream` and processes each file once, or when the data source does not support random access. If the business logic needs to look up multiple entries by name or reuse the archive, you can save the input stream to a **size-bounded** temporary file and then open it with `ZipFile`.
 
-## 5. `ZipOutputStream`: tạo ZIP theo từng entry
+## 5. `ZipOutputStream`: Creating a ZIP Entry by Entry
 
-`ZipOutputStream` bọc `OutputStream` đích. Với mỗi tệp cần đưa vào archive:
+`ZipOutputStream` wraps a destination `OutputStream`. For each file to include in the archive:
 
-1. Tạo `ZipEntry` với **tên tương đối bên trong ZIP**, ưu tiên dấu `/`.
-2. Gọi `putNextEntry(entry)`.
-3. Ghi byte bằng `write(...)` hoặc `InputStream.transferTo(zipOut)`.
-4. Gọi `closeEntry()`; lặp lại cho entry khác.
-5. Gọi `close()` (qua try-with-resources) để ghi hoàn chỉnh cấu trúc ZIP và giải phóng tài nguyên.
+1. Create a `ZipEntry` with a **relative path inside the ZIP**, preferring `/`.
+2. Call `putNextEntry(entry)`.
+3. Write bytes with `write(...)` or `InputStream.transferTo(zipOut)`.
+4. Call `closeEntry()`; repeat for other entries.
+5. Call `close()` (via try-with-resources) to write the complete ZIP structure and release resources.
 
-Ví dụ tên entry hợp lệ: `docs/readme.txt`, `photos/2026/photo.jpg`. Tên entry **không phải** đường dẫn đích tuyệt đối; tránh đưa đường dẫn máy chủ hay bí mật vào archive.
+Examples of valid entry names: `docs/readme.txt`, `photos/2026/photo.jpg`. Entry names are **not** absolute destination paths; avoid putting server paths or secrets into the archive.
 
-`ZipOutputStream` không chỉnh sửa trực tiếp một `ZipFile` đang mở. Khi cần thay đổi nội dung của ZIP, cách đơn giản, an toàn là tạo một ZIP mới chứa các entry mong muốn, kiểm tra xong mới thay thế archive cũ; hoặc cân nhắc ZIP File System nếu yêu cầu và môi trường phù hợp.
+`ZipOutputStream` does not modify an open `ZipFile` in place. When you need to change a ZIP's contents, the simple, safe approach is to create a new ZIP with the desired entries, verify it, and then replace the old archive; or consider the ZIP File System if requirements and environment fit.
 
-Đóng `ZipOutputStream` cũng sẽ đóng `OutputStream` được bọc. Nếu caller còn sở hữu và cần tiếp tục dùng luồng bên dưới (ví dụ response stream), hãy thiết kế hợp đồng quản lý tài nguyên rõ ràng; đừng mặc định đóng một luồng do thành phần khác quản lý.
+Closing `ZipOutputStream` also closes the wrapped `OutputStream`. If the caller still owns and needs to continue using the underlying stream (for example, a response stream), design a clear resource management contract; do not close a stream managed by another component by default.
 
-## 6. Ví dụ chạy được: tạo một ZIP rồi đọc bằng hai cách
+## 6. Runnable Example: Creating a ZIP and Reading It Two Ways
 
-Chương trình sau tạo một archive nhỏ, đọc trực tiếp entry theo tên bằng `ZipFile`, rồi đọc tuần tự từ cùng tệp bằng `ZipInputStream`. Nó dùng `readAllBytes()` **chỉ để in một chuỗi rất nhỏ**; với dữ liệu lớn, hãy đọc theo khối như phần tiếp theo.
+The following program creates a small archive, reads an entry directly by name with `ZipFile`, and then reads sequentially from the same file with `ZipInputStream`. It uses `readAllBytes()` **only to print a very small string**; for large data, read in chunks as shown in the next section.
 
-Lưu thành **`ZipChoiceDemo.java`**:
+Save as **`ZipChoiceDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -104,22 +104,22 @@ public class ZipChoiceDemo {
         Path archive = Files.createTempFile("zip-choice-", ".zip");
 
         try {
-            // A. Tạo ZIP chứa một thư mục và một tệp.
+            // A. Create a ZIP containing one directory and one file.
             try (ZipOutputStream out = new ZipOutputStream(
                     Files.newOutputStream(archive), StandardCharsets.UTF_8)) {
                 out.putNextEntry(new ZipEntry("docs/"));
                 out.closeEntry();
 
                 out.putNextEntry(new ZipEntry("docs/readme.txt"));
-                out.write("Xin chào ZIP!\n".getBytes(StandardCharsets.UTF_8));
+                out.write("Hello ZIP!\n".getBytes(StandardCharsets.UTF_8));
                 out.closeEntry();
             }
 
-            // B. Đọc trực tiếp một entry theo tên.
+            // B. Read an entry directly by name.
             try (ZipFile zip = new ZipFile(archive.toFile(), StandardCharsets.UTF_8)) {
                 ZipEntry entry = zip.getEntry("docs/readme.txt");
                 if (entry == null) {
-                    throw new IOException("Không tìm thấy docs/readme.txt");
+                    throw new IOException("docs/readme.txt not found");
                 }
                 try (InputStream in = zip.getInputStream(entry)) {
                     String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -127,7 +127,7 @@ public class ZipChoiceDemo {
                 }
             }
 
-            // C. Đọc tuần tự từ InputStream chứa ZIP.
+            // C. Read sequentially from an InputStream containing a ZIP.
             try (ZipInputStream in = new ZipInputStream(
                     Files.newInputStream(archive), StandardCharsets.UTF_8)) {
                 ZipEntry entry;
@@ -147,29 +147,29 @@ public class ZipChoiceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ZipChoiceDemo.java
 java ZipChoiceDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
-ZipFile: Xin chào ZIP!
-ZipInputStream: docs/readme.txt -> Xin chào ZIP!
+ZipFile: Hello ZIP!
+ZipInputStream: docs/readme.txt -> Hello ZIP!
 ```
 
-Trong bước B, `getEntry` tìm entry trực tiếp nhờ danh mục archive. Trong bước C, chương trình đi qua `docs/` rồi mới đến `docs/readme.txt` theo thứ tự của luồng. Cả hai đều giải nén nội dung khi thực sự đọc; không cần giải nén toàn bộ ZIP ra thư mục trước.
+In step B, `getEntry` locates the entry directly via the archive directory. In step C, the program passes `docs/` before reaching `docs/readme.txt` in stream order. Both decompress content only when actually read; there is no need to extract the entire ZIP to a directory beforehand.
 
-## 7. Đọc dữ liệu lớn mà không giữ hết trong RAM
+## 7. Reading Large Data Without Holding Everything in RAM
 
-Với entry lớn, tránh `readAllBytes()` và tránh chuyển mọi nội dung thành `String`. Dùng bộ đệm cố định, ví dụ:
+For large entries, avoid `readAllBytes()` and avoid converting all content into a `String`. Use a fixed-size buffer, for example:
 
 ```java
-// Mảnh mã: in là InputStream của entry hiện tại,
-// out là OutputStream đích đã mở; caller quản lý việc đóng hai luồng.
+// Snippet: in is the InputStream of the current entry,
+// out is an already-open destination OutputStream; the caller manages closing both streams.
 byte[] buffer = new byte[8192];
 int n;
 while ((n = in.read(buffer)) != -1) {
@@ -177,74 +177,74 @@ while ((n = in.read(buffer)) != -1) {
 }
 ```
 
-Mẫu này áp dụng với `ZipFile.getInputStream(entry)` lẫn `ZipInputStream` khi đang ở trong một entry. Bộ đệm ~8 KiB giúp tránh cấp phát theo kích thước tệp; bộ nhớ tiêu thụ **không phụ thuộc tuyến tính vào kích thước entry** nếu bản thân nơi nhận cũng xử lý theo luồng.
+This pattern applies to both `ZipFile.getInputStream(entry)` and `ZipInputStream` while inside an entry. An ~8 KiB buffer avoids allocating based on file size; memory consumption **does not scale linearly with entry size** if the destination itself also processes data in a streaming manner.
 
-Trước khi chọn API, cân nhắc I/O và số lần đọc:
+Before choosing an API, consider I/O and read counts:
 
-- Chỉ cần một entry trong một ZIP nằm trên đĩa: `ZipFile` thường tiết kiệm việc quét những entry không liên quan.
-- Muốn xử lý toàn bộ các entry **một lần** khi dữ liệu đến qua mạng: `ZipInputStream` tự nhiên hơn, có thể không cần lưu archive tạm.
-- Cần tạo file tải về: `ZipOutputStream` ghi ZIP trực tiếp tới đích, nhưng phải nghĩ đến điều gì xảy ra nếu xử lý lỗi ở giữa hoặc phía nhận ngắt kết nối.
-- Khi kích thước lớn: cả ba đều có thể kết hợp `InputStream`/`OutputStream` và bộ đệm, miễn là không tự gom tất cả byte vào bộ nhớ.
+- Only need one entry in a ZIP on disk: `ZipFile` usually avoids scanning unrelated entries.
+- Want to process all entries **once** as data arrives over the network: `ZipInputStream` is more natural and may avoid saving a temporary archive.
+- Need to generate a downloadable file: `ZipOutputStream` writes the ZIP directly to the destination, though you must consider what happens if an error occurs mid-way or the receiver disconnects.
+- When sizes are large: all three can be combined with `InputStream`/`OutputStream` and buffering, as long as you do not accumulate all bytes in memory.
 
-## 8. An toàn và tính đúng đắn với ZIP từ nguồn không tin cậy
+## 8. Safety and Correctness with Untrusted ZIPs
 
-### 8.1. Chặn Zip Slip trước khi giải nén ra đĩa
+### 8.1. Blocking Zip Slip Before Extracting to Disk
 
-Tên `ZipEntry` do bên gửi quyết định. Nếu nối trực tiếp `../../outside.txt` vào thư mục đích, chương trình có thể ghi ra ngoài thư mục được phép. Kiểm tra đường dẫn **trước khi tạo file/thư mục**:
+`ZipEntry` names are controlled by the sender. If `../../outside.txt` is joined directly to the destination directory, the program may write outside the permitted directory. Validate paths **before creating files/directories**:
 
 ```java
-// Mảnh mã: destinationRoot và entry có sẵn trong hàm giải nén.
-// Chỉ xử lý được tên đường dẫn; xem thêm lưu ý symlink bên dưới.
+// Snippet: destinationRoot and entry are available in the extraction method.
+// Only handles path names; see symlink notes below.
 Path root = destinationRoot.toAbsolutePath().normalize();
 Path output = root.resolve(entry.getName()).normalize();
 if (!output.startsWith(root)) {
-    throw new IOException("ZIP entry nằm ngoài thư mục đích: " + entry.getName());
+    throw new IOException("ZIP entry is outside destination directory: " + entry.getName());
 }
 ```
 
-Đây là lớp kiểm tra **cần thiết nhưng chưa đủ** khi thư mục đích có sẵn symbolic link hoặc bị tiến trình khác thay đổi. Với archive không tin cậy, nên giải nén vào thư mục mới, riêng biệt, kiểm soát symlink và quyền ghi, tránh ghi đè tệp hiện có, rồi mới chuyển các tệp đã kiểm tra tới nơi sử dụng. Cần xét cả đường dẫn tuyệt đối, ký tự đặc biệt, tên trùng nhau và khác biệt của hệ điều hành đích.
+This check is **necessary but not sufficient** when the destination directory contains existing symbolic links or can be modified by another process. For untrusted archives, extract into a fresh, isolated directory, control symlinks and write permissions, avoid overwriting existing files, and only then move verified files to their final destination. You must also account for absolute paths, special characters, duplicate names, and differences in the target operating system.
 
-### 8.2. Giới hạn tài nguyên để giảm rủi ro ZIP bomb
+### 8.2. Resource Limits to Mitigate ZIP Bombs
 
-ZIP nhỏ ở dạng nén có thể bung ra thành dữ liệu khổng lồ. Áp đặt hạn mức phù hợp nghiệp vụ cho **số entry**, **tổng byte đầu vào**, **số byte giải nén từng entry**, **tổng byte giải nén** và thời gian xử lý. Đếm byte **khi đọc** thay vì chỉ dựa vào `entry.getSize()` (có thể chưa biết hoặc không đáng tin), đồng thời hủy và dọn file tạm khi vượt giới hạn. Với các luồng từ mạng còn cần giới hạn request/timeout theo tầng ứng dụng.
+A small compressed ZIP can expand into massive amounts of data. Enforce business-appropriate limits on **entry count**, **total input bytes**, **decompressed bytes per entry**, **total decompressed bytes**, and processing time. Count bytes **while reading** rather than relying solely on `entry.getSize()` (which may be unknown or untrustworthy), and abort and clean up temporary files when limits are exceeded. For network streams, also enforce application-layer request/timeout limits.
 
-Khi phát hiện archive lỗi, không chấp nhận đầu ra giải nén một phần như dữ liệu hợp lệ. Dùng thư mục tạm, chỉ công bố kết quả sau khi đọc và xác minh hoàn tất.
+When a corrupt archive is detected, do not accept partially extracted output as valid data. Use a temporary directory and only publish results after reading and verification succeed completely.
 
-### 8.3. Charset, tên entry, quyền sở hữu luồng
+### 8.3. Charset, Entry Names, and Stream Ownership
 
-- Mặc định hiện nay là **UTF-8** cho tên entry; có thể truyền `StandardCharsets.UTF_8` một cách tường minh khi đọc/ghi. Nếu nhận archive tạo bằng bộ mã khác, chỉ chọn `Charset` tương ứng khi thực sự biết nguồn mã; một số ZIP đặt cờ UTF-8 khiến charset tùy chọn không được dùng cho tên entry.
-- **Tên entry và nội dung entry là hai vấn đề mã hóa khác nhau.** File `.txt` bên trong có thể dùng charset riêng; `ZipInputStream`/`ZipFile` không tự chuyển mã nội dung.
-- Dùng **try-with-resources** với `ZipFile`, `ZipInputStream`, `ZipOutputStream`. Đóng ZIP stream sẽ đóng luồng nền được bọc; tổ chức rõ ai chịu trách nhiệm đóng.
-- Kiểm tra `getEntry(...) == null`, phân biệt entry thư mục, xử lý `IOException`/`ZipException`, và không cho rằng file `.zip` nào cũng hợp lệ.
-- `java.util.zip` chuẩn phục vụ ZIP thông thường; đừng giả định các API này tự cung cấp cơ chế mở/ghi archive ZIP có mật khẩu. Nếu sản phẩm bắt buộc hỗ trợ encryption, đánh giá một thư viện được duy trì tốt và yêu cầu bảo mật cụ thể.
+- The modern default is **UTF-8** for entry names; you can pass `StandardCharsets.UTF_8` explicitly when reading/writing. If receiving an archive created with another encoding, only choose the corresponding `Charset` when you actually know the source encoding; some ZIPs set the UTF-8 flag, causing the custom charset not to be used for entry names.
+- **Entry names and entry contents are two separate encoding concerns.** A `.txt` file inside may use its own charset; `ZipInputStream`/`ZipFile` does not automatically transcode content.
+- Use **try-with-resources** with `ZipFile`, `ZipInputStream`, and `ZipOutputStream`. Closing a ZIP stream closes the wrapped underlying stream; make it clear who is responsible for closing.
+- Check `getEntry(...) == null`, distinguish directory entries, handle `IOException`/`ZipException`, and do not assume every `.zip` file is valid.
+- Standard `java.util.zip` serves ordinary ZIPs; do not assume these APIs natively support opening/writing password-protected ZIP archives. If your product requires encryption support, evaluate a well-maintained library and specific security requirements.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Cách xử lý |
+| Mistake | How to Fix |
 | --- | --- |
-| Dùng `ZipInputStream` để gọi tên entry tùy ý nhiều lần | Chuyển sang `ZipFile` nếu archive có trên đĩa và cần truy cập theo tên |
-| Dùng `ZipFile` trực tiếp với dữ liệu mới chỉ có `InputStream` | Xử lý tuần tự bằng `ZipInputStream`, hoặc lưu tệp tạm có giới hạn rồi mở `ZipFile` |
-| Nghĩ `ZipEntry` chứa sẵn toàn bộ nội dung | Mở luồng và đọc byte thực tế; metadata chỉ mô tả entry |
-| Dùng `readAllBytes()` cho archive/entry không rõ kích thước | Dùng vòng lặp bộ đệm với hạn mức byte |
-| Tin `getSize()` luôn dương và chính xác trong khi stream | Chấp nhận `-1`; đo kích thước thực tế khi giải nén |
-| Ghép `entry.getName()` trực tiếp vào đường dẫn đích | Kiểm tra traversal, symlink, overwrite và giới hạn quyền ghi |
-| Quên `closeEntry()`, `close()` hoặc không hoàn tất ZIP đầu ra | Dùng try-with-resources, đóng từng entry và xử lý lỗi rõ ràng |
-| Dùng tên entry phụ thuộc dấu `\` của Windows | Chuẩn hóa tên tương đối trong ZIP với dấu `/` |
-| Giả định ZIP đồng nghĩa với nội dung đáng tin hoặc có mật khẩu | Xác minh nguồn, quota, nội dung và chọn giải pháp mã hóa chuyên dụng nếu cần |
+| Using `ZipInputStream` to look up arbitrary entry names repeatedly | Switch to `ZipFile` if the archive is on disk and needs lookup by name |
+| Using `ZipFile` directly when you only have an `InputStream` | Process sequentially with `ZipInputStream`, or save to a size-bounded temporary file and open `ZipFile` |
+| Thinking `ZipEntry` already holds the entire content | Open the stream and read the actual bytes; metadata only describes the entry |
+| Using `readAllBytes()` for an archive/entry of unknown size | Use a buffer loop with a byte limit |
+| Assuming `getSize()` is always positive and accurate while streaming | Expect `-1`; measure actual size during decompression |
+| Appending `entry.getName()` directly to the destination path | Check for traversal, symlinks, overwrites, and restrict write permissions |
+| Forgetting `closeEntry()`, `close()`, or failing to finalize output ZIP | Use try-with-resources, close each entry, and handle errors explicitly |
+| Using Windows `\`-dependent entry names | Normalize relative names inside ZIP with `/` |
+| Assuming ZIP implies trusted or encrypted content | Verify source, quotas, content, and choose a dedicated encryption solution if needed |
 
-## 10. Tình huống tự kiểm tra lựa chọn
+## 10. Scenarios to Test Your Choice
 
-1. **Service nhận ZIP qua request body**, mỗi entry là một bản ghi cần nhập, chỉ xử lý một lần: chọn **`ZipInputStream`**, xử lý tuần tự và đặt quota.
-2. **Ứng dụng desktop có file `manuals.zip`** và chỉ muốn lấy `vi/intro.md` theo tên: chọn **`ZipFile`** và `getEntry`.
-3. **API cần đóng gói nhiều báo cáo thành một file tải xuống**: chọn **`ZipOutputStream`**, gọi `putNextEntry` và ghi từng báo cáo.
-4. **Hệ thống cần đọc nhiều entry từ một ZIP đang upload**, nhưng chưa cần ghi ra disk: nếu có thể xử lý tuần tự thì `ZipInputStream`; nếu cần truy vấn qua lại theo tên, cân nhắc tệp tạm có quota rồi dùng `ZipFile`.
-5. **Gói ZIP do người dùng đưa lên sẽ được bung vào một thư mục**: lựa chọn API đọc chỉ là bước đầu; bắt buộc kết hợp kiểm tra đường dẫn, symlink, hạn mức byte/entry và xử lý kết quả chưa hoàn tất.
+1. **A service receives a ZIP via request body**, each entry is a record to import, processed once: choose **`ZipInputStream`**, process sequentially, and enforce quotas.
+2. **A desktop application has a `manuals.zip` file** and only wants `vi/intro.md` by name: choose **`ZipFile`** and `getEntry`.
+3. **An API needs to package multiple reports into one downloadable file**: choose **`ZipOutputStream`**, call `putNextEntry`, and write each report.
+4. **A system needs to read multiple entries from an uploaded ZIP**, without needing to write to disk yet: if sequential processing works, use `ZipInputStream`; if random lookups by name are needed, consider a quota-bounded temp file and then `ZipFile`.
+5. **A user-uploaded ZIP will be extracted to a directory**: choosing the read API is only the first step; you must combine path checks, symlink control, byte/entry quotas, and handling of incomplete results.
 
-## 11. Tài liệu API chính thức
+## 11. Official API Documentation
 
 - [`ZipFile` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipFile.html)
 - [`ZipInputStream` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipInputStream.html)
 - [`ZipOutputStream` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipOutputStream.html)
 - [`ZipEntry` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/ZipEntry.html)
 
-**Tiêu chí quyết định:** nguồn là *file hay stream*; cần *truy cập theo tên hay xử lý một lượt*; mục tiêu là *đọc hay tạo ZIP*. Sau khi chọn, mọi đường xử lý dữ liệu ZIP từ bên ngoài vẫn phải kiểm soát tài nguyên, tên đường dẫn và vòng đời I/O.
+**Decision criteria:** whether the source is a *file or stream*; whether you need *lookup by name or single-pass processing*; whether the goal is *reading or creating a ZIP*. Once chosen, any path handling external ZIP data must still control resources, path names, and I/O lifecycle.

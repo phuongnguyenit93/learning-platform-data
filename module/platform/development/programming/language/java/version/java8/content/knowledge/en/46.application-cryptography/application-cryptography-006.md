@@ -1,82 +1,82 @@
-# Phân biệt ngẫu nhiên tính toán với ngẫu nhiên mật mã trong Java
+# Distinguishing Computational Randomness from Cryptographic Randomness in Java
 
-**Một dãy số trông có vẻ ngẫu nhiên chưa chắc dùng được cho bảo mật.** Java có nhiều bộ sinh số phục vụ những mục đích khác nhau. `Random`, `ThreadLocalRandom` và `SplittableRandom` phù hợp cho mô phỏng, lấy mẫu, trò chơi, thuật toán và kiểm thử. **`SecureRandom`** được thiết kế cho các giá trị cần khó dự đoán trong bảo mật như token phiên, mã khôi phục, challenge, salt, nonce và vật liệu tạo khóa.
+**A sequence of numbers that looks random is not necessarily suitable for security.** Java provides multiple number generators for different purposes. `Random`, `ThreadLocalRandom`, and `SplittableRandom` are suited for simulations, sampling, games, algorithms, and testing. **`SecureRandom`** is designed for values that must be unpredictable in security contexts, such as session tokens, recovery codes, challenges, salts, nonces, and key material.
 
-Khác biệt cốt lõi không nằm ở việc đầu ra có “trông rối” hay không. Bộ sinh giả ngẫu nhiên cho tính toán (*PRNG*) ưu tiên chất lượng thống kê, tốc độ và đôi khi khả năng tái lập. Bộ sinh ngẫu nhiên mật mã (*CSPRNG*) phải tạo đầu ra khó dự đoán trước đối với attacker theo mô hình bảo mật, kể cả khi attacker biết thuật toán và quan sát một phần đầu ra.
+The core difference is not whether the output "looks scrambled." Computational pseudorandom number generators (*PRNGs*) prioritize statistical quality, speed, and sometimes reproducibility. Cryptographic random number generators (*CSPRNGs*) must produce output that is practically unpredictable to an attacker under a security model, even when the attacker knows the algorithm and observes part of the output.
 
-Một điểm quan trọng: **ngẫu nhiên mật mã không có nghĩa mỗi bit đầu ra đều phải đến trực tiếp từ một phép đo vật lý mới**. Nhiều implementation `SecureRandom` dùng DRBG (*Deterministic Random Bit Generator*) — thuật toán xác định để mở rộng seed có đủ entropy thành chuỗi bit giả ngẫu nhiên có tính chất mật mã. Vì vậy, “pseudo” không đồng nghĩa “không an toàn”; chất lượng seed, thuật toán, trạng thái nội bộ và khả năng chống dự đoán mới quyết định.
+An important point: **cryptographic randomness does not mean every output bit must come directly from a fresh physical measurement**. Many `SecureRandom` implementations use a DRBG (*Deterministic Random Bit Generator*)—a deterministic algorithm that expands a seed with sufficient entropy into a cryptographically strong pseudorandom bit sequence. Therefore, "pseudo" does not mean "insecure"; seed quality, algorithm, internal state, and prediction resistance are what decide security.
 
-Bài thuộc mục **Mật mã ứng dụng**, với đề tài **Phân biệt ngẫu nhiên tính toán với ngẫu nhiên mật mã**. Nội dung chỉ sử dụng API và kiến thức còn áp dụng hiện nay: các lớp từ Java 8 và giao diện `java.util.random` được bổ sung từ Java 17. Ví dụ hoàn chỉnh ở cuối bài đã được biên dịch và chạy trên OpenJDK 24.
+This lesson belongs to **Application Cryptography**, with the topic **Distinguishing computational randomness from cryptographic randomness**. The content uses only currently applicable APIs and knowledge: classes from Java 8 and the `java.util.random` interfaces added in Java 17. The complete example at the end of the lesson was compiled and run on OpenJDK 24.
 
-## 1. Hai mục tiêu khác nhau
+## 1. Two Different Goals
 
-| Tiêu chí | Ngẫu nhiên giả cho tính toán | Ngẫu nhiên mật mã |
+| Criterion | Computational Pseudorandomness | Cryptographic Randomness |
 | --- | --- | --- |
-| Mục tiêu | Phân bố thống kê phù hợp, hiệu năng, khả năng lặp lại | Đầu ra khó dự đoán thực tế |
-| Seed cố định | Thường hữu ích để tái lập thí nghiệm | Không dùng seed dễ đoán cho dữ liệu bảo mật |
-| Quan sát output trước | Có thể chấp nhận trong mô phỏng | Không được giúp attacker suy ra output tiếp theo |
-| Hiệu năng | Thường ưu tiên throughput và chi phí thấp | Có thể tốn chi phí hơn để đạt yêu cầu bảo mật |
-| Ứng dụng | Monte Carlo, game, test, simulation, sampling | Token, key material, challenge, salt, nonce |
-| Java API thường dùng | `Random`, `ThreadLocalRandom`, `SplittableRandom` | `SecureRandom` |
+| Goal | Appropriate statistical distribution, performance, repeatability | Practical unpredictability of output |
+| Fixed seed | Often useful for reproducing experiments | Never use predictable seeds for security data |
+| Observing prior output | Acceptable in simulations | Must not help an attacker deduce subsequent outputs |
+| Performance | Usually prioritizes throughput and low overhead | May incur higher cost to meet security requirements |
+| Applications | Monte Carlo, games, tests, simulations, sampling | Tokens, key material, challenges, salts, nonces |
+| Typical Java API | `Random`, `ThreadLocalRandom`, `SplittableRandom` | `SecureRandom` |
 
-### 1.1. Một ví dụ trực quan
+### 1.1. An Intuitive Example
 
 ~~~text
-Mô phỏng:
+Simulation:
 Random(seed = 12345)
 -> 251, 80, 241, 828, ...
-Chạy lại cùng seed và cùng chuỗi lời gọi:
+Run again with the same seed and same call sequence:
 -> 251, 80, 241, 828, ...
 
-Mã xác nhận:
+Verification code:
 SecureRandom
--> 583104 (ví dụ)
-Lần tiếp theo -> một giá trị mới được sinh từ CSPRNG
+-> 583104 (example)
+Next call -> a fresh value generated from a CSPRNG
 ~~~
 
-Dãy mô phỏng lặp lại là **một lợi ích**, không phải lỗi. Nhưng nếu dùng cùng kiểu seed dễ đoán để tạo mã xác nhận, attacker có thể thử tái tạo dãy. Ngược lại, nếu dùng `SecureRandom` cho thí nghiệm cần tái lập từng lần, bạn phải thiết kế cơ chế ghi nhận và tái tạo riêng; đừng kỳ vọng nó hoạt động như `Random(seed)`.
+A repeatable simulation sequence is **a benefit**, not a bug. However, if you use the same kind of predictable seed to generate verification codes, an attacker can attempt to reproduce the sequence. Conversely, if you use `SecureRandom` for an experiment that needs per-run reproducibility, you must design a separate recording and replay mechanism; do not expect it to behave like `Random(seed)`.
 
-### 1.2. Pseudo không đồng nghĩa vô dụng
+### 1.2. Pseudo Does Not Mean Useless
 
-Một PRNG tốt có thể tạo hàng tỷ giá trị có phân bố và tính độc lập xấp xỉ phù hợp cho mô phỏng. Nó có thể vượt nhiều bộ kiểm tra thống kê. Điều đó **không chứng minh** nó chống được người quan sát có khả năng phân tích trạng thái hoặc đoán seed.
+A good PRNG can produce billions of values with approximately uniform distribution and independence suited for simulation. It can pass many statistical test suites. That **does not prove** it resists an observer capable of analyzing internal state or guessing the seed.
 
-Ngược lại, `SecureRandom` cũng có thể dùng một thuật toán giả ngẫu nhiên bên trong. Nó vẫn là ngẫu nhiên mật mã nếu implementation đáp ứng hợp đồng bảo mật và được khởi tạo bằng entropy phù hợp.
+Conversely, `SecureRandom` may also use a pseudorandom algorithm internally. It remains cryptographically random if the implementation satisfies its security contract and is initialized with appropriate entropy.
 
-## 2. PRNG hoạt động như thế nào?
+## 2. How Does a PRNG Work?
 
-PRNG (*Pseudorandom Number Generator*) duy trì một **trạng thái nội bộ**. Từ seed ban đầu, thuật toán cập nhật trạng thái và tạo đầu ra:
+A PRNG (*Pseudorandom Number Generator*) maintains an **internal state**. Starting from an initial seed, the algorithm updates its state and produces output:
 
 ~~~text
-seed ban đầu
+initial seed
     |
     v
-trạng thái s0
+state s0
     |
     v
-thuật toán PRNG ----> output 1
+PRNG algorithm ----> output 1
     |
     v
-trạng thái s1
+state s1
     |
     v
-thuật toán PRNG ----> output 2
+PRNG algorithm ----> output 2
     |
     v
-trạng thái s2
+state s2
     |
     v
 output 3 ...
 ~~~
 
-Ở mức khái niệm:
+Conceptually:
 
 \[
 s_{i+1}=f(s_i), \qquad x_i=g(s_i)
 \]
 
-Trong đó `f` cập nhật state và `g` tạo output. Nếu state có hữu hạn bit, dãy cuối cùng có chu kỳ. Seed quyết định trạng thái bắt đầu và vì thế ảnh hưởng đến dãy số.
+Where `f` updates the state and `g` produces output. If the state has finitely many bits, the sequence eventually has a period. The seed determines the starting state and therefore dictates the sequence.
 
-### 2.1. Seed cố định tạo ra khả năng tái lập
+### 2.1. A Fixed Seed Yields Reproducibility
 
 ~~~java
 Random first = new Random(12345L);
@@ -87,80 +87,80 @@ int b = second.nextInt();
 // a == b
 ~~~
 
-Đây là mã minh họa. Hai object có cùng seed và cùng chuỗi method calls sẽ tạo cùng sequence theo hợp đồng của `Random`.
+This is illustrative code. Two objects with the same seed and the same sequence of method calls produce the exact same sequence per `Random`'s contract.
 
-Tính chất này hữu ích cho:
+This property is useful for:
 
-- Tái lập bug trong test.
-- Lặp lại thí nghiệm mô phỏng.
-- So sánh hai thuật toán trên cùng chuỗi input giả lập.
-- Chạy simulation theo seed đã lưu.
-- Tạo dữ liệu kiểm thử ổn định cho regression.
+- Reproducing bugs in tests.
+- Repeating simulation experiments.
+- Comparing two algorithms on the same synthetic input stream.
+- Running simulations from a saved seed.
+- Generating stable test data for regressions.
 
-**Không dùng seed cố định hoặc seed dễ đoán để tạo secret.** Nếu attacker biết seed hoặc thu hẹp được miền seed, họ có thể tái tạo output của PRNG thông thường.
+**Never use fixed seeds or predictable seeds to create secrets.** If an attacker knows the seed or can narrow down the seed space, they can reproduce the output of an ordinary PRNG.
 
-### 2.2. Random dùng thuật toán xác định
+### 2.2. `Random` Uses a Deterministic Algorithm
 
-Javadoc của `java.util.Random` mô tả thuật toán LCG (*linear congruential generator*), seed nội bộ 48 bit và chu kỳ \(2^{48}\). Đây là lý do `new Random(seed)` có tính tái lập mạnh: cùng seed và cùng chuỗi lời gọi tạo cùng dãy trên các implementation Java tuân thủ hợp đồng.
+The Javadoc for `java.util.Random` describes an LCG (*linear congruential generator*), a 48-bit internal seed, and a period of \(2^{48}\). This is why `new Random(seed)` has strong reproducibility: the same seed and same call sequence produce the same sequence across Java implementations adhering to the contract.
 
-Tính tái lập đó **không phải** thuộc tính bảo mật. Nếu attacker đoán hoặc suy ra seed/state, họ có thể tái tạo các giá trị tiếp theo.
+That reproducibility **is not** a security property. If an attacker guesses or deduces the seed/state, they can predict subsequent values.
 
-### 2.3. Chất lượng thống kê không chứng minh tính khó đoán
+### 2.3. Statistical Quality Does Not Prove Unpredictability
 
-Một PRNG có thể có histogram gần đều, tương quan thấp trong nhiều phép đo và chu kỳ dài, nhưng nếu seed nhỏ hoặc state dễ khôi phục thì dãy vẫn có thể dự đoán. **Thống kê tốt và chống dự đoán là hai tiêu chí khác nhau.**
+A PRNG may have a nearly flat histogram, low correlation across many measures, and a long period, yet if its seed is small or its state easily recoverable, the sequence remains predictable. **Good statistics and unpredictability are two different criteria.**
 
-## 3. Entropy, seed và đầu ra
+## 3. Entropy, Seeds, and Output
 
-**Entropy** mô tả mức độ không chắc chắn của một giá trị. Trong bảo mật, *min-entropy* là cách đo bảo thủ dựa trên xác suất đoán giá trị có khả năng cao nhất.
+**Entropy** describes the uncertainty of a value. In security, *min-entropy* is a conservative measure based on the probability of guessing the most likely value.
 
-Ví dụ:
+For example:
 
-- Seed là thời gian hiện tại theo mili giây có thể có nhiều chữ số, nhưng attacker thường thu hẹp được khoảng thời gian sinh.
-- Seed là PID, counter, user ID hoặc hashCode thường có miền nhỏ và dễ thử.
-- Một chuỗi 32 byte đầu ra không tự động chứng minh nó có 256 bit entropy nếu nguồn ban đầu yếu.
-- 32 byte được tạo từ `SecureRandom` đúng cách là 32 byte đầu ra của CSPRNG; độ an toàn phụ thuộc implementation và entropy, không chỉ chiều dài mảng.
+- A seed based on current time in milliseconds may have many digits, yet an attacker can often narrow down the generation window.
+- Seeds derived from PID, counters, user IDs, or `hashCode` typically have small ranges and are easy to brute-force.
+- A 32-byte output does not automatically prove it has 256 bits of entropy if the initial source was weak.
+- 32 bytes generated properly from `SecureRandom` are 32 bytes of CSPRNG output; security depends on the implementation and entropy, not merely array length.
 
-### 3.1. Nguồn entropy và DRBG
+### 3.1. Entropy Sources and DRBGs
 
 ~~~text
-Nguồn entropy của hệ thống
+System entropy source
         |
         v
-seed đủ khó đoán
+sufficiently unpredictable seed
         |
         v
 DRBG / CSPRNG
         |
         v
-chuỗi byte giả ngẫu nhiên có tính chất mật mã
+cryptographically suitable pseudorandom byte stream
         |
         +----> token
         +----> nonce
         +----> salt
-        +----> vật liệu khóa
+        +----> key material
 ~~~
 
-NIST chia các khía cạnh thành các tài liệu bổ trợ:
+NIST separates these aspects into complementary documents:
 
-- **SP 800-90A:** cơ chế DRBG dựa trên thuật toán mật mã.
-- **SP 800-90B:** nguồn entropy và đánh giá chất lượng entropy.
-- **SP 800-90C:** cách kết hợp nguồn entropy và DRBG thành random bit generator.
+- **SP 800-90A:** DRBG mechanisms based on cryptographic algorithms.
+- **SP 800-90B:** entropy sources and entropy quality assessment.
+- **SP 800-90C:** how to combine entropy sources and DRBGs into a random bit generator.
 
-Các chuẩn này cho thấy hệ thống an toàn cần xem xét cả **nguồn seed** lẫn **thuật toán mở rộng bit**. Không tự lấy clock, mouse movement, network timing hoặc counter rồi coi đó là entropy đủ mạnh; hệ điều hành và provider đã có cơ chế thu thập entropy riêng.
+These standards show that a secure system must examine both the **seed source** and the **bit-expansion algorithm**. Never harvest clocks, mouse movements, network timings, or counters yourself and treat them as sufficient entropy; the operating system and providers already have dedicated entropy collection mechanisms.
 
-### 3.2. Vì sao CSPRNG có thể vẫn deterministic?
+### 3.2. Why Can a CSPRNG Still Be Deterministic?
 
-Sau khi được khởi tạo từ seed đủ entropy, DRBG tính output bằng thuật toán xác định. Điều đó cho phép sinh nhiều bit mà không cần một phép đo vật lý mới cho từng byte. Nếu trạng thái nội bộ bị lộ, khả năng bảo vệ output trước/sau phụ thuộc thiết kế và cơ chế reseed/backtracking resistance của DRBG.
+Once initialized from a seed with sufficient entropy, a DRBG computes output via a deterministic algorithm. That enables generating many bits without needing a fresh physical measurement for every byte. If internal state is exposed, protection of past/future outputs depends on the DRBG's design and reseeding/backtracking-resistance mechanisms.
 
-Vì vậy:
-- PRNG thông thường: deterministic sequence phù hợp cho mô phỏng, không cam kết chống dự đoán.
-- CSPRNG/DRBG: cũng có thể deterministic bên trong, nhưng được thiết kế và seed để output khó dự đoán theo mô hình mật mã.
+Therefore:
+- Ordinary PRNG: deterministic sequence suited for simulation, no guarantee against prediction.
+- CSPRNG/DRBG: can also be deterministic internally, but is designed and seeded so output is unpredictable under a cryptographic threat model.
 
-**Không phân loại chỉ dựa vào việc thuật toán có deterministic hay không.**
+**Never classify a generator solely by whether its algorithm is deterministic.**
 
-## 4. SecureRandom: API chuẩn cho ngẫu nhiên mật mã
+## 4. `SecureRandom`: The Standard API for Cryptographic Randomness
 
-`java.security.SecureRandom` là lớp Java cung cấp bộ sinh số ngẫu nhiên có tính mạnh về mật mã. Nó kế thừa `java.util.Random`, vì vậy có các phương thức như `nextInt`, `nextLong`, `nextBoolean` và `nextBytes`.
+`java.security.SecureRandom` is the Java class providing a cryptographically strong random number generator. It extends `java.util.Random`, so it has methods such as `nextInt`, `nextLong`, `nextBoolean`, and `nextBytes`.
 
 ~~~java
 SecureRandom secureRandom = new SecureRandom();
@@ -171,17 +171,17 @@ secureRandom.nextBytes(randomBytes);
 int challenge = secureRandom.nextInt(1_000_000);
 ~~~
 
-Đây là mã minh họa, cần import `java.security.SecureRandom`. `nextBytes` lấp đầy mảng bằng byte từ SecureRandom; `nextInt(bound)` trả số trong khoảng từ 0 (bao gồm) đến bound (không bao gồm).
+This is illustrative code requiring `import java.security.SecureRandom`. `nextBytes` fills the array with bytes from `SecureRandom`; `nextInt(bound)` returns a value from 0 (inclusive) to `bound` (exclusive).
 
-### 4.1. SecureRandom không nhất thiết là true random generator
+### 4.1. `SecureRandom` Is Not Necessarily a True Random Generator
 
-Oracle mô tả nhiều implementation `SecureRandom` là PRNG/DRBG dùng thuật toán xác định từ seed ngẫu nhiên; một số implementation có thể lấy true random từ nguồn vật lý hoặc kết hợp nhiều kỹ thuật.
+Oracle describes many `SecureRandom` implementations as PRNGs/DRBGs using a deterministic algorithm from a random seed; some implementations may draw true randomness from physical sources or combine multiple techniques.
 
-Điểm quan trọng là implementation phải cung cấp đầu ra **cryptographically strong** theo hợp đồng. Không yêu cầu mỗi lần gọi `nextBytes` phải đọc trực tiếp một thiết bị vật lý.
+The key point is that the implementation must provide **cryptographically strong** output per contract. Each `nextBytes` call is not required to read directly from a physical hardware device.
 
-### 4.2. Tự seed theo implementation
+### 4.2. Implementation-Driven Self-Seeding
 
-Với `new SecureRandom()`, Java chọn implementation từ các security providers đã đăng ký. Một PRNG `SecureRandom` có thể tự seed từ entropy source đặc thù của implementation khi lần đầu gọi `nextBytes`. Đây là cách dùng thông thường:
+With `new SecureRandom()`, Java picks an implementation from registered security providers. A `SecureRandom` PRNG can self-seed from an implementation-specific entropy source upon the first `nextBytes` call. This is the normal usage:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -189,34 +189,34 @@ byte[] keyMaterial = new byte[32];
 random.nextBytes(keyMaterial);
 ~~~
 
-**Không tự gọi `setSeed(System.currentTimeMillis())` để “làm SecureRandom an toàn hơn”.** Javadoc cảnh báo nếu `setSeed` được gọi trước lần `nextBytes` hoặc `reseed` đầu tiên, PRNG SecureRandom sẽ không tự seed theo cách thông thường; caller phải tự bảo đảm seed có đủ entropy. Clock, PID và counter không phải nguồn seed an toàn để tự ghép.
+**Never call `setSeed(System.currentTimeMillis())` to "make `SecureRandom` safer."** The Javadoc warns that if `setSeed` is called before the first `nextBytes` or `reseed`, a `SecureRandom` PRNG will not self-seed normally; the caller must ensure the seed has sufficient entropy. Clocks, PIDs, and counters are not safe self-assembled seeds.
 
-### 4.3. Không nhầm setSeed với seed cố định của Random
+### 4.3. Do Not Confuse `setSeed` with `Random`'s Fixed Seed
 
-Đối với `Random`, `setSeed` là cách reset trạng thái seed theo hợp đồng của class, hữu ích cho simulation. Với `SecureRandom`, `setSeed` là thao tác **bổ sung seed** cho trạng thái và có quy tắc riêng; nó không phải cơ chế tạo sequence tái lập như `new Random(seed)`.
+For `Random`, `setSeed` resets the seed state per the class contract, useful for simulations. For `SecureRandom`, `setSeed` **supplements** the seed state and follows specific rules; it is not a mechanism for creating reproducible sequences like `new Random(seed)`.
 
-Trong ứng dụng thông thường:
-- Không tự seed `SecureRandom` bằng giá trị có thể đoán.
-- Dùng `new SecureRandom()` và để implementation tự khởi tạo.
-- Chỉ cấu hình seed/DRBG parameters khi có thiết kế mật mã, provider và entropy rõ ràng.
-- Không log seed hoặc state nội bộ.
+In normal applications:
+- Never manually seed `SecureRandom` with predictable values.
+- Use `new SecureRandom()` and let the implementation initialize itself.
+- Configure seeds/DRBG parameters explicitly only with a clear cryptographic design, provider, and entropy model.
+- Never log seeds or internal state.
 
-### 4.4. SecureRandom thread-safe
+### 4.4. `SecureRandom` Is Thread-Safe
 
-Javadoc quy định object `SecureRandom` an toàn khi dùng từ nhiều thread. Provider có thể tự quảng bá khả năng thread-safe; nếu không, lớp SecureRandom sẽ đồng bộ hóa các lời gọi cần thiết tới SPI.
+The Javadoc specifies that `SecureRandom` objects are safe for concurrent use by multiple threads. Providers may advertise thread-safety directly; otherwise `SecureRandom` synchronizes necessary calls to the SPI.
 
-Có thể giữ một instance dùng chung:
+You can keep a shared instance:
 
 ~~~java
 private static final SecureRandom SECURE_RANDOM =
         new SecureRandom();
 ~~~
 
-Đây là mẫu minh họa. Không tạo instance mới cho mỗi byte hoặc mỗi request nếu không có lý do cụ thể; tái sử dụng thường giảm chi phí khởi tạo. Với workload lớn, vẫn cần đo performance và hiểu provider đang dùng.
+This is an illustrative pattern. Do not instantiate a new instance for every byte or every request without specific reason; reusing instances typically reduces initialization overhead. Under heavy workloads, still measure performance and understand the active provider.
 
-### 4.5. getInstanceStrong()
+### 4.5. `getInstanceStrong()`
 
-`SecureRandom.getInstanceStrong()` chọn implementation từ danh sách `securerandom.strongAlgorithms` trong security properties. Nó hữu ích khi ứng dụng có yêu cầu cụ thể về implementation strong, ví dụ sinh secret có giá trị cao hoặc tồn tại lâu dài.
+`SecureRandom.getInstanceStrong()` selects an implementation from `securerandom.strongAlgorithms` in security properties. It is useful when an application has specific requirements for a strong implementation, such as generating high-value or long-lived secrets.
 
 ~~~java
 SecureRandom strong = SecureRandom.getInstanceStrong();
@@ -224,28 +224,28 @@ byte[] material = new byte[32];
 strong.nextBytes(material);
 ~~~
 
-Đây là đoạn minh họa; method có thể ném `NoSuchAlgorithmException` nếu không tìm thấy thuật toán trong cấu hình. Không có quy tắc “mọi ứng dụng đều phải dùng getInstanceStrong thay cho new SecureRandom”. Việc thu thập entropy ở một số implementation có thể block; cần kiểm tra provider, cấu hình và yêu cầu latency.
+This is an illustrative snippet; the method can throw `NoSuchAlgorithmException` if no algorithm is found in the configuration. There is no blanket rule that "every application must use `getInstanceStrong` instead of `new SecureRandom`." Entropy collection in some implementations can block; verify the provider, configuration, and latency requirements.
 
-### 4.6. Chọn tên thuật toán/provider
+### 4.6. Choosing Algorithm/Provider Names
 
-Chỉ chỉ định `SecureRandom.getInstance("DRBG")` hoặc tên provider khi bạn có yêu cầu tương thích/compliance rõ và đã kiểm tra implementation trên runtime mục tiêu. Tên thuật toán, provider và tham số có thể khác theo JDK/distribution. Đừng hard-code một tên legacy hoặc provider-specific chỉ vì tìm thấy trong ví dụ cũ.
+Specify `SecureRandom.getInstance("DRBG")` or a provider name only when you have explicit compatibility/compliance requirements and have verified the implementation on the target runtime. Algorithm names, providers, and parameters can vary across JDKs/distributions. Never hard-code a legacy or provider-specific name merely because you saw it in an old example.
 
-## 5. So sánh các bộ sinh số trong Java
+## 5. Comparing Number Generators in Java
 
-| API | Có từ | Mục đích | Seed/reproducibility | Thread behavior | An toàn mật mã? |
+| API | Since | Purpose | Seed / Reproducibility | Thread Behavior | Cryptographically Secure? |
 | --- | --- | --- | --- | --- | --- |
-| `java.util.Random` | Java 1.0 | PRNG đa dụng, mô phỏng/test | Seed cố định tái tạo sequence theo hợp đồng | Thread-safe nhưng có thể contention khi chia sẻ | **Không** |
-| `ThreadLocalRandom` | Java 7 | PRNG cho tác vụ đa luồng | Seed nội bộ, không cho caller tự setSeed | Mỗi thread có generator riêng | **Không** |
-| `SplittableRandom` | Java 8 | PRNG cho tính toán song song | Có constructor seed; dùng split để tách state | Không thread-safe; thiết kế để split | **Không** |
-| `RandomGenerator` | Java 17 | Giao diện chung cho nhiều generator | Tùy implementation/algorithm | Không mặc định thread-safe | **Không mặc định** |
-| `RandomGeneratorFactory` | Java 17 | Chọn implementation theo tên | Có thể tạo bằng seed | Tùy generator được chọn | **Không mặc định** |
-| `SecureRandom` | Java 1.1 | CSPRNG cho ứng dụng bảo mật | Không dùng như seeded simulation PRNG | Thread-safe theo hợp đồng | **Có** |
+| `java.util.Random` | Java 1.0 | General-purpose PRNG, simulation/tests | Fixed seed reproduces sequence per contract | Thread-safe, but contention possible when shared | **No** |
+| `ThreadLocalRandom` | Java 7 | PRNG for multi-threaded tasks | Internal seed; callers cannot call `setSeed` | Each thread has its own generator | **No** |
+| `SplittableRandom` | Java 8 | PRNG for parallel computation | Has seeded constructor; uses `split` to fork state | Not thread-safe; designed to be split | **No** |
+| `RandomGenerator` | Java 17 | Common interface for many generators | Depends on implementation/algorithm | Not thread-safe by default | **Not by default** |
+| `RandomGeneratorFactory` | Java 17 | Select implementation by name | Can be instantiated with a seed | Depends on selected generator | **Not by default** |
+| `SecureRandom` | Java 1.1 | CSPRNG for security applications | Not used as a seeded simulation PRNG | Thread-safe per contract | **Yes** |
 
-**Điểm cần nhớ:** `SecureRandom` cũng triển khai `RandomGenerator` trong Java 17+. Vì thế việc một object có kiểu `RandomGenerator` không cho biết nó có an toàn mật mã hay không. Cần chọn implementation cụ thể theo yêu cầu.
+**Key takeaway:** `SecureRandom` also implements `RandomGenerator` in Java 17+. Therefore, an object having type `RandomGenerator` does not indicate whether it is cryptographically secure. Select a concrete implementation according to requirements.
 
-## 6. Random: khi nào phù hợp?
+## 6. `Random`: When Is It Appropriate?
 
-`Random` phù hợp khi bạn cần dãy giả ngẫu nhiên có thể lặp lại:
+`Random` is suitable when you need repeatable pseudorandom sequences:
 
 ~~~java
 Random random = new Random(2026L);
@@ -255,46 +255,46 @@ double probabilitySample = random.nextDouble();
 boolean coin = random.nextBoolean();
 ~~~
 
-- `nextInt(6)` trả số từ 0 đến 5; cộng 1 để ra xúc xắc từ 1 đến 6.
-- `nextDouble()` trả giá trị trong [0.0, 1.0).
-- `nextBoolean()` tạo giá trị boolean giả ngẫu nhiên.
+- `nextInt(6)` returns 0 to 5; add 1 for a die roll from 1 to 6.
+- `nextDouble()` returns values in `[0.0, 1.0)`.
+- `nextBoolean()` produces a pseudorandom boolean.
 
-**Không dùng Random cho token, session ID, password reset link, OTP, API key, key material hoặc nonce cần yêu cầu mật mã.** Cùng seed tạo cùng dãy, và thuật toán được thiết kế cho tái lập chứ không phải chống attacker.
+**Never use `Random` for tokens, session IDs, password reset links, OTPs, API keys, key material, or cryptographically required nonces.** Identical seeds produce identical sequences, and the algorithm is designed for repeatability, not resisting attackers.
 
-### 6.1. Thread-safe không đồng nghĩa nhanh khi chia sẻ
+### 6.1. Thread-Safe Does Not Mean Fast When Shared
 
-`Random` là thread-safe, nhưng nhiều thread cùng cập nhật một instance có thể tranh chấp state và giảm throughput. Với code đa luồng, `ThreadLocalRandom` hoặc generator có thể split thường phù hợp hơn cho mô phỏng.
+`Random` is thread-safe, yet multiple threads updating one instance contend on state and degrade throughput. For multi-threaded code, `ThreadLocalRandom` or splittable generators are usually more suitable for simulations.
 
-### 6.2. Math.random()
+### 6.2. `Math.random()`
 
-`Math.random()` là tiện ích trả double giả ngẫu nhiên trong [0.0, 1.0). Nó phù hợp cho một số thao tác đơn giản không nhạy cảm, nhưng không phải API mật mã. Nếu mục đích là security, dùng `SecureRandom`.
+`Math.random()` is a utility returning a pseudorandom `double` in `[0.0, 1.0)`. It fits simple non-sensitive operations, but is not a cryptographic API. For security purposes, use `SecureRandom`.
 
-## 7. ThreadLocalRandom: cho nhiều thread tính toán độc lập
+## 7. `ThreadLocalRandom`: For Independent Multi-Threaded Computation
 
 ~~~java
 int index = ThreadLocalRandom.current().nextInt(0, items.size());
 ~~~
 
-Đây là mã minh họa. `ThreadLocalRandom.current()` trả generator của thread hiện tại; khoảng [origin, bound) giúp tránh chia sẻ một instance `Random` toàn cục.
+This is illustrative code. `ThreadLocalRandom.current()` returns the current thread's generator; `[origin, bound)` avoids sharing a global `Random` instance.
 
-Dùng trong:
-- Chọn mẫu trong tác vụ nền.
-- Simulation chạy trên thread pool.
-- Randomized backoff trong thuật toán không liên quan bảo mật.
-- Game hoặc logic không nhạy cảm với dự đoán.
+Use for:
+- Sampling in background tasks.
+- Simulations running on a thread pool.
+- Randomized backoff in non-security algorithms.
+- Games or logic insensitive to prediction.
 
-Không dùng trong:
-- Token đăng nhập.
-- Mã OTP/reset.
-- Secret challenge.
-- Nonce/IV yêu cầu chống dự đoán.
-- Tạo khóa.
+Do not use for:
+- Login tokens.
+- OTP/reset codes.
+- Secret challenges.
+- Nonces/IVs requiring unpredictability.
+- Key generation.
 
-**Không được nhầm “seed nội bộ do runtime tạo” với “cryptographically secure seed”.** Javadoc xác nhận `ThreadLocalRandom` không an toàn mật mã.
+**Never confuse "internally runtime-generated seed" with "cryptographically secure seed."** The Javadoc explicitly confirms `ThreadLocalRandom` is not cryptographically secure.
 
-## 8. SplittableRandom: tách generator cho xử lý song song
+## 8. `SplittableRandom`: Splitting Generators for Parallel Processing
 
-`SplittableRandom` được thiết kế để tạo chuỗi giả ngẫu nhiên cho tính toán độc lập và có phương thức `split()`:
+`SplittableRandom` is designed to produce pseudorandom sequences for independent computation and provides a `split()` method:
 
 ~~~java
 SplittableRandom root = new SplittableRandom(2026L);
@@ -306,19 +306,19 @@ int a = taskA.nextInt(1_000);
 int b = taskB.nextInt(1_000);
 ~~~
 
-Đây là mã minh họa. `split()` tạo generator mới với state riêng, phù hợp cho fork/join hoặc parallel computation. Không chia sẻ cùng một `SplittableRandom` object cho nhiều thread.
+This is illustrative code. `split()` creates a new generator with independent state, suited for fork/join or parallel computation. Never share a single `SplittableRandom` object across multiple threads.
 
-### 8.1. Vì sao split hữu ích?
+### 8.1. Why Is Splitting Useful?
 
-Nếu nhiều task cùng dùng một generator mutable, chúng có thể tranh chấp hoặc làm kết quả phụ thuộc lịch thực thi. Tách generator giúp từng task có state riêng và giảm chia sẻ mutable state.
+If multiple tasks share a mutable generator, they can contend or make results depend on execution scheduling. Splitting gives each task independent state and reduces shared mutable state.
 
-### 8.2. Split không tạo CSPRNG
+### 8.2. Splitting Does Not Create a CSPRNG
 
-`SplittableRandom` có chất lượng thống kê cho mục đích tính toán, nhưng Javadoc xác nhận nó **không cryptographically secure**. Một chuỗi split nhiều lần vẫn không phải nguồn token/secret.
+`SplittableRandom` has statistical quality for computational purposes, yet the Javadoc confirms it is **not cryptographically secure**. Splitting a sequence many times still does not turn it into a source for tokens/secrets.
 
-## 9. RandomGenerator từ Java 17
+## 9. `RandomGenerator` Starting in Java 17
 
-Java 17 giới thiệu package `java.util.random` với interface `RandomGenerator`, cung cấp giao thức chung cho generator số và stream số.
+Java 17 introduced `java.util.random` with the `RandomGenerator` interface, providing a unified contract for number generators and number streams.
 
 ~~~java
 RandomGenerator generator =
@@ -330,17 +330,17 @@ long largeValue = generator.nextLong();
 double probability = generator.nextDouble();
 ~~~
 
-Đây là ví dụ Java 17+. `RandomGeneratorFactory` cho phép chọn một thuật toán có tên và tạo instance với seed. Nó giúp code không phụ thuộc trực tiếp vào một class cụ thể khi chỉ cần phương thức sinh số chung.
+This is a Java 17+ example. `RandomGeneratorFactory` selects a named algorithm and creates an instance with a seed. It decouples code from a specific concrete class when only general number-generation methods are needed.
 
-### 9.1. Interface chung không tự bảo đảm security
+### 9.1. A Common Interface Does Not Guarantee Security
 
-Các class triển khai `RandomGenerator` bao gồm `Random`, `SecureRandom`, `SplittableRandom` và `ThreadLocalRandom`. Chúng có đặc tính khác nhau. Không được nhận `RandomGenerator` từ một dependency rồi giả định nó là CSPRNG chỉ vì method tên `nextBytes` hoặc `nextInt`.
+Classes implementing `RandomGenerator` include `Random`, `SecureRandom`, `SplittableRandom`, and `ThreadLocalRandom`. They have different characteristics. Never accept a `RandomGenerator` from a dependency and assume it is a CSPRNG just because methods are named `nextBytes` or `nextInt`.
 
-Nếu security-sensitive, hãy yêu cầu rõ `SecureRandom` hoặc một abstraction mà hợp đồng quy định nguồn ngẫu nhiên mật mã.
+If security-sensitive, explicitly require `SecureRandom` or an abstraction whose contract guarantees a cryptographic random source.
 
-### 9.2. RandomGeneratorFactory
+### 9.2. `RandomGeneratorFactory`
 
-`RandomGeneratorFactory.of(name)` chọn generator theo tên thuật toán. `all()` cho phép xem các implementation có sẵn. Có thể dùng factory để pin một thuật toán cho simulation có yêu cầu reproducibility.
+`RandomGeneratorFactory.of(name)` selects a generator by algorithm name. `all()` lists available implementations. You can use the factory to pin an algorithm for simulations requiring reproducibility.
 
 ~~~java
 RandomGeneratorFactory<RandomGenerator> factory =
@@ -350,46 +350,46 @@ RandomGenerator first = factory.create(1234L);
 RandomGenerator second = factory.create(1234L);
 ~~~
 
-Tên thuật toán phải có trên runtime; nếu không, `of` có thể ném `IllegalArgumentException`.
+The algorithm name must exist on the runtime; otherwise `of` can throw `IllegalArgumentException`.
 
-### 9.3. Không dựa vào getDefault() nếu cần sequence ổn định lâu dài
+### 9.3. Do Not Rely on `getDefault()` When Long-Term Sequence Stability Is Needed
 
-`RandomGenerator.getDefault()` trả implementation đáp ứng mức yêu cầu tối thiểu. Javadoc nói thuật toán mặc định có thể thay đổi theo thời gian khi thuật toán được cải thiện.
+`RandomGenerator.getDefault()` returns an implementation meeting baseline requirements. The Javadoc notes the default algorithm may change over time as algorithms improve.
 
-Nếu cần tái lập thí nghiệm qua nhiều lần chạy hoặc phiên bản JDK:
-- Lưu seed.
-- Chọn tên thuật toán rõ ràng.
-- Lưu phiên bản runtime/implementation.
-- Giữ nguyên chuỗi lời gọi và cách phân phối task.
-- Kiểm thử lại khi nâng JDK hoặc thay thuật toán.
+If you need reproducible experiments across runs or JDK versions:
+- Save the seed.
+- Choose an explicit algorithm name.
+- Record the runtime/implementation version.
+- Preserve the exact call sequence and task partitioning.
+- Re-test when upgrading the JDK or changing algorithms.
 
-Đối với `Random`, Java có cam kết cụ thể về sequence cho cùng seed và cùng lời gọi; với generator khác, cần đọc hợp đồng của thuật toán đó thay vì tự suy rộng.
+For `Random`, Java makes specific sequence guarantees for identical seeds and calls; for other generators, read that algorithm's contract instead of generalizing.
 
-### 9.4. Splittable/Jumpable generator trong parallel streams
+### 9.4. Splittable/Jumpable Generators in Parallel Streams
 
-`RandomGenerator.SplittableGenerator` và `JumpableGenerator` là các giao diện cho phép tách hoặc nhảy trạng thái generator, hữu ích khi chia workload. Chúng giải quyết vấn đề phân luồng/tạo stream độc lập cho tính toán; **không phải một lớp bảo mật**.
+`RandomGenerator.SplittableGenerator` and `JumpableGenerator` are interfaces allowing splitting or jumping generator state, useful when partitioning workloads. They solve parallel stream independence for computation; **they are not a security layer**.
 
-## 10. Chọn API theo công việc
+## 10. Choosing the Right API for the Task
 
-| Bài toán | API phù hợp | Lý do |
+| Task | Suitable API | Reason |
 | --- | --- | --- |
-| Unit test cần dãy cố định | `new Random(seed)` | Cùng seed và cùng calls tái tạo dãy |
-| Monte Carlo tuần tự | `Random` hoặc generator phù hợp | Đủ cho mô phỏng, dễ tái lập |
-| Mô phỏng đa luồng đơn giản | `ThreadLocalRandom.current()` | Giảm contention giữa threads |
-| Fork/join cần tách sequence | `SplittableRandom.split()` hoặc `SplittableGenerator` | Mỗi task có state riêng |
-| Game không có tài sản bảo mật | `Random`/`ThreadLocalRandom` | Tốc độ và phân bố là chính |
-| Chọn phần tử trong bài toán bảo mật | `SecureRandom.nextInt(bound)` | Cần không thể đoán |
-| Session token/reset token | `SecureRandom.nextBytes` | Cần entropy và khó dự đoán |
-| Sinh key/secret material | JCA key generator dùng `SecureRandom` | Dùng primitive quản lý key đúng |
-| Salt cho password KDF | `SecureRandom` | Salt cần unique/ngẫu nhiên, không cần bí mật |
-| Nonce cho AEAD | `SecureRandom` hoặc cơ chế unique counter phù hợp | Phải thỏa uniqueness và yêu cầu protocol |
-| Lottery/audit tài chính | CSPRNG + protocol fairness/audit | RNG tốt không tự giải quyết minh bạch hệ thống |
+| Unit test needing a fixed sequence | `new Random(seed)` | Same seed and same calls reproduce sequence |
+| Sequential Monte Carlo | `Random` or suitable generator | Adequate for simulation, easy to reproduce |
+| Simple multi-threaded simulation | `ThreadLocalRandom.current()` | Reduces contention across threads |
+| Fork/join needing split sequences | `SplittableRandom.split()` or `SplittableGenerator` | Each task has independent state |
+| Game without security assets | `Random`/`ThreadLocalRandom` | Speed and distribution are primary |
+| Selecting an element in security context | `SecureRandom.nextInt(bound)` | Must be unpredictable |
+| Session token / reset token | `SecureRandom.nextBytes` | Needs entropy and unpredictability |
+| Generating key / secret material | JCA key generator using `SecureRandom` | Uses proper key-management primitives |
+| Salt for password KDF | `SecureRandom` | Salts need uniqueness/randomness, not secrecy |
+| Nonce for AEAD | `SecureRandom` or proper unique counter | Must satisfy mode uniqueness and protocol rules |
+| Lottery / financial audit | CSPRNG + fairness/audit protocol | A good RNG alone does not prove system transparency |
 
-**Chọn theo threat model và hợp đồng dữ liệu.** Không phải mọi bài toán “cần random” đều là bài toán mật mã; cũng không được tối ưu performance bằng cách thay SecureRandom bằng Random trong luồng tạo token.
+**Choose according to the threat model and data contract.** Not every task "needing randomness" is a cryptographic task; equally, never optimize performance by replacing `SecureRandom` with `Random` in token-generation flows.
 
-## 11. Dùng SecureRandom để tạo token
+## 11. Using `SecureRandom` to Generate Tokens
 
-Một token bearer cần khó đoán. Ví dụ tạo 32 byte rồi biểu diễn dưới dạng Base64url:
+A bearer token must be unpredictable. For example, generate 32 bytes and represent them in Base64url:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -402,28 +402,28 @@ String token = Base64.getUrlEncoder()
         .encodeToString(tokenBytes);
 ~~~
 
-Đây là mã minh họa, cần import `java.util.Base64` và `java.security.SecureRandom`.
+This is illustrative code requiring `import java.util.Base64` and `import java.security.SecureRandom`.
 
-- 32 byte là 256 bit **độ dài đầu ra**.
-- Base64url không padding biến 32 byte thành 43 ký tự.
-- Base64url chỉ thay cách biểu diễn để phù hợp URL; nó **không tạo thêm entropy**.
-- Tính khó đoán đến từ `SecureRandom` và seed/provider phù hợp.
+- 32 bytes equals 256 bits of **output length**.
+- Unpadded Base64url turns 32 bytes into 43 characters.
+- Base64url only changes representation for URL safety; it **adds no entropy**.
+- Unpredictability comes from `SecureRandom` and an appropriate seed/provider.
 
-### 11.1. Lưu token thế nào?
+### 11.1. How Should Tokens Be Stored?
 
-Với bearer token, ai sở hữu token có thể được quyền truy cập trong phạm vi token. Một thiết kế thường gặp:
-1. Sinh token ngẫu nhiên bằng CSPRNG.
-2. Gửi token cho client đúng một lần qua kênh TLS.
-3. Server lưu digest/hash của token hoặc định danh đã được bảo vệ, tùy thiết kế.
-4. Khi client gửi token, server xác minh trạng thái, expiry, scope, user/session và revocation.
-5. Thu hồi/rotate token khi cần.
-6. Không log token nguyên văn.
+With a bearer token, whoever possesses it may gain access within the token's scope. A common design:
+1. Generate a random token via CSPRNG.
+2. Send the token to the client once over TLS.
+3. The server stores a digest/hash of the token or a protected identifier, depending on design.
+4. When the client presents the token, the server verifies status, expiry, scope, user/session, and revocation.
+5. Revoke/rotate tokens as needed.
+6. Never log plaintext tokens.
 
-Randomness là một phần của bảo mật; authorization, transport, storage, expiry và revocation vẫn cần.
+Randomness is one part of security; authorization, transport, storage, expiry, and revocation are still essential.
 
-## 12. OTP và số ngẫu nhiên trong một miền
+## 12. OTPs and Bounded Random Numbers
 
-Ví dụ sinh mã 6 chữ số:
+Example generating a 6-digit code:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -431,56 +431,56 @@ int code = random.nextInt(1_000_000);
 String otp = String.format(Locale.ROOT, "%06d", code);
 ~~~
 
-`nextInt(1_000_000)` tạo giá trị từ 0 đến 999999. `%06d` giữ số 0 ở đầu, ví dụ `004281`. Dùng `Locale.ROOT` để định dạng mã ổn định.
+`nextInt(1_000_000)` produces values from `0` to `999999`. `%06d` preserves leading zeros, such as `004281`. Use `Locale.ROOT` for consistent formatting.
 
-Có 1.000.000 khả năng, tương đương khoảng:
+There are 1,000,000 possibilities, corresponding to roughly:
 
 \[
 \log_2(1{,}000{,}000) \approx 19.93 \text{ bits}
 \]
 
-Vì vậy OTP ngắn phải được bảo vệ thêm bằng thời hạn hết hạn ngắn, giới hạn số lần thử, rate limiting, one-time use, chống replay và trạng thái xác minh phía server. SecureRandom giúp mã khó đoán hơn, nhưng không biến không gian 6 chữ số thành không gian 256 bit.
+Thus short OTPs must additionally be protected by short expiration times, attempt limits, rate limiting, one-time use, replay protection, and server-side verification state. `SecureRandom` makes codes unpredictable, yet cannot turn a 6-digit space into a 256-bit space.
 
-## 13. Không dùng modulo tùy tiện để chọn số có giới hạn
+## 13. Never Use Arbitrary Modulo for Bounded Selection
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
 int value = Math.abs(random.nextInt()) % 10;
 ~~~
 
-Cách này có hai vấn đề:
-1. `Math.abs(Integer.MIN_VALUE)` vẫn là số âm do overflow.
-2. Modulo trên miền đầu vào không chia hết cho 10 có thể tạo **modulo bias**: một số giá trị có nhiều đầu vào ánh xạ tới hơn các giá trị khác.
+This has two issues:
+1. `Math.abs(Integer.MIN_VALUE)` remains negative due to overflow.
+2. Taking modulo over an input range not divisible by 10 creates **modulo bias**: some values have more inputs mapping to them than others.
 
-Dùng API có bound:
+Use the bounded API:
 
 ~~~java
 int value = secureRandom.nextInt(10);
 ~~~
 
-Hoặc với generator cho mô phỏng:
+Or with a simulation generator:
 
 ~~~java
 int value = random.nextInt(10);
 ~~~
 
-Các API bounded được thiết kế để chọn theo hợp đồng phân bố. Nếu tự tạo alphabet/token, hãy chọn bằng `nextInt(alphabet.length())` chứ không dùng `% alphabet.length()` trên byte ngẫu nhiên tùy tiện.
+Bounded APIs are designed to select according to the distribution contract. When building custom alphabets/tokens, select via `nextInt(alphabet.length())` rather than `% alphabet.length()` on arbitrary random bytes.
 
-## 14. Keys, salt và nonce: ba loại dữ liệu không giống nhau
+## 14. Keys, Salts, and Nonces: Three Distinct Kinds of Data
 
-| Giá trị | Mục đích | Có cần bí mật? | Có cần không trùng? | Cần khó đoán? |
+| Value | Purpose | Needs Secrecy? | Needs Uniqueness? | Needs Unpredictability? |
 | --- | --- | --- | --- | --- |
-| Cryptographic key | Quyền mã hóa/giải mã hoặc ký/xác minh | **Có** với secret/private key | Theo thuật toán/lifecycle | Thường có khi sinh |
-| Password salt | Làm mỗi password hash có đầu vào riêng | **Không** | Cần unique/ngẫu nhiên theo policy | Không cần bí mật |
-| AEAD nonce/IV | Đảm bảo mỗi lần dùng cipher thỏa điều kiện mode | Thường **không** | AES-GCM yêu cầu không lặp dưới cùng key | Tùy mode/protocol |
-| Session token | Bearer credential | **Có** | Cần xác suất không trùng đủ thấp | **Có** |
-| Challenge | Chứng minh một phiên/tác vụ đang diễn ra | Có thể công khai sau khi gửi | Thường cần one-time | **Có** |
-| Request ID | Correlation/trace | Không | Có thể cần uniqueness | Không nhất thiết |
+| Cryptographic key | Authority to encrypt/decrypt or sign/verify | **Yes** for secret/private keys | Per algorithm/lifecycle | Usually yes on generation |
+| Password salt | Gives each password hash a distinct input | **No** | Needs uniqueness/randomness per policy | Does not need secrecy |
+| AEAD nonce/IV | Ensures each cipher invocation meets mode rules | Usually **no** | AES-GCM requires no repeats under the same key | Depends on mode/protocol |
+| Session token | Bearer credential | **Yes** | Needs sufficiently low collision odds | **Yes** |
+| Challenge | Proves an ongoing session/action | Can be public once sent | Usually one-time | **Yes** |
+| Request ID | Correlation/tracing | No | May need uniqueness | Not necessarily |
 
-### 14.1. Sinh key
+### 14.1. Key Generation
 
-Đối với AES/RSA/EC hoặc key JCA khác, thường dùng `KeyGenerator` hoặc `KeyPairGenerator` cùng provider/parameters phù hợp, thay vì tự ghép byte bằng `Random`.
+For AES/RSA/EC or other JCA keys, typically use `KeyGenerator` or `KeyPairGenerator` with appropriate providers/parameters rather than assembling bytes via `Random`.
 
 ~~~java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -488,40 +488,40 @@ generator.init(256, new SecureRandom());
 SecretKey key = generator.generateKey();
 ~~~
 
-Đây là ví dụ JCA; khả năng key size và provider phụ thuộc runtime/policy. Với thuật toán asymmetric, dùng `KeyPairGenerator` và tham số phù hợp. Key còn cần lưu, phân quyền, rotate, backup và xóa đúng cách.
+This is a JCA example; supported key sizes and providers depend on runtime/policy. For asymmetric algorithms, use `KeyPairGenerator` with suitable parameters. Keys also require proper storage, access control, rotation, backup, and deletion.
 
-### 14.2. Sinh salt cho password hashing
+### 14.2. Salt Generation for Password Hashing
 
-Salt thường được lưu cùng password verifier; nó **không phải secret key**. Mục đích là đảm bảo mỗi password hash có salt riêng, làm precomputation/rainbow-table khó dùng chung.
+Salts are normally stored alongside the password verifier; a salt **is not a secret key**. Its purpose is to ensure each password hash has its own salt, preventing shared precomputation/rainbow tables.
 
 ~~~java
 byte[] salt = new byte[16];
 new SecureRandom().nextBytes(salt);
 ~~~
 
-Đây là cách tạo bytes ngẫu nhiên; việc hash password phải dùng KDF chuyên dụng như Argon2id, scrypt hoặc PBKDF2 theo hướng dẫn bảo mật hiện hành. Không dùng `Random` để tạo salt cho hệ thống bảo mật và không tự thiết kế password hash.
+This generates random bytes; password hashing itself must use a dedicated KDF like Argon2id, scrypt, or PBKDF2 per current security guidance. Never use `Random` to create salts for security systems, and never invent custom password hashes.
 
-### 14.3. Nonce của AES-GCM cần uniqueness theo key
+### 14.3. AES-GCM Nonces Require Per-Key Uniqueness
 
-`SecureRandom` có thể tạo nonce 96-bit ngẫu nhiên, nhưng nó **không tự bảo đảm không có collision**. Với một key dùng rất nhiều lần, xác suất trùng nonce tăng theo số lần sử dụng. AES-GCM yêu cầu nonce không được lặp lại với cùng key; nếu vi phạm có thể phá tính bảo mật nghiêm trọng.
+`SecureRandom` can generate random 96-bit nonces, yet **does not itself guarantee zero collisions**. For a key used heavily, nonce collision probability grows with usage count. AES-GCM requires nonces never to repeat under the same key; violating this can severely break security.
 
-Với hệ thống volume lớn, cần policy nonce rõ:
-- Dùng random nonce với giới hạn số lần encrypt theo key và rotation phù hợp.
-- Hoặc dùng counter/unique allocator được đồng bộ để bảo đảm uniqueness.
-- Gắn nonce đúng với ciphertext/tag và lưu đủ metadata.
-- Không dùng nonce cố định hoặc timestamp đơn giản.
-- Không dùng cùng một key/nonce pair cho nhiều message.
+High-volume systems need an explicit nonce policy:
+- Use random nonces with per-key encryption caps and timely rotation.
+- Or use a synchronized counter/unique allocator guaranteeing uniqueness.
+- Bind the nonce accurately to ciphertext/tag and store complete metadata.
+- Never use fixed nonces or simple timestamps.
+- Never use the same key/nonce pair for multiple messages.
 
-**Không đồng nhất “không thể đoán” và “không trùng”.** Một giá trị có thể khó đoán nhưng vẫn có thể trùng; một counter có thể không trùng nhưng không bí mật. Yêu cầu của từng protocol quyết định cách tạo.
+**Do not equate "unpredictable" with "non-repeating."** A value can be unpredictable yet still collide; a counter can be non-repeating yet non-secret. Protocol requirements determine how each is constructed.
 
-## 15. Reproducibility cho simulation và test
+## 15. Reproducibility for Simulations and Tests
 
-Đối với mô phỏng, điều quan trọng thường là:
-- Có thể tái tạo dãy số.
-- Biết seed đã dùng.
-- Biết thuật toán và phiên bản runtime.
-- Chia sequence giữa các task có quy tắc.
-- Không phụ thuộc lịch chạy không xác định nếu muốn kết quả tái lập.
+For simulations, what matters typically includes:
+- Ability to reproduce the number sequence.
+- Knowing the seed used.
+- Knowing the algorithm and runtime version.
+- Partitioning sequences across tasks deterministically.
+- Avoiding nondeterministic scheduling dependencies if reproducible results are required.
 
 ~~~java
 long seed = 2026L;
@@ -532,93 +532,93 @@ RandomGenerator generator =
 double sample = generator.nextDouble();
 ~~~
 
-Đây là ví dụ Java 17+. Ghi seed và algorithm name vào metadata của simulation. Đừng chỉ ghi “random seed”; nếu thuật toán mặc định thay đổi giữa các phiên bản, kết quả có thể không tái lập.
+This is a Java 17+ example. Record both seed and algorithm name in simulation metadata. Do not just log "random seed"; if the default algorithm changes across versions, results may cease to be reproducible.
 
-### 15.1. Lưu ý khi chạy parallel
+### 15.1. Notes on Parallel Execution
 
-Nếu chia một generator thành các task, thứ tự schedule có thể ảnh hưởng generator chia sẻ. Dùng `SplittableRandom.split()` hoặc `RandomGenerator.SplittableGenerator` để tạo các stream riêng theo cấu trúc task.
+If splitting a generator across tasks, scheduling order can affect a shared generator. Use `SplittableRandom.split()` or `RandomGenerator.SplittableGenerator` to create dedicated streams per task structure.
 
-Với simulation cần reproducibility tuyệt đối, phải kiểm soát cả seed gốc, cách split/đánh số task, algorithm/version, thứ tự tổng hợp kết quả và các nguồn ngẫu nhiên phụ từ thư viện khác.
+For strict reproducibility in simulations, control the root seed, split/task-numbering strategy, algorithm/version, result-aggregation order, and any auxiliary randomness from third-party libraries.
 
-### 15.2. Không dùng SecureRandom làm random seed tái lập cho test
+### 15.2. Never Use `SecureRandom` as a Reproducible Test Seed
 
-Nếu cần test deterministic, inject một generator có seed cố định qua dependency injection. Nếu code production cần CSPRNG, inject `SecureRandom` theo abstraction riêng và test bằng fake/stub phù hợp. **Không thay SecureRandom bằng Random trong production chỉ để test dễ hơn**; hãy tách dependency và kiểm tra hành vi đúng theo interface.
+If you need deterministic tests, inject a fixed-seed generator via dependency injection. If production code needs a CSPRNG, inject `SecureRandom` behind a dedicated abstraction and test via an appropriate fake/stub. **Never swap `SecureRandom` for `Random` in production just to make testing easier**; separate dependencies and test behavior against the proper interface.
 
-## 16. Statistical testing và security testing
+## 16. Statistical Testing and Security Testing
 
-Một bài kiểm tra phân bố có thể phát hiện một số lỗi: dãy toàn số 0, range sai, lệch phân bố rõ rệt, chu kỳ quá ngắn hoặc correlation bất thường.
+A distribution test can catch certain bugs: all-zero streams, invalid bounds, blatant distribution skew, overly short periods, or obvious correlations.
 
-Nhưng test thống kê **không chứng minh CSPRNG chống dự đoán**. RFC 4086 nhấn mạnh dữ liệu có vẻ thống kê ngẫu nhiên vẫn có thể dự đoán nếu thuật toán/seed yếu. Ngược lại, một mẫu ngắn có phân bố không đều không nhất thiết chứng minh generator sai; cần xét sample size và kiểm định thống kê đúng.
+However, statistical tests **do not prove a CSPRNG resists prediction**. RFC 4086 emphasizes that statistically random-looking data can still be predictable if the algorithm/seed is weak. Conversely, a small sample showing uneven counts does not necessarily prove a generator broken; sample size and proper statistical tests must be considered.
 
-### 16.1. Kiểm thử PRNG
+### 16.1. Testing a PRNG
 
-- Cùng seed và cùng calls cho cùng output khi API cam kết.
-- Bound luôn nằm trong [origin, bound).
-- Generator không vô tình dùng chung state giữa task.
-- Seed được ghi lại và test có thể tái lập.
-- Chạy kiểm thử thống kê đủ lớn cho mục tiêu simulation.
-- Không dựa vào một histogram nhỏ để khẳng định chất lượng.
+- Same seed and same calls yield identical output where guaranteed by API.
+- Bounded values stay within `[origin, bound)`.
+- Generators do not accidentally share state across tasks.
+- Seeds are logged and tests are reproducible.
+- Run sufficiently large statistical checks for simulation goals.
+- Do not rely on a tiny histogram to claim quality.
 
-### 16.2. Kiểm thử SecureRandom
+### 16.2. Testing `SecureRandom`
 
-Không nên viết:
+Never write:
 
 ~~~java
 assertNotEquals(firstToken, secondToken);
 ~~~
 
-Hai output của CSPRNG **có thể trùng nhau về mặt xác suất**; với không gian đủ lớn xác suất rất thấp nhưng không phải zero. Test không nên dựa vào giả định “mọi lần luôn khác nhau”.
+Two CSPRNG outputs **can probabilistically collide**; in a large enough space the odds are tiny, not zero. Tests should not assert "every call is always distinct."
 
-Nên kiểm tra:
-- Byte array có đúng độ dài.
-- Token encoding đúng alphabet và độ dài.
-- Giá trị bounded nằm đúng range.
-- Integration test không thể đoán token từ user ID, timestamp hoặc counter.
-- Key/nonce protocol được áp dụng đúng, không reuse theo cách cấm.
-- Security provider và thuật toán đáp ứng policy môi trường.
-- Không log secret, seed, token hoặc key material.
+Instead verify:
+- Byte arrays have the expected length.
+- Token encoding matches the expected alphabet and length.
+- Bounded values fall within range.
+- Integration tests cannot predict tokens from user ID, timestamp, or counter.
+- Key/nonce protocols are applied properly without forbidden reuse.
+- Security providers and algorithms comply with environment policy.
+- Secrets, seeds, tokens, and key material are never logged.
 
-**Không có unit test nhỏ nào thay thế được việc chọn implementation, seed source và protocol đúng.** Với hệ thống mật mã, đánh giá theo chuẩn, provider, cấu hình và threat model.
+**No small unit test replaces choosing the right implementation, seed source, and protocol.** For cryptographic systems, evaluate against standards, providers, configuration, and threat models.
 
-## 17. Những lỗi nghiêm trọng cần tránh
+## 17. Critical Mistakes to Avoid
 
-1. **Dùng Random tạo session ID.** Random không cryptographically secure; dùng SecureRandom cho token.
-2. **Seed bằng currentTimeMillis.** Thời gian có thể bị đoán trong một khoảng hẹp; nhiều chữ số không đồng nghĩa nhiều entropy.
-3. **Seed bằng PID, counter, user ID hoặc hashCode.** Các giá trị này thường công khai, lặp lại hoặc có miền nhỏ.
-4. **Gọi setSeed trên SecureRandom bằng seed yếu.** Gọi trước nextBytes/reseed đầu tiên có thể ngăn cơ chế self-seeding thông thường.
-5. **Dùng ThreadLocalRandom vì “mỗi thread có seed riêng”.** Seed riêng không đồng nghĩa khó đoán.
-6. **Dùng SplittableRandom cho token.** Split state phục vụ parallel computation, không tạo tính an toàn mật mã.
-7. **Nghĩ mọi RandomGenerator đều an toàn.** Đây là giao diện chung; phải xem implementation cụ thể.
-8. **Dùng modulo để tạo số có giới hạn.** Có thể tạo bias và lỗi overflow; dùng nextInt(bound).
-9. **Dùng output length làm thước đo entropy.** 32 byte không chứng minh 256 bit entropy nếu seed yếu.
-10. **In token/seed ra log.** Log có thể trở thành nơi rò bearer credential hoặc seed.
-11. **Tự viết CSPRNG từ Random + SHA-256.** Vòng hash tự chế không tự động đạt chuẩn DRBG.
-12. **Gọi getInstanceStrong ở mọi request.** Có thể tăng overhead hoặc block; tái sử dụng instance và chỉ chọn khi policy yêu cầu.
-13. **Nghĩ SecureRandom luôn là true random.** Nhiều implementation là DRBG; điều cần là cryptographic strength.
-14. **Nghĩ SecureRandom không bao giờ block.** Một số provider có thể block khi thu thập entropy.
-15. **Dùng cùng nonce AES-GCM cho nhiều message với một key.** Đây là vi phạm nghiêm trọng điều kiện nonce uniqueness.
-16. **Dùng salt như secret key.** Salt thường công khai; password verifier vẫn cần KDF phù hợp.
-17. **Dùng SecureRandom rồi vẫn để OTP không hết hạn.** RNG không thay expiry, one-time use, attempt limit và replay prevention.
-18. **Dùng token ngắn rồi tin SecureRandom đủ bù.** Không gian nhỏ vẫn dễ brute force; cần tăng độ dài và rate limit.
-19. **Dùng một instance SplittableRandom cho nhiều thread.** Lớp này không thread-safe; dùng split để cấp generator riêng.
-20. **Chia sẻ Random toàn cục cho workload song song lớn.** Có thể contention; chọn ThreadLocalRandom hoặc split generator cho tính toán.
-21. **Dùng getDefault khi cần tái lập lâu dài.** Thuật toán mặc định có thể thay đổi; pin tên thuật toán và seed.
-22. **Cho rằng statistical test pass là chứng nhận mật mã.** Test thống kê không chứng minh unpredictability.
+1. **Using `Random` for session IDs.** `Random` is not cryptographically secure; use `SecureRandom` for tokens.
+2. **Seeding with `currentTimeMillis`.** Time can be guessed within a narrow window; many digits do not equal high entropy.
+3. **Seeding with PID, counter, user ID, or `hashCode`.** These values are often public, repetitive, or small-range.
+4. **Calling `setSeed` on `SecureRandom` with a weak seed.** Calling it before the first `nextBytes`/`reseed` can prevent normal self-seeding.
+5. **Using `ThreadLocalRandom` because "each thread has its own seed."** Separate seeds do not mean unpredictable.
+6. **Using `SplittableRandom` for tokens.** State splitting serves parallel computation, not cryptographic security.
+7. **Thinking every `RandomGenerator` is secure.** It is a common interface; check the concrete implementation.
+8. **Using modulo to generate bounded numbers.** Causes bias and overflow bugs; use `nextInt(bound)`.
+9. **Using output length as a measure of entropy.** 32 bytes do not prove 256 bits of entropy if seeded weakly.
+10. **Printing tokens/seeds to logs.** Logs can leak bearer credentials or seeds.
+11. **Writing a custom CSPRNG from `Random` + SHA-256.** Ad-hoc hash loops do not automatically meet DRBG standards.
+12. **Calling `getInstanceStrong` on every request.** May add overhead or block; reuse instances and choose it only when policy requires.
+13. **Thinking `SecureRandom` is always true random.** Many implementations are DRBGs; what matters is cryptographic strength.
+14. **Thinking `SecureRandom` never blocks.** Some providers may block when harvesting entropy.
+15. **Using the same AES-GCM nonce for multiple messages under one key.** Severe violation of nonce uniqueness.
+16. **Using a salt as a secret key.** Salts are typically public; password verifiers still require an appropriate KDF.
+17. **Using `SecureRandom` yet leaving OTPs non-expiring.** An RNG does not replace expiry, one-time use, attempt limits, and replay prevention.
+18. **Using short tokens assuming `SecureRandom` compensates.** Small spaces remain easy to brute-force; increase length and rate-limit.
+19. **Sharing one `SplittableRandom` instance across threads.** The class is not thread-safe; use `split` to give each task its own generator.
+20. **Sharing a global `Random` for heavy parallel workloads.** Causes contention; choose `ThreadLocalRandom` or splittable generators for computation.
+21. **Using `getDefault` when long-term reproducibility is required.** Default algorithms may change; pin algorithm name and seed.
+22. **Treating passing statistical tests as cryptographic certification.** Statistical tests do not prove unpredictability.
 
-## 18. Chương trình Java hoàn chỉnh: so sánh các loại generator
+## 18. Complete Java Program: Comparing Generator Kinds
 
-Chương trình **`RandomnessKindsDemo.java`** minh họa:
+The program **`RandomnessKindsDemo.java`** demonstrates:
 
-1. `Random(seed)` tạo dãy tái lập.
-2. `SplittableRandom(seed)` tạo dãy tái lập trong cùng implementation.
-3. `RandomGeneratorFactory` chọn tên thuật toán LXM và seed rõ ràng trên Java 17+.
-4. `ThreadLocalRandom` tạo số trong khoảng giới hạn cho tác vụ tính toán.
-5. `SecureRandom` tạo 32 byte token, không in token ra màn hình.
-6. Base64url không padding biểu diễn 32 byte thành 43 ký tự.
-7. `SecureRandom` cũng implement `RandomGenerator`, nhưng không suy ra các generator khác đều an toàn.
-8. `SecureRandom.nextInt(bound)` tạo giá trị có giới hạn phù hợp cho challenge/OTP.
+1. `Random(seed)` creating a reproducible sequence.
+2. `SplittableRandom(seed)` creating a reproducible sequence within the same implementation.
+3. `RandomGeneratorFactory` selecting an explicit LXM algorithm name and seed on Java 17+.
+4. `ThreadLocalRandom` generating bounded numbers for computational tasks.
+5. `SecureRandom` generating a 32-byte token without printing the token to screen.
+6. Unpadded Base64url representing 32 bytes as 43 characters.
+7. `SecureRandom` also implementing `RandomGenerator`, without implying other generators are secure.
+8. `SecureRandom.nextInt(bound)` creating bounded values suited for challenges/OTPs.
 
-Lưu thành **`RandomnessKindsDemo.java`**. Đây là chương trình độc lập, dùng API Java 17+ và đã được biên dịch/chạy trên OpenJDK 24.
+Save as **`RandomnessKindsDemo.java`**. This is a standalone program using Java 17+ APIs, compiled and executed on OpenJDK 24.
 
 ~~~java
 import java.security.SecureRandom;
@@ -686,14 +686,14 @@ public final class RandomnessKindsDemo {
 }
 ~~~
 
-### 18.1. Biên dịch và chạy
+### 18.1. Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 RandomnessKindsDemo.java
 java RandomnessKindsDemo
 ~~~
 
-### 18.2. Đầu ra đã kiểm tra
+### 18.2. Verified Output
 
 ~~~text
 randomSeedReproducible=true
@@ -707,70 +707,70 @@ tokenAlphabetValid=true
 secureBoundedRangeValid=true
 ~~~
 
-### 18.3. Giải thích kết quả
+### 18.3. Explaining the Results
 
-- Ba dòng `...Reproducible=true` chứng minh hai object cùng seed và cùng chuỗi calls trong ví dụ tạo cùng dãy trên runtime đang chạy. Đây là hành vi hữu ích cho simulation.
-- `threadLocalRangeValid=true` chỉ kiểm tra giá trị nằm trong [10,20); chương trình không in giá trị ngẫu nhiên cụ thể nên stdout ổn định.
-- `secureRandomImplementsRandomGenerator=true` cho thấy SecureRandom có thể dùng qua giao diện chung Java 17. Điều này không làm Random trở nên secure.
-- `tokenByteLength=32` là 32 byte đầu ra. Không có token cụ thể bị ghi vào console.
-- `tokenBase64UrlLength=43` là chiều dài biểu diễn của 32 byte Base64url không padding.
-- `tokenAlphabetValid=true` xác nhận text chỉ có ký tự thuộc alphabet URL-safe.
-- `secureBoundedRangeValid=true` xác nhận challenge nằm trong miền hợp lệ; nó không khẳng định một lần chạy nào đó sẽ không trùng lần khác.
+- The three `...Reproducible=true` lines prove that two objects with the same seed and same call sequence in the example generate the exact same sequence on the running runtime. This behavior is useful for simulations.
+- `threadLocalRangeValid=true` checks only that the value lies in `[10, 20)`; the program avoids printing specific random numbers so stdout stays stable.
+- `secureRandomImplementsRandomGenerator=true` shows `SecureRandom` can be used through the common Java 17 interface. That does not make `Random` secure.
+- `tokenByteLength=32` confirms 32 output bytes. No actual token is written to the console.
+- `tokenBase64UrlLength=43` is the character length of 32 bytes in unpadded Base64url.
+- `tokenAlphabetValid=true` confirms the text contains only URL-safe alphabet characters.
+- `secureBoundedRangeValid=true` confirms the challenge lies in the valid range; it does not claim one run can never match another.
 
-Chương trình cố ý không in seed nhạy cảm, token, byte ngẫu nhiên, thuật toán/provider runtime hoặc challenge thực. Vì thế các dòng stdout được kiểm tra có tính ổn định, không phụ thuộc giá trị CSPRNG.
+The program intentionally avoids printing sensitive seeds, tokens, random bytes, runtime algorithms/providers, or actual challenges. Thus the checked stdout lines are deterministic and independent of CSPRNG output values.
 
-## 19. Bảng quyết định nhanh cho code review
+## 19. Quick Decision Table for Code Review
 
-| Nếu thấy trong code... | Hỏi ngay điều gì? | Hướng xử lý |
+| If You See in Code... | Ask Immediately... | Action |
 | --- | --- | --- |
-| `new Random(seed)` | Seed dùng cho simulation/test hay tạo secret? | Chỉ dùng cho mục đích không nhạy cảm |
-| `Math.random()` | Giá trị có liên quan quyền truy cập/token không? | Nếu có, thay bằng SecureRandom |
-| `ThreadLocalRandom.current()` | Có dùng trong token/OTP/nonce không? | Nếu có, thay bằng SecureRandom |
-| `new SplittableRandom()` | Generator có bị chia sẻ nhiều thread không? | Dùng split cho parallel; không dùng cho security |
-| `RandomGenerator.getDefault()` | Có yêu cầu tái lập qua phiên bản không? | Pin tên thuật toán và seed |
-| `new SecureRandom()` | Dùng cho mục đích bảo mật nào, token dài bao nhiêu? | Xác định entropy/expiry/uniqueness policy |
-| `secureRandom.setSeed(clock)` | Vì sao phải tự seed? Nguồn có entropy không? | Bỏ seed yếu, để provider tự seed |
-| `Math.abs(nextInt()) % n` | Có bias hoặc overflow không? | Dùng nextInt(bound) |
-| `new byte[32]` | Có thật sự được điền bởi CSPRNG không? | Gọi SecureRandom.nextBytes |
-| Nonce cố định | Có tái sử dụng cùng key không? | Thiết kế uniqueness theo mode |
-| `getInstanceStrong()` | Có policy/provider cụ thể không? | Đo latency, xử lý exception và blocking |
-| Token in ra log | Ai có quyền đọc log? | Redact, không log secret |
+| `new Random(seed)` | Is the seed for simulation/test or secret generation? | Restrict strictly to non-sensitive purposes |
+| `Math.random()` | Does the value affect access rights/tokens? | If yes, replace with `SecureRandom` |
+| `ThreadLocalRandom.current()` | Is it used for tokens/OTPs/nonces? | If yes, replace with `SecureRandom` |
+| `new SplittableRandom()` | Is the generator shared across threads? | Use `split` for parallelism; never use for security |
+| `RandomGenerator.getDefault()` | Is reproducibility across versions required? | Pin algorithm name and seed |
+| `new SecureRandom()` | What security purpose, and how long are tokens? | Define entropy/expiry/uniqueness policy |
+| `secureRandom.setSeed(clock)` | Why manually seed? Does the source have entropy? | Remove weak seed, let provider self-seed |
+| `Math.abs(nextInt()) % n` | Is there bias or overflow? | Use `nextInt(bound)` |
+| `new byte[32]` | Is it actually filled by a CSPRNG? | Call `SecureRandom.nextBytes` |
+| Fixed nonce | Is it reused under the same key? | Design uniqueness per mode |
+| `getInstanceStrong()` | Is there a specific policy/provider requirement? | Measure latency, handle exceptions and blocking |
+| Token printed to logs | Who has log read access? | Redact, never log secrets |
 
-## 20. Checklist sử dụng đúng trong ứng dụng
+## 20. Checklist for Proper Application Use
 
-- [ ] Đã xác định đây là random cho mô phỏng/tính toán hay random cho bảo mật?
-- [ ] Nếu cần tái lập, đã dùng seed cố định và ghi lại algorithm/runtime chưa?
-- [ ] Nếu chạy parallel, đã dùng ThreadLocalRandom hoặc split/jump generator thay vì chia sẻ state tùy tiện?
-- [ ] Có tránh dùng `Random`, `Math.random`, `ThreadLocalRandom`, `SplittableRandom` cho token và secret?
-- [ ] Với security-sensitive values, đã dùng `SecureRandom` hoặc API JCA được provider hỗ trợ?
-- [ ] Có để SecureRandom tự seed và tránh setSeed bằng clock/PID/counter?
-- [ ] Nếu yêu cầu strong provider cụ thể, đã hiểu `getInstanceStrong` và cấu hình `securerandom.strongAlgorithms`?
-- [ ] Đã hiểu một CSPRNG có thể dùng DRBG deterministic bên trong?
-- [ ] Có phân biệt độ dài byte đầu ra với entropy thực?
-- [ ] Khi cần bounded random, có dùng `nextInt(bound)`/`nextLong(bound)` thay vì modulo?
-- [ ] Token có đủ không gian khó đoán, expiry, one-time use, rate limiting và revocation?
-- [ ] Password salt được tạo bằng CSPRNG và KDF chuyên dụng được dùng để hash password?
-- [ ] Key được tạo bằng JCA KeyGenerator/KeyPairGenerator hoặc KMS phù hợp?
-- [ ] Nonce/IV thỏa yêu cầu riêng của encryption mode, nhất là uniqueness với cùng key?
-- [ ] Có giới hạn và rotate key theo số lần sử dụng/thuật toán?
-- [ ] Không log token, key, seed hoặc byte nhạy cảm?
-- [ ] Test CSPRNG không dựa vào giả định hai output liên tiếp chắc chắn khác nhau?
-- [ ] Có phân biệt statistical testing với security/unpredictability analysis?
-- [ ] Khi nâng JDK/provider, có test lại algorithm availability, startup, performance và security policy?
-- [ ] Nếu cần audit, đã có quy trình ghi lại thuật toán/phiên bản/policy mà không lưu secret state?
+- [ ] Determined whether randomness is for simulation/computation or for security?
+- [ ] If reproducibility is needed, used a fixed seed and recorded algorithm/runtime?
+- [ ] If running in parallel, used `ThreadLocalRandom` or split/jump generators instead of sharing state arbitrarily?
+- [ ] Avoided `Random`, `Math.random`, `ThreadLocalRandom`, and `SplittableRandom` for tokens and secrets?
+- [ ] For security-sensitive values, used `SecureRandom` or provider-supported JCA APIs?
+- [ ] Allowed `SecureRandom` to self-seed and avoided `setSeed` with clock/PID/counter?
+- [ ] If a specific strong provider is required, understood `getInstanceStrong` and `securerandom.strongAlgorithms` configuration?
+- [ ] Understood that a CSPRNG may use a deterministic DRBG internally?
+- [ ] Distinguished output byte length from actual entropy?
+- [ ] When bounded randomness is needed, used `nextInt(bound)`/`nextLong(bound)` rather than modulo?
+- [ ] Tokens have sufficient unpredictable space, expiry, one-time use, rate limiting, and revocation?
+- [ ] Password salts generated with a CSPRNG and passwords hashed with a dedicated KDF?
+- [ ] Keys generated via JCA `KeyGenerator`/`KeyPairGenerator` or an appropriate KMS?
+- [ ] Nonces/IVs meet encryption mode requirements, especially uniqueness per key?
+- [ ] Key usage limits and rotation policies enforced?
+- [ ] Tokens, keys, seeds, or sensitive bytes never logged?
+- [ ] CSPRNG tests do not assume consecutive outputs are guaranteed distinct?
+- [ ] Distinguished statistical testing from security/unpredictability analysis?
+- [ ] Re-tested algorithm availability, startup, performance, and security policy when upgrading JDK/providers?
+- [ ] If auditing is needed, established a process to record algorithms/versions/policies without storing secret state?
 
-**Ghi nhớ:** PRNG cho tính toán tối ưu khả năng tái lập, tốc độ và chất lượng thống kê; CSPRNG tối ưu khả năng không thể dự đoán trong mô hình tấn công. `Random`, `ThreadLocalRandom` và `SplittableRandom` phù hợp cho mô phỏng và thuật toán thông thường theo đặc tính riêng. `RandomGenerator` từ Java 17 chỉ là giao diện chung, không phải dấu chứng nhận bảo mật. Với token, key material, OTP, salt và nonce, hãy chọn `SecureRandom` và tuân thủ yêu cầu entropy, uniqueness, lifecycle và protocol tương ứng.
+**Takeaway:** Computational PRNGs optimize for reproducibility, speed, and statistical quality; CSPRNGs optimize for unpredictability against attackers. `Random`, `ThreadLocalRandom`, and `SplittableRandom` suit simulations and ordinary algorithms according to their respective properties. `RandomGenerator` from Java 17 is merely a common interface, not a security certification. For tokens, key material, OTPs, salts, and nonces, choose `SecureRandom` and follow the corresponding entropy, uniqueness, lifecycle, and protocol requirements.
 
-## Tài liệu chính thức và chuẩn
+## Official Documentation and Standards
 
-- [Oracle Java SE 26 — SecureRandom: cryptographically strong RNG, tự seed, nextBytes, thread safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html)
-- [Oracle Java SE 26 — Random: seed 48 bit, LCG, sequence reproducibility và giới hạn bảo mật](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Random.html)
-- [Oracle Java SE 26 — ThreadLocalRandom: generator riêng cho thread và không an toàn mật mã](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html)
-- [Oracle Java SE 26 — SplittableRandom: split state, parallel computation và giới hạn bảo mật](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html)
-- [Oracle Java SE 26 — RandomGenerator: giao diện chung từ Java 17, thread-safety và security caveats](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGenerator.html)
-- [Oracle Java SE 17 — RandomGeneratorFactory: chọn generator theo tên và seed](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGeneratorFactory.html)
-- [Oracle Java SE 26 Security Developer's Guide — SecureRandom, DRBG và seed](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf)
+- [Oracle Java SE 26 — SecureRandom: cryptographically strong RNG, self-seeding, `nextBytes`, thread safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html)
+- [Oracle Java SE 26 — Random: 48-bit seed, LCG, sequence reproducibility, and security limitations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Random.html)
+- [Oracle Java SE 26 — ThreadLocalRandom: thread-isolated generator and lack of cryptographic security](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html)
+- [Oracle Java SE 26 — SplittableRandom: state splitting, parallel computation, and security limitations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SplittableRandom.html)
+- [Oracle Java SE 26 — RandomGenerator: common interface since Java 17, thread-safety, and security caveats](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/random/RandomGenerator.html)
+- [Oracle Java SE 17 — RandomGeneratorFactory: selecting generators by name and seed](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGeneratorFactory.html)
+- [Oracle Java SE 26 Security Developer's Guide — SecureRandom, DRBG, and seeding](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf)
 - [NIST SP 800-90A Rev. 1 — Recommendation for Random Number Generation Using Deterministic Random Bit Generators](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final)
 - [NIST SP 800-90B — Recommendation for the Entropy Sources Used for Random Bit Generation](https://csrc.nist.gov/pubs/sp/800/90/b/final)
 - [NIST SP 800-90C — Recommendation for Random Bit Generator Constructions](https://csrc.nist.gov/pubs/sp/800/90/c/final)
-- [RFC 4086 — Randomness Requirements for Security: thống kê tốt không đồng nghĩa khó dự đoán](https://www.rfc-editor.org/rfc/rfc4086)
+- [RFC 4086 — Randomness Requirements for Security: good statistics do not imply unpredictability](https://www.rfc-editor.org/rfc/rfc4086)

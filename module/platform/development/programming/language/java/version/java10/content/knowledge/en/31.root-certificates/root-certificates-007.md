@@ -1,117 +1,117 @@
-# Phân biệt tin cậy CA và xác minh danh tính máy chủ khi kết nối TLS/HTTPS trong Java 10+
+# Distinguishing CA Trust from Server Identity Verification in Java 10+ TLS/HTTPS Connections
 
-## 1. Hai câu hỏi khác nhau, đều phải trả lời
+## 1. Two Different Questions That Must Both Be Answered
 
-Khi một Java client gọi `https://api.example.com`, server gửi chứng thư X.509 trong quá trình TLS handshake. Để kết nối thật sự được xác thực, client phải thỏa **hai yêu cầu khác nhau**:
+When a Java client calls `https://api.example.com`, the server sends an X.509 certificate during the TLS handshake. For the connection to be genuinely authenticated, the client must satisfy **two distinct requirements**:
 
-1. **Tin cậy CA / xác minh đường dẫn chứng thư (certificate-path validation):** chứng thư server có thuộc một đường dẫn được ký hợp lệ đến **trust anchor** mà client chấp nhận không, với thời hạn, key usage, algorithm constraints và các điều kiện áp dụng?
-2. **Xác minh danh tính máy chủ (endpoint identification/hostname verification):** chứng thư đó có đại diện cho **`api.example.com`**, tức tên dịch vụ mà client thực sự định kết nối, không?
+1. **CA trust / certificate-path validation:** does the server certificate belong to a validly signed path leading to a **trust anchor** accepted by the client, with valid dates, key usage, algorithm constraints, and applicable conditions?
+2. **Server identity verification (endpoint identification / hostname verification):** does that certificate actually represent **`api.example.com`**, the service name the client genuinely intends to connect to?
 
-**Phải đạt cả hai.** Một CA có thể phát hành chứng thư hợp lệ cho rất nhiều tên miền. Chứng thư có chuỗi chữ ký dẫn đến CA được tin cậy **không có nghĩa được phép mạo danh mọi hostname**.
+**Both must pass.** A CA can issue valid certificates for many different domain names. A certificate whose signature chain leads to a trusted CA **does not mean it is permitted to impersonate every hostname**.
 
 ```text
 Client: https://api.example.com
                 |
-TLS server gửi leaf certificate:
-  Issuer: CA hợp lệ mà client tin
+TLS server sends leaf certificate:
+  Issuer: valid CA trusted by client
   Subject Alternative Name: DNS=other.example.com
                 |
-                +--> Chuỗi chứng thư hợp lệ?    CÓ
-                +--> Đúng api.example.com?       KHÔNG
+                +--> Certificate chain valid?    YES
+                +--> Matches api.example.com?    NO
                 |
                 v
-         TỪ CHỐI KẾT NỐI HTTPS
+         REJECT HTTPS CONNECTION
 ```
 
-Nếu chỉ tin CA mà không kiểm hostname, một kẻ kiểm soát route/DNS/proxy có thể đưa chứng thư hợp lệ **cho website của chính họ**, khiến client chấp nhận sai máy chủ đích. Nếu chỉ kiểm hostname mà không tin chain, kẻ tấn công cũng có thể tự tạo chứng thư có SAN của bất kỳ domain nào.
+If you trust only the CA without checking the hostname, someone controlling a route/DNS/proxy can present a valid certificate **for their own website**, causing the client to accept the wrong target server. If you check only the hostname without trusting the chain, an attacker can also self-generate a certificate containing a SAN for any domain.
 
-**Bối cảnh module Java 10:** **JEP 319 — Root Certificates** đưa tập chứng thư CA gốc mặc định vào OpenJDK phù hợp. Điều đó **tăng khả năng xây dựng chuỗi tin cậy**, không làm mất yêu cầu kiểm danh tính endpoint. Nội dung bài ưu tiên các cơ chế **còn áp dụng trên JDK hiện đại** và không hướng dẫn bypass TLS.
+**Java 10 module context:** **JEP 319 — Root Certificates** added a default set of root CA certificates to appropriate OpenJDK builds. That **improves the ability to build trust chains**, without eliminating the requirement to verify endpoint identity. This lesson focuses on mechanisms **still applicable in modern JDKs** and does not instruct bypassing TLS.
 
-## 2. Kết quả học tập
+## 2. Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt root CA, intermediate CA và leaf/server certificate.
-2. Giải thích trust anchor, certificate chain và PKIX validation.
-3. Phân biệt certificate signature/trust với TLS server identity.
-4. Mô tả vì sao CA công cộng đáng tin vẫn có thể ký chứng thư cho sai hostname.
-5. Đọc SAN `dNSName` và `iPAddress`, hiểu DNS name ≠ IP literal.
-6. Tránh dựa vào `Common Name (CN)` như hostname source theo RFC 9525.
-7. Hiểu vai trò của `cacerts`, `jssecacerts`, truststore tùy chỉnh và JEP 319.
-8. Hiểu sự khác biệt giữa truststore và keystore chứa private key.
-9. Phân biệt hostname verification với SNI (Server Name Indication).
-10. Biết cách Java `TrustManagerFactory`/`X509ExtendedTrustManager` và `SSLParameters` phối hợp.
-11. Bật `setEndpointIdentificationAlgorithm("HTTPS")` khi dùng raw `SSLSocket` phù hợp.
-12. Dùng các HTTP clients mức cao đã áp dụng HTTPS verification theo mặc định.
-13. Nhận diện khi nào revocation/OCSP, validity, EKU và algorithm policy có thể gây lỗi.
-14. Tránh `TrustManager` bỏ qua chứng thư và `HostnameVerifier` luôn trả true.
-15. Thực hành local-only: tạo CA và leaf có SAN bằng `keytool`.
-16. Viết và chạy Java 17+ kiểm ba tình huống độc lập về trust CA và hostname.
-17. Đọc các lỗi `PKIX path building failed` và `No subject alternative name matching` đúng loại.
-18. Hiểu tác động của proxy, load balancer, mTLS và CA rotation.
-19. Đưa ra checklist TLS client để giữ cả hai yêu cầu bảo mật khi nâng JDK.
+1. Distinguish root CA, intermediate CA, and leaf/server certificate.
+2. Explain trust anchor, certificate chain, and PKIX validation.
+3. Distinguish certificate signature/trust from TLS server identity.
+4. Describe why a trusted public CA can still sign a certificate for the wrong hostname.
+5. Read SAN `dNSName` and `iPAddress`, understanding DNS name ≠ IP literal.
+6. Avoid relying on `Common Name (CN)` as a hostname source per RFC 9525.
+7. Understand the roles of `cacerts`, `jssecacerts`, custom truststores, and JEP 319.
+8. Understand the difference between a truststore and a keystore containing a private key.
+9. Distinguish hostname verification from SNI (Server Name Indication).
+10. Understand how Java `TrustManagerFactory`/`X509ExtendedTrustManager` and `SSLParameters` work together.
+11. Enable `setEndpointIdentificationAlgorithm("HTTPS")` when using raw `SSLSocket` appropriately.
+12. Use high-level HTTP clients that enforce HTTPS verification by default.
+13. Recognize when revocation/OCSP, validity, EKU, and algorithm policies can cause failures.
+14. Avoid `TrustManager` implementations that ignore certificates and `HostnameVerifier`s that always return true.
+15. Practice locally only: create CAs and a leaf with SAN using `keytool`.
+16. Write and run a Java 17+ program testing three independent scenarios of CA trust and hostname.
+17. Correctly categorize `PKIX path building failed` and `No subject alternative name matching` errors.
+18. Understand the impact of proxies, load balancers, mTLS, and CA rotation.
+19. Produce a TLS client checklist preserving both security requirements across JDK upgrades.
 
-## 3. Root CA, intermediate CA và leaf certificate
+## 3. Root CA, Intermediate CA, and Leaf Certificate
 
-Một certificate chain thường có cấu trúc:
+A certificate chain typically has the structure:
 
 ```text
 Root CA certificate
-  (client đặt niềm tin từ truststore / trust anchor)
+  (client places trust via truststore / trust anchor)
             |
-            | ký chứng thư CA cấp dưới
+            | signs subordinate CA certificate
             v
 Intermediate CA
-  CA=TRUE, keyCertSign, các constraints
+  CA=TRUE, keyCertSign, constraints
             |
-            | ký chứng thư máy chủ
+            | signs server certificate
             v
 Leaf / End-entity certificate
   SAN: DNS=api.example.com
   Extended Key Usage: serverAuth
-  Public key của server
+  Server's public key
 ```
 
-**Root CA** là trust anchor mà client đã chọn tin. **Intermediate CA** thường không cần import như anchor nếu client xây dựng được chain hợp lệ đến root được tin. **Leaf certificate** phải gắn với endpoint và mục đích sử dụng phù hợp.
+**Root CA** is the trust anchor the client has chosen to trust. **Intermediate CA** usually does not need to be imported as an anchor if the client can construct a valid chain to a trusted root. **Leaf certificate** must match the endpoint and intended usage.
 
-Server thường gửi leaf và các intermediate cần thiết, không nhất thiết gửi root vì root đã được client lưu sẵn.
+The server normally sends the leaf and required intermediates, without necessarily sending the root since the root is already stored on the client.
 
-Các chi tiết cần phân biệt:
+Details to distinguish:
 
-- Chữ ký của **issuer** chứng minh cert đã được issuer ký bằng private key tương ứng.
-- `BasicConstraints` kiểm một cert có được làm CA không.
-- `KeyUsage` (ví dụ `keyCertSign`) và `ExtendedKeyUsage` giới hạn vai trò.
-- Mức độ tin cậy đến từ việc client **chủ động chấp nhận trust anchor**, không phải chỉ từ việc chứng thư tự khai “Root CA”.
-- CA tin cậy có thể phát hành chứng thư cho **nhiều tên dịch vụ khác nhau**; đây là lý do kiểm hostname vẫn bắt buộc.
+- The **issuer** signature proves the cert was signed by the issuer using the matching private key.
+- `BasicConstraints` controls whether a cert may act as a CA.
+- `KeyUsage` (e.g., `keyCertSign`) and `ExtendedKeyUsage` restrict roles.
+- Trust comes from the client **actively accepting the trust anchor**, not merely from a certificate claiming "Root CA."
+- A trusted CA can issue certificates for **many different service names**; that is why hostname checking remains mandatory.
 
-Một chứng thư server được ký bởi CA tin cậy **chỉ là một trong các điều kiện cần**, không phải điều kiện đủ.
+A server certificate signed by a trusted CA is **only one of the necessary conditions**, not a sufficient condition.
 
-## 4. Truststore chứa gì và khác keystore thế nào?
+## 4. What Does a Truststore Contain and How Does It Differ from a Keystore?
 
-Một **truststore** chứa public certificates/trust anchors mà ứng dụng dùng để xác minh certificate chains. Nó **không phải** nơi client bắt buộc lưu private key của server.
+A **truststore** holds public certificates/trust anchors used by the application to verify certificate chains. It is **not** a place where the client must store the server's private key.
 
-Một **keystore chứa key entry** của server thường gồm server private key và certificate chain để server **chứng minh quyền sở hữu khóa** trong TLS handshake.
+A **keystore containing a key entry** on the server typically contains the server private key and certificate chain so the server **proves key possession** during the TLS handshake.
 
-| Nội dung | Client truststore | Server keystore |
+| Contents | Client truststore | Server keystore |
 | --- | --- | --- |
-| Root CA public certificates | Thường có | Có thể có để tạo chain |
-| Server leaf public certificate | Không nhất thiết, tùy trust policy | Có |
-| Server **private key** | **Không nên có** | **Có, phải bảo vệ** |
-| Mục đích | Kiểm trust chain của peer | Chứng minh identity cho peer |
-| Cấu hình Java liên quan | `TrustManagerFactory` | `KeyManagerFactory` |
+| Root CA public certificates | Usually present | May be present to build chain |
+| Server leaf public certificate | Not necessarily, per trust policy | Present |
+| Server **private key** | **Should not be present** | **Present, must be protected** |
+| Purpose | Verify peer's trust chain | Prove identity to peer |
+| Related Java config | `TrustManagerFactory` | `KeyManagerFactory` |
 
-Trong mTLS, client có thể cần **một keystore private key riêng** để server xác thực client. Điều đó không thay việc client dùng truststore để xác thực server.
+In mTLS, a client may need a **separate private-key keystore** so the server can authenticate the client. That does not replace the client using a truststore to authenticate the server.
 
-### Những nguồn trust của Java JSSE
+### Java JSSE Trust Sources
 
-Trên các SunJSSE JDK phù hợp:
+On applicable SunJSSE JDKs:
 
-- `$JAVA_HOME/lib/security/cacerts`: truststore CA mặc định của bản JDK.
-- `jssecacerts`: truststore dành riêng cho JSSE nếu có, được ưu tiên theo cơ chế JSSE.
-- `-Djavax.net.ssl.trustStore=...`, `-Djavax.net.ssl.trustStoreType=...`: chọn truststore riêng cho tiến trình.
-- `TrustManagerFactory.init(KeyStore)`: chọn trust material cho một context cụ thể.
+- `$JAVA_HOME/lib/security/cacerts`: default CA truststore of that JDK build.
+- `jssecacerts`: JSSE-specific truststore if present, prioritized per JSSE lookup rules.
+- `-Djavax.net.ssl.trustStore=...`, `-Djavax.net.ssl.trustStoreType=...`: selects a custom truststore for the process.
+- `TrustManagerFactory.init(KeyStore)`: supplies trust material for a specific context.
 
-Ví dụ launcher:
+Launcher example:
 
 ```bash
 java -Djavax.net.ssl.trustStore=client-trust.p12 \
@@ -119,67 +119,67 @@ java -Djavax.net.ssl.trustStore=client-trust.p12 \
      -jar app.jar
 ```
 
-Nếu truststore cần password, hãy cung cấp qua cơ chế quản lý secrets phù hợp. **Không đưa password thật vào Git, log hoặc ví dụ lệnh công khai.**
+If the truststore requires a password, supply it via an appropriate secrets management mechanism. **Never put real passwords into Git, logs, or public command examples.**
 
-**Điểm cốt lõi:** thay truststore thay đổi tập CA mà client chấp nhận; nó **không tự thay hostname mà chứng thư được phép đại diện**.
+**Core point:** changing the truststore changes the set of CAs the client accepts; it **does not automatically change the hostnames a certificate is permitted to represent**.
 
-## 5. JEP 319 của Java 10 làm được gì?
+## 5. What Did Java 10's JEP 319 Accomplish?
 
-**JEP 319 — Root Certificates** hỗ trợ phân phối một tập root CA certificates mặc định với OpenJDK thời Java 10. Trước đó một số OpenJDK builds có `cacerts` rỗng, gây lỗi không xác minh được certificate chains của các HTTPS websites thông thường.
+**JEP 319 — Root Certificates** enabled distributing a default set of root CA certificates with OpenJDK in the Java 10 era. Previously, some OpenJDK builds shipped an empty `cacerts`, causing failures when validating certificate chains of ordinary HTTPS websites.
 
-Tác dụng chính:
+Primary effects:
 
-- Giúp Java client có sẵn một số **public trust anchors** trong bản JDK phù hợp.
-- Giảm yêu cầu import thủ công root CA công cộng chỉ để truy cập Internet.
-- Cho phép PKIX trust manager xây chain tới những root đó.
+- Provides Java clients with a ready set of **public trust anchors** in appropriate JDK builds.
+- Reduces the need to manually import public root CAs just to access the Internet.
+- Allows the PKIX trust manager to build chains to those roots.
 
-Nhưng JEP 319:
+However, JEP 319:
 
-- **Không cấp quyền cho chứng thư một CA được dùng với mọi hostname**.
-- **Không loại bỏ SAN matching**.
-- **Không bảo đảm mọi public root CA đều có trong mọi JDK**.
-- **Không đảm bảo root CAs và distrust policies bất biến theo năm tháng**.
-- **Không tự tin cậy private/internal CAs của tổ chức**.
-- **Không thay đổi yêu cầu sử dụng public/private keys đúng cách**.
+- **Does not grant a CA's certificate permission to be used with any hostname.**
+- **Does not eliminate SAN matching.**
+- **Does not guarantee every public root CA exists in every JDK.**
+- **Does not guarantee root CAs and distrust policies stay unchanged over the years.**
+- **Does not automatically trust an organization's private/internal CAs.**
+- **Does not alter the requirement to use public/private keys properly.**
 
-Một tổ chức vẫn có thể cần truststore riêng cho CA nội bộ. Tuy nhiên thêm private CA vào truststore mặc định **mở rộng phạm vi tin cậy** trên các dịch vụ sử dụng truststore ấy, nên phải kiểm soát scope và fingerprint.
+An organization may still need a custom truststore for internal CAs. However, adding a private CA to the default truststore **expands the trust scope** across services using that truststore, so scope and fingerprint must be controlled.
 
-## 6. Thế nào là một certificate path hợp lệ?
+## 6. What Makes a Certificate Path Valid?
 
-Trong PKIX path validation, các bước có thể gồm:
+In PKIX path validation, steps can include:
 
-1. Xây dựng được đường dẫn hợp lệ từ leaf đến một trust anchor client đã cấu hình.
-2. Xác nhận chữ ký/mối quan hệ giữa issuer và subject.
-3. Kiểm hạn hiệu lực `notBefore`, `notAfter`.
-4. Kiểm `BasicConstraints` và `pathLenConstraint` của intermediate CAs.
-5. Kiểm `KeyUsage` và `ExtendedKeyUsage` phù hợp TLS server.
-6. Kiểm policy/algorithm constraints, chẳng hạn khóa/chữ ký quá yếu bị JDK cấm.
-7. Kiểm `NameConstraints` hoặc các hạn chế khác khi áp dụng.
-8. Kiểm tình trạng revocation theo **cấu hình thực tế** nếu policy yêu cầu.
+1. Constructing a valid path from the leaf to a client-configured trust anchor.
+2. Verifying signatures/relationships between issuer and subject.
+3. Checking `notBefore`, `notAfter` validity periods.
+4. Checking `BasicConstraints` and `pathLenConstraint` of intermediate CAs.
+5. Checking `KeyUsage` and `ExtendedKeyUsage` appropriate for a TLS server.
+6. Checking policy/algorithm constraints, such as weak keys/signatures blocked by the JDK.
+7. Checking `NameConstraints` or other restrictions when applicable.
+8. Checking revocation status per **actual configuration** if required by policy.
 
-**Không giản lược** path verification thành “issuer name trùng với tên root”. Chữ ký, public keys, chain và các constraints mới quan trọng.
+**Do not oversimplify** path verification to "issuer name equals root name." Signatures, public keys, chains, and constraints are what matter.
 
-### Cảnh báo về revocation
+### Warning About Revocation
 
-JSSE PKIX trust manager tạo qua `TrustManagerFactory.init(KeyStore)` có thể **không bật revocation checking mặc định** theo cấu hình provider. Muốn yêu cầu CRL/OCSP, cần thiết lập policy và cơ chế truy cập dữ liệu thu hồi phù hợp.
+A JSSE PKIX trust manager created via `TrustManagerFactory.init(KeyStore)` may **not enable revocation checking by default** per provider configuration. To require CRL/OCSP, configure policies and access mechanisms for revocation data appropriately.
 
-Không mặc định mọi Java HTTPS kết nối đều tra OCSP/CRL; cũng không nên tắt kiểm revocation một cách tùy tiện nếu ứng dụng đã bật theo chính sách bảo mật.
+Do not assume every Java HTTPS connection queries OCSP/CRL automatically; nor should you disable revocation checking arbitrarily if your application already enables it by security policy.
 
-### Path hợp lệ vẫn chưa nói được hostname
+### A Valid Path Still Says Nothing About the Hostname
 
-Đường dẫn đến CA tin cậy có thể hợp lệ cho `other.example.net` nhưng không cho `api.example.com`. Tầng endpoint identity phải kiểm tiếp.
+A path to a trusted CA may be valid for `other.example.net` yet not for `api.example.com`. The endpoint identity layer must check next.
 
-## 7. Endpoint identity verification kiểm điều gì?
+## 7. What Does Endpoint Identity Verification Check?
 
-Một HTTPS client gọi:
+An HTTPS client calls:
 
 ```text
 https://billing.example.com/orders
 ```
 
-Reference identity thường là hostname từ URL: **`billing.example.com`**. Client so với danh tính server leaf certificate, chủ yếu ở extension **Subject Alternative Name (SAN)**.
+The reference identity is normally the hostname from the URL: **`billing.example.com`**. The client compares it against the server leaf certificate's identity, primarily in the **Subject Alternative Name (SAN)** extension.
 
-Ví dụ:
+Example:
 
 ```text
 Subject: CN=billing.example.com
@@ -188,95 +188,95 @@ Subject Alternative Name:
   DNS:api.example.com
 ```
 
-Có SAN phù hợp với `billing.example.com` và `api.example.com`, **không** phù hợp `admin.example.com` chỉ vì cùng miền gốc.
+This SAN matches `billing.example.com` and `api.example.com`, and **does not** match `admin.example.com` just because they share the same base domain.
 
-Đừng để server tự chọn tên nào cần kiểm bằng cách đọc SAN rồi đổi tên đích. **Client phải biết tên dịch vụ cần liên hệ trước khi xác minh**, từ URL/cấu hình đáng tin.
+Never let the server choose which name to check by reading the SAN and switching the target name. **The client must know the service name it intends to contact before verification**, from a trusted URL/configuration.
 
-### CN và chuẩn hiện hành
+### CN and Current Standards
 
-**RFC 9525 (2023)** là chuẩn hiện hành về xác thực service identity, thay RFC 6125. Nó yêu cầu dùng SAN cho danh tính DNS/IP phù hợp, **không** dựa vào Common Name (CN) như định danh thay thế.
+**RFC 9525 (2023)** is the current standard for service identity verification, replacing RFC 6125. It requires using SAN for appropriate DNS/IP identities, and **does not** rely on Common Name (CN) as a fallback identifier.
 
-Một số implementation hoặc phiên bản cũ có CN fallback vì tương thích lịch sử. **Không thiết kế chứng thư mới dựa vào fallback CN**; cấp SAN rõ ràng.
+Some older implementations or versions have CN fallback for historical compatibility. **Do not design new certificates relying on CN fallback**; issue explicit SANs.
 
-## 8. DNS SAN khác IP SAN
+## 8. DNS SAN Differs from IP SAN
 
-Hai loại định danh:
+Two identifier types:
 
-- `dNSName`: ví dụ `api.example.com` hay `localhost`.
-- `iPAddress`: ví dụ `127.0.0.1` hay một địa chỉ IPv6 hợp lệ.
+- `dNSName`: e.g., `api.example.com` or `localhost`.
+- `iPAddress`: e.g., `127.0.0.1` or a valid IPv6 address.
 
-Một chứng thư:
+A certificate:
 
 ```text
 SAN: DNS=localhost
 ```
 
-không tự khớp tên tham chiếu `127.0.0.1`, dù DNS `localhost` thường trỏ vào loopback IP.
+does not automatically match the reference name `127.0.0.1`, even though DNS `localhost` usually resolves to the loopback IP.
 
-Một chứng thư:
+A certificate:
 
 ```text
 SAN: IP=127.0.0.1
 ```
 
-không tự khớp tên `localhost`.
+does not automatically match the name `localhost`.
 
-**Lý do:** reference identity là **tên mà client muốn xác thực**, không chỉ địa chỉ TCP cuối cùng. DNS resolution và TLS identity là những bước khác nhau.
+**Reason:** the reference identity is **the name the client wants to authenticate**, not merely the final TCP address. DNS resolution and TLS identity are separate steps.
 
-### Wildcard có giới hạn
+### Wildcards Are Restricted
 
-Theo RFC 9525, wildcard của DNS-ID nếu được hỗ trợ chỉ nên là **toàn bộ nhãn ngoài cùng bên trái**, chẳng hạn `*.example.com`, không phải mọi chuỗi có hậu tố `example.com`.
+Per RFC 9525, a wildcard in a DNS-ID, if supported, should only be **the entire leftmost label**, such as `*.example.com`, not any arbitrary string ending in `example.com`.
 
-Không tự viết:
+Do not write your own check like:
 
 ```java
-// Không nên: tự kiểm host bằng endsWith(...) thay TLS engine.
+// Don't do this: manually checking host with endsWith(...) instead of TLS engine.
 boolean accepted = hostname.endsWith(".example.com");
 ```
 
-Đoạn minh họa trên không phải standalone program; nó cho thấy **anti-pattern** có thể bỏ qua quy tắc một-level wildcard, IDNA và các trường hợp biên.
+The snippet above is not a standalone program; it illustrates an **anti-pattern** that can miss single-level wildcard rules, IDNA, and edge cases.
 
-## 9. Ma trận CA trust và hostname
+## 9. Matrix of CA Trust and Hostname
 
-| Path/CA trust | Endpoint identity | HTTPS chấp nhận? |
+| Path/CA trust | Endpoint identity | HTTPS accepted? |
 | --- | --- | --- |
-| **PASS** | **PASS** | Có thể, nếu các điều kiện TLS khác cũng hợp lệ |
-| **PASS** | **FAIL** | **Từ chối** |
-| **FAIL** | **PASS** | **Từ chối** |
-| **FAIL** | **FAIL** | **Từ chối** |
+| **PASS** | **PASS** | Potentially yes, if other TLS conditions are also valid |
+| **PASS** | **FAIL** | **Rejected** |
+| **FAIL** | **PASS** | **Rejected** |
+| **FAIL** | **FAIL** | **Rejected** |
 
-“Độc lập” ở đây mô tả **hai yêu cầu bảo mật phải cùng đúng**, không đòi JVM gọi hai callback theo một thứ tự cố định. `X509ExtendedTrustManager` có thể kết hợp trust path và hostname checking trong **cùng TLS handshake** khi được cấu hình đúng.
+"Independent" here describes **two security requirements that both must hold**, without mandating that the JVM invoke two callbacks in a fixed order. `X509ExtendedTrustManager` can combine trust path and hostname checking within the **same TLS handshake** when configured properly.
 
-### Hai lỗi bảo mật khác nhau
+### Two Distinct Security Bugs
 
-**Trust-all:** một client bỏ kiểm trust anchors, dễ chấp nhận chứng thư do attacker tự tạo với **SAN đúng**.
+**Trust-all:** a client skips checking trust anchors, making it accept an attacker's self-signed certificate with a **matching SAN**.
 
-**Hostname verification bị tắt:** client vẫn kiểm CA nhưng có thể chấp nhận chứng thư hợp lệ do CA đó cấp **cho domain khác**.
+**Hostname verification disabled:** the client still checks the CA yet can accept a valid certificate issued by that CA **for a different domain**.
 
-**Không dùng cả hai cách bypass**, kể cả với môi trường staging hoặc internal services, trừ phi đó là một môi trường test cô lập được thiết kế đặc biệt và không xử lý dữ liệu nhạy cảm. Bài này dùng cách kiểm thật, không cần bypass.
+**Never use either bypass**, even in staging or internal services, unless it is a specially designed isolated test environment handling no sensitive data. This lesson performs genuine checks, with no bypasses.
 
-## 10. Các API Java trong JSSE
+## 10. Java APIs in JSSE
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `KeyStore` | Lưu certificate/key entries, dùng làm keystore hoặc truststore |
-| `TrustManagerFactory` | Tạo trust managers theo thuật toán, ví dụ `PKIX` |
-| `X509TrustManager` | Xác minh chứng thư/chain từ peer |
-| `X509ExtendedTrustManager` | Kiểm chain có ngữ cảnh `SSLSocket`/`SSLEngine` và SSL parameters |
-| `SSLContext` | Tạo factory/engine cho TLS với key managers và trust managers đã cấu hình |
-| `SSLParameters` | Điều khiển protocols, algorithm constraints, SNI và endpoint identification |
-| `SSLSocket` | TLS socket với `startHandshake()` |
-| `SSLEngine` | TLS engine dùng trong I/O tùy chỉnh, có cùng yêu cầu identity checking |
-| `HttpsURLConnection` | HTTP-over-TLS client với hostname verification phù hợp theo mặc định |
-| `java.net.http.HttpClient` | HTTP client JDK hiện đại, dùng HTTPS peer identity verification |
+| `KeyStore` | Stores certificate/key entries, used as keystore or truststore |
+| `TrustManagerFactory` | Creates trust managers by algorithm, e.g., `PKIX` |
+| `X509TrustManager` | Verifies peer certificate/chain |
+| `X509ExtendedTrustManager` | Checks chain with `SSLSocket`/`SSLEngine` context and SSL parameters |
+| `SSLContext` | Creates TLS factories/engines with configured key managers and trust managers |
+| `SSLParameters` | Controls protocols, algorithm constraints, SNI, and endpoint identification |
+| `SSLSocket` | TLS socket with `startHandshake()` |
+| `SSLEngine` | TLS engine for custom I/O, carrying the same identity checking requirements |
+| `HttpsURLConnection` | HTTP-over-TLS client with appropriate hostname verification by default |
+| `java.net.http.HttpClient` | Modern JDK HTTP client using HTTPS peer identity verification |
 
-`X509ExtendedTrustManager` giải quyết vấn đề quan trọng: phương thức `checkServerTrusted(chain,authType)` cũ không biết hostname đang kết nối. Bản extended có thể xem socket/engine và endpoint identification policy, do đó kiểm cả path lẫn identity trong một call theo implementation.
+`X509ExtendedTrustManager` solves a crucial problem: the older `checkServerTrusted(chain,authType)` method does not know which hostname is being connected to. The extended interface can inspect the socket/engine and endpoint identification policy, thereby checking both path and identity in one call depending on the implementation.
 
-**Không tự viết trust manager chỉ để làm việc SunJSSE đã hỗ trợ.**
+**Do not write a custom trust manager just to redo what SunJSSE already supports.**
 
-## 11. Raw `SSLSocket`: phải chủ động bật endpoint identification
+## 11. Raw `SSLSocket`: Must Explicitly Enable Endpoint Identification
 
-Ví dụ Java (mã rút gọn):
+Java example (abbreviated code):
 
 ```java
 SSLSocket socket = (SSLSocket) context.getSocketFactory()
@@ -289,23 +289,23 @@ socket.setSSLParameters(parameters);
 socket.startHandshake();
 ```
 
-`context` phải là `SSLContext` dùng trust manager hợp lệ; cần import, try-with-resources và exception handling để thành chương trình đầy đủ. Xem **mục 19** cho một chương trình Java 17+ chạy độc lập.
+`context` must be an `SSLContext` using a valid trust manager; imports, try-with-resources, and exception handling are needed for a complete program. See **Section 19** for a standalone Java 17+ program.
 
-Điểm then chốt:
+Key points:
 
-- `SSLContext.getInstance("TLS")` **không mặc nhiên** là bật HTTPS hostname matching trên mọi raw TLS socket.
-- Gọi `setEndpointIdentificationAlgorithm("HTTPS")` **trước handshake**.
-- Dùng hostname đúng của service từ URL/cấu hình **được tin cậy**.
-- Không gửi thông tin nhạy cảm trước khi xác thực peer thành công.
-- Nếu có `SSLHandshakeException`, **không tắt verification để retry**.
+- `SSLContext.getInstance("TLS")` **does not automatically** enable HTTPS hostname matching on every raw TLS socket.
+- Call `setEndpointIdentificationAlgorithm("HTTPS")` **before the handshake**.
+- Use the right service hostname from a **trusted** URL/configuration.
+- Do not transmit sensitive data before peer authentication succeeds.
+- If `SSLHandshakeException` occurs, **never disable verification to retry**.
 
-### Giao thức khác HTTPS
+### Protocols Other Than HTTPS
 
-Thuật toán `"HTTPS"` áp dụng cho quy tắc endpoint identification của HTTPS. Các giao thức TLS khác có profile/rules riêng (ví dụ `LDAPS`). Không áp dụng mù quy tắc hostname HTTP cho mọi TLS protocol.
+The `"HTTPS"` algorithm applies HTTPS endpoint identification rules. Other TLS protocols have their own profiles/rules (for example `LDAPS`). Do not blindly apply HTTP hostname rules to every TLS protocol.
 
-## 12. Client mức cao xử lý hostname thế nào?
+## 12. How Do High-Level Clients Handle Hostnames?
 
-Trên SunJSSE/JDK, các API HTTPS cấp cao thường bật kiểm server identity theo mặc định:
+On SunJSSE/JDK, high-level HTTPS APIs normally enable server identity checks by default:
 
 ```java
 var connection = (javax.net.ssl.HttpsURLConnection)
@@ -313,7 +313,7 @@ var connection = (javax.net.ssl.HttpsURLConnection)
 connection.connect();
 ```
 
-Với Java 11+:
+With Java 11+:
 
 ```java
 var client = java.net.http.HttpClient.newHttpClient();
@@ -324,87 +324,87 @@ var response = client.send(
         request, java.net.http.HttpResponse.BodyHandlers.ofString());
 ```
 
-Hai đoạn là ví dụ API **có truy cập mạng** và cần nằm trong một method có xử lý exceptions; không phải chương trình offline. Chúng cho thấy cách client xác định **hostname từ URL**.
+Both snippets are API examples **that make network calls** and must live inside a method handling exceptions; they are not offline programs. They illustrate how clients derive the **hostname from the URL**.
 
-### Cảnh báo `HostnameVerifier`
+### `HostnameVerifier` Warning
 
-Không viết:
+Never write:
 
 ```java
-// ANTI-PATTERN: KHÔNG sử dụng thực tế.
+// ANTI-PATTERN: DO NOT use in practice.
 // connection.setHostnameVerifier((host, session) -> true);
 ```
 
-Trả true vô điều kiện sẽ làm mất bảo vệ against host spoofing.
+Returning `true` unconditionally removes protection against host spoofing.
 
-Tương tự, không tạo `X509TrustManager` có `checkServerTrusted(...)` rỗng rồi coi đó là “fix HTTPS”. Nếu chứng thư sai, cần **sửa chain, SAN, hostname đích hoặc truststore**, không bỏ authentication.
+Likewise, never create an `X509TrustManager` with an empty `checkServerTrusted(...)` and treat it as "fixing HTTPS." If the certificate is wrong, **fix the chain, SAN, target hostname, or truststore**, rather than dropping authentication.
 
-## 13. SNI không phải xác thực danh tính
+## 13. SNI Is Not Identity Verification
 
-**SNI — Server Name Indication** cho phép client gửi một tên DNS trong TLS handshake để server biết phải chọn certificate nào khi một IP phục vụ nhiều virtual hosts.
+**SNI — Server Name Indication** lets the client send a DNS name in the TLS handshake so the server knows which certificate to select when one IP hosts multiple virtual hosts.
 
 ```text
-Client -> IP của load balancer
+Client -> Load balancer IP
           SNI: api.example.com
           |
-Server chọn leaf certificate
+Server selects leaf certificate
           SAN: DNS=api.example.com
           |
-Client vẫn kiểm:
-  (1) certificate chain có tin cậy không?
-  (2) api.example.com có nằm trong SAN phù hợp không?
+Client still checks:
+  (1) is the certificate chain trusted?
+  (2) is api.example.com in a matching SAN?
 ```
 
-**SNI là gợi ý chọn certificate**, không phải lời xác thực rằng certificate đã đúng. Server có thể trả cert khác hoặc không hỗ trợ SNI; client vẫn phải xác minh.
+**SNI is a certificate-selection hint**, not authentication that the certificate is right. The server might return a different cert or not support SNI; the client must still verify.
 
-### Proxy và nhiều TLS hops
+### Proxies and Multiple TLS Hops
 
-Nếu client gọi `https://service.company.example` qua reverse proxy, tên cần kiểm thường là `service.company.example` — tên service URL. Proxy có thể đóng TLS tại đó và mở một kết nối TLS khác tới backend; **mỗi TLS hop** có security/trust/identity policy của riêng nó.
+If a client calls `https://service.company.example` through a reverse proxy, the name to verify is usually `service.company.example`—the service URL name. The proxy may terminate TLS there and open another TLS connection to the backend; **each TLS hop** has its own security/trust/identity policy.
 
-Không mặc định lấy tên của backend internal container thay cho hostname public client đã yêu cầu, hoặc bỏ hostname check chỉ vì IP của load balancer khác A record kỳ vọng.
+Do not default to using an internal backend container's name in place of the public hostname requested by the client, or skip hostname checking just because a load balancer's IP differs from an expected A record.
 
-## 14. CA rotation, browser/JDK store và JEP 319
+## 14. CA Rotation, Browser/JDK Stores, and JEP 319
 
-Một số JDK builds có tập root CAs khác nhau. Dữ liệu trust được cập nhật theo chính sách của vendor và các security updates. Cùng một website có thể hoạt động trên một runtime nhưng fail trên runtime khác vì:
+Different JDK builds can contain different sets of root CAs. Trust data updates per vendor policies and security updates. The exact same website may work on one runtime and fail on another because:
 
-- CA root thiếu hoặc đã bị distrust.
-- Intermediate chain server gửi chưa đầy đủ.
-- Truststore bị override bởi container hoặc command line.
-- Thuật toán chữ ký/kích thước khóa bị policy hiện hành từ chối.
-- DNS/SNI dẫn tới certificate khác.
-- Đồng hồ máy sai hoặc certificate hết hạn.
-- Client framework thay cách xử lý hostname.
+- A root CA is missing or has been distrusted.
+- The server's intermediate chain is incomplete.
+- The truststore was overridden by a container or command line.
+- Signature algorithm/key size is rejected by current policy.
+- DNS/SNI routes to a different certificate.
+- The machine clock is wrong or the certificate expired.
+- A client framework altered hostname handling.
 
-**Không hardcode một danh sách root certificates của Java 10 như chân lý vĩnh viễn.** JEP 319 là một mốc của OpenJDK distribution; tin cậy CA là một hệ thống **cần quản lý cập nhật**.
+**Never hardcode a Java 10 root certificate list as eternal truth.** JEP 319 was a milestone in OpenJDK distribution; CA trust is a system **requiring update management**.
 
-**Khác biệt TLS/browser:** client Java không bắt buộc dùng đúng OS/browser truststore ở mọi nền tảng. Không suy ra “trình duyệt truy cập được nên Java chắc chắn tin cùng CA”.
+**TLS/browser differences:** a Java client is not guaranteed to use the exact same OS/browser truststore across all platforms. Do not infer "the browser can reach it, so Java definitely trusts the same CA."
 
-## 15. Phòng lab ngoại tuyến: thiết kế ba trường hợp
+## 15. Offline Lab: Designing Three Cases
 
-Ta tạo bằng `keytool`:
+Using `keytool`, we create:
 
-- **Lab Root CA**: CA A dùng để ký server leaf certificate.
-- **Other Root CA**: CA B không ký server certificate.
-- **Server certificate**: có `SAN: DNS=localhost`, được CA A ký.
-- **`server.p12`**: chứa server private key và certificate chain.
-- **`trust-good.p12`**: client tin CA A.
-- **`trust-bad.p12`**: client chỉ tin CA B.
+- **Lab Root CA**: CA A used to sign the server leaf certificate.
+- **Other Root CA**: CA B that does not sign the server certificate.
+- **Server certificate**: has `SAN: DNS=localhost`, signed by CA A.
+- **`server.p12`**: holds server private key and certificate chain.
+- **`trust-good.p12`**: client trusts CA A.
+- **`trust-bad.p12`**: client trusts only CA B.
 
-Ba lần handshake:
+Three handshakes:
 
-| Lượt | Truststore | Tên cần kiểm | SAN của leaf | Kết quả |
+| Run | Truststore | Name to verify | Leaf SAN | Result |
 | --- | --- | --- | --- | --- |
-| A | Tin Lab Root CA | `localhost` | `DNS:localhost` | **Thành công** |
-| B | Tin Lab Root CA | `127.0.0.1` | `DNS:localhost` | **Từ chối vì identity sai** |
-| C | Chỉ tin Other Root CA | `localhost` | `DNS:localhost` | **Từ chối vì chain không tin** |
+| A | Trusts Lab Root CA | `localhost` | `DNS:localhost` | **Succeeds** |
+| B | Trusts Lab Root CA | `127.0.0.1` | `DNS:localhost` | **Rejected for wrong identity** |
+| C | Trusts only Other Root CA | `localhost` | `DNS:localhost` | **Rejected for untrusted chain** |
 
-Chương trình chỉ bind server trên `127.0.0.1`. Nó không truy cập Internet, không sửa `cacerts` và không dùng insecure trust manager/hostname verifier.
+The program binds the server only on `127.0.0.1`. It does not access the Internet, does not modify `cacerts`, and uses no insecure trust manager/hostname verifier.
 
-**Quy trình yêu cầu JDK 17+ có `keytool`, `javac`, `java`.** Mật khẩu `changeit` và hiệu lực 30 ngày chỉ phù hợp file **thử nghiệm tạm thời**. Không dùng các private keys này làm CA hoặc server cert production.
+**Workflow requires JDK 17+ with `keytool`, `javac`, `java`.** Password `changeit` and 30-day validity are solely for **temporary test** files. Never use these private keys as a production CA or server cert.
 
-## 16. Tạo hai CA thử nghiệm bằng `keytool`
+## 16. Creating Two Test CAs with `keytool`
 
-Trong một **thư mục trống riêng**, chạy lệnh Unix-like shell:
+In a **separate empty directory**, run Unix-like shell commands:
 
 ```bash
 keytool -genkeypair -alias lab-ca \
@@ -426,11 +426,11 @@ keytool -genkeypair -alias other-ca \
   -keypass changeit -noprompt
 ```
 
-Mỗi CA có một **private key khác nhau**. Lab root CA được phép ký cert theo `BasicConstraints`/`KeyUsage`; CA còn lại là control không ký leaf.
+Each CA has a **different private key**. Lab root CA is permitted to sign certs per `BasicConstraints`/`KeyUsage`; the other CA is a control that does not sign the leaf.
 
-**Không import `lab-ca.p12` vào truststore client**: file này chứa private key CA. Thay vào đó ta sẽ chỉ export/import **public root certificate** `lab-ca.crt`.
+**Do not import `lab-ca.p12` into the client truststore**: that file contains the CA private key. Instead we will export/import only the **public root certificate** `lab-ca.crt`.
 
-### Tạo server keypair và CSR
+### Creating Server Keypair and CSR
 
 ```bash
 keytool -genkeypair -alias localhost \
@@ -446,11 +446,11 @@ keytool -certreq -alias localhost \
   -file server.csr
 ```
 
-`server.csr` là yêu cầu cấp chứng thư, không chứa server private key.
+`server.csr` is a certificate signing request and does not hold the server private key.
 
-## 17. Ký leaf với SAN và tạo client truststores
+## 17. Signing the Leaf with SAN and Creating Client Truststores
 
-Dùng CA A ký leaf:
+Use CA A to sign the leaf:
 
 ```bash
 keytool -gencert -alias lab-ca \
@@ -462,9 +462,9 @@ keytool -gencert -alias lab-ca \
   -ext "eku=serverAuth"
 ```
 
-**SAN chỉ là `DNS=localhost`.** Ta cố ý **không** cấp `IP=127.0.0.1` để có kịch bản sai hostname.
+**SAN is only `DNS=localhost`.** We deliberately **omit** `IP=127.0.0.1` to produce the hostname mismatch scenario.
 
-Xuất hai public CA certificates:
+Export both public CA certificates:
 
 ```bash
 keytool -exportcert -rfc -alias lab-ca \
@@ -476,7 +476,7 @@ keytool -exportcert -rfc -alias other-ca \
   -file other-ca.crt
 ```
 
-Đưa root A certificate và leaf do root A ký vào **server key chain**:
+Load root A's certificate and the root-A-signed leaf into the **server key chain**:
 
 ```bash
 keytool -importcert -alias lab-ca \
@@ -488,7 +488,7 @@ keytool -importcert -alias localhost \
   -storepass changeit -noprompt
 ```
 
-Tạo truststore đúng (A) và sai (B):
+Create the good (A) and bad (B) truststores:
 
 ```bash
 keytool -importcert -alias lab-ca \
@@ -500,7 +500,7 @@ keytool -importcert -alias other-ca \
   -keystore trust-bad.p12 -storepass changeit -noprompt
 ```
 
-Kiểm lại SAN và chain:
+Inspect SAN and chain:
 
 ```bash
 keytool -list -v -alias localhost \
@@ -508,33 +508,33 @@ keytool -list -v -alias localhost \
 keytool -printcert -file server.crt
 ```
 
-Tìm `SubjectAlternativeName: DNSName: localhost` và chain server certificate -> lab-ca. Output chi tiết `keytool` không được coi là bất biến giữa các JDK builds.
+Look for `SubjectAlternativeName: DNSName: localhost` and the chain `server certificate -> lab-ca`. Detailed `keytool` output should not be treated as invariant across JDK builds.
 
-### PowerShell trên Windows
+### PowerShell on Windows
 
-Dấu `\` cuối dòng là cú pháp nối dòng của Bash, **không** áp dụng cho PowerShell. Có thể gõ từng lệnh `keytool` ở trên thành **một dòng** hoặc dùng nối dòng PowerShell đúng cách. Ví dụ một lệnh:
+The trailing `\` is Bash line-continuation syntax and **does not** apply in PowerShell. Write each `keytool` command above on **one line** or use proper PowerShell line continuation. One-line example:
 
 ```powershell
 keytool -genkeypair -alias lab-ca -keyalg RSA -keysize 2048 -dname "CN=Lab Root CA,O=Training" -ext "bc=ca:true,pathlen:0" -ext "ku=keyCertSign,cRLSign" -validity 30 -storetype PKCS12 -keystore lab-ca.p12 -storepass changeit -keypass changeit -noprompt
 ```
 
-**Không nhập password thật trên command line production**; lệnh `-storepass changeit` trong lab dùng password dễ đoán để tái hiện thí nghiệm, không phải một best practice lưu secrets.
+**Never pass real passwords on the production command line**; `-storepass changeit` in the lab uses a predictable password for reproducible experiments, not a secret-storage best practice.
 
-### Sau khi học
+### After Learning
 
-Xóa thư mục tạm chứa `lab-ca.p12`, `other-ca.p12` và `server.p12` theo quy trình dọn dẹp phù hợp. Không sử dụng các khóa tạm này cho public endpoints và **không import root CA lab vào truststore mặc định của máy**.
+Delete the temporary directory containing `lab-ca.p12`, `other-ca.p12`, and `server.p12` using proper cleanup steps. Never use these temporary keys for public endpoints and **never import the lab root CA into your machine's default truststore**.
 
-## 18. Vì sao lab dùng hai root CAs?
+## 18. Why Does the Lab Use Two Root CAs?
 
-Nếu chỉ tạo một chứng thư server self-signed rồi import chính leaf làm trust anchor, ta vẫn chứng minh được hostname verification. Nhưng cấu trúc đó có thể làm người học nhầm **direct leaf trust** với **CA-issued certificate chain**.
+If we only created a self-signed server certificate and imported the leaf itself as a trust anchor, we could still demonstrate hostname verification. However, that setup can make learners confuse **direct leaf trust** with a **CA-issued certificate chain**.
 
-Bài này tách:
+This lesson separates:
 
 ```text
                       Lab Root CA (A)
-                      TRUSTED trong trust-good.p12
+                      TRUSTED in trust-good.p12
                              |
-                             | ký
+                             | signs
                              v
                  server leaf: DNS=localhost
                              |
@@ -542,22 +542,22 @@ Bài này tách:
                  SSLServerSocket (127.0.0.1)
 
 Other Root CA (B)
-TRUSTED trong trust-bad.p12
+TRUSTED in trust-bad.p12
       |
-      x KHÔNG ký server leaf
+      x DOES NOT sign server leaf
 ```
 
-Nhờ đó:
+As a result:
 
-- Cùng leaf, truststore A và reference name `localhost` → PASS.
-- Cùng leaf, truststore A nhưng reference identity IP `127.0.0.1` → FAIL **name**.
-- Cùng leaf, truststore B và reference name `localhost` → FAIL **trust**.
+- Same leaf, truststore A, and reference name `localhost` → PASS.
+- Same leaf, truststore A, yet reference identity IP `127.0.0.1` → FAIL **name**.
+- Same leaf, truststore B, and reference name `localhost` → FAIL **trust**.
 
-**Hai biến được kiểm độc lập** trong cùng môi trường local loopback.
+**Two variables are tested independently** in the same local loopback environment.
 
-## 19. Chương trình Java 17+ độc lập
+## 19. Standalone Java 17+ Program
 
-Tạo tệp **`TlsCertificateIdentityDemo.java`** cùng thư mục với `server.p12`, `trust-good.p12`, `trust-bad.p12`:
+Create **`TlsCertificateIdentityDemo.java`** in the same directory as `server.p12`, `trust-good.p12`, and `trust-bad.p12`:
 
 ```java
 import java.io.IOException;
@@ -665,14 +665,14 @@ public final class TlsCertificateIdentityDemo {
     }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 17 -encoding UTF-8 TlsCertificateIdentityDemo.java
 java TlsCertificateIdentityDemo .
 ```
 
-**Stdout chính xác đã kiểm thử trên HotSpot JDK 24:**
+**Exact verified stdout on HotSpot JDK 24:**
 
 ```text
 correctHostAndTrustedCA=true
@@ -682,340 +682,340 @@ serverConnections=3
 noTrustAllOrBypass=true
 ```
 
-Chương trình dùng `TrustManagerFactory.getInstance("PKIX")` cho client contexts và **`setEndpointIdentificationAlgorithm("HTTPS")`** trên từng TLS socket **trước** `startHandshake()`.
+The program uses `TrustManagerFactory.getInstance("PKIX")` for the client contexts and **`setEndpointIdentificationAlgorithm("HTTPS")`** on each TLS socket **before** `startHandshake()`.
 
-### Tại sao truyền `expectedHost` riêng từ địa chỉ TCP?
+### Why Pass `expectedHost` Separately from the TCP Address?
 
-Cả ba raw TCP connections nối đến `127.0.0.1` để tránh phụ thuộc DNS và bảo đảm cùng một server. `SSLSocketFactory.createSocket(rawSocket, expectedHost, port, true)` đặt identity của peer cho TLS layer theo mục đích **thí nghiệm**.
+All three raw TCP connections connect to `127.0.0.1` to avoid DNS dependencies and guarantee the same server. `SSLSocketFactory.createSocket(rawSocket, expectedHost, port, true)` sets the peer identity for the TLS layer for **experimental** purposes.
 
-Trong ứng dụng thật, hostname xác minh phải là **định danh service được client tin và muốn truy cập**, thường từ URL. Không tự thay bằng một tên khác chỉ để kết nối được.
+In real applications, the verified hostname must be the **service identity trusted and targeted by the client**, usually from a URL. Never substitute another name just to make a connection succeed.
 
-### Tại sao không kiểm bằng text của exception?
+### Why Not Assert on Exception Text?
 
-SunJSSE có thể thay đổi thông điệp giữa các versions, ví dụ “No subject alternative names matching IP address ...” và “PKIX path building failed”. Thay vì phụ thuộc nguyên văn, demo kiểm thành công/thất bại với `SSLHandshakeException` và giữ nguyên security checks.
+SunJSSE may change message wording across versions, such as "No subject alternative names matching IP address ..." and "PKIX path building failed." Instead of depending on exact wording, the demo checks success/failure with `SSLHandshakeException` and leaves security checks intact.
 
-### Tại sao server được tạo bằng `SSLServerSocket`?
+### Why Is the Server Built with `SSLServerSocket`?
 
-Để không cần Internet hay một public HTTPS server, vẫn có thể chạy TLS handshake thật có certificate chain. Demo **không** gửi HTTP request; nó kiểm đúng phần certificate trust và endpoint identification trong TLS.
+So we need neither the Internet nor a public HTTPS server while still running a real TLS handshake with a certificate chain. The demo **does not** send an HTTP request; it specifically tests certificate trust and endpoint identification in TLS.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Certificate validity rất ngắn; không dùng cho production.
-- Server chỉ bind `127.0.0.1`, không lắng nghe trên public interfaces.
-- Password hardcoded chỉ là dữ liệu lab.
-- Revocation/OCSP/Certificate Transparency không thuộc các trường hợp đã test.
-- Java SE không bảo đảm mọi JSSE provider tạo cùng exception text.
-- Kết quả **đã kiểm trên HotSpot JDK 24**, không khẳng định một custom provider sẽ có cấu hình/hành vi tương tự.
-- Không sử dụng trust-all hoặc bypass hostname checks.
+- Certificate validity is very short; do not use in production.
+- Server binds only to `127.0.0.1`, not listening on public interfaces.
+- Hardcoded password is lab data only.
+- Revocation/OCSP/Certificate Transparency are not part of the tested cases.
+- Java SE does not guarantee every JSSE provider produces identical exception text.
+- Results were **verified on HotSpot JDK 24**; do not assert a custom provider has identical config/behavior.
+- No trust-all or hostname-check bypasses are used.
 
-## 20. Phân tích chính xác năm dòng stdout
+## 20. Exact Analysis of the Five Stdout Lines
 
 **`correctHostAndTrustedCA=true`**
 
-Server chain dẫn đến `lab-ca` mà `trust-good.p12` đã tin, đồng thời SAN `DNS=localhost` khớp reference name `localhost`. Đây là trường hợp **cả trust và identity đều đạt**.
+The server chain leads to `lab-ca` trusted by `trust-good.p12`, and SAN `DNS=localhost` matches reference name `localhost`. This is the case where **both trust and identity pass**.
 
 **`wrongHostButTrustedCARejected=true`**
 
-Client **vẫn** tin root A, nhưng reference name là **IP `127.0.0.1`**, trong khi chứng thư chỉ chứa **DNS SAN localhost**. TLS handshake bị từ chối. Đây là minh chứng rằng **CA trust không thay thế hostname/IP identity matching**.
+The client **still** trusts root A, yet the reference name is **IP `127.0.0.1`**, whereas the certificate contains only **DNS SAN `localhost`**. The TLS handshake is rejected. This demonstrates that **CA trust does not replace hostname/IP identity matching**.
 
 **`correctHostButWrongCARejected=true`**
 
-Client dùng `trust-bad.p12` chỉ tin root B (không ký leaf), dù tên `localhost` vẫn khớp. TLS handshake bị từ chối. Đây là minh chứng rằng **hostname đúng không thay thế trust anchor hợp lệ**.
+The client uses `trust-bad.p12` which trusts only root B (which did not sign the leaf), even though the name `localhost` matches. The TLS handshake is rejected. This demonstrates that **a matching hostname does not replace a valid trust anchor**.
 
 **`serverConnections=3`**
 
-Local TLS server đã chấp nhận ba TCP connections. Không có nghĩa cả ba TLS handshakes thành công.
+The local TLS server accepted three TCP connections. That does not mean all three TLS handshakes succeeded.
 
 **`noTrustAllOrBypass=true`**
 
-Bài dùng PKIX trust managers và bật HTTPS endpoint identification, không chấp nhận mọi certificate bằng logic tùy chỉnh. Đây là mô tả tính an toàn của cấu hình lab, không phải cam kết về mạng Internet.
+The lesson uses PKIX trust managers and enables HTTPS endpoint identification rather than accepting all certificates via custom logic. This describes the safety of the lab configuration, not a guarantee about the Internet network.
 
-## 21. Các lỗi HTTPS và cách phân loại
+## 21. HTTPS Errors and How to Classify Them
 
 ### 21.1. `PKIX path building failed`
 
-Dấu hiệu thường liên quan không xây được chain tới CA được client tin, hoặc các yếu tố PKIX làm path không hợp lệ.
+Typically indicates failure to build a chain to a client-trusted CA, or PKIX rules invalidating the path.
 
-Kiểm:
+Check:
 
-- Client đang dùng **truststore nào**?
-- Có đúng root CA certificate/trust anchor chưa?
-- Server có gửi intermediate certificate phù hợp không?
-- Issuer/subject signatures, validity và constraints có đúng không?
-- Có JDK distrust/algorithm policy mới không?
+- Which **truststore** is the client using?
+- Is the right root CA certificate/trust anchor present?
+- Did the server send the appropriate intermediate certificate?
+- Are issuer/subject signatures, validity, and constraints valid?
+- Is there a new JDK distrust/algorithm policy?
 
-**Không giải quyết bằng trust-all TrustManager**.
+**Never fix with a trust-all `TrustManager`.**
 
 ### 21.2. `No subject alternative DNS name matching ...`
 
-Leaf SAN không chứa DNS hostname client cần xác minh, hoặc rules matching không cho phép. **Sửa SAN hoặc đúng URL hostname**, không chỉ import thêm root.
+The leaf SAN lacks the DNS hostname the client must verify, or matching rules disallow it. **Fix the SAN or use the right URL hostname**, rather than just importing another root.
 
 ### 21.3. `No subject alternative names matching IP address ...`
 
-Client dùng IP literal nhưng leaf thiếu SAN `iPAddress` cho địa chỉ đó. DNS SAN có thể resolve tới IP ấy nhưng **không thay thế** IP SAN.
+The client used an IP literal while the leaf lacks an `iPAddress` SAN for that address. A DNS SAN may resolve to that IP yet **does not replace** an IP SAN.
 
 ### 21.4. `CertificateExpiredException` / `CertificateNotYetValidException`
 
-Certificate ngoài thời hạn cho phép hoặc đồng hồ client sai. Kiểm time sync và tiến trình cấp/gia hạn chứng thư; không tắt validity checks.
+The certificate is outside its allowed validity period or the client's clock is wrong. Check time sync and certificate issuance/renewal; never disable validity checks.
 
 ### 21.5. `Algorithm constraints check failed`
 
-Một key hoặc signature algorithm có thể bị JDK policy từ chối. Kiểm security properties như `jdk.certpath.disabledAlgorithms` và cập nhật chứng thư/CA; không giảm bảo mật toàn JVM tùy tiện.
+A key or signature algorithm may be rejected by JDK policy. Inspect security properties such as `jdk.certpath.disabledAlgorithms` and update the certificate/CA; do not arbitrarily weaken JVM-wide security.
 
-### 21.6. `SSLHandshakeException` khác
+### 21.6. Other `SSLHandshakeException`s
 
-Có thể do TLS protocol/cipher, SNI, mTLS client auth, network disconnect hoặc sai cấu hình server. **Đọc cause chain và runtime logs**, không cho rằng mọi handshake error đều là thiếu CA.
+May stem from TLS protocol/cipher, SNI, mTLS client auth, network disconnect, or server misconfiguration. **Inspect the cause chain and runtime logs**, rather than assuming every handshake error is a missing CA.
 
-## 22. Đừng nhầm lỗi keystore server với lỗi truststore client
+## 22. Do Not Confuse Server Keystore Errors with Client Truststore Errors
 
-| Triệu chứng | Thành phần cần kiểm |
+| Symptom | Component to check |
 | --- | --- |
-| Server không thể khởi động TLS | Private key/alias/password/certificate chain của **server keystore** |
-| Client thiếu CA/trust anchor | **Client truststore** và certificate path |
-| Client kết nối được TCP nhưng hostname mismatch | **Leaf SAN** so với identity URL |
-| Client kết nối bằng IP, cert chỉ có DNS SAN | **IP SAN** hoặc thay bằng đúng DNS URL |
-| Đằng sau load balancer nhận nhầm cert | TLS terminator và **SNI** |
-| Sau nâng JDK mới lỗi | Security updates, CA distrust, algorithm constraints |
-| mTLS server từ chối client | Client certificate, CA và application authorization |
-| Raw SSLSocket không kiểm tên | Endpoint identification chưa được bật |
+| Server cannot start TLS | Private key/alias/password/certificate chain of the **server keystore** |
+| Client lacks CA/trust anchor | **Client truststore** and certificate path |
+| Client connects over TCP yet hits hostname mismatch | **Leaf SAN** vs. URL identity |
+| Client connects by IP, cert has only DNS SAN | **IP SAN** or switch to the proper DNS URL |
+| Behind load balancer receiving wrong cert | TLS terminator and **SNI** |
+| Fails after upgrading to a new JDK | Security updates, CA distrust, algorithm constraints |
+| mTLS server rejects client | Client certificate, CA, and application authorization |
+| Raw `SSLSocket` skips name check | Endpoint identification not enabled |
 
-**Không dùng workaround sai loại**: thêm CA không sửa hostname mismatch; đổi URL không tự tạo trust path; cấu hình SNI không thay yêu cầu kiểm trust và SAN.
+**Do not apply the wrong kind of workaround**: adding a CA will not fix a hostname mismatch; changing a URL will not create a trust path; configuring SNI does not replace verifying trust and SAN.
 
-## 23. Private CA nội bộ nên được triển khai thế nào?
+## 23. How Should an Internal Private CA Be Deployed?
 
-Một tổ chức có thể phát hành CA riêng cho service nội bộ. Khi client Java tin một private CA, nó có thể chấp nhận các server certificates do CA này phát hành **cho các tên phù hợp** và đúng policy. Phạm vi tin cậy có thể rộng hơn một URL.
+An organization may run its own CA for internal services. When a Java client trusts a private CA, it can accept server certificates issued by that CA **for matching names** and valid policies. The trust scope can span more than a single URL.
 
-Khuyến nghị:
+Recommendations:
 
-- Xác minh chính xác fingerprint/provenance của root CA trước khi nhập.
-- Ưu tiên **application-scoped truststore** hoặc SSLContext riêng khi cần kiểm soát blast radius.
-- Bảo vệ private keys của CA trong hệ thống phát hành chứng thư riêng, không gửi vào client containers.
-- Không thay `cacerts` toàn JDK chỉ để sửa một service nếu không có chính sách/quyền quản trị.
-- Quản lý certificate rotation, hết hạn và CA distrust.
-- Giữ nguyên endpoint identity verification cho các tên DNS/IP nội bộ.
-- Đảm bảo mọi truststore thay thế vẫn có các trust anchors khác cần thiết, nếu client gọi thêm public services.
-- Không lưu password production trong source code/Git.
+- Verify the root CA's exact fingerprint/provenance before importing.
+- Prefer an **application-scoped truststore** or dedicated `SSLContext` when controlling blast radius.
+- Protect CA private keys inside a dedicated issuance system; never ship them into client containers.
+- Do not modify JDK-wide `cacerts` just to fix one service without governance policy/authorization.
+- Manage certificate rotation, expiration, and CA distrust.
+- Keep endpoint identity verification enabled for internal DNS/IP names.
+- Ensure any replacement truststore still contains other required trust anchors if the client also calls public services.
+- Never store production passwords in source code/Git.
 
-### Pinning có cần không?
+### Is Pinning Needed?
 
-Certificate/public-key pinning có thể giới hạn thêm một peer nhưng tăng rủi ro downtime khi rotate. Nó không phải giải pháp mặc định và **không cho phép bỏ hostname verification** tùy tiện.
+Certificate/public-key pinning can further restrict a peer yet increases downtime risk during rotation. It is not the default solution and **never permits skipping hostname verification** arbitrarily.
 
-Nếu cần pinning, phải có threat model, kế hoạch backup pins/rotation và kiểm soát các hostnames được phép. Trong nhiều hệ thống nội bộ, dedicated truststore + SAN đúng là phương án đơn giản hơn.
+If pinning is required, maintain a threat model, backup pin/rotation plans, and control over permitted hostnames. In many internal systems, a dedicated truststore + proper SAN is simpler.
 
-## 24. mTLS là chiều xác thực riêng
+## 24. mTLS Is a Separate Authentication Direction
 
-Với **mutual TLS**, server yêu cầu client certificate; client đồng thời vẫn xác thực server.
+With **mutual TLS**, the server requires a client certificate while the client simultaneously still authenticates the server.
 
-- **Client kiểm server:** CA trust + endpoint identity server.
-- **Server kiểm client:** client certificate chain/trust policy và ứng dụng xác định **client identity/authorization**.
+- **Client verifies server:** CA trust + server endpoint identity.
+- **Server verifies client:** client certificate chain/trust policy, plus application determination of **client identity/authorization**.
 
-Đừng đồng nhất client cert được CA ký với quyền gọi tất cả APIs. Một certificate có thể chỉ chứng minh khóa của một client principal; ứng dụng còn phải phân quyền.
+Do not equate a CA-signed client cert with permission to call all APIs. A certificate may only prove a client principal's key; the application must still enforce authorization.
 
-Trong Java, client mTLS thường có **hai nguồn dữ liệu riêng**:
+In Java, an mTLS client normally has **two separate data sources**:
 
-1. Keystore chứa **client private key + certificate chain**.
-2. Truststore dùng để xác minh **server**.
+1. A keystore holding the **client private key + certificate chain**.
+2. A truststore used to verify the **server**.
 
-Server có keyStore của chính server và truststore/identity policy cho client. Những trường hợp này không làm yêu cầu hostname verification biến mất.
+The server has its own keystore and a truststore/identity policy for the client. None of this removes the hostname verification requirement.
 
-## 25. Kiểm tra và chẩn đoán Java hiện hành
+## 25. Inspecting and Diagnosing Modern Java
 
-Khi gặp sự cố TLS:
+When hitting TLS failures:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake,trustmanager \
      -jar app.jar
 ```
 
-Khi cần chẩn đoán certificate path:
+When diagnosing certificate paths:
 
 ```bash
 java -Djava.security.debug=certpath \
      -jar app.jar
 ```
 
-Kiểm root CA trong default truststore:
+Check root CAs in the default truststore:
 
 ```bash
 keytool -list -cacerts
 ```
 
-**Lưu ý:** logging chi tiết có thể chứa hostnames, certificate details và metadata nhạy cảm. Chỉ bật khi cần và kiểm soát quyền/retention. Không chia sẻ private keys hoặc truststore chứa secrets.
+**Note:** detailed logging can contain hostnames, certificate details, and sensitive metadata. Enable only when needed and control access/retention. Never share private keys or truststores containing secrets.
 
-Cũng không khẳng định chỉ vì `keytool -list -cacerts` thấy root thì **ứng dụng đang dùng đúng file đó**: `jssecacerts`, `javax.net.ssl.trustStore` hoặc custom `SSLContext` có thể override mặc định.
+Nor should you conclude that simply because `keytool -list -cacerts` shows the root, **the application is using that exact file**: `jssecacerts`, `javax.net.ssl.trustStore`, or a custom `SSLContext` may override the default.
 
-### Hai điểm đặc biệt quan trọng
+### Two Particularly Important Points
 
-1. **Trust manager log “trusted” chưa đủ để kết luận hostname match**; cần xem kết quả xác thực cuối cùng của TLS connection.
-2. **Đừng tự bật insecure mode** chỉ để logs ngừng có lỗi; phân loại đúng trước khi sửa.
+1. **A trust manager logging "trusted" is not enough to conclude the hostname matched**; inspect the final authentication outcome of the TLS connection.
+2. **Never turn on insecure mode** just to stop errors in the logs; classify properly before fixing.
 
-## 26. Những lỗi thiết kế và cách sửa
+## 26. Design Mistakes and How to Fix Them
 
-**Lỗi A — “CA đáng tin thì tên nào cũng được”:** sai. Một CA có thể cấp cert cho nhiều domain. **Sửa:** xác minh SAN với tên đích.
+**Mistake A — "Trusted CA means any name is fine":** false. A CA can issue certs for many domains. **Fix:** verify SAN against the target name.
 
-**Lỗi B — “Hostname đã đúng nên bỏ qua trust chain”:** sai. Attacker tự ký cert có SAN tùy ý. **Sửa:** dùng trust anchors và PKIX checks.
+**Mistake B — "Hostname is right so skip the trust chain":** false. Attackers self-sign certs with any SAN they like. **Fix:** use trust anchors and PKIX checks.
 
-**Lỗi C — “CN đủ rồi, không cần SAN”:** cách làm cũ, không phù hợp RFC 9525. **Sửa:** đưa identity vào SAN thích hợp.
+**Mistake C — "CN is enough, no SAN needed":** legacy practice, non-compliant with RFC 9525. **Fix:** put the identity in the appropriate SAN.
 
-**Lỗi D — “DNS resolve cùng IP thì hostname match”:** sai. IP SAN và DNS SAN khác nhau.
+**Mistake D — "DNS resolves to the same IP so the hostname matches":** false. IP SAN and DNS SAN are distinct.
 
-**Lỗi E — “SNI làm hostname verification”:** sai. SNI chỉ giúp server chọn cert.
+**Mistake E — "SNI performs hostname verification":** false. SNI only helps the server pick a cert.
 
-**Lỗi F — “Trả true trong HostnameVerifier là fix nhanh”:** nguy hiểm. **Sửa:** cấp lại cert hoặc dùng đúng URL.
+**Mistake F — "Returning true in `HostnameVerifier` is a quick fix":** dangerous. **Fix:** reissue the cert or use the right URL.
 
-**Lỗi G — “Trust-all X509TrustManager cho service nội bộ là vô hại”:** nguy hiểm, làm mất authentication.
+**Mistake G — "A trust-all `X509TrustManager` for internal services is harmless":** dangerous; eliminates authentication.
 
-**Lỗi H — “Import CA tùy ý vào cacerts”:** mở rộng trust cho những ứng dụng khác. **Sửa:** kiểm fingerprint và scope.
+**Mistake H — "Arbitrarily import the CA into `cacerts`":** expands trust for other applications. **Fix:** check fingerprint and scope.
 
-**Lỗi I — “TLS mặc định luôn kiểm CRL/OCSP”:** không thể khẳng định mọi provider/config đều vậy. **Sửa:** xác minh revocation policy.
+**Mistake I — "TLS automatically always checks CRL/OCSP":** cannot be assumed across every provider/config. **Fix:** verify revocation policy.
 
-**Lỗi J — “PKIX error là hostname error”:** có thể sai loại; cần đọc cause chain.
+**Mistake J — "A PKIX error is a hostname error":** may be the wrong category; read the cause chain.
 
-**Lỗi K — “Hostname error là CA error”:** sai; thêm CA không sửa SAN.
+**Mistake K — "A hostname error is a CA error":** false; adding a CA does not fix a SAN.
 
-**Lỗi L — “Chuyển từ HttpsURLConnection sang raw SSLSocket vẫn an toàn như cũ”:** cần chủ động bật endpoint identification.
+**Mistake L — "Switching from `HttpsURLConnection` to raw `SSLSocket` stays just as safe":** you must explicitly enable endpoint identification.
 
-**Lỗi M — “Cứ dùng IP literal sẽ khớp DNS SAN”:** sai; cần IP SAN hoặc DNS URL.
+**Mistake M — "Using an IP literal will match a DNS SAN":** false; requires an IP SAN or a DNS URL.
 
-**Lỗi N — “Có client cert mTLS là tự có quyền mọi endpoint”:** sai; vẫn cần authorization.
+**Mistake N — "Having an mTLS client cert grants access to all endpoints":** false; authorization is still required.
 
-**Lỗi O — “Root certificates của JDK 10 không thay đổi”:** sai; theo dõi security updates.
+**Mistake O — "JDK 10 root certificates never change":** false; monitor security updates.
 
-**Lỗi P — “Certificate Transparency, revocation và hostname verification là một”:** khác nhau; mỗi cơ chế có scope/policy riêng.
+**Mistake P — "Certificate Transparency, revocation, and hostname verification are all the same thing":** distinct; each mechanism has its own scope/policy.
 
-**Lỗi Q — “SSLHandshakeException nào cũng do truststore”:** không; có thể TLS cipher, network, SNI, clientAuth, clock...
+**Mistake Q — "Every `SSLHandshakeException` comes from the truststore":** no; it can be TLS cipher, network, SNI, clientAuth, clock, etc.
 
-## 27. Checklist triển khai an toàn
+## 27. Safe Deployment Checklist
 
-1. **Định danh đích** của HTTPS URL/service đến từ nguồn tin cậy chưa?
-2. **Client có PKIX trust manager thật** và không dùng trust-all?
-3. **Root CA** có nằm trong effective truststore đúng không?
-4. **Intermediate chain** có đầy đủ và hợp lệ không?
-5. **Chữ ký, validity, KeyUsage/EKU** có phù hợp TLS server auth không?
-6. **Algorithm constraints** trên JDK hiện hành có thỏa không?
-7. **Revocation policy** có được xác định và cấu hình rõ chưa?
-8. **SAN dNSName** có khớp hostname thực tế không?
-9. Nếu URL là **IP literal**, có **SAN iPAddress** tương ứng không?
-10. Có đang dựa vào **CN fallback** cũ không?
-11. Có dùng wildcard đúng quy tắc không?
-12. **SNI** có đưa server đến đúng certificate không?
-13. Có hiểu SNI **không thay hostname check** không?
-14. Raw `SSLSocket/SSLEngine` đã bật endpoint identification đúng lúc chưa?
-15. Có cấu hình nào tắt `HttpsURLConnection` hostname verification không?
-16. Có thư viện/framework nào dùng insecure SSL mode không?
-17. Custom CA được import theo **scope phù hợp** chưa?
-18. Private key của CA/server/client được bảo vệ đúng không?
-19. Có kế hoạch **leaf/CA rotation** và cập nhật JDK trust policies không?
-20. Có phân biệt mTLS identity và application authorization không?
-21. Có test đúng **wrong-host** và **wrong-CA** scenarios không?
-22. Có kiểm DNS/proxy/load-balancer không đưa về chứng thư sai không?
-23. Có xử lý TLS handshake failures bằng fail-closed không?
-24. Có kiểm security logs và không xuất private keys/secrets không?
-25. Có test trên **đúng JDK vendor/build** được triển khai không?
+1. **Does the target identity** of the HTTPS URL/service come from a trusted source?
+2. **Does the client have a genuine PKIX trust manager** with no trust-all?
+3. **Is the Root CA** inside the right effective truststore?
+4. **Is the intermediate chain** complete and valid?
+5. **Are signature, validity, and `KeyUsage`/EKU** suitable for TLS server auth?
+6. **Are algorithm constraints** on the active JDK satisfied?
+7. **Is the revocation policy** clearly defined and configured?
+8. **Does `SAN dNSName`** match the actual hostname?
+9. If the URL is an **IP literal**, is there a matching **`SAN iPAddress`**?
+10. Are you avoiding legacy **CN fallback**?
+11. Are wildcards used according to rules?
+12. Does **SNI** direct the server to the right certificate?
+13. Is it understood that SNI **does not replace hostname checks**?
+14. Do raw `SSLSocket`/`SSLEngine` instances enable endpoint identification at the right time?
+15. Are there any configs disabling `HttpsURLConnection` hostname verification?
+16. Are any libraries/frameworks using insecure SSL modes?
+17. Are custom CAs imported with the **appropriate scope**?
+18. Are CA/server/client private keys properly protected?
+19. Is there a plan for **leaf/CA rotation** and JDK trust policy updates?
+20. Are mTLS identity and application authorization kept distinct?
+21. Are **wrong-host** and **wrong-CA** scenarios properly tested?
+22. Have DNS/proxy/load-balancer setups been checked so they do not return the wrong certificate?
+23. Do TLS handshake failures fail closed?
+24. Are security logs reviewed to ensure no private keys/secrets are emitted?
+25. Have tests been run on the **exact deployed JDK vendor/build**?
 
-## 28. Bài tập thực hành và đáp án
+## 28. Practical Exercises and Answers
 
-**Câu 1.** Cert được CA tin cậy ký nhưng chỉ có SAN `other.example.com`. Client gọi `api.example.com` có được chấp nhận không?
+**Question 1.** A cert is signed by a trusted CA yet contains only SAN `other.example.com`. Will a client calling `api.example.com` accept it?
 
-**Câu 2.** Leaf có SAN `api.example.com` nhưng được ký bởi CA chưa được trust. Kết quả?
+**Question 2.** A leaf has SAN `api.example.com` yet is signed by an untrusted CA. Result?
 
-**Câu 3.** Root CA và leaf certificate có vai trò giống nhau không?
+**Question 3.** Do a Root CA and a leaf certificate play the same role?
 
-**Câu 4.** JEP 319 trong Java 10 bổ sung gì?
+**Question 4.** What did JEP 319 in Java 10 add?
 
-**Câu 5.** JEP 319 có cho phép bỏ hostname verification không?
+**Question 5.** Does JEP 319 allow skipping hostname verification?
 
-**Câu 6.** CA trust khác endpoint identity ở câu hỏi cần trả lời thế nào?
+**Question 6.** How does CA trust differ from endpoint identity in the question each must answer?
 
-**Câu 7.** `TrustManagerFactory` làm nhiệm vụ gì?
+**Question 7.** What does `TrustManagerFactory` do?
 
-**Câu 8.** `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` giải quyết điều gì?
+**Question 8.** What does `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` solve?
 
-**Câu 9.** `SSLSocket` raw mặc định có thể dựa vào để luôn check hostname không?
+**Question 9.** Can a raw `SSLSocket` by default be relied upon to always check hostnames?
 
-**Câu 10.** SAN `DNS:localhost` có khớp `127.0.0.1` không?
+**Question 10.** Does SAN `DNS:localhost` match `127.0.0.1`?
 
-**Câu 11.** Vì sao `CN=localhost` không phải cách thiết kế cert mới được khuyến nghị?
+**Question 11.** Why is `CN=localhost` no longer a recommended design for new certs?
 
-**Câu 12.** `HostnameVerifier` luôn trả true có an toàn không?
+**Question 12.** Is a `HostnameVerifier` that always returns `true` safe?
 
-**Câu 13.** `SNI=api.example.com` có tự chứng minh cert thuộc host đó không?
+**Question 13.** Does `SNI=api.example.com` itself prove the cert belongs to that host?
 
-**Câu 14.** `HttpsURLConnection` mặc định có HTTPS hostname verification không?
+**Question 14.** Does `HttpsURLConnection` perform HTTPS hostname verification by default?
 
-**Câu 15.** Khi có private CA, nên đưa CA private key vào client truststore không?
+**Question 15.** When using a private CA, should the CA private key be placed in client truststores?
 
-**Câu 16.** Import một root CA nội bộ có thể mở rộng trust beyond một URL không?
+**Question 16.** Can importing an internal root CA expand trust beyond a single URL?
 
-**Câu 17.** Thấy `PKIX path building failed` cần kiểm yếu tố nào trước?
+**Question 17.** Upon seeing `PKIX path building failed`, which factors should you check first?
 
-**Câu 18.** Thấy `No subject alternative name matching` cần kiểm yếu tố nào?
+**Question 18.** Upon seeing `No subject alternative name matching`, which factors should you check?
 
-**Câu 19.** Java JSSE mặc định luôn bật revocation checking với mọi `TrustManagerFactory.init(KeyStore)` không?
+**Question 19.** Does Java JSSE by default always enable revocation checking with every `TrustManagerFactory.init(KeyStore)`?
 
-**Câu 20.** Vì sao JDK update có thể làm một connection trước đó hoạt động nay bị từ chối?
+**Question 20.** Why can a JDK update cause a previously working connection to be rejected?
 
-**Câu 21.** Lab tạo hai root CAs để làm gì?
+**Question 21.** Why did the lab create two root CAs?
 
-**Câu 22.** Lab tại sao dùng cùng TCP 127.0.0.1 nhưng hai reference names?
+**Question 22.** Why did the lab use the same TCP `127.0.0.1` yet two reference names?
 
-**Câu 23.** mTLS server có thể bỏ application authorization sau khi xác thực client certificate không?
+**Question 23.** Can an mTLS server skip application authorization after verifying the client certificate?
 
-**Câu 24.** Khi TLS handshake thất bại, nên tự động tắt verification và thử lại không?
+**Question 24.** When a TLS handshake fails, should you automatically disable verification and retry?
 
-**Đáp án:**
+**Answers:**
 
-1. **Không**; CA trust PASS, identity FAIL.
-2. **Từ chối**; tên đúng không thay trust path.
-3. Không. Root làm trust anchor; leaf đại diện endpoint.
-4. Tập default root CA certificates cho OpenJDK phù hợp.
-5. Không.
-6. CA trust hỏi chain đến trust anchor có hợp lệ không; endpoint identity hỏi server có đúng tên đích không.
-7. Tạo trust managers dựa trên truststore và thuật toán.
-8. Yêu cầu kiểm peer identity theo quy tắc HTTPS tại handshake.
-9. Không; cần bật endpoint identification khi tự dùng raw socket.
-10. Không, vì DNS SAN không phải IP SAN.
-11. RFC 9525 yêu cầu SAN; CN fallback là cách tương thích cũ.
-12. Không; nguy cơ MITM/host spoofing.
-13. Không; SNI chỉ giúp server chọn certificate.
-14. Có, với cấu hình HTTPS mặc định của SunJSSE/JDK.
-15. Không; chỉ cần public CA certificate làm trust anchor.
-16. Có, CA có thể cấp certificates cho nhiều tên hợp lệ.
-17. Root/intermediate/truststore, chữ ký, validity và PKIX constraints.
-18. Reference hostname/IP vs leaf SAN.
-19. Không thể giả định; cần kiểm cấu hình revocation.
-20. CA distrust, thuật toán bị cấm, truststore hoặc TLS defaults thay đổi.
-21. Để kiểm trust chain FAIL độc lập với hostname FAIL.
-22. Để transport giống nhau, chỉ thay danh tính cần xác minh.
-23. Không; application authorization là bước riêng.
-24. Không; phải fail-closed và sửa cấu hình/certificate theo nguyên nhân.
+1. **No**; CA trust PASSES, identity FAILS.
+2. **Rejected**; a matching name does not replace a trust path.
+3. No. Root serves as trust anchor; leaf represents the endpoint.
+4. A default set of root CA certificates for appropriate OpenJDK builds.
+5. No.
+6. CA trust asks whether the chain to a trust anchor is valid; endpoint identity asks whether the server matches the intended target name.
+7. Creates trust managers based on a truststore and algorithm.
+8. Requires peer identity checking under HTTPS rules during the handshake.
+9. No; endpoint identification must be enabled when using raw sockets directly.
+10. No, because a DNS SAN is not an IP SAN.
+11. RFC 9525 requires SAN; CN fallback is legacy compatibility.
+12. No; MITM/host spoofing risk.
+13. No; SNI only helps the server pick a certificate.
+14. Yes, under standard SunJSSE/JDK HTTPS configuration.
+15. No; only the public CA certificate is needed as a trust anchor.
+16. Yes, the CA can issue certificates for many valid names.
+17. Root/intermediate/truststore, signatures, validity, and PKIX constraints.
+18. Reference hostname/IP vs. leaf SAN.
+19. Cannot be assumed; check the revocation configuration.
+20. CA distrust, disabled algorithms, truststore, or TLS defaults changed.
+21. To test trust chain FAIL independently of hostname FAIL.
+22. To keep transport identical while varying only the identity under verification.
+23. No; application authorization is a separate step.
+24. No; fail closed and fix the configuration/certificate per root cause.
 
-## 29. Tổng kết và nguồn chính thức
+## 29. Summary and Official Sources
 
-- **Cần đồng thời tin cậy CA/PKIX chain và xác minh server endpoint identity.**
-- **CA trust PASS không đồng nghĩa hostname PASS**; hostname đúng cũng không sửa chain thiếu tin cậy.
-- **Root CA là trust anchor**; intermediate phát hành theo constraints; leaf đại diện service có SAN phù hợp.
-- **JEP 319 Java 10** bổ sung root CA certificates cho OpenJDK phù hợp, không làm mất hostname verification.
-- **SAN dNSName và iPAddress khác nhau**; không coi DNS resolve cùng IP là cùng identity.
-- **Không xây certificate mới dựa vào CN fallback**; tuân thủ RFC 9525.
-- **SNI chỉ giúp chọn cert**, không thực hiện xác minh của client.
-- **PKIX TrustManager + HTTPS endpoint identification** là hai thành phần tương thích trong Java JSSE.
-- **HttpsURLConnection/HttpClient** có default HTTPS security; raw sockets cần tự chọn chính sách endpoint identification đúng.
-- **Không dùng trust-all/always-true verifier.** Khi lỗi, sửa chain, trust anchors, SAN hoặc URL.
-- **Private CA/truststore** cần được quản lý theo scope, key security, rotation và trust policies JDK hiện hành.
-- Local JDK17+ lab đã cho kết quả: **đúng CA/đúng hostname → chấp nhận; đúng CA/sai hostname → từ chối; sai CA/đúng hostname → từ chối**.
+- **Both CA/PKIX chain trust and server endpoint identity verification are required.**
+- **Passing CA trust does not mean passing hostname verification**; a matching hostname likewise does not fix an untrusted chain.
+- **Root CA is the trust anchor**; intermediate issues per constraints; leaf represents the service with the proper SAN.
+- **Java 10 JEP 319** added root CA certificates to appropriate OpenJDK builds without removing hostname verification.
+- **SAN `dNSName` and `iPAddress` are distinct**; do not treat DNS resolving to the same IP as identical identity.
+- **Do not build new certificates relying on CN fallback**; follow RFC 9525.
+- **SNI only helps select a cert**, not perform client-side verification.
+- **PKIX `TrustManager` + HTTPS endpoint identification** are compatible, complementary components in Java JSSE.
+- **`HttpsURLConnection`/`HttpClient`** have default HTTPS security; raw sockets must select the proper endpoint identification policy explicitly.
+- **Never use trust-all / always-true verifiers.** On failure, fix the chain, trust anchors, SAN, or URL.
+- **Private CAs/truststores** must be managed with scope, key security, rotation, and modern JDK trust policies.
+- The local JDK 17+ lab produced: **right CA/right hostname → accepted; right CA/wrong hostname → rejected; wrong CA/right hostname → rejected**.
 
-**Nguồn học còn áp dụng:**
+**Still-applicable learning resources:**
 
-1. [JEP 319 — Root Certificates](https://openjdk.org/jeps/319): bối cảnh Java 10 và root CA certificates.
-2. [Java 10 Consolidated Release Notes — JEP 319](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): thông tin phân phối root truststore.
-3. [Oracle Java SE 26 — X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): TLS certificate trust và endpoint verification theo socket/engine.
+1. [JEP 319 — Root Certificates](https://openjdk.org/jeps/319): Java 10 context and root CA certificates.
+2. [Java 10 Consolidated Release Notes — JEP 319](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): root truststore distribution information.
+3. [Oracle Java SE 26 — X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): TLS certificate trust and socket/engine endpoint verification.
 4. [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): `setEndpointIdentificationAlgorithm`.
-5. [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): handshake và TLS parameters.
+5. [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): handshake and TLS parameters.
 6. [Oracle Java SE 26 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html): truststores, PKIX, hostname verification.
-7. [Oracle Java SE 26 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf): X509 trust managers và bảo vệ `cacerts`.
-8. [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): keystore, CSR, root certificates và PKCS12.
-9. [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525.html): DNS-ID/IP-ID, SAN, wildcard và CN-ID.
-10. [JDK Trust Management](https://ops.java/security/trust/): `cacerts`, default root CA và truststore semantics.
+7. [Oracle Java SE 26 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/26/security/security-developer-guide.pdf): X509 trust managers and protecting `cacerts`.
+8. [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): keystores, CSR, root certificates, and PKCS12.
+9. [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525.html): DNS-ID/IP-ID, SAN, wildcards, and CN-ID.
+10. [JDK Trust Management](https://ops.java/security/trust/): `cacerts`, default root CAs, and truststore semantics.
 11. [Oracle Java SE 26 — HttpsURLConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/HttpsURLConnection.html): HTTPS hostname verification.
 12. [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): TLS HTTP client.

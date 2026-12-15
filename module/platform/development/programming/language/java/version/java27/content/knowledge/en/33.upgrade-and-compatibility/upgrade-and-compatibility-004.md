@@ -1,45 +1,45 @@
-# Dùng jdeps, jdeprscan và cảnh báo biên dịch để tìm điểm cần xử lý
+# Using jdeps, jdeprscan, and Compiler Warnings to Identify Remediation Targets
 
-Khi nâng một ứng dụng từ JDK cũ lên Java 27, việc chạy thành công lệnh `java --version` hoặc biên dịch một module không đủ để kết luận hệ thống đã tương thích. Các thay đổi có thể đến từ **API bị deprecated hoặc loại bỏ**, phụ thuộc vào **JDK internal APIs**, thư viện bên ngoài chưa hỗ trợ JDK mới, thay đổi cách resolve module, hoặc những cảnh báo về kiểu dữ liệu và quyền truy cập bị bỏ sót từ lâu.
+When upgrading an application from an older JDK to Java 27, running `java --version` successfully or compiling a single module is not enough to conclude the system is compatible. Issues can stem from **deprecated or removed APIs**, dependencies on **JDK internal APIs**, external libraries that do not yet support the new JDK, changes in module resolution, or long-ignored type and access warnings.
 
-JDK cung cấp ba công cụ có thể dùng ngay để **phát hiện sớm** những nhóm vấn đề này:
+The JDK provides three tools you can use immediately for **early detection** of these problem areas:
 
-- **`jdeps`** phân tích **phụ thuộc tĩnh từ bytecode**: class/module/JAR cần những API và module nào, có tham chiếu đến API nội bộ của JDK hay dependency bị thiếu không?
-- **`jdeprscan`** quét **bytecode** để tìm việc sử dụng các **API Java SE đã deprecated**, kể cả khi chỉ có artifact đã biên dịch và không có source.
-- **`javac` với `-Xlint`, `-Werror` và `--release`** giúp kiểm tra **mã nguồn khi biên dịch**, phát hiện API deprecated/for-removal, unchecked conversions, raw types và giới hạn source/API/bytecode đối với bản Java đích.
+- **`jdeps`** performs **static dependency analysis on bytecode**: which APIs and modules do classes/modules/JARs require, and do they reference JDK internal APIs or have missing dependencies?
+- **`jdeprscan`** scans **bytecode** for usage of **deprecated Java SE APIs**, even when only compiled artifacts exist without source code.
+- **`javac` with `-Xlint`, `-Werror`, and `--release`** inspects **source code at compile time**, catching deprecated/for-removal APIs, unchecked conversions, raw types, and enforcing source/API/bytecode bounds for the target Java version.
 
-Đây là bài học của chương **Nâng cấp và tương thích Java 27**, thuộc module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Mọi ví dụ tập trung vào cách rà soát, phân loại và sửa mã để dùng những API còn được hỗ trợ trong Java 27; những đoạn mã sử dụng API cũ chỉ nhằm minh họa **điều cần loại bỏ**, không phải hướng dẫn phát triển mới bằng API legacy.
+This lesson belongs to the **Java 27 Upgrade and Compatibility** chapter, in module **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge**. All examples focus on auditing, classifying, and refactoring code to use APIs still supported in Java 27; snippets using older APIs serve only to illustrate **what to eliminate**, not new development patterns using legacy APIs.
 
-## 1. Tương thích có nhiều lớp: không chỉ “chạy được”
+## 1. Compatibility Has Multiple Layers: Not Just "It Runs"
 
-Một dự án có thể biên dịch bằng JDK 27 nhưng vẫn có vấn đề ở môi trường production:
+A project may compile with JDK 27 and still fail in production:
 
-| Lớp tương thích | Câu hỏi cần trả lời | Bằng chứng cần thu thập |
+| Compatibility Layer | Question to Answer | Evidence to Collect |
 | --- | --- | --- |
-| **Source** | Source còn hợp lệ với ngôn ngữ và API Java 27? | `javac --release 27`, compiler errors/warnings |
-| **Bytecode/runtime** | Class files do runtime thực tế đọc được? | Class-file version, startup/smoke tests trên JDK đích |
-| **API lifecycle** | Có gọi API đã deprecated hoặc for removal? | `jdeprscan`, `javac -Xlint:deprecation,removal` |
-| **JDK internals** | Có phụ thuộc `sun.*`, `jdk.internal.*` hoặc API không được hỗ trợ? | `jdeps --jdk-internals`, review code/config |
-| **Dependency graph** | Có class/JAR/module thiếu khi đóng gói? | `jdeps --missing-deps`, build dependency resolution |
-| **Module boundaries** | Có lỗi đọc module, export hoặc deep reflection không? | `jdeps`, compile/runtime tests, JPMS errors |
-| **Third-party ecosystem** | Framework/driver/agent/native library đã hỗ trợ JDK 27? | Release notes, dependency inventory, integration tests |
-| **Hành vi nghiệp vụ** | Lưu dữ liệu, TLS, serialization, thời gian và kết quả vẫn đúng? | Regression, integration, security và performance tests |
+| **Source** | Is the source valid against Java 27 language and APIs? | `javac --release 27`, compiler errors/warnings |
+| **Bytecode/runtime** | Can the actual runtime read the class files? | Class-file version, startup/smoke tests on target JDK |
+| **API lifecycle** | Does it call deprecated or for-removal APIs? | `jdeprscan`, `javac -Xlint:deprecation,removal` |
+| **JDK internals** | Does it rely on `sun.*`, `jdk.internal.*`, or unsupported APIs? | `jdeps --jdk-internals`, code/config review |
+| **Dependency graph** | Are any classes/JARs/modules missing at packaging? | `jdeps --missing-deps`, build dependency resolution |
+| **Module boundaries** | Are there module-readability, export, or deep-reflection errors? | `jdeps`, compile/runtime tests, JPMS errors |
+| **Third-party ecosystem** | Do frameworks/drivers/agents/native libraries support JDK 27? | Release notes, dependency inventory, integration tests |
+| **Business behavior** | Do stored data, TLS, serialization, time, and results remain correct? | Regression, integration, security, and performance tests |
 
-**Không công cụ nào trong ba công cụ chứng minh tất cả các lớp tương thích.** `jdeps` và `jdeprscan` là **static analysis**, không thực thi giao dịch nghiệp vụ. `javac` kiểm tra được source mình đang biên dịch, không tự kiểm tra toàn bộ thư viện nhị phân đã publish.
+**None of these three tools proves compatibility across all layers.** `jdeps` and `jdeprscan` are **static analysis** tools; they do not execute business transactions. `javac` checks only the source it compiles, not pre-published binary libraries.
 
-### 1.1. Ba trạng thái khác nhau của API
+### 1.1. Different States of an API
 
-Hãy phân biệt:
+Distinguish between:
 
-1. **Supported/public API**: API được công bố qua các module/package có hợp đồng sử dụng phù hợp.
-2. **Deprecated API**: vẫn có thể tồn tại để tương thích nhưng đã được khuyến nghị tránh dùng; không suy ra nó đã bị xóa.
-3. **Deprecated for removal**: có tín hiệu mạnh hơn về dự định loại bỏ trong tương lai; cần ưu tiên xử lý.
-4. **Removed API**: không còn có trên JDK đích; code có thể lỗi compile, linkage hoặc runtime, không nhất thiết sinh warning.
-5. **JDK internal API**: phụ thuộc implementation, có thể bị encapsulated hoặc thay đổi không theo hợp đồng public API; nó **không đồng nghĩa** với deprecated.
+1. **Supported/public API**: API published through modules/packages with an explicit usage contract.
+2. **Deprecated API**: may still exist for compatibility, though avoidance is recommended; do not infer it has been removed.
+3. **Deprecated for removal**: stronger signal of planned future removal; prioritize remediation.
+4. **Removed API**: no longer present in the target JDK; code may fail compilation, linkage, or runtime without necessarily emitting warnings.
+5. **JDK internal API**: implementation detail that may be encapsulated or changed outside any public API contract; it is **not synonymous** with deprecated.
 
-`@Deprecated(forRemoval = true)` không tự động quy định thời điểm xóa cụ thể. Công cụ cho biết *điểm nghi vấn*, còn quyết định sửa dựa trên **API docs, hướng dẫn migration và tác động thực tế**.
+`@Deprecated(forRemoval = true)` does not automatically specify an exact removal date. The tool surfaces *suspect sites*, while remediation decisions rely on **API docs, migration guides, and real impact**.
 
-## 2. Vai trò của ba công cụ trong một quy trình
+## 2. Role of the Three Tools in One Workflow
 
 ```text
    Source code + compiled classes/JARs + dependency inventory
@@ -58,31 +58,31 @@ Hãy phân biệt:
             +------------+--------------+
                          |
                          v
-               Phân loại & ưu tiên
+              Classify & prioritize
                          |
                          v
-           Sửa source / đổi dependencies
+           Fix source / swap dependencies
                          |
                          v
               Recompile + re-scan
                          |
                          v
-             Test ứng dụng trên Java 27
+             Test application on Java 27
 ```
 
-Một thứ tự thực tế:
+A practical order:
 
-1. **Inventory** các artifact đang deploy và chọn một JDK 27/toolchain cụ thể.
-2. Chạy **`jdeps`** trên JAR/class files có thật để tìm internals, phụ thuộc thiếu hoặc module liên quan.
-3. Chạy **`jdeprscan`** để rà việc sử dụng API Java SE deprecated/for removal trong bytecode.
-4. Biên dịch mã nguồn bằng **`javac` hoặc compiler do build tool điều phối**, bật warning categories phù hợp.
-5. Sửa mã, nâng dependency hoặc thay thiết kế; **chạy lại ba nhóm kiểm tra** và test runtime.
+1. **Inventory** deployed artifacts and select a concrete JDK 27/toolchain.
+2. Run **`jdeps`** on real JAR/class files to find internals, missing dependencies, or module edges.
+3. Run **`jdeprscan`** to scan bytecode for deprecated/for-removal Java SE API usage.
+4. Compile source with **`javac` or the build-tool compiler**, enabling relevant warning categories.
+5. Fix code, upgrade dependencies, or redesign; **re-run all three checks** and runtime tests.
 
-Không nên bỏ qua kết quả của một công cụ chỉ vì hai công cụ còn lại không báo gì: chúng **không tìm cùng một loại lỗi**.
+Do not ignore one tool's output just because the other two report nothing: they **do not look for the same kinds of issues**.
 
-## 3. Chuẩn bị đầu vào: phiên bản JDK, artifact và classpath
+## 3. Preparing Inputs: JDK Version, Artifacts, and Classpath
 
-Trước khi rà soát, xác nhận các công cụ được lấy từ **JDK 27 đang được dùng để nâng cấp**:
+Before auditing, confirm all tools come from the **JDK 27 used for the upgrade**:
 
 ```shell
 java --version
@@ -91,9 +91,9 @@ jdeps --version
 jdeprscan --version
 ```
 
-`jdeps` và `jdeprscan` là **công cụ JDK** (thường dưới thư mục `bin` của JDK), không phải công cụ nằm trong mọi runtime image tối giản. Nếu một container custom chỉ có những module runtime được chọn, hãy chạy công cụ tại **máy build/CI có JDK đầy đủ**.
+`jdeps` and `jdeprscan` are **JDK tools** (typically under the JDK's `bin` directory), not tools included in every minimal runtime image. If a custom container holds only selected runtime modules, run the tools on a **build/CI machine with a full JDK**.
 
-Đầu vào thường là:
+Typical inputs look like:
 
 ```text
 build/
@@ -108,51 +108,51 @@ dependencies/
   database-driver.jar
 ```
 
-Đây là **cấu trúc ví dụ**, không phải đường dẫn bắt buộc. Phải biết `orders-app.jar` là **thin JAR** chỉ chứa code của ứng dụng, **fat/uber JAR** chứa dependencies bên trong hay modular JAR; cách chuẩn bị `--class-path`/`--module-path` sẽ khác nhau.
+This is an **illustrative layout**, not a mandatory directory structure. Know whether `orders-app.jar` is a **thin JAR** containing only application code, a **fat/uber JAR** embedding dependencies, or a modular JAR; `--class-path`/`--module-path` preparation differs accordingly.
 
-### 3.1. Luôn dùng đúng artifact có thể deploy
+### 3.1. Always Scan Exact Deployable Artifacts
 
-- Nếu chỉ quét `src/main/java` bằng `jdeps`, sẽ không được gì: **`jdeps` phân tích bytecode**, không phân tích source code.
-- Nếu quét JAR của một phiên bản cũ nhưng deploy build mới, báo cáo không đại diện cho release hiện tại.
-- Nếu quét mỗi artifact ứng dụng mà không xem dependencies, có thể bỏ sót thư viện nhị phân trực tiếp dùng API nội bộ.
-- Nếu artifact là **multi-release JAR**, phải chọn một version view phù hợp với runtime để phân tích đúng các class files được ưu tiên.
+- Scanning `src/main/java` directly with `jdeps` yields nothing: **`jdeps` analyzes bytecode**, not source code.
+- Scanning an older build's JAR while deploying a newer build yields a report unrepresentative of the current release.
+- Scanning only the application artifact without dependencies can miss binary libraries directly calling internal APIs.
+- For a **multi-release JAR**, choose the version view matching the target runtime so prioritized class files are analyzed accurately.
 
-Không chạy các lệnh xây dựng trong bài như một bước tự động của nhiệm vụ soạn nội dung này; đây là **lệnh dành cho người học áp dụng vào dự án của họ**.
+Do not execute the build commands in this lesson as an automated step of authoring this document; these are **commands for learners to apply to their own projects**.
 
-### 3.2. Path separator trên các hệ điều hành
+### 3.2. Path Separators Across Operating Systems
 
-Đường dẫn nhiều phần tử dùng dấu phân cách khác nhau:
+Multi-entry paths use different separators:
 
 ```text
 Linux/macOS: lib/a.jar:lib/b.jar
 Windows:     lib\a.jar;lib\b.jar
 ```
 
-Khi copy lệnh từ tài liệu sang CI, hãy điều chỉnh separator và quoting; không nên cho rằng `:` trong Unix tương đương `;` trong Windows. Các command snippets tiếp theo giả định shell Unix trừ nơi có ví dụ Windows riêng.
+When copying commands into CI, adjust separators and quoting; do not assume Unix `:` equals Windows `;`. Subsequent command snippets assume a Unix shell unless a separate Windows example is shown.
 
-## 4. `jdeps`: đọc phụ thuộc từ bytecode
+## 4. `jdeps`: Reading Dependencies from Bytecode
 
-`jdeps` (Java class dependency analyzer) có thể phân tích `.class`, thư mục chứa các classes, JAR hoặc module và hiển thị phụ thuộc ở mức **module, package hoặc class**.
+`jdeps` (Java class dependency analyzer) analyzes `.class` files, class directories, JARs, or modules and prints dependencies at the **module, package, or class** level.
 
-Ví dụ:
+Examples:
 
 ```shell
-# Phân tích các packages/modules mà JAR tham chiếu tĩnh.
+# Analyze packages/modules statically referenced by the JAR.
 jdeps build/libs/orders-app.jar
 
-# Tóm tắt phụ thuộc.
+# Summarize dependencies.
 jdeps -summary build/libs/orders-app.jar
 
-# Xem ở mức class.
+# Inspect at class level.
 jdeps -verbose:class build/libs/orders-app.jar
 
-# Xem mọi liên kết class được phân tích mà không lọc thông thường.
+# Inspect all analyzed class links without standard filtering.
 jdeps -verbose build/libs/orders-app.jar
 ```
 
-Chỉ sử dụng các lệnh khi file JAR đó thực sự tồn tại. `jdeps` hiển thị dependency graph theo bytecode, nhưng không tự xác nhận service ngoài, database, runtime config hoặc reflection đang hoạt động.
+Run commands only when the JAR file actually exists. `jdeps` reveals the bytecode dependency graph, but does not confirm external services, databases, runtime configurations, or reflection work at runtime.
 
-Một output dạng minh họa:
+Illustrative output:
 
 ```text
 orders-app.jar -> java.base
@@ -162,37 +162,37 @@ orders-app.jar -> java.sql
       -> java.sql                   java.sql
 ```
 
-Điều này cho biết artifact dùng package thuộc `java.sql`; **không** chứng minh database driver đã có ở runtime hoặc kết nối tới database thành công.
+This shows the artifact uses packages in `java.sql`; it **does not** prove a database driver is present at runtime or that database connections succeed.
 
-### 4.1. `--api-only` khác phân tích toàn bộ lời gọi
+### 4.1. `--api-only` Differs from Full Call Analysis
 
-`--api-only` giới hạn phân tích vào **public/protected API signatures** của public classes, ví dụ kiểu tham số và return type. Nó hữu ích khi đánh giá phần **API mà thư viện công bố**:
+`--api-only` restricts analysis to **public/protected API signatures** of public classes, such as parameter and return types. It is useful when evaluating the **API surface published by a library**:
 
 ```shell
 jdeps --api-only -verbose:class build/libs/public-library.jar
 ```
 
-Không dùng `--api-only` để kết luận **implementation bên trong** không có dependency nguy hiểm; cần phân tích đầy đủ khi muốn tìm usages trong method bodies. Với mục tiêu phát hiện JDK internal APIs, dùng `--jdk-internals` theo mục 5.
+Do not use `--api-only` to conclude the **internal implementation** has no risky dependencies; run full analysis to find usages inside method bodies. To detect JDK internal APIs, use `--jdk-internals` as shown in Section 5.
 
-### 4.2. Xuất biểu đồ phụ thuộc
+### 4.2. Exporting Dependency Graphs
 
-`jdeps` có thể tạo graph ở định dạng DOT:
+`jdeps` can generate DOT-format graphs:
 
 ```shell
 jdeps --dot-output out/jdeps-graph build/libs/orders-app.jar
 ```
 
-Lệnh sẽ **ghi file** vào thư mục được chỉ định (bao gồm các `.dot` files). Vì mục đích chỉ là minh họa, không cần thực thi trên workspace của bài học; khi áp dụng thực tế, ghi vào **thư mục báo cáo build riêng** và quản lý artifact retention.
+The command **writes files** into the specified directory (including `.dot` files). Because its purpose here is illustrative, do not execute it against this lesson's workspace; in real use, write to a **dedicated build report directory** and manage artifact retention.
 
-## 5. Tìm JDK internal APIs bằng `jdeps --jdk-internals`
+## 5. Finding JDK Internal APIs with `jdeps --jdk-internals`
 
-Một rủi ro nâng cấp lớn là ứng dụng hoặc thư viện gọi các lớp **không thuộc API public được hỗ trợ**, chẳng hạn một số lớp dưới `sun.*` hoặc `jdk.internal.*`. Chúng có thể hoạt động trên một JDK cũ hoặc nhờ cấu hình đặc biệt, nhưng Java Platform Module System (JPMS) có thể ngăn truy cập khi nâng cấp.
+A major upgrade risk is an application or library calling classes **outside the supported public API**, such as certain classes under `sun.*` or `jdk.internal.*`. They may work on older JDKs or under special flags, yet the Java Platform Module System (JPMS) can block access upon upgrading.
 
 ```shell
 jdeps --jdk-internals build/libs/orders-app.jar
 ```
 
-Nếu ứng dụng có dependencies liên quan, cung cấp classpath/module path tương ứng:
+If the application has dependencies, provide the corresponding classpath/module path:
 
 ```shell
 jdeps --jdk-internals \
@@ -200,40 +200,40 @@ jdeps --jdk-internals \
   build/libs/orders-app.jar
 ```
 
-Ví dụ output minh họa:
+Illustrative output:
 
 ```text
 orders-app.jar -> java.base
   com.example.legacy.LegacyCodec -> jdk.internal.misc.Unsafe  JDK internal API
 ```
 
-**Không dựa vào từng chữ của output minh họa**: label và tập lớp bị phân loại phụ thuộc JDK, artifact và cách cấu hình. Phần cốt lõi là **tham chiếu đến API nội bộ** được phát hiện.
+**Do not rely on exact wording of illustrative output**: labels and classified sets depend on the JDK, artifact, and configuration. The core signal is the **detected reference to an internal API**.
 
-### 5.1. Cách xử lý khi phát hiện internals
+### 5.1. How to Handle Detected Internals
 
-1. Xác định **ai sở hữu call site**: source của ứng dụng, thư viện vendor, agent hay code đã generated.
-2. Nếu là **code ứng dụng**, chuyển sang **API public được hỗ trợ** khi có cách thay thế tương đương.
-3. Nếu là **dependency**, kiểm tra bản release hỗ trợ JDK 27 hoặc yêu cầu nhà cung cấp sửa.
-4. Nếu có cấu hình runtime như `--add-exports` hoặc `--add-opens`, xem chúng như **khoản nợ kỹ thuật có phạm vi và thời hạn**, không phải bằng chứng hệ thống đã tương thích bền vững.
-5. Chạy lại `jdeps` và kiểm thử chức năng để bảo đảm thay thế giữ đúng behavior.
+1. Identify **who owns the call site**: application source, vendor library, agent, or generated code.
+2. If in **application code**, migrate to a **supported public API** when an equivalent replacement exists.
+3. If in a **dependency**, check for a release supporting JDK 27 or request a vendor fix.
+4. If runtime flags like `--add-exports` or `--add-opens` are present, treat them as **scoped, time-bound technical debt**, not proof of sustainable compatibility.
+5. Re-run `jdeps` and functional tests to ensure the replacement preserves behavior.
 
-**Đừng tự suy rằng đổi `sun.*` thành `jdk.internal.*` là đã sửa.** Cả hai có thể là internal và chịu strong encapsulation.
+**Never assume switching `sun.*` to `jdk.internal.*` fixes anything.** Both can be internal and subject to strong encapsulation.
 
-### 5.2. `--jdk-internals` không tìm tất cả loại truy cập động
+### 5.2. `--jdk-internals` Misses Dynamic Access Patterns
 
-`jdeps` phát hiện **tham chiếu tĩnh trong bytecode**. Mã chỉ tạo tên class từ `String` và gọi reflection, tải native library qua JNI, hoặc dùng `ServiceLoader`/cấu hình plugin có thể không tạo dependency edge rõ ràng.
+`jdeps` detects **static references in bytecode**. Code constructing class names from `String` for reflection, loading native libraries via JNI, or relying on `ServiceLoader`/plugin configs may leave no explicit static edge.
 
-Vì vậy, `jdeps --jdk-internals` không có output **không đảm bảo** application không gặp `InaccessibleObjectException`, `IllegalAccessError` hay lỗi runtime liên quan modules. Phải có integration/smoke tests thực tế.
+Therefore, clean `jdeps --jdk-internals` output **does not guarantee** the application will avoid `InaccessibleObjectException`, `IllegalAccessError`, or module-related runtime errors. Real integration and smoke tests remain essential.
 
-## 6. Phát hiện thiếu dependency bằng `jdeps --missing-deps`
+## 6. Detecting Missing Dependencies with `jdeps --missing-deps`
 
-Không ít lỗi sau nâng cấp là do packaging: một library có trên máy developer nhưng không có trong container, JAR đã đổi tên, hoặc module không được resolve.
+Many post-upgrade failures stem from packaging: a library present on a developer's machine is absent in the container, a JAR was renamed, or a module failed to resolve.
 
 ```shell
 jdeps --missing-deps build/libs/orders-app.jar
 ```
 
-Nếu output cho biết một class **not found**, hãy cung cấp runtime dependency graph cần thiết:
+If the output reports a class **not found**, supply the required runtime dependency graph:
 
 ```shell
 jdeps --missing-deps \
@@ -241,294 +241,294 @@ jdeps --missing-deps \
   build/libs/orders-app.jar
 ```
 
-**Không xem việc thiếu class là một cảnh báo có thể bỏ qua mặc định.** Nó có thể làm phân tích thiếu đầy đủ hoặc gây `NoClassDefFoundError` trong một code path ít chạy.
+**Do not ignore missing-class messages by default.** They can leave analysis incomplete or trigger `NoClassDefFoundError` on a rarely executed path.
 
-### 6.1. `--ignore-missing-deps` có thể dùng lúc khảo sát, không để kết luận sạch
+### 6.1. `--ignore-missing-deps` Helps Exploration, Not Final Sign-Off
 
-`jdeps` hỗ trợ `--ignore-missing-deps` ở một số chế độ phân tích. Nó có thể giúp **tiếp tục khảo sát** trong điều kiện thiếu dependencies, nhưng không có nghĩa dependencies đã đầy đủ. Một báo cáo dùng flag này phải ghi rõ rằng vẫn có **analysis gaps**.
+`jdeps` supports `--ignore-missing-deps` in certain modes. It can help **continue exploration** despite incomplete dependencies, but does not mean dependencies are complete. Reports using this flag must explicitly note **analysis gaps**.
 
-Thực hiện scan cuối với full classpath/module path phù hợp và giữ danh sách những dependencies chưa resolve. Không “chữa” vấn đề bằng cách tự động thêm mọi JAR tìm thấy trên ổ đĩa mà không kiểm soát versions/nguồn gốc.
+Run the final scan with a complete classpath/module path and keep a list of unresolved dependencies. Never "fix" missing classes by blindly adding random JARs found on disk without controlling versions and provenance.
 
-## 7. Dùng `jdeps` để nhìn module dependencies
+## 7. Using `jdeps` to Inspect Module Dependencies
 
-Trong ứng dụng có `module-info.java` hoặc khi cần đóng gói custom runtime bằng `jlink`, các tùy chọn sau hữu ích:
+For applications with `module-info.java` or when building custom runtimes with `jlink`, the following options are useful:
 
 ```shell
-# Liệt kê module dependencies có thể nhận diện được.
+# List identifiable module dependencies.
 jdeps --list-deps build/libs/orders-app.jar
 
-# Rút gọn các cạnh implied bởi requires transitive.
+# Reduce edges implied by requires transitive.
 jdeps --list-reduced-deps build/libs/orders-app.jar
 
-# In danh sách module dạng phân cách dấu phẩy.
+# Print a comma-separated module list.
 jdeps --print-module-deps build/libs/orders-app.jar
 ```
 
-`--print-module-deps` có thể cung cấp đầu vào để **nghiên cứu** `jlink --add-modules`. Đây là điểm khởi đầu, **không phải khẳng định custom image đã đủ mọi provider được tải động**, service binding, resource và native dependencies. Cần test startup và các code paths thực tế của packaged runtime.
+`--print-module-deps` can inform **`jlink --add-modules` exploration**. It is a starting point, **not proof that a custom image includes all dynamically loaded providers**, service bindings, resources, and native dependencies. Test startup and real code paths of the packaged runtime.
 
-### 7.1. Modular JAR và module path
+### 7.1. Modular JARs and the Module Path
 
-Với modular artifacts, chuẩn bị module path phù hợp:
+For modular artifacts, prepare an appropriate module path:
 
 ```shell
 jdeps --module-path "mods:dependencies" --module com.example.orders
 ```
 
-`com.example.orders` là **tên module minh họa** phải thay theo descriptor thật. `--module` chỉ phù hợp khi module đã được resolve từ module path và cấu hình đúng.
+`com.example.orders` is an **illustrative module name** to replace with the real descriptor. `--module` works only when the module resolves properly from the module path.
 
-`jdeps --check com.example.orders` còn có thể giúp xem module graph/module descriptor và những qualified exports không được sử dụng theo hợp đồng công cụ. Nó **không thay thế** việc chạy ứng dụng để tìm lỗi deep reflection ở runtime.
+`jdeps --check com.example.orders` can also inspect the module graph/descriptor and unused qualified exports per tool rules. It **does not replace** running the application to catch runtime deep-reflection failures.
 
-### 7.2. Tạo `module-info.java` chỉ là bản nháp
+### 7.2. Generated `module-info.java` Is Only a Draft
 
-`jdeps --generate-module-info output-dir some-library.jar` có thể tạo **module descriptor dự thảo**. Nó **ghi file** và có hạn chế khi kết hợp với một số options. Không sử dụng kết quả như một hợp đồng mô-đun hoàn chỉnh mà chưa review `exports`, `opens`, providers, reflection, native access và các consumers.
+`jdeps --generate-module-info output-dir some-library.jar` generates a **draft module descriptor**. It **writes files** and has restrictions with certain options. Never use the output as a final module contract without reviewing `exports`, `opens`, providers, reflection, native access, and consumers.
 
-Với bài này, ưu tiên **đọc phụ thuộc và phân tích rủi ro**, không tự chỉnh sửa dependency module descriptors trong bước quét.
+In this lesson, focus on **reading dependencies and analyzing risks**, rather than editing dependency module descriptors during scanning.
 
-## 8. Multi-release JAR: chọn đúng version view
+## 8. Multi-Release JARs: Choosing the Right Version View
 
-**Multi-release JAR** có thể chứa class files khác nhau được JVM chọn tùy runtime version, ví dụ các entries dưới `META-INF/versions/21` và `META-INF/versions/27`. Nếu chỉ quét view không đúng, kết quả có thể bỏ sót đường code thực sự chạy trên Java 27.
+A **multi-release JAR** can contain distinct class files selected by the JVM based on runtime version, such as entries under `META-INF/versions/21` and `META-INF/versions/27`. Scanning the wrong view can miss code paths actually executed on Java 27.
 
 ```shell
-# Phân tích view Java 27 của multi-release JAR.
+# Analyze the Java 27 view of a multi-release JAR.
 jdeps --multi-release 27 --jdk-internals build/libs/client-library.jar
 
-# So sánh view phù hợp với runtime cũ khi cần.
+# Compare against an older runtime view when needed.
 jdeps --multi-release 21 --jdk-internals build/libs/client-library.jar
 ```
 
-`--multi-release` nhận số phiên bản Java từ 9 trở lên hoặc `base`. Sự khác nhau giữa hai báo cáo cho biết **những class dependencies thay đổi theo release view**, không tự chứng minh code của mỗi view đã chạy qua mọi test.
+`--multi-release` accepts Java version numbers from 9 onward or `base`. Differences between two reports show **which class dependencies vary by release view**, without proving every view's code has passed tests.
 
-### 8.1. Chú ý phiên bản bytecode
+### 8.1. Watch Bytecode Versions
 
-JDK 27 có thể đọc các class files của những phiên bản cũ được hỗ trợ, nhưng một JDK cũ không chạy được class file mới hơn khả năng của nó. Nếu sản phẩm cần **chạy trên nhiều bản JDK**, phải biên dịch với `--release` phù hợp và test trên **từng runtime mục tiêu**; chỉ chạy `jdeps` bằng JDK 27 không thay thế được kiểm thử tương thích ngược.
+JDK 27 can read class files from supported older releases, whereas an older JDK cannot run class files newer than its supported limit. If a product must **run across multiple JDKs**, compile with the appropriate `--release` and test on **each target runtime**; running `jdeps` under JDK 27 does not replace backward-compatibility testing.
 
-## 9. Giới hạn của `jdeps`: dependency tĩnh không phải khả năng chạy thật
+## 9. Limits of `jdeps`: Static Dependencies Do Not Prove Runtime Execution
 
-`jdeps` dựa trên thông tin phụ thuộc có thể đọc từ class files. Những trường hợp sau có thể không được phản ánh đầy đủ:
+`jdeps` relies on dependency information readable from class files. The following cases may not be fully represented:
 
-- `Class.forName(classNameFromConfig)`, plugin discovery, phản chiếu chọn member theo tên.
-- `ServiceLoader` và providers chỉ xuất hiện khi cấu hình hoặc runtime module resolution thỏa mãn.
-- JNI, native libraries và các symbol/native dependencies bên ngoài JVM.
-- Resources như `.properties`, TLS certificates, database drivers/configuration, scripts và serialization formats.
-- Logic được sinh ra/thay đổi bằng bytecode instrumentation trong quá trình chạy.
-- Tính đúng đắn của giao dịch và thay đổi semantics trong thư viện dù public API vẫn không đổi.
+- `Class.forName(classNameFromConfig)`, plugin discovery, reflective member lookup by name.
+- `ServiceLoader` and providers activated only when configuration or runtime module resolution matches.
+- JNI, native libraries, and native symbols/dependencies outside the JVM.
+- Resources like `.properties`, TLS certificates, database drivers/configs, scripts, and serialization formats.
+- Logic generated or altered via runtime bytecode instrumentation.
+- Transactional correctness and library semantic changes despite an unchanged public API.
 
-Ví dụ:
+Example:
 
 ```java
 String providerName = System.getProperty("app.provider");
 Class<?> providerType = Class.forName(providerName);
 ```
 
-Trong bytecode, có liên kết rõ đến `Class.forName`, nhưng **không nhất thiết có tham chiếu tĩnh** đến class thật do `providerName` chỉ định. Một báo cáo `jdeps` “không thấy JDK internals” vẫn cần kiểm thử theo **cấu hình thực tế**.
+In bytecode, there is an explicit link to `Class.forName`, yet **no static reference** to the concrete class named by `providerName`. A clean `jdeps` report claiming "no JDK internals" still requires testing under **real runtime configurations**.
 
-### 9.1. Không kết luận “mọi dependency đều là lỗi”
+### 9.1. Do Not Treat "Every Dependency" as an Error
 
-Phụ thuộc vào `java.sql`, `java.net.http` hoặc `java.xml` qua public API là bình thường nếu ứng dụng có nhu cầu. Điều đáng chú ý là:
+Depending on `java.sql`, `java.net.http`, or `java.xml` through public APIs is normal when needed by the application. What matters is:
 
-1. **Không tìm thấy dependency** cần khi runtime chạy.
-2. **Phụ thuộc internal/unsupported APIs**.
-3. **Thành phần ngoài kiến trúc mong muốn**, ví dụ một thư viện nền tảng kéo thêm GUI module không cần thiết.
-4. **Public API lộ implementation type** làm khó thay thế dependency.
+1. **Missing dependencies** needed at runtime.
+2. **Dependencies on internal/unsupported APIs**.
+3. **Unintended architectural pulls**, e.g., a core utility dragging in an unnecessary GUI module.
+4. **Public APIs exposing implementation types** that hinder dependency replacement.
 
-Báo cáo nên phân biệt **inventory** với **finding cần xử lý**; không lập kế hoạch sửa chỉ vì công cụ in ra nhiều dòng.
+Reports should separate **inventory** from **actionable findings**; do not plan changes simply because a tool prints many lines.
 
-## 10. `jdeprscan`: tìm Java SE deprecated APIs trong bytecode
+## 10. `jdeprscan`: Finding Deprecated Java SE APIs in Bytecode
 
-`jdeprscan` (deprecated API elements scanner) quét `.class`, thư mục classes hoặc JAR để phát hiện **lời gọi/tham chiếu đến API Java SE đã deprecated**:
+`jdeprscan` (deprecated API elements scanner) scans `.class` files, class directories, or JARs to detect **calls or references to deprecated Java SE APIs**:
 
 ```shell
-# Phân tích JAR đã được build.
+# Analyze a built JAR.
 jdeprscan build/libs/orders-app.jar
 
-# Hoặc thư mục classes.
+# Or a classes directory.
 jdeprscan build/classes/java/main
 
-# Chọn tập deprecations theo Java SE 27.
+# Select deprecation set per Java SE 27.
 jdeprscan --release 27 build/libs/orders-app.jar
 ```
 
-**Điểm quan trọng:** Nó **không** báo tất cả API deprecated của các third-party libraries. Ví dụ một method được annotation `@Deprecated` trong thư viện thanh toán tự viết có thể bị `javac` cảnh báo khi biên dịch nguồn gọi, nhưng `jdeprscan` **không có nghĩa vụ** đưa method đó vào báo cáo vì nó không thuộc Java SE.
+**Important:** It **does not** report every `@Deprecated` API from third-party libraries. For instance, a `@Deprecated` method in an internal payment library may trigger a `javac` warning when compiling callers, yet `jdeprscan` **is not designed** to report it because it is not part of Java SE.
 
-### 10.1. Những gì `jdeprscan` không làm
+### 10.1. What `jdeprscan` Does Not Do
 
-- Không tìm lỗi cú pháp source hay unsupported language features.
-- Không phát hiện một API đã **bị loại bỏ khỏi JDK** nếu không còn metadata cần thiết cho quét.
-- Không thể hiện mọi rủi ro do **reflection**, JNI, runtime instrumentation hoặc cấu hình.
-- Không xác nhận một thư viện bên ngoài đã tương thích về **hành vi** với Java 27.
-- Không tự động chọn replacement API hay sửa mã.
+- Does not catch source syntax errors or unsupported language features.
+- Does not detect an API **already removed from the JDK** if metadata needed for scanning is no longer present.
+- Does not reveal risks from **reflection**, JNI, runtime instrumentation, or configuration.
+- Does not verify that an external library is **behaviorally** compatible with Java 27.
+- Does not automatically pick replacement APIs or rewrite code.
 
-Đối với code có source, nên **kết hợp `jdeprscan` và `javac -Xlint`**, không chọn một trong hai.
+For code with available source, **combine `jdeprscan` with `javac -Xlint`** rather than picking only one.
 
-## 11. Tùy chọn `jdeprscan` quan trọng cho upgrade
+## 11. Key `jdeprscan` Options for Upgrades
 
-| Tùy chọn | Ý nghĩa | Lưu ý |
+| Option | Meaning | Notes |
 | --- | --- | --- |
-| `--release 27` | Quét dựa vào tập API deprecated theo Java SE 27 | Cần chạy công cụ từ **JDK có hỗ trợ release 27** |
-| `--for-removal` | Chỉ hiện các API bị đánh dấu deprecated **for removal** | Không đồng nghĩa các API đó đã bị xóa |
-| `--list` / `-l` | Liệt kê các API deprecated mà tool biết | **Không** truyền JAR/class để scan cùng `--list` |
-| `--class-path PATH` | Cung cấp các classes phụ thuộc để resolve bytecode | Path phải phù hợp với runtime/build |
-| `--verbose` | Thêm chi tiết khi phân tích | Dùng khi kết quả cần điều tra |
-| `--help` | Xem cú pháp thật của executable | Giúp tránh dùng syntax cũ từ tài liệu phiên bản khác |
+| `--release 27` | Scan against Java SE 27's deprecated API set | Requires running the tool from a **JDK supporting release 27** |
+| `--for-removal` | Show only APIs marked deprecated **for removal** | Does not mean those APIs are already removed |
+| `--list` / `-l` | List deprecated APIs known to the tool | Do **not** pass JARs/classes to scan alongside `--list` |
+| `--class-path PATH` | Supply dependent classes to resolve bytecode | Path must match runtime/build |
+| `--verbose` | Add detail during analysis | Useful when investigating findings |
+| `--help` | Inspect exact syntax of the executable | Avoids using outdated syntax from docs for other releases |
 
-Quét riêng API dự kiến bị loại bỏ:
+Scan solely for APIs slated for removal:
 
 ```shell
 jdeprscan --release 27 --for-removal build/libs/orders-app.jar
 ```
 
-Liệt kê tập metadata mà scanner hỗ trợ:
+List the metadata sets known to the scanner:
 
 ```shell
 jdeprscan --release 27 --list
 jdeprscan --release 27 --for-removal --list
 ```
 
-**`--list` không phân tích artifact.** Kết quả liệt kê chỉ là tập APIs mà công cụ đang biết thuộc nhóm đó, **không** phải danh sách usages của dự án.
+**`--list` does not analyze any artifact.** Its output is simply the catalog of APIs the tool knows in that group, **not** your project's usages.
 
-### 11.1. Chú ý sự khác nhau giữa tài liệu cũ và JDK đang chạy
+### 11.1. Watch Differences Between Old Docs and Your Running JDK
 
-Một số trang hướng dẫn/cú pháp được tái sử dụng từ các đời JDK trước có thể hiển thị danh sách `--release` quá cũ. Khi mục tiêu là Java 27, hãy chạy:
+Some guides or snippets reused from earlier JDK generations list outdated `--release` sets. When targeting Java 27, run:
 
 ```shell
 jdeprscan --help
 ```
 
-Trên bản JDK 27 hỗ trợ tương ứng, `--release 27` là giá trị hợp lệ. Không mặc định `--release` luôn chấp nhận mọi phiên bản tương lai nếu tool hiện tại chưa hỗ trợ. Đồng thời, đừng lấy ví dụ Java 9 rồi áp đúng danh sách version hợp lệ của Java 9 vào Java 27.
+On a supporting JDK 27 release, `--release 27` is valid. Never assume `--release` accepts arbitrary future versions if the running tool does not support them, and do not copy a Java 9 list of valid versions directly onto Java 27.
 
-### 11.2. `--release` chỉ thay đổi tập API deprecation được so
+### 11.2. `--release` Changes Only the Target Deprecation Catalog
 
-Một thư viện build bằng Java 17 có thể vẫn gọi API bị đánh dấu deprecated trong Java 27. Khi scan với tập Java SE 27, báo cáo cho biết **tình trạng API ở JDK mục tiêu**. Điều này khác với việc biên dịch lại source bằng `--release 17` hoặc chạy artifact trên JDK 17.
+A library built with Java 17 may still call an API deprecated in Java 27. Scanning against Java SE 27 reveals **the API status in the target JDK**. This differs from recompiling source with `--release 17` or executing the artifact on JDK 17.
 
-Nếu cần so sự thay đổi deprecation giữa hai thời điểm, có thể quét cùng một artifact với `--release` tương ứng mà bản tool hỗ trợ, rồi **so sánh tập findings**. Không nhầm chênh lệch báo cáo với thông báo rằng API đã chắc chắn bị xóa.
+To compare deprecation changes between two milestones, scan the same artifact with each supported `--release` and **diff the findings**. Do not mistake report deltas for confirmation that an API has already been removed.
 
-## 12. Classpath đầy đủ: điều kiện để `jdeprscan` có ích
+## 12. Complete Classpath: Prerequisite for Useful `jdeprscan` Results
 
-`jdeprscan` cần nhìn thấy các classes mà artifact phụ thuộc để phân tích. Nếu thiếu, công cụ có thể báo:
+`jdeprscan` needs visibility into classes the artifact depends on. When classes are missing, it may report:
 
 ```text
 error: cannot find class ...
 ```
 
-Khi gặp lỗi đó, không được kết luận “không phát hiện deprecation”. Hãy bổ sung classpath:
+When that happens, never conclude "no deprecations found." Supply the classpath:
 
 ```shell
-# Linux/macOS: dấu : phân tách các entries.
+# Linux/macOS: colon : separates entries.
 jdeprscan --release 27 \
   --class-path "dependencies/a.jar:dependencies/b.jar" \
   build/libs/orders-app.jar
 ```
 
-Trên Windows, dùng dấu chấm phẩy:
+On Windows, use a semicolon:
 
 ```powershell
 jdeprscan --release 27 --class-path "dependencies\a.jar;dependencies\b.jar" build\libs\orders-app.jar
 ```
 
-**Không** trộn bừa `--module-path` của `jdeps` vào command `jdeprscan`: tài liệu `jdeprscan` không cung cấp cùng một tập tùy chọn với `jdeps`. Cần xem `jdeprscan --help` để có cú pháp supported và tạo classpath giải quyết dependencies phù hợp.
+Do **not** blindly mix `jdeps`'s `--module-path` into `jdeprscan`: `jdeprscan` does not share `jdeps`'s exact option set. Check `jdeprscan --help` for supported syntax and assemble an appropriate dependency classpath.
 
-### 12.1. Quét dependencies riêng khi cần
+### 12.1. Scanning Dependencies Separately When Needed
 
-Một ứng dụng có thể không trực tiếp gọi API deprecated, nhưng JAR thư viện lại gọi. Để inventory phạm vi:
+An application might not call deprecated APIs directly while a library JAR does. To inventory scope:
 
 ```shell
 jdeprscan --release 27 dependencies/a.jar
 jdeprscan --release 27 dependencies/b.jar
 ```
 
-Những command này giả định đầy đủ các dependencies được cung cấp hoặc package đã tự chứa những classes được tham chiếu. Với hàng trăm artifacts, tự động hóa vòng lặp từ danh sách dependencies của build system, **không phải** bỏ qua bất kỳ lỗi resolve nào để nhận một báo cáo có vẻ sạch.
+These commands assume dependencies are provided or the package is self-contained for referenced classes. Across hundreds of artifacts, automate iteration from the build system's dependency list, rather than ignoring resolution errors to obtain a clean-looking report.
 
-Đừng nhầm output của thư viện vendor với lỗi buộc ứng dụng phải sửa một dòng source. Với dependency không sở hữu, hướng đi thường là **nâng phiên bản**, thay thế hoặc làm việc với nhà cung cấp, kèm regression tests.
+Do not confuse third-party vendor library output with errors requiring edits to your own source lines. For unowned dependencies, the path forward is usually **upgrading**, replacing, or working with the vendor, backed by regression tests.
 
-### 12.2. Phạm vi API Java SE khác JDK internal API
+### 12.2. Java SE API Scope vs. JDK Internal APIs
 
-`jdeprscan` chỉ tập trung vào **deprecation của Java SE APIs**. Một internal JDK API có thể không được `jdeprscan` liệt kê dù rất rủi ro; vì thế phải chạy `jdeps --jdk-internals` riêng.
+`jdeprscan` focuses solely on **Java SE API deprecation**. An internal JDK API may not appear in `jdeprscan` despite high risk; always run `jdeps --jdk-internals` separately.
 
-Ngược lại, một public Java SE API đã deprecated vẫn có thể hiện trong `jdeprscan` ngay cả khi `jdeps --jdk-internals` không tìm thấy gì, bởi **“deprecated” và “internal” không phải cùng thuộc tính**.
+Conversely, a deprecated public Java SE API can appear in `jdeprscan` even when `jdeps --jdk-internals` finds nothing, because **"deprecated" and "internal" are distinct properties**.
 
-## 13. Giải mã output `jdeprscan`
+## 13. Decoding `jdeprscan` Output
 
-Output có thể hiển thị tên class theo **JVM internal form** (dấu `/`), tên method, tham số và return type dưới dạng **method descriptor**.
+Output may show class names in **JVM internal form** (slashes `/`), method names, parameters, and return types as **method descriptors**.
 
-Ví dụ dạng minh họa:
+Illustrative example:
 
 ```text
 class example/LegacyConsumer uses deprecated method java/util/Date::getYear()I
 ```
 
-Cách đọc:
+How to read it:
 
-- `example/LegacyConsumer`: class **đang dùng** API.
-- `java/util/Date`: class của Java SE cung cấp API deprecated.
-- `getYear`: tên method.
-- `()I`: không có tham số, trả về kiểu primitive `int`.
+- `example/LegacyConsumer`: class **using** the API.
+- `java/util/Date`: Java SE class providing the deprecated API.
+- `getYear`: method name.
+- `()I`: zero parameters, returning primitive `int`.
 
-Một số ký hiệu của JVM descriptor:
+Common JVM descriptor tokens:
 
-| Ký hiệu | Ý nghĩa |
+| Token | Meaning |
 | --- | --- |
 | `I` | `int` |
 | `J` | `long` |
 | `Z` | `boolean` |
 | `D` | `double` |
 | `V` | `void` |
-| `Ljava/lang/String;` | Tham chiếu `java.lang.String` |
-| `[I` | Mảng `int[]` |
-| `(Ljava/lang/String;)V` | Method nhận `String`, trả `void` |
-| `<init>` | Tên đặc biệt của constructor trong class file |
+| `Ljava/lang/String;` | Reference to `java.lang.String` |
+| `[I` | Array `int[]` |
+| `(Ljava/lang/String;)V` | Method taking `String`, returning `void` |
+| `<init>` | Special class-file name for constructors |
 | `<clinit>` | Class initialization method |
 
-Sử dụng **tên class và signature** để xác định đúng call site và replacement, đặc biệt khi có method overloads. Không suy từ một tên method trùng nhau rằng mọi overload đều đã deprecated.
+Use **class name and signature** to locate the exact call site and replacement, especially with overloaded methods. Never assume all overloads sharing a method name are deprecated.
 
-### 13.1. Vị trí code cần sửa có thể không còn trong source
+### 13.1. Code Needing Fixes May Not Reside in Current Source
 
-`jdeprscan` đọc bytecode nên có thể thấy usages trong:
+Because `jdeprscan` reads bytecode, it can surface usages in:
 
-- JAR đã được publish của một dependency.
-- Class files generated từ annotation processor.
-- Artifact được build từ một nhánh/tag cũ nhưng source hiện tại đã đổi.
+- Published dependency JARs.
+- Class files generated by annotation processors.
+- Artifacts built from an older branch/tag whose current source has changed.
 
-Trong những tình huống này, cần truy ngược từ **tên class** về artifact owner và source của đúng version. Không sửa mã mới vô can chỉ vì tên method tương tự.
+In such cases, trace back from the **class name** to the owning artifact and exact source version. Do not modify unrelated current code just because a method name looks similar.
 
-## 14. Vì sao `javac -Xlint` là lớp cảnh báo không thể thiếu?
+## 14. Why `javac -Xlint` Is an Indispensable Warning Layer
 
-`jdeps`/`jdeprscan` yêu cầu bytecode đã tồn tại. Nhưng developer thường cần phát hiện vấn đề **ngay khi biên dịch source**, trước khi tạo artifact mới.
+`jdeps`/`jdeprscan` require existing bytecode. Developers, however, also need to catch problems **during source compilation**, before producing new artifacts.
 
-`javac` cung cấp những lựa chọn:
+`javac` provides options such as:
 
 ```shell
-# Chỉ bật các nhóm cảnh báo trọng tâm cho migration.
+# Enable focused warning categories for migration.
 javac -Xlint:deprecation,removal,unchecked,rawtypes \
   --release 27 -d out src/MigrationProbe.java
 ```
 
-Command trên giả định tồn tại file đầu vào, thư mục output có thể ghi và tất cả source/dependencies đã được cung cấp. Nếu mã có nhiều files hoặc packages, compile qua build tool hoặc liệt kê đúng source set/classpath.
+This command assumes input files exist, the output directory is writable, and all sources/dependencies are supplied. For multi-file or multi-package codebases, compile through the build tool or pass the full source set and classpath.
 
-Các nhóm cảnh báo:
+Warning categories:
 
-| Cờ `-Xlint` | Phát hiện loại rủi ro |
+| `-Xlint` Flag | Risks Detected |
 | --- | --- |
-| `deprecation` | Tham chiếu/override những phần tử đã deprecated |
-| `removal` | Dùng API được đánh dấu **for removal** |
-| `unchecked` | Unchecked conversions/casts/operations do generics/type erasure |
-| `rawtypes` | Dùng raw generic types |
-| `preview` | Cảnh báo liên quan đến preview language features khi áp dụng |
-| `module` | Một số vấn đề liên quan module declarations/access |
-| `processing` | Những vấn đề liên quan annotation processing |
-| `serial` | Cảnh báo liên quan `Serializable` và serial version |
-| `try` | Một số vấn đề trong try/try-with-resources |
+| `deprecation` | Referencing/overriding deprecated elements |
+| `removal` | Using APIs marked **for removal** |
+| `unchecked` | Unchecked conversions/casts/operations from generics/type erasure |
+| `rawtypes` | Using raw generic types |
+| `preview` | Warnings related to preview language features when applicable |
+| `module` | Issues related to module declarations/access |
+| `processing` | Issues related to annotation processing |
+| `serial` | Warnings related to `Serializable` and serial version |
+| `try` | Certain issues in `try`/`try-with-resources` |
 
-**Không phải mọi category đều mặc định bật.** Trong `javac` Java 27, các categories mặc định có `removal` và `preview`, nhưng không phải tất cả như `deprecation` hay `unchecked`. Bật rõ những gì cần kiểm tra giúp build log đầy đủ và lặp lại được.
+**Not all categories are enabled by default.** In Java 27's `javac`, defaults include `removal` and `preview`, but not all categories such as `deprecation` or `unchecked`. Explicitly enabling what you want audited keeps build logs complete and repeatable.
 
-### 14.1. `-Xlint` và `-deprecation`
+### 14.1. `-Xlint` and `-deprecation`
 
-`-deprecation` là một dạng rút gọn cho `-Xlint:deprecation`. Có thể dùng:
+`-deprecation` is shorthand for `-Xlint:deprecation`. You can run:
 
 ```shell
 javac -deprecation -d out src/MigrationProbe.java
 ```
 
-Không cần chỉ dùng đúng `-deprecation` nếu dự án còn muốn kiểm tra `removal`, `unchecked` hoặc các categories khác.
+Prefer `-Xlint:...` over bare `-deprecation` when the project also wants to check `removal`, `unchecked`, or other categories.
 
 ### 14.2. `-Xlint:all`
 
@@ -536,87 +536,87 @@ Không cần chỉ dùng đúng `-deprecation` nếu dự án còn muốn kiểm
 javac -Xlint:all --release 27 -d out src/MigrationProbe.java
 ```
 
-`-Xlint:all` bật toàn bộ warning categories được JDK đó hỗ trợ, giúp xem phạm vi rộng hơn. Nhưng điều đó cũng có thể làm output nhiều và có warnings không trực tiếp liên quan migration. Trong CI, cần phân loại để **không bị cảnh báo quan trọng chìm giữa hàng nghìn dòng noise**.
+`-Xlint:all` enables all warning categories supported by that JDK for broader visibility. However, it can generate high output volume including warnings unrelated to migration. In CI, triage output so **critical warnings are not buried under thousands of lines of noise**.
 
-### 14.3. Lưu ý warning không đồng nghĩa lỗi chạy
+### 14.3. Warnings Do Not Automatically Mean Runtime Failures
 
-Một cảnh báo `unchecked` cho biết compiler không thể chứng minh tính an toàn của một phép chuyển kiểu, **không** khẳng định mọi lần chạy sẽ ném `ClassCastException`. Nhưng nó vẫn là rủi ro cần đánh giá, nhất là ở ranh giới generics và reflection.
+An `unchecked` warning indicates the compiler cannot prove type safety for a conversion; it **does not** guarantee every run will throw `ClassCastException`. Still, it remains a risk to evaluate, especially at generic/reflection boundaries.
 
-Tương tự, warning `deprecation` không nói API đã bị xóa trong Java 27; nó cho biết cần xem xét hợp đồng và phương án thay thế.
+Similarly, a `deprecation` warning does not mean the API was deleted in Java 27; it signals that the contract and replacement plan should be reviewed.
 
-## 15. `-Werror` và `-Werror:removal`: khi nào biến warning thành lỗi build?
+## 15. `-Werror` and `-Werror:removal`: When to Turn Warnings into Build Failures?
 
-Khi một nhóm đã xử lý các warnings quan trọng và muốn **ngăn tái xuất hiện**, có thể cấu hình compiler fail build nếu warning xuất hiện:
+Once a team has cleared critical warnings and wants to **prevent regressions**, the compiler can fail the build when warnings appear:
 
 ```shell
-# Nghiêm ngặt: mọi compiler warnings đều làm compilation fail.
+# Strict: any enabled compiler warning fails compilation.
 javac -Xlint:deprecation,removal,unchecked,rawtypes \
   -Werror --release 27 -d out src/MigrationProbe.java
 ```
 
-Trong Java 27, `javac` còn hỗ trợ **`-Werror:removal`** để chỉ những warnings thuộc category `removal` trở thành lỗi:
+In Java 27, `javac` also supports **`-Werror:removal`** so that only `removal`-category warnings become errors:
 
 ```shell
-# Chặn riêng việc dùng API marked for removal.
+# Block only usage of APIs marked for removal.
 javac -Xlint:deprecation,removal,unchecked \
   -Werror:removal --release 27 -d out src/MigrationProbe.java
 ```
 
-`-Werror` không phải phép tự sửa mã. Nó chỉ làm compilation thất bại khi có warning thuộc phạm vi đã chọn. Không thêm ngay vào một codebase cũ có hàng nghìn warnings rồi coi mọi modules chưa build được là nhiệm vụ không thể hoàn thành.
+`-Werror` does not fix code on its own. It merely fails compilation when warnings in the selected scope occur. Never drop it immediately onto a legacy codebase with thousands of warnings and declare modules unbuildable.
 
-### 15.1. Lộ trình siết cảnh báo theo giai đoạn
+### 15.1. Phased Warning Enforcement Roadmap
 
-1. **Quan sát:** bật `-Xlint`, thu báo cáo và phân loại findings.
-2. **Ưu tiên P0/P1:** giải quyết API for removal, internals và compiler errors trước.
-3. **Chặn hồi quy:** bật `-Werror:removal` cho source sets/modules đã sạch.
-4. **Mở rộng:** chặn `deprecation`, `unchecked` hoặc toàn bộ warnings khi đã có baseline sạch và quy trình exceptions.
-5. **Duy trì:** review warnings mới trong pull requests, không để tăng dần qua mỗi release.
+1. **Observe:** enable `-Xlint`, gather reports, and classify findings.
+2. **Prioritize P0/P1:** resolve for-removal APIs, internals, and compiler errors first.
+3. **Prevent regressions:** enable `-Werror:removal` on clean source sets/modules.
+4. **Expand:** fail on `deprecation`, `unchecked`, or all warnings once a clean baseline and exception process exist.
+5. **Maintain:** review new warnings in pull requests so warning counts never creep upward across releases.
 
-Đảm bảo warnings từ **annotation processors/generated source** được quy về đúng owner; không tắt toàn bộ warnings chỉ để che một số findings đến từ mã generated mà chưa có kế hoạch nâng processor.
+Ensure warnings from **annotation processors/generated sources** are routed to their proper owners; do not disable all warnings just to silence generated-code findings without a processor upgrade plan.
 
-### 15.2. Warning vẫn có thể bị suppression hoặc nằm trong binary
+### 15.2. Warnings Can Still Be Suppressed or Reside in Binaries
 
-`@SuppressWarnings` và các tùy chọn compiler có thể làm một số warnings không xuất hiện; `-Werror` chỉ xử lý **những warnings được compiler phát ra**. Thêm vào đó, một JAR đã được biên dịch trước đó **không được javac tái kiểm tra source** chỉ vì app của bạn dùng `-Werror`.
+`@SuppressWarnings` and compiler options can suppress certain warnings; `-Werror` acts only on **warnings emitted by the compiler**. Moreover, precompiled JARs **do not get their source re-checked by `javac`** simply because your application passes `-Werror`.
 
-Đây là lý do cần kết hợp compile warnings với **`jdeprscan` trên artifacts**, `jdeps` trên dependencies và chính sách quản lý suppression.
+That is why compile warnings must be paired with **`jdeprscan` on artifacts**, `jdeps` on dependencies, and a suppression governance policy.
 
-## 16. `--release`: kiểm tra ngôn ngữ, API và class-file target
+## 16. `--release`: Enforcing Language, API, and Class-File Targets
 
-`--release N` khiến `javac` sử dụng các quy tắc ngôn ngữ và tập API công bố phù hợp Java release `N`, đồng thời tạo class files nhắm tới release đó.
+`--release N` instructs `javac` to apply language rules and public API surfaces matching Java release `N`, while emitting class files targeting that release.
 
 ```shell
-# Ứng dụng được nâng và chỉ yêu cầu Java 27.
+# Upgraded application requiring Java 27 only.
 javac --release 27 -d out src/MigrationProbe.java
 
-# Thư viện vẫn phải chạy trên Java 21 và Java 27.
+# Library that must still run on Java 21 and Java 27.
 javac --release 21 -d out src/PortableLibrary.java
 ```
 
-Hai lệnh là **những mục tiêu build khác nhau**; người học phải thay filenames theo dự án. Nếu dùng API Java 27 chưa tồn tại ở Java 21, lệnh thứ hai sẽ không compile. Đây là tính năng quan trọng khi một thư viện cần **backward compatibility**, thay vì chỉ kiểm tra chạy được trên máy developer có JDK mới.
+These two commands represent **different build targets**; learners must substitute project filenames. If Java 27 APIs absent from Java 21 are used, the second command fails compilation. This is essential when a library needs **backward compatibility**, rather than only checking that it runs on a developer machine with a newer JDK.
 
-### 16.1. Vì sao không chỉ dùng `-source` và `-target`?
+### 16.1. Why Not Use Only `-source` and `-target`?
 
-`--source` kiểm soát ngôn ngữ, `--target` kiểm soát phiên bản class files; riêng cặp này **không đủ để bảo đảm** code không vô tình tham chiếu API chỉ tồn tại trong JDK compiler hiện tại.
+`--source` controls language syntax and `--target` controls class-file version; this pair alone **does not prevent** code from accidentally referencing APIs present only in the compiling JDK.
 
-`--release` xử lý cả **source/API target** và bytecode target, là lựa chọn phù hợp cho build cần chạy trên bản Java đích. Nó **không thể kết hợp đồng thời** với `-source` hoặc `-target` trong cùng invocation.
+`--release` handles both **source/API surface** and bytecode target, making it the right choice for builds targeting an older Java release. It **cannot be combined** with `-source` or `-target` in the same invocation.
 
-### 16.2. `--release 21` và scan theo Java SE 27 vẫn có ý nghĩa khác nhau
+### 16.2. `--release 21` and Scanning Against Java SE 27 Serve Different Purposes
 
-Giả sử thư viện phải chạy trên cả Java 21 và 27:
+Suppose a library must run on both Java 21 and 27:
 
-- Build với `javac --release 21` để giữ ngôn ngữ/API/bytecode tương thích với 21.
-- Chạy `jdeprscan --release 27` trên artifact đó để xem những **Java SE APIs sẽ bị đánh dấu deprecated theo JDK 27**.
-- Test artifact trên **cả JDK 21 và JDK 27**.
+- Build with `javac --release 21` to keep language/API/bytecode compatible with 21.
+- Run `jdeprscan --release 27` on that artifact to see which **Java SE APIs become deprecated as of JDK 27**.
+- Test the artifact on **both JDK 21 and JDK 27**.
 
-Không có một lệnh duy nhất thay thế đủ ba phép kiểm tra.
+No single command replaces all three checks.
 
-### 16.3. Preview features là hợp đồng khác
+### 16.3. Preview Features Are a Different Contract
 
-Không đưa `--enable-preview` vào build migration chỉ để làm compiler chấp nhận source không biên dịch được. Preview features yêu cầu compiler/runtime flags thích hợp và có thể thay đổi trong các JDK sau. Với sản phẩm cần tương thích bền vững, chỉ dùng preview khi đã có chính sách thử nghiệm, kiểm thử và kế hoạch migration rõ ràng.
+Do not add `--enable-preview` to a migration build merely to force uncompilable source through. Preview features require matching compiler/runtime flags and may change in subsequent JDKs. For production software needing durable compatibility, use preview features only with explicit experimentation, testing, and migration policies.
 
-## 17. `@SuppressWarnings`: đừng biến báo cáo sạch thành ảo giác
+## 17. `@SuppressWarnings`: Do Not Turn Clean Reports into an Illusion
 
-Java hỗ trợ suppression có mục đích:
+Java supports targeted suppression:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -625,20 +625,20 @@ static <T> T castFromTrustedBoundary(Object raw, Class<T> type) {
 }
 ```
 
-Ví dụ trên **thực tế không cần** `@SuppressWarnings("unchecked")` vì `Class.cast` được kiểm tra runtime; annotation chỉ minh họa rằng có thể che một category. Trong code mới, **hãy xóa suppression không cần thiết**.
+The example above **does not actually need** `@SuppressWarnings("unchecked")` because `Class.cast` is checked at runtime; the annotation merely shows how a category can be hidden. In new code, **remove unnecessary suppressions**.
 
-Một suppression hợp lý cần:
+A valid suppression should:
 
-- Được đặt ở **phạm vi nhỏ nhất** chứa cảnh báo.
-- Có **lý do cụ thể** và test bảo vệ giả định an toàn.
-- Có **issue/owner và thời hạn** nếu đang chấp nhận tạm rủi ro migration.
-- Không sử dụng thay vì sửa một API deprecated/for-removal đã có replacement.
+- Sit on the **narrowest possible scope** containing the warning.
+- Document a **concrete rationale** and tests guarding the safety assumption.
+- Have an **issue/owner and expiration** if temporarily accepting migration risk.
+- Never replace fixing a deprecated/for-removal API that has a supported replacement.
 
-Không nên cấu hình `-Xlint:none` cho toàn bộ dự án chỉ để CI không hiện cảnh báo. Nó làm mất tín hiệu cho các lần nâng cấp tiếp theo.
+Do not configure `-Xlint:none` project-wide just to keep CI green. Doing so erases signals needed for future upgrades.
 
-### 17.1. `@Deprecated` trên chính mã của mình cũng cần lộ trình
+### 17.1. `@Deprecated` on Your Own Code Also Needs a Roadmap
 
-Trong một API tự định nghĩa:
+In a custom API:
 
 ```java
 public final class CatalogApi {
@@ -653,15 +653,15 @@ public final class CatalogApi {
 }
 ```
 
-Compiler có thể cảnh báo ở source sử dụng `oldCode` trong class khác. **`jdeprscan` sẽ không báo `CatalogApi.oldCode`**, vì đó không phải API Java SE. Để quản lý lifecycle cho API nội bộ hoặc third-party, cần compiler warnings, binary/source scanners phù hợp và tài liệu release riêng của thư viện.
+The compiler can warn on source callers of `oldCode` in other classes. **`jdeprscan` will not flag `CatalogApi.oldCode`**, because it is not a Java SE API. Managing lifecycles for internal or third-party APIs requires compiler warnings, appropriate binary/source scanners, and library release notes.
 
-**`forRemoval=true` không buộc bạn xóa API ngay.** Nhưng nó làm rõ ý định và giúp callers được cảnh báo sớm hơn; người duy trì phải công bố replacement và thực hiện versioning tương thích.
+**`forRemoval=true` does not force immediate API deletion.** It clarifies intent and warns callers earlier; maintainers should publish replacements and follow compatible versioning.
 
-## 18. Ví dụ end-to-end: tạo một finding có thể giải thích được
+## 18. End-to-End Example: Producing an Explainable Finding
 
-Ví dụ này có **hai file Java** độc lập. Chúng cố tình dùng một API Java SE deprecated và một API tự định nghĩa marked for removal để minh họa sự khác biệt giữa `javac` và `jdeprscan`. **Đây không phải mã nên viết mới trong production.**
+This example uses **two standalone Java files**. They intentionally invoke one deprecated Java SE API and one custom API marked for removal to contrast `javac` and `jdeprscan`. **This is not code to write in new production systems.**
 
-### 18.1. `LegacyApi.java` — API của dự án đang chuyển đổi
+### 18.1. `LegacyApi.java` — Project API Under Transition
 
 ```java
 public final class LegacyApi {
@@ -678,17 +678,17 @@ public final class LegacyApi {
 }
 ```
 
-### 18.2. `MigrationProbe.java` — caller cũ cần sửa
+### 18.2. `MigrationProbe.java` — Legacy Caller Needing Remediation
 
 ```java
 import java.util.Date;
 
 public class MigrationProbe {
     public static void main(String[] args) {
-        // API Java SE deprecated, chỉ dùng để minh họa finding.
+        // Deprecated Java SE API, used solely to demonstrate a finding.
         int legacyYear = new Date(0L).getYear();
 
-        // API ứng dụng đã marked for removal.
+        // Application API marked for removal.
         String code = LegacyApi.oldNormalize("  ORD-001  ");
 
         System.out.println("old year field = " + legacyYear);
@@ -697,11 +697,11 @@ public class MigrationProbe {
 }
 ```
 
-`Date.getYear()` là **API Java SE đã deprecated**, có semantics kiểu năm trừ 1900 và dùng local timezone. Nó không phải cách lấy năm lịch trong code mới. `LegacyApi.oldNormalize()` là **API custom** và được đánh dấu `forRemoval=true`.
+`Date.getYear()` is a **deprecated Java SE API** with year-minus-1900 semantics using the local timezone. It is not the way to obtain calendar years in new code. `LegacyApi.oldNormalize()` is a **custom API** marked `forRemoval=true`.
 
-### 18.3. Biên dịch và đọc warnings
+### 18.3. Compiling and Reading Warnings
 
-Đặt hai file trong cùng một thư mục demo không có `package` rồi chạy:
+Place both files in a package-less demo directory and run:
 
 ```shell
 javac --release 27 \
@@ -710,7 +710,7 @@ javac --release 27 \
   LegacyApi.java MigrationProbe.java
 ```
 
-Trên JDK 27, dự kiến nhận **warning** về `Date.getYear()` và về `LegacyApi.oldNormalize()`. Category/wording chính xác phụ thuộc JDK output; thông thường có:
+On JDK 27, expect **warnings** for `Date.getYear()` and `LegacyApi.oldNormalize()`. Exact categories/wording depend on JDK output; typically:
 
 ```text
 warning: [deprecation] getYear() in Date has been deprecated
@@ -718,9 +718,9 @@ warning: [removal] oldNormalize(String) in LegacyApi
          has been deprecated and marked for removal
 ```
 
-Đây là **đầu ra rút gọn minh họa**, không phải log đã chạy hoặc xác nhận số dòng warning. Không dùng `-Werror:removal` ở bước đầu nếu mục tiêu là **thu thập** warnings: cờ đó cố ý biến warning thứ hai thành compile failure.
+This is **illustrative abbreviated output**, not an executed log or verified line count. Do not add `-Werror:removal` on the first pass when the goal is **collecting** warnings: that flag intentionally turns the second warning into a compile failure.
 
-### 18.4. Quét bytecode sau compile
+### 18.4. Scanning Bytecode After Compilation
 
 ```shell
 jdeps -summary out
@@ -729,18 +729,18 @@ jdeprscan --release 27 out
 jdeprscan --release 27 --for-removal out
 ```
 
-Diễn giải đúng:
+Proper interpretation:
 
-- `jdeps -summary out` cho biết dependencies có thể nhận diện, thường có `java.base`.
-- `jdeps --jdk-internals out` **không bắt buộc có finding**, vì ví dụ dùng public Java SE API chứ không dùng JDK internals.
-- `jdeprscan --release 27 out` có thể tìm lời gọi **`Date.getYear()`**.
-- `jdeprscan --release 27 --for-removal out` **không phải** cách liệt kê mọi API custom `forRemoval=true`. Nó chỉ tập trung các API Java SE có trạng thái tương ứng.
+- `jdeps -summary out` shows identifiable dependencies, typically including `java.base`.
+- `jdeps --jdk-internals out` **need not report findings**, as the example uses public Java SE APIs rather than JDK internals.
+- `jdeprscan --release 27 out` can find the call to **`Date.getYear()`**.
+- `jdeprscan --release 27 --for-removal out` **is not** a way to list custom `forRemoval=true` APIs. It focuses only on Java SE APIs with that status.
 
-Nếu `jdeprscan` không resolve được dependency nào đó, phải xem lỗi classpath thay vì tin kết quả quét là đầy đủ.
+If `jdeprscan` fails to resolve any dependency, investigate classpath errors rather than assuming the scan is complete.
 
-### 18.5. Sửa source bằng public API hiện hành
+### 18.5. Fixing Source with Current Public APIs
 
-Chuyển code về:
+Refactor the code to:
 
 ```java
 import java.time.Instant;
@@ -748,7 +748,7 @@ import java.time.ZoneId;
 
 public class MigrationProbe {
     public static void main(String[] args) {
-        // Chọn timezone theo hợp đồng ứng dụng.
+        // Choose timezone per application contract.
         int calendarYear = Instant.ofEpochMilli(0L)
                 .atZone(ZoneId.systemDefault())
                 .getYear();
@@ -761,9 +761,9 @@ public class MigrationProbe {
 }
 ```
 
-Mã thay thế dùng **`java.time`** và API custom `normalize` còn được hỗ trợ. Lưu ý `Date.getYear()` trả **năm trừ 1900**, còn `ZonedDateTime.getYear()` trả **năm dương lịch đầy đủ**; đó là **thay đổi semantics có chủ đích**, không phải phép thay thế giữ nguyên mọi giá trị số. Khi nâng cấp thật phải xác định hợp đồng dữ liệu đầu ra và timezone trước khi thay.
+The replacement uses **`java.time`** and the still-supported custom `normalize` API. Note that `Date.getYear()` returns **year minus 1900**, whereas `ZonedDateTime.getYear()` returns the **full calendar year**; that is an **intentional semantic change**, not a value-preserving swap. During a real upgrade, verify the output data contract and timezone before switching.
 
-Chạy lại:
+Re-run:
 
 ```shell
 javac --release 27 -Xlint:deprecation,removal -Werror:removal \
@@ -772,16 +772,16 @@ javac --release 27 -Xlint:deprecation,removal -Werror:removal \
 jdeprscan --release 27 out
 ```
 
-Nếu không còn lời gọi deprecated trong những class files được quét, `jdeprscan` có thể không in finding tương ứng. Nếu artifact `out` còn các class files **cũ** từ lần compile khác, kết quả có thể bị nhiễm; phải dùng output sạch/cách ly cho mỗi build.
+Once no deprecated calls remain in the scanned class files, `jdeprscan` may print no corresponding findings. If `out` still contains **stale** class files from a prior build, results can be polluted; always use a clean, isolated output directory per build.
 
-**Hạn chế ví dụ:** không có JUnit hoặc regression tests; code chỉ minh họa cơ chế phát hiện. Một dự án thực tế cần thêm tests bảo đảm logic đổi sang `java.time` đúng timezone/business semantics.
+**Example limitation:** no JUnit or regression tests are included; the code illustrates only the detection mechanism. A real project must add tests ensuring the `java.time` migration matches timezone and business semantics.
 
-## 19. Đưa warnings vào Gradle mà không phụ thuộc thao tác thủ công
+## 19. Integrating Warnings into Gradle Without Manual Steps
 
-Trong dự án dùng Gradle với Kotlin DSL, có thể cấu hình compiler tasks để những warnings quan trọng xuất hiện nhất quán ở developer/CI:
+In a Gradle project using Kotlin DSL, compiler tasks can enforce consistent warnings across developers and CI:
 
 ```kotlin
-// Ví dụ trong build.gradle.kts.
+// Example inside build.gradle.kts.
 plugins {
     java
 }
@@ -802,11 +802,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`JavaCompile` ở đây là task type của Gradle Java plugin. Java toolchain giúp xác định JDK compiler; `options.release` chọn release target. Nếu một thư viện còn cam kết hỗ trợ Java 21, **không** đặt `release=27` chỉ vì môi trường CI dùng JDK 27; cần giữ target thấp phù hợp.
+`JavaCompile` is the task type from the Gradle Java plugin. The Java toolchain selects the compiler JDK; `options.release` sets the release target. If a library still promises Java 21 support, **do not** set `release=27` simply because CI runs JDK 27; keep the appropriate lower target.
 
-### 19.1. Khi đã sạch warnings marked for removal
+### 19.1. Once Clean of Warnings Marked for Removal
 
-Có thể thêm:
+You can add:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -814,17 +814,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Đây là cấu hình **bổ sung**, không phải một file Gradle hoàn chỉnh. Trước khi bật, xác minh Gradle, Kotlin DSL plugin, Java toolchain và annotation processors thực tế tương thích JDK 27. `-Werror:removal` thuộc compiler JDK 27; nếu build còn dùng compiler JDK cũ không hỗ trợ cú pháp đó, phải điều chỉnh chiến lược phù hợp.
+This is an **incremental snippet**, not a complete Gradle build file. Before enabling it, confirm Gradle, the Kotlin DSL plugin, Java toolchains, and annotation processors are compatible with JDK 27. `-Werror:removal` belongs to the JDK 27 compiler; if a build still uses an older JDK compiler lacking that flag syntax, adjust the strategy accordingly.
 
-### 19.2. Warnings của `main` và `test`
+### 19.2. Warnings in `main` and `test`
 
-`tasks.withType<JavaCompile>()` có thể cấu hình nhiều source sets, bao gồm `main` và `test`. Test code cũng có thể còn gọi deprecated APIs hoặc dùng unchecked casts. Tuy nhiên, áp chính sách build fail cho tests có third-party test framework cũ có thể dẫn tới khối lượng remediation riêng; hãy lên kế hoạch thay dependencies/testing libraries trước khi siết toàn bộ.
+`tasks.withType<JavaCompile>()` configures multiple source sets, including `main` and `test`. Test code may also invoke deprecated APIs or use unchecked casts. However, failing builds on tests using older third-party test frameworks can create a separate remediation backlog; plan dependency/test-library upgrades before enforcing strict checks everywhere.
 
-Không dùng một thao tác `./gradlew clean build` để chỉ “quét” mà bỏ qua việc nó có thể chạy processors, tests hoặc nhiệm vụ ghi output theo cấu hình dự án. Trong quy trình thực tế, CI owner chọn các tasks cần chạy và cô lập artifacts; trong bài viết này chỉ mô tả cấu hình.
+Do not run `./gradlew clean build` merely to "scan" while overlooking that it may invoke processors, tests, or output-writing tasks per project setup. In practice, CI owners choose which tasks run and isolate artifacts; this article describes configuration only.
 
-## 20. Cấu hình Maven Compiler Plugin cho migration
+## 20. Configuring Maven Compiler Plugin for Migration
 
-Với Maven, cấu hình compiler theo mục tiêu chạy trên Java 27:
+With Maven, configure the compiler for targeting Java 27:
 
 ```xml
 <properties>
@@ -848,9 +848,9 @@ Với Maven, cấu hình compiler theo mục tiêu chạy trên Java 27:
 </build>
 ```
 
-Đây là **mảnh cấu hình `pom.xml`**, không phải file Maven đầy đủ và không phải tuyên bố plugin version 3.14.1 là bản mới nhất. Sử dụng phiên bản được tổ chức kiểm chứng với toolchain và build setup, đồng thời có dependency management thích hợp.
+This is a **`pom.xml` snippet**, not a complete Maven file and not a claim that plugin version 3.14.1 is the latest. Use a version validated by your organization against your toolchain and build setup, with proper dependency management.
 
-Khi đã sửa những API for removal và muốn fail build do hồi quy:
+Once for-removal APIs are resolved and you want regressions to fail the build:
 
 ```xml
 <compilerArgs>
@@ -859,63 +859,63 @@ Khi đã sửa những API for removal và muốn fail build do hồi quy:
 </compilerArgs>
 ```
 
-### 20.1. Không sao chép `release=27` vào một thư viện cần Java thấp hơn
+### 20.1. Do Not Copy `release=27` into a Library Supporting Older Java
 
-Maven compiler có thể chạy dưới JDK 27 nhưng vẫn tạo artifact cho Java 21 bằng `<release>21</release>` khi release được compiler hỗ trợ. Cần test artifact trên JDK 21 thật để bảo đảm runtime compatibility.
+Maven compiler can run under JDK 27 while still producing Java 21 artifacts via `<release>21</release>` when supported by the compiler. Test the artifact on a real JDK 21 to ensure runtime compatibility.
 
-Với mã modular, reflection hoặc annotation processing, cấu hình compiler/path phải tương ứng với source sets/module boundaries thực tế. Các commands của `jdeps`/`jdeprscan` là **bước phân tích artifact bổ sung**, không tự động xuất hiện chỉ vì Maven compiler bật `-Xlint`.
+With modular code, reflection, or annotation processing, compiler/path configurations must match real source sets and module boundaries. `jdeps`/`jdeprscan` commands are **additional artifact-analysis steps** and do not run automatically just because Maven compiler enables `-Xlint`.
 
-## 21. Đọc findings theo owner và mức độ ưu tiên
+## 21. Triaging Findings by Owner and Priority
 
-Một báo cáo nâng cấp có giá trị khi chuyển thành **danh sách công việc có thể xử lý**, không chỉ lưu log dài.
+An upgrade report adds value only when turned into an **actionable backlog**, not left as a long log file.
 
-Mẫu bảng triage:
+Sample triage table:
 
-| Artifact/class | Công cụ | Loại finding | Owner | Hành động |
+| Artifact/class | Tool | Finding Type | Owner | Action |
 | --- | --- | --- | --- | --- |
-| `app.jar / LegacyCodec` | `jdeps --jdk-internals` | JDK internal dependency | Application team | Thay public API hoặc nâng dependency |
-| `app.jar / LegacyConsumer` | `jdeprscan` | Java SE deprecated method | Application team | Sửa code và regression test |
-| `lib/payment-sdk.jar` | `jdeprscan --for-removal` | Java SE API for removal | Vendor/dependency team | Nâng SDK, theo dõi thời hạn |
-| `app.jar / FileExporter` | `javac -Xlint:unchecked` | Unchecked conversion | Application team | Dùng generics/type validation |
-| `app.jar` | `jdeps --missing-deps` | Dependency missing | Build/release team | Sửa packaging/resolution |
-| `test plugin` | Runtime smoke test | Deep reflection blocked | Framework team | Nâng framework hoặc cấu hình mở package có kiểm soát |
+| `app.jar / LegacyCodec` | `jdeps --jdk-internals` | JDK internal dependency | Application team | Switch to public API or upgrade dependency |
+| `app.jar / LegacyConsumer` | `jdeprscan` | Java SE deprecated method | Application team | Fix code and add regression test |
+| `lib/payment-sdk.jar` | `jdeprscan --for-removal` | Java SE API for removal | Vendor/dependency team | Upgrade SDK, track removal timeline |
+| `app.jar / FileExporter` | `javac -Xlint:unchecked` | Unchecked conversion | Application team | Use generics/type validation |
+| `app.jar` | `jdeps --missing-deps` | Missing dependency | Build/release team | Fix packaging/resolution |
+| `test plugin` | Runtime smoke test | Deep reflection blocked | Framework team | Upgrade framework or configure scoped package opens |
 
-Đây là **các loại finding giả định**, không phải kết quả quét workspace hiện tại. Cần lưu thêm source location, dependency version, JDK build, severity, remediation PR và trạng thái test.
+These are **hypothetical finding types**, not scan results from the current workspace. Also record source location, dependency version, JDK build, severity, remediation PR, and test status.
 
-### 21.1. Nhóm ưu tiên gợi ý
+### 21.1. Suggested Priority Tiers
 
-- **P0 – Không thể chạy/build hoặc rủi ro bảo mật trực tiếp:** class/method đã bị removed, missing dependency critical, module resolution failure, third-party driver không thể hoạt động.
-- **P1 – Có khả năng bị chặn trong release tương lai hoặc không có hợp đồng ổn định:** Java SE `forRemoval=true`, JDK internal API, illegal deep reflection và runtime flags tạm.
-- **P2 – Deprecated nhưng chưa có lịch removal rõ:** có replacement đã được hỗ trợ; cần kế hoạch migration và regression tests.
-- **P3 – Cảnh báo chất lượng bổ sung:** unchecked/rawtypes/suppression không có căn cứ hoặc code chưa chuẩn hóa, xử lý theo ownership và rủi ro.
+- **P0 – Cannot run/build or direct security risk:** removed class/method, critical missing dependency, module resolution failure, non-functional third-party driver.
+- **P1 – Likely blocked in future releases or lacking a stable contract:** Java SE `forRemoval=true`, JDK internal APIs, illegal deep reflection, and temporary runtime flags.
+- **P2 – Deprecated without clear removal schedule:** supported replacement exists; needs migration plan and regression tests.
+- **P3 – Additional quality warnings:** `unchecked`/`rawtypes`/unjustified suppressions or non-standard code, handled by ownership and risk.
 
-Mức độ **không phải luật cố định**. Ví dụ một deprecated API đang gây lỗi bảo mật có thể là P0; một internal API chỉ có trong thư viện dev-only ít rủi ro hơn internal API nằm trên critical production path.
+Severity is **not a rigid rule**. For example, a deprecated API causing a security flaw may be P0; an internal API used solely in a dev-only tool carries less risk than one on a critical production path.
 
-### 21.2. Tách findings mới và tồn đọng
+### 21.2. Separating New Findings from Existing Backlog
 
-Trong codebase lớn:
+In large codebases:
 
-1. Lưu **baseline report** có ghi timestamp, JDK build và artifact checksum.
-2. Cho phép một số findings cũ có issue/owner và thời hạn được giải quyết.
-3. **Không chấp nhận findings mới** ở nhóm rủi ro đã được khóa policy.
-4. Giảm baseline qua từng iteration thay vì phải xử lý tất cả ở một commit.
+1. Save a **baseline report** with timestamp, JDK build, and artifact checksum.
+2. Allow selected legacy findings with tracked issues/owners and deadlines to be resolved over time.
+3. **Reject new findings** in policy-locked risk categories.
+4. Burn down the baseline iteratively rather than fixing everything in a single commit.
 
-Không tạo “baseline sạch” bằng cách xóa báo cáo lỗi resolve hoặc bỏ đi mọi dòng deprecation không phân loại.
+Never manufacture a "clean baseline" by deleting resolution-error reports or stripping unclassified deprecation lines.
 
-## 22. Strong encapsulation và reflection: khoảng trống giữa các công cụ
+## 22. Strong Encapsulation and Reflection: Gaps Between Tools
 
-Java Platform Module System áp dụng ranh giới **module readability, exports và opens**. Những vấn đề nâng cấp có thể phát sinh khi framework/test library muốn truy cập private field hoặc method bằng reflection.
+The Java Platform Module System enforces boundaries via **module readability, `exports`, and `opens`**. Upgrade issues arise when frameworks or test libraries attempt reflective access to private fields or methods.
 
-Ví dụ runtime có thể báo:
+Runtime may report, for example:
 
 ```text
 java.lang.reflect.InaccessibleObjectException:
 Unable to make field ... accessible: module ... does not "opens ..."
 ```
 
-`jdeps --jdk-internals` có ích với static references, nhưng **không đảm bảo** phát hiện mọi trường hợp reflection từ tên class/method được dựng động. `jdeprscan` cũng không kiểm tra quyền mở module, còn `javac` chỉ nhìn thấy một phần vấn đề access ở compile time.
+`jdeps --jdk-internals` helps with static references, but **cannot guarantee** detecting reflection built dynamically from class/method name strings. `jdeprscan` does not check module openness either, and `javac` sees only compile-time access boundaries.
 
-### 22.1. Phân biệt `exports` và `opens`
+### 22.1. Distinguishing `exports` and `opens`
 
 ```java
 module com.example.orders {
@@ -924,47 +924,47 @@ module com.example.orders {
 }
 ```
 
-- `exports` cho phép truy cập **public types/members** từ module đọc tương ứng theo các quy tắc Java.
-- `opens` cho phép **deep reflection** vào package ở runtime theo scope đã khai báo.
-- Hai mục đích khác nhau; không giải quyết nhu cầu deep reflection chỉ bằng `exports`.
-- Nếu `com.example.serializer` chưa được resolve hoặc không đúng module name, cấu hình thực tế cần được kiểm tra.
+- `exports` permits access to **public types/members** from reading modules per Java rules.
+- `opens` permits **deep reflection** into the package at runtime within the declared scope.
+- They serve distinct purposes; `exports` alone does not satisfy deep-reflection needs.
+- If `com.example.serializer` is unresolved or misnamed, inspect the actual module configuration.
 
-`--add-opens` và `--add-exports` trên command line có thể hữu ích khi **chẩn đoán hoặc chuyển tiếp** ở một hệ thống legacy, nhưng không nên tồn tại vô thời hạn chỉ vì “cho chạy”. Ưu tiên nâng framework/driver/serialization library và dùng public APIs/JPMS declarations phù hợp.
+Command-line `--add-opens` and `--add-exports` can assist during **diagnosis or transition** in legacy systems, but should not persist indefinitely merely "to keep it running." Prefer upgrading frameworks/drivers/serializers and using public APIs or proper JPMS declarations.
 
-### 22.2. Một external library chưa hỗ trợ Java 27
+### 22.2. When an External Library Does Not Yet Support Java 27
 
-Nếu thư viện bị build bằng bytecode version cũ, nó **không tự động bất tương thích** với Java 27. Nhưng thư viện có thể chứa code reflection vào nội bộ JDK, dùng agent/native integration hoặc gọi API đã removed.
+If a library was built with an older bytecode version, it is **not automatically incompatible** with Java 27. However, it may contain reflection into JDK internals, use agents/native integration, or call removed APIs.
 
-Vì thế:
+Therefore:
 
-1. Xem **release notes** và phiên bản Java hỗ trợ từ nhà cung cấp.
-2. Quét artifact với `jdeps`/`jdeprscan` trong phạm vi có dependencies.
-3. Chạy các **code paths thực tế** của thư viện trên JDK 27.
-4. Nâng lên phiên bản hỗ trợ hoặc có kế hoạch thay thế.
+1. Read **release notes** and vendor-supported Java versions.
+2. Scan the artifact with `jdeps`/`jdeprscan` alongside its dependencies.
+3. Execute the library's **actual code paths** on JDK 27.
+4. Upgrade to a supported release or plan a replacement.
 
-Không đổi thư viện chỉ vì “nó được build bằng Java 8”; quyết định phải dựa trên năng lực thực tế và hỗ trợ của vendor.
+Do not replace a library just because "it was built with Java 8"; base decisions on actual runtime behavior and vendor support.
 
-## 23. Những loại thay đổi ngoài phạm vi ba công cụ
+## 23. Changes Outside the Scope of the Three Tools
 
-Khi nâng cấp JDK, có thể phải xem thêm:
+When upgrading the JDK, also inspect:
 
-| Loại thay đổi | Vì sao ba công cụ không đủ | Cách xác minh |
+| Change Type | Why the Three Tools Are Insufficient | How to Verify |
 | --- | --- | --- |
-| **TLS/certificates** | Truststore, providers và ciphers có thể thay đổi | Integration test kết nối thật, kiểm tra TLS configuration |
-| **Serialization** | Binary compatibility không chứng minh data format và schema đúng | Test đọc/ghi dữ liệu cũ |
-| **Time zone / locale** | TZDB và định dạng có thể đổi ngoài source | Test nghiệp vụ với fixed clock/timezones |
-| **Reflection/plugin loading** | Tham chiếu class bằng `String`, service config | Runtime startup và plugin discovery test |
-| **Native/JNI/FFM** | Liên quan native binaries, ABI, quyền/native access | Kiểm tra vendor support và chạy trên OS/arch mục tiêu |
-| **Agents/profilers/instrumentation** | Tác động runtime/class loading không hiện đầy đủ trong bytecode ứng dụng | Test cùng agent và flags production |
-| **Performance/GC** | Một ứng dụng đúng API vẫn có thể đổi latency/throughput | Performance baseline + load test |
-| **Removed JVM launch flags** | Compiler/scanners không chạy command-line runtime production | Kiểm tra actual launch flags với Java 27 |
-| **Service configuration** | Runtime image có thể thiếu tài nguyên/provider | Smoke test deploy image thật |
+| **TLS/certificates** | Truststores, providers, and ciphers may change | Integration tests with real connections; check TLS configs |
+| **Serialization** | Binary compatibility does not prove data format and schema correctness | Read/write tests against legacy data |
+| **Time zone / locale** | TZDB and formats can shift outside source code | Business tests with fixed clocks/timezones |
+| **Reflection/plugin loading** | Class references via `String`, service configs | Runtime startup and plugin discovery tests |
+| **Native/JNI/FFM** | Involves native binaries, ABI, native-access rights | Verify vendor support and run on target OS/arch |
+| **Agents/profilers/instrumentation** | Runtime/class-loading effects not fully visible in app bytecode | Test with production agents and flags |
+| **Performance/GC** | API-correct apps may still shift latency/throughput | Performance baseline + load tests |
+| **Removed JVM launch flags** | Compilers/scanners do not run production launch commands | Validate actual launch flags with Java 27 |
+| **Service configuration** | Runtime images may omit resources/providers | Smoke test the real deployable image |
 
-Nên đọc **JDK 27 Migration Guide** cho những thay đổi phiên bản/flags liên quan, đồng thời theo dõi các dependencies và sự khác nhau giữa JDK distribution thực tế.
+Consult the **JDK 27 Migration Guide** for relevant release/flag changes while monitoring dependencies and differences across actual JDK distributions.
 
-## 24. CI pipeline gợi ý cho dự án Java 27
+## 24. Recommended CI Pipeline for Java 27 Projects
 
-Một pipeline phân tích cần tách **compile source** và **scan artifact sau compile**:
+An analysis pipeline should separate **source compilation** from **post-compile artifact scanning**:
 
 ```text
 1. Resolve exact JDK 27 + dependency versions
@@ -982,7 +982,7 @@ Một pipeline phân tích cần tách **compile source** và **scan artifact sa
       |            |                |
       +------------+----------------+
                    |
-5. Normalize findings + decide CI gates
+5. Normalize findings + evaluate CI gates
                    |
 6. Unit/integration/smoke/security tests
                    |
@@ -991,170 +991,170 @@ Một pipeline phân tích cần tách **compile source** và **scan artifact sa
 8. Release approval / canary / rollback plan
 ```
 
-### 24.1. Những gì cần lưu lại
+### 24.1. What to Archive
 
-- JDK vendor, version và build ID.
-- Artifact name/version/hash, source commit, build tool versions.
-- Dependency graph và đường dẫn classpath/module path đã dùng.
-- Lệnh thực hiện, stdout/stderr và exit status từ `javac`, `jdeps`, `jdeprscan`.
-- Những lỗi `cannot find class` hoặc `missing-deps` chưa xử lý.
-- Danh sách findings đã phân loại theo **owner, severity và phương án sửa**.
-- Kết quả regression/integration tests và thời điểm chạy trên JDK 27.
+- JDK vendor, version, and build ID.
+- Artifact name/version/hash, source commit, and build-tool versions.
+- Dependency graph and classpath/module path used.
+- Executed commands, stdout/stderr, and exit statuses from `javac`, `jdeps`, `jdeprscan`.
+- Unresolved `cannot find class` or `missing-deps` errors.
+- Categorized findings list with **owner, severity, and remediation plan**.
+- Regression/integration test results and timestamp on JDK 27.
 
-**Không giả định exit code bằng 0 từ một lệnh scan nghĩa là “không có finding cần sửa”.** Nhiều scanner có thể chạy thành công và **in các phát hiện** mà không xem đó là lỗi thực thi tool. Cổng CI nên dựa trên reports đã phân loại và kiểm tra scan completeness, không chỉ dựa vào exit code.
+**Do not assume a zero exit code from a scan command means "no findings to fix."** Many scanners exit successfully while **printing findings**, rather than treating findings as tool execution failures. CI gates should inspect parsed reports and verify scan completeness, not rely solely on exit codes.
 
-### 24.2. Khi nào dùng `-Werror` trong CI?
+### 24.2. When to Use `-Werror` in CI?
 
-Sau khi đã ổn định baseline, có thể chặn việc **bổ sung call sites mới** tới API for removal trong source. Nhưng với dependencies đã compile, `-Werror` không thay thế được `jdeprscan`. Với runtime behavior và reflection, cả hai đều không thay thế smoke/integration tests.
+Once a baseline is stable, you can block **new call sites** to for-removal APIs in source. Yet for precompiled dependencies, `-Werror` cannot replace `jdeprscan`. And for runtime behavior and reflection, neither replaces smoke/integration tests.
 
-Không cho cảnh báo “có API deprecated trong thư viện vendor” tự động trở thành lý do **tắt compiler checks cho toàn bộ source**. Mỗi loại finding cần owner và cách xử lý riêng.
+Never let a warning about "deprecated APIs in a vendor library" become an excuse to **disable compiler checks across your entire source**. Each finding category needs its own owner and resolution path.
 
-## 25. Gặp lỗi khi chạy công cụ: bảng chẩn đoán
+## 25. Troubleshooting Tool Runs: Diagnostic Table
 
-| Triệu chứng | Khả năng nguyên nhân | Điều cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Shell báo `jdeps: command not found` | Đang dùng runtime tối giản, PATH không chứa JDK `bin` | Kiểm tra JDK installation và `JAVA_HOME` |
-| `jdeprscan` không nhận `--release 27` | Executable đang chạy thuộc JDK cũ hoặc phiên bản công cụ khác | `jdeprscan --version`, `jdeprscan --help` |
-| `jdeps` báo missing dependency | Classpath/module path không đầy đủ, artifact thiếu JAR | Resolve runtime dependency graph đúng version |
-| `jdeprscan` báo `cannot find class` | Thiếu classes dùng để resolve input | Bổ sung `--class-path`, không bỏ warning |
-| `jdeps --jdk-internals` không in findings | Có thể không có static references tới internal API, **hoặc có dynamic access** | Smoke tests, reflection/native review |
-| `jdeprscan` không thấy custom `@Deprecated` của thư viện | Công cụ chỉ quét deprecated **Java SE** APIs | Dùng `javac -Xlint:deprecation`, inventory thư viện |
-| `javac` fail với `--release 21` dù chạy JDK 27 | Dùng API hoặc cú pháp không có trong Java 21 | Chọn target đúng hợp đồng; sửa source |
-| `javac -Werror` làm nhiều modules thất bại | Baseline warnings chưa được xử lý | Triage, staged gates và owner rõ ràng |
-| Error `UnsupportedClassVersionError` ở runtime cũ | Class files được compile cho JDK mới hơn runtime | Dùng `--release` phù hợp và test runtime cũ |
-| `InaccessibleObjectException` khi chạy | Framework/reflection bị strong encapsulation chặn | Nâng library, điều chỉnh `opens` có kiểm soát |
-| `NoClassDefFoundError` dù `jdeps` không thấy vấn đề | Class được nạp động, classpath khác giữa scan và runtime | So runtime artifact, service configuration, loader |
-| Warning biến mất sau `@SuppressWarnings` | Chỉ tắt cảnh báo, chưa loại rủi ro | Review từng suppression và regression tests |
-| Scan JAR không phản ánh runtime Java 27 | Đang chọn sai `--multi-release` view, artifact stale | Dùng artifact mới, chọn đúng release view |
-| JAR là executable/fat JAR đặc thù | Nested archives có thể không được công cụ duyệt như classpath chạy thực | Extract/chuẩn bị input an toàn theo packaging, quét artifacts riêng |
+| Shell reports `jdeps: command not found` | Minimal runtime in use; PATH lacks JDK `bin` | Check JDK installation and `JAVA_HOME` |
+| `jdeprscan` rejects `--release 27` | Executable belongs to an older JDK or different tool version | `jdeprscan --version`, `jdeprscan --help` |
+| `jdeps` reports missing dependency | Incomplete classpath/module path; artifact missing JAR | Resolve exact runtime dependency graph |
+| `jdeprscan` reports `cannot find class` | Missing classes needed to resolve input | Add `--class-path`; do not ignore warning |
+| `jdeps --jdk-internals` prints no findings | May have no static internal references, **or uses dynamic access** | Smoke tests, reflection/native review |
+| `jdeprscan` misses custom library `@Deprecated` | Tool scans only deprecated **Java SE** APIs | Use `javac -Xlint:deprecation` and library inventory |
+| `javac` fails with `--release 21` on JDK 27 | Code uses post-Java-21 APIs or syntax | Pick contract-aligned target; refactor source |
+| `javac -Werror` fails many modules | Unresolved baseline warnings | Triage, staged gates, and clear owners |
+| `UnsupportedClassVersionError` on old runtime | Class files compiled for newer JDK than runtime | Use matching `--release` and test old runtime |
+| `InaccessibleObjectException` at runtime | Framework/reflection blocked by strong encapsulation | Upgrade library; configure scoped `opens` |
+| `NoClassDefFoundError` despite clean `jdeps` | Dynamically loaded class; scan vs. runtime classpath mismatch | Compare runtime artifacts, service configs, loaders |
+| Warning vanishes after `@SuppressWarnings` | Silenced warning without removing risk | Review each suppression and regression tests |
+| JAR scan misrepresents Java 27 runtime | Wrong `--multi-release` view or stale artifact | Use fresh artifact and matching release view |
+| Special executable/fat JAR | Nested archives may not be traversed like runtime classpath | Extract/prepare inputs safely per packaging; scan artifacts individually |
 
-**Không ngắt mọi phân tích ngay khi có một warning:** hãy lưu các findings có thể đọc được, đồng thời đánh dấu **độ đầy đủ** của lần scan. Một báo cáo có lỗi resolve là **chưa hoàn tất**, không phải “zero findings”.
+**Never abort all analysis on the first warning:** capture all readable findings while flagging the **completeness** of the scan. A report with resolution errors is **incomplete**, not "zero findings."
 
-### 25.1. Không trộn output của JDK khác nhau
+### 25.1. Do Not Mix Outputs from Different JDKs
 
-Nếu `java` chạy bằng JDK 27 nhưng `jdeps` từ JDK 21 được tìm thấy trước trong PATH, báo cáo có thể sử dụng tập platform modules và capabilities không khớp JDK đích. Trong CI hãy pin **tuyệt đối phiên bản công cụ** thông qua toolchain/container image đã quản trị.
+If `java` runs from JDK 27 while `jdeps` from JDK 21 appears earlier in `PATH`, reports may reflect platform modules and capabilities mismatched with the target JDK. In CI, **strictly pin tool versions** via managed toolchains or container images.
 
-### 25.2. Không mất thời gian sửa “false positive” khi chưa đọc contract
+### 25.2. Do Not Waste Time Fixing "False Positives" Before Reading Contracts
 
-Một API deprecated có thể vẫn cần duy trì tạm thời vì yêu cầu tương thích của khách hàng. Trước khi sửa:
+A deprecated API may still need temporary retention due to client compatibility requirements. Before changing it:
 
-1. Đọc Javadoc/`@Deprecated` và lời khuyên thay thế.
-2. Kiểm tra semantics cũ và mới, kể cả timezone, charset, concurrency, exception behavior.
-3. Xem các callers, serialized data và giao thức công khai.
-4. Tạo regression tests cho tình huống đặc biệt trước khi thay implementation.
+1. Read the Javadoc/`@Deprecated` note and suggested replacement.
+2. Compare old and new semantics, including timezone, charset, concurrency, and exception behavior.
+3. Inspect callers, serialized data, and public protocols.
+4. Write regression tests for edge cases before swapping implementations.
 
-Không thay `Date.getYear()` bằng `LocalDate.now().getYear()` một cách máy móc nếu chương trình đang xử lý **timestamp trong dữ liệu lịch sử**; phải chuyển đúng thời điểm và múi giờ như ví dụ mục 18.
+Do not mechanically replace `Date.getYear()` with `LocalDate.now().getYear()` if code processes **historical timestamps**; convert the exact instant and timezone as shown in Section 18.
 
-## 26. Quy trình nâng cấp theo đợt: từ baseline tới rollout Java 27
+## 26. Phased Upgrade Workflow: From Baseline to Java 27 Rollout
 
-Một dự án có nhiều services và thư viện không nhất thiết nên chuyển tất cả cùng một lúc:
+A project with multiple services and libraries need not migrate everything at once:
 
-### Giai đoạn A — Inventory và phạm vi
+### Phase A — Inventory and Scope
 
-Xác định:
+Identify:
 
-- JDK source/target/runtime đang dùng ở local, CI, container và production.
-- Nhóm thư viện quan trọng: framework, JDBC drivers, agents, serializers, security providers.
-- Artifacts thực sự deploy, kể cả plugins, shaded JARs và các JAR tải động.
-- Các flags/module overrides đang dùng để mở quyền truy cập.
+- Source/target/runtime JDKs used locally, in CI, containers, and production.
+- Critical library groups: frameworks, JDBC drivers, agents, serializers, security providers.
+- Actually deployed artifacts, including plugins, shaded JARs, and dynamically loaded JARs.
+- Flags/module overrides currently opening access.
 
-### Giai đoạn B — Static analysis và build
+### Phase B — Static Analysis and Build
 
-1. Build lại source bằng JDK 27, giữ `--release` theo cam kết runtime.
-2. Bật `-Xlint:deprecation,removal,unchecked,rawtypes`.
-3. Quét JAR/class outputs bằng `jdeps --jdk-internals` và `--missing-deps`.
-4. Quét Java SE deprecated usages bằng `jdeprscan --release 27`, sau đó lọc `--for-removal`.
-5. Quét dependencies ngoài JDK theo release notes và advisory sources phù hợp.
+1. Rebuild source with JDK 27, keeping `--release` aligned with runtime commitments.
+2. Enable `-Xlint:deprecation,removal,unchecked,rawtypes`.
+3. Scan JAR/class outputs with `jdeps --jdk-internals` and `--missing-deps`.
+4. Scan Java SE deprecated usages with `jdeprscan --release 27`, then filter with `--for-removal`.
+5. Audit non-JDK dependencies using release notes and appropriate advisory feeds.
 
-### Giai đoạn C — Remediation
+### Phase C — Remediation
 
-Ưu tiên **unblock build/runtime**, rồi xử lý những API for-removal, internals và thư viện không còn hỗ trợ, sau đó giảm warnings còn lại. Mỗi thay đổi có regression tests. Nếu cần workaround module tạm, ghi lý do, owner và mục tiêu loại bỏ.
+Prioritize **unblocking builds/runtimes**, then address for-removal APIs, internals, and unsupported libraries, and finally reduce remaining warnings. Back every change with regression tests. If temporary module workarounds are needed, log rationale, owner, and removal target.
 
-### Giai đoạn D — Runtime verification
+### Phase D — Runtime Verification
 
-- Unit tests và integration tests trên Java 27.
-- Startup/smoke tests trong **đúng runtime image** được phát hành.
-- Kiểm tra external services, DB, TLS, reflection và native agents.
-- So baseline hiệu năng, GC, memory và latency.
+- Unit and integration tests on Java 27.
+- Startup/smoke tests inside the **exact deployable runtime image**.
+- Verification of external services, DBs, TLS, reflection, and native agents.
+- Performance, GC, memory, and latency comparisons against baseline.
 
-### Giai đoạn E — Canary và rollback
+### Phase E — Canary and Rollback
 
-Triển khai một phần lưu lượng, giám sát SLO/errors cùng metric JVM, bảo đảm có cách rollback artifact/runtime phù hợp và không phá khả năng đọc dữ liệu/serialization khi chuyển đổi.
+Roll out to a traffic slice, monitor SLOs/errors and JVM metrics, and ensure artifact/runtime rollback works without breaking data/serialization readability during transition.
 
-Sau khi triển khai, tiếp tục theo dõi deprecations trong **các bản cập nhật dependencies**. Kết thúc một lần upgrade không có nghĩa không bao giờ xuất hiện API for-removal mới.
+Post-rollout, continue tracking deprecations across **subsequent dependency updates**. Completing one upgrade does not prevent future for-removal APIs from appearing.
 
-## 27. Những anti-pattern khi dùng công cụ migration
+## 27. Anti-Patterns When Using Migration Tools
 
-| Cách làm sai | Vì sao sai | Cách làm phù hợp |
+| Bad Practice | Why It Is Wrong | Proper Practice |
 | --- | --- | --- |
-| Chạy `jdeps` trực tiếp trên `.java` | `jdeps` phân tích bytecode | Build classes/JAR trước |
-| Quét mỗi JAR ứng dụng rồi coi toàn dependency tree sạch | Library JAR khác có thể dùng internals/deprecated | Quét dependencies quan trọng và transitive scope |
-| Dùng `jdeprscan` để tìm tất cả third-party `@Deprecated` | Chỉ Java SE API deprecations | Compiler warnings và nguồn riêng cho third-party |
-| Dùng `--list` rồi tưởng đó là danh sách API app đang gọi | `--list` không quét artifact | Scan JAR/directory riêng |
-| Bỏ qua `cannot find class` | Kết quả có thể không đầy đủ | Giải quyết classpath hoặc đánh dấu gap |
-| Chạy `jdeps --ignore-missing-deps` rồi báo “all clear” | Bỏ qua thiếu dependency | Quét cuối với dependencies đầy đủ |
-| Dùng `-source 21 -target 21` để bảo đảm API Java 21 | Không chặn API mới từ compiler JDK | Dùng `--release 21` |
-| Bật `--enable-preview` để né lỗi nâng cấp | Preview không bảo đảm compatibility | Chọn features ổn định hoặc chính sách preview riêng |
-| Thêm `-Werror` cho toàn bộ code cũ khi chưa có baseline | Pipeline bỗng fail hàng loạt, khó phân loại | Bật warnings trước, triển khai gates theo giai đoạn |
-| `@SuppressWarnings("deprecation")` mọi nơi | Che findings thay vì thay API | Suppress tối thiểu có lý do, kế hoạch sửa |
-| Cứ thấy internal thì đổi sang một `jdk.internal.*` khác | Vẫn phụ thuộc implementation | Chọn public API hỗ trợ |
-| Mở toàn bộ modules bằng `--add-opens` rồi coi đã nâng xong | Che strong encapsulation issues | Nâng library và opens có scope khi thực sự cần |
-| Coi `jdeps` không output là đã chạy tốt | Không kiểm tra dynamic loading và behavior | Integration/smoke tests |
-| Nhầm `deprecated` với `removed` | Deprecated không có nghĩa API biến mất | Xem Javadoc, removal notes và actual compiler/runtime errors |
-| Quét multi-release JAR với view không đúng | Bỏ sót bytecode chọn ở JDK 27 | `--multi-release 27` |
-| So report của JDK khác mà không ghi tool version | Findings thay đổi vì knowledge base | Pin/ghi JDK build và options |
-| Đếm số warnings làm KPI duy nhất | Mức nguy hiểm khác nhau | Phân loại rủi ro, owner và SLO/impact |
-| Không kiểm thử semantics sau thay thế API | Replacement có thể khác hành vi | Regression tests cho edge cases |
-| Quét xong nhưng không chạy runtime image thật | Runtime config/agents có thể khác CI | Smoke test trên deployable image |
-| Giữ workaround vô hạn không có owner | Tạo nợ bảo mật và vận hành | Issue, thời hạn, kế hoạch xóa |
+| Running `jdeps` directly on `.java` files | `jdeps` analyzes bytecode | Build classes/JARs first |
+| Scanning only the app JAR and assuming the whole tree is clean | Library JARs may still use internals/deprecations | Scan key dependencies and transitive scopes |
+| Using `jdeprscan` to find all third-party `@Deprecated` APIs | Covers Java SE API deprecations only | Compiler warnings and dedicated third-party checks |
+| Running `--list` and thinking it lists app calls | `--list` does not scan artifacts | Scan JARs/directories separately |
+| Ignoring `cannot find class` | Results may be incomplete | Fix classpath or flag analysis gap |
+| Running `jdeps --ignore-missing-deps` and reporting "all clear" | Ignores missing dependencies | Run final scan with full dependencies |
+| Using `-source 21 -target 21` to enforce Java 21 APIs | Fails to block newer compiler-JDK APIs | Use `--release 21` |
+| Enabling `--enable-preview` to bypass upgrade errors | Preview lacks compatibility guarantees | Use stable features or separate preview policy |
+| Adding `-Werror` across legacy code without a baseline | Pipelines fail en masse, hard to triage | Enable warnings first, phase in gates |
+| Scattering `@SuppressWarnings("deprecation")` everywhere | Hides findings instead of replacing APIs | Suppress minimally with rationale and fix plan |
+| Switching one internal API to another `jdk.internal.*` | Still implementation-dependent | Choose supported public APIs |
+| Opening all modules with `--add-opens` and calling it done | Masks strong-encapsulation debt | Upgrade libraries and scope `opens` narrowly |
+| Treating empty `jdeps` output as proof everything runs well | Misses dynamic loading and runtime behavior | Integration/smoke tests |
+| Confusing `deprecated` with `removed` | Deprecated does not mean deleted | Check Javadoc, removal notes, and actual compiler/runtime errors |
+| Scanning multi-release JARs with the wrong view | Misses JDK 27 bytecode | `--multi-release 27` |
+| Comparing reports across JDKs without logging tool version | Findings shift with tool knowledge base | Pin/log JDK build and options |
+| Using raw warning count as the sole KPI | Risk varies widely per finding | Classify by risk, owner, and SLO/impact |
+| Skipping semantic tests after API replacement | Replacements may differ behaviorally | Regression tests on edge cases |
+| Scanning without running the real runtime image | Runtime configs/agents may differ from CI | Smoke test the deployable image |
+| Keeping indefinite workarounds with no owner | Accumulates security and ops debt | Tracked issue, deadline, removal plan |
 
-## 28. Checklist rà soát trước khi tuyên bố tương thích Java 27
+## 28. Review Checklist Before Declaring Java 27 Compatibility
 
-1. **Có dùng đúng JDK 27 cho `java`, `javac`, `jdeps` và `jdeprscan` không?** Đã lưu build/version chưa?
-2. **Artifact quét là artifact sẽ deploy?** Có đủ app JAR, dependencies và các module/plugins không?
-3. **`jdeps --jdk-internals` có phát hiện unsupported internals?** Đã xác định owner và replacement?
-4. **`jdeps --missing-deps` có finding chưa resolve?** Đã kiểm tra đúng classpath/module path?
-5. **Với multi-release JAR đã chọn `--multi-release 27` phù hợp chưa?**
-6. **Đã dùng `jdeps --api-only` đúng mục đích public API, không thay cho full analysis?**
-7. **Đã quét `jdeprscan --release 27` trên compiled artifacts?** Không nhầm với compile warnings?
-8. **Đã quét riêng `jdeprscan --for-removal` để ưu tiên remediation?**
-9. **Các lỗi `cannot find class` của scanner đã được xử lý?** Báo cáo có ghi scan completeness?
-10. **Có nhớ `jdeprscan` không báo third-party deprecated APIs không?**
-11. **Compiler đã bật `-Xlint:deprecation,removal,unchecked,rawtypes` ở các source sets phù hợp chưa?**
-12. **Với source targeting Java 21/phiên bản thấp hơn, đã dùng `--release` đúng hợp đồng chưa?**
-13. **`-Werror` hoặc `-Werror:removal` đã được bật theo giai đoạn phù hợp chưa?**
-14. **Các `@SuppressWarnings` có lý do/owner và phạm vi nhỏ không?**
-15. **Đã xem release notes của framework, driver, instrumentation agent và native dependencies chưa?**
-16. **Có tests cho reflection/ServiceLoader, JNI/native path và module boundary không?**
-17. **Đã tìm và xóa hoặc quản lý có thời hạn những `--add-opens`/`--add-exports` workarounds chưa?**
-18. **Đã đọc Migration Guide và kiểm tra JVM flags startup thực tế chưa?**
-19. **Các thay thế API có regression tests về dữ liệu và semantics không?**
-20. **Tests có chạy trên runtime image/container giống production không?**
-21. **Có load/performance/security tests cho những workloads quan trọng không?**
-22. **Mọi finding đã có artifact, vị trí, mức độ, owner, trạng thái và bằng chứng xử lý chưa?**
-23. **Có lưu baseline warnings, command lines, JDK build và artifact hashes?**
-24. **Có canary/rollback plan cho đợt nâng cấp không?**
-25. **Có quy trình ngăn findings mới xuất hiện sau khi đã đạt baseline sạch không?**
+1. **Are `java`, `javac`, `jdeps`, and `jdeprscan` all from the right JDK 27?** Have build/version details been recorded?
+2. **Are scanned artifacts the exact deployable ones?** Do they include the app JAR, dependencies, modules, and plugins?
+3. **Did `jdeps --jdk-internals` reveal unsupported internals?** Are owners and replacements assigned?
+4. **Did `jdeps --missing-deps` report unresolved findings?** Were classpath and module path verified?
+5. **For multi-release JARs, was `--multi-release 27` applied appropriately?**
+6. **Was `jdeps --api-only` used only for public API inspection, not as a substitute for full analysis?**
+7. **Was `jdeprscan --release 27` run on compiled artifacts?** Not confused with compile warnings?
+8. **Was `jdeprscan --for-removal` run separately to prioritize remediation?**
+9. **Were scanner `cannot find class` errors resolved?** Does the report note scan completeness?
+10. **Is the team mindful that `jdeprscan` does not flag third-party deprecated APIs?**
+11. **Does the compiler enable `-Xlint:deprecation,removal,unchecked,rawtypes` on appropriate source sets?**
+12. **For sources targeting Java 21 or lower, is `--release` set per contract?**
+13. **Are `-Werror` or `-Werror:removal` enabled in the appropriate rollout phase?**
+14. **Do all `@SuppressWarnings` annotations have narrow scope, rationale, and owners?**
+15. **Have release notes for frameworks, drivers, instrumentation agents, and native dependencies been reviewed?**
+16. **Are there tests for reflection/`ServiceLoader`, JNI/native paths, and module boundaries?**
+17. **Have `--add-opens`/`--add-exports` workarounds been eliminated or bounded with deadlines?**
+18. **Have the Migration Guide and actual startup JVM flags been verified?**
+19. **Do API replacements have data and semantic regression tests?**
+20. **Do tests run on a production-like runtime image/container?**
+21. **Are load/performance/security tests in place for critical workloads?**
+22. **Does every finding record artifact, location, severity, owner, status, and remediation evidence?**
+23. **Are baseline warnings, command lines, JDK builds, and artifact hashes archived?**
+24. **Is there a canary/rollback plan for the upgrade?**
+25. **Is there a process preventing new findings once a clean baseline is achieved?**
 
-## 29. Tổng kết
+## 29. Summary
 
-Khi nâng cấp lên Java 27, **`jdeps`, `jdeprscan` và `javac -Xlint` giải quyết ba câu hỏi khác nhau**:
+When upgrading to Java 27, **`jdeps`, `jdeprscan`, and `javac -Xlint` answer three distinct questions**:
 
-- `jdeps` giúp biết bytecode có những **dependency edges** nào, có dùng JDK internals, thiếu classes hoặc đòi module nào. Nó không bảo đảm nhận diện mọi dynamic access.
-- `jdeprscan` giúp tìm những usages của **Java SE deprecated APIs**, với `--for-removal` để ưu tiên API có nguy cơ bị xóa. Nó không quét deprecation của mọi third-party library và không thể tự phát hiện mọi removed API.
-- `javac` giúp kiểm tra **source**, phát hiện warnings về API lifecycle, kiểu dữ liệu và các vấn đề compilation. Dùng `--release` để bảo vệ hợp đồng target, và `-Werror`/`-Werror:removal` khi đã có baseline sạch.
+- `jdeps` reveals bytecode **dependency edges**, JDK internal usage, missing classes, and required modules. It cannot guarantee catching all dynamic access.
+- `jdeprscan` locates usages of **deprecated Java SE APIs**, with `--for-removal` prioritizing deletion-risk APIs. It does not scan third-party deprecations or detect every removed API on its own.
+- `javac` validates **source code**, surfacing API lifecycle, type, and compilation warnings. Use `--release` to protect target contracts, and `-Werror`/`-Werror:removal` once a clean baseline exists.
 
-**Quy trình đúng** không kết thúc khi scanner không in warning: hãy hoàn thiện classpath/module path, xác định ownership, sửa code/đổi dependency, compile lại, re-scan và chạy tests trên đúng runtime image. Mục tiêu là **khả năng tương thích có bằng chứng**, không phải một báo cáo “0 warnings” được tạo ra bằng cách bỏ qua errors hoặc suppress mọi cảnh báo.
+**The proper workflow** does not stop when scanners print no warnings: complete the classpath/module path, assign ownership, fix code or swap dependencies, recompile, re-scan, and run tests on the real runtime image. The goal is **evidenced compatibility**, not a "0 warnings" report produced by ignoring errors or suppressing every warning.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — các chế độ phân tích class/module/JAR, `--jdk-internals`, `--missing-deps`, `--api-only`, `--multi-release`.
-- [Java SE 27 — The jdeprscan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — quét deprecated Java SE APIs, `--class-path`, `--for-removal`, `--list`.
-- [Java SE 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `-Xlint`, `-Werror`, xử lý compile warnings.
-- [Java SE 27 — Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — hướng dẫn nâng cấp và các thay đổi có thể ảnh hưởng runtime.
-- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — Java launcher, runtime flags và kiểm tra Java execution environment.
-- [Java SE 27 — Deprecated API List](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html) — đối chiếu trạng thái deprecated trong Java SE/JDK API.
-- [Java SE 27 — java.lang.Deprecated](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html) — `since` và `forRemoval` semantics.
-- [Java SE 27 — java.lang.SuppressWarnings](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/SuppressWarnings.html) — giới hạn và phạm vi của compiler warning suppression.
-- [dev.java — jdeprscan](https://dev.java/learn/jvm/tools/core/jdeprscan/) — giải thích phạm vi và cách hiểu deprecated API scanner.
-- [OpenJDK — JEP 261: Module System](https://openjdk.org/jeps/261) — nền tảng Java Platform Module System, readability, exports/opens.
+- [Java SE 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — class/module/JAR analysis modes, `--jdk-internals`, `--missing-deps`, `--api-only`, `--multi-release`.
+- [Java SE 27 — The jdeprscan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — scanning deprecated Java SE APIs, `--class-path`, `--for-removal`, `--list`.
+- [Java SE 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `-Xlint`, `-Werror`, handling compile warnings.
+- [Java SE 27 — Oracle JDK Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — upgrade guidance and runtime-affecting changes.
+- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — Java launcher, runtime flags, and checking the Java execution environment.
+- [Java SE 27 — Deprecated API List](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html) — verifying deprecation status across Java SE/JDK APIs.
+- [Java SE 27 — java.lang.Deprecated](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Deprecated.html) — `since` and `forRemoval` semantics.
+- [Java SE 27 — java.lang.SuppressWarnings](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/SuppressWarnings.html) — limits and scope of compiler warning suppression.
+- [dev.java — jdeprscan](https://dev.java/learn/jvm/tools/core/jdeprscan/) — scope and interpretation of the deprecated API scanner.
+- [OpenJDK — JEP 261: Module System](https://openjdk.org/jeps/261) — foundation of the Java Platform Module System, readability, `exports`/`opens`.

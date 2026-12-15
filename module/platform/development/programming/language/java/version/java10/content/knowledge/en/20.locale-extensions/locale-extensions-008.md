@@ -1,21 +1,21 @@
-# Phân biệt khóa được lưu trong `Locale` với API thực sự sử dụng khóa đó
+# Distinguishing a Key Stored in `Locale` from the API That Actually Consumes It
 
-*Chủ đề cha: Mở rộng Locale, Java 10. Nội dung giải thích sự khác biệt giữa việc lưu một khóa Unicode locale extension trong `java.util.Locale` và việc lớp API tiêu thụ khóa ấy để thay đổi hành vi bản địa hóa. Các ví dụ chạy với Java 17 trở lên; chỉ sử dụng kiến thức vẫn áp dụng trong Java hiện đại.*
+*Parent topic: Locale Extensions, Java 10. This lesson explains the difference between storing a Unicode locale extension key in `java.util.Locale` and a consumer API actually using that key to alter localization behavior. Examples run on Java 17 or later; only knowledge still applicable in modern Java is used.*
 
-## 1. Ý chính: có khóa trong `Locale` chưa phải có hành vi
+## 1. Core Idea: Having a Key in `Locale` Does Not Mean Having Behavior
 
-Một BCP 47 language tag có thể mang Unicode extension `-u-`:
+A BCP 47 language tag can carry a `-u-` Unicode extension:
 
 ```text
 en-US-u-ca-japanese-nu-thai
 ```
 
-Nó biểu diễn một Locale với ngôn ngữ Anh, vùng Hoa Kỳ và các đề nghị bổ sung:
+It describes a Locale with English language, United States region, and additional preferences:
 
-- `ca=japanese`: kiểu lịch Nhật.
-- `nu=thai`: hệ chữ số Thái.
+- `ca=japanese`: Japanese calendar system.
+- `nu=thai`: Thai numbering system.
 
-`Locale` lưu và đọc lại được chúng:
+`Locale` stores and reads them back:
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -25,63 +25,63 @@ System.out.println(locale.getUnicodeLocaleType("ca")); // japanese
 System.out.println(locale.getUnicodeLocaleType("nu")); // thai
 ```
 
-Tuy nhiên, **không thể suy ra mọi phương thức nhận `Locale` sẽ tự sử dụng cả hai khóa**. `Locale` là nơi lưu ngôn ngữ, vùng và sở thích bản địa hóa; hành vi là trách nhiệm của từng **consumer API**, chẳng hạn `Currency`, `WeekFields`, `Chronology`, `NumberFormat` hoặc `DateTimeFormatter`.
+However, **you cannot deduce that every method accepting `Locale` will automatically use both keys**. `Locale` stores language, region, and localization preferences; behavior is the responsibility of each **consumer API**, such as `Currency`, `WeekFields`, `Chronology`, `NumberFormat`, or `DateTimeFormatter`.
 
-Ví dụ:
+For example:
 
-- `Locale.getUnicodeLocaleType("ca")` chỉ trả lại `"japanese"`.
-- `Chronology.ofLocale(locale)` có thể chọn chronology Nhật theo `ca`.
-- `DateTimeFormatter.withLocale(locale)` lưu Locale để tra cứu dữ liệu bản địa hóa nhưng không tự áp tất cả extension thành chronology, zone, decimal style.
-- `DateTimeFormatter.localizedBy(locale)` (Java 10+) được thiết kế để áp dụng những thông tin extension như `ca`, `nu`, `rg`, `tz` vào formatter.
-- `Currency.getInstance(locale)` có hợp đồng xem xét `cu`, `rg`.
-- `WeekFields.of(locale)` có hợp đồng xem xét `fw`, `rg`.
+- `Locale.getUnicodeLocaleType("ca")` simply returns `"japanese"`.
+- `Chronology.ofLocale(locale)` can select the Japanese chronology based on `ca`.
+- `DateTimeFormatter.withLocale(locale)` stores the Locale for localization lookup without automatically applying all extensions to chronology, zone, and decimal style.
+- `DateTimeFormatter.localizedBy(locale)` (Java 10+) is designed to apply extension settings such as `ca`, `nu`, `rg`, and `tz` to the formatter.
+- `Currency.getInstance(locale)` is contracted to consider `cu` and `rg`.
+- `WeekFields.of(locale)` is contracted to consider `fw` and `rg`.
 
-**Nguyên tắc học:** luôn tách câu hỏi **“Locale đang lưu gì?”** khỏi câu hỏi **“API tôi gọi thực sự dùng gì?”**.
+**Learning principle:** always separate the question **"What is `Locale` storing?"** from the question **"What does the API I call actually use?"**
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc cấu trúc Unicode BCP 47 `-u-`.
-2. Dùng `Locale.forLanguageTag`, `Locale.Builder.setUnicodeLocaleKeyword`, `getUnicodeLocaleKeys`, `getUnicodeLocaleType`.
-3. Phân biệt Unicode keys như `ca`/`nu` với singleton extension keys `u`/`x`.
-4. Hiểu vì sao một key/type hợp cú pháp nhưng chưa chắc được runtime hoặc formatter hỗ trợ.
-5. Biết các consumer quan trọng của `ca`, `nu`, `cu`, `fw`, `rg`, `tz`.
-6. So sánh `DateTimeFormatter.withLocale` và `localizedBy` qua code và stdout.
-7. Phân biệt giá trị type rỗng `""` với một key không hiện diện (trả `null`).
-8. Tránh sai lầm khi xử lý các khóa `co`, `hc`, `kn`, `zz`.
-9. Thiết kế kiểm thử đúng tầng, xử lý fallback, provider và dữ liệu locale.
+1. Read Unicode BCP 47 `-u-` structure.
+2. Use `Locale.forLanguageTag`, `Locale.Builder.setUnicodeLocaleKeyword`, `getUnicodeLocaleKeys`, and `getUnicodeLocaleType`.
+3. Distinguish Unicode keys like `ca`/`nu` from singleton extension keys `u`/`x`.
+4. Understand why a syntactically valid key/type is not guaranteed to be supported by a runtime or formatter.
+5. Know the primary consumers of `ca`, `nu`, `cu`, `fw`, `rg`, and `tz`.
+6. Compare `DateTimeFormatter.withLocale` and `localizedBy` through code and stdout.
+7. Distinguish an empty type value `""` from an absent key (which returns `null`).
+8. Avoid mistakes when working with keys `co`, `hc`, `kn`, and `zz`.
+9. Design two-layer tests and handle fallbacks, providers, and locale data properly.
 
-## 3. Hai cấp key khác nhau trong BCP 47
+## 3. Two Key Levels in BCP 47
 
 ```text
 en-US-u-ca-japanese-nu-thai
 |  |  | |  |       |  |
-|  |  | |  |       |  +-- type của nu
+|  |  | |  |       |  +-- type of nu
 |  |  | |  |       +----- Unicode key nu
-|  |  | |  +------------- type của ca
+|  |  | |  +------------- type of ca
 |  |  | +---------------- Unicode key ca
 |  |  +------------------ extension singleton u
 |  +--------------------- region US
 +------------------------ language en
 ```
 
-Ở cấp ngoài, `Locale.getExtensionKeys()` trả các extension singleton dài một ký tự, chẳng hạn `u` (Unicode locale extension) và `x` (private use). Bên trong phần `u`, `Locale.getUnicodeLocaleKeys()` mới trả các keyword như `ca`, `nu`.
+At the outer level, `Locale.getExtensionKeys()` returns single-character extension singletons, such as `u` (Unicode locale extension) and `x` (private use). Inside the `u` extension, `Locale.getUnicodeLocaleKeys()` returns keywords like `ca` and `nu`.
 
-| API | Kết quả |
+| API | Result |
 | --- | --- |
-| `getLanguage()` | Mã ngôn ngữ của Locale |
-| `getCountry()` | Vùng/country cơ sở của Locale |
-| `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` | Chuỗi nội dung extension `u` |
-| `getUnicodeLocaleKeys()` | Tập Unicode keys hai ký tự, ví dụ `ca`, `nu` |
-| `getUnicodeLocaleType("ca")` | Type của `ca` hoặc `null` nếu không có |
-| `getExtensionKeys()` | Tập singleton extensions như `u` và `x` |
-| `getExtension(Locale.PRIVATE_USE_EXTENSION)` | Nội dung extension private-use `x` |
-| `toLanguageTag()` | Biểu diễn BCP 47 của Locale |
+| `getLanguage()` | Language code of the Locale |
+| `getCountry()` | Base region/country of the Locale |
+| `getExtension(Locale.UNICODE_LOCALE_EXTENSION)` | Contents string of the `u` extension |
+| `getUnicodeLocaleKeys()` | Set of two-character Unicode keys, e.g., `ca`, `nu` |
+| `getUnicodeLocaleType("ca")` | Type of `ca`, or `null` if absent |
+| `getExtensionKeys()` | Set of singleton extensions such as `u` and `x` |
+| `getExtension(Locale.PRIVATE_USE_EXTENSION)` | Contents of the `x` private-use extension |
+| `toLanguageTag()` | BCP 47 representation of the Locale |
 
-**Không dùng `getUnicodeLocaleType("u")` để hỏi phần `u`.** Một Unicode key phải có đúng hai ký tự chữ/số; `u` là extension singleton ở cấp khác.
+**Do not call `getUnicodeLocaleType("u")` to query the `u` section.** A Unicode key must be exactly two alphanumeric characters; `u` is an extension singleton at a different level.
 
-### 3.1. Key có type rỗng khác key không tồn tại
+### 3.1. A Key with an Empty Type Differs from a Missing Key
 
 ```java
 var l = java.util.Locale.forLanguageTag("en-US-u-kn");
@@ -90,11 +90,11 @@ System.out.println(l.getUnicodeLocaleType("kn").isEmpty()); // true
 System.out.println(l.getUnicodeLocaleType("cu") == null);    // true
 ```
 
-`kn` hiện diện nhưng type rỗng `""`. `cu` không được khai báo nên `getUnicodeLocaleType("cu")` trả `null`. Truyền tên key sai cú pháp, ví dụ `"z"`, có thể ném `IllegalArgumentException`; truyền `null` có thể ném `NullPointerException`.
+`kn` is present with an empty type `""`. `cu` is not declared, so `getUnicodeLocaleType("cu")` returns `null`. Passing a malformed key name such as `"z"` throws `IllegalArgumentException`; passing `null` throws `NullPointerException`.
 
-## 4. Ví dụ chạy được: `Locale` lưu được cả khóa không có consumer bảo đảm
+## 4. Runnable Example: `Locale` Stores Even Keys Without Guaranteed Consumers
 
-Tạo **`LocaleStorageDemo.java`**:
+Create **`LocaleStorageDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -124,7 +124,7 @@ public class LocaleStorageDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 LocaleStorageDemo.java
@@ -145,43 +145,43 @@ missing=true
 flagEmpty=true
 ```
 
-`Locale` đã lưu được `zz=abc`, mặc dù code không biết consumer Java nào sẽ thực hiện một ý nghĩa cụ thể cho nó. `zz` gồm hai chữ và `abc` hợp cú pháp type, nhưng **không có quy tắc rằng mọi cặp key/type hợp cú pháp đều thay đổi hành vi các API**.
+`Locale` stored `zz=abc`, even though the code knows of no Java consumer that attaches any specific meaning to it. `zz` is two letters and `abc` matches type syntax, yet **there is no rule that every syntactically valid key/type pair alters API behavior**.
 
-`TreeSet` được dùng chỉ để in thứ tự key ổn định; không nên dựa vào iteration order của tập do `getUnicodeLocaleKeys()` trả về. `getCountry()` vẫn là `US`: các extension không tự ghi đè field country cơ sở.
+`TreeSet` is used only to print keys in deterministic order; do not rely on the iteration order of the set returned by `getUnicodeLocaleKeys()`. `getCountry()` stays `US`: extensions do not overwrite the base country field.
 
-**Kết luận ở đây mới là “đã lưu và đọc lại được”**, chưa phải “formatter đã xử lý”.
+**What is proven here is only "stored and read back,"** not "formatted/processed by a consumer."
 
-## 5. Mối liên hệ với Java 10: JEP 314
+## 5. Connection to Java 10: JEP 314
 
-`Locale` đã hiểu cú pháp BCP 47/Unicode locale extensions từ Java 7. Java 10 đáng chú ý vì **JEP 314: Additional Unicode Language-Tag Extensions** đưa thêm các khóa vào **các dịch vụ Java thật sự sử dụng chúng**:
+`Locale` has understood BCP 47 / Unicode locale extension syntax since Java 7. Java 10 is notable because **JEP 314: Additional Unicode Language-Tag Extensions** brought additional keys into **Java services that actually consume them**:
 
 - `cu` — currency type.
 - `fw` — first day of week.
 - `rg` — region override.
 - `tz` — time zone.
 
-`ca` (calendar) và `nu` (numbering system) đã có hỗ trợ trong các API liên quan trước Java 10. Ngoài ra, Java 10 bổ sung `DateTimeFormatter.localizedBy(Locale)` để áp các quy tắc bản địa hóa gồm calendar, numbering, region và timezone theo hợp đồng.
+`ca` (calendar) and `nu` (numbering system) were already supported in relevant APIs before Java 10. Additionally, Java 10 introduced `DateTimeFormatter.localizedBy(Locale)` to apply localization settings including calendar, numbering, region, and time zone per its contract.
 
-Điểm học quan trọng nhất **không phải lịch sử ngày ra đời của cú pháp `-u-`**, mà là phân biệt tính năng *lưu tag* và tính năng *tiêu thụ extension*.
+The most important takeaway **is not the release date of `-u-` syntax**, but distinguishing *storing a tag* from *consuming an extension*.
 
-### 5.1. Bảng key và consumer tiêu biểu
+### 5.1. Representative Keys and Consumers Table
 
-| Unicode key | Ý nghĩa | Consumer có hợp đồng liên quan | Không suy diễn |
+| Unicode Key | Meaning | Consumer with Related Contract | Do Not Infer |
 | --- | --- | --- | --- |
-| `ca` | Calendar type | `Chronology.ofLocale`, `DateFormat`, `DateTimeFormatter.localizedBy` | Mọi `withLocale` tự đổi chronology |
-| `nu` | Numbering system | `NumberFormat`, `DecimalStyle.of`, `DateTimeFormatter.localizedBy` | `Integer.toString` đổi chữ số |
-| `cu` | Currency type | `Currency.getInstance(Locale)` | Toàn bộ API tiền tệ tự đổi đơn vị giao dịch |
-| `fw` | First day of week | `WeekFields.of(Locale)`, `Calendar` liên quan | Ngày của `LocalDate` tự đổi |
-| `rg` | Region override | Một số API `Currency`, `NumberFormat`, `WeekFields` và formatter | `locale.getCountry()` tự đổi |
-| `tz` | Time zone | `DateTimeFormatter.localizedBy`, một số factory `DateFormat` | `ZoneId.systemDefault()` tự đổi |
-| `co` | Collation type | Tùy Collator/provider và type hỗ trợ | Mọi `Collator` hỗ trợ mọi `co` |
-| `hc` | Hour cycle | Có thể biểu diễn trong Locale | Mọi pattern thời gian sẽ tự dùng `hc` |
-| `kn` | Numeric collation | Có thể lưu flag | `String.compareTo` biết sắp số |
-| `zz` | Khóa ví dụ hợp cú pháp | `Locale` lưu/đọc lại | Java bắt buộc có một consumer cho khóa này |
+| `ca` | Calendar type | `Chronology.ofLocale`, `DateFormat`, `DateTimeFormatter.localizedBy` | Every `withLocale` changes chronology |
+| `nu` | Numbering system | `NumberFormat`, `DecimalStyle.of`, `DateTimeFormatter.localizedBy` | `Integer.toString` changes digits |
+| `cu` | Currency type | `Currency.getInstance(Locale)` | All currency APIs convert transaction amounts |
+| `fw` | First day of week | `WeekFields.of(Locale)`, related `Calendar` | `LocalDate` dates change |
+| `rg` | Region override | Certain `Currency`, `NumberFormat`, `WeekFields`, and formatter APIs | `locale.getCountry()` changes |
+| `tz` | Time zone | `DateTimeFormatter.localizedBy`, certain `DateFormat` factories | `ZoneId.systemDefault()` changes |
+| `co` | Collation type | Depends on `Collator`/provider and supported types | Every `Collator` supports every `co` |
+| `hc` | Hour cycle | Can be represented in Locale | Every time pattern automatically uses `hc` |
+| `kn` | Numeric collation | Flag can be stored | `String.compareTo` sorts numerically |
+| `zz` | Syntactically valid example key | `Locale` stores/reads it back | Java must have a consumer for this key |
 
-**Giới hạn:** Javadoc của `Locale` nói rõ các service locale-sensitive trong một Java runtime có thể không hỗ trợ mọi key/type của Unicode LDML. Hợp đồng của từng method mới xác định chuyện gì thực sự xảy ra.
+**Limitation:** the `Locale` Javadoc explicitly notes that locale-sensitive services in a Java runtime might not support every Unicode LDML key/type. Each method's own contract determines what actually happens.
 
-## 6. `cu`: giá trị nằm trong Locale, Currency mới dùng nó
+## 6. `cu`: Value Lives in Locale; `Currency` Consumes It
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -194,13 +194,13 @@ System.out.println(
 // EUR
 ```
 
-Dòng `getUnicodeLocaleType` chỉ **đọc cấu hình**. `Currency.getInstance(Locale)` **áp dụng** `cu` và trả đối tượng Currency EUR. `getCountry()` vẫn là US: extension không tự biến Locale cơ sở thành locale của châu Âu.
+The `getUnicodeLocaleType` call only **reads configuration**. `Currency.getInstance(Locale)` **applies** `cu` and returns the EUR Currency object. `getCountry()` remains US: the extension does not convert the base Locale into a European locale.
 
-Nếu có cả `cu` và `rg`, Javadoc của `Currency.getInstance` quy định `cu` tường minh ưu tiên tiền tệ suy ra từ `rg`. Nhưng đây là **quy tắc của Currency**, không phải ưu tiên chung có thể áp cho mọi API.
+If both `cu` and `rg` are present, the `Currency.getInstance` Javadoc specifies that an explicit `cu` takes precedence over the currency inferred from `rg`. However, that is **a rule of `Currency`**, not a universal precedence law applicable across every API.
 
-Ứng dụng tính tiền phải lưu số tiền, ISO currency code và quy tắc chuyển đổi theo nghiệp vụ; một `Locale` có `cu=eur` không tự đổi dữ liệu giao dịch từ USD thành EUR. Trình bày tiền tệ và tính toán giá trị là hai vấn đề khác nhau.
+Applications computing money must store amounts, ISO currency codes, and conversion rules per business logic; a `Locale` with `cu=eur` does not convert transaction data from USD to EUR. Presenting currency and calculating values are two separate problems.
 
-## 7. `fw`: API xác định tuần mới áp dụng ngày đầu tuần
+## 7. `fw`: Week-Calculating APIs Apply First Day of Week
 
 ```java
 var mondayLocale = java.util.Locale.forLanguageTag(
@@ -212,11 +212,11 @@ System.out.println(
 // MONDAY
 ```
 
-`WeekFields.of(Locale)` được tài liệu hóa là xử lý `fw` và `rg`. Nếu cả hai có mặt, `fw` tường minh được ưu tiên so với quy tắc ngày đầu tuần suy ra từ vùng. `java.util.Calendar` cũng có các API áp ngày đầu tuần theo Locale.
+`WeekFields.of(Locale)` is documented to honor `fw` and `rg`. If both are present, explicit `fw` takes precedence over the first-day-of-week rule inferred from region. `java.util.Calendar` also has APIs applying first day of week from Locale.
 
-Không có nghĩa `LocalDate.getDayOfWeek()` thay ý nghĩa: ngày thứ hai vẫn là `DayOfWeek.MONDAY`. `fw` thay đổi **quy ước tính tuần** trong những consumer có hỗ trợ, chứ không sửa ngày hoặc enum.
+This does not change the meaning of `LocalDate.getDayOfWeek()`: a Monday is still `DayOfWeek.MONDAY`. `fw` alters **week-calculation conventions** in supporting consumers, not actual dates or enums.
 
-## 8. `rg`: region override không sửa field country cơ sở
+## 8. `rg`: Region Override Does Not Alter the Base Country Field
 
 ```java
 var region = java.util.Locale.forLanguageTag(
@@ -229,9 +229,9 @@ System.out.println(
 // GBP
 ```
 
-`getCountry()` vẫn US vì đó là vùng cơ sở của Locale. Nhưng consumer Currency hiểu `rg=gbzzzz` và lấy GBP theo vùng được override.
+`getCountry()` stays US because that is the Locale's base region. Yet the Currency consumer understands `rg=gbzzzz` and resolves GBP from the overridden region.
 
-Nhiều dịch vụ khác có thể xét `rg` để chọn dữ liệu địa phương hóa, nhưng không nên lập trình dựa vào việc `getCountry()` đổi hoặc tự cắt chuỗi tag để thay `US` thành `GB`. **Base region** và **region override** là hai thông tin riêng.
+Several other services can consult `rg` when selecting localization data, so you should not write code assuming `getCountry()` changes or manually slice the tag string to turn `US` into `GB`. **Base region** and **region override** are two distinct pieces of information.
 
 ```java
 var combined = java.util.Locale.forLanguageTag(
@@ -243,9 +243,9 @@ System.out.println(
 // MONDAY
 ```
 
-Khi tính ngày đầu tuần, `WeekFields` tiêu thụ `fw=mon` tường minh, không cần lấy mặc định từ region override.
+When computing first day of week, `WeekFields` consumes the explicit `fw=mon` instead of falling back to the region override default.
 
-## 9. `tz`: lưu mã múi giờ không làm thay đổi mặc định JVM
+## 9. `tz`: Storing a Time-Zone Code Does Not Change JVM Defaults
 
 ```java
 var zoneLocale = java.util.Locale.forLanguageTag(
@@ -255,13 +255,13 @@ System.out.println(zoneLocale.getUnicodeLocaleType("tz"));
 // usnyc
 ```
 
-Lời gọi trên chỉ trả type Unicode timezone. Nó không tự gọi `TimeZone.setDefault` hay thay `ZoneId.systemDefault()`. Consumer `DateTimeFormatter.localizedBy(zoneLocale)` là một nơi JDK có thể áp `tz` để chọn override zone. Trong ví dụ đã kiểm thử, `tz-usnyc` ánh xạ tới `America/New_York`.
+The call above only returns the Unicode time-zone type. It does not call `TimeZone.setDefault` or alter `ZoneId.systemDefault()`. The consumer `DateTimeFormatter.localizedBy(zoneLocale)` is one place where the JDK can apply `tz` to set an override zone. In the tested example, `tz-usnyc` maps to `America/New_York`.
 
-Khi hệ thống yêu cầu zone bắt buộc cho nghiệp vụ (như thời điểm thanh toán, lịch chạy job, log kiểm toán), nên giữ `ZoneId` hoặc chính sách zone riêng thay vì trông chờ mọi API đọc một Locale và tự suy ra đúng zone.
+When a system requires a mandatory business time zone (such as settlement instants, job schedules, or audit logs), retain a separate `ZoneId` or zone policy rather than expecting every API to read a Locale and infer the exact zone.
 
-## 10. `ca` và `nu`: Calendar và chữ số
+## 10. `ca` and `nu`: Calendar and Digits
 
-### 10.1. Calendar type `ca`
+### 10.1. Calendar Type `ca`
 
 ```java
 var japanese = java.util.Locale.forLanguageTag(
@@ -275,9 +275,9 @@ System.out.println(
 // Japanese
 ```
 
-Dòng thứ nhất đọc metadata; dòng thứ hai gọi consumer `Chronology` để chọn lịch Nhật. Không phải mọi `LocalDate` của ứng dụng tự đổi thành `JapaneseDate` khi bạn tạo Locale.
+The first line reads metadata; the second invokes the `Chronology` consumer to select the Japanese calendar. Not every `LocalDate` in the application turns into a `JapaneseDate` just because you created a Locale.
 
-### 10.2. Numbering system `nu`
+### 10.2. Numbering System `nu`
 
 ```java
 var thai = java.util.Locale.forLanguageTag(
@@ -290,21 +290,21 @@ var number = java.text.NumberFormat.getIntegerInstance(thai);
 var formatted = number.format(123);
 ```
 
-`NumberFormat` được tài liệu hóa xét `nu`/`rg`. `DecimalStyle.of(thai)` cũng có thể chọn chữ số phù hợp và `DateTimeFormatter.localizedBy(thai)` có thể áp hệ chữ số đó.
+`NumberFormat` is documented to consider `nu`/`rg`. `DecimalStyle.of(thai)` can also select appropriate digits, and `DateTimeFormatter.localizedBy(thai)` can apply that numbering system.
 
-Nhưng `Integer.toString(123)` hoặc `System.out.println(123)` không có tham số Locale, nên không tự đổi `123` sang chữ số Thái. **Dữ liệu số và cách định dạng là hai tầng**.
+However, `Integer.toString(123)` or `System.out.println(123)` accepts no Locale parameter, so it does not convert `123` to Thai digits. **Numeric data and formatting presentation are two separate layers**.
 
-Khi test numbering, hãy kiểm tra `DecimalStyle.getZeroDigit()` hoặc kết quả formatter thực tế, không chỉ `getUnicodeLocaleType("nu")`. Dữ liệu CLDR/locale-provider của runtime cũng có thể ảnh hưởng các chi tiết định dạng.
+When testing numbering, inspect `DecimalStyle.getZeroDigit()` or actual formatter output, not just `getUnicodeLocaleType("nu")`. The runtime's CLDR/locale-provider data can also affect formatting details.
 
-## 11. `withLocale` so với `localizedBy`: cùng Locale, khác hiệu lực
+## 11. `withLocale` vs. `localizedBy`: Same Locale, Different Effect
 
-Đây là ví dụ quan trọng nhất về câu hỏi của bài.
+This is the most important example for this lesson's core question.
 
-**`DateTimeFormatter.withLocale(locale)`:** trả formatter mới, dùng Locale cho các yếu tố như tên tháng hoặc localized pattern, nhưng **không tự xử lý toàn bộ key thành override chronology, zone, decimal style**.
+**`DateTimeFormatter.withLocale(locale)`:** returns a new formatter using the Locale for elements like month names or localized patterns, without automatically converting all keys into override chronology, zone, and decimal style.
 
-**`DateTimeFormatter.localizedBy(locale)`:** có từ Java 10, trả formatter mới với những giá trị bản địa hóa phù hợp, có thể áp `ca`, `nu`, `rg`, `tz` vào các thuộc tính đặc thù của formatter.
+**`DateTimeFormatter.localizedBy(locale)`:** added in Java 10, returns a new formatter with appropriate localized settings, capable of applying `ca`, `nu`, `rg`, and `tz` to the formatter's specialized properties.
 
-### 11.1. Chương trình hoàn chỉnh: `LocaleConsumersDemo.java`
+### 11.1. Complete Program: `LocaleConsumersDemo.java`
 
 ```java
 import java.time.chrono.Chronology;
@@ -341,7 +341,7 @@ public class LocaleConsumersDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 LocaleConsumersDemo.java
@@ -358,14 +358,14 @@ withLocaleChronology=null
 localizedByChronology=Japanese
 ```
 
-`DateTimeFormatter.ofPattern("G y-MM-dd")` ban đầu không có override chronology. `withLocale(japanese)` giữ Locale nhưng không gán chronology, nên getter là `null`. `localizedBy(japanese)` tiêu thụ `ca=japanese` và đặt chronology `Japanese`.
+`DateTimeFormatter.ofPattern("G y-MM-dd")` initially has no override chronology. `withLocale(japanese)` retains the Locale without setting a chronology, so its getter is `null`. `localizedBy(japanese)` consumes `ca=japanese` and sets the `Japanese` chronology.
 
-**Không kết luận từ `formatter.getLocale()` rằng mọi key đã có hiệu lực.** Khi cần chứng minh calendar đã áp, hỏi `formatter.getChronology()`; khi cần kiểm tra zone, hỏi `getZone()`; với hệ chữ số, hỏi `getDecimalStyle()`.
+**Do not conclude from `formatter.getLocale()` that every key has taken effect.** To verify that a calendar was applied, query `formatter.getChronology()`; to verify zone, query `getZone()`; for numbering systems, query `getDecimalStyle()`.
 
-### 11.2. Thứ tự gọi các method override quan trọng
+### 11.2. Order of Override Method Calls Matters
 
 ```java
-// Đoạn minh họa trong method:
+// Illustrative snippet inside a method:
 var japanese = java.util.Locale.forLanguageTag(
         "ja-JP-u-ca-japanese");
 
@@ -376,11 +376,11 @@ var formatter = java.time.format.DateTimeFormatter
                 java.time.chrono.IsoChronology.INSTANCE);
 ```
 
-Ở đây `withChronology` được gọi sau và đặt ISO chronology. Nếu đảo thứ tự, `localizedBy` có thể áp calendar của Locale. Vì vậy không gọi `withLocale`, `localizedBy`, `withZone` hoặc `withChronology` tùy tiện rồi mong ý nghĩa không đổi.
+Here `withChronology` is called afterward and sets the ISO chronology. If the order is reversed, `localizedBy` can apply the Locale's calendar. Therefore, never chain `withLocale`, `localizedBy`, `withZone`, or `withChronology` arbitrarily expecting the semantics to stay the same.
 
-## 12. Chương trình hoàn chỉnh: region, zone và chữ số
+## 12. Complete Program: Region, Zone, and Digits
 
-Tạo **`RegionAndZoneDemo.java`**:
+Create **`RegionAndZoneDemo.java`**:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -423,14 +423,14 @@ public class RegionAndZoneDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 RegionAndZoneDemo.java
 java RegionAndZoneDemo
 ```
 
-Stdout trên JDK có dữ liệu locale tương ứng (đã kiểm thử):
+Stdout on a JDK with matching locale data (verified):
 
 ```text
 baseCountry=US
@@ -442,9 +442,9 @@ zeroDigit=true
 localizedZeroDigit=true
 ```
 
-Các giá trị getter cho thấy consumer thực sự dùng các extension: Currency chọn GBP dù Locale country vẫn US, WeekFields xét `fw`, DateTimeFormatter xét `tz`, DecimalStyle xét `nu`. Tuy vậy, dữ liệu locale/timezone của JDK hoặc runtime image `jlink` có thể khác; với sản phẩm cần chính xác, kiểm thử trên môi trường triển khai thật.
+The getter results show the consumers actually applying the extensions: `Currency` selects GBP even though the Locale country stays US, `WeekFields` inspects `fw`, `DateTimeFormatter` inspects `tz`, and `DecimalStyle` inspects `nu`. Still, JDK locale/time-zone data or `jlink` runtime images may differ; when accuracy matters in production, test on the actual deployment environment.
 
-## 13. `Locale.Builder` nhận key hợp cú pháp không bảo đảm tiêu thụ
+## 13. `Locale.Builder` Accepting a Syntactically Valid Key Does Not Guarantee Consumption
 
 ```java
 var locale = new java.util.Locale.Builder()
@@ -454,11 +454,11 @@ var locale = new java.util.Locale.Builder()
         .build();
 ```
 
-`Locale.Builder.setUnicodeLocaleKeyword` kiểm tra dạng key/type, chuẩn hóa chữ thường và lưu. Nó **không** kiểm tra tất cả dịch vụ Java đã có hành vi cho `zz` hay `abc`. Khi `type == null`, Builder xóa keyword; khi type là `""`, có thể biểu diễn key có mặt nhưng không có type.
+`Locale.Builder.setUnicodeLocaleKeyword` validates key/type syntax, lowercases them, and stores them. It **does not** verify that every Java service provides behavior for `zz` or `abc`. When `type == null`, Builder removes the keyword; when type is `""`, it represents a present key with an empty type.
 
-Nếu key sai dạng, ví dụ `"z"` chỉ một ký tự, Builder ném `IllformedLocaleException`. Đây là lỗi **cú pháp**; khác với một key/type hợp cú pháp nhưng không được API cụ thể hỗ trợ.
+If the key is syntactically malformed, e.g., single-character `"z"`, Builder throws `IllformedLocaleException`. This is a **syntax** error, distinct from a syntactically valid key/type that is simply unsupported by a given API.
 
-### 13.1. Chương trình hoàn chỉnh: `BuilderStorageDemo.java`
+### 13.1. Complete Program: `BuilderStorageDemo.java`
 
 ```java
 import java.util.Currency;
@@ -498,7 +498,7 @@ public class BuilderStorageDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 BuilderStorageDemo.java
@@ -515,66 +515,66 @@ privateUse=demo
 invalidKey=IllformedLocaleException
 ```
 
-`stored=abc` chứng minh metadata lưu đúng. `unchangedCurrency=USD` cho thấy trong tình huống này consumer Currency không thay đổi hành vi chỉ vì có `zz`. `getExtensionKeys()` chứa `u`/`x` ở cấp ngoài; `ca` là Unicode key bên trong `u`. `privateUse=demo` cũng không đồng nghĩa key định dạng nào đã được dùng.
+`stored=abc` proves the metadata was stored properly. `unchangedCurrency=USD` shows that in this scenario the Currency consumer did not change behavior just because `zz` was present. `getExtensionKeys()` holds `u`/`x` at the outer level; `ca` is a Unicode key inside `u`. `privateUse=demo` likewise implies no formatting key was applied.
 
-### 13.2. Validate language tag nhận từ bên ngoài
+### 13.2. Validating Externally Received Language Tags
 
-`Locale.forLanguageTag(String)` có quy tắc lenient khi gặp một tag ill-formed, có thể bỏ các phần không hợp lệ. Nếu cần báo lỗi ngay khi config không đúng cú pháp, cân nhắc:
+`Locale.forLanguageTag(String)` applies lenient rules on ill-formed tags and may drop invalid parts. If you need to fail immediately on syntactically invalid configuration, consider:
 
 ```java
-// Đoạn minh họa trong method với inputTag đã được khai báo:
+// Illustrative snippet inside a method where inputTag is declared:
 var strict = new java.util.Locale.Builder()
         .setLanguageTag(inputTag)
         .build();
 ```
 
-Builder có thể ném `IllformedLocaleException`. Dù strict validation thành công, bạn **vẫn chưa** biết các consumer có thực hiện key/type trong tag hay không.
+Builder can throw `IllformedLocaleException`. Even when strict validation succeeds, you **still do not know** whether consumers actually implement the keys/types in that tag.
 
-## 14. Các khóa khác: đừng suy diễn theo Unicode LDML
+## 14. Other Keys: Do Not Over-Infer from Unicode LDML
 
-Unicode LDML còn nhiều key như:
+Unicode LDML defines many more keys, such as:
 
-- `co`: loại collation.
+- `co`: collation type.
 - `kn`: numeric collation.
-- `kf`: ưu tiên chữ hoa/chữ thường trong collation.
-- `hc`: sở thích chu kỳ giờ.
-- `ms`: hệ đo lường.
-- `cf`: dạng biểu diễn currency.
+- `kf`: upper/lowercase precedence in collation.
+- `hc`: hour cycle preference.
+- `ms`: measurement system.
+- `cf`: currency formatting style.
 
-Locale có thể biểu diễn nhiều key/type đúng cú pháp; nhưng điều đó không khiến:
+Locale can represent many syntactically valid keys/types; however, that does not cause:
 
-- `String.compareTo` tự xử lý `co` hoặc `kn`.
-- Mọi `Collator` trên mọi JDK/provider hỗ trợ mọi type `co`.
-- `DateTimeFormatter.ofPattern("HH:mm")` tự đổi thành 12 giờ chỉ nhờ `hc=h12`.
-- Mọi thư viện bên thứ ba có tham số Locale áp toàn bộ keys giống nhau.
+- `String.compareTo` to honor `co` or `kn`.
+- Every `Collator` on every JDK/provider to support every `co` type.
+- `DateTimeFormatter.ofPattern("HH:mm")` to switch to 12-hour format merely from `hc=h12`.
+- Every third-party library accepting `Locale` to apply all keys identically.
 
-Nếu sản phẩm cần quy tắc collation cụ thể, hãy xem tài liệu `Collator` và locale provider (hoặc thư viện có hợp đồng rõ), sau đó test chuỗi cần sắp xếp. Không biến một giá trị metadata thành lời hứa về thứ tự sort mà code chưa hiện thực.
+If your product needs specific collation rules, check the documentation for `Collator` and the locale provider (or a library with an explicit contract), then test sorting on real strings. Never turn metadata storage into an unverified promise about sort order.
 
-## 15. Dữ liệu locale/provider và tính portable
+## 15. Locale/Provider Data and Portability
 
-Hành vi định dạng còn phụ thuộc:
+Formatting behavior also depends on:
 
-- Phiên bản JDK và dữ liệu CLDR.
-- Locale data provider/Service Provider Interface.
-- Runtime image được tối giản, chẳng hạn bằng `jlink`.
-- Giá trị type cụ thể có được hỗ trợ hay không.
-- Các option ghi đè của formatter, ví dụ `withZone`, `withChronology`, `withDecimalStyle`.
-- Thứ tự gọi `localizedBy` và các `withXxx`.
+- JDK version and CLDR data.
+- Locale data provider / Service Provider Interface.
+- Stripped-down runtime images, e.g., via `jlink`.
+- Whether a specific type value is supported.
+- Formatter overrides such as `withZone`, `withChronology`, `withDecimalStyle`.
+- Call ordering between `localizedBy` and `withXxx` methods.
 
-Vì vậy, dù Javadoc nói consumer hiểu một key, không có nghĩa mọi JDK/runtime có sẵn dữ liệu cho mọi locale/type do người dùng nghĩ ra. Hãy kiểm thử **runtime phát hành**, giữ fallback rõ ràng khi metadata hoặc yêu cầu định dạng không được hỗ trợ.
+Thus, even when Javadoc states that a consumer understands a key, it does not guarantee every JDK/runtime bundles data for every locale/type a user might specify. Test against the **deployment runtime**, and keep a clear fallback when metadata or formatting requests are unsupported.
 
-Không khuyến nghị sửa default Locale toàn JVM chỉ để hiển thị một người dùng:
+Mutating the JVM-wide default Locale just for one user's display is not recommended:
 
 ```java
 var userPreference = java.util.Locale.forLanguageTag(
         "en-US-u-nu-thai");
 ```
 
-Tạo `userPreference` **không đổi** `Locale.getDefault()`. Muốn áp sở thích này, hãy truyền nó đến consumer thích hợp. Thay default toàn tiến trình có thể ảnh hưởng chức năng/thread khác.
+Creating `userPreference` **does not alter** `Locale.getDefault()`. To apply this preference, pass it to the appropriate consumer. Changing the process-wide default can affect other features/threads.
 
-## 16. Kiểm thử hai tầng: metadata và consumer
+## 16. Two-Layer Testing: Metadata and Consumer
 
-**Tầng A — metadata có được giữ?**
+**Layer A — Was metadata preserved?**
 
 ```java
 var locale = java.util.Locale.forLanguageTag(
@@ -585,7 +585,7 @@ if (!"eur".equals(locale.getUnicodeLocaleType("cu"))) {
 }
 ```
 
-**Tầng B — consumer thực thi?**
+**Layer B — Did the consumer execute it?**
 
 ```java
 var currency = java.util.Currency.getInstance(locale);
@@ -595,38 +595,38 @@ if (!"EUR".equals(currency.getCurrencyCode())) {
 }
 ```
 
-Hai đoạn chỉ minh họa trong method, không phải file độc lập. Chỉ qua tầng A thì UI có thể vẫn định dạng sai; tầng B mới chứng minh method cụ thể đã áp giá trị. Ngoài Currency, có thể kiểm:
+These two snippets are illustrative inside a method, not standalone files. Passing Layer A alone can still leave the UI formatting wrongly; Layer B proves the specific method actually applied the value. Beyond Currency, you can check:
 
 - `WeekFields.of(locale).getFirstDayOfWeek()`.
 - `Chronology.ofLocale(locale).getId()`.
-- `DateTimeFormatter.getChronology()`, `getZone()`, `getDecimalStyle()` sau `localizedBy`.
-- Giá trị format của `NumberFormat` theo một tập test phù hợp dữ liệu locale hiện có.
+- `DateTimeFormatter.getChronology()`, `getZone()`, `getDecimalStyle()` after `localizedBy`.
+- Formatted values from `NumberFormat` across a test suite matching available locale data.
 
-Khi không cần kiểm tra chính biểu tượng tiền tệ hoặc tên tháng, tránh assert cứng chuỗi output phụ thuộc CLDR. Những getter rõ thuộc tính thường dễ bảo trì hơn. Nếu chuỗi output là hợp đồng sản phẩm, hãy chọn chính sách kiểm thử snapshot tương ứng version.
+When you do not need to test exact currency symbols or month names, avoid hardcoding assertions on CLDR-dependent output strings. Property getters are usually easier to maintain. If exact output strings are part of a product contract, adopt a versioned snapshot testing policy.
 
-## 17. Lỗi hiểu nhầm thường gặp
+## 17. Common Misunderstandings
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misunderstanding | Correct Understanding |
 | --- | --- |
-| “`Locale` lưu `ca` nên mọi formatter dùng calendar ấy.” | Metadata không buộc consumer tự áp; `withLocale` khác `localizedBy` |
-| “Java 10 mới hỗ trợ cú pháp `-u-`.” | Cú pháp đã có trước; Java 10 mở rộng API tiêu thụ |
-| “Builder chấp nhận key thì JDK có hàm xử lý.” | Builder xác minh well-formed, không bảo đảm semantics |
-| “`getUnicodeLocaleKeys()` có thứ tự cố định.” | Không dựa vào thứ tự Set; dùng TreeSet để in |
-| “`getExtensionKeys()` trả `ca`, `nu`.” | Nó trả singleton như `u`/`x` |
-| “Key có type rỗng là vắng mặt.” | Type `""` khác `null` |
-| “`rg` tự đổi `Locale.getCountry()`.” | Base country không đổi, consumer xét region override |
-| “`cu` biến số tiền USD thành EUR.” | Localization không thực hiện chuyển đổi tỷ giá nghiệp vụ |
-| “`fw` đổi ngày của LocalDate.” | WeekFields/Calendar dùng quy tắc đầu tuần |
-| “`tz` đổi múi giờ mặc định JVM.” | Không; consumer/ZoneId config tường minh |
-| “`nu` làm `Integer.toString` tự dùng chữ số Thái.” | Không; dùng formatter có hỗ trợ |
-| “`withLocale` giống `localizedBy`.” | `localizedBy` áp thêm chronology/decimal/zone theo extension |
-| “Mọi `co`/`hc` type đều được mọi JDK hỗ trợ.” | Không; xem tài liệu consumer và provider |
-| “Tag parse được là format chắc chắn đúng.” | Parse, lưu, tiêu thụ, render là các bước riêng |
-| “Một ảnh chụp format đúng trên JDK A bảo đảm JDK B giống hệt.” | Locale data có thể khác phiên bản/provider |
+| “`Locale` stores `ca`, so every formatter uses that calendar.” | Metadata does not force consumers to apply it; `withLocale` differs from `localizedBy` |
+| “Java 10 first introduced `-u-` syntax.” | Syntax existed earlier; Java 10 expanded consumer APIs |
+| “If Builder accepts a key, the JDK has a handler for it.” | Builder verifies well-formedness, not semantics |
+| “`getUnicodeLocaleKeys()` has a fixed order.” | Do not rely on `Set` order; use `TreeSet` for printing |
+| “`getExtensionKeys()` returns `ca`, `nu`.” | It returns singletons like `u`/`x` |
+| “A key with an empty type is absent.” | Type `""` differs from `null` |
+| “`rg` changes `Locale.getCountry()` automatically.” | Base country stays unchanged; consumers inspect region override |
+| “`cu` turns a USD amount into EUR.” | Localization does not perform business FX conversion |
+| “`fw` changes the date of a `LocalDate`.” | `WeekFields`/`Calendar` use first-day-of-week rules |
+| “`tz` changes the JVM's default time zone.” | No; consumers or explicit `ZoneId` config handle it |
+| “`nu` makes `Integer.toString` print Thai digits.” | No; use a supporting formatter |
+| “`withLocale` is identical to `localizedBy`.” | `localizedBy` additionally applies chronology/decimal/zone from extensions |
+| “All `co`/`hc` types are supported on every JDK.” | No; consult consumer and provider documentation |
+| “A successfully parsed tag guarantees correct formatting.” | Parsing, storage, consumption, and rendering are separate steps |
+| “A format snapshot passing on JDK A guarantees JDK B matches identically.” | Locale data can vary by version/provider |
 
-## 18. Bài tập có đáp án
+## 18. Exercises with Answers
 
-### Bài 1 — Currency
+### Exercise 1 — Currency
 
 ```java
 var l = java.util.Locale.forLanguageTag("en-US-u-cu-eur");
@@ -635,27 +635,27 @@ System.out.println(
         java.util.Currency.getInstance(l).getCurrencyCode());
 ```
 
-**Đáp án:** `eur` rồi `EUR`. Dòng đầu là metadata; dòng sau là consumer.
+**Answer:** `eur`, then `EUR`. The first line is metadata; the second is the consumer.
 
-### Bài 2 — Key lạ
+### Exercise 2 — Unknown Key
 
 ```java
 var l = java.util.Locale.forLanguageTag("en-US-u-zz-abc");
 System.out.println(l.getUnicodeLocaleType("zz"));
 ```
 
-**Đáp án:** `abc`, nhưng không chứng minh một formatter nào sẽ hiểu `zz`.
+**Answer:** `abc`, though this does not prove any formatter will understand `zz`.
 
-### Bài 3 — Region override
+### Exercise 3 — Region Override
 
 ```java
 var l = java.util.Locale.forLanguageTag(
         "en-US-u-rg-gbzzzz");
 ```
 
-**Đáp án:** `l.getCountry()` vẫn `US`; `Currency.getInstance(l)` có thể dùng `rg` để lấy GBP như ví dụ. Không tự sửa country field.
+**Answer:** `l.getCountry()` remains `US`; `Currency.getInstance(l)` can use `rg` to return GBP as in the example. Do not mutate the country field yourself.
 
-### Bài 4 — `withLocale` hay `localizedBy`?
+### Exercise 4 — `withLocale` or `localizedBy`?
 
 ```java
 var l = java.util.Locale.forLanguageTag(
@@ -665,76 +665,76 @@ var f = java.time.format.DateTimeFormatter
         .withLocale(l);
 ```
 
-**Đáp án:** `f.getLocale()` có `ca=japanese`, nhưng `f.getChronology()` vẫn `null` trong ví dụ. Nếu muốn áp lịch, dùng `localizedBy(l)` hoặc `withChronology(...)` theo thiết kế.
+**Answer:** `f.getLocale()` has `ca=japanese`, yet `f.getChronology()` remains `null` in the example. To apply the calendar, use `localizedBy(l)` or `withChronology(...)` per design.
 
-### Bài 5 — First day of week
+### Exercise 5 — First Day of Week
 
 ```java
 var monday = java.util.Locale.forLanguageTag(
         "en-US-u-fw-mon");
 ```
 
-**Đáp án:** `WeekFields.of(monday).getFirstDayOfWeek()` trả `MONDAY`. Không thay `LocalDate.getDayOfWeek()`.
+**Answer:** `WeekFields.of(monday).getFirstDayOfWeek()` returns `MONDAY`. It does not change `LocalDate.getDayOfWeek()`.
 
-### Bài 6 — Unicode keys và extension keys
+### Exercise 6 — Unicode Keys and Extension Keys
 
 ```java
 var l = java.util.Locale.forLanguageTag(
         "en-US-u-ca-japanese-x-demo");
 ```
 
-**Đáp án:** `getExtensionKeys()` trả tập gồm `u`, `x`, còn `getUnicodeLocaleKeys()` gồm `ca`. `x-demo` là private-use.
+**Answer:** `getExtensionKeys()` returns a set containing `u` and `x`, whereas `getUnicodeLocaleKeys()` contains `ca`. `x-demo` is private use.
 
-### Bài 7 — Type rỗng
+### Exercise 7 — Empty Type
 
 ```java
 var l = java.util.Locale.forLanguageTag("en-US-u-kn");
 ```
 
-**Đáp án:** `getUnicodeLocaleType("kn")` là `""`, không phải `null`. Với `"cu"` không khai báo, kết quả là `null`.
+**Answer:** `getUnicodeLocaleType("kn")` is `""`, not `null`. For undeclared `"cu"`, the result is `null`.
 
-### Bài 8 — Key `hc`
+### Exercise 8 — Key `hc`
 
-Tạo `Locale.Builder().setUnicodeLocaleKeyword("hc","h23")`. Điều đó đã bảo đảm mọi formatter dùng 24 giờ?
+You build `Locale.Builder().setUnicodeLocaleKeyword("hc","h23")`. Does that guarantee every formatter uses 24-hour time?
 
-**Đáp án:** chưa. Builder lưu key/type hợp cú pháp, còn API định dạng phải có hợp đồng hỗ trợ `hc`. Với yêu cầu bắt buộc, chọn format cụ thể.
+**Answer:** Not yet. Builder stores a syntactically valid key/type, while the formatting API must have a contract supporting `hc`. For mandatory requirements, choose an explicit format.
 
-### Bài 9 — Test metadata có đủ không?
+### Exercise 9 — Is Testing Metadata Alone Enough?
 
-`getUnicodeLocaleType("cu")` trả `eur`. Có thể kết luận màn hình đã dùng Euro chưa?
+`getUnicodeLocaleType("cu")` returns `eur`. Can you conclude the screen is displaying Euros?
 
-**Đáp án:** không. Cần gọi consumer Currency/formatter thật và kiểm tra output.
+**Answer:** No. You must invoke the actual Currency/formatter consumer and check its output.
 
-### Bài 10 — Múi giờ
+### Exercise 10 — Time Zone
 
-`Locale.forLanguageTag("en-US-u-tz-usnyc")` có đổi `ZoneId.systemDefault()` không?
+Does `Locale.forLanguageTag("en-US-u-tz-usnyc")` change `ZoneId.systemDefault()`?
 
-**Đáp án:** không; chỉ tạo Locale chứa preference. `DateTimeFormatter.localizedBy` có thể áp extension, hoặc code dùng `ZoneId` tường minh.
+**Answer:** No; it only creates a Locale containing a preference. `DateTimeFormatter.localizedBy` can apply the extension, or code can use an explicit `ZoneId`.
 
-## 19. Checklist ứng dụng
+## 19. Application Checklist
 
-1. Xác định bạn đang kiểm tra **metadata** hay **hành vi**.
-2. Xác nhận key tồn tại bằng `getUnicodeLocaleType` khi cần.
-3. Đọc Javadoc của **consumer cụ thể**.
-4. Phân biệt `u`/`x` (extension singleton) với `ca`/`nu` (Unicode keys).
-5. Phân biệt type rỗng và key không có.
-6. Validate BCP 47 tag ở ranh giới input khi cần.
-7. Không suy từ Builder rằng một cặp key/type đã có feature.
-8. Dùng `withLocale` hay `localizedBy` đúng mục đích.
-9. Kiểm tra chronology/zone/decimal style của formatter khi quan trọng.
-10. Xác định Currency và region override theo hợp đồng.
-11. Với `fw`, dùng WeekFields/Calendar có hỗ trợ.
-12. Với `co`, `hc`, `kn`, đọc docs provider, không đoán.
-13. Có fallback nếu runtime không hỗ trợ type/locale data.
-14. Không sửa default Locale toàn tiến trình chỉ vì cấu hình một user.
-15. Tách currency/zone/instant của nghiệp vụ khỏi lựa chọn hiển thị.
-16. Test ít nhất hai tầng: tag được lưu và consumer đã dùng.
-17. Không đóng đinh output CLDR khi phiên bản dữ liệu có thể thay đổi.
-18. Test trên JDK/runtime image sẽ triển khai.
+1. Determine whether you are testing **metadata** or **behavior**.
+2. Verify key presence with `getUnicodeLocaleType` when needed.
+3. Read the Javadoc of the **specific consumer**.
+4. Distinguish `u`/`x` (extension singletons) from `ca`/`nu` (Unicode keys).
+5. Distinguish an empty type from an absent key.
+6. Validate BCP 47 tags at input boundaries when required.
+7. Do not infer from Builder that a key/type pair has an implemented feature.
+8. Use `withLocale` or `localizedBy` for its intended purpose.
+9. Inspect formatter chronology/zone/decimal style when it matters.
+10. Verify Currency and region override per contract.
+11. For `fw`, use supporting `WeekFields`/`Calendar`.
+12. For `co`, `hc`, `kn`, read provider documentation rather than guessing.
+13. Provide a fallback if the runtime lacks support for a type or locale data.
+14. Never mutate the process-wide default Locale for a single user's configuration.
+15. Separate business currency/zone/instant from presentation preferences.
+16. Test at least two layers: stored tag and consumer execution.
+17. Do not pin CLDR output strings if data versions can change.
+18. Test on the actual JDK/runtime image you will deploy.
 
-**Kết luận:** Unicode locale extension trong `Locale` là **dữ liệu sở thích được lưu**. Các hàm đọc metadata không thực hiện định dạng. Java 10 (JEP 314) đưa thêm các khóa `cu`, `fw`, `rg`, `tz` vào nhiều consumer liên quan và cung cấp `DateTimeFormatter.localizedBy`. Muốn tính năng i18n đúng, cần **chọn API có hỗ trợ, xác minh hành vi trên runtime và xử lý key/type chưa hỗ trợ theo một chính sách rõ ràng**.
+**Conclusion:** A Unicode locale extension in `Locale` is **stored preference data**. Methods reading metadata do not perform formatting. Java 10 (JEP 314) added the keys `cu`, `fw`, `rg`, and `tz` to many relevant consumers and provided `DateTimeFormatter.localizedBy`. To get i18n features right, **pick APIs with documented support, verify behavior on the target runtime, and handle unsupported keys/types with a clear policy**.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Locale — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)
 - [Locale.Builder — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.Builder.html)

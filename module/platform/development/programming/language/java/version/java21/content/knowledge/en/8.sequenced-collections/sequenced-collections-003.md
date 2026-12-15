@@ -1,46 +1,46 @@
-# Quan hệ của List và Deque với SequencedCollection
+# Relationship of List and Deque to SequencedCollection
 
-Từ Java 21, `List` và `Deque` cùng mở rộng `SequencedCollection`. Interface này chuẩn hóa cách biểu diễn một collection có thứ tự gặp (encounter order), có phần tử đầu và cuối, hỗ trợ thao tác ở hai đầu và cung cấp view đảo thứ tự bằng `reversed()`.
+Starting in Java 21, both `List` and `Deque` extend `SequencedCollection`. This interface standardizes how a collection with an encounter order is represented—having a first and last element, supporting operations at both ends, and providing a reverse-ordered view via `reversed()`.
 
-`List` vẫn giữ khả năng truy cập theo chỉ số; `Deque` vẫn giữ các thao tác queue và stack ở hai đầu. `SequencedCollection` tạo ra phần giao nhau để API có thể làm việc với cả hai kiểu collection mà không cần phụ thuộc vào cấu trúc dữ liệu cụ thể.
+`List` still retains index-based access; `Deque` still retains queue and stack operations at both ends. `SequencedCollection` creates the common intersection so APIs can work with both collection types without depending on a specific data structure.
 
-## 1. Vì sao Java 21 bổ sung SequencedCollection?
+## 1. Why did Java 21 add SequencedCollection?
 
-Trước Java 21, `List` và `Deque` đều có encounter order, nhưng chúng nằm ở các nhánh khác nhau của Collections Framework. `List` mô tả một dãy phần tử theo vị trí; `Deque` mô tả một hàng đợi hai đầu và đồng thời là một `Queue`.
+Before Java 21, `List` and `Deque` both had an encounter order, but they sat in different branches of the Collections Framework. `List` describes a sequence of elements by position; `Deque` describes a double-ended queue and is also a `Queue`.
 
-Vì thiếu một superinterface chung diễn đạt rõ ràng khái niệm thứ tự, một API muốn nhận collection có thứ tự thường phải chọn `List` dù không cần truy cập theo index, hoặc chọn `Collection` rồi mô tả yêu cầu về thứ tự bằng tài liệu riêng.
+Because there was no common superinterface clearly expressing the concept of order, an API that wanted to accept an ordered collection often had to choose `List` even when it did not need index access, or choose `Collection` and document the ordering requirement separately.
 
-Java 21 đưa vào ba interface:
+Java 21 introduces three interfaces:
 
-- `SequencedCollection<E>`: collection có encounter order.
-- `SequencedSet<E>`: set có encounter order, kết hợp ngữ nghĩa của `Set` và `SequencedCollection`.
-- `SequencedMap<K,V>`: map có thứ tự gặp của các mapping.
+- `SequencedCollection<E>`: a collection with an encounter order.
+- `SequencedSet<E>`: a set with an encounter order, combining the semantics of `Set` and `SequencedCollection`.
+- `SequencedMap<K,V>`: a map with a defined encounter order of mappings.
 
-Bài này tập trung vào quan hệ giữa `List`, `Deque` và `SequencedCollection`.
+This lesson focuses on the relationship between `List`, `Deque`, and `SequencedCollection`.
 
-## 2. Vị trí trong hệ thống interface
+## 2. Position in the interface hierarchy
 
-Quan hệ kế thừa trong Java 21 có thể đọc qua các khai báo rút gọn sau:
+The inheritance relationships in Java 21 can be read through the following abbreviated declarations:
 
 ~~~java
 public interface SequencedCollection<E> extends Collection<E> {
-    // Sáu default method đầu/cuối được trình bày ở mục tiếp theo.
+    // Six first/last default methods presented in the next section.
     SequencedCollection<E> reversed();
 }
 
 public interface List<E> extends SequencedCollection<E> {
-    // Các thao tác đặc trưng của List:
+    // List-specific operations:
     // get(index), add(index, element), set(index, element), listIterator(), ...
 }
 
 public interface Deque<E> extends Queue<E>, SequencedCollection<E> {
-    // Các thao tác đặc trưng của Deque:
+    // Deque-specific operations:
     // offerFirst/Last, pollFirst/Last, peekFirst/Last,
     // push, pop, descendingIterator, ...
 }
 ~~~
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~text
 Collection
@@ -48,43 +48,43 @@ Collection
 │   ├── List
 │   └── Deque
 └── Queue
-    └── Deque (cùng interface Deque như nhánh trên)
+    └── Deque (same Deque interface as the branch above)
 ~~~
 
-Sơ đồ trên chỉ thể hiện các nhánh liên quan. Chính xác hơn, `Deque` mở rộng cả `Queue` và `SequencedCollection`; `Queue` cũng là một subinterface của `Collection`.
+The diagram above only shows the relevant branches. More precisely, `Deque` extends both `Queue` and `SequencedCollection`; `Queue` is also a subinterface of `Collection`.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `List` có `SequencedCollection` làm superinterface trực tiếp.
-- `Deque` cũng có `SequencedCollection` làm superinterface trực tiếp, đồng thời mở rộng `Queue`.
-- `ArrayList` là một implementation của `List`.
-- `ArrayDeque` là một implementation của `Deque`.
-- `LinkedList` triển khai cả `List` và `Deque`, vì vậy có thể dùng nó ở cả hai vai trò.
+- `List` has `SequencedCollection` as a direct superinterface.
+- `Deque` also has `SequencedCollection` as a direct superinterface, while extending `Queue`.
+- `ArrayList` is an implementation of `List`.
+- `ArrayDeque` is an implementation of `Deque`.
+- `LinkedList` implements both `List` and `Deque`, so it can be used in both roles.
 
-`SequencedCollection` không thay thế `List` hoặc `Deque`. Nó bổ sung một kiểu trừu tượng chung để mô tả đặc tính thứ tự mà hai interface này cùng có.
+`SequencedCollection` does not replace `List` or `Deque`. It adds a common abstraction to describe the ordering property that these two interfaces share.
 
-## 3. Các thao tác đầu và cuối được chuẩn hóa
+## 3. Standardized first and last operations
 
-`SequencedCollection` định nghĩa sáu thao tác làm việc với hai đầu:
+`SequencedCollection` defines six operations for working with both ends:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `addFirst(e)` | Thêm phần tử vào đầu encounter order |
-| `addLast(e)` | Thêm phần tử vào cuối encounter order |
-| `getFirst()` | Lấy phần tử đầu mà không xóa |
-| `getLast()` | Lấy phần tử cuối mà không xóa |
-| `removeFirst()` | Xóa và trả về phần tử đầu |
-| `removeLast()` | Xóa và trả về phần tử cuối |
+| `addFirst(e)` | Adds an element at the beginning of encounter order |
+| `addLast(e)` | Adds an element at the end of encounter order |
+| `getFirst()` | Retrieves the first element without removing it |
+| `getLast()` | Retrieves the last element without removing it |
+| `removeFirst()` | Removes and returns the first element |
+| `removeLast()` | Removes and returns the last element |
 
-Đây là các thao tác tùy chọn đối với việc thay đổi collection. Implementation không hỗ trợ sửa đổi, chẳng hạn một unmodifiable list, có thể ném `UnsupportedOperationException` khi gọi các thao tác thêm hoặc xóa.
+These are optional operations with respect to modifying the collection. An implementation that does not support modification, such as an unmodifiable list, may throw `UnsupportedOperationException` when add or remove operations are called.
 
-Nếu collection rỗng, `getFirst()`, `getLast()`, `removeFirst()` và `removeLast()` ném `NoSuchElementException`. Vì vậy, nếu collection có thể rỗng, hãy kiểm tra `isEmpty()` trước khi gọi các phương thức này.
+If the collection is empty, `getFirst()`, `getLast()`, `removeFirst()`, and `removeLast()` throw `NoSuchElementException`. Therefore, if a collection might be empty, check `isEmpty()` before calling these methods.
 
-### Cách List triển khai các thao tác đầu/cuối
+### How List implements first/last operations
 
-Với `List`, các phương thức mới có ý nghĩa theo vị trí index:
+For `List`, the new methods correspond to index positions:
 
-| Phương thức sequenced | Hành vi tương ứng của List |
+| Sequenced method | Corresponding List behavior |
 |---|---|
 | `addFirst(e)` | `add(0, e)` |
 | `addLast(e)` | `add(e)` |
@@ -93,134 +93,134 @@ Với `List`, các phương thức mới có ý nghĩa theo vị trí index:
 | `removeFirst()` | `remove(0)` |
 | `removeLast()` | `remove(size() - 1)` |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = new ArrayList<>(
-    List.of("An", "Bình", "Chi")
+    List.of("An", "Binh", "Chi")
 );
 
-names.addFirst("Mở đầu");
-names.addLast("Kết thúc");
+names.addFirst("Start");
+names.addLast("End");
 
-System.out.println(names.getFirst()); // Mở đầu
-System.out.println(names.getLast());  // Kết thúc
+System.out.println(names.getFirst()); // Start
+System.out.println(names.getLast());  // End
 
 String first = names.removeFirst();
 String last = names.removeLast();
 ~~~
 
-`addFirst` thêm phần tử mới ở vị trí đầu, không thay thế phần tử đang ở đó. `List` vẫn cho phép phần tử trùng lặp nếu implementation của list cho phép.
+`addFirst` inserts the new element at the first position without replacing the element currently there. `List` still allows duplicate elements if the list implementation allows them.
 
-Các thao tác index vẫn là đặc trưng của `List`. `SequencedCollection` không cung cấp `get(int)`, `set(int, E)` hoặc `listIterator()`.
+Index-based operations remain specific to `List`. `SequencedCollection` does not provide `get(int)`, `set(int, E)`, or `listIterator()`.
 
-### Cách Deque triển khai các thao tác đầu/cuối
+### How Deque implements first/last operations
 
-`Deque` đã có các phương thức như `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst` và `removeLast` trước Java 21. Java 21 đưa những thao tác này lên `SequencedCollection` để collection có thứ tự khác cũng có thể dùng cùng một hợp đồng API.
+`Deque` already had methods such as `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, and `removeLast` before Java 21. Java 21 promotes these operations up to `SequencedCollection` so that other ordered collections can share the same API contract.
 
-Với `Deque`, đầu và cuối thường được gọi là head và tail:
+With `Deque`, the first and last positions are commonly referred to as head and tail:
 
 ~~~java
 Deque<String> tasks = new ArrayDeque<>();
 
-tasks.addFirst("Khẩn cấp");
-tasks.addLast("Bình thường");
+tasks.addFirst("Urgent");
+tasks.addLast("Normal");
 
-System.out.println(tasks.getFirst()); // Khẩn cấp
-System.out.println(tasks.getLast());  // Bình thường
+System.out.println(tasks.getFirst()); // Urgent
+System.out.println(tasks.getLast());  // Normal
 
 String urgent = tasks.removeFirst();
 String normal = tasks.removeLast();
 ~~~
 
-`Deque` còn có các phương thức đặc trưng như `offerFirst`, `offerLast`, `pollFirst`, `pollLast`, `peekFirst`, `peekLast`, `push` và `pop`. Các phương thức này không nằm trong `SequencedCollection`, vì chúng thể hiện hành vi queue/stack cụ thể.
+`Deque` also has specific methods such as `offerFirst`, `offerLast`, `pollFirst`, `pollLast`, `peekFirst`, `peekLast`, `push`, and `pop`. These methods are not part of `SequencedCollection` because they express specific queue/stack behavior.
 
-## 4. Viết API dùng chung cho List và Deque
+## 4. Writing shared APIs for List and Deque
 
-Nếu một phương thức chỉ cần đọc hoặc thao tác ở hai đầu của một collection có thứ tự, có thể khai báo tham số là `SequencedCollection<E>`.
+If a method only needs to read or operate on both ends of an ordered collection, its parameter can be declared as `SequencedCollection<E>`.
 
 ~~~java
 static <E> void printEnds(SequencedCollection<E> elements) {
     if (elements.isEmpty()) {
-        System.out.println("Collection rỗng");
+        System.out.println("Collection is empty");
         return;
     }
 
-    System.out.println("Đầu: " + elements.getFirst());
-    System.out.println("Cuối: " + elements.getLast());
+    System.out.println("First: " + elements.getFirst());
+    System.out.println("Last: " + elements.getLast());
 }
 ~~~
 
-Cả `List` và `Deque` đều truyền được vào phương thức:
+Both `List` and `Deque` can be passed into this method:
 
 ~~~java
-List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi"));
+List<String> names = new ArrayList<>(List.of("An", "Binh", "Chi"));
 Deque<String> queue = new ArrayDeque<>(List.of("A", "B", "C"));
 
 printEnds(names);
 printEnds(queue);
 ~~~
 
-Chọn kiểu tham số theo đúng nhu cầu của API:
+Choose the parameter type based on the exact needs of the API:
 
-| Nhu cầu | Kiểu nên dùng |
+| Need | Type to use |
 |---|---|
-| Chỉ cần encounter order và thao tác đầu/cuối | `SequencedCollection<E>` |
-| Cần index, `subList`, `ListIterator` hoặc hợp đồng equality của List | `List<E>` |
-| Cần queue/stack, offer/poll/peek ở hai đầu | `Deque<E>` |
-| Không cần bảo đảm thứ tự gặp | `Collection<E>` |
+| Only need encounter order and first/last operations | `SequencedCollection<E>` |
+| Need index, `subList`, `ListIterator`, or List equality contract | `List<E>` |
+| Need queue/stack, offer/poll/peek at both ends | `Deque<E>` |
+| Do not need an encounter order guarantee | `Collection<E>` |
 
-Dùng `SequencedCollection` giúp API bớt phụ thuộc vào một cấu trúc dữ liệu cụ thể. Tuy nhiên, nó không đảm bảo collection có thể sửa đổi, cũng không đảm bảo độ phức tạp thời gian của thao tác đầu/cuối.
+Using `SequencedCollection` reduces an API's coupling to a specific data structure. However, it neither guarantees that the collection is modifiable nor guarantees the time complexity of first/last operations.
 
-## 5. reversed() trả về view đảo thứ tự
+## 5. reversed() returns a reverse-ordered view
 
-`SequencedCollection` định nghĩa `reversed()` để cung cấp một view có encounter order đảo ngược.
+`SequencedCollection` defines `reversed()` to provide a view with the reversed encounter order.
 
-Nếu collection ban đầu có thứ tự:
+If the initial collection has order:
 
 ~~~text
 A → B → C → D
 ~~~
 
-thì view đảo thứ tự có thứ tự:
+then the reversed view has order:
 
 ~~~text
 D → C → B → A
 ~~~
 
-Trong view:
+In the view:
 
-- Phần tử đầu là phần tử cuối của collection gốc.
-- Phần tử cuối là phần tử đầu của collection gốc.
-- Successor và predecessor được đảo chiều.
-- Iterator, stream và các thao tác nhạy với thứ tự hoạt động theo hướng đảo ngược.
+- The first element is the last element of the original collection.
+- The last element is the first element of the original collection.
+- Successors and predecessors are reversed.
+- Iterators, streams, and order-sensitive operations operate in the reverse direction.
 
-`List` và `Deque` override phương thức này với kiểu trả về cụ thể hơn:
+`List` and `Deque` override this method with more specific return types:
 
 ~~~java
 List<E> reversedList = list.reversed();
 Deque<E> reversedDeque = deque.reversed();
 ~~~
 
-Đây là covariant return type: kiểu trả về vẫn giữ được khả năng sử dụng các thao tác đặc trưng của `List` hoặc `Deque`, thay vì chỉ nhận được `SequencedCollection`.
+This is a covariant return type: the return type preserves the ability to use operations specific to `List` or `Deque`, rather than returning only `SequencedCollection`.
 
-Ví dụ với List:
+Example with List:
 
 ~~~java
 List<String> names = new ArrayList<>(
-    List.of("An", "Bình", "Chi")
+    List.of("An", "Binh", "Chi")
 );
 
 List<String> reverseNames = names.reversed();
 
-System.out.println(names);        // [An, Bình, Chi]
-System.out.println(reverseNames); // [Chi, Bình, An]
+System.out.println(names);        // [An, Binh, Chi]
+System.out.println(reverseNames); // [Chi, Binh, An]
 
 System.out.println(reverseNames.getFirst()); // Chi
 System.out.println(reverseNames.getLast());  // An
 ~~~
 
-Ví dụ với Deque:
+Example with Deque:
 
 ~~~java
 Deque<Integer> numbers = new ArrayDeque<>(
@@ -233,24 +233,24 @@ System.out.println(reverseNumbers); // [30, 20, 10]
 System.out.println(reverseNumbers.getFirst()); // 30
 ~~~
 
-`reversed()` trả về view, không phải yêu cầu tạo một bản sao độc lập. Nếu view hỗ trợ sửa đổi, thao tác qua view sẽ được ghi xuống collection nền. Việc thay đổi trực tiếp collection nền có được phản ánh trong view hay không phụ thuộc implementation.
+`reversed()` returns a view, not a requirement to create an independent copy. If the view supports modification, operations through the view are written through to the backing collection. Whether direct modifications to the backing collection are reflected in the view depends on the implementation.
 
-Nếu cần một bản sao độc lập theo thứ tự đảo ngược, hãy tạo collection mới từ view:
+If you need an independent copy in reverse order, create a new collection from the view:
 
 ~~~java
 List<String> reversedCopy = new ArrayList<>(names.reversed());
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- `names.reversed()`: tạo view đảo thứ tự.
-- `new ArrayList<>(names.reversed())`: tạo một list mới chứa các phần tử theo thứ tự đảo.
+- `names.reversed()`: creates a reverse-ordered view.
+- `new ArrayList<>(names.reversed())`: creates a new list containing the elements in reverse order.
 
-## 6. Ý nghĩa của reversed() đối với hai interface
+## 6. What reversed() means for both interfaces
 
-### Với List
+### For List
 
-View đảo thứ tự vẫn là `List`, nên các thao tác index được diễn giải theo thứ tự mới:
+The reversed view is still a `List`, so index operations are interpreted according to the new order:
 
 ~~~java
 List<String> values = new ArrayList<>(
@@ -264,59 +264,59 @@ System.out.println(reverse.get(1)); // B
 System.out.println(reverse.get(2)); // A
 ~~~
 
-Các thao tác đầu/cuối cũng đổi hướng tương ứng. Ví dụ `reverse.addFirst("X")` sẽ thêm phần tử ở đầu view, tức vị trí cuối của list gốc, nếu implementation hỗ trợ sửa đổi.
+First/last operations also swap direction accordingly. For example, `reverse.addFirst("X")` adds the element at the beginning of the view—which is the end of the original list—if the implementation supports modification.
 
-### Với Deque
+### For Deque
 
-View đảo thứ tự vẫn là `Deque`. Các khái niệm head/tail được đảo trong view. Vì thế, `getFirst()` trên view trả về phần tử cuối của deque gốc; `addFirst` trên view tương ứng thêm vào đầu đối diện của deque gốc.
+The reversed view is still a `Deque`. Head and tail concepts are swapped in the view. Thus, `getFirst()` on the view returns the last element of the original deque; `addFirst` on the view corresponds to adding to the opposite end of the original deque.
 
-`Deque` vốn có `descendingIterator()` để duyệt ngược. `reversed()` cung cấp một view đầy đủ hơn: ngoài việc duyệt ngược, nó còn cho phép dùng các thao tác đầu/cuối, queue và stack theo thứ tự đảo ngược nếu implementation hỗ trợ.
+`Deque` already had `descendingIterator()` for reverse traversal. `reversed()` provides a fuller view: beyond reverse traversal, it also allows using first/last, queue, and stack operations in reverse order if supported by the implementation.
 
-## 7. Tính khả biến và giới hạn của implementation
+## 7. Mutability and implementation limitations
 
-Việc một collection triển khai `SequencedCollection` không có nghĩa mọi thao tác đều sửa đổi được collection.
+The fact that a collection implements `SequencedCollection` does not mean every operation can modify the collection.
 
-Ví dụ, `List.of` trả về list không hỗ trợ sửa đổi:
+For example, `List.of` returns a list that does not support modification:
 
 ~~~java
-List<String> fixed = List.of("An", "Bình", "Chi");
+List<String> fixed = List.of("An", "Binh", "Chi");
 
 System.out.println(fixed.getFirst()); // An
 System.out.println(fixed.getLast());  // Chi
 
-// Ném UnsupportedOperationException
-fixed.addFirst("Mở đầu");
+// Throws UnsupportedOperationException
+fixed.addFirst("Start");
 ~~~
 
-Các phương thức đọc đầu/cuối vẫn dùng được. Những phương thức thêm/xóa là optional operations và có thể ném `UnsupportedOperationException`.
+First/last read methods still work. Add/remove methods are optional operations and may throw `UnsupportedOperationException`.
 
-Ngoài ra, `SequencedCollection` chỉ chuẩn hóa ngữ nghĩa thứ tự và các thao tác ở hai đầu. Nó không cam kết độ phức tạp:
+In addition, `SequencedCollection` only standardizes ordering semantics and two-ended operations. It does not guarantee complexity:
 
-- Thêm ở đầu `ArrayList` thường cần dịch chuyển các phần tử hiện có.
-- `ArrayDeque` được thiết kế cho thao tác ở hai đầu.
-- `LinkedList` triển khai cả `List` và `Deque`, nhưng truy cập theo index không có đặc tính truy cập ngẫu nhiên như `ArrayList`.
+- Adding at the beginning of an `ArrayList` typically requires shifting existing elements.
+- `ArrayDeque` is designed for operations at both ends.
+- `LinkedList` implements both `List` and `Deque`, but index-based access does not have the random-access characteristics of `ArrayList`.
 
-Hãy chọn implementation theo workload thực tế và hợp đồng API, không suy luận hiệu năng chỉ từ kiểu `SequencedCollection`.
+Choose an implementation based on actual workload and API contract, rather than inferring performance solely from the `SequencedCollection` type.
 
-## 8. Một số điểm tương thích cần nhớ
+## 8. Compatibility points to remember
 
-- `List` và `Deque` đều có thứ tự gặp trước Java 21; Java 21 chuẩn hóa đặc tính chung đó qua `SequencedCollection`.
-- Những phương thức đầu/cuối mới của `List` được thêm dưới dạng default methods, vì vậy implementation của `List` có thể kế thừa hành vi dựa trên các thao tác index hiện có.
-- `Deque` tiếp tục giữ hợp đồng queue và stack. `SequencedCollection` không thay thế `Queue` và không thêm các phương thức `offer`, `poll` hoặc `peek`.
-- `reversed()` trả về view có kiểu trả về covariant ở `List` và `Deque`.
-- `SequencedCollection` không định nghĩa lại `equals` và `hashCode`. Ngữ nghĩa equality vẫn do subinterface cụ thể quyết định; `List` so sánh theo nội dung và thứ tự, còn `Set` có hợp đồng equality riêng.
+- Both `List` and `Deque` already had encounter order before Java 21; Java 21 standardizes that shared property via `SequencedCollection`.
+- The new first/last methods on `List` were added as default methods, so `List` implementations can inherit behavior based on existing index operations.
+- `Deque` continues to keep its queue and stack contracts. `SequencedCollection` does not replace `Queue` and does not add `offer`, `poll`, or `peek` methods.
+- `reversed()` returns a view with covariant return types on `List` and `Deque`.
+- `SequencedCollection` does not redefine `equals` and `hashCode`. Equality semantics remain determined by the concrete subinterface; `List` compares by content and order, whereas `Set` has its own equality contract.
 
-## 9. Checklist khi thiết kế API
+## 9. API design checklist
 
-- [ ] Dùng `SequencedCollection` nếu API chỉ cần collection có encounter order và thao tác ở hai đầu.
-- [ ] Dùng `List` nếu cần truy cập theo index hoặc các thao tác đặc trưng của list.
-- [ ] Dùng `Deque` nếu cần queue/stack hoặc các thao tác offer/poll/peek.
-- [ ] Kiểm tra collection rỗng trước khi gọi `getFirst`, `getLast`, `removeFirst` hoặc `removeLast`.
-- [ ] Xác định implementation có hỗ trợ sửa đổi trước khi gọi các thao tác add/remove.
-- [ ] Dùng `reversed()` khi cần view đảo thứ tự; tạo collection mới nếu cần bản sao độc lập.
-- [ ] Không suy luận hiệu năng của thao tác đầu/cuối chỉ từ kiểu `SequencedCollection`.
+- [ ] Use `SequencedCollection` if the API only needs a collection with encounter order and two-ended operations.
+- [ ] Use `List` if index access or list-specific operations are needed.
+- [ ] Use `Deque` if queue/stack behavior or offer/poll/peek operations are needed.
+- [ ] Check for an empty collection before calling `getFirst`, `getLast`, `removeFirst`, or `removeLast`.
+- [ ] Verify whether the implementation supports modification before calling add/remove operations.
+- [ ] Use `reversed()` when a reverse-ordered view is needed; create a new collection if an independent copy is needed.
+- [ ] Do not infer the performance of first/last operations solely from the `SequencedCollection` type.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)
 - [Java SE 21 API — List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html)
@@ -325,4 +325,3 @@ Hãy chọn implementation theo workload thực tế và hợp đồng API, khô
 - [Java SE 21 API — ArrayDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html)
 - [JEP 431: Sequenced Collections](https://openjdk.org/jeps/431)
 - [Oracle Java 21 Core Libraries — Creating Sequenced Collections, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-sequenced-collections-sets-and-maps.html)
-

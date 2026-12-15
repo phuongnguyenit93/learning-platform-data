@@ -1,30 +1,30 @@
-# So sánh kết quả chuỗi chính xác và chuẩn hóa có chủ đích trong Java
+# Exact String Comparison and Intentional Normalization in Java
 
-> **Bối cảnh:** Chủ đề “Ứng dụng văn bản” thuộc module Java 15, nhưng bài thực hành dùng API Java **đã chuẩn hóa và vẫn còn hiệu lực** trên JDK 17, 21, 25 và các dòng JDK hiện đại. Trọng tâm là chọn đúng **tiêu chí so sánh**: so sánh chính xác toàn bộ `String` khi từng ký tự có ý nghĩa, hoặc chuẩn hóa **có mục đích rõ ràng** khi đặc tả cho phép một số khác biệt biểu diễn.
+> **Context:** The "Text Processing Applications" topic belongs to the Java 15 module, yet this practical guide uses Java APIs that are **standardized and actively supported** on JDK 17, 21, 25, and modern JDK releases. The focus is choosing the right **comparison criterion**: exact full-`String` comparison when every character matters, or **explicitly justified** normalization when the specification treats certain representational differences as equivalent.
 
-## 1. Hai loại yêu cầu cần phân biệt
+## 1. Two Kinds of Requirements to Distinguish
 
-Giả sử hệ thống tạo một email, đoạn JSON, bản ghi log hoặc kết quả text block. Hai chuỗi có thể **trông giống nhau trên màn hình** nhưng khác nhau ở:
+Suppose a system generates an email, a JSON snippet, a log entry, or a text block output. Two strings can **look identical on screen** while differing in:
 
-- Khoảng trắng đầu dòng hoặc cuối dòng.
-- Một hay nhiều dấu cách liên tiếp.
-- Dấu xuống dòng `\n` (LF) so với `\r\n` (CRLF).
-- Có hoặc không có newline cuối tài liệu.
-- Chữ có dấu ở dạng Unicode **composed** hoặc **decomposed**.
-- Khác biệt chữ hoa/chữ thường, tab so với spaces, hoặc ký tự không nhìn thấy.
+- Leading or trailing whitespace on lines.
+- Single versus multiple consecutive spaces.
+- Line endings `\n` (LF) versus `\r\n` (CRLF).
+- Presence or absence of a trailing newline at the end of the document.
+- Accented characters in Unicode **composed** versus **decomposed** form.
+- Case differences, tabs versus spaces, or invisible characters.
 
-Từ đó có hai chính sách:
+This leads to two policies:
 
-| Chính sách | Ý nghĩa | Ví dụ phù hợp |
+| Policy | Meaning | Appropriate Examples |
 | --- | --- | --- |
-| **So sánh chính xác (exact)** | Hai giá trị `String` phải chứa cùng chuỗi đơn vị mã UTF-16 theo cùng thứ tự | Kiểm thử định dạng đầu ra cố định, kiểm tra delimiter, xác nhận newline, chuỗi định danh mà quy tắc yêu cầu so khớp tuyệt đối |
-| **So sánh sau chuẩn hóa đã quy định** | Trước khi so sánh, áp dụng **cùng một hàm chuẩn hóa đã xác định** cho hai phía; chỉ bỏ qua các khác biệt mà hợp đồng dữ liệu công nhận là tương đương | Tài liệu văn bản cho phép LF/CRLF, dữ liệu Unicode cần canonical equivalence, nhãn nhập liệu cho phép khoảng trắng ở hai đầu |
+| **Exact comparison** | Both `String` values must contain the exact same sequence of UTF-16 code units in the same order | Fixed output format tests, delimiter checks, newline verification, identifier strings where rules demand exact matching |
+| **Comparison after defined normalization** | Before comparing, apply **the exact same defined normalization function** to both sides; ignore only differences recognized as equivalent by the data contract | Text documents allowing LF/CRLF, Unicode data requiring canonical equivalence, input labels allowing surrounding whitespace |
 
-**Không có “chuẩn hóa tốt nhất” cho mọi chuỗi.** Nếu dấu cách hoặc newline là một phần của dữ liệu có ý nghĩa, xóa chúng để một phép thử chạy qua sẽ che giấu lỗi. Ngược lại, với đầu vào được đặc tả là không phân biệt CRLF và LF, so sánh chính xác có thể báo khác biệt biểu diễn không quan trọng.
+**There is no "best normalization" for every string.** If spaces or newlines are part of meaningful data, stripping them to make a test pass hides bugs. Conversely, for inputs specified as insensitive to CRLF vs. LF, exact comparison can flag irrelevant representational differences.
 
-## 2. So sánh chính xác bằng `equals()`
+## 2. Exact Comparison with `equals()`
 
-`String.equals(Object)` trả về `true` khi đối số cũng là `String` và có **đúng cùng dãy ký tự UTF-16**; độ dài và từng vị trí phải bằng nhau.
+`String.equals(Object)` returns `true` when the argument is also a `String` and has the **exact same sequence of UTF-16 characters**; lengths and every position must match.
 
 ```java
 String expected = "OK\n";
@@ -32,9 +32,9 @@ String actual = "OK";
 boolean same = expected.equals(actual); // false
 ```
 
-Chỉ một ký tự xuống dòng cuối đã khiến hai chuỗi khác nhau.
+A single trailing newline character makes the two strings unequal.
 
-Phân biệt ba cách thường gặp:
+Distinguish three common comparisons:
 
 ```java
 String x = new String("Ready");
@@ -45,27 +45,27 @@ System.out.println(x == y);                       // false
 System.out.println(java.util.Objects.equals(x,y)); // true
 ```
 
-- **`equals`** kiểm tra **nội dung** theo quy tắc chính xác của `String`.
-- **`==`** kiểm tra hai biến có trỏ đến **cùng đối tượng** hay không. Việc hai literal có thể dùng chung đối tượng nhờ intern **không** biến `==` thành công cụ so sánh nội dung.
-- **`Objects.equals(a, b)`** kiểm tra nội dung nhưng **an toàn khi có `null`**: hai giá trị `null` cho `true`, một phía `null` và một phía không `null` cho `false`.
-- Nếu `expected` chắc chắn không `null`, `expected.equals(actual)` đơn giản và dễ đọc. Nếu cả hai có thể `null`, dùng `Objects.equals(expected, actual)`.
+- **`equals`** checks **content** according to `String`'s exact equality rules.
+- **`==`** checks whether two variables reference the **same object**. The fact that two literals may share an interned instance **does not** make `==` a content comparison tool.
+- **`Objects.equals(a, b)`** checks content while being **null-safe**: two `null` values yield `true`, and one `null` with one non-`null` yields `false`.
+- If `expected` is guaranteed non-`null`, `expected.equals(actual)` is simple and readable. If either side can be `null`, use `Objects.equals(expected, actual)`.
 
-`String.equalsIgnoreCase` phục vụ **so sánh không phân biệt hoa/thường** với quy tắc của Java; nó **không** đồng nghĩa “so sánh văn bản đã chuẩn hóa hoàn toàn”, không xử lý dấu xuống dòng/space và không tự thực hiện Unicode NFC. Chỉ dùng khi yêu cầu thật sự cần bỏ qua hoa/thường.
+`String.equalsIgnoreCase` performs **case-insensitive comparison** per Java's rules; it is **not** a "fully normalized text comparison," does not handle newlines or spaces, and does not perform Unicode NFC normalization. Use it only when requirements genuinely call for ignoring case.
 
-### Đơn vị mã UTF-16, code point và byte không phải một
+### UTF-16 Code Units, Code Points, and Bytes Are Not the Same
 
-Java lưu và thao tác `String` qua UTF-16. Với ký tự ngoài Basic Multilingual Plane, một **Unicode code point** có thể chiếm **hai đơn vị mã UTF-16**. Vì vậy:
+Java stores and manipulates `String` values via UTF-16. For characters outside the Basic Multilingual Plane, a single **Unicode code point** can take **two UTF-16 code units**. Therefore:
 
-- `String.length()` đếm đơn vị mã UTF-16, **không** phải số ký tự người đọc nhìn thấy.
-- Vị trí từ `charAt(i)` cũng là vị trí đơn vị mã UTF-16.
-- `String.equals` so sánh các đơn vị mã UTF-16 theo thứ tự.
-- Hai file có byte khác nhau vì encoding hoặc BOM vẫn có thể được giải mã thành cùng nội dung `String` trong một số trường hợp. Nếu hợp đồng yêu cầu byte bằng nhau, hãy kiểm tra **byte** bằng API phù hợp thay vì chỉ dùng `String.equals`.
+- `String.length()` counts UTF-16 code units, **not** the number of visually perceived characters.
+- Positions in `charAt(i)` are also UTF-16 code-unit indices.
+- `String.equals` compares UTF-16 code units in order.
+- Two files with different bytes due to encoding or BOM can still decode into identical `String` contents in some cases. If a contract requires byte-level equality, compare **bytes** with an appropriate API instead of relying solely on `String.equals`.
 
-Đối với kiểm thử xuất dữ liệu, cần phân biệt “giá trị văn bản giống nhau” và “tệp xuất ra giống nhau từng byte”. Đây là hai hợp đồng khác nhau.
+For export/serialization tests, distinguish "identical text value" from "byte-for-byte identical output file." These are two different contracts.
 
-## 3. Text block có thể tạo newline và khoảng trắng ngoài dự kiến
+## 3. Text Blocks Can Introduce Unexpected Newlines and Whitespace
 
-**Text block** là tính năng Java đã ổn định từ Java 15. Nó thuận tiện cho tài liệu nhiều dòng, nhưng giá trị cuối cùng phụ thuộc vào vị trí dấu đóng `"""`, thụt lề và ký tự kết thúc dòng.
+**Text blocks** have been a stable Java feature since Java 15. They are convenient for multi-line documents, but the final value depends on the position of the closing `"""`, indentation, and line terminators.
 
 ```java
 String actual = """
@@ -74,30 +74,30 @@ String actual = """
         """;
 ```
 
-Khi dấu đóng ở một dòng riêng, `actual` có giá trị tương đương:
+With the closing delimiter on its own line, `actual` has a value equivalent to:
 
 ```java
 String same = "Name: Ana\nRole: Dev\n";
 ```
 
-Tuy nhiên chuỗi sau **khác** `actual` vì thiếu newline cuối:
+However, the following string **differs** from `actual` because it lacks the trailing newline:
 
 ```java
 String expected = "Name: Ana\nRole: Dev";
 ```
 
-Text block còn có các quy tắc đang được sử dụng hiện nay:
+Text blocks also follow rules still in effect today:
 
-1. **Chuẩn hóa line terminator của mã nguồn:** trong text block, `CR`, `CRLF` và `LF` của mã nguồn được chuẩn hóa thành `LF` (`\n`) khi biên dịch.
-2. **Loại incidental indentation:** trình biên dịch bỏ phần lề mang tính trình bày mã nguồn, nhưng giữ thụt lề có ý nghĩa tương đối giữa các dòng.
-3. **Xử lý trailing spaces:** các khoảng trắng cuối dòng dạng incidental thường bị loại bỏ; nếu cần giữ phải dùng escape phù hợp, ví dụ `\s`.
-4. **Dòng đóng riêng thường để lại newline cuối:** nếu không muốn, có thể đặt dấu đóng sát dòng nội dung cuối hoặc sử dụng escape nối dòng `\<line-terminator>` theo tài liệu Java.
+1. **Source line terminator normalization:** inside a text block, source `CR`, `CRLF`, and `LF` are normalized to `LF` (`\n`) at compile time.
+2. **Incidental indentation removal:** the compiler strips margin indentation used to align source code while preserving relative indentation between lines.
+3. **Trailing space handling:** incidental trailing spaces on lines are typically stripped; to retain them, use an appropriate escape such as `\s`.
+4. **A closing line on its own usually leaves a trailing newline:** if undesired, place the closing delimiter against the final content line or use the line-continuation escape `\<line-terminator>` per the Java specification.
 
-Chính vì vậy, khi so sánh kết quả text block với một chuỗi mong đợi, phải xác định **giá trị cuối cùng thực tế** rồi chọn so sánh chính xác hoặc chính sách chuẩn hóa rõ ràng. **Đừng** tự động gọi `strip()` hoặc `stripIndent()` để làm test qua nếu khoảng trắng cần được giữ.
+Consequently, when comparing a text block result against an expected string, determine the **actual final value** first, then choose exact comparison or an explicit normalization policy. **Do not** reflexively call `strip()` or `stripIndent()` to make a test pass when whitespace must be preserved.
 
-## 4. Chương trình Java 17+ kiểm tra sự khác biệt vô hình
+## 4. Java 17+ Program to Inspect Invisible Differences
 
-Tạo tệp **`ExactTextDemo.java`** (giữ nguyên phần thụt lề của text block):
+Create the file **`ExactTextDemo.java`** (preserving the text block indentation):
 
 ```java
 import java.util.Objects;
@@ -139,14 +139,14 @@ public class ExactTextDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 ExactTextDemo.java
 java ExactTextDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 equal=false
@@ -157,19 +157,19 @@ nullSafe=true
 withFinalLF=true
 ```
 
-Ở đây `·` biểu thị **một space**, còn `<LF>` biểu thị **một ký tự line feed**. `visible` chỉ hỗ trợ quan sát, không thay đổi bản thân `expected` hay `actual`.
+Here `·` represents **a space**, and `<LF>` represents **a line feed character**. `visible` only aids inspection and does not modify `expected` or `actual`.
 
-`firstDifference` trả **chỉ số UTF-16 đầu tiên khác nhau**, bắt đầu từ 0. Nếu một chuỗi là tiền tố của chuỗi kia, nó trả độ dài của chuỗi ngắn hơn; nếu bằng nhau trả `-1`. Ví dụ này `expected` có 19 đơn vị mã và `actual` có thêm một `\n` ở vị trí 19.
+`firstDifference` returns the **first differing UTF-16 index**, starting at 0. If one string is a prefix of the other, it returns the shorter string's length; if equal, it returns `-1`. In this example, `expected` has 19 code units and `actual` has an extra `\n` at index 19.
 
-**Mẹo khi debug:** in độ dài cùng một bản biểu diễn có dấu như trên thường hữu ích hơn in hai chuỗi thông thường rồi nhìn bằng mắt. Với lỗi Unicode khó xác định, in mã điểm Unicode/code unit tại vị trí khác biệt; lưu ý chỉ số UTF-16 không nhất thiết là vị trí ký tự trực quan.
+**Debugging tip:** printing lengths alongside an explicitly marked representation like this is usually much more helpful than printing two raw strings and eyeballing them. For subtle Unicode bugs, print the Unicode code point/code unit at the mismatch index; note that a UTF-16 index does not necessarily match the visual character position.
 
-## 5. Chuẩn hóa có chủ đích: mỗi thao tác phải có lý do
+## 5. Intentional Normalization: Every Transformation Must Have a Reason
 
-**Chuẩn hóa** là một phép biến đổi dữ liệu trước khi so sánh. Nó chỉ đúng khi tiêu chuẩn nghiệp vụ hoặc định dạng đầu ra **cho phép** các giá trị trước và sau biến đổi được coi là tương đương.
+**Normalization** is a data transformation performed prior to comparison. It is valid only when the business specification or output format **permits** values before and after transformation to be treated as equivalent.
 
-### 5.1. Thống nhất line ending
+### 5.1. Unifying Line Endings
 
-Với tài liệu cho phép CRLF, CR và LF là cùng một ranh giới dòng, có thể quy về LF:
+For documents where CRLF, CR, and LF represent the same line boundary, you can normalize to LF:
 
 ```java
 static String normalizeLineEndings(String text) {
@@ -177,22 +177,22 @@ static String normalizeLineEndings(String text) {
 }
 ```
 
-Đây là **đoạn phương thức** phải đặt bên trong một lớp Java (không phải chương trình độc lập). Thứ tự hai phép thay thế có ý nghĩa: đổi `CRLF` **trước**, sau đó đổi `CR` lẻ, để không tạo hai `LF` từ một `CRLF`.
+This is a **method snippet** that must be placed inside a Java class (not a standalone program). The order of the two replacements matters: convert `CRLF` **first**, then standalone `CR`, so a single `CRLF` does not become two `LF`s.
 
-Điều mà hàm này **không** làm:
+What this method **does not** do:
 
-- Không xóa khoảng trắng đầu hay cuối mỗi dòng.
-- Không bỏ newline cuối văn bản.
-- Không tự gộp nhiều dòng trống.
-- Không xử lý các dấu phân cách dòng Unicode như `U+2028` nếu hợp đồng chưa yêu cầu.
+- Does not strip leading or trailing spaces on lines.
+- Does not remove a document's trailing newline.
+- Does not collapse multiple blank lines.
+- Does not handle Unicode line separators such as `U+2028` unless the contract calls for it.
 
-Vì vậy `"a\n"` vẫn **khác** `"a"` sau chuẩn hóa line ending. Nếu muốn coi hai giá trị ấy tương đương, phải **ghi rõ** chính sách “bỏ đúng một newline cuối” hoặc chính sách khác, rồi thực hiện riêng.
+Thus `"a\n"` still **differs** from `"a"` after line-ending normalization. If those two values are to be treated as equivalent, you must **explicitly specify** a policy such as "ignore a single trailing newline" and implement it separately.
 
-### 5.2. Chuẩn hóa Unicode theo NFC
+### 5.2. Unicode Normalization with NFC
 
-Một chữ có dấu như `é` có thể xuất hiện theo nhiều cách biểu diễn Unicode: **một code point dựng sẵn** (`U+00E9`) hoặc **chữ `e` cộng dấu kết hợp** (`U+0065 U+0301`). Chúng trông tương tự nhưng `String.equals` có thể trả `false`.
+An accented character like `é` can appear in multiple Unicode representations: **one precomposed code point** (`U+00E9`) or **`e` plus a combining mark** (`U+0065 U+0301`). They look alike, yet `String.equals` can return `false`.
 
-Java cung cấp `java.text.Normalizer` để đưa văn bản về dạng chuẩn Unicode:
+Java provides `java.text.Normalizer` to convert text to a canonical Unicode form:
 
 ```java
 import java.text.Normalizer;
@@ -202,45 +202,45 @@ static String normalizeUnicodeNfc(String text) {
 }
 ```
 
-Đoạn trên là **phương thức minh họa** đặt trong class có import. **NFC (Canonical Composition)** thường phù hợp khi chính sách so sánh xem các cách mã hóa canonically equivalent là một giá trị. `NFD` là dạng canonical decomposition và có thể dùng nếu hợp đồng chọn nó.
+The snippet above is an **illustrative method** inside a class with the import. **NFC (Canonical Composition)** is usually suitable when a comparison policy treats canonically equivalent encodings as the same value. `NFD` is canonical decomposition and can be used if chosen by the contract.
 
-**Không tự động đổi sang NFKC/NFKD** cho mọi bài toán: đó là *compatibility normalization*, có thể làm thay đổi những dạng ký tự mà miền dữ liệu cần phân biệt (chẳng hạn ký hiệu hoặc dạng trình bày). NFC cũng không tự bỏ dấu tiếng Việt, không tự chuyển hoa sang thường, không thay dấu cách và không chuẩn hóa line ending.
+**Do not blindly switch to NFKC/NFKD** for every problem: those are *compatibility normalizations*, which can alter character forms that a domain needs to distinguish (such as symbols or presentation forms). NFC also does not strip Vietnamese diacritics, fold case, replace spaces, or normalize line endings.
 
-### 5.3. Khoảng trắng đầu/cuối và khoảng trắng nội bộ
+### 5.3. Leading/Trailing Whitespace and Internal Whitespace
 
-Các thao tác khác nhau có ngữ nghĩa khác nhau:
+Different operations carry different semantics:
 
-| API/cách xử lý | Biến đổi | Khi phù hợp |
+| API / Approach | Transformation | When Appropriate |
 | --- | --- | --- |
-| `s.strip()` | Loại các ký tự whitespace theo `Character.isWhitespace` ở **hai đầu chuỗi** | Nhãn/giá trị nhập liệu cho phép bỏ whitespace ở ranh giới |
-| `s.stripLeading()` | Bỏ whitespace đầu chuỗi | Dữ liệu được phép bỏ khoảng trắng đầu nhưng vẫn cần giữ cuối |
-| `s.stripTrailing()` | Bỏ whitespace cuối chuỗi, **kể cả newline cuối nếu thuộc loại whitespace** | Chỉ khi hợp đồng không cần phần cuối ấy |
-| `s.stripIndent()` | Loại incidental indentation của các dòng và xử lý trailing whitespace theo quy tắc API | Văn bản nhiều dòng được mô tả là cần chuẩn hóa thụt lề, không phải thay thế chung cho `strip` |
-| `s.replace("  ", " ")` | Thay **đúng hai spaces** bằng một space trong mỗi lần thay thế | Một biến đổi cụ thể nếu được yêu cầu; không đồng nghĩa gộp toàn bộ whitespace |
-| `s.replaceAll("\\s+", " ")` | Gộp các nhóm ký tự khớp regex `\\s` thành một space, **có thể làm mất xuống dòng** | Chỉ khi thật sự muốn bỏ phân biệt các ranh giới khoảng trắng đó và hiểu regex mode |
+| `s.strip()` | Removes whitespace characters per `Character.isWhitespace` from **both ends of the string** | Labels/input values where boundary whitespace is allowed to be ignored |
+| `s.stripLeading()` | Removes leading whitespace | Data where leading spaces may be stripped while trailing ones must remain |
+| `s.stripTrailing()` | Removes trailing whitespace, **including trailing newlines if classified as whitespace** | Only when the contract does not care about that trailing portion |
+| `s.stripIndent()` | Strips incidental indentation across lines and handles trailing whitespace per API rules | Multi-line text explicitly described as needing indentation normalization, not a general replacement for `strip` |
+| `s.replace("  ", " ")` | Replaces **exactly two spaces** with one space per match | A specific transformation when required; not equivalent to collapsing all whitespace |
+| `s.replaceAll("\\s+", " ")` | Collapses runs matching regex `\\s` into a single space, **which can erase newlines** | Only when truly discarding distinctions among whitespace boundaries and understanding regex mode |
 
-Không nên tự động “gọt sạch” mọi chuỗi bằng `strip` và `replaceAll`. Với thơ, mã nguồn, YAML, văn bản căn cột, chữ ký số hoặc nội dung nơi xuống dòng mang ý nghĩa, làm vậy có thể phá dữ liệu.
+Do not automatically "clean up" every string with `strip` and `replaceAll`. For poetry, source code, YAML, column-aligned text, digital signatures, or content where newlines carry meaning, doing so corrupts the data.
 
-Java `strip` dùng khái niệm whitespace theo `Character.isWhitespace`, không đồng nhất với mọi loại space trong Unicode. Đặc biệt, một số **non-breaking space** không bị xử lý như dấu cách thông thường. Nếu ứng dụng cần quy tắc riêng với `U+00A0`, hãy đặc tả rõ và xử lý riêng.
+Java's `strip` uses `Character.isWhitespace`, which does not include every Unicode space character. In particular, some **non-breaking spaces** are not treated as ordinary whitespace. If an application needs specific handling for `U+00A0`, specify and handle it explicitly.
 
-### 5.4. Hoa/thường và locale
+### 5.4. Case and Locale
 
-Nếu bài toán chỉ phân biệt token ASCII theo quy tắc không phân biệt chữ hoa:
+If a problem distinguishes ASCII tokens case-insensitively:
 
 ```java
 String canonical = input.strip()
         .toLowerCase(java.util.Locale.ROOT);
 ```
 
-Đây là **snippet** với biến `input` đã khai báo. Cần chọn quy tắc này chỉ khi miền dữ liệu cho phép: ví dụ một nhóm tên lệnh do ứng dụng kiểm soát. Đối với tên riêng, văn bản tự nhiên hoặc sắp xếp theo ngôn ngữ, **locale, case mapping và collation** có quy tắc phức tạp hơn; `toLowerCase(Locale.ROOT)` không phải phép so sánh ngôn ngữ tổng quát.
+This is a **snippet** assuming an already-declared `input` variable. Choose this rule only when the data domain permits it: for example, an application-controlled set of command names. For proper nouns, natural text, or language-specific sorting, **locale, case mapping, and collation** have more complex rules; `toLowerCase(Locale.ROOT)` is not a general-purpose linguistic comparison.
 
-Một chuỗi “đọc được giống nhau” không có nghĩa mọi khác biệt như hoa/thường, dấu hoặc khoảng trắng đều có thể bỏ qua.
+Two strings that "read the same" do not imply that differences in case, accents, or whitespace can be ignored.
 
-## 6. Chương trình chuẩn hóa có chính sách rõ ràng
+## 6. Program with an Explicit Normalization Policy
 
-Trong ví dụ này, **hợp đồng của tài liệu** cho phép khác biệt line ending (`CRLF`/`CR`/`LF`) và các dạng **Unicode NFC-equivalent**, nhưng **không cho phép** khác biệt về số spaces hoặc sự tồn tại của newline cuối.
+In this example, the **document contract** permits differences in line endings (`CRLF`/`CR`/`LF`) and **Unicode NFC-equivalent** forms, while **forbidding** differences in space counts or the presence of a trailing newline.
 
-Tạo tệp **`NormalizeTextDemo.java`**:
+Create the file **`NormalizeTextDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -271,14 +271,14 @@ public class NormalizeTextDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 NormalizeTextDemo.java
 java NormalizeTextDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 exact=false
@@ -287,14 +287,14 @@ spacesMatter=false
 lastNewlineMatters=false
 ```
 
-Giải thích:
+Explanation:
 
-- `expected` chứa chữ `é` dựng sẵn và `LF`; `received` chứa `e` + dấu kết hợp `U+0301` và `CRLF`.
-- Phép `equals` ban đầu trả `false`, vì chuỗi đơn vị mã khác nhau.
-- Sau khi áp dụng **cùng một pipeline** `normalizeDocument`, hai chuỗi bằng nhau: `true`.
-- Hai spaces so với một space vẫn khác; newline cuối có hay không cũng vẫn khác. Đây là **chủ đích** của chính sách, không phải lỗi của hàm.
+- `expected` contains precomposed `é` and `LF`; `received` contains `e` + combining mark `U+0301` and `CRLF`.
+- The initial `equals` returns `false` because the code-unit sequences differ.
+- After applying **the same `normalizeDocument` pipeline**, the two strings are equal: `true`.
+- Two spaces vs. one space still differ; presence vs. absence of the trailing newline still differs. That is **intentional** per the policy, not a bug in the function.
 
-Nếu yêu cầu mới cho phép bỏ qua đúng **một newline cuối**, hãy bổ sung một bước minh bạch cho **cả hai vế**, ví dụ:
+If a new requirement allows ignoring exactly **one trailing newline**, add a transparent step to **both sides**, for example:
 
 ```java
 static String removeOneFinalLf(String text) {
@@ -304,24 +304,24 @@ static String removeOneFinalLf(String text) {
 }
 ```
 
-Đoạn phương thức này giả định **line endings đã được chuẩn hóa về LF trước đó**. Nó chỉ xóa **một** `LF` cuối, không xóa mọi dòng trống hay spaces. Chỉ dùng khi chính sách thực sự nói rõ “một newline cuối là tùy chọn”.
+This method assumes **line endings have already been normalized to LF**. It removes only **one** trailing `LF`, not all blank lines or spaces. Use it only when the policy explicitly states "a single trailing newline is optional."
 
-## 7. Chọn phép so sánh cho từng tình huống thực tế
+## 7. Choosing a Comparison Method for Practical Scenarios
 
-| Tình huống | Đề xuất | Lý do |
+| Scenario | Recommendation | Reason |
 | --- | --- | --- |
-| Kiểm thử chuỗi được API cam kết chính xác | `expected.equals(actual)` | Thấy được lỗi spacing, delimiter và newline |
-| Kiểm thử text block dùng làm HTML/SQL/JSON fixture | So sánh exact trước; nếu cần, xác định chính sách riêng cho fixture | Text block đã có bước bỏ thụt lề/chuẩn hóa xuống dòng khi biên dịch; đừng xóa thêm tùy tiện |
-| Đọc tài liệu từ nhiều hệ điều hành, hợp đồng coi CRLF và LF tương đương | Chuẩn hóa CRLF/CR → LF trên **hai phía**, rồi `equals` | Bỏ qua sự khác biệt chỉ về cách mã hóa xuống dòng |
-| Chuỗi tiếng Việt nhập từ nhiều nguồn, hợp đồng coi canonical Unicode tương đương | `Normalizer.normalize(s, NFC)` cho cả hai phía | Xử lý cách kết hợp dấu khác nhau mà giữ ý nghĩa canonical |
-| So khớp mã định danh yêu cầu giữ nguyên mọi ký tự | Exact; không strip/case-fold nếu chưa được quy định | Tránh vô tình gộp hai định danh khác nhau |
-| So sánh nhãn giao diện cho phép bỏ spaces ở hai đầu | `strip()` cho cả hai phía, sau khi đã xác định chính sách | Loại đúng phần whitespace ở ranh giới được phép bỏ |
-| So sánh dữ liệu JSON theo cấu trúc | Parse JSON và so sánh giá trị theo đặc tả cần thiết, hoặc so sánh exact nếu giao thức yêu cầu cùng serialization | Thứ tự khóa/spacing có thể khác mà ý nghĩa cấu trúc giống; ngược lại thứ tự mảng và kiểu dữ liệu có thể quan trọng |
-| Kiểm tra chữ ký số, payload theo bytes, tệp cần giống từng byte | So sánh byte/kiểm tra theo giao thức; không tùy tiện chuẩn hóa text | Một ký tự newline hoặc thay đổi encoding có thể làm thay đổi bytes và chữ ký |
+| Testing a string guaranteed exact by an API | `expected.equals(actual)` | Catches spacing, delimiter, and newline bugs |
+| Testing a text block used as an HTML/SQL/JSON fixture | Compare exact first; if needed, define a fixture-specific policy | Text blocks already strip indentation and normalize newlines at compile time; do not strip further arbitrarily |
+| Reading cross-OS documents where CRLF and LF are equivalent | Normalize CRLF/CR → LF on **both sides**, then `equals` | Ignores differences solely in line-ending encoding |
+| Vietnamese text from multiple sources where canonical Unicode is equivalent | `Normalizer.normalize(s, NFC)` on both sides | Reconciles combining-mark representations while preserving canonical meaning |
+| Matching identifiers that must preserve every character | Exact; do not strip or case-fold unless specified | Avoids accidentally conflating distinct identifiers |
+| Comparing UI labels where outer spaces may be trimmed | `strip()` on both sides after confirming the policy | Removes only permitted boundary whitespace |
+| Comparing JSON data structurally | Parse JSON and compare values per spec, or compare exact if the protocol mandates identical serialization | Key order/spacing may vary with identical semantics, whereas array order and data types may matter |
+| Verifying digital signatures, byte payloads, or byte-exact files | Compare bytes / verify per protocol; do not arbitrarily normalize text | A single newline or encoding change alters bytes and signatures |
 
-### Text block + `String.formatted`: phân biệt hai cơ chế
+### Text Block + `String.formatted`: Distinguish the Two Mechanisms
 
-Ví dụ:
+Example:
 
 ```java
 String actual = """
@@ -330,28 +330,28 @@ String actual = """
         """.formatted("Ana", 3);
 ```
 
-Đầu tiên, trình biên dịch Java xử lý text block thành một `String` có lề và newline theo quy tắc cú pháp. Sau đó, `formatted` thay `%s`, `%d` bằng đối số và trả về chuỗi mới.
+First, the Java compiler processes the text block into a `String` with indentation and newlines per syntax rules. Then `formatted` substitutes `%s` and `%d` with the arguments and returns a new string.
 
-Giá trị kỳ vọng chính xác:
+Exact expected value:
 
 ```java
 String expected = "Name: Ana\nLevel: 3\n";
 ```
 
-Khi tạo expected cho kiểm thử, **đừng quên** newline cuối. Nếu định dạng số phụ thuộc locale (`%,.2f`, v.v.) và cần kết quả lặp lại trên mọi máy, hãy chỉ định `Locale` qua `String.format(Locale, template, ...) `; `String.formatted` không có overload nhận locale riêng.
+When writing expected strings for tests, **do not forget** the trailing newline. If number formatting is locale-dependent (`%,.2f`, etc.) and must be reproducible across machines, specify `Locale` via `String.format(Locale, template, ...)`; `String.formatted` has no overload taking a separate locale.
 
-## 8. Quy trình chẩn đoán khi hai chuỗi khác nhau
+## 8. Diagnostic Workflow When Two Strings Differ
 
-Thay vì nhìn hai chuỗi rồi đoán, làm theo thứ tự sau:
+Instead of staring at two strings and guessing, follow these steps in order:
 
-1. **Xác nhận điều kiện so sánh:** kết quả có phải giống từng ký tự không? Các khác biệt nào được hợp đồng cho phép bỏ qua?
-2. **So sánh exact trước:** gọi `equals()` hoặc `Objects.equals()` nếu có khả năng `null`.
-3. **Đo và hiển thị:** kiểm tra `length()`, escape các ký tự khó nhìn (`\\r`, `\\n`, tab, spaces) và tìm vị trí khác đầu tiên.
-4. **Xác định nguyên nhân:** ví dụ newline cuối từ text block, CRLF của dữ liệu ngoài, indentation, chuỗi Unicode dạng decomposed, lỗi format specifier hoặc encoding.
-5. **Sửa nguồn tạo dữ liệu** nếu hợp đồng yêu cầu exact. Chỉ thêm chuẩn hóa nếu hợp đồng cho phép khác biệt đó.
-6. **Viết test đối chứng:** một cặp cần được coi là bằng nhau sau chuẩn hóa **và** một cặp vẫn phải khác. Ví dụ test ở chương 6 kiểm tra spaces và newline cuối vẫn có ý nghĩa.
+1. **Confirm the comparison criteria:** must the output match character-for-character? Which differences are permitted by the contract?
+2. **Try exact comparison first:** call `equals()`, or `Objects.equals()` if `null` is possible.
+3. **Measure and visualize:** check `length()`, escape invisible characters (`\\r`, `\\n`, tabs, spaces), and find the first mismatch index.
+4. **Identify the root cause:** e.g., trailing newline from a text block, CRLF from external data, indentation, decomposed Unicode, format specifier issues, or encoding.
+5. **Fix the data producer** if the contract demands exact output. Add normalization only if the contract permits that difference.
+6. **Write contrasting tests:** one pair that must compare equal after normalization **and** one pair that must still differ. For example, the Section 6 test verifies that spaces and the trailing newline still matter.
 
-Có thể viết một assertion không dùng thư viện ngoài:
+You can write an assertion without external libraries:
 
 ```java
 static void requireExact(String expected, String actual) {
@@ -361,31 +361,31 @@ static void requireExact(String expected, String actual) {
 }
 ```
 
-Đây là **phương thức minh họa** đặt trong class. Nó phát tín hiệu test fail nếu chuỗi khác, nhưng không in toàn bộ nội dung có thể nhạy cảm. Với tài liệu lớn, log đầu vào thật có thể chứa thông tin riêng tư; khi debug nên chỉ lưu vị trí và loại khác biệt, hoặc một bản được làm sạch theo yêu cầu ứng dụng.
+This is an **illustrative method** inside a class. It signals test failure when strings differ without printing full contents that may be sensitive. With large documents, real inputs in logs may contain private data; when debugging, log only the index and kind of difference, or a redacted form per application policy.
 
-**Không dùng các thao tác sau như mẹo chữa test thất bại không có đặc tả:** `strip()` toàn bộ tài liệu, `replaceAll("\\s+", " ")` để xóa newline, `equalsIgnoreCase()` cho mọi văn bản, hoặc ép mọi dữ liệu qua NFKC. Những thao tác ấy có thể che lỗi thật và làm sai nội dung.
+**Do not use these as tricks to patch failing tests without a specification:** `strip()` on the entire document, `replaceAll("\\s+", " ")` erasing newlines, `equalsIgnoreCase()` for arbitrary text, or forcing all data through NFKC. Such shortcuts hide real bugs and corrupt content.
 
-## 9. Lỗi phổ biến và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Hai dòng in ra nhìn giống nhau nhưng `equals` là `false` | Khác space, tab, CR/LF, newline cuối hoặc Unicode | Dùng bản hiển thị ký tự vô hình và vị trí khác đầu tiên |
-| `"A\n"` khác `"A"` | `equals` xét cả newline cuối | Quyết định newline cuối là bắt buộc hay tùy chọn, rồi sửa expected/actual hoặc quy định chuẩn hóa |
-| Nội dung text block bị lệch lề | Dấu đóng `"""` và incidental indentation ảnh hưởng chuỗi | Kiểm tra vị trí dấu đóng và spaces ở từng dòng |
-| `String.lines()` cho các dòng trông giống nhau nhưng chuỗi gốc khác | `lines()` không giữ nguyên terminator từng dòng trong phần tử trả về | Muốn so sánh exact, so sánh chuỗi gốc; đừng dựa chỉ vào danh sách dòng đã tách |
-| Văn bản có dấu tiếng Việt trông giống nhưng khác `equals` | Unicode composed và decomposed | Chuẩn hóa hai phía về NFC **nếu** hợp đồng coi chúng tương đương |
-| Chuẩn hóa rồi mọi test đều “PASS” nhưng tài liệu sai | Hàm chuẩn hóa xóa nhiều hơn quy định | Thu hẹp chính sách, thêm test âm tính với khoảng trắng/newline phải giữ |
-| Dữ liệu sai sau `stripIndent()` lần nữa | Chuỗi đã được text block compiler xử lý hoặc indentation có ý nghĩa | Không chuẩn hóa thêm nếu không được yêu cầu |
-| `==` khi so sánh hai `String` cho kết quả khó hiểu | Kiểm tra identity của đối tượng | Dùng `equals` hoặc `Objects.equals` |
-| Kết quả text giống nhưng file checksum khác | Encoding, BOM hoặc line endings làm byte khác | Phân biệt so sánh text và so sánh bytes; chọn đúng hợp đồng |
+| Two printed lines look identical yet `equals` is `false` | Differing spaces, tabs, CR/LF, trailing newline, or Unicode | Use an invisible-character visualization and first-difference index |
+| `"A\n"` differs from `"A"` | `equals` compares trailing newline too | Decide whether the trailing newline is mandatory or optional, then fix expected/actual or specify normalization |
+| Text block content has shifted indentation | Closing `"""` position and incidental indentation affect the string | Check the closing delimiter position and spaces on each line |
+| `String.lines()` yields identical lines even though original strings differ | `lines()` omits each line's terminator from returned elements | For exact comparison, compare the original strings; do not rely solely on split line lists |
+| Accented Vietnamese text looks identical yet fails `equals` | Composed vs. decomposed Unicode | Normalize both sides to NFC **if** the contract treats them as equivalent |
+| After normalization all tests "PASS" yet the document is wrong | Normalization strips more than specified | Narrow the policy and add negative tests for spaces/newlines that must be preserved |
+| Data breaks after calling `stripIndent()` again | String was already processed by the text block compiler or has intentional indentation | Do not normalize further unless required |
+| `==` comparing two `String`s gives confusing results | Checks object identity | Use `equals` or `Objects.equals` |
+| Text matches yet file checksums differ | Encoding, BOM, or line endings change the bytes | Distinguish text comparison from byte comparison; pick the right contract |
 
-## 10. Bài tập tự luyện và đáp án
+## 10. Practice Exercises and Answers
 
-**Bài 1.** Hai chuỗi `"Hello\n"` và `"Hello"` có bằng nhau theo `equals` không?
+**Exercise 1.** Are `"Hello\n"` and `"Hello"` equal according to `equals`?
 
-**Đáp án:** Không, chuỗi thứ nhất có thêm một ký tự LF.
+**Answer:** No, the first string has an extra LF character.
 
-**Bài 2.** Một text block:
+**Exercise 2.** Does this text block:
 
 ```java
 String value = """
@@ -394,43 +394,43 @@ String value = """
         """;
 ```
 
-có bằng `"first\nsecond"` không?
+equal `"first\nsecond"`?
 
-**Đáp án:** Không. Text block như trên có thêm `\n` ở cuối, tương đương `"first\nsecond\n"`.
+**Answer:** No. The text block above has a trailing `\n`, equivalent to `"first\nsecond\n"`.
 
-**Bài 3.** Vì sao hai chuỗi đại diện cùng chữ “é” vẫn có thể khác nhau theo `equals`?
+**Exercise 3.** Why can two strings representing the same character "é" still differ under `equals`?
 
-**Đáp án:** Một chuỗi có thể chứa `U+00E9`, chuỗi kia chứa `U+0065` rồi `U+0301`. Muốn coi hai biểu diễn canonical ấy bằng nhau, có thể chuẩn hóa cả hai về NFC trước khi so sánh.
+**Answer:** One string may contain `U+00E9`, while the other contains `U+0065` followed by `U+0301`. To treat those two canonical representations as equal, normalize both to NFC before comparing.
 
-**Bài 4.** Ứng dụng chấp nhận CRLF và LF là một ranh giới dòng, nhưng không chấp nhận mất newline cuối. Nên viết chính sách thế nào?
+**Exercise 4.** An application accepts CRLF and LF as equivalent line boundaries, but does not allow dropping a trailing newline. How should the policy be written?
 
-**Đáp án:** Trên **cả hai phía**, lần lượt thay `"\r\n"` thành `"\n"`, rồi `"\r"` thành `"\n"`; giữ nguyên newline cuối; sau đó `equals`. Không gọi `stripTrailing()`.
+**Answer:** On **both sides**, replace `"\r\n"` with `"\n"`, then `"\r"` with `"\n"`; preserve the trailing newline; then call `equals`. Do not call `stripTrailing()`.
 
-**Bài 5.** `"A  B"` (hai spaces) có nên được coi bằng `"A B"` (một space) không?
+**Exercise 5.** Should `"A  B"` (two spaces) be treated as equal to `"A B"` (one space)?
 
-**Đáp án:** Chỉ khi đặc tả miền dữ liệu nói rằng khoảng trắng liên tiếp không mang ý nghĩa. Nếu là định dạng căn cột, đoạn code hoặc nội dung văn bản nguyên bản, phải giữ khác biệt.
+**Answer:** Only when the domain specification states that consecutive spaces carry no meaning. If it is column-aligned formatting, code, or verbatim text, the difference must be preserved.
 
-**Bài 6.** Vì sao không nên dùng `strip()` để “sửa” test so sánh văn bản đã ký?
+**Exercise 6.** Why should you not use `strip()` to "fix" a test comparing signed text?
 
-**Đáp án:** Vì `strip()` xóa các whitespace ở ranh giới, có thể thay đổi giá trị văn bản/bytes được ký. So sánh và xác minh chữ ký phải tuân thủ quy tắc canonicalization của giao thức, không tự áp dụng biến đổi ngoài đặc tả.
+**Answer:** Because `strip()` removes boundary whitespace, altering the signed text/bytes. Signature comparison and verification must follow the protocol's canonicalization rules, never ad-hoc transformations outside the spec.
 
 ### Checklist
 
-- [ ] Tôi dùng `equals` để so sánh **nội dung chính xác**, tránh `==` để so sánh hai giá trị `String`.
-- [ ] Tôi đã kiểm tra khoảng trắng, `CR`, `LF`, `CRLF` và newline cuối trước khi kết luận hai chuỗi bằng nhau.
-- [ ] Tôi hiểu text block trong Java chuẩn hóa line ending và incidental indentation **lúc biên dịch**.
-- [ ] Tôi chỉ chuẩn hóa những khác biệt **được đặc tả cho phép**.
-- [ ] Tôi biết cách dùng NFC cho canonical Unicode equivalence và biết giới hạn của nó.
-- [ ] Tôi áp dụng **cùng pipeline** lên expected và actual trước khi so sánh sau chuẩn hóa.
-- [ ] Tôi kiểm thử cả trường hợp phải bằng nhau **và trường hợp phải khác nhau** sau chuẩn hóa.
-- [ ] Tôi phân biệt việc so sánh `String` và so sánh **bytes** của tài liệu/tệp.
+- [ ] I use `equals` for **exact content** comparison, avoiding `==` to compare two `String` values.
+- [ ] I inspect spaces, `CR`, `LF`, `CRLF`, and trailing newlines before concluding two strings are equal.
+- [ ] I understand that Java text blocks normalize line endings and incidental indentation **at compile time**.
+- [ ] I normalize only differences **permitted by the specification**.
+- [ ] I know how to use NFC for canonical Unicode equivalence and understand its limits.
+- [ ] I apply **the same pipeline** to both expected and actual before normalized comparison.
+- [ ] I test both cases that must compare equal **and cases that must remain unequal** after normalization.
+- [ ] I distinguish comparing `String` values from comparing document/file **bytes**.
 
-## Tài liệu chính thức còn áp dụng
+## Current Official Documentation
 
 1. [Java SE 25 — `String` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `equals`, `length`, `strip`, `stripIndent`, `lines`, `formatted`.
-2. [Java SE 25 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): NFC, NFD, NFKC và NFKD.
-3. [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): newline cuối, thụt lề, xử lý whitespace và line terminator.
-4. [Java SE 25 — `Objects.equals`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)): so sánh nội dung có hỗ trợ giá trị `null`.
-5. [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/): giải thích canonical equivalence và các dạng chuẩn Unicode.
+2. [Java SE 25 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): NFC, NFD, NFKC, and NFKD.
+3. [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): trailing newlines, indentation, whitespace, and line terminator handling.
+4. [Java SE 25 — `Objects.equals`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)): content comparison with `null` support.
+5. [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/): explains canonical equivalence and Unicode normalization forms.
 
-**Kết luận thực hành:** So sánh **chính xác** là điểm khởi đầu khi kiểm thử kết quả văn bản. Chỉ chuyển sang **so sánh sau chuẩn hóa** khi bạn có quy tắc rõ ràng về những khác biệt được phép bỏ qua; phải dùng chung quy tắc ấy cho hai phía và giữ nguyên các khác biệt còn có ý nghĩa.
+**Practical takeaway:** **Exact** comparison is the starting point when testing text output. Switch to **comparison after normalization** only when you have an explicit rule for which differences may be ignored; apply that exact same rule to both sides and preserve all remaining meaningful differences.

@@ -1,43 +1,43 @@
-# Phân biệt heap với bộ nhớ native của lớp trong JVM
+# Distinguishing Heap from Native Class Memory in the JVM
 
-**Chủ đề:** Java 8 → JVM và công cụ → Phân biệt heap với bộ nhớ native của lớp.
+**Topic:** Java 8 → JVM and Tools → Distinguishing heap from native class memory.
 
-Khi một class được nạp vào JVM, có nhiều loại dữ liệu cùng tồn tại nhưng **không nằm hết trong Java heap**. Một object được tạo từ class, object `java.lang.Class` đại diện cho class, class loader, metadata mô tả class, mã máy do JIT biên dịch và các vùng nhớ mà thư viện native sử dụng có vòng đời và cơ chế quản lý khác nhau.
+When a class is loaded into the JVM, several kinds of data coexist yet **do not all reside in the Java heap**. An object instantiated from a class, the `java.lang.Class` object representing the class, the class loader, metadata describing the class, machine code compiled by the JIT, and memory regions used by native libraries each have different lifecycles and management mechanisms.
 
-Trong HotSpot hiện đại, cần phân biệt ít nhất ba khái niệm:
+In modern HotSpot, at least three concepts must be distinguished:
 
-- **Java heap:** vùng cấp phát các object và array; GC quản lý vòng đời object.
-- **Metaspace / Compressed Class Space:** vùng native memory HotSpot dùng để quản lý metadata của class.
-- **Các vùng native khác:** thread stacks, code cache, cấu trúc GC, direct buffer, JNI/native allocations và các tài nguyên của hệ điều hành.
+- **Java heap:** region where objects and arrays are allocated; GC manages object lifecycles.
+- **Metaspace / Compressed Class Space:** native memory regions HotSpot uses to manage class metadata.
+- **Other native areas:** thread stacks, code cache, GC structures, direct buffers, JNI/native allocations, and operating system resources.
 
-Một điểm dễ nhầm: **object `Class<?>` đại diện cho class nằm trên heap, còn metadata nội bộ mô tả class nằm trong Metaspace của HotSpot**. Hai thứ có liên hệ với nhau nhưng không phải cùng một khối nhớ.
+An easy-to-miss point: **the `Class<?>` object representing a class resides on the heap, whereas internal metadata describing the class resides in HotSpot's Metaspace**. The two are related, but they are not the same memory block.
 
-Bài này phân biệt hợp đồng trừu tượng của JVM với cách HotSpot triển khai, sau đó hướng dẫn đo heap, Metaspace, direct memory và native memory bằng các công cụ JDK hiện hành. Các ví dụ chạy trên Java 17+; những công cụ HotSpot như NMT và `jcmd VM.metaspace` cần được kiểm tra trên đúng JDK/vendor đang vận hành.
+This article distinguishes the JVM's abstract contract from HotSpot's implementation, then walks through measuring heap, Metaspace, direct memory, and native memory using current JDK tools. Examples run on Java 17+; HotSpot-specific tools like NMT and `jcmd VM.metaspace` must be verified on the exact JDK/vendor in operation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Java heap dùng để lưu gì và GC quản lý vùng này như thế nào.
-2. Phân biệt object instance, array, class mirror (`java.lang.Class`) và class metadata.
-3. Giải thích Method Area trong JVM Specification khác Metaspace trong HotSpot ra sao.
-4. Hiểu metadata class được cấp phát trong native memory từ HotSpot JDK 8 trở đi.
-5. Phân biệt Metaspace với Compressed Class Space.
-6. Biết static field, instance field và metadata mô tả field khác nhau ở đâu trong HotSpot.
-7. Phân biệt non-heap memory trong JMX với toàn bộ native memory của process.
-8. Nhận biết Code Cache, thread stack, direct buffer, GC structures và JNI allocations.
-9. Hiểu `reserved`, `committed`, `used` và vì sao chúng khác RSS.
-10. Đọc `MemoryMXBean`, `MemoryPoolMXBean`, `BufferPoolMXBean` và `ClassLoadingMXBean`.
-11. Dùng Native Memory Tracking (NMT) và `jcmd` để tìm nguồn native memory tăng.
-12. Phân biệt `OutOfMemoryError: Java heap space`, `Metaspace`, `Compressed class space` và lỗi cấp phát native.
-13. Hiểu class unloading phụ thuộc khả năng thu hồi class loader.
-14. Nhận diện class-loader leak do plugin, application redeploy, ThreadLocal, thread context class loader hoặc static cache.
-15. Chọn đúng công cụ cho heap leak, Metaspace growth và native memory leak.
-16. Tránh điều chỉnh `-Xmx` như một cách chữa mọi vấn đề bộ nhớ.
+1. Explain what the Java heap stores and how GC manages this area.
+2. Distinguish object instances, arrays, class mirrors (`java.lang.Class`), and class metadata.
+3. Explain how Method Area in the JVM Specification differs from Metaspace in HotSpot.
+4. Understand that class metadata is allocated in native memory starting from HotSpot JDK 8 onward.
+5. Distinguish Metaspace from Compressed Class Space.
+6. Know where static fields, instance fields, and field-describing metadata differ in HotSpot.
+7. Distinguish non-heap memory in JMX from total process native memory.
+8. Recognize Code Cache, thread stacks, direct buffers, GC structures, and JNI allocations.
+9. Understand `reserved`, `committed`, `used`, and why they differ from RSS.
+10. Read `MemoryMXBean`, `MemoryPoolMXBean`, `BufferPoolMXBean`, and `ClassLoadingMXBean`.
+11. Use Native Memory Tracking (NMT) and `jcmd` to find sources of growing native memory.
+12. Distinguish `OutOfMemoryError: Java heap space`, `Metaspace`, `Compressed class space`, and native allocation failures.
+13. Understand that class unloading depends on class loader reclaimability.
+14. Identify class-loader leaks caused by plugins, application redeploys, ThreadLocals, thread context class loaders, or static caches.
+15. Choose the right tool for heap leaks, Metaspace growth, and native memory leaks.
+16. Avoid tuning `-Xmx` as a cure-all for every memory issue.
 
-## 2. Mô hình tổng quan
+## 2. Overview model
 
-Một process Java có thể sử dụng đồng thời các vùng sau:
+A Java process can use the following areas simultaneously:
 
 ~~~text
                  JAVA PROCESS
@@ -48,37 +48,37 @@ Một process Java có thể sử dụng đồng thời các vùng sau:
 │  ├── arrays                                              │
 │  ├── java.lang.Class objects (class mirrors)             │
 │  ├── ClassLoader objects                                 │
-│  ├── static field storage trong class mirror (HotSpot)   │
+│  ├── static field storage in class mirror (HotSpot)      │
 │  └── direct-buffer wrapper objects                       │
 │                                                          │
 │  HOTSPOT NATIVE MEMORY                                    │
 │  ├── Metaspace: class metadata                           │
-│  ├── Compressed Class Space: một loại Klass metadata     │
-│  ├── Code Cache: mã máy do JIT biên dịch                 │
+│  ├── Compressed Class Space: a type of Klass metadata    │
+│  ├── Code Cache: machine code compiled by JIT            │
 │  ├── Thread / native stacks                              │
 │  ├── GC structures                                       │
 │  ├── Compiler / Symbol / Internal                        │
-│  └── các vùng native khác của JVM                        │
+│  └── other native JVM areas                              │
 │                                                          │
 │  OTHER NATIVE / OS MEMORY                                 │
 │  ├── DirectByteBuffer data                               │
-│  ├── JNI / FFM / thư viện native                         │
+│  ├── JNI / FFM / native libraries                        │
 │  ├── memory-mapped files                                 │
 │  ├── native libraries                                    │
-│  └── OS thread, socket và process resources              │
+│  └── OS thread, socket, and process resources            │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 ~~~
 
-Sơ đồ này là cách nhìn thực tế cho HotSpot. Các ranh giới và cách cấp phát chi tiết có thể khác giữa JVM implementation, GC, hệ điều hành và phiên bản JDK.
+This diagram is a practical view for HotSpot. Exact boundaries and allocation details can differ across JVM implementations, GCs, operating systems, and JDK versions.
 
-**Đừng cộng tất cả các dòng trong sơ đồ như thể chúng là những pool độc lập hoàn toàn.** Ví dụ, NMT có category `Java Heap` trong báo cáo tổng hợp dù heap không phải native metadata; một số vùng native được memory-map; direct memory có thể được đo qua buffer pool riêng.
+**Do not add up all rows in the diagram as if they were completely independent pools.** For instance, NMT has a `Java Heap` category in its summary report even though heap is not native metadata; some native regions are memory-mapped; direct memory can be measured via a separate buffer pool.
 
-## 3. Java heap là gì?
+## 3. What is the Java heap?
 
-Theo JVM Specification, heap là vùng runtime dùng để cấp phát **tất cả class instances và arrays**. Heap được chia sẻ giữa các JVM threads. Bộ nhớ object được thu hồi bằng automatic storage management, thường là garbage collector.
+According to the JVM Specification, the heap is the runtime data area from which memory for **all class instances and arrays** is allocated. The heap is shared among all JVM threads. Object memory is reclaimed by an automatic storage management system, typically a garbage collector.
 
-Ví dụ:
+Example:
 
 ~~~java
 Customer customer = new Customer();
@@ -86,55 +86,55 @@ byte[] payload = new byte[1024];
 List<String> names = new ArrayList<>();
 ~~~
 
-Các object/array được tạo bởi những biểu thức này thuộc mô hình cấp phát heap của Java.
+Objects/arrays created by these expressions belong to Java's heap allocation model.
 
-Heap có các đặc điểm:
+Heap characteristics:
 
-- Là vùng runtime chính để chứa object và array.
-- GC xác định object nào còn reachable từ GC roots.
-- Object không còn reachable có thể được thu hồi.
-- Heap có thể mở rộng/thu hẹp theo cấu hình và implementation.
-- `-Xms` điều khiển heap ban đầu; `-Xmx` đặt giới hạn heap tối đa.
-- `OutOfMemoryError: Java heap space` xảy ra khi không thể cấp phát object trong heap theo điều kiện hiện tại.
+- Main runtime region holding objects and arrays.
+- GC determines which objects remain reachable from GC roots.
+- Objects no longer reachable can be reclaimed.
+- The heap can expand/shrink depending on configuration and implementation.
+- `-Xms` controls initial heap size; `-Xmx` sets the maximum heap limit.
+- `OutOfMemoryError: Java heap space` occurs when an object cannot be allocated in the heap under current conditions.
 
-### 3.1. Heap chứa object, không chỉ object do `new` viết trực tiếp
+### 3.1. Heap holds objects, not just objects written directly with `new`
 
-Ngoài các object do code ứng dụng tạo, heap còn chứa nhiều object runtime:
+In addition to objects created by application code, the heap also holds many runtime objects:
 
-- String và các object wrapper.
-- Collection, map, queue và các node bên trong.
-- Object reflection như `Method`, `Field` khi được tạo.
-- Class mirror là object `java.lang.Class`.
-- Object đại diện cho class loader.
-- Direct buffer wrapper, dù phần data của direct buffer nằm ngoài heap.
-- Stack chunks của virtual thread trong các implementation hiện đại như HotSpot.
+- Strings and wrapper objects.
+- Collections, maps, queues, and internal nodes.
+- Reflection objects such as `Method`, `Field` when created.
+- Class mirrors, which are `java.lang.Class` objects.
+- Objects representing class loaders.
+- Direct buffer wrappers, even though direct buffer data resides off-heap.
+- Virtual thread stack chunks in modern implementations such as HotSpot.
 
-### 3.2. GC quản lý object, không có nghĩa GC quản lý mọi byte của process
+### 3.2. GC manages objects, not every byte of the process
 
-GC chủ yếu quản lý object/array trong Java heap. GC không trực tiếp thu hồi mọi native allocation do JNI hoặc thư viện bên ngoài tạo.
+GC primarily manages objects/arrays in the Java heap. GC does not directly reclaim every native allocation created by JNI or external libraries.
 
-Một object Java có thể chỉ là wrapper cho một vùng native memory. Khi wrapper không còn reachable, cơ chế cleanup của thư viện/runtime có thể giải phóng vùng native sau đó; thời điểm giải phóng không nhất thiết tức thời. Vì vậy, **heap giảm không bảo đảm RSS của process giảm ngay**.
+A Java object may merely wrap a native memory region. When the wrapper becomes unreachable, the library/runtime's cleanup mechanism can free the native region later; reclamation timing is not necessarily immediate. Therefore, **a drop in heap usage does not guarantee process RSS drops immediately**.
 
-### 3.3. `-Xmx` không phải giới hạn tổng bộ nhớ process
+### 3.3. `-Xmx` is not the total process memory limit
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xms512m -Xmx2g -jar app.jar
 ~~~
 
-`-Xmx2g` giới hạn heap tối đa ở mức 2 GB. Process vẫn cần bộ nhớ cho Metaspace, code cache, thread stacks, GC, direct buffers, native libraries, memory-mapped regions và các cấu trúc khác.
+`-Xmx2g` limits maximum heap to 2 GB. The process still needs memory for Metaspace, code cache, thread stacks, GC, direct buffers, native libraries, memory-mapped regions, and other structures.
 
-Một container có giới hạn 3 GB không thể mặc định chạy an toàn chỉ vì `-Xmx` là 2 GB. Phải dành headroom cho native memory và OS/runtime overhead.
+A container with a 3 GB limit cannot be assumed safe to run just because `-Xmx` is 2 GB. Headroom must be reserved for native memory and OS/runtime overhead.
 
-## 4. Class mirror và class metadata là hai thứ khác nhau
+## 4. Class mirrors and class metadata are two different things
 
-Khi class được JVM nạp, có hai khía cạnh cần phân biệt:
+When a class is loaded by the JVM, two aspects must be distinguished:
 
-1. **Class mirror:** object Java kiểu `java.lang.Class<?>`, có thể truy cập bằng `MyType.class`.
-2. **Class metadata:** cấu trúc nội bộ JVM mô tả class: tên, superclass, interfaces, field/method descriptors, runtime constant pool, metadata phục vụ linking, dispatch và reflection.
+1. **Class mirror:** the Java object of type `java.lang.Class<?>`, accessible via `MyType.class`.
+2. **Class metadata:** the JVM's internal structure describing the class: name, superclass, interfaces, field/method descriptors, runtime constant pool, and metadata serving linking, dispatch, and reflection.
 
-Ví dụ:
+Example:
 
 ~~~java
 Class<?> type = String.class;
@@ -142,67 +142,67 @@ System.out.println(type.getName());
 System.out.println(type.getClass().getName());
 ~~~
 
-- `type` tham chiếu đến một object `java.lang.Class` — class mirror.
-- `type.getClass()` trả về class của object mirror, tức `java.lang.Class`.
-- Metadata nội bộ mô tả `String` được JVM quản lý riêng.
+- `type` references a `java.lang.Class` object — the class mirror.
+- `type.getClass()` returns the class of the mirror object, which is `java.lang.Class`.
+- Internal metadata describing `String` is managed separately by the JVM.
 
-Trong HotSpot, class mirror là một Java object trên heap. Metadata nội bộ của class được quản lý trong Metaspace native memory.
+In HotSpot, the class mirror is a Java object on the heap. Internal metadata of the class is managed in Metaspace native memory.
 
-**Không nhầm `String.class` với toàn bộ metadata của `String`.** `String.class` là object đại diện; nó không phải bản sao toàn bộ class metadata.
+**Do not confuse `String.class` with all of `String`'s metadata.** `String.class` is the representative object; it is not a copy of the entire class metadata.
 
-## 5. Method Area trong JVM Specification và Metaspace trong HotSpot
+## 5. Method Area in the JVM Specification vs. Metaspace in HotSpot
 
-Đây là điểm quan trọng nhất của bài.
+This is the most important point of this article.
 
-### 5.1. Method Area là khái niệm trừu tượng của JVM
+### 5.1. Method Area is an abstract JVM concept
 
-JVM Specification định nghĩa **Method Area** là runtime area được chia sẻ giữa các JVM threads. Nó lưu các cấu trúc theo class, ví dụ:
+The JVM Specification defines the **Method Area** as a runtime area shared among all JVM threads. It stores per-class structures, for example:
 
 - Runtime constant pool.
-- Field data và method data.
-- Thông tin phục vụ khởi tạo class/interface.
-- Cấu trúc liên quan đến method và constructor.
+- Field and method data.
+- Information used for class/interface initialization.
+- Structures related to methods and constructors.
 
-Specification mô tả Method Area là **logically part of the heap**, nhưng không bắt buộc implementation phải đặt nó tại một địa chỉ hay vùng vật lý cụ thể. Vị trí và chính sách quản lý do JVM implementation quyết định.
+The specification describes the Method Area as **logically part of the heap**, but does not require implementations to place it at a specific address or physical region. Location and management policies are decided by the JVM implementation.
 
-### 5.2. Metaspace là cách HotSpot triển khai class metadata
+### 5.2. Metaspace is HotSpot's implementation of class metadata
 
-Trong HotSpot hiện đại, class metadata được cấp phát từ **native memory**, được quản lý bởi Metaspace. Đây là implementation detail của HotSpot, không phải một tên vùng nhớ bắt buộc trong mọi JVM.
+In modern HotSpot, class metadata is allocated from **native memory**, managed by Metaspace. This is a HotSpot implementation detail, not a memory region name mandated across every JVM.
 
-Từ HotSpot JDK 8, metadata được chuyển sang native memory; vùng PermGen trước đây đã bị loại bỏ. Vì vậy:
+Since HotSpot JDK 8, metadata moved to native memory; the previous PermGen region was removed. Therefore:
 
-- Với HotSpot hiện đại, `Metaspace` là vùng native quản lý class metadata.
-- Không nên coi Metaspace là Java object heap.
-- Không nên lấy mô tả trừu tượng Method Area trong JVMS rồi suy ra vị trí vật lý của metadata ở mọi JVM.
-- Không dùng các hướng dẫn cấu hình PermGen cũ cho JDK hiện đại.
+- For modern HotSpot, `Metaspace` is the native region managing class metadata.
+- Metaspace should not be treated as the Java object heap.
+- You should not take the abstract Method Area description in the JVMS and infer physical metadata placement across all JVMs.
+- Do not apply old PermGen configuration guides to modern JDKs.
 
-### 5.3. Quan hệ giữa ba khái niệm
+### 5.3. Relationship among the concepts
 
-| Khái niệm | Bản chất | Vị trí trong HotSpot hiện đại |
+| Concept | Nature | Location in modern HotSpot |
 |---|---|---|
-| Java heap | Vùng cấp phát object và array | Heap |
-| Method Area | Runtime area trừu tượng theo JVMS | JVM implementation quyết định |
-| Metaspace | Bộ quản lý class metadata của HotSpot | Native memory |
-| Class mirror | Object `java.lang.Class` đại diện class | Java heap |
-| Compressed Class Space | Vùng cho một loại class metadata khi dùng compressed class pointers | Native virtual memory |
+| Java heap | Region allocating objects and arrays | Heap |
+| Method Area | Abstract runtime area per the JVMS | Decided by JVM implementation |
+| Metaspace | HotSpot's class metadata manager | Native memory |
+| Class mirror | `java.lang.Class` object representing a class | Java heap |
+| Compressed Class Space | Region for a kind of class metadata when using compressed class pointers | Native virtual memory |
 
-**Method Area và Metaspace không phải hai tên đồng nghĩa ở cấp đặc tả.** Metaspace là cách HotSpot thực hiện phần class metadata tương ứng.
+**Method Area and Metaspace are not synonyms at the specification level.** Metaspace is how HotSpot implements the corresponding class metadata portion.
 
-## 6. Class metadata trong Metaspace gồm những gì?
+## 6. What does class metadata in Metaspace contain?
 
-Metadata mô tả class và hỗ trợ JVM thực thi class. Tùy HotSpot/JDK, cấu trúc có thể gồm:
+Metadata describes a class and supports the JVM in executing it. Depending on HotSpot/JDK, structures may include:
 
-- Metadata mô tả class/interface.
-- Tên class và cấu trúc liên kết.
-- Field metadata: tên, kiểu, modifier và layout.
-- Method metadata: tên, descriptor, modifier và cấu trúc phục vụ dispatch.
-- Runtime constant pool và dữ liệu liên quan.
-- Metadata về interfaces, superclass, annotations và generic signatures.
-- Các cấu trúc phụ trợ phục vụ verification, linking, reflection và runtime.
+- Metadata describing the class/interface.
+- Class name and linking structures.
+- Field metadata: name, type, modifiers, and layout.
+- Method metadata: name, descriptor, modifiers, and dispatch structures.
+- Runtime constant pool and related data.
+- Metadata about interfaces, superclass, annotations, and generic signatures.
+- Auxiliary structures for verification, linking, reflection, and runtime.
 
-Đây là metadata mô tả **cấu trúc và hành vi của class**. Nó không phải toàn bộ giá trị dữ liệu mà các instance đang giữ.
+This is metadata describing **the structure and behavior of the class**. It is not all the data values held by instances.
 
-Ví dụ class:
+Example class:
 
 ~~~java
 public class Account {
@@ -215,31 +215,31 @@ public class Account {
 }
 ~~~
 
-Có thể phân biệt:
+We can distinguish:
 
-- Metadata lưu rằng `Account` có field `id` kiểu `long`, field `owner` kiểu `String`, method `displayName()` và method descriptor tương ứng.
-- Mỗi object `Account` có giá trị `id` và reference `owner` của riêng instance.
-- Object String mà `owner` tham chiếu đến là heap object.
-- Metadata mô tả field/method được HotSpot quản lý trong Metaspace.
+- Metadata records that `Account` has field `id` of type `long`, field `owner` of type `String`, method `displayName()`, and corresponding method descriptors.
+- Each `Account` object holds its own instance's `id` value and `owner` reference.
+- The String object referenced by `owner` is a heap object.
+- Metadata describing fields/methods is managed by HotSpot in Metaspace.
 
-**Metaspace không phải nơi chứa mọi giá trị của mọi object thuộc class đó.**
+**Metaspace is not where every value of every object of that class lives.**
 
-## 7. Static field và instance field nằm ở đâu?
+## 7. Where do static fields and instance fields reside?
 
-Cần tách **metadata mô tả field** khỏi **giá trị của field**.
+We must separate **metadata describing a field** from **the value of the field**.
 
-| Thành phần | HotSpot hiện đại |
+| Component | Modern HotSpot |
 |---|---|
-| Metadata mô tả field name/type/modifier | Metaspace |
-| Giá trị instance field | Bên trong object instance trên heap |
-| Object được instance field tham chiếu | Heap |
+| Metadata describing field name/type/modifiers | Metaspace |
+| Instance field value | Inside the object instance on the heap |
+| Object referenced by an instance field | Heap |
 | Class mirror (`java.lang.Class`) | Heap |
-| Giá trị static field của class Java | Lưu trong class mirror trên heap trong HotSpot |
-| Object được static reference field tham chiếu | Heap |
+| Static field value of a Java class | Stored in the class mirror on the heap in HotSpot |
+| Object referenced by a static reference field | Heap |
 
-Phần lưu giá trị static field trong class mirror là **chi tiết triển khai HotSpot**, không phải layout vật lý mà JVMS bắt buộc mọi JVM phải dùng.
+Storing static field values inside the class mirror is a **HotSpot implementation detail**, not a physical layout mandated by the JVMS for every JVM.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ClassMirrorDemo {
@@ -264,7 +264,7 @@ public class ClassMirrorDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ClassMirrorDemo.java
@@ -279,167 +279,167 @@ staticPayload=1024
 instancePayload=2048
 ~~~
 
-Giải thích:
+Explanation:
 
-- `mirror` là reference tới object `Class` trên heap.
-- `SampleType.CACHE` là static reference field. Trong HotSpot, giá trị reference này nằm trong class mirror; mảng `byte[]` mà nó trỏ đến nằm trên heap.
-- `instance.payload` là instance field của object `SampleType`; mảng `byte[]` mà field trỏ đến cũng nằm trên heap.
-- Metadata mô tả `CACHE`, `payload`, tên và method của `SampleType` nằm trong Metaspace.
+- `mirror` is a reference to the `Class` object on the heap.
+- `SampleType.CACHE` is a static reference field. In HotSpot, this reference value resides in the class mirror; the `byte[]` array it points to resides on the heap.
+- `instance.payload` is an instance field of the `SampleType` object; the `byte[]` array it points to also resides on the heap.
+- Metadata describing `CACHE`, `payload`, names, and methods of `SampleType` resides in Metaspace.
 
-Chương trình chứng minh cách truy cập dữ liệu và class mirror. Java không cung cấp API chuẩn để in địa chỉ vật lý của từng field hoặc khẳng định layout byte cụ thể của object.
+The program demonstrates accessing data and the class mirror. Java provides no standard API to print physical addresses of individual fields or assert exact byte layouts of objects.
 
-### 7.1. String literal và runtime constant pool
+### 7.1. String literals and the runtime constant pool
 
-Không nhầm runtime constant pool với toàn bộ object String.
+Do not confuse the runtime constant pool with all String objects.
 
-- Metadata/constant-pool structures của class được JVM quản lý cùng class metadata.
-- Object `String` mà ứng dụng sử dụng vẫn là Java object trên heap.
-- String intern table và cách quản lý string reference là chi tiết runtime riêng; không nên gọi mọi String literal là “nằm trong Metaspace”.
+- Class metadata/constant-pool structures are managed by the JVM alongside class metadata.
+- `String` objects used by the application remain Java objects on the heap.
+- The String intern table and how string references are managed are separate runtime details; do not describe all String literals as “living in Metaspace”.
 
-## 8. Compressed Class Space là gì?
+## 8. What is Compressed Class Space?
 
-Trên HotSpot 64-bit, JVM có thể sử dụng **compressed class pointers** để biểu diễn class metadata pointer bằng offset 32-bit trong một vùng địa chỉ được reserve.
+On 64-bit HotSpot, the JVM can use **compressed class pointers** to represent class metadata pointers as 32-bit offsets within a reserved address region.
 
-Vùng địa chỉ dành cho cơ chế này được gọi là **Compressed Class Space**.
+The address region reserved for this mechanism is called **Compressed Class Space**.
 
-Điểm cần nhớ:
+Points to remember:
 
-- Chỉ một loại class metadata (`Klass` metadata) nằm trong compressed class space.
-- Các class metadata khác vẫn nằm trong Metaspace.
-- Vùng compressed class space được reserve khi JVM khởi động và commit dần khi cần.
-- `-XX:CompressedClassSpaceSize` điều chỉnh kích thước vùng này.
-- `-XX:UseCompressedClassPointers` điều khiển cơ chế compressed class pointers trên HotSpot.
-- `-XX:MaxMetaspaceSize` giới hạn tổng phần metadata committed theo quy tắc HotSpot, bao gồm compressed class space và các vùng metadata còn lại.
+- Only one kind of class metadata (`Klass` metadata) resides in compressed class space.
+- Other class metadata continues to reside in Metaspace.
+- The compressed class space region is reserved at JVM startup and committed gradually as needed.
+- `-XX:CompressedClassSpaceSize` adjusts the size of this region.
+- `-XX:UseCompressedClassPointers` controls the compressed class pointers mechanism in HotSpot.
+- `-XX:MaxMetaspaceSize` limits total committed metadata per HotSpot rules, including compressed class space and remaining metadata regions.
 
-**Compressed Class Space không phải Java heap và không phải một bản copy của toàn bộ Metaspace.**
+**Compressed Class Space is not the Java heap and is not a copy of all of Metaspace.**
 
-### 8.1. Phân biệt `OutOfMemoryError: Metaspace` và `Compressed class space`
+### 8.1. Distinguishing `OutOfMemoryError: Metaspace` and `Compressed class space`
 
-Hai lỗi có liên quan nhưng chỉ ra pool khác nhau:
+The two errors are related but point to different pools:
 
-- `OutOfMemoryError: Metaspace`: không thể cấp phát thêm class metadata trong vùng Metaspace theo giới hạn/cấu hình hiện tại.
-- `OutOfMemoryError: Compressed class space`: vùng dành cho compressed class metadata đã hết khả năng cấp phát.
+- `OutOfMemoryError: Metaspace`: unable to allocate further class metadata in Metaspace under current limits/configuration.
+- `OutOfMemoryError: Compressed class space`: the region reserved for compressed class metadata has exhausted its allocation capacity.
 
-Oracle HotSpot troubleshooting guide phân biệt `Klass` metadata với các metadata khác; chỉ `Klass` metadata thuộc vùng compressed class space.
+Oracle's HotSpot troubleshooting guide distinguishes `Klass` metadata from other metadata; only `Klass` metadata belongs to the compressed class space region.
 
-Không tự động tăng cả hai flag khi chưa xác định pool nào tăng. Hãy kiểm tra báo cáo `VM.metaspace`, `VM.native_memory` và class-loader statistics trước.
+Do not blindly raise both flags before determining which pool is growing. Inspect `VM.metaspace`, `VM.native_memory`, and class-loader statistics reports first.
 
-## 9. Metaspace được cấp phát và thu hồi như thế nào?
+## 9. How is Metaspace allocated and reclaimed?
 
-HotSpot quản lý Metaspace bằng các vùng/chunk native memory:
+HotSpot manages Metaspace using native memory regions/chunks:
 
-1. JVM yêu cầu vùng nhớ từ hệ điều hành.
-2. Metaspace quản lý vùng đã nhận thành các chunk.
-3. Class loader cấp phát metadata từ chunk gắn với loader.
-4. Khi class được unload, metadata tương ứng có thể được giải phóng.
-5. Chunk được tái sử dụng hoặc trả lại cho hệ điều hành tùy tình trạng allocator và implementation.
+1. The JVM requests memory regions from the operating system.
+2. Metaspace manages acquired regions as chunks.
+3. Class loaders allocate metadata from chunks associated with the loader.
+4. When classes are unloaded, corresponding metadata can be freed.
+5. Chunks are reused or returned to the OS depending on allocator state and implementation.
 
-Vòng đời metadata thường gắn với **class loader đã định nghĩa class**. Vì thế, ứng dụng tạo nhiều class loader động nhưng giữ chúng sống mãi có thể làm Metaspace tăng theo thời gian.
+Metadata lifetime is generally tied to the **class loader that defined the class**. Thus, applications that create many dynamic class loaders and keep them alive indefinitely can cause Metaspace to grow over time.
 
 ### 9.1. Reserved, committed, used
 
-Ba số liệu này không giống nhau:
+These three metrics are not the same:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Reserved** | Vùng địa chỉ ảo JVM đã giữ chỗ |
-| **Committed** | Vùng đã được JVM commit để dùng |
-| **Used** | Phần thực tế đang được allocator sử dụng cho metadata/object tương ứng |
+| **Reserved** | Virtual address space reserved by the JVM |
+| **Committed** | Memory region committed by the JVM for use |
+| **Used** | Portion actually in use by the allocator for corresponding metadata/objects |
 
-Ví dụ một vùng Metaspace có thể reserve dung lượng lớn nhưng chỉ commit một phần nhỏ. Không được nhìn số reserved rồi kết luận toàn bộ lượng đó đang chiếm RAM vật lý.
+For example, a Metaspace region can reserve a large amount yet commit only a small portion. Do not look at reserved numbers and conclude that full amount is occupying physical RAM.
 
-RSS/Working Set của process cũng không bằng chính xác `committed`: hệ điều hành có chính sách paging, memory mapping và chia sẻ trang riêng.
+Process RSS/Working Set also does not exactly equal `committed`: the OS has its own paging, memory mapping, and page-sharing policies.
 
-### 9.2. `-XX:MetaspaceSize` và `-XX:MaxMetaspaceSize`
+### 9.2. `-XX:MetaspaceSize` and `-XX:MaxMetaspaceSize`
 
-- `-XX:MetaspaceSize` là ngưỡng ban đầu/high-water mark có liên quan đến thời điểm GC được kích hoạt để thu hồi class metadata.
-- `-XX:MaxMetaspaceSize` là giới hạn trên cho dung lượng metadata native mà HotSpot được phép commit theo cấu hình.
-- `-XX:CompressedClassSpaceSize` điều chỉnh vùng compressed class space.
+- `-XX:MetaspaceSize` is an initial threshold/high-water mark related to when GC is triggered to reclaim class metadata.
+- `-XX:MaxMetaspaceSize` is the upper limit on native metadata that HotSpot is permitted to commit per configuration.
+- `-XX:CompressedClassSpaceSize` adjusts the compressed class space region.
 
-**`MetaspaceSize` không phải giới hạn tối đa Metaspace.** Khi muốn giới hạn tổng dung lượng, cần hiểu `MaxMetaspaceSize` và compressed class space.
+**`MetaspaceSize` is not the maximum Metaspace limit.** To cap total capacity, understand `MaxMetaspaceSize` and compressed class space.
 
-Không tăng flag theo cảm tính. Nếu class count tăng liên tục do class loader leak, tăng giới hạn chỉ trì hoãn lỗi.
+Do not raise flags by guesswork. If class count grows continuously due to a class loader leak, raising limits only delays failure.
 
-## 10. Các vùng native khác ngoài Metaspace
+## 10. Other native areas outside Metaspace
 
-Native memory của JVM rộng hơn bộ nhớ metadata class.
+JVM native memory is broader than class metadata memory.
 
-| Vùng | Nội dung điển hình | Cách theo dõi |
+| Area | Typical contents | How to monitor |
 |---|---|---|
 | Metaspace | Class metadata | MemoryPoolMXBean, `jcmd VM.metaspace`, NMT |
 | Compressed Class Space | Compressed `Klass` metadata | MemoryPoolMXBean, NMT |
-| Code Cache | Native machine code do JIT biên dịch | CodeHeap pools, `jcmd Compiler.codecache`, NMT |
-| Thread | Thread structures, platform thread stacks và tài nguyên liên quan | NMT, thread dump, OS tools |
-| GC | Card table, GC structures, vùng phụ trợ collector | NMT, GC logs |
-| Compiler | Bộ nhớ dùng cho JIT/compiler | NMT |
-| Direct buffer | Data của direct/mapped buffers | BufferPoolMXBean |
-| JNI / native library | `malloc`, C/C++ allocations, native handles | OS tools hoặc profiler native |
-| Memory-mapped file | Mapping file vào virtual address space | BufferPoolMXBean nếu qua mapped buffer, OS tools |
-| Native library / OS | Shared libraries, socket buffers và tài nguyên process | OS monitoring |
+| Code Cache | Native machine code compiled by JIT | CodeHeap pools, `jcmd Compiler.codecache`, NMT |
+| Thread | Thread structures, platform thread stacks, and related resources | NMT, thread dumps, OS tools |
+| GC | Card tables, GC structures, collector auxiliary regions | NMT, GC logs |
+| Compiler | Memory used by JIT/compiler | NMT |
+| Direct buffer | Data of direct/mapped buffers | BufferPoolMXBean |
+| JNI / native library | `malloc`, C/C++ allocations, native handles | OS tools or native profilers |
+| Memory-mapped file | Mapping files into virtual address space | BufferPoolMXBean if via mapped buffer, OS tools |
+| Native library / OS | Shared libraries, socket buffers, and process resources | OS monitoring |
 
-### 10.1. Code Cache không phải Metaspace
+### 10.1. Code Cache is not Metaspace
 
-JIT compiler có thể biên dịch method thành native machine code và lưu trong **Code Cache**.
+The JIT compiler can compile methods into native machine code and store it in the **Code Cache**.
 
-- Metaspace lưu metadata mô tả class/method.
-- Code Cache lưu mã máy đã biên dịch.
-- Hai vùng đều không phải Java object heap.
-- Code Cache có thể có các code heap/pool khác nhau tùy HotSpot.
+- Metaspace stores metadata describing classes/methods.
+- Code Cache stores compiled machine code.
+- Neither region is the Java object heap.
+- Code Cache may have different code heaps/pools depending on HotSpot.
 
-Không chẩn đoán Metaspace leak chỉ vì Code Cache tăng.
+Do not diagnose a Metaspace leak solely because Code Cache is growing.
 
-### 10.2. Thread stack và native stack
+### 10.2. Thread stacks and native stacks
 
-Platform thread thường được triển khai gắn với một OS thread; OS thread có stack và tài nguyên native riêng. Số lượng platform threads lớn có thể làm native memory tăng đáng kể.
+Platform threads are typically implemented bound to an OS thread; OS threads have their own native stacks and resources. A large number of platform threads can significantly increase native memory.
 
-Từ Java 21, **virtual threads** là một loại `Thread` được runtime quản lý và không gắn cố định một-một với OS thread. Stack chunks của virtual threads được lưu trong heap; các carrier platform threads vẫn dùng tài nguyên OS/native tương ứng.
+Since Java 21, **virtual threads** are a kind of `Thread` managed by the runtime and not permanently bound one-to-one with OS threads. Stack chunks of virtual threads are stored on the heap; carrier platform threads still use corresponding OS/native resources.
 
-Do đó, không nhân số virtual threads với native stack size để tính tổng native stack. Hãy phân biệt số platform threads/carrier threads với số virtual threads.
+Consequently, do not multiply the number of virtual threads by native stack size to estimate total native stack usage. Distinguish platform/carrier thread count from virtual thread count.
 
-### 10.3. DirectByteBuffer: wrapper trên heap, data ngoài heap
+### 10.3. DirectByteBuffer: wrapper on heap, data off-heap
 
 ~~~java
 ByteBuffer direct = ByteBuffer.allocateDirect(1024 * 1024);
 ~~~
 
-- Object `ByteBuffer`/wrapper là Java object trên heap.
-- Vùng data của direct buffer được cấp phát ngoài heap.
-- `BufferPoolMXBean` có thể hiển thị pool `direct` và `mapped`.
-- Dữ liệu native có thể còn được giữ cho tới khi cơ chế cleanup/GC phù hợp chạy; không dựa vào thời điểm GC để quản lý tài nguyên quan trọng.
+- The `ByteBuffer`/wrapper object is a Java object on the heap.
+- The data region of the direct buffer is allocated off-heap.
+- `BufferPoolMXBean` can show `direct` and `mapped` pools.
+- Native data may remain retained until appropriate cleanup/GC runs; do not rely on GC timing to manage critical resources.
 
-Không nhầm `ByteBuffer.allocate(…)` với `ByteBuffer.allocateDirect(…)`: loại thứ nhất dùng heap buffer; loại thứ hai dùng direct memory.
+Do not confuse `ByteBuffer.allocate(...)` with `ByteBuffer.allocateDirect(...)`: the first uses a heap buffer; the second uses direct memory.
 
-## 11. Heap, non-heap và native memory không phải ba tên thay thế nhau
+## 11. Heap, non-heap, and native memory are not three interchangeable names
 
-Trong Java Management API:
+In the Java Management API:
 
-- `MemoryMXBean.getHeapMemoryUsage()` báo usage của Java heap.
-- `MemoryMXBean.getNonHeapMemoryUsage()` báo usage của các memory pool được phân loại non-heap.
-- `MemoryPoolMXBean` cho số liệu từng pool, ví dụ Metaspace, Compressed Class Space, CodeHeap.
-- `BufferPoolMXBean` báo pool direct/mapped buffers.
+- `MemoryMXBean.getHeapMemoryUsage()` reports Java heap usage.
+- `MemoryMXBean.getNonHeapMemoryUsage()` reports usage of memory pools classified as non-heap.
+- `MemoryPoolMXBean` gives per-pool metrics, such as Metaspace, Compressed Class Space, CodeHeap.
+- `BufferPoolMXBean` reports direct/mapped buffer pools.
 
-**Non-heap trong JMX không đồng nghĩa với toàn bộ native memory của process.** Ví dụ, native allocations của JNI, nhiều thư viện native và các vùng OS-level không nhất thiết xuất hiện trong `getNonHeapMemoryUsage()`.
+**Non-heap in JMX is not synonymous with total process native memory.** For instance, JNI native allocations, many native libraries, and OS-level regions do not necessarily appear in `getNonHeapMemoryUsage()`.
 
-Tương tự, `Runtime.totalMemory()`, `freeMemory()` và `maxMemory()` là các số liệu liên quan Java heap; không phải phép đo toàn bộ RSS.
+Similarly, `Runtime.totalMemory()`, `freeMemory()`, and `maxMemory()` are Java heap-related metrics; they are not measurements of total RSS.
 
-### 11.1. Bảng đối chiếu công cụ
+### 11.1. Tool comparison table
 
-| API/công cụ | Đo gì | Không dùng để kết luận gì |
+| API/tool | What it measures | What NOT to conclude from it |
 |---|---|---|
-| `MemoryMXBean` | Heap và non-heap usage | Tổng native memory process |
-| `MemoryPoolMXBean` | Usage từng pool JVM công bố | Tất cả JNI/native allocations |
-| `BufferPoolMXBean` | Direct/mapped buffer pools | Mọi native memory khác |
-| `ClassLoadingMXBean` | Số class đang load, tổng load/unload | Số byte Metaspace chính xác |
-| `jcmd VM.metaspace` | Thống kê Metaspace/class loaders | Toàn bộ RSS process |
-| NMT | Native allocations nội bộ HotSpot theo category | Mọi allocation bên ngoài JVM |
-| Heap dump | Object và reference graph trong Java heap | Native allocations không có Java object tương ứng |
-| OS tools | RSS, virtual memory map, process-level memory | Ngữ nghĩa object/class trong Java nếu chỉ nhìn số tổng |
+| `MemoryMXBean` | Heap and non-heap usage | Total process native memory |
+| `MemoryPoolMXBean` | Usage of each pool exposed by the JVM | All JNI/native allocations |
+| `BufferPoolMXBean` | Direct/mapped buffer pools | All other native memory |
+| `ClassLoadingMXBean` | Currently loaded classes, total loaded/unloaded | Exact Metaspace bytes |
+| `jcmd VM.metaspace` | Metaspace/class loader statistics | Total process RSS |
+| NMT | Internal HotSpot native allocations by category | All allocations outside the JVM |
+| Heap dump | Objects and reference graph in the Java heap | Native allocations with no corresponding Java object |
+| OS tools | RSS, virtual memory map, process-level memory | Java object/class semantics from total numbers alone |
 
-## 12. Demo Java: đo heap, non-heap, Metaspace, direct buffer và class loading
+## 12. Java demo: measuring heap, non-heap, Metaspace, direct buffers, and class loading
 
-Chương trình dưới đây dùng API quản lý chuẩn để quan sát các pool mà JVM công bố.
+The program below uses standard management APIs to inspect the pools exposed by the JVM.
 
-Lưu thành **`MemoryAreaProbe.java`**:
+Save as **`MemoryAreaProbe.java`**:
 
 ~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -489,7 +489,7 @@ public class MemoryAreaProbe {
             }
         }
 
-        // Giữ reference sống trong lúc đọc buffer pool.
+        // Keep reference alive while reading buffer pools.
         ByteBuffer direct =
                 ByteBuffer.allocateDirect(1024 * 1024);
 
@@ -525,14 +525,14 @@ public class MemoryAreaProbe {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 MemoryAreaProbe.java
 java MemoryAreaProbe
 ~~~
 
-**Ví dụ hình dạng output** (số byte, pool names và số class thay đổi theo JDK, GC, provider và thời điểm chạy):
+**Example output shape** (byte counts, pool names, and class counts vary by JDK, GC, provider, and runtime):
 
 ~~~text
 heap.used=<value>
@@ -556,96 +556,96 @@ classes.unloaded=<value>
 direct.capacity=1048576
 ~~~
 
-Không so sánh các con số output giữa hai máy như một test cố định. Dùng chương trình để xác định pool nào đang hiện diện và quan sát xu hướng qua nhiều lần lấy mẫu.
+Do not compare output numbers between two machines as a fixed test. Use the program to identify which pools are present and observe trends across multiple samples.
 
-### 12.1. Vì sao demo không in “Metaspace chính xác bằng bao nhiêu native memory”?
+### 12.1. Why doesn't the demo print “exactly how much native memory Metaspace uses”?
 
-`MemoryPoolMXBean` báo usage của pool Metaspace mà HotSpot công bố. Đây là số liệu hữu ích cho class metadata, nhưng không đại diện cho mọi native allocation của process.
+`MemoryPoolMXBean` reports usage of the Metaspace pool exposed by HotSpot. This is a useful metric for class metadata, but does not represent every native allocation of the process.
 
-Nếu cần quan sát cả Thread, Code, GC, Compiler, Internal và các category khác, dùng NMT.
+To observe Thread, Code, GC, Compiler, Internal, and other categories as well, use NMT.
 
 ## 13. Native Memory Tracking (NMT)
 
-**Native Memory Tracking** là công cụ của HotSpot dùng để theo dõi native memory allocation nội bộ JVM.
+**Native Memory Tracking** is a HotSpot tool used to track JVM internal native memory allocations.
 
-NMT có hai mức:
+NMT has two levels:
 
-- `summary`: tổng hợp theo category.
-- `detail`: chi tiết allocation/call site hơn.
+- `summary`: aggregated by category.
+- `detail`: more detailed allocation/call-site info.
 
-NMT bị tắt mặc định. Phải bật khi khởi chạy JVM:
+NMT is disabled by default. It must be enabled when starting the JVM:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 java -XX:NativeMemoryTracking=detail -jar app.jar
 ~~~
 
-Sau đó dùng `jcmd` với đúng PID và user chạy JVM:
+Then use `jcmd` with the matching PID and user running the JVM:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 ~~~
 
-Tạo baseline sau khi ứng dụng warm-up:
+Create a baseline after the application warms up:
 
 ~~~bash
 jcmd <pid> VM.native_memory baseline
 ~~~
 
-Đọc mức tăng kể từ baseline:
+Read growth since the baseline:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary.diff
 ~~~
 
-Nếu cần allocation site chi tiết hơn và JVM đã khởi động với `detail`:
+If more detailed allocation sites are needed and the JVM was started with `detail`:
 
 ~~~bash
 jcmd <pid> VM.native_memory detail
 jcmd <pid> VM.native_memory detail.diff
 ~~~
 
-### 13.1. NMT phân loại những vùng nào?
+### 13.1. What categories does NMT classify?
 
-Các category thường gặp trong báo cáo HotSpot:
+Common categories in HotSpot reports:
 
-| Category | Nội dung |
+| Category | Contents |
 |---|---|
-| Java Heap | Heap object/array |
-| Class | Class metadata, Metaspace và class space |
-| Thread | Thread structures, stack và tài nguyên liên quan |
+| Java Heap | Heap objects/arrays |
+| Class | Class metadata, Metaspace, and class space |
+| Thread | Thread structures, stacks, and related resources |
 | Code | Native code cache |
-| GC | Cấu trúc hỗ trợ garbage collector |
-| Compiler | Bộ nhớ cho compiler |
-| Internal | Bộ nhớ nội bộ khác của JVM |
-| Other | Category khác chưa phân loại riêng |
+| GC | Structures supporting the garbage collector |
+| Compiler | Memory for compilers |
+| Internal | Other internal JVM memory |
+| Other | Uncategorized items |
 | Symbol | Symbol metadata |
-| Native Memory Tracking | Bộ nhớ dùng cho chính NMT |
-| Arena Chunk | Các arena chunks |
-| Logging / Arguments / Module | Các cấu trúc phụ trợ tương ứng |
+| Native Memory Tracking | Memory used by NMT itself |
+| Arena Chunk | Arena chunks |
+| Logging / Arguments / Module | Corresponding auxiliary structures |
 
-Các category có thể thay đổi theo phiên bản HotSpot. Đọc output thực tế của JDK đang chạy thay vì dựa vào một bảng cứng từ phiên bản cũ.
+Categories can change across HotSpot versions. Read the actual output of the running JDK rather than relying on a rigid table from an older version.
 
-### 13.2. NMT có giới hạn
+### 13.2. NMT has limitations
 
 NMT:
 
-- Chỉ theo dõi native memory nội bộ HotSpot theo phạm vi công cụ hỗ trợ.
-- Không theo dõi đầy đủ allocations do JNI code/thư viện native bên ngoài JVM tạo.
-- Không cung cấp toàn bộ thông tin memory của CDS archive.
-- Có overhead: Oracle ghi nhận mức giảm hiệu năng khoảng 5–10% trong tài liệu chẩn đoán; cần cân nhắc khi bật trên production.
-- Bản thân NMT cũng sử dụng một lượng memory để tracking.
+- Only tracks HotSpot internal native memory within the tool's supported scope.
+- Does not fully track allocations made by JNI code/external native libraries outside the JVM.
+- Does not provide complete memory info for CDS archives.
+- Has overhead: Oracle notes roughly a 5–10% performance impact in diagnostic docs; weigh the trade-off when enabling in production.
+- NMT itself uses some memory for tracking.
 
-Vì vậy **NMT không thay thế công cụ OS/native profiler** nếu nghi ngờ JNI library hoặc C/C++ code bị leak.
+Therefore, **NMT does not replace OS/native profiling tools** when JNI libraries or C/C++ code are suspected of leaking.
 
-## 14. `jcmd` hiện hành để chẩn đoán class memory
+## 14. Current `jcmd` commands for diagnosing class memory
 
-Các lệnh hữu ích trên HotSpot JDK hiện đại:
+Useful commands on modern HotSpot JDKs:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
@@ -656,20 +656,20 @@ jcmd <pid> VM.classes
 jcmd <pid> GC.class_histogram
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `VM.native_memory`: xem native memory theo category.
-- `VM.classloader_stats`: thống kê theo class loader.
-- `VM.metaspace`: xem thống kê Metaspace.
-- `VM.metaspace show-loaders=true`: xem usage theo loader.
-- `VM.classes`: liệt kê các class đang được load.
-- `GC.class_histogram`: thống kê object types trong Java heap.
+- `VM.native_memory`: view native memory by category.
+- `VM.classloader_stats`: statistics per class loader.
+- `VM.metaspace`: view Metaspace statistics.
+- `VM.metaspace show-loaders=true`: view usage per loader.
+- `VM.classes`: list currently loaded classes.
+- `GC.class_histogram`: statistics of object types in the Java heap.
 
-Các lệnh là diagnostic commands của HotSpot, không phải API Java portable cho mọi JVM. Kiểm tra `jcmd <pid> help` trên đúng runtime để biết command/option được hỗ trợ.
+These commands are HotSpot diagnostic commands, not portable Java APIs for every JVM. Run `jcmd <pid> help` on the actual runtime to see supported commands/options.
 
-### 14.1. Khi nghi ngờ class loader giữ Metaspace
+### 14.1. When a class loader is suspected of retaining Metaspace
 
-Có thể bắt đầu bằng:
+You can start with:
 
 ~~~bash
 jcmd <pid> VM.classloader_stats
@@ -677,93 +677,93 @@ jcmd <pid> VM.metaspace show-loaders=true
 jcmd <pid> VM.native_memory summary
 ~~~
 
-Theo dõi:
+Monitor:
 
-- Số class loaders.
-- Số class đang được load.
-- Số bytes metadata theo loader.
+- Number of class loaders.
+- Number of currently loaded classes.
+- Metadata bytes per loader.
 - Metaspace used/committed/reserved.
-- Category `Class` trong NMT qua nhiều baseline.
+- The `Class` category in NMT across multiple baselines.
 
-Nếu một loader hoặc một nhóm loader liên tục tăng mà không unload, điều tra lifecycle của plugin/redeploy/framework tạo class động.
+If one loader or a group of loaders keeps growing without unloading, investigate the lifecycle of plugins/redeploys/frameworks generating dynamic classes.
 
-### 14.2. Khi nghi ngờ heap leak
+### 14.2. When a heap leak is suspected
 
-Dùng các công cụ heap:
+Use heap tools:
 
 ~~~bash
 jcmd <pid> GC.class_histogram
 jcmd <pid> GC.heap_dump heap.hprof
 ~~~
 
-Heap dump có thể lớn và ảnh hưởng hiệu năng/latency. Cần lưu ở nơi bảo mật vì dump có thể chứa token, dữ liệu cá nhân, password tạm, request payload hoặc thông tin nhạy cảm.
+A heap dump can be large and affect performance/latency. Store it securely because dumps can contain tokens, personal data, temporary passwords, request payloads, or sensitive information.
 
-Heap dump không chứa toàn bộ native memory ngoài heap.
+Heap dumps do not contain all off-heap native memory.
 
-## 15. Class unloading và vòng đời Metaspace
+## 15. Class unloading and Metaspace lifecycle
 
-Một class được định nghĩa bởi một class loader cụ thể. Trong HotSpot, metadata của các class do loader quản lý có vòng đời gắn với loader data.
+A class is defined by a specific class loader. In HotSpot, metadata for classes managed by a loader has a lifecycle tied to the loader data.
 
-JLS cho phép JVM unload class khi **defining class loader có thể được garbage collector thu hồi**. Điều này có nghĩa:
+The JLS allows the JVM to unload classes when **the defining class loader can be reclaimed by the garbage collector**. This means:
 
-- Class loader còn reachable thì class của nó không thể unload.
-- Loader không còn reachable là điều kiện cần; việc unload cụ thể do implementation/GC quyết định.
-- Không có cam kết class được unload ngay khi một reference biến mất.
-- Class được bootstrap loader định nghĩa không được unload.
-- Sau khi class unload, Metaspace chunks có thể được tái sử dụng hoặc trả lại hệ điều hành tùy allocator.
+- As long as the class loader is reachable, its classes cannot be unloaded.
+- An unreachable loader is a necessary condition; actual unloading is decided by the implementation/GC.
+- There is no guarantee a class is unloaded immediately when a reference disappears.
+- Classes defined by the bootstrap loader are not unloaded.
+- After class unloading, Metaspace chunks may be reused or returned to the OS depending on the allocator.
 
-### 15.1. ClassLoader object nằm ở đâu?
+### 15.1. Where does the ClassLoader object reside?
 
-Object của một custom `ClassLoader` là Java object, nằm trên heap.
+A custom `ClassLoader` object is a Java object, residing on the heap.
 
-Nhưng metadata của các class mà loader định nghĩa được HotSpot quản lý trong Metaspace.
+However, metadata of classes defined by that loader is managed by HotSpot in Metaspace.
 
-Đây là một cặp thường gặp khi debug:
+This is a common pair encountered when debugging:
 
 ~~~text
 Heap:
   CustomClassLoader object
        |
-       | quản lý / định nghĩa
+       | manages / defines
        v
 Native memory:
-  Class metadata trong Metaspace
+  Class metadata in Metaspace
 ~~~
 
-Nếu heap dump cho thấy nhiều classloader object đang sống, có thể có liên hệ với Metaspace tăng. Nhưng phải kiểm tra reference path và classloader statistics trước khi kết luận.
+If a heap dump reveals many live classloader objects, there may be a link to Metaspace growth. However, check reference paths and classloader statistics before concluding.
 
-### 15.2. URLClassLoader.close() không đồng nghĩa unload class
+### 15.2. `URLClassLoader.close()` is not synonymous with unloading classes
 
-`URLClassLoader.close()` đóng các resource/JAR mà loader đã mở. Nó không tự động làm class unload.
+`URLClassLoader.close()` closes resources/JARs opened by the loader. It does not automatically unload classes.
 
-Để class có thể unload:
+For classes to be unloadable:
 
-1. Dừng công việc đang chạy trong plugin.
-2. Giải phóng references tới plugin classes và instances.
-3. Dọn ThreadLocal/static cache/registrations.
-4. Xử lý thread context class loader và thread do plugin tạo.
-5. Đóng loader nếu dùng URLClassLoader.
-6. Đảm bảo không còn GC root giữ loader.
-7. Để GC có cơ hội thu hồi loader và class metadata.
+1. Stop running work inside the plugin.
+2. Release references to plugin classes and instances.
+3. Clean up ThreadLocals/static caches/registrations.
+4. Handle thread context class loaders and plugin-created threads.
+5. Close the loader if using URLClassLoader.
+6. Ensure no GC root retains the loader.
+7. Give GC a chance to reclaim the loader and class metadata.
 
-**Không có method public `ClassLoader.unload()` để cưỡng bức unload class.** `System.gc()` chỉ là request/hint; không bảo đảm thời điểm class unload.
+**There is no public `ClassLoader.unload()` method to force class unloading.** `System.gc()` is only a request/hint; it does not guarantee class unload timing.
 
-### 15.3. Các nguồn giữ class loader sống ngoài ý muốn
+### 15.3. Sources that unintentionally keep class loaders alive
 
-- Static map ở class loader cha giữ `Class<?>`, `Method`, `ClassLoader` hoặc instance của plugin.
-- Thread pool dùng thread context class loader của plugin.
-- ThreadLocal giữ object thuộc plugin.
-- Executor/thread của plugin chưa dừng.
-- JDBC driver, logging handler, MBean hoặc callback chưa deregister.
-- JNI global reference giữ object/class.
-- Cache của framework hoặc serialization/reflection giữ metadata reference.
-- Shutdown hook hoặc listener còn đăng ký.
+- Static maps in a parent class loader holding `Class<?>`, `Method`, `ClassLoader`, or plugin instances.
+- Thread pools using a plugin's thread context class loader.
+- ThreadLocals holding objects belonging to the plugin.
+- Plugin executors/threads not yet stopped.
+- JDBC drivers, logging handlers, MBeans, or callbacks not yet deregistered.
+- JNI global references holding objects/classes.
+- Framework caches or serialization/reflection holding metadata references.
+- Shutdown hooks or listeners still registered.
 
-Khi class loader còn sống, metadata của các class thuộc loader vẫn có thể tiếp tục chiếm Metaspace.
+While the class loader remains alive, metadata for its classes can continue occupying Metaspace.
 
-## 16. Ví dụ: đo class loading count
+## 16. Example: measuring class loading counts
 
-`ClassLoadingMXBean` cho biết số class đang loaded, tổng số class đã từng load và số class đã unload.
+`ClassLoadingMXBean` reports currently loaded classes, total classes ever loaded, and unloaded class count.
 
 ~~~java
 import java.lang.management.ClassLoadingMXBean;
@@ -786,14 +786,14 @@ public class ClassLoadingProbe {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ClassLoadingProbe.java
 java ClassLoadingProbe
 ~~~
 
-Stdout có dạng:
+Stdout has the form:
 
 ~~~text
 loaded=<current-loaded-class-count>
@@ -801,13 +801,13 @@ totalLoaded=<total-ever-loaded-class-count>
 unloaded=<total-unloaded-class-count>
 ~~~
 
-Số liệu phụ thuộc ứng dụng và runtime. `loaded` là số hiện đang được load; `totalLoaded` là tổng tích lũy; `unloaded` là tổng class đã unload kể từ khi JVM chạy.
+Counts depend on the application and runtime. `loaded` is currently loaded; `totalLoaded` is cumulative; `unloaded` is total classes unloaded since JVM startup.
 
-**Class count tăng không tự động chứng minh leak.** Framework có thể tạo proxy/generated classes hợp lệ. Cần quan sát xu hướng và classloader ownership.
+**Increasing class count does not automatically prove a leak.** Frameworks may generate valid proxies/generated classes. Monitor trends and classloader ownership.
 
-## 17. Ví dụ: vòng đời plugin và class loader
+## 17. Example: plugin and class loader lifecycle
 
-Đoạn dưới minh họa ý tưởng kiểm tra loader bằng `WeakReference`. Đây là snippet cần thay tên plugin và JAR bằng fixture thực tế, không phải một chương trình standalone.
+The snippet below illustrates the idea of checking a loader with `WeakReference`. This snippet requires replacing the plugin name and JAR with real fixtures and is not a standalone program.
 
 ~~~java
 static WeakReference<ClassLoader> loadPlugin(Path jar)
@@ -832,310 +832,310 @@ static WeakReference<ClassLoader> loadPlugin(Path jar)
 }
 ~~~
 
-Sau khi method kết thúc, nếu không còn strong reference nào khác tới loader hoặc class của plugin, loader có thể đủ điều kiện được GC thu hồi.
+After the method finishes, if no other strong reference remains to the loader or plugin classes, the loader may become eligible for GC reclamation.
 
-Để quan sát:
+To observe:
 
 ~~~java
 WeakReference<ClassLoader> ref = loadPlugin(pluginJar);
 
-// Kiểm tra sau một khoảng thời gian và các lần GC phù hợp.
+// Check after a period of time and appropriate GC cycles.
 System.out.println(ref.get() == null);
 ~~~
 
-**Không viết test yêu cầu `System.gc()` phải làm `ref.get()` thành null ngay.** GC có thể bỏ qua request, JIT/runtime có thể còn giữ local reference trong stack frame, hoặc plugin còn được tham chiếu ở nơi khác. Dùng test này như công cụ quan sát lifecycle, không phải assertion thời điểm unload xác định.
+**Do not write tests requiring `System.gc()` to make `ref.get()` become null immediately.** GC may ignore the request, JIT/runtime may still keep a local reference on the stack frame, or the plugin may be referenced elsewhere. Use this test as a lifecycle observation tool, not a deterministic unload-timing assertion.
 
-## 18. Phân biệt các loại OutOfMemoryError
+## 18. Distinguishing OutOfMemoryError types
 
-| Thông báo | Vùng có vấn đề thường gặp | Hướng điều tra |
+| Message | Typical problem area | Investigation direction |
 |---|---|---|
 | `Java heap space` | Java heap | Heap usage, GC, heap dump, retaining paths |
 | `GC overhead limit exceeded` | Heap/GC pressure | Live set, allocation rate, GC logs |
-| `Metaspace` | Class metadata trong Metaspace | Class count, class loaders, NMT, `VM.metaspace` |
-| `Compressed class space` | Compressed `Klass` metadata | Compressed Class Space usage và class loading |
+| `Metaspace` | Class metadata in Metaspace | Class count, class loaders, NMT, `VM.metaspace` |
+| `Compressed class space` | Compressed `Klass` metadata | Compressed Class Space usage and class loading |
 | `Direct buffer memory` | Direct buffer/native memory budget | BufferPoolMXBean, direct-buffer lifecycle |
-| `unable to create native thread` | OS thread/resource/native memory | Thread count, stack reservation, OS limits |
-| `Out of swap space?` / native allocation failure | Native allocation hoặc OS memory | NMT, OS memory maps, native profiler |
+| `unable to create native thread` | OS threads/resources/native memory | Thread count, stack reservation, OS limits |
+| `Out of swap space?` / native allocation failure | Native allocation or OS memory | NMT, OS memory maps, native profiler |
 
-Một OOME không tự động có nghĩa memory leak. Có thể do cấu hình giới hạn quá thấp, workload tăng, thread count quá lớn hoặc native resource cạn.
+An OOME does not automatically mean a memory leak. It can result from limits configured too low, increased workload, excessive thread counts, or exhausted native resources.
 
-### 18.1. Heap đầy và Metaspace đầy là hai vấn đề khác nhau
+### 18.1. Full heap and full Metaspace are two different problems
 
-- Heap đầy: object sống nhiều, object allocation quá lớn hoặc heap max quá nhỏ.
-- Metaspace đầy: class metadata cần nhiều hơn giới hạn/capacity hiện tại.
-- Class loader leak: loader bị giữ sống, khiến class metadata không được unload.
-- Native allocation failure: JNI/native library hoặc JVM subsystem không lấy được memory.
+- Full heap: too many live objects, overly large object allocations, or heap max too small.
+- Full Metaspace: class metadata requires more than the current limit/capacity.
+- Class loader leak: loader is kept alive, preventing class metadata from unloading.
+- Native allocation failure: JNI/native library or JVM subsystem cannot obtain memory.
 
-Tăng `-Xmx` không giải quyết trực tiếp `OutOfMemoryError: Metaspace`.
+Increasing `-Xmx` does not directly solve `OutOfMemoryError: Metaspace`.
 
 ### 18.2. Native thread exhaustion
 
-Một process có thể hết tài nguyên tạo OS threads trước khi heap đầy.
+A process can run out of resources to create OS threads before the heap fills up.
 
-Điều tra:
+Investigate:
 
-- Số platform threads.
+- Number of platform threads.
 - Thread stack size.
 - OS process/thread limits.
 - Container PID limit.
-- Thread pool có tăng không kiểm soát hay không.
-- JNI/native code có tạo thread riêng không.
+- Whether thread pools are growing unboundedly.
+- Whether JNI/native code creates its own threads.
 
-Với virtual threads, cần phân biệt số virtual threads và số carrier/platform threads. Hàng triệu virtual threads không có nghĩa process phải tạo hàng triệu OS threads.
+With virtual threads, distinguish virtual thread count from carrier/platform thread count. Millions of virtual threads do not mean the process must create millions of OS threads.
 
-## 19. Phân biệt heap leak, Metaspace leak và native memory leak
+## 19. Distinguishing heap leaks, Metaspace leaks, and native memory leaks
 
-| Dấu hiệu | Có thể là | Kiểm tra tiếp |
+| Symptom | Possible cause | Next check |
 |---|---|---|
-| Heap used/live set tăng sau nhiều GC | Object retention | Heap dump, JFR, GC logs |
-| Loaded classes tăng liên tục | Class loading không được kiểm soát | `ClassLoadingMXBean`, `VM.classes` |
-| Metaspace used tăng cùng classloader count | Class loader giữ class metadata | `VM.classloader_stats`, `VM.metaspace` |
-| Direct buffer capacity tăng | Direct buffer retention | BufferPoolMXBean, buffer lifecycle |
-| RSS tăng nhưng heap/non-heap JMX ổn định | Native allocation, memory map, OS library | NMT, OS tools, native profiler |
-| Thread count tăng | Thread leak hoặc pool không giới hạn | Thread dump, NMT Thread category |
-| Code Cache tăng | JIT compilation activity | CodeHeap pools, `Compiler.codecache` |
+| Heap used/live set grows across multiple GCs | Object retention | Heap dump, JFR, GC logs |
+| Loaded classes grow continuously | Uncontrolled class loading | `ClassLoadingMXBean`, `VM.classes` |
+| Metaspace used grows along with classloader count | Class loaders retaining class metadata | `VM.classloader_stats`, `VM.metaspace` |
+| Direct buffer capacity grows | Direct buffer retention | BufferPoolMXBean, buffer lifecycle |
+| RSS grows while JMX heap/non-heap are stable | Native allocations, memory maps, OS libraries | NMT, OS tools, native profiler |
+| Thread count grows | Thread leak or unbounded pool | Thread dump, NMT Thread category |
+| Code Cache grows | JIT compilation activity | CodeHeap pools, `Compiler.codecache` |
 
-### 19.1. Quy trình điều tra đề xuất
+### 19.1. Recommended investigation workflow
 
-1. Xác định OOME message hoặc metric nào đang tăng.
-2. Đo heap và từng memory pool bằng JMX.
-3. Đo direct/mapped buffer bằng BufferPoolMXBean.
-4. Nếu dùng HotSpot, bật NMT từ lần khởi động tiếp theo.
-5. Lấy NMT baseline sau warm-up.
-6. Chạy workload ổn định và thu `summary.diff`.
-7. Nếu category `Class` tăng, xem `VM.classloader_stats` và `VM.metaspace show-loaders=true`.
-8. Nếu heap tăng, lấy histogram/heap dump và tìm retaining paths.
-9. Nếu RSS tăng nhưng NMT/JMX không giải thích được, dùng OS native tools hoặc profiler.
-10. Chỉ điều chỉnh JVM flags sau khi biết đúng pool đang thiếu.
+1. Identify the OOME message or which metric is growing.
+2. Measure heap and individual memory pools via JMX.
+3. Measure direct/mapped buffers via BufferPoolMXBean.
+4. If using HotSpot, enable NMT on the next startup.
+5. Take an NMT baseline after warm-up.
+6. Run a steady workload and collect `summary.diff`.
+7. If the `Class` category grows, check `VM.classloader_stats` and `VM.metaspace show-loaders=true`.
+8. If heap grows, take a histogram/heap dump and find retaining paths.
+9. If RSS grows yet NMT/JMX cannot explain it, use OS native tools or profilers.
+10. Adjust JVM flags only after knowing which pool is actually short.
 
-## 20. Tuning memory đúng vùng
+## 20. Tuning memory for the right region
 
-| Mục tiêu | Flag/API liên quan | Lưu ý |
+| Goal | Related flag/API | Notes |
 |---|---|---|
-| Heap ban đầu | `-Xms` | Không phải native memory limit |
-| Heap tối đa | `-Xmx` | Không phải giới hạn tổng process |
-| Giới hạn Metaspace | `-XX:MaxMetaspaceSize` | Không chữa class-loader leak |
-| Ngưỡng GC liên quan metadata | `-XX:MetaspaceSize` | Không phải maximum |
-| Compressed class space | `-XX:CompressedClassSpaceSize` | Chỉ ảnh hưởng vùng compressed class metadata |
-| Direct memory limit | `-XX:MaxDirectMemorySize` | Liên quan direct buffers |
-| Theo dõi native allocations | `-XX:NativeMemoryTracking=summary/detail` | Phải bật khi startup |
-| Theo dõi heap/class loading | JMX/JFR/jcmd | Chọn công cụ theo vấn đề |
+| Initial heap | `-Xms` | Not a native memory limit |
+| Maximum heap | `-Xmx` | Not the total process limit |
+| Metaspace limit | `-XX:MaxMetaspaceSize` | Does not cure class-loader leaks |
+| Metadata-related GC threshold | `-XX:MetaspaceSize` | Not the maximum |
+| Compressed class space | `-XX:CompressedClassSpaceSize` | Only affects the compressed class metadata region |
+| Direct memory limit | `-XX:MaxDirectMemorySize` | Relates to direct buffers |
+| Track native allocations | `-XX:NativeMemoryTracking=summary/detail` | Must be enabled at startup |
+| Monitor heap/class loading | JMX/JFR/jcmd | Choose tool by problem |
 
-### 20.1. Đừng tăng MaxMetaspaceSize trước khi kiểm tra class loading
+### 20.1. Do not raise MaxMetaspaceSize before checking class loading
 
-Nếu class loader leak là nguyên nhân, tăng giới hạn chỉ giúp ứng dụng chạy lâu hơn trước khi gặp OOME.
+If a class loader leak is the cause, raising the limit only lets the application run longer before hitting OOME.
 
-Tìm loader nào đang giữ nhiều classes, tại sao loader còn reachable và references nào cần được giải phóng.
+Find which loader is holding many classes, why the loader remains reachable, and which references must be released.
 
-### 20.2. Đừng giảm heap chỉ để “nhường chỗ” cho Metaspace nếu heap đang thiếu
+### 20.2. Do not shrink heap just to “make room” for Metaspace if heap is tight
 
-Heap và Metaspace cùng tiêu thụ tài nguyên process/address space, nhưng việc giảm heap chỉ hợp lý khi heap có dư thừa thực sự. Nếu live set gần `-Xmx`, giảm heap sẽ làm GC pressure nặng hơn.
+Heap and Metaspace both consume process resources/address space, but reducing heap only makes sense when the heap genuinely has slack. If live set is close to `-Xmx`, shrinking heap will worsen GC pressure.
 
-### 20.3. Đừng xem RSS = Xmx
+### 20.3. Do not treat RSS = Xmx
 
-RSS/Working Set còn phụ thuộc:
+RSS/Working Set also depends on:
 
-- Heap pages đã commit và đang resident.
+- Committed and resident heap pages.
 - Metaspace, Code Cache, thread stacks.
-- Direct buffers và JNI allocations.
+- Direct buffers and JNI allocations.
 - Shared libraries, mapped files.
 - GC/compiler/internal structures.
-- OS bookkeeping và native allocations ngoài JVM.
+- OS bookkeeping and native allocations outside the JVM.
 
-Cấu hình container cần headroom cho những vùng này.
+Container configuration needs headroom for these areas.
 
-## 21. Lỗi thường gặp
+## 21. Common mistakes
 
-1. **Nghĩ mọi thứ liên quan class đều ở Metaspace.** Class mirror và ClassLoader objects là heap objects.
-2. **Nghĩ object `Class<?>` chính là metadata class.** Mirror là object đại diện; metadata nội bộ là cấu trúc khác.
-3. **Nghĩ static field values đều ở Metaspace.** Trong HotSpot, static field values gắn với class mirror; object được reference vẫn là heap object.
-4. **Đồng nhất Method Area và Metaspace.** Method Area là khái niệm JVMS; Metaspace là HotSpot implementation.
-5. **Nghĩ Metaspace chứa toàn bộ bytecode và mọi giá trị object.** Nó chứa metadata mô tả class, không phải mọi instance data.
-6. **Nghĩ Code Cache là Metaspace.** Code Cache lưu JIT-compiled native code.
-7. **Nghĩ non-heap JMX là tổng native memory.** Các JNI/native allocations và direct buffers không được phản ánh đầy đủ ở đó.
-8. **Nghĩ `-Xmx` giới hạn tổng process.** Nó chỉ đặt giới hạn heap.
-9. **Nhìn reserved rồi kết luận RAM đã dùng.** Reserved chỉ là vùng địa chỉ ảo đã giữ chỗ.
-10. **Nghĩ committed luôn bằng RSS.** OS residency và memory mapping còn ảnh hưởng.
-11. **Tăng `MaxMetaspaceSize` khi chưa xem class loader.** Có thể che leak.
-12. **Nghĩ class loader object nằm trong Metaspace.** Object loader là heap object; class metadata của classes do nó định nghĩa nằm trong Metaspace.
-13. **Nghĩ gọi `URLClassLoader.close()` sẽ unload classes.** Close resource không đồng nghĩa class unload.
-14. **Gọi `System.gc()` rồi kỳ vọng Metaspace giảm ngay.** GC request không bảo đảm class unloading tức thời.
-15. **Nghĩ NMT theo dõi toàn bộ JNI memory.** NMT không theo dõi đầy đủ allocations bên ngoài JVM.
-16. **Dùng heap dump để tìm mọi native leak.** Heap dump chỉ phản ánh Java heap objects và references.
-17. **Nghĩ mọi native memory tăng là Metaspace leak.** Có thể là direct buffer, threads, code cache, JNI hoặc OS mappings.
-18. **Không kiểm tra direct buffer pool.** Direct buffer có data ngoài heap.
-19. **Nghĩ mỗi virtual thread có một native OS stack riêng.** Virtual threads được multiplex lên carrier platform threads; stack chunks được quản lý trên heap.
-20. **Dùng lệnh `jcmd` không có trong JDK/runtime hiện tại.** Kiểm tra `jcmd <pid> help`.
-21. **Bật NMT mà không tính overhead.** NMT có chi phí hiệu năng và memory riêng.
-22. **Coi class count tăng là leak.** Framework có thể tạo proxy/classes hợp lệ; cần kiểm tra xu hướng và loader ownership.
-23. **Không phân biệt heap leak và class-loader leak.** Một bên giữ object; bên kia giữ class loader và metadata.
-24. **Dùng thông tin PermGen hoặc flag cũ cho JDK hiện đại.** HotSpot JDK 8+ dùng Metaspace.
-25. **Tăng tất cả memory flags cùng lúc.** Làm khó xác định nguyên nhân và ảnh hưởng của từng thay đổi.
+1. **Thinking everything related to classes lives in Metaspace.** Class mirrors and ClassLoader objects are heap objects.
+2. **Thinking the `Class<?>` object is the class metadata itself.** The mirror is a representative object; internal metadata is a different structure.
+3. **Thinking static field values are all in Metaspace.** In HotSpot, static field values are attached to the class mirror; referenced objects remain heap objects.
+4. **Equating Method Area and Metaspace.** Method Area is a JVMS concept; Metaspace is a HotSpot implementation.
+5. **Thinking Metaspace contains all bytecode and all object values.** It stores class-describing metadata, not all instance data.
+6. **Thinking Code Cache is Metaspace.** Code Cache stores JIT-compiled native code.
+7. **Thinking JMX non-heap is total native memory.** JNI/native allocations and direct buffers are not fully reflected there.
+8. **Thinking `-Xmx` limits the entire process.** It only sets the heap limit.
+9. **Looking at reserved and concluding RAM is already used.** Reserved is only reserved virtual address space.
+10. **Thinking committed always equals RSS.** OS residency and memory mapping also affect it.
+11. **Raising `MaxMetaspaceSize` before inspecting class loaders.** May mask a leak.
+12. **Thinking class loader objects live in Metaspace.** Loader objects are heap objects; class metadata of classes they define lives in Metaspace.
+13. **Thinking calling `URLClassLoader.close()` unloads classes.** Closing resources is not synonymous with class unloading.
+14. **Calling `System.gc()` expecting Metaspace to drop immediately.** A GC request does not guarantee immediate class unloading.
+15. **Thinking NMT tracks all JNI memory.** NMT does not fully track allocations outside the JVM.
+16. **Using a heap dump to find every native leak.** Heap dumps only reflect Java heap objects and references.
+17. **Thinking any native memory growth is a Metaspace leak.** It could be direct buffers, threads, code cache, JNI, or OS mappings.
+18. **Not checking the direct buffer pool.** Direct buffers have data off-heap.
+19. **Thinking each virtual thread has its own dedicated native OS stack.** Virtual threads are multiplexed onto carrier platform threads; stack chunks are managed on the heap.
+20. **Using `jcmd` commands not present in the current JDK/runtime.** Check `jcmd <pid> help`.
+21. **Enabling NMT without accounting for overhead.** NMT has its own performance and memory cost.
+22. **Treating rising class count as a leak.** Frameworks can generate valid proxies/classes; check trends and loader ownership.
+23. **Failing to distinguish heap leaks from class-loader leaks.** One retains objects; the other retains class loaders and metadata.
+24. **Applying old PermGen info or flags to modern JDKs.** HotSpot JDK 8+ uses Metaspace.
+25. **Raising all memory flags at once.** Makes it harder to identify the cause and effect of each change.
 
-## 22. Checklist production
+## 22. Production checklist
 
-- [ ] Đã phân biệt object instance, class mirror và class metadata.
-- [ ] Đã hiểu Method Area là khái niệm JVMS và Metaspace là HotSpot implementation.
-- [ ] Đã xác định JVM vendor/version và GC đang dùng.
-- [ ] Theo dõi heap used/committed/max.
-- [ ] Theo dõi non-heap memory pools.
-- [ ] Theo dõi Metaspace và Compressed Class Space riêng.
-- [ ] Theo dõi Code Cache khi cần.
-- [ ] Theo dõi direct/mapped buffer pools.
-- [ ] Theo dõi số platform threads và virtual threads phù hợp.
-- [ ] Có class-loading metrics và classloader statistics.
-- [ ] Đã bật NMT từ startup khi cần điều tra native memory.
-- [ ] Có baseline và so sánh NMT qua workload ổn định.
-- [ ] Biết giới hạn NMT đối với JNI/native code và CDS.
-- [ ] Có cách lấy heap histogram/heap dump khi heap tăng.
-- [ ] Có cách lấy native/process memory map khi RSS tăng mà JMX không giải thích.
-- [ ] Đã xác định thread context class loader, ThreadLocal và static cache có giữ plugin loader không.
-- [ ] Đã đóng resource/plugin loader và giải phóng references đúng lifecycle.
-- [ ] Không xem `-Xmx` là tổng memory limit.
-- [ ] Đã dành headroom native memory trong container.
-- [ ] Không tăng MaxMetaspaceSize trước khi xác định nguyên nhân class metadata tăng.
-- [ ] Không dựa vào `System.gc()` để bảo đảm unload hoặc trả memory ngay.
+- [ ] Distinguished object instances, class mirrors, and class metadata.
+- [ ] Understood that Method Area is a JVMS concept and Metaspace is a HotSpot implementation.
+- [ ] Identified the JVM vendor/version and GC in use.
+- [ ] Monitoring heap used/committed/max.
+- [ ] Monitoring non-heap memory pools.
+- [ ] Monitoring Metaspace and Compressed Class Space separately.
+- [ ] Monitoring Code Cache when needed.
+- [ ] Monitoring direct/mapped buffer pools.
+- [ ] Monitoring platform thread and virtual thread counts appropriately.
+- [ ] Have class-loading metrics and classloader statistics.
+- [ ] Enabled NMT from startup when investigating native memory.
+- [ ] Have an NMT baseline and comparison across a steady workload.
+- [ ] Aware of NMT limits regarding JNI/native code and CDS.
+- [ ] Have a way to take heap histograms/heap dumps when heap grows.
+- [ ] Have a way to capture native/process memory maps when RSS grows without JMX explaining it.
+- [ ] Checked whether thread context class loaders, ThreadLocals, and static caches retain plugin loaders.
+- [ ] Closed resources/plugin loaders and released references per lifecycle.
+- [ ] Not treating `-Xmx` as the total memory limit.
+- [ ] Reserved native memory headroom in containers.
+- [ ] Not raising MaxMetaspaceSize before identifying why class metadata is growing.
+- [ ] Not relying on `System.gc()` to guarantee immediate unloading or memory return.
 
-## 23. Bài tập thực hành
+## 23. Hands-on exercises
 
-### Bài 1 — Class mirror
+### Exercise 1 — Class mirror
 
-Tạo một class `Order`, lấy `Order.class`, tạo hai object `new Order()`. Giải thích object nào là class mirror, object nào là instance, và metadata nằm ở đâu trong HotSpot.
+Create an `Order` class, get `Order.class`, and instantiate two `new Order()` objects. Explain which object is the class mirror, which objects are instances, and where metadata resides in HotSpot.
 
-### Bài 2 — Static và instance field
+### Exercise 2 — Static and instance fields
 
-Tạo class có static `byte[] CACHE` và instance `byte[] payload`. Phân biệt metadata mô tả hai field, giá trị static reference, hai array và class mirror.
+Create a class with static `byte[] CACHE` and instance `byte[] payload`. Distinguish the metadata describing the two fields, the static reference value, the two arrays, and the class mirror.
 
-### Bài 3 — Heap và non-heap
+### Exercise 3 — Heap and non-heap
 
-Chạy `MemoryAreaProbe.java`. Xác định pool nào có tên Metaspace, Compressed Class Space, CodeHeap và phân biệt pool type Heap/Non-heap.
+Run `MemoryAreaProbe.java`. Identify which pools are named Metaspace, Compressed Class Space, and CodeHeap, and distinguish Heap vs. Non-heap pool types.
 
-### Bài 4 — Direct memory
+### Exercise 4 — Direct memory
 
-Tạo `ByteBuffer.allocate(1_000_000)` rồi `ByteBuffer.allocateDirect(1_000_000)`. Quan sát BufferPoolMXBean và giải thích khác nhau.
+Create `ByteBuffer.allocate(1_000_000)` and then `ByteBuffer.allocateDirect(1_000_000)`. Observe BufferPoolMXBean and explain the difference.
 
-### Bài 5 — Class loading
+### Exercise 5 — Class loading
 
-In `ClassLoadingMXBean` trước và sau khi dùng reflection/proxy/framework tạo class. Vì sao `totalLoaded` có thể tăng trong khi `loaded` không tăng mãi?
+Print `ClassLoadingMXBean` before and after using reflection/proxies/frameworks that generate classes. Why can `totalLoaded` rise while `loaded` does not rise forever?
 
-### Bài 6 — Metaspace OOM
+### Exercise 6 — Metaspace OOM
 
-Giả sử ứng dụng ném `OutOfMemoryError: Metaspace`. Viết quy trình dùng `jcmd VM.metaspace`, `VM.classloader_stats` và NMT để tìm loader tăng metadata.
+Suppose an application throws `OutOfMemoryError: Metaspace`. Write a workflow using `jcmd VM.metaspace`, `VM.classloader_stats`, and NMT to find the loader growing metadata.
 
-### Bài 7 — Class-loader leak
+### Exercise 7 — Class-loader leak
 
-Thiết kế plugin loader. Sau khi stop plugin, kiểm tra static registry, thread context class loader, ThreadLocal, executor, MBean và callback nào có thể giữ loader sống.
+Design a plugin loader. After stopping the plugin, check which static registries, thread context class loaders, ThreadLocals, executors, MBeans, and callbacks could keep the loader alive.
 
-### Bài 8 — Reserved và committed
+### Exercise 8 — Reserved and committed
 
-Một vùng heap reserve 4 GB nhưng committed 512 MB. Vì sao không thể kết luận process đang dùng 4 GB RAM?
+A heap region reserves 4 GB yet commits 512 MB. Why can you not conclude the process is using 4 GB of RAM?
 
-### Bài 9 — NMT baseline
+### Exercise 9 — NMT baseline
 
-Chạy JVM với `-XX:NativeMemoryTracking=summary`. Tạo baseline sau warm-up, chạy workload, lấy `summary.diff`. Category nào tăng khi tải nhiều class?
+Run the JVM with `-XX:NativeMemoryTracking=summary`. Create a baseline after warm-up, run a workload, and take `summary.diff`. Which category grows when loading many classes?
 
-### Bài 10 — Heap leak hay native leak?
+### Exercise 10 — Heap leak or native leak?
 
-Process RSS tăng 500 MB nhưng heap used ổn định. Hãy liệt kê các vùng cần kiểm tra: Metaspace, direct buffers, thread, Code Cache, JNI, mapped files và OS native allocations.
+Process RSS grows by 500 MB while heap used stays flat. List the areas to inspect: Metaspace, direct buffers, threads, Code Cache, JNI, mapped files, and OS native allocations.
 
-### Bài 11 — Virtual threads
+### Exercise 11 — Virtual threads
 
-Tạo nhiều virtual threads chờ I/O. So sánh số virtual threads với số carrier platform threads và giải thích vì sao không tính native stack theo số virtual threads.
+Create many virtual threads waiting on I/O. Compare the number of virtual threads to carrier platform threads and explain why native stack usage is not multiplied by the virtual thread count.
 
-### Bài 12 — Tuning
+### Exercise 12 — Tuning
 
-Một service có `-Xmx2g`, Metaspace tăng đều và class loader count tăng sau mỗi lần redeploy. Đề xuất cách tìm leak trước khi đổi `MaxMetaspaceSize`.
+A service has `-Xmx2g`, Metaspace grows steadily, and class loader count rises after every redeploy. Propose how to find the leak before changing `MaxMetaspaceSize`.
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review questions and answers
 
-**1. Heap chứa gì?** — Class instances và arrays.
+**1. What does the heap contain?** — Class instances and arrays.
 
-**2. Heap được quản lý chủ yếu bởi gì?** — Garbage collector/automatic storage management.
+**2. What primarily manages the heap?** — Garbage collector/automatic storage management.
 
-**3. `String.class` là gì?** — Reference tới class mirror, một object `java.lang.Class`.
+**3. What is `String.class`?** — A reference to the class mirror, a `java.lang.Class` object.
 
-**4. Class metadata là gì?** — Cấu trúc nội bộ mô tả class, field, method, constant pool và dữ liệu runtime liên quan.
+**4. What is class metadata?** — Internal structures describing a class, fields, methods, constant pool, and related runtime data.
 
-**5. Trong HotSpot hiện đại, class metadata nằm ở đâu?** — Metaspace trong native memory.
+**5. In modern HotSpot, where does class metadata reside?** — Metaspace in native memory.
 
-**6. Method Area và Metaspace có đồng nghĩa ở cấp JVM Specification không?** — Không. Method Area là runtime area trừu tượng; Metaspace là HotSpot implementation.
+**6. Are Method Area and Metaspace synonymous at the JVM Specification level?** — No. Method Area is an abstract runtime area; Metaspace is HotSpot's implementation.
 
-**7. Static field values có phải metadata không?** — Không. Metadata mô tả field; giá trị field là dữ liệu runtime. Trong HotSpot, static field storage gắn với class mirror trên heap.
+**7. Are static field values metadata?** — No. Metadata describes the field; field values are runtime data. In HotSpot, static field storage is attached to the class mirror on the heap.
 
-**8. ClassLoader object nằm ở đâu?** — Heap.
+**8. Where does a ClassLoader object reside?** — Heap.
 
-**9. Metadata của class do ClassLoader định nghĩa nằm ở đâu trong HotSpot?** — Metaspace/Compressed Class Space theo loại metadata.
+**9. Where does metadata for classes defined by a ClassLoader reside in HotSpot?** — Metaspace/Compressed Class Space depending on metadata kind.
 
-**10. Compressed Class Space lưu gì?** — Một loại `Klass` metadata khi compressed class pointers được sử dụng.
+**10. What does Compressed Class Space store?** — One kind of `Klass` metadata when compressed class pointers are used.
 
-**11. Code Cache lưu gì?** — Native machine code do JIT compiler tạo.
+**11. What does Code Cache store?** — Native machine code generated by the JIT compiler.
 
-**12. DirectByteBuffer data nằm ở đâu?** — Ngoài heap; wrapper Java vẫn là heap object.
+**12. Where does DirectByteBuffer data reside?** — Off-heap; the Java wrapper remains a heap object.
 
-**13. Non-heap JMX có phải tổng native memory không?** — Không.
+**13. Is JMX non-heap equal to total native memory?** — No.
 
-**14. `-Xmx` giới hạn gì?** — Heap tối đa.
+**14. What does `-Xmx` limit?** — Maximum heap.
 
-**15. `-XX:MaxMetaspaceSize` giới hạn gì?** — Native memory dành cho class metadata theo HotSpot configuration.
+**15. What does `-XX:MaxMetaspaceSize` limit?** — Native memory dedicated to class metadata per HotSpot configuration.
 
-**16. `-XX:MetaspaceSize` có phải maximum không?** — Không, nó liên quan ngưỡng/high-water mark cho GC metadata.
+**16. Is `-XX:MetaspaceSize` a maximum?** — No, it relates to the threshold/high-water mark for metadata GC.
 
-**17. `reserved` nghĩa là gì?** — Địa chỉ ảo đã reserve.
+**17. What does `reserved` mean?** — Reserved virtual address space.
 
-**18. `committed` nghĩa là gì?** — Vùng JVM đã commit để sử dụng.
+**18. What does `committed` mean?** — Region the JVM has committed for use.
 
-**19. NMT có bật mặc định không?** — Không, cần bật khi startup.
+**19. Is NMT enabled by default?** — No, it must be enabled at startup.
 
-**20. NMT có theo dõi mọi JNI allocation không?** — Không.
+**20. Does NMT track every JNI allocation?** — No.
 
-**21. Lệnh xem Metaspace theo class loader?** — `jcmd <pid> VM.metaspace show-loaders=true`.
+**21. Command to view Metaspace by class loader?** — `jcmd <pid> VM.metaspace show-loaders=true`.
 
-**22. Lệnh xem thống kê class loaders?** — `jcmd <pid> VM.classloader_stats`.
+**22. Command to view class loader statistics?** — `jcmd <pid> VM.classloader_stats`.
 
-**23. Lệnh lấy NMT baseline?** — `jcmd <pid> VM.native_memory baseline`.
+**23. Command to capture an NMT baseline?** — `jcmd <pid> VM.native_memory baseline`.
 
-**24. Lệnh lấy native memory summary?** — `jcmd <pid> VM.native_memory summary`.
+**24. Command to get native memory summary?** — `jcmd <pid> VM.native_memory summary`.
 
-**25. Lệnh so sánh NMT sau baseline?** — `jcmd <pid> VM.native_memory summary.diff`.
+**25. Command to compare NMT against baseline?** — `jcmd <pid> VM.native_memory summary.diff`.
 
-**26. Class có unload ngay khi không còn object instance không?** — Không. Cần defining class loader có thể được thu hồi; thời điểm unload phụ thuộc JVM/GC.
+**26. Is a class unloaded as soon as no object instances remain?** — No. The defining class loader must be reclaimable; unload timing depends on the JVM/GC.
 
-**27. `URLClassLoader.close()` có unload class không?** — Không, nó đóng resource; class unloading là lifecycle khác.
+**27. Does `URLClassLoader.close()` unload classes?** — No, it closes resources; class unloading is a separate lifecycle.
 
-**28. Vì sao static cache có thể gây Metaspace leak?** — Cache có thể giữ Class/instance/ClassLoader, làm defining loader còn reachable.
+**28. Why can a static cache cause a Metaspace leak?** — The cache can retain Class/instance/ClassLoader references, keeping the defining loader reachable.
 
-**29. Vì sao RSS tăng nhưng heap ổn định?** — Native memory, direct buffers, stacks, code cache, JNI hoặc mapped files có thể tăng.
+**29. Why might RSS grow while heap remains steady?** — Native memory, direct buffers, stacks, code cache, JNI, or mapped files may be growing.
 
-**30. Virtual thread có một OS thread/native stack riêng cho toàn bộ lifetime không?** — Không; nó được runtime multiplex lên carrier platform threads, stack chunks được quản lý trên heap.
+**30. Does a virtual thread have a dedicated OS thread/native stack for its entire lifetime?** — No; the runtime multiplexes it onto carrier platform threads, and stack chunks are managed on the heap.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Java heap và Metaspace quản lý hai nhóm dữ liệu khác nhau.** Heap chứa object/array; Metaspace trong HotSpot chứa class metadata ở native memory. Class mirror (`java.lang.Class`) và ClassLoader object vẫn là object trên heap, nên không thể nói “mọi thứ của class đều nằm trong Metaspace”.
+**Java heap and Metaspace manage two distinct groups of data.** The heap holds objects/arrays; Metaspace in HotSpot holds class metadata in native memory. Class mirrors (`java.lang.Class`) and ClassLoader objects remain heap objects, so one cannot say “everything of a class lives in Metaspace”.
 
-Các nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. JVM Specification định nghĩa Method Area trừu tượng; không bắt buộc một vị trí vật lý cụ thể.
-2. HotSpot hiện đại quản lý class metadata trong native Metaspace.
-3. Class mirror là object `java.lang.Class` trên heap.
-4. Trong HotSpot, static field storage gắn với class mirror; object mà static reference trỏ tới vẫn ở heap.
-5. Compressed Class Space chỉ chứa một loại `Klass` metadata.
-6. Code Cache, thread stacks, GC structures và direct buffers là các vùng khác; không đồng nhất chúng với Metaspace.
-7. Non-heap JMX không phải toàn bộ native memory của process.
-8. NMT cần bật khi startup và không theo dõi đầy đủ allocations ngoài JVM.
-9. Class unloading phụ thuộc defining class loader có thể được thu hồi; `close()` không tự unload class.
-10. Dùng heap dump cho heap, NMT/`jcmd` cho HotSpot native memory và OS tools cho native allocations bên ngoài JVM.
-11. `-Xmx` chỉ giới hạn heap; process cần headroom cho native memory.
-12. Tìm đúng pool và đúng owner trước khi thay đổi các memory flags.
+1. The JVM Specification defines the Method Area abstractly; it does not mandate a specific physical location.
+2. Modern HotSpot manages class metadata in native Metaspace.
+3. A class mirror is a `java.lang.Class` object on the heap.
+4. In HotSpot, static field storage is attached to the class mirror; objects pointed to by static references remain on the heap.
+5. Compressed Class Space holds only one kind of `Klass` metadata.
+6. Code Cache, thread stacks, GC structures, and direct buffers are separate areas; do not equate them with Metaspace.
+7. JMX non-heap is not total process native memory.
+8. NMT must be enabled at startup and does not fully track allocations outside the JVM.
+9. Class unloading depends on the defining class loader being reclaimable; `close()` does not automatically unload classes.
+10. Use heap dumps for heap, NMT/`jcmd` for HotSpot native memory, and OS tools for native allocations outside the JVM.
+11. `-Xmx` only limits the heap; the process needs headroom for native memory.
+12. Identify the right pool and owner before changing memory flags.
 
-### Tài liệu chính thức hiện hành
+### Current official documentation
 
 - [Java Virtual Machine Specification SE 26 — Runtime Data Areas, Heap, Method Area, Runtime Constant Pool](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-2.html)
-- [Java Language Specification SE 26 — Class Loading, Initialization và Class Unloading (§12.7)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html)
-- [Oracle Java SE 26 GC Tuning Guide — Class Metadata, Metaspace và Compressed Class Space](https://docs.oracle.com/en/java/javase/26/gctuning/other-considerations.html)
-- [Oracle Java SE 26 Troubleshooting Guide — Heap, Metaspace, Compressed Class Space và memory leaks](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshooting-memory-leaks.html)
+- [Java Language Specification SE 26 — Class Loading, Initialization, and Class Unloading (§12.7)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html)
+- [Oracle Java SE 26 GC Tuning Guide — Class Metadata, Metaspace, and Compressed Class Space](https://docs.oracle.com/en/java/javase/26/gctuning/other-considerations.html)
+- [Oracle Java SE 26 Troubleshooting Guide — Heap, Metaspace, Compressed Class Space, and memory leaks](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshooting-memory-leaks.html)
 - [Oracle Java SE 26 Diagnostic Tools — Native Memory Tracking](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html)
 - [Oracle Java SE 26 `jcmd` Command Reference — VM.metaspace, VM.classloader_stats, VM.native_memory](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html)
 - [Oracle Java SE 26 `MemoryMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html)
 - [Oracle Java SE 26 `MemoryPoolMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html)
 - [Oracle Java SE 26 `BufferPoolMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/BufferPoolMXBean.html)
-- [Oracle Java SE 26 Virtual Threads — Platform Threads và Carrier Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html)
+- [Oracle Java SE 26 Virtual Threads — Platform Threads and Carrier Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html)

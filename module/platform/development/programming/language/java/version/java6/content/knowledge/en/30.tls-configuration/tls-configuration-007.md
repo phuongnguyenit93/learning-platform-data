@@ -1,29 +1,29 @@
-# Trust manager, key manager và vai trò cấu hình chứng chỉ trong TLS (Java 17+)
+# Trust Manager, Key Manager, and Certificate Configuration Roles in TLS (Java 17+)
 
-## 1. Mục tiêu và mô hình tư duy
+## 1. Objectives and Mental Model
 
-TLS không chỉ mã hóa bytes: một kết nối an toàn còn phải xác thực **đang kết nối với ai**. Trong Java Secure Socket Extension (**JSSE**), hai thành phần có tên rất giống nhau nhưng đảm nhiệm hai câu hỏi khác nhau:
+TLS does more than encrypt bytes: a secure connection must also authenticate **who you are connecting to**. In Java Secure Socket Extension (**JSSE**), two similarly named components answer two completely different questions:
 
-- **`KeyManager`: “Tôi trình danh tính nào?”** Chọn certificate chain và private key của **chính tiến trình Java** để tham gia TLS handshake.
-- **`TrustManager`: “Tôi có tin danh tính phía bên kia không?”** Kiểm tra certificate chain của **peer** có đáng tin theo trust anchors/chính sách hay không.
+- **`KeyManager`: "Which identity do I present?"** Selects the certificate chain and private key of **this Java process** to participate in the TLS handshake.
+- **`TrustManager`: "Do I trust the peer's identity?"** Checks whether the **peer's** certificate chain is trusted according to trust anchors/policies.
 
-Hai nhà máy **`KeyManagerFactory`** và **`TrustManagerFactory`** tạo các manager tương ứng từ `KeyStore`/trust material. `SSLContext` sử dụng chúng để tạo TLS sockets/engines; `SSLParameters` bổ sung các quyết định cho kết nối cụ thể như endpoint hostname verification hoặc client authentication. Đây là các API chuẩn vẫn được hỗ trợ trong Java 17, 21 và các JDK hiện đại; không dùng cách tiếp cận legacy trust-all, TLS 1.0 hay chứng chỉ yếu.
+Two factories, **`KeyManagerFactory`** and **`TrustManagerFactory`**, create the corresponding managers from `KeyStore`/trust material. `SSLContext` uses them to construct TLS sockets/engines; `SSLParameters` adds connection-specific decisions such as endpoint hostname verification or client authentication. These are standard APIs still supported in Java 17, 21, and modern JDKs; do not use legacy trust-all approaches, TLS 1.0, or weak certificates.
 
-**Sau bài, bạn có thể:** phân biệt keystore và truststore, cấu hình server-authenticated TLS/mTLS, dùng PKCS#12 với `keytool`, bật hostname verification cho raw `SSLSocket`, đọc và xác minh lỗi chứng chỉ, kiểm thử Java TLS client/server thật và thiết kế rotation/authorization an toàn.
+**After this lesson, you can:** distinguish keystores from truststores, configure server-authenticated TLS/mTLS, use PKCS#12 with `keytool`, enable hostname verification on raw `SSLSocket`, read and verify certificate errors, test real Java TLS clients/servers, and design safe rotation/authorization.
 
-## 2. KeyManager và TrustManager: đừng đảo vai trò
+## 2. KeyManager and TrustManager: Never Swap Their Roles
 
-| Câu hỏi | Phía Java làm gì? | Thành phần | Material thường cần |
+| Question | What Does the Java Side Do? | Component | Material Typically Required |
 | --- | --- | --- | --- |
-| Làm sao **server chứng minh mình là server**? | Chọn server certificate và dùng private key tương ứng trong handshake. | `KeyManager`, thường là `X509KeyManager`. | Server identity keystore có `PrivateKeyEntry` và certificate chain. |
-| Làm sao **client tin đúng server**? | Kiểm tra server certificate/path tới CA/anchor được tin, sau đó kiểm tra tên server. | `TrustManager`/`X509TrustManager` và endpoint identification. | Client truststore hoặc trust mặc định đáng tin; SAN khớp hostname/IP. |
-| Làm sao **client chứng minh danh tính trong mTLS**? | Chọn client certificate và private key khi server yêu cầu. | Client `KeyManager`. | Client identity keystore, private key và client cert chain. |
-| Làm sao **server tin client certificate** trong mTLS? | Yêu cầu client certificate, rồi xác thực chain/mục đích. | Server `TrustManager` + `needClientAuth`. | Server truststore chứa CA/anchor phát client certs. |
-| Client đã xác thực có được phép đọc/sửa tài nguyên nào? | Áp dụng business authorization theo identity/tenant/role. | Logic ứng dụng/gateway. | Principal, SAN/issuer, policy và tài nguyên cần bảo vệ. |
+| How does the **server prove it is the server**? | Selects server certificate and uses matching private key in handshake. | `KeyManager`, usually `X509KeyManager`. | Server identity keystore with `PrivateKeyEntry` and certificate chain. |
+| How does the **client trust the right server**? | Validates server certificate/path to trusted CA/anchor, then checks server name. | `TrustManager`/`X509TrustManager` and endpoint identification. | Client truststore or trusted default trust; SAN matching hostname/IP. |
+| How does the **client prove its identity in mTLS**? | Selects client certificate and private key when requested by server. | Client `KeyManager`. | Client identity keystore, private key, and client cert chain. |
+| How does the **server trust the client certificate** in mTLS? | Requests client certificate, then verifies chain/purpose. | Server `TrustManager` + `needClientAuth`. | Server truststore containing the CA/anchor issuing client certs. |
+| Which resources may an authenticated client read/modify? | Enforces business authorization per identity/tenant/role. | Application/gateway logic. | Principal, SAN/issuer, policy, and protected resources. |
 
-**KeyManager không có trách nhiệm tin cậy certificate peer**. **TrustManager không cung cấp private key để chứng minh danh tính của chính mình**. Một endpoint mTLS thường cần **cả hai**, trong khi một HTTPS client thông thường chỉ cần trust manager để xác minh server và **không nhất thiết có client certificate**.
+**`KeyManager` is not responsible for trusting peer certificates.** **`TrustManager` does not supply a private key to prove your own identity.** An mTLS endpoint usually needs **both**, whereas a typical HTTPS client only needs a trust manager to verify the server and **does not necessarily have a client certificate**.
 
-### 2.1. HTTPS/TLS một chiều (server authentication)
+### 2.1. One-Way HTTPS/TLS (Server Authentication)
 
 ```text
 HTTPS client                                     HTTPS server
@@ -40,7 +40,7 @@ HTTPS client                                     HTTPS server
               |<======= encrypted, authenticated traffic ====>|
 ```
 
-Trong HTTPS công khai, một Java client thường dựa vào truststore/provider mặc định. Client **không cần sở hữu private key của server**, và server **không bao giờ gửi private key qua mạng**.
+In public HTTPS, a Java client typically relies on the default truststore/provider. The client **never needs to possess the server's private key**, and the server **never sends its private key over the network**.
 
 ### 2.2. Mutual TLS (mTLS)
 
@@ -59,13 +59,13 @@ mTLS client                                          mTLS server
           | Application authorization remains necessary        |
 ```
 
-mTLS cần đồng thời: client có identity và private key, server có identity và private key, hai phía tin đúng issuer/anchor của nhau, và **server thật sự bật yêu cầu xác thực client**, ví dụ `SSLServerSocket.setNeedClientAuth(true)`. Chỉ tạo server trust manager **chưa** tự động kích hoạt mTLS bắt buộc.
+mTLS simultaneously requires: the client has an identity and private key, the server has an identity and private key, both sides trust each other's issuer/anchor, and **the server actually enables client authentication**, e.g., `SSLServerSocket.setNeedClientAuth(true)`. Creating a server trust manager alone **does not** automatically enforce mandatory mTLS.
 
-## 3. Chứng chỉ X.509, private key và trust anchor
+## 3. X.509 Certificates, Private Keys, and Trust Anchors
 
-Một **X.509 certificate** chứa public key, subject, issuer, thời hạn (`NotBefore`/`NotAfter`), các extensions như **Subject Alternative Name (SAN)**, Extended Key Usage (EKU), Key Usage, Basic Constraints và chữ ký của issuer. Nó **không** chứa private key. Private key phải được giữ bí mật tại endpoint sở hữu identity.
+An **X.509 certificate** contains a public key, subject, issuer, validity period (`NotBefore`/`NotAfter`), extensions such as **Subject Alternative Name (SAN)**, Extended Key Usage (EKU), Key Usage, Basic Constraints, and the issuer's signature. It **does not** contain the private key. The private key must stay confidential at the endpoint owning that identity.
 
-**Identity keystore** thường có cấu trúc:
+An **identity keystore** typically has this structure:
 
 ```text
 server.p12
@@ -75,7 +75,7 @@ server.p12
   certificate chain = server leaf + optional intermediates
 ```
 
-**Truststore** thường có cấu trúc:
+A **truststore** typically has this structure:
 
 ```text
 client-trust.p12
@@ -85,28 +85,28 @@ client-trust.p12
   private key = NONE
 ```
 
-`KeyStore` là một API trừu tượng; file `PKCS12 (.p12)` có thể chứa private key entries, trusted cert entries và dữ liệu được hỗ trợ bởi provider. **Tên file không quyết định vai trò** — việc đưa store vào `KeyManagerFactory` hay `TrustManagerFactory` và loại entry mới quyết định cách JSSE sử dụng. Tuy có thể đọc hai loại material từ cùng một store, thực hành vận hành nên tách identity và trust để giảm quyền, tránh nhầm keys và dễ rotate.
+`KeyStore` is an abstract API; a `PKCS12 (.p12)` file can contain private key entries, trusted cert entries, and provider-supported entries. **The filename does not determine the role** — passing a store to `KeyManagerFactory` vs. `TrustManagerFactory` and the entry type determine how JSSE uses it. Although both kinds of material can technically live in one store, operational best practice separates identity and trust to reduce privilege, prevent key mix-ups, and simplify rotation.
 
-### 3.1. Những nhầm lẫn nguy hiểm
+### 3.1. Dangerous Misconceptions
 
-- **Import `client.crt` vào truststore không tạo client identity**: certificate là public material, không có matching private key.
-- **Export `server-cert.pem` không xuất private key**: `keytool -exportcert` xuất chứng chỉ public.
-- **Keystore có server key không đồng nghĩa client đã tin server**: phía client cần chain/trust anchors của nó.
-- **Truststore có CA của client không đồng nghĩa server đã yêu cầu client cert**: phải bật client authentication.
-- **Certificate chain trusted không đồng nghĩa tên host/IP đúng**: cần endpoint identification.
-- **Handshake mTLS thành công không đồng nghĩa mọi client có quyền ngang nhau**: vẫn cần authorization mapping.
+- **Importing `client.crt` into a truststore does not create a client identity**: a certificate is public material with no matching private key.
+- **Exporting `server-cert.pem` does not export the private key**: `keytool -exportcert` exports only the public certificate.
+- **Having a keystore with the server key does not mean the client trusts the server**: the client side needs its own chain/trust anchors.
+- **Having the client's CA in the truststore does not mean the server requires a client cert**: client authentication must be enabled.
+- **A trusted certificate chain does not mean the hostname/IP matches**: endpoint identification is required.
+- **A successful mTLS handshake does not mean every client has equal permissions**: authorization mapping is still required.
 
-### 3.2. Self-signed leaf trong lab và CA production
+### 3.2. Self-Signed Leaf in Labs vs. Production CAs
 
-Để demo deterministic, có thể tạo self-signed **server leaf** và **client leaf**, rồi import certificate public của server vào client truststore và của client vào server truststore. Khi đó hai phía tin cậy đúng một certificate đã chọn, đủ cho bài học. **Không tự động dùng kiểu pin leaf này trong production**: certificate rotation, multi-tenant authorization và chính sách CA trở nên khó quản lý.
+For a deterministic demo, you can generate self-signed **server leaf** and **client leaf** certificates, then import the server's public cert into the client truststore and the client's into the server truststore. Each side then trusts that specific certificate, which suffices for learning. **Never default to this leaf-pinning style in production**: certificate rotation, multi-tenant authorization, and CA policy become hard to manage.
 
-Trong production, thường dùng CA/PKI được quản trị, issuance với SAN/EKU đúng, certificate chain đủ intermediates, trust anchors có lifecycle rõ ràng, revocation/expiry monitoring, least-privilege và secret storage/HSM khi cần.
+In production, use managed CAs/PKI, issuance with accurate SAN/EKU, full certificate chains including intermediates, trust anchors with clear lifecycles, revocation/expiry monitoring, least privilege, and secret storage/HSMs when needed.
 
-## 4. Các class JSSE và cách nối với nhau
+## 4. JSSE Classes and How They Wire Together
 
-### 4.1. KeyManagerFactory và X509KeyManager
+### 4.1. KeyManagerFactory and X509KeyManager
 
-`KeyManagerFactory` lấy identity material (private key + chain). Với Java 17+:
+`KeyManagerFactory` reads identity material (private key + chain). With Java 17+:
 
 ```java
 KeyManagerFactory kmf = KeyManagerFactory.getInstance(
@@ -116,13 +116,13 @@ kmf.init(identityKeyStore, identityPassword);
 KeyManager[] keyManagers = kmf.getKeyManagers();
 ```
 
-**Snippet:** `identityKeyStore` là `KeyStore` đã load, `identityPassword` là `char[]` của key entry. `getDefaultAlgorithm()` chọn default algorithm theo Java provider/security properties thay vì hard-code provider name. `X509KeyManager` có trách nhiệm chọn server/client alias, certificate chain và private key tương ứng; `X509ExtendedKeyManager` mở rộng lựa chọn theo `SSLSocket`/`SSLEngine` context, hữu ích khi SNI và nhiều aliases cần xử lý có chủ đích.
+**Snippet:** `identityKeyStore` is a loaded `KeyStore`, `identityPassword` is the `char[]` for the key entry. `getDefaultAlgorithm()` selects the default algorithm per Java provider/security properties instead of hardcoding a provider name. `X509KeyManager` chooses the server/client alias, certificate chain, and matching private key; `X509ExtendedKeyManager` extends selection with `SSLSocket`/`SSLEngine` context, useful when SNI and multiple aliases require deliberate handling.
 
-Một keystore có nhiều `PrivateKeyEntry` có thể phục vụ nhiều domains/tenants, nhưng **không được giả định alias đầu tiên sẽ được chọn**. Key type, certificate issuer, signature schemes, TLS handshake context và SNI đều có thể ảnh hưởng. Kiểm thử đúng certificate được trình cho mỗi hostname.
+A keystore with multiple `PrivateKeyEntry` entries can serve multiple domains/tenants, but **never assume the first alias will be selected**. Key type, certificate issuer, signature schemes, TLS handshake context, and SNI all influence selection. Test that the right certificate is presented for each hostname.
 
-### 4.2. TrustManagerFactory và X509TrustManager
+### 4.2. TrustManagerFactory and X509TrustManager
 
-`TrustManagerFactory` khởi tạo trust policy từ truststore/trusted cert entries:
+`TrustManagerFactory` initializes trust policy from a truststore/trusted cert entries:
 
 ```java
 TrustManagerFactory tmf = TrustManagerFactory.getInstance(
@@ -132,26 +132,26 @@ tmf.init(trustStore);
 TrustManager[] trustManagers = tmf.getTrustManagers();
 ```
 
-**Snippet:** `trustStore` đã load và chứa trust anchors; `X509TrustManager` kiểm tra server/client chains qua các methods `checkServerTrusted(...)`, `checkClientTrusted(...)`, `getAcceptedIssuers()`. `X509ExtendedTrustManager` bổ sung kiểm tra trong context TLS `Socket`/`SSLEngine`, đặc biệt quan trọng với endpoint identity và algorithm constraints.
+**Snippet:** `trustStore` is loaded and contains trust anchors; `X509TrustManager` validates server/client chains via `checkServerTrusted(...)`, `checkClientTrusted(...)`, and `getAcceptedIssuers()`. `X509ExtendedTrustManager` adds verification within the TLS `Socket`/`SSLEngine` context, which is especially important for endpoint identity and algorithm constraints.
 
-Trust manager là thành phần xác thực **peer**, không gửi private key của chính ứng dụng. Không thay bằng một custom manager có method `checkServerTrusted` hoặc `checkClientTrusted` rỗng: đó là **trust-all**, có thể cho phép man-in-the-middle và spoofing.
+The trust manager validates the **peer** and never sends the application's own private key. Never replace it with a custom manager having empty `checkServerTrusted` or `checkClientTrusted` methods: that is **trust-all**, inviting man-in-the-middle attacks and spoofing.
 
 ### 4.3. SSLContext
 
-`SSLContext` kết nối các managers và secure random:
+`SSLContext` wires the managers and secure random together:
 
 ```java
 SSLContext context = SSLContext.getInstance("TLS");
 context.init(keyManagers, trustManagers, new SecureRandom());
 ```
 
-`SSLContext` tạo `SSLSocketFactory`, `SSLServerSocketFactory` hoặc `SSLEngine`; giao thức TLS được đàm phán theo các versions/algorithms đang được provider/JDK/policy cho phép. Với Java hiện đại, vận hành an toàn xoay quanh **TLS 1.2 và TLS 1.3**, không kích hoạt SSLv3/TLS 1.0/1.1 hay cipher suites bị vô hiệu hóa chỉ để bỏ lỗi.
+`SSLContext` creates `SSLSocketFactory`, `SSLServerSocketFactory`, or `SSLEngine`; the TLS protocol is negotiated from versions/algorithms permitted by the provider/JDK/policy. In modern Java, secure operation centers on **TLS 1.2 and TLS 1.3** — never enable SSLv3/TLS 1.0/1.1 or disabled cipher suites just to clear errors.
 
-`SSLContext.init(null,null,...)` có ngữ nghĩa defaults của provider, **không phải cấu hình universal trust-all**. Đừng suy hệ điều hành nào cũng cung cấp cùng tập root CAs: Java truststore, vendor provider, container image và system properties có thể khác.
+`SSLContext.init(null, null, ...)` uses provider defaults, **not a universal trust-all configuration**. Do not assume every OS ships the same root CAs: Java truststores, vendor providers, container images, and system properties can differ.
 
-### 4.4. SSLParameters và xác thực endpoint
+### 4.4. SSLParameters and Endpoint Verification
 
-Một chain có thể đúng CA nhưng certificate thuộc `files.example.com`, không phải `payments.example.com`. Client kết nối tới tên sau **vẫn phải từ chối**. Với raw `SSLSocket` ở client mode, bật kiểm tra tên:
+A chain may have a valid CA, yet the certificate belongs to `files.example.com`, not `payments.example.com`. A client connecting to the latter **must still reject it**. With raw `SSLSocket` in client mode, enable name verification:
 
 ```java
 SSLParameters params = client.getSSLParameters();
@@ -160,30 +160,30 @@ client.setSSLParameters(params);
 client.startHandshake();
 ```
 
-Đây là snippet với `SSLSocket client` đã tạo; thứ tự quan trọng: phải cấu hình trước handshake. `SSLParameters` còn hỗ trợ protocols, cipher suites, SNI, algorithm constraints và client-auth flags. Với Java `HttpClient`/`HttpsURLConnection` dùng HTTPS bình thường, endpoint verification thuộc HTTP/TLS stack; **đừng tắt cơ chế đó để qua lỗi chứng chỉ**.
+This is a snippet with an already-created `SSLSocket client`; order matters: configure before the handshake. `SSLParameters` also supports protocols, cipher suites, SNI, algorithm constraints, and client-auth flags. For normal HTTPS using Java `HttpClient`/`HttpsURLConnection`, endpoint verification is part of the HTTP/TLS stack; **never disable it to bypass certificate errors**.
 
-### 4.5. SSLServerSocket và SSLSession
+### 4.5. SSLServerSocket and SSLSession
 
-Server TLS bật mTLS bắt buộc bằng:
+A TLS server enables mandatory mTLS with:
 
 ```java
 SSLServerSocket server = /* initialized TLS server socket */;
 server.setNeedClientAuth(true); // Require valid client certificate
 ```
 
-**Snippet:** code đầy đủ khởi tạo server socket qua `serverContext.getServerSocketFactory()`. Khác biệt:
-- `setWantClientAuth(true)`: server **đề nghị** client cert; kết nối có thể tiếp tục khi client không cung cấp cert.
-- `setNeedClientAuth(true)`: server **yêu cầu** client auth; thiếu identity/certificate phù hợp khiến handshake không thành công.
+**Snippet:** full code initializes the server socket via `serverContext.getServerSocketFactory()`. Difference:
+- `setWantClientAuth(true)`: server **requests** a client cert; connection may proceed if the client supplies none.
+- `setNeedClientAuth(true)`: server **requires** client auth; missing a valid identity/certificate causes the handshake to fail.
 
-Sau handshake, `SSLSession.getPeerPrincipal()`/`getPeerCertificates()` có thể cung cấp thông tin identity đã được TLS xác thực. Ứng dụng vẫn phải mapping identity sang quyền truy cập đúng tenant/resource; không lấy HTTP header tự khai báo `X-Client-Cert` từ request chưa được proxy tin cậy làm bằng chứng mTLS.
+After the handshake, `SSLSession.getPeerPrincipal()`/`getPeerCertificates()` can provide the TLS-authenticated identity. The application must still map that identity to access rights for the right tenant/resource; never trust a self-asserted `X-Client-Cert` HTTP header from an untrusted proxy as proof of mTLS.
 
-## 5. Trust chain, hostname/SAN, EKU và certificate validation
+## 5. Trust Chain, Hostname/SAN, EKU, and Certificate Validation
 
-### 5.1. Trust chain != endpoint name
+### 5.1. Trust Chain != Endpoint Name
 
-Một chứng chỉ do CA trusted ký nhưng SAN chỉ cho `files.example.com` **không được phép** dùng để xác thực `payments.example.com`. Khi client kết nối bằng **IP literal** `127.0.0.1`, certificate phải có SAN dạng **IP Address:127.0.0.1**, không phải chỉ `CN=localhost`.
+A certificate signed by a trusted CA whose SAN lists only `files.example.com` **must not be allowed** to authenticate `payments.example.com`. When a client connects using the **IP literal** `127.0.0.1`, the certificate must carry an **`IP Address:127.0.0.1`** SAN, not merely `CN=localhost`.
 
-Lab sử dụng:
+The lab uses:
 
 ```text
 Server subject: CN=localhost
@@ -196,21 +196,21 @@ Client subject: CN=demo-client
 Extended Key Usage: clientAuth
 ```
 
-**SNI** giúp server lựa chọn certificate khi có nhiều names trên cùng endpoint; SNI không thay thế hostname verification và không tự xác thực caller. Dùng `X509ExtendedKeyManager` nếu policy chọn alias theo context phức tạp; không viết tùy biến để bỏ qua certificate usages.
+**SNI** helps the server pick a certificate when hosting multiple names on one endpoint; SNI does not replace hostname verification and does not itself authenticate the caller. Use `X509ExtendedKeyManager` when alias selection requires complex context rules; never write custom code that bypasses certificate usage checks.
 
-### 5.2. Thời hạn, mục đích và chính sách mật mã
+### 5.2. Validity, Purpose, and Cryptographic Policy
 
-Trong validation:
-- Kiểm tra certificate còn hạn hiệu lực; NTP/đồng hồ sai có thể làm certificate `not yet valid` hoặc `expired`.
-- EKU `serverAuth`/`clientAuth` phải phù hợp nhiệm vụ.
-- Key Usage và Basic Constraints/CA flags phải phù hợp.
-- Chain phải dẫn tới trust anchor có chủ đích theo policy; thiếu intermediate có thể gây `PKIX path building failed`.
-- Disabled algorithms/key sizes yếu có thể bị provider/JDK từ chối dù anchor được import.
-- Revocation qua CRL/OCSP **không được giả định tự động hoạt động ở mọi môi trường**; nếu compliance yêu cầu, cấu hình PKIX/JSSE/enterprise policy và test lỗi mạng/timeout/responder cụ thể.
+During validation:
+- Check certificate validity dates; wrong NTP/system clocks can render a certificate `not yet valid` or `expired`.
+- EKU `serverAuth`/`clientAuth` must fit the role.
+- Key Usage and Basic Constraints/CA flags must match.
+- The chain must lead to an intended trust anchor per policy; missing intermediates can cause `PKIX path building failed`.
+- Disabled algorithms/weak key sizes may be rejected by the provider/JDK even if the anchor was imported.
+- Online revocation via CRL/OCSP **must not be assumed to happen automatically in every environment**; if compliance requires it, configure `PKIX` revocation checkers/CRL/OCSP per provider and policy, and test network failures/timeouts/unavailable responders.
 
-### 5.3. Truststore mặc định và explicit truststore
+### 5.3. Default Truststore vs. Explicit Truststore
 
-Với public HTTPS, client thường dùng trust material mặc định được quản trị bởi JVM/provider. Khi cần xem defaults qua factory:
+For public HTTPS, clients typically rely on default trust material managed by the JVM/provider. To inspect defaults via the factory:
 
 ```java
 TrustManagerFactory factory = TrustManagerFactory.getInstance(
@@ -219,31 +219,31 @@ factory.init((KeyStore) null);
 TrustManager[] defaults = factory.getTrustManagers();
 ```
 
-**Snippet:** `null` ở đây yêu cầu provider chọn **default trust material**, không đồng nghĩa tin mọi certificate. Các properties liên quan thường gặp:
+**Snippet:** passing `null` asks the provider for **default trust material**, which does not mean trusting every certificate. Common related properties:
 - `javax.net.ssl.trustStore`, `javax.net.ssl.trustStorePassword`, `javax.net.ssl.trustStoreType`.
 - `javax.net.ssl.keyStore`, `javax.net.ssl.keyStorePassword`, `javax.net.ssl.keyStoreType`.
 
-**Global system properties ảnh hưởng JVM process** và có thể tác động nhiều clients. Với nhiều upstreams hoặc private CAs, ưu tiên tạo `SSLContext` riêng cho đúng client/service khi framework hỗ trợ. Thay truststore file trên disk **không khiến SSLContext đã tạo tự tải lại**; cần lifecycle reload và rollout kiểm thử.
+**Global system properties affect the JVM process** and can impact multiple clients. With multiple upstreams or private CAs, prefer creating a dedicated `SSLContext` per client/service when the framework supports it. Updating a truststore file on disk **does not make already-created `SSLContext` instances reload it**; controlled lifecycle reloading and tested rollouts are needed.
 
-## 6. Sơ đồ chứng chỉ cho ba tình huống
+## 6. Certificate Matrix for Three Scenarios
 
-| Tình huống | Client KeyManager | Client TrustManager | Server KeyManager | Server TrustManager |
+| Scenario | Client KeyManager | Client TrustManager | Server KeyManager | Server TrustManager |
 | --- | --- | --- | --- | --- |
-| Public HTTPS server auth | Thường không cần client identity. | Tin CA server và kiểm tra SAN hostname. | Trình server private key/cert chain. | Không dùng để xác thực client cert nếu không yêu cầu mTLS. |
-| Private server HTTPS với private CA | Không cần nếu không mTLS. | Tin private CA server, kiểm tra SAN. | Server identity từ private PKI. | Chỉ cần khi có client auth. |
-| mTLS service-to-service | Client private key/cert chain. | Tin server CA + hostname verification. | Server private key/cert chain. | Tin client CA và bắt buộc client auth. |
+| Public HTTPS server auth | Usually no client identity needed. | Trusts server CA and checks SAN hostname. | Presents server private key/cert chain. | Not used to verify client certs unless mTLS is requested. |
+| Private server HTTPS with private CA | Not needed unless mTLS. | Trusts private server CA, checks SAN. | Server identity from private PKI. | Needed only when client auth is enabled. |
+| Service-to-service mTLS | Client private key/cert chain. | Trusts server CA + hostname verification. | Server private key/cert chain. | Trusts client CA and enforces client auth. |
 
-**Một server có truststore của CA client nhưng chưa gọi `setNeedClientAuth(true)` không thể kết luận mTLS đang được thực thi.** Ngược lại, client đưa certificate vào `client-trust.p12` không giúp client chứng minh sở hữu private key; phải có `PrivateKeyEntry` trong identity store hoặc provider như HSM.
+**A server having a client CA truststore without calling `setNeedClientAuth(true)` cannot be assumed to enforce mTLS.** Conversely, putting a certificate into `client-trust.p12` does not allow the client to prove possession of a private key; there must be a `PrivateKeyEntry` in an identity store or provider such as an HSM.
 
-## 7. Lab PKCS#12 với keytool: tự tạo keystore/truststore
+## 7. PKCS#12 Lab with keytool: Creating Your Own Keystores/Truststores
 
-Tạo thư mục mới `tls-lab`, sử dụng **JDK 17+** có `keytool`, `javac`, `java` trên PATH. Bốn files cần tạo:
-1. `server.p12`: identity server, self-signed leaf, private key RSA 3072, SAN DNS localhost + IP 127.0.0.1, EKU serverAuth.
-2. `client.p12`: identity client, self-signed leaf, private key RSA 3072, EKU clientAuth.
-3. `client-trust.p12`: public server certificate được client chủ đích tin.
-4. `server-trust.p12`: public client certificate được server chủ đích tin.
+Create a new directory `tls-lab` using **JDK 17+** with `keytool`, `javac`, and `java` on PATH. Four files to create:
+1. `server.p12`: server identity, self-signed leaf, RSA 3072 private key, SAN DNS `localhost` + IP `127.0.0.1`, EKU `serverAuth`.
+2. `client.p12`: client identity, self-signed leaf, RSA 3072 private key, EKU `clientAuth`.
+3. `client-trust.p12`: public server certificate explicitly trusted by the client.
+4. `server-trust.p12`: public client certificate explicitly trusted by the server.
 
-### 7.1. Lệnh PowerShell đã kiểm chứng
+### 7.1. Verified PowerShell Commands
 
 ```powershell
 New-Item -ItemType Directory -Path tls-lab -Force | Out-Null
@@ -260,9 +260,9 @@ keytool -importcert -alias trusted-server -file server-cert.pem -keystore client
 keytool -importcert -alias trusted-client -file client-cert.pem -keystore server-trust.p12 -storetype PKCS12 -storepass $pass -noprompt
 ```
 
-Các lệnh PowerShell trên viết một dòng cho từng `keytool` command để tránh khác biệt continuation syntax giữa shells; trên bash/zsh có thể dùng cùng tham số `keytool` nhưng cú pháp gán biến khác. **`changeit` chỉ là mật khẩu demo tạm thời**; không được dùng production hoặc commit private keys vào repository. Lệnh với `-storepass` có thể lộ trong command history/process list, nên production cần secret manager/credentials tooling được phê duyệt.
+Each PowerShell command above is written on one line to avoid continuation-syntax differences between shells; on bash/zsh, use the same `keytool` arguments with shell-appropriate variable syntax. **`changeit` is only a temporary demo password**; never use it in production or commit private keys to repositories. Commands with `-storepass` can leak in command history/process lists, so production requires approved secret managers/credentials tooling.
 
-### 7.2. Kiểm tra public cert và private key entry
+### 7.2. Inspecting Public Certs and Private Key Entries
 
 ```powershell
 keytool -list -v -keystore server.p12 -storepass $pass
@@ -271,31 +271,31 @@ keytool -list -v -keystore client-trust.p12 -storepass $pass
 keytool -list -v -keystore server-trust.p12 -storepass $pass
 ```
 
-Đối chiếu:
-- `server.p12`, `client.p12` có `PrivateKeyEntry` và certificate chain.
-- `client-trust.p12` và `server-trust.p12` có `trustedCertEntry`, **không** có peer private key.
-- Certificate server có SAN IP:127.0.0.1 và DNS:localhost; EKU `serverAuth`.
-- Certificate client có EKU `clientAuth`.
-- Các certificate nằm trong thời hạn 30 ngày từ lúc tạo.
+Verify:
+- `server.p12` and `client.p12` contain `PrivateKeyEntry` and certificate chains.
+- `client-trust.p12` and `server-trust.p12` contain `trustedCertEntry`, **with no** peer private keys.
+- Server certificate has SAN `IP:127.0.0.1` and `DNS:localhost`; EKU `serverAuth`.
+- Client certificate has EKU `clientAuth`.
+- Certificates are within their 30-day validity from creation.
 
-**Giới hạn lab:** import self-signed **leaf** làm trust anchor trực tiếp để kiểm thử, không thay thế CA production/issuance, intermediate chains, rotation hay revocation policy. Với production thường tin CA đã xác minh out-of-band và có quy trình cấp/thu hồi/đổi khóa.
+**Lab limitation:** importing self-signed **leaf** certs directly as trust anchors is for testing only and does not replace production CAs/issuance, intermediate chains, rotation, or revocation policies. Production normally trusts CAs verified out-of-band with issuance/revocation/key-rotation processes.
 
-## 8. Chương trình Java 17+ chạy thực tế: TlsManagersDemo.java
+## 8. Runnable Java 17+ Program: TlsManagersDemo.java
 
-### 8.1. Thiết kế kiểm thử
+### 8.1. Test Design
 
-Chương trình sau:
-- Load bốn stores PKCS12.
-- Khởi tạo `KeyManagerFactory` và `TrustManagerFactory` riêng cho hai phía.
-- Tạo hai `SSLContext` (server/client).
-- Server bind **127.0.0.1:0** (OS cấp port ngẫu nhiên), yêu cầu client certificate qua `setNeedClientAuth(true)`.
-- Client `SSLSocket` bật `HTTPS endpoint identification`, kết nối bằng **IP 127.0.0.1** (khớp SAN IP), bắt tay.
-- Hai phía đọc `SSLSession.getPeerPrincipal()` sau handshake và echo bytes `HELLO`.
-- Test âm: tạo client với **sai truststore** (chỉ tin client leaf, không tin server leaf), xác nhận server certificate bị từ chối ở handshake.
-- In **9 dòng stdout cố định** và kết thúc, không in certificates/private keys/password/negotiated cipher.
-- Đóng sockets/executor bằng try-with-resources/finally.
+The program below:
+- Loads the four PKCS12 stores.
+- Initializes separate `KeyManagerFactory` and `TrustManagerFactory` instances for both sides.
+- Creates two `SSLContext`s (server/client).
+- Server binds **127.0.0.1:0** (OS-assigned ephemeral port) and requires a client certificate via `setNeedClientAuth(true)`.
+- Client `SSLSocket` enables `HTTPS endpoint identification`, connects via **IP 127.0.0.1** (matching the IP SAN), and handshakes.
+- Both sides read `SSLSession.getPeerPrincipal()` after handshake and echo the bytes `HELLO`.
+- Negative test: creates a client with the **wrong truststore** (trusting only the client leaf, not the server leaf) and verifies the server certificate is rejected at handshake.
+- Prints **9 fixed stdout lines** and exits, without printing certificates, private keys, passwords, or negotiated ciphers.
+- Closes sockets/executors using try-with-resources/`finally`.
 
-### 8.2. Toàn bộ file TlsManagersDemo.java
+### 8.2. Complete File TlsManagersDemo.java
 
 ```java
 import javax.net.ssl.KeyManager;
@@ -520,9 +520,9 @@ public final class TlsManagersDemo {
 }
 ```
 
-### 8.3. Biên dịch, chạy và giải thích
+### 8.3. Compilation, Execution, and Explanation
 
-Sau khi lưu file `TlsManagersDemo.java` cùng thư mục với 4 PKCS#12 stores:
+After saving `TlsManagersDemo.java` in the same directory as the 4 PKCS#12 stores:
 
 ```powershell
 javac --release 17 -encoding UTF-8 TlsManagersDemo.java
@@ -531,11 +531,11 @@ java TlsManagersDemo server.p12 client.p12 client-trust.p12 server-trust.p12
 Remove-Item Env:\DEMO_STORE_PASS
 ```
 
-Chương trình dùng `KeyManagerFactory.getDefaultAlgorithm()` và `TrustManagerFactory.getDefaultAlgorithm()`, không hard-code provider name. `SSLContext.getInstance("TLS")` cho provider chọn protocols đang allowed; `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` làm raw SSLSocket xác thực đúng **IP literal 127.0.0.1** trong SAN server certificate.
+The program uses `KeyManagerFactory.getDefaultAlgorithm()` and `TrustManagerFactory.getDefaultAlgorithm()`, without hardcoding provider names. `SSLContext.getInstance("TLS")` lets the provider select allowed protocols; `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` makes the raw `SSLSocket` validate the **IP literal `127.0.0.1`** in the server certificate's SAN.
 
-Server bắt buộc client cert. Trong test âm, `wrongClient` dùng `serverTrust` làm trust của **client**: store đó chỉ tin **client leaf**, không có server leaf, nên bắt tay server-auth phải bị từ chối. Không sửa trust manager thành accept-all, không tắt hostname verification và không cho phép fallback tới insecure TLS.
+The server mandates a client cert. In the negative test, `wrongClient` uses `serverTrust` as the **client's** truststore: that store trusts only the **client leaf**, lacking the server leaf, so the server-auth handshake must fail. Never alter the trust manager to accept-all, disable hostname verification, or fall back to insecure TLS.
 
-**Stdout 9 dòng đã được kiểm chứng khi biên dịch với `javac --release 17` và chạy trên JDK hiện đại:**
+**Verified 9-line stdout when compiled with `javac --release 17` and run on a modern JDK:**
 
 ```text
 serverKeyManagerLoaded=true
@@ -549,216 +549,216 @@ messageRoundTrip=true
 untrustedServerRejected=true
 ```
 
-Ý nghĩa:
-1. Hai phía đã có KeyManager/TrustManager dạng X.509.
-2. **`mutualTlsHandshake=true`**: mTLS handshake thành công với server `needClientAuth`.
-3. **`serverSawClientCertificate=true`**: phía server có peer principal sau khi xác thực client.
-4. **`clientSawServerCertificate=true`**: phía client có peer principal từ server cert phù hợp trust/SAN.
-5. **`messageRoundTrip=true`**: bytes `HELLO` được trao đổi thực qua TLS socket, không chỉ khởi tạo `SSLContext`.
-6. **`untrustedServerRejected=true`**: sai truststore thực sự chặn handshake.
+Meaning:
+1. Both sides obtained X.509 `KeyManager`/`TrustManager` instances.
+2. **`mutualTlsHandshake=true`**: the mTLS handshake succeeded with server `needClientAuth`.
+3. **`serverSawClientCertificate=true`**: the server obtained a peer principal after verifying the client.
+4. **`clientSawServerCertificate=true`**: the client obtained a peer principal from the server cert matching trust/SAN.
+5. **`messageRoundTrip=true`**: the bytes `HELLO` were actually exchanged over the TLS socket, not just `SSLContext` initialization.
+6. **`untrustedServerRejected=true`**: the wrong truststore actually blocked the handshake.
 
-Test đã thực thi trên loopback, không gửi traffic tới website ngoài. Cổng TCP ngẫu nhiên, cipher suite được negotiation và protocol version cụ thể **không** được in vì sẽ phụ thuộc provider/JDK/OS. Đây là TLS transport example, không triển khai HTTP routing.
+The test ran on loopback and sent no traffic to external websites. The random TCP port, negotiated cipher suite, and exact protocol version are **not** printed because they depend on provider/JDK/OS. This is a TLS transport example and does not implement HTTP routing.
 
-## 9. HTTP client và server trong ứng dụng thực
+## 9. HTTP Clients and Servers in Real Applications
 
-### 9.1. Java HttpClient với SSLContext riêng
+### 9.1. Java HttpClient with a Dedicated SSLContext
 
 ```java
-SSLContext tls = /* cấu hình KeyManagers/TrustManagers đúng */;
+SSLContext tls = /* properly configured KeyManagers/TrustManagers */;
 HttpClient client = HttpClient.newBuilder()
         .sslContext(tls)
         .connectTimeout(Duration.ofSeconds(10))
         .build();
 ```
 
-**Snippet:** cần `javax.net.ssl.SSLContext`, `java.net.http.HttpClient`, `java.time.Duration`; `tls` đã được tạo từ factories. `HttpClient.Builder.sslContext(...)` cho phép cấu hình TLS theo từng client thay vì thay global truststore cho toàn JVM. Với mTLS, client context cần **cả KeyManager identity và TrustManager cho server**. Với public HTTPS thông thường, có thể dùng default HTTPS client/trust và không cần client key manager.
+**Snippet:** requires `javax.net.ssl.SSLContext`, `java.net.http.HttpClient`, `java.time.Duration`; `tls` is already built from factories. `HttpClient.Builder.sslContext(...)` lets you configure TLS per client rather than replacing the JVM-wide truststore. For mTLS, the client context needs **both an identity `KeyManager` and a `TrustManager` for the server**. For standard public HTTPS, the default HTTPS client/trust can be used with no client key manager.
 
-### 9.2. HTTPS server
+### 9.2. HTTPS Server
 
-Một HTTPS server hoặc framework yêu cầu server identity material (private key + chain) qua key manager. Nếu muốn mTLS, cấu hình thêm server trust manager tin client CA và bật **required client authentication**. Không chỉ đưa client cert vào file keystore server rồi tin rằng server tự yêu cầu mTLS.
+An HTTPS server or framework requires server identity material (private key + chain) via a key manager. For mTLS, also configure a server trust manager trusting the client CA and enable **required client authentication**. Merely placing the client cert into the server keystore file does not make the server enforce mTLS.
 
-Server side app phải:
-- Đọc peer identity sau successful handshake.
-- Map SAN/issuer/cert identity tới service account/tenant và phân quyền theo resource.
-- Có TLS protocol/algorithm constraints phù hợp deployment.
-- Quản lý CA trust, certificate renewal, expiry alerts và graceful reload.
-- Không log private keys/passwords; không expose `.p12` qua static file endpoints.
+The server-side app must:
+- Read the peer identity after a successful handshake.
+- Map SAN/issuer/cert identity to a service account/tenant and enforce per-resource authorization.
+- Enforce deployment-appropriate TLS protocol/algorithm constraints.
+- Manage CA trust, certificate renewal, expiry alerts, and graceful reloading.
+- Never log private keys/passwords; never expose `.p12` files through static file endpoints.
 
-### 9.3. Multi-tenant, SNI và nhiều aliases
+### 9.3. Multi-Tenant, SNI, and Multiple Aliases
 
-Khi server có nhiều DNS identities:
-- SNI và JSSE key selection quyết định certificate được trình.
-- Client vẫn phải verify SAN của tên server đang gọi.
-- Một `KeyManager` mặc định có thể chọn đúng alias theo handshake, nhưng cần integration test với nhiều tên/certs.
-- Nếu cần custom alias policy, cân nhắc `X509ExtendedKeyManager` với kiểm thử và delegation đầy đủ, không hard-code alias đầu tiên.
-- Tách trust policies khi các tenants có CA/đối tác khác nhau để tránh **trust rộng hơn mức cần thiết**.
+When a server has multiple DNS identities:
+- SNI and JSSE key selection decide which certificate is presented.
+- Clients must still verify the SAN of the server name they call.
+- A default `KeyManager` can select the right alias during handshake, but integration tests with multiple names/certs are necessary.
+- If custom alias selection is needed, consider `X509ExtendedKeyManager` with thorough testing and proper delegation, rather than hardcoding the first alias.
+- Separate trust policies when tenants have distinct CAs/partners to avoid **overly broad trust**.
 
-## 10. Failure modes và troubleshooting
+## 10. Failure Modes and Troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý an toàn |
+| Symptom | Possible Cause | Safe Resolution |
 | --- | --- | --- |
-| `PKIX path building failed` / `unable to find valid certification path` | Không có CA/anchor phù hợp, thiếu intermediate, sai truststore. | Xác minh chain/CA từ nguồn tin cậy, sửa truststore, không trust-all. |
-| `No subject alternative names present` / `No name matching ...` | Server certificate không có SAN khớp hostname/IP. | Cấp chứng chỉ đúng SAN hoặc gọi đúng DNS name. |
-| `Received fatal alert: certificate_required` / mTLS fail | Server cần client cert nhưng client không có key/cert hoặc không chọn được alias. | Kiểm tra PrivateKeyEntry, client EKU, KeyManager và trust issuer. |
-| `certificate_unknown` / `bad_certificate` | Peer từ chối chain, validity, usage hoặc algorithm. | So logs server/client, certs, EKU, trust manager, provider policy. |
-| `UnrecoverableKeyException` | Sai password private key entry. | Sửa key password/credential source, không log password. |
-| `Keystore was tampered with, or password was incorrect` | Store file/type/password không đúng. | Kiểm tra đường dẫn, PKCS12, file integrity/permissions. |
-| `handshake_failure` / `no cipher suites in common` | Phiên bản TLS/cipher/signature scheme/key type/algorithm constraints không tương thích. | So phiên bản JDK/security policies, không bật lại protocols yếu. |
-| Certificate expired/not yet valid | Validity interval hoặc đồng hồ hệ thống sai. | Renew certificate, kiểm tra NTP và expiry alerts. |
-| Certificate chain accepted nhưng request trả 403 | TLS authenticates identity nhưng app authorization từ chối. | Kiểm tra role/tenant/SAN mapping trong app. |
-| Truststore đã thay nhưng kết nối vẫn dùng cấu hình cũ | SSLContext/managers được tạo từ state trước khi reload. | Xây SSLContext mới, rollout/rotate theo lifecycle. |
-| Port HTTPS chạy nhưng client không verify name | Raw SSLSocket thiếu endpoint identification. | Đặt `setEndpointIdentificationAlgorithm("HTTPS")` trước handshake. |
+| `PKIX path building failed` / `unable to find valid certification path` | Missing matching CA/anchor, missing intermediate, wrong truststore. | Verify chain/CA from trusted source, fix truststore, no trust-all. |
+| `No subject alternative names present` / `No name matching ...` | Server cert lacks a SAN matching hostname/IP. | Issue cert with right SAN or call right DNS name. |
+| `Received fatal alert: certificate_required` / mTLS fail | Server needs client cert, but client lacks key/cert or no alias matched. | Check `PrivateKeyEntry`, client EKU, `KeyManager`, and trust issuer. |
+| `certificate_unknown` / `bad_certificate` | Peer rejected chain, validity, usage, or algorithm. | Compare server/client logs, certs, EKU, trust manager, provider policy. |
+| `UnrecoverableKeyException` | Wrong private key entry password. | Fix key password/credential source; never log passwords. |
+| `Keystore was tampered with, or password was incorrect` | Incorrect store file/type/password. | Check path, PKCS12 format, file integrity/permissions. |
+| `handshake_failure` / `no cipher suites in common` | Incompatible TLS version/cipher/signature scheme/key type/algorithm constraints. | Compare JDK versions/security policies; never re-enable weak protocols. |
+| Certificate expired/not yet valid | Validity window or wrong system clock. | Renew certificate; check NTP and expiry alerts. |
+| Certificate chain accepted yet request returns 403 | TLS authenticated identity, but app authorization denied access. | Check role/tenant/SAN mapping in app. |
+| Truststore replaced yet connections still use old config | `SSLContext`/managers were built from prior state before reload. | Build new `SSLContext`, roll out/rotate per lifecycle. |
+| HTTPS port runs yet client fails to verify name | Raw `SSLSocket` lacks endpoint identification. | Set `setEndpointIdentificationAlgorithm("HTTPS")` before handshake. |
 
-**Quy trình chẩn đoán**: xác minh server trình certificate nào → trust anchors phía client → chain/validity/EKU → SAN hostname/IP → TLS versions/ciphers → mTLS needClientAuth → client key manager → server truststore → app authorization. Đừng xử lý một lỗi chứng chỉ bằng cách vô hiệu hóa cả trust verification lẫn hostname verification.
+**Diagnostic workflow**: check which certificate the server presents -> client trust anchors -> chain/validity/EKU -> SAN hostname/IP -> TLS versions/ciphers -> mTLS `needClientAuth` -> client key manager -> server truststore -> app authorization. Never resolve a certificate error by disabling both trust verification and hostname verification.
 
-Trong môi trường kiểm thử có phân quyền, có thể bật JSSE debug:
+In an authorized test environment, JSSE debugging can be enabled:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake TlsManagersDemo server.p12 client.p12 client-trust.p12 server-trust.p12
 ```
 
-**Lệnh minh họa**, không phải output đã chạy. Cần mật khẩu trong `DEMO_STORE_PASS`. Debug logs có thể chứa certificate identities, hostnames, session metadata và chi tiết nhạy cảm; không đưa raw logs vào nơi công khai.
+**Illustrative command**, not executed output. Requires the password in `DEMO_STORE_PASS`. Debug logs can reveal certificate identities, hostnames, session metadata, and sensitive details; never publish raw logs in public places.
 
-## 11. Những vấn đề vận hành hiện đại
+## 11. Modern Operational Considerations
 
-### 11.1. Truststore không phải “danh sách tất cả cert từng thấy”
+### 11.1. A Truststore Is Not a "List of Every Cert Ever Seen"
 
-Một certificate được peer gửi tới **không tự động trở thành trusted**. Import không xác minh nguồn có thể khiến client tin attacker. Trong production, quản lý trusted CA/anchors theo chính sách, thay đổi có review và audit; không import theo kiểu “copy chain từ website không tin rồi thử lại”.
+A certificate sent by a peer **does not automatically become trusted**. Importing without verifying provenance can cause the client to trust an attacker. In production, manage trusted CAs/anchors by policy with reviews and audits; never import by "copying the chain from an untrusted website and retrying".
 
-### 11.2. Rotation và keystore reload
+### 11.2. Rotation and Keystore Reloading
 
-- Private key và certificate có hạn sử dụng; chủ động renew trước expiry.
-- Trong mTLS, đổi client cert/CA đòi kế hoạch phân phối identity/trust đồng bộ giữa hai phía.
-- Giữ backup trust anchors/certs trong giai đoạn migration theo policy, sau đó thu hồi/remove cũ.
-- Thay file `.p12` trên disk không bảo đảm `SSLContext` cũ tự cập nhật; tái tạo factories/context và chuyển connection lifecycle.
-- Giám sát handshake failures sau rotation; không rollback sang trust-all.
+- Private keys and certificates expire; renew proactively before expiry.
+- In mTLS, rotating client certs/CAs requires coordinated identity/trust rollout between both sides.
+- Keep backup trust anchors/certs during migration windows per policy, then revoke/remove old ones.
+- Replacing `.p12` files on disk does not ensure old `SSLContext`s auto-update; recreate factories/contexts and transition connection lifecycles.
+- Monitor handshake failures after rotation; never roll back to trust-all.
 
-### 11.3. Private keys và password handling
+### 11.3. Private Keys and Password Handling
 
-- Lưu secrets trong secret manager/KMS hoặc HSM/PKCS#11 provider khi cần.
-- Hạn chế quyền file cho service account.
-- Không dùng password `changeit`, private keys test, self-signed test certs trong production.
-- Không commit key material trong Git hoặc đính kèm bug reports.
-- `char[]` có thể xóa sau khi dùng, nhưng `System.getenv` trả `String` immutable nên demo **không** đạt chuẩn secret hygiene cao nhất; môi trường thật dùng secure credentials interfaces.
-- Command-line `-storepass` có thể bị ghi history/process list; dùng tooling doanh nghiệp để nhập mật khẩu không lộ.
+- Store secrets in a secret manager/KMS or HSM/PKCS#11 provider where required.
+- Restrict file permissions to the service account.
+- Never use `changeit`, test private keys, or self-signed test certs in production.
+- Never commit key material to Git or attach it to bug reports.
+- `char[]` can be zeroed after use, whereas `System.getenv` returns an immutable `String`, so the demo **does not** achieve peak secret hygiene; real environments should use secure credential interfaces.
+- Command-line `-storepass` can appear in shell history/process lists; use enterprise tooling to supply passwords without exposure.
 
-### 11.4. Revocation và certificate policies
+### 11.4. Revocation and Certificate Policies
 
-Đừng khẳng định mọi Java TrustManager đều mặc định kiểm tra OCSP/CRL online. Nếu cần tuân thủ revocation, thiết kế `PKIX` revocation checker/CRL/OCSP theo provider và quy định, kiểm tra cả case offline/timeout. Certificate validation còn bao gồm key usage/EKU, algorithm constraints, SAN identity và chain/trust anchors; mỗi lớp phải được test đúng.
+Do not claim every Java `TrustManager` checks OCSP/CRL online by default. If revocation compliance is required, design `PKIX` revocation checkers/CRL/OCSP per provider and regulations, testing offline/timeout cases as well. Certificate validation also includes key usage/EKU, algorithm constraints, SAN identity, and chain/trust anchors; each layer must be tested properly.
 
-### 11.5. TLS 1.2, TLS 1.3 và provider differences
+### 11.5. TLS 1.2, TLS 1.3, and Provider Differences
 
-TLS 1.2/1.3 là nền tảng hiện đại; provider hỗ trợ và enabled cipher suites có thể khác giữa JDK vendors/FIPS/container image. Không hard-code "TLS 1.3 luôn negotiated" hoặc một cipher cụ thể trong output bài tập; để runtime chọn theo policy, rồi theo dõi protocol/cipher và thử interop thực tế. SSLv3, TLS1.0/1.1, MD5/SHA1 cho chứng chỉ mới hoặc keys quá yếu không nên được bật lại như mẹo tương thích.
+TLS 1.2/1.3 form the modern baseline; supported providers and enabled cipher suites may differ across JDK vendors/FIPS/container images. Never hardcode "TLS 1.3 is always negotiated" or one fixed cipher in exercise outputs; let the runtime select per policy, then observe protocols/ciphers and run real interop tests. SSLv3, TLS 1.0/1.1, MD5/SHA-1 for new certificates, or overly weak keys should not be re-enabled as a compatibility trick.
 
-## 12. Ma trận kiểm thử và bài tập
+## 12. Test Matrix and Exercises
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Server-auth with trusted server CA/cert + đúng SAN | Handshake thành công. |
-| mTLS with cả hai identity/trust và `needClientAuth` | Cả server/client thấy peer certificate, truyền dữ liệu thành công. |
-| Client dùng sai truststore | Server certificate bị từ chối. |
-| Server dùng sai client truststore | Client certificate bị từ chối. |
-| mTLS client chỉ có cert public, không có matching private key | Không thể chứng minh identity. |
-| Server chỉ `wantClientAuth`, client không có cert | Có thể tiếp tục mà không có client identity; không đủ cho bắt buộc mTLS. |
-| Server cert thiếu SAN IP nhưng client gọi 127.0.0.1 | Endpoint identification từ chối. |
-| Server cert hết hạn/chưa có hiệu lực | Validation thất bại. |
-| Client cert có EKU không phù hợp | Client auth bị từ chối theo policy/provider. |
-| Sai keystore password | Load/KeyManagerFactory init lỗi, không fallback trust-all. |
-| Certificates có chain thiếu intermediate | PKIX validation có thể thất bại. |
-| Rotate truststore nhưng không reload SSLContext | Connections mới có thể vẫn dùng material cũ. |
-| CA tin được nhưng principal không có quyền resource | Application authorization phải từ chối. |
-| JDK nâng cấp và algorithm disabled | Handshake có thể thất bại; cần cập nhật cert/cipher policy thay vì hạ security. |
-| Debug log chứa secret/private key | Bảo vệ/redact; không đưa vào public CI. |
+| Server-auth with trusted server CA/cert + valid SAN | Handshake succeeds. |
+| mTLS with both identities/trusts and `needClientAuth` | Both server/client see peer certificates; data transfers cleanly. |
+| Client uses wrong truststore | Server certificate is rejected. |
+| Server uses wrong client truststore | Client certificate is rejected. |
+| mTLS client has only public cert, no matching private key | Cannot prove identity. |
+| Server sets `wantClientAuth` only, client lacks cert | Can continue without client identity; insufficient for mandatory mTLS. |
+| Server cert missing IP SAN while client connects to `127.0.0.1` | Endpoint identification rejects. |
+| Server cert expired/not yet valid | Validation fails. |
+| Client cert has wrong EKU | Client auth rejected per policy/provider. |
+| Wrong keystore password | Load/`KeyManagerFactory` init fails, no fallback to trust-all. |
+| Certificate chain missing intermediate | PKIX validation can fail. |
+| Truststore rotated without reloading `SSLContext` | New connections may still use old material. |
+| Trusted CA yet principal lacks resource permission | Application authorization must reject. |
+| JDK upgraded and algorithm disabled | Handshake may fail; update cert/cipher policy instead of weakening security. |
+| Debug log contains secret/private key | Protect/redact; never expose in public CI. |
 
-**Bài tập 1:** Viết một test server-auth only bỏ yêu cầu client cert, client không có identity key nhưng tin server CA; kiểm tra server authentication và endpoint SAN.
+**Exercise 1:** Write a server-auth-only test disabling client cert requirement, where the client has no identity key but trusts the server CA; verify server authentication and endpoint SAN.
 
-**Bài tập 2:** Bật `setNeedClientAuth(true)` nhưng xóa client key manager, assert handshake bị từ chối; chú ý TLS 1.3 có thể báo alert ở phía client trong bước I/O sau handshake, nên kiểm tra cả server.
+**Exercise 2:** Enable `setNeedClientAuth(true)` and remove the client key manager, asserting handshake rejection; note TLS 1.3 may deliver the alert to the client during post-handshake I/O, so check the server side too.
 
-**Bài tập 3:** Tạo server certificate chỉ có SAN `DNS:localhost` nhưng raw client kết nối `127.0.0.1`; assert từ chối vì thiếu `IP:127.0.0.1`, không tắt endpoint check.
+**Exercise 3:** Create a server certificate with only `SAN DNS:localhost` while the raw client connects to `127.0.0.1`; assert rejection for missing `IP:127.0.0.1` without disabling the endpoint check.
 
-**Bài tập 4:** Tạo một private test CA, cấp server/client cert và import **CA cert** vào truststores; đổi leaf certificate mà không phải import từng leaf.
+**Exercise 4:** Create a private test CA, issue server/client certs, and import the **CA cert** into truststores; rotate leaf certificates without re-importing each leaf.
 
-**Bài tập 5:** Tạo hai mTLS client certificates khác nhau được cùng CA ký, nhưng chỉ một principal được phép gọi endpoint nhạy cảm; xác minh application authorization hoạt động.
+**Exercise 5:** Create two different mTLS client certificates signed by the same CA, allowing only one principal to call a sensitive endpoint; verify application authorization works.
 
-**Bài tập 6:** Thêm nhiều cert aliases/SNI, kiểm tra server chọn cert có SAN phù hợp từng tên; nếu custom KeyManager, phải delegate các hành vi khác đúng JSSE contract.
+**Exercise 6:** Add multiple cert aliases/SNI and verify the server picks the cert with the matching SAN for each name; if using a custom `KeyManager`, delegate all other behavior per the JSSE contract.
 
-**Bài tập 7:** Thực hành truststore rotation và recreate `SSLContext` trong controlled integration test; chứng minh kết nối trước/sau không bị lẫn các trust policies.
+**Exercise 7:** Practice truststore rotation and recreating `SSLContext` in a controlled integration test; prove before/after connections do not mix trust policies.
 
-**Bài tập 8:** Thử certificate hết hạn, sai EKU, thiếu intermediate, key password sai; kiểm tra error message mà không bật trust-all.
+**Exercise 8:** Test an expired certificate, wrong EKU, missing intermediate, and wrong key password; inspect error messages without enabling trust-all.
 
-**Bài tập 9:** Ghi nhận protocol/cipher đã đàm phán trong phép thử nhưng tránh đưa vào deterministic stdout kỳ vọng trên mọi provider.
+**Exercise 9:** Record the negotiated protocol/cipher in tests while avoiding putting them into deterministic expected stdout across all providers.
 
-**Bài tập 10:** Đọc tài liệu revocation và cấu hình test CA/OCSP hoặc CRL theo chính sách doanh nghiệp; xác minh cả trường hợp responder unavailable.
+**Exercise 10:** Read revocation documentation and configure a test CA with OCSP or CRL per enterprise policy; test unavailable-responder behavior too.
 
 ## 13. FAQ
 
-**1. KeyManager và TrustManager có khác nhau chỉ ở tên gọi?** Không. KeyManager chọn identity/private key **của mình**, TrustManager kiểm tra identity/certificate **của peer**.
+**1. Do `KeyManager` and `TrustManager` differ only in name?** No. `KeyManager` selects **your own** identity/private key; `TrustManager` verifies the **peer's** identity/certificate.
 
-**2. HTTPS server cần gì?** Server KeyManager có private key/cert chain. Khi cần mTLS, server còn có TrustManager và bật required client auth.
+**2. What does an HTTPS server need?** A server `KeyManager` with a private key/cert chain. When mTLS is required, the server also needs a `TrustManager` and mandatory client auth enabled.
 
-**3. Java HTTPS client công cộng có phải luôn có client keystore?** Không. Client thường chỉ verify server certificate qua trust mặc định, không gửi client certificate trừ khi mTLS được yêu cầu.
+**3. Does a public Java HTTPS client always need a client keystore?** No. Clients normally verify the server certificate against default trust and send no client certificate unless mTLS is required.
 
-**4. Chỉ có client.crt thì có thể thiết lập mTLS client không?** Không, cần matching private key hoặc provider/HSM có khả năng ký với khóa tương ứng và KeyManager phù hợp.
+**4. With only `client.crt`, can you set up an mTLS client?** No; a matching private key (or a provider/HSM able to sign with the corresponding key) and an appropriate `KeyManager` are needed.
 
-**5. TrustManager có tự kiểm tra hostname không?** Phải kiểm tra endpoint identification của **TLS client stack**; với raw SSLSocket dùng `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` trước handshake.
+**5. Does `TrustManager` automatically check the hostname?** You must verify endpoint identification on the **TLS client stack**; with raw `SSLSocket`, use `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` before the handshake.
 
-**6. Vì sao CN=localhost chưa đủ khi kết nối IP 127.0.0.1?** Tên đích là IP literal, cần SAN loại IP chính xác.
+**6. Why is `CN=localhost` insufficient when connecting to IP `127.0.0.1`?** The destination is an IP literal, requiring an exact IP-type SAN.
 
-**7. Có thể đặt cả identity certificate và CA vào một PKCS12 không?** Về mặt cấu trúc có thể; nhưng phải hiểu loại entries và cách factories dùng chúng. Production thường tách identity và trust theo ownership.
+**7. Can both an identity certificate and a CA be placed in one PKCS12 file?** Structurally yes, provided entry types and factory usage are understood. Production usually separates identity and trust by ownership.
 
-**8. Tại sao demo import self-signed leaf?** Để deterministic lab không cần CA infrastructure; production thường trust CA có kiểm soát và quy trình rotation/revocation.
+**8. Why did the demo import self-signed leaf certs?** For a deterministic lab without CA infrastructure; production trusts controlled CAs with rotation/revocation workflows.
 
-**9. Truststore cần chứa private key không?** Không. Trust anchors là public certificates; private key của peer không bao giờ được chia sẻ.
+**9. Should a truststore contain private keys?** No. Trust anchors are public certificates; a peer's private key is never shared.
 
-**10. Chỉ đặt server TrustManager đã là mTLS?** Chưa. Cần yêu cầu client cert qua `needClientAuth` và client phải có KeyManager identity.
+**10. Does setting a server `TrustManager` alone enable mTLS?** Not yet. Client certs must be required via `needClientAuth`, and the client needs a `KeyManager` identity.
 
-**11. `setWantClientAuth(true)` và `setNeedClientAuth(true)`?** Want đề nghị cert nhưng có thể cho phép thiếu; need bắt buộc.
+**11. `setWantClientAuth(true)` vs. `setNeedClientAuth(true)`?** Want requests a cert optionally; need mandates it.
 
-**12. SSLContext.getInstance("TLS") có buộc giao thức TLS1.3 không?** Không. TLS version được negotiated theo provider, enabled protocols và peer capabilities.
+**12. Does `SSLContext.getInstance("TLS")` force TLS 1.3?** No. The TLS version is negotiated from provider, enabled protocols, and peer capabilities.
 
-**13. Có nên disable hostname verification khi gặp PKIX error?** Không. Trust chain và endpoint name là hai kiểm tra độc lập; sửa certificate/truststore/SAN đúng nguyên nhân.
+**13. Should hostname verification be disabled upon PKIX errors?** No. Trust chain and endpoint name are two independent checks; fix the certificate/truststore/SAN root cause.
 
-**14. `TrustManagerFactory.init((KeyStore)null)` có nghĩa trust all?** Không; nó dùng default trust material của JSSE/provider/config.
+**14. Does `TrustManagerFactory.init((KeyStore) null)` mean trust all?** No; it uses JSSE/provider/config default trust material.
 
-**15. Khi certificate mới được cấp nhưng server vẫn trình cert cũ?** Cần kiểm tra alias selection, SSLContext reload, SNI và connection lifecycle, không chỉ thay file.
+**15. A new certificate was issued, yet the server still presents the old cert?** Check alias selection, `SSLContext` reloading, SNI, and connection lifecycles — not just file replacement.
 
-**16. Certificate client hợp lệ có bảo đảm quyền nghiệp vụ?** Không. TLS authenticates identity; app vẫn phải authorize action/resource/tenant.
+**16. Does a valid client certificate guarantee business permissions?** No. TLS authenticates identity; the app must still authorize actions/resources/tenants.
 
-**17. Có nên log SSL debug trong production?** Chỉ khi được phê duyệt, giới hạn thời gian/phạm vi và kiểm soát dữ liệu certificate/session; không log secrets.
+**17. Should SSL debug logging be enabled in production?** Only when approved, strictly scoped in duration/scope, and with controlled certificate/session data; never log secrets.
 
-**18. Có thể dùng Java 17 cho code này không?** Có. Dùng JSSE, PKCS12, records và APIs Java 17 đã ổn định; mã đã được biên dịch với `--release 17` và chạy xác minh mTLS thật.
+**18. Can Java 17 be used for this code?** Yes. JSSE, PKCS12, records, and Java 17 APIs are stable; the code was compiled with `--release 17` and verified real mTLS.
 
-## 14. Checklist vận hành
+## 14. Operations Checklist
 
-- [ ] Xác định rõ server-auth TLS hay mTLS; bên nào trình identity, bên nào verify peer.
-- [ ] KeyManager có đúng PrivateKeyEntry/certificate chain và matching private key.
-- [ ] TrustManager có đúng CA/trust anchors cho peer, không import certificates không xác minh.
-- [ ] Client kiểm tra SAN/hostname/IP, không tắt endpoint identification.
-- [ ] Server mTLS đặt `needClientAuth` nếu bắt buộc client certificate.
-- [ ] Đối chiếu EKU, Key Usage, Basic Constraints, chain và thời hạn cert.
-- [ ] Không dùng trust-all X509TrustManager hoặc HostnameVerifier trả true.
-- [ ] Không bật lại TLS 1.0/1.1, cipher/key algorithms yếu, hoặc hạ JDK security properties một cách tùy tiện.
-- [ ] Không hard-code/commit production private keys và passwords; dùng secret manager/HSM khi cần.
-- [ ] Có rotation, revocation policy, expiry monitoring và SSLContext reload.
-- [ ] Kiểm tra default truststore và Java provider/container image thực tế.
-- [ ] Với nhiều tenants/servers, dùng đúng SSLContext/trust scope và SNI/alias selection.
-- [ ] Map verified certificate principal sang quyền nghiệp vụ, không mặc định mTLS = full access.
-- [ ] Kiểm thử positive và negative: wrong trust, wrong SAN, missing client cert, expired cert.
-- [ ] Không in private keys/passwords hoặc detailed production cert identities vào public logs.
-- [ ] Duy trì JSSE Java 17+ hiện còn được hỗ trợ, không áp dụng hướng dẫn legacy.
+- [ ] Clearly determined server-auth TLS vs. mTLS; which side presents identity and which verifies the peer.
+- [ ] `KeyManager` has the right `PrivateKeyEntry`/certificate chain and matching private key.
+- [ ] `TrustManager` has the right CA/trust anchors for the peer; never imports unverified certificates.
+- [ ] Client checks SAN/hostname/IP without disabling endpoint identification.
+- [ ] mTLS server sets `needClientAuth` when a client certificate is mandatory.
+- [ ] Verified EKU, Key Usage, Basic Constraints, chain, and cert validity.
+- [ ] No trust-all `X509TrustManager` or always-true `HostnameVerifier` used.
+- [ ] No re-enabling TLS 1.0/1.1, weak cipher/key algorithms, or weakening JDK security properties arbitrarily.
+- [ ] Production private keys and passwords never hardcoded/committed; secret manager/HSM used as needed.
+- [ ] Rotation, revocation policy, expiry monitoring, and `SSLContext` reloading established.
+- [ ] Verified actual default truststore and Java provider/container image.
+- [ ] With multiple tenants/servers, proper `SSLContext`/trust scope and SNI/alias selection used.
+- [ ] Verified certificate principal mapped to business permissions; never equate mTLS with full access.
+- [ ] Both positive and negative tests run: wrong trust, wrong SAN, missing client cert, expired cert.
+- [ ] Private keys/passwords or detailed production cert identities never printed to public logs.
+- [ ] Maintained on currently supported Java 17+ JSSE, without applying legacy guidance.
 
-## 15. Nguồn chính thức
+## 15. Official Sources
 
-- [Java 17 — SSLContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLContext.html): cấu hình KeyManager, TrustManager, SecureRandom.
-- [Java 17 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html) và [TrustManagerFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html).
-- [Java 17 — X509KeyManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509KeyManager.html) và [X509ExtendedKeyManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509ExtendedKeyManager.html): identity selection.
-- [Java 17 — X509TrustManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509TrustManager.html) và [X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): peer verification.
+- [Java 17 — SSLContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLContext.html): configuring `KeyManager`, `TrustManager`, `SecureRandom`.
+- [Java 17 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html) and [TrustManagerFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html).
+- [Java 17 — X509KeyManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509KeyManager.html) and [X509ExtendedKeyManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509ExtendedKeyManager.html): identity selection.
+- [Java 17 — X509TrustManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509TrustManager.html) and [X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): peer verification.
 - [Java 17 — SSLParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLParameters.html): hostname verification, SNI, client auth.
-- [Java 25 — SSLParameters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html): xác nhận API còn được hỗ trợ.
-- [Java 17 — SSLServerSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLServerSocket.html) và [SSLSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLSocket.html): TLS sockets/handshake.
-- [Java 17 — KeyStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyStore.html): PKCS12 và key/cert entries.
-- [Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): HTTPS client dùng SSLContext.
+- [Java 25 — SSLParameters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html): confirmation that the API remains supported.
+- [Java 17 — SSLServerSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLServerSocket.html) and [SSLSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLSocket.html): TLS sockets/handshake.
+- [Java 17 — KeyStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyStore.html): PKCS12 and key/cert entries.
+- [Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): HTTPS client using `SSLContext`.
 - [Oracle Java 17 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html).
 - [Oracle Java 25 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html).
 - [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html).
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525.html): quy tắc định danh dịch vụ/hostname hiện hành.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525.html): current rules for service/hostname identity.

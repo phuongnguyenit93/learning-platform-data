@@ -1,12 +1,12 @@
-# Giới hạn kết hợp `private` với các modifier khác trong interface
+# Restrictions on Combining `private` with Other Modifiers in Interfaces
 
-Trong Java, `private` có thể được dùng để khai báo phương thức nội bộ ngay trong `interface` từ Java 9. Quy tắc này vẫn được hỗ trợ trong các phiên bản Java hiện đại. Phạm vi bài này là **modifier của phương thức interface**; quy tắc của field và class không được áp dụng thay thế cho phương thức interface.
+In Java, `private` can be used to declare internal methods directly inside an `interface` since Java 9. This rule remains supported in modern Java versions. The scope of this lesson is **interface method modifiers**; rules for fields and classes must not be applied in place of interface methods.
 
-Một phương thức `private` trong interface phải có thân hàm. Nó chỉ phục vụ việc dùng chung logic bên trong chính interface đã khai báo phương thức đó, không trở thành API mà lớp triển khai hoặc interface con có thể gọi.
+A `private` method in an interface must have a body. It serves only to share logic inside the exact interface that declared it, without becoming an API that implementing classes or subinterfaces can call.
 
-## 1. Hai cách khai báo hợp lệ
+## 1. Two Valid Declaration Forms
 
-### `private` cho phương thức instance
+### `private` for instance methods
 
 ```java
 private void validate(int value) {
@@ -16,9 +16,9 @@ private void validate(int value) {
 }
 ```
 
-Đây là phương thức instance riêng của interface. Các phương thức instance khác trong cùng interface, chẳng hạn `default` method hoặc một phương thức `private` instance khác, có thể gọi nó. Vì đây không phải phương thức `static`, một phương thức `static` không thể gọi trực tiếp nó nếu không có một đối tượng phù hợp.
+This is a private instance method of the interface. Other instance methods in the same interface, such as a `default` method or another `private` instance method, can call it. Because it is not a `static` method, a `static` method cannot call it directly without an appropriate object.
 
-### `private static` cho phương thức static
+### `private static` for static methods
 
 ```java
 private static int normalize(int value) {
@@ -26,45 +26,45 @@ private static int normalize(int value) {
 }
 ```
 
-`private static` là tổ hợp hợp lệ. Phương thức này có thể được gọi từ các phương thức khác trong cùng interface, kể cả phương thức `default`, phương thức instance `private` và phương thức `static`. Nó không được gọi thông qua đối tượng triển khai từ bên ngoài interface.
+`private static` is a valid combination. This method can be called from other methods in the same interface, including `default` methods, `private` instance methods, and `static` methods. It cannot be called through an implementing object from outside the interface.
 
-Cả hai dạng đều phải có thân hàm. Không được khai báo một phương thức `private` chỉ bằng chữ ký rồi chờ lớp triển khai cung cấp phần thân.
+Both forms must have a body. You cannot declare a `private` method with only a signature and wait for an implementing class to provide the body.
 
-## 2. Bảng kết hợp `private` với các modifier
+## 2. Table of Combining `private` with Other Modifiers
 
-| Modifier kết hợp | Hợp lệ? | Giải thích |
+| Combined modifier | Valid? | Explanation |
 | --- | --- | --- |
-| `static` | Có | Tạo phương thức trợ giúp `private static`; phương thức phải có thân hàm. |
-| `abstract` | Không | Phương thức `abstract` không có thân hàm, trong khi phương thức `private` bắt buộc phải có thân hàm và không được lớp triển khai cài đặt. |
-| `default` | Không | `default` khai báo phương thức instance có phần triển khai được kế thừa; phương thức `private` là thành phần nội bộ và không được kế thừa. |
-| `public` | Không | `public` và `private` là hai mức truy cập loại trừ nhau, không thể cùng khai báo trên một phương thức. |
-| `protected` | Không | Phương thức khai báo trong interface không được dùng mức truy cập `protected`. |
-| `final` | Không | `final` không phải modifier được phép cho khai báo phương thức interface. |
-| `synchronized` | Không | `synchronized` không phải modifier được phép cho khai báo phương thức interface. |
-| `native` | Không | `native` không được phép cho phương thức interface; phương thức `private` cũng cần phần thân Java. |
-| `strictfp` | Có về cú pháp, nhưng không có tác dụng bổ sung từ Java 17 | Java 17 trở đi luôn dùng ngữ nghĩa floating-point nghiêm ngặt; không cần thêm `strictfp` vào mã hiện đại. |
+| `static` | Yes | Creates a `private static` helper method; the method must have a body. |
+| `abstract` | No | An `abstract` method has no body, whereas a `private` method must have a body and is not implemented by implementing classes. |
+| `default` | No | `default` declares an instance method with an inherited implementation; a `private` method is an internal member and is not inherited. |
+| `public` | No | `public` and `private` are mutually exclusive access levels and cannot be declared together on one method. |
+| `protected` | No | Methods declared in an interface cannot use the `protected` access level. |
+| `final` | No | `final` is not an allowed modifier for interface method declarations. |
+| `synchronized` | No | `synchronized` is not an allowed modifier for interface method declarations. |
+| `native` | No | `native` is not allowed for interface methods; a `private` method also requires a Java body. |
+| `strictfp` | Syntactically valid, but has no additional effect from Java 17 | Java 17 onward always uses strict floating-point semantics; there is no need to add `strictfp` in modern code. |
 
-Vì vậy, trong mã Java hiện đại, các dạng cần dùng là `private` và `private static`. `strictfp` có thể vẫn xuất hiện trong cú pháp phương thức, nhưng không thay đổi kết quả tính toán từ Java 17 trở đi và nên được bỏ khỏi mã mới.
+Therefore, in modern Java code, the forms to use are `private` and `private static`. `strictfp` may still appear in method syntax, but it does not change computation results from Java 17 onward and should be omitted from new code.
 
-### Vì sao `private abstract` và `private default` không hợp lệ?
+### Why are `private abstract` and `private default` invalid?
 
-- `abstract` mô tả một phương thức chưa có phần triển khai. Ngược lại, phương thức `private` phải có thân hàm và không thể được lớp triển khai ghi đè để hoàn thiện.
-- `default` là phương thức instance có phần triển khai được kế thừa bởi lớp triển khai. Phương thức `private` không được kế thừa và không thể được gọi như một phương thức `default` công khai.
-- `static` không tạo ra xung đột đó: một phương thức `private static` có thân hàm và chỉ được dùng bên trong interface khai báo nó.
+- `abstract` describes a method without an implementation yet. Conversely, a `private` method must have a body and cannot be overridden by an implementing class to complete it.
+- `default` is an instance method with an implementation inherited by implementing classes. A `private` method is not inherited and cannot be called like a public `default` method.
+- `static` does not create that conflict: a `private static` method has a body and is only used within the interface declaring it.
 
-## 3. Phạm vi truy cập và kế thừa
+## 3. Access Scope and Inheritance
 
-Phương thức `private` chỉ có thể được gọi từ mã thuộc chính interface khai báo nó. Lớp triển khai, interface con và một interface khác không thể gọi phương thức này, kể cả khi chúng nằm trong cùng package.
+A `private` method can only be called from code belonging to the interface that declares it. Implementing classes, subinterfaces, and other interfaces cannot call this method, even if they are in the same package.
 
-Phương thức `private` không được kế thừa và không thể được ghi đè. Nếu lớp triển khai tự khai báo một phương thức có cùng tên và tham số, phương thức trong lớp đó là một khai báo riêng, không phải phần ghi đè phương thức `private` của interface. Không đặt `@Override` lên phương thức `private` của interface.
+A `private` method is not inherited and cannot be overridden. If an implementing class declares its own method with the same name and parameters, the method in that class is a separate declaration, not an override of the interface's `private` method. Do not put `@Override` on an interface's `private` method.
 
-Với phương thức interface không ghi `private`, nếu không ghi mức truy cập thì phương thức được hiểu là `public`. Interface không có phương thức instance với mức truy cập package-private được khai báo tường minh.
+For interface methods without `private`, if no access level is written, the method is understood as `public`. Interfaces do not have instance methods with explicitly declared package-private access.
 
-Quy tắc trong phần này nói về phương thức. Field khai báo trong interface luôn là `public static final` theo quy tắc của Java; không thể dùng `private` để biến field interface thành field riêng.
+The rules in this section apply to methods. Fields declared in an interface are always `public static final` by Java rules; `private` cannot be used to make an interface field private.
 
-## 4. Ví dụ chạy được với Java 17+
+## 4. Runnable Example with Java 17+
 
-Ví dụ sau dùng một phương thức `private` instance để kiểm tra đầu vào và một phương thức `private static` để tính giá sau giảm. Hai phương thức `default` dùng chung các phần trợ giúp này.
+The following example uses a `private` instance method to validate input and a `private static` method to compute the discounted price. Two `default` methods share these helpers.
 
 ```java
 interface DiscountPolicy {
@@ -101,25 +101,25 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, sau đó biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, then compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 800
 450
 ```
 
-`validate` là phương thức instance `private`, được hai phương thức `default` gọi trong cùng interface. `calculateDiscount` là phương thức `private static`, phù hợp với phép tính không cần trạng thái instance. Lớp tạo đối tượng `DiscountPolicy` chỉ gọi được hai phương thức `default` công khai.
+`validate` is a `private` instance method called by both `default` methods in the same interface. `calculateDiscount` is a `private static` method, suitable for a calculation that does not need instance state. The class creating the `DiscountPolicy` object can only call the two public `default` methods.
 
-## 5. Các khai báo không hợp lệ thường gặp
+## 5. Common Invalid Declarations
 
-Đoạn dưới đây chỉ minh họa các khai báo sai; nếu đặt tất cả vào một interface, trình biên dịch sẽ báo lỗi:
+The snippet below merely illustrates invalid declarations; if all of them are placed into an interface, the compiler will report errors:
 
 ```java
 interface InvalidExamples {
@@ -133,32 +133,32 @@ interface InvalidExamples {
 }
 ```
 
-Các lỗi tương ứng:
+The corresponding errors:
 
-1. `private abstract`: phương thức `private` phải có thân hàm; `abstract` không thể kết hợp với `private`.
-2. `private default`: phương thức `default` và phương thức `private` có mục đích truy cập khác nhau, không thể kết hợp.
-3. `public private`: hai mức truy cập xung đột.
-4. `protected`: interface không cho phép phương thức khai báo với mức truy cập này.
-5. `private final`: `final` không được phép trong khai báo phương thức interface.
-6. `private synchronized`: `synchronized` không được phép trong khai báo phương thức interface.
-7. `private native`: `native` không được phép trong khai báo phương thức interface và không cung cấp thân hàm Java.
+1. `private abstract`: a `private` method must have a body; `abstract` cannot be combined with `private`.
+2. `private default`: `default` methods and `private` methods have different access purposes and cannot be combined.
+3. `public private`: two conflicting access levels.
+4. `protected`: interfaces do not allow methods declared with this access level.
+5. `private final`: `final` is not allowed in interface method declarations.
+6. `private synchronized`: `synchronized` is not allowed in interface method declarations.
+7. `private native`: `native` is not allowed in interface method declarations and does not provide a Java body.
 
-## 6. Lỗi thiết kế cần tránh
+## 6. Design Mistakes to Avoid
 
-- Khai báo `private` rồi gọi phương thức từ lớp triển khai. Lớp triển khai không có quyền truy cập phương thức đó.
-- Dùng `private` cho phương thức mà lớp triển khai cần ghi đè. Phương thức `private` không tham gia cơ chế ghi đè.
-- Bỏ thân hàm vì nghĩ lớp triển khai sẽ bổ sung phần triển khai. Phương thức `private` trong interface phải tự có thân hàm.
-- Dùng `private default` để vừa ẩn phương thức vừa cho lớp triển khai kế thừa. Hai mục đích này không thể kết hợp trên cùng một phương thức.
-- Thêm `strictfp` vào phương thức mới mà không có lý do tương thích cụ thể. Từ Java 17, modifier này không làm thay đổi ngữ nghĩa tính toán floating-point.
+- Declaring `private` and then calling the method from an implementing class. Implementing classes do not have access to that method.
+- Using `private` for a method that implementing classes need to override. `private` methods do not participate in the overriding mechanism.
+- Omitting the body thinking an implementing class will supply the implementation. A `private` method in an interface must have its own body.
+- Using `private default` to both hide a method and let implementing classes inherit it. These two purposes cannot be combined on the same method.
+- Adding `strictfp` to new methods without a specific compatibility reason. Since Java 17, this modifier does not change floating-point computation semantics.
 
-## 7. Phiên bản Java và cách chọn modifier
+## 7. Java Versions and Choosing Modifiers
 
-Phương thức `private` trong interface được hỗ trợ từ Java 9. Khi biên dịch mã có khai báo này, cấu hình source/release phải là Java 9 trở lên; cấu hình tương thích Java 8 sẽ từ chối cú pháp.
+`private` methods in interfaces have been supported since Java 9. When compiling code with these declarations, the source/release configuration must be Java 9 or later; Java 8 compatibility settings will reject the syntax.
 
-Khi viết interface:
+When writing an interface:
 
-- Chọn `private` cho hàm trợ giúp instance chỉ được dùng bên trong interface.
-- Chọn `private static` cho hàm trợ giúp không cần đối tượng instance.
-- Giữ phương thức `default` hoặc `static` ở mức truy cập phù hợp nếu chúng là API mà lớp triển khai hoặc mã bên ngoài cần gọi.
-- Luôn cung cấp thân hàm cho phương thức `private`.
-- Không kết hợp `private` với `abstract`, `default`, `public` hoặc `protected`; không thêm `final`, `synchronized` hay `native` vào khai báo phương thức interface.
+- Choose `private` for an instance helper function used only inside the interface.
+- Choose `private static` for a helper function that does not require an instance object.
+- Keep `default` or `static` methods at the appropriate access level if they are APIs that implementing classes or external code need to call.
+- Always provide a body for `private` methods.
+- Do not combine `private` with `abstract`, `default`, `public`, or `protected`; do not add `final`, `synchronized`, or `native` to interface method declarations.

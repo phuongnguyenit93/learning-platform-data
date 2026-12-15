@@ -1,16 +1,16 @@
-# Những nền tảng Java 9 còn được dùng trong Java hiện đại
+# Java 9 Foundations Still Used in Modern Java
 
-## 1. Phạm vi và cách nhìn hiện nay
+## 1. Scope and Current Perspective
 
-Java 9 là một mốc quan trọng vì giới thiệu hệ thống module và nhiều API, công cụ vẫn hiện diện trong các JDK hiện đại. Bản thân Java 9 đã hết vòng đời hỗ trợ, vì vậy không nên chọn Java 9 làm runtime mới cho ứng dụng. Điều có giá trị ngày nay là những tính năng Java 9 đã trở thành API ổn định và tiếp tục được duy trì trong các phiên bản JDK đang được hỗ trợ.
+Java 9 is an important milestone because it introduced the module system and many APIs and tools that are still present in modern JDKs. Java 9 itself has reached end-of-life, so you should not choose Java 9 as a new runtime for applications. What remains valuable today are the Java 9 features that have become stable APIs and continue to be maintained in supported JDK releases.
 
-Bài này tập trung vào các nền tảng đó: module system, API collections và streams, Process API, I/O, concurrency, công cụ JDK, logging và cách kiểm soát mức tương thích khi build. Các API từng ở trạng thái incubator trong Java 9 chỉ được nhắc đến khi cần phân biệt vòng đời; không dùng chúng làm nền tảng cho mã mới.
+This article focuses on those foundations: the module system, collections and streams APIs, the Process API, I/O, concurrency, JDK tools, logging, and how to control compatibility levels during builds. APIs that were in the incubator state in Java 9 are mentioned only when needed to distinguish their lifecycle; do not use them as a foundation for new code.
 
 ## 2. Java Platform Module System (JPMS)
 
-JPMS, thường được gọi là Project Jigsaw, đưa khái niệm module vào nền tảng Java. Một module có tên, khai báo phụ thuộc và xác định package nào được công khai cho module khác. Khai báo nằm trong file module-info.java.
+JPMS, often called Project Jigsaw, brings the module concept into the Java platform. A module has a name, declares dependencies, and specifies which packages are exposed to other modules. Declarations live in the `module-info.java` file.
 
-Ví dụ một module ứng dụng:
+Example of an application module:
 
 ~~~java
 module com.acme.orders {
@@ -25,39 +25,39 @@ module com.acme.orders {
 }
 ~~~
 
-Các chỉ thị thường gặp:
+Common directives:
 
-- requires khai báo module phụ thuộc. Module cần được tìm thấy trên module path khi biên dịch và chạy.
-- exports công khai một package cho module khác truy cập ở mức Java language access.
-- opens cho phép reflection truy cập sâu vào package. Chỉ mở package cần thiết, có thể giới hạn cho một module cụ thể.
-- uses khai báo module tiêu thụ một service.
-- provides ... with ... khai báo implementation của service mà module cung cấp.
+- requires declares a module dependency. The module must be found on the module path at compile time and runtime.
+- exports exposes a package for other modules to access at the Java language access level.
+- opens allows deep reflection access into a package. Only open necessary packages, which can be restricted to a specific module.
+- uses declares that the module consumes a service.
+- provides ... with ... declares the service implementation that the module provides.
 
-### 2.1. Module path và classpath
+### 2.1. Module Path and Classpath
 
-Classpath vẫn được hỗ trợ và vẫn phù hợp với nhiều ứng dụng. JPMS không bắt buộc mọi dự án phải chuyển sang module ngay lập tức.
+The classpath is still supported and remains suitable for many applications. JPMS does not force every project to migrate to modules immediately.
 
-Khi chạy ứng dụng modular, dùng module path và chỉ rõ module cùng main class:
+When running a modular application, use the module path and specify the module along with the main class:
 
 ~~~bash
 java --module-path mods:lib -m com.acme.orders/com.acme.orders.Main
 ~~~
 
-Trên Windows, dấu phân cách các thư mục trong module path là dấu chấm phẩy. Các build tool như Maven và Gradle có thể quản lý module path cho dự án; nên để build tool xử lý classpath/module path thay vì tự ghép chuỗi trong script.
+On Windows, the separator for directories in the module path is a semicolon. Build tools such as Maven and Gradle can manage the module path for a project; let the build tool handle the classpath/module path instead of concatenating strings manually in scripts.
 
-Một JAR không có module-info.class có thể được đưa vào module path như automatic module. Cách này hữu ích khi chuyển đổi hệ thống cũ, nhưng tên module tự suy ra từ tên JAR có thể không ổn định. Thư viện muốn hỗ trợ JPMS nên khai báo Automatic-Module-Name trong manifest hoặc cung cấp module descriptor phù hợp.
+A JAR without `module-info.class` can be placed on the module path as an automatic module. This approach is useful when migrating legacy systems, but the module name automatically derived from the JAR filename can be unstable. Libraries that want to support JPMS should declare `Automatic-Module-Name` in the manifest or provide a proper module descriptor.
 
-### 2.2. Khi nào nên dùng JPMS
+### 2.2. When to Use JPMS
 
-JPMS hữu ích khi ứng dụng cần ranh giới phụ thuộc rõ, muốn đóng gói runtime nhỏ, hoặc muốn kiểm soát package nào được module khác truy cập. Với ứng dụng chạy trên classpath, framework và thư viện chưa hỗ trợ modular tốt, có thể tiếp tục dùng classpath.
+JPMS is useful when an application needs clear dependency boundaries, wants to package a smaller runtime, or wants to control which packages are accessible by other modules. For applications running on the classpath, or where frameworks and libraries do not yet support modules well, you can continue using the classpath.
 
-Không nên thêm module-info.java chỉ để có vẻ hiện đại. Trước khi modular hóa, hãy kiểm tra toàn bộ thư viện, annotation processor, plugin build và framework reflection. Các framework dùng reflection có thể cần opens cho package cụ thể; không mở toàn bộ module nếu không cần.
+Do not add `module-info.java` just to look modern. Before modularizing, check all libraries, annotation processors, build plugins, and reflection frameworks. Frameworks that use reflection may require `opens` for specific packages; do not open the entire module if not needed.
 
-## 3. API Java 9 vẫn dùng thường xuyên
+## 3. Java 9 APIs Still Used Frequently
 
-### 3.1. Factory method cho collection bất biến
+### 3.1. Factory Methods for Immutable Collections
 
-Java 9 bổ sung List.of, Set.of, Map.of và Map.ofEntries để tạo collection ngắn gọn:
+Java 9 adds `List.of`, `Set.of`, `Map.of`, and `Map.ofEntries` to create collections concisely:
 
 ~~~java
 List<String> roles = List.of("ADMIN", "EDITOR", "VIEWER");
@@ -76,29 +76,29 @@ Map<String, Integer> extendedCodes = Map.ofEntries(
 );
 ~~~
 
-Các collection tạo bằng các factory method này không cho phép thêm, xóa hoặc thay thế phần tử. Chúng cũng không chấp nhận null. Set.of và Map.of sẽ báo lỗi nếu có phần tử hoặc key trùng lặp. List.of cho phép giá trị trùng lặp.
+Collections created by these factory methods do not allow adding, removing, or replacing elements. They also do not accept `null`. `Set.of` and `Map.of` throw an error if there are duplicate elements or keys. `List.of` allows duplicate values.
 
-Đây là collection không sửa đổi được, nhưng không có nghĩa các object nằm bên trong cũng bất biến. Nếu phần tử là một object có setter, object đó vẫn có thể thay đổi.
+These are unmodifiable collections, but that does not mean the objects inside them are also immutable. If an element is an object with setters, that object can still be modified.
 
-Khi cần một danh sách có thể chỉnh sửa, tạo bản sao mutable:
+When you need an editable list, create a mutable copy:
 
 ~~~java
 List<String> editableRoles = new ArrayList<>(roles);
 editableRoles.add("AUDITOR");
 ~~~
 
-Với Map.of, có các overload tối đa 10 cặp key/value; dùng Map.ofEntries khi cần nhiều cặp hơn.
+For `Map.of`, there are overloads for up to 10 key/value pairs; use `Map.ofEntries` when more pairs are needed.
 
-### 3.2. Optional.stream và Stream API
+### 3.2. Optional.stream and Stream API
 
-Java 9 bổ sung các thao tác hữu ích để xử lý dữ liệu dạng stream:
+Java 9 adds useful operations for processing data as streams:
 
-- Optional.stream chuyển Optional có giá trị thành stream một phần tử, còn Optional rỗng thành stream rỗng.
-- Stream.ofNullable(value) tạo stream rỗng nếu value là null, hoặc stream một phần tử nếu có giá trị.
-- takeWhile lấy phần đầu của stream theo điều kiện.
-- dropWhile bỏ phần đầu liên tiếp thỏa điều kiện rồi trả phần còn lại.
+- Optional.stream converts an Optional with a value into a single-element stream, and an empty Optional into an empty stream.
+- Stream.ofNullable(value) creates an empty stream if value is null, or a single-element stream if it has a value.
+- takeWhile takes the leading part of the stream based on a condition.
+- dropWhile discards the leading contiguous elements matching a condition and returns the remainder.
 
-Ví dụ làm phẳng danh sách Optional:
+Example of flattening a list of Optionals:
 
 ~~~java
 List<Optional<String>> candidates = List.of(
@@ -112,7 +112,7 @@ List<String> names = candidates.stream()
     .collect(Collectors.toList());
 ~~~
 
-Ví dụ lấy các phần tử đứng trước giá trị đầu tiên không còn thỏa điều kiện:
+Example of taking elements before the first value that no longer satisfies the condition:
 
 ~~~java
 List<Integer> values = List.of(2, 4, 6, 7, 8, 10);
@@ -130,11 +130,11 @@ Output:
 [2, 4, 6]
 ~~~
 
-Với stream có encounter order, takeWhile và dropWhile làm việc trên phần đầu liên tiếp của stream. Với stream không có thứ tự, không nên giả định chúng sẽ chọn một prefix giống như danh sách có thứ tự. Nếu logic phụ thuộc thứ tự, hãy giữ nguồn dữ liệu ordered.
+For streams with an encounter order, `takeWhile` and `dropWhile` operate on the contiguous prefix of the stream. For unordered streams, you should not assume they will select a prefix the same way as an ordered list. If logic depends on order, keep the data source ordered.
 
-### 3.3. Private method trong interface
+### 3.3. Private Methods in Interfaces
 
-Java 9 cho phép interface có private instance method và private static method. Chúng giúp các default method hoặc static method chia sẻ logic nội bộ mà không biến helper thành API công khai.
+Java 9 allows interfaces to have private instance methods and private static methods. They help default methods or static methods share internal logic without turning helpers into public API.
 
 ~~~java
 interface NameFormatter {
@@ -148,11 +148,11 @@ interface NameFormatter {
 }
 ~~~
 
-Lớp triển khai chỉ gọi format. Nó không thể gọi trực tiếp normalize vì đây là private method của interface. Cách này phù hợp khi có nhiều default method cần dùng chung một đoạn xử lý.
+Implementing classes only call `format`. They cannot call `normalize` directly because it is a private method of the interface. This approach fits well when multiple default methods need to share a piece of processing logic.
 
-### 3.4. Try-with-resources với biến effectively final
+### 3.4. Try-with-resources with Effectively Final Variables
 
-Từ Java 9, một biến resource đã được khai báo trước đó có thể được dùng trực tiếp trong try-with-resources nếu biến đó là final hoặc effectively final:
+Starting in Java 9, a previously declared resource variable can be used directly in try-with-resources if that variable is `final` or effectively final:
 
 ~~~java
 BufferedReader reader = Files.newBufferedReader(path);
@@ -163,13 +163,13 @@ try (reader) {
 }
 ~~~
 
-Biến reader không bị gán lại sau khi khởi tạo. Khi thoát khỏi khối try, Java tự đóng resource, kể cả khi có exception. Nếu cần quản lý nhiều resource, có thể liệt kê chúng trong cùng dấu ngoặc của try-with-resources.
+The `reader` variable is not reassigned after initialization. When exiting the `try` block, Java closes the resource automatically, even if an exception occurs. If multiple resources need to be managed, they can be listed inside the same parentheses of try-with-resources.
 
-Cải tiến này giúp code ngắn hơn khi resource đã được tạo ở một bước chuẩn bị trước đó.
+This improvement makes code shorter when the resource has already been created in a prior preparation step.
 
 ### 3.5. InputStream.transferTo
 
-InputStream.transferTo(OutputStream) sao chép dữ liệu từ stream nguồn sang stream đích cho đến EOF và trả về số byte đã chuyển:
+`InputStream.transferTo(OutputStream)` copies data from the source stream to the destination stream until EOF and returns the number of bytes transferred:
 
 ~~~java
 try (InputStream input = Files.newInputStream(sourcePath);
@@ -179,15 +179,15 @@ try (InputStream input = Files.newInputStream(sourcePath);
 }
 ~~~
 
-Phương thức này không tự đóng input hoặc output. Vì vậy, ứng dụng vẫn cần quản lý vòng đời stream bằng try-with-resources hoặc cơ chế quản lý resource phù hợp.
+This method does not automatically close `input` or `output`. Therefore, the application still needs to manage stream lifecycles with try-with-resources or an appropriate resource management mechanism.
 
-Dùng transferTo khi cần chuyển toàn bộ nội dung giữa hai stream. Nếu cần giới hạn số byte, biến đổi nội dung hoặc xử lý theo từng record, hãy dùng vòng lặp đọc/ghi phù hợp với yêu cầu.
+Use `transferTo` when you need to transfer the entire contents between two streams. If you need to limit the number of bytes, transform content, or process record by record, use a read/write loop suited to your requirements.
 
-## 4. Process API và concurrency
+## 4. Process API and Concurrency
 
 ### 4.1. ProcessHandle
 
-ProcessHandle cung cấp API chuẩn để lấy thông tin và quản lý tiến trình của hệ điều hành. Có thể truy cập tiến trình hiện tại, PID, trạng thái sống, tiến trình cha, tiến trình con và các tiến trình descendants.
+`ProcessHandle` provides a standard API to retrieve information about and manage operating system processes. You can access the current process, PID, alive status, parent process, child processes, and descendant processes.
 
 ~~~java
 ProcessHandle current = ProcessHandle.current();
@@ -200,19 +200,19 @@ current.info().command().ifPresent(
 );
 ~~~
 
-PID và command phụ thuộc môi trường nên không có stdout cố định. Các trường trong ProcessHandle.Info được trả về dưới dạng Optional vì hệ điều hành có thể không cung cấp đầy đủ thông tin.
+The PID and command depend on the environment, so there is no fixed stdout. Fields in `ProcessHandle.Info` are returned as `Optional` because the operating system may not provide complete information.
 
-Khi khởi chạy tiến trình con bằng ProcessBuilder, có thể lấy ProcessHandle từ Process.handle(), theo dõi tiến trình và đăng ký callback với onExit(). Cần xử lý trường hợp tiến trình kết thúc trước khi ứng dụng kịp đọc thông tin; trạng thái tiến trình có thể thay đổi giữa hai lần kiểm tra.
+When launching a child process with `ProcessBuilder`, you can obtain a `ProcessHandle` from `Process.handle()`, monitor the process, and register a callback with `onExit()`. You must handle the case where the process terminates before the application can read its information; process state can change between two checks.
 
-### 4.2. CompletableFuture có timeout
+### 4.2. CompletableFuture with Timeouts
 
-Java 9 bổ sung các phương thức hữu ích cho CompletableFuture:
+Java 9 adds useful methods to `CompletableFuture`:
 
-- orTimeout đặt kết quả thành exceptional completion với TimeoutException nếu tương lai chưa hoàn tất trước thời hạn.
-- completeOnTimeout hoàn tất tương lai bằng một giá trị dự phòng nếu quá thời hạn.
-- delayedExecutor tạo Executor trì hoãn việc thực thi task.
+- orTimeout completes the future exceptionally with TimeoutException if the future has not completed before the deadline.
+- completeOnTimeout completes the future with a fallback value if the deadline expires.
+- delayedExecutor creates an Executor that delays task execution.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> response = new CompletableFuture<>();
@@ -230,21 +230,21 @@ Output:
 fallback
 ~~~
 
-Timeout trên CompletableFuture không tự động bảo đảm thao tác I/O hoặc công việc bên dưới đã bị hủy. Nếu cần hủy HTTP request, truy vấn database hoặc tiến trình con, phải kết nối timeout với cơ chế cancellation của chính thao tác đó.
+A timeout on `CompletableFuture` does not automatically guarantee that the underlying I/O operation or work has been cancelled. If you need to cancel an HTTP request, database query, or child process, you must wire the timeout to the cancellation mechanism of that operation itself.
 
-### 4.3. Flow API và backpressure
+### 4.3. Flow API and Backpressure
 
-Java 9 đưa Flow vào JDK với các interface Publisher, Subscriber, Subscription và Processor. Đây là bộ hợp đồng cho luồng dữ liệu bất đồng bộ có backpressure.
+Java 9 brings `Flow` into the JDK with the `Publisher`, `Subscriber`, `Subscription`, and `Processor` interfaces. This is a set of contracts for asynchronous data streams with backpressure.
 
-Subscriber đăng ký với Publisher, nhận Subscription và yêu cầu số phần tử có thể xử lý thông qua request(n). Publisher chỉ nên phát dữ liệu trong giới hạn nhu cầu đã được yêu cầu. Subscriber có thể hủy subscription khi không còn cần dữ liệu.
+A `Subscriber` registers with a `Publisher`, receives a `Subscription`, and requests the number of items it can process via `request(n)`. The `Publisher` should emit data only within the requested demand limit. The `Subscriber` can cancel the subscription when it no longer needs data.
 
-Flow hữu ích khi xây dựng thành phần reactive tương thích với Reactive Streams. Trong ứng dụng thực tế, nhiều dự án sử dụng thư viện như Reactor hoặc RxJava để có thêm operator và tích hợp hệ sinh thái. Khi tích hợp, hãy kiểm tra đúng phiên bản và adapter; không tạo hai hệ thống điều khiển backpressure độc lập trên cùng một luồng dữ liệu.
+`Flow` is useful when building reactive components compatible with Reactive Streams. In real-world applications, many projects use libraries such as Reactor or RxJava for additional operators and ecosystem integration. When integrating, verify the exact versions and adapters; do not create two independent backpressure control systems on the same data stream.
 
-## 5. API nền tảng phục vụ chẩn đoán và thư viện
+## 5. Foundational APIs for Diagnostics and Libraries
 
 ### 5.1. StackWalker
 
-StackWalker cung cấp cách duyệt call stack hiện tại theo hướng lazy. Nó hữu ích khi cần xác định caller, thu thập một số frame hoặc lọc frame của reflection mà không cần tạo toàn bộ stack trace.
+`StackWalker` provides a lazy way to traverse the current call stack. It is useful when you need to identify the caller, collect a few frames, or filter reflection frames without generating a full stack trace.
 
 ~~~java
 String caller = StackWalker.getInstance().walk(frames ->
@@ -255,17 +255,17 @@ String caller = StackWalker.getInstance().walk(frames ->
 );
 ~~~
 
-Chỉ dùng khi thông tin call stack thực sự cần thiết cho chẩn đoán hoặc framework. Không nên dùng việc đọc stack để thay thế thiết kế API, truyền context tường minh hoặc cơ chế tracing.
+Use it only when call stack information is genuinely needed for diagnostics or frameworks. Do not use stack inspection as a substitute for API design, explicit context passing, or tracing mechanisms.
 
 ### 5.2. VarHandle
 
-VarHandle cung cấp cách truy cập có kiểu vào field, phần tử array hoặc biến tĩnh với các memory ordering và atomic operation được chỉ định. Nó là nền tảng cho một số cấu trúc concurrency trong JDK và thư viện hiệu năng cao.
+`VarHandle` provides typed access to fields, array elements, or static variables with specified memory orderings and atomic operations. It is the foundation for several concurrency constructs in the JDK and high-performance libraries.
 
-Trong code nghiệp vụ thông thường, AtomicInteger, AtomicReference, volatile, synchronized hoặc Lock thường dễ đọc và dễ kiểm tra hơn. Chỉ dùng VarHandle khi cần kiểm soát memory semantics ở mức thấp và có hiểu biết về Java Memory Model.
+In regular business code, `AtomicInteger`, `AtomicReference`, `volatile`, `synchronized`, or `Lock` are usually easier to read and verify. Use `VarHandle` only when low-level memory semantics control is required and you understand the Java Memory Model.
 
 ### 5.3. System.Logger
 
-System.Logger là logging API tiêu chuẩn trong JDK. Nó cho phép thư viện hoặc ứng dụng phát log mà không phải phụ thuộc trực tiếp vào một logging backend cụ thể:
+`System.Logger` is the standard logging API in the JDK. It allows a library or application to emit logs without depending directly on a specific logging backend:
 
 ~~~java
 private static final System.Logger LOG =
@@ -276,19 +276,19 @@ void start() {
 }
 ~~~
 
-JDK có logger provider mặc định và có thể tích hợp provider phù hợp. Với ứng dụng cần cấu hình tập trung, structured logging, correlation ID hoặc nhiều appender, vẫn nên chọn logging framework phù hợp với kiến trúc dự án.
+The JDK has a default logger provider and can integrate an appropriate provider. For applications needing centralized configuration, structured logging, correlation IDs, or multiple appenders, still choose a logging framework suited to the project architecture.
 
-## 6. Công cụ JDK 9 vẫn hữu ích
+## 6. JDK 9 Tools That Remain Useful
 
 ### 6.1. JShell
 
-JShell là môi trường REPL đi kèm JDK, cho phép thử biểu thức, câu lệnh và API nhanh mà không cần tạo một dự án hoàn chỉnh:
+JShell is the REPL environment bundled with the JDK, allowing you to quickly test expressions, statements, and APIs without creating a full project:
 
 ~~~bash
 jshell
 ~~~
 
-Ví dụ trong JShell:
+Example in JShell:
 
 ~~~java
 jshell> List<String> roles = List.of("ADMIN", "EDITOR");
@@ -296,33 +296,33 @@ jshell> roles.size()
 $2 ==> 2
 ~~~
 
-JShell hữu ích để kiểm tra nhanh API, thử xử lý dữ liệu hoặc giải thích ví dụ nhỏ. Mã đã ổn định vẫn nên được chuyển vào source file, build và test theo quy trình của dự án.
+JShell is useful for quickly checking APIs, testing data processing, or explaining small examples. Stabilized code should still be moved into source files, built, and tested according to the project's workflow.
 
-### 6.2. jdeps và jlink
+### 6.2. jdeps and jlink
 
-jdeps phân tích dependency ở mức class hoặc module. Công cụ này giúp phát hiện module JDK mà ứng dụng cần, kiểm tra phụ thuộc và chuẩn bị cho việc tạo runtime image.
+`jdeps` analyzes dependencies at the class or module level. This tool helps discover the JDK modules an application needs, inspect dependencies, and prepare for creating a runtime image.
 
 ~~~bash
 jdeps --print-module-deps --module-path lib app.jar
 ~~~
 
-Cần cung cấp classpath hoặc module path đầy đủ nếu ứng dụng phụ thuộc thư viện bên ngoài. Nếu thiếu dependency, kết quả phân tích có thể không đầy đủ.
+You must provide the full classpath or module path if the application depends on external libraries. If dependencies are missing, analysis results may be incomplete.
 
-jlink tạo runtime image tùy chỉnh từ các module đã chọn:
+`jlink` creates a custom runtime image from selected modules:
 
 ~~~bash
 jlink --module-path "$JAVA_HOME/jmods:mods" --add-modules com.acme.orders --strip-debug --no-header-files --no-man-pages --output build/runtime
 ~~~
 
-Ví dụ giả định ứng dụng đã được đóng gói thành named module com.acme.orders và mọi module phụ thuộc đều có trên module path. Trên Windows, dùng dấu chấm phẩy để phân tách các đường dẫn.
+This example assumes the application has been packaged as a named module `com.acme.orders` and all dependent modules are on the module path. On Windows, use a semicolon to separate paths.
 
-jlink giúp giảm kích thước runtime và kiểm soát các module JDK được đóng gói. Nó không tự đóng gói mọi thư viện bên thứ ba, file cấu hình hoặc tài nguyên ứng dụng. Các dependency ngoài JDK vẫn phải được đóng gói và triển khai theo cách phù hợp.
+`jlink` helps reduce runtime size and control which JDK modules are packaged. It does not automatically package every third-party library, configuration file, or application resource. Non-JDK dependencies must still be packaged and deployed appropriately.
 
 ### 6.3. Multi-Release JAR
 
-Multi-Release JAR cho phép một thư viện phân phối nhiều phiên bản implementation trong cùng một JAR. JVM chọn class trong thư mục phiên bản cao nhất không vượt quá phiên bản runtime đang chạy.
+Multi-Release JAR allows a library to distribute multiple implementation versions in the same JAR. The JVM selects classes from the highest version directory that does not exceed the running runtime version.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 example-library.jar
@@ -336,59 +336,59 @@ example-library.jar
       Codec.class
 ~~~
 
-Manifest phải có thuộc tính:
+The manifest must have the attribute:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-Class ở gốc JAR là implementation nền, tương thích với Java release thấp nhất mà thư viện hỗ trợ. Class trong META-INF/versions/17 có thể dùng API Java 17 để tối ưu cho runtime mới hơn. Runtime cũ hơn sẽ dùng class nền.
+Classes at the root of the JAR are the base implementation, compatible with the lowest Java release the library supports. Classes in `META-INF/versions/17` can use Java 17 APIs to optimize for newer runtimes. Older runtimes will use the base classes.
 
-Tính năng này phù hợp với tác giả thư viện cần hỗ trợ nhiều runtime trong một artifact. Cần kiểm tra bytecode, API và test trên từng runtime; đừng để implementation phiên bản cao làm thay đổi contract công khai của thư viện.
+This feature suits library authors who need to support multiple runtimes in a single artifact. Verify bytecode, APIs, and tests on each runtime; do not let a higher-version implementation change the library's public contract.
 
-## 7. Logging JVM và garbage collector
+## 7. JVM Logging and Garbage Collector
 
 ### 7.1. Unified JVM Logging
 
-Java 9 giới thiệu unified logging với tùy chọn -Xlog. Cách này vẫn là giao diện chuẩn để thu thập log từ JVM, bao gồm GC, class loading, module, safepoint và nhiều thành phần khác.
+Java 9 introduced unified logging with the `-Xlog` option. This remains the standard interface for collecting logs from the JVM, including GC, class loading, modules, safepoints, and many other components.
 
-Ví dụ bật log GC và safepoint ra standard output:
+Example enabling GC and safepoint logs to standard output:
 
 ~~~bash
 java -Xlog:gc*,safepoint=info:stdout:time,uptime,level,tags -jar app.jar
 ~~~
 
-Có thể chọn tag, level, output và decorator theo nhu cầu vận hành. Trong production, cần kiểm soát dung lượng log, vị trí lưu, rotation và quyền truy cập. Không bật mọi tag ở mức chi tiết cao trong thời gian dài nếu chưa đánh giá tác động và dung lượng.
+You can choose tags, levels, output, and decorators based on operational needs. In production, control log volume, storage location, rotation, and access permissions. Do not enable all tags at high detail levels for extended periods without evaluating impact and disk usage.
 
 ### 7.2. G1 Garbage Collector
 
-Java 9 đặt G1 làm collector mặc định cho cấu hình server-class. G1 vẫn là lựa chọn phổ biến trong các JDK hiện đại, nhưng collector thực tế còn phụ thuộc vào JDK distribution, kiến trúc, heap và cấu hình JVM.
+Java 9 made G1 the default collector for server-class configurations. G1 remains a popular choice in modern JDKs, though the actual collector depends on the JDK distribution, architecture, heap, and JVM configuration.
 
-Có thể xem thông tin khởi tạo GC bằng:
+You can view GC initialization info with:
 
 ~~~bash
 java -Xlog:gc+init=info -version
 ~~~
 
-Không nên sao chép bộ cờ GC từ một máy chủ khác mà không đo đạc. Hãy quan sát allocation rate, pause time, heap occupancy, throughput và đặc điểm workload trước khi thay đổi collector hoặc tuning. Các lựa chọn GC hiện đại khác có thể phù hợp hơn với yêu cầu latency hoặc throughput cụ thể.
+Do not copy GC flags from another server without measuring. Observe allocation rate, pause time, heap occupancy, throughput, and workload characteristics before changing the collector or tuning. Other modern GC options may better fit specific latency or throughput requirements.
 
-## 8. Kiểm soát mức Java khi build
+## 8. Controlling Java Level During Builds
 
-Một nền tảng quan trọng khác được giới thiệu cùng JDK 9 là tùy chọn javac --release. Nó giới hạn đồng thời cú pháp ngôn ngữ, API nền tảng và định dạng bytecode theo release mục tiêu.
+Another important foundation introduced with JDK 9 is the `javac --release` option. It simultaneously constrains language syntax, platform APIs, and bytecode format to the target release.
 
-Ví dụ biên dịch bằng JDK mới nhưng giữ tương thích Java 17:
+Example compiling with a newer JDK while keeping Java 17 compatibility:
 
 ~~~bash
 javac --release 17 -d out src/main/java/com/acme/App.java
 ~~~
 
-Thư mục out phải tồn tại trước khi chạy lệnh. Có thể tạo bằng mkdir out trên shell Unix hoặc New-Item -ItemType Directory out trên PowerShell.
+The `out` directory must exist before running the command. You can create it with `mkdir out` on a Unix shell or `New-Item -ItemType Directory out` on PowerShell.
 
-Nếu chỉ đặt source và target, compiler có thể vẫn nhìn thấy API mới của JDK đang chạy. Mã nguồn vì vậy có thể biên dịch thành công nhưng gọi API không tồn tại trên runtime thấp hơn. --release tránh được phần lớn lỗi tương thích API nền tảng này.
+If you only set `source` and `target`, the compiler may still see newer APIs from the running JDK. Source code could therefore compile successfully yet call APIs that do not exist on an older runtime. `--release` prevents most of these platform API compatibility errors.
 
 ### 8.1. Maven
 
-Với Maven Compiler Plugin phiên bản hỗ trợ thuộc tính release, cấu hình mức Java trong pom.xml:
+With a Maven Compiler Plugin version that supports the `release` property, configure the Java level in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -396,11 +396,11 @@ Với Maven Compiler Plugin phiên bản hỗ trợ thuộc tính release, cấu
 </properties>
 ~~~
 
-Hãy pin phiên bản Maven Compiler Plugin và Maven Wrapper trong dự án để build ổn định giữa máy cá nhân và CI. Release mục tiêu cần trùng với mức thấp nhất mà sản phẩm cam kết hỗ trợ.
+Pin the Maven Compiler Plugin version and Maven Wrapper in the project so builds stay consistent between personal machines and CI. The target release should match the lowest version the product commits to supporting.
 
 ### 8.2. Gradle
 
-Với Gradle Kotlin DSL, có thể khai báo Java toolchain và release:
+With Gradle Kotlin DSL, you can declare the Java toolchain and release:
 
 ~~~kotlin
 java {
@@ -414,25 +414,25 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ví dụ này dùng JDK 21 để biên dịch nhưng chỉ cho phép cú pháp, API nền tảng và bytecode Java 17. Toolchain điều khiển JDK mà task sử dụng; options.release xác định mức tương thích của mã nguồn đầu ra.
+This example uses JDK 21 to compile but allows only Java 17 syntax, platform APIs, and bytecode. The toolchain controls the JDK used by the task; `options.release` determines the compatibility level of the output bytecode.
 
-JDK chạy Gradle Daemon vẫn là một vấn đề riêng. Phiên bản Gradle Wrapper phải tương thích với JDK chạy build. Kiểm tra bằng ./gradlew --version và log toolchain khi có khác biệt giữa máy cá nhân và CI.
+The JDK running the Gradle Daemon is a separate concern. The Gradle Wrapper version must be compatible with the JDK running the build. Check with `./gradlew --version` and toolchain logs when there are differences between local machines and CI.
 
-### 8.3. Build và test trên runtime được hỗ trợ
+### 8.3. Building and Testing on Supported Runtimes
 
---release không chứng minh rằng mọi thư viện bên thứ ba, native library hoặc framework đều chạy được trên runtime mục tiêu. CI vẫn cần kiểm tra:
+`--release` does not prove that every third-party library, native library, or framework will run on the target runtime. CI still needs to verify:
 
-1. Biên dịch bằng JDK/toolchain đã được dự án phê duyệt.
-2. Chạy unit test trên runtime thấp nhất mà sản phẩm hỗ trợ.
-3. Chạy integration test trên các runtime nằm trong support matrix.
-4. Kiểm tra JAR/container image thực tế và JDK bên trong môi trường triển khai.
-5. Ghi nhận JDK distribution, patch version, build tool và ngày kiểm tra.
+1. Compiling with the project-approved JDK/toolchain.
+2. Running unit tests on the lowest runtime the product supports.
+3. Running integration tests on the runtimes in the support matrix.
+4. Checking the actual JAR/container image and the JDK inside the deployment environment.
+5. Recording the JDK distribution, patch version, build tool, and verification date.
 
-Nên dùng Maven Wrapper hoặc Gradle Wrapper đã được commit, pin plugin và dependency quan trọng, đồng thời cập nhật JDK patch theo chính sách bảo mật của tổ chức.
+Use a committed Maven Wrapper or Gradle Wrapper, pin critical plugins and dependencies, and update JDK patches according to your organization's security policy.
 
-## 9. Ví dụ chạy tổng hợp
+## 9. Complete Runnable Example
 
-Lưu chương trình sau vào file Java9FoundationsDemo.java. Ví dụ kết hợp các API Java 9 vẫn dùng được trên JDK hiện đại: collection factory, private interface method, Stream.takeWhile, Optional.stream, InputStream.transferTo, CompletableFuture timeout và ProcessHandle.
+Save the following program to `Java9FoundationsDemo.java`. The example combines Java 9 APIs that still work on modern JDKs: collection factories, private interface methods, `Stream.takeWhile`, `Optional.stream`, `InputStream.transferTo`, `CompletableFuture` timeouts, and `ProcessHandle`.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -502,7 +502,7 @@ public class Java9FoundationsDemo implements Labeler {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 Java9FoundationsDemo.java
@@ -522,34 +522,34 @@ timeout=fallback
 processAlive=true
 ~~~
 
-Chương trình không phụ thuộc vào network hoặc tiến trình bên ngoài. Timeout được hoàn tất bằng giá trị fallback trước khi join trả về. PID không được in ra vì PID thay đổi theo lần chạy và môi trường.
+The program does not depend on the network or external processes. The timeout completes with the fallback value before `join` returns. The PID is not printed because PIDs vary across runs and environments.
 
-## 10. Lưu ý khi đọc tài liệu Java 9 cũ
+## 10. Notes When Reading Legacy Java 9 Documentation
 
-Khi tra cứu tài liệu hoặc ví dụ từ thời Java 9, hãy xác định trạng thái của API trước khi áp dụng:
+When looking up documentation or examples from the Java 9 era, determine the status of an API before applying it:
 
-- Phân biệt API đã được chuẩn hóa với API từng ở trạng thái incubator hoặc preview. Chỉ dùng API ổn định có trong JDK mục tiêu.
-- HTTP Client từng xuất hiện dưới dạng incubator trong Java 9. API ổn định hiện nay là java.net.http, được chuẩn hóa từ Java 11; dự án hiện đại nên dùng API chuẩn này.
-- Kiểm tra module, class và tùy chọn JVM theo đúng JDK đang triển khai. Không giả định mọi ví dụ Java 9 vẫn có mặt hoặc hoạt động giống nhau trong mọi bản JDK hiện đại.
-- Không copy cờ JVM, dependency hoặc plugin từ một bài viết cũ nếu chưa kiểm tra trạng thái hỗ trợ và tác động của chúng.
+- Distinguish standardized APIs from APIs that were in incubator or preview state. Only use stable APIs present in the target JDK.
+- HTTP Client appeared as an incubator in Java 9. The current standard API is `java.net.http`, standardized in Java 11; modern projects should use this standard API.
+- Verify modules, classes, and JVM options against the exact JDK being deployed. Do not assume every Java 9 example still exists or behaves identically in all modern JDK releases.
+- Do not copy JVM flags, dependencies, or plugins from an old article without checking their support status and impact.
 
-Mục tiêu là giữ lại các API và công cụ Java 9 vẫn được duy trì, đồng thời dùng phiên bản JDK, build tool và thư viện đang được hỗ trợ.
+The goal is to retain Java 9 APIs and tools that are still maintained, while using supported JDK, build tool, and library versions.
 
-## 11. Checklist áp dụng
+## 11. Adoption Checklist
 
-- [ ] Xác định JDK distribution và các runtime mà sản phẩm hỗ trợ.
-- [ ] Chọn classpath hoặc JPMS dựa trên yêu cầu thật của ứng dụng.
-- [ ] Dùng List.of, Set.of, Map.of khi cần collection không sửa đổi được.
-- [ ] Dùng Optional.stream và các thao tác Stream khi chúng làm rõ logic xử lý dữ liệu.
-- [ ] Dùng ProcessHandle và CompletableFuture timeout cho quản lý tiến trình/tác vụ bất đồng bộ khi phù hợp.
-- [ ] Quản lý stream và resource bằng try-with-resources.
-- [ ] Dùng jdeps/jlink khi cần phân tích module hoặc tạo runtime image.
-- [ ] Dùng -Xlog để chẩn đoán JVM và GC.
-- [ ] Khai báo --release trong Maven hoặc Gradle để cố định mức API/bytecode.
-- [ ] Chạy CI trên các runtime trong support matrix và kiểm tra artifact thực tế.
-- [ ] Loại bỏ ví dụ dựa trên API incubator, preview hoặc đã bị loại khỏi JDK mục tiêu.
+- [ ] Identify the JDK distribution and runtimes the product supports.
+- [ ] Choose classpath or JPMS based on actual application requirements.
+- [ ] Use `List.of`, `Set.of`, `Map.of` when unmodifiable collections are needed.
+- [ ] Use `Optional.stream` and Stream operations when they clarify data processing logic.
+- [ ] Use `ProcessHandle` and `CompletableFuture` timeouts for process/asynchronous task management where appropriate.
+- [ ] Manage streams and resources with try-with-resources.
+- [ ] Use `jdeps`/`jlink` when module analysis or runtime image creation is needed.
+- [ ] Use `-Xlog` for JVM and GC diagnostics.
+- [ ] Declare `--release` in Maven or Gradle to lock the API/bytecode level.
+- [ ] Run CI on runtimes in the support matrix and verify the actual artifacts.
+- [ ] Remove examples based on incubator, preview, or removed APIs from the target JDK.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Platform Module System — JEP 261](https://openjdk.org/jeps/261)
 - [Collection Factory Methods — JEP 269](https://openjdk.org/jeps/269)

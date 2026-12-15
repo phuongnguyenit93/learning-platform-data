@@ -1,47 +1,47 @@
-# Kiểm thử tương thích khi bổ sung hành vi vào interface (Java 8 và JDK hiện đại)
+# Compatibility Testing When Adding Behavior to Interfaces (Java 8 and Modern JDKs)
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Objectives and Problem to Solve
 
-Một interface Java là **hợp đồng công khai** giữa thư viện và code triển khai. Từ Java 8, người thiết kế API có thể bổ sung **default method** để cung cấp hành vi ngay trong interface, thường giúp các implementation cũ dùng được chức năng mới mà không phải tự viết method. Nhưng tuyên bố “thêm default method là tương thích” chỉ đúng khi bạn **nói rõ tương thích ở mức nào và đã kiểm thử điều gì**.
+A Java interface is a **public contract** between a library and implementing code. Since Java 8, API designers can add **default methods** to provide behavior directly inside an interface, often enabling old implementations to gain new functionality without writing methods themselves. Yet claiming "adding a default method is compatible" is only accurate when you **specify at which level it is compatible and what has been tested**.
 
-Bài học này tập trung trực tiếp vào **kiểm thử tương thích khi bổ sung hành vi vào interface**, không chỉ ôn cú pháp `default`. Bạn sẽ biết cách:
+This lesson focuses directly on **compatibility testing when adding behavior to interfaces**, rather than merely reviewing `default` syntax. You will learn how to:
 
-- Phân biệt **binary compatibility**, **source compatibility** và **behavioral compatibility**.
-- Thiết kế bộ kiểm thử có **bản API v1 và v2**, giữ nguyên binary client cũ rồi thay thư viện mới.
-- Phát hiện xung đột giữa các default method, khác biệt khi class override, và rủi ro `IncompatibleClassChangeError` tại thời điểm gọi.
-- Kiểm tra cả caller cũ, implementation cũ, code dùng lambda/functional interface, và caller mới.
-- Lập bảng bằng chứng và tiêu chí phát hành thay vì chỉ dựa vào một lần `mvn test` hoặc unit test chạy trên một phiên bản.
-- Dùng công cụ và ví dụ **hiện còn áp dụng trên các JDK được duy trì**. Ví dụ chính dùng cú pháp Java 8; có thể chạy trên JDK hiện đại với `javac --release 8` để kiểm tra mức API/source/bytecode mục tiêu.
+- Distinguish **binary compatibility**, **source compatibility**, and **behavioral compatibility**.
+- Design a test suite with **API v1 and v2**, keeping old client binaries untouched while swapping in the new library.
+- Detect conflicts between default methods, differences when classes override, and runtime `IncompatibleClassChangeError` risks at invocation time.
+- Test old callers, old implementations, code using lambdas/functional interfaces, and new callers.
+- Build an evidence table and release criteria instead of relying on a single `mvn test` run or unit tests on one version.
+- Use tools and examples **still applicable on maintained JDKs**. The main examples use Java 8 syntax and can run on modern JDKs with `javac --release 8` to verify target API/source/bytecode levels.
 
-**Nguyên tắc quan trọng:** Tương thích nhị phân không đồng nghĩa “mọi client biên dịch lại được”, cũng không đồng nghĩa “hành vi chạy vẫn giống trước”. Java Language Specification (JLS) Chapter 13 mô tả quy tắc nhị phân; các thay đổi về ngữ nghĩa cần test nghiệp vụ riêng.
+**Key principle:** Binary compatibility does not mean "every client recompiles cleanly," nor does it mean "runtime behavior remains identical." Java Language Specification (JLS) Chapter 13 defines binary rules; semantic changes require separate business tests.
 
-## 2. Ba chiều tương thích phải kiểm riêng
+## 2. Three Dimensions of Compatibility That Must Be Tested Separately
 
-| Chiều | Câu hỏi | Bằng chứng thực tế |
+| Dimension | Question | Concrete evidence |
 | --- | --- | --- |
-| **Binary** | File `.class` của client/implementation cũ còn liên kết, gọi chạy được khi thay API jar mới mà **không biên dịch lại client**? | Giữ class v1, chỉ thay jar API v2, chạy đường gọi cũ và đường gọi có liên quan |
-| **Source** | Toàn bộ **mã nguồn** của client/implementation cũ còn biên dịch được khi dùng API v2? | Clean compile từ nguồn cũ với dependency v2, ghi rõ compiler/release |
-| **Behavioral/contract** | Kết quả, exception, side effect, thứ tự gọi, tính đồng thời và các bất biến nghiệp vụ có còn đúng? | Regression/contract tests, boundary tests, integration tests trước và sau |
+| **Binary** | Do pre-compiled `.class` files of old clients/implementations still link and run when swapping in the new API jar **without recompiling the client**? | Keep v1 classes, swap only the v2 API jar, exercise old and affected call paths |
+| **Source** | Does all **source code** of old clients/implementations still compile when using API v2? | Clean compile from old sources against v2 dependency, noting compiler/release |
+| **Behavioral/contract** | Do results, exceptions, side effects, call ordering, concurrency, and business invariants still hold? | Regression/contract tests, boundary tests, integration tests before and after |
 
-Ví dụ: interface v1 chỉ có `String normalize(String)` abstract; v2 đổi thành default. Binary của class cũ có thể không hỏng, nhưng nếu default v2 dùng một quy tắc trim/normalization khác với implementation cũ, kết quả trên một client thay thế implementation có thể đổi. **Compiler không kiểm được ý nghĩa nghiệp vụ**.
+Example: interface v1 has only abstract `String normalize(String)`; v2 changes it to a default. Old class binaries may not break, yet if the v2 default uses a different trim/normalization rule than an older implementation, results for a client substituting implementations may change. **The compiler cannot verify business semantics.**
 
-Tương tự, thêm một default method thường là một thay đổi **binary-compatible** theo JLS, nhưng có thể dẫn đến **source collision** khi biên dịch lại, hoặc một lời gọi trên binary đã tồn tại ném `IncompatibleClassChangeError` nếu hai default độc lập trở thành ứng viên cạnh tranh. Đây là khác biệt đặc biệt cần đưa vào regression suite.
+Similarly, adding a default method is usually a **binary-compatible** change under the JLS, yet can cause a **source collision** on recompilation, or cause an invocation on an existing binary to throw `IncompatibleClassChangeError` if two independent defaults become competing candidates. This is a specific distinction that belongs in a regression suite.
 
-### Ma trận tối thiểu
+### Minimum Test Matrix
 
-| Client/implementation | Interface/runtime được cung cấp | Mục đích |
+| Client/implementation | Interface/runtime supplied | Purpose |
 | --- | --- | --- |
-| v1 binary, **không rebuild** | API v1 | Baseline đã biết đúng |
-| v1 binary, **không rebuild** | API v2 | Kiểm tra binary compatibility và hành vi cũ |
-| v1 source, **clean rebuild** | API v2 | Kiểm tra source compatibility, overload/override/conflict |
-| v2 source và v2 implementation | API v2 | Kiểm tra tính năng mới, contract mới, ngoại lệ |
-| v2 binary, không rebuild | API v1 | Chỉ khi cam kết hỗ trợ ngược: kiểm tra kỳ vọng thất bại/ràng buộc version |
+| v1 binary, **no rebuild** | API v1 | Known-good baseline |
+| v1 binary, **no rebuild** | API v2 | Verify binary compatibility and old behavior |
+| v1 source, **clean rebuild** | API v2 | Verify source compatibility, overloads/overrides/conflicts |
+| v2 source and v2 implementation | API v2 | Verify new features, new contracts, exceptions |
+| v2 binary, no rebuild | API v1 | Only if downgrade support is promised: verify expected failures/version bounds |
 
-Không chỉ chạy hàng “v2 source + v2 API”. Nếu mọi thứ luôn được build lại cùng nhau, một số lỗi binary trong ứng dụng đã triển khai sẽ không được phát hiện.
+Do not run only the "v2 source + v2 API" row. If everything is always rebuilt together, several binary failures in deployed applications will go undetected.
 
-## 3. Những kiểu thay đổi cần phân loại trước khi test
+## 3. Types of Changes to Classify Before Testing
 
-### 3.1. Thêm default method vào interface
+### 3.1. Adding a Default Method to an Interface
 
 ~~~java
 // API v1:
@@ -49,7 +49,7 @@ public interface MessageFormatter {
     String format(String text);
 }
 
-// API v2 (minh họa phiên bản thay thế, không cùng file với v1):
+// API v2 (illustrative replacement version, not in the same file as v1):
 public interface MessageFormatter {
     String format(String text);
 
@@ -59,11 +59,11 @@ public interface MessageFormatter {
 }
 ~~~
 
-**Lợi ích:** Một implementation cũ đã có `format` thường có thể nhận hành vi `formatTrimmed` từ default khi chạy với API v2 mà không sửa mã. **Rủi ro:** một interface khác được implementation đó triển khai có thể cũng có default cùng chữ ký; phải kiểm tra khả năng phân giải, cả ở source lẫn khi gọi binary cũ.
+**Benefit:** An existing implementation that already provides `format` can typically inherit `formatTrimmed` from the default when running against API v2 without modifying code. **Risk:** another interface implemented by that class might also have a default with the same signature; resolution must be checked at both source level and when invoking old binaries.
 
-**Cảnh báo:** `formatTrimmed(null)` ném `NullPointerException` do `trim()`. Đây là ví dụ hợp đồng rõ ràng, không mặc nhiên “normalize mọi dữ liệu an toàn”. Nếu public API trước đây có chính sách null đặc biệt, test phải xác minh để tránh đổi hành vi âm thầm.
+**Warning:** `formatTrimmed(null)` throws `NullPointerException` due to `trim()`. This illustrates an explicit contract rather than silently "normalizing all data safely." If the public API previously had a specific null policy, tests must verify it to prevent silent behavioral drift.
 
-### 3.2. Thêm abstract method
+### 3.2. Adding an Abstract Method
 
 ~~~java
 // API v1:
@@ -71,22 +71,22 @@ interface Reader {
     String read();
 }
 
-// API v2 (minh họa, không đặt chung file):
+// API v2 (illustrative, do not place in the same file):
 interface Reader {
     String read();
-    String checksum(); // Abstract mới.
+    String checksum(); // New abstract method.
 }
 ~~~
 
-Theo quy tắc binary-compatibility của JLS, thêm abstract method vào interface **không phá liên kết của binary cũ chỉ vì sự tồn tại của method mới**. Nhưng:
+Under JLS binary-compatibility rules, adding an abstract method to an interface **does not break linking of old binaries solely because the new method exists**. However:
 
-- Clean rebuild một **concrete implementation cũ** thiếu `checksum()` sẽ **báo lỗi compile**.
-- Nếu đường gọi mới `checksum()` được thực hiện trên một implementation binary cũ không có implementation phù hợp, có thể xuất hiện `AbstractMethodError` ở runtime.
-- Một interface đã là **functional interface** (một SAM) có thể mất đặc tính SAM nếu bạn thêm abstract method độc lập thứ hai; các lambda/method reference target interface đó không còn biên dịch. Test phải bao gồm cả các client dùng lambda, không chỉ class `implements`.
+- Clean rebuilding an **existing concrete implementation** lacking `checksum()` will **fail to compile**.
+- If a new call path invoking `checksum()` executes on an old binary implementation lacking a matching implementation, `AbstractMethodError` can occur at runtime.
+- An interface that was a **functional interface** (one SAM) can lose its SAM status if you add a second independent abstract method; lambdas/method references targeting that interface will no longer compile. Tests must include lambda-using clients, not just `implements` classes.
 
-Vì vậy, thêm abstract method **không** phải chiến lược mặc định để mở rộng thư viện muốn duy trì source compatibility.
+Therefore, adding an abstract method is **not** a default strategy for extending libraries that aim to preserve source compatibility.
 
-### 3.3. Thêm static method
+### 3.3. Adding a Static Method
 
 ~~~java
 interface TextRules {
@@ -96,9 +96,9 @@ interface TextRules {
 }
 ~~~
 
-Static method của interface được gọi qua `TextRules.isEmpty(...)`; nó **không** được thừa hưởng như instance method của class `implements TextRules`. Việc thêm static method không tự tạo nghĩa vụ implement, nhưng vẫn phải test API lookup/source nếu tên mới gây nhầm lẫn hoặc tương tác với overload trong code thực tế.
+Interface static methods are called via `TextRules.isEmpty(...)`; they are **not** inherited as instance methods by classes that `implements TextRules`. Adding a static method creates no implementation obligation, yet you should still test API lookup/source compilation in case the new name causes confusion or interacts with overloads in real code.
 
-### 3.4. Đổi abstract thành default, hoặc thay đổi default sẵn có
+### 3.4. Converting Abstract to Default, or Changing an Existing Default
 
 ~~~java
 // v1:
@@ -114,20 +114,20 @@ interface Parser {
 }
 ~~~
 
-Một method từ abstract chuyển thành default có thể làm bớt nghĩa vụ implement trong một số implementation, và JLS xem thay đổi này **binary-compatible** theo nghĩa xác định; tuy nhiên vẫn có nguy cơ xung đột default ở invocation. Ngược lại, đổi logic bên trong default đang dùng có thể giữ binary/source compatibility nhưng **đổi hành vi**: quy tắc null, locale, exception, kết quả trả về hoặc side effect. Những rủi ro này chỉ thấy rõ bằng contract test.
+Turning a method from abstract to default can ease implementation obligations for some classes, and the JLS considers this change **binary-compatible** in the defined sense; however, invocation-time default conflicts remain a risk. Conversely, altering the logic inside an existing default can preserve binary/source compatibility while **changing behavior**: null handling, locale, exceptions, return values, or side effects. Such risks only surface via contract tests.
 
-### 3.5. Không đồng nhất với các thay đổi khác
+### 3.5. Do Not Conflate with Other Changes
 
-Xóa method, đổi tên, đổi type của parameter/return, chuyển instance sang static, đổi accessibility, sửa hierarchy hay đổi generic contract là các thay đổi **khác hẳn** việc chỉ thêm một default. Chúng có thể phá source/binary/behavior theo những cách riêng (ví dụ `NoSuchMethodError`, `IllegalAccessError`, `VerifyError`). Không áp dụng nhầm kết luận “adding default is binary compatible” cho các thay đổi đó.
+Deleting methods, renaming, changing parameter/return types, converting instance to static, changing accessibility, modifying hierarchies, or changing generic contracts are **fundamentally different** from simply adding a default. They can break source/binary/behavior in their own ways (e.g., `NoSuchMethodError`, `IllegalAccessError`, `VerifyError`). Do not misapply "adding a default is binary compatible" to those changes.
 
-## 4. Cơ chế chọn default: lớp thắng, nhánh cụ thể hơn thắng, xung đột phải giải quyết
+## 4. Default Selection Mechanics: Class Wins, More Specific Wins, Conflicts Must Be Resolved
 
-Khi có nhiều implementation ứng viên cùng chữ ký, Java tuân theo các quy tắc ngôn ngữ về override và kế thừa:
+When multiple candidate implementations share a signature, Java follows language rules for overriding and inheritance:
 
-1. **Concrete method thích hợp của class/superclass** có ưu tiên so với default method của interface (thường gọi *class wins*).
-2. Một subinterface override method từ superinterface có thể cung cấp implementation **cụ thể hơn**.
-3. Nếu class triển khai **hai interface độc lập** đều có default tương đương mà không có lời giải rõ, clean compilation thường thất bại: cần class **override**.
-4. Hai đường đi tới **cùng một default declaration** qua diamond không nhất thiết tạo xung đột.
+1. **A matching concrete method of a class/superclass** takes priority over an interface default method (commonly called *class wins*).
+2. A subinterface overriding a superinterface method can supply a **more specific** implementation.
+3. If a class implements **two independent interfaces** with override-equivalent defaults and no clear resolution, clean compilation normally fails: the class must **override**.
+4. Two paths reaching **the exact same default declaration** through a diamond do not inherently create a conflict.
 
 ~~~java
 interface Left {
@@ -142,10 +142,10 @@ interface Right {
     }
 }
 
-// Sai khi compile mới vì hai default độc lập:
+// Error on fresh compile due to two independent defaults:
 // class Broken implements Left, Right {}
 
-// Đúng: giải quyết xung đột rõ ràng.
+// Correct: resolve the conflict explicitly.
 class Resolved implements Left, Right {
     @Override
     public String tag() {
@@ -154,63 +154,63 @@ class Resolved implements Left, Right {
 }
 ~~~
 
-**Chú ý với binary cũ:** JLS `13.5.7` giải thích rằng thêm default có thể không làm hỏng việc **link** binary cũ, nhưng một lời gọi có liên quan vẫn có thể ném `IncompatibleClassChangeError` nếu một qualifying interface có hai default thích hợp độc lập. Vì vậy phải test **invoke thực tế**, không chỉ tải class thành công hoặc chạy một test không đi qua method đó.
+**Note for old binaries:** JLS `13.5.7` explains that adding a default may not break **linking** of old binaries, yet a relevant invocation can still throw `IncompatibleClassChangeError` if a qualifying interface has two independent matching defaults. Therefore you must test **actual invocations**, not just class loading or tests that skip that method.
 
-Đừng đoán rằng thứ tự `implements Left, Right` sẽ quyết định implementation; Java không lựa chọn default theo thứ tự khai báo đó. Nếu ứng dụng có nhiều implementation ngoài quyền kiểm soát, hãy bổ sung coverage bằng các adapter/fixture mô phỏng chúng.
+Do not assume the order in `implements Left, Right` decides the implementation; Java does not select defaults by declaration order. If your application has third-party implementations outside your control, add coverage using adapters/fixtures simulating them.
 
-## 5. Thiết kế regression/contract test đúng mục tiêu
+## 5. Designing Targeted Regression/Contract Tests
 
-### 5.1. Chụp hành vi v1 trước khi sửa interface
+### 5.1. Capture v1 Behavior Before Modifying the Interface
 
-Với mỗi API public dự kiến thêm default, ghi lại:
+For each public API slated to receive a default, record:
 
-- Method hiện có, chữ ký JVM có liên quan và các generic bounds;
-- Input hợp lệ, input biên, null nếu hợp đồng cho phép, encoding/locale/timezone nếu có liên quan;
-- Output, kiểu exception, trạng thái side effect, thứ tự và số lần gọi;
-- Các implementation trực tiếp, subclass, lớp kế thừa nhiều interface, adapter, proxy/mock đang được dùng;
-- Target functional interface được dùng bởi lambda hoặc method reference;
-- Tính đồng thời, serialization/ABI hay reflection nếu sản phẩm có phụ thuộc thật.
+- Existing methods, relevant JVM signatures, and generic bounds;
+- Valid inputs, boundary inputs, nulls if allowed by contract, and encoding/locale/timezone if relevant;
+- Outputs, exception types, side-effect states, call ordering, and invocation counts;
+- Direct implementations, subclasses, multi-interface classes, adapters, and proxies/mocks in use;
+- Functional interface targets used by lambdas or method references;
+- Concurrency, serialization/ABI, or reflection if the product genuinely depends on them.
 
-Một test contract nên mô tả **hành vi quan sát được** thay vì chi tiết private hoặc text implementation. Nếu đổi cấu trúc class mà hành vi vẫn đúng, test không nên thất bại chỉ vì tên helper đã đổi.
+A contract test should describe **observable behavior** rather than private details or implementation text. If class internals are refactored while behavior stays valid, tests should not fail solely because a helper name changed.
 
-### 5.2. Bộ test cho default mới
+### 5.2. Test Suite for the New Default
 
-Cho v2 có `formatTrimmed`, tối thiểu cần kiểm:
+For v2 with `formatTrimmed`, verify at minimum:
 
-1. Implementation v1 không override method mới vẫn dùng được default;
-2. Implementation v2 override method mới thật sự được dispatch đến override;
-3. `formatTrimmed` gọi `format` của **đúng instance**, không tạo object thay thế;
-4. Kết quả được giữ đúng cho chuỗi có/không có khoảng trắng, chuỗi rỗng;
-5. Null được xử lý theo **chính sách API** (ném exception hay trả giá trị dự phòng); không tự phỏng đoán;
-6. Exception từ `format` không bị nuốt hoặc biến thành success giả;
-7. Code xử lý đồng thời không bị biến thành unsafe khi default mới gọi thêm stateful operations.
+1. A v1 implementation that does not override the new method still works with the default;
+2. A v2 implementation that overrides the new method actually dispatches to the override;
+3. `formatTrimmed` calls `format` on **the same instance**, without creating a substitute object;
+4. Results remain correct for strings with/without whitespace and empty strings;
+5. Nulls are handled according to **API policy** (throw an exception or return a fallback), never guessed;
+6. Exceptions from `format` are not swallowed or turned into false successes;
+7. Concurrent code does not become unsafe if the new default invokes additional stateful operations.
 
-Nếu API mới chuyển kết quả qua service/DB/network, kiểm cả idempotency, retry, timeout và side effect. Đó là behavioral compatibility, không phải trách nhiệm của compiler.
+If the new API routes results through services/DB/network, also test idempotency, retries, timeouts, and side effects. That is behavioral compatibility, not the compiler's responsibility.
 
-### 5.3. Bộ test riêng cho inheritance/override
+### 5.3. Dedicated Suite for Inheritance/Overriding
 
-Một interface có thể được nhiều kiểu sử dụng; test các hình dạng sau:
+An interface can be used in multiple shapes; test the following fixtures:
 
-| Fixture | Cần xác minh |
+| Fixture | What to verify |
 | --- | --- |
-| Concrete class trực tiếp `implements` một interface | Kế thừa default mới, không bắt buộc implement |
-| Concrete class có method cùng chữ ký | Class method/override được chọn; kết quả đúng |
-| Subinterface override default | Implementation lấy bản chuyên biệt; không gọi nhầm bản cha |
-| Một class implement hai interface độc lập có default trùng | Compile-time conflict hoặc override tường minh |
-| Diamond đi đến cùng default khai báo ở gốc | Không đánh đồng với hai default độc lập |
-| Lambda gán cho `@FunctionalInterface` | Bổ sung default không làm thay đổi SAM; bổ sung abstract độc lập có thể phá |
-| Implementation chỉ có binary v1 | Chạy được khi cung cấp API v2, không phụ thuộc rebuild |
-| Runtime classpath khác với compile classpath | Test phát hiện nhầm jar/duplicate class, `NoSuchMethodError` và lỗi invoke khi có |
+| Concrete class directly `implements` one interface | Inherits new default without mandatory implementation |
+| Concrete class already having a matching method | Class method/override is selected; output is accurate |
+| Subinterface overriding default | Uses specialized implementation; does not accidentally call parent |
+| Class implementing two independent interfaces with colliding defaults | Compile-time conflict or explicit override |
+| Diamond reaching the same root default declaration | Not conflated with two independent defaults |
+| Lambda assigned to `@FunctionalInterface` | Adding default leaves SAM intact; adding independent abstract breaks it |
+| Binary-only v1 implementation | Runs when v2 API is supplied, without rebuilding |
+| Runtime classpath differing from compile classpath | Detects mismatched jars/duplicate classes, `NoSuchMethodError`, and invocation errors if present |
 
-### 5.4. Phân biệt test âm và test dương
+### 5.4. Distinguishing Negative and Positive Tests
 
-Test **dương** dùng source hợp lệ và kỳ vọng compile/run thành công. Test **âm** dùng fixture có chủ đích không hợp lệ và kỳ vọng compiler báo lỗi, chẳng hạn class không override hai default độc lập. Đừng trộn cả hai vào một source file rồi khiến CI luôn fail mà không nói đó là test âm.
+**Positive** tests use valid source and expect compilation/execution to succeed. **Negative** tests use intentionally invalid fixtures and expect the compiler to reject them, such as a class failing to override two independent defaults. Do not mix both into a single source file and cause CI to fail continuously without labeling it a negative test.
 
-Một test âm đáng tin nên kiểm **exit code khác 0**, không phụ thuộc cứng vào câu chữ lỗi compiler từng phiên bản hay locale. Với runtime error, kiểm kiểu exception và tình huống tạo ra lỗi, không chỉ tìm một chuỗi stack trace.
+A reliable negative test should assert a **non-zero exit code**, without hardcoding compiler error wording across versions or locales. For runtime failures, check the exception type and triggering scenario rather than matching a stack-trace string.
 
-## 6. Ví dụ chạy độc lập: kiểm tra hành vi kế thừa/override/giải quyết xung đột
+## 6. Standalone Runnable Example: Verifying Inheritance, Overriding, and Conflict Resolution
 
-Để không phụ thuộc Maven, Gradle hay framework test, tạo file **`InterfaceEvolutionChecks.java`** (UTF-8). Mã chạy trên một JDK hiện đại và chỉ dùng tính năng Java 8:
+To avoid depending on Maven, Gradle, or test frameworks, create **`InterfaceEvolutionChecks.java`** (UTF-8). The code runs on a modern JDK and uses only Java 8 features:
 
 ~~~java
 import java.util.ArrayList;
@@ -321,14 +321,14 @@ public class InterfaceEvolutionChecks {
 }
 ~~~
 
-Biên dịch trên một JDK được bảo trì, có hỗ trợ target 8:
+Compile on a maintained JDK supporting target 8:
 
 ~~~text
 javac --release 8 -encoding UTF-8 InterfaceEvolutionChecks.java
 java InterfaceEvolutionChecks
 ~~~
 
-**Stdout chính xác (6 dòng):**
+**Exact stdout (6 lines):**
 
 ~~~text
 inherited: [A]
@@ -339,22 +339,22 @@ functional: OK/default
 checks: PASS
 ~~~
 
-**Tại sao đúng?**
+**Why is this correct?**
 
-1. `Collector` không override `normalize`/`writeNormalized`, nên thừa hưởng cả hai default: `"  A "` → `"A"`.
-2. `LoudCollector` ghi đè `normalize`: default `writeNormalized` gọi virtual method trên đúng instance `LoudCollector`, do đó `"  b "` → `"B"`.
-3. `Detailed` chuyên biệt hóa default `Named.id` thành `"detail"`.
-4. `Both` phải override `stamp` vì hai default độc lập; dùng `Left.super` và `Right.super` rõ ràng, trả `"LR"`.
-5. `Transformer` vẫn là functional interface vì chỉ `transform` trừu tượng, `kind` là default; lambda hoạt động bình thường.
-6. Các điều kiện `AssertionError` nêu một phần contract. Nếu sai, chương trình không in `checks: PASS`.
+1. `Collector` does not override `normalize`/`writeNormalized`, so it inherits both defaults: `"  A "` → `"A"`.
+2. `LoudCollector` overrides `normalize`: default `writeNormalized` invokes the virtual method on the `LoudCollector` instance itself, so `"  b "` → `"B"`.
+3. `Detailed` specializes default `Named.id` to `"detail"`.
+4. `Both` must override `stamp` because of two independent defaults; it uses `Left.super` and `Right.super` explicitly, returning `"LR"`.
+5. `Transformer` remains a functional interface because only `transform` is abstract and `kind` is default; the lambda works normally.
+6. The `AssertionError` checks assert part of the contract. If violated, the program will not print `checks: PASS`.
 
-Ví dụ này kiểm **behavioral/source** trong một snapshot API. Nó **không thay thế test binary hai phiên bản** ở mục kế tiếp, vì compiler ở đây build mọi kiểu cùng nhau.
+This example tests **behavioral/source** aspects in a single API snapshot. It **does not replace the two-version binary test** in the next section, because the compiler builds all types together here.
 
-## 7. Thực hành quan trọng nhất: test binary v1 với interface v2
+## 7. Most Important Practice: Testing v1 Binaries Against v2 Interfaces
 
-Muốn chứng minh binary compatibility, **giữ nguyên client và implementation v1 đã biên dịch**. Chỉ thay interface jar/class theo v2 rồi chạy. Làm trong thư mục thực hành riêng, không trộn các phiên bản cùng một thư mục output.
+To prove binary compatibility, **keep pre-compiled v1 clients and implementations untouched**. Replace only the interface jar/classes with v2, then run. Work in a separate practice directory so versions never mix in the same output directory.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ~~~text
 compat-lab/
@@ -362,16 +362,16 @@ compat-lab/
     src/sample/Formatter.java
     src/sample/LegacyFormatter.java
     src/sample/Client.java
-    out/                     (tạo bằng javac)
+    out/                     (created by javac)
   v2/
     src/sample/Formatter.java
     src/sample/ClientV2.java
-    out/                     (tạo bằng javac)
+    out/                     (created by javac)
 ~~~
 
-Hai file `Formatter.java` có cùng tên class và package nhưng nằm trong **hai thư mục riêng**; không đưa cả hai source vào cùng lệnh compile.
+Both `Formatter.java` files share the same class and package name yet reside in **separate directories**; never pass both source files to the same compile command.
 
-### 7.2. API và implementation v1
+### 7.2. API and Implementation v1
 
 **`v1/src/sample/Formatter.java`**
 
@@ -409,22 +409,22 @@ public final class Client {
 }
 ~~~
 
-Từ thư mục `compat-lab` (đã tạo các thư mục `src` ở trên):
+From the `compat-lab` directory (with the `src` directories created above):
 
 ~~~text
 javac --release 8 -d v1/out v1/src/sample/Formatter.java v1/src/sample/LegacyFormatter.java v1/src/sample/Client.java
 java -cp v1/out sample.Client
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [A]
 ~~~
 
-Giữ nguyên toàn bộ bytecode `v1/out`; **không chạy lại `javac` để ghi đè các file này** khi test với v2.
+Keep all `v1/out` bytecode untouched; **do not re-run `javac` to overwrite these files** when testing against v2.
 
-### 7.3. API v2 bổ sung default
+### 7.3. API v2 Adding a Default
 
 **`v2/src/sample/Formatter.java`**
 
@@ -453,70 +453,70 @@ public final class ClientV2 {
 }
 ~~~
 
-Compile **chỉ API v2**, không rebuild class `LegacyFormatter` hay `Client` cũ:
+Compile **only API v2**, without rebuilding the old `LegacyFormatter` or `Client` classes:
 
 ~~~text
 javac --release 8 -d v2/out v2/src/sample/Formatter.java
 ~~~
 
-Trên Linux/macOS, dấu phân cách `classpath` là dấu hai chấm `:`; trên Windows là dấu chấm phẩy `;`. Tất cả ví dụ dưới đây dùng Linux/macOS; khi chạy PowerShell/Windows, thay `v2/out:v1/out` bằng `v2/out;v1/out` (nếu cần, đặt toàn bộ giá trị trong dấu nháy).
+On Linux/macOS, the `classpath` separator is a colon `:`; on Windows, it is a semicolon `;`. All examples below use Linux/macOS; when running in PowerShell/Windows, replace `v2/out:v1/out` with `v2/out;v1/out` (quote the entire argument if needed).
 
-**Test 1 — binary client cũ + interface mới:**
+**Test 1 — old binary client + new interface:**
 
 ~~~text
 java -cp v2/out:v1/out sample.Client
 ~~~
 
-Stdout dự kiến:
+Expected stdout:
 
 ~~~text
 [A]
 ~~~
 
-Classloader tìm `sample.Formatter` v2 trước vì `v2/out` đứng trước trong classpath, nhưng vẫn dùng `LegacyFormatter.class` và `Client.class` từ `v1/out`. Kết quả cũ được giữ, cho thấy **lời gọi cũ trong fixture** tương thích trong trường hợp kiểm thử này.
+The classloader locates v2 `sample.Formatter` first because `v2/out` appears earlier on the classpath, while still using `LegacyFormatter.class` and `Client.class` from `v1/out`. The old output is preserved, showing **the old call in this fixture** is compatible in this test case.
 
-**Test 2 — caller mới + implementation binary cũ:**
+**Test 2 — new caller + old binary implementation:**
 
 ~~~text
 javac --release 8 -cp v2/out:v1/out -d v2/out v2/src/sample/ClientV2.java
 java -cp v2/out:v1/out sample.ClientV2
 ~~~
 
-Stdout dự kiến:
+Expected stdout:
 
 ~~~text
 [B]
 ~~~
 
-Ở đây `ClientV2` gọi default `formatTrimmed` trên `LegacyFormatter` binary cũ. Default được kế thừa qua interface v2, gọi lại virtual `format` của implementation cũ, nên `" B "` được trim thành `"B"` và format thành `"[B]"`.
+Here `ClientV2` invokes default `formatTrimmed` on the old binary `LegacyFormatter`. The default is inherited via the v2 interface and dispatches back to the virtual `format` method of the old implementation, so `" B "` is trimmed to `"B"` and formatted as `"[B]"`.
 
-**Quan trọng về phạm vi kết luận:** Hai test trên chỉ chứng minh hành vi **của fixture cụ thể**. Không thể từ đó tuyên bố mọi plugin/client ngoài hệ thống đều an toàn. Cần lặp với các implementation và tổ hợp interface thật trong sản phẩm.
+**Important regarding scope of conclusions:** These two tests only prove behavior **for this specific fixture**. You cannot extrapolate from them that every external plugin/client is safe. Repeat with real implementations and interface combinations in your product.
 
-### 7.4. Chạy kiểm thử với client mới và runtime cũ khi có yêu cầu
+### 7.4. Testing a New Client with an Old Runtime When Required
 
-Nếu `ClientV2` gọi `formatTrimmed` nhưng runtime chỉ chứa interface v1, lời gọi tới method không tồn tại trong runtime API cũ có thể gây `NoSuchMethodError`. Điều này không mâu thuẫn với kết luận “v1 binary chạy với v2 API”: bạn đã đảo chiều tổ hợp phiên bản. Chỉ kiểm nếu ứng dụng thực sự cam kết **client v2 chạy được trên library v1**; thông thường cần dùng dependency version tối thiểu rõ ràng.
+If `ClientV2` calls `formatTrimmed` yet the runtime only contains the v1 interface, invoking a method missing from the old runtime API can throw `NoSuchMethodError`. This does not contradict "v1 binary runs on v2 API": you reversed the version combination. Test this only if your application promises **v2 clients run on v1 libraries**; normally, clear minimum dependency versions should be enforced.
 
-Để test đúng, đặt `ClientV2.class` trong output **riêng** rồi dùng classpath có API v1 trước; không thể giả vờ test runtime v1 khi vô tình vẫn để `Formatter.class` v2 xuất hiện trước trong cùng classpath.
+To test accurately, put `ClientV2.class` in a **separate** output directory and place the v1 API first on the classpath; do not pretend to test a v1 runtime while accidentally leaving v2 `Formatter.class` ahead on the same classpath.
 
-### 7.5. Vì sao phải tách output/classpath?
+### 7.5. Why Must Output/Classpath Be Separated?
 
-Nếu build tool tự động rebuild mọi thứ khi thay interface, hoặc classpath chứa lẫn cả `Formatter.class` v1/v2 mà không kiểm thứ tự, test sẽ không còn trả lời câu hỏi binary compatibility. Trong CI thực tế:
+If a build tool automatically rebuilds everything whenever an interface changes, or the classpath contains both v1 and v2 `Formatter.class` without verifying order, the test stops answering the binary compatibility question. In real CI:
 
-- Xuất bản artifact v1 và lưu checksum/binary test fixtures;
-- Biên dịch client v1 bằng **dependency v1**, giữ nguyên `.class`/jar;
-- Chạy client đó cùng dependency v2, không rebuild client;
-- Trong một job khác, clean compile source cũ bằng dependency v2;
-- Kiểm tra classpath/dependency resolution thực tế, tránh duplicate classes hoặc jar transitive kéo sai version.
+- Publish v1 artifacts and archive checksummed binary test fixtures;
+- Compile v1 clients against **v1 dependencies**, preserving `.class`/jars;
+- Run those clients with v2 dependencies without rebuilding the clients;
+- In a separate job, clean compile old sources against v2 dependencies;
+- Audit actual classpath/dependency resolution to prevent duplicate classes or transitive jars pulling wrong versions.
 
-## 8. Hai ví dụ rủi ro bắt buộc có test âm
+## 8. Two Risk Examples Requiring Negative Tests
 
-### 8.1. Thêm default tạo conflict
+### 8.1. Adding a Default Creates a Conflict
 
-Phiên bản v1:
+Version v1:
 
 ~~~java
 interface Greeter {
-    // Chưa có method hello().
+    // Does not have hello() yet.
 }
 
 interface Badge {
@@ -525,12 +525,12 @@ interface Badge {
     }
 }
 
-// Với v1, class này hợp lệ:
+// Under v1, this class is valid:
 class DualService implements Greeter, Badge {
 }
 ~~~
 
-Phiên bản v2 của `Greeter`:
+Version v2 of `Greeter`:
 
 ~~~java
 interface Greeter {
@@ -539,24 +539,24 @@ interface Greeter {
     }
 }
 
-// Khi clean compile DualService implements Greeter, Badge,
-// hai default độc lập có thể xung đột; phải override tường minh.
+// On clean compile of DualService implements Greeter, Badge,
+// two independent defaults can conflict; an explicit override is required.
 ~~~
 
-Một cách xử lý source conflict:
+One way to resolve the source conflict:
 
 ~~~java
 class DualService implements Greeter, Badge {
     @Override
     public String hello() {
-        return Greeter.super.hello(); // Hoặc lựa chọn nghiệp vụ phù hợp.
+        return Greeter.super.hello(); // Or the appropriate business choice.
     }
 }
 ~~~
 
-Các đoạn trên là **các phiên bản thay thế**, không được ghép cùng một tệp source. Nếu bạn chỉ giữ binary v1 và thay `Greeter` mới, không nhất thiết gặp lỗi ngay khi load class; xung đột có thể bộc lộ **khi gọi method** qua qualifying interface như JLS `13.5.7` mô tả, với `IncompatibleClassChangeError`. Bài test phải thực sự gọi đường liên quan và phân biệt lỗi compile-time với invocation-time.
+The snippets above are **alternative versions** and must not be combined in one source file. If you keep the v1 binary and swap in the new `Greeter`, an error will not necessarily appear right at class loading; the conflict can surface **when invoking the method** through a qualifying interface as described in JLS `13.5.7`, throwing `IncompatibleClassChangeError`. Tests must actually invoke the affected paths and distinguish compile-time errors from invocation-time errors.
 
-### 8.2. Thêm abstract method phá source của implementation cũ
+### 8.2. Adding an Abstract Method Breaks Old Implementation Sources
 
 ~~~java
 // v1:
@@ -567,148 +567,148 @@ interface Job {
 // v2:
 interface Job {
     void run();
-    void cancel(); // Abstract method mới.
+    void cancel(); // New abstract method.
 }
 
-// Class cũ:
+// Old class:
 // class OldJob implements Job {
 //     @Override public void run() { }
 // }
 ~~~
 
-`OldJob` là hợp lệ với v1; nếu clean compile against v2, thiếu `cancel`. Một client chỉ gọi `run` trên binary cũ vẫn có thể chạy với v2, nhưng khi gọi method mới trên instance đó, có nguy cơ `AbstractMethodError`. Nếu `Job` được sử dụng như functional interface, thêm abstract thứ hai còn làm việc gán `Job j = () -> ...` không hợp lệ khi biên dịch với v2.
+`OldJob` is valid under v1; on a clean compile against v2, `cancel` is missing. A client that only calls `run` on an old binary can still run with v2, yet calling the new method on that instance risks `AbstractMethodError`. If `Job` is used as a functional interface, adding a second abstract method also renders assignments like `Job j = () -> ...` invalid when compiling against v2.
 
-**Lựa chọn:** Bổ sung default có semantics hợp lý, tạo một **subinterface** mở rộng contract, hoặc phát hành major version và migration rõ ràng. Không thêm default giả `return null` chỉ để compiler cho qua nếu kết quả đó không đúng nghiệp vụ.
+**Options:** Add a default with sensible semantics, create an extending **subinterface** for the expanded contract, or release a major version with a clear migration path. Do not add a dummy default `return null` just to appease the compiler if that return value is wrong for business logic.
 
-## 9. Tự động hóa trong CI theo lớp bảo đảm
+## 9. Automating CI by Assurance Layer
 
-Một pipeline tối thiểu nên tách thành các job có mục đích rõ:
+A minimal pipeline should separate jobs with clear goals:
 
 ~~~text
 1. baseline-v1:
-   - build API v1 + client/implementation fixtures v1
-   - chạy contract tests trên v1
-   - lưu immutable artifacts (jar/.class) và output mong đợi
+   - build API v1 + v1 client/implementation fixtures
+   - run contract tests on v1
+   - archive immutable artifacts (jar/.class) and expected outputs
 
 2. binary-compat-v2:
    - build API v2
-   - chạy nguyên client/implementation v1 artifacts với API v2
-   - thực thi các method cũ và đường default liên quan
-   - fail nếu linkage/invocation error hoặc hành vi sai
+   - run untouched v1 client/implementation artifacts against API v2
+   - execute old methods and affected default paths
+   - fail on linkage/invocation errors or wrong behavior
 
 3. source-compat-v2:
-   - clean compile từ nguồn v1 với API v2
-   - test compile fixtures: override, đa interface, lambda/SAM
-   - test âm xác nhận conflict thật sự bị compiler từ chối
+   - clean compile v1 sources against API v2
+   - test compile fixtures: overrides, multiple interfaces, lambdas/SAMs
+   - negative tests confirming genuine conflicts are rejected by the compiler
 
 4. behavior-v2:
-   - unit/contract/integration tests trên v2
-   - input biên, null, exception, side effect, concurrency
-   - kiểm tra override và subinterface có hành vi đúng
+   - unit/contract/integration tests on v2
+   - boundary inputs, nulls, exceptions, side effects, concurrency
+   - verify overrides and subinterfaces behave properly
 
 5. packaging-and-release:
-   - kiểm runtime/classpath thực tế, dependency convergence
-   - ghi rõ compatible versions và chính sách triển khai
+   - verify actual runtime/classpath, dependency convergence
+   - document compatible versions and deployment policies
 ~~~
 
-Không cần công cụ đặc biệt để hiểu phương pháp này: `javac`, `java` và các file fixture là đủ chứng minh cả hai chiều cơ bản. Với dự án lớn, chạy job qua Maven/Gradle/JUnit đang được bảo trì để quản lý dependency và báo cáo; đừng phụ thuộc vào build cache làm thay thế kiểm thử **clean rebuild** hoặc kiểm thử **binary cũ chưa rebuild**.
+No special tools are required to understand this methodology: `javac`, `java`, and fixture files are enough to prove both primary dimensions. For large projects, run jobs via maintained Maven/Gradle/JUnit setups to manage dependencies and reporting; never rely on build caches as a substitute for **clean rebuild** checks or **unrebuilt old binary** tests.
 
-### Phân vai công cụ
+### Division of Tool Responsibilities
 
-| Công cụ | Giúp làm gì | Không chứng minh điều gì một mình |
+| Tool | What it helps with | What it does NOT prove alone |
 | --- | --- | --- |
-| `javac --release N` | Kiểm tra source/API/bytecode tương thích N | Không bảo đảm runtime cũ được vá hoặc external dependency tương thích |
-| `java -cp ...` với fixture v1 binary | Kiểm tra liên kết và hành vi thực thi ở tổ hợp version thật | Không chứng minh mọi implementation ngoài hệ thống |
-| `javap -public`/`javap -s` | Quan sát method descriptors/API đã biên dịch | Không kiểm chứng nghiệp vụ/side effect |
-| JUnit Jupiter (JUnit 5+) | Chạy contract/regression tests và assertions | Không tự kiểm binary nếu test luôn rebuild client |
-| Maven/Gradle dependency tools | Phát hiện thư viện bị chọn sai version/duplicate | Không thay thế test runtime invocation |
-| `jdeps` | Phân tích quan hệ phụ thuộc của bytecode | Không phải một verdict đầy đủ về source/binary/behavioral compatibility |
+| `javac --release N` | Verifies source/API/bytecode compatibility with N | Does not guarantee patched old runtimes or external dependency compatibility |
+| `java -cp ...` with v1 binary fixtures | Tests linking and execution behavior on real version combinations | Does not prove every external implementation is safe |
+| `javap -public`/`javap -s` | Inspects compiled method descriptors/APIs | Does not verify business logic or side effects |
+| JUnit Jupiter (JUnit 5+) | Runs contract/regression tests and assertions | Does not test binary compatibility if tests always rebuild clients |
+| Maven/Gradle dependency tools | Detects wrong library version selection/duplicates | Does not replace runtime invocation tests |
+| `jdeps` | Analyzes bytecode dependencies | Not a complete verdict on source/binary/behavioral compatibility |
 
-Nếu dùng công cụ so sánh API tự động (ví dụ các giải pháp phân tích bytecode/API được dự án bảo trì), coi kết quả là **tín hiệu hỗ trợ** và xác minh tình huống rủi ro bằng các fixture thực sự chạy. Không quảng bá một công cụ như lời bảo đảm tuyệt đối; semantics Java và test sản phẩm vẫn là căn cứ quyết định.
+If you use automated API-comparison tools (such as maintained bytecode/API diff tools), treat results as **supporting signals** and verify risky cases with runnable fixtures. Never advertise a single tool as an absolute guarantee; Java semantics and product tests remain the ultimate authority.
 
-## 10. Các tình huống kiểm thử cụ thể không nên bỏ sót
+## 10. Specific Test Scenarios Not to Miss
 
-### A. Class có implementation riêng trùng chữ ký mới
+### A. A Class Already Has Its Own Method Matching the New Signature
 
-Nếu implementation cũ đã có `public String formatTrimmed(String)` trước khi interface v2 bổ sung cùng method dưới dạng default, method của **class** thường được ưu tiên cho instance đó. Source có thể vẫn compile nhưng default mới **không được chạy** trên class đó. Test phải xác minh behavior của phương thức class vẫn đúng hợp đồng mới, không chỉ thấy không có compile error.
+If an old implementation already had `public String formatTrimmed(String)` before v2 added the same method as a default, the **class** method normally takes priority for that instance. Source may still compile, yet the new default **will not run** on that class. Tests must verify the class method's behavior still satisfies the new contract, not merely check for zero compile errors.
 
-### B. Hierarchy interface rộng
+### B. Deep or Wide Interface Hierarchies
 
-Một client có thể implement nhiều interface gián tiếp qua superclass hoặc subinterface. Hãy test graph kế thừa thực tế: hai default cạnh tranh, subinterface override một default, diamond chỉ kế thừa **cùng một declaration**, và class có method cụ thể.
+A client may implement multiple interfaces indirectly through superclasses or subinterfaces. Test realistic inheritance graphs: two competing defaults, a subinterface overriding one default, a diamond inheriting **the same declaration**, and a class with a concrete method.
 
-### C. Overload và type inference
+### C. Overloads and Type Inference
 
-Thêm method overload hoặc default mới có thể làm source client có lời gọi `null`, lambda hoặc method reference trở nên **ambiguous** khi recompile, dù bytecode cũ giữ method descriptor đã chọn tại compile-time trước. Có một bài test cho từng call site nhạy cảm với overload nếu API có các overload áp dụng đồng thời.
+Adding a new overload or default method can make client source calls passing `null`, lambdas, or method references become **ambiguous** on recompile, even though old bytecode retains the method descriptor selected at earlier compile time. Write a test for each overload-sensitive call site when an API has concurrently applicable overloads.
 
-### D. Checked exceptions
+### D. Checked Exceptions
 
-Nếu default method gọi abstract method có `throws IOException`, body default phải catch hoặc khai báo `throws IOException` tương ứng. Kiểm tra tương thích checked-exception contract khi override/recompile. Một thay đổi `throws` có thể không thay đổi bytecode linkage tương ứng, nhưng vẫn tác động đến source compile và chính sách lỗi của caller.
+If a default method calls an abstract method that `throws IOException`, the default body must catch it or declare `throws IOException` accordingly. Test checked-exception contract compatibility on overrides/recompiles. A `throws` change might not affect bytecode linkage directly, yet still impacts source compilation and caller error handling.
 
-### E. Không sửa logic cũ ngoài ý muốn
+### E. Unintended Side-Effect Changes to Legacy Logic
 
-Bổ sung default thường định nghĩa hành vi mới bằng những method trừu tượng có sẵn. Nếu nó thay đổi thứ tự, số lần hoặc ngữ cảnh gọi method cũ, các implementation có side effect (ghi DB, audit, cache, khóa...) có thể bị ảnh hưởng. Nên test số lần gọi và trạng thái trước/sau, không chỉ test kết quả trả về.
+Adding a default often defines new behavior in terms of existing abstract methods. If it changes the order, count, or context of calls to old methods, implementations with side effects (DB writes, auditing, caching, locking...) can be affected. Test invocation counts and before/after state, not just return values.
 
-### F. Null và collection/stream contract
+### F. Nulls and Collection/Stream Contracts
 
-Default mới có thể gọi `trim` trên null, đọc một collection không hỗ trợ mutate, hoặc tạo pipeline lazy. Việc một default trên interface tồn tại **không** bảo đảm mọi implementation có cùng mức độ mutability/concurrency. Ví dụ các method mặc định của `Map` hay `Collection` có nghĩa vụ và ngoại lệ tùy contract; không gộp tất cả thành một behavior duy nhất.
+A new default might call `trim` on null, iterate an unmodifiable collection, or build a lazy pipeline. The presence of a default on an interface **does not** guarantee every implementation shares the same mutability or concurrency guarantees. For example, default methods on `Map` or `Collection` carry contract-specific obligations and exceptions; do not treat them all as having one uniform behavior.
 
-### G. Runtime và dependency khác môi trường build
+### G. Runtime and Dependencies Differing from Build Environments
 
-Một thư viện có thể biên dịch với JDK mới nhưng chạy trên JDK mục tiêu không đủ API; dependency transitive có thể kéo hai phiên bản của cùng thư viện; deployment nhiều service có thể nâng cấp không đồng thời. Test **đúng runtime và dependency graph được hỗ trợ**, không chỉ IDE/JDK của một developer.
+A library can compile on a new JDK while running on a target JDK missing APIs; transitive dependencies can pull two versions of the same library; multi-service deployments can upgrade asynchronously. Test **the actual supported runtime and dependency graph**, not just one developer's IDE/JDK.
 
-### H. Performance và concurrency regression
+### H. Performance and Concurrency Regressions
 
-Default mới làm tăng số lời gọi, tạo allocation hoặc locking có thể khiến chức năng chạy đúng nhưng chậm/không ổn định. Đo baseline và chạy concurrency/integration test khi có rủi ro thực tế, tránh tuyên bố “tương thích hoàn toàn” chỉ từ unit tests.
+A new default that increases call counts, allocations, or locking can make features functionally correct yet slow or unstable. Measure baselines and run concurrency/integration tests where real risks exist; avoid claiming "full compatibility" from unit tests alone.
 
-## 11. Checklist đánh giá bản phát hành
+## 11. Release Evaluation Checklist
 
-Trước khi phát hành API v2, review theo các câu hỏi có bằng chứng:
+Before releasing API v2, review against evidence-backed questions:
 
-- [ ] API thay đổi **chỉ** thêm method hay còn đổi signature, inheritance, visibility, return type, generic bounds, exception contract?
-- [ ] Đã lưu API v1, client binaries v1 và expected outputs mà không rebuild ngoài ý muốn?
-- [ ] Client binaries v1 đã chạy với API v2 trên runtime hỗ trợ, kể cả những method/hierarchy bị ảnh hưởng?
-- [ ] Mã nguồn v1 của implementation/client đã clean compile với API v2?
-- [ ] Hai default trùng chữ ký đã được kiểm thử và có phương án override/migration?
-- [ ] Implementation cũ có method cùng chữ ký mới đã được test về lựa chọn dispatch/hành vi?
-- [ ] Lambda/method reference target interface cũ còn hợp lệ, nhất là khi thêm abstract method?
-- [ ] Contract tests kiểm null, input biên, exception, thứ tự gọi, state và side effect?
-- [ ] Có test caller mới và default method mới trên implementation v1?
-- [ ] CI kiểm dependency/classpath của bản deploy, không dùng cả API v1 và v2 một cách vô tình?
-- [ ] Đã ghi ranh giới hỗ trợ: JDK target, library versions và hướng dẫn migration?
-- [ ] Nếu có interface/implementation của bên thứ ba, đã chọn fixture đại diện và nói rõ phần coverage còn thiếu?
+- [ ] Did the API change **only** add methods, or did it also alter signatures, inheritance, visibility, return types, generic bounds, or exception contracts?
+- [ ] Were API v1, v1 client binaries, and expected outputs archived without accidental rebuilds?
+- [ ] Did v1 client binaries run against API v2 on supported runtimes, covering affected methods and hierarchies?
+- [ ] Did v1 implementation/client sources clean-compile against API v2?
+- [ ] Were colliding same-signature defaults tested with an override/migration plan?
+- [ ] Were old implementations that already had a method matching the new signature tested for dispatch selection and behavior?
+- [ ] Are old lambdas/method references targeting the interface still valid, especially if an abstract method was added?
+- [ ] Do contract tests cover nulls, boundary inputs, exceptions, call order, state, and side effects?
+- [ ] Were new callers and new default methods tested against v1 implementations?
+- [ ] Does CI verify the deployed dependency/classpath so API v1 and v2 are not accidentally mixed?
+- [ ] Are support boundaries documented: target JDK, library versions, and migration guides?
+- [ ] If third-party interfaces/implementations exist, were representative fixtures chosen and remaining coverage gaps stated clearly?
 
-Một thay đổi chỉ được gọi là **đạt tiêu chí phát hành** khi tất cả kiểm tra liên quan đến cam kết sản phẩm đều pass. Một vài test mẫu không chứng minh “mọi code Java ngoài tổ chức đều không gặp conflict”; hãy công bố rõ phạm vi tương thích được kiểm chứng.
+A change only meets **release criteria** when all checks tied to product commitments pass. A few sample tests do not prove "no external Java code anywhere has conflicts"; state the verified compatibility scope explicitly.
 
-## 12. Bài tập có đáp án định hướng
+## 12. Exercises with Guided Answers
 
-**Bài 1 — Phân biệt ba loại tương thích.** Giả sử thêm default `String trimAndFormat(String)`. Viết một ví dụ về mỗi rủi ro: source conflict khi class dùng hai interface, binary invocation gây conflict, và behavioral change do null. Đáp án định hướng: đây là **ba câu hỏi độc lập**, không thể suy từ test compile đơn lẻ.
+**Exercise 1 — Distinguishing three types of compatibility.** Suppose you add `default String trimAndFormat(String)`. Write one example of each risk: a source conflict when a class uses two interfaces, a binary invocation conflict, and a behavioral change caused by null. Guided answer: these are **three independent questions** that cannot be inferred from a single compile test.
 
-**Bài 2 — Chạy test binary đúng nghĩa.** Làm theo mục 7, ghi output của `sample.Client` với v1 API và với v2 API; cả hai phải là `[A]`. Không sửa `LegacyFormatter.class` hoặc `Client.class` v1.
+**Exercise 2 — Running a true binary test.** Follow Section 7, record output of `sample.Client` with v1 API and with v2 API; both must be `[A]`. Do not modify v1 `LegacyFormatter.class` or `Client.class`.
 
-**Bài 3 — Client mới chạy với implementation cũ.** Biên dịch `ClientV2` against v2 API, chạy nó với `LegacyFormatter.class` v1 và `Formatter.class` v2 theo đúng classpath. Dự kiến `[B]`; mô tả tại sao `formatTrimmed` gọi lại `format` cũ.
+**Exercise 3 — New client running with old implementation.** Compile `ClientV2` against the v2 API, run it with v1 `LegacyFormatter.class` and v2 `Formatter.class` using the right classpath. Expect `[B]`; explain why `formatTrimmed` calls back into the old `format`.
 
-**Bài 4 — Cố tình thêm abstract method.** Trên một interface v1 có một abstract method, thêm abstract method thứ hai. Kiểm tra class cũ không compile khi rebuild v2 và lambda dùng interface đó không còn là functional. Phân biệt lỗi source với `AbstractMethodError` khi một binary cũ thực sự bị gọi qua method mới.
+**Exercise 4 — Intentionally adding an abstract method.** On a v1 interface with one abstract method, add a second abstract method. Verify that the old class fails to compile when rebuilt against v2 and lambdas targeting that interface are no longer functional. Distinguish the source error from `AbstractMethodError` when an old binary is actually invoked via the new method.
 
-**Bài 5 — Conflict độc lập.** Tạo hai interface mỗi loại có default `label()`, class implement cả hai; cố compile để quan sát lỗi. Viết override rõ ràng `Left.super.label()` hoặc phối hợp cả hai khi nghiệp vụ cho phép.
+**Exercise 5 — Independent conflict.** Create two interfaces each having default `label()`, and a class implementing both; try compiling to observe the error. Write an explicit override `Left.super.label()` or combine both when business rules allow.
 
-**Bài 6 — Đổi implementation của default.** v1 default trả `text.trim()`, v2 đổi sang uppercase (hoặc thay null handling). Xây contract test phát hiện output đã thay đổi dù binary vẫn link.
+**Exercise 6 — Changing a default's implementation.** v1 default returns `text.trim()`, v2 changes to uppercase (or alters null handling). Build a contract test that catches the changed output even though the binary still links.
 
-**Bài 7 — Class wins.** Tạo class có `public String formatTrimmed(String)` trước khi thêm default cùng chữ ký vào interface. Thử cả source rebuild và binary cũ; chứng minh class method được chọn và xác minh nó thỏa chính sách mới.
+**Exercise 7 — Class wins.** Create a class that has `public String formatTrimmed(String)` before adding a default with the same signature to the interface. Test both source rebuild and old binary; prove the class method is chosen and verify it satisfies the new policy.
 
-**Bài 8 — Test method overload với null.** Giả sử v1 có `send(String)`, v2 thêm `send(Integer)`. Kiểm tra call site `send(null)` khi recompile; diễn giải lỗi ambiguity và vì sao bytecode v1 vẫn ghi lời gọi tới một descriptor cụ thể.
+**Exercise 8 — Testing method overloads with null.** Suppose v1 has `send(String)` and v2 adds `send(Integer)`. Test a `send(null)` call site on recompilation; interpret the ambiguity error and why v1 bytecode still records a call to a specific descriptor.
 
-**Bài 9 — Thiết kế CI.** Viết pipeline với ba job riêng: v1 baseline, binary-v1-on-v2, source-v1-on-v2. Gắn thêm contract regression suite. Giải thích tại sao “test v2-only” chưa đủ.
+**Exercise 9 — Designing CI.** Write a pipeline with three separate jobs: `v1-baseline`, `binary-v1-on-v2`, and `source-v1-on-v2`. Attach a contract regression suite. Explain why "v2-only tests" are insufficient.
 
-**Bài 10 — Phản biện câu khẳng định.** Có người nói: “JLS bảo thêm default binary compatible, vậy có thể release mà không cần thử client cũ.” Hãy chỉ ra phản ví dụ ở `13.5.7` và đề xuất kiểm thử invocation + clean compile + behavior.
+**Exercise 10 — Critiquing a claim.** Someone says: "The JLS says adding a default is binary compatible, so we can release without testing old clients." Point out the counterexample in `13.5.7` and propose invocation + clean compile + behavioral testing.
 
-**Tiêu chí đạt:** Bạn phân biệt chính xác source/binary/behavior compatibility, hiểu giới hạn quy tắc Java về default method, chạy được code mục 6 có sáu dòng output, thực hiện được thao tác mix binary hai phiên bản mục 7, và đề xuất kế hoạch release/CI có bằng chứng kiểm chứng.
+**Success criteria:** You accurately distinguish source/binary/behavioral compatibility, understand Java's default method rule limits, run Section 6's code producing six lines of output, perform the two-version binary mixing exercise in Section 7, and propose a release/CI plan backed by verifiable evidence.
 
-## 13. Tài liệu chính thức và các quy tắc hiện còn áp dụng
+## 13. Official Documentation and Currently Applicable Rules
 
-- Java Language Specification, Java SE 25, **Chapter 13 Binary Compatibility** và `13.5.7 Interface Method Declarations: https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.5.7
-- JLS, `13.2 What Binary Compatibility Is and Is Not: https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.2
-- JLS, `9.4 Interface Method Declarations và `9.4.1 Method Overriding by (and in) Interfaces: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1
-- JLS, `15.12 Method Invocation Expressions (overload/target selection): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12
+- Java Language Specification, Java SE 25, **Chapter 13 Binary Compatibility** and `13.5.7 Interface Method Declarations`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.5.7
+- JLS, `13.2 What Binary Compatibility Is and Is Not`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.2
+- JLS, `9.4 Interface Method Declarations` and `9.4.1 Method Overriding by (and in) Interfaces`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1
+- JLS, `15.12 Method Invocation Expressions` (overload/target selection): https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12
 - JDK compiler `javac --release`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
 
-**Ghi nhớ:** Thêm hành vi vào interface là một hoạt động **API evolution**, không phải thao tác thêm vài dòng source và chạy một test duy nhất. Mọi kết luận về tương thích cần gắn với **phiên bản nào, tổ hợp classpath nào, loại test nào và hành vi quan sát được nào**. Giữ regression fixtures của API/client cũ, kiểm cả compile lẫn runtime invocation, rồi đánh giá semantics bằng contract tests trên JDK còn được duy trì.
+**Takeaway:** Adding behavior to an interface is an **API evolution** activity, not merely adding a few lines of source and running a single test. Every compatibility claim must specify **which versions, which classpath combinations, which test types, and which observable behaviors** were verified. Preserve old API/client regression fixtures, verify both compilation and runtime invocation, and evaluate semantics with contract tests on maintained JDKs.

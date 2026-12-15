@@ -1,43 +1,43 @@
-# Kiểu generic trong thông tin gỡ lỗi so với kiểu bị xóa trong bytecode (Java 10+)
+# Generic Types in Debug Info vs. Erased Types in Bytecode (Java 10+)
 
-## 1. Vấn đề cần hiểu
+## 1. The Issue to Understand
 
-Với Java 10 trở lên, có thể viết:
+In Java 10 and above, you can write:
 
 ```java
 var names = new java.util.ArrayList<String>();
 ```
 
-Trình biên dịch biết `names` có **kiểu tĩnh `ArrayList<String>`**. IDE và debugger có thể hiển thị kiểu có tham số generic `String`. Tuy nhiên, khi đọc phần **bytecode dùng để thực thi**, bạn có thể chỉ nhìn thấy kiểu `java/util/ArrayList` và lời gọi `get` trả về `Object`. Hai quan sát này **không mâu thuẫn**:
+The compiler knows `names` has **static type `ArrayList<String>`**. IDEs and debuggers can display the type with the `String` generic parameter. However, when reading the **bytecode used for execution**, you may only see the type `java/util/ArrayList` and a `get` call returning `Object`. These two observations **do not contradict each other**:
 
-- **Ở mã nguồn và lúc biên dịch:** Java kiểm tra tham số kiểu generic như `String`. `var` nhận kiểu tĩnh của biểu thức khởi tạo; kiểm tra kiểu vẫn đầy đủ.
-- **Trong các descriptor và lệnh bytecode mà JVM thực thi:** Java dùng cơ chế **type erasure** (xóa tham số kiểu). `ArrayList<String>` và `ArrayList<Integer>` đều sử dụng cùng lớp runtime `ArrayList`.
-- **Trong metadata tùy chọn của file `.class`:** trình biên dịch có thể lưu **generic signature** để debugger và công cụ phân tích hiểu thêm kiểu khai báo, dù lệnh bytecode vẫn dùng kiểu đã xóa. Hai thuộc tính thường thấy là `LocalVariableTable` và `LocalVariableTypeTable`; ngoài ra còn thuộc tính `Signature` cho khai báo lớp, trường và phương thức.
+- **In source code and at compile time:** Java checks generic type parameters such as `String`. `var` receives the static type of the initializer expression; type checking remains complete.
+- **In descriptors and bytecode instructions executed by the JVM:** Java uses **type erasure** (removing type parameters). `ArrayList<String>` and `ArrayList<Integer>` both use the same runtime class `ArrayList`.
+- **In optional metadata of the `.class` file:** the compiler can store a **generic signature** so debuggers and analysis tools further understand the declared type, even though bytecode instructions still use erased types. Two commonly seen attributes are `LocalVariableTable` and `LocalVariableTypeTable`; additionally there is the `Signature` attribute for class, field, and method declarations.
 
-Bài học này tập trung vào sự khác nhau giữa **kiểu mà Java suy luận cho `var`**, **thông tin kiểu phục vụ gỡ lỗi**, và **kiểu mà bytecode/JVM dùng khi thực thi**. Tất cả những cơ chế này vẫn áp dụng trong Java hiện nay.
+This lesson focuses on the differences between **the type Java infers for `var`**, **type information for debugging**, and **the types bytecode/the JVM use at execution time**. All of these mechanisms still apply in Java today.
 
-## 2. `var` và generics vẫn được kiểm tra kiểu tĩnh
+## 2. `var` and Generics Are Still Statically Type-Checked
 
-`var` là cú pháp **suy luận kiểu biến cục bộ**, không phải `Object`, không phải kiểu động và không tắt hệ thống generic. Ví dụ:
+`var` is **local-variable type inference** syntax—not `Object`, not dynamic typing, and it does not turn off the generic type system. Example:
 
 ```java
 var strings = new java.util.ArrayList<String>(); // ArrayList<String>
-strings.add("Java");                              // Hợp lệ
-// strings.add(100);                              // Lỗi biên dịch: không phải String
+strings.add("Java");                              // Valid
+// strings.add(100);                              // Compile error: not a String
 ```
 
-Trong ví dụ này, trình biên dịch biết `strings` là `ArrayList<String>` từ biểu thức `new ArrayList<String>()`. Dòng `add(100)` bị từ chối ngay cả khi chương trình chưa chạy.
+In this example, the compiler knows `strings` is `ArrayList<String>` from `new ArrayList<String>()`. The line `add(100)` is rejected even before the program runs.
 
-Nếu vế phải là một phương thức generic, `var` nhận **kiểu trả về tĩnh của lời gọi**:
+If the right-hand side is a generic method, `var` receives the **static return type of the call**:
 
 ```java
 var languages = java.util.List.of("Java", "Kotlin"); // List<String>
 var first = languages.get(0);                       // String
 ```
 
-Lời gọi `List.of` suy luận phần tử `String` từ các đối số; `var languages` nhận `List<String>`, rồi `var first` nhận `String` từ biểu thức `languages.get(0)`.
+The `List.of` call infers the `String` element type from its arguments; `var languages` receives `List<String>`, and then `var first` receives `String` from `languages.get(0)`.
 
-Một tình huống khác:
+Another situation:
 
 ```java
 var items = new java.util.ArrayList<>(); // ArrayList<Object>
@@ -45,23 +45,23 @@ items.add("Java");
 items.add(10);
 ```
 
-Ở đây diamond `<>` không có đủ ngữ cảnh cho kiểu phần tử và constructor không có đối số, nên suy ra `Object`. Đây **không phải raw type**; `ArrayList<Object>` vẫn là kiểu generic có tham số kiểu cụ thể. Không được giải thích sai rằng Java bỏ qua tham số generic của mọi biến dùng `var`.
+Here the diamond `<>` lacks sufficient context for the element type and the constructor has no arguments, so `Object` is inferred. This is **not a raw type**; `ArrayList<Object>` is still a generic type with a concrete type argument. One must not mistakenly explain that Java ignores generic type parameters on every variable using `var`.
 
-## 3. Type erasure làm gì trong bytecode?
+## 3. What Does Type Erasure Do in Bytecode?
 
-Theo đặc tả Java, *type erasure* ánh xạ kiểu có tham số sang kiểu không còn tham số kiểu trong descriptor thực thi:
+Per the Java specification, *type erasure* maps parameterized types to types without type parameters in execution descriptors:
 
-| Kiểu trong mã Java | Kiểu sau erasure, theo cách JVM dùng trong descriptor |
+| Type in Java code | Type after erasure, as used by the JVM in descriptors |
 | --- | --- |
 | `List<String>` | `List` |
 | `ArrayList<Integer>` | `ArrayList` |
 | `Map<String, Integer>` | `Map` |
-| `T` với `T` không có upper bound riêng | `Object` |
-| `T extends Number` | `Number` (erasure của bound đầu tiên) |
+| `T` where `T` has no explicit upper bound | `Object` |
+| `T extends Number` | `Number` (erasure of the first bound) |
 
-Đây là quy tắc cho **kiểu/descriptor phục vụ thực thi**. Nó **không có nghĩa** mọi chuỗi ký tự mô tả generic đều biến mất khỏi file `.class`: compiler vẫn có thể ghi *signature metadata* ở các thuộc tính khác. Cần phân biệt **descriptor đã erasure** với **generic signature mang tính metadata**.
+This is the rule for **execution types/descriptors**. It **does not mean** every character string describing generics disappears from the `.class` file: the compiler can still record *signature metadata* in other attributes. One must distinguish **erased descriptors** from **metadata-bearing generic signatures**.
 
-### 3.1. JVM không tạo một lớp riêng cho từng kiểu phần tử
+### 3.1. The JVM does not create a separate class per element type
 
 ```java
 var strings = new java.util.ArrayList<String>();
@@ -70,42 +70,42 @@ var numbers = new java.util.ArrayList<Integer>();
 System.out.println(strings.getClass() == numbers.getClass()); // true
 ```
 
-`strings` có kiểu tĩnh `ArrayList<String>` và `numbers` có kiểu tĩnh `ArrayList<Integer>`, nhưng cả hai đối tượng đều là instance của cùng **lớp runtime `java.util.ArrayList`**. Không có hai lớp runtime tên `ArrayList<String>` và `ArrayList<Integer>`.
+`strings` has static type `ArrayList<String>` and `numbers` has static type `ArrayList<Integer>`, yet both objects are instances of the same **runtime class `java.util.ArrayList`**. There are not two runtime classes named `ArrayList<String>` and `ArrayList<Integer>`.
 
-### 3.2. Trình biên dịch có thể thêm `checkcast`
+### 3.2. The compiler may emit `checkcast`
 
-Xét:
+Consider:
 
 ```java
 var names = new java.util.ArrayList<String>();
 names.add("Java");
-var first = names.get(0); // first có kiểu String
+var first = names.get(0); // first has type String
 ```
 
-Chữ ký sử dụng ở mức bytecode của `ArrayList.get(int)` trả về `Object`, tức dạng descriptor `(I)Ljava/lang/Object;`. Để sử dụng kết quả với kiểu tĩnh `String`, trình biên dịch có thể sinh lệnh `checkcast java/lang/String`. Ví dụ biên dịch cụ thể ở phần sau minh họa lệnh này xuất hiện.
+The bytecode-level signature used for `ArrayList.get(int)` returns `Object`, i.e., descriptor `(I)Ljava/lang/Object;`. To use the result with static type `String`, the compiler may emit a `checkcast java/lang/String` instruction. The concrete compiled example in a later section demonstrates this instruction appearing.
 
-**Điểm quan trọng:** việc có lệnh cast sau erasure không biến `var` thành kiểu động. Trình biên dịch đã kiểm tra generic trước đó. Nếu một chương trình dùng raw type hoặc unchecked conversion khiến dữ liệu sai kiểu lọt vào collection, thao tác đọc và cast có thể ném `ClassCastException` lúc chạy. Với mã generic được kiểm tra an toàn, loại lỗi đó được ngăn từ lúc biên dịch ở những chỗ có đủ thông tin kiểu.
+**Important point:** having a cast instruction after erasure does not make `var` dynamically typed. The compiler has already checked generics beforehand. If a program uses raw types or unchecked conversions allowing wrongly typed data into a collection, the read and cast may throw `ClassCastException` at runtime. With safely checked generic code, such errors are prevented at compile time where sufficient type information exists.
 
-## 4. Ba nơi chứa thông tin kiểu trong file `.class`
+## 4. Three Places Holding Type Information in a `.class` File
 
-Để đọc kết quả `javap -v`, hãy tách biệt ba cấu trúc sau.
+To read `javap -v` output, separate these structures.
 
-| Thành phần | Thông tin chính | Vai trò |
+| Component | Primary information | Role |
 | --- | --- | --- |
-| **Descriptor** của field/method và lệnh bytecode | Kiểu JVM đã erasure, ví dụ `Ljava/util/List;` hoặc `(I)Ljava/lang/Object;` | Được dùng cho liên kết phương thức, xác minh và thực thi |
-| **`LocalVariableTable` (LVT)** | Tên biến cục bộ, phạm vi theo bytecode offset, slot và descriptor, ví dụ `names Ljava/util/ArrayList;` | Metadata tùy chọn để công cụ gỡ lỗi tìm biến cục bộ |
-| **`LocalVariableTypeTable` (LVTT)** | Thông tin *generic signature* cho biến cục bộ có kiểu generic/type variable, ví dụ `names Ljava/util/ArrayList<Ljava/lang/String;>;` | Metadata tùy chọn để debugger thấy tham số generic |
-| **`Signature`** | Chữ ký generic của các khai báo như field, method, class, ví dụ tham số phương thức `List<String>` | Công cụ và reflection có thể đọc một phần thông tin generic được khai báo |
+| **Descriptor** of fields/methods and bytecode instructions | Erased JVM types, e.g. `Ljava/util/List;` or `(I)Ljava/lang/Object;` | Used for method linkage, verification, and execution |
+| **`LocalVariableTable` (LVT)** | Local variable name, scope by bytecode offset, slot, and descriptor, e.g. `names Ljava/util/ArrayList;` | Optional metadata for debugging tools to locate local variables |
+| **`LocalVariableTypeTable` (LVTT)** | *Generic signature* info for local variables with generic/type-variable types, e.g. `names Ljava/util/ArrayList<Ljava/lang/String;>;` | Optional metadata so debuggers can see generic arguments |
+| **`Signature`** | Generic signatures of declarations such as fields, methods, classes, e.g. method parameter `List<String>` | Tools and reflection can read part of the declared generic information |
 
-**Phân biệt hai cách viết kiểu JVM:**
+**Distinguish two JVM type notations:**
 
-- `Ljava/util/List;` là **descriptor** của kiểu tham chiếu `java.util.List` đã erasure.
-- `Ljava/util/List<Ljava/lang/String;>;` là **generic signature** có chứa đối số kiểu `String`.
-- Dấu `L` bắt đầu mô tả một kiểu tham chiếu trong cú pháp JVM, dấu `;` kết thúc kiểu; dấu `/` phân tách package trong tên nội bộ. Cú pháp này không phải mã Java thông thường và không phải tên lớp runtime mới.
+- `Ljava/util/List;` is the **descriptor** of the erased reference type `java.util.List`.
+- `Ljava/util/List<Ljava/lang/String;>;` is the **generic signature** containing type argument `String`.
+- `L` begins a reference type description in JVM syntax, `;` ends the type; `/` separates packages in internal names. This syntax is not ordinary Java code and is not a new runtime class name.
 
 ### 4.1. `LocalVariableTable`
 
-`LocalVariableTable` thường chứa tên biến, vị trí trong bảng biến cục bộ (slot), phạm vi hiệu lực theo chỉ số bytecode, và descriptor của biến. Chẳng hạn:
+`LocalVariableTable` typically holds the variable name, its index in the local variable array (slot), valid range in bytecode offsets, and the variable's descriptor. For example:
 
 ```text
 LocalVariableTable:
@@ -113,11 +113,11 @@ LocalVariableTable:
       9      49     1 names   Ljava/util/ArrayList;
 ```
 
-Cột có nhãn `Signature` trong **bảng hiển thị của `javap`** ở đây chứa **descriptor `Ljava/util/ArrayList;`**. Không nên kết luận rằng LVT đã giữ lại `<String>` chỉ vì tiêu đề cột là `Signature`.
+The column labeled `Signature` in **`javap`'s display table** here holds the **descriptor `Ljava/util/ArrayList;`**. Do not conclude that LVT preserved `<String>` just because the column header says `Signature`.
 
 ### 4.2. `LocalVariableTypeTable`
 
-Với biến generic, compiler có thể ghi thêm:
+For generic variables, the compiler can additionally record:
 
 ```text
 LocalVariableTypeTable:
@@ -125,13 +125,13 @@ LocalVariableTypeTable:
       9      49     1 names   Ljava/util/ArrayList<Ljava/lang/String;>;
 ```
 
-Hai dòng cùng nói về biến `names` ở một vị trí/slot tương ứng, nhưng LVTT cung cấp kiểu có tham số `String`. Theo đặc tả JVM, LVTT dành cho **generic signature của biến cục bộ**; với biến không có kiểu tham số hoặc type variable, thông thường chỉ có dòng trong LVT.
+Both entries describe the `names` variable at the corresponding range/slot, yet LVTT provides the type with the `String` parameter. Per the JVM specification, LVTT is for **generic signatures of local variables**; for variables without parameterized or type-variable types, usually only an LVT entry is present.
 
-**Các bảng này là metadata tùy chọn**: trình biên dịch hoặc cấu hình build có thể không ghi chúng. Debugger đôi khi hiển thị ít thông tin hơn nếu thiếu metadata, nhưng mã bytecode vẫn chạy theo quy tắc kiểu Java/JVM như cũ.
+**These tables are optional metadata**: the compiler or build configuration may omit them. Debuggers may sometimes display less info if metadata is missing, yet the bytecode still runs according to the same Java/JVM type rules.
 
-### 4.3. Thuộc tính `Signature` độc lập với debug info của biến cục bộ
+### 4.3. The `Signature` attribute is independent of local-variable debug info
 
-Ví dụ khai báo:
+Example declaration:
 
 ```java
 static void show(java.util.List<String> words) {
@@ -139,23 +139,23 @@ static void show(java.util.List<String> words) {
 }
 ```
 
-Descriptor phương thức mà JVM dùng là:
+The method descriptor used by the JVM is:
 
 ```text
 (Ljava/util/List;)V
 ```
 
-Nhưng file `.class` có thể chứa thuộc tính `Signature`:
+However, the `.class` file can contain a `Signature` attribute:
 
 ```text
 (Ljava/util/List<Ljava/lang/String;>;)V
 ```
 
-`V` nghĩa là phương thức trả về `void`. **`Signature` của phương thức không phải `LocalVariableTypeTable`**: đó là metadata của *khai báo phương thức*, phục vụ đọc thông tin generic trong class file và các API reflection thích hợp. Vì vậy, câu nói “type erasure xóa toàn bộ dấu vết generic khỏi mọi chỗ trong class file” là không chính xác.
+`V` means the method returns `void`. **A method's `Signature` is not `LocalVariableTypeTable`**: it is metadata of the *method declaration*, serving tools reading generic info in class files and appropriate reflection APIs. Hence, the claim that "type erasure wipes every trace of generics from everywhere in the class file" is inaccurate.
 
-## 5. Chương trình Java 17+ hoàn chỉnh để kiểm chứng
+## 5. Complete Java 17+ Program for Verification
 
-Lưu mã sau trong file **`GenericDebugDemo.java`**:
+Save the following code in **`GenericDebugDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -163,13 +163,13 @@ import java.util.List;
 
 public class GenericDebugDemo {
     static void show(List<String> words) {
-        // Kiểu tĩnh suy luận: ArrayList<String>.
+        // Inferred static type: ArrayList<String>.
         var names = new ArrayList<>(words);
 
-        // Kiểu tĩnh suy luận: String.
+        // Inferred static type: String.
         var first = names.get(0);
 
-        // Có thể sử dụng cùng kết quả dưới kiểu Object.
+        // The same result can be used under type Object.
         Object rawView = names.get(0);
 
         System.out.println("first=" + first.toUpperCase());
@@ -191,14 +191,14 @@ public class GenericDebugDemo {
 }
 ```
 
-Biên dịch với **đầy đủ thông tin debug** rồi chạy:
+Compile with **full debug info** and run:
 
 ```bash
 javac -encoding UTF-8 -g GenericDebugDemo.java
 java GenericDebugDemo
 ```
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ```text
 first=JAVA
@@ -206,26 +206,26 @@ runtimeElement=String
 sameClass=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `new ArrayList<>(words)` dựa vào đối số `List<String>` để suy ra kiểu `ArrayList<String>`. `var names` giữ kiểu tĩnh đó.
-2. `names.get(0)` có kiểu tĩnh `String`; `toUpperCase()` cho `JAVA`.
-3. `rawView` được khai báo `Object` nhưng đối tượng thực tế là `String`, nên `getClass().getSimpleName()` in `String`. Việc gọi `getClass()` xem lớp runtime của **phần tử**, không xem tham số kiểu generic của `ArrayList`.
-4. Hai biến `strings`, `numbers` khác kiểu tham số generic khi biên dịch nhưng cùng lớp runtime `ArrayList`, nên `sameClass=true`.
+1. `new ArrayList<>(words)` relies on the `List<String>` argument to infer type `ArrayList<String>`. `var names` keeps that static type.
+2. `names.get(0)` has static type `String`; `toUpperCase()` yields `JAVA`.
+3. `rawView` is declared `Object`, yet the actual object is `String`, so `getClass().getSimpleName()` prints `String`. Calling `getClass()` inspects the runtime class of the **element**, not the generic type argument of `ArrayList`.
+4. The two variables `strings` and `numbers` have different generic type arguments at compile time yet share the same runtime class `ArrayList`, so `sameClass=true`.
 
-Ví dụ này sử dụng các tính năng Java ổn định từ Java 10 trở đi và chạy trên JDK 17+. Không cần bật preview.
+This example uses stable Java features from Java 10 onward and runs on JDK 17+. No preview flags need to be enabled.
 
-## 6. Dùng `javap` để quan sát bytecode và metadata
+## 6. Using `javap` to Inspect Bytecode and Metadata
 
-Sau khi chạy `javac -g`, dùng công cụ chuẩn của JDK:
+After running `javac -g`, use the standard JDK tool:
 
 ```bash
 javap -v -p GenericDebugDemo
 ```
 
-Tùy chọn `-v` in thông tin chi tiết về constant pool, code, descriptor và các thuộc tính class file; `-p` cho hiển thị cả thành viên không public. Có thể thêm `-c -l` để yêu cầu rõ phần lệnh và bảng biến, dù `-v` đã hiển thị nhiều thông tin tương ứng.
+The `-v` option prints detailed info on the constant pool, code, descriptors, and class file attributes; `-p` shows non-public members as well. You can add `-c -l` to explicitly request instructions and variable tables, though `-v` already displays much of the corresponding info.
 
-**Trích đoạn tiêu biểu** từ lớp biên dịch bằng `javac -g` (đã rút gọn và bỏ các dòng không liên quan; **offset và chỉ số constant pool có thể khác theo JDK/compiler**):
+**Representative excerpt** from the class compiled with `javac -g` (shortened and with unrelated lines omitted; **offsets and constant pool indices may vary across JDKs/compilers**):
 
 ```text
 static void show(java.util.List<java.lang.String>);
@@ -246,127 +246,127 @@ static void show(java.util.List<java.lang.String>);
   Signature: ... // (Ljava/util/List<Ljava/lang/String;>;)V
 ```
 
-Hãy đọc từng phần theo thứ tự:
+Read each part in order:
 
-- **`descriptor: (Ljava/util/List;)V`:** JVM nhìn thấy một tham số kiểu `List` đã erasure và kiểu trả về `void`; phần `<String>` không nằm trong descriptor.
-- **`invokevirtual ... get:(I)Ljava/lang/Object;`:** lệnh gọi `ArrayList.get` trả về `Object` ở mức descriptor bytecode.
-- **`checkcast ... String`:** compiler thêm kiểm tra/cast khi chuyển kết quả generic đã erasure thành kiểu tĩnh `String`.
-- **LVT của `words` và `names`:** chỉ ghi `List` và `ArrayList` ở descriptor.
-- **LVTT của chính những biến đó:** có tham số kiểu `String`. Đây là nguồn metadata giúp công cụ gỡ lỗi hiển thị kiểu generic.
-- **`Signature` ở phương thức:** lưu chữ ký generic `List<String>` của tham số đã khai báo, **khác** LVTT của biến cục bộ.
+- **`descriptor: (Ljava/util/List;)V`:** the JVM sees one erased `List` parameter and `void` return type; the `<String>` part is not in the descriptor.
+- **`invokevirtual ... get:(I)Ljava/lang/Object;`:** the `ArrayList.get` call returns `Object` at the bytecode descriptor level.
+- **`checkcast ... String`:** the compiler inserts a check/cast when converting the erased generic result into static type `String`.
+- **LVT of `words` and `names`:** records only `List` and `ArrayList` in descriptors.
+- **LVTT of those same variables:** contains the `String` type argument. This is the metadata source that lets debugging tools display generic types.
+- **`Signature` on the method:** stores the generic signature `List<String>` of the declared parameter, **distinct from** the local variable LVTT.
 
-Trong `main`, nếu xem các bảng debug, bạn cũng sẽ thấy `strings` và `numbers` có cùng descriptor `Ljava/util/ArrayList;` nhưng hai signature khác nhau: `Ljava/util/ArrayList<Ljava/lang/String;>;` và `Ljava/util/ArrayList<Ljava/lang/Integer;>;`. Đây là cách đối chiếu trực tiếp thông tin gỡ lỗi với type erasure.
+In `main`, if you inspect the debug tables, you will also see `strings` and `numbers` have the same descriptor `Ljava/util/ArrayList;` yet two different signatures: `Ljava/util/ArrayList<Ljava/lang/String;>;` and `Ljava/util/ArrayList<Ljava/lang/Integer;>;`. This is a direct way to compare debug info against type erasure.
 
-## 7. Tác động của tùy chọn biên dịch debug
+## 7. Effect of Debug Compilation Options
 
-`LocalVariableTable` và `LocalVariableTypeTable` phụ thuộc vào thông tin debug mà compiler phát ra. Với **`javac` hiện hành**:
+`LocalVariableTable` and `LocalVariableTypeTable` depend on the debug info emitted by the compiler. With **current `javac`**:
 
-| Lệnh biên dịch | Thông tin biến cục bộ trong class file |
+| Compile command | Local variable info in class file |
 | --- | --- |
-| `javac -g GenericDebugDemo.java` | Yêu cầu toàn bộ thông tin debug, bao gồm biến cục bộ; trong ví dụ sẽ có LVT và LVTT |
-| `javac -g:vars GenericDebugDemo.java` | Yêu cầu debug info cho các biến cục bộ |
-| `javac GenericDebugDemo.java` | Mặc định có thông tin dòng và file nguồn, **không mặc định ghi đầy đủ thông tin biến cục bộ** |
-| `javac -g:none GenericDebugDemo.java` | Không ghi các thuộc tính debug tương ứng; LVT/LVTT sẽ không hiện trong ví dụ |
+| `javac -g GenericDebugDemo.java` | Requests all debug info, including local variables; in this example LVT and LVTT will be present |
+| `javac -g:vars GenericDebugDemo.java` | Requests debug info for local variables |
+| `javac GenericDebugDemo.java` | Defaults to line and source file info, **does not emit full local variable info by default** |
+| `javac -g:none GenericDebugDemo.java` | Emits none of the corresponding debug attributes; LVT/LVTT will not appear in this example |
 
-Thử biên dịch lại sau khi đã quan sát bản `-g`:
+Try recompiling after observing the `-g` build:
 
 ```bash
 javac -encoding UTF-8 -g:none GenericDebugDemo.java
 javap -v -p GenericDebugDemo
 ```
 
-Lúc này các bảng LVT/LVTT biến mất khỏi ví dụ, nhưng **descriptor bytecode vẫn dùng kiểu đã erasure**, và **`Signature` của phương thức `show(List<String>)` vẫn có thể tồn tại**, vì thuộc tính `Signature` không phải là bảng debug biến cục bộ được điều khiển bởi `-g`. Điều này đã được kiểm chứng cả với `javac --release 17`.
+At this point the LVT/LVTT tables disappear from the example, yet **bytecode descriptors still use erased types**, and **the `Signature` of method `show(List<String>)` can still be present**, because the `Signature` attribute is not a local-variable debug table controlled by `-g`. This has been verified with `javac --release 17` as well.
 
-**Không nhầm `-parameters` với `-g:vars`:** tùy chọn `-parameters` nhằm lưu tên tham số hình thức của phương thức/constructor cho reflection; nó không thay thế việc ghi local variable debug tables. Việc có/không có `-g` không thay đổi kiểu tĩnh trong chương trình nguồn hay quy tắc type erasure.
+**Do not confuse `-parameters` with `-g:vars`:** the `-parameters` option stores formal parameter names of methods/constructors for reflection; it does not replace emitting local variable debug tables. Having or omitting `-g` does not change static types in the source program or type erasure rules.
 
-## 8. Debugger có thể thấy gì, và reflection có thể thấy gì?
+## 8. What Can Debuggers See, and What Can Reflection See?
 
-### 8.1. Khi debug một biến `var` có generic
+### 8.1. When debugging a generic `var` variable
 
-Nếu class được biên dịch có metadata phù hợp, debugger có thể đọc LVTT và thể hiện kiểu được suy ra như `ArrayList<String>`. Đây là **thông tin biên dịch được ghi trong file `.class`**, không phải bằng chứng JVM tạo một lớp runtime `ArrayList<String>` riêng biệt.
+If the class was compiled with appropriate metadata, a debugger can read LVTT and display the inferred type such as `ArrayList<String>`. This is **compile-time info recorded in the `.class` file**, not proof that the JVM created a separate `ArrayList<String>` runtime class.
 
-Khả năng hiển thị còn phụ thuộc công cụ debugger, compiler, các thuộc tính class file có mặt và vị trí dừng. Vì LVT/LVTT là tùy chọn, **không được mặc định rằng mọi build hoặc mọi debugger đều hiển thị chính xác type argument của biến cục bộ**.
+Display capability also depends on the debugger tool, compiler, class file attributes present, and breakpoint location. Because LVT/LVTT are optional, **you must not assume every build or every debugger displays local-variable type arguments accurately**.
 
-### 8.2. Java reflection và metadata generic của khai báo
+### 8.2. Java reflection and generic metadata of declarations
 
-Java reflection có thể đọc một số generic signature **được khai báo trên field, phương thức và lớp**. Chẳng hạn, với `show(List<String> words)` ở ví dụ trên, `Method.getGenericParameterTypes()` có thể cho biết tham số khai báo là `List<String>`, nhờ metadata `Signature` của phương thức.
+Java reflection can read some generic signatures **declared on fields, methods, and classes**. For instance, with `show(List<String> words)` above, `Method.getGenericParameterTypes()` can report that the declared parameter is `List<String>`, thanks to the method's `Signature` metadata.
 
-Tuy nhiên, API reflection chuẩn **không có API thông thường để liệt kê từng biến cục bộ trong thân phương thức và hỏi generic type của nó**. Thông tin generic của local variable có thể được công cụ debugger hoặc bytecode parser đọc từ LVTT nếu bảng đó hiện diện.
+However, standard reflection APIs **have no regular API to enumerate individual local variables in a method body and query their generic types**. Generic info for local variables can be read from LVTT by debugging tools or bytecode parsers if that table is present.
 
-Cũng không thể làm:
+Nor can you do:
 
 ```java
-// Ví dụ cố ý sai: kiểu List<String> không phải reifiable tại runtime.
+// Intentionally invalid example: List<String> is not reifiable at runtime.
 // if (value instanceof java.util.List<String>) { ... }
 ```
 
-Nếu chỉ cần biết một đối tượng có phải `List` hay không, có thể kiểm tra `instanceof List<?>` hoặc `instanceof List` theo ngữ cảnh, nhưng **đó không xác thực các phần tử thực tế đều là `String`**. Kiểu generic `List<String>` là ràng buộc tĩnh; không tồn tại phép kiểm tra tự động toàn bộ tham số kiểu ấy tại runtime.
+If you only need to know whether an object is a `List`, you can check `instanceof List<?>` or `instanceof List` depending on context, yet **that does not verify the actual elements are all `String`**. The generic type `List<String>` is a static constraint; no automatic runtime check exists for the entire type parameter.
 
-### 8.3. Vì sao `Class.getTypeParameters()` không cho biết `ArrayList<String>`?
+### 8.3. Why doesn't `Class.getTypeParameters()` reveal `ArrayList<String>`?
 
-`ArrayList.class.getTypeParameters()` cho biết lớp `ArrayList` **khai báo** tham số kiểu như `E`, chứ không cho biết một instance cụ thể đã được tạo theo `ArrayList<String>` hay `ArrayList<Integer>`. `strings.getClass()` chỉ trả về đối tượng `Class` tương ứng với lớp runtime `ArrayList`.
+`ArrayList.class.getTypeParameters()` indicates that the `ArrayList` class **declares** a type parameter such as `E`, not whether a specific instance was created as `ArrayList<String>` or `ArrayList<Integer>`. `strings.getClass()` simply returns the `Class` object corresponding to the runtime class `ArrayList`.
 
-Cần phân biệt **generic declaration** (có thể còn metadata `Signature`) với **generic instantiation của đối tượng runtime** (phần lớn đã erasure).
+Distinguish **generic declarations** (which may still have `Signature` metadata) from **generic instantiation of a runtime object** (largely erased).
 
-## 9. Các ngộ nhận và lỗi thường gặp
+## 9. Common Misconceptions and Errors
 
-**Ngộ nhận 1: “`var` làm mất kiểu generic.”**  
-Sai. `var` nhận kiểu tĩnh của biểu thức khởi tạo. Ví dụ `var xs = new ArrayList<String>();` vẫn được kiểm tra như `ArrayList<String>`. Erasure xảy ra khi biểu diễn generic sang bytecode, dù khai báo nguồn có dùng `var` hay kiểu tường minh.
+**Misconception 1: "`var` loses generic types."**  
+False. `var` receives the static type of the initializer expression. For example, `var xs = new ArrayList<String>();` is still checked as `ArrayList<String>`. Erasure happens when lowering generics to bytecode, whether the source declaration uses `var` or an explicit type.
 
-**Ngộ nhận 2: “Trong `javap` chỉ thấy `ArrayList` nên compiler không biết `String`.”**  
-Sai. Kiểu `String` đã tham gia kiểm tra lúc biên dịch. Descriptor JVM có erasure; bảng LVTT có thể giữ lại signature `ArrayList<String>` để gỡ lỗi.
+**Misconception 2: "In `javap` I only see `ArrayList`, so the compiler did not know `String`."**  
+False. The `String` type already participated in compile-time checking. JVM descriptors are erased; the LVTT table can retain the `ArrayList<String>` signature for debugging.
 
-**Ngộ nhận 3: “Metadata trong LVTT khiến JVM tự kiểm tra phần tử `String`.”**  
-Sai. LVTT là metadata tùy chọn. JVM thực thi bytecode theo các descriptor và lệnh kiểm tra/cast; LVTT không biến `ArrayList<String>` thành một lớp runtime riêng.
+**Misconception 3: "Metadata in LVTT makes the JVM automatically check `String` elements."**  
+False. LVTT is optional metadata. The JVM executes bytecode according to descriptors and check/cast instructions; LVTT does not turn `ArrayList<String>` into a separate runtime class.
 
-**Ngộ nhận 4: “Tắt `-g` sẽ xóa hết thông tin generic của toàn class file.”**  
-Sai. `-g:none` tắt debug tables, nhưng thuộc tính `Signature` của khai báo generic như `show(List<String>)` vẫn có thể được phát ra. Cần xem đúng loại thuộc tính trước khi kết luận.
+**Misconception 4: "Turning off `-g` removes all generic info from the entire class file."**  
+False. `-g:none` disables debug tables, yet the `Signature` attribute on generic declarations such as `show(List<String>)` may still be emitted. Check the right kind of attribute before concluding.
 
-**Ngộ nhận 5: “Có `checkcast` là `var` động hoặc generic không an toàn.”**  
-Sai. `checkcast` là một phần của cách compiler thực hiện type erasure và giữ các giả định kiểu ở vị trí cần thiết. Bản thân `var` vẫn là cú pháp kiểu tĩnh.
+**Misconception 5: "Having `checkcast` means `var` is dynamic or generics are unsafe."**  
+False. `checkcast` is part of how the compiler implements type erasure and enforces type assumptions where needed. `var` itself remains statically typed syntax.
 
-**Ngộ nhận 6: “`new ArrayList<>()` trong `var` luôn suy ra `String` nếu sau đó thêm chuỗi.”**  
-Sai. Khi constructor không có đối số và không có target type cụ thể, `var xs = new ArrayList<>();` thường suy ra `ArrayList<Object>`. Muốn kiểu `String` hãy viết `new ArrayList<String>()` hoặc `List<String> xs = new ArrayList<>();`. Đây là vấn đề suy luận generic ở **mã nguồn**, khác với erasure.
+**Misconception 6: "`new ArrayList<>()` in `var` always infers `String` if strings are added later."**  
+False. When the constructor has no arguments and no concrete target type, `var xs = new ArrayList<>();` typically infers `ArrayList<Object>`. To get `String`, write `new ArrayList<String>()` or `List<String> xs = new ArrayList<>();`. This is a **source-level** generic inference issue, distinct from erasure.
 
-## 10. Quy trình thực hành khi phân tích lỗi generic
+## 10. Practical Workflow When Analyzing Generic Issues
 
-1. **Kiểm tra kiểu tĩnh ở mã nguồn:** biểu thức bên phải `var` có kiểu gì? Diamond `<>` có đủ ngữ cảnh để suy ra type argument mong muốn không?
-2. **Biên dịch có thông tin biến cục bộ:** dùng `javac -g` hoặc `javac -g:vars` nếu cần debugger thấy tên/kiểu generic của local variables.
-3. **Dùng `javap -v -p` trên đúng file `.class`:** đọc descriptor và các lệnh bytecode trước, sau đó mới đối chiếu LVT, LVTT và `Signature`.
-4. **Đọc đúng mục đích của từng thông tin:** descriptor thể hiện kiểu JVM dùng để thực thi; LVTT thể hiện generic signature phục vụ công cụ; `Signature` của phương thức/lớp/trường thể hiện một phần khai báo generic.
-5. **Nếu gặp `ClassCastException`:** kiểm tra những chỗ raw type, unchecked cast, reflection hay dữ liệu không được bảo đảm kiểu. Đừng quy nguyên nhân cho riêng `var` hoặc vì metadata debugger thiếu.
-6. **Khi cần truyền đạt ý định rõ ràng:** khai báo `List<String> xs = new ArrayList<>();` giúp thể hiện kiểu giao diện, còn `var xs = new ArrayList<String>();` cho kiểu tĩnh `ArrayList<String>`. Chọn theo hợp đồng và khả năng đọc hiểu mã.
+1. **Check the static type in source code:** what type does the expression on the right of `var` have? Does the diamond `<>` have enough context to infer the intended type argument?
+2. **Compile with local variable info:** use `javac -g` or `javac -g:vars` if a debugger needs to see names/generic types of local variables.
+3. **Run `javap -v -p` on the right `.class` file:** read descriptors and bytecode instructions first, and only then cross-check LVT, LVTT, and `Signature`.
+4. **Read each piece of information for its actual purpose:** descriptors show the JVM type used for execution; LVTT shows generic signatures for tools; `Signature` on methods/classes/fields shows part of the generic declaration.
+5. **If encountering `ClassCastException`:** inspect raw types, unchecked casts, reflection, or untyped data. Do not blame `var` alone or missing debugger metadata.
+6. **When needing to communicate clear intent:** declaring `List<String> xs = new ArrayList<>();` expresses the interface type, whereas `var xs = new ArrayList<String>();` gives static type `ArrayList<String>`. Choose based on the contract and code readability.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** `var names = new ArrayList<String>();` có cho phép `names.add(42)` không, dù bytecode chứa `ArrayList` không có `String`?  
-**Đáp án:** Không. Java từ chối ở thời điểm biên dịch vì kiểu tĩnh của `names` là `ArrayList<String>`. Erasure của bytecode không làm mất kiểm tra kiểu nguồn.
+**Question 1.** Does `var names = new ArrayList<String>();` allow `names.add(42)`, even though bytecode contains `ArrayList` without `String`?  
+**Answer:** No. Java rejects it at compile time because the static type of `names` is `ArrayList<String>`. Bytecode erasure does not eliminate source-level type checking.
 
-**Câu 2.** Trong `javap`, `LocalVariableTable` hiển thị `Ljava/util/List;`, còn `LocalVariableTypeTable` hiển thị `Ljava/util/List<Ljava/lang/String;>;`. Hai dòng có phải mô tả hai biến khác nhau không?  
-**Đáp án:** Không nhất thiết. Chúng có thể mô tả **cùng một biến**: LVT cung cấp descriptor đã erasure, LVTT cung cấp generic signature bổ sung.
+**Question 2.** In `javap`, `LocalVariableTable` displays `Ljava/util/List;`, while `LocalVariableTypeTable` displays `Ljava/util/List<Ljava/lang/String;>;`. Do the two lines describe two different variables?  
+**Answer:** Not necessarily. They can describe **the same variable**: LVT supplies the erased descriptor, while LVTT supplies the supplementary generic signature.
 
-**Câu 3.** Chạy `javac -g:none` có làm `List<String>` biến thành `List<Object>` ở thời điểm biên dịch không?  
-**Đáp án:** Không. Tùy chọn chỉ thay đổi debug information được ghi ra; kiểu tĩnh và quy tắc generics của mã nguồn không đổi.
+**Question 3.** Does running `javac -g:none` turn `List<String>` into `List<Object>` at compile time?  
+**Answer:** No. That option only changes which debug information is emitted; static types and source generic rules do not change.
 
-**Câu 4.** Vì sao `ArrayList.get(int)` trả `Object` ở mức bytecode nhưng `var first = names.get(0);` vẫn có kiểu `String`?  
-**Đáp án:** Generic API được kiểm tra theo `ArrayList<String>` lúc biên dịch; sau erasure, lời gọi có descriptor trả `Object` và compiler có thể thêm `checkcast String` trước khi dùng kết quả như `String`.
+**Question 4.** Why does `ArrayList.get(int)` return `Object` at the bytecode level while `var first = names.get(0);` still has type `String`?  
+**Answer:** The generic API is checked against `ArrayList<String>` at compile time; after erasure, the call has a descriptor returning `Object` and the compiler can insert `checkcast String` before using the result as `String`.
 
-**Câu 5.** Reflection có thể đọc `List<String>` của tham số đã khai báo trong phương thức, vậy có thể dùng `getClass()` để biết type argument `String` của một instance `ArrayList<String>` không?  
-**Đáp án:** Không. Reflection đọc metadata generic của **khai báo** qua `Signature` trong những trường hợp phù hợp; `getClass()` của instance chỉ cho biết lớp runtime `ArrayList`.
+**Question 5.** Reflection can read `List<String>` on a declared method parameter, so can `getClass()` be used to discover the `String` type argument of an `ArrayList<String>` instance?  
+**Answer:** No. Reflection reads generic metadata of **declarations** via `Signature` where applicable; calling `getClass()` on an instance only reveals the runtime class `ArrayList`.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- `var` suy ra **kiểu tĩnh đầy đủ**, kể cả tham số generic, từ biểu thức khởi tạo. Java vẫn kiểm tra kiểu tại thời điểm biên dịch.
-- **Type erasure** làm descriptor và mã JVM thực thi dùng kiểu đã erasure, chẳng hạn `List` thay cho `List<String>`; compiler có thể thêm `checkcast` khi cần.
-- **`LocalVariableTable`** giữ descriptor của biến cục bộ; **`LocalVariableTypeTable`** có thể giữ generic signature của cùng biến để debugger hiểu `<String>`.
-- **`Signature`** của lớp, trường, phương thức là loại metadata khác, có thể còn tồn tại dù **`-g:none`** làm biến mất bảng debug của local variables.
-- Metadata generic **không tái tạo một kiểu runtime riêng cho mỗi tham số kiểu**. Hai đối tượng `ArrayList<String>` và `ArrayList<Integer>` cùng có lớp runtime `ArrayList`.
-- Khi phân tích bytecode, hãy xem **descriptor, lệnh cast và debug/signature metadata** như ba mảnh thông tin bổ sung, không thay thế nhau.
+- `var` infers the **complete static type**, including generic type parameters, from the initializer expression. Java still enforces type checking at compile time.
+- **Type erasure** causes descriptors and JVM execution code to use erased types, such as `List` instead of `List<String>`; the compiler can insert `checkcast` when needed.
+- **`LocalVariableTable`** holds descriptors of local variables; **`LocalVariableTypeTable`** can hold generic signatures of those same variables so debuggers understand `<String>`.
+- **`Signature`** on classes, fields, and methods is a different kind of metadata that can still exist even when **`-g:none`** removes local-variable debug tables.
+- Generic metadata **does not recreate a separate runtime type per type argument**. Both `ArrayList<String>` and `ArrayList<Integer>` objects share the runtime class `ArrayList`.
+- When analyzing bytecode, treat **descriptors, cast instructions, and debug/signature metadata** as three complementary pieces of information, not replacements for one another.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - OpenJDK JEP 286 — Local-Variable Type Inference (Java 10): https://openjdk.org/jeps/286
-- Java Language Specification (Java SE 25), `4.6 Type Erasure và `4.7 Reifiable Types: https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html
+- Java Language Specification (Java SE 25), `4.6 Type Erasure and `4.7 Reifiable Types: https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html
 - Java Virtual Machine Specification (Java SE 25), `4.7.13 LocalVariableTable, `4.7.14 LocalVariableTypeTable, `4.7.9 Signature: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html
-- Java SE 25 Tools — `javac`, các tùy chọn `-g`, `-g:vars` và `-g:none`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
+- Java SE 25 Tools — `javac`, options `-g`, `-g:vars`, and `-g:none`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
 - Java SE 25 Tools — `javap`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html

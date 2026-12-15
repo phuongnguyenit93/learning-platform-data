@@ -1,8 +1,8 @@
-# Thứ tự duyệt và giới hạn giữ đặc tính sắp xếp của nguồn khi dùng `Map.copyOf` (Java 10+)
+# Iteration Order and Limits on Preserving Source Ordering Properties When Using `Map.copyOf` (Java 10+)
 
-## 1. Mục tiêu và kết luận cần nhớ
+## 1. Objective and Key Takeaway
 
-`Map.copyOf(Map<? extends K, ? extends V> source)`, có từ **Java 10**, tạo một `Map<K,V>` **không cho sửa** chứa các ánh xạ khóa–giá trị của map nguồn tại thời điểm sao chép. Tuy nhiên, **API không cam kết giữ thứ tự duyệt của map nguồn**. Ngay cả khi nguồn là `TreeMap` đã sắp xếp theo comparator, hoặc `LinkedHashMap` đang duyệt theo thứ tự chèn, `Map.copyOf` **không bảo đảm** rằng kết quả duyệt theo thứ tự ấy.
+`Map.copyOf(Map<? extends K, ? extends V> source)`, available since **Java 10**, creates an **unmodifiable** `Map<K,V>` containing the key–value mappings of the source map at the time of copying. However, **the API does not commit to preserving the iteration order of the source map**. Even when the source is a `TreeMap` sorted by a comparator, or a `LinkedHashMap` iterating in insertion order, `Map.copyOf` **does not guarantee** that the result iterates in that order.
 
 ```java
 var source = new java.util.TreeMap<String, Integer>();
@@ -14,28 +14,28 @@ var copied = java.util.Map.copyOf(source);
 System.out.println(copied.size());          // 3
 System.out.println(copied.get("B"));       // 2
 
-// KHÔNG được giả định copied.keySet() sẽ duyệt theo [A, B, C].
+// Do NOT assume copied.keySet() will iterate as [A, B, C].
 ```
 
-**Điểm quan trọng nhất:** `Map.copyOf` giữ **nội dung ánh xạ** theo hợp đồng của `Map`; nó **không phải** công cụ giữ **thứ tự sắp xếp** hay **comparator** của `SortedMap` nguồn. Chạy trên một phiên bản JDK thấy kết quả “có vẻ vẫn được sắp xếp” không tạo ra hợp đồng mà ứng dụng có thể dựa vào.
+**Most important point:** `Map.copyOf` preserves **mapping content** under the `Map` contract; it is **not** a tool for preserving the **sort order** or **comparator** of a source `SortedMap`. Running on one JDK version and seeing the result "appear still sorted" does not create a contract that an application can rely on.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **thứ tự duyệt** (encounter/iteration order), **sắp xếp khóa**, **thứ tự chèn** và **nội dung ánh xạ**.
-- Biết những gì `Map.copyOf` giữ được và không giữ được.
-- Hiểu hệ quả khi nguồn là `TreeMap`, `SortedMap`, `NavigableMap`, `LinkedHashMap` hoặc `HashMap`.
-- Chọn cách tạo **snapshot không sửa được nhưng giữ comparator hoặc thứ tự chèn**.
-- Hiển thị hoặc xuất dữ liệu có thứ tự một cách xác định mà không phụ thuộc thứ tự của `Map.copyOf`.
-- Kiểm tra sai lầm về overload constructor `TreeMap`, comparator không nhất quán với `equals`, `null`, alias và mutable values.
-- Biên dịch/chạy ví dụ Java 17+ với stdout không phụ thuộc chi tiết triển khai của JDK.
+- Distinguish **iteration order** (encounter/iteration order), **key sorting**, **insertion order**, and **mapping content**.
+- Know what `Map.copyOf` preserves and does not preserve.
+- Understand the consequences when the source is a `TreeMap`, `SortedMap`, `NavigableMap`, `LinkedHashMap`, or `HashMap`.
+- Choose how to create an **unmodifiable snapshot that preserves a comparator or insertion order**.
+- Display or export ordered data deterministically without depending on the order of `Map.copyOf`.
+- Watch out for pitfalls regarding `TreeMap` constructor overloads, comparators inconsistent with `equals`, `null`, aliasing, and mutable values.
+- Compile/run a Java 17+ example whose stdout does not depend on JDK implementation details.
 
-Bài chỉ dùng quy tắc Java vẫn đang áp dụng. Các API cốt lõi hoạt động trên Java 17 và các bản Java hiện đại.
+This lesson uses only Java rules that remain in effect. The core APIs work on Java 17 and modern Java versions.
 
-## 2. “Thứ tự duyệt của map” là gì?
+## 2. What is the "iteration order of a map"?
 
-Thứ tự duyệt của một map là trình tự mà iterator của các collection view như `keySet()`, `values()` hoặc `entrySet()` trả các phần tử. Thứ tự đó có thể được một implementation **cam kết** hoặc **không cam kết**.
+The iteration order of a map is the sequence in which the iterators of its collection views—such as `keySet()`, `values()`, or `entrySet()`—return elements. That order may be **guaranteed** or **not guaranteed** by an implementation.
 
-Ví dụ:
+Example:
 
 ```java
 for (var entry : map.entrySet()) {
@@ -43,17 +43,17 @@ for (var entry : map.entrySet()) {
 }
 ```
 
-Giả sử `map` đã được khai báo. Dòng nào được in trước phụ thuộc vào **hợp đồng thứ tự của implementation cụ thể**, không chỉ phụ thuộc vào việc `map` có cùng các ánh xạ hay không.
+Assume `map` has been declared. Which line is printed first depends on **the ordering contract of the specific implementation**, not just on whether `map` has the same mappings.
 
-Ba tình huống khác nhau:
+Three distinct situations:
 
-- **Sắp xếp theo khóa:** `TreeMap` duyệt theo thứ tự tự nhiên của khóa hoặc `Comparator` được cung cấp.
-- **Thứ tự chèn:** `LinkedHashMap` mặc định giữ thứ tự các khóa được chèn đầu tiên, nếu không được cấu hình hoặc thao tác lại theo chế độ thứ tự khác.
-- **Không cam kết thứ tự:** `HashMap` không hứa một thứ tự duyệt ổn định; các map từ `Map.of`, `Map.ofEntries`, `Map.copyOf` cũng không cam kết thứ tự duyệt.
+- **Sorted by key:** `TreeMap` iterates according to the keys' natural ordering or a supplied `Comparator`.
+- **Insertion order:** `LinkedHashMap` by default preserves the order in which keys were first inserted, unless configured or operated under a different ordering mode.
+- **No order guaranteed:** `HashMap` does not promise a stable iteration order; maps from `Map.of`, `Map.ofEntries`, and `Map.copyOf` also do not commit to an iteration order.
 
-`Map` có hợp đồng nội dung (`size`, `get`, `containsKey`, `equals`, `entrySet`), nhưng **bằng nhau về ánh xạ không đồng nghĩa bằng nhau về thứ tự duyệt**.
+`Map` has a content contract (`size`, `get`, `containsKey`, `equals`, `entrySet`), but **equality of mappings does not imply equality of iteration order**.
 
-### Hai map có thể `equals` bằng nhau nhưng thứ tự khác nhau
+### Two maps can be `equals` yet have different orders
 
 ```java
 var insertion = new java.util.LinkedHashMap<String, Integer>();
@@ -68,43 +68,43 @@ System.out.println(insertion.keySet());        // [C, A, B]
 System.out.println(sorted.keySet());           // [A, B, C]
 ```
 
-`Map.equals` xét **các ánh xạ khóa–giá trị**, không xem thứ tự duyệt là tiêu chí. Điều này giải thích vì sao kiểm tra `Map.copyOf(source).equals(source)` có thể thành công ngay cả khi thứ tự duyệt khác hoàn toàn.
+`Map.equals` checks **key–value mappings**, and does not treat iteration order as a criterion. This explains why checking `Map.copyOf(source).equals(source)` can succeed even if the iteration order is completely different.
 
-## 3. Hợp đồng hiện hành của `Map.copyOf`
+## 3. Current Contract of `Map.copyOf`
 
-Chữ ký:
+Signature:
 
 ```java
 static <K, V> Map<K, V> copyOf(Map<? extends K, ? extends V> map)
 ```
 
-Theo tài liệu `java.util.Map`, `Map.copyOf`:
+According to the `java.util.Map` documentation, `Map.copyOf`:
 
-1. Trả về map **không cho thêm, xóa hoặc cập nhật mapping** qua API của chính nó. Ví dụ `put`, `remove`, `clear` và `replace` không được hỗ trợ.
-2. Lấy **các ánh xạ hiện có ở nguồn** tại thời điểm gọi. Nếu nguồn thay đổi mapping về sau, bản sao không phản ánh các thay đổi đó.
-3. Không chấp nhận `null` làm tham số nguồn, khóa hoặc giá trị: gọi sai có thể ném `NullPointerException`.
-4. **Không cam kết thứ tự duyệt** các mapping và thứ tự ấy có thể thay đổi.
-5. Không bảo đảm tạo object mới khi nguồn đã là unmodifiable map; implementation có thể tái sử dụng object.
-6. Không deep-copy các object khóa/giá trị mutable: đó vẫn có thể là các reference chia sẻ.
+1. Returns a map that **disallows adding, removing, or updating mappings** through its own API. For example, `put`, `remove`, `clear`, and `replace` are unsupported.
+2. Takes the **current mappings in the source** at the time of the call. If the source changes its mappings afterward, the copy does not reflect those changes.
+3. Does not accept `null` as the source argument, a key, or a value: invalid calls may throw `NullPointerException`.
+4. **Does not commit to an iteration order** of the mappings, and that order may change.
+5. Does not guarantee creating a new object when the source is already an unmodifiable map; the implementation may reuse the object.
+6. Does not deep-copy mutable key/value objects: those may still be shared references.
 
-**Không suy diễn thêm** rằng `Map.copyOf` có một thuật toán sắp xếp cụ thể, luôn dùng `HashMap`, luôn có thứ tự ngẫu nhiên, hoặc chắc chắn sẽ đảo thứ tự của nguồn. API đơn giản là **không hứa thứ tự**.
+**Do not infer further** that `Map.copyOf` has a specific sorting algorithm, always uses `HashMap`, always has a randomized order, or is guaranteed to scramble the source's order. The API simply **makes no promise about order**.
 
-### Phân biệt “không có bảo đảm” với “chắc chắn mất thứ tự”
+### Distinguishing "no guarantee" from "guaranteed to lose order"
 
-Khi một bản sao có vẻ duyệt giống nguồn trong lần chạy hiện tại, điều đó vẫn **có thể xảy ra**. Nhưng thay đổi JDK, số lượng phần tử, khóa hoặc điều kiện chạy có thể tạo thứ tự khác. Vì vậy câu đúng là:
+When a copy appears to iterate in the same order as the source in the current run, that **can happen**. However, changing the JDK, element count, keys, or runtime conditions can produce a different order. Therefore, the accurate statement is:
 
-> `Map.copyOf` **không bảo đảm bảo toàn thứ tự** của map nguồn.
+> `Map.copyOf` **does not guarantee preservation of the source map's order**.
 
-Không nên phát biểu tuyệt đối rằng nó **luôn luôn** đổi thứ tự, vì đó không phải điều hợp đồng API khẳng định.
+Do not state as an absolute rule that it **always** changes the order, because that is not what the API contract asserts.
 
-## 4. Nguồn `TreeMap` hoặc `SortedMap`: không giữ đặc tính sorted-map
+## 4. `TreeMap` or `SortedMap` sources: sorted-map properties are not preserved
 
-`TreeMap<K,V>` triển khai `NavigableMap`/`SortedMap` và duy trì thứ tự khóa theo:
+`TreeMap<K,V>` implements `NavigableMap`/`SortedMap` and maintains key order according to:
 
-- **Natural ordering** khi không cung cấp comparator; hoặc
-- Một `Comparator<? super K>` do caller chỉ định.
+- **Natural ordering** when no comparator is provided; or
+- A `Comparator<? super K>` specified by the caller.
 
-Ví dụ `TreeMap` ngược thứ tự chữ cái:
+Example of a `TreeMap` in reverse alphabetical order:
 
 ```java
 java.util.SortedMap<String, Integer> source =
@@ -116,26 +116,26 @@ source.put("B", 2);
 System.out.println(source.keySet()); // [C, B, A]
 ```
 
-Nếu copy bằng:
+If copied via:
 
 ```java
 var copied = java.util.Map.copyOf(source);
 ```
 
-thì kiểu tĩnh của `copied` là `Map<String,Integer>`, không phải `SortedMap<String,Integer>`. Không thể dựa vào `copied.firstKey()` hay `copied.comparator()`: các phương thức đó **không thuộc interface `Map`**. Đừng ép kiểu sang `SortedMap` chỉ vì nguồn là `TreeMap`; `Map.copyOf` không bảo đảm kết quả triển khai `SortedMap`.
+then the static type of `copied` is `Map<String,Integer>`, not `SortedMap<String,Integer>`. You cannot rely on `copied.firstKey()` or `copied.comparator()`: those methods **do not belong to the `Map` interface**. Do not cast to `SortedMap` just because the source was a `TreeMap`; `Map.copyOf` does not guarantee that the result implements `SortedMap`.
 
-**Nội dung các mapping vẫn được giữ** (ví dụ `copied.get("A") == 1`), nhưng:
+**The mapping contents are still preserved** (e.g., `copied.get("A") == 1`), but:
 
-- Không còn **hợp đồng thứ tự duyệt `[C, B, A]`** của `source`.
-- Không còn **hợp đồng comparator** do `SortedMap` cung cấp.
-- Không còn giao diện truy vấn có thứ tự như `firstKey`, `lastKey`, `headMap` hoặc `subMap` trên kiểu trả về `Map`.
-- Không được giả định rằng iterator, `forEach` hay `toString()` của bản sao thể hiện thứ tự khóa.
+- There is no longer the **`[C, B, A]` iteration-order contract** of `source`.
+- There is no longer the **comparator contract** provided by `SortedMap`.
+- There is no ordered query interface such as `firstKey`, `lastKey`, `headMap`, or `subMap` on the `Map` return type.
+- You must not assume that the copy's iterator, `forEach`, or `toString()` reflects key order.
 
-Đây là **giới hạn quan trọng của `Map.copyOf`** khi mã đang dựa vào map đã sắp xếp.
+This is an **important limitation of `Map.copyOf`** when code relies on a sorted map.
 
-## 5. Nguồn `LinkedHashMap`: thứ tự chèn cũng không được giữ
+## 5. `LinkedHashMap` sources: insertion order is not preserved either
 
-`LinkedHashMap` thông thường có thứ tự duyệt theo thứ tự chèn khóa:
+An ordinary `LinkedHashMap` iterates in key insertion order:
 
 ```java
 var source = new java.util.LinkedHashMap<String, Integer>();
@@ -146,25 +146,25 @@ source.put("B", 2);
 System.out.println(source.keySet()); // [C, A, B]
 ```
 
-Nhưng:
+However:
 
 ```java
 var copy = java.util.Map.copyOf(source);
-// Không được assert copy.keySet().toString().equals("[C, A, B]").
+// Do NOT assert copy.keySet().toString().equals("[C, A, B]").
 ```
 
-`Map.copyOf` không mang theo hợp đồng “duyệt theo thứ tự chèn”, mặc dù nó mang theo đúng ba mapping. Điều này có thể ảnh hưởng đến:
+`Map.copyOf` does not carry over the "iterate in insertion order" contract, even though it carries over the exact three mappings. This can affect:
 
-- Xuất CSV/JSON hoặc tạo báo cáo khi thứ tự cột/hàng dựa vào thứ tự duyệt.
-- Giao diện người dùng nếu muốn hiển thị theo thứ tự nhập.
-- Kiểm thử so sánh chuỗi `map.toString()`.
-- Tính toán hoặc tác vụ mà thuật toán cố ý xử lý bản ghi trước–sau.
+- CSV/JSON export or report generation when column/row order relies on iteration order.
+- User interfaces intending to display items in entry order.
+- Tests comparing `map.toString()` strings.
+- Computations or tasks where an algorithm intentionally processes records in a before–after order.
 
-**Điểm cần kiểm tra:** nếu mã chỉ gọi `get(key)` và không phụ thuộc thứ tự duyệt, `Map.copyOf` có thể là lựa chọn rất tốt. Nếu thứ tự là một phần của hành vi sản phẩm, cần giải pháp có hợp đồng thứ tự rõ ràng.
+**Check:** if code only calls `get(key)` and does not depend on iteration order, `Map.copyOf` can be a very good choice. If order is part of product behavior, a solution with an explicit ordering contract is needed.
 
-## 6. Nguồn `HashMap`: vốn đã không có thứ tự cố định
+## 6. `HashMap` sources: already has no fixed order
 
-`HashMap` không cam kết thứ tự duyệt. Gọi `Map.copyOf(hashMap)` cũng không tạo ra một thứ tự duyệt được cam kết.
+`HashMap` does not guarantee an iteration order. Calling `Map.copyOf(hashMap)` does not create a guaranteed iteration order either.
 
 ```java
 var source = new java.util.HashMap<String, Integer>();
@@ -176,37 +176,37 @@ System.out.println(copy.size());  // 2
 System.out.println(copy.get("A")); // 1
 ```
 
-Đừng suy luận:
+Do not infer:
 
-- Vì `HashMap` hiện in theo `[A, B]` nên `Map.copyOf` sẽ in như thế.
-- Vì `Map.copyOf` “sao chép” nên nó giữ vị trí iterator của từng entry.
-- Vì thứ tự trùng nhau trong test một lần nên chương trình có thể dùng thứ tự ấy như dữ liệu nghiệp vụ.
+- Because `HashMap` currently prints `[A, B]`, `Map.copyOf` will print that way.
+- Because `Map.copyOf` "copies", it preserves each entry's iterator position.
+- Because the orders matched in a single test run, the program can rely on that order as business data.
 
-Nếu cần thứ tự mới, hãy **xác định rõ** muốn sắp theo khóa hay giữ trình tự một nguồn có encounter order đáng tin cậy.
+If a new order is needed, **explicitly decide** whether to sort by key or preserve the sequence of a source with a reliable encounter order.
 
-## 7. Bảng so sánh các lựa chọn
+## 7. Comparison Table of Options
 
-| Lựa chọn | Có sửa mapping qua tham chiếu trả về? | Giữ thứ tự duyệt có hợp đồng? | Nguồn sửa sau đó ảnh hưởng kết quả? |
+| Option | Can mappings be modified through returned reference? | Preserves a contracted iteration order? | Do later source modifications affect the result? |
 | --- | --- | --- | --- |
-| `Map.copyOf(source)` | Không | **Không** | Không ảnh hưởng đến tập mapping; object key/value mutable là chuyện riêng |
-| `Collections.unmodifiableMap(source)` | Không qua view | Theo thứ tự của **backing map** ở thời điểm duyệt | **Có**, vì là live view |
-| `Collections.unmodifiableMap(new LinkedHashMap<>(source))` | Không qua view | **Có**, theo thứ tự entry được duyệt khi tạo `LinkedHashMap` copy | Không ảnh hưởng mapping nếu không lộ backing copy |
-| `Collections.unmodifiableSortedMap(new TreeMap<>(sortedSource))` | Không qua view | **Có**, theo comparator của `SortedMap` nguồn nếu chọn đúng constructor | Không ảnh hưởng mapping nếu không lộ backing copy |
-| `Collections.unmodifiableNavigableMap(new TreeMap<>(sortedSource))` | Không qua view | **Có**, kèm API điều hướng của `NavigableMap` | Không ảnh hưởng mapping nếu không lộ backing copy |
-| `new TreeMap<>(source)` | **Có** | Sắp theo natural ordering hoặc comparator tùy constructor | Không ảnh hưởng mapping ở bản copy; đây là map mutable |
-| `new LinkedHashMap<>(source)` | **Có** | Theo thứ tự duyệt khi copy; thường giữ thứ tự chèn từ một `LinkedHashMap` nguồn | Không ảnh hưởng mapping ở bản copy; đây là map mutable |
+| `Map.copyOf(source)` | No | **No** | Does not affect the mapping set; mutable key/value objects are a separate matter |
+| `Collections.unmodifiableMap(source)` | Not through the view | Follows the order of the **backing map** at iteration time | **Yes**, because it is a live view |
+| `Collections.unmodifiableMap(new LinkedHashMap<>(source))` | Not through the view | **Yes**, in the entry iteration order when creating the `LinkedHashMap` copy | Does not affect mappings if the backing copy is not exposed |
+| `Collections.unmodifiableSortedMap(new TreeMap<>(sortedSource))` | Not through the view | **Yes**, according to the source `SortedMap`'s comparator if the right constructor is chosen | Does not affect mappings if the backing copy is not exposed |
+| `Collections.unmodifiableNavigableMap(new TreeMap<>(sortedSource))` | Not through the view | **Yes**, along with `NavigableMap` navigation APIs | Does not affect mappings if the backing copy is not exposed |
+| `new TreeMap<>(source)` | **Yes** | Sorted by natural ordering or comparator depending on constructor | Does not affect mappings in the copy; this is a mutable map |
+| `new LinkedHashMap<>(source)` | **Yes** | Follows iteration order during copying; typically preserves insertion order from a source `LinkedHashMap` | Does not affect mappings in the copy; this is a mutable map |
 
-Bảng nói về **thành viên mapping**. Nếu giá trị là `StringBuilder`, entity/bean mutable hoặc key chứa field mutable, đổi trạng thái object qua alias vẫn có thể làm dữ liệu quan sát được trong các kết quả copy/view thay đổi.
+The table refers to **mapping membership**. If values are `StringBuilder`, mutable entities/beans, or keys contain mutable fields, mutating object state through aliases can still alter the data observed in copy/view results.
 
-## 8. Cần snapshot không sửa được **và** giữ comparator? Dùng `TreeMap` copy + wrapper
+## 8. Need an unmodifiable snapshot **and** to keep the comparator? Use a `TreeMap` copy + wrapper
 
-Nếu nghiệp vụ yêu cầu:
+If business requirements demand:
 
-1. Giữ các mapping tại một thời điểm;
-2. Không cho caller thêm/xóa/thay mapping;
-3. Duyệt theo **chính comparator** của `SortedMap` nguồn;
+1. Retaining mappings at a point in time;
+2. Preventing callers from adding/removing/replacing mappings;
+3. Iterating according to the **exact comparator** of the source `SortedMap`;
 
-thì có thể tạo **bản sao `TreeMap` độc lập** rồi bọc bằng `Collections.unmodifiableSortedMap`.
+then you can create an **independent `TreeMap` copy** and wrap it with `Collections.unmodifiableSortedMap`.
 
 ```java
 static <K, V> java.util.SortedMap<K, V> sortedSnapshot(
@@ -216,16 +216,16 @@ static <K, V> java.util.SortedMap<K, V> sortedSnapshot(
 }
 ```
 
-Đây là **phương thức minh họa đặt trong một lớp Java**; bản đầy đủ được kiểm tra ở mục 13.
+This is an **illustrative method placed inside a Java class**; a full runnable version is verified in section 13.
 
-**Vì sao hoạt động?**
+**Why does it work?**
 
-- `new TreeMap<K,V>(source)` với đối số được khai báo tĩnh là `SortedMap` chọn constructor `TreeMap(SortedMap)`, giữ **comparator của nguồn** (hoặc natural ordering nếu comparator là `null`), và sao chép các mapping.
-- `Collections.unmodifiableSortedMap(copy)` trả view không cho caller sửa qua tham chiếu trả về, đồng thời cung cấp các phương thức của `SortedMap` như `comparator()`, `firstKey()`, `lastKey()`.
-- `copy` là biến cục bộ **không được trả hoặc lưu lộ ra ngoài**. Khi `source` thay đổi cấu trúc về sau, kết quả trả về giữ các mapping đã copy.
-- Wrapper là **view của `copy`**, không phải một kiểu “deep immutable” bí ẩn. Nếu ai đó vẫn giữ reference đến `copy`, họ có thể sửa nó; đó là lý do phải không làm lộ backing copy.
+- `new TreeMap<K,V>(source)` with an argument statically typed as `SortedMap` selects the `TreeMap(SortedMap)` constructor, retaining the **source's comparator** (or natural ordering if the comparator is `null`), and copies the mappings.
+- `Collections.unmodifiableSortedMap(copy)` returns a view that prevents callers from modifying through the returned reference, while providing `SortedMap` methods such as `comparator()`, `firstKey()`, and `lastKey()`.
+- `copy` is a local variable that is **not returned or leaked outside**. When `source` changes structure later, the returned result keeps the copied mappings.
+- The wrapper is a **view of `copy`**, not some mysterious "deep immutable" type. If anyone still holds a reference to `copy`, they can mutate it; that is why the backing copy must not be leaked.
 
-Với nhu cầu `lowerEntry`, `ceilingKey`, `descendingMap` hoặc các API điều hướng, có thể bọc qua `Collections.unmodifiableNavigableMap`:
+For `lowerEntry`, `ceilingKey`, `descendingMap`, or navigation APIs, you can wrap with `Collections.unmodifiableNavigableMap`:
 
 ```java
 static <K, V> java.util.NavigableMap<K, V> navigableSnapshot(
@@ -235,31 +235,31 @@ static <K, V> java.util.NavigableMap<K, V> navigableSnapshot(
 }
 ```
 
-**Không dùng `Map.copyOf` thay cho hai wrapper này** nếu comparator và SortedMap/NavigableMap API là một phần hợp đồng.
+**Do not use `Map.copyOf` in place of these two wrappers** if the comparator and `SortedMap`/`NavigableMap` APIs are part of the contract.
 
-### So sánh với live view
+### Comparison with a live view
 
 ```java
 var view = java.util.Collections.unmodifiableSortedMap(source);
 ```
 
-`view` giữ tính sorted của `source` và chặn sửa trực tiếp qua view, nhưng **không tạo snapshot**: nếu mã khác vẫn sửa `source`, view phản ánh thay đổi đó. Phương pháp đúng tùy yêu cầu là **live view** hay **snapshot**.
+`view` preserves `source`'s sortedness and blocks direct edits through the view, yet **does not create a snapshot**: if other code mutates `source`, the view reflects those changes. The right approach depends on whether you need a **live view** or a **snapshot**.
 
-## 9. Bẫy overload constructor `TreeMap`: `Map` và `SortedMap` là hai constructor khác nhau
+## 9. `TreeMap` constructor overload trap: `Map` and `SortedMap` are two different constructors
 
-`TreeMap` có hai constructor liên quan:
+`TreeMap` has two related constructors:
 
 ```java
 new TreeMap<K, V>(Map<? extends K, ? extends V> source)
 new TreeMap<K, V>(SortedMap<K, ? extends V> source)
 ```
 
-Chúng **không đồng nghĩa**:
+They are **not synonymous**:
 
-- Constructor nhận `Map` tạo `TreeMap` sắp xếp theo **natural ordering của khóa**, không tự lấy comparator tùy chỉnh của nguồn.
-- Constructor nhận `SortedMap` sao chép mapping và dùng **chính thứ tự/comparator** của `SortedMap` nguồn.
+- The constructor taking `Map` creates a `TreeMap` sorted by the **natural ordering of keys**, without automatically taking the source's custom comparator.
+- The constructor taking `SortedMap` copies the mappings and uses the **exact order/comparator** of the source `SortedMap`.
 
-Ví dụ:
+Example:
 
 ```java
 java.util.SortedMap<String, Integer> descending =
@@ -267,19 +267,19 @@ java.util.SortedMap<String, Integer> descending =
 descending.put("A", 1);
 descending.put("B", 2);
 
-// Giữ comparator ngược:
+// Preserves reverse comparator:
 var sameOrder = new java.util.TreeMap<String, Integer>(descending);
 System.out.println(sameOrder.firstKey()); // B
 
-// Nếu biến chỉ được khai báo là Map, constructor Map dùng natural order:
+// If the variable is only declared as Map, the Map constructor uses natural order:
 java.util.Map<String, Integer> asMap = descending;
 var naturalOrder = new java.util.TreeMap<String, Integer>(asMap);
 System.out.println(naturalOrder.firstKey()); // A
 ```
 
-**Kiểu tĩnh của đối số tại vị trí gọi** quyết định overload được chọn; không được kết luận chỉ dựa vào lớp runtime của `descending`.
+**The static type of the argument at the call site** determines which overload is selected; do not conclude solely from the runtime class of `descending`.
 
-Nếu dữ liệu đầu vào chỉ có kiểu `Map` mà bạn muốn dùng comparator cụ thể, hãy truyền comparator chủ động:
+If the input data is only typed as `Map` and you want to use a specific comparator, pass the comparator explicitly:
 
 ```java
 var copied = new java.util.TreeMap<String, Integer>(
@@ -287,11 +287,11 @@ var copied = new java.util.TreeMap<String, Integer>(
 copied.putAll(asMap);
 ```
 
-Khi đó caller có trách nhiệm chọn comparator đúng với miền khóa và yêu cầu nghiệp vụ.
+In that case, the caller is responsible for choosing a comparator appropriate for the key domain and business requirements.
 
-## 10. Cần giữ thứ tự chèn? Copy sang `LinkedHashMap` rồi bọc
+## 10. Need to keep insertion order? Copy to `LinkedHashMap` then wrap
 
-Nếu nguồn có encounter order đáng tin cậy, đặc biệt là `LinkedHashMap` mặc định, có thể tạo snapshot độc lập:
+If the source has a reliable encounter order, especially a default `LinkedHashMap`, you can create an independent snapshot:
 
 ```java
 static <K, V> java.util.Map<K, V> insertionOrderSnapshot(
@@ -301,7 +301,7 @@ static <K, V> java.util.Map<K, V> insertionOrderSnapshot(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 var original = new java.util.LinkedHashMap<String, Integer>();
@@ -313,17 +313,17 @@ var snapshot = insertionOrderSnapshot(original);
 System.out.println(snapshot.keySet()); // [C, A, B]
 ```
 
-**Giới hạn:** constructor của `LinkedHashMap` nhận một `Map` và lặp qua các entry của `Map` đó; nó bảo toàn **thứ tự quan sát được khi copy**, không “khôi phục” thứ tự chèn lịch sử từ một `HashMap` không có hợp đồng thứ tự. Nếu nguồn không cam kết thứ tự, bản copy có thể duyệt ổn định theo thứ tự đã thu được, nhưng thứ tự ban đầu đó **không phải thứ tự nghiệp vụ đáng tin cậy**.
+**Limitation:** the `LinkedHashMap` constructor takes a `Map` and iterates over that `Map`'s entries; it preserves the **order observed at copy time**, rather than "recovering" historical insertion order from a `HashMap` that has no ordering contract. If the source does not guarantee order, the copy may iterate stably in the order it happened to obtain, but that initial order **is not a reliable business order**.
 
-Nếu cần một encounter order khác (ví dụ ưu tiên trước–sau theo thời gian), phải xác định quy tắc và sắp xếp dữ liệu trước hoặc ghi nó trong cấu trúc có thứ tự thích hợp.
+If a different encounter order is needed (such as chronological before–after priority), you must define the rule and sort the data beforehand or record it in an appropriately ordered structure.
 
-### Vì sao không chỉ dùng `Collections.unmodifiableMap(original)`?
+### Why not just use `Collections.unmodifiableMap(original)`?
 
-`Collections.unmodifiableMap(original)` là **live view**. Nếu `original.put("D", 4)` được gọi sau đó, view sẽ phản ánh mapping `D`. Khi cần ảnh chụp snapshot của thứ tự và nội dung ở thời điểm hiện tại, **copy trước, bọc sau** là khác biệt then chốt.
+`Collections.unmodifiableMap(original)` is a **live view**. If `original.put("D", 4)` is called afterward, the view will reflect the `D` mapping. When you need a snapshot of both order and content at the current moment, **copy first, wrap second** is the key difference.
 
-## 11. Chỉ cần đầu ra có thứ tự, không cần map bản thân có thứ tự?
+## 11. Only need ordered output, not an ordered map itself?
 
-Khi bạn đã có `Map.copyOf(source)` và mục tiêu chỉ là **in**, **xuất báo cáo** hoặc **hiển thị** theo một thứ tự xác định, có thể tạo luồng entry được sắp xếp:
+When you already have `Map.copyOf(source)` and the goal is simply **printing**, **exporting reports**, or **displaying** in a deterministic order, you can produce a sorted entry stream:
 
 ```java
 var copy = java.util.Map.copyOf(source);
@@ -336,9 +336,9 @@ var lines = copy.entrySet().stream()
 System.out.println(lines);
 ```
 
-Đây là đoạn minh họa với `source` là `Map<String,Integer>` và khóa `String` có natural ordering. Kết quả `lines` có thứ tự theo key, **không phụ thuộc** iterator của `copy`. `Stream.toList()` có từ Java 16, ví dụ này dành cho Java 17+.
+This is an illustrative snippet with `source` as `Map<String,Integer>` and `String` keys having natural ordering. The result `lines` is ordered by key, **independent of** `copy`'s iterator. `Stream.toList()` exists since Java 16; this example targets Java 17+.
 
-Nếu khóa không có natural ordering hoặc muốn comparator tùy chỉnh:
+If keys do not have natural ordering or you want a custom comparator:
 
 ```java
 var lines = copy.entrySet().stream()
@@ -348,28 +348,28 @@ var lines = copy.entrySet().stream()
         .toList();
 ```
 
-Cách này **chỉ sắp xếp kết quả khi đọc**; không biến `copy` thành `SortedMap` và không bảo đảm `copy.entrySet().iterator()` đã được sắp xếp. Với nhiều lần truy vấn có thứ tự và các thao tác khoảng khóa, `SortedMap` snapshot phù hợp hơn.
+This approach **only sorts the result when reading**; it does not turn `copy` into a `SortedMap` and does not guarantee that `copy.entrySet().iterator()` is sorted. For frequent ordered queries and key-range operations, a `SortedMap` snapshot is more suitable.
 
-### Chú ý khóa không comparable
+### Watch out for non-comparable keys
 
-`Map.Entry.comparingByKey()` tự nhiên cần khóa có `Comparable` phù hợp. Nếu khóa là một class không có thứ tự tự nhiên, hãy cung cấp comparator công khai và rõ ràng để tránh `ClassCastException` khi chạy.
+Natural `Map.Entry.comparingByKey()` requires keys with an appropriate `Comparable`. If keys are a class without natural ordering, supply an explicit, public comparator to avoid `ClassCastException` at runtime.
 
-## 12. Những giới hạn khác khi bảo toàn dữ liệu và thứ tự
+## 12. Other Limitations When Preserving Data and Order
 
-### 12.1. `null` không được `Map.copyOf` chấp nhận
+### 12.1. `null` is not accepted by `Map.copyOf`
 
 ```java
 var source = new java.util.HashMap<String, Integer>();
 source.put("A", null);
 
-// Map.copyOf(source); // Ném NullPointerException
+// Map.copyOf(source); // Throws NullPointerException
 ```
 
-Một số map nguồn như `HashMap` hoặc `TreeMap` có thể cho phép value `null`. `Map.copyOf` **không** cho phép **khóa hay giá trị `null`**. Vì thế không được refactor tự động khi chưa biết hợp đồng dữ liệu.
+Some source maps such as `HashMap` or `TreeMap` may allow `null` values. `Map.copyOf` **does not** allow **`null` keys or values**. Therefore, do not refactor automatically without knowing the data contract.
 
-`Collections.unmodifiableMap(new LinkedHashMap<>(source))` hoặc `Collections.unmodifiableSortedMap(new TreeMap<>(sortedSource))` có thể giữ value `null` nếu backing map cho phép; đó là một **khác biệt chức năng**, không chỉ khác thứ tự.
+`Collections.unmodifiableMap(new LinkedHashMap<>(source))` or `Collections.unmodifiableSortedMap(new TreeMap<>(sortedSource))` can preserve `null` values if the backing map permits; that is a **functional difference**, not just an ordering difference.
 
-### 12.2. `Map.copyOf` không phải deep copy
+### 12.2. `Map.copyOf` is not a deep copy
 
 ```java
 var builder = new StringBuilder("A");
@@ -380,32 +380,32 @@ builder.append("B");
 System.out.println(copy.get("key")); // AB
 ```
 
-Tập mapping giữ reference tới object `StringBuilder`. Mapping không được thêm/xóa/thay qua `copy`, nhưng **đối tượng value** vẫn có thể sửa. Điều tương tự áp dụng cho các giải pháp `TreeMap` hoặc `LinkedHashMap` snapshot nếu bạn chỉ copy reference.
+The mapping set holds a reference to the `StringBuilder` object. Mappings cannot be added/removed/replaced through `copy`, yet the **value object** can still be mutated. The same applies to `TreeMap` or `LinkedHashMap` snapshot solutions if you only copy references.
 
-Nếu yêu cầu là **snapshot giá trị hoàn toàn ổn định**, chuyển mỗi value mutable thành một value object bất biến hoặc defensive copy phù hợp.
+If the requirement is a **completely stable value snapshot**, convert each mutable value into an immutable value object or an appropriate defensive copy.
 
-### 12.3. Cẩn thận với key mutable
+### 12.3. Be careful with mutable keys
 
-Các `Map` dựa vào hợp đồng `equals/hashCode` của key để tra cứu. Nếu một key thay đổi field dùng trong `equals/hashCode` sau khi được đưa vào map, các phép tìm kiếm có thể hoạt động không như kỳ vọng. `Map.copyOf` không đóng băng key.
+`Map`s rely on the key's `equals/hashCode` contract for lookup. If a key changes fields used in `equals/hashCode` after being placed into the map, lookups can behave unexpectedly. `Map.copyOf` does not freeze keys.
 
-Với `TreeMap`, key mutable tác động đến comparator có thể làm hỏng giả định thứ tự của cây. Muốn bảo toàn tính sorted ổn định, hãy dùng key bất biến theo tiêu chí so sánh.
+With `TreeMap`, a mutable key affecting the comparator can break the tree's ordering invariants. To preserve stable sortedness, use keys that are immutable with respect to the comparison criteria.
 
-### 12.4. Không tự động thread-safe
+### 12.4. Not automatically thread-safe
 
-Unmodifiable map không cho sửa mapping qua reference trả về; nó không tự làm **đối tượng value mutable** trở thành thread-safe, và một unmodifiable **view** trên backing map được sửa đồng thời vẫn cần phối hợp phù hợp. Bất biến sâu và xuất bản an toàn là các vấn đề riêng.
+An unmodifiable map disallows modifying mappings through the returned reference; it does not automatically make **mutable value objects** thread-safe, and an unmodifiable **view** over a concurrently modified backing map still requires proper coordination. Deep immutability and safe publication are separate concerns.
 
-### 12.5. `Map.copyOf` có thể trả lại cùng instance
+### 12.5. `Map.copyOf` may return the same instance
 
-Nếu nguồn đã là unmodifiable map phù hợp, JDK có thể không tạo object mới. Vì thế không dùng `==` hay identity hash code để suy luận nó đã copy dữ liệu theo cách nào. Quan tâm đến **hợp đồng bất biến cấu trúc**, không đến identity implementation.
+If the source is already a suitable unmodifiable map, the JDK may not create a new object. Therefore, do not use `==` or identity hash code to infer how it copied the data. Care about the **structural immutability contract**, not implementation identity.
 
-### 12.6. Comparator có thể coi hai khóa `equals` khác nhau là tương đương
+### 12.6. A comparator may treat two `equals`-distinct keys as equivalent
 
-`TreeMap` sử dụng `Comparator.compare(k1,k2)==0` làm điều kiện tương đương khóa trong cấu trúc sắp xếp. Nếu comparator **không nhất quán với `equals`**, việc chuyển từ một `Map` chứa hai khóa khác nhau theo `equals` sang `TreeMap` có thể **gộp mất một mapping**.
+`TreeMap` uses `Comparator.compare(k1,k2)==0` as the key-equivalence condition in its sorted structure. If a comparator is **inconsistent with `equals`**, converting from a `Map` containing two keys distinct under `equals` into a `TreeMap` can **merge away a mapping**.
 
-Ví dụ:
+Example:
 
 ```java
-var source = java.util.Map.of("A", 1, "a", 2); // hai String khác nhau theo equals
+var source = java.util.Map.of("A", 1, "a", 2); // two Strings distinct under equals
 
 var caseInsensitive = new java.util.TreeMap<String, Integer>(
         String.CASE_INSENSITIVE_ORDER);
@@ -414,15 +414,15 @@ System.out.println(source.size());          // 2
 System.out.println(caseInsensitive.size()); // 1
 ```
 
-Không được coi thao tác chuyển sang một sorted map với comparator bất kỳ là **tương đương nội dung 100%**. Trước khi chuyển, cần biết comparator có phân biệt tất cả các khóa mà business logic coi là khác nhau hay không.
+Do not assume converting to a sorted map with an arbitrary comparator is **100% content-equivalent**. Before converting, know whether the comparator distinguishes all keys that business logic treats as distinct.
 
-### 12.7. Những API có thứ tự mới hơn không tự “nâng cấp” `Map.copyOf`
+### 12.7. Newer ordered APIs do not automatically "upgrade" `Map.copyOf`
 
-Trong các phiên bản Java hiện đại, `SequencedMap` có thể mô tả encounter order của một số map và cung cấp API hướng thứ tự. Tuy nhiên, `Map.copyOf` vẫn chỉ có hợp đồng trả về `Map` không cam kết iteration order. Nếu dự án yêu cầu thứ tự, chọn đúng interface và implementation có bảo đảm phù hợp; đừng suy luận rằng vì Java có `SequencedMap` nên `Map.copyOf` tự giữ thứ tự.
+In modern Java versions, `SequencedMap` can describe the encounter order of certain maps and provide order-oriented APIs. However, `Map.copyOf` still only has a contract returning a `Map` with no guaranteed iteration order. If a project requires order, choose the right interface and implementation with appropriate guarantees; do not infer that because Java has `SequencedMap`, `Map.copyOf` preserves order automatically.
 
-## 13. Ví dụ Java 17+ độc lập, stdout không phụ thuộc thứ tự của `Map.copyOf`
+## 13. Standalone Java 17+ Example Whose Stdout Does Not Depend on `Map.copyOf` Order
 
-Tạo tệp **`MapCopyOrderingDemo.java`**:
+Create the file **`MapCopyOrderingDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -525,14 +525,14 @@ public class MapCopyOrderingDemo {
 }
 ```
 
-Lệnh biên dịch/chạy (JDK 17 trở lên):
+Compile/run commands (JDK 17 or later):
 
 ```bash
 javac --release 17 -encoding UTF-8 MapCopyOrderingDemo.java
 java MapCopyOrderingDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sourceKeys=[C, A, B]
@@ -559,24 +559,24 @@ caseInsensitiveCount=1
 mutableValue=v1X
 ```
 
-### Phân tích ví dụ
+### Example analysis
 
-1. `insertion` giữ thứ tự chèn `[C, A, B]`. `Map.copyOf(insertion)` có cùng mapping và kích thước, **nhưng chương trình cố ý không in `plainCopy.keySet()` vì API không cam kết thứ tự của nó**.
-2. `sortedLines` sắp xếp bằng `Map.Entry.comparingByKey()` trước khi in, nên thứ tự `[A=1, B=2, C=3]` xác định.
-3. `stableInsertion` sao chép vào `LinkedHashMap` rồi bọc `unmodifiableMap`; thêm `D` vào nguồn không làm snapshot thay đổi.
-4. `descending` là `SortedMap` với `Comparator.reverseOrder()`. `stableSorted` dùng constructor `TreeMap(SortedMap)`, nên vẫn duyệt `[C, B, A]` và `firstKey()` trả `C`.
-5. `sortedCopy` từ `Map.copyOf` **vẫn có mapping bằng nguồn tại lúc copy**, nhưng không được giả định có `firstKey`, comparator hoặc một thứ tự duyệt nhất định.
-6. `liveView` phản ánh thay đổi `E` trong backing `descending`, khác với snapshot `stableSorted`.
-7. `naturalCopy` nhận biến kiểu tĩnh `Map` nên constructor `TreeMap(Map)` sắp xếp tự nhiên, `firstKey()` trả `A`.
-8. `stableSorted.put` bị chặn; `Map.copyOf` không chấp nhận value `null`.
-9. Comparator case-insensitive gộp khóa `"A"` và `"a"`, minh họa rủi ro khi comparator không nhất quán với `equals`.
-10. `valueCopy` vẫn trỏ tới `StringBuilder` chung, cho thấy không có deep copy dù mapping không cho sửa.
+1. `insertion` maintains insertion order `[C, A, B]`. `Map.copyOf(insertion)` has the same mappings and size, **yet the program intentionally does not print `plainCopy.keySet()` because the API does not commit to its order**.
+2. `sortedLines` sorts via `Map.Entry.comparingByKey()` before printing, so the order `[A=1, B=2, C=3]` is deterministic.
+3. `stableInsertion` copies into a `LinkedHashMap` and wraps with `unmodifiableMap`; adding `D` to the source does not change the snapshot.
+4. `descending` is a `SortedMap` with `Comparator.reverseOrder()`. `stableSorted` uses the `TreeMap(SortedMap)` constructor, so it still iterates `[C, B, A]` and `firstKey()` returns `C`.
+5. `sortedCopy` from `Map.copyOf` **still has mappings equal to the source at copy time**, but you must not assume it has `firstKey`, a comparator, or a particular iteration order.
+6. `liveView` reflects the `E` change in the backing `descending`, unlike the `stableSorted` snapshot.
+7. `naturalCopy` receives a variable statically typed as `Map`, so the `TreeMap(Map)` constructor sorts naturally and `firstKey()` returns `A`.
+8. `stableSorted.put` is blocked; `Map.copyOf` rejects `null` values.
+9. The case-insensitive comparator merges keys `"A"` and `"a"`, illustrating the risk when a comparator is inconsistent with `equals`.
+10. `valueCopy` still points to the shared `StringBuilder`, showing there is no deep copy even though mappings cannot be modified.
 
-Không có dòng output nào dựa vào thứ tự duyệt không được cam kết của `Map.copyOf` hay `HashMap`.
+No line of output relies on the unguaranteed iteration order of `Map.copyOf` or `HashMap`.
 
-## 14. Những lỗi dễ gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-### Lỗi A: “Nguồn là `TreeMap` nên bản `copyOf` vẫn tự động sorted”
+### Mistake A: "The source is a `TreeMap`, so the `copyOf` result is automatically still sorted"
 
 ```java
 SortedMap<String, Integer> source = new TreeMap<>();
@@ -584,12 +584,12 @@ source.put("B", 2);
 source.put("A", 1);
 
 var copy = Map.copyOf(source);
-// copy.firstKey(); // Lỗi biên dịch: kiểu Map không có firstKey
+// copy.firstKey(); // Compile error: Map type has no firstKey
 ```
 
-**Sửa:** nếu cần sorted snapshot, chọn `Collections.unmodifiableSortedMap(new TreeMap<>(source))` với nguồn được khai báo là `SortedMap`; nếu chỉ cần in có thứ tự, sắp xếp stream.
+**Fix:** if you need a sorted snapshot, choose `Collections.unmodifiableSortedMap(new TreeMap<>(source))` with the source declared as `SortedMap`; if you only need ordered printing, sort a stream.
 
-### Lỗi B: “`Map.copyOf` giữ insertion order của `LinkedHashMap`”
+### Mistake B: "`Map.copyOf` preserves the insertion order of `LinkedHashMap`"
 
 ```java
 var source = new LinkedHashMap<String, Integer>();
@@ -597,112 +597,112 @@ source.put("B", 2);
 source.put("A", 1);
 
 var copy = Map.copyOf(source);
-// Không khẳng định copy.keySet() in [B, A].
+// Do not assert copy.keySet() prints [B, A].
 ```
 
-**Sửa:** `Collections.unmodifiableMap(new LinkedHashMap<>(source))` khi cần snapshot có thứ tự chèn.
+**Fix:** `Collections.unmodifiableMap(new LinkedHashMap<>(source))` when an insertion-ordered snapshot is needed.
 
-### Lỗi C: “`Collections.unmodifiableSortedMap(source)` là snapshot”
+### Mistake C: "`Collections.unmodifiableSortedMap(source)` is a snapshot"
 
 ```java
 var source = new TreeMap<String, Integer>();
 var view = Collections.unmodifiableSortedMap(source);
-source.put("A", 1); // view thấy A
+source.put("A", 1); // view sees A
 ```
 
-**Sửa:** copy sang `TreeMap` mới trước khi bọc, không làm lộ backing copy.
+**Fix:** copy into a new `TreeMap` before wrapping, without exposing the backing copy.
 
-### Lỗi D: “`new TreeMap<>(map)` sẽ luôn giữ comparator gốc”
+### Mistake D: "`new TreeMap<>(map)` will always keep the original comparator"
 
-Không đúng nếu overload nhận đối số **kiểu tĩnh `Map`**. Constructor `TreeMap(Map)` sắp theo natural ordering. Để giữ comparator, dùng `TreeMap(SortedMap)` hoặc tạo `TreeMap` với comparator tường minh.
+False if the overload takes an argument of **static type `Map`**. The `TreeMap(Map)` constructor sorts by natural ordering. To preserve the comparator, use `TreeMap(SortedMap)` or create `TreeMap` with an explicit comparator.
 
-### Lỗi E: Test so sánh `Map.copyOf(source).toString()`
+### Mistake E: Tests comparing `Map.copyOf(source).toString()`
 
-Test so sánh chuỗi phụ thuộc thứ tự duyệt có thể lỗi sau khi đổi JDK mà code vẫn đúng.
+String comparison tests depending on iteration order can fail after upgrading the JDK while the code is still correct.
 
-**Sửa:** so sánh `Map.equals`, `get`, `size` và `containsKey` cho nội dung. Nếu thứ tự được yêu cầu, dùng structure có hợp đồng hoặc sắp xếp trước khi assert.
+**Fix:** compare `Map.equals`, `get`, `size`, and `containsKey` for content. If order is required, use a structure with a contract or sort intentionally before asserting.
 
-### Lỗi F: Chọn comparator vô tình gộp khóa
+### Mistake F: Choosing a comparator that accidentally merges keys
 
-Nếu comparator trả `0` cho hai khóa khác nhau theo `equals`, `TreeMap` có thể chỉ giữ một mapping trong hai.
+If a comparator returns `0` for two keys that differ under `equals`, `TreeMap` may keep only one of the two mappings.
 
-**Sửa:** dùng comparator **nhất quán với `equals`** nếu hệ thống cần giữ nguyên mọi mapping, hoặc mô tả rõ việc gộp khóa theo comparator là quy tắc nghiệp vụ.
+**Fix:** use a comparator **consistent with `equals`** if the system must keep all mappings intact, or explicitly document comparator-based key merging as a business rule.
 
-### Lỗi G: Lẫn “không sửa map” với “không sửa value”
+### Mistake G: Confusing "cannot modify map" with "cannot modify values"
 
-`Map.copyOf`, `Collections.unmodifiableMap` và `Collections.unmodifiableSortedMap` đều không tự đóng băng value mutable. Nếu cần snapshot sâu, chuyển đổi value sang kiểu bất biến hoặc phòng vệ khi copy.
+`Map.copyOf`, `Collections.unmodifiableMap`, and `Collections.unmodifiableSortedMap` do not freeze mutable values. If a deep snapshot is needed, convert values to immutable types or copy defensively.
 
-### Lỗi H: Quên giá trị `null` ở map nguồn
+### Mistake H: Forgetting `null` values in the source map
 
-Một `TreeMap`/`HashMap` chứa value `null` có thể hoạt động bình thường, nhưng `Map.copyOf` sẽ ném `NullPointerException`. Chọn API và chính sách null theo yêu cầu sản phẩm, đừng chỉ xét thứ tự.
+A `TreeMap`/`HashMap` containing `null` values can work fine, yet `Map.copyOf` will throw `NullPointerException`. Choose the API and null policy according to product requirements, not just ordering.
 
-## 15. Checklist khi review `Map.copyOf(source)`
+## 15. Checklist When Reviewing `Map.copyOf(source)`
 
-Đánh giá từ yêu cầu nghiệp vụ, không từ thứ tự tình cờ trong debugger:
+Evaluate from business requirements, not from incidental order in a debugger:
 
-1. **Ứng dụng có cần duyệt theo thứ tự nào không?** Natural order, comparator tùy chỉnh, thứ tự chèn hay không quan trọng?
-2. **Nguồn có cam kết thứ tự không?** `TreeMap`, `LinkedHashMap`, `HashMap` khác nhau; `Map.copyOf` không tự chuyển tiếp cam kết ấy.
-3. **Có cần API `SortedMap`/`NavigableMap` không?** Nếu có, `Map.copyOf` không đáp ứng hợp đồng interface.
-4. **Có cần snapshot hay live view?** Snapshot cấu trúc và wrapper live là hai nhu cầu khác nhau.
-5. **Nếu copy sang `TreeMap`, overload nào được chọn?** `TreeMap(Map)` so với `TreeMap(SortedMap)`; comparator có được giữ không?
-6. **Comparator có nhất quán với `equals` không?** Nếu không, các khóa “khác nhau theo map gốc” có thể bị gộp.
-7. **Nguồn có `null` không?** `Map.copyOf` từ chối khóa/giá trị null; các wrapper trên map khác có thể có hợp đồng khác.
-8. **Khóa và giá trị có mutable không?** Copy mapping không phải deep copy.
-9. **Kết quả có bị sửa qua một alias tới backing map không?** Khi dùng wrapper, chỉ trả wrapper trên bản copy không bị lộ.
-10. **Test kiểm giá trị hay kiểm thứ tự?** Với `Map.copyOf` chỉ nên kiểm nội dung; nếu cần thứ tự, kiểm map hoặc kết quả đã được sắp xếp có chủ đích.
-11. **Có khả năng truy cập đa luồng không?** Unmodifiable view không thay cho đồng bộ hóa khi backing map hoặc value mutable có thể đổi.
-12. **Có thật sự cần copy?** Nếu chỉ muốn bảo vệ mapping khỏi sửa từ caller và không quan tâm thứ tự, `Map.copyOf` là giải pháp gọn và rõ.
+1. **Does the application need to iterate in a specific order?** Natural order, custom comparator, insertion order, or doesn't matter?
+2. **Does the source guarantee an order?** `TreeMap`, `LinkedHashMap`, and `HashMap` differ; `Map.copyOf` does not automatically forward that guarantee.
+3. **Is the `SortedMap`/`NavigableMap` API needed?** If so, `Map.copyOf` does not satisfy the interface contract.
+4. **Do you need a snapshot or a live view?** A structural snapshot and a live wrapper are two different needs.
+5. **If copying into `TreeMap`, which overload is chosen?** `TreeMap(Map)` vs. `TreeMap(SortedMap)`; is the comparator preserved?
+6. **Is the comparator consistent with `equals`?** If not, keys "distinct in the original map" may be merged.
+7. **Does the source have `null`?** `Map.copyOf` rejects null keys/values; wrappers over other maps may have a different contract.
+8. **Are keys and values mutable?** Copying mappings is not a deep copy.
+9. **Can the result be modified through an alias to the backing map?** When using a wrapper, only return a wrapper over an unexposed copy.
+10. **Do tests check values or check order?** For `Map.copyOf`, only check content; if order is needed, check a map or result that is intentionally ordered.
+11. **Is concurrent access possible?** An unmodifiable view does not replace synchronization when the backing map or mutable values can change.
+12. **Is copying actually needed?** If you only want to protect mappings from caller modification and order does not matter, `Map.copyOf` is clean and clear.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Một `TreeMap<String,Integer>` duyệt theo thứ tự khóa tăng dần. `Map.copyOf(tree)` có bắt buộc duyệt tăng dần không?
+**Question 1.** A `TreeMap<String,Integer>` iterates in ascending key order. Must `Map.copyOf(tree)` iterate in ascending order?
 
-**Câu 2.** `Map.copyOf(tree).equals(tree)` là `true`. Có thể kết luận thứ tự iterator cũng giống nhau không?
+**Question 2.** `Map.copyOf(tree).equals(tree)` is `true`. Can you conclude the iterator orders are also identical?
 
-**Câu 3.** Khi cần snapshot chỉ đọc và giữ comparator của `SortedMap`, nên dùng cấu trúc nào?
+**Question 3.** When you need a read-only snapshot that preserves a `SortedMap`'s comparator, which structure should you use?
 
-**Câu 4.** Vì sao `Collections.unmodifiableSortedMap(source)` chưa phải snapshot nếu `source` còn có thể bị sửa?
+**Question 4.** Why is `Collections.unmodifiableSortedMap(source)` not yet a snapshot if `source` can still be modified?
 
-**Câu 5.** Với `LinkedHashMap` được chèn `C, A, B`, làm sao trả về map không sửa được duyệt theo đúng thứ tự ấy mà không bị ảnh hưởng khi source thay đổi?
+**Question 5.** Given a `LinkedHashMap` with `C, A, B` inserted, how do you return an unmodifiable map iterating in that exact order without being affected when source changes?
 
-**Câu 6.** `new TreeMap<>(someMap)` và `new TreeMap<>(someSortedMap)` có khác gì về comparator?
+**Question 6.** How do `new TreeMap<>(someMap)` and `new TreeMap<>(someSortedMap)` differ regarding comparators?
 
-**Câu 7.** Khi chỉ muốn xuất báo cáo A–Z từ `Map.copyOf(source)`, có cần dựng lại cả map không?
+**Question 7.** When you only want to export an A–Z report from `Map.copyOf(source)`, do you need to rebuild the whole map?
 
-**Câu 8.** Nếu comparator phân biệt hoa/thường không giống `String.equals`, có thể mất mapping khi chuyển sang `TreeMap` không?
+**Question 8.** If a case-insensitive comparator disagrees with `String.equals`, can mappings be lost when converting to `TreeMap`?
 
-**Câu 9.** `Map.copyOf` từ một `HashMap` có value `null` sẽ thế nào?
+**Question 9.** What happens with `Map.copyOf` from a `HashMap` containing a `null` value?
 
-**Câu 10.** `Map.copyOf(Map.of("K", new StringBuilder("A")))` có làm `StringBuilder` bất biến không?
+**Question 10.** Does `Map.copyOf(Map.of("K", new StringBuilder("A")))` make the `StringBuilder` immutable?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. Hợp đồng `Map.copyOf` không bảo đảm encounter order, kể cả nguồn `TreeMap` có sắp xếp.
-2. Không. `Map.equals` so sánh mapping; thứ tự duyệt không tham gia phép so sánh bằng nhau.
-3. Copy bằng `new TreeMap<>(sortedSource)` với đối số **kiểu tĩnh `SortedMap`** rồi trả `Collections.unmodifiableSortedMap(copy)`; hoặc `unmodifiableNavigableMap` khi cần API điều hướng.
-4. Vì wrapper là live view; sửa backing `source` vẫn hiện lên view.
-5. `Collections.unmodifiableMap(new LinkedHashMap<>(source))` với source có encounter order mong muốn; không lộ backing copy.
-6. Constructor `TreeMap(Map)` dùng natural ordering; `TreeMap(SortedMap)` giữ comparator/order của nguồn.
-7. Không. Dùng `copy.entrySet().stream().sorted(Map.Entry.comparingByKey())` rồi map ra dòng; đó là thứ tự khi **xuất**, không thay đổi map.
-8. Có. Nếu comparator coi hai khóa khác nhau theo `equals` là tương đương (`compare==0`), `TreeMap` chỉ giữ một mapping cho nhóm.
-9. Ném `NullPointerException`; cần xử lý/chọn hợp đồng null trước khi sao chép.
-10. Không. Mapping không sửa được, nhưng object value vẫn mutable và reference có thể được chia sẻ.
+1. No. The `Map.copyOf` contract does not guarantee encounter order, even for a sorted `TreeMap` source.
+2. No. `Map.equals` compares mappings; iteration order does not participate in the equality check.
+3. Copy using `new TreeMap<>(sortedSource)` with an argument of **static type `SortedMap`**, then return `Collections.unmodifiableSortedMap(copy)`; or `unmodifiableNavigableMap` when navigation APIs are needed.
+4. Because the wrapper is a live view; modifying the backing `source` still appears in the view.
+5. `Collections.unmodifiableMap(new LinkedHashMap<>(source))` from a source with the desired encounter order; do not expose the backing copy.
+6. The `TreeMap(Map)` constructor uses natural ordering; `TreeMap(SortedMap)` preserves the source's comparator/order.
+7. No. Use `copy.entrySet().stream().sorted(Map.Entry.comparingByKey())` and map to lines; that orders at **output time**, without changing the map.
+8. Yes. If the comparator treats two `equals`-distinct keys as equivalent (`compare==0`), `TreeMap` keeps only one mapping for the group.
+9. Throws `NullPointerException`; handle/choose a null policy before copying.
+10. No. Mappings cannot be modified, yet the value object remains mutable and the reference may be shared.
 
-## 17. Tóm tắt và nguồn Java chính thức hiện hành
+## 17. Summary and Current Official Java Sources
 
-- **`Map.copyOf` (Java 10+) giữ mapping, không cam kết thứ tự duyệt.**
-- `TreeMap`/`SortedMap` nguồn có comparator **không** làm kết quả `Map.copyOf` tự trở thành sorted map.
-- `LinkedHashMap` nguồn có insertion order **không** buộc `Map.copyOf` giữ thứ tự ấy.
-- Muốn **sorted snapshot không sửa được**: tạo một `TreeMap` mới từ **`SortedMap` được định kiểu rõ**, bọc bằng `Collections.unmodifiableSortedMap` hoặc `Collections.unmodifiableNavigableMap`.
-- Muốn **insertion-order snapshot không sửa được**: tạo `LinkedHashMap` copy rồi bọc bằng `Collections.unmodifiableMap`.
-- Chỉ cần xuất có thứ tự: **sắp xếp entry stream** trước khi xuất, không dựa vào iterator của `Map.copyOf`.
-- Hãy đánh giá **live view vs snapshot**, overload constructor, comparator consistency, `null`, key/value mutable và test không dựa vào thứ tự không được bảo đảm.
+- **`Map.copyOf` (Java 10+) preserves mappings, without committing to iteration order.**
+- A `TreeMap`/`SortedMap` source with a comparator **does not** automatically make the `Map.copyOf` result a sorted map.
+- A `LinkedHashMap` source with insertion order **does not** force `Map.copyOf` to preserve that order.
+- Want an **unmodifiable sorted snapshot**: create a new `TreeMap` from an **explicitly typed `SortedMap`**, wrapped with `Collections.unmodifiableSortedMap` or `Collections.unmodifiableNavigableMap`.
+- Want an **unmodifiable insertion-order snapshot**: create a `LinkedHashMap` copy and wrap it with `Collections.unmodifiableMap`.
+- Only need ordered output: **sort the entry stream** before outputting, without relying on `Map.copyOf`'s iterator.
+- Evaluate **live view vs. snapshot**, constructor overloads, comparator consistency, `null`, mutable keys/values, and tests that do not depend on unguaranteed ordering.
 
-Tài liệu chính thức, vẫn có hiệu lực:
+Official documentation, still in effect:
 
-1. [Java SE 27 API — `Map.copyOf` và Unmodifiable Maps](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): quy tắc không cam kết iteration order, `null`, snapshot mapping và tính unmodifiable.
-2. [Java SE 27 API — `TreeMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): constructor `Map` vs `SortedMap` và comparator.
-3. [Java SE 27 API — `Collections.unmodifiableSortedMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html#unmodifiableSortedMap(java.util.SortedMap)): wrapper view có hợp đồng sorted map.
-4. [Java SE 27 API — `Collections.unmodifiableNavigableMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableMap(java.util.NavigableMap)): API điều hướng trên view không cho sửa.
-5. [Java SE 27 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): encounter order và conversion constructor.
-6. [Java SE 27 API — `SortedMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SortedMap.html): giao diện bản đồ sắp xếp, `firstKey`, `lastKey` và comparator.
+1. [Java SE 27 API — `Map.copyOf` and Unmodifiable Maps](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): rules on unspecified iteration order, `null`, mapping snapshots, and unmodifiability.
+2. [Java SE 27 API — `TreeMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/TreeMap.html): `Map` vs. `SortedMap` constructors and comparators.
+3. [Java SE 27 API — `Collections.unmodifiableSortedMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html#unmodifiableSortedMap(java.util.SortedMap)): view wrapper with a sorted map contract.
+4. [Java SE 27 API — `Collections.unmodifiableNavigableMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableMap(java.util.NavigableMap)): navigation APIs over an unmodifiable view.
+5. [Java SE 27 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/LinkedHashMap.html): encounter order and conversion constructor.
+6. [Java SE 27 API — `SortedMap`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/SortedMap.html): sorted map interface, `firstKey`, `lastKey`, and comparator.

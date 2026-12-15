@@ -1,32 +1,32 @@
-# Thiết lập test runner và dependency tương thích Java 21
+# Setting Up a Java 21–Compatible Test Runner and Dependencies
 
-Để kiểm thử dự án Java 21, cần cấu hình ba thành phần khớp nhau: **JDK dùng để biên dịch và chạy test**, **test framework/engine cung cấp API và thực thi test**, và **build tool gọi test runner**. Một cấu hình phổ biến hiện nay là JUnit 6 với JUnit Platform, kết hợp Maven Surefire hoặc Gradle Test.
+To test a Java 21 project, three matching components must be configured: **the JDK used to compile and run tests**, **the test framework/engine providing the API and executing tests**, and **the build tool invoking the test runner**. A common configuration today is JUnit 6 with JUnit Platform, paired with Maven Surefire or Gradle Test.
 
-JUnit 6 yêu cầu Java 17 trở lên khi chạy, vì vậy tương thích với Java 21. Tại thời điểm biên soạn, ví dụ dùng JUnit 6.1.3, Maven Surefire/Failsafe 3.6.0 và Maven Compiler Plugin 3.16.0. Hãy kiểm tra phiên bản ổn định mới nhất khi bắt đầu dự án mới; nếu dự án dùng Spring Boot hoặc một BOM quản lý dependency, ưu tiên phiên bản do nền tảng đó quản lý thay vì ép version riêng.
+JUnit 6 requires Java 17 or later at runtime, so it is compatible with Java 21. At the time of writing, the examples use JUnit 6.1.3, Maven Surefire/Failsafe 3.6.0, and Maven Compiler Plugin 3.16.0. Check the latest stable versions when starting a new project; if the project uses Spring Boot or a dependency management BOM, prefer the versions managed by that platform instead of forcing separate versions.
 
-## 1. Vai trò của test runner và các thành phần JUnit
+## 1. Role of the Test Runner and JUnit Components
 
-JUnit được chia thành các thành phần có trách nhiệm riêng:
+JUnit is divided into components with distinct responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JUnit Jupiter API | Annotation và assertion dùng để viết test như `@Test`, `@BeforeEach`, `assertEquals` |
-| JUnit Jupiter Engine | Phát hiện và thực thi test được viết theo mô hình Jupiter |
-| JUnit Platform | Nền tảng chung để khám phá, lập lịch và chạy test engine |
-| JUnit Platform Launcher | API khởi chạy test platform; được build tool và IDE sử dụng khi cần |
-| Maven Surefire / Gradle Test | Tích hợp test runner vào vòng đời build, chọn test class, tạo tiến trình test và báo cáo kết quả |
+| JUnit Jupiter API | Annotations and assertions used to write tests, such as `@Test`, `@BeforeEach`, and `assertEquals` |
+| JUnit Jupiter Engine | Discovers and executes tests written using the Jupiter model |
+| JUnit Platform | Shared foundation for discovering, scheduling, and running test engines |
+| JUnit Platform Launcher | API for launching the test platform; used by build tools and IDEs when needed |
+| Maven Surefire / Gradle Test | Integrates the test runner into the build lifecycle, selects test classes, forks test processes, and reports results |
 
-Để chạy test Jupiter, runtime test phải có một `TestEngine` tương ứng. Chỉ thêm API để biên dịch test mà thiếu engine thì build tool có thể không tìm thấy test nào để chạy.
+To run Jupiter tests, the test runtime must include a corresponding `TestEngine`. Adding only the API to compile tests without the engine may cause the build tool to find no tests to run.
 
-JUnit 6 thống nhất version giữa Platform, Jupiter và Vintage. Dùng JUnit BOM để các artifact JUnit được căn chỉnh cùng một version, tránh trộn những phiên bản Platform và Jupiter không tương thích.
+JUnit 6 unifies versions across Platform, Jupiter, and Vintage. Use the JUnit BOM to align JUnit artifacts to the same version and avoid mixing incompatible Platform and Jupiter versions.
 
-## 2. Cấu trúc thư mục test thông dụng
+## 2. Common Test Directory Structure
 
-Maven và Gradle Java plugin đều dùng cấu trúc source set chuẩn:
+Both the Maven and Gradle Java plugins use the standard source set structure:
 
 ```text
 project/
-├── pom.xml                 # hoặc build.gradle.kts
+├── pom.xml                 # or build.gradle.kts
 └── src/
     ├── main/
     │   └── java/
@@ -36,13 +36,13 @@ project/
             └── com/example/CalculatorTest.java
 ```
 
-Mã test nằm trong `src/test/java` và chỉ được đưa vào test classpath. Dependency khai báo với scope/configuration test không bị đóng gói như dependency runtime của ứng dụng production.
+Test code resides in `src/test/java` and is included only on the test classpath. Dependencies declared with test scope/configuration are not packaged as runtime dependencies of the production application.
 
-## 3. Cấu hình Maven với JUnit 6 và Java 21
+## 3. Configuring Maven with JUnit 6 and Java 21
 
-Với Maven, đặt `maven.compiler.release` bằng 21, import JUnit BOM và khai báo `junit-jupiter` ở scope `test`. Surefire chạy unit test trong phase `test`; Failsafe phù hợp với integration test chạy qua `integration-test` và `verify`.
+With Maven, set `maven.compiler.release` to 21, import the JUnit BOM, and declare `junit-jupiter` in the `test` scope. Surefire runs unit tests in the `test` phase; Failsafe is suited for integration tests running through `integration-test` and `verify`.
 
-Ví dụ `pom.xml` tối thiểu:
+Minimal `pom.xml` example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -111,33 +111,33 @@ Ví dụ `pom.xml` tối thiểu:
 </project>
 ```
 
-`junit-jupiter` gom API và engine cần thiết cho test Jupiter. BOM quản lý version của các artifact thuộc nhóm JUnit; không cần lặp version ở từng dependency.
+`junit-jupiter` bundles the API and engine needed for Jupiter tests. The BOM manages the versions of JUnit-group artifacts; there is no need to repeat the version on each dependency.
 
-JUnit 6 yêu cầu Maven Surefire/Failsafe tối thiểu 3.0.0. Cấu hình ví dụ dùng 3.6.0 để tận dụng provider JUnit Platform thống nhất ở dòng 3.6.x. Nếu chỉ chạy unit test, có thể bỏ cấu hình Failsafe và chỉ giữ Surefire.
+JUnit 6 requires Maven Surefire/Failsafe 3.0.0 or later. The example configuration uses 3.6.0 to take advantage of the unified JUnit Platform provider in the 3.6.x line. If you only run unit tests, you can omit the Failsafe configuration and keep only Surefire.
 
-### Chạy test bằng Maven
+### Running Tests with Maven
 
 ```bash
-# Chạy unit test
+# Run unit tests
 mvn test
 
-# Chạy unit test và integration test
+# Run unit tests and integration tests
 mvn verify
 
-# Chạy một test class
+# Run a single test class
 mvn -Dtest=CalculatorTest test
 
-# Bỏ qua thực thi test trong một lần build (không dùng cho CI kiểm chứng)
+# Skip test execution in a single build (do not use for CI verification)
 mvn -DskipTests package
 ```
 
-Surefire chạy unit test trong phase `test`. Failsafe chạy integration test ở `integration-test` và kiểm tra kết quả ở `verify`; vì vậy nên gọi `mvn verify` khi cần chạy toàn bộ pipeline integration test.
+Surefire runs unit tests in the `test` phase. Failsafe runs integration tests in `integration-test` and checks the results in `verify`; therefore, invoke `mvn verify` when you need to run the entire integration test pipeline.
 
-## 4. Cấu hình Gradle Kotlin DSL với JUnit 6
+## 4. Configuring Gradle Kotlin DSL with JUnit 6
 
-Với Gradle, dùng Java toolchain để chọn JDK 21 cho compile và test. Cấu hình `useJUnitPlatform()` để Gradle Test task khám phá test qua JUnit Platform.
+With Gradle, use a Java toolchain to select JDK 21 for compiling and testing. Configure `useJUnitPlatform()` so the Gradle Test task discovers tests via JUnit Platform.
 
-Ví dụ `build.gradle.kts`: 
+Example `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -164,9 +164,9 @@ tasks.test {
 }
 ```
 
-BOM giữ các dependency JUnit tương thích với nhau. `junit-platform-launcher` được khai báo runtime để bảo đảm launcher có mặt trong test runtime classpath, bao gồm một số tích hợp IDE/build cần dùng launcher tường minh.
+The BOM keeps JUnit dependencies compatible with one another. `junit-platform-launcher` is declared at runtime to ensure the launcher is present on the test runtime classpath, including for some IDE/build integrations that require the launcher explicitly.
 
-Ví dụ Groovy DSL `build.gradle`: 
+Example Groovy DSL `build.gradle`:
 
 ```groovy
 plugins {
@@ -193,28 +193,28 @@ test {
 }
 ```
 
-Để chạy Gradle daemon bằng JDK 21, dùng Gradle 8.5 trở lên. Java toolchain tách JDK dùng cho compile/test khỏi JVM chạy Gradle; nhờ đó build có thể chọn rõ Java 21 thay vì phụ thuộc JDK mặc định trên máy developer.
+To run the Gradle daemon with JDK 21, use Gradle 8.5 or later. Java toolchains separate the JDK used for compiling/testing from the JVM running Gradle; as a result, the build can explicitly select Java 21 instead of depending on the default JDK installed on a developer's machine.
 
-### Chạy test bằng Gradle
+### Running Tests with Gradle
 
 ```bash
 ./gradlew test
 
-# Chạy một class
+# Run a single class
 ./gradlew test --tests "com.example.CalculatorTest"
 
-# Chạy test có tag được cấu hình
+# Run tests matching a configured filter
 ./gradlew test --tests "com.example.*"
 
-# Kiểm tra toàn bộ lifecycle verification
+# Run the full verification lifecycle
 ./gradlew check
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Dùng Gradle Wrapper của repository để mọi developer và CI chạy cùng phiên bản Gradle.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`. Use the repository's Gradle Wrapper so every developer and CI job runs the same Gradle version.
 
-## 5. Viết test Jupiter đầu tiên
+## 5. Writing Your First Jupiter Test
 
-Một class test đơn giản dùng `@Test` để đánh dấu phương thức kiểm thử và assertion để xác nhận kết quả:
+A simple test class uses `@Test` to mark test methods and assertions to verify results:
 
 ```java
 package com.example;
@@ -245,11 +245,11 @@ class CalculatorTest {
 }
 ```
 
-Test class và phương thức test trong Jupiter không bắt buộc phải `public`. Dùng package-private thường giúp test gọn hơn. Class test không nhất thiết phải kế thừa lớp base nào.
+Test classes and test methods in Jupiter do not have to be `public`. Using package-private visibility typically keeps tests cleaner. Test classes do not need to extend any base class.
 
-## 6. Kiểm thử nhiều trường hợp với ParameterizedTest
+## 6. Testing Multiple Cases with ParameterizedTest
 
-JUnit Jupiter cung cấp parameterized test để chạy cùng một hành vi với nhiều bộ dữ liệu. Cần có dependency `junit-jupiter-params`; artifact `junit-jupiter` trong cấu hình ở trên đã bao gồm thành phần này.
+JUnit Jupiter provides parameterized tests to run the same behavior against multiple data sets. The `junit-jupiter-params` dependency is required; the `junit-jupiter` artifact in the configuration above already includes this component.
 
 ```java
 package com.example;
@@ -274,22 +274,22 @@ class CalculatorParameterizedTest {
 }
 ```
 
-Parameterized test giúp giảm mã lặp và thể hiện rõ dữ liệu đầu vào/đầu ra. Mỗi invocation vẫn được JUnit báo cáo riêng.
+Parameterized tests reduce duplicate code and clearly express input/output data. Each invocation is still reported individually by JUnit.
 
-## 7. Lifecycle và chia sẻ fixture
+## 7. Lifecycle and Sharing Fixtures
 
-Jupiter cung cấp các annotation lifecycle phổ biến:
+Jupiter provides common lifecycle annotations:
 
-| Annotation | Thời điểm chạy |
+| Annotation | When it runs |
 |---|---|
-| `@BeforeEach` | Trước mỗi test method/invocation |
-| `@AfterEach` | Sau mỗi test method/invocation |
-| `@BeforeAll` | Một lần trước tất cả test trong class |
-| `@AfterAll` | Một lần sau tất cả test trong class |
-| `@Nested` | Nhóm test lồng nhau để mô tả ngữ cảnh |
-| `@DisplayName` | Đặt tên hiển thị dễ hiểu cho test |
+| `@BeforeEach` | Before each test method/invocation |
+| `@AfterEach` | After each test method/invocation |
+| `@BeforeAll` | Once before all tests in the class |
+| `@AfterAll` | Once after all tests in the class |
+| `@Nested` | Nested test groups to describe context |
+| `@DisplayName` | Sets a readable display name for a test |
 
-Mặc định Jupiter tạo một instance test class cho mỗi test method (`PER_METHOD`). Nếu chuyển sang `PER_CLASS` để chia sẻ state hoặc dùng `@BeforeAll` không static, cần chú ý test có thể ảnh hưởng lẫn nhau; tránh phụ thuộc thứ tự thực thi.
+By default, Jupiter creates one test class instance per test method (`PER_METHOD`). If you switch to `PER_CLASS` to share state or use non-static `@BeforeAll`, be careful that tests do not affect one another; avoid depending on execution order.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -305,113 +305,113 @@ class CalculatorLifecycleTest {
 
     @Test
     void addsValues() {
-        // Dùng calculator đã được tạo mới cho test này.
+        // Uses a freshly created calculator for this test.
     }
 }
 ```
 
-## 8. Phân biệt unit test và integration test
+## 8. Distinguishing Unit Tests and Integration Tests
 
-Unit test kiểm tra một đơn vị nhỏ với dependency được kiểm soát. Integration test kiểm tra tương tác giữa nhiều thành phần như database, HTTP server, message broker hoặc filesystem.
+Unit tests verify a small unit with controlled dependencies. Integration tests verify interactions across multiple components such as a database, HTTP server, message broker, or filesystem.
 
-| Loại test | Mục tiêu | Vị trí/cách chạy thường dùng |
+| Test type | Goal | Typical location/execution |
 |---|---|---|
-| Unit test | Kiểm tra logic nhỏ, nhanh, ít phụ thuộc môi trường | `src/test/java`, Maven Surefire, Gradle `test` |
-| Integration test | Kiểm tra tích hợp với thành phần thật hoặc môi trường kiểm thử | Source set/thư mục riêng, Maven Failsafe hoặc Gradle task riêng |
-| End-to-end test | Kiểm tra luồng nghiệp vụ qua nhiều lớp của hệ thống | Pipeline riêng, môi trường gần production |
+| Unit test | Verify small, fast logic with minimal environment dependencies | `src/test/java`, Maven Surefire, Gradle `test` |
+| Integration test | Verify integration with real components or a test environment | Separate source set/directory, Maven Failsafe, or a separate Gradle task |
+| End-to-end test | Verify business flows across multiple system layers | Separate pipeline, production-like environment |
 
-Không nên đặt toàn bộ integration test vào cùng nhóm unit test nếu chúng cần dịch vụ bên ngoài hoặc mất nhiều thời gian. Tách task giúp CI chạy nhanh unit test trước, sau đó chạy integration test theo stage phù hợp.
+Avoid placing all integration tests in the same group as unit tests if they require external services or take significant time. Separating tasks lets CI run fast unit tests first and then run integration tests in an appropriate stage.
 
-### Quy ước tên integration test với Maven Failsafe
+### Integration Test Naming Conventions with Maven Failsafe
 
-Các tên như `OrderServiceIT` hoặc `DatabaseITCase` thường phù hợp với mặc định discovery của Failsafe. Surefire chủ yếu chạy các class test unit; Failsafe nhận diện nhóm integration test theo quy ước tên và chạy ở phase riêng.
+Names like `OrderServiceIT` or `DatabaseITCase` typically match Failsafe's default discovery patterns. Surefire mainly runs unit test classes; Failsafe identifies integration tests by naming convention and runs them in a separate phase.
 
-## 9. JUnit Vintage chỉ dùng trong giai đoạn migration
+## 9. Using JUnit Vintage Only During Migration
 
-JUnit Vintage Engine cho phép chạy test viết bằng JUnit 3/4 thông qua JUnit Platform. Đây là cầu nối tạm thời cho dự án đang chuyển sang Jupiter; JUnit 6 đánh dấu Vintage là deprecated, vì vậy không nên thêm Vintage vào dependency mới nếu không có test cũ cần duy trì.
+JUnit Vintage Engine allows running tests written with JUnit 3/4 via JUnit Platform. It is a temporary bridge for projects migrating to Jupiter; JUnit 6 marks Vintage as deprecated, so do not add Vintage to new dependencies unless legacy tests still need to be maintained.
 
-Khi cần duy trì test JUnit 4 trong lúc chuyển đổi, thêm dependency `junit:junit` và `org.junit.vintage:junit-vintage-engine` cùng version được quản lý bởi JUnit BOM. Lập kế hoạch chuyển test sang Jupiter rồi loại bỏ Vintage sau khi không còn test legacy.
+When you need to keep JUnit 4 tests during migration, add `junit:junit` and `org.junit.vintage:junit-vintage-engine` with versions managed by the JUnit BOM. Plan to migrate tests to Jupiter and remove Vintage once no legacy tests remain.
 
-Không trộn annotation của JUnit 4 và Jupiter trong cùng một class với kỳ vọng engine sẽ tự suy luận. Mỗi test nên dùng một mô hình rõ ràng; nếu duy trì cả hai engine, bảo đảm dependency và discovery được cấu hình có chủ đích.
+Do not mix JUnit 4 and Jupiter annotations in the same class expecting the engine to infer the intent. Each test should follow one clear model; if maintaining both engines, ensure dependencies and discovery are configured intentionally.
 
-## 10. Dependency scope và version alignment
+## 10. Dependency Scope and Version Alignment
 
-| Build tool | Dependency configuration | Ý nghĩa |
+| Build tool | Dependency configuration | Meaning |
 |---|---|---|
-| Maven | `<scope>test</scope>` | Chỉ có trong compile/test runtime classpath, không phải dependency production thông thường |
-| Gradle | `testImplementation` | Dependency cần để biên dịch test và có trong test runtime |
-| Gradle | `testRuntimeOnly` | Dependency chỉ cần lúc thực thi test, ví dụ Platform Launcher |
-| Maven/Gradle | JUnit BOM | Đồng bộ version giữa Jupiter, Platform và Vintage |
+| Maven | `<scope>test</scope>` | Present only on the compile/test runtime classpath, not a regular production dependency |
+| Gradle | `testImplementation` | Dependencies needed to compile tests and available on the test runtime |
+| Gradle | `testRuntimeOnly` | Dependencies needed only when executing tests, such as Platform Launcher |
+| Maven/Gradle | JUnit BOM | Aligns versions across Jupiter, Platform, and Vintage |
 
-Không khai báo nhiều version khác nhau cho `junit-jupiter-api`, `junit-jupiter-engine` và `junit-platform-*`. Nếu dùng Spring Boot dependency management, kiểm tra version JUnit do Spring Boot BOM chọn trước khi override.
+Do not declare different versions for `junit-jupiter-api`, `junit-jupiter-engine`, and `junit-platform-*`. If using Spring Boot dependency management, check the JUnit version selected by the Spring Boot BOM before overriding it.
 
-## 11. Chọn phiên bản build tool tương thích Java 21
+## 11. Selecting Java 21–Compatible Build Tool Versions
 
-- **JUnit:** JUnit 6 yêu cầu Java 17 trở lên tại runtime, nên có thể chạy trên Java 21.
-- **Maven Compiler Plugin:** dùng phiên bản hiện hành có hỗ trợ `maven.compiler.release`; ví dụ ở trên dùng 3.16.0 và `release` bằng 21.
-- **Maven Surefire/Failsafe:** JUnit 6 yêu cầu tối thiểu 3.0.0; ví dụ dùng 3.6.0 với JUnit Platform provider thống nhất.
-- **Gradle:** Gradle 8.5 trở lên hỗ trợ chạy Gradle trên JDK 21; dùng wrapper để cố định phiên bản build.
-- **IDE:** chọn JDK 21 cho project SDK và đồng bộ runner với Maven/Gradle của dự án. Test chạy từ IDE và command line cần dùng cùng JUnit engine/dependency để tránh kết quả khác nhau.
+- **JUnit:** JUnit 6 requires Java 17 or later at runtime, so it can run on Java 21.
+- **Maven Compiler Plugin:** Use a current version that supports `maven.compiler.release`; the example above uses 3.16.0 with `release` set to 21.
+- **Maven Surefire/Failsafe:** JUnit 6 requires at least 3.0.0; the example uses 3.6.0 with the unified JUnit Platform provider.
+- **Gradle:** Gradle 8.5 or later supports running Gradle on JDK 21; use the wrapper to pin the build version.
+- **IDE:** Select JDK 21 for the project SDK and synchronize the test runner with the project's Maven/Gradle configuration. Tests run from the IDE and from the command line should use the same JUnit engine/dependencies to avoid differing results.
 
-Các version trong ví dụ là mốc cụ thể để cấu hình có thể chạy được. Trước khi nâng cấp, đọc release notes của JUnit, Maven plugins và Gradle; đồng thời kiểm tra framework nền tảng có khóa version hoặc yêu cầu riêng hay không.
+The versions in the examples are concrete baselines so the configuration works out of the box. Before upgrading, read the release notes for JUnit, Maven plugins, and Gradle, and check whether your underlying framework locks versions or imposes specific requirements.
 
-## 12. Kiểm tra test discovery khi build báo “No tests found”
+## 12. Checking Test Discovery When the Build Reports "No tests found"
 
-Khi test không được phát hiện, kiểm tra theo thứ tự:
+When tests are not discovered, check in order:
 
-1. File test nằm trong `src/test/java` hoặc source set được khai báo đúng.
-2. Class và method có annotation `org.junit.jupiter.api.Test` hoặc annotation test Jupiter phù hợp.
-3. JUnit Jupiter Engine có mặt trong test runtime classpath; không chỉ có API.
-4. Maven Surefire hoặc Gradle Test được cấu hình đúng để dùng JUnit Platform.
-5. Tên class khớp quy tắc discovery/filter của build tool.
-6. IDE và command line đang dùng đúng JDK, module path/classpath và dependency graph.
-7. Không vô tình exclude package, tag, engine hoặc test task trong cấu hình build.
+1. Test files are under `src/test/java` or the declared test source set.
+2. Classes and methods have `org.junit.jupiter.api.Test` or an appropriate Jupiter test annotation.
+3. JUnit Jupiter Engine is present on the test runtime classpath, not just the API.
+4. Maven Surefire or Gradle Test is properly configured to use JUnit Platform.
+5. Class names match the build tool's discovery/filter rules.
+6. The IDE and command line are using the right JDK, module path/classpath, and dependency graph.
+7. Packages, tags, engines, or test tasks are not accidentally excluded in the build configuration.
 
-Với Maven, dùng `mvn -X test` để xem thông tin discovery khi cần. Với Gradle, dùng `./gradlew test --info` hoặc `--debug` khi điều tra; không bật debug logging thường trực trong CI nếu không cần.
+With Maven, use `mvn -X test` to inspect discovery details when needed. With Gradle, use `./gradlew test --info` or `--debug` when investigating; avoid enabling debug logging permanently in CI unless necessary.
 
-## 13. CI: chạy test bằng đúng JDK và build wrapper
+## 13. CI: Running Tests with the Right JDK and Build Wrapper
 
-CI nên dùng JDK 21 rõ ràng, khôi phục dependency cache theo lock/configuration của dự án và gọi build wrapper thay vì một Maven/Gradle cài toàn cục không được kiểm soát.
+CI should explicitly use JDK 21, restore the dependency cache according to the project's lock/configuration, and invoke the build wrapper rather than an uncontrolled global Maven/Gradle installation.
 
-Ví dụ pipeline command:
+Example pipeline commands:
 
 ```bash
-# Xác nhận JDK thực tế
+# Verify the actual JDK
 java -version
 
 # Maven
 ./mvnw -B clean verify
 
-# Hoặc Gradle
+# Or Gradle
 ./gradlew --no-daemon clean check
 ```
 
-Không chạy cả Maven lẫn Gradle nếu dự án chỉ chọn một build tool. Lưu test reports và làm build thất bại khi có test failure; không dùng `-DskipTests` hoặc `-x test` trong bước xác nhận chất lượng.
+Do not run both Maven and Gradle if the project uses only one build tool. Archive test reports and fail the build on test failures; do not use `-DskipTests` or `-x test` in a quality verification step.
 
-## 14. Những lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-- **Chỉ thêm JUnit API:** test biên dịch được nhưng engine không có mặt để thực thi.
-- **Thiếu `useJUnitPlatform()` trong Gradle:** Gradle Test task không chạy Jupiter theo cấu hình mong muốn.
-- **Trộn version JUnit:** Platform, Jupiter và engine không tương thích; dùng BOM để căn chỉnh.
-- **Dùng JUnit Vintage cho test mới:** tạo phụ thuộc legacy không cần thiết; viết test mới bằng Jupiter.
-- **Nhầm `release` với JDK runtime:** Maven compiler release 21 không tự chọn JVM 21 để chạy Maven hoặc test.
-- **Dùng Gradle quá cũ với JDK 21:** Gradle daemon có thể không chạy được trên JDK 21; dùng Gradle 8.5+.
-- **Chỉ chạy unit test nhưng tưởng integration test đã chạy:** cấu hình Failsafe yêu cầu phase `verify` để hoàn tất lifecycle integration test.
-- **Chỉ xác nhận build compile thành công:** phải chạy test task và xem report để biết test thực sự được phát hiện và thực thi.
+- **Adding only the JUnit API:** Tests compile, but no engine is present to execute them.
+- **Missing `useJUnitPlatform()` in Gradle:** The Gradle Test task does not run Jupiter as intended.
+- **Mixing JUnit versions:** Platform, Jupiter, and engines become incompatible; use the BOM to align them.
+- **Using JUnit Vintage for new tests:** Creates unnecessary legacy coupling; write new tests with Jupiter.
+- **Confusing `release` with the runtime JDK:** Maven compiler `release` 21 does not automatically select JVM 21 to run Maven or tests.
+- **Using too old a Gradle version with JDK 21:** The Gradle daemon may fail to run on JDK 21; use Gradle 8.5+.
+- **Running only unit tests while assuming integration tests ran:** Failsafe requires the `verify` phase to complete the integration test lifecycle.
+- **Verifying only that the build compiles:** You must run the test task and inspect the report to confirm tests were actually discovered and executed.
 
-## 15. Checklist thiết lập
+## 15. Setup Checklist
 
-- [ ] JDK 21 được chọn rõ ràng cho compile và test runtime.
-- [ ] JUnit 6/Jupiter API và Engine có mặt trong test dependencies.
-- [ ] JUnit BOM căn chỉnh version của các artifact.
-- [ ] Maven Surefire hoặc Gradle Test được cấu hình dùng JUnit Platform.
-- [ ] Test nằm trong source set và tên class được build tool phát hiện.
-- [ ] Unit test và integration test được phân chia theo thời gian chạy/phụ thuộc.
-- [ ] Vintage chỉ được thêm khi còn test JUnit 3/4 cần migration.
-- [ ] CI dùng Maven/Gradle Wrapper và JDK 21.
-- [ ] Test report được lưu và build thất bại khi test fail.
+- [ ] JDK 21 is explicitly selected for compilation and test runtime.
+- [ ] JUnit 6/Jupiter API and Engine are present in test dependencies.
+- [ ] JUnit BOM aligns versions across artifacts.
+- [ ] Maven Surefire or Gradle Test is configured to use JUnit Platform.
+- [ ] Tests reside in the proper source set and class names are discovered by the build tool.
+- [ ] Unit tests and integration tests are separated by runtime/dependencies.
+- [ ] Vintage is added only when JUnit 3/4 tests still need migration.
+- [ ] CI uses the Maven/Gradle Wrapper and JDK 21.
+- [ ] Test reports are archived and the build fails when tests fail.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [JUnit 6.1.3 User Guide](https://docs.junit.org/6.1.3/user-guide/)
 - [JUnit 6.1.3 Release Notes](https://docs.junit.org/6.1.3/release-notes/)

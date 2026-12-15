@@ -1,43 +1,43 @@
-# ConstantBootstraps: nullConstant, primitiveClass, enumConstant và getStaticFinal (Java 11+)
+# `ConstantBootstraps`: `nullConstant`, `primitiveClass`, `enumConstant`, and `getStaticFinal` (Java 11+)
 
-## 1. Vì sao Java 11 có các bootstrap method cho hằng số động?
+## 1. Why Does Java 11 Have Bootstrap Methods for Dynamic Constants?
 
-Trước khi bàn đến từng phương thức, cần phân biệt **hằng số trong mã Java** với **hằng số động ở tầng JVM**.
+Before discussing each method, distinguish **constants in Java code** from **dynamic constants at the JVM layer**.
 
-Java 11 triển khai **JEP 309 — Dynamic Class-File Constants**. Class file từ phiên bản **55.0** có thể chứa mục `CONSTANT_Dynamic_info` trong constant pool. Mục này mô tả một giá trị mà JVM sẽ **phân giải bằng một bootstrap method** khi cần, rồi ghi nhớ kết quả phân giải cho mục constant pool tương ứng. Nó cho phép các công cụ tạo bytecode, trình biên dịch ngôn ngữ chạy trên JVM và runtime biểu diễn những hằng số không thể ghi trực tiếp bằng các dạng constant pool truyền thống.
+Java 11 implements **JEP 309 — Dynamic Class-File Constants**. Class files from version **55.0** onward can contain a `CONSTANT_Dynamic_info` entry in the constant pool. This entry describes a value that the JVM **resolves via a bootstrap method** when needed, then remembers the resolution result for that constant-pool entry. It lets bytecode generation tools, JVM language compilers, and runtimes represent constants that cannot be written directly using traditional constant-pool forms.
 
-Trong module `java.base`, lớp **`java.lang.invoke.ConstantBootstraps`** cung cấp những bootstrap methods dùng sẵn cho một số kiểu giá trị thông dụng. Bài này tập trung đúng bốn tên API:
+In module `java.base`, class **`java.lang.invoke.ConstantBootstraps`** provides ready-made bootstrap methods for several common value kinds. This lesson focuses strictly on four API names:
 
-1. **`nullConstant`** — tạo giá trị `null` cho một **reference type**.
-2. **`primitiveClass`** — tạo đối tượng `Class` mô tả kiểu nguyên thủy từ **descriptor JVM**.
-3. **`enumConstant`** — lấy một hằng số enum dựa trên **tên hằng và lớp enum**.
-4. **`getStaticFinal`** — lấy giá trị từ một **trường `static final`** hợp lệ, gồm hai overload.
+1. **`nullConstant`** — produces a `null` value for a **reference type**.
+2. **`primitiveClass`** — produces a `Class` object describing a primitive type from a **JVM descriptor**.
+3. **`enumConstant`** — retrieves an enum constant based on **constant name and enum class**.
+4. **`getStaticFinal`** — retrieves a value from a valid **`static final` field**, with two overloads.
 
-**Bài học chỉ dùng kiến thức còn áp dụng hiện nay.** Những API trên có từ Java 11 và vẫn là nền tảng hợp lệ của cơ chế hằng số động. Chúng không phải một lời khuyên thay mọi `static final` trong code Java thông thường bằng `CONSTANT_Dynamic`.
+**This lesson uses only knowledge still applicable today.** The APIs above have existed since Java 11 and remain valid foundations of the dynamic constants mechanism. They are not advice to replace every `static final` in ordinary Java code with `CONSTANT_Dynamic`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Hiểu quan hệ **`CONSTANT_Dynamic_info` → `BootstrapMethods` → bootstrap method → giá trị đã phân giải**.
-- Đọc đúng ba tham số đầu `lookup`, `name`, `type`; phân biệt chúng ở bốn phương thức.
-- Biết **`"I"` khác `"int"`** trong `primitiveClass` và vì sao `Class.class` là kiểu kết quả bắt buộc.
-- Biết `enumConstant` phân biệt hoa/thường, và `getStaticFinal` cần quyền truy cập, đúng tên trường, đúng kiểu trường và modifier `final`.
-- Phân biệt **lỗi khi gọi phương thức trực tiếp** với **`BootstrapMethodError` hoặc liên kết lỗi khi JVM phân giải condy**.
-- Biên dịch/chạy hai chương trình Java 11: một chương trình kiểm tra trực tiếp bốn API, và một chương trình nâng cao tạo **class file có `CONSTANT_Dynamic` thật** bằng JDK thuần, không dùng API nội bộ.
+- Understand the relationship **`CONSTANT_Dynamic_info` → `BootstrapMethods` → bootstrap method → resolved value**.
+- Read the first three parameters `lookup`, `name`, and `type` accurately; distinguish them across the four methods.
+- Know why **`"I"` differs from `"int"`** in `primitiveClass` and why `Class.class` is the required result type.
+- Know that `enumConstant` is case-sensitive, and that `getStaticFinal` requires access rights, exact field name, exact field type, and the `final` modifier.
+- Distinguish **errors when calling methods directly** from **`BootstrapMethodError` or linkage errors when the JVM resolves condy**.
+- Compile/run two Java 11 programs: one testing the four APIs directly, and an advanced program creating a **class file with real `CONSTANT_Dynamic`** using pure JDK with no internal APIs.
 
-## 2. Mô hình JVM: CONSTANT_Dynamic thực sự hoạt động như thế nào?
+## 2. The JVM Model: How `CONSTANT_Dynamic` Actually Works
 
-### 2.1. Khác nhau giữa ConstantValue, condy và invokedynamic
+### 2.1. Differences Between `ConstantValue`, Condy, and `invokedynamic`
 
-| Cơ chế | Cấu trúc/liên kết | Mục đích |
+| Mechanism | Structure / Linkage | Purpose |
 | --- | --- | --- |
-| Giá trị compile-time thông thường | `CONSTANT_Integer`, `CONSTANT_String`, `ConstantValue`... | Mã hóa những literal/compile-time constants phù hợp. |
-| **Dynamic constant / condy** | **`CONSTANT_Dynamic_info`**, `BootstrapMethods` | Phân giải **một giá trị hằng** bằng bootstrap method. |
-| Dynamic call site | `CONSTANT_InvokeDynamic_info` và `invokedynamic` | Liên kết một **call site**, trả `CallSite`, không đơn thuần trả hằng số. |
-| Trường `static final` Java | Field của lớp, có thể được gán trong initializer | Một thành viên class; **không đồng nghĩa** với condy. |
+| Ordinary compile-time value | `CONSTANT_Integer`, `CONSTANT_String`, `ConstantValue`, ... | Encode appropriate literals/compile-time constants. |
+| **Dynamic constant / condy** | **`CONSTANT_Dynamic_info`**, `BootstrapMethods` | Resolve **a constant value** via a bootstrap method. |
+| Dynamic call site | `CONSTANT_InvokeDynamic_info` and `invokedynamic` | Link a **call site**, returning `CallSite`, not merely returning a constant. |
+| Java `static final` field | Class field, possibly assigned in an initializer | A class member; **not synonymous** with condy. |
 
-`CONSTANT_Dynamic_info` có tham chiếu tới **bootstrap method specifier** và cặp **tên + field descriptor**. Trong class file còn có `BootstrapMethods` attribute trỏ tới method handle của bootstrap method và các static arguments nếu có.
+`CONSTANT_Dynamic_info` references a **bootstrap method specifier** and a **name + field descriptor** pair. The class file also contains a `BootstrapMethods` attribute pointing to the bootstrap method's method handle and any static arguments.
 
-Mô hình:
+Model:
 
 ```text
 .class (major version 55, Java 11)
@@ -53,70 +53,70 @@ Mô hình:
   |     +-- MethodHandle -> ConstantBootstraps.enumConstant
   |     +-- 0 static arguments
   |
-  +-- method bytecode: ldc / ldc_w (hoặc ldc2_w nếu type phù hợp)
+  +-- method bytecode: ldc / ldc_w (or ldc2_w if type requires)
                |
                v
        JVM resolves dynamic constant
                |
-               +-- Lookup của lớp chứa constant-pool entry
+               +-- Lookup of the class containing the constant-pool entry
                +-- "READY"
-               +-- Class<?> cho type trong descriptor
-               +-- Các static arguments (nếu có)
+               +-- Class<?> for the type in the descriptor
+               +-- Static arguments (if any)
                |
                v
        enumConstant(lookup, "READY", State.class)
                |
                v
-       State.READY (kết quả đã phân giải)
+       State.READY (resolved result)
 ```
 
-Tên, descriptor và bootstrap method nằm ở **class file**, không phải do Java source tự động tạo chỉ vì thấy `final`.
+Name, descriptor, and bootstrap method live in the **class file**, not auto-generated by Java source merely upon seeing `final`.
 
-### 2.2. Ba tham số đầu của bootstrap method
+### 2.2. First Three Parameters of a Bootstrap Method
 
-Các bootstrap method trong `ConstantBootstraps` thường theo khuôn:
+Bootstrap methods in `ConstantBootstraps` generally follow the pattern:
 
 ```java
 bootstrap(MethodHandles.Lookup lookup, String name, Class<?> type)
 ```
 
-Trong cách gọi từ JVM:
-- **`lookup`** là ngữ cảnh `MethodHandles.Lookup` của **lớp chứa dynamic constant**, dùng để kiểm tra quyền truy cập khi cần.
-- **`name`** là tên unqualified trong `CONSTANT_NameAndType` của dynamic constant, được từng bootstrap method giải thích theo mục đích riêng.
-- **`type`** là đối tượng `Class` biểu diễn **kiểu kết quả** trong field descriptor của dynamic constant (không phải `MethodType`).
-- Một số bootstrap methods nhận **static arguments** bổ sung sau ba tham số này; `getStaticFinal` bản bốn tham số có `declaringClass`.
+In a JVM invocation:
+- **`lookup`** is the `MethodHandles.Lookup` context of **the class containing the dynamic constant**, used for access checks when needed.
+- **`name`** is the unqualified name in the dynamic constant's `CONSTANT_NameAndType`, interpreted by each bootstrap method for its own purpose.
+- **`type`** is the `Class` object representing **the result type** in the dynamic constant's field descriptor (not `MethodType`).
+- Some bootstrap methods accept additional **static arguments** after these three parameters; the four-parameter `getStaticFinal` has `declaringClass`.
 
-**Không nhầm `type` với kiểu class của host, kiểu field khai báo hay tên của enum hằng**. Ý nghĩa chính xác phụ thuộc từng API.
+**Do not confuse `type` with the host class type, the declaring field type, or the enum constant name**. Its exact meaning depends on each API.
 
-### 2.3. Caching và thời điểm phân giải
+### 2.3. Caching and Resolution Timing
 
-Theo JVMS Java 11, khi một symbolic reference `CONSTANT_Dynamic` đã phân giải thành công, những lần phân giải tiếp theo của **cùng mục runtime constant pool** nhận cùng kết quả; bootstrap method **không được thực thi lại** cho các lần đó. Nếu phân giải thất bại, lỗi tương ứng cũng được ghi nhớ theo quy tắc resolution.
+Per the Java 11 JVMS, once a `CONSTANT_Dynamic` symbolic reference resolves successfully, subsequent resolutions of **that same runtime constant-pool entry** receive the same result; the bootstrap method **is not executed again** for those subsequent uses. If resolution fails, the corresponding error is also recorded per resolution rules.
 
-Có ba lưu ý quan trọng:
+Three important caveats:
 
-1. Phân giải có thể bị kích hoạt khi JVM liên kết hoặc khi code lần đầu dùng hằng; **không hứa chính xác một thời điểm wall-clock**.
-2. Nếu **nhiều thread cùng cố phân giải ban đầu**, bootstrap method có thể được gọi đồng thời nhiều lần; JVM chọn **một kết quả** cho entry. Vì thế bootstrap tùy chỉnh nên tránh side effects hoặc phải thread-safe.
-3. **Mỗi entry constant pool có vòng đời phân giải riêng**; hai entry có cùng tên/giá trị không nhất thiết chia sẻ một lần bootstrap toàn JVM.
+1. Resolution can be triggered when the JVM links or when code first uses the constant; **no exact wall-clock timing is promised**.
+2. If **multiple threads attempt initial resolution concurrently**, the bootstrap method may be invoked concurrently multiple times; the JVM selects **one result** for the entry. Thus custom bootstraps should avoid side effects or be thread-safe.
+3. **Each constant-pool entry has its own resolution lifecycle**; two entries with the same name/value do not necessarily share a single JVM-wide bootstrap call.
 
-**Gọi trực tiếp `ConstantBootstraps.nullConstant(...)` bằng Java code thông thường không tạo `CONSTANT_Dynamic` và không kích hoạt cơ chế cache của JVM cho entry ấy.** Đây là khác biệt rất quan trọng khi kiểm thử.
+**Calling `ConstantBootstraps.nullConstant(...)` directly in ordinary Java code does not create a `CONSTANT_Dynamic` and does not trigger the JVM's caching mechanism for that entry.** This is a vital distinction when testing.
 
-## 3. Bảng tổng quan bốn phương thức Java 11
+## 3. Overview Table of the Four Java 11 Methods
 
-| Phương thức | `name` | `type` | Kết quả |
+| Method | `name` | `type` | Result |
 | --- | --- | --- | --- |
-| `nullConstant(Lookup, String, Class<?>)` | Không sử dụng | **Reference type**, không phải primitive | `null` |
-| `primitiveClass(Lookup, String, Class<?>)` | **Descriptor JVM** của kiểu nguyên thủy, ví dụ `"I"` | Phải là **`Class.class`** | `int.class`, `boolean.class`... |
-| `enumConstant(Lookup, String, Class<E>)` | **Tên enum constant** khớp chính xác | **Lớp enum** | Hằng số enum tương ứng |
-| `getStaticFinal(Lookup, String, Class<?>, Class<?>)` | Tên trường `static final` | **Kiểu trường** | Giá trị của trường từ `declaringClass` |
-| `getStaticFinal(Lookup, String, Class<?>)` | Tên trường `static final` | Kiểu trường và đồng thời dùng để suy ra declaring class | Giá trị trường trong chính lớp kết quả hoặc wrapper của primitive |
+| `nullConstant(Lookup, String, Class<?>)` | Unused | **Reference type**, not primitive | `null` |
+| `primitiveClass(Lookup, String, Class<?>)` | **JVM descriptor** of the primitive type, e.g., `"I"` | Must be **`Class.class`** | `int.class`, `boolean.class`, ... |
+| `enumConstant(Lookup, String, Class<E>)` | Exact matching **enum constant name** | **Enum class** | Corresponding enum constant |
+| `getStaticFinal(Lookup, String, Class<?>, Class<?>)` | `static final` field name | **Field type** | Value of the field from `declaringClass` |
+| `getStaticFinal(Lookup, String, Class<?>)` | `static final` field name | Field type and also used to infer declaring class | Field value in the result class itself or primitive wrapper |
 
-Tất cả các phương thức trên là **`public static`** trong `java.lang.invoke.ConstantBootstraps`, không cần tạo instance. Chúng được thiết kế làm bootstrap methods, nhưng **có thể gọi trực tiếp** để học và kiểm tra hành vi.
+All methods above are **`public static`** in `java.lang.invoke.ConstantBootstraps`, needing no instance. They are designed as bootstrap methods, yet **can be called directly** to learn and verify behavior.
 
-**Quy tắc `null`:** tài liệu lớp cho biết các tham số reference null thường làm ném `NullPointerException`, **trừ** tham số được đánh dấu là không sử dụng hoặc chấp nhận null. Hai tham số `lookup`, `name` của `nullConstant` là unused; dù vậy ví dụ vẫn truyền giá trị tường minh cho dễ đọc.
+**`null` rule:** class documentation states that null reference parameters generally throw `NullPointerException`, **except** parameters marked as unused or accepting null. Both `lookup` and `name` in `nullConstant` are unused; even so, the examples pass explicit values for readability.
 
-## 4. nullConstant: hằng số null có kiểu tham chiếu
+## 4. `nullConstant`: A Null Constant with a Reference Type
 
-Chữ ký:
+Signature:
 
 ```java
 public static Object nullConstant(
@@ -125,12 +125,12 @@ public static Object nullConstant(
         Class<?> type)
 ```
 
-- `lookup`: không dùng.
-- `name`: không dùng.
-- `type`: phải biểu diễn một **reference type**.
-- Kết quả: `null`.
+- `lookup`: unused.
+- `name`: unused.
+- `type`: must represent a **reference type**.
+- Result: `null`.
 
-Ví dụ bên trong một phương thức đã có import cần thiết:
+Example inside a method with required imports:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -144,28 +144,28 @@ System.out.println(a == null); // true
 System.out.println(b == null); // true
 ```
 
-`String.class` và `int[].class` đều là reference types. Dù phần tử của mảng là `int` primitive, **bản thân kiểu mảng `int[]` vẫn là reference type**.
+Both `String.class` and `int[].class` are reference types. Even though the array elements are primitive `int`, **the array type `int[]` itself is still a reference type**.
 
-**Sai:**
+**Invalid:**
 
 ```java
 ConstantBootstraps.nullConstant(
         MethodHandles.lookup(), "ignored", int.class);
 ```
 
-Đây là **phản ví dụ cố ý gây lỗi**, không dùng trong luồng bình thường: `int.class` là primitive type. Lệnh trên ném **`IllegalArgumentException`** khi gọi trực tiếp.
+This is an **intentional failure counterexample**, not for normal code paths: `int.class` is a primitive type. That call throws **`IllegalArgumentException`** when invoked directly.
 
-Tại tầng `CONSTANT_Dynamic`, descriptor của dynamic constant phải là một **field descriptor hợp lệ**; bootstrap phải cung cấp giá trị tương thích kiểu đó. `null` không thể dùng cho kết quả primitive. Đừng tự diễn giải null như giá trị mặc định số `0` hoặc `false`.
+At the `CONSTANT_Dynamic` layer, the dynamic constant's descriptor must be a **valid field descriptor**; the bootstrap must supply a value compatible with that type. `null` cannot be used for a primitive result. Never interpret `null` as a default `0` or `false`.
 
-### 4.1. NullConstant không phải "null pointer cast" hay dữ liệu null trong DB
+### 4.1. `nullConstant` Is Not a "Null Pointer Cast" or Database Null
 
-Một dynamic constant mang descriptor `Ljava/lang/String;` có thể có giá trị `null`: type mô tả **kiểu giá trị được phép**, không có nghĩa JVM tự tạo một `String`. Đây chỉ là hằng số null được phân giải, không phải Java SQL NULL, Optional.empty hoặc một sentinel có payload.
+A dynamic constant with descriptor `Ljava/lang/String;` can have value `null`: the type describes **the permitted value type**, not that the JVM creates a `String`. This is simply a resolved null constant, not a Java SQL NULL, `Optional.empty`, or a payload sentinel.
 
-Nếu ứng dụng Java thông thường chỉ muốn một biến null, viết `String value = null;` rõ ràng và đơn giản hơn nhiều. `nullConstant` hữu ích đặc biệt trong các công cụ **sinh bytecode** cần đại diện null theo cơ chế condy.
+If an ordinary Java application just wants a null variable, writing `String value = null;` is far clearer and simpler. `nullConstant` is useful specifically in **bytecode-generation tools** needing to represent null via the condy mechanism.
 
-## 5. primitiveClass: descriptor JVM khác tên Java thông thường
+## 5. `primitiveClass`: JVM Descriptors Differ from Ordinary Java Names
 
-Chữ ký:
+Signature:
 
 ```java
 public static Class<?> primitiveClass(
@@ -174,15 +174,15 @@ public static Class<?> primitiveClass(
         Class<?> type)
 ```
 
-Ở đây:
-- `lookup`: không sử dụng.
-- `name`: **descriptor JVM của primitive type**.
-- `type`: **phải chính xác là `Class.class`**, vì giá trị trả về là một class mirror.
-- Kết quả: `Class<?>` cho kiểu mô tả trong tên.
+Here:
+- `lookup`: unused.
+- `name`: **JVM descriptor of the primitive type**.
+- `type`: **must be strictly `Class.class`**, because the return value is a class mirror.
+- Result: `Class<?>` for the type described by the name.
 
-### 5.1. Bảng descriptor
+### 5.1. Descriptor Table
 
-| `name` | Giá trị Java | Kiểu Class trả về |
+| `name` | Java Value | Returned `Class` Type |
 | --- | --- | --- |
 | `"Z"` | boolean | `boolean.class` |
 | `"B"` | byte | `byte.class` |
@@ -193,9 +193,9 @@ public static Class<?> primitiveClass(
 | `"F"` | float | `float.class` |
 | `"D"` | double | `double.class` |
 
-`"V"` là descriptor đặc biệt của **void** trong *method return descriptor*, không phải một **field descriptor** hợp lệ cho kiểu giá trị động. Trên JDK đã kiểm thử, lời gọi trực tiếp `primitiveClass(lookup, "V", Class.class)` trả `void.class`. Khi nghiên cứu class-file condy, không được từ đó suy ra có thể đặt **field descriptor `V`** cho `CONSTANT_Dynamic_info`: `V` không thể là kiểu của một giá trị field.
+`"V"` is the special descriptor for **void** in *method return descriptors*, not a valid **field descriptor** for a dynamic value type. On the tested JDK, a direct call `primitiveClass(lookup, "V", Class.class)` returns `void.class`. When studying class-file condy, do not conclude you can put **field descriptor `V`** in `CONSTANT_Dynamic_info`: `V` cannot be the type of a field value.
 
-Ví dụ trực tiếp:
+Direct example:
 
 ```java
 Class<?> intMirror = ConstantBootstraps.primitiveClass(
@@ -203,17 +203,17 @@ Class<?> intMirror = ConstantBootstraps.primitiveClass(
 System.out.println(intMirror == int.class); // true
 ```
 
-Hai lỗi phổ biến:
-1. Ghi `"int"` thay vì `"I"` → **`IllegalArgumentException`**.
-2. Ghi `Object.class` thay cho `Class.class` ở tham số `type` → **`IllegalArgumentException`**.
+Two common errors:
+1. Writing `"int"` instead of `"I"` → **`IllegalArgumentException`**.
+2. Writing `Object.class` instead of `Class.class` for `type` → **`IllegalArgumentException`**.
 
-**Không nhầm `Integer.class` với `int.class`**. Kết quả cho descriptor `"I"` là primitive class mirror `int.class`, không phải wrapper `java.lang.Integer.class`.
+**Do not confuse `Integer.class` with `int.class`**. The result for descriptor `"I"` is the primitive class mirror `int.class`, not the wrapper `java.lang.Integer.class`.
 
-### 5.2. Vì sao type là Class.class?
+### 5.2. Why Is `type` Equal to `Class.class`?
 
-Với dynamic constant sinh một class mirror, descriptor của **dynamic constant** là `Ljava/lang/Class;`. Tên `"I"` trong cặp NameAndType được `primitiveClass` hiểu thành kiểu **int** mà mirror biểu diễn.
+For a dynamic constant producing a class mirror, the descriptor of the **dynamic constant** is `Ljava/lang/Class;`. The name `"I"` in the `NameAndType` pair is interpreted by `primitiveClass` as the **`int`** type represented by the mirror.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ```text
 CONSTANT_Dynamic name: "I"
@@ -222,11 +222,11 @@ bootstrap: ConstantBootstraps.primitiveClass
 result: int.class
 ```
 
-Đoạn trên là **mô tả cấu trúc**, không phải cú pháp Java source hoặc lệnh `javap` đầy đủ.
+The snippet above is a **structural description**, not Java source syntax or full `javap` output.
 
-## 6. enumConstant: tên hằng enum phải khớp chính xác
+## 6. `enumConstant`: Enum Constant Name Must Match Exactly
 
-Chữ ký generic:
+Generic signature:
 
 ```java
 public static <E extends Enum<E>> E enumConstant(
@@ -235,12 +235,12 @@ public static <E extends Enum<E>> E enumConstant(
         Class<E> type)
 ```
 
-- `lookup`: ngữ cảnh truy cập.
-- `name`: **tên literal** của enum constant; phân biệt hoa/thường.
-- `type`: lớp enum thực, ví dụ `State.class`.
-- Kết quả: enum constant thuộc lớp đó.
+- `lookup`: access context.
+- `name`: **literal name** of the enum constant; case-sensitive.
+- `type`: actual enum class, e.g., `State.class`.
+- Result: the enum constant of that class.
 
-Ví dụ:
+Example:
 
 ```java
 enum State {
@@ -252,24 +252,24 @@ State state = ConstantBootstraps.enumConstant(
 System.out.println(state == State.READY); // true
 ```
 
-Đây là **mảnh mã minh họa** gồm khai báo enum và phần gọi trong một phương thức.
+This is an **illustrative code fragment** consisting of an enum declaration and a call inside a method.
 
-**Điểm cần hiểu:** `name` là `"READY"`, không phải tên class `"State"`. `type` phải biểu diễn `State.class`, **không** phải `Enum.class` hay `String.class`.
+**Key point:** `name` is `"READY"`, not the class name `"State"`. `type` must represent `State.class`, **not** `Enum.class` or `String.class`.
 
-Lỗi khi gọi trực tiếp:
-- `"ready"` hoặc `"MISSING"` không khớp enum constant → **`IllegalArgumentException`**.
-- `type` không phải enum class → **`IllegalArgumentException`**.
-- `lookup` không có quyền truy cập enum class/field từ ngữ cảnh đó → có thể **`IllegalAccessError`**.
+Errors on direct call:
+- `"ready"` or `"MISSING"` not matching an enum constant → **`IllegalArgumentException`**.
+- `type` is not an enum class → **`IllegalArgumentException`**.
+- `lookup` lacks permission to access the enum class/field from that context → possibly **`IllegalAccessError`**.
 
-Với `CONSTANT_Dynamic`, descriptor của kết quả phải là kiểu enum, chẳng hạn `Lcom/example/State;`. Giá trị thực là **đúng enum singleton** `State.READY`, không phải một String mới có nội dung `"READY"`.
+With `CONSTANT_Dynamic`, the result descriptor must be the enum type, such as `Lcom/example/State;`. The actual value is **the exact enum singleton** `State.READY`, not a new `String` with content `"READY"`.
 
-### 6.1. So với Enum.valueOf
+### 6.1. Compared with `Enum.valueOf`
 
-`Enum.valueOf(State.class, "READY")` cũng lấy một enum constant theo tên. Khác biệt là `enumConstant` được đóng gói theo **hợp đồng bootstrap của JVM**, nhận `Lookup`, tên và kiểu kết quả từ dynamic constant. Đừng thay `Enum.valueOf` trong code ứng dụng chỉ để “dùng hằng số động”.
+`Enum.valueOf(State.class, "READY")` also looks up an enum constant by name. The difference is that `enumConstant` is packaged to match **the JVM bootstrap contract**, accepting `Lookup`, name, and result type from a dynamic constant. Do not replace `Enum.valueOf` in application code merely to "use dynamic constants".
 
-## 7. getStaticFinal: hai overload và ranh giới truy cập
+## 7. `getStaticFinal`: Two Overloads and Access Boundaries
 
-`ConstantBootstraps` có **hai overload**:
+`ConstantBootstraps` has **two overloads**:
 
 ```java
 public static Object getStaticFinal(
@@ -284,9 +284,9 @@ public static Object getStaticFinal(
         Class<?> type);
 ```
 
-Cả hai đọc một **static final field**, không phải gọi static method và không đọc instance field.
+Both read a **`static final` field**, rather than calling a static method or reading an instance field.
 
-### 7.1. Bốn tham số: nêu declaring class rõ ràng
+### 7.1. Four Parameters: Specifying the Declaring Class Explicitly
 
 ```java
 class Settings {
@@ -300,17 +300,17 @@ Object value = ConstantBootstraps.getStaticFinal(
         Settings.class);
 ```
 
-Đây là **mảnh mã minh họa** (không phải một file độc lập, cần đặt `value` trong phương thức). Bốn yếu tố phải đúng:
-1. `lookup` có **quyền truy cập** đối với class và field.
-2. `name` là tên field chính xác, ở đây `LIMIT`.
-3. `type` là **đúng kiểu khai báo của field**, ở đây `int.class`.
-4. `declaringClass` là class chứa field, ở đây `Settings.class`.
+This is an **illustrative code fragment** (not a standalone file; `value` must be placed in a method). Four elements must be right:
+1. `lookup` has **access permission** for the class and field.
+2. `name` is the exact field name, here `LIMIT`.
+3. `type` is the **exact declared type of the field**, here `int.class`.
+4. `declaringClass` is the class containing the field, here `Settings.class`.
 
-Với giá trị primitive, kiểu trả về khai báo `Object` nên lời gọi trực tiếp nhận **giá trị boxed** thích hợp, ví dụ `Integer` cho `int`. Điều này khác với descriptor nguyên thủy của một condy entry, nơi JVM còn xác nhận/biến đổi kết quả sang field type theo luật resolution.
+For primitive values, the declared return type is `Object`, so a direct call receives the appropriate **boxed value**, such as `Integer` for `int`. This differs from a primitive descriptor on a condy entry, where the JVM also validates/converts the result to the field type per resolution rules.
 
-Ví dụ field `private static final` cũng có thể đọc được **khi lookup của caller thật sự đủ quyền**. Không có quyền thì `IllegalAccessError`; việc method là `public static` không làm bypass access check.
+For example, a `private static final` field can also be read **when the caller's lookup truly has sufficient privilege**. Without permission, `IllegalAccessError` occurs; the fact that the method is `public static` does not bypass access checks.
 
-### 7.2. Ba tham số: declaring class được suy từ type
+### 7.2. Three Parameters: Declaring Class Is Inferred from `type`
 
 ```java
 Object ten = ConstantBootstraps.getStaticFinal(
@@ -319,11 +319,11 @@ Object ten = ConstantBootstraps.getStaticFinal(
         java.math.BigInteger.class);
 ```
 
-Overload này **không tìm field trong caller class**. Nó suy ra class khai báo field bằng **`type`**:
-- Với reference type, tìm field `static final` **trong chính lớp kiểu kết quả**. Ví dụ `BigInteger.TEN` có kiểu `BigInteger`, nên `type=BigInteger.class` hợp lệ.
-- Với primitive field, dùng **wrapper class** của primitive làm declaring class. Ví dụ `type=int.class` tìm trong `Integer.class`, nên `name="MAX_VALUE"` có thể trả `Integer.MAX_VALUE`.
+This overload **does not look for the field in the caller class**. It infers the field's declaring class from **`type`**:
+- For a reference type, it looks up a `static final` field **in the result type's class itself**. For example, `BigInteger.TEN` has type `BigInteger`, so `type=BigInteger.class` is valid.
+- For a primitive field, it uses the primitive's **wrapper class** as the declaring class. For example, `type=int.class` searches inside `Integer.class`, so `name="MAX_VALUE"` can return `Integer.MAX_VALUE`.
 
-Ví dụ:
+Example:
 
 ```java
 Object max = ConstantBootstraps.getStaticFinal(
@@ -331,7 +331,7 @@ Object max = ConstantBootstraps.getStaticFinal(
 System.out.println(max); // 2147483647
 ```
 
-**Sai về ý nghĩa:**
+**Semantically wrong:**
 
 ```java
 ConstantBootstraps.getStaticFinal(
@@ -340,25 +340,25 @@ ConstantBootstraps.getStaticFinal(
         String.class);
 ```
 
-Nếu field `GREETING` nằm trong `MyApp.class` nhưng không nằm trong `String.class`, lời gọi rút gọn này **không tìm MyApp.GREETING**; nó cố tìm `String.GREETING` và có thể ném **`NoSuchFieldError`**. Phải dùng overload **bốn tham số** với `MyApp.class`.
+If field `GREETING` is in `MyApp.class` rather than `String.class`, this short call **does not find `MyApp.GREETING`**; it tries to look up `String.GREETING` and can throw **`NoSuchFieldError`**. You must use the **four-parameter** overload with `MyApp.class`.
 
-### 7.3. Những trường hợp lỗi cần phân biệt
+### 7.3. Error Cases to Distinguish
 
-| Tình huống | Hành vi theo hợp đồng API |
+| Situation | Behavior per API Contract |
 | --- | --- |
-| Field không tồn tại hoặc không khớp name/type | **`NoSuchFieldError`**. |
-| Field không phải `final` | **`IncompatibleClassChangeError`**. |
-| Field không đủ quyền truy cập trong `lookup` | **`IllegalAccessError`**. |
-| Field không phải `static` | Không đáp ứng yêu cầu static final; truy xuất thất bại khi tìm static getter. |
-| Class chứa field có initialization phức tạp | Việc đọc giá trị có thể kích hoạt khởi tạo class theo luật JVM. |
+| Field does not exist or name/type mismatches | **`NoSuchFieldError`**. |
+| Field is not `final` | **`IncompatibleClassChangeError`**. |
+| Field lacks access permission in `lookup` | **`IllegalAccessError`**. |
+| Field is not `static` | Does not satisfy static final requirement; retrieval fails when finding static getter. |
+| Class containing field has complex initialization | Reading the value can trigger class initialization per JVM rules. |
 
-**Lưu ý:** `getStaticFinal` trả **giá trị của field**, không trả một `VarHandle` và không cho sửa `final`. Những API bootstrap VarHandle khác cũng tồn tại, nhưng không thuộc bốn phương thức chính của bài.
+**Note:** `getStaticFinal` returns **the field's value**, not a `VarHandle`, and does not allow mutating `final`. Other `VarHandle` bootstrap APIs exist, yet are outside the four primary methods of this lesson.
 
-## 8. Chương trình Java 11 hoàn chỉnh: gọi trực tiếp bốn bootstrap methods
+## 8. Complete Java 11 Program: Calling the Four Bootstrap Methods Directly
 
-Ví dụ đầu tiên dùng các phương thức Java bình thường để kiểm tra **chữ ký, giá trị, quyền truy cập và exception**. Nó **không tự tạo constant-pool entry `CONSTANT_Dynamic`**; mục 9 sẽ làm điều đó.
+The first example uses ordinary Java method calls to test **signatures, values, access rights, and exceptions**. It **does not create a `CONSTANT_Dynamic` constant-pool entry**; Section 9 does that.
 
-Lưu file **`ConstantBootstrapsDirectDemo.java`**:
+Save file **`ConstantBootstrapsDirectDemo.java`**:
 
 ```java
 import java.lang.invoke.ConstantBootstraps;
@@ -443,14 +443,14 @@ public class ConstantBootstrapsDirectDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac -encoding UTF-8 --release 11 ConstantBootstrapsDirectDemo.java
 java ConstantBootstrapsDirectDemo
 ```
 
-**Stdout đã kiểm chứng** khi biên dịch mức Java 11 bằng `--release 11` và chạy trên JDK 24:
+**Verified stdout** when compiled at Java 11 level with `--release 11` and run on JDK 24:
 
 ```text
 nullString=true
@@ -474,39 +474,39 @@ notFinalError=IncompatibleClassChangeError
 privateAccessError=IllegalAccessError
 ```
 
-### 8.1. Ý nghĩa quan trọng của kết quả
+### 8.1. Key Significance of the Results
 
-- `nullString=true` và `nullArray=true`: null hợp lệ cho reference types kể cả kiểu mảng.
-- `primitiveI/Z/J=true`: tên descriptor **một ký tự**, không phải tên từ khóa Java, được chuyển thành primitive class mirrors.
-- `primitiveVoid=true`: trong implementation đã kiểm thử, `"V"` mô tả `void.class` ở API trực tiếp; **không phải field type hợp lệ để đặt làm descriptor của dynamic constant**.
-- `enumReady=READY`: tên hằng enum khớp chính xác; lowercase `"ready"` bị từ chối.
-- `staticFour/staticPrivate/staticPrimitive`: overload 4 đối số đọc trường `static final` của class được chỉ rõ; private đọc thành công vì `lookup` được tạo **trong chính lớp sở hữu field**.
-- `staticThreeRef=10`: overload 3 đối số tìm `BigInteger.TEN`. Nó không đi tìm field tên `TEN` ở class caller.
-- `staticThreePrimitive=2147483647`: đối với `int.class`, overload 3 đối số dùng wrapper `Integer.class` và tìm `MAX_VALUE`.
-- `missingFieldError`, `notFinalError` và `privateAccessError` chứng minh ba nhóm lỗi **khác nhau**. `publicLookup()` không có quyền đọc private field của lớp demo.
+- `nullString=true` and `nullArray=true`: null is valid for reference types including array types.
+- `primitiveI/Z/J=true`: **single-character** descriptor names, not Java keyword names, are converted into primitive class mirrors.
+- `primitiveVoid=true`: in the tested implementation, `"V"` describes `void.class` in the direct API; **not a valid field type to use as a dynamic constant descriptor**.
+- `enumReady=READY`: exact enum constant name matches; lowercase `"ready"` is rejected.
+- `staticFour/staticPrivate/staticPrimitive`: the 4-argument overload reads `static final` fields of the specified class; private access succeeds because `lookup` was created **inside the field-owning class itself**.
+- `staticThreeRef=10`: the 3-argument overload finds `BigInteger.TEN`. It does not look for a field named `TEN` in the caller class.
+- `staticThreePrimitive=2147483647`: for `int.class`, the 3-argument overload uses wrapper `Integer.class` and finds `MAX_VALUE`.
+- `missingFieldError`, `notFinalError`, and `privateAccessError` prove three **distinct** error categories. `publicLookup()` lacks permission to read the demo class's private field.
 
-`expectError` được viết để **bắt đúng loại lỗi mong đợi**. Nếu việc gọi không ném lỗi hoặc ném loại khác, test ném `AssertionError` và không in PASS giả. Đây là ví dụ học tập, không phải framework unit test thay thế.
+`expectError` is written to **catch the exact expected error type**. If the call throws no error or throws another type, the test throws `AssertionError` instead of printing a fake PASS. This is a learning example, not a unit-test framework replacement.
 
-## 9. Ví dụ nâng cao: tạo CONSTANT_Dynamic thật, không phụ thuộc thư viện ngoài
+## 9. Advanced Example: Creating a Real `CONSTANT_Dynamic` with No External Libraries
 
-Gọi trực tiếp bốn phương thức trong mục 8 chỉ minh họa hành vi từng API. Để kiểm tra **con đường phân giải condy của JVM**, cần có một **class file version 55** chứa:
-- Các entry `CONSTANT_Dynamic_info` (tag 17).
-- Các `CONSTANT_MethodHandle_info` (tag 15, `REF_invokeStatic`).
-- Một `BootstrapMethods` attribute.
-- Bytecode `ldc` hoặc `ldc_w` tham chiếu tới các constant pool entries động.
+Calling the four methods directly in Section 8 only demonstrates individual API behavior. To test **the JVM's condy resolution path**, we need a **version 55 class file** containing:
+- `CONSTANT_Dynamic_info` entries (tag 17).
+- `CONSTANT_MethodHandle_info` entries (tag 15, `REF_invokeStatic`).
+- A `BootstrapMethods` attribute.
+- `ldc` or `ldc_w` bytecode referencing the dynamic constant-pool entries.
 
-Phần này dùng Java 11 **`DataOutputStream`** để ghi một class file **tối giản** bằng tay, sau đó nạp bằng `ClassLoader#defineClass`. Đây là **ví dụ đào sâu về class-file format**, không phải đề xuất tự viết bytecode assembler cho sản phẩm. Khi triển khai thực tế, nên dùng thư viện sinh bytecode được hỗ trợ và phù hợp phiên bản class file hoặc giao diện tooling hiện đại của môi trường. Không dùng những package `jdk.internal.*` để né kiểm soát module.
+This section uses Java 11 **`DataOutputStream`** to write a **minimal** class file manually, then loads it with `ClassLoader#defineClass`. This is an **in-depth example on class-file format**, not a proposal to write a production bytecode assembler by hand. In real implementations, use a supported bytecode generation library matching the target class-file version or the environment's modern tooling interface. Do not use `jdk.internal.*` packages to bypass module controls.
 
-Bốn entry trong ví dụ:
+Four entries in the example:
 
-| Phương thức do class sinh ra | Tên trong dynamic entry | Field descriptor của entry | Bootstrap |
+| Method on Generated Class | Name in Dynamic Entry | Entry Field Descriptor | Bootstrap |
 | --- | --- | --- | --- |
 | `readNull()` | `ignored` | `Ljava/lang/String;` | `nullConstant` |
 | `readPrimitive()` | `I` | `Ljava/lang/Class;` | `primitiveClass` |
 | `readEnum()` | `READY` | `LCondyClassfileDemo$State;` | `enumConstant` |
-| `readStatic()` | `GREETING` | `Ljava/lang/String;` | `getStaticFinal`, thêm static argument `CondyClassfileDemo.class` |
+| `readStatic()` | `GREETING` | `Ljava/lang/String;` | `getStaticFinal`, plus static argument `CondyClassfileDemo.class` |
 
-Lưu file **`CondyClassfileDemo.java`**:
+Save file **`CondyClassfileDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -704,7 +704,7 @@ public class CondyClassfileDemo {
 }
 ```
 
-**Chạy với JDK hỗ trợ Java 11**:
+**Run with a JDK supporting Java 11**:
 
 ```bash
 javac -encoding UTF-8 --release 11 CondyClassfileDemo.java
@@ -712,9 +712,9 @@ java CondyClassfileDemo GeneratedCondy.class
 javap -v -p GeneratedCondy
 ```
 
-Lệnh thứ hai ghi class file được tạo ra vào `GeneratedCondy.class` để lệnh `javap` đọc. Không cần tải JAR ngoài; mã thuần Java 11.
+The second command writes the generated class file to `GeneratedCondy.class` so `javap` can read it. No external JAR downloads needed; pure Java 11 code.
 
-**Stdout của lệnh `java` đã kiểm chứng:**
+**Verified stdout of `java`:**
 
 ```text
 classfileMajor=55
@@ -725,78 +725,78 @@ condyStatic=true
 repeatStaticSame=true
 ```
 
-**Kiểm chứng `javap -v -p` trên class file sinh ra:** có các mục constant pool `Dynamic`, `BootstrapMethods` và lệnh `ldc_w`. Các chỉ số `#nn` trong `javap` thay đổi theo cách tạo constant pool, nên không so sánh chúng theo số cố định.
+**`javap -v -p` verification on the generated class file:** shows `Dynamic` constant-pool entries, `BootstrapMethods`, and `ldc_w` instructions. The `#nn` indices in `javap` vary depending on how the constant pool is constructed, so do not compare them by hardcoded numbers.
 
-### 9.1. Giải thích chương trình class file
+### 9.1. Explaining the Class-File Program
 
-`Pool.add(tag, ...)` dựng những constant pool entries. Trong đó:
+`Pool.add(tag, ...)` constructs constant-pool entries. Among them:
 
-| Tag / kiểu entry | Ý nghĩa |
+| Tag / Entry Kind | Meaning |
 | --- | --- |
-| `1 — CONSTANT_Utf8` | Lưu tên, descriptor và tên attribute. |
-| `7 — CONSTANT_Class` | Chỉ tên class, ví dụ `CondyClassfileDemo`. |
-| `10 — CONSTANT_Methodref` | Tham chiếu bootstrap method trong `ConstantBootstraps`. |
-| `12 — CONSTANT_NameAndType` | Tên dynamic constant + kiểu field descriptor. |
-| `15 — CONSTANT_MethodHandle` | Method handle cho phương thức bootstrap static. |
-| **`17 — CONSTANT_Dynamic`** | Mục hằng số động được JVM phân giải. |
+| `1 — CONSTANT_Utf8` | Stores names, descriptors, and attribute names. |
+| `7 — CONSTANT_Class` | Class name, e.g., `CondyClassfileDemo`. |
+| `10 — CONSTANT_Methodref` | References the bootstrap method in `ConstantBootstraps`. |
+| `12 — CONSTANT_NameAndType` | Dynamic constant name + field descriptor type. |
+| `15 — CONSTANT_MethodHandle` | Method handle for the static bootstrap method. |
+| **`17 — CONSTANT_Dynamic`** | Dynamic constant entry resolved by the JVM. |
 
-Chương trình ghi `BootstrapMethods` với **bốn bootstrap specifiers**:
-- `nullConstant` nhận ba đối số ngầm định từ JVM.
-- `primitiveClass` nhận tên `I` và result type `Class`.
-- `enumConstant` nhận `READY` và result type là nested enum `State`.
-- `getStaticFinal` overload bốn tham số nhận thêm **static argument `CondyClassfileDemo.class`** để biết class chứa `GREETING`.
+The program writes `BootstrapMethods` with **four bootstrap specifiers**:
+- `nullConstant` receives three implicit arguments from the JVM.
+- `primitiveClass` receives name `I` and result type `Class`.
+- `enumConstant` receives `READY` and result type nested enum `State`.
+- The four-parameter `getStaticFinal` overload receives an additional **static argument `CondyClassfileDemo.class`** to identify the class owning `GREETING`.
 
-Mỗi phương thức `read...` của class sinh ra chứa lệnh `ldc_w` tham chiếu đến dynamic constant rồi `areturn`. Khi gọi qua reflection, **JVM**, không phải một đoạn code Java trực tiếp của `CondyClassfileDemo`, thực hiện bước phân giải dynamic constant.
+Each `read...` method of the generated class contains an `ldc_w` instruction referencing the dynamic constant, followed by `areturn`. When invoked via reflection, **the JVM**, rather than direct Java code in `CondyClassfileDemo`, performs dynamic constant resolution.
 
-Dòng `repeatStaticSame=true` chỉ chứng minh hai lần đọc trả về **cùng reference của hằng String đã phân giải** trong ví dụ. Lý do về caching nằm ở hợp đồng JVMS, không dựa duy nhất vào phép so sánh reference. Nếu dùng các bootstrap methods có side effects trong hệ thống thật, phải tính đến khả năng bootstrap chạy đồng thời ở lần phân giải đầu.
+The line `repeatStaticSame=true` only proves two reads return **the same reference to the resolved `String` constant** in the example. The guarantee of caching lies in the JVMS contract, not solely in a reference comparison. When using bootstrap methods with side effects in real systems, you must account for the possibility of concurrent bootstrap execution at initial resolution.
 
-### 9.2. Vì sao cần một class loader riêng?
+### 9.2. Why Is a Separate Class Loader Needed?
 
-`ClassLoader#defineClass` nạp byte array thành một `Class<?>` mới có tên `GeneratedCondy`. Nó không sửa file JDK hay module khác. Một class đã được JVM nạp theo **class loader + binary name** không thể tùy ý nạp lại bằng cách ghi đè bytecode trong cùng loader; ví dụ dùng một loader mới để tạo class minh họa.
+`ClassLoader#defineClass` loads a byte array into a new `Class<?>` named `GeneratedCondy`. It does not alter JDK files or other modules. A class already loaded by the JVM for a **(class loader + binary name)** cannot arbitrarily be reloaded by overwriting bytecode in the same loader; the example uses a fresh loader to define the illustrative class.
 
-Đây là **thực hành kiểm thử bytecode nội bộ**, không phải phương án tạo class từ byte do người dùng không tin cậy gửi vào. Trong sản phẩm cần xác thực nguồn classfile, quản lý memory/classloader lifecycle và kiểm tra bảo mật.
+This is an **internal bytecode testing practice**, not an approach for creating classes from untrusted user-supplied bytes. In production, verify classfile sources, manage memory/classloader lifecycles, and perform security checks.
 
-### 9.3. Đừng nhầm tên phương thức "readStatic" với getStaticFinal
+### 9.3. Do Not Confuse the Method Name `readStatic` with `getStaticFinal`
 
-`readStatic()` là **phương thức static** của class được sinh để kích hoạt `ldc_w`. Bootstrap `getStaticFinal` thực sự đọc **field `GREETING` của `CondyClassfileDemo`**. Cờ `static` của phương thức đọc không thay thế yêu cầu trường được đọc phải `static final`.
+`readStatic()` is a **static method** on the generated class used to trigger `ldc_w`. The `getStaticFinal` bootstrap actually reads **the `GREETING` field of `CondyClassfileDemo`**. The `static` modifier on the reader method does not substitute for the target field needing to be `static final`.
 
-## 10. Lỗi của bootstrap khi gọi trực tiếp và khi JVM phân giải
+## 10. Bootstrap Errors on Direct Call vs During JVM Resolution
 
-Cùng một lỗi logic có thể xuất hiện **khác lớp exception** tùy đường đi.
+The same logical error can surface as **different exception classes** depending on the path.
 
-### 10.1. Gọi trực tiếp
+### 10.1. Direct Call
 
-Khi gọi `ConstantBootstraps` như Java method bình thường, bạn quan sát trực tiếp các exception/error nêu trong API Java 11:
+When calling `ConstantBootstraps` as ordinary Java methods, you directly observe the exceptions/errors documented in the Java 11 API:
 
-| API | Input sai | Lỗi trực tiếp |
+| API | Invalid Input | Direct Error |
 | --- | --- | --- |
-| `nullConstant` | `type=int.class` hoặc primitive khác | `IllegalArgumentException`. |
-| `primitiveClass` | `name="int"` thay vì `"I"` | `IllegalArgumentException`. |
-| `primitiveClass` | `type=Object.class` thay vì `Class.class` | `IllegalArgumentException`. |
-| `enumConstant` | Không có hằng đúng tên, ví dụ `"ready"` | `IllegalArgumentException`. |
-| `enumConstant` | Caller không có quyền truy cập enum/field | `IllegalAccessError`. |
-| `getStaticFinal` | Field không tồn tại | `NoSuchFieldError`. |
-| `getStaticFinal` | Field không có modifier final | `IncompatibleClassChangeError`. |
-| `getStaticFinal` | Lookup không có quyền với class/field | `IllegalAccessError`. |
+| `nullConstant` | `type=int.class` or another primitive | `IllegalArgumentException`. |
+| `primitiveClass` | `name="int"` instead of `"I"` | `IllegalArgumentException`. |
+| `primitiveClass` | `type=Object.class` instead of `Class.class` | `IllegalArgumentException`. |
+| `enumConstant` | No constant matching name, e.g., `"ready"` | `IllegalArgumentException`. |
+| `enumConstant` | Caller lacks access to enum/field | `IllegalAccessError`. |
+| `getStaticFinal` | Field does not exist | `NoSuchFieldError`. |
+| `getStaticFinal` | Field lacks `final` modifier | `IncompatibleClassChangeError`. |
+| `getStaticFinal` | Lookup lacks access to class/field | `IllegalAccessError`. |
 
-### 10.2. JVM phân giải CONSTANT_Dynamic
+### 10.2. JVM Resolving `CONSTANT_Dynamic`
 
-Khi JVM thực hiện bootstrap trong quá trình resolution:
+When the JVM executes the bootstrap during resolution:
 
-1. JVM phân giải method handle, tên và kiểu; tạo `Lookup` của lớp chứa entry.
-2. Bootstrap được gọi với ba tham số đầu và các static arguments.
-3. Kết quả được chuyển sang **kiểu của entry `CONSTANT_Dynamic`**.
-4. Nếu bootstrap ném **exception không thuộc `Error`** (ví dụ `IllegalArgumentException`), resolution thất bại với **`BootstrapMethodError`** có cause tương ứng.
-5. Nếu bootstrap ném **`Error`** (ví dụ một `LinkageError`), quy tắc JVMS có thể truyền lỗi đó trong resolution.
-6. Nếu bootstrap trả giá trị không chuyển được sang kiểu của dynamic constant (ví dụ trả `null` cho primitive, gây `NullPointerException` trong chuyển đổi), resolution cũng có thể thất bại với **`BootstrapMethodError`**.
+1. The JVM resolves the method handle, name, and type, and creates a `Lookup` for the class containing the entry.
+2. The bootstrap is invoked with the first three parameters and any static arguments.
+3. The result is converted to **the `CONSTANT_Dynamic` entry's type**.
+4. If the bootstrap throws a **non-`Error` exception** (such as `IllegalArgumentException`), resolution fails with **`BootstrapMethodError`** having that cause.
+5. If the bootstrap throws an **`Error`** (such as a `LinkageError`), JVMS rules may propagate that error directly during resolution.
+6. If the bootstrap returns a value that cannot be converted to the dynamic constant's type (e.g., returning `null` for a primitive, causing `NullPointerException` during conversion), resolution can likewise fail with **`BootstrapMethodError`**.
 
-Sau khi một entry condy đã phân giải thất bại, JVM ghi nhớ **lỗi phân giải** cho entry ấy; không xem lần dùng tiếp theo là một lượt retry tùy ý.
+Once a condy entry has failed resolution, the JVM records the **resolution failure** for that entry; do not treat subsequent uses as arbitrary retries.
 
-**Điểm thực hành:** trong code xử lý việc nạp classfile, không bắt `IllegalArgumentException` rồi nghĩ đã bao phủ mọi lỗi condy runtime. Trường hợp JVM link có thể báo `BootstrapMethodError` hoặc các `LinkageError` khác. Đừng nuốt `Error` toàn cục để tiếp tục ứng dụng trong trạng thái không chắc chắn.
+**Practical takeaway:** in code handling classfile loading, do not catch `IllegalArgumentException` and assume all runtime condy errors are covered. JVM linking can throw `BootstrapMethodError` or other `LinkageError`s. Never swallow `Error` globally to keep the application running in an uncertain state.
 
-## 11. Phân biệt dynamic constant với final field của Java
+## 11. Distinguishing a Dynamic Constant from a Java `final` Field
 
-Ví dụ:
+Example:
 
 ```java
 class Example {
@@ -805,131 +805,131 @@ class Example {
 }
 ```
 
-Cả hai là **`static final`**, nhưng:
-- `FIXED` có thể là **compile-time constant variable**, được `javac` dùng/inline theo quy tắc JLS.
-- `CREATED` là reference tới object được tạo trong class initialization; nó không phải compile-time constant biểu diễn trực tiếp được bằng literal constant pool đơn giản.
-- **Không cái nào bắt buộc khiến `javac --release 11` sinh `CONSTANT_Dynamic`.**
+Both are **`static final`**, yet:
+- `FIXED` can be a **compile-time constant variable**, used/inlined by `javac` per JLS rules.
+- `CREATED` is a reference to an object created during class initialization; it is not a compile-time constant representable directly as a simple constant-pool literal.
+- **Neither forces `javac --release 11` to emit `CONSTANT_Dynamic`.**
 
-`ConstantBootstraps.getStaticFinal` đọc field `static final` theo cấu hình thích hợp, nhưng **không biến field đó thành một tính năng condy chỉ bằng cách gọi phương thức**. Chỉ khi một class file có `CONSTANT_Dynamic_info` dùng bootstrap đó, kết quả mới tham gia cơ chế resolution/caching của dynamic constant.
+`ConstantBootstraps.getStaticFinal` reads a `static final` field per configuration, yet **calling the method does not turn that field into a condy feature**. Only when a class file contains a `CONSTANT_Dynamic_info` using that bootstrap does the result participate in dynamic-constant resolution/caching.
 
-Một vấn đề tương tự: `enumConstant` không thay thế enum declaration và `primitiveClass` không tạo một kiểu nguyên thủy mới. Chúng chỉ hỗ trợ biểu diễn/đọc giá trị qua cơ chế bootstrap.
+Similarly, `enumConstant` does not replace an enum declaration and `primitiveClass` does not create a new primitive type. They merely assist in representing/reading values through the bootstrap mechanism.
 
-## 12. Khi nào thực tế nên dùng từng bootstrap?
+## 12. When Should Each Bootstrap Be Used in Practice?
 
-| Nhu cầu | Bootstrap phù hợp | Khi nào không cần |
+| Need | Suitable Bootstrap | When Not Needed |
 | --- | --- | --- |
-| Sinh bytecode có constant `null` với descriptor reference | `nullConstant` | Java source chỉ cần gán `null`. |
-| Sinh bytecode phải mang `Class<?>` của primitive dựa trên descriptor | `primitiveClass` | Source có thể viết thẳng `int.class`. |
-| Sinh bytecode tham chiếu một enum singleton theo tên | `enumConstant` | Code bình thường dùng `State.READY` hoặc `Enum.valueOf`. |
-| Sinh bytecode cần giá trị `static final` có declaring class và quyền phù hợp | `getStaticFinal` (4 args) | Code Java bình thường có thể đọc field trực tiếp. |
-| Sinh bytecode dùng constant instance kiểu self-declared, ví dụ `BigInteger.TEN` | `getStaticFinal` (3 args) | Source thường viết `BigInteger.TEN`. |
-| Muốn tự sinh khóa/đối tượng mutable mỗi lần gọi | Không dùng condy như factory mỗi lần | Dùng constructor/factory method. |
-| Muốn gọi method với arguments và nhận kết quả mỗi lần | Không nhầm `invokedynamic` với `CONSTANT_Dynamic` | Dùng API gọi/phương thức phù hợp. |
+| Emitting bytecode with a `null` constant for a reference descriptor | `nullConstant` | Java source simply assigns `null`. |
+| Emitting bytecode carrying a primitive's `Class<?>` from a descriptor | `primitiveClass` | Source can directly write `int.class`. |
+| Emitting bytecode referencing an enum singleton by name | `enumConstant` | Normal code uses `State.READY` or `Enum.valueOf`. |
+| Emitting bytecode needing a `static final` value with declaring class and access | `getStaticFinal` (4 args) | Normal Java code can read the field directly. |
+| Emitting bytecode using a self-declared constant instance, e.g., `BigInteger.TEN` | `getStaticFinal` (3 args) | Source simply writes `BigInteger.TEN`. |
+| Wanting to generate a new key/mutable object on every call | Do not use condy as a per-call factory | Use a constructor/factory method. |
+| Wanting to call a method with arguments and get a result each time | Do not confuse `invokedynamic` with `CONSTANT_Dynamic` | Use appropriate call/method APIs. |
 
-Các công cụ sinh bytecode, compilers cho ngôn ngữ khác và frameworks tối ưu bootstrap là đối tượng thường cần hiểu cơ chế này. Với ứng dụng nghiệp vụ Java tiêu chuẩn, **mã trực tiếp rõ ràng thường tốt hơn** việc tự viết classfile.
+Bytecode generation tools, compilers for other languages, and bootstrap-optimizing frameworks are the main audiences needing this mechanism. For standard Java business applications, **clear direct code is usually better** than hand-crafting classfiles.
 
-## 13. Những hiểu lầm và lỗi phổ biến
+## 13. Common Misconceptions and Mistakes
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| Java 11 có từ khóa source `condy` hoặc `dynamic constant`. | Không có từ khóa Java source tương ứng; đây là cấu trúc **class file/JVM**. |
-| Gọi trực tiếp `ConstantBootstraps.*` tự tạo `CONSTANT_Dynamic_info`. | Không. Chỉ là gọi một phương thức Java bình thường. |
-| `nullConstant` chấp nhận `int.class` và tự cho giá trị 0. | Không; chỉ reference types và trả `null`. |
-| Kiểu mảng `int[]` là primitive. | Không; `int[].class` là reference type. |
-| `primitiveClass` nhận tên Java `"int"`. | Không; nhận **descriptor `"I"`**. |
-| `primitiveClass(..., "I", int.class)` là hợp đồng đúng. | Không; `type` của bootstrap phải là **`Class.class`**. |
-| `"V"` có thể làm field descriptor của condy. | Không; void không là field type, dù API trực tiếp có thể trả `void.class` cho `"V"`. |
-| `primitiveClass("I")` trả `Integer.class`. | Không; trả `int.class`. |
-| `enumConstant` tìm hằng theo tên enum class. | `name` là tên **member**, ví dụ `READY`. |
-| `enumConstant` không phân biệt hoa/thường. | Có phân biệt; `"ready"` không bằng `"READY"`. |
-| `getStaticFinal(lookup,"X",String.class)` tìm field `X` trong caller. | Overload 3 args tìm trong **`String.class`**. |
-| `getStaticFinal` đọc được mọi static field. | Chỉ chấp nhận `static final` hợp lệ, với lookup có quyền. |
-| `getStaticFinal` bypass private nhờ dùng bootstrap method public. | Không; access control dựa trên `Lookup`. |
-| `getStaticFinal` chỉ dùng cho primitive compile-time constants. | Có thể đọc cả field kiểu object, ví dụ `BigInteger.TEN`. |
-| Bất kỳ exception direct-call nào cũng xuất hiện giống hệt trong condy resolution. | JVM có quy tắc **`BootstrapMethodError`/`LinkageError`** khi resolution. |
-| Một dynamic constant được tính lại trên mỗi lệnh `ldc`. | Sau resolution thành công, JVM dùng kết quả đã ghi nhớ cho **cùng entry**. |
-| Bootstrap chắc chắn chỉ chạy một lần kể cả race ở lần đầu. | JVM có thể gọi bootstrap đồng thời ở initial resolution; logic tùy chỉnh phải thread-safe. |
-| Mỗi hằng `static final` Java 11 là `CONSTANT_Dynamic`. | Không. Đây là hai khái niệm khác nhau. |
-| `CONSTANT_Dynamic` và `invokedynamic` giống nhau vì cùng có bootstrap. | Một bên tạo **value**, một bên liên kết **call site**. |
+| Java 11 has a `condy` or `dynamic constant` source keyword. | There is no matching Java source keyword; this is a **class-file/JVM** structure. |
+| Calling `ConstantBootstraps.*` directly creates `CONSTANT_Dynamic_info`. | No. It is just calling an ordinary Java method. |
+| `nullConstant` accepts `int.class` and produces `0`. | No; reference types only and returns `null`. |
+| Array type `int[]` is primitive. | No; `int[].class` is a reference type. |
+| `primitiveClass` accepts Java name `"int"`. | No; it expects **descriptor `"I"`**. |
+| `primitiveClass(..., "I", int.class)` is the right contract. | No; the bootstrap's `type` must be **`Class.class`**. |
+| `"V"` can serve as a condy field descriptor. | No; `void` is not a field type, even if the direct API returns `void.class` for `"V"`. |
+| `primitiveClass("I")` returns `Integer.class`. | No; it returns `int.class`. |
+| `enumConstant` looks up a constant by enum class name. | `name` is the **member** name, e.g., `READY`. |
+| `enumConstant` is case-insensitive. | It is case-sensitive; `"ready"` does not match `"READY"`. |
+| `getStaticFinal(lookup,"X",String.class)` searches for field `X` in caller. | The 3-arg overload searches inside **`String.class`**. |
+| `getStaticFinal` can read any static field. | Only accepts valid `static final` fields with an authorized lookup. |
+| `getStaticFinal` bypasses `private` by using a public bootstrap method. | No; access control relies on `Lookup`. |
+| `getStaticFinal` is only for primitive compile-time constants. | Can also read object-typed fields, e.g., `BigInteger.TEN`. |
+| Any direct-call exception appears identically in condy resolution. | The JVM applies **`BootstrapMethodError`/`LinkageError`** rules at resolution. |
+| A dynamic constant is recomputed on every `ldc`. | After successful resolution, the JVM uses the recorded result for **the same entry**. |
+| A bootstrap definitely runs once even under first-time races. | The JVM may call the bootstrap concurrently on initial resolution; custom logic must be thread-safe. |
+| Every Java 11 `static final` constant is `CONSTANT_Dynamic`. | No. These are two distinct concepts. |
+| `CONSTANT_Dynamic` and `invokedynamic` are identical because both use bootstraps. | One produces a **value**, the other links a **call site**. |
 
-## 14. Bài tập tự luyện kèm đáp án
+## 14. Self-Practice Exercises with Answers
 
-**Câu 1.** `nullConstant(lookup, "x", String.class)` trả gì?
+**Question 1.** What does `nullConstant(lookup, "x", String.class)` return?
 
-**Đáp án:** `null`. `lookup` và `name` không được sử dụng, còn `type` phải là reference type.
+**Answer:** `null`. `lookup` and `name` are unused, while `type` must be a reference type.
 
-**Câu 2.** `nullConstant(lookup, "x", int[].class)` có hợp lệ không?
+**Question 2.** Is `nullConstant(lookup, "x", int[].class)` valid?
 
-**Đáp án:** Có. `int[]` là reference type, dù thành phần mảng là primitive `int`.
+**Answer:** Yes. `int[]` is a reference type, even though the array components are primitive `int`.
 
-**Câu 3.** `nullConstant(lookup, "x", int.class)` có trả 0 không?
+**Question 3.** Does `nullConstant(lookup, "x", int.class)` return `0`?
 
-**Đáp án:** Không. Gọi trực tiếp ném `IllegalArgumentException`.
+**Answer:** No. Direct call throws `IllegalArgumentException`.
 
-**Câu 4.** `primitiveClass(lookup, "int", Class.class)` có đúng không?
+**Question 4.** Is `primitiveClass(lookup, "int", Class.class)` valid?
 
-**Đáp án:** Không. `name` cần descriptor JVM `"I"`; `"int"` gây `IllegalArgumentException`.
+**Answer:** No. `name` requires JVM descriptor `"I"`; `"int"` throws `IllegalArgumentException`.
 
-**Câu 5.** Trong một dynamic constant dùng `primitiveClass` để trả `int.class`, descriptor của **kết quả** là `I` hay `Ljava/lang/Class;`?
+**Question 5.** In a dynamic constant using `primitiveClass` to return `int.class`, is the **result** descriptor `I` or `Ljava/lang/Class;`?
 
-**Đáp án:** **`Ljava/lang/Class;`**, vì kết quả là một đối tượng `Class`. Tên dynamic constant `"I"` mô tả kiểu primitive được phản chiếu.
+**Answer:** **`Ljava/lang/Class;`**, because the result is a `Class` object. The dynamic constant name `"I"` describes the primitive type being reflected.
 
-**Câu 6.** `"V"` của `primitiveClass` có nghĩa có thể tạo condy với field type void không?
+**Question 6.** Does `"V"` in `primitiveClass` mean you can create a condy with field type `void`?
 
-**Đáp án:** Không. `void.class` là một class mirror đặc biệt; JVM không cho `V` làm field descriptor của constant.
+**Answer:** No. `void.class` is a special class mirror; the JVM does not permit `V` as a constant's field descriptor.
 
-**Câu 7.** `enumConstant(lookup, "READY", State.class)` tạo một instance `State` mới không?
+**Question 7.** Does `enumConstant(lookup, "READY", State.class)` create a new `State` instance?
 
-**Đáp án:** Không. Nó trả **enum constant hiện có** `State.READY`.
+**Answer:** No. It returns **the existing enum constant** `State.READY`.
 
-**Câu 8.** `enumConstant(lookup, "ready", State.class)` khi enum chỉ có `READY` thì sao?
+**Question 8.** What happens with `enumConstant(lookup, "ready", State.class)` when the enum only defines `READY`?
 
-**Đáp án:** Gọi trực tiếp ném `IllegalArgumentException` vì tên phân biệt hoa/thường.
+**Answer:** Direct invocation throws `IllegalArgumentException` because the name is case-sensitive.
 
-**Câu 9.** Muốn đọc `private static final String SECRET` ở `MyApp` bằng overload 4 args cần gì?
+**Question 9.** What is needed to read `private static final String SECRET` in `MyApp` using the 4-arg overload?
 
-**Đáp án:** `name="SECRET"`, `type=String.class`, `declaringClass=MyApp.class` và một `Lookup` có **quyền truy cập private** phù hợp.
+**Answer:** `name="SECRET"`, `type=String.class`, `declaringClass=MyApp.class`, and a `Lookup` with **appropriate private access rights**.
 
-**Câu 10.** Vì sao `getStaticFinal(lookup,"MAX_VALUE",int.class)` có thể thành công nhưng `getStaticFinal(lookup,"MAX_TASKS",int.class)` không tìm field ở caller?
+**Question 10.** Why can `getStaticFinal(lookup,"MAX_VALUE",int.class)` succeed while `getStaticFinal(lookup,"MAX_TASKS",int.class)` fails to find the field on the caller?
 
-**Đáp án:** Overload 3 args dùng **`Integer.class`** làm declaring class cho primitive `int`. Field `MAX_TASKS` ở caller cần overload 4 args.
+**Answer:** The 3-arg overload uses **`Integer.class`** as the declaring class for primitive `int`. Field `MAX_TASKS` on the caller requires the 4-arg overload.
 
-**Câu 11.** Field tồn tại nhưng không `final` thì sao?
+**Question 11.** What if the field exists yet is not `final`?
 
-**Đáp án:** `getStaticFinal` có thể ném `IncompatibleClassChangeError`; đây không phải cơ chế đọc mọi static mutable field.
+**Answer:** `getStaticFinal` can throw `IncompatibleClassChangeError`; this is not a mechanism for reading arbitrary mutable static fields.
 
-**Câu 12.** Một bootstrap trực tiếp ném `IllegalArgumentException`. Khi JVM phân giải condy có thể xuất hiện lỗi nào?
+**Question 12.** A bootstrap directly throws `IllegalArgumentException`. What error can appear when the JVM resolves the condy?
 
-**Đáp án:** **`BootstrapMethodError`** với nguyên nhân là exception được ném, theo hợp đồng JVMS khi bootstrap không thành công bằng exception không phải Error.
+**Answer:** **`BootstrapMethodError`** with the thrown exception as its cause, per the JVMS contract when a bootstrap fails with a non-`Error` exception.
 
-**Câu 13.** Sau lần đầu phân giải thành công, cùng entry condy có nhất thiết gọi bootstrap lần nữa mỗi khi `ldc_w` không?
+**Question 13.** After first successful resolution, must the same condy entry call the bootstrap again on every `ldc_w`?
 
-**Đáp án:** Không. JVM ghi nhớ kết quả; những lượt dùng tiếp theo của cùng entry nhận cùng resolved value.
+**Answer:** No. The JVM remembers the result; subsequent uses of the same entry receive the same resolved value.
 
-**Câu 14.** Để chứng minh một class file thực sự dùng condy, chỉ nhìn dòng in từ `nullConstant` trực tiếp đã đủ chưa?
+**Question 14.** To prove a class file genuinely uses condy, is seeing output from calling `nullConstant` directly sufficient?
 
-**Đáp án:** Chưa. Cần class file có `CONSTANT_Dynamic_info`, `BootstrapMethods` và bytecode sử dụng entry; kiểm tra bằng `javap -v` hoặc công cụ tương đương.
+**Answer:** Not yet. You need a class file with `CONSTANT_Dynamic_info`, `BootstrapMethods`, and bytecode consuming the entry; inspect with `javap -v` or an equivalent tool.
 
-**Câu 15.** `getStaticFinal` có đọc được `BigInteger.TEN` với bản 3 args không?
+**Question 15.** Can `getStaticFinal` read `BigInteger.TEN` with the 3-arg version?
 
-**Đáp án:** Có, khi dùng tên `"TEN"` và type `BigInteger.class` phù hợp. Bản 3 args chọn chính lớp `BigInteger` làm nơi khai báo field.
+**Answer:** Yes, using name `"TEN"` and matching type `BigInteger.class`. The 3-arg form picks `BigInteger` itself as the field's declaring class.
 
-**Câu 16.** JDK 11 `javac` có bắt buộc phát sinh condy cho mọi `static final` không?
+**Question 16.** Must JDK 11 `javac` emit condy for every `static final`?
 
-**Đáp án:** Không. `static final` là khai báo field Java; condy là cơ chế class-file riêng, phổ biến trong bytecode generation/language tooling.
+**Answer:** No. `static final` is a Java field declaration; condy is a distinct class-file mechanism, common in bytecode generation and language tooling.
 
-## 15. Tổng kết và nguồn tài liệu chuẩn
+## 15. Summary and Official Reference Sources
 
-- Java 11 đưa **`CONSTANT_Dynamic_info`** vào class file thông qua JEP 309; những bootstrap methods trong **`java.lang.invoke.ConstantBootstraps`** vẫn phù hợp.
-- `nullConstant` trả `null` chỉ cho **reference types**.
-- `primitiveClass` nhận **descriptor JVM** (ví dụ `"I"`), trả `int.class` khi `type=Class.class`.
-- `enumConstant` lấy đúng enum singleton theo **tên hằng**, và chịu kiểm tra quyền truy cập.
-- `getStaticFinal` đọc **static final field**; bản 4 args chỉ rõ declaring class, bản 3 args suy từ result type (hoặc wrapper cho primitive).
-- Phải phân biệt **gọi method Java trực tiếp** với **JVM resolution của dynamic constant**. JVM có quy tắc ghi nhớ kết quả/lỗi, kiểm tra kiểu và `BootstrapMethodError`.
-- Java source code không có cú pháp trực tiếp bắt buộc để phát sinh condy; chương trình thứ hai chứng minh class-file mechanism bằng cách sinh bytecode Java 11 thực.
-- Không dùng condy như công cụ vượt quyền `private`, khởi tạo đối tượng mutable mỗi lần, hay giải pháp thay thế mặc định cho `static final`/`enum` bình thường.
+- Java 11 introduced **`CONSTANT_Dynamic_info`** into class files via JEP 309; the bootstrap methods in **`java.lang.invoke.ConstantBootstraps`** remain applicable.
+- `nullConstant` returns `null` only for **reference types**.
+- `primitiveClass` accepts a **JVM descriptor** (such as `"I"`), returning `int.class` when `type=Class.class`.
+- `enumConstant` retrieves the exact enum singleton by **constant name**, subject to access checks.
+- `getStaticFinal` reads a **`static final` field**; the 4-arg version explicitly specifies the declaring class, while the 3-arg version infers it from the result type (or primitive wrapper).
+- You must distinguish **calling a Java method directly** from **JVM resolution of a dynamic constant**. The JVM enforces result/error recording, type checking, and `BootstrapMethodError`.
+- Java source code has no direct syntax requiring emission of condy; the second program demonstrates the class-file mechanism by generating real Java 11 bytecode.
+- Do not use condy as a tool to bypass `private` access, allocate mutable objects on every read, or serve as a default replacement for ordinary `static final`/`enum` declarations.
 
-**Tài liệu chính thức (API và tiêu chuẩn đang còn hiệu lực):**
+**Official references (currently applicable APIs and standards):**
 
 - [Oracle Java SE 11 — ConstantBootstraps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/ConstantBootstraps.html).
 - [Oracle Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).

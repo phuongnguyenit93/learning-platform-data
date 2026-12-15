@@ -1,36 +1,36 @@
-# Phân biệt locale hiển thị với locale định dạng trong Java
+# Distinguishing Display Locale from Format Locale in Java
 
-## 1. Cùng một người dùng, hai nhu cầu bản địa hóa khác nhau
+## 1. One User, Two Different Localization Needs
 
-Trong ứng dụng đa ngôn ngữ, người dùng có thể chọn **tiếng Pháp làm ngôn ngữ hiển thị** cho giao diện nhưng lại muốn **định dạng số và ngày tháng theo quy ước Đức**. Trường hợp này hoàn toàn hợp lý: ngôn ngữ người dùng muốn đọc không nhất thiết giống vùng/quy tắc họ muốn xem và nhập các giá trị số, tiền tệ, ngày giờ.
+In a multilingual application, a user may select **French as the display language** for the interface while preferring **numbers and dates formatted according to German conventions**. This scenario makes complete sense: the language a user wants to read is not necessarily the same region/convention they prefer for viewing and entering numbers, currencies, dates, and times.
 
-Java cung cấp `java.util.Locale` để mô tả tổ hợp ngôn ngữ, vùng, chữ viết và các phần mở rộng Unicode. Từ **Java 7**, `Locale.Category` cho phép JVM lưu hai locale mặc định **riêng biệt**:
+Java provides `java.util.Locale` to describe combinations of language, region, script, and Unicode extensions. Since **Java 7**, `Locale.Category` lets the JVM store two **separate** default locales:
 
-- **`Locale.Category.DISPLAY`:** locale mặc định cho các chức năng **hiển thị tên có bản địa hóa**, chẳng hạn `Locale.getDisplayLanguage()`, `getDisplayCountry()` và `getDisplayName()`; đây là category cho user-interface display.
-- **`Locale.Category.FORMAT`:** locale mặc định cho các chức năng **định dạng số, tiền tệ, ngày và giờ**, chẳng hạn `NumberFormat.getNumberInstance()`, `NumberFormat.getCurrencyInstance()`, `DateFormat.getDateInstance()` và `DateTimeFormatter.ofLocalizedDate(...)`.
+- **`Locale.Category.DISPLAY`:** the default locale for **displaying localized names**, such as `Locale.getDisplayLanguage()`, `getDisplayCountry()`, and `getDisplayName()`; this is the category for user-interface display.
+- **`Locale.Category.FORMAT`:** the default locale for **formatting numbers, currencies, dates, and times**, such as `NumberFormat.getNumberInstance()`, `NumberFormat.getCurrencyInstance()`, `DateFormat.getDateInstance()`, and `DateTimeFormatter.ofLocalizedDate(...)`.
 
-Đề bài chính là **“Phân biệt locale hiển thị với locale định dạng”**, thuộc chủ đề cha **“Locale và Unicode”** của Java 7. Đây là API được giới thiệu từ Java 7 **nhưng vẫn được hỗ trợ trong Java SE 21 và các bản Java hiện đại**.
+This lesson directly addresses **"Distinguishing Display Locale from Format Locale"**, under Java 7's parent topic **"Locale and Unicode"**. This API was introduced in Java 7 **and remains supported in Java SE 21 and modern Java releases**.
 
-**Special Note của module:** chỉ lấy kiến thức còn áp dụng hiện nay; không sử dụng hướng dẫn lỗi thời hoặc legacy làm kiến trúc khuyến nghị. Bài dùng `Locale.Category`, `Locale.forLanguageTag`, `NumberFormat`, `java.time.format.DateTimeFormatter` và explicit locale parameters. `java.text.DateFormat` xuất hiện để đối chiếu API đang được hỗ trợ, nhưng với code ngày giờ mới, `java.time` thường là lựa chọn phù hợp hơn. Không khuyên dùng các constructor `Locale` đã deprecated trên JDK mới hoặc mẹo thay system properties lúc runtime để điều khiển mặc định.
+**Module Special Note:** cover only knowledge that remains applicable today; do not recommend outdated or legacy approaches as modern architecture. This lesson uses `Locale.Category`, `Locale.forLanguageTag`, `NumberFormat`, `java.time.format.DateTimeFormatter`, and explicit locale parameters. `java.text.DateFormat` appears for comparison among supported APIs, though for new date/time code `java.time` is generally the better choice. Deprecated `Locale` constructors on newer JDKs or runtime system-property hacks for defaults are not recommended.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn cần trả lời được:
+After this lesson, you should be able to answer:
 
-1. `DISPLAY` và `FORMAT` khác nhau về **chức năng**, không chỉ tên gọi.
-2. Vì sao một ứng dụng có thể dùng `fr-FR` để hiển thị tên locale nhưng `de-DE` để định dạng số/ngày.
-3. Cách đọc và thay đổi hai default locale bằng `Locale.getDefault(Locale.Category)` và `Locale.setDefault(Locale.Category, Locale)`.
-4. `Locale.getDefault()` không có category khác gì với hai default category.
-5. Vì sao `Locale.setDefault(Locale)` lại đồng thời đặt **cả hai** category mặc định.
-6. Những API nào dùng DISPLAY, những API nào dùng FORMAT, những API nào **không tự động** dùng DISPLAY.
-7. Khi nào nên truyền `Locale` cụ thể thay vì dựa vào mặc định toàn JVM.
-8. Tại sao locale khác Unicode charset, time zone và currency business value.
-9. Cách viết unit test có output xác định dù tên locale và mẫu định dạng có thể thay đổi theo locale-data provider.
-10. Cách thiết kế UI, API, batch, logging và multi-tenant service nhất quán.
+1. How `DISPLAY` and `FORMAT` differ in **function**, not just in name.
+2. Why an application might use `fr-FR` to display locale names while using `de-DE` to format numbers/dates.
+3. How to read and modify both default locales using `Locale.getDefault(Locale.Category)` and `Locale.setDefault(Locale.Category, Locale)`.
+4. How `Locale.getDefault()` without a category differs from the two category defaults.
+5. Why `Locale.setDefault(Locale)` simultaneously sets **both** category defaults.
+6. Which APIs use DISPLAY, which APIs use FORMAT, and which APIs **do not automatically** use DISPLAY.
+7. When to pass an explicit `Locale` instead of relying on JVM-wide defaults.
+8. Why locale differs from Unicode charset, time zone, and business currency values.
+9. How to write unit tests with deterministic output even when locale names and format patterns can change across locale-data providers.
+10. How to design UI, APIs, batch jobs, logging, and multi-tenant services consistently.
 
-## 2. `Locale.Category` là một enum hiện hành
+## 2. `Locale.Category` Is a Current Enum
 
-Định nghĩa từ Java 7:
+Definition since Java 7:
 
 ~~~java
 public static enum Locale.Category {
@@ -39,14 +39,14 @@ public static enum Locale.Category {
 }
 ~~~
 
-Đây là **dạng mã minh họa** về các enum constants, không phải mã để tự khai báo vì enum đã nằm trong JDK. Oracle Java SE 21 Javadoc mô tả:
+This is an **illustrative code representation** of the enum constants, not code to declare yourself because the enum is already in the JDK. Oracle Java SE 21 Javadoc describes:
 
-| Category | Ý nghĩa | Ví dụ điển hình |
+| Category | Meaning | Typical examples |
 | --- | --- | --- |
-| `Locale.Category.DISPLAY` | Locale mặc định để hiển thị user-interface information | Tên của language, country, script, variant, một `Locale` khác |
-| `Locale.Category.FORMAT` | Locale mặc định để định dạng dates, numbers, currencies | `NumberFormat`, `DateFormat`, `DateTimeFormatter` với locale mặc định |
+| `Locale.Category.DISPLAY` | Default locale for displaying user-interface information | Names of language, country, script, variant, or another `Locale` |
+| `Locale.Category.FORMAT` | Default locale for formatting dates, numbers, currencies | `NumberFormat`, `DateFormat`, `DateTimeFormatter` with default locale |
 
-Mã đọc hai giá trị:
+Code to read both values:
 
 ~~~java
 Locale displayLocale =
@@ -55,33 +55,33 @@ Locale formatLocale =
         Locale.getDefault(Locale.Category.FORMAT);
 ~~~
 
-Đây là snippet, cần `import java.util.Locale;`. Chúng có thể **giống hoặc khác nhau**. Không mặc định rằng `getDefault(DISPLAY).equals(getDefault(FORMAT))` luôn đúng.
+This is a snippet requiring `import java.util.Locale;`. They can be **the same or different**. Never assume `getDefault(DISPLAY).equals(getDefault(FORMAT))` is always true.
 
-### 2.1. Tại sao cần category?
+### 2.1. Why Are Categories Needed?
 
-Một giá trị “default locale” duy nhất thường **không đủ** cho mọi nhu cầu. Người dùng có thể sử dụng ứng dụng UI tiếng Anh nhưng làm việc với dữ liệu số Đức; một người nói tiếng Việt đang ở Hoa Kỳ có thể muốn UI tiếng Việt với cách trình bày số, ngày hoặc currency theo yêu cầu riêng.
+A single "default locale" value is often **insufficient** for all needs. A user may operate an English-UI application while working with German numeric data; a Vietnamese speaker in the United States might want a Vietnamese UI with specific number, date, or currency formatting conventions.
 
-`DISPLAY` và `FORMAT` cho phép các thư viện quan sát **hai default khác nhau**. Tuy nhiên đây là **JVM-wide default configuration**, không phải preference riêng của từng HTTP request hay từng thread. Trong ứng dụng phục vụ nhiều người dùng, truyền locale rõ ràng theo từng người dùng thường an toàn hơn.
+`DISPLAY` and `FORMAT` allow libraries to observe **two distinct defaults**. However, these are **JVM-wide default configurations**, not preferences scoped to an HTTP request or thread. In multi-user applications, passing explicit locales per user is much safer.
 
-### 2.2. Locale là gì, và không phải gì?
+### 2.2. What Locale Is, and What It Is Not
 
-`Locale` có thể chứa:
+A `Locale` can contain:
 
-- **language:** thẻ ngôn ngữ, ví dụ `vi`, `en`, `fr`, `de`;
-- **region:** mã lãnh thổ, ví dụ `VN`, `US`, `FR`, `DE`;
-- **script:** ví dụ `Latn`, `Cyrl` khi có ý nghĩa;
-- **variants/Unicode locale extensions:** có thể biểu diễn preference về lịch, numbering system và những thuộc tính địa phương khác.
+- **language:** language tag, e.g. `vi`, `en`, `fr`, `de`;
+- **region:** territory code, e.g. `VN`, `US`, `FR`, `DE`;
+- **script:** e.g. `Latn`, `Cyrl` when meaningful;
+- **variants/Unicode locale extensions:** can express preferences for calendar, numbering system, and other regional attributes.
 
-`Locale` **không** trực tiếp là:
+`Locale` is **not** directly:
 
-- `Charset`/encoding của chuỗi (Java `String` chứa Unicode text; đọc/ghi bytes vẫn cần charset như UTF-8).
-- `ZoneId` của thời gian (múi giờ và locale là hai khái niệm khác nhau).
-- Bản thân số tiền và loại tiền của giao dịch (locale có thể quyết định cách hiển thị, nhưng domain currency vẫn cần xác định).
-- Bản dịch UI strings; `Locale` là tín hiệu chọn resource, **không tự dịch văn bản tiếng Anh bất kỳ**.
-- Vị trí GPS hoặc quốc tịch người dùng.
-- Guarantee rằng JDK có dữ liệu bản địa hóa đầy đủ cho mọi `Locale` hợp lệ.
+- String `Charset`/encoding (Java `String` holds Unicode text; reading/writing bytes still needs a charset like UTF-8).
+- A time `ZoneId` (time zone and locale are two distinct concepts).
+- The monetary amount or transaction currency itself (locale can determine presentation, yet domain currency must still be specified).
+- UI string translations; `Locale` is a signal for resource lookup, **not an automatic translator for arbitrary English text**.
+- GPS location or user citizenship.
+- A guarantee that the JDK includes complete localization data for every valid `Locale`.
 
-### 2.3. Cách khai báo locale hiện hành
+### 2.3. Modern Ways to Obtain a Locale
 
 ~~~java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -90,13 +90,13 @@ Locale german = Locale.forLanguageTag("de-DE");
 Locale englishUS = Locale.US;
 ~~~
 
-Đây là snippet có `import java.util.Locale;`. `forLanguageTag` đọc thẻ theo BCP 47, phổ biến và portable trên Java 17+. Từ Java 19 có thêm `Locale.of(...)`, nhưng `forLanguageTag` phù hợp khi ứng dụng đã nhận locale theo dạng tag, ví dụ từ user profile.
+This snippet requires `import java.util.Locale;`. `forLanguageTag` reads BCP 47 tags, which are standard and portable on Java 17+. Java 19 added `Locale.of(...)`, yet `forLanguageTag` fits well when an application receives locales as tags, such as from a user profile.
 
-**Đừng dùng `String.replace("_","-")` tùy tiện rồi cho rằng đã validate mọi tag.** Khi nhận input từ network, cần parse/validate theo danh sách locale ứng dụng hỗ trợ và fallback policy; một `Locale` biểu diễn được không đồng nghĩa mọi tài nguyên dịch/format đều sẵn có.
+**Do not blindly use `String.replace("_","-")` and assume every tag is validated.** When accepting network input, parse/validate against the application's supported locale list and fallback policy; a representable `Locale` does not guarantee all translation/formatting resources exist.
 
-## 3. Ba giá trị mặc định: general, DISPLAY, FORMAT
+## 3. Three Defaults: General, DISPLAY, and FORMAT
 
-Java có các overloads:
+Java provides these overloads:
 
 ~~~java
 Locale general = Locale.getDefault();
@@ -104,64 +104,64 @@ Locale display = Locale.getDefault(Locale.Category.DISPLAY);
 Locale format  = Locale.getDefault(Locale.Category.FORMAT);
 ~~~
 
-`Locale.getDefault()` không có category trả **general default locale** của JVM. Hai overload có category trả **giá trị mặc định dành riêng** cho DISPLAY và FORMAT. Khi ứng dụng đặt riêng một category, general default có thể **không thay đổi**.
+`Locale.getDefault()` without a category returns the JVM's **general default locale**. The two category overloads return the **dedicated defaults** for DISPLAY and FORMAT. When an application sets one category individually, the general default may **remain unchanged**.
 
-### 3.1. Đặt category độc lập
+### 3.1. Setting Categories Independently
 
 ~~~java
 Locale.setDefault(Locale.Category.DISPLAY, Locale.FRANCE);
 Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
 ~~~
 
-Đây là snippet minh họa, không nên chạy trực tiếp trong request của production server. Sau hai lời gọi:
+This is an illustrative snippet and should not be executed inside production server requests. After both calls:
 
-- DISPLAY trở thành `fr-FR`.
-- FORMAT trở thành `de-DE`.
-- General default `Locale.getDefault()` **không bị hai category-specific setters này tự sửa**.
+- DISPLAY becomes `fr-FR`.
+- FORMAT becomes `de-DE`.
+- The general default `Locale.getDefault()` **is not automatically modified by these two category-specific setters**.
 
-Nếu trước đó general default là `en-US`, nó vẫn là `en-US`. Mã chạy đầy đủ sẽ in chính xác ba thẻ này và kiểm tra độc lập.
+If the general default was previously `en-US`, it remains `en-US`. The full runnable program prints these exact three tags and verifies them independently.
 
-### 3.2. `setDefault(Locale)` có ảnh hưởng cả hai category?
+### 3.2. Does `setDefault(Locale)` Affect Both Categories?
 
-**Có.** Java SE Javadoc quy định:
+**Yes.** Java SE Javadoc specifies:
 
 ~~~java
 Locale.setDefault(Locale.US);
 ~~~
 
-Lời gọi này thiết lập **general default** và đồng thời thiết lập **default của mọi `Locale.Category`** thành `Locale.US`. Nếu trước đó DISPLAY và FORMAT khác nhau, `setDefault(Locale.US)` **reset sự tách biệt ấy**, rồi ứng dụng phải đặt lại category-specific defaults nếu cần.
+This call sets the **general default** and simultaneously sets the **default of every `Locale.Category`** to `Locale.US`. If DISPLAY and FORMAT previously differed, `setDefault(Locale.US)` **resets that separation**, requiring the application to re-apply category-specific defaults if needed.
 
-Điểm này cực kỳ quan trọng khi đọc code cấu hình: một thư viện gọi `Locale.setDefault(Locale.X)` có thể phá cấu hình khác biệt giữa ngôn ngữ UI và định dạng số do một component khác thiết lập.
+This detail is crucial when reading configuration code: a library calling `Locale.setDefault(Locale.X)` can wipe out the separate UI-language and number-formatting setup established by another component.
 
-### 3.3. Thay một category không sửa category còn lại
+### 3.3. Changing One Category Does Not Alter the Other
 
 ~~~java
 Locale.setDefault(Locale.Category.DISPLAY, Locale.ITALY);
 ~~~
 
-Nếu FORMAT đang `de-DE` thì sau lời gọi vẫn `de-DE`. Tương tự:
+If FORMAT was `de-DE`, it remains `de-DE` after this call. Similarly:
 
 ~~~java
 Locale.setDefault(Locale.Category.FORMAT, Locale.JAPAN);
 ~~~
 
-sẽ không tự đổi DISPLAY đang `it-IT`. Hãy đọc lại bằng `getDefault(category)` nếu cần chẩn đoán.
+will not alter DISPLAY from `it-IT`. Inspect them using `getDefault(category)` when diagnosing state.
 
-### 3.4. Default không phải per-thread
+### 3.4. Defaults Are Not Per-Thread
 
-`Locale.setDefault(...)` thay **configuration của cả JVM**, ảnh hưởng những thread khác đang dùng default locale. Không phải `ThreadLocal<Locale>`. Một HTTP request gọi `setDefault(FORMAT, userLocale)` có thể làm request khác **format số sai locale** ngay khi chạy song song.
+`Locale.setDefault(...)` mutates **JVM-wide configuration**, affecting other threads that use the default locale. It is not `ThreadLocal<Locale>`. An HTTP request calling `setDefault(FORMAT, userLocale)` can cause another concurrent request to **format numbers with the wrong locale**.
 
-Nếu cần per-request, hãy **truyền `Locale` trực tiếp** vào formatter hoặc component. Chương trình demo có một thread phụ xác nhận các defaults mới được nhìn thấy từ thread khác, không tạo race vì mọi thay đổi đã hoàn tất trước khi thread phụ chạy.
+When per-request behavior is required, **pass `Locale` directly** into formatters or components. The demo program spawns a secondary thread confirming that updated defaults are visible from another thread, without causing a race because all mutations finish before the secondary thread starts.
 
-### 3.5. Nguồn default ban đầu
+### 3.5. Source of Initial Defaults
 
-JVM thiết lập default locale lúc startup dựa trên môi trường host và system properties. Một số hệ thống phân biệt category-specific system properties như `user.language.display` và `user.language.format` cùng các thành phần region/script tương ứng.
+The JVM initializes default locales at startup from the host environment and system properties. Some systems distinguish category-specific system properties such as `user.language.display` and `user.language.format` along with corresponding region/script properties.
 
-Nhưng **không nên tự đọc system properties này rồi suy ra current locale** khi application có thể gọi `setDefault` trong runtime: Javadoc không hứa rằng setter cập nhật ngược những properties ấy. API đáng tin để hỏi trạng thái hiện tại là `Locale.getDefault()` và `Locale.getDefault(category)`. Một số providers/configurations có thể ảnh hưởng dữ liệu hiển thị; đừng hardcode mọi chuỗi định dạng.
+However, **do not read these system properties directly to infer the current locale** when the application may call `setDefault` at runtime: Javadoc does not guarantee that setters write back to those properties. The reliable APIs for querying current state are `Locale.getDefault()` and `Locale.getDefault(category)`. Providers and configurations can affect display data; do not hardcode arbitrary formatted strings.
 
-## 4. DISPLAY: cách biểu diễn tên locale cho người đọc
+## 4. DISPLAY: Representing Locale Names for Human Readers
 
-Một đối tượng `Locale` có thể cung cấp **mã định danh** hoặc **tên có thể đọc**. Đó là hai kiểu dữ liệu khác nhau.
+A `Locale` object can provide an **identifier code** or a **human-readable name**. Those are two distinct kinds of data.
 
 ~~~java
 Locale target = Locale.GERMANY;
@@ -170,19 +170,19 @@ String code = target.toLanguageTag();
 String shown = target.getDisplayName(Locale.FRANCE);
 ~~~
 
-Đây là đoạn minh họa. `toLanguageTag()` là BCP 47 tag, có thể là `de-DE`, dùng tốt để lưu/trao đổi định danh. `getDisplayName(Locale.FRANCE)` tạo tên hiển thị phù hợp với ngôn ngữ Pháp nếu provider hỗ trợ. **Không dùng display name như ID**: tên có thể đổi theo dữ liệu CLDR/JDK, không nhất thiết duy nhất hoặc ổn định.
+This is an illustrative snippet. `toLanguageTag()` yields a BCP 47 tag, such as `de-DE`, suitable for storing/exchanging identifiers. `getDisplayName(Locale.FRANCE)` produces a display name suitable for French readers if supported by the provider. **Do not use display names as IDs**: names can change across CLDR/JDK data updates and are neither guaranteed unique nor stable.
 
-### 4.1. Những phương thức dùng DISPLAY mặc định
+### 4.1. Methods Using the Default DISPLAY Locale
 
-| API không truyền locale | Vai trò DISPLAY |
+| No-arg API | DISPLAY role |
 | --- | --- |
-| `target.getDisplayLanguage()` | Tên ngôn ngữ của target cho người xem, theo default DISPLAY |
-| `target.getDisplayCountry()` | Tên quốc gia/vùng của target theo default DISPLAY |
-| `target.getDisplayScript()` | Tên hệ chữ viết của target |
-| `target.getDisplayVariant()` | Tên biến thể được hỗ trợ |
-| `target.getDisplayName()` | Tên hiển thị tổng hợp của target |
+| `target.getDisplayLanguage()` | Language name of `target` for the viewer, per default DISPLAY |
+| `target.getDisplayCountry()` | Country/region name of `target` per default DISPLAY |
+| `target.getDisplayScript()` | Script name of `target` |
+| `target.getDisplayVariant()` | Supported variant name |
+| `target.getDisplayName()` | Composite display name of `target` |
 
-Với `Locale.setDefault(DISPLAY, Locale.FRANCE)`:
+With `Locale.setDefault(DISPLAY, Locale.FRANCE)`:
 
 ~~~java
 String a = Locale.JAPAN.getDisplayName();
@@ -190,9 +190,9 @@ String b = Locale.JAPAN.getDisplayName(Locale.FRANCE);
 boolean same = a.equals(b);
 ~~~
 
-Nếu hai lời gọi được thực hiện cùng provider/configuration, `same` phải true vì overload không tham số dùng default DISPLAY. Bài demo kiểm tra tính chất đó **thay vì in tên tiếng Pháp có thể khác nhau theo dữ liệu bản địa hóa**.
+When both calls run under the same provider/configuration, `same` must be true because the no-arg overload uses default DISPLAY. The demo verifies this invariant **instead of printing French names that can vary across localization datasets**.
 
-### 4.2. Các overloads nhận locale rõ ràng
+### 4.2. Overloads Accepting an Explicit Locale
 
 ~~~java
 String english = Locale.GERMANY.getDisplayName(Locale.US);
@@ -201,20 +201,20 @@ String vietnamese = Locale.GERMANY.getDisplayName(
         Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Chúng trả tên hiển thị theo **locale được truyền**, không cần dựa vào `Locale.Category.DISPLAY` hiện hành. Kết quả strings có thể khác theo JDK locale-data provider hoặc mức hỗ trợ bản dịch. Đừng assert một chuỗi tên tự nhiên cố định trong tests xuyên nhiều runtime nếu không pin data version.
+These return display names in the **supplied locale**, independent of the current `Locale.Category.DISPLAY`. Returned strings can vary by JDK locale-data provider or translation coverage. Do not assert a fixed natural-language string in tests across multiple runtimes without pinning the data version.
 
-### 4.3. DISPLAY không tự dịch application UI
+### 4.3. DISPLAY Does Not Automatically Translate Application UI
 
-Một lỗi thường gặp là viết:
+A common mistake is writing:
 
 ~~~java
 Locale.setDefault(Locale.Category.DISPLAY, Locale.FRANCE);
 System.out.println("Save changes");
 ~~~
 
-Thông điệp literal `"Save changes"` **không tự dịch**. Category DISPLAY chỉ là default để các API được thiết kế cho việc hiển thị tên/nhãn có bản địa hóa tham chiếu tới. Với UI strings, dùng resource bundle/message catalog/translation system phù hợp và chọn locale rõ ràng theo user preference.
+The literal string `"Save changes"` **is not translated automatically**. The DISPLAY category only acts as the default referenced by APIs designed to display localized names/labels. For UI strings, use an appropriate resource bundle, message catalog, or translation system and pass the user's explicit locale.
 
-Ví dụ resource bundle:
+Resource bundle example:
 
 ~~~java
 Locale userUi = Locale.forLanguageTag("vi-VN");
@@ -223,33 +223,33 @@ ResourceBundle messages = ResourceBundle.getBundle(
 String buttonLabel = messages.getString("button.save");
 ~~~
 
-Đây là snippet **không độc lập**, cần import `java.util.ResourceBundle` và các files bundle `i18n/Messages_vi_VN.properties` hoặc fallback phù hợp trên classpath/module. `Locale` không tự tạo các translations. Trong ứng dụng modular, còn phải tuân theo resource encapsulation/service provider rules.
+This snippet is **not standalone**; it requires importing `java.util.ResourceBundle` and having bundle files such as `i18n/Messages_vi_VN.properties` or appropriate fallbacks on the classpath/module path. `Locale` does not synthesize translations on its own. In modular applications, resource encapsulation and service provider rules also apply.
 
-### 4.4. `ResourceBundle.getBundle(baseName)` không tự ưu tiên DISPLAY
+### 4.4. `ResourceBundle.getBundle(baseName)` Does Not Prefer DISPLAY Automatically
 
-**Điểm tinh tế:** overload `ResourceBundle.getBundle("i18n.Messages")` dùng **general default locale** qua `Locale.getDefault()`, **không phải mặc định `Locale.Category.DISPLAY`** theo contract. Do đó đừng suy ra “đã set DISPLAY=fr-FR thì `getBundle(baseName)` chắc chắn tải tiếng Pháp”.
+**Subtle detail:** the overload `ResourceBundle.getBundle("i18n.Messages")` uses the **general default locale** via `Locale.getDefault()`, **not the `Locale.Category.DISPLAY` default** per its contract. Do not assume "setting DISPLAY=fr-FR guarantees `getBundle(baseName)` loads French."
 
-Nếu mục tiêu là ngôn ngữ UI, truyền:
+If the goal is UI language, pass it explicitly:
 
 ~~~java
 Locale ui = Locale.getDefault(Locale.Category.DISPLAY);
 ResourceBundle bundle = ResourceBundle.getBundle("i18n.Messages", ui);
 ~~~
 
-Đây là snippet minh họa; với ứng dụng đa user, dùng `uiLocale` của chính người dùng thay default toàn JVM.
+This is an illustrative snippet; in multi-user apps, use each user's own `uiLocale` instead of the JVM-wide default.
 
-### 4.5. Display text là nội dung có thể thay đổi
+### 4.5. Display Text Is Mutable Data Across Releases
 
-Một target locale có thể có nhiều biến thể về tên quốc gia/ngôn ngữ ở các bản dữ liệu Unicode CLDR khác nhau. Vì thế:
+A target locale can have varying country/language name spellings across Unicode CLDR releases. Therefore:
 
-- **Database key/URL:** lưu language tag như `"fr-FR"`, không lưu `getDisplayName()`.
-- **UI:** render tên hiển thị bằng `getDisplayName(uiLocale)`.
-- **Tests:** assert locale tag, mã, invariants hoặc dữ liệu đã pin; không assert mọi cụm từ dịch trên mọi JDK.
-- **Search/sorting:** có `Collator` và Unicode normalization riêng; đổi DISPLAY không tự áp locale-aware collation cho mọi comparator.
+- **Database keys/URLs:** store language tags like `"fr-FR"`, not `getDisplayName()`.
+- **UI:** render display names via `getDisplayName(uiLocale)`.
+- **Tests:** assert locale tags, codes, invariants, or pinned data; do not assert every translated phrase across all JDKs.
+- **Search/sorting:** `Collator` and Unicode normalization are separate; changing DISPLAY does not automatically make every comparator locale-aware.
 
-## 5. FORMAT: quy ước số, tiền tệ, ngày giờ
+## 5. FORMAT: Number, Currency, and Date/Time Conventions
 
-`Locale.Category.FORMAT` quyết định default locale cho nhiều API định dạng và phân tích dữ liệu.
+`Locale.Category.FORMAT` governs the default locale for many formatting and parsing APIs.
 
 ### 5.1. NumberFormat
 
@@ -259,18 +259,18 @@ NumberFormat numbers = NumberFormat.getNumberInstance();
 String rendered = numbers.format(1234567.89);
 ~~~
 
-Đây là snippet minh họa, cần import `java.text.NumberFormat`. Java SE Javadoc quy định `NumberFormat.getNumberInstance()` không tham số tương đương việc gọi `getNumberInstance(Locale.getDefault(Locale.Category.FORMAT))`.
+This illustrative snippet requires `import java.text.NumberFormat`. Java SE Javadoc specifies that no-arg `NumberFormat.getNumberInstance()` is equivalent to `getNumberInstance(Locale.getDefault(Locale.Category.FORMAT))`.
 
-Với German formatting thường dùng dấu phẩy làm dấu thập phân và ký hiệu phân nhóm theo dữ liệu locale, nhưng **đừng hardcode ký tự space/dấu phân nhóm cụ thể để assert cross-runtime**, vì CLDR/provider có thể khác.
+German formatting normally uses a comma as the decimal separator and locale-specific grouping marks, yet **do not hardcode exact space/grouping characters in cross-runtime assertions**, because CLDR/providers can differ.
 
-### 5.2. Currency formatting
+### 5.2. Currency Formatting
 
 ~~~java
 NumberFormat money = NumberFormat.getCurrencyInstance(Locale.GERMANY);
 String label = money.format(1234.5);
 ~~~
 
-Đây là snippet; `Locale.GERMANY` chọn **cách trình bày** và thường chọn currency mặc định gắn với vùng đó nếu provider có dữ liệu. Nhưng **currency giao dịch** nên được xác định độc lập:
+In this snippet, `Locale.GERMANY` selects the **presentation style** and usually defaults to the currency tied to that region if provider data exists. Yet the **transaction currency** should be specified independently:
 
 ~~~java
 NumberFormat usdInGermanStyle =
@@ -278,16 +278,16 @@ NumberFormat usdInGermanStyle =
 usdInGermanStyle.setCurrency(Currency.getInstance("USD"));
 ~~~
 
-Snippet cần imports `java.util.Currency`/`NumberFormat`. Khi giao dịch thực tế tính bằng USD, đừng để `getCurrencyInstance(Locale.GERMANY)` vô tình biến nó thành EUR. Dùng domain currency rõ ràng, quy tắc làm tròn và định dạng phù hợp yêu cầu tài chính.
+The snippet requires importing `java.util.Currency` and `NumberFormat`. When an actual transaction is in USD, do not let `getCurrencyInstance(Locale.GERMANY)` accidentally present it as EUR. Specify the domain currency, rounding rules, and formatting appropriate for financial requirements.
 
-### 5.3. DateFormat (vẫn được hỗ trợ) và lựa chọn hiện đại
+### 5.3. DateFormat (Still Supported) and Modern Alternatives
 
 ~~~java
 DateFormat legacyInterop = DateFormat.getDateInstance(
         DateFormat.MEDIUM);
 ~~~
 
-Đây là snippet minh họa; `DateFormat.getDateInstance()` không có locale tham chiếu **default FORMAT** và vẫn là API hiện hành. Tuy nhiên đối với code ngày tháng mới, ưu tiên các kiểu `java.time` như `LocalDate`, `ZonedDateTime` cùng `DateTimeFormatter` thay vì `Date`/`Calendar` khi phù hợp.
+This is an illustrative snippet; `DateFormat.getDateInstance()` without a locale reads the **default FORMAT** and remains a supported API. However, for new date/time code, prefer `java.time` types such as `LocalDate` and `ZonedDateTime` with `DateTimeFormatter` instead of `Date`/`Calendar` where appropriate.
 
 ### 5.4. DateTimeFormatter
 
@@ -298,11 +298,11 @@ DateTimeFormatter formatter =
 String output = formatter.format(date);
 ~~~
 
-Đây là snippet cần imports `java.time.LocalDate`, `DateTimeFormatter`, `FormatStyle`. Theo Javadoc Java SE 21, `ofLocalizedDate` dùng **default FORMAT locale** tại thời điểm tạo formatter. Nếu FORMAT đang `de-DE`, formatter có `getLocale().equals(Locale.GERMANY)`.
+This snippet requires importing `java.time.LocalDate`, `DateTimeFormatter`, and `FormatStyle`. Per Java SE 21 Javadoc, `ofLocalizedDate` uses the **default FORMAT locale** at the time the formatter is created. If FORMAT is `de-DE`, the formatter has `getLocale().equals(Locale.GERMANY)`.
 
-**Điểm quan trọng:** `DateTimeFormatter` là immutable. Nếu sau đó bạn gọi `Locale.setDefault(FORMAT, Locale.JAPAN)`, formatter **đã được tạo** vẫn giữ locale `de-DE`. Một formatter **mới tạo** sau thay đổi dùng `ja-JP`. Chương trình demo kiểm tra cả hai.
+**Key point:** `DateTimeFormatter` is immutable. If you later call `Locale.setDefault(FORMAT, Locale.JAPAN)`, the **already-created** formatter keeps `de-DE`. A **newly created** formatter after the change uses `ja-JP`. The demo program verifies both behaviors.
 
-Có thể chọn locale rõ ràng bằng:
+You can specify the locale explicitly via:
 
 ~~~java
 DateTimeFormatter frenchDate = DateTimeFormatter
@@ -310,7 +310,7 @@ DateTimeFormatter frenchDate = DateTimeFormatter
         .withLocale(Locale.FRANCE);
 ~~~
 
-hoặc `DateTimeFormatter.ofPattern("d MMM uuuu", Locale.FRANCE)` khi muốn pattern cụ thể. **Không dùng `Locale.setDefault` cho mỗi request chỉ để tạo formatter**; truyền user locale trực tiếp.
+or `DateTimeFormatter.ofPattern("d MMM uuuu", Locale.FRANCE)` when a specific pattern is desired. **Do not call `Locale.setDefault` per request just to create a formatter**; pass the user locale directly.
 
 ### 5.5. String.format
 
@@ -319,13 +319,13 @@ String localized = String.format("%,.2f", 1234567.89);
 String explicit = String.format(Locale.GERMANY, "%,.2f", 1234567.89);
 ~~~
 
-`String.format` không có Locale parameter dùng default **FORMAT locale**. Với `FORMAT=de-DE`, hai kết quả được kỳ vọng tương ứng như nhau trong cùng JDK. Chú ý `%,.2f` là format specifier: comma là grouping option; đây **không** phải dấu phân nhóm output được đảm bảo luôn là comma. Output thực tế chịu ảnh hưởng locale.
+`String.format` without a Locale parameter uses the default **FORMAT locale**. With `FORMAT=de-DE`, both results match within the same JDK. Note that in `%,.2f`, the comma is a grouping flag in the format specifier; it is **not** a guarantee that the output grouping character is literally a comma. Actual output depends on the locale.
 
-Để xuất data cho giao thức/máy, hãy dùng **định dạng được chuẩn hóa và có contract riêng**, không dựa vào FORMAT đang bị người dùng thay đổi.
+When emitting machine-readable protocol data, use **a standardized format with an explicit contract**, not a mutable FORMAT default.
 
-### 5.6. Date time zone là một trục khác
+### 5.6. Date Time Zone Is a Separate Axis
 
-`Locale.GERMANY` không tự có nghĩa thời điểm nào cũng được diễn giải theo `Europe/Berlin`; `LocalDate` không có timezone, `Instant` chỉ mô tả thời điểm toàn cầu. Khi format một instant theo múi giờ người dùng, cần `ZoneId` rõ ràng:
+`Locale.GERMANY` does not mean every instant should be interpreted in `Europe/Berlin`; `LocalDate` has no time zone, and `Instant` represents a global point in time. When formatting an instant in the user's time zone, supply an explicit `ZoneId`:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -336,11 +336,11 @@ DateTimeFormatter display = DateTimeFormatter
 String shown = display.format(Instant.parse("2026-11-04T12:00:00Z"));
 ~~~
 
-Đây là snippet minh họa, cần imports `ZoneId`, `Instant` và formatter classes. `Locale` quyết định quy ước trình bày; `ZoneId` quyết định offset/rules của múi giờ. **Không dùng `Locale` để suy ra timezone duy nhất của một người dùng**.
+This illustrative snippet requires importing `ZoneId`, `Instant`, and formatter classes. `Locale` determines presentation conventions; `ZoneId` determines time-zone offsets and rules. **Never use `Locale` to deduce a user's unique time zone**.
 
-## 6. Khi DISPLAY khác FORMAT: một tình huống chuẩn
+## 6. When DISPLAY Differs from FORMAT: A Canonical Scenario
 
-Giả sử trước tiên:
+Suppose first:
 
 ~~~java
 Locale.setDefault(Locale.US);
@@ -348,20 +348,20 @@ Locale.setDefault(Locale.Category.DISPLAY, Locale.FRANCE);
 Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
 ~~~
 
-Khi đó:
+Then:
 
-| Câu hỏi | API | Giá trị |
+| Question | API | Value |
 | --- | --- | --- |
 | General default locale? | `Locale.getDefault()` | `en-US` |
-| Locale cho display? | `Locale.getDefault(DISPLAY)` | `fr-FR` |
-| Locale cho format? | `Locale.getDefault(FORMAT)` | `de-DE` |
-| Tên của `Locale.JAPAN` trong display language nào? | `Locale.JAPAN.getDisplayName()` | Theo `fr-FR` |
-| Number formatting mặc định nào? | `NumberFormat.getNumberInstance()` | Theo `de-DE` |
-| Currency formatting mặc định nào? | `NumberFormat.getCurrencyInstance()` | Theo `de-DE` |
-| DateTimeFormatter localized date default? | `DateTimeFormatter.ofLocalizedDate(LONG)` | Theo `de-DE` |
-| Resource bundle không truyền locale? | `ResourceBundle.getBundle(baseName)` | Thường dùng **general default `en-US`**, không tự lấy DISPLAY |
+| Display locale? | `Locale.getDefault(DISPLAY)` | `fr-FR` |
+| Format locale? | `Locale.getDefault(FORMAT)` | `de-DE` |
+| Display language for `Locale.JAPAN` name? | `Locale.JAPAN.getDisplayName()` | Per `fr-FR` |
+| Default number formatting? | `NumberFormat.getNumberInstance()` | Per `de-DE` |
+| Default currency formatting? | `NumberFormat.getCurrencyInstance()` | Per `de-DE` |
+| Default `DateTimeFormatter` localized date? | `DateTimeFormatter.ofLocalizedDate(LONG)` | Per `de-DE` |
+| `ResourceBundle` without explicit locale? | `ResourceBundle.getBundle(baseName)` | Usually uses **general default `en-US`**, not DISPLAY |
 
-Một kiểu kiểm thử đáng tin:
+A reliable testing pattern:
 
 ~~~java
 boolean uiMatches = Locale.JAPAN.getDisplayName()
@@ -373,42 +373,42 @@ boolean numbersMatch = NumberFormat.getNumberInstance()
                 .format(1234567.89));
 ~~~
 
-Đây là snippet minh họa trong context có defaults như trên. Hai booleans đều true, nhưng không cần biết chính xác tên nước Nhật trong tiếng Pháp hay ký tự dấu phân nhóm số của Đức do provider chọn.
+This illustrative snippet assumes the defaults above. Both booleans are true without needing to know the exact French name for Japan or the exact German digit-grouping character chosen by the provider.
 
-### 6.1. Vì sao không in mọi localized string vào stdout cố định?
+### 6.1. Why Not Print Every Localized String to Fixed Stdout?
 
-Locale-data provider của JDK (chẳng hạn CLDR hoặc cấu hình khác) có thể thay đổi tên hiển thị và mẫu định dạng giữa các versions. Oracle JDK 21 cũng cung cấp những locale data providers khác nhau theo platform/configuration. Vì vậy demo in **các thẻ locale cố định cùng các invariants so sánh overload không-đối-số với overload explicit**. Như vậy test tập trung đúng contract DISPLAY/FORMAT và ổn định hơn.
+A JDK's locale-data provider (such as CLDR or other configurations) can change display names and formatting patterns across versions. Oracle JDK 21 also offers different locale data providers depending on platform/configuration. Therefore, the demo prints **fixed locale tags along with invariants comparing no-arg overloads to explicit overloads**. That keeps tests focused on the DISPLAY/FORMAT contract and much more stable.
 
-### 6.2. Hai categories không tự phản ánh preference của từng người dùng
+### 6.2. Two Categories Do Not Reflect Individual User Preferences
 
-Nếu phục vụ 10.000 người dùng, server có thể có chỉ một general/DISPLAY/FORMAT defaults. Không có mapping tự động tới cookies, HTTP `Accept-Language`, user profile hoặc mobile device locale. Muốn cá nhân hóa, phải đọc preference và truyền locale vào phần tạo tên, dịch, format.
+When serving 10,000 users, a server still has only one general/DISPLAY/FORMAT default set. There is no automatic mapping to cookies, HTTP `Accept-Language`, user profiles, or mobile device locales. To personalize responses, read the user's preference and pass explicit locales into naming, translation, and formatting calls.
 
-## 7. Kiến trúc ứng dụng đa người dùng: ưu tiên explicit locale
+## 7. Multi-User Application Architecture: Prefer Explicit Locales
 
-### 7.1. Không đổi JVM default trong mỗi request
+### 7.1. Do Not Mutate JVM Defaults Per Request
 
-**Phản ví dụ:**
+**Anti-pattern:**
 
 ~~~java
-// Không nên thực hiện trong request handler trên server nhiều người dùng:
+// Do not do this inside a request handler on a multi-user server:
 Locale.setDefault(Locale.Category.FORMAT, userLocale);
 String invoice = NumberFormat.getCurrencyInstance().format(total);
 ~~~
 
-Đây là pseudocode Java; `userLocale` và `total` do ứng dụng cung cấp. Nếu hai request chạy đồng thời, request A có thể set German, request B set US, request A sau đó format theo US ngoài ý muốn. `Locale.setDefault` không có scope theo thread hoặc HTTP request.
+This is Java pseudocode where `userLocale` and `total` come from the application. If two requests run concurrently, request A may set German, request B may set US, and request A then formats in US unintentionally. `Locale.setDefault` is neither thread-scoped nor HTTP-request-scoped.
 
-**Cách phù hợp:**
+**Proper approach:**
 
 ~~~java
 NumberFormat formatter = NumberFormat.getCurrencyInstance(userLocale);
 String invoice = formatter.format(total);
 ~~~
 
-Snippet minh họa; mỗi call dùng locale cụ thể, không sửa global defaults. `NumberFormat` có mutable state và không nên chia sẻ một instance không đồng bộ cho nhiều threads; tạo instance theo scope, clone/cấu hình phù hợp hoặc bảo vệ bằng synchronization nếu bắt buộc.
+In this illustrative snippet, each call uses an explicit locale without mutating global defaults. `NumberFormat` holds mutable state and should not be shared unsynchronized across threads; create instances per scope, clone/configure safely, or synchronize if required.
 
-### 7.2. Tách hai preferences trong profile
+### 7.2. Separate the Preferences in a User Profile
 
-Một profile có thể lưu:
+A profile might store:
 
 ~~~json
 {
@@ -419,16 +419,16 @@ Một profile có thể lưu:
 }
 ~~~
 
-Đây là JSON minh họa domain data, **không** phải runtime config hay Java class. Mỗi field có trách nhiệm riêng:
+This JSON illustrates domain data, **not** runtime config or a Java class. Each field has a distinct responsibility:
 
-- `uiLocale` để chọn translation bundle và `getDisplayName(uiLocale)`.
-- `formatLocale` để tạo `NumberFormat`/`DateTimeFormatter`.
-- `timeZone` để diễn giải/trình bày thời điểm thành local time.
-- `currencyCode` là loại tiền nghiệp vụ, không suy ra hoàn toàn từ format locale.
+- `uiLocale` selects translation bundles and `getDisplayName(uiLocale)`.
+- `formatLocale` creates `NumberFormat`/`DateTimeFormatter`.
+- `timeZone` interprets/presents instants in local time.
+- `currencyCode` is the business currency unit, not derived solely from the format locale.
 
-Trong cùng một người dùng, các giá trị có thể **khác vùng** mà vẫn hợp lý.
+For the same user, these values can refer to **different regions** and remain completely valid.
 
-### 7.3. Truyền theo phương thức
+### 7.3. Passing Through Methods
 
 ~~~java
 static String formatTotal(
@@ -441,11 +441,11 @@ static String formatTotal(
 }
 ~~~
 
-Đây là method minh họa; cần imports `NumberFormat` và `Locale` cùng caller/domain policy về rounding/fraction digits. Không đổi `Locale.getDefault`.
+This is an illustrative method requiring `NumberFormat` and `Locale` imports along with caller/domain rules for rounding and fraction digits. It never touches `Locale.getDefault`.
 
-### 7.4. Context object hoặc request-scoped service
+### 7.4. Context Object or Request-Scoped Service
 
-Khi có nhiều methods cần locale, có thể đóng gói:
+When multiple methods need locales, encapsulate them:
 
 ~~~java
 record PresentationContext(
@@ -454,86 +454,86 @@ record PresentationContext(
         ZoneId timeZone) {}
 ~~~
 
-Đây là fragment minh họa, cần `ZoneId`/`Locale` imports; application layer truyền context tới formatter/UI renderer. Không dùng một mutable global để truyền sở thích người dùng giữa tầng HTTP, service và persistence.
+This is an illustrative fragment requiring `ZoneId`/`Locale` imports; the application layer passes the context to formatters and UI renderers. Never use a mutable global to pass user preferences between HTTP, service, and persistence layers.
 
-### 7.5. Trong desktop app đơn người dùng thì sao?
+### 7.5. What About a Single-User Desktop App?
 
-Nếu ứng dụng desktop chỉ có một người dùng và muốn thiết lập defaults chung khi startup, việc gọi `Locale.setDefault(DISPLAY, ui)` và `setDefault(FORMAT, fmt)` **có thể chấp nhận được** nếu toàn bộ ứng dụng kiểm soát lifecycle. Tuy nhiên nên đặt **một lần tại initialization** và hiểu một số components có thể đã cache locale/formatter trước khi thay defaults.
+If a desktop app serves a single user and wants to configure shared defaults at startup, calling `Locale.setDefault(DISPLAY, ui)` and `setDefault(FORMAT, fmt)` **can be acceptable** when the app owns the entire lifecycle. Even so, set them **once at initialization** and remember that components may have already cached locales or formatters beforehand.
 
-Ngay cả trong desktop app, explicit locale vẫn giúp library code dễ test và tránh hidden dependencies.
+Even in desktop apps, explicit locales keep library code easier to test and avoid hidden dependencies.
 
-## 8. Thiết kế phù hợp Unicode và dữ liệu quốc tế hóa
+## 8. Designing Properly for Unicode and Internationalized Data
 
-### 8.1. Unicode không thay đổi do category
+### 8.1. Unicode Does Not Change with Categories
 
-Java `String` biểu diễn Unicode text; `DISPLAY` hay `FORMAT` không quyết định encoding file. Với I/O bytes, chọn charset rõ:
+Java `String` represents Unicode text; neither `DISPLAY` nor `FORMAT` determines file encoding. For byte I/O, choose a charset explicitly:
 
 ~~~java
 String text = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Đây là snippet minh họa; cần imports `Files`, `StandardCharsets` và biến `path`. Cách decode UTF-8 không được chọn bởi `Locale.Category.FORMAT`, cũng không thay đổi khi DISPLAY từ French sang Vietnamese.
+This illustrative snippet requires importing `Files`, `StandardCharsets`, and a `path` variable. UTF-8 decoding is not chosen by `Locale.Category.FORMAT`, nor does it change when DISPLAY switches from French to Vietnamese.
 
-### 8.2. Case conversion có locale
+### 8.2. Locale-Sensitive Case Conversion
 
-`String.toLowerCase()` không có tham số sử dụng **default locale chung** theo contract của nó, và một số ngôn ngữ như Turkish có quy tắc case khác tiếng Anh. Đừng tự suy ra mọi phương thức liên quan ngôn ngữ đều đọc DISPLAY.
+No-arg `String.toLowerCase()` uses the **general default locale** per its contract, and some languages such as Turkish have casing rules different from English. Do not assume every language-related method reads DISPLAY.
 
-Với **identifier/ASCII protocol tokens** không có mục đích ngôn ngữ tự nhiên, dùng:
+For **identifiers or ASCII protocol tokens** without natural-language intent, use:
 
 ~~~java
 String normalizedKey = input.toLowerCase(Locale.ROOT);
 ~~~
 
-Đây là snippet minh họa, `input` do ứng dụng cung cấp; tùy giao thức, cần validate ASCII/Unicode normalization riêng. Với tên người dùng hoặc văn bản tự nhiên, có thể cần locale cụ thể, Unicode case folding và normalization đúng bài toán.
+This is an illustrative snippet with an application-provided `input`; depending on the protocol, separate ASCII/Unicode normalization checks may still be needed. For usernames or natural text, locale-specific casing, Unicode case folding, and normalization may be required instead.
 
-### 8.3. Collation và so sánh chuỗi
+### 8.3. Collation and String Comparison
 
-`String.compareTo` so thứ tự code units Unicode, không tự đổi sang linguistic sorting chỉ vì DISPLAY/FORMAT được cấu hình. Để sắp xếp nhãn hiển thị theo ngôn ngữ, tạo `Collator` cho một locale cụ thể:
+`String.compareTo` compares UTF-16 code units and does not automatically switch to linguistic sorting just because DISPLAY/FORMAT were configured. To sort display labels linguistically, create a `Collator` for an explicit locale:
 
 ~~~java
 Collator collator = Collator.getInstance(uiLocale);
 int comparison = collator.compare("a", "b");
 ~~~
 
-Đây là snippet cần `java.text.Collator` và biến `uiLocale`. `Collator` là đối tượng có thể thay cấu hình; không chia sẻ mutable instance vô kiểm soát giữa threads. Nếu cần sorting ổn định qua các versions/providers, cần pin comparator strategy/data; locale-sensitive collation có thể thay đổi theo CLDR version.
+This snippet requires `java.text.Collator` and `uiLocale`. `Collator` has mutable configuration; do not share an uncontrolled mutable instance across threads. If deterministic sorting across versions/providers is needed, pin the comparator strategy/data; locale-sensitive collation can evolve across CLDR versions.
 
-### 8.4. Normalization không phải locale
+### 8.4. Normalization Is Not Locale
 
-Unicode normalization (NFC/NFD) dùng `java.text.Normalizer` và quy tắc Unicode, không phải “DISPLAY normalization” hoặc “FORMAT normalization”. Hai chuỗi có cùng hình hiển thị có thể khác sequence code points. Nếu ứng dụng làm search/index, cần chính sách normalization/case folding riêng, không chỉ đổi locale.
+Unicode normalization (NFC/NFD) uses `java.text.Normalizer` and Unicode rules—there is no "DISPLAY normalization" or "FORMAT normalization." Two visually identical strings can have different code-point sequences. If the application performs search or indexing, define dedicated normalization/case-folding policies rather than merely switching locales.
 
-### 8.5. Language tag là định danh, không phải display label
+### 8.5. Language Tags Are Identifiers, Not Display Labels
 
-`Locale.forLanguageTag("vi-VN")` cho một locale; `toLanguageTag()` giúp lưu trao đổi dạng BCP 47. Không lưu `locale.getDisplayName()` vào database làm key vì text được localized và có thể đổi theo phiên bản dữ liệu.
+`Locale.forLanguageTag("vi-VN")` creates a locale; `toLanguageTag()` serializes it for exchange as BCP 47. Never store `locale.getDisplayName()` in a database as a key because the text is localized and can change across data releases.
 
-## 9. Vòng đời formatter và tác động khi đổi defaults
+## 9. Formatter Lifecycle and Effects of Changing Defaults
 
-### 9.1. Factory đọc default tại lúc tạo
+### 9.1. Factories Read the Default at Creation Time
 
-Khi gọi:
+When calling:
 
 ~~~java
 DateTimeFormatter german = DateTimeFormatter.ofLocalizedDate(
         FormatStyle.LONG);
 ~~~
 
-nếu FORMAT lúc đó là `de-DE`, đối tượng mới tạo có locale German. Sau khi gọi `setDefault(FORMAT, Locale.JAPAN)`:
+if FORMAT is `de-DE` at that moment, the newly created object holds the German locale. After calling `setDefault(FORMAT, Locale.JAPAN)`:
 
 ~~~java
 DateTimeFormatter japanese = DateTimeFormatter.ofLocalizedDate(
         FormatStyle.LONG);
 ~~~
 
-`japanese` dùng `ja-JP`, còn `german` **vẫn giữ locale cũ**. Đây là immutable formatter behavior, không phải dynamic view của mutable global default. Chương trình Java 21 phần 12 kiểm chứng.
+`japanese` uses `ja-JP`, whereas `german` **retains the old locale**. This is immutable formatter behavior, not a live view of a mutable global default. The Java 21 program in Section 12 verifies this.
 
-### 9.2. DateFormat và NumberFormat có state riêng
+### 9.2. DateFormat and NumberFormat Have Mutable State
 
-`java.text.NumberFormat`/`DateFormat` là các formatter objects có thể cấu hình và **không được bảo đảm thread-safe** khi chia sẻ một instance mutable. Khi user format locale thay đổi, những instances đã tạo từ locale cũ không tự được cập nhật thành locale mới. Nếu cần format mới, tạo formatter thích hợp hoặc explicit reconfiguration.
+`java.text.NumberFormat`/`DateFormat` are configurable formatter objects and **are not guaranteed thread-safe** when a mutable instance is shared. When the user's format locale changes, instances built from the old locale do not update automatically to the new locale. Create an appropriate formatter or explicitly reconfigure when needed.
 
-Với `java.time.format.DateTimeFormatter`, instances immutable và thread-safe theo contract, nên một formatter explicit locale có thể được tái sử dụng rộng hơn, với lưu ý cache keys phải bao gồm locale và pattern khi có nhiều preferences.
+With `java.time.format.DateTimeFormatter`, instances are immutable and thread-safe by contract, so a formatter with an explicit locale can be reused broadly, keeping in mind that cache keys must include locale and pattern when serving multiple preferences.
 
-### 9.3. Khi nào cần khôi phục default trong tests?
+### 9.3. When Should Tests Restore Defaults?
 
-Nếu test buộc phải gọi `Locale.setDefault`, lưu **cả ba** giá trị trước:
+If a test must call `Locale.setDefault`, save **all three** values beforehand:
 
 ~~~java
 Locale oldGeneral = Locale.getDefault();
@@ -541,7 +541,7 @@ Locale oldDisplay = Locale.getDefault(Locale.Category.DISPLAY);
 Locale oldFormat = Locale.getDefault(Locale.Category.FORMAT);
 ~~~
 
-Sau test, trong `finally`:
+After the test, inside `finally`:
 
 ~~~java
 Locale.setDefault(oldGeneral);
@@ -549,45 +549,45 @@ Locale.setDefault(Locale.Category.DISPLAY, oldDisplay);
 Locale.setDefault(Locale.Category.FORMAT, oldFormat);
 ~~~
 
-Tại sao không chỉ `setDefault(oldGeneral)`? Vì `setDefault(Locale)` reset **cả DISPLAY và FORMAT** về general, làm mất sự khác biệt ban đầu. Chương trình đầy đủ dùng đúng thứ tự phục hồi này.
+Why not just `setDefault(oldGeneral)`? Because `setDefault(Locale)` resets **both DISPLAY and FORMAT** to `oldGeneral`, wiping out any prior difference between them. The complete program uses this exact restoration sequence.
 
-**Quan trọng:** ngay cả khi có `finally`, việc đổi default vẫn ảnh hưởng các threads khác **trong khoảng thời gian test chạy**. Không chạy các tests thay default song song trên cùng JVM; ưu tiên explicit locale để không cần global mutation, hoặc fork một process test riêng nếu cần kiểm tra chính cơ chế defaults.
+**Important:** even with `finally`, mutating defaults affects other threads **while the test is running**. Do not run tests that mutate defaults in parallel in the same JVM; prefer explicit locales to avoid global mutation, or fork a separate test JVM when testing the defaults mechanism itself.
 
-### 9.4. Exception và validation của category setters
+### 9.4. Exceptions and Validation of Category Setters
 
-`Locale.getDefault(null)` và `Locale.setDefault(category, null)` không hợp lệ, có thể ném `NullPointerException` theo contract. Không dùng null để nói “dùng default” đối với các overload yêu cầu non-null. Hãy chủ động lấy `Locale.getDefault(category)` nếu muốn một locale tại thời điểm đó.
+`Locale.getDefault(null)` and `Locale.setDefault(category, null)` are invalid and throw `NullPointerException` per contract. Do not pass null to mean "use default" to overloads requiring non-null arguments. Explicitly retrieve `Locale.getDefault(category)` if you want the current locale at that moment.
 
-## 10. Những phương thức không tự dùng category như bạn nghĩ
+## 10. Methods That Do Not Use Categories the Way You Might Expect
 
-Bảng sau nhấn mạnh rằng **phải xem contract của từng API**, không suy từ tên method:
+The following table highlights why you must **read each API's contract** rather than guessing from method names:
 
-| API | Locale được dùng khi không truyền explicit locale | Cách tránh mơ hồ |
+| API | Locale used when no explicit locale is passed | How to avoid ambiguity |
 | --- | --- | --- |
-| `Locale.getDefault()` | General default | Dùng `getDefault(Category)` khi cần category |
+| `Locale.getDefault()` | General default | Use `getDefault(Category)` when a specific category is needed |
 | `Locale.getDisplayName()` | Default DISPLAY | `getDisplayName(uiLocale)` |
 | `Locale.getDisplayLanguage()` | Default DISPLAY | `getDisplayLanguage(uiLocale)` |
 | `NumberFormat.getNumberInstance()` | Default FORMAT | `getNumberInstance(formatLocale)` |
 | `NumberFormat.getCurrencyInstance()` | Default FORMAT | `getCurrencyInstance(formatLocale)` |
-| `DateFormat.getDateInstance(...)` | Default FORMAT | Overload nhận `Locale` |
-| `DateTimeFormatter.ofLocalizedDate(...)` | Default FORMAT lúc tạo | `withLocale(formatLocale)` |
+| `DateFormat.getDateInstance(...)` | Default FORMAT | Overload taking `Locale` |
+| `DateTimeFormatter.ofLocalizedDate(...)` | Default FORMAT at creation time | `withLocale(formatLocale)` |
 | `String.format(format, args)` | Default FORMAT | `String.format(formatLocale, format, args)` |
-| `ResourceBundle.getBundle(baseName)` | General default, không phải DISPLAY | `getBundle(baseName, uiLocale)` |
-| `String.toLowerCase()` | Default locale chung theo contract | `toLowerCase(Locale.ROOT)` cho non-linguistic keys |
-| `LocalDate.toString()` | ISO-style date representation, không theo FORMAT | `DateTimeFormatter` explicit khi hiển thị cho user |
-| `Locale.toLanguageTag()` | Language tag định danh, không phụ thuộc DISPLAY | Dùng để lưu tag, không phải display name |
+| `ResourceBundle.getBundle(baseName)` | General default, not DISPLAY | `getBundle(baseName, uiLocale)` |
+| `String.toLowerCase()` | General default locale per contract | `toLowerCase(Locale.ROOT)` for non-linguistic keys |
+| `LocalDate.toString()` | ISO-style date representation, ignores FORMAT | Explicit `DateTimeFormatter` for user display |
+| `Locale.toLanguageTag()` | Identifier language tag, ignores DISPLAY | Use for storing tags, not display names |
 
-Không có quy tắc “mọi API `String`/`java.util` đều dùng DISPLAY” hoặc “mọi API `java.time` đều dùng FORMAT”. Ví dụ `LocalDate.toString()` không cố định theo locale người dùng; `DateTimeFormatter` localized mới có lựa chọn locale.
+There is no blanket rule like "all `String`/`java.util` APIs use DISPLAY" or "all `java.time` APIs use FORMAT." For instance, `LocalDate.toString()` does not vary by user locale; localized `DateTimeFormatter` is what applies locale choices.
 
-## 11. Ứng dụng thực tế: UI tiếng Pháp, báo cáo số kiểu Đức
+## 11. Real-World Application: French UI, German Number Report
 
-Một báo cáo kế toán có:
+An accounting report has:
 
-- Ngôn ngữ UI: `fr-FR`.
-- Định dạng số: `de-DE`.
-- Currency giao dịch: `USD`.
-- Múi giờ: `Asia/Ho_Chi_Minh`.
+- UI language: `fr-FR`.
+- Number formatting: `de-DE`.
+- Transaction currency: `USD`.
+- Time zone: `Asia/Ho_Chi_Minh`.
 
-Một thiết kế đúng:
+A proper design:
 
 ~~~java
 Locale uiLocale = Locale.forLanguageTag("fr-FR");
@@ -601,44 +601,44 @@ price.setCurrency(currency);
 String amountText = price.format(1234.5);
 ~~~
 
-Đây là snippet minh họa; imports cần có. Cách làm này **không đổi bất kỳ default locale của JVM** nên dễ sử dụng trong server nhiều users.
+This is an illustrative snippet; required imports apply. This approach **never mutates any JVM default locale**, making it safe on multi-user servers.
 
-### 11.1. Định dạng để hiển thị và lưu dữ liệu là hai bài toán
+### 11.1. Formatting for Display and Storing Data Are Two Different Problems
 
-Cơ sở dữ liệu nên lưu một số tiền dưới kiểu decimal/số phù hợp, không lưu văn bản đã format với dấu phân nhóm. Nếu người dùng gửi `"1.234,50"`, cần parse theo đúng `formatLocale` và validate chặt chẽ; không được gọi `Double.parseDouble` như thể mọi locale đều dùng dấu chấm thập phân.
+A database should store monetary amounts in an appropriate decimal/numeric type, not as formatted text with grouping separators. If a user submits `"1.234,50"`, parse it using the corresponding `formatLocale` with strict validation; never call `Double.parseDouble` as if every locale used a decimal dot.
 
-Ngược lại, khi gửi JSON hay CSV machine-to-machine, cần schema/escaping/canonical numeric representation; **không dùng NumberFormat dựa vào default FORMAT đang thay đổi**. Định dạng dành cho người đọc ở presentation layer.
+Conversely, when emitting machine-to-machine JSON or CSV, follow schema, escaping, and canonical numeric representation; **never use `NumberFormat` backed by a changing default FORMAT**. Formatting is for human readers at the presentation layer.
 
-### 11.2. Currency không tự đồng nhất với locale vùng
+### 11.2. Currency Does Not Automatically Match Regional Locale
 
-`de-DE` có thể dẫn tới presentation EUR theo mặc định của formatter, nhưng giao dịch thực tế có thể tính USD, VND hay JPY. Tách code tiền và cách hiển thị là bắt buộc nếu domain cần tính chính xác. Tương tự, định dạng số không xác định thuế, tỷ giá hoặc rounding policy nghiệp vụ.
+`de-DE` may cause a formatter to default to EUR presentation, yet the actual transaction may be in USD, VND, or JPY. Separating the currency code from display conventions is mandatory when domain accuracy matters. Likewise, number formatting does not define tax rules, FX rates, or business rounding policies.
 
-### 11.3. Ngày/giờ phải có timezone nếu chứa thời điểm
+### 11.3. Dates/Times Require a Time Zone When Representing Instants
 
-Một `LocalDate` là ngày lịch không có time zone; `Instant` là thời điểm. Nếu báo cáo “đơn hàng được tạo lúc…” theo timezone người dùng, nên chuyển `Instant` sang `ZonedDateTime` theo `ZoneId` rồi format theo `formatLocale`. Không suy từ `vi-VN` rằng user nhất định sống ở một múi giờ duy nhất.
+A `LocalDate` is a calendar date without a time zone; an `Instant` is a point in time. When reporting "order created at..." in the user's time zone, convert `Instant` to `ZonedDateTime` using `ZoneId` and format using `formatLocale`. Do not assume `vi-VN` implies a single fixed time zone for the user.
 
-## 12. Ví dụ Java 21 hoàn chỉnh: tách DISPLAY và FORMAT, kiểm chứng, khôi phục
+## 12. Complete Java 21 Example: Separating DISPLAY and FORMAT, Verifying, and Restoring
 
-Chương trình `demo.LocaleCategoryExample` thực hiện **tất cả thao tác trong một process Java 21**, không cần dependencies, locale files hoặc external services:
+The program `demo.LocaleCategoryExample` performs **all operations inside one Java 21 process**, without external dependencies, locale files, or services:
 
-1. Lưu general/DISPLAY/FORMAT defaults hiện có để khôi phục trong `finally`.
-2. Gọi `Locale.setDefault(Locale.US)` và kiểm tra **cả hai category** được đồng bộ về `en-US`.
-3. Đặt DISPLAY=`fr-FR`, FORMAT=`de-DE`; in ba locale tags.
-4. Kiểm tra `getDisplayName()/getDisplayLanguage()` không tham số tương đương overload explicit `Locale.FRANCE`.
-5. Kiểm tra `NumberFormat` (number/currency), `String.format` và `DateFormat` không truyền locale tương đương overload explicit `Locale.GERMANY`.
-6. Kiểm tra `DateTimeFormatter.ofLocalizedDate` tạo ra locale `de-DE`, format tương đương explicit `withLocale(Locale.GERMANY)`.
-7. Đổi DISPLAY sang `it-IT`, xác minh general/FORMAT không đổi và display names dùng Italian.
-8. Đổi FORMAT sang `ja-JP`, xác minh general/DISPLAY không đổi, formatter cũ vẫn German và formatter mới Japanese.
-9. Tạo một thread phụ để chứng minh default categories là JVM-wide, không phải request-local/thread-local.
-10. Xác minh một formatter được tạo với explicit `Locale.US` không bị đổi nghĩa chỉ vì FORMAT mặc định hiện là Japanese.
-11. Luôn khôi phục **đúng cả ba defaults** trong `finally`; in kiểm tra restored.
-12. **Không in những chuỗi localized tự nhiên** như tên đất nước hoặc tên tháng, vì chúng có thể khác theo locale-data provider. Chỉ in tags cố định và boolean invariants đã được kiểm thử.
+1. Saves existing general/DISPLAY/FORMAT defaults to restore in `finally`.
+2. Calls `Locale.setDefault(Locale.US)` and verifies **both categories** are synchronized to `en-US`.
+3. Sets DISPLAY=`fr-FR`, FORMAT=`de-DE`; prints the three locale tags.
+4. Verifies no-arg `getDisplayName()/getDisplayLanguage()` match the explicit `Locale.FRANCE` overloads.
+5. Verifies no-arg `NumberFormat` (number/currency), `String.format`, and `DateFormat` match the explicit `Locale.GERMANY` overloads.
+6. Verifies `DateTimeFormatter.ofLocalizedDate` captures `de-DE` and formats identically to explicit `withLocale(Locale.GERMANY)`.
+7. Changes DISPLAY to `it-IT`, verifying general/FORMAT stay unchanged and display names use Italian.
+8. Changes FORMAT to `ja-JP`, verifying general/DISPLAY stay unchanged, the existing formatter stays German, and a new formatter uses Japanese.
+9. Spawns a secondary thread to prove default categories are JVM-wide, not request-local or thread-local.
+10. Verifies a formatter using explicit `Locale.US` ignores the current Japanese default FORMAT.
+11. Always restores **all three defaults** in `finally`; prints verification of restoration.
+12. **Does not print natural localized strings** like country or month names, because they can vary across locale-data providers. Prints only fixed tags and tested boolean invariants.
 
-**Lưu ý chạy:** chương trình này **cố ý thay JVM global locale defaults trong lúc chạy** để dạy đúng cơ chế. Chạy nó như **chương trình demo độc lập**, không copy phần đổi defaults vào HTTP request handler của production service. Trong test suite, không chạy song song với tests khác cùng JVM mà dựa vào default locale.
+**Execution note:** this program **intentionally mutates JVM global locale defaults during execution** to demonstrate the mechanism. Run it as a **standalone demo program**; do not copy the default-mutation code into HTTP request handlers of a production service. In a test suite, do not run it in parallel with other tests in the same JVM that rely on default locales.
 
-### 12.1. Mã nguồn đầy đủ
+### 12.1. Complete Source Code
 
-Tạo file `src/main/java/demo/LocaleCategoryExample.java`:
+Create file `src/main/java/demo/LocaleCategoryExample.java`:
 
 ~~~java
 package demo;
@@ -764,18 +764,18 @@ public final class LocaleCategoryExample {
 }
 ~~~
 
-### 12.2. Biên dịch và chạy
+### 12.2. Compiling and Running
 
-Từ thư mục chứa `src`, sử dụng JDK 21:
+From the directory containing `src`, using JDK 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/LocaleCategoryExample.java
 java -cp out demo.LocaleCategoryExample
 ~~~
 
-Không có dependency thứ ba và không cần download dữ liệu. Chương trình dùng các classes từ Java SE modules có sẵn. `-Xlint:all` giúp hiển thị cảnh báo nếu có; bản mã từ chính Markdown đã được biên dịch sạch trong môi trường kiểm thử.
+There are no third-party dependencies and no data downloads needed. The program uses classes from built-in Java SE modules. `-Xlint:all` surfaces any warnings; the code directly from this Markdown compiled cleanly in the test environment.
 
-### 12.3. Stdout chính xác đã kiểm thử
+### 12.3. Verified Exact Stdout
 
 ~~~text
 setDefault-updates-both=true
@@ -800,187 +800,187 @@ explicit-formatter-ignores-default=true
 original-locales-restored=true
 ~~~
 
-**Đây là 20 dòng stdout**. Số dòng được kiểm tra theo bản chạy thật của JDK 21, không suy ra từ một bản code riêng.
+**These are 20 lines of stdout**. The line count was verified against an actual JDK 21 execution, not inferred from separate code.
 
-### 12.4. Đọc các assertions
+### 12.4. Reading the Assertions
 
-| Dòng | Điều chứng minh |
+| Line | What it proves |
 | --- | --- |
-| `setDefault-updates-both=true` | `setDefault(Locale)` đặt lại cả DISPLAY và FORMAT |
-| `general=en-US` | General default vẫn là US khi đặt riêng category |
-| `display=fr-FR` | DISPLAY có thể khác general |
-| `format=de-DE` | FORMAT có thể khác DISPLAY |
-| `display-name-uses-fr=true` | `Locale.getDisplayName()` dùng default DISPLAY |
-| `display-language-uses-fr=true` | `getDisplayLanguage()` cũng dùng default DISPLAY |
-| `number-uses-de=true` | NumberFormat không truyền locale dùng FORMAT |
-| `currency-uses-de=true` | Currency formatter không truyền locale dùng FORMAT |
-| `string-format-uses-de=true` | String.format không truyền locale dùng FORMAT |
-| `dateformat-uses-de=true` | DateFormat không truyền locale dùng FORMAT |
-| `datetimeformatter-locale=de-DE` | DateTimeFormatter mới tạo dùng FORMAT hiện hành |
-| `datetimeformatter-uses-de=true` | Localized date output tương đương explicit German |
-| `changing-display-keeps-general-and-format=true` | Đặt DISPLAY không thay general/FORMAT |
-| `display-name-now-uses-it=true` | DISPLAY được cập nhật độc lập |
-| `changing-format-keeps-general-and-display=true` | Đặt FORMAT không thay general/DISPLAY |
-| `existing-formatter-keeps-de=true` | Formatter cũ immutable, không đổi locale |
-| `new-formatter-uses-ja=true` | Formatter mới đọc FORMAT hiện tại |
-| `defaults-visible-across-threads=true` | Locale defaults là JVM-wide |
-| `explicit-formatter-ignores-default=true` | Explicit Locale.US được tôn trọng |
-| `original-locales-restored=true` | General/DISPLAY/FORMAT đều được phục hồi |
+| `setDefault-updates-both=true` | `setDefault(Locale)` resets both DISPLAY and FORMAT |
+| `general=en-US` | General default stays US when setting categories individually |
+| `display=fr-FR` | DISPLAY can differ from general |
+| `format=de-DE` | FORMAT can differ from DISPLAY |
+| `display-name-uses-fr=true` | `Locale.getDisplayName()` uses default DISPLAY |
+| `display-language-uses-fr=true` | `getDisplayLanguage()` also uses default DISPLAY |
+| `number-uses-de=true` | No-locale NumberFormat uses FORMAT |
+| `currency-uses-de=true` | No-locale Currency formatter uses FORMAT |
+| `string-format-uses-de=true` | No-locale String.format uses FORMAT |
+| `dateformat-uses-de=true` | No-locale DateFormat uses FORMAT |
+| `datetimeformatter-locale=de-DE` | Newly created DateTimeFormatter uses current FORMAT |
+| `datetimeformatter-uses-de=true` | Localized date output matches explicit German |
+| `changing-display-keeps-general-and-format=true` | Setting DISPLAY leaves general/FORMAT untouched |
+| `display-name-now-uses-it=true` | DISPLAY updates independently |
+| `changing-format-keeps-general-and-display=true` | Setting FORMAT leaves general/DISPLAY untouched |
+| `existing-formatter-keeps-de=true` | Existing formatter is immutable; keeps old locale |
+| `new-formatter-uses-ja=true` | New formatter reads current FORMAT |
+| `defaults-visible-across-threads=true` | Locale defaults are JVM-wide |
+| `explicit-formatter-ignores-default=true` | Explicit `Locale.US` is respected |
+| `original-locales-restored=true` | General/DISPLAY/FORMAT are all restored |
 
-### 12.5. Tại sao không in tên nước Nhật tiếng Pháp?
+### 12.5. Why Not Print the French Name of Japan?
 
-Kết quả text tự nhiên có thể thay đổi khi JDK cập nhật CLDR/localization data. Bài học kiểm tra **quan hệ giữa overload implicit và explicit locale** để thử đúng contract, thay vì biến chính tả một tên địa danh thành assertion bất biến giữa mọi runtime.
+Natural-language text can change when the JDK updates CLDR/localization data. This lesson tests **the relationship between implicit and explicit locale overloads** to verify the contract accurately, instead of turning the spelling of a country name into an invariant across runtimes.
 
-### 12.6. Vì sao ngày giả định không phụ thuộc thời gian hiện tại?
+### 12.6. Why Do the Fixed Dates Not Depend on Current Time?
 
-`fixedDate` tạo từ một `Instant` cố định, `calendarDate` là một `LocalDate` cố định. Chương trình không gọi `LocalDate.now()` hay `new Date()` dựa vào clock. Phép so sánh DateFormat cùng JVM dùng cùng timezone mặc định và chỉ so locale; DateTimeFormatter dùng LocalDate không có timezone, nên kết quả deterministic về semantics.
+`fixedDate` is built from a fixed `Instant`, and `calendarDate` is a fixed `LocalDate`. The program never calls `LocalDate.now()` or `new Date()` relying on the system clock. The `DateFormat` comparison in the same JVM shares the default time zone and compares only locale; `DateTimeFormatter` uses `LocalDate` with no time zone, so the result is semantically deterministic.
 
-### 12.7. Vì sao demo tạo một thread?
+### 12.7. Why Does the Demo Spawn a Thread?
 
-Đây là phép chứng minh rằng việc đổi default category của JVM **không bị giới hạn trong thread đã gọi setter**. Thread phụ chỉ đọc sau khi main đã cập nhật, không có concurrent mutation, nên không phụ thuộc race của scheduler. Trong server thật, việc thay default trong mỗi request mới chính là điều cần tránh.
+This demonstrates that changing a JVM default category **is not confined to the thread that called the setter**. The secondary thread only reads after `main` finishes updating, with no concurrent mutation, so it does not depend on scheduler races. In a real server, changing defaults per request is precisely what you must avoid.
 
-## 13. Sai lầm phổ biến và sửa đúng cách
+## 13. Common Mistakes and How to Fix Them Correctly
 
-| Sai lầm | Điều gì sai | Cách thay |
+| Mistake | What is wrong | Fix |
 | --- | --- | --- |
-| Coi DISPLAY và FORMAT là hai tên của cùng một locale | Có thể khác nhau | Đọc `getDefault(DISPLAY)` và `getDefault(FORMAT)` |
-| Nghĩ `Locale.getDefault()` luôn bằng hai category | General có thể khác khi set category riêng | Hỏi đúng overload theo nhu cầu |
-| `setDefault(Locale.US)` chỉ đổi general | Thực tế reset cả hai categories | Dùng `setDefault(Category,...)` nếu cố ý đổi một category |
-| `setDefault(FORMAT, ...)` chỉ ảnh hưởng thread hiện tại | Nó JVM-wide | Truyền explicit locale per request |
-| Dùng DISPLAY để format tiền/ngày | Sai contract | Dùng FORMAT hoặc explicit formatLocale |
-| Dùng FORMAT để gọi `getDisplayName()` | Sai contract | Dùng DISPLAY hoặc explicit uiLocale |
-| Nghĩ DISPLAY tự dịch UI literal | Không | Translation resource/message catalog |
-| Nghĩ `ResourceBundle.getBundle(baseName)` tự dùng DISPLAY | Nó dùng general default | Truyền uiLocale rõ ràng |
-| Dùng `Locale.getDisplayName()` làm database key | Localized text có thể đổi | Dùng `toLanguageTag()` |
-| Gọi `Locale.setDefault` trong HTTP handler | Race giữa requests | Explicit locale, request context |
-| Cho rằng DateTimeFormatter cũ tự đổi locale khi FORMAT đổi | Formatter immutable | Tạo formatter mới hoặc `withLocale` |
-| Chia sẻ một `NumberFormat` mutable giữa threads | Không bảo đảm thread-safe | Instance theo scope hoặc synchronization |
-| Gán `formatLocale` làm currency giao dịch | Cách trình bày không phải business currency | `Currency`/ISO currency code riêng |
-| Gán locale = timezone | Region không xác định ZoneId | Dùng `ZoneId` explicit |
-| Dùng `NumberFormat` ngầm để lưu số trong protocol | Locale có dấu riêng | Canonical serialization |
-| Assert tên hiển thị cố định trên mọi JDK | CLDR/provider có thể đổi | Assert invariants/tags |
-| Khôi phục tests chỉ với `setDefault(originalGeneral)` | Mất category originals | Lưu và phục hồi cả ba |
-| Thay default trong các parallel tests | Tests tác động lẫn nhau | Fork JVM hoặc explicit locale |
-| Suy mọi API string dùng DISPLAY | Mỗi API có contract riêng | Xem Javadoc, truyền locale |
-| Dùng default case-folding cho identifier | Turkish/Unicode case rules có thể khác | `Locale.ROOT` hoặc protocol-specific rules |
-| Nhầm locale với charset | Unicode/UTF-8 là vấn đề encoding riêng | Chọn Charset rõ khi I/O |
-| Xử lý `Accept-Language` thành Locale duy nhất mà không validate | Không chắc app hỗ trợ | Negotiation/fallback theo allowlist |
-| Coi `Locale.forLanguageTag` đảm bảo bản dịch UI có sẵn | Locale object không phải resource bundle | Kiểm tra resources/providers |
+| Treating DISPLAY and FORMAT as aliases for one locale | They can differ | Read `getDefault(DISPLAY)` and `getDefault(FORMAT)` |
+| Thinking `Locale.getDefault()` always equals both categories | General can differ when categories are set separately | Query the right overload for your need |
+| Thinking `setDefault(Locale.US)` changes only general | Actually resets both categories | Use `setDefault(Category,...)` when changing one category |
+| Thinking `setDefault(FORMAT, ...)` affects only current thread | It is JVM-wide | Pass explicit locale per request |
+| Using DISPLAY to format currency/dates | Wrong contract | Use FORMAT or explicit `formatLocale` |
+| Using FORMAT to call `getDisplayName()` | Wrong contract | Use DISPLAY or explicit `uiLocale` |
+| Thinking DISPLAY translates UI literals | It does not | Use translation resources/message catalogs |
+| Thinking `ResourceBundle.getBundle(baseName)` uses DISPLAY | It uses general default | Pass `uiLocale` explicitly |
+| Using `Locale.getDisplayName()` as a database key | Localized text can change | Use `toLanguageTag()` |
+| Calling `Locale.setDefault` in an HTTP handler | Races across requests | Explicit locale, request context |
+| Assuming old `DateTimeFormatter` updates when FORMAT changes | Formatter is immutable | Create new formatter or use `withLocale` |
+| Sharing a mutable `NumberFormat` across threads | Not guaranteed thread-safe | Per-scope instance or synchronization |
+| Assigning `formatLocale` as the transaction currency | Display style is not business currency | Separate `Currency`/ISO currency code |
+| Equating locale with time zone | Region does not uniquely determine `ZoneId` | Use explicit `ZoneId` |
+| Using implicit `NumberFormat` to serialize protocol numbers | Locale uses custom separators | Canonical serialization |
+| Asserting fixed display names across all JDKs | CLDR/providers can change | Assert invariants/tags |
+| Restoring tests with only `setDefault(originalGeneral)` | Loses original category values | Save and restore all three |
+| Mutating defaults in parallel tests | Tests interfere with each other | Fork JVM or use explicit locales |
+| Assuming every string API uses DISPLAY | Each API has its own contract | Check Javadoc; pass locale |
+| Using default case folding for identifiers | Turkish/Unicode case rules may differ | `Locale.ROOT` or protocol-specific rules |
+| Confusing locale with charset | Unicode/UTF-8 is a separate encoding concern | Specify Charset explicitly on I/O |
+| Treating `Accept-Language` as one Locale without validation | App may not support it | Negotiation/fallback against allowlist |
+| Assuming `Locale.forLanguageTag` guarantees UI translations exist | Locale object is not a resource bundle | Verify resources/providers |
 
-## 14. Bài tập có lời giải
+## 14. Exercises with Solutions
 
-**Câu 1.** `Locale.Category` được giới thiệu từ Java nào?  
-**Đáp án:** Java 7, và API vẫn đang được hỗ trợ trên các JDK hiện đại.
+**Q1.** Which Java version introduced `Locale.Category`?  
+**Answer:** Java 7, and the API remains supported in modern JDKs.
 
-**Câu 2.** Hai category là gì?  
-**Đáp án:** DISPLAY cho hiển thị tên thông tin UI, FORMAT cho định dạng ngày/số/tiền tệ.
+**Q2.** What are the two categories?  
+**Answer:** DISPLAY for displaying UI label information, FORMAT for formatting dates, numbers, and currencies.
 
-**Câu 3.** Nếu DISPLAY là `fr-FR` nhưng FORMAT là `de-DE`, `Locale.JAPAN.getDisplayName()` dùng gì?  
-**Đáp án:** `fr-FR`, vì không truyền locale nên dùng default DISPLAY.
+**Q3.** If DISPLAY is `fr-FR` while FORMAT is `de-DE`, what does `Locale.JAPAN.getDisplayName()` use?  
+**Answer:** `fr-FR`, because no locale was passed so it uses default DISPLAY.
 
-**Câu 4.** `NumberFormat.getNumberInstance()` lúc ấy dùng gì?  
-**Đáp án:** `de-DE` vì nó dùng default FORMAT.
+**Q4.** What does `NumberFormat.getNumberInstance()` use in that state?  
+**Answer:** `de-DE`, because it uses default FORMAT.
 
-**Câu 5.** `DateTimeFormatter.ofLocalizedDate(LONG)` có dùng FORMAT không?  
-**Đáp án:** Có, locale được lấy từ default FORMAT khi tạo formatter.
+**Q5.** Does `DateTimeFormatter.ofLocalizedDate(LONG)` use FORMAT?  
+**Answer:** Yes, the locale is captured from default FORMAT when the formatter is created.
 
-**Câu 6.** `Locale.getDefault()` có bắt buộc bằng DISPLAY không?  
-**Đáp án:** Không. General default có thể khác khi set category riêng.
+**Q6.** Must `Locale.getDefault()` always equal DISPLAY?  
+**Answer:** No. The general default can differ when categories are set independently.
 
-**Câu 7.** `Locale.setDefault(Locale.US)` có đổi category defaults?  
-**Đáp án:** Có. Nó đặt lại mọi default category thành US.
+**Q7.** Does `Locale.setDefault(Locale.US)` change category defaults?  
+**Answer:** Yes. It resets all category defaults to US.
 
-**Câu 8.** `setDefault(DISPLAY, Locale.ITALY)` có sửa FORMAT?  
-**Đáp án:** Không, category setter chỉ sửa category được yêu cầu.
+**Q8.** Does `setDefault(DISPLAY, Locale.ITALY)` alter FORMAT?  
+**Answer:** No, the category setter alters only the specified category.
 
-**Câu 9.** `Locale.setDefault(FORMAT, userLocale)` có phù hợp multi-user HTTP server không?  
-**Đáp án:** Không, vì thay đổi JVM-wide. Truyền `userLocale` trực tiếp cho formatter.
+**Q9.** Is `Locale.setDefault(FORMAT, userLocale)` suitable for a multi-user HTTP server?  
+**Answer:** No, because it changes JVM-wide state. Pass `userLocale` directly to the formatter.
 
-**Câu 10.** `ResourceBundle.getBundle(baseName)` mặc định dùng DISPLAY?  
-**Đáp án:** Không; overload không truyền locale dùng general default. Cần `getBundle(baseName, uiLocale)`.
+**Q10.** Does `ResourceBundle.getBundle(baseName)` use DISPLAY by default?  
+**Answer:** No; the no-locale overload uses the general default. Use `getBundle(baseName, uiLocale)`.
 
-**Câu 11.** Category DISPLAY tự dịch chuỗi `"Save"` sang tiếng Việt không?  
-**Đáp án:** Không. Cần translation resource phù hợp.
+**Q11.** Does category DISPLAY automatically translate the literal `"Save"` into Vietnamese?  
+**Answer:** No. Proper translation resources are required.
 
-**Câu 12.** Locale `de-DE` có bắt buộc số tiền là EUR?  
-**Đáp án:** Không. Currency giao dịch là business data riêng, nên khai báo `Currency` rõ.
+**Q12.** Does locale `de-DE` force monetary amounts to be EUR?  
+**Answer:** No. Transaction currency is separate business data; declare `Currency` explicitly.
 
-**Câu 13.** Locale `vi-VN` có tự đặt timezone của ứng dụng?  
-**Đáp án:** Không. Timezone là `ZoneId`, nên giữ riêng.
+**Q13.** Does locale `vi-VN` automatically set the application's time zone?  
+**Answer:** No. Time zone is `ZoneId` and should be kept separate.
 
-**Câu 14.** `Locale.forLanguageTag("vi-VN")` có tự tạo các resource bundles tiếng Việt không?  
-**Đáp án:** Không. Nó tạo Locale, resources phải do ứng dụng hoặc provider cung cấp.
+**Q14.** Does `Locale.forLanguageTag("vi-VN")` create Vietnamese resource bundles?  
+**Answer:** No. It creates a Locale object; resources must be supplied by the application or provider.
 
-**Câu 15.** Tại sao không dùng `getDisplayName()` làm ID?  
-**Đáp án:** Text bản địa hóa có thể thay đổi theo locale và dữ liệu provider; dùng `toLanguageTag()`.
+**Q15.** Why shouldn't `getDisplayName()` be used as an ID?  
+**Answer:** Localized text can change by locale and provider data; use `toLanguageTag()`.
 
-**Câu 16.** Cần làm gì để format số per-request an toàn?  
-**Đáp án:** `NumberFormat.getNumberInstance(formatLocale)`, không sửa global FORMAT.
+**Q16.** What should be done to format numbers safely per request?  
+**Answer:** `NumberFormat.getNumberInstance(formatLocale)`, without mutating global FORMAT.
 
-**Câu 17.** Formatter localized date đã tạo có tự đổi sang locale mới khi đổi default FORMAT?  
-**Đáp án:** Không, `DateTimeFormatter` immutable. Tạo formatter mới hoặc explicit `withLocale`.
+**Q17.** Does an already-created localized date formatter automatically switch locales when default FORMAT changes?  
+**Answer:** No, `DateTimeFormatter` is immutable. Create a new formatter or use explicit `withLocale`.
 
-**Câu 18.** Test thay locale mặc định cần lưu những gì?  
-**Đáp án:** General, DISPLAY và FORMAT, rồi khôi phục đủ ba trong `finally`.
+**Q18.** What must a test that mutates default locales save?  
+**Answer:** General, DISPLAY, and FORMAT, restoring all three in `finally`.
 
-**Câu 19.** Dùng `Locale.ROOT` trong `toLowerCase` khi nào?  
-**Đáp án:** Với non-linguistic machine keys/identifiers khi contract đòi normalization không phụ thuộc ngôn ngữ người dùng; vẫn cần xét Unicode/protocol riêng.
+**Q19.** When should `Locale.ROOT` be used in `toLowerCase`?  
+**Answer:** For non-linguistic machine keys/identifiers when the contract requires user-language-independent normalization; Unicode/protocol rules still need consideration.
 
-**Câu 20.** Có thể parse số `"1.234,50"` bằng `Double.parseDouble` một cách tổng quát không?  
-**Đáp án:** Không. Cần parser theo format locale và validation, không nhầm human formatting với machine number syntax.
+**Q20.** Can `"1.234,50"` generally be parsed using `Double.parseDouble`?  
+**Answer:** No. Use a parser matching the format locale with validation; do not confuse human formatting with machine numeric syntax.
 
-**Câu 21.** `java.text.DateFormat` có bị xóa khỏi Java 21 không?  
-**Đáp án:** Không. Nó vẫn là API hiện hành; với code ngày giờ mới có thể ưu tiên `java.time`.
+**Q21.** Was `java.text.DateFormat` removed from Java 21?  
+**Answer:** No. It remains a supported API; for new date/time code, `java.time` can be preferred.
 
-**Câu 22.** Nếu tên ngôn ngữ hiển thị khác nhau giữa hai JDK, category API có sai không?  
-**Đáp án:** Không nhất thiết; CLDR/locale-data providers và versions có thể cung cấp text khác. Test các contract/invariants thay vì giả định bản dịch cố định.
+**Q22.** If displayed language names differ between two JDKs, is the category API broken?  
+**Answer:** Not necessarily; CLDR/locale-data providers and versions can provide different text. Test contracts/invariants instead of assuming fixed translations.
 
-**Câu 23.** Vì sao locale, timezone, currency nên là những fields tách biệt?  
-**Đáp án:** Chúng mô tả những khía cạnh khác nhau: ngôn ngữ UI, cách format, thời điểm địa phương và đơn vị tiền nghiệp vụ.
+**Q23.** Why should locale, time zone, and currency be separate fields?  
+**Answer:** They describe orthogonal concerns: UI language, formatting conventions, local time rules, and business currency unit.
 
-**Câu 24.** Một thread khác có thấy thay đổi `Locale.setDefault` không?  
-**Đáp án:** Có, defaults thuộc JVM, không thuộc một thread; vì vậy không đổi trong request song song.
+**Q24.** Will another thread observe changes from `Locale.setDefault`?  
+**Answer:** Yes, defaults belong to the JVM rather than a single thread; therefore do not mutate them during concurrent requests.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Xác định rõ sở thích **ngôn ngữ UI** và **định dạng số/ngày** là độc lập.
-- [ ] Biết `Locale.Category.DISPLAY` và `FORMAT` từ Java 7, còn được hỗ trợ.
-- [ ] Dùng `getDefault(Category)` khi cần category cụ thể; không tự lấy general rồi đoán.
-- [ ] Hiểu `setDefault(Locale)` đồng thời reset DISPLAY/FORMAT.
-- [ ] Chỉ gọi `setDefault(Category,...)` khi thực sự muốn đổi default của JVM.
-- [ ] Không dùng default setters trong per-user/per-request handler.
-- [ ] Dùng `getDisplayName(uiLocale)` hoặc overloads tương ứng cho tên UI.
-- [ ] Dùng resource catalog có ngôn ngữ explicit cho application messages.
-- [ ] Nhớ `ResourceBundle.getBundle(baseName)` dùng general default, không bảo đảm dùng DISPLAY.
-- [ ] Dùng `NumberFormat.getNumberInstance(formatLocale)` cho số cần hiển thị.
-- [ ] Dùng `getCurrencyInstance(formatLocale)` kèm currency code của nghiệp vụ.
-- [ ] Dùng `DateTimeFormatter.withLocale(formatLocale)` cho ngày/giờ hiển thị.
-- [ ] Dùng `ZoneId` explicit cho instant-to-local-time presentation.
-- [ ] Không nhầm locale với charset/UTF-8 hoặc Unicode normalization.
-- [ ] Lưu BCP 47 tag thay vì localized display names.
-- [ ] Nếu xử lý user-supplied language tags, kiểm tra supported locales/fallback.
-- [ ] Nếu dùng `Collator`, chọn uiLocale phù hợp và cân nhắc provider/version.
-- [ ] Khi format/parsing user-facing strings, sử dụng cùng locale policy và validation.
-- [ ] Khi serialize dữ liệu máy, sử dụng canonical schema, không dùng FORMAT default.
-- [ ] Nếu muốn đổi locale của một formatter đã tạo, tạo instance mới hoặc withLocale.
-- [ ] Không share mutable `NumberFormat/DateFormat` tùy tiện giữa threads.
-- [ ] Trong tests thay defaults, lưu và khôi phục **general/DISPLAY/FORMAT** trong finally.
-- [ ] Không chạy tests thay default song song trong cùng JVM.
-- [ ] Khi test localized strings, pin provider/version hoặc assert category invariants.
-- [ ] Trong code mới, ưu tiên `java.time` cho ngày giờ và truyền locale cụ thể.
-- [ ] Chỉ dùng các API hiện hành, không dựa vào cách triển khai lỗi thời.
+- [ ] Explicitly recognize that **UI language** and **number/date formatting** preferences are independent.
+- [ ] Know `Locale.Category.DISPLAY` and `FORMAT` from Java 7 remain supported.
+- [ ] Use `getDefault(Category)` when a specific category is needed; do not grab general default and guess.
+- [ ] Understand `setDefault(Locale)` simultaneously resets DISPLAY and FORMAT.
+- [ ] Call `setDefault(Category,...)` only when intending to change the JVM's default.
+- [ ] Never call default setters inside per-user/per-request handlers.
+- [ ] Use `getDisplayName(uiLocale)` or matching overloads for UI names.
+- [ ] Use resource catalogs with explicit languages for application messages.
+- [ ] Remember `ResourceBundle.getBundle(baseName)` uses general default and is not guaranteed to use DISPLAY.
+- [ ] Use `NumberFormat.getNumberInstance(formatLocale)` for user-displayed numbers.
+- [ ] Use `getCurrencyInstance(formatLocale)` alongside the business currency code.
+- [ ] Use `DateTimeFormatter.withLocale(formatLocale)` for user-displayed dates/times.
+- [ ] Use explicit `ZoneId` for instant-to-local-time presentation.
+- [ ] Never confuse locale with charset/UTF-8 or Unicode normalization.
+- [ ] Store BCP 47 tags instead of localized display names.
+- [ ] When accepting user-supplied language tags, check supported locales and fallback rules.
+- [ ] When using `Collator`, pick the right `uiLocale` and consider provider/version behavior.
+- [ ] When formatting/parsing user-facing strings, apply consistent locale policies and validation.
+- [ ] When serializing machine data, use canonical schemas, not the FORMAT default.
+- [ ] To change the locale of an existing formatter, create a new instance or use `withLocale`.
+- [ ] Never share mutable `NumberFormat`/`DateFormat` instances arbitrarily across threads.
+- [ ] In tests that mutate defaults, save and restore **general/DISPLAY/FORMAT** in `finally`.
+- [ ] Do not run default-mutating tests in parallel in the same JVM.
+- [ ] When testing localized strings, pin provider/version or assert category invariants.
+- [ ] In new code, prefer `java.time` for dates/times with an explicit locale.
+- [ ] Use only current APIs rather than outdated implementations.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Official Current Documentation
 
-- [Oracle Java SE 21 — Locale.Category](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.Category.html): hai category DISPLAY và FORMAT, giới thiệu từ Java 7.
-- [Oracle Java SE 21 — Locale](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.html): `getDefault`/`setDefault` có hoặc không có category, `getDisplayName`, `forLanguageTag` và language tags.
-- [Oracle Java SE 21 — NumberFormat](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/NumberFormat.html): default FORMAT, overloads nhận locale, formatting numbers và currencies.
-- [Oracle Java SE 21 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html): localized dates dùng default FORMAT, explicit `withLocale`, immutable formatter.
-- [Oracle Java SE 21 — DateFormat](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/DateFormat.html): date formatting contract và overloads theo locale.
-- [Oracle Java SE 21 — ResourceBundle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ResourceBundle.html): bundle lookup với general default và explicit target locale.
-- [Oracle Java SE 21 — Currency](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Currency.html): đơn vị tiền tệ và mã tiền.
-- [Oracle Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html): overloads `format`, case conversion có Locale.
+- [Oracle Java SE 21 — Locale.Category](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.Category.html): the two categories DISPLAY and FORMAT, introduced in Java 7.
+- [Oracle Java SE 21 — Locale](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Locale.html): `getDefault`/`setDefault` with or without category, `getDisplayName`, `forLanguageTag`, and language tags.
+- [Oracle Java SE 21 — NumberFormat](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/NumberFormat.html): default FORMAT, locale overloads, formatting numbers and currencies.
+- [Oracle Java SE 21 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html): localized dates using default FORMAT, explicit `withLocale`, immutable formatter.
+- [Oracle Java SE 21 — DateFormat](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/DateFormat.html): date formatting contract and locale overloads.
+- [Oracle Java SE 21 — ResourceBundle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ResourceBundle.html): bundle lookup with general default vs. explicit target locale.
+- [Oracle Java SE 21 — Currency](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Currency.html): currency units and currency codes.
+- [Oracle Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html): `format` overloads and locale-aware case conversion.
 - [Oracle Java SE 21 — Collator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Collator.html): locale-sensitive comparison/sorting.
-- [Oracle JDK 21 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk21-supported-locales.html): các locale-data providers và giới hạn support theo platform.
+- [Oracle JDK 21 — Supported Locales](https://www.oracle.com/java/technologies/javase/jdk21-supported-locales.html): locale-data providers and platform support scope.
 
-**Kết luận:** `Locale.Category.DISPLAY` và `Locale.Category.FORMAT` phục vụ **hai mục tiêu khác nhau**: tên/ngôn ngữ hiển thị so với quy ước định dạng số, tiền tệ và ngày giờ. `Locale.getDefault()` là default chung, còn `getDefault(category)` cho phép tách hai loại; `setDefault(Locale)` sẽ đặt lại cả hai. Với desktop app có thể đặt defaults khi startup; với server đa người dùng, **hãy truyền locale rõ ràng theo user/request** thay vì thay default của toàn JVM. Tách thêm currency, timezone và charset theo contract, dùng `java.time` hiện đại và không phụ thuộc hướng dẫn lỗi thời.
+**Conclusion:** `Locale.Category.DISPLAY` and `Locale.Category.FORMAT` serve **two distinct purposes**: displaying names/languages versus conventions for formatting numbers, currencies, and dates/times. `Locale.getDefault()` is the general default, while `getDefault(category)` separates the two; `setDefault(Locale)` resets both. In desktop apps, defaults may be set at startup; in multi-user servers, **pass explicit locales per user/request** instead of mutating JVM-wide defaults. Also keep currency, time zone, and charset separate by contract, use modern `java.time`, and avoid outdated guidance.

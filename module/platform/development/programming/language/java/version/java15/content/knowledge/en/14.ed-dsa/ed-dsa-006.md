@@ -1,83 +1,83 @@
-# JCA, provider và khả năng hỗ trợ thuật toán EdDSA trong Java
+# JCA, Providers, and EdDSA Algorithm Support in Java
 
-**EdDSA** (*Edwards-curve Digital Signature Algorithm*) là họ thuật toán **chữ ký số** dựa trên đường cong Edwards, được mô tả trong **RFC 8032**. Java 15 bổ sung triển khai EdDSA theo **JEP 339**. Những API công khai của **Java Cryptography Architecture (JCA)** vẫn được sử dụng trong Java hiện đại: `KeyPairGenerator` tạo cặp khóa, `Signature` ký/xác minh, `KeyFactory` đọc hoặc chuyển đổi biểu diễn khóa, còn **security provider** cung cấp triển khai thực tế.
+**EdDSA** (*Edwards-Curve Digital Signature Algorithm*) is a family of **digital signature** algorithms based on Edwards curves, specified in **RFC 8032**. Java 15 added EdDSA implementations under **JEP 339**. The public **Java Cryptography Architecture (JCA)** APIs remain in active use in modern Java: `KeyPairGenerator` generates key pairs, `Signature` signs and verifies, `KeyFactory` reads or converts key representations, and **security providers** supply the underlying implementations.
 
-Điểm quan trọng nhất của chủ đề này: **tên thuật toán được chuẩn hóa không đồng nghĩa với việc mọi JDK, mọi provider hoặc thiết bị bảo mật đều hỗ trợ thuật toán đó**. Trước khi triển khai EdDSA, phải hiểu cách JCA chọn provider, kiểm tra loại dịch vụ cần dùng và thử quy trình ký/xác minh trong chính môi trường chạy thật.
+The central takeaway of this topic is: **having a standardized algorithm name does not mean every JDK, provider, or security device supports that algorithm**. Before deploying EdDSA, you must understand how JCA selects providers, verify the required service types, and test the signing/verification flow in your actual target runtime.
 
-## 1. Phân biệt thuật toán, API JCA và provider
+## 1. Distinguishing Algorithms, JCA APIs, and Providers
 
-Hình dung ba lớp:
+Visualize three layers:
 
 ```text
-Mã Java của ứng dụng
+Application Java code
     |
     |  KeyPairGenerator.getInstance("Ed25519")
     |  Signature.getInstance("Ed25519")
     |  KeyFactory.getInstance("Ed25519")
     v
-API tiêu chuẩn JCA trong java.security
+Standard JCA APIs in java.security
     |
-    |  Tra cứu đăng ký dịch vụ theo tên thuật toán và ưu tiên
+    |  Look up registered service by algorithm name and priority
     v
 Security Provider
     |
-    |  Ví dụ SunEC trong một bản JDK; hoặc provider khác
+    |  e.g., SunEC in a JDK build; or another provider
     v
-Triển khai thuật toán trên phần mềm / thiết bị / HSM
+Algorithm implementation in software / hardware / HSM
 ```
 
-- **API JCA** đưa ra giao diện chuẩn; ứng dụng không cần trực tiếp gọi mã toán học của thư viện ký số.
-- **Provider** (đối tượng `java.security.Provider`) là nơi đăng ký các *services*, ví dụ `Signature.Ed25519` hoặc `KeyPairGenerator.Ed448`.
-- **Tên thuật toán** dùng khi yêu cầu `getInstance(...)`, ví dụ `"Ed25519"`. Tên chuẩn là hợp đồng giao tiếp giữa ứng dụng và provider.
-- **JDK và cấu hình triển khai** quyết định provider nào được cài đặt, đăng ký, ưu tiên hoặc vô hiệu hóa. Một runtime được tùy biến có thể không mang đầy đủ provider như bộ JDK tiêu chuẩn.
-- **Key và khả năng provider** vẫn cần khớp. Việc lấy được `Signature.getInstance("Ed25519")` chưa bảo đảm một private key bất kỳ có thể dùng để ký.
+- **JCA APIs** expose uniform interfaces; applications do not invoke signature math libraries directly.
+- **Providers** (`java.security.Provider` instances) register *services* such as `Signature.Ed25519` or `KeyPairGenerator.Ed448`.
+- **Algorithm names** are passed to `getInstance(...)`, e.g., `"Ed25519"`. Standard names form the contract between the application and providers.
+- **JDK and deployment configuration** determine which providers are installed, registered, prioritized, or disabled. A customized runtime may omit providers present in a standard JDK distribution.
+- **Keys and provider capabilities** must still match. Successfully obtaining `Signature.getInstance("Ed25519")` does not guarantee every private key object can sign with it.
 
-JCA hỗ trợ **provider pluggability**: cùng một đoạn mã Java có thể dùng triển khai phần mềm hoặc triển khai bên thứ ba, miễn provider tương thích và được cấu hình đúng.
+JCA supports **provider pluggability**: identical Java code can run on a software implementation or a third-party/hardware implementation, provided the provider is compatible and configured properly.
 
-## 2. Tên thuật toán EdDSA được Java chuẩn hóa
+## 2. Java's Standardized EdDSA Algorithm Names
 
-Theo tài liệu **Java Security Standard Algorithm Names**, những tên cần nhận biết là:
+According to **Java Security Standard Algorithm Names**, the names to recognize are:
 
-| Tên | Ý nghĩa | Cách dùng điển hình |
+| Name | Meaning | Typical usage |
 | --- | --- | --- |
-| `Ed25519` | Biến thể chữ ký EdDSA dùng edwards25519 | `KeyPairGenerator.getInstance("Ed25519")`, `Signature.getInstance("Ed25519")` |
-| `Ed448` | Biến thể chữ ký EdDSA dùng edwards448 | `KeyPairGenerator.getInstance("Ed448")`, `Signature.getInstance("Ed448")` |
-| `EdDSA` | Tên tổng quát cho họ thuật toán EdDSA | API hỗ trợ chọn biến thể bằng khóa hoặc tham số tương ứng |
+| `Ed25519` | EdDSA signature variant using edwards25519 | `KeyPairGenerator.getInstance("Ed25519")`, `Signature.getInstance("Ed25519")` |
+| `Ed448` | EdDSA signature variant using edwards448 | `KeyPairGenerator.getInstance("Ed448")`, `Signature.getInstance("Ed448")` |
+| `EdDSA` | Generic name for the EdDSA algorithm family | APIs supporting curve selection via key or parameter specifications |
 
-Các tên này có thể xuất hiện ở các loại **engine** khác nhau, không chỉ `Signature`:
+These names can appear across multiple **engine** types, not only `Signature`:
 
-- `KeyPairGenerator`: tạo public/private key pair.
-- `Signature`: ký bằng private key và xác minh bằng public key.
-- `KeyFactory`: tạo đối tượng khóa từ key specification hoặc trích xuất specification được hỗ trợ.
+- `KeyPairGenerator`: generates public/private key pairs.
+- `Signature`: signs with a private key and verifies with a public key.
+- `KeyFactory`: creates key objects from key specifications or extracts supported specifications.
 
-Tên chuẩn hóa giúp viết mã **không ràng buộc một provider cụ thể**. Tuy nhiên, chương trình nên chọn **`Ed25519` hoặc `Ed448` rõ ràng** khi giao thức đã quy định một biến thể. Dùng `EdDSA` tổng quát đòi hỏi quản lý nhất quán biến thể qua khóa/tham số và khả năng provider.
+Standard names keep code **decoupled from any specific provider**. Still, applications should explicitly choose **`Ed25519` or `Ed448`** when the protocol specifies a variant. Using generic `EdDSA` requires consistently managing curve selection via keys/parameters and verifying provider support.
 
-**Không đánh đồng các thuật toán:**
+**Do not conflate algorithms:**
 
-- `Ed25519`/`Ed448` là các biến thể **chữ ký EdDSA**.
-- `ECDSA` là một họ chữ ký khác, không phải alias tương đương EdDSA.
-- `X25519` và `X448` thuộc nhóm **key agreement XDH**, không phải tên thuật toán để ký bằng `Signature`.
-- EdDSA dùng các bước băm bên trong theo RFC 8032; **đừng tự lấy SHA-256 của dữ liệu rồi cho rằng đó là cùng một quy trình ký Ed25519**. Khi hệ thống cần biến thể *prehash* hay *context*, hai bên phải thống nhất giao thức và tham số thực sự được hỗ trợ.
+- `Ed25519`/`Ed448` are **EdDSA signature** variants.
+- `ECDSA` is a distinct signature family, not an alias for EdDSA.
+- `X25519` and `X448` belong to **XDH key agreement**, not algorithm names for signing with `Signature`.
+- EdDSA performs internal hashing per RFC 8032; **do not compute SHA-256 over data yourself and assume it is the same Ed25519 signing process**. When a system needs a *prehash* or *context* variant, both sides must agree on a protocol and parameters actually supported.
 
-## 3. Provider nào có thể cung cấp EdDSA?
+## 3. Which Providers Can Supply EdDSA?
 
-Trong **JDK tham chiếu của Oracle/OpenJDK**, provider **`SunEC`** có các dịch vụ:
+In the **Oracle/OpenJDK reference JDK**, the **`SunEC`** provider registers the following services:
 
-| JCA engine | Dịch vụ EdDSA được tài liệu SunEC liệt kê |
+| JCA engine | EdDSA services documented for SunEC |
 | --- | --- |
 | `KeyPairGenerator` | `Ed25519`, `Ed448`, `EdDSA` |
 | `Signature` | `Ed25519`, `Ed448`, `EdDSA` |
 | `KeyFactory` | `Ed25519`, `Ed448`, `EdDSA` |
 
-`SunEC` thường nằm trong module **`jdk.crypto.ec`** của các bản JDK có module này. Một bản runtime được đóng gói bằng `jlink` hoặc một bản Java của nhà phân phối khác có thể có cấu hình module/provider khác. Provider của HSM/PKCS#11 hoặc sản phẩm bên thứ ba cũng không nhất thiết cung cấp những dịch vụ EdDSA giống `SunEC`.
+`SunEC` typically resides in the **`jdk.crypto.ec`** module on modular JDK builds. A custom runtime built with `jlink` or a distribution from another vendor may configure modules and providers differently. HSM/PKCS#11 providers or third-party products also do not necessarily expose the exact same EdDSA services as `SunEC`.
 
-Vì thế, câu nói **“Java 15 có EdDSA”** nên hiểu chính xác là **JDK 15 đã bổ sung API/tên thuật toán và triển khai EdDSA trong JDK tham chiếu**, chứ không phải bất kỳ provider nào cũng có mọi biến thể, mọi dịch vụ, mọi tùy chọn hay cùng chính sách sử dụng khóa.
+Therefore, the statement **"Java 15 has EdDSA"** accurately means **JDK 15 added the standard API/algorithm names and an EdDSA implementation in the reference JDK**, not that every provider supports every variant, service, option, or key usage policy.
 
-Các sản phẩm có yêu cầu tuân thủ hoặc phần cứng bảo mật còn cần kiểm tra **chính sách được phép sử dụng thuật toán**, chứng nhận của provider, cách cung cấp khóa và cấu hình ở môi trường triển khai thực tế. Tên thuật toán có mặt trong danh sách không chứng minh một triển khai đã được chứng nhận cho nhu cầu cụ thể.
+Systems with compliance or hardware security mandates must also verify **algorithm allow policies**, provider certifications, key provisioning, and production configuration. An algorithm name appearing in a list does not prove an implementation is certified for a specific compliance requirement.
 
-## 4. JCA chọn provider như thế nào?
+## 4. How Does JCA Select a Provider?
 
-Thông thường, không cần khóa cứng tên provider:
+Normally, do not hardcode a provider name:
 
 ```java
 import java.security.KeyPairGenerator;
@@ -87,30 +87,30 @@ KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
 Signature signer = Signature.getInstance("Ed25519");
 ```
 
-Các lời gọi `getInstance(String algorithm)` tìm một triển khai hỗ trợ engine và tên thuật toán theo cơ chế ưu tiên provider của JCA. Nếu không có triển khai phù hợp, chúng ném **`NoSuchAlgorithmException`**.
+Calls to `getInstance(String algorithm)` search for an implementation supporting the engine and algorithm name in JCA's provider priority order. If none exists, they throw **`NoSuchAlgorithmException`**.
 
-Provider được chọn có thể kiểm tra bằng:
+The selected provider can be inspected via:
 
 ```java
 String keyGeneratorProvider = generator.getProvider().getName();
 String signatureProvider = signer.getProvider().getName();
 ```
 
-Đây là **đoạn minh họa** chạy tiếp sau khi hai biến đã được tạo. Không kết luận hai provider phải giống nhau: engine `KeyPairGenerator` và `Signature` có thể dùng hai triển khai khác nhau. Với `Signature`, việc chọn provider còn có thể phụ thuộc thời điểm khởi tạo với key vì một số triển khai JCA sử dụng lựa chọn trì hoãn; hãy kiểm tra provider thực tế **sau `initSign`/`initVerify`** nếu cần chẩn đoán hành vi.
+This is an **illustrative snippet** following variable creation above. Do not assume both providers must be identical: `KeyPairGenerator` and `Signature` engines can resolve to different implementations. For `Signature`, provider selection may also be deferred until initialization with a key because some JCA implementations use delayed provider selection; inspect the effective provider **after `initSign`/`initVerify`** when diagnosing behavior.
 
-Nếu yêu cầu nhà cung cấp cụ thể:
+If a specific provider is required:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519", "SunEC");
 ```
 
-Lời gọi trên **không còn trung lập với provider**. Nó chỉ phù hợp khi ứng dụng thật sự phụ thuộc một triển khai đã được kiểm soát và môi trường chắc chắn đăng ký provider đó. Nếu tên provider không được đăng ký, có thể xảy ra `NoSuchProviderException`; nếu provider có tồn tại nhưng không cung cấp dịch vụ đã yêu cầu, có thể xảy ra `NoSuchAlgorithmException`.
+This call is **no longer provider-neutral**. It is appropriate only when the application genuinely depends on a vetted implementation and the environment guarantees that provider is registered. If the named provider is not registered, `NoSuchProviderException` occurs; if the provider exists but does not offer the requested service, `NoSuchAlgorithmException` occurs.
 
-**Khuyến nghị cho mã ứng dụng thông thường:** dùng overload chỉ có **tên thuật toán** và để JCA chọn provider. Chỉ chỉ định tên `SunEC` hoặc provider của HSM khi có lý do triển khai, tương thích hoặc tuân thủ rõ ràng.
+**Recommendation for general application code:** use the **algorithm-only** overload and let JCA select the provider. Specify `SunEC` or an HSM provider name only when explicit deployment, compatibility, or compliance requirements demand it.
 
-## 5. Kiểm tra dịch vụ trước khi sử dụng
+## 5. Checking Service Availability Before Use
 
-Java cung cấp API để kiểm tra **những dịch vụ được các provider đã đăng ký quảng bá**:
+Java provides APIs to inspect **services advertised by registered providers**:
 
 ```java
 import java.security.Provider;
@@ -120,7 +120,7 @@ Provider[] providers = Security.getProviders("Signature.Ed25519");
 boolean registered = providers != null && providers.length > 0;
 ```
 
-Chú ý chuỗi truy vấn có dạng **`ServiceType.Algorithm`**. Một vài loại truy vấn hữu ích:
+Note the query string format **`ServiceType.Algorithm`**. Useful queries include:
 
 ```java
 Security.getProviders("Signature.Ed25519");
@@ -129,9 +129,9 @@ Security.getProviders("KeyPairGenerator.Ed25519");
 Security.getProviders("KeyFactory.Ed25519");
 ```
 
-Các lời gọi trả về `Provider[]` nếu có kết quả; **có thể trả `null` khi không có provider phù hợp**. Không gọi `.length` mà quên kiểm tra `null`.
+These calls return a `Provider[]` when matches exist, and **may return `null` when no provider matches**. Never access `.length` without checking for `null`.
 
-Để liệt kê tất cả các tên thuật toán đã đăng ký cho một engine:
+To list all registered algorithm names for an engine:
 
 ```java
 import java.security.Security;
@@ -141,9 +141,9 @@ Set<String> available = Security.getAlgorithms("Signature");
 System.out.println(available);
 ```
 
-Danh sách này được **trích từ các provider đã đăng ký**, có thể khác nhau theo hệ điều hành/JDK/cấu hình, và không nên được sử dụng làm stdout cố định trong bài kiểm tra. Tên dịch vụ trong listing có thể được chuẩn hóa kiểu chữ/alias; khi so sánh cần tuân theo quy ước tên thuật toán của JCA.
+This set is **collected from registered providers**, varies by OS, JDK, and configuration, and should not be asserted as fixed stdout in tests. Service names in listings may normalize casing or aliases; follow JCA algorithm naming conventions when comparing.
 
-Một cách liệt kê theo từng provider:
+Iterating per provider:
 
 ```java
 import java.security.Provider;
@@ -158,15 +158,15 @@ for (Provider provider : Security.getProviders()) {
 }
 ```
 
-Cần ghi nhớ rằng **được quảng bá là có service chưa bảo đảm thực hiện được mọi thao tác**: provider có thể yêu cầu một loại key nhất định, một token phần cứng đang kết nối, tham số hợp lệ hoặc chính sách bảo mật cụ thể. Kiểm tra thực tế phải bao gồm **`initSign`, `sign`, `initVerify`, `verify`** với khóa đúng kiểu, trong môi trường được triển khai.
+Remember that **advertising a service does not guarantee every operation will succeed**: a provider may require a specific key type, a connected hardware token, valid parameters, or specific security policies. Real validation must exercise **`initSign`, `sign`, `initVerify`, and `verify`** with real keys in the deployed environment.
 
-## 6. Ví dụ Java 17+ đầy đủ: kiểm tra provider, ký và xác minh Ed25519
+## 6. Complete Java 17+ Example: Checking Providers, Signing, and Verifying Ed25519
 
-Ví dụ sau dùng JCA để tạo khóa, ký một thông điệp, xác minh chữ ký, kiểm tra thông điệp bị sửa đổi và chuyển đổi khóa qua các specification chuẩn. Dùng `Ed25519` tường minh để tránh phụ thuộc biến thể mặc định của `EdDSA` tổng quát.
+The following example uses JCA to generate keys, sign a message, verify the signature, test a tampered message, and convert keys through standard specifications. It uses `Ed25519` explicitly to avoid depending on the default variant of generic `EdDSA`.
 
-Để giữ ví dụ dễ chạy, chương trình dùng một JDK hỗ trợ **`Ed25519` qua `KeyPairGenerator`, `Signature`, `KeyFactory`**, và **khóa phần mềm có thể xuất mã hóa**. Nếu ứng dụng dùng hardware key store/HSM, private key có thể không cho phép `getEncoded()`, nên phần xuất/nhập khóa cần một thiết kế khác; không in hoặc gửi private key ra ngoài.
+To remain easy to run, the program targets a JDK supporting **`Ed25519` across `KeyPairGenerator`, `Signature`, and `KeyFactory`**, with **exportable software keys**. In hardware keystore/HSM applications, private keys may disallow `getEncoded()`, requiring a different key handling design; never print or transmit private keys externally.
 
-Lưu tên file **`EdDsaProviderDemo.java`** dưới dạng UTF-8:
+Save as **`EdDsaProviderDemo.java`** with UTF-8 encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -229,14 +229,14 @@ public class EdDsaProviderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 EdDsaProviderDemo.java
 java EdDsaProviderDemo
 ```
 
-**Đầu ra chính xác trên JDK thử nghiệm OpenJDK 24 có SunEC và đầy đủ ba dịch vụ**:
+**Exact output on the tested OpenJDK 24 environment with SunEC and all three services:**
 
 ```text
 Ed25519_keygen=true
@@ -250,34 +250,34 @@ signatureProviderSelected=true
 decodedKeys=true
 ```
 
-Giải thích:
+Explanation:
 
-- Ba dòng đầu phản ánh **dịch vụ đã đăng ký** ở môi trường thử nghiệm; riêng `Ed448_signature` **có thể là `false`** ở một runtime khác mà chương trình vẫn sử dụng Ed25519 thành công.
-- `KeyPairGenerator.getInstance("Ed25519")` tạo cặp khóa gồm private key để ký và public key để xác minh. Không cần `initialize(255)` khi dùng tên `Ed25519` tường minh với provider hỗ trợ.
-- `Signature.update(message)` đưa **byte chính xác** của thông điệp vào thuật toán; `StandardCharsets.UTF_8` bảo đảm cách mã hóa text nhất quán.
-- `verified=true` chứng minh chữ ký hợp lệ đối với đúng public key và thông điệp ấy.
-- `tamperedVerified=false` chứng minh cùng chữ ký không hợp lệ nếu nội dung thông điệp bị đổi.
-- Chữ ký Ed25519 dạng RFC 8032 có kích thước **64 byte**. Đây là độ dài chữ ký thô, **không phải** độ dài của object key hay file mã hóa.
-- Hai kiểm tra `ProviderSelected` xác nhận JCA trả về provider; không buộc một tên nhà cung cấp cố định.
-- `X509EncodedKeySpec` dùng cho **public key** dạng SubjectPublicKeyInfo, `PKCS8EncodedKeySpec` dùng cho **private key** dạng PKCS#8 trong ví dụ phần mềm. Đây không phải 32-byte seed/key raw của Ed25519. Một private key trong HSM có thể không export được nên không nên mặc định dùng cách này ở môi trường sản xuất.
+- The first three lines reflect **registered services** in the test environment; `Ed448_signature` **may be `false`** on another runtime while Ed25519 still succeeds.
+- `KeyPairGenerator.getInstance("Ed25519")` produces a key pair with a private signing key and public verifying key. No `initialize(255)` call is needed when naming `Ed25519` explicitly on a supporting provider.
+- `Signature.update(message)` feeds the **exact bytes** of the message into the algorithm; `StandardCharsets.UTF_8` ensures consistent text encoding.
+- `verified=true` confirms the signature is valid for that public key and message.
+- `tamperedVerified=false` confirms the same signature does not verify if the message content changes.
+- An RFC 8032 Ed25519 signature is **64 bytes** long. This is the raw signature length, **not** the length of key objects or encoded files.
+- The two `ProviderSelected` checks confirm JCA resolved a provider without hardcoding a specific provider name.
+- `X509EncodedKeySpec` handles SubjectPublicKeyInfo-formatted **public keys**, and `PKCS8EncodedKeySpec` handles PKCS#8-formatted **private keys** in this software demo. These are not the 32-byte raw Ed25519 key/seed. An HSM private key may not be exportable, so do not assume this pattern applies in production.
 
-Mã này không in private key, chữ ký cụ thể hay tên provider nên phần stdout ổn định trên cấu hình thử nghiệm. Chương trình có thể ném ngoại lệ nếu runtime không hỗ trợ Ed25519, không thể dùng private key theo cách yêu cầu hoặc không hỗ trợ xuất mã hóa khóa. Khi đó phải **chẩn đoán provider/khóa**, không xem đó là lý do để tự chuyển sang một thuật toán không có trong giao thức.
+Because this code omits private keys, raw signatures, and provider names from output, stdout stays stable in the tested configuration. The program will throw an exception if the runtime lacks Ed25519, cannot use the private key as requested, or disallows key encoding export. In such cases, **diagnose the provider and key configuration**—never treat it as a reason to silently switch to an algorithm outside the protocol.
 
-## 7. Ed25519, Ed448 và tên EdDSA tổng quát
+## 7. Ed25519, Ed448, and the Generic `EdDSA` Name
 
-**Ed25519** và **Ed448** đều là thuật toán chữ ký EdDSA được mô tả trong RFC 8032, nhưng **không thể thay thế trực tiếp cho nhau** khi dữ liệu, khóa và protocol đã quy định một biến thể.
+**Ed25519** and **Ed448** are both EdDSA signature algorithms specified in RFC 8032, yet they are **not directly interchangeable** once data, keys, and protocols fix a variant.
 
-| Tiêu chí | Ed25519 | Ed448 |
+| Criterion | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Đường cong | edwards25519 | edwards448 |
-| Tên JCA cụ thể | `"Ed25519"` | `"Ed448"` |
-| Độ dài chữ ký RFC 8032 | **64 byte** | **114 byte** |
-| Private/public key | Khóa thuộc biến thể Ed25519 | Khóa thuộc biến thể Ed448 |
-| Có thể dùng với `Signature.getInstance("Ed25519")`? | Với key Ed25519 tương thích | **Không**, key Ed448 không tự chuyển thành key Ed25519 |
+| Curve | edwards25519 | edwards448 |
+| Specific JCA name | `"Ed25519"` | `"Ed448"` |
+| RFC 8032 signature length | **64 bytes** | **114 bytes** |
+| Private/public keys | Ed25519-variant keys | Ed448-variant keys |
+| Usable with `Signature.getInstance("Ed25519")`? | With compatible Ed25519 keys | **No**; Ed448 keys do not convert automatically to Ed25519 |
 
-Tên tổng quát `"EdDSA"` cho phép provider hỗ trợ nhiều biến thể tùy key/parameter. Trong **SunEC**, `KeyPairGenerator.getInstance("EdDSA")` khi chưa chọn tham số có mặc định **Ed25519** theo tài liệu provider. Đó là **quy ước của SunEC**, không nên giả định mọi provider dùng mặc định hệt nhau.
+The generic name `"EdDSA"` allows a provider to support multiple variants depending on the key or parameter spec. In **SunEC**, `KeyPairGenerator.getInstance("EdDSA")` without explicit parameters defaults to **Ed25519** per provider documentation. That is a **SunEC convention**, and you must not assume every provider shares the exact same default.
 
-Khi cần chỉ rõ tham số cho một bộ sinh khóa tổng quát, một provider có thể hỗ trợ:
+When specifying parameters for a generic key generator, a supporting provider accepts:
 
 ```java
 import java.security.KeyPairGenerator;
@@ -288,107 +288,107 @@ generator.initialize(NamedParameterSpec.ED448);
 var keyPair = generator.generateKeyPair();
 ```
 
-Đây là **ví dụ phụ thuộc provider**: không phải bằng chứng mọi provider có hỗ trợ `Ed448` hay chấp nhận `NamedParameterSpec` này. Cách ít mơ hồ hơn trong chương trình theo một giao thức cụ thể là yêu cầu đúng tên `Ed448` ngay từ đầu.
+This is a **provider-dependent example**: it is not a guarantee that every provider supports `Ed448` or accepts this `NamedParameterSpec`. A less ambiguous approach for a fixed-protocol application is to request `"Ed448"` explicitly from the start.
 
-Đặc biệt, `X25519` và `X448` dành cho **key agreement**; không dùng chúng như thuật toán `Signature` chỉ vì tên có số giống EdDSA. EdDSA cũng không phải `ECDSA`.
+In particular, `X25519` and `X448` are for **key agreement**; never use them as `Signature` algorithms merely because the numbers match EdDSA curve names. EdDSA is also not `ECDSA`.
 
-## 8. Provider selection, key compatibility và tính portable
+## 8. Provider Selection, Key Compatibility, and Portability
 
-Giả sử ứng dụng có hai provider:
+Suppose an application has two providers:
 
 ```text
 Provider A: Signature.Ed25519
 Provider B: KeyPairGenerator.Ed25519, KeyFactory.Ed25519
 ```
 
-Cấu hình ấy cho thấy JCA có thể sử dụng các engine do các provider **khác nhau** cung cấp. Nhưng điều đó không bảo đảm provider A có thể dùng mọi private key do provider B sinh, nhất là khi khóa nằm trong phần cứng, được đóng gói theo kiểu riêng hoặc không thể xuất ra.
+This configuration illustrates that JCA can obtain engines from **different** providers. However, it does not guarantee Provider A can consume every private key generated by Provider B, especially when keys reside in hardware, use provider-specific wrappers, or are non-exportable.
 
-Một vài trường hợp:
+Notable scenarios:
 
-1. **Phần mềm thông thường:** cặp khóa có định dạng chuẩn và các provider hỗ trợ thường có thể tương tác, nhưng vẫn cần thử `initSign`/`initVerify`.
-2. **HSM/PKCS#11:** private key có thể chỉ tồn tại trong token; `getEncoded()` có thể trả `null`. Provider ký phải biết cách làm việc với key handle phù hợp, và thao tác ký có thể thất bại nếu token không sẵn sàng.
-3. **Chỉ có dịch vụ Signature nhưng thiếu KeyPairGenerator:** chương trình có thể **xác minh** chữ ký bằng một public key có sẵn nếu có cách nạp khóa tương thích; không nhất thiết sinh được khóa mới.
-4. **Có KeyPairGenerator nhưng thiếu Signature:** sinh được cặp khóa không chứng minh có thể ký bằng JCA provider đang đăng ký.
-5. **Provider bị thay đổi thứ tự hoặc bị loại:** kết quả `getInstance(...)` có thể đổi; không viết logic phụ thuộc tên provider từ một máy phát triển.
-6. **Custom runtime/jlink:** cần kiểm tra module bảo mật và provider đóng gói có tồn tại trong runtime cuối cùng.
+1. **Standard software providers:** standard-encoded key pairs and compatible providers typically interoperate, yet you must still test `initSign`/`initVerify`.
+2. **HSM/PKCS#11:** private keys may exist only inside a token; `getEncoded()` may return `null`. The signing provider must know how to handle the key handle, and signing can fail if the token is unavailable.
+3. **`Signature` available without `KeyPairGenerator`:** the program can **verify** signatures with an existing public key if it can load a compatible key, even if it cannot generate new key pairs.
+4. **`KeyPairGenerator` available without `Signature`:** generating a key pair does not prove the registered JCA providers can sign with it.
+5. **Providers reordered or removed:** `getInstance(...)` resolution can change; never hardcode logic around a provider name observed on a developer laptop.
+6. **Custom `jlink` runtime:** verify that required security modules and packaged providers exist in the final runtime image.
 
-**Chính sách lựa chọn provider:** JCA có thứ tự ưu tiên provider đã đăng ký, và bản triển khai JDK có thể dùng những chính sách ưu tiên riêng như `jdk.security.provider.preferred`. Do đó, `Security.getProviders()` hữu ích để kiểm kê, nhưng không nhất thiết phản ánh duy nhất cách mà mọi lời gọi `Signature.getInstance` sẽ chọn triển khai. Hãy ghi nhận **provider thật của engine sau khi khởi tạo** khi cần hỗ trợ vận hành.
+**Provider selection policies:** JCA follows registered provider priority order, and JDK distributions may apply specific preference properties such as `jdk.security.provider.preferred`. Consequently, `Security.getProviders()` helps inventory providers, but does not always reflect how every `Signature.getInstance` call resolves an implementation. Log the **actual provider of each initialized engine** when needed for operations support.
 
-## 9. Ngoại lệ liên quan đến khả năng hỗ trợ
+## 9. Support-Related Exceptions
 
-| Lỗi/ngoại lệ | Hoàn cảnh thường gặp | Cách xử lý |
+| Error / exception | Typical situation | How to handle |
 | --- | --- | --- |
-| `NoSuchAlgorithmException` | Không provider nào cung cấp engine/thuật toán, hoặc provider chỉ định không hỗ trợ | Kiểm tra đúng tên chuẩn, provider thực tế, JDK/module và cấu hình |
-| `NoSuchProviderException` | Gọi `getInstance("Ed25519", "ProviderName")` nhưng provider đó chưa đăng ký | Kiểm tra tên, cách đăng ký và runtime; không hard-code nếu không cần |
-| `InvalidKeyException` | `initSign`/`initVerify` nhận key sai biến thể, sai kiểu hoặc không được provider chấp nhận | Kiểm tra loại key, nguồn key, provider/HSM và protocol |
-| `InvalidAlgorithmParameterException` | Bộ tạo khóa không chấp nhận tham số `initialize(...)` | Dùng tham số/biến thể phù hợp và xem khả năng provider |
-| `InvalidKeySpecException` | Dùng `KeyFactory` để nhập định dạng key không hợp lệ hoặc không tương thích | Kiểm tra SPKI/PKCS#8, biến thể và định dạng dữ liệu |
-| `SignatureException` | Thao tác ký/xác minh không thành công vì trạng thái, dữ liệu hoặc lỗi SPI | Kiểm tra thứ tự `initSign/update/sign` hoặc `initVerify/update/verify` |
-| `ProviderException` | Triển khai provider gặp lỗi runtime, thiết bị hoặc trạng thái không phù hợp | Ghi nhận nguyên nhân và kiểm tra provider/token thay vì âm thầm chuyển thuật toán |
-| `verify(...) == false` | Chữ ký không khớp public key/thông điệp trong trường hợp verify hợp lệ | **Không** chấp nhận dữ liệu; báo xác minh thất bại theo nghiệp vụ |
+| `NoSuchAlgorithmException` | No provider offers the engine/algorithm, or the named provider lacks support | Verify standard name, actual providers, JDK/modules, and configuration |
+| `NoSuchProviderException` | Called `getInstance("Ed25519", "ProviderName")` when that provider is unregistered | Check provider name, registration, and runtime; avoid hardcoding unless required |
+| `InvalidKeyException` | `initSign`/`initVerify` received a key of the wrong variant, wrong type, or rejected by provider | Verify key type, origin, provider/HSM, and protocol |
+| `InvalidAlgorithmParameterException` | Key generator rejects parameters passed to `initialize(...)` | Supply supported parameters/variants matching provider capabilities |
+| `InvalidKeySpecException` | `KeyFactory` given invalid or incompatible key encoding | Check SPKI/PKCS#8 structure, variant, data format, and provider |
+| `SignatureException` | Signing/verification failed due to state, malformed input, or SPI failure | Check `initSign/update/sign` or `initVerify/update/verify` order and input |
+| `ProviderException` | Provider implementation hit a runtime, device, or state error | Log cause and inspect provider/token without silently switching algorithms |
+| `verify(...) == false` | Signature does not match public key/message in a normal verification run | **Reject** data; report verification failure per business logic |
 
-`NoSuchAlgorithmException` tại `getInstance` không có nghĩa bản thân thuật toán EdDSA là lỗi thời; nó cho biết **triển khai hoặc policy được yêu cầu không khả dụng trong môi trường đó**. Và `verify=false` **không phải lỗi cài provider** nếu quá trình xác minh đã thực hiện bình thường.
+`NoSuchAlgorithmException` from `getInstance` does not mean EdDSA itself is obsolete; it means the **requested implementation or policy is unavailable in that environment**. Likewise, `verify=false` is **not a provider installation failure** when verification ran normally.
 
-Mọi hệ thống cần xử lý rõ ba trạng thái: **không hỗ trợ thuật toán**, **không chấp nhận khóa/tham số**, và **chữ ký không hợp lệ**. Trộn chúng thành một thông báo chung làm khó chẩn đoán và có thể che những lỗi vận hành quan trọng.
+Every system should clearly distinguish three states: **unsupported algorithm**, **rejected key/parameters**, and **invalid signature**. Collapsing them into a single generic error obscures diagnostics and can mask critical operational failures.
 
-## 10. Checklist kiểm tra JCA/provider trước khi triển khai
+## 10. Pre-Deployment JCA/Provider Checklist
 
-- [ ] Chọn thuật toán theo giao thức: **Ed25519 hay Ed448**; không để tên tổng quát `EdDSA` làm thay đổi biến thể ngoài ý muốn.
-- [ ] Xác định những JCA engine thật sự cần: `Signature`, `KeyPairGenerator`, `KeyFactory` và những yêu cầu lưu key.
-- [ ] Kiểm tra **provider đã đăng ký** trên runtime triển khai bằng `Security.getProviders(...)` hoặc `getAlgorithms(...)`.
-- [ ] Thử được `getInstance(...)` cho từng engine; không giả định mọi JDK đều có cùng provider.
-- [ ] Thử `generateKeyPair` hoặc nạp **public/private key thật** từ hệ thống lưu trữ.
-- [ ] Thử ký/xác minh **cùng dữ liệu byte**; thêm tình huống thông điệp bị sửa phải trả kết quả không hợp lệ.
-- [ ] Nếu có HSM, thử trường hợp token ngắt kết nối, key non-exportable và tương thích provider.
-- [ ] Kiểm tra deployment image sau khi tối giản bằng `jlink`, cũng như các chính sách compliance/FIPS nếu tổ chức yêu cầu.
-- [ ] Quản lý private key an toàn: tránh log, tránh xuất vào file tùy tiện, dùng keystore/HSM theo chính sách.
-- [ ] Khi trao đổi khóa và chữ ký qua mạng, thống nhất **thuật toán, byte encoding, format key và protocol** với bên nhận.
-- [ ] Có kiểm thử tích hợp ở runtime đích, không chỉ ở máy phát triển.
-- [ ] Ghi nhận tên thuật toán/provider/engine và nguyên nhân lỗi phù hợp nhưng **không log private key hay bí mật**.
+- [ ] Choose the algorithm per protocol: **Ed25519 or Ed448**; avoid letting generic `EdDSA` silently change variants.
+- [ ] Identify all JCA engines actually needed: `Signature`, `KeyPairGenerator`, `KeyFactory`, and key storage requirements.
+- [ ] Inspect **registered providers** on the target deployment runtime using `Security.getProviders(...)` or `getAlgorithms(...)`.
+- [ ] Test `getInstance(...)` for every required engine; never assume all JDKs ship identical providers.
+- [ ] Test `generateKeyPair` or loading **real public/private keys** from your key storage system.
+- [ ] Test signing and verifying **identical byte payloads**, plus a tampered-message case that must fail verification.
+- [ ] If using an HSM, test disconnected tokens, non-exportable keys, and provider compatibility.
+- [ ] Test minimized `jlink` deployment images, along with compliance/FIPS policies if mandated by your organization.
+- [ ] Protect private keys: avoid logging or ad-hoc file exports; use KeyStore/HSM per policy.
+- [ ] When exchanging keys and signatures over the network, align **algorithm, byte encoding, key format, and protocol** with peers.
+- [ ] Run integration tests on the target runtime, not solely on development workstations.
+- [ ] Log algorithm/provider/engine names and failure causes appropriately while **never logging private keys or secrets**.
 
-**Lưu ý bảo mật:** EdDSA là chữ ký số để bảo đảm tính xác thực và toàn vẹn khi public key được tin cậy. Nó **không mã hóa dữ liệu** và không tự xác lập niềm tin đối với một public key nhận từ bên ngoài. Ứng dụng phải có cơ chế phân phối/kiểm chứng public key, danh tính hoặc chứng chỉ riêng.
+**Security note:** EdDSA is a digital signature scheme ensuring authenticity and integrity when the public key is trusted. It **does not encrypt data** and does not establish trust in an externally supplied public key. Applications need separate mechanisms for distributing and verifying public keys, identities, or certificates.
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Java 15 có EdDSA tức mọi runtime Java đều ký được Ed448 | Chức năng thực tế phụ thuộc provider/module/chính sách |
-| `getInstance("Ed25519")` luôn chọn `SunEC` | JCA có thể chọn provider khác phù hợp và ưu tiên hơn |
-| Có `Signature.Ed25519` tức có `KeyPairGenerator.Ed25519` | Hai engine đăng ký dịch vụ độc lập |
-| Có tên thuật toán trong danh sách tức mọi private key đều ký được | Provider có thể từ chối key không tương thích hoặc key của HSM khác |
-| `Key.getAlgorithm()` luôn trả đúng tên đã yêu cầu lúc tạo generator | Biểu diễn tên có thể dùng tên họ `EdDSA`; không dùng so sánh tên đơn giản để kết luận biến thể |
-| `EdDSA`, `ECDSA`, `X25519` là cùng một thuật toán | Chữ ký và key agreement là các giao thức khác nhau |
-| Có thể dùng khóa Ed448 cho `Signature("Ed25519")` | Key không cùng biến thể sẽ không tương thích |
-| `X509EncodedKeySpec` là public key Ed25519 raw 32 byte | Nó chứa biểu diễn **SubjectPublicKeyInfo**, không phải raw key |
-| `PKCS8EncodedKeySpec` có thể áp dụng cho mọi HSM key | Private key phần cứng có thể không export được |
-| `verify=false` nghĩa là provider không hỗ trợ thuật toán | Provider đã thực hiện verify; kết quả báo chữ ký không hợp lệ |
-| In private key để debug là vô hại | Private key phải được bảo vệ; không xuất hoặc log tùy tiện |
+| "Java 15 has EdDSA" means every Java runtime can sign with Ed448 | Actual capabilities depend on providers, modules, and policies |
+| `getInstance("Ed25519")` always picks `SunEC` | JCA may select another higher-priority matching provider |
+| Having `Signature.Ed25519` implies having `KeyPairGenerator.Ed25519` | Each engine registers services independently |
+| An algorithm appearing in a provider's list means any private key can sign | Providers may reject incompatible keys or keys from another HSM |
+| `Key.getAlgorithm()` always returns the exact name passed to the generator | Keys may report the family name `EdDSA`; do not rely on naive string equality alone to identify the variant |
+| `EdDSA`, `ECDSA`, and `X25519` are the same algorithm | Signatures and key agreement are distinct protocols |
+| An Ed448 key can be used with `Signature("Ed25519")` | Keys from different variants are incompatible |
+| `X509EncodedKeySpec` is a raw 32-byte Ed25519 public key | It wraps a **SubjectPublicKeyInfo** structure, not raw key bytes |
+| `PKCS8EncodedKeySpec` works for every HSM key | Hardware private keys may be non-exportable |
+| `verify=false` means the provider lacks algorithm support | The provider ran verification; the result means the signature is invalid |
+| Printing private keys for debugging is harmless | Private keys must be protected; never dump or log them casually |
 
-## 12. Bài tập và đáp án
+## 12. Scenarios and Answers
 
-**Tình huống 1.** Một chương trình Java 17 gọi `Signature.getInstance("Ed25519")` thành công, nhưng `KeyPairGenerator.getInstance("Ed25519")` ném `NoSuchAlgorithmException`. Có mâu thuẫn không?
+**Scenario 1.** A Java 17 program calls `Signature.getInstance("Ed25519")` successfully, yet `KeyPairGenerator.getInstance("Ed25519")` throws `NoSuchAlgorithmException`. Is this a contradiction?
 
-**Tình huống 2.** Hai môi trường dùng cùng code `Signature.getInstance("Ed25519")`, nhưng báo tên provider khác nhau. Chúng có chắc là lỗi không?
+**Scenario 2.** Two environments run the exact same code `Signature.getInstance("Ed25519")` and report different provider names. Is one of them necessarily broken?
 
-**Tình huống 3.** Một hệ thống yêu cầu chuẩn **Ed448**. Nhà phát triển chọn `KeyPairGenerator.getInstance("EdDSA")` mà không truyền tham số và cho rằng chắc chắn nhận được Ed448. Điều gì chưa đúng?
+**Scenario 3.** A system mandates **Ed448**. A developer calls `KeyPairGenerator.getInstance("EdDSA")` with no parameters and assumes they will definitely get Ed448. What is wrong with that?
 
-**Tình huống 4.** `verify(signature)` trả `false` sau khi message bị thay đổi. Có nên tự động chuyển sang `Signature.getInstance("EdDSA")` và thử tiếp để tìm một variant khác không?
+**Scenario 4.** `verify(signature)` returns `false` after a message was altered. Should the code automatically fall back to `Signature.getInstance("EdDSA")` and retry to find another variant?
 
-**Tình huống 5.** Provider HSM hỗ trợ Ed25519 nhưng `privateKey.getEncoded() == null`. Có nhất thiết private key đã hỏng không?
+**Scenario 5.** An HSM provider supports Ed25519, yet `privateKey.getEncoded() == null`. Does that mean the private key is corrupted?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. `Signature` và `KeyPairGenerator` là các **dịch vụ riêng**. Một provider có thể triển khai chỉ một trong hai hoặc cấu hình chỉ cho phép một loại thao tác.
-2. Không. JCA cho phép nhiều provider, thứ tự và chính sách ưu tiên khác nhau; phải thử tương thích thực tế và kiểm tra yêu cầu bảo mật của hệ thống.
-3. Không có bảo đảm chung rằng generic `EdDSA` mặc định Ed448. Trong `SunEC`, mặc định generator tổng quát là Ed25519 nếu chưa đặt tham số. Nên gọi tên `Ed448` rõ ràng.
-4. Không. Cần dùng đúng thuật toán và public key mà **giao thức đã thỏa thuận**. Chuyển thuật toán tùy tiện khi xác minh thất bại là một lỗi thiết kế bảo mật.
-5. Không. Key trong HSM có thể **non-exportable** theo thiết kế. Hãy để provider của HSM thực hiện thao tác ký hoặc dùng API được cho phép, không cố xuất private key.
+1. No. `Signature` and `KeyPairGenerator` are **separate services**. A provider may implement only one of them, or policy configuration may allow only one operation.
+2. No. JCA supports multiple providers, priority orders, and preference policies; verify actual compatibility and security compliance requirements.
+3. There is no universal guarantee that generic `EdDSA` defaults to Ed448. In `SunEC`, the generic generator defaults to Ed25519 if uninitialized. Call `"Ed448"` explicitly.
+4. No. Always use the exact algorithm and public key **agreed upon by the protocol**. Arbitrarily switching algorithms on verification failure is a security design flaw.
+5. No. HSM keys can be **non-exportable** by design. Let the HSM provider perform signing via supported APIs rather than trying to export the private key.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): tính năng EdDSA được đưa vào JDK 15.
-- [Oracle Java SE 26 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): tên chuẩn `EdDSA`, `Ed25519`, `Ed448` theo từng JCA engine.
-- [Oracle Java SE 26 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): provider `SunEC`, các dịch vụ và giới hạn thuật toán.
-- [Oracle Java SE 26 — Signature API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): chọn provider, khởi tạo, ký và xác minh.
-- [Oracle Java SE 26 — Security API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): kiểm kê provider, dịch vụ và algorithm.
-- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): đặc tả Ed25519/Ed448 và kích thước chữ ký.
+- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): EdDSA feature introduced in JDK 15.
+- [Oracle Java SE 26 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): standard names `EdDSA`, `Ed25519`, `Ed448` per JCA engine.
+- [Oracle Java SE 26 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): `SunEC` provider, services, and algorithm restrictions.
+- [Oracle Java SE 26 — Signature API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): provider selection, initialization, signing, and verification.
+- [Oracle Java SE 26 — Security API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): inventorying providers, services, and algorithms.
+- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): specification of Ed25519/Ed448 and signature sizes.

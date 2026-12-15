@@ -1,93 +1,93 @@
-# Quản lý nguồn gốc, quyền truy cập và dữ liệu nhạy cảm của artifact cache
+# Managing Provenance, Access Permissions, and Sensitive Data of Cache Artifacts
 
-> **Chương:** Vận hành AOT  
-> **Học phần:** `JAVA_VERSION_JAVA25` — các tính năng Java 25 còn áp dụng trong phát triển hiện đại, gồm chương trình nguồn gọn, module import, flexible constructor bodies, ScopedValue, Key Derivation Function API, AOT cache và quan sát bằng JFR.  
-> **Trọng tâm:** Xây dựng, lưu trữ, xác minh và phát hành file AOT cache như một artifact của phần mềm; kiểm soát ai tạo/đọc/thay thế cache, dữ liệu nào có thể đi vào cache và cách xử lý khi cache bị lộ hoặc bị thay đổi.
+> **Chapter:** AOT Operations  
+> **Module:** `JAVA_VERSION_JAVA25` — Java 25 features applicable in modern development, including compact source files, module imports, flexible constructor bodies, `ScopedValue`, Key Derivation Function API, AOT cache, and JFR observability.  
+> **Focus:** Building, storing, verifying, and releasing an AOT cache file as a software artifact; controlling who creates/reads/replaces the cache, what data can enter the cache, and how to respond if the cache is exposed or tampered with.
 
-## 1. Vì sao AOT cache cần được quản trị như một artifact phát hành?
+## 1. Why Must an AOT Cache Be Governed as a Release Artifact?
 
-AOT cache thường được tạo trong CI hoặc lúc đóng gói ứng dụng, sau đó được JVM nạp ở môi trường triển khai. Nó không phải file tạm vô hại chỉ vì mục tiêu chính là tăng tốc khởi động.
+An AOT cache is typically generated in CI or during application packaging, and then loaded by the JVM in the deployment environment. It is not a harmless temporary file merely because its primary goal is accelerating startup.
 
-Trong Java 25, AOT cache có thể chứa class metadata, heap objects được lưu trữ phù hợp và thông tin profiling phương thức phục vụ tối ưu hóa. Các đối tượng được lưu trữ có thể bắt nguồn từ những gì ứng dụng đã khởi tạo trong training run. Vì vậy, cache có thể tiết lộ cấu trúc nội bộ, tên lớp, thông tin thư viện và trong một số thiết kế ứng dụng, dữ liệu được giữ trong các object có thể được archive. **Không được giả định toàn bộ heap hoặc mọi object trong training đều được lưu**, nhưng cũng không được giả định file cache chắc chắn không chứa dữ liệu nhạy cảm. [Oracle JDK 25 `java` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+In Java 25, an AOT cache can contain class metadata, eligible archived heap objects, and method profiling information for optimization. Stored objects can originate from what the application initialized during the training run. Consequently, the cache can reveal internal structure, class names, library details, and in some application designs, data held within archivable objects. **One must neither assume the entire heap or every object in training is saved**, nor assume the cache file is guaranteed to contain no sensitive data. [Oracle JDK 25 `java` command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
-Một cache được phát hành mà không kiểm soát có thể tạo ra các vấn đề:
+An uncontrolled cache release can create several issues:
 
-- Cache được tạo từ commit hoặc thư viện khác với ứng dụng đang chạy.
-- File `.aot` bị thay thế trong artifact registry hoặc image layer mà không phát hiện.
-- Người dùng không có quyền triển khai vẫn có thể ghi đè file cache trên máy chạy.
-- Training vô tình nạp token, mật khẩu, dữ liệu khách hàng hoặc cấu hình bí mật vào các object có khả năng được lưu.
-- Cache được chia sẻ giữa môi trường dev, staging và production dù có classpath, JDK hoặc nền tảng khác nhau.
-- Một cache cũ vẫn được triển khai sau khi ứng dụng hoặc thư viện đã thay đổi.
-- File `.aotconfig`, log training hoặc cache cũ còn nằm trong CI workspace sau khi pipeline kết thúc.
+- A cache is built from a different commit or library set than the running application.
+- The `.aot` file is replaced in the artifact registry or an image layer without detection.
+- Users without deployment privileges can overwrite the cache file on the runtime host.
+- Training inadvertently loads tokens, passwords, customer data, or secret configurations into potentially archivable objects.
+- A cache is shared across dev, staging, and production despite differences in classpath, JDK, or platform.
+- A stale cache continues to be deployed after the application or libraries have changed.
+- `.aotconfig` files, training logs, or old caches remain in the CI workspace after the pipeline finishes.
 
-**Mục tiêu quản trị** là bảo đảm mỗi cache có nguồn gốc kiểm chứng được, được bảo vệ trong toàn bộ vòng đời, chỉ được dùng cùng ứng dụng tương thích và không mang theo dữ liệu mà người nhận artifact không được phép đọc.
+**The governance objective** is to ensure every cache has verifiable provenance, is protected throughout its lifecycle, is used only with a compatible application, and does not carry data that artifact recipients are not authorized to read.
 
-## 2. AOT cache chứa gì và vì sao cần xem xét dữ liệu nhạy cảm?
+## 2. What Does an AOT Cache Contain and Why Review Sensitive Data?
 
-AOT cache được giới thiệu trong JDK 24 qua JEP 483. Java 25 tiếp tục hỗ trợ quy trình này và bổ sung method profiling qua JEP 515. JVM có thể dùng cache để giảm công việc khởi động và giúp JIT bắt đầu với dữ liệu profiling đã thu thập trong training.
+The AOT cache was introduced in JDK 24 via JEP 483. Java 25 continues supporting this workflow and adds method profiling via JEP 515. The JVM can use the cache to reduce startup work and let the JIT start with profiling data collected during training.
 
-Một cache có thể chứa các nhóm dữ liệu sau:
+A cache can contain the following data groups:
 
-| Nhóm dữ liệu | Mục đích | Góc nhìn bảo mật |
+| Data group | Purpose | Security perspective |
 |---|---|---|
-| Class và metadata liên quan | Hỗ trợ class loading/linking | Có thể tiết lộ tên package, class, cấu trúc ứng dụng và dependency |
-| Archived heap objects đủ điều kiện | Tái sử dụng một số object đã chuẩn bị | Cần xem xét object có giữ chuỗi, cấu hình hoặc dữ liệu nhạy cảm không |
-| Method execution profiles | Giúp JIT có thông tin về các method đã chạy | Có thể tiết lộ đường xử lý, mức sử dụng và đặc điểm workload |
-| Các tối ưu AOT khác theo JDK | Hỗ trợ runtime phù hợp | Thành phần cụ thể phụ thuộc JDK release và implementation |
+| Classes and related metadata | Support class loading/linking | Can reveal package names, classes, application structure, and dependencies |
+| Eligible archived heap objects | Reuse certain pre-prepared objects | Must review whether objects retain strings, configs, or sensitive data |
+| Method execution profiles | Give the JIT information on executed methods | Can reveal processing paths, usage levels, and workload characteristics |
+| Other JDK-specific AOT optimizations | Support appropriate runtime optimizations | Specific contents depend on JDK release and implementation |
 
-AOT cache **không phải heap dump** và không phải snapshot toàn bộ tiến trình. JVM chỉ lưu những artifacts đủ điều kiện theo cơ chế AOT. Tuy nhiên, nếu ứng dụng nạp secret vào static field hoặc object sống đủ lâu trong training, đội phát triển phải đánh giá khả năng giá trị đó xuất hiện trong archived objects thay vì mặc định rằng cache chỉ chứa bytecode vô hại.
+The AOT cache **is not a heap dump** and is not a snapshot of the entire process. The JVM only stores artifacts eligible under the AOT mechanism. However, if the application loads secrets into static fields or long-lived objects during training, the development team must assess whether those values could appear in archived objects rather than assuming the cache holds only benign bytecode.
 
-### 2.1. Những dữ liệu không nên xuất hiện trong training
+### 2.1. Data that should not appear in training
 
-Không dùng dữ liệu production thật để tạo cache nếu không có lý do được phê duyệt. Đặc biệt tránh:
+Do not use real production data to create a cache without approved justification. In particular, avoid:
 
-- Password, API key, access token, refresh token, private key và credential database.
-- Cookie phiên đăng nhập, session ID hoặc thông tin xác thực của người dùng.
-- Dữ liệu cá nhân, thông tin thanh toán, hồ sơ khách hàng hoặc payload nghiệp vụ có tính bảo mật.
-- Chuỗi kết nối chứa username/password hoặc URL nội bộ có embedded credential.
-- Secret được nạp từ biến môi trường rồi giữ trong static singleton hoặc cache nội bộ.
-- Dữ liệu test sao chép nguyên trạng từ production mà chưa khử định danh.
+- Passwords, API keys, access tokens, refresh tokens, private keys, and database credentials.
+- Login session cookies, session IDs, or user authentication information.
+- Personal data, payment information, customer records, or confidential business payloads.
+- Connection strings containing usernames/passwords or internal URLs with embedded credentials.
+- Secrets loaded from environment variables and retained in static singletons or internal caches.
+- Test data copied verbatim from production without de-identification.
 
-Hãy dùng dữ liệu tổng hợp, tài khoản dịch vụ dùng riêng cho training với quyền tối thiểu, endpoint giả lập hoặc test double. Nếu training cần kết nối tới database/cache/message broker để khởi tạo code path, cấp credential ngắn hạn và giới hạn network egress; không dùng credential production có quyền ghi/xóa dữ liệu.
+Use synthetic data, dedicated training service accounts with least privilege, mock endpoints, or test doubles. If training needs to connect to a database/cache/message broker to initialize code paths, issue short-lived credentials and restrict network egress; do not use production credentials with write/delete permissions.
 
-### 2.2. Training run có thể kích hoạt kết nối ngoài ý muốn
+### 2.2. Training runs can trigger unintended connections
 
-Với Spring Boot, `-Dspring.context.exit=onRefresh` giúp ứng dụng thoát sau khi `ApplicationContext` refresh. Tuy nhiên, việc tạo bean và callback khởi tạo có thể kích hoạt truy cập database hoặc dịch vụ ngoài trước khi ứng dụng bắt đầu lifecycle bình thường. Spring Boot khuyến nghị điều chỉnh cấu hình training để tránh tương tác remote không cần thiết. [Spring Boot — Preventing Remote Services Interaction During the Training Run](https://docs.spring.io/spring-boot/how-to/aot-cache.html)
+With Spring Boot, `-Dspring.context.exit=onRefresh` causes the application to exit after `ApplicationContext` refresh. However, bean creation and initialization callbacks can trigger database or external service access before the application begins its normal lifecycle. Spring Boot recommends adjusting the training configuration to avoid unnecessary remote interactions. [Spring Boot — Preventing Remote Services Interaction During the Training Run](https://docs.spring.io/spring-boot/how-to/aot-cache.html)
 
-Tách cấu hình training riêng, ví dụ:
+Separate the training configuration, for example:
 
 ```text
 application.yml
 application-aot-training.yml
 ```
 
-Trong profile training:
+In the training profile:
 
-- Dùng endpoint mock hoặc local container thay cho hệ thống production.
-- Không bật job gửi email, thanh toán, phát message hoặc đồng bộ dữ liệu thật.
-- Không dùng secret production trong `JAVA_TOOL_OPTIONS`, `JDK_AOT_VM_OPTIONS` hoặc file cấu hình.
-- Giới hạn quyền truy cập mạng của runner.
-- Ghi lại những dịch vụ ngoài mà training thực sự cần gọi.
-- Dọn dữ liệu tạm và credential sau khi cache được tạo.
+- Use mock endpoints or local containers instead of production systems.
+- Do not enable jobs that send emails, process payments, publish messages, or sync real data.
+- Do not place production secrets in `JAVA_TOOL_OPTIONS`, `JDK_AOT_VM_OPTIONS`, or configuration files.
+- Restrict the runner's network access.
+- Document which external services training actually needs to call.
+- Clean up temporary data and credentials after the cache is created.
 
-## 3. Mô hình đe dọa cho artifact `.aot`
+## 3. Threat Model for `.aot` Artifacts
 
-Quản trị cache bắt đầu bằng việc xác định tài sản cần bảo vệ, đối tượng có thể tác động và hậu quả nếu kiểm soát thất bại.
+Cache governance begins by identifying the assets to protect, the actors who can interact with them, and the consequences if controls fail.
 
-| Tài sản | Nguy cơ | Tác động |
+| Asset | Threat | Impact |
 |---|---|---|
-| File `.aot` | Bị đọc trái phép | Lộ thông tin nội bộ hoặc dữ liệu có thể được archive |
-| File `.aot` | Bị sửa/thay thế | Runtime nhận artifact không đúng nguồn, không tương thích hoặc bị can thiệp |
-| File `.aotconfig` | Bị truy cập hoặc lưu quá lâu | Lộ metadata về training, classpath và cấu hình build |
-| Training environment | Runner có quyền quá rộng hoặc kết nối production | Dữ liệu thật/secret bị đưa vào training, side effect ngoài ý muốn |
-| Artifact registry | Quyền push/pull không giới hạn | Người không được phép thay cache hoặc tải artifact |
-| Release manifest | Hash/provenance không được xác minh | Không chứng minh được cache đi cùng đúng ứng dụng |
-| Container image | Cache nằm trong layer cũ hoặc image không được ký | Cache cũ vẫn có thể được tải lại dù file mới đã được thay |
-| Runtime filesystem | User ứng dụng có quyền ghi cache | Cache có thể bị thay đổi sau khi image được phê duyệt |
+| `.aot` file | Unauthorized read | Exposure of internal structure or potentially archived data |
+| `.aot` file | Modification/replacement | Runtime receives an unauthenticated, incompatible, or tampered artifact |
+| `.aotconfig` file | Accessed or retained too long | Exposure of training, classpath, and build configuration metadata |
+| Training environment | Runner has overly broad privileges or connects to production | Real data/secrets enter training, unintended side effects |
+| Artifact registry | Unrestricted push/pull permissions | Unauthorized actor replaces caches or downloads artifacts |
+| Release manifest | Hash/provenance not verified | Cannot prove the cache belongs to the exact application |
+| Container image | Cache remains in an old layer or image is unsigned | Old cache could still be retrieved even after a new file replaces it |
+| Runtime filesystem | Application user has write access to cache | Cache can be altered after image approval |
 
-### 3.1. Ranh giới tin cậy
+### 3.1. Trust boundaries
 
-Một luồng phát hành có thể chia thành các ranh giới:
+A release pipeline can be divided into trust boundaries:
 
 ```mermaid
 flowchart LR
@@ -101,50 +101,50 @@ flowchart LR
     H --> I["Read-only cache"]
 ```
 
-Mỗi ranh giới cần câu trả lời rõ:
+Each boundary needs clear answers:
 
-- Ai được phép khởi chạy training?
-- Ai được phép thay đổi dependency hoặc JVM options?
-- Ai ký artifact và ai xác minh chữ ký?
-- Runner có thể truy cập secret nào?
-- Runtime identity có thể đọc và ghi những đường dẫn nào?
-- Ai có quyền thay image hoặc cache trong registry?
-- Làm thế nào thu hồi một cache đã phát hành?
+- Who is authorized to trigger training?
+- Who is authorized to change dependencies or JVM options?
+- Who signs artifacts and who verifies signatures?
+- Which secrets can the runner access?
+- Which paths can the runtime identity read and write?
+- Who has permission to replace images or caches in the registry?
+- How is a released cache revoked?
 
-### 3.2. Phân biệt tính tương thích và tính xác thực
+### 3.2. Distinguishing compatibility from authenticity
 
-JVM kiểm tra khả năng tương thích của AOT cache với ứng dụng, JDK release, hệ điều hành/CPU và một số JVM options. Nếu cache không tồn tại, không truy cập được hoặc không tương thích, việc nạp có thể thất bại. Chế độ `auto` cho phép JVM tiếp tục chạy mà không dùng cache; chế độ `on` dừng ngay khi không thể nạp cache. [Oracle JDK 25 — AOT Cache options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+The JVM verifies AOT cache compatibility with the application, JDK release, OS/CPU, and certain JVM options. If the cache is missing, inaccessible, or incompatible, loading may fail. `auto` mode lets the JVM continue running without the cache; `on` mode stops immediately if the cache cannot be loaded. [Oracle JDK 25 — AOT Cache options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
-Những kiểm tra đó **không thay thế xác minh nguồn gốc**:
+Those checks **do not replace provenance verification**:
 
-- Cache load thành công không chứng minh file do CI tin cậy tạo.
-- Cache tương thích không chứng minh nó thuộc release đã được phê duyệt.
-- File có checksum không chứng minh checksum được lấy từ nguồn đáng tin.
-- Chữ ký hợp lệ chỉ chứng minh artifact được ký bởi danh tính tương ứng; policy vẫn phải kiểm tra danh tính đó có được phép phát hành hay không.
+- Successful cache loading does not prove the file was built by trusted CI.
+- A compatible cache does not prove it belongs to an approved release.
+- A file with a checksum does not prove the checksum came from a trusted source.
+- A valid signature only proves the artifact was signed by that identity; policy must still verify whether that identity is authorized to release.
 
-Do đó, cần kết hợp compatibility checks của JVM với provenance, hash, chữ ký, quyền truy cập và quy trình phê duyệt release.
+Therefore, combine JVM compatibility checks with provenance, hashes, signatures, access controls, and release approval workflows.
 
-## 4. Nguồn gốc cache: ghi lại đúng ứng dụng, JDK và training run
+## 4. Cache Provenance: Recording the Exact Application, JDK, and Training Run
 
-AOT cache gắn với ứng dụng (classpath, JAR hoặc module path), JDK release, hệ điều hành và kiến trúc CPU. Thay đổi một trong các yếu tố này thì phải tạo lại cache. Với Spring Boot extracted JAR, thứ tự classpath và timestamp của JAR cũng cần được bảo toàn để cache hoạt động đúng. [Oracle JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html)
+An AOT cache is tied to the application (classpath, JAR, or module path), JDK release, OS, and CPU architecture. Changing any of these requires recreating the cache. With Spring Boot extracted JARs, classpath order and JAR timestamps must also be preserved for the cache to function properly. [Oracle JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) · [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html)
 
-Một manifest đi kèm cache nên ghi ít nhất:
+A manifest accompanying the cache should record at least:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| Application name/version | `orders-service`, `2.8.1` | Nhận diện release |
-| Source revision | Git commit SHA | Truy về source |
-| Application artifact digest | SHA-256 của JAR/image | Chứng minh cache đi cùng artifact nào |
-| AOT cache digest | SHA-256 của `.aot` | Xác minh đúng file cache |
-| JDK vendor/build | Vendor, `25.0.x+build` | Nhận diện runtime tạo cache |
-| OS/CPU architecture | Linux x86_64 | Kiểm tra platform |
-| Classpath/module path | Danh sách JAR và thứ tự | Tái tạo điều kiện training |
-| Training profile | `aot-training` | Nhận diện cấu hình chạy |
-| Training workload revision | Version của test/load harness | Giải thích method profiles |
-| Builder identity | CI workflow/runner identity | Xác định ai đã tạo |
-| Build timestamp | UTC timestamp | Hỗ trợ audit và incident response |
+| Application name/version | `orders-service`, `2.8.1` | Identify release |
+| Source revision | Git commit SHA | Trace back to source |
+| Application artifact digest | SHA-256 of JAR/image | Prove which artifact the cache accompanies |
+| AOT cache digest | SHA-256 of `.aot` | Verify exact cache file |
+| JDK vendor/build | Vendor, `25.0.x+build` | Identify runtime that created the cache |
+| OS/CPU architecture | Linux x86_64 | Verify platform |
+| Classpath/module path | JAR list and order | Reproduce training conditions |
+| Training profile | `aot-training` | Identify runtime configuration |
+| Training workload revision | Version of test/load harness | Explain method profiles |
+| Builder identity | CI workflow/runner identity | Identify who created it |
+| Build timestamp | UTC timestamp | Support audits and incident response |
 
-Ví dụ manifest minh họa:
+Illustrative manifest example:
 
 ```json
 {
@@ -178,28 +178,28 @@ Ví dụ manifest minh họa:
 }
 ```
 
-Đây là schema nội bộ minh họa, không phải định dạng manifest do JVM quy định. Có thể lưu thêm SBOM và build provenance theo chuẩn của tổ chức. Manifest không nên chứa secret, token, nội dung request hoặc dữ liệu khách hàng.
+This is an illustrative internal schema, not a JVM-prescribed manifest format. You may also store an SBOM and build provenance per organizational standards. The manifest should not contain secrets, tokens, request payloads, or customer data.
 
-### 4.1. Hash phải được tạo sau assembly
+### 4.1. Hashes must be generated after assembly
 
-Quy trình đúng là:
+The proper workflow is:
 
-1. Build application artifact.
-2. Training và assembly AOT cache từ đúng artifact.
-3. Tính digest của application artifact và cache đã tạo.
-4. Tạo manifest liên kết hai digest cùng metadata môi trường.
-5. Ký cache/manifest hoặc container image theo chính sách supply chain.
-6. Đưa đúng bộ artifact đã xác minh lên registry.
+1. Build the application artifact.
+2. Train and assemble the AOT cache from that exact artifact.
+3. Compute the digests of the application artifact and the generated cache.
+4. Create the manifest linking both digests with environment metadata.
+5. Sign the cache/manifest or container image per supply chain policy.
+6. Push the verified artifact set to the registry.
 
-Không tạo manifest từ file cache cũ rồi ghi đè cache mới. Không tái sử dụng checksum của build trước chỉ vì tên file không đổi.
+Do not generate a manifest from an old cache file and then overwrite it with a new cache. Do not reuse a checksum from a previous build simply because the filename has not changed.
 
-## 5. Cô lập training run và giảm dữ liệu được phép đi vào cache
+## 5. Isolating the Training Run and Minimizing Data Allowed into the Cache
 
-Training run nên chạy trong một môi trường có quyền hạn thấp hơn production. Mục tiêu là nạp đủ class và thực hiện workflow đại diện, không phải sao chép toàn bộ cấu hình vận hành hoặc dữ liệu thật.
+The training run should execute in an environment with lower privileges than production. The goal is to load sufficient classes and exercise representative workflows, not to replicate the full operational configuration or real data.
 
-### 5.1. Tách profile training
+### 5.1. Separating the training profile
 
-Ví dụ Spring Boot đã extract executable JAR:
+Example using a Spring Boot extracted executable JAR:
 
 ```bash
 java -Djarmode=tools -jar orders.jar extract --destination application
@@ -211,27 +211,27 @@ java -XX:AOTCacheOutput=orders.aot \
      -jar orders.jar
 ```
 
-Đây là ví dụ training tổng quát. Nếu chỉ muốn tạo cache cho startup, có thể dùng `-Dspring.context.exit=onRefresh`; nếu muốn method profiles đại diện hơn trong Java 25, hãy chạy workload nghiệp vụ an toàn trong khi process training còn hoạt động rồi dừng graceful. Spring Boot yêu cầu dùng extracted form khi sử dụng AOT cache với executable JAR. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html)
+This is a general training example. If you only want to build a cache for startup, you can use `-Dspring.context.exit=onRefresh`; if you want more representative method profiles in Java 25, run safe business workloads while the training process is active and then stop gracefully. Spring Boot requires using the extracted form when using an AOT cache with an executable JAR. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html)
 
-Profile `aot-training` nên:
+The `aot-training` profile should:
 
-- Thay database, message broker, email, payment và HTTP dependency bằng test instance hoặc stub phù hợp.
-- Tắt scheduler, job gửi dữ liệu và tác vụ có side effect thật.
-- Dùng dữ liệu tổng hợp đã cố định phiên bản để có thể tái lập.
-- Dùng credential riêng, thời hạn ngắn, quyền chỉ đọc hoặc chỉ ghi vào vùng test.
-- Không lấy toàn bộ environment variables của production đưa vào training.
-- Không ghi secret, token, payload hoặc PII vào console log hay test report.
-- Đặt timeout và quota CPU/RAM/network cho runner.
+- Replace databases, message brokers, email, payment, and HTTP dependencies with test instances or appropriate stubs.
+- Disable schedulers, data-sending jobs, and tasks with real side effects.
+- Use version-pinned synthetic data for reproducibility.
+- Use dedicated, short-lived credentials with read-only permissions or write access restricted to a test area.
+- Avoid passing all production environment variables into training.
+- Avoid writing secrets, tokens, payloads, or PII to console logs or test reports.
+- Enforce timeouts and CPU/RAM/network quotas on the runner.
 
-### 5.2. Kiểm soát kết nối dịch vụ ngoài
+### 5.2. Controlling external service connections
 
-Với CI runner, ưu tiên mặc định chặn outbound network rồi chỉ mở các endpoint cần thiết. Nếu training không cần database thật, không cấp route hoặc credential tới production database. Nếu cần kiểm tra tích hợp, dùng database staging riêng với dữ liệu giả lập và quyền giới hạn.
+For CI runners, prefer blocking outbound network access by default and opening only necessary endpoints. If training does not need a real database, do not grant routes or credentials to the production database. If integration testing is needed, use a dedicated staging database with synthetic data and restricted permissions.
 
-Một cấu hình training có thể tạo context Spring và khởi tạo singleton, nhưng vẫn gọi remote service qua constructor hoặc `@PostConstruct`. Vì vậy, cần kiểm tra side effect của các bean trong giai đoạn startup. Việc chỉ thêm `spring.context.exit=onRefresh` không tự ngăn kết nối ngoài.
+A training configuration may initialize the Spring context and instantiate singletons, yet still invoke remote services via constructors or `@PostConstruct`. Therefore, check bean side effects during startup. Simply adding `spring.context.exit=onRefresh` does not automatically prevent external connections.
 
-### 5.3. Quản lý file tạm và AOT configuration
+### 5.3. Managing temporary files and AOT configuration
 
-Khi tách training và assembly, `.aotconfig` là dữ liệu trung gian được ghi ở bước record và đọc ở bước create. Bảo vệ file này trong thời gian pipeline chạy, không đưa vào public artifact nếu không cần, và xóa khỏi workspace sau assembly khi không còn mục đích chẩn đoán.
+When separating training and assembly, `.aotconfig` is intermediate data written in the record step and read in the create step. Protect this file while the pipeline runs, exclude it from public artifacts if unnecessary, and delete it from the workspace after assembly when no longer needed for diagnostics.
 
 ```bash
 java -XX:AOTMode=record \
@@ -247,37 +247,37 @@ java -XX:AOTMode=create \
 rm -f orders.aotconfig
 ```
 
-Hai giai đoạn record/create phải dùng cùng classpath và runtime tương thích. Với workflow đơn giản Java 25, có thể dùng `-XX:AOTCacheOutput=orders.aot`; không cần duy trì file `.aotconfig` riêng nếu pipeline không cần tách hai bước. [Oracle JDK 25 — AOT modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+The record and create phases must use the same classpath and compatible runtime. For simpler Java 25 workflows, `-XX:AOTCacheOutput=orders.aot` can be used; there is no need to maintain a separate `.aotconfig` file if the pipeline does not need to split the two steps. [Oracle JDK 25 — AOT modes](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
-## 6. Phân quyền đọc/ghi theo nguyên tắc tối thiểu
+## 6. Read/Write Access Control Following Least Privilege
 
-Tách quyền của ba nhóm danh tính:
+Separate permissions across three identity groups:
 
-| Danh tính | Quyền cần có | Không nên có |
+| Identity | Required permissions | Should not have |
 |---|---|---|
-| CI training/assembly | Đọc source/dependencies, ghi cache vào workspace, upload artifact đã ký | Quyền đăng nhập production, đọc secret production, sửa release đã phát hành |
-| Release publisher | Đọc artifact đã tạo, ký và publish phiên bản mới | Quyền sửa file trong runtime filesystem |
-| Runtime service account | Đọc application và cache, thực thi JVM | Quyền ghi đè cache, push registry, ký artifact hoặc sửa image |
+| CI training/assembly | Read source/dependencies, write cache to workspace, upload signed artifacts | Production login rights, reading production secrets, modifying published releases |
+| Release publisher | Read created artifacts, sign and publish new versions | Permission to modify files in the runtime filesystem |
+| Runtime service account | Read application and cache, execute JVM | Permission to overwrite cache, push to registry, sign artifacts, or modify images |
 
-### 6.1. Quyền file trên Linux/container
+### 6.1. File permissions on Linux/containers
 
-Ví dụ sau đặt thư mục cache thuộc `root`, group `app`, chỉ cho group đọc file:
+The following example sets the cache directory owner to `root`, group `app`, granting read-only file access to the group:
 
 ```bash
 install -d -o root -g app -m 0750 /opt/orders/cache
 install -o root -g app -m 0440 orders.aot /opt/orders/cache/orders.aot
 ```
 
-- `0750` cho phép owner đọc/ghi/traverse, group đọc/traverse, user khác không có quyền.
-- `0440` cho phép owner/group đọc, không cho runtime user ghi file.
-- Runtime process phải thuộc group `app` để đọc được cache.
-- Không cấp `0777`, không để cache nằm trong thư mục tạm dùng chung có quyền ghi từ user khác.
+- `0750` grants owner read/write/traverse, group read/traverse, and no access to other users.
+- `0440` grants owner/group read access, denying write access to the runtime user.
+- The runtime process must belong to group `app` to read the cache.
+- Do not grant `0777`, and do not place the cache in a shared temporary directory writable by other users.
 
-Đây là ví dụ POSIX; cần điều chỉnh owner/group theo image và nền tảng triển khai thực tế. Trên Windows, áp dụng ACL tương đương: service identity chỉ có quyền Read, còn Administrators hoặc release identity mới có quyền thay thế file.
+This is a POSIX example; adjust owner/group according to the actual image and deployment platform. On Windows, apply equivalent ACLs: the service identity receives Read-only permission, while Administrators or the release identity hold permission to replace the file.
 
-### 6.2. Đóng gói cache trong container image bất biến
+### 6.2. Packaging the cache in an immutable container image
 
-Ví dụ Dockerfile minh họa:
+Illustrative Dockerfile example:
 
 ```dockerfile
 RUN install -d -o root -g 10001 -m 0750 /opt/orders/cache
@@ -292,49 +292,49 @@ ENTRYPOINT ["java", \
   "-jar", "/opt/orders/orders.jar"]
 ```
 
-Image được chạy bằng user không phải root; cache được mount/đóng gói chỉ đọc theo quyền filesystem. Trong Kubernetes, có thể dùng read-only root filesystem và không mount một writable volume lên thư mục cache. Nếu cache được mount từ volume riêng, volume cần chế độ read-only và nguồn volume phải được kiểm soát.
+The image runs as a non-root user; the cache is mounted/packaged read-only via filesystem permissions. In Kubernetes, a read-only root filesystem can be enabled, without mounting a writable volume over the cache directory. If the cache is mounted from a separate volume, the volume should be read-only and its source strictly controlled.
 
-**Không sửa cache bên trong container đang chạy.** Khi cần cache mới, tạo image/release mới và triển khai theo digest; cách này giúp mỗi instance dùng đúng cặp application–cache.
+**Do not modify the cache inside a running container.** When a new cache is needed, build a new image/release and deploy by digest; this ensures each instance uses the exact application–cache pair.
 
-### 6.3. Phân quyền ở artifact registry
+### 6.3. Access control in the artifact registry
 
-- Chỉ CI release identity được push vào repository cache/release.
-- Runtime/deployment identity chỉ được pull.
-- Tách quyền read/write theo môi trường; developer không mặc định có quyền ghi vào production repository.
-- Dùng tag bất biến hoặc deploy theo image digest, không dựa vào tag `latest`.
-- Bật audit log cho pull, push, delete và thay đổi policy.
-- Giới hạn thời gian lưu artifact tạm và xóa workspace CI sau job.
+- Only the CI release identity may push to cache/release repositories.
+- Runtime/deployment identities may only pull.
+- Separate read/write permissions by environment; developers should not have write access to production repositories by default.
+- Use immutable tags or deploy by image digest, rather than relying on the `latest` tag.
+- Enable audit logging for pull, push, delete, and policy changes.
+- Limit retention of temporary artifacts and clean up CI workspaces after jobs finish.
 
-Nếu `.aot` được phát hành riêng thay vì nằm trong image, registry phải lưu cache theo version/digest của application và platform. Không sử dụng một đường dẫn mutable như `orders/current.aot` cho nhiều release đồng thời.
+If `.aot` is released separately rather than inside the image, the registry must store caches keyed by application version/digest and platform. Do not use a mutable path like `orders/current.aot` across multiple concurrent releases.
 
-## 7. Xác minh tính toàn vẹn và chữ ký trước khi sử dụng
+## 7. Verifying Integrity and Signatures Before Use
 
-### 7.1. Checksum giúp phát hiện thay đổi, nhưng không tự xác thực nguồn
+### 7.1. Checksums detect modifications, but do not authenticate the source
 
-Ví dụ tạo manifest checksum sau khi cache hoàn tất:
+Example of generating a checksum manifest after cache completion:
 
 ```bash
 sha256sum orders.jar orders.aot > SHA256SUMS
 ```
 
-Khi nhận artifact:
+When receiving the artifact:
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-Nếu một byte của JAR hoặc cache bị thay đổi, phép kiểm tra sẽ thất bại. Tuy nhiên, nếu kẻ tấn công có thể thay cả file và `SHA256SUMS`, checksum không còn chứng minh nguồn gốc. Vì vậy, manifest cần được ký hoặc gắn vào một build provenance/attestation được xác minh theo danh tính builder đáng tin cậy.
+If a single byte of the JAR or cache changes, the check will fail. However, if an attacker can replace both the files and `SHA256SUMS`, the checksum no longer proves origin. Therefore, the manifest must be signed or attached to build provenance/attestation verified against a trusted builder identity.
 
-### 7.2. Ký manifest bằng Sigstore Cosign
+### 7.2. Signing the manifest with Sigstore Cosign
 
-Một cách triển khai là ký file checksum chứa digest của cả ứng dụng và cache:
+One approach is signing the checksum file containing digests of both the application and the cache:
 
 ```bash
 cosign sign-blob SHA256SUMS \
     --bundle SHA256SUMS.sigstore.json
 ```
 
-Ở bước xác minh, dùng danh tính CI release được cho phép:
+At verification time, check against the authorized CI release identity:
 
 ```bash
 cosign verify-blob SHA256SUMS \
@@ -345,103 +345,103 @@ cosign verify-blob SHA256SUMS \
 sha256sum -c SHA256SUMS
 ```
 
-Các giá trị identity/issuer trên là placeholder; thay bằng danh tính OIDC thực tế của hệ thống build. Chỉ chấp nhận signer identity đã được policy phê duyệt. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/)
+The identity/issuer values above are placeholders; replace them with the actual OIDC identity of your build system. Only accept signer identities approved by policy. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/)
 
-Nếu cache nằm trong container image, có thể ký image theo digest và xác minh chữ ký trước khi triển khai. Nếu cache là file riêng, ký manifest hoặc chính file `.aot`, đồng thời kiểm tra manifest ràng buộc cache với đúng JAR và platform.
+If the cache is inside a container image, you can sign the image by digest and verify the signature before deployment. If the cache is a separate file, sign the manifest or the `.aot` file itself, while verifying the manifest binds the cache to the exact JAR and platform.
 
-### 7.3. Kết hợp build provenance và SBOM
+### 7.3. Combining build provenance and SBOM
 
-Provenance mô tả artifact được tạo từ source nào, khi nào, bởi builder nào và với những dependency nào. SLSA Build Provenance cung cấp một mô hình để ghi lại thông tin đó dưới dạng attestation. [SLSA — Build Provenance](https://slsa.dev/spec/v1.1/build-provenance)
+Provenance describes which source, when, by which builder, and with which dependencies an artifact was created. SLSA Build Provenance provides a model for recording that information as an attestation. [SLSA — Build Provenance](https://slsa.dev/spec/v1.1/build-provenance)
 
-Với AOT cache, provenance nên liên kết:
+For an AOT cache, provenance should link:
 
-- Source revision và dependency lock.
-- Digest của JAR/image.
-- Digest của `.aot`.
-- JDK vendor/release/build, OS và CPU architecture.
-- Classpath/module path cùng thứ tự.
-- Training profile, workload revision và builder identity.
-- Các JVM options quan trọng ảnh hưởng tới khả năng tương thích.
+- Source revision and dependency lock.
+- JAR/image digest.
+- `.aot` digest.
+- JDK vendor/release/build, OS, and CPU architecture.
+- Classpath/module path along with order.
+- Training profile, workload revision, and builder identity.
+- Critical JVM options affecting compatibility.
 
-SBOM mô tả thư viện và dependency của ứng dụng; provenance mô tả quá trình tạo artifact. Hai tài liệu bổ sung cho nhau, không thay thế chữ ký hoặc quyền truy cập.
+An SBOM describes the application's libraries and dependencies; provenance describes the artifact creation process. The two documents complement one another and do not replace signatures or access controls.
 
-**Lưu ý:** chữ ký xác thực nguồn và tính toàn vẹn; nó không mã hóa file. Nếu cache được coi là dữ liệu mật, vẫn phải bảo vệ storage/registry và kênh truyền bằng cơ chế mã hóa của nền tảng.
+**Note:** signatures verify origin and integrity; they do not encrypt the file. If a cache is considered confidential data, storage/registries and transit channels must still be protected using platform encryption mechanisms.
 
-## 8. Đưa provenance và chữ ký vào CI/CD
+## 8. Integrating Provenance and Signatures into CI/CD
 
-Quy trình nên tạo cache cùng release của ứng dụng, thay vì tạo cache bằng một máy developer rồi tải lên production. Build pipeline là nơi có thể ghi nhận chính xác source, dependency, JDK, platform và training workload.
+The pipeline should create the cache alongside the application release, rather than creating a cache on a developer machine and uploading it to production. The build pipeline is where source, dependencies, JDK, platform, and training workload can be accurately recorded.
 
-### 8.1. Pipeline tham khảo
+### 8.1. Reference pipeline
 
 ```mermaid
 flowchart TD
     A["Checkout commit + lock dependencies"] --> B["Build application artifact"]
-    B --> C["Tạo môi trường training cách ly"]
-    C --> D["Training workload dùng dữ liệu tổng hợp"]
+    B --> C["Create isolated training environment"]
+    C --> D["Training workload using synthetic data"]
     D --> E["Assembly AOT cache"]
-    E --> F["Tính digest JAR + cache"]
-    F --> G["Tạo manifest + SBOM + provenance"]
-    G --> H["Ký artifact/manifest"]
-    H --> I["Push registry bất biến"]
+    E --> F["Compute digests: JAR + cache"]
+    F --> G["Create manifest + SBOM + provenance"]
+    G --> H["Sign artifact/manifest"]
+    H --> I["Push to immutable registry"]
     I --> J["Verify signature + provenance"]
-    J --> K["Deploy image theo digest"]
-    K --> L["Runtime đọc cache chỉ đọc"]
+    J --> K["Deploy image by digest"]
+    K --> L["Runtime reads cache read-only"]
 ```
 
-Một pipeline có thể chia trách nhiệm:
+A pipeline can separate responsibilities:
 
-1. Build identity chỉ có quyền đọc source/dependencies và ghi vào workspace build.
-2. Training identity chạy profile cách ly, không có quyền truy cập production secrets.
-3. Release identity tạo manifest, ký và publish artifacts.
-4. Deployment controller xác minh signer, digest và policy trước khi triển khai.
-5. Runtime identity chỉ pull image hoặc đọc cache đã được mount read-only.
+1. Build identity only has permission to read source/dependencies and write to the build workspace.
+2. Training identity runs the isolated profile without access to production secrets.
+3. Release identity generates the manifest, signs, and publishes artifacts.
+4. Deployment controller verifies the signer, digest, and policy before deploying.
+5. Runtime identity only pulls images or reads caches mounted read-only.
 
-Không cấp một credential có quyền build, ký, push và triển khai production cho tất cả bước. Tách quyền giúp giảm hậu quả nếu một runner hoặc một job bị xâm nhập.
+Do not grant a single credential permission to build, sign, push, and deploy to production across all steps. Separation of duties limits the blast radius if a runner or job is compromised.
 
-### 8.2. Dùng Spring Boot Buildpacks
+### 8.2. Using Spring Boot Buildpacks
 
-Spring Boot hỗ trợ tạo image có AOT cache qua Cloud Native Buildpacks. Với Java 25 trở lên, có thể bật:
+Spring Boot supports building images with an AOT cache via Cloud Native Buildpacks. With Java 25 or later, you can enable:
 
 ```bash
 BP_JVM_AOTCACHE_ENABLED=true
 ```
 
-Buildpack thực hiện training, lưu cache vào image và dùng cache khi khởi chạy. Có thể truyền options riêng cho training qua `TRAINING_RUN_JAVA_TOOL_OPTIONS`; hãy xem đây là cấu hình có ảnh hưởng tới cache và không đặt secret hoặc token vào biến này. [Spring Boot — AOT Cache with Buildpacks](https://docs.spring.io/spring-boot/how-to/aot-cache.html)
+The buildpack performs training, saves the cache into the image, and uses the cache on launch. Training-specific options can be passed via `TRAINING_RUN_JAVA_TOOL_OPTIONS`; treat this as configuration affecting the cache and do not place secrets or tokens in this variable. [Spring Boot — AOT Cache with Buildpacks](https://docs.spring.io/spring-boot/how-to/aot-cache.html)
 
-Nếu dùng Buildpacks:
+If using Buildpacks:
 
-- Xác minh builder/buildpack version và JDK vendor/build được chọn.
-- Lưu digest của image cuối cùng; không deploy bằng mutable tag.
-- Xem log training để xác nhận profile đúng và không gọi dịch vụ production.
-- Bảo đảm cache và application nằm trong cùng image release.
-- Ký image sau khi build hoàn tất, rồi xác minh chữ ký trước deploy.
+- Verify the selected builder/buildpack version and JDK vendor/build.
+- Record the final image digest; do not deploy using mutable tags.
+- Inspect training logs to confirm the right profile ran and no production services were called.
+- Ensure the cache and application reside in the same release image.
+- Sign the image after the build completes, then verify the signature before deploying.
 
-### 8.3. Dùng Dockerfile riêng
+### 8.3. Using a custom Dockerfile
 
-Nếu tự viết Dockerfile, tạo cache trong cùng pipeline và cùng layout extracted mà runtime sẽ sử dụng. Không lấy `.aot` từ một image builder khác OS/CPU rồi copy vào runtime image hiện tại mà không kiểm tra tương thích.
+If writing a custom Dockerfile, create the cache in the same pipeline and the same extracted layout that runtime will use. Do not take an `.aot` file from a builder image with a different OS/CPU and copy it into the current runtime image without checking compatibility.
 
-Một pattern tốt là build cache trong builder stage, copy đúng file sang runtime stage, đặt owner/group và mode read-only, sau đó ký **image cuối cùng**. Giữ lại metadata training trong provenance, không nhất thiết đưa `.aotconfig` vào image.
+A good pattern is building the cache in the builder stage (or runtime stage), copying the exact file to the runtime stage, setting owner/group and read-only mode, and signing the **final image**. Retain training metadata in provenance rather than necessarily embedding `.aotconfig` in the image.
 
-## 9. Quy trình kiểm tra trước khi deploy
+## 9. Pre-Deployment Verification Workflow
 
-Trước khi một cache được đưa vào production, kiểm tra theo thứ tự:
+Before promoting a cache to production, check in order:
 
-| Cổng | Câu hỏi | Bằng chứng |
+| Gate | Question | Evidence |
 |---|---|---|
-| Source | Cache có thuộc đúng commit được phát hành? | Source revision trong provenance |
-| Application | Digest JAR/image có khớp manifest? | `sha256sum -c` hoặc verifier tương ứng |
-| Cache | Digest `.aot` có khớp manifest? | SHA-256 và chữ ký |
-| Builder | Cache do CI identity được phê duyệt tạo? | Chữ ký, OIDC identity, SLSA provenance |
-| Runtime | JDK release, OS và CPU có tương thích? | Image/runtime metadata |
-| Classpath | Layout, thứ tự JAR và timestamps có đúng? | Build manifest và extracted layout |
-| Training | Profile và workload có được phê duyệt? | Training run ID, dataset revision |
-| Secret | Training có dùng credential/dữ liệu thật không? | Policy check, log và review config |
-| Permissions | Runtime chỉ có quyền đọc cache? | Image filesystem/ACL scan |
-| Deployment | App và cache có được triển khai theo cùng digest? | Image digest và release record |
+| Source | Does the cache belong to the exact released commit? | Source revision in provenance |
+| Application | Does the JAR/image digest match the manifest? | `sha256sum -c` or equivalent verifier |
+| Cache | Does the `.aot` digest match the manifest? | SHA-256 and signature |
+| Builder | Was the cache created by an approved CI identity? | Signature, OIDC identity, SLSA provenance |
+| Runtime | Are JDK release, OS, and CPU compatible? | Image/runtime metadata |
+| Classpath | Are layout, JAR order, and timestamps accurate? | Build manifest and extracted layout |
+| Training | Were profile and workload approved? | Training run ID, dataset revision |
+| Secret | Did training use real credentials/data? | Policy check, logs, and config review |
+| Permissions | Does runtime have read-only cache access? | Image filesystem/ACL scan |
+| Deployment | Are app and cache deployed under the same digest? | Image digest and release record |
 
-### 9.1. Xác minh chữ ký trước khi JVM nạp cache
+### 9.1. Verify signatures before the JVM loads the cache
 
-Ví dụ trong bước release verification:
+Example in the release verification step:
 
 ```bash
 cosign verify-blob SHA256SUMS \
@@ -452,11 +452,11 @@ cosign verify-blob SHA256SUMS \
 sha256sum -c SHA256SUMS
 ```
 
-Không để `EXPECTED_RELEASE_IDENTITY` hoặc issuer được chọn tùy ý từ chính artifact chưa xác minh. Chúng phải đến từ deployment policy đáng tin cậy. Nếu dùng image signature, xác minh image digest và signer identity trước khi controller cho phép triển khai.
+Do not let `EXPECTED_RELEASE_IDENTITY` or the issuer be arbitrarily chosen from the unverified artifact itself. They must come from a trusted deployment policy. If using image signatures, verify the image digest and signer identity before the controller permits deployment.
 
-### 9.2. JVM compatibility là cổng bổ sung
+### 9.2. JVM compatibility is an additional gate
 
-Sau khi xác minh nguồn gốc, thử nạp cache trong staging:
+After verifying provenance, test loading the cache in staging:
 
 ```bash
 java -XX:AOTCache=orders.aot \
@@ -465,150 +465,149 @@ java -XX:AOTCache=orders.aot \
      -jar orders.jar
 ```
 
-`AOTMode=on` yêu cầu JVM phải nạp cache; nếu không tương thích, JVM báo lỗi và dừng. Dùng cách này để phát hiện mismatch trong kiểm thử. Trong production, `auto` thường phù hợp hơn vì JVM có thể tiếp tục chạy không cache nếu không nạp được. [Oracle JDK 25 — AOT cache loading](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
+`AOTMode=on` requires the JVM to load the cache; if incompatible, the JVM reports an error and stops. Use this to catch mismatches during testing. In production, `auto` is usually more suitable because the JVM can continue running without the cache if loading fails. [Oracle JDK 25 — AOT cache loading](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 
-Lưu ý: `AOTMode=on` chỉ kiểm tra khả năng nạp cache, không xác minh chữ ký, provenance hoặc quyền sở hữu artifact. Cần hoàn tất các bước supply-chain verification trước đó.
+Note: `AOTMode=on` only checks cache loadability; it does not verify signatures, provenance, or artifact ownership. Complete the supply-chain verification steps beforehand.
 
-## 10. Vòng đời, thay thế và thu hồi cache
+## 10. Cache Lifecycle, Replacement, and Revocation
 
-Cache phải được xem là một phần của release, có vòng đời cùng ứng dụng.
+The cache must be treated as part of the release, sharing its lifecycle with the application.
 
-### 10.1. Khi nào phải tạo lại?
+### 10.1. When must it be recreated?
 
-Tạo lại cache khi có một trong các thay đổi:
+Recreate the cache whenever any of the following changes occur:
 
-- Source code hoặc application artifact thay đổi.
-- Thêm, xóa, nâng cấp hoặc thay thế dependency.
-- JDK release thay đổi; chính sách an toàn nên tái tạo khi đổi vendor/build/patch.
-- OS hoặc CPU architecture thay đổi.
-- Classpath/module path, thứ tự JAR hoặc layout extracted thay đổi.
-- JVM options quan trọng ảnh hưởng tới khả năng tương thích thay đổi.
-- Training workload hoặc profile thay đổi đáng kể.
-- Có nghi ngờ cache chứa dữ liệu nhạy cảm hoặc đã bị can thiệp.
+- Source code or application artifact changes.
+- Dependencies are added, removed, upgraded, or replaced.
+- JDK release changes; a safe policy also regenerates when changing vendor/build/patch.
+- OS or CPU architecture changes.
+- Classpath/module path, JAR order, or extracted layout changes.
+- Critical JVM options affecting compatibility change.
+- Training workload or profile changes significantly.
+- Suspected presence of sensitive data or tampering in the cache.
 
-Không giữ cache vô thời hạn chỉ vì JVM vẫn khởi động được. Cache là optimization artifact gắn với đúng ứng dụng và môi trường tạo ra nó.
+Do not keep a cache indefinitely simply because the JVM still starts. The cache is an optimization artifact tied to the exact application and environment that created it.
 
-### 10.2. Secret rotation và cache rotation
+### 10.2. Secret rotation and cache rotation
 
-Nếu secret chỉ được cấp tại runtime sau khi cache đã được tạo và không được đưa vào archived objects, việc rotate secret không nhất thiết đòi tạo lại cache. Nhưng nếu training từng nạp secret vào object có thể được archive, cần:
+If a secret is only supplied at runtime after the cache is created and is not placed into archived objects, rotating the secret does not necessarily require recreating the cache. However, if training ever loaded a secret into an archivable object:
 
-1. Rotate/revoke secret trong hệ thống nguồn.
-2. Tạo cache mới từ training profile không chứa secret.
-3. Xác minh digest/chữ ký của cache mới.
-4. Phát hành image mới và rollout theo digest.
-5. Thu hồi quyền truy cập và xóa cache cũ theo retention policy.
-6. Kiểm tra image layer, CI artifact store, build cache và registry để xác định bản cũ còn được lưu ở đâu.
+1. Rotate/revoke the secret in the source system.
+2. Create a new cache from a training profile containing no secrets.
+3. Verify the digest/signature of the new cache.
+4. Release a new image and roll out by digest.
+5. Revoke access and delete the old cache per retention policy.
+6. Check image layers, CI artifact stores, build caches, and registries to locate where the old version still resides.
 
-Đừng giả định xóa file `.aot` trong một Docker layer mới sẽ xóa nội dung file khỏi các layer cũ. Nếu cache nhạy cảm đã được đưa vào image layer, cần tạo image sạch và thực hiện retention/garbage collection ở registry theo chính sách của nền tảng.
+Do not assume deleting the `.aot` file in a new Docker layer removes its contents from earlier layers. If a sensitive cache entered an image layer, build a clean image and perform registry retention/garbage collection per platform policy.
 
-### 10.3. Không cập nhật cache tại chỗ
+### 10.3. Do not update caches in place
 
-Không ghi đè `orders.aot` đang được nhiều instance sử dụng. Hãy tạo artifact mới có version/digest riêng, kiểm tra và phát hành cùng application tương ứng. Rollback phải quay lại **cả application và cache** của cùng release, không ghép application cũ với cache mới.
+Do not overwrite `orders.aot` while it is actively used by multiple instances. Create a new artifact with its own version/digest, verify it, and release it with the corresponding application. Rollbacks must revert **both the application and cache** of the same release; do not pair an old application with a new cache.
 
-## 11. Xử lý sự cố lộ dữ liệu hoặc cache bị thay đổi
+## 11. Responding to Data Exposure or Cache Tampering Incidents
 
-### 11.1. Nghi ngờ cache chứa secret
+### 11.1. Suspecting the cache contains secrets
 
-- Tạm dừng phát hành hoặc phân phối cache bị nghi ngờ.
-- Xác định training run, runner, profile và artifact nào đã tạo cache.
-- Rotate/revoke secret có khả năng được nạp trong training; ưu tiên credential có quyền cao hoặc thời hạn dài.
-- Xác định cache đã được tải tới registry, image, node, CI artifact store hoặc người dùng nào.
-- Tạo lại cache bằng dữ liệu tổng hợp và cấu hình training đã sửa.
-- Phát hành image mới, xóa/thu hồi artifact cũ theo retention policy và kiểm tra các layer còn tồn tại.
-- Ghi nhận incident, thời gian, phạm vi và quyết định xử lý.
+- Halt release or distribution of the suspected cache.
+- Identify which training run, runner, profile, and artifact created the cache.
+- Rotate/revoke secrets potentially loaded during training; prioritize high-privilege or long-lived credentials.
+- Identify which registries, images, nodes, CI artifact stores, or users downloaded the cache.
+- Recreate the cache using synthetic data and a fixed training configuration.
+- Release a new image, delete/revoke the old artifact per retention policy, and inspect remaining layers.
+- Document the incident, timeline, scope, and remediation decisions.
 
-Không gửi `.aot` lên dịch vụ phân tích công khai hoặc paste nội dung nhị phân vào ticket. Nếu cần điều tra sâu, dùng môi trường forensic nội bộ với quyền truy cập giới hạn.
+Do not upload `.aot` files to public analysis services or paste binary contents into tickets. If deep investigation is needed, use an internal forensic environment with restricted access.
 
-### 11.2. Chữ ký hoặc checksum không hợp lệ
+### 11.2. Invalid signature or checksum
 
-Không deploy cache khi chữ ký không hợp lệ, digest không khớp hoặc signer identity không nằm trong policy. Cách xử lý:
+Do not deploy a cache when the signature is invalid, the digest mismatches, or the signer identity is outside policy. Remediation steps:
 
-1. Cách ly artifact và giữ bản sao phục vụ điều tra.
-2. Kiểm tra audit log của registry, CI run và identity ký.
-3. So sánh manifest/provenance với source revision và release đã phê duyệt.
-4. Tạo lại cache từ pipeline tin cậy nếu không xác minh được nguồn gốc.
-5. Thu hồi credential hoặc signing identity nếu có dấu hiệu bị lộ.
-6. Chỉ cho phép triển khai khi có artifact mới đã xác minh.
+1. Quarantine the artifact and retain a copy for investigation.
+2. Inspect audit logs of the registry, CI run, and signing identity.
+3. Compare the manifest/provenance against the approved source revision and release.
+4. Recreate the cache from a trusted pipeline if origin cannot be verified.
+5. Revoke credentials or signing identities if compromise is indicated.
+6. Allow deployment only once a newly verified artifact is available.
 
-Không “sửa nhanh” bằng cách tạo checksum mới cho file không rõ nguồn gốc. Điều đó chỉ tạo một hash mới, không khôi phục niềm tin vào nguồn phát hành.
+Do not "quick-fix" by generating a new checksum for a file of unknown origin. That only creates a new hash without restoring trust in the release source.
 
-### 11.3. Tắt cache để khôi phục dịch vụ
+### 11.3. Disabling the cache to restore service
 
-Nếu cần bỏ qua cache trong lúc điều tra, có thể chạy JVM không dùng AOT cache:
+If the cache needs to be bypassed during an investigation, you can run the JVM without the AOT cache:
 
 ```bash
 java -XX:AOTMode=off -jar orders.jar
 ```
 
-Hoặc loại bỏ `-XX:AOTCache=...` khỏi command line. Vì AOT cache là tối ưu hiệu năng, ứng dụng phù hợp vẫn có thể chạy bình thường khi không có cache. Hãy kiểm tra startup/latency sau khi tắt cache và tiếp tục điều tra nguyên nhân.
+Or remove `-XX:AOTCache=...` from the command line. Because the AOT cache is a performance optimization, a compliant application can still run normally without the cache. Monitor startup/latency after disabling the cache and continue investigating the root cause.
 
-`AOTMode=auto` có thể tự fallback khi cache không tương thích, nhưng fallback không thay thế quy trình thu hồi artifact bị nghi ngờ. Nếu cache bị lộ hoặc không đáng tin, cần ngăn việc tiếp tục phân phối và sử dụng nó.
+`AOTMode=auto` can automatically fall back when a cache is incompatible, but fallback does not replace the procedure for revoking a suspected artifact. If a cache is exposed or untrusted, prevent its further distribution and usage.
 
-## 12. Các lỗi quản trị thường gặp
+## 12. Common Governance Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Cache đúng tên nhưng sai release | Registry dùng tag mutable hoặc ghi đè file | Phát hành theo version/digest, liên kết JAR và cache trong manifest |
-| Runtime không đọc được cache | File owner/mode hoặc volume ACL sai | Cấp quyền Read cho runtime identity, giữ quyền Write ở release pipeline |
-| Cache bị thay sau khi deploy | Runtime user có quyền ghi hoặc volume writable | Dùng file read-only, rootless runtime và immutable image |
-| Chữ ký hợp lệ nhưng artifact không đúng app | Chỉ xác minh signer, không kiểm tra manifest/digest | Verify signer identity, claims và SHA-256 của cả JAR/cache |
-| Training vô tình gọi production API | Dùng config/profile production | Tạo profile training, fake dependency và network egress policy |
-| Secret bị lộ qua cache artifact | Training dùng credential/data thật | Rotate secret, regenerate cache và purge bản cũ |
-| Cache cũ vẫn tồn tại trong image registry | Xóa file ở layer mới nhưng layer cũ vẫn lưu | Build image sạch và áp dụng registry retention/garbage collection |
-| Cache bị từ chối khi JVM khởi chạy | JDK, OS/CPU, classpath hoặc JVM options không khớp | Tạo cache mới từ đúng runtime/platform |
-| Rollback khởi động không ổn định | Ghép application và cache khác release | Rollback nguyên cặp image/artifact đã được kiểm chứng |
-| `AOTMode=on` làm production không khởi động | Chế độ fail-fast gặp option/agent không tương thích | Kiểm tra trong staging; dùng `auto` khi production cần fallback |
+| Right cache name, wrong release | Registry uses mutable tags or overwrites files | Release by version/digest, link JAR and cache in manifest |
+| Runtime cannot read cache | Wrong file owner/mode or volume ACL | Grant Read permission to runtime identity, keep Write in release pipeline |
+| Cache altered after deployment | Runtime user has write permission or writable volume | Use read-only files, rootless runtime, and immutable images |
+| Valid signature, wrong app artifact | Only verified signer, didn't check manifest/digest | Verify signer identity, claims, and SHA-256 of both JAR and cache |
+| Training accidentally calls production API | Used production config/profile | Create training profile, mock dependencies, and enforce network egress policy |
+| Secret exposed via cache artifact | Training used real credentials/data | Rotate secret, regenerate cache, and purge old version |
+| Old cache persists in image registry | Deleted file in new layer while old layer remains | Build a clean image and apply registry retention/garbage collection |
+| Cache rejected at JVM startup | Mismatched JDK, OS/CPU, classpath, or JVM options | Create new cache from exact runtime/platform |
+| Unstable rollback startup | Mixed application and cache from different releases | Roll back the exact verified image/artifact pair |
+| `AOTMode=on` prevents production startup | Fail-fast mode encountered incompatible option/agent | Test in staging; use `auto` when production needs fallback |
 
-## 13. Bài tập thực hành và tiêu chí hoàn thành
+## 13. Hands-On Exercises and Completion Criteria
 
-### Bài tập 1 — Xây provenance manifest
+### Exercise 1 — Building a provenance manifest
 
-Một service `inventory-api` có `inventory.jar` và `inventory.aot`. Hãy thiết kế manifest chứa source revision, digest của JAR/cache, JDK vendor/build, OS/CPU, classpath, training profile và builder identity. Giải thích vì sao hash không ký không đủ để xác minh nguồn gốc.
+An `inventory-api` service has `inventory.jar` and `inventory.aot`. Design a manifest containing source revision, JAR/cache digests, JDK vendor/build, OS/CPU, classpath, training profile, and builder identity. Explain why an unsigned hash is insufficient to verify origin.
 
-### Bài tập 2 — Training có nguy cơ chứa secret
+### Exercise 2 — Training with secret exposure risk
 
-Trong `@PostConstruct`, một bean đọc `PAYMENT_API_TOKEN` từ environment rồi lưu vào static field để tái sử dụng. Training run dùng cùng biến môi trường với production. Hãy đánh giá nguy cơ đối với archived heap objects, thiết kế profile training an toàn và mô tả các bước cần làm nếu cache đã được publish.
+In `@PostConstruct`, a bean reads `PAYMENT_API_TOKEN` from the environment and stores it in a static field for reuse. The training run uses the same environment variables as production. Assess the risk to archived heap objects, design a safe training profile, and describe the steps required if the cache has already been published.
 
-### Bài tập 3 — Quyền file
+### Exercise 3 — File permissions
 
-Runtime chạy bằng user `10001`, cache được tạo bởi root trong image. Đề xuất owner/group/mode để runtime đọc nhưng không ghi được cache. Giải thích vì sao `chmod 777` hoặc mount writable volume không phù hợp.
+Runtime runs as user `10001`, and the cache is created by root in the image. Propose owner/group/mode settings so runtime can read but cannot write to the cache. Explain why `chmod 777` or mounting a writable volume is inappropriate.
 
-### Bài tập 4 — Verify chữ ký
+### Exercise 4 — Signature verification
 
-Một cache có checksum khớp nhưng chữ ký manifest do danh tính không nằm trong danh sách release signer tạo ra. Deployment controller nên làm gì? Vì sao không được chấp nhận chỉ vì JVM có thể nạp cache?
+A cache has a matching checksum, but the manifest signature was created by an identity not on the authorized release signer list. What should the deployment controller do? Why must it not be accepted just because the JVM can load the cache?
 
-### Bài tập 5 — Rollback và cache rotation
+### Exercise 5 — Rollback and cache rotation
 
-Release `2.8.1` dùng JDK 25 trên Linux x86_64; release `2.8.2` cập nhật dependency và đổi sang Linux ARM64. Hãy xác định cache nào có thể dùng cho từng release, những gì phải tạo lại và cách triển khai rollback đúng cặp.
+Release `2.8.1` runs JDK 25 on Linux x86_64; release `2.8.2` updates dependencies and switches to Linux ARM64. Identify which cache can be used for each release, what must be recreated, and how to roll back the exact pair.
 
-### Bài tập 6 — Incident response
+### Exercise 6 — Incident response
 
-Một image cũ chứa `.aot` có khả năng lưu dữ liệu nhạy cảm. Nhóm đã xóa file trong image mới nhưng image cũ vẫn còn trong registry. Hãy lập kế hoạch xử lý layer cũ, rotate credential, audit pull access và phát hành image sạch.
+An old image contains an `.aot` file that potentially stored sensitive data. The team removed the file in a new image, yet the old image remains in the registry. Draft a plan to handle old layers, rotate credentials, audit pull access, and release a clean image.
 
-### Tiêu chí đạt
+### Passing criteria
 
-Bạn hoàn thành bài học khi có thể:
+You complete this lesson when you can:
 
-1. Giải thích vì sao `.aot` là artifact cần bảo vệ về confidentiality, integrity và provenance.
-2. Nhận diện nguy cơ dữ liệu nhạy cảm từ archived heap objects và thiết kế training không dùng secrets/dữ liệu production.
-3. Ghi manifest liên kết application digest, cache digest, JDK/platform/classpath/training workload và builder identity.
-4. Phân quyền tách biệt training, release publisher và runtime; runtime chỉ đọc cache.
-5. Xác minh chữ ký, signer identity, provenance và digest trước deploy.
-6. Đóng gói cache trong image bất biến, triển khai theo digest và rollback nguyên cặp application–cache.
-7. Xác định thời điểm phải tái tạo, thu hồi và xóa cache cũ.
-8. Có quy trình ứng phó khi cache bị lộ, bị thay đổi hoặc không còn xác minh được nguồn gốc.
+1. Explain why `.aot` is an artifact requiring protection for confidentiality, integrity, and provenance.
+2. Identify sensitive data risks from archived heap objects and design training without production secrets/data.
+3. Record manifests linking application digest, cache digest, JDK/platform/classpath/training workload, and builder identity.
+4. Separate permissions across training, release publisher, and runtime; runtime only reads the cache.
+5. Verify signatures, signer identity, provenance, and digests before deployment.
+6. Package the cache in an immutable image, deploy by digest, and roll back the exact application–cache pair.
+7. Identify when a cache must be regenerated, revoked, and purged.
+8. Establish an incident response procedure when a cache is exposed, tampered with, or loses verifiable provenance.
 
-### Tài liệu tham khảo
+### References
 
-1. [Oracle JDK 25 — The `java` Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): nội dung cache, điều kiện tương thích, các mode `auto`, `record`, `create`, `on`, `off` và hành vi fallback.
-2. [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): kiến trúc cache, training/assembly/production và tính nhất quán giữa các lần chạy.
-3. [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): cách tạo cache đơn giản hơn trong Java 25.
-4. [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method profiles và vai trò của training workload.
-5. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html): extracted executable JAR và cache trên Java 25+.
-6. [Spring Boot — AOT Cache How-to](https://docs.spring.io/spring-boot/how-to/aot-cache.html): Buildpacks và tránh tương tác dịch vụ ngoài trong training.
-7. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): classpath, timestamps, training và kiểm tra cache.
-8. [SLSA — Build Provenance](https://slsa.dev/spec/v1.1/build-provenance): mô tả nguồn và quy trình tạo artifact.
-9. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/): xác minh chữ ký blob/container và danh tính signer.
+1. [Oracle JDK 25 — The `java` Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cache contents, compatibility conditions, `auto`, `record`, `create`, `on`, `off` modes, and fallback behavior.
+2. [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): cache architecture, training/assembly/production, and consistency across runs.
+3. [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simpler cache creation in Java 25.
+4. [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method profiles and the role of the training workload.
+5. [Spring Boot — AOT Cache](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html): extracted executable JARs and caching on Java 25+.
+6. [Spring Boot — AOT Cache How-to](https://docs.spring.io/spring-boot/how-to/aot-cache.html): Buildpacks and avoiding external service interactions during training.
+7. [Spring Framework — JVM AOT Cache](https://docs.spring.io/spring-framework/reference/integration/aot-cache.html): classpath, timestamps, training, and cache verification.
+8. [SLSA — Build Provenance](https://slsa.dev/spec/v1.1/build-provenance): describing artifact source and creation process.
+9. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/): verifying blob/container signatures and signer identity.
 
-> **Ghi chú hiện hành:** Bài tập trung vào AOT cache của JDK 25 và quy trình supply-chain đang được sử dụng. Không dùng hướng dẫn CDS cũ làm quy trình chính cho Java 25; Spring Boot khuyến nghị AOT cache khi runtime hỗ trợ. Hash, chữ ký, provenance, quyền file và mã hóa giải quyết các rủi ro khác nhau; cần kết hợp chúng theo threat model của hệ thống.
-
+> **Current note:** This lesson focuses on the JDK 25 AOT cache and active supply-chain practices. Do not use legacy CDS guides as the primary workflow for Java 25; Spring Boot recommends the AOT cache when the runtime supports it. Hashes, signatures, provenance, file permissions, and encryption address different risks; combine them according to your system's threat model.

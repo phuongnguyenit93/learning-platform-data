@@ -1,67 +1,67 @@
-# Kiểm chứng bytecode và đánh giá tích hợp với instrumentation hoặc thư viện bytecode
+# Verifying Bytecode and Evaluating Integration with Instrumentation or Bytecode Libraries
 
-> **Chương:** Class-File API  
-> **Module học:** `JAVA_VERSION_JAVA24` — khảo sát khả năng hữu ích của Java 24 trên JDK mới, lựa chọn API chuẩn, kiểm thử đúng đắn và nâng cấp phù hợp.  
-> **Thời điểm đối chiếu:** 29/11/2026. **Class-File API trở thành API chuẩn trong JDK 24** qua [JEP 484](https://openjdk.org/jeps/484), thuộc module `java.base`, package `java.lang.classfile`. API này tiếp tục có trong JDK 25–27. Bài sử dụng giao diện công khai hiện hành; không dùng `com.sun.tools.classfile` hoặc `jdk.internal.org.objectweb.asm` như một phụ thuộc sản phẩm.
+> **Chapter:** Class-File API  
+> **Learning Module:** `JAVA_VERSION_JAVA24` — exploring practical Java 24 capabilities on newer JDKs, choosing standard APIs, proper testing, and appropriate upgrades.  
+> **Reference Date:** 29/11/2026. **The Class-File API became a standard API in JDK 24** via [JEP 484](https://openjdk.org/jeps/484), residing in module `java.base`, package `java.lang.classfile`. This API continues to be present in JDK 25–27. This lesson uses current public interfaces; it does not use `com.sun.tools.classfile` or `jdk.internal.org.objectweb.asm` as production dependencies.
 
-## 1. Khi nào phải kiểm chứng bytecode?
+## 1. When Must Bytecode Be Verified?
 
-Một file `.class` là dữ liệu nhị phân theo đặc tả **Java Virtual Machine Specification (JVMS)**, không phải mã nguồn Java. Biên dịch bằng `javac` tạo ra bytecode; nhưng ứng dụng thực tế còn có thể nhận bytecode từ:
+A `.class` file is binary data conforming to the **Java Virtual Machine Specification (JVMS)**, not Java source code. Compiling with `javac` produces bytecode; however, real-world applications may also receive bytecode from:
 
-- Framework ORM, proxy, mocking hoặc dependency injection sinh class tại thời điểm chạy.
-- Agent quan sát (APM, tracing, coverage, profiling) chèn lời gọi vào method khi class được nạp hoặc khi nó được biến đổi lại.
-- Công cụ build tạo mã, shading, obfuscation hoặc điều chỉnh annotation và metadata.
-- Thư viện bytecode như ASM hoặc Byte Buddy thực hiện rewrite, chuyển đổi và sinh class.
-- Plugin hoặc JAR bên thứ ba được biên dịch bằng một phiên bản Java khác với runtime đang triển khai.
+- ORM, proxy, mocking, or dependency-injection frameworks generating classes at runtime.
+- Observability agents (APM, tracing, coverage, profiling) injecting calls into methods when classes are loaded or retransformed.
+- Build tools performing code generation, shading, obfuscation, or annotation/metadata adjustments.
+- Bytecode libraries such as ASM or Byte Buddy rewriting, transforming, and generating classes.
+- Third-party plugins or JARs compiled with a different Java version than the deployed runtime.
 
-Bytecode sai có thể gây `ClassFormatError`, `VerifyError` hoặc lỗi liên kết khi JVM nạp class; bytecode hợp lệ nhưng sai ý nghĩa nghiệp vụ vẫn có thể trả kết quả sai, ghi log sai hoặc gây lỗi bảo mật. Vì vậy, kiểm chứng phải gồm **nhiều tầng**, không chỉ việc gọi `parse()` hoặc `verify()`.
+Invalid bytecode can cause `ClassFormatError`, `VerifyError`, or linkage failures when the JVM loads a class; structurally valid bytecode with wrong business semantics can still return wrong results, emit wrong logs, or introduce security flaws. Therefore, verification must span **multiple layers**, not merely calling `parse()` or `verify()`.
 
-| Tầng kiểm tra | Công cụ / cơ chế | Câu hỏi được trả lời |
+| Verification Layer | Tool / Mechanism | Question Answered |
 |---|---|---|
-| **Định dạng và khả năng đọc** | `ClassFile.of().parse(bytes)` | Bytecode có cấu trúc và phiên bản được Class-File API/JDK đang chạy hỗ trợ không? |
-| **Xác minh bytecode** | `ClassFile.of().verify(bytes)` | Các ràng buộc xác minh class và mã lệnh được verifier phát hiện có thỏa không? |
-| **Kiểm tra nội dung** | `ClassModel`, `MethodModel`, `javap -c -v` | Tên class, method, opcode, descriptor, annotation, stack maps và metadata có đúng kỳ vọng không? |
-| **Khả năng nạp/liên kết** | Chạy JVM với classpath/module path và dependencies đúng | JVM đích có chấp nhận, nạp, liên kết class và giải quyết tham chiếu không? |
-| **Hành vi và tương thích** | Unit/integration tests, kiểm thử agent, benchmark | Phương thức làm đúng việc, agent không phá semantics, latency và startup còn đạt yêu cầu không? |
+| **Format and readability** | `ClassFile.of().parse(bytes)` | Are the bytecode structure and version supported by the running Class-File API/JDK? |
+| **Bytecode verification** | `ClassFile.of().verify(bytes)` | Are class and instruction verification constraints detectable by the verifier satisfied? |
+| **Content inspection** | `ClassModel`, `MethodModel`, `javap -c -v` | Do class names, methods, opcodes, descriptors, annotations, stack maps, and metadata match expectations? |
+| **Loadability / linkage** | Run JVM with actual classpath/module path and dependencies | Does the target JVM accept, load, link the class, and resolve references? |
+| **Behavior and compatibility** | Unit/integration tests, agent tests, benchmarks | Do methods behave correctly, does the agent preserve semantics, and do latency/startup stay within limits? |
 
-**Điểm phân biệt:** `ClassFile.verify(...)` trả danh sách lỗi xác minh mà nó phát hiện; danh sách rỗng **không** chứng minh mọi dependency có mặt, mọi lời gọi sẽ liên kết thành công, ứng dụng không có lỗi logic, hoặc tất cả bản JVM đều xử lý giống nhau. Ngược lại, `javap` giúp con người xem bytecode nhưng cũng **không thay** kiểm tra runtime.
+**Key distinction:** `ClassFile.verify(...)` returns a list of verification errors it detects; an empty list **does not** prove every dependency is present, every call will link successfully, the application has no logic bugs, or every JVM implementation behaves identically. Conversely, `javap` helps humans inspect bytecode but also **does not replace** runtime checks.
 
-## 2. Class-File API chuẩn từ Java 24: những đối tượng chính
+## 2. Standard Class-File API Since Java 24: Key Components
 
-Class-File API gồm các package `java.lang.classfile`, `java.lang.classfile.attribute`, `java.lang.classfile.constantpool` và `java.lang.classfile.instruction`; tất cả thuộc module chuẩn `java.base`.
+The Class-File API consists of packages `java.lang.classfile`, `java.lang.classfile.attribute`, `java.lang.classfile.constantpool`, and `java.lang.classfile.instruction`; all belong to the standard `java.base` module.
 
-| API | Vai trò | Lưu ý khi kiểm chứng |
+| API | Role | Verification Notes |
 |---|---|---|
-| `ClassFile.of()` | Tạo context xử lý class file với options mặc định. | Resolver/attribute/stack-map options cần được điều chỉnh nếu môi trường khác mặc định. |
-| `ClassFile.parse(byte[])`, `parse(Path)` | Đọc dữ liệu thành `ClassModel`. | Mô hình **lazy**: truy cập các thành phần về sau vẫn có thể ném `IllegalArgumentException`. |
-| `ClassModel` | Truy cập phiên bản, tên class, field, method và attributes. | Mô hình mô tả cấu trúc; không tương đương một `Class<?>` đã được JVM nạp. |
-| `MethodModel`, `CodeModel`, instruction interfaces | Đọc method descriptor, khối lệnh, lời gọi và truy cập field. | Cần hiểu JVMS, operand stack, local variables và label/branch targets. |
-| `ClassFile.verify(byte[]/ClassModel/Path)` | Chạy bộ kiểm tra classfile và trả `List<VerifyError>`. | Có thể cần `ClassHierarchyResolver` phù hợp; vẫn phải chạy thử trên JVM đích. |
-| `ClassFile.transformClass(...)`, `ClassTransform` | Viết một class mới từ model và phép biến đổi. | Output là mảng byte mới; không được mặc định nó giống nguyên từng byte với input. |
-| `ClassFile.StackMapsOption` | Điều chỉnh sinh/tái sử dụng thông tin stack-map frame. | Mặc định `STACK_MAPS_WHEN_REQUIRED`; thay đổi control flow cần kiểm thử verification. |
-| `ClassFile.ClassHierarchyResolverOption` | Chỉ định bộ phân giải quan hệ class khi verify/sinh stack maps. | Resolver mặc định dùng system class loader, có thể **không nhìn thấy** class của app/plugin/agent. |
+| `ClassFile.of()` | Creates a class-file processing context with default options. | Resolver/attribute/stack-map options need tuning when the environment differs from defaults. |
+| `ClassFile.parse(byte[])`, `parse(Path)` | Parses bytes into a `ClassModel`. | **Lazy** model: accessing components later can still throw `IllegalArgumentException`. |
+| `ClassModel` | Accesses version, class name, fields, methods, and attributes. | Structural description model; not equivalent to a JVM-loaded `Class<?>`. |
+| `MethodModel`, `CodeModel`, instruction interfaces | Reads method descriptors, instruction blocks, calls, and field accesses. | Requires understanding JVMS, operand stack, local variables, and label/branch targets. |
+| `ClassFile.verify(byte[]/ClassModel/Path)` | Runs the class-file checker and returns `List<VerifyError>`. | May require an appropriate `ClassHierarchyResolver`; still requires testing on the target JVM. |
+| `ClassFile.transformClass(...)`, `ClassTransform` | Emits a new class from a model and a transform. | Output is a new byte array; never assume it is byte-for-byte identical to the input. |
+| `ClassFile.StackMapsOption` | Controls generation/reuse of stack-map frame information. | Default `STACK_MAPS_WHEN_REQUIRED`; control-flow edits require verification testing. |
+| `ClassFile.ClassHierarchyResolverOption` | Specifies the class hierarchy resolver during verification/stack-map generation. | Default resolver uses the system class loader, which may **not see** app/plugin/agent classes. |
 
-Những API này không phải preview ở JDK 24. Ví dụ dùng `ClassFile.of()` và `verify()` có thể biên dịch với `javac --release 24` mà không cần `--enable-preview` hoặc module incubator.
+These APIs are not preview in JDK 24. Examples using `ClassFile.of()` and `verify()` compile with `javac --release 24` without `--enable-preview` or incubator modules.
 
-### 2.1. Nhận diện phiên bản class file
+### 2.1. Identifying Class-File Versions
 
-Thông tin phiên bản ở phần đầu class gồm `major_version` và `minor_version`. Những mốc thường gặp:
+Version fields in the class header consist of `major_version` and `minor_version`. Common milestones:
 
-| Java target | Major version | Tác động khi chạy |
+| Java Target | Major Version | Runtime Impact |
 |---|---:|---|
-| Java 21 | **65** | Runtime Java 21 đọc class tương ứng, với điều kiện không có preview incompatibility. |
-| Java 24 | **68** | Class được biên dịch cho Java 24 không chạy trực tiếp trên JVM 21. |
-| Java 25 | **69** | Class target Java 25 cần JVM hỗ trợ định dạng tương ứng. |
-| Java 26 | **70** | Cần runtime hỗ trợ target này. |
-| Java 27 | **71** | Cần runtime hỗ trợ target này. |
+| Java 21 | **65** | Java 21 runtimes read matching classes, provided there is no preview incompatibility. |
+| Java 24 | **68** | Classes compiled for Java 24 do not run directly on a Java 21 JVM. |
+| Java 25 | **69** | Java 25 target classes require a JVM supporting that format. |
+| Java 26 | **70** | Requires a runtime supporting this target. |
+| Java 27 | **71** | Requires a runtime supporting this target. |
 
-Với class sử dụng preview features, `minor_version = 65535` đánh dấu preview và gây **ràng buộc chặt với phiên bản Java tương ứng**. Class-File API chuẩn ở JDK 24 **không đồng nghĩa** mọi class được nó xử lý là class preview; chỉ dữ liệu đầu vào thực sự dùng preview mới chịu quy tắc này.
+For classes using preview features, `minor_version = 65535` marks preview and creates a **strict binding to that exact Java version**. The standard Class-File API in JDK 24 **does not imply** that classes it processes are preview classes; only inputs actually compiled with preview features follow that rule.
 
-**Không sử dụng con số major để tự quyết định rằng bytecode hoàn toàn tương thích.** Vẫn có điều kiện về API thư viện, đặc tính JVM, dynamic linkage và hành vi của các agent khác.
+**Do not rely on the major number alone to conclude bytecode is completely compatible.** Library APIs, JVM characteristics, dynamic linkage, and interactions with other agents still apply.
 
-## 3. Công cụ kiểm chứng bytecode offline: ví dụ chạy được từ JDK 24+
+## 3. Offline Bytecode Verification Tool: Runnable Example from JDK 24+
 
-Mục tiêu: đọc một file `.class` từ đĩa, chạy verifier, in tên class và danh sách method, trả mã thoát khác 0 nếu phát hiện lỗi.
+Goal: read a `.class` file from disk, run the verifier, print the class name and method list, and exit with a non-zero status code if errors are found.
 
 File `ClassAudit.java`:
 
@@ -92,7 +92,7 @@ public final class ClassAudit {
                 System.exit(1);
             }
 
-            // Việc parse/access có thể còn phát hiện lỗi do mô hình lazy.
+            // Parsing/accessing may still uncover errors due to the lazy model.
             ClassModel model = api.parse(original);
             System.out.printf("Class: %s, version=%d.%d%n",
                     model.thisClass().asSymbol().displayName(),
@@ -104,7 +104,7 @@ public final class ClassAudit {
             }
             System.out.println("Class-File API verification: PASS");
         } catch (IllegalArgumentException malformed) {
-            System.err.println("Không đọc được class file: "
+            System.err.println("Unable to read class file: "
                     + malformed.getMessage());
             System.exit(1);
         }
@@ -112,7 +112,7 @@ public final class ClassAudit {
 }
 ```
 
-File `ExampleApp.java` để kiểm chứng:
+File `ExampleApp.java` for verification:
 
 ```java
 public final class ExampleApp {
@@ -126,7 +126,7 @@ public final class ExampleApp {
 }
 ```
 
-Biên dịch và thực thi với **JDK 24 trở lên**:
+Compile and execute on **JDK 24 or newer**:
 
 ```bash
 java --version
@@ -136,7 +136,7 @@ java ClassAudit ExampleApp.class
 java ExampleApp
 ```
 
-Kết quả mẫu (thứ tự các method phụ thuộc bytecode):
+Sample output (method order depends on bytecode):
 
 ```text
 Class: ExampleApp, version=68.0
@@ -147,18 +147,18 @@ Class-File API verification: PASS
 42
 ```
 
-Chương trình đọc **file cụ thể**; đối với JAR, cần liệt kê entry, lấy nội dung đúng entry trước rồi đưa từng mảng byte vào `verify()`. Không dùng `Class.forName` để “chỉ đọc bytecode”: thao tác đó có thể dẫn tới nạp class, và trong một số trường hợp còn khởi tạo class, tạo side effect ngoài ý muốn.
+The program reads an **individual file**; for JARs, iterate entries, extract the bytes of each matching entry, and pass each byte array to `verify()`. Never use `Class.forName` "just to read bytecode": that can trigger class loading, and in some cases class initialization, causing unintended side effects.
 
-### 3.1. Nếu class file bị lỗi hoặc không được hỗ trợ
+### 3.1. If a Class File Is Corrupted or Unsupported
 
-- `parse()` có thể ném `IllegalArgumentException` khi phần đầu sai định dạng hoặc version không được hỗ trợ; do cấu trúc **lazy**, ngoại lệ cũng có thể xảy ra khi duyệt `methods()`, `fields()`, attributes hoặc bytecode.
-- `verify()` trả danh sách `VerifyError`; không thể coi nó là API duy nhất để phát hiện mọi input bất thường. Với dữ liệu không tin cậy, vẫn phải xử lý ngoại lệ phù hợp.
-- Một class file có thể được kiểm tra thành công nhưng sau đó thất bại lúc liên kết, ví dụ thiếu superclass hoặc method mà mã gọi tới. Điều đó đòi hỏi kiểm thử với đầy đủ dependency graph và JVM đích.
-- Nếu đang đọc mã do bên thứ ba cung cấp, hạn chế dung lượng file/JAR, kiểm tra entry path, không nạp bytecode không tin cậy vào JVM chính chỉ để chẩn đoán. Quét offline trong môi trường cô lập.
+- `parse()` can throw `IllegalArgumentException` when the header is malformed or the version is unsupported; due to **lazy** parsing, exceptions can also arise when traversing `methods()`, `fields()`, attributes, or bytecode.
+- `verify()` returns a list of `VerifyError`; it cannot be treated as the sole API for catching every abnormal input. With untrusted data, proper exception handling is still required.
+- A class file can pass verification yet fail later at linkage time—for example, missing a superclass or called method. This requires testing with the full dependency graph and target JVM.
+- When reading third-party code, limit file/JAR sizes, validate entry paths, and do not load untrusted bytecode into the main JVM just for diagnostics. Scan offline in an isolated environment.
 
-## 4. Dùng `javap` để đối chiếu kết quả và điều tra lỗi
+## 4. Using `javap` to Cross-Check Results and Investigate Errors
 
-`javap` là công cụ chính thức đi kèm JDK để **disassemble**, hữu ích khi so sánh code trước/sau instrumentation:
+`javap` is the official JDK **disassembler**, useful for comparing code before and after instrumentation:
 
 ```bash
 javap -c -p ExampleApp
@@ -166,22 +166,22 @@ javap -v ExampleApp.class
 javap -l ExampleApp.class
 ```
 
-| Tùy chọn | Thông tin quan sát |
+| Option | Observed Information |
 |---|---|
-| `-c` | Instruction và offset của các method có code. |
-| `-v` hoặc `-verbose` | Constant pool, version, flags, attributes, stack maps và các metadata khác. |
-| `-p` | Cả private methods/fields để thấy thành viên compiler tạo hoặc biến đổi. |
-| `-l` | Bảng số dòng nguồn và local variable nếu bytecode có thông tin debug. |
-| `-s` | Descriptor ở định dạng JVM; hữu ích khi so sánh compatibility. |
-| `--multi-release N` | Hỗ trợ chọn phần class tương ứng trong multi-release JAR khi công cụ được cấu hình đúng. |
+| `-c` | Instructions and offsets of methods with code. |
+| `-v` or `-verbose` | Constant pool, version, flags, attributes, stack maps, and other metadata. |
+| `-p` | Includes private methods/fields to view compiler-generated or transformed members. |
+| `-l` | Source line number and local variable tables if bytecode includes debug info. |
+| `-s` | Descriptors in JVM format; useful for compatibility comparisons. |
+| `--multi-release N` | Selects the corresponding class section in multi-release JARs when properly configured. |
 
-Ví dụ bytecode cho `plusOne(int)` có thể chứa các lệnh kiểu `iload_0`, `iconst_1`, `iadd`, `ireturn`. Kết quả cụ thể do compiler và phiên bản JDK quyết định; **đừng viết test phụ thuộc offset hoặc index constant pool khi không có yêu cầu đặc biệt**.
+For example, bytecode for `plusOne(int)` might contain instructions like `iload_0`, `iconst_1`, `iadd`, `ireturn`. Exact output is determined by the compiler and JDK version; **avoid writing tests that depend on exact offsets or constant-pool indices unless specifically required**.
 
-`javap` là công cụ xem và hỗ trợ phân tích, không thay thế kiểm chứng bằng `ClassFile.verify` hoặc việc JVM thực sự nạp/chạy class. Đối với multi-release JAR, xác định biến thể class mà runtime mục tiêu sẽ chọn; một lần kiểm tra bản gốc trong JAR là chưa đủ.
+`javap` is an inspection and analysis aid, not a substitute for `ClassFile.verify` or actual JVM class loading and execution. For multi-release JARs, determine which class variant the target runtime will select; checking only the base entry in the JAR is insufficient.
 
-## 5. Phép biến đổi tối thiểu và kiểm chứng lại output
+## 5. Minimal Transformation and Re-Verifying Output
 
-Ví dụ này loại bỏ **attribute `SourceFile` ở cấp class**. Đây là biến đổi metadata nhỏ, không thay method body, nên phù hợp để hiểu quy trình **parse → transform → verify → compare**. Nó chỉ là bài tập; thông tin tên file nguồn hữu ích khi chẩn đoán stack trace nên không khuyến nghị loại bỏ trong hệ thống production nếu không có nhu cầu.
+This example removes the **class-level `SourceFile` attribute**. It is a small metadata transformation that leaves method bodies intact, making it ideal for understanding the **parse → transform → verify → compare** workflow. This is purely an exercise; source filenames are valuable for diagnosing stack traces, so removing them in production without a specific requirement is not recommended.
 
 File `StripSource.java`:
 
@@ -228,7 +228,7 @@ public final class StripSource {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 StripSource.java
@@ -240,92 +240,92 @@ java ClassAudit out/ExampleApp.class
 java -cp out ExampleApp
 ```
 
-So sánh kết quả: class đã sửa không còn attribute `SourceFile`; các method và kết quả `42` vẫn hoạt động như trước. **Lưu file theo đúng đường dẫn package/tên class bên trong**, ví dụ `out/com/example/ExampleApp.class` cho class `com.example.ExampleApp`. Đổi tên file thành `ExampleAppStripped.class` mà không đổi tên class trong constant pool có thể gây lỗi khi load bằng tên mới.
+Comparing results: the modified class no longer has the `SourceFile` attribute; methods and the `42` output work just as before. **Save the file according to the internal package/class path**, e.g., `out/com/example/ExampleApp.class` for `com.example.ExampleApp`. Renaming the file to `ExampleAppStripped.class` without changing the class name in the constant pool causes errors if loaded by the new name.
 
-### 5.1. Vì sao không so sánh `byte[]` bằng `Arrays.equals`?
+### 5.1. Why Not Compare `byte[]` with `Arrays.equals`?
 
-Class-File API có thể làm khác thứ tự constant pool, viết lại attribute hoặc cập nhật các giá trị liên quan trong lần transform, tùy options và cấu trúc class. Hai class file có **cùng hành vi** không bắt buộc giống từng byte, và hai file **có cùng kích thước** cũng không chứng minh cùng hành vi.
+The Class-File API may reorder the constant pool, rewrite attributes, or update related values during transformation depending on options and class structure. Two class files with **identical behavior** do not have to be byte-for-byte identical, and two files **of identical size** do not prove identical behavior.
 
-Đối với biến đổi dự kiến giữ nguyên logic, nên so:
+For transformations intended to preserve logic, compare:
 
-1. Tên class, superclass, interfaces, method descriptors, flags và annotations mà ứng dụng/phản chiếu phụ thuộc.
-2. Các instruction trong method liên quan; trạng thái stack maps/handlers/branch targets.
-3. Kết quả `ClassFile.verify`, kết quả load JVM, unit/integration tests.
-4. Hành vi khi chạy cùng classpath, module path, class loader, security context và agent khác.
+1. Class name, superclass, interfaces, method descriptors, flags, and annotations relied upon by the app or reflection.
+2. Instructions in affected methods; state of stack maps, handlers, and branch targets.
+3. Results of `ClassFile.verify`, JVM loading, and unit/integration tests.
+4. Runtime behavior with actual classpath, module path, class loader, security context, and other agents.
 
-Một vòng `ClassTransform.ACCEPT_ALL` có thể dùng làm baseline “đọc rồi viết lại” để đo sai khác định dạng, nhưng **không** tự chứng minh tương đương byte hoặc semantic trong mọi trường hợp.
+A `ClassTransform.ACCEPT_ALL` round-trip can serve as a "read-then-rewrite" baseline to measure format diffs, but **does not** automatically prove byte or semantic equivalence in every case.
 
-## 6. Stack maps, hierarchy resolver và attributes: nơi dễ sai nhất
+## 6. Stack Maps, Hierarchy Resolvers, and Attributes: Where Mistakes Happen Most
 
-### 6.1. StackMapTable và luồng điều khiển
+### 6.1. StackMapTable and Control Flow
 
-JVM sử dụng các stack-map frames để xác minh kiểu ở các điểm liên quan trong bytecode. Khi chèn một nhánh, sửa handler, đổi thứ tự lời gọi hay thay đổi luồng điều khiển, thông tin frame cũ có thể không còn hợp lệ.
+The JVM uses stack-map frames to verify types at key bytecode locations. Inserting a branch, editing handlers, reordering calls, or changing control flow can invalidate old frame info.
 
-Class-File API cung cấp `ClassFile.StackMapsOption`:
+The Class-File API provides `ClassFile.StackMapsOption`:
 
-| Tùy chọn | Hành vi | Khuyến nghị |
+| Option | Behavior | Recommendation |
 |---|---|---|
-| `STACK_MAPS_WHEN_REQUIRED` (**mặc định**) | Tái sử dụng frames cũ khi tương thích, hoặc sinh lại khi cần. | Khởi đầu ở đây cho phần lớn phép biến đổi. |
-| `GENERATE_STACK_MAPS` | Buộc sinh lại stack maps. | Hữu ích khi muốn kiểm tra khả năng tái sinh sau thay đổi control flow; cần resolver hợp lệ. |
-| `DROP_STACK_MAPS` | Không tự sinh stack maps. | Chỉ dùng nếu có kế hoạch cung cấp thông tin đúng; code có branch/handler có thể không qua verification nếu thiếu frame cần thiết. |
+| `STACK_MAPS_WHEN_REQUIRED` (**default**) | Reuses old frames when compatible, or regenerates when needed. | Start here for most transformations. |
+| `GENERATE_STACK_MAPS` | Forces regeneration of stack maps. | Useful to verify regenerability after control-flow changes; requires a valid resolver. |
+| `DROP_STACK_MAPS` | Does not automatically generate stack maps. | Use only if planning to supply valid info manually; code with branches/handlers may fail verification without required frames. |
 
-API cũng có lựa chọn xử lý dead code, dead labels và short jumps. Không bật cờ “bỏ stack maps” để né lỗi verifier; phải sửa bytecode hoặc cấu hình resolver đúng. Việc sinh stack maps có thể thất bại do dead code, cấu trúc cũ hoặc không xác định được quan hệ kế thừa, ngay cả khi format ban đầu parse được.
+The API also offers options for dead code, dead labels, and short jumps. Never enable "drop stack maps" to dodge verifier errors; fix the bytecode or configure the resolver properly. Stack map generation can fail due to dead code, legacy constructs, or unresolvable inheritance hierarchies even when the initial format parsed cleanly.
 
-### 6.2. Resolver mặc định không đủ cho nhiều hệ thống agent
+### 6.2. The Default Resolver Is Insufficient for Many Agent Environments
 
-`ClassFile.ClassHierarchyResolverOption` cho phép cấu hình `ClassHierarchyResolver` tùy chỉnh khi tạo stack maps hoặc verify. Javadoc cảnh báo resolver mặc định dùng **core reflection thông qua system class loader** để tìm class theo tên. Điều này có thể không phù hợp với:
+`ClassFile.ClassHierarchyResolverOption` configures a custom `ClassHierarchyResolver` when generating stack maps or verifying. The Javadoc warns that the default resolver uses **core reflection via the system class loader** to look up classes by name. This may be unsuitable for:
 
-- Ứng dụng dùng custom class loader (plugin container, application server, OSGi).
-- Module path có class không nằm trên system class loader.
-- Agent đang transform class trong lúc load, nơi việc cố resolve class đích có thể tạo vòng phụ thuộc hoặc `LinkageError`.
-- Công cụ offline phân tích bytecode không muốn **thực thi/nạp** class chỉ để biết quan hệ kiểu.
+- Applications using custom class loaders (plugin containers, application servers, OSGi).
+- Module paths containing classes not on the system class loader.
+- Agents transforming classes during loading, where attempting to resolve target classes can trigger circularity or `LinkageError`.
+- Offline bytecode analysis tools that want to avoid **executing/loading** classes just to learn type relationships.
 
-Khi cần dựng frames cho những lớp này, cung cấp resolver nhìn thấy đúng quan hệ class/superclass/interfaces theo dữ liệu metadata mà công cụ kiểm soát, đồng thời bảo vệ khỏi truy cập ngoài ý muốn. **Không mặc định rằng `verify(bytes)` hoặc transform với default options phù hợp mọi environment.**
+When generating frames for such classes, provide a resolver that sees accurate class/superclass/interface relations from tool-controlled metadata while guarding against unintended loading. **Do not assume `verify(bytes)` or transforming with default options suits every environment.**
 
-### 6.3. Attributes và dữ liệu không biết rõ ý nghĩa
+### 6.3. Attributes and Unfamiliar Metadata
 
-`ClassFile.AttributesProcessingOption` mặc định `PASS_ALL_ATTRIBUTES` để giữ nguyên attributes khi transform. Tuy nhiên, một số attributes có tham chiếu tới chỉ số/offset/thứ tự có thể đã thay đổi mà API không thể kiểm chứng tính nhất quán. JDK cho phép tùy chọn loại bỏ những attribute không rõ/không ổn định:
+`ClassFile.AttributesProcessingOption` defaults to `PASS_ALL_ATTRIBUTES` to preserve attributes during transformation. However, some attributes reference indices/offsets/ordinals that may have shifted without the API being able to verify consistency. The JDK provides options to drop unknown/unstable attributes:
 
-- `DROP_UNKNOWN_ATTRIBUTES`: bỏ attributes được đánh dấu là có quan hệ dữ liệu chưa biết.
-- `DROP_UNSTABLE_ATTRIBUTES`: bỏ nhóm attribute không thể bảo đảm ổn định khi transform.
+- `DROP_UNKNOWN_ATTRIBUTES`: drops attributes marked as having unknown data dependencies.
+- `DROP_UNSTABLE_ATTRIBUTES`: drops attributes whose stability cannot be guaranteed across transforms.
 
-Tắt/loại bỏ metadata không phải giải pháp vô hại: framework có thể dựa vào annotations, thông tin debug, nestmates, records, module attributes hoặc metadata bổ sung. Nếu package chứa custom attributes, cần đánh giá `AttributeMapper` và chính sách bảo toàn; nhiều công cụ bytecode ngoài JDK có quy ước metadata riêng.
+Disabling/stripping metadata is not harmless: frameworks may rely on annotations, debug info, nestmates, records, module attributes, or extra metadata. If packages contain custom attributes, evaluate `AttributeMapper` and retention policies; many external bytecode tools maintain their own metadata conventions.
 
-## 7. Instrumentation thực sự hoạt động ở tầng nào?
+## 7. At Which Layer Does Instrumentation Actually Operate?
 
-Class-File API **đọc/viết bytecode**. Nó **không tự cài agent vào JVM**, không tự yêu cầu retransformation và không cấp thêm quyền truy cập class loader. Tầng phối hợp với runtime là **Java Instrumentation API** của module `java.instrument`.
+The Class-File API **reads and writes bytecode**. It **does not install an agent into the JVM**, request retransformation, or grant extra class-loader access. The runtime coordination layer is the **Java Instrumentation API** in module `java.instrument`.
 
-Luồng xử lý thông thường:
+Typical processing flow:
 
 ```mermaid
 flowchart TD
-  A["JVM chuẩn bị định nghĩa class"] --> B["ClassFileTransformer.transform(...)"]
-  B --> C{"Có biến đổi?"}
-  C -->|"Không"| D["Trả null: giữ bytes hiện tại"]
-  C -->|"Có"| E["Class-File API parse / transform"]
-  E --> F["Trả byte[] mới"]
-  D --> G["Transformer tiếp theo (nếu có)"]
+  A["JVM prepares to define a class"] --> B["ClassFileTransformer.transform(...)"]
+  B --> C{"Transform?"}
+  C -->|"No"| D["Return null: keep current bytes"]
+  C -->|"Yes"| E["Class-File API parse / transform"]
+  E --> F["Return new byte[]"]
+  D --> G["Next transformer (if any)"]
   F --> G
-  G --> H["JVM kiểm tra, link và định nghĩa class"]
-  H --> I["Ứng dụng chạy và kiểm thử hành vi"]
+  G --> H["JVM verifies, links, and defines class"]
+  H --> I["Application runs and tests behavior"]
 ```
 
-Java agent nhận `Instrumentation` qua `premain(...)` khi khởi động JVM với `-javaagent:...`; một số JVM còn hỗ trợ `agentmain(...)` khi gắn agent vào tiến trình đang chạy. Vì chính sách dynamic agent loading có thể thay đổi theo JDK, nên **ưu tiên startup agent rõ ràng** trong môi trường production và kiểm tra chính sách vendor/runtime cho dynamic attach.
+A Java agent receives `Instrumentation` via `premain(...)` when the JVM starts with `-javaagent:...`; some JVMs also support `agentmain(...)` when attaching to a running process. Because dynamic agent-loading policies may evolve across JDKs, **prefer explicit startup agents** in production and check vendor/runtime policies for dynamic attach.
 
-### 7.1. Những quy tắc của `ClassFileTransformer` không được vi phạm
+### 7.1. Non-Negotiable Rules of `ClassFileTransformer`
 
-| Quy tắc | Hệ quả kỹ thuật |
+| Rule | Technical Consequence |
 |---|---|
-| `classfileBuffer` là đầu vào và **không được sửa tại chỗ**. | Trả `byte[]` mới nếu biến đổi; trả `null` khi không sửa. |
-| Callback chạy **trước khi JVM verify/define class**. | Một output sai có thể làm class load thất bại; cần kiểm thử offline và integration. |
-| `className` dùng **internal form**, ví dụ `com/example/Service`. | Không dùng dấu chấm như `com.example.Service` để so khớp nếu không chuyển đổi. |
-| `loader` hoặc `className` có thể là `null` trong một số tình huống. | Kiểm tra null và tránh gọi loading phản chiếu vô ý. |
-| Nhiều transformer được **chaining** theo thứ tự quy định. | Mỗi transformer có thể nhận bytes đã được transformer trước sửa, không nhất thiết là bytes từ JAR gốc. |
-| Khi callback ném exception, JVM thường tiếp tục với bytecode hiện có như trường hợp trả `null`. | Không xem việc ném exception là cơ chế chắc chắn chặn class xấu; dùng log/test/chính sách riêng. |
-| Retransform/redefine có giới hạn về thay đổi cấu trúc class. | Không mặc định có thể thêm/xóa method, field, đổi superclass hoặc chữ ký trên class đã load. |
-| Không nên instrument các class mà chính transformer phải load để hoạt động. | Có nguy cơ class circularity, `LinkageError`, deadlock hoặc recursion. |
+| `classfileBuffer` is input and **must not be modified in place**. | Return a new `byte[]` if transforming; return `null` when making no changes. |
+| Callback runs **before the JVM verifies/defines the class**. | Invalid output can cause class loading to fail; offline and integration tests are essential. |
+| `className` uses **internal form**, e.g., `com/example/Service`. | Do not match against dotted names like `com.example.Service` without converting. |
+| `loader` or `className` may be `null` in certain cases. | Check for null and avoid unintended reflective class loading. |
+| Multiple transformers are **chained** in a defined order. | Each transformer may receive bytes already modified by an earlier transformer, not necessarily original JAR bytes. |
+| If the callback throws an exception, the JVM normally proceeds with existing bytecode as if `null` were returned. | Do not treat throwing an exception as a reliable gate to block bad classes; use logging/tests/explicit policies. |
+| Retransform/redefine restricts structural class changes. | Generally cannot add/remove methods, fields, or change superclass/signatures on already-loaded classes. |
+| Avoid instrumenting classes that the transformer itself must load to run. | Risks class circularity, `LinkageError`, deadlock, or infinite recursion. |
 
-### 7.2. Ví dụ agent chỉ thay đổi attribute, không sửa method body
+### 7.2. Example Agent Modifying Only an Attribute, Not Method Bodies
 
 File `SourceStripAgent.java`:
 
@@ -349,7 +349,7 @@ public final class SourceStripAgent {
                     ProtectionDomain domain,
                     byte[] classfileBuffer) {
 
-                // Thí nghiệm chỉ ảnh hưởng đúng class của ví dụ.
+                // Experiment affects only the example's target class.
                 if (!"ExampleApp".equals(className)
                         || classBeingRedefined != null) {
                     return null;
@@ -364,7 +364,7 @@ public final class SourceStripAgent {
                                     e -> e instanceof SourceFileAttribute)
                     );
                 } catch (RuntimeException failure) {
-                    System.err.println("Transform thất bại: " + failure);
+                    System.err.println("Transform failed: " + failure);
                     return null;
                 }
             }
@@ -373,9 +373,9 @@ public final class SourceStripAgent {
 }
 ```
 
-Agent trên bỏ attribute `SourceFile` của class `ExampleApp` **trong quá trình load**, chỉ nhằm quan sát việc hook hoạt động. Nó trả `null` cho các class khác và cho redefinition/retransformation. Mã sản xuất cần bổ sung telemetry, xử lý lỗi, chọn class đúng package/module/loader, chính sách rủi ro và kiểm thử bytecode **trước khi phát hành agent**.
+This agent strips the `SourceFile` attribute from `ExampleApp` **during loading**, solely to observe the hook working. It returns `null` for other classes and for redefinition/retransformation. Production code needs telemetry, error handling, accurate package/module/loader filtering, risk policies, and bytecode verification **before releasing the agent**.
 
-Để chạy ví dụ, chuẩn bị file `agent.mf` với nội dung (dòng trống cuối file là cần thiết cho manifest):
+To run the example, prepare `agent.mf` with the following contents (the trailing blank line is required for manifests):
 
 ```text
 Manifest-Version: 1.0
@@ -383,7 +383,7 @@ Premain-Class: SourceStripAgent
 
 ```
 
-Biên dịch trên JDK 24+; đóng gói tất cả class vào một agent JAR cho **bài thử nghiệm**:
+Compile on JDK 24+; package all classes into an agent JAR for this **experiment**:
 
 ```bash
 javac --release 24 -d classes SourceStripAgent.java ExampleApp.java
@@ -391,183 +391,183 @@ jar --create --file source-agent.jar --manifest agent.mf -C classes .
 java -javaagent:source-agent.jar -cp classes ExampleApp
 ```
 
-Kết quả ứng dụng vẫn là `42`. Sản phẩm thực tế nên **đóng gói agent riêng** với đúng các dependency cần thiết, tránh đưa class ứng dụng vào JAR agent nếu không có lý do. Kiểm tra manifest, quyền truy cập module, phiên bản bytecode, việc tìm agent class và khả năng nạp các thư viện phụ trợ trên class loader thích hợp.
+The application still prints `42`. Real products should **package the agent separately** with only its required dependencies, avoiding bundling application classes inside the agent JAR without reason. Check manifest entries, module access permissions, bytecode versions, agent class resolution, and loading of helper libraries on the appropriate class loader.
 
-**Vì sao ví dụ agent không gọi `verify()` trong callback?** Ở môi trường agent, resolver mặc định có thể cố nạp class qua system class loader, gây lỗi hoặc vòng nạp. Kiểm chứng bytecode phải có trong **CI/offline**; nếu quyết định kiểm chứng ngay trong transformer, dùng resolver không gây class loading ngoài ý muốn và chỉ làm công việc đã được đánh giá về latency. JVM còn thực hiện bước kiểm tra khi thực sự định nghĩa class.
+**Why doesn't the agent example call `verify()` inside the callback?** In an agent environment, the default resolver may attempt to load classes via the system class loader, causing errors or loading cycles. Bytecode verification belongs in **CI/offline** checks; if verifying inside a transformer, use a resolver that avoids unwanted class loading and perform only latency-evaluated checks. The JVM also performs verification when actually defining the class.
 
-## 8. Retransformation, redefinition và tính hợp lệ của class đang chạy
+## 8. Retransformation, Redefinition, and Validity of Live Classes
 
-Đối với một class đã được load, `Instrumentation.retransformClasses(...)` yêu cầu JVM chạy lại pipeline transformer; `Instrumentation.redefineClasses(...)` cung cấp definitions mới cho một tập class. Cần kiểm tra:
+For an already-loaded class, `Instrumentation.retransformClasses(...)` asks the JVM to re-run the transformer pipeline; `Instrumentation.redefineClasses(...)` supplies new definitions for a set of classes. You must check:
 
-- `instrumentation.isRetransformClassesSupported()` và khả năng trong manifest agent (ví dụ `Can-Retransform-Classes: true`) trước khi dùng retransform.
-- `instrumentation.isModifiableClass(targetClass)` trước khi yêu cầu thay đổi class cụ thể.
-- Phần nào được phép sửa trên loaded class theo đặc tả instrumentation và JVM/vendor thực tế; đặc biệt **hạn chế thay đổi cấu trúc** như thêm/xóa field, method hoặc đổi superclass.
-- Sự khác nhau giữa bytecode gốc, bytecode đã qua các transformer không hỗ trợ retransform và bytecode hiện hành; không mặc định mỗi lần callback nhận bytes từ file JAR nguyên gốc.
-- Chính sách xử lý lỗi khi một class đã được instrument bởi agent khác, hoặc khi agent mới được gắn vào quá trình chạy.
+- `instrumentation.isRetransformClassesSupported()` and agent manifest capabilities (e.g., `Can-Retransform-Classes: true`) before using retransformation.
+- `instrumentation.isModifiableClass(targetClass)` before requesting changes to a specific class.
+- What modifications are allowed on loaded classes per the instrumentation spec and actual JVM/vendor; notably, **structural changes are restricted**, such as adding/removing fields or methods, or changing the superclass.
+- Differences between original bytecode, bytecode from non-retransform-capable transformers, and current bytecode; do not assume every callback receives raw bytes from the original JAR.
+- Error-handling policy when a class has already been instrumented by another agent, or when a new agent attaches to a running process.
 
-Nếu cần sinh thêm field hoặc method, nhiều trường hợp phải xử lý **trước khi class được định nghĩa**, hoặc thiết kế cơ chế phụ trợ riêng, thay vì cố retransform một class đã load. Trên JVM đang vận hành, không kiểm thử redefinition bằng cách “thử đại” ngoài môi trường có thể phục hồi.
+When adding new fields or methods is required, it often must happen **before the class is defined**, or through separate auxiliary mechanisms, rather than trying to retransform a loaded class. Never test redefinition casually on a live production JVM outside recoverable environments.
 
-### 8.1. Một công cụ tốt phải tránh biến đổi lặp không kiểm soát
+### 8.1. A Good Tool Must Avoid Uncontrolled Repeated Transformations
 
-Ví dụ một transformer chèn lời gọi log vào đầu method mỗi lần được chạy: nếu sau đó một agent khác lại yêu cầu retransformation, logic của công cụ phải phân biệt class gốc và kết quả đã instrument, tránh thêm 2, 3, 4 lời gọi log không chủ ý. Có thể dùng dấu nhận diện/version riêng trong metadata hoặc kiểm tra mẫu instruction đã có, nhưng phải bảo đảm metadata đó không bị bỏ khi biến đổi tiếp.
+Suppose a transformer inserts a logging call at the start of a method every time it runs: if another agent later triggers retransformation, the tool's logic must distinguish original classes from already-instrumented ones to avoid inadvertently inserting 2, 3, or 4 duplicate log calls. You can use a custom marker/version in metadata or check for an existing instruction pattern, while ensuring that metadata is not stripped by subsequent transforms.
 
-Tính **idempotent** cần kiểm thử trên các sự kiện load, redefine, retransform; kiểm thử được với một agent không chứng minh pipeline an toàn khi nhiều agent cùng xử lý.
+**Idempotency** must be tested across load, redefine, and retransform events; passing tests with a single agent does not prove a pipeline is safe when multiple agents operate together.
 
-## 9. So sánh Class-File API với ASM và Byte Buddy
+## 9. Comparing the Class-File API with ASM and Byte Buddy
 
-Không cần thay mọi thư viện bytecode đang hoạt động chỉ vì JDK có API chuẩn. Lựa chọn dựa trên baseline Java, mục tiêu công cụ và độ sâu biến đổi.
+There is no need to replace every working bytecode library merely because the JDK now offers a standard API. Choose based on Java baseline, tool goals, and transformation depth.
 
-| Tiêu chí | Class-File API của JDK 24+ | ASM | Byte Buddy |
+| Criterion | JDK 24+ Class-File API | ASM | Byte Buddy |
 |---|---|---|---|
-| Phạm vi chính | Parse, sinh, transform class file qua API công khai của JDK. | Thao tác classfile ở mức instruction/visitor/tree; linh hoạt cho transform sâu. | Tạo proxy/agent và instrumentation ở mức trừu tượng cao; che bớt chi tiết bytecode. |
-| Dependency thêm | Không cần thư viện bytecode ngoài nếu runtime và compiler là JDK 24+. | Cần artifact ASM có phiên bản hỗ trợ class version mục tiêu. | Cần artifact Byte Buddy/Byte Buddy Agent và dependency tương ứng. |
-| Baseline hỗ trợ JDK cũ hơn 24 | **Không chạy trực tiếp** trên JDK 17/21 vì package Class-File API chưa có. | Phù hợp khi cần hỗ trợ nhiều baseline tùy phiên bản ASM chọn. | Phù hợp với agent/framework nhiều baseline nếu dùng bản tương thích với JVM mục tiêu. |
-| Tích hợp `java.lang.instrument` | Tự viết `ClassFileTransformer` và nối Class-File API vào callback. | Tự nối ASM vào transformer hoặc dùng framework có sẵn. | Có hạ tầng agent, matchers, advice, redefinition/retransformation ở mức cao hơn. |
-| Kiểm soát chi tiết | Có model/instruction/transform, quản lý stack maps/attributes theo options. | Rất chi tiết, nên hiểu stack maps, labels, visitors và frame computation. | Nhanh hơn cho các trường hợp như thêm advice, intercept method, tùy khả năng framework. |
-| Rủi ro tích hợp | Phụ thuộc Java 24+ và class loader/hierarchy resolver; version JDK chi phối API. | Phiên bản ASM phải hiểu class-file major và attributes của JDK mới. | Phiên bản Byte Buddy và các thư viện bên dưới phải hỗ trợ JDK, JVM vendor và mô hình agent. |
-| Lựa chọn phù hợp | Tool nội bộ xây trên JDK 25/27, công cụ kiểm toán class, transform đơn giản có thể kiểm chứng. | Tool cần thao tác instruction phức tạp hoặc cần biên dịch/chạy trên JDK cũ. | Agent/APM, mocking, proxy hoặc framework cần triển khai instrumentation nhanh và bảo trì lâu dài. |
+| Primary scope | Parse, generate, and transform class files via the JDK's public API. | Manipulate class files at instruction/visitor/tree level; flexible for deep transforms. | Create proxies/agents and high-level instrumentation; abstracts away bytecode details. |
+| Extra dependencies | No external bytecode library needed if runtime and compiler are JDK 24+. | Requires an ASM artifact version supporting the target class version. | Requires Byte Buddy / Byte Buddy Agent artifacts and their dependencies. |
+| Baseline support older than JDK 24 | **Does not run directly** on JDK 17/21 because Class-File API packages do not exist. | Suitable when supporting multiple baselines depending on chosen ASM version. | Suitable for multi-baseline agents/frameworks when using a version compatible with target JVMs. |
+| `java.lang.instrument` integration | Write `ClassFileTransformer` manually and connect Class-File API inside callback. | Wire ASM into transformer manually or via existing framework. | Provides higher-level agent infrastructure, matchers, advice, and redefinition/retransformation. |
+| Fine-grained control | Provides models/instructions/transforms; manages stack maps/attributes via options. | Very granular; requires understanding stack maps, labels, visitors, and frame computation. | Faster for common patterns like adding advice or intercepting methods, within framework capabilities. |
+| Integration risks | Requires Java 24+ and proper class loader/hierarchy resolver; JDK version governs API. | ASM version must understand major versions and attributes of newer JDKs. | Byte Buddy and underlying libraries must support the JDK, JVM vendor, and agent model. |
+| Good fit for | New internal tools on JDK 25/27, class audit tools, straightforward verifiable transforms. | Tools needing complex instruction rewriting or compiling/running on older JDKs. | Agents/APMs, mocking, proxies, or frameworks needing rapid instrumentation and long-term maintenance. |
 
-**Khuyến nghị triển khai:**
+**Implementation recommendations:**
 
-- Với công cụ **mới** chỉ chạy trên JDK 24+ và không cần abstraction của framework: thử Class-File API trước. API này đã chuẩn, có sẵn trong `java.base` và phát triển cùng định dạng classfile.
-- Với sản phẩm còn phải chạy trên **JDK 17/21**: không phụ thuộc trực tiếp `java.lang.classfile` trong đường chạy chung; tiếp tục dùng thư viện hỗ trợ baseline đó hoặc phân tách module chạy trên JDK mới.
-- Với hệ thống đang dùng **ASM/Byte Buddy ổn định**: ưu tiên nâng phiên bản thư viện tương thích và chạy regression tests trước khi cân nhắc chuyển toàn bộ. Có thể dùng Class-File API để **kiểm toán output** ngay cả khi thư viện khác tạo bytecode.
-- Nếu cần phối hợp nhiều công cụ, có thể trao đổi thông qua **byte[] class file**: thư viện A biến đổi, Class-File API xác minh, agent trả bytes cho JVM. Không mặc định mô hình nội bộ của ASM, Byte Buddy và Class-File API tương thích trực tiếp.
+- For **new** tools running strictly on JDK 24+ that do not need framework abstractions: try the Class-File API first. It is standardized, built into `java.base`, and evolves alongside the class-file format.
+- For products still required to run on **JDK 17/21**: do not directly depend on `java.lang.classfile` on the shared execution path; continue using libraries supporting those baselines or isolate a module running on newer JDKs.
+- For systems already using **ASM/Byte Buddy stably**: prioritize upgrading to compatible library versions and running regression tests before considering a full migration. You can still use the Class-File API to **audit outputs** even when another library generates the bytecode.
+- When combining multiple tools, exchange **`byte[]` class-file bytes**: Library A transforms, Class-File API verifies, agent returns bytes to the JVM. Do not assume internal models of ASM, Byte Buddy, and the Class-File API interoperate directly.
 
-Không tự động tải API JDK 24 từ module nội bộ để “backport” sang JDK 17: đó không phải hợp đồng hỗ trợ của JDK. Tương tự, đừng dựa vào bản ASM đóng gói trong `jdk.internal.org.objectweb.asm`; đó là package nội bộ, không có cam kết tương thích công khai.
+Never attempt to extract JDK 24 APIs from internal modules to "backport" them to JDK 17: that is not a supported JDK contract. Similarly, do not rely on the ASM shaded inside `jdk.internal.org.objectweb.asm`; that is an internal package with no public compatibility guarantee.
 
-### 9.1. Kiểm tra tương thích bản JDK và thư viện
+### 9.1. Checking JDK and Library Compatibility
 
-Khi nâng lên Java 27, kiểm tra release notes của ASM/Byte Buddy đang dùng để biết có hỗ trợ classfile major version 71, constructor bytecode, type annotations, records/sealed classes, stack maps và các thuộc tính mới. Không mặc định “library chạy được trên JVM 27” đồng nghĩa “library đọc/sửa được mọi class đã biên dịch cho Java 27”.
+When upgrading to Java 27, check the release notes of your ASM/Byte Buddy version to verify support for class-file major version 71, constructor bytecode, type annotations, records/sealed classes, stack maps, and new attributes. Do not assume "library runs on JVM 27" means "library can read/modify every class compiled for Java 27."
 
-Các dự án Byte Buddy/ASM có thể tích hợp bridge tới Class-File API; nếu muốn dùng bridge, kiểm tra **chính xác phiên bản bridge và phạm vi JDK được hỗ trợ** trong release notes. Việc bridge tồn tại không tự chứng minh phép rewrite giữ nguyên semantics ở mọi dạng bytecode.
+Byte Buddy/ASM projects may provide bridges to the Class-File API; if using a bridge, check the **exact bridge version and supported JDK range** in the release notes. The existence of a bridge does not automatically guarantee semantics-preserving rewrites for all bytecode shapes.
 
-## 10. Kiểm chứng bytecode trong CI: quy trình nhiều tầng
+## 10. Bytecode Verification in CI: A Multi-Layer Pipeline
 
-### 10.1. Quy trình đề xuất cho công cụ build hoặc agent
+### 10.1. Recommended Workflow for Build Tools or Agents
 
 ```mermaid
 flowchart TD
-  A["Biên dịch bằng --release mục tiêu"] --> B["Lấy .class/JAR trước biến đổi"]
-  B --> C["Phân tích model + ClassFile.verify"]
-  C --> D{"Không có lỗi?"}
-  D -->|"Không"| X["Fail build, lưu diagnostics"]
-  D -->|"Có"| E["Transform offline"]
-  E --> F["Verify output + so sánh invariants"]
+  A["Compile with target --release"] --> B["Collect pre-transform .class/JAR"]
+  B --> C["Analyze model + ClassFile.verify"]
+  C --> D{"No errors?"}
+  D -->|"No"| X["Fail build, save diagnostics"]
+  D -->|"Yes"| E["Transform offline"]
+  E --> F["Verify output + check invariants"]
   F --> G{"Pass?"}
-  G -->|"Không"| X
-  G -->|"Có"| H["Load và chạy trên JVM đích"]
-  H --> I["Tests với agent + thư viện khác"]
-  I --> J["Đo hiệu năng, xác nhận rollback"]
+  G -->|"No"| X
+  G -->|"Yes"| H["Load and run on target JVM"]
+  H --> I["Tests with agent + other libraries"]
+  I --> J["Measure performance, confirm rollback"]
 ```
 
-| Bước | Kiểm thử cụ thể | Bằng chứng cần lưu |
+| Step | Specific Checks | Evidence to Retain |
 |---|---|---|
-| **1. Baseline** | `java --version`, `javac --version`, `javac --release N`; xác định runtime/vendor. | Version, classfile major, danh sách dependency/agent. |
-| **2. Định dạng** | Parse toàn bộ các class được chọn; xử lý lỗi lazy parsing và class version. | Tên class, phiên bản, ngoại lệ/số file bị lỗi. |
-| **3. Verifier** | Gọi `ClassFile.verify` với hierarchy resolver phù hợp. | Danh sách `VerifyError`, tên class/method, thông tin chẩn đoán. |
-| **4. Kết quả transform** | So sánh cấu trúc, descriptors, fields, flags, annotations, instruction patterns, stack maps. | Báo cáo diff về semantic/metadata, thông tin lý do thay đổi. |
-| **5. JVM thật** | Nạp và thực thi class trên mỗi runtime được hỗ trợ. | Kết quả test và lỗi `VerifyError`/`LinkageError`/`NoSuchMethodError`/... |
-| **6. Agent** | Test startup `-javaagent`, classloader, module path, nhiều agent và retransform nếu hỗ trợ. | Logs, class count, đường load, lỗi agent, kết quả sau instrument. |
-| **7. Độ bền** | Benchmark throughput, cold start, heap, p95/p99, áp lực nạp class đồng thời. | Số đo trước/sau, giới hạn chấp nhận, kế hoạch rollback. |
-| **8. Đóng gói** | Kiểm tra manifest, classpath/module path, shaded JAR, multi-release JAR, `jlink` runtime image. | Artifact đúng của môi trường triển khai, danh sách module đi kèm. |
+| **1. Baseline** | `java --version`, `javac --version`, `javac --release N`; identify runtime/vendor. | Version, class-file major, dependency/agent list. |
+| **2. Format** | Parse all selected classes; handle lazy-parsing and class-version errors. | Class names, versions, exceptions/failing file counts. |
+| **3. Verifier** | Run `ClassFile.verify` with an appropriate hierarchy resolver. | List of `VerifyError`s, class/method names, diagnostic info. |
+| **4. Transform output** | Compare structure, descriptors, fields, flags, annotations, instruction patterns, stack maps. | Semantic/metadata diff report, rationale for changes. |
+| **5. Real JVM** | Load and execute classes on every supported runtime. | Test outcomes and any `VerifyError`/`LinkageError`/`NoSuchMethodError`/... |
+| **6. Agent** | Test startup `-javaagent`, classloaders, module path, multiple agents, and retransformation if supported. | Logs, class counts, load paths, agent errors, post-instrumentation results. |
+| **7. Resilience** | Benchmark throughput, cold start, heap, p95/p99, concurrent class-loading pressure. | Before/after metrics, acceptance thresholds, rollback plan. |
+| **8. Packaging** | Inspect manifest, classpath/module path, shaded JARs, multi-release JARs, `jlink` runtime images. | Exact deployment-environment artifact, included module list. |
 
-### 10.2. Đừng biến verification thành bước thay thế kiểm thử sản phẩm
+### 10.2. Do Not Substitute Verification for Product Testing
 
-Một agent thêm lời gọi `Metrics.increment()` vào mọi phương thức có thể tạo bytecode hoàn toàn hợp lệ mà vẫn:
+An agent adding `Metrics.increment()` to every method can produce completely valid bytecode and still:
 
-- Gây recursion nếu instrument luôn chính `Metrics.increment()`.
-- Thay đổi thứ tự exception/side effects hoặc làm lộ dữ liệu trong telemetry.
-- Tăng độ trễ do thao tác I/O/logging ở các hot paths.
-- Khiến class loader cần nạp một dependency chưa có trong module graph.
-- Làm lệch cache AOT/class data sharing hoặc tăng startup cost trong môi trường JVM cụ thể.
-- Tạo xung đột với agent khác chèn advice vào cùng method.
+- Cause recursion if `Metrics.increment()` itself gets instrumented.
+- Alter exception ordering/side effects or leak sensitive data in telemetry.
+- Increase latency due to I/O/logging on hot paths.
+- Force a class loader to load a dependency missing from the module graph.
+- Invalidate AOT/class-data-sharing caches or raise startup costs in specific JVM environments.
+- Conflict with another agent injecting advice into the same method.
 
-Do đó, sau khi verifier báo PASS, vẫn cần test hành vi, benchmark và kiểm thử tương thích khi kết hợp virtual threads, AOT, observability hoặc các thư viện bảo mật.
+Hence, even after the verifier reports PASS, behavioral tests, benchmarks, and compatibility tests alongside virtual threads, AOT, observability, or security libraries remain necessary.
 
-## 11. Cách dùng an toàn khi phân tích classfile không tin cậy
+## 11. Safe Practices When Analyzing Untrusted Class Files
 
-- Chỉ đọc JAR/classfile từ nguồn được phép và kiểm tra integrity/signature nếu quy trình phân phối yêu cầu; kiểm tra version, kích thước và số lượng entry trước khi giải nén.
-- Không nạp một `Class<?>` chỉ để lấy tên/method nếu mục tiêu là đọc metadata tĩnh. Dùng `ClassFile.parse` và `ClassModel`; việc nạp code không tin cậy cần môi trường cô lập.
-- Giới hạn tổng dung lượng đọc và số lượng file: Class-File API không phải chính sách chống zip bomb hoặc giới hạn tài nguyên tự động.
-- Giữ **bản bytecode gốc** và thông tin nguồn khi cần rollback; tránh overwrite artifact sản phẩm trước khi hoàn thành test.
-- Không cho phép client từ xa yêu cầu agent biến đổi class tùy ý; hạn chế chính sách class/module/loader, validate input và xác thực cấu hình agent.
-- Đánh giá việc lưu bytecode vào log vì có thể lộ thông tin nội bộ, hằng chuỗi, symbol hoặc mã nghiệp vụ.
+- Read JARs/class files only from authorized sources and verify integrity/signatures if required by distribution workflows; check versions, sizes, and entry counts before unpacking.
+- Never load a `Class<?>` just to get names/methods when the goal is reading static metadata. Use `ClassFile.parse` and `ClassModel`; loading untrusted code requires an isolated environment.
+- Bound total bytes read and file counts: the Class-File API is not an automatic zip-bomb defense or resource quota system.
+- Keep **original bytecode** and provenance info when rollback may be needed; avoid overwriting production artifacts before tests finish.
+- Never allow remote clients to instruct an agent to transform arbitrary classes; restrict class/module/loader policies, validate inputs, and authenticate agent configuration.
+- Evaluate logging bytecode carefully because it can expose internal logic, string literals, symbols, or business code.
 
-Đối với agent production, thời gian xử lý trong `transform` nằm trên đường định nghĩa class. Một phép phân tích nặng, lời gọi network hoặc truy cập filesystem trong callback có thể tăng startup latency đáng kể. Công cụ phân tích sâu nên chuyển sang **offline/CI** hoặc phân tích có giới hạn, không chạy trực tiếp trên mọi class được load.
+For production agents, processing inside `transform` sits directly on the class-definition critical path. Heavy analysis, network calls, or filesystem access in the callback can significantly inflate startup latency. Offload deep analysis to **offline/CI** or bounded checks rather than running it synchronously on every loaded class.
 
-## 12. Tình huống lựa chọn
+## 12. Decision Scenarios
 
-### Tình huống A — Kiểm tra JAR tạo bởi code generator
+### Scenario A — Auditing JARs Produced by a Code Generator
 
-**Yêu cầu:** Một code generator sinh hàng trăm class để làm serializer. Hệ thống chỉ chạy Java 25+.  
-**Cách làm:** Dùng Class-File API đọc/sinh class và chạy `verify` cho mọi output; kiểm tra method descriptors và annotations; sau đó chạy integration tests bằng JVM đích. Chọn tool của JDK để giảm dependency nếu không cần chức năng framework.
+**Requirement:** A code generator emits hundreds of serializer classes. The system runs exclusively on Java 25+.  
+**Approach:** Use the Class-File API to read/generate classes and run `verify` on all outputs; inspect method descriptors and annotations; then run integration tests on the target JVM. Prefer the JDK tool to minimize dependencies if framework features are unnecessary.
 
-### Tình huống B — Java agent đo latency của ứng dụng trên Java 17 và 27
+### Scenario B — Java Agent Measuring Application Latency on Java 17 and 27
 
-**Yêu cầu:** Một agent APM phải chạy trên nhiều baseline.  
-**Cách làm:** Giữ ASM/Byte Buddy phiên bản tương thích cho đường chạy hỗ trợ Java 17; dùng JVM/JDK 27 để kiểm thử output agent với `ClassFile.verify` và integration tests riêng. Không đưa trực tiếp type `java.lang.classfile.*` vào artifact phải chạy trên JVM 17.
+**Requirement:** An APM agent must support multiple baselines.  
+**Approach:** Keep a compatible ASM/Byte Buddy version on the execution path supporting Java 17; use JVM/JDK 27 to validate agent output with `ClassFile.verify` and dedicated integration tests. Never ship `java.lang.classfile.*` types directly in artifacts required to run on JVM 17.
 
-### Tình huống C — Agent instrument nhưng một số module không load được
+### Scenario C — Agent Instruments Code but Some Modules Fail to Load
 
-**Triệu chứng:** `verify` lỗi khi cần quan hệ kế thừa, hoặc instrumentation gây `LinkageError`.  
-**Cách làm:** Kiểm tra module/loader thực tế, đừng để hierarchy resolver mặc định tự nạp lớp trong callback, giới hạn class được transform, kiểm tra helper classes có nhìn thấy được từ target loader không; chạy startup agent và dependency isolation tests.
+**Symptom:** `verify` fails when inheritance hierarchy is needed, or instrumentation causes `LinkageError`.  
+**Approach:** Inspect the actual modules/loaders, prevent the default hierarchy resolver from loading classes inside callbacks, restrict target classes, verify helper classes are visible from target loaders, and run agent startup plus dependency isolation tests.
 
-### Tình huống D — Bytecode vẫn hợp lệ nhưng sau khi chuyển JDK chạy sai
+### Scenario D — Bytecode Is Valid Yet Fails After Upgrading JDK
 
-**Triệu chứng:** Verifier PASS, nhưng runtime gọi method không có hoặc trả kết quả khác.  
-**Cách làm:** Kiểm tra release target, API có sẵn trên JVM, linkage và method descriptors; xem `javap -v` trước/sau, so sánh các khối lệnh; viết integration tests theo behavior. Lỗi ngữ nghĩa thường không được verifier phát hiện.
+**Symptom:** Verifier PASSES, but runtime hits missing methods or wrong results.  
+**Approach:** Inspect release target, API availability on the JVM, linkage, and method descriptors; compare `javap -v` before/after and examine instruction blocks; write behavior-driven integration tests. Semantic bugs are rarely caught by the verifier.
 
-## 13. Bảng chẩn đoán lỗi nhanh
+## 13. Quick Error Diagnostics Table
 
-| Hiện tượng | Gợi ý nguyên nhân | Bước xác minh |
+| Symptom | Likely Cause | Verification Step |
 |---|---|---|
-| `UnsupportedClassVersionError` | JVM đích thấp hơn major version class, hoặc preview class không hợp lệ với JDK đang chạy. | Xem `major/minor` bằng ClassModel hoặc `javap -v`; kiểm tra `java --version` và target. |
-| `ClassFormatError` | Cấu trúc classfile hoặc thuộc tính sai định dạng. | Parse/verify bytes đầu vào và đầu ra, kiểm tra transformation và constant pool. |
-| `VerifyError` | Operand stack, locals, control flow, frame/typing không hợp lệ. | Kiểm tra stack maps, labels, handlers, class hierarchy và `ClassFile.verify`. |
-| `NoClassDefFoundError` hoặc `NoSuchMethodError` | Dependency/class loader/linkage không khớp, dù bytecode có thể verify tốt. | Chạy integration với classpath/module path thật, kiểm tra descriptors và dependency tree. |
-| Agent không được chạy | Manifest thiếu `Premain-Class`, JAR lỗi hoặc JVM không thấy agent. | Kiểm tra manifest, startup `-javaagent`, permissions và log. |
-| Transformer chạy nhưng không thay đổi gì | Trả `null` hoặc lọc sai `className` (internal name). | Log class/module/loader được phép, kiểm tra điều kiện lọc và callback. |
-| Agent gây recursion/linkage error | Tự instrument hoặc load class helper khi cùng class đang được định nghĩa. | Giới hạn target class, cô lập helper, giảm tác vụ runtime trong callback. |
-| Lỗi chỉ xảy ra trên plugin/application server | Resolver mặc định không thấy classes qua custom class loader. | Cấu hình `ClassHierarchyResolverOption` phù hợp; kiểm tra module graph và loader. |
-| Bytecode chạy được trên startup nhưng retransform fail | Thay đổi cấu trúc không hợp lệ cho class đã load hoặc thiếu capability. | Kiểm tra `isRetransformClassesSupported`, manifest và giới hạn redefinition. |
-| Transform làm mất annotation/debug/metadata | Attribute processing/mapper hoặc phép drop vô tình bỏ thông tin. | So sánh `javap -v` và reflection/framework tests; giữ metadata cần thiết. |
-| Multi-release JAR hoạt động trên một JDK, lỗi trên JDK khác | Runtime chọn entry khác theo phiên bản. | Kiểm toán từng entry và chạy trên mỗi runtime mục tiêu. |
-| Startup chậm khi bật agent | Callback xử lý nhiều class, tính toán đắt hoặc liên quan tải class thêm. | Profile thời gian transform, benchmark startup/AOT/CDS với và không có agent. |
+| `UnsupportedClassVersionError` | Target JVM is older than the class major version, or preview class mismatches the running JDK. | Inspect `major/minor` via `ClassModel` or `javap -v`; check `java --version` and target. |
+| `ClassFormatError` | Malformed class-file structure or attribute format. | Parse/verify input and output bytes; inspect transformation and constant pool. |
+| `VerifyError` | Invalid operand stack, locals, control flow, or frame/typing. | Inspect stack maps, labels, handlers, class hierarchy, and `ClassFile.verify`. |
+| `NoClassDefFoundError` or `NoSuchMethodError` | Mismatched dependencies, class loaders, or linkage, even when bytecode verifies cleanly. | Run integration tests with real classpath/module path; inspect descriptors and dependency tree. |
+| Agent does not run | Missing `Premain-Class` in manifest, broken JAR, or JVM cannot find agent. | Check manifest, `-javaagent` startup flag, permissions, and logs. |
+| Transformer runs but changes nothing | Returns `null` or filters `className` (internal name) incorrectly. | Log permitted class/module/loader, check filter conditions and callback. |
+| Agent triggers recursion/linkage error | Instruments itself or loads helper classes while the same class is being defined. | Restrict target classes, isolate helpers, minimize runtime work in callbacks. |
+| Errors occur only on plugin/application servers | Default resolver cannot see classes across custom class loaders. | Configure `ClassHierarchyResolverOption` appropriately; check module graph and loaders. |
+| Bytecode works on startup but retransformation fails | Disallowed structural changes to loaded classes or missing capability. | Check `isRetransformClassesSupported`, manifest, and redefinition limits. |
+| Transform loses annotations/debug/metadata | Attribute processing/mapper or drop filter accidentally omits info. | Compare `javap -v` and reflection/framework tests; preserve needed metadata. |
+| Multi-release JAR works on one JDK, fails on another | Runtime selects a different versioned entry. | Audit each entry and test on every target runtime. |
+| Slow startup when agent is enabled | Callback processes too many classes, performs expensive computation, or triggers extra class loading. | Profile transform time; benchmark startup/AOT/CDS with and without the agent. |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-**Bài 1 — Đọc và verify:** Tạo hai file `ClassAudit.java`, `ExampleApp.java` như mục 3, dùng JDK 24+ biên dịch với `--release 24`. Ghi lại tên class, major/minor và số method. Giải thích vì sao `ClassAudit` không cần nạp `ExampleApp` bằng reflection.
+**Exercise 1 — Read and verify:** Create `ClassAudit.java` and `ExampleApp.java` as in Section 3, compile with JDK 24+ using `--release 24`. Record the class name, major/minor version, and method count. Explain why `ClassAudit` does not need to load `ExampleApp` via reflection.
 
-**Bài 2 — Bytecode trước/sau:** Chạy `StripSource.java`, xem kết quả `javap -v` trên hai artifact. Đọc attribute `SourceFile` và đối chiếu method `plusOne`. Giải thích vì sao chỉ nhìn kích thước file hoặc so sánh bytes là chưa đủ.
+**Exercise 2 — Before/after bytecode:** Run `StripSource.java`, inspect `javap -v` output on both artifacts. Examine the `SourceFile` attribute and compare the `plusOne` method. Explain why checking file size or comparing raw bytes alone is insufficient.
 
-**Bài 3 — Instrumentation:** Dùng `SourceStripAgent` và `agent.mf`, chạy `-javaagent` để xác nhận chương trình in `42`. Thay điều kiện `"ExampleApp".equals(className)` bằng tên sai và quan sát agent trả `null`, không ảnh hưởng class.
+**Exercise 3 — Instrumentation:** Using `SourceStripAgent` and `agent.mf`, run `-javaagent` to confirm the program prints `42`. Replace `"ExampleApp".equals(className)` with an unmatched name and observe the agent returning `null`, leaving the class unaffected.
 
-**Bài 4 — Tương thích runtime:** Biên dịch một class với `--release 27` trên JDK 27, rồi thử chạy trong môi trường kiểm thử Java 24. Dự đoán lỗi version; giải thích vì sao API Class-File API có từ Java 24 không làm JVM 24 chạy được classfile target 27.
+**Exercise 4 — Runtime compatibility:** Compile a class with `--release 27` on JDK 27, then try running it in a Java 24 test environment. Predict the version error; explain why having the Class-File API since Java 24 does not enable JVM 24 to run class files targeting 27.
 
-**Bài 5 — Quyết định công nghệ:** Một nhóm cần viết Java agent hỗ trợ cả JDK 17 và 27; nhóm khác chỉ cần công cụ kiểm kê class trên JDK 25 LTS. Đưa ra lựa chọn Class-File API/ASM/Byte Buddy cho từng nhóm, kèm phương án test và rủi ro phụ thuộc phiên bản.
+**Exercise 5 — Technology choice:** One team must write a Java agent supporting both JDK 17 and 27; another team only needs a class inventory tool on JDK 25 LTS. Recommend Class-File API/ASM/Byte Buddy for each team, along with a test plan and version-dependency risks.
 
-## 15. Áp dụng trên JDK hiện nay
+## 15. Applying on Current JDKs
 
-Class-File API là lựa chọn công khai, ổn định cho **phân tích, sinh và biến đổi bytecode trên JDK 24+**. API giúp công cụ nhận diện method, attribute, class version và chạy bộ kiểm chứng, nhưng việc ứng dụng chạy đúng trên JVM vẫn đòi hỏi linkage tests, kiểm thử hành vi, môi trường class loader tương thích và đánh giá nhiều agent nếu có instrumentation.
+The Class-File API is a public, stable choice for **parsing, generating, and transforming bytecode on JDK 24+**. The API helps tools inspect methods, attributes, class versions, and run verification checks, yet ensuring an application runs properly on the JVM still requires linkage tests, behavioral testing, compatible class-loader environments, and multi-agent evaluation when instrumenting.
 
-Nếu công cụ mới chỉ phục vụ JDK được hỗ trợ từ Java 24 trở lên, có thể cân nhắc Class-File API trực tiếp. Nếu hệ thống vẫn phải chạy JDK 17/21 hoặc đã có bộ công cụ ASM/Byte Buddy ổn định, tiếp tục dựa trên các thư viện được cập nhật là phương án hợp lý. Trong mọi trường hợp, dùng **phiên bản JDK thực sự triển khai** để xác minh classfile, không phụ thuộc vào internal JDK packages hoặc preview hướng dẫn đã lỗi thời.
+If a new tool only targets supported JDKs from Java 24 onward, consider the Class-File API directly. If systems must still support JDK 17/21 or already maintain solid ASM/Byte Buddy tooling, continuing with updated libraries remains reasonable. In all cases, use the **actual deployment JDK** to verify class files rather than relying on internal JDK packages or outdated preview guides.
 
-## 16. Tài liệu chính thức
+## 16. Official References
 
-1. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — tính năng chuẩn từ JDK 24, động cơ thiết kế và mô hình đọc/ghi.
-2. [Java SE 24 — `java.lang.classfile` package](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — model, parsing, traversal và transformation.
-3. [Java SE 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — các overload `parse`, `verify`, `transformClass` và options.
-4. [Java SE 27 — `ClassFile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — đối chiếu trạng thái API hiện hành.
-5. [Java SE 24 — `ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) — `dropping`, `transformingMethods` và `ACCEPT_ALL`.
-6. [Java SE 24 — `StackMapsOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html) — mặc định và quy tắc sinh stack maps.
-7. [Java SE 24 — `ClassHierarchyResolverOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.ClassHierarchyResolverOption.html) — cảnh báo về resolver mặc định và class loaders.
-8. [Java SE 24 — `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html) — xử lý attribute không ổn định sau biến đổi.
-9. [Java SE 27 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html) — callback, chaining, tham số class loader và quy tắc trả `null`.
-10. [Java SE 27 — `Instrumentation`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) — hỗ trợ retransform/redefine và giới hạn.
-11. [Java SE 27 — `java.lang.instrument` package](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/package-summary.html) — khởi động agent và yêu cầu manifest.
-12. [Oracle JDK 27 — `javap` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — disassemble và đọc metadata classfile.
-13. [Byte Buddy — Release Notes](https://github.com/raphw/byte-buddy/blob/master/release-notes.md) — tham khảo trạng thái tích hợp ASM, Class-File API bridge và hỗ trợ Java của thư viện đang dùng.
-14. [ASM — Documentation](https://asm.ow2.io/) — chọn bản ASM phù hợp với class-file version mục tiêu.
+1. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — standard feature since JDK 24, design motivation, and read/write model.
+2. [Java SE 24 — `java.lang.classfile` package](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — models, parsing, traversal, and transformation.
+3. [Java SE 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — `parse`, `verify`, `transformClass` overloads, and options.
+4. [Java SE 27 — `ClassFile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — reference for current API status.
+5. [Java SE 24 — `ClassTransform`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassTransform.html) — `dropping`, `transformingMethods`, and `ACCEPT_ALL`.
+6. [Java SE 24 — `StackMapsOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html) — defaults and stack-map generation rules.
+7. [Java SE 24 — `ClassHierarchyResolverOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.ClassHierarchyResolverOption.html) — warning about the default resolver and class loaders.
+8. [Java SE 24 — `AttributesProcessingOption`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html) — handling unstable attributes after transformation.
+9. [Java SE 27 — `ClassFileTransformer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html) — callback, chaining, class loader parameter, and `null` return rule.
+10. [Java SE 27 — `Instrumentation`](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) — retransform/redefine support and limits.
+11. [Java SE 27 — `java.lang.instrument` package](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/package-summary.html) — agent startup and manifest requirements.
+12. [Oracle JDK 27 — `javap` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — disassembling and reading class-file metadata.
+13. [Byte Buddy — Release Notes](https://github.com/raphw/byte-buddy/blob/master/release-notes.md) — reference for ASM integration status, Class-File API bridge, and Java version support of the library in use.
+14. [ASM — Documentation](https://asm.ow2.io/) — selecting an ASM version matching the target class-file version.
 
-> **Giới hạn của bài:** Các đoạn mã được trình bày để học và áp dụng trong dự án dùng JDK hỗ trợ. Công cụ bytecode và agent cần thêm kiểm thử chuyên biệt trên JVM/runtime thực tế; bài STEP 4 chưa phải kết quả vòng Content QA chuyên môn STEP 6.
+> **Lesson scope note:** The code snippets are presented for learning and applying in projects on supported JDKs. Bytecode tools and agents require dedicated testing on real JVMs/runtimes; this STEP 4 lesson is not the output of a STEP 6 domain Content QA pass.

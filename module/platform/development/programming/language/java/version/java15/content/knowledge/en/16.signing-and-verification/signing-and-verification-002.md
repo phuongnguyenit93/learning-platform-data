@@ -1,99 +1,99 @@
-# initSign, update, sign theo đúng vòng đời trong Java 15+
+# initSign, update, sign Following the Proper Lifecycle in Java 15+
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Java, `java.security.Signature` là API chuẩn để **tạo và xác minh chữ ký số**. Nó hoạt động theo một **vòng đời có trạng thái**: chọn thuật toán, khởi tạo bằng khóa, cung cấp đúng các byte của thông điệp, sau đó kết thúc bằng `sign()` hoặc `verify(...)`. Nếu gọi sai thứ tự, quên chuyển chuỗi sang byte theo một chuẩn thống nhất, hoặc vô tình dùng lại dữ liệu của thông điệp trước, chữ ký có thể không hợp lệ hay ứng dụng mắc lỗi bảo mật.
+In Java, `java.security.Signature` is the standard API for **creating and verifying digital signatures**. It operates according to a **stateful lifecycle**: select an algorithm, initialize with a key, supply the exact message bytes, and then finish with `sign()` or `verify(...)`. If called in the wrong order, if you forget to convert strings to bytes using a consistent standard, or if you accidentally reuse data from a previous message, the signature may be invalid or the application may suffer security bugs.
 
-Bài học tập trung vào **thứ tự `initSign → update → sign`** và cách kiểm tra toàn bộ vòng đời trên API Java hiện đại. Bạn sẽ:
+This lesson focuses on the **`initSign → update → sign` sequence** and how to verify the entire lifecycle using modern Java APIs. You will:
 
-- Hiểu ý nghĩa của `Signature.getInstance(...)`, `initSign(PrivateKey)`, `update(...)` và `sign()`.
-- Phân biệt đường **ký** với đường **xác minh**: `initVerify(PublicKey) → update → verify(signatureBytes)`.
-- Biết đối tượng `Signature` giữ trạng thái gì sau khi `sign()` hoặc `verify()` thành công.
-- Viết đúng nhiều lần `update` cho một thông điệp, hoặc dùng `update(byte[], offset, len)` để xử lý dữ liệu theo từng phần.
-- Tránh các lỗi phổ biến như quên `initSign`, gọi `sign` ở chế độ `VERIFY`, ký văn bản với charset khác bên nhận, hoặc dùng nhầm khóa.
-- Chạy một chương trình Java 17+ chứng minh vòng đời ký/xác minh bằng thuật toán **Ed25519**, có trong Java từ **Java 15 (JEP 339)**.
+- Understand the meaning of `Signature.getInstance(...)`, `initSign(PrivateKey)`, `update(...)`, and `sign()`.
+- Distinguish the **signing** path from the **verification** path: `initVerify(PublicKey) → update → verify(signatureBytes)`.
+- Know what state a `Signature` object retains after `sign()` or `verify()` succeeds.
+- Write multiple `update` calls properly for one message, or use `update(byte[], offset, len)` to process data in chunks.
+- Avoid common mistakes such as forgetting `initSign`, calling `sign` in `VERIFY` mode, signing text with a different charset from the recipient, or using the wrong key.
+- Run a Java 17+ program proving the signing/verification lifecycle using **Ed25519**, introduced in Java in **Java 15 (JEP 339)**.
 
-**Lưu ý về kiến thức hiện hành:** Các API `Signature`, `KeyPairGenerator` và Ed25519 nêu trong bài vẫn áp dụng trên các JDK hiện đại. Ví dụ không dựa vào thuật toán ký đã lỗi thời như MD5/SHA-1 cho thiết kế mới và không yêu cầu thư viện bên thứ ba.
+**Note on current knowledge:** The `Signature`, `KeyPairGenerator`, and Ed25519 APIs covered in this lesson still apply on modern JDKs. Examples do not rely on deprecated signing algorithms such as MD5/SHA-1 for new designs and require no third-party libraries.
 
-## 1. Chữ ký số dùng để làm gì?
+## 1. What Are Digital Signatures Used For?
 
-Một bên có cặp khóa gồm:
+One party has a key pair consisting of:
 
-- **Private key (khóa riêng):** chỉ bên ký giữ bí mật; truyền vào `initSign(...)`.
-- **Public key (khóa công khai):** bên xác minh sử dụng; truyền vào `initVerify(...)`.
+- **Private key:** kept secret by the signer only; passed to `initSign(...)`.
+- **Public key:** used by the verifier; passed to `initVerify(...)`.
 
-Bên ký tạo **chữ ký dạng `byte[]`** trên **chuỗi byte của thông điệp**. Bên nhận dùng đúng thông điệp, chữ ký và khóa công khai phù hợp để xác minh.
+The signer generates a **signature as a `byte[]`** over the **byte sequence of the message**. The recipient uses the exact message, the signature, and the appropriate public key to verify.
 
-Một kết quả `verify(...) == true` cho biết chữ ký hợp lệ **đối với khóa và dữ liệu đang kiểm tra**, trong phạm vi thuật toán và tham số đã chọn. Nó hỗ trợ kiểm tra tính toàn vẹn và tính xác thực dựa trên khóa, nhưng:
+A `verify(...) == true` result indicates that the signature is valid **for the key and data being checked**, within the scope of the chosen algorithm and parameters. It supports integrity checking and key-based authenticity, but:
 
-- **Chữ ký không mã hóa nội dung.** Người khác vẫn có thể đọc thông điệp nếu nó được truyền ở dạng rõ.
-- **Khóa công khai phải được tin cậy theo một cơ chế phù hợp** (ví dụ chứng chỉ/PKI hoặc khóa đã phân phối và xác nhận an toàn). Nếu attacker có thể tự thay cả thông điệp, chữ ký và public key, việc xác minh đúng bằng khóa attacker cung cấp không chứng minh danh tính người gửi như mong muốn.
-- Java `Signature` thao tác với **byte**, không tự quyết định cách tuần tự hóa JSON, chuẩn hóa Unicode, sắp xếp field hay chọn charset của ứng dụng.
+- **A signature does not encrypt the content.** Others can still read the message if it is transmitted in plaintext.
+- **The public key must be trusted through an appropriate mechanism** (such as certificates/PKI or securely distributed and verified keys). If an attacker can replace the message, signature, and public key together, verification succeeding with the attacker-supplied key does not prove the intended sender's identity.
+- Java `Signature` operates on **bytes**; it does not automatically decide JSON serialization, Unicode normalization, field ordering, or the application's charset.
 
-Với văn bản, nên ghi rõ charset:
+For text, explicitly specify the charset:
 
 ```java
 byte[] message = "Xin chào Java 15"
         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Cả phía ký và xác minh phải dùng **đúng các byte giống nhau**. Thêm một dấu cách, đổi `\n` thành `\r\n` hoặc mã hóa chuỗi khác nhau có thể làm kết quả xác minh thất bại.
+Both the signing and verifying sides must use the **exact same bytes**. Adding a space, changing `\n` to `\r\n`, or encoding strings differently can cause verification to fail.
 
-## 2. Bốn bước trên đường ký
+## 2. Four Steps on the Signing Path
 
-### Bước 1 — Lấy Signature theo thuật toán
+### Step 1 — Obtain Signature by Algorithm
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
 ```
 
-`getInstance(...)` tìm triển khai thuật toán qua **JCA provider**. Bản thân đối tượng mới tạo **chưa có khóa** và chưa sẵn sàng nhận dữ liệu để ký.
+`getInstance(...)` locates an algorithm implementation via a **JCA provider**. The newly created object itself **has no key yet** and is not ready to accept data for signing.
 
-Ed25519 là thuật toán chữ ký số hiện đại, được chuẩn hóa trong Java 15 qua JEP 339. Chọn Ed25519 cho ví dụ vì API ngắn, chữ ký có kích thước cố định **64 byte**, và không cần tự chọn hash hay cấu hình padding cho bài nhập môn vòng đời. Khi hệ thống cần tương tác với thuật toán khác như **RSASSA-PSS**, hai phía phải nhất quán về cả thuật toán và các tham số liên quan.
+Ed25519 is a modern digital signature algorithm standardized in Java 15 via JEP 339. Ed25519 is chosen for the examples because the API is concise, the signature has a fixed **64-byte** size, and no hash selection or padding configuration is needed for an introductory lifecycle lesson. When a system must interoperate with another algorithm such as **RSASSA-PSS**, both sides must agree on both the algorithm and all relevant parameters.
 
-### Bước 2 — Khởi tạo bằng private key: `initSign`
+### Step 2 — Initialize with the Private Key: `initSign`
 
 ```java
 signer.initSign(keyPair.getPrivate());
 ```
 
-Lúc này `Signature` chuyển sang **chế độ ký (SIGN)** và được gắn với khóa riêng. `initSign` cũng khởi tạo lại trạng thái xử lý thông điệp. Nếu đang có dữ liệu của một lần `update` trước đó, việc khởi tạo lại sẽ không tiếp tục ký trên dữ liệu cũ.
+At this point `Signature` transitions to **SIGN mode** and is bound to the private key. `initSign` also resets the message-processing state. If data from a previous `update` call was pending, reinitializing will not continue signing over the old data.
 
-Khóa phải phù hợp với thuật toán. Nếu loại khóa không đúng hoặc provider không chấp nhận, `initSign` có thể ném `InvalidKeyException`. Một overload `initSign(privateKey, secureRandom)` cho phép cung cấp nguồn số ngẫu nhiên đối với thuật toán cần nó; không nên gán ý nghĩa rằng mọi thuật toán đều dùng ngẫu nhiên giống nhau.
+The key must match the algorithm. If the key type is wrong or rejected by the provider, `initSign` may throw `InvalidKeyException`. An overload `initSign(privateKey, secureRandom)` lets you supply a random source for algorithms that require one; do not assume every algorithm uses randomness in the same way.
 
-### Bước 3 — Cung cấp dữ liệu: `update`
+### Step 3 — Supply Data: `update`
 
 ```java
 signer.update(message);
 ```
 
-`update(...)` **tiếp nhận byte của thông điệp vào trạng thái tính chữ ký**; nó không trả về chữ ký. Có thể gọi nhiều lần:
+`update(...)` **feeds message bytes into the signature computation state**; it does not return a signature. It can be called multiple times:
 
 ```java
 signer.update(message, 0, 4);
 signer.update(message, 4, message.length - 4);
 ```
 
-Hai lần `update` trên xử lý đúng toàn bộ byte `message` theo thứ tự, với điều kiện phần thứ nhất dài 4 byte và phần thứ hai chứa phần còn lại. Về thông điệp logic, nó tương đương một lần `update(message)`.
+The two `update` calls above process the exact full `message` bytes in order, provided the first part is 4 bytes long and the second part contains the remainder. Logically, this is equivalent to a single `update(message)`.
 
-Các overload hữu ích:
+Useful overloads:
 
-- `update(byte b)`: thêm một byte.
-- `update(byte[] data)`: thêm cả mảng.
-- `update(byte[] data, int off, int len)`: thêm đúng `len` byte từ vị trí `off`.
-- `update(ByteBuffer input)`: thêm các byte còn lại trong buffer; sau lời gọi thành công, vị trí `position` của buffer được nâng đến `limit`.
+- `update(byte b)`: adds a single byte.
+- `update(byte[] data)`: adds the entire array.
+- `update(byte[] data, int off, int len)`: adds exact `len` bytes starting from `off`.
+- `update(ByteBuffer input)`: adds the remaining bytes in the buffer; after a successful call, the buffer's `position` advances to `limit`.
 
-**Thứ tự byte rất quan trọng:** `update(A); update(B);` có nghĩa là ký `A || B`, khác với `B || A` nếu các byte khác nhau. Không tự thêm dấu phân cách giữa các phần; nếu giao thức cần separator, phải đưa các byte separator ấy vào dữ liệu được ký.
+**Byte order matters:** `update(A); update(B);` means signing `A || B`, which differs from `B || A` if the bytes differ. No separator is automatically inserted between parts; if the protocol needs a separator, those separator bytes must be fed into the signed data.
 
-### Bước 4 — Kết thúc: `sign`
+### Step 4 — Finish: `sign`
 
 ```java
 byte[] signatureBytes = signer.sign();
 ```
 
-`sign()` tính và trả chữ ký dưới dạng `byte[]`. Đối với Ed25519, chữ ký hợp lệ có **64 byte**. Không in trực tiếp các byte như một `String` bằng `new String(signatureBytes)`: chúng là dữ liệu nhị phân, không phải văn bản UTF-8.
+`sign()` computes and returns the signature as a `byte[]`. For Ed25519, a valid signature is **64 bytes** long. Do not print the bytes directly as a `String` using `new String(signatureBytes)`: they are binary data, not UTF-8 text.
 
-Khi cần biểu diễn chữ ký trong JSON hoặc HTTP header, có thể dùng Base64:
+When representing a signature in JSON or an HTTP header, you can use Base64:
 
 ```java
 String encoded = java.util.Base64.getEncoder()
@@ -101,11 +101,11 @@ String encoded = java.util.Base64.getEncoder()
 byte[] decoded = java.util.Base64.getDecoder().decode(encoded);
 ```
 
-Base64 chỉ là cách **mã hóa biểu diễn byte**, không cung cấp bí mật hay bảo vệ chống sửa đổi. Bên nhận phải giải mã để lấy chữ ký và xác minh; không thể thay bước `verify` bằng việc “Base64 decode thành công”.
+Base64 is only a **byte representation encoding**; it provides neither confidentiality nor tamper protection. The recipient must decode it to obtain the signature and verify it; "Base64 decode succeeded" cannot replace the `verify` step.
 
-## 3. Trạng thái của Signature và thứ tự lời gọi
+## 3. Signature State and Call Order
 
-Một đối tượng `Signature` không phải hàm stateless. Có thể hình dung vòng đời như sau:
+A `Signature` object is not a stateless function. Its lifecycle can be visualized as follows:
 
 ```text
 getInstance("Ed25519")
@@ -124,34 +124,34 @@ getInstance("Ed25519")
     sign()   verify(signature)
      |        |
      +--------+
-   Sau khi kết thúc thành công:
-   quay về trạng thái sau initSign / initVerify tương ứng
-   (bộ dữ liệu đang tích lũy đã được reset)
+   After successful completion:
+   returns to the state right after initSign / initVerify
+   (accumulated data buffer has been reset)
 ```
 
-`(*)` có thể gọi `update` **0 lần hoặc nhiều lần** sau khởi tạo; nếu không cung cấp dữ liệu, bạn đang làm việc với **thông điệp rỗng**, không phải thông điệp trước đó.
+`(*)` means `update` can be called **0 or more times** after initialization; if no data is supplied, you are operating on the **empty message**, not the previous message.
 
-| Trạng thái | Thao tác | Hành vi |
+| State | Operation | Behavior |
 | --- | --- | --- |
-| Mới `getInstance`, chưa khởi tạo | `update(...)` | Không hợp lệ; có thể ném `SignatureException` |
-| Mới `getInstance`, chưa khởi tạo | `sign()` | Không hợp lệ; `SignatureException` |
-| Đã `initSign(privateKey)` | `update(...)` một hoặc nhiều lần | Tiếp tục tích lũy thông điệp để ký |
-| Đã `initSign(privateKey)` | `sign()` | Trả chữ ký; **sau khi thành công** reset về trạng thái sau `initSign` |
-| Đã `initVerify(publicKey)` | `update(...)` | Tiếp nhận thông điệp để xác minh |
-| Đã `initVerify(publicKey)` | `verify(signature)` | Trả `boolean` hoặc báo lỗi nếu input/engine có vấn đề; **sau khi kết thúc thành công** reset về trạng thái sau `initVerify` |
-| Đang ở VERIFY | `sign()` | Sai chế độ; `SignatureException` |
-| Đang ở SIGN | `initSign(newKey)` | Khởi tạo lại cho lần ký mới, bỏ trạng thái message cũ |
-| Đang ở VERIFY | `initSign(privateKey)` | Chuyển từ VERIFY sang SIGN và khởi tạo lại |
+| Fresh `getInstance`, uninitialized | `update(...)` | Invalid; may throw `SignatureException` |
+| Fresh `getInstance`, uninitialized | `sign()` | Invalid; `SignatureException` |
+| After `initSign(privateKey)` | `update(...)` one or more times | Continues accumulating the message to sign |
+| After `initSign(privateKey)` | `sign()` | Returns signature; **upon success** resets to the state after `initSign` |
+| After `initVerify(publicKey)` | `update(...)` | Feeds the message to verify |
+| After `initVerify(publicKey)` | `verify(signature)` | Returns `boolean` or throws if input/engine has an issue; **upon completion** resets to the state after `initVerify` |
+| Currently in VERIFY | `sign()` | Wrong mode; `SignatureException` |
+| Currently in SIGN | `initSign(newKey)` | Reinitializes for a new signing pass, discarding old message state |
+| Currently in VERIFY | `initSign(privateKey)` | Switches from VERIFY to SIGN and reinitializes |
 
-**Điểm cần nhớ:** Sau `sign()` thành công, đối tượng **vẫn có thể dùng tiếp với cùng private key** bằng `update(newMessage)` rồi `sign()`. Nhưng nó **không giữ các byte của lần ký trước** để ghép với lần tiếp theo. Tương tự, sau một lần `verify(...)` hoàn tất, có thể `update` cho thông điệp kế tiếp với cùng public key.
+**Key takeaway:** After `sign()` succeeds, the object **can still be reused with the same private key** by calling `update(newMessage)` and then `sign()`. However, it **does not retain the bytes from the previous signing pass** to concatenate onto the next one. Similarly, after a `verify(...)` call completes, you can call `update` for the next message with the same public key.
 
-Nếu gọi `sign()` lần thứ hai **không có `update`**, bạn đang yêu cầu ký thông điệp rỗng chứ không “in lại chữ ký vừa tạo”. Đừng dùng `Signature` như nơi lưu chữ ký để lấy lại ở lần gọi sau.
+If you call `sign()` a second time **without `update`**, you are requesting a signature over the empty message, not "re-printing the signature just generated." Do not use `Signature` as storage to retrieve a previous signature later.
 
-**Quy tắc thực hành:** Mặc dù JCA cho phép tái sử dụng sau khi hoàn tất, trong code xử lý từng request, dễ kiểm soát nhất là **tạo một `Signature` mới hoặc chủ động `initSign`/`initVerify` lại cho mỗi giao dịch**. Khi xảy ra exception ở giữa vòng đời, nên khởi tạo lại thay vì suy đoán trạng thái bị bỏ dở.
+**Practical rule:** Although JCA allows reuse after completion, in per-request handling code it is easiest to control by **creating a new `Signature` or actively calling `initSign`/`initVerify` for each transaction**. When an exception occurs mid-lifecycle, reinitialize instead of guessing what partial state remains.
 
-## 4. Đường xác minh đối xứng: `initVerify → update → verify`
+## 4. The Symmetric Verification Path: `initVerify → update → verify`
 
-Để xác minh một chữ ký đã được tạo:
+To verify a generated signature:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -160,41 +160,41 @@ verifier.update(message);
 boolean accepted = verifier.verify(signatureBytes);
 ```
 
-Những yêu cầu phải đồng thời đúng:
+Requirements that must all hold simultaneously:
 
-1. Public key đúng cặp với private key đã ký và được bên nhận tin cậy theo chính sách ứng dụng.
-2. Thuật toán (và tham số nếu thuật toán yêu cầu) đúng.
-3. Byte của thông điệp được cung cấp cho `update` phải **giống hệt** những byte đã ký, theo cùng thứ tự.
-4. `signatureBytes` chính là byte chữ ký, không phải chữ ký Base64 còn đang ở dạng ký tự.
+1. The public key matches the private key that signed and is trusted by the recipient per application policy.
+2. The algorithm (and parameters if required by the algorithm) matches.
+3. The message bytes fed to `update` must be **identical** to the signed bytes, in the exact same order.
+4. `signatureBytes` are the raw signature bytes, not a Base64-encoded signature still in character form.
 
-Kết quả `false` có nghĩa chữ ký **không hợp lệ đối với dữ liệu/khóa/thuật toán đang xác minh**. Một chữ ký có cấu trúc không hợp lệ, lỗi provider hoặc trạng thái API sai có thể tạo **exception**, vì vậy không nên dùng `catch (Exception) { return true; }` hay coi mọi lỗi của thư viện là xác minh thành công.
+A `false` result means the signature is **invalid for the data/key/algorithm being verified**. A structurally invalid signature, provider error, or invalid API state can throw an **exception**, so you should never write `catch (Exception) { return true; }` or treat library errors as successful verification.
 
-### Tại sao `update` phải nhận đúng byte ở hai phía?
+### Why Must `update` Receive the Exact Same Bytes on Both Sides?
 
-Ví dụ cùng chuỗi hiển thị nhưng không cùng byte:
+Example of strings that look alike visually but have different bytes:
 
 ```java
 byte[] unix = "A\nB".getBytes(StandardCharsets.UTF_8);
 byte[] windows = "A\r\nB".getBytes(StandardCharsets.UTF_8);
 ```
 
-Hai giá trị trên **khác nhau**. Chữ ký tính trên `unix` không thể được xác minh hợp lệ bằng `windows` chỉ vì nội dung khi in trên màn hình trông tương tự.
+The two values above are **different**. A signature computed over `unix` cannot be verified as valid using `windows` merely because the printed content looks similar on screen.
 
-Với JSON, thay đổi thứ tự trường hoặc khoảng trắng cũng thay đổi **byte raw**. Nếu ứng dụng ký một biểu diễn canonical JSON, hai phía phải thống nhất chính xác quy tắc canonicalization trước khi ký/xác minh. `Signature` tự nó không thực hiện canonicalization.
+For JSON, changing field order or whitespace also changes the **raw bytes**. If an application signs a canonical JSON representation, both sides must agree on the exact canonicalization rules before signing/verifying. `Signature` itself does not perform canonicalization.
 
-## 5. Chương trình Java hoàn chỉnh kiểm chứng vòng đời
+## 5. Complete Java Program Verifying the Lifecycle
 
-Tạo tệp **`SignatureLifecycleDemo.java`** bằng UTF-8. Chương trình sau dùng Ed25519 từ Java 15; để dễ kiểm thử và tránh lưu trữ khóa ngoài phạm vi bài học, nó tạo một cặp khóa mới khi chạy. **Đây là khóa mẫu tạm thời**; mã production phải quản lý private key an toàn và dùng public key được tin cậy.
+Create the file **`SignatureLifecycleDemo.java`** using UTF-8. The following program uses Ed25519 from Java 15; for easy testing and to avoid key storage outside the scope of this lesson, it generates a fresh key pair at runtime. **These are temporary sample keys**; production code must manage private keys securely and use trusted public keys.
 
-Chương trình chứng minh:
+The program demonstrates:
 
-- `initSign` → nhiều lần `update` → `sign`.
-- Xác minh thành công bằng đúng public key.
-- Phát hiện thông điệp bị sửa.
-- `verify` và `sign` reset trạng thái sau khi hoàn tất, không giữ message cũ.
-- Không thể xác minh chữ ký bằng public key của một cặp khóa độc lập.
-- Lệnh `update` trước khi khởi tạo và `sign` trong chế độ xác minh là không hợp lệ.
-- Gọi lại `initSign` loại bỏ dữ liệu thông điệp đang chờ từ lượt trước.
+- `initSign` → multiple `update` calls → `sign`.
+- Successful verification using the matching public key.
+- Detecting a modified message.
+- `verify` and `sign` resetting state after completion without retaining old messages.
+- Inability to verify a signature using the public key from an unrelated key pair.
+- Calling `update` before initialization and calling `sign` in verification mode are invalid.
+- Calling `initSign` again discards pending message data from the prior pass.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -238,7 +238,7 @@ public class SignatureLifecycleDemo {
         check("validAfterFailedVerify", verifier.verify(signature));
 
         byte[] second = "Thong diep thu hai".getBytes(StandardCharsets.UTF_8);
-        signer.update(second); // sign() reset về trạng thái sau initSign
+        signer.update(second); // sign() resets to the state right after initSign
         byte[] secondSignature = signer.sign();
 
         verifier.update(second);
@@ -284,14 +284,14 @@ public class SignatureLifecycleDemo {
 }
 ```
 
-Chạy bằng JDK 17 hoặc mới hơn (chỉ dùng API có từ Java 15):
+Run with JDK 17 or newer (uses only APIs available since Java 15):
 
 ```bash
 javac --release 17 -encoding UTF-8 SignatureLifecycleDemo.java
 java SignatureLifecycleDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 signatureLength=PASS
@@ -306,30 +306,30 @@ signInVerifyModeRejected=PASS
 reinitDiscardsPendingData=PASS
 ```
 
-Các giá trị `PASS` không phụ thuộc vào chữ ký nhị phân hoặc public key ngẫu nhiên được tạo khi chạy. Chữ ký Ed25519 luôn có chiều dài 64 byte; các kiểm tra còn lại dùng tính hợp lệ qua `verify` thay vì hardcode chữ ký.
+The `PASS` values do not depend on the random binary signature or public key generated at runtime. Ed25519 signatures are always 64 bytes long; the remaining checks use validity via `verify` rather than hard-coding signatures.
 
-### Đọc kết quả đúng cách
+### Reading the Results Correctly
 
-- `signatureLength=PASS` cho biết đối tượng đã ký bằng Ed25519 và byte chữ ký có kích thước mong đợi.
-- `validSignature=PASS` xác nhận chuỗi `initVerify → update → verify` thành công.
-- `tamperRejected=PASS` cho thấy một byte thông điệp bị sửa làm chữ ký cũ không còn khớp.
-- `validAfterFailedVerify=PASS` cho thấy verifier đã sẵn sàng cho lượt cập nhật tiếp theo sau một phép xác minh trả `false`.
-- `signerReused=PASS` chứng minh `sign()` thành công reset trạng thái đủ để ký thông điệp khác bằng cùng khóa.
-- `noPreviousMessageLeak=PASS` cho thấy chữ ký của thông điệp thứ hai không xác minh hợp lệ với thông điệp thứ nhất.
-- `wrongKeyRejected=PASS` kiểm tra không thể dùng khóa công khai của cặp khóa khác để xác minh chữ ký trong ví dụ.
-- `updateBeforeInitRejected=PASS` và `signInVerifyModeRejected=PASS` chứng minh các lỗi vòng đời được phát hiện bằng `SignatureException`.
-- `reinitDiscardsPendingData=PASS` chứng minh khởi tạo lại không cộng dồn dữ liệu cũ vào thông điệp mới.
+- `signatureLength=PASS` indicates the object signed with Ed25519 and the signature bytes have the expected size.
+- `validSignature=PASS` confirms the `initVerify → update → verify` sequence succeeded.
+- `tamperRejected=PASS` shows that modifying a single message byte causes the old signature to no longer match.
+- `validAfterFailedVerify=PASS` shows the verifier is ready for the next update pass after a verification that returned `false`.
+- `signerReused=PASS` proves a successful `sign()` resets state sufficiently to sign another message with the same key.
+- `noPreviousMessageLeak=PASS` shows the second message's signature does not verify as valid against the first message.
+- `wrongKeyRejected=PASS` verifies that a public key from another key pair cannot verify the signature in the example.
+- `updateBeforeInitRejected=PASS` and `signInVerifyModeRejected=PASS` prove lifecycle errors are detected with `SignatureException`.
+- `reinitDiscardsPendingData=PASS` proves reinitializing does not accumulate old pending data onto the new message.
 
-**Không dùng mẫu này để lưu khóa thực:** Việc `KeyPairGenerator` tạo khóa mỗi lần chỉ phù hợp với ví dụ/test; dịch vụ ký thật cần quản lý khóa, phân quyền, lưu trữ bảo vệ và chiến lược xoay vòng khóa. Không log private key hay đưa private key vào source code.
+**Do not use this pattern to store real keys:** Generating keys with `KeyPairGenerator` on every run is suitable only for examples/tests; real signing services need key management, authorization, protected storage, and a key rotation strategy. Never log private keys or put private keys in source code.
 
-## 6. Ký dữ liệu lớn bằng nhiều lần update
+## 6. Signing Large Data with Multiple `update` Calls
 
-Khi ký một file hoặc một stream, không cần gọi `readAllBytes()` rồi giữ cả file trong bộ nhớ. Có thể cập nhật theo buffer:
+When signing a file or a stream, there is no need to call `readAllBytes()` and hold the entire file in memory. You can update using a buffer:
 
 ```java
-// Mã minh họa bên trong phương thức đã có:
+// Illustrative code inside a method that already has:
 // Signature signer; java.nio.file.Path file;
-// signer đã được initSign(privateKey).
+// signer has already called initSign(privateKey).
 try (java.io.InputStream in = java.nio.file.Files.newInputStream(file)) {
     byte[] buffer = new byte[8192];
     int count;
@@ -342,22 +342,22 @@ try (java.io.InputStream in = java.nio.file.Files.newInputStream(file)) {
 byte[] signatureBytes = signer.sign();
 ```
 
-Những điểm cần đúng:
+Points to get right:
 
-- `count` là số byte thực sự đã đọc, không phải kích thước buffer. Gọi `update(buffer)` cho mọi vòng lặp có thể ký thêm các byte **cũ còn lại** của lần đọc trước.
-- `update(buffer, 0, count)` giúp không lẫn phần thừa khi lượt đọc cuối ngắn hơn 8192 byte.
-- Thứ tự chunk phải đúng như thứ tự byte trong file; chia chunk khác nhau **không thay đổi** thông điệp nếu các byte ghép lại y hệt.
-- Nếu việc đọc file thất bại, không nên tiếp tục `sign()` trên dữ liệu chỉ được đọc một phần rồi coi đó là chữ ký của toàn file.
-- Khi xác minh, phải đọc/chuẩn hóa **cùng phiên bản dữ liệu**; nếu file thay đổi giữa lúc ký và lúc xác minh, phép xác minh có thể thất bại.
-- Với dữ liệu không tin cậy, kiểm soát kích thước, thời gian xử lý và lỗi I/O theo yêu cầu hệ thống.
+- `count` is the number of bytes actually read, not the buffer size. Calling `update(buffer)` on every iteration can sign **leftover old bytes** from the previous read.
+- `update(buffer, 0, count)` prevents trailing leftovers when the final read is shorter than 8192 bytes.
+- Chunk order must match the byte order in the file; splitting into different chunk sizes **does not change** the message if the concatenated bytes are identical.
+- If reading the file fails, do not continue with `sign()` over partially read data and treat that as a signature of the whole file.
+- When verifying, you must read/normalize the **exact same data version**; if the file changed between signing and verification, verification can fail.
+- For untrusted data, control size, processing time, and I/O errors per system requirements.
 
-`Signature.update(ByteBuffer)` cũng được hỗ trợ nếu dữ liệu vốn đang nằm trong `ByteBuffer`. Sau khi cập nhật thành công, `position` buffer sẽ tiến tới `limit`; cần tính đến sự thay đổi vị trí này khi code còn dùng lại buffer.
+`Signature.update(ByteBuffer)` is also supported if data is already in a `ByteBuffer`. After a successful update, the buffer's `position` advances to `limit`; account for this position change if the code reuses the buffer.
 
-## 7. Nên tạo Signature mới hay tái sử dụng?
+## 7. Should You Create a New Signature or Reuse One?
 
-Cả hai cách sau đều hợp lệ khi dùng đúng trạng thái:
+Both approaches are valid when state is handled properly:
 
-**Cách A — một đối tượng cho một lần ký, đơn giản để review:**
+**Approach A — one object per signing call, simple to review:**
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -366,66 +366,66 @@ signer.update(message);
 byte[] signature = signer.sign();
 ```
 
-**Cách B — tái sử dụng cho nhiều thông điệp, hiểu rõ reset:**
+**Approach B — reuse for multiple messages, understanding reset:**
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 
 signer.update(firstMessage);
-byte[] firstSignature = signer.sign(); // Reset về trạng thái sau initSign
+byte[] firstSignature = signer.sign(); // Resets to state after initSign
 
 signer.update(secondMessage);
 byte[] secondSignature = signer.sign();
 ```
 
-Hai đoạn này **chỉ minh họa** và giả định đã có biến `privateKey`, `message` hoặc `firstMessage`/`secondMessage` phù hợp. Chúng không phải hai chương trình có thể chạy độc lập.
+These two snippets are **illustrative only** and assume `privateKey`, `message`, or `firstMessage`/`secondMessage` variables already exist. They are not two standalone runnable programs.
 
-Trong dịch vụ nhiều request, **không chia sẻ cùng một đối tượng `Signature` khả biến giữa các thread** nếu không có cơ chế bảo vệ vòng đời phù hợp. `Signature` giữ cả trạng thái thuật toán, khóa và các byte đã `update`; hai luồng cùng thao tác dễ trộn dữ liệu.
+In a multi-request service, **do not share a single mutable `Signature` object across threads** without an appropriate lifecycle protection mechanism. `Signature` holds algorithm state, the key, and bytes fed via `update`; two concurrent threads operating on it easily mix data.
 
-Có thể tạo mới đối tượng per request hoặc thiết kế việc tái sử dụng theo cách tránh chia sẻ giữa các yêu cầu đồng thời. Nếu phải đổi khóa hoặc nghi ngờ dữ liệu đang tích lũy, gọi lại `initSign`/`initVerify` hoặc tạo đối tượng mới. Đừng chỉ “xóa” dữ liệu bằng cách gọi `sign()` vì thao tác đó thật sự tạo một chữ ký.
+You can create a new object per request or design reuse in a way that avoids sharing across concurrent requests. If you must change keys or suspect accumulated data, call `initSign`/`initVerify` again or create a new object. Do not "clear" data by calling `sign()`, because that operation actually generates a signature.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| `getInstance` rồi gọi ngay `update` | Đối tượng chưa được khởi tạo; `SignatureException` | Gọi `initSign(privateKey)` trước |
-| `initVerify(publicKey)` rồi gọi `sign()` | Đang ở chế độ VERIFY, không phải SIGN | Ký bằng `initSign(privateKey)` |
-| Ký chuỗi bằng `getBytes()` không chỉ rõ charset | Byte có thể khác theo cấu hình/môi trường | Dùng `StandardCharsets.UTF_8` và cùng hợp đồng hai phía |
-| Ký bằng nhiều `update` nhưng sai offset/count | Byte ký bị thiếu, lặp hoặc thừa | Dùng `update(buffer, 0, bytesRead)`; kiểm soát thứ tự |
-| Nghĩ `sign()` lần hai trả lại chữ ký cũ | Sau `sign()` thành công, dữ liệu message đã reset | Lưu `byte[]` chữ ký nếu cần dùng lại |
-| Sau `sign()`, cập nhật dữ liệu mới nhưng tưởng dữ liệu cũ còn | Ký message mới độc lập | Dựa vào reset có chủ đích hoặc tạo Signature mới |
-| Tái sử dụng một `Signature` qua nhiều thread | Có thể trộn trạng thái các thông điệp | Dùng instance riêng cho từng luồng/giao dịch |
-| Gọi `verify` trên dữ liệu đã parse rồi serialize lại tùy ý | Byte không giống bản ký | Định nghĩa serialization/canonicalization thống nhất |
-| Dùng public key lấy trực tiếp từ payload không tin cậy | Attacker có thể thay cả khóa và chữ ký | Xác thực nguồn public key theo trust policy |
-| Dùng `new String(signatureBytes)` để truyền chữ ký | Byte nhị phân bị biến dạng khi decode/encode | Dùng Base64/bytes và giải mã trước khi verify |
-| Thấy `verify(...) == false` nhưng coi request thành công | Chữ ký không hợp lệ đối với dữ liệu/khóa | Từ chối, ghi lý do phù hợp và không công nhận nội dung |
-| Chỉ so sánh hai `byte[]` chữ ký để kiểm thử | Có thuật toán chữ ký dùng ngẫu nhiên hợp lệ | Kiểm thử bằng `verify` và các trường hợp tamper/wrong key |
-| Lấy private key từ một file plaintext trong repo | Rủi ro lộ khóa, không thể thu hồi đơn giản | Dùng kho khóa/KMS/HSM hoặc hệ thống quản lý khóa phù hợp |
-| Dùng thuật toán chữ ký cũ cho thiết kế mới | Có thể không đạt yêu cầu bảo mật hiện nay | Chọn thuật toán được chấp nhận trong chính sách, ví dụ Ed25519 hoặc RSA-PSS phù hợp |
+| `getInstance` then immediately calling `update` | Object is uninitialized; `SignatureException` | Call `initSign(privateKey)` first |
+| `initVerify(publicKey)` then calling `sign()` | In VERIFY mode, not SIGN | Sign using `initSign(privateKey)` |
+| Signing a string with `getBytes()` without specifying a charset | Bytes can differ across configs/environments | Use `StandardCharsets.UTF_8` and the same contract on both sides |
+| Signing with multiple `update` calls with wrong offset/count | Signed bytes are missing, duplicated, or extraneous | Use `update(buffer, 0, bytesRead)`; control ordering |
+| Thinking a second `sign()` returns the old signature | After `sign()` succeeds, message data is reset | Save the signature `byte[]` if needed later |
+| Updating new data after `sign()` thinking old data remains | Signs the new message independently | Rely on intentional reset or create a new `Signature` |
+| Reusing one `Signature` across multiple threads | Can mix message states | Use a separate instance per thread/transaction |
+| Calling `verify` on data parsed and arbitrarily re-serialized | Bytes do not match the signed version | Define consistent serialization/canonicalization |
+| Using a public key taken directly from an untrusted payload | An attacker can replace both key and signature | Authenticate the public key's origin per trust policy |
+| Using `new String(signatureBytes)` to transmit a signature | Binary bytes are corrupted during decode/encode | Use Base64/bytes and decode before verifying |
+| Seeing `verify(...) == false` yet treating the request as successful | Signature is invalid for the data/key | Reject, log appropriate reason, and do not trust content |
+| Comparing two signature `byte[]` values only in tests | Some signature algorithms legitimately use randomness | Test using `verify` and tamper/wrong-key cases |
+| Reading a private key from a plaintext file in the repo | Risk of key exposure; hard to revoke cleanly | Use a keystore/KMS/HSM or proper key management system |
+| Using legacy signature algorithms for new designs | May not meet current security requirements | Choose a policy-approved algorithm such as Ed25519 or suitable RSA-PSS |
 
-## 9. Chọn thuật toán và kiểm thử tương thích
+## 9. Algorithm Selection and Compatibility Testing
 
-Ví dụ này dùng **Ed25519**. Với hệ thống có yêu cầu tương tác với PKI/RSA, một thuật toán hiện hành khác là **RSASSA-PSS** nhưng phải thỏa thuận rõ tham số hash, MGF và độ dài salt. Không được cho rằng hai phía chỉ cần ghi cùng một chuỗi thuật toán là mọi tham số sẽ tự khớp.
+This example uses **Ed25519**. For systems requiring interoperability with PKI/RSA, another current algorithm is **RSASSA-PSS**, though hash, MGF, and salt length parameters must be explicitly agreed upon. Do not assume that writing the same algorithm string on both sides will make all parameters match automatically.
 
-Điều quan trọng hơn tên thuật toán là **cấu hình thống nhất toàn hệ thống**:
+More important than the algorithm name is **consistent system-wide configuration**:
 
-- Bên ký và bên xác minh dùng thuật toán/parameters tương ứng.
-- Public key phù hợp và được tin cậy; private key được bảo vệ.
-- Hai bên xử lý chính xác **byte message**; nếu ký JSON, biết rõ ký raw JSON hay biểu diễn canonical.
-- Chữ ký được truyền trong cấu trúc nhị phân/Base64 có metadata cần thiết và được kiểm tra đầy đủ.
-- API không rơi về cơ chế yếu hoặc thuật toán cũ khi thiếu hỗ trợ; nếu thuật toán/provider không khả dụng, phải xử lý lỗi rõ ràng.
+- Signer and verifier use matching algorithms/parameters.
+- Public keys are appropriate and trusted; private keys are protected.
+- Both sides process the exact **message bytes**; if signing JSON, know clearly whether raw JSON or a canonical representation is signed.
+- Signatures are transmitted in a binary/Base64 structure carrying needed metadata and are thoroughly validated.
+- APIs do not fall back to weak mechanisms or legacy algorithms when support is missing; if an algorithm/provider is unavailable, fail explicitly.
 
-Ed25519 không cần ứng dụng băm thông điệp trước bằng `MessageDigest` trong quy trình ký thông thường; `Signature` triển khai thuật toán ký trên dữ liệu được `update`. **Đừng tự băm trước hoặc băm hai lần** nếu giao thức không quy định rõ cơ chế prehash tương thích: chữ ký xác minh trên byte khác sẽ thất bại.
+Ed25519 does not require the application to pre-hash the message with `MessageDigest` in standard signing workflows; `Signature` implements the signing algorithm over the data passed to `update`. **Do not pre-hash or double-hash** unless the protocol explicitly specifies a compatible prehash mechanism: verification over different bytes will fail.
 
-Ngoài unit test, với hệ thống thực tế cần kiểm thử cả **dữ liệu ký và khóa do bên còn lại cung cấp**, test trên đúng JDK/provider của môi trường triển khai và test trường hợp chữ ký bị sửa, dữ liệu bị sửa, khóa sai, thuật toán không được hỗ trợ.
+Beyond unit tests, real systems must test with **signed data and keys supplied by the counterpart**, test on the exact JDK/provider of the deployment environment, and test modified signatures, modified data, wrong keys, and unsupported algorithms.
 
-## 10. Unit test thực tế và cách kiểm tra trạng thái
+## 10. Practical Unit Tests and State Verification
 
-Với JUnit Jupiter đã cấu hình trong dự án, một test có thể viết theo mô hình sau:
+With JUnit Jupiter configured in the project, a test can be written following this pattern:
 
 ```java
-// Trích đoạn trong lớp kiểm thử JUnit 5, cần imports JUnit và Java Security:
+// Snippet inside a JUnit 5 test class, requiring JUnit and Java Security imports:
 @Test
 void signThenVerifyWithMatchingKey() throws Exception {
     KeyPair keyPair = KeyPairGenerator.getInstance("Ed25519")
@@ -445,51 +445,51 @@ void signThenVerifyWithMatchingKey() throws Exception {
 }
 ```
 
-Đoạn trên là **mã minh họa JUnit**, không phải tệp độc lập để biên dịch bằng `javac` thuần. Một suite tốt nên thêm các test:
+The snippet above is **JUnit illustrative code**, not a standalone file compiled with plain `javac`. A good suite should add tests for:
 
-- `update` gọi nhiều chunk tạo được chữ ký xác minh hợp lệ với đúng full message.
-- Thay đúng một byte thông điệp khiến `verify` thất bại.
-- Khóa công khai không tương ứng không xác minh được.
-- Lời gọi trước `initSign` hoặc sai SIGN/VERIFY mode ném đúng loại exception.
-- Sau khi `sign()` và `verify()` thành công, lần xử lý tiếp theo không giữ byte message cũ.
-- Với dữ liệu đường mạng/file, byte sau canonicalization hoặc encoding chính là byte được ký.
+- `update` called in multiple chunks produces a signature that verifies validly against the full message.
+- Changing a single message byte causes `verify` to fail.
+- An unrelated public key fails to verify.
+- Calls before `initSign` or in the wrong SIGN/VERIFY mode throw the proper exception type.
+- After `sign()` and `verify()` succeed, the next pass does not retain old message bytes.
+- For network/file data, the bytes after canonicalization or encoding are the exact bytes signed.
 
-Không nên phụ thuộc vào **chuỗi thông báo exception** hay hardcode chữ ký nhị phân khi test mục đích là xác nhận vòng đời; xét kiểu lỗi và hiệu lực chữ ký qua `verify` thường ổn định hơn.
+Do not depend on **exception message strings** or hard-code binary signatures when testing lifecycle behavior; checking error types and signature validity via `verify` is much more stable.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Sau `Signature.getInstance("Ed25519")`, có thể gọi thẳng `sign()` mà không `initSign` không?
+**Question 1.** After `Signature.getInstance("Ed25519")`, can you call `sign()` directly without `initSign`?
 
-**Đáp án:** Không. Đối tượng chưa khởi tạo chế độ ký và khóa riêng, `sign()` sẽ không thực hiện hợp đồng ký hợp lệ.
+**Answer:** No. The object has not initialized signing mode and the private key; `sign()` will not fulfill a valid signing contract.
 
-**Câu 2.** Hai lần `update` theo các đoạn 4 byte rồi phần còn lại có khác với một lần `update(message)` không?
+**Question 2.** Are two `update` calls of 4 bytes followed by the rest different from one `update(message)` call?
 
-**Đáp án:** Không nếu thứ tự và toàn bộ byte nhận vào **giống hệt**. `update` chỉ cung cấp phần tiếp theo của cùng thông điệp.
+**Answer:** No, if the order and total input bytes are **identical**. `update` merely supplies the next portion of the same message.
 
-**Câu 3.** Sau khi gọi `sign()` thành công, `sign()` tiếp ngay mà không `update` có trả lại chữ ký cũ không?
+**Question 3.** After calling `sign()` successfully, does calling `sign()` again immediately without `update` return the old signature?
 
-**Đáp án:** Không. Trạng thái xử lý message đã reset về lúc sau `initSign`. Gọi ký tiếp mà không cập nhật dữ liệu là ký thông điệp rỗng, không phải truy xuất chữ ký trước.
+**Answer:** No. Message-processing state has reset to the state after `initSign`. Calling `sign` again without updating data signs the empty message, rather than retrieving the prior signature.
 
-**Câu 4.** Public key được lấy từ chính request chưa được xác thực; `verify(...) == true` có đủ chứng minh người gửi là đối tác tin cậy không?
+**Question 4.** A public key is taken from an unauthenticated request itself; is `verify(...) == true` enough to prove the sender is a trusted partner?
 
-**Đáp án:** Không. Chữ ký hợp lệ với **khóa do request đưa ra** không chứng minh khóa đó là của đối tác được tin cậy. Cần chính sách xác thực public key.
+**Answer:** No. A signature valid for **a key provided by the request** does not prove that key belongs to a trusted partner. A public key authentication policy is required.
 
-**Câu 5.** Tại sao khi ký một file theo các chunk `update(buffer, 0, count)` lại an toàn hơn `update(buffer)`?
+**Question 5.** Why is signing a file in chunks with `update(buffer, 0, count)` safer than `update(buffer)`?
 
-**Đáp án:** Lượt đọc cuối có thể nhận ít byte hơn chiều dài buffer; `update(buffer)` sẽ vô tình đưa cả byte thừa hoặc byte cũ vào thông điệp, còn `count` ghi đúng số byte đã đọc.
+**Answer:** The final read may return fewer bytes than the buffer length; `update(buffer)` would inadvertently include leftover or stale bytes in the message, whereas `count` records the exact number of bytes read.
 
-**Câu 6.** `verify` trả `false` khi dữ liệu bị sửa. Có thể tiếp tục `update(messageGoc)` và `verify(chuKy)` với cùng verifier không?
+**Question 6.** `verify` returns `false` when data is modified. Can you continue with `update(originalMessage)` and `verify(signature)` using the same verifier?
 
-**Đáp án:** Có, sau một lần `verify` hoàn tất theo hợp đồng API, trạng thái được reset về sau `initVerify`. Chương trình hoàn chỉnh đã kiểm tra trường hợp này.
+**Answer:** Yes; after a completed `verify` per the API contract, state resets to after `initVerify`. The complete program above verified this case.
 
-## Ghi nhớ
+## Key Takeaways
 
-Vòng đời ký hợp lệ của `Signature` là **`getInstance → initSign(privateKey) → update(bytes)* → sign()`**. Phía xác minh dùng **`getInstance → initVerify(publicKey) → update(chính xác các bytes)* → verify(signatureBytes)`**. `sign` trả chữ ký `byte[]`; cả `sign` và `verify` sau khi hoàn tất sẽ reset trạng thái xử lý dữ liệu để có thể bắt đầu thông điệp mới với khóa đã chọn. Khi đổi khóa hoặc cần cô lập giao dịch, hãy khởi tạo lại. Quan trọng nhất: **đúng khóa, đúng thuật toán, đúng byte và đúng thứ tự gọi API**; mọi trường hợp khác phải bị kiểm tra và xử lý như lỗi thực sự.
+The valid signing lifecycle of `Signature` is **`getInstance → initSign(privateKey) → update(bytes)* → sign()`**. The verification side uses **`getInstance → initVerify(publicKey) → update(exactBytes)* → verify(signatureBytes)`**. `sign` returns the signature `byte[]`; upon completion, both `sign` and `verify` reset data-processing state so a new message can begin with the selected key. When changing keys or isolating transactions, reinitialize. Most importantly: **right key, right algorithm, right bytes, and right API call order**; everything else must be checked and handled as a genuine error.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java SE 17 — java.security.Signature: initSign, update, sign, initVerify và verify](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html)
+- [Java SE 17 — java.security.Signature: initSign, update, sign, initVerify, and verify](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html)
 - [Java SE 17 — KeyPairGenerator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyPairGenerator.html)
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), chuẩn từ Java 15](https://openjdk.org/jeps/339)
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), standard since Java 15](https://openjdk.org/jeps/339)
 - [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html)
 - [Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-cryptography-architecture-jca-reference-guide.html)

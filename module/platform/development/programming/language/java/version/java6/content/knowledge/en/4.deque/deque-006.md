@@ -1,123 +1,123 @@
-# push, pop và biểu diễn ngăn xếp bằng Deque
+# push, pop, and Representing a Stack with Deque
 
-## 1. Ngăn xếp cần một đỉnh duy nhất
+## 1. A Stack Needs a Single Top
 
-Ngăn xếp (stack) xử lý theo nguyên tắc **vào sau, ra trước** — LIFO (Last-In-First-Out).
+A stack processes elements on the **last-in, first-out** principle — LIFO (Last-In-First-Out).
 
-Nếu lần lượt đưa A, B, C lên ngăn xếp:
+If we push A, B, C onto a stack in turn:
 
 ```text
-Đỉnh (top)
-   C   ← được lấy trước
+Top
+   C   ← removed first
    B
-   A   ← được đưa vào sớm nhất
-Đáy
+   A   ← pushed earliest
+Bottom
 ```
 
-Ta không chọn ngẫu nhiên một phần tử ở giữa để lấy. Giao diện của mô hình stack tập trung vào đỉnh:
+We do not pick an arbitrary element from the middle to remove. The interface of the stack model centers on the top:
 
-- `push(e)`: đưa e lên đỉnh.
-- `pop()`: lấy và loại phần tử trên đỉnh.
-- `peek()`: xem phần tử trên đỉnh mà không loại bỏ.
+- `push(e)`: places e onto the top.
+- `pop()`: takes and removes the element at the top.
+- `peek()`: inspects the element at the top without removing it.
 
-Trong Java, có thể biểu diễn mô hình này bằng `Deque<E>`. Khi dùng các tên stack của Deque, **đỉnh là đầu deque**. Tài liệu hiện hành ánh xạ push sang addFirst, pop sang removeFirst và peek sang peekFirst. Xem [Deque: sử dụng như ngăn xếp](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).
+In Java, this model can be represented using `Deque<E>`. When using `Deque`'s stack names, **the top is the front of the deque**. The current specification maps `push` to `addFirst`, `pop` to `removeFirst`, and `peek` to `peekFirst`. See [Deque: using as a stack](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).
 
-## 2. Quy ước đầu deque là đỉnh
+## 2. Convention: The Front of the Deque Is the Top
 
-Ta vẽ deque theo chiều đầu → cuối:
+We draw the deque from front → back:
 
 ```text
 top/head
    ↓
  [C, B, A]
         ↑
-       đáy
+      bottom
 ```
 
-Ánh xạ API:
+API mapping:
 
-| Thao tác stack | Thao tác tương đương trên Deque | Tác động |
+| Stack operation | Equivalent operation on Deque | Effect |
 | --- | --- | --- |
-| `push(e)` | `addFirst(e)` | Thêm vào đầu |
-| `pop()` | `removeFirst()` | Trả và loại phần tử đầu |
-| `peek()` | `peekFirst()` | Trả phần tử đầu, không loại |
-| `isEmpty()` | Kiểm tra rỗng | Không thay đổi nội dung |
-| `size()` | Đếm phần tử | Không lấy phần tử |
+| `push(e)` | `addFirst(e)` | Inserts at front |
+| `pop()` | `removeFirst()` | Returns and removes front element |
+| `peek()` | `peekFirst()` | Returns front element without removing |
+| `isEmpty()` | Empty check | Leaves contents unchanged |
+| `size()` | Element count | Does not remove elements |
 
-Từ deque rỗng:
+Starting from an empty deque:
 
-| Lệnh | Trạng thái từ đỉnh tới đáy | Giá trị trả về đáng chú ý |
+| Statement | State from top to bottom | Notable return value |
 | --- | --- | --- |
-| `push("A")` | `[A]` | push trả void |
+| `push("A")` | `[A]` | `push` returns `void` |
 | `push("B")` | `[B, A]` | |
 | `push("C")` | `[C, B, A]` | |
 | `peek()` | `[C, B, A]` | C |
 | `pop()` | `[B, A]` | C |
 | `pop()` | `[A]` | B |
 
-Thêm và lấy ở cùng một đầu tạo LIFO. Nếu đổi một phía thành cuối deque mà không đổi quy ước, thuật toán có thể vô tình chuyển sang FIFO.
+Inserting and removing at the same end creates LIFO. If one side is changed to the back of the deque without updating the convention, the algorithm can inadvertently switch to FIFO.
 
-Không nghĩ phần tử ở bên phải khi in ra luôn là đỉnh. Với các tên push/pop chuẩn của Deque, phần tử đầu mới là đỉnh.
+Do not think the rightmost element when printed is always the top. With `Deque`'s standard `push`/`pop` names, the front element is the top.
 
-## 3. Chọn kiểu khai báo và triển khai
+## 3. Choosing Declaration Type and Implementation
 
-Một khai báo thông dụng trong chương trình một luồng:
+A common declaration in a single-threaded program:
 
 ```java
 Deque<String> stack = new ArrayDeque<>();
 ```
 
-Đoạn này cần import `java.util.Deque` và `java.util.ArrayDeque`.
+This snippet needs imports for `java.util.Deque` and `java.util.ArrayDeque`.
 
-- `Deque` diễn tả các thao tác công khai cần dùng.
-- `ArrayDeque` là triển khai có thể tăng dung lượng, phù hợp cho nhiều tình huống stack trong bộ nhớ.
-- Đối tượng không tự an toàn khi nhiều luồng cùng sửa.
-- ArrayDeque không cho chứa null.
-- Độ rộng mảng nội bộ hay cách tăng mảng không phải một phần của mô hình đỉnh/đáy mà thuật toán cần phụ thuộc.
+- `Deque` expresses the public operations needed.
+- `ArrayDeque` is a growable implementation suited for many in-memory stack scenarios.
+- The object is not inherently safe when modified concurrently by multiple threads.
+- `ArrayDeque` forbids `null`.
+- Internal array width or resizing behavior is not part of the top/bottom model an algorithm should depend on.
 
-Các đặc điểm công khai của triển khai nằm trong [ArrayDeque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
+The public characteristics of the implementation are documented in [ArrayDeque](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
 
-Nếu một lớp cần bảo đảm nơi gọi chỉ dùng push/pop/peek, có thể bọc Deque sau một API stack nhỏ thay vì trả trực tiếp toàn bộ Deque ra ngoài. Kiểu Deque vẫn cho phép các thao tác ở cuối hoặc giữa thông qua API khác; chính lớp quản lý phải giữ quy ước dùng như stack.
+If a class must guarantee callers only use `push`/`pop`/`peek`, it can wrap the `Deque` behind a small stack API rather than returning the `Deque` directly. The `Deque` type still permits back or middle operations through other API methods; the managing class itself must uphold the stack convention.
 
-Không cần kế thừa một collection chỉ để có hành vi ngăn xếp.
+There is no need to subclass a collection just to get stack behavior.
 
-## 4. Rỗng, null và giới hạn dung lượng
+## 4. Empty State, null, and Capacity Limits
 
-Với deque rỗng:
+On an empty deque:
 
 ```text
-pop()  → ném NoSuchElementException
-peek() → trả null
+pop()  → throws NoSuchElementException
+peek() → returns null
 ```
 
-Vì ArrayDeque không chứa null, giá trị null từ peek được dùng để nhận biết hiện không có phần tử trên đỉnh.
+Because `ArrayDeque` does not store `null`, a `null` return from `peek` indicates there is currently no element on top.
 
-Nếu muốn “thử lấy đỉnh, không có thì trả null”, dùng `pollFirst()`. Nó có cùng phía lấy với pop nhưng khác cách báo rỗng.
+If you want "try to pop top; return `null` if none", use `pollFirst()`. It removes from the same end as `pop` but differs in how it reports empty.
 
-Không tự động unbox một kết quả peek có thể null:
+Do not auto-unbox a possibly `null` `peek` result:
 
 ```java
 Integer top = numbers.peek();
 ```
 
-Đây là đoạn tích hợp với `Deque<Integer> numbers`; cần kiểm tra null trước khi dùng như `int`. Viết `int top = numbers.peek()` khi rỗng có thể gây NullPointerException do unboxing, không phải NoSuchElementException từ pop.
+This is an integration snippet with `Deque<Integer> numbers`; check for `null` before using it as an `int`. Writing `int top = numbers.peek()` when empty can cause a `NullPointerException` from unboxing, rather than `NoSuchElementException` from `pop`.
 
-`push(null)` trên ArrayDeque là lỗi phần tử, không phải dấu hiệu ngăn xếp rỗng hay đầy.
+`push(null)` on `ArrayDeque` is an element error, not an empty- or full-stack signal.
 
-Với một triển khai có giới hạn dung lượng, push có thể ném IllegalStateException khi không thêm được vì đầy, tương tự addFirst. ArrayDeque không có giới hạn tối đa do tham số constructor đặt; không dùng `new ArrayDeque<>(n)` như stack tối đa n phần tử.
+With a capacity-bounded implementation, `push` can throw `IllegalStateException` when unable to insert due to fullness, just like `addFirst`. `ArrayDeque` has no maximum limit set by its constructor argument; do not use `new ArrayDeque<>(n)` as a stack capped at `n` elements.
 
-## 5. Chương trình minh họa push/pop và một thuật toán dùng stack
+## 5. Program Demonstrating push/pop and a Stack-Based Algorithm
 
-Ví dụ có hai phần:
+The example has two parts:
 
-1. Lưu tên thao tác để quan sát thứ tự đỉnh/đáy.
-2. Kiểm tra các cặp dấu ngoặc lồng nhau bằng stack chứa dấu mở.
+1. Storing operation names to observe top/bottom order.
+2. Checking nested bracket pairs using a stack holding opening brackets.
 
-Phần lưu tên chỉ minh họa thứ tự; nó không tự hoàn tác tác động của những thao tác mang tên “open”, “edit”, “save”.
+The name-storing part only demonstrates order; it does not undo side effects of operations named "open", "edit", "save".
 
-Hàm kiểm tra ngoặc chỉ nhận `( ) [ ] { }` và khoảng trắng. Ký tự khác gây IllegalArgumentException; đây không phải parser cho mã Java, chuỗi có dấu nháy hoặc một ngôn ngữ biểu thức đầy đủ.
+The bracket checker accepts only `( ) [ ] { }` and whitespace. Any other character throws `IllegalArgumentException`; this is not a parser for Java code, quoted strings, or a full expression language.
 
-Lưu thành `StackModelDemo.java`:
+Save as `StackModelDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -183,14 +183,14 @@ public class StackModelDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```shell
 javac --release 17 -encoding UTF-8 StackModelDemo.java
 java StackModelDemo
 ```
 
-Output dự kiến theo đường đi của chương trình và hợp đồng API:
+Expected output based on the program path and API contracts:
 
 ```text
 stack=[save, edit, open]
@@ -207,44 +207,44 @@ text=")(" balanced=false
 text="" balanced=true
 ```
 
-Trạng thái stack đầu tiên được in theo thứ tự đầu tới cuối, tức đỉnh tới đáy của quy ước push/pop.
+The initial stack state is printed from front to back, which is top to bottom under the `push`/`pop` convention.
 
-Sau peek, size vẫn là 3. Sau pop đầu tiên, save không còn trong stack. Vòng lặp tiếp theo lấy edit rồi open và làm stack rỗng.
+After `peek`, `size` is still 3. After the first `pop`, `save` is no longer on the stack. The subsequent loop pops `edit` then `open` and leaves the stack empty.
 
-## 6. Vì sao stack giải đúng cấu trúc ngoặc lồng?
+## 6. Why Does a Stack Solve Nested Brackets Correctly?
 
-Khi gặp dấu đóng, ta phải ghép nó với **dấu mở gần nhất chưa được ghép**, không phải dấu mở xuất hiện sớm nhất.
+When encountering a closing bracket, we must match it with the **most recent unmatched opening bracket**, not the earliest opening bracket.
 
-Với `({[]})`:
+For `({[]})`:
 
-| Ký tự đọc | Hành động | Dấu mở đang chờ, từ đỉnh xuống đáy |
+| Character read | Action | Pending opening brackets, top to bottom |
 | --- | --- | --- |
-| `(` | push dấu mở | `(` |
-| `{` | push dấu mở | `{ (` |
-| `[` | push dấu mở | `[ { (` |
-| `]` | pop [, khớp ] | `{ (` |
-| `}` | pop {, khớp } | `(` |
-| `)` | pop (, khớp ) | Rỗng |
+| `(` | push opening bracket | `(` |
+| `{` | push opening bracket | `{ (` |
+| `[` | push opening bracket | `[ { (` |
+| `]` | pop `[`, matches `]` | `{ (` |
+| `}` | pop `{`, matches `}` | `(` |
+| `)` | pop `(`, matches `)` | Empty |
 
-Bất biến của thuật toán:
+Algorithm invariant:
 
-> Sau mỗi ký tự đã xử lý hợp lệ, stack chứa đúng các dấu mở chưa được đóng, với dấu mở gần nhất nằm ở đỉnh.
+> After every validly processed character, the stack contains the exact unclosed opening brackets, with the most recent opening bracket on top.
 
-Ba trường hợp thất bại:
+Three failure cases:
 
-1. Gặp dấu đóng nhưng stack rỗng: không có dấu mở tương ứng.
-2. Dấu đóng không khớp loại của dấu mở trên đỉnh.
-3. Đọc hết đầu vào nhưng stack còn dấu mở.
+1. Encountering a closing bracket while the stack is empty: no matching opening bracket.
+2. Closing bracket does not match the type of the opening bracket on top.
+3. Reaching the end of input with opening brackets still on the stack.
 
-Ví dụ `([)]` có số lượng dấu mở/đóng bằng nhau nhưng vẫn sai. Khi gặp `)`, đỉnh là `[`, nên cấu trúc lồng bị vi phạm. Chỉ đếm số lượng không kiểm tra được điều này.
+For example, `([)]` has equal counts of opening and closing brackets yet is still invalid. When encountering `)`, the top is `[`, so nesting is violated. Simply counting brackets cannot detect this.
 
-Chuỗi rỗng được coi là cân bằng: không có dấu đóng thừa và không còn dấu mở chờ.
+The empty string is considered balanced: no unmatched closing brackets and no pending opening brackets remain.
 
-Với n ký tự đầu vào, mỗi dấu mở được push nhiều nhất một lần và được pop nhiều nhất một lần. Thuật toán có thời gian O(n) khấu hao với các thao tác ở đầu của ArrayDeque; bộ nhớ phụ tối đa O(n) khi nhiều dấu mở cùng chưa được đóng.
+For $n$ input characters, each opening bracket is pushed at most once and popped at most once. The algorithm runs in amortized $O(n)$ time with `ArrayDeque` front operations; auxiliary space is at most $O(n)$ when many opening brackets remain unclosed simultaneously.
 
-## 7. Kiểm tra rỗng rồi pop đúng trong ngữ cảnh nào?
+## 7. In What Context Is Checking Empty Then Calling pop Valid?
 
-Trong `balanced()`, stack là biến cục bộ và chỉ một luồng dùng nó. Không có nơi khác lấy phần tử xen vào giữa:
+Inside `balanced()`, the stack is a local variable and only one thread uses it. Nothing else removes elements in between:
 
 ```java
 if (openings.isEmpty()) {
@@ -253,79 +253,79 @@ if (openings.isEmpty()) {
 char opening = openings.pop();
 ```
 
-Do đó điều kiện đủ để biết lần pop tiếp theo có phần tử.
+Therefore, the condition is sufficient to know the next `pop` has an element.
 
-Không mở rộng lập luận này sang một stack được nhiều consumer dùng chung. Nếu luồng khác có thể lấy phần tử ở giữa hai lời gọi, kiểm tra isEmpty trước đó không bảo đảm pop còn thành công.
+Do not extend this reasoning to a stack shared by multiple consumers. If another thread can remove an element between the two calls, the earlier `isEmpty` check does not guarantee `pop` will still succeed.
 
-Đổi sang một triển khai đồng thời chỉ bảo vệ theo hợp đồng từng thao tác. Khi cần kiểm tra–lấy nguyên tử, dùng thao tác thích hợp như pollFirst và xử lý trường hợp không còn phần tử, hoặc cơ chế bảo vệ bao trùm toàn bộ điều kiện.
+Switching to a concurrent implementation only protects individual operations per their contract. When an atomic check-and-remove is needed, use an appropriate operation such as `pollFirst` and handle the absent case, or use a protection mechanism covering the whole condition.
 
-Bắt ngoại lệ rỗng không biến một ArrayDeque dùng sai quy tắc đồng thời thành cấu trúc an toàn.
+Catching the empty exception does not turn a misused `ArrayDeque` under concurrency into a thread-safe structure.
 
-## 8. Duyệt stack và lấy khỏi stack là hai hành động khác nhau
+## 8. Iterating Over a Stack and Popping from a Stack Are Two Different Actions
 
-Với trạng thái:
+Given state:
 
 ```text
 [save, edit, open]
 ```
 
-- Iterator thông thường đi từ đầu tới cuối: save, edit, open.
-- Duyệt chiều ngược đi từ đáy tới đỉnh: open, edit, save.
-- Pop liên tiếp lấy theo đỉnh: save, edit, open, đồng thời làm mất phần tử khỏi stack.
+- Normal iterator goes front to back: `save`, `edit`, `open`.
+- Reverse traversal goes bottom to top: `open`, `edit`, `save`.
+- Repeated `pop` takes from the top: `save`, `edit`, `open`, while removing elements from the stack.
 
-Một vòng for-each chỉ đọc phần tử không phải là “pop ngầm”. Nếu cần xử lý và loại từng phần tử, phải thực hiện thao tác lấy theo chính sách.
+A `for-each` loop only reads elements; it is not an "implicit pop". If you need to process and remove each element, perform the removal operation per your policy.
 
-Không gọi các phương thức sửa cấu trúc tùy ý trong khi duyệt rồi trông chờ iterator luôn phản ứng giống nhau. Với ArrayDeque, hành vi fail-fast chỉ hỗ trợ phát hiện lỗi theo best effort, không phải cơ chế đồng bộ hay bảo đảm rollback.
+Do not call arbitrary structural mutation methods during iteration and expect the iterator to always react identically. With `ArrayDeque`, fail-fast behavior only provides best-effort bug detection, not a synchronization or rollback mechanism.
 
-Nếu cần xem nội dung để chẩn đoán mà vẫn giữ stack, tạo dữ liệu quan sát theo chiều phù hợp. Nếu cần tiêu thụ stack, nêu rõ rằng sau thao tác nó sẽ rỗng.
+If you need to inspect contents for diagnostics while preserving the stack, construct the observation data in the desired direction. If you need to consume the stack, make clear that afterward it will be empty.
 
-## 9. Ứng dụng và giới hạn của mô hình stack
+## 9. Applications and Limits of the Stack Model
 
-Stack phù hợp khi công việc cần xử lý theo thứ tự ngược hoặc cấu trúc lồng:
+A stack fits when work needs reverse-order processing or nested structure:
 
-| Tình huống | Vì sao LIFO phù hợp |
+| Situation | Why LIFO fits |
 | --- | --- |
-| Ghép dấu ngoặc | Dấu mở gần nhất cần được đóng trước |
-| Undo theo chuỗi thao tác | Thao tác mới nhất thường được xét hoàn tác trước |
-| Duyệt sâu dùng stack tường minh | Trạng thái mới được đưa lên có thể được xử lý trước |
-| Quay lui | Lưu các lựa chọn/trạng thái còn chờ và lấy lựa chọn gần nhất |
-| Xử lý biểu thức với stack toán tử/toán hạng | Thứ tự giảm biểu thức được mô hình hóa bằng các stack theo thuật toán cụ thể |
+| Matching brackets | Most recent opening bracket must close first |
+| Undo across an action sequence | Latest action is typically considered for undo first |
+| Depth-first traversal with an explicit stack | Newly pushed states can be processed next |
+| Backtracking | Saves pending choices/states and takes the most recent choice |
+| Expression evaluation with operator/operand stacks | Expression reduction order is modeled with stacks per a specific algorithm |
 
-Nhưng đẩy một chuỗi tên lên stack không tự tạo undo. Muốn hoàn tác, cần dữ liệu trước thay đổi hoặc một thao tác đảo ngược hợp lệ, cùng chính sách lỗi khi undo thất bại.
+However, pushing a sequence of names onto a stack does not automatically create undo. To undo, you need pre-change data or a valid inverse operation, along with an error policy if undo fails.
 
-Tương tự, Deque làm stack tường minh trong heap không phải chính call stack của JVM. Pop một phần tử của Deque không tự kết thúc lời gọi phương thức hay khôi phục frame thực thi.
+Likewise, a `Deque` used as an explicit stack on the heap is not the JVM's call stack itself. Popping an element from a `Deque` does not return from a method call or restore an execution frame.
 
-Khi dùng stack cho thuật toán duyệt, thứ tự push các phần tử con quyết định thứ tự chúng được pop. Nếu cần thăm con trái trước nhưng push trái rồi phải, con phải sẽ ở đỉnh và có thể được thăm trước. Cần suy từ LIFO thay vì chỉ nhìn thứ tự vòng lặp thêm.
+When using a stack for traversal algorithms, the order in which children are pushed determines the order they are popped. If you want to visit the left child first yet push left then right, the right child ends up on top and can be visited first. Reason from LIFO rather than just looking at the insertion loop order.
 
-## 10. Lỗi phổ biến và ca tự kiểm tra
+## 10. Common Mistakes and Self-Check Cases
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| addLast nhưng pop ở đầu rồi gọi đó là stack | Thứ tự có thể thành FIFO |
-| peek trong vòng lặp mà không bao giờ pop | Lặp xử lý cùng đỉnh |
-| pop khi rỗng | NoSuchElementException |
-| Lưu null trong ArrayDeque | NullPointerException |
-| Nghĩ push trả phần tử/boolean | Sai chữ ký: push trả void |
-| Dùng đếm ngoặc thay cho ghép theo đỉnh | Bỏ sót lỗi lồng như ([)] |
-| Chỉ kiểm tra cuối cùng stack rỗng | Có thể bỏ qua dấu đóng thừa hoặc sai loại xuất hiện trước đó |
-| Sửa stack dùng chung mà không đồng bộ | Vi phạm hợp đồng đồng thời |
-| Nghĩ iterator đảo chiều làm pop đổi đầu | Iterator không thay quy ước push/pop |
+| `addLast` while popping from front and calling it a stack | Order can become FIFO |
+| `peek` in a loop without ever calling `pop` | Repeatedly processes the same top |
+| `pop` when empty | `NoSuchElementException` |
+| Storing `null` in `ArrayDeque` | `NullPointerException` |
+| Thinking `push` returns the element or `boolean` | Wrong signature: `push` returns `void` |
+| Using bracket counts instead of top matching | Misses nesting errors like `([)]` |
+| Checking only at the end that the stack is empty | Can miss extra or mismatched closing brackets earlier |
+| Modifying a shared stack without synchronization | Violates concurrency contract |
+| Thinking a reverse iterator changes which end `pop` uses | Iterators do not change `push`/`pop` conventions |
 
-Các ca quan trọng cho hàm kiểm tra ngoặc:
+Key test cases for the bracket-checking function:
 
-- Chuỗi rỗng và chuỗi chỉ có khoảng trắng.
-- Một cặp đúng, nhiều cặp kế tiếp và nhiều mức lồng đúng.
-- Dấu đóng xuất hiện trước mọi dấu mở.
-- Dấu mở còn dư khi hết chuỗi.
-- Số lượng bằng nhau nhưng loại/lồng sai.
-- Ký tự không nằm trong định dạng mà hàm đã công bố.
+- Empty string and whitespace-only string.
+- Single valid pair, consecutive valid pairs, and multi-level valid nesting.
+- Closing bracket appearing before any opening bracket.
+- Leftover opening brackets at end of string.
+- Equal counts with wrong type or wrong nesting.
+- Characters outside the format declared by the function.
 
-Bài tập:
+Exercises:
 
-1. Push A, B, A rồi pop một lần. Vì sao vẫn còn một A trong stack?
-2. Thêm khả năng trả vị trí lỗi của hàm kiểm tra ngoặc. Stack cần giữ thêm thông tin gì ngoài ký tự?
-3. Đổi stack dấu mở sang một Queue FIFO rồi phân tích vì sao cấu trúc lồng không còn được kiểm tra đúng.
-4. Với một cây có con trái và con phải, muốn pop con trái trước thì phải push theo thứ tự nào?
-5. Thiết kế một API stack nhỏ chỉ lộ push/pop/peek/isEmpty. Vì sao việc giấu các thao tác cuối deque có thể giúp giữ quy ước?
+1. Push A, B, A and then `pop` once. Why is one A still left in the stack?
+2. Add error-position reporting to the bracket-checking function. What extra information besides the character must the stack store?
+3. Replace the opening-bracket stack with a FIFO `Queue` and analyze why nesting is no longer checked properly.
+4. For a tree node with left and right children, in what order must you push them so the left child is popped first?
+5. Design a small stack API exposing only `push`/`pop`/`peek`/`isEmpty`. Why can hiding the back-end deque operations help preserve the convention?
 
-Khi biểu diễn ngăn xếp bằng Deque, hãy giữ một quy ước nhất quán: **đỉnh ở đầu; push thêm đầu; pop lấy đầu; peek chỉ xem đầu**. Từ quy ước đó, thứ tự LIFO và các điều kiện rỗng có thể được kiểm tra trực tiếp trong từng bước của thuật toán.
+When representing a stack with `Deque`, maintain one consistent convention: **top at the front; `push` inserts at front; `pop` removes from front; `peek` only inspects front**. From that convention, LIFO order and empty-state conditions can be checked directly at each step of the algorithm.

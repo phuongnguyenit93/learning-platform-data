@@ -1,44 +1,44 @@
-# Những cải tiến từ Java 14 còn được sử dụng trong Java hiện đại
+# Improvements from Java 14 Still Used in Modern Java
 
-Java 14 (phát hành tháng 3/2020) là một mốc quan trọng trong quá trình hiện đại hóa Java. Một số tính năng trở thành chính thức ngay ở Java 14; một số khác mới ở giai đoạn *preview* hoặc *incubator*, rồi được hoàn thiện trong các phiên bản sau. Bài này chỉ trình bày **cách dùng và API còn có giá trị trong Java hiện đại**, không hướng dẫn sử dụng các API thử nghiệm cũ, thành phần đã bị loại bỏ hoặc cờ JVM đã lỗi thời.
+Java 14 (released in March 2020) was an important milestone in the modernization of Java. Some features became permanent right in Java 14; others were still in the *preview* or *incubator* stage and were finalized in later releases. This article presents only **usages and APIs that remain valuable in modern Java**, without covering old experimental APIs, removed components, or obsolete JVM flags.
 
-**Môi trường thực hành:** Dùng JDK 17 trở lên cho các ví dụ về ngôn ngữ, chẩn đoán, JFR và `jpackage`; riêng ví dụ Foreign Function & Memory (FFM) dùng JDK 22 trở lên. Kiểm tra bằng `java -version` và `javac -version`. Cú pháp ổn định được dùng trực tiếp, không cần `--enable-preview`.
+**Practice environment:** Use JDK 17 or later for the language, diagnostics, JFR, and `jpackage` examples; use JDK 22 or later specifically for the Foreign Function & Memory (FFM) example. Verify with `java -version` and `javac -version`. Stable syntax is used directly, without needing `--enable-preview`.
 
-## 1. Bản đồ các cải tiến còn hữu ích
+## 1. Map of improvements that remain useful
 
-| Cải tiến | Mốc tại Java 14 | Trạng thái/cách sử dụng hiện đại | Giá trị thực tế |
+| Improvement | Milestone in Java 14 | Modern status / usage | Practical value |
 | --- | --- | --- | --- |
-| Switch expressions — JEP 361 | Trở thành tính năng chính thức (đã preview ở 12/13) | Dùng trực tiếp từ Java 14 | Trả về giá trị từ `switch`, ít lỗi `fall-through` |
-| Records — JEP 359 → 395 | Preview lần đầu ở Java 14 | Chính thức từ Java 16 | Kiểu dữ liệu gọn cho DTO, kết quả và value object |
-| Pattern matching for `instanceof` — JEP 305 → 394 | Preview lần đầu ở Java 14 | Chính thức từ Java 16 | Kiểm tra kiểu và tạo biến cùng một biểu thức |
-| Text blocks — JEP 368 → 378 | Preview lần hai ở Java 14 (xuất hiện từ 13) | Chính thức từ Java 15 | Viết SQL, JSON và văn bản nhiều dòng dễ đọc |
-| Helpful NullPointerExceptions — JEP 358 | Bổ sung chẩn đoán `null` tại Java 14 | Các JDK hiện đại bật mặc định trong cấu hình thông thường | Xác định cụ thể tham chiếu nào là `null` |
-| JFR Event Streaming — JEP 349 | API tiêu thụ sự kiện JFR theo luồng xuất hiện ở Java 14 | `jdk.jfr.consumer.RecordingStream` vẫn được hỗ trợ | Theo dõi JVM đang chạy, phân tích hiệu năng |
-| `jpackage` — JEP 343 → 392 | Công cụ ở giai đoạn incubator trong Java 14 | Công cụ chính thức từ Java 16 | Tạo application image/installer có kèm Java runtime |
-| G1 NUMA awareness — JEP 345 | Nâng cấp cách cấp phát bộ nhớ trên máy NUMA | Tối ưu JVM còn hữu ích trong môi trường phù hợp | Có thể cải thiện locality, cần benchmark |
-| ZGC trên macOS/Windows — JEP 364/365 | Mở rộng nền tảng hỗ trợ ZGC | ZGC tiếp tục được phát triển và hỗ trợ trên các nền tảng phù hợp | Lựa chọn GC khi đặc biệt quan tâm độ trễ |
-| NVM mapped byte buffers — JEP 352 | Thêm chế độ ánh xạ bộ nhớ không mất dữ liệu khi mất điện | `jdk.nio.mapmode.ExtendedMapMode` vẫn có trong JDK hiện đại | Trường hợp chuyên biệt có phần cứng/bộ nhớ NVM |
-| Foreign-Memory Access — JEP 370 → 454 | Khởi đầu là API incubator ở Java 14 | Được thiết kế lại, chính thức thành FFM API từ Java 22 | Làm việc với bộ nhớ ngoài heap và mã native |
+| Switch expressions — JEP 361 | Became a permanent feature (previewed in 12/13) | Used directly since Java 14 | Return values from `switch`, fewer `fall-through` bugs |
+| Records — JEP 359 → 395 | First preview in Java 14 | Permanent since Java 16 | Concise data types for DTOs, results, and value objects |
+| Pattern matching for `instanceof` — JEP 305 → 394 | First preview in Java 14 | Permanent since Java 16 | Type checking and variable binding in a single expression |
+| Text blocks — JEP 368 → 378 | Second preview in Java 14 (introduced in 13) | Permanent since Java 15 | Readable multi-line SQL, JSON, and text |
+| Helpful NullPointerExceptions — JEP 358 | Added `null` diagnostics in Java 14 | Enabled by default in standard modern JDK configurations | Pinpoints which exact reference was `null` |
+| JFR Event Streaming — JEP 349 | Streaming JFR event consumption API introduced in Java 14 | `jdk.jfr.consumer.RecordingStream` remains supported | Monitor running JVMs, analyze performance |
+| `jpackage` — JEP 343 → 392 | Incubator tool in Java 14 | Standard tool since Java 16 | Create application images/installers with a bundled Java runtime |
+| G1 NUMA awareness — JEP 345 | Improved memory allocation on NUMA machines | JVM optimization still useful in suitable environments | Can improve locality; requires benchmarking |
+| ZGC on macOS/Windows — JEP 364/365 | Expanded platform support for ZGC | ZGC continues to evolve and is supported on applicable platforms | GC choice when low latency is a priority |
+| NVM mapped byte buffers — JEP 352 | Added memory-mapping modes for non-volatile memory | `jdk.nio.mapmode.ExtendedMapMode` remains in modern JDKs | Specialized cases with NVM hardware/memory |
+| Foreign-Memory Access — JEP 370 → 454 | Started as an incubator API in Java 14 | Redesigned and finalized as the FFM API in Java 22 | Work with off-heap memory and native code |
 
-Điểm cần nhớ: **“có ở Java 14” không đồng nghĩa với “đã chính thức ở Java 14”**. Ví dụ, mã `record` và pattern `instanceof` trong bài chạy bằng cú pháp chính thức của Java 16+, trong khi text block dùng cú pháp chính thức của Java 15+.
+Key point to remember: **"present in Java 14" does not mean "permanent in Java 14"**. For example, the `record` and `instanceof` pattern code in this article runs using the permanent syntax of Java 16+, while text blocks use the permanent syntax of Java 15+.
 
-## 2. Switch expressions: viết logic phân nhánh có kết quả
+## 2. Switch expressions: writing branching logic that produces a result
 
-Trước đây, lập trình viên thường khai báo biến, gán trong từng nhánh `case` rồi phải nhớ `break`. Từ Java 14, `switch` có thể là một **biểu thức trả về giá trị**. Dạng `case ... ->` không tự động chạy xuyên sang nhánh kế tiếp; nhánh có nhiều lệnh dùng khối `{ ... }` và `yield` để trả về kết quả.
+Previously, developers often had to declare a variable, assign it in each `case` branch, and remember to write `break`. Since Java 14, `switch` can be an **expression that returns a value**. The `case ... ->` form does not automatically fall through to the next branch; a branch with multiple statements uses a `{ ... }` block and `yield` to return a result.
 
-**Tệp `SwitchDemo.java` (Java 17+):**
+**File `SwitchDemo.java` (Java 17+):**
 
 ```java
 public class SwitchDemo {
     static String delivery(int days) {
         return switch (days) {
-            case 0 -> "Hỏa tốc";
-            case 1, 2 -> "Nhanh";
+            case 0 -> "Express";
+            case 1, 2 -> "Fast";
             default -> {
                 if (days < 0) {
-                    yield "Không hợp lệ";
+                    yield "Invalid";
                 }
-                yield "Tiêu chuẩn";
+                yield "Standard";
             }
         };
     }
@@ -51,35 +51,35 @@ public class SwitchDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 SwitchDemo.java
 java SwitchDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Nhanh
-Tiêu chuẩn
-Không hợp lệ
+Fast
+Standard
+Invalid
 ```
 
-**Cơ chế và quy tắc:**
+**Mechanics and rules:**
 
-- `return switch (...) { ... };` nhận giá trị của nhánh được chọn; `yield` kết thúc nhánh biểu thức và trả về giá trị, còn `return` sẽ thoát khỏi phương thức.
-- Các nhánh dạng mũi tên không có `fall-through`. Dạng `case X:` truyền thống vẫn tồn tại nhưng cần chú ý `break`; không trộn hai dạng nhãn trong cùng một khối `switch`.
-- Một `switch` **biểu thức** phải bao phủ mọi giá trị có thể có, thường bằng `default`. Với enum, khi đã liệt kê đầy đủ các hằng có thể không cần `default`.
-- Java 14 không giới thiệu pattern matching trong `switch`. Các khả năng như `case null` hoặc type patterns trong `switch` thuộc các phiên bản mới hơn; đừng gộp chúng vào lịch sử của JEP 361.
+- `return switch (...) { ... };` receives the value of the selected branch; `yield` terminates the expression branch and returns a value, whereas `return` exits the enclosing method.
+- Arrow-form branches have no `fall-through`. The traditional `case X:` form still exists but requires careful `break` handling; do not mix the two label forms in the same `switch` block.
+- A `switch` **expression** must cover all possible values, usually with `default`. For enums, once all constants are listed, `default` may not be needed.
+- Java 14 did not introduce pattern matching in `switch`. Capabilities such as `case null` or type patterns in `switch` belong to newer versions; do not conflate them with the history of JEP 361.
 
-**Khi nên dùng:** ánh xạ trạng thái sang nhãn, chọn quy tắc, chuyển mã loại sang giá trị. Với xử lý quá dài hoặc có nhiều tác dụng phụ, tách logic thành phương thức riêng sẽ dễ đọc hơn.
+**When to use:** mapping states to labels, selecting rules, or converting type codes to values. For overly long processing or logic with many side effects, extracting the logic into a separate method improves readability.
 
-## 3. Records: khai báo kiểu dữ liệu mang giá trị
+## 3. Records: declaring value-carrying data types
 
-`record` được thử nghiệm lần đầu ở Java 14 và trở thành tính năng chuẩn ở **Java 16**. Nó tạo một lớp có các thành phần dữ liệu (*record components*), constructor, accessor, `equals`, `hashCode` và `toString` phù hợp cho mục đích biểu diễn dữ liệu. Accessor mang tên thành phần, chẳng hạn `sku()`, không phải mặc định là `getSku()`.
+`record` was first previewed in Java 14 and became a standard feature in **Java 16**. It generates a class with data components (*record components*), a canonical constructor, accessors, `equals`, `hashCode`, and `toString` suited for representing data. Accessors take the component's name, such as `sku()`, rather than `getSku()` by default.
 
-**Tệp `RecordDemo.java` (Java 17+):**
+**File `RecordDemo.java` (Java 17+):**
 
 ```java
 record Product(String sku, int quantity) {
@@ -104,14 +104,14 @@ public class RecordDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 RecordDemo.java
 java RecordDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 P-01
@@ -120,15 +120,15 @@ Product[sku=P-01, quantity=3]
 true
 ```
 
-Trong *compact canonical constructor* `Product { ... }`, ta kiểm tra dữ liệu đầu vào; trình biên dịch đảm nhiệm việc gán các thành phần sau phần thân constructor. Record có thể có phương thức và thực thi interface; bản thân kiểu record là `final` và không thể kế thừa từ lớp tùy ý.
+In the *compact canonical constructor* `Product { ... }`, we validate the input data; the compiler handles assigning the components after the constructor body. A record can have methods and implement interfaces; the record type itself is `final` and cannot extend an arbitrary class.
 
-**Giới hạn quan trọng: “shallowly immutable”, không phải bất biến sâu.** Các trường thành phần là `private final`, nhưng nếu một thành phần trỏ tới `List` hoặc mảng có thể sửa, đối tượng được trỏ tới vẫn có thể thay đổi. Nếu cần bất biến sâu, tạo bản sao phòng vệ, ví dụ `List.copyOf(items)`, và cân nhắc các phần tử bên trong. Record thích hợp cho DTO, dữ liệu trả về, khóa có ngữ nghĩa giá trị; không tự động thay thế mọi entity có vòng đời và trạng thái thay đổi.
+**Important limitation: "shallowly immutable", not deeply immutable.** Component fields are `private final`, but if a component points to a mutable `List` or array, the referenced object can still be modified. If deep immutability is needed, make defensive copies—for example `List.copyOf(items)`—and consider the inner elements as well. Records fit DTOs, return data, and keys with value semantics; they do not automatically replace every entity with a lifecycle and mutable state.
 
-## 4. Pattern matching for instanceof: kiểm tra kiểu và dùng biến an toàn
+## 4. Pattern matching for instanceof: safe type checking and variable usage
 
-Java 14 giới thiệu dạng `instanceof` có *type pattern* ở preview; từ **Java 16** có thể dùng chính thức. Nó gộp phép kiểm tra kiểu và phép ép kiểu, tránh đoạn mã lặp `if (o instanceof String) { String s = (String) o; ... }`.
+Java 14 introduced `instanceof` with a *type pattern* in preview; since **Java 16** it can be used permanently. It combines the type check and the cast, avoiding boilerplate such as `if (o instanceof String) { String s = (String) o; ... }`.
 
-**Tệp `PatternDemo.java` (Java 17+):**
+**File `PatternDemo.java` (Java 17+):**
 
 ```java
 public class PatternDemo {
@@ -136,7 +136,7 @@ public class PatternDemo {
         if (value instanceof String text && !text.isBlank()) {
             return text.trim();
         }
-        return "không hợp lệ";
+        return "invalid";
     }
 
     public static void main(String[] args) {
@@ -147,30 +147,30 @@ public class PatternDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 PatternDemo.java
 java PatternDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java
-không hợp lệ
-không hợp lệ
+invalid
+invalid
 ```
 
-Biến `text` chỉ có hiệu lực ở vị trí mà trình biên dịch đã chứng minh phép kiểm tra kiểu thành công (*flow scoping*). Dùng `&&` như trên là hợp lệ vì toán hạng bên phải chỉ được xét khi biểu thức bên trái đúng. Không thể tùy tiện thay bằng `||` rồi tham chiếu `text` ở vế phải. `null instanceof String` luôn là `false`, nên ví dụ không ném `NullPointerException`.
+The variable `text` is only in scope where the compiler has proven that the type check succeeded (*flow scoping*). Using `&&` as above is valid because the right-hand operand is evaluated only when the left-hand expression is true. You cannot arbitrarily replace `&&` with `||` and reference `text` on the right-hand side. `null instanceof String` is always `false`, so the example does not throw `NullPointerException`.
 
-**Khi nên dùng:** kiểm tra dữ liệu từ API tổng quát, phân loại object hoặc xử lý polymorphism đơn giản. Với hệ phân cấp kiểu phức tạp, cân nhắc thiết kế interface/sealed class và những khả năng pattern matching của Java mới hơn, thay vì xếp nhiều `if` khó bảo trì.
+**When to use:** inspecting data from generic APIs, classifying objects, or handling simple polymorphism. For complex type hierarchies, consider designing interfaces/sealed classes and the pattern matching features of newer Java versions instead of stacking hard-to-maintain `if` statements.
 
-## 5. Text blocks: chuỗi nhiều dòng vẫn giữ được tính dễ đọc
+## 5. Text blocks: multi-line strings that stay readable
 
-Text blocks xuất hiện ở preview Java 13, được cải tiến trong preview Java 14 và chính thức ở **Java 15**. Ba dấu nháy kép `"""` tạo literal nhiều dòng; nội dung bắt đầu ở dòng sau dấu mở. Trình biên dịch xử lý phần thụt lề chung để mã nguồn có thể căn lề đẹp mà chuỗi kết quả vẫn đúng.
+Text blocks appeared in preview in Java 13, were refined in a second preview in Java 14, and became permanent in **Java 15**. Three double quotes `"""` create a multi-line literal; content begins on the line following the opening delimiter. The compiler strips common indentation so source code can stay neatly indented while producing the intended string.
 
-**Tệp `TextBlockDemo.java` (Java 17+):**
+**File `TextBlockDemo.java` (Java 17+):**
 
 ```java
 public class TextBlockDemo {
@@ -185,14 +185,14 @@ public class TextBlockDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 TextBlockDemo.java
 java TextBlockDemo
 ```
 
-Kết quả (có ký tự xuống dòng sau dòng cuối):
+Output (with a trailing newline after the last line):
 
 ```text
 SELECT id, name
@@ -200,13 +200,13 @@ FROM users
 WHERE active = true
 ```
 
-Text block hữu ích cho truy vấn SQL tĩnh, JSON mẫu, HTML và thông báo nhiều dòng. Nó **không** tự động escape dữ liệu đầu vào hoặc ngăn SQL injection: với tham số từ người dùng, vẫn dùng `PreparedStatement` và placeholder `?`. Chú ý khoảng trắng đầu/cuối và ký tự xuống dòng cuối; nếu so sánh chuỗi hoặc ký dữ liệu, hãy xác minh chính xác giá trị thu được. Từ phiên bản chính thức, có thể dùng các escape như `\s` để thể hiện dấu cách một cách tường minh khi thật sự cần.
+Text blocks are useful for static SQL queries, JSON templates, HTML, and multi-line messages. They do **not** automatically escape input data or prevent SQL injection: for user-supplied parameters, still use `PreparedStatement` and `?` placeholders. Pay attention to leading/trailing whitespace and the trailing newline; if comparing strings or signing data, verify the exact resulting value. From the permanent release onward, escapes such as `\s` can be used to represent a space explicitly when genuinely needed.
 
-## 6. Helpful NullPointerExceptions: chẩn đoán đúng mắt xích null
+## 6. Helpful NullPointerExceptions: diagnosing the exact null link
 
-JEP 358 bổ sung từ Java 14 khả năng phân tích bytecode khi JVM tự ném `NullPointerException`, nhằm mô tả rõ thao tác thất bại và tham chiếu nào đang là `null`. Tùy chọn `-XX:+ShowCodeDetailsInExceptionMessages` được bật mặc định trong các JDK hiện đại thông thường (Java 14 lúc ra mắt chưa bật mặc định).
+Since Java 14, JEP 358 adds bytecode analysis when the JVM itself throws a `NullPointerException`, in order to clearly describe the failing operation and which reference was `null`. The `-XX:+ShowCodeDetailsInExceptionMessages` option is enabled by default in standard modern JDKs (it was not enabled by default when Java 14 first shipped).
 
-**Tệp `NullDemo.java` (Java 17+):**
+**File `NullDemo.java` (Java 17+):**
 
 ```java
 public class NullDemo {
@@ -230,19 +230,19 @@ javac -g -encoding UTF-8 NullDemo.java
 java NullDemo
 ```
 
-Chương trình cố ý kết thúc bằng `NullPointerException` vì `customer.address` chưa được gán. Thông báo của JVM hiện đại thường chỉ ra không thể truy cập `city` do `address` là `null`. **Không coi chuỗi stack trace cụ thể là output cố định**: tên biến hiển thị và vị trí dòng phụ thuộc bytecode, thông tin debug và bản JDK.
+The program intentionally terminates with a `NullPointerException` because `customer.address` was not assigned. A modern JVM message typically indicates that `city` cannot be accessed because `address` is `null`. **Do not treat the exact stack trace text as fixed output**: displayed variable names and line positions depend on bytecode, debug information, and the JDK build.
 
-Lưu ý:
+Notes:
 
-- Chỉ hỗ trợ diễn giải những trường hợp JVM có đủ thông tin để phân tích; một `new NullPointerException("...")` do ứng dụng tự tạo không được JVM tự viết lại thành mô tả chuỗi dereference.
-- Tính năng giúp tìm nguyên nhân, **không thay thế** kiểm tra hợp lệ, `Objects.requireNonNull`, thiết kế API rõ ràng hoặc xử lý lỗi đúng chỗ.
-- Khi ghi log, xem xét liệu thông báo lỗi và stack trace có chứa chi tiết nội bộ không nên xuất hiện ở phản hồi gửi người dùng cuối.
+- It only explains cases where the JVM has enough information to analyze; a `new NullPointerException("...")` explicitly constructed by the application is not rewritten by the JVM into a dereference-chain description.
+- This feature helps locate the cause; it **does not replace** input validation, `Objects.requireNonNull`, clear API design, or proper error handling.
+- When logging, consider whether error messages and stack traces contain internal details that should not appear in responses sent to end users.
 
-## 7. JFR Event Streaming: giám sát ứng dụng đang chạy
+## 7. JFR Event Streaming: monitoring a running application
 
-JDK Flight Recorder (JFR) có từ trước Java 14, nhưng **JEP 349 tại Java 14** bổ sung khả năng tiêu thụ sự kiện theo luồng qua `jdk.jfr.consumer`. `RecordingStream` có thể bật những loại sự kiện mong muốn, đăng ký callback và chạy bất đồng bộ; dữ liệu hữu ích cho quan sát GC, CPU, phân bổ bộ nhớ và hành vi thực tế của JVM.
+JDK Flight Recorder (JFR) existed before Java 14, but **JEP 349 in Java 14** added streaming event consumption via `jdk.jfr.consumer`. `RecordingStream` can enable desired event types, register callbacks, and run asynchronously; this data is useful for observing GC, CPU, memory allocation, and real-world JVM behavior.
 
-**Tệp `JfrStreamDemo.java` (Java 17+):**
+**File `JfrStreamDemo.java` (Java 17+):**
 
 ```java
 import java.time.Duration;
@@ -270,15 +270,15 @@ javac JfrStreamDemo.java
 java JfrStreamDemo
 ```
 
-Có thể xuất hiện một hoặc nhiều dòng như `JVM user CPU: 0.5%`, nhưng **số lượng sự kiện và phần trăm CPU không cố định**; chúng phụ thuộc môi trường chạy. `try`-with-resources đóng luồng khi kết thúc. Trong ứng dụng thực, xác định loại sự kiện, tần suất, ngưỡng, chi phí thu thập và cách dừng luồng; tránh bật toàn bộ sự kiện với cấu hình quá nặng trong production.
+One or more lines like `JVM user CPU: 0.5%` may appear, but **the number of events and CPU percentages are not fixed**; they depend on the runtime environment. `try`-with-resources closes the stream upon completion. In a real application, define the event types, frequency, thresholds, collection overhead, and how the stream is stopped; avoid enabling all events with overly heavy configurations in production.
 
-**Phân biệt:** JFR lưu/truyền sự kiện hiệu năng; nó không phải hệ thống logging nghiệp vụ hay công cụ thay thế toàn bộ metrics/tracing. Một `RecordingStream` có thể bổ sung chẩn đoán cho hệ giám sát hiện có.
+**Distinction:** JFR records/streams performance events; it is not a business logging system or a complete replacement for metrics/tracing tools. A `RecordingStream` can supplement diagnostics alongside existing monitoring systems.
 
-## 8. jpackage: đóng gói ứng dụng Java để phân phối
+## 8. jpackage: packaging Java applications for distribution
 
-`jpackage` lần đầu có trong JDK 14 dưới dạng công cụ incubator và trở thành công cụ chuẩn từ **JDK 16**. Nó tạo **application image** đi cùng Java runtime cần thiết; trên nền tảng phù hợp, có thể tạo installer như `msi`/`exe`, `dmg`/`pkg` hoặc `deb`/`rpm`.
+`jpackage` first appeared in JDK 14 as an incubator tool and became a standard tool in **JDK 16**. It creates an **application image** bundled with the required Java runtime; on suitable platforms, it can produce installers such as `msi`/`exe`, `dmg`/`pkg`, or `deb`/`rpm`.
 
-Ví dụ app nhỏ; **tệp `HelloApp.java`**:
+Small app example; **file `HelloApp.java`**:
 
 ```java
 public class HelloApp {
@@ -288,7 +288,7 @@ public class HelloApp {
 }
 ```
 
-Dùng JDK 17+ có `jpackage`:
+Using JDK 17+ with `jpackage`:
 
 ```bash
 javac HelloApp.java
@@ -298,50 +298,50 @@ java -jar app-input/hello.jar
 jpackage --type app-image --name HelloApp --input app-input --main-jar hello.jar --main-class HelloApp --dest dist
 ```
 
-Lệnh `java -jar` in chính xác:
+The `java -jar` command prints exactly:
 
 ```text
 Hello from jpackage!
 ```
 
-Lệnh `jpackage` tạo thư mục application image bên trong `dist`; vị trí và tên launcher phụ thuộc hệ điều hành. Chạy launcher trong image để kiểm tra ứng dụng đã được đóng gói. Có thể dùng `jpackage --help` để xem kiểu gói hỗ trợ tại máy hiện tại.
+The `jpackage` command creates an application image directory inside `dist`; the launcher's location and name depend on the operating system. Run the launcher inside the image to verify the packaged application. You can run `jpackage --help` to see the package types supported on the current machine.
 
-**Giới hạn khi triển khai:** phải xây gói trên hệ điều hành mục tiêu (không có cơ chế cross-build tùy ý giữa Windows/macOS/Linux); installer thường cần công cụ native và quy trình ký gói phù hợp. Image có kèm runtime nên kích thước khác với JAR đơn thuần. Đây là lựa chọn tốt cho desktop/CLI cần phân phối độc lập, không bắt buộc cho mọi dịch vụ backend.
+**Deployment limitations:** packages must be built on the target operating system (there is no arbitrary cross-build mechanism across Windows/macOS/Linux); installers typically require native tools and an appropriate code-signing workflow. Because the image includes a runtime, its size differs from a plain JAR. This is a good fit for desktop/CLI apps needing standalone distribution, not mandatory for every backend service.
 
-## 9. Các nâng cấp JVM và bộ nhớ dành cho tình huống chuyên biệt
+## 9. JVM and memory enhancements for specialized scenarios
 
-### 9.1. G1 GC hiểu kiến trúc NUMA (JEP 345)
+### 9.1. NUMA-aware G1 GC (JEP 345)
 
-Trên máy có nhiều node **Non-Uniform Memory Access (NUMA)**, chi phí truy cập bộ nhớ phụ thuộc vị trí CPU và vùng RAM. Từ Java 14, G1 cải thiện cách phân bố/cấp phát đối tượng để tăng *memory locality*. Tùy chọn `-XX:+UseNUMA` kích hoạt heuristic liên quan trên bản JDK/hệ điều hành hỗ trợ.
+On machines with multiple **Non-Uniform Memory Access (NUMA)** nodes, memory access cost depends on CPU location and RAM region. Starting in Java 14, G1 improved object distribution/allocation to increase *memory locality*. The `-XX:+UseNUMA` option enables the related heuristic on supported JDK builds and operating systems.
 
-Ứng dụng thực tế: máy chủ nhiều socket/NUMA chạy workload đủ lớn, có kết quả benchmark về thông lượng hoặc độ trễ. Không nên bật cờ chỉ vì bài viết đề cập nó: trên laptop, container nhỏ hay hệ không có NUMA, lợi ích có thể không đáng kể. So sánh theo cùng tải, quan sát GC logs, throughput và percentile latency.
+Practical application: multi-socket/NUMA servers running sufficiently large workloads with throughput or latency benchmarks. Do not enable the flag just because an article mentions it: on laptops, small containers, or non-NUMA systems, the benefit may be negligible. Compare under the same load, observing GC logs, throughput, and percentile latency.
 
-### 9.2. ZGC được mở rộng nền tảng (JEP 364/365)
+### 9.2. ZGC expanded to more platforms (JEP 364/365)
 
-Java 14 đưa ZGC sang macOS và Windows ở trạng thái thử nghiệm lúc đó. Trong các JDK hiện đại, ZGC tiếp tục là lựa chọn thu gom rác hướng tới độ trễ thấp. Giá trị còn lại là **khả năng cân nhắc ZGC trên nhiều hệ điều hành**, song tính năng, mặc định và cờ cấu hình đã phát triển qua nhiều phiên bản. Kiểm tra tài liệu đúng **phiên bản JDK đang dùng**, tải thực tế và hỗ trợ của nhà phân phối; không tái dùng nguyên xi các cờ “experimental” thời Java 14.
+Java 14 brought ZGC to macOS and Windows, in an experimental state at the time. In modern JDKs, ZGC continues to be a garbage collection choice aimed at low latency. The lasting value is **the ability to consider ZGC across multiple operating systems**, though its features, defaults, and configuration flags have evolved over multiple releases. Check the documentation for the exact **JDK version in use**, real workloads, and vendor support; do not reuse Java 14-era "experimental" flags verbatim.
 
-### 9.3. Ánh xạ bộ nhớ không mất dữ liệu qua NVM (JEP 352)
+### 9.3. Non-volatile memory mapping via NVM (JEP 352)
 
-JDK 14 bổ sung `jdk.nio.mapmode.ExtendedMapMode.READ_ONLY_SYNC` và `READ_WRITE_SYNC` để `FileChannel.map` có thể làm việc với vùng nhớ *non-volatile* trên hệ hỗ trợ. API này vẫn xuất hiện trong tài liệu JDK hiện đại, nhưng **phụ thuộc phần cứng, hệ thống tệp và hệ điều hành**. Ví dụ sau chỉ là **đoạn tích hợp**, giả sử có `FileChannel channel` phù hợp và file ánh xạ đủ lớn:
+JDK 14 added `jdk.nio.mapmode.ExtendedMapMode.READ_ONLY_SYNC` and `READ_WRITE_SYNC` so `FileChannel.map` can work with *non-volatile* memory regions on supported systems. This API still appears in modern JDK documentation, but it **depends on hardware, filesystem, and operating system**. The following example is only an **integration snippet**, assuming a suitable `FileChannel channel` and a sufficiently large mapped file:
 
 ```java
 import java.nio.MappedByteBuffer;
 import jdk.nio.mapmode.ExtendedMapMode;
 
-// Trong một phương thức đã mở channel với quyền đọc/ghi:
+// Inside a method where channel is opened with read/write permissions:
 MappedByteBuffer buffer =
         channel.map(ExtendedMapMode.READ_WRITE_SYNC, 0, length);
 buffer.putInt(0, 42);
 buffer.force();
 ```
 
-Không áp dụng đoạn này như mẹo tăng tốc phổ quát. `READ_WRITE_SYNC` có thể ném `UnsupportedOperationException` khi môi trường không hỗ trợ; việc đảm bảo dữ liệu bền vững vẫn đòi hỏi hiểu giới hạn phần cứng và giao thức ghi. Với I/O thông thường, ưu tiên `Files`, `FileChannel` hoặc công nghệ lưu trữ phù hợp nhu cầu.
+Do not apply this snippet as a general-purpose speedup trick. `READ_WRITE_SYNC` can throw `UnsupportedOperationException` when the environment does not support it; ensuring data durability still requires understanding hardware constraints and write protocols. For regular I/O, prefer `Files`, `FileChannel`, or storage technologies suited to your needs.
 
-### 9.4. Từ Foreign-Memory Access incubator đến FFM API chính thức
+### 9.4. From the Foreign-Memory Access incubator to the permanent FFM API
 
-Java 14 có JEP 370, một API incubator thử nghiệm để truy cập bộ nhớ ngoài Java heap. **API thời Java 14 không còn là cách viết nên học**: chuỗi thử nghiệm sau đó được thiết kế lại và culminate ở **Foreign Function & Memory (FFM) API — JEP 454, chính thức từ Java 22**, thuộc package `java.lang.foreign`.
+Java 14 had JEP 370, an experimental incubator API for accessing memory outside the Java heap. **The Java 14-era API is no longer the approach to learn**: the series of incubations was subsequently redesigned and culminated in the **Foreign Function & Memory (FFM) API — JEP 454, permanent since Java 22**, in the `java.lang.foreign` package.
 
-**Tệp `MemoryDemo.java` (yêu cầu JDK 22+):**
+**File `MemoryDemo.java` (requires JDK 22+):**
 
 ```java
 import java.lang.foreign.Arena;
@@ -364,57 +364,57 @@ javac MemoryDemo.java
 java MemoryDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 2026
 ```
 
-`Arena` quản lý vòng đời của vùng nhớ và `MemorySegment` cung cấp truy cập có kiểm soát. Đây là tính năng hữu ích khi tương tác thư viện native, làm việc với bộ nhớ off-heap hoặc xử lý dữ liệu nhị phân hiệu năng cao. Mã trên chỉ cấp phát/đọc ghi vùng nhớ native; **không gọi hàm C** và không cần các thiết lập quyền truy cập native bổ sung chỉ để thực hiện ví dụ này. Khi tích hợp native linker thực sự, áp dụng quy tắc bảo mật và cấu hình của JDK hiện tại.
+`Arena` manages the lifetime of the memory region and `MemorySegment` provides checked access. This is useful when interacting with native libraries, working with off-heap memory, or processing binary data at high performance. The code above only allocates and reads/writes a native memory segment; it **does not call any C function** and does not require additional native-access permissions just to run this example. When integrating a real native linker, apply the security rules and configuration of the current JDK.
 
-## 10. Chọn đúng tính năng trong dự án
+## 10. Choosing the right feature in a project
 
-| Nhu cầu | Ưu tiên |
+| Need | Preferred choice |
 | --- | --- |
-| Hàm ánh xạ trạng thái/enum sang một giá trị | `switch` expression |
-| DTO, kết quả tìm kiếm, command/query object đơn giản | `record` với validation và phòng vệ dữ liệu mutable |
-| Xử lý object chưa biết kiểu | Pattern `instanceof` + kiểm tra hợp lệ |
-| Chuỗi SQL/JSON/HTML mẫu nhiều dòng | Text block; SQL có dữ liệu ngoài vẫn parameterized |
-| Xác định nguồn `NullPointerException` | Chẩn đoán JVM + stack trace; sửa invariant/validation |
-| Điều tra CPU, GC, latency trong JVM | JFR streaming và công cụ quan sát phù hợp |
-| Phân phối app desktop/CLI cho người không cài JDK | `jpackage` |
-| Tối ưu trên máy NUMA hoặc yêu cầu GC latency đặc thù | Benchmark G1/NUMA, cân nhắc ZGC |
-| Phần cứng NVM hoặc truy cập bộ nhớ/native hiệu năng cao | `ExtendedMapMode` hoặc FFM theo đúng nhu cầu và nền tảng |
+| Function mapping a state/enum to a single value | `switch` expression |
+| DTO, search result, simple command/query object | `record` with validation and defensive handling of mutable data |
+| Handling an object of unknown type | `instanceof` pattern + validity check |
+| Multi-line SQL/JSON/HTML template strings | Text block; SQL with external data remains parameterized |
+| Identifying the source of a `NullPointerException` | JVM diagnostics + stack trace; fix invariants/validation |
+| Investigating CPU, GC, latency in the JVM | JFR streaming and appropriate observability tools |
+| Distributing desktop/CLI apps to users without a JDK | `jpackage` |
+| Optimizing on NUMA machines or specific GC latency requirements | Benchmark G1/NUMA, consider ZGC |
+| NVM hardware or high-performance off-heap/native access | `ExtendedMapMode` or FFM according to actual needs and platform |
 
-### Lỗi phổ biến cần tránh
+### Common mistakes to avoid
 
-1. **Nhầm preview với tính năng chuẩn:** record và `instanceof` patterns chỉ ổn định ở Java 16; text block ở Java 15. Hãy biên dịch bằng JDK tương ứng, đừng dựa vào cú pháp preview Java 14.
-2. **Viết `switch` thiếu nhánh:** `switch` expression phải bao phủ giá trị hợp lệ; khối có nhiều câu lệnh dùng `yield`, không dùng `break value` từ cú pháp thử nghiệm cũ.
-3. **Tin record bất biến sâu:** record không đóng băng đối tượng/list nằm trong thành phần. Tạo bản sao khi dữ liệu cần bất biến.
-4. **Cho rằng text block tự làm SQL an toàn:** văn bản nhiều dòng chỉ là chuỗi; câu lệnh có input phải parameterized.
-5. **Phụ thuộc output tuyệt đối của JVM diagnostics/JFR:** chi tiết NPE và sự kiện runtime phụ thuộc bytecode, JDK và tải; chỉ kiểm chứng những phần thật sự ổn định.
-6. **Đem API incubator cũ vào code mới:** không dùng `jdk.incubator.foreign` hoặc cấu hình `jpackage` kiểu incubator Java 14 trong dự án hiện đại; chọn `java.lang.foreign` (Java 22+) và `jpackage` chính thức.
-7. **Bật tuning GC/bộ nhớ thiếu bằng chứng:** NUMA, ZGC, NVM cần điều kiện môi trường và phép đo. Không biến tối ưu chuyên biệt thành mặc định toàn dự án.
-8. **Chạy Java 14 làm runtime lâu dài:** Java 14 là bản phát hành ngắn hạn đã hết vòng đời hỗ trợ thông thường; hãy dùng JDK còn được cập nhật bảo mật và cấu hình được xác nhận cho ứng dụng.
+1. **Confusing preview with permanent features:** records and `instanceof` patterns only became stable in Java 16; text blocks in Java 15. Compile with the corresponding JDK rather than relying on Java 14 preview syntax.
+2. **Writing an incomplete `switch`:** a `switch` expression must cover all valid values; multi-statement blocks use `yield`, not `break value` from the older preview syntax.
+3. **Assuming records are deeply immutable:** a record does not freeze objects/lists stored in its components. Create copies when data must be immutable.
+4. **Assuming text blocks automatically make SQL safe:** multi-line text is still just a string; statements with inputs must be parameterized.
+5. **Depending on exact output from JVM diagnostics/JFR:** NPE details and runtime events depend on bytecode, JDK, and load; assert only on truly stable parts.
+6. **Bringing old incubator APIs into new code:** do not use `jdk.incubator.foreign` or Java 14 incubator-style `jpackage` setups in modern projects; choose `java.lang.foreign` (Java 22+) and standard `jpackage`.
+7. **Enabling GC/memory tuning without evidence:** NUMA, ZGC, and NVM require specific environmental conditions and measurements. Do not turn specialized optimizations into project-wide defaults.
+8. **Running Java 14 as a long-term runtime:** Java 14 was a short-term release whose standard support lifecycle has ended; use a JDK that still receives security updates and a validated configuration for your application.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-1. Viết `switch` expression chuyển `enum OrderStatus { NEW, PAID, SHIPPED }` sang thông báo, không dùng `break`. Thử thêm hằng enum để đánh giá tác động lên tính bao phủ các nhánh.
-2. Tạo `record Coordinate(int x, int y)` và kiểm tra tính bằng nhau của hai instance. Sau đó thử một record chứa `List<String>` để nhận ra khác biệt giữa bất biến nông và bất biến sâu.
-3. Tạo phương thức nhận `Object`; chỉ gọi `length()` nếu đó là `String` không rỗng, bằng pattern `instanceof` và `&&`.
-4. Chuyển chuỗi SQL nhiều dòng nối bằng `+` thành text block, dùng `PreparedStatement` để truyền tham số tên người dùng.
-5. Chạy `JfrStreamDemo` trên hai máy/tải khác nhau và giải thích vì sao số dòng/số phần trăm CPU không giống nhau.
-6. Dùng `jpackage --type app-image` đóng gói `HelloApp`, xác nhận launcher chạy được không cần gọi lệnh `java` riêng. (Nâng cao, JDK 22+: thay đổi giá trị ghi vào `MemorySegment` rồi thử truy cập sau khi `Arena` đóng để hiểu vòng đời bộ nhớ.)
+1. Write a `switch` expression that converts `enum OrderStatus { NEW, PAID, SHIPPED }` to a message without using `break`. Try adding an enum constant to observe the impact on branch exhaustiveness.
+2. Create `record Coordinate(int x, int y)` and verify equality between two instances. Then try a record containing a `List<String>` to see the difference between shallow immutability and deep immutability.
+3. Create a method accepting an `Object`; call `length()` only if it is a non-empty `String`, using pattern `instanceof` and `&&`.
+4. Convert a multi-line SQL string concatenated with `+` into a text block, and use `PreparedStatement` to pass a username parameter.
+5. Run `JfrStreamDemo` on two different machines/loads and explain why the number of lines and CPU percentages differ.
+6. Use `jpackage --type app-image` to package `HelloApp` and verify the launcher runs without invoking the `java` command separately. (Advanced, JDK 22+: change the value written to `MemorySegment` and try accessing it after `Arena` closes to understand memory lifetime.)
 
-## 12. Tài liệu chính thức để đối chiếu
+## 12. Official reference documentation
 
-- Oracle, **Java Language Changes by Release** — lịch sử chuẩn hóa `switch`, record, `instanceof` và text blocks: https://docs.oracle.com/en/java/javase/24/language/java-language-changes-release.html
+- Oracle, **Java Language Changes by Release** — standardization history of `switch`, records, `instanceof`, and text blocks: https://docs.oracle.com/en/java/javase/24/language/java-language-changes-release.html
 - Oracle, **Significant Changes in JDK 14** — JFR streaming, Helpful NPE, G1 NUMA, NVM, preview/incubator: https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-14.html
-- Oracle, **Significant Changes in JDK 16** — record, pattern `instanceof` và `jpackage` chính thức: https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-16.html
-- Oracle, **The java Command** — tùy chọn `ShowCodeDetailsInExceptionMessages` trên JDK hiện đại: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- Oracle, **RecordingStream API** — luồng sự kiện JFR: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
-- Oracle, **The jpackage Command** — công cụ đóng gói hiện đại: https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html
-- Oracle, **ExtendedMapMode API** — các chế độ map NVM có từ Java 14: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
-- OpenJDK JEP: `361` (switch), `358` (Helpful NPE), `349` (JFR streaming), `359/395` (records), `305/394` (instanceof), `368/378` (text blocks), `343/392` (jpackage), `345` (G1 NUMA), `352` (NVM), `370/454` (FFM). Danh mục: https://openjdk.org/jeps/0
+- Oracle, **Significant Changes in JDK 16** — permanent records, pattern `instanceof`, and `jpackage`: https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-16.html
+- Oracle, **The java Command** — `ShowCodeDetailsInExceptionMessages` option on modern JDKs: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- Oracle, **RecordingStream API** — JFR event streaming: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html
+- Oracle, **The jpackage Command** — modern packaging tool: https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html
+- Oracle, **ExtendedMapMode API** — NVM mapping modes available since Java 14: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.nio.mapmode/jdk/nio/mapmode/ExtendedMapMode.html
+- OpenJDK JEPs: `361` (switch), `358` (Helpful NPE), `349` (JFR streaming), `359/395` (records), `305/394` (instanceof), `368/378` (text blocks), `343/392` (jpackage), `345` (G1 NUMA), `352` (NVM), `370/454` (FFM). Index: https://openjdk.org/jeps/0
 
-**Nguyên tắc áp dụng:** học tính năng theo phiên bản **chính thức hiện tại**, dùng nó khi giải quyết vấn đề cụ thể, và kiểm tra tương thích bằng compiler, test và tài liệu của JDK thực sự triển khai.
+**Rule of thumb:** learn features according to their **current permanent release**, use them when solving a concrete problem, and verify compatibility with the compiler, tests, and documentation of the JDK actually deployed.

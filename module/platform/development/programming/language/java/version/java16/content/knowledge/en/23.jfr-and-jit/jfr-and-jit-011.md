@@ -1,47 +1,47 @@
-# Phân biệt tối ưu JIT với cam kết ngữ nghĩa của ngôn ngữ và API
+# Distinguishing JIT Optimizations from Language and API Semantic Guarantees
 
-JIT compiler có thể biến đổi mã Java để chương trình chạy nhanh hơn: inline phương thức, tính trước biểu thức, loại bỏ allocation không cần thiết hoặc tối ưu khóa đồng bộ. Những biến đổi này là chi tiết triển khai của JVM. Chúng phải giữ nguyên hành vi mà chương trình được phép quan sát theo đặc tả ngôn ngữ Java, Java Memory Model và hợp đồng của API.
+The JIT compiler can transform Java code to make a program run faster: inlining methods, precomputing expressions, eliminating unnecessary allocations, or optimizing synchronization locks. These transformations are JVM implementation details. They must preserve the behavior that a program is allowed to observe under the Java Language Specification, the Java Memory Model, and API contracts.
 
-Điểm cần nhớ là **hiệu năng có thể thay đổi giữa các JVM, phiên bản JDK và workload; ngữ nghĩa mà chương trình dựa vào phải ổn định theo hợp đồng**. Một object có thể được JIT loại bỏ allocation vật lý nếu identity của nó không thể quan sát, nhưng chương trình không được dựa vào việc allocation luôn bị loại bỏ. Một phương thức có thể được inline trong một lần chạy, nhưng code không được giả định nó luôn inline.
+The key point to remember is that **performance can vary across JVMs, JDK versions, and workloads; the semantics a program relies on must remain stable by contract**. Physical allocation of an object may be eliminated by the JIT if its identity cannot be observed, yet a program must never rely on allocation always being eliminated. A method may be inlined in one run, yet code must not assume it is always inlined.
 
-Bài học này phân biệt những gì Java bảo đảm với những gì HotSpot có thể tối ưu, giải thích cách các tối ưu hóa phổ biến hoạt động và hướng dẫn kiểm chứng hiệu năng mà không biến chi tiết JIT thành yêu cầu correctness.
+This lesson distinguishes what Java guarantees from what HotSpot can optimize, explains how common optimizations work, and shows how to verify performance without turning JIT details into correctness requirements.
 
-## 1. Ba lớp hợp đồng cần phân biệt
+## 1. Three Layers of Contracts to Distinguish
 
-Khi phân tích một hành vi runtime, hãy xác định nó thuộc lớp nào:
+When analyzing runtime behavior, identify which layer it belongs to:
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Content | Examples |
 | --- | --- | --- |
-| Ngữ nghĩa ngôn ngữ Java | Quy tắc được đặc tả bởi JLS và Java Memory Model | Kiểu dữ liệu, overflow số nguyên, toán tử ==, synchronized, volatile |
-| Hợp đồng Java API | Hành vi mà thư viện công bố qua API specification | Thứ tự của List, tính bất biến của String, semantics của Stream |
-| Chi tiết triển khai JVM | Cách một JVM hiện thực và tối ưu chương trình | Inlining, escape analysis, scalar replacement, deoptimization |
+| Java language semantics | Rules specified by the JLS and Java Memory Model | Data types, integer overflow, == operator, synchronized, volatile |
+| Java API contract | Behavior published by libraries via API specifications | List ordering, String immutability, Stream semantics |
+| JVM implementation details | How a JVM implements and optimizes programs | Inlining, escape analysis, scalar replacement, deoptimization |
 
-Hai lớp đầu xác định chương trình được phép dựa vào điều gì. Lớp thứ ba có thể thay đổi theo JVM, JDK, kiến trúc CPU, profile thực thi và cấu hình.
+The first two layers define what a program is allowed to rely upon. The third layer can change across JVMs, JDKs, CPU architectures, execution profiles, and configurations.
 
-HotSpot là một implementation phổ biến, nhưng đặc tả Java không yêu cầu mọi JVM phải dùng cùng thuật toán JIT hoặc thực hiện cùng một tối ưu hóa. Khi chuyển JVM hoặc nâng cấp JDK, code đúng theo JLS và API vẫn phải giữ hành vi; hiệu năng có thể khác và cần được đo lại.
+HotSpot is a widely used implementation, yet the Java specification does not require all JVMs to use the same JIT algorithms or perform the same optimizations. When switching JVMs or upgrading JDKs, code compliant with the JLS and APIs must still preserve behavior; performance may differ and needs to be re-measured.
 
-## 2. Nguyên tắc cốt lõi: tối ưu phải giữ hành vi có thể quan sát
+## 2. Core Principle: Optimizations Must Preserve Observable Behavior
 
-Compiler và JVM được phép thay đổi cách thực hiện nếu kết quả quan sát được vẫn phù hợp với đặc tả. Điều này thường được mô tả bằng nguyên tắc *as-if*: implementation có thể sắp xếp lại, gộp hoặc loại bỏ công việc khi những thay đổi đó không làm sai hành vi mà chương trình được phép quan sát.
+The compiler and JVM are permitted to alter how execution happens as long as observable results conform to the specification. This is commonly described by the *as-if* rule: an implementation may reorder, merge, or eliminate work when those changes do not break the behavior a program is allowed to observe.
 
-Trong một luồng đơn, điều này có nghĩa phép tính và side effect có thể quan sát phải giữ đúng ngữ nghĩa Java. Trong chương trình đa luồng, còn phải tuân theo Java Memory Model: các quy tắc về data race, synchronization order và happens-before quyết định những quan sát nào được bảo đảm.
+Within a single thread, this means computations and observable side effects must preserve Java semantics. In multithreaded programs, it must also obey the Java Memory Model: rules on data races, synchronization order, and happens-before determine which observations are guaranteed.
 
-JIT không phải bộ dịch từng dòng Java thành một chỉ thị máy cố định. Nó có thể:
+The JIT is not a literal translator turning each line of Java into a fixed machine instruction. It can:
 
-- Gộp các phép tính tương đương.
-- Loại bỏ code không ảnh hưởng kết quả.
-- Inline lời gọi phương thức.
-- Đưa một số giá trị vào register thay vì giữ object trên heap.
-- Loại bỏ khóa không thể được thread khác quan sát.
-- Tối ưu dựa trên profile rồi hủy tối ưu khi giả định không còn đúng.
+- Combine equivalent computations.
+- Eliminate code that does not affect results.
+- Inline method calls.
+- Keep certain values in registers instead of maintaining an object on the heap.
+- Eliminate locks that cannot be observed by other threads.
+- Speculate based on profiles and deoptimize when assumptions no longer hold.
 
-Những việc này chỉ hợp lệ nếu các bảo đảm ngôn ngữ và API vẫn được giữ.
+These actions are valid only if language and API guarantees are preserved.
 
-## 3. Các tối ưu hóa JIT phổ biến và giới hạn của chúng
+## 3. Common JIT Optimizations and Their Limits
 
-### Constant folding và dead-code elimination
+### Constant folding and dead-code elimination
 
-Nếu giá trị của một biểu thức được xác định an toàn, compiler có thể tính trước kết quả. Nếu kết quả của một phép tính không được sử dụng và phép tính không có side effect có thể quan sát, JIT có thể loại bỏ nó.
+If the value of an expression can be safely determined, the compiler can precompute the result. If a computation's result is unused and has no observable side effects, the JIT can eliminate it.
 
 ~~~java
 static int calculate() {
@@ -51,15 +51,15 @@ static int calculate() {
 }
 ~~~
 
-JIT có thể thay biểu thức bằng kết quả tương đương. Code không được dựa vào việc một phép tính vô ích vẫn tiêu tốn CPU.
+The JIT can replace the expression with the equivalent result. Code must not rely on a useless computation still consuming CPU.
 
-Tuy nhiên, một biểu thức có side effect hoặc có thể ném exception không thể bị loại bỏ tùy tiện nếu điều đó làm thay đổi hành vi được bảo đảm.
+However, an expression with side effects or one that could throw an exception cannot be arbitrarily removed if doing so alters guaranteed behavior.
 
-Ví dụ, phép chia cho 0 có thể ném **ArithmeticException**; compiler không thể đơn giản xóa phép chia đó nếu việc ném exception là hành vi quan sát được của chương trình.
+For example, division by 0 can throw **ArithmeticException**; the compiler cannot simply delete that division if throwing the exception is an observable behavior of the program.
 
 ### Method inlining
 
-Inlining thay lời gọi phương thức bằng phần thân phương thức tại call site. Nó có thể giảm chi phí gọi hàm và mở đường cho các tối ưu hóa tiếp theo như constant folding hoặc dead-code elimination.
+Inlining replaces a method call with the method body at the call site. It can reduce call overhead and unlock further optimizations such as constant folding or dead-code elimination.
 
 ~~~java
 final class Price {
@@ -73,13 +73,13 @@ static int total(Price price, int amount) {
 }
 ~~~
 
-HotSpot có thể inline **withTax()** nếu phương thức và call site phù hợp với heuristic của compiler. Nhưng không có cam kết rằng một phương thức cụ thể luôn được inline. Kích thước method, profile, mức độ nóng, kiểu lời gọi và giới hạn compiler đều có thể ảnh hưởng quyết định.
+HotSpot can inline **withTax()** if the method and call site satisfy compiler heuristics. Yet there is no guarantee that a specific method will always be inlined. Method size, profile, hotness, call kind, and compiler limits can all influence the decision.
 
-Không viết code chỉ để ép inline bằng cách tách hoặc gộp method dựa trên giả định cố định. Hãy đo trên runtime và workload mục tiêu.
+Do not structure code just to force inlining by splitting or merging methods based on fixed assumptions. Measure on your target runtime and workload.
 
-### Escape analysis và scalar replacement
+### Escape analysis and scalar replacement
 
-Escape analysis phân tích object có thoát khỏi phạm vi mà compiler đang xét hay không. Nếu object không thoát và identity của nó không thể được quan sát, JIT có thể thay object bằng các giá trị thành phần, thường được gọi là *scalar replacement*.
+Escape analysis checks whether an object escapes the scope the compiler is analyzing. If the object does not escape and its identity cannot be observed, the JIT can replace the object with its component values, commonly called *scalar replacement*.
 
 ~~~java
 record Point(int x, int y) {}
@@ -90,15 +90,15 @@ static int sum(int x, int y) {
 }
 ~~~
 
-Trong ví dụ này, **Point** chỉ được dùng để đọc hai component và không được trả ra ngoài. Nếu JIT inline accessor và chứng minh object không escape, nó có thể giữ **x** và **y** như các giá trị riêng, không cần tạo object trên heap.
+In this example, **Point** is only used to read its two components and is not returned outside. If the JIT inlines the accessors and proves the object does not escape, it can keep **x** and **y** as separate values without creating an object on the heap.
 
-Điều đó không có nghĩa record luôn miễn phí. Nếu object được lưu vào collection, trả về caller hoặc được chia sẻ qua một đường code mà compiler không thể phân tích, allocation có thể vẫn cần thiết. Kết quả còn phụ thuộc vào JIT, mức độ inline và cấu trúc chương trình.
+This does not mean records are always free. If an object is stored in a collection, returned to a caller, or shared along a code path the compiler cannot analyze, allocation may still be required. Outcomes also depend on the JIT, inlining level, and program structure.
 
-Không dựa vào việc allocation sẽ bị loại bỏ để thiết kế correctness hoặc kiểm soát bộ nhớ. Nếu chương trình cần object tồn tại như một giá trị có identity quan sát được, nó phải hoạt động đúng ngay cả khi JVM thực hiện allocation thực tế.
+Do not rely on allocation elimination for correctness or memory budgeting. If a program needs an object to exist as a value with observable identity, it must work properly even when the JVM performs an actual allocation.
 
-### Lock elimination và lock coarsening
+### Lock elimination and lock coarsening
 
-Nếu JIT chứng minh object khóa không thể được thread khác truy cập, nó có thể loại bỏ một số thao tác monitor vì đồng bộ hóa đó không thể tạo ra tương tác liên luồng có thể quan sát.
+If the JIT proves a lock object cannot be accessed by another thread, it can eliminate certain monitor operations because that synchronization cannot create observable cross-thread interaction.
 
 ~~~java
 static int calculate() {
@@ -110,30 +110,30 @@ static int calculate() {
 }
 ~~~
 
-Object khóa được tạo và dùng cục bộ; nếu nó không escape, thread khác không thể lấy cùng monitor. Trong trường hợp compiler chứng minh được điều này, HotSpot có thể loại bỏ allocation và thao tác khóa.
+The lock object is created and used locally; if it does not escape, no other thread can acquire the same monitor. Where the compiler proves this, HotSpot can eliminate both the allocation and the lock operation.
 
-JIT cũng có thể gộp các vùng khóa liền kề trên cùng monitor khi việc gộp không làm thay đổi hành vi đồng bộ được quan sát.
+The JIT can also merge adjacent lock blocks on the same monitor when merging does not alter observable synchronization behavior.
 
-Điều này không cho phép bỏ **synchronized** khỏi giao thức bảo vệ trạng thái dùng chung. Nếu thread khác có thể lấy cùng khóa, monitor và quan hệ happens-before vẫn là một phần ngữ nghĩa chương trình phải giữ.
+This does not permit removing **synchronized** from protocols protecting shared state. If another thread can acquire the same lock, the monitor and happens-before relationships remain part of the program semantics that must be preserved.
 
-### Speculative optimization và deoptimization
+### Speculative optimization and deoptimization
 
-JIT có thể dùng profile runtime để tối ưu một call site. Ví dụ, nếu một lời gọi interface trong thời gian dài chỉ nhận một implementation, compiler có thể giả định call site đang có một kiểu đích phổ biến và inline implementation đó kèm guard.
+The JIT can use runtime profiles to optimize a call site. For example, if an interface call consistently receives only one implementation over time, the compiler may assume the call site has a dominant target type and inline that implementation behind a guard.
 
-Nếu về sau một implementation khác xuất hiện, guard có thể thất bại. JVM có thể deoptimize mã đã biên dịch và quay lại mức thực thi khác để tiếp tục với ngữ nghĩa đúng.
+If another implementation later appears, the guard can fail. The JVM can deoptimize the compiled code and fall back to another execution tier to continue with correct semantics.
 
-Do đó:
+Consequently:
 
-- Một tối ưu hóa có thể xuất hiện trong workload này nhưng không xuất hiện trong workload khác.
-- Mã đã tối ưu có thể bị hủy tối ưu khi profile thay đổi.
-- Thời điểm compilation và deoptimization không phải hợp đồng của Java.
-- Không suy ra correctness từ việc một call site hiện tại chỉ có một implementation.
+- An optimization may appear in one workload but not in another.
+- Optimized code can be deoptimized when profiles change.
+- Compilation and deoptimization timing are not part of Java's contract.
+- Do not infer correctness from the fact that a call site currently sees only one implementation.
 
-## 4. JIT phải giữ ngữ nghĩa của kiểu dữ liệu và phép toán Java
+## 4. The JIT Must Preserve Java Data Type and Operation Semantics
 
-Tối ưu hóa không được thay quy tắc kiểu dữ liệu Java bằng giả định toán học hoặc quy tắc của CPU.
+Optimizations must not replace Java data type rules with mathematical assumptions or CPU-specific conventions.
 
-Ví dụ, phép cộng **int** có overflow theo biểu diễn số nguyên 32-bit của Java:
+For example, **int** addition overflows according to Java's 32-bit integer representation:
 
 ~~~java
 int value = Integer.MAX_VALUE;
@@ -142,17 +142,17 @@ int next = value + 1;
 System.out.println(next); // -2147483648
 ~~~
 
-JIT phải giữ kết quả theo ngữ nghĩa Java. Không được giả định rằng **value + 1** luôn lớn hơn **value** như số nguyên toán học không giới hạn.
+The JIT must preserve the result under Java semantics. It must not assume **value + 1** is always greater than **value** like unbounded mathematical integers.
 
-Nếu ứng dụng cần phát hiện overflow, dùng API có hợp đồng rõ ràng:
+If an application needs overflow detection, use an API with an explicit contract:
 
 ~~~java
 int next = Math.addExact(value, 1);
 ~~~
 
-Phương thức này ném **ArithmeticException** khi phép cộng overflow.
+This method throws **ArithmeticException** when addition overflows.
 
-Tương tự, cần giữ đúng khác biệt giữa equality và identity:
+Similarly, the distinction between equality and identity must be preserved:
 
 ~~~java
 record Point(int x, int y) {}
@@ -164,15 +164,15 @@ System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 ~~~
 
-Record có equality mặc định dựa trên component, nhưng hai lần **new** vẫn tạo hai object có identity riêng theo ngữ nghĩa Java. JIT có thể loại bỏ allocation nội bộ nếu identity không thể được quan sát; nó không được làm **==** trả về **true** trong tình huống trên.
+Records have component-based default equality, yet two **new** expressions still create two objects with distinct identities under Java semantics. The JIT can eliminate internal allocation if identity cannot be observed; it must not make **==** return **true** in the situation above.
 
-Đây là lý do không nên suy luận rằng record là value type hoặc mọi record có thể được JVM gộp thành cùng một object.
+This is why you should not infer that records are value types or that the JVM can merge arbitrary records into a single shared object.
 
-## 5. Java Memory Model vẫn là giới hạn của tối ưu hóa đa luồng
+## 5. The Java Memory Model Remains the Boundary for Multithreaded Optimizations
 
-JIT có quyền tối ưu nhưng phải tuân theo Java Memory Model (JMM). Đặc biệt, các thao tác **volatile** và **synchronized** tạo ra những bảo đảm về visibility và ordering.
+The JIT is allowed to optimize, yet it must obey the Java Memory Model (JMM). In particular, **volatile** and **synchronized** operations establish visibility and ordering guarantees.
 
-### volatile và happens-before
+### volatile and happens-before
 
 ~~~java
 class Signal {
@@ -193,13 +193,13 @@ class Signal {
 }
 ~~~
 
-Nếu một thread ghi **ready = true** và thread khác đọc được giá trị **true** đó, volatile write happens-before volatile read tương ứng. Vì vậy, thread đọc sẽ thấy cập nhật **data = 42** được thực hiện trước volatile write.
+If one thread writes **ready = true** and another thread reads that **true** value, the volatile write happens-before the corresponding volatile read. Therefore, the reading thread will observe the update **data = 42** performed prior to the volatile write.
 
-Ví dụ này giả định dữ liệu được publish một lần: writer ghi **data** rồi ghi **ready**, reader chỉ đọc dữ liệu sau khi thấy **ready == true** từ lần publish đó. Nếu có nhiều lần cập nhật hoặc nhiều writer, cần thiết kế giao thức đồng bộ phù hợp thay vì chỉ thêm một cờ volatile.
+This example assumes single-shot data publication: the writer writes **data** then writes **ready**, and the reader reads data only after observing **ready == true** from that publication. If there are multiple updates or multiple writers, design an appropriate synchronization protocol rather than simply adding a volatile flag.
 
-JIT không được sắp xếp lại các thao tác theo cách phá vỡ bảo đảm happens-before này.
+The JIT must not reorder operations in a way that breaks this happens-before guarantee.
 
-### synchronized và monitor
+### synchronized and monitors
 
 ~~~java
 class Counter {
@@ -220,15 +220,15 @@ class Counter {
 }
 ~~~
 
-Cả đọc và ghi dùng cùng monitor. Một lần unlock monitor happens-before một lần lock tiếp theo trên cùng monitor. JIT có thể tối ưu cách thực thi vùng synchronized khi chứng minh được an toàn, nhưng không thể phá vỡ hành vi đồng bộ mà chương trình dựa vào.
+Both read and write use the same monitor. An unlock on a monitor happens-before a subsequent lock on that same monitor. The JIT can optimize how synchronized blocks execute when proven safe, yet it cannot break the synchronization behavior on which the program relies.
 
-Không kiểm thử visibility bằng cách chèn **Thread.sleep()** hoặc giả định scheduler sẽ chạy thread theo một thứ tự nhất định. Hãy dùng concurrency test có đồng bộ rõ ràng và thiết kế theo JMM.
+Do not test visibility by inserting **Thread.sleep()** or assuming the scheduler will run threads in a specific order. Write concurrency tests with explicit synchronization and design according to the JMM.
 
-## 6. Hợp đồng API cũng giới hạn điều chương trình được phép giả định
+## 6. API Contracts Also Limit What a Program May Assume
 
-Không phải mọi hành vi mà ta quan sát được trong một lần chạy đều là cam kết của API. Thư viện có thể tối ưu nội bộ miễn vẫn tuân thủ hợp đồng được công bố.
+Not every behavior observed in a single run is an API guarantee. Libraries can optimize internally as long as they adhere to their published contracts.
 
-### Ví dụ Stream: peek không phải nơi thực hiện side effect bắt buộc
+### Stream example: peek is not the place for required side effects
 
 ~~~java
 long count = List.of("A", "B", "C").stream()
@@ -236,129 +236,129 @@ long count = List.of("A", "B", "C").stream()
     .count();
 ~~~
 
-Không được dựa vào việc đoạn code này luôn in đủ ba phần tử. API Stream cho phép implementation bỏ qua một số stage hoặc behavioral parameter nếu có thể tính kết quả mà không cần thực thi chúng và việc đó không ảnh hưởng kết quả cuối. Với nguồn có kích thước đã biết và pipeline không đổi số lượng phần tử, **count()** có thể được tính trực tiếp mà không duyệt từng phần tử; khi đó action trong **peek()** có thể không chạy.
+Do not rely on this snippet always printing all three elements. The Stream API permits implementations to elide certain stages or behavioral parameters if the result can be computed without executing them and doing so does not affect the final result. With a known-size source and a pipeline that does not change element count, **count()** can be computed directly without traversing elements; in that case, the action inside **peek()** may not run.
 
-Nếu cần thực hiện side effect cho từng phần tử, dùng terminal operation có hợp đồng phù hợp, chẳng hạn:
+If you need to perform a side effect for each element, use a terminal operation with an appropriate contract, such as:
 
 ~~~java
 List.of("A", "B", "C").stream()
     .forEach(System.out::println);
 ~~~
 
-Với parallel stream, **forEach()** không bảo đảm thứ tự. Nếu cần giữ encounter order của stream, dùng **forEachOrdered()** và cân nhắc chi phí của việc duy trì thứ tự.
+With parallel streams, **forEach()** does not guarantee order. If you need to preserve the stream's encounter order, use **forEachOrdered()** and weigh the cost of maintaining order.
 
-Điểm quan trọng: đây là quyền tối ưu được ghi trong hợp đồng Stream API, không nhất thiết là một tối ưu JIT. Phải đọc cả API specification lẫn hành vi compiler.
+Key point: this is an optimization permission documented in the Stream API contract, not necessarily a JIT optimization. Read both API specifications and compiler behavior.
 
-### Thứ tự collection phải dựa vào interface và implementation contract
+### Collection ordering must rely on interface and implementation contracts
 
-**List** là sequence có encounter order; **HashSet** và **HashMap** không cam kết thứ tự iteration ổn định. Nếu ứng dụng cần thứ tự, hãy chọn collection có hợp đồng phù hợp hoặc sắp xếp rõ ràng.
+**List** is a sequence with an encounter order; **HashSet** and **HashMap** do not guarantee a stable iteration order. If the application requires ordering, choose a collection with the appropriate contract or sort explicitly.
 
-Không dựa vào thứ tự tình cờ quan sát được từ một lần chạy HashMap. Nó có thể thay đổi khi kích thước map, hash, JDK hoặc implementation thay đổi.
+Do not rely on an incidental order observed in one HashMap run. It can change when map size, hashes, JDK, or implementations change.
 
-### API timing không cam kết lịch thực thi chính xác
+### Timing APIs do not guarantee exact execution schedules
 
-**Thread.sleep()** yêu cầu thread tạm ngừng trong khoảng thời gian chỉ định, nhưng thời điểm thread thực sự tiếp tục phụ thuộc độ chính xác của timer và scheduler; nó không bảo đảm thread chạy lại đúng thời điểm đó. **System.gc()** chỉ là yêu cầu JVM cố gắng thực hiện garbage collection, không bảo đảm một đợt GC cụ thể sẽ diễn ra ngay.
+**Thread.sleep()** requests the thread to pause for the specified duration, yet when the thread actually resumes depends on timer precision and the scheduler; it does not guarantee running again at that exact instant. **System.gc()** is only a request for the JVM to make an effort toward garbage collection, not a guarantee that a specific GC will occur immediately.
 
-Nếu cần đo thời gian đã trôi qua, dùng **System.nanoTime()** để đo khoảng thời gian đơn điệu thay vì dựa vào thời gian lịch. Nếu cần đồng bộ, dùng các API concurrency có hợp đồng phù hợp thay vì dựa vào timing.
+If you need to measure elapsed time, use **System.nanoTime()** for monotonic intervals rather than wall-clock time. If you need synchronization, use concurrency APIs with proper contracts instead of relying on timing.
 
-## 7. Phân biệt cam kết với quan sát implementation
+## 7. Distinguishing Guarantees from Implementation Observations
 
-Bảng sau giúp tránh biến chi tiết quan sát được thành giả định của ứng dụng:
+The following table helps avoid turning observed details into application assumptions:
 
-| Quan sát trong một lần chạy | Điều được bảo đảm? | Cách viết code đúng |
+| Observation in a single run | Guaranteed? | Proper way to write code |
 | --- | --- | --- |
-| Method được inline | Không | Viết method rõ ràng; đo nếu call overhead thực sự quan trọng |
-| Record allocation bị loại bỏ | Không | Code vẫn phải đúng khi object được tạo thực tế |
-| Một object local được scalar-replace | Không | Không phụ thuộc allocation elimination |
-| Khóa local bị loại bỏ | Không | Bảo vệ trạng thái chia sẻ bằng giao thức khóa đúng |
-| Stream **peek()** được gọi cho mọi phần tử trước **count()** | Không | Không đặt side effect bắt buộc trong intermediate operation |
-| HashMap lặp theo cùng thứ tự trong test | Không | Dùng collection có thứ tự nếu thứ tự là yêu cầu |
-| **volatile** write được nhìn thấy theo happens-before | Có, theo JMM khi điều kiện đọc/ghi tương ứng thỏa mãn | Dùng volatile đúng mục đích |
-| **synchronized** bảo vệ vùng tới hạn và visibility | Có, theo JMM nếu các thread dùng cùng monitor | Đồng bộ nhất quán mọi đường truy cập |
-| **int** overflow theo quy tắc Java | Có | Dùng **Math.addExact** nếu cần phát hiện overflow |
-| **List** duy trì encounter order | Có theo hợp đồng List | Dùng List khi thứ tự là một phần yêu cầu |
+| Method was inlined | No | Write clear methods; measure if call overhead truly matters |
+| Record allocation was eliminated | No | Code must still be correct when objects are actually allocated |
+| A local object was scalar-replaced | No | Do not depend on allocation elimination |
+| A local lock was eliminated | No | Protect shared state with a proper locking protocol |
+| Stream **peek()** was called for every element before **count()** | No | Do not place required side effects in intermediate operations |
+| HashMap iterated in the same order in tests | No | Use an ordered collection if order is required |
+| **volatile** write is visible via happens-before | Yes, per JMM when matching read/write conditions hold | Use volatile for its proper purpose |
+| **synchronized** protects critical sections and visibility | Yes, per JMM if threads use the same monitor | Synchronize every access path consistently |
+| **int** overflows per Java rules | Yes | Use **Math.addExact** if overflow detection is needed |
+| **List** maintains encounter order | Yes, per List contract | Use List when ordering is part of requirements |
 
-## 8. Không dùng CompileCommand để thay đổi correctness
+## 8. Do Not Use CompileCommand to Alter Correctness
 
-CompileCommand có thể yêu cầu HotSpot inline, không inline hoặc loại một phương thức khỏi compilation. Những lệnh đó phục vụ chẩn đoán và thử nghiệm compiler; chúng không phải cách sửa lỗi logic hoặc thay thế đồng bộ đúng.
+CompileCommand can instruct HotSpot to inline, not inline, or exclude a method from compilation. These commands are for diagnostics and compiler experiments; they are not a way to fix logic bugs or replace proper synchronization.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:CompileCommand=dontinline,com/example/OrderService.calculate -jar app.jar
 ~~~
 
-Lệnh này có thể thay đổi profile hiệu năng. Nếu lỗi dữ liệu biến mất khi bật **dontinline**, điều đó không chứng minh lỗi đã được sửa. Nó có thể làm thay đổi timing và che một race condition hoặc lỗi phụ thuộc thứ tự thực thi.
+This command can alter performance profiles. If a data bug disappears when **dontinline** is enabled, that does not prove the bug was fixed. It may have shifted timing and masked a race condition or execution-order dependency.
 
-Khi một lỗi chỉ xuất hiện ở chế độ JIT hoặc biến mất khi thay đổi compilation, hãy:
+When a bug only appears in JIT mode or disappears when compilation changes:
 
-1. Xác minh code có data race hoặc phụ thuộc vào timing không.
-2. Kiểm tra JMM và các đường truy cập shared state.
-3. Tạo test tái hiện có synchronization rõ ràng.
-4. Thu thập JFR, compilation log hoặc thread dump nếu cần.
-5. So sánh interpreter/JIT chỉ như công cụ khoanh vùng, không làm chuẩn correctness.
-6. Báo lỗi JVM/compiler nếu có reproducer tối thiểu và bằng chứng đặc tả bị vi phạm.
+1. Check whether the code has a data race or timing dependency.
+2. Inspect the JMM and shared-state access paths.
+3. Create a reproducible test with explicit synchronization.
+4. Collect JFR, compilation logs, or thread dumps if needed.
+5. Compare interpreter/JIT only as an isolation tool, not as a correctness baseline.
+6. Report a JVM/compiler bug if you have a minimal reproducer and evidence of specification violation.
 
-Không giữ CompileCommand chẩn đoán trong production chỉ để che một lỗi chưa hiểu nguyên nhân.
+Do not keep diagnostic CompileCommands in production just to mask an unexplained bug.
 
-## 9. Đo hiệu năng mà không nhầm với hợp đồng
+## 9. Measuring Performance Without Confusing It with Contracts
 
-JIT tối ưu dựa trên runtime profile. Một benchmark quá ngắn có thể kết thúc trước khi code đạt trạng thái steady state. Benchmark tự viết bằng vòng lặp và **System.nanoTime()** cũng dễ bị dead-code elimination, constant folding, warm-up và nhiễu từ hệ thống làm sai lệch kết quả.
+The JIT optimizes based on runtime profiles. A benchmark that is too short may finish before code reaches steady state. Hand-rolled benchmarks using loops and **System.nanoTime()** are also easily skewed by dead-code elimination, constant folding, warm-up, and system noise.
 
-Dùng JMH cho microbenchmark:
+Use JMH for microbenchmarks:
 
-- Có warm-up để JVM đạt trạng thái tối ưu phù hợp.
-- Có nhiều fork để giảm ảnh hưởng trạng thái JVM trước đó.
-- Dùng input đủ đa dạng, tránh benchmark chỉ đo một hằng số.
-- Trả về kết quả hoặc dùng **Blackhole** để công việc không bị loại bỏ ngoài ý muốn.
-- Dùng profiler phù hợp như **-prof gc** khi cần đo allocation.
-- Không suy rộng một microbenchmark thành kết luận hiệu năng của toàn ứng dụng.
+- Includes warm-up so the JVM reaches an appropriate optimization state.
+- Uses multiple forks to reduce influence from prior JVM state.
+- Uses sufficiently diverse inputs, avoiding benchmarks that measure only a constant.
+- Returns results or uses **Blackhole** so work is not unintentionally eliminated.
+- Uses appropriate profilers such as **-prof gc** when measuring allocations.
+- Avoids extrapolating a single microbenchmark into conclusions about whole-application performance.
 
-Dùng JFR để quan sát ứng dụng hoặc workload tích hợp:
+Use JFR to observe applications or integrated workloads:
 
-- **jdk.ExecutionSample** hỗ trợ tìm method tiêu thụ CPU.
-- **jdk.ObjectAllocationSample** hỗ trợ tìm allocation hot spot theo class và stack trace.
-- GC events giúp xem hoạt động thu gom.
-- Compilation events và compilation log hỗ trợ xem hoạt động JIT.
+- **jdk.ExecutionSample** helps identify CPU-consuming methods.
+- **jdk.ObjectAllocationSample** helps identify allocation hot spots by class and stack trace.
+- GC events help inspect collection activity.
+- Compilation events and compilation logs help inspect JIT activity.
 
-JFR cũng có overhead và sampling limits; cần chọn cấu hình phù hợp và đo lại trên workload đại diện.
+JFR also has overhead and sampling limits; choose an appropriate configuration and re-measure on a representative workload.
 
-## 10. Quy trình phân tích một tối ưu JIT
+## 10. Workflow for Analyzing a JIT Optimization
 
-Khi muốn biết JIT có cải thiện một đường code hay không, hãy đi theo trình tự:
+When checking whether the JIT improves a code path, follow this sequence:
 
-1. Xác định yêu cầu ngữ nghĩa từ JLS, JMM và API specification.
-2. Viết test kiểm tra kết quả, exception, equality, thứ tự và concurrency behavior cần bảo đảm.
-3. Tạo baseline benchmark bằng JMH hoặc workload tích hợp.
-4. Thu JFR để xác định method, allocation và GC có liên quan.
-5. Kiểm tra compilation bằng JFR, **PrintCompilation**, compilation log hoặc công cụ phù hợp.
-6. Nếu thử CompileCommand, ghi rõ đó là cấu hình chẩn đoán và chỉ thay đổi một yếu tố mỗi lần.
-7. Chạy lại benchmark với cùng JDK, CPU, heap, input và warm-up.
-8. Kiểm tra kết quả correctness độc lập với kết quả hiệu năng.
-9. Đánh giá trên JDK mục tiêu và lặp lại nếu kết quả dao động.
-10. Loại bỏ cấu hình chẩn đoán nếu không còn lý do vận hành cụ thể để giữ lại.
+1. Identify semantic requirements from the JLS, JMM, and API specifications.
+2. Write tests checking results, exceptions, equality, ordering, and required concurrency behavior.
+3. Build a baseline benchmark using JMH or an integrated workload.
+4. Capture JFR to identify relevant methods, allocations, and GC activity.
+5. Inspect compilation using JFR, **PrintCompilation**, compilation logs, or appropriate tools.
+6. If testing CompileCommand, clearly mark it as a diagnostic setting and change only one factor at a time.
+7. Re-run the benchmark with the same JDK, CPU, heap, inputs, and warm-up.
+8. Verify correctness results independently from performance results.
+9. Evaluate on the target JDK and repeat if results fluctuate.
+10. Remove diagnostic settings if there is no specific operational reason to retain them.
 
-Một tối ưu chỉ đáng giữ khi có lợi ích đo được, không phá hợp đồng và không làm code khó bảo trì hơn mức cần thiết.
+An optimization is worth keeping only when it delivers measurable benefits, preserves contracts, and does not make code harder to maintain than necessary.
 
-## 11. Những giả định nên tránh
+## 11. Assumptions to Avoid
 
-- Không giả định một method luôn được inline.
-- Không giả định object local luôn được scalar-replace hoặc không chiếm heap.
-- Không giả định JIT sẽ sửa một data race hoặc làm code thiếu synchronization trở nên an toàn.
-- Không dựa vào thứ tự iteration không được API bảo đảm.
-- Không đặt side effect bắt buộc trong **peek()** hoặc intermediate Stream operation có thể bị elide.
-- Không coi số sample JFR là số lần thực thi hoặc allocation chính xác.
-- Không dùng CompileCommand để che lỗi correctness.
-- Không suy ra hiệu năng production chỉ từ một microbenchmark.
-- Không phụ thuộc tên class nội bộ, assembly hoặc heuristic của một phiên bản HotSpot như một phần hợp đồng ứng dụng.
+- Do not assume a method is always inlined.
+- Do not assume a local object is always scalar-replaced or takes zero heap space.
+- Do not assume the JIT will fix a data race or make unsynchronized code safe.
+- Do not rely on iteration order not guaranteed by the API.
+- Do not place mandatory side effects inside **peek()** or intermediate Stream operations that can be elided.
+- Do not treat JFR sample counts as exact execution or allocation counts.
+- Do not use CompileCommand to mask correctness bugs.
+- Do not infer production performance solely from a single microbenchmark.
+- Do not depend on internal class names, assembly, or heuristics of one HotSpot version as part of an application contract.
 
-## 12. Kết luận
+## 12. Conclusion
 
-JIT có quyền thay đổi cách thực thi để tăng hiệu năng, nhưng phải giữ hành vi được bảo đảm bởi ngôn ngữ Java, Java Memory Model và hợp đồng API. Inlining, escape analysis, scalar replacement, lock elimination và speculative optimization là các cơ chế implementation; chúng có thể xuất hiện hoặc biến mất theo JDK, JVM và workload.
+The JIT has the freedom to transform execution to improve performance, yet must preserve behavior guaranteed by the Java language, Java Memory Model, and API contracts. Inlining, escape analysis, scalar replacement, lock elimination, and speculative optimization are implementation mechanisms; they can appear or vanish depending on the JDK, JVM, and workload.
 
-Hãy viết code dựa trên hợp đồng: kiểu dữ liệu, identity, overflow, happens-before, thứ tự collection và semantics của API. Dùng JFR, JMH và compilation log để quan sát, đo lường và giải thích hiệu năng. Không biến một tối ưu JIT đã quan sát trong một lần chạy thành giả định correctness của chương trình.
+Write code grounded in contracts: data types, identity, overflow, happens-before, collection ordering, and API semantics. Use JFR, JMH, and compilation logs to observe, measure, and explain performance. Never turn a JIT optimization observed in one run into a correctness assumption for your program.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — Expressions](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html)
 - [Java Language Specification, Java SE 27 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html)
@@ -369,4 +369,3 @@ Hãy viết code dựa trên hợp đồng: kiểu dữ liệu, identity, overfl
 - [JEP 165: Compiler Control](https://openjdk.org/jeps/165)
 - [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/)
 - [JDK Mission Control — Using JDK Flight Recorder](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/using-jdk-flight-recorder.html)
-

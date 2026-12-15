@@ -1,163 +1,163 @@
-# Thống nhất cảnh báo JNI với restricted operation của FFM API từ Java 24
+# Unifying JNI Warnings with FFM API Restricted Operations Since Java 24
 
-## 1. Mục tiêu và phạm vi kiến thức hiện hành
+## 1. Objectives and current scope of knowledge
 
-**Native access** là khả năng mã Java tương tác với mã hoặc dữ liệu **bên ngoài sự kiểm soát trực tiếp của Java runtime**. Hai cơ chế liên quan nhất:
+**Native access** is the ability of Java code to interact with code or data **outside the direct control of the Java runtime**. The two most relevant mechanisms:
 
-- **JNI (Java Native Interface):** nạp thư viện native như `.dll`, `.so`, `.dylib` và liên kết phương thức Java được khai báo `native` tới hàm trong thư viện đó.
-- **FFM API (Foreign Function & Memory API):** API chuẩn cho lời gọi hàm ngoại lai (*downcall*), callback (*upcall*) và truy cập foreign memory bằng các kiểu như `Linker`, `MemorySegment`, `Arena`, `SymbolLookup`.
+- **JNI (Java Native Interface):** loads native libraries such as `.dll`, `.so`, `.dylib` and binds Java methods declared `native` to functions inside those libraries.
+- **FFM API (Foreign Function & Memory API):** the standard API for foreign function calls (*downcalls*), callbacks (*upcalls*), and foreign memory access using types such as `Linker`, `MemorySegment`, `Arena`, and `SymbolLookup`.
 
-Thư viện native có thể thực hiện thao tác ngoài các bảo đảm an toàn của Java, dẫn đến **memory corruption, lỗi ABI, crash JVM hoặc lỗ hổng bảo mật** nếu dùng sai. **JEP 472 — Prepare to Restrict the Use of JNI** trong **Java 24** đã **đồng nhất cơ chế cảnh báo và cấp quyền native** cho JNI với các thao tác FFM được đánh dấu *restricted*.
+Native libraries can perform operations outside Java's safety guarantees, leading to **memory corruption, ABI errors, JVM crashes, or security vulnerabilities** if misused. **JEP 472 — Prepare to Restrict the Use of JNI** in **Java 24** **unified the native warning and permission-granting mechanism** for JNI with the FFM operations marked *restricted*.
 
-Đây là chủ đề **“Thống nhất cảnh báo JNI với restricted operation của FFM API”** trong chương **Quyền truy cập native**, thuộc học phần `JAVA_VERSION_JAVA24`. Sau bài học, bạn có thể:
+This is the topic **"Unifying JNI warnings with FFM API restricted operations"** in the **Native Access** chapter, belonging to module `JAVA_VERSION_JAVA24`. After this lesson, you will be able to:
 
-1. Phân biệt **native access restriction** với kiểm soát Java reflection, preview feature hoặc quyền hệ điều hành.
-2. Xác định thao tác JNI/FFM nào cần cấp quyền rõ ràng và module nào phải được cấp.
-3. Giải thích đúng ba chế độ `--illegal-native-access=allow|warn|deny`.
-4. Cấp quyền cho **named modules** theo nguyên tắc ít đặc quyền, hoặc dùng `ALL-UNNAMED` có kiểm soát đối với classpath.
-5. Chạy ví dụ FFM không gọi hàm C thực tế để kiểm tra **cảnh báo / từ chối / cho phép**.
-6. Phân biệt `IllegalCallerException` do thiếu quyền với `UnsatisfiedLinkError` do không tìm được thư viện JNI.
-7. Dùng `jnativescan` và Java Flight Recorder (**JFR**) để kiểm kê; nâng cấp thư viện, pipeline và cấu hình trước khi tương lai chuyển sang **deny** mặc định.
+1. Distinguish **native access restriction** from Java reflection controls, preview features, or OS permissions.
+2. Identify which JNI/FFM operations require explicit permission and which module must be granted it.
+3. Correctly explain the three modes `--illegal-native-access=allow|warn|deny`.
+4. Grant permissions to **named modules** following least privilege, or use `ALL-UNNAMED` in a controlled manner for the classpath.
+5. Run an FFM example without calling an actual C function to verify **warn / deny / allow**.
+6. Distinguish `IllegalCallerException` caused by missing permissions from `UnsatisfiedLinkError` caused by missing JNI libraries.
+7. Use `jnativescan` and Java Flight Recorder (**JFR**) for inventory; upgrade libraries, pipelines, and configurations before a future switch to default **deny**.
 
-### 1.1. Trạng thái kỹ thuật theo phiên bản
+### 1.1. Technical status by version
 
-| JDK | Thay đổi đáng chú ý | Cách ứng dụng nên làm hiện nay |
+| JDK | Notable change | What applications should do today |
 | --- | --- | --- |
-| **Java 22** | **JEP 454** chuẩn hóa FFM API; nhiều phép tạo native linker/đổi bounds là *restricted* | Tiếp tục dùng FFM **chuẩn**, không coi là preview API |
-| **Java 24** | **JEP 472** mở rộng **cùng chính sách cảnh báo/quyền** sang JNI và thống nhất hành vi với FFM | Xác định module thực hiện native access, cấp bằng `--enable-native-access` |
-| **Java 25–27** | Cơ chế JNI/FFM native access vẫn tồn tại; theo tài liệu JDK 27, **`warn` vẫn là mặc định** | Chuẩn bị trước bằng test `--illegal-native-access=deny` và cấp quyền theo module |
-| **JDK tương lai** | Oracle/OpenJDK định hướng **`deny` trở thành mặc định**, thời điểm áp dụng phụ thuộc JDK thực tế | Không giả định `deny` đã là mặc định ở JDK 24–27; không dựa lâu dài vào warnings |
+| **Java 22** | **JEP 454** standardized the FFM API; several native linker/bounds-changing calls are *restricted* | Continue using **standard** FFM, do not treat it as a preview API |
+| **Java 24** | **JEP 472** extends the **same warning/permission policy** to JNI and unifies behavior with FFM | Identify modules performing native access and grant via `--enable-native-access` |
+| **Java 25–27** | The JNI/FFM native access mechanism remains; per JDK 27 docs, **`warn` is still the default** | Prepare ahead by testing `--illegal-native-access=deny` and granting per module |
+| **Future JDK** | Oracle/OpenJDK targets **`deny` becoming the default**, with exact timing depending on the actual JDK | Do not assume `deny` is already the default in JDK 24–27; do not rely long-term on warnings |
 
-**JEP 472 không phải preview feature.** Không cần `--enable-preview` chỉ để áp dụng cơ chế native access này. Cũng không nên dạy cấu hình chỉ chạy được trên một bản Java đã cũ nếu đã có `--enable-native-access` và `--illegal-native-access` được hỗ trợ từ Java 24.
+**JEP 472 is not a preview feature.** You do not need `--enable-preview` just to apply this native access mechanism. Nor should you teach configurations that only work on an older Java release when `--enable-native-access` and `--illegal-native-access` are supported since Java 24.
 
-> **Giới hạn của “thống nhất”:** JVM kiểm soát **quyền thực hiện các thao tác native nguy hiểm**, **không chứng minh** rằng code C an toàn. Cấp quyền chỉ thể hiện quyết định tin cậy của ứng dụng; nó không kiểm tra đầy đủ ABI, bounds hay vòng đời memory trong thư viện native.
+> **Scope of "unification":** The JVM controls **permission to perform dangerous native operations**; it **does not prove** that C code is safe. Granting permission only expresses the application's trust decision; it does not fully verify ABI, bounds, or memory lifetimes inside native libraries.
 
-## 2. Tại sao phải kiểm soát native access?
+## 2. Why must native access be controlled?
 
-### 2.1. JNI và FFM có rủi ro chung
+### 2.1. JNI and FFM share common risks
 
-Trong JNI, câu lệnh:
+In JNI, the statement:
 
 ```java
-// Ví dụ cấu trúc JNI; cần một thư viện native thật để chạy thành công.
+// Illustrative JNI structure; requires a real native library to succeed.
 System.loadLibrary("my_native_bridge");
 ```
 
-có thể kích hoạt initializer của hệ điều hành, `JNI_OnLoad` hoặc mã native khác trước cả khi application gọi một native function. Phương thức Java được khai báo `native` khi được **gọi lần đầu** có thể cần được JVM **bind** tới hàm tương ứng. JVM không thể luôn kiểm chứng chữ ký native thực sự khớp phương thức Java.
+can trigger an OS initializer, `JNI_OnLoad`, or other native code even before the application calls a native function. A Java method declared `native`, when **called for the first time**, may need to be **bound** by the JVM to the corresponding function. The JVM cannot always verify that the native signature actually matches the Java method.
 
-Trong FFM, khi code tạo `Linker.downcallHandle(...)`, một `FunctionDescriptor` mô tả ABI của hàm. Nếu descriptor không khớp chữ ký thật, việc gọi handle đó có thể gây lỗi bộ nhớ hoặc crash. `SymbolLookup.libraryLookup(...)` có thể nạp native library và chạy native initialization. Các phép `MemorySegment.reinterpret(...)` có thể mở rộng cách nhìn lên vùng memory mà không thể kiểm chứng toàn bộ tính hợp lệ.
+In FFM, when code creates `Linker.downcallHandle(...)`, a `FunctionDescriptor` describes the function's ABI. If the descriptor does not match the actual signature, invoking that handle can cause memory errors or crashes. `SymbolLookup.libraryLookup(...)` can load a native library and run native initialization. Calls like `MemorySegment.reinterpret(...)` can expand views over memory regions without full validity verification.
 
-**Điểm chung:** những thao tác cấp quyền native là **ranh giới tin cậy**; Java không thể dựa vào bytecode verification hoặc module encapsulation để chứng minh an toàn khi đã bước qua ranh giới ấy.
+**Common thread:** operations granting native access represent a **trust boundary**; Java cannot rely on bytecode verification or module encapsulation to prove safety once that boundary is crossed.
 
-### 2.2. Những thứ không đồng nghĩa với native access
+### 2.2. Things that are not synonymous with native access
 
-| Khái niệm | Mục đích | Có thay cho `--enable-native-access` không? |
+| Concept | Purpose | Does it replace `--enable-native-access`? |
 | --- | --- | --- |
-| `--enable-preview` | Bật preview language/API trong đúng bản JDK | **Không** |
-| `--add-opens` / `--add-exports` | Mở quyền reflection/exports theo JPMS | **Không** |
-| `volatile`, `synchronized` | Kiểm soát visibility/happens-before/đồng bộ Java threads | **Không** |
-| `--enable-native-access` | Cho module thực hiện native/restricted operations | **Đúng công cụ** |
-| Quyền đọc tệp OS / container capability | Điều kiện hệ điều hành cho truy cập tài nguyên | **Khác lớp**; vẫn có thể phải đáp ứng đồng thời |
-| `-XX:+IgnoreUnrecognizedVMOptions` | Bỏ qua một số cờ JVM không hiểu | **Không**, còn che mất cấu hình sai |
+| `--enable-preview` | Enables preview language/APIs in that exact JDK | **No** |
+| `--add-opens` / `--add-exports` | Opens reflection/export access under JPMS | **No** |
+| `volatile`, `synchronized` | Controls visibility/happens-before/synchronization across Java threads | **No** |
+| `--enable-native-access` | Allows a module to execute native/restricted operations | **The right tool** |
+| OS file permissions / container capabilities | OS-level conditions for accessing resources | **Different layer**; may still need to be satisfied simultaneously |
+| `-XX:+IgnoreUnrecognizedVMOptions` | Ignores unrecognized JVM flags | **No**, and it masks misconfigurations |
 
-**Không phải mọi phương thức FFM đều restricted.** Ví dụ tạo `Arena.ofConfined()` hoặc truy cập `MemorySegment` hợp lệ trong phạm vi đã biết không tự đòi cùng quyền với việc **tạo downcall handle** hay **reinterpret memory không kiểm chứng**. Kiểm tra phương thức có đánh dấu `@Restricted` trong **Javadoc của JDK đang dùng**.
+**Not every FFM method is restricted.** For example, creating `Arena.ofConfined()` or accessing a valid `MemorySegment` within known bounds does not inherently require the same permission as **creating a downcall handle** or **unverified memory reinterpretation**. Check which methods carry `@Restricted` in the **Javadoc of the JDK in use**.
 
-## 3. Những thao tác nào bị kiểm soát từ Java 24?
+## 3. Which operations are controlled since Java 24?
 
-### 3.1. Phía JNI: hai điểm kiểm soát
+### 3.1. JNI side: two checkpoints
 
-| Thao tác | API/điểm xảy ra | Module cần có quyền |
+| Operation | API / occurrence point | Module requiring permission |
 | --- | --- | --- |
-| **Nạp thư viện native** | `System.load(...)`, `System.loadLibrary(...)`, `Runtime.load(...)`, `Runtime.loadLibrary(...)` | **Module của code gọi lệnh load** |
-| **Liên kết (binding) native method** | JVM bind khi phương thức được khai báo `native` **được gọi lần đầu** | **Module khai báo phương thức `native`**, có thể khác module của caller |
+| **Loading a native library** | `System.load(...)`, `System.loadLibrary(...)`, `Runtime.load(...)`, `Runtime.loadLibrary(...)` | **The module of the code invoking the load call** |
+| **Binding a native method** | JVM binds when a `native`-declared method is **first called** | **The module declaring the `native` method**, which may differ from the caller's module |
 
-Phân biệt hai bước:
+Distinguish the two steps:
 
 ```text
 Module A: com.acme.loader                   Module B: com.acme.bridge
-  └─ gọi System.loadLibrary("demo")            └─ khai báo native calculate()
-         │                                              │
-         ▼                                              ▼
-  [JNI library load]                             [JNI method binding]
-   restricted theo A                             restricted theo B
-         │                                              │
-         └───────────── native library ─────────────────┘
+  └─ calls System.loadLibrary("demo")          └─ declares native calculate()
+         │                                            │
+         ▼                                            ▼
+  [JNI library load]                           [JNI method binding]
+   restricted on A                              restricted on B
+         │                                            │
+         └───────────── native library ───────────────┘
 ```
 
-Nếu A và B là **hai module khác nhau** thì cấp quyền chỉ cho A **chưa chắc đủ**; khi binding phương thức thuộc B, B cũng cần có native access nếu muốn chạy ở chế độ `deny`. Cần kiểm kê **cả nơi nạp thư viện và module khai báo `native`**.
+If A and B are **two different modules**, granting only A **may not be enough**; when binding a method in B, B also needs native access to run under `deny` mode. Audit **both where the library is loaded and which module declares `native`**.
 
-**Không hiểu nhầm** rằng mọi lần gọi Java method bình thường phát warning. Trên JNI, sự kiện binding thường xảy ra **lần đầu một native method được gọi**, không phải cứ mỗi invocation lại bind; cảnh báo cũng **không xuất hiện một lần cho từng invocation**.
+**Do not mistakenly believe** that every normal Java method call emits a warning. In JNI, the binding event typically happens **the first time a native method is called**, not binding again on every invocation; nor does a warning **appear once per invocation**.
 
-### 3.2. Phía FFM: các restricted operations tiêu biểu
+### 3.2. FFM side: representative restricted operations
 
-| API | Vì sao bị restricted? |
+| API | Why is it restricted? |
 | --- | --- |
-| `Linker.downcallHandle(...)` | Tạo lời gọi native bằng descriptor có thể sai ABI |
-| `Linker.upcallStub(...)` | Tạo function pointer từ Java callback để native gọi |
-| `SymbolLookup.libraryLookup(...)` | Có thể load native library và thực thi initialization code |
-| `MemorySegment.reinterpret(...)` | Có thể thay đổi giới hạn địa chỉ/lifetime vượt điều JVM chứng minh |
-| `AddressLayout.withTargetLayout(...)` | Gắn layout cho con trỏ để dereference, nếu sai có thể gây access bất hợp lệ |
-| `ModuleLayer.Controller.enableNativeAccess(...)` | Truyền quyền native access cho module động; bản thân việc truyền quyền cũng bị kiểm soát |
+| `Linker.downcallHandle(...)` | Creates a native call with a descriptor that might have the wrong ABI |
+| `Linker.upcallStub(...)` | Creates a function pointer from a Java callback for native code to invoke |
+| `SymbolLookup.libraryLookup(...)` | Can load a native library and execute initialization code |
+| `MemorySegment.reinterpret(...)` | Can alter address bounds/lifetimes beyond what the JVM can prove |
+| `AddressLayout.withTargetLayout(...)` | Attaches a layout to a pointer for dereferencing; if wrong, causes invalid access |
+| `ModuleLayer.Controller.enableNativeAccess(...)` | Propagates native access to dynamic modules; delegating permission is itself controlled |
 
-Các thao tác này dùng **chính sách quyền native theo module như JNI**. Cụ thể JDK 24 đã sửa điểm bất nhất trong các JDK trước: việc cấp `--enable-native-access` cho một module không còn **mặc nhiên** khiến các lời gọi FFM restricted trong **module khác** bị ném ngoại lệ khi chế độ mặc định là `warn`. Muốn mô phỏng chính sách chặt hơn, hãy chọn `--illegal-native-access=deny` một cách **tường minh**.
+These operations follow the **same per-module native permission policy as JNI**. Specifically, JDK 24 fixed an inconsistency from earlier JDKs: granting `--enable-native-access` to one module no longer **implicitly** causes restricted FFM calls in **other modules** to throw an exception when the default mode is `warn`. To simulate the stricter policy, pass `--illegal-native-access=deny` **explicitly**.
 
-## 4. Hiểu chính xác `--illegal-native-access`
+## 4. Understanding `--illegal-native-access` accurately
 
-`--illegal-native-access` quyết định chuyện gì xảy ra khi **module chưa được cấp native access** cố dùng một thao tác bị restricted.
+`--illegal-native-access` determines what happens when an **ungranted module** attempts a restricted operation.
 
-| Chế độ | Hành vi | Cách dùng phù hợp |
+| Mode | Behavior | Appropriate usage |
 | --- | --- | --- |
-| `allow` | Cho thao tác tiếp tục, **không cảnh báo** do native-access check | Chủ yếu để hiểu hành vi/tránh ồn tạm thời; **không** dùng như giải pháp production dài hạn |
-| **`warn`** | Cho thao tác tiếp tục, **cảnh báo lần đầu đối với module**; thường tối đa một native-access warning/module | **Mặc định trong JDK 24–27**, thuận tiện phát hiện dependency |
-| `deny` | Nếu module chưa có quyền, ném **`IllegalCallerException`** khi thao tác restricted xảy ra | **Khuyến nghị cho CI/staging** để chuẩn bị cho default tương lai |
+| `allow` | Allows the operation to proceed with **no warning** from the native-access check | Mainly for understanding behavior / temporarily avoiding noise; **not** a long-term production fix |
+| **`warn`** | Allows the operation to proceed, **warning on the first occurrence per module**; typically at most one native-access warning/module | **Default in JDK 24–27**, convenient for discovering dependencies |
+| `deny` | If the module lacks permission, throws **`IllegalCallerException`** when the restricted operation occurs | **Recommended for CI/staging** to prepare for the future default |
 
-Ví dụ launcher:
+Launcher examples:
 
 ```bash
-# Để JVM cảnh báo và vẫn tiếp tục những restricted operations không có quyền.
+# Let the JVM warn and continue ungranted restricted operations.
 java --illegal-native-access=warn -jar app.jar
 
-# Giả lập tương lai chặn native access chưa được cấp.
+# Simulate future blocking of ungranted native access.
 java --illegal-native-access=deny -jar app.jar
 
-# Cấp quyền có chủ đích cho module (giả sử có module com.acme.bridge).
+# Intentionally grant permission to a module (assuming module com.acme.bridge exists).
 java --illegal-native-access=deny \
      --enable-native-access=com.acme.bridge \
      --module-path mods -m com.acme.bridge/com.acme.bridge.Main
 ```
 
-Lưu ý `--illegal-native-access` **không phải cờ cho phép native access**: nó chỉ quy định **hậu quả khi chưa được phép**. Cách sửa bền vững là **cấp quyền đúng module**, không phải chọn `allow` để vô hiệu mọi cảnh báo.
+Note that `--illegal-native-access` **is not a flag for enabling native access**: it only specifies **the consequence when permission is missing**. The sustainable fix is **granting permission to the right module**, not picking `allow` to suppress all warnings.
 
-### 4.1. Mặc định hiện hành và tương lai
+### 4.1. Current and future defaults
 
-Theo tài liệu Oracle JDK **27**, **`warn` vẫn là mặc định**, `deny` sẽ là mặc định trong **một phiên bản JDK tương lai chưa được xác định ở đây**. Không viết tài liệu dưới dạng “Java 27 đã tự chặn JNI/FFM” nếu chưa xác minh đúng bản build. Trong quá trình nâng cấp, chủ động chạy thử `deny` để không bị bất ngờ khi chính sách thay đổi.
+According to Oracle JDK **27** documentation, **`warn` remains the default**, and `deny` will become the default in **a future JDK release not specified here**. Do not document this as "Java 27 already blocks JNI/FFM by default" without verifying the exact build. During upgrades, proactively test with `deny` so you are not caught off guard when the policy changes.
 
-### 4.2. Khi nào warning được ghi?
+### 4.2. When is a warning logged?
 
-Với một module chưa có quyền:
+For an ungranted module:
 
-- JNI `System.loadLibrary`: cảnh báo có thể xuất hiện **khi lần đầu code thực hiện restricted library load**.
-- JNI `native method`: cảnh báo xuất hiện **khi binding lần đầu** một native method được khai báo bởi module đó; không phải lúc Java class vừa được nạp mà chưa gọi method.
-- FFM: cảnh báo có thể xuất hiện **khi thực hiện lần đầu một restricted API call**.
-- **Cảnh báo tối đa một lần cho mỗi module theo cơ chế `warn`**; nếu module đã có cảnh báo, các thao tác khác trong cùng module có thể không có thêm warning.
-- Warning được ghi vào **standard error**; một ứng dụng có thể vẫn chạy thành công nhưng **không tuân thủ cấu hình quyền**.
+- JNI `System.loadLibrary`: the warning may appear **when code first executes a restricted library load**.
+- JNI `native method`: the warning appears **at first binding** of a native method declared by that module; not merely when the Java class is loaded without invoking the method.
+- FFM: the warning may appear **when first executing a restricted API call**.
+- **At most one warning per module under the `warn` mechanism**; once a module has warned, other operations in the same module may not produce additional warnings.
+- Warnings are written to **standard error**; an application may still succeed while **not complying with the permission configuration**.
 
-Vì thế: **không thấy warning không chứng minh không dùng JNI hoặc FFM**. Một đoạn code hiếm khi chạy, một native library chưa được nạp hoặc một nhánh lỗi chưa được test có thể chưa kích hoạt restricted operation.
+Therefore: **not seeing a warning does not prove JNI or FFM is unused**. Rarely executed code, an unloaded native library, or an untested error branch may not have triggered a restricted operation yet.
 
-## 5. Cấp quyền native theo module: ưu tiên ít đặc quyền
+## 5. Granting native access per module: prefer least privilege
 
-### 5.1. Named module trên module path
+### 5.1. Named module on the module path
 
-Giả sử module thực hiện native access tên `com.acme.bridge`:
+Suppose the module performing native access is named `com.acme.bridge`:
 
 ```bash
 java --enable-native-access=com.acme.bridge \
      --module-path mods -m com.acme.bridge/com.acme.bridge.Main
 ```
 
-Có thể cấp nhiều module theo danh sách, ví dụ `--enable-native-access=com.acme.loader,com.acme.bridge` nếu hai module thực sự cần quyền. **Không tự thêm module không dùng native** chỉ vì chúng phụ thuộc transitively vào `com.acme.bridge`.
+Multiple modules can be listed, e.g., `--enable-native-access=com.acme.loader,com.acme.bridge`, if both genuinely require permission. **Do not automatically add modules that do not use native code** simply because they depend transitively on `com.acme.bridge`.
 
-Một named module có thể có cấu trúc:
+A named module can have this layout:
 
 ```text
 src/
@@ -170,7 +170,7 @@ src/
 
 ```java
 module com.acme.bridge {
-    // java.base được yêu cầu ngầm định.
+    // java.base is required implicitly.
 }
 ```
 
@@ -189,7 +189,7 @@ public final class Main {
         System.out.println("module=" + module.getName());
         System.out.println("native access=" + module.isNativeAccessEnabled());
 
-        // Chỉ TẠO downcall handle, KHÔNG gọi địa chỉ native nào.
+        // Only CREATE a downcall handle; do NOT invoke any native address.
         var handle = Linker.nativeLinker().downcallHandle(
             FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS)
         );
@@ -198,26 +198,26 @@ public final class Main {
 }
 ```
 
-Để biên dịch và chạy (JDK 24+):
+To compile and run (JDK 24+):
 
 ```bash
 javac --module-source-path src -d mods -m com.acme.bridge
 
-# Sẽ bị chặn khi gọi restricted downcallHandle, vì chưa cấp quyền:
+# Blocked when calling restricted downcallHandle, because no permission is granted:
 java --illegal-native-access=deny --module-path mods \
      -m com.acme.bridge/com.acme.bridge.Main
 
-# Được cấp quyền chính xác cho module:
+# Explicitly granted to the module:
 java --illegal-native-access=deny \
      --enable-native-access=com.acme.bridge \
      --module-path mods -m com.acme.bridge/com.acme.bridge.Main
 ```
 
-Ở trường hợp thứ nhất, mong đợi `IllegalCallerException`; trường hợp thứ hai sẽ in `native access=true` và thông tin handle. Ví dụ **không thực sự gọi hàm C**, không phải benchmark JNI/FFM.
+In the first case, expect `IllegalCallerException`; the second case prints `native access=true` and the handle details. The example **does not actually call a C function** and is not a JNI/FFM benchmark.
 
 ### 5.2. Classpath: `ALL-UNNAMED`
 
-Classpath classes thường nằm trong **unnamed module**. Khi chưa chuyển một thư viện JNI/FFM sang named module, có thể dùng:
+Classpath classes typically reside in the **unnamed module**. When a JNI/FFM library has not yet been moved to a named module, you can use:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED \
@@ -225,34 +225,34 @@ java --enable-native-access=ALL-UNNAMED \
      -cp "app.jar:lib/*" com.acme.Main
 ```
 
-Đây là cú pháp classpath **Linux/macOS**; trên **Windows** dùng dấu `;`, ví dụ `-cp "app.jar;lib/*"`. Lệnh không giả định application/class `com.acme.Main` đang có sẵn.
+This is **Linux/macOS** classpath syntax; on **Windows**, use `;`, e.g., `-cp "app.jar;lib/*"`. The command does not assume an application/class `com.acme.Main` already exists.
 
-**Giới hạn:** `ALL-UNNAMED` cấp native access cho **mọi code thuộc các unnamed modules**, không chỉ JAR JNI cụ thể. Vì vậy:
+**Limitations:** `ALL-UNNAMED` grants native access to **all code in unnamed modules**, not just a specific JNI JAR. Therefore:
 
-1. Dùng như bước chuyển tiếp khi chưa thể modularize toàn bộ ứng dụng.
-2. Nếu có thể, chuyển thư viện native adapter sang **module path** và chỉ cấp `--enable-native-access=tên.module`.
-3. Một JAR chưa có `module-info.class` đặt trên module path có thể là **automatic module**; cần xác minh **tên module thực tế** bằng `jar --describe-module --file library.jar` hoặc kết quả `jnativescan` trước khi cấp quyền.
-4. **Không mở ALL-UNNAMED theo mặc định cho mọi dịch vụ** nếu chỉ một dependency cần FFM/JNI.
+1. Use it as a transitional step when you cannot yet modularize the entire application.
+2. If possible, move the native adapter library to the **module path** and grant only `--enable-native-access=module.name`.
+3. A JAR without `module-info.class` placed on the module path can be an **automatic module**; verify its **actual module name** using `jar --describe-module --file library.jar` or `jnativescan` output before granting.
+4. **Do not enable `ALL-UNNAMED` by default for every service** if only one dependency uses FFM/JNI.
 
-### 5.3. Cấu hình runtime trong CI/container
+### 5.3. Runtime configuration in CI/containers
 
-Có thể đặt các tùy chọn JVM trong **`JDK_JAVA_OPTIONS`** (hoặc startup script), ví dụ:
+JVM options can be set in **`JDK_JAVA_OPTIONS`** (or a startup script), for example:
 
 ```bash
-# Ví dụ Linux/macOS. Thay tên module theo kết quả kiểm kê.
+# Linux/macOS example. Substitute module names from your inventory.
 export JDK_JAVA_OPTIONS="--enable-native-access=com.acme.bridge --illegal-native-access=deny"
 java --module-path mods -m com.acme.bridge/com.acme.bridge.Main
 ```
 
-Với Java executable JAR có thể dùng manifest `Enable-Native-Access: ALL-UNNAMED`, nhưng đây là **phạm vi rộng cho classpath**; đánh giá bảo mật trước khi dùng. Nếu tạo custom runtime bằng `jlink`, tùy chọn plugin `--add-options` có thể đưa các JVM options vào image; cần tài liệu của **đúng bản JDK** và kiểm thử launcher thực tế.
+For executable Java JARs, the manifest `Enable-Native-Access: ALL-UNNAMED` can be used, though that has **broad classpath scope**; perform a security review before using it. When creating a custom runtime with `jlink`, the `--add-options` plugin can bake JVM options into the image; check the documentation for the **exact JDK release** and test the real launcher.
 
-Nếu module được tạo trong **dynamic module layer**, `ModuleLayer.Controller.enableNativeAccess(...)` có thể cấp quyền theo điều kiện của API, **nhưng chính phương thức cấp quyền cũng restricted**. Đây không phải cách vượt quyền tùy tiện và không thay thế cấu hình tin cậy tại startup.
+If modules are created inside a **dynamic module layer**, `ModuleLayer.Controller.enableNativeAccess(...)` can grant access according to the API's rules, **but the granting method itself is restricted**. It is not an arbitrary privilege bypass and does not replace startup trust configuration.
 
-## 6. Ví dụ FFM độc lập: quan sát warn, deny và grant
+## 6. Standalone FFM example: observing warn, deny, and grant
 
-Ví dụ này **không nạp thư viện C bên ngoài, không gọi native function**, nên phù hợp để học về **quyền tạo downcall handle** mà không cần compiler C hoặc OS-specific library.
+This example **loads no external C library and calls no native function**, making it suitable for learning about **downcall handle creation permissions** without needing a C compiler or OS-specific library.
 
-Tạo file **`FfmNativeAccessProbe.java`**:
+Create **`FfmNativeAccessProbe.java`**:
 
 ```java
 import java.lang.foreign.FunctionDescriptor;
@@ -268,8 +268,8 @@ public class FfmNativeAccessProbe {
             + module.isNativeAccessEnabled());
 
         try {
-            // Tạo handle cho một dạng chữ ký minh họa; không invoke().
-            // Việc TẠO downcall handle là thao tác restricted.
+            // Create a handle for an illustrative signature; do not invoke().
+            // CREATING a downcall handle is a restricted operation.
             MethodHandle handle = Linker.nativeLinker().downcallHandle(
                 FunctionDescriptor.of(
                     ValueLayout.JAVA_LONG, ValueLayout.ADDRESS
@@ -283,38 +283,38 @@ public class FfmNativeAccessProbe {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 24 trở lên**:
+Compile and run with **JDK 24 or later**:
 
 ```bash
 javac FfmNativeAccessProbe.java
 
-# 1) Không cấp native permission: mặc định cảnh báo và cho qua.
+# 1) No native permission granted: defaults to warning and proceeding.
 java --illegal-native-access=warn FfmNativeAccessProbe
 
-# 2) Chặn mọi restricted native operation chưa được cấp quyền.
+# 2) Block all ungranted restricted native operations.
 java --illegal-native-access=deny FfmNativeAccessProbe
 
-# 3) Chạy strict mode, nhưng cấp quyền cho unnamed module của ví dụ.
+# 3) Run in strict mode, but grant the example's unnamed module.
 java --illegal-native-access=deny \
      --enable-native-access=ALL-UNNAMED \
      FfmNativeAccessProbe
 ```
 
-| Lần chạy | `isNativeAccessEnabled()` | Kết quả cần quan sát |
+| Run | `isNativeAccessEnabled()` | Observed result |
 | --- | --- | --- |
-| `warn`, không grant | `false` | Warning native-access (stderr); vẫn in `DOWNCALL_HANDLE_READY` |
-| `deny`, không grant | `false` | Bắt `IllegalCallerException` và in `DENIED ...` |
-| `deny + ALL-UNNAMED` | `true` | Không bị chặn, in `DOWNCALL_HANDLE_READY` |
+| `warn`, no grant | `false` | Native-access warning (stderr); still prints `DOWNCALL_HANDLE_READY` |
+| `deny`, no grant | `false` | Catches `IllegalCallerException` and prints `DENIED ...` |
+| `deny + ALL-UNNAMED` | `true` | Not blocked; prints `DOWNCALL_HANDLE_READY` |
 
-**Không dựa vào nguyên văn warning** để viết test cho mọi vendor/JDK: message, lớp nhận diện caller và đường dẫn file có thể khác. Hãy kiểm tra *loại kết quả* và *chế độ quyền*, không cố đoán memory address hay bytecode của native linker.
+**Do not assert exact warning text** in tests across vendors/JDKs: messages, caller identification, and file paths may differ. Check the *outcome category* and *permission mode*, rather than guessing memory addresses or native linker bytecode.
 
-### 6.1. Vì sao `Linker.nativeLinker()` không phải bước cần demo quyền?
+### 6.1. Why isn't `Linker.nativeLinker()` the step used to demo permissions?
 
-Phép lấy đối tượng linker **không phải trọng tâm hạn chế**; thao tác `downcallHandle(...)` là bước **tạo liên kết nguy hiểm**. Nếu một chương trình chỉ gọi `Linker.nativeLinker()` nhưng không gọi các restricted operations, **chưa chắc phát sinh cảnh báo**. Việc giữ ví dụ tập trung ở `downcallHandle(...)` giúp test chính xác thay đổi của JEP 472.
+Retrieving the linker instance **is not the focus of the restriction**; calling `downcallHandle(...)` is the step that **creates a dangerous link**. If a program only calls `Linker.nativeLinker()` without invoking restricted operations, **it will not trigger a warning**. Keeping the example centered on `downcallHandle(...)` directly tests JEP 472's policy.
 
-### 6.2. Kiểm chứng quan sát trên OpenJDK 25.0.1
+### 6.2. Verification observed on OpenJDK 25.0.1
 
-Khi chạy phương thức tương đương trong JShell với JVM tùy chọn:
+When running equivalent code in JShell with JVM options:
 
 ```text
 --illegal-native-access=deny
@@ -324,13 +324,13 @@ Khi chạy phương thức tương đương trong JShell với JVM tùy chọn:
   → HANDLE_OK=true
 ```
 
-Đây là **quan sát của môi trường thử nghiệm JDK 25.0.1**, không thay thế smoke test trên đúng bản JDK/CPU/OS deployment. JShell có cách khởi động engine riêng nên **ưu tiên chạy standalone class** để đánh giá thông điệp cảnh báo thực tế.
+This is an **observation from a JDK 25.0.1 test environment**, not a substitute for smoke tests on your exact deployment JDK/CPU/OS. JShell has its own engine startup behavior, so **prefer running a standalone class** to evaluate actual warning messages.
 
-## 7. Ví dụ JNI an toàn để học cách phân biệt lỗi
+## 7. Safe JNI example to learn error differentiation
 
-Đối với JNI, có thể khảo sát `System.loadLibrary` mà **không phải triển khai mã C**: cố tình yêu cầu một tên thư viện **không tồn tại**. Mục đích là xem thứ tự kiểm tra quyền, **không phải tạo một ứng dụng JNI thành công**.
+For JNI, you can probe `System.loadLibrary` **without writing C code**: intentionally request a **nonexistent** library name. The goal is to observe the order of permission checks, **not to build a working JNI application**.
 
-Tạo **`JniLoadProbe.java`**:
+Create **`JniLoadProbe.java`**:
 
 ```java
 public class JniLoadProbe {
@@ -340,7 +340,7 @@ public class JniLoadProbe {
             + module.isNativeAccessEnabled());
 
         try {
-            // Tên cố tình không tồn tại: KHÔNG cần tải native library thật.
+            // Intentionally nonexistent name: NO real native library needed.
             System.loadLibrary("__learning_demo_missing_native_2026__");
             System.out.println("UNEXPECTED_LIBRARY_FOUND");
         } catch (IllegalCallerException denied) {
@@ -354,33 +354,33 @@ public class JniLoadProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac JniLoadProbe.java
 
-# Không grant; có thể có JNI warning rồi lỗi thư viện không tồn tại.
+# No grant; may show JNI warning followed by missing-library error.
 java --illegal-native-access=warn JniLoadProbe
 
-# Strict mode chưa grant: bị chặn trước khi nạp thư viện.
+# Strict mode without grant: blocked before loading library.
 java --illegal-native-access=deny JniLoadProbe
 
-# Strict mode có grant: quyền đã đúng, nhưng thư viện VẪN không tồn tại.
+# Strict mode with grant: permission succeeds, but library STILL does not exist.
 java --illegal-native-access=deny \
      --enable-native-access=ALL-UNNAMED JniLoadProbe
 ```
 
-| Trường hợp | Kết quả khái niệm |
+| Case | Conceptual result |
 | --- | --- |
-| `warn` và chưa được cấp quyền | Cảnh báo thiếu quyền (stderr), tiếp đó `UnsatisfiedLinkError` vì thư viện không có |
-| `deny` và chưa được cấp quyền | **`IllegalCallerException`**: quyền native bị từ chối |
-| `deny` và đã cấp quyền | Không còn lỗi quyền; vẫn **`UnsatisfiedLinkError`** vì không tìm thấy thư viện |
+| `warn` without grant | Missing-permission warning (stderr), followed by `UnsatisfiedLinkError` because the library does not exist |
+| `deny` without grant | **`IllegalCallerException`**: native access denied |
+| `deny` with grant | No permission error; still **`UnsatisfiedLinkError`** because the library cannot be found |
 
-**Hai lỗi hoàn toàn khác nhau:** `IllegalCallerException` là lỗi **chính sách native access**. `UnsatisfiedLinkError` có thể do **tên, đường dẫn, kiến trúc, dependency native hoặc JNI binding** sai, dù module đã có quyền. Chỉ thêm `--enable-native-access` không tự tạo thư viện `.dll`/`.so` hay sửa ABI.
+**Two completely different errors:** `IllegalCallerException` is a **native access policy** error. `UnsatisfiedLinkError` can be caused by a wrong **name, path, architecture, native dependency, or JNI binding**, even when the module has permission. Adding `--enable-native-access` alone does not create `.dll`/`.so` files or fix ABIs.
 
-### 7.1. Phương thức `native` là một điểm kiểm soát khác
+### 7.1. A `native` method is another checkpoint
 
-Ví dụ phác thảo:
+Outline example:
 
 ```java
 package com.acme.bridge;
@@ -388,38 +388,38 @@ package com.acme.bridge;
 public final class NativeMath {
     private NativeMath() {}
 
-    // Chỉ khai báo. Cần thư viện native cung cấp implementation phù hợp.
+    // Declaration only. Requires a native library providing a matching implementation.
     public static native int calculate(int x);
 }
 ```
 
-Khi chương trình gọi `NativeMath.calculate(...)`, lần binding đầu tiên là một **restricted operation**. Cần native access cho **module chứa `NativeMath`**, dù phương thức được gọi từ module khác. `jnativescan` có thể phát hiện khai báo `native` ở mức bytecode; Java runtime warning chỉ xuất hiện khi **hoạt động binding thực sự xảy ra** trong một luồng chạy.
+When the program calls `NativeMath.calculate(...)`, the first binding is a **restricted operation**. Native access is required for the **module containing `NativeMath`**, even if the method is called from another module. `jnativescan` can detect `native` declarations at the bytecode level; Java runtime warnings only appear when the **binding operation actually occurs** during execution.
 
-**Không gọi `NativeMath.calculate(...)` khi chưa có thư viện JNI**; điều đó sẽ gây lỗi liên kết và không giúp chứng minh được native function hoạt động.
+**Do not call `NativeMath.calculate(...)` without a JNI library**; doing so causes a linkage error and does not prove a native function works.
 
-## 8. Kiểm kê dependency bằng `jnativescan`
+## 8. Dependency inventory with `jnativescan`
 
-**`jnativescan` là công cụ JDK cho phân tích tĩnh**: duyệt các JAR/module theo classpath và module path để tìm:
+**`jnativescan` is a JDK tool for static analysis**: it scans JARs/modules along the classpath and module path to find:
 
-- Lời gọi **restricted methods**, ví dụ JNI `System.loadLibrary` và FFM `Linker.downcallHandle`.
-- Các phương thức Java khai báo `native`.
-- **Tên module** cần native access để hỗ trợ sinh cấu hình launcher có nguyên tắc.
+- Calls to **restricted methods**, such as JNI `System.loadLibrary` and FFM `Linker.downcallHandle`.
+- Java methods declared `native`.
+- **Module names** needing native access to aid principled launcher configuration.
 
-### 8.1. Cú pháp classpath
+### 8.1. Classpath syntax
 
-Ví dụ có JAR `app.jar`:
+Example with `app.jar`:
 
 ```bash
 jnativescan --class-path app.jar
 jnativescan --class-path app.jar --print-native-access
 ```
 
-`--print-native-access` in danh sách tên module hoặc `ALL-UNNAMED` khi các hành vi cần quyền nằm trong classpath. **Không giả định kết quả luôn có dữ liệu**: nếu không tìm thấy static reference hoặc native declarations, output có thể trống.
+`--print-native-access` prints the list of module names, or `ALL-UNNAMED` when operations requiring permission are on the classpath. **Do not assume the output is always non-empty**: if no static references or native declarations are found, output may be empty.
 
-### 8.2. Cú pháp module path
+### 8.2. Module path syntax
 
 ```bash
-# Giả định thư mục libs chứa modular JAR đã chuẩn bị.
+# Assumes the libs directory contains prepared modular JARs.
 jnativescan --module-path libs --add-modules com.acme.bridge
 
 jnativescan --module-path libs \
@@ -427,33 +427,33 @@ jnativescan --module-path libs \
     --print-native-access
 ```
 
-Khi muốn phân tích theo bản Java mục tiêu:
+To analyze targeting a specific Java version:
 
 ```bash
 jnativescan --class-path app.jar --release 27
 ```
 
-**Điều kiện:** phiên bản `--release` phải được công cụ `jnativescan` của **JDK đang dùng** hỗ trợ; **không yêu cầu `--release 27` trên JDK 24/25** nếu công cụ đó không hiểu release mới hơn. Dùng JDK cùng phiên bản đích để phân tích là lựa chọn ít rủi ro hơn.
+**Condition:** the `--release` version must be supported by the `jnativescan` tool of the **JDK being run**; **do not pass `--release 27` on JDK 24/25** if that tool does not recognize the newer release. Using the JDK matching your target version for analysis is the safer choice.
 
-### 8.3. Giới hạn của static scan
+### 8.3. Limitations of static scanning
 
-`jnativescan` là **đầu mối tốt nhưng không đủ để chứng minh an toàn hoàn toàn**:
+`jnativescan` is a **good lead, but insufficient to prove complete safety**:
 
-- Java code được sinh động, reflection, JNI code phía C/C++, JVMTI agent hoặc native access phát sinh có điều kiện có thể không có đường tham chiếu rõ ở bytecode scan.
-- Một JAR trên module path có thể phụ thuộc vào provider/native adapter được nạp động ở runtime; bản scan chỉ chính xác theo classpath/module path và roots được cung cấp.
-- Phải scan **cả thư viện bên thứ ba**, không chỉ `app.jar` do team trực tiếp viết.
-- JDK upgrade có thể bổ sung phương thức đánh dấu restricted hoặc đổi chức năng scanner; scan lại sau khi đổi phiên bản JDK.
+- Dynamically generated Java code, reflection, C/C++ JNI code, JVMTI agents, or conditionally triggered native access may leave no clear reference path in bytecode scans.
+- A JAR on the module path may depend on providers/native adapters loaded dynamically at runtime; the scan is only accurate for the provided classpath/module path and roots.
+- Scan **third-party libraries as well**, not just `app.jar` written by your team.
+- A JDK upgrade may add new methods marked restricted or change scanner behavior; re-scan after changing JDK versions.
 
-Vì vậy kết hợp **`jnativescan` + runtime smoke tests `deny` + JFR** chứ không lấy “scanner không thấy gì” làm bằng chứng rằng ứng dụng không có JNI.
+Therefore, combine **`jnativescan` + `deny` runtime smoke tests + JFR** rather than taking "scanner found nothing" as proof that the application uses no JNI.
 
-## 9. Quan sát native library bằng JFR
+## 9. Observing native libraries with JFR
 
-JFR có các sự kiện:
+JFR provides the events:
 
-- `jdk.NativeLibraryLoad`: theo dõi việc nạp native libraries.
-- `jdk.NativeLibraryUnload`: theo dõi việc giải phóng/unload các thư viện tương ứng khi có.
+- `jdk.NativeLibraryLoad`: tracks loading of native libraries.
+- `jdk.NativeLibraryUnload`: tracks unloading/release of corresponding libraries when it occurs.
 
-Ví dụ bật recording khi chạy ứng dụng:
+Example enabling a recording while running an application:
 
 ```bash
 java --enable-native-access=com.acme.bridge \
@@ -461,53 +461,53 @@ java --enable-native-access=com.acme.bridge \
      --module-path mods -m com.acme.bridge/com.acme.bridge.Main
 ```
 
-Hoặc dùng tiện ích `jfr` đi kèm JDK để xem sự kiện:
+Or use the `jfr` utility bundled with the JDK to inspect events:
 
 ```bash
 jfr print --events jdk.NativeLibraryLoad,jdk.NativeLibraryUnload native-access.jfr
 ```
 
-**Phân biệt rõ:** JFR event cho thấy **native library load/unload**, **không tương đương danh sách mọi lần gọi phương thức JNI hoặc mọi `FFM.downcallHandle`**. Một thư viện có thể đã được nạp trước khi recording bắt đầu; một native method có thể liên kết sau mà không tạo lần library load mới. Test vẫn cần các use cases quan trọng trong ứng dụng.
+**Distinguish clearly:** JFR events show **native library loads/unloads**, which is **not equivalent to a list of every JNI method call or every `FFM.downcallHandle`**. A library may have loaded before the recording began; a native method may bind later without causing a new library load. Tests must still cover key application use cases.
 
-JFR là công cụ hỗ trợ điều tra, không thay thế việc cấp quyền có chủ đích. **Không tự động cấp `ALL-UNNAMED` cho mọi module xuất hiện trong một JFR file**.
+JFR is an investigative tool, not a replacement for deliberate permission grants. **Do not automatically grant `ALL-UNNAMED` for every module appearing in a JFR file**.
 
-## 10. Quy trình nâng cấp hệ thống Java 21/22/23 lên Java 24+
+## 10. Workflow for upgrading Java 21/22/23 systems to Java 24+
 
-### Bước 1 — Xác định ai dùng native access
+### Step 1 — Identify who uses native access
 
-Kiểm tra các thành phần có JNI/FFM: database driver có native layer, thư viện nén, GPU, multimedia, binding C/C++, cryptography provider/HSM, performance profiler, framework có JNI optimized path. Không dựa vào tên thư viện: kiểm tra đúng **phiên bản artifact** đang triển khai.
+Check components with JNI/FFM: database drivers with native layers, compression libraries, GPU, multimedia, C/C++ bindings, cryptography providers/HSMs, performance profilers, frameworks with JNI-optimized paths. Do not rely on library names alone: check the **exact artifact version** deployed.
 
-Kiểm kê lần lượt:
+Inventory systematically:
 
 1. `System.loadLibrary`, `System.load`, `Runtime.loadLibrary`, `Runtime.load`.
-2. Các declaration `native`, kể cả trong dependency.
-3. Các restricted methods FFM trong `java.lang.foreign`.
-4. Native binaries nạp động theo cấu hình hoặc theo hệ điều hành.
-5. Khả năng nạp thư viện thông qua JNI Invocation API hoặc native process nhúng JVM (nếu ứng dụng thuộc mô hình này).
+2. `native` declarations, including inside dependencies.
+3. FFM restricted methods in `java.lang.foreign`.
+4. Native binaries loaded dynamically by configuration or OS.
+5. Potential library loads via the JNI Invocation API or a native process embedding the JVM (if the application follows that model).
 
-### Bước 2 — Chạy cảnh báo trên đúng JDK đích
+### Step 2 — Run with warnings on the exact target JDK
 
-Trong test/staging:
+In test/staging:
 
 ```bash
 java --illegal-native-access=warn -jar app.jar
 ```
 
-Chạy các đường sử dụng quan trọng (startup, requests, scheduled tasks, crypto providers, image processing, JDBC/TLS nếu có). Ghi nhận module xuất hiện trong warning; nếu log nêu cả method và module, **ưu tiên module** làm đơn vị quyền.
+Exercise critical paths (startup, requests, scheduled tasks, crypto providers, image processing, JDBC/TLS if applicable). Record modules appearing in warnings; if logs report both method and module, **treat the module as the permission unit**.
 
-**Không chỉ chạy `java -version`** để kết luận: lệnh đó không kích hoạt các nhánh native của ứng dụng.
+**Do not just run `java -version`** to draw conclusions: that command does not exercise the application's native branches.
 
-### Bước 3 — Static scan và đối chiếu theo module
+### Step 3 — Static scan and reconcile by module
 
 ```bash
 jnativescan --class-path app.jar --print-native-access
 ```
 
-Với ứng dụng JPMS, sử dụng `--module-path` và `--add-modules` thay vì `--class-path`. Khi các thư viện nằm trong classpath, kết quả `ALL-UNNAMED` chỉ thể hiện **phạm vi cần quyền hiện tại**; có thể di chuyển native adapter sang module path để thu hẹp quyền.
+For JPMS applications, use `--module-path` and `--add-modules` instead of `--class-path`. When libraries sit on the classpath, an `ALL-UNNAMED` result only reflects **the current required permission scope**; you can move native adapters onto the module path to narrow permissions.
 
-### Bước 4 — Cấp quyền tối thiểu và bật `deny`
+### Step 4 — Grant least privilege and enable `deny`
 
-Ví dụ nếu ứng dụng sử dụng hai named modules:
+For example, if the application uses two named modules:
 
 ```bash
 java --enable-native-access=com.acme.loader,com.acme.bridge \
@@ -515,123 +515,123 @@ java --enable-native-access=com.acme.loader,com.acme.bridge \
      --module-path mods -m com.acme.app/com.acme.app.Main
 ```
 
-Tên module chỉ là **ví dụ**: phải thay bằng tên thu được từ dependency graph/`jnativescan`. Nếu đường JNI binding nằm trong `com.acme.bridge`, grant chỉ cho `com.acme.app` thường **không đủ**. Quyền phải cấp cho **module thực hiện restricted operation**.
+Module names are **examples only**: replace them with names obtained from the dependency graph/`jnativescan`. If the JNI binding path lives in `com.acme.bridge`, granting only `com.acme.app` is usually **not enough**. Permission must be granted to **the module performing the restricted operation**.
 
-### Bước 5 — Kiểm thử chất lượng và an toàn
+### Step 5 — Quality and safety testing
 
-- JVM khởi động không có `IllegalCallerException` ngoài kỳ vọng.
-- Không phát sinh `UnsatisfiedLinkError` do sai kiến trúc/tên/path native library.
-- Native functions trả kết quả đúng, không crash, không memory corruption khi có lỗi input.
-- Tests có các nhánh load động, lazy initialization, optional plugins và các native methods hiếm được gọi.
-- Kiểm tra OS/architecture `Windows .dll / Linux .so / macOS .dylib` riêng biệt.
-- Với FFM: kiểm tra descriptor ABI, allocator scope/arena lifetime, thread confinement và xử lý native errors.
-- Với JNI: kiểm tra `JNI_OnLoad`, signature binding, ownership/lifetime của native buffers và thread attachment nếu code native chủ động gọi JVM.
-- Tập trung regressions khi thay JDK, provider hoặc dependency native; không coi việc thêm flag là đã loại hết rủi ro.
+- JVM starts up without unexpected `IllegalCallerException`.
+- No `UnsatisfiedLinkError` caused by wrong native library architecture/name/path.
+- Native functions return accurate results, with no crashes or memory corruption on invalid inputs.
+- Tests exercise dynamic load branches, lazy initialization, optional plugins, and rarely invoked native methods.
+- Test OS/architectures `Windows .dll / Linux .so / macOS .dylib` separately.
+- For FFM: verify ABI descriptors, allocator scope/arena lifetimes, thread confinement, and native error handling.
+- For JNI: verify `JNI_OnLoad`, signature binding, ownership/lifetimes of native buffers, and thread attachment if native code proactively calls into the JVM.
+- Focus on regressions when changing JDKs, providers, or native dependencies; do not assume adding a flag eliminates all risk.
 
-### Bước 6 — Ràng buộc trong deployment
+### Step 6 — Enforce in deployment
 
-Ghi native access grants trong tài liệu ứng dụng và pipeline; chỉ thêm grant sau code review. Bỏ cờ `--illegal-native-access=allow` nếu trước đó dùng để tạm tránh warnings. Tái chạy `deny` sau mỗi lần nâng major JDK/native dependency.
+Document native access grants in application documentation and pipelines; add grants only after code review. Remove `--illegal-native-access=allow` if previously used to temporarily suppress warnings. Re-run `deny` after every major JDK or native dependency upgrade.
 
-## 11. Bảng chẩn đoán thường gặp
+## 11. Common diagnostics table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Warning khi `System.loadLibrary` | Module gọi load chưa bật native access | Cấp đúng module qua `--enable-native-access` |
-| Warning khi gọi lần đầu phương thức `native` | **Module khai báo `native`** chưa có quyền | Cấp cho module khai báo method; không chỉ caller bên ngoài |
-| Warning FFM `Linker.downcallHandle` | Module gọi restricted FFM method chưa có quyền | Cấp đúng module thay vì bật `allow` toàn cục |
-| `IllegalCallerException` trong `deny` | Vi phạm chính sách native access | Xác định module; cấp quyền có chủ đích, hoặc loại bỏ native path |
-| `UnsatisfiedLinkError` dù đã grant | Thiếu native lib, sai `java.library.path`/ABI/kiến trúc, hoặc JNI symbol không khớp | Sửa binary/packaging/linkage; **không** tiếp tục thêm grants vô lý |
-| `ALL-UNNAMED` không giải quyết module X | X là **named module** trên module path | Cấp `--enable-native-access=X` |
-| `--enable-native-access=X` vẫn thiếu quyền | Cấp sai module, module chưa resolve hoặc có module khác thực hiện binding | Dùng `jnativescan`, xem warning và dependency graph |
-| Chỉ có một warning nhưng app dùng nhiều native calls | Warning giới hạn theo module và chỉ kích hoạt khi thao tác xảy ra | Dùng `deny`, static scan, JFR và test đường xử lý |
-| `jnativescan` không có kết quả nhưng app thực sự load native | Dynamic path, phản xạ, JVMTI/agent, thiếu JAR hoặc roots | Cập nhật scan scope và kiểm thử runtime |
-| JNI đã grant mà native call crash JVM | Memory bug/ABI mismatch trong native library | Debug native library; grant không chứng minh safe |
-| Có cảnh báo `sun.misc.Unsafe`, không phải JNI/FFM | Nhóm cảnh báo khác (JEP 498) | Di trú sang VarHandle/FFM phù hợp; không coi native-access flags là lời giải tổng quát |
+| Warning on `System.loadLibrary` | Module calling load has not enabled native access | Grant the exact module via `--enable-native-access` |
+| Warning on first call to a `native` method | **Module declaring `native`** lacks permission | Grant the module declaring the method; not just the external caller |
+| Warning on FFM `Linker.downcallHandle` | Module calling restricted FFM method lacks permission | Grant the exact module instead of enabling `allow` globally |
+| `IllegalCallerException` under `deny` | Native access policy violation | Identify the module; grant intentionally, or remove the native path |
+| `UnsatisfiedLinkError` despite grant | Missing native lib, wrong `java.library.path`/ABI/arch, or mismatched JNI symbol | Fix binary/packaging/linkage; **do not** blindly keep adding grants |
+| `ALL-UNNAMED` does not resolve module X | X is a **named module** on the module path | Grant `--enable-native-access=X` |
+| `--enable-native-access=X` still lacks permission | Wrong module granted, module unresolved, or another module performs the binding | Use `jnativescan`, inspect warnings, and check the dependency graph |
+| Only one warning seen, yet app makes many native calls | Warnings are capped per module and trigger only when operations execute | Use `deny`, static scans, JFR, and path-covering tests |
+| `jnativescan` has no output, yet app loads native libs | Dynamic paths, reflection, JVMTI/agents, missing JARs or roots | Expand scan scope and run runtime tests |
+| JNI granted, yet native call crashes JVM | Memory bug/ABI mismatch inside the native library | Debug native library; a grant does not prove safety |
+| `sun.misc.Unsafe` warning, not JNI/FFM | Different warning group (JEP 498) | Migrate to `VarHandle`/FFM as appropriate; native-access flags are not a universal fix |
 
-**Cần nhớ:** `--enable-native-access` và `--illegal-native-access` không giải quyết việc mở package JPMS bằng reflection. Nếu gặp `InaccessibleObjectException` do `--add-opens` hoặc exception liên quan quyền OS, hãy xử lý **đúng loại lỗi** thay vì áp dụng một bộ flags chung cho mọi sự cố.
+**Remember:** `--enable-native-access` and `--illegal-native-access` do not solve JPMS reflection package opening. If you encounter `InaccessibleObjectException` related to `--add-opens` or OS-permission exceptions, resolve **the right category of error** instead of applying one flag set to every issue.
 
-## 12. Câu hỏi luyện tập và đáp án gợi ý
+## 12. Practice questions and suggested answers
 
-### Bài 1 — Hai module JNI
+### Exercise 1 — Two JNI modules
 
-Module `com.acme.loader` gọi `System.loadLibrary`. Module `com.acme.bridge` khai báo `native int calculate()` và gọi lần đầu khi thực hiện giao dịch. Trong `deny`, cần quyền cho module nào?
+Module `com.acme.loader` calls `System.loadLibrary`. Module `com.acme.bridge` declares `native int calculate()` and is first called during a transaction. Under `deny`, which module needs permission?
 
-**Gợi ý:** **cả hai** nếu hai restricted operations thực sự xảy ra trong hai module khác nhau. Cấp quyền không tự lan theo dependency chain.
+**Hint:** **both** if the two restricted operations actually execute in two distinct modules. Grants do not propagate automatically along the dependency chain.
 
-### Bài 2 — Vì sao `warn` không đủ?
+### Exercise 2 — Why is `warn` not enough?
 
-Một module đã in warning lúc startup; sau đó gọi thêm 100 phương thức native. Vì sao không thể đếm 100 warning để đánh giá lượng native calls?
+A module printed a warning at startup; afterward it makes 100 more native method calls. Why can't you count 100 warnings to measure native call volume?
 
-**Gợi ý:** warning thường **tối đa một trên mỗi module**, không phải một trên mỗi call.
+**Hint:** warnings are typically **at most one per module**, not one per call.
 
-### Bài 3 — Kiểm tra FFM
+### Exercise 3 — FFM check
 
-Chạy `FfmNativeAccessProbe` với `warn`, `deny`, rồi `deny + ALL-UNNAMED`. Dự đoán `isNativeAccessEnabled()` và exception cho mỗi trường hợp.
+Run `FfmNativeAccessProbe` with `warn`, `deny`, then `deny + ALL-UNNAMED`. Predict `isNativeAccessEnabled()` and exceptions for each case.
 
-**Gợi ý:** false/cho phép + warning; false/`IllegalCallerException`; true/cho phép.
+**Hint:** false/allowed + warning; false/`IllegalCallerException`; true/allowed.
 
-### Bài 4 — Hai loại lỗi JNI
+### Exercise 4 — Two types of JNI errors
 
-Trong `JniLoadProbe`, vì sao sau khi thêm quyền native lại nhận `UnsatisfiedLinkError`?
+In `JniLoadProbe`, why does adding native permission result in `UnsatisfiedLinkError`?
 
-**Gợi ý:** quyền cho phép **thử load**; nó không bảo đảm thư viện tồn tại, có đúng kiến trúc hoặc ký hiệu JNI khớp.
+**Hint:** permission lets you **attempt the load**; it does not guarantee the library exists, matches the architecture, or has matching JNI symbols.
 
-### Bài 5 — Cấp quyền ít nhất
+### Exercise 5 — Least privilege
 
-Ứng dụng có 50 JAR trên classpath, nhưng chỉ `native-bridge.jar` cần FFM. So sánh `ALL-UNNAMED` với việc chuyển bridge sang module path, đặt tên automatic module và cấp riêng module ấy.
+An app has 50 JARs on the classpath, but only `native-bridge.jar` needs FFM. Compare `ALL-UNNAMED` with moving the bridge to the module path, setting an automatic module name, and granting only that module.
 
-**Gợi ý:** `ALL-UNNAMED` rộng hơn; module path cho phép grant cụ thể nếu đã kiểm tra dependency/module names.
+**Hint:** `ALL-UNNAMED` is broader; the module path allows a specific grant once dependencies/module names are verified.
 
-### Bài 6 — Lỗi chưa được phát hiện
+### Exercise 6 — Undetected path
 
-`jnativescan --print-native-access` in trống, nhưng một plugin được tải sau 5 phút lại gọi `System.loadLibrary`. Có mâu thuẫn không?
+`jnativescan --print-native-access` outputs nothing, yet a plugin loaded 5 minutes later calls `System.loadLibrary`. Is there a contradiction?
 
-**Gợi ý:** static scan có thể không bao phủ plugin/dynamic path. Cần bổ sung artifact đó vào scan và chạy kiểm thử `deny` thật sự kích hoạt plugin.
+**Hint:** static scans can miss plugins/dynamic paths. Include that artifact in the scan and run `deny` tests that actually trigger the plugin.
 
-### Bài 7 — Đúng phiên bản
+### Exercise 7 — Version accuracy
 
-Khẳng định “từ Java 24, mọi JNI call bị chặn mặc định” có đúng không? JDK 27 đã chuyển sang `deny` mặc định chưa?
+Is the claim "since Java 24, all JNI calls are blocked by default" true? Has JDK 27 switched to default `deny`?
 
-**Gợi ý:** **không**; từ Java 24 warnings được đồng nhất với FFM và `warn` còn là mặc định theo tài liệu JDK 27. `deny` được công bố cho một bản tương lai.
+**Hint:** **no**; since Java 24, warnings were unified with FFM and `warn` remains the default per JDK 27 documentation. `deny` has been announced for a future release.
 
-### Bài 8 — Đề xuất quy trình CI
+### Exercise 8 — Proposing a CI workflow
 
-Thiết kế checklist cho dịch vụ Java 25 chạy trên Linux và Windows, có JNI load tại startup và FFM downcall ở tính năng hiếm dùng. Nêu:
+Design a checklist for a Java 25 service running on Linux and Windows, with a JNI load at startup and an FFM downcall in a rarely used feature. Specify:
 
-- Công cụ static scan và runtime flags.
-- Cách cấp quyền từng module.
-- Hai kịch bản test phải kích hoạt.
-- Cách phân biệt lỗi permission, library load, ABI và memory safety.
-- Khi nào cần rà soát lại grants.
+- Static scanning tool and runtime flags.
+- Per-module granting approach.
+- Two test scenarios that must be triggered.
+- How to distinguish permission, library load, ABI, and memory safety errors.
+- When grants need to be re-audited.
 
-## 13. Checklist vận hành ngắn gọn
+## 13. Concise operational checklist
 
 ```text
-[ ] Dùng một JDK còn được hỗ trợ, xác minh java --version/vendor
-[ ] Kiểm kê JNI System/Runtime.load( Library), native declarations, FFM @Restricted
-[ ] Chạy jnativescan trên đúng JAR/module path và --release phù hợp
-[ ] Chạy ứng dụng với --illegal-native-access=warn và workload thực tế
-[ ] Phân biệt module thực hiện library load và module khai báo JNI native method
-[ ] Cấp --enable-native-access theo tên module; tránh ALL-UNNAMED nếu có thể
-[ ] Chạy lại --illegal-native-access=deny trong CI/staging
-[ ] Kiểm thử FFM binding/ABI và JNI native library path/architecture
-[ ] Phân biệt IllegalCallerException với UnsatisfiedLinkError
-[ ] Bật JFR phù hợp để quan sát NativeLibraryLoad/Unload khi cần
-[ ] Ghi nhận grants như quyết định tin cậy, rà soát với dependency upgrade
-[ ] Không phụ thuộc lâu dài vào --illegal-native-access=allow/warn
+[ ] Use a supported JDK, verify java --version/vendor
+[ ] Inventory JNI System/Runtime.load(Library), native declarations, FFM @Restricted
+[ ] Run jnativescan on the right JAR/module path and matching --release
+[ ] Run the app with --illegal-native-access=warn under realistic workloads
+[ ] Distinguish the module performing library load from the module declaring JNI native methods
+[ ] Grant --enable-native-access by module name; avoid ALL-UNNAMED if possible
+[ ] Re-run --illegal-native-access=deny in CI/staging
+[ ] Test FFM binding/ABI and JNI native library paths/architectures
+[ ] Distinguish IllegalCallerException from UnsatisfiedLinkError
+[ ] Enable JFR appropriately to observe NativeLibraryLoad/Unload when needed
+[ ] Record grants as trust decisions; review on dependency upgrades
+[ ] Do not rely long-term on --illegal-native-access=allow/warn
 ```
 
-## 14. Nguồn chính thức và đối chiếu JDK mới
+## 14. Official sources and newer JDK references
 
-- [OpenJDK — JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): thiết kế kiểm soát JNI/FFM từ Java 24, warning theo module, `--enable-native-access` và `--illegal-native-access`.
-- [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API được chuẩn hóa trong Java 22; các thao tác native nguy hiểm vẫn là `@Restricted`.
-- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): xác nhận JEP 472 áp dụng từ Java 24.
-- [Oracle JDK 24 — Restrictions on and Warnings from Accessing Native Code](https://docs.oracle.com/en/java/javase/24/migrate/migrating-jdk-8-later-jdk-releases.html): giải thích JNI load/binding, cơ chế cấp native access và lộ trình migration.
-- [Oracle JDK 27 — Migration Guide: Native Access](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): trạng thái hiện hành đến JDK 27, `warn` còn mặc định, `deny` sẽ thành mặc định tương lai.
-- [Oracle JDK 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): danh sách chính xác các FFM methods bị restricted.
-- [Oracle JDK 27 — `java` Launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): cú pháp `--enable-native-access` và `--illegal-native-access`.
-- [Oracle JDK 24 — `jnativescan`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jnativescan.html): cú pháp scan theo classpath/module path, target release, `--print-native-access`.
-- [Oracle JDK 27 — Java Native Interface Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/intro.html): các giới hạn integrity khi dùng JNI.
-- [Oracle JDK 27 — `Linker`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): downcall/upcall, ABI và cách mô tả function descriptor.
+- [OpenJDK — JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): design of JNI/FFM controls since Java 24, per-module warnings, `--enable-native-access`, and `--illegal-native-access`.
+- [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API standardized in Java 22; dangerous native operations remain `@Restricted`.
+- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): confirms JEP 472 applies from Java 24.
+- [Oracle JDK 24 — Restrictions on and Warnings from Accessing Native Code](https://docs.oracle.com/en/java/javase/24/migrate/migrating-jdk-8-later-jdk-releases.html): explains JNI load/binding, native access granting, and migration path.
+- [Oracle JDK 27 — Migration Guide: Native Access](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): status through JDK 27, `warn` still default, `deny` to become default in the future.
+- [Oracle JDK 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): exact list of restricted FFM methods.
+- [Oracle JDK 27 — `java` Launcher](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): syntax for `--enable-native-access` and `--illegal-native-access`.
+- [Oracle JDK 24 — `jnativescan`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jnativescan.html): classpath/module path scanning syntax, target release, `--print-native-access`.
+- [Oracle JDK 27 — Java Native Interface Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/jni/intro.html): integrity limitations when using JNI.
+- [Oracle JDK 27 — `Linker`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): downcalls/upcalls, ABI, and describing function descriptors.
 
-**Tổng kết:** Java 24 **JEP 472** không loại bỏ JNI hoặc FFM. Nó đưa **JNI loading/binding** vào cùng chính sách **native-access permission** và **cảnh báo** vốn dành cho restricted FFM operations. **`--enable-native-access` cấp quyền theo module**, `--illegal-native-access` quyết định cho qua/cảnh báo/chặn nếu chưa có quyền. Trên **JDK 24–27**, `warn` vẫn mặc định, nhưng nên **test `deny` ngay từ bây giờ**, xác định đúng module qua **`jnativescan` và runtime logs**, cấp ít đặc quyền và kiểm thử native library/ABI riêng để chuẩn bị cho JDK tương lai.
+**Summary:** Java 24 **JEP 472** does not remove JNI or FFM. It places **JNI loading/binding** under the same **native-access permission** and **warning** policy already used for restricted FFM operations. **`--enable-native-access` grants permission per module**, while `--illegal-native-access` determines whether ungranted operations proceed, warn, or are blocked. On **JDK 24–27**, `warn` remains the default, but you should **test `deny` now**, identify the right modules via **`jnativescan` and runtime logs**, grant least privilege, and separately verify native libraries/ABIs to prepare for future JDKs.

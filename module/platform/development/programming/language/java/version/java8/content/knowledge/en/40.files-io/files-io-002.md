@@ -1,28 +1,28 @@
-# Files.lines với Charset — đọc tệp văn bản theo dòng an toàn trong Java 8+
+# Files.lines with Charset — Safe Line-by-Line Text File Reading in Java 8+
 
-`Files.lines(Path, Charset)` là phương thức hiện hành trong `java.nio.file.Files`, có từ Java 8, dùng để **đọc từng dòng của tệp qua `Stream<String>`** với quy tắc giải mã byte thành ký tự được chỉ định rõ. Nó đặc biệt hữu ích khi xử lý log, dữ liệu text, tập cấu hình đơn giản hoặc thống kê trên tệp mà không cần giữ mọi dòng trong một `List` ngay từ đầu.
+`Files.lines(Path, Charset)` is a current method in `java.nio.file.Files`, introduced in Java 8, used to **read a file line by line via `Stream<String>`** with an explicitly specified rule for decoding bytes into characters. It is especially useful when processing logs, text data, simple configuration files, or file statistics without holding every line in a `List` upfront.
 
-Tuy nhiên, dùng đúng API này còn đòi hỏi hiểu **charset**, **đọc lười**, **đóng file handle**, **quy tắc kết thúc dòng**, **ngoại lệ xảy ra khi mở khác ngoại lệ xảy ra khi duyệt**, và **thứ tự/hiệu năng khi dùng parallel stream**. Một ví dụ đọc được trên máy cá nhân nhưng dựa vào mã hóa ngẫu nhiên, bỏ `close()` hoặc dùng terminal operation sai có thể gặp lỗi chỉ khi triển khai lên production.
+However, using this API correctly also requires understanding **charset**, **lazy reading**, **closing file handles**, **line-termination rules**, **the difference between exceptions when opening versus iterating**, and **ordering/performance when using parallel streams**. An example that reads fine on a personal machine by relying on an arbitrary encoding, omitting `close()`, or misusing terminal operations may fail only when deployed to production.
 
-Bài học chỉ sử dụng những kiến thức **vẫn được hỗ trợ hiện nay**. Phần cốt lõi tương thích Java 8; các API được bổ sung sau này sẽ ghi rõ phiên bản. Chương trình độc lập cuối bài đã được biên dịch và chạy trên JDK 17 với ví dụ UTF-8, Latin-1, CRLF/LF/CR, BOM, lỗi charset và kiểm tra giải phóng tài nguyên bằng `try-with-resources`.
+This lesson uses only knowledge that **remains supported today**. The core material is Java 8 compatible; APIs added later are marked with their version. The standalone program at the end was compiled and run on JDK 17 with examples covering UTF-8, Latin-1, CRLF/LF/CR, BOM, charset errors, and resource cleanup checks via `try-with-resources`.
 
-## 1. Hợp đồng phương thức
+## 1. Method Contract
 
-Chữ ký:
+Signature:
 
 ~~~java
 public static Stream<String> lines(Path path, Charset cs)
         throws IOException
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `Path path`: đường dẫn tới tệp được mở; thường tạo bằng `Paths.get(...)` trong Java 8. Đây là vị trí tệp, không phải dữ liệu tệp đã được nạp sẵn.
-- `Charset cs`: cách giải mã **bytes trên đĩa thành ký tự Unicode**. Phổ biến là `StandardCharsets.UTF_8`. Nó **không** phải bộ lọc chữ hay định dạng ngày/đơn vị của nội dung.
-- `Stream<String>`: các phần tử là **nội dung từng dòng**; những dấu xuống dòng được nhận biết sẽ không xuất hiện trong chuỗi kết quả.
-- `IOException`: có thể xảy ra khi **mở** tệp; các lỗi đọc/giải mã/đóng **sau khi stream đã trả về** thường được bọc trong `UncheckedIOException`.
+- `Path path`: path to the file to open; typically created with `Paths.get(...)` in Java 8. This is the file location, not preloaded file data.
+- `Charset cs`: how **bytes on disk are decoded into Unicode characters**. Commonly `StandardCharsets.UTF_8`. It is **not** a character filter or a date/unit formatter for the content.
+- `Stream<String>`: elements are **the contents of each line**; recognized line terminators do not appear in the resulting strings.
+- `IOException`: can occur when **opening** the file; errors during reading/decoding/closing **after the stream has been returned** are typically wrapped in `UncheckedIOException`.
 
-Các import cơ bản:
+Basic imports:
 
 ~~~java
 import java.io.IOException;
@@ -33,7 +33,7 @@ import java.nio.file.Paths;
 import java.util.stream.Stream;
 ~~~
 
-Mẫu sử dụng tối thiểu:
+Minimal usage pattern:
 
 ~~~java
 Path path = Paths.get("data", "employees.txt");
@@ -45,19 +45,19 @@ try (Stream<String> lines =
 }
 ~~~
 
-Ví dụ trên chỉ chạy khi có tệp tương ứng. Nó cũng **có chủ đích lọc dòng trống và trim**; không phải mọi file đều nên xử lý như vậy. Nếu khoảng trắng ở đầu dòng có ý nghĩa, phải giữ chúng.
+The example above only runs if the corresponding file exists. It also **intentionally filters blank lines and trims**; not every file should be processed that way. If leading whitespace is meaningful, preserve it.
 
-**Quan trọng nhất:** `Stream` từ `Files.lines` tham chiếu đến **file đang mở**. Phải đóng stream khi xong, ưu tiên `try-with-resources`. Việc gọi `count()` hoặc `collect(...)` không thay thế nghĩa vụ đóng; ngay cả `findFirst()` hoặc `limit(n)` dừng sớm vẫn cần đóng file.
+**Most important:** the `Stream` from `Files.lines` holds a reference to an **open file**. You must close the stream when finished, preferring `try-with-resources`. Calling `count()` or `collect(...)` does not replace the obligation to close; even `findFirst()` or `limit(n)` stopping early still requires closing the file.
 
-## 2. Tại sao cần `Charset` tường minh?
+## 2. Why Is an Explicit `Charset` Necessary?
 
-Một tệp chỉ chứa byte. Muốn nhận chuỗi `"Tiếng Việt"` chính xác, chương trình phải biết những byte đó được tạo ra theo mã hóa nào. Nếu đọc sai:
+A file contains only bytes. To obtain the string `"Tiếng Việt"` accurately, the program must know which encoding produced those bytes. If read with the wrong charset:
 
-1. Các byte không hợp lệ theo charset đã chọn có thể gây `MalformedInputException`/`UncheckedIOException`.
-2. Một số dãy byte vẫn hợp lệ theo charset khác nhưng cho **ký tự sai**, thường gọi là *mojibake*; không phải lúc nào có exception.
-3. Dữ liệu có dấu, dấu phân cách hoặc chữ Unicode có thể hỏng, gây sai bộ lọc/so sánh hoặc lỗi logic ở bước tiếp theo.
+1. Bytes invalid under the chosen charset can cause `MalformedInputException`/`UncheckedIOException`.
+2. Some byte sequences remain valid under another charset but produce **wrong characters**, often called *mojibake*; an exception is not always thrown.
+3. Accented text, delimiters, or Unicode characters can break, causing filter/comparison bugs or logic errors downstream.
 
-### 2.1. UTF-8 mặc định của riêng `Files.lines`
+### 2.1. `Files.lines`'s Own Default UTF-8
 
 ~~~java
 try (Stream<String> lines =
@@ -66,18 +66,18 @@ try (Stream<String> lines =
 }
 ~~~
 
-`StandardCharsets.UTF_8` là hằng số chuẩn có từ Java 7, luôn hiện diện trên các JDK. Với dữ liệu ứng dụng có quyền kiểm soát, UTF-8 thường là hợp đồng lưu trữ nên ưu tiên.
+`StandardCharsets.UTF_8` is a standard constant since Java 7, always present on JDKs. For application data you control, UTF-8 is generally the preferred storage contract.
 
-Điểm cần nhớ: **`Files.lines(Path)` không có tham số `Charset` vẫn dùng UTF-8** theo chính tài liệu Java:
+Key point to remember: **`Files.lines(Path)` without a `Charset` parameter still uses UTF-8** per Java's own documentation:
 
 ~~~java
 Files.lines(path);
-// Tương đương Files.lines(path, StandardCharsets.UTF_8).
+// Equivalent to Files.lines(path, StandardCharsets.UTF_8).
 ~~~
 
-Không được khẳng định `Files.lines(path)` dùng `Charset.defaultCharset()` hoặc phụ thuộc mã hóa console. Tuy nhiên, vẫn nên truyền UTF-8 tường minh trong code mẫu khi muốn nhấn mạnh hợp đồng giữa bên ghi và bên đọc.
+Do not claim that `Files.lines(path)` uses `Charset.defaultCharset()` or depends on the console encoding. Still, passing UTF-8 explicitly in code is good practice when you want to emphasize the contract between writer and reader.
 
-### 2.2. Đọc tệp Latin-1 phải dùng đúng Latin-1
+### 2.2. Reading Latin-1 Files Must Use Latin-1
 
 ~~~java
 Path file = Paths.get("data", "legacy-latin1.txt");
@@ -88,24 +88,24 @@ try (Stream<String> lines =
 }
 ~~~
 
-Với `"café"` lưu dưới dạng Latin-1, byte cuối `0xE9` biểu diễn `é`. Byte `0xE9` đơn lẻ **không phải chuỗi UTF-8 hợp lệ**. Khi ép đọc như UTF-8, một terminal operation có thể ném `UncheckedIOException` với cause `MalformedInputException`.
+With `"café"` stored as Latin-1, the final byte `0xE9` represents `é`. A lone byte `0xE9` **is not a valid UTF-8 sequence**. When forced to read as UTF-8, a terminal operation can throw `UncheckedIOException` with cause `MalformedInputException`.
 
-**Không chọn ISO-8859-1 để “cứ có byte là đọc được”:** Latin-1 không biểu diễn đầy đủ chữ tiếng Việt; với nhiều dãy byte, đọc sai vẫn không báo lỗi, khiến dữ liệu âm thầm bị biến dạng.
+**Do not choose ISO-8859-1 just because "any byte can be read":** Latin-1 cannot represent full Vietnamese characters; for many byte sequences, reading with the wrong charset fails silently and corrupts the data.
 
-### 2.3. Những charset có sẵn
+### 2.3. Built-in Standard Charsets
 
-| Hằng số | Ý nghĩa | Tình huống |
+| Constant | Meaning | Scenario |
 | --- | --- | --- |
-| `StandardCharsets.UTF_8` | Unicode UTF-8 | Dữ liệu text đa ngôn ngữ hiện đại |
-| `StandardCharsets.US_ASCII` | ASCII 7-bit | Nguồn chắc chắn chỉ có ASCII |
-| `StandardCharsets.ISO_8859_1` | ISO Latin-1 | Nguồn legacy được xác nhận dùng Latin-1 |
-| `StandardCharsets.UTF_16` | UTF-16 có quy tắc BOM và thứ tự byte | File có hợp đồng UTF-16 |
-| `StandardCharsets.UTF_16LE` | UTF-16 little-endian | Nguồn quy định byte order LE |
-| `StandardCharsets.UTF_16BE` | UTF-16 big-endian | Nguồn quy định byte order BE |
+| `StandardCharsets.UTF_8` | Unicode UTF-8 | Modern multilingual text data |
+| `StandardCharsets.US_ASCII` | 7-bit ASCII | Source guaranteed to contain only ASCII |
+| `StandardCharsets.ISO_8859_1` | ISO Latin-1 | Legacy source confirmed to use Latin-1 |
+| `StandardCharsets.UTF_16` | UTF-16 with BOM and byte-order rules | Files with a UTF-16 contract |
+| `StandardCharsets.UTF_16LE` | UTF-16 little-endian | Source specifying LE byte order |
+| `StandardCharsets.UTF_16BE` | UTF-16 big-endian | Source specifying BE byte order |
 
-Nếu một hệ thống đối tác dùng một encoding tùy chọn như `windows-1252`, có thể dùng `Charset.forName("windows-1252")` khi runtime hỗ trợ; các charset không thuộc nhóm bắt buộc cần kiểm tra khả dụng. **Không đoán charset theo tên file `.txt`, locale máy chủ hoặc nội dung hiển thị trên console**.
+If a partner system uses an optional encoding like `windows-1252`, you can use `Charset.forName("windows-1252")` when supported by the runtime; charsets outside the required set should be checked for availability. **Do not guess the charset from the `.txt` filename, server locale, or what appears in a console**.
 
-### 2.4. Mã hóa khi ghi và giải mã khi đọc phải tương thích
+### 2.4. Write Encoding and Read Decoding Must Match
 
 ~~~java
 String value = "Táo, nho, cam\n";
@@ -119,11 +119,11 @@ try (Stream<String> lines =
 }
 ~~~
 
-Đoạn mã tạo tệp theo UTF-8 rồi đọc lại đúng charset, nhưng dòng cuối được trả về **không còn dấu `\n`**. `Files.lines` thích hợp đọc *dòng*, không dành để tái lập nguyên vẹn các byte hoặc kiểu xuống dòng ban đầu.
+The snippet creates a file in UTF-8 and reads it back with the matching charset, yet the returned line **no longer has the `\n`**. `Files.lines` is suited for reading *lines*, not for reconstructing exact original bytes or line-ending styles.
 
-## 3. Đọc lười (lazy) khác đọc toàn bộ tệp
+## 3. Lazy Reading vs. Reading the Entire File
 
-`Files.lines(path, cs)` **không** dựng trước một `List<String>` gồm mọi dòng. Nó trả stream và populates nội dung **khi stream được tiêu thụ**.
+`Files.lines(path, cs)` does **not** build a `List<String>` containing every line upfront. It returns a stream and populates content **as the stream is consumed**.
 
 ~~~java
 try (Stream<String> lines =
@@ -136,11 +136,11 @@ try (Stream<String> lines =
 }
 ~~~
 
-`map` và `filter` là intermediate operations; `count()` là terminal operation kích hoạt quá trình duyệt. Cách này có thể xử lý tệp rất nhiều dòng mà không giữ mọi dòng trong RAM.
+`map` and `filter` are intermediate operations; `count()` is the terminal operation that triggers traversal. This approach can process files with huge numbers of lines without holding every line in RAM.
 
-Nhưng **lazy không đồng nghĩa luôn dùng bộ nhớ O(1)**. Có một dòng cực dài vẫn cần bộ nhớ cho String tương ứng. Các operation như `sorted`, `distinct`, `groupingBy` hoặc `collect(Collectors.toList())` có thể cần giữ rất nhiều dữ liệu. Khi mục đích chỉ là đếm hoặc tìm một phần tử, ưu tiên terminal thích hợp thay vì gom tất cả dòng.
+However, **lazy does not automatically mean O(1) memory usage**. A single extremely long line still requires memory for its `String`. Operations like `sorted`, `distinct`, `groupingBy`, or `collect(Collectors.toList())` may need to buffer a lot of data. When the goal is only counting or finding one element, prefer an appropriate terminal operation instead of collecting all lines.
 
-Ví dụ tìm dòng đầu tiên có tiền tố:
+Example finding the first line with a prefix:
 
 ~~~java
 try (Stream<String> lines =
@@ -151,43 +151,43 @@ try (Stream<String> lines =
 }
 ~~~
 
-`Optional<String>` cho biết có tìm thấy không; không nên thay ngay bằng `""` nếu chuỗi rỗng cũng là dữ liệu hợp lệ. Đoạn này yêu cầu thêm `import java.util.Optional;`.
+`Optional<String>` indicates whether a match was found; do not immediately replace it with `""` if an empty string is also valid data. This snippet requires adding `import java.util.Optional;`.
 
-### Stream chỉ có thể được tiêu thụ một lần
+### A Stream Can Only Be Consumed Once
 
 ~~~java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     long count = lines.count();
-    // Không gọi lines.findFirst() ở đây: stream đã qua terminal.
+    // Do not call lines.findFirst() here: stream already consumed.
 }
 ~~~
 
-Nếu cần hai phép phân tích độc lập, có thể **mở lại tệp** bằng lần gọi `Files.lines` mới, hoặc thu gọn thành **một pass** với accumulator/collector phù hợp. Không sửa file ở giữa rồi kỳ vọng hai lần đọc nhìn thấy một snapshot cố định.
+If two independent analyses are needed, you can **reopen the file** with a new `Files.lines` call, or combine them into **one pass** using a suitable accumulator/collector. Do not modify the file in between and expect two reads to see a fixed snapshot.
 
-### Dừng sớm không bỏ qua yêu cầu đóng file
+### Early Termination Does Not Waive Closing the File
 
-`findFirst()`, `anyMatch(...)`, `limit(...)` có thể short-circuit để xử lý ít phần tử hơn. Nhưng pipeline có thể đọc trước/buffer một phần và `try-with-resources` vẫn cần bảo đảm close. Không dùng `Files.lines(...).findFirst()` rời rạc ở nơi có khả năng chạy thường xuyên, vì stream cần được đóng cả khi chỉ đọc một dòng.
+`findFirst()`, `anyMatch(...)`, and `limit(...)` can short-circuit to process fewer elements. However, the pipeline may read ahead/buffer part of the file, and `try-with-resources` is still needed to guarantee closing. Do not leave `Files.lines(...).findFirst()` unclosed in frequently executed paths, because the stream must be closed even if only one line is read.
 
-## 4. Quy tắc tách dòng `CRLF`, `LF` và `CR`
+## 4. Line-Splitting Rules for `CRLF`, `LF`, and `CR`
 
-Theo tài liệu, `Files.lines` nhận các dòng theo cùng bộ dấu kết thúc như `Files.readAllLines`:
+According to the documentation, `Files.lines` recognizes lines using the same set of terminators as `Files.readAllLines`:
 
-| Dấu kết thúc | Chuỗi escape Java | Ký tự Unicode |
+| Terminator | Java escape sequence | Unicode character |
 | --- | --- | --- |
 | LF | `\n` | `U+000A` |
-| CRLF | `\r\n` | `U+000D` rồi `U+000A` |
+| CRLF | `\r\n` | `U+000D` followed by `U+000A` |
 | CR | `\r` | `U+000D` |
 
-Hai byte `\r\n` là **một terminator**, không chia ra thành hai dòng trống. Chuỗi trả về **không giữ** terminator.
+The two bytes `\r\n` form **a single terminator**, not split into two blank lines. Returned strings **do not retain** the terminator.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "  táo  \r\ncam\n\nnho\r";
 Files.write(path, text.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Dữ liệu sẽ được đọc thành bốn dòng:
+The data will be read as four lines:
 
 ~~~text
 [0] "  táo  "
@@ -196,15 +196,15 @@ Dữ liệu sẽ được đọc thành bốn dòng:
 [3] "nho"
 ~~~
 
-Có dòng rỗng **thật sự** giữa `cam` và `nho` vì xuất hiện `\n\n`. Tệp kết thúc bằng terminator không có thêm một dòng rỗng ảo. Một dòng cuối không có terminator vẫn được trả về.
+There is a **real** blank line between `cam` and `nho` because `\n\n` appears. A file ending with a terminator does not get an extra phantom blank line. A final line without a terminator is still returned.
 
-Đừng tùy tiện `trim` hoặc `filter` nếu indent, dòng rỗng hay khoảng trắng là dữ liệu có ý nghĩa. Và không được giả định các ký tự Unicode khác như `U+2028` hiện đều được `Files.lines` nhận diện như line terminator; tài liệu chỉ bảo đảm những trường hợp đã nêu, cho phép các phiên bản tương lai hỗ trợ thêm.
+Do not arbitrarily `trim` or `filter` if indentation, blank lines, or whitespace are meaningful data. And do not assume other Unicode characters such as `U+2028` are all currently recognized as line terminators by `Files.lines`; the documentation only guarantees the listed cases, leaving room for future versions to support more.
 
-**Lưu ý về định dạng:** đối với CSV có trường được trích dẫn chứa newline, JSON nhiều dòng hay định dạng record có escaping phức tạp, **dòng vật lý không phải lúc nào là một record**. `Files.lines` chỉ cung cấp luồng dòng; phần parse theo định dạng phải dùng parser có hợp đồng riêng.
+**Format note:** for CSV with quoted fields containing newlines, multiline JSON, or formats with complex escaping, **a physical line is not always one logical record**. `Files.lines` only supplies a stream of lines; format parsing must use a parser with its own contract.
 
-## 5. Đóng tài nguyên bằng `try-with-resources`
+## 5. Closing Resources with `try-with-resources`
 
-API được Javadoc nhấn mạnh **phải dùng trong try-with-resources hoặc cấu trúc tương đương** để tệp được đóng kịp thời.
+The Javadoc emphasizes that the API **should be used inside try-with-resources or an equivalent construct** so the file is closed promptly.
 
 ~~~java
 Path file = Paths.get("data", "records.log");
@@ -217,17 +217,17 @@ try (Stream<String> lines =
 }
 ~~~
 
-Sự cần thiết:
+Why this is necessary:
 
-- `Files.lines` trả về stream có tham chiếu tới tệp đang mở.
-- Kết thúc terminal operation **không** là hợp đồng tự gọi `close()`.
-- Thoát sớm, exception, hoặc lỗi giải mã đều phải đi qua cơ chế cleanup.
-- Trong try-with-resources, `close()` được gọi khi rời block; nếu lỗi xuất hiện lúc close, nó có thể được biểu diễn qua `UncheckedIOException`.
+- `Files.lines` returns a stream holding a reference to an open file.
+- Finishing a terminal operation is **not** a contract to call `close()` automatically.
+- Early exit, exceptions, or decoding errors must all go through cleanup.
+- In try-with-resources, `close()` is invoked upon leaving the block; if an error occurs during close, it may be represented via `UncheckedIOException`.
 
-**Đừng lưu trữ hoặc trả một stream đang mở ra ngoài scope của try:**
+**Do not store or return an open stream outside the try scope:**
 
 ~~~java
-// SAI: stream được trả ra sau khi block đã đóng.
+// WRONG: stream is returned after the block has closed it.
 Stream<String> loadClosed(Path file) throws IOException {
     try (Stream<String> lines =
             Files.lines(file, StandardCharsets.UTF_8)) {
@@ -236,9 +236,9 @@ Stream<String> loadClosed(Path file) throws IOException {
 }
 ~~~
 
-Nếu cần trả dữ liệu cho caller, hoặc xử lý bên trong hàm, hoặc trả một container độc lập đã thu thập (khi kích thước phù hợp), hoặc thiết kế rõ ràng rằng caller sở hữu trách nhiệm close. Một API trả `Stream` gắn file handle đòi hỏi hợp đồng tài nguyên rõ; đơn giản nhất là xử lý và đóng ngay trong cùng method.
+If you need to return data to the caller, either process it inside the function, return an independent collected container (when size permits), or explicitly design the API so the caller owns closing responsibility. An API returning a `Stream` backed by a file handle requires a clear resource contract; the simplest pattern is to process and close within the same method.
 
-### Một method có thể tái sử dụng mà vẫn đóng đúng
+### A Reusable Method That Still Closes Properly
 
 ~~~java
 static long countMatchingLines(Path file, String token) throws IOException {
@@ -249,51 +249,51 @@ static long countMatchingLines(Path file, String token) throws IOException {
 }
 ~~~
 
-Đây là snippet method cần import `java.nio.file.*`, `java.nio.charset.StandardCharsets`, `java.util.stream.Stream` và `java.io.IOException`. Method có thể ném `IOException` khi mở, và lỗi trong lúc đọc có thể là `UncheckedIOException`. Không chỉ thêm `throws IOException` rồi tin mọi lỗi đều được compile-time checking.
+This method snippet requires importing `java.nio.file.*`, `java.nio.charset.StandardCharsets`, `java.util.stream.Stream`, and `java.io.IOException`. The method can throw `IOException` on open, and errors while reading can be `UncheckedIOException`. Do not just add `throws IOException` and believe every error has compile-time checking.
 
-## 6. Phân biệt lỗi mở tệp và lỗi khi tiêu thụ stream
+## 6. Distinguishing File-Open Errors from Stream-Consumption Errors
 
-Một trong những sai lầm phổ biến nhất là bắt mỗi `IOException` quanh `Files.lines` rồi nghĩ đã xử lý mọi lỗi.
+One of the most common mistakes is catching only `IOException` around `Files.lines` and thinking every error is handled.
 
-**Khi mở**: `Files.lines(path, cs)` có thể ném `IOException` (ví dụ `NoSuchFileException`, `AccessDeniedException` tùy môi trường) trước khi trả stream. Không phải cứ tên tệp sai là luôn nhận đúng subclass giống nhau trên mọi filesystem provider.
+**When opening**: `Files.lines(path, cs)` can throw `IOException` (such as `NoSuchFileException`, `AccessDeniedException` depending on the environment) before returning the stream. An invalid filename does not always produce the exact same subclass across every filesystem provider.
 
-**Sau khi đã trả stream**: I/O failure khi đọc, byte sai mã hóa hoặc lỗi đóng file được bọc trong `UncheckedIOException`, thường phát sinh ở terminal operation kích hoạt đọc hoặc trong quá trình đóng.
+**After the stream is returned**: I/O failures while reading, malformed bytes, or file-close errors are wrapped in `UncheckedIOException`, typically arising at the terminal operation that triggers reading or during closing.
 
 ~~~java
 try (Stream<String> lines =
         Files.lines(path, StandardCharsets.UTF_8)) {
     lines.forEach(System.out::println);
 } catch (IOException openError) {
-    // Lỗi ở pha mở tệp, kiểm tra path/quyền và error policy.
+    // Error in the file-open phase; check path/permissions and error policy.
 } catch (UncheckedIOException streamIoError) {
-    // Lỗi đọc/giải mã/đóng khi stream đã mở.
+    // Error reading/decoding/closing once the stream was open.
     IOException cause = streamIoError.getCause();
-    // Ghi nhận cause và áp dụng chính sách lỗi của ứng dụng.
+    // Record cause and apply the application's error policy.
 }
 ~~~
 
-Ví dụ cần `import java.io.UncheckedIOException;`. Dùng `IOException` và `UncheckedIOException` ở hai nhánh riêng giúp phân biệt nguồn lỗi khi telemetry và retry.
+The example requires `import java.io.UncheckedIOException;`. Handling `IOException` and `UncheckedIOException` in separate branches helps distinguish error sources for telemetry and retries.
 
-**Không tự nuốt `UncheckedIOException` và trả 0 hoặc danh sách rỗng** nếu chưa có chính sách domain. Chẳng hạn, đọc 100 dòng rồi bị lỗi byte ở dòng 101, trả kết quả một phần như thể file hoàn chỉnh có thể dẫn tới số liệu báo cáo sai. Nếu dữ liệu phải chính xác, trả lỗi toàn bộ tác vụ hoặc đánh dấu kết quả partial rõ ràng.
+**Do not silently swallow `UncheckedIOException` and return 0 or an empty list** without a domain policy. For instance, reading 100 lines and hitting a byte error on line 101, then returning partial results as if the file were complete can lead to incorrect reports. If data accuracy is mandatory, fail the whole task or mark partial results explicitly.
 
-### Có thể lỗi giải mã chỉ xuất hiện khi terminal operation chạy
+### Decoding Errors May Surface Only When the Terminal Operation Runs
 
 ~~~java
 try (Stream<String> lines =
         Files.lines(badFile, StandardCharsets.UTF_8)) {
-    long count = lines.count(); // Có thể ném UncheckedIOException ở đây.
+    long count = lines.count(); // May throw UncheckedIOException here.
 }
 ~~~
 
-`Files.lines` tạo stream trước; các lỗi hậu mở tệp được phát hiện trong lúc tiêu thụ. Trên JDK đang chạy, một tệp chứa byte UTF-8 không hợp lệ `0xC3 0x28` gây `MalformedInputException` làm cause của `UncheckedIOException` khi duyệt.
+`Files.lines` creates the stream first; post-open errors are detected during consumption. On the current JDK, a file containing invalid UTF-8 bytes `0xC3 0x28` produces `MalformedInputException` as the cause of `UncheckedIOException` when traversed.
 
-Không phụ thuộc vào text chính xác của thông điệp lỗi (như “Input length = 1”) cho business logic; nó có thể khác giữa JVM/provider. Thay vào đó xác định lớp lỗi, cause và hành động recover/logging thích hợp.
+Do not depend on the exact error message text (such as "Input length = 1") in business logic; it may vary across JVMs/providers. Instead inspect the exception class, cause, and take appropriate recovery/logging actions.
 
-## 7. BOM: không tự coi là một phần đã được xử lý
+## 7. BOM: Do Not Assume It Is Already Handled
 
-**Byte Order Mark (BOM)** là một dấu có thể nằm ở đầu tệp Unicode. Với UTF-8, dãy byte BOM thường là `EF BB BF`. Nếu bạn xử lý một nguồn có BOM, cần **định nghĩa policy**: từ chối, loại bỏ ở đầu tệp, hoặc giữ nguyên như một ký tự dữ liệu.
+**Byte Order Mark (BOM)** is a marker that can appear at the start of a Unicode file. For UTF-8, the BOM byte sequence is typically `EF BB BF`. If you process a source that has a BOM, you must **define a policy**: reject it, strip it at the start of the file, or keep it as a data character.
 
-Trong kiểm thử thực tế của chương trình cuối bài trên JDK 17, `Files.lines(path, StandardCharsets.UTF_8)` đọc tệp có UTF-8 BOM và **ký tự đầu tiên của dòng đầu là `\uFEFF`**. Không được lặng lẽ giả định mọi reader và mọi charset sẽ tự loại BOM giống nhau.
+In actual tests of the program at the end of this lesson on JDK 17, `Files.lines(path, StandardCharsets.UTF_8)` reads a file with a UTF-8 BOM and **the first character of the first line is `\uFEFF`**. Do not quietly assume every reader and every charset strips BOMs identically.
 
 ~~~java
 String firstLine;
@@ -305,20 +305,20 @@ boolean hasBom = !firstLine.isEmpty()
         && firstLine.charAt(0) == '\uFEFF';
 ~~~
 
-Đoạn này **chỉ phát hiện** dấu tại ký tự đầu dòng đầu; nếu muốn bỏ BOM thì **chỉ** bỏ khi nó đúng là dấu đầu của nguồn theo policy, không xóa mọi `U+FEFF` trong file. Với một pipeline stream song song, đừng dùng một `AtomicBoolean` side effect trong `map` để “đoán dòng đầu tiên” theo thứ tự callback: callback có thể chạy ngoài encounter order.
+This snippet **only detects** the marker at the first character of the first line; if you want to strip the BOM, **only** remove it when it is at the very beginning of the source per policy—do not remove every `U+FEFF` throughout the file. With a parallel stream pipeline, do not use an `AtomicBoolean` side effect inside `map` to "guess the first line" by callback order: callbacks can run out of encounter order.
 
-Với `UTF_16`, semantics của BOM và byte order thuộc hợp đồng charset khác UTF-8. Nếu nguồn là UTF-16LE/BE, chọn decoder theo dữ liệu, kiểm thử sample thật và không coi việc chỉ đổi hằng số UTF-8 thành UTF-16 là một cơ chế nhận diện charset tự động.
+With `UTF_16`, BOM semantics and byte order belong to a different charset contract than UTF-8. If the source is UTF-16LE/BE, pick the decoder according to the data, test with real samples, and do not treat merely changing the constant from UTF-8 to UTF-16 as automatic charset detection.
 
-## 8. Chọn API đọc tệp phù hợp
+## 8. Choosing the Right File-Reading API
 
-| API | Trả về | Nạp toàn bộ? | Ai đóng file? | Java |
+| API | Returns | Loads all? | Who closes the file? | Java |
 | --- | --- | --- | --- | --- |
-| `Files.lines(path, cs)` | `Stream<String>` | Đọc lười; pipeline quyết định RAM | Caller phải đóng stream | 8+ |
-| `Files.lines(path)` | `Stream<String>` | Đọc lười, UTF-8 | Caller đóng | 8+ |
-| `Files.readAllLines(path, cs)` | `List<String>` | Tất cả dòng trong bộ nhớ | Method tự đóng | 8+ |
-| `Files.newBufferedReader(path, cs)` | `BufferedReader` | Đọc theo buffer | Caller đóng reader | 8+ |
-| `BufferedReader.lines()` | `Stream<String>` | Đọc lười từ reader | **Caller vẫn đóng reader** | 8+ |
-| `Files.readString(path, cs)` | `String` | Toàn nội dung, bao gồm terminator | Method tự đóng | **11+** |
+| `Files.lines(path, cs)` | `Stream<String>` | Lazy read; pipeline determines RAM | Caller must close stream | 8+ |
+| `Files.lines(path)` | `Stream<String>` | Lazy read, UTF-8 | Caller closes | 8+ |
+| `Files.readAllLines(path, cs)` | `List<String>` | All lines in memory | Method closes automatically | 8+ |
+| `Files.newBufferedReader(path, cs)` | `BufferedReader` | Buffered reading | Caller closes reader | 8+ |
+| `BufferedReader.lines()` | `Stream<String>` | Lazy read from reader | **Caller still closes reader** | 8+ |
+| `Files.readString(path, cs)` | `String` | Full content, including terminators | Method closes automatically | **11+** |
 
 ### `Files.readAllLines`
 
@@ -327,7 +327,7 @@ List<String> lines =
         Files.readAllLines(path, StandardCharsets.UTF_8);
 ~~~
 
-Phù hợp cho file nhỏ vừa và khi thực sự cần mọi dòng ở dạng list. Với file lớn, `Files.lines` hoặc `BufferedReader` theo vòng lặp sẽ thuận lợi hơn để tránh giữ quá nhiều dữ liệu.
+Suitable for small-to-medium files when you truly need every line in a list. For large files, `Files.lines` or a `BufferedReader` loop is preferable to avoid holding too much data.
 
 ### `Files.newBufferedReader`
 
@@ -336,28 +336,28 @@ try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý tuần tự từng dòng.
+        // Process sequentially line by line.
     }
 }
 ~~~
 
-Có ích khi cần điều khiển vòng lặp, đọc header riêng, hay xử lý state machine giữa các dòng. Với `BufferedReader.lines()`, hãy đóng **reader** bao quanh; không dựa vào việc đóng stream trả từ `reader.lines()` để thay thế hợp đồng đóng reader.
+Useful when you need loop control, reading a header separately, or running a state machine across lines. With `BufferedReader.lines()`, close the surrounding **reader**; do not rely on closing the stream returned by `reader.lines()` to replace the contract of closing the reader.
 
-### `Files.readString` dành cho Java 11+
+### `Files.readString` for Java 11+
 
-`Files.readString(path, StandardCharsets.UTF_8)` đọc toàn bộ chuỗi, bao gồm newline, nhưng **không có trong Java 8**. Chỉ dùng khi target JDK 11+ và việc giữ toàn tệp trong RAM là phù hợp. Cũng không nhầm `Stream.toList()` (Java 16+) với `Collectors.toList()` (Java 8+): hai API khác nhau về phiên bản và quy tắc tính mutability của List kết quả.
+`Files.readString(path, StandardCharsets.UTF_8)` reads the entire string, including newlines, but **does not exist in Java 8**. Use it only when targeting JDK 11+ and holding the entire file in RAM is appropriate. Also do not confuse `Stream.toList()` (Java 16+) with `Collectors.toList()` (Java 8+): the two APIs differ in version and mutability guarantees of the resulting `List`.
 
-## 9. Có nên dùng `parallel()` với `Files.lines`?
+## 9. Should You Use `parallel()` with `Files.lines`?
 
-Câu trả lời là **có thể, nhưng không tự động tốt hơn**. Tài liệu chính thức Java hiện đại nêu triển khai `Files.lines` có khả năng chia nguồn tốt cho những charset *line-optimal*:
+The answer is **possibly, but it is not automatically better**. Current official Java documentation notes that the `Files.lines` implementation splits well for *line-optimal* charsets:
 
 - `UTF-8`
 - `US-ASCII`
 - `ISO-8859-1`
 
-Lý do là byte LF/CR có thể được nhận diện thuận tiện khi chia vùng byte của file; với tệp có cấu trúc dòng đều, `Spliterator` có thể chia gần một nửa số dòng.
+The reason is that LF/CR bytes can be conveniently identified when splitting byte regions of the file; for files with uniform line structure, the `Spliterator` can split roughly half the lines.
 
-Với một số charset khác (ví dụ những encoding không có đặc tính line-optimal), khả năng chia nguồn có thể kém, tương tự spliterator dựa trên iterator hoặc `BufferedReader.lines()`. **Good splitting không đồng nghĩa guaranteed speedup**: còn phụ thuộc số core, I/O, độ dài dòng, chi phí parse, thao tác terminal và tranh chấp tài nguyên.
+For certain other charsets (encodings without line-optimal properties), splitting may be poor, similar to an iterator-based spliterator or `BufferedReader.lines()`. **Good splitting does not mean a guaranteed speedup**: it also depends on core count, I/O, line length, parsing cost, terminal operations, and resource contention.
 
 ~~~java
 List<String> values;
@@ -370,18 +370,18 @@ try (Stream<String> lines =
 }
 ~~~
 
-Với stream có encounter order, `collect(Collectors.toList())` giữ thứ tự phần tử của kết quả phù hợp hợp đồng. Tuy nhiên, **thứ tự thực thi `map`/`filter` có thể khác thứ tự dòng**.
+For streams with an encounter order, `collect(Collectors.toList())` preserves element order in the result per contract. However, **the execution order of `map`/`filter` may differ from line order**.
 
-Không dùng:
+Do not use:
 
 ~~~java
-// Không hứa stdout theo thứ tự file:
+// Does not promise stdout in file order:
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     lines.parallel().forEach(System.out::println);
 }
 ~~~
 
-Nếu bắt buộc side effect phải theo thứ tự encounter, có thể dùng `forEachOrdered`, nhưng việc này có thể giảm lợi thế song song và vẫn không bảo đảm callback chỉ dùng một thread:
+If side effects must strictly follow encounter order, you can use `forEachOrdered`, though this may reduce parallel gains and still does not guarantee callbacks run on a single thread:
 
 ~~~java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -389,24 +389,24 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-**Nên benchmark thực tế trước khi chọn `parallel()`.** Với file trên ổ chậm hoặc mỗi dòng chỉ xử lý rất nhẹ, overhead chia/gộp có thể nhiều hơn lợi ích. Không mutate một `ArrayList` chung từ `parallel().forEach(list::add)`; dùng `collect` và giá trị xử lý không mang side effect.
+**Benchmark realistically before choosing `parallel()`.** For files on slow disks or very lightweight per-line processing, splitting/merging overhead can outweigh any benefit. Do not mutate a shared `ArrayList` from `parallel().forEach(list::add)`; use `collect` and side-effect-free processing.
 
-## 10. Tệp có thể thay đổi trong lúc đọc: không có snapshot miễn phí
+## 10. Files Can Change While Being Read: No Free Snapshot
 
-Javadoc quy định **không nên sửa nội dung tệp trong lúc đang thực hiện terminal stream operation**; nếu sửa, kết quả của terminal operation là **không xác định**. Không dựa vào việc stream tự đồng bộ, tự snapshot, hoặc tự “theo dõi” phần byte được ghi thêm.
+The Javadoc specifies that **the file should not be modified during execution of the terminal stream operation**; if modified, the result of the terminal operation is **undefined**. Do not assume the stream automatically synchronizes, snapshots, or "tails" appended bytes.
 
-Tình huống dễ gặp:
+Common scenarios:
 
-- Service A tạo `Files.lines` cho tệp log trong khi service B tiếp tục append.
-- Hệ thống ETL đọc từ một file đang được ghi nửa chừng.
-- File ở thư mục dùng chung bị rename/replace trong lúc đọc.
-- Network file system thay đổi nội dung ngoài tiến trình.
+- Service A creates `Files.lines` on a log file while Service B keeps appending.
+- An ETL system reads from a file that is only half-written.
+- A file in a shared directory is renamed/replaced during reading.
+- A network file system modifies content from outside the process.
 
-Nếu yêu cầu kết quả chính xác, hãy đọc **tệp đã đóng ghi và được publish nguyên vẹn** (ví dụ bằng quy trình ghi file tạm rồi rename phù hợp filesystem/provider), hoặc áp dụng cơ chế snapshot/version/lock ở tầng hệ thống thích hợp. Không tự kết luận rằng vì `Stream<String>` đã được tạo nên dữ liệu luôn là bản chụp ngay tại thời điểm mở.
+If accurate results are required, read **files that have finished writing and been published intact** (e.g., via writing a temp file then renaming appropriately for the filesystem/provider), or apply a snapshot/versioning/locking mechanism at the proper system layer. Do not conclude that just because `Stream<String>` was created, the data is a frozen snapshot at open time.
 
-## 11. Hiệu năng và giới hạn bộ nhớ
+## 11. Performance and Memory Limits
 
-`Files.lines` thường phù hợp cho tệp lớn khi tác vụ có thể xử lý tuần tự từng dòng:
+`Files.lines` is usually well suited for large files when the task can process lines sequentially:
 
 ~~~java
 long warningCount;
@@ -416,37 +416,37 @@ try (Stream<String> lines =
 }
 ~~~
 
-Tránh những bước lưu tất cả dòng nếu chỉ cần count hoặc tổng hợp:
+Avoid steps that store all lines when only counts or aggregations are needed:
 
 ~~~java
-// Tốn RAM theo toàn bộ số dòng:
+// Consumes RAM proportional to total line count:
 List<String> all;
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     all = lines.collect(Collectors.toList());
 }
 ~~~
 
-Nếu cần thống kê tần suất, `collect(groupingBy(..., counting()))` sẽ giữ các key và state cần thiết; bộ nhớ phụ thuộc số key. Nếu số key vô hạn hoặc rất lớn, cân nhắc xử lý từng phần, cơ sở dữ liệu, external aggregation hoặc một hệ streaming chuyên trách.
+If frequency statistics are needed, `collect(groupingBy(..., counting()))` retains the keys and required state; memory depends on the number of keys. If the number of keys is unbounded or huge, consider chunked processing, a database, external aggregation, or a dedicated streaming system.
 
-**Giới hạn line length**: file chỉ có một dòng vài gigabyte vẫn gây áp lực dù `Files.lines` là lazy. Nếu đầu vào không tin cậy, đặt hạn mức tổng byte/kích thước file, giới hạn độ dài mỗi record, timeout, số dòng, dung lượng queue và chính sách abort theo mục tiêu bảo mật.
+**Line length limits**: a file containing a single multi-gigabyte line still causes memory pressure even though `Files.lines` is lazy. For untrusted input, enforce limits on total bytes/file size, per-record length, timeouts, line counts, queue capacity, and abort policies aligned with security goals.
 
-**Không đọc charset “mềm” chỉ để ép thành công** nếu nội dung là dữ liệu tài chính hoặc import quan trọng. Một byte lỗi cần được nhận diện và xử lý theo policy, thay vì thay ký tự âm thầm khiến dữ liệu không thể khôi phục.
+**Do not decode with a "lenient" charset just to force success** if the content is financial data or critical imports. A malformed byte should be detected and handled according to policy rather than silently replaced in a way that makes data unrecoverable.
 
-## 12. Vấn đề đường dẫn và bảo mật
+## 12. Paths and Security Considerations
 
-`Path` là tham số tài nguyên ngoài hệ thống, không phải chuỗi tin cậy. Nếu file path đến từ người dùng:
+`Path` is an external system resource parameter, not a trusted string. If a file path comes from a user:
 
-- Giới hạn thư mục đọc hợp lệ; chống path traversal (`..`), symbolic link và sự thay đổi giữa validate và open.
-- Dùng root directory cho phép, normalize path và kiểm tra thực tế với chính sách filesystem; chỉ kiểm tra `normalize().startsWith(root)` có thể không đủ trước symlink/race.
-- Đừng log nội dung nhạy cảm, secret hoặc nguyên tệp chỉ để debug.
-- Tệp ở network share có thể bị cắt kết nối giữa quá trình đọc, nên xử lý `UncheckedIOException`.
-- Không xóa/ghi đè file đầu vào trong khi stream còn đang đọc.
+- Restrict valid readable directories; guard against path traversal (`..`), symbolic links, and changes between validation and open.
+- Use an allowed root directory, normalize the path, and verify against real filesystem policies; merely checking `normalize().startsWith(root)` can be insufficient against symlinks/races.
+- Do not log sensitive contents, secrets, or entire files just for debugging.
+- Files on network shares can disconnect mid-read, so handle `UncheckedIOException`.
+- Do not delete/overwrite the input file while the stream is still reading.
 
-Trong ứng dụng nhiều tenant, **kiểm tra quyền ở tầng nghiệp vụ và filesystem**; chỉ một đường dẫn hợp lệ về mặt cú pháp không đồng nghĩa người dùng có quyền đọc.
+In multi-tenant applications, **enforce permissions at both the business and filesystem layers**; a syntactically valid path does not mean the user is authorized to read it.
 
-## 13. Chương trình Java độc lập: thử charset, newline, BOM và hai loại lỗi
+## 13. Standalone Java Program: Testing Charset, Newlines, BOM, and Both Error Types
 
-Tạo file **`FilesLinesCharsetDemo.java`**. Chương trình sử dụng toàn bộ API hiện hành và phù hợp Java 8; lệnh biên dịch ví dụ dùng JDK 17. Để không phụ thuộc một tệp bên ngoài, chương trình **tự tạo thư mục tạm và các file dữ liệu kiểm thử**, sau đó xóa bằng `finally`. Nó kiểm tra 11 điều kiện bằng `check(...)`, và dòng cuối `all checks passed` chỉ được in khi mọi kiểm tra đều đúng.
+Create file **`FilesLinesCharsetDemo.java`**. The program uses current APIs and is Java 8 compatible; the example compile command targets JDK 17. To avoid depending on an external file, the program **creates a temporary directory and test data files itself**, then deletes them in `finally`. It verifies 11 conditions via `check(...)`, and the final line `all checks passed` is printed only when every check succeeds.
 
 ~~~java
 import java.io.IOException;
@@ -574,14 +574,14 @@ public final class FilesLinesCharsetDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 FilesLinesCharsetDemo.java
 java FilesLinesCharsetDemo
 ~~~
 
-**Stdout đã được chạy kiểm tra trên JDK 17:**
+**Stdout verified on JDK 17:**
 
 ~~~text
 utf8 line count: 4
@@ -599,22 +599,22 @@ missing at open: NoSuchFileException
 all checks passed
 ~~~
 
-**Giải thích theo từng nhóm kết quả:**
+**Explanation by result group:**
 
-1. Bốn dòng được đọc dù tệp kết hợp CRLF, LF, hai LF liên tiếp và CR; dấu kết thúc dòng không còn trong phần tử String. Khoảng trắng của `"  táo  "` vẫn được giữ.
-2. Dòng rỗng ở vị trí 2 tồn tại trong dữ liệu. Chỉ pipeline có `trim + filter` mới giảm kết quả còn 3 dòng không rỗng.
-3. `Files.lines(path)` sử dụng UTF-8 mặc định nên cùng cho dòng đầu chính xác khi tệp thực sự là UTF-8.
-4. Pipeline `parallel()` cùng `collect(toList())` cho List kết quả theo encounter order; không suy từ List này rằng các callback `map` đã chạy theo thứ tự dòng.
-5. Tệp Latin-1 với `café` đọc đúng `ISO_8859_1`; ép cùng byte thành UTF-8 sẽ gây lỗi giải mã trong lúc duyệt. Tệp UTF-8 malformed cũng phát sinh cùng kiểu nguyên nhân.
-6. BOM trong tệp thử UTF-8 được thấy ở đầu dòng đầu theo JDK đã thử; nếu import nhận BOM, phải có policy tường minh thay vì giả định tự được xóa.
-7. Tệp không tồn tại tạo lỗi `NoSuchFileException` ở bước mở trên provider được kiểm thử; các provider khác có thể chọn subclass của `IOException` thích hợp với tình huống.
-8. 11 phép kiểm tra cuối bảo đảm charset, dấu xuống dòng, dòng trống, kết quả song song có order, nhận diện BOM và phân biệt lỗi mở với lỗi giải mã.
+1. Four lines are read even though the file mixes CRLF, LF, two consecutive LFs, and CR; line terminators are not retained in the `String` elements. Whitespace around `"  táo  "` is preserved.
+2. The blank line at index 2 exists in the data. Only the pipeline with `trim + filter` reduces the result to 3 non-empty lines.
+3. `Files.lines(path)` uses UTF-8 by default, so it yields the same accurate first line when the file is actually UTF-8.
+4. The `parallel()` pipeline with `collect(toList())` produces a `List` in encounter order; do not infer from this `List` that the `map` callbacks ran in line order.
+5. The Latin-1 file with `café` reads properly with `ISO_8859_1`; forcing the same bytes as UTF-8 causes a decoding error during traversal. The malformed UTF-8 file triggers the same kind of cause.
+6. The BOM in the UTF-8 test file appears at the beginning of the first line on the tested JDK; if an import accepts BOMs, have an explicit policy instead of assuming automatic removal.
+7. A non-existent file throws `NoSuchFileException` at the open step on the tested provider; other providers may throw an appropriate `IOException` subclass for the situation.
+8. The 11 final checks verify charset, line endings, blank lines, ordered parallel output, BOM detection, and distinguishing open errors from decoding errors.
 
-Chương trình dùng `Files.createTempDirectory`/`Files.write` để tạo input độc lập và xóa trong `finally`. Nếu chương trình bị dừng cưỡng bức trước cleanup, file tạm có thể còn; trong hệ thống thực, cần policy cleanup phù hợp. Không nên thay `finally` bằng giả định filesystem tự xóa ngay khi đóng JVM.
+The program uses `Files.createTempDirectory`/`Files.write` to create independent inputs and deletes them in `finally`. If the program is forcibly terminated before cleanup, temporary files may remain; in a real system, establish a proper cleanup policy. Do not replace `finally` with an assumption that the filesystem auto-deletes immediately when the JVM exits.
 
-## 14. Ví dụ áp dụng: thống kê log lớn với Charset cụ thể
+## 14. Applied Example: Large Log Statistics with a Specific Charset
 
-Giả sử file UTF-8 có các dòng log văn bản:
+Suppose a UTF-8 file has text log lines:
 
 ~~~text
 INFO  started
@@ -623,7 +623,7 @@ INFO  finished
 WARN  retry
 ~~~
 
-Muốn đếm warning mà không nạp toàn bộ file:
+To count warnings without loading the whole file:
 
 ~~~java
 static long countWarnings(Path logFile) throws IOException {
@@ -634,48 +634,48 @@ static long countWarnings(Path logFile) throws IOException {
 }
 ~~~
 
-Khi file mở được và các byte hợp lệ, kết quả từ dữ liệu ví dụ là `2`. Nếu đọc bị lỗi, phải truyền lỗi lên hoặc áp dụng chính sách fail/retry rõ ràng; không tự lấy một số dòng đếm được rồi ghi là tổng cuối cùng.
+When the file opens and bytes are valid, the result from the example data is `2`. If reading fails, propagate the error or apply an explicit fail/retry policy; do not take a partial line count and report it as the final total.
 
-Đếm các dòng chứa nhiều từ khóa theo một pass có thể dùng collector hoặc accumulator rõ ràng; tránh gọi `Files.readAllLines` chỉ để tìm vài từ khóa. Nếu log đang được ghi liên tục, `Files.lines` **không cung cấp tail -f** hoặc snapshot nhất quán: hãy đọc file đã hoàn tất hoặc dùng cơ chế log ingestion chuyên dụng.
+Counting lines containing multiple keywords in a single pass can use a clear collector or accumulator; avoid calling `Files.readAllLines` just to find a few keywords. If the log is being written continuously, `Files.lines` **does not provide `tail -f`** or a consistent snapshot: read finished files or use a dedicated log-ingestion mechanism.
 
-## 15. Những lỗi phổ biến và cách sửa
+## 15. Common Mistakes and How to Fix Them
 
-| Sai lầm | Nguyên nhân/hậu quả | Cách xử lý |
+| Mistake | Cause/consequence | How to handle |
 | --- | --- | --- |
-| Dùng `Files.lines` mà không đóng stream | File handle vẫn mở | `try-with-resources` |
-| Tin `count()` tự đóng tệp | Terminal không thay hợp đồng close | Đóng resource block |
-| Trả stream ra ngoài `try` đã đóng | Caller nhận stream đã mất tài nguyên | Xử lý bên trong, hoặc xác định rõ ownership |
-| Cho rằng `Files.lines(path)` dùng charset mặc định máy | Thực tế API định nghĩa UTF-8 | Hiểu đúng overload và truyền UTF-8 khi muốn rõ hợp đồng |
-| Dùng UTF-8 đọc file Latin-1 | Có thể malformed | Chọn charset theo nguồn |
-| Dùng Latin-1 đọc mọi file vì ít báo lỗi | Có thể âm thầm biến ký tự sai | Validate nguồn và charset |
-| Dựa vào extension `.txt` để đoán encoding | Tên file không chứa charset | Metadata/giao thức/chính sách import |
-| Giả định UTF-8 BOM đã được xóa | Có thể còn `U+FEFF` | Test và xử lý riêng đầu tệp theo policy |
-| Xem mỗi `\r\n` là hai dòng | CRLF là một terminator | Dùng API tách dòng |
-| Nghĩ mọi newline Unicode đều được hỗ trợ | Javadoc chỉ bảo đảm một số dấu | Dựa vào contract và parser đúng định dạng |
-| Mong dòng trả về còn `\n` | `Files.lines` bỏ terminator | Nếu cần nguyên văn, dùng API byte/`readString` phù hợp |
-| Tự `trim` mọi dòng | Mất indent/khoảng trắng có nghĩa | Chỉ trim khi domain cho phép |
-| `filter` bỏ dòng rỗng trong file CSV | Mất bản ghi hợp lệ | Parse theo định dạng |
-| Dùng `Files.lines` để parse CSV quoted multiline | Record khác dòng vật lý | Dùng CSV parser |
-| Bắt mỗi `IOException` nhưng bỏ `UncheckedIOException` | Lỗi khi duyệt chưa xử lý | Phân biệt pha mở và pha đọc |
-| Nuốt lỗi decoder và trả dữ liệu partial như đầy đủ | Báo cáo sai | Fail/retry hoặc đánh dấu partial rõ |
-| Gọi nhiều terminal trên cùng stream | Stream chỉ dùng một lần | Mở lại hoặc gộp phép tính |
-| Dùng `collect(toList())` cho tệp hàng trăm GB | RAM tăng theo output | Aggregate/stream từng dòng |
-| Dùng `parallel()` rồi kỳ vọng callback theo thứ tự | Scheduling không cam kết thứ tự | Ordered collector/`forEachOrdered` nếu cần |
-| Dùng `parallel().forEach(sharedList::add)` | Race và thứ tự không ổn định | `collect` |
-| Dùng parallel cho mọi charset và tưởng luôn nhanh | Spliterator có thể chia kém | Benchmark và xem line-optimal charset |
-| Đọc file đồng thời với một writer | Kết quả operation không xác định | Snapshot/publish immutable file |
-| Không hạn chế file/line size từ nguồn lạ | Có nguy cơ quá tải bộ nhớ, disk hoặc CPU | Quota và policy kích thước |
-| Dùng `Files.readString` trong code Java 8 | API chỉ có từ Java 11 | Giữ API Java8 hoặc nâng target |
-| Dùng `Stream.toList()` như API Java 8 | Chỉ có từ Java 16 | Java 8 dùng `Collectors.toList()` |
-| Dùng `Charset.defaultCharset()` làm hợp đồng nghiệp vụ | Có thể đổi theo môi trường | Thỏa thuận charset tường minh |
+| Using `Files.lines` without closing the stream | File handle remains open | `try-with-resources` |
+| Thinking `count()` closes the file automatically | Terminal op does not replace close contract | Close resource block |
+| Returning the stream outside a closed `try` | Caller receives a stream whose resource is gone | Process inside, or define ownership clearly |
+| Thinking `Files.lines(path)` uses the machine default charset | The API actually specifies UTF-8 | Understand the overload and pass UTF-8 for explicit contracts |
+| Using UTF-8 to read a Latin-1 file | Can cause malformed input | Choose charset matching the source |
+| Using Latin-1 for all files because it rarely errors | Can silently corrupt characters | Validate source and charset |
+| Guessing encoding from the `.txt` extension | Filenames do not contain charset | Use metadata/protocol/import policy |
+| Assuming UTF-8 BOM is stripped automatically | `U+FEFF` may remain | Test and handle start of file per policy |
+| Treating each `\r\n` as two lines | CRLF is a single terminator | Use line-splitting APIs |
+| Assuming all Unicode newlines are supported | Javadoc only guarantees specific terminators | Rely on contract and format-aware parsers |
+| Expecting returned lines to keep `\n` | `Files.lines` strips terminators | If needed verbatim, use byte/`readString` APIs |
+| Automatically calling `trim` on every line | Loses meaningful indentation/whitespace | Trim only when domain permits |
+| Filtering out blank lines in a CSV file | Drops valid records | Parse according to format |
+| Using `Files.lines` to parse quoted multiline CSV | Logical records differ from physical lines | Use a CSV parser |
+| Catching only `IOException` and missing `UncheckedIOException` | Errors during traversal go unhandled | Distinguish open phase and read phase |
+| Swallowing decoder errors and returning partial data as complete | Inaccurate reporting | Fail/retry or explicitly mark partial |
+| Calling multiple terminal ops on the same stream | Streams are single-use | Reopen or combine computations |
+| Using `collect(toList())` on hundreds of GB | RAM grows with output | Aggregate/stream line by line |
+| Using `parallel()` and expecting callbacks in order | Scheduling does not guarantee order | Ordered collector/`forEachOrdered` if needed |
+| Using `parallel().forEach(sharedList::add)` | Race conditions and unstable ordering | `collect` |
+| Using `parallel` on any charset thinking it is always faster | Spliterator may split poorly | Benchmark and check line-optimal charsets |
+| Reading a file concurrently with a writer | Operation result is undefined | Snapshot/publish immutable files |
+| Not bounding file/line size from untrusted sources | Risk of exhausting memory, disk, or CPU | Quotas and size policies |
+| Using `Files.readString` in Java 8 code | API exists only from Java 11 | Stick to Java 8 APIs or raise target |
+| Treating `Stream.toList()` as a Java 8 API | Exists only from Java 16 | Java 8 uses `Collectors.toList()` |
+| Using `Charset.defaultCharset()` as a business contract | Can vary across environments | Agree on an explicit charset |
 
-## 16. Bài tập tự luyện và đáp án
+## 16. Practice Exercises and Answers
 
-### Bài 1 — Đọc và in từng dòng UTF-8
+### Exercise 1 — Read and Print UTF-8 Lines
 
-Viết code đọc `data/users.txt` với UTF-8, in các dòng không rỗng, bảo đảm đóng file.
+Write code to read `data/users.txt` with UTF-8, print non-empty lines, and ensure the file is closed.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 try (Stream<String> lines =
@@ -685,101 +685,101 @@ try (Stream<String> lines =
 }
 ~~~
 
-Cần có imports và xử lý `IOException`/`UncheckedIOException` theo hàm bao ngoài; không giữ stream để dùng sau khi block kết thúc.
+Include imports and handle `IOException`/`UncheckedIOException` in the enclosing method; do not keep the stream for use after the block ends.
 
-### Bài 2 — Overload không truyền Charset
+### Exercise 2 — Overload Without Charset
 
-`Files.lines(path)` trên Java 8 dùng `Charset.defaultCharset()` hay UTF-8?
+Does `Files.lines(path)` on Java 8 use `Charset.defaultCharset()` or UTF-8?
 
-**Đáp án:** UTF-8, tương đương `Files.lines(path, StandardCharsets.UTF_8)` theo đặc tả. Không suy ra hành vi của các API khác từ trường hợp này.
+**Answer:** UTF-8, equivalent to `Files.lines(path, StandardCharsets.UTF_8)` per specification. Do not extrapolate this behavior to other APIs.
 
-### Bài 3 — Đếm dòng không rỗng của một tệp lớn
+### Exercise 3 — Count Non-Empty Lines of a Large File
 
-Có thể gọi `Files.readAllLines(...).size()` không? Cách nào tránh giữ toàn List?
+Can you call `Files.readAllLines(...).size()`? How do you avoid keeping the whole `List`?
 
-**Đáp án:** Có thể với file nhỏ, nhưng đọc toàn bộ gây chi phí bộ nhớ. Với file lớn, dùng `try (Stream<String> lines=Files.lines(path,charset)) { return lines.filter(s->!s.isEmpty()).count(); }`. Nếu business định nghĩa “rỗng” là toàn khoảng trắng, cần `trim()`/kiểm tra Unicode theo quy định riêng.
+**Answer:** You can for small files, but reading everything incurs memory cost. For large files, use `try (Stream<String> lines=Files.lines(path,charset)) { return lines.filter(s->!s.isEmpty()).count(); }`. If the business defines "empty" as all whitespace, apply `trim()`/Unicode checks per your rules.
 
-### Bài 4 — CRLF và dòng cuối
+### Exercise 4 — CRLF and the Last Line
 
-Tệp gồm `"a\r\nb\n\nc\r"` có bao nhiêu dòng?
+How many lines does a file containing `"a\r\nb\n\nc\r"` have?
 
-**Đáp án:** Bốn dòng: `"a"`, `"b"`, `""`, `"c"`. `\r\n` được nhận như một terminator, không tạo dòng trống phụ ở cuối.
+**Answer:** Four lines: `"a"`, `"b"`, `""`, `"c"`. `\r\n` is recognized as one terminator, and no extra blank line is created at the end.
 
-### Bài 5 — File Latin-1
+### Exercise 5 — Latin-1 File
 
-Tệp chứa `café` bằng ISO-8859-1, nhưng code đọc với UTF-8. Điều gì xảy ra?
+A file contains `café` in ISO-8859-1, but the code reads it with UTF-8. What happens?
 
-**Đáp án:** Khi duyệt, byte `é` của Latin-1 có thể gây `UncheckedIOException` với `MalformedInputException`; phải chọn `StandardCharsets.ISO_8859_1` khi đó là charset thật của nguồn.
+**Answer:** During traversal, the Latin-1 byte for `é` can trigger `UncheckedIOException` with `MalformedInputException`; you must choose `StandardCharsets.ISO_8859_1` when that is the actual charset of the source.
 
-### Bài 6 — Vì sao `try-with-resources` vẫn cần sau `findFirst`?
+### Exercise 6 — Why Is `try-with-resources` Still Needed After `findFirst`?
 
-**Đáp án:** Vì `findFirst()` dừng sớm không có hợp đồng tự close file handle. `Files.lines` trả stream có tài nguyên, nên luôn phải đóng sau khi xử lý.
+**Answer:** Because `findFirst()` stopping early has no contract to auto-close the file handle. `Files.lines` returns a resource-backed stream, so it must always be closed after processing.
 
-### Bài 7 — Phân biệt ngoại lệ
+### Exercise 7 — Distinguishing Exceptions
 
-Tệp không tồn tại và tệp có byte UTF-8 không hợp lệ có nhất thiết ném cùng một ngoại lệ tại cùng vị trí code?
+Do a non-existent file and a file with invalid UTF-8 bytes necessarily throw the same exception at the same point in the code?
 
-**Đáp án:** Không. Lỗi mở thường là `IOException` như `NoSuchFileException`; lỗi đọc/decoder sau khi phương thức trả stream có thể là `UncheckedIOException` ở terminal hoặc close.
+**Answer:** No. Open errors are typically `IOException` such as `NoSuchFileException`; read/decoder errors after the method returns the stream can surface as `UncheckedIOException` at the terminal operation or close.
 
-### Bài 8 — UTF-8 BOM
+### Exercise 8 — UTF-8 BOM
 
-Tệp bắt đầu bằng `EF BB BF`. Có thể mặc định `Files.lines` luôn tự bỏ dấu này không?
+A file begins with `EF BB BF`. Can you assume `Files.lines` always strips this marker automatically?
 
-**Đáp án:** Không. Trên chương trình thử JDK 17, dấu xuất hiện dưới dạng `\uFEFF` ở đầu dòng đầu. Hãy xác định chính sách BOM của dữ liệu import và test hành vi decoder; xử lý riêng vị trí đầu tệp nếu yêu cầu.
+**Answer:** No. In the JDK 17 test program, the marker appears as `\uFEFF` at the beginning of the first line. Define a BOM policy for imported data and test decoder behavior; strip only at the start of the file if required.
 
-### Bài 9 — Parallel và thứ tự
+### Exercise 9 — Parallel and Ordering
 
-`Files.lines(path,UTF_8).parallel().forEach(System.out::println)` có in đúng thứ tự dòng gốc không?
+Does `Files.lines(path,UTF_8).parallel().forEach(System.out::println)` print in the original line order?
 
-**Đáp án:** Không được bảo đảm. Với nguồn có encounter order, muốn List kết quả theo thứ tự có thể dùng `collect(Collectors.toList())`, còn side effect buộc thứ tự có `forEachOrdered` nhưng có thể giảm lợi ích parallel.
+**Answer:** Not guaranteed. For sources with encounter order, to get an ordered result `List` you can use `collect(Collectors.toList())`, while ordered side effects have `forEachOrdered` (which may reduce parallel benefits).
 
-### Bài 10 — File bị writer thay đổi
+### Exercise 10 — File Modified by a Writer
 
-Một writer append vào tệp trong lúc terminal operation của `Files.lines` đang đọc. Có thể xem kết quả là snapshot tại thời điểm gọi `Files.lines` không?
+A writer appends to the file while a terminal operation on `Files.lines` is reading. Can the result be treated as a snapshot at the time `Files.lines` was called?
 
-**Đáp án:** Không. Javadoc quy định không sửa file trong khi terminal operation đang chạy; nếu sửa, kết quả là undefined. Dùng quy trình publish file hoàn chỉnh, snapshot hoặc kiến trúc ingestion phù hợp.
+**Answer:** No. The Javadoc specifies not to modify the file while the terminal operation is running; if modified, the result is undefined. Use a complete-file publishing workflow, snapshots, or an appropriate ingestion architecture.
 
-### Bài 11 — Java 8 và `Files.readString`
+### Exercise 11 — Java 8 and `Files.readString`
 
-Một dự án biên dịch với `--release 8` gọi `Files.readString(path)` có đúng không?
+Is it valid for a project compiled with `--release 8` to call `Files.readString(path)`?
 
-**Đáp án:** Không. `Files.readString` được bổ sung từ Java 11. Java 8 dùng `Files.lines`, `Files.readAllLines`, `Files.newBufferedReader` hoặc `Files.readAllBytes` với decode explicit tùy nhu cầu.
+**Answer:** No. `Files.readString` was added in Java 11. Java 8 uses `Files.lines`, `Files.readAllLines`, `Files.newBufferedReader`, or `Files.readAllBytes` with explicit decoding depending on the need.
 
-### Bài 12 — Tệp lớn có một dòng cực dài
+### Exercise 12 — Large File with One Extremely Long Line
 
-Vì sao `Files.lines` vẫn có thể tốn nhiều bộ nhớ dù là lazy?
+Why can `Files.lines` still consume lots of memory even though it is lazy?
 
-**Đáp án:** Một String đại diện cho một dòng cực dài phải có chỗ trong RAM; các terminal như `collect(toList())` còn giữ nhiều dòng. Cần hạn mức file/record và chọn xử lý phù hợp cho input không tin cậy.
+**Answer:** A `String` representing an extremely long line must fit in RAM; terminal operations like `collect(toList())` also retain many lines. Enforce file/record limits and choose appropriate handling for untrusted input.
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-Production Checklist
 
-- [ ] Nguồn tệp có charset chính xác, được quy định tường minh?
-- [ ] Dùng `StandardCharsets.UTF_8` hoặc charset thật do nguồn cung cấp, không đoán theo hệ điều hành?
-- [ ] Nếu nguồn dùng BOM, đã định nghĩa hành vi giữ/loại/từ chối?
-- [ ] Có phân biệt dòng vật lý và bản ghi logic của định dạng?
-- [ ] Dấu CRLF/LF/CR, dòng rỗng và dòng cuối đã được test?
-- [ ] `trim`/`filter` chỉ được áp dụng khi nghiệp vụ cho phép mất khoảng trắng/dòng rỗng?
-- [ ] `Files.lines` nằm trong `try-with-resources` và file được close kể cả khi short-circuit?
-- [ ] Code không trả stream đã đóng ra ngoài hàm?
-- [ ] Có xử lý `IOException` khi mở và `UncheckedIOException` khi duyệt/đóng?
-- [ ] Lỗi malformed/unmappable không bị “nuốt” thành kết quả partial giả?
-- [ ] Tệp có thể bị sửa trong lúc đọc không? Nếu cần nhất quán đã có cơ chế publish/snapshot?
-- [ ] Không giữ toàn bộ tệp trong RAM nếu chỉ cần count/filter/reduce?
-- [ ] Đã giới hạn kích thước file và dòng từ nguồn không tin cậy?
-- [ ] Nếu dùng parallel, có xem xét charset line-optimal và đo hiệu năng thực tế?
-- [ ] Không suy thứ tự callback `forEach` từ encounter order?
-- [ ] Không dùng container mutable dùng chung từ parallel `forEach`?
-- [ ] Đường dẫn input đã được validate, kiểm soát quyền và symlink theo threat model?
-- [ ] API trong dự án đã được đối chiếu version (Java 8 vs Java 11/16+)?
-- [ ] Mẫu code đã biên dịch; stdout, Unicode và ngoại lệ đã được đối chiếu thực tế?
+- [ ] Does the file source have an accurate, explicitly specified charset?
+- [ ] Are you using `StandardCharsets.UTF_8` or the actual charset provided by the source, not guessing from the OS?
+- [ ] If the source uses a BOM, is the keep/strip/reject behavior defined?
+- [ ] Are physical lines distinguished from logical format records?
+- [ ] Have CRLF/LF/CR markers, blank lines, and the final line been tested?
+- [ ] Are `trim`/`filter` applied only when business rules allow dropping whitespace/blank lines?
+- [ ] Is `Files.lines` inside `try-with-resources` so the file closes even on short-circuiting?
+- [ ] Does the code avoid returning an already-closed stream from a function?
+- [ ] Are `IOException` on open and `UncheckedIOException` on traversal/close both handled?
+- [ ] Are malformed/unmappable errors prevented from being swallowed into fake partial results?
+- [ ] Could the file be modified while reading? If consistency is required, is a publish/snapshot mechanism in place?
+- [ ] Do you avoid holding the whole file in RAM when only count/filter/reduce is needed?
+- [ ] Are file and line sizes bounded for untrusted sources?
+- [ ] If using parallel, have line-optimal charsets been considered and real performance measured?
+- [ ] Do you avoid inferring `forEach` callback order from encounter order?
+- [ ] Do you avoid mutating shared containers from parallel `forEach`?
+- [ ] Are input paths validated, with permissions and symlinks controlled per threat model?
+- [ ] Have APIs in the project been checked against the target version (Java 8 vs. Java 11/16+)?
+- [ ] Have code samples been compiled, and stdout, Unicode, and exceptions verified in practice?
 
-**Tóm tắt:** `Files.lines(path, charset)` giúp đọc từng dòng một cách lazy với charset do lập trình viên xác định, nhưng **người gọi phải đóng stream**. Nguồn dữ liệu nên chỉ rõ UTF-8/encoding thật; byte lỗi khi duyệt có thể trở thành `UncheckedIOException`, và việc tách dòng **không giữ terminator**. Dùng `try-with-resources`, chọn terminal operation theo dung lượng dữ liệu, lưu ý BOM và thứ tự khi parallel, đồng thời không đọc một tệp đang bị sửa nếu cần kết quả nhất quán.
+**Summary:** `Files.lines(path, charset)` enables lazy line-by-line reading with a developer-specified charset, but **the caller must close the stream**. Data sources should explicitly specify UTF-8 or the true encoding; invalid bytes during traversal can become `UncheckedIOException`, and line splitting **does not retain terminators**. Use `try-with-resources`, choose terminal operations appropriate to data volume, pay attention to BOMs and ordering under `parallel`, and do not read a file being modified when consistent results are required.
 
-### Tài liệu chính thức đang được duy trì
+### Actively Maintained Official Documentation
 
-- [`Files` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `lines(Path,Charset)`, `lines(Path)`, lazy stream, try-with-resources, `UncheckedIOException`, parallel splitting và so sánh `readAllLines`.
-- [`StandardCharsets` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): charset chuẩn `UTF_8`, `US_ASCII`, `ISO_8859_1`, `UTF_16`.
-- [`Charset` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/Charset.html): quy tắc mã hóa/giải mã và các charset bắt buộc.
-- [`Stream` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): intermediate/terminal operations, encounter order, close và stream không tái sử dụng.
-- [`UncheckedIOException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): wrapper của IOException khi thao tác stream.
-- [`BufferedReader` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): `readLine` và `lines`, tài nguyên reader cần close.
+- [`Files` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `lines(Path,Charset)`, `lines(Path)`, lazy stream, try-with-resources, `UncheckedIOException`, parallel splitting, and comparison with `readAllLines`.
+- [`StandardCharsets` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets `UTF_8`, `US_ASCII`, `ISO_8859_1`, `UTF_16`.
+- [`Charset` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/Charset.html): encoding/decoding rules and required charsets.
+- [`Stream` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): intermediate/terminal operations, encounter order, close, and single-use streams.
+- [`UncheckedIOException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): wrapper for `IOException` during stream operations.
+- [`BufferedReader` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): `readLine` and `lines`, reader resource requiring close.

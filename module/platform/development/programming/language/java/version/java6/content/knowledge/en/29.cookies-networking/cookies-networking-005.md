@@ -1,41 +1,41 @@
-# Phạm vi phiên và tránh chia sẻ cookie sai người dùng trong Java
+# Session Scope and Preventing Cross-User Cookie Sharing in Java
 
-HTTP là một giao thức mà mỗi request tự nó không mang lịch sử những request trước đó. Để duy trì đăng nhập hoặc một luồng làm việc, server thường cấp **session token** qua header `Set-Cookie`, còn client gửi lại token trong header `Cookie` ở những request kế tiếp. Trong Java, có thể xử lý cookie với `java.net.CookieManager`, `CookieStore`, `CookiePolicy`, `CookieHandler`, và gắn một cookie manager vào `java.net.http.HttpClient` bằng `HttpClient.Builder.cookieHandler(...)`.
+HTTP is a protocol in which each request by itself carries no history of previous requests. To maintain a login or workflow, the server typically issues a **session token** via the `Set-Cookie` header, and the client sends that token back in the `Cookie` header on subsequent requests. In Java, cookies can be handled with `java.net.CookieManager`, `CookieStore`, `CookiePolicy`, `CookieHandler`, and a cookie manager can be attached to `java.net.http.HttpClient` via `HttpClient.Builder.cookieHandler(...)`.
 
-**Sai lầm gây hậu quả nghiêm trọng:** nếu một service Java phục vụ nhiều người dùng mà dùng chung **một `CookieManager` hoặc một `CookieStore`** cho tất cả, các HTTP requests tới cùng origin/path có thể mang **cookie đăng nhập của người khác**. Đây là lỗi **chia sẻ trạng thái phiên giữa các danh tính**, không được giải quyết bằng `CookiePolicy.ACCEPT_ORIGINAL_SERVER`, `HttpOnly`, `SameSite`, hay việc cùng chạy trên HTTPS. Chúng áp những quy tắc khác, **không tạo ranh giới người dùng**.
+**High-impact mistake:** if a Java service acting on behalf of multiple users shares **one `CookieManager` or one `CookieStore`** across all of them, HTTP requests to the same origin/path can carry **someone else's login cookie**. This is a **cross-identity session state sharing bug**, and it is not solved by `CookiePolicy.ACCEPT_ORIGINAL_SERVER`, `HttpOnly`, `SameSite`, or running over HTTPS. Those enforce different rules; **they do not create user boundaries**.
 
-Bài này thuộc nhóm **Cookie và mạng**, tập trung cụ thể vào **phạm vi phiên và tránh chia sẻ cookie sai người dùng**. Nội dung chỉ dùng các nguyên tắc và API còn áp dụng trên **Java 17+ và Java SE 26**: client-side cookie jars, HTTP cookie scope, server-side session binding, logout/revocation, session fixation, multi-user/multi-tenant isolation và bảo mật trình duyệt. Các điểm liên quan RFC 6265bis được ghi rõ là **bản dự thảo HTTPWG hiện hành**, không đánh đồng draft với một RFC đã phát hành.
+This lesson belongs to **Cookies and Networking**, focusing specifically on **session scope and preventing cross-user cookie sharing**. Its content uses only principles and APIs applicable in **Java 17+ and Java SE 26**: client-side cookie jars, HTTP cookie scope, server-side session binding, logout/revocation, session fixation, multi-user/multi-tenant isolation, and browser security. Points related to RFC 6265bis are explicitly noted as **a current HTTPWG draft**, not conflated with a published RFC.
 
-Có hai chương trình hoàn chỉnh Java 17+ đã biên dịch bằng `javac --release 17` và chạy trên **JDK 24**: `CookieSessionIsolationDemo.java` (18/18 kiểm tra), và `CookieScopeRulesDemo.java` (12/12 kiểm tra). Chúng không kết nối Internet: bài thứ nhất dùng server **loopback** trong cùng tiến trình, bài thứ hai gọi trực tiếp `CookieManager.put/get` với URIs giả và không mở socket.
+Two complete Java 17+ programs have been compiled with `javac --release 17` and run on **JDK 24**: `CookieSessionIsolationDemo.java` (18/18 checks) and `CookieScopeRulesDemo.java` (12/12 checks). They do not connect to the Internet: the first uses an in-process **loopback** server, and the second calls `CookieManager.put/get` directly with synthetic URIs without opening sockets.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, bạn sẽ:
+After completing this lesson, you will be able to:
 
-1. Phân biệt cookie, cookie jar, session token, session record và business principal.
-2. Hiểu `CookieManager` kết hợp `CookieStore` và `CookiePolicy` ra sao.
-3. Biết `HttpClient.Builder.cookieHandler` gắn cookie state **cho client cụ thể**, thay vì dùng `CookieHandler.setDefault` toàn JVM.
-4. Giải thích vì sao hai `HttpClient` **vẫn có thể dùng chung cookie** nếu cùng được gắn **một CookieManager**.
-5. Thiết kế **mỗi người dùng/logical session một cookie jar riêng** trong ứng dụng đa user.
-6. Phân biệt browser cookie rules với Java HTTP client, nhất là `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` và cookie prefixes.
-7. Hiểu host-only cookie, rộng phạm vi qua `Domain`, path matching và vì sao **port không tạo cookie security boundary**.
-8. Thiết kế server-side mapping token → **user, tenant, expiration, revoked state**, thay vì coi giá trị cookie là danh tính tự xác thực.
-9. Đổi session ID khi đăng nhập/nâng quyền, tránh session fixation và chấm dứt phiên khi logout.
-10. Biết cookie expiration trong client không thay thế server-side idle/absolute timeout hoặc token revocation.
-11. Tránh lộ session qua logs, HTTP response caches, redirects, proxy, subdomains hoặc đồng thời nhiều tasks.
-12. Kiểm chứng isolation bằng 18 integration checks và 12 scope checks chạy trên Java 17+.
+1. Distinguish cookie, cookie jar, session token, session record, and business principal.
+2. Understand how `CookieManager` combines `CookieStore` and `CookiePolicy`.
+3. Know that `HttpClient.Builder.cookieHandler` attaches cookie state **to a specific client**, rather than using JVM-wide `CookieHandler.setDefault`.
+4. Explain why two `HttpClient` instances **can still share cookies** if both are attached to **the same CookieManager**.
+5. Design **a separate cookie jar per user/logical session** in multi-user applications.
+6. Distinguish browser cookie rules from a Java HTTP client, especially `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and cookie prefixes.
+7. Understand host-only cookies, widening scope via `Domain`, path matching, and why **ports do not create a cookie security boundary**.
+8. Design server-side mapping from token → **user, tenant, expiration, revoked state**, rather than treating cookie values as self-authenticating identities.
+9. Rotate session IDs on login/privilege elevation, prevent session fixation, and terminate sessions on logout.
+10. Understand that client-side cookie expiration does not replace server-side idle/absolute timeouts or token revocation.
+11. Avoid exposing sessions via logs, HTTP response caches, redirects, proxies, subdomains, or concurrent tasks.
+12. Verify isolation using 18 integration checks and 12 scope checks running on Java 17+.
 
-## 2. Ba ranh giới khác nhau phải tách bạch
+## 2. Three Distinct Boundaries to Keep Separate
 
-Một phiên có tối thiểu ba phạm vi:
+A session has at least three scopes:
 
-| Ranh giới | Câu hỏi cần trả lời | Cơ chế liên quan | Không tự bảo vệ được |
+| Boundary | Question Answered | Related Mechanisms | What It Cannot Protect Against Alone |
 | --- | --- | --- | --- |
-| **HTTP cookie scope** | Cookie này được **gửi tới host/path/scheme nào**? | `Domain`, `Path`, `Secure`, expiry và browser policies. | Ai là người dùng hợp lệ của request. |
-| **Client cookie jar scope** | Cookie của các requests **nằm trong object/store nào**? | `CookieManager`, `CookieStore`, `HttpClient.cookieHandler`, browser profile. | Tránh lẫn user nếu bạn chủ động dùng chung jar. |
-| **Server session principal scope** | Token này đại diện **user/tenant/session nào**, còn hợp lệ không? | Session registry, token lookup, authentication, authorization, timeout/revocation. | Không thể thay bằng so khớp URL/domain/path. |
+| **HTTP cookie scope** | **Which host/path/scheme** should receive this cookie? | `Domain`, `Path`, `Secure`, expiry, and browser policies. | Who the legitimate user of the request is. |
+| **Client cookie jar scope** | **Which object/store** holds the cookies for these requests? | `CookieManager`, `CookieStore`, `HttpClient.cookieHandler`, browser profile. | Mixing users if you intentionally share a jar. |
+| **Server session principal scope** | **Which user/tenant/session** does this token represent, and is it still valid? | Session registry, token lookup, authentication, authorization, timeout/revocation. | Cannot be replaced by URL/domain/path matching. |
 
-Một request có thể thỏa cookie Domain/Path/Secure nhưng **vẫn mang cookie của người dùng khác** vì client đã chọn nhầm jar. Một token cũng có thể được gửi tới đúng host nhưng đã hết hạn hoặc bị server thu hồi. Ngược lại, cookie jar tách biệt nhưng server xác thực tenant sai vẫn có thể gây lộ dữ liệu.
+A request can satisfy cookie Domain/Path/Secure rules and **still carry another user's cookie** because the client chose the wrong jar. A token can also be sent to the right host yet already be expired or revoked by the server. Conversely, even with isolated cookie jars, flawed server-side tenant validation can still cause data exposure.
 
 ```text
 Java multi-user application
@@ -59,11 +59,11 @@ Java multi-user application
              authorize resource per user/tenant
 ```
 
-Nguyên tắc: **cookie scope định tuyến credential; cookie jar giữ credential; server kiểm tra credential và quyền**. Cả ba phải đúng.
+Rule of thumb: **cookie scope routes the credential; the cookie jar holds the credential; the server validates the credential and permissions**. All three must be right.
 
-## 3. Cookie không đồng nghĩa session
+## 3. A Cookie Is Not Synonymous with a Session
 
-Một cookie là một cặp tên–giá trị cùng attributes do server gửi đến user agent:
+A cookie is a name–value pair with attributes sent by a server to a user agent:
 
 ```http
 HTTP/1.1 200 OK
@@ -71,7 +71,7 @@ Set-Cookie: sid=RANDOM_TOKEN; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Đây là **sơ đồ header**, `RANDOM_TOKEN` là ký hiệu cho token khó đoán do server sinh, **không phải credential thực**. Một request kế tiếp có thể gửi:
+This is a **header illustration**; `RANDOM_TOKEN` is a placeholder for an unpredictable server-generated token, **not a real credential**. A subsequent request may send:
 
 ```http
 GET /account HTTP/1.1
@@ -79,42 +79,42 @@ Host: app.example.test
 Cookie: sid=RANDOM_TOKEN
 ```
 
-`Cookie` request header chỉ gửi cặp **name=value**; không lặp lại attributes `Secure/HttpOnly/Path`. Những attributes do user agent dùng khi **lưu/gửi** cookie, không phải “bằng chứng an toàn” do client phải gửi kèm trên mỗi request.
+The `Cookie` request header sends only **name=value** pairs; it does not repeat `Secure/HttpOnly/Path` attributes. Those attributes are used by the user agent when **storing/sending** the cookie, not as “security proof” attached by the client on every request.
 
-Server phải đọc token, tìm session record trong hệ thống tin cậy, kiểm tra tuổi phiên, trạng thái thu hồi, tenant, principal và authorization; không thể chỉ kiểm tra có header `Cookie`.
+The server must read the token, look up the session record in a trusted system, check session age, revocation status, tenant, principal, and authorization; it cannot merely check for the presence of a `Cookie` header.
 
-### 3.1. Session token là bearer credential
+### 3.1. A Session Token Is a Bearer Credential
 
-Ai có được một session token hợp lệ có thể thử gửi nó thay cho chủ sở hữu. Vì vậy:
+Anyone who obtains a valid session token can attempt to present it on behalf of the owner. Therefore:
 
-- Server sinh token ngẫu nhiên bằng **CSPRNG**, không dùng `Math.random()`, timestamp, email, IP hoặc ID tăng dần.
-- Token nên có **ít nhất 128 bit entropy** theo khuyến nghị thực tế; trong demo dùng 24 bytes từ `SecureRandom` (192 bit) rồi Base64URL không padding.
-- Token nên **opaque**, không chứa tên, email, role, tenant hoặc dữ liệu nhạy cảm dưới dạng có thể đọc được.
-- Không đặt token trong URL/query/path, bởi browser history, logs, referrer và caches có thể làm rò rỉ.
-- Dùng HTTPS cho toàn bộ authenticated session, không chỉ trang login.
-- Server thực thi idle timeout, absolute timeout, logout/revocation và rotation khi auth/privilege thay đổi.
-- Không ghi raw token vào logs, metrics, traces hoặc exception messages.
+- The server generates random tokens with a **CSPRNG**, never `Math.random()`, timestamps, emails, IPs, or sequential IDs.
+- Tokens should have **at least 128 bits of entropy** as a practical recommendation; the demo uses 24 bytes from `SecureRandom` (192 bits) encoded with unpadded Base64URL.
+- Tokens should be **opaque**, containing no readable name, email, role, tenant, or sensitive data.
+- Never place tokens in URLs/queries/paths, because browser history, logs, referrers, and caches can leak them.
+- Use HTTPS for the entire authenticated session, not just the login page.
+- The server enforces idle timeouts, absolute timeouts, logout/revocation, and rotation when auth/privileges change.
+- Never write raw tokens into logs, metrics, traces, or exception messages.
 
-**Cookie attribute không biến một bearer token bị đánh cắp thành an toàn.** Chống XSS, CSRF, network interception, unsafe logging và server-side authorization vẫn cần thiết.
+**Cookie attributes do not make a stolen bearer token safe.** Protection against XSS, CSRF, network interception, unsafe logging, and missing server-side authorization remains essential.
 
-### 3.2. Cookie persistence khác session validity
+### 3.2. Cookie Persistence Differs from Session Validity
 
-`Max-Age` hoặc `Expires` điều khiển user agent **giữ cookie bao lâu**. Nếu không có, cookie thường được xem là session cookie theo quy tắc user agent; một số browsers có session restore nên nó có thể tồn tại qua thao tác đóng/mở browser. Điều này **không** thay thế server-side validity.
+`Max-Age` or `Expires` controls how long the user agent **retains the cookie**. If omitted, the cookie is normally treated as a session cookie per user-agent rules; some browsers support session restore, so it may survive closing and reopening the browser. This **does not** replace server-side validity.
 
-Một token đã bị server thu hồi phải vô hiệu **ngay cả khi bản sao cũ vẫn còn** và attacker gửi trực tiếp bằng custom HTTP client. Ngược lại, khi browser xóa cookie nhưng server không revoke session token thì bản sao đã bị lấy cắp vẫn có thể dùng được.
+A token revoked by the server must become invalid **even if an old copy still exists** and an attacker sends it directly with a custom HTTP client. Conversely, if the browser deletes the cookie but the server fails to revoke the session token, a stolen copy can still be used.
 
-## 4. CookieManager, CookieStore và CookiePolicy trong Java
+## 4. CookieManager, CookieStore, and CookiePolicy in Java
 
-`CookieManager` là concrete implementation của `CookieHandler`. Theo Oracle Java SE 26:
+`CookieManager` is the concrete implementation of `CookieHandler`. According to Oracle Java SE 26:
 
-- `CookieManager` quyết định chấp nhận/reject cookies thông qua một `CookiePolicy`.
-- Cookies được nhận được lưu trong `CookieStore`.
-- Khi tạo `new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)`, Java dùng **in-memory CookieStore** do JDK cung cấp.
-- Mặc định constructor `new CookieManager()` dùng policy `ACCEPT_ORIGINAL_SERVER`.
-- `CookieStore` cung cấp `get(URI)`, `getCookies()`, `getURIs()`, `remove(...)` và `removeAll()`.
-- `CookiePolicy` có `ACCEPT_ALL`, `ACCEPT_NONE`, `ACCEPT_ORIGINAL_SERVER` hoặc policy riêng do ứng dụng triển khai.
+- `CookieManager` decides whether to accept/reject cookies through a `CookiePolicy`.
+- Accepted cookies are stored in a `CookieStore`.
+- Creating `new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)` makes Java use the JDK-provided **in-memory CookieStore**.
+- The default constructor `new CookieManager()` uses the `ACCEPT_ORIGINAL_SERVER` policy.
+- `CookieStore` provides `get(URI)`, `getCookies()`, `getURIs()`, `remove(...)`, and `removeAll()`.
+- `CookiePolicy` provides `ACCEPT_ALL`, `ACCEPT_NONE`, `ACCEPT_ORIGINAL_SERVER`, or a custom application-implemented policy.
 
-Ví dụ:
+Example:
 
 ```java
 CookieManager jar =
@@ -124,52 +124,52 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là mảnh code cần các imports và không tạo một HTTP request. Quan trọng: **CookieManager gắn với object `client` trên**, không tự sinh thêm user identity.
+This is a code fragment needing imports and does not execute an HTTP request. Crucially: **CookieManager is tied to the `client` object above**; it does not automatically create user identity.
 
-### 4.1. CookiePolicy kiểm soát nhận cookie, không kiểm soát user
+### 4.1. CookiePolicy Controls Cookie Acceptance, Not User Identity
 
-| Policy | Vai trò | Điều không bảo đảm |
+| Policy | Role | What It Does Not Guarantee |
 | --- | --- | --- |
-| `ACCEPT_ALL` | Chấp nhận cookies theo logic JDK policy. | Không nên dùng mặc định cho client nhận HTTP từ nguồn không tin cậy. |
-| `ACCEPT_NONE` | Không chấp nhận cookies được response gửi đến. | Không phải server logout/revoke. |
-| `ACCEPT_ORIGINAL_SERVER` | Chấp nhận cookies thuộc phạm vi original server theo Java implementation. | Không phân biệt Alice/Bob nếu cùng URL. |
-| Custom `CookiePolicy` | Áp acceptance rules đặc thù. | Không thay thế cookie jar isolation hoặc business authorization. |
+| `ACCEPT_ALL` | Accepts cookies per JDK policy logic. | Should not be the default for clients receiving HTTP from untrusted sources. |
+| `ACCEPT_NONE` | Does not accept cookies returned by responses. | Not a server logout/revocation. |
+| `ACCEPT_ORIGINAL_SERVER` | Accepts cookies belonging to the original server per Java implementation. | Does not distinguish Alice from Bob on the same URL. |
+| Custom `CookiePolicy` | Enforces domain-specific acceptance rules. | Does not replace cookie jar isolation or business authorization. |
 
-Nếu Alice và Bob truy cập **cùng `https://api.example.test`**, cả hai cookie session đều có cùng host/path. `ACCEPT_ORIGINAL_SERVER` có thể chấp nhận **cả hai**, vì nó **không nhận biết user**. Nếu cùng một store và cùng tên cookie, lần đặt gần nhất có thể ghi đè cookie trước: đây là một cách cụ thể làm lẫn phiên.
+If Alice and Bob both access **the same `https://api.example.test`**, both session cookies share the same host/path. `ACCEPT_ORIGINAL_SERVER` can accept **both**, because it **has no awareness of users**. If they share one store and the same cookie name, the most recent `Set-Cookie` overwrites the previous cookie: a concrete way sessions get mixed up.
 
-### 4.2. CookieStore là nơi giữ credential
+### 4.2. CookieStore Holds Credentials
 
-`CookieStore.getCookies()` có thể trả về các `HttpCookie` chứa session token values. Dù danh sách trả về không cho chỉnh sửa theo một số phương thức, nội dung vẫn **nhạy cảm**; không in danh sách/cookie values trong logs production.
+`CookieStore.getCookies()` can return `HttpCookie` objects containing session token values. Even when the returned list is unmodifiable, its contents remain **sensitive**; never print the list or cookie values in production logs.
 
-`removeAll()` xóa **các cookie của một store**. Nó chỉ xóa state phía client:
+`removeAll()` clears **cookies in a single store**. It only deletes client-side state:
 
-- Không tự gọi endpoint logout.
-- Không hủy session token trên server.
-- Nếu store bị dùng chung, thao tác này **xóa state của mọi logical user cùng dùng jar**.
-- Nếu token được sao chép ra nơi khác, vẫn có thể replay đến khi server revoke hoặc expire.
+- It does not automatically call a logout endpoint.
+- It does not invalidate the session token on the server.
+- If the store is shared, this operation **wipes the state of every logical user sharing that jar**.
+- If the token was copied elsewhere, it can still be replayed until the server revokes or expires it.
 
-Vì vậy, hãy có **ownership rõ ràng** cho mỗi store/session lifecycle. Khi chấm dứt một user session, invalidate token **tại server**, sau đó clear jar của user đó hoặc thay jar/client tương ứng.
+Therefore, maintain **explicit ownership** for each store/session lifecycle. When ending a user session, invalidate the token **on the server**, then clear that user's jar or replace the corresponding jar/client.
 
-### 4.3. HttpCookie hiện hành không hoàn toàn là browser cookie model
+### 4.3. Current HttpCookie Is Not a Complete Browser Cookie Model
 
-Oracle Java SE 26 mô tả `HttpCookie` có **partial RFC 6265 support** và một số logic legacy từ RFC 2965. `HttpCookie` có `getSecure()`, `isHttpOnly()`, `getDomain()`, `getPath()`, `getMaxAge()` nhưng API không cung cấp các property kiểu `getSameSite()` hoặc `getPartitioned()` tương đương đầy đủ với hành vi browser hiện đại.
+Oracle Java SE 26 documents `HttpCookie` as having **partial RFC 6265 support** plus some legacy logic from RFC 2965. `HttpCookie` has `getSecure()`, `isHttpOnly()`, `getDomain()`, `getPath()`, and `getMaxAge()`, yet the API does not provide properties like `getSameSite()` or `getPartitioned()` equivalent to full modern browser behavior.
 
-**Không giả định:** JDK `CookieManager` là một trình duyệt đầy đủ với mọi thuật toán SameSite, `__Host-`, `Partitioned`/CHIPS hoặc cookie prefix enforcement như Chrome/Firefox/Safari. Nếu cần mô phỏng browser chính xác, dùng browser integration tests hoặc một cookie implementation được đánh giá đúng use case.
+**Do not assume:** JDK `CookieManager` is a full browser enforcing every SameSite, `__Host-`, `Partitioned`/CHIPS, or cookie-prefix algorithm like Chrome/Firefox/Safari. If exact browser emulation is needed, use browser integration tests or a cookie implementation evaluated for that use case.
 
-## 5. System-wide CookieHandler và HttpClient-specific cookieHandler
+## 5. System-Wide CookieHandler vs. HttpClient-Specific cookieHandler
 
-Đây là phân biệt cực kỳ quan trọng trong Java:
+This is a critical distinction in Java:
 
-**`CookieHandler.setDefault(handler)`** thiết lập cookie handler **toàn JVM** cho Java HTTP URL stream protocol handlers, thường liên quan `HttpURLConnection`. Nó không gắn với user hiện tại và **không phù hợp** nếu một server process đang thực hiện requests thay mặt nhiều người dùng.
+**`CookieHandler.setDefault(handler)`** sets the **JVM-wide** cookie handler for Java HTTP URL stream protocol handlers, commonly associated with `HttpURLConnection`. It is not bound to the current user and is **unsuitable** when a server process makes requests on behalf of multiple users.
 
 ```java
-// Không dùng làm thiết kế multi-user cookie isolation.
+// Do not use as a multi-user cookie isolation design.
 CookieHandler.setDefault(new CookieManager());
 ```
 
-Đây là đoạn anti-pattern **minh họa**, không phải ví dụ khuyên chạy trong ứng dụng nhiều người dùng.
+This is an **illustrative** anti-pattern, not recommended code for multi-user applications.
 
-**`HttpClient.Builder.cookieHandler(handler)`** (Java 11+) cho phép gắn handler cụ thể vào một `HttpClient`:
+**`HttpClient.Builder.cookieHandler(handler)`** (Java 11+) binds a specific handler to one `HttpClient`:
 
 ```java
 CookieManager aliceJar =
@@ -185,11 +185,11 @@ HttpClient bobClient = HttpClient.newBuilder()
         .build();
 ```
 
-Lúc này **hai cookie stores thực sự khác nhau**. Nếu bạn tạo hai clients nhưng truyền **cùng biến `sharedJar`**, hai clients vẫn dùng **một kho cookies**, và rủi ro lẫn người dùng vẫn còn.
+Here **the two cookie stores are genuinely distinct**. If you construct two clients yet pass **the same `sharedJar` variable**, both clients still use **one cookie store**, and the cross-user mixing risk remains.
 
-**Lưu ý thêm:** `HttpClient.newHttpClient()` hoặc builder không được cấu hình `cookieHandler` **không tự lấy một `CookieHandler.setDefault` thành cookie store riêng**. Theo `HttpClient.cookieHandler()`, nếu builder không gắn handler, `Optional` trả về rỗng. Không suy đoán mọi HTTP API Java có cùng phạm vi global.
+**Additional note:** `HttpClient.newHttpClient()` or a builder without `cookieHandler` **does not automatically inherit `CookieHandler.setDefault` as a dedicated cookie store**. Per `HttpClient.cookieHandler()`, if the builder sets no handler, the returned `Optional` is empty. Do not assume all Java HTTP APIs share the same global scope.
 
-### 5.1. Thiết kế ownership tốt
+### 5.1. Good Ownership Design
 
 ```text
 UserSessionContext (Alice)
@@ -202,22 +202,22 @@ UserSessionContext (Bob)
      -> CookieManager Bob
         -> CookieStore Bob
 
-Không:
+Avoid:
   static CookieManager GLOBAL_JAR
-      -> tất cả HttpClient/user sessions cùng trỏ vào.
+      -> all HttpClients/user sessions point to it.
 ```
 
-Đừng dùng một `ThreadLocal<CookieManager>` làm giải pháp mặc định cho async tasks: session logic có thể chạy qua thread pools, virtual threads, callbacks và retries ở các threads khác nhau. **Session context phải truyền tường minh theo logical request/user ownership**. Nếu dùng object pool, bảo đảm không tái sử dụng một jar chứa token của user trước cho user kế tiếp.
+Do not use `ThreadLocal<CookieManager>` as a default solution for async tasks: session logic can hop across thread pools, virtual threads, callbacks, and retries on different threads. **Session context must be passed explicitly according to logical request/user ownership.** If using an object pool, ensure a jar holding a previous user's token is never reused for the next user.
 
-### 5.2. Kết nối TCP có thể được chia sẻ không?
+### 5.2. Can TCP Connections Be Shared?
 
-Tách cookie jar không nhất thiết có nghĩa mọi kết nối mạng phải có socket riêng mãi mãi; nhưng khi dùng `HttpClient` riêng, connection management thường thuộc từng client. Đừng đánh đổi **cookie credential isolation** để cố chia sẻ connection pool khi chưa có một thiết kế transport/client library hỗ trợ tách security context.
+Separating cookie jars does not necessarily mean every network connection must forever have its own socket; however, when using separate `HttpClient` instances, connection management typically belongs to each client. Never trade away **cookie credential isolation** just to share a connection pool unless you have a transport/client library design that explicitly isolates security contexts.
 
-Cookie state, `Authorization` header, proxy authentication, TLS client certificates, caches và redirects đều cần được xem xét cùng **principal ownership**; chỉ đổi cookie jar mà vẫn dùng một static bearer header sẽ không giải quyết lẫn danh tính.
+Cookie state, `Authorization` headers, proxy authentication, TLS client certificates, caches, and redirects must all be evaluated alongside **principal ownership**; swapping only the cookie jar while sharing a static bearer header will not prevent identity mixing.
 
-## 6. Vì sao same host + same path không phân biệt người dùng?
+## 6. Why Same Host + Same Path Does Not Distinguish Users
 
-Cookie matching của user agent chủ yếu xem **URL scope**, không xem người đang đăng nhập ở tầng business:
+User-agent cookie matching looks primarily at **URL scope**, not who is logged in at the business layer:
 
 ```text
 Alice:
@@ -228,114 +228,114 @@ Bob:
   GET https://api.example.test/me
   Cookie: sid=TOKEN_B
 
-Cả hai:
+Both:
   scheme=https
   host=api.example.test
   path=/me
 
-Nếu cùng CookieStore:
+If sharing CookieStore:
   Set-Cookie: sid=TOKEN_A; Path=/
-  sau đó Set-Cookie: sid=TOKEN_B; Path=/
-  -> request tiếp theo có thể mang TOKEN_B,
-     kể cả khi code tưởng đang gọi cho Alice.
+  then Set-Cookie: sid=TOKEN_B; Path=/
+  -> the next request may carry TOKEN_B,
+     even when code thinks it is calling for Alice.
 ```
 
-`Domain`, `Path` và `Secure` **không có chiều “userId”**. Một host có thể phục vụ hàng triệu users; nếu Java server outbound client dùng cookie jar toàn cục, host matching đúng vẫn có thể **gửi sai token hợp lệ**.
+`Domain`, `Path`, and `Secure` **have no “userId” dimension**. One host can serve millions of users; if a Java server's outbound client uses a global cookie jar, valid host matching can still **send the wrong valid token**.
 
-### 6.1. Một số lỗi thường gặp
+### 6.1. Common Mistakes
 
 ```java
-// Anti-pattern: một jar static được gắn vào mọi client.
+// Anti-pattern: one static jar attached to every client.
 static final CookieManager SHARED =
         new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
 
-// Mỗi request/user tạo client mới nhưng VẪN dùng chung jar.
+// Each request/user creates a new client yet STILL shares the jar.
 HttpClient clientForAnyUser = HttpClient.newBuilder()
         .cookieHandler(SHARED).build();
 ```
 
-Mã trên minh họa vấn đề, không phải chương trình hoàn chỉnh. Không có `synchronized` nào giải quyết được **sai ownership**: cho dù store thread-safe, nó vẫn chứa credential của các danh tính khác nhau. Đồng bộ chỉ xử lý data races, không tự phân biệt sessions.
+The code above illustrates the problem, not a complete program. No amount of `synchronized` fixes **wrong ownership**: even if the store is thread-safe, it still holds credentials for different identities. Synchronization prevents data races; it does not separate sessions.
 
-## 7. Browser cookie scope: Domain, Path, Secure, HttpOnly, SameSite
+## 7. Browser Cookie Scope: Domain, Path, Secure, HttpOnly, SameSite
 
-Các thuộc tính dưới đây quan trọng nhưng giải quyết **các vấn đề khác nhau**:
+The attributes below are important, yet solve **different problems**:
 
-| Attribute/quy tắc | Mục tiêu | Không bảo đảm |
+| Attribute/Rule | Goal | Does Not Guarantee |
 | --- | --- | --- |
-| Không đặt `Domain` | Browser tạo **host-only cookie**, không trải tới subdomains. | Không tách hai users cùng host/profile. |
-| `Domain=example.test` | Cho phép cookie áp cho domain và các subdomains phù hợp. | Không chứng minh subdomain đáng tin, có thể mở rộng attack surface. |
-| `Path=/app` | Giới hạn request paths được gửi cookie theo path-match. | Không phải security boundary giữa apps cùng host. |
-| `Secure` | Browser gửi cookie qua HTTPS/secure channel theo policy. | Không chống XSS/CSRF/token bị lấy cắp từ nơi khác. |
-| `HttpOnly` | Ngăn `document.cookie` đọc cookie qua browser JavaScript. | Không chặn script độc hại thực hiện authenticated actions qua browser. |
-| `SameSite=Strict/Lax/None` | Giới hạn cookie trong các bối cảnh cross-site browser requests. | Không thay authentication/authorization hoặc CSRF tokens. |
-| `Max-Age`/`Expires` | TTL/persistence phía user agent. | Không tự revoke token phía server. |
-| `__Host-` prefix | Browser hỗ trợ sẽ yêu cầu Secure, Path=/, không Domain, secure origin. | Không phân biệt người dùng cùng host/browser profile hoặc tạo TLS tự động. |
-| `Partitioned` | Cơ chế browser partitioned cookies trong ngữ cảnh third-party theo hỗ trợ. | Không phải cơ chế per-user isolation cho Java CookieManager. |
+| Omit `Domain` | Browser creates a **host-only cookie**, not spread to subdomains. | Does not isolate two users on the same host/profile. |
+| `Domain=example.test` | Allows the cookie to apply to the domain and matching subdomains. | Does not prove subdomains are trusted; can widen attack surface. |
+| `Path=/app` | Limits request paths receiving the cookie via path-matching. | Not a security boundary between apps on the same host. |
+| `Secure` | Browser sends the cookie over HTTPS/secure channels per policy. | Does not prevent XSS/CSRF/token theft elsewhere. |
+| `HttpOnly` | Prevents `document.cookie` from reading the cookie via browser JavaScript. | Does not stop malicious scripts from triggering authenticated browser actions. |
+| `SameSite=Strict/Lax/None` | Restricts cookies in cross-site browser request contexts. | Does not replace authentication/authorization or CSRF tokens. |
+| `Max-Age`/`Expires` | User-agent TTL/persistence. | Does not revoke the token on the server. |
+| `__Host-` prefix | Supporting browsers require Secure, `Path=/`, no Domain, secure origin. | Does not separate users on the same host/browser profile or provide TLS automatically. |
+| `Partitioned` | Browser partitioned-cookie mechanism in third-party contexts where supported. | Not a per-user isolation mechanism for Java CookieManager. |
 
-**Cookie “session” trong browser** thường được chia sẻ giữa các tabs cùng browser profile, không tự tách cho tab A/user A và tab B/user B. Nếu thật sự cần đăng nhập hai danh tính độc lập vào cùng website, hãy dùng **browser profiles/containers khác nhau** hoặc cơ chế application isolation được thiết kế riêng; `Path` không giải quyết user isolation đáng tin cậy.
+**“Session” cookies in browsers** are normally shared across tabs in the same browser profile, not isolated between tab A/user A and tab B/user B. If you truly need two independent identities signed in to the same website, use **separate browser profiles/containers** or a dedicated application-isolation design; `Path` does not reliably isolate users.
 
-### 7.1. Domain: host-only và subdomain
+### 7.1. Domain: Host-Only and Subdomains
 
-Với trình duyệt hiện đại, không đặt `Domain` thường tạo cookie **host-only** (chỉ đúng host đã set). Có `Domain=example.test` thì cookie có thể gửi tới `api.example.test`, `shop.example.test` và các subdomains phù hợp — nếu được browser chấp nhận theo public-suffix/host rules.
+In modern browsers, omitting `Domain` normally creates a **host-only** cookie (strictly the host that set it). With `Domain=example.test`, the cookie can be sent to `api.example.test`, `shop.example.test`, and matching subdomains—if accepted by the browser under public-suffix/host rules.
 
-**Khuyến nghị:** session auth cookie nên **không đặt Domain** nếu không có yêu cầu sharing giữa subdomains. Nếu nhiều apps cùng parent domain ở các mức tin cậy khác nhau, hạn chế Domain rộng để tránh cookie tossing/subdomain fixation.
+**Recommendation:** session auth cookies should **omit Domain** unless subdomain sharing is required. If multiple apps share a parent domain with differing trust levels, avoid broad Domains to prevent cookie tossing and subdomain fixation.
 
-**Không nhầm với `java.net.HttpCookie`:** implementation JDK 24/26 hỗ trợ RFC 6265 **một phần** và `HttpCookie.domainMatches` còn mô tả matching theo quy tắc lịch sử RFC 2965. Trong test JDK 24, `Domain=.example.test` được cookie manager chấp nhận và chuyển qua subdomain, còn `Domain=example.test` bị `ACCEPT_ORIGINAL_SERVER` từ chối trong cùng tình huống. **Đừng mang hành vi này thành quy tắc bắt buộc cho browser hiện đại**. Đó là bằng chứng cần test đúng HTTP client/provider nếu ứng dụng dựa vào cookie-domain behavior.
+**Do not confuse with `java.net.HttpCookie`:** the JDK 24/26 implementation has **partial** RFC 6265 support and `HttpCookie.domainMatches` also documents legacy RFC 2965 matching rules. In JDK 24 tests, `Domain=.example.test` was accepted by the cookie manager and sent to a subdomain, whereas `Domain=example.test` was rejected by `ACCEPT_ORIGINAL_SERVER` in the same scenario. **Do not turn this quirk into a mandatory rule for modern browsers.** It is proof that you must test the exact HTTP client/provider if an application relies on cookie-domain behavior.
 
-### 7.2. Port không cách ly cookie
+### 7.2. Ports Do Not Isolate Cookies
 
-Theo cookie protocol, port không phải một thành phần ranh giới bảo mật như nhiều người tưởng:
+Under the cookie protocol, ports are not a security boundary component as many assume:
 
 ```text
 https://api.example.test:443/account
 https://api.example.test:8443/account
 ```
 
-Cookie có thể được gửi tới **cùng host ở cổng khác**, tùy thuộc scheme/path/attributes và user agent. Đừng giả định chạy nhiều ứng dụng khác user ở các ports khác nhau trên cùng host sẽ tự tách auth cookies.
+Cookies can be sent to **the same host on a different port**, depending on scheme/path/attributes and the user agent. Do not assume running multi-user apps on different ports of the same host automatically separates auth cookies.
 
-Trong `CookieScopeRulesDemo`, test `portNotAnIsolationBoundary=PASS` chứng minh trên JDK24 rằng một cookie Secure phù hợp domain/path vẫn được chọn cho URI cùng host ở port 8443.
+In `CookieScopeRulesDemo`, the `portNotAnIsolationBoundary=PASS` check demonstrates on JDK 24 that a Secure cookie matching domain/path is still selected for a URI on the same host at port 8443.
 
-### 7.3. Path không phải authorization boundary
+### 7.3. Path Is Not an Authorization Boundary
 
-`Path=/portal` thường giới hạn việc **tự gửi** cookie tới `/portal` và các subpaths. Nhưng trên cùng host, apps có thể tạo/ghi cookies ở những paths khác; JavaScript khả năng truy cập giữa paths cũng không phải một cơ chế bảo mật theo user. Các ứng dụng thuộc mức tin cậy khác nhau nên ưu tiên **host separation** và auth design rõ ràng thay vì tưởng `Path` là sandbox.
+`Path=/portal` typically restricts **automatic sending** of the cookie to `/portal` and subpaths. On the same host, however, apps can read/write cookies across other paths; cross-path JavaScript access is also not a user-level security boundary. Applications at different trust levels should prefer **host separation** and explicit auth design rather than treating `Path` as a sandbox.
 
-### 7.4. Secure và HTTPS
+### 7.4. Secure and HTTPS
 
-Một session auth cookie production nên có `Secure` và được gửi qua HTTPS suốt toàn session. `Secure` bảo vệ quy tắc truyền qua channel an toàn, nhưng nếu TLS termination/proxy forwarding sai hoặc server có endpoint HTTP công khai không được chặn, vẫn có thể gặp rủi ro.
+A production session auth cookie should carry `Secure` and be sent over HTTPS throughout the entire session. `Secure` enforces secure-channel transmission rules, yet misconfigured TLS termination/proxy forwarding or an unblocked public HTTP endpoint can still introduce risk.
 
-**Trong demo loopback HTTP**, `Set-Cookie` cố ý **không có Secure** để `HttpClient` Java có thể gửi token qua `http://localhost` và kiểm thử. Đây là **ngoại lệ phục vụ thử nghiệm nội bộ**, không phải mẫu cấu hình cho sản phẩm Internet.
+**In the loopback HTTP demo**, `Set-Cookie` intentionally **omits `Secure`** so Java `HttpClient` can send the token over `http://localhost` for testing. This is **an exception for local testing**, not a configuration template for internet-facing production.
 
-### 7.5. SameSite và CSRF
+### 7.5. SameSite and CSRF
 
-- `SameSite=Strict` phù hợp khi application không cần cross-site navigation/flows có cookie.
-- `SameSite=Lax` thường hỗ trợ top-level navigations an toàn, nhưng không đồng nghĩa chống tất cả CSRF.
-- `SameSite=None` dùng cho trường hợp cross-site thực sự cần và theo browser rules phải kết hợp `Secure`.
-- Không dựa vào browser default SameSite: policy thực tế khác nhau theo môi trường.
-- Với các request thay đổi trạng thái, cân nhắc CSRF token, Origin/Referer validation và custom headers theo threat model.
+- `SameSite=Strict` fits when an application does not need cross-site navigation/flows carrying cookies.
+- `SameSite=Lax` generally supports safe top-level navigations, yet does not stop all CSRF.
+- `SameSite=None` is for cases genuinely requiring cross-site delivery and per browser rules must be combined with `Secure`.
+- Do not rely on browser default SameSite: actual defaults vary by environment.
+- For state-changing requests, consider CSRF tokens, Origin/Referer validation, and custom headers per threat model.
 
-**`SameSite` là một quy tắc browser, không là bằng chứng user authentication và không buộc Java CookieManager phải mô phỏng mọi điều kiện same-site của browser.** CORS cũng không phải authentication.
+**`SameSite` is a browser rule, not proof of user authentication, and it does not require Java CookieManager to simulate all browser same-site conditions.** CORS is not authentication either.
 
-### 7.6. __Host- cookie prefix
+### 7.6. `__Host-` Cookie Prefix
 
-Một cấu hình browser cookie auth thường dùng:
+A commonly used browser auth cookie configuration:
 
 ```http
 Set-Cookie: __Host-sid=RANDOM_TOKEN; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Theo browser prefix rules, `__Host-` yêu cầu Secure, không có Domain, Path=/ và secure origin. Điều này giảm rủi ro cookie bị subdomain ghi đè. Tuy nhiên:
+Under browser prefix rules, `__Host-` requires `Secure`, no `Domain`, `Path=/`, and a secure origin. This reduces the risk of cookies being overwritten by subdomains. However:
 
-- Không tự buộc token có entropy cao.
-- Không tự chấm dứt session trên server.
-- Không thay thế per-user jar isolation trong Java backend.
-- Port vẫn không phải cookie isolation boundary.
-- Không nên giả định `HttpCookie` Java có đầy đủ browser prefix validation.
+- It does not automatically ensure high token entropy.
+- It does not automatically terminate sessions on the server.
+- It does not replace per-user jar isolation in a Java backend.
+- Ports remain no cookie isolation boundary.
+- Do not assume Java `HttpCookie` performs full browser prefix validation.
 
-Ví dụ header này dành cho **HTTPS production conceptual policy**, không dùng nguyên với HTTP localhost demo.
+This example header is for a **conceptual HTTPS production policy**; do not use it verbatim in the HTTP localhost demo.
 
-## 8. Server-side session store và user/tenant binding
+## 8. Server-Side Session Store and User/Tenant Binding
 
-Phía server nên lưu session record mô tả danh tính và vòng đời. Mô hình:
+The server should store a session record describing identity and lifecycle. Model:
 
 ```text
 token verifier -> SessionRecord {
@@ -350,56 +350,56 @@ token verifier -> SessionRecord {
 }
 ```
 
-Đây là mô hình dữ liệu, không phải một object từ JDK. Server phải **xác minh record ở mỗi authenticated request** và kiểm tra authorization của resource cần dùng. Một cookie tên `sid` chỉ định danh một record khi token chưa bị thu hồi; giá trị token **không phải userId**.
+This is a data model, not a JDK object. The server must **verify the record on every authenticated request** and enforce authorization on the target resource. A cookie named `sid` merely identifies a record while the token is unrevoked; the token value is **not `userId`**.
 
-### 8.1. Không tin userId nhận từ query/header sau khi thấy cookie
+### 8.1. Do Not Trust userId from Query/Header After Seeing a Cookie
 
-Sai về ranh giới:
+Boundary mistake:
 
 ```text
 GET /orders?userId=alice
 Cookie: sid=TOKEN_BOB
 
-Ứng dụng:
-  "Có sid cookie, vậy dùng userId=alice trong query"
-  -> lỗi kiểm soát truy cập nếu Bob xem được dữ liệu Alice.
+Application:
+  "Has sid cookie, so use userId=alice from query"
+  -> broken access control if Bob can view Alice's data.
 ```
 
-Đúng: lấy **authenticated principal từ server-side token lookup**, rồi kiểm tra resource thuộc user/tenant đúng theo policy. UserId trong query/path có thể là dữ liệu đầu vào **để chọn resource**, nhưng **không tự có quyền**. Đây là lớp chống broken object-level authorization/IDOR, độc lập với cookie manager.
+Correct: derive the **authenticated principal from server-side token lookup**, then verify that the resource belongs to that user/tenant per policy. A `userId` in a query/path can serve as input **to select a resource**, but **grants no authority by itself**. This defends against broken object-level authorization/IDOR independently of the cookie manager.
 
-### 8.2. Session fixation và rotation
+### 8.2. Session Fixation and Rotation
 
-Khi user từ anonymous → authenticated, hoặc khi nâng quyền, server nên **phát hành session ID mới**, vô hiệu ID cũ theo chính sách. Không tái sử dụng một ID do client cung cấp rồi gán quyền đăng nhập cho ID ấy.
+When a user transitions from anonymous → authenticated, or upon privilege elevation, the server should **issue a new session ID** and invalidate the old ID per policy. Never reuse a client-supplied ID and attach login privileges to it.
 
-Trong demo, mỗi lần `POST /login` sinh token mới bằng `SecureRandom` (mô phỏng cấp session). **Demo không xác minh mật khẩu và không phải một hệ thống authentication production**; nó chỉ tạo các fake user labels `alice`/`bob` để chứng minh cookie jar isolation.
+In the demo, each `POST /login` generates a new token using `SecureRandom` (simulating session issuance). **The demo does not verify passwords and is not a production authentication system**; it merely accepts fake user labels `alice`/`bob` to demonstrate cookie jar isolation.
 
-### 8.3. Idle/absolute timeout, revocation, logout
+### 8.3. Idle/Absolute Timeout, Revocation, Logout
 
-- **Idle timeout:** không có hoạt động trong khoảng chính sách thì session không hợp lệ.
-- **Absolute timeout:** hết thời hạn tổng ngay cả khi có hoạt động.
-- **Logout:** revoke session record phía server và gửi cookie deletion phù hợp `Path/Domain`.
-- **Reauthentication:** có thể bắt buộc khi thao tác nhạy cảm hoặc có tín hiệu rủi ro.
-- **Rotation:** phát hành token mới với cơ chế chống replay/race theo policy.
+- **Idle timeout:** inactivity beyond the policy window invalidates the session.
+- **Absolute timeout:** total lifetime expires even with activity.
+- **Logout:** revoke the server-side session record and send a cookie deletion matching `Path/Domain`.
+- **Reauthentication:** may be required for sensitive actions or risk signals.
+- **Rotation:** issue a new token with replay/race handling per policy.
 
-Gửi `Set-Cookie: sid=; Max-Age=0; Path=/` chỉ **xóa cookie ở user agent**. **Bắt buộc revoke session server-side**, vì bản sao của session token đã bị đánh cắp vẫn có thể được gửi từ một HTTP client khác.
+Sending `Set-Cookie: sid=; Max-Age=0; Path=/` only **deletes the cookie on the user agent**. **Server-side session revocation is mandatory**, because a stolen copy of the session token can still be sent from another HTTP client.
 
-### 8.4. Lưu session phân tán
+### 8.4. Distributed Session Storage
 
-Demo dùng `ConcurrentHashMap` in-memory để ngắn gọn. Production nhiều replicas thường cần session store tập trung/replicated hoặc thiết kế token/state khác được đánh giá kỹ. Phải xét:
+The demo uses an in-memory `ConcurrentHashMap` for brevity. Multi-replica production services typically need a centralized/replicated session store or a carefully evaluated token/state architecture. Consider:
 
-- Atomic revoke/rotation.
-- TTL consistency và clock handling.
-- Race giữa logout/retry/parallel requests.
-- Hash/verifier storage nếu threat model bao gồm read-only leak của store.
-- Tenant separation, access control của data store.
-- At-rest encryption và backup protection.
-- Eviction/cleanup, metrics, audit và incident response.
+- Atomic revocation/rotation.
+- TTL consistency and clock handling.
+- Races among logout/retries/parallel requests.
+- Hashing/verifier storage if the threat model includes read-only store leaks.
+- Tenant separation and access control on the data store.
+- At-rest encryption and backup protection.
+- Eviction/cleanup, metrics, auditing, and incident response.
 
-Không dùng một static map đơn giản rồi kết luận phiên bền vững qua restart/horizontal scaling.
+Do not use a simple static map and assume sessions persist across restarts or horizontal scaling.
 
-## 9. Thiết kế per-user/per-session CookieManager
+## 9. Designing Per-User/Per-Session CookieManager
 
-Một service Java thay mặt nhiều users gọi một upstream service nên có **session context có ownership rõ ràng**:
+A Java service calling an upstream service on behalf of multiple users should have a **session context with explicit ownership**:
 
 ```text
 Incoming request (verified principal = Alice)
@@ -414,42 +414,42 @@ invoke upstream via HttpClient tied to that cookie jar
 response goes back only to Alice's request context
 ```
 
-Quy tắc:
+Rules:
 
-1. Không dùng một jar singleton cho mọi người dùng.
-2. Không tạo jar mới trên **mỗi request** nếu cần duy trì phiên giữa requests; tạo trên **logical session/login**.
-3. Key isolation context bằng **verified principal/tenant/account**, không lấy userId tùy tiện từ HTTP header chưa xác thực.
-4. Một user có nhiều tài khoản upstream có thể cần **nhiều jar riêng** ngay cả khi userId giống.
-5. Không dùng `ThreadLocal` làm ranh giới session với asynchronous callbacks/retries; truyền context tường minh.
-6. Có lifecycle: create, use, rotate, logout/revoke, expire, clear/dispose.
-7. Nếu dùng retry/redirect, đánh giá host/credentials và liệu cookie có thể được gửi sai server không.
-8. Với shared `HttpClient` ở system level, đừng gắn một CookieManager dùng chung để gửi authenticated cookies của nhiều users.
-9. Có **cache isolation**: user-specific HTTP response không được lưu dưới một cache key chỉ theo URL.
-10. Không dùng `CookieStore.getCookies()` để log debug; đó có thể là bearer tokens.
+1. Never use a singleton jar for all users.
+2. Do not create a new jar on **every request** if state must persist across requests; create one per **logical session/login**.
+3. Key isolation contexts by **verified principal/tenant/account**, never by an arbitrary `userId` from an unverified HTTP header.
+4. One user with multiple upstream accounts may need **multiple separate jars** even with the same `userId`.
+5. Do not rely on `ThreadLocal` as a session boundary across asynchronous callbacks/retries; pass context explicitly.
+6. Manage lifecycle: create, use, rotate, logout/revoke, expire, clear/dispose.
+7. When using retries/redirects, audit host/credentials and whether cookies could be sent to the wrong server.
+8. With a system-level shared `HttpClient`, do not attach a shared CookieManager to send authenticated cookies for multiple users.
+9. Enforce **cache isolation**: user-specific HTTP responses must never be stored under a URL-only cache key.
+10. Never use `CookieStore.getCookies()` for debug logging; those can be bearer tokens.
 
-### 9.1. Khi nào dùng một CookieManager chung?
+### 9.1. When Is One Shared CookieManager Appropriate?
 
-Một **một-user desktop app** hoặc một **single service account** chỉ có một principal và một upstream session có thể dùng một CookieManager lâu dài. Nhưng khi một process chứa nhiều logical identities, shared jar có thể làm lẫn phiên. “Mọi request vào cùng domain” là dấu hiệu cần **tách jar hơn**, không phải dấu hiệu nên gom jar.
+A **single-user desktop app** or a **single service account** with one principal and one upstream session can use one long-lived CookieManager. Whenever one process handles multiple logical identities, however, a shared jar can mix sessions. “All requests go to the same domain” is a reason to **separate jars even more strictly**, not a reason to merge them.
 
-## 10. Chương trình hoàn chỉnh 1 — CookieSessionIsolationDemo.java
+## 10. Complete Program 1 — CookieSessionIsolationDemo.java
 
-Chương trình này **không sử dụng tài khoản thật**. Nó tạo một `HttpServer` trên loopback với ba routes:
+This program **uses no real accounts**. It creates an `HttpServer` on loopback with three routes:
 
-- `POST /login`: nhận nhãn fake `alice` hoặc `bob` để **mô phỏng** tạo phiên, sinh token 192-bit với `SecureRandom`, lưu mapping trong server, trả `Set-Cookie`.
-- `GET /me`: đọc cookie `sid`, tra session store rồi trả `user:alice` hoặc `user:bob` nếu token còn hợp lệ, nếu không trả 401.
-- `POST /logout`: xóa token khỏi session store và gửi cookie `Max-Age=0`.
+- `POST /login`: accepts fake label `alice` or `bob` to **simulate** session creation, generates a 192-bit token via `SecureRandom`, stores the mapping on the server, and returns `Set-Cookie`.
+- `GET /me`: reads the `sid` cookie, looks up the session store, and returns `user:alice` or `user:bob` if valid, otherwise 401.
+- `POST /logout`: removes the token from the session store and sends a `Max-Age=0` cookie.
 
-Chương trình tạo các `HttpClient` dùng **CookieManager riêng** cho Alice/Bob, rồi cố tình tạo hai clients dùng chung **một `CookieManager`** trong phần **negative test**. Nó chứng minh:
+The program creates `HttpClient` instances with **separate CookieManagers** for Alice and Bob, then intentionally creates two clients sharing **one `CookieManager`** in the **negative test** section. It proves:
 
-- Với jar riêng: Alice chỉ nhận Alice, Bob chỉ nhận Bob.
-- Với jar chung: client được tưởng là Bob có thể thấy cookie phiên Alice, rồi client được tưởng là Alice có thể thấy cookie phiên Bob. Đây là **lỗi kiến trúc được minh họa trong môi trường không dữ liệu thật**, không phải cách triển khai nên dùng.
-- Xóa jar không có nghĩa server token tự bị revoke.
-- Logout Alice làm token Alice cũ không còn dùng được, Bob không bị ảnh hưởng.
-- Cookie policy `ACCEPT_NONE` không tạo ra authenticated session sau một response đặt cookie, và `HttpClient` không có cookie jar mặc định không tự nhớ session.
+- With separate jars: Alice gets only Alice, Bob gets only Bob.
+- With a shared jar: the client meant to represent Bob can see Alice's session cookie, and then the client meant to represent Alice can see Bob's session cookie. This is **an architectural bug demonstrated without real data**, not a pattern to deploy.
+- Clearing the jar does not automatically revoke the server token.
+- Logging out Alice invalidates Alice's old token while Bob remains unaffected.
+- Cookie policy `ACCEPT_NONE` does not establish an authenticated session after a cookie-setting response, and an `HttpClient` without a cookie jar does not retain sessions automatically.
 
-**Không yêu cầu kết nối Internet, database, Maven/Gradle hoặc external libraries.**
+**Requires no Internet connection, database, Maven/Gradle, or external libraries.**
 
-### 10.1. Source đầy đủ
+### 10.1. Full Source
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -701,18 +701,18 @@ public final class CookieSessionIsolationDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
-Lưu source UTF-8 đúng tên `CookieSessionIsolationDemo.java` rồi chạy:
+Save the UTF-8 source strictly as `CookieSessionIsolationDemo.java` and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CookieSessionIsolationDemo.java
 java CookieSessionIsolationDemo
 ```
 
-`jdk.httpserver` cung cấp `HttpServer`, `java.net.http` cung cấp `HttpClient` và `java.base` chứa `CookieManager`. Với Java 17+ và code classpath như demo, chúng được JDK giải quyết khi compile. Nếu dùng named `module-info.java`, khai báo `requires jdk.httpserver;` và `requires java.net.http;`. Không cần external JAR. Server bind loopback/port do OS chọn và dừng trong `finally`.
+`jdk.httpserver` provides `HttpServer`, `java.net.http` provides `HttpClient`, and `java.base` contains `CookieManager`. With Java 17+ and classpath code like this demo, the JDK resolves them during compilation. If using a named `module-info.java`, declare `requires jdk.httpserver;` and `requires java.net.http;`. No external JAR is needed. The server binds loopback on an OS-assigned port and stops in `finally`.
 
-### 10.3. Stdout chính xác đã kiểm chứng trên JDK 24
+### 10.3. Verified Exact Stdout on JDK 24
 
 ```text
 freshAliceAnonymous=PASS
@@ -736,47 +736,47 @@ acceptNoneDoesNotPersist=PASS
 checks=18/18
 ```
 
-Có **18 kiểm tra PASS** và một dòng tổng kết. Không có token ngẫu nhiên nào được in ra. Các kết quả không phụ thuộc vào giá trị token cụ thể vì test chỉ so status/body an toàn.
+There are **18 PASS checks** and one summary line. No random tokens are printed. Results do not depend on specific token values because checks compare only safe statuses/bodies.
 
-### 10.4. Đọc từng nhóm kết quả
+### 10.4. Interpreting Each Result Group
 
-**`freshAliceAnonymous`:** một client chưa login không có `sid`, server trả 401. Handler `me` chủ động xử lý `token == null`, không gọi `ConcurrentHashMap.get(null)`.
+**`freshAliceAnonymous`:** an unauthenticated client has no `sid`, and the server returns 401. The `me` handler proactively handles `token == null` without calling `ConcurrentHashMap.get(null)`.
 
-**`aliceLogin/bobLogin`:** hai HTTP clients với hai cookie jars riêng nhận `Set-Cookie` riêng. Các nhãn user chỉ dùng để mô phỏng, không kiểm tra password hay danh tính thực.
+**`aliceLogin/bobLogin`:** two HTTP clients with two separate cookie jars receive separate `Set-Cookie` headers. The user labels are purely for simulation, with no password or real identity check.
 
-**`aliceIsolated/bobIsolated/isolatedJarsSeparate`:** requests tiếp theo tự mang cookie tương ứng; `CookieStore` của Alice và Bob là những object độc lập.
+**`aliceIsolated/bobIsolated/isolatedJarsSeparate`:** subsequent requests automatically carry the matching cookie; Alice's and Bob's `CookieStore` instances are distinct objects.
 
-**`sharedDemoLoginAlice` rồi `sharedJarAliceSeenByBob`:** client thứ nhất ghi Alice token vào một `sharedJar`; client thứ hai, dù được gọi là “Bob client” theo logic, lại tự gửi token Alice. Test cố ý xác nhận `user:alice` để phơi bày nguy cơ.
+**`sharedDemoLoginAlice` then `sharedJarAliceSeenByBob`:** the first client writes Alice's token into a `sharedJar`; the second client, though logically labeled “Bob client”, automatically sends Alice's token. The check intentionally asserts `user:alice` to expose the hazard.
 
-**`sharedDemoLoginBob` rồi `sharedJarBobSeenByAlice`:** login Bob ghi cookie `sid` mới vào **cùng jar**, khiến client thứ nhất sau đó nhìn thấy phiên Bob. Đây là **negative test cảnh báo**, không phải “hành vi đúng” cho sản phẩm.
+**`sharedDemoLoginBob` then `sharedJarBobSeenByAlice`:** Bob's login writes a new `sid` cookie into **the same jar**, causing the first client to subsequently see Bob's session. This is a **cautionary negative test**, not “correct production behavior”.
 
-**`sharedJarCleared`:** gọi `removeAll()` trên shared store khiến client không còn tự gửi cookie. Nhưng token đã phát hành trên server không tự bị revoke chỉ vì client xóa jar.
+**`sharedJarCleared`:** calling `removeAll()` on the shared store stops the client from automatically sending cookies. However, an issued token on the server is not revoked merely because the client cleared its jar.
 
-**`logoutAlice/aliceInvalidated`:** handler `/logout` xóa mapping token Alice khỏi `SESSIONS`. Sau đó Alice không được xác thực.
+**`logoutAlice/aliceInvalidated`:** the `/logout` handler removes Alice's token mapping from `SESSIONS`. Afterward, Alice is unauthenticated.
 
-**`bobUnaffected`:** Bob dùng jar riêng và vẫn có session hợp lệ; logout Alice không làm mất phiên Bob.
+**`bobUnaffected`:** Bob uses a separate jar and still has a valid session; Alice logging out does not terminate Bob's session.
 
-**`replayedOldTokenRejected`:** một client không có jar cố ý gửi lại token Alice cũ; server vẫn trả 401 vì record đã bị hủy. Đây là bằng chứng **server-side revocation**, khác với việc xóa cookie ở client.
+**`replayedOldTokenRejected`:** a jar-less client intentionally replays Alice's old token; the server still returns 401 because the record was destroyed. This demonstrates **server-side revocation**, as opposed to deleting cookies on the client.
 
-**`noCookieClientAnonymous`:** `HttpClient.newHttpClient()` không gắn cookie handler không tự duy trì session cookie cho test này.
+**`noCookieClientAnonymous`:** `HttpClient.newHttpClient()` without a cookie handler does not retain the session cookie in this test.
 
-**`noCookieAcceptPolicyLogin` rồi `acceptNoneDoesNotPersist`:** `ACCEPT_NONE` có thể nhận HTTP response “session-created”, nhưng không lưu cookie, nên request kế tiếp không được xác thực.
+**`noCookieAcceptPolicyLogin` then `acceptNoneDoesNotPersist`:** `ACCEPT_NONE` receives the “session-created” HTTP response, yet does not save the cookie, so the next request stays unauthenticated.
 
-### 10.5. Giới hạn demo — không copy thẳng vào production
+### 10.5. Demo Limitations — Do Not Copy Verbatim into Production
 
-- Endpoint `POST /login` chỉ nhận fake label `alice`/`bob`, **không có mật khẩu**, OAuth2/OIDC hoặc credential validation. Đây là cách tạo dữ liệu giả để test cookie isolation, **không phải authentication implementation**.
-- `sid` trên localhost HTTP **không có Secure** để demo chạy. Trên HTTPS production phải đặt `Secure`, `HttpOnly`, `SameSite` phù hợp; cân nhắc prefix `__Host-`.
-- `ConcurrentHashMap` không có session idle/absolute timeout, persistence, distributed storage, authZ/tenant binding.
-- `cookieValue` là parser nhỏ dành cho một cookie đơn giản; không phải parser đầy đủ cho untrusted raw Cookie headers, duplicate cookie names, quoting và profile edge cases.
-- `readNBytes(16)` là toy input limit, không phải API login production.
-- Không có CSRF token/referer/origin checking; login/logout routes không phục vụ browser Internet.
-- Không xử lý network failures, redirects, retries hoặc real identity provider.
-- Mục đích bài là **scope của cookie jars và server revocation**, không cung cấp một bộ session framework bảo mật trọn vẹn.
-- Test không chạy trên browser; `HttpClient` và `CookieManager` có behavior khác browser về SameSite/prefixes.
+- The `POST /login` endpoint accepts only fake labels `alice`/`bob`, with **no passwords**, OAuth2/OIDC, or credential validation. This generates dummy data to test cookie isolation, **not an authentication implementation**.
+- `sid` on localhost HTTP **omits `Secure`** so the demo can run. Over production HTTPS, set `Secure`, `HttpOnly`, and appropriate `SameSite`; consider the `__Host-` prefix.
+- `ConcurrentHashMap` lacks session idle/absolute timeouts, persistence, distributed storage, and authZ/tenant binding.
+- `cookieValue` is a minimal parser for a single simple cookie; it is not a full parser for untrusted raw Cookie headers, duplicate cookie names, quoting, or profile edge cases.
+- `readNBytes(16)` is a toy input limit, not a production login API.
+- There is no CSRF token/referer/origin checking; the login/logout routes do not serve Internet browsers.
+- Network failures, redirects, retries, and real identity providers are not handled.
+- The lesson's goal is **cookie jar scope and server revocation**, not providing a full-featured secure session framework.
+- The tests do not run in a browser; `HttpClient` and `CookieManager` differ from browsers regarding SameSite/prefixes.
 
-## 11. Chương trình hoàn chỉnh 2 — CookieScopeRulesDemo.java
+## 11. Complete Program 2 — CookieScopeRulesDemo.java
 
-Bài kiểm tra thứ hai không dùng network. Nó gọi trực tiếp:
+The second test uses no network. It invokes directly:
 
 ```java
 CookieManager.put(URI responseUri,
@@ -785,21 +785,21 @@ CookieManager.get(URI requestUri,
                   Map<String, List<String>> requestHeaders);
 ```
 
-Đây là chữ ký ý tưởng của phương thức, không phải code độc lập khi thiếu manager instance/arguments thực. `put` ghi cookies từ `Set-Cookie`, `get` tạo các header cookies phù hợp với URI theo Java implementation.
+These are conceptual method signatures, not standalone runnable code without a manager instance and real arguments. `put` stores cookies from `Set-Cookie`, and `get` generates cookie headers matching the URI per the Java implementation.
 
-### 11.1. Những điều kiểm chứng
+### 11.1. What Is Verified
 
-- HTTPS + đúng path trả cookie Secure.
-- HTTP không gửi cookie có `Secure`.
-- Cookie preferences không Secure vẫn có thể được gửi qua HTTP; đừng dùng loại cookie này cho session auth.
-- Path `/account` không được áp cho `/public`.
-- Host-only cookies không được gửi sang một host khác.
-- Port khác nhưng cùng host/scheme/path **không tạo ranh giới cách ly**.
-- Explicit `Domain=.example.test` trên JDK test có thể cho subdomains nhận cookie.
-- `Max-Age=0` không còn xuất hiện khi lấy cookies.
-- `CookieStore.removeAll` xóa cookie state client.
+- HTTPS + matching path returns the `Secure` cookie.
+- HTTP does not send the `Secure` cookie.
+- A non-Secure preferences cookie can still be sent over HTTP; never use this kind of cookie for session auth.
+- Path `/account` is not applied to `/public`.
+- Host-only cookies are not sent to a different host.
+- A different port with the same host/scheme/path **does not create an isolation boundary**.
+- Explicit `Domain=.example.test` on the test JDK allows subdomains to receive the cookie.
+- `Max-Age=0` no longer appears when retrieving cookies.
+- `CookieStore.removeAll` clears client cookie state.
 
-### 11.2. Source đầy đủ
+### 11.2. Full Source
 
 ```java
 import java.net.CookieManager;
@@ -885,14 +885,14 @@ public final class CookieScopeRulesDemo {
 }
 ```
 
-### 11.3. Biên dịch, kết quả và giải thích khác biệt định dạng
+### 11.3. Compiling, Results, and Formatting Differences Explained
 
 ```bash
 javac --release 17 -encoding UTF-8 CookieScopeRulesDemo.java
 java CookieScopeRulesDemo
 ```
 
-**Stdout đã kiểm chứng JDK 24:**
+**Verified Stdout on JDK 24:**
 
 ```text
 httpsAccountSendsSid=PASS
@@ -910,248 +910,248 @@ removeAllClearsJar=PASS
 scopeChecks=12/12
 ```
 
-Có **12 kiểm tra PASS** và một dòng tổng kết. Các URIs `example.test` chỉ là chuỗi dùng cho `CookieManager.get/put`; chương trình **không tạo HTTP connection đến những tên miền đó**.
+There are **12 PASS checks** and one summary line. The `example.test` URIs are merely strings passed to `CookieManager.get/put`; the program **makes no HTTP connections to those domains**.
 
-Một chi tiết API hữu ích: JDK có thể serialize cookie `prefs` dạng `prefs="vi";$Path="/";...` thay vì literal `prefs=vi`. Vì vậy phép thử kiểm tra `contains("prefs=")`, không dựa vào một định dạng header version-specific. Nếu ứng dụng cần phân tích header chuẩn, dùng parser phù hợp thay vì gọi `String.contains` như authorization logic. **Code này chỉ là test cookie-selection behavior**, không phải cách đọc quyền truy cập production.
+A helpful API detail: the JDK can serialize the `prefs` cookie as `prefs="vi";$Path="/";...` rather than literal `prefs=vi`. Therefore, the check tests `contains("prefs=")` instead of relying on one version-specific header format. If an application needs standard header parsing, use a proper parser instead of calling `String.contains` as authorization logic. **This code only tests cookie-selection behavior**, not how to read access permissions in production.
 
-### 11.4. Không hiểu sai kết quả Domain
+### 11.4. Do Not Misinterpret the Domain Result
 
-Java SE 26 `HttpCookie` ghi rõ **partial support for RFC 6265**. Trong JDK24 dùng cho kiểm thử, `CookieManager` với `CookiePolicy.ACCEPT_ORIGINAL_SERVER` chấp nhận `Domain=.example.test` cho subdomain, nhưng **không chấp nhận `Domain=example.test`** trong scenario tương ứng. Điều này liên quan historical domain matcher của Java.
+Java SE 26 `HttpCookie` states **partial support for RFC 6265**. In the JDK 24 runtime used for testing, `CookieManager` with `CookiePolicy.ACCEPT_ORIGINAL_SERVER` accepted `Domain=.example.test` for a subdomain, yet **did not accept `Domain=example.test`** in the corresponding scenario. This relates to Java's historical domain matcher.
 
-Trong **browser cookie rules hiện đại**, dấu chấm đầu của Domain có thể được bỏ qua theo semantics tương ứng. **Không dùng quirks của JDK để thiết kế browser security policy**, và không dùng browser assumptions để đoán kết quả `CookieManager` mà không kiểm thử.
+Under **modern browser cookie rules**, a leading dot in Domain can be ignored per standard semantics. **Do not use JDK quirks to design browser security policies**, and do not use browser assumptions to guess `CookieManager` behavior without testing.
 
-## 12. Cách tránh rò cookie khi xử lý nhiều users song song
+## 12. Preventing Cookie Leaks Under Concurrent Multi-User Handling
 
-Một service Java thường có request handlers chạy đồng thời. Các lỗi về session scope không nhất thiết cần race:
+A Java service typically runs concurrent request handlers. Session-scope bugs do not even require a race condition:
 
 ```text
-t=1 Alice request -> sharedJar nhận sid=A
-t=2 Bob request   -> sharedJar gửi sid=A -> sai user
-t=3 Bob login     -> sharedJar nhận sid=B (thay A)
-t=4 Alice request -> sharedJar gửi sid=B -> sai user
+t=1 Alice request -> sharedJar receives sid=A
+t=2 Bob request   -> sharedJar sends sid=A -> wrong user
+t=3 Bob login     -> sharedJar receives sid=B (replaces A)
+t=4 Alice request -> sharedJar sends sid=B -> wrong user
 ```
 
-Đây là lỗi **ownership** có thể tái hiện tuần tự; tăng synchronized/locks trên cookie manager **không làm đúng danh tính**.
+This is an **ownership** bug reproducible sequentially; adding `synchronized`/locks on the cookie manager **does not fix the identity**.
 
-### 12.1. Multi-tenancy
+### 12.1. Multi-Tenancy
 
-Trong hệ thống đa tenant, không dùng một key jar chung theo `host` hoặc `serviceName` khi nhiều tenants/users truy cập chung upstream origin. Một partition key thích hợp có thể cần:
+In a multi-tenant system, never key a shared jar only by `host` or `serviceName` when multiple tenants/users hit the same upstream origin. A proper partition key may need:
 
 ```text
 (tenantId, verifiedUserId, upstreamAccountId, authSessionId)
 ```
 
-Chỉ dùng key đã được xác thực/kiểm soát. Tùy use case, cùng user có thể có nhiều session ở thiết bị khác nhau hoặc nhiều upstream accounts — mỗi credentials context cần isolation riêng.
+Use only verified/controlled keys. Depending on the use case, the same user may have multiple sessions across devices or multiple upstream accounts—each credential context needs separate isolation.
 
-### 12.2. Background jobs và async callbacks
+### 12.2. Background Jobs and Async Callbacks
 
-Khi hàng nghìn tasks chạy đồng thời:
+When thousands of tasks run concurrently:
 
-- Truyền một `UserSessionContext` tường minh vào task.
-- Không dựa vào mutable static variable `currentUser`.
-- Không dựa vào `ThreadLocal` mà không bảo toàn context qua async boundaries.
-- Không tái sử dụng một global `HttpClient` với global cookie jar cho nhiều tenants.
-- Trước mỗi request đi tới upstream, xác nhận session ownership vẫn hợp lệ.
-- Khi user logout, hủy queue jobs hoặc ngăn jobs tiếp tục dùng credential đã thu hồi.
-- Nếu cookie jar có TTL, resource cleanup phải theo logical session lifecycle.
+- Pass an explicit `UserSessionContext` into each task.
+- Do not rely on a mutable static `currentUser` variable.
+- Do not rely on `ThreadLocal` without propagating context across async boundaries.
+- Do not reuse a global `HttpClient` with a global cookie jar across multiple tenants.
+- Before every upstream request, verify session ownership is still valid.
+- When a user logs out, cancel queued jobs or prevent jobs from continuing to use the revoked credential.
+- If a cookie jar has a TTL, tie resource cleanup to the logical session lifecycle.
 
-### 12.3. Redirects và same-origin assumptions
+### 12.3. Redirects and Same-Origin Assumptions
 
-Một HTTP client có redirect policy riêng. Khi request có session cookie và server trả redirect, hãy đánh giá:
+An HTTP client has its own redirect policy. When a request carries a session cookie and the server returns a redirect, evaluate:
 
-- Redirect target host có được trust/allowlist không?
-- Cookie/domain/path matching theo client có thể gửi cookie ở đâu?
-- Có custom headers `Authorization` được copy sang redirect target không?
-- Có downgrade HTTPS→HTTP không?
-- Có chuyển từ tenant A host sang tenant B host không?
+- Is the redirect target host trusted/allowlisted?
+- Where could the client's cookie/domain/path matching send the cookie?
+- Are custom `Authorization` headers copied to the redirect target?
+- Could an HTTPS→HTTP downgrade happen?
+- Could it redirect from tenant A's host to tenant B's host?
 
-Không mở `followRedirects(ALWAYS)` cho một application outbound client chứa credentials mạnh mà chưa có chính sách URI và kiểm thử.
+Do not enable `followRedirects(ALWAYS)` on an application's outbound client carrying strong credentials without URI policies and testing.
 
-## 13. Shared response caches cũng có thể lẫn user
+## 13. Shared Response Caches Can Also Mix Users
 
-Ngay cả khi cookie jar tách đúng, một tầng cache có thể trả dữ liệu của user khác nếu cache key chỉ có URL:
+Even when cookie jars are properly isolated, a caching layer can return another user's data if the cache key uses only the URL:
 
 ```text
 GET /account -> cache key "/account"
-Alice -> response "balance Alice" được cache
-Bob   -> cache hit "/account" => nhận "balance Alice"
+Alice -> response "balance Alice" is cached
+Bob   -> cache hit "/account" => receives "balance Alice"
 ```
 
-Với nội dung session-sensitive, nên dùng chính sách cache phù hợp như:
+For session-sensitive content, use an appropriate caching policy such as:
 
 ```http
 Cache-Control: no-store
 ```
 
-Đây là một **mẫu header**; production cần đánh giá browser/private/shared caches và CDN behavior. Một số tình huống cho phép `private` caching có kiểm soát, nhưng **không mặc định dùng shared cache cho authenticated content**. `Vary: Cookie` không phải giải pháp chung để an toàn với mọi proxy/CDN; phải hiểu cache key và bypass rules thực tế.
+This is a **sample header**; production systems must evaluate browser/private/shared caches and CDN behavior. Some scenarios permit controlled `private` caching, yet **never use a shared cache by default for authenticated content**. `Vary: Cookie` is not a universal fix safe across every proxy/CDN; you must understand actual cache keys and bypass rules.
 
-Tương tự, không đưa session token vào `ETag`, URL, analytics event hoặc logs. Với OAuth bearer tokens và cookies, credential nào cũng cần ranh giới truy cập rõ.
+Similarly, never put session tokens into `ETag`, URLs, analytics events, or logs. Whether using OAuth bearer tokens or cookies, every credential requires strict access boundaries.
 
-## 14. Test matrix để không chia sẻ cookie sai người dùng
+## 14. Test Matrix to Prevent Cross-User Cookie Sharing
 
-| Test | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Result |
 | --- | --- | --- |
-| Alice và Bob độc lập | Hai CookieManager, cùng URL. | Alice→Alice, Bob→Bob. |
-| Jar dùng chung | Hai HttpClient trỏ một CookieManager. | Negative test phát hiện session crossover. |
-| Policy ACCEPT_ORIGINAL_SERVER | Một jar chung cùng host. | Policy không tự tách users. |
-| User mới chưa login | Jar trống. | 401/anonymous. |
-| Client không cookie handler | `HttpClient.newHttpClient()`. | Không tự replay session từ một jar user khác. |
-| ACCEPT_NONE | Không nhận Set-Cookie. | Request sau vẫn anonymous. |
-| Logout | Revoke server session + expire cookie. | Token cũ không hợp lệ. |
-| Replay token đã logout | Custom request có token cũ. | 401; server-side revocation hoạt động. |
-| Bob khi Alice logout | Hai jars độc lập. | Bob vẫn authenticated. |
-| Cùng host, khác port | Cookie scope cùng host. | Không giả định port tạo isolation. |
-| Secure cookie qua HTTP | HTTP URL. | Cookie Secure không được gửi theo policy. |
-| Host-only cookie sang subdomain | Một host khác. | Không được gửi theo host-only rule. |
-| Domain rộng | Parent domain cookie. | Nhận diện khả năng bị share giữa subdomains. |
-| Path restriction | `/account` vs `/public`. | Scope khác nhau theo path, không phải authZ. |
-| Cookie quá hạn | `Max-Age=0`. | Không được gửi lại. |
-| Duplicate cookie names | Hai names/scopes/path. | Parser/server có policy xác định, không chọn ngẫu nhiên. |
-| Multi-thread/async | Hai users chạy song song. | Không có cross-session state. |
-| Multi-tenant | Cùng host và user labels khác tenant. | Token được bind đúng tenant và kiểm tra resource authZ. |
-| Browser tabs | Hai tabs cùng profile. | Không kỳ vọng cookie tự cách ly theo tab. |
-| Login privilege upgrade | ID cũ và ID mới. | Token cũ bị vô hiệu khi rotation. |
-| Cache isolation | `GET /me` /account. | Không phục vụ cross-user cached response. |
-| Redirect | 3xx từ upstream. | Không lộ cookie/token cho host không được phép. |
+| Independent Alice and Bob | Two CookieManagers, same URL. | Alice→Alice, Bob→Bob. |
+| Shared jar | Two HttpClients pointing to one CookieManager. | Negative test catches session crossover. |
+| `ACCEPT_ORIGINAL_SERVER` policy | One shared jar, same host. | Policy does not separate users itself. |
+| Fresh unauthenticated user | Empty jar. | 401/anonymous. |
+| Client without cookie handler | `HttpClient.newHttpClient()`. | Does not replay session from another user's jar. |
+| `ACCEPT_NONE` | Rejects `Set-Cookie`. | Subsequent request remains anonymous. |
+| Logout | Revoke server session + expire cookie. | Old token is invalid. |
+| Replay logged-out token | Custom request with old token. | 401; server-side revocation works. |
+| Bob when Alice logs out | Two independent jars. | Bob remains authenticated. |
+| Same host, different port | Cookie scoped to same host. | Do not assume port creates isolation. |
+| Secure cookie over HTTP | HTTP URL. | Secure cookie not sent per policy. |
+| Host-only cookie to subdomain | Different host. | Not sent per host-only rule. |
+| Broad Domain | Parent domain cookie. | Detect potential sharing across subdomains. |
+| Path restriction | `/account` vs. `/public`. | Scoped by path, not authZ. |
+| Expired cookie | `Max-Age=0`. | Not sent again. |
+| Duplicate cookie names | Two names/scopes/paths. | Parser/server applies deterministic policy, not random choice. |
+| Multi-thread/async | Two users running concurrently. | No cross-session state. |
+| Multi-tenant | Same host and user labels, different tenants. | Token bound to right tenant and resource authZ checked. |
+| Browser tabs | Two tabs in same profile. | Do not expect cookies to isolate per tab automatically. |
+| Login privilege upgrade | Old ID and new ID. | Old token invalidated on rotation. |
+| Cache isolation | `GET /me` `/account`. | Never serves cross-user cached response. |
+| Redirect | 3xx from upstream. | Never leaks cookie/token to unauthorized host. |
 
-**Test đừng in raw cookie values.** Thay bằng kiểm tra status/body giả lập, session identifier hash chỉ trong môi trường kiểm soát, hoặc thống kê count của jar; không ghi secrets vào CI logs.
+**Tests must never print raw cookie values.** Instead, assert synthetic statuses/bodies, a session identifier hash only in controlled environments, or jar counts; never write secrets to CI logs.
 
-## 15. Những anti-pattern phổ biến
+## 15. Common Anti-Patterns
 
-| Sai lầm | Vì sao nguy hiểm | Cách đúng |
+| Mistake | Why Dangerous | Right Approach |
 | --- | --- | --- |
-| Một `static CookieManager` cho mọi user. | Gửi nhầm session cookie cùng origin. | Mỗi logical user/session một jar. |
-| Hai HttpClient nhưng cùng `CookieManager`. | Vẫn chia cùng store. | Hai CookieManager + stores độc lập. |
-| `CookieHandler.setDefault` trong service multi-user. | Global cookie state không có user identity. | Per-client handler và ownership tường minh. |
-| Dùng `ThreadLocal` làm user scope duy nhất. | Async/pooled threads có thể lệch session. | Truyền verified session context. |
-| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` = per-user policy. | Chỉ xét server/domain rules, không nhận biết principal. | Tách jars và kiểm tra authZ. |
-| `Domain=example.test` cho session không cần subdomains. | Cookie lan tới subdomains không đáng tin. | Host-only, không đặt Domain. |
-| Dùng `Path` để cách ly hai tenants. | Path không phải security boundary. | Tenant authorization và jar isolation. |
-| Cho rằng port khác là user khác. | Cookie scope không giới hạn theo port. | Host separation + principal binding. |
-| Cho rằng `HttpOnly` ngăn mọi XSS abuse. | Script vẫn có thể thực hiện actions với browser credentials. | Chống XSS, CSRF và authZ. |
-| Cho rằng `SameSite` là authentication. | Chỉ là browser cross-site delivery control. | AuthN/authZ và CSRF defense. |
-| Gửi session token trong URL. | Rò qua history/log/referrer. | HttpOnly Secure cookie hoặc cơ chế được đánh giá. |
-| Token là email/userId/timestamp. | Dễ đoán/tiết lộ PII. | Opaque CSPRNG token. |
-| Chỉ xóa cookie khi logout. | Server session vẫn hợp lệ nếu token bị replay. | Server-side revoke + cookie expire. |
-| Tin browser close là logout. | Session restore và copies còn tồn tại. | Idle/absolute timeout server-side. |
-| Dùng JDK CookieManager như Chrome. | HttpCookie chỉ partial RFC 6265, không đầy đủ SameSite/CHIPS. | Test client implementation thực. |
-| Print `CookieStore.getCookies()` khi debug. | Lộ bearer credentials. | Redact/hash, không log raw secrets. |
-| Shared HTTP response cache chỉ key URL. | Trả data Alice cho Bob. | Cache isolation/no-store cho data nhạy cảm. |
-| Chọn account từ input query sau khi có sid. | IDOR/tenant breakout. | Lấy verified principal từ token. |
-| Log out Alice bằng sharedJar.removeAll(). | Có thể xóa cookie Bob, không revoke server tokens. | Jar ownership + server revoke riêng. |
-| Dùng một test jar cho nhiều test users. | CI lẫn state, tests flakey/có leakage. | Setup/teardown jar riêng mỗi test. |
+| One `static CookieManager` for all users. | Sends wrong user's session cookie to same origin. | One jar per logical user/session. |
+| Two HttpClients sharing one `CookieManager`. | Still shares the same store. | Two independent CookieManagers + stores. |
+| `CookieHandler.setDefault` in a multi-user service. | Global cookie state without user identity. | Per-client handler and explicit ownership. |
+| Using `ThreadLocal` as sole user scope. | Async/pooled threads can drift across sessions. | Pass verified session context. |
+| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` = per-user policy. | Checks only server/domain rules, unaware of principal. | Separate jars and check authZ. |
+| `Domain=example.test` for sessions not needing subdomains. | Cookie spreads to untrusted subdomains. | Host-only, omit Domain. |
+| Using `Path` to isolate two tenants. | Path is not a security boundary. | Tenant authorization and jar isolation. |
+| Assuming different port means different user. | Cookie scope is not port-isolated. | Host separation + principal binding. |
+| Assuming `HttpOnly` stops all XSS abuse. | Scripts can still invoke actions with browser credentials. | Prevent XSS, CSRF, and enforce authZ. |
+| Assuming `SameSite` is authentication. | Only a browser cross-site delivery control. | AuthN/authZ and CSRF defenses. |
+| Sending session tokens in URLs. | Leaks via history/logs/referrers. | HttpOnly Secure cookie or evaluated mechanism. |
+| Token is email/userId/timestamp. | Predictable / leaks PII. | Opaque CSPRNG token. |
+| Only deleting the cookie on logout. | Server session stays valid if token is replayed. | Server-side revoke + cookie expiry. |
+| Trusting browser close as logout. | Session restore and stolen copies remain valid. | Server-side idle/absolute timeouts. |
+| Treating JDK CookieManager like Chrome. | `HttpCookie` is partial RFC 6265, lacking full SameSite/CHIPS. | Test actual client implementation. |
+| Printing `CookieStore.getCookies()` when debugging. | Leaks bearer credentials. | Redact/hash; never log raw secrets. |
+| Shared HTTP response cache keyed only by URL. | Returns Alice's data to Bob. | Cache isolation/`no-store` for sensitive data. |
+| Picking account from query input after seeing `sid`. | IDOR/tenant breakout. | Derive verified principal from token. |
+| Logging out Alice via `sharedJar.removeAll()`. | Can delete Bob's cookie and fails to revoke server tokens. | Separate jar ownership + server revoke. |
+| Using one test jar for multiple test users. | CI mixes state; flaky/leaky tests. | Set up/tear down a dedicated jar per test. |
 
-## 16. Checklist triển khai production
+## 16. Production Deployment Checklist
 
-- [ ] Đã phân biệt cookie scope, client jar ownership và server principal scope?
-- [ ] Mỗi user/tenant/upstream login có CookieManager độc lập khi cần?
-- [ ] Không có global CookieHandler hoặc static cookie jar chứa sessions đa user?
-- [ ] HttpClient được tạo/gắn đúng cookieHandler theo logical session?
-- [ ] Không share cùng CookieStore qua nhiều managers được cho là độc lập?
-- [ ] Không dùng ThreadLocal như nguồn danh tính duy nhất qua async workers?
-- [ ] Khi login, server phát hành token mới từ CSPRNG đủ entropy?
-- [ ] Token opaque, không có PII/userId/role readable và không ở URL?
-- [ ] Production auth cookie có Secure, HttpOnly, SameSite phù hợp trên HTTPS?
-- [ ] Có xem xét __Host- prefix, host-only cookie và Path=/?
-- [ ] Không đặt Domain rộng nếu không thật sự có subdomain-sharing requirement?
-- [ ] Không dựa vào Path/port để phân lập tenants hay người dùng?
-- [ ] Có hiểu browser cookie rules khác Java CookieManager partial RFC6265?
-- [ ] Session record trên server bind userId, tenantId, expiration, revoked state?
-- [ ] Mọi endpoint kiểm tra resource-level authorization bằng verified principal?
-- [ ] Có rotate ID khi login/privilege change và chặn session fixation?
-- [ ] Có idle và absolute timeout, logout revocation và replay tests?
-- [ ] Xóa cookie của đúng jar khi kết thúc phiên, không clear jar người khác?
-- [ ] Có secrets/log redaction và `Cache-Control: no-store` cho dữ liệu nhạy cảm?
-- [ ] Có kiểm soát redirect/proxy/Authorization headers trong outbound clients?
-- [ ] Có kiểm tra same host different port, Domain/Path, Secure, expiry với JDK thực?
-- [ ] Có tests đồng thời hai users, cùng host, cùng cookie name?
-- [ ] Có đánh giá retries, background tasks, multi-replica session storage?
-- [ ] Có không trộn fake login demo với production authentication implementation?
+- [ ] Clearly separated cookie scope, client jar ownership, and server principal scope?
+- [ ] Each user/tenant/upstream login has an independent CookieManager when needed?
+- [ ] No global CookieHandler or static cookie jar holding multi-user sessions?
+- [ ] HttpClient created/attached with the right `cookieHandler` per logical session?
+- [ ] No shared CookieStore across supposedly independent managers?
+- [ ] Not relying on `ThreadLocal` as the sole identity source across async workers?
+- [ ] On login, server issues a new token from a CSPRNG with sufficient entropy?
+- [ ] Token is opaque, free of readable PII/userId/role, and never in URLs?
+- [ ] Production auth cookies have Secure, HttpOnly, and appropriate SameSite over HTTPS?
+- [ ] Considered `__Host-` prefix, host-only cookies, and `Path=/`?
+- [ ] Omitted broad `Domain` unless subdomain sharing is genuinely required?
+- [ ] Not relying on `Path`/port to isolate tenants or users?
+- [ ] Understand how browser cookie rules differ from Java CookieManager's partial RFC 6265 support?
+- [ ] Server session record binds `userId`, `tenantId`, expiration, and revoked state?
+- [ ] Every endpoint checks resource-level authorization using the verified principal?
+- [ ] ID rotated on login/privilege change and session fixation prevented?
+- [ ] Idle and absolute timeouts, logout revocation, and replay tests implemented?
+- [ ] Only the right jar's cookies cleared on session end, never someone else's jar?
+- [ ] Secrets/log redaction and `Cache-Control: no-store` enabled for sensitive data?
+- [ ] Redirect/proxy/`Authorization` header controls enforced in outbound clients?
+- [ ] Tested same-host different-port, Domain/Path, Secure, and expiry against the real JDK?
+- [ ] Concurrent tests with two users, same host, same cookie name?
+- [ ] Evaluated retries, background tasks, and multi-replica session storage?
+- [ ] Kept fake login demos completely separate from production authentication implementations?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**A — Hai users, một host.** Chạy `CookieSessionIsolationDemo` và giải thích vì sao `aliceIsolated` và `bobIsolated` PASS khi có hai jars khác nhau.
+**A — Two users, one host.** Run `CookieSessionIsolationDemo` and explain why `aliceIsolated` and `bobIsolated` PASS when using two separate jars.
 
-**B — Shared jar.** Thay hai jars bằng một jar và quan sát `sharedJarAliceSeenByBob` cùng `sharedJarBobSeenByAlice`. Không sử dụng user/token thật trong test.
+**B — Shared jar.** Replace the two jars with one shared jar and observe `sharedJarAliceSeenByBob` and `sharedJarBobSeenByAlice`. Do not use real users or tokens in tests.
 
-**C — ACCEPT_ORIGINAL_SERVER.** Nêu lý do policy acceptance vẫn không tách Alice/Bob: cả hai có cùng scheme, host và path.
+**C — ACCEPT_ORIGINAL_SERVER.** State why the acceptance policy still does not separate Alice and Bob: both share the same scheme, host, and path.
 
-**D — No cookies.** Tạo `HttpClient.newHttpClient()` rồi gọi `/me`. So sánh với client có per-session cookie handler và với `CookiePolicy.ACCEPT_NONE`.
+**D — No cookies.** Create `HttpClient.newHttpClient()` and call `/me`. Compare it with a client having a per-session cookie handler and with `CookiePolicy.ACCEPT_NONE`.
 
-**E — Logout/replay.** Lưu token Alice trong test memory, logout Alice, gửi lại token bằng request thủ công. Giải thích vì sao server phải từ chối dù token string còn tồn tại.
+**E — Logout/replay.** Save Alice's token in test memory, log Alice out, and replay the token with a manual request. Explain why the server must reject it even though the token string still exists.
 
-**F — Không làm logout giả.** Thử chỉ `getCookieStore().removeAll()` mà không gọi server logout. Giải thích vì sao nó không vô hiệu hóa một bản sao token đã bị lấy cắp.
+**F — No fake logout.** Try calling only `getCookieStore().removeAll()` without calling server logout. Explain why that does not invalidate a stolen copy of the token.
 
-**G — Domain/path.** Chạy `CookieScopeRulesDemo`, thay `Path=/account` thành `Path=/` và xem cookie được gửi sang URL nào.
+**G — Domain/path.** Run `CookieScopeRulesDemo`, change `Path=/account` to `Path=/`, and see which URLs receive the cookie.
 
-**H — Same host different ports.** So sánh `:443` với `:8443`. Tại sao không thể dùng port làm user security boundary?
+**H — Same host, different ports.** Compare `:443` with `:8443`. Why can't port serve as a user security boundary?
 
-**I — Browser policy.** Thiết kế browser-based integration tests cho `SameSite=Strict`, `Lax` và `None; Secure`, không dùng Java CookieManager để khẳng định tất cả browser behavior.
+**I — Browser policy.** Design browser-based integration tests for `SameSite=Strict`, `Lax`, and `None; Secure`, without using Java CookieManager to claim all browser behaviors.
 
-**J — __Host- prefix.** Trình bày điều kiện để browser chấp nhận `__Host-sid` và lý do nên tránh Domain attribute. Nêu giới hạn: hai người cùng browser profile vẫn chia cookie jar.
+**J — `__Host-` prefix.** State the requirements for a browser to accept `__Host-sid` and why the Domain attribute should be avoided. Note the limitation: two people sharing one browser profile still share a cookie jar.
 
-**K — Multi-tenant.** Xây fake SessionRecord có userId/tenantId; thử một user ở tenant X truy cập resource tenant Y. Session valid không có nghĩa được phép truy cập.
+**K — Multi-tenant.** Build a fake `SessionRecord` with `userId`/`tenantId`; have a user in tenant X try to access a tenant Y resource. A valid session does not mean authorized access.
 
-**L — Session fixation.** Mô phỏng anonymous session và login; yêu cầu server phát hành ID mới và reject ID cũ khi đã nâng quyền.
+**L — Session fixation.** Simulate an anonymous session and login; require the server to issue a new ID and reject the old ID after privilege elevation.
 
-**M — Async context.** Cho hai tasks chạy qua cùng thread pool. Thiết kế explicit `UserSessionContext` thay cho một global currentUser hoặc ThreadLocal thiếu propagation.
+**M — Async context.** Run two tasks through the same thread pool. Design an explicit `UserSessionContext` instead of a global `currentUser` or unpropagated `ThreadLocal`.
 
-**N — Cache test.** Đặt cache key chỉ theo `/me`, mô phỏng Bob nhận body Alice rồi sửa bằng cache isolation/no-store. Phân biệt cookie jar leak và response cache leak.
+**N — Cache test.** Key a cache solely by `/me`, simulate Bob receiving Alice's body, then fix it with cache isolation/`no-store`. Distinguish cookie jar leaks from response cache leaks.
 
-**O — Observability.** Viết event log chỉ chứa code `SESSION_REVOKED`, user/session correlation ID giả/hashed và kết quả; không ghi raw `sid`.
+**O — Observability.** Write an event log containing only the code `SESSION_REVOKED`, a dummy/hashed user/session correlation ID, and the result; never log raw `sid`.
 
-**P — Production plan.** Soạn checklist CSPRNG, trust boundary, session timeout, logout, TLS, SameSite, CSRF, user/tenant authorization, cache isolation và cookie scope JDK/browser compatibility trước khi ra Internet.
+**P — Production plan.** Draft a checklist covering CSPRNG, trust boundaries, session timeouts, logout, TLS, SameSite, CSRF, user/tenant authorization, cache isolation, and JDK/browser cookie scope compatibility before internet deployment.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Một cookie và một phiên đăng nhập có giống nhau không?** — Không. Cookie có thể mang opaque session token; phiên được xác thực/quản lý bằng server state và business principal.
+**1. Are a cookie and a login session the same thing?** — No. A cookie can carry an opaque session token; the session is authenticated and managed by server state and a business principal.
 
-**2. CookiePolicy.ACCEPT_ORIGINAL_SERVER có tách Alice/Bob không?** — Không, nó xét chính sách nhận cookies từ server, không nhận biết người dùng.
+**2. Does `CookiePolicy.ACCEPT_ORIGINAL_SERVER` separate Alice and Bob?** — No, it evaluates cookie acceptance policy from the server and has no user awareness.
 
-**3. Hai HttpClient khác nhau đã đủ cách ly chưa?** — Chưa, nếu cả hai dùng chung CookieManager/CookieStore.
+**3. Are two distinct `HttpClient` instances enough for isolation?** — No, if both share the same `CookieManager`/`CookieStore`.
 
-**4. CookieHandler.setDefault dùng phạm vi nào?** — System-wide cho Java HTTP URL protocol handler, không phải một logical user session.
+**4. What scope does `CookieHandler.setDefault` have?** — System-wide for Java HTTP URL protocol handlers, not a logical user session.
 
-**5. Cách gắn jar riêng cho HttpClient là gì?** — `HttpClient.newBuilder().cookieHandler(jar).build()` với jar thuộc đúng user/session.
+**5. How do you attach a dedicated jar to an `HttpClient`?** — `HttpClient.newBuilder().cookieHandler(jar).build()` with a jar belonging to that specific user/session.
 
-**6. Vì sao không dùng ThreadLocal làm session scope mặc định?** — Async tasks/pooled threads có thể chạy trên thread khác; cần ownership/context propagation tường minh.
+**6. Why shouldn't `ThreadLocal` be the default session scope?** — Async tasks/pooled threads can execute on different threads; explicit ownership/context propagation is required.
 
-**7. Không có Domain có ý nghĩa gì với browser cookie?** — Host-only cookie; không tự trải qua mọi subdomains.
+**7. What does omitting `Domain` mean for a browser cookie?** — Host-only cookie; not automatically spread across all subdomains.
 
-**8. Domain và Path có phân tách users không?** — Không, chúng định tuyến cookie theo URL.
+**8. Do `Domain` and `Path` separate users?** — No, they route cookies by URL.
 
-**9. Cổng 443 và 8443 có cách ly cookie mặc định không?** — Không; cùng host khác port không tạo security boundary cho cookies.
+**9. Do ports 443 and 8443 isolate cookies by default?** — No; different ports on the same host do not create a cookie security boundary.
 
-**10. Secure bảo vệ điều gì?** — Cookie được gửi qua secure transport theo user-agent policy; vẫn cần HTTPS thật và phòng vệ khác.
+**10. What does `Secure` protect?** — Ensures the cookie is sent over secure transport per user-agent policy; real HTTPS and other defenses are still required.
 
-**11. HttpOnly có xóa hết nguy cơ CSRF không?** — Không, browser vẫn có thể tự gửi cookie trong requests; HttpOnly chủ yếu chống JavaScript đọc cookie.
+**11. Does `HttpOnly` eliminate all CSRF risk?** — No, the browser can still send cookies automatically in requests; `HttpOnly` primarily stops JavaScript from reading the cookie.
 
-**12. SameSite thay authorization được không?** — Không. Nó là cơ chế browser cross-site cookie delivery, không xác minh principal hay quyền resource.
+**12. Can `SameSite` replace authorization?** — No. It is a browser cross-site cookie delivery control, not principal authentication or resource authorization.
 
-**13. __Host- prefix yêu cầu gì?** — Secure, Path=/, không Domain, secure origin với browser hỗ trợ.
+**13. What does the `__Host-` prefix require?** — `Secure`, `Path=/`, no `Domain`, and a secure origin on supporting browsers.
 
-**14. CookieStore.removeAll có thu hồi token trên server không?** — Không. Phải revoke token/session record phía server.
+**14. Does `CookieStore.removeAll` revoke the token on the server?** — No. The token/session record must be revoked on the server.
 
-**15. Browser close có luôn kết thúc phiên không?** — Không. Có session restore; server phải thực thi timeout/revocation.
+**15. Does closing the browser always end a session?** — No. Session restore exists; the server must enforce timeouts/revocation.
 
-**16. Vì sao cần session ID mới sau login/nâng quyền?** — Giảm session fixation và đảm bảo binding với mức xác thực mới.
+**16. Why is a new session ID needed after login/privilege elevation?** — Mitigates session fixation and ensures binding to the new authentication level.
 
-**17. Java HttpCookie có đầy đủ SameSite/Partitioned browser semantics không?** — Không nên giả định; Java SE 26 mô tả partial RFC 6265 support và không có các API property tương đương đầy đủ.
+**17. Does Java `HttpCookie` have full browser `SameSite`/`Partitioned` semantics?** — Do not assume so; Java SE 26 documents partial RFC 6265 support and lacks equivalent full property APIs.
 
-**18. Demo đã kiểm thử bao nhiêu trường hợp?** — `CookieSessionIsolationDemo`: 18/18; `CookieScopeRulesDemo`: 12/12, biên dịch Java 17 và chạy JDK 24. Tổng cộng 30 kiểm tra có kết quả đã đối chiếu, không dùng account/token thật.
+**18. How many cases did the demos verify?** — `CookieSessionIsolationDemo`: 18/18; `CookieScopeRulesDemo`: 12/12, compiled with Java 17 and run on JDK 24. Total of 30 checks with verified results, using no real accounts or tokens.
 
-## 19. Tài liệu chính thức và hướng dẫn hiện hành
+## 19. Official Documentation and Current Guidelines
 
-- [Oracle Java SE 26 — CookieManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): cơ chế CookieHandler/CookiePolicy/CookieStore; mặc định ACCEPT_ORIGINAL_SERVER và store trong RAM.
-- [Oracle Java SE 26 — CookieStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): add/get/getCookies/remove/removeAll và expiration.
-- [Oracle Java SE 26 — CookieHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieHandler.html): callback và `setDefault/getDefault` system-wide.
+- [Oracle Java SE 26 — CookieManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): CookieHandler/CookiePolicy/CookieStore mechanism; defaults to ACCEPT_ORIGINAL_SERVER and an in-memory store.
+- [Oracle Java SE 26 — CookieStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): add/get/getCookies/remove/removeAll and expiration.
+- [Oracle Java SE 26 — CookieHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieHandler.html): callbacks and system-wide `setDefault/getDefault`.
 - [Oracle Java SE 26 — CookiePolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookiePolicy.html): ACCEPT_ALL/ACCEPT_NONE/ACCEPT_ORIGINAL_SERVER.
-- [Oracle Java SE 26 — HttpCookie](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): Domain/Path/Secure/HttpOnly/Max-Age, partial RFC 6265 support và legacy domainMatches.
-- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `cookieHandler` cấu hình riêng theo client.
-- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `cookieHandler()` Optional; default client không được gắn handler nếu builder không đặt.
-- [Oracle Java SE 17 — CookieManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/CookieManager.html): tương thích API dùng trong demo `--release 17`.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): entropy, session lifecycle, Session Fixation, Secure/HttpOnly/SameSite, host-only/prefixes, logout và server timeouts.
-- [HTTPWG — draft-ietf-httpbis-rfc6265bis](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html): bản **draft** cập nhật về browser cookie storage, scope, SameSite và `__Host-`; không mô tả như RFC đã phát hành.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): các quy tắc cookie Domain, Path và security caveats có nền tảng tiêu chuẩn.
+- [Oracle Java SE 26 — HttpCookie](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): Domain/Path/Secure/HttpOnly/Max-Age, partial RFC 6265 support, and legacy domainMatches.
+- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): per-client `cookieHandler` configuration.
+- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `cookieHandler()` Optional; default client has no handler attached unless set on the builder.
+- [Oracle Java SE 17 — CookieManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/CookieManager.html): API compatibility used in the `--release 17` demos.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): entropy, session lifecycle, Session Fixation, Secure/HttpOnly/SameSite, host-only/prefixes, logout, and server timeouts.
+- [HTTPWG — draft-ietf-httpbis-rfc6265bis](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html): updated **draft** on browser cookie storage, scope, SameSite, and `__Host-`; not described as a published RFC.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): standard-track foundation for Domain, Path, and security caveats.
 
-**Kết luận:** Phạm vi **Domain/Path/Secure** trả lời “cookie được gửi tới URL nào”, còn **CookieManager/CookieStore** quyết định “cookie của user nào đang được giữ”. Trong Java multi-user service, **không dùng chung cookie jar giữa logical sessions**. Trên server, opaque session token chỉ hữu ích khi được xác minh, ràng buộc đúng user/tenant, có timeout và revoke. Kết hợp per-user jar isolation, HTTPS/Secure/HttpOnly/SameSite đúng ngữ cảnh browser, CSRF protection, server-side authorization, no-store cache policy và kiểm thử negative cross-user/cross-tenant để ngăn lẫn phiên.
+**Conclusion:** **Domain/Path/Secure** scope answers “which URL receives the cookie”, whereas **CookieManager/CookieStore** decides “whose cookies are being held”. In a Java multi-user service, **never share a cookie jar across logical sessions**. On the server, an opaque session token is useful only when verified, bound to the right user/tenant, timed out, and revoked. Combine per-user jar isolation, HTTPS/Secure/HttpOnly/SameSite in browser contexts, CSRF protection, server-side authorization, no-store cache policies, and negative cross-user/cross-tenant tests to prevent session mixing.

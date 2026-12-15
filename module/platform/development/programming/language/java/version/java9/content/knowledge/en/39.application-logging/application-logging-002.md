@@ -1,39 +1,39 @@
-# System.Logger.Level và ánh xạ mức nhật ký trong Java
+# System.Logger.Level and Log Level Mapping in Java
 
-## 1. System.Logger.Level là gì?
+## 1. What is System.Logger.Level?
 
-System.Logger.Level là enum được giới thiệu trong Java 9, nằm trong interface System.Logger. Nó chuẩn hóa bảy mức nhật ký mà code Java có thể dùng mà không phải phụ thuộc trực tiếp vào một logging framework cụ thể.
+`System.Logger.Level` is an enum introduced in Java 9, nested inside the `System.Logger` interface. It standardizes seven log levels that Java code can use without depending directly on a specific logging framework.
 
-Các mức được sắp theo severity tăng dần:
+The levels are ordered by ascending severity:
 
 ~~~text
 ALL < TRACE < DEBUG < INFO < WARNING < ERROR < OFF
 ~~~
 
-- **ALL** và **OFF** là các mức đánh dấu: bật tất cả hoặc tắt tất cả.
-- **TRACE** dùng cho thông tin chẩn đoán rất chi tiết.
-- **DEBUG** dùng cho thông tin phục vụ phát triển và điều tra lỗi.
-- **INFO** ghi nhận hoạt động bình thường có ý nghĩa.
-- **WARNING** ghi nhận tình huống bất thường nhưng ứng dụng vẫn có thể tiếp tục.
-- **ERROR** ghi nhận lỗi nghiêm trọng hoặc thao tác thất bại.
+- **ALL** and **OFF** are marker levels: enable everything or disable everything.
+- **TRACE** is used for very detailed diagnostic information.
+- **DEBUG** is used for development and troubleshooting information.
+- **INFO** records meaningful normal operations.
+- **WARNING** records unusual situations where the application can still continue.
+- **ERROR** records serious errors or failed operations.
 
-System.Logger.Level không phải một logging backend. Nó là tập mức thống nhất mà System.Logger chuyển đến LoggerFinder và backend thực tế.
+`System.Logger.Level` is not a logging backend. It is a unified set of levels that `System.Logger` passes to `LoggerFinder` and the actual backend.
 
-## 2. Severity của từng mức
+## 2. Severity of Each Level
 
-Mỗi enum constant có tên và giá trị severity nguyên. Severity càng lớn thì mức độ nghiêm trọng càng cao.
+Each enum constant has a name and an integer severity value. The larger the severity, the higher the seriousness.
 
-| System.Logger.Level | Severity | Ý nghĩa |
+| System.Logger.Level | Severity | Meaning |
 |---|---:|---|
-| ALL | Integer.MIN_VALUE | Marker cho phép mọi mức |
-| TRACE | 400 | Chẩn đoán chi tiết |
-| DEBUG | 500 | Thông tin gỡ lỗi |
-| INFO | 800 | Hoạt động thông thường |
-| WARNING | 900 | Cảnh báo |
-| ERROR | 1000 | Lỗi |
-| OFF | Integer.MAX_VALUE | Marker tắt mọi mức |
+| ALL | Integer.MIN_VALUE | Marker allowing all levels |
+| TRACE | 400 | Detailed diagnostics |
+| DEBUG | 500 | Debugging information |
+| INFO | 800 | Normal operations |
+| WARNING | 900 | Warning |
+| ERROR | 1000 | Error |
+| OFF | Integer.MAX_VALUE | Marker disabling all levels |
 
-Có thể đọc tên và severity bằng API:
+You can read the name and severity via the API:
 
 ~~~java
 System.Logger.Level level = System.Logger.Level.WARNING;
@@ -42,22 +42,22 @@ String name = level.getName();
 int severity = level.getSeverity();
 ~~~
 
-Các phương thức tiện ích khác:
+Other utility methods:
 
 ~~~java
 System.Logger.Level[] levels = System.Logger.Level.values();
 System.Logger.Level parsed = System.Logger.Level.valueOf("ERROR");
 ~~~
 
-valueOf() yêu cầu tên enum chính xác và phân biệt chữ hoa chữ thường. Nếu tên không tồn tại, phương thức ném IllegalArgumentException; nếu truyền null, nó ném NullPointerException.
+`valueOf()` requires the exact enum name and is case-sensitive. If the name does not exist, it throws `IllegalArgumentException`; if `null` is passed, it throws `NullPointerException`.
 
-Không dùng ordinal() để biểu diễn severity trong cấu hình. ordinal chỉ là vị trí enum trong mã nguồn; getSeverity() mới là giá trị severity được API công bố.
+Do not use `ordinal()` to represent severity in configuration. `ordinal` is only the enum's position in source code; `getSeverity()` is the severity value published by the API.
 
-## 3. Ánh xạ sang java.util.logging.Level
+## 3. Mapping to java.util.logging.Level
 
-Khi backend mặc định sử dụng java.util.logging (JUL), System.Logger.Level được ánh xạ sang java.util.logging.Level có severity tương ứng:
+When the default backend uses `java.util.logging` (JUL), `System.Logger.Level` is mapped to the `java.util.logging.Level` with corresponding severity:
 
-| System.Logger.Level | java.util.logging.Level | Giá trị JUL |
+| System.Logger.Level | java.util.logging.Level | JUL Value |
 |---|---|---:|
 | ALL | ALL | Integer.MIN_VALUE |
 | TRACE | FINER | 400 |
@@ -67,21 +67,21 @@ Khi backend mặc định sử dụng java.util.logging (JUL), System.Logger.Lev
 | ERROR | SEVERE | 1000 |
 | OFF | OFF | Integer.MAX_VALUE |
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- TRACE ánh xạ sang FINER, không phải FINEST.
-- DEBUG ánh xạ sang FINE.
-- ERROR ánh xạ sang SEVERE vì JUL không có constant chuẩn tên ERROR.
-- ALL và OFF là marker ở hai đầu thang severity.
-- JUL có thêm CONFIG với severity 700, nhưng System.Logger.Level không có một mức CONFIG tương ứng.
+- `TRACE` maps to `FINER`, not `FINEST`.
+- `DEBUG` maps to `FINE`.
+- `ERROR` maps to `SEVERE` because JUL has no standard constant named `ERROR`.
+- `ALL` and `OFF` are markers at the two ends of the severity scale.
+- JUL also has `CONFIG` with severity 700, but `System.Logger.Level` does not have a corresponding `CONFIG` level.
 
-Ánh xạ này là hợp đồng của LoggerFinder mặc định khi dùng JUL. Một LoggerFinder tùy chỉnh có trách nhiệm ánh xạ System.Logger.Level sang các mức mà backend riêng hỗ trợ; không được giả định mọi backend đều dùng tên hoặc số severity của JUL.
+This mapping is the contract of the default `LoggerFinder` when using JUL. A custom `LoggerFinder` is responsible for mapping `System.Logger.Level` to the levels supported by its own backend; do not assume every backend uses JUL names or severity numbers.
 
-## 4. Vì sao Java có System.Logger?
+## 4. Why Does Java Have System.Logger?
 
-System.Logger tạo một facade logging trong Java Platform. Thư viện hoặc lớp thuộc JDK có thể phát log mà không phải phụ thuộc cứng vào JUL hay một framework bên ngoài.
+`System.Logger` provides a logging facade in the Java Platform. Libraries or JDK classes can emit logs without hard-coding a dependency on JUL or an external framework.
 
-Lấy logger theo tên:
+Obtaining a logger by name:
 
 ~~~java
 System.Logger logger = System.getLogger(
@@ -89,9 +89,9 @@ System.Logger logger = System.getLogger(
 );
 ~~~
 
-Tên logger thường dựa trên package hoặc class để backend có thể cấu hình theo namespace.
+Logger names are usually based on the package or class so the backend can configure them by namespace.
 
-Ghi log:
+Logging messages:
 
 ~~~java
 logger.log(System.Logger.Level.INFO, "Service started");
@@ -99,38 +99,38 @@ logger.log(System.Logger.Level.WARNING, "Retrying request");
 logger.log(System.Logger.Level.ERROR, "Request failed", exception);
 ~~~
 
-System.Logger cung cấp các overload cho:
+`System.Logger` provides overloads for:
 
-- Message dạng String hoặc Object.
-- Message có tham số định dạng.
-- Throwable đi kèm.
-- Supplier để tạo message lười.
-- ResourceBundle để bản địa hóa message.
+- `String` or `Object` messages.
+- Messages with format parameters.
+- An accompanying `Throwable`.
+- A `Supplier` for lazy message construction.
+- A `ResourceBundle` for message localization.
 
-API này giúp thư viện phát log theo một giao diện ổn định trong khi ứng dụng lựa chọn backend phù hợp.
+This API lets libraries emit logs through a stable interface while the application chooses the appropriate backend.
 
-## 5. LoggerFinder chọn backend như thế nào?
+## 5. How Does LoggerFinder Select a Backend?
 
-System.LoggerFinder là service provider chịu trách nhiệm tạo logger và kết nối logger với backend.
+`System.LoggerFinder` is the service provider responsible for creating loggers and connecting them to a backend.
 
-Khi runtime cần một LoggerFinder:
+When the runtime needs a `LoggerFinder`:
 
-1. Java tìm provider tùy chỉnh bằng ServiceLoader và system class loader.
-2. Nếu không tìm thấy provider tùy chỉnh, Java dùng LoggerFinder mặc định.
-3. LoggerFinder trả về System.Logger tương ứng với tên logger và module của caller.
-4. Logger chuyển message cùng System.Logger.Level sang backend.
+1. Java searches for a custom provider using `ServiceLoader` and the system class loader.
+2. If no custom provider is found, Java uses the default `LoggerFinder`.
+3. `LoggerFinder` returns the `System.Logger` corresponding to the logger name and caller's module.
+4. The logger forwards the message along with `System.Logger.Level` to the backend.
 
-Hành vi của provider mặc định:
+Behavior of the default provider:
 
-- Nếu module java.logging có mặt, backend là java.util.logging.
-- Nếu java.logging không có, implementation đơn giản ghi các message từ INFO trở lên ra System.err.
-- LoggerFinder tùy chỉnh có thể chuyển log sang framework khác.
+- If the `java.logging` module is present, the backend is `java.util.logging`.
+- If `java.logging` is absent, a simple implementation writes messages of `INFO` and above to `System.err`.
+- A custom `LoggerFinder` can route logs to another framework.
 
-Một thư viện chỉ cần phát log nên dùng System.Logger và không tự cấu hình backend. Việc cấu hình thuộc ứng dụng hoặc logging provider được chọn.
+A library that only needs to emit logs should use `System.Logger` and not configure the backend itself. Configuration belongs to the application or the chosen logging provider.
 
-## 6. Cách ghi log theo mức
+## 6. How to Log by Level
 
-Ví dụ:
+Example:
 
 ~~~java
 private static final System.Logger LOG =
@@ -143,23 +143,23 @@ void processOrder() {
 }
 ~~~
 
-Chọn mức theo ý nghĩa của sự kiện:
+Choose the level based on the meaning of the event:
 
-| Mức | Nên dùng khi |
+| Level | When to use |
 |---|---|
-| TRACE | Theo dõi từng bước nội bộ hoặc dữ liệu rất chi tiết |
-| DEBUG | Ghi trạng thái phục vụ chẩn đoán |
-| INFO | Ghi sự kiện vận hành quan trọng |
-| WARNING | Có điều kiện bất thường cần chú ý |
-| ERROR | Một thao tác thất bại hoặc cần can thiệp |
+| TRACE | Tracing individual internal steps or very detailed data |
+| DEBUG | Recording state for diagnostics |
+| INFO | Recording important operational events |
+| WARNING | An unusual condition requires attention |
+| ERROR | An operation failed or requires intervention |
 
-Không ghi mọi sự kiện ở INFO hoặc ERROR. Việc phân loại nhất quán giúp người vận hành lọc log và đặt ngưỡng backend chính xác.
+Do not log every event at `INFO` or `ERROR`. Consistent categorization helps operators filter logs and set backend thresholds accurately.
 
-Không đưa password, token, session ID, dữ liệu cá nhân hoặc bí mật vào message. Cần che hoặc loại bỏ dữ liệu nhạy cảm trước khi ghi log.
+Do not include passwords, tokens, session IDs, personal data, or secrets in messages. Sensitive data must be masked or removed before logging.
 
-## 7. isLoggable và kiểm tra trước khi tạo message
+## 7. isLoggable and Checking Before Creating Messages
 
-isLoggable(level) cho biết logger hiện có bật mức đó hay không:
+`isLoggable(level)` indicates whether the logger currently enables that level:
 
 ~~~java
 if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
@@ -167,9 +167,9 @@ if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
 }
 ~~~
 
-Cách này tránh thực hiện công việc tạo message khi DEBUG đang bị tắt.
+This avoids doing message-building work when `DEBUG` is disabled.
 
-Có thể viết gọn hơn bằng Supplier:
+It can be written more concisely with a `Supplier`:
 
 ~~~java
 LOG.log(
@@ -178,13 +178,13 @@ LOG.log(
 );
 ~~~
 
-Supplier chỉ được gọi khi logger đang bật mức tương ứng. Đây là lựa chọn tốt khi tạo message tốn CPU, truy vấn trạng thái lớn hoặc dựng chuỗi chi tiết.
+The `Supplier` is invoked only when the logger enables the corresponding level. This is a good choice when building the message is CPU-intensive, inspects large state, or constructs detailed strings.
 
-isLoggable chỉ phản ánh cấu hình hiện tại của logger. Backend vẫn có thể áp dụng filter hoặc quy tắc bổ sung khi xử lý record.
+`isLoggable` only reflects the logger's current configuration. The backend may still apply filters or additional rules when processing the record.
 
-## 8. Ghi log có tham số và Throwable
+## 8. Logging with Parameters and Throwable
 
-System.Logger hỗ trợ message có tham số:
+`System.Logger` supports parameterized messages:
 
 ~~~java
 LOG.log(
@@ -195,9 +195,9 @@ LOG.log(
 );
 ~~~
 
-Format string của System.Logger dùng quy tắc MessageFormat, không phải cú pháp %s của String.format.
+`System.Logger` format strings use `MessageFormat` rules, not `String.format`'s `%s` syntax.
 
-Có thể gắn Throwable để backend giữ lại thông tin exception:
+You can attach a `Throwable` so the backend preserves exception information:
 
 ~~~java
 try {
@@ -211,13 +211,13 @@ try {
 }
 ~~~
 
-Truyền Throwable riêng giúp backend có thể ghi stack trace, loại exception và thông tin nguyên nhân theo formatter đang cấu hình.
+Passing `Throwable` separately enables the backend to record the stack trace, exception type, and cause information according to the configured formatter.
 
-Không chỉ ghi exception.getMessage() nếu cần điều tra lỗi. Message thường không chứa đầy đủ stack trace hoặc chuỗi nguyên nhân.
+Do not log only `exception.getMessage()` if error investigation is needed. The message often lacks the full stack trace or cause chain.
 
-## 9. ResourceBundle và message localization
+## 9. ResourceBundle and Message Localization
 
-System.Logger hỗ trợ ResourceBundle cho message cần bản địa hóa.
+`System.Logger` supports `ResourceBundle` for messages that need localization.
 
 ~~~java
 ResourceBundle bundle =
@@ -236,24 +236,24 @@ logger.log(
 );
 ~~~
 
-Trong ResourceBundle, khóa order.saved có thể được ánh xạ sang thông điệp theo locale.
+In the `ResourceBundle`, the key `order.saved` can be mapped to a locale-specific message.
 
-Dùng key ổn định thay vì ghép câu đã dịch trực tiếp trong code. Backend hoặc LoggerFinder chịu trách nhiệm áp dụng ResourceBundle và formatter theo API.
+Use stable keys rather than concatenating translated sentences directly in code. The backend or `LoggerFinder` is responsible for applying the `ResourceBundle` and formatter per the API.
 
-Các message tạo sẵn bằng Supplier được coi là nội dung đã hoàn chỉnh; không nên mặc định rằng Supplier trả về message key sẽ được bản địa hóa tự động.
+Messages pre-built by a `Supplier` are treated as already-complete content; do not assume a `Supplier` returning a message key will be localized automatically.
 
-## 10. Cấu hình mức log thuộc về backend
+## 10. Log Level Configuration Belongs to the Backend
 
-System.Logger instance lấy từ System.getLogger không có API setLevel(). Nó chỉ cung cấp khả năng ghi log và kiểm tra isLoggable.
+A `System.Logger` instance obtained from `System.getLogger` does not have a `setLevel()` API. It only provides logging capabilities and `isLoggable` checks.
 
-Nếu LoggerFinder mặc định dùng JUL, cấu hình thông qua java.util.logging:
+If the default `LoggerFinder` uses JUL, configure it through `java.util.logging`:
 
-- Logger level quyết định mức tối thiểu của logger.
-- Handler level quyết định record nào được handler xuất ra.
-- Filter có thể loại thêm record.
-- Formatter quyết định cách hiển thị message.
+- Logger level determines the minimum level for the logger.
+- Handler level determines which records are output by the handler.
+- A Filter can exclude additional records.
+- A Formatter determines how messages are displayed.
 
-Ví dụ JUL có thể cấu hình qua logging.properties:
+For example, JUL can be configured via `logging.properties`:
 
 ~~~properties
 handlers=java.util.logging.ConsoleHandler
@@ -262,22 +262,22 @@ java.util.logging.ConsoleHandler.level=ALL
 com.example.level=FINE
 ~~~
 
-Để bật TRACE từ System.Logger với backend JUL, logger và handler phải cho phép mức FINER tương ứng. Chỉ bật mức logger mà handler vẫn chặn FINER thì message vẫn không xuất hiện.
+To enable `TRACE` from `System.Logger` with a JUL backend, both the logger and the handler must allow the corresponding `FINER` level. Enabling only the logger level while the handler still blocks `FINER` will prevent the message from appearing.
 
-Nếu dùng framework khác, cấu hình theo tài liệu backend đó. Không gọi JUL API để cấu hình một System.Logger đang được LoggerFinder tùy chỉnh chuyển sang backend khác.
+If using another framework, configure it according to that backend's documentation. Do not call JUL APIs to configure a `System.Logger` that a custom `LoggerFinder` forwards to another backend.
 
-## 11. Dùng System.Logger trong named module
+## 11. Using System.Logger in Named Modules
 
-System.Logger thuộc java.base, nên code chỉ dùng facade này không cần khai báo requires java.logging.
+`System.Logger` belongs to `java.base`, so code that only uses this facade does not need to declare `requires java.logging`.
 
-Ví dụ module đơn giản:
+Simple module example:
 
 ~~~java
 module example.app {
 }
 ~~~
 
-Nếu ứng dụng trực tiếp cấu hình JUL hoặc tham chiếu java.util.logging.Level, cần đọc module java.logging:
+If the application directly configures JUL or references `java.util.logging.Level`, it needs to read the `java.logging` module:
 
 ~~~java
 module example.app {
@@ -285,15 +285,15 @@ module example.app {
 }
 ~~~
 
-Ứng dụng có thể thay backend bằng một LoggerFinder provider thông qua cơ chế service provider. Trong module descriptor, provider được khai báo bằng provides cho System.LoggerFinder; trên classpath có thể đăng ký bằng file META-INF/services phù hợp.
+An application can swap the backend with a `LoggerFinder` provider through the service provider mechanism. In a module descriptor, the provider is declared with `provides` for `System.LoggerFinder`; on the classpath, it can be registered with the appropriate `META-INF/services` file.
 
-Không tạo hoặc khởi tạo backend nặng trong constructor LoggerFinder. LoggerFinder có thể được nạp trong giai đoạn khởi động runtime; khởi tạo phức tạp có thể gây vòng lặp class loading hoặc deadlock.
+Do not create or initialize heavy backends inside the `LoggerFinder` constructor. `LoggerFinder` may be loaded during runtime startup; complex initialization can cause class loading cycles or deadlocks.
 
-## 12. Ví dụ hoàn chỉnh: severity và ánh xạ JUL
+## 12. Complete Example: Severity and JUL Mapping
 
-Chương trình sau in toàn bộ mức System.Logger.Level cùng severity và mức JUL tương ứng. Nó cấu hình JUL để minh họa log ở TRACE, DEBUG, INFO, WARNING và ERROR.
+The following program prints all `System.Logger.Level` values along with their severities and corresponding JUL levels. It configures JUL to demonstrate logging at `TRACE`, `DEBUG`, `INFO`, `WARNING`, and `ERROR`.
 
-**Tệp SystemLoggerLevelDemo.java:**
+**File SystemLoggerLevelDemo.java:**
 
 ~~~java
 import java.util.logging.ConsoleHandler;
@@ -370,14 +370,14 @@ public class SystemLoggerLevelDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all SystemLoggerLevelDemo.java
 java -cp . SystemLoggerLevelDemo
 ~~~
 
-Output trên JDK chuẩn với LoggerFinder mặc định và module java.logging:
+Output on a standard JDK with the default `LoggerFinder` and the `java.logging` module:
 
 ~~~text
 ALL -> ALL (-2147483648)
@@ -394,30 +394,30 @@ WARNING: slow response detected
 SEVERE: operation failed [IllegalStateException]
 ~~~
 
-Chương trình đặt mức logger và handler thành ALL để tất cả ví dụ đều được xuất. Trong production, nên cấu hình mức phù hợp với môi trường thay vì bật mọi mức liên tục.
+The program sets both the logger and handler levels to `ALL` so that all examples are emitted. In production, configure levels appropriate for the environment rather than leaving all levels enabled continuously.
 
-Output log có thể khác nếu runtime cài LoggerFinder tùy chỉnh hoặc backend khác. Bảng severity và ánh xạ JUL trong ví dụ mô tả provider mặc định sử dụng java.util.logging.
+Log output may differ if the runtime installs a custom `LoggerFinder` or another backend. The severity table and JUL mapping in the example describe the default provider using `java.util.logging`.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Nhầm ERROR với JUL.SEVERE:** System.Logger dùng ERROR; JUL dùng SEVERE cho severity tương ứng.
-- **Nhầm TRACE với FINEST:** TRACE được ánh xạ sang FINER.
-- **Chỉ bật logger level mà quên handler level:** record có thể được logger chấp nhận nhưng handler vẫn loại bỏ.
-- **Coi ALL và OFF là mức nghiệp vụ thông thường:** đây là marker bật/tắt thang log.
-- **Dùng ordinal thay severity:** dùng getSeverity() để so sánh mức.
-- **Dùng String.format với log format:** System.Logger dùng MessageFormat cho overload có tham số.
-- **Tạo message đắt trước khi kiểm tra mức:** dùng isLoggable hoặc Supplier.
-- **Giả định mọi backend đều ánh xạ giống JUL:** LoggerFinder tùy chỉnh chịu trách nhiệm ánh xạ riêng.
-- **Cấu hình backend từ thư viện:** thư viện nên phát log qua facade; ứng dụng quản lý cấu hình backend.
-- **Bỏ Throwable khi log lỗi:** truyền exception riêng để backend có thể ghi stack trace.
-- **Ghi dữ liệu nhạy cảm:** lọc secret và thông tin cá nhân khỏi message.
-- **Cho rằng java.logging luôn có mặt:** System.Logger thuộc java.base; default backend phụ thuộc module java.logging có hiện diện hay không.
+- **Confusing ERROR with JUL.SEVERE:** `System.Logger` uses `ERROR`; JUL uses `SEVERE` for the corresponding severity.
+- **Confusing TRACE with FINEST:** `TRACE` maps to `FINER`.
+- **Enabling only the logger level and forgetting the handler level:** Records may be accepted by the logger but still discarded by the handler.
+- **Treating ALL and OFF as ordinary business levels:** These are markers for enabling/disabling the log scale.
+- **Using ordinal instead of severity:** Use `getSeverity()` to compare levels.
+- **Using String.format with log format strings:** `System.Logger` uses `MessageFormat` for parameterized overloads.
+- **Building expensive messages before checking the level:** Use `isLoggable` or `Supplier`.
+- **Assuming every backend maps levels like JUL:** A custom `LoggerFinder` is responsible for its own mapping.
+- **Configuring the backend from a library:** Libraries should emit logs through the facade; the application manages backend configuration.
+- **Omitting Throwable when logging errors:** Pass the exception separately so the backend can record the stack trace.
+- **Logging sensitive data:** Filter secrets and personal information out of messages.
+- **Assuming java.logging is always present:** `System.Logger` belongs to `java.base`; the default backend depends on whether the `java.logging` module is present.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-System.Logger.Level là enum Java 9 chuẩn hóa bảy mức ALL, TRACE, DEBUG, INFO, WARNING, ERROR và OFF. Severity lần lượt là Integer.MIN_VALUE, 400, 500, 800, 900, 1000 và Integer.MAX_VALUE. Với LoggerFinder mặc định dùng JUL, ánh xạ là ALL, FINER, FINE, INFO, WARNING, SEVERE và OFF. System.Logger là facade; LoggerFinder lựa chọn backend và chịu trách nhiệm ánh xạ mức. Dùng isLoggable hoặc Supplier để tránh tạo message không cần thiết, truyền Throwable riêng khi ghi lỗi và để ứng dụng cấu hình backend theo môi trường.
+`System.Logger.Level` is a Java 9 enum standardizing seven levels: `ALL`, `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `OFF`. Their severities are `Integer.MIN_VALUE`, `400`, `500`, `800`, `900`, `1000`, and `Integer.MAX_VALUE`, respectively. With the default `LoggerFinder` using JUL, the mapping is `ALL`, `FINER`, `FINE`, `INFO`, `WARNING`, `SEVERE`, and `OFF`. `System.Logger` is a facade; `LoggerFinder` selects the backend and is responsible for mapping levels. Use `isLoggable` or `Supplier` to avoid unnecessary message construction, pass `Throwable` separately when logging errors, and let the application configure the backend per environment.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [System.Logger.Level – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.Logger.Level.html)
 - [System.Logger – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.Logger.html)

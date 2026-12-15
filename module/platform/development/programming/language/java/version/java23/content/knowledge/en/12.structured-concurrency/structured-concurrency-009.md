@@ -1,39 +1,39 @@
-# Đồng thời có cấu trúc
+# Structured Concurrency
 
-## Hủy hợp tác, interruption và tác vụ không phản hồi hủy
+## Cooperative Cancellation, Interruption, and Tasks Unresponsive to Cancellation
 
-Structured Concurrency quản lý một nhóm tác vụ con như một đơn vị công việc. Khi một tác vụ thất bại, một `Joiner` quyết định đã có đủ kết quả, timeout xảy ra hoặc scope đóng, các tác vụ chưa hoàn tất có thể bị hủy. **Hủy trong Java là cơ chế hợp tác:** scope gửi tín hiệu interrupt đến thread của tác vụ; mã đang chạy phải nhận biết tín hiệu đó, dọn dẹp tài nguyên và kết thúc. Java không cưỡng bức dừng một thread chỉ vì đã gọi `interrupt()`.
+Structured Concurrency manages a group of subtasks as a single unit of work. When a task fails, a `Joiner` decides enough results are available, a timeout occurs, or the scope closes, incomplete tasks may be cancelled. **Cancellation in Java is a cooperative mechanism:** the scope sends an interrupt signal to the task's thread; running code must recognize that signal, clean up resources, and exit. Java does not forcibly stop a thread merely because `interrupt()` was called.
 
-Tại ngày 29-11-2026, JDK 27 là bản GA mới nhất và Structured Concurrency vẫn là preview lần thứ bảy theo [JEP 533](https://openjdk.org/jeps/533). Bài thực hành dùng API Java 27: `StructuredTaskScope<T, R, R_X extends Throwable>`, `open(...)`, `Joiner`, `Subtask`, `isCancelled()` và `Configuration`. Cần bật preview khi biên dịch và chạy trên đúng JDK 27.
+As of 29-11-2026, JDK 27 is the latest GA release and Structured Concurrency is still in its seventh preview under [JEP 533](https://openjdk.org/jeps/533). This practice uses the Java 27 API: `StructuredTaskScope<T, R, R_X extends Throwable>`, `open(...)`, `Joiner`, `Subtask`, `isCancelled()`, and `Configuration`. Preview must be enabled when compiling and running on JDK 27 itself.
 
-**Lộ trình tiếp theo:** [JEP 543](https://openjdk.org/jeps/543) hoàn tất Structured Concurrency trong JDK 28. JDK 28 hiện ở giai đoạn Early Access, chưa phải bản GA. API cuối trong JDK 28 vẫn cần mã tác vụ hợp tác với interruption; điểm khác biệt đáng chú ý là quy tắc `close()` khi `join()` đã có outcome. Phần chính dưới đây mô tả chính xác hành vi JDK 27, sau đó nêu riêng khác biệt của JDK 28.
+**Next roadmap step:** [JEP 543](https://openjdk.org/jeps/543) finalizes Structured Concurrency in JDK 28. JDK 28 is currently in Early Access, not yet a GA release. The final API in JDK 28 still requires task code to cooperate with interruption; the notable difference is the rule for `close()` when `join()` has already produced an outcome. The main section below accurately describes JDK 27 behavior, followed by the specific difference in JDK 28.
 
-### Hủy scope thực hiện điều gì?
+### What Does Cancelling a Scope Do?
 
-Trong Java 27, hủy một `StructuredTaskScope` có ba hiệu ứng:
+In Java 27, cancelling a `StructuredTaskScope` has three effects:
 
-1. Ngăn các thread mới bắt đầu chạy trong scope.
-2. Gửi interrupt đến các thread đang chạy những subtask chưa hoàn tất.
-3. Đánh thức `join()` để scope owner nhận outcome theo policy đã chọn, nếu việc hủy xuất phát từ policy hoặc timeout.
+1. Prevents new threads from starting within the scope.
+2. Sends an interrupt to threads currently running incomplete subtasks.
+3. Wakes up `join()` so the scope owner receives the outcome according to the chosen policy, if the cancellation originated from the policy or a timeout.
 
-Hủy scope không đồng nghĩa mọi thread đã kết thúc ngay. `isCancelled()` có thể trả về `true` trong lúc quá trình gửi interrupt vẫn đang diễn ra hoặc khi các thread còn đang dọn dẹp. Scope chỉ đóng hoàn tất khi các thread con đã kết thúc.
+Cancelling a scope does not mean all threads have immediately terminated. `isCancelled()` may return `true` while interrupt delivery is still in progress or while threads are still cleaning up. The scope is only completely closed once child threads have finished.
 
-Các nguyên nhân phổ biến dẫn đến hủy:
+Common causes of cancellation:
 
-| Nguyên nhân | Hành vi |
+| Cause | Behavior |
 |---|---|
-| Một subtask thất bại với `open()` mặc định | Scope hủy các subtask chưa xong; `join()` ném `ExecutionException` với lỗi của subtask thất bại làm cause. |
-| Policy `Joiner` đã có đủ kết quả | Ví dụ `anySuccessfulOrThrow()` nhận được kết quả thành công đầu tiên thì hủy các subtask còn lại. |
-| Predicate của `Joiner.allUntil(...)` trả về `true` | Scope bị hủy khi điều kiện dừng được thỏa mãn. |
-| Timeout của scope hết hạn | Scope bị hủy; với Joiner mặc định, `join()` ném `ExecutionException` có `CancelledByTimeoutException` làm cause. |
-| Scope đóng khi còn subtask đang chạy | `close()` hủy scope và gửi interrupt đến các subtask chưa hoàn tất. |
-| Thread owner bị interrupt trong lúc `join()` | `join()` ném `InterruptedException`; khi exception làm thoát khối try-with-resources, `close()` hủy các subtask còn lại. |
+| A subtask fails with default `open()` | The scope cancels unfinished subtasks; `join()` throws `ExecutionException` with the failed subtask's error as its cause. |
+| `Joiner` policy has enough results | For example, `anySuccessfulOrThrow()` receives the first successful result and cancels the remaining subtasks. |
+| `Joiner.allUntil(...)` predicate returns `true` | The scope is cancelled when the stop condition is satisfied. |
+| Scope timeout expires | The scope is cancelled; with the default Joiner, `join()` throws `ExecutionException` with `CancelledByTimeoutException` as its cause. |
+| Scope closes while subtasks are still running | `close()` cancels the scope and sends interrupts to incomplete subtasks. |
+| Owner thread is interrupted during `join()` | `join()` throws `InterruptedException`; when the exception exits the try-with-resources block, `close()` cancels remaining subtasks. |
 
-Không nên nhầm việc `join()` bị interrupt với việc scope đã tự động hủy. Trong Java 27, `join()` ném `InterruptedException` và cho phép owner gọi lại `join()` nếu muốn tiếp tục chờ. Nếu owner để exception thoát khỏi khối `try`, `close()` sẽ thực hiện việc hủy. Nếu bắt exception bên trong khối `try` rồi tiếp tục công việc, scope vẫn còn mở cho đến khi owner quyết định đóng nó.
+Do not confuse `join()` being interrupted with the scope having been automatically cancelled. In Java 27, `join()` throws `InterruptedException` and allows the owner to call `join()` again if it wishes to keep waiting. If the owner lets the exception exit the `try` block, `close()` performs the cancellation. If catching the exception inside the `try` block and continuing work, the scope remains open until the owner decides to close it.
 
-### `close()` là ranh giới bảo đảm các tác vụ con đã kết thúc
+### `close()` Is the Boundary Guaranteeing Subtasks Have Finished
 
-Scope nên được mở trong try-with-resources:
+A scope should be opened inside try-with-resources:
 
 ```java
 try (var scope = StructuredTaskScope.open()) {
@@ -41,67 +41,67 @@ try (var scope = StructuredTaskScope.open()) {
     scope.fork(taskB);
 
     scope.join();
-    // Xử lý kết quả sau join.
+    // Process results after join.
 }
-// Chỉ tiếp tục sau khi close() hoàn tất.
+// Only continues after close() finishes.
 ```
 
-Với API preview Java 27, `close()` thực hiện theo thứ tự:
+With the Java 27 preview API, `close()` executes in this order:
 
-1. Hủy scope nếu scope chưa bị hủy.
-2. Interrupt các thread đang chạy subtask chưa hoàn tất.
-3. Chờ tất cả thread của scope kết thúc.
+1. Cancels the scope if the scope has not already been cancelled.
+2. Interrupts threads running incomplete subtasks.
+3. Waits for all threads of the scope to terminate.
 
-Do đó, kể cả khi `join()` ném exception, luồng owner cũng không đi tiếp ra ngoài scope trước khi các thread con kết thúc. Đây là bảo đảm quan trọng của structured concurrency: công việc con không âm thầm tiếp tục sau khi tác vụ cha đã rời khỏi phạm vi quản lý.
+Therefore, even when `join()` throws an exception, the owner flow does not continue outside the scope before child threads have terminated. This is a key guarantee of structured concurrency: child work does not silently continue after the parent task has left the management boundary.
 
-Các quy tắc sử dụng cần nhớ:
+Usage rules to remember:
 
-- Chỉ thread đã mở scope (scope owner) mới được gọi `fork`, `join` và `close`.
-- Sau khi gọi `join()` có outcome, không được `fork` thêm subtask.
-- Sau khi đã fork subtask, owner phải thử gọi `join()` để nhận outcome. Nếu thoát khỏi khối `try` mà chưa gọi `join`, `close()` vẫn đóng và chờ các subtask, sau đó ném `IllegalStateException` để báo sai cách dùng.
-- `join()` chỉ được gọi một lần để lấy outcome, trừ trường hợp lần gọi trước ném `InterruptedException`; trường hợp này owner có thể thử gọi lại.
-- Không giao việc đóng scope cho một thread quản lý khác. `close()` là thao tác của owner.
+- Only the thread that opened the scope (the scope owner) may call `fork`, `join`, and `close`.
+- After `join()` yields an outcome, no more subtasks may be forked.
+- After forking subtasks, the owner must attempt to call `join()` to receive an outcome. If exiting the `try` block without calling `join`, `close()` still closes and waits for subtasks, and then throws `IllegalStateException` to report misuse.
+- `join()` may only be called once to get an outcome, unless the previous call threw `InterruptedException`; in that case, the owner may retry calling it.
+- Do not delegate closing the scope to another management thread. `close()` is the owner's operation.
 
-Nếu chính owner bị interrupt trong khi `close()` đang chờ các thread con, Java 27 vẫn tiếp tục chờ đến khi chúng kết thúc rồi mới hoàn tất `close()` với interrupt status được đặt lại. `close()` không ném `InterruptedException` để bỏ dở việc chờ.
+If the owner itself is interrupted while `close()` is waiting for child threads, Java 27 keeps waiting until they terminate and then completes `close()` with the interrupt status restored. `close()` does not throw `InterruptedException` to abandon waiting.
 
-### Interruption là tín hiệu hợp tác
+### Interruption Is a Cooperative Signal
 
-`Thread.interrupt()` đặt interrupt status trên thread đích. Tác dụng tiếp theo tùy vào việc thread đang làm:
+`Thread.interrupt()` sets the interrupt status on the target thread. What happens next depends on what the thread is doing:
 
-| Trạng thái của thread | Phản ứng thường gặp |
+| Thread State | Typical Reaction |
 |---|---|
-| Đang gọi `Thread.sleep`, `Object.wait` hoặc `Thread.join` | Phương thức ném `InterruptedException` và xóa interrupt status trước khi ném. |
-| Đang chờ trên `InterruptibleChannel` | Channel bị đóng và thao tác I/O ném `ClosedByInterruptException`; interrupt status vẫn được đặt. |
-| Đang chờ trong `Selector` | Lệnh chọn được đánh thức sớm và interrupt status được đặt. |
-| Đang chạy tính toán CPU không gọi API interruptible | Không tự dừng; mã phải kiểm tra `Thread.currentThread().isInterrupted()`. |
-| Đang chạy API hoặc thư viện không hỗ trợ interruption | Có thể tiếp tục chặn hoặc chạy cho đến khi API tự hoàn tất. |
+| Calling `Thread.sleep`, `Object.wait`, or `Thread.join` | The method throws `InterruptedException` and clears the interrupt status before throwing. |
+| Waiting on an `InterruptibleChannel` | The channel is closed and the I/O operation throws `ClosedByInterruptException`; the interrupt status remains set. |
+| Waiting in a `Selector` | The selection operation wakes up early and the interrupt status is set. |
+| Running CPU computation without calling interruptible APIs | Does not stop automatically; code must check `Thread.currentThread().isInterrupted()`. |
+| Running an API or library without interruption support | May continue blocking or running until the API finishes on its own. |
 
-`InterruptedException` là một tín hiệu điều khiển luồng. Khi phương thức ném exception này, interrupt status đã bị xóa. Vì vậy:
+`InterruptedException` is a flow-control signal. When a method throws this exception, the interrupt status has already been cleared. Therefore:
 
-- Nếu phương thức có thể truyền `InterruptedException` lên trên, hãy dọn dẹp rồi ném lại exception.
-- Nếu phải chuyển nó thành một exception khác hoặc không thể truyền lên, hãy gọi `Thread.currentThread().interrupt()` trước khi tiếp tục hoặc ném exception mới.
-- Không bắt `InterruptedException` rồi bỏ qua. Cách làm đó thường khiến tác vụ tiếp tục chạy sau khi scope đã yêu cầu dừng.
-- `Thread.currentThread().isInterrupted()` chỉ kiểm tra cờ và không xóa cờ. `Thread.interrupted()` vừa kiểm tra vừa xóa cờ; chỉ dùng khi chủ động cần hành vi đó.
+- If the method can propagate `InterruptedException` upward, clean up and rethrow the exception.
+- If it must be converted into another exception or cannot propagate upward, call `Thread.currentThread().interrupt()` before continuing or throwing a new exception.
+- Do not catch `InterruptedException` and ignore it. Doing so often leaves the task running after the scope requested it to stop.
+- `Thread.currentThread().isInterrupted()` only checks the flag without clearing it. `Thread.interrupted()` both checks and clears the flag; only use it when that behavior is explicitly desired.
 
-### Viết subtask có thể dừng nhanh
+### Writing Subtasks That Can Stop Quickly
 
-Các lời gọi chờ có hỗ trợ interruption thường tự ném `InterruptedException`. Tác vụ nên để exception truyền lên, đồng thời dùng `finally` hoặc try-with-resources để giải phóng tài nguyên:
+Waiting calls with interruption support usually throw `InterruptedException` themselves. Tasks should let the exception propagate while using `finally` or try-with-resources to release resources:
 
 ```java
 static String callRemoteService() throws InterruptedException {
     try {
-        // Mô phỏng một lời gọi đang chờ và có thể bị interrupt.
+        // Simulates a waiting call that can be interrupted.
         Thread.sleep(30_000);
         return "response";
     } catch (InterruptedException e) {
-        System.out.println("Tác vụ nhận yêu cầu dừng");
-        // Thực hiện cleanup cần thiết tại đây.
+        System.out.println("Task received stop request");
+        // Perform required cleanup here.
         throw e;
     }
 }
 ```
 
-Nếu tác vụ thực hiện tính toán CPU dài, hãy kiểm tra interrupt định kỳ ở ranh giới an toàn:
+If a task performs long CPU computations, check the interrupt flag periodically at safe boundaries:
 
 ```java
 static long calculate() throws InterruptedException {
@@ -120,9 +120,9 @@ static long calculate() throws InterruptedException {
 }
 ```
 
-Khoảng kiểm tra phụ thuộc chi phí mỗi vòng lặp và độ trễ dừng mà ứng dụng chấp nhận. Kiểm tra quá thưa làm scope chờ lâu; kiểm tra quá thường xuyên có thể làm tăng chi phí vòng lặp.
+The check interval depends on per-iteration cost and the stop latency acceptable to the application. Checking too rarely makes the scope wait longer; checking too frequently can increase loop overhead.
 
-Nếu tầng hiện tại không thể truyền `InterruptedException` và buộc phải bọc thành exception khác, phải khôi phục interrupt status:
+If the current layer cannot propagate `InterruptedException` and must wrap it in another exception, restore the interrupt status:
 
 ```java
 try {
@@ -134,11 +134,11 @@ try {
 }
 ```
 
-Không gọi `Thread.interrupted()` chỉ để kiểm tra trong vòng lặp thông thường, vì nó xóa cờ. Dùng `isInterrupted()` khi muốn giữ nguyên tín hiệu cho tầng xử lý tiếp theo.
+Do not call `Thread.interrupted()` just to check in a regular loop, because it clears the flag. Use `isInterrupted()` when you want to preserve the signal for subsequent handling layers.
 
-### Thực hành: một subtask thất bại làm dừng subtask còn lại
+### Practice: One Failing Subtask Stops the Remaining Subtask
 
-Ví dụ dưới đây tạo hai subtask. Subtask thứ nhất chờ lâu; subtask thứ hai đợi cho subtask thứ nhất bắt đầu rồi ném lỗi. Joiner mặc định hủy scope khi một subtask thất bại và gửi interrupt đến subtask còn lại.
+The example below creates two subtasks. The first subtask waits a long time; the second waits for the first to start and then throws an error. The default Joiner cancels the scope when a subtask fails and sends an interrupt to the remaining subtask.
 
 ```java
 import java.io.IOException;
@@ -155,7 +155,7 @@ public class CooperativeCancellation {
             Thread.sleep(60_000);
             return "slow result";
         } catch (InterruptedException e) {
-            System.out.println("slowService: nhận interrupt và kết thúc");
+            System.out.println("slowService: received interrupt and exiting");
             throw e;
         }
     }
@@ -175,23 +175,23 @@ public class CooperativeCancellation {
 
             scope.join();
         } catch (InterruptedException e) {
-            // join() đã xóa interrupt status khi ném exception.
+            // join() cleared the interrupt status when throwing the exception.
             Thread.currentThread().interrupt();
-            System.err.println("Thread xử lý request bị interrupt");
+            System.err.println("Request-handling thread interrupted");
         } catch (ExecutionException e) {
-            System.err.println("Subtask thất bại: " + e.getCause());
+            System.err.println("Subtask failed: " + e.getCause());
         }
     }
 }
 ```
 
-Khi `failingService` ném `IOException`, `join()` mặc định ném `ExecutionException`. Scope hủy subtask chưa hoàn tất; `slowService` nhận interrupt từ `Thread.sleep`, in thông báo cleanup rồi ném lại `InterruptedException`. Khi khối `try` thoát, `close()` chờ thread đó kết thúc rồi mới cho `main` tiếp tục.
+When `failingService` throws `IOException`, the default `join()` throws `ExecutionException`. The scope cancels the incomplete subtask; `slowService` receives the interrupt from `Thread.sleep`, prints the cleanup message, and rethrows `InterruptedException`. When the `try` block exits, `close()` waits for that thread to finish before letting `main` proceed.
 
-Thứ tự các dòng log có thể thay đổi vì hai subtask chạy đồng thời. Điều cần quan sát là lỗi gốc được giữ trong `ExecutionException.getCause()`, còn interrupt được dùng để yêu cầu sibling dừng.
+Log line ordering may vary because the two subtasks run concurrently. What to observe is that the original error is preserved in `ExecutionException.getCause()`, while interruption is used to tell the sibling to stop.
 
-### Hủy do timeout
+### Cancellation Due to Timeout
 
-Timeout là một cách giới hạn thời gian của nhóm tác vụ. Timeout bắt đầu khi scope được mở; nếu hết hạn trước hoặc trong khi `join()` chờ, scope bị hủy và các subtask chưa xong nhận interrupt.
+A timeout is one way to bound the time of a task group. The timeout starts when the scope is opened; if it expires before or while `join()` is waiting, the scope is cancelled and unfinished subtasks receive an interrupt.
 
 ```java
 import java.time.Duration;
@@ -207,7 +207,7 @@ static String loadWithTimeout() throws InterruptedException {
         return task.get();
     } catch (ExecutionException e) {
         if (e.getCause() instanceof StructuredTaskScope.CancelledByTimeoutException) {
-            System.err.println("Scope hết thời gian");
+            System.err.println("Scope timed out");
             return "timeout";
         }
         throw new IllegalStateException("Subtask failed", e.getCause());
@@ -215,11 +215,11 @@ static String loadWithTimeout() throws InterruptedException {
 }
 ```
 
-Ví dụ giả định `callRemoteService()` có thể bị interrupt và trả về đủ nhanh. Timeout của scope không phải cơ chế cưỡng bức kết thúc một API bị treo; `close()` vẫn phải chờ thread con kết thúc. Với I/O mạng hoặc database, cấu hình thêm timeout riêng ở HTTP client, socket, JDBC driver hoặc API tương ứng. Khi thư viện có API cancel riêng, tích hợp nó vào cleanup của subtask.
+The example assumes `callRemoteService()` can be interrupted and returns promptly. A scope timeout is not a mechanism to forcibly terminate a hung API; `close()` must still wait for child threads to finish. For network or database I/O, configure dedicated timeouts on the HTTP client, socket, JDBC driver, or corresponding API. When a library provides its own cancel API, integrate it into the subtask's cleanup.
 
-### Theo dõi scope trong giai đoạn fork
+### Monitoring the Scope During the Fork Phase
 
-Một scope có thể bị hủy trước khi owner fork xong toàn bộ danh sách tác vụ, ví dụ một subtask hoàn tất rất sớm và Joiner đã có outcome. `isCancelled()` cho phép owner dừng việc tạo thêm công việc:
+A scope may be cancelled before the owner finishes forking the entire task list, for instance when a subtask finishes very early and the Joiner already has an outcome. `isCancelled()` allows the owner to stop creating more work:
 
 ```java
 try (var scope = StructuredTaskScope.<String>open()) {
@@ -230,18 +230,18 @@ try (var scope = StructuredTaskScope.<String>open()) {
         scope.fork(() -> call(request));
     }
 
-    // Vẫn phải lấy outcome sau khi đã fork.
+    // Outcome must still be retrieved after forking.
     scope.join();
 }
 ```
 
-`isCancelled()` chỉ cho biết scope đã bị hủy hoặc đang trong quá trình hủy. Nó không bảo đảm tất cả thread con đã nhận interrupt hay đã kết thúc. Không dùng nó thay cho `join()` hoặc `close()`.
+`isCancelled()` only indicates that the scope has been cancelled or is in the process of cancelling. It does not guarantee that all child threads have received the interrupt or terminated yet. Do not use it as a substitute for `join()` or `close()`.
 
-### Khi tác vụ không phản hồi interruption
+### When a Task Does Not Respond to Interruption
 
-Interrupt không thể ép một thread dừng ở bất kỳ lệnh Java nào. Hai dạng lỗi thường gặp:
+An interrupt cannot force a thread to stop at an arbitrary Java instruction. Two common failure modes:
 
-**Bỏ qua `InterruptedException`:**
+**Ignoring `InterruptedException`:**
 
 ```java
 static void badTask() {
@@ -249,15 +249,15 @@ static void badTask() {
         try {
             Thread.sleep(1_000);
         } catch (InterruptedException ignored) {
-            // Sai: exception bị nuốt, vòng lặp tiếp tục.
+            // Wrong: exception is swallowed, loop continues.
         }
     }
 }
 ```
 
-`Thread.sleep` xóa interrupt status khi ném `InterruptedException`. Vì code bỏ qua exception rồi lặp lại, tín hiệu dừng bị mất và tác vụ tiếp tục chạy. Khi scope đóng, `close()` chờ thread này mãi.
+`Thread.sleep` clears the interrupt status when throwing `InterruptedException`. Because the code ignores the exception and loops again, the stop signal is lost and the task keeps running. When the scope closes, `close()` waits on this thread forever.
 
-**Bị chặn trong thao tác không hỗ trợ interruption:**
+**Blocked in an operation without interruption support:**
 
 ```java
 static Result callLegacyLibrary() {
@@ -265,31 +265,31 @@ static Result callLegacyLibrary() {
 }
 ```
 
-Nếu thư viện không phản hồi interrupt, không có timeout và không có API cancel/close để đánh thức lời gọi, scope không thể làm cho thread kết thúc. Dù `isCancelled()` trả về `true`, `close()` vẫn có thể chờ vô thời hạn.
+If a library does not respond to interrupts, has no timeout, and has no cancel/close API to wake up the call, the scope cannot make the thread finish. Even though `isCancelled()` returns `true`, `close()` can still wait indefinitely.
 
-Hậu quả thực tế:
+Practical consequences:
 
-- Thread owner bị giữ trong `close()` và không thể trả response hoặc tiếp tục xử lý.
-- Các tài nguyên mà subtask giữ, chẳng hạn kết nối hoặc lock, có thể chưa được giải phóng.
-- Nếu nhiều request cùng gặp tác vụ không phản hồi, số thread và tài nguyên bị giữ có thể tăng, gây cạn tài nguyên.
-- Virtual thread không thay đổi quy tắc này. Virtual thread nhẹ hơn platform thread, nhưng một virtual thread không kết thúc vẫn giữ trạng thái thực thi và tài nguyên liên quan.
+- The owner thread stays stuck in `close()` and cannot return a response or continue processing.
+- Resources held by the subtask, such as connections or locks, may remain unreleased.
+- If multiple requests encounter unresponsive tasks simultaneously, held threads and resources can accumulate, causing resource exhaustion.
+- Virtual threads do not change this rule. Virtual threads are lighter than platform threads, but an unterminated virtual thread still retains its execution state and associated resources.
 
-Không có API an toàn để cưỡng bức dừng một thread tùy ý. Không dùng `Thread.stop()` hoặc cách thức tương tự để giải quyết tác vụ treo.
+There is no safe API to forcibly kill an arbitrary thread. Do not use `Thread.stop()` or similar approaches to deal with hung tasks.
 
-### Thiết kế để tác vụ không bị treo khi scope hủy
+### Designing Tasks So They Do Not Hang on Scope Cancellation
 
-Với các lời gọi I/O hoặc thư viện bên ngoài, hãy chuẩn bị đường dừng trước khi đưa tác vụ vào scope:
+For I/O calls or external libraries, prepare an exit path before placing a task inside a scope:
 
-1. **Đặt timeout tại chính API I/O.** Scope timeout giới hạn thời gian của nhóm; timeout của HTTP request, socket read hoặc truy vấn database giới hạn thao tác đang chặn.
-2. **Dùng API có hỗ trợ interruption.** Ví dụ `Thread.sleep`, `BlockingQueue.take`, `CountDownLatch.await` và các thao tác trên `InterruptibleChannel` có quy tắc phản hồi interruption được tài liệu hóa.
-3. **Đóng tài nguyên trong cleanup.** Dùng try-with-resources và `finally`; nếu thư viện yêu cầu gọi `cancel`, `close` hoặc `abort`, thực hiện khi nhận tín hiệu dừng.
-4. **Kiểm tra interrupt trong vòng lặp CPU.** Dừng ở điểm có thể kết thúc an toàn, không đợi đến khi hoàn tất toàn bộ phép tính.
-5. **Không nuốt exception.** Truyền `InterruptedException` lên hoặc khôi phục interrupt status nếu chuyển thành exception khác.
-6. **Kiểm tra hành vi của driver/thư viện.** Đọc tài liệu của phiên bản đang dùng và thử nghiệm tình huống timeout, network disconnect, shutdown và cancellation. Không giả định mọi phương thức tên `close` hay `cancel` đều ngắt được lời gọi đang chạy.
+1. **Set timeouts on the I/O API itself.** A scope timeout bounds the group's time; HTTP request, socket read, or database query timeouts bound the blocking operation itself.
+2. **Use APIs that support interruption.** For example, `Thread.sleep`, `BlockingQueue.take`, `CountDownLatch.await`, and operations on `InterruptibleChannel` have documented interruption response rules.
+3. **Close resources in cleanup.** Use try-with-resources and `finally`; if the library requires calling `cancel`, `close`, or `abort`, perform it upon receiving a stop signal.
+4. **Check interrupts in CPU loops.** Stop at a point where safe termination is possible rather than waiting for the entire computation to finish.
+5. **Do not swallow exceptions.** Propagate `InterruptedException` upward or restore the interrupt status if converting to another exception.
+6. **Verify driver/library behavior.** Read the documentation for the version in use and test timeout, network disconnect, shutdown, and cancellation scenarios. Do not assume every method named `close` or `cancel` interrupts an active call.
 
-Ví dụ quản lý một tài nguyên có thể đóng:
+Example managing a closeable resource:
 
-Trong ví dụ sau, `Connection` là abstraction của ứng dụng, có `close()` và `readWithTimeout(...)`; đây không phải một lớp JDK cụ thể.
+In the following example, `Connection` is an application abstraction with `close()` and `readWithTimeout(...)`; it is not a specific JDK class.
 
 ```java
 static Response readResponse(Connection connection)
@@ -300,7 +300,7 @@ static Response readResponse(Connection connection)
                 throw new InterruptedException("response read cancelled");
             }
 
-            // API read cần có timeout hoặc cơ chế unblocking riêng.
+            // The read API needs its own timeout or unblocking mechanism.
             ResponseChunk chunk = connection.readWithTimeout(Duration.ofSeconds(2));
             if (chunk.isLast()) {
                 return chunk.toResponse();
@@ -311,54 +311,54 @@ static Response readResponse(Connection connection)
 }
 ```
 
-Kiểm tra interrupt trong vòng lặp chỉ có tác dụng sau khi `readWithTimeout` trả về. Timeout hoặc API cancel ở tầng I/O vẫn cần thiết để đánh thức một lệnh read đang chặn.
+Checking the interrupt inside the loop only takes effect after `readWithTimeout` returns. A timeout or cancel API at the I/O layer is still necessary to wake up a blocking read call.
 
-### Phân biệt `join()`, `close()` và interruption của owner
+### Distinguishing `join()`, `close()`, and Owner Interruption
 
-| Sự kiện | Điều xảy ra | Điều cần làm |
+| Event | What Happens | What to Do |
 |---|---|---|
-| Subtask thất bại | Joiner mặc định hủy sibling chưa xong; `join()` ném `ExecutionException`. | Xem `getCause()` để xử lý lỗi gốc; để `close()` chờ cleanup. |
-| Owner bị interrupt trong `join()` | `join()` ném `InterruptedException` và xóa interrupt status. | Thường truyền exception lên; try-with-resources đóng scope. Nếu bọc exception, khôi phục status. |
-| Owner bị interrupt trong `close()` | Java 27 tiếp tục chờ tất cả thread con; sau khi chờ xong, `close()` đặt lại interrupt status. | Không xem interruption là lý do để bỏ qua việc chờ cleanup. |
-| Owner rời khối `try` sau khi fork nhưng chưa gọi `join()` | `close()` hủy và chờ subtask, sau đó ném `IllegalStateException`. | Luôn gọi `join()` để nhận outcome, kể cả khi scope đã bị hủy trong lúc fork. |
-| Subtask bỏ qua interrupt | Thread không kết thúc; `close()` có thể chờ vô thời hạn. | Sửa tác vụ, thêm timeout/cancel ở API đang chặn hoặc cô lập công việc ở ranh giới khác. |
+| Subtask fails | Default Joiner cancels unfinished siblings; `join()` throws `ExecutionException`. | Inspect `getCause()` to handle the original error; let `close()` wait for cleanup. |
+| Owner is interrupted during `join()` | `join()` throws `InterruptedException` and clears the interrupt status. | Usually propagate the exception upward; try-with-resources closes the scope. If wrapping the exception, restore the status. |
+| Owner is interrupted during `close()` | Java 27 keeps waiting for all child threads; after waiting finishes, `close()` restores the interrupt status. | Do not treat interruption as a reason to skip waiting for cleanup. |
+| Owner exits `try` block after forking without calling `join()` | `close()` cancels and waits for subtasks, then throws `IllegalStateException`. | Always call `join()` to get the outcome, even if the scope was already cancelled during forking. |
+| Subtask ignores interrupt | Thread does not finish; `close()` may wait indefinitely. | Fix the task, add timeout/cancel on the blocking API, or isolate the work at a different boundary. |
 
-### Khác biệt `close()` giữa JDK 27 và JDK 28
+### Difference in `close()` Between JDK 27 and JDK 28
 
-Structured Concurrency thay đổi qua nhiều preview. Đặc biệt, không áp dụng quy tắc `close()` của JDK 28 ngược về JDK 27:
+Structured Concurrency changed across preview rounds. In particular, do not apply JDK 28's `close()` rule backward to JDK 27:
 
-| Phiên bản | Quy tắc đóng scope |
+| Version | Scope Closing Rule |
 |---|---|
-| JDK 27 GA — JEP 533, preview lần thứ bảy | `close()` hủy scope nếu chưa bị hủy, interrupt các subtask chưa hoàn tất rồi chờ tất cả thread kết thúc. Quy tắc này áp dụng kể cả khi `join()` đã có outcome. |
-| JDK 28 Early Access — JEP 543, API hoàn tất | `close()` chỉ hủy scope nếu `join()` chưa hoàn tất với một outcome; sau đó vẫn chờ tất cả thread kết thúc. Nếu `join()` đã có outcome, `close()` không tự hủy thêm các subtask còn lại. |
+| JDK 27 GA — JEP 533, seventh preview | `close()` cancels the scope if not already cancelled, interrupts incomplete subtasks, and waits for all threads to finish. This rule applies even if `join()` already produced an outcome. |
+| JDK 28 Early Access — JEP 543, finalized API | `close()` only cancels the scope if `join()` has not completed with an outcome; afterward it still waits for all threads to finish. If `join()` already has an outcome, `close()` does not automatically cancel remaining subtasks. |
 
-Khác biệt này đáng chú ý khi viết `Joiner` tùy biến có thể tạo outcome trong khi một số subtask vẫn đang chạy. Với JDK 27, `close()` sẽ hủy chúng; với API cuối JDK 28, nếu `join()` đã hoàn tất outcome thì owner cần bảo đảm policy đã xử lý các subtask còn lại đúng như ý định. Trong cả hai phiên bản, `close()` vẫn đợi thread kết thúc; một subtask không phản hồi interruption vẫn có thể làm việc đóng scope bị treo.
+This difference matters when writing a custom `Joiner` that can produce an outcome while some subtasks are still running. With JDK 27, `close()` cancels them; with JDK 28's final API, if `join()` already completed with an outcome, the owner must ensure the policy handled remaining subtasks as intended. In both versions, `close()` still waits for threads to finish; a subtask unresponsive to interruption can still hang scope closing.
 
-JDK 27 là bản GA mới nhất tại ngày 29-11-2026. JDK 28 Early Access đã tích hợp JEP 543 nhưng chưa phải bản GA, vì vậy dùng JDK 27 với preview flags cho bài thực hành này; đánh giá API cuối trên JDK 28 EA trong môi trường thử nghiệm và chờ bản GA trước khi chọn làm baseline production.
+JDK 27 is the latest GA release as of 29-11-2026. JDK 28 Early Access has integrated JEP 543 but is not yet GA, so use JDK 27 with preview flags for this practice; evaluate the final API on JDK 28 EA in a test environment and wait for the GA release before adopting it as a production baseline.
 
-### Biên dịch và chạy trên JDK 27
+### Compiling and Running on JDK 27
 
-Structured Concurrency là preview trong JDK 27, vì vậy cần bật preview ở cả compiler và runtime:
+Structured Concurrency is a preview feature in JDK 27, so preview must be enabled at both compile and run steps:
 
 ```bash
 javac --enable-preview --release 27 -d out CooperativeCancellation.java
 java --enable-preview -cp out CooperativeCancellation
 ```
 
-Dùng `javac` và `java` từ cùng JDK 27. Không dùng `--enable-preview` của JDK 27 để chạy class file preview được biên dịch từ release khác. Nếu dùng JDK 28 EA với API đã hoàn tất, hãy theo đúng tài liệu và cờ của JDK 28; API cuối không còn yêu cầu preview flags.
+Use `javac` and `java` from the same JDK 27. Do not use JDK 27's `--enable-preview` to run preview class files compiled from another release. If using JDK 28 EA with the finalized API, follow JDK 28's documentation and flags; the final API no longer requires preview flags.
 
-### Quy trình xử lý cancellation đề xuất
+### Recommended Cancellation Handling Workflow
 
-1. Mở scope trong try-with-resources và chỉ thao tác scope từ owner thread.
-2. Chọn Joiner phản ánh đúng nhu cầu kết quả: cần tất cả, chỉ cần một kết quả thành công, hoặc dừng khi đạt predicate.
-3. Viết mỗi subtask để phản hồi interruption; kiểm tra vòng lặp CPU và để các API interruptible truyền `InterruptedException` lên.
-4. Đặt timeout ở cả scope và API I/O; chuẩn bị cách đóng/cancel tài nguyên đang chặn.
-5. Gọi `join()` sau khi fork; lấy kết quả sau join và xử lý `ExecutionException.getCause()`.
-6. Để `close()` hoàn tất trước khi trả response; theo dõi các scope đóng chậm vì có subtask không phản hồi.
-7. Dùng `isCancelled()` để tránh fork thêm công việc khi scope đã bị hủy, nhưng không dùng nó thay cho join/close.
-8. Kiểm thử các trường hợp subtask thất bại, owner bị interrupt, timeout, client I/O bị treo và thư viện bỏ qua interruption.
+1. Open the scope in try-with-resources and manipulate the scope only from the owner thread.
+2. Choose a Joiner that accurately reflects result requirements: need all, need only one successful result, or stop when a predicate is satisfied.
+3. Write every subtask to respond to interruption; check CPU loops and let interruptible APIs propagate `InterruptedException` upward.
+4. Set timeouts on both the scope and I/O APIs; prepare how to close/cancel blocking resources.
+5. Call `join()` after forking; retrieve results after joining and handle `ExecutionException.getCause()`.
+6. Let `close()` finish before returning a response; monitor slow-closing scopes caused by unresponsive subtasks.
+7. Use `isCancelled()` to avoid forking extra work once the scope is cancelled, but do not use it in place of join/close.
+8. Test cases where a subtask fails, the owner is interrupted, timeouts occur, I/O clients hang, and libraries ignore interruption.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [StructuredTaskScope — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
 - [StructuredTaskScope.Joiner — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html)

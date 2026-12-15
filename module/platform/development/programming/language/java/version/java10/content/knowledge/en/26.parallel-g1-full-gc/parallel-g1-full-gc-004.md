@@ -1,83 +1,83 @@
-# G1 Full GC song song: Đánh dấu đối tượng sống và dồn bộ nhớ trong Full GC (Java 10+)
+# Parallel G1 Full GC: Marking Live Objects and Compacting Memory in Full GC (Java 10+)
 
-## 1. Mục tiêu và kết luận quan trọng
+## 1. Goals and Key Conclusions
 
-Khi ứng dụng Java sử dụng **Garbage-First Garbage Collector (G1)**, phần lớn các lần thu gom bình thường là **young GC** hoặc **mixed GC** theo từng nhóm vùng (*regions*), có kết hợp với một chu kỳ **concurrent marking** để theo dõi các đối tượng đang sống. Tuy nhiên, khi G1 không thể thu hồi bộ nhớ đủ nhanh hoặc gặp tình huống nghiêm trọng, nó có thể phải thực hiện **Full GC**: một phép thu gom toàn bộ heap, thường gây ra **stop-the-world (STW)** đáng kể.
+When a Java application uses the **Garbage-First Garbage Collector (G1)**, most normal collections are **young GCs** or **mixed GCs** over subsets of *regions*, combined with a **concurrent marking** cycle to track live objects. However, when G1 cannot reclaim memory fast enough or encounters a severe situation, it may have to perform a **Full GC**: a collection of the entire heap, usually causing a significant **stop-the-world (STW)** pause.
 
-Từ **Java 10**, **JEP 307 — Parallel Full GC for G1** đã cho G1 thực hiện công việc Full GC theo hướng **mark–sweep–compact song song**, cải thiện tình huống trước đây khi nhiều công đoạn Full GC phải thực hiện bởi một luồng.
+Since **Java 10**, **JEP 307 — Parallel Full GC for G1** enables G1 to execute Full GC work as a **parallel mark–sweep–compact**, improving upon the earlier situation where many Full GC steps had to run on a single thread.
 
-**Hai khái niệm không được nhầm:**
+**Two concepts not to confuse:**
 
-- **Song song (*parallel*)**: nhiều **GC worker threads** cùng làm việc, trong khi **application threads đang bị tạm dừng** ở Full GC.
-- **Đồng thời với ứng dụng (*concurrent*)**: GC làm một phần công việc **trong lúc application threads vẫn chạy** — mô tả một số giai đoạn khác của G1, **không có nghĩa Full GC ngừng là STW**.
+- **Parallel**: multiple **GC worker threads** work together while **application threads are paused** during Full GC.
+- **Concurrent with the application**: GC performs part of its work **while application threads continue running** — describing certain other G1 stages, **not meaning Full GC stops being STW**.
 
-**Nhớ:** Full GC của G1 trên HotSpot hiện hành vẫn là cơ chế **dự phòng tốn kém**, dù đã được song song hóa. Mục tiêu vận hành tốt là **tránh Full GC lặp lại thường xuyên**, không phải buộc Full GC chạy liên tục để “dọn sạch heap”.
+**Remember:** G1 Full GC on current HotSpot is still an **expensive fallback mechanism**, even after parallelization. A good operational goal is to **avoid frequent repeated Full GCs**, not to force Full GC repeatedly to "clean the heap."
 
-### Bốn pha cốt lõi cần hiểu
+### Four Core Phases to Understand
 
 ~~~text
 [1] Mark live objects
-    Tìm những object còn reachable từ GC roots
+    Find objects still reachable from GC roots
           |
           v
 [2] Prepare for compaction
-    Xác định vùng/địa chỉ đích, kế hoạch dồn đối tượng còn sống
+    Determine target regions/addresses, plan compaction of live objects
           |
           v
 [3] Adjust pointers
-    Sửa các tham chiếu đến địa chỉ mới theo kế hoạch
+    Update references to new addresses according to the plan
           |
           v
 [4] Compact heap
-    Di chuyển/cô đặc dữ liệu còn sống, giải phóng khoảng trống
+    Move/compact live data, freeing empty space
           |
           v
-    Phục hồi/cập nhật cấu trúc VM và tiếp tục ứng dụng
+    Restore/update VM structures and resume the application
 ~~~
 
-Đây là **bốn pha chính** của thuật toán G1 Full GC mà người học cần hiểu. Trên JDK hiện đại, log còn có thể in thêm pha nội bộ như **`Phase 5: Reset Metadata`**; **không nên gắn cứng rằng mọi phiên bản JDK chỉ có đúng bốn dòng log**.
+These are the **four main phases** of the G1 Full GC algorithm that learners need to understand. On modern JDKs, logs may also print an additional internal phase such as **`Phase 5: Reset Metadata`**; **do not hardcode the assumption that every JDK version only outputs four log lines**.
 
-## 2. Bối cảnh: G1 chia heap thành các region
+## 2. Background: G1 Divides the Heap into Regions
 
-G1 quản lý Java heap bằng những vùng liên tục gọi là **heap regions**. Các vùng có thể thuộc nhóm:
+G1 manages the Java heap using contiguous areas called **heap regions**. Regions can belong to groups:
 
-- **Eden**: nơi thường bắt đầu cấp phát đối tượng thông thường.
-- **Survivor**: nơi lưu đối tượng sống sót qua một số lần young GC.
-- **Old**: lưu đối tượng sống lâu hơn.
-- **Humongous**: các đối tượng rất lớn chiếm một hoặc nhiều region theo quy tắc của G1.
-- **Free**: các region chưa được sử dụng hoặc đã thu hồi.
+- **Eden**: where normal object allocation usually begins.
+- **Survivor**: stores objects surviving a few young GCs.
+- **Old**: stores longer-lived objects.
+- **Humongous**: very large objects occupying one or more regions under G1 rules.
+- **Free**: unused or reclaimed regions.
 
-G1 chủ yếu dọn **theo region**, thay vì phải quét/dồn cả heap mỗi lần. Trong young/mixed GC, G1 chọn một **collection set** và thường **evacuate** đối tượng còn sống từ các vùng nguồn sang vùng đích mới. Khi một vùng đã evacuate thành công, vùng nguồn có thể được giải phóng.
+G1 mostly cleans **by region**, rather than scanning/compacting the entire heap every time. During young/mixed GC, G1 picks a **collection set** and normally **evacuates** live objects from source regions into new destination regions. Once a region is evacuated successfully, the source region can be freed.
 
-**Full GC khác ở phạm vi và chi phí**: đây là đường thu gom dự phòng trên **toàn heap**, thực hiện đánh dấu và compaction để thu hồi vùng trống khi quy trình incremental thông thường không giải quyết được áp lực bộ nhớ.
+**Full GC differs in scope and cost**: it is a fallback collection path across the **whole heap**, performing marking and compaction to reclaim free regions when the normal incremental process cannot resolve memory pressure.
 
-### Vì sao Full GC xảy ra?
+### Why Does Full GC Happen?
 
-Một số nhóm nguyên nhân thường gặp:
+Several common cause groups:
 
-1. **Allocation pressure**: ứng dụng tạo đối tượng hoặc chuyển đối tượng sang old generation nhanh hơn G1 kịp thu hồi.
-2. **Evacuation failure**: thiếu không gian đích phù hợp để sao chép các object còn sống khi một collection set được xử lý.
-3. **Concurrent marking hoàn thành quá muộn**: chưa kịp xác định/thu hồi đủ old regions trước khi ứng dụng cần thêm bộ nhớ.
-4. **Humongous allocation và fragmentation**: đối tượng lớn cần các vùng liên tục, khiến heap còn tổng byte trống nhưng không còn bố cục thích hợp.
-5. **Yêu cầu Full GC rõ ràng từ ứng dụng hoặc công cụ**, ví dụ `System.gc()` trong một cấu hình HotSpot cho phép yêu cầu đó.
+1. **Allocation pressure**: the application creates objects or promotes objects into the old generation faster than G1 can reclaim them.
+2. **Evacuation failure**: lack of suitable destination space to copy live objects when a collection set is processed.
+3. **Concurrent marking finishes too late**: fails to identify/reclaim enough old regions before the application needs more memory.
+4. **Humongous allocation and fragmentation**: large objects need contiguous regions, leaving the heap with free total bytes but without a suitable layout.
+5. **Explicit Full GC request from the application or a tool**, such as `System.gc()` in a HotSpot configuration that honors that request.
 
-Trong thực tế, cần **đọc GC log để xác nhận nguyên nhân**. Không phải mọi Full GC đều đến từ `OutOfMemoryError`; và `OutOfMemoryError` cũng không nhất thiết đồng nghĩa một Full GC hữu ích vừa hoàn tất.
+In practice, **read GC logs to confirm the cause**. Not every Full GC comes from `OutOfMemoryError`; and `OutOfMemoryError` does not necessarily mean a useful Full GC just completed.
 
-### G1 có luôn là collector mặc định?
+### Is G1 Always the Default Collector?
 
-Trên các JDK hiện đại, G1 thường là lựa chọn mặc định, nhưng **đừng phụ thuộc ngầm** vào điều đó khi học một tính năng của G1. Có thể chọn rõ ràng:
+On modern JDKs, G1 is often the default choice, but **do not rely on that implicitly** when studying a G1 feature. You can select it explicitly:
 
 ~~~bash
 java -XX:+UseG1GC -version
 ~~~
 
-Điều này cũng hữu ích trong môi trường container hoặc các máy cấu hình khác nhau. Hãy kiểm tra log `Using G1` hoặc thông tin JVM khi muốn xác nhận collector thực sự được chọn.
+This is also helpful in containers or differently configured machines. Check the `Using G1` log or JVM info when confirming which collector is actually selected.
 
-## 3. “Đối tượng sống” có nghĩa là gì?
+## 3. What Does "Live Object" Mean?
 
-**Live object** trong ngữ cảnh GC là một đối tượng được xem là **còn reachable** theo các quy tắc reachability và xử lý reference của JVM, hoặc cần được giữ theo những quy tắc collector áp dụng.
+A **live object** in the GC context is an object considered **still reachable** under the JVM's reachability and reference-processing rules, or needing to be kept per collector rules.
 
-Một cách hình dung thường gặp:
+A common way to visualize this:
 
 ~~~text
 GC roots
@@ -88,254 +88,254 @@ GC roots
   |
   +--> E
 
-X --> Y    (không có đường đi từ GC roots)
+X --> Y    (no path from GC roots)
 ~~~
 
-- `A`, `B`, `C`, `D`, `E`: reachable từ tập GC roots trong sơ đồ, là những đối tượng cần giữ.
-- `X`, `Y`: không reachable từ roots qua các **strong references** trong ví dụ; chúng là ứng viên để thu hồi sau khi GC xét các quy tắc liên quan.
-- Một **chu kỳ tham chiếu** giữa các object, chẳng hạn `X → Y → X`, **không tự giúp chúng sống** nếu không có đường đi phù hợp từ roots.
+- `A`, `B`, `C`, `D`, `E`: reachable from the GC roots set in the diagram; these objects must be kept.
+- `X`, `Y`: not reachable from roots via **strong references** in the example; they are candidates for reclamation after GC evaluates the relevant rules.
+- A **reference cycle** between objects, such as `X → Y → X`, **does not keep them alive on its own** if there is no valid path from roots.
 
-Java GC không đơn thuần sử dụng “reference count”. Một đồ thị object có vòng lặp nhưng không còn reachable vẫn có thể bị thu gom.
+Java GC does not merely use "reference counting." An object graph containing a cycle that is no longer reachable can still be collected.
 
-### GC roots đến từ đâu?
+### Where Do GC Roots Come From?
 
-Tùy HotSpot và điều kiện thực thi, các loại roots bao gồm hoặc liên quan đến:
+Depending on HotSpot and execution conditions, root types include or relate to:
 
-- Tham chiếu trong **stack frames / local variables** của các Java threads khi còn được xem là đang sử dụng.
-- Các **static references** thuộc những lớp còn thích hợp trong bộ nạp lớp.
-- **JNI/global handles**, một số VM handles và cấu trúc root khác do JVM quản lý.
-- Những tham chiếu cần giữ từ các thread hoặc nội bộ VM.
+- References in **stack frames / local variables** of Java threads while still considered live/in use.
+- **Static references** belonging to active classes in class loaders.
+- **JNI/global handles**, certain VM handles, and other root structures managed by the JVM.
+- References that must be kept by threads or VM internals.
 
-Không nên coi **mọi biến local đã viết trong mã nguồn** đều nhất thiết là root đến cuối lexical scope: JIT có thể phân tích **liveness** và nhận ra một object không còn cần thiết trước khi biến thoát phạm vi. Khi cần bảo đảm một object còn strongly reachable đến một điểm cụ thể trong chương trình, Java có `Reference.reachabilityFence(object)`.
+Do not assume **every local variable written in source code** is necessarily a root until the end of its lexical scope: the JIT can analyze **liveness** and recognize an object is no longer needed before the variable exits scope. When you need to guarantee an object remains strongly reachable up to a specific point in a program, Java provides `Reference.reachabilityFence(object)`.
 
-### `static` và reachability
+### `static` and Reachability
 
 ~~~java
 static final java.util.Map<String, Object> CACHE =
         new java.util.concurrent.ConcurrentHashMap<>();
 ~~~
 
-Nếu ứng dụng giữ hàng triệu object qua một static cache, các object đó có thể tiếp tục reachable; Full GC **không tự xóa** chúng chỉ vì “đã chạy xong một lần Full GC”.
+If an application holds millions of objects through a static cache, those objects can remain reachable; Full GC **does not automatically delete them** just because "a Full GC ran."
 
-**GC không hiểu giá trị nghiệp vụ:** một object trong cache có thể đã “hết hạn” theo ứng dụng nhưng nếu vẫn bị giữ bởi strong references thì JVM không có lý do tự suy ra nó có thể bị thu hồi. Ứng dụng phải quản lý eviction, TTL hoặc loại bỏ reference theo chính sách của cache.
+**GC does not understand business value:** an object in a cache may be "expired" from the application's standpoint, but if still held by strong references, the JVM has no reason to infer it can be reclaimed. The application must manage eviction, TTL, or reference removal per cache policy.
 
-## 4. Pha 1 — `Mark live objects`
+## 4. Phase 1 — `Mark live objects`
 
-**Marking** xác định những object còn được xem là sống bằng cách duyệt các **đường tham chiếu** bắt đầu từ GC roots.
+**Marking** identifies objects still considered live by traversing **reference paths** starting from GC roots.
 
-Ở mức khái niệm:
+Conceptually:
 
-1. Thu thập/tổ chức các root cần quét trong một pha Full GC.
-2. Theo các tham chiếu từ root đến object.
-3. Ghi nhận object đã gặp là reachable, tránh lặp vô hạn với những đồ thị có chu kỳ.
-4. Duyệt tiếp các tham chiếu bên trong object được đánh dấu.
-5. Hợp tác với cơ chế xử lý `SoftReference`, `WeakReference`, `PhantomReference` và những cấu trúc VM liên quan theo quy tắc phù hợp.
-6. Tạo thông tin **liveness** để các pha sau quyết định object nào còn phải giữ và có thể di chuyển.
+1. Gather/organize the roots to scan during a Full GC phase.
+2. Follow references from roots to objects.
+3. Record encountered objects as reachable, avoiding infinite loops on cyclic graphs.
+4. Continue traversing references inside marked objects.
+5. Cooperate with `SoftReference`, `WeakReference`, `PhantomReference` processing and related VM structures per the appropriate rules.
+6. Produce **liveness** information so later phases decide which objects must stay and can move.
 
-**Không được hiểu “mark” là gọi Java method `mark()` trên từng business object.** Đây là công việc bên trong collector; chương trình Java không được tự sắp xếp hay đặt vị trí bộ nhớ vật lý cho object.
+**Do not think of "mark" as calling a Java `mark()` method on each business object.** This is internal collector work; Java programs cannot arrange or set physical memory locations for objects themselves.
 
-### Vì sao có thể chạy song song?
+### Why Can It Run in Parallel?
 
-JEP 307 cho phép nhiều GC worker hợp tác quét roots/đồ thị object và đánh dấu những phần phù hợp. Công việc có thể chia theo đối tượng, region, tasks hoặc các cơ chế phân phối tải nội bộ của HotSpot.
+JEP 307 allows multiple GC workers to cooperate in scanning roots/object graphs and marking appropriate portions. Work can be divided by objects, regions, tasks, or HotSpot's internal load-distribution mechanisms.
 
-Điểm lợi là có thể khai thác nhiều CPU để xử lý một heap với nhiều object sống nhanh hơn so với chỉ một worker, tùy mức độ song song thực tế và khả năng cân bằng công việc.
+The benefit is leveraging multiple CPUs to process a heap with many live objects faster than a single worker, depending on actual parallelism and load balancing.
 
-**Nhưng song song không có nghĩa mọi công việc được chia đều hoàn hảo.** Các giai đoạn đồng bộ, tranh chấp, áp lực băng thông bộ nhớ và các phần việc tuần tự vẫn ảnh hưởng tổng thời gian dừng ứng dụng.
+**However, parallel does not mean all work splits perfectly evenly.** Synchronization stages, contention, memory bandwidth pressure, and sequential parts still affect total application pause time.
 
-### Mark của Full GC khác `concurrent marking` thông thường
+### Full GC's Mark Differs from Normal `concurrent marking`
 
-| Nội dung | G1 concurrent marking | Pha 1 của G1 Full GC |
+| Aspect | G1 Concurrent Marking | Phase 1 of G1 Full GC |
 | --- | --- | --- |
-| Bối cảnh | Chu kỳ thu gom bình thường, chuẩn bị old-region candidates | Đường Full GC dự phòng |
-| Application threads | Có thời đoạn tiếp tục chạy đồng thời với GC | Bị dừng trong Full GC STW |
-| Phạm vi | Theo dõi liveness cho chu kỳ G1, nhiều bước | Xác định live set cho Full GC |
-| Sau marking | Remark/Cleanup, rồi thường có young/mixed collections | Chuẩn bị compaction, sửa tham chiếu, compact |
-| Tính chất cần nhớ | **Mostly concurrent** | **Parallel stop-the-world** |
+| Context | Normal collection cycle, preparing old-region candidates | Fallback Full GC path |
+| Application threads | Periods where they keep running concurrently with GC | Stopped during Full GC STW |
+| Scope | Tracking liveness for the G1 cycle, multi-step | Determining live set for Full GC |
+| After marking | Remark/Cleanup, then typically young/mixed collections | Prepare compaction, adjust pointers, compact |
+| Key property to remember | **Mostly concurrent** | **Parallel stop-the-world** |
 
-**Không gộp hai thuật toán** chỉ vì cả hai đều có từ “marking”. Pha marking của Full GC chạy theo chuỗi thao tác khác với các bước Concurrent Start → Concurrent Mark → Remark → Cleanup trong chu kỳ bình thường của G1.
+**Do not conflate the two algorithms** just because both contain the word "marking." Full GC's marking phase follows a different sequence of operations than Concurrent Start → Concurrent Mark → Remark → Cleanup in G1's normal cycle.
 
-## 5. Pha 2 — `Prepare compaction`
+## 5. Phase 2 — `Prepare compaction`
 
-Sau khi biết những object nào còn sống, G1 chuẩn bị **kế hoạch dồn bộ nhớ**.
+Once live objects are known, G1 prepares the **compaction plan**.
 
-Giả sử một vùng heap được biểu diễn đơn giản:
+Suppose a heap region is represented simply:
 
 ~~~text
-Trước Full GC (mô hình minh họa):
+Before Full GC (illustrative model):
 
-| sống A | rác X | sống B | rác Y | sống C | khoảng trống |
+| live A | garbage X | live B | garbage Y | live C | free space |
 
-Sau khi dồn (ý tưởng):
+After compaction (conceptual):
 
-| sống A | sống B | sống C |      khoảng trống lớn hơn     |
+| live A | live B | live C |       larger free space         |
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải mô tả chính xác từng byte hoặc việc G1 bắt buộc phải dồn mọi region theo một thứ tự cố định.
+This is a **conceptual diagram**, not a byte-exact description or a claim that G1 must compact every region in a fixed order.
 
-Pha chuẩn bị thường cần:
+The preparation phase typically needs to:
 
-- Xác định **region và đối tượng sống** nào thuộc phạm vi cần dồn.
-- Xác định **điểm bắt đầu và vùng đích (*compaction points/destinations*)**.
-- Tính **địa chỉ đích dự kiến** cho object đủ điều kiện di chuyển.
-- Chuẩn bị **forwarding information** để các pha cập nhật tham chiếu biết đích đến mới.
-- Phân phối công việc chuẩn bị giữa các GC workers theo khả năng triển khai.
-- Xử lý riêng những tình huống cần thiết để tránh thiếu bộ nhớ hoặc đảm bảo an toàn khi di chuyển.
+- Identify which **regions and live objects** fall within the compaction scope.
+- Determine **starting points and destination areas (*compaction points/destinations*)**.
+- Compute **expected destination addresses** for objects eligible to move.
+- Prepare **forwarding information** so pointer-adjustment phases know the new destinations.
+- Distribute preparation work among GC workers as supported by the implementation.
+- Handle special cases where needed to avoid running out of memory or ensure safe movement.
 
-### Dồn bộ nhớ có phải cấp phát heap mới không?
+### Does Compaction Allocate a New Heap?
 
-**Không nhất thiết.** Tài liệu Oracle gọi Full GC của G1 là **in-place full heap compaction**: collector có thể dồn trong cấu trúc heap hiện có theo quy tắc của nó. Điều này khác đường **evacuation** thông thường khi G1 sao chép các live objects giữa các regions được chọn.
+**Not necessarily.** Oracle documentation calls G1 Full GC **in-place full heap compaction**: the collector can compact within the existing heap structure according to its rules. This differs from the normal **evacuation** path where G1 copies live objects between selected regions.
 
-Không phải “Full GC tạo thêm RAM” theo nghĩa cấp phát vô hạn: nó chủ yếu **thu hồi không gian bị object chết chiếm giữ và/hoặc giảm phân mảnh**, tạo điều kiện cho những allocation tiếp theo.
+Full GC does not "create more RAM" in the sense of unlimited allocation: it primarily **reclaims space occupied by dead objects and/or reduces fragmentation**, enabling subsequent allocations.
 
-### Có cần mọi object đều di chuyển không?
+### Must Every Object Move?
 
-Không. Một object có thể **đã ở vị trí phù hợp**, một region có thể không được chọn cho compaction trong một điều kiện nhất định, và các ràng buộc như **pinned objects/humongous objects** có thể yêu cầu xử lý đặc biệt. Trên các bản HotSpot mới, có thể có đường tối ưu bỏ qua các bước adjust/compact khi không có mục tiêu compaction.
+No. An object may **already be in a suitable position**, a region might not be chosen for compaction under certain conditions, and constraints like **pinned objects/humongous objects** may require special handling. On newer HotSpot builds, optimizations can skip adjust/compact steps when there are no compaction targets.
 
-Không nên ghi “Full GC bắt buộc di chuyển tất cả live objects” như một luật Java.
+Do not write "Full GC must move all live objects" as a Java rule.
 
-## 6. Pha 3 — `Adjust pointers`
+## 6. Phase 3 — `Adjust pointers`
 
-Nếu các đối tượng được dồn sang **địa chỉ mới**, những tham chiếu trỏ tới chúng phải được cập nhật để **giữ nguyên quan hệ đồ thị** của chương trình.
+If objects are compacted to **new addresses**, references pointing to them must be updated to **preserve the program's object graph relationships**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
 root --> A @1000
           |
           +--> B @5000
 
-Dự kiến sau compaction:
-A @1000 hoặc vị trí mới
+Expected after compaction:
+A @1000 or new location
 B @2000
 
-Tham chiếu A.next phải cập nhật
-để vẫn chỉ đúng B.
+Reference A.next must update
+to still point to the right B.
 ~~~
 
-Ở đây các số `1000`, `5000`, `2000` **chỉ là số minh họa**, không phải địa chỉ bạn có thể lấy trực tiếp bằng Java chuẩn.
+Here the numbers `1000`, `5000`, `2000` are **illustrative numbers only**, not addresses you can obtain directly in standard Java.
 
-Pha `Adjust pointers` dùng thông tin vị trí mới đã tính để sửa các **reference fields**, roots, handles và các cấu trúc tham chiếu khác mà thuật toán yêu cầu.
+The `Adjust pointers` phase uses the computed new-location info to fix **reference fields**, roots, handles, and other reference structures required by the algorithm.
 
-**Điều quan trọng nhất:** ứng dụng vẫn thấy cùng **đồ thị object về mặt ngữ nghĩa**, ngay cả khi collector di chuyển dữ liệu vật lý:
+**Crucial point:** the application still sees the exact same **semantic object graph**, even when the collector moves physical data:
 
 ~~~java
 Node tail = head.next.next;
 
 System.gc();
 
-System.out.println(head.next.next == tail); // true trong demo
+System.out.println(head.next.next == tail); // true in the demo
 ~~~
 
-Dòng trên minh họa một tình huống với các đối tượng còn strongly reachable. Đừng suy rằng `==` giữa hai tham chiếu trong cùng JVM nói lên object **không bị di chuyển**: collector đảm bảo tham chiếu Java theo logic vẫn trỏ đúng object tương ứng.
+The lines above illustrate a scenario with strongly reachable objects. Do not infer that `==` between two references in the same JVM means the objects **did not move**: the collector ensures logical Java references still point to the corresponding objects.
 
-### Vì sao không chỉ dời object rồi sửa reference sau?
+### Why Not Just Move Objects and Fix References Later?
 
-Nếu di chuyển một object mà không điều chỉnh các tham chiếu liên quan, một tham chiếu có thể chỉ tới vị trí cũ — đó là **không hợp lệ**. Pha tính đích/điều chỉnh tham chiếu phối hợp với compaction theo các cơ chế HotSpot nhằm duy trì tính đúng đắn.
+If an object is moved without adjusting related references, a reference could point to the old location — which would be **invalid**. Target calculation/pointer adjustment coordinate with compaction via HotSpot mechanisms to maintain correctness.
 
-**Không viết code Java tự thay địa chỉ tham chiếu**. JVM chịu trách nhiệm việc cập nhật ở mức GC; chương trình chỉ làm việc qua object references hợp lệ.
+**Do not write Java code to manually change reference addresses.** The JVM is responsible for updates at the GC level; programs only work through valid object references.
 
-## 7. Pha 4 — `Compact heap`
+## 7. Phase 4 — `Compact heap`
 
-Sau khi có thông tin live objects và chuẩn bị tham chiếu, G1 thực hiện **dồn các object phù hợp** để gom lại các khoảng bộ nhớ trống.
+After having live-object info and prepared pointers, G1 performs **compaction of eligible objects** to consolidate free memory regions.
 
 ~~~text
-Ban đầu (đơn giản hóa):
+Initially (simplified):
 [Live][Dead][Live][Dead][Live][Dead]
 
-Sau compaction:
+After compaction:
 [Live][Live][Live][          Free          ]
 ~~~
 
-Những khoảng bị object chết chiếm dụng có thể được thu hồi, còn các live objects giữ được **trạng thái logic** của chúng.
+Spaces occupied by dead objects can be reclaimed, while live objects preserve their **logical state**.
 
-### Compaction giúp gì?
+### What Does Compaction Help With?
 
-- **Giảm phân mảnh nội bộ/giữa các vùng** trong những trường hợp áp lực bộ nhớ.
-- **Thu hồi không gian** mà unreachable objects đã chiếm.
-- **Tạo những đoạn/vùng trống phù hợp hơn** cho cấp phát tiếp theo.
-- **Làm ổn định khả năng cấp phát** nếu heap còn đủ chỗ sau dọn.
+- **Reduces internal/inter-region fragmentation** under memory pressure.
+- **Reclaims space** occupied by unreachable objects.
+- **Creates better contiguous free segments/regions** for future allocations.
+- **Stabilizes allocation capability** if enough heap room remains afterward.
 
-**Không bảo đảm** Full GC luôn tạo ra đủ bộ nhớ. Nếu phần lớn heap vẫn chứa live objects hoặc còn ràng buộc về humongous allocations, Full GC có thể rất tốn thời gian nhưng thu hồi ít. Khi không thể cấp phát dù đã thử GC, ứng dụng vẫn có thể gặp `OutOfMemoryError`.
+There is **no guarantee** Full GC always frees enough memory. If most of the heap still holds live objects or humongous-allocation constraints remain, Full GC can take a long time while reclaiming little. When allocation still fails despite GC attempts, the application can still hit `OutOfMemoryError`.
 
-### Dồn bộ nhớ không làm mất identity Java
+### Compaction Preserves Java Identity
 
-Trong một JVM, object có **identity** của nó. GC có thể di chuyển byte vật lý nhưng Java reference vẫn giữ cùng ngữ nghĩa:
+Within a JVM, an object has its **identity**. GC can move physical bytes yet Java references retain the same semantics:
 
 ~~~java
 int stableHash = System.identityHashCode(head);
 
-// Có thể xảy ra GC và di chuyển đối tượng.
+// GC and object movement may occur.
 System.gc();
 
 boolean same = stableHash == System.identityHashCode(head);
 ~~~
 
-**Điểm rất quan trọng:** `System.identityHashCode` **không phải địa chỉ bộ nhớ**. Việc nó không đổi **không chứng minh object không bị di chuyển**. Nó chỉ kiểm tra một đặc tính identity hash được JVM duy trì cho đối tượng đang sống.
+**Very important point:** `System.identityHashCode` is **not a memory address**. Its staying unchanged **does not prove the object did not move**. It only checks an identity hash property maintained by the JVM for the live object.
 
-Nếu muốn quan sát di chuyển vật lý, phải dùng công cụ/chẩn đoán VM thích hợp và hiểu rủi ro; không sử dụng `identityHashCode` như một bộ đo địa chỉ heap.
+If you want to observe physical movement, you must use appropriate VM diagnostic tools and understand their risks; do not use `identityHashCode` as a heap-address meter.
 
-## 8. Các pha nội bộ sau compaction trong HotSpot mới
+## 8. Internal Post-Compaction Phases in Newer HotSpot
 
-Tài liệu JEP 307 và nhiều giải thích nền tảng mô tả **bốn bước chính**:
+JEP 307 docs and many foundational explanations describe **four main steps**:
 
 1. Mark live objects.
 2. Prepare for compaction.
 3. Adjust pointers.
 4. Compact heap.
 
-Tuy nhiên, **một log JDK 24 được kiểm thử** còn cho:
+However, **a tested JDK 24 log** also outputs:
 
 ~~~text
 Phase 5: Reset Metadata
 ~~~
 
-Một số nhánh mã nguồn HotSpot hiện hành có thể điều kiện hóa các công đoạn như adjust/compact khi không có region cần dồn, và thực hiện thêm cleanup/reset metadata. Đây là **chi tiết triển khai có thể thay đổi**.
+Current HotSpot code paths can conditionally run steps like adjust/compact when no regions need compacting, and perform additional metadata cleanup/reset. These are **implementation details subject to change**.
 
-Do đó:
+Therefore:
 
-- Học **bốn pha cốt lõi** để hiểu cơ chế của JEP 307.
-- Khi vận hành, **đọc pha thực tế từ GC log** của JDK đang chạy.
-- Không viết parser log chỉ chấp nhận đúng bốn pha và xem pha thứ năm là lỗi.
-- Không dùng tên pha của một thuật toán GC khác, như Serial GC hoặc Parallel GC, để gán vô điều kiện cho G1 Full GC.
+- Learn the **four core phases** to understand JEP 307's mechanism.
+- In operations, **read the actual phases from the GC log** of the running JDK.
+- Do not write a log parser that only accepts four phases and treats a fifth phase as an error.
+- Do not unconditionally assign phase names from another GC algorithm, like Serial GC or Parallel GC, to G1 Full GC.
 
-## 9. Parallel Full GC có phải concurrent với ứng dụng không?
+## 9. Is Parallel Full GC Concurrent with the Application?
 
-**Không.** Đây là phân biệt quan trọng nhất của “G1 Full GC song song”.
+**No.** This is the most important distinction in "parallel G1 Full GC."
 
 ~~~text
-Thời gian -->
+Time -->
 
 Application threads: [RUN] [STW--------------------] [RUN]
 GC workers       :          [MARK][PLAN][FIX][MOVE]
-                                  cùng làm song song
+                                  working in parallel
 ~~~
 
-Trong phần **STW**, các Java application threads phải tạm dừng, dù nhiều GC workers đang cùng hoạt động. Tăng số GC workers có thể rút ngắn thời gian xử lý song song khi CPU và băng thông bộ nhớ cho phép, nhưng **không biến pause thành 0 ms**.
+During the **STW** part, Java application threads must pause, even though multiple GC workers operate simultaneously. Increasing GC workers can shorten parallel processing time when CPU and memory bandwidth allow, but **does not turn the pause into 0 ms**.
 
 ### `-XX:ParallelGCThreads`
 
-Số worker được G1 sử dụng cho các công việc parallel GC được **giới hạn/điều khiển** bởi lựa chọn:
+The number of workers G1 uses for parallel GC work is **capped/controlled** by the option:
 
 ~~~bash
 -XX:ParallelGCThreads=2
 ~~~
 
-Tùy chọn này **không chỉ ảnh hưởng Full GC**, mà còn có thể ảnh hưởng những GC pauses khác. Số workers thực tế được sử dụng có thể được HotSpot điều chỉnh theo quy mô heap, số CPU và tình huống.
+This option **does not only affect Full GC**; it can also affect other GC pauses. Actual workers used can be adjusted by HotSpot depending on heap size, CPU count, and situation.
 
-**Khuyến nghị hiện hành:** bắt đầu bằng **default G1 ergonomics**. Chỉ sửa `ParallelGCThreads` nếu đo đạc cho thấy có lý do rõ ràng; đặt worker quá cao có thể gây contention hoặc làm chậm ứng dụng trong những hệ thống giới hạn CPU.
+**Current recommendation:** start with **default G1 ergonomics**. Only change `ParallelGCThreads` if measurements show a clear reason; setting workers too high can cause contention or slow down the application on CPU-constrained systems.
 
-### `-XX:ConcGCThreads` khác gì?
+### How Does `-XX:ConcGCThreads` Differ?
 
-- `ParallelGCThreads` liên quan các giai đoạn GC **parallel**, đặc biệt ở STW.
-- `ConcGCThreads` liên quan số luồng làm việc **concurrent** với ứng dụng, chẳng hạn chu kỳ concurrent marking.
-- Điều chỉnh `ConcGCThreads` không phải cơ chế trực tiếp để biến **Pha 1 của Full GC** thành concurrent hay “bật Full GC đa luồng”.
+- `ParallelGCThreads` relates to **parallel** GC phases, especially STW ones.
+- `ConcGCThreads` relates to threads working **concurrently** with the application, such as the concurrent marking cycle.
+- Tuning `ConcGCThreads` is not a direct mechanism to make **Phase 1 of Full GC** concurrent or "enable multithreaded Full GC."
 
-Hãy dựa vào GC logs và tài liệu của collector đang dùng, không suy từ tên một flag sang một pha hoàn toàn khác.
+Rely on GC logs and documentation for the collector in use, rather than guessing from a flag's name about an entirely different phase.
 
-## 10. Ví dụ Java hoàn chỉnh: đồ thị sống sót và Full GC thật
+## 10. Complete Java Example: Surviving Graph and Real Full GC
 
-Tệp **`G1FullGcMarkCompactDemo.java`** dưới đây cố tình tạo ra **một đồ thị đối tượng còn reachable** và **một tập byte arrays tạm thời**. Sau khi loại bỏ reference tới tập tạm, chương trình **yêu cầu** GC để quan sát log. Đây là **bài lab**, không phải mẫu code nên dùng để gọi `System.gc()` liên tục trong dịch vụ production.
+The file **`G1FullGcMarkCompactDemo.java`** below deliberately creates **a reachable object graph** and **a set of temporary byte arrays**. After dropping the reference to the temporary set, the program **requests** GC to observe the logs. This is a **lab exercise**, not a code pattern for repeatedly calling `System.gc()` in production services.
 
 ~~~java
 import java.lang.ref.Reference;
@@ -365,7 +365,7 @@ public final class G1FullGcMarkCompactDemo {
     }
 
     public static void main(String[] args) {
-        // Đồ thị được giữ strong reference qua head/tail.
+        // Graph held by strong references via head/tail.
         Node head = new Node(10);
         head.next = new Node(20);
         head.next.next = new Node(30);
@@ -373,7 +373,7 @@ public final class G1FullGcMarkCompactDemo {
 
         int identityBefore = System.identityHashCode(head);
 
-        // Tạo dữ liệu tạm có thể bị thu gom khi không còn dùng.
+        // Create temporary data eligible for collection when no longer used.
         List<byte[]> temporary = new ArrayList<>();
 
         for (int i = 0; i < 12000; i++) {
@@ -383,13 +383,13 @@ public final class G1FullGcMarkCompactDemo {
         System.out.println(
                 "temporaryAllocated=" + temporary.size());
 
-        // Không còn giữ strong reference tới tập temporary.
+        // Drop the strong reference to the temporary set.
         temporary = null;
 
         System.out.println(
                 "graphSumBefore=" + total(head));
 
-        // Chỉ là yêu cầu GC: lựa chọn JVM có thể ảnh hưởng.
+        // Only a GC request: JVM options can affect behavior.
         System.gc();
 
         System.out.println(
@@ -402,22 +402,22 @@ public final class G1FullGcMarkCompactDemo {
                 "identityPreserved="
                 + (identityBefore == System.identityHashCode(head)));
 
-        // Giữ các references cần thiết đến cuối phép thử.
+        // Keep necessary references alive until the end of the test.
         Reference.reachabilityFence(head);
         Reference.reachabilityFence(tail);
     }
 }
 ~~~
 
-### Chạy bằng JDK 17+
+### Running on JDK 17+
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac G1FullGcMarkCompactDemo.java
 ~~~
 
-Để yêu cầu Full GC và in các pha trên HotSpot G1, chạy:
+To request Full GC and print phases on HotSpot G1, run:
 
 ~~~bash
 java -XX:+UseG1GC -XX:-ExplicitGCInvokesConcurrent \
@@ -426,23 +426,23 @@ java -XX:+UseG1GC -XX:-ExplicitGCInvokesConcurrent \
   G1FullGcMarkCompactDemo
 ~~~
 
-Dấu `\` ở cuối dòng là cách nối lệnh trong **bash/zsh**. Với **PowerShell**, dùng một dòng:
+The `\` at the end of lines is line continuation in **bash/zsh**. On **PowerShell**, put it on one line:
 
 ~~~text
 java -XX:+UseG1GC -XX:-ExplicitGCInvokesConcurrent -Xms64m -Xmx64m -XX:ParallelGCThreads=2 -Xlog:gc=info,gc+phases=info G1FullGcMarkCompactDemo
 ~~~
 
-**Các tùy chọn này chỉ dành cho bài kiểm thử**:
+**These options are for the test exercise only**:
 
-- `-XX:+UseG1GC`: chọn G1 rõ ràng.
-- `-XX:-ExplicitGCInvokesConcurrent`: không chuyển yêu cầu explicit GC thành một concurrent collection.
-- `-Xms64m -Xmx64m`: chọn heap nhỏ và cố định cho lab.
-- `-XX:ParallelGCThreads=2`: giới hạn mức parallelism cho mục đích quan sát.
-- `-Xlog:gc=info,gc+phases=info`: in sự kiện GC và thời gian các pha.
+- `-XX:+UseG1GC`: explicitly select G1.
+- `-XX:-ExplicitGCInvokesConcurrent`: do not convert explicit GC requests into a concurrent collection.
+- `-Xms64m -Xmx64m`: select a small fixed heap for the lab.
+- `-XX:ParallelGCThreads=2`: cap parallelism for observation purposes.
+- `-Xlog:gc=info,gc+phases=info`: print GC events and phase timings.
 
-**Không phải Java SE bắt buộc `System.gc()` phải thực hiện Full GC.** Có thể có các cấu hình như `-XX:+DisableExplicitGC` khiến yêu cầu bị bỏ qua, hoặc các collector khác giải quyết theo cách khác. Trong bài lab đã kiểm thử bằng **HotSpot JDK 24**, lệnh trên thực sự tạo một **G1 Full GC**.
+**Java SE does not mandate that `System.gc()` must execute a Full GC.** Settings like `-XX:+DisableExplicitGC` can cause the request to be ignored, or other collectors handle it differently. In the lab tested on **HotSpot JDK 24**, the command above actually produced a **G1 Full GC**.
 
-### `stdout` của chương trình (không tính GC logs)
+### Program `stdout` (Excluding GC Logs)
 
 ~~~text
 temporaryAllocated=12000
@@ -452,9 +452,9 @@ tailStillReachable=true
 identityPreserved=true
 ~~~
 
-**Đã xác minh trực tiếp trên JDK 24**: năm dòng từ chương trình đúng như trên. Những dòng log GC xuất hiện xen giữa theo thời gian và **không phải một phần stdout cố định** cần copy từng ký tự.
+**Directly verified on JDK 24**: the five lines from the program match the above. GC log lines interleave by time and are **not part of fixed stdout** to copy verbatim.
 
-### Mẫu log G1 Full GC đã quan sát
+### Observed G1 Full GC Log Sample
 
 ~~~text
 [info][gc] Using G1
@@ -466,48 +466,48 @@ GC(0) Phase 5: Reset Metadata ...
 GC(0) Pause Full (System.gc()) 14M->1M(64M) ...
 ~~~
 
-Các dấu `...` thay thế **timestamp, mức log, thời gian từng pha và tổng pause**, không phải một stdout nguyên văn. Trong lần thử cụ thể, các pha đã xuất hiện theo thứ tự và heap báo `14M->1M(64M)`. **Số MB và thời gian có thể khác theo JDK/GC ergonomics/lần chạy**, vì vậy không được đưa vào assertion bắt buộc.
+The ellipses `...` replace **timestamps, log levels, individual phase timings, and total pause**, not verbatim stdout. In that specific test run, phases appeared in order and heap reported `14M->1M(64M)`. **MB numbers and timings can vary by JDK/GC ergonomics/run**, so do not put them in mandatory assertions.
 
-### Bài test này chứng minh điều gì?
+### What Does This Test Prove?
 
-- Đồ thị `head → next → next` còn reachable: tổng các giá trị vẫn là `60`.
-- `tailStillReachable=true`: các tham chiếu Java vẫn nhất quán sau khi GC.
-- `identityPreserved=true`: identity hash của `head` được giữ; **không nói địa chỉ vật lý không đổi**.
-- `temporary` không còn được ứng dụng giữ strong reference sau khi gán `null`, trở thành ứng viên thu gom theo liveness thực tế.
-- Log chứng minh **GC Full** và **các pha marking/compaction** đã xảy ra trong cấu hình kiểm thử.
+- The `head → next → next` graph remained reachable: the sum of values is still `60`.
+- `tailStillReachable=true`: Java references stayed consistent after GC.
+- `identityPreserved=true`: the identity hash of `head` was preserved; **this does not claim physical address remained unchanged**.
+- `temporary` was no longer strongly referenced by the application after assigning `null`, becoming eligible for collection per actual liveness.
+- Logs prove **Full GC** and **marking/compaction phases** occurred in the test configuration.
 
-**Bài test không chứng minh một địa chỉ cụ thể trước/sau**, không bảo đảm mọi array tạm đều được thu hồi tức thì, và không chứng minh mức tăng tốc parallel so với serial. Muốn đánh giá lợi ích song song cần benchmark có kiểm soát.
+**This test does not prove specific before/after addresses**, does not guarantee every temporary array is reclaimed instantaneously, and does not prove parallel speedup over serial. Evaluating parallel benefits requires controlled benchmarks.
 
-## 11. “Đánh dấu” không phải “xóa ngay”
+## 11. "Marking" Is Not "Immediate Deletion"
 
-Một đối tượng unreachable theo strong references không có nghĩa **ngay tại dòng gán null** nó bị xóa tức thời. JVM có thể thu gom **khi GC thực sự thực hiện** theo chính sách và điều kiện bộ nhớ.
+An object becoming unreachable via strong references does not mean **right at the `null` assignment line** it is deleted instantaneously. The JVM can collect it **when GC actually runs** according to policy and memory conditions.
 
 ~~~java
 Object temporary = new Object();
 temporary = null;
 ~~~
 
-Dòng `temporary = null` **không trực tiếp gọi GC**, không yêu cầu dồn heap, và không làm cho một object được di chuyển ngay lúc đó. Nó chỉ thay tham chiếu trong chương trình.
+The line `temporary = null` **does not directly invoke GC**, does not request heap compaction, and does not cause an object to move at that moment. It only changes a reference in the program.
 
 ### Weak/Soft/Phantom References
 
-`WeakReference` và các loại reference đặc biệt có quy tắc thu gom/nhận thông báo riêng. Không được đơn giản mô tả:
+`WeakReference` and special reference types have their own collection/notification rules. Do not oversimplify as:
 
 ~~~text
-Object không còn strong reference => chắc chắn weak.get() là null ngay
+Object has no strong reference => weak.get() is definitely null immediately
 ~~~
 
-Thực tế còn phụ thuộc GC có chạy hay chưa, thời điểm xử lý reference và các bảo đảm của loại reference đó.
+In reality it depends on whether GC has run, reference processing timing, and the guarantees of that reference type.
 
-Đối với demo có `WeakReference`, nếu in kết quả `weak.get() == null` sau một lời gọi `System.gc()` thì giá trị không phải lúc nào cũng là một **stdout có thể cam kết trên mọi JDK và cấu hình**. Vì vậy chương trình chính của bài chỉ in các tính chất ổn định của đồ thị còn reachable và để GC log làm bằng chứng thu gom.
+For a demo with `WeakReference`, printing `weak.get() == null` after a `System.gc()` call does not always yield **guaranteed stdout across all JDKs and configurations**. That is why this lesson's main program only prints stable properties of the reachable graph and leaves GC logs as proof of collection.
 
-### Có phải rác là “object không còn được dùng về mặt nghiệp vụ”?
+### Is Garbage "Objects No Longer Used by Business Logic"?
 
-Không nhất thiết. GC chỉ biết **reachability và các quy tắc reference**. Nếu một object đã hết hạn theo nghiệp vụ nhưng vẫn được giữ bởi `static Map` hoặc một listener chưa hủy đăng ký, nó có thể tiếp tục sống. Đây là một dạng **memory retention/leak theo ứng dụng** mà Full GC không thể tự sửa.
+Not necessarily. GC only knows **reachability and reference rules**. If an object is expired from a business perspective yet remains held by a `static Map` or an unregistered listener, it can stay alive. This is a form of **application memory retention/leak** that Full GC cannot fix on its own.
 
-## 12. Một đồ thị có chu kỳ vẫn được thu gom
+## 12. Cyclic Graphs Are Still Collected
 
-Xét:
+Consider:
 
 ~~~java
 final class Node {
@@ -524,276 +524,276 @@ a = null;
 b = null;
 ~~~
 
-Sau khi không còn đường từ GC roots đến cặp object ở ví dụ, cả chu kỳ có thể được xem là unreachable. Thuật toán mark theo reachability **không phải reference counting**; nó có thể xác định cả hai không còn thuộc tập live.
+Once there is no path from GC roots to the pair of objects in the example, the entire cycle can be deemed unreachable. Reachability-based marking **is not reference counting**; it can determine neither belongs to the live set.
 
-**Không được suy:** “hai object trỏ qua lại nên GC không thể thu gom”. Các GC truy vết hiện đại được thiết kế để xử lý chu kỳ tham chiếu.
+**Do not infer:** "two objects point to each other so GC cannot collect them." Modern tracing GCs are designed to handle reference cycles.
 
-Đây là **mảnh mã minh họa** đặt trong phương thức, không có `main`; không nên mong nó tạo stdout khi chạy độc lập.
+This is an **illustrative code snippet** meant inside a method, with no `main`; do not expect stdout if run standalone.
 
-## 13. Không nhầm compact với evacuation trong young/mixed GC
+## 13. Do Not Confuse Compaction with Evacuation in Young/Mixed GC
 
-G1 thực hiện hai kiểu di chuyển đối tượng mà người học dễ trộn lẫn.
+G1 performs two styles of object movement that learners easily mix up.
 
-### Young/mixed collection
+### Young/Mixed Collection
 
-- G1 chọn **collection set** gồm young regions và đôi khi old regions.
-- Trong **evacuation**, live objects thường được **sao chép sang region đích**.
-- Sau khi thành công, vùng nguồn được giải phóng.
-- Collection thường xử lý **một phần heap**, với mục tiêu phân phối công việc qua nhiều pauses ngắn hơn.
+- G1 picks a **collection set** of young regions and sometimes old regions.
+- During **evacuation**, live objects are normally **copied to destination regions**.
+- After succeeding, source regions are freed.
+- Collections typically process **a portion of the heap**, aiming to spread work across multiple shorter pauses.
 
 ### Full GC
 
-- **Đường toàn heap**, hoạt động khi không thể thu hồi đủ theo con đường thông thường hoặc có yêu cầu Full GC.
-- Thực hiện các pha **mark → prepare → adjust → compact**.
-- Theo mô tả Oracle, đây là **in-place stop-the-world full heap compaction**.
-- Dù parallel, nó có thể kéo dài và vi phạm pause-time target của G1.
+- **Whole-heap path**, operating when normal channels cannot reclaim enough or when Full GC is requested.
+- Executes the **mark → prepare → adjust → compact** phases.
+- Per Oracle's description, this is **in-place stop-the-world full heap compaction**.
+- Even though parallel, it can run long and violate G1's pause-time target.
 
-| Tiêu chí | Young/Mixed GC | G1 Full GC |
+| Criterion | Young/Mixed GC | G1 Full GC |
 | --- | --- | --- |
-| Mức độ thường gặp | Đường xử lý bình thường của G1 | Dự phòng, nên hạn chế |
-| Phạm vi | Collection set chọn từ heap regions | Toàn heap |
-| Phương pháp thu hồi chính | Evacuate live objects khỏi vùng nguồn | Mark live objects và compaction |
-| Mục tiêu pause | Phân phối công việc để gần mục tiêu | Có thể là pause dài |
-| Song song | Có | Có từ Java 10 |
-| Đồng thời với application threads trong collection pause? | Không ở phần STW | Không trong Full GC STW |
+| Frequency | G1's normal path | Fallback, should be minimized |
+| Scope | Collection set chosen from heap regions | Whole heap |
+| Primary reclamation method | Evacuate live objects from source regions | Mark live objects and compaction |
+| Pause goal | Spread work to stay near target | Can be a long pause |
+| Parallel | Yes | Yes since Java 10 |
+| Concurrent with application threads during collection pause? | No in the STW part | No during Full GC STW |
 
-**Lưu ý:** G1 là một bộ thu gom “mostly concurrent”, không có nghĩa **mỗi thao tác của nó luôn chạy concurrent**. Đây là lý do cần dùng **tên phase trong log** thay vì suy từ tên bộ GC.
+**Note:** G1 is a "mostly concurrent" collector, which does not mean **every operation always runs concurrently**. This is why you must use **phase names in logs** rather than guessing from the collector's name.
 
-## 14. Khi nào compaction không thể giải quyết vấn đề?
+## 14. When Can Compaction Not Solve the Problem?
 
-### Live set quá lớn
+### Live Set Too Large
 
-Nếu heap 1 GB nhưng ứng dụng còn giữ hơn 950 MB dữ liệu thực sự sống, Full GC không thể biến phần dữ liệu sống đó thành rác. Nó có thể tiêu tốn nhiều CPU/latency mà chỉ lấy lại rất ít.
+If a 1 GB heap holds over 950 MB of genuinely live data, Full GC cannot turn that live data into garbage. It can consume significant CPU/latency while reclaiming very little.
 
-### Humongous allocations và fragmentation
+### Humongous Allocations and Fragmentation
 
-G1 có cách xử lý riêng cho những object rất lớn, có thể chiếm nhiều regions. Một đối tượng humongous còn reachable có thể hạn chế cách tổ chức vùng và gây áp lực tìm không gian liên tục. Trường hợp này có thể dẫn tới **Full GC hoặc `OutOfMemoryError`** dù số byte “trống” nhìn tổng quan chưa về 0.
+G1 has special handling for very large objects, which can span multiple regions. A reachable humongous object can restrict region layout and create pressure finding contiguous space. This can lead to **Full GC or `OutOfMemoryError`** even when overall "free" bytes have not reached 0.
 
-### Đối tượng bị giữ ngoài ý muốn
+### Unintentionally Retained Objects
 
-Ví dụ cache không giới hạn, listener leak hoặc queue không được rút phần tử sẽ giữ objects reachable. Full GC không biết những entries này đã “không còn hữu ích” đối với nghiệp vụ.
+For example, unbounded caches, listener leaks, or un-drained queues keep objects reachable. Full GC does not know those entries are "no longer useful" to business logic.
 
-### Cấu hình heap quá nhỏ
+### Heap Configured Too Small
 
-Khi `-Xmx` không đủ so với peak live set, GC phải chạy quá thường xuyên. Thêm parallelism có thể giảm một phần pause của từng Full GC, nhưng **không bù đắp được việc không có đủ bộ nhớ để lưu dữ liệu sống**.
+When `-Xmx` is insufficient for the peak live set, GC must run too often. Adding parallelism can shave part of each Full GC pause, yet **cannot compensate for not having enough memory to hold live data**.
 
-## 15. Đọc GC log để phát hiện Full GC và các pha
+## 15. Reading GC Logs to Spot Full GC and Its Phases
 
-Với HotSpot hiện hành, cơ chế thống nhất logging **`-Xlog`** là lựa chọn phù hợp để quan sát.
+On current HotSpot, the unified logging mechanism **`-Xlog`** is the right choice for observation.
 
-### Log cơ bản
+### Basic Logs
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc=info -jar app.jar
 ~~~
 
-Nếu có Full GC, có thể thấy một dòng kiểu:
+If Full GC occurs, you may see a line like:
 
 ~~~text
 GC(123) Pause Full (G1 Compaction Pause) ...
 ~~~
 
-Hoặc khi được kích hoạt theo cách khác, log có thể nói:
+Or when triggered another way, the log may say:
 
 ~~~text
 GC(0) Pause Full (System.gc()) ...
 ~~~
 
-**Tên nguyên nhân phụ thuộc sự kiện thực tế**. Đừng viết parser chỉ dò `G1 Compaction Pause` rồi bỏ sót những Full GC có nguyên nhân khác.
+**The cause name depends on the actual event**. Do not write a parser that only scans for `G1 Compaction Pause` and misses Full GCs with other causes.
 
-### Log các pha
+### Phase Logs
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc=info,gc+phases=info -jar app.jar
 ~~~
 
-Hoặc chi tiết hơn để tìm bottleneck:
+Or more detail to find bottlenecks:
 
 ~~~bash
 java -XX:+UseG1GC '-Xlog:gc*=debug' -jar app.jar
 ~~~
 
-Dấu quote ở ví dụ thứ hai nhằm tránh shell mở rộng ký tự `*` trong một số môi trường. Nếu ghi `-Xlog` ra file, hãy dùng cơ chế rotation để log không tăng vô hạn.
+Quotes in the second example prevent the shell from expanding `*` in some environments. If writing `-Xlog` to a file, use rotation so logs do not grow unboundedly.
 
-**Những dòng đáng tìm:**
+**Lines worth looking for:**
 
-- `Pause Full`: sự kiện Full GC.
-- `Phase 1: Mark live objects`: công việc marking.
-- `Phase 2: Prepare compaction` hoặc cách ghi gần tương đương: tính công việc dồn.
-- `Phase 3: Adjust pointers`: điều chỉnh tham chiếu.
-- `Phase 4: Compact heap`: thực hiện dồn.
-- Các pha VM bổ sung, ví dụ `Phase 5: Reset Metadata` ở JDK 24 kiểm thử.
-- `usedBefore->usedAfter(capacity)`: số heap used trước/sau cùng capacity trong log, **không đồng nghĩa bộ nhớ hệ điều hành RSS giảm ngay**.
+- `Pause Full`: Full GC event.
+- `Phase 1: Mark live objects`: marking work.
+- `Phase 2: Prepare compaction` or close equivalent: computing compaction work.
+- `Phase 3: Adjust pointers`: adjusting references.
+- `Phase 4: Compact heap`: performing compaction.
+- Additional VM phases, e.g., `Phase 5: Reset Metadata` on the tested JDK 24.
+- `usedBefore->usedAfter(capacity)`: heap used before/after plus logged capacity, **not meaning OS RSS memory drops immediately**.
 
-### Đánh giá áp lực GC
+### Assessing GC Pressure
 
-Một log:
+A log:
 
 ~~~text
 Pause Full ... 510M->500M(512M) ...
 ~~~
 
-minh họa tình huống **thu hồi rất ít** dù heap gần đầy. Cần xét live set, cache, allocation rate, humongous regions và cấu hình heap. **Không** chỉ tăng `ParallelGCThreads` rồi mong mọi vấn đề hết.
+illustrates a case of **very little reclaimed** despite a nearly full heap. Examine live set, caches, allocation rate, humongous regions, and heap configuration. **Do not** just increase `ParallelGCThreads` expecting all problems to vanish.
 
-Đây là **số liệu giả lập** dùng để đọc định dạng log, không phải kết quả benchmark hoặc một số đo thực tế của bài.
+These are **simulated numbers** for practicing log format reading, not benchmark results or actual measurements of this lesson.
 
-## 16. Điều chỉnh hiệu năng: ưu tiên tránh Full GC
+## 16. Performance Tuning: Prioritize Avoiding Full GC
 
-Theo **Oracle Java SE 26 G1 GC Tuning**, mặc định G1 đã được cân bằng cho nhiều ứng dụng. Khi gặp Full GC dài hoặc nhiều, nên điều tra có bằng chứng, theo thứ tự hợp lý:
+According to **Oracle Java SE 26 G1 GC Tuning**, G1 defaults are already balanced for many applications. When encountering long or frequent Full GCs, investigate with evidence in a sensible order:
 
-1. **Xem tần suất và nguyên nhân Full GC** qua GC log.
-2. **Quan sát heap occupancy và lượng memory được thu hồi** trước/sau từng pause.
-3. **Xem allocation rate**, promotion lên old generation và số lượng humongous objects.
-4. **Kiểm tra memory retention của ứng dụng**: caches, collections không giới hạn, session leak, queues...
-5. **Kiểm tra heap sizing**: `-Xmx` có đủ cho live set và allocation burst không?
-6. **Kiểm tra tiến độ concurrent marking**: có hoàn tất đủ sớm để G1 chọn old regions thu hồi không?
-7. **Xem nguyên nhân evacuation failure** và khả năng tìm các destination regions.
-8. **Đo trên môi trường đại diện**, trước/sau mỗi thay đổi.
+1. **Check Full GC frequency and cause** via GC logs.
+2. **Observe heap occupancy and reclaimed memory** before/after each pause.
+3. **Check allocation rate**, promotion to old generation, and count of humongous objects.
+4. **Inspect application memory retention**: caches, unbounded collections, session leaks, queues...
+5. **Check heap sizing**: is `-Xmx` large enough for the live set and allocation bursts?
+6. **Check concurrent marking progress**: does it finish soon enough for G1 to select old regions to reclaim?
+7. **Inspect evacuation failure causes** and ability to find destination regions.
+8. **Measure in a representative environment**, before/after each change.
 
-### Tối ưu phù hợp với nguyên nhân, không chạy theo flag
+### Optimize to Match the Cause, Do Not Chase Flags
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Full GC sau evacuation failure | Heap headroom, allocation pressure, promotion, fragmentation |
-| Full GC sau concurrent marking chậm | Tiến độ marking, old occupancy, cấu hình IHOP và concurrent workers khi có số liệu |
-| Nhiều humongous objects | Kích thước object, vùng G1, cơ chế allocation/đời sống đối tượng |
-| Full GC thu hồi rất ít | Live-set lớn, object retention, heap dump theo quy trình chẩn đoán |
-| Full GC do `System.gc()` | Tìm code/thư viện/công cụ gọi explicit GC; đánh giá có nên loại bỏ hoặc cấu hình khác |
-| Pause quá dài nhưng ít lần Full GC | Xem phase timing, CPU quota, heap lớn và số worker thực dùng |
+| Full GC after evacuation failure | Heap headroom, allocation pressure, promotion, fragmentation |
+| Full GC after slow concurrent marking | Marking progress, old occupancy, IHOP config and concurrent workers with metrics |
+| Many humongous objects | Object size, G1 regions, allocation/object-lifetime mechanics |
+| Full GC reclaims very little | Large live set, object retention, heap dump per diagnostic workflow |
+| Full GC due to `System.gc()` | Find code/library/tool calling explicit GC; evaluate removing or configuring differently |
+| Very long pauses but few Full GCs | Check phase timing, CPU quota, large heap, and actual workers used |
 
-**Đừng dùng `System.gc()` như “tối ưu bộ nhớ định kỳ”** trong môi trường production. Cơ chế này chỉ yêu cầu GC; lịch, chiến lược và hiệu quả còn phụ thuộc JVM/config, có thể tạo STW không cần thiết.
+**Do not use `System.gc()` as "periodic memory optimization"** in production. It only requests GC; timing, strategy, and effectiveness still depend on JVM/config and can induce unnecessary STW pauses.
 
-### `-XX:MaxGCPauseMillis` có khống chế Full GC không?
+### Does `-XX:MaxGCPauseMillis` Bound Full GC?
 
-Không như một hard deadline. G1 có **pause-time goal** để điều chỉnh hoạt động bình thường, nhưng **không phải collector thời gian thực** và **Full GC có thể vượt xa mục tiêu**. Một Full GC bị áp lực live set lớn vẫn có thể rất dài dù bạn đặt pause goal thấp.
+Not as a hard deadline. G1 has a **pause-time goal** to tune normal operations, yet **is not a real-time collector** and **Full GC can exceed the goal by far**. A Full GC pressured by a large live set can still be very long even with a low pause goal.
 
-## 17. Lỗi hiểu nhầm phổ biến
+## 17. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Parallel Full GC nghĩa là ứng dụng chạy đồng thời với GC.” | Các **GC workers** chạy song song, ứng dụng vẫn **STW** trong Full GC. |
-| “Full GC là chu kỳ concurrent marking thông thường.” | Không. Marking của Full GC là pha của đường thu gom toàn heap. |
-| “Object chết thì được xóa đúng lúc gán reference thành null.” | Gán null chỉ làm thay đổi reference; GC thu hồi theo thời điểm thực thi. |
-| “GC dùng reference count nên không xử lý vòng tròn.” | GC tracing xác định reachability; chu kỳ unreachable có thể thu hồi. |
-| “Full GC luôn di chuyển tất cả object sống.” | Có những object/vùng không cần hoặc không thể di chuyển trong điều kiện nhất định. |
-| “`identityHashCode` thay đổi nếu object bị compact.” | Identity hash được duy trì; nó không phải địa chỉ vật lý. |
-| “Full GC tăng tốc Java vì heap càng sạch càng tốt.” | Full GC là STW đắt đỏ; cần tránh nếu không cần thiết. |
-| “Thêm nhiều GC workers làm mọi pause ngắn theo tỷ lệ tuyến tính.” | Còn phần việc tuần tự, CPU quota, contention, bandwidth và heap size. |
-| “`ParallelGCThreads` là số thread concurrent marking.” | Nó điều khiển công việc parallel; concurrent marking liên quan `ConcGCThreads`. |
-| “G1 chỉ có Full GC từ Java 10.” | G1 đã có Full GC trước đó; Java 10 **song song hóa** đường Full GC. |
-| “JDK mới luôn ghi đúng 4 pha.” | Log có thể có thêm pha nội bộ, như Reset Metadata. |
-| “Full GC luôn giải phóng phần lớn heap.” | Nếu live set lớn, có thể giải phóng rất ít rồi gặp OOME. |
-| “Giảm RSS ngay khi thấy heap used giảm.” | Java heap used không đồng nghĩa RSS/committed memory trả ngay cho OS. |
-| “Log `Pause Full` chỉ do memory leak.” | Có thể do thiếu headroom, humongous fragmentation, explicit GC hay nguyên nhân khác. |
-| “Đặt `-XX:MaxGCPauseMillis` nhỏ sẽ chặn Full GC dài.” | Đây là mục tiêu, không có deadline cứng cho Full GC. |
-| “Thấy log Full GC là có thể xác nhận một object cụ thể đã chuyển địa chỉ.” | Log pha chứng minh hoạt động collector, không cho địa chỉ object theo Java chuẩn. |
+| "Parallel Full GC means the application runs concurrently with GC." | **GC workers** run in parallel; the application is still **STW** during Full GC. |
+| "Full GC is the normal concurrent marking cycle." | No. Full GC marking is a phase of the whole-heap collection path. |
+| "Dead objects are deleted right when the reference is set to null." | Setting null only changes the reference; GC reclaims when it runs. |
+| "GC uses reference counting so it cannot handle cycles." | Tracing GC determines reachability; unreachable cycles can be reclaimed. |
+| "Full GC always moves all live objects." | Some objects/regions do not need to or cannot move under certain conditions. |
+| "`identityHashCode` changes if an object is compacted." | Identity hash is preserved; it is not a physical address. |
+| "Full GC speeds up Java because a cleaner heap is better." | Full GC is expensive STW; avoid it if unnecessary. |
+| "Adding more GC workers shortens every pause linearly." | Sequential parts, CPU quota, contention, bandwidth, and heap size remain. |
+| "`ParallelGCThreads` is the number of concurrent marking threads." | It controls parallel work; concurrent marking relates to `ConcGCThreads`. |
+| "G1 only got Full GC in Java 10." | G1 had Full GC earlier; Java 10 **parallelized** the Full GC path. |
+| "Modern JDKs always log exactly 4 phases." | Logs can include additional internal phases, such as Reset Metadata. |
+| "Full GC always frees most of the heap." | If the live set is large, it may free very little and then hit OOME. |
+| "RSS drops right when heap used drops." | Java heap used does not mean RSS/committed memory is immediately returned to the OS. |
+| "A `Pause Full` log is only caused by memory leaks." | Can be caused by lack of headroom, humongous fragmentation, explicit GC, or other causes. |
+| "Setting a small `-XX:MaxGCPauseMillis` blocks long Full GCs." | It is a goal, with no hard deadline for Full GC. |
+| "Seeing a Full GC log confirms a specific object moved address." | Phase logs prove collector activity, not object addresses in standard Java. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Câu 1 — Phân biệt loại thu gom
+### Q1 — Distinguishing Collection Types
 
-**Hỏi:** G1 chạy concurrent marking rồi young/mixed GC. Đây có tự động là một Full GC không?
+**Question:** G1 runs concurrent marking and then young/mixed GC. Is this automatically a Full GC?
 
-**Đáp án:** Không. Đó là một phần chu kỳ bình thường của G1. Full GC là đường dự phòng toàn heap với STW compaction.
+**Answer:** No. That is part of G1's normal cycle. Full GC is the whole-heap fallback path with STW compaction.
 
-### Câu 2 — Parallel và concurrent
+### Q2 — Parallel vs. Concurrent
 
-**Hỏi:** Từ Java 10, G1 Full GC “parallel” nghĩa là gì?
+**Question:** Since Java 10, what does G1 Full GC being "parallel" mean?
 
-**Đáp án:** Nhiều GC worker threads có thể thực hiện các công việc Full GC song song để giảm worst-case pause, nhưng các Java application threads vẫn bị tạm dừng trong Full GC STW.
+**Answer:** Multiple GC worker threads can perform Full GC tasks in parallel to reduce worst-case pauses, but Java application threads remain paused during STW Full GC.
 
-### Câu 3 — Marking
+### Q3 — Marking
 
-**Hỏi:** Hai đối tượng trỏ qua lại nhưng không reachable từ GC roots có được xem là sống chỉ vì có chu kỳ không?
+**Question:** Are two objects pointing to each other, yet unreachable from GC roots, considered live just because they form a cycle?
 
-**Đáp án:** Không. Thuật toán tracing xét reachability, không phải chỉ đếm reference.
+**Answer:** No. Tracing algorithms evaluate reachability, not merely reference counts.
 
-### Câu 4 — Prepare compaction
+### Q4 — Prepare Compaction
 
-**Hỏi:** Pha chuẩn bị cần thông tin gì sau marking?
+**Question:** What information does the preparation phase need after marking?
 
-**Đáp án:** Tập live objects/vùng liên quan, các vị trí đích và thông tin forwarding/compaction để các pha cập nhật tham chiếu và dời object thực hiện an toàn.
+**Answer:** The set of live objects/relevant regions, destination locations, and forwarding/compaction info so pointer-adjustment and object-moving phases execute safely.
 
-### Câu 5 — Adjust pointers
+### Q5 — Adjust Pointers
 
-**Hỏi:** Vì sao JVM cần sửa reference khi object bị di chuyển?
+**Question:** Why does the JVM need to fix references when objects move?
 
-**Đáp án:** Để các roots và các trường tham chiếu trong object vẫn chỉ đúng đối tượng logic sau khi nó có vị trí bộ nhớ mới.
+**Answer:** So roots and reference fields inside objects still point to the right logical object after it gets a new memory location.
 
-### Câu 6 — Compact heap
+### Q6 — Compact Heap
 
-**Hỏi:** Compaction có đảm bảo xóa mọi đối tượng ứng dụng không còn muốn dùng không?
+**Question:** Does compaction guarantee deleting every object the application no longer wants to use?
 
-**Đáp án:** Không. Đối tượng vẫn được giữ qua strong references là live theo reachability, ngay cả khi nghiệp vụ không còn dùng; cần bỏ retention ngoài ý muốn.
+**Answer:** No. Objects still held via strong references are live by reachability, even if business logic no longer uses them; unintended retention must be removed.
 
-### Câu 7 — `identityHashCode`
+### Q7 — `identityHashCode`
 
-**Hỏi:** Sau GC, identityHashCode giữ nguyên có chứng minh object không di chuyển vật lý?
+**Question:** After GC, does `identityHashCode` staying the same prove an object did not physically move?
 
-**Đáp án:** Không. `System.identityHashCode` không phải địa chỉ bộ nhớ; JVM giữ identity dù object có thể di chuyển.
+**Answer:** No. `System.identityHashCode` is not a memory address; the JVM preserves identity even though objects may move.
 
-### Câu 8 — GC log
+### Q8 — GC Log
 
-**Hỏi:** Dòng `Pause Full (System.gc())` khác `Pause Full (G1 Compaction Pause)` thế nào?
+**Question:** How does `Pause Full (System.gc())` differ from `Pause Full (G1 Compaction Pause)`?
 
-**Đáp án:** Đều có thể thuộc một G1 Full GC, nhưng **nguyên nhân được ghi khác nhau**. Để điều tra cần đối chiếu log, không chỉ tìm một chuỗi nguyên nhân.
+**Answer:** Both can belong to a G1 Full GC, but **different causes are recorded**. Investigation requires checking the log context rather than searching for a single cause string.
 
-### Câu 9 — Số pha
+### Q9 — Phase Count
 
-**Hỏi:** Nếu log JDK 24 có `Phase 5: Reset Metadata`, điều đó có phủ nhận mô hình 4 pha đánh dấu–dồn không?
+**Question:** If JDK 24 logs show `Phase 5: Reset Metadata`, does that invalidate the 4-phase mark–compact model?
 
-**Đáp án:** Không. Bốn pha là các bước cốt lõi; runtime hiện đại còn có thể ghi công việc dọn metadata bổ sung.
+**Answer:** No. The four phases are the core steps; modern runtimes can also log additional metadata cleanup work.
 
-### Câu 10 — Thu hồi ít
+### Q10 — Low Reclamation
 
-**Hỏi:** Heap `510M->500M(512M)` sau Full GC có nói điều gì?
+**Question:** What does heap `510M->500M(512M)` after Full GC tell you?
 
-**Đáp án:** Heap rất đầy và thu hồi ít; có thể live set lớn hoặc retention. Phải điều tra allocation, roots, cache và heap sizing; tăng GC workers không tự làm object trở thành rác.
+**Answer:** The heap is very full and reclaimed little; there may be a large live set or retention. Investigate allocation, roots, caches, and heap sizing; raising GC workers will not turn objects into garbage.
 
-### Câu 11 — Mã demo
+### Q11 — Demo Code
 
-**Hỏi:** Trong ví dụ `G1FullGcMarkCompactDemo`, vì sao `graphSumAfter=60` dù Full GC có thể dồn object?
+**Question:** In `G1FullGcMarkCompactDemo`, why is `graphSumAfter=60` even though Full GC can compact objects?
 
-**Đáp án:** `head` và `tail` được giữ reachable; GC có thể thay vị trí vật lý mà vẫn duy trì reference và dữ liệu logic.
+**Answer:** `head` and `tail` are kept reachable; GC can change physical locations while preserving references and logical data.
 
-### Câu 12 — Điều chỉnh production
+### Q12 — Production Tuning
 
-**Hỏi:** Có nên gọi `System.gc()` mỗi vài giây để đảm bảo service “sạch rác” không?
+**Question:** Should you call `System.gc()` every few seconds to keep a service "garbage-free"?
 
-**Đáp án:** Không. Nó có thể gây STW không cần thiết và làm giảm hiệu năng. Nên để GC tự vận hành, đo bằng log, và xử lý nguyên nhân memory pressure.
+**Answer:** No. It can cause unnecessary STW pauses and degrade performance. Let GC run automatically, measure with logs, and address memory-pressure causes.
 
-## 19. Checklist khi phân tích một G1 Full GC thật
+## 19. Checklist When Analyzing a Real G1 Full GC
 
-1. **Xác nhận collector**: log hiển thị `Using G1` hay cấu hình `-XX:+UseG1GC`?
-2. **Xác nhận sự kiện**: có `Pause Full` hay chỉ là Young/Mixed GC?
-3. **Xác định nguyên nhân**: `System.gc()`, allocation pressure, evacuation failure, humongous allocation...
-4. **Đọc pha 1**: thời gian mark live objects là bao nhiêu?
-5. **Đọc pha 2**: công việc chuẩn bị compaction chiếm bao lâu?
-6. **Đọc pha 3 và 4**: pointer adjustment và actual compaction mất bao nhiêu?
-7. **Đọc các pha nội bộ bổ sung**: đừng bỏ qua reset/cleanup trên JDK mới.
-8. **Đọc heap trước/sau**: Full GC thu hồi đáng kể hay chỉ rất ít?
-9. **Xem tần suất**: Full GC có lặp lại sát nhau không?
-10. **Tìm nguyên nhân ứng dụng**: cache, live set, tốc độ cấp phát, allocation burst, humongous objects.
-11. **So sánh với pause goal**: tổng STW có vi phạm SLO/độ trễ không?
-12. **Đánh giá giải pháp**: giảm retention, tăng heap/headroom khi hợp lý, giảm fragmentation hoặc tune GC có số liệu.
-13. **Đo lại** bằng cùng workload và môi trường, tránh kết luận chỉ từ một lần chạy.
+1. **Confirm collector**: do logs show `Using G1` or `-XX:+UseG1GC` configured?
+2. **Confirm event**: is there `Pause Full` or only Young/Mixed GC?
+3. **Identify cause**: `System.gc()`, allocation pressure, evacuation failure, humongous allocation...
+4. **Read Phase 1**: how long did marking live objects take?
+5. **Read Phase 2**: how long did preparing compaction take?
+6. **Read Phases 3 and 4**: how much did pointer adjustment and actual compaction take?
+7. **Read additional internal phases**: do not ignore reset/cleanup on newer JDKs.
+8. **Read before/after heap**: did Full GC reclaim significantly or very little?
+9. **Check frequency**: are Full GCs repeating closely together?
+10. **Find application causes**: caches, live set, allocation rate, allocation bursts, humongous objects.
+11. **Compare against pause goal**: did total STW violate latency/SLOs?
+12. **Evaluate solutions**: reduce retention, increase heap/headroom where sensible, reduce fragmentation, or tune GC with metrics.
+13. **Re-measure** with the same workload and environment; avoid concluding from a single run.
 
-## 20. Tổng kết và tài liệu chính thức
+## 20. Summary and Official References
 
-- **JEP 307 (Java 10)** cải tiến **G1 Full GC** bằng cách **song song hóa mark–sweep–compact**; cơ chế vẫn còn áp dụng trong HotSpot mới.
-- **Đánh dấu (*marking*)** là xác định object reachable/live từ roots theo quy tắc GC, không phải kiểm tra “đã dùng xong theo nghiệp vụ”.
-- **Chuẩn bị dồn (*prepare compaction*)** xác định kế hoạch/vị trí đích; **điều chỉnh tham chiếu (*adjust pointers*)** duy trì đồ thị object; **compact heap** thu hồi khoảng trống, giảm fragmentation.
-- **Full GC vẫn là STW** dù các GC worker hoạt động song song. Đừng nhầm Full GC mark với G1 concurrent marking của chu kỳ thông thường.
-- **Không phải mọi live object đều phải di chuyển**; việc giữ identity/reference đúng không chứng minh địa chỉ vật lý giữ nguyên.
-- **JDK mới có thể log thêm pha như `Reset Metadata`**, nên theo dõi GC log thực tế thay vì cố định bốn pha trong parser.
-- **Ưu tiên tránh Full GC thường xuyên** bằng cách kiểm tra allocation rate, live-set retention, humongous objects, heap sizing và thời gian hoàn thành concurrent marking.
-- **Chỉ dùng `System.gc()` trong bài lab có kiểm soát**; trong production hãy dựa vào GC ergonomics, logging và đo đạc.
+- **JEP 307 (Java 10)** improved **G1 Full GC** by **parallelizing mark–sweep–compact**; the mechanism still applies in modern HotSpot.
+- **Marking** identifies reachable/live objects from roots per GC rules, not checking whether they are "done in business logic."
+- **Prepare compaction** determines plan/destination locations; **adjust pointers** preserves the object graph; **compact heap** reclaims free space and reduces fragmentation.
+- **Full GC is still STW** even though GC workers operate in parallel. Do not confuse Full GC marking with G1 concurrent marking of the normal cycle.
+- **Not every live object must move**; preserved identity/references do not prove physical addresses stayed unchanged.
+- **Newer JDKs may log extra phases like `Reset Metadata`**, so follow actual GC logs instead of hardcoding four phases in parsers.
+- **Prioritize avoiding frequent Full GCs** by inspecting allocation rate, live-set retention, humongous objects, heap sizing, and concurrent marking completion time.
+- **Use `System.gc()` only in controlled lab exercises**; in production rely on GC ergonomics, logging, and measurements.
 
-### Tài liệu chính thức và hiện hành
+### Current Official Documentation
 
-1. [OpenJDK — JEP 307: Parallel Full GC for G1](https://openjdk.org/jeps/307) — lý do và phạm vi song song hóa Full GC từ Java 10.
-2. [Oracle Java SE 26 — Garbage-First Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html) — G1 generations/regions, marking, evacuation, Full GC và đặc tính STW.
-3. [Oracle Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html) — log `Pause Full`, nguyên nhân Full GC và hướng chẩn đoán thực tế.
-4. [Oracle Java SE 26 — java launcher / `-Xlog` options](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — unified logging, GC tuning flags và câu lệnh chẩn đoán.
-5. [OpenJDK — JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — một ví dụ về giới hạn đặc biệt khi di chuyển object/region.
-6. [Inside Java — Garbage Collection updates in JDK 26](https://inside.java/2026/02/28/jdk26-gc-changes/) — thay đổi GC hiện đại, tránh phụ thuộc các tùy chọn đã lỗi thời.
+1. [OpenJDK — JEP 307: Parallel Full GC for G1](https://openjdk.org/jeps/307) — rationale and scope of Full GC parallelization since Java 10.
+2. [Oracle Java SE 26 — Garbage-First Garbage Collector](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html) — G1 generations/regions, marking, evacuation, Full GC, and STW traits.
+3. [Oracle Java SE 26 — Garbage-First Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector-tuning.html) — `Pause Full` logs, Full GC causes, and practical diagnostic guidance.
+4. [Oracle Java SE 26 — java launcher / `-Xlog` options](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — unified logging, GC tuning flags, and diagnostic command lines.
+5. [OpenJDK — JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — an example of special restrictions on moving objects/regions.
+6. [Inside Java — Garbage Collection updates in JDK 26](https://inside.java/2026/02/28/jdk26-gc-changes/) — modern GC changes, avoiding reliance on deprecated options.

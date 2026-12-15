@@ -1,133 +1,133 @@
-# Phối hợp các giai đoạn bằng Phaser và chuyển giao qua TransferQueue
+# Coordinating Phases with Phaser and Handoff via TransferQueue
 
-## 1. Bài toán thực hành và mục tiêu
+## 1. Practice Problem and Objectives
 
-Xét một quy trình xử lý dữ liệu gồm hai giai đoạn:
+Consider a two-stage data processing pipeline:
 
-1. **Giai đoạn 1:** hai worker nhận các công việc có giá trị đầu vào `1, 2, 3, 4`, tính bình phương và ghi kết quả.
-2. **Giai đoạn 2:** hai worker nhận chính các kết quả đã hoàn thành của giai đoạn 1, cộng thêm `10` rồi ghi kết quả cuối.
+1. **Stage 1:** two workers receive tasks with input values `1, 2, 3, 4`, square each value, and record the results.
+2. **Stage 2:** two workers receive the completed results from Stage 1, add `10`, and record the final outputs.
 
-Yêu cầu quan trọng: giai đoạn 2 **chỉ được bắt đầu sau khi tất cả công việc của giai đoạn 1 thực sự xử lý xong**. Trong mỗi giai đoạn, producer cần **chuyển giao trực tiếp** từng công việc cho worker thay vì chỉ bỏ công việc vào hàng đợi rồi mặc định coi là đã xử lý.
+Critical requirement: Stage 2 **must start only after all Stage 1 tasks have actually finished processing**. Within each stage, the producer must **hand off directly** each task to a worker instead of merely dropping tasks into a queue and assuming they are done.
 
-Hai API đồng bộ hóa trong `java.util.concurrent` phù hợp để phối hợp yêu cầu này:
+Two synchronization APIs in `java.util.concurrent` fit this coordination cleanly:
 
-- **`Phaser`:** tổ chức điểm đồng bộ hóa lặp lại giữa các bên tham gia (parties), có đánh số phase. Mỗi phase chỉ tiến lên khi các bên đã đăng ký cùng báo đến điểm hẹn; cũng hỗ trợ đăng ký/hủy đăng ký động khi kiến trúc cần.
-- **`TransferQueue<E>`:** hàng đợi truyền dữ liệu có khả năng để producer **chờ cho đến khi consumer thực sự nhận phần tử**. `LinkedTransferQueue<E>` là một triển khai phổ biến, không giới hạn dung lượng theo cấu trúc cố định.
+- **`Phaser`:** coordinates repeated synchronization points among participating parties, numbered by phase. Each phase advances only when all registered parties signal arrival; it also supports dynamic registration/deregistration when needed.
+- **`TransferQueue<E>`:** a data-transfer queue enabling producers to **wait until a consumer actually receives the element**. `LinkedTransferQueue<E>` is a common implementation without a fixed capacity bound.
 
-**Phân biệt then chốt:** worker **nhận** một công việc không đồng nghĩa worker đã **xử lý xong** công việc đó. `TransferQueue.transfer` hoặc `tryTransfer(..., timeout, ...)` chỉ xác nhận **handoff đến consumer**; `Phaser` ở cuối giai đoạn xác nhận **tất cả workers đã đến điểm hoàn tất giai đoạn**.
+**Key distinction:** a worker **receiving** a task does not mean the worker has **finished processing** it. `TransferQueue.transfer` or `tryTransfer(..., timeout, ...)` only confirms **handoff to a consumer**; `Phaser` at the end of a stage confirms **all workers have reached the stage completion point**.
 
-Các API này được giới thiệu từ Java 7 và **vẫn được hỗ trợ trong Java hiện hành**. Ví dụ dưới đây viết theo Java 17+, dùng các API công khai, không phụ thuộc thư viện bên thứ ba hoặc công cụ concurrency lỗi thời.
+These APIs were introduced in Java 7 and **remain supported in current Java**. The example below targets Java 17+, uses public APIs, and avoids third-party libraries or obsolete concurrency utilities.
 
-## 2. Hiểu rõ Phaser: hàng rào đồng bộ theo nhiều phase
+## 2. Understanding Phaser: Multi-Phase Synchronization Barrier
 
-### 2.1. Parties, phase và điểm hẹn
+### 2.1. Parties, Phases, and Rendezvous Points
 
-Tạo `Phaser` cho một coordinator (luồng chính) và hai worker:
+Create a `Phaser` for one coordinator (main thread) and two workers:
 
 ```java
 Phaser phaser = new Phaser(3); // main + worker A + worker B
 ```
 
-Đây là **đoạn minh họa**, cần import `java.util.concurrent.Phaser`. `Phaser` bắt đầu ở phase `0`. Các bên đăng ký phải thông báo `arrive()`, `arriveAndAwaitAdvance()` hoặc `arriveAndDeregister()` để đưa phase hiện tại tiến lên. Khi cả ba bên đều đến, phaser chuyển sang phase tiếp theo.
+This is an **illustrative snippet**, requiring `import java.util.concurrent.Phaser`. A `Phaser` starts at phase `0`. Registered parties must invoke `arrive()`, `arriveAndAwaitAdvance()`, or `arriveAndDeregister()` to advance the current phase. Once all three parties arrive, the phaser advances to the next phase.
 
-Một vòng xử lý có thể dùng **hai điểm hẹn**:
+A processing round can use **two rendezvous points**:
 
-1. **Barrier bắt đầu:** các bên chờ nhau trước khi cùng bắt đầu giai đoạn.
-2. **Barrier kết thúc:** sau khi các worker xử lý hết phần việc được giao, mọi bên chờ nhau; chỉ sau barrier này coordinator mới được dùng toàn bộ kết quả.
+1. **START barrier:** parties wait for one another before beginning the stage together.
+2. **FINISH barrier:** after workers finish all assigned work, every party waits; only past this barrier may the coordinator consume the full results.
 
-Với hai giai đoạn, một ví dụ không hủy đăng ký trong lúc chạy sẽ đi qua phase `0 → 1 → 2 → 3 → 4`:
+With two stages, an example that does not deregister mid-run steps through phases `0 → 1 → 2 → 3 → 4`:
 
 ```text
-                  START giai đoạn 1     FINISH giai đoạn 1
-Main:             arrive + wait ----> chuyển việc ----> arrive + wait
-Worker 1:         arrive + wait ----> xử lý 2 việc ---> arrive + wait
-Worker 2:         arrive + wait ----> xử lý 2 việc ---> arrive + wait
+                  START stage 1         FINISH stage 1
+Main:             arrive + wait ----> transfer tasks -> arrive + wait
+Worker 1:         arrive + wait ----> process 2 tasks -> arrive + wait
+Worker 2:         arrive + wait ----> process 2 tasks -> arrive + wait
                            phase 1                  phase 2
 
-                  START giai đoạn 2     FINISH giai đoạn 2
-Main:             arrive + wait ----> chuyển việc ----> arrive + wait
-Worker 1:         arrive + wait ----> xử lý 2 việc ---> arrive + wait
-Worker 2:         arrive + wait ----> xử lý 2 việc ---> arrive + wait
+                  START stage 2         FINISH stage 2
+Main:             arrive + wait ----> transfer tasks -> arrive + wait
+Worker 1:         arrive + wait ----> process 2 tasks -> arrive + wait
+Worker 2:         arrive + wait ----> process 2 tasks -> arrive + wait
                            phase 3                  phase 4
 ```
 
-Điểm quan trọng: **tất cả các bên phải gọi đúng số lần arrive cho từng phase**. Nếu coordinator đã đợi ở barrier nhưng một worker không bao giờ tham gia, chương trình có thể bị kẹt vô thời hạn nếu không có timeout/cơ chế hủy.
+Critical point: **every party must call arrive the exact number of times for each phase**. If the coordinator waits at a barrier while a worker never arrives, the program can hang indefinitely without timeouts or cancellation.
 
-### 2.2. Các thao tác thường gặp
+### 2.2. Common Operations
 
-| Phương thức | Ý nghĩa thực tế |
+| Method | Practical meaning |
 | --- | --- |
-| `register()` | Thêm một party vào phaser. |
-| `bulkRegister(n)` | Thêm nhiều party; chỉ dùng khi biết đúng số luồng/tác vụ sẽ tham gia. |
-| `arrive()` | Báo đã đến phase hiện tại nhưng **không chờ** tất cả bên khác. |
-| `arriveAndAwaitAdvance()` | Báo đến và chờ phase tiến lên; thích hợp khi không cần timeout/interruptible waiting. |
-| `awaitAdvance(phase)` | Chờ phase đổi mà **không tự báo arrive**; không đáp ứng ngắt theo cách nhiều người kỳ vọng. |
-| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Chờ có thể ngắt hoặc timeout; sau timeout **phaser không tự bị hủy**. |
-| `arriveAndDeregister()` | Báo đến đồng thời hủy đăng ký party khỏi các phase sau. |
-| `forceTermination()` | Buộc phaser vào trạng thái kết thúc, giải phóng các tác vụ đang đợi, hữu ích khi xử lý lỗi/hủy. |
-| `getPhase()`, `getRegisteredParties()`, `getUnarrivedParties()` | Xem trạng thái tại thời điểm đọc; không dùng các giá trị snapshot này làm điều kiện điều khiển đồng bộ hóa. |
+| `register()` | Adds one party to the phaser. |
+| `bulkRegister(n)` | Adds multiple parties; use only when exact participating thread/task count is known. |
+| `arrive()` | Signals arrival at the current phase **without waiting** for other parties. |
+| `arriveAndAwaitAdvance()` | Signals arrival and waits for the phase to advance; suitable when timeouts/interruptible waits are unnecessary. |
+| `awaitAdvance(phase)` | Waits for the phase to change **without signaling arrival**; does not respond to interrupts the way many expect. |
+| `awaitAdvanceInterruptibly(phase, timeout, unit)` | Interruptible and timed wait; on timeout, **the phaser is not automatically terminated**. |
+| `arriveAndDeregister()` | Signals arrival while deregistering the party from future phases. |
+| `forceTermination()` | Forces the phaser into terminated state, releasing waiting parties—useful during error/cancellation handling. |
+| `getPhase()`, `getRegisteredParties()`, `getUnarrivedParties()` | Reads instantaneous state; never use these snapshot values as synchronization control conditions. |
 
-**Memory visibility:** theo hợp đồng `Phaser`, các hành động xảy ra trước `arrive` của một party có quan hệ *happens-before* với phase advance, và các hành động sau khi bên khác vượt qua advance. Do đó kết quả đã ghi trong mảng ở giai đoạn 1 có thể được coordinator đọc sau barrier kết thúc giai đoạn 1, miễn là thiết kế tránh nhiều worker ghi đè cùng phần tử. Không cần tự thêm `volatile` vào từng ô kết quả chỉ để tạo visibility ở điểm hẹn đó.
+**Memory visibility:** by the `Phaser` contract, actions prior to a party's `arrive` have a *happens-before* relationship with the phase advance, and with actions after another party passes the advance. Thus results written into an array in Stage 1 can safely be read by the coordinator after the Stage 1 FINISH barrier, provided workers never overwrite the same slots. There is no need to make individual array slots `volatile` just for visibility across that rendezvous.
 
-### 2.3. Khi cần đồng bộ có timeout
+### 2.3. When Timed Synchronization Is Needed
 
-Thay vì chờ mãi bằng `arriveAndAwaitAdvance()`, một helper thường dùng:
+Instead of waiting forever with `arriveAndAwaitAdvance()`, a common helper pattern:
 
 ```java
-int phase = phaser.arrive(); // Party này đã báo đến.
+int phase = phaser.arrive(); // This party has arrived.
 int next = phaser.awaitAdvanceInterruptibly(
         phase, 30, TimeUnit.SECONDS);
 if (next < 0) {
-    throw new IllegalStateException("Phaser đã kết thúc");
+    throw new IllegalStateException("Phaser terminated");
 }
 ```
 
-Đây là **đoạn minh họa bên trong phương thức** có `phaser`; cần xử lý `InterruptedException` và `TimeoutException`. Nếu `awaitAdvanceInterruptibly` timeout, phương thức ném `TimeoutException` nhưng không tự loại party khỏi phaser; thường nên quyết định hủy toàn bộ pipeline bằng `forceTermination()` hoặc thực hiện recovery có chủ đích.
+This is an **illustrative snippet inside a method** holding `phaser`; `InterruptedException` and `TimeoutException` must be handled. If `awaitAdvanceInterruptibly` times out, it throws `TimeoutException` without automatically removing the party from the phaser; usually you should cancel the pipeline via `forceTermination()` or run explicit recovery.
 
-## 3. Hiểu rõ TransferQueue: nhận việc khác hoàn thành việc
+## 3. Understanding TransferQueue: Receiving Work vs. Completing Work
 
-`TransferQueue<E>` mở rộng `BlockingQueue<E>`. Ngoài các thao tác `put`/`take`/`poll` thông thường, nó có thêm các cách handoff có xác nhận **việc consumer đã nhận**.
+`TransferQueue<E>` extends `BlockingQueue<E>`. Beyond standard `put`/`take`/`poll`, it adds handoff operations confirming **a consumer has received the item**.
 
-| Producer gọi | Khi nào trả về? | Dữ liệu có bị chờ consumer nhận? |
+| Producer calls | When does it return? | Does it wait for consumer receipt? |
 | --- | --- | --- |
-| `queue.put(task)` | Sau khi chèn được vào queue (với `LinkedTransferQueue` không giới hạn dung lượng cố định, thường trả về ngay). | **Không**; task có thể còn nằm trong queue. |
-| `queue.transfer(task)` | Khi một consumer đã nhận task bằng `take()`/`poll()`; có thể chờ vô hạn. | **Có**; không bảo đảm consumer đã xử lý xong. |
-| `queue.tryTransfer(task)` | Trả về ngay: `true` nếu có consumer đang đợi và đã nhận; ngược lại `false`, **không giữ task trong queue**. | Không chờ. |
-| `queue.tryTransfer(task, 30, TimeUnit.SECONDS)` | Chờ tối đa 30 giây để consumer nhận; `true` khi đã giao, `false` khi timeout. | **Có chờ có giới hạn**; nếu timeout, task không còn được giữ lại như một việc pending trong queue. |
-| Consumer `queue.take()` | Đợi cho tới khi có phần tử để nhận. | Đây là **đầu nhận**; không tự báo hoàn tất xử lý. |
-| Consumer `queue.poll(timeout, unit)` | Đợi có giới hạn; trả `null` nếu không nhận được phần tử trước timeout. | Giúp tránh chờ vô hạn. |
+| `queue.put(task)` | Once inserted into queue (for unbounded `LinkedTransferQueue`, usually immediately). | **No**; task may still sit in the queue. |
+| `queue.transfer(task)` | Once a consumer takes the task via `take()`/`poll()`; may block indefinitely. | **Yes**; does not guarantee the consumer finished processing. |
+| `queue.tryTransfer(task)` | Immediately: `true` if a waiting consumer took it; otherwise `false`, **without enqueuing the task**. | Does not wait. |
+| `queue.tryTransfer(task, 30, TimeUnit.SECONDS)` | Waits up to 30 seconds for a consumer to receive it; `true` if handed off, `false` on timeout. | **Bounded wait**; on timeout, the task is not left pending in the queue. |
+| Consumer `queue.take()` | Waits until an element is available. | This is the **receiving end**; does not signal processing completion. |
+| Consumer `queue.poll(timeout, unit)` | Waits with a bound; returns `null` if nothing arrives before timeout. | Helps avoid waiting indefinitely. |
 
-`hasWaitingConsumer()` và `getWaitingConsumerCount()` chỉ trả về trạng thái/ước lượng **tức thời**, có thể thay đổi ngay sau khi đọc; không viết code dựa vào hai giá trị này để thay cơ chế handoff đúng đắn.
+`hasWaitingConsumer()` and `getWaitingConsumerCount()` return **instantaneous** estimates that can change immediately after reading; never use them to replace proper handoff semantics.
 
-`LinkedTransferQueue` là hàng đợi **không giới hạn dung lượng theo capacity cố định**. Nếu dùng `put`/`offer` từ nhiều producer nhanh hơn consumer, việc tồn đọng có thể tăng và gây áp lực bộ nhớ. `transfer`/`tryTransfer(timeout)` cung cấp một dạng điều tiết tại điểm nhận việc, nhưng **không phải giới hạn số công việc đang xử lý dở** khi có nhiều producer/consumer đồng thời. Một pipeline thực có thể cần quota, giới hạn in-flight, semaphore hoặc hàng đợi có capacity tùy yêu cầu.
+`LinkedTransferQueue` is **unbounded in capacity**. If multiple producers call `put`/`offer` faster than consumers drain, backlog can grow and pressure memory. `transfer`/`tryTransfer(timeout)` provides throttling at handoff time, yet **does not bound in-flight processing work** when multiple producers/consumers run concurrently. Real pipelines may need quotas, in-flight caps, semaphores, or bounded queues as required.
 
-## 4. Kiến trúc kết hợp: hai barrier cho mỗi stage, queue để handoff
+## 4. Combined Architecture: Two Barriers per Stage, Queue for Handoff
 
-Trong bài thực hành, mỗi giai đoạn có **4 việc**, hai worker và mỗi worker nhận **2 việc**. Coordinator dùng chung một queue và một phaser:
+In this practice, each stage has **4 tasks**, two workers, and each worker receives **2 tasks**. The coordinator shares one queue and one phaser:
 
 ```mermaid
 flowchart TD
-    A["Coordinator: bắt đầu stage N"] --> B["Phaser: barrier START"]
-    B --> C["Producer tryTransfer từng Task"]
+    A["Coordinator: start stage N"] --> B["Phaser: START barrier"]
+    B --> C["Producer tryTransfer each Task"]
     C --> D["TransferQueue ↔ worker poll"]
-    D --> E["Worker tính toán và ghi kết quả"]
-    E --> F["Phaser: barrier FINISH"]
-    F --> G{"Còn stage tiếp theo?"}
-    G -->|Có| H["Coordinator đọc kết quả stage N"]
+    D --> E["Worker computes and writes result"]
+    E --> F["Phaser: FINISH barrier"]
+    F --> G{"More stages?"}
+    G -->|Yes| H["Coordinator reads stage N results"]
     H --> A
-    G -->|Không| I["Đợi Future, công bố kết quả, đóng executor"]
+    G -->|No| I["Await Futures, publish results, shut down executor"]
 ```
 
-Hai quy tắc giúp tránh deadlock:
+Two rules prevent deadlocks:
 
-- **Không gửi tất cả task rồi mới mở barrier START** khi worker cũng đang chờ barrier START: `transfer` sẽ đợi consumer, trong khi consumer chưa được phép `poll`.
-- **Không cho worker đợi barrier FINISH trước khi nhận đủ phần việc**. Trong bài này hai worker mỗi người nhận đúng hai task, nên tổng cộng có bốn lần `poll`. Hợp đồng số lượng công việc phải rõ ràng; nếu số task linh hoạt, cần thêm cơ chế phân phối/điều kiện hoàn tất phù hợp.
+- **Never transfer tasks before opening the START barrier** while workers are waiting at START: `transfer` blocks for a consumer while consumers cannot yet call `poll`.
+- **Never let workers wait at the FINISH barrier before receiving their allotted tasks**. Here two workers each accept two tasks, totaling four `poll` calls. The task-count contract must be explicit; if task counts vary dynamically, add appropriate distribution or termination logic.
 
-Ở cuối mỗi giai đoạn, coordinator chỉ được dùng kết quả khi **barrier FINISH** đã tiến qua, tức mọi worker đã ghi xong các phần tử kết quả được phân công.
+At the end of each stage, the coordinator reads results only after the **FINISH barrier** advances—meaning all workers finished writing their assigned result slots.
 
-## 5. Chương trình Java 17+ đầy đủ
+## 5. Complete Java 17+ Program
 
-Tạo tệp **PhasedTransferDemo.java**, lưu UTF-8. Chương trình có hai stage, hai worker, một `TransferQueue` và một `Phaser` đăng ký 3 parties. Mọi lần chờ có timeout để tránh treo mãi khi một bên lỗi. Từng worker ghi kết quả vào đúng index của task để stdout cuối cùng **không phụ thuộc thứ tự lập lịch thread**.
+Create **`PhasedTransferDemo.java`** saved as UTF-8. It has two stages, two workers, one `TransferQueue`, and one `Phaser` registered with 3 parties. Every wait uses a timeout to avoid hanging forever if one side fails. Each worker writes results into its task's dedicated index so final stdout **does not depend on thread scheduling order**.
 
 ```java
 import java.util.ArrayList;
@@ -158,7 +158,7 @@ public final class PhasedTransferDemo {
                 phase, TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
         if (next < 0) {
-            throw new IllegalStateException("Phaser đã bị hủy");
+            throw new IllegalStateException("Phaser was terminated");
         }
     }
 
@@ -166,15 +166,15 @@ public final class PhasedTransferDemo {
             Phaser phaser, int[][] results) throws Exception {
         try {
             for (int stage = 0; stage < STAGES; stage++) {
-                checkpoint(phaser); // Barrier START.
+                checkpoint(phaser); // START barrier.
 
                 for (int slot = 0; slot < ITEMS_PER_WORKER; slot++) {
                     Task task = queue.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     if (task == null) {
-                        throw new TimeoutException("Worker chờ việc quá lâu");
+                        throw new TimeoutException("Worker waited too long for task");
                     }
                     if (task.stage() != stage) {
-                        throw new IllegalStateException("Task sai stage");
+                        throw new IllegalStateException("Task has wrong stage");
                     }
 
                     int value = stage == 0
@@ -183,7 +183,7 @@ public final class PhasedTransferDemo {
                     results[stage][task.index()] = value;
                 }
 
-                checkpoint(phaser); // Barrier FINISH: đã xử lý xong.
+                checkpoint(phaser); // FINISH barrier: processing complete.
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -212,7 +212,7 @@ public final class PhasedTransferDemo {
             }
 
             for (int stage = 0; stage < STAGES; stage++) {
-                checkpoint(phaser); // Main và workers cùng bắt đầu.
+                checkpoint(phaser); // Main and workers start together.
 
                 for (int index = 0; index < ITEMS_PER_STAGE; index++) {
                     int input = stage == 0
@@ -223,211 +223,211 @@ public final class PhasedTransferDemo {
                     boolean taken = queue.tryTransfer(
                             task, TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     if (!taken) {
-                        throw new TimeoutException("Không có worker nhận task");
+                        throw new TimeoutException("No worker received task");
                     }
                 }
 
-                checkpoint(phaser); // Đợi mọi worker hoàn tất stage.
+                checkpoint(phaser); // Wait for all workers to finish stage.
             }
 
             for (Future<?> future : futures) {
                 future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             }
 
-            System.out.println("Giai đoạn 1: "
+            System.out.println("Stage 1: "
                     + Arrays.toString(results[0]));
-            System.out.println("Giai đoạn 2: "
+            System.out.println("Stage 2: "
                     + Arrays.toString(results[1]));
         } finally {
-            phaser.forceTermination(); // Giải phóng bên đang chờ nếu có lỗi.
-            executor.shutdownNow();    // Ngắt worker còn tồn tại.
+            phaser.forceTermination(); // Release any waiting party on error.
+            executor.shutdownNow();    // Interrupt any remaining workers.
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17+** (không cần thư viện bổ sung):
+Compile and run with **JDK 17+** (no extra libraries needed):
 
 ```bash
 javac -encoding UTF-8 PhasedTransferDemo.java
 java PhasedTransferDemo
 ```
 
-Kết quả stdout khi các stage hoàn tất thành công:
+Stdout when stages complete successfully:
 
 ```text
-Giai đoạn 1: [1, 4, 9, 16]
-Giai đoạn 2: [11, 14, 19, 26]
+Stage 1: [1, 4, 9, 16]
+Stage 2: [11, 14, 19, 26]
 ```
 
-**Vì sao stdout ổn định?** Worker nào nhận task `index=0` hay `index=3` có thể khác mỗi lần chạy, nhưng mỗi task luôn có index riêng và chỉ ghi vào `results[stage][index]`. Coordinator không in theo thứ tự worker kết thúc; nó đợi barrier cuối cùng và các `Future` rồi mới in mảng theo index.
+**Why is stdout deterministic?** Which worker receives `index=0` or `index=3` can differ on each run, yet every task owns a distinct index and writes only to `results[stage][index]`. The coordinator never prints in worker-completion order; it waits on the final barrier and all `Future` objects before printing the arrays by index.
 
-### 5.1. Diễn giải từng bước
+### 5.1. Step-by-Step Walkthrough
 
-1. **Đăng ký chính xác parties:** `new Phaser(WORKERS + 1)` tạo 3 bên, tương ứng main và 2 worker. `newFixedThreadPool(2)` bảo đảm hai worker có thể chạy độc lập; không tạo phaser đợi ba worker trong khi pool chỉ cung cấp hai thread bị block.
-2. **Worker đợi điểm START:** mỗi worker gọi `checkpoint(phaser)` trước `poll`; main cũng gọi. Khi đủ 3 bên, phase tiến lên và worker có thể nhận việc.
-3. **Producer chuyển giao từng task:** `tryTransfer(task, 30, SECONDS)` chỉ thành công khi consumer đã lấy task qua `poll`. Nếu hết thời gian, trả `false` và chương trình báo lỗi. Producer không giả định task đã xử lý ngay khi `tryTransfer` trả `true`.
-4. **Worker xử lý hai task:** `poll` giới hạn thời gian chờ, xác minh đúng `stage`, tính toán và ghi vào `results` theo index. Vì có tổng cộng 4 task ở mỗi stage và mỗi worker nhận 2, không worker nào còn đợi task sau khi main đã chuyển đủ 4 task.
-5. **Barrier FINISH kiểm tra xử lý xong:** main và mỗi worker tiếp tục gọi `checkpoint` lần hai. Main chỉ thoát barrier này sau khi tất cả worker đã kết thúc phần xử lý của stage hiện tại.
-6. **Dữ liệu giai đoạn sau phụ thuộc giai đoạn trước:** input của stage 2 lấy từ `results[0][index]`. Barrier FINISH của stage 1 bảo đảm main đọc kết quả khi các worker đã ghi xong và có đồng bộ visibility.
-7. **Future và dọn dẹp:** `Future.get` giúp nhận ngoại lệ khi worker thất bại. Trong `finally`, `forceTermination` giải phóng các thread còn chờ barrier; `shutdownNow` gửi ngắt đến worker còn chạy. Các phương thức chờ trong ví dụ đều hỗ trợ ngắt/timeout.
+1. **Exact party registration:** `new Phaser(WORKERS + 1)` registers 3 parties—main plus 2 workers. `newFixedThreadPool(2)` ensures both workers can run concurrently; never create a phaser expecting three workers on a two-thread pool where threads block.
+2. **Workers wait at START:** each worker calls `checkpoint(phaser)` before `poll`; main does too. Once all 3 arrive, the phase advances and workers can accept tasks.
+3. **Producer transfers each task:** `tryTransfer(task, 30, SECONDS)` succeeds only when a consumer pulls the task via `poll`. On timeout, it returns `false` and the program throws. The producer never assumes a task is finished just because `tryTransfer` returned `true`.
+4. **Workers process two tasks:** bounded `poll` awaits a task, verifies `stage`, computes, and writes into `results` by index. With 4 tasks per stage and 2 tasks per worker, no worker keeps waiting once main has transferred all 4 tasks.
+5. **FINISH barrier confirms processing completion:** main and every worker invoke `checkpoint` a second time. Main exits this barrier only after all workers finish processing the current stage.
+6. **Next stage depends on previous stage:** Stage 2 inputs read `results[0][index]`. Stage 1's FINISH barrier ensures main reads results after all workers finished writing and guarantees memory visibility.
+7. **Futures and cleanup:** `Future.get` surfaces worker exceptions. In `finally`, `forceTermination` unblocks any threads waiting at barriers; `shutdownNow` interrupts active workers. Every waiting call in the example supports interruption and timeouts.
 
-**Vòng đời executor trên Java 17:** `ExecutorService` được quản lý bằng `shutdown()/shutdownNow()` và khi cần `awaitTermination`. Không mặc định dựa vào cú pháp `try (ExecutorService ...)` nếu mã cần hỗ trợ Java 17, vì việc dùng executor dưới dạng `AutoCloseable` phụ thuộc phiên bản JDK mới hơn.
+**Executor lifecycle on Java 17:** `ExecutorService` is managed via `shutdown()/shutdownNow()` and `awaitTermination` where needed. Do not rely on `try (ExecutorService ...)` if code must compile on Java 17, because `ExecutorService` extending `AutoCloseable` arrived in a newer JDK.
 
-### 5.2. Các bảo đảm và giới hạn của ví dụ
+### 5.2. Guarantees and Limits of the Example
 
-Ví dụ có thể tránh **nhiều kiểu chờ vô hạn** bằng timeout, nhưng không phải hệ thống xử lý việc đầy đủ về giao dịch:
+The example avoids **many infinite-wait scenarios** via timeouts, yet is not a full transactional job engine:
 
-- Nếu lỗi xảy ra giữa một stage, một phần tử kết quả có thể đã được ghi. Khi đó không công bố mảng như kết quả thành công. Ví dụ sẽ ném lỗi và đi tới `finally`.
-- Timeout 30 giây chỉ là hạn mức minh họa. Với workload thật, chọn theo SLA và môi trường, phân biệt timeout handoff, timeout xử lý, timeout toàn pipeline.
-- `shutdownNow()` **yêu cầu** thread ngừng qua interrupt, không cam kết mọi thread đã dừng tức thì. Ứng dụng thật thường gọi thêm `awaitTermination` sau khi ra lệnh hủy và theo dõi tác vụ không đáp ứng interrupt.
-- Ví dụ dùng mảng kết quả được index theo task, không có nhiều worker ghi cùng một index. Nếu task trùng index hoặc có shared mutable state không được đồng bộ hóa, Phaser không tự sửa data race.
-- Luồng coordinator gửi từng task tuần tự và **đợi đã có consumer nhận**, nên đây là dạng backpressure ở thời điểm handoff. Nếu cần hàng triệu task, lưu bền vững, retry chính xác một lần hoặc xử lý phân tán, kiến trúc queue và failure semantics phải thiết kế thêm.
+- If a failure occurs mid-stage, some result slots may already be written. In that case the array is never published as a valid result; the example throws and runs `finally`.
+- The 30-second timeout is only an illustrative limit. For real workloads, tune timeouts to SLAs and environment, separating handoff, processing, and pipeline-wide timeouts.
+- `shutdownNow()` **requests** thread interruption rather than guaranteeing instant termination. Real applications typically add `awaitTermination` after cancellation and monitor tasks unresponsive to interrupts.
+- The example indexes the result array by task so workers never write the same slot. If tasks share indices or unsynchronized mutable state, `Phaser` will not fix data races.
+- The coordinator transfers tasks sequentially and **waits for consumer receipt**, providing handoff-level backpressure. For millions of tasks, durable storage, exactly-once retries, or distributed workers, queue architecture and failure semantics require dedicated design.
 
-## 6. Phân tích các lỗi đồng bộ hóa thường gặp
+## 6. Analyzing Common Synchronization Errors
 
-### 6.1. Deadlock do sai thứ tự barrier và handoff
+### 6.1. Deadlock from wrong barrier and handoff ordering
 
-**Sai:** main gọi `queue.transfer(task)` **trước khi** main đến barrier START, trong khi mọi worker đang chờ START. Main đợi worker nhận, worker đợi main đến barrier. Hai bên chờ nhau mãi.
+**Wrong:** main calls `queue.transfer(task)` **before** reaching the START barrier while all workers are waiting at START. Main waits for a worker to receive, while workers wait for main at the barrier. Both wait forever.
 
-**Đúng:** main và worker cùng hoàn tất barrier START, rồi mới tiến hành `tryTransfer`/`poll`. Sau khi worker xử lý, cả main lẫn worker đến barrier FINISH.
+**Right:** main and workers pass the START barrier together, then run `tryTransfer`/`poll`. After workers finish processing, both main and workers reach the FINISH barrier.
 
-### 6.2. Handoff không phải acknowledgement hoàn tất
+### 6.2. Handoff is not completion acknowledgement
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
 queue.transfer(task);
-publishResult(); // Quá sớm nếu consumer chỉ vừa nhận task.
+publishResult(); // Too early if consumer only just received the task.
 ```
 
-Đây là **pseudocode Java** với `queue`, `task`, `publishResult` đã tồn tại; không phải chương trình độc lập. Khi `transfer` trả về, chỉ biết consumer đã **nhận** task. Nếu cần công bố kết quả khi xử lý xong, chờ barrier FINISH, `Future`, `CompletionStage` hoặc một acknowledgement riêng tùy thiết kế.
+This is **Java pseudocode** assuming `queue`, `task`, and `publishResult` exist; not a standalone program. When `transfer` returns, we only know a consumer **received** the task. To publish results upon completion, await the FINISH barrier, a `Future`, a `CompletionStage`, or an explicit completion acknowledgement.
 
-### 6.3. Sai số lượng parties
+### 6.3. Wrong party count
 
-Nếu tạo `new Phaser(4)` nhưng chỉ ba bên thực sự đến barrier, phase có thể không tiến lên. Ngược lại, một party không đăng ký mà vẫn `arrive` có thể làm hỏng kế toán arrival. Hãy thiết kế rõ **bên nào register, mỗi bên arrive mấy lần, bên nào deregister**.
+Creating `new Phaser(4)` when only three parties ever arrive prevents the phase from advancing. Conversely, an unregistered party calling `arrive` corrupts arrival accounting. Design explicitly **who registers, how many times each party arrives, and who deregisters**.
 
-Đối với số worker thay đổi, dùng `register()`/`arriveAndDeregister()` nhưng phải kiểm soát race khi đăng ký trong lúc phase chuyển. Không hủy đăng ký bừa bãi trước khi đã hoàn tất công việc được giao.
+For dynamic worker counts, use `register()`/`arriveAndDeregister()`, guarding against races during phase transitions. Never deregister prematurely before assigned work is complete.
 
-### 6.4. Timeout mà không giải phóng những bên khác
+### 6.4. Timing out without releasing other parties
 
-`awaitAdvanceInterruptibly(..., timeout, ...)` ném `TimeoutException` nhưng **không hủy phaser**. Một bên bị timeout mà bỏ đi, các bên còn lại có thể tiếp tục chờ barrier không còn đủ parties. Khi quyết định hủy toàn bộ pipeline, gọi `forceTermination()` và phát tín hiệu hủy đến workers, như ví dụ.
+`awaitAdvanceInterruptibly(..., timeout, ...)` throws `TimeoutException` **without terminating the phaser**. If one party times out and exits, remaining parties stay stuck at a barrier lacking enough parties. When aborting the pipeline, invoke `forceTermination()` and signal cancellation to workers, as in the example.
 
-`forceTermination` làm phaser chuyển sang trạng thái kết thúc, **không tự ngắt** một thread đang `TransferQueue.transfer` hoặc `BlockingQueue.take`. Vì vậy cần interrupt, timeout hoặc giao thức shutdown riêng cho các wait trên queue.
+`forceTermination` moves the phaser to terminated state, yet **does not interrupt** a thread blocked in `TransferQueue.transfer` or `BlockingQueue.take`. Pair it with interrupts, timeouts, or explicit shutdown protocols for queue waits.
 
-### 6.5. Dựa vào `queue.size()` hoặc `hasWaitingConsumer()` để ra quyết định
+### 6.5. Making decisions from `queue.size()` or `hasWaitingConsumer()`
 
-`queue.size()` trong môi trường concurrency là snapshot có thể lỗi thời ngay sau khi đọc; với `LinkedTransferQueue`, việc đếm phần tử cũng không phải công cụ điều khiển rẻ tiền. `hasWaitingConsumer()` chỉ báo tình trạng tức thời. Đừng dùng chúng làm điều kiện để suy ra "tất cả task đã xong" hoặc "transfer chắc chắn không chặn".
+In concurrent code, `queue.size()` is a snapshot stale the moment it is read; for `LinkedTransferQueue`, counting elements is not a cheap control primitive either. `hasWaitingConsumer()` only reports instantaneous status. Never rely on either to infer "all tasks are done" or "transfer definitely won't block".
 
-Cần đồng bộ hóa có ngữ nghĩa: kết quả `tryTransfer`, trạng thái `Future`, barrier `Phaser` và một hợp đồng rõ ràng về số lượng công việc.
+Rely on semantic synchronization: `tryTransfer` return value, `Future` state, `Phaser` barriers, and explicit task-count contracts.
 
-### 6.6. Không quan sát ngoại lệ worker
+### 6.6. Ignoring worker exceptions
 
-Nếu nộp việc qua `ExecutorService.submit(...)` rồi bỏ qua `Future`, ngoại lệ worker có thể bị giữ trong `Future` và không hiển thị theo kỳ vọng của main. Trong ví dụ, `future.get(...)` giúp đẩy lỗi lên coordinator; ở hệ thống lớn hơn, cần cơ chế **propagate failure, cancel và theo dõi worker** kịp thời.
+Submitting tasks via `ExecutorService.submit(...)` and discarding the `Future` leaves worker exceptions trapped inside the `Future`, unseen by main. In the example, `future.get(...)` propagates failures to the coordinator; larger systems need prompt **failure propagation, cancellation, and worker monitoring**.
 
-### 6.7. Chặn thread pool quá nhỏ
+### 6.7. Blocking an undersized thread pool
 
-Nếu mỗi worker là một task chặn trên `Phaser`, pool phải có đủ threads để **mọi registered party đang chờ** có cơ hội được chạy. Pool một thread nhưng nộp hai worker cùng chờ barrier với main là một cách gây kẹt: worker đầu chờ ở barrier và chiếm thread, worker thứ hai chưa được chạy.
+If each worker blocks on a `Phaser`, the pool must have enough threads for **every waiting registered party** to run. A single-threaded pool given two workers sharing a barrier with main deadlocks: the first worker blocks at the barrier holding the thread, while the second never gets scheduled.
 
-Sử dụng fixed-size pool có kích thước phù hợp với mô hình blocking. Không mặc định rằng tác vụ bị block trong thread pool sẽ được JVM tự tăng số thread.
+Size fixed pools to match blocking models. Never assume a thread pool automatically spawns extra threads whenever tasks block.
 
-## 7. Chiến lược thất bại, hủy và shutdown trong hệ thống thật
+## 7. Failure, Cancellation, and Shutdown Strategies in Real Systems
 
-Để dùng hai công cụ trong production, ngoài cơ chế đúng khi chạy thành công, cần có chính sách khi lỗi:
+Beyond the happy path, production usage requires explicit failure policies:
 
-| Vấn đề | Hướng xử lý |
+| Issue | Handling strategy |
 | --- | --- |
-| Producer bị interrupt giữa `transfer` | Tôn trọng `InterruptedException`; quyết định hủy stage/pipeline. Phần tử bị ngắt khi chờ transfer **không còn nằm pending** theo hợp đồng TransferQueue. |
-| Timed `tryTransfer` hết hạn | Xử lý `false` như **chưa handoff**, dừng hoặc retry có chính sách rõ; không tự coi task đã được xử lý. |
-| Consumer bị lỗi sau khi nhận task | Handoff đã thành công nhưng xử lý thất bại; cần báo lỗi cho coordinator, cancellation hoặc retry có kiểm soát. |
-| Worker không đến barrier đúng thời gian | Dùng timed wait, `forceTermination()` để giải phóng barrier, rồi interrupt/cancel các thao tác queue đang chờ. |
-| Đăng ký/phân chia parties thay đổi | Chỉ `register()/arriveAndDeregister()` theo giao thức rõ; đếm số task và worker thật. |
-| Muốn kết thúc worker sau cùng | Dùng stage end condition, future completion hoặc poison pill **có giao thức rõ ràng**; không đặt poison pill khi vẫn còn task có thể bị bỏ qua. |
-| Muốn giảm bộ nhớ tồn đọng | Giới hạn số tác vụ đang gửi, áp quota/in-flight hoặc dùng queue có capacity nếu cần; `LinkedTransferQueue.put` không tự cung cấp bounded queue. |
-| Muốn lưu việc bền vững/khôi phục khi crash | `TransferQueue` chỉ là cấu trúc trong bộ nhớ JVM; cần job store/message broker riêng nếu yêu cầu persistence. |
+| Producer interrupted during `transfer` | Respect `InterruptedException`; abort stage/pipeline. An item interrupted while waiting to transfer **is not left pending** per `TransferQueue` contract. |
+| Timed `tryTransfer` expires | Treat `false` as **not handed off**; stop or retry under explicit policy; never assume processing started. |
+| Consumer fails after receiving task | Handoff succeeded but processing failed; notify coordinator, cancel, or perform controlled retry. |
+| Worker misses barrier deadline | Use timed waits, `forceTermination()` to release barriers, then interrupt/cancel pending queue operations. |
+| Dynamic party registration/partitioning | Call `register()/arriveAndDeregister()` strictly per protocol; track real task and worker counts. |
+| Shutting down workers cleanly | Use stage end conditions, future completion, or **well-defined poison pills**; never drop poison pills while valid tasks could be bypassed. |
+| Controlling memory backlog | Bound submitted work, apply in-flight quotas, or choose bounded queues if needed; `LinkedTransferQueue.put` is unbounded. |
+| Persisting work / crash recovery | `TransferQueue` lives only in JVM memory; use a durable job store or message broker when persistence is required. |
 
-### 7.1. Mẫu cleanup cho ExecutorService
+### 7.1. ExecutorService cleanup pattern
 
-Nếu cần shutdown có xác nhận, chương trình có thể thêm logic sau vào vùng cleanup thực tế:
+For confirmed shutdown, add the following to real cleanup blocks:
 
 ```java
-executor.shutdownNow(); // Yêu cầu ngắt các worker chưa kết thúc.
+executor.shutdownNow(); // Request interruption of unfinished workers.
 try {
     if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-        System.err.println("Worker vẫn chưa kết thúc");
+        System.err.println("Workers still have not terminated");
     }
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
 }
 ```
 
-Đây là **đoạn minh họa** ở nơi có biến `executor`, không phải chương trình độc lập. `awaitTermination` chỉ chờ tài nguyên executor đóng; nó không sửa được lỗi nhiệm vụ không hỗ trợ interrupt. Khi cần phát hiện và xử lý một task treo thực sự, phải thiết kế task hợp tác với hủy.
+This is an **illustrative snippet** where `executor` exists, not a standalone program. `awaitTermination` only waits for executor shutdown; it cannot rescue tasks ignoring interrupts. To catch genuinely hung tasks, design tasks to cooperate with cancellation.
 
-### 7.2. Phaser có thể hủy đăng ký linh hoạt
+### 7.2. Flexible deregistration with Phaser
 
-Ví dụ nhiều task kết thúc và không cần tham gia phase tiếp theo có thể gọi `phaser.arriveAndDeregister()`, cho phép giảm số registered parties. Nhưng việc đó chỉ đúng nếu tất cả bên còn lại đồng ý và không giả định party đó còn tham gia phase sau.
+When some tasks finish and need not participate in subsequent phases, they can call `phaser.arriveAndDeregister()`, reducing registered parties. This is only valid when remaining parties agree and do not assume those parties stay in later phases.
 
-Trong bài thực hành, số party **cố định** và hết đúng hai stage, vì vậy việc hủy toàn phaser sau khi mọi `Future` hoàn tất là đơn giản hơn. Không cần tạo nhiều phaser hoặc tăng party count không cần thiết.
+In this practice, party count is **fixed** across exactly two stages, so terminating the phaser after all `Future` calls complete is simpler. Avoid unnecessary phasers or inflated party counts.
 
-## 8. Kiểm thử để tin rằng pipeline thật sự đúng
+## 8. Testing to Trust Pipeline Correctness
 
-Một số kiểm thử hữu ích hơn việc chỉ xem log ngẫu nhiên:
+More informative checks than casual log inspection:
 
-1. **Đúng ngữ nghĩa:** chạy nhiều lần, kết quả cuối vẫn là `[1, 4, 9, 16]` và `[11, 14, 19, 26]`; không phụ thuộc worker nào nhận task trước.
-2. **Không tiến stage sớm:** cố ý làm một worker xử lý stage 1 chậm hơn. Xác nhận stage 2 chỉ bắt đầu sau khi worker chậm hoàn tất; không thêm `Thread.sleep` vào chương trình chính để ép thứ tự sự kiện.
-3. **Handoff khác hoàn thành:** đặt breakpoint sau `queue.poll` trước khi ghi `results`; quan sát producer đã có thể nhận `true` từ `tryTransfer` nhưng coordinator vẫn bị giữ ở barrier FINISH.
-4. **Timeout/cancellation:** mô phỏng một worker kết thúc bất thường và xác nhận coordinator báo lỗi/timeout thay vì chờ mãi; tránh chạy những bài test cố ý chặn vô hạn.
-5. **Interrupt:** dừng quá trình trong khi một worker chờ queue hoặc phaser, xác nhận worker đáp ứng ngắt và cleanup không báo thành công giả.
-6. **Nhiều vòng:** mở rộng thành ba stage, mỗi stage có cùng số task và barrier; xem phase number tăng qua mỗi cặp START/FINISH.
-7. **Nhiều worker:** thay đổi số worker và số task/worker nhất quán. Không tự ý đặt `ITEMS_PER_STAGE` khác tổng số task worker sẽ tiêu thụ, nếu không sẽ gây chờ thừa hoặc mất việc.
+1. **Semantic correctness:** run repeatedly; outputs remain `[1, 4, 9, 16]` and `[11, 14, 19, 26]` regardless of which worker grabs tasks first.
+2. **No premature stage advance:** deliberately slow down one worker in Stage 1. Verify Stage 2 starts only after the slow worker finishes; never inject `Thread.sleep` into the main program to force event ordering.
+3. **Handoff vs. completion:** set a breakpoint after `queue.poll` before writing `results`; observe the producer can already receive `true` from `tryTransfer` while the coordinator remains held at the FINISH barrier.
+4. **Timeout/cancellation:** simulate an abnormal worker exit and verify the coordinator errors/times out instead of hanging; avoid tests that deliberately block forever.
+5. **Interruption:** interrupt execution while a worker waits on the queue or phaser; confirm the worker honors interruption and cleanup never reports false success.
+6. **More stages:** extend to three stages with matching task counts and barriers; observe phase numbers advancing across each START/FINISH pair.
+7. **Varying worker counts:** scale workers and tasks/worker consistently. Never mismatch `ITEMS_PER_STAGE` against total tasks workers consume, or workers will wait endlessly or miss tasks.
 
-**Lưu ý về kiểm thử thời gian:** một test concurrency đúng phải dựa vào sự kiện/barrier/latch, không chỉ dựa vào `sleep(100)` để “hy vọng” thread chạy trước. Trên CI, scheduler có thể thay đổi thứ tự và tốc độ một cách đáng kể.
+**Timing test note:** reliable concurrency tests rely on barriers/latches/events, not `sleep(100)` "hoping" a thread runs first. Under CI load, schedulers vary order and timing dramatically.
 
-## 9. Khi nào nên dùng từng API?
+## 9. When to Choose Each API?
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 | --- | --- |
-| Nhiều luồng phải đồng bộ ở **nhiều giai đoạn** liên tiếp, có thể thay đổi số parties | `Phaser`. |
-| Producer cần biết consumer **đã nhận** một công việc trước khi tiếp tục | `TransferQueue.transfer` / `tryTransfer(timeout)`. |
-| Producer chỉ muốn gửi công việc để consumer xử lý sau, không quan tâm thời điểm nhận | `BlockingQueue.put` hoặc cơ chế queue phù hợp. |
-| Chỉ cần rendezvous giữa hai bên, không lưu backlog | `SynchronousQueue` có semantics zero-capacity; kiểm tra nhu cầu trước khi chọn. |
-| Cần kết quả/tín hiệu **xử lý xong từng task** | `Future`, `CompletableFuture`, acknowledgement riêng hoặc kết hợp với barrier. |
-| Chỉ có một điểm hẹn lặp với số parties cố định | Có thể dùng `CyclicBarrier`; `Phaser` thích hợp hơn khi cần quản lý phase/parties linh hoạt. |
+| Multiple threads synchronizing across **multiple sequential phases**, possibly changing party counts | `Phaser`. |
+| Producer needs confirmation a consumer **received** an item before continuing | `TransferQueue.transfer` / `tryTransfer(timeout)`. |
+| Producer only enqueues tasks for later processing regardless of receipt timing | `BlockingQueue.put` or appropriate queue. |
+| Pure rendezvous between two sides with zero backlog | `SynchronousQueue` has zero-capacity semantics; evaluate requirements first. |
+| Per-task **completion** signal/result | `Future`, `CompletableFuture`, dedicated acknowledgements, or barrier combinations. |
+| Single repeating rendezvous with fixed party count | `CyclicBarrier` works; `Phaser` fits better when flexible phases/parties are needed. |
 
-Không cần đưa cả `Phaser` và `TransferQueue` vào mọi chương trình đa luồng. Chúng phối hợp tốt khi **hai câu hỏi độc lập cùng tồn tại**: "task đã đến tay worker chưa?" và "tất cả worker đã xong một giai đoạn chưa?".
+There is no need to force both `Phaser` and `TransferQueue` into every multithreaded program. They pair well when **two separate questions exist**: "has a worker received this task?" and "have all workers finished this stage?".
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| `transfer` xong thì coi task hoàn thành | Dùng kết quả chưa tính xong. | Đợi barrier FINISH hoặc acknowledgement của xử lý. |
-| Gọi `transfer` trước khi mở barrier START | Producer và worker chờ chéo nhau. | START xong mới handoff. |
-| `new Phaser(4)` nhưng chỉ 3 bên arrive | Phase không tiến lên. | Đếm chính xác parties. |
-| Dùng `awaitAdvance` rồi hy vọng interruption dừng wait | Chờ không interruptible theo cách mong đợi. | `awaitAdvanceInterruptibly` với timeout nếu cần. |
-| Có timeout nhưng không có protocol hủy | Một số worker vẫn chờ queue/barrier. | `forceTermination` + interrupt + cleanup. |
-| Dùng `hasWaitingConsumer()` như kiểm tra chắc chắn | Giá trị là snapshot, có race. | Dùng `tryTransfer`/`transfer` trực tiếp. |
-| Dùng `put` vào `LinkedTransferQueue` không giới hạn | Có thể tích tụ công việc trong bộ nhớ. | Thiết kế backpressure/giới hạn in-flight. |
-| Bỏ qua `Future.get` | Lỗi worker bị ẩn khỏi coordinator. | Đợi và truyền lỗi lên caller. |
-| Worker cùng ghi vào một biến kết quả chung không đồng bộ | Race, mất cập nhật. | Chia index, dùng queue/atomic/lock theo hợp đồng. |
-| Pool ít thread hơn số worker đang đợi phaser | Một số parties không được scheduler chạy. | Đủ executor threads hoặc thiết kế khác. |
+| Treating `transfer` completion as task completion | Consumes unfinished results. | Wait for FINISH barrier or processing acknowledgement. |
+| Calling `transfer` before opening START barrier | Producer and workers deadlock waiting on each other. | Pass START first, then hand off tasks. |
+| `new Phaser(4)` when only 3 parties arrive | Phase never advances. | Count parties accurately. |
+| Using `awaitAdvance` expecting interrupts to abort wait | Does not behave interruptibly as expected. | Use `awaitAdvanceInterruptibly` with timeout where needed. |
+| Using timeouts with no cancellation protocol | Other workers remain blocked on queue/barrier. | `forceTermination` + interrupt + cleanup. |
+| Using `hasWaitingConsumer()` as a guarantee | Snapshot value subject to races. | Call `tryTransfer`/`transfer` directly. |
+| Calling `put` into unbounded `LinkedTransferQueue` | Unbounded memory growth under backlog. | Design backpressure / in-flight caps. |
+| Ignoring `Future.get` | Worker failures remain hidden from coordinator. | Await and propagate errors to caller. |
+| Workers writing shared result variables unsynchronized | Races and lost updates. | Partition indices, or use queues/atomics/locks per contract. |
+| Pool smaller than waiting phaser parties | Waiting parties never get scheduled. | Size executor threads properly or redesign. |
 
-## 11. Bài tập tự luyện
+## 11. Self-Practice Exercises
 
-1. Chuyển đầu vào stage 1 từ `1,2,3,4` thành `2,3,4,5` và tính chính xác stdout mới trước khi chạy.
-2. Thêm stage thứ ba tính `value * 2`, cập nhật `STAGES` và logic biến đổi. Kiểm tra stage 3 không dùng kết quả chưa hoàn tất của stage 2.
-3. Thay `tryTransfer(task, timeout)` bằng `transfer(task)` trong bản thử nghiệm, rồi giải thích vì sao cần interruption/cancellation để tránh kẹt vô hạn khi không có worker nhận.
-4. Cố ý giảm số worker xuống 1 nhưng vẫn giữ `WORKERS=2` và phaser 3 parties để tái hiện failure có timeout; giải thích thiếu party gây ra hiện tượng gì.
-5. Dùng `tryTransfer(task)` không timeout và dự đoán khi nào nó trả `false`. Vì sao không thể dùng lời gọi đó để chắc chắn handoff trong môi trường consumer chưa chờ?
-6. Cho một worker ném ngoại lệ sau khi nhận task ở stage 1. Phân tích vì sao `tryTransfer` có thể đã thành công dù toàn pipeline phải thất bại.
-7. Thiết kế một quy trình có số lượng task stage không chia hết cho worker. Bạn sẽ thay đổi phân phối/điều kiện kết thúc thế nào để không ai chờ task vô hạn?
-8. Viết test chứng minh coordinator chỉ đọc kết quả stage 1 sau barrier FINISH, không cần `Thread.sleep` để đồng bộ.
+1. Change Stage 1 inputs from `1,2,3,4` to `2,3,4,5` and compute the exact new stdout before running.
+2. Add a third stage computing `value * 2`, updating `STAGES` and transform logic. Verify Stage 3 never reads incomplete Stage 2 results.
+3. Replace `tryTransfer(task, timeout)` with `transfer(task)` in a test branch, then explain why interruption/cancellation is essential to avoid infinite hangs when no worker receives.
+4. Deliberately reduce pool size to 1 while keeping `WORKERS=2` and a 3-party phaser to reproduce a timeout failure; explain what a missing party causes.
+5. Try untimed `tryTransfer(task)` and predict when it returns `false`. Why can it not guarantee handoff when consumers are not yet waiting?
+6. Have a worker throw an exception right after receiving a Stage 1 task. Analyze why `tryTransfer` may already have returned `true` even though the pipeline must fail.
+7. Design a pipeline where stage task counts are not evenly divisible by worker count. How would you change distribution or termination so no worker waits forever?
+8. Write a test proving the coordinator reads Stage 1 results only after the FINISH barrier without using `Thread.sleep` for synchronization.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official Reference Documentation
 
-- [Java SE 21 — Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html): parties, phase advance, `arrive`, `awaitAdvanceInterruptibly`, `forceTermination` và memory consistency.
-- [Java SE 21 — TransferQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TransferQueue.html): khác biệt giữa `put`, `transfer`, `tryTransfer` và `take`/`poll`.
-- [Java SE 21 — LinkedTransferQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): hàng đợi handoff không giới hạn dung lượng cố định.
+- [Java SE 21 — Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html): parties, phase advancement, `arrive`, `awaitAdvanceInterruptibly`, `forceTermination`, and memory consistency.
+- [Java SE 21 — TransferQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TransferQueue.html): differences between `put`, `transfer`, `tryTransfer`, and `take`/`poll`.
+- [Java SE 21 — LinkedTransferQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): handoff queue without fixed capacity limits.
 - [Java SE 21 — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `submit`, `Future`, `shutdownNow`, `awaitTermination`.
-- [Java SE 21 — Package java.util.concurrent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): các cơ chế đồng bộ hóa và quy tắc memory consistency.
+- [Java SE 21 — Package java.util.concurrent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): synchronization utilities and memory consistency rules.
 
-**Ghi nhớ:** `Phaser` phối hợp **ranh giới giai đoạn**; `TransferQueue` xác nhận **nhận từng công việc**. Kết hợp cả hai cần chốt đúng số parties, thứ tự barrier/handoff, số task, timeout và giao thức hủy. Đừng nhầm task được nhận với task đã xử lý xong.
+**Key takeaway:** `Phaser` coordinates **stage boundaries**; `TransferQueue` confirms **per-task receipt**. Combining both requires exact party counts, proper barrier/handoff ordering, clear task counts, timeouts, and a cancellation protocol. Never confuse a received task with a completed task.

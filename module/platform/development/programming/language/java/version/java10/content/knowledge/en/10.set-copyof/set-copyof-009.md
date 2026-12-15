@@ -1,58 +1,58 @@
-# Java 10 — Set.copyOf: Giới hạn thao tác thêm, xóa và sửa qua iterator
+# Java 10 — Set.copyOf: Restrictions on Adding, Removing, and Modifying via Iterator
 
-## Mục tiêu
+## Objectives
 
-`Set.copyOf(Collection<? extends E>)` xuất hiện từ **Java 10**. Nó tạo một `Set` **không cho sửa đổi quan hệ thành viên** từ một collection. Bài này tập trung vào cách đọc và duyệt kết quả mà không nhầm `Iterator` với một cơ chế sửa nội dung.
+`Set.copyOf(Collection<? extends E>)` was introduced in **Java 10**. It creates a `Set` whose **membership cannot be modified** from a collection. This lesson focuses on how to read and iterate over the result without mistaking `Iterator` for a mechanism to modify its contents.
 
-Sau bài học, bạn có thể:
-1. Phân biệt những phép đọc như `contains`, `size`, `iterator.hasNext/next` với những thao tác thay đổi tập hợp.
-2. Giải thích vì sao `add`, `remove`, `clear`, `removeIf` và `iterator.remove()` trên `Set.copyOf` đều bị chặn.
-3. Biết rằng `Iterator<E>` thông thường **không có** `add` hoặc `set`; đây là khác biệt với `ListIterator`.
-4. Phân biệt **không thể thay đổi tập phần tử** với **không thể thay đổi object phần tử**.
-5. Thực hiện cập nhật bằng cách tạo một mutable set mới, sau đó dùng `Set.copyOf` để xuất một tập không cho sửa.
-6. Viết test không dựa vào thứ tự duyệt hoặc identity của đối tượng set.
+After this lesson, you will be able to:
+1. Distinguish read operations such as `contains`, `size`, and `iterator.hasNext/next` from operations that mutate the set.
+2. Explain why `add`, `remove`, `clear`, `removeIf`, and `iterator.remove()` are all blocked on `Set.copyOf`.
+3. Know that a standard `Iterator<E>` **does not have** `add` or `set`; this is a difference from `ListIterator`.
+4. Distinguish **unable to change set membership** from **unable to change element objects**.
+5. Perform updates by creating a new mutable set and then using `Set.copyOf` to publish an unmodifiable set.
+6. Write tests without relying on iteration order or the identity of the set object.
 
-Các quy tắc được trình bày đều phù hợp với Java hiện đại. Những ví dụ chạy độc lập hướng tới **Java 17+**, và nội dung cốt lõi của `Set.copyOf` cũng áp dụng cho Java 10. Không cần dùng API đã lỗi thời.
+All rules presented apply to modern Java. Standalone runnable examples target **Java 17+**, and the core behavior of `Set.copyOf` also applies to Java 10. No deprecated APIs are used.
 
-## 1. Hợp đồng chính thức của Set.copyOf
+## 1. Official Contract of Set.copyOf
 
-Chữ ký API (trích phần khai báo để nhận diện, không phải mã phải tự định nghĩa):
+API signature (declaration excerpt for recognition, not code to write yourself):
 
 ```java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ```
 
-Ví dụ trong một phương thức:
+Example inside a method:
 
 ```java
 Set<String> permissions = Set.copyOf(List.of("READ", "WRITE"));
 ```
 
-Cần import `java.util.Set` và `java.util.List`. Set kết quả có hai phần tử `READ`, `WRITE`. Bạn có thể hỏi `permissions.contains("READ")` hoặc duyệt chúng nhưng **không thể thêm/xóa** qua API của set.
+Requires importing `java.util.Set` and `java.util.List`. The resulting Set has two elements `READ`, `WRITE`. You can query `permissions.contains("READ")` or iterate over them, yet **cannot add or remove** elements through the set's API.
 
-Những điểm phải nắm:
+Key points to grasp:
 
-- Set kết quả **unmodifiable**: mọi phương thức mutator trên Set do `Set.copyOf` tạo ra ném `UnsupportedOperationException`.
-- Các thao tác đọc, truy vấn và duyệt vẫn được hỗ trợ.
-- Collection nguồn có thể là `List` hoặc `Set`. `copyOf` chỉ giữ **một phần tử thuộc mỗi nhóm phần tử bằng nhau**, vì kết quả là set.
-- Nếu nguồn có nhiều object bằng nhau theo `equals`, **đại diện nào được giữ không được cam kết**.
-- `null` không được chấp nhận ở cả collection nguồn và phần tử; vi phạm dẫn đến `NullPointerException`.
-- Thay đổi cấu trúc collection nguồn sau khi copy **không ảnh hưởng** đến tập kết quả.
-- Các phần tử không được deep-copy: có thể giữ tham chiếu đến object mutable.
-- Thứ tự duyệt set kết quả **không được xác định**; đừng dựa vào thứ tự chèn từ source.
-- Đầu vào đã là unmodifiable set phù hợp có thể được tái sử dụng; đừng dựa vào `==` hay tên lớp implementation.
+- The resulting Set is **unmodifiable**: any mutator method on a Set created by `Set.copyOf` throws `UnsupportedOperationException`.
+- Reading, querying, and iteration operations remain supported.
+- The source collection can be a `List` or `Set`. `copyOf` retains only **one element per equivalence group**, because the result is a set.
+- If the source has multiple objects equal under `equals`, **which representative is kept is not guaranteed**.
+- `null` is not accepted in either the source collection or elements; violating this results in `NullPointerException`.
+- Structural modifications to the source collection after copying **do not affect** the resulting set.
+- Elements are not deep-copied: references to mutable objects may still be held.
+- The iteration order of the resulting set is **unspecified**; do not rely on insertion order from the source.
+- An input that is already a suitable unmodifiable set may be reused; do not rely on `==` or implementation class names.
 
-**Khác biệt phiên bản:** `Set.of("A", "B")` xuất hiện từ **Java 9**; `Set.copyOf(Collection)` xuất hiện từ **Java 10**. `Set.of("A", "A")` ném `IllegalArgumentException` vì đối số trùng, trong khi `Set.copyOf(List.of("A", "A"))` hợp lệ và có một phần tử `"A"`.
+**Version difference:** `Set.of("A", "B")` appeared in **Java 9**; `Set.copyOf(Collection)` appeared in **Java 10**. `Set.of("A", "A")` throws `IllegalArgumentException` for duplicate arguments, whereas `Set.copyOf(List.of("A", "A"))` is valid and has one `"A"` element.
 
-## 2. Iterator trên Set.copyOf: đọc được, xóa không được
+## 2. Iterator on Set.copyOf: Readable, Not Removable
 
-Lời gọi `set.iterator()` trả một `Iterator<E>`. Interface này cho phép:
-- `hasNext()`: hỏi liệu còn phần tử hay không.
-- `next()`: lấy phần tử tiếp theo. Nếu đã hết, `next()` ném `NoSuchElementException`.
-- `forEachRemaining(Consumer)`: xử lý lần lượt các phần tử còn lại.
-- `remove()`: thao tác **tùy chọn** nhằm xóa phần tử vừa được `next()` trả về từ collection mà iterator duyệt. Với set của `Set.copyOf`, thao tác này **không được hỗ trợ**.
+Calling `set.iterator()` returns an `Iterator<E>`. This interface supports:
+- `hasNext()`: checks whether any elements remain.
+- `next()`: retrieves the next element. If exhausted, `next()` throws `NoSuchElementException`.
+- `forEachRemaining(Consumer)`: processes each remaining element in turn.
+- `remove()`: an **optional** operation to remove the element most recently returned by `next()` from the collection the iterator traverses. On a set from `Set.copyOf`, this operation is **unsupported**.
 
-Ví dụ đọc được:
+Readable example:
 
 ```java
 var roles = Set.copyOf(List.of("ADMIN", "EDITOR"));
@@ -64,86 +64,86 @@ while (iterator.hasNext()) {
 }
 ```
 
-Đây là mảnh code đặt trong method, cần import `Set` và `List`. Kết quả in ra hai vai trò, nhưng **không có stdout theo một thứ tự cố định** vì thứ tự duyệt của set kết quả không được bảo đảm.
+This is a code snippet placed in a method, requiring imports for `Set` and `List`. It prints the two roles, yet **without a fixed stdout order** because the resulting set's iteration order is not guaranteed.
 
-Ví dụ lỗi khi chạy:
+Runtime error example:
 
 ```java
 var roles = Set.copyOf(List.of("ADMIN", "EDITOR"));
 var iterator = roles.iterator();
-iterator.next();   // Đọc một phần tử hợp lệ
+iterator.next();   // Reading an element is valid
 iterator.remove(); // UnsupportedOperationException
 ```
 
-Mảnh này cố ý ném ngoại lệ. Gọi `next()` trước giúp minh họa rằng `remove()` bị chặn **vì collection không cho sửa**, chứ không phải vì chưa có phần tử vừa duyệt.
+This snippet intentionally throws an exception. Calling `next()` first demonstrates that `remove()` is blocked **because the collection is unmodifiable**, not because no element had been visited yet.
 
-Vòng `for-each` cũng duyệt bằng iterator; nó không ban quyền sửa:
+A `for-each` loop also iterates via an iterator; it does not grant modification rights:
 
 ```java
 for (var role : roles) {
-    System.out.println(role); // Hợp lệ: chỉ đọc
+    System.out.println(role); // Valid: read-only
 }
 ```
 
-**Không được phép đổi cách viết vòng lặp để “lách” hạn chế.** Iterator lấy từ `Set.copyOf` luôn phải được xem là iterator chỉ đọc.
+**Do not try to rewrite the loop to "bypass" the restriction.** An iterator obtained from `Set.copyOf` must always be treated as a read-only iterator.
 
-### 2.1. Iterator không có add hoặc set
+### 2.1. Iterator Does Not Have add or set
 
-Hai lời gọi sau là **lỗi biên dịch** (đã được comment):
+The following two calls are **compile-time errors** (commented out):
 
 ```java
 var iterator = roles.iterator();
-// iterator.add("VIEWER"); // Sai: Iterator không có add(E)
-// iterator.set("OWNER");  // Sai: Iterator không có set(E)
+// iterator.add("VIEWER"); // Invalid: Iterator has no add(E)
+// iterator.set("OWNER");  // Invalid: Iterator has no set(E)
 ```
 
-`ListIterator<E>` dành cho danh sách có thêm `add` và `set` theo hợp đồng riêng; `Set` không có vị trí index để thay phần tử theo cách đó và không trả `ListIterator`. Vì vậy, câu “sửa Set qua iterator” không thể được hiểu là gọi `set(...)`.
+`ListIterator<E>` for lists additionally provides `add` and `set` under its own contract; a `Set` has no positional index for replacing elements that way and does not return a `ListIterator`. Thus, "modifying a Set via iterator" cannot mean calling `set(...)`.
 
-Muốn “thay phần tử A bằng B” trong một `Set` mutable, bạn thường **remove A rồi add B**. Với `Set.copyOf`, cần thực hiện các bước đó trên **set mới có thể sửa** và xuất một snapshot mới.
+To "replace element A with B" in a mutable `Set`, you typically **remove A and then add B**. With `Set.copyOf`, perform those steps on a **new mutable set** and publish a new snapshot.
 
-## 3. Các phương thức mutator bị chặn
+## 3. Blocked Mutator Methods
 
-| Thao tác | Ý định | Hành vi của Set.copyOf |
+| Operation | Intent | Behavior on Set.copyOf |
 |---|---|---|
-| `add(value)` | Thêm phần tử | `UnsupportedOperationException` |
-| `addAll(collection)` | Thêm nhiều phần tử | `UnsupportedOperationException` |
-| `remove(value)` | Xóa phần tử | `UnsupportedOperationException` |
-| `removeAll(collection)` | Xóa một nhóm | `UnsupportedOperationException` |
-| `retainAll(collection)` | Chỉ giữ nhóm phù hợp | `UnsupportedOperationException` |
-| `clear()` | Xóa hết | `UnsupportedOperationException` |
-| `removeIf(predicate)` | Xóa phần tử thỏa điều kiện | `UnsupportedOperationException` |
-| `iterator.remove()` | Xóa phần tử vừa duyệt | `UnsupportedOperationException` |
+| `add(value)` | Add element | `UnsupportedOperationException` |
+| `addAll(collection)` | Add multiple elements | `UnsupportedOperationException` |
+| `remove(value)` | Remove element | `UnsupportedOperationException` |
+| `removeAll(collection)` | Remove a group | `UnsupportedOperationException` |
+| `retainAll(collection)` | Keep only matching group | `UnsupportedOperationException` |
+| `clear()` | Remove all | `UnsupportedOperationException` |
+| `removeIf(predicate)` | Remove elements matching condition | `UnsupportedOperationException` |
+| `iterator.remove()` | Remove last iterated element | `UnsupportedOperationException` |
 
-Javadoc **Unmodifiable Sets** của `Set.of/Set.copyOf` xác định các mutator luôn bị từ chối. Đừng dựa vào trường hợp gọi mutator nhưng “không thực sự thay đổi gì”, chẳng hạn `remove("not-present")`, để đoán rằng set được phép sửa.
+The **Unmodifiable Sets** Javadoc for `Set.of`/`Set.copyOf` states that mutators are always rejected. Do not rely on calling a mutator that "would not actually change anything", such as `remove("not-present")`, to assume the set permits mutation.
 
-Cần phân biệt ngoại lệ:
-- `UnsupportedOperationException`: một thao tác bị implementation chặn do hợp đồng không cho sửa.
-- `NoSuchElementException`: iterator đã hết phần tử nhưng bạn vẫn gọi `next()`.
-- `ConcurrentModificationException`: có thể xuất hiện trong các collection mutable khác khi bị sửa trong lúc duyệt, **không phải** điều kiện để `Set.copyOf` chặn sửa.
+Distinguish these exceptions:
+- `UnsupportedOperationException`: an operation blocked by the implementation due to the unmodifiable contract.
+- `NoSuchElementException`: the iterator has no more elements yet you still call `next()`.
+- `ConcurrentModificationException`: can occur on other mutable collections when modified during iteration; it is **not** the mechanism `Set.copyOf` uses to block mutation.
 
-### 3.1. removeIf không phải lọc trả set mới
+### 3.1. removeIf Does Not Filter and Return a New Set
 
-`removeIf` trông giống `filter` vì nhận predicate, nhưng bản chất **sửa trực tiếp collection**:
+`removeIf` looks like `filter` because it accepts a predicate, yet it **mutates the collection directly**:
 
 ```java
 roles.removeIf(role -> role.startsWith("A"));
 ```
 
-Trên tập tạo bởi `Set.copyOf`, lời gọi bị chặn. Nếu muốn loại phần tử khỏi **kết quả mới**, bạn có thể lọc bằng stream rồi gom sang tập mới, hoặc tạo `HashSet` mới và gọi `removeIf` trên tập đó.
+On a set created by `Set.copyOf`, this call is blocked. To exclude elements into a **new result**, filter using a stream and collect into a new set, or create a new `HashSet` and call `removeIf` on it.
 
-### 3.2. forEach không tạo ra quyền sửa
+### 3.2. forEach Does Not Grant Modification Rights
 
-Đoạn này vẫn sai về mặt hợp đồng:
+This snippet still violates the contract:
 
 ```java
 roles.forEach(role -> roles.remove(role));
 ```
 
-`forEach` chỉ duyệt. Gọi `roles.remove(...)` trong callback vẫn cố sửa set không cho sửa, nên bị từ chối. Ngoài ra, việc sửa cùng một collection đang duyệt còn thường là một nguồn lỗi với các implementation mutable. Hãy xây kết quả riêng nếu cần.
+`forEach` only iterates. Calling `roles.remove(...)` inside the callback still attempts to modify an unmodifiable set, so it is rejected. Moreover, modifying the same collection being iterated is also a frequent source of bugs on mutable implementations. Build a separate result if needed.
 
-## 4. Ví dụ hoàn chỉnh Java 17+: thử từng thao tác
+## 4. Complete Java 17+ Example: Testing Each Operation
 
-Lưu file **`SetCopyMutationDemo.java`**:
+Save the file **`SetCopyMutationDemo.java`**:
 
 ```java
 import java.util.LinkedHashSet;
@@ -188,14 +188,14 @@ public class SetCopyMutationDemo {
 }
 ```
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or later:
 
 ```bash
 javac --release 17 SetCopyMutationDemo.java
 java SetCopyMutationDemo
 ```
 
-**Stdout chính xác, độc lập thứ tự duyệt:**
+**Exact stdout, independent of iteration order:**
 
 ```text
 readItemPresent=true
@@ -209,31 +209,31 @@ snapshotStable=true
 sourceChanged=true
 ```
 
-Giải thích chi tiết:
+Detailed explanation:
 
-1. `source` là mutable `LinkedHashSet`. `frozen` được tạo qua `Set.copyOf(source)` nên không cho sửa.
-2. `iterator.next()` được phép; chương trình dùng `frozen.contains(first)` thay vì đoán `red` hay `blue` đứng đầu.
-3. Phương thức `label` nhận `Runnable` và chuyển ngoại lệ thành nhãn `blocked` để minh họa. Mọi mutator được thử đều bị chặn.
-4. Phép `Set.equals` kiểm tra thành viên mà không phụ thuộc thứ tự, nên kết quả có thể dự đoán.
-5. Khi xóa `red` và thêm `green` vào `source`, tập nguồn khác trước nhưng `frozen` vẫn chứa `red`, `blue`.
+1. `source` is a mutable `LinkedHashSet`. `frozen` is created via `Set.copyOf(source)` and is therefore unmodifiable.
+2. `iterator.next()` is allowed; the program checks `frozen.contains(first)` instead of guessing whether `red` or `blue` comes first.
+3. `label` takes a `Runnable` and turns the exception into the label `blocked` for demonstration. Every tested mutator is blocked.
+4. `Set.equals` checks membership without depending on order, making the output predictable.
+5. When `red` is removed and `green` is added to `source`, the source set changes while `frozen` still holds `red` and `blue`.
 
-Trong code nghiệp vụ, đừng dùng helper kiểu `label` để nuốt ngoại lệ rồi coi như đã cập nhật thành công. Nếu tập không cho sửa, hành động đúng là xây một tập khác.
+In business code, do not use a helper like `label` to swallow exceptions and pretend an update succeeded. If a set is unmodifiable, the right action is to build a different set.
 
-## 5. “Sửa qua iterator” có hai nghĩa khác nhau
+## 5. "Modifying via Iterator" Has Two Different Meanings
 
-### 5.1. Sửa tư cách thành viên của Set
+### 5.1. Modifying Set Membership
 
-Thay đổi danh sách đối tượng thuộc set gồm:
-- Thêm một object mới: `add`;
-- Xóa object có sẵn: `remove`, `iterator.remove`;
-- Thay đối tượng A bằng B: về mặt logic là xóa A rồi thêm B;
-- Loại các phần tử theo điều kiện: `removeIf`, `removeAll` hoặc `retainAll`.
+Changing which objects belong to the set includes:
+- Adding a new object: `add`;
+- Removing an existing object: `remove`, `iterator.remove`;
+- Replacing object A with B: logically removing A and then adding B;
+- Dropping elements by condition: `removeIf`, `removeAll`, or `retainAll`.
 
-Những thao tác này đều là **mutator của set** và bị chặn trên kết quả `Set.copyOf`.
+These operations are all **set mutators** and are blocked on a `Set.copyOf` result.
 
-### 5.2. Sửa trạng thái của object đang nằm trong Set
+### 5.2. Modifying the State of an Object Already Inside the Set
 
-`Set.copyOf` **không deep-copy** các phần tử. Nếu một object bên trong có setter, việc gọi setter của object ấy qua tham chiếu lấy từ iterator có thể thành công:
+`Set.copyOf` **does not deep-copy** elements. If an object inside has a setter, calling that setter via a reference obtained from the iterator can succeed:
 
 ```java
 var ticket = new Ticket(101, "draft");
@@ -242,13 +242,13 @@ var items = Set.copyOf(Set.of(ticket));
 items.iterator().next().setStatus("approved");
 ```
 
-Đây là mảnh code giả định class `Ticket` có constructor và method `setStatus` phù hợp. Lệnh gọi `setStatus` đang thay đổi **object phần tử**, không gọi mutator của `Set`. Điều này không có nghĩa `Iterator` của tập cho phép `remove`.
+This snippet assumes a `Ticket` class with an appropriate constructor and `setStatus` method. Calling `setStatus` mutates the **element object**, rather than calling a `Set` mutator. That does not mean the set's `Iterator` permits `remove`.
 
-**Cần đặc biệt cẩn thận với `equals/hashCode`.** Nếu các field bị sửa có ảnh hưởng đến `equals()` hoặc `hashCode()`, một set dựa trên hash có thể rơi vào trạng thái tìm kiếm membership không đúng kỳ vọng. Khi lưu object trong set, ưu tiên khóa định danh ổn định; khi cần bất biến sâu, dùng các value object bất biến hoặc sao chép phần tử theo đúng mô hình dữ liệu.
+**Be especially careful with `equals`/`hashCode`.** If mutated fields affect `equals()` or `hashCode()`, a hash-based set can enter an inconsistent state where membership lookups behave unexpectedly. When storing objects in a set, prefer stable identity keys; when deep immutability is required, use immutable value objects or copy elements according to your data model.
 
-## 6. Ví dụ Java 17+: view, phần tử mutable và cách xây set mới
+## 6. Java 17+ Example: Views, Mutable Elements, and Building a New Set
 
-Lưu thành **`SetCopySemanticsDemo.java`**:
+Save as **`SetCopySemanticsDemo.java`**:
 
 ```java
 import java.util.Collections;
@@ -338,19 +338,19 @@ rebuildOriginal=true
 rebuildUpdated=true
 ```
 
-Những điểm được xác nhận:
+Points confirmed:
 
-- `Set.copyOf(backing)` tạo tập không phản ánh sửa đổi cấu trúc nguồn sau đó; `Collections.unmodifiableSet(backing)` là **view không cho sửa qua view**, nhưng vẫn nhìn thấy thay đổi trực tiếp ở `backing`.
-- `Set.copyOf` từ collection có phần tử trùng vẫn hợp lệ, chỉ giữ một phần tử tương đương theo hợp đồng `Set`.
-- `Ticket` có trường `status` mutable nhưng `id` cố định. `equals/hashCode` chỉ phụ thuộc `id`, nên đổi `status` không làm thay đổi quy tắc định danh phần tử trong set.
-- `sameReference=true` cho thấy `Set.copyOf` không deep-copy object. Đây là phép so sánh **phần tử Ticket riêng** để giải thích shared reference, **không phải** so sánh identity giữa hai object Set.
-- `mutableCopy` là `HashSet` mới và có thể cập nhật. `updated` chứa B, D; `snapshot` ban đầu vẫn chứa A, B.
+- `Set.copyOf(backing)` creates a set that does not reflect subsequent structural modifications to the source; `Collections.unmodifiableSet(backing)` is a **view that blocks modification through the view**, yet still observes direct changes to `backing`.
+- `Set.copyOf` from a collection with duplicate elements remains valid, keeping one equivalent element under the `Set` contract.
+- `Ticket` has a mutable `status` field while `id` is fixed. `equals`/`hashCode` depend solely on `id`, so changing `status` does not alter element identification rules in the set.
+- `sameReference=true` shows `Set.copyOf` does not deep-copy objects. This compares **the individual `Ticket` element** to illustrate shared references, **not** identity between two `Set` objects.
+- `mutableCopy` is a new `HashSet` and can be updated. `updated` contains B, D; the original `snapshot` still contains A, B.
 
-**Khác biệt quan trọng:** unmodifiable view cũng không cho phép `iterator.remove()` qua view. Nó phản ánh thay đổi của backing set do nơi khác thực hiện; vì thế đừng coi `Collections.unmodifiableSet` là snapshot tương đương `Set.copyOf`.
+**Important distinction:** an unmodifiable view also forbids `iterator.remove()` through the view. Yet it reflects changes to the backing set made elsewhere; so do not treat `Collections.unmodifiableSet` as a snapshot equivalent to `Set.copyOf`.
 
-## 7. Quy trình cập nhật một cách an toàn
+## 7. Safe Update Workflow
 
-### 7.1. Sao chép sang tập mutable, sửa, rồi tạo kết quả mới
+### 7.1. Copy to a Mutable Set, Modify, Then Create a New Result
 
 ```java
 Set<String> oldPermissions = Set.copyOf(List.of("READ", "WRITE"));
@@ -362,17 +362,17 @@ working.add("EXPORT");
 Set<String> newPermissions = Set.copyOf(working);
 ```
 
-Đây là mảnh code trong phương thức, cần import `Set`, `List` và `HashSet`.
+This is a code snippet inside a method, requiring imports for `Set`, `List`, and `HashSet`.
 
-Khi kết thúc:
-- `oldPermissions` vẫn chứa READ, WRITE;
-- `newPermissions` chứa READ, EXPORT;
-- `working` là bộ đệm có thể sửa, được giới hạn trong phạm vi tạo kết quả;
-- không cố gắng cast unmodifiable Set sang `HashSet` để sửa implementation nội bộ.
+When finished:
+- `oldPermissions` still contains READ, WRITE;
+- `newPermissions` contains READ, EXPORT;
+- `working` is a mutable buffer confined to building the result;
+- do not attempt to cast an unmodifiable Set to `HashSet` to mutate internal implementations.
 
-Nếu ứng dụng thường xuyên cập nhật một tập rất lớn, sao chép liên tục có thể tốn chi phí. Hãy chọn thiết kế quản lý trạng thái và điểm xuất snapshot thích hợp. Mẫu này rõ ràng cho những lần cập nhật có quy mô phù hợp.
+If an application updates a very large set frequently, copying repeatedly can be costly. Choose an appropriate state-management design and snapshot-publishing point. This pattern is clean for updates at suitable scales.
 
-### 7.2. Đóng gói thành hàm trả tập mới
+### 7.2. Wrap as a Function Returning a New Set
 
 ```java
 static Set<String> without(Set<String> source, String removed) {
@@ -382,11 +382,11 @@ static Set<String> without(Set<String> source, String removed) {
 }
 ```
 
-Đây là method minh họa trong một class, cần import `Set` và `HashSet`. Nó không thay đổi `source` và cung cấp tập không cho sửa cho người gọi.
+This is an illustrative method inside a class, requiring imports for `Set` and `HashSet`. It does not modify `source` and returns an unmodifiable set to the caller.
 
-### 7.3. Lọc bằng Stream
+### 7.3. Filtering with a Stream
 
-`removeIf` sửa collection nhận lệnh; `filter` của stream có thể dùng để tạo collection khác:
+`removeIf` modifies the target collection; a stream's `filter` can be used to create a different collection:
 
 ```java
 Set<String> active = oldPermissions.stream()
@@ -394,27 +394,27 @@ Set<String> active = oldPermissions.stream()
         .collect(Collectors.toUnmodifiableSet());
 ```
 
-Đây là mảnh code cần `java.util.stream.Collectors` và biến `oldPermissions` đã khai báo. `Collectors.toUnmodifiableSet()` có từ **Java 10**. Nó cung cấp set không cho sửa, không cam kết thứ tự duyệt và có thể giữ đại diện bất kỳ nếu kết quả chứa các phần tử trùng theo `equals`.
+This snippet requires `java.util.stream.Collectors` and the declared `oldPermissions` variable. `Collectors.toUnmodifiableSet()` has existed since **Java 10**. It returns an unmodifiable set with no guaranteed iteration order and may keep an arbitrary representative if the stream yields elements equal by `equals`.
 
-Khi mục tiêu là tạo một danh sách có thứ tự và có thể chứa phần tử trùng, `Set` có thể không phải cấu trúc phù hợp. Chọn `List` hoặc một dạng biểu diễn thứ tự cụ thể thay vì cố ép `Set.copyOf` làm công cụ sắp xếp.
+When the goal is an ordered list that may contain duplicates, a `Set` may not be the right structure. Choose a `List` or an explicitly ordered representation rather than forcing `Set.copyOf` to act as a sorting tool.
 
-## 8. Phân biệt read-only, unmodifiable, immutable
+## 8. Distinguishing Read-Only, Unmodifiable, and Immutable
 
-Ba khái niệm liên quan nhưng khác nhau:
+Three related yet distinct concepts:
 
-- **Chỉ đọc qua một tham chiếu (read-only view):** người nhận không sửa được qua tham chiếu view, trong khi backing collection vẫn có thể thay đổi ở nơi khác. Ví dụ `Collections.unmodifiableSet(backing)`.
-- **Unmodifiable set có snapshot cấu trúc:** không sửa được qua kết quả; thay đổi cấu trúc nguồn sau `Set.copyOf` không phản ánh vào kết quả.
-- **Bất biến sâu (deep immutability):** cả tập hợp **và** nội dung object phần tử (và các object lồng nhau có liên quan) không thay đổi. `Set.copyOf` **không tự cung cấp** điều này.
+- **Read-only view via one reference:** recipients cannot modify through the view reference, while the backing collection may still be mutated elsewhere. Example: `Collections.unmodifiableSet(backing)`.
+- **Unmodifiable set with a structural snapshot:** cannot be modified through the result; structural changes to the source after `Set.copyOf` are not reflected in the result.
+- **Deep immutability:** both the collection **and** the contents of element objects (and related nested objects) cannot change. `Set.copyOf` **does not automatically provide** this.
 
-Nếu tập chỉ chứa `String` hoặc những value object có tính bất biến phù hợp, kết quả có thể được dùng như một value set rất ổn định. Nếu chứa entity mutable hoặc cache object, cần cân nhắc mức ổn định mà API thực sự hứa hẹn.
+If the set holds only `String`s or suitably immutable value objects, the result can serve as a very stable value set. If it holds mutable entities or cache objects, evaluate how much stability the API truly promises.
 
-Để bảo vệ invariant, đừng sửa những trường quyết định `equals/hashCode` của phần tử khi phần tử đang nằm trong một set, kể cả set không cho sửa về cấu trúc.
+To protect invariants, do not mutate fields determining `equals`/`hashCode` of an element while it resides in a set, even a structurally unmodifiable set.
 
-## 9. Null, phần tử trùng và thứ tự duyệt
+## 9. Null, Duplicate Elements, and Iteration Order
 
 ### Null
 
-`Set.copyOf(null)` hoặc `Set.copyOf` trên collection chứa `null` ném `NullPointerException`.
+`Set.copyOf(null)` or `Set.copyOf` on a collection containing `null` throws `NullPointerException`.
 
 ```java
 var source = new HashSet<String>();
@@ -422,44 +422,44 @@ source.add(null);
 Set.copyOf(source); // NullPointerException
 ```
 
-Đây là mảnh code minh họa cố ý ném ngoại lệ. Nếu dữ liệu đầu vào có thể null, hãy xử lý theo hợp đồng nghiệp vụ **trước khi copy** thay vì bắt ngoại lệ rồi im lặng bỏ dữ liệu.
+This is an illustrative snippet intentionally throwing an exception. If input data can be `null`, handle it according to the business contract **before copying** rather than catching the exception and silently dropping data.
 
-### Trùng lặp
+### Duplicates
 
-`Set.copyOf` có thể nhận `List.of("A", "A", "B")` và tạo tập gồm A, B. Với hai object khác nhau nhưng bằng nhau theo `equals`, implementation được quyền giữ một trong các object tương đương. Vì vậy, đừng dựa vào thứ tự đầu vào để quyết định “object đại diện” còn lại.
+`Set.copyOf` can take `List.of("A", "A", "B")` and create a set containing A, B. With two distinct objects equal under `equals`, the implementation is permitted to keep any one of the equivalent objects. Therefore, do not rely on input order to decide which "representative object" remains.
 
-### Thứ tự
+### Order
 
-Iteration order của unmodifiable set tạo bởi `Set.copyOf` **không được bảo đảm**, kể cả khi nguồn là `LinkedHashSet`. Không assert `iterator.next()` trả phần tử đầu tiên đã chèn; cũng không so sánh `toString()` với một thứ tự tên cố định.
+The iteration order of an unmodifiable set created by `Set.copyOf` **is not guaranteed**, even when the source is a `LinkedHashSet`. Do not assert `iterator.next()` returns the first inserted element; nor compare `toString()` against a fixed order of names.
 
-Để kiểm thử nội dung, dùng `Set.equals` hoặc kiểm tra `containsAll` kết hợp `size`. Nếu dữ liệu phải hiển thị theo thứ tự, hãy biến đổi sang `List` có sort/encounter order được xác định.
+To test contents, use `Set.equals` or check `containsAll` paired with `size`. If data must be displayed in order, transform to a `List` with deterministic sorting or encounter order.
 
 ### Identity
 
-Kết quả `Set.copyOf` là một giá trị set có thể được implementation tái sử dụng. Tránh kiểm tra object identity giữa các set hoặc đồng bộ trên set này. Cần quan tâm **hợp đồng thành viên và không cho sửa**, không quan tâm lớp implementation.
+The `Set.copyOf` result is a set value that the implementation may reuse. Avoid checking object identity between sets or synchronizing on this set. Focus on the **membership and unmodifiability contract**, not the implementation class.
 
-## 10. Giao diện Iterator không tự cấp quyền sửa trong bất kỳ collection nào
+## 10. The Iterator Interface Does Not Grant Modification Rights in Every Collection
 
-`Iterator.remove()` nói chung là **optional operation**. Vì vậy:
-- Iterator của một mutable `HashSet` có thể cho phép xóa phần tử vừa duyệt theo đúng quy tắc iterator.
-- Iterator của `Set.copyOf` không cho phép.
-- Iterator của `Collections.unmodifiableSet(backing)` cũng không cho phép, dù `backing` có thể được sửa trực tiếp ở nơi khác.
+`Iterator.remove()` in general is an **optional operation**. Thus:
+- A mutable `HashSet`'s iterator may permit removing the last visited element per iterator rules.
+- `Set.copyOf`'s iterator does not permit it.
+- `Collections.unmodifiableSet(backing)`'s iterator does not permit it either, even though `backing` can be modified directly elsewhere.
 
-Không viết code generic giả định mọi `Iterator` đều có `remove()` hoạt động. Nếu method nhận `Collection<E>` tùy ý, phải xét hợp đồng về mutability mà method yêu cầu; nếu muốn sửa, hãy nhận đúng một mutable abstraction/thiết kế rõ quyền sở hữu hoặc tạo bản mutable mới.
+Do not write generic code assuming every `Iterator` has a working `remove()`. If a method accepts an arbitrary `Collection<E>`, consider the mutability contract it requires; if it needs to mutate, take a mutable abstraction with clear ownership or build a new mutable copy.
 
-**Phân biệt với `ListIterator`:** `ListIterator.set` thay thế phần tử ở vị trí trong List và `ListIterator.add` chèn vào List. Đó là các operation thuộc ngữ nghĩa của `List`, không có trong `Set.iterator()`.
+**Distinction from `ListIterator`:** `ListIterator.set` replaces the element at a position in a List and `ListIterator.add` inserts into a List. Those are operations tied to `List` semantics and do not exist on `Set.iterator()`.
 
-## 11. Kiểm thử hợp đồng và exception
+## 11. Testing the Contract and Exceptions
 
-Mục tiêu kiểm thử nên là hành vi:
-1. Đọc được phần tử.
-2. Mutator trên set kết quả bị chặn.
-3. Iterator không thể remove.
-4. Snapshot cấu trúc không thay đổi theo nguồn.
-5. Không dựa thứ tự hoặc identity.
-6. Nếu có object mutable, thiết kế khóa `equals/hashCode` rõ ràng.
+Tests should target behavior:
+1. Elements can be read.
+2. Mutators on the resulting set are blocked.
+3. The iterator cannot remove.
+4. Structural snapshots do not change with the source.
+5. No reliance on order or identity.
+6. If mutable objects exist, `equals`/`hashCode` keys are designed clearly.
 
-Mẫu Java đơn giản, đặt trong một method và import `Set`/`List`:
+Simple Java pattern, placed in a method importing `Set`/`List`:
 
 ```java
 var frozen = Set.copyOf(List.of("A", "B"));
@@ -483,101 +483,101 @@ if (!blocked) {
 }
 ```
 
-Trong JUnit có thể dùng `assertThrows(UnsupportedOperationException.class, it::remove)`, nhưng đó là **mảnh sử dụng framework**, cần test class và dependency JUnit tương ứng. Mục tiêu kiểm chứng vẫn giống nhau.
+In JUnit you can use `assertThrows(UnsupportedOperationException.class, it::remove)`, though that is a **framework snippet** requiring a test class and JUnit dependency. The verification goal remains the same.
 
-**Không nên viết:**
-- Assert thứ tự phần tử của `Set.copyOf` bằng `toString()`.
-- Test `Set.copyOf(source) != source` để chứng minh copy.
-- Cast kết quả sang implementation cụ thể như `HashSet` để “bật” quyền sửa.
-- Lạm dụng `try/catch` để bỏ qua `UnsupportedOperationException` trong business logic.
+**Do not write:**
+- Assertions on `Set.copyOf` element order via `toString()`.
+- `Set.copyOf(source) != source` checks to prove a copy happened.
+- Casts of the result to a concrete implementation like `HashSet` to "enable" mutation.
+- Abusive `try`/`catch` blocks swallowing `UnsupportedOperationException` in business logic.
 
-## 12. Tương tác với đồng thời và các collection nguồn
+## 12. Interaction with Concurrency and Source Collections
 
-`Set.copyOf` không cung cấp một bảo đảm chung rằng nó sẽ đọc được một ảnh chụp **nguyên tử** nếu một thread khác đang sửa collection nguồn cùng lúc. Một số iterator của mutable collection là fail-fast; collection concurrent có thể dùng cơ chế duyệt khác.
+`Set.copyOf` provides no general guarantee of reading an **atomic** snapshot if another thread is concurrently modifying the source collection. Some mutable collection iterators are fail-fast; concurrent collections may use different traversal semantics.
 
-Khi cần snapshot nhất quán trong môi trường đồng thời, hãy bảo đảm nguồn ổn định trong thời gian copy theo cơ chế đồng bộ hoặc một cấu trúc dữ liệu có hợp đồng phù hợp. Sau khi copy, set kết quả không cho thay đổi cấu trúc qua API; nhưng điều đó **không làm mọi object phần tử trở nên thread-safe**.
+When a consistent snapshot is needed in a concurrent environment, keep the source stable during copying via synchronization or a data structure with an appropriate contract. Once copied, the resulting set forbids structural changes via its API; yet that **does not make all element objects thread-safe**.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Confusions
 
-| Nhầm lẫn | Cách hiểu và sửa đúng |
+| Confusion | Accurate Understanding and Fix |
 |---|---|
-| “`Set.copyOf` cho phép xóa qua iterator vì chỉ chặn `remove` trực tiếp.” | `iterator.remove()` cũng ném `UnsupportedOperationException`. |
-| “`removeIf` chỉ lọc nên dùng trên unmodifiable set được.” | Đây là mutator; muốn lọc, tạo kết quả khác. |
-| “`Iterator` có `set` và `add`.” | Không. Hai method này có ở `ListIterator`, không phải `Iterator`. |
-| “Không sửa được set nên các phần tử cũng bất biến.” | Không. `Set.copyOf` không deep-copy phần tử. |
-| “Sửa object phần tử qua iterator tương đương với xóa/thêm trong Set.” | Setter của object và mutator của Set là hai hoạt động khác. |
-| “`Collections.unmodifiableSet` tạo snapshot độc lập.” | Là view; thay đổi backing set có thể được phản ánh. |
-| “`Set.copyOf` tự giữ thứ tự chèn của `LinkedHashSet` nguồn.” | Không có bảo đảm thứ tự duyệt của kết quả. |
-| “Đầu vào có trùng thì `Set.copyOf` ném giống `Set.of`.” | `Set.copyOf` giữ một đại diện tương đương; `Set.of` từ chối phần tử trùng. |
-| “Tạo set không cho sửa có nghĩa giữ nguyên identity object bên ngoài.” | Kết quả có thể tái sử dụng instance; không nên dựa identity của Set. |
-| “Thay đổi thuộc tính có trong `hashCode` là vô hại khi set không cho sửa.” | Có thể phá invariant membership; tránh thay đổi khóa định danh. |
-| “Muốn sửa thì cast sang `HashSet`.” | Tạo `new HashSet<>(existingSet)` rồi sửa bản mới. |
+| "`Set.copyOf` allows removal via iterator because it only blocks direct `remove`." | `iterator.remove()` also throws `UnsupportedOperationException`. |
+| "`removeIf` only filters, so it works on an unmodifiable set." | It is a mutator; to filter, create a new result. |
+| "`Iterator` has `set` and `add`." | No. Those two methods belong to `ListIterator`, not `Iterator`. |
+| "Since the set cannot be modified, elements are immutable too." | No. `Set.copyOf` does not deep-copy elements. |
+| "Modifying an element object via iterator is the same as removing/adding in the Set." | An object's setter and a Set's mutator are two different actions. |
+| "`Collections.unmodifiableSet` creates an independent snapshot." | It is a view; changes to the backing set can be reflected. |
+| "`Set.copyOf` automatically preserves insertion order of a source `LinkedHashSet`." | No iteration order guarantee exists on the result. |
+| "If input has duplicates, `Set.copyOf` throws like `Set.of`." | `Set.copyOf` keeps one equivalent representative; `Set.of` rejects duplicates. |
+| "Creating an unmodifiable set preserves external object identity." | The result may reuse an instance; do not rely on Set identity. |
+| "Changing a property used in `hashCode` is harmless when the set is unmodifiable." | Can break membership invariants; avoid mutating identifying keys. |
+| "To modify, cast to `HashSet`." | Create `new HashSet<>(existingSet)` and modify the new copy. |
 
-## 14. Checklist code review
+## 14. Code Review Checklist
 
-- [ ] Phương thức trả set này có ý định cung cấp **unmodifiable snapshot** không?
-- [ ] Các consumer có đang gọi `add`, `remove`, `clear`, `removeIf` hoặc `iterator.remove` không?
-- [ ] Code có nhầm `Iterator` với `ListIterator` và cần thay phần tử theo vị trí không?
-- [ ] Collection nguồn có thể chứa `null` hay các phần tử trùng theo `equals` không?
-- [ ] Có chỗ nào giả định thứ tự duyệt của `Set.copyOf` không?
-- [ ] Các object phần tử có field mutable tham gia `equals/hashCode` không?
-- [ ] Nếu cần cập nhật, đã xây một mutable copy mới và trả lại snapshot mới chưa?
-- [ ] Có phân biệt `Set.copyOf` với `Collections.unmodifiableSet` khi nguồn còn có thể thay đổi không?
-- [ ] Test có kiểm tra mutator/iterator remove và dùng so sánh theo membership thay vì thứ tự không?
-- [ ] Có suy đoán object identity hoặc phụ thuộc tên implementation của unmodifiable set không?
+- [ ] Does the method returning this set intend to provide an **unmodifiable snapshot**?
+- [ ] Are any consumers calling `add`, `remove`, `clear`, `removeIf`, or `iterator.remove`?
+- [ ] Does the code confuse `Iterator` with `ListIterator` and need positional element replacement?
+- [ ] Can the source collection contain `null` or elements equal under `equals`?
+- [ ] Does any code assume a specific iteration order from `Set.copyOf`?
+- [ ] Do element objects have mutable fields participating in `equals`/`hashCode`?
+- [ ] If updates are needed, does the code build a new mutable copy and return a new snapshot?
+- [ ] Is `Set.copyOf` properly distinguished from `Collections.unmodifiableSet` when the source can still change?
+- [ ] Do tests verify mutators/iterator removal and compare by membership rather than order?
+- [ ] Does anything assume object identity or depend on the implementation class name of an unmodifiable set?
 
-Một thiết kế thông dụng là giữ mutable set trong phần quản lý trạng thái và **xuất `Set.copyOf` ở ranh giới API** khi muốn người nhận không thể làm thay đổi tập thành viên. Nếu caller thực sự cần quyền sửa, hãy thể hiện rõ việc cấp quyền hoặc trả bản mutable độc lập; tránh API mơ hồ rồi bắt lỗi lúc chạy.
+A common pattern is keeping a mutable set in state management and **exposing `Set.copyOf` at API boundaries** when callers must not alter membership. If callers genuinely need mutation rights, express that grant clearly or return an independent mutable copy; avoid ambiguous APIs that fail at runtime.
 
-## 15. Câu hỏi ôn tập
+## 15. Review Questions
 
-**1.** `Set.copyOf(List.of("READ", "WRITE")).add("ADMIN")` có thành công không?
+**1.** Does `Set.copyOf(List.of("READ", "WRITE")).add("ADMIN")` succeed?
 
-**Đáp án:** Không. Kết quả là unmodifiable set; `add` ném `UnsupportedOperationException`.
+**Answer:** No. The result is an unmodifiable set; `add` throws `UnsupportedOperationException`.
 
-**2.** Vì sao `iterator.next()` thành công nhưng `iterator.remove()` thất bại?
+**2.** Why does `iterator.next()` succeed while `iterator.remove()` fails?
 
-**Đáp án:** `next` là phép đọc; `remove` là mutator tùy chọn, không được hỗ trợ bởi iterator của `Set.copyOf`.
+**Answer:** `next` is a read operation; `remove` is an optional mutator, unsupported by `Set.copyOf`'s iterator.
 
-**3.** Có thể dùng `iterator.set("ADMIN")` không?
+**3.** Can `iterator.set("ADMIN")` be used?
 
-**Đáp án:** Không có method đó trên `Iterator`. Muốn thay tư cách thành viên, tạo set mới có thể sửa rồi dùng `remove`/`add`.
+**Answer:** `Iterator` has no such method. To alter membership, create a new mutable set and use `remove`/`add`.
 
-**4.** `removeIf` có tương đương với `stream().filter(...)` không?
+**4.** Is `removeIf` equivalent to `stream().filter(...)`?
 
-**Đáp án:** Không. `removeIf` thay đổi collection nhận lệnh; `filter` tạo một luồng phần tử được chọn để sau đó thu về collection khác.
+**Answer:** No. `removeIf` mutates the target collection; `filter` produces a stream of selected elements to collect into another collection.
 
-**5.** Vì sao `items.iterator().next().setStatus("done")` có thể chạy dù `items` tạo bằng `Set.copyOf`?
+**5.** Why can `items.iterator().next().setStatus("done")` succeed even though `items` was created with `Set.copyOf`?
 
-**Đáp án:** Đang gọi setter trên object phần tử mutable, không phải thay đổi tập thành viên. Nhưng cần bảo đảm không phá invariant `equals/hashCode`.
+**Answer:** It invokes a setter on a mutable element object, not changing set membership. However, ensure you do not break `equals`/`hashCode` invariants.
 
-**6.** Nguồn mutable set được thêm phần tử sau `Set.copyOf`; tập kết quả có theo thay đổi không?
+**6.** An element is added to a mutable source set after `Set.copyOf`; does the resulting set follow the change?
 
-**Đáp án:** Không, về quan hệ thành viên. Nó không phải unmodifiable view của backing collection.
+**Answer:** No, regarding membership. It is not an unmodifiable view of the backing collection.
 
-**7.** `Set.copyOf(List.of("A", "A", "B"))` có ném `IllegalArgumentException` như `Set.of("A", "A")` không?
+**7.** Does `Set.copyOf(List.of("A", "A", "B"))` throw `IllegalArgumentException` like `Set.of("A", "A")`?
 
-**Đáp án:** Không. `copyOf` cho phép collection nguồn có trùng và tạo set chứa hai giá trị A, B.
+**Answer:** No. `copyOf` accepts a source collection with duplicates and produces a set containing the two values A, B.
 
-**8.** Làm sao loại WRITE và thêm EXPORT mà vẫn giữ tập gốc?
+**8.** How do you remove WRITE and add EXPORT while preserving the original set?
 
-**Đáp án:** `var m = new HashSet<>(original); m.remove("WRITE"); m.add("EXPORT"); var updated = Set.copyOf(m);`.
+**Answer:** `var m = new HashSet<>(original); m.remove("WRITE"); m.add("EXPORT"); var updated = Set.copyOf(m);`.
 
-**9.** Có nên assert phần tử đầu tiên của iterator từ `Set.copyOf` là phần tử đầu tiên của `LinkedHashSet` nguồn?
+**9.** Should you assert that the first element of an iterator from `Set.copyOf` is the first element of a source `LinkedHashSet`?
 
-**Đáp án:** Không. Iteration order của set kết quả không được cam kết.
+**Answer:** No. The iteration order of the resulting set is not guaranteed.
 
-**10.** `Set.copyOf` có bảo đảm thay đổi object phần tử đồng thời là thread-safe không?
+**10.** Does `Set.copyOf` guarantee concurrent element object mutations are thread-safe?
 
-**Đáp án:** Không. Nó không deep-copy phần tử và không tự điều phối truy cập đồng thời.
+**Answer:** No. It does not deep-copy elements and does not coordinate concurrent access.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Oracle Java SE 17 — `Set`, mục Unmodifiable Sets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): `Set.copyOf` (Since: 10), chặn mutator, null, trùng, thứ tự và value-based semantics.
+- [Oracle Java SE 17 — `Set`, Unmodifiable Sets section](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): `Set.copyOf` (Since: 10), blocking mutators, `null`, duplicates, order, and value-based semantics.
 - [Oracle Java SE 17 — `Iterator`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Iterator.html): `hasNext`, `next`, `remove`, `forEachRemaining`.
-- [Oracle Java SE 17 — `Collection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html): unmodifiable collection, mutator và unmodifiable view.
-- [Oracle Java SE 17 — `Collections.unmodifiableSet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): view chỉ đọc phản ánh backing set.
-- [Oracle Java SE 17 — `ListIterator`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ListIterator.html): phân biệt các method `add/set` của list iterator.
-- [Oracle Java SE 17 — `Collectors.toUnmodifiableSet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): tạo unmodifiable set từ stream, bổ sung ở Java 10.
-- [OpenJDK — JEP 269](https://openjdk.org/jeps/269): bối cảnh các factory method `Set.of` từ Java 9.
+- [Oracle Java SE 17 — `Collection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html): unmodifiable collections, mutators, and unmodifiable views.
+- [Oracle Java SE 17 — `Collections.unmodifiableSet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): read-only view reflecting the backing set.
+- [Oracle Java SE 17 — `ListIterator`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ListIterator.html): distinguishing `add`/`set` methods of a list iterator.
+- [Oracle Java SE 17 — `Collectors.toUnmodifiableSet`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): creates an unmodifiable set from a stream, added in Java 10.
+- [OpenJDK — JEP 269](https://openjdk.org/jeps/269): background on `Set.of` factory methods from Java 9.
 
-**Ghi nhớ:** `Set.copyOf` cho phép **đọc và duyệt** bằng `Iterator`, nhưng không cho sửa tập bằng `add/remove/clear/removeIf` hay `iterator.remove()`. `Iterator` không có `set/add`. Nếu cần thay đổi thành viên, hãy **tạo mutable set mới rồi xuất Set.copyOf mới**. Nếu phần tử là object mutable, việc sửa object vẫn có thể xảy ra và cần kiểm soát `equals/hashCode`.
+**Takeaway:** `Set.copyOf` allows **reading and iterating** via `Iterator`, while forbidding set modification via `add`/`remove`/`clear`/`removeIf` or `iterator.remove()`. `Iterator` does not have `set`/`add`. To change membership, **create a new mutable set and publish a new `Set.copyOf`**. If elements are mutable objects, object mutation can still happen and requires keeping `equals`/`hashCode` under control.

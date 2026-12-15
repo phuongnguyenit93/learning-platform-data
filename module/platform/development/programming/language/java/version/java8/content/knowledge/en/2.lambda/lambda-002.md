@@ -1,60 +1,60 @@
-# Cú pháp tham số, dấu mũi tên và phần thân của Lambda trong Java
+# Lambda Parameter Syntax, Arrow Token, and Body in Java
 
-Lambda expression là cách viết ngắn gọn một hành vi để triển khai **phương thức trừu tượng duy nhất** của một *functional interface* (giao diện hàm). Cú pháp lambda xuất hiện từ Java 8 và vẫn là kiến thức thiết yếu của Java hiện đại, đặc biệt khi làm việc với Collections, Stream API, callback và các API nhận hành vi làm đối số.
+A lambda expression is a concise way of writing behavior to implement the **single abstract method** of a *functional interface*. Lambda syntax was introduced in Java 8 and remains essential knowledge in modern Java, especially when working with Collections, the Stream API, callbacks, and APIs that accept behavior as arguments.
 
-Bài này giải thích ba thành phần của lambda: **danh sách tham số**, **dấu mũi tên `->`** và **phần thân**. Nắm được ba phần giúp đọc, viết, sửa lỗi biên dịch và lựa chọn cách biểu diễn phù hợp với từng kiểu dữ liệu.
+This lesson explains the three components of a lambda: **the parameter list**, **the arrow token `->`**, and **the body**. Understanding all three helps you read, write, fix compilation errors, and choose the right representation for each data type.
 
-## 1. Cấu trúc cơ bản
+## 1. Basic Structure
 
 ```java
-(thamSo1, thamSo2, ...) -> bieuThuc
+(param1, param2, ...) -> expression
 
-(thamSo1, thamSo2, ...) -> {
-    // Các câu lệnh Java
+(param1, param2, ...) -> {
+    // Java statements
 }
 ```
 
-- **Bên trái `->`**: danh sách tham số đầu vào, phù hợp với số lượng và kiểu tham số của phương thức trừu tượng đích.
-- **`->`**: dấu phân tách danh sách tham số với hành vi thực thi.
-- **Bên phải `->`**: **một biểu thức** (*expression body*) hoặc **một khối câu lệnh** trong `{ }` (*block body*).
-- Lambda cần một **kiểu đích** (*target type*) là functional interface; lambda không tự định nghĩa một phương thức có tên.
+- **Left of `->`**: the input parameter list, matching the parameter count and types of the target abstract method.
+- **`->`**: the separator between the parameter list and the executable behavior.
+- **Right of `->`**: either **an expression** (*expression body*) or **a block of statements** inside `{ }` (*block body*).
+- A lambda requires a **target type** that is a functional interface; a lambda does not define a named method on its own.
 
-Ví dụ, `Function<String,Integer>` có phương thức trừu tượng `Integer apply(String value)`:
+For example, `Function<String,Integer>` has the abstract method `Integer apply(String value)`:
 
 ```java
 Function<String, Integer> length = text -> text.length();
 ```
 
-`text` là tham số; `->` nối với biểu thức `text.length()`; `String.length()` trả về `int` và Java boxing thành `Integer` cho kiểu kết quả. Lambda được thực thi khi chương trình gọi `length.apply("Java")`, khi đó kết quả là `4`. Biểu thức lambda tự nó không có tên; tên `length` là tên của biến tham chiếu tới hành vi.
+`text` is the parameter; `->` connects it to the expression `text.length()`; `String.length()` returns `int` and Java boxes it to `Integer` for the return type. The lambda executes when the program calls `length.apply("Java")`, which yields `4`. The lambda expression itself has no name; `length` is the name of the variable referencing the behavior.
 
-## 2. Cú pháp danh sách tham số
+## 2. Parameter List Syntax
 
-### 2.1. Không có tham số: luôn dùng `()`
+### 2.1. Zero Parameters: Always Use `()`
 
 ```java
 Runnable task = () -> System.out.println("Đã chạy");
 Supplier<Integer> answer = () -> 42;
 ```
 
-`Runnable.run()` không nhận tham số và trả về `void`; `Supplier.get()` không nhận tham số nhưng trả về giá trị. Không thể bỏ `()` khi danh sách tham số rỗng.
+`Runnable.run()` takes no parameters and returns `void`; `Supplier.get()` takes no parameters and returns a value. You cannot omit `()` when the parameter list is empty.
 
-### 2.2. Một tham số: có thể bỏ cặp ngoặc nếu không viết kiểu
+### 2.2. One Parameter: Parentheses Can Be Omitted If Un-typed
 
 ```java
 Function<String, String> upperA = s -> s.toUpperCase();
 Function<String, String> upperB = (s) -> s.toUpperCase();
 ```
 
-Hai dạng trên tương đương. Khi compiler suy luận được kiểu của một tham số duy nhất, `s -> ...` là dạng gọn và phổ biến. Nếu khai báo kiểu hoặc modifier tường minh, **phải dùng ngoặc tròn**:
+The two forms above are equivalent. When the compiler infers the type of a single parameter, `s -> ...` is the concise and common form. If an explicit type or modifier is declared, **parentheses must be used**:
 
 ```java
 Function<String, String> trim = (String s) -> s.trim();
 Function<String, String> trimFinal = (final String s) -> s.trim();
 ```
 
-`String s -> s.trim()` sai cú pháp. Không có kiểu trả về đứng trước danh sách tham số như khai báo một phương thức thông thường.
+`String s -> s.trim()` is a syntax error. There is no return type placed before the parameter list as in a normal method declaration.
 
-### 2.3. Từ hai tham số trở lên: bắt buộc có `(...)`
+### 2.3. Two or More Parameters: `(...)` Is Mandatory
 
 ```java
 BiFunction<Integer, Integer, Integer> add = (a, b) -> a + b;
@@ -62,70 +62,70 @@ Comparator<String> byLength =
         (left, right) -> Integer.compare(left.length(), right.length());
 ```
 
-Có thể viết kiểu cụ thể cho **tất cả** tham số:
+Explicit types can be written for **all** parameters:
 
 ```java
 BiFunction<String, Integer, String> label =
         (String name, Integer age) -> name + ": " + age;
 ```
 
-Dạng `a, b -> a + b` sai; phải viết `(a, b) -> a + b`. Tên `left` và `right` chỉ là tên tham số cục bộ, còn số lượng và kiểu do phương thức trừu tượng của giao diện quyết định.
+`a, b -> a + b` is invalid; you must write `(a, b) -> a + b`. Names like `left` and `right` are merely local parameter names, while the parameter count and types are determined by the interface's abstract method.
 
-### 2.4. Suy luận kiểu và khai báo kiểu tường minh
+### 2.4. Type Inference and Explicit Type Declarations
 
-Compiler suy luận kiểu từ functional interface đích:
+The compiler infers types from the target functional interface:
 
 ```java
 Predicate<String> hasText = s -> !s.trim().isEmpty();
-// s được suy luận là String; biểu thức trả về boolean.
+// s is inferred as String; the expression returns boolean.
 
 IntUnaryOperator square = (int n) -> n * n;
-// n có kiểu tường minh int; applyAsInt trả về int.
+// n has explicit type int; applyAsInt returns int.
 ```
 
-Trong cùng danh sách tham số, không trộn tham số có kiểu tường minh với tham số được suy luận: `(String first, second) -> ...` không hợp lệ. Chọn `(first, second)` hoặc `(String first, String second)`.
+Within the same parameter list, do not mix explicitly typed parameters with inferred parameters: `(String first, second) -> ...` is invalid. Choose either `(first, second)` or `(String first, String second)`.
 
-**Cập nhật còn áp dụng:** Java 11+ cho phép `var` trong khai báo tham số lambda:
+**Still-applicable update:** Java 11+ allows `var` in lambda parameter declarations:
 
 ```java
 BiFunction<Integer, Integer, Integer> multiply = (var x, var y) -> x * y;
 ```
 
-Toàn bộ tham số phải dùng `var` nếu chọn dạng này; không trộn `var` với kiểu tường minh hoặc tham số suy luận. `var` ở đây không có nghĩa rằng kiểu tham số biến đổi ở thời gian chạy; kiểu vẫn được suy luận tĩnh từ ngữ cảnh. Dạng `(var x, var y)` **không hỗ trợ bởi Java 8**. Nếu dự án phải biên dịch với `--release 8`, dùng `(x, y)` hoặc `(Integer x, Integer y)`.
+All parameters must use `var` if this form is chosen; do not mix `var` with explicit types or inferred parameters. `var` here does not mean the parameter type changes at runtime; the type is still statically inferred from context. The form `(var x, var y)` is **not supported by Java 8**. If a project must compile with `--release 8`, use `(x, y)` or `(Integer x, Integer y)`.
 
-### 2.5. Số lượng và kiểu tham số do functional interface quyết định
+### 2.5. Parameter Count and Types Are Decided by the Functional Interface
 
-| Functional interface | Phương thức trừu tượng | Ví dụ lambda | Ý nghĩa |
+| Functional interface | Abstract method | Lambda example | Meaning |
 | --- | --- | --- | --- |
-| `Runnable` | `void run()` | `() -> doWork()` | Không tham số, không giá trị trả về |
-| `Supplier<T>` | `T get()` | `() -> "hello"` | Không tham số, có kết quả |
-| `Consumer<T>` | `void accept(T value)` | `s -> System.out.println(s)` | Một tham số, trả về `void` |
-| `Function<T,R>` | `R apply(T value)` | `s -> s.length()` | Một tham số, có kết quả |
-| `Predicate<T>` | `boolean test(T value)` | `n -> n > 0` | Một tham số, trả về boolean |
-| `BiFunction<T,U,R>` | `R apply(T a, U b)` | `(a, b) -> a + b` | Hai tham số, có kết quả |
-| `IntUnaryOperator` | `int applyAsInt(int x)` | `n -> n * n` | Phép biến đổi `int`, tránh boxing |
+| `Runnable` | `void run()` | `() -> doWork()` | No parameters, no return value |
+| `Supplier<T>` | `T get()` | `() -> "hello"` | No parameters, returns a result |
+| `Consumer<T>` | `void accept(T value)` | `s -> System.out.println(s)` | One parameter, returns `void` |
+| `Function<T,R>` | `R apply(T value)` | `s -> s.length()` | One parameter, returns a result |
+| `Predicate<T>` | `boolean test(T value)` | `n -> n > 0` | One parameter, returns boolean |
+| `BiFunction<T,U,R>` | `R apply(T a, U b)` | `(a, b) -> a + b` | Two parameters, returns a result |
+| `IntUnaryOperator` | `int applyAsInt(int x)` | `n -> n * n` | `int` transformation, avoids boxing |
 
-Các interface này đều thuộc thư viện Java còn được sử dụng. Ký hiệu `T`, `U`, `R` là type parameter của giao diện, không phải tên tham số trong lambda. Việc chọn interface quyết định compiler cho phép dạng tham số và phần thân nào.
+These interfaces belong to the standard Java library that remains in use. `T`, `U`, and `R` are the interface's type parameters, not lambda parameter names. Choosing the interface determines which parameter forms and body forms the compiler allows.
 
-## 3. Vai trò của dấu mũi tên `->`
+## 3. Role of the Arrow Token `->`
 
-Dấu `->` đánh dấu ranh giới giữa **khai báo các tham số** ở bên trái và **hành vi thực thi** ở bên phải. Đây không phải phép gán, không phải toán tử so sánh và không phải cú pháp `=>` của ngôn ngữ khác.
+The `->` token marks the boundary between the **parameter declaration** on the left and the **executable behavior** on the right. It is not an assignment, not a comparison operator, and not the `=>` syntax from other languages.
 
 ```java
 Function<Integer, Integer> twice = x -> x * 2;
 BinaryOperator<Integer> add = (a, b) -> a + b;
 ```
 
-Khi gọi `twice.apply(5)`, tham số `x` mang giá trị `5`, phần thân tính `10`. Khi gọi `add.apply(3, 4)`, `a` và `b` nhận giá trị tương ứng. Mỗi tham số chỉ có hiệu lực trong thân lambda; không thể dùng tên tham số đó ngoài phạm vi khai báo.
+When `twice.apply(5)` is called, parameter `x` holds `5` and the body computes `10`. When `add.apply(3, 4)` is called, `a` and `b` receive their respective values. Each parameter is only in scope inside the lambda body; those parameter names cannot be used outside their declaration scope.
 
-Lưu ý vị trí dấu `;`:
+Note the placement of `;`:
 
 ```java
 Function<Integer, Integer> f = x -> x + 1;
 Consumer<String> printer = s -> { System.out.println(s); };
 ```
 
-Ở dòng đầu, `;` kết thúc **câu lệnh khai báo biến**; phần thân biểu thức là `x + 1`. Ở dòng hai, `System.out.println(s);` là câu lệnh **bên trong block**, còn dấu `;` sau `}` kết thúc câu lệnh khai báo biến. Khi lambda được truyền trực tiếp làm đối số phương thức, không tự thêm `;` giữa biểu thức lambda và dấu đóng `)`:
+On the first line, `;` terminates the **variable declaration statement**; the expression body is `x + 1`. On the second line, `System.out.println(s);` is a statement **inside the block**, while the `;` after `}` terminates the variable declaration statement. When a lambda is passed directly as a method argument, do not add a `;` between the lambda expression and the closing `)`:
 
 ```java
 List<Integer> result = numbers.stream()
@@ -133,11 +133,11 @@ List<Integer> result = numbers.stream()
         .collect(Collectors.toList());
 ```
 
-Đoạn mã trên chỉ minh họa cú pháp khi đã có biến `numbers` kiểu `List<Integer>` và import `java.util.stream.Collectors`; nó không phải một chương trình độc lập.
+The snippet above only illustrates syntax assuming a `numbers` variable of type `List<Integer>` and an import of `java.util.stream.Collectors`; it is not a standalone program.
 
-## 4. Phần thân dạng biểu thức (*expression body*)
+## 4. Expression Body (*expression body*)
 
-Dùng expression body khi hành vi chỉ cần một biểu thức:
+Use an expression body when the behavior needs only a single expression:
 
 ```java
 Function<String, Integer> length = s -> s.length();
@@ -146,33 +146,33 @@ BiFunction<Integer, Integer, Integer> max = (a, b) -> Math.max(a, b);
 Consumer<String> log = s -> System.out.println(s);
 ```
 
-Nếu functional interface trả về giá trị, giá trị của biểu thức được **trả về tự động**, không viết `return`:
+If the functional interface returns a value, the value of the expression is **returned automatically** without writing `return`:
 
 ```java
 Function<Integer, Integer> valid = x -> x + 1;
 
-// SAI: return không dùng trực tiếp trong expression body.
+// INVALID: return cannot be used directly in an expression body.
 // Function<Integer, Integer> invalid = x -> return x + 1;
 ```
 
-Muốn dùng `return`, chuyển sang block body `x -> { return x + 1; }`. Dấu `;` bên trong một expression body đơn không thuộc biểu thức; dấu `;` ở cuối phép gán nằm bên ngoài lambda.
+To use `return`, switch to a block body `x -> { return x + 1; }`. A `;` inside a single expression body does not belong to the expression; the `;` at the end of an assignment lies outside the lambda.
 
-**Điểm dễ nhầm về `void`:** biểu thức làm body của lambda `void` phải thuộc loại *statement expression* hợp lệ, như lời gọi phương thức, phép gán hoặc tăng/giảm biến. Nếu lời gọi phương thức trả về giá trị, giá trị đó vẫn có thể bị bỏ qua trong ngữ cảnh `void`:
+**Common pitfall with `void`:** an expression serving as the body of a `void` lambda must be a valid *statement expression*, such as a method invocation, assignment, or increment/decrement. If a method invocation returns a value, that value can still be discarded in a `void` context:
 
 ```java
 Runnable sayHi = () -> System.out.println("Xin chào");
 Runnable discard = () -> System.currentTimeMillis();
 Supplier<Long> keep = () -> System.currentTimeMillis();
 
-// SAI: 42 không phải statement expression được phép cho Runnable.
+// INVALID: 42 is not a statement expression allowed for Runnable.
 // Runnable invalid = () -> 42;
 ```
 
-`Runnable` không thể nhận lambda có body đơn là phép tính thuần như `() -> 1 + 2`. Với `Supplier<Integer>`, `() -> 1 + 2` lại hợp lệ vì giao diện mong đợi kết quả.
+`Runnable` cannot accept a lambda whose single body is a pure computation like `() -> 1 + 2`. For `Supplier<Integer>`, `() -> 1 + 2` is valid because the interface expects a result.
 
-## 5. Phần thân dạng khối (*block body*)
+## 5. Block Body (*block body*)
 
-Khi cần nhiều thao tác, biến tạm, rẽ nhánh hoặc xử lý ngoại lệ, dùng `{ ... }`:
+When you need multiple operations, temporary variables, branching, or exception handling, use `{ ... }`:
 
 ```java
 Function<String, Integer> normalizedLength = text -> {
@@ -187,14 +187,14 @@ Consumer<String> printer = text -> {
 };
 ```
 
-Đây là các câu lệnh Java bình thường trong khối. Lambda `Function` cần `return n;`; lambda `Consumer` trả về `void` nên không có giá trị trả về.
+These are ordinary Java statements inside the block. The `Function` lambda needs `return n;`; the `Consumer` lambda returns `void`, so it has no return value.
 
-### 5.1. Quy tắc `return`
+### 5.1. `return` Rules
 
-- **Expression body với kết quả:** Java dùng giá trị biểu thức làm kết quả; không viết `return`.
-- **Block body với kết quả:** dùng `return giaTri;` và bảo đảm **mọi đường đi có thể kết thúc bình thường** đều trả về giá trị.
-- **Block body trả về `void`:** không được `return` giá trị; có thể dùng `return;` để thoát sớm.
-- `return` nằm trong lambda chỉ kết thúc lần gọi lambda đó, **không** thoát khỏi phương thức đang bao quanh.
+- **Expression body with a result:** Java uses the expression's value as the result; do not write `return`.
+- **Block body with a result:** use `return value;` and ensure **every path that can complete normally** returns a value.
+- **Block body returning `void`:** must not `return` a value; `return;` may be used for an early exit.
+- A `return` inside a lambda only ends that lambda invocation; it does **not** exit the enclosing method.
 
 ```java
 Function<Integer, Integer> sign = n -> {
@@ -215,11 +215,11 @@ Consumer<String> printNonBlank = text -> {
 };
 ```
 
-Ví dụ sai khi dùng cho `Function<Integer,Integer>`: `n -> { if (n > 0) return n; }`. Với `n <= 0`, có đường đi hết block mà không trả về giá trị. Sửa bằng cách thêm `return` cho các trường hợp còn lại hoặc đổi thành expression body có đủ kết quả.
+An invalid example for `Function<Integer,Integer>`: `n -> { if (n > 0) return n; }`. When `n <= 0`, there is a path reaching the end of the block without returning a value. Fix it by adding a `return` for the remaining cases or switching to an expression body that always yields a result.
 
-### 5.2. Chọn body biểu thức hay block
+### 5.2. Choosing an Expression Body vs. a Block Body
 
-Hai cách sau tương đương:
+The two forms below are equivalent:
 
 ```java
 Function<Integer, Integer> a = n -> n + 1;
@@ -229,11 +229,11 @@ Function<Integer, Integer> b = n -> {
 };
 ```
 
-Dùng expression body cho logic ngắn, dễ đọc. Dùng block khi cần nhiều câu lệnh hoặc điều kiện. Không cần thêm `{ return ...; }` cho biểu thức đơn nếu điều đó không làm rõ ý nghĩa.
+Use an expression body for short, readable logic. Use a block when multiple statements or conditions are needed. Avoid wrapping a single expression in `{ return ...; }` if it adds no clarity.
 
-## 6. Ví dụ Java hoàn chỉnh, có thể biên dịch và chạy
+## 6. Complete, Compilable, and Runnable Java Example
 
-Lưu file tên **`LambdaSyntaxDemo.java`**:
+Save the file as **`LambdaSyntaxDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -248,19 +248,19 @@ import java.util.function.Supplier;
 
 public class LambdaSyntaxDemo {
     public static void main(String[] args) {
-        // Không tham số; expression body trả về String.
+        // No parameters; expression body returns String.
         Supplier<String> greeting = () -> "Xin chào";
 
-        // Một tham số suy luận; int được boxing thành Integer.
+        // One inferred parameter; int is boxed to Integer.
         Function<String, Integer> length = text -> text.length();
 
-        // Hai tham số được suy luận.
+        // Two inferred parameters.
         BiFunction<Integer, Integer, Integer> add = (a, b) -> a + b;
 
-        // Một tham số khai báo kiểu tường minh.
+        // One explicitly typed parameter.
         Predicate<String> hasText = (String text) -> !text.trim().isEmpty();
 
-        // Block body với nhiều nhánh và giá trị trả về.
+        // Block body with multiple branches and a return value.
         IntUnaryOperator sign = n -> {
             if (n < 0) {
                 return -1;
@@ -271,7 +271,7 @@ public class LambdaSyntaxDemo {
             return 1;
         };
 
-        // Block trả về void, có biến cục bộ.
+        // Block returning void, with a local variable.
         Consumer<String> printClean = message -> {
             String cleaned = message.trim();
             System.out.println(cleaned);
@@ -295,14 +295,14 @@ public class LambdaSyntaxDemo {
 }
 ```
 
-Chạy bằng JDK 17+; toàn bộ mã ví dụ cũng tương thích Java 8:
+Run with JDK 17+; all example code is also Java 8 compatible:
 
 ```bash
 javac LambdaSyntaxDemo.java
 java LambdaSyntaxDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Xin chào
@@ -316,55 +316,55 @@ Lambda đang chạy
 [a, pear, kiwi]
 ```
 
-Giải thích: `length.apply("Java")` là `4`; `add.apply(3,4)` là `7`; chuỗi toàn khoảng trắng sau `trim()` thành rỗng nên `hasText.test("   ")` là `false`. Lambda `sign` trả về `-1`, `0`, `1` theo đầu vào. `printClean` bỏ khoảng trắng ở hai đầu. `List.sort` dùng comparator độ dài; `"pear"` và `"kiwi"` cùng dài 4 và giữ nguyên thứ tự tương đối ban đầu vì quá trình sắp xếp List này ổn định.
+Explanation: `length.apply("Java")` is `4`; `add.apply(3,4)` is `7`; a whitespace-only string becomes empty after `trim()`, so `hasText.test("   ")` is `false`. The `sign` lambda returns `-1`, `0`, `1` based on input. `printClean` strips leading and trailing whitespace. `List.sort` uses a length comparator; `"pear"` and `"kiwi"` both have length 4 and keep their original relative order because this List sort is stable.
 
-## 7. Ngữ cảnh kiểu, phạm vi biến và ngoại lệ
+## 7. Type Context, Variable Scope, and Exceptions
 
-### 7.1. Lambda phải có functional interface làm kiểu đích
+### 7.1. A Lambda Must Have a Functional Interface as Its Target Type
 
-Lambda không thể suy ra một kiểu đối tượng tùy ý chỉ từ `->`. Kiểu đích được cung cấp qua phép gán, tham số phương thức, kiểu trả về của phương thức hoặc phép ép kiểu hợp lệ:
+A lambda cannot infer an arbitrary object type solely from `->`. The target type is supplied by an assignment, a method parameter, a method return type, or a valid cast:
 
 ```java
 Function<Integer, Integer> inc = n -> n + 1;
 Runnable task = () -> System.out.println("Run");
 ```
 
-`var inc = n -> n + 1;` không hợp lệ vì thiếu functional interface để compiler biết kiểu của `n` và kết quả. `Object obj = () -> 1;` cũng không hợp lệ vì `Object` không phải functional interface. Khi một lời gọi phương thức có nhiều overload nhận các functional interface tương thích, Java có thể báo mơ hồ; khai báo lambda trong biến có kiểu interface rõ ràng trước khi truyền là cách giải quyết đơn giản.
+`var inc = n -> n + 1;` is invalid because there is no functional interface for the compiler to know the type of `n` and the result. `Object obj = () -> 1;` is also invalid because `Object` is not a functional interface. When a method call has multiple overloads accepting compatible functional interfaces, Java may report ambiguity; declaring the lambda in a variable with an explicit interface type before passing it is a simple fix.
 
-### 7.2. Phạm vi của tên tham số và capture biến cục bộ
+### 7.2. Parameter Name Scope and Local Variable Capture
 
 ```java
 int limit = 10;
 Predicate<Integer> greater = value -> value > limit;
 ```
 
-`value` là tham số lambda; `limit` là local variable được capture từ phạm vi bên ngoài. Tham số lambda không được khai báo trùng tên một biến cục bộ/tham số vẫn đang nằm trong phạm vi bao quanh; không thể đổi tên `value` thành `limit` trong ví dụ này.
+`value` is the lambda parameter; `limit` is a local variable captured from the enclosing scope. A lambda parameter cannot be declared with the same name as a local variable or parameter still in the enclosing scope; you cannot rename `value` to `limit` in this example.
 
-Local variable được capture phải là `final` hoặc **effectively final**: không bị gán lại sau lần gán xác định. Ví dụ gán tiếp `limit = 20;` sau khi tạo lambda sẽ làm đoạn mã không biên dịch. Điều đó không cấm thay đổi trạng thái của một đối tượng được biến capture tham chiếu tới; tuy nhiên tác dụng phụ cần được cân nhắc nếu lambda được thực thi đồng thời.
+A captured local variable must be `final` or **effectively final**: never reassigned after definite assignment. For example, adding `limit = 20;` after creating the lambda will prevent the code from compiling. That does not forbid mutating the state of an object referenced by the captured variable; however, side effects must be evaluated if the lambda executes concurrently.
 
-Trong lambda, `this` (ở ngữ cảnh có instance) tham chiếu đối tượng lớp bao quanh; nó không trỏ tới một instance riêng của lambda như cách hiểu nhầm từ anonymous class. `return` trong lambda chỉ thoát khỏi thân lambda.
+Inside a lambda, `this` (in an instance context) refers to the enclosing class object; it does not point to a separate lambda instance as often misunderstood from anonymous classes. `return` inside a lambda only exits the lambda body.
 
-### 7.3. Ngoại lệ đã kiểm tra (*checked exception*)
+### 7.3. Checked Exceptions
 
-Body lambda phải tuân theo khai báo `throws` của phương thức trừu tượng đích. Chẳng hạn, `Function.apply` không khai báo `IOException`, nên không thể ném trực tiếp một `IOException` chưa xử lý từ body. Hãy xử lý ngoại lệ một cách có nghĩa hoặc dùng một functional interface có hợp đồng `throws` phù hợp khi ứng dụng thực sự yêu cầu. Không nên nuốt lỗi và trả về kết quả giả làm như xử lý đã thành công.
+A lambda body must conform to the `throws` declaration of the target abstract method. For example, `Function.apply` does not declare `IOException`, so an unhandled `IOException` cannot be thrown directly from the body. Handle the exception meaningfully or use a functional interface with an appropriate `throws` contract when the application genuinely requires it. Do not swallow errors and return a fake result as if processing succeeded.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-Các ví dụ “Sai” dưới đây để học cách nhận diện lỗi, không phải mã cần chạy:
+The "Incorrect" examples below are for learning to spot errors, not code to run:
 
-| Sai | Đúng | Nguyên nhân |
+| Incorrect | Correct | Reason |
 | --- | --- | --- |
-| `x, y -> x + y` | `(x, y) -> x + y` | Hai tham số phải có `(...)`. |
-| `String s -> s.length()` | `(String s) -> s.length()` | Tham số có kiểu cần ngoặc. |
-| `(String a, b) -> a + b` | `(String a, String b) -> a + b` hoặc `(a, b) -> a + b` | Không trộn khai báo kiểu với suy luận. |
-| `() => 1` | `() -> 1` | Java dùng `->`, không dùng `=>`. |
-| `x -> return x + 1` | `x -> x + 1` hoặc `x -> { return x + 1; }` | `return` chỉ xuất hiện như câu lệnh trong block. |
-| `x -> { x + 1; }` | `x -> { return x + 1; }` | `x + 1;` không phải một statement expression hợp lệ. |
-| `() -> 42` gán cho `Runnable` | `() -> System.out.println(42)` | `Runnable.run()` trả về `void`; literal `42` không phải statement expression. |
-| `var f = x -> x + 1` | `Function<Integer,Integer> f = x -> x + 1` | Lambda cần kiểu đích. |
-| `(var x, String y) -> ...` | `(x, y) -> ...` hoặc khai báo cùng kiểu | Không trộn `var` và kiểu tường minh. |
+| `x, y -> x + y` | `(x, y) -> x + y` | Two parameters require `(...)`. |
+| `String s -> s.length()` | `(String s) -> s.length()` | Typed parameter requires parentheses. |
+| `(String a, b) -> a + b` | `(String a, String b) -> a + b` or `(a, b) -> a + b` | Do not mix explicit types with type inference. |
+| `() => 1` | `() -> 1` | Java uses `->`, not `=>`. |
+| `x -> return x + 1` | `x -> x + 1` or `x -> { return x + 1; }` | `return` only appears as a statement inside a block. |
+| `x -> { x + 1; }` | `x -> { return x + 1; }` | `x + 1;` is not a valid statement expression. |
+| `() -> 42` assigned to `Runnable` | `() -> System.out.println(42)` | `Runnable.run()` returns `void`; literal `42` is not a statement expression. |
+| `var f = x -> x + 1` | `Function<Integer,Integer> f = x -> x + 1` | A lambda needs a target type. |
+| `(var x, String y) -> ...` | `(x, y) -> ...` or declare all with types | Do not mix `var` and explicit types. |
 
-Phân biệt vị trí dấu chấm phẩy trong các trường hợp hợp lệ:
+Distinguish semicolon placement in valid cases:
 
 ```java
 Function<Integer, Integer> a = n -> n * 2;
@@ -372,25 +372,25 @@ Function<Integer, Integer> b = n -> { return n * 2; };
 Consumer<Integer> c = n -> { System.out.println(n); };
 ```
 
-Ở `a`, `;` duy nhất kết thúc câu lệnh gán. Ở `b`, dấu `;` sau `return n * 2` nằm bên trong block, dấu `;` sau `}` kết thúc câu lệnh khai báo. Với expression body, đừng thêm dấu `;` trước khi phần cú pháp chứa lambda (ví dụ lời gọi `map(...)`) kết thúc.
+In `a`, the single `;` terminates the assignment statement. In `b`, the `;` after `return n * 2` is inside the block, and the `;` after `}` terminates the declaration statement. With an expression body, do not add a `;` before the enclosing syntactic construct (such as a `map(...)` call) ends.
 
-## 9. Nguyên tắc áp dụng trong mã hiện đại
+## 9. Guidelines for Modern Code
 
-- **Không tham số**: luôn `() -> ...`.
-- **Một tham số suy luận kiểu**: ưu tiên `value -> ...`, dùng `(value) -> ...` khi cần định dạng.
-- **Nhiều tham số**: dùng `(first, second) -> ...`; chọn tên phản ánh vai trò.
-- **Khai báo kiểu tường minh**: phải dùng ngoặc và khai báo nhất quán cho mọi tham số.
-- **Biểu thức ngắn, rõ kết quả**: chọn expression body và để Java tự trả về giá trị.
-- **Nhiều bước hoặc điều kiện**: chọn block body, chú ý `return` và tất cả nhánh.
-- **Giao diện đích**: ưu tiên interface chuẩn `java.util.function` phù hợp với chữ ký; dùng primitive-specialized interface khi muốn tránh boxing không cần thiết.
-- **Tương thích Java 8**: không dùng cú pháp tham số `var` của Java 11+ trong mã cần biên dịch cho Java 8. Những cú pháp lambda còn lại ở bài này vẫn hợp lệ trong Java mới.
+- **Zero parameters**: always `() -> ...`.
+- **One inferred parameter**: prefer `value -> ...`, or `(value) -> ...` when formatting requires.
+- **Multiple parameters**: use `(first, second) -> ...`; pick names reflecting roles.
+- **Explicit parameter types**: must use parentheses and declare types consistently for all parameters.
+- **Short, clear result expression**: choose an expression body and let Java return the value automatically.
+- **Multiple steps or conditions**: choose a block body, paying attention to `return` and all branches.
+- **Target interface**: prefer standard `java.util.function` interfaces matching the signature; use primitive-specialized interfaces to avoid unnecessary boxing.
+- **Java 8 compatibility**: do not use the Java 11+ `var` parameter syntax in code that must compile for Java 8. All other lambda syntaxes in this lesson remain valid in newer Java versions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `name -> name.trim()` hợp lệ nhưng `String name -> name.trim()` không hợp lệ?
-2. Khi nào `() -> service.call()` hợp lệ cho `Runnable` dù `call()` có thể trả về một giá trị?
-3. Vì sao block `n -> { if (n > 0) return n; }` chưa đủ cho `Function<Integer,Integer>`?
-4. Viết hai lambda tương đương dùng `Function<Integer,Integer>`: một expression body và một block body.
-5. Kiểu đích giúp compiler suy luận số lượng tham số, kiểu tham số và kiểu kết quả ra sao?
+1. Why is `name -> name.trim()` valid while `String name -> name.trim()` is invalid?
+2. When is `() -> service.call()` valid for `Runnable` even though `call()` may return a value?
+3. Why is the block `n -> { if (n > 0) return n; }` insufficient for `Function<Integer,Integer>`?
+4. Write two equivalent lambdas using `Function<Integer,Integer>`: one with an expression body and one with a block body.
+5. How does the target type help the compiler infer parameter count, parameter types, and return type?
 
-**Ghi nhớ:** danh sách tham số phải tương thích với functional interface đích; dấu phân tách chính xác là `->`; phần thân là **một biểu thức** hoặc **một block**. Expression body có thể trả về giá trị tự động, còn block body yêu cầu `return` tường minh khi hợp đồng cần kết quả. Đây là kiến thức đang áp dụng trong Java hiện đại.
+**Takeaway:** the parameter list must be compatible with the target functional interface; the exact separator is `->`; the body is either **an expression** or **a block**. An expression body can return a value automatically, whereas a block body requires an explicit `return` when the contract expects a result. This knowledge applies directly in modern Java.

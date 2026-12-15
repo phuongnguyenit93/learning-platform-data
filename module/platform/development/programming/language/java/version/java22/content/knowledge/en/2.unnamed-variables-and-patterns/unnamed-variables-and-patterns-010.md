@@ -1,49 +1,49 @@
-# Tính bao phủ, thứ tự nhánh và xử lý null khi kết hợp mẫu không tên với switch
+# Exhaustiveness, Branch Ordering, and Null Handling When Combining Unnamed Patterns with switch
 
-Unnamed Variables & Patterns được chuẩn hóa trong Java 22 qua JEP 456. Khi kết hợp với pattern matching for `switch` đã chính thức từ Java 21, tính năng này giúp viết nhánh xử lý ngắn gọn mà vẫn thể hiện rõ loại dữ liệu hoặc thành phần nào cần được kiểm tra và thành phần nào được bỏ qua.
+Unnamed Variables & Patterns was standardized in Java 22 via JEP 456. When combined with pattern matching for `switch`, which has been official since Java 21, this feature lets you write concise handling branches while clearly showing which data types or components must be checked and which components are ignored.
 
-Để dùng đúng, cần phân biệt ba vấn đề: **tính bao phủ** xác định switch đã xử lý hết những trường hợp cần thiết hay chưa; **thứ tự nhánh** quyết định nhánh nào được chọn khi nhiều pattern có thể khớp; và **null** có quy tắc riêng, không tự động được xử lý bởi `default`.
+To use it correctly, you must distinguish three issues: **exhaustiveness** determines whether the switch handles all required cases; **branch ordering** decides which branch is selected when multiple patterns can match; and **null** has its own rules and is not automatically handled by `default`.
 
-## 1. Hai cách dùng dấu gạch dưới trong pattern
+## 1. Two Ways of Using the Underscore in Patterns
 
-Trong ngôn ngữ Java, `_` là từ khóa dành riêng. Nó không tạo ra một biến có thể được tham chiếu trong thân nhánh.
+In the Java language, `_` is a reserved keyword. It does not create a variable that can be referenced inside the branch body.
 
-Có hai cách dùng cần phân biệt:
+There are two usages to distinguish:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `case String _` | Type pattern kiểm tra giá trị là `String`, nhưng khai báo một **unnamed pattern variable** vì không cần dùng biến. |
-| `case Point(int x, _)` | Record pattern lấy thành phần `x` và dùng **unnamed pattern** `_` để bỏ qua thành phần còn lại. |
+| `case String _` | A type pattern checking that the value is a `String`, while declaring an **unnamed pattern variable** because the variable is not needed. |
+| `case Point(int x, _)` | A record pattern extracting component `x` and using an **unnamed pattern** `_` to ignore the remaining component. |
 
-Ví dụ đầu tiên không phải là một unnamed pattern độc lập: `_` thay cho tên biến trong type pattern. Unnamed pattern `_` chỉ xuất hiện ở vị trí thành phần của record pattern. Vì vậy, không thể viết `case _ -> ...` như một nhánh bắt mọi giá trị; hãy dùng `default` hoặc một pattern có kiểu phù hợp.
+The first example is not a standalone unnamed pattern: `_` replaces the variable name inside a type pattern. The unnamed pattern `_` only appears in component positions of a record pattern. Therefore, you cannot write `case _ -> ...` as a catch-all branch; use `default` or a pattern with an appropriate type.
 
 ```java
 record Point(int x, int y) {}
 
 static String describe(Object value) {
     return switch (value) {
-        case Point(int x, _) -> "Point có hoành độ " + x;
-        case String _ -> "Một chuỗi";
-        case null -> "Không có giá trị";
-        default -> "Kiểu dữ liệu khác";
+        case Point(int x, _) -> "Point with x-coordinate " + x;
+        case String _ -> "A string";
+        case null -> "No value";
+        default -> "Other data type";
     };
 }
 ```
 
-Ở đây, `Point(int x, _)` chỉ khớp với một đối tượng `Point`; `x` được đưa vào biến để sử dụng, còn `y` không được đặt tên. `String _` kiểm tra kiểu của giá trị nhưng không tạo biến chuỗi để dùng trong nhánh.
+Here, `Point(int x, _)` only matches a `Point` object; `x` is bound into a variable for use, while `y` is unnamed. `String _` checks the value's type without creating a string variable to use in the branch.
 
-## 2. Tính bao phủ của switch
+## 2. Exhaustiveness of switch
 
-Một switch được xem là exhaustive (đầy đủ nhánh) khi các nhãn `case` bao phủ các trường hợp mà kiểu của biểu thức selector có thể cung cấp. Đây là yêu cầu quan trọng của `switch` expression và của enhanced `switch` statement có pattern hoặc nhãn `null`.
+A switch is considered exhaustive when its `case` labels cover all cases that the type of the selector expression can provide. This is an important requirement of `switch` expressions and of enhanced `switch` statements containing patterns or a `null` label.
 
-Các cách phổ biến để tạo tính bao phủ:
+Common ways to achieve exhaustiveness:
 
-- Dùng `default` để xử lý những giá trị không khớp các nhánh cụ thể.
-- Liệt kê toàn bộ hằng enum khi selector là một kiểu enum.
-- Với sealed class hoặc sealed interface, xử lý mọi kiểu con được phép bằng pattern tương ứng.
-- Với record, dùng record pattern có các component pattern bao phủ kiểu của từng thành phần. `_` là lựa chọn hữu ích khi thành phần đó không cần được đọc.
+- Use `default` to handle values that do not match specific branches.
+- List all enum constants when the selector is an enum type.
+- For a sealed class or sealed interface, handle every permitted subtype with a corresponding pattern.
+- For a record, use a record pattern whose component patterns cover the type of each component. `_` is a useful choice when that component does not need to be read.
 
-Ví dụ sealed hierarchy:
+Sealed hierarchy example:
 
 ```java
 sealed interface PaymentResult permits Approved, Rejected {}
@@ -53,215 +53,215 @@ record Rejected(String code, String reason) implements PaymentResult {}
 
 static String message(PaymentResult result) {
     return switch (result) {
-        case Approved(String transactionId, _) -> "Đã duyệt: " + transactionId;
-        case Rejected(String code, _) -> "Bị từ chối: " + code;
-        case null -> "Chưa có kết quả";
+        case Approved(String transactionId, _) -> "Approved: " + transactionId;
+        case Rejected(String code, _) -> "Rejected: " + code;
+        case null -> "No result yet";
     };
 }
 ```
 
-`PaymentResult` chỉ cho phép hai kiểu con là `Approved` và `Rejected`. Hai record pattern bao phủ hai kiểu đó; `_` bỏ qua `amount` và `reason`. Nhánh `null` xử lý trường hợp selector không tham chiếu tới đối tượng nào. Vì đã liệt kê đủ hai kiểu con và có nhánh null, switch expression không cần `default`.
+`PaymentResult` only permits two subtypes: `Approved` and `Rejected`. The two record patterns cover those two types; `_` ignores `amount` and `reason`. The `null` branch handles the case where the selector references no object. Because both permitted subtypes and the null branch are listed, the switch expression does not need `default`.
 
-Với một kiểu mở như `Object`, thường cần `default` để xử lý các kiểu không được liệt kê:
+For an open type like `Object`, `default` is usually needed to handle unlisted types:
 
 ```java
 static String classify(Object value) {
     return switch (value) {
         case null -> "null";
-        case String _ -> "chuỗi";
-        case Number _ -> "số";
-        default -> "kiểu khác";
+        case String _ -> "string";
+        case Number _ -> "number";
+        default -> "other type";
     };
 }
 ```
 
-Lưu ý rằng tính bao phủ khi biên dịch và xử lý null là hai câu hỏi riêng. Một nhánh `default` có thể làm switch exhaustive về mặt kiểu dữ liệu, nhưng nó không được chọn khi selector là `null`.
+Note that compile-time exhaustiveness and null handling are two separate questions. A `default` branch can make a switch exhaustive with respect to data types, yet it is not selected when the selector is `null`.
 
-## 3. Thứ tự nhánh và quy tắc dominance
+## 3. Branch Ordering and Dominance Rules
 
-Khi selector khác null, Java xét các nhãn `case` theo thứ tự xuất hiện và chọn nhãn đầu tiên khớp pattern, đồng thời thỏa điều kiện `when` nếu có. Vì thế, thứ tự nhánh ảnh hưởng trực tiếp đến kết quả.
+When the selector is non-null, Java evaluates `case` labels in order of appearance and selects the first label whose pattern matches and whose `when` guard (if any) is satisfied. Therefore, branch order directly affects the result.
 
-Compiler cũng kiểm tra **pattern dominance** (pattern đứng trước bao trùm pattern đứng sau). Nếu mọi giá trị khớp với pattern phía sau đều đã khớp với một pattern không có guard ở phía trước, nhánh sau không thể được chọn và chương trình bị lỗi biên dịch.
+The compiler also checks **pattern dominance** (an earlier pattern dominating a later pattern). If every value matching a later pattern would already match an earlier unguarded pattern, the later branch is unreachable and the program fails to compile.
 
-### Đặt kiểu cụ thể trước kiểu tổng quát
+### Place Specific Types Before General Types
 
-`String` là kiểu con của `CharSequence`. Nếu đặt `CharSequence _` trước `String _`, mọi chuỗi đã được nhánh đầu xử lý nên nhánh `String` trở thành unreachable:
+`String` is a subtype of `CharSequence`. If `CharSequence _` is placed before `String _`, every string is already handled by the first branch, making the `String` branch unreachable:
 
 ```java
-// Không biên dịch: CharSequence bao phủ String.
+// Does not compile: CharSequence dominates String.
 static String invalidOrder(Object value) {
     return switch (value) {
-        case CharSequence _ -> "chuỗi ký tự";
-        case String _ -> "String"; // Bị dominance
-        default -> "khác";
+        case CharSequence _ -> "character sequence";
+        case String _ -> "String"; // Dominated
+        default -> "other";
     };
 }
 ```
 
-Thứ tự hợp lệ là đặt kiểu cụ thể trước:
+The valid order places the specific type first:
 
 ```java
 static String validOrder(Object value) {
     return switch (value) {
         case String _ -> "String";
-        case CharSequence _ -> "kiểu chuỗi khác";
+        case CharSequence _ -> "other character sequence";
         case null -> "null";
-        default -> "khác";
+        default -> "other";
     };
 }
 ```
 
-Nhánh `String` nhận mọi chuỗi trước; nhánh `CharSequence` tiếp nhận những đối tượng triển khai interface này nhưng không phải `String`.
+The `String` branch catches all strings first; the `CharSequence` branch receives objects implementing this interface that are not `String`.
 
-### Đặt hằng cụ thể trước type pattern bao phủ nó
+### Place Specific Constants Before Covering Type Patterns
 
-Một type pattern không có guard có thể bao phủ cả nhánh hằng xuất hiện phía sau. Ví dụ, `Integer _` bao phủ giá trị `0`, do đó thứ tự sau không hợp lệ:
+An unguarded type pattern can also dominate a constant branch appearing after it. For instance, `Integer _` covers the value `0`, so the following order is invalid:
 
 ```java
-// Không biên dịch: Integer _ bao phủ hằng 0.
+// Does not compile: Integer _ dominates constant 0.
 static String invalidNumberOrder(Integer value) {
     return switch (value) {
-        case Integer _ -> "số nguyên";
-        case 0 -> "số không"; // Bị dominance
+        case Integer _ -> "integer";
+        case 0 -> "zero"; // Dominated
         case null -> "null";
     };
 }
 ```
 
-Hãy đặt hằng cụ thể trước pattern tổng quát:
+Place the specific constant before the general pattern:
 
 ```java
 static String numberLabel(Integer value) {
     return switch (value) {
         case null -> "null";
-        case 0 -> "số không";
-        case Integer _ -> "số nguyên khác không";
+        case 0 -> "zero";
+        case Integer _ -> "non-zero integer";
     };
 }
 ```
 
-### Dùng guard để chia một kiểu thành nhiều trường hợp
+### Use Guards to Split a Type into Multiple Cases
 
-Mệnh đề `when` bổ sung điều kiện cho pattern. Nếu pattern khớp nhưng guard trả về `false`, Java tiếp tục xét các nhánh sau. Vì vậy, có thể đặt trường hợp hẹp trước rồi dùng unnamed pattern làm nhánh tổng quát:
+A `when` clause adds a condition to a pattern. If the pattern matches but the guard evaluates to `false`, Java continues checking subsequent branches. Therefore, you can place narrower cases first and use an unnamed pattern as the general fallback branch:
 
 ```java
 static String describeText(String value) {
     return switch (value) {
         case null -> "null";
-        case String text when text.isBlank() -> "chuỗi rỗng hoặc chỉ có khoảng trắng";
-        case String _ -> "chuỗi có nội dung";
+        case String text when text.isBlank() -> "empty or whitespace-only string";
+        case String _ -> "string with content";
     };
 }
 ```
 
-Nhánh đầu tiên nhận chuỗi rỗng hoặc chỉ chứa khoảng trắng. Nếu `String` khớp nhưng guard sai, nhánh `String _` phía sau nhận các chuỗi còn lại. Nếu đặt `String _` lên trước, nhánh guard phía sau sẽ bị dominance vì nhánh tổng quát đã bao phủ mọi `String`.
+The first branch catches empty or whitespace-only strings. If `String` matches but the guard is false, the subsequent `String _` branch catches the remaining strings. If `String _` were placed first, the guarded branch after it would be dominated because the general branch already covers every `String`.
 
-Một guard là hằng `true` được xem như pattern không có guard khi xét dominance. Với guard phụ thuộc dữ liệu như `text.isBlank()`, compiler không thể chứng minh trước mọi giá trị mà guard sẽ nhận; do đó cần tự sắp xếp nhánh sao cho trường hợp cụ thể đứng trước.
+A guard that is the constant `true` is treated like an unguarded pattern when checking dominance. For data-dependent guards such as `text.isBlank()`, the compiler cannot prove in advance which values the guard will accept; therefore, you must order branches so specific cases come first.
 
-## 4. `default` không xử lý selector null
+## 4. `default` Does Not Handle a Null Selector
 
-Đây là quy tắc dễ gây lỗi nhất khi viết pattern switch. Nếu selector là `null`, Java tìm nhãn `case null`. Nếu không có nhãn đó, switch ném `NullPointerException`, kể cả khi đã có `default`.
+This is the most error-prone rule when writing pattern switches. If the selector is `null`, Java looks for a `case null` label. If no such label exists, the switch throws `NullPointerException`, even when `default` is present.
 
 ```java
 static String unsafe(Object value) {
     return switch (value) {
-        case String _ -> "chuỗi";
-        default -> "kiểu khác";
+        case String _ -> "string";
+        default -> "other type";
     };
 }
 ```
 
-`unsafe(null)` ném `NullPointerException`. `default` chỉ nhận các giá trị khác null không khớp nhãn nào phía trên.
+`unsafe(null)` throws `NullPointerException`. `default` only receives non-null values that do not match any preceding label.
 
-Để xử lý null một cách tường minh, thêm `case null`:
+To handle null explicitly, add `case null`:
 
 ```java
 static String safe(Object value) {
     return switch (value) {
-        case null -> "không có giá trị";
-        case String _ -> "chuỗi";
-        default -> "kiểu khác";
+        case null -> "no value";
+        case String _ -> "string";
+        default -> "other type";
     };
 }
 ```
 
-Nếu null và mọi giá trị còn lại có cùng cách xử lý, có thể dùng nhãn kết hợp `case null, default`:
+If null and all remaining values share the same handling, you can use the combined label `case null, default`:
 
 ```java
 static String fallback(Object value) {
     return switch (value) {
-        case String _ -> "chuỗi";
-        case null, default -> "không phải chuỗi hoặc null";
+        case String _ -> "string";
+        case null, default -> "not a string or null";
     };
 }
 ```
 
-Nhãn `case null, default` khớp mọi giá trị, bao gồm null, và phải đặt cuối switch. Không đặt thêm nhánh nào sau nhãn kết hợp này.
+The `case null, default` label matches every value, including null, and must be placed at the end of the switch. Do not place any additional branches after this combined label.
 
-## 5. Null bên trong record pattern
+## 5. Null Inside Record Patterns
 
-Cần phân biệt selector null với một thành phần record có giá trị null:
+It is important to distinguish a null selector from a record component whose value is null:
 
-- Một **record pattern ở cấp ngoài** không khớp khi chính đối tượng selector là null. Muốn xử lý trường hợp đó, cần `case null` hoặc `case null, default`.
-- Unnamed pattern `_` trong danh sách thành phần record khớp mọi giá trị của thành phần tương ứng, bao gồm null.
+- A **top-level record pattern** does not match when the selector object itself is null. To handle that case, `case null` or `case null, default` is needed.
+- An unnamed pattern `_` in a record component list matches any value of the corresponding component, including null.
 
-Ví dụ:
+Example:
 
 ```java
 record Envelope(String payload) {}
 
 static String inspect(Envelope envelope) {
     return switch (envelope) {
-        case null -> "không có envelope";
-        case Envelope(_) -> "có envelope";
+        case null -> "no envelope";
+        case Envelope(_) -> "has envelope";
     };
 }
 ```
 
-`new Envelope(null)` khớp `Envelope(_)`, bởi vì đối tượng `Envelope` tồn tại và `_` chấp nhận cả thành phần `payload` đang null. Nhưng nếu `envelope` chính là null, record pattern không khớp và nhánh `case null` được chọn.
+`new Envelope(null)` matches `Envelope(_)`, because the `Envelope` object exists and `_` accepts the null `payload` component. However, if `envelope` itself is null, the record pattern does not match and the `case null` branch is selected.
 
-Sự khác biệt này hữu ích khi một thành phần chỉ không liên quan tới phép xử lý hiện tại. Nếu cần phân biệt null với các giá trị khác, không nên bỏ qua thành phần bằng `_`; hãy đặt tên hoặc dùng pattern phù hợp để kiểm tra nó.
+This distinction is useful when a component is simply irrelevant to the current processing. If you need to distinguish null from other values, do not ignore the component with `_`; name it or use an appropriate pattern to check it.
 
-## 6. Quy tắc sắp xếp nhánh dễ áp dụng
+## 6. Practical Branch Ordering Checklist
 
-Với pattern switch dùng arrow rules (`->`), có thể áp dụng trình tự sau:
+For pattern switches using arrow rules (`->`), the following order can be applied:
 
-1. Đặt `case null` sớm nếu null có hành vi riêng.
-2. Đặt các hằng cụ thể trước type pattern có thể bao phủ chúng.
-3. Đặt pattern của kiểu con trước pattern của kiểu cha hoặc interface tổng quát.
-4. Đặt các pattern có guard `when` trước pattern không có guard của cùng phạm vi kiểu.
-5. Đặt pattern tổng quát và `default` ở cuối; nếu dùng `case null, default`, nhãn này phải là nhãn cuối cùng.
+1. Place `case null` early if null has distinct behavior.
+2. Place specific constants before type patterns that could cover them.
+3. Place subtype patterns before supertype or general interface patterns.
+4. Place patterns with `when` guards before unguarded patterns of the same type scope.
+5. Place general patterns and `default` at the end; if using `case null, default`, this label must be the last label.
 
-Arrow rules không tự động rơi xuống nhánh tiếp theo như cách viết `case ...:` truyền thống. Mỗi nhánh arrow kết thúc độc lập, giúp tránh lỗi fall-through và làm thứ tự lựa chọn dễ đọc hơn.
+Arrow rules do not automatically fall through to the next branch like traditional `case ...:` syntax. Each arrow branch terminates independently, helping avoid fall-through bugs and making selection order easier to read.
 
-## 7. Kiểm tra tính bao phủ khi thiết kế switch expression
+## 7. Checking Exhaustiveness When Designing Switch Expressions
 
-Khi viết switch expression, hãy tự kiểm tra các câu hỏi sau:
+When writing a switch expression, verify the following questions:
 
-| Câu hỏi | Cách xác minh |
+| Question | How to Verify |
 |---|---|
-| Đã bao phủ mọi kiểu con của sealed type chưa? | Liệt kê tất cả permitted direct subclasses/subinterfaces hoặc thêm `default`. |
-| Record pattern có bao phủ mọi thành phần không? | Kiểm tra từng component; dùng `_` nếu thành phần không cần được sử dụng. |
-| Có pattern tổng quát đứng trước pattern cụ thể không? | Kiểm tra quan hệ subtype và các pattern không có guard để tránh dominance. |
-| Guard sai thì nhánh nào xử lý tiếp? | Đặt một pattern tổng quát phía sau guard để nhận các giá trị còn lại. |
-| Selector null được xử lý thế nào? | Thêm `case null`, hoặc dùng `case null, default` nếu cùng fallback. |
-| `default` có nằm cuối không? | Đưa `default` xuống cuối; không đặt nhánh pattern hoặc null sau nó. |
+| Are all subtypes of a sealed type covered? | List all permitted direct subclasses/subinterfaces or add `default`. |
+| Does the record pattern cover all components? | Check each component; use `_` if a component does not need to be used. |
+| Does a general pattern appear before a specific pattern? | Check subtype relationships and unguarded patterns to avoid dominance. |
+| If a guard is false, which branch handles the value next? | Place a general pattern after the guard to receive remaining values. |
+| How is a null selector handled? | Add `case null`, or use `case null, default` if sharing the fallback. |
+| Is `default` placed last? | Move `default` to the end; do not place pattern or null branches after it. |
 
-`switch` expression luôn phải exhaustive. Enhanced `switch` statement có pattern hoặc nhãn `null` cũng phải exhaustive. Dù compiler chấp nhận một switch có `default`, điều đó không có nghĩa là null đã được xử lý; hãy xem null như một trường hợp đầu vào riêng.
+A `switch` expression must always be exhaustive. An enhanced `switch` statement with patterns or a `null` label must also be exhaustive. Even though the compiler accepts a switch with `default`, that does not mean null is handled; treat null as a separate input case.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Unnamed variables và patterns giúp loại bỏ tên không cần thiết, còn pattern switch giúp biểu diễn nhiều nhánh xử lý theo kiểu dữ liệu và cấu trúc record. Khi kết hợp chúng, hãy nhớ:
+Unnamed variables and patterns eliminate unnecessary names, while pattern switch expresses multi-branch handling by data type and record structure. When combining them, remember:
 
-- `String _` là type pattern có unnamed pattern variable; `_` trong `Point(int x, _)` là unnamed pattern ở vị trí component.
-- Nhãn được xét theo thứ tự; pattern không guard ở trước có thể làm nhánh cụ thể phía sau bị dominance.
-- Guard `when` cho phép chia một kiểu thành các trường hợp hẹp trước nhánh tổng quát.
-- `default` không nhận selector null. Dùng `case null` hoặc `case null, default` khi cần xử lý null.
-- Record pattern không khớp với selector null, nhưng unnamed component pattern `_` vẫn khớp thành phần record có giá trị null.
+- `String _` is a type pattern with an unnamed pattern variable; `_` in `Point(int x, _)` is an unnamed pattern in a component position.
+- Labels are evaluated in order; an earlier unguarded pattern can dominate a specific branch after it.
+- `when` guards allow splitting a type into narrower cases before a general branch.
+- `default` does not accept a null selector. Use `case null` or `case null, default` when null must be handled.
+- Record patterns do not match a null selector, yet an unnamed component pattern `_` still matches a record component whose value is null.
 
-Các quy tắc này thuộc cú pháp Java hiện hành: pattern matching for `switch` đã chính thức từ Java 21, còn unnamed variables và patterns chính thức từ Java 22. Không cần bật preview để dùng các ví dụ trong bài.
+These rules belong to current Java syntax: pattern matching for `switch` has been official since Java 21, and unnamed variables and patterns have been official since Java 22. No preview flag is required to use the examples in this article.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456 – Unnamed Variables & Patterns (Java 22)](https://openjdk.org/jeps/456)
 - [JEP 441 – Pattern Matching for switch (Java 21)](https://openjdk.org/jeps/441)

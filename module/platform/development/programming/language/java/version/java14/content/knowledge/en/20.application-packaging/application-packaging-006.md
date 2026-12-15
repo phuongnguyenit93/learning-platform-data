@@ -1,34 +1,34 @@
-# Ràng buộc tạo gói ứng dụng Java trên nền tảng đích bằng `jpackage`
+# Target-Platform Packaging Constraints for Java Applications Using `jpackage`
 
-## 1. Bài toán: cùng một mã Java, nhưng gói cài đặt không giống nhau
+## 1. The Problem: Same Java Code, Different Installers
 
-Một ứng dụng Java có thể có **JAR** dùng trên nhiều hệ điều hành nếu môi trường có Java tương thích và ứng dụng không phụ thuộc thành phần native riêng. Tuy nhiên, khi cần phát hành như một ứng dụng mà người dùng **cài đặt và mở bằng launcher của hệ điều hành**, tệp cài đặt, cấu trúc thư mục, runtime nhúng và công cụ đóng gói trở thành **đặc thù của nền tảng đích**.
+A Java application can have a **JAR** usable across multiple operating systems if the environment has a compatible Java installation and the application has no platform-specific native components. However, when you need to distribute an application that users **install and launch with an OS launcher**, the installer file, directory layout, embedded runtime, and packaging tools become **specific to the target platform**.
 
-Java cung cấp công cụ `jpackage` để tạo:
+Java provides the `jpackage` tool to build:
 
-- **Application image**: một thư mục ứng dụng chứa launcher, nội dung ứng dụng và Java runtime phù hợp.
-- **Native installer**: gói cài đặt theo định dạng của hệ điều hành như `.exe`, `.msi`, `.deb`, `.rpm`, `.dmg` hoặc `.pkg`.
+- **Application image**: an application directory containing a launcher, application contents, and an appropriate Java runtime.
+- **Native installer**: an installer package in an OS format such as `.exe`, `.msi`, `.deb`, `.rpm`, `.dmg`, or `.pkg`.
 
-**Nguyên tắc quan trọng nhất:** `jpackage` **không hỗ trợ tạo native package cho hệ điều hành khác từ host đang chạy**. Muốn tạo gói Windows cần chạy `jpackage` trên Windows; muốn tạo gói macOS cần chạy trên macOS; muốn tạo gói Linux cần chạy trên Linux. Có thể điều phối các job bằng CI/CD, VM hoặc runner tương ứng, nhưng **không có tùy chọn `--target-os` để biến một lần chạy trên Windows thành bộ cài macOS/Linux**.
+**Most important rule:** `jpackage` **does not support creating a native package for another operating system from the running host**. To build a Windows package, run `jpackage` on Windows; to build a macOS package, run it on macOS; to build a Linux package, run it on Linux. You can orchestrate jobs via CI/CD, VMs, or corresponding runners, but **there is no `--target-os` option to turn a single run on Windows into macOS/Linux installers**.
 
-Nguyên tắc này áp dụng **cả với application image**: một image được tạo trên Windows có launcher và runtime Windows, nên không thể coi thư mục đó là gói di động nguyên xi sang macOS hoặc Linux. **Mã nguồn/JAR có thể tái sử dụng; image và installer phải được tạo, kiểm thử theo nền tảng.**
+This rule also applies **to application images**: an image built on Windows has a Windows launcher and Windows runtime, so that directory cannot be treated as a portable package copied directly to macOS or Linux. **Source/JARs can be reused; images and installers must be built and tested per platform.**
 
-**Phiên bản hiện hành:** `jpackage` xuất hiện từ Java 14 ở giai đoạn incubating (JEP 343), và trở thành công cụ chuẩn từ **JDK 16** (JEP 392). Với bài học Java 14, hãy sử dụng cú pháp và cách triển khai **ổn định trên JDK 17, 21 và các phiên bản hiện đại**, không dùng cách bật module incubator đã lỗi thời. Trước mỗi lần đóng gói, kiểm tra `jpackage --help` trên đúng JDK/host đang sử dụng.
+**Current versions:** `jpackage` appeared in Java 14 in an incubating stage (JEP 343), and became a standard tool starting in **JDK 16** (JEP 392). For this Java 14 lesson, use the syntax and deployment approach **stabilized on JDK 17, 21, and modern releases**, without using the deprecated method of enabling the incubator module. Before every packaging run, check `jpackage --help` on the exact JDK/host in use.
 
-## 2. Bảng nền tảng, định dạng và môi trường tạo gói
+## 2. Table of Platforms, Formats, and Packaging Environments
 
-| Nền tảng nơi chạy `jpackage` | Loại gói native | Yêu cầu chính | Điều cần kiểm tra thêm |
+| Platform running `jpackage` | Native package types | Key requirements | Additional checks |
 | --- | --- | --- | --- |
-| **Windows** | `exe`, `msi` | JDK có `jpackage`; bộ công cụ WiX phù hợp khi tạo installer | Phiên bản WiX được JDK hỗ trợ, quyền cài đặt, signing, kiến trúc CPU |
-| **macOS** | `dmg`, `pkg` | JDK và công cụ hệ thống macOS cần thiết | Kiến trúc Apple Silicon/Intel, bundle metadata, signing, notarization và Gatekeeper khi phân phối |
-| **Linux** | `deb`, `rpm` | JDK và bộ công cụ tạo package của phân phối | Debian packaging tools/`fakeroot` cho môi trường phù hợp, `rpmbuild` cho RPM, thư viện native, kiến trúc CPU |
-| **Mọi hệ điều hành được hỗ trợ** | `app-image` | JDK/`jpackage` của nền tảng hiện tại | Image **vẫn phụ thuộc OS/CPU**, không phải JAR portable |
+| **Windows** | `exe`, `msi` | JDK with `jpackage`; compatible WiX toolset when building installers | JDK-supported WiX version, install permissions, signing, CPU architecture |
+| **macOS** | `dmg`, `pkg` | JDK and required macOS system tools | Apple Silicon/Intel architecture, bundle metadata, signing, notarization, and Gatekeeper for distribution |
+| **Linux** | `deb`, `rpm` | JDK and distro package-building tools | Debian packaging tools/`fakeroot` for corresponding environments, `rpmbuild` for RPM, native libraries, CPU architecture |
+| **Any supported OS** | `app-image` | JDK/`jpackage` for the current platform | Image **still depends on OS/CPU**, not a portable JAR |
 
-Tên định dạng `deb` hoặc `rpm` không có nghĩa mọi phân phối Linux đều cài và chạy gói đó giống nhau. Trên Linux, cần kiểm tra trình quản lý gói, glibc/các thư viện liên quan, file association, launcher, cấu trúc thư mục và các dependency thật sự.
+A `deb` or `rpm` format name does not mean every Linux distribution installs and runs that package identically. On Linux, check the package manager, glibc/related libraries, file associations, launcher, directory layout, and actual dependencies.
 
-Tương tự, **Windows `.exe` installer không phải cùng loại tệp với `.exe` launcher** bên trong một application image. Một tệp `DemoPack.exe` ở thư mục image là chương trình khởi động ứng dụng; một output `DemoPack-1.0.exe` do `jpackage --type exe` tạo là bộ cài đặt. Không nên gửi riêng launcher exe rồi nghĩ toàn bộ runtime đã đi kèm.
+Similarly, **a Windows `.exe` installer is not the same kind of file as the `.exe` launcher** inside an application image. `DemoPack.exe` in the image directory is the program that starts the application; `DemoPack-1.0.exe` produced by `jpackage --type exe` is an installer. Do not send the launcher `.exe` by itself assuming the entire runtime travels with it.
 
-**Cách kiểm tra thực tế:**
+**Practical verification:**
 
 ```bash
 java -version
@@ -37,29 +37,29 @@ jpackage --version
 jpackage --help
 ```
 
-`jpackage --help` trên **Windows** hiển thị các giá trị `--type` được hỗ trợ trên host đó, điển hình `app-image`, `exe`, `msi`; nó không hiển thị `dmg` như một loại gói có thể tạo trực tiếp tại Windows. Trên macOS/Linux, danh sách loại gói và tùy chọn nền tảng khác.
+Running `jpackage --help` on **Windows** lists the `--type` values supported on that host, typically `app-image`, `exe`, and `msi`; it does not list `dmg` as a package type directly creatable on Windows. On macOS/Linux, the list of package types and platform options differs.
 
-Nếu máy chỉ có **JRE** hoặc không cung cấp bộ công cụ của JDK, lệnh `jpackage` có thể không sẵn có. Cần có một **JDK phát hành cùng công cụ `jpackage`**, không thể chỉ dựa vào `java -version` rồi khẳng định đóng gói được.
+If a machine only has a **JRE** or lacks the JDK toolkit, `jpackage` may be unavailable. You need a **JDK distribution that includes `jpackage`**—do not rely solely on `java -version` to conclude packaging is possible.
 
-## 3. Phân biệt ba loại sản phẩm đầu ra
+## 3. Distinguishing Three Types of Output Artifacts
 
-### 3.1. JAR: phần ứng dụng có thể tái sử dụng
+### 3.1. JAR: Reusable Application Part
 
-Một tệp `.jar` chứa class và tài nguyên Java đã biên dịch. Nếu được build với `javac --release 17`, nó có thể chạy trên runtime Java tương thích với bytecode/API mục tiêu, nhưng điều đó **không tự giải quyết** các dependency native, quyền truy cập file, giao diện đồ họa hoặc các tích hợp OS.
+A `.jar` file contains compiled Java classes and resources. If built with `javac --release 17`, it can run on a Java runtime compatible with the target bytecode/APIs, but that **does not automatically resolve** native dependencies, file permissions, GUI rendering, or OS integrations.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar demo.jar
 ```
 
-Nếu ứng dụng có dependency bên ngoài, cần cung cấp đúng classpath/module path, hoặc tạo JAR theo chiến lược đóng gói dependency phù hợp. Có JAR là điều kiện đầu vào, không tự tạo launcher/công cụ cài đặt hệ điều hành.
+If the application has external dependencies, supply the proper classpath/module path or choose an appropriate dependency-packaging strategy. Having a JAR is an input prerequisite; it does not create an OS launcher or installer on its own.
 
-### 3.2. Application image: đã có launcher và runtime theo OS
+### 3.2. Application Image: Already Has an OS-Specific Launcher and Runtime
 
-`jpackage --type app-image` tạo **thư mục** chứa launcher của nền tảng, các file ứng dụng và runtime Java cần thiết (do `jlink` tạo hoặc do bạn cung cấp).
+`jpackage --type app-image` creates a **directory** containing the platform launcher, application files, and required Java runtime (created by `jlink` or supplied by you).
 
-Ví dụ cấu trúc khái quát:
+Conceptual layout examples:
 
 ```text
 Windows:
@@ -81,32 +81,32 @@ DemoPack.app/
     runtime/
 ```
 
-Các tên thư mục/file bên trong có thể có thêm file cấu hình, thư viện và tài nguyên, tùy OS/JDK; **không chỉnh cấu trúc nội bộ dựa trên giả định cố định** nếu chưa cần. Nếu phân phối image, phải phân phối **trọn bộ nội dung**, không chỉ copy launcher.
+Internal directory/file names may include extra configuration files, libraries, and resources depending on OS/JDK; **do not modify internal layouts based on fixed assumptions** unless necessary. If distributing an image, distribute the **complete contents**, not just a copied launcher.
 
-`app-image` hữu ích để **thử trước**: tạo image, chạy launcher, xác nhận runtime và tài nguyên đã đầy đủ; sau đó mới tạo installer.
+`app-image` is useful for **testing first**: build the image, run the launcher, confirm the runtime and resources are complete, and only then build the installer.
 
-### 3.3. Native installer: phục vụ cài đặt hệ điều hành
+### 3.3. Native Installer: Built for OS Installation
 
-Native installer là một đầu ra khác, ví dụ:
+A native installer is a separate output, for example:
 
 ```bash
-# Chỉ chạy trên Windows với toolchain installer phù hợp:
+# Run only on Windows with an appropriate installer toolchain:
 jpackage --type msi --name DemoPack \
   --input input --main-jar demo.jar \
   --main-class sample.Main --dest output
 ```
 
-Đây là **lệnh đa dòng Bash minh họa cú pháp option**; trên PowerShell hãy đặt trên một dòng hoặc dùng cú pháp nối dòng của PowerShell. Để tạo `msi`, host phải là Windows và bộ công cụ tạo installer phù hợp phải sẵn có. Nếu chưa cài WiX, `--type app-image` có thể hoạt động trong khi `--type msi` thất bại.
+This is a **multiline Bash command illustrating option syntax**; in PowerShell place it on one line or use PowerShell line continuation. To build an `msi`, the host must be Windows and the proper installer-creation tools must be available. Without WiX installed, `--type app-image` may succeed while `--type msi` fails.
 
-Gói cài đặt cũng cần được kiểm tra hành vi **install/upgrade/uninstall**, không chỉ kiểm tra launcher chạy.
+Installers must also be tested for **install/upgrade/uninstall** behavior, not just launcher execution.
 
-## 4. Ví dụ Java 17+ đầy đủ: tạo Windows application image
+## 4. Complete Java 17+ Example: Creating a Windows Application Image
 
-Bài kiểm thử này dùng **Windows**, vì đây là một nền tảng có thể kiểm chứng được lệnh đóng gói và launcher. Các lệnh ở mục này dành cho **PowerShell trên Windows**, nơi đã có `javac`, `jar` và `jpackage` trên `PATH`.
+This test uses **Windows**, as it is a platform where the packaging command and launcher can be verified directly. Commands in this section target **PowerShell on Windows**, with `javac`, `jar`, and `jpackage` on `PATH`.
 
-### 4.1. Tạo mã nguồn
+### 4.1. Create the Source Code
 
-Đặt tệp `src/sample/Main.java`:
+Place `src/sample/Main.java`:
 
 ```java
 package sample;
@@ -119,11 +119,11 @@ public class Main {
 }
 ```
 
-Mã chỉ dùng Java SE, không có dependency ngoài. `Runtime.version().feature()` hiển thị **phiên bản Java đang chạy** trong runtime được đóng gói; nó không phải phiên bản `--release` dùng khi biên dịch.
+The code uses only Java SE with no external dependencies. `Runtime.version().feature()` displays the **Java version running** inside the packaged runtime; it is not the `--release` version used during compilation.
 
-### 4.2. Biên dịch và tạo JAR
+### 4.2. Compile and Create the JAR
 
-Tại thư mục dự án (có thư mục `src`), dùng PowerShell:
+In the project directory (containing `src`), run in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force classes, input, output | Out-Null
@@ -133,17 +133,17 @@ javac --release 17 -encoding UTF-8 -d classes src/sample/Main.java
 jar --create --file input/demo.jar --main-class sample.Main -C classes .
 ```
 
-- `javac --release 17` biên dịch mã với API và bytecode tương thích Java 17.
-- `jar --create` tạo `input/demo.jar` có `Main-Class` chỉ tới `sample.Main`.
-- `--main-jar demo.jar` ở bước tiếp theo là **đường dẫn tương đối từ thư mục `--input input`**, không phải đường dẫn tuyệt đối ngẫu nhiên.
+- `javac --release 17` compiles code with Java 17-compatible APIs and bytecode.
+- `jar --create` produces `input/demo.jar` with `Main-Class` pointing to `sample.Main`.
+- `--main-jar demo.jar` in the next step is a **relative path from the `--input input` directory**, not an arbitrary absolute path.
 
-Trước khi làm package, có thể kiểm tra bằng:
+Before packaging, verify with:
 
 ```powershell
 java -jar input/demo.jar
 ```
 
-### 4.3. Tạo và chạy image
+### 4.3. Create and Run the Image
 
 ```powershell
 jpackage --type app-image --name DemoPack --input input --main-jar demo.jar --main-class sample.Main --app-version 1.0 --dest output --win-console
@@ -151,43 +151,43 @@ jpackage --type app-image --name DemoPack --input input --main-jar demo.jar --ma
 .\output\DemoPack\DemoPack.exe
 ```
 
-**Đây là lệnh đã kiểm chứng trên Windows với OpenJDK 24, mã được biên dịch bằng `--release 17`.** Đầu ra thực tế:
+**This command was verified on Windows with OpenJDK 24, with code compiled using `--release 17`.** Actual output:
 
 ```text
 PACKAGED_OK=24
 ARGS=0
 ```
 
-Giải thích:
+Explanation:
 
-1. `--type app-image` yêu cầu tạo **thư mục ứng dụng**, không phải bộ cài `msi` hoặc `exe`.
-2. `--input input` chứa JAR và các tài nguyên đi kèm; `--main-jar` và `--main-class` xác định điểm khởi động.
-3. `--name DemoPack` đặt tên ứng dụng/launcher; `--app-version 1.0` khai báo phiên bản.
-4. `--dest output` chọn nơi ghi đầu ra; thư mục Windows ví dụ là `output/DemoPack/`.
-5. `--win-console` là **tùy chọn chỉ dùng trên Windows** để launcher mở console cho chương trình CLI, giúp nhìn thấy `System.out.println`.
-6. `PACKAGED_OK=24` phản ánh **JDK 24 dùng lúc tạo runtime image trong lần kiểm thử**, **không** có nghĩa chương trình phải chạy trên Java 24. Trên host dùng JDK 17 hoặc 21, con số dự kiến thay theo runtime được dùng để đóng gói.
+1. `--type app-image` requests creating an **application directory**, not an `msi` or `exe` installer.
+2. `--input input` holds the JAR and accompanying resources; `--main-jar` and `--main-class` identify the entry point.
+3. `--name DemoPack` sets the app/launcher name; `--app-version 1.0` declares the version.
+4. `--dest output` chooses where output is written; the Windows directory is e.g. `output/DemoPack/`.
+5. `--win-console` is a **Windows-only option** so the launcher opens a console for CLI programs, making `System.out.println` visible.
+6. `PACKAGED_OK=24` reflects **JDK 24 used when building the runtime image during the test**; it does **not** mean the program requires Java 24. On a host using JDK 17 or 21, the expected number changes with the packaging runtime.
 
-Kết quả đã được xác minh bằng việc chạy **launcher trong application image**, không chỉ bằng việc `jpackage` trả mã thành công.
+The result was verified by running **the launcher inside the application image**, not merely by `jpackage` returning success.
 
-### 4.4. Từ image sang installer
+### 4.4. From Image to Installer
 
-Khi Windows image chạy ổn, có thể tạo installer trên **cùng nền tảng Windows**:
+Once the Windows image runs reliably, you can create an installer on the **same Windows platform**:
 
 ```powershell
 jpackage --type msi --name DemoPack --input input --main-jar demo.jar --main-class sample.Main --app-version 1.0 --dest output --win-console
 ```
 
-Lệnh này **chỉ là bước tham khảo, chưa được thực thi trong phép kiểm thử trên** vì việc tạo native installer còn phụ thuộc bộ công cụ WiX thích hợp với phiên bản `jpackage` và cấu hình máy. Không suy luận bộ cài đã được tạo thành công chỉ từ việc `app-image` hoạt động.
+This command is **a reference step only, not executed in the test above**, because creating a native installer also depends on a WiX toolset compatible with the `jpackage` version and machine setup. Do not infer that an installer succeeded solely because `app-image` worked.
 
-Các option khác như `--win-shortcut` và `--win-menu` có thể dùng theo yêu cầu phát hành. Kiểm tra `jpackage --help` trên JDK Windows đang dùng để biết chính xác option, thay vì copy nguyên các option có tiền tố `--win-` sang Linux/macOS.
+Other options such as `--win-shortcut` and `--win-menu` can be added per release requirements. Check `jpackage --help` on the active Windows JDK for exact options instead of copying `--win-` prefixed options onto Linux/macOS.
 
-## 5. Cùng một ứng dụng, tạo gói Linux và macOS như thế nào?
+## 5. How Are Linux and macOS Packages Built for the Same Application?
 
-**Phần có thể tái sử dụng** là mã nguồn, JAR, bản release và thông tin version. **Phần cần chạy lại** là `jpackage` trên runner có OS và kiến trúc mục tiêu.
+The **reusable parts** are the source code, JAR, release version, and version metadata. The **part that must be re-run** is `jpackage` on a runner with the target OS and architecture.
 
-Giả sử mỗi runner đã có `input/demo.jar` (tạo từ cùng nguồn) và một JDK tương thích:
+Assuming each runner already has `input/demo.jar` (built from the same source) and a compatible JDK:
 
-### Linux Debian/Ubuntu: DEB
+### Debian/Ubuntu Linux: DEB
 
 ```bash
 jpackage --type deb \
@@ -199,9 +199,9 @@ jpackage --type deb \
   --dest output
 ```
 
-Cần chạy **trên Linux** với bộ công cụ tạo gói Debian cần thiết, cùng các dependency OS thực tế. Không nên dùng `--type deb` trên Windows. Để phát hành, hãy cài thử trên môi trường Debian/Ubuntu đích hoặc máy thử nghiệm tương ứng, xác nhận launcher và runtime.
+Must be run **on Linux** with the required Debian packaging tools and actual OS dependencies. Do not run `--type deb` on Windows. Before releasing, test installation on the target Debian/Ubuntu environment or an equivalent test machine, verifying the launcher and runtime.
 
-### Linux phân phối RPM
+### RPM-Based Linux
 
 ```bash
 jpackage --type rpm \
@@ -213,9 +213,9 @@ jpackage --type rpm \
   --dest output
 ```
 
-Runner Linux tạo RPM thường cần `rpmbuild`/`rpm-build` và các công cụ của distribution. `rpm` và `deb` **không phải hai phần mở rộng có thể đổi tên để chuyển đổi qua lại**; chúng có metadata và hệ quản lý gói riêng.
+Linux runners building RPMs typically need `rpmbuild`/`rpm-build` and distribution tooling. `rpm` and `deb` are **not two file extensions you can rename between**; they have distinct metadata and package management systems.
 
-### macOS: DMG hoặc PKG
+### macOS: DMG or PKG
 
 ```bash
 jpackage --type dmg \
@@ -237,54 +237,54 @@ jpackage --type pkg \
   --dest output
 ```
 
-Các lệnh này phải chạy **trên macOS**. Gói `dmg` thường chứa ứng dụng `.app` để phân phối, còn `pkg` là định dạng installer có logic cài đặt riêng. Nếu muốn phân phối cho người dùng ngoài môi trường tin cậy, kiểm tra yêu cầu **ký mã (code signing), notarization và Gatekeeper**; việc tạo thành công `dmg` hoặc `pkg` **không** tự chứng minh gói sẽ được macOS chấp nhận mà không có cảnh báo.
+These commands must be run **on macOS**. A `dmg` typically holds the `.app` for distribution, while `pkg` is an installer format with its own installation logic. If distributing to users outside a trusted environment, check **code signing, notarization, and Gatekeeper** requirements; succeeding in creating `dmg` or `pkg` does **not** automatically prove macOS will accept the package without warnings.
 
-**Những lệnh Linux/macOS là cấu hình ví dụ dựa trên công cụ chính thức, không phải đầu ra đã thực thi trên Windows.** Với mỗi OS, cần chạy thực tế trên runner tương ứng.
+**These Linux/macOS commands are example configurations based on official tools, not output executed on Windows.** For each OS, run on its corresponding runner.
 
-## 6. Vì sao không thể dùng một host tạo mọi installer?
+## 6. Why Cannot One Host Build Every Installer?
 
-`jpackage` không đơn thuần “nén JAR rồi đổi tên file”. Nó còn tạo hoặc tích hợp nhiều thành phần phụ thuộc nền tảng:
+`jpackage` does not simply "zip a JAR and rename the file." It creates or integrates multiple platform-dependent components:
 
-- **Native launcher:** tệp thực thi Windows, macOS hoặc Linux, với quy ước khởi động khác nhau.
-- **Java runtime image:** các thư viện thực thi và native modules phải phù hợp OS và **kiến trúc CPU**.
-- **Metadata cài đặt:** thông tin tên, phiên bản, đường dẫn cài đặt, menu, shortcut, file association, quyền install/uninstall khác nhau.
-- **Công cụ OS:** WiX, công cụ Debian/RPM, các tiện ích macOS phục vụ đóng gói và signing.
-- **Mã native bổ sung:** JNI libraries, DLL/`so`/`dylib`, thư viện UI hoặc bộ giải mã có thể yêu cầu build riêng cho OS/CPU.
+- **Native launcher:** a Windows, macOS, or Linux executable with platform-specific startup conventions.
+- **Java runtime image:** runtime libraries and native modules must match the target OS and **CPU architecture**.
+- **Installation metadata:** name, version, install path, menus, shortcuts, file associations, and install/uninstall permissions differ.
+- **OS tools:** WiX, Debian/RPM tools, and macOS utilities for packaging and signing.
+- **Additional native code:** JNI libraries, DLL/`.so`/`.dylib` files, UI libraries, or codecs may require separate builds per OS/CPU.
 
-Ví dụ: chạy JDK Windows x64 sẽ không tự cho ra launcher macOS ARM64 hoặc runtime Linux ARM64 chỉ vì bytecode Java có thể tương thích. Cần toolchain JDK, dependencies và môi trường build dành cho đích.
+For example, running a Windows x64 JDK will not yield a macOS ARM64 launcher or a Linux ARM64 runtime simply because Java bytecode is portable. You need the target's JDK toolchain, dependencies, and build environment.
 
-**Giải pháp đúng không phải tìm tham số `--target-os`** (không có trong `jpackage` chuẩn), mà tổ chức build trên Windows/macOS/Linux tương ứng. VM, container hoặc CI runner có thể dùng **khi thực sự chạy đúng OS/toolchain**. Linux container không phải macOS, và một container không biến Windows runtime thành macOS runtime.
+**The right solution is not hunting for a `--target-os` flag** (which does not exist in standard `jpackage`), but organizing builds on the corresponding Windows/macOS/Linux hosts. VMs, containers, or CI runners can be used **when they genuinely run the matching OS/toolchain**. A Linux container is not macOS, and a container does not turn a Windows runtime into a macOS runtime.
 
-## 7. Ràng buộc kiến trúc CPU và phiên bản JDK
+## 7. CPU Architecture and JDK Version Constraints
 
-Hệ điều hành không phải yếu tố duy nhất. Cần phân biệt:
+Operating system is not the only factor. Distinguish across these axes:
 
-| Trục tương thích | Ví dụ | Điều phải xác nhận |
+| Compatibility Axis | Examples | What Must Be Verified |
 | --- | --- | --- |
-| OS | Windows, macOS, Linux | Launcher/native installer tạo trên OS thích hợp |
-| Kiến trúc | x86-64, ARM64 | JDK/runtime và thư viện native phù hợp kiến trúc đích |
-| Phiên bản Java | 17, 21, 25... | Bytecode/API ứng dụng và runtime được đóng gói |
-| Phân phối Linux | Debian/Ubuntu, RPM-based | Package manager, các thư viện hệ thống và dependency |
-| Chính sách cài đặt | User/system-wide, signed/unsigned | Quyền, đường dẫn, cơ chế trust và ký gói |
+| OS | Windows, macOS, Linux | Launcher/native installer created on the matching OS |
+| Architecture | x86-64, ARM64 | JDK/runtime and native libraries match target architecture |
+| Java Version | 17, 21, 25... | Application bytecode/API and bundled runtime |
+| Linux Distribution | Debian/Ubuntu, RPM-based | Package manager, system libraries, and dependencies |
+| Install Policy | User/system-wide, signed/unsigned | Permissions, paths, trust mechanisms, and signing |
 
-Cần hiểu hai thao tác độc lập:
+Understand two independent operations:
 
 ```bash
 javac --release 17 ...
 jpackage --type app-image ...
 ```
 
-Lệnh `javac --release 17` đặt **mức tương thích biên dịch Java**, không đổi runtime và launcher của `jpackage` thành Java 17. Nếu chạy `jpackage` từ JDK 24, runtime được tạo thường dựa trên JDK đó; nếu muốn kiểm soát runtime, hãy dùng đúng JDK đóng gói hoặc chỉ rõ `--runtime-image` phù hợp.
+`javac --release 17` sets the **Java compilation compatibility level**; it does not turn `jpackage`'s runtime and launcher into Java 17. If `jpackage` runs from JDK 24, the generated runtime is typically based on JDK 24; to control the runtime, use the intended packaging JDK or explicitly pass a matching `--runtime-image`.
 
-### `--runtime-image` và `jlink`
+### `--runtime-image` and `jlink`
 
-Nếu không truyền `--runtime-image`, `jpackage` thường gọi `jlink` để tạo runtime. Bạn cũng có thể tạo trước runtime:
+When `--runtime-image` is omitted, `jpackage` typically calls `jlink` to create the runtime. You can also build the runtime in advance:
 
 ```bash
 jlink --add-modules java.base,java.logging --output appRuntime
 ```
 
-Rồi dùng khi đóng gói:
+Then use it during packaging:
 
 ```bash
 jpackage --type app-image --name DemoPack \
@@ -292,69 +292,69 @@ jpackage --type app-image --name DemoPack \
   --runtime-image appRuntime --dest output
 ```
 
-Các lệnh là **mẫu minh họa**; runtime `appRuntime` phải được tạo đúng OS/CPU và chứa **đầy đủ module mà ứng dụng thực sự dùng**, không chỉ module mẫu trong lệnh `jlink`. Với ứng dụng có JDBC, JavaFX, crypto/provider, reflection, `ServiceLoader` hoặc các thư viện khác, cần kiểm tra các module/dịch vụ tương ứng và test launcher thực sự.
+These commands are **illustrative templates**; `appRuntime` must be built for the matching OS/CPU and contain **all modules the application actually uses**, not just the sample modules in the `jlink` command. For apps using JDBC, JavaFX, crypto/providers, reflection, `ServiceLoader`, or other libraries, verify the corresponding modules/services and test the real launcher.
 
-Một khác biệt phiên bản cần lưu ý khi nâng cấp: trong **JDK 25 trở lên**, `jpackage` không còn tự động đưa các **service bindings** vào runtime image như một số phiên bản trước. Nếu ứng dụng dựa vào `ServiceLoader`, cần kiểm tra các provider trong image và cân nhắc tùy chọn `jlink --bind-services` qua cấu hình `--jlink-options` thích hợp. Đây là lý do không nên đổi JDK build mà bỏ qua bước smoke test.
+One version difference to watch when upgrading: in **JDK 25 and later**, `jpackage` no longer automatically includes **service bindings** in the runtime image as in some earlier releases. If the application relies on `ServiceLoader`, inspect providers in the image and consider `jlink --bind-services` via an appropriate `--jlink-options` configuration. This is why you should never change the build JDK while skipping smoke tests.
 
-## 8. Ràng buộc công cụ hệ điều hành trước khi tạo installer
+## 8. OS Tooling Constraints Before Creating an Installer
 
-### Windows: WiX và installer
+### Windows: WiX and Installers
 
-Khi tạo `--type exe` hoặc `--type msi`, công cụ cần các thành phần build installer của Windows (thường là **WiX Toolset**, với phiên bản phù hợp JDK). Nếu thiếu hoặc không tương thích, lệnh tạo installer có thể lỗi **dù JAR chạy tốt và app-image đã được tạo thành công**.
+When creating `--type exe` or `--type msi`, the tool needs Windows installer build components (typically **WiX Toolset** at a version compatible with the JDK). If missing or incompatible, installer creation can fail **even though the JAR runs well and `app-image` succeeded**.
 
-Trước khi build nên:
+Before building, you should:
 
-- Kiểm tra `jpackage --help`, môi trường Windows và công cụ WiX tương thích theo hướng dẫn của JDK đang dùng.
-- Kiểm tra metadata tên/version, hành vi cài đặt theo user/hệ thống, menu/shortcut và cơ chế update.
-- Nếu cần phân phối rộng rãi, kiểm tra quy trình **ký executable/installer** và uy tín/chính sách trust trên Windows.
-- Thực hiện thử nghiệm **install – launch – upgrade – uninstall**, không chỉ chạy `java -jar`.
+- Check `jpackage --help`, the Windows environment, and the compatible WiX tools per the active JDK's documentation.
+- Verify name/version metadata, per-user/system-wide install behavior, menus/shortcuts, and update mechanisms.
+- If distributing broadly, verify **executable/installer signing** and Windows trust/reputation policies.
+- Run **install – launch – upgrade – uninstall** tests, not just `java -jar`.
 
-**Không dùng thành công của `--type app-image` để kết luận WiX sẵn sàng.** App-image không nhất thiết yêu cầu toàn bộ công cụ tạo installer.
+**Do not use `--type app-image` success to conclude WiX is ready.** `app-image` does not necessarily require the full installer toolchain.
 
-### macOS: signing và notarization
+### macOS: Signing and Notarization
 
-Để đóng gói trên macOS có thể cần các **Xcode command-line tools** cho một số thao tác, đặc biệt signing hoặc tùy chỉnh DMG icon. Quy trình phát hành công khai thường phải xét identity ký, entitlements, yêu cầu notarization và chính sách Gatekeeper.
+Packaging on macOS may require **Xcode command-line tools** for certain operations, especially signing or customizing the DMG icon. Public release workflows usually must address signing identities, entitlements, notarization requirements, and Gatekeeper policies.
 
-`jpackage --mac-sign` là **tùy chọn dành cho macOS**, không hoạt động trên Windows/Linux. Không coi mọi gói macOS chưa ký đều không thể tạo; **khả năng tạo file** và **khả năng phân phối/cài đặt không cảnh báo** là hai yêu cầu riêng.
+`jpackage --mac-sign` is a **macOS-specific option** and does not work on Windows/Linux. Do not assume unsigned macOS packages cannot be built; **being able to produce a file** and **being able to distribute/install without warnings** are two separate requirements.
 
-Khi hỗ trợ cả Intel và Apple Silicon, kiểm tra kiến trúc/khả năng tương thích của JDK và mọi thư viện native. Đừng giả định một `.app` tạo bằng runtime x64 tự trở thành ARM64 khi đổi máy chạy.
+When supporting both Intel and Apple Silicon, check architecture/compatibility of the JDK and every native library. Never assume an `.app` built with an x64 runtime becomes ARM64 when moved to another machine.
 
-### Linux: công cụ tạo DEB/RPM và dependency
+### Linux: DEB/RPM Tools and Dependencies
 
-Trên môi trường thích hợp, build DEB thường cần **Debian packaging tools** (một số distro/runner cần `fakeroot`); build RPM cần **RPM build tools**. Hãy xác nhận bằng tài liệu của JDK và hệ Linux đích đang dùng, không suy diễn một dependency list cố định cho mọi distribution.
+In the appropriate environment, building a DEB usually requires **Debian packaging tools** (some distros/runners require `fakeroot`); building an RPM requires **RPM build tools**. Confirm against the JDK and target Linux documentation rather than assuming a fixed dependency list for every distribution.
 
-Sau khi build, kiểm tra thông tin package, dependency native và quyền cài đặt. Một DEB chạy được trên một bản Ubuntu không bảo đảm sẽ chạy trên mọi Linux, nhất là khi có thư viện đồ họa, glibc hoặc thư viện native khác.
+After building, check package metadata, native dependencies, and install permissions. A DEB working on one Ubuntu version is not guaranteed to work on every Linux, especially when graphics libraries, glibc, or other native libraries are involved.
 
-## 9. Những tùy chọn dễ nhầm
+## 9. Easily Confused Options
 
-| Tùy chọn | Dùng để làm gì? | Lưu ý |
+| Option | What Is It For? | Notes |
 | --- | --- | --- |
-| `--type app-image` | Tạo thư mục ứng dụng chạy được trên host OS | Không phải installer |
-| `--type exe/msi/deb/rpm/dmg/pkg` | Tạo installer theo OS | Chỉ định loại phù hợp host/toolchain |
-| `--app-image DIR` | Dùng một **image đã tạo** làm đầu vào cho bước package/sign phù hợp | **Khác** `--type app-image` |
-| `--input DIR` | Thư mục chứa JAR và file ứng dụng để copy vào image | Kiểm soát nội dung, tránh copy file thừa/secret |
-| `--main-jar FILE` | JAR chính đối với ứng dụng non-modular | Tên file tương đối từ `--input` |
-| `--main-class CLASS` | Main class trong JAR chính | Phải đúng package/class thực tế |
-| `--module MOD/CLASS` | Điểm khởi động cho ứng dụng modular | Không trộn cùng `--main-jar` |
-| `--runtime-image DIR` | Dùng runtime đã chuẩn bị trước | Phải phù hợp OS/CPU và đủ module |
-| `--add-modules` | Bổ sung module cho runtime được tạo | Không bù được dependency ngoài bị thiếu |
-| `--dest DIR` | Thư mục ghi đầu ra | Không đổi nền tảng đích |
-| `--icon FILE` | Biểu tượng ứng dụng/gói | Định dạng và quy tắc theo OS, ví dụ ICO/ICNS/PNG |
-| `--win-console` | Launcher console Windows cho CLI | Không phải tùy chọn chung trên Linux/macOS |
-| `--verbose` | In thông tin chẩn đoán thêm khi đóng gói | Dùng khi package lỗi |
+| `--type app-image` | Creates a runnable app directory on the host OS | Not an installer |
+| `--type exe/msi/deb/rpm/dmg/pkg` | Creates an OS-specific installer | Specify a type matching host/toolchain |
+| `--app-image DIR` | Uses an **already-created image** as input for packaging/signing | **Different** from `--type app-image` |
+| `--input DIR` | Directory containing JARs and app files copied into the image | Control contents; avoid copying extra/secret files |
+| `--main-jar FILE` | Main JAR for non-modular apps | Filename relative to `--input` |
+| `--main-class CLASS` | Main class in the main JAR | Must match the actual package/class |
+| `--module MOD/CLASS` | Entry point for modular apps | Do not mix with `--main-jar` |
+| `--runtime-image DIR` | Uses a pre-built runtime | Must match OS/CPU and include all modules |
+| `--add-modules` | Adds modules to the generated runtime | Cannot compensate for missing external dependencies |
+| `--dest DIR` | Output directory | Does not change the target platform |
+| `--icon FILE` | Application/package icon | Format and rules per OS, e.g., ICO/ICNS/PNG |
+| `--win-console` | Windows console launcher for CLI | Not a general Linux/macOS option |
+| `--verbose` | Prints extra diagnostics during packaging | Use when packaging fails |
 
-**Sai thường gặp:** dùng `--app-image output` khi ý định là **tạo mới** image. Khi tạo mới, dùng `--type app-image`. `--app-image` nhận **một đường dẫn tới image đã có** để làm đầu vào trong trường hợp phù hợp.
+**Common mistake:** passing `--app-image output` when the intent is to **create a new** image. To create a new image, use `--type app-image`. `--app-image` accepts **a path to an existing image** as input when appropriate.
 
-## 10. Thiết kế CI/CD cho ba hệ điều hành
+## 10. Designing CI/CD for Three Operating Systems
 
-Một pipeline có thể gồm phần **chung** và các job **theo OS**:
+A pipeline can combine a **shared** stage with **OS-specific** jobs:
 
 ```text
-              Nguồn Java + kiểm thử
+              Java Source + Tests
                        |
              Build JAR / modules
                        |
-             Lưu artifact chung
+             Store shared artifact
                        |
              +---------+---------+
              |         |         |
@@ -364,105 +364,105 @@ Một pipeline có thể gồm phần **chung** và các job **theo OS**:
              |         |         |
           exe/msi    dmg/pkg    deb/rpm
              |         |         |
-         Test cài   Test app    Test cài
-          đặt/gỡ     /ký số      đặt/gỡ
+         Test inst/  Test app   Test inst/
+          uninstall   /signing   uninstall
              +---------+---------+
                        |
-                Phát hành theo OS
+                 Release per OS
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. **Tái sử dụng nguồn/JAR:** công việc biên dịch và unit test có thể dùng một artifact chung nếu dependency thuần Java.
-2. **Chạy jpackage riêng:** dùng runner Windows cho Windows, macOS cho macOS, Linux cho Linux. Nếu cần cả `msi` và `exe`, thực hiện riêng bước tạo từng định dạng.
-3. **Ghép đúng kiến trúc:** tạo artifact x64/ARM64 theo môi trường và dependency native tương ứng; đưa OS/architecture vào tên artifact phân phối.
-4. **Cấp công cụ cho từng job:** WiX, công cụ package Linux, công cụ macOS/signing; xác định phiên bản thay vì phụ thuộc “máy build ngẫu nhiên”.
-5. **Kiểm tra sản phẩm thật:** launcher từ app-image, cài đặt, chạy, gỡ, bản nâng cấp, file association/shortcut nếu dùng.
-6. **Bảo mật bí mật ký gói:** certificate/private key và credential notarization chỉ có trên job được bảo vệ; không đóng chúng vào JAR, package hoặc JFR/log.
-7. **Gắn thông tin phiên bản:** JDK toolchain, `jpackage` version, mã ứng dụng, phiên bản installer và kiến trúc phải có thể truy vết.
+1. **Reuse source/JAR:** compilation and unit tests can share one artifact if dependencies are pure Java.
+2. **Run `jpackage` separately:** use a Windows runner for Windows, macOS for macOS, and Linux for Linux. If both `msi` and `exe` are needed, create each format in a separate step.
+3. **Match architectures:** produce x64/ARM64 artifacts matching the environment and native dependencies; include OS/architecture in distribution artifact names.
+4. **Provision tools per job:** WiX, Linux packaging tools, macOS/signing tools; pin versions instead of relying on an "arbitrary build machine."
+5. **Verify real outputs:** launcher from `app-image`, install, launch, uninstall, upgrade, and file associations/shortcuts if used.
+6. **Protect signing secrets:** certificates/private keys and notarization credentials live only on protected jobs; never package them into JARs, packages, JFR, or logs.
+7. **Attach version metadata:** JDK toolchain, `jpackage` version, app code, installer version, and architecture must be traceable.
 
-**Nếu build là trên container hoặc VM**, cần chắc chắn OS bên trong **thật sự** phù hợp với loại gói và có quyền/công cụ cần thiết. Một Linux Docker container chạy trên máy macOS vẫn là môi trường Linux khi gọi `jpackage` trong container; nó không tạo DMG macOS hợp lệ chỉ nhờ host vật lý là Mac.
+**If building in a container or VM**, make sure the OS inside **genuinely** matches the package type and has the needed permissions and tools. A Linux Docker container running on a macOS machine is still a Linux environment when calling `jpackage` inside the container; it will not build a valid macOS DMG just because the physical host is a Mac.
 
-## 11. Quy trình kiểm thử sau khi đóng gói
+## 11. Post-Packaging Verification Workflow
 
-Một phép thử có ý nghĩa nên gồm **ba mức**.
+Meaningful testing should cover **three levels**.
 
-### Mức 1 — Kiểm thử ứng dụng trước đóng gói
+### Level 1 — Pre-Packaging Application Testing
 
-- `javac` và unit tests chạy thành công.
-- JAR/module khởi động được; resource/dependency tồn tại.
-- Kiểm tra phiên bản Java mục tiêu (`--release` hoặc cấu hình toolchain).
+- `javac` and unit tests pass.
+- JAR/module starts; resources and dependencies are present.
+- Verify target Java version (`--release` or toolchain config).
 
-### Mức 2 — Kiểm thử application image
+### Level 2 — Application Image Testing
 
-- `jpackage --type app-image` thành công.
-- **Launcher được tạo** đúng trên host, chạy và in/hiển thị kết quả chính xác.
-- App có thể đọc resource, font, locale, native library và config dự kiến.
-- Không phụ thuộc nhầm vào JDK cài sẵn trên máy phát triển hoặc current working directory.
-- Ứng dụng không giả định thư mục cài đặt **có thể ghi được**; dữ liệu người dùng và cache nên dùng vị trí phù hợp OS.
+- `jpackage --type app-image` succeeds.
+- The **generated launcher** is present on the host, runs, and prints/renders expected output.
+- The app can read expected resources, fonts, locales, native libraries, and configs.
+- No accidental reliance on a pre-installed JDK on the developer machine or current working directory.
+- The application does not assume the installation directory is **writable**; user data and caches use OS-appropriate paths.
 
-### Mức 3 — Kiểm thử native installer
+### Level 3 — Native Installer Testing
 
-- Tạo đúng định dạng và kiến trúc.
-- Cài đặt trên máy thử **không có sẵn JDK**; ứng dụng vẫn chạy bằng runtime đi kèm.
-- Kiểm tra quyền install/uninstall, đường dẫn, shortcuts, icon, file associations nếu có.
-- Kiểm tra upgrade/downgrade theo chính sách version, đặc biệt Windows MSI/EXE.
-- Trên macOS, kiểm tra signature/notarization/Gatekeeper theo kênh phát hành.
-- Trên Linux, kiểm tra dependency và package manager của distro đích.
-- Lưu artifact build, log lỗi và phiên bản công cụ để có thể tái hiện.
+- Built with the right format and architecture.
+- Installed on a test machine **without a pre-installed JDK**; the app still runs using its bundled runtime.
+- Verify install/uninstall permissions, paths, shortcuts, icons, and file associations if any.
+- Verify upgrade/downgrade per version policy, especially for Windows MSI/EXE.
+- On macOS, verify signature/notarization/Gatekeeper per distribution channel.
+- On Linux, verify dependencies and the target distro's package manager.
+- Archive build artifacts, error logs, and tool versions for reproducibility.
 
-Không nên xem quá trình tạo installer **mã thoát 0** là hoàn thành QA. Cần cài và chạy thực sự trên máy đích hoặc môi trường kiểm thử có cấu hình tương đương.
+Do not treat an installer build returning **exit code 0** as completed QA. Install and run it for real on a target machine or an identically configured test environment.
 
-## 12. Xử lý các lỗi phổ biến
+## 12. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách giải quyết |
+| Symptom | Likely Cause | Solution |
 | --- | --- | --- |
-| `jpackage: command not found` | Máy không có JDK/tool trong PATH | Cài JDK có `jpackage`, xác minh `jpackage --version` |
-| `--type dmg` không được chấp nhận trên Windows | Định dạng khác OS host | Chạy job macOS |
-| `--type msi` thất bại nhưng app-image chạy | Thiếu/chưa tương thích WiX hoặc cấu hình installer | Kiểm tra toolchain, chạy `--verbose` |
-| `--type deb` lỗi trên Linux | Thiếu Debian packaging tools, quyền/thư mục | Cài công cụ thích hợp, kiểm tra log |
-| `--type rpm` lỗi | Thiếu `rpmbuild`/metadata hợp lệ | Cài RPM build tools và xác nhận config |
-| Ứng dụng trong image không mở được | Sai main class, thiếu dependency/module/resource, JNI sai OS | Test launcher và kiểm tra log, module runtime |
-| Ứng dụng chạy `java -jar` nhưng image lỗi | Runtime image được tạo khác môi trường phát triển | Rà soát `jlink`, `--add-modules`, service providers, native libs |
-| macOS cảnh báo ứng dụng chưa đáng tin | Vấn đề signing/notarization hoặc chính sách Gatekeeper | Ký, kiểm tra entitlements và quy trình phân phối |
-| Windows chạy launcher nhưng không thấy `println` | Console launcher không được cấu hình | Dùng `--win-console` cho ứng dụng CLI trên Windows |
-| Installer chạy trên x64 nhưng không chạy trên ARM64 | Runtime/native library không đúng kiến trúc | Tạo/test gói trên runner kiến trúc phù hợp |
-| Thay đuôi `.exe` sang `.dmg` | Không biến đổi nội dung hệ điều hành | Phải đóng gói lại trên OS đích |
-| Ứng dụng cố ghi vào thư mục cài đặt | Thư mục cài thường hạn chế quyền ghi | Dùng user data/cache path phù hợp nền tảng |
+| `jpackage: command not found` | Machine lacks JDK/tool in PATH | Install a JDK with `jpackage`, verify `jpackage --version` |
+| `--type dmg` rejected on Windows | Format does not match host OS | Run on a macOS job |
+| `--type msi` fails while `app-image` works | Missing/incompatible WiX or installer config | Check toolchain, run `--verbose` |
+| `--type deb` fails on Linux | Missing Debian packaging tools, permissions/directories | Install proper tools, inspect logs |
+| `--type rpm` fails | Missing `rpmbuild` or invalid metadata | Install RPM build tools and check config |
+| App inside image fails to open | Wrong main class, missing dependency/module/resource, wrong-OS JNI | Test launcher and check logs, runtime modules |
+| App works with `java -jar` but image fails | Generated runtime image differs from dev environment | Review `jlink`, `--add-modules`, service providers, native libs |
+| macOS warns app is untrusted | Signing/notarization or Gatekeeper policy issue | Sign, verify entitlements, and check distribution process |
+| Windows launcher runs with no `println` | Console launcher not configured | Use `--win-console` for Windows CLI apps |
+| Installer works on x64 but fails on ARM64 | Runtime/native library has wrong architecture | Build/test package on matching-architecture runner |
+| Renaming `.exe` to `.dmg` | Does not convert OS binaries | Repackage on the target OS |
+| App tries to write to install folder | Install folders typically restrict write permissions | Use platform-appropriate user data/cache paths |
 
-Không nên sửa lỗi gói bằng cách bỏ qua quyền cài đặt, chạy mọi thứ dưới quyền quản trị hoặc tắt cơ chế bảo vệ OS. Cần điều tra nguyên nhân theo công cụ và môi trường đích.
+Do not fix packaging errors by bypassing install permissions, running everything as administrator, or disabling OS security protections. Investigate the root cause across the tools and target environment.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**Câu 1:** Có thể chạy một lần `jpackage --type msi` trên Linux để có gói Windows không?
+**Q1:** Can you run `jpackage --type msi` once on Linux to get a Windows package?
 
-**Đáp án:** Không. `jpackage` không hỗ trợ cross-platform package; cần chạy trên Windows và có toolchain installer phù hợp.
+**Answer:** No. `jpackage` does not support cross-platform packaging; you must run on Windows with a suitable installer toolchain.
 
-**Câu 2:** `javac --release 17` có bảo đảm runtime trong gói sẽ là JDK 17 không?
+**Q2:** Does `javac --release 17` guarantee the runtime inside the package will be JDK 17?
 
-**Đáp án:** Không. `--release` kiểm soát mức biên dịch. Runtime do `jpackage`/`jlink` tạo theo JDK dùng khi đóng gói, trừ khi được cấu hình bằng một runtime image phù hợp.
+**Answer:** No. `--release` controls compilation level. The runtime built by `jpackage`/`jlink` matches the packaging JDK unless explicitly configured with a suitable runtime image.
 
-**Câu 3:** Nếu một Windows app-image chạy thành công, có thể khẳng định `msi` đã sẵn sàng không?
+**Q3:** If a Windows `app-image` runs successfully, can you assume `msi` is ready?
 
-**Đáp án:** Không. Native installer có thể cần WiX và metadata/quy trình build khác; phải thử tạo và cài `msi` riêng.
+**Answer:** No. Native installers may require WiX and separate metadata/build steps; test building and installing the `msi` separately.
 
-**Câu 4:** Vì sao chuyển một application image đã tạo trên Windows nguyên thư mục sang Linux không phải giải pháp cross-platform?
+**Q4:** Why is copying a Windows-built application image directory directly to Linux not a cross-platform solution?
 
-**Đáp án:** Image chứa **native launcher và runtime Windows**, không phải chỉ Java bytecode.
+**Answer:** The image contains a **Windows native launcher and runtime**, not just Java bytecode.
 
-**Câu 5:** Ứng dụng dùng `ServiceLoader` có thể cần kiểm tra gì khi đổi JDK đóng gói?
+**Q5:** What might an app using `ServiceLoader` need to check when changing the packaging JDK?
 
-**Đáp án:** Xác minh runtime image có module/provider cần dùng; lưu ý chính sách service binding khác giữa các JDK (đặc biệt JDK 25+), kiểm tra `--jlink-options`/`--bind-services` khi thực sự cần và smoke test launcher.
+**Answer:** Verify the runtime image has the required modules/providers; watch for service-binding policy differences across JDKs (especially JDK 25+), inspect `--jlink-options`/`--bind-services` when genuinely needed, and smoke-test the launcher.
 
-**Câu 6:** Quy trình CI cho ba OS nên chia thế nào?
+**Q6:** How should a CI pipeline for three OSes be split?
 
-**Đáp án:** Có thể build/test JAR chung, sau đó chạy **các job packaging riêng trên Windows/macOS/Linux**, mỗi job có JDK, toolchain OS, signing và phép thử cài đặt phù hợp.
+**Answer:** You can build/test the JAR in common, then run **separate packaging jobs on Windows/macOS/Linux**, each with its own JDK, OS toolchain, signing, and installation tests.
 
-**Ghi nhớ:** `jpackage` tạo launcher, runtime và gói cài đặt mang tính **nền tảng đích**, không phải một trình biên dịch installer xuyên OS. Để phát hành nhiều hệ điều hành, hãy **dùng cùng mã Java/JAR nhưng đóng gói trên từng OS/kiến trúc**, kiểm tra công cụ native, runtime image, ký gói và cài đặt thực tế. `--type app-image` giúp thử sản phẩm trước khi tạo native installer.
+**Key takeaway:** `jpackage` produces a launcher, runtime, and installer tailored to the **target platform**, not a cross-OS installer compiler. To release across multiple operating systems, **use the same Java code/JAR while packaging on each OS/architecture**, and verify native tools, runtime images, signing, and real installation. `--type app-image` helps test the product before building native installers.
 
-### Tham khảo chính thức còn áp dụng
+### Applicable Official References
 
-- [JEP 392 — Packaging Tool (chuẩn từ JDK 16)](https://openjdk.org/jeps/392).
+- [JEP 392 — Packaging Tool (standard since JDK 16)](https://openjdk.org/jeps/392).
 - [JDK 25 — Packaging Overview and Prerequisites](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html).
 - [JDK 25 — jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html).
 - [JDK 21 — jpackage Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html).

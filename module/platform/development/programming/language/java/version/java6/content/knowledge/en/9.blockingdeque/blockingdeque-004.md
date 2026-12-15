@@ -1,62 +1,62 @@
-# takeFirst, takeLast và chờ khi hàng đợi rỗng
+# takeFirst, takeLast, and Waiting When the Queue Is Empty
 
-## 1. Lấy phần tử ở hai đầu có ý nghĩa gì?
+## 1. What does taking elements from both ends mean?
 
-`BlockingDeque<E>` là hàng đợi hai đầu có các thao tác chờ. Bên tạo công việc đưa phần tử vào deque; bên xử lý lấy phần tử ra. `first` chỉ đầu deque, `last` chỉ cuối deque. Một lần lấy thành công vừa trả về phần tử vừa xóa nó khỏi deque.
+`BlockingDeque<E>` is a double-ended queue with waiting operations. The work creator puts elements into the deque; the processor takes elements out. `first` refers to the head of the deque, and `last` refers to the tail. A successful removal both returns the element and deletes it from the deque.
 
 ```text
-đầu (first)                         cuối (last)
+head (first)                        tail (last)
     A  <------------>  B  <------------>  C
 
-takeFirst() lấy A             takeLast() lấy C
+takeFirst() takes A             takeLast() takes C
 ```
 
-Hai lời gọi trên minh họa hai lựa chọn đối với cùng trạng thái ban đầu; nếu thực hiện liên tiếp, lời gọi sau nhìn thấy trạng thái sau lần lấy trước.
+The two calls above illustrate two options on the same initial state; if executed consecutively, the second call sees the state remaining after the first removal.
 
-`takeFirst()` chờ khi chưa có phần tử để lấy ở đầu; `takeLast()` làm tương tự ở cuối. Cả hai có chữ ký `E ...() throws InterruptedException`, không có tham số thời hạn và không trả `null` để báo rỗng. `BlockingDeque` không cho phép chứa `null`. Các hợp đồng này vẫn có trong Java hiện đại. [Tài liệu BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
+`takeFirst()` waits when no element is available at the head; `takeLast()` does the same at the tail. Both have the signature `E ...() throws InterruptedException`, take no timeout parameter, and do not return `null` to signal emptiness. `BlockingDeque` does not permit `null` elements. These contracts remain present in modern Java. [BlockingDeque documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
 
-Trong bài này, lớp triển khai là `LinkedBlockingDeque`. Không thay bằng `ArrayDeque`: có cùng hình dạng hai đầu không đồng nghĩa có khả năng chờ và an toàn khi nhiều luồng cùng truy cập.
+In this article, the implementation class is `LinkedBlockingDeque`. Do not substitute `ArrayDeque`: having the same double-ended shape does not mean having waiting capability or thread safety under concurrent access.
 
-## 2. Vì sao cần chờ thay vì liên tục kiểm tra?
+## 2. Why wait instead of polling repeatedly?
 
-Giả sử luồng xử lý sẵn sàng lúc 09:00:00 nhưng công việc chỉ đến lúc 09:00:02. Khoảng trống hai giây không phải lỗi; bên tạo và bên xử lý vốn chạy độc lập.
+Suppose the worker thread is ready at 09:00:00, but work does not arrive until 09:00:02. That two-second gap is not an error; the producer and consumer run independently.
 
-Một cách tự viết thường gặp là gọi `pollFirst()` trong vòng lặp cho đến khi nhận được dữ liệu. Khi hàng đợi rỗng lâu, vòng lặp tiếp tục thực hiện những lần kiểm tra không tạo ra tiến triển. Thêm `sleep` vào vòng lặp lại buộc ta chọn một khoảng nghỉ: quá ngắn thì kiểm tra nhiều, quá dài thì phản ứng chậm.
+A common hand-rolled approach is calling `pollFirst()` in a loop until data arrives. When the queue stays empty for a long time, the loop keeps executing checks that produce no progress. Adding `sleep` to the loop forces you to pick an interval: too short causes excessive checks, too long delays reaction time.
 
-Với `takeFirst()`, ý định được diễn đạt trực tiếp: “tôi cần một phần tử ở đầu; nếu chưa có thì chờ”. Luồng gọi chưa thể đi tiếp đến câu lệnh xử lý cho đến khi lấy được phần tử hoặc lời gọi kết thúc bằng ngoại lệ. Các luồng khác vẫn có thể thêm/lấy công việc; toàn bộ chương trình không vì thế mà dừng lại.
+With `takeFirst()`, the intent is expressed directly: "I need an element from the head; if none is available yet, wait." The calling thread cannot proceed to the processing statement until it obtains an element or the call terminates with an exception. Other threads can still add/remove work; the whole program does not freeze.
 
 ```java
-// Đoạn minh họa bên trong một phương thức cho phép ném InterruptedException.
+// Illustrative snippet inside a method permitted to throw InterruptedException.
 String job = deque.takeFirst();
-process(job); // Chỉ chạy sau khi đã lấy được job.
+process(job); // Runs only after job has been retrieved.
 ```
 
-Trong đoạn này, `deque` và `process` do ứng dụng cung cấp; đây không phải chương trình độc lập. Cơ chế chờ thuộc lớp triển khai deque, vì vậy không cần tự bọc `takeFirst()` bằng `synchronized`, `wait()` hoặc `notify()`.
+In this snippet, `deque` and `process` are provided by the application; it is not a standalone program. The waiting mechanism belongs to the deque implementation, so there is no need to wrap `takeFirst()` yourself with `synchronized`, `wait()`, or `notify()`.
 
-## 3. Diễn tiến khi deque rỗng
+## 3. Progression when the deque is empty
 
-Xét một luồng xử lý C và một luồng tạo P:
+Consider one worker thread `C` and one producer thread `P`:
 
-1. C gọi `takeFirst()` khi chưa có công việc.
-2. C chưa nhận được kết quả và phải chờ.
-3. P đưa một phần tử vào deque.
-4. Nếu C lấy được phần tử đó, lời gọi trả về và C tiếp tục xử lý.
+1. `C` calls `takeFirst()` when no work is present.
+2. `C` does not receive a result yet and has to wait.
+3. `P` puts an element into the deque.
+4. If `C` obtains that element, the call returns and `C` proceeds to process it.
 
-Cụm “nếu C lấy được” có ý nghĩa khi có nhiều luồng xử lý. Một phần tử không được phát cho tất cả luồng đang đợi. Một luồng có thể lấy trước; các luồng còn lại vẫn cần chờ công việc khác. Không suy ra thứ tự đánh thức hay thứ tự hoàn thành từ thứ tự gọi `takeFirst()`.
+The phrase "if `C` obtains" matters when multiple worker threads exist. A single element is not broadcast to all waiting threads. One thread can take it first; the remaining threads still need to wait for other work. Do not deduce wakeup order or completion order from the call order of `takeFirst()`.
 
-Khi deque rỗng, đầu và cuối đều không có phần tử. Vì thế luồng đang gọi `takeLast()` vẫn có thể được phục vụ bởi một phần tử mà bên tạo thêm qua `putFirst()`. Tên đầu thêm và đầu lấy không bắt buộc phải giống nhau; chúng quyết định chính sách sắp xếp công việc.
+When the deque is empty, neither the head nor the tail holds an element. Therefore, a thread calling `takeLast()` can still be served by an element added via `putFirst()`. The insertion end and removal end do not have to match; they determine the job-ordering policy.
 
-| Bên tạo và bên lấy | Cách hiểu khi không có thao tác xen vào |
+| Producer and consumer | Interpretation without interleaved operations |
 | --- | --- |
-| Thêm liên tiếp bằng `putLast`, lấy bằng `takeFirst` | Thứ tự vào trước ra trước (FIFO) |
-| Thêm liên tiếp bằng `putLast`, lấy bằng `takeLast` | Thứ tự vào sau ra trước (LIFO) |
-| Trộn thêm/lấy ở cả hai đầu | Phải xét từng thao tác; không tự gán nhãn FIFO |
+| Insert sequentially with `putLast`, take with `takeFirst` | First-in, first-out (FIFO) order |
+| Insert sequentially with `putLast`, take with `takeLast` | Last-in, first-out (LIFO) order |
+| Mix adds/takes at both ends | Must analyze each operation; do not label FIFO by default |
 
-Với nhiều luồng, thứ tự lấy ra cũng không quyết định thứ tự hoàn thành: một công việc lấy trước có thể xử lý lâu hơn công việc lấy sau.
+With multiple threads, removal order also does not determine completion order: a job taken earlier can take longer to process than a job taken later.
 
-## 4. Chương trình chạy được: lấy hai đầu và chờ công việc mới
+## 4. Runnable program: taking from both ends and waiting for new work
 
-Lưu toàn bộ mã sau thành `TakeEndsDemo.java`. Ví dụ dùng API có trên Java 17+, không cần thư viện ngoài. `Future.get` có thời hạn ở đây chỉ phục vụ quan sát chương trình; nó không biến `takeFirst()` thành một phương thức có thời hạn.
+Save the full code below as `TakeEndsDemo.java`. The example uses APIs available on Java 17+, requiring no external libraries. The timed `Future.get` here only serves to observe the program; it does not turn `takeFirst()` into a timed method.
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -107,14 +107,14 @@ public class TakeEndsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 TakeEndsDemo.java
 java TakeEndsDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 first=A
@@ -126,44 +126,44 @@ received=NEW
 empty=true
 ```
 
-Ba lần lấy đầu tiên chứng minh thao tác thực sự xóa phần tử: sau A và C chỉ còn B, sau B deque rỗng. Tác vụ tiếp theo gọi `takeFirst()` trên deque đó. Không có bên nào thêm dữ liệu trước dòng `result-not-ready`, nên tác vụ chưa thể trả về một phần tử.
+The first three removals prove the operations genuinely delete elements: after `A` and `C` only `B` remains, and after `B` the deque is empty. The next task calls `takeFirst()` on that deque. No side adds data before the `result-not-ready` line, so the task cannot return an element yet.
 
-`started` chỉ xác nhận tác vụ đã bắt đầu và đi đến điểm báo hiệu; nó không chứng minh tại đúng một thời điểm luồng đang ở trạng thái `WAITING`. Bài không dựa vào việc đọc `Thread.State` hoặc đo chính xác 100 ms. Khi `result.get(100, ...)` hết thời hạn, tác vụ vẫn tồn tại; `Future.get` không tự hủy nó. Sau khi luồng chính thêm `NEW`, lần `get()` tiếp theo nhận kết quả từ cùng tác vụ.
+`started` only confirms the task has started and reached the signaling point; it does not prove that at a specific instant the thread is in `Thread.State.WAITING`. This article does not rely on reading `Thread.State` or measuring an exact 100 ms. When `result.get(100, ...)` times out, the task still exists; `Future.get` does not cancel it. After the main thread adds `NEW`, the subsequent `get()` receives the result from that same task.
 
-`result.get()` không có thời hạn trong ví dụ là có chủ đích: chỉ một bên lấy đang chạy và luồng chính vừa cung cấp đúng một phần tử. Trong một hệ thống thật, cần thiết kế đường hủy và xử lý lỗi của bên tạo thay vì mặc định rằng dữ liệu chắc chắn sẽ đến.
+The untimed `result.get()` in the example is intentional: only one consumer is running and the main thread has just supplied exactly one element. In a real system, you need to design cancellation paths and producer error handling rather than assuming data is guaranteed to arrive.
 
-## 5. Chọn phương thức theo cách muốn xử lý lúc rỗng
+## 5. Choosing methods by how emptiness should be handled
 
-Không phải trường hợp nào cũng nên chờ vô hạn. Câu hỏi thực tế là: “Nếu chưa có việc, luồng này được phép làm gì tiếp?”
+Waiting indefinitely is not always appropriate. The practical question is: "If no work is available yet, what is this thread allowed to do next?"
 
-| Nhu cầu | Ở đầu deque | Ở cuối deque |
+| Need | At deque head | At deque tail |
 | --- | --- | --- |
-| Phải chờ đến khi có việc, nhưng vẫn cho phép ngắt | `takeFirst()` | `takeLast()` |
-| Không chờ; rỗng thì nhận `null` | `pollFirst()` | `pollLast()` |
-| Chờ có giới hạn; hết thời gian thì nhận `null` | `pollFirst(timeout, unit)` | `pollLast(timeout, unit)` |
-| Chỉ xem, không lấy khỏi deque | `peekFirst()` | `peekLast()` |
+| Must wait until work arrives, while still allowing interruption | `takeFirst()` | `takeLast()` |
+| Do not wait; return `null` if empty | `pollFirst()` | `pollLast()` |
+| Wait with a bound; return `null` on expiration | `pollFirst(timeout, unit)` | `pollLast(timeout, unit)` |
+| Inspect only, without removing from deque | `peekFirst()` | `peekLast()` |
 
-Đây là các lựa chọn khác nhau về hợp đồng khi chưa có phần tử. Với phiên bản `poll` có thời hạn, vẫn phải xử lý `InterruptedException`. [So sánh các nhóm thao tác của BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
+These are different contracts for when no element is present. With the timed `poll` variant, you must still handle `InterruptedException`. [Comparison of BlockingDeque operation groups](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
 
-Ví dụ minh họa lựa chọn thời hạn, không phải chương trình độc lập:
+Illustrative timeout choice, not a standalone program:
 
 ```java
 String job = deque.pollLast(2, TimeUnit.SECONDS);
 if (job == null) {
-    // Chưa nhận được công việc trong thời gian cho phép.
-    // Ứng dụng quyết định thử lại, báo hết thời gian hoặc làm việc khác.
+    // No job received within the allowed time.
+    // Application decides to retry, report timeout, or do other work.
 } else {
     process(job);
 }
 ```
 
-Đừng thay `takeFirst()` bằng `removeFirst()` rồi bắt ngoại lệ trong vòng lặp để mô phỏng chờ. Làm như vậy diễn đạt sai một trạng thái bình thường của hệ thống thành chuỗi lỗi và vẫn cần tự giải quyết việc chờ.
+Do not replace `takeFirst()` with `removeFirst()` and catch exceptions in a loop to simulate waiting. Doing so misrepresents a normal system state as a stream of errors and still leaves you to solve waiting yourself.
 
-## 6. Ngắt luồng là một đường thoát cần thiết
+## 6. Thread interruption is a necessary exit path
 
-`takeFirst()` và `takeLast()` có thể kết thúc bằng `InterruptedException`. Việc ngắt (interrupt) là cơ chế phối hợp để yêu cầu tác vụ dừng chờ; ứng dụng vẫn phải quyết định xử lý và kết thúc tác vụ như thế nào. Không coi đây là một phần tử nhận được, và không bắt rồi bỏ qua.
+`takeFirst()` and `takeLast()` can terminate with `InterruptedException`. Interruption is a cooperative mechanism to ask a task to stop waiting; the application must still decide how to handle it and end the task. Do not treat it as a received element, and do not catch and ignore it.
 
-Nếu phương thức đang viết có thể khai báo `throws InterruptedException`, hãy để ngoại lệ truyền lên nơi quản lý vòng đời tác vụ. Nếu đang ở biên `Runnable` và muốn kết thúc vòng lặp, có thể dùng mẫu sau. Đây là đoạn minh họa bên trong `run()`, cần `deque` và `process` của ứng dụng:
+If the method you are writing can declare `throws InterruptedException`, let the exception propagate up to whatever manages the task lifecycle. If you are at a `Runnable` boundary and want to exit the loop, you can use the following pattern. This is an illustrative snippet inside `run()`, requiring application-provided `deque` and `process`:
 
 ```java
 try {
@@ -173,54 +173,54 @@ try {
     }
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Thoát run(); không tiếp tục vòng lặp lấy công việc.
+    // Exit run(); do not continue the work-taking loop.
 }
 ```
 
-Mẫu này khôi phục cờ ngắt để giữ lại tín hiệu cho tầng quan sát bên ngoài rồi kết thúc tác vụ. Chỉ đặt lại cờ và lập tức quay vào vòng lặp chờ có thể khiến tác vụ liên tục gặp ngắt mà không tiến triển. [Ngắt luồng trong Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt())
+This pattern restores the interrupt flag to preserve the signal for outer observers and then exits the task. Merely resetting the flag and immediately re-entering the wait loop can cause the task to repeatedly encounter interruption without progressing. [Thread interruption in Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt())
 
-Khi công việc mới và yêu cầu ngắt xuất hiện gần nhau, không tự hứa rằng “gọi interrupt là chắc chắn không lấy phần tử”. Có thể thao tác lấy đã hoàn tất trước khi tín hiệu được xử lý. Vì thế dừng hệ thống còn cần chính sách cho công việc đã lấy ra: xử lý xong, hoàn trả hay lưu để thử lại. Cờ ngắt không tự thực hiện những chính sách đó.
+When new work and an interrupt request occur close together, do not promise that "calling interrupt guarantees no element is taken." The removal may have already completed before the signal was processed. Therefore, system shutdown also needs a policy for work already taken: finish processing it, return it, or save it for retry. The interrupt flag does not implement those policies automatically.
 
-## 7. Những lỗi dễ làm chương trình chờ mãi
+## 7. Mistakes that make a program wait forever
 
-### Kiểm tra rỗng rồi mới lấy
+### Checking empty before taking
 
 ```java
-// Không dùng kiểm tra này như điều kiện bảo đảm lần take sẽ không chờ.
+// Do not use this check as a guarantee that the take call will not wait.
 if (!deque.isEmpty()) {
     String job = deque.takeFirst();
     process(job);
 }
 ```
 
-`isEmpty()` chỉ phản ánh trạng thái tại lần kiểm tra. Một luồng khác có thể lấy phần tử cuối cùng trước khi luồng hiện tại gọi `takeFirst()`. Nếu yêu cầu là không chờ, dùng trực tiếp `pollFirst()` và xử lý `null`; nếu yêu cầu là chờ, dùng trực tiếp `takeFirst()`.
+`isEmpty()` only reflects state at the moment of the check. Another thread can take the last element before the current thread calls `takeFirst()`. If the requirement is not to wait, use `pollFirst()` directly and handle `null`; if waiting is required, use `takeFirst()` directly.
 
-### Bên tạo và bên lấy bị xếp vào cùng một luồng thực thi
+### Producer and consumer scheduled onto the same execution thread
 
-Giả sử một executor chỉ có một luồng. Tác vụ thứ nhất chờ `takeFirst()` trên deque rỗng, còn tác vụ thứ hai trong chính executor đó mới chịu trách nhiệm thêm phần tử. Tác vụ thứ hai không có luồng để chạy, nên chương trình có thể không tiến triển.
+Suppose an executor has only one thread. The first task waits in `takeFirst()` on an empty deque, while the second task in that same executor is responsible for adding the element. The second task has no thread to run on, so the program can fail to progress.
 
-Trong ví dụ hoàn chỉnh, bên thêm `NEW` là luồng chính, độc lập với executor có một luồng. Khi tổ chức hệ thống thật, cần bảo đảm bên tạo có thể chạy trong lúc bên lấy đang đợi.
+In the complete example, the side adding `NEW` is the main thread, independent of the single-threaded executor. When organizing a real system, ensure the producer can run while the consumer is waiting.
 
-### Mong deque tự biết “đã hết việc”
+### Expecting the deque to know when "all work is done"
 
-Rỗng chỉ có nghĩa chưa có phần tử tại thời điểm đó. Nó không biểu thị “sẽ không còn công việc nào nữa”. `BlockingDeque` không cung cấp thao tác đóng để mọi `take` tự kết thúc. Không dùng `null` làm tín hiệu kết thúc vì deque không nhận `null`.
+Empty only means no element is present at that moment. It does not indicate "no more work will ever arrive." `BlockingDeque` provides no close operation to make every `take` exit automatically. Do not use `null` as a termination signal because the deque does not accept `null`.
 
-Có thể thiết kế tín hiệu kết thúc riêng hoặc dùng ngắt do thành phần quản lý tác vụ điều phối. Nếu có nhiều bên lấy hoặc trộn hai đầu, tín hiệu kết thúc cũng phải có quy tắc phân phối và thứ tự rõ ràng; đặt một phần tử báo dừng vào deque không mặc nhiên dừng được tất cả luồng.
+You can design a dedicated termination signal or use interruption coordinated by the task manager. If there are multiple consumers or mixed-end usage, the termination signal must also have clear distribution and ordering rules; placing one stop item in the deque does not automatically stop all threads.
 
-### Giữ khóa ngoài trong khi chờ
+### Holding an external lock while waiting
 
-Nếu bên lấy giữ một khóa của ứng dụng rồi gọi `takeFirst()`, trong khi bên tạo cần chính khóa đó mới thêm được công việc, hai bên có thể khóa cứng lẫn nhau. Không giữ khóa ngoài chỉ để bọc một thao tác deque vốn đã an toàn đồng thời. An toàn của deque không tự giải quyết những khóa mà ứng dụng giữ bên ngoài.
+If the consumer holds an application lock and calls `takeFirst()`, while the producer needs that same lock before it can add work, the two sides can deadlock each other. Do not hold an external lock merely to wrap a deque operation that is already thread-safe. The deque's thread safety does not resolve locks held externally by the application.
 
-### Nhầm thời gian chờ với độ phức tạp của thao tác
+### Confusing waiting time with operation complexity
 
-`LinkedBlockingDeque` thực hiện phần lớn thao tác trong thời gian hằng số khi không tính thời gian bị chặn. Một lần `take` vẫn có thể chờ rất lâu vì chưa có công việc; không dùng ký hiệu độ phức tạp để suy ra giới hạn độ trễ. [Đặc điểm LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
+`LinkedBlockingDeque` performs most operations in constant time excluding blocking time. A `take` call can still wait a very long time because no work has arrived; do not use complexity notation to infer latency bounds. [LinkedBlockingDeque characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
 
-## 8. Tự kiểm tra trước khi dùng
+## 8. Pre-use checklist
 
-- Muốn lấy ở đầu hay cuối? Chọn theo quy tắc sắp xếp công việc của ứng dụng.
-- Luồng có được chờ đến khi có phần tử không? Nếu không, chọn `poll`; nếu chỉ được chờ có giới hạn, chọn `poll` có thời hạn.
-- Ai có thể thêm công việc trong lúc luồng này đang đợi? Bên đó có đủ tài nguyên để chạy không?
-- Khi hệ thống dừng, ai yêu cầu ngắt hoặc phát tín hiệu kết thúc? Công việc đã lấy ra sẽ được xử lý thế nào?
-- Có kiểm tra `isEmpty()` hoặc khóa ngoài nào đang được dùng như một bảo đảm sai về lần lấy tiếp theo không?
+- Do you want to take from the head or tail? Choose based on the application's work-ordering rule.
+- Is the thread allowed to wait until an element arrives? If not, choose `poll`; if it may wait only within a limit, choose timed `poll`.
+- Who can add work while this thread is waiting? Does that side have sufficient resources to run?
+- When the system stops, who requests interruption or emits the termination signal? How will already-taken work be handled?
+- Is any `isEmpty()` check or external lock being used as a false guarantee about the next removal?
 
-Bài tập: trong phần đầu của `TakeEndsDemo`, đổi lần lấy thứ nhất thành `takeLast()` và lần thứ hai thành `takeFirst()`. Dự đoán ba giá trị được lấy trước khi chạy: C, A, B. Tiếp theo, đổi lời gọi chờ trong tác vụ thành `takeLast()`: chương trình vẫn nhận `NEW` vì lúc thêm chỉ có duy nhất một phần tử. Hai thử nghiệm giúp tách biệt việc chọn đầu lấy với việc chờ khi rỗng.
+Exercise: in the first part of `TakeEndsDemo`, swap the first removal to `takeLast()` and the second to `takeFirst()`. Predict the three retrieved values before running: `C`, `A`, `B`. Next, change the waiting call in the task to `takeLast()`: the program still receives `NEW` because at insertion time there is only a single element. These two experiments help separate choosing the removal end from waiting on empty.

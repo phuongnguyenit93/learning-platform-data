@@ -1,45 +1,45 @@
-# Tạo HTTP client tổng hợp dữ liệu bằng virtual thread và ScopedValue
+# Building an Aggregating HTTP Client with Virtual Threads and ScopedValue
 
-## 1. Mục tiêu dự án tích hợp
+## 1. Integration Project Goal
 
-Xây một ứng dụng Java 27 đọc dữ liệu từ **nhiều HTTP endpoints**, thực hiện các request đồng thời bằng **virtual threads**, giữ một **correlation ID** cho từng yêu cầu tổng hợp bằng **ScopedValue**, kiểm soát timeout/kích thước phản hồi rồi gộp các kết quả hợp lệ thành một bảng tổng.
+Build a Java 27 application that reads data from **multiple HTTP endpoints**, executes requests concurrently using **virtual threads**, preserves a **correlation ID** for each aggregation request using **ScopedValue**, enforces response timeouts/size limits, and merges valid results into a summary table.
 
-Ví dụ nghiệp vụ: một ứng dụng quản lý tồn kho cần tổng hợp số lượng của từng sản phẩm từ hai kho. Mỗi kho cung cấp một HTTP endpoint. Ứng dụng cần đưa ra kết quả cuối cùng ngay cả khi một nguồn thứ ba đang lỗi.
+Business example: an inventory management application needs to aggregate the quantity of each product across two warehouses. Each warehouse exposes an HTTP endpoint. The application must produce a final result even when a third source is failing.
 
-Những nội dung tích hợp:
+Integrated concepts:
 
-- **java.net.http.HttpClient**: gửi HTTP request, xử lý status và response body.
-- **Executors.newVirtualThreadPerTaskExecutor()**: một virtual thread cho mỗi tác vụ I/O.
-- **ScopedValue**: cung cấp ngữ cảnh bất biến theo phạm vi thực thi, không cần truyền qua mọi tầng gọi.
-- **Future**: chờ kết quả, phân biệt thành công/thất bại và xử lý timeout.
-- **Records và collections**: mô tả immutable input/result, tổng hợp bằng **Map.merge**.
-- **InputStream + CharsetDecoder**: giới hạn số byte trước khi giải mã và parse dữ liệu.
-- **HttpServer** của **jdk.httpserver**: server thử nghiệm chạy ở **127.0.0.1** để bài có thể chạy offline.
+- **java.net.http.HttpClient**: sending HTTP requests, handling status codes and response bodies.
+- **Executors.newVirtualThreadPerTaskExecutor()**: one virtual thread per I/O task.
+- **ScopedValue**: supplying immutable execution-scoped context without passing parameters through every layer.
+- **Future**: awaiting results, distinguishing success from failure, and handling timeouts.
+- **Records and collections**: modeling immutable inputs/results and aggregating via **Map.merge**.
+- **InputStream + CharsetDecoder**: bounding byte count before decoding and parsing data.
+- **HttpServer** from **jdk.httpserver**: test server running on **127.0.0.1** so the exercise runs offline.
 
-Bài thuộc chương **Thực hành tích hợp**, trong module **Java 27 và các kiến thức liên quan**. Chỉ sử dụng API hiện hành. **Virtual threads** là tính năng ổn định từ Java 21; **ScopedValue** là API ổn định từ Java 25. Không dùng các API legacy hoặc cần preview trong dự án chính.
+This lesson belongs to the **Integration Projects** chapter in the **Java 27 and Related Topics** module. Only current APIs are used. **Virtual threads** have been stable since Java 21; **ScopedValue** has been stable since Java 25. Legacy APIs or features requiring preview are not used in the main project.
 
-## 2. Kết quả mong muốn
+## 2. Expected Results
 
-Ứng dụng thử nghiệm tạo ba endpoints nội bộ:
+The test application creates three local endpoints:
 
-| Nguồn | HTTP status | Response body | Kết quả |
+| Source | HTTP status | Response body | Outcome |
 |---|---:|---|---|
-| **north** | 200 | **book=12**, **pen=4** | Chấp nhận |
-| **south** | 200 | **book=5**, **pen=3** | Chấp nhận |
-| **unstable** | 503 | Thông báo bảo trì | Ghi nhận nguồn lỗi, không cộng vào tổng |
+| **north** | 200 | **book=12**, **pen=4** | Accepted |
+| **south** | 200 | **book=5**, **pen=3** | Accepted |
+| **unstable** | 503 | Maintenance message | Recorded as failed source, excluded from totals |
 
-Tổng hợp hai nguồn thành công:
+Aggregation of the two successful sources:
 
 ~~~text
 book=17
 pen=7
 ~~~
 
-Mỗi outbound request gửi header **X-Request-Id: demo-253** lấy từ ScopedValue của chính task. Nếu thiếu header, mock server của bài sẽ trả lỗi để giúp nhận diện việc truyền context sai.
+Each outbound request sends the **X-Request-Id: demo-253** header obtained from the task's own ScopedValue. If the header is missing, the lesson's mock server returns an error to help surface incorrect context propagation.
 
-Chính sách xử lý lỗi của phiên bản demo là **partial success có ghi nhận nguồn lỗi**. Đây là một lựa chọn nghiệp vụ minh họa; các hệ thống như thanh toán hoặc quyết toán có thể cần **fail-fast/fail-closed**, không được tự ý bỏ qua một nguồn.
+The demo's error-handling policy is **partial success with failed-source reporting**. This is an illustrative business choice; systems such as payments or settlement may require **fail-fast/fail-closed** behavior and must not silently omit a source.
 
-## 3. Sơ đồ kiến trúc
+## 3. Architecture Diagram
 
 ~~~mermaid
 flowchart TD
@@ -58,45 +58,45 @@ flowchart TD
     K --> L["Merge results + report failures"]
 ~~~
 
-**Quy tắc sở hữu dữ liệu:** các task chỉ tạo kết quả riêng, không đồng thời sửa một **HashMap** dùng chung. Sau khi các Futures được thu thập, **thread tổng hợp** gộp kết quả theo một thứ tự ổn định.
+**Data ownership rule:** tasks only construct isolated results and never concurrently mutate a shared **HashMap**. After the Futures are collected, the **aggregating thread** merges results in a deterministic order.
 
-**Quy tắc sở hữu vòng đời:** executor được đóng ở cuối phạm vi, HttpClient dùng chung cho các request trong một đợt tổng hợp, và mọi response InputStream phải được đóng.
+**Lifecycle ownership rule:** the executor is closed at the end of its scope, the HttpClient is shared across requests in an aggregation batch, and every response InputStream must be closed.
 
-## 4. Ranh giới phạm vi và các giả định
+## 4. Scope Boundaries and Assumptions
 
-Để người học chạy hoàn toàn offline, các HTTP endpoints được tạo bằng **com.sun.net.httpserver.HttpServer**, một **JDK-specific API được tài liệu hóa trong module jdk.httpserver**. Nó phù hợp cho demo, thử nghiệm và công cụ nhỏ; **không được coi là production-ready API gateway**.
+To allow learners to run completely offline, the HTTP endpoints are created with **com.sun.net.httpserver.HttpServer**, a **JDK-specific API documented in the jdk.httpserver module**. It is suited for demos, tests, and small tools; **it must not be treated as a production-ready API gateway**.
 
-Dữ liệu của demo dùng định dạng cực nhỏ:
+The demo data uses a minimal format:
 
 ~~~text
 product=quantity
 product=quantity
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 book=12
 pen=4
 ~~~
 
-Đây **không phải JSON**. Java SE không cung cấp một JSON parser phổ quát trong module chuẩn để sử dụng trực tiếp cho phần này. Khi tích hợp với API JSON thực, chọn một thư viện JSON được bảo trì, định nghĩa DTO/schema và cấu hình giới hạn kích thước, độ sâu, số phần tử; không dùng **split** để parse JSON.
+This is **not JSON**. Java SE does not provide a general-purpose JSON parser in its standard modules for direct use here. When integrating with real JSON APIs, choose a maintained JSON library, define DTOs/schemas, and configure size, depth, and element-count limits; never use **split** to parse JSON.
 
-Giới hạn của demo:
+Demo limitations:
 
-- Nguồn được **hardcode** dưới **127.0.0.1**, không nhận URL tùy ý từ người dùng.
-- Tối đa 3 nguồn; dữ liệu đầu vào đơn giản, ít dòng.
-- Mỗi response có giới hạn byte, request có timeout và cả đợt tổng hợp có deadline.
-- Không có database, auth, TLS hoặc hệ thống metrics bên ngoài.
-- Mọi thao tác mạng diễn ra trên loopback của máy chạy.
+- Sources are **hardcoded** under **127.0.0.1**, accepting no arbitrary user-supplied URLs.
+- At most 3 sources; simple, few-line input data.
+- Each response has a byte limit, requests have timeouts, and the whole aggregation batch has a deadline.
+- No database, auth, TLS, or external metrics system.
+- All network operations occur over the local machine's loopback interface.
 
-Những giới hạn này có chủ đích để tập trung vào mô hình HTTP client + virtual threads + ScopedValue; phần mở rộng production được trình bày ở cuối bài.
+These boundaries are intentional to keep the focus on the HTTP client + virtual threads + ScopedValue model; production extensions are covered at the end of the lesson.
 
-## 5. Virtual thread là gì và được dùng khi nào?
+## 5. What Are Virtual Threads and When Should They Be Used?
 
-**Virtual thread** là một Java Thread nhẹ, được JVM quản lý để có thể phục vụ nhiều công việc chờ I/O với chi phí thấp hơn việc tạo cùng số lượng platform threads.
+A **virtual thread** is a lightweight Java Thread managed by the JVM so it can serve many I/O-waiting tasks at a lower cost than creating the same number of platform threads.
 
-Ví dụ:
+Example:
 
 ~~~java
 Thread.startVirtualThread(() -> {
@@ -104,7 +104,7 @@ Thread.startVirtualThread(() -> {
 });
 ~~~
 
-Với nhiều tác vụ cần kết quả, dùng **ExecutorService** sẽ thuận tiện hơn:
+With multiple tasks returning results, using **ExecutorService** is more convenient:
 
 ~~~java
 import java.util.concurrent.Executors;
@@ -116,13 +116,13 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-**Không dùng virtual threads để tăng tốc phép tính CPU-bound một cách thần kỳ.** Chúng đặc biệt hữu ích khi có nhiều tác vụ I/O chờ response. CPU vẫn chịu giới hạn của các cores và tài nguyên hệ điều hành.
+**Do not use virtual threads expecting to magically speed up CPU-bound computation.** They are particularly effective when there are many I/O tasks waiting on responses. CPU work remains bounded by available cores and OS resources.
 
-**Không pool virtual threads theo kiểu giữ một nhóm cố định để tái sử dụng.** Factory **newVirtualThreadPerTaskExecutor()** tạo virtual thread mới cho mỗi task, không giới hạn sẵn số task và không tự thực hiện backpressure. Phải đặt quota/concurrency ở nơi phù hợp, đặc biệt trước API downstream có connection limit.
+**Do not pool virtual threads in a fixed-size group for reuse.** The **newVirtualThreadPerTaskExecutor()** factory creates a new virtual thread per task, imposes no built-in task limit, and does not provide automatic backpressure. Place quotas/concurrency limits at appropriate boundaries, especially in front of downstream APIs with connection limits.
 
-## 6. HttpClient: một đối tượng dùng chung cho nhiều request
+## 6. HttpClient: One Shared Instance for Multiple Requests
 
-Java hỗ trợ **java.net.http.HttpClient** với cách gửi đồng bộ hoặc bất đồng bộ:
+Java supports **java.net.http.HttpClient** with synchronous or asynchronous sending:
 
 ~~~java
 import java.net.URI;
@@ -142,41 +142,41 @@ try (HttpClient client = HttpClient.newBuilder()
         .GET()
         .build();
 
-    // Chỉ chạy khi môi trường được phép truy cập Internet:
+    // Only run in environments permitted to access the Internet:
     // HttpResponse<String> response = client.send(
     //     request, HttpResponse.BodyHandlers.ofString()
     // );
 }
 ~~~
 
-**HttpClient** là đối tượng immutable sau khi build, có thể tái sử dụng cho nhiều request và quản lý connection pools. Tạo client mới cho mỗi item thường làm mất lợi ích tái sử dụng kết nối.
+**HttpClient** is immutable once built, can be reused across many requests, and manages connection pools. Creating a new client per item usually forfeits connection reuse benefits.
 
-**send(...)** chặn thread gọi cho đến khi có response theo BodyHandler tương ứng, nhưng khi thực thi trong virtual thread có thể phù hợp với mô hình đồng thời chờ I/O.
+**send(...)** blocks the calling thread until a response arrives per the BodyHandler, which fits an I/O-waiting concurrency model well when executed on a virtual thread.
 
-Hai kiểu timeout khác nhau:
+The two timeouts differ:
 
-- **connectTimeout**: áp dụng vào quá trình thiết lập kết nối trong những tình huống mà HttpClient cần mở kết nối mới.
-- **HttpRequest.Builder.timeout**: thời gian yêu cầu theo hợp đồng HttpClient; không có nghĩa remote server chắc chắn đã dừng tác vụ ngay khi client hết hạn.
+- **connectTimeout**: applies to establishing a connection in situations where HttpClient must open a new connection.
+- **HttpRequest.Builder.timeout**: request duration per the HttpClient contract; it does not mean the remote server necessarily stopped work the moment the client timed out.
 
-Khi có redirect, đích sau redirect có thể khác host/port ban đầu. Demo chọn **Redirect.NEVER** để giữ endpoint kiểm soát được.
+On a redirect, the redirect target may differ from the original host/port. The demo chooses **Redirect.NEVER** to keep endpoints under control.
 
-## 7. Vì sao chọn send thay vì sendAsync cho dự án này?
+## 7. Why Choose `send` Over `sendAsync` for This Project?
 
-Cả **send** và **sendAsync** đều là API còn được hỗ trợ. Có hai cách xây fan-out:
+Both **send** and **sendAsync** remain supported APIs. There are two primary ways to build fan-out:
 
-| Cách | Cách phối hợp | Phù hợp khi |
+| Approach | Coordination | Suitable When |
 |---|---|---|
-| **send + virtual threads** | Mỗi virtual thread chờ kết quả riêng, Future để join | Luồng điều khiển tuần tự, dễ xử lý try/catch |
-| **sendAsync + CompletableFuture** | Kết hợp các giai đoạn bất đồng bộ | Cần composition không chặn tại tầng ứng dụng |
-| **StructuredTaskScope** | Structured concurrency, quản lý quan hệ cha–con | API vẫn là **preview trong Java 27** |
+| **send + virtual threads** | Each virtual thread awaits its own result, joined via Future | Sequential control flow, straightforward try/catch |
+| **sendAsync + CompletableFuture** | Composes asynchronous stages | Non-blocking composition needed at the application layer |
+| **StructuredTaskScope** | Structured concurrency, manages parent–child relationships | API is still **preview in Java 27** |
 
-Vì mục tiêu là thực hành virtual threads và ScopedValue **không bật preview**, dự án chính dùng **send + virtual-thread-per-task executor**.
+Because the goal is practicing virtual threads and ScopedValue **without enabling preview**, the main project uses **send + virtual-thread-per-task executor**.
 
-Không nên đặt một số request I/O đồng thời rất lớn vào một executor rồi mong network và upstream services luôn chịu tải. Virtual threads giảm chi phí thread chờ, **không tăng số connection của database hoặc quota của remote API**.
+Do not dump a huge number of concurrent I/O requests into an executor and assume the network and upstream services will withstand it. Virtual threads reduce the cost of waiting threads; they **do not increase database connection counts or remote API quotas**.
 
-## 8. ScopedValue: context bất biến trong phạm vi thực thi
+## 8. ScopedValue: Immutable Context Within an Execution Scope
 
-**ScopedValue<T>** giúp truyền ngữ cảnh từ phương thức gọi đến những phương thức sâu bên trong mà không phải thêm tham số ở mọi tầng.
+**ScopedValue<T>** passes context from a caller down to deep callees without adding parameters at every layer.
 
 ~~~java
 public class ScopedValueIntro {
@@ -196,15 +196,15 @@ public class ScopedValueIntro {
 }
 ~~~
 
-Binding chỉ tồn tại trong phạm vi thực thi của **run(...)** hoặc **call(...)**. Khi phương thức kết thúc, ngay cả khi có exception, binding cũ được khôi phục.
+The binding exists only during the execution scope of **run(...)** or **call(...)**. When the method exits, even via an exception, the prior binding is restored.
 
-**ScopedValue là một key**, và dữ liệu gắn với key nên là **immutable** hoặc phải được đồng bộ đúng cách nếu chia sẻ. Đây là lựa chọn phù hợp cho **request ID, tenant context đã được xác thực, thông tin trace không nhạy cảm hoặc các giá trị cấu hình chỉ đọc trong một request**.
+**ScopedValue is a key**, and data bound to the key should be **immutable** or properly synchronized if shared. It is well suited for **request IDs, authenticated tenant contexts, non-sensitive trace info, or read-only per-request configuration**.
 
-Không sử dụng ScopedValue như một nơi lưu state mutable toàn cục. Không đưa mật khẩu, access token hoặc dữ liệu nhạy cảm vào context chỉ để tiện logging.
+Do not use ScopedValue as a global mutable state store. Do not place passwords, access tokens, or sensitive data into context merely for convenient logging.
 
-## 9. Rebinding và context riêng cho từng yêu cầu
+## 9. Rebinding and Per-Request Context
 
-Có thể bind lồng nhau:
+Bindings can be nested:
 
 ~~~java
 private static final ScopedValue<String> REQUEST_ID =
@@ -223,27 +223,27 @@ ScopedValue.where(REQUEST_ID, "outer").run(() -> {
 System.out.println(REQUEST_ID.isBound()); // false
 ~~~
 
-Nó khác **ThreadLocal.set(...)** ở chỗ binding có phạm vi lexical/dynamic rõ ràng và tự hồi phục sau lời gọi. Tuy nhiên, **mã phải có reference đến ScopedValue key** mới có thể đọc binding.
+It differs from **ThreadLocal.set(...)** in that the binding has a clear lexical/dynamic scope and automatically reverts after the call. However, **code must hold a reference to the ScopedValue key** to read its binding.
 
-Trong dự án, một record **RequestContext(String requestId)** được tạo ở entry point và sẽ được truyền tới những task con bằng cơ chế chủ động.
+In this project, a **RequestContext(String requestId)** record is created at the entry point and actively propagated to child tasks.
 
-## 10. Bẫy quan trọng: ExecutorService không tự kế thừa ScopedValue binding
+## 10. Critical Pitfall: ExecutorService Does Not Automatically Inherit ScopedValue Bindings
 
-**ScopedValue binding là per-thread**. Nếu một thread đang bound REQUEST_CONTEXT và submit một task qua **ExecutorService**, task được tạo có thể chạy ở thread khác **không có binding đó**.
+**ScopedValue bindings are per-thread**. If a thread with a bound REQUEST_CONTEXT submits a task to an **ExecutorService**, the created task may run on another thread **without that binding**.
 
-Đừng viết như sau:
+Do not write this:
 
 ~~~java
-// Sai nếu giả định executor tự truyền ScopedValue:
+// Wrong if assuming the executor propagates ScopedValue automatically:
 ScopedValue.where(CONTEXT, context).run(() -> {
     executor.submit(() -> {
-        // CONTEXT.get() có thể ném NoSuchElementException.
+        // CONTEXT.get() may throw NoSuchElementException.
         use(CONTEXT.get());
     });
 });
 ~~~
 
-Phương án dùng với **virtual-thread-per-task executor**:
+The pattern for **virtual-thread-per-task executor**:
 
 ~~~java
 RequestContext captured = CONTEXT.get();
@@ -254,13 +254,13 @@ Future<Result> future = executor.submit(() ->
 );
 ~~~
 
-**Phải lấy context ở thread đã có binding**, rồi **bind lại trong chính task**. Không dùng một static mutable field như **currentContext = ...** để truyền dữ liệu giữa requests: nhiều request đồng thời sẽ ghi đè lẫn nhau.
+**Capture the context on the thread that holds the binding**, then **rebind it inside the task itself**. Never use a static mutable field like **currentContext = ...** to pass data across requests: concurrent requests will overwrite one another.
 
-**StructuredTaskScope** có cơ chế kế thừa ScopedValue bindings cho những subtasks được tạo qua **fork**, nhưng đó là API **preview trong Java 27**. Không tự giả định mô hình inheritance ấy cũng áp dụng cho mọi executor hoặc ThreadFactory.
+**StructuredTaskScope** supports inheriting ScopedValue bindings for subtasks created via **fork**, though that API is **preview in Java 27**. Do not assume that inheritance model applies to arbitrary executors or ThreadFactories.
 
-## 11. Mô hình dữ liệu bất biến cho tổng hợp
+## 11. Immutable Data Model for Aggregation
 
-Ứng dụng dùng các records:
+The application uses these records:
 
 ~~~java
 record RequestContext(String requestId) {}
@@ -282,41 +282,41 @@ record SourceResult(
 }
 ~~~
 
-Mục đích:
+Purpose:
 
-- **RequestContext** lưu correlation ID, không lưu state nghiệp vụ thay đổi.
-- **Endpoint** xác định một nguồn đã được ứng dụng cấu hình.
-- **SourceResult** chứa bản sao không cho sửa của dữ liệu từng nguồn cùng mã lỗi ổn định.
-- **Không cho task tự cập nhật tổng dùng chung**; mỗi task chỉ trả một result.
+- **RequestContext** stores the correlation ID, not mutable business state.
+- **Endpoint** identifies an application-configured source.
+- **SourceResult** holds an unmodifiable copy of a source's data alongside a stable error code.
+- **Tasks never update a shared total**; each task returns a single result.
 
-Trong file thực hành, các records được khai báo **static nested** trong class demo để có thể biên dịch bằng một tệp.
+In the exercise file, these records are declared **static nested** inside the demo class so it compiles as a single file.
 
-## 12. Giao thức mock và giới hạn dữ liệu
+## 12. Mock Protocol and Data Limits
 
-Mỗi upstream thành công trả **Content-Type: text/plain; charset=utf-8** với payload kiểu:
+Each successful upstream returns **Content-Type: text/plain; charset=utf-8** with a payload shaped like:
 
 ~~~text
 book=12
 pen=4
 ~~~
 
-Validator yêu cầu:
+The validator requires:
 
-- Tối đa **4.096 byte** cho mỗi response.
-- Tối đa **16 dòng dữ liệu** không rỗng.
-- Key theo biểu thức **[a-z][a-z0-9-]{0,15}**.
-- Quantity là số thập phân không âm, không quá **100.000**.
-- Không chấp nhận key trùng trong cùng nguồn.
-- Phải có ít nhất một dòng dữ liệu hợp lệ.
-- Byte body phải là **UTF-8 hợp lệ**, không âm thầm thay byte lỗi bằng ký tự replacement.
+- At most **4,096 bytes** per response.
+- At most **16 non-empty data lines**.
+- Keys matching **[a-z][a-z0-9-]{0,15}**.
+- Non-negative decimal quantities, at most **100,000**.
+- No duplicate keys within the same source.
+- At least one valid data line.
+- Body bytes must be **valid UTF-8**, never silently substituting malformed bytes with replacement characters.
 
-Đây là hợp đồng **cụ thể của demo**, không phải parser cho mọi text format hoặc giao thức CSV chuẩn.
+This is a **demo-specific contract**, not a parser for arbitrary text formats or standard CSV protocols.
 
-**Nếu dữ liệu của API thật là JSON**, dùng JSON parser được duy trì và validation DTO/schema. Không cố đổi code **split("=")** của demo để phân tích JSON hay HTML.
+**If a real API returns JSON**, use a maintained JSON parser with DTO/schema validation. Do not try to adapt the demo's **split("=")** code to parse JSON or HTML.
 
-## 13. Nhận response theo stream và giới hạn byte trước khi decode
+## 13. Reading Streaming Responses and Bounding Bytes Before Decoding
 
-**BodyHandlers.ofString()** thuận tiện khi response nhỏ và đáng tin; để giới hạn response byte ngay trong demo, dùng **BodyHandlers.ofInputStream()**:
+**BodyHandlers.ofString()** is convenient for small, trusted responses; to enforce byte limits directly in the demo, use **BodyHandlers.ofInputStream()**:
 
 ~~~java
 HttpResponse<InputStream> response = client.send(
@@ -331,54 +331,54 @@ try (InputStream stream = response.body()) {
         throw new IllegalArgumentException("Response too large");
     }
 
-    // Decode và parse bytes sau bước kiểm soát byte.
+    // Decode and parse bytes after the byte-bounding check.
 }
 ~~~
 
-Đọc thêm **một byte** giúp phân biệt body đúng giới hạn với body còn dữ liệu vượt giới hạn. Với một payload tối đa 4 KiB, giữ 4.097 byte trong RAM là có thể chấp nhận được.
+Reading **one extra byte** distinguishes a body at the exact limit from one with excess remaining data. For a payload capped at 4 KiB, holding 4,097 bytes in RAM is acceptable.
 
-**Vẫn cần timeout mạng và giới hạn concurrency**: một server gửi dữ liệu quá chậm có thể giữ task đang chờ, dù tổng byte nhỏ.
+**Network timeouts and concurrency limits are still required**: a server trickling data slowly can hold a task waiting even when total bytes are small.
 
-Response InputStream phải được **đọc hết hoặc đóng** để giải phóng tài nguyên liên quan. Không để stream mở khi response có HTTP status lỗi hoặc khi parser từ chối dữ liệu.
+The response InputStream must be **fully read or closed** to release associated resources. Never leave the stream open when the response carries an error HTTP status or when the parser rejects the data.
 
-## 14. Không nhầm ba loại timeout
+## 14. Do Not Confuse the Three Kinds of Timeouts
 
-Dự án có ba thời hạn:
+The project has three time limits:
 
-| Cấp | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 |---|---|---|
-| **connect timeout** | 2 giây | Giới hạn thiết lập kết nối theo HttpClient |
-| **request timeout** | 3 giây | Giới hạn từng HTTP request |
-| **aggregation deadline** | 4 giây | Toàn bộ đợt chờ kết quả từ các Futures |
+| **connect timeout** | 2 seconds | Connection establishment limit per HttpClient |
+| **request timeout** | 3 seconds | Limit per HTTP request |
+| **aggregation deadline** | 4 seconds | Overall wait across all Futures |
 
-**Quan trọng:** Nếu gọi **future.get(4, SECONDS)** nối tiếp trên N futures, thời gian chờ tổng cộng có thể gần **N × 4 giây**. Trong demo sẽ tính **một deadline chung** dựa trên **System.nanoTime()**, rồi mỗi lần chờ sử dụng thời lượng còn lại.
+**Important:** Calling **future.get(4, SECONDS)** sequentially over N futures can wait nearly **N × 4 seconds** in total. The demo computes **one shared deadline** from **System.nanoTime()**, then waits for the remaining duration on each step.
 
-**Cancel không đồng nghĩa remote server đã rollback**. **Future.cancel(true)** yêu cầu hủy task/interrupt theo cơ chế executor; **HttpClient.send** khi bị interrupt sẽ cố hủy HTTP exchange, nhưng tác vụ phía server có thể đã xử lý một phần.
+**Cancel does not mean the remote server rolled back.** **Future.cancel(true)** requests task cancellation/interruption via the executor; when interrupted, **HttpClient.send** attempts to cancel the HTTP exchange, yet server-side work may already have partially executed.
 
-Với hoạt động có side effect như thanh toán hoặc tạo đơn, phải có idempotency key, transaction và hợp đồng retry riêng. Demo chỉ đọc (GET) dữ liệu để tổng hợp.
+For operations with side effects like payments or order creation, separate idempotency keys, transactions, and retry contracts are mandatory. This demo only reads (GET) data for aggregation.
 
-## 15. Chính sách partial result và lỗi
+## 15. Partial Result and Error Policy
 
-Một request trả **HTTP 503** không thể coi như dữ liệu rỗng hợp lệ. Nó được biểu diễn thành **SourceResult với errorCode khác null**.
+A request returning **HTTP 503** cannot be treated as valid empty data. It is represented as a **SourceResult with a non-null errorCode**.
 
-Các mã lỗi minh họa:
+Illustrative error codes:
 
-| Mã | Khi nào |
+| Code | When |
 |---|---|
-| **http_503** | HTTP upstream trả 503 |
-| **transport_error** | IOException trong HTTP request/body |
-| **invalid_payload** | Dữ liệu không đúng schema, UTF-8 lỗi hoặc vượt hạn mức |
-| **deadline_exceeded** | Future chưa có kết quả trong deadline chung |
-| **task_failed** | Task thất bại bằng exception chưa được xử lý |
-| **cancelled** | Task bị hủy |
+| **http_503** | HTTP upstream returned 503 |
+| **transport_error** | IOException during HTTP request/body |
+| **invalid_payload** | Data violates schema, invalid UTF-8, or exceeds limits |
+| **deadline_exceeded** | Future did not complete within the shared deadline |
+| **task_failed** | Task failed with an unhandled exception |
+| **cancelled** | Task was cancelled |
 
-Kết quả tổng hợp lưu **cả danh sách nguồn thành công và nguồn thất bại**. Không biến lỗi thành số 0 mà không nêu rõ, vì **không có dữ liệu khác dữ liệu có số lượng bằng 0**.
+The aggregation outcome records **both successful and failed sources**. Never silently turn an error into zero, because **missing data is different from zero quantity**.
 
-Ứng dụng thật cần quyết định rõ partial results có thể đưa vào báo cáo như thế nào: đánh dấu **incomplete**, từ chối nếu nguồn quan trọng lỗi, hoặc giữ lại snapshot gần nhất theo hợp đồng đã được phê duyệt.
+Real applications must explicitly decide how partial results appear in reports: marking **incomplete**, rejecting if a critical source fails, or retaining a recent snapshot per an approved contract.
 
-## 16. Demo hoàn chỉnh: một file Java 27, chạy offline
+## 16. Complete Demo: Single Java 27 File, Running Offline
 
-Tạo tệp **AggregatingHttpClientDemo.java** với nội dung sau. Chương trình tự chạy ba mock upstreams trên loopback, gọi chúng đồng thời, dùng ScopedValue truyền request ID và đóng mọi tài nguyên sau khi in báo cáo.
+Create **AggregatingHttpClientDemo.java** with the following contents. The program starts three mock upstreams on loopback, calls them concurrently, propagates the request ID via ScopedValue, and closes all resources after printing the report.
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -545,7 +545,7 @@ public class AggregatingHttpClientDemo {
                 }));
             }
 
-            // Một hạn chót chung, không cộng dồn timeout từng Future.
+            // One shared deadline, without summing individual Future timeouts.
             long deadline = System.nanoTime()
                 + TimeUnit.SECONDS.toNanos(4);
 
@@ -712,20 +712,20 @@ public class AggregatingHttpClientDemo {
 }
 ~~~
 
-Chương trình không phụ thuộc thư viện ngoài. Nó dùng **HttpServer** để mô phỏng upstream; ứng dụng HTTP client **vẫn** sử dụng API Java SE **java.net.http.HttpClient**.
+The program has no external library dependencies. It uses **HttpServer** to simulate upstreams; the HTTP client application **still** uses the Java SE **java.net.http.HttpClient** API.
 
-**Lưu ý quan trọng về mã nguồn:** **ScopedValue** là API đã hoàn thiện trong Java 27, nên không cần **--enable-preview** cho ví dụ này. **StructuredTaskScope** không được import hoặc sử dụng.
+**Important note on the source code:** **ScopedValue** is a finalized API in Java 27, so **--enable-preview** is not needed for this example. **StructuredTaskScope** is neither imported nor used.
 
-## 17. Biên dịch và chạy trên JDK 27
+## 17. Compiling and Running on JDK 27
 
-Từ thư mục chứa **AggregatingHttpClientDemo.java**:
+From the directory containing **AggregatingHttpClientDemo.java**:
 
 ~~~bash
 javac --add-modules jdk.httpserver AggregatingHttpClientDemo.java
 java --add-modules jdk.httpserver AggregatingHttpClientDemo
 ~~~
 
-Nếu chạy trong module JPMS có tên, module descriptor sẽ cần:
+If running inside a named JPMS module, the module descriptor will need:
 
 ~~~java
 module demo.aggregation {
@@ -734,9 +734,9 @@ module demo.aggregation {
 }
 ~~~
 
-Code của class demo khi đó phải đặt vào package và cấu trúc module tương ứng; hai lệnh ngắn phía trên dành cho **một file classpath demo**, không phải named-module project.
+The demo class code must then be placed in the appropriate package and module structure; the two short commands above are for a **single-file classpath demo**, not a named-module project.
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 north: OK
@@ -747,22 +747,22 @@ pen=7
 successful=2 failed=1
 ~~~
 
-**Thứ tự hiển thị được cố ý giữ theo danh sách endpoints**, không phải thứ tự các response hoàn tất. Port được hệ điều hành tự chọn từ port 0 và không cần biết trước. Dù không kết nối Internet, chương trình vẫn thực hiện các HTTP requests thật qua loopback.
+**Display order is intentionally preserved in endpoint-list order**, not response completion order. The port is selected automatically by the OS from port 0 and need not be known in advance. Even without an Internet connection, the program performs real HTTP requests over loopback.
 
-## 18. Mổ xẻ luồng chạy của demo
+## 18. Dissecting the Demo's Execution Flow
 
-1. **Main** tạo HttpServer trên **127.0.0.1:0** và đăng ký ba đường dẫn.
-2. Server mở listener, hệ điều hành cấp một port khả dụng.
-3. Main tạo một HttpClient dùng chung với connect timeout và không follow redirect.
-4. Main bind **CONTEXT** với **RequestContext("demo-253")** trong **ScopedValue.where(...).call(...)**.
-5. **aggregate** đọc context đã bind, tạo virtual-thread-per-task executor.
-6. Mỗi task chạy **ScopedValue.where(CONTEXT, captured).call(...)** để tự bind context.
-7. **fetch** lấy request ID từ ScopedValue, thêm vào HTTP header rồi gửi request.
-8. Mock server kiểm tra header; không có context thì trả HTTP 400.
-9. Client đọc body có giới hạn, kiểm tra status, giải mã UTF-8 và parse số liệu.
-10. **aggregate** chờ các Futures trong cùng deadline, trả SourceResult của từng nguồn.
-11. **mergeSuccessful** cộng số lượng của các nguồn thành công theo key.
-12. Các **try-with-resources** và finally đóng request bodies, HttpClient, executor và HttpServer.
+1. **Main** creates an HttpServer on **127.0.0.1:0** and registers three routes.
+2. The server opens a listener; the OS allocates an available port.
+3. Main creates a shared HttpClient with a connect timeout and no redirect following.
+4. Main binds **CONTEXT** to **RequestContext("demo-253")** via **ScopedValue.where(...).call(...)**.
+5. **aggregate** reads the bound context and creates a virtual-thread-per-task executor.
+6. Each task executes **ScopedValue.where(CONTEXT, captured).call(...)** to bind its own context.
+7. **fetch** reads the request ID from ScopedValue, attaches it to the HTTP header, and sends the request.
+8. The mock server checks the header; without context, it returns HTTP 400.
+9. The client reads the bounded body, verifies the status, decodes UTF-8, and parses counts.
+10. **aggregate** awaits the Futures within the shared deadline and returns a SourceResult per source.
+11. **mergeSuccessful** sums quantities across successful sources by key.
+12. **try-with-resources** and finally blocks close response bodies, HttpClient, executor, and HttpServer.
 
 ~~~mermaid
 sequenceDiagram
@@ -776,7 +776,7 @@ sequenceDiagram
     A->>V1: submit + rebind
     A->>V2: submit + rebind
     A->>V3: submit + rebind
-    par Requests đồng thời
+    par Concurrent requests
         V1->>S: GET /north + X-Request-Id
         V2->>S: GET /south + X-Request-Id
         V3->>S: GET /unstable + X-Request-Id
@@ -791,60 +791,60 @@ sequenceDiagram
     M->>M: Merge only successful counts
 ~~~
 
-## 19. Tại sao không dùng một Map mutable chung?
+## 19. Why Not Use a Shared Mutable Map?
 
-Một cách thiết kế dễ gặp lỗi:
+An error-prone design:
 
 ~~~java
-// Anti-pattern: Map thường không được đồng bộ.
+// Anti-pattern: plain Map is not thread-safe.
 Map<String, Integer> totals = new HashMap<>();
 
-// Nhiều tasks cùng thực hiện:
+// Multiple tasks executing concurrently:
 totals.merge("book", quantity, Integer::sum);
 ~~~
 
-**HashMap** không hỗ trợ concurrent writes an toàn. Dù đổi sang **ConcurrentHashMap**, bài toán còn có thứ tự merge, khả năng thất bại giữa chừng, kiểm tra overflow và thống nhất snapshot khi trả response.
+**HashMap** does not support safe concurrent writes. Even if switched to **ConcurrentHashMap**, the problem also involves merge ordering, mid-flight failures, overflow checking, and snapshot consistency when returning a response.
 
-Demo chọn cách đơn giản hơn:
+The demo chooses a simpler approach:
 
-- Task chỉ đọc cấu hình và ghi dữ liệu **cục bộ của nó**.
-- Mỗi task trả về một **SourceResult bất biến**.
-- Thread tổng hợp gộp **sau khi thu kết quả**, bằng **TreeMap** để có thứ tự xuất ổn định.
-- **Math.addExact** phát hiện tràn số thay vì im lặng wraparound.
+- Tasks only read configuration and write **local** data.
+- Each task returns an **immutable SourceResult**.
+- The aggregating thread merges **after collecting results**, using **TreeMap** for deterministic output ordering.
+- **Math.addExact** detects overflow instead of silently wrapping around.
 
-Nếu giá trị tổng có thể vượt int, hãy thiết kế sang **long** hoặc **BigInteger** theo hợp đồng dữ liệu; không bỏ kiểm tra overflow vì nghĩ số thực tế sẽ luôn nhỏ.
+If totals can exceed `int`, design with **long** or **BigInteger** per the data contract; do not omit overflow checks assuming real numbers will always stay small.
 
-## 20. Dữ liệu context có phải luôn được kế thừa?
+## 20. Is Context Data Always Inherited?
 
-Không. **ScopedValue có hai mô hình khác nhau cần nhớ**:
+No. **ScopedValue has two distinct behaviors to remember**:
 
-| Cơ chế | ScopedValue binding sang task mới |
+| Mechanism | ScopedValue binding to new task |
 |---|---|
-| Gọi phương thức bình thường trong cùng thread | Có, trong phạm vi bind |
-| Bind lồng nhau cùng thread | Có, binding trong cùng lớp scope ưu tiên |
-| **ExecutorService.submit(...)** | **Không tự động** kế thừa |
-| **Thread.startVirtualThread(...)** thông thường | **Không tự động** kế thừa từ caller |
-| **StructuredTaskScope.fork(...)** | Có, theo cơ chế kế thừa scoped bindings có cấu trúc (**preview API Java 27**) |
-| Task rebind bằng **ScopedValue.where(...).call(...)** | Có, trong thời gian thực thi task |
+| Normal method call on same thread | Yes, within the binding scope |
+| Nested binding on same thread | Yes, inner scope binding takes precedence |
+| **ExecutorService.submit(...)** | **Not automatically** inherited |
+| Ordinary **Thread.startVirtualThread(...)** | **Not automatically** inherited from caller |
+| **StructuredTaskScope.fork(...)** | Yes, via structured inheritance of scoped bindings (**Java 27 preview API**) |
+| Task rebinds with **ScopedValue.where(...).call(...)** | Yes, for the task's execution duration |
 
-Đây là khác biệt rất quan trọng với những hệ thống nhiều tác vụ không có quan hệ cha–con rõ ràng. Việc dùng virtual thread **không** tự động làm context từ thread đang submit hiện diện trong task.
+This is a critical distinction in systems with many tasks lacking a strict parent–child relationship. Using a virtual thread **does not** automatically make the submitting thread's context present inside the task.
 
-**Không dùng ThreadLocal làm bản sao ngầm của ScopedValue**. Nếu cần mang context qua executor, hãy capture một record immutable rồi bind lại có kiểm soát.
+**Do not use ThreadLocal as a hidden shadow copy of ScopedValue.** When carrying context across an executor, capture an immutable record and rebind it explicitly.
 
-## 21. ScopedValue không phải bằng chứng xác thực hay quyền truy cập
+## 21. ScopedValue Is Neither Proof of Authentication Nor Access Control
 
-Header **X-Request-Id** của ví dụ chỉ dùng để **liên hệ log/các thao tác cùng một request**, không đại diện cho principal đã được xác thực. Client bên ngoài có thể giả mạo header nếu server tin nó vô điều kiện.
+The **X-Request-Id** header in the example is solely for **correlating logs/operations of the same request**, not representing an authenticated principal. External clients can spoof headers if a server trusts them unconditionally.
 
-Trong một gateway/API thực tế:
+In a real gateway/API:
 
-1. Xác thực request ở ingress bằng cơ chế phù hợp.
-2. Xác định principal/tenant **từ kết quả xác thực phía server**, không từ body hay một header tùy ý.
-3. Tạo một context bất biến chứa thông tin **thực sự cần chia sẻ**.
-4. Bind context trong phạm vi xử lý request và, khi dùng ExecutorService, rebind trong từng task.
-5. Ở outbound HTTP, chỉ chuyển những metadata được phép đến dependency; không tự đưa toàn bộ context hoặc token sang mọi nguồn.
-6. Thực thi authorization ở tầng truy cập dữ liệu; **ScopedValue không thay thế kiểm tra quyền**.
+1. Authenticate requests at ingress using a proper mechanism.
+2. Determine principal/tenant **from server-side authentication results**, not from the body or an arbitrary header.
+3. Build an immutable context containing only information **truly needed downstream**.
+4. Bind the context for the request handling scope and, when using ExecutorService, rebind in each task.
+5. On outbound HTTP calls, forward only permitted metadata to dependencies; never broadcast full context or tokens to every source.
+6. Enforce authorization at the data-access layer; **ScopedValue does not replace access checks**.
 
-Ví dụ về một context được tạo từ nguồn đáng tin cậy, dùng trong thiết kế lớn hơn:
+Example of a context built from a trusted source in a larger design:
 
 ~~~java
 record RequestContext(
@@ -852,79 +852,79 @@ record RequestContext(
     String tenantId
 ) {}
 
-// authenticatedTenantId phải lấy từ cơ chế xác thực server,
-// không lấy trực tiếp từ request parameter.
+// authenticatedTenantId must come from server-side authentication,
+// not directly from a request parameter.
 ~~~
 
-**Không lưu object mutable chứa session hoặc dữ liệu nhạy cảm vào ScopedValue rồi để nhiều task thay đổi nó đồng thời**. Dùng immutable records hoặc thiết kế đồng bộ có kiểm soát khi thật sự phải chia sẻ mutable state.
+**Do not store mutable objects holding sessions or sensitive data in ScopedValue and let multiple tasks mutate them concurrently.** Use immutable records or controlled synchronization when mutable state must genuinely be shared.
 
-## 22. Hạn mức đồng thời và backpressure
+## 22. Concurrency Limits and Backpressure
 
-**newVirtualThreadPerTaskExecutor** không phải một semaphore hoặc một thread pool giới hạn sẵn lượng I/O. Tạo nhiều virtual threads rẻ hơn platform threads, nhưng downstream vẫn bị giới hạn bởi connections, CPU, memory, rate limit và số request có thể xử lý.
+**newVirtualThreadPerTaskExecutor** is neither a semaphore nor a thread pool with built-in I/O concurrency limits. Creating many virtual threads is cheaper than platform threads, but downstream services remain constrained by connections, CPU, memory, rate limits, and request capacity.
 
-Một hệ thống nhận đầu vào **hàng nghìn endpoints** mà tạo task cho tất cả ngay lập tức có thể khiến:
+A system receiving **thousands of endpoints** that spawns tasks for all of them immediately can trigger:
 
-- Quá nhiều kết nối TCP/TLS.
-- Vượt hạn mức API của đối tác.
-- Tăng bộ nhớ và số lượng response streams.
-- Thời gian queue hoặc retry chồng chất.
-- Xuất hiện nghẽn tại DNS, proxy, file descriptors hoặc downstream service.
+- Excessive TCP/TLS connections.
+- Partner API rate-limit breaches.
+- Rising memory consumption and open response streams.
+- Cascading queuing or retries.
+- Bottlenecks at DNS, proxies, file descriptors, or downstream services.
 
-Ví dụ dùng **Semaphore** để hạn chế số HTTP calls đang chạy:
+Example using **Semaphore** to cap in-flight HTTP calls:
 
 ~~~java
 import java.util.concurrent.Semaphore;
 
 Semaphore outboundPermits = new Semaphore(8);
 
-// Bên trong callable của mỗi virtual thread:
+// Inside each virtual thread's callable:
 outboundPermits.acquire();
 
 try {
-    // Gọi fetch(client, endpoint) ở đây.
-    // Chỉ tối đa 8 task được vào phần gọi HTTP đồng thời.
+    // Call fetch(client, endpoint) here.
+    // At most 8 tasks enter the HTTP call section concurrently.
 } finally {
     outboundPermits.release();
 }
 ~~~
 
-Đây là snippet minh họa vị trí kiểm soát. Trong ứng dụng thật, **Semaphore cần được chia sẻ ở phạm vi phù hợp** (ví dụ mỗi upstream/tenant hoặc toàn service), thay vì tạo semaphore mới trong mỗi request rồi tưởng đã giới hạn tổng số connections.
+This snippet illustrates placement of the control. In a real application, **the Semaphore must be shared at the proper scope** (e.g., per upstream/tenant or service-wide), rather than allocating a fresh semaphore per request and mistakenly thinking total connections are capped.
 
-Semaphore chặn **số tác vụ đang ở vùng gọi HTTP**, nhưng không tự giới hạn số task đã submit. Cần giới hạn thêm **số endpoint cho mỗi batch, số request đang chờ và tổng concurrency ingress**.
+A Semaphore bounds **tasks currently inside the HTTP call section**, not the number of submitted tasks. Also cap **endpoints per batch, queued requests, and total ingress concurrency**.
 
-## 23. Deadline chung trong demo là best effort, không phải hard real-time
+## 23. The Shared Deadline in the Demo Is Best Effort, Not Hard Real-Time
 
-Đoạn code:
+The code:
 
 ~~~java
 long deadline = System.nanoTime()
     + TimeUnit.SECONDS.toNanos(4);
 ~~~
 
-và:
+and:
 
 ~~~java
 long remaining = deadline - System.nanoTime();
 future.get(Math.max(remaining, 0L), TimeUnit.NANOSECONDS);
 ~~~
 
-giúp **không nhân timeout riêng lẻ lên số nguồn** khi chờ Futures. **System.nanoTime()** phù hợp để đo khoảng thời gian đã trôi qua, khác với **Instant.now()** vốn dùng thời gian đồng hồ thực.
+prevents **multiplying individual timeouts by the number of sources** while awaiting Futures. **System.nanoTime()** is suited for measuring elapsed intervals, unlike **Instant.now()** which uses wall-clock time.
 
-Nhưng phải hiểu các giới hạn:
+However, understand its limits:
 
-- Deadline được tính **sau khi submit các tác vụ**, do đó không bao gồm phần thời gian trước khi bắt đầu tính deadline.
-- **Future.cancel(true)** là yêu cầu ngắt/hủy, không bảo đảm mọi tác vụ dừng ngay.
-- **ExecutorService.close()** đợi các tác vụ hoàn tất theo hợp đồng của executor; nếu task không hợp tác dừng, toàn bộ method vẫn có thể kéo dài quá bốn giây.
-- Với **BodyHandlers.ofInputStream**, **HttpClient.send** có thể hoàn tất khi headers đã đến, rồi **InputStream.readNBytes** tiếp tục chờ body. Không được coi **HttpRequest.timeout** là hard deadline bảo đảm toàn bộ quá trình xử lý stream đã hoàn tất trong mọi hoàn cảnh.
-- Khi response body được đọc theo stream, cần phương án hủy/đóng stream và watchdog nếu hệ thống yêu cầu SLA nghiêm ngặt.
+- The deadline is computed **after tasks are submitted**, so it excludes time spent before deadline computation begins.
+- **Future.cancel(true)** is an interruption/cancellation request, not a guarantee every task stops instantly.
+- **ExecutorService.close()** waits for tasks to finish per the executor's contract; if a task does not cooperate with interruption, the overall method can still exceed four seconds.
+- With **BodyHandlers.ofInputStream**, **HttpClient.send** can complete once headers arrive, while **InputStream.readNBytes** continues waiting for the body. Never treat **HttpRequest.timeout** as a hard deadline guaranteeing full stream processing completes under all circumstances.
+- When reading bodies as streams, include stream closing/cancellation mechanisms and a watchdog if strict SLAs apply.
 
-**Vì vậy số 4 giây trong bài là deadline của pha chờ kết quả bằng Future, không phải chứng minh kết thúc request theo thời gian thực cứng.** Trong production, cần thiết kế **end-to-end request budget, cancellation, network read/idle timeout và resource cleanup** phù hợp với HTTP client, proxy và server framework đang dùng.
+**Thus, the 4-second value in the lesson is a deadline for the Future-awaiting phase, not a hard real-time request-completion guarantee.** In production, design **end-to-end request budgets, cancellation, network read/idle timeouts, and resource cleanup** aligned with your HTTP client, proxy, and server framework.
 
-## 24. Xử lý InterruptedException đúng cách
+## 24. Handling `InterruptedException` Properly
 
-**InterruptedException** biểu thị yêu cầu ngắt một thread đang chờ; không nên nuốt lỗi rồi tiếp tục chờ vô hạn.
+**InterruptedException** signals a request to interrupt a waiting thread; never swallow it and continue waiting indefinitely.
 
-Trong một hàm cho phép ném lại:
+In a method allowed to rethrow:
 
 ~~~java
 try {
@@ -936,30 +936,30 @@ try {
 }
 ~~~
 
-**Không viết**:
+**Do not write**:
 
 ~~~java
 try {
     return future.get();
 } catch (InterruptedException ignored) {
-    return fallback; // Nuốt tín hiệu ngắt, có thể làm shutdown khó khăn.
+    return fallback; // Swallows the interrupt signal, which can impede shutdown.
 }
 ~~~
 
-Nếu caller đã khai báo **throws InterruptedException**, có thể để nó truyền đi và quản lý cleanup tại boundary. Việc gọi **Thread.currentThread().interrupt()** khi bắt và ném lại là cách bảo toàn tín hiệu cho caller, nhưng cần hiểu semantics của thư viện đang dùng.
+If the caller already declares **throws InterruptedException**, you can let it propagate and handle cleanup at the boundary. Calling **Thread.currentThread().interrupt()** when catching and rethrowing preserves the signal for callers, though you should understand the semantics of the libraries in use.
 
-**Ngắt thread không giống rollback giao dịch ở server khác.** Với POST/PUT có side effect, cancellation có thể đến sau khi phía server đã ghi thành công. Cần idempotency token và hợp đồng xác nhận trạng thái.
+**Interrupting a thread is not equivalent to rolling back a transaction on another server.** For POST/PUT calls with side effects, cancellation can arrive after the server has already committed. Idempotency tokens and status-confirmation contracts are required.
 
-## 25. HTTP 200 không đủ chứng minh dữ liệu dùng được
+## 25. HTTP 200 Is Not Enough to Prove Data Is Usable
 
-Trong demo, chỉ nhận HTTP status 200 nhưng còn kiểm tra:
+In the demo, receiving HTTP status 200 still triggers checks for:
 
-- Có đọc được response body không?
-- Body có vượt **4.096 bytes** không?
-- UTF-8 có hợp lệ không?
-- Nội dung có đúng grammar của demo không?
-- Số dòng, độ dài key, quantity và khóa trùng có vi phạm không?
-- Khi tổng hợp, phép cộng có vượt miền số không?
+- Can the response body be read?
+- Does the body exceed **4,096 bytes**?
+- Is the UTF-8 valid?
+- Does the content match the demo grammar?
+- Do line counts, key lengths, quantities, or duplicate keys violate constraints?
+- Does addition overflow during aggregation?
 
 ~~~text
 HTTP 200
@@ -975,34 +975,34 @@ Business constraints valid?
 SourceResult.success
 ~~~
 
-Một nguồn trả status 200 cùng dữ liệu bị hỏng phải được coi là **invalid_payload**, không được lặng lẽ trả tổng 0. Ngược lại, một nguồn HTTP 503 phải được biểu diễn như lỗi của nguồn đó chứ không phải tập dữ liệu trống.
+A source returning status 200 with corrupted data must be classified as **invalid_payload**, never silently treated as a zero sum. Conversely, an HTTP 503 source must be represented as an error for that source rather than an empty dataset.
 
-Nếu sản phẩm cho phép empty dataset hợp lệ, hãy **đổi hợp đồng parser** để phân biệt tình huống không có mặt hàng với tình huống response không chứa dữ liệu do lỗi.
+If a product permits valid empty datasets, **update the parser contract** to distinguish "zero items" from a response missing data due to an error.
 
-## 26. Giới hạn response theo cả bytes, rows và giá trị số
+## 26. Bounding Responses by Bytes, Rows, and Numeric Values
 
-Mỗi loại hạn mức bảo vệ một rủi ro:
+Each limit guards against a distinct risk:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| **MAX_BODY_BYTES = 4096** | Chặn response body lớn gây áp lực RAM |
-| **MAX_LINES = 16** | Giới hạn số records cần parse |
-| **line.length() <= 64** | Chặn một record quá dài |
-| **key length <= 16** | Đảm bảo mã sản phẩm theo hợp đồng |
-| **quantity <= 100000** | Bảo vệ miền nghiệp vụ |
-| **Math.addExact** | Phát hiện tràn khi gộp nhiều nguồn |
-| **request timeout/deadline** | Giảm thời gian chờ, không thay hard I/O cap |
-| **concurrency/rate limit** | Bảo vệ tài nguyên ngoài kích thước payload |
+| **MAX_BODY_BYTES = 4096** | Prevents large response bodies from pressuring RAM |
+| **MAX_LINES = 16** | Bounds the number of records to parse |
+| **line.length() <= 64** | Blocks an excessively long record |
+| **key length <= 16** | Enforces product-code length per contract |
+| **quantity <= 100000** | Protects the business value domain |
+| **Math.addExact** | Detects overflow when summing across sources |
+| **request timeout/deadline** | Reduces waiting time, does not replace hard I/O caps |
+| **concurrency/rate limit** | Protects resources beyond payload size |
 
-Giới hạn byte **không** tự bảo vệ dữ liệu giải nén nở lớn. Nếu dùng gzip, ZIP hoặc parser JSON, cần thêm giới hạn kích thước sau giải nén, nesting depth, số phần tử và CPU/time budget.
+Byte limits **do not** automatically guard against decompression expansion. If using gzip, ZIP, or JSON parsers, add decompressed size caps, nesting depth limits, element counts, and CPU/time budgets.
 
-Với API dùng JSON, số object properties, độ sâu array và khả năng tự tham chiếu trong object mapper đều cần chính sách; không chỉ dựa vào **Content-Length** từ HTTP header.
+For JSON APIs, object property counts, array depth, and self-referential structures in object mappers all require policies; never rely solely on the HTTP **Content-Length** header.
 
-## 27. Khi chuyển sang HTTPS và API thật
+## 27. Moving to HTTPS and Real APIs
 
-Demo dùng **http://127.0.0.1** vì chỉ chạy trên loopback. Trong production, các upstream thường phải sử dụng **HTTPS** với kiểm tra chứng chỉ và hostname hợp lệ.
+The demo uses **http://127.0.0.1** because it runs strictly on loopback. In production, upstreams must typically use **HTTPS** with valid certificate and hostname verification.
 
-Ví dụ một endpoint cấu hình sẵn:
+Example of a preconfigured endpoint:
 
 ~~~java
 URI endpoint = URI.create(
@@ -1016,79 +1016,79 @@ HttpRequest request = HttpRequest.newBuilder(endpoint)
     .build();
 ~~~
 
-**inventory-api.example.com** ở đây chỉ mang tính minh họa, không phải dịch vụ cần truy cập. Khi tích hợp thật:
+**inventory-api.example.com** here is purely illustrative, not a live service to contact. In real integrations:
 
-- Không tắt TLS certificate/hostname validation để giải quyết lỗi cấu hình.
-- Không đưa access token vào query string hoặc log nguyên header xác thực.
-- Chỉ gửi token tới đúng upstream được ủy quyền.
-- Kiểm tra request/response schema, giới hạn body, rate limit và retry.
-- Dùng HttpClient tái sử dụng theo lifecycle ứng dụng thay vì tạo mới mỗi request.
-- Tách cấu hình timeout/host/port khỏi mã nghiệp vụ theo chính sách deployment.
+- Never disable TLS certificate/hostname validation to work around configuration errors.
+- Never place access tokens in query strings or log raw authentication headers.
+- Only send tokens to authorized upstreams.
+- Validate request/response schemas, body limits, rate limits, and retries.
+- Reuse a single HttpClient aligned with the application lifecycle instead of creating one per request.
+- Separate timeout/host/port configuration from business code per deployment policy.
 
-**HTTP success không đồng nghĩa dữ liệu cuối cùng đầy đủ hoặc nhất quán giữa các hệ thống**. Nếu số tồn kho thay đổi liên tục, kết quả lấy từ hai kho có thể ở hai thời điểm khác nhau; nên bổ sung snapshot version/timestamp hoặc hợp đồng đồng bộ nếu nghiệp vụ yêu cầu.
+**HTTP success does not guarantee final data is complete or consistent across systems.** If inventory counts change continuously, readings from two warehouses can reflect two different instants; add snapshot versions/timestamps or synchronization contracts if the domain requires them.
 
-## 28. Chống SSRF khi endpoints có thể bị điều khiển
+## 28. Preventing SSRF When Endpoints Can Be Controlled
 
-Nếu mở rộng ứng dụng để nhận URI từ người dùng, nó có thể trở thành **SSRF proxy** và bị dùng để truy cập mạng nội bộ, metadata services hoặc những đích không được phép.
+If the application is extended to accept user-supplied URIs, it can become an **SSRF proxy** abused to reach internal networks, metadata services, or unauthorized destinations.
 
-Phòng vệ cần kết hợp:
+Defense requires combining:
 
-1. **Allowlist host và scheme** (thường chỉ HTTPS và upstreams được quản trị cấu hình).
-2. Chỉ cho phép những **port** cần thiết.
-3. Không tự động đi theo redirect tới host khác nếu chưa kiểm tra lại toàn bộ chính sách.
-4. Xét tất cả địa chỉ **IPv4/IPv6** mà hostname có thể phân giải.
-5. Kiểm soát **DNS rebinding/TOCTOU** giữa bước kiểm tra hostname và bước kết nối thực sự.
-6. Dùng **egress gateway/proxy** hoặc transport thực thi IP destination policy khi cần độ an toàn cao.
-7. Đặt timeout, concurrency, size limit và quota ở nhiều tầng.
-8. Giữ TLS trust/hostname verification đúng chuẩn.
+1. **Host and scheme allowlists** (typically HTTPS only and administrator-configured upstreams).
+2. Allowing only necessary **ports**.
+3. Never automatically following redirects to other hosts without re-checking the full policy.
+4. Inspecting all **IPv4/IPv6** addresses a hostname can resolve to.
+5. Controlling **DNS rebinding/TOCTOU** between hostname checks and actual connection establishment.
+6. Using an **egress gateway/proxy** or transport enforcing destination IP policies when high assurance is required.
+7. Enforcing timeouts, concurrency caps, size limits, and quotas at multiple layers.
+8. Preserving strict TLS trust/hostname verification.
 
-**Chỉ parse URI hoặc gọi InetAddress.getAllByName một lần không tạo ra bộ lọc SSRF hoàn chỉnh.** DNS có thể thay đổi trước khi kết nối, và proxy có thể tự resolve ở nơi khác.
+**Simply parsing a URI or calling InetAddress.getAllByName once does not create a complete SSRF filter.** DNS can change before connecting, and proxies may perform their own resolution elsewhere.
 
-Trong demo, endpoints được xây **chỉ từ localhost do code sở hữu**, vì vậy không có thao tác lấy URI tùy ý từ user.
+In the demo, endpoints are constructed **solely from code-owned localhost addresses**, so no arbitrary user URI input exists.
 
-## 29. Retry: chỉ khi có chính sách rõ
+## 29. Retries: Only with an Explicit Policy
 
-Một nguồn HTTP 503 có thể phục hồi nếu thử lại sau khoảng ngắn, nhưng retry sai cách sẽ làm tăng tải lên chính hệ thống đang gặp sự cố.
+An HTTP 503 source may recover if retried after a short delay, yet improper retries amplify load on an already struggling system.
 
-Các quy tắc:
+Rules:
 
-- Chỉ retry khi lỗi **có khả năng tạm thời** và operation **idempotent** hoặc có idempotency guarantee.
-- Đặt **số lần retry tối đa**, tổng thời gian và **jittered backoff**.
-- Không retry vô hạn khi DNS, TLS, authorization hoặc schema liên tục sai.
-- Tôn trọng response headers như **Retry-After** khi hợp đồng API yêu cầu.
-- Mọi retry phải dùng chung **end-to-end deadline**, không tự tạo ngân sách mới vô hạn.
-- Ghi metrics các lần retry để thấy lỗi thực sự của upstream.
-- Cẩn trọng với retry kết hợp ở nhiều tầng (client, service mesh, load balancer).
+- Retry only when errors are **likely transient** and the operation is **idempotent** or carries an idempotency guarantee.
+- Set a **maximum retry count**, total time budget, and **jittered backoff**.
+- Never retry blindly on persistent DNS, TLS, authorization, or schema failures.
+- Respect response headers like **Retry-After** when the API contract requires it.
+- All retries must share the **end-to-end deadline**, never creating an unbounded new budget.
+- Record retry metrics so real upstream errors remain visible.
+- Beware of stacked retries across layers (client, service mesh, load balancer).
 
 ~~~text
-Fan-out 3 nguồn
+Fan-out 3 sources
   ↓
-1 nguồn lỗi 503
+1 source fails 503
   ↓
-Retry có điều kiện, tối đa số lần định trước
+Conditional retry, up to pre-configured cap
   ↓
-Vẫn phải nằm trong request budget
+Must still stay within request budget
   ↓
-Nguồn thành công hoặc lỗi được ghi rõ
+Source succeeds or failure is explicitly recorded
 ~~~
 
-**Demo cố ý không retry**: output phải ổn định và minh họa partial results. Khi thêm retry, cần kiểm thử cả trường hợp dịch vụ phục hồi, lỗi kéo dài và timeout giữa những lần backoff.
+**The demo intentionally does not retry**: output must stay deterministic and demonstrate partial results. When adding retries, test recovery, prolonged failure, and timeout occurring mid-backoff.
 
-## 30. Partial success, nhất quán dữ liệu và chính sách sản phẩm
+## 30. Partial Success, Data Consistency, and Product Policy
 
-Có nhiều cách trả lời khi một upstream lỗi:
+There are several ways to respond when an upstream fails:
 
-| Chiến lược | Hành vi | Khi có thể phù hợp |
+| Strategy | Behavior | When Appropriate |
 |---|---|---|
-| **All-or-nothing** | Một nguồn lỗi khiến toàn bộ tổng hợp thất bại | Quyết toán, thao tác đòi dữ liệu đầy đủ |
-| **Partial results + status** | Trả dữ liệu từ nguồn thành công, kèm danh sách lỗi | Dashboard, tra cứu không quyết định giao dịch |
-| **Fallback từ cache** | Dùng snapshot gần nhất và đánh dấu stale | Chỉ khi có SLA/TTL rõ |
-| **Quorum** | Chấp nhận khi đủ số nguồn đồng thuận | Hệ thống có hợp đồng quorum |
-| **Hedged requests** | Gửi thêm request nếu quá chậm | Chỉ khi đo lợi ích và kiểm soát tải |
+| **All-or-nothing** | One source failure fails the entire aggregation | Settlement, operations requiring complete data |
+| **Partial results + status** | Returns data from successful sources alongside failure list | Dashboards, non-transactional lookups |
+| **Cache fallback** | Uses latest snapshot and marks it stale | Only with explicit SLA/TTL |
+| **Quorum** | Accepts when enough sources agree | Systems with a quorum contract |
+| **Hedged requests** | Sends extra requests if slow | Only when benefit is measured and load is controlled |
 
-Demo thuộc chiến lược thứ hai. Vì vậy, **successful=2 failed=1** là một phần thiết yếu của kết quả; **book=17** không có nghĩa số tồn kho tổng toàn hệ thống chắc chắn là 17.
+The demo follows the second strategy. Therefore, **successful=2 failed=1** is an essential part of the result; **book=17** does not mean system-wide inventory is definitely 17.
 
-Nếu xuất kết quả thành JSON API, nên có schema rõ như:
+If exposing results as a JSON API, define an explicit schema such as:
 
 ~~~json
 {
@@ -1105,17 +1105,17 @@ Nếu xuất kết quả thành JSON API, nên có schema rõ như:
 }
 ~~~
 
-Payload JSON trên chỉ mô tả hợp đồng đề xuất; ứng dụng demo đang in ra console, chưa serialize JSON.
+The JSON payload above only illustrates a suggested contract; the demo application currently prints to the console rather than serializing JSON.
 
-## 31. Quan sát độ trễ bằng System.nanoTime
+## 31. Measuring Latency with `System.nanoTime`
 
-Đo thời lượng một thao tác bằng đồng hồ đơn điệu:
+Measure operation duration using a monotonic clock:
 
 ~~~java
 long started = System.nanoTime();
 
 try {
-    // Call aggregator hoặc fetch trong phạm vi muốn đo.
+    // Call aggregator or fetch within the measured scope.
 } finally {
     long elapsedNanos = System.nanoTime() - started;
     System.out.println(
@@ -1124,62 +1124,62 @@ try {
 }
 ~~~
 
-**System.nanoTime** thích hợp để đo duration, **không** biểu diễn timestamp tuyệt đối. Khi cần thời gian log thực, dùng **Instant.now()** hoặc đồng hồ ứng dụng được cấu hình.
+**System.nanoTime** is appropriate for measuring durations, **not** representing absolute timestamps. When real wall-clock timestamps are needed for logs, use **Instant.now()** or a configured application clock.
 
-Các chỉ số gợi ý:
+Suggested metrics:
 
-- Tổng số sources/request.
-- Success/failed sources.
-- Thời gian tổng hợp p50/p95/p99.
-- Thời gian HTTP từng upstream.
-- Số task đang chờ, active outbound requests.
-- Tỷ lệ timeout/cancellation, số lần retry.
-- Kích thước response theo upstream.
-- Tỷ lệ invalid payload hoặc schema mismatch.
+- Total sources/requests.
+- Successful/failed sources.
+- Aggregation latency p50/p95/p99.
+- Per-upstream HTTP duration.
+- Queued tasks, active outbound requests.
+- Timeout/cancellation rates, retry counts.
+- Response size by upstream.
+- Invalid payload or schema mismatch rates.
 
-Không dùng raw **request ID** làm metric label/cardinality cao. Request ID thích hợp hơn cho structured logs/traces với chính sách quyền truy cập và retention.
+Never use raw **request IDs** as high-cardinality metric labels. Request IDs belong in structured logs/traces with appropriate access controls and retention policies.
 
-## 32. Khác biệt wall-clock latency và CPU time
+## 32. Difference Between Wall-Clock Latency and CPU Time
 
-Virtual threads đặc biệt hữu ích cho tác vụ chờ I/O. Một task có thể tồn tại 300 ms nhưng chỉ sử dụng vài ms CPU.
+Virtual threads shine on I/O-waiting workloads. A task may live for 300 ms while consuming only a few milliseconds of CPU.
 
 ~~~text
 Virtual thread lifetime:
 [CPU]----[network waiting]----[CPU]
-          ^ phần lớn wall-clock time
+          ^ majority of wall-clock time
 
 CPU time ≠ elapsed latency
 ~~~
 
-Khi điều tra:
+When investigating:
 
-- CPU cao → xem parsing, transformations, hot methods hoặc garbage collection.
-- CPU thấp nhưng request chậm → xem I/O waiting, connection pool, DNS, TLS, upstream latency hoặc lock contention.
-- Nhiều virtual threads → không tự là lỗi; phải xem **memory, sockets, downstream limits và backlog**.
-- Nhiều platform threads bị chặn → có thể là dấu hiệu kiến trúc cần thay đổi, nhưng không mặc định mọi blocking là xấu.
+- High CPU → inspect parsing, transformations, hot methods, or garbage collection.
+- Low CPU yet slow requests → inspect I/O waiting, connection pools, DNS, TLS, upstream latency, or lock contention.
+- Many virtual threads → not inherently a bug; check **memory, sockets, downstream limits, and backlogs**.
+- Many blocked platform threads → may signal an architectural bottleneck, though not every blocking call is automatically bad.
 
-Có thể dùng **JDK Flight Recorder** và **Java Mission Control** để kiểm tra HTTP, allocation, thread blocking và runtime events trong JVM; kết hợp với tracing và metrics phía upstream.
+Use **JDK Flight Recorder** and **Java Mission Control** to inspect HTTP, allocations, thread blocking, and JVM runtime events; combine with upstream tracing and metrics.
 
-## 33. Không dựa vào lời khuyên lỗi thời về pinning
+## 33. Do Not Rely on Outdated Advice About Pinning
 
-Virtual thread có các hành vi scheduling và blocking đã được cải tiến qua nhiều JDK. **Từ JDK 24, JEP 491 thay đổi cách virtual threads tương tác với monitor synchronization**, giảm những tình huống pinning từng xuất hiện với **synchronized**.
+Virtual thread scheduling and blocking behavior have improved across JDK releases. **Since JDK 24, JEP 491 changed how virtual threads interact with monitor synchronization**, reducing pinning cases that previously occurred with **synchronized**.
 
-Vì vậy, không nên dạy rằng "**mọi lần virtual thread đi vào synchronized sẽ pin carrier thread**" như một quy tắc chung cho Java 27.
+Therefore, do not teach that "**every time a virtual thread enters synchronized it pins its carrier thread**" as a blanket rule for Java 27.
 
-Tuy nhiên, vẫn cần kiểm tra:
+Still verify:
 
-- Blocking operations có tương thích virtual threads hay không.
-- Native/foreign calls hoặc những trường hợp runtime đặc biệt còn gây pinning/blocking.
-- CPU-bound workload có đang tiêu thụ carrier threads không.
-- Thread-per-task có tạo tải downstream vượt quota không.
+- Whether blocking operations are virtual-thread compatible.
+- Native/foreign calls or special runtime cases that still cause pinning/blocking.
+- Whether CPU-bound workloads are saturating carrier threads.
+- Whether thread-per-task fan-out exceeds downstream quotas.
 
-Tối ưu dựa trên **profiling/JFR và kết quả thực tế** thay vì tự đổi mọi synchronized block thành ReentrantLock không có dữ liệu đo.
+Optimize based on **profiling/JFR and actual measurements** rather than blindly rewriting every synchronized block into a ReentrantLock without data.
 
-## 34. Structured concurrency: hướng nâng cấp, nhưng vẫn là preview trong Java 27
+## 34. Structured Concurrency: Upgrade Path, Still Preview in Java 27
 
-Java 27 có **StructuredTaskScope** trong **java.util.concurrent**, nhưng API này vẫn mang nhãn **preview**, cần **--enable-preview** và có thể thay đổi trong các bản phát hành sau.
+Java 27 includes **StructuredTaskScope** in **java.util.concurrent**, but the API remains labeled **preview**, requiring **--enable-preview** and subject to change in future releases.
 
-Ý tưởng:
+Concept:
 
 ~~~text
 Parent task
@@ -1187,42 +1187,42 @@ Parent task
   ├── child: south
   └── child: unstable
 
-Parent chỉ hoàn tất khi subtasks được quản lý theo scope.
-ScopedValue bindings có thể được kế thừa bởi scope.fork().
+Parent completes only once subtasks are managed within the scope.
+ScopedValue bindings can be inherited by scope.fork().
 ~~~
 
-**Điểm mạnh theo mô hình cấu trúc:**
+**Strengths of the structured model:**
 
-- Nhiệm vụ con gắn với vòng đời của scope.
-- Cancellation và deadline có chính sách rõ theo joiner/configuration.
-- ScopedValue binding được truyền cho subtasks do scope tạo.
-- Giảm những task “mồ côi” chạy sau khi parent đã hoàn thành.
+- Subtasks are bound to the lifetime of the scope.
+- Cancellation and deadlines follow clear joiner/configuration policies.
+- ScopedValue bindings propagate to subtasks spawned by the scope.
+- Reduces "orphaned" tasks continuing after the parent finishes.
 
-**Vì sao demo chính không dùng StructuredTaskScope?** Bài cần một chương trình Java 27 **không phụ thuộc preview**, nên sử dụng ExecutorService và truyền context tường minh. Khi dự án quyết định bật preview theo chính sách sản phẩm, có thể viết lại phần fan-out bằng StructuredTaskScope theo **Javadoc đúng phiên bản JDK đang sử dụng**, không sao chép chữ ký từ các preview cũ vì API đã thay đổi qua các lần preview.
+**Why does the main demo omit StructuredTaskScope?** The lesson requires a Java 27 program **free of preview dependencies**, so it uses ExecutorService and explicit context propagation. When a project opts into preview per product policy, the fan-out can be rewritten with StructuredTaskScope following the **Javadoc of the exact JDK version in use**, rather than copying signatures from older previews since the API evolved across preview rounds.
 
-Không nhầm **ScopedValue ổn định** với **StructuredTaskScope preview**: chúng là hai API có trạng thái phát hành khác nhau.
+Do not confuse **stable ScopedValue** with **preview StructuredTaskScope**: they are two APIs with different release statuses.
 
-## 35. Kiểm thử đơn vị phần parser và aggregator
+## 35. Unit Testing the Parser and Aggregator
 
-Mã parser của demo là một điểm tốt để bắt đầu test không cần mạng.
+The demo's parser code is a good starting point for network-free tests.
 
-Một số ca định hướng:
+Guiding test cases:
 
-| Input | Kết quả |
+| Input | Outcome |
 |---|---|
-| **book=12\\npen=4\\n** (xuống dòng thực) | Hai bản ghi |
-| **book=0** | Chấp nhận số 0 |
-| **book=100000** | Giá trị tối đa hợp lệ |
-| **book=100001** | Từ chối |
-| **book=-1** | Từ chối |
-| **book=1\\nbook=2** | Từ chối key trùng |
-| **book=999999999999** | Từ chối format/độ dài |
-| **product with spaces=1** | Từ chối key |
-| **payload rỗng** | Từ chối |
-| **17 dòng** | Từ chối |
-| **UTF-8 malformed bytes** | Decoder ném lỗi |
+| **book=12\\npen=4\\n** (actual newlines) | Two records |
+| **book=0** | Zero is accepted |
+| **book=100000** | Maximum valid value |
+| **book=100001** | Rejected |
+| **book=-1** | Rejected |
+| **book=1\\nbook=2** | Rejected duplicate key |
+| **book=999999999999** | Rejected format/length |
+| **product with spaces=1** | Rejected key |
+| **empty payload** | Rejected |
+| **17 lines** | Rejected |
+| **UTF-8 malformed bytes** | Decoder throws error |
 
-Ví dụ JUnit Jupiter với class parser từ demo:
+JUnit Jupiter example testing the demo's parser class:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1260,34 +1260,34 @@ class AggregatingHttpClientDemoTest {
 }
 ~~~
 
-Test này là đoạn ví dụ bổ sung, cần dự án đã khai báo JUnit Jupiter tương thích. **Không chạy nó trong bước tạo tài liệu** và không đặt nó lẫn vào file demo chính.
+This test is an illustrative addition requiring a project configured with a compatible JUnit Jupiter dependency. **Do not run it during documentation authoring** and do not mix it into the main demo file.
 
-Đối với số liệu nhiều nguồn, kiểm tra thêm **mergeSuccessful**, lỗi upstream không bị gộp và overflow bị phát hiện thay vì wraparound.
+For multi-source figures, also test **mergeSuccessful**, verifying failed upstreams are excluded and overflow is caught rather than wrapping around.
 
-## 36. Kiểm thử tích hợp bằng mock server có kiểm soát
+## 36. Integration Testing with a Controlled Mock Server
 
-Các tình huống cần mở rộng mock HttpServer:
+Scenarios for extending the mock HttpServer:
 
-1. **200 + body hợp lệ**: aggregate đúng.
-2. **503 hoặc 429**: lưu errorCode, không cộng dữ liệu lỗi.
-3. **200 + body rỗng**: invalid_payload theo hợp đồng.
-4. **200 + UTF-8 malformed**: invalid_payload.
-5. **200 + hơn 4.096 bytes**: từ chối response quá lớn.
-6. **200 + nhiều hơn 16 dòng**: từ chối.
-7. **200 + khóa trùng**: từ chối.
-8. **Server không trả headers đúng hạn**: request timeout.
-9. **Server trả headers rồi body gửi rất chậm**: kiểm tra giới hạn read-body và hành vi cancellation.
-10. **Redirect sang host khác**: với Redirect.NEVER, không đi theo.
-11. **Nhiều requests đồng thời với request IDs khác nhau**: không lẫn context.
-12. **Upstream trả dữ liệu làm tổng overflow**: hệ thống báo lỗi aggregate theo policy, không cho kết quả sai.
+1. **200 + valid body**: aggregates accurately.
+2. **503 or 429**: records errorCode, does not merge failed data.
+3. **200 + empty body**: invalid_payload per contract.
+4. **200 + malformed UTF-8**: invalid_payload.
+5. **200 + over 4,096 bytes**: rejects oversized response.
+6. **200 + more than 16 lines**: rejected.
+7. **200 + duplicate keys**: rejected.
+8. **Server delays headers**: request timeout.
+9. **Server sends headers then trickles body slowly**: verifies body-read limits and cancellation behavior.
+10. **Redirect to another host**: not followed under Redirect.NEVER.
+11. **Multiple concurrent requests with different request IDs**: no context bleed.
+12. **Upstream returns data causing total overflow**: system reports aggregation error per policy rather than emitting wrong totals.
 
-**Lưu ý về test timeout:** Không viết kiểm thử chỉ dựa trên **Thread.sleep(5)** rồi yêu cầu ranh giới thời gian chính xác trong mọi CI. Dùng latch/barrier, timeout đủ an toàn và một mock server có thể điều khiển lúc gửi headers/body để tái hiện các trạng thái.
+**Note on timeout tests:** Do not write tests relying purely on **Thread.sleep(5)** and asserting strict timing boundaries across all CI environments. Use latches/barriers, safe timeout margins, and a mock server able to control header/body timing to reproduce states deterministically.
 
-Nếu test chạy dưới quyền CI bị hạn chế không cho bind loopback socket, phần tích hợp phải chạy trong môi trường được cấp quyền thích hợp; unit test parser vẫn có thể chạy offline mà không mở socket.
+If CI permissions disallow binding loopback sockets, run integration tests in an appropriately authorized environment; parser unit tests can still run offline without opening sockets.
 
-## 37. Cách kiểm tra ScopedValue có bị lẫn giữa các requests không
+## 37. How to Verify ScopedValue Does Not Bleed Between Requests
 
-Tạo hai requests với hai IDs và chạy song song:
+Create two requests with two IDs and run them concurrently:
 
 ~~~text
 Request A: req-A
@@ -1299,38 +1299,38 @@ Request B: req-B
   └── source south  → X-Request-Id: req-B
 ~~~
 
-Mock server cho test nên chấp nhận/echo header theo từng request thay vì hardcode **demo-253** như ví dụ chạy một lần, rồi kiểm tra:
+The test mock server should accept/echo the per-request header rather than hardcoding **demo-253** as in the single-run demo, then verify:
 
-- Mọi task thuộc A gửi **req-A**.
-- Mọi task thuộc B gửi **req-B**.
-- Không task nào của A nhận context B.
-- Sau khi mỗi **ScopedValue.where(...).call(...)** hoàn tất, binding ở thread ngoài phạm vi được khôi phục.
-- Nếu task quên bind, việc gọi **CONTEXT.get()** phải báo lỗi rõ thay vì silently dùng context của request trước.
+- Every task belonging to A sends **req-A**.
+- Every task belonging to B sends **req-B**.
+- No task of A receives context B.
+- After each **ScopedValue.where(...).call(...)** finishes, the binding on the outer thread is restored.
+- If a task forgets to rebind, calling **CONTEXT.get()** fails explicitly instead of silently reusing a prior request's context.
 
-Mô hình này quan trọng khi application server xử lý nhiều clients đồng thời. Một shared static String **CURRENT_REQUEST_ID** là cách sai vì nó có thể bị ghi đè.
+This pattern is essential when an application server handles many concurrent clients. A shared static String **CURRENT_REQUEST_ID** is broken because it can be overwritten.
 
-## 38. Tài nguyên và shutdown khi request bị hủy
+## 38. Resources and Shutdown When Requests Are Cancelled
 
-Những tài nguyên cần quản lý rõ:
+Resources requiring explicit lifecycle management:
 
-| Tài nguyên | Vòng đời |
+| Resource | Lifecycle |
 |---|---|
-| **HttpServer** mock | start trước requests, stop trong finally |
-| **ExecutorService** phục vụ server | đóng sau khi server dừng |
-| **ExecutorService** phục vụ fan-out | đóng sau khi đã thu/hủy các Futures |
-| **HttpClient** | tạo ở tầng ứng dụng hoặc demo, đóng khi shutdown |
-| **Response InputStream** | đóng sau khi xử lý status/body dù thành công hay lỗi |
-| **RequestContext** | chỉ còn tham chiếu trong phạm vi xử lý và task đang dùng |
-| **Response bytes** | giới hạn kích thước, không giữ vô hạn |
-| **Metrics/log** | giới hạn kích thước và loại dữ liệu được ghi |
+| Mock **HttpServer** | start before requests, stop in finally |
+| Server **ExecutorService** | closed after server stops |
+| Fan-out **ExecutorService** | closed after Futures are collected/cancelled |
+| **HttpClient** | created at application or demo layer, closed on shutdown |
+| **Response InputStream** | closed after handling status/body on both success and failure |
+| **RequestContext** | referenced only within the handling scope and active tasks |
+| **Response bytes** | bounded in size, never unbounded |
+| **Metrics/logs** | bounded in size and restricted in recorded fields |
 
-**Trong một ứng dụng production**, không tạo/đóng HttpClient và executor ở từng request nếu lifecycle toàn service có thể quản lý chúng hiệu quả hơn. Demo dùng try-with-resources để minh họa vòng đời rõ và tránh để thread/process tiếp tục chạy sau khi chương trình kết thúc.
+**In a production application**, do not create and close an HttpClient and executor per request if service-wide lifecycles manage them more effectively. The demo uses try-with-resources to illustrate clean lifetimes and avoid leaving background threads/processes alive after exit.
 
-Nhớ rằng một task bị cancel chưa chắc đã giải phóng mọi tài nguyên ngay nếu code không hợp tác. Production cần **cancellation discipline, resource limits và monitoring**.
+Remember that a cancelled task may not release all resources instantly if code does not cooperate. Production requires **cancellation discipline, resource limits, and monitoring**.
 
-## 39. Lộ trình nâng cấp từ demo thành dịch vụ thực tế
+## 39. Path from Demo to Production Service
 
-Một phương án tổ chức code theo package:
+One way to organize code by package:
 
 ~~~text
 integration-service/
@@ -1355,117 +1355,117 @@ integration-service/
     └── TimeoutAndCancellationTest.java
 ~~~
 
-Đây là **cấu trúc gợi ý**, không phải những file đã được tạo trong workspace.
+This is a **suggested structure**, not files created in the workspace.
 
-Các bước:
+Steps:
 
-1. Định nghĩa DTO/schema của upstream bằng parser chính thống (ví dụ JSON).
-2. Cấu hình endpoints trong một danh sách do server sở hữu và có validation.
-3. Tạo HttpClient dùng chung, cấu hình TLS/proxy/timeouts.
-4. Chia request input validation khỏi authorization.
-5. Bind ScopedValue context ở request entry, rebind ở task boundary.
-6. Đặt giới hạn số upstream, concurrency, response size và rate limit.
-7. Định nghĩa rõ retry, circuit breaking, partial results và fallback.
-8. Thêm metrics/traces/correlation ID không lộ dữ liệu bí mật.
-9. Kiểm thử tải, timeout, cancellation, malformed responses và source outages.
-10. Đóng tài nguyên khi application shutdown và có runbook khi upstream chậm.
+1. Define upstream DTOs/schemas using a proper parser (e.g., JSON).
+2. Configure endpoints in a server-owned, validated list.
+3. Create a shared HttpClient configured with TLS/proxy/timeouts.
+4. Separate request input validation from authorization.
+5. Bind the ScopedValue context at request entry, rebind at task boundaries.
+6. Enforce caps on upstream count, concurrency, response size, and rate limits.
+7. Explicitly define retries, circuit breaking, partial results, and fallbacks.
+8. Add metrics/traces/correlation IDs without exposing secrets.
+9. Test load, timeouts, cancellation, malformed responses, and source outages.
+10. Close resources on application shutdown and maintain a runbook for slow upstreams.
 
-Một mô hình dễ bảo trì là **giữ policy tách khỏi kỹ thuật HTTP**: aggregator không nên tự cài đặt DNS validation hoặc TLS trust logic trong một lambda ngắn.
+A maintainable pattern **keeps policy separate from HTTP mechanics**: the aggregator should not embed DNS validation or TLS trust logic inside a short lambda.
 
-## 40. Bảng lỗi thường gặp
+## 40. Common Errors Table
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| **NoSuchElementException** khi gọi ScopedValue.get | Task chưa bind context | Capture/rebind rõ ở task boundary |
-| Header correlation ID bị trộn giữa requests | Dùng static mutable field/ThreadLocal sai lifecycle | Immutable context + ScopedValue scope |
-| Chạy tuần tự dù dùng virtual threads | Submit rồi get ngay trong cùng loop | Submit hết trước, rồi mới collect futures |
-| Tổng hợp chờ gần N × timeout | Mỗi Future.get dùng full timeout riêng | Một deadline chung, tính thời gian còn lại |
-| Deadline hết nhưng process chưa dừng | Cancellation không hợp tác; executor.close đợi | Resource lifecycle, streaming-body timeouts |
-| HTTP 200 nhưng parse lỗi | Không cùng hợp đồng dữ liệu | Validate UTF-8, schema, byte/count limits |
-| Dữ liệu nguồn 503 bị cộng như 0 | Không phân biệt missing với empty | SourceResult có errorCode |
-| Số lượng âm hoặc quá lớn | Parser thiếu range validation | Grammar và business constraints |
-| Tổng bị âm bất ngờ | Integer overflow khi merge | Math.addExact/kiểu dữ liệu rộng hơn |
-| Số connection tăng vọt | Executor tạo task không có backpressure | Fan-out cap, Semaphore/quota theo upstream |
-| Đọc response body mãi chưa xong | Streaming không có hard read deadline | Close/cancel, I/O timeout, watchdog |
-| Leak tài nguyên HTTP | Response stream không được đóng | try-with-resources |
-| Redirect tới endpoint cấm | Auto-follow redirects | Redirect.NEVER hoặc revalidate từng hop |
-| Thay HttpClient mỗi task | Không reuse connection pool | Shared HttpClient lifecycle |
-| CPU cao dù virtual threads | Tác vụ parsing/CPU-bound hoặc workload tăng | Profiling và giới hạn CPU |
-| SSRF khi nhận URL từ user | Thiếu destination policy | Allowlist và connection-time egress enforcement |
-| Bật preview mới biên dịch | Dùng StructuredTaskScope preview | Bản demo dùng API ổn định, không cần preview |
-| Kết quả khác nhau mỗi lần | Lấy theo thứ tự response completion | Giữ endpoint order hoặc sort theo key |
+| **NoSuchElementException** calling ScopedValue.get | Task did not bind context | Capture/rebind explicitly at task boundary |
+| Correlation ID headers mixed across requests | Static mutable field / improper ThreadLocal lifecycle | Immutable context + ScopedValue scope |
+| Runs sequentially despite virtual threads | Submitting and immediately calling get in the same loop | Submit all first, then collect futures |
+| Aggregation waits nearly N × timeout | Each Future.get uses a separate full timeout | Single shared deadline, compute remaining time |
+| Deadline expires yet process hangs | Uncooperative cancellation; executor.close waits | Resource lifecycle, streaming-body timeouts |
+| HTTP 200 but parse fails | Mismatched data contract | Validate UTF-8, schema, byte/count limits |
+| 503 source summed as 0 | Missing vs. empty not distinguished | SourceResult with errorCode |
+| Negative or huge quantities | Parser lacks range validation | Grammar and business constraints |
+| Unexpected negative total | Integer overflow during merge | Math.addExact / wider numeric type |
+| Connection count spikes | Executor spawns tasks without backpressure | Fan-out cap, per-upstream Semaphore/quota |
+| Reading response body never ends | Streaming lacks a hard read deadline | Close/cancel, I/O timeout, watchdog |
+| HTTP resource leak | Response stream not closed | try-with-resources |
+| Redirect to forbidden endpoint | Auto-following redirects | Redirect.NEVER or revalidate every hop |
+| New HttpClient per task | Connection pool not reused | Shared HttpClient lifecycle |
+| High CPU despite virtual threads | CPU-bound/parsing work or rising load | Profiling and CPU limits |
+| SSRF from user-supplied URLs | Missing destination policy | Allowlist and connection-time egress enforcement |
+| Requires preview to compile | Used preview StructuredTaskScope | Demo uses stable APIs, no preview needed |
+| Output varies between runs | Ordered by response completion | Preserve endpoint order or sort by key |
 
-## 41. Bài tập thực hành
+## 41. Practice Exercises
 
-**Bài 1 — Thêm kho thứ tư.** Thêm endpoint **/central** trả **book=2**, **pen=1**, **pencil=9**. Kiểm tra tổng hợp thành **book=19**, **pen=8**, **pencil=9** và các source statuses.
+**Exercise 1 — Add a fourth warehouse.** Add endpoint **/central** returning **book=2**, **pen=1**, **pencil=9**. Verify the aggregation produces **book=19**, **pen=8**, **pencil=9** and check source statuses.
 
-**Bài 2 — Ngắt giữa chừng.** Tạo mock endpoint chưa trả headers trong vài giây; kiểm tra request timeout, Future cancellation và thời gian shutdown thực sự. Giải thích vì sao timeout trong Future không bảo đảm hard wall-clock deadline.
+**Exercise 2 — Mid-flight interruption.** Create a mock endpoint that delays headers for several seconds; verify request timeout, Future cancellation, and actual shutdown time. Explain why Future timeouts do not guarantee a hard wall-clock deadline.
 
-**Bài 3 — Response quá lớn.** Trả hơn 4.096 bytes từ mock; xác nhận **invalid_payload** và response stream được đóng.
+**Exercise 3 — Oversized response.** Return more than 4,096 bytes from the mock; verify **invalid_payload** and confirm the response stream is closed.
 
-**Bài 4 — Dữ liệu lỗi.** Trả một key trùng, quantity âm, quantity vượt 100.000 và malformed UTF-8; phân biệt từng loại lỗi trong test.
+**Exercise 4 — Malformed data.** Return duplicate keys, negative quantities, quantities over 100,000, and malformed UTF-8; distinguish each error type in tests.
 
-**Bài 5 — Correlation ID.** Cho hai requests với ID khác nhau chạy đồng thời, dùng mock server kiểm tra headers. Chứng minh ScopedValue binding không lẫn giữa các requests.
+**Exercise 5 — Correlation ID.** Run two requests with different IDs concurrently and inspect headers in the mock server. Prove ScopedValue bindings do not bleed across requests.
 
-**Bài 6 — Hạn chế concurrency.** Giả sử 100 endpoints cần gọi nhưng upstream chỉ cho 10 concurrent requests. Thêm semaphore/bounded admission và đo số lời gọi thực đang chạy.
+**Exercise 6 — Capping concurrency.** Suppose 100 endpoints must be called while the upstream allows only 10 concurrent requests. Add a semaphore/bounded admission and measure peak concurrent calls.
 
-**Bài 7 — Chính sách partial results.** Thay đổi aggregator để với một nguồn bắt buộc bị lỗi, toàn bộ request trả trạng thái **incomplete** hoặc fail-closed theo hợp đồng; không chỉ nhìn tổng.
+**Exercise 7 — Partial results policy.** Modify the aggregator so that if a mandatory source fails, the entire request returns **incomplete** or fails closed per contract, instead of looking only at totals.
 
-**Bài 8 — JSON.** Dùng một JSON parser được bảo trì trong dự án riêng, định nghĩa DTO có validation, parser nesting limits và max response bytes.
+**Exercise 8 — JSON.** Use a maintained JSON parser in a separate project, defining a validated DTO, parser nesting limits, and max response bytes.
 
-**Bài 9 — Retry có giới hạn.** Thêm retry cho GET trả 503 với tối đa 2 lần, exponential backoff và jitter; bảo đảm tổng thời gian không vượt request budget theo thiết kế.
+**Exercise 9 — Bounded retries.** Add retries for GET returning 503 up to 2 attempts with exponential backoff and jitter; ensure total duration stays within the designed request budget.
 
-**Bài 10 — Observability.** Ghi thời gian từng nguồn và tổng hợp, xuất metrics thành công/thất bại theo source name cố định, không dùng request ID làm metric label.
+**Exercise 10 — Observability.** Record per-source and overall aggregation durations, emitting success/failure metrics by fixed source name without using request ID as a metric label.
 
-**Bài 11 — Bảo mật.** Thiết kế chính sách khi endpoint được cấu hình qua admin UI. Trình bày kiểm tra HTTPS, host/port allowlist, redirect, SSRF, DNS rebinding và TLS.
+**Exercise 11 — Security.** Design the policy when endpoints are configured via an admin UI. Cover HTTPS checks, host/port allowlists, redirects, SSRF, DNS rebinding, and TLS.
 
-**Bài 12 — Chuyển sang structured concurrency.** Trong một nhánh thực nghiệm độc lập của dự án, xem API **StructuredTaskScope preview của chính JDK 27** và cách nó tự kế thừa ScopedValue bindings. So sánh lifecycle và error policies với ExecutorService; không lẫn build flags preview vào bản ứng dụng ổn định nếu chưa có quyết định hỗ trợ preview.
+**Exercise 12 — Migrating to structured concurrency.** In an isolated experimental branch, explore **JDK 27's preview StructuredTaskScope** API and how it inherits ScopedValue bindings automatically. Compare lifecycle and error policies against ExecutorService; do not mix preview build flags into stable application builds without an explicit decision to support preview.
 
-## 42. Checklist hoàn thành dự án Java 27
+## 42. Java 27 Project Completion Checklist
 
-- [ ] Chạy được một HTTP client tổng hợp nhiều nguồn qua loopback.
-- [ ] Có bản ghi kết quả/nguồn lỗi rõ ràng.
-- [ ] Hiểu **virtual thread cho I/O**, không phải công cụ làm CPU vô hạn.
-- [ ] Dùng **newVirtualThreadPerTaskExecutor** và quản lý vòng đời.
-- [ ] Submit toàn bộ tác vụ trước khi collect kết quả.
-- [ ] Có **ScopedValue<RequestContext>** và binding phạm vi ngắn.
-- [ ] Với ExecutorService, capture context và **bind lại trong mỗi task**.
-- [ ] Không giả định ScopedValue tự lan qua mọi virtual threads.
-- [ ] Không dùng static mutable request context để lưu correlation ID.
-- [ ] HttpClient dùng chung, có connect/request timeouts và redirect policy.
-- [ ] Dùng **BodyHandlers.ofInputStream** khi cần bounded streaming.
-- [ ] Response InputStream được đóng trong mọi nhánh thành công/lỗi.
-- [ ] Giới hạn response bytes và kích thước dữ liệu sau parse.
-- [ ] UTF-8 được decode theo chính sách lỗi rõ.
-- [ ] Có schema/parser validation và không chấp nhận duplicate keys.
-- [ ] Dữ liệu nguồn lỗi không bị cộng nhầm thành số 0.
-- [ ] Có chính sách partial results/fail-closed theo nghiệp vụ.
-- [ ] Tổng hợp kiểm tra overflow, đầu ra được sắp xếp ổn định.
-- [ ] Có deadline chung, phân biệt timeout với cancellation best effort.
-- [ ] Không xem Future.cancel là bảo đảm rollback upstream.
-- [ ] Có giới hạn số nguồn và outbound concurrency.
-- [ ] Có test 200, 4xx/5xx, slow server, oversized/malformed response.
-- [ ] Có test ScopedValue isolation giữa requests khác nhau.
-- [ ] Dùng HTTPS và egress/SSRF policy khi truy cập endpoint thật.
-- [ ] Không log secrets/token và không dùng requestId làm metric label.
-- [ ] Hiểu **StructuredTaskScope vẫn preview ở Java 27**, còn ScopedValue đã ổn định.
-- [ ] Đã xác nhận giải pháp phù hợp với load/latency thực tế trước triển khai production.
+- [ ] Can run an HTTP client aggregating multiple sources over loopback.
+- [ ] Has explicit result/failed-source records.
+- [ ] Understands **virtual threads are for I/O**, not infinite CPU scaling.
+- [ ] Uses **newVirtualThreadPerTaskExecutor** and manages its lifecycle.
+- [ ] Submits all tasks before collecting results.
+- [ ] Uses **ScopedValue<RequestContext>** with a short-lived binding scope.
+- [ ] With ExecutorService, captures context and **rebinds it inside each task**.
+- [ ] Does not assume ScopedValue automatically propagates across all virtual threads.
+- [ ] Does not use static mutable request context for correlation IDs.
+- [ ] Shares HttpClient with connect/request timeouts and a redirect policy.
+- [ ] Uses **BodyHandlers.ofInputStream** when bounded streaming is required.
+- [ ] Closes response InputStream on all success and error branches.
+- [ ] Bounds response bytes and parsed data size.
+- [ ] Decodes UTF-8 with an explicit error policy.
+- [ ] Validates schema/parser rules and rejects duplicate keys.
+- [ ] Failed-source data is never mistakenly added as zero.
+- [ ] Applies partial results or fail-closed policy per business rules.
+- [ ] Aggregation checks for overflow and produces deterministically sorted output.
+- [ ] Enforces a shared deadline and distinguishes timeouts from best-effort cancellation.
+- [ ] Does not treat Future.cancel as a guarantee of upstream rollback.
+- [ ] Bounds source count and outbound concurrency.
+- [ ] Has tests for 200, 4xx/5xx, slow servers, and oversized/malformed responses.
+- [ ] Has tests for ScopedValue isolation across concurrent requests.
+- [ ] Uses HTTPS and egress/SSRF policies when calling real endpoints.
+- [ ] Does not log secrets/tokens and does not use requestId as a metric label.
+- [ ] Understands **StructuredTaskScope is still preview in Java 27**, while ScopedValue is stable.
+- [ ] Verified the solution against real load/latency before production deployment.
 
-**Kết luận:** Một HTTP aggregator hiệu quả trong Java 27 không chỉ là gửi nhiều request đồng thời. Nó phải **có nguồn dữ liệu đáng tin theo hợp đồng, context được truyền đúng, giới hạn tài nguyên, mô hình lỗi tường minh và vòng đời task có thể kiểm soát**. Virtual threads giúp diễn đạt việc chờ I/O theo mã tuần tự dễ đọc; ScopedValue giữ request context trong một phạm vi an toàn; còn HttpClient, Future, timeout và validation giúp liên kết chúng thành một dự án tích hợp có thể mở rộng dần.
+**Conclusion:** an effective HTTP aggregator in Java 27 is about more than firing concurrent requests. It requires **trusted data sources per contract, accurate context propagation, resource limits, an explicit error model, and controllable task lifecycles**. Virtual threads let you write I/O-waiting code in a readable sequential style; ScopedValue scopes request context safely; and HttpClient, Future, timeouts, and validation tie them together into an integration project that can scale incrementally.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): binding, rebinding, per-thread semantics và structured inheritance.
-- [Java SE 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): cấu hình, send, lifecycle và connection reuse.
-- [Java SE 27 — HttpRequest](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.html): URI, headers và per-request timeout.
-- [Java SE 27 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): streaming response, lifecycle InputStream.
+- [Java SE 27 — ScopedValue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): binding, rebinding, per-thread semantics, and structured inheritance.
+- [Java SE 27 — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): configuration, send, lifecycle, and connection reuse.
+- [Java SE 27 — HttpRequest](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.html): URI, headers, and per-request timeouts.
+- [Java SE 27 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): streaming responses, InputStream lifecycle.
 - [Java SE 27 — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): newVirtualThreadPerTaskExecutor.
-- [Java SE 27 — Future](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): get, cancellation và timeout.
-- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): task lifecycle, close và shutdown.
-- [Java SE 27 — StructuredTaskScope (preview)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): structured concurrency, fork/join và inheritance của ScopedValue.
+- [Java SE 27 — Future](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): get, cancellation, and timeouts.
+- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): task lifecycle, close, and shutdown.
+- [Java SE 27 — StructuredTaskScope (preview)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): structured concurrency, fork/join, and ScopedValue inheritance.
 - [Java SE 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): mock loopback HTTP server.
 - [Java SE 27 — CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): strict UTF-8 decoding.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): tính năng virtual threads ổn định từ JDK 21.
-- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): ScopedValue được hoàn thiện ở JDK 25.
-- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): cải thiện monitor blocking trong JDK hiện đại.
-- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): đích outbound, redirect và DNS rebinding.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads feature stabilized in JDK 21.
+- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): ScopedValue finalized in JDK 25.
+- [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): monitor blocking improvements in modern JDKs.
+- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): outbound destinations, redirects, and DNS rebinding.

@@ -1,67 +1,67 @@
-# Quét phụ thuộc vào API Java SE đã deprecated bằng jdeprscan (Java 9+)
+# Scanning Dependencies on Deprecated Java SE APIs with `jdeprscan` (Java 9+)
 
-## 1. Vì sao cần jdeprscan khi nâng phiên bản Java?
+## 1. Why Is `jdeprscan` Needed When Upgrading Java Versions?
 
-Một ứng dụng có thể đã biên dịch thành nhiều file `.class` hoặc JAR từ lâu. Khi chuyển lên JDK mới, các file bytecode đó có thể vẫn gọi một API Java SE được đánh dấu `@Deprecated`, thậm chí `@Deprecated(forRemoval=true)`. Nếu chỉ chạy `javac` cho source vừa thay đổi, đội phát triển có thể không thấy cảnh báo đến từ dependency JAR không được biên dịch lại.
+An application may have been compiled into many `.class` files or JARs long ago. When moving to a newer JDK, that bytecode may still call Java SE APIs marked `@Deprecated`, or even `@Deprecated(forRemoval=true)`. Running `javac` only on newly edited sources can miss warnings originating from pre-built dependency JARs that are not recompiled.
 
-**`jdeprscan`** là công cụ phân tích tĩnh của JDK, có từ Java 9 và **vẫn được cung cấp trong các JDK hiện đại**. Nó kiểm tra class/JAR đã biên dịch và báo **tham chiếu đến API Java SE đang deprecated** theo bộ thông tin của phiên bản Java SE được chọn. Nó rất hữu ích khi chuẩn bị nâng JDK, kiểm toán thư viện binary hoặc tìm điểm cần thay thế bằng API được hỗ trợ.
+**`jdeprscan`** is a static analysis tool in the JDK, introduced in Java 9 and **still shipped in modern JDKs**. It inspects compiled classes/JARs and reports **references to deprecated Java SE APIs** according to the selected Java SE release's API set. It is very useful when preparing a JDK upgrade, auditing binary libraries, or finding sites that should move to supported APIs.
 
-Ba điều phải hiểu trước khi dùng:
+Three things to understand before using it:
 
-1. Công cụ phân tích **bytecode hiện có**, không tự chạy ứng dụng, không phải compiler và không sửa source.
-2. Nó tập trung **deprecated API của Java SE**, không phải tất cả các API trong thư viện Maven/Gradle của bên thứ ba, không phải công cụ quét lỗ hổng bảo mật.
-3. **Scan sạch không bảo đảm chạy được trên JDK đích**: dependency có thể đã bị xóa, dùng reflection, module không tương thích hoặc hành vi runtime thay đổi. Cần kiểm tra tài liệu migration, build và tests bổ sung.
+1. The tool analyzes **existing bytecode**; it does not run the application, is not a compiler, and does not modify source code.
+2. It focuses on **deprecated Java SE APIs**, not all APIs inside third-party Maven/Gradle libraries, and it is not a security vulnerability scanner.
+3. **A clean scan does not guarantee the application will run on the target JDK**: dependencies may already be removed, rely on reflection, have module incompatibilities, or exhibit runtime behavior changes. Consult migration docs, builds, and additional tests.
 
-Mặc dù đề bài thuộc kiến thức Java 9, cách dùng `jdeprscan` hiện nay là một bước **thường xuyên trong quy trình tiến hóa Java API**, không phải công cụ lịch sử đã bị bỏ.
+Although this topic belongs to Java 9 knowledge, using `jdeprscan` today is a **routine step in Java API evolution workflows**, not a retired historical tool.
 
-## 2. Phân biệt deprecated API, for-removal và API đã bị xóa
+## 2. Distinguishing Deprecated APIs, For-Removal APIs, and Removed APIs
 
-| Trạng thái | Điều đó có nghĩa gì? | Cách xử lý |
+| Status | What Does It Mean? | How to Handle |
 | --- | --- | --- |
-| API không deprecated | API không bị đánh dấu deprecated trong release đang xem | Vẫn kiểm tra compatibility khi thay JDK |
-| `@Deprecated` | API không còn được khuyến nghị dùng mới; có thể có giải pháp thay thế | Đánh giá thay thế và test hành vi |
-| `@Deprecated(forRemoval=true)` | Chủ sở hữu API thông báo dự kiến có thể xóa trong release tương lai | Ưu tiên xử lý khi lập kế hoạch nâng JDK |
-| API **đã bị xóa** khỏi JDK đích | Bytecode/source sử dụng API đó có thể gây lỗi linkage hoặc compilation | Đọc removed-APIs/migration guide của phiên bản đích, sửa code và test |
-| API nội bộ JDK không được hỗ trợ | Có thể bị encapsulate hoặc thay đổi ngoài phạm vi chuẩn Java SE | Dùng `jdeps --jdk-internals` và chuyển sang API được hỗ trợ |
+| Non-deprecated API | The API is not marked deprecated in the release being checked | Still check compatibility when changing JDKs |
+| `@Deprecated` | The API is no longer recommended for new code; alternatives may exist | Evaluate replacement and test behavior |
+| `@Deprecated(forRemoval=true)` | The API owner has announced intent for possible removal in a future release | Prioritize handling when planning a JDK upgrade |
+| API **already removed** from target JDK | Bytecode/source using it can cause linkage or compilation errors | Read the target release's removed-APIs/migration guide, update code, and test |
+| Unsupported JDK internal API | May be encapsulated or changed outside the Java SE standard | Use `jdeps --jdk-internals` and move to supported APIs |
 
-`forRemoval=true` **không tự ấn định một phiên bản xóa cụ thể**. Việc một API bị deprecated ở JDK A cũng không chứng minh nó vẫn có mặt ở JDK B. Đặc biệt, khi API **đã bị xóa**, nó không còn xuất hiện như API đang deprecated trong release B. Vì vậy, ngoài scan deprecations, cần xem **migration guide** và chạy compatibility test trên JDK đích.
+`forRemoval=true` **does not specify a concrete removal version**. An API being deprecated in JDK A does not prove it is still present in JDK B. In particular, once an API **has been removed**, it no longer appears as a currently deprecated API in release B. Therefore, alongside scanning for deprecations, consult the **migration guide** and run compatibility tests on the target JDK.
 
-Chỉ dùng **API hiện hành** cho mã mới. Trong bài này có một lời gọi deprecated `java.util.Date.getYear()` **duy nhất để tạo dữ liệu thử cho scanner**; đây không phải phương pháp lập trình được khuyến nghị. Mã thay thế bằng `java.time` được trình bày cùng ví dụ.
+Use **only current APIs** for new code. This lesson includes one deprecated call `java.util.Date.getYear()` **solely as test input for the scanner**; this is not a recommended programming practice. The `java.time` replacement is shown alongside the example.
 
-## 3. Sự khác nhau giữa jdeprscan, javac và jdeps
+## 3. Differences Among `jdeprscan`, `javac`, and `jdeps`
 
-| Công cụ | Phân tích gì? | Tình huống thích hợp |
+| Tool | What Does It Analyze? | Suitable Scenario |
 | --- | --- | --- |
-| `javac -Xlint:deprecation` | Lời gọi deprecated khi đang biên dịch source | Phát hiện ở mã đang sửa và compile; warning có thể bị suppress |
-| **`jdeprscan`** | Tham chiếu **Java SE deprecated API** trong file `.class`/JAR đã biên dịch | Quét build artifact, thư viện binary, chuẩn bị nâng JDK |
-| `jdeps` | Phụ thuộc class/package/module; tùy chọn `--jdk-internals` kiểm tra JDK internal APIs | Phân tích module graph, phụ thuộc JDK nội bộ, hỗ trợ migrate JPMS |
-| Dependency tree/SBOM scanner | Thư viện và version ở cấp build artifact, CVE theo dữ liệu advisory | Lập inventory dependency và theo dõi lỗ hổng |
+| `javac -Xlint:deprecation` | Deprecated calls while compiling source | Detecting issues in code being edited and compiled; warnings can be suppressed |
+| **`jdeprscan`** | References to **Java SE deprecated APIs** in compiled `.class`/JAR files | Scanning build artifacts, binary libraries, preparing JDK upgrades |
+| `jdeps` | Class/package/module dependencies; `--jdk-internals` checks JDK internal APIs | Analyzing module graphs, internal JDK dependencies, supporting JPMS migration |
+| Dependency tree/SBOM scanner | Libraries and versions at build-artifact level, CVEs via advisory data | Building dependency inventories and tracking vulnerabilities |
 
-Ví dụ, nếu code có `@SuppressWarnings("deprecation")`, compiler không cảnh báo ở vị trí đó. Nhưng class file vẫn chứa tham chiếu đến method deprecated, nên `jdeprscan` **có thể phát hiện**. Ngược lại, nếu thư viện ngoài Java SE đánh dấu method của chính nó bằng `@Deprecated`, scanner JDK **không có nhiệm vụ báo mọi deprecation đó**.
+For example, if code has `@SuppressWarnings("deprecation")`, the compiler does not warn at that spot. Yet the class file still contains the reference to the deprecated method, so `jdeprscan` **can detect it**. Conversely, if a non-Java-SE library marks its own method with `@Deprecated`, the JDK scanner **is not designed to report all such deprecations**.
 
-`jdeprscan` cũng không đọc mọi chuỗi gọi động qua reflection hoặc tên class được sinh lúc runtime; đây là lý do cần thực thi integration tests, nhất là khi framework có class loading tùy chỉnh.
+`jdeprscan` also cannot inspect every dynamic call via reflection or class names generated at runtime; that is why integration tests must be run, especially when frameworks use custom class loading.
 
-## 4. Cú pháp và các tùy chọn hiện hành
+## 4. Syntax and Current Options
 
-Cú pháp chuẩn của lệnh:
+Standard command syntax:
 
 ```text
 jdeprscan [options] {dir|jar|class} ...
 ```
 
-`dir` là thư mục chứa cây package với file `.class`; `jar` là file JAR; `class` có thể là class file hoặc tên class fully-qualified có thể phân giải được. Lệnh chạy từ terminal với JDK **đã cài công cụ `jdeprscan`**, không chỉ JRE tối giản. Trên Windows/Linux/macOS, nếu có nhiều JDK, kiểm tra JDK nào đang đứng đầu `PATH`.
+`dir` is a directory containing a package tree of `.class` files; `jar` is a JAR file; `class` can be a class file or a resolvable fully qualified class name. Run the command from a terminal using a JDK **that includes the `jdeprscan` tool**, not just a minimal JRE. On Windows/Linux/macOS, if multiple JDKs are installed, verify which JDK comes first on `PATH`.
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--help` hoặc `-h` | In cú pháp và danh sách `--release` mà **scanner đang chạy** hỗ trợ |
-| `--version` / `--full-version` | In phiên bản scanner; ghi vào báo cáo |
-| `--release N` | Chọn **tập deprecated Java SE API của release N** để so sánh với bytecode |
-| `--for-removal` | Chỉ báo deprecations được đánh dấu sẽ có thể bị loại bỏ |
-| `--class-path PATH` | Cung cấp đường dẫn để phân giải các class phụ thuộc khi scan |
-| `--list` hoặc `-l` | In danh sách deprecated APIs của release; **không quét class**, nên không thêm `dir`/JAR |
-| `--verbose` / `-v` | Thêm thông tin quá trình xử lý để chẩn đoán |
+| `--help` or `-h` | Prints syntax and the list of `--release` values supported by the **running scanner** |
+| `--version` / `--full-version` | Prints the scanner version; record this in reports |
+| `--release N` | Selects **the Java SE release N deprecated API set** to check bytecode against |
+| `--for-removal` | Reports only deprecations marked as possibly slated for removal |
+| `--class-path PATH` | Supplies paths to resolve dependent classes during scanning |
+| `--list` or `-l` | Prints the list of deprecated APIs for the release; **does not scan classes**, so omit `dir`/JAR |
+| `--verbose` / `-v` | Prints extra processing details for diagnostics |
 
-Các lệnh cơ bản:
+Basic commands:
 
 ```bash
 jdeprscan --help
@@ -72,13 +72,13 @@ jdeprscan --release 24 --list
 jdeprscan --release 24 --for-removal --list
 ```
 
-Số `24` được dùng vì **ví dụ đã kiểm thử trên JDK 24**. Nó **không phải mức release duy nhất**. Nếu muốn đánh giá JDK 26, hãy dùng một phiên bản `jdeprscan` có hỗ trợ `--release 26`, xác nhận qua `--help`; không gọi lệnh đó bằng JDK 24 rồi giả định nó phải chấp nhận. Tập API deprecated thay đổi theo release.
+The number `24` is used because **the examples were verified on JDK 24**. It is **not the only release level**. If you want to evaluate JDK 26, use a `jdeprscan` version that supports `--release 26`, verified via `--help`; do not invoke that option with JDK 24 and assume it will accept it. The deprecated API set changes by release.
 
-**Lưu ý:** `jdeprscan --release 24` không biên dịch lại Java 24 và không mô phỏng runtime Java 24. Nó chỉ chọn **mốc deprecation**. `javac --release 17`, trái lại, đặt target ngôn ngữ/API/bytecode khi compile source bằng một javac phù hợp.
+**Note:** `jdeprscan --release 24` does not recompile for Java 24 and does not emulate a Java 24 runtime. It only selects the **deprecation baseline**. `javac --release 17`, by contrast, sets the language/API/bytecode target when compiling source with a suitable `javac`.
 
-## 5. Ví dụ Java 17+ độc lập có một lời gọi deprecated để quét
+## 5. Standalone Java 17+ Example with a Deprecated Call to Scan
 
-Tạo thư mục `jdeprscan-demo`, file `DeprecationScanDemo.java`. Đoạn code này **cố ý** chứa method deprecated để tạo kết quả có thể kiểm chứng. Các dự án mới không nên copy method `oldYear`.
+Create a directory `jdeprscan-demo` and a file `DeprecationScanDemo.java`. This code **intentionally** includes a deprecated method to produce verifiable scanner output. New projects should not copy the `oldYear` method.
 
 ```java
 import java.time.Instant;
@@ -86,7 +86,7 @@ import java.time.ZoneId;
 import java.util.Date;
 
 /**
- * Chỉ minh họa bytecode cần quét; đừng dùng getYear trong mã mới.
+ * Only demonstrates bytecode to scan; do not use getYear in new code.
  */
 public final class DeprecationScanDemo {
     @SuppressWarnings("deprecation")
@@ -106,59 +106,59 @@ public final class DeprecationScanDemo {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Date.getYear()` là API deprecated (kết quả cũ bằng `năm - 1900` theo timezone mặc định). Lời gọi này là **fixture kiểm thử công cụ**.
-- `@SuppressWarnings("deprecation")` ẩn cảnh báo compiler ở method, **không xóa lời gọi trong bytecode**. Scanner vẫn tìm thấy tham chiếu.
-- `modernYear` là hướng thay thế hiện hành: lấy `Instant`, áp dụng một `ZoneId`, rồi lấy năm bằng `java.time`. Trong ứng dụng thật, nên xác định timezone theo quy tắc nghiệp vụ thay vì luôn dùng timezone của máy.
-- Mốc giữa năm 2024 được chọn để output dễ kiểm chứng với các timezone phổ biến và hợp lệ; dữ liệu sát thời khắc chuyển năm cần kiểm tra timezone rõ ràng.
+- `Date.getYear()` is a deprecated API (its legacy result equals `year - 1900` in the default timezone). This call serves as a **tool test fixture**.
+- `@SuppressWarnings("deprecation")` hides the compiler warning on the method, **without removing the call from bytecode**. The scanner still finds the reference.
+- `modernYear` is the current replacement approach: obtain an `Instant`, apply a `ZoneId`, and extract the year using `java.time`. In real applications, choose the timezone based on business rules rather than always relying on the machine's default timezone.
+- A mid-2024 timestamp was chosen so output is easy to verify across common valid timezones; timestamps near year boundaries require explicit timezone checks.
 
-### 5.1. Biên dịch và chạy
+### 5.1. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 -d out DeprecationScanDemo.java
 java -cp out DeprecationScanDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 Old year: 2024
 Modern year: 2024
 ```
 
-### 5.2. Quét directory chứa class
+### 5.2. Scanning a Class Directory
 
 ```bash
 jdeprscan --release 24 out
 ```
 
-Output đã kiểm thử trên JDK 24:
+Verified output on JDK 24:
 
 ```text
 Directory out:
 class DeprecationScanDemo uses deprecated method java/util/Date::getYear()I
 ```
 
-Lời giải thích output: `DeprecationScanDemo` là **class chứa tham chiếu**; `java/util/Date::getYear()I` là tên/số hiệu method theo **JVM descriptor**, trong đó `I` là kiểu trả về `int`. Output cơ bản không phải source file và line number. Nếu cần tìm vị trí, xem source hoặc dùng `javap -c` để đọc disassembly của class.
+Output explanation: `DeprecationScanDemo` is the **class containing the reference**; `java/util/Date::getYear()I` is the method name/signature in **JVM descriptor** form, where `I` is the `int` return type. Basic output does not include source file names or line numbers. If you need to locate the site, read the source or use `javap -c` to inspect the class disassembly.
 
-### 5.3. Chỉ quét API deprecated for removal
+### 5.3. Scanning Only for APIs Deprecated for Removal
 
 ```bash
 jdeprscan --release 24 --for-removal out
 ```
 
-Với đúng fixture trên, output:
+With the exact fixture above, output:
 
 ```text
 Directory out:
 ```
 
-Không có dòng `uses deprecated` vì `Date.getYear()` ở release kiểm thử **không được đánh dấu `forRemoval=true`**. Kết quả này chỉ phản ánh mốc Java 24, không nói rằng method chắc chắn tồn tại mãi mãi.
+No `uses deprecated` line appears because `Date.getYear()` in the tested release **is not marked `forRemoval=true`**. This result reflects only the Java 24 milestone and does not mean the method will definitely exist forever.
 
-**Một chi tiết quan trọng cho CI:** cả lệnh scan có phát hiện `getYear` lẫn lệnh chỉ lọc for-removal **đều trả exit code 0** trong kiểm thử. Vì vậy, exit status thành công có thể chỉ có nghĩa **scanner thực thi được**. Nếu chính sách CI muốn chặn deprecation, phải xem **kết quả phát hiện**, không chỉ `$?` hoặc `$LASTEXITCODE`.
+**An important detail for CI:** both the scan that found `getYear` and the `--for-removal` filtered scan **returned exit code 0** in testing. Therefore, a successful exit status may only mean **the scanner ran cleanly**. If CI policy needs to block deprecations, inspect the **scan findings**, not merely `$?` or `$LASTEXITCODE`.
 
-### 5.4. Quét JAR và file class
+### 5.4. Scanning a JAR and a Class File
 
 ```bash
 jar --create --file demo.jar -C out .
@@ -166,91 +166,91 @@ jdeprscan --release 24 demo.jar
 jdeprscan --release 24 out/DeprecationScanDemo.class
 ```
 
-Output cho JAR được thử nghiệm:
+Verified output for the JAR:
 
 ```text
 Jar file demo.jar:
 class DeprecationScanDemo uses deprecated method java/util/Date::getYear()I
 ```
 
-Còn quét file class:
+And scanning the class file:
 
 ```text
 class DeprecationScanDemo uses deprecated method java/util/Date::getYear()I
 ```
 
-Mọi lệnh ở mục 5 đã được chạy thử bằng **JDK 24** với source biên dịch bởi `javac --release 17`. Vì đây là phân tích **bytecode**, việc scan không phụ thuộc việc chương trình có gọi `oldYear` trong một test runtime hay không: chỉ cần tham chiếu hiện diện trong class file mà scanner quét.
+All commands in section 5 were tested on **JDK 24** with source compiled using `javac --release 17`. Because this is **bytecode** analysis, scanning does not depend on whether the program actually invokes `oldYear` in a runtime test: it only matters that the reference is present in a scanned class file.
 
-## 6. Áp dụng trên project Maven, Gradle và JAR bên thứ ba
+## 6. Applying `jdeprscan` to Maven, Gradle, and Third-Party JARs
 
-### 6.1. Quét mã ứng dụng
+### 6.1. Scanning Application Code
 
-Với thư mục build điển hình:
+For typical build directories:
 
 ```bash
-# Maven, sau khi compile:
+# Maven, after compile:
 jdeprscan --release 24 target/classes
 
-# Gradle Java plugin, sau khi classes:
+# Gradle Java plugin, after classes:
 jdeprscan --release 24 build/classes/java/main
 ```
 
-Đường dẫn trên là **ví dụ phổ biến**, không phải quy định mọi project đều dùng đúng layout đó. Với multi-module project hoặc source sets khác nhau, quét tất cả phần bytecode dự kiến phân phối. Luôn build lại trước khi scan để tránh báo kết quả từ `.class` cũ đã bị bỏ trong source.
+The paths above are **common examples**, not a rule that every project uses the exact same layout. For multi-module projects or custom source sets, scan all bytecode intended for distribution. Always rebuild cleanly before scanning to avoid reporting stale `.class` files removed from source.
 
-### 6.2. Quét artifact JAR cuối cùng
+### 6.2. Scanning the Final JAR Artifact
 
 ```bash
 jdeprscan --release 24 target/my-app.jar
 jdeprscan --release 24 --for-removal lib/vendor-driver.jar
 ```
 
-Hai file JAR là tên minh họa; thay bằng **đúng đường dẫn artifact thực tế**. Nếu dùng thin JAR, dependency thường ở những file JAR riêng. Scan ứng dụng **không tự quét toàn bộ JAR có trên classpath như các scan targets**. Cần xác định tập thư viện runtime từ dependency tree/lockfile/packaging rồi scan từng JAR (hoặc artifact đóng gói chứa chúng).
+Both JAR paths are illustrative names; substitute the **actual artifact paths**. If using a thin JAR, dependencies usually live in separate JAR files. Scanning the application JAR **does not automatically scan all JARs on the classpath as scan targets**. Determine the runtime library set from your dependency tree/lockfile/packaging and scan each JAR (or the packaged artifact containing them).
 
-Một JAR bên thứ ba có thể có lời gọi Java SE deprecated dù ứng dụng của bạn không gọi trực tiếp. Không nên âm thầm sửa binary; thường cần nâng phiên bản thư viện từ vendor, kiểm tra support matrix và chạy integration tests sau khi nâng.
+A third-party JAR may contain deprecated Java SE calls even if your application code does not call them directly. Do not silently patch vendor binaries; usually you need to upgrade the vendor library version, check the support matrix, and run integration tests afterward.
 
-### 6.3. Phân giải dependency với `--class-path`
+### 6.3. Resolving Dependencies with `--class-path`
 
-Khi scanner không tìm thấy class phụ thuộc của artifact, cung cấp classpath tương ứng với runtime:
+When the scanner cannot find classes an artifact depends on, provide the runtime classpath:
 
 ```bash
-# Linux/macOS: dấu hai chấm để phân cách các entry
+# Linux/macOS: colon separates entries
 jdeprscan --release 24 --class-path "lib/a.jar:lib/b.jar" target/my-app.jar
 ```
 
 ```powershell
-# Windows: dấu chấm phẩy để phân cách các entry
+# Windows: semicolon separates entries
 jdeprscan --release 24 --class-path "lib/a.jar;lib/b.jar" target/my-app.jar
 ```
 
-`--class-path` dùng để **phân giải** class mà bytecode đang tham chiếu; nó không biến mọi dependency ở đó thành target riêng để báo. Muốn quét `lib/a.jar`, hãy đưa JAR ấy vào đối số quét. Nếu xuất hiện `error: cannot find class ...`, kết quả chưa đầy đủ; bổ sung dependency và chạy lại.
+`--class-path` is used to **resolve** classes referenced by bytecode; it does not turn every dependency listed there into a separate scan target to report on. To scan `lib/a.jar`, pass that JAR as a scan argument. If `error: cannot find class ...` appears, the results are incomplete; supply the missing dependencies and rerun.
 
-Với module path, multi-release JAR hoặc class loader tùy biến, cần xét đúng cấu trúc runtime/artifact và khả năng của **phiên bản scanner đang sử dụng**. Công cụ không thể mô phỏng mọi hành vi tải class động của ứng dụng.
+For module paths, multi-release JARs, or custom class loaders, consider the exact runtime/artifact layout and the capabilities of the **scanner version in use**. The tool cannot simulate every dynamic class-loading behavior of an application.
 
-## 7. `--release` là mốc so sánh, không phải bảo đảm tương thích
+## 7. `--release` Is a Comparison Baseline, Not a Compatibility Guarantee
 
-Giả sử đội vận hành định nâng từ JDK 17 lên JDK mới:
+Suppose an operations team plans to upgrade from JDK 17 to a newer JDK:
 
-1. Xác định **release đích**, JDK dùng để scan và phiên bản artifact cần kiểm tra.
-2. Lấy scanner có hỗ trợ `--release <đích>`, xem `jdeprscan --help`.
-3. Quét directory/JAR của ứng dụng **cùng dependency runtime**.
-4. Chạy cả scan toàn bộ và scan `--for-removal`.
-5. Dựa vào tài liệu chuẩn để thay API; thử lại trên JDK đích.
-6. Kiểm tra riêng **removed APIs** trong migration guide; scanner deprecation không cung cấp danh sách đủ các API đã mất.
+1. Pin the **target release**, the JDK used to run the scan, and the artifact versions to check.
+2. Obtain a scanner supporting `--release <target>`, verified via `jdeprscan --help`.
+3. Scan the application's directories/JARs **along with runtime dependencies**.
+4. Run both the full scan and the `--for-removal` scan.
+5. Use official documentation to replace APIs; retest on the target JDK.
+6. Separately check **removed APIs** in the migration guide; the deprecation scanner does not provide a complete list of already-removed APIs.
 
-Lý do bước 6 quan trọng: nếu một method từng được báo deprecated ở JDK 17 nhưng **đã bị xóa ở JDK đích**, nó có thể không còn thuộc danh sách deprecated đang hiện diện ở release đích. Scan sạch với mốc mới không khẳng định binary có thể liên kết với method đã biến mất. Khi cần, đối chiếu bản phát hành ngay **trước khi bị xóa** và thử compile/run với JDK mục tiêu.
+Why step 6 matters: if a method was reported as deprecated in JDK 17 yet **was already removed in the target JDK**, it may no longer belong to the list of active deprecations in the target release. A clean scan against the new milestone does not prove old binaries can link against a vanished method. When needed, also check the release immediately **before removal** and test compiling/running on the target JDK.
 
-### Thay thế một API có thể làm đổi hành vi
+### Replacing an API Can Change Behavior
 
-Với fixture `Date.getYear()`:
+Using the `Date.getYear()` fixture:
 
-**Đoạn cũ chỉ để nhận diện deprecation:**
+**Old snippet solely for recognizing deprecation:**
 
 ```java
 @SuppressWarnings("deprecation")
 int year = date.getYear() + 1900;
 ```
 
-**Đoạn dùng API hiện hành:**
+**Snippet using current API:**
 
 ```java
 int year = date.toInstant()
@@ -258,122 +258,122 @@ int year = date.toInstant()
         .getYear();
 ```
 
-Hai đoạn là **mảnh mã minh họa** cần biến `Date date` và các import tương ứng. Nếu business logic xử lý lịch địa phương ở timezone cụ thể, dùng `ZoneId.of("...")` mà hệ thống quy định; nếu xử lý timestamp, dùng `Instant` và chỉ chuyển sang local date khi cần. Bài học quan trọng: **thay deprecated API phải giữ đúng ngữ nghĩa và test dữ liệu biên**, không đổi tên phương thức theo kiểu cơ học.
+Both snippets are **illustrative fragments** requiring a `Date date` variable and corresponding imports. If business logic handles local calendar dates in a specific timezone, use the `ZoneId.of("...")` prescribed by the system; if handling timestamps, work with `Instant` and convert to local dates only when needed. Key takeaway: **replacing a deprecated API must preserve exact semantics and test edge-case data**, not mechanically swap method names.
 
-## 8. Đọc output và xử lý lỗi quét
+## 8. Reading Output and Handling Scan Errors
 
-| Triệu chứng | Ý nghĩa thường gặp | Hành động |
+| Symptom | Common Meaning | Action |
 | --- | --- | --- |
-| `class X uses deprecated method Y` | Class X tham chiếu Java SE method deprecated Y | Xem source, docs mới, đánh giá thay thế |
-| Có findings ở scan thường nhưng trống với `--for-removal` | API deprecated nhưng chưa được đánh dấu for-removal ở release đang dùng | Lập kế hoạch sửa, theo dõi release đích |
-| `error: cannot find class ...` | Thiếu class để scanner phân giải | Thêm `--class-path`/module dependency phù hợp, scan lại |
-| Scanner không nhận `--release N` | JDK đang dùng không hỗ trợ release N | Chạy scanner từ JDK mới hơn, xem `--help` |
-| Có findings nhưng exit code = 0 | Lệnh thực thi thành công dù phát hiện deprecated API | CI phải phân tích report, không chỉ exit code |
-| JAR scan sạch nhưng dependency khác vẫn lỗi | Chưa scan hết artifact runtime hoặc lỗi không thuộc phạm vi deprecation | Scan đúng dependency set và chạy integration tests |
-| Method được gọi qua reflection không được báo | Phụ thuộc động không thể xác định đầy đủ bằng bytecode tĩnh | Review cấu hình/reflection và kiểm thử |
-| Không tìm thấy deprecated method của thư viện thứ ba | Công cụ tập trung Java SE deprecated API | Dùng compiler/linter/tài liệu vendor cho thư viện đó |
-| Method từng deprecated đã bị xóa | API không còn là phần tử deprecated đang tồn tại ở release mới | Đọc migration guide, tìm API đã bị loại, compile/run thử |
+| `class X uses deprecated method Y` | Class X references deprecated Java SE method Y | Inspect source, check current docs, evaluate replacement |
+| Findings in normal scan, empty with `--for-removal` | API is deprecated but not marked for-removal in the checked release | Plan remediation, monitor target release |
+| `error: cannot find class ...` | Missing class needed by the scanner to resolve references | Add appropriate `--class-path`/module dependencies and rescan |
+| Scanner rejects `--release N` | The current JDK does not support release N | Run the scanner from a newer JDK; check `--help` |
+| Findings present yet exit code = 0 | Command ran successfully even though deprecated APIs were found | CI must parse the report, not rely solely on exit code |
+| App JAR scans clean, other dependencies still fail | Not all runtime artifacts were scanned, or the error is outside deprecation scope | Scan the full dependency set and run integration tests |
+| Method called via reflection is not reported | Dynamic dependencies cannot be fully determined by static bytecode scanning | Review configuration/reflection and test |
+| Deprecated methods in third-party libraries are not listed | The tool focuses on Java SE deprecated APIs | Use compiler/linter/vendor documentation for those libraries |
+| Previously deprecated method has been removed | The API is no longer an existing deprecated element in the new release | Read the migration guide, locate removed APIs, test compile/run |
 
-Đừng nhầm `--list` với “list những phương thức ứng dụng đang dùng”: `--list` in danh sách **Java SE APIs được đánh dấu deprecated trong release**, không scan target. Để tìm class/JAR thật sự dùng API nào, bỏ `--list` và truyền đúng target.
+Do not confuse `--list` with "list the deprecated methods my application uses": `--list` prints **Java SE APIs marked deprecated in the release**, without scanning targets. To find which classes/JARs actually use them, omit `--list` and pass the target.
 
-## 9. Đưa vào CI có kiểm soát
+## 9. Integrating into CI in a Controlled Manner
 
-Một quy trình CI hữu ích là **ghi lại deprecation findings** cùng thông tin môi trường; tùy rủi ro mà chặn:
+A useful CI workflow **records deprecation findings** alongside environment metadata; enforce blocking based on risk:
 
-- **Giai đoạn quan sát:** lưu báo cáo sau mỗi build, lập baseline. Không tự fail mọi deprecated API khi project lớn chưa có kế hoạch migrate.
-- **Giai đoạn ưu tiên:** fail khi phát sinh finding **for-removal** mới, hoặc khi nâng JDK làm thay đổi mức rủi ro.
-- **Giai đoạn cải thiện:** loại dần baseline cũ; nâng thư viện vendor và bảo đảm build/test xanh trên JDK đích.
+- **Observation phase:** save reports on every build to establish a baseline. Do not fail on every deprecated API in a large project without a migration plan.
+- **Prioritization phase:** fail when new **for-removal** findings appear, or when a JDK upgrade shifts risk levels.
+- **Improvement phase:** burn down the old baseline; upgrade vendor libraries and ensure builds/tests stay green on the target JDK.
 
-Một script Bash **minh họa** cho policy “không có bất kỳ `uses deprecated` nào” (chạy khi `out` tồn tại, scanner hỗ trợ mốc 24):
+An **illustrative** Bash script enforcing a "zero `uses deprecated` findings" policy (assuming `out` exists and the scanner supports milestone 24):
 
 ```bash
 set -euo pipefail
 jdeprscan --release 24 out > jdeprscan-report.txt 2>&1
 
-# Chỉ ví dụ policy đọc dạng output của scanner đã kiểm thử.
+# Example policy only, reading the tested scanner output format.
 if grep -q "uses deprecated" jdeprscan-report.txt; then
-  echo "Phát hiện Java SE deprecated API"
+  echo "Deprecated Java SE API detected"
   cat jdeprscan-report.txt
   exit 1
 fi
-echo "Không có dòng deprecated API được scanner báo"
+echo "No deprecated API lines reported by scanner"
 ```
 
-Script này không thay thế parser đáng tin cho toàn bộ khả năng scanner ở các JDK khác nhau. Khi đưa vào CI:
+This script is not a substitute for a robust parser covering all scanner output variations across JDKs. When integrating into CI:
 
-1. Kiểm thử parser với bản `jdeprscan` **đã khóa phiên bản**; format message có thể thay đổi.
-2. Ghi **stdout/stderr**, exit status, `--release`, `--for-removal` và version tool trong log/artifact.
-3. **Không bỏ qua lỗi phân giải**. Nếu scanner báo `cannot find class` hoặc exception, phải xử lý là scan không đầy đủ, không coi là “không có findings”.
-4. Phân biệt kết quả từ **mã do nhóm sở hữu** và từ **JAR vendor**; ưu tiên nâng thư viện do vendor hỗ trợ.
-5. Đừng thay integration tests bằng scan: chạy test trên JDK đích, chú ý module exports, reflection, class loader, native dependencies.
-6. Không dùng `System.exit(0)` hay cách suppress log để biến finding thành “PASS”; nếu chấp nhận exception, cần owner và lý do.
+1. Test your parser against a **pinned `jdeprscan` version**; message formatting can change.
+2. Record **stdout/stderr**, exit status, `--release`, `--for-removal`, and the tool version in logs/artifacts.
+3. **Do not ignore resolution errors.** If the scanner reports `cannot find class` or throws an exception, treat the scan as incomplete rather than "no findings."
+4. Separate findings in **team-owned code** from **vendor JARs**; prioritize upgrading vendor-supported libraries.
+5. Do not replace integration tests with scans: run tests on the target JDK, paying attention to module exports, reflection, class loaders, and native dependencies.
+6. Do not use `System.exit(0)` or log suppression to turn a finding into "PASS"; if an exception is accepted, record an owner and justification.
 
-Trong PowerShell, `$LASTEXITCODE` cho biết tiến trình đã kết thúc với mã gì; như thử nghiệm trên, mã 0 khi có finding không đồng nghĩa project không dùng API deprecated. Với policy CI cụ thể, nên dùng script có test để đọc dòng phát hiện thay vì giả định exit code.
+In PowerShell, `$LASTEXITCODE` indicates the process exit code; as shown in the experiment above, exit code `0` with findings does not mean the project uses no deprecated APIs. For specific CI policies, use a tested script that parses finding lines rather than assuming exit codes alone suffice.
 
-## 10. Quy trình review sau khi có finding
+## 10. Review Workflow After Findings Appear
 
-Một báo cáo nên lưu ít nhất:
+A report should capture at least:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| `Scanner JDK` | Ví dụ JDK 24 và output `jdeprscan --version` |
-| `Target release` | Java SE release được chọn qua `--release` |
-| `Artifact` | Thư mục/JAR được quét, hash/phiên bản build nếu cần |
-| `Classpath` | Dependency JAR cần để phân giải các class |
-| `Finding` | Class gọi và chữ ký Java SE API deprecated |
-| `Risk` | Thường / for-removal / API đã bị xóa trong JDK đích |
-| `Ownership` | Source do nhóm sửa hay JAR vendor |
-| `Plan` | API thay thế, phiên bản library nâng, tests cần chạy |
-| `Verification` | Build, scan lại, unit/integration tests trên JDK đích |
+| `Scanner JDK` | E.g., JDK 24 and output of `jdeprscan --version` |
+| `Target release` | Java SE release chosen via `--release` |
+| `Artifact` | Directory/JAR scanned, build hash/version if applicable |
+| `Classpath` | Dependency JARs needed to resolve classes |
+| `Finding` | Calling class and deprecated Java SE API signature |
+| `Risk` | Ordinary / for-removal / already removed in target JDK |
+| `Ownership` | Team-owned source or vendor JAR |
+| `Plan` | Replacement API, library upgrade version, required tests |
+| `Verification` | Rebuild, rescan, unit/integration tests on target JDK |
 
-Khi tìm thấy finding, đi theo thứ tự:
+When a finding is discovered, proceed in order:
 
-1. Xác định nguồn bytecode: class do mình xây dựng, dependency bên ngoài hay binary được đóng gói lại.
-2. Đọc **Javadoc** của API được báo và release notes/migration guide của JDK đích.
-3. Xác định **hành vi thật sự mà ứng dụng cần**: dữ liệu đầu vào/đầu ra, checked exceptions, timezone, concurrency, security...
-4. Chọn replacement **còn được hỗ trợ hiện nay**, tránh chuyển từ API deprecated sang API JDK nội bộ.
-5. Thay source hoặc nâng dependency, build lại artifact sạch và scan **artifact mới**.
-6. Viết regression tests cho hành vi, test JDK đích và lưu report mới.
+1. Identify the bytecode source: your own class, an external dependency, or a repackaged binary.
+2. Read the **Javadoc** of the reported API and the release notes/migration guide of the target JDK.
+3. Identify the **actual behavior the application needs**: inputs/outputs, checked exceptions, timezone, concurrency, security, etc.
+4. Choose a **currently supported** replacement; avoid trading a deprecated API for an internal JDK API.
+5. Update source or upgrade the dependency, rebuild artifacts cleanly, and rescan the **new artifact**.
+6. Write regression tests for the behavior, test on the target JDK, and save the updated report.
 
-Nếu scanner chỉ biết một class có reference mà không thấy source line, đọc source package hoặc:
+If the scanner identifies a class with a reference but does not show the source line, read the package source or run:
 
 ```bash
 javap -c -classpath out DeprecationScanDemo
 ```
 
-Lệnh `javap -c` hiển thị bytecode để xác định nơi có `invokevirtual java/util/Date.getYear`. Đây là công cụ phân tích bổ trợ; kết quả biên dịch có thể chứa synthetic methods, nên vẫn cần đối chiếu source và ý nghĩa thực tế của lời gọi.
+`javap -c` displays bytecode to locate `invokevirtual java/util/Date.getYear`. It is a supplementary analysis tool; compiled bytecode can include synthetic methods, so always cross-check with source code and the actual call semantics.
 
-## 11. Giới hạn quan trọng và lỗi tư duy thường gặp
+## 11. Important Limitations and Common Misconceptions
 
-- **“Scan không báo gì, vậy nâng JDK chắc chắn thành công.”** Sai: deprecation chỉ là một nhóm vấn đề. API đã gỡ bỏ, lỗi linkage, access module, native code và thay đổi hành vi cần kiểm chứng riêng.
-- **“Thêm `@SuppressWarnings` là giải quyết xong.”** Sai: annotation chỉ thay cảnh báo compiler; bytecode vẫn phụ thuộc vào API bị deprecated.
-- **“Quét một JAR ứng dụng đã quét luôn mọi dependency.”** Không đúng với thin JAR; cần xác định và quét từng artifact liên quan.
-- **“Chỉ cần `--class-path` chứa JAR vendor là scanner báo tất cả deprecated usage của JAR đó.”** Classpath chủ yếu giúp phân giải; muốn quét bytecode vendor, đưa JAR làm **target scan**.
-- **“`--for-removal` trống nghĩa là không còn công nợ.”** Nó chỉ loại bỏ findings thuộc nhóm chưa được đánh dấu for-removal; scan thường có thể vẫn còn deprecations.
-- **“`jdeprscan` phát hiện cả third-party annotations, mọi API bị xóa và lỗ hổng CVE.”** Sai phạm vi; dùng công cụ đúng bài toán.
-- **“`--release` của `jdeprscan` tương đương `--release` của `javac`.”** Hai flag cùng tên nhưng khác ý nghĩa; một cái chọn danh sách deprecated, một cái ràng buộc biên dịch.
-- **“Chỉ kiểm tra phiên bản JDK đang chạy ứng dụng.”** Với kế hoạch nâng JDK, phải dùng một scanner biết các API deprecated của **release mục tiêu**.
-- **“Chỉ đổi phương thức deprecated sang tên mới.”** Phải kiểm tra semantic compatibility; ví dụ thao tác năm/thời gian cần chọn timezone nghiệp vụ.
-- **“API bị đánh dấu for-removal sẽ chắc chắn bị xóa ở JDK kế tiếp.”** Không có quy luật đó; theo dõi thông báo chính thức.
+- **"The scan reported nothing, so upgrading the JDK is guaranteed to succeed."** False: deprecation is only one class of issue. Removed APIs, linkage errors, module access, native code, and behavioral changes must be verified separately.
+- **"Adding `@SuppressWarnings` solves it."** False: the annotation only changes compiler warnings; bytecode still depends on the deprecated API.
+- **"Scanning the application JAR automatically scans all dependencies."** Not true for thin JARs; identify and scan each relevant artifact.
+- **"Putting vendor JARs on `--class-path` makes the scanner report all deprecated usage inside those JARs."** Classpath primarily aids resolution; to scan vendor bytecode, pass the JAR as a **scan target**.
+- **"Empty `--for-removal` output means zero technical debt."** It only filters out findings not marked for removal; a normal scan may still find deprecations.
+- **"`jdeprscan` detects third-party annotations, all removed APIs, and CVEs."** Wrong scope; use the right tool for each problem.
+- **"`jdeprscan --release` is equivalent to `javac --release`."** Two flags share a name with different meanings; one chooses the deprecation list, the other constrains compilation.
+- **"Only check the JDK version currently running the application."** For JDK upgrade plans, run a scanner that knows the deprecated APIs of the **target release**.
+- **"Just swap the deprecated method to the new name."** Check semantic compatibility; for example, year/time calculations require choosing business timezones.
+- **"An API marked for-removal will definitely be deleted in the very next JDK."** No such rule exists; follow official announcements.
 
-## 12. Checklist cho một lần nâng JDK
+## 12. Checklist for a JDK Upgrade
 
-1. Chốt JDK nguồn, JDK đích, version dependency và artifact phát hành.
-2. Kiểm tra `jdeprscan --help`, `--version`; chọn scanner có hỗ trợ release đích.
-3. Compile/package ứng dụng; quét đúng thư mục class và từng JAR runtime cần kiểm tra.
-4. Bổ sung `--class-path` để xử lý thiếu class; không coi scan lỗi là clean.
-5. Chạy cả quét deprecated và `--for-removal`; lưu báo cáo đầy đủ.
-6. Đọc migration guide của JDK đích để phát hiện API **đã xóa** và các thay đổi ngoài deprecation.
-7. Phân loại finding theo mức rủi ro và owner; ưu tiên mã bị đánh dấu for-removal.
-8. Chọn supported replacement hoặc nâng vendor dependency; kiểm tra hành vi.
-9. Build/scan lại bytecode mới; chạy unit, integration và compatibility tests trên JDK đích.
-10. Gắn việc chấp nhận rủi ro với một baseline và trách nhiệm cụ thể trong CI.
+1. Lock down source JDK, target JDK, dependency versions, and release artifacts.
+2. Run `jdeprscan --help` and `--version`; choose a scanner supporting the target release.
+3. Compile/package the application; scan the right class directories and each runtime JAR needing inspection.
+4. Supply `--class-path` to resolve missing classes; never treat a broken scan as clean.
+5. Run both full deprecation and `--for-removal` scans; archive full reports.
+6. Read the target JDK migration guide to catch **removed** APIs and non-deprecation changes.
+7. Triage findings by risk and owner; prioritize code marked for removal.
+8. Select a supported replacement or upgrade vendor dependencies; verify behavior.
+9. Rebuild/rescan new bytecode; run unit, integration, and compatibility tests on the target JDK.
+10. Tie any accepted risk to a tracked baseline and explicit owner in CI.
 
-## 13. Tài liệu chính thống còn giá trị sử dụng
+## 13. Authoritative References Still Applicable
 
-- Oracle JDK: [The jdeprscan Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html) — cú pháp, dạng input, `--class-path`, `--release`, `--for-removal` và phạm vi Java SE API.
-- Oracle JDK Migration Guide: [Running jdeprscan](https://docs.oracle.com/en/java/javase/22/core/running-jdeprscan.html) — lý do quét binary dependency và rủi ro khi API đã bị gỡ bỏ.
-- Oracle Java SE 26: [Deprecated API List](https://docs.oracle.com/en/java/javase/26/docs/api/deprecated-list.html) — danh sách deprecations theo release.
-- Oracle JDK 26 Migration Guide: [Removed APIs](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) — API đã xóa và các lưu ý nâng JDK.
-- Oracle Java SE 25: [java.util.Date](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Date.html) — `getYear()` deprecated, chỉ dùng làm fixture ở bài này.
-- Oracle JDK Tool Specifications: [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — phân tích class/package/module dependencies và JDK internal API.
+- Oracle JDK: [The jdeprscan Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html) — syntax, input forms, `--class-path`, `--release`, `--for-removal`, and Java SE API scope.
+- Oracle JDK Migration Guide: [Running jdeprscan](https://docs.oracle.com/en/java/javase/22/core/running-jdeprscan.html) — rationale for scanning binary dependencies and risks of removed APIs.
+- Oracle Java SE 26: [Deprecated API List](https://docs.oracle.com/en/java/javase/26/docs/api/deprecated-list.html) — deprecations by release.
+- Oracle JDK 26 Migration Guide: [Removed APIs](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html) — removed APIs and JDK upgrade notes.
+- Oracle Java SE 25: [java.util.Date](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Date.html) — deprecated `getYear()`, used solely as a fixture in this lesson.
+- Oracle JDK Tool Specifications: [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) — analyzing class/package/module dependencies and JDK internal APIs.

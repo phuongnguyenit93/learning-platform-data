@@ -1,98 +1,98 @@
-# Class-file major version 68 và dấu hiệu bytecode dùng preview
+# Class-File Major Version 68 and Bytecode Markers for Preview Usage
 
-> **Chương:** Cờ tính năng và tương thích · **Module:** `JAVA_VERSION_JAVA24` · **Mốc kiểm chứng:** 29/11/2026.  
-> Bài này áp dụng quy tắc class-file của Java SE 24 để phân biệt bytecode Java 24 thông thường với bytecode phụ thuộc *preview*, điều tra lỗi khi chạy trên JDK khác phiên bản và thiết kế kiểm thử/nâng cấp. Các nguyên tắc major/minor vẫn được đặc tả JVM hiện hành duy trì; ví dụ chạy Java 24 dành cho kiểm thử tương thích có chủ đích.
+> **Chapter:** Feature Flags and Compatibility · **Module:** `JAVA_VERSION_JAVA24` · **Verification date:** November 29, 2026.  
+> This lesson applies Java SE 24 class-file rules to distinguish standard Java 24 bytecode from *preview*-dependent bytecode, troubleshoot errors when running on a different JDK version, and plan testing/upgrades. The major/minor rules remain upheld by current JVM specifications; Java 24 execution examples are intended for deliberate compatibility testing.
 
-## 1. Bài toán: vì sao hai file `.class` đều là Java 24 nhưng khả năng chạy lại khác nhau?
+## 1. The Problem: Why Do Two `.class` Files Both Compiled for Java 24 Behave Differently at Runtime?
 
-Một ứng dụng được biên dịch bằng JDK 24 có thể tạo ra hai file `.class` nhìn gần như giống nhau:
+An application compiled with JDK 24 can produce two `.class` files that look nearly identical:
 
-| Header class-file | Ý nghĩa | Điều kiện JVM nạp lớp |
+| Class-File Header | Meaning | JVM Class-Loading Condition |
 | --- | --- | --- |
-| **major 68, minor 0** (`68.0`) | Định dạng class-file chuẩn của Java SE 24, không gắn phụ thuộc preview | JVM **Java 24 hoặc mới hơn** hỗ trợ major 68; vẫn cần API/thư viện tương thích |
-| **major 68, minor 65535** (`68.65535`) | Class-file **phụ thuộc preview của riêng Java SE 24** | **Chỉ JVM Java 24** với `--enable-preview`; JDK 25 trở lên **không được nạp** lớp này, kể cả bật preview |
-| **major 69, minor 0** (`69.0`) | Class-file chuẩn của Java SE 25 | JVM Java 25 hoặc mới hơn; **Java 24 không nạp** |
-| **major 65, minor 0** (`65.0`) | Class-file chuẩn của Java SE 21 | JVM Java 21 hoặc mới hơn, nếu các phụ thuộc khác tương thích |
+| **major 68, minor 0** (`68.0`) | Standard Java SE 24 class-file format, no preview dependency | JVM **Java 24 or newer** supporting major 68; still requires compatible APIs/libraries |
+| **major 68, minor 65535** (`68.65535`) | Class-file **dependent on Java SE 24 preview features specifically** | **Only Java 24 JVM** with `--enable-preview`; JDK 25+ **must not load** this class, even with preview enabled |
+| **major 69, minor 0** (`69.0`) | Standard Java SE 25 class-file | JVM Java 25 or newer; **Java 24 will not load it** |
+| **major 65, minor 0** (`65.0`) | Standard Java SE 21 class-file | JVM Java 21 or newer, if other dependencies are compatible |
 
-Quy tắc đến từ [Java Virtual Machine Specification (JVMS) 24 `4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) và còn được giữ trong [JVMS 27](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): JVM của mỗi bản Java hỗ trợ các major trong phạm vi của nó; khi `major_version >= 56` (Java 12 trở đi), `minor_version` hợp lệ phải là **0** hoặc **65535**; lớp có minor 65535 ràng buộc vào preview của **đúng** Java release tương ứng.
+This rule comes from the [Java Virtual Machine Specification (JVMS) 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) and continues to hold in [JVMS 27](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html): each Java release's JVM supports a range of major versions; when `major_version >= 56` (Java 12 onward), valid `minor_version` values must be **0** or **65535**; a class with minor 65535 is bound to the preview features of **that exact** Java release.
 
-**Điểm quan trọng:** `68` là **phiên bản của định dạng class-file**, không phải số phiên bản nguồn, số build của javac, nhãn vendor hay bằng chứng mã đã dùng một JEP cụ thể. Biên dịch trên JDK mới hơn với `--release 24` cũng có thể tạo ra `68.0`. Chỉ kiểm tra `major` không đủ để đánh giá khả năng tương thích.
+**Key takeaway:** `68` is the **class-file format version**, not the source version number, javac build number, vendor label, or proof that code used a specific JEP. Compiling on a newer JDK with `--release 24` can also emit `68.0`. Checking `major` alone is insufficient to assess compatibility.
 
-## 2. Đọc 8 byte đầu của file class
+## 2. Reading the First 8 Bytes of a Class File
 
-Theo JVMS, cấu trúc header bắt đầu như sau:
+Per the JVMS, the header layout begins as follows:
 
 ```text
-Offset (hex)   Độ dài   Trường              Ý nghĩa
-0x00           4 byte   magic               CA FE BA BE
-0x04           2 byte   minor_version       số nguyên không dấu, big-endian
-0x06           2 byte   major_version       số nguyên không dấu, big-endian
-0x08           ...      constant_pool_count và các thành phần khác
+Offset (hex)   Length   Field               Meaning
+0x00           4 bytes  magic               CA FE BA BE
+0x04           2 bytes  minor_version       unsigned integer, big-endian
+0x06           2 bytes  major_version       unsigned integer, big-endian
+0x08           ...      constant_pool_count and remaining structures
 ```
 
-Hai ví dụ Java 24:
+Two Java 24 examples:
 
 ```text
 CA FE BA BE 00 00 00 44   = major 0x0044 (68), minor 0x0000 (0)
 CA FE BA BE FF FF 00 44   = major 0x0044 (68), minor 0xFFFF (65535)
 ```
 
-`0xCAFEBABE` là dấu nhận diện định dạng class-file; `0x44` trong ví dụ có giá trị thập phân **68**. Số `65535` có giá trị hexa là `0xFFFF`, là **giá trị của trường minor**, không phải một access flag, annotation hay opcode mới.
+`0xCAFEBABE` is the class-file magic identifier; `0x44` equals decimal **68**. The number `65535` is `0xFFFF` in hexadecimal, which is the **value of the minor field**, not an access flag, annotation, or new opcode.
 
-### Bảng đối chiếu nhanh các phiên bản liên quan
+### Quick Reference Table of Related Releases
 
-| Java SE | Class-file major | Ghi chú |
+| Java SE | Class-File Major | Notes |
 | --- | ---: | --- |
-| 8 | 52 | Định dạng nền thường gặp của thư viện cũ |
-| 11 | 55 | Nhánh trước quy tắc minor 65535 dành cho preview |
+| 8 | 52 | Common baseline format for older libraries |
+| 11 | 55 | Release prior to the minor-65535 rule for previews |
 | 17 | 61 | LTS |
 | 21 | 65 | LTS |
-| 22 | 66 | Trước Java 24 |
-| 23 | 67 | Trước Java 24 |
-| **24** | **68** | Đối tượng của bài này |
-| 25 | 69 | LTS; class-file 68.0 vẫn có thể nạp |
-| 26 | 70 | Java release sau 25 |
-| 27 | 71 | Java release sau 26 |
+| 22 | 66 | Before Java 24 |
+| 23 | 67 | Before Java 24 |
+| **24** | **68** | Subject of this lesson |
+| 25 | 69 | LTS; `68.0` class-files can still be loaded |
+| 26 | 70 | Java release after 25 |
+| 27 | 71 | Java release after 26 |
 
-Không suy rằng JVM Java 24 có thể nạp class major `69` chỉ vì code chỉ gọi các API đã có từ Java 8. JVM xem **class-file version** trước khi thực thi logic.
+Do not assume a Java 24 JVM can load a major `69` class merely because the code only calls APIs present since Java 8. The JVM checks the **class-file version** before executing logic.
 
-Nguồn: [Bảng 4.1-A của JVMS 24](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [API `ClassFile.JAVA_24_VERSION`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html).
+Sources: [JVMS 24 Table 4.1-A](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1), [`ClassFile.JAVA_24_VERSION` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html).
 
-## 3. Preview là cơ chế theo từng release
+## 3. Preview Is a Per-Release Mechanism
 
-Một tính năng *preview* có thiết kế được công bố để thử nghiệm rộng rãi nhưng **chưa là cam kết API/ngôn ngữ lâu dài**. Nó có thể thay đổi, tiếp tục preview hoặc trở thành tính năng chuẩn ở release sau. Để biên dịch và chạy code dùng preview của Java **24**:
+A *preview* feature has a design published for broad experimentation, but is **not yet a long-term language/API commitment**. It may change, remain in preview, or become standard in a later release. To compile and run code using Java **24** preview features:
 
-1. Dùng **compiler JDK 24** và khai báo `--enable-preview --release 24` (hoặc `--enable-preview -source 24`).
-2. Chạy class phụ thuộc preview bằng **JVM Java 24** với `--enable-preview`.
-3. Kiểm tra **từng** `.class`, thay vì chỉ xem cấu hình của dự án hoặc cờ được truyền khi biên dịch.
-4. Khi nâng JDK, **biên dịch lại mã nguồn theo release mới và xử lý thay đổi của tính năng**; không sửa header bằng tay và cũng không mong `--enable-preview` của JVM mới nạp được `68.65535`.
+1. Use the **JDK 24 compiler** and specify `--enable-preview --release 24` (or `--enable-preview -source 24`).
+2. Run preview-dependent classes on a **Java 24 JVM** with `--enable-preview`.
+3. Inspect **individual** `.class` files rather than looking only at project settings or compile flags.
+4. When upgrading the JDK, **recompile source code for the new release and handle feature changes**; do not manually patch headers, and do not expect `--enable-preview` on a newer JVM to load `68.65535`.
 
-Sơ đồ quyết định:
+Decision flowchart:
 
 ```mermaid
 flowchart TD
-    A["Đọc major/minor của lớp"] --> B{"major có được JVM đích hỗ trợ?"}
-    B -- "Không" --> C["Không nạp: cần runtime mới hoặc biên dịch lại"]
-    B -- "Có" --> D{"minor = 65535?"}
-    D -- "Không (minor = 0)" --> E["Qua kiểm tra phiên bản; tiếp tục xác minh API và phụ thuộc"]
-    D -- "Có" --> F{"major thuộc đúng release JVM đang chạy?"}
-    F -- "Không" --> G["Không nạp dù đã --enable-preview"]
-    F -- "Có" --> H{"Có --enable-preview khi chạy?"}
-    H -- "Không" --> I["Không nạp: preview đang tắt"]
-    H -- "Có" --> J["Qua kiểm tra phiên bản preview; vẫn cần verify/link/test"]
+    A["Read class major/minor"] --> B{"Is major supported by target JVM?"}
+    B -- "No" --> C["Cannot load: need newer runtime or recompile"]
+    B -- "Yes" --> D{"minor = 65535?"}
+    D -- "No (minor = 0)" --> E["Passes version check; proceed to verify APIs and dependencies"]
+    D -- "Yes" --> F{"Does major match the running JVM's release?"}
+    F -- "No" --> G["Cannot load even with --enable-preview"]
+    F -- "Yes" --> H{"Is --enable-preview enabled at runtime?"}
+    H -- "No" --> I["Cannot load: preview is disabled"]
+    H -- "Yes" --> J["Passes preview version check; still requires verify/link/test"]
 ```
 
-`--enable-preview` là **cờ cấp compiler/runtime**. Minor `65535` mới là dấu hiệu được ghi **trong file class** để JVM thực thi quy tắc nạp. Bật cờ này không làm mọi `.class` tự động thành preview; mã dùng preview mới khiến compiler đánh dấu class phụ thuộc preview. Trái lại, mã được đánh dấu preview vẫn cần cờ lúc nạp. Xem [Oracle Java 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html).
+`--enable-preview` is a **compiler/runtime flag**. Minor `65535` is the marker recorded **inside the class file** for the JVM to enforce loading rules. Enabling the flag does not automatically mark every `.class` as preview; only code actually using preview causes the compiler to mark the class as preview-dependent. Conversely, a class marked preview still requires the flag at load time. See [Oracle Java 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html).
 
-> **Giới hạn của việc quét header:** Minor `0` cho biết lớp **không mang cờ phụ thuộc preview trong class-file**, nhưng không chứng minh toàn bộ ứng dụng không dùng *preview API* theo cách gián tiếp, không gọi incubator module, không phụ thuộc JVM flag experimental, không có phụ thuộc JNI hoặc không dùng API chỉ xuất hiện từ Java 24. Quét class-file phải được kết hợp với kiểm thử thực tế và rà soát dependency.
+> **Limitation of header scanning:** Minor `0` indicates the class **carries no preview-dependency marker in its class-file header**, but does not prove the whole application avoids *preview APIs* indirectly, calls no incubator modules, relies on no experimental JVM flags, has no JNI dependencies, or uses no APIs introduced in Java 24. Class-file scanning must be paired with real testing and dependency auditing.
 
-## 4. Thực hành đối chiếu Java 24 chuẩn và Java 24 preview
+## 4. Hands-On Comparison: Standard Java 24 vs. Preview Java 24
 
-Bài lab cần **JDK 24 thực sự** để tái hiện preview của Java 24. Vì Java 24 là bản phát hành non-LTS đã hết kỳ hỗ trợ thông thường, chỉ thực hiện trong môi trường thử nghiệm cô lập; hệ thống triển khai mới nên chọn nhánh JDK còn được bảo trì.
+This lab requires an **actual JDK 24** to reproduce Java 24 previews. Since Java 24 is a non-LTS release past regular support, perform this only in an isolated test environment; new deployments should choose a currently maintained JDK branch.
 
-### Trường hợp A: mã Java 24 không dùng preview
+### Case A: Java 24 Code Without Preview
 
-Tạo `Plain24.java`:
+Create `Plain24.java`:
 
 ```java
 public class Plain24 {
@@ -102,7 +102,7 @@ public class Plain24 {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```text
 javac -version
@@ -111,77 +111,77 @@ javap -verbose -classpath out Plain24
 java -classpath out Plain24
 ```
 
-Trong kết quả `javap -verbose`, tìm hai dòng:
+In the `javap -verbose` output, look for these two lines:
 
 ```text
 minor version: 0
 major version: 68
 ```
 
-Đây là class-file **`68.0`**. Không cần `--enable-preview`. Nếu khởi chạy trên JVM Java 21, ứng dụng sẽ bị từ chối vì major 68 cao hơn major tối đa 65 của Java 21. Trên JVM mới hơn hỗ trợ major 68, việc nạp vẫn có thể bị chặn bởi API hay phụ thuộc không tương thích, dù version hợp lệ.
+This is a **`68.0`** class-file. `--enable-preview` is unnecessary. If launched on a Java 21 JVM, the application will be rejected because major 68 exceeds Java 21's maximum major of 65. On a newer JVM supporting major 68, loading can still fail due to incompatible APIs or dependencies even when the version is valid.
 
-### Trường hợp B: mã dùng một preview language feature của Java 24
+### Case B: Code Using a Java 24 Preview Language Feature
 
-Java 24 có tính năng **Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview — JEP 488)**. Ví dụ dưới đây kiểm tra một `int` có biểu diễn chính xác thành `byte` hay không; cú pháp `value instanceof byte b` là *preview* trong Java 24.
+Java 24 includes **Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview — JEP 488)**. The example below checks whether an `int` can be represented exactly as a `byte`; the `value instanceof byte b` syntax is *preview* in Java 24.
 
-Tạo `Preview24.java`:
+Create `Preview24.java`:
 
 ```java
 public class Preview24 {
     public static void main(String[] args) {
         int value = 120;
-        if (value instanceof byte b) { // JEP 488: preview trong Java 24
-            System.out.println("Phù hợp byte: " + b);
+        if (value instanceof byte b) { // JEP 488: preview in Java 24
+            System.out.println("Fits in byte: " + b);
         }
     }
 }
 ```
 
-Biên dịch và kiểm tra bằng **JDK 24**:
+Compile and inspect with **JDK 24**:
 
 ```text
 javac --enable-preview --release 24 -Xlint:preview -d out Preview24.java
 javap -verbose -classpath out Preview24
 ```
 
-Kết quả chứa:
+The output contains:
 
 ```text
 minor version: 65535
 major version: 68
 ```
 
-Chạy:
+Run:
 
 ```text
 java -classpath out Preview24
-# Kết quả: JVM từ chối nạp lớp preview khi chưa bật tính năng
+# Result: JVM refuses to load preview class when feature is disabled
 
 java --enable-preview -classpath out Preview24
-# Kết quả: Phù hợp byte: 120
+# Result: Fits in byte: 120
 ```
 
-Với `68.65535`, hãy thử Java 25/26/27 (nếu có môi trường thử nghiệm): **cả có và không có `--enable-preview` đều không thể nạp lớp ấy**, vì preview của Java 24 không phải preview của Java 25/26/27. Không nên trích nguyên văn thông báo `UnsupportedClassVersionError` để xây logic kiểm tra: câu chữ có thể khác giữa JVM và bản vá; tiêu chí chuẩn là **major/minor** cùng phiên bản JVM.
+With `68.65535`, try Java 25/26/27 (if available in a test environment): **both with and without `--enable-preview`, they cannot load that class**, because Java 24 preview is not Java 25/26/27 preview. Do not hardcode verbatim `UnsupportedClassVersionError` wording in inspection logic: phrasing can differ across JVMs and patches; the reliable criteria are **major/minor** and the JVM version.
 
-Tài liệu ví dụ: [JDK 24 Type Patterns with Primitive Types](https://docs.oracle.com/en/java/javase/24/language/type-patterns.html), [JDK 24 Safe Casting with `instanceof`](https://docs.oracle.com/en/java/javase/24/language/safe-casting-instanceof-and-switch.html).
+Example documentation: [JDK 24 Type Patterns with Primitive Types](https://docs.oracle.com/en/java/javase/24/language/type-patterns.html), [JDK 24 Safe Casting with `instanceof`](https://docs.oracle.com/en/java/javase/24/language/safe-casting-instanceof-and-switch.html).
 
-### Điều không nên suy ra từ hai phép thử
+### What Not to Infer from These Two Tests
 
-- Bật `--enable-preview` khi biên dịch **không tự bảo đảm** mọi class output có minor 65535: đọc kết quả thực tế bằng `javap` để xác định class nào phụ thuộc preview.
-- `javap` **phân tích bytecode** nên có thể đọc header mà không thực thi `main`; đọc được bằng `javap` không có nghĩa là JVM đích sẽ nạp được.
-- `68.65535` không cho biết tính năng preview **cụ thể** nào đã được dùng; phải xem source, warning từ compiler/JEP, dependency và bytecode.
-- Cờ preview không giải quyết tương thích **API đã đổi**, lỗi classpath, lỗi verifier khác hoặc rủi ro runtime bảo mật.
+- Passing `--enable-preview` at compile time **does not guarantee** every output class has minor 65535: inspect actual output with `javap` to determine which classes depend on preview.
+- `javap` **disassembles bytecode** so it can read headers without running `main`; `javap` succeeding does not mean the target JVM will load the class.
+- `68.65535` does not reveal **which specific** preview feature was used; examine source code, compiler/JEP warnings, dependencies, and bytecode.
+- Preview flags do not solve **changed API** compatibility, classpath errors, other verifier failures, or runtime security risks.
 
-## 5. Kiểm tra bằng Class-File API chuẩn hóa từ Java 24
+## 5. Inspecting with the Standardized Java 24 Class-File API
 
-**Class-File API (JEP 484)** là API **chuẩn** được hoàn thiện trong Java 24, tại package `java.lang.classfile`. Đây là lựa chọn bền vững hơn việc viết parser tùy tiện hoặc dùng API nội bộ `com.sun.tools.classfile` khi cần kiểm tra/tạo/chuyển đổi class-file. API này cung cấp các trường và hằng số đúng nghĩa:
+The **Class-File API (JEP 484)** is a **standard** API finalized in Java 24 under package `java.lang.classfile`. It is a durable alternative to ad-hoc parsers or internal `com.sun.tools.classfile` APIs when inspecting/generating/transforming class files. It provides explicit fields and constants:
 
 - `ClassFile.JAVA_24_VERSION == 68`.
 - `ClassFile.PREVIEW_MINOR_VERSION == 65535`.
-- `ClassModel.majorVersion()`, `ClassModel.minorVersion()` đọc version sau khi parse.
-- `ClassFile.of().parse(Path)` đọc và phân tích một tệp `.class` theo khả năng của runtime đang dùng.
+- `ClassModel.majorVersion()` and `ClassModel.minorVersion()` read versions after parsing.
+- `ClassFile.of().parse(Path)` reads and parses a `.class` file within the active runtime's supported capabilities.
 
-Ví dụ `InspectClassVersion.java`, chạy với JDK 24 (hoặc JDK mới hơn tương thích API):
+Example `InspectClassVersion.java`, run on JDK 24 (or a newer API-compatible JDK):
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -200,15 +200,15 @@ public class InspectClassVersion {
 
         if (major >= 56 && minor != 0
                 && minor != ClassFile.PREVIEW_MINOR_VERSION) {
-            throw new IllegalStateException("Minor không hợp lệ: " + minor);
+            throw new IllegalStateException("Invalid minor: " + minor);
         }
 
         System.out.printf("Class version: %d.%d%n", major, minor);
         if (minor == ClassFile.PREVIEW_MINOR_VERSION) {
-            System.out.println("CẢNH BÁO: Class phụ thuộc preview của release "
+            System.out.println("WARNING: Class depends on preview of release "
                     + (major - 44));
         } else {
-            System.out.println("Không có dấu preview tại class-file header");
+            System.out.println("No preview marker in class-file header");
         }
     }
 }
@@ -218,69 +218,69 @@ public class InspectClassVersion {
 javac --release 24 InspectClassVersion.java
 java InspectClassVersion out/Plain24.class
 # Class version: 68.0
-# Không có dấu preview tại class-file header
+# No preview marker in class-file header
 
 java InspectClassVersion out/Preview24.class
 # Class version: 68.65535
-# CẢNH BÁO: Class phụ thuộc preview của release 24
+# WARNING: Class depends on preview of release 24
 ```
 
-Phép trừ `major - 44` dùng được cho các Java SE release hiện đại liên tiếp từ Java 5, nhưng nếu viết công cụ dùng chung cần đối chiếu bảng JVMS thay vì suy phiên bản cho mọi major lịch sử (đặc biệt Java 1.0/1.1 và trường hợp không hỗ trợ). Parser có thể từ chối file lỗi hoặc major mới hơn phiên bản runtime của chính công cụ; khi đó hãy chạy công cụ trên JDK có khả năng đọc định dạng tương ứng.
+Subtracting `major - 44` works for consecutive modern Java SE releases from Java 5 onward, though general-purpose tooling should consult the JVMS table rather than extrapolating versions for all historical majors (especially Java 1.0/1.1 and unsupported values). The parser may reject malformed files or majors newer than the tool's own runtime; in that case run the tool on a JDK capable of reading that format.
 
-**Lưu ý:** `Class-File API` là tính năng đã chuẩn hóa, **không cần** `--enable-preview` chỉ để dùng `ClassFile`/`ClassModel`; việc phân tích bytecode không phải là nạp lớp vào JVM để chạy.
+**Note:** `Class-File API` is a standardized feature, so `--enable-preview` is **not needed** solely to use `ClassFile`/`ClassModel`; parsing bytecode does not load the class into the JVM for execution.
 
-Nguồn: [ClassFile Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [ClassModel Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [ClassFileVersion Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html).
+Sources: [ClassFile Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [ClassModel Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [ClassFileVersion Java 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html).
 
-## 6. Thư viện JAR, class lồng nhau và multi-release JAR
+## 6. JAR Libraries, Nested Classes, and Multi-Release JARs
 
-**JAR không có một major/minor duy nhất**: mỗi `.class` mang header riêng, kể cả `module-info.class` và các lớp sinh bởi compiler. Dự án có thể chứa `Plain24.class` (68.0), `Preview24.class` (68.65535), dependency Java 21 (65.0) và tài nguyên không phải bytecode.
+**A JAR does not have a single major/minor version**: each `.class` carries its own header, including `module-info.class` and compiler-generated classes. A project may contain `Plain24.class` (68.0), `Preview24.class` (68.65535), Java 21 dependencies (65.0), and non-bytecode resources.
 
-Kiểm tra một lớp trong JAR:
+Inspecting a class inside a JAR:
 
 ```text
 jar tf app.jar
 javap -verbose -classpath app.jar com.example.App
 ```
 
-Nếu JAR có `META-INF/versions/N/...` (multi-release JAR), có thể tồn tại nhiều biến thể cùng tên lớp cho các Java release khác nhau. Xem manifest `Multi-Release: true` và chỉ rõ phiên bản cần phân tích, ví dụ:
+If the JAR contains `META-INF/versions/N/...` (a multi-release JAR), multiple variants of the same class name may exist for different Java releases. Check the manifest for `Multi-Release: true` and specify the version to inspect, e.g.:
 
 ```text
 javap --multi-release 24 -verbose -classpath app.jar com.example.App
 ```
 
-Để đánh giá triển khai, kiểm tra **lớp thực sự được chọn bởi JVM đích** cùng các lớp có thể được tải về sau, chứ không chỉ lớp `main`. Một `.class` được đóng gói dưới đường dẫn multi-release có minor 65535 cũng vẫn chịu quy tắc preview; cấu trúc JAR không vô hiệu hóa giới hạn. Quét các mục `.class` trong JAR và JAR lồng (ví dụ ứng dụng được đóng gói dạng executable fat JAR) bằng công cụ build phù hợp hoặc một script phân tích archive có kiểm soát.
+For deployment validation, inspect the **classes actually selected by the target JVM** as well as classes loaded dynamically later, not just the `main` class. A `.class` packaged under a multi-release path with minor 65535 is still governed by preview rules; JAR packaging does not bypass the restriction. Scan `.class` entries inside JARs and nested JARs (such as executable fat JARs) with suitable build tooling or a controlled archive scanner script.
 
-### Dấu hiệu khi đọc lỗi runtime
+### Clues When Reading Runtime Errors
 
-| Dấu hiệu | Cách hiểu và xử lý |
+| Clue | Interpretation and Resolution |
 | --- | --- |
-| `UnsupportedClassVersionError`, runtime hỗ trợ class-file đến 65 nhưng gặp 68.0 | JVM đang chạy **Java 21** với bytecode Java 24; nâng runtime đủ major hoặc biên dịch lại với `--release` phù hợp |
-| `UnsupportedClassVersionError` kèm thông báo preview chưa bật, gặp 68.65535 trên JDK 24 | Chạy Java 24 với `--enable-preview` nếu đúng mục đích lab/test |
-| Gặp 68.65535 trên JDK 25+ dù đã bật preview | Không có cờ khắc phục; **sửa source và biên dịch lại** theo JDK mới, kiểm tra thay đổi tính năng |
-| `javap` báo lỗi không đọc được phiên bản quá mới | Dùng `javap` từ JDK hiểu major của class đang xem |
-| Version major/minor hợp lệ nhưng `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi module | Kiểm tra classpath/module path, API target, binary compatibility và runtime dependencies; header chỉ là một phần của phép kiểm |
+| `UnsupportedClassVersionError`, runtime supports up to 65 but saw 68.0 | JVM is running **Java 21** against Java 24 bytecode; upgrade runtime to sufficient major or recompile with an appropriate `--release` |
+| `UnsupportedClassVersionError` mentioning preview disabled, saw 68.65535 on JDK 24 | Run Java 24 with `--enable-preview` if genuinely intended for lab/test |
+| Saw 68.65535 on JDK 25+ even with preview enabled | No flag workaround exists; **update source and recompile** for the new JDK, checking feature changes |
+| `javap` reports error unable to read too-new version | Use `javap` from a JDK that understands the class's major version |
+| Major/minor valid, yet `NoSuchMethodError`, `NoClassDefFoundError`, or module error | Check classpath/module path, API target, binary compatibility, and runtime dependencies; the header is only one check |
 
-**Không sửa** byte `FF FF` thành `00 00` hoặc đổi major để “qua” JVM. Điều đó tạo binary không có bảo đảm đúng ngữ nghĩa, có thể không verify, gây lỗi liên kết hoặc che mất chênh lệch API cần sửa ở source.
+**Do not edit** bytes `FF FF` to `00 00` or change major version to "trick" the JVM. That produces a binary with no semantic guarantees, which may fail verification, cause linkage errors, or mask API mismatches that must be fixed in source.
 
-## 7. Tương thích của `--release`, cờ preview và các khả năng Java 24
+## 7. Compatibility of `--release`, Preview Flags, and Java 24 Capabilities
 
-| Cách biên dịch/cơ chế | Class-file output thường gặp | Có phải preview class-file? |
+| Compilation Method / Mechanism | Typical Output Class-File | Is It a Preview Class-File? |
 | --- | --- | --- |
-| `javac --release 21` cho nguồn dùng API Java 21 | 65.0 | Không |
-| `javac --release 24` cho code Java 24 chuẩn | 68.0 | Không |
-| `javac --release 24 --enable-preview` và nguồn **thực sự sử dụng** preview language feature Java 24 | 68.65535 | **Có** |
-| Java 24 **Stream Gatherers** (JEP 485, chuẩn) | 68.0 khi biên dịch target 24 | Không cần cờ preview cho API này |
-| Java 24 **Class-File API** (JEP 484, chuẩn) | 68.0 khi biên dịch target 24 | Không cần cờ preview cho API này |
-| Java 24 **virtual threads cải tiến pinning** (JEP 491, thay đổi runtime) | Không yêu cầu minor 65535 | Không phải preview language marker |
-| Java 24 **AOT Class Loading & Linking** (JEP 483, cơ chế runtime) | Không tự sinh minor 65535 | Cơ chế triển khai/cấu hình runtime |
-| Java 24 **ML-KEM/ML-DSA** (JEP 496/497, thuật toán/provider bảo mật) | Không tự sinh minor 65535 | Không phải cờ preview language |
-| Flag JVM **experimental/incubator** ở Java 24 | Không thể xác định chỉ từ major/minor | Kiểm tra flag/module, Java release và tài liệu riêng |
+| `javac --release 21` for code using Java 21 APIs | 65.0 | No |
+| `javac --release 24` for standard Java 24 code | 68.0 | No |
+| `javac --release 24 --enable-preview` and source **actually uses** a Java 24 preview language feature | 68.65535 | **Yes** |
+| Java 24 **Stream Gatherers** (JEP 485, standard) | 68.0 when compiled targeting 24 | No preview flag needed for this API |
+| Java 24 **Class-File API** (JEP 484, standard) | 68.0 when compiled targeting 24 | No preview flag needed for this API |
+| Java 24 **virtual threads pinning improvements** (JEP 491, runtime change) | Does not require minor 65535 | Not a preview language marker |
+| Java 24 **AOT Class Loading & Linking** (JEP 483, runtime mechanism) | Does not automatically emit minor 65535 | Runtime deployment/configuration mechanism |
+| Java 24 **ML-KEM/ML-DSA** (JEP 496/497, security algorithms/providers) | Does not automatically emit minor 65535 | Not a preview language flag |
+| **Experimental/incubator** JVM flags in Java 24 | Cannot be identified from major/minor alone | Check flags/modules, Java release, and dedicated docs |
 
-Phân biệt **tính năng nền tảng đã chuẩn hóa** với preview/experimental/incubator là điều kiện quan trọng khi khảo sát các khả năng Java 24. `--release 24` **giới hạn source, class-file target và API được công khai ở Java 24**, không bảo đảm tính năng preview của Java 24 có thể được biên dịch bằng JDK 25+ chỉ bằng cách thêm `--enable-preview`. Để biên dịch **preview của release N**, dùng **javac release N** và cờ tương ứng. Sau khi chuyển lên JDK mới, cú pháp/API preview có thể đã đổi hoặc đã thành chuẩn; cần kiểm tra tài liệu **của JDK đích**.
+Distinguishing **standardized platform features** from preview/experimental/incubator capabilities is crucial when evaluating Java 24 features. `--release 24` **constrains source level, class-file target, and APIs exposed in Java 24**; it does not guarantee that Java 24 preview features can be compiled by JDK 25+ merely by adding `--enable-preview`. To compile **release N's previews**, use **javac release N** and the corresponding flag. After upgrading to a newer JDK, preview syntax/APIs may have changed or become standard; always consult documentation **for the target JDK**.
 
-### Tích hợp build và test
+### Build and Test Integration
 
-Nếu dự án dùng Gradle Kotlin DSL và cần tạo, chạy bytecode preview Java 24 trong phòng lab, cấu hình **đúng toolchain 24**:
+If a project uses Gradle Kotlin DSL and needs to build and run Java 24 preview bytecode in a lab, configure **specifically toolchain 24**:
 
 ```kotlin
 java {
@@ -303,62 +303,62 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-Đảm bảo Gradle Wrapper đủ khả năng làm việc với JDK 24 (Gradle từ **8.14** cho chạy trên Java 24). Cấu hình trên dành cho build Java 24 để tái hiện hành vi; khi nâng JDK, chỉnh đồng thời **toolchain, `options.release`, nguồn preview và JDK chạy test**. Nếu ứng dụng chỉ dùng API chuẩn, không bật preview nếu không cần. [Gradle Compatibility](https://docs.gradle.org/current/userguide/compatibility.html) và [Gradle Preview Features Configuration](https://docs.gradle.org/current/userguide/building_java_projects.html).
+Ensure the Gradle Wrapper supports JDK 24 (Gradle **8.14+** for running on Java 24). This configuration is for a Java 24 build reproducing behavior; when upgrading the JDK, update **toolchain, `options.release`, preview source code, and test JDK** together. If the application uses only standard APIs, do not enable preview unnecessarily. See [Gradle Compatibility](https://docs.gradle.org/current/userguide/compatibility.html) and [Gradle Preview Features Configuration](https://docs.gradle.org/current/userguide/building_java_projects.html).
 
-Với Maven, Maven Compiler Plugin có `maven.compiler.release=24` và `maven.compiler.enablePreview=true` khi thật sự dùng preview. Cấu hình chạy test (ví dụ Surefire) cũng phải chuyển `--enable-preview` cho **JVM test fork**; chỉ thêm cờ vào compiler là chưa đủ. Không thay thế bừa cấu hình `argLine` đang được các agent/plug-in khác sử dụng. [Maven Compiler Plugin — `enablePreview`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html).
+With Maven, Maven Compiler Plugin uses `maven.compiler.release=24` and `maven.compiler.enablePreview=true` when preview is genuinely used. Test runner configs (such as Surefire) must also pass `--enable-preview` to the **forked test JVM**; adding the flag only to the compiler is insufficient. Never blindly overwrite an `argLine` shared with other agents/plugins. See [Maven Compiler Plugin — `enablePreview`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html).
 
-## 8. Chiến lược kiểm thử CI khi nâng Java 24
+## 8. CI Testing Strategy When Upgrading From Java 24
 
-Để một bản build chạy trên JDK được hỗ trợ mà không mắc bẫy preview cũ:
+To ensure a build runs on a supported JDK without falling into old preview traps:
 
-1. **Ghi nhận baseline**: version của `java`, `javac`, bytecode `major.minor` của các lớp và phiên bản Maven/Gradle. Xác định thư viện nào đang được compile ở `68.0`, `68.65535` hoặc major cao hơn.
-2. **Phát hiện sớm bytecode preview**: trong pipeline, quét các `.class` đầu ra và dependency JAR ở những đường dẫn JVM sẽ sử dụng; báo lỗi với `68.65535` nếu target là Java 25+ hoặc nếu policy cấm preview.
-3. **Đối chiếu runtime đích**: trước deploy, xác định runtime có hỗ trợ major của toàn bộ class cần tải và dependency API. Hợp lệ về header không đồng nghĩa kiểm thử đã đạt.
-4. **Nâng cấp mã nguồn preview**: dùng JDK đích biên dịch lại, xử lý các JEP chuyển từ preview sang final hoặc đổi cách sử dụng. Một tính năng có cùng tên qua các release không bảo đảm cùng cú pháp hay hành vi.
-5. **Chạy test xuyên môi trường**: unit, integration, smoke test trên đúng JDK/vendor/kiến trúc, bao gồm đường dẫn nạp lớp động, serialization, reflection, framework bytecode enhancement và agent.
-6. **Dùng phiên bản JDK còn được cập nhật cho production**: JDK 24 là một bản non-LTS và không phải lựa chọn dài hạn đến thời điểm 11/2026; chỉ giữ môi trường JDK 24 phục vụ tương thích hoặc nghiên cứu có giới hạn.
+1. **Record baseline**: versions of `java`, `javac`, bytecode `major.minor` of classes, and Maven/Gradle versions. Identify which libraries are compiled at `68.0`, `68.65535`, or higher majors.
+2. **Detect preview bytecode early**: in the pipeline, scan output `.class` files and dependency JARs on paths the JVM will load; fail on `68.65535` if targeting Java 25+ or if policy forbids previews.
+3. **Verify against target runtime**: before deployment, verify the runtime supports the major version of all loadable classes and dependency APIs. A valid header does not mean tests passed.
+4. **Upgrade preview source code**: recompile using the target JDK, handling JEPs that moved from preview to final or changed usage. Two releases sharing a feature name do not guarantee identical syntax or behavior.
+5. **Run cross-environment tests**: unit, integration, and smoke tests on the exact target JDK/vendor/architecture, including dynamic class loading, serialization, reflection, bytecode-enhancement frameworks, and agents.
+6. **Use a still-updated JDK for production**: JDK 24 is a non-LTS release and not a long-term choice as of November 2026; retain a JDK 24 environment only for bounded compatibility or research purposes.
 
-Mẫu tiêu chí kiểm tra output Java 24:
+Sample Java 24 output check criteria:
 
 ```text
 if major > maxSupportedMajor(runtime):
-    FAIL("Bytecode quá mới so với JVM")
+    FAIL("Bytecode too new for JVM")
 
 if minor == 65535:
     if major != majorOf(runtime) or not previewEnabled(runtime):
-        FAIL("Preview bytecode yêu cầu đúng release và --enable-preview")
+        FAIL("Preview bytecode requires matching release and --enable-preview")
     else:
         REQUIRE_FURTHER_TESTING()
 
 if minor == 0 and major <= maxSupportedMajor(runtime):
-    REQUIRE_FURTHER_TESTING()  # Tiếp tục kiểm tra API, module, native, behavior
+    REQUIRE_FURTHER_TESTING()  # Continue checking API, module, native, behavior
 
 if major >= 56 and minor not in (0, 65535):
-    FAIL("Class-file version không hợp lệ")
+    FAIL("Invalid class-file version")
 ```
 
-Đây là **quy tắc sàng lọc version**, không phải trình kiểm chứng đầy đủ của JVM. Với bytecode sinh ra bằng công cụ bổ sung, phải xác minh công cụ đọc/ghi hỗ trợ class-file major 68 trở lên và xử lý minor 65535 chính xác.
+This is a **version screening rule**, not a full JVM verifier. For bytecode generated by auxiliary tools, verify those read/write tools support class-file major 68+ and handle minor 65535 properly.
 
-## 9. Câu hỏi ôn tập nhanh
+## 9. Quick Review Questions
 
-**1. Khi thấy `major version: 68` trong `javap`, có thể kết luận ứng dụng chạy trên Java 25 không?** Chưa. Nếu `minor=65535`, JVM Java 25 không được nạp lớp; nếu `minor=0`, lớp có thể qua kiểm tra version, nhưng API và phụ thuộc vẫn cần kiểm thử.
+**1. When `javap` shows `major version: 68`, can we conclude the app runs on Java 25?** Not yet. If `minor=65535`, a Java 25 JVM cannot load the class; if `minor=0`, the class passes the version check, but APIs and dependencies still need testing.
 
-**2. Vì sao `--enable-preview` không giải quyết được file `68.65535` trên JVM Java 27?** Vì cờ chỉ cho phép preview **của release đang chạy**. Header `68.65535` chỉ định preview **Java 24**.
+**2. Why does `--enable-preview` not resolve a `68.65535` file on a Java 27 JVM?** Because the flag only enables previews **of the running release**. Header `68.65535` specifies **Java 24** preview.
 
-**3. Vì sao code dùng Stream Gatherers hoặc Class-File API Java 24 có thể là `68.0`?** Các API đó được **chuẩn hóa trong Java 24**; dùng chúng không đồng nghĩa dùng preview. Độ tương thích với JVM cũ vẫn bị giới hạn bởi major 68 và sự sẵn có của API.
+**3. Why can code using Java 24 Stream Gatherers or Class-File API produce `68.0`?** Those APIs were **standardized in Java 24**; using them does not mean using preview. Compatibility with older JVMs is still bounded by major 68 and API availability.
 
-**4. Một JAR chứa 100 lớp `68.0` và một lớp `68.65535` có hoàn toàn portable sang JDK 25 không?** Không được kết luận như vậy. Khi lớp preview bị nạp, JVM 25 sẽ từ chối; cần kiểm kê lớp có thể được tải và loại bỏ hoặc biên dịch lại phụ thuộc preview.
+**4. Is a JAR containing 100 `68.0` classes and one `68.65535` class completely portable to JDK 25?** You cannot assume so. Once the preview class is loaded, JVM 25 will reject it; inventory loadable classes and remove or recompile preview dependencies.
 
-**5. Làm thế nào kiểm tra đáng tin cậy?** Xem cả `minor` và `major` của **lớp đầu ra thực tế** bằng `javap -verbose` hoặc Class-File API, đồng thời chạy integration test trên JVM đích.
+**5. How do you check reliably?** Inspect both `minor` and `major` of **actual output classes** using `javap -verbose` or the Class-File API, and run integration tests on the target JVM.
 
-## Tài liệu tham khảo chuẩn và hiện hành
+## Authoritative and Current Reference Sources
 
-1. [JVMS 24 `4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1) — cấu trúc header, mapping Java 24 ↔ major 68, minor 0/65535, quy tắc nạp preview.
-2. [JVMS 27 `4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1) — xác nhận quy tắc còn được duy trì ở Java mới hơn.
-3. [Java 24 `ClassFile` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [`ClassFileVersion`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — API chuẩn hóa để phân tích class-file.
-4. [Java 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — cờ compiler/runtime và ý nghĩa của preview.
-5. [Java 24 Primitive Types in Patterns](https://docs.oracle.com/en/java/javase/24/language/type-patterns.html) — ví dụ thực tế JEP 488.
-6. [JDK 24 Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — phân biệt các API chuẩn, cơ chế runtime và preview.
-7. [Gradle Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html), [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — tích hợp preview vào compile/test.
+1. [JVMS 24 §4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html#jvms-4.1) — header layout, Java 24 ↔ major 68 mapping, minor 0/65535, preview loading rules.
+2. [JVMS 27 §4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1) — confirming rules remain maintained in newer Java versions.
+3. [Java 24 `ClassFile` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html), [`ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html), [`ClassFileVersion`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — standardized API for parsing class files.
+4. [Java 24 Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) — compiler/runtime flags and meaning of preview.
+5. [Java 24 Primitive Types in Patterns](https://docs.oracle.com/en/java/javase/24/language/type-patterns.html) — practical example of JEP 488.
+6. [JDK 24 Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — distinguishing standard APIs, runtime mechanisms, and previews.
+7. [Gradle Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html), [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — integrating preview into compile/test.
 
-> **Nguyên tắc lưu hành:** `68.0` = bytecode Java 24 thông thường; `68.65535` = bytecode ràng buộc preview Java 24. Chọn JDK dựa trên **cả header, trạng thái chuẩn hóa của API và điều kiện hỗ trợ/bảo mật hiện tại**; không dựa riêng vào tên JEP hoặc tên bản phát hành.
+> **Practical rule to keep in mind:** `68.0` = standard Java 24 bytecode; `68.65535` = Java 24 preview-bound bytecode. Choose a JDK based on **headers, API standardization status, and current support/security conditions**; do not rely solely on a JEP name or release number.

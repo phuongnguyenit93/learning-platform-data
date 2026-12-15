@@ -1,33 +1,33 @@
-# Phân biệt khai báo tài nguyên mới và tham chiếu tài nguyên có sẵn trong try-with-resources
+# Distinguishing New Resource Declarations from Referencing Existing Resources in try-with-resources
 
-## Mục tiêu
+## Objective
 
-Trong Java, `try-with-resources` quản lý vòng đời của tài nguyên có khả năng tự đóng, chẳng hạn luồng đọc/ghi, reader, writer, socket hoặc kết nối. Khi khối `try` kết thúc, Java tự gọi `close()` cho từng tài nguyên đã đăng ký.
+In Java, `try-with-resources` manages the lifecycle of auto-closeable resources such as streams, readers, writers, sockets, or connections. When the `try` block finishes, Java automatically calls `close()` for each registered resource.
 
-Có hai cách đưa tài nguyên vào phần khai báo của `try`:
+There are two ways to supply a resource in the `try` header:
 
-1. **Khai báo tài nguyên mới ngay trong header**: tạo biến tài nguyên và khởi tạo nó tại đó.
-2. **Tham chiếu biến tài nguyên đã có**: tạo hoặc nhận biến trước đó, sau đó đưa chính biến ấy vào header để Java tự đóng nó.
+1. **Declare a new resource directly in the header**: create the resource variable and initialize it there.
+2. **Reference an existing resource variable**: create or obtain the variable beforehand, then pass that variable into the header so Java automatically closes it.
 
-Cách tham chiếu biến có sẵn được hỗ trợ từ Java 9 và vẫn dùng được trong các phiên bản Java hiện đại như Java 17+. Nội dung dưới đây sử dụng cú pháp hiện hành.
+Referencing an existing variable has been supported since Java 9 and continues to work in modern Java versions such as Java 17+. The content below uses current syntax.
 
-## 1. Điều kiện để một đối tượng là tài nguyên
+## 1. Requirement for an Object to Be a Resource
 
-Đối tượng được dùng trong `try-with-resources` phải triển khai `AutoCloseable`. `Closeable` kế thừa `AutoCloseable`, vì vậy các lớp như `BufferedReader`, `InputStream` và `OutputStream` cũng dùng được.
+An object used in `try-with-resources` must implement `AutoCloseable`. `Closeable` extends `AutoCloseable`, so classes such as `BufferedReader`, `InputStream`, and `OutputStream` can also be used.
 
-Khi khối `try` kết thúc bình thường hoặc do exception, Java tự gọi `close()` cho các tài nguyên khác null. Việc đóng vẫn diễn ra khi thân `try` phát sinh exception hoặc thực hiện `return`.
+When the `try` block exits normally or due to an exception, Java automatically calls `close()` on non-null resources. Closing still occurs when the `try` body throws an exception or executes `return`.
 
-## 2. Cách A — khai báo tài nguyên mới trong header
+## 2. Approach A — Declaring a New Resource in the Header
 
-Cú pháp:
+Syntax:
 
 ```java
 try (ResourceType resource = createResource()) {
-    // Sử dụng resource
+    // Use resource
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 try (BufferedReader reader =
@@ -36,18 +36,18 @@ try (BufferedReader reader =
 }
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Biến `reader` được khai báo và khởi tạo ngay trong phần `try (...)`.
-- Biến chỉ có phạm vi sử dụng trong thân `try`; không thể truy cập nó ở bên ngoài khối này hoặc trong `catch`/`finally` đi kèm.
-- Java tự đóng đối tượng được gán cho biến khi khối `try` kết thúc.
-- Biến tài nguyên được khai báo trong header không thể bị gán lại trong thân `try`.
+- The `reader` variable is declared and initialized directly inside `try (...)`.
+- The variable is scoped only to the `try` body; it cannot be accessed outside this block or in an attached `catch`/`finally`.
+- Java automatically closes the object assigned to the variable when the `try` block finishes.
+- A resource variable declared in the header cannot be reassigned inside the `try` body.
 
-Dùng cách này khi tài nguyên được tạo tại vị trí đó và chỉ cần dùng trong khối `try`. Đây là cách thể hiện rõ nơi tạo và nơi kết thúc vòng đời của tài nguyên.
+Use this approach when the resource is created at that location and only needs to be used within the `try` block. It clearly shows where the resource's lifecycle begins and ends.
 
-## 3. Cách B — tham chiếu biến tài nguyên đã có
+## 3. Approach B — Referencing an Existing Resource Variable
 
-Từ Java 9, header có thể chứa tên một biến đã được khai báo trước:
+Since Java 9, the header can contain the name of a previously declared variable:
 
 ```java
 BufferedReader reader =
@@ -58,26 +58,26 @@ try (reader) {
 }
 ```
 
-Trong trường hợp này, `reader` không được khai báo lại. Header đăng ký chính đối tượng mà biến đang tham chiếu để Java tự đóng nó khi khối `try` kết thúc.
+In this case, `reader` is not redeclared. The header registers the exact object referenced by the variable so Java automatically closes it when the `try` block ends.
 
-Biến được tham chiếu phải là biến `final` hoặc *effectively final*:
+The referenced variable must be `final` or *effectively final*:
 
-- **`final`**: được khai báo với từ khóa `final` và chỉ được gán giá trị một lần.
-- **Effectively final**: không cần viết từ khóa `final`, nhưng sau khi được khởi tạo thì không có lệnh gán lại hoặc tăng/giảm giá trị biến.
+- **`final`**: declared with the `final` keyword and assigned a value only once.
+- **Effectively final**: does not require the `final` keyword, but after initialization there is no reassignment or increment/decrement of the variable.
 
-Ví dụ về biến effectively final:
+Example of an effectively final variable:
 
 ```java
 BufferedReader reader =
     new BufferedReader(new StringReader("Hello Java"));
 
-// Không gán lại reader sau dòng khởi tạo.
+// Do not reassign reader after the initialization line.
 try (reader) {
     System.out.println(reader.readLine());
 }
 ```
 
-Cũng có thể khai báo rõ `final`:
+It can also be declared explicitly as `final`:
 
 ```java
 final BufferedReader reader =
@@ -88,7 +88,7 @@ try (reader) {
 }
 ```
 
-Nếu biến đã bị gán lại sau khi khởi tạo, nó không còn effectively final và không thể được dùng theo dạng tham chiếu này. Ví dụ sau không biên dịch:
+If the variable is reassigned after initialization, it is no longer effectively final and cannot be used in this reference form. The following example does not compile:
 
 ```java
 BufferedReader reader =
@@ -96,33 +96,33 @@ BufferedReader reader =
 
 reader = new BufferedReader(new StringReader("Second"));
 
-// Lỗi biên dịch: reader không còn effectively final.
+// Compile error: reader is no longer effectively final.
 try (reader) {
     System.out.println(reader.readLine());
 }
 ```
 
-Header tham chiếu yêu cầu một biến hợp lệ; không thể thay tên biến bằng một lời gọi tạo đối tượng tùy ý như `try (createReader())`. Nếu muốn tạo tài nguyên ngay tại header, dùng dạng khai báo ở mục 2.
+A reference header requires a valid variable; you cannot replace the variable name with an arbitrary object-creation call such as `try (createReader())`. If you want to create the resource directly in the header, use the declaration form in section 2.
 
-## 4. So sánh hai cách
+## 4. Comparing the Two Approaches
 
-| Tiêu chí | Khai báo mới trong header | Tham chiếu biến có sẵn |
+| Criterion | New Declaration in Header | Reference to Existing Variable |
 |---|---|---|
-| Nơi tạo/khởi tạo | Ngay trong header | Trước câu lệnh `try` |
-| Cú pháp | `try (Reader r = create())` | `try (r)` |
-| Khai báo biến | Header tạo biến mới | Không khai báo lại biến |
-| Điều kiện final | Biến trong header không thể gán lại | Biến có sẵn phải `final` hoặc effectively final |
-| Phạm vi biến | Chỉ trong thân `try` | Theo phạm vi đã khai báo ban đầu |
-| Tự động đóng | Có | Có |
-| Trạng thái sau khi khối kết thúc | Biến không còn trong phạm vi | Biến còn trong phạm vi nhưng tài nguyên đã đóng |
+| Where created/initialized | Directly in the header | Before the `try` statement |
+| Syntax | `try (Reader r = create())` | `try (r)` |
+| Variable declaration | Header creates a new variable | Does not redeclare the variable |
+| Final requirement | Variable in header cannot be reassigned | Existing variable must be `final` or effectively final |
+| Variable scope | Only inside the `try` body | Follows the original declaration scope |
+| Automatic closing | Yes | Yes |
+| State after block ends | Variable is out of scope | Variable remains in scope, but resource is closed |
 
-Điểm khác biệt quan trọng là **phạm vi của biến** và **vòng đời của đối tượng** là hai chuyện riêng. Với dạng tham chiếu, tên biến vẫn có thể được nhìn thấy sau khối `try`, nhưng đối tượng mà nó trỏ tới đã được đóng. Không được tiếp tục đọc, ghi hoặc sử dụng tài nguyên đó như thể nó vẫn mở.
+An important distinction is that **variable scope** and **object lifecycle** are two separate concerns. With the reference form, the variable name may still be visible after the `try` block, but the object it points to has already been closed. Do not continue reading, writing, or using that resource as if it were still open.
 
-## 5. Ví dụ Java hoàn chỉnh
+## 5. Complete Java Example
 
-Ví dụ sau chạy được trên Java 17+. Nó minh họa một tài nguyên được khai báo trong header và một tài nguyên được tạo trước rồi tham chiếu trong header.
+The following example runs on Java 17+. It demonstrates one resource declared in the header and one resource created beforehand and referenced in the header.
 
-Tạo tệp `TryWithResourcesModes.java`:
+Create the file `TryWithResourcesModes.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -131,13 +131,13 @@ import java.io.StringReader;
 
 public class TryWithResourcesModes {
     public static void main(String[] args) throws IOException {
-        // Cách A: tạo và khai báo tài nguyên trong header.
+        // Approach A: create and declare the resource in the header.
         try (BufferedReader declared = new BufferedReader(
                 new StringReader("created in try header"))) {
             System.out.println("declared: " + declared.readLine());
         }
 
-        // Cách B: tạo biến trước, sau đó tham chiếu chính biến đó.
+        // Approach B: create the variable first, then reference that variable.
         BufferedReader existing = new BufferedReader(
                 new StringReader("created before try"));
 
@@ -148,25 +148,25 @@ public class TryWithResourcesModes {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac TryWithResourcesModes.java
 java TryWithResourcesModes
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 declared: created in try header
 existing: created before try
 ```
 
-Ở ví dụ thứ hai, `existing` là effectively final vì không có lệnh gán lại sau khi khởi tạo. Câu lệnh `try (existing)` dùng đúng đối tượng đã tạo trước đó và tự đóng nó khi khối kết thúc.
+In the second example, `existing` is effectively final because there is no reassignment after initialization. The `try (existing)` statement uses the exact object created earlier and automatically closes it when the block ends.
 
-## 6. Có thể kết hợp cả hai dạng trong một header
+## 6. Combining Both Forms in One Header
 
-Một danh sách tài nguyên có thể chứa cả biến tham chiếu và biến được khai báo mới. Các mục được phân cách bằng dấu chấm phẩy:
+A resource list can contain both referenced variables and newly declared variables. Items are separated by semicolons:
 
 ```java
 BufferedReader existing =
@@ -182,33 +182,33 @@ try (
 }
 ```
 
-Java xử lý tài nguyên theo thứ tự từ trái sang phải khi khởi tạo hoặc đăng ký, rồi đóng theo thứ tự ngược lại. Với ví dụ trên, `created` được đóng trước, sau đó `existing`.
+Java processes resources from left to right when initializing or registering them, and closes them in reverse order. In the example above, `created` is closed first, then `existing`.
 
-Chỉ nên đăng ký mỗi tài nguyên một lần trong cùng danh sách. Tránh tự gọi `close()` trong thân `try` khi không có lý do cụ thể, vì Java sẽ tiếp tục thực hiện việc đóng tự động khi thoát khỏi khối.
+Each resource should be registered only once in the same list. Avoid manually calling `close()` inside the `try` body without a specific reason, because Java will still perform automatic closing when exiting the block.
 
-## 7. Quy tắc vòng đời và xử lý exception
+## 7. Lifecycle and Exception Handling Rules
 
-- Java đóng tài nguyên khi khối `try` kết thúc, kể cả khi thân khối ném exception hoặc có lệnh `return`.
-- Với nhiều tài nguyên, thứ tự đóng là ngược với thứ tự khai báo/đăng ký. Quy tắc này giúp tài nguyên được mở sau cùng được đóng trước.
-- Việc đóng tài nguyên hoàn tất trước khi luồng điều khiển đi vào `catch` hoặc `finally` tương ứng.
-- Nếu thân `try` ném exception và `close()` cũng ném exception, exception từ `close()` được lưu dưới dạng *suppressed exception* trên exception chính. Có thể xem chúng bằng `getSuppressed()`.
-- Nếu không có exception chính nhưng `close()` phát sinh exception, exception từ việc đóng có thể được truyền ra ngoài và cần được xử lý theo chữ ký phương thức hoặc bằng `catch`.
+- Java closes resources when the `try` block ends, even if the body throws an exception or executes a `return`.
+- With multiple resources, the closing order is the reverse of the declaration/registration order. This rule ensures that the resource opened last is closed first.
+- Resource closing completes before control enters the corresponding `catch` or `finally` block.
+- If the `try` body throws an exception and `close()` also throws an exception, the exception from `close()` is recorded as a *suppressed exception* on the primary exception. These can be inspected with `getSuppressed()`.
+- If there is no primary exception but `close()` throws an exception, the closing exception may propagate outward and must be handled according to the method signature or with `catch`.
 
-Dạng tham chiếu không chuyển quyền sở hữu đối tượng theo cơ chế của hệ thống kiểu Java; nó chỉ đăng ký đối tượng để khối `try` gọi `close()`. Vì vậy, chỉ dùng `try (existing)` khi khối này thực sự chịu trách nhiệm đóng tài nguyên. Nếu một phần khác của chương trình còn cần tài nguyên ở trạng thái mở, không đăng ký nó vào khối này.
+The reference form does not transfer object ownership via Java's type system; it only registers the object so the `try` block calls `close()`. Therefore, use `try (existing)` only when this block is genuinely responsible for closing the resource. If another part of the program still needs the resource to remain open, do not register it in this block.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-1. **Tham chiếu biến đã bị gán lại**: biến không còn effectively final nên trình biên dịch từ chối `try (reader)`. Hãy dùng biến không bị gán lại hoặc tạo một biến tài nguyên riêng phù hợp.
-2. **Dùng tài nguyên sau khi khối đã kết thúc**: biến có thể vẫn nằm trong phạm vi, nhưng đối tượng đã được đóng. Hãy giới hạn việc sử dụng trong vòng đời của tài nguyên.
-3. **Nhầm tham chiếu với tạo mới**: `try (reader)` không tạo reader mới, không sao chép reader và không gọi lại factory. Nó dùng đúng đối tượng đang được biến tham chiếu.
-4. **Đưa đối tượng không hỗ trợ đóng vào header**: kiểu tài nguyên phải triển khai `AutoCloseable`; nếu không, mã không biên dịch.
-5. **Đóng cùng một tài nguyên nhiều lần**: tránh vừa tự gọi `close()` trong thân khối vừa đăng ký cùng tài nguyên trong header, hoặc đăng ký lặp cùng một đối tượng.
-6. **Cho rằng biến tham chiếu sẽ tự được khai báo trong header**: `try (reader)` chỉ dùng biến đã tồn tại; biến phải được khai báo và khởi tạo trước đó, đồng thời thỏa điều kiện `final`/effectively final.
+1. **Referencing a reassigned variable**: the variable is no longer effectively final, so the compiler rejects `try (reader)`. Use a variable that is not reassigned or create an appropriate separate resource variable.
+2. **Using the resource after the block ends**: the variable may still be in scope, but the object is already closed. Restrict usage to the resource's lifecycle.
+3. **Confusing referencing with creating**: `try (reader)` does not create a new reader, does not copy the reader, and does not re-invoke a factory. It uses the exact object currently referenced by the variable.
+4. **Putting a non-closeable object in the header**: the resource type must implement `AutoCloseable`; otherwise, the code does not compile.
+5. **Closing the same resource multiple times**: avoid both manually calling `close()` in the body and registering the same resource in the header, or registering the same object twice.
+6. **Assuming a referenced variable is declared automatically in the header**: `try (reader)` only uses an existing variable; the variable must be declared and initialized beforehand and satisfy the `final`/effectively final condition.
 
-## 9. Chọn cách nào trong thực tế?
+## 9. Which Approach Should You Choose in Practice?
 
-- Chọn **khai báo mới trong header** khi khối `try` tự tạo tài nguyên và quản lý trọn vòng đời của nó. Cách này gom nơi khởi tạo, sử dụng và đóng tài nguyên vào một vị trí.
-- Chọn **tham chiếu biến có sẵn** khi tài nguyên đã được tạo trước đó hoặc được nhận từ một phương thức khác, và khối `try` sẽ chịu trách nhiệm đóng nó. Cách này tránh phải tạo thêm biến trung gian chỉ để đưa tài nguyên vào `try-with-resources`.
-- Nếu tài nguyên cần tiếp tục mở sau khối `try`, không đăng ký nó vào khối đó; hãy đặt phạm vi quản lý tài nguyên ở nơi có vòng đời phù hợp.
+- Choose **new declaration in the header** when the `try` block creates the resource itself and manages its entire lifecycle. This keeps initialization, usage, and closing in one place.
+- Choose **referencing an existing variable** when the resource was created earlier or received from another method, and the `try` block takes responsibility for closing it. This avoids creating an extra intermediate variable just to put the resource into `try-with-resources`.
+- If the resource needs to stay open after the `try` block, do not register it in that block; place resource management in a scope with an appropriate lifecycle.
 
-Cả hai dạng đều dùng cùng cơ chế tự động đóng của `try-with-resources`. Khác biệt nằm ở nơi khai báo biến, điều kiện final của biến được tham chiếu và phạm vi mà tên biến có thể được sử dụng.
+Both forms use the same automatic closing mechanism of `try-with-resources`. The differences lie in where the variable is declared, the final requirement for a referenced variable, and the scope in which the variable name can be used.

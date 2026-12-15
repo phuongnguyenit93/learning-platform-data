@@ -1,22 +1,22 @@
-# Thiết lập connect timeout, read timeout và deadline nghiệp vụ
+# Configuring connect timeout, read timeout, and business deadlines
 
-Trong Java 21, timeout giúp giới hạn thời gian một thao tác I/O chờ kết quả. Tuy nhiên, **connect timeout**, **read timeout** và **deadline nghiệp vụ** giải quyết ba phạm vi khác nhau. Connect timeout giới hạn thời gian thiết lập kết nối; read timeout giới hạn thời gian chờ dữ liệu trong một lần đọc; deadline giới hạn tổng thời gian mà một công việc được phép sử dụng qua nhiều bước.
+In Java 21, timeouts bound how long an I/O operation waits for a result. However, **connect timeout**, **read timeout**, and **business deadline** address three different scopes. A connect timeout bounds connection establishment; a read timeout bounds waiting for data in a single read; a deadline bounds the total time a unit of work is allowed across multiple steps.
 
-Nếu chỉ đặt read timeout cho từng lần đọc, một đối tác mạng có thể gửi dữ liệu nhỏ đều đặn để kéo dài toàn bộ giao dịch lâu hơn mong muốn. Khi nghiệp vụ yêu cầu tổng thời gian tối đa, hãy dùng một deadline tuyệt đối dựa trên đồng hồ monotonic và tính thời gian còn lại trước mỗi thao tác có thể chặn.
+If you only set a read timeout per read, a network peer can send small trickles of data steadily to stretch the entire transaction longer than desired. When business logic requires a maximum total duration, use an absolute deadline based on a monotonic clock and compute the remaining time before each potentially blocking operation.
 
-## 1. Phân biệt ba loại giới hạn thời gian
+## 1. Distinguishing the three time limits
 
-| Loại giới hạn | Phạm vi | Ví dụ API | Điều nó không bảo đảm |
+| Limit type | Scope | Example APIs | What it does not guarantee |
 | --- | --- | --- | --- |
-| Connect timeout | Thời gian thiết lập kết nối mạng. | `Socket.connect(address, timeout)`, `HttpClient.Builder.connectTimeout(...)` | Không giới hạn toàn bộ thời gian xử lý request; DNS có thể nằm ngoài timeout của `Socket.connect`. |
-| Read timeout | Thời gian chờ dữ liệu trong một thao tác đọc hoặc chờ chấp nhận kết nối, tùy API. | `Socket.setSoTimeout(...)`, `URLConnection.setReadTimeout(...)`, `ServerSocket.setSoTimeout(...)` | Không giới hạn tổng thời gian đọc nhiều lần hoặc thời gian xử lý nghiệp vụ. |
-| Request timeout / deadline | Tổng thời gian chờ cho một request hoặc một công việc gồm nhiều bước. | `HttpRequest.Builder.timeout(...)`, deadline tự quản lý bằng `System.nanoTime()` | Không tự hủy mọi công việc CPU hoặc mọi thao tác I/O nếu API không hỗ trợ timeout/cancellation tương ứng. |
+| Connect timeout | Network connection establishment time. | `Socket.connect(address, timeout)`, `HttpClient.Builder.connectTimeout(...)` | Does not bound total request processing time; DNS may occur outside `Socket.connect` timeout. |
+| Read timeout | Time waiting for data in a read operation or waiting to accept a connection, depending on API. | `Socket.setSoTimeout(...)`, `URLConnection.setReadTimeout(...)`, `ServerSocket.setSoTimeout(...)` | Does not bound total time across multiple reads or business processing time. |
+| Request timeout / deadline | Total wait time for a request or multi-step workflow. | `HttpRequest.Builder.timeout(...)`, manual deadline using `System.nanoTime()` | Does not automatically cancel all CPU work or all I/O operations if the API lacks corresponding timeout/cancellation support. |
 
-Timeout thường được biểu diễn bằng mili giây hoặc `Duration`. Với các API nhận `int` mili giây, giá trị `0` thường có nghĩa là chờ vô hạn; với API nhận `Duration`, quy tắc khác nhau theo phương thức và thường yêu cầu duration dương. Luôn kiểm tra hợp đồng của API cụ thể.
+Timeouts are usually expressed in milliseconds or as a `Duration`. For APIs accepting `int` milliseconds, `0` commonly means infinite wait; for APIs accepting `Duration`, rules vary by method and usually require a positive duration. Always check the specific API contract.
 
-## 2. Thiết lập connect timeout với `Socket`
+## 2. Setting connect timeout with `Socket`
 
-`Socket.connect(SocketAddress endpoint, int timeout)` giới hạn thời gian chờ thiết lập kết nối TCP. Timeout tính bằng mili giây; `0` nghĩa là chờ vô hạn. Nếu hết thời gian, phương thức ném `SocketTimeoutException`.
+`Socket.connect(SocketAddress endpoint, int timeout)` bounds the wait time for establishing a TCP connection. The timeout is in milliseconds; `0` means infinite wait. If the time expires, the method throws `SocketTimeoutException`.
 
 ```java
 import java.io.IOException;
@@ -38,13 +38,13 @@ public class ConnectTimeoutExample {
 }
 ```
 
-Tạo `Socket` rỗng rồi gọi `connect(endpoint, timeout)` giúp chỉ rõ giới hạn thời gian. Nếu dùng constructor như `new Socket(host, port)`, không có tham số timeout để ứng dụng đặt giới hạn connect trực tiếp.
+Creating an unbound `Socket` and calling `connect(endpoint, timeout)` explicitly specifies the time limit. Constructors like `new Socket(host, port)` provide no timeout parameter for the application to bound connection establishment directly.
 
-Timeout âm gây `IllegalArgumentException`. Không nên truyền `0` nếu nghiệp vụ yêu cầu giới hạn; `0` có nghĩa là không giới hạn thời gian chờ. `Socket.connect` chỉ giới hạn giai đoạn kết nối sau khi endpoint đã được xác định. Nếu tạo `InetSocketAddress` từ hostname, bước phân giải DNS có thể xảy ra trước khi `connect()` bắt đầu và không được giới hạn bởi tham số timeout này. Khi cần quản lý cả DNS, phải thiết kế riêng bước phân giải tên hoặc dùng resolver có chính sách timeout phù hợp.
+A negative timeout throws `IllegalArgumentException`. Do not pass `0` if business logic requires a bound; `0` means no wait limit. `Socket.connect` only bounds the connection phase after the endpoint is determined. If `InetSocketAddress` is constructed from a hostname, DNS resolution may occur before `connect()` starts and is not bounded by this timeout parameter. When DNS must also be bounded, design the name resolution step separately or use a resolver with an appropriate timeout policy.
 
-## 3. Thiết lập read timeout với `Socket.setSoTimeout()`
+## 3. Setting read timeout with `Socket.setSoTimeout()`
 
-Sau khi kết nối, có thể đặt read timeout bằng `Socket.setSoTimeout(int timeout)`. Giá trị là mili giây; `0` nghĩa là chờ vô hạn. Khi thao tác đọc từ `InputStream` chờ quá thời gian, nó ném `SocketTimeoutException`. Socket vẫn còn hợp lệ sau read timeout và có thể tiếp tục được sử dụng nếu giao thức cho phép.
+After connecting, you can set a read timeout using `Socket.setSoTimeout(int timeout)`. The value is in milliseconds; `0` means infinite wait. When reading from `InputStream` waits past the timeout, it throws `SocketTimeoutException`. The socket remains valid after a read timeout and can continue being used if the protocol allows.
 
 ```java
 import java.io.InputStream;
@@ -71,19 +71,19 @@ public class ReadTimeoutExample {
 }
 ```
 
-`setSoTimeout()` chỉ tác động đến thao tác đọc trên socket; nó không đặt connect timeout và cũng không đặt write timeout. Giá trị âm gây `IllegalArgumentException`. Nếu timeout xảy ra, exception được ném tại lần đọc bị hết hạn; socket không tự đóng chỉ vì read timeout.
+`setSoTimeout()` only affects read operations on the socket; it sets neither a connect timeout nor a write timeout. A negative value throws `IllegalArgumentException`. If a timeout occurs, the exception is thrown at the expired read call; the socket is not automatically closed solely due to a read timeout.
 
-### Read timeout không phải deadline cho toàn bộ response
+### Read timeout is not a deadline for the entire response
 
-Read timeout được áp dụng cho mỗi lần đọc có thể chặn. Nếu một lần đọc nhận được dữ liệu trước khi timeout, lần đọc kế tiếp lại có thể chờ thêm tối đa khoảng timeout đó. Vì vậy, nhiều lần đọc có thể kéo dài tổng thời gian vượt xa giá trị `SO_TIMEOUT`.
+Read timeout applies to each potentially blocking read call. If one read receives data before timing out, the next read can again wait up to that full timeout duration. Therefore, multiple reads can stretch total elapsed time far beyond the `SO_TIMEOUT` value.
 
-Ví dụ, một server gửi một byte mỗi hai giây có thể khiến client tiếp tục đọc mãi nếu read timeout được đặt là ba giây. Mỗi lần `read()` đều nhận dữ liệu trước khi hết hạn, dù toàn bộ response có thể mất nhiều phút.
+For example, a server sending one byte every two seconds could keep a client reading indefinitely if the read timeout is set to three seconds. Every `read()` receives data before expiring, even though the full response might take many minutes.
 
-Nếu nghiệp vụ cần tổng thời gian tối đa, phải cập nhật timeout theo thời gian còn lại của deadline trước mỗi lần đọc; xem phần deadline bên dưới.
+If business logic requires a maximum total duration, update the timeout to the remaining time until the deadline before each read; see the deadline section below.
 
-## 4. Thiết lập timeout cho `ServerSocket.accept()`
+## 4. Setting timeout for `ServerSocket.accept()`
 
-`ServerSocket.setSoTimeout(int timeout)` giới hạn thời gian chờ một kết nối đến tại `accept()`. Giá trị tính bằng mili giây; `0` nghĩa là chờ vô hạn. Khi hết thời gian, `accept()` ném `SocketTimeoutException`, nhưng `ServerSocket` vẫn mở để có thể tiếp tục chờ ở lần sau.
+`ServerSocket.setSoTimeout(int timeout)` bounds how long `accept()` waits for an incoming connection. The value is in milliseconds; `0` means infinite wait. When it expires, `accept()` throws `SocketTimeoutException`, but the `ServerSocket` stays open so subsequent waits can continue.
 
 ```java
 import java.io.IOException;
@@ -108,16 +108,16 @@ public class AcceptTimeoutExample {
 }
 ```
 
-Đây là timeout cho thao tác chấp nhận kết nối, không phải read timeout của socket client được trả về từ `accept()`. Nếu cần giới hạn đọc dữ liệu từ client, đặt `setSoTimeout()` trên chính socket client sau khi chấp nhận.
+This is a timeout on accepting a connection, not a read timeout on the client socket returned by `accept()`. To bound reading data from the client, call `setSoTimeout()` on the accepted client socket itself.
 
-## 5. Thiết lập timeout với `URLConnection`
+## 5. Setting timeouts with `URLConnection`
 
-`URLConnection` cung cấp hai cấu hình riêng:
+`URLConnection` provides two separate settings:
 
-- `setConnectTimeout(int timeout)`: thời gian tối đa chờ mở communications link.
-- `setReadTimeout(int timeout)`: thời gian tối đa chờ dữ liệu khi đọc từ input stream.
+- `setConnectTimeout(int timeout)`: maximum time waiting to open the communications link.
+- `setReadTimeout(int timeout)`: maximum time waiting for data when reading from the input stream.
 
-Hai giá trị đều tính bằng mili giây; `0` nghĩa là vô hạn. Giá trị âm gây `IllegalArgumentException`. Một số protocol handler có thể không triển khai đầy đủ các timeout này, vì vậy cần kiểm tra tài liệu của protocol đang sử dụng.
+Both values are in milliseconds; `0` means infinite. Negative values throw `IllegalArgumentException`. Some protocol handlers may not fully implement these timeouts, so verify the documentation of the protocol in use.
 
 ```java
 import java.io.IOException;
@@ -140,11 +140,11 @@ public class UrlConnectionTimeoutExample {
 }
 ```
 
-Phải đặt timeout trước khi thao tác làm kết nối được thiết lập, chẳng hạn trước `connect()`, `getInputStream()` hoặc `getOutputStream()`. `URLConnection` vẫn là API chuẩn trong Java 21 cho các protocol handler tương ứng. Với ứng dụng HTTP mới, `java.net.http.HttpClient` thường là lựa chọn rõ ràng hơn vì hỗ trợ `Duration`, HTTP/2 và API bất đồng bộ.
+Timeouts must be set before operations that establish the connection, such as before `connect()`, `getInputStream()`, or `getOutputStream()`. `URLConnection` remains a standard API in Java 21 for corresponding protocol handlers. For new HTTP applications, `java.net.http.HttpClient` is usually a clearer choice because it supports `Duration`, HTTP/2, and an asynchronous API.
 
-## 6. Timeout với `java.net.http.HttpClient`
+## 6. Timeouts with `java.net.http.HttpClient`
 
-Java 21 có HTTP Client API chuẩn trong module `java.net.http`. Có thể cấu hình connect timeout ở client và request timeout ở từng request:
+Java 21 provides the standard HTTP Client API in module `java.net.http`. You can configure connect timeout on the client and request timeout per request:
 
 ```java
 import java.net.URI;
@@ -176,21 +176,21 @@ public class HttpClientTimeoutExample {
 }
 ```
 
-`HttpClient.Builder.connectTimeout(Duration)` giới hạn thời gian thiết lập kết nối mới. Timeout này có thể không được áp dụng nếu request sử dụng một connection đã được thiết lập và tái sử dụng. Nếu không cấu hình, connect timeout mặc định là không giới hạn.
+`HttpClient.Builder.connectTimeout(Duration)` bounds the time to establish a new connection. This timeout may not apply if a request reuses an already established connection. If unconfigured, the default connect timeout is unlimited.
 
-`HttpRequest.Builder.timeout(Duration)` đặt thời gian chờ cho request. Nếu không nhận được response trong thời gian quy định, API ném `HttpTimeoutException`. Nếu không cấu hình request timeout, thời gian chờ mặc định là không giới hạn. Duration phải dương; giá trị bằng không hoặc âm không hợp lệ.
+`HttpRequest.Builder.timeout(Duration)` sets the wait time for the request. If the response is not received within the specified duration, the API throws `HttpTimeoutException`. If unconfigured, the default request timeout is unlimited. The duration must be positive; zero or negative values are invalid.
 
-`HttpConnectTimeoutException` là một dạng `HttpTimeoutException` dành cho timeout khi kết nối. Với `client.send(...)`, các timeout được báo qua exception (ngoài `InterruptedException` và các lỗi I/O khác). Với `sendAsync(...)`, future hoàn tất bất thường với nguyên nhân tương ứng.
+`HttpConnectTimeoutException` is a subtype of `HttpTimeoutException` for connection timeouts. With `client.send(...)`, timeouts are reported via exceptions (in addition to `InterruptedException` and other I/O errors). With `sendAsync(...)`, the future completes exceptionally with the corresponding cause.
 
-### Request timeout và streaming response body
+### Request timeout and streaming response bodies
 
-Với `BodyHandlers.ofString()` hoặc handler thu thập body hoàn chỉnh, `send()` trả về sau khi body được xử lý xong theo handler đó. Với `BodyHandlers.ofInputStream()`, response có thể được trả về cùng một `InputStream` để ứng dụng đọc body sau đó. Khi đọc body streaming, cần quản lý deadline đọc riêng và đóng stream khi không còn sử dụng; không xem request timeout như một read timeout socket có thể đặt lại cho từng lần đọc stream.
+With `BodyHandlers.ofString()` or handlers that collect the complete body, `send()` returns after the body is fully processed by that handler. With `BodyHandlers.ofInputStream()`, the response may be returned with an `InputStream` for the application to read the body afterward. When reading a streaming body, manage a separate read deadline and close the stream when no longer used; do not treat request timeout as a socket read timeout that resets for each stream read.
 
-## 7. Deadline nghiệp vụ: giới hạn tổng thời gian qua nhiều bước
+## 7. Business deadline: bounding total time across multiple steps
 
-Deadline là một thời điểm kết thúc tuyệt đối. Mỗi thao tác lấy thời gian còn lại bằng cách trừ thời điểm hiện tại khỏi deadline. Khi thời gian còn lại bằng hoặc nhỏ hơn không, công việc đã hết ngân sách thời gian.
+A deadline is an absolute end timestamp. Each operation obtains remaining time by subtracting the current timestamp from the deadline. When remaining time is zero or negative, the task has exhausted its time budget.
 
-Nên dùng `System.nanoTime()` để đo khoảng thời gian. Đây là đồng hồ monotonic phù hợp cho timeout và deadline; không dùng `System.currentTimeMillis()` vì đồng hồ hệ thống có thể được điều chỉnh bởi đồng bộ thời gian hoặc thao tác quản trị.
+Use `System.nanoTime()` to measure elapsed time. It is a monotonic clock suited for timeouts and deadlines; do not use `System.currentTimeMillis()`, as the system wall clock can be adjusted by time synchronization or administrative changes.
 
 ```java
 long budgetNanos = TimeUnit.SECONDS.toNanos(5);
@@ -202,11 +202,11 @@ if (remainingNanos <= 0) {
 }
 ```
 
-Phép trừ `deadline - System.nanoTime()` là cách tính khoảng thời gian còn lại theo `nanoTime`. Giữ ngân sách nhỏ hơn khoảng nửa miền `long` nano giây (khoảng 292 năm) để phép tính chênh lệch vẫn có ý nghĩa khi bộ đếm cuộn vòng. Trong ứng dụng thực tế, deadline thường ngắn hơn rất nhiều.
+Subtracting `deadline - System.nanoTime()` is the proper way to compute remaining time using `nanoTime`. Keep budgets smaller than half the `long` nanosecond range (around 292 years) so difference calculations remain meaningful across counter wraparound. In real applications, deadlines are far shorter.
 
-### Chuyển thời gian còn lại sang mili giây an toàn
+### Safely converting remaining time to milliseconds
 
-Các API `Socket.connect()` và `Socket.setSoTimeout()` nhận `int` mili giây. Nếu thời gian còn lại dương nhưng nhỏ hơn một mili giây, không được làm tròn xuống `0`, vì `0` có nghĩa là vô hạn. Hãy làm tròn lên ít nhất một mili giây và giới hạn giá trị ở `Integer.MAX_VALUE`:
+`Socket.connect()` and `Socket.setSoTimeout()` take `int` milliseconds. If remaining time is positive but under one millisecond, do not round down to `0`, because `0` means infinite. Round up to at least one millisecond and clamp to `Integer.MAX_VALUE`:
 
 ```java
 import java.net.SocketTimeoutException;
@@ -227,11 +227,11 @@ static int remainingMillis(long deadlineNanos) throws SocketTimeoutException {
 }
 ```
 
-Làm tròn lên có thể khiến một thao tác vượt deadline một lượng nhỏ, tối đa gần một mili giây ở bước chuyển đổi này. Vì vậy, hãy kiểm tra deadline lại sau khi thao tác trả về nếu yêu cầu nghiệp vụ cần từ chối kết quả đến muộn.
+Rounding up can cause an operation to exceed the deadline slightly, up to almost one millisecond in this conversion step. Therefore, re-check the deadline after the operation returns if business logic needs to reject late results.
 
-### Áp dụng một deadline cho connect và nhiều lần read
+### Applying a single deadline across connect and multiple reads
 
-Ví dụ sau dùng cùng một ngân sách thời gian cho giai đoạn kết nối và toàn bộ các lần đọc đến EOF. `InetSocketAddress` được truyền vào đã được phân giải trước; DNS không nằm trong ngân sách mà `Socket.connect()` có thể áp dụng trong ví dụ này.
+The following example uses the same time budget for the connection phase and all reads up to EOF. The passed `InetSocketAddress` is already resolved; DNS is outside the budget that `Socket.connect()` can enforce in this example.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -292,27 +292,27 @@ public class DeadlineSocketExample {
 }
 ```
 
-Mỗi lần đọc đều đặt `SO_TIMEOUT` theo ngân sách còn lại, vì vậy một peer gửi dữ liệu nhỏ liên tục không thể kéo dài các lần đọc vượt quá deadline một cách vô hạn. Vòng lặp cũng kiểm tra lại thời gian sau khi EOF được nhận để tránh trả kết quả đã đến muộn.
+Every read sets `SO_TIMEOUT` to the remaining budget, so a peer trickling small amounts of data cannot prolong reads indefinitely past the deadline. The loop also re-checks elapsed time after EOF is reached to avoid returning a result that arrived late.
 
-Đây là ví dụ đọc đến EOF; giao thức thực tế có thể kết thúc response bằng độ dài đã khai báo, delimiter hoặc frame. Trong trường hợp đó, thay điều kiện EOF bằng điều kiện hoàn tất giao thức nhưng vẫn cập nhật timeout trước mỗi lần đọc. Nếu cần deadline bao gồm cả DNS, ghi request hoặc xử lý CPU, phải quản lý riêng các bước đó; `SO_TIMEOUT` không bao phủ chúng.
+This example reads until EOF; real protocols may terminate responses via declared length, delimiters, or frames. In such cases, replace the EOF check with the protocol completion condition while still updating the timeout before each read. If a deadline must encompass DNS, writing the request, or CPU processing, manage those steps separately; `SO_TIMEOUT` does not cover them.
 
-## 8. Write timeout và giới hạn của blocking `Socket`
+## 8. Write timeouts and blocking `Socket` limitations
 
-API `Socket` không có phương thức `setWriteTimeout()`. `setSoTimeout()` chỉ điều chỉnh thao tác đọc. Một lần `OutputStream.write()` trên socket blocking có thể chờ khi bộ đệm gửi đầy hoặc mạng không tiến triển; connect timeout và read timeout không giới hạn thời gian chờ ghi.
+The `Socket` API has no `setWriteTimeout()` method. `setSoTimeout()` only governs read operations. An `OutputStream.write()` call on a blocking socket can wait if the send buffer fills up or the network stalls; neither connect timeout nor read timeout bounds write wait time.
 
-Nếu nghiệp vụ yêu cầu deadline cho ghi dữ liệu, cân nhắc:
+If business logic requires a deadline for writing data, consider:
 
-- Dùng `SocketChannel` ở non-blocking mode kết hợp `Selector`, đăng ký `OP_WRITE` và tính thời gian còn lại trước mỗi lần `select()`.
-- Dùng `AsynchronousSocketChannel` với overload đọc/ghi có timeout và xử lý `InterruptedByTimeoutException` theo hợp đồng API.
-- Dùng HTTP Client hoặc thư viện giao thức cấp cao có request timeout/cancellation phù hợp với workload.
+- Using `SocketChannel` in non-blocking mode with `Selector`, registering `OP_WRITE` and computing remaining time before each `select()`.
+- Using `AsynchronousSocketChannel` with timeout-enabled read/write overloads and handling `InterruptedByTimeoutException` per the API contract.
+- Using HttpClient or a higher-level protocol library that provides request timeouts/cancellation suitable for the workload.
 
-Đóng socket từ một thread khác có thể làm thao tác I/O đang chặn kết thúc, nhưng đó là hành động hủy kết nối, không phải một write timeout có thể cấu hình độc lập. Chỉ dùng khi chính sách nghiệp vụ chấp nhận đóng kết nối và xử lý lại request nếu phù hợp.
+Closing a socket from another thread can terminate a blocked I/O operation, but that is a connection teardown action, not an independently configurable write timeout. Use it only when business policy accepts closing the connection and retrying or failing the request appropriately.
 
-## 9. Kết hợp timeout với retry và deadline
+## 9. Combining timeouts with retries and deadlines
 
-Retry phải dùng chung deadline nghiệp vụ. Không cấp lại toàn bộ timeout ban đầu cho từng lần thử, nếu không tổng thời gian có thể tăng theo số lần retry.
+Retries must share the overall business deadline. Do not grant the full initial timeout again on each attempt; otherwise total duration grows with the number of retries.
 
-Ví dụ về cách tính ngân sách còn lại trước mỗi lần thử:
+Example of calculating remaining budget before each attempt:
 
 ```java
 import java.net.SocketTimeoutException;
@@ -336,49 +336,49 @@ static void retryWithinDeadline() throws SocketTimeoutException {
                 Math.max(1L, remainingMillis)
         );
 
-        // Thực hiện một lần gọi I/O với attemptTimeoutMillis.
-        // Nếu cần sleep/backoff, chỉ ngủ khi vẫn còn ngân sách.
+        // Execute one I/O call with attemptTimeoutMillis.
+        // If sleeping/backing off, only sleep while budget remains.
     }
 }
 ```
 
-Ví dụ trên giới hạn mỗi lần thử bởi giá trị nhỏ hơn giữa hai giây và ngân sách còn lại, đồng thời làm tròn lên khi chuyển nano giây sang mili giây để tránh vô tình dùng `0` (vô hạn). Trong code thực tế, kiểm tra deadline sau mỗi lần thử và trước/sau backoff. Chỉ retry các lỗi có thể thử lại an toàn; không retry mù quáng các thao tác ghi hoặc giao dịch có thể đã được server thực hiện.
+This example caps each attempt at the smaller of two seconds and the remaining budget, while rounding up nanoseconds to milliseconds to avoid accidentally passing `0` (infinite). In real code, check the deadline after each attempt and before/after backoff. Retry only safely retryable errors; do not blindly retry writes or transactions that the server may already have executed.
 
-Timeout và retry cũng phải tính đến idempotency. Với thao tác tạo đơn hàng hoặc trừ tiền, client có thể timeout sau khi server đã hoàn thành nhưng trước khi response quay về. Gửi lại request mà không có idempotency key hoặc cơ chế đối soát có thể thực hiện nghiệp vụ hai lần.
+Timeouts and retries must also account for idempotency. For operations like creating orders or debiting funds, a client can time out after the server finished processing but before the response returned. Resending a request without an idempotency key or reconciliation mechanism can execute the business operation twice.
 
-## 10. Lựa chọn timeout theo loại công việc
+## 10. Choosing timeouts by task type
 
-| Công việc | Cấu hình phù hợp | Điểm cần kiểm tra |
+| Task | Suitable configuration | Points to verify |
 | --- | --- | --- |
-| TCP client kết nối server | `Socket.connect(endpoint, connectTimeout)` | Phân giải DNS có thể xảy ra trước khi connect timeout bắt đầu. |
-| TCP client đọc dữ liệu | `Socket.setSoTimeout(readTimeout)` | Timeout áp dụng cho từng lần đọc; đặt lại theo deadline nếu cần giới hạn tổng. |
-| TCP server chờ client | `ServerSocket.setSoTimeout(acceptTimeout)` | Timeout không đóng server socket. |
-| HTTP request mới | `HttpClient.connectTimeout` và `HttpRequest.timeout` | Connection đã tái sử dụng có thể không cần connect mới; streaming body cần quản lý riêng. |
-| Protocol hỗ trợ qua URLConnection | `setConnectTimeout` và `setReadTimeout` | Một số protocol handler có thể bỏ qua cấu hình timeout. |
-| Nhiều bước I/O hoặc retry | Deadline tuyệt đối với `System.nanoTime()` | Mỗi bước phải dùng ngân sách còn lại, không reset toàn bộ timeout. |
-| Ghi socket blocking | API không có write timeout riêng | Dùng non-blocking selector hoặc asynchronous I/O nếu cần deadline ghi. |
+| TCP client connecting to server | `Socket.connect(endpoint, connectTimeout)` | DNS resolution may happen before connect timeout starts. |
+| TCP client reading data | `Socket.setSoTimeout(readTimeout)` | Timeout applies per read; reset against deadline if a total limit is needed. |
+| TCP server waiting for clients | `ServerSocket.setSoTimeout(acceptTimeout)` | Timeout does not close the server socket. |
+| New HTTP request | `HttpClient.connectTimeout` and `HttpRequest.timeout` | Reused connections may skip new connect phase; streaming bodies need separate management. |
+| Protocols supported via URLConnection | `setConnectTimeout` and `setReadTimeout` | Some protocol handlers may ignore timeout settings. |
+| Multi-step I/O or retries | Absolute deadline with `System.nanoTime()` | Each step must use remaining budget rather than resetting full timeout. |
+| Blocking socket writes | API has no dedicated write timeout | Use non-blocking selector or asynchronous I/O if write deadlines are required. |
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Kết nối vẫn chờ lâu dù đã đặt read timeout | Read timeout không áp dụng cho bước connect. | Đặt connect timeout riêng. |
-| `Socket.connect()` vẫn mất thời gian trước khi kết nối | DNS có thể được phân giải trước lời gọi connect. | Quản lý bước phân giải tên riêng hoặc dùng địa chỉ đã phân giải. |
-| Response kéo dài vượt read timeout | Mỗi lần đọc nhận được dữ liệu trước khi hết hạn nên timeout được tính lại. | Dùng deadline tuyệt đối và đặt read timeout theo thời gian còn lại. |
-| Timeout bằng `0` khiến chương trình chờ mãi | Với Socket/URLConnection, `0` nghĩa là vô hạn. | Dùng giá trị dương và xác thực cấu hình đầu vào. |
-| `SocketTimeoutException` bị coi là socket đã đóng | Read timeout không tự đóng socket. | Quyết định tiếp tục đọc hay đóng socket theo trạng thái giao thức. |
-| Dùng `SO_TIMEOUT` để giới hạn ghi | `SO_TIMEOUT` chỉ áp dụng cho đọc. | Chọn non-blocking hoặc asynchronous I/O nếu cần write deadline. |
-| Retry làm tổng thời gian vượt SLA | Mỗi lần retry được cấp lại timeout đầy đủ. | Chia sẻ một deadline và tính lại ngân sách trước từng lần thử. |
-| Dùng `currentTimeMillis()` để đo deadline | Đồng hồ hệ thống có thể nhảy khi được điều chỉnh. | Dùng `System.nanoTime()` để đo khoảng thời gian. |
-| HTTP request timeout bị hiểu là timeout cho mọi lần đọc stream | Handler streaming có thể trả InputStream trước khi ứng dụng tiêu thụ hết body. | Đặt deadline riêng cho giai đoạn đọc stream và đóng body khi hết hạn. |
+| Connecting still hangs despite setting read timeout | Read timeout does not apply to the connect phase. | Set a connect timeout separately. |
+| `Socket.connect()` still takes long before connecting | DNS may be resolved prior to the connect call. | Manage name resolution separately or use a pre-resolved address. |
+| Response exceeds read timeout | Each read receives data before expiration so the timeout resets. | Use an absolute deadline and set read timeout to remaining time. |
+| Setting timeout to `0` causes program to wait forever | For Socket/URLConnection, `0` means infinite. | Use positive values and validate input configuration. |
+| `SocketTimeoutException` assumed to mean socket is closed | Read timeout does not automatically close the socket. | Decide whether to continue reading or close the socket based on protocol state. |
+| Using `SO_TIMEOUT` to bound writes | `SO_TIMEOUT` applies only to reads. | Choose non-blocking or asynchronous I/O if a write deadline is needed. |
+| Retries push total duration past SLA | Each retry receives a full fresh timeout. | Share a single deadline and recompute remaining budget before each attempt. |
+| Using `currentTimeMillis()` for deadlines | System clock can jump when adjusted. | Use `System.nanoTime()` to measure elapsed time. |
+| HTTP request timeout mistaken for timeout on every stream read | Streaming handlers can return InputStream before the app consumes the full body. | Set a separate deadline for stream reading and close the body upon expiration. |
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-- [Java SE 21 API — `Socket`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html): `connect`, `setSoTimeout` và hành vi timeout của socket.
-- [Java SE 21 API — `ServerSocket`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/ServerSocket.html): timeout của `accept()`.
-- [Java SE 21 API — `URLConnection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLConnection.html): connect timeout và read timeout.
-- [Java SE 21 API — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): cấu hình connect timeout.
-- [Java SE 21 API — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout bằng `Duration`.
-- [Java SE 21 API — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpTimeoutException.html): timeout khi chờ HTTP response.
-- [Java SE 21 API — `AsynchronousSocketChannel`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): thao tác đọc/ghi bất đồng bộ có timeout.
-- [Java SE 21 API — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): đồng hồ monotonic để đo khoảng thời gian.
+- [Java SE 21 API — `Socket`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html): `connect`, `setSoTimeout`, and socket timeout behavior.
+- [Java SE 21 API — `ServerSocket`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/ServerSocket.html): `accept()` timeout.
+- [Java SE 21 API — `URLConnection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLConnection.html): connect timeout and read timeout.
+- [Java SE 21 API — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): configuring connect timeout.
+- [Java SE 21 API — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout using `Duration`.
+- [Java SE 21 API — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpTimeoutException.html): timeout when waiting for an HTTP response.
+- [Java SE 21 API — `AsynchronousSocketChannel`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): asynchronous read/write operations with timeouts.
+- [Java SE 21 API — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic clock for measuring elapsed durations.

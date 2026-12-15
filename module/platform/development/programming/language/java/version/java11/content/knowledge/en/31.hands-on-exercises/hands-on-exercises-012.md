@@ -1,68 +1,68 @@
-# Bài tổng hợp trên JDK được hỗ trợ với kiến thức Java 11 còn áp dụng
+# Capstone Exercise on a Supported JDK Using Still-Applicable Java 11 Knowledge
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Expected Deliverables
 
-Xây dựng tiện ích dòng lệnh `OpsAudit` bằng **một tệp nguồn Java** để đọc nhật ký vận hành UTF-8, kiểm tra cấu trúc bản ghi, thống kê mức độ sự kiện, xuất báo cáo xác định và **tùy chọn** kiểm tra trạng thái một HTTPS endpoint bằng `HttpClient`. Bài thực hành hoạt động đầy đủ **ngoại tuyến** nếu không truyền URL, nên có thể kiểm thử lặp lại mà không phụ thuộc dịch vụ công cộng.
+Build a **single-file Java** command-line utility `OpsAudit` to read UTF-8 operational logs, validate record structure, summarize event severity counts, write a deterministic report, and **optionally** check an HTTPS endpoint status using `HttpClient`. The exercise runs completely **offline** when no URL is supplied, allowing repeatable testing without depending on public services.
 
-Điểm quan trọng của nhan đề: **Java 11 là mốc API/ngôn ngữ được thực hành; môi trường chạy nên là JDK đang được nhà cung cấp hỗ trợ và vá bảo mật.** Tính đến tháng 11/2026, có thể chọn **JDK 25 LTS**, hoặc **JDK 21 LTS** nếu tổ chức đang được nhà cung cấp cập nhật nhánh này. Hãy xác minh bản cập nhật cụ thể, chính sách hỗ trợ, giấy phép và `JAVA_HOME`/`PATH` của môi trường triển khai. Một bản phát hành có số phiên bản cao nhưng đã hết vòng đời cập nhật không phù hợp yêu cầu vận hành.
+Key point of the title: **Java 11 is the API/language baseline being practiced; the runtime environment should be a JDK actively supported and security-patched by a vendor.** As of November 2026, you can choose **JDK 25 LTS**, or **JDK 21 LTS** if your organization receives updates on that release line from its vendor. Verify the exact patch level, support policy, license, and `JAVA_HOME`/`PATH` in your deployment environment. A release with a high version number that has reached end-of-updates does not meet operational requirements.
 
-Nguồn kiểm tra: [Eclipse Temurin Support](https://adoptium.net/support/), [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html). Chu kỳ hỗ trợ tùy nhà cung cấp và có thể thay đổi.
+Verification sources: [Eclipse Temurin Support](https://adoptium.net/support/), [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html). Support lifecycles depend on the vendor and are subject to change.
 
-**Đầu ra:** `OpsAudit.java`, `events.log`, `report.txt`; dùng `javac --release 11` để xác thực mã chỉ gọi tính năng/API có trong Java 11, sau đó chạy trên JDK LTS đang cập nhật. Không yêu cầu dependency ngoài Java SE.
+**Deliverables:** `OpsAudit.java`, `events.log`, `report.txt`; use `javac --release 11` to verify the code calls only Java 11 features/APIs, then execute on an up-to-date LTS JDK. No dependencies outside Java SE are required.
 
-## 2. Đặc tả dữ liệu, tính đúng và lỗi
+## 2. Data Specification, Correctness, and Error Handling
 
-Mỗi dòng bản ghi của `events.log` có dạng:
+Each record line in `events.log` has the form:
 
 ```text
 <ISO-8601-UTC>|<LEVEL>|<SERVICE>|<MESSAGE>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-07T08:02:00Z|ERROR|api|Hết hạn chờ | retry
 ```
 
-Quy tắc: thời gian phải parse được bằng `Instant.parse`; level thuộc `INFO`, `WARN`, `ERROR` (không phân biệt hoa/thường với `Locale.ROOT`); service và message không rỗng. Dấu `|` nằm trong message được giữ bằng `split("\\|", 4)`. Đây là định dạng nhật ký tối giản phục vụ bài học, **không phải trình phân tích CSV/JSON tổng quát** có quoting/escaping/multiline.
+Rules: timestamps must parse via `Instant.parse`; levels must be `INFO`, `WARN`, or `ERROR` (case-insensitive with `Locale.ROOT`); service and message must be non-blank. Any `|` inside the message is preserved by `split("\\|", 4)`. This is a minimal log format for the exercise, **not a general-purpose CSV/JSON parser** with quoting, escaping, or multiline records.
 
-Bỏ dòng trống và dòng chú thích bắt đầu bằng `#` sau khi `strip()`. Khi gặp bản ghi sai, dừng, báo **số dòng gốc** ra `stderr`, trả mã thoát 1 và không tạo báo cáo. Tính số sự kiện mỗi level, nhóm theo service theo thứ tự tên, xác định mốc thời gian sớm nhất/muộn nhất. Nếu dữ liệu sau lọc trống, cũng báo lỗi.
+Skip blank lines and comment lines starting with `#` after `strip()`. On any malformed record, halt, print the **original physical line number** to `stderr`, exit with code 1, and do not create a report. Count events per level, group by service sorted by name, and determine the earliest/latest timestamps. If no usable records remain after filtering, report an error as well.
 
-Đường dẫn báo cáo phải **chưa tồn tại**; ghi bằng UTF-8 và `CREATE_NEW`. Nếu nhận `--health-url <URL>`, chỉ chấp nhận URI HTTPS tin cậy, có timeout và không tự theo redirect. In mã HTTP vào báo cáo, không coi bất kỳ mã nào là bằng chứng chắc chắn ứng dụng khỏe mạnh.
+The output report path must **not already exist**; write with UTF-8 and `CREATE_NEW`. If `--health-url <URL>` is supplied, accept only a trusted HTTPS URI, apply timeouts, and do not follow redirects automatically. Print the HTTP status code into the report, without treating any status code as definitive proof that the application is healthy.
 
 ```mermaid
 flowchart TD
     A["events.log UTF-8"] --> B["Files.readString + String.lines"]
-    B --> C{"Validate từng dòng"}
-    C -->|Sai| F["stderr + exit 1"]
-    C -->|Đúng| D["Stream, group, min/max"]
-    D --> E{"Có --health-url?"}
-    E -->|Có| G["HttpClient HTTPS + timeout"]
-    E -->|Không| H["Health: skipped"]
-    G --> I["Tạo báo cáo"]
+    B --> C{"Validate each line"}
+    C -->|Invalid| F["stderr + exit 1"]
+    C -->|Valid| D["Stream, group, min/max"]
+    D --> E{"Has --health-url?"}
+    E -->|Yes| G["HttpClient HTTPS + timeout"]
+    E -->|No| H["Health: skipped"]
+    G --> I["Build report"]
     H --> I
     I --> J["writeString UTF-8, CREATE_NEW"]
 ```
 
-## 3. Những kiến thức Java 11 vẫn có giá trị
+## 3. Java 11 Knowledge That Remains Valuable
 
-| Thành phần | Lý do sử dụng | Lưu ý |
+| Component | Reason for use | Notes |
 | --- | --- | --- |
-| `Path.of`, `Files.readString`, `Files.writeString` | Đường dẫn và I/O văn bản có charset | Chỉ định `StandardCharsets.UTF_8`; `readString` giữ nội dung trong RAM, phù hợp tệp nhỏ/vừa. |
-| `String.lines()` | Đọc dòng không phụ thuộc kiểu CRLF/LF/CR | Bỏ terminator của dòng; không giữ định dạng byte đầu vào. |
-| `String.strip()`, `String.isBlank()` | Loại khoảng trắng biên, phát hiện trường trống | Dựa vào `Character.isWhitespace`, không bao hàm mọi ký tự Unicode space (ví dụ NBSP). |
-| `String.repeat(int)` | Gạch phân tách báo cáo | Cần đầu vào số lần không âm. |
-| `Optional.isEmpty()` | Xử lý trường hợp không tìm thấy thời gian đầu tiên | Đừng gọi `get()` trên Optional rỗng. |
-| `java.net.http.HttpClient` | HTTPS client chuẩn, timeout và xử lý status | Đặt cả connect/request timeout; không dựa vào URL không tin cậy. |
-| `Stream`, `Collectors.groupingBy`, `TreeMap` | Thống kê và xuất kết quả ổn định | Stream xuất hiện từ Java 8, **vẫn hữu ích** nhưng không phải tính năng mới của Java 11. |
-| `Instant`, `List.copyOf` | Thời gian theo trục UTC và snapshot bất biến | Đều có trước Java 11; dùng lại cho ứng dụng Java mới là hoàn toàn phù hợp. |
-| `javac --release 11` | Kiểm soát source/API/bytecode của mốc Java 11 | Không thay thế cập nhật bảo mật ở JDK chạy ứng dụng. |
+| `Path.of`, `Files.readString`, `Files.writeString` | Paths and charset-explicit text I/O | Specify `StandardCharsets.UTF_8`; `readString` holds content in RAM, suited for small/medium files. |
+| `String.lines()` | Line splitting independent of CRLF/LF/CR | Strips line terminators; does not preserve original input byte layout. |
+| `String.strip()`, `String.isBlank()` | Trim boundary whitespace, detect blank fields | Uses `Character.isWhitespace`, which does not cover every Unicode space character (e.g., NBSP). |
+| `String.repeat(int)` | Report separator underline | Requires a non-negative repeat count. |
+| `Optional.isEmpty()` | Handle absence of a first timestamp | Never call `get()` on an empty Optional. |
+| `java.net.http.HttpClient` | Standard HTTPS client, timeouts, and status handling | Set both connect and request timeouts; never pass untrusted URLs. |
+| `Stream`, `Collectors.groupingBy`, `TreeMap` | Aggregation and deterministic output | Streams arrived in Java 8 and **remain valuable**, though not a new Java 11 feature. |
+| `Instant`, `List.copyOf` | UTC timeline instants and immutable snapshots | Both predate or align with Java 11; reusing them in modern Java apps is completely appropriate. |
+| `javac --release 11` | Enforces Java 11 source/API/bytecode baseline | Does not replace security patches on the runtime JDK. |
 
-Mã cốt lõi **không dùng** `record` (Java 16), text blocks (Java 15), switch expression (Java 14) hoặc `Stream.toList()` (Java 16), vì mục tiêu là biên dịch `--release 11`. Đối với dự án chỉ chạy trên JDK mới, có thể nâng mốc ngôn ngữ một cách chủ động nếu đó là yêu cầu sản phẩm.
+The core code **avoids** `record` (Java 16), text blocks (Java 15), switch expressions (Java 14), or `Stream.toList()` (Java 16) because the target is `--release 11`. For projects running exclusively on newer JDKs, you may intentionally raise the language level if product requirements allow.
 
-## 4. Mã nguồn hoàn chỉnh: `OpsAudit.java`
+## 4. Complete Source Code: `OpsAudit.java`
 
-Lưu nguyên văn dưới đây vào tệp `OpsAudit.java` bằng UTF-8.
+Save the code below verbatim to `OpsAudit.java` encoded as UTF-8.
 
 ```java
 import java.io.IOException;
@@ -91,7 +91,7 @@ public final class OpsAudit {
         INFO, WARN, ERROR
     }
 
-    // Lớp bất biến theo quy ước, tương thích Java 11.
+    // Conventional immutable class, Java 11 compatible.
     private static final class Entry {
         final Instant time;
         final Level level;
@@ -150,7 +150,7 @@ public final class OpsAudit {
     }
 
     private static List<Entry> loadEntries(Path input) throws IOException {
-        // Phù hợp tệp nhỏ/vừa; tránh dùng cho log hàng GB.
+        // Suited for small/medium files; avoid using on multi-GB logs.
         List<String> lines = Files.readString(input, StandardCharsets.UTF_8)
                 .lines()
                 .collect(Collectors.toList());
@@ -220,7 +220,7 @@ public final class OpsAudit {
                 .GET()
                 .build();
 
-        // Chỉ cần status; không tải body về bộ nhớ.
+        // Only need status; do not load body into memory.
         int status = client.send(
                 request, HttpResponse.BodyHandlers.discarding()).statusCode();
         return "HTTP " + status;
@@ -271,44 +271,44 @@ public final class OpsAudit {
 }
 ```
 
-### Đọc hiểu triển khai
+### Understanding the Implementation
 
-- `Files.readString(input, UTF_8)` giúp kết quả độc lập charset hệ điều hành; `String.lines()` xử lý CR, LF, CRLF và loại terminator. Vòng lặp vẫn giữ số dòng vật lý để báo lỗi chính xác khi có chú thích hoặc dòng trắng.
-- `split("\\|", 4)` chỉ chia tối đa ba dấu phân cách đầu tiên; message được phép chứa `|`. Các trường được `strip`, nhưng không tự động sửa dữ liệu nhập sai.
-- `Instant` biểu diễn một thời điểm cụ thể trên trục UTC. Đừng thay bằng `LocalDateTime` không có offset rồi tự suy diễn múi giờ khi log có hậu tố `Z`.
-- `List.copyOf` giữ snapshot bất biến qua giao diện `List`; `TreeMap` đưa thứ tự service về dạng ổn định. `Optional.isEmpty` làm rõ xử lý input rỗng trước khi dùng `get()`.
-- `HttpClient` dùng GET qua HTTPS, **không tự theo redirect**, có cả timeout kết nối và timeout của request. `BodyHandlers.discarding()` chỉ nhận status, tránh giữ response body lớn. Chỉ kiểm tra địa chỉ do người vận hành tin cậy cung cấp; **không nhận URL tùy ý từ nguồn không tin cậy** trong một dịch vụ máy chủ.
-- `Health: HTTP 404` hay `Health: HTTP 503` thể hiện phản hồi thực tế, không mặc định “healthy”. Nếu nghiệp vụ cần đánh giá 2xx/3xx/4xx/5xx, định nghĩa chính sách riêng trước khi biến nó thành mã lỗi.
-- `CREATE_NEW` ngăn ghi đè một file đã tồn tại; nó **không** đảm bảo atomic write toàn bộ nội dung khi gặp mất điện hoặc hết dung lượng. Tác vụ cần độ bền dữ liệu cao phải dùng file tạm, xác minh, rồi move/rename phù hợp hệ thống file.
-- Exit code **2** khi sai tham số, **1** khi file/parse/HTTP lỗi, và 0 khi hoàn thành. `InterruptedException` được xử lý bằng cách phục hồi interrupt flag trước khi thoát.
+- `Files.readString(input, UTF_8)` ensures results are independent of the OS charset; `String.lines()` handles CR, LF, and CRLF and strips terminators. The loop retains physical line numbers to report errors accurately even with comments or blank lines.
+- `split("\\|", 4)` splits on at most the first three delimiters; messages are allowed to contain `|`. Fields are stripped, without silently fixing malformed inputs.
+- `Instant` represents a specific point on the UTC timeline. Do not replace it with an offset-less `LocalDateTime` and guess timezones when logs carry a `Z` suffix.
+- `List.copyOf` returns an immutable `List` snapshot; `TreeMap` stabilizes service ordering. `Optional.isEmpty` makes empty-input handling explicit before calling `get()`.
+- `HttpClient` issues a GET over HTTPS, **never follows redirects automatically**, and sets both connect and request timeouts. `BodyHandlers.discarding()` reads only the status, avoiding buffering large response bodies. Check only operator-trusted addresses; **never accept arbitrary URLs from untrusted sources** in a server service.
+- `Health: HTTP 404` or `Health: HTTP 503` reflects the actual response rather than assuming "healthy". If business logic needs to evaluate 2xx/3xx/4xx/5xx, define an explicit policy before turning it into an error code.
+- `CREATE_NEW` prevents overwriting an existing file; it **does not** guarantee atomic writes of the entire payload on power loss or disk full. High-durability workflows must use a temporary file, verification, and an appropriate filesystem move/rename.
+- Exit code **2** on invalid arguments, **1** on file/parse/HTTP errors, and 0 on completion. `InterruptedException` is handled by restoring the interrupt flag before exiting.
 
-## 5. Biên dịch, chạy và đóng gói bằng JDK được hỗ trợ
+## 5. Compiling, Running, and Packaging on a Supported JDK
 
-Trước tiên kiểm tra JDK thực sự đang chạy:
+First check which JDK is actually running:
 
 ```bash
 java -version
 javac -version
 ```
 
-Cập nhật nhánh JDK 25 LTS (hoặc 21 LTS do vendor duy trì) lên bản vá thích hợp. Với mã của bài, thực hiện:
+Update your JDK 25 LTS (or vendor-maintained 21 LTS) installation to an appropriate patch release. With the exercise code, run:
 
 ```bash
 javac --release 11 OpsAudit.java
 java OpsAudit events.log report.txt
 ```
 
-`javac --release 11` xác nhận mã không vô tình phụ thuộc API/ngôn ngữ sau Java 11. Chạy trên bản JDK **vẫn nhận bản vá** là một việc khác: kiểm soát bản phân phối và runtime ở máy chạy ứng dụng.
+`javac --release 11` verifies the code does not accidentally rely on post-Java 11 APIs or language features. Running on a JDK that **still receives patches** is a separate responsibility: control the distribution and runtime on the host executing the application.
 
-Java 11 cũng hỗ trợ chạy trực tiếp source file; dùng một đường dẫn báo cáo khác:
+Java 11 also supports launching a single source file directly; specify a different report path:
 
 ```bash
 java OpsAudit.java events.log report-direct.txt
 ```
 
-Source-file mode trên JDK mới biên dịch theo môi trường hiện tại; vì vậy vẫn chạy `javac --release 11` riêng nếu cần hợp đồng tương thích Java 11.
+Source-file mode on a newer JDK compiles against the current environment; therefore, still run `javac --release 11` separately when you need a Java 11 compatibility contract.
 
-Đóng gói JAR chạy được (tùy chọn):
+Packaging a runnable JAR (optional):
 
 ```bash
 mkdir out
@@ -317,11 +317,11 @@ jar --create --file ops-audit.jar --main-class OpsAudit -C out .
 java -jar ops-audit.jar events.log report-jar.txt
 ```
 
-Mỗi lệnh phải dùng đường dẫn báo cáo **chưa tồn tại** vì `CREATE_NEW` không ghi đè.
+Each command must target a **nonexistent** report path because `CREATE_NEW` refuses to overwrite.
 
-## 6. Dữ liệu mẫu và output chính xác
+## 6. Sample Data and Exact Output
 
-Tạo `events.log` bằng UTF-8 với nội dung:
+Create `events.log` in UTF-8 with the following contents:
 
 ```text
 # Sự kiện ứng dụng
@@ -331,7 +331,7 @@ Tạo `events.log` bằng UTF-8 với nội dung:
 2026-11-07T08:03:00Z|INFO|worker|Hoàn tất
 ```
 
-Với `report.txt` chưa có, chạy:
+With `report.txt` not yet present, run:
 
 ```bash
 java OpsAudit events.log report.txt
@@ -344,7 +344,7 @@ Saved: report.txt
 Records: 4
 ```
 
-**Nội dung chính xác của `report.txt`** (mỗi dòng kết thúc LF, bao gồm dòng cuối):
+**Exact contents of `report.txt`** (every line ends with LF, including the final line):
 
 ```text
 LOG AUDIT
@@ -362,55 +362,55 @@ worker: 2
 Health: skipped
 ```
 
-Thứ tự level dựa vào `enum`; các service được sắp xếp bằng `TreeMap`. Mốc `From/To` lấy giá trị sớm/muộn thực tế, không phụ thuộc thứ tự dòng trong file.
+Level ordering follows the `enum`; services are sorted by `TreeMap`. `From`/`To` reflect the actual earliest and latest timestamps regardless of line order in the file.
 
-**Tùy chọn HTTP** (chỉ dùng endpoint HTTPS được phép kiểm tra):
+**HTTP option** (use only an HTTPS endpoint you are authorized to check):
 
 ```bash
 java OpsAudit events.log report-health.txt --health-url https://example.com/
 ```
 
-Phần `Health: HTTP <status>` thay đổi theo thời điểm và phản hồi của máy chủ. Không khẳng định status cố định hay buộc người học phải có Internet để hoàn tất bài.
+The `Health: HTTP <status>` line varies with time and server responses. Do not assert a fixed status or require learners to have Internet access to complete the exercise.
 
-## 7. Các ca kiểm thử bắt buộc
+## 7. Mandatory Test Cases
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected behavior |
 | --- | --- |
-| Log mẫu, không URL | 4 sự kiện, INFO/WARN/ERROR bằng 2/1/1, service api và worker mỗi bên 2; đúng toàn bộ báo cáo. |
-| Hoán đổi thứ tự dòng sự kiện | Mốc From/To không đổi; thống kê không đổi. |
-| Dòng trống, chú thích và CRLF | Dòng không chứa dữ liệu bị bỏ, số dòng báo lỗi vẫn là dòng vật lý. |
-| Thông điệp chứa tiếng Việt hoặc emoji | Đọc được UTF-8, không phá mã hóa hoặc gộp bản ghi sai. |
-| Message có ký tự `|` | Vẫn chỉ có bốn trường nhờ giới hạn `split` bằng 4. |
-| Timestamp sai, level lạ hoặc trường trống | Exit 1, `stderr` có số dòng cụ thể, chưa tạo report. |
-| Tệp chỉ có chú thích | Exit 1 với thông báo không có bản ghi hợp lệ. |
-| Input chứa byte không phải UTF-8 hợp lệ | Báo lỗi I/O thay vì coi dữ liệu hỏng là thành công. |
-| Chạy lại cùng đường dẫn report | Không ghi đè file cũ; lệnh thất bại. |
-| `--health-url` dùng HTTP thường/URI lỗi | Bị từ chối; không gọi HTTP không mã hóa. |
-| HTTPS timeout hoặc không kết nối | Báo lỗi, exit 1, không tạo báo cáo thành công. |
-| HTTPS trả HTTP 404 hoặc 503 | Báo đúng mã HTTP nếu giao tiếp thành công; không tự suy luận dịch vụ khỏe. |
+| Sample log, no URL | 4 records, INFO/WARN/ERROR = 2/1/1, services `api` and `worker` with 2 each; exact full report. |
+| Reordered event lines | `From`/`To` unchanged; statistics unchanged. |
+| Blank lines, comments, and CRLF | Non-data lines skipped; error line numbers still reflect physical lines. |
+| Messages with Vietnamese or emoji | Decoded as UTF-8 without garbling encoding or merging records incorrectly. |
+| Message containing `|` | Still parsed into four fields thanks to `split` limit of 4. |
+| Bad timestamp, unknown level, or blank field | Exit 1, `stderr` shows exact line number, no report created. |
+| File with comments only | Exit 1 with message indicating no usable records. |
+| Input containing invalid UTF-8 bytes | Reports I/O error instead of treating corrupted data as success. |
+| Re-running with same report path | Does not overwrite old file; command fails. |
+| `--health-url` using plain HTTP or malformed URI | Rejected; never performs unencrypted HTTP call. |
+| HTTPS timeout or connection failure | Reports error, exits 1, creates no success report. |
+| HTTPS returns HTTP 404 or 503 | Reports exact HTTP code when communication succeeds; does not assume service health. |
 
-Để kiểm tra ổn định trong CI, nên dùng fixture log riêng, so sánh nội dung báo cáo và mã thoát chương trình. Khi chuyển sang dự án nhiều file, có thể tách parser/aggregator để thêm test tự động với **JUnit 5**. Bài này không cần dependency bổ sung.
+For reliable CI testing, use dedicated log fixtures and compare both report contents and exit codes. When moving to a multi-file project, extract the parser/aggregator to add automated tests with **JUnit 5**. This exercise requires no external dependencies.
 
-Tự thực hành:
+Self-practice:
 
-1. Chạy `javac --release 11 OpsAudit.java` và xác nhận không lỗi.
-2. Chạy dữ liệu mẫu, so sánh stdout và toàn bộ byte UTF-8 của `report.txt` với kết quả ở trên.
-3. Chạy lại cùng output, xác nhận báo lỗi và file đã ghi không thay đổi.
-4. Sửa level thành `UNKNOWN` ở một dòng, chạy với output mới và xác nhận lỗi chỉ rõ dòng đó.
-5. Thêm dòng trắng/chú thích hoặc đổi CRLF, kiểm chứng parser vẫn đếm đúng.
-6. Nếu kiểm tra HTTP, chỉ dùng endpoint mình quản lý; thử 2xx, non-2xx và timeout. Không dùng public URL làm chuẩn output tự động.
+1. Run `javac --release 11 OpsAudit.java` and confirm zero errors.
+2. Run against the sample data, comparing stdout and all UTF-8 bytes of `report.txt` with the output above.
+3. Re-run with the same output path, confirming an error is reported and the existing file remains untouched.
+4. Change a line's level to `UNKNOWN`, run with a new output path, and confirm the error identifies that exact line.
+5. Add blank lines/comments or switch to CRLF, verifying the parser still counts accurately.
+6. If testing HTTP, use only an endpoint you control; test 2xx, non-2xx, and timeouts. Never rely on a public URL as an automated test oracle.
 
-## 8. Lỗi tư duy và hướng mở rộng có giá trị
+## 8. Common Conceptual Pitfalls and Valuable Extensions
 
-- **Dùng JDK mới nhưng mặc định API cũng tương thích Java 11.** Chỉ `javac --release 11` mới kiểm tra rõ mốc source/API/bytecode trong cách biên dịch này.
-- **Xem “LTS” là bảo đảm đã cập nhật.** Kiểm tra bản vá đang cài, ngày hết hỗ trợ của vendor và giấy phép; một bản LTS không tự cập nhật.
-- **Dùng charset mặc định.** Mã hóa khác nhau giữa môi trường dễ làm hỏng tiếng Việt; ghi rõ UTF-8 cho mọi điểm I/O có liên quan.
-- **Cho rằng `String.lines()` giữ nguyên CRLF/LF.** API bỏ terminator; mã báo cáo chủ động ghi LF. Không dùng để sao chép byte gốc.
-- **Cho rằng `String.strip()` xóa mọi loại Unicode whitespace.** Tiêu chí của nó là `Character.isWhitespace`; NBSP có thể vẫn còn.
-- **Dùng `HashMap` rồi kỳ vọng thứ tự báo cáo ổn định.** Với output cần so sánh hoặc tiêu thụ bởi công cụ khác, sắp xếp keys trước khi ghi.
-- **Cho rằng HTTP 200 đủ kết luận hệ thống tốt và 404 luôn là lỗi chương trình.** Diễn giải HTTP theo yêu cầu endpoint; phân biệt lỗi truyền tải với phản hồi ứng dụng.
-- **Chấp nhận URL bất kỳ khi chạy máy chủ.** URL không tin cậy có thể dẫn đến truy cập nội mạng (SSRF); bài CLI này chỉ nhận URL do người vận hành chủ động cung cấp.
-- **Dùng `Files.readString` cho log nhiều GB.** Đây là giải pháp có chủ đích cho file nhỏ/vừa. Với file rất lớn, dùng `Files.lines(input, UTF_8)` hoặc buffered I/O có `try-with-resources`, giữ quy tắc báo lỗi và đảm bảo đóng stream.
-- **Tin `CREATE_NEW` đã giải quyết mọi vấn đề an toàn dữ liệu.** Chống overwrite khác với ghi bền vững/atomic; dữ liệu quan trọng cần chiến lược file tạm, fsync/move và xử lý failure.
+- **Using a newer JDK and assuming APIs are Java 11 compatible.** Only `javac --release 11` explicitly verifies the Java 11 source/API/bytecode boundary in this build setup.
+- **Treating "LTS" as proof of being up to date.** Check installed patch levels, vendor end-of-support dates, and licensing; an LTS release does not patch itself.
+- **Relying on the default charset.** Different encodings across environments easily corrupt Vietnamese text; specify UTF-8 explicitly at all relevant I/O points.
+- **Assuming `String.lines()` preserves CRLF/LF.** The API strips terminators; report generation explicitly writes LF. Never use it to copy raw input bytes verbatim.
+- **Assuming `String.strip()` removes every Unicode whitespace character.** Its criterion is `Character.isWhitespace`; NBSP may remain.
+- **Using `HashMap` and expecting deterministic report ordering.** When output is compared or consumed by other tools, sort keys before writing.
+- **Assuming HTTP 200 proves the system is healthy and 404 is always a program bug.** Interpret HTTP status per the endpoint's contract; separate transport errors from application responses.
+- **Accepting arbitrary URLs in a server context.** Untrusted URLs can lead to internal network access (SSRF); this CLI accepts URLs only when explicitly supplied by an operator.
+- **Using `Files.readString` on multi-GB logs.** This is an intentional choice for small/medium files. For very large files, use `Files.lines(input, UTF_8)` or buffered I/O with `try-with-resources`, preserving error reporting and guaranteed stream closure.
+- **Believing `CREATE_NEW` solves all data-safety concerns.** Preventing overwrites differs from durable/atomic writes; critical data requires temporary files, fsync/move, and failure handling.
 
-**Hoàn thành bài khi:** chạy trên JDK vẫn được cập nhật, biên dịch bằng `--release 11`, vượt qua ca mẫu và ca lỗi, giữ UTF-8, thống kê đúng, không ghi đè report, và tùy chọn HTTPS có timeout cùng cách diễn giải trạng thái rõ ràng. Các kiến thức Java 11 ở đây tiếp tục có giá trị trong ứng dụng Java hiện đại.
+**Exercise complete when:** running on an actively patched JDK, compiling cleanly with `--release 11`, passing both positive and negative test cases, preserving UTF-8, aggregating accurately, refusing to overwrite reports, and handling optional HTTPS checks with timeouts and clear status interpretation. The Java 11 skills practiced here remain directly valuable in modern Java applications.

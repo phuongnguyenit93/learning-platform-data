@@ -1,10 +1,10 @@
-# UncheckedIOException và lỗi xảy ra khi duyệt tệp, thư mục trong Java
+# `UncheckedIOException` and Errors Occurring While Traversing Files and Directories in Java
 
-## 1. Vấn đề thực tế: stream được tạo thành công nhưng duyệt lại thất bại
+## 1. Real-World Problem: Stream Creation Succeeds, Yet Traversal Fails
 
-Java 8 bổ sung cách đọc tệp và duyệt thư mục bằng `Stream`, ví dụ `Files.lines(path)`, `Files.list(directory)`, `Files.walk(root)` và `Files.find(root, depth, predicate)`. Các API này **lười đọc** (*lazy*): việc gọi phương thức tạo stream không có nghĩa tất cả dòng tệp hay tất cả phần tử của cây thư mục đã được đọc xong. I/O có thể xảy ra **khi terminal operation chạy**, tức là **sau khi phương thức đã trả stream**.
+Java 8 added ways to read files and traverse directories using `Stream`, such as `Files.lines(path)`, `Files.list(directory)`, `Files.walk(root)`, and `Files.find(root, depth, predicate)`. These APIs are **lazy**: calling the stream-creation method does not mean all file lines or all directory-tree entries have been read. I/O can occur **when the terminal operation runs**, meaning **after the method has already returned the stream**.
 
-Ví dụ:
+Example:
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -13,21 +13,21 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đây là **snippet trong method**, cần import `java.nio.file.Files`, `java.nio.file.Path` và `java.util.stream.Stream`; biến `root` được ứng dụng cung cấp. `Files.walk(root)` có thể đọc thông tin root rồi trả một stream hợp lệ; khi `count()` bắt đầu duyệt sâu, filesystem có thể trả lỗi I/O — chẳng hạn thư mục bị xóa, quyền truy cập thay đổi hoặc thiết bị không còn khả dụng.
+This is a **method snippet**, requiring imports `java.nio.file.Files`, `java.nio.file.Path`, and `java.util.stream.Stream`; `root` is supplied by the application. `Files.walk(root)` may inspect `root` and return a valid stream; when `count()` begins descending deeply, the filesystem can encounter an I/O failure—for instance, a directory is deleted, permissions change, or the device becomes unavailable.
 
-**Câu hỏi:** `IOException` là *checked exception*, nhưng `Stream.filter`, `count` và `forEach` không khai báo `throws IOException`. Làm sao biểu diễn lỗi I/O phát sinh giữa lúc stream đang chạy?
+**Question:** `IOException` is a *checked exception*, yet `Stream.filter`, `count`, and `forEach` do not declare `throws IOException`. How are I/O errors occurring while a stream is running represented?
 
-**Câu trả lời:** Java dùng `java.io.UncheckedIOException`, một **unchecked exception** bọc bên trong một `IOException`. Nó được giới thiệu trong Java 8 và vẫn được sử dụng ở Java hiện đại.
+**Answer:** Java uses `java.io.UncheckedIOException`, an **unchecked exception** wrapping an `IOException`. It was introduced in Java 8 and remains in use in modern Java.
 
-- Lỗi I/O **khi mở tệp/thư mục**: nhiều factory như `Files.lines`, `Files.list`, `Files.walk` khai báo **`throws IOException`**.
-- Lỗi I/O **sau khi stream đã được tạo**, trong lúc đọc/duyệt: API có thể ném **`UncheckedIOException`** từ thao tác stream đang kích hoạt việc đọc.
-- Lỗi nghiệp vụ hoặc bug trong lambda: có thể là `IllegalArgumentException`, `NullPointerException` hoặc một runtime exception **khác**; không được giả định mọi lỗi trong stream là I/O.
+- I/O errors **when opening a file/directory**: many factories like `Files.lines`, `Files.list`, and `Files.walk` declare **`throws IOException`**.
+- I/O errors **after the stream has been created**, during reading/traversal: the API can throw **`UncheckedIOException`** from the stream operation that triggered reading.
+- Business errors or bugs in lambdas: may be `IllegalArgumentException`, `NullPointerException`, or another runtime exception; do not assume every error inside a stream is I/O.
 
-Bài này tập trung vào sự khác nhau đó, cách phân loại lỗi, đóng tài nguyên, xử lý kết quả đã duyệt một phần và các chiến lược an toàn khi đọc/duyệt tệp.
+This lesson focuses on that distinction, error classification, resource closing, handling partially traversed results, and safe strategies for reading/traversing files.
 
-## 2. `UncheckedIOException` là lớp gì?
+## 2. What Class Is `UncheckedIOException`?
 
-Khai báo rút gọn trong Java:
+Abbreviated declaration in Java:
 
 ```java
 public class UncheckedIOException extends RuntimeException {
@@ -38,13 +38,13 @@ public class UncheckedIOException extends RuntimeException {
 }
 ```
 
-Đây là **sơ đồ chữ ký API**, không phải source code tạo lại lớp. Những điểm quan trọng:
+This is an **API signature overview**, not source code recreating the class. Key points:
 
-1. `UncheckedIOException` là **`RuntimeException`**, nên method không cần bắt/khai báo checked exception này.
-2. Nó **chỉ nhận một `IOException` làm cause** khi tạo bằng các constructor chuẩn. `getCause()` được override để trả kiểu `IOException`, không chỉ `Throwable` chung chung.
-3. Constructor yêu cầu **cause khác `null`**; truyền null dẫn tới `NullPointerException`.
-4. Có thể chỉ cung cấp cause hoặc kèm thêm message có ngữ cảnh như tên thao tác I/O.
-5. Đây là cơ chế **chuyển hình thức truyền lỗi** qua một API không hỗ trợ checked exceptions; nó **không sửa lỗi tệp**, không tự retry và không thể biến phép duyệt dở thành kết quả đúng.
+1. `UncheckedIOException` is a **`RuntimeException`**, so methods do not have to catch or declare this checked-wrapper exception.
+2. It **only accepts an `IOException` as cause** through its standard constructors. `getCause()` is overridden to return `IOException`, not just a generic `Throwable`.
+3. Constructors require a **non-null cause**; passing `null` triggers `NullPointerException`.
+4. You can pass just the cause or include a contextual message such as the I/O operation name.
+5. It is a mechanism to **adapt error propagation** across an API that does not support checked exceptions; it **does not fix the file error**, does not auto-retry, and cannot turn a half-finished traversal into a valid result.
 
 ```java
 IOException diskError = new IOException("disk failure");
@@ -55,57 +55,57 @@ boolean sameCause = wrapper.getCause() == diskError; // true
 boolean unchecked = wrapper instanceof RuntimeException; // true
 ```
 
-Đây là snippet trong method, cần `import java.io.IOException;` và `import java.io.UncheckedIOException;`. Bọc lỗi giữ lại cause và stack trace liên quan để lớp nhận biết lỗi có thể xử lý, thay vì nuốt exception hoặc chỉ ghi message.
+This is a method snippet requiring `import java.io.IOException;` and `import java.io.UncheckedIOException;`. Wrapping preserves the cause and stack trace so error-handling layers can act on it instead of swallowing the exception or logging only a string message.
 
-### 2.1. `IOException` và `UncheckedIOException` không thay thế nhau ở mọi tầng
+### 2.1. `IOException` and `UncheckedIOException` Do Not Replace Each Other at Every Layer
 
-| Tình huống | Kiểu lỗi thường gặp | Cách hiểu |
+| Scenario | Typical exception type | How to interpret |
 | --- | --- | --- |
-| `Files.lines(missingPath)` không mở được tệp | `IOException`, có thể là `NoSuchFileException` | Lỗi khi **tạo/mở** tài nguyên |
-| `Files.walk(start)` lỗi khi truy cập start | `IOException` | Factory chưa trả stream hợp lệ |
-| `Files.walk(start)` đã trả stream, sau đó duyệt sâu lỗi | `UncheckedIOException` | Lỗi I/O **trong lazy traversal** |
-| `Files.list(dir)` đã trả stream, sau đó đọc danh sách lỗi | `UncheckedIOException` | Lỗi đọc entry sau lúc mở |
-| `Files.lines(path, charset)` đọc bị lỗi hoặc giải mã không hợp lệ sau lúc mở | `UncheckedIOException` | Lỗi khi tiêu thụ stream |
-| `BufferedReader.lines()` bị `readLine()` ném `IOException` | `UncheckedIOException` | Reader chuyển checked lỗi thành unchecked |
-| Lambda `Integer.parseInt("bad")` | `NumberFormatException` | Lỗi dữ liệu, **không phải I/O** |
-| Caller đưa `null` vào API yêu cầu non-null | Có thể `NullPointerException` | Lỗi tham số, không nên gắn nhãn I/O |
-| `Files.walkFileTree` và visitor nhận `IOException` | Checked `IOException` hoặc visitor xử lý riêng | API duyệt theo callback, không phải stream lazy |
+| `Files.lines(missingPath)` cannot open the file | `IOException`, possibly `NoSuchFileException` | Failure while **creating/opening** the resource |
+| `Files.walk(start)` fails accessing `start` | `IOException` | Factory could not return a valid stream |
+| `Files.walk(start)` returned a stream, then deep traversal fails | `UncheckedIOException` | I/O error **during lazy traversal** |
+| `Files.list(dir)` returned a stream, then entry reading fails | `UncheckedIOException` | Error reading entries after open |
+| `Files.lines(path, charset)` fails reading or decoding invalid bytes after open | `UncheckedIOException` | Error during stream consumption |
+| `BufferedReader.lines()` encounters `IOException` in `readLine()` | `UncheckedIOException` | Reader wraps checked error into unchecked |
+| Lambda `Integer.parseInt("bad")` | `NumberFormatException` | Data error, **not I/O** |
+| Caller passes `null` to a non-null API | Possibly `NullPointerException` | Argument bug, should not be labeled I/O |
+| `Files.walkFileTree` and visitor receive `IOException` | Checked `IOException` or custom visitor handling | Callback-based traversal API, not a lazy stream |
 
-**Không catch mọi `RuntimeException` rồi tự động biến thành “lỗi đọc tệp”.** Điều đó che bug và có thể gây hành vi fallback sai.
+**Do not catch every `RuntimeException` and automatically reclassify it as a "file read error".** Doing so masks bugs and can trigger incorrect fallback behavior.
 
-## 3. Vì sao lỗi có thể xuất hiện muộn? Hiểu lazy stream
+## 3. Why Can Errors Surface Late? Understanding Lazy Streams
 
-Một Stream có **hai thời điểm**:
+A `Stream` has **two distinct phases**:
 
-1. **Thiết lập nguồn/pipeline:** tạo stream từ tệp hoặc thư mục, thêm `filter`, `map`, `peek`. Với nhiều API, phần tử chưa được lấy hết và lambda chưa chạy.
-2. **Terminal operation:** `forEach`, `collect`, `count`, `reduce`, `findFirst`... bắt đầu yêu cầu phần tử từ nguồn. I/O có thể phát sinh khi thực thi terminal operation.
+1. **Source/pipeline setup:** create the stream from a file or directory, attach `filter`, `map`, `peek`. For many APIs, elements have not been pulled yet and lambdas have not run.
+2. **Terminal operation:** `forEach`, `collect`, `count`, `reduce`, `findFirst`... begins demanding elements from the source. I/O can fail while executing the terminal operation.
 
 ```java
 Stream<String> stream = Files.lines(path, StandardCharsets.UTF_8);
 Stream<String> filtered = stream.filter(s -> !s.isEmpty());
-// Chưa có cam kết toàn bộ nội dung tệp đã được đọc.
+// No guarantee the entire file content has been read yet.
 
 long nonEmpty = filtered.count();
-// Chính lúc tiêu thụ này có thể gặp UncheckedIOException.
+// UncheckedIOException can arise during this consumption step.
 ```
 
-Đây là **snippet minh họa**, chưa có đóng stream: code production phải đặt `Files.lines` trong `try-with-resources` ở cùng phạm vi sử dụng. Cần import `Files`, `StandardCharsets`, `Stream` và biến `path`.
+This is an **illustrative snippet** without stream closing: production code must place `Files.lines` inside `try-with-resources` in the same scope of use. Requires importing `Files`, `StandardCharsets`, `Stream`, and having `path`.
 
-### 3.1. Vị trí catch quyết định có bắt được lỗi hay không
+### 3.1. Catch Placement Determines Whether Errors Are Caught
 
-**Chưa đủ:** chỉ bắt `IOException` quanh lời gọi mở tệp rồi trả stream ra ngoài, để consumer tự duyệt mà không có chiến lược xử lý lỗi.
+**Insufficient:** catching only `IOException` around the file-open call and returning the stream outside, leaving the consumer to traverse with no error-handling strategy.
 
 ```java
 Stream<String> open(Path path) throws IOException {
     return Files.lines(path, StandardCharsets.UTF_8);
 }
-// Consumer ở nơi khác có thể nhận UncheckedIOException
-// trong forEach/collect/count và còn phải nhớ close stream.
+// Consumer elsewhere may hit UncheckedIOException
+// inside forEach/collect/count and also must remember to close the stream.
 ```
 
-Đây là method snippet. Trong thực tế, trả một stream đang giữ resource ra bên ngoài đẩy trách nhiệm **đóng tệp** và **bắt lỗi trong lúc duyệt** cho consumer, rất dễ bị quên.
+This is a method snippet. In practice, returning a resource-holding stream pushes **closing the file** and **catching traversal errors** onto the consumer, which is easily forgotten.
 
-**Mẫu gọn hơn** khi service sở hữu toàn bộ lần đọc:
+**Cleaner pattern** when a service owns the entire read:
 
 ```java
 List<String> loadLines(Path path) throws IOException {
@@ -114,78 +114,78 @@ List<String> loadLines(Path path) throws IOException {
         try {
             return lines.collect(Collectors.toList());
         } catch (UncheckedIOException failure) {
-            throw failure.getCause(); // chuyển về checked IOException
+            throw failure.getCause(); // convert back to checked IOException
         }
     }
 }
 ```
 
-Đây là method snippet cần import `List`, `Path`, `Stream`, `Collectors`, `Files`, `StandardCharsets`, `UncheckedIOException`, `IOException`. Nó **cố ý** công bố một hợp đồng checked `throws IOException` cho tất cả lỗi I/O trong lúc đọc. Nếu phát sinh lỗi khác như một bug trong collector, lỗi đó vẫn được lan truyền như chính nó.
+This is a method snippet requiring imports `List`, `Path`, `Stream`, `Collectors`, `Files`, `StandardCharsets`, `UncheckedIOException`, `IOException`. It **intentionally** exposes a checked `throws IOException` contract for all read-time I/O failures. If another failure occurs such as a bug in a collector, that error propagates as itself.
 
-Lưu ý: thao tác đóng stream trong `try-with-resources` cũng có thể phát sinh lỗi; với `Files.lines` trên JDK hiện đại, lỗi close ở stream có thể được bọc thành `UncheckedIOException`. Nếu một API cần **tuyệt đối chuẩn hóa mọi lỗi I/O thành checked IOException**, phải thiết kế phạm vi catch bao trùm cả bước close và quyết định cách giữ suppressed exceptions, thay vì chỉ catch bên trong terminal operation như snippet trên. Với nhiều service, giữ nguyên runtime wrapper ở boundary đơn giản hơn và xử lý tại một lớp duy nhất.
+Note: closing the stream in `try-with-resources` can also raise errors; with `Files.lines` on modern JDKs, stream close errors may be wrapped as `UncheckedIOException`. If an API must **strictly normalize all I/O errors to checked `IOException`**, design the catch scope to surround the closing step as well and decide how to preserve suppressed exceptions, rather than catching only around the terminal operation as above. For many services, keeping the runtime wrapper up to a single boundary layer is simpler.
 
-### 3.2. Intermediate operations không nhất thiết chạy ngay
+### 3.2. Intermediate Operations Do Not Necessarily Run Immediately
 
-`Stream.filter`/`map` tạo pipeline. `peek` thường dùng để quan sát/debug, nhưng không nên dựa vào nó để ghi nhận **tất cả phần tử**: short-circuit operators như `findFirst`/`anyMatch` hoặc tối ưu hóa stream có thể khiến một số phần tử không được chạy qua action bạn nghĩ.
+`Stream.filter`/`map` build a pipeline. `peek` is often used for observation/debugging, yet should not be relied upon to record **every element**: short-circuiting operators like `findFirst`/`anyMatch` or stream optimizations can prevent some elements from passing through the action you expect.
 
 ```java
 try (Stream<String> lines =
         Files.lines(path, StandardCharsets.UTF_8)) {
     Optional<String> first = lines.findFirst();
-    // Chỉ cần một phần dữ liệu; không có nghĩa toàn bộ tệp hợp lệ.
+    // Needs only partial data; does not mean the whole file is valid.
 }
 ```
 
-Đây là snippet, cần `Optional`. Việc lấy thành công phần tử đầu tiên **không chứng minh không có I/O error ở những dòng tiếp theo**. Nếu nghiệp vụ yêu cầu kiểm tra toàn bộ file, hãy thực sự tiêu thụ toàn bộ nội dung và xử lý lỗi theo contract.
+This snippet requires `Optional`. Successfully retrieving the first element **does not prove there are no I/O errors on subsequent lines**. If business logic requires checking the entire file, actually consume the entire content and handle errors per contract.
 
-## 4. `BufferedReader.lines()`: mô hình điển hình của lỗi phát sinh khi duyệt
+## 4. `BufferedReader.lines()`: Classic Model of Errors Arising During Traversal
 
-`BufferedReader.lines()` là API có từ Java 8, trả `Stream<String>` được nạp từ các lời gọi `readLine()`. Nếu có `IOException` khi đọc, stream báo **`UncheckedIOException`** ở method tiêu thụ.
+`BufferedReader.lines()` is a Java 8 API returning a `Stream<String>` fed by `readLine()` calls. If an `IOException` occurs while reading, the stream reports **`UncheckedIOException`** from the consuming method.
 
 ```java
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     reader.lines().forEach(System.out::println);
 } catch (IOException openOrCloseError) {
-    // Có thể lỗi ở bước mở/đóng BufferedReader.
+    // Error may be in opening/closing BufferedReader.
 } catch (UncheckedIOException readError) {
     IOException rootCause = readError.getCause();
-    // Lỗi trong lúc terminal operation tiêu thụ dòng.
+    // Error while terminal operation consumed lines.
 }
 ```
 
-Đây là snippet trong method, cần `BufferedReader`, `IOException`, `UncheckedIOException`, `Files`, `StandardCharsets`. Có hai đường lỗi khác nhau: constructor `Files.newBufferedReader` và việc đọc lười qua `lines()`. Dùng cả hai nhánh catch để không bỏ sót.
+This is a method snippet requiring `BufferedReader`, `IOException`, `UncheckedIOException`, `Files`, `StandardCharsets`. There are two distinct failure paths: `Files.newBufferedReader` construction/closing and lazy reading through `lines()`. Use both catch branches so neither is missed.
 
-### 4.1. `BufferedReader.lines()` không tự sở hữu trách nhiệm đóng reader
+### 4.1. `BufferedReader.lines()` Does Not Own Closing the Reader
 
-`BufferedReader.lines()` trả stream tham chiếu tới reader đang mở; **đóng Stream không thay thế một cách đáng tin cho việc đóng BufferedReader**, vì API này không cam kết chuyển quyền sở hữu resource sang stream. Hãy đặt **`BufferedReader` trong `try-with-resources`** như ví dụ, hoặc chủ động gắn `onClose` nếu đang xây abstraction cần quản lý close.
+`BufferedReader.lines()` returns a stream referencing an open reader; **closing the Stream does not reliably replace closing the `BufferedReader`**, because this API does not promise transferring resource ownership to the stream. Place **`BufferedReader` in `try-with-resources`** as shown, or explicitly attach `onClose` if building an abstraction that manages closing.
 
-Ngược lại, `Files.lines(path)` trả stream **sở hữu tham chiếu tới tệp đang mở**, và Javadoc yêu cầu **đóng chính stream** để giải phóng tệp. Phân biệt trách nhiệm của nguồn dữ liệu giúp tránh leak file descriptor.
+Conversely, `Files.lines(path)` returns a stream **owning a reference to the open file**, and the Javadoc requires **closing the stream itself** to release the file. Distinguishing data-source ownership prevents file-descriptor leaks.
 
-### 4.2. Không tương tác reader trực tiếp trong lúc stream đang tiêu thụ
+### 4.2. Do Not Interact Directly with the Reader While the Stream Is Consuming
 
-Javadoc `BufferedReader.lines` yêu cầu không thao tác reader trong lúc terminal operation của stream đang diễn ra; nếu không, kết quả không được xác định.
+The `BufferedReader.lines` Javadoc requires not operating on the reader while the stream's terminal operation is executing; otherwise results are undefined.
 
 ```java
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     Stream<String> lines = reader.lines();
-    // Không gọi reader.readLine() từ luồng khác
-    // trong lúc lines.forEach(...) đang xử lý.
+    // Do not call reader.readLine() from another thread
+    // while lines.forEach(...) is processing.
 }
 ```
 
-Đây là snippet. Không dùng một `BufferedReader` làm nguồn đọc **đồng thời** cho nhiều stream hoặc một luồng khác mà không có quy tắc đồng bộ đặc biệt. API stream không biến bộ đọc tệp tuần tự thành một nguồn có thể đọc song song vô điều kiện.
+This is a snippet. Do not use a single `BufferedReader` as a **concurrent** read source for multiple streams or another thread without dedicated synchronization rules. The Stream API does not turn a sequential file reader into an unconditionally parallel-readable source.
 
-## 5. `Files.lines()`: lỗi mở tệp và lỗi đọc dữ liệu có thể khác loại
+## 5. `Files.lines()`: Open Errors and Data-Read Errors Can Differ in Type
 
-`Files.lines(Path, Charset)` và `Files.lines(Path)` có từ Java 8. Đặc điểm:
+`Files.lines(Path, Charset)` and `Files.lines(Path)` have existed since Java 8. Key traits:
 
-- Lời gọi `Files.lines(...)` **có thể ném checked IOException ngay khi mở file**.
-- Các dòng được đọc lười khi terminal operation cần chúng; lỗi đọc hoặc dữ liệu **không giải mã được** sau khi stream đã trả được bọc trong `UncheckedIOException`.
-- `Files.lines(path)` mặc định dùng **UTF-8**, nhưng truyền `StandardCharsets.UTF_8` tường minh có thể giúp thể hiện rõ hợp đồng của service.
-- Stream trả về phải được đóng bằng `try-with-resources`; chỉ thu thập hết dòng vào `List` **không tự cam kết đóng tệp**.
-- Không sửa file trong lúc terminal operation đang tiêu thụ; tài liệu API cảnh báo kết quả lúc đó có thể không xác định.
+- Calling `Files.lines(...)` **can throw checked `IOException` immediately upon opening the file**.
+- Lines are read lazily as the terminal operation needs them; read errors or **undecodable** data after the stream is returned are wrapped in `UncheckedIOException`.
+- `Files.lines(path)` defaults to **UTF-8**, though passing `StandardCharsets.UTF_8` explicitly clarifies the service contract.
+- The returned stream must be closed with `try-with-resources`; merely collecting all lines into a `List` **does not promise closing the file**.
+- Do not modify the file while a terminal operation is consuming it; the API docs warn results are then undefined.
 
 ```java
 Path path = Paths.get("data", "events.txt");
@@ -195,56 +195,56 @@ try (Stream<String> lines =
     long errors = lines.filter(line -> line.startsWith("ERROR")).count();
     System.out.println(errors);
 } catch (UncheckedIOException duringRead) {
-    // Lỗi xảy ra khi stream đọc/đóng tệp sau bước mở.
+    // Error occurred while stream read/closed the file after opening.
 } catch (IOException duringOpen) {
-    // Không mở được tệp.
+    // Could not open the file.
 }
 ```
 
-Đây là snippet, cần import `Paths`, `Path`, `Files`, `StandardCharsets`, `Stream`, `UncheckedIOException`, `IOException`. Nếu dùng pattern catch ở tầng service, cả hai trường hợp đều nên được ánh xạ sang error code có ý nghĩa, không gửi raw filesystem path/stack trace ra người dùng ngoài.
+This snippet requires imports `Paths`, `Path`, `Files`, `StandardCharsets`, `Stream`, `UncheckedIOException`, `IOException`. When using this catch pattern in a service layer, map both cases to meaningful error codes without exposing raw filesystem paths or stack traces externally.
 
-### 5.1. Lỗi encoding là lỗi I/O, không phải chỉ một dòng sai nghiệp vụ
+### 5.1. Encoding Errors Are I/O Errors, Not Just One Invalid Business Line
 
-Ví dụ file thực tế chứa bytes không phải UTF-8 hợp lệ trong khi client yêu cầu UTF-8. `Files.lines` có thể báo lỗi giải mã trong quá trình đọc bằng `UncheckedIOException`. Đừng bắt lỗi đó rồi bỏ qua một dòng mà vẫn tuyên bố “file đã đọc hoàn chỉnh”.
+Suppose a file contains bytes that are not valid UTF-8 while the client expects UTF-8. `Files.lines` can report the decoding failure during reading via `UncheckedIOException`. Never catch that error, skip a line, and still claim "the whole file was read cleanly".
 
-Nếu định dạng tệp là Windows-1252/UTF-16, hãy xác định charset theo contract bằng `StandardCharsets` hoặc `Charset.forName` thích hợp; không đổi charset ngẫu nhiên chỉ để exception biến mất. Một input cần chuyển đổi encoding có thể phải được xử lý như một bước import riêng.
+If the file format is Windows-1252 or UTF-16, specify the charset per contract using `StandardCharsets` or an appropriate `Charset.forName`; do not switch charsets randomly just to make an exception go away. Input requiring encoding conversion may need its own ingestion step.
 
-### 5.2. `readAllLines` khác `lines` ở thời điểm lỗi và bộ nhớ
+### 5.2. `readAllLines` Differs from `lines` in Error Timing and Memory
 
-`Files.readAllLines(path, charset)` đọc **toàn bộ nội dung** thành `List<String>` rồi trả; nó khai báo `throws IOException`, đóng file trong method. Nó đơn giản khi file nhỏ nhưng dùng nhiều bộ nhớ khi file lớn.
+`Files.readAllLines(path, charset)` reads **the entire content** into a `List<String>` and returns; it declares `throws IOException` and closes the file inside the method. It is simple for small files yet uses significant memory for large ones.
 
-`Files.lines(path, charset)` tiết kiệm bộ nhớ hơn trong nhiều kịch bản streaming, nhưng người dùng phải **đóng stream**, chấp nhận lỗi có thể xảy ra khi duyệt và cẩn thận nếu không tiêu thụ hết nội dung. Không có một API "tốt hơn tuyệt đối"; lựa chọn theo kích thước và yêu cầu xử lý.
+`Files.lines(path, charset)` saves memory in many streaming scenarios, yet callers must **close the stream**, accept errors occurring during traversal, and take care if not consuming all content. Neither API is "universally better"; choose by size and processing needs.
 
-## 6. `Files.list()`: liệt kê thư mục theo stream lười
+## 6. `Files.list()`: Listing a Directory via Lazy Stream
 
-`Files.list(dir)` trả stream của **các entry trực tiếp** dưới `dir`, **không đi sâu đệ quy**. Mở thư mục có thể ném checked `IOException`; sau khi đã trả stream, I/O lúc đọc entry có thể bị bọc thành `UncheckedIOException`.
+`Files.list(dir)` returns a stream of **direct entries** under `dir`, **without recursing**. Opening the directory can throw checked `IOException`; after returning the stream, I/O errors when reading entries can be wrapped as `UncheckedIOException`.
 
 ```java
 try (Stream<Path> entries = Files.list(directory)) {
     entries.forEach(path -> {
-        // Xử lý từng path trực tiếp trong directory.
+        // Process each direct path in directory.
     });
 }
 ```
 
-Đây là snippet trong method với `directory` là `Path` hợp lệ và được khai báo `throws IOException` hoặc xử lý catch; cần `Stream` và `Files`.
+This is a snippet inside a method with a valid `Path directory` declaring `throws IOException` or catching it; requires `Stream` and `Files`.
 
-**Bẫy:** Hệ thống file có thể thay đổi trong khi listing đang diễn ra. Stream của `Files.list` là **weakly consistent**: không đóng băng nội dung thư mục, có thể phản ánh hoặc không phản ánh thay đổi xảy ra sau lúc tạo. Vì vậy, danh sách trả về không phải snapshot giao dịch của hệ thống file.
+**Pitfall:** the filesystem can change while listing is in progress. The stream from `Files.list` is **weakly consistent**: it does not freeze directory contents and may or may not reflect changes made after creation. Thus, the returned list is not a transactional filesystem snapshot.
 
-### 6.1. `Files.list` khác `Files.walk`
+### 6.1. `Files.list` vs. `Files.walk`
 
-| API | Phạm vi | Ghi chú |
+| API | Scope | Notes |
 | --- | --- | --- |
-| `Files.list(dir)` | Một cấp thư mục, liệt kê entry con | Không đệ quy, trả stream giữ thư mục mở |
-| `Files.walk(root)` | Duyệt sâu cây từ root | Có thể giới hạn `maxDepth`, stream chứa cả root |
-| `Files.find(root,maxDepth,predicate)` | Duyệt cây và lọc với attributes | Predicate nhận cả `Path` và `BasicFileAttributes` |
-| `Files.walkFileTree(root,visitor)` | Duyệt bằng callback/visitor | Xử lý `visitFileFailed`, `postVisitDirectory` theo policy |
+| `Files.list(dir)` | Single directory level, lists child entries | Non-recursive, returns stream holding directory open |
+| `Files.walk(root)` | Deep tree walk from `root` | Supports `maxDepth`, stream includes `root` |
+| `Files.find(root,maxDepth,predicate)` | Walks tree and filters with attributes | Predicate receives both `Path` and `BasicFileAttributes` |
+| `Files.walkFileTree(root,visitor)` | Callback/visitor-based traversal | Handles `visitFileFailed`, `postVisitDirectory` per policy |
 
-`Files.list` không tự liệt kê metadata chi tiết của từng entry. Một lời gọi thêm như `Files.size(entry)` trong `map` lại có thể ném checked `IOException`; đó là lỗi **của thao tác trong lambda**, cần xử lý riêng ngoài lỗi liệt kê thư mục.
+`Files.list` does not automatically fetch detailed metadata for each entry. An extra call like `Files.size(entry)` inside `map` can itself throw checked `IOException`; that is an error **from the operation inside the lambda**, requiring handling separate from directory listing errors.
 
-## 7. `Files.walk()`: duyệt sâu và lỗi giữa chừng
+## 7. `Files.walk()`: Deep Traversal and Mid-Stream Failures
 
-`Files.walk(start)` trả `Stream<Path>` được tạo theo kiểu đi sâu từng thư mục, lazy. Nó thường bắt đầu bằng chính `start`; nếu `start` là thư mục, các entry con rồi hậu duệ xuất hiện trong quá trình tiêu thụ.
+`Files.walk(start)` returns a `Stream<Path>` populated lazily by walking directories. It normally starts with `start` itself; if `start` is a directory, child entries and descendants appear during consumption.
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -254,21 +254,21 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đây là snippet cần import `Files`, `Path`, `Stream`, `List`, `Collectors` và biến `root`. Lệnh mở có thể ném checked `IOException`; lỗi I/O phát sinh trong lúc mở thư mục con **sau khi stream trả về** được bọc thành `UncheckedIOException`.
+This snippet requires importing `Files`, `Path`, `Stream`, `List`, `Collectors` and having `root`. Opening can throw checked `IOException`; I/O errors arising while opening subdirectories **after the stream is returned** are wrapped in `UncheckedIOException`.
 
-### 7.1. `walk` không “bỏ qua mọi thư mục lỗi” để tiếp tục
+### 7.1. `walk` Does Not "Skip Every Failing Directory" and Continue
 
-Nếu việc duyệt lazy gặp một `IOException` không xử lý được, stream có thể kết thúc bằng `UncheckedIOException`. **Không có bảo đảm** `Stream` này sẽ tự chuyển sang thư mục anh em và tiếp tục như thể không có vấn đề.
+If lazy traversal hits an unhandled `IOException`, the stream can terminate with `UncheckedIOException`. **There is no guarantee** this `Stream` will move on to sibling directories and keep going as if nothing happened.
 
-Nếu nghiệp vụ **bắt buộc bỏ qua những thư mục lỗi có chọn lọc**, xem `Files.walkFileTree` với `FileVisitor.visitFileFailed` hoặc một traversal riêng có policy. Đừng catch lỗi ngoài `forEach` rồi cố tiếp tục tiêu thụ lại **cùng stream đã lỗi**; sau một terminal operation có exception, không được tái sử dụng stream như mới.
+If business logic **must selectively skip failing directories**, use `Files.walkFileTree` with `FileVisitor.visitFileFailed` or a dedicated traversal with a policy. Never catch an error outside `forEach` and try to continue consuming **the same failed stream**; after a terminal operation throws, the stream cannot be reused as new.
 
-### 7.2. `maxDepth` giúp giới hạn phạm vi và chi phí
+### 7.2. `maxDepth` Bounds Scope and Cost
 
-`Files.walk(root,maxDepth)` giới hạn số cấp:
+`Files.walk(root,maxDepth)` limits levels:
 
-- `maxDepth=0`: chỉ truy cập root.
-- `maxDepth=1`: root và các entry con trực tiếp.
-- `maxDepth=Integer.MAX_VALUE`: ý định duyệt toàn cây (cũng là overload `walk(root)`).
+- `maxDepth=0`: visits only `root`.
+- `maxDepth=1`: `root` and direct child entries.
+- `maxDepth=Integer.MAX_VALUE`: intends full tree traversal (also the `walk(root)` overload).
 
 ```java
 try (Stream<Path> paths = Files.walk(root, 1)) {
@@ -276,17 +276,17 @@ try (Stream<Path> paths = Files.walk(root, 1)) {
 }
 ```
 
-Đây là snippet, cần xử lý checked `IOException` cho factory. Với directory lớn hoặc input không đáng tin, giới hạn depth, danh sách file được phép xử lý, số phần tử và deadline có thể cần thiết; **maxDepth không phải giới hạn số lượng phần tử**.
+This snippet requires handling checked `IOException` from the factory. For large directories or untrusted inputs, limits on depth, permitted files, element counts, and deadlines may be required; **`maxDepth` does not limit element count**.
 
-### 7.3. Symbolic links, vòng lặp và quyền truy cập
+### 7.3. Symbolic Links, Cycles, and Permissions
 
-`Files.walk` **không tự theo symbolic links** theo mặc định. Nếu truyền `FileVisitOption.FOLLOW_LINKS`, file tree có thể chứa chu trình; JDK phát hiện chu trình và có thể báo `FileSystemLoopException`, là một loại `FileSystemException`/`IOException`, được bọc theo đường lazy stream.
+`Files.walk` **does not follow symbolic links** by default. If `FileVisitOption.FOLLOW_LINKS` is passed, the file tree can contain cycles; the JDK detects cycles and can report `FileSystemLoopException`, a subtype of `FileSystemException`/`IOException`, wrapped via the lazy stream path.
 
-Không bật FOLLOW_LINKS nếu hệ thống không yêu cầu, nhất là khi duyệt thư mục do người dùng kiểm soát. Khi cần theo symlink, đặt giới hạn depth, xác minh chính sách an toàn đường dẫn và xử lý lỗi loop theo contract.
+Do not enable `FOLLOW_LINKS` unless the system requires it, especially when walking user-controlled directories. When links must be followed, enforce depth limits, path-safety policies, and loop error handling per contract.
 
-## 8. `Files.find()`: duyệt kết hợp lọc theo attributes
+## 8. `Files.find()`: Traversal Combined with Attribute Filtering
 
-`Files.find(start,maxDepth,matcher)` và overload có options trả `Stream<Path>` được duyệt lười tương tự `Files.walk`. Khác biệt hữu ích là matcher nhận **`Path` và `BasicFileAttributes`**, nên có thể tránh việc truy vấn lại attributes trong một `filter` riêng khi cần phân loại file.
+`Files.find(start,maxDepth,matcher)` and its options overload return a lazily traversed `Stream<Path>` similar to `Files.walk`. A useful difference is that the matcher receives **`Path` and `BasicFileAttributes`**, avoiding re-querying attributes in a separate `filter` when classifying files.
 
 ```java
 try (Stream<Path> found = Files.find(
@@ -297,25 +297,25 @@ try (Stream<Path> found = Files.find(
 }
 ```
 
-Đây là snippet cần import `Files`, `Path`, `Stream` và biến `root`; method bao ngoài khai báo hoặc xử lý `IOException`. Thao tác duyệt vẫn có thể thất bại về I/O sau khi tạo stream và bị bọc `UncheckedIOException`.
+This snippet requires importing `Files`, `Path`, `Stream` and having `root`; the enclosing method declares or handles `IOException`. Traversal can still fail with I/O errors after stream creation and wrap them in `UncheckedIOException`.
 
-Đừng cho rằng predicate này được chạy trên một snapshot bất biến của filesystem. Trong lúc xử lý, file có thể bị đổi/xóa; thông tin attributes có thể cũ trước khi bạn mở file. Nếu ứng dụng yêu cầu trạng thái nhất quán, cần một thiết kế giao dịch/đối chiếu riêng; `Files.find` không giữ khóa filesystem cho mọi tệp.
+Do not assume this predicate runs against an immutable filesystem snapshot. During processing, files may be modified or deleted; attribute values can go stale before you open a file. If the application needs consistent state, use a separate transaction/reconciliation design; `Files.find` does not hold filesystem locks on all files.
 
-## 9. Lỗi do `Stream` duyệt nguồn khác lỗi do lambda xử lý từng tệp
+## 9. Errors from the Stream Source vs. Errors from Per-File Lambdas
 
-Hai loại exception thường bị nhầm:
+Two frequently confused exception sources:
 
-**A. Nguồn stream không lấy được phần tử tiếp theo:**
+**A. Stream source fails to fetch the next element:**
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
     paths.forEach(this::recordPath);
 }
-// Nếu walker không thể duyệt thư mục con, nguồn có thể
-// ném UncheckedIOException từ terminal operation.
+// If the walker cannot traverse a subdirectory, the source may
+// throw UncheckedIOException from the terminal operation.
 ```
 
-**B. Lambda nhận Path rồi làm I/O khác và gặp checked exception:**
+**B. A lambda receives a `Path`, performs further I/O, and hits a checked exception:**
 
 ```java
 try (Stream<Path> paths = Files.list(root)) {
@@ -331,21 +331,21 @@ try (Stream<Path> paths = Files.list(root)) {
 }
 ```
 
-Cả hai là snippet trong class/method phù hợp, cần `Files`, `Path`, `Stream`, `IOException`, `UncheckedIOException`; snippet A giả định có method `recordPath`. Trong B, `Stream.map` nhận một `Function<Path,Long>` không khai báo checked `IOException`, nên cần bắt lỗi và **bọc lại có ngữ cảnh**. Đó là code **tự ném** `UncheckedIOException`, không phải bản thân `Files.list` bắt buộc tự bọc lỗi của `Files.size`.
+Both are snippets inside appropriate classes/methods, requiring `Files`, `Path`, `Stream`, `IOException`, `UncheckedIOException`; snippet A assumes a `recordPath` method. In B, `Stream.map` accepts a `Function<Path,Long>` that does not declare checked `IOException`, so you must catch and **rewrap with context**. That is your own code **explicitly throwing** `UncheckedIOException`, not `Files.list` automatically wrapping `Files.size`'s error.
 
-### 9.1. Java lambda không tự chấp nhận checked `IOException`
+### 9.1. Java Lambdas Do Not Automatically Accept Checked `IOException`
 
-Đoạn sau **không biên dịch** khi `Files.size` khai báo checked exception:
+The following **does not compile** when `Files.size` declares a checked exception:
 
 ```java
-// Không compile:
+// Does not compile:
 // Stream<Path> paths = ...;
 // paths.map(path -> Files.size(path)).forEach(System.out::println);
 ```
 
-Java không tự đổi tất cả checked exceptions trong lambda thành unchecked. Cần `try/catch` trong lambda, một helper có chiến lược lỗi rõ ràng, hoặc API xử lý tuần tự trong method `throws IOException`. Đừng vội tạo generic “sneaky throws” để trốn checked exception vì làm hợp đồng I/O khó nhìn thấy hơn.
+Java does not automatically convert all checked exceptions inside lambdas to unchecked. You need a `try/catch` inside the lambda, a helper with a clear error policy, or sequential processing in a `throws IOException` method. Avoid creating generic "sneaky throws" to bypass checked exceptions, as that obscures I/O contracts.
 
-### 9.2. Helper để bọc đúng lỗi I/O
+### 9.2. Helper to Wrap I/O Errors Properly
 
 ```java
 static long fileSizeUnchecked(Path file) {
@@ -359,74 +359,74 @@ static long fileSizeUnchecked(Path file) {
 }
 ```
 
-Đây là **method snippet** cần import `Path`, `Files`, `IOException`, `UncheckedIOException`. Việc thêm tên file vào exception kỹ thuật hữu ích cho log nội bộ; nhưng trong hệ thống có dữ liệu nhạy cảm, cần **redact** hoặc thay bằng ID an toàn khi xuất thông báo ra client.
+This is a **method snippet** requiring imports `Path`, `Files`, `IOException`, `UncheckedIOException`. Adding the filename to a technical exception helps internal logs; however, in systems handling sensitive data, **redact** or substitute safe IDs when surfacing messages to clients.
 
-### 9.3. Không bọc mọi `RuntimeException` thành `UncheckedIOException`
+### 9.3. Do Not Wrap Every `RuntimeException` into `UncheckedIOException`
 
-`UncheckedIOException` nhận `IOException` làm cause. Một lỗi `NullPointerException` do code là loại vấn đề khác. Không tạo `new IOException(originalRuntime)` rồi bọc lại chỉ để tất cả lỗi trông như I/O: làm mất taxonomy và khiến chương trình xử lý sai. Tách lỗi dữ liệu, lỗi cấu hình, lỗi I/O và bug lập trình.
+`UncheckedIOException` takes an `IOException` as cause. A `NullPointerException` caused by a code bug is a different class of problem. Do not construct `new IOException(originalRuntime)` and wrap it just to make all failures look like I/O: that destroys taxonomy and causes wrong handling. Keep data errors, configuration errors, I/O errors, and programming bugs separate.
 
-## 10. Lỗi trong lúc duyệt có thể để lại xử lý một phần
+## 10. Mid-Traversal Failures Can Leave Partial Processing
 
-Lazy traversal thường xử lý từng phần tử trước khi lấy phần tử kế tiếp. Nếu sau hai dòng đầu I/O mới lỗi tại dòng thứ ba, hai callback trước có thể **đã chạy**.
+Lazy traversal typically processes each element before fetching the next. If after two successful lines I/O fails on the third line, the first two callbacks may **already have executed**.
 
 ```text
-Dòng 1 -> forEach: ghi DB / tăng counter
-Dòng 2 -> forEach: ghi DB / tăng counter
-Dòng 3 -> đọc lỗi IOException
-      -> UncheckedIOException được ném ra
-      -> terminal operation dừng bất thường
+Line 1 -> forEach: write DB / increment counter
+Line 2 -> forEach: write DB / increment counter
+Line 3 -> read hits IOException
+       -> UncheckedIOException is thrown
+       -> terminal operation aborts abnormally
 ```
 
-**Không nên coi đây là kết quả thành công hoàn chỉnh**, cũng không nên giả định Java tự rollback những callback của hai dòng đầu.
+**Do not treat this as a complete success**, and do not assume Java automatically rolls back the callbacks from the first two lines.
 
-### 10.1. `collect` và `forEach` có mức rủi ro khác nhau
+### 10.1. `collect` and `forEach` Carry Different Risk Levels
 
-- `collect(toList())` thông thường **không trả List hoàn chỉnh cho caller** nếu terminal operation ném exception. Nhưng những xử lý phụ nằm trong `map`/`peek`/collector tùy biến trước lỗi vẫn có thể đã chạy.
-- `forEach` cập nhật database, gửi email hoặc `list.add` bên ngoài có thể tạo **side effects** trước khi gặp lỗi.
-- Với `parallel()`, một số task có thể tiếp tục hoặc hoàn thành sau khi một nhánh đã lỗi; số phần tử có side effects có thể không đoán được bằng thứ tự tuyến tính.
-- `findFirst` có thể trả thành công trước khi chạm vùng tệp hỏng; điều đó **không** chứng minh phần còn lại của tệp hợp lệ.
+- `collect(toList())` normally **does not return a complete `List` to the caller** if the terminal operation throws. Yet side effects inside `map`/`peek`/custom collectors prior to the error may still have run.
+- `forEach` updating a database, sending emails, or mutating an external `list.add` can leave **side effects** before failing.
+- With `parallel()`, other tasks may continue or finish after one branch fails; the count of elements with side effects cannot be predicted in linear order.
+- `findFirst` can succeed before reaching a corrupted region of the file; that **does not** prove the rest of the file is valid.
 
-Vì vậy khi import tệp cần **all-or-nothing**, đừng chỉ dùng `Files.lines(...).forEach(this::persist)`. Cân nhắc đọc/validate từng bản ghi vào staging, transaction database, rồi commit khi toàn bộ bước cần kiểm chứng đã thành công. Với file lớn, có thể dùng batch transaction và cơ chế đánh dấu trạng thái nhập một phần theo hợp đồng nghiệp vụ.
+Thus, when a file import must be **all-or-nothing**, do not merely write `Files.lines(...).forEach(this::persist)`. Consider reading/validating records into staging or a database transaction, committing only once all required checks pass. For huge files, use batch transactions and explicit partial-import status markers per business contract.
 
-### 10.2. Kiểm soát side effect và retry
+### 10.2. Controlling Side Effects and Retries
 
-Nếu một lần import đã xử lý 2.000 dòng rồi gặp lỗi, retry nguyên file có thể tạo dữ liệu trùng. Hệ thống cần một trong các chính sách:
+If an import processed 2,000 lines and then failed, retrying the whole file can create duplicate data. Systems need one of these policies:
 
-1. **Idempotent import:** mỗi bản ghi có khóa nghiệp vụ/unique constraint, retry an toàn.
-2. **Staging + commit:** chưa công bố dữ liệu tới khi đã đọc và validate xong toàn bộ lô.
-3. **Checkpoint/resume:** lưu trạng thái đọc đã xác nhận theo thiết kế có thể tiếp tục.
-4. **Best effort:** bỏ qua lỗi theo chính sách được công bố và **báo rõ dữ liệu thiếu**, không gọi là thành công đầy đủ.
+1. **Idempotent import:** each record has a business key / unique constraint, making retries safe.
+2. **Staging + commit:** do not publish data until the entire batch is read and validated.
+3. **Checkpoint/resume:** store confirmed read offsets in a design supporting resumption.
+4. **Best effort:** skip errors per a published policy and **explicitly report missing data**, never calling it a full success.
 
-`UncheckedIOException` chỉ báo **có lỗi I/O**. Chính sách rollback/retry thuộc về nghiệp vụ và kho dữ liệu, không phải Stream API.
+`UncheckedIOException` only signals **an I/O failure occurred**. Rollback and retry policies belong to business logic and data storage, not the Stream API.
 
-## 11. Tài nguyên phải được đóng ngay cả khi duyệt lỗi
+## 11. Resources Must Be Closed Even When Traversal Fails
 
-`Files.lines`, `Files.list`, `Files.walk` và `Files.find` trả stream có liên kết với tệp hoặc directory handles đang mở. Cần dùng `try-with-resources`:
+`Files.lines`, `Files.list`, `Files.walk`, and `Files.find` return streams linked to open file or directory handles. Use `try-with-resources`:
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
     paths.filter(Files::isRegularFile)
          .forEach(System.out::println);
 } catch (UncheckedIOException duringTraversal) {
-    // Phân loại nguyên nhân / báo lỗi công việc.
+    // Classify cause / fail the job.
 } catch (IOException duringOpen) {
-    // Không mở được root.
+    // Could not open root.
 }
 ```
 
-`try-with-resources` thực hiện `close()` khi rời block, kể cả terminal operation ném exception. Nó **không** biến kết quả duyệt dở thành thành công và cũng không tự trả về những file đã được duyệt.
+`try-with-resources` calls `close()` upon leaving the block, even when the terminal operation throws. It **does not** turn a half-finished traversal into a success, nor does it return partially traversed files automatically.
 
-### 11.1. Đóng stream khác tiêu thụ hết stream
+### 11.1. Closing a Stream Differs from Exhausting a Stream
 
-`Stream.count()` hoặc `forEach` đi hết pipeline **không thay thế `close()`** của nguồn I/O. Một vài stream thuần từ `List` không cần đóng tài nguyên ngoài, nhưng các stream do `Files` trả trong bài này có resource cần giải phóng. Đóng sớm giúp tránh giữ file descriptors, directory handles và gây lỗi xóa/move file trên một số OS.
+`Stream.count()` or `forEach` running through the pipeline **does not replace `close()`** on an I/O source. Pure in-memory streams from a `List` have no external resources to close, whereas the `Files` streams discussed here hold releasable resources. Closing promptly avoids holding file descriptors, directory handles, and causing delete/move errors on some OSes.
 
-### 11.2. Trường hợp đóng cũng thất bại
+### 11.2. When Closing Also Fails
 
-Trong `try-with-resources`, nếu code bên trong ném exception và thao tác `close()` cũng ném exception, Java thường **giữ exception chính** và đính kèm lỗi đóng vào danh sách `getSuppressed()`. Do đó, khi điều tra, xem cả exception chain/suppressed exceptions (trong log bảo vệ) nếu kết quả chưa rõ.
+In `try-with-resources`, if code inside throws an exception and `close()` also throws, Java normally **preserves the primary exception** and attaches the close failure to `getSuppressed()`. Therefore, when investigating, inspect both the cause chain and suppressed exceptions (in secure logs) if the outcome is unclear.
 
-Đối với `Files.lines`, lỗi I/O khi close có thể được bọc thành `UncheckedIOException` theo Javadoc. Với `BufferedReader` sở hữu trực tiếp trong try-with-resources, `close` có thể ném checked `IOException`. Thiết kế catch quanh **toàn bộ** try block nếu mục tiêu là ánh xạ nhất quán cả lỗi đọc và lỗi đóng; không chỉ catch trong lambda.
+For `Files.lines`, I/O errors on `close` may be wrapped as `UncheckedIOException` per Javadoc. With a `BufferedReader` directly owned in try-with-resources, `close` can throw checked `IOException`. Place `catch` blocks around the **entire** `try` block if the goal is uniformly mapping both read and close errors; do not catch only inside lambdas.
 
-### 11.3. Không trả stream từ helper rồi quên tài nguyên
+### 11.3. Do Not Return a Stream from a Helper and Forget the Resource
 
 ```java
 Stream<Path> listFiles(Path root) throws IOException {
@@ -434,9 +434,9 @@ Stream<Path> listFiles(Path root) throws IOException {
 }
 ```
 
-Đây là snippet **có thể hợp lệ** nếu hợp đồng helper quy định caller phải gọi `close`. Nhưng việc trao stream cho caller làm việc quản lý resource khó theo dõi. Với những API service có thể dùng đơn giản hơn, hãy cân nhắc **consumer callback** hoặc method tự thu thập/đóng trước khi trả kết quả.
+This snippet **can be valid** if the helper contract explicitly requires the caller to call `close`. Yet handing streams out to callers makes resource management harder to track. For simpler service APIs, consider a **consumer callback** or a method that collects and closes before returning.
 
-Ví dụ API theo callback:
+Callback-based API example:
 
 ```java
 void visitPaths(Path root, Consumer<Path> visitor)
@@ -447,11 +447,11 @@ void visitPaths(Path root, Consumer<Path> visitor)
 }
 ```
 
-Snippet này cần `Consumer`, `Stream`, `Path`, `Files` và có thể lan truyền `UncheckedIOException` trong runtime. Helper sở hữu tài nguyên và đóng đúng lúc, caller không phải nhớ đóng stream; tuy nhiên vẫn cần tài liệu hóa **hai dạng lỗi** để caller phân loại.
+This snippet requires `Consumer`, `Stream`, `Path`, `Files` and may propagate `UncheckedIOException` at runtime. The helper owns the resource and closes it promptly so callers do not need to remember closing; still, document **both error forms** so callers can classify them.
 
-## 12. Muốn tiếp tục khi một entry lỗi: chọn `walkFileTree` khi phù hợp
+## 12. Wanting to Continue When One Entry Fails: Choose `walkFileTree` When Appropriate
 
-Một `Stream<Path>` của `Files.walk` có thể dừng vì lỗi lấy phần tử từ nguồn. Nếu cần **chính sách xử lý theo từng file/directory** với khả năng bỏ qua một số lỗi, `Files.walkFileTree` và `FileVisitor` thường biểu đạt rõ hơn:
+A `Stream<Path>` from `Files.walk` can abort on a source-retrieval error. When you need a **per-file/directory error policy** capable of skipping certain failures, `Files.walkFileTree` and `FileVisitor` usually express it more clearly:
 
 ```java
 Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
@@ -473,38 +473,38 @@ Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
 });
 ```
 
-Đây là **snippet kiến trúc**, cần `SimpleFileVisitor`, `FileVisitResult`, `Files`, `Path`, `IOException` và hai method `recordSkippedFile`/`recordDirectoryFailure` do ứng dụng tự định nghĩa. Lớp visitor nhận được lỗi ở `visitFileFailed` hoặc `postVisitDirectory` theo đường duyệt của API, giúp policy quyết định **CONTINUE**, **SKIP_SIBLINGS** hoặc **TERMINATE** khi phù hợp.
+This is an **architectural snippet**, requiring `SimpleFileVisitor`, `FileVisitResult`, `Files`, `Path`, `IOException`, and application-defined `recordSkippedFile`/`recordDirectoryFailure`. The visitor receives errors in `visitFileFailed` or `postVisitDirectory` along the API's traversal path, allowing policy to return **CONTINUE**, **SKIP_SIBLINGS**, or **TERMINATE** as needed.
 
-### 12.1. Khi nào vẫn cần `throws IOException`?
+### 12.1. When Is `throws IOException` Still Needed?
 
-`Files.walkFileTree` khai báo `throws IOException`; lỗi do visitor tự ném, lỗi không được xử lý theo đường duyệt hoặc một số lỗi nền có thể được truyền ra. **Không** tuyên bố chỉ override `visitFileFailed` là đã bảo đảm tuyệt đối không có exception. Nếu nghiệp vụ cần ghi nhận lỗi per-file, vẫn phải xác định policy với lỗi ở `postVisitDirectory`, lỗi của visitor và lỗi commit ngoài I/O.
+`Files.walkFileTree` declares `throws IOException`; exceptions thrown by the visitor itself, unhandled traversal errors, or underlying failures can still surface. **Never** claim that merely overriding `visitFileFailed` guarantees zero exceptions. If business logic tracks per-file errors, you still need policies for `postVisitDirectory` errors, visitor errors, and non-I/O commit errors.
 
-### 12.2. Không mọi lỗi đều nên bỏ qua
+### 12.2. Not Every Error Should Be Skipped
 
-Nếu duyệt thư mục backup để lập danh sách bắt buộc đầy đủ, việc gặp một thư mục không truy cập được mà trả `CONTINUE` sẽ tạo **danh sách thiếu**. Một hệ thống backup/audit phải đánh dấu job là **PARTIAL/FAILED** hoặc dừng, không thể báo SUCCESS chỉ vì visitor đi hết các phần còn truy cập được.
+If walking a directory for a backup requiring a complete manifest, encountering an inaccessible directory and returning `CONTINUE` produces an **incomplete list**. A backup/audit system must mark the job **PARTIAL/FAILED** or stop, never reporting `SUCCESS` just because the visitor finished the accessible parts.
 
-Với ứng dụng tìm kiếm thumbnail nơi tính đầy đủ không quan trọng, best-effort có thể hợp lý; nhưng UI/log phải thể hiện số item bỏ qua và khả năng kết quả không đầy đủ.
+For a thumbnail-search utility where completeness is non-critical, best-effort may be reasonable; still, UI/logs should report skipped counts and potential incompleteness.
 
-### 12.3. Chống symlink loops và path escapes
+### 12.3. Guarding Against Symlink Loops and Path Escapes
 
-`Files.walkFileTree` mặc định không theo symbolic links. Nếu bật `FOLLOW_LINKS`, visitor có thể gặp `FileSystemLoopException` trong `visitFileFailed`. Với thư mục do người dùng kiểm soát, cần kết hợp chính sách root, depth, symlink và quyền truy cập trước khi dùng kết quả làm thao tác xóa/copy. Không coi việc duyệt bằng stream hoặc visitor tự là một sandbox path-security.
+`Files.walkFileTree` does not follow symbolic links by default. If `FOLLOW_LINKS` is enabled, the visitor can receive `FileSystemLoopException` in `visitFileFailed`. For user-controlled directories, combine root, depth, symlink, and permission policies before using results for delete/copy operations. Do not treat stream or visitor traversal itself as a path-security sandbox.
 
-## 13. Mẫu chiến lược xử lý lỗi theo loại
+## 13. Error-Handling Strategy Patterns by Category
 
-Một lớp xử lý tốt thường phân biệt:
+A well-structured handler typically distinguishes:
 
-| Loại lỗi | Ví dụ | Chiến lược |
+| Error category | Example | Strategy |
 | --- | --- | --- |
-| Không mở được input | `NoSuchFileException`, `AccessDeniedException` trong `Files.lines` | Trả lỗi rõ input và quyền |
-| Lỗi lazy traversal | `UncheckedIOException` từ `Files.walk`/`list` | Gắn job FAILED hoặc PARTIAL theo contract, luôn đóng stream |
-| Mất kết nối/thiết bị I/O | `IOException` làm cause | Retry có điều kiện nếu nguồn hỗ trợ và idempotent |
-| Encoding không phù hợp | Lỗi decode được bọc | Kiểm tra charset/file encoding, không tự bỏ dòng |
-| File bị thay đổi khi đang duyệt | Có thể IOException hoặc kết quả yếu nhất quán | Xác định snapshot/locking/versioning nếu yêu cầu |
-| Lỗi parsing nội dung | `NumberFormatException`, lỗi JSON/domain | Báo lỗi dữ liệu, không đổi thành I/O |
-| Lỗi do `Stream` sử dụng sai | `IllegalStateException` khi reuse stream | Sửa code, không retry filesystem |
-| Lỗi khi close | IOException/UncheckedIOException tùy resource | Ghi nhận cả lỗi chính và suppressed, tránh leak |
+| Cannot open input | `NoSuchFileException`, `AccessDeniedException` in `Files.lines` | Report clear input/permission error |
+| Lazy traversal failure | `UncheckedIOException` from `Files.walk`/`list` | Mark job `FAILED` or `PARTIAL` per contract, always close stream |
+| Connection/device I/O loss | `IOException` as cause | Conditional retry if source supports it and is idempotent |
+| Incompatible encoding | Wrapped decode failure | Verify charset/file encoding, do not silently drop lines |
+| File modified during traversal | Possible `IOException` or weakly consistent results | Define snapshot/locking/versioning if required |
+| Content parsing failure | `NumberFormatException`, JSON/domain error | Report data error, do not convert to I/O |
+| Misused `Stream` lifecycle | `IllegalStateException` on stream reuse | Fix code, do not retry filesystem |
+| Close failure | `IOException`/`UncheckedIOException` depending on resource | Record both primary and suppressed errors, avoid leaks |
 
-### 13.1. Lấy cause thật để phân loại
+### 13.1. Unwrapping the Real Cause for Classification
 
 ```java
 try {
@@ -512,27 +512,27 @@ try {
 } catch (UncheckedIOException failure) {
     IOException io = failure.getCause();
     if (io instanceof NoSuchFileException) {
-        // Có thể file bị xóa sau khi liệt kê.
+        // File may have been deleted after listing.
     } else if (io instanceof AccessDeniedException) {
-        // Quyền đọc có thể thay đổi.
+        // Read permissions may have changed.
     } else {
-        // Lỗi I/O khác: báo/ghi nhận theo policy.
+        // Other I/O error: report/record per policy.
     }
 }
 ```
 
-Đây là snippet cần `importFile` do ứng dụng định nghĩa và import `IOException`, `UncheckedIOException`, `NoSuchFileException`, `AccessDeniedException`. Các subtype IOException phụ thuộc filesystem/provider/OS; không nên suy ra rằng mọi lỗi quyền đều **bắt buộc** dùng AccessDeniedException. Nếu cần chẩn đoán từ log, giữ các metadata an toàn và cause chain.
+This snippet requires an application-defined `importFile` and imports `IOException`, `UncheckedIOException`, `NoSuchFileException`, `AccessDeniedException`. Specific `IOException` subtypes depend on the filesystem/provider/OS; do not assume every permission failure **must** use `AccessDeniedException`. Keep safe metadata and the cause chain for log diagnostics.
 
-### 13.2. Chỉ bóc wrapper ở ranh giới muốn đổi hợp đồng
+### 13.2. Unwrap Only at Boundaries Where You Want to Change the Contract
 
-`UncheckedIOException.getCause()` trả `IOException`. Nếu method service đã khai báo `throws IOException`, bạn có thể chuyển lại checked exception cho caller. Nhưng không cần bóc ra ở mọi method trong pipeline; quá nhiều catch/rethrow làm code khó bảo trì và có thể đánh mất ngữ cảnh thao tác.
+`UncheckedIOException.getCause()` returns `IOException`. If a service method declares `throws IOException`, you can rethrow the checked exception to the caller. However, do not unwrap at every internal pipeline method; excessive catch/rethrow hurts maintainability and can lose operational context.
 
-Có thể tạo error type domain như `IMPORT_IO_ERROR`, `PARTIAL_IMPORT` với định danh job/đường dẫn đã redacted, thay vì đưa raw exception ra API HTTP.
+Consider mapping to domain error codes like `IMPORT_IO_ERROR` or `PARTIAL_IMPORT` with job IDs and redacted paths, rather than leaking raw exceptions in HTTP APIs.
 
-### 13.3. Đừng bắt rồi trả collection rỗng trong mọi trường hợp
+### 13.3. Do Not Catch and Return an Empty Collection Everywhere
 
 ```java
-// Cách làm rủi ro:
+// Risky approach:
 try (Stream<Path> paths = Files.walk(root)) {
     return paths.collect(Collectors.toList());
 } catch (IOException | UncheckedIOException error) {
@@ -540,15 +540,15 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đây là **snippet anti-pattern** trong method có kiểu trả `List<Path>`. Trả list rỗng khiến caller tưởng "không có file" trong khi nguồn có thể không mở được hoặc duyệt thất bại sau một phần. Chỉ có thể dùng fallback nếu **nghiệp vụ đã định nghĩa rõ** lỗi đọc = không dữ liệu; thường tốt hơn là báo lỗi hoặc trả một kết quả có trạng thái `PARTIAL/FAILED`.
+This is an **anti-pattern snippet** in a method returning `List<Path>`. Returning an empty list makes callers think "no files exist", even though the source failed to open or failed halfway through. Use such a fallback only when **business rules explicitly equate read errors with empty data**; usually it is better to propagate the error or return a result with status `PARTIAL`/`FAILED`.
 
-## 14. Chương trình chạy được: lỗi lazy stream giả lập và duyệt tệp thật
+## 14. Runnable Program: Simulated Lazy Stream Error and Real File Traversal
 
-Ví dụ sau được viết cho **Java 8**, sử dụng những API vẫn còn áp dụng ở JDK hiện đại. Để không phụ thuộc vào quyền truy cập ngẫu nhiên hay thời điểm file bị xóa, nó tạo một `FailingReader` cố ý ném `IOException` vào lời gọi `readLine()` thứ ba. `BufferedReader.lines()` sẽ chuyển lỗi này thành **`UncheckedIOException` trong terminal operation**.
+The following example is written for **Java 8**, using APIs still applicable on modern JDKs. To avoid depending on arbitrary file permissions or file-deletion races, it creates a `FailingReader` that intentionally throws `IOException` on the third `readLine()` call. `BufferedReader.lines()` turns this error into **`UncheckedIOException` during the terminal operation**.
 
-Chương trình còn tạo **thư mục tạm**, ghi hai tệp nhỏ, dùng `Files.lines`/`list`/`walk`/`find`, thử mở một tệp không tồn tại và trình bày cách **lambda tự bọc checked IOException**. Cuối cùng, nó xóa thư mục/tệp tạm; không ghi vào source repo.
+The program also creates a **temporary directory**, writes two small files, uses `Files.lines`/`list`/`walk`/`find`, attempts to open a missing file, and demonstrates **a lambda wrapping checked `IOException` itself**. Finally, it deletes the temporary directory and files without modifying the source repo.
 
-Lưu thành **UncheckedIOExceptionTraversalDemo.java**:
+Save as **UncheckedIOExceptionTraversalDemo.java**:
 
 ```java
 import java.io.BufferedReader;
@@ -688,16 +688,16 @@ public class UncheckedIOExceptionTraversalDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK có hỗ trợ `--release`:
+Compile and run on a JDK supporting `--release`:
 
 ```bash
 javac --release 8 -encoding UTF-8 UncheckedIOExceptionTraversalDemo.java
 java UncheckedIOExceptionTraversalDemo
 ```
 
-Nếu chạy **trực tiếp trên JDK 8**, bỏ tham số `--release 8` khỏi lệnh `javac`. Chương trình sử dụng các API Java 8, không dùng `Files.readString`/`writeString` (được thêm sau Java 8).
+If running **directly on JDK 8**, omit `--release 8` from `javac`. The program uses Java 8 APIs without `Files.readString`/`writeString` (added after Java 8).
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ```text
 Wrapper cause is IOException: true
@@ -716,53 +716,53 @@ Lambda cause: NoSuchFileException
 Files measured before failure: 1
 ```
 
-### 14.1. Giải thích từng nhóm output
+### 14.1. Explaining Each Group of Output
 
-1. **Wrapper và cause:** `new UncheckedIOException(message, original)` giữ chính đối tượng `IOException` gốc, và là runtime exception.
-2. **Reader thành công:** hai dòng `one` và `two` được đọc bình thường; số dòng bằng 2.
-3. **Reader mô phỏng lỗi:** tạo stream vẫn thành công (`Lazy stream created`). Khi `forEach` yêu cầu dòng thứ ba, `readLine` ném checked `IOException`; `BufferedReader.lines` đổi nó thành `UncheckedIOException` và cause message là `simulated read failure`.
-4. **Dữ liệu đã xử lý một phần:** `forEach` đã thêm `alpha`, `beta` vào `seen` trước khi lỗi. Hai dòng đó không được rollback. Điều kiện "2 dòng" của bài test chỉ là **hành vi được kiểm soát trong bộ đọc giả lập**, không phải số phần tử cố định của mọi lỗi thật.
-5. **`Files.lines`, `list`, `walk`, `find`:** hai tệp tạm hợp lệ được liệt kê/đọc; `Files.walk(root,1)` còn có root nhưng `filter(Files::isRegularFile)` loại root directory. Tên tệp được sort để kết quả ổn định.
-6. **Lỗi lúc mở:** `Files.lines(missing)` thất bại **ngay tại factory**, ví dụ tạo `NoSuchFileException` là một checked subtype `IOException`. Không cần chờ terminal operation để thấy lỗi này.
-7. **Lambda tự bọc:** `Stream.of(textFile,missing).mapToLong` gọi `Files.size`; tệp đầu đọc được, tệp thứ hai không tồn tại và ném `NoSuchFileException`. Lambda phải bắt checked exception và bọc thành `UncheckedIOException`. Counter đã tăng một lần trước khi lỗi.
-8. **Đóng và dọn dữ liệu:** `try-with-resources` đóng stream I/O; block `finally` duyệt thư mục tạm rồi xóa theo thứ tự con trước cha. Bản demo không yêu cầu file ngoài và không thay đổi repository.
+1. **Wrapper and cause:** `new UncheckedIOException(message, original)` preserves the original `IOException` object and is a runtime exception.
+2. **Successful reader:** lines `one` and `two` are read normally; count is 2.
+3. **Simulated-failure reader:** creating the stream succeeds (`Lazy stream created`). When `forEach` asks for the third line, `readLine` throws checked `IOException`; `BufferedReader.lines` converts it to `UncheckedIOException` with cause message `simulated read failure`.
+4. **Partially processed data:** `forEach` had already added `alpha` and `beta` to `seen` before failing. Those two lines are not rolled back. The "2 lines" count in the test is strictly **controlled behavior in the mock reader**, not a fixed element count for real-world failures.
+5. **`Files.lines`, `list`, `walk`, `find`:** both valid temporary files are listed/read; `Files.walk(root,1)` includes `root`, yet `filter(Files::isRegularFile)` excludes the root directory. Filenames are sorted for deterministic output.
+6. **Error on open:** `Files.lines(missing)` fails **immediately at the factory**, throwing `NoSuchFileException`, a checked `IOException` subtype. No need to wait for a terminal operation to see this error.
+7. **Lambda wrapping:** `Stream.of(textFile,missing).mapToLong` calls `Files.size`; the first file reads cleanly, while the second does not exist and throws `NoSuchFileException`. The lambda catches the checked exception and wraps it in `UncheckedIOException`. The counter incremented once before failing.
+8. **Closing and cleanup:** `try-with-resources` closes I/O streams; the `finally` block walks the temp directory and deletes children before parents. The demo needs no external files and leaves the repository untouched.
 
-## 15. Kiểm thử bắt lỗi đúng giai đoạn
+## 15. Testing Error Handling at the Right Stage
 
-### 15.1. Tách test open failure và traversal failure
+### 15.1. Separating Open Failures and Traversal Failures
 
-| Test | Cách dựng | Kỳ vọng |
+| Test | Setup | Expectation |
 | --- | --- | --- |
-| Mở tệp không tồn tại | `Files.lines(missing)` | `IOException` (thường `NoSuchFileException`) ngay ở factory |
-| Mở tệp hợp lệ | `Files.lines(existing)` | Tạo stream thành công |
-| Lỗi giữa chừng | `FailingReader` ném ở lời gọi `readLine` thứ ba | `UncheckedIOException` trong terminal operation |
-| Kiểm tra cause | `exception.getCause()` | Chính `IOException` gốc |
-| Tác động trước lỗi | `forEach(seen::add)` | Các phần tử đã thấy có thể còn trong list |
-| Đóng resource sau lỗi | `try-with-resources` hoặc wrapper test close | Phải đóng trong cả đường thành công/lỗi |
-| Lambda truy cập file mất tích | `Files.size(missing)` bên trong `map` | Lambda bọc `IOException` thành `UncheckedIOException` |
-| Lỗi xử lý dữ liệu | `Integer.parseInt("abc")` trong `map` | `NumberFormatException`, không đổi thành IOException |
-| Bật FOLLOW_LINKS với symlink loop | Môi trường kiểm thử hỗ trợ symlink | Xử lý `FileSystemLoopException`/I/O theo hợp đồng |
-| Visitor chọn CONTINUE | `Files.walkFileTree` trên cây có entry lỗi | Report PARTIAL; không đánh dấu SUCCESS đầy đủ |
+| Open missing file | `Files.lines(missing)` | `IOException` (usually `NoSuchFileException`) right at factory |
+| Open valid file | `Files.lines(existing)` | Stream created successfully |
+| Mid-stream failure | `FailingReader` throws on 3rd `readLine` call | `UncheckedIOException` in terminal operation |
+| Verify cause | `exception.getCause()` | The original `IOException` |
+| Effects before failure | `forEach(seen::add)` | Already-seen elements may remain in the list |
+| Closing after failure | `try-with-resources` or test close wrapper | Must close on both success and failure paths |
+| Lambda hits missing file | `Files.size(missing)` inside `map` | Lambda wraps `IOException` into `UncheckedIOException` |
+| Data-processing failure | `Integer.parseInt("abc")` in `map` | `NumberFormatException`, not turned into `IOException` |
+| `FOLLOW_LINKS` with symlink loop | Test environment supporting symlinks | Handles `FileSystemLoopException`/I/O per contract |
+| Visitor choosing `CONTINUE` | `Files.walkFileTree` on tree with failing entry | Reports `PARTIAL`; does not mark full `SUCCESS` |
 
-**Hạn chế:** test dựa vào quyền của file thật có thể không ổn định giữa Windows/Linux, container, CI user hoặc filesystem provider. Do đó nên dùng **bộ đọc giả lập phát sinh lỗi theo số lần đọc** để kiểm tra điều khiển luồng, và chỉ dùng integration test có kiểm soát để kiểm thử permission/symlink/platform-specific behavior.
+**Limitation:** tests relying on real file permissions can be unstable across Windows/Linux, containers, CI users, or filesystem providers. Therefore, use **a mock reader failing after N reads** to test control flow, and reserve controlled integration tests for permission, symlink, and platform-specific behavior.
 
-### 15.2. Không dựa vào message text của JDK
+### 15.2. Do Not Depend on JDK Message Text
 
-Đừng assert nguyên văn `getMessage()` do filesystem provider tạo cho `NoSuchFileException`/`AccessDeniedException`. Tên path, dấu phân cách và wording có thể khác giữa hệ điều hành/JDK. Kiểm tra **exception class/cause**, error code của ứng dụng và trạng thái job.
+Never assert exact `getMessage()` strings generated by the filesystem provider for `NoSuchFileException`/`AccessDeniedException`. Paths, separators, and wording vary across OSes and JDKs. Assert **exception class/cause**, application error codes, and job status.
 
-### 15.3. Test rằng không báo SUCCESS nếu duyệt dở
+### 15.3. Test That Incomplete Traversals Do Not Report `SUCCESS`
 
-Trong hệ thống nhập liệu, sau khi bắt `UncheckedIOException` hãy kiểm tra trạng thái nghiệp vụ là `FAILED` hoặc `PARTIAL` đúng policy. Một test chỉ kiểm tra "không ném exception" sau khi catch là chưa đủ: code có thể đã lặng lẽ trả dữ liệu thiếu.
+In ingestion systems, after catching `UncheckedIOException`, verify that the business status is `FAILED` or `PARTIAL` per policy. A test checking only "no exception escaped" after catching is insufficient: the code may have silently returned incomplete data.
 
-### 15.4. Dùng test với tài nguyên tự đóng
+### 15.4. Use Self-Tracking Resources in Tests
 
-Có thể xây `Reader` fake theo dõi `close()` để xác nhận try-with-resources được thực thi ngay cả khi terminal operation ném lỗi. Đây là cách ổn định hơn so với đo số file descriptor đang mở vốn phụ thuộc OS và cần hạ tầng giám sát riêng.
+You can build a fake `Reader` that tracks `close()` calls to verify try-with-resources runs even when a terminal operation throws. This is far more deterministic than measuring open OS file descriptors, which depends on the OS and requires external monitoring infrastructure.
 
-## 16. Xử lý khi duyệt song song và khi bất đồng bộ
+## 16. Handling Parallel and Asynchronous Traversal
 
-### 16.1. Parallel stream không khiến I/O có thể tự phục hồi
+### 16.1. Parallel Streams Do Not Make I/O Resilient
 
-`Files.walk(root).parallel()` có thể đổi cách xử lý pipeline tùy khả năng chia nguồn; nó **không** biến mọi thao tác filesystem thành thread-safe snapshot và không bảo đảm source sẽ tự retry khi có lỗi.
+`Files.walk(root).parallel()` can alter how the pipeline processes elements depending on source splittability; it **does not** turn filesystem operations into a thread-safe snapshot and does not make the source retry on errors.
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -770,11 +770,11 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-Đây là snippet kiến trúc, giả định `processOne` của ứng dụng. Nếu một task ném `UncheckedIOException`, việc ghi side effect từ các task khác có thể đã xảy ra; không dựa vào thứ tự thực hiện hoặc giả định mọi task đã dừng tại cùng thời điểm. Với I/O blocking, còn cần cân nhắc không chiếm Common ForkJoinPool cho công việc chờ dài.
+This is an architectural snippet assuming an application-defined `processOne`. If one task throws `UncheckedIOException`, side effects from other tasks may already have occurred; do not rely on execution order or assume all tasks stopped at the same instant. With blocking I/O, also consider not saturating the Common ForkJoinPool with long waits.
 
-### 16.2. `CompletableFuture` có thể bọc lỗi thêm một tầng
+### 16.2. `CompletableFuture` Can Add Another Wrapper Layer
 
-Nếu bạn gọi đọc tệp bên trong `CompletableFuture.supplyAsync`:
+If you read a file inside `CompletableFuture.supplyAsync`:
 
 ```java
 CompletableFuture<Long> job = CompletableFuture.supplyAsync(() -> {
@@ -787,162 +787,162 @@ CompletableFuture<Long> job = CompletableFuture.supplyAsync(() -> {
 });
 ```
 
-Đây là snippet trong method, cần `CompletableFuture`, `Files`, `Path`, `Stream`, `StandardCharsets`, `IOException`, `UncheckedIOException`. I/O khi tạo stream được code bọc thành unchecked; I/O trong terminal operation có thể đã là `UncheckedIOException` và truyền ra.
+This is a method snippet requiring `CompletableFuture`, `Files`, `Path`, `Stream`, `StandardCharsets`, `IOException`, `UncheckedIOException`. Stream-creation I/O errors are wrapped unchecked by your code; I/O errors in the terminal operation may already be `UncheckedIOException` and propagate out.
 
-Khi caller gọi `job.join()`, failure từ supplier có thể được **bọc thêm bằng `CompletionException`**. Trong `exceptionally(error -> ...)`, hãy kiểm tra nguyên nhân theo các lớp wrapper thực có, không chỉ tìm `error instanceof UncheckedIOException` ở ngoài cùng.
+When the caller invokes `job.join()`, failures from the supplier can be **wrapped further in `CompletionException`**. Inside `exceptionally(error -> ...)`, unwrap the actual layers present rather than checking only `error instanceof UncheckedIOException` at the outermost level.
 
-### 16.3. Chọn executor cho I/O blocking
+### 16.3. Choosing an Executor for Blocking I/O
 
-`CompletableFuture.supplyAsync` không truyền executor mặc định thường dùng `ForkJoinPool.commonPool` (với ngoại lệ theo cấu hình JVM). Đọc file hoặc network chậm có thể chiếm worker chung. Trong một service có tải cao, cân nhắc **executor I/O được quản lý** hoặc API không chặn thực sự, cùng giới hạn queue, số file mở và backpressure.
+`CompletableFuture.supplyAsync` without an explicit executor normally uses `ForkJoinPool.commonPool` (with JVM configuration caveats). Slow file or network reads can tie up shared workers. In high-load services, consider a **managed I/O executor** or truly non-blocking APIs alongside queue limits, open-file caps, and backpressure.
 
-Đây là quyết định kiến trúc, không phải một yêu cầu rằng mọi `Files.lines` đều phải chạy trên executor riêng. Với ứng dụng CLI đọc file từng bước, vòng duyệt tuần tự đơn giản có thể là lựa chọn dễ đúng hơn.
+This is an architectural choice, not a rule that every `Files.lines` call needs a dedicated executor. For a CLI app reading a file step by step, a simple sequential loop can be easier to get right.
 
-## 17. An toàn, hiệu năng và quản lý khối lượng duyệt
+## 17. Safety, Performance, and Traversal Volume Control
 
-### 17.1. Giới hạn cây thư mục và dữ liệu không đáng tin
+### 17.1. Bounding Directory Trees and Untrusted Inputs
 
-Khi root do người dùng cung cấp, cần xem:
+When `root` comes from a user, verify:
 
-- Root phải nằm trong miền dữ liệu được phép, không chỉ kiểm tra prefix chuỗi path thiếu chuẩn hóa.
-- `maxDepth` để tránh duyệt cây quá sâu.
-- Chính sách FOLLOW_LINKS và symlink loops.
-- Giới hạn số file, tổng bytes, kích thước từng file.
-- Deadline, timeout của I/O nếu filesystem/provider hỗ trợ.
-- Giới hạn số file descriptors/streams mở đồng thời.
-- Chính sách xử lý file bị đổi/xóa trong khi quét.
+- `root` falls inside the authorized data area, not just an unnormalized string-prefix check.
+- `maxDepth` prevents overly deep walks.
+- Policies for `FOLLOW_LINKS` and symlink loops.
+- Limits on file count, total bytes, and per-file size.
+- Deadlines and I/O timeouts if supported by the filesystem/provider.
+- Limits on concurrently open file descriptors/streams.
+- Policies for files modified or deleted mid-scan.
 
-`Files.walk` không tự trở thành một sandbox bảo mật. `Files.isRegularFile(path)` chỉ kiểm tra trạng thái ở một thời điểm; file có thể được thay đổi ngay sau đó. Nếu ứng dụng cần bảo đảm file identity/atomicity mạnh, cần thêm cơ chế provider-specific và thiết kế chống TOCTOU.
+`Files.walk` does not become a security sandbox on its own. `Files.isRegularFile(path)` checks state at a single moment; the file can change right afterward. If the app needs strong file identity or atomicity guarantees, add provider-specific mechanisms and TOCTOU-resistant designs.
 
-### 17.2. Đừng đọc hết file lớn nếu chỉ cần thống kê
+### 17.2. Do Not Read Entire Large Files When Only Statistics Are Needed
 
-`Files.readAllLines`/`collect(toList())` có thể tốn bộ nhớ lớn. `Files.lines` cho phép xử lý streaming, nhưng nếu cần transaction toàn bộ nhập, có thể phải dùng staging/batch và cách xác nhận đầy đủ riêng. Đánh đổi bộ nhớ và tính nhất quán cần rõ.
+`Files.readAllLines`/`collect(toList())` can consume huge memory. `Files.lines` enables streaming processing, though if a full-import transaction is required, you may need staging/batching and separate completeness checks. Make the memory vs. consistency trade-off explicit.
 
-### 17.3. Không dùng `parallelStream` như mặc định cho I/O
+### 17.3. Do Not Use `parallelStream` as the Default for I/O
 
-Lợi ích của parallelism phụ thuộc khả năng tách nguồn, latency I/O, giới hạn OS và chi phí contention. Nhiều luồng cùng mở file có thể làm dịch vụ chậm hoặc quá số file descriptors. Benchmark có dữ liệu thật trước khi tăng độ song song.
+Parallelism benefits depend on source splittability, I/O latency, OS limits, and contention costs. Many threads opening files concurrently can slow down the service or exhaust file descriptors. Benchmark on real data before increasing parallelism.
 
-### 17.4. Quan sát đầy đủ lỗi trong log có kiểm soát
+### 17.4. Controlled Observability in Logs
 
-Log có thể lưu error code, job ID, số file/row đã xử lý, stage `OPEN`/`ITERATE`/`CLOSE`, kiểu cause, metadata path đã redacted và correlation ID. Đừng gửi nguyên `IOException.toString()`, đường dẫn nội bộ, stack trace hoặc toàn bộ file content ra HTTP response.
+Logs can record error codes, job IDs, processed file/row counts, stage (`OPEN`/`ITERATE`/`CLOSE`), cause class, redacted path metadata, and correlation IDs. Never expose raw `IOException.toString()`, internal paths, stack traces, or full file contents in HTTP responses.
 
-Đối với lỗi đóng/tác vụ thất bại đồng thời, có thể cần xem `getSuppressed()` bên cạnh `getCause()` trong log kỹ thuật. Nhưng không tạo alert hai lần cho cùng một lỗi chỉ vì nó xuất hiện ở cả exception chính và suppressed.
+For concurrent close/task failures, inspect `getSuppressed()` alongside `getCause()` in technical logs. Avoid firing duplicate alerts for the same failure just because it appears in both primary and suppressed chains.
 
-## 18. Các lỗi thường gặp và cách sửa
+## 18. Common Mistakes and Fixes
 
-1. **Chỉ catch `IOException` ngoài terminal operation.** Sai vì lazy traversal có thể ném `UncheckedIOException`. **Sửa:** bắt cả hai đường theo boundary thích hợp.
-2. **Tưởng `Files.walk(root)` trả stream là đã duyệt xong.** Sai; chỉ một phần root có thể được mở. **Sửa:** hiểu terminal operation mới tiêu thụ nguồn.
-3. **Tưởng `Files.lines(path).count()` thành công thì mọi consumer khác sau đó không thể lỗi.** Không đúng nếu file thay đổi/đọc lại. **Sửa:** mỗi lần đọc có error handling và policy riêng.
-4. **Quên `try-with-resources`.** Stream I/O giữ tài nguyên. **Sửa:** đóng đúng `Stream` trả bởi `Files`; với `BufferedReader.lines` đóng reader.
-5. **Dùng lại stream sau khi đã terminal operation hoặc thất bại.** Sai lifecycle. **Sửa:** tạo stream mới nếu được phép retry và xây dựng policy idempotent.
-6. **Bắt `UncheckedIOException` rồi trả `Collections.emptyList()`.** Làm caller tưởng thư mục trống. **Sửa:** trả lỗi hoặc trạng thái PARTIAL/FAILED.
-7. **Gộp mọi lỗi lambda thành IOException.** Che bug như NullPointerException. **Sửa:** chỉ bọc checked IOException vào `UncheckedIOException` khi thật sự là I/O.
-8. **Quên kiểm tra `getCause()`.** Mất loại lỗi filesystem cần phân loại. **Sửa:** dùng IOException cause và subtypes, không parse message.
-9. **Tưởng `UncheckedIOException` tự retry.** Không. **Sửa:** retry có điều kiện theo error type, idempotency và giới hạn.
-10. **Cho rằng `forEach` là transaction.** Side effects đã chạy không tự rollback. **Sửa:** staging/transaction/checkpoint theo domain.
-11. **Xử lý lỗi một nhánh parallel rồi báo hoàn tất toàn bộ.** Các task khác có thể còn side effects. **Sửa:** điều phối completion và trạng thái job rõ ràng.
-12. **Dùng `Files.walk` nhưng cần bỏ qua riêng thư mục lỗi.** Stream có thể abort khi source lỗi. **Sửa:** dùng `walkFileTree` với `visitFileFailed` và policy rõ.
-13. **Trộn lỗi mở và lỗi duyệt thành cùng thông điệp “không tồn tại”.** Nguyên nhân có thể do permission/thiết bị/encoding. **Sửa:** phân loại stage, cause và action.
-14. **Dùng `Files.isRegularFile` làm lời bảo đảm file luôn tồn tại.** Có race giữa kiểm tra và xử lý. **Sửa:** xử lý I/O error của thao tác thực, không dựa vào precheck.
-15. **Thao tác reader trực tiếp trong khi `reader.lines()` đang chạy.** API không cam kết hành vi đúng. **Sửa:** một owner cho reader, không interleave.
-16. **Bật `FOLLOW_LINKS` không giới hạn.** Có thể gặp vòng symlink/thoát root. **Sửa:** depth, policy và kiểm tra path.
-17. **Đóng stream rồi vẫn tiếp tục lấy phần tử.** Đó là lỗi lifecycle, không phải giải pháp phục hồi. **Sửa:** quản lý phạm vi stream nhất quán.
-18. **Dùng file permissions thật để test lỗi lazy trên mọi CI.** Test dễ thay đổi giữa OS/runner. **Sửa:** fake `BufferedReader` hoặc nguồn injected exception xác định.
-19. **Gán thành công cho import chỉ vì bắt được exception.** Không đảm bảo completeness. **Sửa:** trạng thái và số bản ghi đã xử lý phải phản ánh đúng.
-20. **Dùng API mới mà không ghi phiên bản:** `Files.readString`/`Files.writeString` chỉ có từ Java 11, khác bài Java 8 này. **Sửa:** dùng `Files.lines`/`newBufferedReader`/`Files.write` khi build Java 8 hoặc ghi rõ yêu cầu JDK cao hơn.
+1. **Catching only `IOException` around a terminal operation.** Wrong because lazy traversal can throw `UncheckedIOException`. **Fix:** catch both paths at the appropriate boundary.
+2. **Thinking `Files.walk(root)` returning a stream means traversal finished.** Wrong; only `root` may have been checked. **Fix:** remember terminal operations consume the source.
+3. **Thinking `Files.lines(path).count()` succeeding means subsequent reads cannot fail.** False if the file changes or is reread. **Fix:** give each read its own error handling and policy.
+4. **Forgetting `try-with-resources`.** I/O streams hold resources. **Fix:** close the `Stream` returned by `Files`; for `BufferedReader.lines`, close the reader.
+5. **Reusing a stream after a terminal operation or failure.** Invalid lifecycle. **Fix:** create a new stream if retries are allowed and design idempotent policies.
+6. **Catching `UncheckedIOException` and returning `Collections.emptyList()`.** Makes callers think the directory was empty. **Fix:** return an error or `PARTIAL`/`FAILED` status.
+7. **Turning all lambda errors into `IOException`.** Masks bugs like `NullPointerException`. **Fix:** wrap checked `IOException` into `UncheckedIOException` only for genuine I/O.
+8. **Forgetting to inspect `getCause()`.** Loses the filesystem error subtype needed for classification. **Fix:** inspect the `IOException` cause and subtypes rather than parsing messages.
+9. **Thinking `UncheckedIOException` retries automatically.** It does not. **Fix:** retry conditionally based on error type, idempotency, and limits.
+10. **Assuming `forEach` is transactional.** Side effects already executed do not roll back. **Fix:** use staging/transactions/checkpoints per domain.
+11. **Handling one parallel branch's error and reporting overall completion.** Other tasks may still leave side effects. **Fix:** coordinate completion and job status explicitly.
+12. **Using `Files.walk` when you need to skip individual failing directories.** The stream may abort on source errors. **Fix:** use `walkFileTree` with `visitFileFailed` and an explicit policy.
+13. **Lumping open errors and traversal errors under the same "not found" message.** Cause could be permissions, hardware, or encoding. **Fix:** classify stage, cause, and action.
+14. **Using `Files.isRegularFile` as a guarantee the file stays present.** Races exist between check and use. **Fix:** handle I/O errors on the actual operation instead of relying on pre-checks.
+15. **Operating directly on the reader while `reader.lines()` runs.** The API guarantees no correct behavior. **Fix:** single owner per reader, no interleaving.
+16. **Enabling `FOLLOW_LINKS` without limits.** Risks symlink loops and escaping root. **Fix:** enforce depth, policies, and path checks.
+17. **Closing a stream and trying to keep pulling elements.** That is a lifecycle error, not a recovery technique. **Fix:** manage stream scope consistently.
+18. **Using real file permissions to test lazy failures across all CI.** Tests break across OSes/runners. **Fix:** use a fake `BufferedReader` or deterministic exception-injecting source.
+19. **Marking an import successful merely because an exception was caught.** Does not guarantee completeness. **Fix:** status and processed counts must reflect reality.
+20. **Using newer APIs without noting versions:** `Files.readString`/`Files.writeString` arrived in Java 11, outside Java 8. **Fix:** use `Files.lines`/`newBufferedReader`/`Files.write` for Java 8 builds or explicitly state the higher JDK requirement.
 
-## 19. Bảng quyết định sử dụng API
+## 19. API Decision Table
 
-| Mục tiêu | API nên cân nhắc | Xử lý lỗi đúng |
+| Goal | API to consider | Proper error handling |
 | --- | --- | --- |
-| Đọc toàn bộ file text nhỏ | `Files.readAllLines(path,charset)` | Checked `IOException`, file được đóng trong method |
-| Đọc file text lớn theo stream | `Files.lines(path,charset)` | Checked khi mở, UncheckedIOException khi đọc lazy, đóng stream |
-| Đọc qua reader đã có | `BufferedReader.lines()` | UncheckedIOException khi terminal operation đọc lỗi, đóng reader |
-| Liệt kê entry trực tiếp | `Files.list(dir)` | Checked khi mở, UncheckedIOException khi duyệt, đóng stream |
-| Duyệt nhiều cấp đơn giản | `Files.walk(root,maxDepth)` | Lỗi duyệt lazy có thể abort; đóng stream |
-| Tìm file theo attributes | `Files.find(root,depth,predicate)` | Lỗi lazy tương tự walk, đóng stream |
-| Duyệt có policy bỏ qua/tiếp tục khi lỗi từng entry | `Files.walkFileTree(root,visitor)` | `visitFileFailed`/`postVisitDirectory` và checked IOException |
-| Lambda gọi I/O checked | `try/catch IOException` bên trong lambda | `throw new UncheckedIOException(error)` nếu muốn propagate |
-| Service cam kết `throws IOException` | Bóc `UncheckedIOException.getCause()` tại boundary | Đảm bảo cả lỗi close theo policy |
-| Best-effort scan | Visitor/kết quả trạng thái có error list | Không giấu partial |
-| Import all-or-nothing | Staging/transaction | Lỗi duyệt làm rollback/không commit |
-| Đầu vào có symlink không đáng tin | Walk với depth/option rõ | Chống loop, path escape, TOCTOU |
-| Test lazy failure xác định | Fake `BufferedReader` ném ở Nth read | Kiểm tra cause, partial side effects, close |
-| Thống kê nhiều file với tải cao | Pipeline I/O có concurrency limit | Không mặc định parallel stream là tối ưu |
+| Read entire small text file | `Files.readAllLines(path,charset)` | Checked `IOException`, file closed inside method |
+| Stream large text file | `Files.lines(path,charset)` | Checked on open, `UncheckedIOException` on lazy read, close stream |
+| Read via existing reader | `BufferedReader.lines()` | `UncheckedIOException` on terminal read error, close reader |
+| List direct entries | `Files.list(dir)` | Checked on open, `UncheckedIOException` during traversal, close stream |
+| Simple multi-level traversal | `Files.walk(root,maxDepth)` | Lazy traversal errors can abort; close stream |
+| Search files by attributes | `Files.find(root,depth,predicate)` | Lazy errors similar to `walk`, close stream |
+| Traverse with per-entry skip/continue error policy | `Files.walkFileTree(root,visitor)` | `visitFileFailed`/`postVisitDirectory` and checked `IOException` |
+| Lambda invoking checked I/O | `try/catch IOException` inside lambda | `throw new UncheckedIOException(error)` to propagate |
+| Service committing to `throws IOException` | Unwrap `UncheckedIOException.getCause()` at boundary | Handle close errors per policy too |
+| Best-effort scan | Visitor/status result with error list | Never hide partial results |
+| All-or-nothing import | Staging/transaction | Traversal failure triggers rollback / no commit |
+| Input with untrusted symlinks | Walk with explicit depth/options | Prevent loops, path escapes, TOCTOU |
+| Deterministic lazy failure testing | Fake `BufferedReader` throwing on Nth read | Assert cause, partial side effects, close |
+| High-load multi-file statistics | Bounded-concurrency I/O pipeline | Do not assume parallel stream is optimal |
 
-## 20. Câu hỏi tự luyện (có đáp án)
+## 20. Self-Study Questions (with Answers)
 
-**1. `UncheckedIOException` thuộc checked hay unchecked exception?**  
-Unchecked, vì kế thừa `RuntimeException`.
+**1. Is `UncheckedIOException` a checked or unchecked exception?**  
+Unchecked, because it extends `RuntimeException`.
 
-**2. Vì sao `Files.walk(root)` có thể vừa khai báo `throws IOException` vừa ném `UncheckedIOException`?**  
-Lỗi mở/truy cập ban đầu thuộc factory, còn lỗi xảy ra **sau khi trả stream** trong lazy traversal không thể khai báo như checked exception qua Stream API.
+**2. Why can `Files.walk(root)` both declare `throws IOException` and throw `UncheckedIOException`?**  
+Initial open/access failures belong to the factory, whereas errors occurring **after returning the stream** during lazy traversal cannot be declared as checked exceptions via the Stream API.
 
-**3. `UncheckedIOException.getCause()` có kiểu trả về gì?**  
+**3. What is the return type of `UncheckedIOException.getCause()`?**  
 `IOException`.
 
-**4. Có thể tạo `new UncheckedIOException((IOException)null)` không?**  
-Không. Constructor yêu cầu cause khác null, nếu null sẽ ném `NullPointerException`.
+**4. Can you construct `new UncheckedIOException((IOException)null)`?**  
+No. The constructor requires a non-null cause; passing `null` throws `NullPointerException`.
 
-**5. Lệnh `Files.lines(path, UTF_8).filter(...)` đã đọc hết file chưa?**  
-Chưa. Pipeline lười; terminal operation mới buộc đọc theo nhu cầu.
+**5. Has `Files.lines(path, UTF_8).filter(...)` already read the entire file?**  
+No. The pipeline is lazy; a terminal operation triggers reading on demand.
 
-**6. `BufferedReader.lines()` gặp lỗi ở dòng thứ ba khi `forEach` thì hai dòng trước có thể đã xử lý chưa?**  
-Có; callback đã chạy không tự rollback. Phải quản lý side effect theo hợp đồng nghiệp vụ.
+**6. If `BufferedReader.lines()` fails on the third line during `forEach`, could the first two lines already have been processed?**  
+Yes; callbacks that already ran do not roll back automatically. Side effects must be managed per business contract.
 
-**7. `try-with-resources` có giúp đóng resource khi terminal operation ném exception không?**  
-Có, nó thực hiện close khi rời block; close cũng có thể lỗi và tạo suppressed exception.
+**7. Does `try-with-resources` close the resource when a terminal operation throws an exception?**  
+Yes, it runs `close` upon exiting the block; `close` itself can also fail and produce suppressed exceptions.
 
-**8. Stream từ `Files.lines` và `BufferedReader.lines` khác ở việc đóng thế nào?**  
-`Files.lines` trả stream có resource file phải **đóng stream**; với `BufferedReader.lines` nên **đóng reader** mà app đang sở hữu.
+**8. How do streams from `Files.lines` and `BufferedReader.lines` differ in closing?**  
+`Files.lines` returns a stream owning a file resource that requires **closing the stream**; with `BufferedReader.lines`, **close the reader** owned by the app.
 
-**9. `Files.list(dir)` có đi sâu vào thư mục con không?**  
-Không, nó liệt kê entry ở một cấp.
+**9. Does `Files.list(dir)` descend into subdirectories?**  
+No, it lists entries at a single level.
 
-**10. `Files.walk(root,1)` có chứa root không?**  
-Có, bắt đầu từ root rồi đến entry con trực tiếp trong phạm vi tối đa một cấp.
+**10. Does `Files.walk(root,1)` include `root`?**  
+Yes, starting with `root` and then direct child entries up to depth 1.
 
-**11. `Files.find` cung cấp thêm gì so với walk/filter?**  
-Predicate nhận cả Path và BasicFileAttributes, hữu ích khi lọc theo metadata mà không cần truy vấn lặp lại.
+**11. What extra capability does `Files.find` provide over `walk`/`filter`?**  
+The predicate receives both `Path` and `BasicFileAttributes`, avoiding repeated metadata lookups when filtering by attributes.
 
-**12. Trong `map(path -> Files.size(path))`, vì sao Java compiler báo lỗi?**  
-`Files.size` khai báo checked IOException nhưng `Function.apply` không cho khai báo checked exception ấy; phải bắt/bọc hoặc đổi cách xử lý.
+**12. Why does the Java compiler reject `map(path -> Files.size(path))`?**  
+`Files.size` declares checked `IOException`, whereas `Function.apply` does not allow throwing that checked exception; you must catch/wrap or handle it differently.
 
-**13. Mọi `RuntimeException` trong stream có phải là UncheckedIOException không?**  
-Không. Bug và lỗi parse dữ liệu dùng loại exception khác.
+**13. Is every `RuntimeException` inside a stream an `UncheckedIOException`?**  
+No. Code bugs and data-parsing failures use other exception types.
 
-**14. Catch lỗi lazy `Files.walk` rồi có thể dùng lại cùng stream để “tiếp tục nơi dừng” không?**  
-Không. Stream là single-use; nguồn có thể ở trạng thái dở dang/đã lỗi, không có hợp đồng resume.
+**14. Can you catch a lazy `Files.walk` error and reuse the same stream to "resume where it stopped"?**  
+No. Streams are single-use; the source may be in an inconsistent/failed state with no resume contract.
 
-**15. `Files.walkFileTree` hữu ích hơn `Files.walk` khi nào?**  
-Khi cần điều khiển từng lỗi truy cập file/directory thông qua visitor và tiếp tục/bỏ qua/dừng theo policy.
+**15. When is `Files.walkFileTree` more useful than `Files.walk`?**  
+When you need fine-grained handling of per-file/per-directory access errors via a visitor and policy-based continue/skip/terminate control.
 
-**16. Có nên mặc định `return Collections.emptyList()` cho mọi IOException/UncheckedIOException?**  
-Không. Nó đánh đồng lỗi I/O với "không có dữ liệu".
+**16. Should you default to `return Collections.emptyList()` for every `IOException`/`UncheckedIOException`?**  
+No. It conflates I/O failures with "no data".
 
-**17. Vì sao lỗi I/O khi `parallel()` có thể gây khó quản lý side effects?**  
-Nhiều phần tử có thể đã được xử lý trên các thread khác; khi một nhánh lỗi, side effects trước đó không tự rollback.
+**17. Why can I/O errors under `parallel()` complicate side-effect management?**  
+Multiple elements may already have been processed on other threads; when one branch fails, prior side effects do not automatically roll back.
 
-**18. Nếu file vừa được kiểm tra tồn tại rồi bị xóa trước lúc đọc thì sao?**  
-Phải xử lý IOException/NoSuchFileException của thao tác thực; precheck không bảo đảm file tồn tại về sau.
+**18. What if a file is checked for existence and then deleted before reading?**  
+Handle `IOException`/`NoSuchFileException` on the actual operation; pre-checks do not guarantee future existence.
 
-**19. Có nên test I/O lazy failure bằng `Thread.sleep()` và thay đổi quyền file không?**  
-Thường không; khó xác định giữa OS/CI. Fake reader ném theo số lần đọc ổn định hơn.
+**19. Should lazy I/O failures be tested using `Thread.sleep()` and file permission changes?**  
+Usually no; results vary across OS/CI environments. A fake reader throwing on a specific read count is far more deterministic.
 
-**20. `Files.readString` có từ Java 8 không?**  
-Không, có từ Java 11. Với module Java 8, dùng API tương thích hoặc ghi rõ mức JDK cần có.
+**20. Has `Files.readString` existed since Java 8?**  
+No, since Java 11. For the Java 8 module, use compatible APIs or clearly state the required JDK level.
 
-## 21. Nguồn tham khảo chính thức (API hiện vẫn áp dụng)
+## 21. Official Reference Sources (Currently Applicable APIs)
 
-Các API được học trong bài được giới thiệu từ **Java 8** và còn được duy trì ở JDK hiện đại. Các phương thức phát hành sau Java 8 đã được ghi rõ để tránh nhầm compatibility:
+The APIs studied here were introduced in **Java 8** and remain maintained in modern JDKs. Methods released after Java 8 have been clearly noted to avoid compatibility confusion:
 
-- [`UncheckedIOException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html): constructor, quan hệ `RuntimeException`, `IOException getCause()`, yêu cầu cause khác null.
-- [`Files` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `lines`, `list`, `walk`, `find`, `walkFileTree`, lazy traversal, tài nguyên stream và lỗi I/O ở hai giai đoạn.
-- [`BufferedReader` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `lines()`, lazy reading, cách bọc IOException và yêu cầu không tương tác reader đồng thời với terminal operation.
-- [`FileVisitor` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileVisitor.html): `visitFileFailed`, `postVisitDirectory` và cách điều khiển duyệt cây.
-- [`SimpleFileVisitor` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): lớp tiện ích xây visitor có chọn lọc.
-- [`Stream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): pipeline lazy, terminal operations, single-use streams và close semantics.
-- [`IOException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/IOException.html): exception I/O checked và phân loại cause.
-- [`NoSuchFileException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/NoSuchFileException.html): subtype dùng khi tệp không tồn tại.
-- [`Files` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html): đối chiếu các API tương thích Java 8.
+- [`UncheckedIOException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html): constructors, `RuntimeException` inheritance, `IOException getCause()`, non-null cause requirement.
+- [`Files` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `lines`, `list`, `walk`, `find`, `walkFileTree`, lazy traversal, stream resources, and two-stage I/O errors.
+- [`BufferedReader` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `lines()`, lazy reading, `IOException` wrapping, and requirement not to operate on the reader concurrently with terminal operations.
+- [`FileVisitor` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileVisitor.html): `visitFileFailed`, `postVisitDirectory`, and controlling tree traversal.
+- [`SimpleFileVisitor` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): convenience class for selective visitors.
+- [`Stream` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): lazy pipelines, terminal operations, single-use streams, and close semantics.
+- [`IOException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/IOException.html): checked I/O exceptions and cause classification.
+- [`NoSuchFileException` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/NoSuchFileException.html): subtype used when a file does not exist.
+- [`Files` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/nio/file/Files.html): cross-reference for Java 8 compatible APIs.
 
-**Nguyên tắc kết luận:** Lỗi I/O có thể xảy ra **trong lúc duyệt chứ không chỉ lúc mở**. Khi dùng Stream với tệp/thư mục, cần dự trù `UncheckedIOException`, bảo tồn `IOException` cause, đóng tài nguyên, và không đánh dấu thành công cho một traversal đã xử lý dở. Nếu cần policy tiếp tục qua từng entry lỗi, chọn API visitor và ghi nhận kết quả thiếu rõ ràng.
+**Concluding principle:** I/O errors can happen **during traversal, not just on open**. When using Streams with files or directories, anticipate `UncheckedIOException`, preserve the `IOException` cause, close resources, and never mark an incomplete traversal as successful. When you need a policy to continue past individual entry errors, choose a visitor API and record incomplete results explicitly.

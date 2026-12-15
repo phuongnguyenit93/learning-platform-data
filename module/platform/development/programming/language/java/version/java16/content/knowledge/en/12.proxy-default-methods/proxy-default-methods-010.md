@@ -1,12 +1,12 @@
-# Kiểm thử proxy có default method và phương thức abstract
+# Testing proxies with default methods and abstract methods
 
-Khi kiểm thử Java dynamic proxy, cần xác nhận cả hai nhánh xử lý trong `InvocationHandler`: default method được chạy bằng `InvocationHandler.invokeDefault`, còn phương thức abstract được handler xử lý hoặc ủy quyền đến implementation thật. Một bài kiểm thử tốt nên quan sát kết quả công khai, thứ tự lời gọi và ngoại lệ; không phụ thuộc tên lớp proxy do JDK sinh ra hay chi tiết bytecode nội bộ.
+When testing a Java dynamic proxy, verify both handling branches in `InvocationHandler`: default methods executed via `InvocationHandler.invokeDefault`, and abstract methods handled by the handler or delegated to a real implementation. A good test should observe public results, call order, and exceptions; do not depend on JDK-generated proxy class names or internal bytecode details.
 
-`Proxy`, `InvocationHandler` và `InvocationHandler.invokeDefault` là các API Java hiện hành. `invokeDefault` có từ Java 16. Ví dụ trong bài dùng JUnit Jupiter (JUnit 5) để minh họa cách viết kiểm thử tự động trên JDK 16 trở lên.
+`Proxy`, `InvocationHandler`, and `InvocationHandler.invokeDefault` are current Java APIs. `invokeDefault` has been available since Java 16. The examples in this guide use JUnit Jupiter (JUnit 5) to demonstrate automated testing on JDK 16 and later.
 
-## 1. Xác định hành vi cần kiểm thử
+## 1. Identifying the behaviors to test
 
-Giả sử interface có một phương thức abstract cung cấp giá trị gốc, cùng một số default method dùng giá trị đó để tính kết quả:
+Suppose an interface has an abstract method providing a base value, along with several default methods using that value to compute results:
 
 ```java
 public interface PricingService {
@@ -30,20 +30,20 @@ public interface PricingService {
 }
 ```
 
-Trong factory ở phần tiếp theo, interface này được đặt lồng trong `PricingProxyFactory` để ví dụ có thể dùng một file riêng cho factory; vì vậy test tham chiếu kiểu `PricingProxyFactory.PricingService`.
+In the factory below, this interface is nested inside `PricingProxyFactory` so the example can use a dedicated file for the factory; hence the tests reference the type `PricingProxyFactory.PricingService`.
 
-Các trường hợp nên có trong bộ kiểm thử:
+Cases that should be included in the test suite:
 
-- Gọi trực tiếp phương thức abstract để xác nhận handler trả về dữ liệu.
-- Gọi default method độc lập để xác nhận handler chạy phần thân mặc định.
-- Gọi default method gọi một phương thức abstract để xác nhận lời gọi lồng nhau quay lại handler.
-- Truyền đối số vào default method để xác nhận đối số được chuyển tiếp nguyên vẹn.
-- Kiểm tra ngoại lệ phát sinh trong default method được truyền về client.
-- Kiểm tra `equals`, `hashCode`, `toString` nếu handler có chính sách xử lý riêng cho các phương thức của `Object`.
+- Calling an abstract method directly to confirm the handler returns data.
+- Calling a standalone default method to confirm the handler runs the default body.
+- Calling a default method that invokes an abstract method to confirm nested calls return to the handler.
+- Passing arguments into a default method to confirm arguments are forwarded intact.
+- Verifying exceptions thrown inside a default method propagate to the client.
+- Verifying `equals`, `hashCode`, and `toString` if the handler defines a custom policy for `Object` methods.
 
-## 2. Tạo proxy dùng trong kiểm thử
+## 2. Creating the proxy used in tests
 
-Factory dưới đây tạo proxy cho `PricingService`. Handler ghi nhận tên các phương thức nghiệp vụ được gọi, chạy default method qua `invokeDefault` và tự xử lý phương thức abstract `basePrice()`.
+The factory below creates a proxy for `PricingService`. The handler records the names of invoked business methods, runs default methods via `invokeDefault`, and handles the abstract `basePrice()` method itself.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -110,13 +110,13 @@ public class PricingProxyFactory {
 }
 ```
 
-Factory này dùng danh sách `calls` được truyền từ test để quan sát luồng xử lý. Trong ứng dụng thật, handler có thể ghi log hoặc áp dụng chính sách khác; danh sách ghi nhận ở đây chỉ phục vụ kiểm thử.
+This factory uses the `calls` list passed from the test to observe the execution flow. In a real application, the handler might log or enforce another policy; the recording list here serves only for testing.
 
-## 3. Kiểm thử phương thức abstract
+## 3. Testing abstract methods
 
-Phương thức abstract không có phần thân để `invokeDefault` thực thi. Handler phải tự cung cấp kết quả hoặc gọi implementation đích. Với factory trên, `basePrice()` trả về giá trị đã truyền vào khi tạo proxy.
+An abstract method has no body for `invokeDefault` to execute. The handler must compute the result itself or invoke a target implementation. With the factory above, `basePrice()` returns the value passed when creating the proxy.
 
-Đặt phương thức kiểm thử trong lớp `PricingProxyTest`. Các phương thức ở những phần sau cũng được thêm vào cùng lớp này.
+Place the test method in the `PricingProxyTest` class. The test methods in the following sections are also added to this same class.
 
 ```java
 class PricingProxyTest {
@@ -132,11 +132,11 @@ class PricingProxyTest {
 }
 ```
 
-Test xác nhận hai điều: kết quả trả về đúng là `100`, và handler đã nhận lời gọi `basePrice`. Kiểm tra danh sách lời gọi giúp phát hiện trường hợp handler vô tình bỏ qua hoặc định tuyến sai phương thức.
+The test verifies two things: the return value is `100`, and the handler received the `basePrice` call. Checking the call list helps catch cases where the handler accidentally skips or misroutes a method.
 
-## 4. Kiểm thử default method gọi phương thức abstract
+## 4. Testing a default method that calls an abstract method
 
-`totalPrice()` là default method. Phần thân của nó gọi `basePrice()` và `tax()` trên `this`. Khi default method chạy trên proxy qua `InvocationHandler.invokeDefault`, hai lời gọi bên trong tiếp tục đi qua proxy và quay lại handler.
+`totalPrice()` is a default method. Its body calls `basePrice()` and `tax()` on `this`. When the default method executes on the proxy via `InvocationHandler.invokeDefault`, those two inner calls continue through the proxy and route back to the handler.
 
 ```java
 @Test
@@ -152,11 +152,11 @@ void defaultMethodCanCallAbstractMethodThroughProxy() {
 }
 ```
 
-Thứ tự mong đợi là `totalPrice`, `basePrice`, `tax`. Test này xác nhận default method được chạy, phương thức abstract được handler xử lý, và default method `tax()` tiếp tục được chuyển đến handler rồi chạy đúng phần thân mặc định.
+The expected order is `totalPrice`, `basePrice`, `tax`. This test confirms that the default method runs, the abstract method is handled by the handler, and the `tax()` default method is dispatched to the handler again and executes its default body.
 
-## 5. Kiểm thử default method có đối số
+## 5. Testing default methods with arguments
 
-Đối số của phương thức proxy được chuyển đến handler dưới dạng `Object[]`. Với tham số primitive như `int`, giá trị được boxing thành `Integer`. Khi handler chuyển tiếp nguyên mảng cho `invokeDefault`, JDK thực hiện việc chuyển đổi phù hợp để chạy phương thức.
+Proxy method arguments are passed to the handler as `Object[]`. For primitive parameters like `int`, values are boxed as `Integer`. When the handler forwards the array intact to `invokeDefault`, the JDK performs the appropriate conversion to execute the method.
 
 ```java
 @Test
@@ -172,11 +172,11 @@ void defaultMethodReceivesItsArguments() {
 }
 ```
 
-Với giá gốc `100`, thuế `10` và mức giảm `20%`, kết quả là `88`. Danh sách lời gọi xác nhận `discountedTotal(20)` nhận đúng đường đi qua `totalPrice`, `basePrice` và `tax`.
+With a base price of `100`, tax of `10`, and a `20%` discount, the result is `88`. The call list confirms that `discountedTotal(20)` takes the expected path through `totalPrice`, `basePrice`, and `tax`.
 
-## 6. Kiểm thử ngoại lệ từ default method
+## 6. Testing exceptions from default methods
 
-`invokeDefault` gọi phần thân default method trực tiếp. Nếu phần thân ném unchecked exception, handler có thể để ngoại lệ truyền ra client. Ví dụ `divide(0)` gây `ArithmeticException`:
+`invokeDefault` invokes the default method body directly. If the body throws an unchecked exception, the handler can let the exception propagate to the client. For example, `divide(0)` throws `ArithmeticException`:
 
 ```java
 @Test
@@ -190,11 +190,11 @@ void exceptionFromDefaultMethodReachesCaller() {
 }
 ```
 
-Không có `InvocationTargetException` ở đây vì handler gọi default method bằng `InvocationHandler.invokeDefault`, không phải `Method.invoke`. Nếu handler ủy quyền đến target bằng `Method.invoke(target, args)`, ngoại lệ do target ném ra sẽ được bọc trong `InvocationTargetException`; khi đó handler thường lấy `getCause()` để chuyển tiếp lỗi gốc.
+There is no `InvocationTargetException` here because the handler calls the default method using `InvocationHandler.invokeDefault`, not `Method.invoke`. If a handler delegates to a target using `Method.invoke(target, args)`, exceptions thrown by the target are wrapped in `InvocationTargetException`; in that case, the handler typically calls `getCause()` to propagate the original error.
 
-## 7. Kiểm thử các phương thức của Object và nhận diện proxy
+## 7. Testing Object methods and proxy detection
 
-Các phương thức `equals`, `hashCode` và `toString` cũng có thể được chuyển đến handler. Nếu handler định nghĩa chính sách riêng cho chúng, nên kiểm thử chính sách đó để tránh lỗi khi framework hoặc thư viện gọi các phương thức này.
+The `equals`, `hashCode`, and `toString` methods can also be dispatched to the handler. If the handler defines a custom policy for them, test that policy to prevent issues when frameworks or libraries invoke these methods.
 
 ```java
 @Test
@@ -210,13 +210,13 @@ void proxyAndObjectMethodsFollowTheConfiguredPolicy() {
 }
 ```
 
-Trong test này, `Proxy.isProxyClass` xác nhận lớp thực tế là lớp proxy do JDK tạo, còn `Proxy.getInvocationHandler` xác nhận proxy có handler. Không nên assert tên lớp được sinh tự động, vì tên và chi tiết triển khai nội bộ không phải hợp đồng API ổn định.
+In this test, `Proxy.isProxyClass` verifies that the runtime class is a JDK-generated proxy class, and `Proxy.getInvocationHandler` verifies that the proxy has a handler. Do not assert on the generated class name, because internal names and implementation details are not part of a stable API contract.
 
-Nếu cần kiểm tra chính handler đã gắn vào proxy, có thể lấy kết quả `Proxy.getInvocationHandler(service)` và so sánh với handler mà factory đã tạo. Trong thiết kế test thực tế, có thể trả về một cấu trúc chứa cả proxy lẫn handler để kiểm tra rõ ràng hơn.
+If you need to verify the exact handler attached to the proxy, you can retrieve `Proxy.getInvocationHandler(service)` and compare it against the handler created by the factory. In a real test design, you could return a structure holding both the proxy and the handler for clearer verification.
 
-## 8. Tổ chức bộ test JUnit Jupiter
+## 8. Organizing the JUnit Jupiter test suite
 
-Các phương thức test ở trên có thể đặt trong cùng một lớp test `PricingProxyTest`. Phần import tĩnh thường dùng gồm:
+The test methods above can be placed in a single `PricingProxyTest` test class. Common static and regular imports include:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -230,34 +230,34 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 ```
 
-Đưa các import này lên đầu file `PricingProxyTest.java`. Các đoạn test ở mục 4 đến mục 7 là những phương thức thành viên bổ sung trong lớp đã tạo ở mục 3; khi ghép lại, giữ một dấu `}` đóng lớp ở cuối file.
+Place these imports at the top of `PricingProxyTest.java`. The test snippets in sections 4 through 7 are additional member methods in the class created in section 3; when assembling them, keep a single closing `}` for the class at the end of the file.
 
-Mỗi test tạo proxy và danh sách ghi nhận riêng để không chia sẻ trạng thái giữa các test. JUnit Jupiter tự quản lý việc thực thi các phương thức có `@Test`; khi chạy song song, không nên dùng chung một danh sách mutable hoặc proxy có handler chứa trạng thái không an toàn giữa các test.
+Each test creates its own proxy and recording list so state is not shared across tests. JUnit Jupiter manages the execution of `@Test` methods; when running tests in parallel, avoid sharing a mutable list or a proxy whose handler holds unsafe shared state across tests.
 
-Khi dự án đã dùng JUnit Jupiter, giữ dependency test trong cấu hình test scope của build tool. Không cần thêm thư viện mocking chỉ để kiểm tra hành vi cơ bản của JDK dynamic proxy; một handler nhỏ có thể thể hiện rõ luồng gọi và kết quả mong đợi.
+When a project already uses JUnit Jupiter, keep the test dependency in the test scope of your build tool. There is no need to add a mocking library just to test basic JDK dynamic proxy behavior; a small handler clearly demonstrates the call flow and expected results.
 
-## 9. Những điều nên và không nên kiểm thử
+## 9. What to test and what to avoid
 
-| Nên kiểm thử | Tránh phụ thuộc |
+| Should test | Avoid depending on |
 |---|---|
-| Kết quả trả về từ default method và abstract method | Tên lớp proxy do JDK sinh ra |
-| Thứ tự lời gọi qua handler khi đây là hợp đồng cần giữ | Bytecode hoặc tên method nội bộ của lớp proxy |
-| Đối số được chuyển đúng và ngoại lệ đúng loại được truyền về | Cách JDK tạo hoặc lưu lớp proxy trong bộ nhớ |
-| Chính sách `equals`, `hashCode`, `toString` do ứng dụng định nghĩa | Thứ tự gọi nội bộ không được API cam kết |
-| Hành vi với phương thức không tham số và primitive | Giả định `args` luôn là mảng khác `null` |
+| Return values from default and abstract methods | JDK-generated proxy class names |
+| Call order through the handler when it is part of the contract | Bytecode or internal method names of the proxy class |
+| Accurate argument forwarding and propagation of expected exception types | How the JDK generates or caches proxy classes in memory |
+| Application-defined `equals`, `hashCode`, and `toString` policies | Internal call ordering not guaranteed by the API |
+| Behavior with zero-argument methods and primitives | Assuming `args` is always a non-`null` array |
 
-Không nên viết test cố ý gọi `Method.invoke(proxy, args)` đến khi tràn stack để chứng minh lỗi đệ quy. Test như vậy không ổn định, tiêu tốn tài nguyên và có thể làm hỏng tiến trình test. Hãy kiểm tra trực tiếp handler đang dùng `InvocationHandler.invokeDefault` cho default method và không phản chiếu lại cùng lời gọi trên proxy.
+Do not write tests that intentionally call `Method.invoke(proxy, args)` until stack overflow to prove the recursion bug. Such tests are flaky, waste resources, and can crash the test runner. Instead, verify directly that the handler uses `InvocationHandler.invokeDefault` for default methods and does not reflectively invoke the same call back onto the proxy.
 
-## 10. Chạy kiểm thử và đánh giá kết quả
+## 10. Running tests and evaluating results
 
-Khi chạy bộ test, cần bảo đảm JUnit Jupiter có trên test classpath và ứng dụng được biên dịch bằng JDK 16 trở lên vì ví dụ dùng `InvocationHandler.invokeDefault`. Với dự án dùng Maven hoặc Gradle, chạy task test tiêu chuẩn của dự án để nhận báo cáo pass/fail.
+When running the test suite, ensure JUnit Jupiter is on the test classpath and the application is compiled with JDK 16 or later because the examples use `InvocationHandler.invokeDefault`. For Maven or Gradle projects, run the project's standard test task to get the pass/fail report.
 
-Khi test thất bại, kiểm tra theo thứ tự:
+When a test fails, check in order:
 
-1. `method.isDefault()` có nhận diện đúng phương thức được gọi không?
-2. Handler có truyền đúng `proxy`, `method` và `args` vào `invokeDefault` không?
-3. Nhánh xử lý phương thức abstract có trả kiểu dữ liệu phù hợp với chữ ký không?
-4. Default method có gọi thêm phương thức qua `this` và tạo ra lời gọi handler lồng nhau như dự kiến không?
-5. Ngoại lệ được ném trực tiếp từ default method hay được bọc khi ủy quyền bằng `Method.invoke`?
+1. Does `method.isDefault()` accurately identify the invoked method?
+2. Does the handler pass the right `proxy`, `method`, and `args` to `invokeDefault`?
+3. Does the abstract-method branch return a data type compatible with the signature?
+4. Does the default method invoke additional methods via `this` and produce the expected nested handler calls?
+5. Is the exception thrown directly from the default method or wrapped when delegating with `Method.invoke`?
 
-Một bộ kiểm thử proxy có chất lượng xác nhận hành vi quan sát được từ interface, đường đi qua handler và hợp đồng ngoại lệ. Khi tập trung vào những điểm đó, test vẫn có giá trị khi JDK thay đổi chi tiết triển khai lớp proxy ở các phiên bản sau.
+A high-quality proxy test suite verifies the behavior observable through the interface, the path through the handler, and the exception contract. Focusing on those aspects ensures tests remain valid even when the JDK changes internal proxy class implementation details in future versions.

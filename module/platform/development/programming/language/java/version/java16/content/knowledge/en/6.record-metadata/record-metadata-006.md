@@ -1,17 +1,17 @@
-# Annotation target RECORD_COMPONENT và retention khi đọc metadata
+# Annotation Target RECORD_COMPONENT and Retention When Reading Metadata
 
-Record cho phép khai báo annotation trực tiếp trên từng component trong record header. Từ Java 16, annotation có thể sử dụng `ElementType.RECORD_COMPONENT` để chỉ rõ rằng nó áp dụng cho record component. Khi cần đọc thông tin này bằng Reflection, annotation còn phải có retention phù hợp: thông thường là `RetentionPolicy.RUNTIME`.
+Records allow annotations to be declared directly on each component in the record header. Starting in Java 16, annotations can use `ElementType.RECORD_COMPONENT` to specify that they apply to a record component. When this information needs to be read via Reflection, the annotation must also have an appropriate retention policy: typically `RetentionPolicy.RUNTIME`.
 
-Hai khái niệm này giải quyết hai vấn đề khác nhau:
+These two concepts solve two different problems:
 
-- **Target** quy định annotation được phép xuất hiện ở đâu, đồng thời ảnh hưởng đến việc annotation trên record component có được lan truyền tới field, accessor hoặc tham số canonical constructor hay không.
-- **Retention** quy định annotation được giữ lại đến giai đoạn nào. Muốn đọc annotation bằng Reflection lúc chương trình chạy, cần `RUNTIME`.
+- **Target** specifies where an annotation is allowed to appear, and also affects whether an annotation on a record component is propagated to the corresponding field, accessor, or canonical constructor parameter.
+- **Retention** specifies how long the annotation is retained. To read an annotation via Reflection at runtime, `RUNTIME` is required.
 
-Bài học thuộc chương **Metadata record** của module **JAVA_VERSION_JAVA16**. Các API và quy tắc dưới đây là tính năng chính thức từ Java 16, vẫn dùng được trong Java hiện đại.
+This lesson belongs to the **Record Metadata** chapter of the **JAVA_VERSION_JAVA16** module. The APIs and rules below are official features since Java 16 and remain usable in modern Java.
 
-## 1. Record component có thể mang annotation
+## 1. Record Components Can Carry Annotations
 
-Ví dụ record:
+Example record:
 
 ```java
 record Customer(
@@ -20,16 +20,16 @@ record Customer(
 ) {}
 ```
 
-Mỗi thành phần trong record header là một record component. Ta có thể gắn annotation vào component để mô tả ý nghĩa dữ liệu, ví dụ nhãn hiển thị, quy tắc kiểm tra hoặc thông tin ánh xạ:
+Each element in the record header is a record component. You can attach annotations to components to describe data semantics, such as display labels, validation rules, or mapping metadata:
 
 ```java
 record Customer(
-        @DisplayName("Mã khách hàng") long id,
-        @DisplayName("Tên khách hàng") String name
+        @DisplayName("Customer ID") long id,
+        @DisplayName("Customer Name") String name
 ) {}
 ```
 
-Để annotation chỉ áp dụng cho record component, khai báo:
+To make an annotation apply only to record components, declare:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -44,35 +44,35 @@ import java.lang.annotation.Target;
 }
 ```
 
-`ElementType.RECORD_COMPONENT` được bổ sung trong Java 16 cùng với record. Nó cho phép trình biên dịch kiểm tra annotation được đặt đúng vị trí record component. Annotation này không tự động trở thành annotation của field hoặc accessor tương ứng.
+`ElementType.RECORD_COMPONENT` was added in Java 16 along with records. It lets the compiler verify that the annotation is placed in a valid record component position. This annotation does not automatically become an annotation on the corresponding field or accessor.
 
-## 2. Target và retention khác nhau thế nào?
+## 2. How Do Target and Retention Differ?
 
-`@Target` và `@Retention` đều là meta-annotation dùng để định nghĩa cách một annotation hoạt động, nhưng chúng có vai trò riêng.
+`@Target` and `@Retention` are both meta-annotations used to define how an annotation behaves, but they serve distinct roles.
 
-### 2.1. `@Target` — vị trí được phép gắn annotation
+### 2.1. `@Target` — Allowed Placement Locations
 
-`@Target` nhận các giá trị `ElementType`. Với record, các target đáng chú ý gồm:
+`@Target` accepts `ElementType` values. For records, notable targets include:
 
-| Target | Vị trí áp dụng |
+| Target | Application site |
 | --- | --- |
-| `RECORD_COMPONENT` | Chính record component trong record header |
-| `FIELD` | Field tương ứng |
-| `METHOD` | Accessor method tương ứng |
-| `PARAMETER` | Tham số của canonical constructor tương ứng |
-| `TYPE_USE` | Vị trí sử dụng kiểu, ví dụ kiểu component hoặc kiểu generic lồng bên trong |
+| `RECORD_COMPONENT` | The record component itself in the record header |
+| `FIELD` | The corresponding field |
+| `METHOD` | The corresponding accessor method |
+| `PARAMETER` | The corresponding canonical constructor parameter |
+| `TYPE_USE` | A type use site, such as the component type or a nested generic type |
 
-Nếu annotation chỉ khai báo:
+If an annotation only declares:
 
 ```java
 @Target(ElementType.RECORD_COMPONENT)
 ```
 
-thì annotation có thể đặt trên component và được đọc qua metadata của component. Nó không được áp dụng cho field, accessor hoặc tham số constructor.
+then the annotation can be placed on the component and read via the component's metadata. It is not applied to the field, accessor, or constructor parameter.
 
-Một điểm dễ nhầm: annotation **không có** target `RECORD_COMPONENT` vẫn có thể được viết tại vị trí record component nếu target của nó phù hợp với một context liên quan như `FIELD`, `METHOD`, `PARAMETER` hoặc `TYPE_USE`. Khi đó annotation áp dụng cho khai báo tương ứng hoặc kiểu, chứ không nhất thiết áp dụng cho chính record component. Ví dụ, annotation chỉ có target `FIELD` có thể được đặt trước kiểu component và được lan truyền tới field; `RecordComponent.getAnnotation(...)` không đọc được annotation này vì nó không áp dụng trong record component context.
+An easily confused point: an annotation **without** the `RECORD_COMPONENT` target can still be written at the record component position if its target matches a related context such as `FIELD`, `METHOD`, `PARAMETER`, or `TYPE_USE`. In that case, the annotation applies to the corresponding declaration or type, not necessarily to the record component itself. For example, an annotation with only the `FIELD` target can be placed before the component type and propagated to the field; `RecordComponent.getAnnotation(...)` cannot read this annotation because it does not apply in the record component context.
 
-Ví dụ ngắn với annotation chỉ dành cho field:
+Short example with a field-only annotation:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -83,36 +83,36 @@ record Item(@FieldTag String code) {}
 
 // component.getAnnotation(FieldTag.class) -> null
 // Item.class.getDeclaredField("code")
-//         .getAnnotation(FieldTag.class) -> annotation FieldTag
+//         .getAnnotation(FieldTag.class) -> FieldTag annotation
 ```
 
-Nếu muốn annotation cũng xuất hiện ở các thành phần được compiler sinh ra, phải khai báo các target tương ứng. Quy tắc lan truyền cụ thể còn phụ thuộc accessor và canonical constructor được khai báo tường minh hay ngầm định; xem phần 5.
+If you want the annotation to also appear on compiler-generated members, you must declare the corresponding targets. Specific propagation rules also depend on whether the accessor and canonical constructor are declared explicitly or implicitly; see Section 5.
 
-Nếu không khai báo `@Target`, annotation không bị giới hạn bởi danh sách target cụ thể. Tuy nhiên, khi thiết kế annotation cho record, khai báo rõ target giúp thể hiện chủ đích và tránh sử dụng nhầm vị trí.
+If `@Target` is omitted, the annotation is not restricted to a specific target list. However, when designing annotations for records, explicitly declaring the target clarifies intent and prevents misplaced usage.
 
-### 2.2. `@Retention` — annotation được giữ đến khi nào?
+### 2.2. `@Retention` — How Long Is the Annotation Retained?
 
-`@Retention` nhận một giá trị `RetentionPolicy`:
+`@Retention` accepts a `RetentionPolicy` value:
 
-| Retention | Hành vi | Đọc được bằng Reflection lúc runtime? |
+| Retention | Behavior | Readable via Reflection at runtime? |
 | --- | --- | :---: |
-| `SOURCE` | Chỉ tồn tại trong mã nguồn; compiler loại bỏ khỏi bytecode | Không |
-| `CLASS` | Được ghi vào class file nhưng không được VM yêu cầu giữ để Reflection đọc lúc runtime | Không |
-| `RUNTIME` | Được giữ để có thể truy cập bằng Reflection lúc runtime | **Có** |
+| `SOURCE` | Exists only in source code; discarded by the compiler from bytecode | No |
+| `CLASS` | Recorded in the class file, but the VM is not required to retain it for runtime Reflection | No |
+| `RUNTIME` | Retained so it can be accessed via Reflection at runtime | **Yes** |
 
-Nếu không khai báo `@Retention`, retention mặc định là `CLASS`. Vì vậy, annotation có thể xuất hiện trong mã nguồn và class file nhưng `RecordComponent.getAnnotation(...)` không đọc được nó lúc chạy.
+If `@Retention` is omitted, the default retention is `CLASS`. Thus, an annotation may appear in source code and the class file, yet `RecordComponent.getAnnotation(...)` cannot read it at runtime.
 
-Khi mục tiêu là đọc metadata bằng Reflection, khai báo tường minh:
+When the goal is to read metadata via Reflection, explicitly declare:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
 ```
 
-**Ghi nhớ:** `@Target(RECORD_COMPONENT)` cho phép gắn annotation lên component; `@Retention(RUNTIME)` giúp Reflection đọc annotation ở runtime. Chỉ có một trong hai là chưa đủ cho mục tiêu này.
+**Remember:** `@Target(RECORD_COMPONENT)` allows attaching the annotation to the component; `@Retention(RUNTIME)` enables Reflection to read the annotation at runtime. Having only one of the two is not sufficient for this goal.
 
-## 3. Ví dụ hoàn chỉnh: Đọc annotation từ RecordComponent
+## 3. Complete Example: Reading an Annotation from RecordComponent
 
-Lưu thành tệp `RecordComponentAnnotationDemo.java`:
+Save as `RecordComponentAnnotationDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -130,8 +130,8 @@ public class RecordComponentAnnotationDemo {
     }
 
     public record Customer(
-            @DisplayName("Mã khách hàng") long id,
-            @DisplayName("Tên khách hàng") String name
+            @DisplayName("Customer ID") long id,
+            @DisplayName("Customer Name") String name
     ) {}
 
     public static void main(String[] args) {
@@ -151,38 +151,38 @@ public class RecordComponentAnnotationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ```bash
 javac RecordComponentAnnotationDemo.java
 java RecordComponentAnnotationDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-id -> Mã khách hàng
-name -> Tên khách hàng
+id -> Customer ID
+name -> Customer Name
 ```
 
-Điểm chính trong ví dụ:
+Key points in the example:
 
-1. `DisplayName` được giới hạn bằng `@Target(ElementType.RECORD_COMPONENT)`.
-2. `@Retention(RetentionPolicy.RUNTIME)` giúp giữ annotation cho Reflection.
-3. `Customer.class.getRecordComponents()` trả về metadata từng component.
-4. `component.getAnnotation(DisplayName.class)` lấy annotation gắn trực tiếp trên component.
-5. Nếu không có annotation, chương trình dùng tên component làm nhãn mặc định.
+1. `DisplayName` is restricted by `@Target(ElementType.RECORD_COMPONENT)`.
+2. `@Retention(RetentionPolicy.RUNTIME)` keeps the annotation available for Reflection.
+3. `Customer.class.getRecordComponents()` returns metadata for each component.
+4. `component.getAnnotation(DisplayName.class)` retrieves the annotation attached directly to the component.
+5. If no annotation is present, the program uses the component name as the default label.
 
-`RecordComponent` cung cấp các phương thức quen thuộc của `AnnotatedElement`, gồm `getAnnotation(...)`, `getAnnotations()` và `getDeclaredAnnotations()`. Với annotation đặt trực tiếp trên component, `getAnnotation(...)` là cách đọc ngắn gọn.
+`RecordComponent` provides the familiar methods of `AnnotatedElement`, including `getAnnotation(...)`, `getAnnotations()`, and `getDeclaredAnnotations()`. For annotations placed directly on the component, `getAnnotation(...)` is the concise way to read them.
 
-## 4. Phân biệt annotation trên component với annotation trên kiểu
+## 4. Distinguishing Component Annotations from Type Annotations
 
-Một annotation có thể mô tả **component declaration** hoặc mô tả **type use**. Hai vị trí này có API Reflection tương ứng khác nhau.
+An annotation may describe a **component declaration** or describe a **type use**. These two locations have different corresponding Reflection APIs.
 
-- Annotation có target `RECORD_COMPONENT` được đọc từ `RecordComponent`.
-- Annotation có target `TYPE_USE` được đọc từ đối tượng `AnnotatedType` mà `RecordComponent.getAnnotatedType()` trả về.
+- Annotations targeting `RECORD_COMPONENT` are read from `RecordComponent`.
+- Annotations targeting `TYPE_USE` are read from the `AnnotatedType` object returned by `RecordComponent.getAnnotatedType()`.
 
-Ví dụ annotation đánh dấu kiểu dữ liệu:
+Example of an annotation marking a data type:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -219,33 +219,33 @@ public class RecordTypeUseAnnotationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
 ```
 
-Ở đây, `@Sensitive` gắn lên kiểu phần tử `String` bên trong `List`, nên cần đi từ `getAnnotatedType()` đến tham số kiểu bằng `AnnotatedParameterizedType`. Nó không phải annotation declaration của record component và không nên tìm bằng `component.getAnnotation(Sensitive.class)`.
+Here, `@Sensitive` is attached to the `String` element type inside `List`, so you must navigate from `getAnnotatedType()` to the type argument using `AnnotatedParameterizedType`. It is not a declaration annotation of the record component and should not be looked up with `component.getAnnotation(Sensitive.class)`.
 
-Với component có kiểu đơn giản như `@Sensitive String name`, annotation kiểu được đọc trực tiếp từ `component.getAnnotatedType().getAnnotation(Sensitive.class)`. Khi phân tích kiểu generic lồng nhau, cần đi tiếp qua các API `AnnotatedParameterizedType`, `AnnotatedArrayType` hoặc dạng `AnnotatedType` phù hợp.
+For a component with a simple type like `@Sensitive String name`, the type annotation is read directly via `component.getAnnotatedType().getAnnotation(Sensitive.class)`. When analyzing nested generic types, you must traverse through `AnnotatedParameterizedType`, `AnnotatedArrayType`, or the appropriate `AnnotatedType` subtype.
 
-## 5. Annotation có thể được lan truyền tới field, accessor và constructor parameter
+## 5. Annotations Can Propagate to Fields, Accessors, and Constructor Parameters
 
-Một record component liên quan đến các thành phần mà Java tạo ra:
+A record component is associated with members generated by Java:
 
-- Field lưu giá trị component.
-- Accessor method đọc giá trị component.
-- Tham số tương ứng trong canonical constructor.
+- The field storing the component value.
+- The accessor method reading the component value.
+- The corresponding parameter in the canonical constructor.
 
-Nếu annotation khai báo nhiều target thích hợp, annotation gắn trên record component có thể được compiler lan truyền đến các thành phần tương ứng. Annotation được lan truyền theo target mà nó hỗ trợ; không phải mọi annotation component đều tự động xuất hiện ở mọi vị trí.
+If an annotation declares multiple suitable targets, an annotation placed on the record component can be propagated by the compiler to the corresponding members. Annotations are propagated according to the targets they support; not every component annotation automatically appears at every location.
 
-Có ba chi tiết cần phân biệt:
+There are three details to distinguish:
 
-- **Field:** field component được khai báo ngầm định. Annotation được lan truyền tới field nếu annotation áp dụng trong field declaration context (`FIELD`) hoặc type context thích hợp.
-- **Accessor:** annotation được lan truyền tới accessor **ngầm định** nếu annotation áp dụng trong method declaration context (`METHOD`) hoặc type context thích hợp. Nếu record tự khai báo accessor tường minh, annotation trên component không được tự động lan truyền sang method đó; cần gắn annotation trực tiếp lên method nếu muốn Reflection đọc ở đó.
-- **Tham số canonical constructor:** annotation được lan truyền tới các formal parameter được khai báo ngầm định, chẳng hạn khi canonical constructor được compiler sinh hoặc được viết theo dạng compact. Nếu dùng normal canonical constructor với danh sách tham số viết tường minh, annotation trên component và annotation trên tham số có thể khác nhau; hãy gắn annotation trực tiếp lên tham số nếu cần.
+- **Field:** the component field is implicitly declared. An annotation is propagated to the field if it is applicable in the field declaration context (`FIELD`) or an appropriate type context.
+- **Accessor:** an annotation is propagated to an **implicit** accessor if it is applicable in the method declaration context (`METHOD`) or an appropriate type context. If the record explicitly declares the accessor, annotations on the component are not automatically propagated to that method; you must annotate the method directly if you want Reflection to read it there.
+- **Canonical constructor parameter:** an annotation is propagated to implicitly declared formal parameters, such as when the canonical constructor is compiler-generated or written in compact form. If using a normal canonical constructor with an explicitly written parameter list, annotations on the component and annotations on the parameter can differ; annotate the parameter directly if needed.
 
-Ví dụ annotation chỉ dành cho component:
+Example of a component-only annotation:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -255,9 +255,9 @@ Ví dụ annotation chỉ dành cho component:
 }
 ```
 
-Với `ComponentLabel`, Reflection đọc được annotation qua `RecordComponent`. Annotation này không được sao chép sang field, accessor hoặc tham số canonical constructor vì target không bao gồm `FIELD`, `METHOD` hay `PARAMETER`.
+With `ComponentLabel`, Reflection reads the annotation via `RecordComponent`. This annotation is not copied to the field, accessor, or canonical constructor parameter because the target does not include `FIELD`, `METHOD`, or `PARAMETER`.
 
-Nếu muốn annotation có mặt ở cả các vị trí đó, khai báo target tương ứng:
+If you want the annotation to be present at those locations as well, declare the corresponding targets:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -272,7 +272,7 @@ Nếu muốn annotation có mặt ở cả các vị trí đó, khai báo target
 }
 ```
 
-Ví dụ hoàn chỉnh đọc annotation ở từng vị trí:
+Complete example reading the annotation at each location:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -318,7 +318,7 @@ public class RecordAnnotationPropagationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 customer-id
@@ -327,9 +327,9 @@ customer-id
 customer-id
 ```
 
-Ví dụ cho thấy cùng một annotation được đọc tại bốn vị trí vì `@Target` liệt kê cả bốn loại declaration. Trong ứng dụng, chỉ nên khai báo những target mà annotation thực sự cần hỗ trợ. Nếu mục đích chỉ là mô tả component cho schema, target `RECORD_COMPONENT` là đủ và rõ nghĩa hơn.
+The example shows the same annotation read at all four locations because `@Target` lists all four declaration kinds. In applications, you should declare only the targets the annotation actually needs to support. If the purpose is solely to describe the component for a schema, targeting `RECORD_COMPONENT` is sufficient and clearer in intent.
 
-Ví dụ trên dùng accessor và canonical constructor ngầm định. Nếu record tự khai báo accessor hoặc normal canonical constructor, đừng mặc định annotation sẽ được sao chép sang các khai báo tường minh đó. Hai biến thể sau được viết bên trong cùng lớp `RecordAnnotationPropagationDemo` ở ví dụ trước, nơi annotation `AuditTag` đã được khai báo. Accessor tường minh cần có annotation trên chính method:
+The example above uses an implicit accessor and canonical constructor. If the record explicitly declares the accessor or normal canonical constructor, do not assume the annotation will be copied to those explicit declarations. The two variants below are written inside the same `RecordAnnotationPropagationDemo` class from the previous example, where the `AuditTag` annotation is already declared. An explicit accessor needs the annotation on the method itself:
 
 ```java
 public record Customer(@AuditTag("component") long id) {
@@ -340,7 +340,7 @@ public record Customer(@AuditTag("component") long id) {
 }
 ```
 
-Tương tự, với normal canonical constructor tường minh, hãy ghi annotation trên formal parameter nếu muốn đọc nó qua `Parameter.getAnnotation(...)`:
+Similarly, with an explicit normal canonical constructor, place the annotation on the formal parameter if you want to read it via `Parameter.getAnnotation(...)`:
 
 ```java
 public record Customer(@AuditTag("component") long id) {
@@ -350,22 +350,22 @@ public record Customer(@AuditTag("component") long id) {
 }
 ```
 
-Hai đoạn trên là hai biến thể riêng của record `Customer`, không khai báo đồng thời trong cùng một lớp.
+The two snippets above are two separate variants of the `Customer` record, not declared simultaneously in the same class.
 
-## 6. Vì sao Reflection không đọc được annotation?
+## 6. Why Might Reflection Fail to Read an Annotation?
 
-Nếu `component.getAnnotation(MyAnnotation.class)` trả về `null`, hãy kiểm tra các nguyên nhân sau:
+If `component.getAnnotation(MyAnnotation.class)` returns `null`, check the following causes:
 
-| Nguyên nhân | Hệ quả | Cách kiểm tra |
+| Cause | Consequence | How to verify |
 | --- | --- | --- |
-| Không khai báo `@Retention` | Mặc định là `CLASS` | Thêm `@Retention(RetentionPolicy.RUNTIME)` |
-| Dùng `RetentionPolicy.SOURCE` | Annotation bị loại khỏi class file | Đổi thành `RUNTIME` nếu cần đọc lúc chạy |
-| Dùng `RetentionPolicy.CLASS` | Annotation có trong class file nhưng không hiện diện cho runtime reflection | Đổi thành `RUNTIME` |
-| Annotation không có target `RECORD_COMPONENT` | Có thể vẫn được viết tại vị trí component nếu target phù hợp với field, method, parameter hoặc type; khi đó không đọc được như annotation của component | Kiểm tra context áp dụng và đọc đúng Field, Method, Parameter hoặc AnnotatedType |
-| Đọc nhầm vị trí | Annotation có thể nằm trên field, accessor, parameter hoặc type thay vì component | Dùng API reflection tương ứng với vị trí |
-| Đọc nhầm kiểu annotation | Đối số của `getAnnotation(...)` không phải annotation type đã gắn | Kiểm tra đúng class annotation |
+| `@Retention` not declared | Defaults to `CLASS` | Add `@Retention(RetentionPolicy.RUNTIME)` |
+| Uses `RetentionPolicy.SOURCE` | Annotation is omitted from the class file | Change to `RUNTIME` if runtime reading is needed |
+| Uses `RetentionPolicy.CLASS` | Annotation is in the class file, but not available to runtime reflection | Change to `RUNTIME` |
+| Annotation lacks `RECORD_COMPONENT` target | May still be written at the component site if its target matches field, method, parameter, or type; in that case it cannot be read as a component annotation | Check the applicable context and read the right Field, Method, Parameter, or AnnotatedType |
+| Reading the wrong location | Annotation may reside on field, accessor, parameter, or type instead of component | Use the reflection API matching the location |
+| Reading the wrong annotation type | The argument to `getAnnotation(...)` is not the attached annotation type | Verify the exact annotation class |
 
-Ví dụ annotation mặc định retention:
+Example of an annotation with default retention:
 
 ```java
 @interface InternalNote {
@@ -373,21 +373,21 @@ Ví dụ annotation mặc định retention:
 }
 ```
 
-Annotation này mặc định có retention `CLASS`. Dù được đặt ở vị trí hợp lệ, Reflection không thể dùng `getAnnotation(InternalNote.class)` để đọc annotation tại runtime. Khi cần runtime metadata, khai báo rõ `@Retention(RetentionPolicy.RUNTIME)`.
+This annotation defaults to `CLASS` retention. Even when placed in a valid location, Reflection cannot use `getAnnotation(InternalNote.class)` to read the annotation at runtime. When runtime metadata is needed, explicitly declare `@Retention(RetentionPolicy.RUNTIME)`.
 
-Một trường hợp khác là annotation có retention runtime nhưng chỉ được áp dụng cho field. Khi đó, cần đọc bằng `Field.getAnnotation(...)`; gọi `RecordComponent.getAnnotation(...)` không tìm annotation ở field thay cho component.
+Another case is an annotation with runtime retention that only applies to fields. In that case, read it using `Field.getAnnotation(...)`; calling `RecordComponent.getAnnotation(...)` does not search the field on behalf of the component.
 
-## 7. Chọn API Reflection đúng vị trí
+## 7. Choosing the Reflection API for the Right Location
 
-| Vị trí annotation | API để đọc |
+| Annotation location | API to read |
 | --- | --- |
 | Record component declaration | `RecordComponent.getAnnotation(...)` |
-| Field tương ứng | `Field.getAnnotation(...)` |
+| Corresponding field | `Field.getAnnotation(...)` |
 | Accessor method | `Method.getAnnotation(...)` |
-| Tham số canonical constructor | `Parameter.getAnnotation(...)` |
-| Kiểu của component | `RecordComponent.getAnnotatedType()` rồi đọc `AnnotatedType` |
+| Canonical constructor parameter | `Parameter.getAnnotation(...)` |
+| Component type | `RecordComponent.getAnnotatedType()` then read `AnnotatedType` |
 
-Ví dụ, nếu mục tiêu là lấy nhãn của component, không cần tìm field hoặc accessor:
+For example, if the goal is to obtain the component's label, there is no need to look up the field or accessor:
 
 ```java
 for (RecordComponent component : Customer.class.getRecordComponents()) {
@@ -398,11 +398,11 @@ for (RecordComponent component : Customer.class.getRecordComponents()) {
 }
 ```
 
-Nếu mục tiêu là đọc annotation đã được lan truyền, hãy truy cập đúng thành phần tương ứng. Nếu mục tiêu là đọc annotation trên kiểu generic, hãy dùng `getAnnotatedType()`. Phân biệt vị trí giúp tránh nhầm lẫn giữa metadata component và metadata của các thành phần được sinh ra.
+If the goal is to read a propagated annotation, access the corresponding member directly. If the goal is to read an annotation on a generic type, use `getAnnotatedType()`. Distinguishing locations avoids mixing up component metadata with the metadata of generated members.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercise
 
-Cho annotation và record:
+Given the annotation and record:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -417,32 +417,32 @@ Cho annotation và record:
 record Order(@ColumnName("order_code") String code) {}
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao `Order.class.getRecordComponents()[0].getAnnotation(ColumnName.class)` đọc được annotation?
-2. Vì sao `Order.class.getDeclaredField("code").getAnnotation(ColumnName.class)` cũng đọc được annotation?
-3. Accessor `code()` có chắc chắn có annotation `ColumnName` không?
-4. Nếu bỏ `@Retention(RetentionPolicy.RUNTIME)` thì Reflection có đọc được annotation không?
-5. Nếu annotation chỉ có `@Target(ElementType.TYPE_USE)` thì nên dùng API nào để đọc?
+1. Why can `Order.class.getRecordComponents()[0].getAnnotation(ColumnName.class)` read the annotation?
+2. Why can `Order.class.getDeclaredField("code").getAnnotation(ColumnName.class)` also read the annotation?
+3. Is the `code()` accessor guaranteed to have the `ColumnName` annotation?
+4. If `@Retention(RetentionPolicy.RUNTIME)` is removed, can Reflection read the annotation?
+5. If an annotation only has `@Target(ElementType.TYPE_USE)`, which API should be used to read it?
 
-**Đáp án:**
+**Answers:**
 
-1. Vì annotation có target `RECORD_COMPONENT` và retention `RUNTIME`.
-2. Vì target bao gồm `FIELD`, nên annotation được lan truyền tới field tương ứng.
-3. Không. Target không có `METHOD`, nên annotation không được lan truyền tới accessor.
-4. Không. Nếu bỏ `@Retention`, retention mặc định là `CLASS`.
-5. Dùng `Order.class.getRecordComponents()[0].getAnnotatedType()` rồi đọc annotation trên `AnnotatedType` tương ứng.
+1. Because the annotation has target `RECORD_COMPONENT` and retention `RUNTIME`.
+2. Because the targets include `FIELD`, so the annotation is propagated to the corresponding field.
+3. No. The targets do not include `METHOD`, so the annotation is not propagated to the accessor.
+4. No. If `@Retention` is omitted, the default retention is `CLASS`.
+5. Use `Order.class.getRecordComponents()[0].getAnnotatedType()` and read the annotation from the resulting `AnnotatedType`.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Muốn đọc annotation gắn trực tiếp lên record component bằng Reflection, cần khai báo `@Target(ElementType.RECORD_COMPONENT)` và `@Retention(RetentionPolicy.RUNTIME)`.** Target xác định vị trí annotation có thể áp dụng và các vị trí mà annotation được lan truyền; retention xác định annotation có còn hiện diện ở runtime hay không. Dùng `RecordComponent.getAnnotation(...)` cho annotation component, `getAnnotatedType()` cho annotation trên kiểu, và API của field, method hoặc parameter khi cần đọc metadata ở các vị trí đó.
+**To read an annotation attached directly to a record component using Reflection, you must declare `@Target(ElementType.RECORD_COMPONENT)` and `@Retention(RetentionPolicy.RUNTIME)`.** Target determines where the annotation can be applied and where it is propagated; retention determines whether the annotation remains present at runtime. Use `RecordComponent.getAnnotation(...)` for component annotations, `getAnnotatedType()` for type annotations, and the field, method, or parameter APIs when reading metadata at those sites.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE API — `ElementType.RECORD_COMPONENT`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html)
-- [Oracle Java SE API — `Retention` và `RetentionPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html)
+- [Oracle Java SE API — `Retention` and `RetentionPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html)
 - [Oracle Java SE API — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html)
-- [Oracle Java SE API — `AnnotatedType` và `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
+- [Oracle Java SE API — `AnnotatedType` and `AnnotatedParameterizedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
 - [Java Language Specification — Where Annotations May Appear](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.4)
 - [Java Language Specification — Record Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3)
 - [Java Language Specification — Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4)

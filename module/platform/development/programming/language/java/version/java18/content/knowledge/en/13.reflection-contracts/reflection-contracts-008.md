@@ -1,28 +1,28 @@
-# Method.invoke() với override: virtual dispatch vẫn chọn triển khai theo receiver
+# Method.invoke() with Overriding: Virtual Dispatch Still Selects Implementation by Receiver
 
-## 1. Vấn đề: giữ `Method` của lớp cha có đồng nghĩa gọi mã lớp cha?
+## 1. Problem: does holding a superclass `Method` mean calling superclass code?
 
-Trong Java, **override** cho phép lớp con cung cấp triển khai mới của một phương thức instance có thể ghi đè. Khi gọi một phương thức như vậy, JVM chọn triển khai theo **kiểu thực tế của đối tượng nhận lời gọi (receiver)**. Điều này vẫn đúng khi lời gọi được thực hiện qua Reflection API bằng `java.lang.reflect.Method.invoke(...)`.
+In Java, **overriding** allows a subclass to provide a new implementation of an overridable instance method. When invoking such a method, the JVM selects the implementation according to the **actual runtime type of the receiving object (receiver)**. This remains true when the call is performed through the Reflection API via `java.lang.reflect.Method.invoke(...)`.
 
-Giả sử `Base` khai báo `describe()` và `Child` override nó. Ta lấy đối tượng `Method` từ `Base.class`, nhưng truyền một đối tượng `Child` vào `invoke()`:
+Suppose `Base` declares `describe()` and `Child` overrides it. We obtain the `Method` object from `Base.class`, yet pass a `Child` object to `invoke()`:
 
 ```text
 Method m = Base.class.getDeclaredMethod("describe")
-                 |  thông tin khai báo: Base.describe()
+                 |  declaration metadata: Base.describe()
                  v
           m.invoke(new Child())
-                 |  receiver thực tế: Child
+                 |  actual receiver: Child
                  v
-          Child.describe() được thực thi
+          Child.describe() is executed
 ```
 
-**Hợp đồng cần nhớ:** `Method` xác định phương thức được tra cứu (tên, danh sách tham số, lớp khai báo, ...); còn với phương thức instance có thể override, bước gọi vẫn thực hiện *virtual dispatch* để chọn triển khai phù hợp với receiver. Việc một `Method` có `getDeclaringClass()` là `Base.class` **không buộc** `invoke()` phải chạy thân hàm của `Base`.
+**Contract to remember:** `Method` identifies the looked-up method (name, parameter list, declaring class, ...); for an overridable instance method, the invocation step still performs *virtual dispatch* to select the implementation matching the receiver. Having `getDeclaringClass()` equal `Base.class` **does not force** `invoke()` to run `Base`'s method body.
 
-Đây là một nội dung thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JAVA18`, giúp kiểm chứng hành vi reflection và MethodHandle trên JDK đang dùng. Java 18 có thay đổi cách triển khai nội bộ Core Reflection (JEP 416), nhưng quy tắc chọn phương thức của API công khai vẫn cần được hiểu theo hợp đồng Java. Bài học chỉ sử dụng những API và hành vi vẫn được hỗ trợ trên JDK hiện đại.
+This topic belongs to the **Reflection Contracts** chapter of the `JAVA_VERSION_JAVA18` module, helping verify reflection and MethodHandle behavior on your current JDK. Java 18 changed Core Reflection internals (JEP 416), yet the method-selection rules of the public API must still be understood under Java contracts. This lesson uses only APIs and behavior still supported on modern JDKs.
 
-## 2. Ví dụ hoàn chỉnh: phương thức lấy từ `Base` vẫn chạy override của `Child`
+## 2. Complete example: a `Method` obtained from `Base` still runs `Child`'s override
 
-Lưu đoạn mã sau thành `ReflectionDispatchDemo.java` và chạy trên JDK hiện đại:
+Save the following code as `ReflectionDispatchDemo.java` and run on a modern JDK:
 
 ```java
 import java.lang.reflect.Method;
@@ -52,12 +52,12 @@ public final class ReflectionDispatchDemo {
             return "Child.describe";
         }
 
-        // Khác danh sách tham số: overload, không override format(Object).
+        // Different parameter list: overload, does not override format(Object).
         public String format(String value) {
             return "Child.format(String): " + value;
         }
 
-        // Cùng chữ ký với phương thức static của Base: hiding, không override.
+        // Same signature as Base's static method: hiding, not overriding.
         public static String category() {
             return "Child.category";
         }
@@ -82,7 +82,7 @@ public final class ReflectionDispatchDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Base
@@ -92,45 +92,45 @@ Base.category
 Base.stable
 ```
 
-Giải thích lần lượt:
+Step-by-step explanation:
 
-1. `virtual.getDeclaringClass()` trả về `Base.class`: đối tượng `Method` thực sự biểu diễn khai báo `Base.describe()`.
-2. `virtual.invoke(receiver)` chạy `Child.describe()` vì biến `receiver` đang trỏ đến một **đối tượng `Child`**. Kiểu khai báo của biến Java (`Base`) không làm mất thông tin kiểu thực tế của đối tượng.
-3. `overload` biểu diễn đúng chữ ký `format(Object)`. Trong `Child` chỉ có `format(String)`, đây là **overload**, không phải override. Do đó `Base.format(Object)` được chạy, dù giá trị đối số thực tế là chuỗi `"hello"`.
-4. `category()` là `static`; phương thức cùng tên trong `Child` chỉ *hide* phương thức của `Base`. Lời gọi qua `Method` của `Base` chạy `Base.category()`; không có virtual dispatch.
-5. `stable()` là `final`, không thể bị override; dù nhận đối tượng `Child`, triển khai vẫn là `Base.stable()`.
+1. `virtual.getDeclaringClass()` returns `Base.class`: the `Method` object genuinely represents the `Base.describe()` declaration.
+2. `virtual.invoke(receiver)` runs `Child.describe()` because `receiver` points to a **`Child` object**. The declared type of the Java variable (`Base`) does not erase the object's actual runtime type.
+3. `overload` represents the exact signature `format(Object)`. `Child` only has `format(String)`, which is an **overload**, not an override. Hence `Base.format(Object)` executes, even though the actual argument value is a `"hello"` string.
+4. `category()` is `static`; the same-named method in `Child` merely *hides* `Base`'s method. Invoking through `Base`'s `Method` runs `Base.category()`; there is no virtual dispatch.
+5. `stable()` is `final` and cannot be overridden; even with a `Child` receiver, the implementation remains `Base.stable()`.
 
-Trong ví dụ, các phương thức được phản chiếu đều `public` và nằm trong các lớp truy cập được, nên không cần can thiệp kiểm tra truy cập bằng `setAccessible(true)`.
+In the example, all reflected methods are `public` and in accessible classes, so there is no need to alter access checks with `setAccessible(true)`.
 
-## 3. Tách ba bước: tìm `Method`, kiểm tra receiver, chọn triển khai
+## 3. Separating three steps: finding `Method`, checking receiver, selecting implementation
 
-Một lỗi suy luận thường gặp là gộp bước **tra cứu phương thức bằng reflection** với bước **thực thi phương thức**. Chúng có vai trò khác nhau:
+A common reasoning error is merging **looking up the method via reflection** with **executing the method**. They have distinct roles:
 
-| Bước | Quy tắc | Ý nghĩa trong ví dụ |
+| Step | Rule | Meaning in the example |
 |---|---|---|
-| Tra cứu `Method` | `getDeclaredMethod("describe")` chọn khai báo theo tên và danh sách kiểu tham số | Chọn `Base.describe()` |
-| Kiểm tra receiver | Với phương thức instance, đối tượng phải tương thích với lớp khai báo và không được `null` | `new Child()` là một `Base`, nên hợp lệ |
-| Gọi phương thức | Với phương thức instance có thể override, áp dụng dynamic method lookup trên receiver thực tế | Chạy `Child.describe()` |
+| Lookup `Method` | `getDeclaredMethod("describe")` picks the declaration by name and parameter type list | Selects `Base.describe()` |
+| Check receiver | For instance methods, the object must be compatible with the declaring class and non-`null` | `new Child()` is a `Base`, so valid |
+| Invoke method | For overridable instance methods, apply dynamic method lookup on the actual receiver | Runs `Child.describe()` |
 
-Điều này tương tự lời gọi Java thông thường:
+This matches a regular Java call:
 
 ```java
 Base receiver = new Child();
 System.out.println(receiver.describe()); // Child.describe
 ```
 
-Với reflection, ta chủ động chỉ ra `Method` trước khi gọi:
+With reflection, we explicitly specify the `Method` before calling:
 
 ```java
 Method m = Base.class.getDeclaredMethod("describe");
 System.out.println(m.invoke(receiver));   // Child.describe
 ```
 
-Hai đoạn có cùng kết quả ở trường hợp override này. **`Method.invoke()` không phải công cụ tự động bỏ qua virtual dispatch.**
+Both snippets produce the same result in this overriding case. **`Method.invoke()` is not a tool that automatically bypasses virtual dispatch.**
 
-### `getDeclaredMethod()` và `getMethod()` khác nhau ở bước tra cứu
+### `getDeclaredMethod()` and `getMethod()` differ at the lookup step
 
-`Class.getDeclaredMethod(name, parameterTypes...)` tìm phương thức **khai báo trực tiếp** trong lớp hoặc interface được chỉ định; không tự tìm các khai báo kế thừa. `Class.getMethod(...)` tìm một phương thức `public` phù hợp, bao gồm các phương thức được kế thừa theo quy tắc của API.
+`Class.getDeclaredMethod(name, parameterTypes...)` searches for a method **declared directly** in the specified class or interface; it does not automatically search inherited declarations. `Class.getMethod(...)` searches for a matching `public` method, including inherited methods per API rules.
 
 ```java
 Method fromBase = Base.class.getDeclaredMethod("describe");
@@ -144,44 +144,44 @@ System.out.println(fromBase.invoke(child));        // Child.describe
 System.out.println(fromChild.invoke(child));       // Child.describe
 ```
 
-Việc chọn một `Method` khai báo ở `Base` hay `Child` không thay đổi kết quả khi receiver là `Child` và phương thức instance được override. Tuy nhiên, **receiver phải tương thích với lớp khai báo**: một `Method` lấy từ `Child.class` không thể được gọi với đối tượng chỉ là `new Base()`.
+Choosing a `Method` declared on `Base` or `Child` does not change the outcome when the receiver is `Child` and the instance method is overridden. However, **the receiver must be compatible with the declaring class**: a `Method` obtained from `Child.class` cannot be invoked on an object that is only `new Base()`.
 
 ```java
 Method childMethod = Child.class.getDeclaredMethod("describe");
-childMethod.invoke(new Base()); // IllegalArgumentException: receiver không phải Child
+childMethod.invoke(new Base()); // IllegalArgumentException: receiver is not a Child
 ```
 
-Ví dụ này minh họa lỗi khi chạy; không đặt dòng cuối trong chương trình cần chạy thành công nếu chưa xử lý ngoại lệ.
+This example illustrates a runtime error; do not place the last line in a program expected to succeed without handling the exception.
 
-## 4. Những trường hợp dễ nhầm với override
+## 4. Cases commonly confused with overriding
 
-Không phải mọi cặp phương thức cùng tên đều tham gia virtual dispatch. Cần xác định đúng quan hệ trong hệ phân cấp lớp trước khi dự đoán kết quả:
+Not every pair of same-named methods participates in virtual dispatch. Determine the exact class-hierarchy relationship before predicting results:
 
-| Trường hợp | Có virtual dispatch tới override theo receiver? | Giải thích |
+| Case | Virtual dispatch to override by receiver? | Explanation |
 |---|---|---|
-| Instance method được override hợp lệ | **Có** | Lựa chọn triển khai lúc gọi theo lớp thực tế của receiver |
-| Phương thức `abstract` ở lớp cha/interface, lớp con triển khai | **Có** | Receiver cung cấp triển khai thực tế |
-| Phương thức `static` có cùng tên ở lớp con | **Không** | Đây là static method hiding; gọi khai báo được biểu diễn bởi `Method` |
-| Phương thức `final` | **Không có override** | Không có triển khai ghi đè để lựa chọn |
-| Phương thức `private` cùng tên ở lớp con | **Không** | Phương thức private của lớp cha không được override; kiểm tra quyền truy cập vẫn áp dụng |
-| Hai overload khác kiểu tham số | **Không phải override** | `Method` đã được chọn theo kiểu tham số tại bước tra cứu |
+| Properly overridden instance method | **Yes** | Implementation selected at call time by receiver's actual class |
+| `abstract` method in superclass/interface, implemented by subclass | **Yes** | Receiver provides the concrete implementation |
+| `static` method with same name in subclass | **No** | Static method hiding; invokes the declaration represented by `Method` |
+| `final` method | **No override exists** | No overriding implementation to select |
+| `private` method with same name in subclass | **No** | Private superclass method is not overridden; access checks still apply |
+| Two overloads with different parameter types | **Not overriding** | `Method` was already chosen by parameter types at lookup |
 
-### Overload được quyết định trước khi `invoke()` nhận đối số
+### Overloading is decided before `invoke()` receives arguments
 
-Xét hai phương thức:
+Consider two methods:
 
 ```java
 public String format(Object value) { /* ... */ }
 public String format(String value) { /* ... */ }
 ```
 
-Nếu đã gọi `getMethod("format", Object.class)`, thì `Method` thu được là phiên bản nhận `Object`. Việc sau đó truyền đối tượng có kiểu runtime là `String` vào `invoke(...)` **không khiến reflection tự chọn lại** overload `format(String)`. Để dùng overload `String`, phải lấy đúng `Method` theo `String.class`.
+If you already called `getMethod("format", Object.class)`, the resulting `Method` is the version taking `Object`. Subsequently passing an object whose runtime type is `String` to `invoke(...)` **does not cause reflection to re-select** the `format(String)` overload. To use the `String` overload, you must retrieve the right `Method` using `String.class`.
 
-Phân biệt hai cơ chế giúp tránh các bug ở framework serialization, dependency injection và RPC: **overload resolution** xác định chữ ký được gọi; **override dispatch** xác định thân phương thức tại thời điểm gọi trên receiver.
+Distinguishing the two mechanisms prevents bugs in serialization, dependency injection, and RPC frameworks: **overload resolution** determines the signature being called; **override dispatch** determines the method body at call time on the receiver.
 
-### Interface cũng có thể tham gia dispatch
+### Interfaces also participate in dispatch
 
-Một `Method` lấy từ interface vẫn có thể được gọi trên đối tượng lớp triển khai. Ví dụ:
+A `Method` obtained from an interface can still be invoked on an implementing class object. Example:
 
 ```java
 interface Greeting {
@@ -191,19 +191,19 @@ interface Greeting {
 final class GreetingImpl implements Greeting {
     @Override
     public String say() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 
 Method say = Greeting.class.getMethod("say");
-System.out.println(say.invoke(new GreetingImpl())); // Xin chào
+System.out.println(say.invoke(new GreetingImpl())); // Hello
 ```
 
-Đoạn mã là ví dụ đặt trong ngữ cảnh Java hợp lệ có các import reflection và xử lý ngoại lệ được kiểm tra. Quy tắc tương tự cũng áp dụng khi lớp triển khai override một **default method** của interface: `Method.invoke()` với receiver là lớp triển khai sẽ chọn override thích hợp.
+This snippet is an example placed in valid Java context with reflection imports and checked exception handling. The same rule also applies when an implementing class overrides an interface **`default` method**: `Method.invoke()` with an implementing class receiver selects the appropriate override.
 
-## 5. Vì sao `Method` của lớp cha không giúp gọi cố định `super.method()`?
+## 5. Why does a superclass `Method` not let you invoke fixed `super.method()`?
 
-Giả sử `Child.describe()` muốn gọi `super.describe()` từ thân phương thức của chính nó. Trong mã Java, `super.describe()` có cơ chế gọi đặc biệt, khác với một lời gọi virtual thông thường:
+Suppose `Child.describe()` wants to call `super.describe()` from inside its own method body. In Java source, `super.describe()` uses a special invocation mechanism, distinct from a normal virtual call:
 
 ```java
 public String describeBoth() {
@@ -211,31 +211,31 @@ public String describeBoth() {
 }
 ```
 
-Khi đứng **bên ngoài** và chỉ có `Method` lấy từ `Base.class`, biểu thức sau **không** ép JVM bỏ qua override của `Child`:
+When standing **outside** and holding only a `Method` from `Base.class`, the following expression **does not** force the JVM to skip `Child`'s override:
 
 ```java
 Method baseMethod = Base.class.getDeclaredMethod("describe");
-baseMethod.invoke(new Child()); // Vẫn là Child.describe
+baseMethod.invoke(new Child()); // Still Child.describe
 ```
 
-Nếu thực sự cần mô phỏng lời gọi kiểu `super` trong một công cụ có quyền truy cập phù hợp, có thể nghiên cứu `java.lang.invoke.MethodHandles.Lookup.findSpecial(...)`. API này diễn đạt ngữ nghĩa gọi phương thức đặc biệt và áp dụng các kiểm tra quyền truy cập riêng. Không thể thay thế đơn giản `findSpecial` bằng `Method.invoke()` hoặc giả định mọi caller đều được phép gọi trực tiếp triển khai lớp cha.
+If you genuinely need to model a `super`-style call in a tool with appropriate access rights, explore `java.lang.invoke.MethodHandles.Lookup.findSpecial(...)`. That API expresses special method invocation semantics and enforces its own access checks. You cannot simply substitute `Method.invoke()` for `findSpecial` or assume every caller is allowed to invoke superclass implementations directly.
 
-Trong ứng dụng thông thường, một lựa chọn dễ bảo trì hơn là thiết kế API rõ ràng: đưa phần hành vi chung vào phương thức trợ giúp có tên riêng (ví dụ `protected baseDescription()`), rồi để override chủ động gọi phần dùng chung đó khi cần.
+In regular applications, a more maintainable option is clear API design: put shared behavior in a helper method with its own name (e.g., `protected baseDescription()`), and let overrides call that shared helper explicitly when needed.
 
-## 6. Truy cập, đối số và ngoại lệ không biến mất khi dùng reflection
+## 6. Access, arguments, and exceptions do not vanish under reflection
 
-Dynamic dispatch chỉ giải thích **phương thức nào chạy**. `Method.invoke()` còn có các kiểm tra về quyền truy cập, receiver, đối số và ngoại lệ:
+Dynamic dispatch only explains **which method body runs**. `Method.invoke()` still enforces checks on access, receiver, arguments, and exceptions:
 
-| Tình huống | Kết quả điển hình | Gợi ý xử lý |
+| Situation | Typical outcome | Handling hint |
 |---|---|---|
-| Receiver `null` với instance method | `NullPointerException` | Cung cấp đối tượng thực tế |
-| Receiver không phải instance của lớp khai báo | `IllegalArgumentException` | Kiểm tra `method.getDeclaringClass().isInstance(receiver)` cho instance method |
-| Số lượng/kiểu đối số không phù hợp | `IllegalArgumentException` | Chọn đúng chữ ký, chuẩn bị đúng đối số |
-| Phương thức không truy cập được từ caller | `IllegalAccessException` | Sử dụng API công khai hoặc thiết kế quyền truy cập module phù hợp |
-| Thân phương thức được gọi ném ngoại lệ | `InvocationTargetException` | Xem `getCause()` để biết ngoại lệ gốc |
-| Không tìm thấy phương thức ở bước tra cứu | `NoSuchMethodException` | Kiểm tra tên, parameter types, `getMethod` so với `getDeclaredMethod` |
+| `null` receiver for instance method | `NullPointerException` | Supply a real object |
+| Receiver is not an instance of declaring class | `IllegalArgumentException` | Check `method.getDeclaringClass().isInstance(receiver)` for instance methods |
+| Wrong argument count/types | `IllegalArgumentException` | Pick the exact signature, prepare exact arguments |
+| Method inaccessible from caller | `IllegalAccessException` | Use public APIs or design appropriate module access |
+| Invoked method body throws exception | `InvocationTargetException` | Inspect `getCause()` for the underlying exception |
+| Method not found at lookup | `NoSuchMethodException` | Check name, parameter types, `getMethod` vs. `getDeclaredMethod` |
 
-Ví dụ một override chủ động ném lỗi:
+Example of an override deliberately throwing an error:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -249,7 +249,7 @@ public class InvocationExceptionDemo {
     public static class Child extends Base {
         @Override
         public void execute() {
-            throw new IllegalStateException("Lỗi từ Child.execute");
+            throw new IllegalStateException("Error from Child.execute");
         }
     }
 
@@ -265,37 +265,37 @@ public class InvocationExceptionDemo {
 }
 ```
 
-Kết quả:
+Result:
 
 ```text
 IllegalStateException
-Lỗi từ Child.execute
+Error from Child.execute
 ```
 
-`InvocationTargetException` là lớp bọc do API reflection tạo ra khi phương thức đích phát sinh ngoại lệ; nó không có nghĩa dispatch đã chọn sai phương thức. Với các phương thức `void`, giá trị trả về của `Method.invoke()` là `null`.
+`InvocationTargetException` is the wrapper created by the reflection API when the target method throws an exception; it does not mean dispatch picked the wrong method. For `void` methods, `Method.invoke()` returns `null`.
 
-### Quyền truy cập trên JDK hiện đại
+### Access permissions on modern JDKs
 
-Khả năng tìm thấy một `Method` không bảo đảm có quyền gọi nó. Các kiểm tra Java access control và ranh giới module vẫn áp dụng. Việc tùy tiện gọi `setAccessible(true)` không bảo đảm thành công với thành phần không được mở (`opens`) trong Java Platform Module System; việc bỏ qua kiểm tra truy cập có thể bị từ chối, chẳng hạn bằng `InaccessibleObjectException`.
+Being able to find a `Method` does not guarantee permission to call it. Java access control checks and module boundaries still apply. Arbitrarily calling `setAccessible(true)` is not guaranteed to succeed on components not opened (`opens`) in the Java Platform Module System; bypassing access checks can be rejected, for instance with `InaccessibleObjectException`.
 
-Với code ứng dụng, nên ưu tiên phương thức `public` của kiểu có thể truy cập, hoặc khai báo `exports`/`opens` phù hợp khi thiết kế framework. Không phụ thuộc vào các cơ chế truy cập nội bộ hay flag mở module tùy tiện chỉ để buộc một lời gọi reflection thành công.
+For application code, prefer `public` methods on accessible types, or declare appropriate `exports`/`opens` when designing frameworks. Do not depend on internal access mechanisms or arbitrary module-opening flags just to force a reflection call to succeed.
 
-## 7. Kiểm chứng hợp đồng bằng các trường hợp thử tối thiểu
+## 7. Verifying the contract with minimal test cases
 
-Các bài kiểm thử sau tập trung vào hành vi có thể quan sát được, độc lập với chi tiết JVM dùng cơ chế nào bên dưới để triển khai reflection:
+The following tests focus on observable behavior, independent of which underlying mechanism the JVM uses to implement reflection:
 
-| Thử nghiệm | `Method` lấy từ | Receiver | Kỳ vọng |
+| Test | `Method` obtained from | Receiver | Expectation |
 |---|---|---|---|
-| Override instance | `Base.describe()` | `new Child()` | `Child.describe` |
-| Không có override | `Base.format(Object)` | `new Child()` | `Base.format(Object): hello` |
+| Instance override | `Base.describe()` | `new Child()` | `Child.describe` |
+| No override | `Base.format(Object)` | `new Child()` | `Base.format(Object): hello` |
 | Static hiding | `Base.category()` | `null` | `Base.category` |
-| Phương thức `final` | `Base.stable()` | `new Child()` | `Base.stable` |
-| Sai loại receiver | `Child.describe()` | `new Base()` | `IllegalArgumentException` |
-| Override ném lỗi | `Base.execute()` | `new Child()` ném `IllegalStateException` | `InvocationTargetException`, cause là `IllegalStateException` |
+| `final` method | `Base.stable()` | `new Child()` | `Base.stable` |
+| Wrong receiver kind | `Child.describe()` | `new Base()` | `IllegalArgumentException` |
+| Override throws error | `Base.execute()` | `new Child()` throwing `IllegalStateException` | `InvocationTargetException`, cause is `IllegalStateException` |
 
-Với một kiểm thử tự động, nên so sánh **giá trị trả về hoặc loại ngoại lệ** thay vì kiểm tra nội bộ JDK, stack frame, chi tiết bytecode hay tốc độ của `Method.invoke()`. Sau JEP 416, triển khai Core Reflection có thể dùng MethodHandle bên trong; hợp đồng quan sát được ở các trường hợp trên vẫn là điểm cần bảo vệ khi nâng phiên bản JDK.
+For automated tests, compare **return values or exception types** rather than inspecting JDK internals, stack frames, bytecode details, or `Method.invoke` speed. After JEP 416, Core Reflection's implementation may use MethodHandles internally; the observable contract in the cases above remains what to safeguard across JDK upgrades.
 
-Một kiểm thử JUnit có thể biểu diễn điều kiện cốt lõi như sau (đặt trong lớp kiểm thử đã có `Base`/`Child`, cùng import JUnit phù hợp):
+A JUnit test can express the core condition as follows (placed in a test class that already has `Base`/`Child` and proper JUnit imports):
 
 ```java
 @Test
@@ -308,14 +308,14 @@ void invokingBaseMethodDispatchesToChildOverride() throws Exception {
 }
 ```
 
-Test cố ý kiểm tra **hai sự kiện cùng lúc**: `Method` vẫn đại diện cho khai báo ở lớp cha, nhưng thân phương thức thực thi đến từ lớp con. Đây là bằng chứng trực tiếp cho hợp đồng cần ghi nhớ.
+The test intentionally checks **two facts at once**: `Method` still represents the superclass declaration, while the executing method body comes from the subclass. This is direct proof of the contract to remember.
 
-## 8. Những câu hỏi tự kiểm tra
+## 8. Self-check questions
 
-1. `Base.class.getDeclaredMethod("describe").invoke(new Child())` chạy ở `Base` hay `Child`? Vì sao `getDeclaringClass()` vẫn trả `Base.class`?
-2. Nếu `Child` chỉ thêm `format(String)` còn `Base` có `format(Object)`, tại sao truyền một `String` vào `Method` của `Base.format(Object)` vẫn không gọi `Child.format(String)`?
-3. Vì sao một `Method` của phương thức `static` cùng tên với phương thức ở lớp con không thực hiện virtual dispatch?
-4. Khi phương thức override ném `IllegalStateException`, caller của `Method.invoke()` quan sát ngoại lệ nào trực tiếp và lấy ngoại lệ gốc ra sao?
-5. Tại sao không thể dùng `Base.class.getDeclaredMethod(...).invoke(child)` để buộc gọi bản triển khai `super`?
+1. Does `Base.class.getDeclaredMethod("describe").invoke(new Child())` execute on `Base` or `Child`? Why does `getDeclaringClass()` still return `Base.class`?
+2. If `Child` only adds `format(String)` while `Base` has `format(Object)`, why does passing a `String` to `Base.format(Object)`'s `Method` still not call `Child.format(String)`?
+3. Why does a `Method` for a `static` method with the same name as one in a subclass not perform virtual dispatch?
+4. When an overriding method throws `IllegalStateException`, which exception does the caller of `Method.invoke()` observe directly and how does it extract the original exception?
+5. Why can `Base.class.getDeclaredMethod(...).invoke(child)` not be used to force invoking a `super` implementation?
 
-**Ghi nhớ:** `Method` mô tả phương thức được chọn để gọi; **receiver thực tế** quyết định bản override được thực thi khi phương thức là instance method có virtual dispatch. Phân biệt rõ bước tra cứu chữ ký, bước kiểm tra quyền truy cập và bước chọn triển khai sẽ giúp sử dụng reflection đúng trên các JDK hiện đại.
+**Remember:** `Method` describes the chosen method to call; the **actual receiver** determines which override executes when the method is an instance method with virtual dispatch. Clearly separating signature lookup, access checking, and implementation selection ensures proper use of reflection on modern JDKs.

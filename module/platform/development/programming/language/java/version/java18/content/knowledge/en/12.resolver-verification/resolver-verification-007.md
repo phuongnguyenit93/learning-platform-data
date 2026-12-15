@@ -1,78 +1,78 @@
-# Kiểm thử ma trận IPv4, IPv6, thứ tự ưu tiên và LookupPolicy không hợp lệ
+# Testing IPv4, IPv6, Priority Ordering, and Invalid LookupPolicy Matrix
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing Objective
 
-Java 18 giới thiệu **Internet-Address Resolution SPI** theo JEP 418. Trên JDK hiện đại, `InetAddressResolver` nhận một `LookupPolicy` trong mỗi lần tra cứu hostname. Policy mô tả hai nhóm yêu cầu độc lập:
+Java 18 introduced the **Internet-Address Resolution SPI** under JEP 418. On modern JDKs, `InetAddressResolver` receives a `LookupPolicy` on every hostname lookup. The policy describes two independent requirements:
 
-1. **Họ địa chỉ được phép trả về:** IPv4, IPv6 hoặc cả hai.
-2. **Thứ tự giữa hai họ:** IPv4 trước, IPv6 trước hoặc thứ tự hệ thống khi không đặt cờ ưu tiên.
+1. **Allowed address families:** IPv4, IPv6, or both.
+2. **Ordering between the two families:** IPv4 first, IPv6 first, or system order when no priority flag is set.
 
-Bài này kiểm tra trực tiếp hợp đồng của `InetAddressResolver.lookupByName` bằng một fixture dual-stack cố định. Ta truyền từng policy vào resolver, xác nhận đúng họ IP, đúng thứ tự khi có yêu cầu ưu tiên và đúng ngoại lệ khi policy không hợp lệ.
+This lesson directly verifies the `InetAddressResolver.lookupByName` contract using a deterministic dual-stack fixture. We pass each policy into the resolver, verify the returned IP families, verify the ordering when a preference is requested, and verify the exception thrown for invalid policies.
 
-Không dùng DNS công cộng hay phụ thuộc máy test có IPv6 hoạt động hay không. Tất cả địa chỉ được tạo trực tiếp từ byte fixture; đây là kiểm thử logic phân giải, không phải kiểm tra kết nối mạng.
+We do not use public DNS or depend on whether the test machine has working IPv6. All addresses are constructed directly from fixture bytes; this is a test of resolution logic, not network connectivity.
 
-## 2. Đọc đúng bốn cờ LookupPolicy
+## 2. Reading the Four LookupPolicy Flags Correctly
 
-`InetAddressResolver.LookupPolicy` có bốn hằng số:
+`InetAddressResolver.LookupPolicy` defines four constants:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
-| `IPV4` | Yêu cầu resolver tra cứu và có thể trả địa chỉ IPv4 |
-| `IPV6` | Yêu cầu resolver tra cứu và có thể trả địa chỉ IPv6 |
-| `IPV4_FIRST` | Khi trả cả hai họ, đặt IPv4 trước IPv6 |
-| `IPV6_FIRST` | Khi trả cả hai họ, đặt IPv6 trước IPv4 |
+| `IPV4` | Requests the resolver to look up and allow returning IPv4 addresses |
+| `IPV6` | Requests the resolver to look up and allow returning IPv6 addresses |
+| `IPV4_FIRST` | When returning both families, place IPv4 before IPv6 |
+| `IPV6_FIRST` | When returning both families, place IPv6 before IPv4 |
 
-Hai cờ họ địa chỉ và hai cờ thứ tự là hai nhóm khác nhau. Cờ thứ tự **không tự thêm** họ địa chỉ vào kết quả. Ví dụ `IPV4 | IPV6_FIRST` vẫn chỉ yêu cầu IPv4; nếu resolver có IPv4 thì trả IPv4, không tự tìm IPv6.
+The two address-family flags and the two ordering flags are separate groups. An ordering flag **does not add** an address family to the result. For example, `IPV4 | IPV6_FIRST` still requests only IPv4; if the resolver has IPv4, it returns IPv4 without also searching for IPv6.
 
-### Quy tắc hợp lệ của LookupPolicy.of
+### Validity Rules for LookupPolicy.of
 
-Factory `LookupPolicy.of(int characteristics)` tạo policy từ bit mask. Theo Javadoc hiện hành:
+The `LookupPolicy.of(int characteristics)` factory builds a policy from a bit mask. Per the current Javadoc:
 
-- Phải có ít nhất một trong `IPV4` hoặc `IPV6`.
-- Có thể đặt cả hai cờ họ để yêu cầu cả IPv4 và IPv6.
-- Có thể đặt `IPV4_FIRST` hoặc `IPV6_FIRST` để chọn họ được trả trước.
-- Nếu không đặt cờ thứ tự nào, policy yêu cầu thứ tự hệ thống.
-- Không được đặt đồng thời `IPV4_FIRST` và `IPV6_FIRST`.
-- Vi phạm các điều kiện trên làm `LookupPolicy.of` ném `IllegalArgumentException`.
+- At least one of `IPV4` or `IPV6` must be present.
+- Both family flags may be set to request both IPv4 and IPv6.
+- Either `IPV4_FIRST` or `IPV6_FIRST` may be set to choose which family comes first.
+- If neither ordering flag is set, the policy requests system order.
+- `IPV4_FIRST` and `IPV6_FIRST` must not be set simultaneously.
+- Violating any of these conditions causes `LookupPolicy.of` to throw `IllegalArgumentException`.
 
-Bảng ví dụ:
+Examples table:
 
-| Bit mask | Hợp lệ? | Diễn giải |
+| Bit Mask | Valid? | Interpretation |
 | --- | --- | --- |
-| `IPV4` | Có | Chỉ IPv4 |
-| `IPV6` | Có | Chỉ IPv6 |
-| `IPV4` \| `IPV6` | Có | Cả hai họ, thứ tự hệ thống |
-| `IPV4` \| `IPV6` \| `IPV4_FIRST` | Có | Cả hai họ, IPv4 trước |
-| `IPV4` \| `IPV6` \| `IPV6_FIRST` | Có | Cả hai họ, IPv6 trước |
-| `IPV4` \| `IPV6_FIRST` | Có | Chỉ IPv4; cờ IPv6_FIRST không thêm IPv6 |
-| `0` | Không | Không chọn họ địa chỉ |
-| `IPV4_FIRST` | Không | Có cờ thứ tự nhưng không chọn họ |
-| `IPV4` \| `IPV4_FIRST` \| `IPV6_FIRST` | Không | Yêu cầu đồng thời hai thứ tự ưu tiên |
-| `IPV4` \| `IPV6` \| `IPV4_FIRST` \| `IPV6_FIRST` | Không | Hai cờ ưu tiên xung đột |
+| `IPV4` | Yes | IPv4 only |
+| `IPV6` | Yes | IPv6 only |
+| `IPV4` \| `IPV6` | Yes | Both families, system order |
+| `IPV4` \| `IPV6` \| `IPV4_FIRST` | Yes | Both families, IPv4 first |
+| `IPV4` \| `IPV6` \| `IPV6_FIRST` | Yes | Both families, IPv6 first |
+| `IPV4` \| `IPV6_FIRST` | Yes | IPv4 only; `IPV6_FIRST` flag does not add IPv6 |
+| `0` | No | No address family selected |
+| `IPV4_FIRST` | No | Ordering flag present without a family flag |
+| `IPV4` \| `IPV4_FIRST` \| `IPV6_FIRST` | No | Both priority orders requested simultaneously |
+| `IPV4` \| `IPV6` \| `IPV4_FIRST` \| `IPV6_FIRST` | No | Conflicting priority flags |
 
-Cần phân biệt hai thời điểm lỗi:
+Distinguish the two failure points:
 
-- `LookupPolicy.of(...)` kiểm tra bit mask và từ chối tổ hợp không hợp lệ **ngay khi tạo policy**.
-- `lookupByName(...)` nhận một policy hợp lệ, sau đó áp dụng nó để lọc và sắp xếp kết quả. Resolver không cần tự kiểm tra lại những tổ hợp mà factory đã loại bỏ.
+- `LookupPolicy.of(...)` validates the bit mask and rejects invalid combinations **when constructing the policy**.
+- `lookupByName(...)` receives a valid policy and applies it to filter and order results. The resolver does not need to re-check combinations already rejected by the factory.
 
-## 3. Fixture dual-stack xác định
+## 3. Deterministic Dual-Stack Fixture
 
-Sử dụng các hostname dành riêng cho kiểm thử:
+Use reserved hostnames for testing:
 
 | Hostname | IPv4 | IPv6 |
 | --- | --- | --- |
 | `dual.qa.invalid` | `192.0.2.70` | `2001:db8::70` |
-| `v4-only.qa.invalid` | `192.0.2.80` | Không có |
-| `v6-only.qa.invalid` | Không có | `2001:db8::80` |
-| `missing.qa.invalid` | Không có | Không có |
+| `v4-only.qa.invalid` | `192.0.2.80` | None |
+| `v6-only.qa.invalid` | None | `2001:db8::80` |
+| `missing.qa.invalid` | None | None |
 
-`.invalid` là miền dành riêng; `192.0.2.0/24` là dải IPv4 dành cho tài liệu; `2001:db8::/32` là dải IPv6 dành cho tài liệu. Các giá trị này không đại diện cho endpoint có thể kết nối.
+`.invalid` is a reserved domain; `192.0.2.0/24` is an IPv4 range reserved for documentation; `2001:db8::/32` is an IPv6 range reserved for documentation. These values do not represent connectable endpoints.
 
-Trong fixture, nguồn dữ liệu cho `dual.qa.invalid` giữ thứ tự cố định IPv6 rồi IPv4. Đây chỉ là **thứ tự nguồn của fixture** để việc chạy lặp lại ổn định. Khi policy không có cờ `IPV4_FIRST` hoặc `IPV6_FIRST`, test chỉ xác nhận cả hai họ xuất hiện; không khẳng định thứ tự hệ thống trên mọi JDK/máy.
+In the fixture, the source data for `dual.qa.invalid` maintains a fixed order of IPv6 followed by IPv4. This is simply the **fixture's source order** so repeated runs are stable. When a policy has neither `IPV4_FIRST` nor `IPV6_FIRST`, the test checks only that both families appear; it does not assert a universal system order across all JDKs/machines.
 
-## 4. Cài resolver tôn trọng cả họ IP và thứ tự
+## 4. Implementing a Resolver That Honors Both Families and Ordering
 
-Cấu trúc bài tập:
+Exercise layout:
 
 ```text
 resolver-policy-matrix/
@@ -81,7 +81,7 @@ resolver-policy-matrix/
     LookupPolicyMatrixCheck.java
 ```
 
-Tạo `src/demo/resolver/DualStackResolver.java`:
+Create `src/demo/resolver/DualStackResolver.java`:
 
 ```java
 package demo.resolver;
@@ -117,7 +117,7 @@ public final class DualStackResolver implements InetAddressResolver {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0x80
     };
 
-    // Thứ tự nguồn của fixture dual-stack: IPv6 trước IPv4.
+    // Source order of the dual-stack fixture: IPv6 before IPv4.
     private static final Map<String, List<byte[]>> RECORDS = Map.of(
             DUAL, List.of(DUAL_V6, DUAL_V4),
             V4_ONLY, List.of(V4_ONLY_ADDRESS),
@@ -162,7 +162,7 @@ public final class DualStackResolver implements InetAddressResolver {
 
         if (sourceOrder.isEmpty()) {
             throw new UnknownHostException(
-                    host + " không có họ IP được yêu cầu");
+                    host + " does not have requested IP family");
         }
 
         if (v4First) {
@@ -175,7 +175,7 @@ public final class DualStackResolver implements InetAddressResolver {
             return ipv6.stream();
         }
 
-        // Không có cờ ưu tiên: giữ thứ tự từ nguồn dữ liệu của resolver.
+        // No priority flag: preserve order from the resolver's data source.
         return sourceOrder.stream();
     }
 
@@ -184,7 +184,7 @@ public final class DualStackResolver implements InetAddressResolver {
             throws UnknownHostException {
         Objects.requireNonNull(address, "address");
         if (address.length != 4 && address.length != 16) {
-            throw new IllegalArgumentException("IP cần 4 hoặc 16 byte");
+            throw new IllegalArgumentException("IP requires 4 or 16 bytes");
         }
 
         for (var entry : RECORDS.entrySet()) {
@@ -194,24 +194,24 @@ public final class DualStackResolver implements InetAddressResolver {
                 }
             }
         }
-        throw new UnknownHostException("IP không có trong fixture");
+        throw new UnknownHostException("IP not present in fixture");
     }
 }
 ```
 
-### Vì sao resolver tách ba danh sách?
+### Why Does the Resolver Maintain Three Lists?
 
-- `sourceOrder` giữ thứ tự vốn có từ nguồn dữ liệu. Khi không có cờ ưu tiên, resolver trả danh sách này.
-- `ipv4` chỉ chứa địa chỉ IPv4 được policy cho phép.
-- `ipv6` chỉ chứa địa chỉ IPv6 được policy cho phép.
+- `sourceOrder` preserves the natural order from the data source. When no priority flag is set, the resolver returns this list.
+- `ipv4` contains only IPv4 addresses permitted by the policy.
+- `ipv6` contains only IPv6 addresses permitted by the policy.
 
-Nếu policy yêu cầu IPv4 trước, resolver ghép IPv4 rồi IPv6. Nếu yêu cầu IPv6 trước, resolver ghép IPv6 rồi IPv4. Nếu chỉ yêu cầu một họ, danh sách họ còn lại rỗng và kết quả chỉ chứa họ được chọn.
+If the policy requests IPv4 first, the resolver appends IPv6 after IPv4. If it requests IPv6 first, the resolver appends IPv4 after IPv6. If only one family is requested, the other list is empty and the result contains only the selected family.
 
-`InetAddress.getByAddress(host, rawAddress)` tạo địa chỉ từ byte có sẵn, không gọi phân giải DNS. Điều này tránh lookup lồng nhau trong resolver và làm fixture độc lập mạng.
+`InetAddress.getByAddress(host, rawAddress)` creates an address from available bytes without calling DNS resolution. This avoids nested lookups inside the resolver and keeps the fixture network-independent.
 
-## 5. Chương trình kiểm thử ma trận
+## 5. Matrix Verification Program
 
-Tạo `src/demo/resolver/LookupPolicyMatrixCheck.java`:
+Create `src/demo/resolver/LookupPolicyMatrixCheck.java`:
 
 ```java
 package demo.resolver;
@@ -249,25 +249,25 @@ public final class LookupPolicyMatrixCheck {
             throws UnknownHostException {
         LookupPolicy policy = LookupPolicy.of(flags);
         require(policy.characteristics() == flags,
-                "characteristics() phải trả lại đúng bit mask");
+                "characteristics() must return the exact bit mask");
         return resolver.lookupByName(host, policy).toList();
     }
 
     private static void expectUnknown(CheckedLookup operation) {
         try {
             operation.run();
-            throw new AssertionError("Phải ném UnknownHostException");
+            throw new AssertionError("Must throw UnknownHostException");
         } catch (UnknownHostException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         }
     }
 
     private static void expectNullPointer(CheckedLookup operation) {
         try {
             operation.run();
-            throw new AssertionError("Phải ném NullPointerException");
+            throw new AssertionError("Must throw NullPointerException");
         } catch (NullPointerException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         }
     }
 
@@ -275,15 +275,15 @@ public final class LookupPolicyMatrixCheck {
         try {
             LookupPolicy.of(flags);
             throw new AssertionError(
-                    "LookupPolicy.of phải từ chối: " + label);
+                    "LookupPolicy.of must reject: " + label);
         } catch (IllegalArgumentException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         }
     }
 
     private static void assertBothFamilies(List<InetAddress> addresses) {
         require(addresses.size() == 2,
-                "Dual-stack phải có đúng hai địa chỉ: " + addresses);
+                "Dual-stack must have exactly two addresses: " + addresses);
 
         long v4Count = addresses.stream()
                 .filter(Inet4Address.class::isInstance).count();
@@ -291,7 +291,7 @@ public final class LookupPolicyMatrixCheck {
                 .filter(Inet6Address.class::isInstance).count();
 
         require(v4Count == 1 && v6Count == 1,
-                "Phải có một IPv4 và một IPv6: " + addresses);
+                "Must have one IPv4 and one IPv6: " + addresses);
     }
 
     private static void assertOrder(
@@ -299,86 +299,86 @@ public final class LookupPolicyMatrixCheck {
         assertBothFamilies(addresses);
         if (ipv4First) {
             require(addresses.get(0) instanceof Inet4Address,
-                    "IPv4 phải đứng trước");
+                    "IPv4 must come first");
             require(addresses.get(1) instanceof Inet6Address,
-                    "IPv6 phải đứng sau");
+                    "IPv6 must come second");
         } else {
             require(addresses.get(0) instanceof Inet6Address,
-                    "IPv6 phải đứng trước");
+                    "IPv6 must come first");
             require(addresses.get(1) instanceof Inet4Address,
-                    "IPv4 phải đứng sau");
+                    "IPv4 must come second");
         }
     }
 
     private static void assertSingleAddress(
             List<InetAddress> addresses, Class<?> family, byte[] expected) {
         require(addresses.size() == 1,
-                "Cần đúng một địa chỉ: " + addresses);
+                "Expected exactly one address: " + addresses);
         require(family.isInstance(addresses.get(0)),
-                "Sai họ địa chỉ: " + addresses.get(0).getClass());
+                "Wrong address family: " + addresses.get(0).getClass());
         require(Arrays.equals(expected, addresses.get(0).getAddress()),
-                "Sai byte IP: " + addresses.get(0).getHostAddress());
+                "Wrong IP bytes: " + addresses.get(0).getHostAddress());
     }
 
     public static void main(String[] args) throws Exception {
         DualStackResolver resolver = new DualStackResolver();
 
-        // A. Chỉ yêu cầu IPv4.
+        // A. Request IPv4 only.
         var ipv4 = lookup(resolver, DUAL, LookupPolicy.IPV4);
         assertSingleAddress(ipv4, Inet4Address.class, DUAL_V4);
 
-        // B. Chỉ yêu cầu IPv6.
+        // B. Request IPv6 only.
         var ipv6 = lookup(resolver, DUAL, LookupPolicy.IPV6);
         assertSingleAddress(ipv6, Inet6Address.class, DUAL_V6);
 
-        // C. Yêu cầu cả hai, không ép thứ tự.
+        // C. Request both without forcing order.
         var systemOrder = lookup(
                 resolver, DUAL, LookupPolicy.IPV4 | LookupPolicy.IPV6);
         assertBothFamilies(systemOrder);
-        // Không assert phần tử đầu: system order phụ thuộc nguồn/triển khai.
+        // Do not assert first element: system order depends on source/impl.
 
-        // D. Ép IPv4 đứng trước IPv6.
+        // D. Force IPv4 before IPv6.
         var v4First = lookup(resolver, DUAL,
                 LookupPolicy.IPV4 | LookupPolicy.IPV6
                         | LookupPolicy.IPV4_FIRST);
         assertOrder(v4First, true);
 
-        // E. Ép IPv6 đứng trước IPv4.
+        // E. Force IPv6 before IPv4.
         var v6First = lookup(resolver, DUAL,
                 LookupPolicy.IPV4 | LookupPolicy.IPV6
                         | LookupPolicy.IPV6_FIRST);
         assertOrder(v6First, false);
 
-        // F. Cờ thứ tự không tự thêm họ địa chỉ bị loại.
+        // F. Ordering flag does not add an excluded address family.
         var v4OnlyV6First = lookup(resolver, DUAL,
                 LookupPolicy.IPV4 | LookupPolicy.IPV6_FIRST);
         assertSingleAddress(v4OnlyV6First, Inet4Address.class, DUAL_V4);
 
-        // G. Host chỉ có IPv4 nhưng policy yêu cầu IPv6.
+        // G. IPv4-only host queried with IPv6 policy.
         expectUnknown(() -> resolver.lookupByName(
                 "v4-only.qa.invalid",
                 LookupPolicy.of(LookupPolicy.IPV6)));
 
-        // H. Host chỉ có IPv6 nhưng policy yêu cầu IPv4.
+        // H. IPv6-only host queried with IPv4 policy.
         expectUnknown(() -> resolver.lookupByName(
                 "v6-only.qa.invalid",
                 LookupPolicy.of(LookupPolicy.IPV4)));
 
-        // I. Hostname không có trong fixture.
+        // I. Hostname not present in fixture.
         expectUnknown(() -> resolver.lookupByName(
                 "missing.qa.invalid",
                 LookupPolicy.of(LookupPolicy.IPV4 | LookupPolicy.IPV6)));
 
-        // J. LookupPolicy.of phải từ chối bit mask không hợp lệ.
-        expectInvalidPolicy(0, "không chọn IPV4 hoặc IPV6");
+        // J. LookupPolicy.of must reject invalid bit masks.
+        expectInvalidPolicy(0, "neither IPV4 nor IPV6 selected");
         expectInvalidPolicy(LookupPolicy.IPV4_FIRST,
-                "chỉ có cờ ưu tiên, không có họ địa chỉ");
+                "priority flag only, no address family");
         expectInvalidPolicy(
                 LookupPolicy.IPV4 | LookupPolicy.IPV6
                         | LookupPolicy.IPV4_FIRST | LookupPolicy.IPV6_FIRST,
-                "đặt đồng thời IPV4_FIRST và IPV6_FIRST");
+                "both IPV4_FIRST and IPV6_FIRST set");
 
-        // K. Hợp đồng null của lookupByName.
+        // K. Null contract of lookupByName.
         expectNullPointer(() -> resolver.lookupByName(
                 null, LookupPolicy.of(LookupPolicy.IPV4)));
         expectNullPointer(() -> resolver.lookupByName(
@@ -397,29 +397,29 @@ public final class LookupPolicyMatrixCheck {
 }
 ```
 
-### Vì sao test thứ tự hệ thống không so sánh phần tử đầu?
+### Why Does the System-Order Test Avoid Comparing the First Element?
 
-Policy `IPV4 | IPV6` không chứa `IPV4_FIRST` hay `IPV6_FIRST`. Theo Javadoc, đó là thứ tự hệ thống. Thứ tự tự nhiên có thể phụ thuộc resolver nền, hệ điều hành và cấu hình. Fixture có thứ tự nguồn IPv6 rồi IPv4 để tái lập, nhưng test chỉ yêu cầu đủ hai họ. Hai policy có cờ ưu tiên mới có assertion thứ tự cụ thể.
+The policy `IPV4 | IPV6` includes neither `IPV4_FIRST` nor `IPV6_FIRST`. According to the Javadoc, this requests system order. Natural order can depend on the underlying resolver, operating system, and configuration. The fixture uses a deterministic source order of IPv6 then IPv4 for repeatability, but the test requires only that both families are present. Only the two policies with priority flags carry explicit ordering assertions.
 
-## 6. Ma trận kỳ vọng và cách đọc kết quả
+## 6. Expected Matrix and How to Read Results
 
-| Ca | Policy | Kết quả bắt buộc |
+| Case | Policy | Required Result |
 | --- | --- | --- |
-| A | `IPV4` | Một IPv4 |
-| B | `IPV6` | Một IPv6 |
-| C | `IPV4` \| `IPV6` | Có một IPv4 và một IPv6; không áp đặt thứ tự |
-| D | `IPV4` \| `IPV6` \| `IPV4_FIRST` | IPv4 đứng trước IPv6 |
-| E | `IPV4` \| `IPV6` \| `IPV6_FIRST` | IPv6 đứng trước IPv4 |
-| F | `IPV4` \| `IPV6_FIRST` | Chỉ IPv4; cờ ưu tiên không mở rộng họ địa chỉ |
-| G | `IPV6` trên hostname chỉ có IPv4 | `UnknownHostException` |
-| H | `IPV4` trên hostname chỉ có IPv6 | `UnknownHostException` |
-| I | Bất kỳ policy hợp lệ trên hostname không tồn tại | `UnknownHostException` |
-| J | Mask không có họ hoặc hai cờ thứ tự | `IllegalArgumentException` tại `LookupPolicy.of` |
-| K | Host hoặc policy là `null` | `NullPointerException` tại resolver |
+| A | `IPV4` | One IPv4 |
+| B | `IPV6` | One IPv6 |
+| C | `IPV4` \| `IPV6` | One IPv4 and one IPv6; no forced order |
+| D | `IPV4` \| `IPV6` \| `IPV4_FIRST` | IPv4 precedes IPv6 |
+| E | `IPV4` \| `IPV6` \| `IPV6_FIRST` | IPv6 precedes IPv4 |
+| F | `IPV4` \| `IPV6_FIRST` | IPv4 only; priority flag does not expand families |
+| G | `IPV6` on IPv4-only hostname | `UnknownHostException` |
+| H | `IPV4` on IPv6-only hostname | `UnknownHostException` |
+| I | Any valid policy on missing hostname | `UnknownHostException` |
+| J | Mask lacking a family or having both ordering flags | `IllegalArgumentException` at `LookupPolicy.of` |
+| K | `null` host or policy | `NullPointerException` at resolver |
 
-Các ca A–F kiểm tra việc resolver áp dụng policy hợp lệ. Các ca G–I kiểm tra không trả sai họ địa chỉ hoặc dữ liệu không tồn tại. Ca J kiểm tra hợp đồng của factory JDK, còn ca K kiểm tra hợp đồng null của `lookupByName`.
+Cases A–F test how the resolver applies valid policies. Cases G–I test that it does not return the wrong address family or non-existent data. Case J verifies the JDK factory contract, and case K verifies the null contract of `lookupByName`.
 
-### Kết quả kỳ vọng khi chạy
+### Expected Run Output
 
 ```text
 PASS: IPV4 only
@@ -433,13 +433,13 @@ PASS: invalid LookupPolicy masks
 PASS: null host and policy
 ```
 
-Nếu một ca thất bại, đọc thông báo `AssertionError` để phân biệt sai họ, sai byte IP, sai thứ tự hay thiếu ngoại lệ. Một test chỉ kiểm tra số lượng phần tử là chưa đủ: resolver có thể trả hai địa chỉ IPv4 và vẫn đạt size 2. Bài này kiểm cả kiểu runtime `Inet4Address`/`Inet6Address` và byte IP.
+If a case fails, read the `AssertionError` message to distinguish wrong family, wrong IP bytes, wrong ordering, or missing exception. Checking only element count is insufficient: a resolver could return two IPv4 addresses and still satisfy size 2. This test verifies both the runtime types `Inet4Address`/`Inet6Address` and the IP bytes.
 
-## 7. Biên dịch và chạy trên JDK 18+
+## 7. Compiling and Running on JDK 18+
 
-Đây là contract test trực tiếp, không cần service descriptor hay provider JAR. Test tạo `DualStackResolver` bằng `new` và truyền policy cụ thể vào `lookupByName`. Nhờ vậy mỗi ca kiểm soát chính xác bit mask và không bị system-wide resolver của JVM thay đổi kết quả.
+This is a direct contract test requiring no service descriptor or provider JAR. The test constructs `DualStackResolver` with `new` and passes explicit policies to `lookupByName`. Consequently, each case controls the exact bit mask and is unaffected by the JVM's system-wide resolver.
 
-Từ thư mục `resolver-policy-matrix`, chạy trên Windows PowerShell:
+From the `resolver-policy-matrix` directory, run on Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -447,7 +447,7 @@ javac --release 18 -d out src/demo/resolver/DualStackResolver.java src/demo/reso
 java -cp out demo.resolver.LookupPolicyMatrixCheck
 ```
 
-Trên Bash/Linux/macOS:
+On Bash/Linux/macOS:
 
 ```bash
 mkdir -p out
@@ -455,7 +455,7 @@ javac --release 18 -d out src/demo/resolver/DualStackResolver.java src/demo/reso
 java -cp out demo.resolver.LookupPolicyMatrixCheck
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 PASS: IPV4 only
@@ -469,94 +469,94 @@ PASS: invalid LookupPolicy masks
 PASS: null host and policy
 ```
 
-`--release 18` giúp xác nhận ví dụ chỉ dùng API có từ Java 18 trở xuống. `LookupPolicy` là API công khai trong `java.net.spi`; không cần mở module nội bộ, reflection hoặc tùy chọn JVM đặc biệt.
+`--release 18` confirms the example uses only APIs available in Java 18 or earlier. `LookupPolicy` is a public API in `java.net.spi`; no internal module opens, reflection, or special JVM flags are needed.
 
-## 8. Vì sao nên test trực tiếp trước khi test qua InetAddress?
+## 8. Why Test Directly Before Testing via InetAddress?
 
-`InetAddress.getAllByName(host)` không nhận đối số `LookupPolicy`. JVM xây dựng policy nền tảng bằng các system properties liên quan đến IPv4/IPv6 và truyền policy đó cho resolver đã cài. Vì vậy, nếu chỉ gọi `InetAddress.getAllByName` trong một test, ta không chủ động ép từng tổ hợp bit mask như ở ma trận trên.
+`InetAddress.getAllByName(host)` does not accept a `LookupPolicy` argument. The JVM builds the platform policy from IPv4/IPv6-related system properties and passes that policy to the installed resolver. Therefore, calling only `InetAddress.getAllByName` in a test does not let you explicitly force each bit-mask combination as in the matrix above.
 
-Hai lớp test có mục đích khác nhau:
+The two test layers serve different purposes:
 
-| Phạm vi | Cách gọi | Điều được chứng minh |
+| Scope | Invocation | What Is Proven |
 | --- | --- | --- |
-| Contract/unit test | `resolver.lookupByName(host, LookupPolicy.of(flags))` | Resolver lọc họ IP và sắp xếp đúng với policy được truyền |
-| SPI integration test | `InetAddress.getAllByName(host)` trong JVM mới | Provider được cài và JVM sử dụng policy nền tảng khi phân giải |
+| Contract/unit test | `resolver.lookupByName(host, LookupPolicy.of(flags))` | Resolver filters IP families and orders results correctly for the passed policy |
+| SPI integration test | `InetAddress.getAllByName(host)` in a fresh JVM | Provider is installed and JVM applies its platform policy during resolution |
 
-Trong một integration suite riêng, có thể chạy mỗi cấu hình system property trong một JVM con mới, vì platform lookup policy được khởi tạo khi `InetAddress` được khởi tạo. Các thuộc tính cần nghiên cứu gồm:
+In a separate integration suite, you can run each system-property configuration in a fresh child JVM, because the platform lookup policy is initialized when `InetAddress` initializes. Properties to examine include:
 
-- `java.net.preferIPv4Stack`: yêu cầu ngăn xếp IPv4-only khi đặt `true`; ảnh hưởng khả năng dùng IPv6.
-- `java.net.preferIPv6Addresses`: `true` ưu tiên IPv6, `false` ưu tiên IPv4, `system` giữ thứ tự địa chỉ do hệ thống trả về theo tài liệu networking properties.
+- `java.net.preferIPv4Stack`: requests an IPv4-only stack when `true`; affects IPv6 availability.
+- `java.net.preferIPv6Addresses`: `true` prefers IPv6, `false` prefers IPv4, and `system` preserves the address order returned by the OS per the networking properties documentation.
 
-Đặt property trước khi JVM khởi động, ví dụ:
+Set properties before JVM startup, for example:
 
 ```powershell
 java -Djava.net.preferIPv6Addresses=true -cp "app-classes;provider.jar" your.package.InetAddressCheck
 ```
 
-`your.package.InetAddressCheck` là tên lớp main của integration test trong ứng dụng; lệnh này minh họa cách truyền property trước khi JVM khởi động.
+`your.package.InetAddressCheck` is your application's integration test main class; this command illustrates passing the property before JVM startup.
 
-Không thay đổi property sau khi `InetAddress` đã khởi tạo và kỳ vọng policy nền tảng được tính lại. Cũng không khẳng định cùng một policy hệ thống sẽ cho cùng thứ tự trên mọi OS, vì cấu hình stack và nguồn resolver có thể khác nhau.
+Do not change properties after `InetAddress` has initialized and expect the platform policy to be recomputed. Also do not assert that the same system policy yields identical order across all OSes, because stack configuration and underlying resolver sources can differ.
 
-## 9. Các lỗi triển khai resolver cần tránh
+## 9. Resolver Implementation Bugs to Avoid
 
-### 9.1. Luôn trả cả IPv4 lẫn IPv6
+### 9.1. Always Returning Both IPv4 and IPv6
 
-Sai:
+Wrong:
 
 ```java
-// Sai: bỏ qua họ địa chỉ mà LookupPolicy không yêu cầu.
+// Wrong: ignores address families not requested by LookupPolicy.
 return Stream.of(ipv4Address, ipv6Address);
 ```
 
-Nếu policy chỉ có `IPV4`, resolver không được trả thêm IPv6. Hãy kiểm tra từng bit trước khi thêm địa chỉ vào kết quả.
+If the policy specifies only `IPV4`, the resolver must not include IPv6. Check each flag bit before adding an address to the result.
 
-### 9.2. Chỉ lọc họ IP nhưng bỏ qua thứ tự
+### 9.2. Filtering Families but Ignoring Ordering
 
-Một resolver có thể trả đúng hai địa chỉ nhưng vẫn sai hợp đồng nếu policy đặt `IPV6_FIRST` mà IPv4 đứng trước. Test cần xác nhận kiểu của từng phần tử ở vị trí đầu/cuối, không chỉ kiểm tra size hoặc tập hợp.
+A resolver can return the right two addresses yet still violate the contract if the policy specifies `IPV6_FIRST` and IPv4 comes first. Tests must verify the type at the first and last positions, not merely the size or set membership.
 
-### 9.3. Xem thứ tự mặc định là IPv4-first
+### 9.3. Treating Default Ordering as IPv4-First
 
-Nếu không có `IPV4_FIRST` hoặc `IPV6_FIRST`, policy yêu cầu thứ tự hệ thống. Không tự suy luận rằng mọi JDK hoặc OS đều phải trả IPv4 trước. Nếu resolver dùng backend có thứ tự riêng, hãy giữ thứ tự nền của backend trong trường hợp không có cờ ưu tiên; fixture của bài cũng không assert thứ tự này.
+When neither `IPV4_FIRST` nor `IPV6_FIRST` is present, the policy requests system order. Do not assume every JDK or OS returns IPv4 first. If your resolver wraps a backend with its own natural order, preserve the backend's order when no priority flag is set; the lesson's fixture also refrains from asserting this order.
 
-### 9.4. Nghĩ cờ ưu tiên sẽ bật họ IP tương ứng
+### 9.4. Assuming an Ordering Flag Enables Its Address Family
 
-`IPV4 | IPV6_FIRST` không phải yêu cầu cả hai họ. Nó yêu cầu IPv4 và đặt IPv6-first nếu có cả hai, nhưng vì IPv6 không được chọn nên kết quả chỉ có IPv4. Cờ họ địa chỉ quyết định lọc; cờ ưu tiên chỉ quyết định thứ tự.
+`IPV4 | IPV6_FIRST` does not request both families. It requests IPv4 and puts IPv6 first if both are present, but since IPv6 was not requested, the result contains only IPv4. Family flags govern filtering; priority flags govern ordering only.
 
-### 9.5. Tự tạo policy không hợp lệ rồi đẩy xuống resolver
+### 9.5. Constructing an Invalid Policy and Pushing It to the Resolver
 
-`LookupPolicy.of` đã kiểm tra bit mask. Nếu mask thiếu họ hoặc có hai cờ ưu tiên xung đột, factory ném `IllegalArgumentException` và không tạo policy. Unit test nên kiểm tra ngoại lệ ở đúng factory, không mong resolver nhận một đối tượng policy sai cấu trúc.
+`LookupPolicy.of` already validates the bit mask. If a mask omits both families or sets conflicting priority flags, the factory throws `IllegalArgumentException` and never constructs a policy. Unit tests should verify the exception at the factory itself rather than expecting the resolver to receive a malformed policy object.
 
-### 9.6. Nhầm lỗi policy với hostname không có địa chỉ
+### 9.6. Confusing Policy Errors with Hostnames Having No Addresses
 
-Hai lỗi xảy ra ở hai bước khác nhau:
+These two errors occur at different stages:
 
-- `IllegalArgumentException`: bit mask không hợp lệ, lỗi xảy ra khi gọi `LookupPolicy.of`.
-- `UnknownHostException`: policy hợp lệ nhưng resolver không tìm thấy địa chỉ phù hợp cho hostname/họ IP được yêu cầu.
+- `IllegalArgumentException`: invalid bit mask, thrown when calling `LookupPolicy.of`.
+- `UnknownHostException`: valid policy, but the resolver finds no matching addresses for the requested hostname/family.
 
-Đừng bắt chung `Exception` cho cả hai; làm vậy có thể che lỗi logic và khiến test PASS sai.
+Do not catch a generic `Exception` for both; doing so can mask logic errors and cause false-positive passes.
 
-## 10. Checklist và bài tập mở rộng
+## 10. Checklist and Extension Exercise
 
-- [ ] Policy chỉ IPv4 trả đúng một `Inet4Address`.
-- [ ] Policy chỉ IPv6 trả đúng một `Inet6Address`.
-- [ ] Policy cả hai họ trả đủ một IPv4 và một IPv6.
-- [ ] `IPV4_FIRST` đặt IPv4 trước IPv6.
-- [ ] `IPV6_FIRST` đặt IPv6 trước IPv4.
-- [ ] Không có cờ ưu tiên thì test không áp đặt thứ tự cố định.
-- [ ] Cờ ưu tiên không làm xuất hiện họ địa chỉ không được yêu cầu.
-- [ ] Host chỉ có một họ nhưng policy yêu cầu họ còn lại phải ném `UnknownHostException`.
-- [ ] `LookupPolicy.of(0)` và mask có cả hai cờ ưu tiên ném `IllegalArgumentException`.
-- [ ] Host hoặc policy `null` làm resolver ném `NullPointerException`.
+- [ ] IPv4-only policy returns exactly one `Inet4Address`.
+- [ ] IPv6-only policy returns exactly one `Inet6Address`.
+- [ ] Dual-family policy returns one IPv4 and one IPv6.
+- [ ] `IPV4_FIRST` places IPv4 before IPv6.
+- [ ] `IPV6_FIRST` places IPv6 before IPv4.
+- [ ] When no priority flag is set, tests do not impose a fixed order.
+- [ ] Priority flags do not cause unrequested address families to appear.
+- [ ] A single-family host queried for the other family throws `UnknownHostException`.
+- [ ] `LookupPolicy.of(0)` and masks with both priority flags throw `IllegalArgumentException`.
+- [ ] A `null` host or policy causes the resolver to throw `NullPointerException`.
 
-**Bài tập:** Thêm hostname `v4-multi.qa.invalid` có hai IPv4 và hostname `v6-multi.qa.invalid` có hai IPv6. Mở rộng fixture để xác nhận resolver giữ nguyên thứ tự nội bộ của cùng một họ, đồng thời vẫn đặt đúng họ trước khi policy yêu cầu cả hai. Thêm ca kiểm tra policy chỉ một họ để bảo đảm địa chỉ của họ kia không lọt vào kết quả.
+**Exercise:** Add a hostname `v4-multi.qa.invalid` with two IPv4 addresses and `v6-multi.qa.invalid` with two IPv6 addresses. Extend the fixture to verify that the resolver preserves intra-family order while still placing the preferred family first when both families are requested. Add single-family policy checks to guarantee addresses of the other family do not leak into the result.
 
-**Tiêu chí hoàn thành:** Ma trận kiểm thử chứng minh được việc lọc IPv4/IPv6, thứ tự ưu tiên, thứ tự hệ thống khi không ép ưu tiên, ngoại lệ của bit mask không hợp lệ và ngoại lệ khi không có địa chỉ phù hợp. Mã ví dụ chạy độc lập trên JDK 18 trở lên và không phụ thuộc DNS công cộng.
+**Completion Criteria:** The test matrix demonstrates IPv4/IPv6 filtering, priority ordering, system order when unforced, invalid bit-mask exceptions, and missing-address exceptions. The example code runs standalone on JDK 18 or later without relying on public DNS.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu resolver SPI trong Java 18.
-- [Javadoc InetAddressResolver.LookupPolicy – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): bốn cờ, quy tắc kết hợp bit mask và `IllegalArgumentException`.
-- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng họ địa chỉ, thứ tự trả về và ngoại lệ của `lookupByName`.
-- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): API phân giải tên sử dụng resolver cấp JVM.
-- [Core Libraries Developer Guide – Java SE 25](https://docs.oracle.com/en/java/javase/25/core/java-core-libraries-developer-guide.pdf): các system properties ảnh hưởng lựa chọn và thứ tự IPv4/IPv6.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): miền và dải IP dành cho tài liệu/kiểm thử.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces the resolver SPI in Java 18.
+- [Javadoc InetAddressResolver.LookupPolicy – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): the four flags, bit-mask combination rules, and `IllegalArgumentException`.
+- [Javadoc InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): address-family contract, return ordering, and `lookupByName` exceptions.
+- [Javadoc InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): name resolution API using the JVM-wide resolver.
+- [Core Libraries Developer Guide – Java SE 25](https://docs.oracle.com/en/java/javase/25/core/java-core-libraries-developer-guide.pdf): system properties affecting IPv4/IPv6 selection and ordering.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606), [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737), [RFC 3849](https://www.rfc-editor.org/rfc/rfc3849): domains and IP ranges reserved for documentation/testing.

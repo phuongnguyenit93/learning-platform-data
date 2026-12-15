@@ -1,26 +1,26 @@
-# Giới hạn metadata khi dependency được build khác cấu hình
+# Metadata Limitations When Dependencies Are Built with Different Settings
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Java thường dùng **dependency đã được build** thành các tệp `.class` hoặc `.jar`, chứ không biên dịch lại toàn bộ mã nguồn của thư viện. Java Reflection đọc **thông tin còn tồn tại trong class file được class loader nạp ở runtime**. Vì vậy, nếu dependency được build với một bộ compiler flags, annotation processors, bytecode transformers hoặc cấu hình đóng gói khác, ứng dụng có thể nhìn thấy metadata khác với những gì tác giả thư viện nhìn thấy trong source/IDE.
+A Java application typically consumes **prebuilt dependencies** as `.class` files or `.jar` archives rather than recompiling all library source code from scratch. Java Reflection reads **information that remains in the class files loaded by the class loader at runtime**. Therefore, if a dependency was built with different compiler flags, annotation processors, bytecode transformers, or packaging settings, the application may observe different metadata from what the library author sees in source or an IDE.
 
-Chủ đề thuộc nhóm **Metadata tham số**. Trọng tâm là `java.lang.reflect.Executable`, `Parameter`, `Method` và `Constructor` từ Java 8, kết hợp các vấn đề generic signatures, annotations, debug information và Java modules vẫn còn áp dụng ở Java hiện đại.
+This topic falls under **Parameter Metadata**. The focus is `java.lang.reflect.Executable`, `Parameter`, `Method`, and `Constructor` from Java 8, combined with generic signatures, annotations, debug information, and Java modules that still apply in modern Java.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `-parameters` phải được bật tại **module thực sự biên dịch dependency**, không chỉ ở module ứng dụng.
-- Phân biệt tên tham số, kiểu tham số sau erasure, generic signature, declaration annotations, type-use annotations, debug symbols và flags implicit/synthetic.
-- Dùng `Parameter.isNamePresent()` để xác định tên nguồn có thật trong class file hay không.
-- Biết đọc `@Retention`, `@Target` và các điểm vào reflection thích hợp.
-- So sánh **hai binary cùng source** nhưng khác compiler flags qua một ví dụ chạy được trên JDK 17+.
-- Kiểm tra chính binary bằng `javap -v` và xác minh dependency phiên bản nào được nạp.
-- Thiết kế phương án dự phòng rõ ràng cho routing, binding, dependency injection và các framework phụ thuộc metadata.
+- Explain why `-parameters` must be enabled in **the module that actually compiles the dependency**, not only in the application module.
+- Distinguish parameter names, erased parameter types, generic signatures, declaration annotations, type-use annotations, debug symbols, and implicit/synthetic flags.
+- Use `Parameter.isNamePresent()` to determine whether real source names exist in the class file.
+- Read `@Retention`, `@Target`, and the appropriate reflection entry points.
+- Compare **two binaries from the same source** compiled with different flags using a runnable JDK 17+ example.
+- Inspect the actual binary with `javap -v` and verify which dependency version is loaded.
+- Design clear fallbacks for routing, binding, dependency injection, and frameworks that depend on metadata.
 
-**Nguyên tắc:** nguồn sự thật của Reflection runtime là **artifact được nạp**, không phải nội dung file nguồn, cấu hình của một module khác hay nhận định từ IDE.
+**Principle:** the source of truth for runtime Reflection is **the loaded artifact**, not source file contents, another module's configuration, or what an IDE shows.
 
-## 2. Những loại metadata có điều kiện tồn tại khác nhau
+## 2. Different Kinds of Metadata Have Different Survival Conditions
 
-Một method:
+A method:
 
 ~~~java
 public String format(String input, int times) {
@@ -28,32 +28,32 @@ public String format(String input, int times) {
 }
 ~~~
 
-có những thông tin khác nhau:
+carries distinct kinds of information:
 
-| Metadata | API hoặc nơi lưu | Ý nghĩa |
+| Metadata | API or Storage Location | Meaning |
 | --- | --- | --- |
-| Tên method và kiểu tham số | `getName()`, `getParameterTypes()`, method descriptor | JVM cần cho linking và invocation |
-| Tên formal parameters | `Parameter.getName()`, `isNamePresent()`, `MethodParameters` attribute | Có thể không được lưu nếu không dùng `-parameters` |
-| Generic declaration | `getGenericParameterTypes()`, `Signature` attribute | Có thể mang `List<String>` thay vì chỉ `List` |
-| Parameter declaration annotations | `Parameter.getAnnotation(...)` | Phụ thuộc retention, target và class-file attributes |
-| Type-use annotations | `getAnnotatedParameterTypes()` | Có thể ở kiểu tham số, type argument hoặc các tầng khác |
-| Debug metadata | `-g`, `LocalVariableTable`, line numbers | Phục vụ debugger, không thay `MethodParameters` |
-| Synthetic/implicit flags | `isSynthetic()`, `isImplicit()` | Phản ánh cấu trúc do compiler/bytecode generator tạo |
-| Module metadata | `module-info.class`, `exports`, `opens` | Điều chỉnh khả năng truy cập; không tái tạo tên bị mất |
+| Method name and parameter types | `getName()`, `getParameterTypes()`, method descriptor | Required by the JVM for linking and invocation |
+| Formal parameter names | `Parameter.getName()`, `isNamePresent()`, `MethodParameters` attribute | May be absent unless `-parameters` is used |
+| Generic declaration | `getGenericParameterTypes()`, `Signature` attribute | Can preserve `List<String>` instead of only `List` |
+| Parameter declaration annotations | `Parameter.getAnnotation(...)` | Depends on retention, target, and class-file attributes |
+| Type-use annotations | `getAnnotatedParameterTypes()` | May sit on the parameter type, type arguments, or other levels |
+| Debug metadata | `-g`, `LocalVariableTable`, line numbers | Serves debuggers; does not replace `MethodParameters` |
+| Synthetic/implicit flags | `isSynthetic()`, `isImplicit()` | Reflects compiler/bytecode-generator constructs |
+| Module metadata | `module-info.class`, `exports`, `opens` | Controls accessibility; does not recreate lost names |
 
-Nếu `getParameterTypes()` vẫn cho `String.class` và `int.class`, điều đó **không** chứng minh tên `input` và `times` tồn tại. Nếu `getGenericParameterTypes()` tìm được `List<String>`, điều đó cũng không chứng minh có annotation ở runtime.
+If `getParameterTypes()` still returns `String.class` and `int.class`, that **does not** prove the names `input` and `times` exist. If `getGenericParameterTypes()` finds `List<String>`, that also does not prove runtime annotations exist.
 
-**Không có một cờ compiler duy nhất làm cho mọi loại metadata đều xuất hiện.** Mỗi loại có cơ chế lưu/đọc riêng.
+**No single compiler flag makes every kind of metadata appear.** Each kind has its own storage and retrieval mechanism.
 
-## 3. Flag -parameters và giới hạn khi dependency được build riêng
+## 3. The `-parameters` Flag and Limitations When Dependencies Are Built Separately
 
-Trên `javac`, `-parameters` yêu cầu compiler giữ tên formal parameters của methods/constructors trong class file:
+With `javac`, `-parameters` instructs the compiler to keep formal parameter names of methods and constructors in the class file:
 
 ~~~bash
 javac --release 17 -parameters DependencyApi.java
 ~~~
 
-Với dependency được build theo cách đó:
+With a dependency built that way:
 
 ~~~java
 Method m = DependencyApi.class.getMethod(
@@ -65,52 +65,52 @@ System.out.println(first.isNamePresent());
 System.out.println(first.getName());
 ~~~
 
-Nếu class file thật giữ `MethodParameters` và tên `input`, hai dòng in tương ứng `true` và `input`. Các dòng trên là **mã minh họa**, cần imports và xử lý `NoSuchMethodException`.
+If the actual class file retains `MethodParameters` and the name `input`, those two lines print `true` and `input`, respectively. The lines above are **illustrative code**, requiring imports and handling `NoSuchMethodException`.
 
-Khi không có metadata tên, `getName()` thường trả tên **tổng hợp** dạng `arg0`, `arg1`; `isNamePresent()` báo `false`. Không kiểm tra `getName() != null` để đoán có tên thật, vì `getName()` không dùng `null` làm tín hiệu thiếu metadata.
+When name metadata is missing, `getName()` usually returns **synthesized** names such as `arg0`, `arg1`, and `isNamePresent()` reports `false`. Do not check `getName() != null` to guess whether real names exist, because `getName()` does not use `null` to signal missing metadata.
 
-### Vì sao bật -parameters trong ứng dụng không giúp JAR phụ thuộc?
+### Why Enabling `-parameters` in the Application Does Not Help a Dependency JAR
 
-Giả sử:
+Suppose:
 
 ~~~text
 module application ─ javac -parameters ─ application classes
-module library ───── javac không có flag ─ library classes
+module library ───── javac without flag ─ library classes
                                      |
                                runtime classpath
 ~~~
 
-`-parameters` chỉ ảnh hưởng **những source files được compiler task tương ứng biên dịch**. Nếu library đã được publish thành JAR, compiler của application không mở JAR và ghi thêm tên tham số vào mọi method của nó.
+`-parameters` affects only **the source files compiled by that specific compiler task**. Once a library is published as a JAR, the application's compiler does not open the JAR and inject parameter names into its methods.
 
-Hậu quả:
+Consequences:
 
-- Reflection có thể lấy tên source của classes trong application, nhưng không lấy được tên từ dependency.
-- Recompile chỉ consumer mà không recompile provider không bổ sung `MethodParameters` vào library.
-- JVM không thể suy ra chính xác tên source chỉ từ kiểu `(String,int)`.
-- Một công cụ decompile có thể dựng tên để hiển thị, nhưng tên dựng lại không phải bằng chứng rằng tên thật đã được lưu.
+- Reflection can obtain source names for classes in the application, but not from the dependency.
+- Recompiling only the consumer without recompiling the provider does not add `MethodParameters` to the library.
+- The JVM cannot infer exact source names solely from types `(String,int)`.
+- A decompiler might synthesize display names, but reconstructed names are not proof that real names were stored.
 
-Giải pháp là sửa **build pipeline của dependency và phát hành artifact mới**, hoặc không phụ thuộc tên source: dùng explicit annotation values, schema, configuration hay positional contract được thiết kế rõ ràng.
+The solution is to update **the dependency's build pipeline and publish a new artifact**, or avoid depending on source names by using explicit annotation values, schemas, configuration, or well-defined positional contracts.
 
-## 4. -g không phải -parameters
+## 4. `-g` Is Not `-parameters`
 
-`-g` và `-g:vars` bật một số **debugging attributes** như `LocalVariableTable`. Một debugger có thể đọc tên biến từ chúng, nhưng hợp đồng `Parameter.isNamePresent()` dựa vào **MethodParameters attribute** trong class file, không phải việc debugger từng nhìn thấy một cái tên.
+`-g` and `-g:vars` enable **debugging attributes** such as `LocalVariableTable`. A debugger can read variable names from them, but the `Parameter.isNamePresent()` contract relies on the **`MethodParameters` attribute** in the class file, not on whether a debugger can display a name.
 
-| Tùy chọn | Dữ liệu nhắm tới | Có đủ để `isNamePresent()` bảo đảm true? |
+| Option | Target Data | Sufficient to Guarantee `isNamePresent()` Is `true`? |
 | --- | --- | --- |
-| `-parameters` | Metadata tên formal parameters | Có thể, nếu artifact giữ đúng thuộc tính |
-| `-g` | Debug information | Không |
-| `-g:vars` | Local-variable debug info | Không |
-| `-g:none` | Không sinh debug info | Không tự quyết định trạng thái của `MethodParameters` |
+| `-parameters` | Formal parameter name metadata | Yes, when the artifact retains the attribute |
+| `-g` | Debug information | No |
+| `-g:vars` | Local-variable debug info | No |
+| `-g:none` | Emits no debug info | Does not determine `MethodParameters` status by itself |
 
-Một số công cụ có cách đọc local-variable metadata riêng. Nhưng đó là **implementation detail của công cụ**, không phải cam kết của `java.lang.reflect.Parameter`.
+Some tools have their own mechanisms to read local-variable metadata. However, that is a **tool implementation detail**, not a guarantee of `java.lang.reflect.Parameter`.
 
-Khi điều tra, đừng coi “source name thấy trong debugger” là dấu hiệu rằng `Parameter.getName()` ở production cũng trả tên ấy.
+When investigating, do not treat "source name visible in debugger" as a sign that `Parameter.getName()` in production will return that name.
 
-## 5. Ví dụ Java 17+ độc lập: cùng client, hai binary dependency
+## 5. Standalone Java 17+ Example: Same Client, Two Dependency Binaries
 
-Hai file dưới đây được kiểm thử trên OpenJDK với `--release 17`. Một file định nghĩa dependency, file còn lại là client sử dụng Reflection. Chúng được build thành các thư mục riêng, để chỉ thay **binary dependency** ở runtime.
+The two files below were tested on OpenJDK with `--release 17`. One file defines the dependency, and the other is the client using Reflection. They are compiled into separate directories so that only the **dependency binary** is swapped at runtime.
 
-### DependencyApi.java
+### `DependencyApi.java`
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -147,13 +147,13 @@ public class DependencyApi {
 }
 ~~~
 
-Ở đây:
-- `input` và `times` là **tên formal parameters** có thể được lưu nhờ `-parameters`.
-- `Role` là annotation trên **parameter declaration** và có `RUNTIME` retention.
-- `TypeMark` đánh dấu **type use**, gồm kiểu `String` của tham số đầu và type argument `String` trong `List<String>`.
-- `String.repeat` có từ Java 11, `List.copyOf` từ Java 10: chương trình này dùng JDK 17+, không phải ví dụ chạy trên runtime Java 8 cũ.
+Here:
+- `input` and `times` are **formal parameter names** that can be stored via `-parameters`.
+- `Role` is an annotation on the **parameter declaration** and has `RUNTIME` retention.
+- `TypeMark` marks **type uses**, namely the `String` type of the first parameter and the `String` type argument inside `List<String>`.
+- `String.repeat` was added in Java 11 and `List.copyOf` in Java 10: this program targets JDK 17+, not an older Java 8 runtime.
 
-### DependencyProbe.java
+### `DependencyProbe.java`
 
 ~~~java
 import java.lang.reflect.AnnotatedParameterizedType;
@@ -213,9 +213,9 @@ public class DependencyProbe {
 }
 ~~~
 
-`main` khai báo `throws ReflectiveOperationException` để bao phủ checked exceptions của `getMethod(...)`. `format("ha",2)` không khai báo checked exceptions. Tên thiếu được hiển thị bằng `<missing>`, không phải dùng `arg0` như tên hợp đồng.
+`main` declares `throws ReflectiveOperationException` to cover checked exceptions from `getMethod(...)`. `format("ha",2)` declares no checked exceptions. Missing names are displayed as `<missing>` rather than treating `arg0` as a contract name.
 
-### Biên dịch và chạy trên Linux/macOS
+### Compiling and Running on Linux/macOS
 
 ~~~bash
 mkdir -p out/plain out/named out/client
@@ -228,16 +228,16 @@ java -cp out/plain:out/client DependencyProbe
 java -cp out/named:out/client DependencyProbe
 ~~~
 
-**Windows PowerShell:** dấu phân cách classpath là **`;`** thay vì `:`. Thay hai lệnh chạy bằng:
+**Windows PowerShell:** the classpath separator is **`;`** instead of `:`. Replace the two run commands with:
 
 ~~~powershell
 java -cp "out/plain;out/client" DependencyProbe
 java -cp "out/named;out/client" DependencyProbe
 ~~~
 
-Tạo ba thư mục output tương ứng trước khi compile. Không đặt thêm bản `DependencyApi.class` khác vào `out/client`, vì classpath có thể nạp nhầm bản dependency và làm sai phép so sánh.
+Create the three output directories before compiling. Do not leave an extra copy of `DependencyApi.class` inside `out/client`, or the classpath may load the wrong dependency build and skew the comparison.
 
-### Output 1: dependency thiếu -parameters
+### Output 1: Dependency Built Without `-parameters`
 
 ~~~text
 count=2
@@ -253,7 +253,7 @@ elementMark=element-type
 result=haha
 ~~~
 
-### Output 2: dependency có -parameters
+### Output 2: Dependency Built With `-parameters`
 
 ~~~text
 count=2
@@ -269,34 +269,34 @@ elementMark=element-type
 result=haha
 ~~~
 
-**Điều cần quan sát:** Hai binary dùng cùng source và hai lệnh chạy dùng **cùng một client**. Chỉ **tên tham số** thay đổi. Kiểu `String`/`int`, annotations có `RUNTIME` retention, annotation lồng trong `List<...>` và kết quả tính toán không đổi. Đây là một minh họa rằng `-parameters` và annotation metadata là **hai cơ chế độc lập**. Ví dụ đã được biên dịch và so sánh stdout thực tế trên OpenJDK.
+**What to observe:** Both binaries come from the same source, and both runs use **the exact same client**. Only **parameter names** change. The `String`/`int` types, `RUNTIME`-retained annotations, nested annotation inside `List<...>`, and computed output stay identical. This illustrates that `-parameters` and annotation metadata are **two independent mechanisms**. This example was compiled and its stdout verified on OpenJDK.
 
-## 6. Method descriptor vẫn tồn tại khi tên biến mất
+## 6. Method Descriptors Still Exist When Names Disappear
 
-Một phương thức `format(String input,int times)` cần biết danh sách **kiểu JVM-level** để JVM và compiler liên kết lời gọi. Reflection:
+A method `format(String input,int times)` needs a **JVM-level type list** so the JVM and compiler can link calls. Reflection:
 
 ~~~java
 Class<?>[] rawTypes = method.getParameterTypes();
 ~~~
 
-có thể cung cấp `String.class` và `int.class` ngay cả khi tên source không còn trong class file.
+can supply `String.class` and `int.class` even when source names are absent from the class file.
 
-Những điểm cần phân biệt:
-- Tên formal parameter **không** là thành phần lựa chọn overload của Java.
-- `Class.getMethod(name, Class<?>... parameterTypes)` tra cứu chữ ký dựa trên tên method và kiểu tham số (theo reflection), không dựa vào tên `input` hay `times`.
-- Method descriptor không có nghĩa là **generic type arguments** `<String>` được reify ở runtime.
-- Method có thể chạy đúng qua lời gọi Java bình thường trong khi một framework phụ thuộc tên tham số lại bind sai request.
+Points to distinguish:
+- Formal parameter names are **not** part of Java overload selection.
+- `Class.getMethod(name, Class<?>... parameterTypes)` looks up signatures by method name and parameter types (in reflection), not by names like `input` or `times`.
+- A method descriptor does not mean **generic type arguments** like `<String>` are reified at runtime.
+- A method can execute properly under normal Java calls while a parameter-name-dependent framework binds requests incorrectly.
 
-## 7. Generic Signature không đồng nghĩa MethodParameters
+## 7. Generic `Signature` Is Not `MethodParameters`
 
-Ví dụ:
+Example:
 
 ~~~java
 public void accept(java.util.List<String> values) {
 }
 ~~~
 
-Phản chiếu có nhiều góc nhìn:
+Reflection provides multiple views:
 
 ~~~java
 Class<?> raw = method.getParameterTypes()[0];
@@ -304,30 +304,30 @@ java.lang.reflect.Type generic =
         method.getGenericParameterTypes()[0];
 ~~~
 
-`raw` thường là `List.class` vì **type erasure**. Khi generic signature được lưu trong artifact, `generic` có thể là `ParameterizedType` mô tả `List<String>`.
+`raw` is typically `List.class` due to **type erasure**. When the generic signature is preserved in the artifact, `generic` can be a `ParameterizedType` describing `List<String>`.
 
-Thông tin generic như vậy thường nằm ở **`Signature` attribute** trong class file; còn tên `values` thuộc metadata `MethodParameters` khi có.
+Such generic information typically lives in the **`Signature` attribute** in the class file, whereas the name `values` belongs to `MethodParameters` metadata when present.
 
-- Bật `-parameters` **không** phải cách tái tạo `Signature` đã mất.
-- Một thư viện có `Signature` không chắc có tên formal parameters.
-- Bytecode transformation có thể xóa/biến đổi generic signatures, khiến một framework phản chiếu generic types bị thiếu thông tin.
-- Một object `new ArrayList<String>()` không tự mang một runtime class riêng cho `String`; đó không phải cách khôi phục generic declaration metadata.
+- Enabling `-parameters` **does not** restore a stripped `Signature`.
+- A library with a `Signature` does not necessarily have formal parameter names.
+- Bytecode transformations can strip or alter generic signatures, leaving a framework reflecting generic types without information.
+- An instance `new ArrayList<String>()` does not carry a separate runtime class for `String`; that is not how generic declaration metadata is recovered.
 
-Nếu công cụ DI/serialization cần phân biệt `List<String>` với `List<Order>`, phải kiểm tra binary có giữ những metadata generic mà contract đòi hỏi hay không.
+If a DI/serialization tool needs to distinguish `List<String>` from `List<Order>`, verify that the binary retains the generic metadata required by its contract.
 
-## 8. Annotation retention và metadata độc lập với tên tham số
+## 8. Annotation Retention and Metadata Are Independent of Parameter Names
 
-Annotation có `@Retention(RetentionPolicy.RUNTIME)` được giữ để đọc qua Java Reflection runtime khi xuất hiện đúng vị trí và metadata không bị loại bỏ.
+Annotations with `@Retention(RetentionPolicy.RUNTIME)` are retained for reading via Java runtime Reflection when placed at a valid location and not stripped.
 
-| Retention | Ý nghĩa | Java runtime Reflection |
+| Retention | Meaning | Java Runtime Reflection |
 | --- | --- | --- |
-| `SOURCE` | Annotation không được giữ vào class file | Không đọc được |
-| `CLASS` | Được ghi vào class file nhưng không bắt buộc xuất hiện qua Reflection runtime | Không phải nguồn đọc thông thường |
-| `RUNTIME` | Được giữ để Reflection có thể đọc | Có, với API/vị trí phù hợp |
+| `SOURCE` | Annotation is discarded before the class file | Not readable |
+| `CLASS` | Written to the class file, not required to be exposed to runtime Reflection | Not a standard runtime source |
+| `RUNTIME` | Retained so Reflection can read it | Yes, with the appropriate API/location |
 
-Nếu annotation type không khai báo `@Retention`, mặc định là `CLASS`. **Không có compiler flag của consumer tự biến CLASS thành RUNTIME.**
+If an annotation type omits `@Retention`, the default is `CLASS`. **No compiler flag in a consumer can turn `CLASS` into `RUNTIME`.**
 
-Hai vị trí khác nhau:
+Two distinct positions:
 
 ~~~java
 @Target(ElementType.PARAMETER)
@@ -343,7 +343,7 @@ Hai vị trí khác nhau:
 }
 ~~~
 
-Một method:
+A method:
 
 ~~~java
 void submit(
@@ -352,7 +352,7 @@ void submit(
 }
 ~~~
 
-có thể được đọc như sau:
+can be read as follows:
 
 ~~~java
 Parameter p = method.getParameters()[0];
@@ -366,64 +366,64 @@ ElementMark element = list.getAnnotatedActualTypeArguments()[0]
         .getAnnotation(ElementMark.class);
 ~~~
 
-Đây là **các đoạn minh họa**, cần imports và class bao ngoài. Annotation trên **declaration của parameter** khác với annotation nằm **trên type argument**. Nếu chỉ đọc `p.getAnnotations()`, có thể không thấy metadata ở `List<@ElementMark String>`.
+These are **illustrative snippets**, requiring imports and an enclosing class. Annotations on the **parameter declaration** differ from annotations **on a type argument**. If you only read `p.getAnnotations()`, you may miss metadata inside `List<@ElementMark String>`.
 
-**Không nên coi sự có mặt của annotation tự động xác thực dữ liệu**. Một marker tên `NonNull` hoặc `Positive` chỉ mang semantic validation khi checker/framework có khả năng xử lý nó.
+**Do not assume the presence of an annotation automatically validates data**. A marker named `NonNull` or `Positive` carries validation semantics only when a checker or framework actively enforces it.
 
-## 9. Class file đã qua transformation hoặc obfuscation
+## 9. Class Files That Passed Through Transformation or Obfuscation
 
-Dependency có thể trải qua các giai đoạn:
+A dependency may pass through stages:
 
 ~~~text
 source -> compiler -> .class -> optimizer/obfuscator/weaver
        -> packager/shader -> published JAR -> class loader
 ~~~
 
-Những công cụ sau compile **có thể** đổi tên class/member, sinh bridge methods, đổi hoặc bỏ metadata attributes. Điều đó phụ thuộc công cụ và cách cấu hình; không được mặc định cứ dùng shading là mất tất cả annotation hay cứ dùng obfuscation là Reflection chắc chắn hỏng.
+Post-compile tools **can** rename classes/members, generate bridge methods, or alter or drop metadata attributes. This depends on the tool and its configuration; never assume shading always strips all annotations or that obfuscation guarantees Reflection will break.
 
-Những metadata quan trọng cần kiểm tra trong artifact cuối cùng:
+Key metadata to inspect in the final artifact:
 
-- `MethodParameters` nếu framework dùng tên tham số.
-- `Signature` nếu framework dùng generic type information.
-- `RuntimeVisibleParameterAnnotations` cho runtime declaration annotations.
-- `RuntimeVisibleTypeAnnotations` cho runtime type-use annotations.
-- Các annotations và attributes khác mà framework cần theo hợp đồng.
-- Tên/descriptor của class/method/field khi có các quy tắc keep/renaming.
+- `MethodParameters` if the framework uses parameter names.
+- `Signature` if the framework uses generic type information.
+- `RuntimeVisibleParameterAnnotations` for runtime declaration annotations.
+- `RuntimeVisibleTypeAnnotations` for runtime type-use annotations.
+- Other annotations and attributes required by the framework's contract.
+- Class/method/field names and descriptors when keep/renaming rules apply.
 
-Nên viết **integration test chạy với JAR sau bước biến đổi cuối**, không chỉ unit test trên output `javac` trước khi obfuscate. Nếu bạn dùng một công cụ cụ thể, hãy kiểm tra tài liệu cấu hình keep attributes của **chính phiên bản công cụ đó**.
+Write **integration tests running against the JAR after the final transformation step**, not just unit tests on `javac` output prior to obfuscation. If you use a specific tool, check the attribute-retention configuration docs for **that exact tool version**.
 
-## 10. Dùng javap -v để kiểm tra artifact thực tế
+## 10. Using `javap -v` to Inspect the Actual Artifact
 
-Công cụ `javap` đi kèm JDK giúp inspect class file:
+The `javap` tool bundled with the JDK inspects class files:
 
 ~~~bash
 javap -v -p -classpath out/plain DependencyApi
 javap -v -p -classpath out/named DependencyApi
 ~~~
 
-Tập trung vào đúng method và các attributes:
+Focus on the target method and these attributes:
 
-- **`MethodParameters`**: tên tham số (và flags) được giữ hay không.
-- **`Signature`**: metadata generic nếu có.
-- **`RuntimeVisibleParameterAnnotations`**: annotations trên khai báo tham số.
-- **`RuntimeVisibleTypeAnnotations`**: annotations trên các vị trí sử dụng kiểu.
+- **`MethodParameters`**: whether parameter names (and flags) are retained.
+- **`Signature`**: generic metadata, if present.
+- **`RuntimeVisibleParameterAnnotations`**: annotations on parameter declarations.
+- **`RuntimeVisibleTypeAnnotations`**: annotations on type-use locations.
 - **`LocalVariableTable`** / **`LineNumberTable`**: debug metadata.
 
-`javap -v` có thể in rất nhiều dữ liệu; không phải class nào cũng có đủ mọi attribute. Dùng đúng JAR/class path của artifact lỗi. Nếu cần xác nhận ở một JAR được publish, chỉ vào JAR đó thay vì output directory của một build cục bộ khác.
+`javap -v` can print a large amount of output; not every class contains every attribute. Point to the exact JAR or classpath of the failing artifact. When verifying a published JAR, point to that JAR rather than a local build's output directory.
 
-**Điều cần phân biệt:** Build configuration mô tả cách *dự định* sinh bytecode. `javap` trên published JAR cho bằng chứng về thứ **thực sự còn sau đóng gói**.
+**Key distinction:** Build configuration describes how bytecode is *intended* to be produced. `javap` on the published JAR provides evidence of what **actually survived packaging**.
 
-## 11. Runtime đang nạp đúng dependency version chưa?
+## 11. Is Runtime Loading the Right Dependency Version?
 
-Có những trường hợp ứng dụng compile với phiên bản thư viện A nhưng runtime classpath/module path lại nạp B:
+Sometimes an application compiles against library version A, yet the runtime classpath or module path loads version B:
 
-- Method có signature khác, dẫn tới `NoSuchMethodException` khi reflective lookup.
-- Tên tham số, annotation hoặc generic signature khác.
-- Một artifact đã bị tối ưu loại bỏ metadata.
-- Quy tắc module `exports`/`opens` khác kỳ vọng.
-- Class bị định nghĩa bởi class loader khác.
+- Method signatures differ, causing `NoSuchMethodException` on reflective lookup.
+- Parameter names, annotations, or generic signatures differ.
+- An artifact was optimized with metadata stripped.
+- Module `exports`/`opens` rules differ from expectations.
+- The class was defined by a different class loader.
 
-Có thể quan sát nguồn nạp class khi môi trường cho phép:
+You can inspect where a class was loaded from when the environment permits:
 
 ~~~java
 Class<?> type = DependencyApi.class;
@@ -436,13 +436,13 @@ if (domain != null && domain.getCodeSource() != null) {
 }
 ~~~
 
-Đây là **mã minh họa**, không nên dựa vào nó như API luôn trả URL: `getCodeSource()` có thể `null`. Khi điều tra, xem thêm class loader, module, resolved dependency graph và version/hash của artifact.
+This is **illustrative code**, not an API guaranteed to always return a URL: `getCodeSource()` can be `null`. When investigating, also check the class loader, module, resolved dependency graph, and artifact version/hash.
 
-Trong hệ thống plugin/application server, hai class có cùng tên đầy đủ nhưng được định nghĩa bởi hai class loaders khác nhau vẫn có thể là hai runtime types khác nhau. So sánh tên string thôi chưa đủ để xác minh identity.
+In plugin or application-server systems, two classes with the same fully qualified name defined by two different class loaders are still two distinct runtime types. Comparing string names alone is not enough to verify identity.
 
-## 12. Các fallback an toàn khi tên tham số thiếu
+## 12. Safe Fallbacks When Parameter Names Are Missing
 
-### A. Fail fast nếu contract thực sự yêu cầu tên source
+### A. Fail Fast If the Contract Truly Requires Source Names
 
 ~~~java
 static void requireNames(java.lang.reflect.Executable executable) {
@@ -458,9 +458,9 @@ static void requireNames(java.lang.reflect.Executable executable) {
 }
 ~~~
 
-Nếu framework thực sự bind theo tên, một lỗi cấu hình rõ ràng lúc khởi động thường an toàn hơn việc âm thầm dùng `arg0` làm tên trường request.
+If a framework genuinely binds by name, a clear configuration error at startup is far safer than silently using `arg0` as a request field name.
 
-### B. Dùng annotation value làm tên công khai
+### B. Use an Annotation Value as the Public Name
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -473,21 +473,21 @@ void handle(@RequestField("user_id") String id) {
 }
 ~~~
 
-Nếu runtime có annotation metadata và framework đọc đúng, `"user_id"` không phụ thuộc source parameter name `id`. Cách này giúp giữ hợp đồng ổn định khi đổi tên biến nội bộ.
+When runtime has annotation metadata and the framework reads it properly, `"user_id"` does not depend on the source parameter name `id`. This keeps the contract stable when internal variable names are refactored.
 
-### C. Dùng descriptor/schema/configuration riêng
+### C. Use a Separate Descriptor, Schema, or Configuration
 
-Có thể mô tả tên, kiểu, thứ tự, validation và phiên bản API trong schema hoặc generated adapter được kiểm thử. Cách này hữu ích khi không kiểm soát JAR bên ngoài. Nhưng phải giữ schema đồng bộ với chữ ký thực tế.
+You can describe names, types, ordering, validation, and API versions in a schema or tested generated adapter. This helps when you do not control an external JAR. However, keep the schema synchronized with the actual signature.
 
-### D. Positional binding chỉ khi API thiết kế theo vị trí
+### D. Positional Binding Only When the API Is Designed Positionally
 
-Nếu protocol đã định nghĩa rõ tham số `0` và `1` có nghĩa gì, binding theo vị trí có thể hợp lệ. Không tự động đổi từ binding theo tên sang theo vị trí khi source names biến mất: đổi thứ tự method parameters có thể âm thầm gán sai dữ liệu.
+If a protocol explicitly defines what parameters `0` and `1` mean, positional binding can be valid. Never automatically switch from name-based binding to positional binding when source names vanish: reordering method parameters could silently bind data to the wrong fields.
 
-**Tránh:** dựa vào chuỗi tên bắt đầu bằng `arg` để suy đoán metadata có thật hay không. Một developer hoàn toàn có thể đặt tên nguồn là `arg0`; kiểm tra đúng là `Parameter.isNamePresent()`.
+**Avoid:** relying on a name starting with `arg` to guess whether metadata is real. A developer can legitimately name a source parameter `arg0`; the proper check is `Parameter.isNamePresent()`.
 
-## 13. Build flags trong Maven và Gradle: đặt ở module tạo bytecode
+## 13. Build Flags in Maven and Gradle: Place Them in the Module Producing Bytecode
 
-Với Maven, cấu hình điển hình ở **POM của module cần giữ parameter names**:
+For Maven, a typical configuration in the **POM of the module needing parameter names**:
 
 ~~~xml
 <plugin>
@@ -499,9 +499,9 @@ Với Maven, cấu hình điển hình ở **POM của module cần giữ parame
 </plugin>
 ~~~
 
-Đoạn XML này cần đặt trong cấu trúc build/plugins hợp lệ. Quản lý plugin version theo chính sách của dự án, không cần sao chép một số phiên bản cũ cố định.
+This XML snippet must sit inside a valid `build/plugins` structure. Manage the plugin version per your project's policy rather than copying a fixed old version.
 
-Với Gradle Java plugin trong **Groovy DSL**:
+With the Gradle Java plugin in **Groovy DSL**:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -509,50 +509,50 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Kotlin DSL có cú pháp khác; cần kiểm tra task thực sự sinh class và các source sets hoặc toolchains có liên quan.
+Kotlin DSL uses different syntax; check all tasks that actually compile classes, as well as relevant source sets and toolchains.
 
-**Đặt flag ở application không build lại dependency từ Maven repository.** Nếu bạn muốn sửa metadata của thư viện đã publish, nhà cung cấp/thư viện phải phát hành artifact phù hợp hoặc bạn phải dùng một contract không phụ thuộc tên tham số.
+**Setting the flag in the application does not rebuild a dependency from a Maven repository.** To change metadata of a published library, the library maintainer must release an updated artifact, or you must adopt a contract that does not depend on parameter names.
 
-## 14. -parameters có thể đủ cho method thường nhưng không giải quyết mọi edge case
+## 14. `-parameters` Suffices for Regular Methods, Not Every Edge Case
 
-### Implicit/synthetic parameters
+### Implicit/Synthetic Parameters
 
-Constructor của non-static inner class có thể cần enclosing-instance parameter, còn compiler-generated methods và bridge methods cũng có thể có cấu trúc đặc biệt. Vì thế:
+A non-static inner class constructor may require an enclosing-instance parameter, and compiler-generated or bridge methods also have special structures. Therefore:
 
-- `Executable.getParameterCount()` có thể không trùng số lượng tham số tác giả thấy trong một declaration đặc biệt.
-- `Parameter.isImplicit()` và `isSynthetic()` cung cấp thông tin khi metadata phù hợp.
-- `Method.isBridge()` và `Method.isSynthetic()` giúp xử lý các method do compiler tạo.
-- Không coi mọi reflected executable là một public API method viết trực tiếp trong source.
+- `Executable.getParameterCount()` may not match the number of parameters the author sees in a special declaration.
+- `Parameter.isImplicit()` and `isSynthetic()` provide information when appropriate metadata is present.
+- `Method.isBridge()` and `Method.isSynthetic()` help handle compiler-generated methods.
+- Do not treat every reflected executable as a public API method written directly in source.
 
-### Records và generated bytecode
+### Records and Generated Bytecode
 
-Records (Java 16+) và các language compilers/code generators có metadata rules riêng. Không suy rằng tất cả constructors/generated members đều có cùng naming/annotation behavior như một method thường được compile bằng `javac -parameters`.
+Records (Java 16+) and other language compilers or code generators have their own metadata rules. Do not infer from regular methods compiled with `javac -parameters` that all constructors or generated members share identical naming and annotation behavior.
 
-### Multi-release JAR
+### Multi-Release JARs
 
-Nếu JAR có các class variants dành cho nhiều Java versions, runtime có thể chọn class khác nhau theo JDK. Khi điều tra, phải xác định entry class thật được nạp; không chỉ đọc một file ở root JAR rồi kết luận về mọi runtime.
+If a JAR contains class variants for multiple Java versions, runtime may select different classes depending on the JDK. When investigating, identify the exact class entry loaded rather than inspecting a root JAR file and assuming it applies to every runtime.
 
-## 15. Access control/JPMS không phải vấn đề tên bị mất
+## 15. Access Control / JPMS Is Not a Missing-Name Problem
 
-Từ Java 9, Java Platform Module System (JPMS) đưa ra các quy tắc `exports`, `opens`. Một dependency có đầy đủ metadata vẫn có thể từ chối reflective deep access từ module khác.
+Since Java 9, the Java Platform Module System (JPMS) enforces `exports` and `opens` rules. A dependency with full metadata can still deny deep reflective access from another module.
 
-Phân biệt triệu chứng:
+Distinguish the symptoms:
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Root-Cause Category to Inspect |
 | --- | --- |
-| `isNamePresent() == false` | Metadata `MethodParameters` thiếu |
-| `NoSuchMethodException` | Lookup sai tên/signature/phạm vi |
-| `IllegalAccessException` | Access rules của method/constructor |
-| `InaccessibleObjectException` | Deep reflection bị module/access hạn chế |
-| `ClassNotFoundException` | Class resolution/loading |
-| `TypeNotPresentException` | Type được metadata tham chiếu không khả dụng |
-| `GenericSignatureFormatError` | Generic signature không hợp lệ |
+| `isNamePresent() == false` | `MethodParameters` metadata is missing |
+| `NoSuchMethodException` | Lookup used wrong name, signature, or scope |
+| `IllegalAccessException` | Method/constructor access rules |
+| `InaccessibleObjectException` | Deep reflection restricted by module/access boundaries |
+| `ClassNotFoundException` | Class resolution or loading |
+| `TypeNotPresentException` | Type referenced by metadata is unavailable |
+| `GenericSignatureFormatError` | Invalid generic signature |
 
-Bật `--add-opens` chỉ tác động một số ràng buộc module; nó **không** tái tạo tên source đã mất. Đừng dùng mở toàn bộ modules như phương án mặc định cho một vấn đề vốn thuộc build metadata.
+Passing `--add-opens` only relaxes certain module encapsulation constraints; it **does not** recreate lost source names. Do not open entire modules as a default workaround for what is actually a build metadata issue.
 
-## 16. Hậu quả thực tế với dependency injection và HTTP binding
+## 16. Practical Consequences for Dependency Injection and HTTP Binding
 
-Một framework DI có thể scan constructors:
+A DI framework may scan constructors:
 
 ~~~java
 java.lang.reflect.Constructor<?> ctor =
@@ -560,25 +560,25 @@ java.lang.reflect.Constructor<?> ctor =
                 Repository.class, Config.class);
 ~~~
 
-Nếu framework dùng **kiểu tham số** và explicit qualifier annotations, nó không nhất thiết cần tên source. Nhưng nếu framework dùng tên formal parameters để phân biệt các dependencies cùng kiểu, thiếu `-parameters` có thể làm binding thất bại.
+If the framework relies on **parameter types** and explicit qualifier annotations, it does not necessarily need source names. However, if it uses formal parameter names to disambiguate dependencies of the same type, missing `-parameters` can cause binding to fail.
 
-Với HTTP routing, nếu framework muốn biến:
+For HTTP routing, if a framework wants to turn:
 
 ~~~json
 {"input":"ha","times":2}
 ~~~
 
-thành lời gọi `format(String input,int times)` theo **tên**, thì `arg0`/`arg1` không đủ để suy ra mapping sang JSON keys. Framework cần:
+into a call to `format(String input,int times)` by **name**, then `arg0`/`arg1` cannot map to the JSON keys. The framework needs:
 - Explicit annotation names;
-- Schema/configuration đã được kiểm chứng;
-- Parameter names được dependency giữ lại; hoặc
-- Báo lỗi rõ khi thiếu contract.
+- A verified schema or configuration;
+- Parameter names preserved by the dependency; or
+- A clear error when the contract is missing.
 
-**Method chạy đúng không chứng minh binding framework đúng.** Một unit test gọi trực tiếp `format("ha",2)` vẫn pass ở cả hai binary dù tên tham số phản chiếu khác nhau.
+**A method running properly does not prove framework binding works.** A unit test calling `format("ha",2)` directly still passes on both binaries even though reflected parameter names differ.
 
-## 17. Test metadata contract trên artifact sau đóng gói
+## 17. Testing the Metadata Contract on the Packaged Artifact
 
-Nếu framework phụ thuộc `-parameters`, thêm một test:
+If a framework depends on `-parameters`, add a test:
 
 ~~~java
 Method m = DependencyApi.class.getMethod(
@@ -596,94 +596,94 @@ if (!"input".equals(parameters[0].getName())) {
 }
 ~~~
 
-Đoạn này là **mã minh họa** với imports và throws/try-catch phù hợp. Test nên chạy trên **published JAR hoặc kết quả pipeline cuối cùng**, không chỉ trên output trung gian của compiler.
+This is **illustrative code** requiring appropriate imports and `throws`/try-catch handling. Run the test against the **published JAR or final pipeline output**, not just intermediate compiler output.
 
-Không bắt buộc mọi dependency có `-parameters` nếu application không cần metadata đó. Test đúng thứ mà contract yêu cầu, tránh tạo một ràng buộc build không cần thiết.
+You do not need to force every dependency to enable `-parameters` if your application does not use that metadata. Test exactly what the contract requires to avoid unnecessary build constraints.
 
-Nếu app cần generic annotations, thêm test trên `getGenericParameterTypes()` và `getAnnotatedParameterTypes()`. Nếu app cần deep reflection, thêm integration test ở môi trường modules thật. Những loại metadata này không thay thế cho nhau.
+If your app needs generic annotations, add tests on `getGenericParameterTypes()` and `getAnnotatedParameterTypes()`. If it needs deep reflection, add integration tests under real module boundaries. These metadata types do not substitute for one another.
 
-## 18. Quy trình chẩn đoán lỗi theo thứ tự
+## 18. Ordered Troubleshooting Workflow
 
-Khi framework không lấy được thông tin tham số của một library:
+When a framework fails to obtain parameter information from a library:
 
-1. **Chỉ rõ method/constructor**: declaring class, tên, kiểu tham số erasure và overload.
-2. **Xác minh đúng binary runtime**: JAR version, class loader, module, classpath/module path.
-3. **Kiểm tra tên**: `getParameters()`, `isNamePresent()`; tránh phỏng đoán từ `getName()`.
-4. **Kiểm tra generic type**: `getParameterTypes()` so với `getGenericParameterTypes()`.
-5. **Kiểm tra annotation**: `@Retention`, `@Target`; declaration vs type-use API.
-6. **Dùng javap -v** trên artifact thực tế để inspect `MethodParameters`, `Signature` và runtime annotation attributes.
-7. **So sánh compiler/build config** của module sinh ra dependency, không chỉ application.
-8. **Xác minh post-processors**: optimizer, obfuscator, bytecode weaving, shading, packaging.
-9. **Kiểm tra JPMS/access** riêng nếu reflection gặp lỗi truy cập.
-10. **Tái hiện bằng một ví dụ tối thiểu** với cùng client và hai phiên bản binary.
-11. **Sửa đúng tầng**: dependency recompile, keep rules, explicit annotation/schema hoặc contract fallback.
-12. **Khóa bằng integration test** trên published artifact và runtime JDK mục tiêu.
+1. **Identify the exact method/constructor**: declaring class, name, erased parameter types, and overload.
+2. **Verify the exact runtime binary**: JAR version, class loader, module, classpath/module path.
+3. **Check names**: `getParameters()`, `isNamePresent()`; avoid guessing from `getName()`.
+4. **Check generic types**: `getParameterTypes()` vs. `getGenericParameterTypes()`.
+5. **Check annotations**: `@Retention`, `@Target`; declaration vs. type-use APIs.
+6. **Run `javap -v`** on the actual artifact to inspect `MethodParameters`, `Signature`, and runtime annotation attributes.
+7. **Compare compiler/build configs** of the module producing the dependency, not just the application.
+8. **Check post-processors**: optimizer, obfuscator, bytecode weaving, shading, packaging.
+9. **Check JPMS/access** separately if reflection encounters access errors.
+10. **Reproduce with a minimal example** using the same client and two binary builds.
+11. **Fix at the right layer**: dependency recompilation, keep rules, explicit annotations/schema, or contract fallback.
+12. **Lock it down with an integration test** against the published artifact and target runtime JDK.
 
-Đây là quy trình giúp tránh sửa sai chỗ. Lỗi “không tìm được tên parameter” không tự giải quyết bằng thay overload, bật debug flag, hay mở module.
+This workflow keeps you from fixing the wrong layer. A "missing parameter name" error cannot be solved by changing overloads, enabling debug flags, or opening modules.
 
-## 19. Lỗi và hiểu nhầm phổ biến
+## 19. Common Mistakes and Misconceptions
 
-1. **Ứng dụng bật `-parameters` thì dependencies cũng có tên.** Sai: các dependencies đã build riêng.
-2. **`getName()` trả `null` khi thiếu metadata.** Sai: reflection có tên tổng hợp; dùng `isNamePresent()`.
-3. **Tên `arg0` chắc chắn không thể là tên thật.** Sai: tên source cũng có thể là `arg0`; đừng dùng string heuristic.
-4. **`-g` thay cho `-parameters`.** Sai: `LocalVariableTable` khác `MethodParameters`.
-5. **Thiếu source name khiến method không thể gọi.** Sai: JVM descriptor vẫn có kiểu tham số.
-6. **Có generic signature là có parameter names.** Sai: hai attributes khác nhau.
-7. **Annotation `CLASS` tự được runtime Reflection đọc.** Không: cần retention/điểm đọc phù hợp, thường là `RUNTIME`.
-8. **`@Retention(RUNTIME)` tự validate nullness.** Sai: metadata không tự thi hành quy tắc.
-9. **Type-use annotations nằm cùng chỗ với parameter declaration annotations.** Sai: reflection paths khác nhau.
-10. **Decompile JAR luôn khôi phục tên tham số source.** Sai: công cụ có thể đặt tên phỏng đoán.
-11. **Obfuscator nào cũng bỏ hoặc luôn giữ mọi metadata.** Không: tùy tool và keep rules.
-12. **Chỉ nhìn source đúng version là đủ.** Không: runtime có thể nạp binary khác.
-13. **`--release` hoặc đổi JDK sẽ vá JAR cũ.** Không: cần đúng artifact build.
-14. **`setAccessible(true)` giải quyết missing names.** Không: access control khác metadata.
-15. **Một object `List<String>` luôn giữ type argument trong runtime class.** Sai: generics phần lớn chịu erasure.
-16. **Unit test hành vi pass chứng minh metadata đúng.** Không: introspection phải test riêng.
-17. **Class loader không ảnh hưởng reflection.** Sai: runtime identity và artifact được nạp có thể khác.
-18. **Mọi reflected parameter đều tương ứng 1–1 với source.** Không tuyệt đối: có implicit/synthetic parameters.
+1. **If the application enables `-parameters`, dependencies get names too.** False: dependencies are built separately.
+2. **`getName()` returns `null` when metadata is missing.** False: reflection returns synthesized names; check `isNamePresent()`.
+3. **`arg0` can never be a real name.** False: source code can name a parameter `arg0`; do not use string heuristics.
+4. **`-g` substitutes for `-parameters`.** False: `LocalVariableTable` differs from `MethodParameters`.
+5. **Missing source names prevent invoking a method.** False: the JVM descriptor still has parameter types.
+6. **Having a generic signature means having parameter names.** False: those are two separate attributes.
+7. **`CLASS` annotations are readable by runtime Reflection.** No: appropriate retention/entry point is required, typically `RUNTIME`.
+8. **`@Retention(RUNTIME)` automatically validates nullness.** False: metadata does not enforce rules by itself.
+9. **Type-use annotations live in the same place as parameter declaration annotations.** False: reflection paths differ.
+10. **Decompiling a JAR always recovers source parameter names.** False: decompilers may invent placeholder names.
+11. **Every obfuscator always strips or always preserves metadata.** No: it depends on the tool and keep rules.
+12. **Checking that source matches the right version is enough.** No: runtime may load a different binary.
+13. **`--release` or upgrading the JDK patches an old JAR.** No: the artifact must be rebuilt properly.
+14. **`setAccessible(true)` fixes missing names.** No: access control is separate from metadata.
+15. **A `List<String>` object always retains its type argument in its runtime class.** False: generics mostly undergo erasure.
+16. **Behavior unit tests passing proves metadata is intact.** No: introspection must be tested separately.
+17. **Class loaders do not affect reflection.** False: runtime identity and the loaded artifact can differ.
+18. **Every reflected parameter maps 1-to-1 to source.** Not strictly: implicit/synthetic parameters exist.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1:** Build `DependencyApi` với và không có `-parameters`. Chạy cùng `DependencyProbe`. Hãy chỉ ra chính xác những dòng stdout khác nhau và giải thích vì sao kiểu/annotation không đổi.
+**Exercise 1:** Build `DependencyApi` with and without `-parameters`. Run the same `DependencyProbe`. Point out the exact stdout lines that differ and explain why types and annotations stay unchanged.
 
-**Bài 2:** Biên dịch bản dependency chỉ có `-g:vars`, không có `-parameters`. Dùng `javap -v` và `isNamePresent()` để so sánh debug name với reflection name.
+**Exercise 2:** Compile the dependency with `-g:vars` only, without `-parameters`. Use `javap -v` and `isNamePresent()` to compare debug names against reflection names.
 
-**Bài 3:** Đổi `Role` từ `RUNTIME` sang `CLASS`. Dự đoán kết quả `p.getAnnotation(Role.class)` và giải thích cơ chế retention.
+**Exercise 3:** Change `Role` from `RUNTIME` to `CLASS`. Predict the result of `p.getAnnotation(Role.class)` and explain the retention mechanism.
 
-**Bài 4:** Cho method `void save(List<@TypeMark String> values)`. Viết chuỗi API từ `getAnnotatedParameterTypes()[0]` tới annotation của type argument.
+**Exercise 4:** Given `void save(List<@TypeMark String> values)`, write the API chain from `getAnnotatedParameterTypes()[0]` to the annotation on the type argument.
 
-**Bài 5:** Một framework cần bind JSON key `user_id` nhưng dependency thiếu parameter name. Thiết kế `@RequestField("user_id")` hoặc descriptor tường minh, nêu fallback an toàn.
+**Exercise 5:** A framework needs to bind JSON key `user_id`, yet the dependency lacks parameter names. Design `@RequestField("user_id")` or an explicit descriptor and explain a safe fallback.
 
-**Bài 6:** Một JAR sau obfuscation vẫn chạy nhưng `getGenericParameterTypes()` chỉ cho thông tin erased. Attributes nào cần kiểm tra bằng `javap`? Vì sao `-parameters` không phải cách sửa mặc định?
+**Exercise 6:** An obfuscated JAR still runs, yet `getGenericParameterTypes()` returns only erased types. Which attribute should you inspect with `javap`? Why is `-parameters` not the right fix?
 
-**Bài 7:** Application build với `-parameters` nhưng một dependency từ Maven repository không có tên. Nêu ba cách xác minh artifact và giải pháp dài hạn.
+**Exercise 7:** An application builds with `-parameters`, but a dependency from a Maven repository lacks names. List three ways to verify the artifact and a long-term solution.
 
-**Bài 8:** Lỗi `InaccessibleObjectException` xảy ra khi truy cập private member của module khác. Vì sao nó khác `isNamePresent()==false` và nên kiểm tra những module directives nào?
+**Exercise 8:** `InaccessibleObjectException` occurs when accessing a private member of another module. Why is this distinct from `isNamePresent()==false`, and which module directives should be checked?
 
-**Bài 9:** Viết test build kiểm tra parameter name contract trên JAR sau packaging. Giải thích vì sao test trên source output trước shading chưa đủ.
+**Exercise 9:** Write a build test verifying the parameter-name contract on the packaged JAR. Explain why testing compiler class output before shading is insufficient.
 
-**Bài 10:** Cùng một class name tồn tại ở hai version JAR. Cách xác nhận class loader/source binary thực sự và tránh đặt niềm tin vào thứ tự classpath không được kiểm soát?
+**Exercise 10:** The same class name exists in two JAR versions. How do you verify the actual class loader/source binary and avoid relying on uncontrolled classpath ordering?
 
-## 21. Kết luận
+## 21. Conclusion
 
-- **Dependency build config quyết định metadata tồn tại trong binary của chính dependency đó.** Compiler flags của consumer không tự sửa metadata trên class files đã xuất bản.
-- **`-parameters` và `Parameter.isNamePresent()`** là cơ chế cốt lõi để phát hiện tên formal parameters trong Reflection hiện đại.
-- **`-g`, generic `Signature`, runtime annotations, type annotations, implicit/synthetic flags** không đồng nhất và có thể tồn tại/thiếu độc lập.
-- **`javap -v` và metadata integration tests trên artifact cuối cùng** cung cấp bằng chứng rõ hơn việc nhìn vào source hoặc cấu hình build.
-- **Class loaders, module access và bytecode transformations** có thể làm runtime khác môi trường phát triển; phải tách các nguyên nhân khi chẩn đoán.
-- Nếu contract cần tên tham số và metadata không có, **fail fast hoặc dùng explicit annotation/schema**. Không âm thầm sử dụng `argN` như tên nghiệp vụ.
-- Những kiến thức này vẫn đúng và hữu ích trên JDK hiện đại; ví dụ mã chọn Java 17+ để sử dụng API còn được hỗ trợ.
+- **The dependency's build configuration determines what metadata exists in that dependency's binary.** Consumer compiler flags cannot retroactively alter metadata in already-published class files.
+- **`-parameters` and `Parameter.isNamePresent()`** are the core mechanisms for detecting formal parameter names in modern Reflection.
+- **`-g`, generic `Signature`, runtime annotations, type annotations, and implicit/synthetic flags** are distinct and can be present or absent independently.
+- **`javap -v` and metadata integration tests on the final artifact** provide stronger proof than inspecting source code or build scripts alone.
+- **Class loaders, module access, and bytecode transformations** can make runtime differ from development environments; separate causes when diagnosing issues.
+- If a contract requires parameter names and metadata is missing, **fail fast or use explicit annotations/schemas**. Never silently use `argN` as a business name.
+- These concepts remain valid and useful on modern JDKs; the code examples target Java 17+ to use currently supported APIs.
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
 1. Java SE 17 — `Parameter`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Parameter.html
 2. Java SE 17 — `Executable`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Executable.html
 3. Java SE 17 — `Method`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html
-4. JDK 17 — lệnh `javac` (`-parameters`, `-g`, `--release`): https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
-5. JDK 17 — lệnh `javap`: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html
+4. JDK 17 — `javac` command (`-parameters`, `-g`, `--release`): https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html
+5. JDK 17 — `javap` command: https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html
 6. Java SE 17 — `RetentionPolicy`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/annotation/RetentionPolicy.html
 7. Java SE 17 — `AnnotatedType`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html
 8. JVM Specification, Chapter 4 — class file attributes (`MethodParameters`, `Signature`, runtime annotations): https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html
 9. Java Language Specification — `8.4.1 Formal Parameters`: https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.1
 
-Khi gặp một lỗi Reflection trong hệ thống thật, hãy hỏi trước tiên: **artifact nào đang được nạp, và artifact ấy thực sự có những metadata attributes nào?** Từ câu trả lời đó, chọn sửa build, cấu hình bytecode transformation, hoặc hợp đồng dữ liệu công khai; tránh suy đoán từ source hay từ cấu hình của một module không tạo ra class đang bị lỗi.
+When encountering a Reflection issue in a real system, ask first: **which artifact is actually being loaded, and what metadata attributes does that artifact actually contain?** From that answer, choose to fix the build, configure bytecode transformations, or update the public data contract—rather than guessing from source or from the settings of a module that did not produce the failing class.

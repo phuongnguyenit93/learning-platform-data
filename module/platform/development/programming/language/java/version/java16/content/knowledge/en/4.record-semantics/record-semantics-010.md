@@ -1,22 +1,22 @@
-# Điều kiện dùng record làm key trong Map hoặc phần tử trong Set
+# Conditions for Using a Record as a `Map` Key or `Set` Element
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record thường là lựa chọn phù hợp để làm khóa `Map` hoặc phần tử `Set` vì compiler tự sinh `equals(Object)` và `hashCode()` dựa trên các component. Hai instance record cùng lớp và có các component bằng nhau được xem là cùng một giá trị trong những collection sử dụng equality thông thường.
+Records are often a suitable choice for `Map` keys or `Set` elements because the compiler automatically generates `equals(Object)` and `hashCode()` from the components. Two record instances of the same class with equal components are treated as the same value in collections that use standard equality.
 
-Tuy nhiên, không phải cứ khai báo `record` là có thể dùng an toàn làm khóa. Điều kiện quan trọng là **ngữ nghĩa bằng nhau phải đúng với nghiệp vụ và dữ liệu tham gia `equals`/`hashCode` phải ổn định trong suốt thời gian record nằm trong collection**. Component mutable, mảng, kiểu số có quy tắc equality đặc biệt hoặc comparator không nhất quán đều có thể tạo kết quả ngoài mong muốn.
+However, merely declaring a `record` does not guarantee safe use as a key. The critical conditions are that **equality semantics must match business logic and data participating in `equals`/`hashCode` must remain stable for as long as the record resides in the collection**. Mutable components, arrays, numeric types with special equality rules, or inconsistent comparators can all produce unexpected results.
 
-## 1. Vì sao record phù hợp làm key hoặc Set element?
+## 1. Why Are Records Well Suited as Keys or Set Elements?
 
-Các collection thông thường dựa trên equality:
+Standard collections rely on equality:
 
-- `HashMap` dùng `hashCode()` để định vị nhóm khóa ứng viên, sau đó dùng `equals()` để xác định khóa có bằng nhau không.
-- `HashSet` dùng cùng cơ chế để tránh thêm một phần tử bằng phần tử đã có.
-- Các collection có thứ tự như `TreeMap` và `TreeSet` xác định khóa/phần tử tương đương theo kết quả của `Comparator` hoặc `compareTo`.
+- `HashMap` uses `hashCode()` to locate candidate key buckets, then uses `equals()` to determine whether keys match.
+- `HashSet` uses the same mechanism to avoid adding an element equal to an existing one.
+- Ordered collections such as `TreeMap` and `TreeSet` determine equivalent keys/elements from the result of `Comparator` or `compareTo`.
 
-Record tự cung cấp value equality mặc định từ các component. Ví dụ:
+Records provide default value equality out of the box from their components. Example:
 
 ```java
 import java.util.HashMap;
@@ -29,8 +29,8 @@ record UserKey(String tenantId, String username) {}
 UserKey first = new UserKey("acme", "linh");
 UserKey second = new UserKey("acme", "linh");
 
-System.out.println(first == second);      // false: hai instance
-System.out.println(first.equals(second)); // true: cùng giá trị
+System.out.println(first == second);      // false: two instances
+System.out.println(first.equals(second)); // true: same value
 
 Map<UserKey, String> users = new HashMap<>();
 users.put(first, "Linh");
@@ -45,18 +45,18 @@ uniqueUsers.add(second);
 System.out.println(uniqueUsers.size()); // 1
 ```
 
-Hai đối tượng `UserKey` khác instance nhưng bằng nhau theo giá trị. Vì vậy `HashMap` coi chúng là cùng một khóa; lần `put` thứ hai cập nhật giá trị ánh xạ. `HashSet` chỉ giữ một phần tử tương đương.
+The two `UserKey` objects are distinct instances yet value-equal. Hence `HashMap` treats them as the same key; the second `put` updates the mapped value. `HashSet` retains only one equivalent element.
 
-## 2. Điều kiện thứ nhất: equality phải đúng với ý nghĩa nghiệp vụ
+## 2. First Condition: Equality Must Match Business Meaning
 
-Trước khi dùng record làm khóa hoặc phần tử, hãy xác định chính xác khi nào hai giá trị được xem là cùng một khóa.
+Before using a record as a key or element, determine precisely when two values should be considered the same key.
 
-Record mặc định so sánh:
+By default, a record compares:
 
-1. Đối tượng ở vế phải phải thuộc cùng lớp record tại runtime.
-2. Các component tương ứng phải bằng nhau theo ngữ nghĩa của kiểu component.
+1. Whether the right-hand object belongs to the same runtime record class.
+2. Whether corresponding components are equal under each component type's semantics.
 
-Ví dụ, mã khách hàng và mã đơn hàng có thể cùng biểu diễn bằng `String` nhưng không nên bị gộp thành một loại khóa:
+For example, a customer ID and an order ID might both be represented as `String` yet should not be merged into one key type:
 
 ```java
 record CustomerId(String value) {}
@@ -69,9 +69,9 @@ System.out.println(customerId.value().equals(orderId.value())); // true
 System.out.println(customerId.equals(orderId));                 // false
 ```
 
-Đây là lợi thế của record có kiểu riêng: cùng dữ liệu thô không đồng nghĩa cùng ý nghĩa nghiệp vụ. Hãy dùng tên và kiểu component phản ánh đúng những yếu tố tạo nên danh tính của khóa.
+This is an advantage of dedicated record types: identical raw data does not imply identical business meaning. Choose component names and types that reflect the exact factors forming the key's identity.
 
-Nếu username không phân biệt chữ hoa/chữ thường, cần quyết định chính sách chuẩn hóa trước khi tạo khóa. Có thể chuẩn hóa trong compact constructor, nhưng chỉ khi đó thực sự là quy tắc của hệ thống:
+If usernames are case-insensitive, decide on a normalization policy before constructing keys. You can normalize in the compact constructor, provided that is genuinely the system rule:
 
 ```java
 import java.util.Locale;
@@ -92,19 +92,19 @@ System.out.println(
 ); // true
 ```
 
-Chuẩn hóa làm cho các biểu diễn tương đương theo quy tắc nghiệp vụ tạo ra cùng giá trị khóa. Không tự ý chuyển chữ thường hoặc cắt khoảng trắng nếu hệ thống nguồn coi các ký tự đó là khác nhau.
+Normalization ensures business-equivalent representations produce the same key value. Do not arbitrarily lowercase or trim whitespace if the source system treats those characters as distinct.
 
-## 3. Điều kiện thứ hai: `equals` và `hashCode` phải nhất quán
+## 3. Second Condition: `equals` and `hashCode` Must Be Consistent
 
-Mọi khóa dùng trong `HashMap` hoặc phần tử dùng trong `HashSet` phải tuân thủ hợp đồng chung:
+Every key used in `HashMap` or element used in `HashSet` must obey the general contract:
 
-- Nếu `a.equals(b)` là `true` thì `a.hashCode()` và `b.hashCode()` bắt buộc bằng nhau.
-- Nếu hai mã băm bằng nhau, hai đối tượng không nhất thiết bằng nhau. Va chạm hash là hợp lệ.
-- Nếu thông tin tham gia `equals` không đổi, `hashCode` của đối tượng phải ổn định trong cùng lần chạy.
+- If `a.equals(b)` is `true`, then `a.hashCode()` and `b.hashCode()` must be equal.
+- If two hash codes are equal, the two objects do not have to be equal. Hash collisions are valid.
+- If information participating in `equals` does not change, the object's `hashCode` must remain consistent within the same execution.
 
-Với record mặc định, compiler sinh `equals` và `hashCode` thành một cặp nhất quán theo component. Nếu component là class tự viết, class đó cũng phải tuân thủ hợp đồng tương ứng.
+For a default record, the compiler generates `equals` and `hashCode` as a consistent pair from its components. If a component is a custom class, that class must obey the corresponding contract as well.
 
-Ví dụ component tự viết sai hợp đồng:
+Example of a custom component breaking the contract:
 
 ```java
 final class BrokenCode {
@@ -120,19 +120,19 @@ final class BrokenCode {
             && value.equals(that.value);
     }
 
-    // Lỗi: kế thừa Object.hashCode(), không dựa trên value.
+    // Bug: inherits Object.hashCode(), not based on value.
 }
 
 record BrokenKey(BrokenCode code) {}
 ```
 
-Hai `BrokenCode` có cùng `value` có thể bằng nhau theo `equals` nhưng có mã băm identity khác nhau. Record chứa chúng cũng có thể bằng nhau nhưng có hash khác nhau, làm việc tra cứu trong hash collection không đáng tin cậy. Khi tự viết class có equality theo giá trị, hãy triển khai cả `equals` và `hashCode`.
+Two `BrokenCode` instances with the same `value` can be equal under `equals` while having different identity hash codes. A record holding them can likewise be equal yet have different hashes, making hash collection lookups unreliable. When writing a custom class with value equality, implement both `equals` and `hashCode`.
 
-## 4. Điều kiện thứ ba: trạng thái tham gia equality phải ổn định
+## 4. Third Condition: State Participating in Equality Must Be Stable
 
-Các trường component của record là `final`, nhưng object mà component tham chiếu tới có thể mutable. Nếu component là `List`, `Set` hoặc class có `equals`/`hashCode` dựa trên trạng thái mutable, thay đổi trạng thái có thể làm kết quả equality và mã băm của record thay đổi.
+A record's component fields are `final`, yet the object referenced by a component may be mutable. If a component is a `List`, `Set`, or a class whose `equals`/`hashCode` depends on mutable state, mutating that state can alter the record's equality result and hash code.
 
-Ví dụ khóa có danh sách mutable:
+Example of a key with a mutable list:
 
 ```java
 import java.util.ArrayList;
@@ -150,16 +150,16 @@ cache.put(key, "result");
 
 filters.add("premium");
 
-System.out.println(cache.get(key)); // Có thể không tìm thấy entry
+System.out.println(cache.get(key)); // May fail to find the entry
 ```
 
-Khi chèn, `HashMap` tổ chức khóa theo mã băm lúc danh sách chỉ có `"active"`. Sau đó `List.hashCode` thay đổi theo nội dung mới. Lúc tra cứu, `HashMap` dùng hash hiện tại, có thể tìm đến vùng khác với nơi entry đã được lưu. Entry vẫn có thể xuất hiện khi duyệt map, nhưng thao tác tra cứu hoặc xóa có thể thất bại.
+Upon insertion, `HashMap` placed the key according to its hash code when the list only contained `"active"`. Later `List.hashCode` changed with the new contents. On lookup, `HashMap` uses the current hash, which may point to a different bucket from where the entry was stored. The entry might still appear when iterating over the map, yet lookup or removal can fail.
 
-Vì vậy, không thay đổi thông tin tham gia `equals`/`hashCode` của một khóa trong khi khóa đó đang được lưu trong `HashMap` hoặc `HashSet`.
+Therefore, never mutate information participating in `equals`/`hashCode` of a key while that key is stored in a `HashMap` or `HashSet`.
 
-## 5. Điều kiện thứ tư: bảo vệ component collection bằng snapshot
+## 5. Fourth Condition: Protect Collection Components with a Snapshot
 
-Với danh sách chứa phần tử bất biến như `String`, có thể tạo snapshot trong compact constructor:
+For a list containing immutable elements such as `String`, create a snapshot in the compact constructor:
 
 ```java
 import java.util.List;
@@ -174,7 +174,7 @@ record SearchKey(List<String> filters) {
 }
 ```
 
-`List.copyOf` trả về danh sách không thể sửa qua API `List` và không phản ánh thay đổi cấu trúc về sau trên danh sách nguồn. Vì `String` là immutable, snapshot này ổn định theo nội dung:
+`List.copyOf` returns a list unmodifiable via the `List` API that does not reflect subsequent structural modifications on the source list. Because `String` is immutable, this snapshot is content-stable:
 
 ```java
 List<String> source = new java.util.ArrayList<>(List.of("active"));
@@ -184,18 +184,18 @@ source.add("premium");
 System.out.println(key.filters()); // [active]
 ```
 
-Một vài điểm cần nhớ:
+A few points to remember:
 
-- `List.copyOf` không chấp nhận phần tử `null`.
-- Đây là snapshot nông: danh sách được bảo vệ, nhưng object bên trong không tự được sao chép sâu.
-- `Set.copyOf` và `Map.copyOf` cũng tạo collection không thể sửa, nhưng không biến các phần tử hoặc khóa/giá trị mutable thành immutable.
-- `Collections.unmodifiableList(source)` chỉ là view không thể sửa qua wrapper; nếu nơi khác vẫn sửa `source`, view cũng phản ánh thay đổi. Đây không phải snapshot độc lập.
+- `List.copyOf` does not accept `null` elements.
+- It is a shallow snapshot: the list itself is protected, yet inner objects are not automatically deep-copied.
+- `Set.copyOf` and `Map.copyOf` also create unmodifiable collections, but do not make mutable elements or keys/values immutable.
+- `Collections.unmodifiableList(source)` is only a view unmodifiable via the wrapper; if elsewhere code mutates `source`, the view reflects the changes. It is not an independent snapshot.
 
-Nếu phần tử của danh sách là class mutable và `equals`/`hashCode` dựa trên trường mutable, `List.copyOf` chưa đủ. Cần chuyển chúng thành kiểu bất biến hoặc sao chép sâu theo mô hình dữ liệu.
+If list elements are mutable classes and `equals`/`hashCode` depends on mutable fields, `List.copyOf` is not enough. Convert them to immutable types or deep-copy according to the data model.
 
-## 6. Điều kiện thứ năm: hiểu rõ component array
+## 6. Fifth Condition: Understand Array Components
 
-Mảng Java không ghi đè `Object.equals` và `Object.hashCode`. Vì vậy record mặc định chứa mảng so sánh component theo identity của mảng:
+Java arrays do not override `Object.equals` and `Object.hashCode`. Therefore, a default record holding an array compares the component by array identity:
 
 ```java
 record ByteKey(byte[] bytes) {}
@@ -206,26 +206,26 @@ ByteKey second = new ByteKey(new byte[] {1, 2, 3});
 System.out.println(first.equals(second)); // false
 ```
 
-Hai mảng khác tham chiếu nên hai record mặc định không bằng nhau, dù nội dung giống nhau. Nếu mảng đại diện cho một buffer cụ thể, identity có thể đúng với yêu cầu. Nếu mảng đại diện cho một giá trị như chuỗi byte, nội dung thường mới là tiêu chí mong muốn.
+The two arrays have different references, so two default records are unequal despite matching contents. If the array represents a specific buffer, identity may fit the requirement. If the array represents a value such as a byte sequence, content is usually the desired criterion.
 
-Khi cần equality theo nội dung, hãy ghi đè **cả** `equals` và `hashCode` bằng cặp API tương ứng (`Arrays.equals`/`Arrays.hashCode` hoặc `Arrays.deepEquals`/`Arrays.deepHashCode` cho cấu trúc lồng nhau). Đồng thời sao chép phòng vệ trong constructor và accessor; nếu không, nội dung mảng có thể đổi sau khi đã làm khóa.
+When content-based equality is needed, override **both** `equals` and `hashCode` using the matching API pair (`Arrays.equals`/`Arrays.hashCode` or `Arrays.deepEquals`/`Arrays.deepHashCode` for nested structures). Also defensively copy in the constructor and accessor; otherwise array contents can mutate after becoming a key.
 
-## 7. Một số kiểu có equality cần chú ý
+## 7. Types Whose Equality Requires Special Attention
 
-Không phải kiểu component nào cũng dùng cách so sánh mà người đọc thường kỳ vọng:
+Not every component type compares the way readers commonly expect:
 
-| Kiểu component | Ngữ nghĩa cần lưu ý | Câu hỏi trước khi dùng làm key |
+| Component type | Semantics to note | Question before using as a key |
 | --- | --- | --- |
-| `String` | So sánh nội dung, immutable | Có cần chuẩn hóa hoa/thường hoặc khoảng trắng không? |
-| `List` | So sánh phần tử theo thứ tự | Thứ tự có phải một phần của khóa không? |
-| `Set` | So sánh thành viên, không phụ thuộc thứ tự duyệt | Các phần tử có equality/hash ổn định không? |
-| `Map` | So sánh các ánh xạ khóa/giá trị | Cả khóa và giá trị bên trong có ổn định không? |
-| `BigDecimal` | `equals` xét cả giá trị và scale | `1.0` và `1.00` có phải cùng khóa theo nghiệp vụ không? |
-| Mảng | Mặc định so sánh identity | Cần identity hay equality theo nội dung? |
-| Class mutable tự viết | Theo implementation `equals`/`hashCode` của class | Trường nào tham gia equality có thể thay đổi không? |
-| Record lồng nhau | Theo lớp record và các component bên trong | Component lồng nhau có thật sự ổn định không? |
+| `String` | Content comparison, immutable | Does case or whitespace need normalization? |
+| `List` | Ordered element comparison | Is order part of the key? |
+| `Set` | Membership comparison, independent of iteration order | Do elements have stable equality/hash? |
+| `Map` | Key/value mapping comparison | Are both inner keys and values stable? |
+| `BigDecimal` | `equals` considers both value and scale | Should `1.0` and `1.00` be the same key by business rules? |
+| Array | Identity comparison by default | Is identity or content-based equality needed? |
+| Custom mutable class | Depends on class's `equals`/`hashCode` implementation | Can any field participating in equality change? |
+| Nested record | Depends on record class and inner components | Are inner components truly stable? |
 
-Ví dụ với `BigDecimal`:
+Example with `BigDecimal`:
 
 ```java
 import java.math.BigDecimal;
@@ -238,54 +238,54 @@ System.out.println(
 ); // false
 ```
 
-Nếu nghiệp vụ coi hai giá trị tiền tệ có cùng giá trị số là một khóa, hãy chuẩn hóa scale theo quy tắc tiền tệ trước khi lưu vào record. Đừng tự giả định `BigDecimal.equals` tương đương `compareTo`.
+If business logic treats two monetary amounts with the same numeric value as one key, normalize scale per currency rules before storing in the record. Do not assume `BigDecimal.equals` behaves like `compareTo`.
 
-## 8. Ngoại lệ: collection dùng comparator hoặc identity
+## 8. Exceptions: Collections Using a Comparator or Identity
 
-Không phải mọi `Map`/`Set` đều dùng `equals` của record để xác định phần tử trùng:
+Not every `Map`/`Set` uses the record's `equals` to determine duplicate elements:
 
-| Collection | Tiêu chí khóa/phần tử tương đương |
+| Collection | Criterion for equivalent keys/elements |
 | --- | --- |
-| `HashMap`, `HashSet` | `hashCode` kết hợp `equals` |
-| `LinkedHashMap`, `LinkedHashSet` | Cùng equality semantics với collection hash tương ứng |
-| `TreeMap`, `TreeSet` | Comparator hoặc `compareTo` trả về `0` |
-| `IdentityHashMap` | Cùng tham chiếu theo `==` |
+| `HashMap`, `HashSet` | `hashCode` combined with `equals` |
+| `LinkedHashMap`, `LinkedHashSet` | Same equality semantics as corresponding hash collections |
+| `TreeMap`, `TreeSet` | Comparator or `compareTo` returns `0` |
+| `IdentityHashMap` | Same reference under `==` |
 
-Với `TreeMap`/`TreeSet`, nếu comparator xem hai record là tương đương (trả về `0`) thì collection coi chúng là cùng khóa/phần tử, kể cả khi `equals` trả về `false`. Nên thiết kế comparator nhất quán với `equals` khi muốn giữ đúng hợp đồng thông thường của `Set`/`Map`.
+With `TreeMap`/`TreeSet`, if the comparator treats two records as equivalent (returning `0`), the collection considers them the same key/element, even if `equals` returns `false`. Design the comparator to be consistent with `equals` when full adherence to the standard `Set`/`Map` contract is required.
 
-`IdentityHashMap` là collection chuyên biệt: hai instance record khác nhau được giữ thành hai khóa ngay cả khi `equals` trả về `true`. Chỉ dùng khi thuật toán thực sự cần theo dõi identity của từng object, chẳng hạn trong xử lý object graph hoặc metadata gắn với từng instance.
+`IdentityHashMap` is a specialized collection: two distinct record instances are kept as two separate keys even when `equals` returns `true`. Use it only when an algorithm genuinely needs to track individual object identity, such as object-graph processing or per-instance metadata.
 
-## 9. Map không thể làm component mutable trở nên bất biến
+## 9. A Map Cannot Make Mutable Components Immutable
 
-Ngay cả khi dùng một map không thể sửa, khóa record bên trong vẫn phải có equality/hash ổn định. Tương tự, một map được bọc bằng `Collections.unmodifiableMap` chỉ chặn thao tác sửa qua wrapper; nó không đóng băng object làm khóa.
+Even when using an unmodifiable map, the record keys inside must still have stable equality/hash. Likewise, a map wrapped by `Collections.unmodifiableMap` only blocks mutations through the wrapper; it does not freeze key objects.
 
-Hãy phân biệt hai cấp độ:
+Distinguish two levels:
 
-- **Collection bất biến về cấu trúc:** không thêm/xóa/thay thế phần tử qua API collection.
-- **Khóa bất biến theo equality:** dữ liệu mà `equals`/`hashCode` sử dụng không thay đổi trong thời gian được lưu làm khóa.
+- **Structurally unmodifiable collection:** cannot add/remove/replace entries via the collection API.
+- **Equality-immutable key:** data used by `equals`/`hashCode` does not change while stored as a key.
 
-Một `Map` không thể sửa có thể chứa khóa mutable; một record có trường `final` có thể chứa `List` mutable. Hai điều đó không tự bảo đảm khóa an toàn.
+An unmodifiable `Map` can hold mutable keys; a record with `final` fields can hold a mutable `List`. Neither automatically guarantees safe keys.
 
-## 10. Checklist trước khi dùng record làm key hoặc Set element
+## 10. Checklist Before Using a Record as a Key or Set Element
 
-1. Các component có thể hiện đúng ý nghĩa nghiệp vụ của khóa/phần tử không?
-2. Hai instance cùng dữ liệu có nên được xem là một khóa hay một phần tử không?
-3. `equals` và `hashCode` của mọi component có tuân thủ hợp đồng và ổn định không?
-4. Có component mutable như `List`, `Map` hoặc class tự viết không?
-5. Đã snapshot collection bằng `List.copyOf`/`Set.copyOf`/`Map.copyOf` chưa? Phần tử bên trong có cần sao chép sâu không?
-6. Có array component cần so sánh theo nội dung không?
-7. Có kiểu như `BigDecimal` cần chuẩn hóa theo quy tắc nghiệp vụ không?
-8. Collection đang dùng equality, comparator hay identity?
-9. Có thay đổi dữ liệu tham gia equality trong lúc khóa/phần tử đang được lưu không?
-10. Có đang dùng `hashCode` hoặc `toString` như một định danh bền vững không? Nếu có, hãy dùng khóa nghiệp vụ hoặc ID riêng.
+1. Do the components accurately represent the business identity of the key/element?
+2. Should two instances with the same data be treated as one key or one element?
+3. Do `equals` and `hashCode` of every component obey the contract and remain stable?
+4. Are there mutable components like `List`, `Map`, or custom classes?
+5. Are collections snapshotted via `List.copyOf`/`Set.copyOf`/`Map.copyOf`? Do inner elements require deep copying?
+6. Are there array components needing content-based comparison?
+7. Are there types like `BigDecimal` needing business-rule normalization?
+8. Does the collection use equality, a comparator, or identity?
+9. Is any data participating in equality mutated while the key/element is stored?
+10. Are `hashCode` or `toString` being used as durable identifiers? If so, use a business key or dedicated ID instead.
 
-**Ghi nhớ:** Record là lựa chọn tốt cho key trong `Map` và phần tử trong `Set` khi equality phản ánh đúng nghiệp vụ, `equals`/`hashCode` của mọi component nhất quán, và trạng thái tham gia hai phương thức không thay đổi trong thời gian lưu trữ. Hãy ưu tiên component bất biến, snapshot dữ liệu collection và chọn đúng semantics cho mảng, số thập phân, comparator hoặc identity-based collection.
+**Key Takeaway:** Records are a strong choice for `Map` keys and `Set` elements when equality accurately reflects business logic, `equals`/`hashCode` of all components are consistent, and state participating in those methods does not change during storage. Prefer immutable components, snapshot collection data, and choose the right semantics for arrays, decimals, comparators, or identity-based collections.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng `equals`, `hashCode` và copy invariant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
-- [Java SE 26 API — `java.util.Map`, hợp đồng khóa và tra cứu](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html).
-- [Java SE 26 API — `java.util.Set`, hợp đồng phần tử duy nhất](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html).
+- [Java SE 26 API — `java.lang.Record`, `equals`, `hashCode`, and copy invariant contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.util.Map`, key and lookup contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html).
+- [Java SE 26 API — `java.util.Set`, unique element contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html).
 - [Java SE 26 API — `java.util.List.copyOf`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 - [Java Language Specification, Section 8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

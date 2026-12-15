@@ -1,108 +1,108 @@
-# Kiểm thử `String.formatted()`: sai kiểu, thiếu tham số và khác biệt `Locale`
+# Testing `String.formatted()`: Type Mismatches, Missing Arguments, and `Locale` Differences
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Java 15, `String.formatted(Object... args)` cho phép dùng chính một chuỗi làm mẫu định dạng:
-
-```java
-String result = "Mã=%d; tên=%s".formatted(15, "Java");
-System.out.println(result); // Mã=15; tên=Java
-```
-
-Phương thức này vẫn được hỗ trợ trong các Java hiện đại. Điểm cần kiểm thử: **mã có thể biên dịch thành công nhưng phép định dạng vẫn có thể thất bại lúc chạy** nếu placeholder không phù hợp với kiểu tham số, thiếu tham số hoặc format string sai cú pháp. Ngoài ra, cùng một format string cho số có thể trả về chuỗi khác nhau tùy `Locale`.
-
-Sau bài này, bạn có thể:
-
-1. Viết test cho trường hợp hợp lệ và **sai kiểu** (ví dụ `%d` nhận `String`).
-2. Viết test cho **thiếu tham số**, chỉ số tham số không tồn tại, và biết rằng tham số **thừa thường bị bỏ qua**.
-3. Kiểm thử đầu ra phụ thuộc `Locale.Category.FORMAT` của `String.formatted`.
-4. Chọn `String.format(Locale, ...)` khi đầu ra cần ổn định theo một `Locale` cụ thể.
-5. Tách lỗi do format string, dữ liệu đầu vào và cấu hình môi trường để tránh test thất thường.
-
-Ngữ cảnh là **Kiểm thử** của module **Java 15**, vì `String.formatted` được bổ sung từ Java 15. Các quy tắc `Formatter` và kỹ thuật test dưới đây vẫn áp dụng hiện nay; không dựa vào hành vi đã lỗi thời.
-
-## 2. `formatted` thực sự hoạt động thế nào?
-
-Theo Java API, phép gọi:
+In Java 15, `String.formatted(Object... args)` lets you use a string itself as a format template:
 
 ```java
-String actual = "Số: %d".formatted(15);
+String result = "Code=%d; name=%s".formatted(15, "Java");
+System.out.println(result); // Code=15; name=Java
 ```
 
-tương đương về hành vi với:
+This method remains supported in modern Java releases. What needs testing: **code can compile successfully yet formatting can still fail at runtime** if a placeholder does not match the argument type, an argument is missing, or the format string has invalid syntax. Furthermore, the same format string for numbers can return different strings depending on `Locale`.
+
+After this lesson, you will be able to:
+
+1. Write tests for valid cases and **type mismatches** (for example, `%d` receiving a `String`).
+2. Write tests for **missing arguments**, out-of-range argument indices, and recognize that **extra arguments are normally ignored**.
+3. Test output that depends on `Locale.Category.FORMAT` of `String.formatted`.
+4. Choose `String.format(Locale, ...)` when output must remain stable for a specific `Locale`.
+5. Separate errors caused by the format string, input data, and environment configuration to avoid flaky tests.
+
+The context is **Testing** in the **Java 15** module, because `String.formatted` was added in Java 15. The `Formatter` rules and testing techniques below still apply today; they do not rely on deprecated behavior.
+
+## 2. How Does `formatted` Actually Work?
+
+Per the Java API, the call:
 
 ```java
-String actual = String.format("Số: %d", 15);
+String actual = "Number: %d".formatted(15);
 ```
 
-Nó sử dụng cú pháp định dạng của `java.util.Formatter` và trả về một `String` mới; không thay đổi mẫu gốc. Tên format specifier phổ biến:
+is behaviorally equivalent to:
 
-| Specifier | Dữ liệu phù hợp điển hình | Ví dụ với `Locale.US` |
+```java
+String actual = String.format("Number: %d", 15);
+```
+
+It uses `java.util.Formatter` formatting syntax and returns a new `String`; it does not mutate the original template. Common format specifiers:
+
+| Specifier | Typical compatible data | Example with `Locale.US` |
 |---|---|---|
-| `%s` | Nhiều kiểu đối tượng; dùng biểu diễn chuỗi | `"Tên: %s".formatted("Lan")` → `Tên: Lan` |
-| `%d` | Kiểu số nguyên được `Formatter` hỗ trợ, như `int`/`long`/`BigInteger` | `"%d".formatted(15)` → `15` |
-| `%f` | Kiểu số thực được hỗ trợ, như `double`/`float`/`BigDecimal` | `"%.2f".formatted(3.5)` → `3.50` |
-| `%,.2f` | Số thực, có dấu tách nhóm và 2 chữ số phần thập phân | `1,234.50` với `1234.5` |
-| `%%` | Dấu phần trăm literal, **không tiêu thụ tham số** | `"100%%".formatted()` → `100%` |
-| `%n` | Dấu xuống dòng theo hệ điều hành, **không tiêu thụ tham số** | Không giả định luôn là `\n` |
+| `%s` | Many object types; uses string representation | `"Name: %s".formatted("Lan")` → `Name: Lan` |
+| `%d` | Integral types supported by `Formatter`, such as `int`/`long`/`BigInteger` | `"%d".formatted(15)` → `15` |
+| `%f` | Floating-point types supported, such as `double`/`float`/`BigDecimal` | `"%.2f".formatted(3.5)` → `3.50` |
+| `%,.2f` | Floating-point number with grouping separator and 2 decimal digits | `1,234.50` for `1234.5` |
+| `%%` | Literal percent sign, **consumes no argument** | `"100%%".formatted()` → `100%` |
+| `%n` | OS-specific line separator, **consumes no argument** | Do not assume it is always `\n` |
 
-**`%s` tương đối “dễ tính”**: số nguyên như `15` cũng có thể được biểu diễn thành `"15"`. Do đó, test “sai kiểu” nên ưu tiên specifier nghiêm ngặt như `%d` hoặc `%f`, tránh kết luận sai rằng truyền số vào `%s` nhất định gây exception.
+**`%s` is relatively permissive**: an integer like `15` can also be formatted into `"15"`. Therefore, "wrong type" tests should prefer strict specifiers like `%d` or `%f`, avoiding the false conclusion that passing a number to `%s` always throws an exception.
 
-**Phân biệt thời điểm lỗi:** Java kiểm tra được cú pháp gọi phương thức và số lượng tham số Java ở mức `Object...`, nhưng không kiểm tra tương thích giữa từng placeholder và giá trị truyền vào ngay lúc compile. Phần lớn lỗi format xuất hiện **khi chạy `formatted(...)`**.
+**Distinguishing failure timing:** Java checks method call syntax and Java argument count at the `Object...` level, but it does not check compatibility between each placeholder and passed value at compile time. Most formatting errors surface **when `formatted(...)` runs**.
 
-## 3. Nhóm test 1 — Truyền sai kiểu dữ liệu
+## 3. Test Group 1 — Passing the Wrong Data Type
 
-### 3.1. `%d` nhận `String`
+### 3.1. `%d` Receives a `String`
 
 ```java
-String output = "Mã: %d".formatted("15");
+String output = "Code: %d".formatted("15");
 ```
 
-Mặc dù chuỗi `"15"` nhìn giống số, đối tượng được truyền vào vẫn là `String`. `%d` không tự parse chuỗi này thành số. Lúc chạy, `Formatter` phát sinh:
+Although `"15"` looks like a number, the passed object is still a `String`. `%d` does not automatically parse this string into a number. At runtime, `Formatter` throws:
 
 ```text
 java.util.IllegalFormatConversionException
 ```
 
-Đây là tên **loại exception**, không phải toàn bộ stack trace cố định. Một test phù hợp cần khẳng định **đúng lớp exception**; đừng phụ thuộc nguyên văn thông báo lỗi.
+This is the **exception class name**, not a fixed full stack trace. A proper test should assert the **exact exception class**; do not depend on the exact wording of the error message.
 
-### 3.2. `%f` nhận số nguyên
+### 3.2. `%f` Receives an Integer
 
 ```java
-String output = "Điểm: %.1f".formatted(15);
+String output = "Score: %.1f".formatted(15);
 ```
 
-`%.1f` yêu cầu một loại số thực phù hợp, còn `15` là `Integer` sau khi boxing. Đây cũng là tình huống `IllegalFormatConversionException`. Đổi tham số thành `15.0`, `15.0f` hoặc `BigDecimal` phù hợp, thay vì chỉ đổi format để test “qua” mà che sai yêu cầu dữ liệu.
+`%.1f` requires a compatible floating-point type, while `15` is an `Integer` after boxing. This also produces `IllegalFormatConversionException`. Change the argument to `15.0`, `15.0f`, or a suitable `BigDecimal` instead of changing the format string just to make the test "pass" and hide a data contract mismatch.
 
-### 3.3. Test exception cụ thể
+### 3.3. Testing Specific Exceptions
 
-Nếu dùng JUnit Jupiter, biểu thức kiểm thử cốt lõi là:
+With JUnit Jupiter, the core assertion is:
 
 ```java
 assertThrows(
     IllegalFormatConversionException.class,
-    () -> "Mã: %d".formatted("15")
+    () -> "Code: %d".formatted("15")
 );
 ```
 
-Trong một test source đầy đủ phải import `assertThrows` và `IllegalFormatConversionException` (xem mục 8). `IllegalFormatConversionException` là con của `IllegalFormatException`; kiểm tra lớp cụ thể thường cho chẩn đoán tốt hơn chỉ kiểm tra lớp cha.
+In a complete test source file you must import `assertThrows` and `IllegalFormatConversionException` (see Section 8). `IllegalFormatConversionException` is a subclass of `IllegalFormatException`; asserting the specific subclass usually gives better diagnostics than asserting only the parent class.
 
-Một vài trường hợp khác cần phân biệt:
+Other cases to distinguish:
 
-- `"%s".formatted(15)` **thành công**, trả về `15`; không phải ca sai kiểu.
-- `"%.2f".formatted(15.0)` **thành công**, với `Locale.US` cho kết quả `15.00`.
-- `"%d".formatted(15.0)` **không** tự ép `double` thành `int`; phát sinh `IllegalFormatConversionException`.
-- Nếu format string đến từ dữ liệu bên ngoài, còn có thể phát sinh lỗi về ký hiệu chuyển đổi hoặc cờ; đó là **nhóm lỗi mẫu**, cần test riêng.
+- `"%s".formatted(15)` **succeeds**, returning `15`; it is not a type-mismatch case.
+- `"%.2f".formatted(15.0)` **succeeds**, producing `15.00` under `Locale.US`.
+- `"%d".formatted(15.0)` does **not** coerce `double` to `int`; it throws `IllegalFormatConversionException`.
+- If the format string comes from external input, errors involving conversion characters or flags may also occur; that is a **template-error category** and should be tested separately.
 
-## 4. Nhóm test 2 — Thiếu tham số, chỉ số và tham số thừa
+## 4. Test Group 2 — Missing Arguments, Indices, and Extra Arguments
 
-### 4.1. Thiếu đối số
+### 4.1. Missing Argument
 
 ```java
 String output = "%s - %d".formatted("Java");
 ```
 
-Mẫu cần hai giá trị nhưng chỉ nhận một. `Formatter` phát sinh `MissingFormatArgumentException`. Với ví dụ trên, `getFormatSpecifier()` của exception có thể xác nhận vị trí còn thiếu là `%d`:
+The template requires two values but receives only one. `Formatter` throws `MissingFormatArgumentException`. In this example, the exception's `getFormatSpecifier()` can confirm that the missing position is `%d`:
 
 ```java
 MissingFormatArgumentException ex = assertThrows(
@@ -112,56 +112,56 @@ MissingFormatArgumentException ex = assertThrows(
 assertEquals("%d", ex.getFormatSpecifier());
 ```
 
-Đây là test tốt vì vừa xác nhận **loại lỗi** vừa chỉ ra specifier gây lỗi.
+This is a strong test because it verifies both the **error type** and the offending specifier.
 
-### 4.2. Chỉ số đối số vượt phạm vi
+### 4.2. Out-of-Range Argument Index
 
 ```java
 String output = "%2$s".formatted("Java");
 ```
 
-`2$` nghĩa là lấy **đối số thứ hai** (đánh chỉ số từ 1), nhưng chỉ có một đối số. Kết quả: `MissingFormatArgumentException`. Kiểm tra `getFormatSpecifier()` có thể giúp định vị specifier sai.
+`2$` means fetch the **second argument** (1-based indexing), yet only one argument is provided. Result: `MissingFormatArgumentException`. Checking `getFormatSpecifier()` can help pinpoint the invalid specifier.
 
-### 4.3. Truyền tham số thừa
+### 4.3. Passing Extra Arguments
 
 ```java
-String output = "%s".formatted("Java", "thừa");
+String output = "%s".formatted("Java", "extra");
 System.out.println(output); // Java
 ```
 
-Không có exception: `Formatter` **bỏ qua tham số dư**. Nếu ứng dụng yêu cầu một tham số đầu vào phải được dùng, test chỉ dựa vào exception **không phát hiện được** lỗi này. Hãy kiểm tra chuỗi kết quả và kiểm soát cách tạo mẫu/danh sách tham số.
+No exception is thrown: `Formatter` **ignores surplus arguments**. If the application requires every input argument to be consumed, exception-only tests **will not catch** this bug. Assert the output string and validate how templates and argument lists are constructed.
 
-### 4.4. Phân biệt placeholder với ký tự phần trăm
+### 4.4. Distinguishing Placeholders from Literal Percent Signs
 
 ```java
-String output = "Tiến độ 100%%: %s".formatted("xong");
-System.out.println(output); // Tiến độ 100%: xong
+String output = "Progress 100%%: %s".formatted("done");
+System.out.println(output); // Progress 100%: done
 ```
 
-`%%` không dùng tham số, nên chỉ cần đối số cho `%s`. Nếu viết dấu `%` tùy tiện hoặc dùng conversion không hợp lệ như `%q`, bạn có thể nhận `UnknownFormatConversionException`. Test mẫu định dạng không hợp lệ khác với test thiếu tham số. Mặt khác, `%n` không ăn tham số nhưng phụ thuộc dấu xuống dòng của môi trường; trong test đa nền tảng, dùng `System.lineSeparator()` hoặc tránh so sánh literal `\n` với `%n`.
+`%%` consumes no argument, so only an argument for `%s` is needed. Writing stray `%` signs or invalid conversions like `%q` can trigger `UnknownFormatConversionException`. Testing invalid format templates differs from testing missing arguments. On the other hand, `%n` consumes no argument but depends on the environment's line separator; in cross-platform tests, use `System.lineSeparator()` or avoid comparing literal `\n` against `%n`.
 
-## 5. Nhóm test 3 — `Locale` làm thay đổi đầu ra
+## 5. Test Group 3 — `Locale` Changes the Output
 
-### 5.1. `String.formatted` lấy `Locale` nào?
+### 5.1. Which `Locale` Does `String.formatted` Use?
 
-`String.formatted(args)` tương đương `String.format(format, args)`. Bản `String.format` **không nhận tham số `Locale`** sử dụng locale mặc định thuộc **`Locale.Category.FORMAT`**, tức:
+`String.formatted(args)` is equivalent to `String.format(format, args)`. The `String.format` overload **without a `Locale` parameter** uses the default locale for **`Locale.Category.FORMAT`**, namely:
 
 ```java
 Locale current = Locale.getDefault(Locale.Category.FORMAT);
 ```
 
-Vì thế hai máy hoặc hai lượt test cùng chạy `"%,.2f".formatted(1234.5)` có thể cho kết quả khác nhau nếu cấu hình locale khác. `String.formatted` **không có overload nhận `Locale`**. Đừng viết `pattern.formatted(Locale.US, value)` với hy vọng đối số đầu chọn locale: đó sẽ chỉ là một đối số format và có thể tạo lỗi hoặc kết quả sai.
+Consequently, two machines or two test runs executing `"%,.2f".formatted(1234.5)` can produce different results if their locale configurations differ. `String.formatted` **has no overload taking a `Locale`**. Do not write `pattern.formatted(Locale.US, value)` expecting the first argument to select the locale: it will simply be treated as a format argument and may cause an error or wrong output.
 
-Ví dụ giá trị số `1234.5` với cùng mẫu `%,.2f`:
+Example for numeric value `1234.5` with the same `%,.2f` template:
 
-| Locale | Kết quả mong đợi | Giải thích |
+| Locale | Expected result | Explanation |
 |---|---|---|
-| `Locale.US` | `1,234.50` | Dấu phẩy nhóm hàng nghìn; dấu chấm thập phân |
-| `Locale.GERMANY` | `1.234,50` | Dấu chấm nhóm hàng nghìn; dấu phẩy thập phân |
+| `Locale.US` | `1,234.50` | Comma for thousands separator; dot for decimal point |
+| `Locale.GERMANY` | `1.234,50` | Dot for thousands separator; comma for decimal point |
 
-Hai kết quả khác nhau nhưng **cùng là hành vi hợp lệ**. Format số nên được test theo yêu cầu hiển thị của từng locale, không áp một snapshot duy nhất cho mọi vùng.
+The two results differ, yet **both are valid behavior**. Number formatting should be tested according to each locale's display requirements rather than applying a single snapshot to every region.
 
-### 5.2. Cách chủ động chọn locale: `String.format(Locale, ...)`
+### 5.2. Explicitly Selecting a Locale: `String.format(Locale, ...)`
 
 ```java
 String us = String.format(Locale.US, "%,.2f", 1234.5);
@@ -171,11 +171,11 @@ System.out.println(us); // 1,234.50
 System.out.println(de); // 1.234,50
 ```
 
-Khi ứng dụng sinh báo cáo hoặc chuỗi giao tiếp cần chuẩn hóa, việc truyền `Locale` tường minh làm test dễ dự đoán và không phụ thuộc locale mặc định của máy chạy.
+When an application generates reports or wire strings that must be standardized, passing an explicit `Locale` makes tests predictable and independent of the runner machine's default locale.
 
-### 5.3. Test chính hành vi mặc định của `formatted`
+### 5.3. Testing the Default Behavior of `formatted` Itself
 
-Để xác minh bản thân `formatted` thay đổi theo locale, có thể tạm đổi locale mặc định của nhóm `FORMAT` rồi phục hồi:
+To verify that `formatted` itself adapts to the locale, you can temporarily change the default `FORMAT` locale and then restore it:
 
 ```java
 Locale before = Locale.getDefault(Locale.Category.FORMAT);
@@ -186,36 +186,36 @@ try {
     Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
     String de = "%,.2f".formatted(1234.5);
 
-    // Assert: us là "1,234.50", de là "1.234,50".
+    // Assert: us is "1,234.50", de is "1.234,50".
 } finally {
     Locale.setDefault(Locale.Category.FORMAT, before);
 }
 ```
 
-**Cảnh báo quan trọng khi test:** `Locale.setDefault(...)` thay đổi trạng thái **chung của JVM**. Nếu nhiều test hoặc luồng khác chạy song song, chúng có thể ảnh hưởng lẫn nhau. Luôn phục hồi trong `finally`; test thay đổi default locale nên chạy tuần tự/có cơ chế khóa tài nguyên chung hoặc trong tiến trình JVM riêng. Khi chỉ cần kiểm tra định dạng của hai vùng, ưu tiên **`String.format(Locale, ...)`** và không đổi trạng thái toàn cục.
+**Important testing warning:** `Locale.setDefault(...)` mutates **JVM-wide shared state**. If multiple tests or threads run in parallel, they can interfere with one another. Always restore in a `finally` block; tests that mutate the default locale should run sequentially, use a shared resource lock, or run in an isolated JVM process. When you only need to verify formatting for two regions, prefer **`String.format(Locale, ...)`** without mutating global state.
 
-## 6. Ma trận ca kiểm thử cần có
+## 6. Essential Test Case Matrix
 
-| Ca | Cách gọi / dữ liệu | Kết quả nên assert |
+| Case | Call / input | What to assert |
 |---|---|---|
-| Hợp lệ, số nguyên | `"ID=%d".formatted(15)` | `ID=15` |
-| Sai kiểu `%d` | `"ID=%d".formatted("15")` | `IllegalFormatConversionException` |
-| Sai kiểu `%f` | `"%.1f".formatted(15)` | `IllegalFormatConversionException` |
-| Thiếu đối số | `"%s-%d".formatted("A")` | `MissingFormatArgumentException` |
-| Chỉ số vượt phạm vi | `"%2$s".formatted("A")` | `MissingFormatArgumentException` |
-| Đối số thừa | `"%s".formatted("A", "B")` | `A`; đối số `B` bị bỏ qua |
-| Dấu phần trăm literal | `"%% %s".formatted("A")` | `% A` |
+| Valid integer | `"ID=%d".formatted(15)` | `ID=15` |
+| Type mismatch `%d` | `"ID=%d".formatted("15")` | `IllegalFormatConversionException` |
+| Type mismatch `%f` | `"%.1f".formatted(15)` | `IllegalFormatConversionException` |
+| Missing argument | `"%s-%d".formatted("A")` | `MissingFormatArgumentException` |
+| Out-of-range index | `"%2$s".formatted("A")` | `MissingFormatArgumentException` |
+| Extra argument | `"%s".formatted("A", "B")` | `A`; argument `B` is ignored |
+| Literal percent sign | `"%% %s".formatted("A")` | `% A` |
 | Explicit US | `String.format(Locale.US, "%,.2f", 1234.5)` | `1,234.50` |
 | Explicit Germany | `String.format(Locale.GERMANY, "%,.2f", 1234.5)` | `1.234,50` |
 | Default FORMAT = US | `"%,.2f".formatted(1234.5)` | `1,234.50` |
 | Default FORMAT = Germany | `"%,.2f".formatted(1234.5)` | `1.234,50` |
-| Specifier không hợp lệ | `"%q".formatted(15)` | `UnknownFormatConversionException` |
+| Invalid specifier | `"%q".formatted(15)` | `UnknownFormatConversionException` |
 
-Không nhất thiết đưa tất cả vào cùng một test method. Nên tách **happy path**, **kiểm thử exception**, và **kiểm thử locale** để lúc thất bại xác định nhanh nguyên nhân.
+You do not need to put every case into a single test method. Separate **happy path**, **exception tests**, and **locale tests** so failures quickly pinpoint the cause.
 
-## 7. Ví dụ độc lập có thể biên dịch và chạy bằng Java 15+
+## 7. Standalone Example Compilable and Runnable with Java 15+
 
-Tạo tệp **`FormattedChecks.java`** (tên tệp khớp tên public class). Đoạn sau **không cần JUnit hoặc thư viện bên ngoài**; dùng bộ kiểm tra đơn giản để bất kỳ người học nào có JDK 15+ đều thử được.
+Create the file **`FormattedChecks.java`** (filename matching the public class name). The code below **requires no JUnit or external libraries**; it uses a simple check helper so any learner with JDK 15+ can try it.
 
 ```java
 import java.util.IllegalFormatConversionException;
@@ -226,32 +226,32 @@ public class FormattedChecks {
     private static int checks = 0;
 
     public static void main(String[] args) {
-        // 1. Trường hợp hợp lệ.
+        // 1. Valid case.
         equal("ID=15", "ID=%d".formatted(15));
 
-        // 2-3. Sai kiểu so với conversion.
+        // 2-3. Type mismatches against conversion.
         expect(IllegalFormatConversionException.class,
                 () -> "ID=%d".formatted("15"));
         expect(IllegalFormatConversionException.class,
                 () -> "%.1f".formatted(15));
 
-        // 4-5. Thiếu đối số thường và đối số theo chỉ số.
+        // 4-5. Missing positional and indexed arguments.
         expect(MissingFormatArgumentException.class,
                 () -> "%s-%d".formatted("A"));
         expect(MissingFormatArgumentException.class,
                 () -> "%2$s".formatted("A"));
 
-        // 6-7. Đối số thừa bị bỏ qua; %% không tiêu thụ đối số.
+        // 6-7. Extra arguments ignored; %% consumes no argument.
         equal("A", "%s".formatted("A", "B"));
         equal("% A", "%% %s".formatted("A"));
 
-        // 8-9. Locale tường minh: kết quả ổn định.
+        // 8-9. Explicit Locale: stable output.
         equal("1,234.50",
                 String.format(Locale.US, "%,.2f", 1234.5));
         equal("1.234,50",
                 String.format(Locale.GERMANY, "%,.2f", 1234.5));
 
-        // 10-11. formatted() lấy default FORMAT locale.
+        // 10-11. formatted() uses default FORMAT locale.
         Locale saved = Locale.getDefault(Locale.Category.FORMAT);
         try {
             Locale.setDefault(Locale.Category.FORMAT, Locale.US);
@@ -295,24 +295,24 @@ public class FormattedChecks {
 }
 ```
 
-Chạy trong terminal tại thư mục chứa file, với JDK 15 hoặc mới hơn:
+Run in a terminal in the directory containing the file, with JDK 15 or newer:
 
 ```bash
 javac -encoding UTF-8 FormattedChecks.java
 java FormattedChecks
 ```
 
-Stdout chính xác nếu tất cả kiểm tra đều đạt:
+Exact stdout if all checks pass:
 
 ```text
 PASS: 11 checks
 ```
 
-Nếu bất kỳ điều kiện nào sai, `AssertionError` làm chương trình kết thúc thất bại; đó là tín hiệu test fail. Bài test thay đổi default locale rồi khôi phục, nên chạy nó trong một JVM test tuần tự/riêng để tránh tương tác với tác vụ khác. Với quy trình CI, mã kiểm thử JUnit bên dưới thuận tiện hơn để lọc và báo cáo từng case.
+If any check fails, `AssertionError` terminates the program with a failure; that is the test failure signal. Because this test mutates and restores the default locale, run it in a sequential or isolated test JVM to avoid interacting with other tasks. For CI workflows, the JUnit test code below is more convenient for filtering and reporting individual cases.
 
-## 8. Ví dụ JUnit Jupiter: test tách biệt theo hành vi
+## 8. JUnit Jupiter Example: Separating Tests by Behavior
 
-Đây là **mã test hoàn chỉnh** cho tệp **`FormattedTest.java`**, với điều kiện dự án đã cấu hình JUnit Jupiter và JDK/runtime tương thích. Đoạn này cần thư viện JUnit trên classpath; nó **không** biên dịch chỉ bằng `javac` của JDK trần.
+This is **complete test code** for **`FormattedTest.java`**, assuming the project already has JUnit Jupiter and a compatible JDK/runtime configured. It requires the JUnit library on the classpath; it will **not** compile with plain `javac` from a bare JDK.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -362,100 +362,100 @@ class FormattedTest {
 }
 ```
 
-Các test này không sửa locale mặc định của JVM nên an toàn hơn khi chạy song song. Nếu muốn JUnit kiểm thử riêng `String.formatted` dưới nhiều default locale, thêm test với `try/finally` như mục 5.3 và cấu hình **không chạy đồng thời** với test nào cũng thay đổi locale mặc định (hoặc chạy trong JVM riêng). `assertThrows` không yêu cầu phải biết toàn bộ nội dung thông báo exception, vốn có thể thay đổi.
+These tests do not mutate the JVM default locale, so they are safer under parallel execution. If you want JUnit to test `String.formatted` itself under multiple default locales, add a test with `try/finally` as in Section 5.3 and configure it **not to run concurrently** with any test that also changes the default locale (or run it in a separate JVM). `assertThrows` does not require knowing the exact exception message text, which may vary.
 
-Khi dùng parameterized tests với nhiều loại dữ liệu, nên đặt rõ tên case, kiểu đầu vào và exception mong đợi, ví dụ `String` vào `%d`, `Integer` vào `%f`, và đối số thiếu ở `%2$s`. Không biến **giá trị hợp lệ** thành case exception chỉ vì màn hình in ra khác locale.
+When using parameterized tests across multiple data types, clearly specify case names, input types, and expected exceptions—for example, `String` into `%d`, `Integer` into `%f`, and missing argument for `%2$s`. Do not treat **valid values** as exception cases merely because the screen output differs by locale.
 
-## 9. Thiết kế test tốt: test dữ liệu hay test môi trường?
+## 9. Good Test Design: Testing Data vs. Testing Environment
 
-### 9.1. Chọn oracle đúng cho từng loại ca
+### 9.1. Choosing the Right Oracle for Each Case
 
-- **Happy path:** so sánh chuỗi **chính xác** khi locale đã xác định. Với đầu vào `15` và `%d`, mong đợi `15`.
-- **Sai kiểu/thiếu tham số:** dùng `assertThrows` với loại exception cụ thể; khi phù hợp thì xác nhận `getConversion()` hoặc `getFormatSpecifier()`, tránh snapshot toàn bộ stack trace.
-- **Locale:** test từng locale bằng dữ liệu cố định, hoặc có kiểm soát default `FORMAT`. Mong đợi `1,234.50` và `1.234,50` là hai oracle khác nhau.
-- **Dữ liệu thừa:** assert chuỗi đầu ra, vì bản thân `Formatter` không báo lỗi cho tham số dư.
-- **Format string tùy biến:** kiểm thử cả đầu vào hợp lệ và format string sai, coi format string cũng là **đầu vào** cần kiểm soát.
+- **Happy path:** compare **exact** strings once the locale is fixed. For input `15` and `%d`, expect `15`.
+- **Type mismatch / missing argument:** use `assertThrows` with the specific exception class; when helpful, assert `getConversion()` or `getFormatSpecifier()`, avoiding full stack-trace snapshots.
+- **Locale:** test each locale with fixed inputs, or under a controlled default `FORMAT` locale. Expecting `1,234.50` and `1.234,50` are two distinct oracles.
+- **Extra arguments:** assert the output string, because `Formatter` itself raises no error for unused arguments.
+- **Custom format strings:** test both valid inputs and malformed format strings, treating the format string itself as **controlled input**.
 
-### 9.2. Tránh test phụ thuộc môi trường
+### 9.2. Avoiding Environment-Dependent Tests
 
-`String.formatted` lấy locale từ mặc định của JVM. Chạy cùng một test trên laptop Việt Nam, container thiết lập `en_US` và CI cấu hình `de_DE` có thể tạo chữ số/dấu ngăn khác nhau. Nếu logic sản phẩm yêu cầu định dạng **một locale cụ thể**, hãy gọi `String.format(locale, ...)`. Nếu sản phẩm yêu cầu định dạng **theo locale của người dùng**, hãy truyền locale của người dùng vào hàm định dạng, rồi kiểm thử từng locale một cách tường minh.
+`String.formatted` takes its locale from the JVM default. Running the same test on a laptop in Vietnam, a container configured for `en_US`, and CI configured for `de_DE` can yield different digits or separators. If product logic requires formatting for **one specific locale**, call `String.format(locale, ...)`. If the product requires formatting **according to the user's locale**, pass the user's locale into the formatting function and test each locale explicitly.
 
-Ngoài locale, thời gian còn chịu ảnh hưởng **múi giờ** khi dùng một số conversion thời gian của `Formatter`. Tránh snapshot toàn bộ định dạng ngày giờ nếu chưa cố định dữ liệu và timezone. Tên tháng, ký tự khoảng trắng hoặc ký hiệu tiền tệ có thể phụ thuộc dữ liệu vùng/ngôn ngữ của JDK; với các locale ngoài US/Germany, hãy kiểm tra yêu cầu sản phẩm trước khi cố định từng ký tự trong test.
+Besides locale, date/time conversions in `Formatter` are also affected by **time zone**. Avoid snapshotting entire formatted date/time outputs unless both the data and time zone are fixed. Month names, space characters, or currency symbols may also depend on JDK locale data; for locales beyond US/Germany, verify product requirements before pinning every single character in a test.
 
-### 9.3. Xử lý input trước khi format
+### 9.3. Processing Input Before Formatting
 
-Không nên dùng `formatted` làm công cụ tự động chuyển chuỗi số thành số:
+Do not use `formatted` as an automatic converter from numeric strings to numbers:
 
 ```java
 String raw = "15";
-int id = Integer.parseInt(raw); // parse/validate theo yêu cầu
+int id = Integer.parseInt(raw); // parse/validate per requirements
 String result = "ID=%d".formatted(id);
 ```
 
-Nếu `raw` đến từ người dùng, test thêm chuỗi không phải số và xử lý `NumberFormatException` ở **bước parse**, tách khỏi `IllegalFormatConversionException` của **bước format**. Khi giữ kiểu dữ liệu đúng ở đầu vào, test trở nên dễ giải thích và lỗi xuất hiện ở vị trí có ý nghĩa.
+If `raw` comes from user input, also test non-numeric strings and handle `NumberFormatException` at the **parsing step**, separate from `IllegalFormatConversionException` at the **formatting step**. Keeping input types accurate makes tests easier to reason about and ensures errors surface in meaningful places.
 
-## 10. Lỗi kiểm thử phổ biến và cách sửa
+## 10. Common Testing Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mong `"%s".formatted(15)` ném lỗi sai kiểu | Test fail vì `%s` hỗ trợ biểu diễn số thành chuỗi | Dùng `%d` nhận `String` hoặc `%f` nhận số nguyên |
-| Mong compiler bắt lỗi `"%d".formatted("15")` | Build thành công, nhưng chạy mới ném exception | Viết runtime test với `assertThrows` |
-| Chỉ test số lượng tham số “không bằng nhau” | Bỏ sót tình huống tham số **thừa** bị bỏ qua | Assert output và kiểm soát dữ liệu format |
-| So sánh `"%,.2f".formatted(...)` với một chuỗi US trên mọi máy | Test hỏng khi default locale khác | Dùng explicit `Locale.US` hoặc điều khiển `FORMAT` locale |
-| Đổi `Locale.setDefault` mà không khôi phục | Các test khác bị ảnh hưởng, nhất là khi song song | `try/finally`, khóa chia sẻ hoặc JVM riêng |
-| Đưa `Locale.GERMANY` vào `formatted` như đối số “cấu hình” | Locale bị hiểu là đối số format thông thường | Dùng `String.format(Locale.GERMANY, format, args)` |
-| Assert toàn bộ exception message/stack trace | Test dễ hỏng khi thay đổi JDK | Assert class exception và thuộc tính có ý nghĩa |
-| Dùng `%n` rồi mặc định output luôn chứa `\n` | Khác nền tảng có dấu xuống dòng khác | Dùng `System.lineSeparator()` hoặc tách bài test |
-| Chỉ test `String.format(Locale.US, ...)` mà coi đã test default locale của `formatted` | Bỏ sót phụ thuộc global `FORMAT` locale | Nếu cần, kiểm thử `formatted` với default FORMAT được kiểm soát |
+| Expecting `"%s".formatted(15)` to throw a type error | Test fails because `%s` formats numbers as strings | Use `%d` with `String` or `%f` with an integer |
+| Expecting the compiler to catch `"%d".formatted("15")` | Build succeeds, exception only occurs at runtime | Write runtime tests with `assertThrows` |
+| Testing only "argument count mismatch" | Misses the case where **extra** arguments are silently ignored | Assert the output and validate format data |
+| Comparing `"%,.2f".formatted(...)` to a US string on every machine | Test breaks when default locale differs | Use explicit `Locale.US` or control the `FORMAT` locale |
+| Calling `Locale.setDefault` without restoring | Other tests are polluted, especially in parallel runs | `try/finally`, shared resource lock, or isolated JVM |
+| Passing `Locale.GERMANY` into `formatted` as a "config" argument | Locale is treated as an ordinary format argument | Use `String.format(Locale.GERMANY, format, args)` |
+| Asserting full exception message or stack trace | Test is brittle across JDK versions | Assert exception class and meaningful properties |
+| Using `%n` and assuming output always contains `\n` | Different platforms use different line separators | Use `System.lineSeparator()` or isolate the test |
+| Testing only `String.format(Locale.US, ...)` and assuming `formatted` default locale is tested | Misses global `FORMAT` locale dependency | If needed, test `formatted` with a controlled default FORMAT locale |
 
-## 11. Bài tập thực hành và đáp án tự kiểm tra
+## 11. Practice Exercises and Self-Check Answers
 
-**Bài 1 — Lỗi nằm ở đâu?**
+**Exercise 1 — Where is the bug?**
 
 ```java
-String x = "Đơn: %d".formatted("25");
+String x = "Order: %d".formatted("25");
 ```
 
-Kết luận: **compile được** nếu có Java 15+, nhưng lúc chạy phát sinh `IllegalFormatConversionException` vì `%d` không chấp nhận `String`. Hãy parse chuỗi thành số nguyên (nếu dữ liệu hợp lệ) hoặc đổi thiết kế mẫu theo đúng ý nghĩa trường dữ liệu.
+Conclusion: **compiles** under Java 15+, but throws `IllegalFormatConversionException` at runtime because `%d` does not accept a `String`. Parse the string into an integer (when valid) or adjust the template design to match the field's semantics.
 
-**Bài 2 — Đủ bao nhiêu đối số?**
+**Exercise 2 — How many arguments are enough?**
 
 ```java
 String x = "%2$s / %1$d".formatted(7);
 ```
 
-Kết luận: `MissingFormatArgumentException` vì `%2$s` tham chiếu đối số thứ hai nhưng chỉ có một. Truyền thêm đối số như `.formatted(7, "Java")` thì kết quả là `Java / 7`.
+Conclusion: `MissingFormatArgumentException` because `%2$s` references the second argument while only one is passed. Passing an additional argument like `.formatted(7, "Java")` yields `Java / 7`.
 
-**Bài 3 — Vì sao hai môi trường cho hai kết quả?**
+**Exercise 3 — Why do two environments give two results?**
 
 ```java
 String x = "%,.2f".formatted(1234.5);
 ```
 
-Nếu hai môi trường có default `Locale.Category.FORMAT` lần lượt là `Locale.US` và `Locale.GERMANY`, kết quả lần lượt là `1,234.50` và `1.234,50`. Đó là hành vi localization, không phải lỗi ngẫu nhiên. Hãy chuyển sang `String.format(locale, ...)` khi muốn output cố định.
+If the two environments have default `Locale.Category.FORMAT` set to `Locale.US` and `Locale.GERMANY` respectively, the results are `1,234.50` and `1.234,50`. That is localization behavior, not a random bug. Switch to `String.format(locale, ...)` when fixed output is desired.
 
-**Bài 4 — Làm sao viết test tin cậy khi thiếu tham số?**
+**Exercise 4 — How do you write a reliable test for missing arguments?**
 
-Dùng `assertThrows(MissingFormatArgumentException.class, ...)`; có thể assert thêm `getFormatSpecifier()` bằng `%d`. Không assert nguyên văn stack trace.
+Use `assertThrows(MissingFormatArgumentException.class, ...)`; optionally also assert `getFormatSpecifier()` equals `%d`. Do not assert verbatim stack traces.
 
-**Bài 5 — `"%% %s".formatted("x")` có thiếu đối số không?**
+**Exercise 5 — Is `"%% %s".formatted("x")` missing an argument?**
 
-Không. `%%` là phần trăm literal, chỉ `%s` tiêu thụ một đối số. Kết quả là `% x`.
+No. `%%` is a literal percent sign; only `%s` consumes one argument. The result is `% x`.
 
-## 12. Ghi nhớ và tài liệu tra cứu
+## 12. Key Takeaways and Reference Documentation
 
-**Ba câu hỏi kiểm thử cốt lõi:**
+**Three core testing questions:**
 
-1. **Kiểu dữ liệu có khớp conversion không?** Nếu không, mong đợi `IllegalFormatConversionException`.
-2. **Mọi specifier cần dữ liệu đều tìm được đối số không?** Nếu không, mong đợi `MissingFormatArgumentException`; đừng quên `%%` và `%n` không dùng đối số và tham số thừa có thể bị bỏ qua.
-3. **Locale đã được chọn rõ ràng chưa?** `String.formatted` dùng default `Locale.Category.FORMAT`; khi cần locale cố định, dùng `String.format(Locale, ...)`.
+1. **Does the data type match the conversion?** If not, expect `IllegalFormatConversionException`.
+2. **Does every specifier needing data find an argument?** If not, expect `MissingFormatArgumentException`; remember `%%` and `%n` consume no arguments and extra arguments may be ignored.
+3. **Is the Locale chosen explicitly?** `String.formatted` uses the default `Locale.Category.FORMAT`; when a fixed locale is required, use `String.format(Locale, ...)`.
 
-Kết hợp **assert chuỗi đầu ra**, **assert lớp exception**, và **kiểm soát môi trường** giúp test đúng cả tính năng Java 15 lẫn những bản Java hiện đại.
+Combining **output string assertions**, **exception class assertions**, and **environment control** ensures accurate tests for both Java 15 features and modern Java releases.
 
-**Tài liệu chính thức, còn áp dụng:**
+**Official, still-applicable documentation:**
 
-- [Java SE 25 — `String.formatted` và `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html)
-- [Java SE 25 — `Formatter`: conversion, flags, argument index, localization](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html)
-- [Java SE 25 — `Locale` và `Locale.Category.FORMAT`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html)
+- [Java SE 25 — `String.formatted` and `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html)
+- [Java SE 25 — `Formatter`: conversions, flags, argument indices, localization](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html)
+- [Java SE 25 — `Locale` and `Locale.Category.FORMAT`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html)
 - [Java SE 25 — `IllegalFormatConversionException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IllegalFormatConversionException.html)
 - [Java SE 25 — `MissingFormatArgumentException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/MissingFormatArgumentException.html)

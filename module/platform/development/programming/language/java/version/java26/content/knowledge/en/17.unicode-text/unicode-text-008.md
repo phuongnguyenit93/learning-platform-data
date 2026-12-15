@@ -1,65 +1,65 @@
-# Kiểm thử dữ liệu đa ngôn ngữ, ký tự kết hợp và ký tự mới
+# Testing Multilingual Data, Combining Characters, and New Characters
 
-Một chuỗi Java không phải là một dãy “ký tự hiển thị” đơn giản. String lưu văn bản bằng UTF-16 code unit; một ký tự Unicode có thể chiếm một hoặc hai code unit, một grapheme mà người dùng cảm nhận là một ký tự có thể gồm nhiều code point, và cùng một chữ có thể có nhiều cách mã hóa Unicode tương đương. Nếu kiểm thử chỉ dùng String.length(), charAt() hoặc so sánh chuỗi thô, ứng dụng dễ cắt đôi ký tự, đếm sai độ dài, từ chối dữ liệu hợp lệ hoặc xử lý sai tên đa ngôn ngữ.
+A Java `String` is not a simple sequence of "visible characters". `String` stores text as UTF-16 code units; a Unicode character can occupy one or two code units, a grapheme perceived by a user as one character can consist of multiple code points, and the same letter can have multiple equivalent Unicode encodings. If testing only uses String.length(), charAt(), or raw string comparison, an application can easily split characters in half, miscount length, reject valid data, or mishandle multilingual names.
 
-JDK 26 nâng dữ liệu Unicode mà Java hỗ trợ lên **Unicode 17.0**. Bản nâng cấp này bổ sung 4.803 ký tự, nâng tổng số ký tự được mã hóa lên 159.801, thêm bốn hệ chữ viết mới và cập nhật các thuật toán về hướng văn bản, chuẩn hóa và phân đoạn grapheme. Bài học này xây dựng bộ kiểm thử thực tế cho tiếng Việt, chữ ngoài BMP, dấu kết hợp, emoji, văn bản RTL và các code point mới.
+JDK 26 upgrades the Unicode data supported by Java to **Unicode 17.0**. This upgrade adds 4,803 characters, brings the total number of encoded characters to 159,801, introduces four new scripts, and updates algorithms for text directionality, normalization, and grapheme segmentation. This lesson builds a practical test suite for Vietnamese, characters outside the BMP, combining marks, emoji, RTL text, and new code points.
 
-Các API được sử dụng đều là API Java SE tiêu chuẩn, không phải preview và không cần --enable-preview. Hãy chạy bằng JDK 26 hoặc JDK 27 để kiểm tra dữ liệu Unicode 17.0.
+All APIs used are standard Java SE APIs, not preview features, and do not require `--enable-preview`. Run on JDK 26 or JDK 27 to test Unicode 17.0 data.
 
-## 1. Những thay đổi Unicode quan trọng trong JDK 26
+## 1. Key Unicode Changes in JDK 26
 
-JDK 26 nâng phiên bản Unicode mà Character và các API liên quan sử dụng từ Unicode 16.0 lên Unicode 17.0. Những phần chính được cập nhật:
+JDK 26 upgrades the Unicode version used by Character and related APIs from Unicode 16.0 to Unicode 17.0. Key updated components:
 
-| Thành phần Java | Nội dung cập nhật |
+| Java Component | Updated Content |
 |---|---|
-| java.lang.Character | Dữ liệu Unicode Character Database 17.0: tên, category, script, chữ hoa/thường, chữ số và thuộc tính ký tự |
-| java.text.Bidi | Cập nhật theo Unicode Standard Annex #9 về thuật toán văn bản hai chiều |
-| java.text.Normalizer | Cập nhật theo Unicode Standard Annex #15 về chuẩn hóa Unicode |
-| java.util.regex | Cập nhật dữ liệu và quy tắc Extended Grapheme Cluster theo Unicode Standard Annex #29 |
+| java.lang.Character | Unicode Character Database 17.0 data: names, categories, scripts, casing, digits, and character properties |
+| java.text.Bidi | Updated to Unicode Standard Annex #9 for the bidirectional text algorithm |
+| java.text.Normalizer | Updated to Unicode Standard Annex #15 for Unicode normalization |
+| java.util.regex | Updated Extended Grapheme Cluster data and rules per Unicode Standard Annex #29 |
 
-Unicode 17.0 bổ sung 4.803 ký tự mới, nâng tổng số ký tự được mã hóa lên 159.801. Bốn hệ chữ viết mới là:
+Unicode 17.0 adds 4,803 new characters, raising the total number of encoded characters to 159,801. The four new scripts are:
 
-- **Sidetic**: hệ chữ cổ được dùng ở Anatolia.
-- **Tolong Siki**: hệ chữ hiện đại được cộng đồng Kurukh sử dụng ở vùng đông bắc Ấn Độ.
-- **Beria Erfe**: hệ chữ hiện đại được cộng đồng Zaghawa sử dụng ở Trung Phi.
-- **Tai Yo**: hệ chữ truyền thống của cộng đồng Tai Yo ở miền Bắc Việt Nam.
+- **Sidetic**: an ancient script used in Anatolia.
+- **Tolong Siki**: a modern script used by the Kurukh community in northeastern India.
+- **Beria Erfe**: a modern script used by the Zaghawa community in Central Africa.
+- **Tai Yo**: a traditional script of the Tai Yo community in northern Vietnam.
 
-Unicode 17.0 cũng bổ sung CJK Unified Ideographs Extension J với 4.298 chữ tượng hình mới và thêm nhiều ký tự ở các block đã tồn tại. Những thay đổi này có ý nghĩa với kiểm tra tên người, địa danh, dữ liệu nghiên cứu, hồ sơ đa ngôn ngữ và nội dung do người dùng nhập.
+Unicode 17.0 also adds CJK Unified Ideographs Extension J with 4,298 new ideographs and adds many characters to existing blocks. These changes matter for validating personal names, place names, research data, multilingual profiles, and user-entered content.
 
-Lưu ý: hỗ trợ Unicode trong JDK chỉ có nghĩa API nhận biết thuộc tính và xử lý code point theo dữ liệu Unicode mới. Nó không tự cung cấp font có glyph, bàn phím nhập liệu, shaping engine hay khả năng hiển thị chính xác trên mọi hệ điều hành.
+Note: Unicode support in the JDK means only that APIs recognize properties and process code points according to the new Unicode data. It does not automatically provide fonts with glyphs, input keyboards, shaping engines, or accurate rendering across every operating system.
 
-## 2. Phân biệt code unit, code point và grapheme cluster
+## 2. Distinguishing Code Units, Code Points, and Grapheme Clusters
 
-Đây là ba đơn vị khác nhau và mỗi đơn vị phục vụ một mục đích.
+These are three distinct units, each serving a different purpose.
 
-| Đơn vị | Ý nghĩa | API Java thường dùng |
+| Unit | Meaning | Common Java API |
 |---|---|---|
-| UTF-16 code unit | Một giá trị 16 bit trong String hoặc char[] | String.length(), charAt(), chars() |
-| Unicode code point | Một giá trị Unicode từ U+0000 đến U+10FFFF | codePointAt(), codePoints(), Character |
-| Extended grapheme cluster | Một chuỗi code point được phân đoạn thành một đơn vị gần với ký tự người dùng cảm nhận | BreakIterator, regex \X |
+| UTF-16 code unit | A 16-bit value in a String or char[] | String.length(), charAt(), chars() |
+| Unicode code point | A Unicode value from U+0000 to U+10FFFF | codePointAt(), codePoints(), Character |
+| Extended grapheme cluster | A sequence of code points segmented into a unit close to a user-perceived character | BreakIterator, regex \X |
 
-Java lưu String dưới dạng chuỗi UTF-16. Code point trong Basic Multilingual Plane (BMP), từ U+0000 đến U+FFFF, thường chiếm một char. Code point supplementary, lớn hơn U+FFFF, chiếm một cặp surrogate gồm high surrogate và low surrogate.
+Java stores String as a UTF-16 sequence. Code points in the Basic Multilingual Plane (BMP), from U+0000 to U+FFFF, usually occupy one char. Supplementary code points, greater than U+FFFF, occupy a surrogate pair consisting of a high surrogate and a low surrogate.
 
-Một grapheme cluster có thể gồm nhiều code point. Ví dụ:
+A grapheme cluster can consist of multiple code points. For example:
 
-| Văn bản | UTF-16 code unit | Code point | Grapheme cluster |
+| Text | UTF-16 code units | Code points | Grapheme clusters |
 |---|---:|---:|---:|
 | A | 1 | 1 | 1 |
 | ắ (U+1EAF) | 1 | 1 | 1 |
 | a + combining breve + combining acute | 3 | 3 | 1 |
-| Emoji người phụ nữ + ZWJ + máy tính | 5 | 3 | 1 |
-| Cờ Việt Nam gồm hai Regional Indicator | 4 | 2 | 1 |
+| Woman emoji + ZWJ + laptop | 5 | 3 | 1 |
+| Vietnam flag formed by two Regional Indicators | 4 | 2 | 1 |
 
-Vì vậy, String.length() không phải số ký tự mà người dùng nhìn thấy. String.codePointCount() đếm code point nhưng vẫn không đếm grapheme cluster. Nếu cần giới hạn số ký tự trong ô nhập liệu, vị trí con trỏ hoặc cắt chuỗi cho giao diện, hãy chọn đơn vị phù hợp với yêu cầu hiển thị.
+Therefore, String.length() is not the number of characters a user sees. String.codePointCount() counts code points yet still does not count grapheme clusters. When limiting character count in an input field, cursor positioning, or slicing strings for UI display, choose the unit that matches display requirements.
 
-## 3. Không duyệt Unicode bằng char đơn lẻ
+## 3. Do Not Iterate Unicode by Individual char
 
-Một lỗi thường gặp là duyệt từng char rồi gọi Character.isLetter(char). Cách này không xử lý đúng code point supplementary vì mỗi nửa surrogate được nhìn như một giá trị char riêng.
+A common mistake is iterating char by char and calling Character.isLetter(char). This fails to handle supplementary code points properly because each surrogate half is seen as a separate char value.
 
-Ví dụ:
+For example:
 
 ~~~java
-String text = "A𠀀B"; // U+20000 là một CJK supplementary code point
+String text = "A𠀀B"; // U+20000 is a CJK supplementary code point
 
 for (int i = 0; i < text.length(); i++) {
     char ch = text.charAt(i);
@@ -67,9 +67,9 @@ for (int i = 0; i < text.length(); i++) {
 }
 ~~~
 
-Vòng lặp trên nhìn thấy hai code unit surrogate của U+20000. Không code unit nào tự nó đại diện cho chữ cái supplementary hoàn chỉnh.
+The loop above sees the two surrogate code units of U+20000. Neither code unit by itself represents the complete supplementary letter.
 
-Hãy duyệt theo code point:
+Iterate by code point instead:
 
 ~~~java
 String text = "A𠀀B";
@@ -83,7 +83,7 @@ text.codePoints().forEach(codePoint -> {
 });
 ~~~
 
-Các overload nhận int của Character hỗ trợ supplementary code point. Với dữ liệu đa ngôn ngữ, ưu tiên:
+`Character` overloads accepting `int` support supplementary code points. For multilingual data, prefer:
 
 - Character.isLetter(int codePoint).
 - Character.isDigit(int codePoint).
@@ -92,11 +92,11 @@ Các overload nhận int của Character hỗ trợ supplementary code point. V�
 - Character.UnicodeScript.of(int codePoint).
 - Character.getName(int codePoint).
 
-String.chars() trả từng UTF-16 code unit, không ghép surrogate pair. String.codePoints() ghép các cặp surrogate hợp lệ thành code point; các surrogate đơn lẻ vẫn được đưa ra như giá trị code unit. Nếu dữ liệu phải là Unicode scalar value hợp lệ, cần kiểm tra chuỗi UTF-16 không chứa surrogate đơn lẻ.
+String.chars() returns individual UTF-16 code units without combining surrogate pairs. String.codePoints() combines valid surrogate pairs into code points; unpaired surrogates are still emitted as code unit values. If data must consist of valid Unicode scalar values, check that the UTF-16 string contains no lone surrogates.
 
-## 4. Kiểm thử độ dài bằng cả ba đơn vị
+## 4. Testing Length Across All Three Units
 
-Ví dụ sau tạo một chuỗi có tiếng Việt, emoji ZWJ, emoji modifier và cờ quốc gia:
+The following example creates a string containing Vietnamese, a ZWJ emoji, a modifier emoji, and a country flag:
 
 ~~~java
 import java.text.BreakIterator;
@@ -156,7 +156,7 @@ public class UnicodeLengthCheck {
 }
 ~~~
 
-Với các chuỗi mẫu trong ví dụ, kết quả mong đợi là:
+With the sample string in the example, the expected output is:
 
 ~~~text
 UTF-16 units: 14
@@ -165,15 +165,15 @@ Graphemes (BreakIterator): 4
 Graphemes (regex): 4
 ~~~
 
-BreakIterator.getCharacterInstance() phân đoạn ranh giới ký tự theo Extended Grapheme Cluster trong implementation mặc định của JDK 26. Regex matcher \X cũng khớp một Extended Grapheme Cluster. Cả hai dựa trên quy tắc UAX #29 được cập nhật theo Unicode 17.0 trong JDK 26.
+BreakIterator.getCharacterInstance() segments character boundaries by Extended Grapheme Cluster in JDK 26's default implementation. The regex matcher `\X` also matches one Extended Grapheme Cluster. Both follow UAX #29 rules updated to Unicode 17.0 in JDK 26.
 
-Không dùng codePointCount() thay cho grapheme count khi kiểm tra độ dài mà người dùng cảm nhận. Một emoji gia đình hoặc một chữ có nhiều dấu kết hợp có thể là một grapheme nhưng chứa nhiều code point.
+Do not use codePointCount() as a substitute for grapheme count when checking user-perceived length. A family emoji or a letter with multiple combining marks can be one grapheme while containing multiple code points.
 
-## 5. Dùng BreakIterator để cắt chuỗi an toàn
+## 5. Using BreakIterator to Slice Strings Safely
 
-Khi cắt chuỗi cho giao diện, không lấy một số char cố định rồi substring() nếu điểm cắt có thể rơi vào giữa surrogate pair hoặc giữa grapheme cluster.
+When truncating strings for the UI, do not take a fixed number of `char`s and call `substring()` if the cut point might fall inside a surrogate pair or a grapheme cluster.
 
-Ví dụ cắt tối đa ba grapheme:
+Example of taking at most three graphemes:
 
 ~~~java
 import java.text.BreakIterator;
@@ -205,20 +205,20 @@ static String firstGraphemes(String text, int maximum) {
 }
 ~~~
 
-Phương thức này trả về chuỗi không vượt quá số grapheme cluster yêu cầu. Nếu text ngắn hơn giới hạn, nó trả về toàn bộ text.
+This method returns a string not exceeding the requested number of grapheme clusters. If `text` is shorter than the limit, it returns the entire `text`.
 
-Đối với giới hạn dữ liệu lưu trữ, vẫn phải kiểm tra thêm số byte sau khi encode UTF-8 và giới hạn cột database. Một giới hạn 20 grapheme không có nghĩa dữ liệu chiếm tối đa 20 byte hoặc 20 UTF-16 code unit.
+For storage data limits, also verify the byte count after UTF-8 encoding and database column limits. A limit of 20 graphemes does not mean the data occupies at most 20 bytes or 20 UTF-16 code units.
 
-## 6. Chuẩn hóa ký tự kết hợp bằng NFC và NFD
+## 6. Normalizing Combining Characters with NFC and NFD
 
-Một chữ có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ cái cơ sở cộng với combining mark. Hai chuỗi có thể hiển thị giống nhau nhưng String.equals() trả về false vì dãy code point khác nhau.
+An accented letter can be represented by a precomposed code point or by a base letter plus combining marks. Two strings can look identical while String.equals() returns false because their code point sequences differ.
 
-Ví dụ tiếng Việt:
+Vietnamese example:
 
 ~~~java
 import java.text.Normalizer;
 
-String composed = "\u1EAF";       // ắ: một code point
+String composed = "\u1EAF";       // ắ: one code point
 String decomposed = "a\u0306\u0301"; // a + breve + acute
 
 System.out.println(composed.equals(decomposed)); // false
@@ -232,18 +232,18 @@ String decomposedNfc =
 System.out.println(composedNfc.equals(decomposedNfc)); // true
 ~~~
 
-NFC thực hiện canonical composition, ghép các chuỗi có thể kết hợp thành dạng dựng sẵn. NFD thực hiện canonical decomposition, phân rã ký tự thành các thành phần tương đương.
+NFC performs canonical composition, combining composable sequences into precomposed forms. NFD performs canonical decomposition, breaking characters into equivalent components.
 
-Bốn dạng chuẩn hóa:
+Four normalization forms:
 
-| Form | Hành vi | Trường hợp thường gặp |
+| Form | Behavior | Common use case |
 |---|---|---|
-| NFC | Canonical decomposition rồi composition | Lưu trữ và so sánh văn bản theo dạng dựng sẵn nhất quán |
-| NFD | Canonical decomposition | Xử lý hoặc phân tích dấu kết hợp |
-| NFKC | Compatibility decomposition rồi composition | Chuẩn hóa tương thích cho một số quy trình tìm kiếm/identifier |
-| NFKD | Compatibility decomposition | Phân tích dạng tương thích |
+| NFC | Canonical decomposition then composition | Storing and comparing text in a consistent precomposed form |
+| NFD | Canonical decomposition | Processing or analyzing combining marks |
+| NFKC | Compatibility decomposition then composition | Compatibility normalization for certain search/identifier flows |
+| NFKD | Compatibility decomposition | Analyzing compatibility forms |
 
-Ví dụ kiểm tra chuẩn hóa:
+Example of checking normalization:
 
 ~~~java
 String input = "a\u0306\u0301";
@@ -253,37 +253,37 @@ if (!Normalizer.isNormalized(input, Normalizer.Form.NFC)) {
 }
 ~~~
 
-NFC/NFD xử lý tương đương canonical. NFKC/NFKD còn có thể làm mất một số khác biệt tương thích như dạng ligature hoặc full-width. Không áp dụng NFKC cho toàn bộ văn bản hiển thị một cách tùy tiện vì có thể làm thay đổi phân biệt mà ứng dụng cần giữ.
+NFC/NFD handle canonical equivalence. NFKC/NFKD can also discard certain compatibility differences such as ligatures or full-width forms. Do not apply NFKC to all display text arbitrarily because it can alter distinctions the application needs to keep.
 
-Chọn một chính sách chuẩn hóa nhất quán cho dữ liệu cần so sánh, tìm kiếm hoặc làm khóa. Nếu thay đổi chính sách của dữ liệu đã lưu, phải lập kế hoạch migration và kiểm tra xung đột sau chuẩn hóa.
+Choose a consistent normalization policy for data that is compared, searched, or used as keys. If changing the policy of already stored data, plan a migration and check for post-normalization collisions.
 
-## 7. Chuẩn hóa không thay thế kiểm tra bảo mật
+## 7. Normalization Does Not Replace Security Validation
 
-Hai chuỗi nhìn gần giống nhau không nhất thiết là cùng một chuỗi Unicode. Ví dụ, chữ Latin a và chữ Cyrillic а là hai code point khác nhau; NFC không biến chúng thành một ký tự.
+Two visually similar strings are not necessarily the same Unicode string. For example, Latin `a` and Cyrillic `а` are two different code points; NFC does not turn them into the same character.
 
-Với username, domain nội bộ, tên tài khoản hoặc identifier có ý nghĩa bảo mật:
+For usernames, internal domains, account names, or security-sensitive identifiers:
 
-- Quy định rõ các script được phép.
-- Cân nhắc chính sách một script hoặc tập script được phép kết hợp.
-- Kiểm tra ký tự vô hình, ký tự điều khiển và ký tự định hướng hai chiều.
-- Dùng Unicode Security Mechanisms/UTS #39 để phát hiện confusable và rủi ro identifier.
-- Không coi Character.isUnicodeIdentifierStart() hoặc regex \p{L} là một bộ lọc bảo mật hoàn chỉnh.
-- Không dùng việc hai chuỗi có cùng NFC để kết luận chúng an toàn hoặc cùng một danh tính.
+- Explicitly specify allowed scripts.
+- Consider a single-script policy or an explicitly permitted combination of scripts.
+- Check for invisible characters, control characters, and bidirectional formatting characters.
+- Use Unicode Security Mechanisms / UTS #39 to detect confusables and identifier risks.
+- Do not treat Character.isUnicodeIdentifierStart() or regex `\p{L}` as a complete security filter.
+- Do not conclude that two strings are safe or represent the same identity simply because they share the same NFC form.
 
-Unicode 17.0 cập nhật dữ liệu Identifier_Type và khuyến nghị identifier trong UTS #39. Nếu ứng dụng cần kiểm soát tên đăng nhập đa ngôn ngữ, hãy dùng chính sách bảo mật phù hợp với sản phẩm thay vì tự xây dựng danh sách ký tự dựa trên một vài block Unicode.
+Unicode 17.0 updates Identifier_Type data and identifier recommendations in UTS #39. If an application needs to govern multilingual login names, adopt a product-appropriate security policy instead of hand-rolling an allowlist based on a few Unicode blocks.
 
-## 8. Kiểm tra ký tự mới của Unicode 17.0
+## 8. Testing New Unicode 17.0 Characters
 
-JDK 26 cập nhật Character để nhận biết các ký tự Unicode 17.0. Bốn block script mới có phạm vi code point:
+JDK 26 updates Character to recognize Unicode 17.0 characters. The four new script blocks have these code point ranges:
 
-| Script | Phạm vi block |
+| Script | Block range |
 |---|---|
 | Sidetic | U+10940–U+1095F |
 | Tolong Siki | U+11DB0–U+11DEF |
 | Beria Erfe | U+16EA0–U+16EDF |
 | Tai Yo | U+1E6C0–U+1E6FF |
 
-Không phải mọi vị trí trong một block đều đã được gán ký tự. Hãy kiểm tra Character.isDefined(codePoint), Character.getName(codePoint) và Character.UnicodeScript.of(codePoint), thay vì giả định mọi giá trị trong phạm vi đều là ký tự đã được gán.
+Not every position within a block has an assigned character. Check Character.isDefined(codePoint), Character.getName(codePoint), and Character.UnicodeScript.of(codePoint) instead of assuming every value in the range is assigned.
 
 ~~~java
 import java.util.stream.IntStream;
@@ -317,27 +317,27 @@ public class Unicode17ScriptCheck {
 }
 ~~~
 
-Bộ kiểm thử này xác nhận JDK nhận biết ít nhất một code point đã gán trong từng block và trả về tên cùng script tương ứng. Khi cần kiểm tra chính xác toàn bộ dữ liệu, đối chiếu với Unicode Character Database 17.0 thay vì chỉ kiểm tra một code point.
+This test suite confirms that the JDK recognizes at least one assigned code point in each block and returns its corresponding name and script. When you need to verify the full dataset, compare against Unicode Character Database 17.0 rather than testing a single code point.
 
-Unicode 17.0 còn bổ sung CJK Unified Ideographs Extension J. Với các ký tự CJK supplementary, tiếp tục dùng API nhận int và String.codePoints(); không quay lại cách duyệt char đơn lẻ.
+Unicode 17.0 also adds CJK Unified Ideographs Extension J. For supplementary CJK characters, continue using `int`-accepting APIs and String.codePoints(); do not fall back to iterating individual `char`s.
 
-## 9. Kiểm tra ký tự mới không đồng nghĩa kiểm tra hiển thị
+## 9. Testing New Characters Is Not the Same as Testing Rendering
 
-Một code point có thể được JDK nhận biết nhưng font trên máy người dùng chưa có glyph tương ứng. Khi đó Character.isDefined() có thể trả true nhưng giao diện vẫn hiển thị ô vuông hoặc glyph thay thế.
+A code point can be recognized by the JDK yet lack a corresponding glyph in the font on a user's machine. In that case, Character.isDefined() may return true while the UI still displays a box or replacement glyph.
 
-Tách kiểm thử thành ba lớp:
+Separate testing into three layers:
 
-1. **Dữ liệu Unicode:** Character nhận diện code point, tên, category và script.
-2. **Xử lý văn bản:** normalize, phân đoạn grapheme, regex, Bidi và encode/decode hoạt động đúng.
-3. **Hiển thị:** font có glyph, shaping đúng, thứ tự RTL đúng, dấu kết hợp đặt đúng và hệ điều hành có hỗ trợ nhập liệu.
+1. **Unicode data:** Character recognizes the code point, name, category, and script.
+2. **Text processing:** normalization, grapheme segmentation, regex, Bidi, and encoding/decoding behave correctly.
+3. **Rendering:** fonts have glyphs, shaping is correct, RTL order is right, combining marks are positioned properly, and the OS supports input.
 
-Đặc biệt với Tai Yo, Unicode xác nhận script đã được mã hóa, nhưng việc hiển thị phụ thuộc font có glyph và shaping phù hợp. Không kết luận ứng dụng hỗ trợ Tai Yo hoàn chỉnh chỉ vì Character.UnicodeScript nhận diện được code point.
+Particularly with Tai Yo, Unicode confirms the script is encoded, yet display depends on fonts having suitable glyphs and shaping. Do not conclude an application fully supports Tai Yo merely because Character.UnicodeScript recognizes the code point.
 
-## 10. Kiểm thử UTF-8 và dữ liệu byte không hợp lệ
+## 10. Testing UTF-8 and Invalid Byte Data
 
-Khi nhận dữ liệu từ HTTP, file, database hoặc message broker, cần kiểm tra cả encoding ở ranh giới byte. UTF-8 có thể biểu diễn toàn bộ Unicode scalar values, nhưng một chuỗi byte không hợp lệ không phải là văn bản UTF-8 hợp lệ.
+When receiving data from HTTP, files, databases, or message brokers, also test encoding at the byte boundary. UTF-8 can represent all Unicode scalar values, but an invalid byte sequence is not valid UTF-8 text.
 
-Khi cần từ chối dữ liệu sai định dạng, dùng CharsetDecoder với CodingErrorAction.REPORT:
+When malformed data must be rejected, use CharsetDecoder with CodingErrorAction.REPORT:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -356,9 +356,9 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ~~~
 
-Nếu ứng dụng chấp nhận thay thế byte sai bằng U+FFFD REPLACEMENT CHARACTER, đó là quyết định chính sách dữ liệu khác với từ chối. Không âm thầm bỏ byte lỗi khi dữ liệu dùng làm khóa, chữ ký, identifier hoặc dữ liệu tài chính.
+If an application accepts replacing invalid bytes with U+FFFD REPLACEMENT CHARACTER, that is a different data policy decision from rejecting them. Do not silently drop bad bytes when data is used as keys, signatures, identifiers, or financial values.
 
-Kiểm tra encode/decode round-trip:
+Test an encode/decode round-trip:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -372,22 +372,22 @@ if (!original.equals(decoded)) {
 }
 ~~~
 
-Đối với byte đầu vào từ bên ngoài, kiểm tra:
+For external byte inputs, verify:
 
-- Content-Type và charset của giao thức.
-- Charset thực tế của file hoặc stream.
-- Byte sequence UTF-8 có hợp lệ không.
-- Dữ liệu có bị cắt giữa một multi-byte sequence không.
-- Có bước chuyển mã trung gian làm mất dữ liệu hay không.
-- Database, driver và cột lưu trữ có hỗ trợ toàn bộ ký tự cần dùng không.
+- Protocol Content-Type and charset.
+- Actual charset of the file or stream.
+- Whether the UTF-8 byte sequence is valid.
+- Whether data was truncated mid-multi-byte sequence.
+- Whether any intermediate transcoding step drops data.
+- Whether the database, driver, and storage column support all required characters.
 
-Không giả định mọi nguồn byte đều là UTF-8 chỉ vì phần lớn hệ thống hiện đại sử dụng UTF-8.
+Do not assume every byte source is UTF-8 merely because most modern systems use UTF-8.
 
-## 11. Phát hiện surrogate đơn lẻ trong String
+## 11. Detecting Unpaired Surrogates in a String
 
-Java String có thể chứa một high surrogate không có low surrogate đi kèm hoặc low surrogate không có high surrogate đứng trước. Những giá trị này không tạo thành Unicode scalar value hợp lệ.
+A Java String can contain a high surrogate without a trailing low surrogate or a low surrogate without a preceding high surrogate. These values do not form valid Unicode scalar values.
 
-Có thể kiểm tra bằng CharsetEncoder cấu hình REPORT:
+You can check using a CharsetEncoder configured with REPORT:
 
 ~~~java
 import java.nio.CharBuffer;
@@ -405,25 +405,25 @@ static void validateUtf16ForUtf8(String text)
 }
 ~~~
 
-Nếu text có surrogate đơn lẻ, encoder báo lỗi malformed input. Cách này hữu ích khi dữ liệu được tạo từ API char[], ghép chuỗi, parser hoặc nguồn không đảm bảo well-formed UTF-16.
+If `text` contains an unpaired surrogate, the encoder reports a malformed input error. This is helpful when data is constructed from `char[]` APIs, string concatenation, parsers, or sources that do not guarantee well-formed UTF-16.
 
-Không coi String.codePoints() là phép xác thực scalar value. API này ghép cặp surrogate hợp lệ; surrogate đơn lẻ vẫn được đưa ra dưới dạng giá trị int tương ứng với code unit.
+Do not treat String.codePoints() as scalar value validation. That API combines valid surrogate pairs; unpaired surrogates are still emitted as `int` values corresponding to the code unit.
 
-## 12. Kiểm thử văn bản RTL và thuật toán Bidi
+## 12. Testing RTL Text and the Bidi Algorithm
 
-Tiếng Ả Rập và tiếng Hebrew có hướng hiển thị từ phải sang trái. Một đoạn văn có thể trộn ký tự RTL, chữ Latin, số và dấu câu. Thứ tự lưu trữ trong String là logical order; thứ tự hiển thị do thuật toán Bidirectional xác định.
+Arabic and Hebrew have right-to-left display direction. A paragraph can mix RTL characters, Latin letters, digits, and punctuation. Storage order in a String is logical order; display order is determined by the Bidirectional algorithm.
 
-Không tự đảo ngược String để hiển thị RTL. Việc đảo chuỗi có thể phá surrogate pair, combining mark, emoji ZWJ và logic của thuật toán Bidi.
+Do not manually reverse a String to display RTL text. Reversing strings can break surrogate pairs, combining marks, ZWJ emoji, and Bidi algorithm logic.
 
-JDK 26 cập nhật java.text.Bidi theo Unicode 17.0/UAX #9. Khi kiểm thử:
+JDK 26 updates java.text.Bidi to Unicode 17.0/UAX #9. When testing:
 
-- Dùng chuỗi có cả Arabic/Hebrew, Latin và chữ số.
-- Kiểm tra layout trong thành phần UI thực tế.
-- Kiểm tra dấu ngoặc, dấu câu và số trong đoạn RTL.
-- Kiểm tra nội dung copy/paste và thứ tự logical khi lưu.
-- Kiểm tra ký tự điều khiển hướng văn bản và chính sách bảo vệ dữ liệu.
+- Use strings containing Arabic/Hebrew together with Latin and digits.
+- Check layout in actual UI components.
+- Check parentheses, punctuation, and digits inside RTL passages.
+- Check copy/paste behavior and logical order when storing.
+- Check bidirectional control characters and data protection policies.
 
-Có thể dùng Bidi để kiểm tra các run hướng văn bản:
+You can use Bidi to inspect directional runs:
 
 ~~~java
 import java.text.Bidi;
@@ -438,21 +438,21 @@ System.out.println("Mixed: " + bidi.isMixed());
 System.out.println("Runs: " + bidi.getRunCount());
 ~~~
 
-Đây là kiểm tra cấu trúc hướng văn bản. Nó không thay thế kiểm thử render bằng font và component UI mà ứng dụng thực sự sử dụng.
+This checks directional structure. It does not replace rendering tests with the fonts and UI components the application actually uses.
 
-## 13. Regex Unicode: property, grapheme và word class
+## 13. Unicode Regex: Properties, Graphemes, and Word Classes
 
-Java regex hỗ trợ Unicode property như:
+Java regex supports Unicode properties such as:
 
-- \p{L}: nhóm chữ cái.
-- \p{M}: nhóm combining mark.
-- \p{N}: nhóm số.
-- \p{IsLatin}: ký tự thuộc script Latin.
-- \p{IsArabic}: ký tự thuộc script Arabic.
-- \X: một Extended Grapheme Cluster.
-- \b{g}: ranh giới Extended Grapheme Cluster.
+- `\p{L}`: letter group.
+- `\p{M}`: combining mark group.
+- `\p{N}`: number group.
+- `\p{IsLatin}`: characters in the Latin script.
+- `\p{IsArabic}`: characters in the Arabic script.
+- `\X`: an Extended Grapheme Cluster.
+- `\b{g}`: an Extended Grapheme Cluster boundary.
 
-Ví dụ đếm chữ cái Unicode và combining mark:
+Example of matching Unicode letters and combining marks:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -468,9 +468,9 @@ while (matcher.find()) {
 }
 ~~~
 
-Lưu ý: lớp ký tự viết tắt như \w mặc định có phạm vi ASCII nếu không bật Pattern.UNICODE_CHARACTER_CLASS. Nếu muốn hành vi Unicode cho \w, \d, \s và các POSIX class tương ứng, bật flag đó hoặc dùng Unicode property tường minh như \p{L}, \p{N}.
+Note: shorthand character classes such as `\w` default to ASCII scope unless `Pattern.UNICODE_CHARACTER_CLASS` is enabled. If you want Unicode behavior for `\w`, `\d`, `\s`, and corresponding POSIX classes, enable that flag or use explicit Unicode properties such as `\p{L}` and `\p{N}`.
 
-Ví dụ:
+For example:
 
 ~~~java
 Pattern unicodeWord = Pattern.compile(
@@ -481,13 +481,13 @@ Pattern explicitLettersAndMarks =
         Pattern.compile("[\\p{L}\\p{M}\\p{N}_]+");
 ~~~
 
-Không dùng regex \w đơn giản làm bộ kiểm tra tên người đa ngôn ngữ. Tên có dấu kết hợp, dấu nối, apostrophe, khoảng trắng và nhiều script cần một chính sách sản phẩm rõ ràng.
+Do not use a simple `\w` regex as a validator for multilingual personal names. Names with combining marks, hyphens, apostrophes, spaces, and multiple scripts require an explicit product policy.
 
-## 14. So sánh, tìm kiếm và sắp xếp văn bản theo locale
+## 14. Locale-Aware Text Comparison, Searching, and Sorting
 
-String.equals() so sánh chuỗi code unit chính xác. String.compareTo() so sánh theo thứ tự từ điển của UTF-16 code unit; hai API này không thực hiện chuẩn hóa hoặc sắp xếp theo ngôn ngữ.
+String.equals() compares exact code unit sequences. String.compareTo() compares lexicographically by UTF-16 code units; neither API performs normalization or linguistic sorting.
 
-Nếu cần so sánh văn bản theo quy tắc ngôn ngữ, dùng Collator với locale phù hợp:
+When you need to compare text according to linguistic rules, use Collator with an appropriate locale:
 
 ~~~java
 import java.text.Collator;
@@ -499,44 +499,44 @@ Collator vietnamese = Collator.getInstance(
 int result = vietnamese.compare("a", "á");
 ~~~
 
-Quy tắc so sánh phụ thuộc locale và strength của Collator. Với danh sách lớn được sắp xếp nhiều lần, có thể tạo CollationKey theo cùng một Collator để tối ưu so sánh, nhưng key phải được tạo lại khi thay đổi locale hoặc cấu hình collation.
+Comparison rules depend on the Collator's locale and strength. For large lists sorted repeatedly, you can create CollationKeys from the same Collator to optimize comparisons, though keys must be regenerated if the locale or collation configuration changes.
 
-Tách rõ các phép toán:
+Keep these operations distinct:
 
-| Nhu cầu | Cách xử lý |
+| Requirement | Approach |
 |---|---|
-| So sánh chính xác chuỗi | String.equals() |
-| So sánh văn bản theo canonical equivalence | Chuẩn hóa cùng form, thường là NFC, rồi so sánh |
-| Sắp xếp theo quy tắc ngôn ngữ | Collator với Locale phù hợp |
-| Tìm kiếm không phân biệt hoa/thường | Quy định locale và chính sách case mapping rõ ràng |
-| Phát hiện ký tự giả mạo/confusable | Chính sách Unicode Security Mechanisms/UTS #39 |
+| Exact string equality | String.equals() |
+| Text comparison by canonical equivalence | Normalize to the same form, typically NFC, then compare |
+| Sorting by linguistic rules | Collator with the appropriate Locale |
+| Case-insensitive search | Specify locale and clear case-mapping policy |
+| Detecting spoofed/confusable characters | Unicode Security Mechanisms / UTS #39 policy |
 
-Không dùng một phép lower-case chung cho mọi ngôn ngữ để thay thế Unicode case folding hoặc collation. Locale có thể ảnh hưởng đến chuyển đổi chữ hoa/thường; ví dụ một số chữ cái có quy tắc đặc biệt theo ngôn ngữ.
+Do not use a generic lowercasing step across all languages as a substitute for Unicode case folding or collation. Locale can affect case conversion; for example, certain letters have language-specific rules.
 
-## 15. Bộ dữ liệu kiểm thử đa ngôn ngữ nên có gì?
+## 15. What Should a Multilingual Test Dataset Include?
 
-Một bộ kiểm thử Unicode không nên chỉ có ASCII và vài chữ có dấu. Hãy lưu fixture có chủ đích để bao phủ các loại dữ liệu sau:
+A Unicode test suite should not consist only of ASCII and a few accented letters. Maintain intentional fixtures covering the following data categories:
 
-| Nhóm dữ liệu | Ví dụ kiểm thử | Điều cần xác nhận |
+| Data group | Test examples | What to verify |
 |---|---|---|
-| Tiếng Việt dựng sẵn | ắ, ộ, ữ, ấ | Đọc, ghi, normalize và hiển thị đúng |
-| Tiếng Việt dấu kết hợp | a + U+0306 + U+0301 | NFC/NFD, grapheme count và cursor boundary |
-| Chữ supplementary | CJK U+20000 hoặc code point ngoài BMP khác | Duyệt code point, không tách surrogate |
-| Emoji modifier | 👍🏽 | Một grapheme cluster |
-| Emoji ZWJ | 👩‍💻 | Không cắt giữa các code point trong sequence |
-| Cờ quốc gia | 🇻🇳 | Hai Regional Indicator được phân đoạn đúng |
-| Script RTL | Arabic và Hebrew | Bidi, dấu câu, số và thứ tự logical |
-| Script kết hợp | Devanagari hoặc Thai | Combining mark và shaping |
-| Unicode 17 mới | Sidetic, Tolong Siki, Beria Erfe, Tai Yo | Character data, regex property và font |
-| CJK mới | Extension J | Code point supplementary và font fallback |
-| Chuỗi lỗi | UTF-8 malformed hoặc surrogate đơn lẻ | Decoder/encoder từ chối theo chính sách |
-| Chuỗi giả mạo | Latin/Cyrillic look-alike, dấu định hướng | Chính sách identifier và security |
+| Precomposed Vietnamese | ắ, ộ, ữ, ấ | Reading, writing, normalizing, and displaying correctly |
+| Vietnamese with combining marks | a + U+0306 + U+0301 | NFC/NFD, grapheme count, and cursor boundaries |
+| Supplementary characters | CJK U+20000 or other non-BMP code points | Code point iteration without splitting surrogates |
+| Emoji modifier | 👍🏽 | Single grapheme cluster |
+| ZWJ emoji | 👩‍💻 | Not slicing between code points in the sequence |
+| Country flag | 🇻🇳 | Two Regional Indicators segmented together |
+| RTL scripts | Arabic and Hebrew | Bidi, punctuation, digits, and logical order |
+| Complex combining scripts | Devanagari or Thai | Combining marks and shaping |
+| New Unicode 17 | Sidetic, Tolong Siki, Beria Erfe, Tai Yo | Character data, regex properties, and fonts |
+| New CJK | Extension J | Supplementary code points and font fallback |
+| Malformed strings | Malformed UTF-8 or lone surrogates | Decoder/encoder rejects per policy |
+| Spoofed strings | Latin/Cyrillic look-alikes, directional controls | Identifier and security policies |
 
-Với mỗi fixture, lưu kỳ vọng rõ ràng: số code unit, số code point, số grapheme cluster, kết quả normalization, script, category, byte length UTF-8 và khả năng render. Không chỉ lưu ảnh chụp màn hình vì ảnh không cho biết chuỗi có cùng code point hay không.
+For each fixture, record explicit expectations: code unit count, code point count, grapheme cluster count, normalization output, script, category, UTF-8 byte length, and rendering capability. Do not keep screenshots alone, because images do not show whether strings share the same code points.
 
-## 16. Kiểm thử end-to-end qua toàn bộ hệ thống
+## 16. End-to-End Testing Across the Entire System
 
-Unicode lỗi thường xuất hiện ở ranh giới giữa các thành phần, không chỉ trong Java String. Hãy kiểm tra theo đường đi thực tế:
+Unicode bugs frequently appear at component boundaries, not just inside Java Strings. Test along the actual data path:
 
 ~~~text
 Input method / Browser / File
@@ -571,22 +571,22 @@ Input method / Browser / File
    Decode + render + compare
 ~~~
 
-Các điểm kiểm thử:
+Test checkpoints:
 
-1. Nhập văn bản bằng bàn phím hoặc paste từ trình duyệt.
-2. Gửi qua HTTP với charset xác định.
-3. Parse JSON/form body và xác nhận không mất dấu.
-4. Validate theo code point/grapheme đúng yêu cầu.
-5. Normalize ở đúng tầng và nhất quán.
-6. Ghi qua JDBC driver vào cột hỗ trợ Unicode.
-7. Đọc lại và so sánh byte/code point sau decode.
-8. Hiển thị bằng font thực tế trên Windows, macOS, Linux và mobile nếu sản phẩm hỗ trợ.
-9. Kiểm tra copy/paste, tìm kiếm, sắp xếp và phân trang.
-10. Kiểm tra log, tracing và export để không làm mất hoặc biến đổi ký tự.
+1. Enter text via keyboard or paste from a browser.
+2. Send over HTTP with an explicit charset.
+3. Parse JSON/form body and verify no accents are lost.
+4. Validate by code point/grapheme as required.
+5. Normalize at the proper layer and consistently.
+6. Write via JDBC driver into a Unicode-capable column.
+7. Read back and compare bytes/code points after decoding.
+8. Render with actual fonts on Windows, macOS, Linux, and mobile if supported by the product.
+9. Test copy/paste, searching, sorting, and pagination.
+10. Check logs, tracing, and exports to ensure characters are neither lost nor altered.
 
-Không dựa vào một unit test Character để kết luận database hoặc frontend hỗ trợ Unicode 17. Hãy kiểm tra mọi ranh giới trong kiến trúc.
+Do not rely on a single Character unit test to conclude that the database or frontend supports Unicode 17. Test every boundary in the architecture.
 
-## 17. Khác biệt Unicode giữa các JDK
+## 17. Unicode Differences Across JDKs
 
 | JDK | Unicode Character Database |
 |---|---|
@@ -594,64 +594,64 @@ Không dựa vào một unit test Character để kết luận database hoặc f
 | JDK 26 | Unicode 17.0 |
 | JDK 27 | Unicode 17.0 |
 
-Khi nâng từ JDK 25 lên JDK 26, những code point mới được gán trong Unicode 17 có thể thay đổi kết quả của Character.isDefined(), Character.getType(), Character.isLetter(), regex property và các phép xử lý Unicode liên quan.
+When upgrading from JDK 25 to JDK 26, newly assigned code points in Unicode 17 can change the results of Character.isDefined(), Character.getType(), Character.isLetter(), regex properties, and related Unicode operations.
 
-JDK 27 tiếp tục sử dụng Unicode 17.0 theo tài liệu API hiện hành. Không giả định mỗi bản JDK mới đều thay đổi phiên bản Unicode.
+JDK 27 continues using Unicode 17.0 according to current API documentation. Do not assume every new JDK release changes the Unicode version.
 
-Nếu kết quả validation, phân loại hoặc index phụ thuộc vào Unicode property, hãy đưa JDK version vào ma trận tương thích và chạy lại bộ test khi nâng cấp. Với hệ thống phân tán chạy nhiều phiên bản JDK, các node có thể phân loại code point mới khác nhau nếu chúng dùng dữ liệu Unicode khác phiên bản.
+If validation, classification, or indexing results depend on Unicode properties, include the JDK version in the compatibility matrix and rerun the test suite when upgrading. In distributed systems running multiple JDK versions, nodes may classify new code points differently if they use different Unicode data versions.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Issues and How to Handle Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| String.length() lớn hơn số ký tự nhìn thấy | Đang đếm UTF-16 code unit | Dùng codePointCount hoặc grapheme segmentation tùy yêu cầu |
-| Ký tự ngoài BMP bị tách đôi | Duyệt từng char | Dùng codePoints() và Character API nhận int |
-| Tên hiển thị giống nhau nhưng equals() là false | Hai chuỗi có dạng composed/decomposed khác nhau | Chuẩn hóa cùng form nếu nghiệp vụ yêu cầu canonical equality |
-| Cắt mất dấu hoặc emoji | Cắt theo char index giữa grapheme cluster | Dùng BreakIterator hoặc regex \X |
-| Ký tự mới hiện thành ô vuông | Font hoặc shaping engine chưa có glyph | Kiểm tra font fallback và môi trường render |
-| Một số code point bị coi là UNASSIGNED | Runtime dùng dữ liệu Unicode cũ hoặc code point chưa được gán | Xác định JDK và Unicode version; kiểm tra Character.getName() |
-| Regex không nhận chữ Unicode | Dùng \w mặc định ASCII | Dùng Pattern.UNICODE_CHARACTER_CLASS hoặc property như \p{L} |
-| Văn bản RTL bị đảo hoặc dấu câu sai | Tự reverse String hoặc không chạy Bidi/layout đúng | Giữ logical order và dùng thành phần hỗ trợ Bidi |
-| UTF-8 round-trip mất dữ liệu | Charset sai hoặc byte sequence không hợp lệ | Dùng UTF-8 rõ ràng và decoder REPORT khi cần từ chối dữ liệu lỗi |
-| Identifier trông giống nhau nhưng khác code point | Confusable giữa script hoặc ký tự vô hình | Áp dụng chính sách UTS #39 và script restriction |
-| Dữ liệu lớn bị cắt khi lưu DB | Giới hạn cột tính theo byte/code unit khác grapheme | Kiểm tra byte length, cột và charset thực tế |
+| String.length() exceeds visible character count | Counting UTF-16 code units | Use codePointCount or grapheme segmentation as required |
+| Characters outside BMP get split in half | Iterating per char | Use codePoints() and `int`-accepting Character APIs |
+| Display names look identical yet equals() is false | Strings differ in composed/decomposed form | Normalize to the same form if canonical equality is required |
+| Truncation drops accents or emoji | Slicing by char index inside a grapheme cluster | Use BreakIterator or regex \X |
+| New characters render as boxes | Font or shaping engine lacks glyphs | Check font fallback and rendering environment |
+| Some code points treated as UNASSIGNED | Runtime uses older Unicode data or code point is unassigned | Check JDK and Unicode version; inspect Character.getName() |
+| Regex fails to match Unicode letters | Using ASCII-default \w | Use Pattern.UNICODE_CHARACTER_CLASS or properties like \p{L} |
+| RTL text appears reversed or punctuation is misplaced | Manually reversing String or not running Bidi/layout properly | Keep logical order and use Bidi-capable components |
+| UTF-8 round-trip loses data | Wrong charset or invalid byte sequence | Use explicit UTF-8 and REPORT decoder when invalid input must be rejected |
+| Identifiers look alike yet have different code points | Cross-script confusables or invisible characters | Apply UTS #39 policy and script restrictions |
+| Large data truncated when saving to DB | Column limit measured in bytes/code units differs from graphemes | Check actual byte length, column type, and charset |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Hands-On Exercise
 
-Thực hiện bằng JDK 26 hoặc JDK 27:
+Perform using JDK 26 or JDK 27:
 
-1. Tạo fixture tiếng Việt gồm dạng NFC và NFD của ắ, ộ, ữ; kiểm tra equals trước và sau normalize.
-2. Tạo chuỗi có CJK supplementary code point; so sánh String.length(), codePointCount() và kết quả codePoints().
-3. Dùng Character.isLetter(int), getType(int), getName(int) và UnicodeScript.of(int) để kiểm tra ký tự ngoài BMP.
-4. Đếm grapheme cluster của chuỗi chứa combining marks, emoji ZWJ, skin tone modifier và cờ Việt Nam bằng BreakIterator.
-5. Lặp lại phép đếm bằng regex \X và so sánh kết quả.
-6. Cắt chuỗi theo grapheme cluster; xác nhận không cắt giữa dấu kết hợp hoặc emoji sequence.
-7. Dùng Normalizer NFC/NFD/NFKC/NFKD trên các fixture phù hợp; ghi rõ khác biệt kết quả.
-8. Kiểm tra code point trong bốn block script mới của Unicode 17 bằng Character.isDefined(), getName() và UnicodeScript.of().
-9. Decode một UTF-8 byte sequence hợp lệ và một byte sequence malformed với CodingErrorAction.REPORT.
-10. Kiểm tra String có surrogate đơn lẻ bằng CharsetEncoder REPORT.
-11. Kiểm tra Arabic/Hebrew trộn với Latin và số bằng Bidi và UI thực tế.
-12. Kiểm tra font có glyph cho Tai Yo, Sidetic, Tolong Siki, Beria Erfe và CJK Extension J.
-13. Chạy end-to-end từ HTTP input qua Java, JDBC, database và đọc lại.
-14. Chạy cùng bộ test trên JDK 25 và JDK 26 để xác nhận thay đổi Unicode 16.0 lên 17.0; sau đó kiểm tra JDK 27.
+1. Create Vietnamese fixtures containing NFC and NFD forms of ắ, ộ, and ữ; verify equals before and after normalization.
+2. Create a string with a CJK supplementary code point; compare String.length(), codePointCount(), and codePoints() output.
+3. Use Character.isLetter(int), getType(int), getName(int), and UnicodeScript.of(int) to inspect characters outside the BMP.
+4. Count grapheme clusters in a string containing combining marks, ZWJ emoji, skin-tone modifiers, and the Vietnam flag using BreakIterator.
+5. Repeat the count using regex `\X` and compare results.
+6. Slice strings by grapheme cluster; verify no cuts occur inside combining sequences or emoji sequences.
+7. Apply Normalizer NFC/NFD/NFKC/NFKD on appropriate fixtures; document result differences.
+8. Inspect code points in the four new Unicode 17 script blocks using Character.isDefined(), getName(), and UnicodeScript.of().
+9. Decode a valid UTF-8 byte sequence and a malformed byte sequence with CodingErrorAction.REPORT.
+10. Test a String containing an unpaired surrogate using a REPORT CharsetEncoder.
+11. Test Arabic/Hebrew mixed with Latin and digits using Bidi and an actual UI.
+12. Check fonts for glyphs supporting Tai Yo, Sidetic, Tolong Siki, Beria Erfe, and CJK Extension J.
+13. Run an end-to-end flow from HTTP input through Java, JDBC, database, and read-back.
+14. Run the same test suite on JDK 25 and JDK 26 to verify the Unicode 16.0 to 17.0 change; then verify on JDK 27.
 
-**Tiêu chí hoàn thành:** phân biệt code unit, code point và grapheme cluster; duyệt supplementary characters đúng cách; chuẩn hóa tiếng Việt composed/decomposed; phân đoạn combining sequence và emoji; nhận diện ký tự Unicode 17; phát hiện malformed UTF-8 và surrogate đơn lẻ; hiểu Bidi, regex Unicode và locale collation; phân biệt dữ liệu Unicode với khả năng render của font; kiểm thử end-to-end qua database và HTTP; xác định tác động khi nâng từ JDK 25 lên JDK 26/27.
+**Completion criteria:** distinguish code units, code points, and grapheme clusters; iterate supplementary characters properly; normalize composed/decomposed Vietnamese; segment combining sequences and emoji; recognize Unicode 17 characters; detect malformed UTF-8 and unpaired surrogates; understand Bidi, Unicode regex, and locale collation; distinguish Unicode data support from font rendering capability; test end-to-end across database and HTTP; identify the impact of upgrading from JDK 25 to JDK 26/27.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [JDK 26 Release Notes – Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — cập nhật Character, Bidi, Normalizer và regex theo Unicode 17.0.
-- [Java 26 Character API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.html) — Unicode version, UTF-16 representation, code point và các thuộc tính ký tự.
-- [Java 26 String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html) — length, codePointCount, chars và codePoints.
-- [Java 26 BreakIterator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html) — phân đoạn character boundary theo Extended Grapheme Cluster.
-- [Java 26 Pattern API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html) — Unicode property, \X, \b{g} và UNICODE_CHARACTER_CLASS.
-- [Java 26 Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html) — các dạng NFC, NFD, NFKC và NFKD.
-- [Java 26 Bidi API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Bidi.html) — xử lý hướng văn bản hai chiều.
-- [Java 26 CharsetDecoder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html) — decode byte sequence và xử lý malformed/unmappable input.
-- [Unicode 17.0.0](https://www.unicode.org/versions/Unicode17.0.0/) — ký tự mới, block mới, script mới và thay đổi Unicode Standard Annex.
-- [Unicode Standard Annex #15: Unicode Normalization Forms](https://www.unicode.org/reports/tr15/) — định nghĩa các dạng chuẩn hóa Unicode.
-- [Unicode Standard Annex #29: Unicode Text Segmentation](https://www.unicode.org/reports/tr29/) — quy tắc grapheme, word và sentence boundary.
-- [Unicode Standard Annex #9: Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/) — thuật toán hiển thị văn bản hỗn hợp RTL/LTR.
-- [Unicode Technical Standard #39: Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/) — identifier profile, mixed-script và confusable detection.
-- [Java 27 Character API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html) — xác nhận JDK 27 tiếp tục dùng Unicode 17.0.
+- [JDK 26 Release Notes – Support for Unicode 17.0](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — updates to Character, Bidi, Normalizer, and regex per Unicode 17.0.
+- [Java 26 Character API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.html) — Unicode version, UTF-16 representation, code points, and character properties.
+- [Java 26 String API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html) — length, codePointCount, chars, and codePoints.
+- [Java 26 BreakIterator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html) — character boundary segmentation by Extended Grapheme Cluster.
+- [Java 26 Pattern API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html) — Unicode properties, \X, \b{g}, and UNICODE_CHARACTER_CLASS.
+- [Java 26 Normalizer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html) — NFC, NFD, NFKC, and NFKD forms.
+- [Java 26 Bidi API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Bidi.html) — bidirectional text direction handling.
+- [Java 26 CharsetDecoder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html) — decoding byte sequences and handling malformed/unmappable input.
+- [Unicode 17.0.0](https://www.unicode.org/versions/Unicode17.0.0/) — new characters, new blocks, new scripts, and Unicode Standard Annex updates.
+- [Unicode Standard Annex #15: Unicode Normalization Forms](https://www.unicode.org/reports/tr15/) — definitions of Unicode normalization forms.
+- [Unicode Standard Annex #29: Unicode Text Segmentation](https://www.unicode.org/reports/tr29/) — grapheme, word, and sentence boundary rules.
+- [Unicode Standard Annex #9: Unicode Bidirectional Algorithm](https://www.unicode.org/reports/tr9/) — algorithm for displaying mixed RTL/LTR text.
+- [Unicode Technical Standard #39: Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/) — identifier profiles, mixed-script handling, and confusable detection.
+- [Java 27 Character API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html) — confirms JDK 27 continues using Unicode 17.0.
 
-Unicode 17.0 mở rộng khả năng nhận biết ký tự và cập nhật phân đoạn văn bản trong JDK 26. Để xử lý dữ liệu đa ngôn ngữ chính xác, hãy kiểm tra đúng đơn vị dữ liệu ở từng bước: byte, UTF-16 code unit, code point, grapheme cluster và glyph hiển thị.
+Unicode 17.0 expands character recognition and updates text segmentation in JDK 26. To process multilingual data accurately, verify the right data unit at each step: bytes, UTF-16 code units, code points, grapheme clusters, and rendered glyphs.

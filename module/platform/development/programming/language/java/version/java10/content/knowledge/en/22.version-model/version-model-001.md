@@ -1,90 +1,90 @@
-# Phiên bản theo lịch phát hành của Java — mô hình time-based release (Java 10+)
+# Java Release-Calendar Versioning — The Time-Based Release Model (Java 10+)
 
-## 1. Tại sao phải hiểu mô hình phiên bản?
+## 1. Why understand the version model?
 
-Java không chỉ có “một bản mới mỗi khi tính năng lớn hoàn tất”. Từ giai đoạn Java 9–10, hệ sinh thái JDK chuyển sang **nhịp phát hành có lịch dự kiến** (*time-based release model*), trong đó bản **feature release** được lên lịch khoảng **sáu tháng một lần**, thường vào tháng 3 và tháng 9.
+Java no longer has just "a new release whenever a major feature is finished." Starting from Java 9–10, the JDK ecosystem moved to a **predictable release cadence** (*time-based release model*), in which a **feature release** is scheduled roughly **every six months**, typically in March and September.
 
-Đối với lập trình viên, DBA, DevOps và nhóm phụ trách sản phẩm, thay đổi này ảnh hưởng trực tiếp đến:
+For developers, DBAs, DevOps engineers, and product teams, this change directly affects:
 
-- **Khi nào** một bản JDK mới được phát hành chính thức (*General Availability — GA*).
-- **Cách đọc số phiên bản**: ví dụ `10`, `10.0.2`, `25.0.1+8-LTS` và `27.0.1` mang các ý nghĩa khác nhau.
-- **Phân biệt cập nhật tính năng và cập nhật bảo mật/sửa lỗi**.
-- **Lựa chọn LTS và non-LTS** theo chính sách hỗ trợ của nhà cung cấp thay vì chỉ theo “số mới nhất”.
-- **Đặt mục tiêu biên dịch và chạy** cho ứng dụng, container, pipeline CI/CD.
-- **Xác minh Java thực tế** đang chạy trong production bằng `java --version`, `javac --version` và API `Runtime.version()`.
-- **Theo dõi vòng đời hỗ trợ**, cập nhật bản vá và đánh giá mức tương thích khi nâng cấp.
+- **When** a new JDK release reaches General Availability (*GA*).
+- **How to read version numbers**: for example, `10`, `10.0.2`, `25.0.1+8-LTS`, and `27.0.1` carry different meanings.
+- **Distinguishing feature updates from security/bug-fix updates**.
+- **Choosing between LTS and non-LTS** based on the vendor's support policy rather than merely chasing the "latest number."
+- **Setting compilation and runtime targets** for applications, containers, and CI/CD pipelines.
+- **Verifying the actual Java** running in production using `java --version`, `javac --version`, and the `Runtime.version()` API.
+- **Tracking support lifecycles**, applying patches, and evaluating compatibility when upgrading.
 
-Bài này thuộc chủ đề cha **Mô hình phiên bản**, gắn với **Java 10**: JEP 322 (*Time-Based Release Versioning*) được triển khai ở Java 10 và định nghĩa cấu trúc số phiên bản hiện đại. Các nguyên tắc mô hình, API và quy trình lựa chọn JDK nêu trong bài **vẫn được sử dụng trong Java hiện nay**, không khuyến nghị triển khai một bản JDK cũ đã hết hỗ trợ cộng đồng chỉ để làm theo bài học.
+This lesson belongs to the parent topic **Version Model**, associated with **Java 10**: JEP 322 (*Time-Based Release Versioning*) was implemented in Java 10 and defines the modern version-number structure. The model principles, APIs, and JDK selection workflow presented here **are still used in Java today**; deploying an old JDK whose community support has ended merely to follow the lesson is not recommended.
 
-### Một câu ghi nhớ
+### One sentence to remember
 
-**Feature release đến theo nhịp khoảng sáu tháng; update release vá lỗi trên một nhánh; LTS là chính sách hỗ trợ dài hạn của nhà cung cấp; version number cho biết nhánh và mức cập nhật, chứ không tự cam kết một thời gian hỗ trợ hoặc khả năng tương thích.**
+**Feature releases arrive on an approximately six-month cadence; update releases patch a branch; LTS is a vendor's long-term support policy; a version number indicates the branch and update level, without by itself guaranteeing a support duration or compatibility.**
 
-## 2. Lịch phát hành feature: tháng 3 và tháng 9
+## 2. Feature release schedule: March and September
 
-Theo mô hình hiện hành, các **feature release** của JDK thường được công bố GA vào khoảng **giữa tháng 3 và giữa tháng 9**. Mỗi kỳ feature làm tăng bộ đếm **FEATURE** một đơn vị, bất kể release đó có bao nhiêu tính năng lớn.
+Under the current model, JDK **feature releases** typically reach GA around **mid-March and mid-September**. Each feature cycle increments the **FEATURE** counter by one, regardless of how many major features that release contains.
 
-Một số mốc lịch sử và hiện hành dùng để định vị chu kỳ:
+A few historical and current milestones to anchor the cycle:
 
-| JDK feature release | Mốc GA | Ý nghĩa trong mô hình |
+| JDK feature release | GA milestone | Significance in the model |
 | --- | --- | --- |
-| **Java 10** | 20/03/2018 | Feature release tháng 3; JEP 322 mô tả cấu trúc version theo lịch |
-| **Java 11** | 25/09/2018 | Feature tiếp theo khoảng sáu tháng sau; bản LTS theo roadmap Oracle |
-| **Java 17** | 14/09/2021 | Một mốc LTS khác theo lịch tháng 9 |
-| **Java 21** | 19/09/2023 | Mốc LTS tháng 9 |
-| **Java 25** | 16/09/2025 | Mốc LTS tháng 9; đến 07/11/2026 vẫn là bản LTS mới nhất theo Oracle |
-| **Java 26** | 17/03/2026 | Feature release tháng 3, non-LTS |
-| **Java 27** | 15/09/2026 | Feature release tháng 9, non-LTS; **bản feature GA mới nhất vào 07/11/2026** |
-| **Java 28** | Dự kiến 03/2027 | Lịch tương lai, **chưa được phát hành** tính đến ngày nói trên |
-| **Java 29** | Dự kiến 09/2027 | Oracle dự kiến một mốc LTS tiếp theo; kế hoạch có thể điều chỉnh |
+| **Java 10** | 2018-03-20 | March feature release; JEP 322 describes the time-based version structure |
+| **Java 11** | 2018-09-25 | Next feature release roughly six months later; LTS release on Oracle's roadmap |
+| **Java 17** | 2021-09-14 | Another LTS milestone on the September schedule |
+| **Java 21** | 2023-09-19 | September LTS milestone |
+| **Java 25** | 2025-09-16 | September LTS milestone; as of 2026-11-07 still the latest LTS release according to Oracle |
+| **Java 26** | 2026-03-17 | March feature release, non-LTS |
+| **Java 27** | 2026-09-15 | September feature release, non-LTS; **the latest GA feature release as of 2026-11-07** |
+| **Java 28** | Planned 03/2027 | Future schedule, **not yet released** as of the date above |
+| **Java 29** | Planned 09/2027 | Oracle plans this as the next LTS milestone; schedules are subject to adjustment |
 
-Các ngày lịch sử và trạng thái 2026 được đối chiếu với [Oracle JDK 27 release announcement](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/), [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) và [JDK release timeline](https://ops.java/releases/). **Lịch dự kiến không phải bản phát hành đã có**; hãy kiểm tra trang release chính thức khi cập nhật bài hoặc lập kế hoạch triển khai trong tương lai.
+Historical dates and 2026 status are cross-checked against [Oracle JDK 27 release announcement](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/), [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), and [JDK release timeline](https://ops.java/releases/). **A planned schedule is not an available release**; check the official release page when updating documentation or planning future deployments.
 
-### “Theo lịch” không có nghĩa “mọi feature đều hoàn tất đúng hạn”
+### "Time-based" does not mean "every feature finishes on time"
 
-Khi tới kỳ phát hành, một tính năng chưa đáp ứng tiêu chí chất lượng/cấu hình thích hợp có thể bị chuyển sang kỳ sau. Nhờ vậy kế hoạch phát hành **không phải chờ tất cả tính năng trong một nhóm lớn hoàn tất**.
+When a release cycle arrives, a feature that has not yet met the appropriate quality/configuration criteria can be deferred to a later cycle. As a result, the release schedule **does not have to wait for every feature in a large group to be completed**.
 
-Điểm quan trọng là **số FEATURE tăng theo release**, chứ không phải có số “major” mới chỉ khi một tính năng đặc biệt xuất hiện. Một feature release có thể đem tới thay đổi thư viện, runtime, hiệu năng, hành vi bảo mật, preview/incubator hoặc công cụ. Không thể suy ra “JDK 27 chắc chắn chứa tính năng X” chỉ từ con số 27; phải đọc release notes/JEP của bản đó.
+The key point is that **the FEATURE number increments per release**, rather than getting a new "major" number only when a special feature appears. A feature release may bring changes to libraries, the runtime, performance, security behavior, preview/incubator features, or tooling. You cannot deduce "JDK 27 definitely contains feature X" solely from the number 27; you must read the release notes/JEPs for that release.
 
-### GA, EA và update là ba trạng thái khác nhau
+### GA, EA, and update are three different states
 
-- **EA (*Early Access*)**: bản dùng để thử và phản hồi trước GA; không coi là bản sản xuất ổn định nếu chưa có chính sách chấp nhận rõ.
-- **GA (*General Availability*)**: bản phát hành chính thức của feature release.
-- **Update**: phiên bản cập nhật cho một nhánh đã phát hành nhằm sửa lỗi/bảo mật và vấn đề phù hợp với chính sách nhánh.
+- **EA (*Early Access*)**: a build for testing and feedback prior to GA; do not treat it as a stable production release without an explicit acceptance policy.
+- **GA (*General Availability*)**: the official general release of a feature release.
+- **Update**: an update version for an already released branch intended to fix bugs/security issues and issues within the branch's policy.
 
-Một build có `-ea` trong version string cần được phân biệt với bản GA; chỉ so sánh số FEATURE sẽ che giấu sự khác biệt này.
+A build with `-ea` in its version string must be distinguished from a GA release; comparing only the FEATURE number hides this difference.
 
-## 3. “Sáu tháng” không đồng nghĩa thời gian hỗ trợ chỉ sáu tháng cho mọi bản
+## 3. "Six months" does not mean support lasts only six months for every release
 
-Có **hai lịch độc lập**:
+There are **two independent schedules**:
 
-1. **Lịch ra feature release:** khoảng sáu tháng một lần, từ Java 10 đến nay.
-2. **Lịch cung cấp bản cập nhật và hỗ trợ:** khác nhau theo nhánh LTS/non-LTS và theo nhà cung cấp/distribution, hợp đồng, chính sách cấp bản vá.
+1. **Feature release schedule:** roughly every six months, from Java 10 to the present.
+2. **Update and support schedule:** differs by LTS/non-LTS branch and by vendor/distribution, contract, and patch-delivery policy.
 
-Một non-LTS thường bị feature kế tiếp thay thế trong dòng phát hành chính của Oracle sau khoảng sáu tháng; điều đó **không có nghĩa** một bản LTS cũng bị dừng vá ngay sau sáu tháng. Nhà cung cấp có thể tiếp tục duy trì các nhánh LTS nhiều năm.
+A non-LTS release is usually superseded by the next feature release in Oracle's main release line after about six months; that **does not mean** an LTS release also stops receiving patches right after six months. Vendors may continue maintaining LTS branches for many years.
 
-Ví dụ Java 25 LTS vẫn được Oracle công bố với lịch hỗ trợ dài hạn dù Java 26 rồi Java 27 ra sau nó. Không đọc “FEATURE lớn nhất” là “bản nên dùng cho tất cả hệ thống production”.
+For example, Java 25 LTS continues to be published by Oracle with a long-term support schedule even after Java 26 and then Java 27 were released after it. Do not read "largest FEATURE" as "the release that should be used for all production systems."
 
-**LTS (*Long-Term Support*) là một cam kết hỗ trợ/phân phối**, không phải một từ khóa Java hoặc một khả năng của JVM được đảm bảo bởi ngôn ngữ. Các nhà cung cấp JDK có thể có lịch và điều khoản khác nhau. Xem roadmap của **đúng vendor đang dùng**, không chỉ đọc blog giới thiệu Java chung.
+**LTS (*Long-Term Support*) is a support/distribution commitment**, not a Java keyword or a JVM capability guaranteed by the language. Different JDK vendors can have different schedules and terms. Check the roadmap of **the exact vendor you use**, not just general Java overview blogs.
 
-## 4. JEP 322 và định dạng version number hiện đại
+## 4. JEP 322 and the modern version number format
 
-JEP 322 định nghĩa bốn thành phần đầu của số phiên bản:
+JEP 322 defines the first four components of a version number:
 
 ```text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ```
 
-Đây là **mô hình thành phần**; không phải lúc nào cả bốn số đều xuất hiện. Một số phiên bản **không có số 0 ở cuối**: các thành phần bằng 0 ở phía cuối được lược bỏ. Nếu thành phần ở giữa bằng 0 nhưng thành phần sau khác 0, số 0 ở giữa vẫn phải được giữ.
+This is a **component model**; not all four numbers always appear. A version number **has no trailing zeros**: trailing components equal to 0 are omitted. If a middle component is 0 while a later component is non-zero, the middle 0 must still be kept.
 
-| Thành phần | Vai trò theo JEP 322 | Ví dụ |
+| Component | Role under JEP 322 | Example |
 | --- | --- | --- |
-| `FEATURE` | Bộ đếm feature release, tăng ở mỗi kỳ theo lịch | `25`, `26`, `27` |
-| `INTERIM` | Dự phòng cho interim release với thay đổi tương thích theo mô hình; trên nhịp sáu tháng thông thường **là 0** | Số thứ hai của `27.0.1` là `0` |
-| `UPDATE` | Bộ đếm update release: vá lỗi bảo mật, regression, lỗi sản phẩm | Số `1` của `27.0.1` |
-| `PATCH` | Bộ đếm emergency patch khi cần sửa lỗi nghiêm trọng ngoài chu kỳ bình thường | Có thể xuất hiện thành phần thứ tư khác 0 |
+| `FEATURE` | Feature release counter, incremented on each scheduled cycle | `25`, `26`, `27` |
+| `INTERIM` | Reserved for interim releases with compatible changes under the model; on the normal six-month cadence **it is 0** | Second number of `27.0.1` is `0` |
+| `UPDATE` | Update release counter: security fixes, regressions, production bugs | The `1` in `27.0.1` |
+| `PATCH` | Emergency patch counter when a critical issue must be fixed outside the normal cycle | A non-zero fourth component may appear |
 
-Ví dụ:
+Examples:
 
 ```text
 27        -> FEATURE=27, INTERIM=0, UPDATE=0, PATCH=0
@@ -92,51 +92,51 @@ Ví dụ:
 25.0.2    -> FEATURE=25, INTERIM=0, UPDATE=2, PATCH=0
 ```
 
-Cảnh báo: **`27.0.1` không phải feature release 27.1**. Nó là bản update thứ nhất trên nhánh feature 27 theo sơ đồ. Tương tự, `25.0.2` không nhất thiết có API mới theo nghĩa feature release 26.
+Warning: **`27.0.1` is not feature release 27.1**. It is the first update release on the feature 27 branch under the scheme. Likewise, `25.0.2` does not necessarily contain new APIs in the sense of feature release 26.
 
-Đừng gắn các nhãn kiểu “major.minor.patch” của semantic versioning chung vào bốn thành phần của JDK rồi suy luận tính tương thích. Chính JEP 322 định nghĩa ý nghĩa các thành phần này.
+Do not attach generic semantic-versioning labels like "major.minor.patch" to the JDK's four components and infer compatibility from them. JEP 322 itself defines the meaning of these components.
 
-## 5. Quy tắc bỏ số 0 cuối và các thành phần mở rộng
+## 5. Trailing-zero omission rules and extended components
 
-Các phiên bản dưới đây minh họa việc **bỏ zero cuối**:
+The versions below illustrate **omitting trailing zeros**:
 
 ```text
-10         // không phải 10.0.0.0
-10.0.1     // INTERIM=0 phải giữ để UPDATE=1 ở đúng vị trí
-25.0.2     // PATCH=0 bị lược bỏ
+10         // not 10.0.0.0
+10.0.1     // INTERIM=0 must be kept so UPDATE=1 stays in the right position
+25.0.2     // PATCH=0 is omitted
 ```
 
-Nếu có phiên bản vendor-specific, **thành phần thứ năm trở đi** được dành cho consumer hoặc implementor của mã JDK để đánh dấu các mức patch riêng.
+If there are vendor-specific versions, **the fifth component onward** is reserved for consumers or implementors of the JDK codebase to mark their own patch levels.
 
-Ví dụ một vendor có thể cung cấp version number có nhiều hơn bốn phần tử như:
+For example, a vendor may provide a version number with more than four elements such as:
 
 ```text
 27.0.1.0.3
 ```
 
-Theo cấu trúc JEP 322:
+Under the JEP 322 structure:
 
 - `FEATURE=27`
 - `INTERIM=0`
 - `UPDATE=1`
 - `PATCH=0`
-- Thành phần thứ năm `3` là **thông tin bổ sung theo implementor**, không phải tự động là PATCH tiêu chuẩn thứ tư.
+- The fifth component `3` is **implementor-specific additional information**, not automatically the standard fourth PATCH component.
 
-Không tự gán ý nghĩa phổ quát cho từng phần mở rộng của tất cả vendor. Khi cần xử lý, dùng `Runtime.Version` hoặc tài liệu chính thức của bản distribution đang chạy.
+Do not assign a universal meaning to every extended component across all vendors. When you need to process it, use `Runtime.Version` or the official documentation of the distribution you are running.
 
-Một số release notes của Oracle có thể công bố version cụ thể với 5 thành phần; mã ứng dụng vẫn nên đọc bằng API thay vì tự cắt từng dấu chấm rồi giả định luôn có đúng bốn trường.
+Some Oracle release notes may publish specific versions with 5 components; application code should still read via the API rather than splitting on dots and assuming there are always exactly four fields.
 
-### So sánh version bằng số, không bằng chuỗi
+### Compare versions numerically, not as strings
 
-So sánh trực tiếp:
+Direct comparison:
 
 ```java
 "10.0.9".compareTo("10.0.10")
 ```
 
-có thể cho thứ tự **sai** vì so sánh theo ký tự: `"9"` và `"10"` không được hiểu là số nguyên theo cách mong muốn.
+can produce the **wrong** order because it compares character by character: `"9"` and `"10"` are not interpreted as integers as intended.
 
-Dùng API:
+Use the API:
 
 ```java
 Runtime.Version v9 = Runtime.Version.parse("10.0.9");
@@ -145,45 +145,45 @@ Runtime.Version v10 = Runtime.Version.parse("10.0.10");
 boolean newer = v9.compareTo(v10) < 0;
 ```
 
-Điều này dùng quy tắc so sánh phiên bản của Java, không phải lexical ordering. Trong code production, nên xác định rõ bạn muốn so sánh **version number**, **pre-release**, **build** hay **vendor optional data**, vì full version string và chính sách chọn bản cập nhật có thể phức tạp hơn một phép so sánh duy nhất.
+This uses Java's version comparison rules rather than lexical ordering. In production code, you should clarify whether you want to compare the **version number**, **pre-release**, **build**, or **vendor optional data**, because full version strings and update-selection policies can be more complex than a single comparison.
 
-## 6. Update release và lịch vá lỗi
+## 6. Update releases and the patching schedule
 
-Sau một kỳ feature release, các bản **update** thường được phát hành theo lịch khoảng **ba tháng một lần**. Với mô hình sáu tháng, các đợt phát hành tính năng vào tháng 3 và 9, còn các đợt update bảo mật chính thường gắn với **tháng 1, 4, 7 và 10**.
+After a feature release, **update** releases are typically issued on a schedule roughly **every three months**. With the six-month model, feature releases fall in March and September, while major security update cycles are usually aligned with **January, April, July, and October**.
 
-Theo mô hình của JEP 322:
+Under JEP 322's model:
 
-- Một tháng sau feature release, update đầu tiên thường xuất hiện: ví dụ Java 10 phát hành tháng 3/2018, rồi có `10.0.1` tháng 4/2018.
-- Các update tiếp theo trên nhánh tương ứng tăng `UPDATE`, chẳng hạn `10.0.2`.
-- Trong LTS, nhánh được duy trì có thể tiếp tục nhận nhiều bản cập nhật qua các năm theo chính sách của vendor.
-- Một bản khẩn cấp (*out-of-band patch*) có thể xuất hiện ngoài lịch, khi cần xử lý sự cố đặc biệt.
+- One month after a feature release, the first update usually appears: for example, Java 10 released in March 2018, followed by `10.0.1` in April 2018.
+- Subsequent updates on the corresponding branch increment `UPDATE`, such as `10.0.2`.
+- On an LTS line, the maintained branch may continue receiving many updates over the years according to the vendor's policy.
+- An emergency release (*out-of-band patch*) may appear outside the schedule when an exceptional issue must be addressed.
 
-Không nhầm các khái niệm:
+Do not confuse the concepts:
 
-| Loại release | Mục đích nổi bật | Thay đổi số |
+| Release type | Primary purpose | Number change |
 | --- | --- | --- |
-| **Feature** | Tích lũy thay đổi ngôn ngữ/API/runtime theo chu kỳ | Tăng `FEATURE` |
-| **Update** | Vá bảo mật, regression và bug fixes | Tăng `UPDATE` theo nhánh |
-| **Emergency patch** | Vá vấn đề khẩn cấp đặc biệt | Có thể tăng `PATCH` |
-| **Vendor-specific patch** | Bản sửa riêng của implementor | Có thể thêm thành phần số phiên bản từ vị trí thứ năm |
+| **Feature** | Accumulate language/API/runtime changes on the cadence | Increments `FEATURE` |
+| **Update** | Security patches, regressions, and bug fixes | Increments `UPDATE` on the branch |
+| **Emergency patch** | Patch an exceptional urgent issue | May increment `PATCH` |
+| **Vendor-specific patch** | Implementor-specific fix | May add numeric version components from the fifth position onward |
 
-**Số VERSION tăng không phải bảo đảm số lỗi được sửa hoặc mức độ an toàn của deployment.** Bạn vẫn cần đọc advisories và release notes của đúng vendor, đối chiếu CVE/configuration liên quan và kiểm tra ứng dụng.
+**An incremented VERSION number is not a guarantee of the number of bugs fixed or the safety of a deployment.** You still need to read the exact vendor's advisories and release notes, check relevant CVEs/configurations, and test the application.
 
-### Không suy từ ngày phát hành ra version chính xác
+### Do not deduce the exact version from a release date
 
-Ngày ấn định trên lịch có thể được dời hoặc có bản update ngoài chu kỳ. Cũng có những bản sửa riêng mà các JDK distribution đặt tên khác nhau. Vì vậy, lịch giúp **lập kế hoạch**, nhưng khi triển khai phải xác thực **artifact/build cụ thể** mà registry hoặc vendor đã phát hành.
+Scheduled dates on the calendar can be shifted or supplemented by out-of-cycle updates. There are also vendor-specific fixes that different JDK distributions name differently. Therefore, the calendar helps with **planning**, but during deployment you must verify the **specific artifact/build** published by the registry or vendor.
 
-## 7. Version string: pre-release, build và thông tin tùy chọn
+## 7. Version string: pre-release, build, and optional information
 
-**Version number** chỉ là một phần của **version string** đầy đủ. Có những dạng được JEP 322 mô tả:
+The **version number** is only part of the full **version string**. JEP 322 describes these forms:
 
 ```text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
 $VNUM-$PRE(-$OPT)?
-$VNUM(+- $OPT)?    // Chỉ là minh họa vị trí phần tùy chọn.
+$VNUM(+- $OPT)?    // Only illustrates the position of the optional part.
 ```
 
-Để tránh nhầm với cú pháp regex, một số ví dụ *thực tế hợp lệ* minh họa:
+To avoid confusion with regex syntax, a few *valid real-world* examples illustrate this:
 
 ```text
 10
@@ -193,89 +193,89 @@ $VNUM(+- $OPT)?    // Chỉ là minh họa vị trí phần tùy chọn.
 27.0.1
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `11-ea+13`: feature 11, nhãn pre-release `ea`, build 13.
-- `25.0.1+8-LTS`: feature 25, update 1, build 8 và trường optional ghi `LTS` (ví dụ một version string hợp lệ).
-- `27.0.1`: chỉ có version number; không chứa build/optional information trong chuỗi được phân tích.
-- Thông tin sau `+` thường liên quan build hoặc optional metadata, không được hiểu là một feature mới.
-- Ký hiệu `-ea` (early access) không có nghĩa build đã GA.
+- `11-ea+13`: feature 11, pre-release label `ea`, build 13.
+- `25.0.1+8-LTS`: feature 25, update 1, build 8, and the optional field reads `LTS` (an example of a valid version string).
+- `27.0.1`: only a version number; contains no build/optional information in the parsed string.
+- Information after `+` usually relates to build or optional metadata and must not be interpreted as a new feature.
+- The `-ea` (early access) marker does not mean the build is GA.
 
-**Độ dài chuỗi, build label và optional data phụ thuộc distribution.** JEP 322 cho phép một số thông tin tùy chọn trong version string; đừng tạo parser chỉ dựa vào dấu `-` và `+` rồi giả định mọi vendor in giống nhau.
+**String length, build labels, and optional data depend on the distribution.** JEP 322 allows optional information in the version string; do not build a parser solely around `-` and `+` and assume every vendor prints the same format.
 
-### LTS không phải một số thứ năm
+### LTS is not a fifth number
 
-Một chuỗi có `-LTS` là một gợi ý mà implementor có thể đưa vào thông tin version. Việc lựa chọn bảo trì và quyền nhận bản vá còn phụ thuộc chính sách hỗ trợ của nhà cung cấp. Do đó, **không viết logic “chỉ khi java --version có chữ LTS thì bản này mới là LTS”**.
+A string containing `-LTS` is a hint that an implementor may include in the version information. Maintenance choices and patch entitlement still depend on the vendor's support policy. Therefore, **do not write logic like "only when `java --version` contains `LTS` is this release an LTS."**
 
-Phân loại LTS cho mục tiêu vận hành nên dựa vào roadmap công khai/hợp đồng với vendor đang dùng. Trong Java SE, không tồn tại một API chuẩn “isLongTermSupported()” xác nhận thời hạn bảo trì cho mọi JDK distribution.
+LTS classification for operational purposes should be based on the public roadmap/contract with the vendor you use. In Java SE, there is no standard API like `isLongTermSupported()` that confirms maintenance duration across all JDK distributions.
 
-## 8. Những mốc LTS nên biết ở thời điểm hiện tại
+## 8. LTS milestones worth knowing right now
 
-Tính đến **07/11/2026**, theo Oracle Java SE Support Roadmap:
+As of **2026-11-07**, according to the Oracle Java SE Support Roadmap:
 
-- Java **8, 11, 17, 21, 25** thuộc các dòng được Oracle chỉ định LTS.
-- Java **25 LTS** (09/2025) là dòng LTS gần nhất đã GA.
-- Java **27** (15/09/2026) là feature release gần nhất đã GA, nhưng thuộc dòng **non-LTS**.
-- Java **29** mới là mốc **LTS dự kiến** trong kế hoạch tháng 9/2027, chưa phải một bản GA có sẵn.
+- Java **8, 11, 17, 21, 25** belong to the lines designated as LTS by Oracle.
+- Java **25 LTS** (09/2025) is the most recent LTS line that has reached GA.
+- Java **27** (2026-09-15) is the most recent feature release that has reached GA, but it belongs to a **non-LTS** line.
+- Java **29** is only a **planned LTS** milestone for September 2027, not yet an available GA release.
 
-Đừng hiểu “Java 8 là LTS” nghĩa là mọi binary Java 8 còn an toàn hoặc được cung cấp bản vá miễn phí cho mọi mục đích ở mọi vendor. **LTS là loại chính sách hỗ trợ, không phải bảo đảm cho mọi build/giấy phép**.
+Do not interpret "Java 8 is LTS" as meaning every Java 8 binary is still safe or receives free patches for every purpose from every vendor. **LTS is a support policy category, not a guarantee for every build/license.**
 
-Với một sản phẩm mới, đánh giá một nhánh LTS đang được vendor hỗ trợ thường hợp lý khi cần ít nâng cấp feature và có chiến lược update ổn định. Với ứng dụng mong muốn tận dụng tính năng mới, có thể chọn nhánh non-LTS nhưng phải chấp nhận lịch **nâng feature khoảng sáu tháng**.
+For a new product, evaluating a vendor-supported LTS branch usually makes sense when fewer feature upgrades and a stable update strategy are needed. For applications wanting to leverage new features, a non-LTS branch can be chosen, provided you accept a **feature-upgrade schedule of roughly every six months**.
 
-Không khẳng định mọi LTS luôn có vòng đời cố định 5 hoặc 10 năm: số năm và loại hỗ trợ phụ thuộc vendor, phiên bản, giấy phép và từng mức hỗ trợ.
+Do not claim that every LTS always has a fixed 5- or 10-year lifecycle: the number of years and type of support depend on the vendor, version, license, and support tier.
 
-## 9. Phân biệt Java SE, JDK, runtime, distribution và LTS
+## 9. Distinguishing Java SE, JDK, runtime, distribution, and LTS
 
-Một câu báo “ứng dụng chạy Java 25” vẫn **chưa đủ thông tin vận hành**.
+A statement like "the application runs Java 25" is **not enough operational information**.
 
-| Khái niệm | Nội dung | Ví dụ câu hỏi cần kiểm tra |
+| Concept | Meaning | Example questions to verify |
 | --- | --- | --- |
-| **Java SE specification** | Đặc tả nền tảng/ngôn ngữ/thư viện | App dùng API Java SE feature nào? |
-| **JDK feature version** | Nhánh phát hành, ví dụ 25/27 | JDK đang sử dụng feature nào? |
-| **JDK update/build** | Bản vá cụ thể trong nhánh | Đã nhận bản cập nhật bảo mật thích hợp chưa? |
-| **Distribution/vendor** | Nhà cung cấp binary và chính sách hỗ trợ | Oracle, Temurin, Corretto hoặc nhà cung cấp khác? |
-| **LTS/non-LTS** | Hỗ trợ dài hạn hay chu kỳ ngắn theo vendor | Hợp đồng/support roadmap áp dụng tới khi nào? |
-| **Build toolchain** | JDK dùng để biên dịch/đóng gói | CI có khớp production không? |
-| **Application runtime** | JVM thật sự chạy process | Image/container/service dùng java binary nào? |
+| **Java SE specification** | Platform/language/library specification | Which Java SE feature APIs does the app use? |
+| **JDK feature version** | Release branch, e.g., 25/27 | Which feature JDK is being used? |
+| **JDK update/build** | Specific patch within the branch | Has it received the appropriate security updates? |
+| **Distribution/vendor** | Binary provider and support policy | Oracle, Temurin, Corretto, or another provider? |
+| **LTS/non-LTS** | Long-term support or short cycle per vendor | Until when does the contract/support roadmap apply? |
+| **Build toolchain** | JDK used to compile/package | Does CI match production? |
+| **Application runtime** | The JVM actually running the process | Which `java` binary does the image/container/service use? |
 
-**Tên feature release không chỉ ra build của JVM đang chạy**, và version string không tự nói mức hỗ trợ thương mại.
+**The feature release name does not identify the running JVM build**, and the version string does not by itself state commercial support levels.
 
-Một ứng dụng có thể biên dịch bằng JDK mới nhưng đặt target tương thích cũ; ngược lại, một service đang dùng JDK feature cũ có thể được vendor duy trì theo hợp đồng. Việc chọn runtime phải dựa vào ít nhất: compatibility, update/security, phụ thuộc, môi trường deployment và chính sách support.
+An application can be compiled with a newer JDK while targeting an older compatibility level; conversely, a service running an older JDK feature release may be maintained by a vendor under contract. Choosing a runtime must consider at least: compatibility, updates/security, dependencies, deployment environment, and support policy.
 
-Không đưa đánh giá bản LTS về “đúng/sai tuyệt đối” mà không xét mục tiêu release cadence của dự án.
+Do not reduce evaluating an LTS release to an "absolute right/wrong" judgment without considering the project's release-cadence goals.
 
-## 10. Kiểm tra phiên bản thực tế trên máy và trong container
+## 10. Checking the actual version on a machine and in a container
 
-Trước khi nâng cấp hoặc debug hành vi khác nhau, cần **đo phiên bản thực tế** thay vì dựa vào tên folder hoặc dòng cấu hình tài liệu.
+Before upgrading or debugging differing behavior, **measure the actual version** rather than relying on folder names or lines in documentation config.
 
-Các lệnh thông dụng:
+Common commands:
 
 ```bash
 java --version
 javac --version
 ```
 
-Ví dụ output có thể có phần tên vendor, version, ngày phát hành, build, thông tin runtime/VM. Nội dung chính xác phụ thuộc distribution nên **không cố lấy một stdout của một máy làm chuẩn cho mọi JDK**.
+Sample output may include vendor name, version, release date, build, and runtime/VM information. Exact contents depend on the distribution, so **do not treat one machine's stdout as the standard for every JDK**.
 
-Phải kiểm tra **cả hai lệnh**: trong một số môi trường, `java` đang chạy từ runtime khác với `javac` trên `PATH`. Nếu dùng container, chạy lệnh **bên trong image/container thực tế**, không chỉ ở laptop.
+Check **both commands**: in some environments, `java` runs from a different runtime than `javac` on `PATH`. If using containers, run the commands **inside the actual image/container**, not just on your laptop.
 
-Một số kiểm tra bổ sung cho từng môi trường:
+Additional environment-specific checks:
 
 ```bash
 java -XshowSettings:properties -version
 ```
 
-Lệnh này giúp xem thông tin property, ví dụ vị trí `java.home`, version của runtime và cấu hình JVM. Đầu ra có thể dài và chứa đường dẫn máy, nên tránh đưa nguyên văn vào log công khai nếu không cần.
+This command helps inspect property information such as `java.home`, runtime version, and JVM configuration. Output can be long and contain machine paths, so avoid pasting it verbatim into public logs unnecessarily.
 
-Với build tool, đối chiếu **Gradle/Maven toolchain**, compiler fork, runtime dùng để chạy unit test và runtime thật khi deploy. “JDK 25 trong IDE” không chứng minh pipeline hoặc production đều chạy JDK 25.
+For build tools, check the **Gradle/Maven toolchain**, compiler fork, runtime used for unit tests, and actual deployment runtime. "JDK 25 in the IDE" does not prove that the pipeline or production runs JDK 25.
 
-### Phiên bản của thư viện hoặc framework là chuyện khác
+### Library or framework versions are a separate matter
 
-Đừng suy từ `java --version` ra phiên bản Spring Boot, JUnit, Maven hoặc plugin build. Cần kiểm tra cả artifact dependency và ma trận tương thích riêng. JDK feature number là **một trục** trong nhiều trục version của sản phẩm.
+Do not infer the version of Spring Boot, JUnit, Maven, or build plugins from `java --version`. You must inspect artifact dependencies and their separate compatibility matrices. The JDK feature number is **one axis** among many version axes in a product.
 
-## 11. Dùng Runtime.version() và Runtime.Version từ Java 10+
+## 11. Using Runtime.version() and Runtime.Version from Java 10+
 
-Nếu cần tự kiểm tra runtime từ mã Java, dùng API có kiểu rõ ràng:
+If you need to inspect the runtime from Java code, use the strongly typed API:
 
 ```java
 Runtime.Version current = Runtime.version();
@@ -286,27 +286,27 @@ int update = current.update();
 int patch = current.patch();
 ```
 
-`Runtime.version()` cung cấp version của runtime đang chạy. API `Runtime.Version` có từ Java 9 và các accessor `feature()`, `interim()`, `update()`, `patch()` được đưa vào theo JEP 322 ở Java 10.
+`Runtime.version()` provides the version of the currently running runtime. The `Runtime.Version` API has existed since Java 9, and the accessors `feature()`, `interim()`, `update()`, and `patch()` were introduced under JEP 322 in Java 10.
 
-Đọc thêm:
+More to read:
 
-- `current.pre()`: `Optional<String>` mô tả nhãn pre-release, nếu có.
-- `current.build()`: `Optional<Integer>` mô tả build number, nếu có.
-- `current.optional()`: thông tin optional phụ thuộc implementor, nếu có.
-- `current.version()`: các thành phần số phiên bản.
-- `Runtime.Version.parse(text)`: tạo đối tượng version từ một chuỗi hợp lệ.
-- `compareTo(...)`: so sánh theo quy tắc version của Java, không phải string.
+- `current.pre()`: `Optional<String>` describing the pre-release label, if present.
+- `current.build()`: `Optional<Integer>` describing the build number, if present.
+- `current.optional()`: implementor-dependent optional information, if present.
+- `current.version()`: the numeric version components.
+- `Runtime.Version.parse(text)`: creates a version object from a valid string.
+- `compareTo(...)`: compares according to Java's version rules, not string order.
 
-### Đừng kiểm tra version bằng cách so chuỗi tay
+### Do not check versions by manual string comparison
 
-Sai:
+Wrong:
 
 ```java
-// Chỉ là so chuỗi, không phải so sánh version theo số:
+// Only string comparison, not numeric version comparison:
 boolean newer = "10.0.10".compareTo("10.0.9") > 0;
 ```
 
-Đúng hơn:
+Better:
 
 ```java
 Runtime.Version a = Runtime.Version.parse("10.0.10");
@@ -315,11 +315,11 @@ Runtime.Version b = Runtime.Version.parse("10.0.9");
 boolean newer = a.compareTo(b) > 0;
 ```
 
-**Cũng đừng dùng một phép so sánh version để tuyên bố tính năng có sẵn mọi nơi**: preview/removed API, sự khác biệt platform, flags và distribution có thể ảnh hưởng. Khi thực thi tính năng cụ thể, kiểm tra feature flag/API availability theo hợp đồng mà tính năng đó yêu cầu.
+**Also do not use a single version comparison to claim a feature is available everywhere**: preview/removed APIs, platform differences, flags, and distributions can all affect availability. When executing a specific feature, verify feature flags/API availability according to the contract that feature requires.
 
-## 12. Ví dụ Java 10 hoàn chỉnh: phân tích version string có cấu trúc
+## 12. Complete Java 10 example: parsing structured version strings
 
-Tạo file **`ReleaseCalendarVersionDemo.java`**:
+Create **`ReleaseCalendarVersionDemo.java`**:
 
 ```java
 import java.lang.Runtime;
@@ -362,14 +362,14 @@ public final class ReleaseCalendarVersionDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK có hỗ trợ target Java 10:
+Compile and run with a JDK that supports the Java 10 target:
 
 ```bash
 javac --release 10 ReleaseCalendarVersionDemo.java
 java ReleaseCalendarVersionDemo
 ```
 
-**Những dòng đầu ra cố định được kiểm chứng bằng cách chạy chương trình:**
+**Fixed output lines verified by running the program:**
 
 ```text
 10 -> feature=10, interim=0, update=0, patch=0, pre=none, build=none, optional=none
@@ -381,7 +381,7 @@ updateAscending=true
 featureAscending=true
 ```
 
-**Phần phụ thuộc runtime**, tại môi trường thực nghiệm đã chạy (JDK 24.0.2):
+**Runtime-dependent portion**, in the tested execution environment (JDK 24.0.2):
 
 ```text
 runtimeFeaturePositive=true
@@ -389,217 +389,217 @@ runtimeVersionFromAPI=24.0.2+12
 javaSpecVersion=24
 ```
 
-Cần hiểu chính xác:
+Understand accurately:
 
-1. Năm dòng `inspect` được **parse từ chuỗi thử nghiệm** và không phụ thuộc runtime thực tế đang là Java 24, 25 hay 27. Chúng **không có nghĩa** máy đã cài tất cả những phiên bản JDK đó.
-2. `Runtime.Version.parse("11-ea+13")` phân tích một **chuỗi mô phỏng** early access, không chứng minh máy đang chạy bản preview.
-3. `25.0.1+8-LTS` trong ví dụ chỉ cho thấy *optional metadata* có giá trị `LTS` trong chuỗi đã nhập, không chứng minh build này có support contract cụ thể.
-4. `updateAscending=true` và `featureAscending=true` cho thấy `Runtime.Version.compareTo` hiểu thứ tự số phiên bản.
-5. `runtimeVersionFromAPI` mới phản ánh **JVM thật đang chạy process**; nó sẽ khác nếu chạy cùng chương trình trong một container/JDK khác.
-6. `javaSpecVersion` là property của runtime hiện tại, không phải danh sách JDK khả dụng.
-7. Với JDK cũ hơn feature được yêu cầu bởi chương trình, việc gọi API không tồn tại sẽ không thành công. Ví dụ dùng các accessor từ Java 10 để phù hợp phiên bản module.
+1. The five `inspect` lines are **parsed from test strings** and do not depend on whether the actual runtime is Java 24, 25, or 27. They **do not mean** the machine has all those JDK versions installed.
+2. `Runtime.Version.parse("11-ea+13")` parses a **simulated early-access string**; it does not prove the machine is running a preview build.
+3. `25.0.1+8-LTS` in the example only shows that *optional metadata* has the value `LTS` in the supplied string; it does not prove this build has a specific support contract.
+4. `updateAscending=true` and `featureAscending=true` show that `Runtime.Version.compareTo` understands version numeric ordering.
+5. `runtimeVersionFromAPI` reflects **the real JVM running the process**; it will differ if you run the same program in another container/JDK.
+6. `javaSpecVersion` is a property of the current runtime, not a list of available JDKs.
+7. On a JDK older than the feature required by the program, calling a nonexistent API will not succeed. The example uses accessors from Java 10 to fit the module version.
 
-**Không dùng output runtimeFeaturePositive làm bài kiểm tra Java 10 độc lập:** dòng này chỉ là một boolean đơn giản cho môi trường thực nghiệm, không thể thay kiểm tra đầy đủ về API và policies.
+**Do not use the `runtimeFeaturePositive` output as a standalone Java 10 test:** this line is just a simple boolean for the experiment environment and cannot replace thorough API and policy checks.
 
-Nếu sản phẩm muốn ghi nhận thông tin môi trường để hỗ trợ vận hành, log có thể chứa `Runtime.version()`, vendor metadata và build ID; không cần log dữ liệu cá nhân/secret để chẩn đoán version.
+If a product wants to log environment info for operational support, logs can include `Runtime.version()`, vendor metadata, and build ID; there is no need to log personal data/secrets to diagnose versions.
 
-## 13. Một runtime cũ có thể chạy mã biên dịch bằng JDK mới không?
+## 13. Can an older runtime run code compiled with a newer JDK?
 
-Có ba ý tưởng rất dễ nhầm:
+Three concepts are very easy to confuse:
 
-1. **JDK dùng biên dịch**: bản cài tại môi trường build.
-2. **Java language/API target**: mức ngôn ngữ và API mà ứng dụng được phép sử dụng.
-3. **JVM thực tế**: runtime sẽ load và chạy class.
+1. **JDK used to compile**: the installation in the build environment.
+2. **Java language/API target**: the language and API level the application is allowed to use.
+3. **Actual JVM**: the runtime that will load and execute the classes.
 
-Ví dụ:
+Example:
 
 ```bash
 javac --release 10 ReleaseCalendarVersionDemo.java
 ```
 
-`--release 10` (nếu JDK compiler đang dùng còn hỗ trợ target này) yêu cầu compiler giới hạn **cú pháp, class file version và public Java SE API** theo mức Java 10. Đây là lựa chọn an toàn hơn việc chỉ dùng `-source 10 -target 10` khi bạn muốn tránh vô tình tham chiếu API mới.
+`--release 10` (if the JDK compiler in use still supports this target) instructs the compiler to restrict **syntax, class file version, and public Java SE APIs** to the Java 10 level. This is a safer choice than using only `-source 10 -target 10` when you want to avoid accidentally referencing newer APIs.
 
-Nhưng `--release 10` **không làm runtime hiện tại biến thành JDK 10** và **không khẳng định mọi lỗi hành vi ở Java 10 đã được test**. Để chắc chắn ứng dụng chạy trên một JVM mục tiêu, phải chạy bộ test với runtime mục tiêu hoặc môi trường tương thích được quản lý.
+However, `--release 10` **does not turn the current runtime into JDK 10** and **does not prove that all behavioral bugs on Java 10 have been tested**. To be sure an application runs on a target JVM, you must run the test suite on the target runtime or a managed compatible environment.
 
-Một JDK mới có thể **ngừng hỗ trợ một số target quá cũ** trong javac, tùy phiên bản compiler. Đừng hard-code rằng mọi JDK tương lai vĩnh viễn hỗ trợ `--release 10`; kiểm tra `javac --help` và chính sách build toolchain.
+A newer JDK may **drop support for very old targets** in `javac`, depending on the compiler version. Do not hard-code that every future JDK will support `--release 10` forever; check `javac --help` and your build toolchain policy.
 
-### Vì sao class-file version quan trọng?
+### Why does class-file version matter?
 
-Một class được compile ở mức target mới hơn có thể không load được trên JVM cũ, báo `UnsupportedClassVersionError`. Ngược lại, class-file target tương thích không đảm bảo ứng dụng sẽ chạy nếu thiếu một Java SE API được dùng động, một thư viện native hoặc một tính năng runtime.
+A class compiled at a newer target level cannot be loaded on an older JVM, throwing `UnsupportedClassVersionError`. Conversely, a compatible class-file target does not guarantee the application will run if a dynamically used Java SE API, a native library, or a runtime feature is missing.
 
-Một pipeline có thể kiểm tra:
+A pipeline can verify:
 
-- Target `--release` đã được đặt rõ.
-- Build agent đang dùng compiler dự kiến.
-- Unit/integration tests chạy với JDK production mục tiêu.
-- Container image pin JDK/patch version đúng.
-- Nếu đa JDK, sử dụng test matrix cho các nhánh được hỗ trợ.
+- The `--release` target is explicitly set.
+- The build agent uses the expected compiler.
+- Unit/integration tests run on the target production JDK.
+- The container image pins the right JDK/patch version.
+- If supporting multiple JDKs, use a test matrix across the supported branches.
 
-**Kết luận:** Calendar versioning giúp biết lịch nâng cấp, nhưng **không thay thế kiểm thử binary/API compatibility**.
+**Conclusion:** Calendar versioning helps you know the upgrade schedule, but **it does not replace binary/API compatibility testing**.
 
-## 14. Feature release không có nghĩa mọi JEP đã trở thành tính năng ổn định
+## 14. A feature release does not mean every JEP has become a stable feature
 
-Mỗi feature release có thể bao gồm:
+Each feature release may include:
 
-- Tính năng đã được hoàn thiện/thành tiêu chuẩn;
-- **Preview features**, phải bật bằng cờ thích hợp trong những phiên bản hỗ trợ;
-- **Incubator modules/APIs**, có thể thay đổi khi phát triển;
-- Thay đổi runtime, hiệu năng, bảo mật, API và các tính năng chuẩn bị loại bỏ trong tương lai.
+- Features that have been finalized/standardized;
+- **Preview features**, which must be enabled with appropriate flags in supporting releases;
+- **Incubator modules/APIs**, which may change as they evolve;
+- Runtime, performance, security, and API changes, as well as features slated for future removal.
 
-Không lấy “một JEP đã xuất hiện ở release 27” làm bằng chứng tính năng đó đã ổn định, có thể bật mặc định hoặc sẽ giữ nguyên signature trên mọi release tiếp theo. Cần đọc **trạng thái của JEP trong chính release notes**.
+Do not take "a JEP appeared in release 27" as proof that the feature is stable, enabled by default, or will keep the exact same signature across every subsequent release. You must read **the JEP's status in the release notes themselves**.
 
-Lịch phát hành sáu tháng giúp tính năng chưa sẵn sàng có thể chuyển sang kỳ sau. Preview/incubator là cơ chế để trải nghiệm và thu phản hồi, nhưng không nên đưa vào yêu cầu sản phẩm mà không xác định rõ vòng đời/mức tương thích và cờ build/run.
+The six-month release schedule allows unready features to move to a later cycle. Preview/incubator mechanisms exist for experimentation and feedback, but should not be baked into product requirements without clearly defining their lifecycle/compatibility level and build/run flags.
 
-Trong tổ chức cần bảo đảm ổn định, việc dùng nhánh LTS vẫn không loại bỏ nhu cầu đọc deprecations, removals và các thay đổi hành vi trong từng lần nâng feature.
+In organizations requiring stability guarantees, using an LTS branch still does not eliminate the need to read deprecations, removals, and behavioral changes at each feature upgrade.
 
-## 15. Chọn LTS hay non-LTS trong một dự án thực tế
+## 15. Choosing LTS vs. non-LTS in a real project
 
-Không có một câu trả lời cố định cho mọi hệ thống. Dùng các yếu tố sau để quyết định:
+There is no single fixed answer for every system. Use the following factors to decide:
 
-| Nhu cầu | Hướng lựa chọn | Điều phải kiểm tra |
+| Need | Choice direction | What to verify |
 | --- | --- | --- |
-| Ứng dụng production cần hỗ trợ dài hạn, ít nâng feature | Cân nhắc một nhánh LTS đang được vendor duy trì | Roadmap, license, patch cadence, dependency compatibility |
-| Nhóm muốn dùng tính năng mới sớm và có CI tốt | Có thể dùng non-LTS | Kế hoạch nâng sau khoảng sáu tháng, kiểm thử API |
-| Dịch vụ với nhiều phụ thuộc/native libraries | Ưu tiên JDK được tất cả thành phần quan trọng hỗ trợ | SDK, agents, DB drivers, OS images, observability |
-| Tổ chức nhiều JVM khác nhau | Thiết lập ma trận JDK được hỗ trợ | Cả version feature và update/build |
-| Ứng dụng cần bản vá bảo mật nhất quán | Dùng distribution có chu kỳ cập nhật tin cậy | Lịch update/advisory, ngày đã triển khai bản vá |
-| Hệ thống không thể nâng feature nhanh | Chọn một nhánh được hỗ trợ dài hạn | Không nhầm “không nâng feature” với “không cập nhật security” |
+| Production app needing long-term support and infrequent feature upgrades | Consider an LTS branch actively maintained by a vendor | Roadmap, license, patch cadence, dependency compatibility |
+| Team wants new features early and has strong CI | May use non-LTS | Plan to upgrade roughly every six months, API testing |
+| Service with many dependencies/native libraries | Prefer a JDK supported by all critical components | SDKs, agents, DB drivers, OS images, observability |
+| Organization running multiple JVMs | Establish a supported-JDK matrix | Both feature version and update/build |
+| App needing consistent security patches | Use a distribution with a reliable update cadence | Update/advisory schedule, date patches were deployed |
+| System that cannot upgrade features quickly | Choose a long-term supported branch | Do not confuse "no feature upgrades" with "no security updates" |
 
-Một chính sách thực dụng:
+A pragmatic policy:
 
-1. Chọn một **JDK distribution/vendor** có mức hỗ trợ phù hợp.
-2. Chọn **feature branch** dựa vào độ ổn định, LTS và tính năng cần.
-3. Pin/ghi nhận **update và build** trong artifact/image hoặc cơ chế quản lý tương ứng.
-4. Cập nhật security/fix theo chính sách, không chỉ đợi ngày nâng feature.
-5. Tập thử upgrade trước GA trên EA build **nếu có nguồn lực và điều kiện an toàn**, nhưng không phát hành EA vào production nếu policy không cho phép.
-6. Dùng CI matrix và kiểm thử hiệu năng, encoding, TLS, JVM flags, GC và dependency khi nâng feature.
-7. Ghi thông tin release vào tài liệu vận hành và kiểm tra ngày hỗ trợ kết thúc từ nhà cung cấp.
+1. Choose a **JDK distribution/vendor** with an appropriate support level.
+2. Choose a **feature branch** based on stability, LTS status, and required features.
+3. Pin/record the **update and build** in artifacts/images or corresponding management mechanisms.
+4. Apply security/fix updates per policy rather than waiting for feature-upgrade days.
+5. Rehearse upgrades before GA on EA builds **if resources and safe conditions permit**, but do not ship EA to production unless policy allows it.
+6. Use a CI matrix and test performance, encoding, TLS, JVM flags, GC, and dependencies during feature upgrades.
+7. Document release info in operational runbooks and check end-of-support dates from the vendor.
 
-### Java 10 có phải runtime phù hợp để khởi đầu một dự án mới không?
+### Is Java 10 an appropriate runtime for starting a new project?
 
-Java 10 cực kỳ quan trọng **về mặt kiến thức mô hình phiên bản**, nhưng nó là một **non-LTS feature release của năm 2018** và đã được các nhánh sau thay thế trong chu kỳ hỗ trợ chính. Bài Java 10 này dùng các khái niệm xuất hiện tại Java 10; **không khuyến nghị cài Java 10 làm runtime production mới** vào năm 2026.
+Java 10 is hugely important **for understanding the version model**, but it is a **2018 non-LTS feature release** and has long been superseded in primary support cycles. This Java 10 lesson uses concepts introduced in Java 10; **installing Java 10 as a new production runtime is not recommended** in 2026.
 
-Nếu dự án mới chọn Java 25 LTS hoặc một nhánh non-LTS hiện hành theo vendor, phần lớn API version model nêu ở đây vẫn dùng được.
+If a new project chooses Java 25 LTS or a current vendor-supported non-LTS branch, most of the version-model APIs presented here still work.
 
-## 16. Lỗi phổ biến về release cadence và version
+## 16. Common mistakes about release cadence and versions
 
-**Lỗi 1 — “Mỗi số Java chỉ thay đổi khi có một tính năng đột phá.”** Sai. `FEATURE` tăng theo chu kỳ release, không theo số lượng tính năng lớn.
+**Mistake 1 — "Java's number only changes when there is a breakthrough feature."** False. `FEATURE` increments on the release schedule, not by the count of major features.
 
-**Lỗi 2 — “Java 27 nghĩa là năm 2027.”** Sai. `27` là bộ đếm feature version; Java 27 GA năm **2026**.
+**Mistake 2 — "Java 27 means the year 2027."** False. `27` is the feature version counter; Java 27 reached GA in **2026**.
 
-**Lỗi 3 — “Java 27 mới nhất nghĩa là luôn nên dùng Java 27.”** Sai. Cần xem LTS, vendor support, security update, dependencies và quy định vận hành.
+**Mistake 3 — "Java 27 is the newest, so we should always use Java 27."** False. You must consider LTS, vendor support, security updates, dependencies, and operational policy.
 
-**Lỗi 4 — “Java 25 LTS ngừng cập nhật khi Java 26 ra.”** Sai theo lộ trình hỗ trợ được Oracle công bố; LTS tiếp tục có lịch cập nhật riêng theo chính sách vendor.
+**Mistake 4 — "Java 25 LTS stopped receiving updates when Java 26 came out."** False according to Oracle's published support roadmap; LTS continues on its own update schedule per vendor policy.
 
-**Lỗi 5 — “`27.0.1` có tính năng Java 27.1.”** Sai. Số `1` nằm ở vị trí `UPDATE`, sau `INTERIM=0`.
+**Mistake 5 — "`27.0.1` has Java 27.1 features."** False. The `1` is in the `UPDATE` position, after `INTERIM=0`.
 
-**Lỗi 6 — “Version nào cũng có bốn số.”** Sai. Các số 0 cuối thường bị lược bỏ, có chuỗi chỉ gồm `FEATURE` và có thể có thêm thành phần implementor-specific.
+**Mistake 6 — "Every version has four numbers."** False. Trailing zeros are usually omitted; some strings contain only `FEATURE`, and implementor-specific components may be added.
 
-**Lỗi 7 — “Số build sau + là số PATCH.”** Sai. `+8` là build component trong version string, không đồng nghĩa `PATCH=8`.
+**Mistake 7 — "The build number after + is the PATCH number."** False. `+8` is the build component in the version string, not `PATCH=8`.
 
-**Lỗi 8 — “Có chữ LTS trong output là hợp đồng bảo trì được bảo đảm, không có chữ LTS là không được hỗ trợ dài hạn.”** Không chính xác. LTS phụ thuộc chính sách vendor, không chỉ vào optional string.
+**Mistake 8 — "Having LTS in the output guarantees a maintenance contract, and lacking LTS means no long-term support."** Inaccurate. LTS depends on vendor policy, not solely on an optional string.
 
-**Lỗi 9 — “Java --version trên laptop cho biết production đang chạy gì.”** Sai. Phải kiểm tra runtime **trong service/container/host thực tế**.
+**Mistake 9 — "`java --version` on my laptop tells me what production runs."** False. You must check the runtime **inside the actual service/container/host**.
 
-**Lỗi 10 — “javac --release 10 có nghĩa chương trình đang chạy JDK 10.”** Sai. Nó là target biên dịch, không phải thay đổi JVM đang thực thi.
+**Mistake 10 — "`javac --release 10` means the program runs on JDK 10."** False. It is a compilation target, not a change to the executing JVM.
 
-**Lỗi 11 — “Cứ nâng bản feature mà không cần thử ứng dụng.”** Sai. Có thể có thay đổi behavior, dependency/native agent, reflection, JVM flag hoặc API. Cần test.
+**Mistake 11 — "Just upgrade feature releases without testing the application."** False. Behavior, dependencies/native agents, reflection, JVM flags, or APIs may change. Testing is required.
 
-**Lỗi 12 — “Update đều chính xác sau ba tháng, không cần đọc advisory.”** Sai. Có lịch phổ biến nhưng vẫn có patch khẩn cấp hoặc thay đổi kế hoạch; phải theo release notes.
+**Mistake 12 — "Updates always arrive exactly every three months, no need to read advisories."** False. There is a common cadence, but out-of-cycle patches and schedule changes occur; follow release notes.
 
-**Lỗi 13 — “`Runtime.Version.parse` sẽ tự cho biết JDK hiện cài.”** Sai. Nó chỉ phân tích chuỗi truyền vào; `Runtime.version()` mới phản ánh runtime hiện tại.
+**Mistake 13 — "`Runtime.Version.parse` automatically reports the installed JDK."** False. It only parses the supplied string; `Runtime.version()` reflects the current runtime.
 
-**Lỗi 14 — “So version bằng `String.compareTo` là đủ.”** Sai. Lexical ordering không tương đương numeric/version ordering.
+**Mistake 14 — "Comparing versions with `String.compareTo` is enough."** False. Lexical ordering is not equivalent to numeric/version ordering.
 
-**Lỗi 15 — “Một bản preview trong feature release đã là API ổn định.”** Sai. Phải kiểm tra trạng thái và yêu cầu bật/tương thích theo JEP.
+**Mistake 15 — "A preview feature in a feature release is already a stable API."** False. You must check its JEP status and enablement/compatibility requirements.
 
-## 17. Checklist vận hành và code review
+## 17. Operations and code review checklist
 
-- [ ] Đã phân biệt **feature release** (nhịp sáu tháng) với **update/patch release**.
-- [ ] Đã xác định version theo cấu trúc `FEATURE.INTERIM.UPDATE.PATCH`, không đọc như semantic versioning chung.
-- [ ] Không suy `FEATURE` từ năm hoặc ngược lại.
-- [ ] Có phân biệt EA/GA và thông tin build/optional.
-- [ ] Nếu chọn LTS, đã đọc chính sách của **đúng JDK vendor/distribution**.
-- [ ] Nếu chọn non-LTS, đã có kế hoạch nâng feature trong vòng đời ngắn hơn.
-- [ ] Đã kiểm tra runtime trong production bằng `java --version` / `Runtime.version()`, không chỉ ở local.
-- [ ] Đã kiểm tra compiler và target `javac --release` nếu cần giữ tương thích.
-- [ ] Không so version bằng chuỗi trực tiếp; dùng `Runtime.Version` khi xử lý version JDK trong Java.
-- [ ] Các JEP preview/incubator chỉ được dùng khi có policy hỗ trợ và test đầy đủ.
-- [ ] Bản cập nhật bảo mật được theo dõi theo lịch vendor, không chỉ ngày GA của feature mới.
-- [ ] CI/CD có test matrix phiên bản thực tế được hỗ trợ, kể cả distribution khác nhau nếu sản phẩm yêu cầu.
-- [ ] Deployment pin/update được artifact có thể tái lập và biết rõ build identity.
-- [ ] Khi nâng JDK, đã test thư viện, toolchain, TLS, encoding, GC và application startup.
-- [ ] Tài liệu ghi thời điểm tham chiếu các thông tin “mới nhất/LTS”, tránh biến trạng thái năm 2026 thành khẳng định vĩnh viễn.
+- [ ] Distinguished **feature release** (six-month cadence) from **update/patch release**.
+- [ ] Identified versions using the `FEATURE.INTERIM.UPDATE.PATCH` structure, not as generic semantic versioning.
+- [ ] Did not infer `FEATURE` from the calendar year or vice versa.
+- [ ] Distinguished EA/GA and build/optional information.
+- [ ] If choosing LTS, read the policy of the **exact JDK vendor/distribution**.
+- [ ] If choosing non-LTS, established a feature-upgrade plan for the shorter lifecycle.
+- [ ] Checked the runtime in production with `java --version` / `Runtime.version()`, not only locally.
+- [ ] Verified compiler and `javac --release` target if compatibility must be preserved.
+- [ ] Avoided direct string comparison for versions; used `Runtime.Version` when handling JDK versions in Java.
+- [ ] Preview/incubator JEPs are used only with policy approval and full tests.
+- [ ] Security updates are tracked on the vendor's schedule, not only on new feature GA dates.
+- [ ] CI/CD has a test matrix of actually supported versions, including different distributions if required by the product.
+- [ ] Deployments pin/update reproducible artifacts with clear build identity.
+- [ ] When upgrading JDKs, tested libraries, toolchain, TLS, encoding, GC, and application startup.
+- [ ] Documentation records the reference date for "latest/LTS" claims to avoid turning 2026 status into a permanent assertion.
 
-## 18. Câu hỏi tự kiểm tra có đáp án
+## 18. Self-check questions with answers
 
-**Câu 1.** Vì sao Java 10 và Java 11 chỉ cách nhau khoảng sáu tháng?
+**Q1.** Why are Java 10 and Java 11 only about six months apart?
 
-**Đáp án:** Mô hình time-based release lên lịch feature release khoảng sáu tháng một lần, thường tháng 3 và tháng 9. `FEATURE` tăng theo mỗi kỳ, không đợi một tập lớn tính năng hoàn tất.
+**Answer:** The time-based release model schedules feature releases roughly every six months, usually in March and September. `FEATURE` increments each cycle rather than waiting for a large set of features to complete.
 
-**Câu 2.** Số `27.0.1` có nghĩa là “Java 27 feature 0, patch 1” không?
+**Q2.** Does `27.0.1` mean "Java 27 feature 0, patch 1"?
 
-**Đáp án:** Không. Theo JEP 322: FEATURE=27, INTERIM=0, UPDATE=1, PATCH=0. Số 1 nằm ở vị trí update.
+**Answer:** No. Under JEP 322: FEATURE=27, INTERIM=0, UPDATE=1, PATCH=0. The 1 is in the update position.
 
-**Câu 3.** Vì sao `25.0.2` không phải viết `25.0.2.0`?
+**Q3.** Why isn't `25.0.2` written as `25.0.2.0`?
 
-**Đáp án:** Những thành phần zero cuối được lược bỏ theo quy tắc version number. PATCH=0 mặc định.
+**Answer:** Trailing zero components are omitted under the version-number rules. PATCH=0 is implied.
 
-**Câu 4.** `11-ea+13` cho biết gì?
+**Q4.** What does `11-ea+13` tell you?
 
-**Đáp án:** Feature=11, pre-release=ea, build=13. Đây là một version string mẫu; nó không chứng minh máy đang chạy JDK 11.
+**Answer:** Feature=11, pre-release=ea, build=13. It is an example version string; it does not prove the machine is running JDK 11.
 
-**Câu 5.** Java 27 đã GA tháng 9/2026; Java 25 LTS có tự ngừng được vendor hỗ trợ không?
+**Q5.** Java 27 reached GA in September 2026; does Java 25 LTS automatically lose vendor support?
 
-**Đáp án:** Không. Các nhánh LTS có vòng đời cập nhật/hỗ trợ riêng theo vendor. Lịch feature GA và lịch support là hai việc khác nhau.
+**Answer:** No. LTS branches have their own update/support lifecycles per vendor. Feature GA schedules and support schedules are two separate things.
 
-**Câu 6.** Tại sao không chọn JDK production bằng cách lấy số FEATURE cao nhất?
+**Q6.** Why shouldn't you pick a production JDK simply by choosing the highest FEATURE number?
 
-**Đáp án:** Cần xét LTS, vendor support/licensing, security updates, dependency compatibility, vận hành và khả năng nâng feature. “Mới nhất” không thay mọi tiêu chí lựa chọn.
+**Answer:** You must consider LTS status, vendor support/licensing, security updates, dependency compatibility, operations, and feature-upgrade capacity. "Newest" does not replace all selection criteria.
 
-**Câu 7.** `Runtime.Version.parse("27.0.1")` có cho biết chương trình đang chạy Java 27 không?
+**Q7.** Does `Runtime.Version.parse("27.0.1")` tell you the program is running Java 27?
 
-**Đáp án:** Không. Phương thức chỉ phân tích chuỗi đã nhập. Dùng `Runtime.version()` hoặc `java --version` của JVM đang chạy để biết runtime thật.
+**Answer:** No. That method only parses the supplied string. Use `Runtime.version()` or `java --version` on the running JVM to inspect the actual runtime.
 
-**Câu 8.** Vì sao không so `"10.0.9"` với `"10.0.10"` bằng `String.compareTo`?
+**Q8.** Why shouldn't you compare `"10.0.9"` and `"10.0.10"` with `String.compareTo`?
 
-**Đáp án:** So chuỗi theo thứ tự ký tự không phải so các thành phần version theo số; dùng `Runtime.Version.parse(...).compareTo(...)`.
+**Answer:** Character-by-character string comparison does not compare version components numerically; use `Runtime.Version.parse(...).compareTo(...)`.
 
-**Câu 9.** `+8` trong chuỗi `25.0.1+8-LTS` là PATCH=8 hay build=8?
+**Q9.** Is `+8` in `25.0.1+8-LTS` equal to PATCH=8 or build=8?
 
-**Đáp án:** Là **build=8**. PATCH vẫn 0 do không có thành phần PATCH khác 0 trong VNUM.
+**Answer:** It is **build=8**. PATCH remains 0 because there is no non-zero PATCH component in VNUM.
 
-**Câu 10.** LTS là API trả boolean từ JVM à?
+**Q10.** Is LTS a boolean-returning API on the JVM?
 
-**Đáp án:** Không. Đó là chỉ định hỗ trợ của vendor/distribution; optional `-LTS` có thể xuất hiện trong version string nhưng không thay hợp đồng support.
+**Answer:** No. It is a vendor/distribution support designation; optional `-LTS` may appear in the version string, but it does not replace a support contract.
 
-**Câu 11.** `javac --release 10` bảo đảm code chạy đúng trên JVM feature 10 chưa?
+**Q11.** Does `javac --release 10` guarantee code will run properly on a feature-10 JVM?
 
-**Đáp án:** Chưa. Nó giới hạn ngôn ngữ/API/class-file target khi compiler hỗ trợ; vẫn cần chạy test trên runtime mục tiêu và kiểm tra dependencies, config.
+**Answer:** Not yet. It restricts the language/API/class-file target when supported by the compiler; you still need to run tests on the target runtime and check dependencies and configuration.
 
-**Câu 12.** Lịch feature và lịch update thường khác nhau thế nào?
+**Q12.** How do the feature schedule and update schedule generally differ?
 
-**Đáp án:** Feature khoảng sáu tháng một lần, còn các update/security patch thường theo quý và có thể có bản ngoài chu kỳ. Phải kiểm tra thông báo của vendor.
+**Answer:** Features arrive roughly every six months, while updates/security patches are usually quarterly and may include out-of-cycle releases. You must check vendor announcements.
 
-**Câu 13.** Tính đến ngày 07/11/2026, bản GA gần nhất và bản Oracle LTS mới nhất là gì?
+**Q13.** As of 2026-11-07, what are the latest GA release and the latest Oracle LTS release?
 
-**Đáp án:** JDK 27 GA ngày 15/09/2026 là feature release mới nhất; JDK 25 GA tháng 9/2025 là dòng LTS mới nhất theo roadmap Oracle ở thời điểm này.
+**Answer:** JDK 27, GA on 2026-09-15, is the latest feature release; JDK 25, GA in September 2025, is the latest LTS line on Oracle's roadmap at this time.
 
-**Câu 14.** Nếu một tính năng được đưa vào JDK feature release dưới dạng preview, có nên coi nó là API ổn định không?
+**Q14.** If a feature is introduced in a JDK feature release as a preview, should it be treated as a stable API?
 
-**Đáp án:** Không. Phải kiểm tra trạng thái JEP, cờ bật và quy tắc tương thích trước khi đưa vào hợp đồng production.
+**Answer:** No. You must check the JEP status, enablement flags, and compatibility rules before incorporating it into production contracts.
 
-## 19. Tài liệu chính thức và cách cập nhật kiến thức
+## 19. Official documentation and how to keep knowledge current
 
-1. [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình feature/interim/update/patch và version string.
-2. [Oracle — Version-String Format](https://docs.oracle.com/en/java/javase/23/install/version-string-format.html): cách đọc version number trong mô hình sáu tháng; quy tắc lược bỏ zero cuối.
-3. [Java SE — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): `feature()`, `interim()`, `update()`, `patch()`, `pre()`, `build()` và `parse()`.
-4. [Java SE — Runtime.version()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): hỏi phiên bản runtime hiện tại.
-5. [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): các nhánh LTS/non-LTS và thời hạn hỗ trợ (khác biệt theo vendor).
-6. [Oracle — Java 27 GA announcement, 15/09/2026](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/): ví dụ bản feature đã GA gần nhất tại thời điểm biên soạn.
-7. [OpenJDK — JDK Releases](https://jdk.java.net/): các build GA/early access và thông tin JDK từ OpenJDK.
-8. [Oracle — Java Platform, Standard Edition Documentation](https://docs.oracle.com/en/java/javase/): tài liệu cho phiên bản nền tảng đang sử dụng và release notes.
+1. [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): feature/interim/update/patch model and version strings.
+2. [Oracle — Version-String Format](https://docs.oracle.com/en/java/javase/23/install/version-string-format.html): how to read version numbers in the six-month model; trailing-zero omission rules.
+3. [Java SE — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): `feature()`, `interim()`, `update()`, `patch()`, `pre()`, `build()`, and `parse()`.
+4. [Java SE — Runtime.version()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): querying the current runtime version.
+5. [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): LTS/non-LTS branches and support timelines (varies by vendor).
+6. [Oracle — Java 27 GA announcement, 15/09/2026](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/): example of the latest GA feature release at the time of writing.
+7. [OpenJDK — JDK Releases](https://jdk.java.net/): GA/early-access builds and JDK information from OpenJDK.
+8. [Oracle — Java Platform, Standard Edition Documentation](https://docs.oracle.com/en/java/javase/): documentation and release notes for the platform version in use.
 
-**Lưu ý cập nhật:** Các mốc “mới nhất” trong bài được kiểm chứng **đến 07/11/2026**. Khi đọc hoặc tái sử dụng sau thời điểm đó, hãy kiểm tra lại **JDK GA, lịch support và policy của vendor**; mô hình JEP 322 và cách dùng API `Runtime.Version` là những kiến thức nền đang tiếp tục áp dụng.
+**Update note:** The "latest" milestones in this lesson were verified **as of 2026-11-07**. When reading or reusing this material after that date, re-check **GA JDKs, support schedules, and vendor policies**; the JEP 322 model and usage of the `Runtime.Version` API remain foundational knowledge in active use.
 
-**Kết luận:** Java 10 đánh dấu mô hình phiên bản theo lịch được làm rõ trong JEP 322: **feature tăng theo nhịp khoảng sáu tháng**, **update/patch** được quản lý riêng, còn **LTS** thuộc về chiến lược hỗ trợ của nhà cung cấp. Hiểu đúng `FEATURE.INTERIM.UPDATE.PATCH`, build metadata và runtime thực tế sẽ giúp chọn JDK, triển khai bản vá và xây dựng ma trận kiểm thử một cách có cơ sở — không dựa vào cảm giác “số càng lớn càng tốt”.
+**Conclusion:** Java 10 marks the time-based version model clarified in JEP 322: **features advance on an approximately six-month cadence**, **updates/patches** are managed separately, and **LTS** belongs to the vendor's support strategy. Properly understanding `FEATURE.INTERIM.UPDATE.PATCH`, build metadata, and the actual runtime helps you select a JDK, roll out patches, and build a test matrix on a sound basis — rather than relying on the gut feeling that "a bigger number is always better."

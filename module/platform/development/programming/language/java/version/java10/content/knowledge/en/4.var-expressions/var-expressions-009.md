@@ -1,12 +1,12 @@
-# Suy luận kiểu từ phương thức trả về giao diện hoặc lớp cụ thể với `var`
+# Type Inference from Methods Returning Interfaces vs. Concrete Classes with `var`
 
-Khi viết `var result = someMethod();`, Java suy luận **kiểu tĩnh của biến từ kiểu của biểu thức gọi phương thức tại thời điểm biên dịch**. Trường hợp phương thức thông thường không có tham số kiểu cần suy luận, đó là **kiểu trả về được khai báo trong chữ ký phương thức được chọn**, chứ không phải lớp thực tế của đối tượng mà phương thức tạo ra khi chạy.
+When writing `var result = someMethod();`, Java infers **the variable's static type from the compile-time type of the method call expression**. For an ordinary method without type parameters to infer, that is the **return type declared in the selected method's signature**, rather than the actual class of the object the method creates at runtime.
 
-Đây là một điểm quan trọng của `var`, có từ Java 10 và **vẫn áp dụng trong Java hiện đại**: `var` rút ngắn cách viết biến cục bộ, nhưng không tạo ra kiểu động và không tự “nhìn xuyên” giao diện để lộ mọi phương thức riêng của lớp triển khai.
+This is an important aspect of `var`, present since Java 10 and **still applicable in modern Java**: `var` shortens local variable declarations, yet it does not introduce dynamic typing and does not "see through" an interface to expose every implementation-specific method.
 
-## 1. Kiểu khai báo và lớp thực tế là hai điều khác nhau
+## 1. Declared Type and Actual Class Are Two Different Things
 
-Xem phương thức sau:
+Look at the following method:
 
 ~~~java
 import java.util.ArrayList;
@@ -17,95 +17,95 @@ static List<String> loadNames() {
 }
 ~~~
 
-*Đây là đoạn minh họa phương thức, cần đặt trong một lớp; chưa phải chương trình độc lập.*
+*This is a method snippet that must be placed inside a class; it is not a standalone program.*
 
-Trong `static List<String> loadNames()`, **`List<String>` là kiểu trả về công khai theo chữ ký**, còn `new ArrayList<>(...)` tạo ra một đối tượng thực tế thuộc lớp `ArrayList`. Bên gọi nhìn thấy hợp đồng `List<String>`:
+In `static List<String> loadNames()`, **`List<String>` is the public return type per the signature**, while `new ArrayList<>(...)` creates an actual runtime object of class `ArrayList`. The caller sees the `List<String>` contract:
 
 ~~~java
-var names = loadNames();       // Suy luận: List<String>
-String first = names.get(0);   // Hợp lệ: get là phương thức của List
-names.add("Mai");              // Có thể gọi theo kiểu List; khả năng sửa được phụ thuộc đối tượng
+var names = loadNames();       // Inferred: List<String>
+String first = names.get(0);   // Valid: get is a List method
+names.add("Mai");              // Callable per List; mutability depends on the object
 
-// names.ensureCapacity(20);  // Lỗi biên dịch: List không khai báo ensureCapacity
+// names.ensureCapacity(20);  // Compile error: List does not declare ensureCapacity
 ~~~
 
-`ArrayList` có `ensureCapacity`, nhưng `names` đã được suy luận là `List<String>`. Việc phương thức hiện trả về một `ArrayList` **không làm kiểu tĩnh của `names` đổi thành `ArrayList<String>`**.
+`ArrayList` has `ensureCapacity`, yet `names` was inferred as `List<String>`. The fact that the method currently returns an `ArrayList` **does not change `names`'s static type to `ArrayList<String>`**.
 
-Có thể quan sát lớp thực tế lúc chạy bằng `names.getClass()`, song kết quả đó không sửa các quy tắc kiểm tra kiểu khi biên dịch. Một phương thức được phép trả về một lớp triển khai khác ở lần gọi sau, miễn là nó đáp ứng kiểu trả về đã khai báo.
+You can observe the actual runtime class via `names.getClass()`, though that result does not alter compile-time type-checking rules. A method is allowed to return a different implementation class on a later call, as long as it satisfies the declared return type.
 
-**Ba lớp thông tin cần phân biệt:**
+**Three layers of information to distinguish:**
 
-1. **Chữ ký tại điểm gọi:** phương thức khai báo trả về kiểu nào (ví dụ `List<String>`).
-2. **Kiểu suy luận của `var`:** kiểu của biểu thức gọi phương thức theo trình biên dịch (thường là `List<String>` như chữ ký trên).
-3. **Lớp đối tượng lúc chạy:** đối tượng thực tế (ví dụ `ArrayList`, `LinkedList` hoặc một lớp phù hợp khác).
+1. **Signature at the call site:** what type the method declares it returns (e.g., `List<String>`).
+2. **Type inferred by `var`:** the type of the method call expression according to the compiler (typically `List<String>` as in the signature above).
+3. **Runtime object class:** the actual object (e.g., `ArrayList`, `LinkedList`, or another matching class).
 
-## 2. Khi phương thức khai báo trả về giao diện
+## 2. When a Method Declares an Interface Return Type
 
-Nếu chữ ký là `List<String>`, `Collection<String>`, `Map<String, Integer>` hoặc một giao diện khác, biến khai báo bằng `var` nhận **kiểu giao diện đó cùng các đối số kiểu generic phù hợp**.
+If the signature is `List<String>`, `Collection<String>`, `Map<String, Integer>`, or another interface, a variable declared with `var` receives **that interface type along with the corresponding generic type arguments**.
 
 ~~~java
 static java.util.Collection<String> loadCollection() {
     return new java.util.ArrayList<>(java.util.List.of("A", "B"));
 }
 
-// Đặt trong phương thức:
+// Placed inside a method:
 var items = loadCollection(); // Collection<String>
 System.out.println(items.size());
 ~~~
 
-Người đọc có thể dùng các phương thức được khai báo trên `Collection` (`size`, `iterator`, `contains`, v.v.). Không thể gọi `items.get(0)` vì `Collection` không có `get(int)`, kể cả khi đối tượng thực tế là `ArrayList`.
+Readers can use methods declared on `Collection` (`size`, `iterator`, `contains`, etc.). You cannot call `items.get(0)` because `Collection` has no `get(int)`, even when the actual object is an `ArrayList`.
 
-Điều này thể hiện nguyên tắc *lập trình theo giao diện*: bên gọi dựa trên hợp đồng công khai. Thay đổi triển khai bên trong `loadCollection()` thường không bắt buộc sửa mã bên gọi nếu chữ ký và hành vi cam kết vẫn giữ nguyên.
+This reflects the principle of *programming to an interface*: the caller relies on the public contract. Changing the internal implementation of `loadCollection()` generally does not require editing caller code if the signature and promised behavior stay intact.
 
-| Chữ ký hoặc biểu thức tại điểm gọi | Kiểu `var` suy luận | Điểm cần nhớ |
+| Signature or expression at call site | Type inferred by `var` | Point to remember |
 | --- | --- | --- |
-| `List<String> fetch()` | `List<String>` | Chỉ gọi được API của `List` và các kiểu cha |
-| `Collection<String> fetch()` | `Collection<String>` | Không có `get(int)` của `List` |
-| `Map<String, Integer> fetch()` | `Map<String, Integer>` | Giữ nguyên tham số generic |
-| `Object fetch()` | `Object` | Không tự suy luận thành lớp của đối tượng được trả về |
-| `ArrayList<String> fetch()` | `ArrayList<String>` | Dùng được cả API riêng của `ArrayList` |
+| `List<String> fetch()` | `List<String>` | Only `List` API and supertypes are callable |
+| `Collection<String> fetch()` | `Collection<String>` | Lacks `List`'s `get(int)` |
+| `Map<String, Integer> fetch()` | `Map<String, Integer>` | Preserves generic type parameters |
+| `Object fetch()` | `Object` | Does not infer the class of the returned object |
+| `ArrayList<String> fetch()` | `ArrayList<String>` | Can also use `ArrayList`-specific API |
 
-Các dòng trong bảng là các **chữ ký ví dụ độc lập**; không thể đặt nhiều phương thức `fetch()` trùng tên, trùng tham số chỉ khác kiểu trả về vào cùng một lớp Java.
+Rows in the table are **independent example signatures**; you cannot place multiple `fetch()` methods with the same name and parameters differing only in return type inside the same Java class.
 
-## 3. Khi phương thức khai báo trả về lớp cụ thể
+## 3. When a Method Declares a Concrete Class Return Type
 
-Nếu phương thức **khai báo** trả về `ArrayList<String>`, kiểu suy luận của `var` là `ArrayList<String>`:
+If a method **declares** a return type of `ArrayList<String>`, the type inferred by `var` is `ArrayList<String>`:
 
 ~~~java
 static java.util.ArrayList<String> loadArrayList() {
     return new java.util.ArrayList<>(java.util.List.of("An", "Bình"));
 }
 
-// Đặt trong phương thức:
+// Placed inside a method:
 var names = loadArrayList();  // ArrayList<String>
-names.ensureCapacity(20);    // Hợp lệ: phương thức của ArrayList
+names.ensureCapacity(20);    // Valid: ArrayList method
 ~~~
 
-Lưu ý: `ensureCapacity(20)` chỉ điều chỉnh khả năng chứa nội bộ, không thêm 20 phần tử vào danh sách.
+Note: `ensureCapacity(20)` only adjusts internal capacity; it does not add 20 elements to the list.
 
-So sánh hai tình huống:
+Compare the two cases:
 
 ~~~java
-var a = loadNames();      // List<String>, do chữ ký loadNames()
-var b = loadArrayList();  // ArrayList<String>, do chữ ký loadArrayList()
+var a = loadNames();      // List<String>, per loadNames() signature
+var b = loadArrayList();  // ArrayList<String>, per loadArrayList() signature
 
-// a.ensureCapacity(20);  // Lỗi biên dịch
-b.ensureCapacity(20);     // Hợp lệ
+// a.ensureCapacity(20);  // Compile error
+b.ensureCapacity(20);     // Valid
 ~~~
 
-Cả `a` và `b` có thể đang trỏ tới đối tượng `ArrayList`, nhưng kiểu tĩnh của chúng khác nhau. Không có bước suy luận lại kiểu trong lúc chạy.
+Both `a` and `b` may point to `ArrayList` objects, yet their static types differ. There is no type re-inference step at runtime.
 
-Đôi khi nên chủ động khai báo kiểu giao diện ngay cả khi phương thức trả về lớp cụ thể:
+Sometimes it is wise to explicitly declare the interface type even when the method returns a concrete class:
 
 ~~~java
 java.util.List<String> names = loadArrayList();
 ~~~
 
-Cách này làm rõ rằng phần mã phía sau chỉ cần hợp đồng `List`. Ngược lại, `var names = loadArrayList();` chọn đúng kiểu `ArrayList<String>`; đó là lựa chọn hợp lệ khi kiểu cụ thể hữu ích và rõ ràng.
+This makes clear that subsequent code only needs the `List` contract. Conversely, `var names = loadArrayList();` picks the exact `ArrayList<String>` type; that is a valid choice when the concrete type is useful and clear.
 
-## 4. Chương trình chạy được: cùng lớp đối tượng, hai kiểu tĩnh
+## 4. Runnable Program: Same Object Class, Two Static Types
 
-Lưu thành tệp **`VarFromMethodReturnDemo.java`**:
+Save as **`VarFromMethodReturnDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -122,8 +122,8 @@ public class VarFromMethodReturnDemo {
     }
 
     public static void main(String[] args) {
-        var byInterface = asInterface();  // Kiểu tĩnh: List<String>
-        var byConcrete = asConcrete();    // Kiểu tĩnh: ArrayList<String>
+        var byInterface = asInterface();  // Static type: List<String>
+        var byConcrete = asConcrete();    // Static type: ArrayList<String>
 
         System.out.println("interface first=" + byInterface.get(0));
         System.out.println("interface runtime="
@@ -131,29 +131,29 @@ public class VarFromMethodReturnDemo {
         System.out.println("concrete runtime="
                 + byConcrete.getClass().getSimpleName());
 
-        // Hợp lệ: LinkedList<String> cũng triển khai List<String>.
+        // Valid: LinkedList<String> also implements List<String>.
         byInterface = new LinkedList<>(List.of("Mai"));
 
-        // Hợp lệ: byConcrete có kiểu tĩnh ArrayList<String>.
+        // Valid: byConcrete has static type ArrayList<String>.
         byConcrete.ensureCapacity(20);
 
         System.out.println("reassigned first=" + byInterface.get(0));
 
-        // Không hợp lệ (nếu bỏ chú thích):
-        // byInterface.ensureCapacity(20);  // List không có phương thức này
-        // byConcrete = new LinkedList<String>(); // Không phải ArrayList<String>
+        // Invalid (if uncommented):
+        // byInterface.ensureCapacity(20);  // List has no such method
+        // byConcrete = new LinkedList<String>(); // Not an ArrayList<String>
     }
 }
 ~~~
 
-Chạy bằng **JDK 17 trở lên** (cú pháp được dùng trong ví dụ tương thích Java 10):
+Run with **JDK 17 or later** (the syntax used in the example is Java 10 compatible):
 
 ~~~bash
 javac VarFromMethodReturnDemo.java
 java VarFromMethodReturnDemo
 ~~~
 
-Kết quả `stdout`:
+`stdout` output:
 
 ~~~text
 interface first=An
@@ -162,18 +162,18 @@ concrete runtime=ArrayList
 reassigned first=Mai
 ~~~
 
-Cách đọc kết quả:
+How to read the output:
 
-- `byInterface` có kiểu **`List<String>`** vì `asInterface()` khai báo như vậy; lúc đầu đối tượng thực tế là `ArrayList`.
-- `byConcrete` có kiểu **`ArrayList<String>`** vì `asConcrete()` khai báo như vậy. Do đó gọi được `ensureCapacity`.
-- Biến `byInterface` được phép nhận một `LinkedList<String>` mới sau đó vì cả hai triển khai `List<String>`. Phép gán không làm kiểu tĩnh `byInterface` thay đổi.
-- `byConcrete` không thể nhận `LinkedList<String>` bởi đó không phải `ArrayList<String>`.
+- `byInterface` has type **`List<String>`** because `asInterface()` declares it so; initially the actual object is `ArrayList`.
+- `byConcrete` has type **`ArrayList<String>`** because `asConcrete()` declares it so. Thus `ensureCapacity` is callable.
+- `byInterface` is allowed to receive a new `LinkedList<String>` afterward because both implement `List<String>`. Assignment does not change `byInterface`'s static type.
+- `byConcrete` cannot receive `LinkedList<String>` because that is not an `ArrayList<String>`.
 
-Đừng dùng `getClass()` làm căn cứ chọn phương thức được phép gọi trong mã nguồn. Nó mô tả lớp đối tượng ở **thời điểm chạy**, còn kiểm tra lời gọi phương thức dựa trên kiểu tĩnh.
+Do not use `getClass()` as a basis for deciding which methods can be called in source code. It describes the object's class at **runtime**, whereas method call checks rely on the static type.
 
-## 5. Kiểu của biến còn phụ thuộc vào kiểu của đối tượng gọi phương thức
+## 5. Variable Type Also Depends on the Receiver Object's Type
 
-Java chọn chữ ký phương thức bằng thông tin kiểu ở **điểm gọi**. Đây là trường hợp đáng chú ý khi lớp triển khai override phương thức và khai báo kiểu trả về cụ thể hơn (*covariant return type*).
+Java selects a method signature using type information at the **call site**. This is notable when an implementation class overrides a method and declares a more specific return type (*covariant return type*).
 
 ~~~java
 import java.util.ArrayList;
@@ -190,7 +190,7 @@ class LocalNameSource implements NameSource {
     }
 }
 
-// Các dòng sau đặt trong một phương thức:
+// Lines placed inside a method:
 NameSource source = new LocalNameSource();
 var fromInterface = source.load();            // List<String>
 
@@ -198,89 +198,89 @@ LocalNameSource concreteSource = new LocalNameSource();
 var fromConcrete = concreteSource.load();     // ArrayList<String>
 ~~~
 
-Cùng một đối tượng triển khai `LocalNameSource`, nhưng biểu thức `source.load()` được phân tích theo kiểu tĩnh `NameSource` nên có kiểu `List<String>`. Biểu thức `concreteSource.load()` dùng chữ ký override trên `LocalNameSource`, trả về `ArrayList<String>`.
+Both use the same `LocalNameSource` implementation object, yet `source.load()` is analyzed using static type `NameSource` and thus has type `List<String>`. `concreteSource.load()` uses the overridden signature on `LocalNameSource`, returning `ArrayList<String>`.
 
-Java vẫn dùng cơ chế dispatch động để chạy phần triển khai phù hợp; **dispatch động không biến `var` thành kiểu động**. Nếu thấy kết quả suy luận khác mong đợi, kiểm tra cả **kiểu của biến/biểu thức đứng trước dấu chấm** lẫn chữ ký phương thức được chọn.
+Java still uses dynamic dispatch to execute the appropriate implementation; **dynamic dispatch does not turn `var` into a dynamic type**. If inference differs from expectations, inspect both **the type of the variable/expression before the dot** and the selected method signature.
 
-## 6. Trường hợp generic: vì sao không phải lúc nào cũng đọc mỗi chữ ký là đủ?
+## 6. Generics: Why Reading Just the Signature Isn't Always Enough
 
-Với phương thức generic, kiểu trả về có thể chứa tham số kiểu như `T`. Trình biên dịch suy luận `T` từ đối số và ngữ cảnh hợp lệ **trước khi** có kiểu cuối cùng của biểu thức gọi phương thức. `var` lấy kiểu của biểu thức đó.
+With generic methods, the return type can contain type parameters like `T`. The compiler infers `T` from arguments and valid context **before** arriving at the final type of the method call expression. `var` takes that expression's type.
 
-Ví dụ trong thư viện chuẩn:
+Standard library examples:
 
 ~~~java
 import java.util.Collections;
 import java.util.List;
 
-// Các khai báo sau đặt trong một phương thức:
+// Declarations placed inside a method:
 var unknown = Collections.emptyList();          // List<Object>
 List<String> expected = Collections.emptyList(); // List<String>
 var explicit = Collections.<String>emptyList();  // List<String>
 var byArgument = Collections.singletonList("An");// List<String>
 ~~~
 
-`Collections.emptyList()` có chữ ký generic dạng `<T> List<T> emptyList()`. Khi gán vào `List<String> expected`, kiểu đích từ bên trái giúp suy luận `T = String`. Với `var unknown`, **không có kiểu đích `List<String>` từ biến bên trái**, và lời gọi không có đối số để chỉ ra `T`, nên kiểu được suy luận trong trường hợp này là `List<Object>`.
+`Collections.emptyList()` has a generic signature like `<T> List<T> emptyList()`. When assigned to `List<String> expected`, the target type from the left helps infer `T = String`. With `var unknown`, **there is no `List<String>` target type from the left-hand variable**, and the call has no arguments indicating `T`, so the inferred type in this case is `List<Object>`.
 
-Hai cách cho ý định `List<String>` rõ ràng là:
+Two ways to make a `List<String>` intent clear:
 
 ~~~java
 List<String> names = Collections.emptyList();
 var names2 = Collections.<String>emptyList();
 ~~~
 
-Trong khi đó, `Collections.singletonList("An")` có đối số kiểu `String`, cung cấp dữ kiện để suy luận kết quả `List<String>` ngay cả khi bên trái dùng `var`.
+Meanwhile, `Collections.singletonList("An")` has a `String` argument, providing the evidence needed to infer a `List<String>` result even when `var` is on the left.
 
-**Cẩn thận:** `Collections.emptyList()` và `List.of(...)` trả về các danh sách không hỗ trợ thêm/xóa phần tử theo API; tính chất này đến từ phương thức tạo danh sách, **không phải từ `var`**. `List<String>` mô tả kiểu phần tử và API, không hứa rằng danh sách có thể sửa được.
+**Careful:** `Collections.emptyList()` and `List.of(...)` return lists that do not support adding/removing elements per their API; this property comes from the list-creating method, **not from `var`**. `List<String>` describes the element type and API, without promising that the list is mutable.
 
-### Phương thức khai báo trả về `Object`
+### Methods Declared to Return `Object`
 
 ~~~java
 static Object loadText() {
     return "Java";
 }
 
-// Trong phương thức:
-var value = loadText();        // Object, dù đối tượng thực tế là String
-// value.length();             // Lỗi biên dịch: Object không có length()
-String text = (String) value;  // Ép kiểu tường minh; chỉ an toàn khi đúng lớp thực tế
+// Inside a method:
+var value = loadText();        // Object, even though the actual object is String
+// value.length();             // Compile error: Object has no length()
+String text = (String) value;  // Explicit cast; safe only when the actual class matches
 ~~~
 
-Nếu API luôn trả về `String`, việc sửa chữ ký thành `String loadText()` khi phù hợp hợp đồng sẽ tạo mã gọi dễ hiểu hơn. Tránh ép kiểu chỉ để bù cho một hợp đồng kiểu trả về quá rộng, trừ khi API buộc phải có kiểu rộng và bạn đã xử lý tính an toàn của phép ép kiểu.
+If an API always returns `String`, updating its signature to `String loadText()` when consistent with the contract makes calling code much easier to read. Avoid casting merely to compensate for an overly broad return-type contract, unless the API genuinely requires a broad type and you handle cast safety properly.
 
-## 7. `var` không thay đổi quy tắc generic hoặc tính bất biến
+## 7. `var` Does Not Alter Generic Rules or Mutability
 
-Với `var names = asInterface();`, tham số kiểu `String` được giữ lại. Vì thế:
+With `var names = asInterface();`, the `String` type argument is preserved. Hence:
 
 ~~~java
 var names = asInterface(); // List<String>
-names.add("Mai");         // Hợp lệ với danh sách ArrayList được trả về trong ví dụ
-// names.add(123);        // Lỗi biên dịch: Integer không tương thích String
+names.add("Mai");         // Valid for the ArrayList returned in the example
+// names.add(123);        // Compile error: Integer is incompatible with String
 ~~~
 
-`var` không bỏ kiểm tra generic và không thay thế `List<String>` bằng một “danh sách bất kỳ”.
+`var` does not skip generic type checking and does not replace `List<String>` with an "arbitrary list".
 
-Tương tự, `final var names = asInterface();` có kiểu tĩnh `List<String>`, đồng thời cấm **gán lại biến `names`**. Nó không tự ngăn `names.add("Mai")` nếu đối tượng thực tế cho phép sửa. `final` và `var` giải quyết hai vấn đề khác nhau: khóa phép gán và suy luận kiểu tĩnh.
+Similarly, `final var names = asInterface();` has static type `List<String>` while forbidding **reassigning the `names` variable**. It does not prevent `names.add("Mai")` if the underlying object allows mutation. `final` and `var` address two separate concerns: locking reassignment and static type inference.
 
-Với phương thức trả về giao diện `List<String>`, bản thân interface không quyết định liệu danh sách có sửa được hay không. Ví dụ một phương thức có thể trả về `ArrayList` có thể sửa; phương thức khác có thể trả về `List.of(...)` không sửa được. Không dùng tên biến `var` để suy đoán khả năng thay đổi.
+For a method returning the `List<String>` interface, the interface itself does not determine whether the list is mutable. One method might return a mutable `ArrayList`; another might return an unmodifiable `List.of(...)`. Do not rely on `var` variable naming to deduce mutability.
 
-## 8. Chọn kiểu tường minh hay `var` trong mã thực tế
+## 8. Choosing Explicit Types vs. `var` in Real-World Code
 
-| Tình huống | Viết gì? | Lý do |
+| Situation | What to write? | Reason |
 | --- | --- | --- |
-| `loadNames()` trả về `List<String>` và ngữ cảnh đã rõ | `var names = loadNames();` | Gọn, vẫn giữ hợp đồng `List<String>` |
-| Người đọc không thể đoán kiểu trả về từ tên phương thức | `List<String> names = loadNames();` | Giúp thấy API ngay tại vị trí khai báo |
-| Muốn cố ý chỉ sử dụng giao diện dù factory trả về `ArrayList` | `List<String> names = asConcrete();` | Nêu rõ phụ thuộc vào giao diện |
-| Thực sự cần phương thức riêng của `ArrayList` và API trả về `ArrayList` | `var buffer = asConcrete();` | Suy luận đúng kiểu cụ thể |
-| Gọi generic factory mà không đủ dữ kiện về `T` | `List<String> names = Collections.emptyList();` | Giữ rõ kiểu phần tử mong muốn |
-| Muốn biến tham chiếu chỉ được gán một lần | `final var names = loadNames();` | Không thay đổi kiểu suy luận, nhưng chặn gán lại |
+| `loadNames()` returns `List<String>` and context is clear | `var names = loadNames();` | Concise, while preserving the `List<String>` contract |
+| Readers cannot guess the return type from the method name | `List<String> names = loadNames();` | Makes the API visible right at the declaration |
+| Intentionally programming to the interface even though factory returns `ArrayList` | `List<String> names = asConcrete();` | Explicitly documents interface dependency |
+| Genuinely need `ArrayList`-specific methods and API returns `ArrayList` | `var buffer = asConcrete();` | Accurately infers the concrete type |
+| Calling a generic factory without enough info for `T` | `List<String> names = Collections.emptyList();` | Keeps the desired element type explicit |
+| Want a reference variable assigned only once | `final var names = loadNames();` | Does not alter inferred type, yet blocks reassignment |
 
-**Quy tắc thực hành:** Khi gặp `var x = service.method();`, hãy xem **chữ ký trả về của `method()` trên kiểu tĩnh của `service`**. Nếu đó là phương thức generic, kiểm tra cả quy tắc suy luận tham số kiểu ở lời gọi. Nếu kiểu không dễ đoán và ảnh hưởng cách dùng biến, viết kiểu tường minh là lựa chọn tốt.
+**Practical rule:** When reading `var x = service.method();`, check **the return signature of `method()` on the static type of `service`**. If it is a generic method, also check type-argument inference rules at the call. If the type is not easy to guess and affects how the variable is used, writing an explicit type is a good choice.
 
-Chữ ký phương thức luôn phải khai báo kiểu trả về hợp lệ; `var` không được dùng làm kiểu trả về cho phương thức. Nó là cơ chế suy luận kiểu cho các vị trí khai báo biến mà Java hỗ trợ, đặc biệt biến cục bộ có biểu thức khởi tạo.
+Method signatures must always declare a valid return type; `var` cannot be used as a method return type. It is a type-inference mechanism for variable declaration sites supported by Java, especially local variables with initializer expressions.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Giả sử các phương thức được khai báo như sau (mỗi chữ ký nằm trong một lớp thích hợp):
+Assume the following methods are declared as shown (each signature inside an appropriate class):
 
 ~~~java
 static java.util.List<String> api() {
@@ -296,7 +296,7 @@ static Object genericApi() {
 }
 ~~~
 
-Trong một phương thức khác, xét:
+Inside another method, consider:
 
 ~~~java
 var a = api();
@@ -308,21 +308,21 @@ var c = genericApi();
 // c.length();
 ~~~
 
-**Câu hỏi:** Kiểu tĩnh của `a`, `b`, `c` lần lượt là gì? Dòng gọi phương thức nào trong ba dòng cuối biên dịch được nếu bỏ chú thích? Kiểu thực tế có thể khác kiểu tĩnh ở điểm nào?
+**Questions:** What are the static types of `a`, `b`, and `c`, respectively? Which of the last three method call lines would compile if uncommented? How might the actual runtime types differ from the static types?
 
-**Đáp án:**
+**Answers:**
 
-1. `a` là `List<String>`, dù `api()` trả về đối tượng `ArrayList`. Không thể gọi `a.ensureCapacity(10)` vì `List` không khai báo phương thức đó.
-2. `b` là `ArrayList<String>`, nên `b.ensureCapacity(10)` hợp lệ.
-3. `c` là `Object`, dù thực tế chứa `String`. Không thể gọi `c.length()` vì `Object` không có phương thức `length()`.
-4. Cả ba đối tượng đều có thể có lớp runtime cụ thể khác với kiểu tĩnh: `a` và `b` thực tế là `ArrayList`; `c` là `String`. Kiểu tĩnh mới là căn cứ Java dùng để kiểm tra các lời gọi trong ví dụ.
+1. `a` is `List<String>`, even though `api()` returns an `ArrayList` object. You cannot call `a.ensureCapacity(10)` because `List` does not declare that method.
+2. `b` is `ArrayList<String>`, so `b.ensureCapacity(10)` is valid.
+3. `c` is `Object`, even though it actually holds a `String`. You cannot call `c.length()` because `Object` has no `length()` method.
+4. All three objects can have concrete runtime classes different from their static types: `a` and `b` are actually `ArrayList`; `c` is `String`. The static type is what Java uses to check the calls in the example.
 
-## 10. Điều cần nhớ
+## 10. Things to Remember
 
-- **`var` lấy kiểu của biểu thức ở thời điểm biên dịch.** Với lời gọi phương thức thông thường, kiểu đó gắn với chữ ký trả về được chọn tại điểm gọi.
-- **Phương thức khai báo giao diện** → biến `var` thường có kiểu giao diện, dù đối tượng thực tế thuộc lớp cụ thể.
-- **Phương thức khai báo lớp cụ thể** → biến `var` có kiểu lớp cụ thể, nếu không có quy tắc generic đặc biệt làm thay đổi kết quả.
-- **Với generic**, kiểu của biểu thức còn phụ thuộc vào suy luận tham số kiểu và ngữ cảnh lời gọi; `var` không cung cấp kiểu đích giống `List<String> names = ...`.
-- **Kiểu tĩnh khác lớp runtime**; `getClass()` không làm xuất hiện thêm phương thức trên kiểu tĩnh của biến.
+- **`var` takes the compile-time type of the expression.** For ordinary method calls, that type ties to the return signature selected at the call site.
+- **Method declares an interface** → `var` variable normally gets the interface type, even if the actual object is a concrete class.
+- **Method declares a concrete class** → `var` variable gets the concrete class type, unless special generic rules alter the result.
+- **With generics**, the expression's type also depends on type-argument inference and call context; `var` does not supply a target type like `List<String> names = ...`.
+- **Static type differs from runtime class**; `getClass()` does not make additional methods available on the variable's static type.
 
-Tham khảo: [Java Language Specification — Local Variable Declarations (`14.4)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4) và [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286).
+References: [Java Language Specification — Local Variable Declarations (§14.4)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4) and [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286).

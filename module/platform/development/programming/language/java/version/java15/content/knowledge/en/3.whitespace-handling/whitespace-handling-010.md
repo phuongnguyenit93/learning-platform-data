@@ -1,66 +1,66 @@
-# Java 15 — Cảnh báo compiler với `-Xlint:text-blocks`: kiểm soát khoảng trắng trong Text Blocks
+# Java 15 — Compiler Warnings with `-Xlint:text-blocks`: Controlling Whitespace in Text Blocks
 
-## 1. Vấn đề cần nhận biết
+## 1. The Problem to Recognize
 
-**Text Blocks** trở thành tính năng chính thức từ Java 15 và vẫn được sử dụng trong Java hiện đại để viết chuỗi nhiều dòng rõ ràng hơn, chẳng hạn JSON, SQL, HTML, log template và dữ liệu kiểm thử. Giá trị của một text block vẫn là `String`. Trình biên dịch chuẩn hóa dòng, loại **khoảng trắng thụt đầu dòng chỉ để trình bày** (*incidental indentation*) và loại khoảng trắng cuối dòng trước khi xử lý các escape sequence.
+**Text Blocks** became a permanent feature in Java 15 and continue to be used in modern Java for writing multi-line strings more clearly, such as JSON, SQL, HTML, log templates, and test data. A text block's value is still a `String`. The compiler normalizes line endings, strips **leading indentation meant only for layout** (*incidental indentation*), and strips trailing line whitespace before processing escape sequences.
 
-Chính vì dấu cách và tab thường không hiển thị rõ trong editor, text block có thể **biên dịch thành công nhưng tạo chuỗi khác ý định**. Javac cung cấp cảnh báo riêng để phát hiện hai kiểu rủi ro này:
+Precisely because spaces and tabs are often invisible in editors, a text block can **compile successfully yet produce a different string than intended**. `javac` provides dedicated warnings to catch two kinds of such risks:
 
 ~~~bash
-javac -Xlint:text-blocks TenLop.java
+javac -Xlint:text-blocks ClassName.java
 ~~~
 
-Tùy chọn `-Xlint:text-blocks` **vẫn có trong tài liệu `javac` của các JDK hiện đại**, không phải cơ chế preview hoặc cách viết đã lỗi thời. Nó áp dụng lúc **biên dịch bằng `javac`**, không phải tham số cho lệnh `java` chạy chương trình.
+The `-Xlint:text-blocks` option **remains documented in `javac` across modern JDKs**, and is neither a preview mechanism nor a deprecated flag. It applies at **compile time with `javac`**, not as an argument to the `java` launch command.
 
-Mục tiêu sau bài:
+Goals after this lesson:
 
-- Hiểu vì sao khoảng trắng hiển thị trong nguồn và khoảng trắng nằm trong `String` có thể khác nhau.
-- Phân biệt hai thông báo `[text-blocks] inconsistent white space indentation` và `[text-blocks] trailing white space will be removed`.
-- Bật và đọc đúng cảnh báo bằng `javac`; biết khi nào `-Werror` làm quá trình build thất bại.
-- Sửa nguồn để vừa tránh cảnh báo vừa giữ **đúng nội dung chuỗi cần thiết**, đặc biệt bằng escape `\s`.
-- Tích hợp kiểm tra vào bước biên dịch của dự án và đánh giá đúng giới hạn của lint.
+- Understand why whitespace displayed in source code and whitespace inside the `String` can differ.
+- Distinguish the two messages `[text-blocks] inconsistent white space indentation` and `[text-blocks] trailing white space will be removed`.
+- Enable and correctly interpret warnings with `javac`; know when `-Werror` fails the build.
+- Fix source code to both eliminate warnings and preserve **the exact required string content**, especially using the `\s` escape.
+- Integrate checks into the project build and accurately assess the limits of the lint.
 
-## 2. Cơ chế khoảng trắng: tại sao compiler cần cảnh báo?
+## 2. Whitespace Mechanics: Why Does the Compiler Need to Warn?
 
-Một text block có cú pháp ba dấu nháy kép mở `"""`, **ngay sau đó phải có xuống dòng**; ba dấu nháy kép đóng kết thúc nội dung. Ví dụ:
+A text block uses three opening double quotes `"""`, **immediately followed by a line break**; three closing double quotes end the content. Example:
 
 ~~~java
 String message = """
-    Xin chào,
+    Hello,
       Java!
     """;
 ~~~
 
-Đây là **đoạn mã minh họa bên trong một phương thức**, không phải tệp Java độc lập. Tại đây, dòng thứ hai có thêm hai dấu cách đầu dòng so với dòng thứ nhất; khoảng thụt chung sẽ được loại, hai dấu cách thêm có chủ đích vẫn nằm trong chuỗi. Kết quả tương ứng:
+This is an **illustrative snippet inside a method**, not a standalone Java file. Here, the second line has two more leading spaces than the first line; the common margin is stripped, while the two intentional extra spaces remain in the string. Corresponding result:
 
 ~~~text
-Xin chào,
+Hello,
   Java!
 ~~~
 
-Với text block, quá trình xử lý quan trọng gồm:
+For text blocks, key processing steps include:
 
-1. Chuẩn hóa line terminator của nguồn về `\n`.
-2. Xác định và loại phần thụt đầu dòng chung chỉ để căn mã nguồn. Những dòng có nội dung và vị trí dấu đóng ảnh hưởng tới lề được loại.
-3. Loại các dấu cách thừa ở **cuối dòng nguồn** trong text block.
-4. Diễn giải escape sequence, ví dụ `\n`, `\t`, `\s` và dấu `\` dùng để nối dòng nguồn.
+1. Normalizing source line terminators to `\n`.
+2. Identifying and removing common leading indentation meant solely for source alignment. Non-blank lines and the closing delimiter position affect the stripped margin.
+3. Stripping excess spaces at the **end of source lines** inside the text block.
+4. Translating escape sequences, such as `\n`, `\t`, `\s`, and `\` used for source line continuation.
 
-**Điểm dễ nhầm nhất:** một ký tự tab ở đầu dòng **được tính là một ký tự khoảng trắng** khi xử lý indent; editor có thể vẽ tab rộng bằng bốn hoặc tám cột. Vì thế nhìn nhiều dòng thẳng hàng trên màn hình không chứng minh rằng chúng có cùng độ thụt theo cách compiler đếm.
+**Most common point of confusion:** a tab character at the start of a line **counts as one whitespace character** during indentation processing; an editor might render a tab four or eight columns wide. Thus, seeing lines aligned visually on screen does not prove they share the same indentation as counted by the compiler.
 
-Một dòng có thêm **space** để thể hiện cấu trúc nhiều cấp (ví dụ JSON lồng nhau) là hợp lệ; `-Xlint:text-blocks` không ép tất cả dòng phải có độ thụt bằng nhau. Điều cần tránh là hỗn hợp khoảng trắng nguồn làm quy tắc cắt lề cho ra dữ liệu bất ngờ.
+Having extra **spaces** on a line to express nested structure (such as nested JSON) is completely valid; `-Xlint:text-blocks` does not force every line to have identical indentation. What must be avoided is mixed source whitespace that causes the margin-stripping rule to yield unexpected data.
 
-## 3. Hai loại cảnh báo của `-Xlint:text-blocks`
+## 3. Two Kinds of `-Xlint:text-blocks` Warnings
 
-| Cảnh báo của `javac` | Nguyên nhân điển hình | Nguy cơ đối với chuỗi kết quả | Cách xử lý |
+| `javac` warning | Typical cause | Risk to resulting string | How to handle |
 | --- | --- | --- | --- |
-| `inconsistent white space indentation` | Dùng các ký tự thụt dòng không nhất quán, thường là tab lẫn space | Một số dòng còn nhiều space, một số dòng bị cắt khác kỳ vọng | Thống nhất quy tắc indent của text block; dùng space nhất quán hoặc tab nhất quán theo chuẩn dự án |
-| `trailing white space will be removed` | Có khoảng trắng thật ở cuối dòng bên trong text block | Khoảng trắng cuối dòng trong nguồn bị compiler loại bỏ | Xóa khoảng trắng dư; nếu muốn giữ nó trong chuỗi, dùng `\s` hoặc escape thích hợp |
+| `inconsistent white space indentation` | Using inconsistent indentation characters, commonly mixing tabs and spaces | Some lines retain extra spaces while others are trimmed differently than expected | Standardize the text block's indentation rule; use spaces consistently or tabs consistently per project conventions |
+| `trailing white space will be removed` | Literal whitespace present at the end of a line inside a text block | Trailing whitespace in source is stripped by the compiler | Remove excess whitespace; if you want to keep it in the string, use `\s` or an appropriate escape |
 
-Đây là **warning**, nên khi chỉ dùng `-Xlint:text-blocks`, việc phát hiện cảnh báo **không tự làm lệnh `javac` thất bại**. Chương trình vẫn có thể biên dịch và chạy, nhưng dữ liệu sinh ra có thể sai. Thông báo thường mang nhãn `[text-blocks]`, và vị trí chỉ thị có thể đặt tại **dấu mở text block**, thay vì trỏ trực tiếp vào dấu cách vô hình nằm cuối một dòng.
+These are **warnings**, so when using `-Xlint:text-blocks` alone, triggering a warning **does not by itself make `javac` fail**. The program can still compile and run, yet the generated data may be wrong. Messages typically carry the `[text-blocks]` tag, and the pointer location may point to the **opening delimiter of the text block** rather than pointing directly to invisible spaces at the end of a particular line.
 
-### 3.1. Cảnh báo indent không nhất quán
+### 3.1. Inconsistent indentation warning
 
-Giả sử một text block được trình bày như sau. Đây là **sơ đồ hiển thị khoảng trắng, không phải mã Java sao chép để biên dịch**:
+Suppose a text block is laid out as follows. This is a **whitespace visualization diagram, not Java code to copy and compile**:
 
 ~~~text
 String x = """
@@ -70,26 +70,26 @@ String x = """
 ················""";
 ~~~
 
-Trong sơ đồ, `·` tượng trưng cho **một space thật** và `⇥` tượng trưng cho **một tab thật**. `alpha` và `gamma` có 16 space thụt đầu dòng, nhưng `beta` có một tab. Sau khi compiler tính tab là một ký tự và cắt lề chung ngắn nhất, `alpha` và `gamma` còn **15 space** ở đầu, trong khi `beta` không còn space đầu. Đó là lỗi dữ liệu chứ không chỉ là lỗi trình bày.
+In the diagram, `·` represents **one literal space** and `⇥` represents **one literal tab**. `alpha` and `gamma` have 16 spaces of leading indentation, whereas `beta` has one tab. After the compiler counts the tab as one character and strips the shortest common margin, `alpha` and `gamma` retain **15 leading spaces**, while `beta` has no leading spaces left. That is a data bug, not merely a formatting issue.
 
-Nếu cả ba dòng đều dùng 16 space giống nhau trước `alpha`, `beta` và `gamma`, chuỗi có thể trở thành `"alpha\nbeta\ngamma\n"` như mong đợi. Không cần giữ 16 space đầu dòng trong runtime `String` chỉ vì muốn Java source được căn đẹp.
+If all three lines use the same 16 spaces before `alpha`, `beta`, and `gamma`, the string becomes `"alpha\nbeta\ngamma\n"` as expected. You do not need to keep 16 leading spaces in the runtime `String` just to make Java source look nicely aligned.
 
-### 3.2. Cảnh báo khoảng trắng cuối dòng sẽ bị bỏ
+### 3.2. Trailing whitespace will be removed warning
 
-Trong sơ đồ trên, hai ký hiệu `··` ngay sau `alpha` đại diện cho **hai space ở cuối dòng nguồn**. Chúng bị compiler loại khỏi nội dung text block. Đây là chủ đích thiết kế để việc editor tự động dọn trailing whitespace không vô tình thay đổi giá trị chuỗi.
+In the diagram above, the two `··` symbols right after `alpha` represent **two spaces at the end of the source line**. They are stripped by the compiler from the text block content. This is an intentional design choice so that editors automatically trimming trailing whitespace do not accidentally alter string values.
 
-Hệ quả:
+Consequences:
 
-- Nếu hai space chỉ là do thao tác copy/paste hoặc editor, xóa chúng đi là cách sửa đúng.
-- Nếu định dạng dữ liệu **thực sự cần** một space cuối dòng, viết `alpha\s` trong text block. Escape `\s` được xử lý sau bước loại khoảng trắng nguồn nên tạo **đúng một space trong `String`**.
-- Nếu cần một tab có ý nghĩa trong dữ liệu, có thể dùng escape `\t` ở vị trí nội dung mong muốn. Không nên dùng tab để căn lề nguồn rồi trông chờ tab còn nguyên sau khử indent.
-- Viết `\u0020` không phải giải pháp thay `\s`: Unicode escape được xử lý rất sớm trong quá trình đọc nguồn, nên space sinh ra vẫn có thể bị xem là trailing whitespace và bị loại.
+- If those two spaces were merely leftovers from copy/paste or editing, deleting them is the right fix.
+- If the data format **genuinely needs** a trailing space on a line, write `alpha\s` in the text block. The `\s` escape is processed after source whitespace removal and produces **exactly one space in the `String`**.
+- If a meaningful tab is needed in the data, use the `\t` escape at the desired content position. Do not use a tab for source indentation expecting it to survive indentation stripping.
+- Writing `\u0020` is not a substitute for `\s`: Unicode escapes are processed very early when reading source code, so the generated space can still be treated as trailing whitespace and stripped.
 
-## 4. Thí nghiệm có thể chạy: tái hiện đúng hai warning
+## 4. Runnable Experiment: Reproducing Both Warnings Exactly
 
-Để bài thực hành có thể sao chép trên editor tự xóa trailing space, ta tạo tệp ví dụ bằng một chương trình Java nhỏ. Chương trình **chủ động ghép hai space** sau `alpha` và **ký tự tab** trước `beta`, nhờ vậy không cần cất dấu cách vô hình trong đoạn Markdown.
+So this exercise can be copied even in editors that strip trailing spaces automatically, we generate the example file using a small Java program. The program **explicitly appends two spaces** after `alpha` and a **tab character** before `beta`, avoiding invisible spaces in Markdown.
 
-Tạo một thư mục thực hành mới rồi lưu tệp **`PrepareWarningSample.java`**:
+Create a new practice directory and save the file **`PrepareWarningSample.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -118,7 +118,7 @@ public class PrepareWarningSample {
 }
 ~~~
 
-Đây là chương trình Java độc lập: nó tạo `WarningSample.java` trong **thư mục làm việc hiện tại**. Thực hành trong thư mục mới để tên tệp không trùng dự án khác. Với JDK 17 trở lên (ví dụ bên dưới được kiểm tra bằng compiler mới hơn với `--release 17`), chạy tuần tự:
+This is a standalone Java program: it creates `WarningSample.java` in the **current working directory**. Run the exercise in a fresh folder so filenames do not collide with other projects. With JDK 17 or newer (the example below was verified on a newer compiler with `--release 17`), run sequentially:
 
 ~~~bash
 javac --release 17 PrepareWarningSample.java
@@ -127,13 +127,13 @@ javac --release 17 -Xlint:text-blocks WarningSample.java
 java WarningSample
 ~~~
 
-Lệnh `java PrepareWarningSample` in:
+The command `java PrepareWarningSample` prints:
 
 ~~~text
 Wrote WarningSample.java
 ~~~
 
-Lệnh `javac ... -Xlint:text-blocks` sẽ hiển thị **hai thông báo cốt lõi** sau (dòng nguồn, cột đánh dấu và đường dẫn có thể khác nhau theo máy/JDK):
+The `javac ... -Xlint:text-blocks` command displays the **two core messages** below (line numbers, column markers, and file paths may vary by machine/JDK):
 
 ~~~text
 warning: [text-blocks] inconsistent white space indentation
@@ -141,19 +141,19 @@ warning: [text-blocks] trailing white space will be removed
 2 warnings
 ~~~
 
-Lệnh `java WarningSample` sau đó in:
+`java WarningSample` then prints:
 
 ~~~text
 ...............alpha<LF>beta<LF>...............gamma<LF>
 ~~~
 
-Trong output này, dấu chấm thay cho các space thật, `<LF>` thay cho ký tự xuống dòng. Chính xác có **15 dấu chấm** trước `alpha` và **15 dấu chấm** trước `gamma`; trước `beta` không có dấu chấm. Hai dấu cách cuối `alpha` đã biến mất. Điều này chứng minh warning liên quan trực tiếp tới kết quả runtime.
+In this output, dots stand for literal spaces and `<LF>` stands for newline characters. There are exactly **15 dots** before `alpha` and **15 dots** before `gamma`, and zero dots before `beta`. The two spaces at the end of `alpha` have vanished. This proves the warnings relate directly to runtime results.
 
-**Thử thêm:** chạy `javac --release 17 WarningSample.java` khi không bật nhóm lint. Với cấu hình mặc định của `javac` hiện tại, hai warning này không xuất hiện, nhưng kết quả `String` vẫn như cũ. Bật lint chỉ giúp **phát hiện**, không chỉnh sửa dữ liệu và không thay đổi thuật toán xử lý text block.
+**Try further:** run `javac --release 17 WarningSample.java` without enabling the lint group. With current `javac` default settings, these two warnings do not appear, yet the resulting `String` remains the same. Enabling lint only **detects** the issue; it does not modify data or change the text block processing algorithm.
 
-## 5. Mã đúng: giữ indent nhất quán và giữ space khi thực sự cần
+## 5. Clean Code: Keeping Indentation Consistent and Preserving Spaces When Truly Needed
 
-Tạo tệp độc lập **`TextBlockLintClean.java`**:
+Create the standalone file **`TextBlockLintClean.java`**:
 
 ~~~java
 public class TextBlockLintClean {
@@ -183,7 +183,7 @@ javac --release 17 -Xlint:text-blocks TextBlockLintClean.java
 java TextBlockLintClean
 ~~~
 
-Lần biên dịch này không phát sinh warning `[text-blocks]`. Kết quả chạy:
+This compilation produces no `[text-blocks]` warnings. Execution output:
 
 ~~~text
 true
@@ -191,38 +191,38 @@ alpha.|beta|
 red|..green|blue|
 ~~~
 
-Giải thích:
+Explanation:
 
-- `alpha\s` chứa đúng **một space cuối dòng** nhờ escape `\s`; chuỗi bằng `"alpha \nbeta\n"`.
-- `alpha.|beta|` được in ra bằng cách biến space thành dấu chấm và `\n` thành ký hiệu `|`, giúp phát hiện những khoảng trắng mà cách in thông thường khó nhìn thấy.
-- Dòng `green` thụt hơn hai space so với `red` và `blue`, nên chuỗi chứa `..green`; đây là **indent nội dung có chủ đích**, không phải cảnh báo.
-- Dấu đóng `"""` nằm trên dòng riêng nên kết quả các text block có ký tự `\n` cuối. Nếu payload yêu cầu không có newline cuối, cần thiết kế vị trí dấu đóng hoặc xử lý chuỗi có chủ đích, rồi kiểm tra bằng `equals`.
+- `alpha\s` holds exactly **one trailing space** thanks to the `\s` escape; the string equals `"alpha \nbeta\n"`.
+- `alpha.|beta|` is printed by turning spaces into dots and `\n` into `|`, helping reveal whitespace that ordinary printing hides.
+- The `green` line is indented two spaces deeper than `red` and `blue`, so the string contains `..green`; this is **intentional content indentation**, not a warning.
+- The closing `"""` is on its own line, so each text block result ends with `\n`. If a payload requires no trailing newline, design the closing delimiter placement or string handling deliberately, then verify with `equals`.
 
-**Cách sửa tình huống ở phần 4:** thay tab trước `beta` bằng số space thụt đầu dòng đúng như các dòng còn lại và xóa hai space cuối `alpha`. Nếu yêu cầu nghiệp vụ phải có hai space cuối `alpha`, thay bằng `\s\s` và kiểm tra output bằng assertion; đừng giữ chúng dưới dạng trailing whitespace vô hình.
+**How to fix the case in section 4:** replace the tab before `beta` with the same leading space indentation as the other lines and delete the two trailing spaces after `alpha`. If business requirements demand two trailing spaces after `alpha`, replace them with `\s\s` and test the output with assertions rather than keeping them as invisible trailing whitespace.
 
-## 6. Sử dụng lint trong quy trình biên dịch hiện đại
+## 6. Using Lint in Modern Build Workflows
 
-### 6.1. Những tùy chọn `javac` liên quan
+### 6.1. Relevant `javac` options
 
-| Lệnh/tùy chọn | Tác dụng |
+| Command / option | Effect |
 | --- | --- |
-| `javac -Xlint:text-blocks File.java` | Bật chính nhóm cảnh báo về khoảng trắng text block |
-| `javac -Xlint:all File.java` | Bật tất cả nhóm cảnh báo lint, có thể có nhiều nhóm không liên quan |
-| `javac -Xlint:all,-text-blocks File.java` | Bật các nhóm lint khác nhưng loại trừ `text-blocks`; chỉ dùng khi có lý do cụ thể |
-| `javac -Xlint:text-blocks -Werror File.java` | Đưa warning thành lỗi build nếu có warning; hữu ích cho kiểm tra chất lượng đã thiết lập |
-| `javac --release 17 -Xlint:text-blocks File.java` | Vừa kiểm tra tính tương thích API/ngôn ngữ Java 17 vừa bật cảnh báo text block trên JDK compiler hỗ trợ |
+| `javac -Xlint:text-blocks File.java` | Enables specifically the text block whitespace warning category |
+| `javac -Xlint:all File.java` | Enables all lint warning categories, which may include unrelated categories |
+| `javac -Xlint:all,-text-blocks File.java` | Enables other lint categories while excluding `text-blocks`; use only with a specific reason |
+| `javac -Xlint:text-blocks -Werror File.java` | Turns warnings into build errors if any warning occurs; useful for established quality gates |
+| `javac --release 17 -Xlint:text-blocks File.java` | Checks Java 17 API/language compatibility while enabling text block warnings on a supporting JDK compiler |
 
-Cảnh báo `-Xlint:text-blocks` thuộc khâu **compile**, nên đừng nhập nó sau lệnh `java`. Với cú pháp `-Xlint:all,-text-blocks`, dấu trừ nằm **bên trong danh sách nhóm lint**, khác với việc bỏ toàn bộ kiểm tra.
+`-Xlint:text-blocks` belongs to the **compile** step, so do not pass it after the `java` command. In `-Xlint:all,-text-blocks`, the minus sign sits **inside the list of lint categories**, unlike disabling all checks.
 
-### 6.2. Khi cần build thất bại vì warning
+### 6.2. When the build should fail on warnings
 
-Nếu dự án đã thống nhất codebase phải sạch lint, có thể thử:
+If a project enforces a lint-clean codebase, you can test with:
 
 ~~~bash
 javac --release 17 -Xlint:text-blocks -Werror WarningSample.java
 ~~~
 
-Với tệp sinh ở phần 4, `javac` in hai warning rồi đưa ra lỗi tương tự:
+For the file generated in section 4, `javac` prints the two warnings and then fails with an error similar to:
 
 ~~~text
 error: warnings found and -Werror specified
@@ -230,11 +230,11 @@ error: warnings found and -Werror specified
 2 warnings
 ~~~
 
-Khi có `-Werror`, lệnh biên dịch trả về exit code khác 0. Nội dung đường dẫn và vị trí warning thay đổi theo môi trường; thông điệp và hành vi ở trên là phần đáng kiểm tra. Sau khi sửa indent/trailing space, build cần chạy lại với **cùng flags** để xác nhận không còn warning. Không nên tắt `-Xlint:text-blocks` chỉ để làm mất dấu hiệu rằng literal dữ liệu đang khác ý định.
+With `-Werror`, the compiler exits with a non-zero exit code. File paths and warning line positions vary by environment; the message and behavior above are what to check. After fixing indentation/trailing spaces, rerun the build with the **same flags** to confirm no warnings remain. Do not silence `-Xlint:text-blocks` merely to hide signs that a data literal differs from what you intended.
 
-### 6.3. Tích hợp vào Gradle hoặc Maven
+### 6.3. Integrating into Gradle or Maven
 
-Trong dự án Gradle dùng **Groovy DSL**, đoạn cấu hình sau thêm tham số cho các tác vụ biên dịch Java. Đây là **một đoạn cấu hình `build.gradle`**, không phải một dự án độc lập:
+In a Gradle project using **Groovy DSL**, the following configuration block adds the argument to Java compilation tasks. This is a **`build.gradle` configuration snippet**, not a standalone project:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -242,7 +242,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Khi dùng Maven Compiler Plugin, có thể truyền cùng tùy chọn trong phần `configuration` của plugin (đoạn XML sau nằm **bên trong khai báo `maven-compiler-plugin`**):
+When using the Maven Compiler Plugin, pass the same option in the plugin's `configuration` section (the XML snippet below goes **inside the `maven-compiler-plugin` declaration**):
 
 ~~~xml
 <configuration>
@@ -252,51 +252,51 @@ Khi dùng Maven Compiler Plugin, có thể truyền cùng tùy chọn trong ph�
 </configuration>
 ~~~
 
-Hai cấu hình chỉ **bật chẩn đoán**, không tự sửa tệp. Trong CI, cân nhắc `-Werror` sau khi đã đánh giá các warning của toàn bộ dự án và xác định chính sách build. Khi dùng Gradle toolchains hoặc Maven toolchains, kiểm tra JDK **thực sự dùng để compile**, không chỉ JDK dùng để chạy ứng dụng; bộ cảnh báo phụ thuộc phiên bản compiler.
+Both configurations only **enable diagnostics**; they do not auto-fix files. In CI, consider `-Werror` after auditing existing project warnings and establishing build policy. When using Gradle toolchains or Maven toolchains, verify the JDK **actually used for compilation**, not just the JDK used to run the application; available warnings depend on compiler version.
 
-## 7. Phân biệt các tình huống thường gặp
+## 7. Distinguishing Common Scenarios
 
-**Tình huống A — source trông đều mà chuỗi bị lệch.** Bật chế độ hiển thị khoảng trắng trong IDE, kiểm tra tab/space đầu dòng và dấu đóng `"""`. Đừng chỉ tin vào số cột hiển thị; một tab có thể được editor mở rộng thành nhiều cột nhưng compiler đếm một ký tự.
+**Scenario A — source looks aligned yet the string is shifted.** Enable whitespace rendering in your IDE and check leading tabs/spaces and the closing `"""`. Do not trust displayed column counts alone; a tab may expand to multiple columns in the editor while the compiler counts it as one character.
 
-**Tình huống B — payload phải có khoảng trắng cuối dòng.** Viết `\s` ở vị trí cần giữ và dùng test `equals(...)` với chuỗi kỳ vọng. `-Xlint:text-blocks` không phải bộ chuẩn hóa hoặc formatter, nên không thay thế việc kiểm tra nội dung dữ liệu.
+**Scenario B — payload must have trailing whitespace.** Write `\s` where it needs to be preserved and assert `equals(...)` against the expected string. `-Xlint:text-blocks` is neither a normalizer nor a formatter, so it cannot replace data-content tests.
 
-**Tình huống C — các dòng cần độ thụt khác nhau.** Hoàn toàn hợp lệ khi dữ liệu như JSON, YAML hoặc đoạn code cần indent lồng nhau. Hãy giữ *phần indent chung* nhất quán; các khoảng trắng bổ sung cho cấu trúc nội dung vẫn có ý nghĩa. Cảnh báo không có nghĩa mọi dòng phải thụt ngang nhau.
+**Scenario C — lines need different indentation depths.** That is completely valid when data such as JSON, YAML, or code snippets requires nested indentation. Keep the *common indentation* consistent; extra spaces for content structure remain meaningful. The warning does not mean every line must have the exact same indentation.
 
-**Tình huống D — không thấy warning nhưng có lỗi.** Nhóm lint này chỉ nhận diện các rủi ro khoảng trắng nhất định. Nó không phát hiện mọi sai lệch về newline, ký tự escape, JSON/SQL không hợp lệ, SQL injection hay vấn đề encoding. Việc quên xuống dòng bắt buộc sau dấu mở `"""` là **lỗi cú pháp compiler**, không cần `-Xlint:text-blocks` mới phát hiện.
+**Scenario D — no warnings appear, yet there is a bug.** This lint category detects only specific whitespace risks. It does not catch every newline discrepancy, escape character issue, invalid JSON/SQL, SQL injection, or encoding problem. Forgetting the mandatory newline after the opening `"""` is a **compiler syntax error**, which does not need `-Xlint:text-blocks` to catch.
 
-**Tình huống E — người khác thay editor hoặc formatter.** Thống nhất quy ước indent bằng editor settings/formatter; thêm kiểm thử so sánh đúng giá trị `String` đối với payload nhạy cảm về khoảng trắng. Chạy lint trong build giúp phát hiện khi copy/paste làm lẫn tab và space hoặc thêm trailing whitespace.
+**Scenario E — teammates use different editors or formatters.** Standardize indentation rules via editor settings/formatters; add exact `String` equality tests for whitespace-sensitive payloads. Running the lint in builds helps catch copy/paste edits that mix tabs and spaces or leave trailing whitespace.
 
-**Tình huống F — hiểu nhầm quan hệ với `String.stripIndent()`.** `-Xlint:text-blocks` kiểm tra **cú pháp nguồn lúc biên dịch**. `String.stripIndent()` là một phương thức xử lý **chuỗi ở runtime**, không phải tùy chọn chữa warning của compiler. Sửa text block gốc khi bạn kiểm soát mã nguồn, thay vì tự động thay đổi payload ở runtime rồi che giấu lỗi định dạng.
+**Scenario F — misunderstanding the relationship with `String.stripIndent()`.** `-Xlint:text-blocks` inspects **source syntax at compile time**. `String.stripIndent()` is a **runtime string-processing** method, not a compiler option to silence warnings. Fix the original text block when you control the source code rather than transforming the payload at runtime and masking formatting bugs.
 
-## 8. Checklist khi review pull request có text block
+## 8. Pull Request Review Checklist for Text Blocks
 
-1. **Cùng quy tắc indent:** phần khoảng trắng đầu dòng của block không bị trộn tab/space theo cách làm cắt lề sai.
-2. **Không có trailing whitespace vô hình:** nếu khoảng trắng cuối dòng có ý nghĩa, đã dùng escape như `\s` và kiểm tra kết quả.
-3. **Đúng chuỗi thực tế:** có test `equals` hoặc đối chiếu byte khi dữ liệu nhạy cảm về space/newline.
-4. **Đã bật lint:** `javac -Xlint:text-blocks` hoặc cấu hình tương ứng của build tool có hiệu lực.
-5. **Không đồng nhất warning với lỗi biên dịch:** warning bình thường vẫn cho phép compile; chỉ có `-Werror` hoặc chính sách build khác mới khiến build fail vì warning.
-6. **Đúng phiên bản JDK:** flags được thử trên JDK compiler đang dùng trong CI/production; Text Blocks là tính năng chính thức, không dùng tùy chọn preview.
+1. **Consistent indentation rule:** leading whitespace on lines in the block does not mix tabs/spaces in a way that strips margins incorrectly.
+2. **No invisible trailing whitespace:** if trailing line whitespace is meaningful, escapes such as `\s` are used and results are verified.
+3. **Exact actual string:** `equals` tests or byte comparisons exist whenever data is sensitive to spaces/newlines.
+4. **Lint enabled:** `javac -Xlint:text-blocks` or equivalent build-tool configuration is active.
+5. **Do not equate warnings with compile errors:** plain warnings still allow compilation; only `-Werror` or explicit build policy fails the build on warnings.
+6. **Correct JDK version:** flags are tested on the JDK compiler used in CI/production; Text Blocks are a permanent feature and use no preview flags.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**1. Vì sao text block thụt một tab có thể làm kết quả khác 4 space dù editor hiển thị giống nhau?**  
-Vì compiler đếm tab là **một ký tự whitespace** khi tính incidental indent, còn editor có thể hiển thị tab rộng bằng nhiều cột.
+**1. Why can a text block indented with one tab produce a different result from 4 spaces even when an editor displays them identically?**  
+Because the compiler counts a tab as **one whitespace character** when calculating incidental indentation, whereas an editor may render a tab across multiple columns.
 
-**2. `-Xlint:text-blocks` có tự sửa khoảng trắng của chuỗi không?**  
-Không. Nó **báo warning** khi phát hiện rủi ro; chính các quy tắc text block mới quyết định nội dung `String`.
+**2. Does `-Xlint:text-blocks` automatically fix whitespace in a string?**  
+No. It **emits warnings** when detecting risks; the text block rules themselves determine the `String` content.
 
-**3. Muốn giữ đúng một space cuối dòng mà không dùng trailing whitespace vô hình, viết gì?**  
-Viết `\s` trước dòng mới, ví dụ `alpha\s`.
+**3. To keep exactly one trailing space on a line without using invisible trailing whitespace, what should you write?**  
+Write `\s` before the newline, for example `alpha\s`.
 
-**4. Có thể dùng `\u0020` thay `\s` để bảo vệ trailing space không?**  
-Không nên. Unicode escape được xử lý sớm, nên space tạo ra vẫn có thể bị loại trong bước xử lý khoảng trắng text block.
+**4. Can `\u0020` be used instead of `\s` to protect a trailing space?**  
+You should not. Unicode escapes are processed early, so the generated space can still be stripped during text block whitespace processing.
 
-**5. Lệnh nào khiến hai warning trong thí nghiệm trở thành lỗi build?**  
+**5. Which command turns the two warnings in the experiment into a build error?**  
 `javac --release 17 -Xlint:text-blocks -Werror WarningSample.java`.
 
-## 10. Tài liệu chính thức để tra cứu
+## 10. Official Reference Documentation
 
-- [Oracle Java SE 25 — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): phần **Incidental White Space**, **Trailing White Space**, và **Detecting Potential Issues with White Space** giải thích cơ chế cùng hai cảnh báo `-Xlint:text-blocks`.
-- [Oracle Java SE 25 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): các ví dụ và hướng dẫn về indent, tab, line terminator, `\s`.
-- [Oracle Java SE 26 — `javac` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): khóa lint `text-blocks`, nhóm `-Xlint` và tùy chọn `-Werror`.
-- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): đặc tả tính năng chính thức từ Java 15.
+- [Oracle Java SE 25 — Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): the **Incidental White Space**, **Trailing White Space**, and **Detecting Potential Issues with White Space** sections explain the mechanics and both `-Xlint:text-blocks` warnings.
+- [Oracle Java SE 25 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html): examples and guidance on indentation, tabs, line terminators, and `\s`.
+- [Oracle Java SE 26 — `javac` Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): the `text-blocks` lint key, `-Xlint` categories, and the `-Werror` option.
+- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): specification of the feature finalized in Java 15.

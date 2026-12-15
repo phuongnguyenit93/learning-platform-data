@@ -1,91 +1,91 @@
-# Short-circuit và nguồn hữu hạn, vô hạn trong Java Stream (Java 8)
+# Short-Circuiting and Finite vs. Infinite Sources in Java Stream (Java 8)
 
-## 1. Hiểu đúng bài toán: khi nào một Stream kết thúc?
+## 1. Framing the Problem: When Does a Stream Terminate?
 
-Một pipeline Stream gồm **nguồn dữ liệu → các thao tác trung gian → thao tác kết thúc (terminal operation)**. Các thao tác trung gian như `filter`, `map`, `limit` được thiết lập theo cơ chế *lazy*: chúng chưa duyệt dữ liệu khi ta chỉ khai báo pipeline. Việc tiêu thụ dữ liệu bắt đầu khi gọi thao tác kết thúc, chẳng hạn `count`, `collect`, `findFirst` hoặc `anyMatch`.
+A Stream pipeline consists of **data source → intermediate operations → terminal operation**. Intermediate operations such as `filter`, `map`, and `limit` are configured *lazily*: they do not traverse data when you merely declare the pipeline. Data consumption begins when a terminal operation is invoked, such as `count`, `collect`, `findFirst`, or `anyMatch`.
 
-Có ba ý khác nhau cần phân biệt:
+There are three distinct concepts to separate:
 
-- **Nguồn hữu hạn (finite source):** có một số lượng phần tử hữu hạn; nếu pipeline xử lý bình thường và không bị chặn, thao tác cần duyệt hết dữ liệu có thể hoàn thành.
-- **Nguồn vô hạn (infinite/unbounded source):** có thể tiếp tục sinh phần tử không giới hạn; muốn có kết quả trong thời gian hữu hạn, pipeline phải có cách dừng phù hợp.
-- **Short-circuit:** thao tác có thể trả kết quả mà không cần tiêu thụ hết toàn bộ nguồn. Đây là tính chất của thao tác, **không phải cam kết rằng mọi pipeline chứa thao tác đó đều kết thúc**.
+- **Finite source:** has a finite number of elements; if the pipeline processes normally without blocking, an operation that must inspect all data can complete.
+- **Infinite (unbounded) source:** can continue generating elements indefinitely; to yield a result in finite time, the pipeline must have an appropriate stopping mechanism.
+- **Short-circuit:** an operation capable of returning a result without consuming the entire source. This is a property of the operation, **not a guarantee that every pipeline containing it will terminate**.
 
-Trong ngữ cảnh “Kết thúc Stream”, *terminal operation* chỉ có nghĩa là thao tác kích hoạt và hoàn tất một lần sử dụng pipeline. Nó **không đồng nghĩa** với “chắc chắn dừng trên nguồn vô hạn”, cũng không đồng nghĩa với `close()` để giải phóng tài nguyên I/O.
+In the context of "Stream termination", *terminal operation* only means the operation that triggers and finishes a single use of the pipeline. It is **not synonymous** with "guaranteed to halt on an infinite source", nor with `close()` for releasing I/O resources.
 
-## 2. Nhận diện nguồn hữu hạn và vô hạn
+## 2. Identifying Finite and Infinite Sources
 
-| Nguồn trong Java 8 | Loại nguồn | Ý nghĩa |
+| Source in Java 8 | Source kind | Meaning |
 | --- | --- | --- |
-| `List.stream()`, `Set.stream()`, `Arrays.stream(array)`, `Stream.of(...)` | Hữu hạn | Đọc từ tập phần tử có giới hạn; không nên sửa nguồn trong lúc duyệt. |
-| `IntStream.range(1, 6)` | Hữu hạn | Sinh 1, 2, 3, 4, 5; cận trên không bao gồm. |
-| `IntStream.rangeClosed(1, 5)` | Hữu hạn | Sinh 1, 2, 3, 4, 5; cận trên có bao gồm. |
-| `Files.lines(path, charset)` | Thông thường hữu hạn | Duyệt các dòng của một tệp; phải đóng stream vì nguồn gắn với tài nguyên I/O. |
-| `Stream.iterate(seed, next)` | Vô hạn theo hợp đồng Java 8 | Sinh `seed`, `next(seed)`, …; nguồn **có thứ tự (ordered)**. |
-| `Stream.generate(supplier)` | Vô hạn theo hợp đồng Java 8 | Gọi supplier để sinh tiếp phần tử; nguồn **không có encounter order được bảo đảm (unordered)**. |
-| `new Random().ints()` | Vô hạn | Sinh luồng giá trị `int`; phải đặt giới hạn hoặc dùng điều kiện dừng thích hợp nếu cần kết quả hữu hạn. |
+| `List.stream()`, `Set.stream()`, `Arrays.stream(array)`, `Stream.of(...)` | Finite | Reads from a bounded collection of elements; do not mutate the source during traversal. |
+| `IntStream.range(1, 6)` | Finite | Generates 1, 2, 3, 4, 5; upper bound exclusive. |
+| `IntStream.rangeClosed(1, 5)` | Finite | Generates 1, 2, 3, 4, 5; upper bound inclusive. |
+| `Files.lines(path, charset)` | Normally finite | Traverses lines of a file; stream must be closed because the source holds an I/O resource. |
+| `Stream.iterate(seed, next)` | Infinite by Java 8 contract | Generates `seed`, `next(seed)`, …; source is **ordered**. |
+| `Stream.generate(supplier)` | Infinite by Java 8 contract | Calls supplier to produce each next element; source has **no guaranteed encounter order (unordered)**. |
+| `new Random().ints()` | Infinite | Generates a stream of `int` values; must be bounded or stopped by an appropriate condition if a finite result is needed. |
 
-**Lưu ý:** “Vô hạn” mô tả khả năng cung cấp phần tử liên tục, không có nghĩa Java cấp phát trước một danh sách vô hạn trong bộ nhớ. Stream xử lý lười và chỉ yêu cầu phần tử khi pipeline cần. Ngược lại, việc gọi `collect` để gom toàn bộ nguồn vô hạn có thể chạy mãi và tăng bộ nhớ không giới hạn.
+**Note:** "Infinite" describes the ability to supply elements continuously; it does not mean Java pre-allocates an infinite list in memory. Streams evaluate lazily and request elements only as the pipeline demands them. Conversely, calling `collect` to gather an entire infinite source can run forever and grow memory without bound.
 
-Hai nguồn thường dùng để học cơ chế:
+Two common sources used to study the mechanism:
 
 ~~~java
 Stream<Integer> ordered = Stream.iterate(1, n -> n + 1);
 Stream<Integer> unordered = Stream.generate(() -> 1);
 ~~~
 
-Đây là **đoạn khai báo minh họa**, chưa có terminal operation nên chưa yêu cầu duyệt nguồn. Trong Java 8, `Stream.iterate` dùng hàm chuyển phần tử và `Stream.generate` dùng `Supplier`; không có điểm dừng nội tại trong hai overload này.
+These are **illustrative declarations**; with no terminal operation yet, they do not request traversal from the source. In Java 8, `Stream.iterate` takes a unary transition function and `Stream.generate` takes a `Supplier`; neither overload has a built-in stopping condition.
 
-## 3. Hai nhóm thao tác short-circuit
+## 3. Two Categories of Short-Circuiting Operations
 
-### 3.1. Short-circuit trung gian
+### 3.1. Short-Circuiting Intermediate Operations
 
-- `limit(n)`: chỉ cho phép **tối đa n phần tử đi qua**; đây là thao tác trung gian *stateful* có tính short-circuit. Với `n = 0`, kết quả rỗng; `n < 0` gây `IllegalArgumentException`.
-- `limit` chỉ có tác dụng khi **một terminal operation thật sự tiêu thụ pipeline**. Đặt `limit` không tự chạy chương trình hay tự trả kết quả.
-- Với nguồn vô hạn và các thao tác phía trước có thể tạo đủ `n` phần tử trong thời gian hữu hạn, `limit(n)` làm phần còn lại của pipeline có số phần tử hữu hạn.
+- `limit(n)`: allows **at most n elements through**; it is a *stateful* short-circuiting intermediate operation. For `n = 0`, the result is empty; `n < 0` throws `IllegalArgumentException`.
+- `limit` only takes effect when **a terminal operation actually consumes the pipeline**. Adding `limit` neither runs the program nor produces a result by itself.
+- With an infinite source whose upstream stages can produce `n` elements in finite time, `limit(n)` gives the remainder of the pipeline a finite number of elements.
 
-Ví dụ ý tưởng: `iterate(1, n -> n + 1).filter(n -> n % 2 == 0).limit(3)` đưa ba giá trị `2, 4, 6` sang downstream, rồi dừng yêu cầu thêm phần tử từ nguồn khi terminal operation lấy đủ ba giá trị.
+Conceptual example: `iterate(1, n -> n + 1).filter(n -> n % 2 == 0).limit(3)` passes three values `2, 4, 6` downstream, then stops requesting further elements from the source once the terminal operation receives those three values.
 
-### 3.2. Short-circuit kết thúc
+### 3.2. Short-Circuiting Terminal Operations
 
-| Terminal operation | Có thể dừng ngay khi… | Kiểu kết quả |
+| Terminal operation | Can stop as soon as… | Return type |
 | --- | --- | --- |
-| `findFirst()` | Tìm được phần tử đầu tiên theo encounter order, nếu stream có thứ tự | `Optional<T>`, hoặc biến thể `OptionalInt`/`OptionalLong`/`OptionalDouble` |
-| `findAny()` | Tìm được một phần tử bất kỳ | `Optional<T>` hoặc biến thể primitive |
-| `anyMatch(predicate)` | Có **ít nhất một** phần tử thỏa điều kiện | `boolean` |
-| `allMatch(predicate)` | Có **ít nhất một** phần tử **không** thỏa điều kiện | `boolean` |
-| `noneMatch(predicate)` | Có **ít nhất một** phần tử thỏa điều kiện | `boolean` |
+| `findFirst()` | The first element in encounter order is found, if the stream is ordered | `Optional<T>`, or `OptionalInt`/`OptionalLong`/`OptionalDouble` variants |
+| `findAny()` | Any single element is found | `Optional<T>` or primitive variants |
+| `anyMatch(predicate)` | **At least one** element satisfies the predicate | `boolean` |
+| `allMatch(predicate)` | **At least one** element **fails** the predicate | `boolean` |
+| `noneMatch(predicate)` | **At least one** element satisfies the predicate | `boolean` |
 
-Các thao tác trên **có khả năng** kết thúc sớm. Chúng vẫn có thể phải duyệt hết nguồn hữu hạn, hoặc không kết thúc trên nguồn vô hạn, nếu điều kiện đủ để trả lời không xuất hiện.
+The operations above are **capable of** terminating early. They may still have to traverse an entire finite source, or fail to terminate on an infinite source, if a decisive condition never appears.
 
-Các thao tác như `filter`, `map` và `skip` **không phải** short-circuit chỉ vì chúng xử lý từng phần tử. Các terminal operation như `count`, `collect`, `forEach`, `reduce` thông thường cần tiêu thụ toàn bộ các phần tử còn lại của pipeline; chúng không tự tạo điểm dừng cho nguồn vô hạn.
+Operations like `filter`, `map`, and `skip` are **not** short-circuiting merely because they process elements one at a time. Terminal operations such as `count`, `collect`, `forEach`, and `reduce` normally need to consume all remaining elements of the pipeline; they do not establish a stopping point for an infinite source on their own.
 
-## 4. Cơ chế dừng thực tế và logic của ba phép match
+## 4. Actual Stopping Mechanics and Logic of the Three Match Operations
 
-Với pipeline **sequential**, có thể hình dung terminal operation lần lượt yêu cầu phần tử; mỗi phần tử đi qua các bước trung gian, và terminal quyết định có cần yêu cầu thêm hay không. Đây là mô hình để hiểu luồng xử lý, **không nên dùng số lần gọi lambda hoặc tác dụng phụ để suy diễn kết quả** trên mọi cách thực thi, đặc biệt khi chuyển sang parallel.
+In a **sequential** pipeline, you can picture the terminal operation pulling elements one by one; each element flows through intermediate stages, and the terminal decides whether to ask for more. This is a mental model for understanding control flow—**never use lambda invocation counts or side effects to infer results** across all execution modes, especially when switching to parallel.
 
-Giả sử stream lần lượt phát `1, 2, 3, 4, …`:
+Suppose a stream emits `1, 2, 3, 4, …`:
 
-- `filter(n -> n % 4 == 0).limit(3).collect(toList())`: lấy `4`, `8`, `12` rồi kết thúc; nguồn gốc vẫn vô hạn nhưng downstream đã bị giới hạn.
-- `filter(n -> n % 7 == 0).findFirst()`: trả `Optional[7]` sau khi tìm thấy giá trị đầu tiên thỏa điều kiện.
-- `anyMatch(n -> n == 5)`: trả `true` khi gặp `5`.
-- `allMatch(n -> n < 5)`: trả `false` khi gặp `5`.
-- `noneMatch(n -> n == 5)`: trả `false` khi gặp `5`.
+- `filter(n -> n % 4 == 0).limit(3).collect(toList())`: takes `4`, `8`, `12` and terminates; the original source is still infinite, yet downstream is bounded.
+- `filter(n -> n % 7 == 0).findFirst()`: returns `Optional[7]` upon finding the first matching value.
+- `anyMatch(n -> n == 5)`: returns `true` when encountering `5`.
+- `allMatch(n -> n < 5)`: returns `false` when encountering `5`.
+- `noneMatch(n -> n == 5)`: returns `false` when encountering `5`.
 
-Bảng logic tổng quát:
+General logic table:
 
-| Phép kiểm tra | Điều kiện đủ để trả sớm | Nếu duyệt **hết nguồn hữu hạn** mà không gặp điều kiện đó | Trên nguồn vô hạn |
+| Check | Sufficient condition to return early | If **entire finite source** is scanned without meeting it | On an infinite source |
 | --- | --- | --- | --- |
-| `anyMatch(p)` | Gặp phần tử có `p = true` → `true` | `false` | Có thể không dừng nếu không bao giờ có `p = true` |
-| `allMatch(p)` | Gặp phần tử có `p = false` → `false` | `true` | Có thể không dừng nếu mọi phần tử đều thỏa `p` |
-| `noneMatch(p)` | Gặp phần tử có `p = true` → `false` | `true` | Có thể không dừng nếu không phần tử nào thỏa `p` |
+| `anyMatch(p)` | Element with `p = true` found → `true` | `false` | May not halt if `p = true` never occurs |
+| `allMatch(p)` | Element with `p = false` found → `false` | `true` | May not halt if every element satisfies `p` |
+| `noneMatch(p)` | Element with `p = true` found → `false` | `true` | May not halt if no element satisfies `p` |
 
-**Trường hợp stream rỗng:** `anyMatch` trả `false`, `allMatch` trả `true`, `noneMatch` trả `true`. Hai kết quả `true` sau là đúng theo logic “mọi phần tử đều thỏa” và “không phần tử nào thỏa” khi không có phần tử nào để phản ví dụ.
+**Empty stream case:** `anyMatch` returns `false`, `allMatch` returns `true`, and `noneMatch` returns `true`. The latter two `true` outcomes are logically sound under "all elements satisfy" and "no element satisfies" when there is no counterexample element.
 
-`findFirst()` và `findAny()` trả `Optional.empty()` khi stream hữu hạn không có phần tử (hoặc pipeline tạo ra stream rỗng). Với stream có encounter order, `findFirst` phải tôn trọng phần tử đầu tiên theo thứ tự đó; `findAny` không hứa chọn phần tử nào, nhất là khi chạy parallel. Nguồn `Stream.generate` trong Java 8 là unordered, nên không nên gán ý nghĩa nghiệp vụ cho chữ “first” nếu không tạo ra thứ tự xác định.
+`findFirst()` and `findAny()` return `Optional.empty()` when a finite stream has no elements (or the pipeline yields an empty stream). On a stream with an encounter order, `findFirst` must respect the first element in that order; `findAny` makes no promise about which element it picks, especially in parallel. `Stream.generate` in Java 8 is unordered, so do not attach business meaning to "first" without establishing a deterministic order.
 
-## 5. Ví dụ hoàn chỉnh: chạy được với Java 8 API
+## 5. Complete Example: Runnable with Java 8 APIs
 
-Tạo tệp **StreamTerminationDemo.java**:
+Create the file **StreamTerminationDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -127,14 +127,14 @@ public class StreamTerminationDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+ (mã chỉ dùng các API có từ Java 8):
+Compile and run on JDK 17+ (the code uses only APIs available since Java 8):
 
 ~~~bash
 javac StreamTerminationDemo.java
 java StreamTerminationDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 finiteCount = 3
@@ -148,84 +148,84 @@ emptyAll = true
 emptyNone = true
 ~~~
 
-Giải thích: `count` hoàn thành vì nguồn ban đầu có ba phần tử. Hai pipeline dùng `iterate` đều bắt đầu từ nguồn vô hạn, nhưng một pipeline được chặn bằng `limit(4)`, pipeline còn lại dừng khi `findFirst` gặp bội số đầu tiên của 7. Ba pipeline `rangeClosed` hữu hạn cho phép trả kết quả boolean chắc chắn; các phép trên stream rỗng minh họa logic đặc biệt ở mục 4.
+Explanation: `count` finishes because the initial source has three elements. Both `iterate` pipelines start from an infinite source, but one is bounded by `limit(4)` while the other stops when `findFirst` encounters the first multiple of 7. The three finite `rangeClosed` pipelines return deterministic boolean results; the empty-stream operations illustrate the special logic in section 4.
 
-## 6. Khi có short-circuit mà vẫn không kết thúc
+## 6. When Short-Circuiting Still Fails to Terminate
 
-**Có thao tác short-circuit là điều kiện cần, nhưng chưa đủ, để một pipeline trên nguồn vô hạn kết thúc.** Phải xét cả dữ liệu được sinh ra, thứ tự các thao tác và khả năng mỗi thao tác tạo phần tử tiếp theo.
+**Having a short-circuiting operation is necessary, but not sufficient, for an infinite-source pipeline to terminate.** You must examine the generated data, the order of operations, and whether each stage can produce subsequent elements.
 
-### 6.1. Không bao giờ tìm thấy phần tử phù hợp
+### 6.1. No Matching Element Is Ever Found
 
-Các đoạn dưới đây **chỉ để phân tích, không chạy thử nguyên trạng**:
+The snippets below are **for analysis only; do not run as-is**:
 
 ~~~java
-// Nguồn chỉ sinh ra số 1; filter không bao giờ tạo đầu ra.
+// Source produces only 1; filter never emits output.
 Stream.generate(() -> 1)
         .filter(n -> n == 2)
         .limit(1)
         .count();
 
-// Không bao giờ tìm thấy điều kiện đúng.
+// True condition is never encountered.
 Stream.generate(() -> 1)
         .anyMatch(n -> n == 2);
 
-// Không bao giờ gặp phản ví dụ.
+// Counterexample is never encountered.
 Stream.generate(() -> 1)
         .allMatch(n -> n == 1);
 
-// Không bao giờ có phần tử để phủ định noneMatch.
+// No element ever refutes noneMatch.
 Stream.generate(() -> 1)
         .noneMatch(n -> n == 2);
 ~~~
 
-Cả bốn pipeline đều không có điều kiện hoàn tất sau số hữu hạn bước theo dữ liệu đã cho. `limit(1)` ở ví dụ đầu **chỉ đếm phần tử qua được filter**; nó không giới hạn số phần tử nguồn cần kiểm tra.
+None of these four pipelines has a condition allowing completion in a finite number of steps for the given data. `limit(1)` in the first example **only counts elements passing the filter**; it does not limit how many source elements are inspected.
 
-Ngược lại, trên cùng nguồn chỉ sinh `1`, `anyMatch(n -> n == 1)` có thể trả `true` và `allMatch(n -> n == 2)` có thể trả `false` ngay khi kiểm tra được phần tử đầu.
+Conversely, on the same source producing only `1`, `anyMatch(n -> n == 1)` can return `true` and `allMatch(n -> n == 2)` can return `false` immediately upon inspecting the first element.
 
-### 6.2. Đặt `limit` sau thao tác cần toàn bộ nguồn
+### 6.2. Placing `limit` After an Operation That Requires the Whole Source
 
-`sorted()` là thao tác trung gian *stateful*. Để sắp xếp đúng toàn bộ dữ liệu, nó phải biết các phần tử trong phạm vi cần sắp xếp. Hãy so sánh hai đoạn **minh họa bên trong một phương thức có các import cần thiết**:
+`sorted()` is a *stateful* intermediate operation. To sort all data properly, it must know all elements within the range being sorted. Compare these two snippets **illustrated inside a method with the necessary imports**:
 
 ~~~java
-// Hữu hạn trước khi sorted: kết thúc, kết quả [5, 4, 3, 2, 1].
+// Finite before sorted: terminates, result [5, 4, 3, 2, 1].
 Stream.iterate(1, n -> n + 1)
         .limit(5)
         .sorted(java.util.Comparator.reverseOrder())
         .collect(Collectors.toList());
 
-// Không chạy: sorted phải chờ hết nguồn vô hạn trước limit.
+// Does not finish: sorted waits for the entire infinite source before limit.
 Stream.iterate(1, n -> n + 1)
         .sorted()
         .limit(5)
         .collect(Collectors.toList());
 ~~~
 
-Di chuyển `limit` lên trước `sorted` **thay đổi ý nghĩa bài toán**: ta đang sắp xếp *năm phần tử đầu*, không tìm “năm phần tử nhỏ nhất trong mọi phần tử của nguồn vô hạn”.
+Moving `limit` before `sorted` **changes the meaning of the problem**: we are sorting *the first five elements*, not finding "the five smallest elements out of all elements of the infinite source".
 
-Tương tự, `distinct()` cần nhớ giá trị đã thấy và có thể gặp khó khăn về bộ nhớ hoặc không tạo đủ số giá trị khác nhau. Ví dụ `Stream.generate(() -> 1).distinct().limit(2).count()` không thể tìm được giá trị phân biệt thứ hai nên không hoàn thành.
+Similarly, `distinct()` must remember previously seen values and can run into memory issues or fail to produce enough distinct values. For example, `Stream.generate(() -> 1).distinct().limit(2).count()` can never find a second distinct value and therefore never completes.
 
-### 6.3. Parallel, thứ tự và tác dụng phụ
+### 6.3. Parallelism, Ordering, and Side Effects
 
-- Với `parallel()`, số phần tử thực tế được xử lý có thể lớn hơn ngưỡng tối thiểu trước khi pipeline hoàn tất. Không dùng bộ đếm phụ, log trong `peek` hay thao tác cập nhật biến ngoài để phụ thuộc vào “chính xác bao nhiêu lambda đã chạy”.
-- `findFirst` giữ ý nghĩa encounter order khi nguồn có thứ tự, có thể tốn thêm chi phí trên parallel. `findAny` cho phép chọn bất kỳ phần tử phù hợp nào và thường thích hợp hơn khi thứ tự không cần thiết.
-- `limit(n)` với pipeline parallel **có thứ tự** có thể tốn chi phí hơn vì phải giữ đúng `n` phần tử đầu theo thứ tự. Chỉ bỏ ràng buộc thứ tự bằng `unordered()` khi yêu cầu nghiệp vụ cho phép.
-- Các lambda trong stream nên **stateless**, **non-interfering**: không sửa collection nguồn, không dùng tác dụng phụ để quyết định tính đúng đắn; cùng một stream chỉ nên dùng cho một terminal operation.
+- With `parallel()`, the actual number of elements processed may exceed the minimum threshold before the pipeline finishes. Do not use auxiliary counters, logging inside `peek`, or external variable updates to depend on "how many lambdas ran".
+- `findFirst` preserves encounter order when the source is ordered, which can add cost under parallelism. `findAny` lets the runtime pick any matching element and is often preferable when order is unnecessary.
+- `limit(n)` on an **ordered** parallel pipeline can be costlier because it must retain the exact first `n` elements in order. Only drop the ordering constraint with `unordered()` when business requirements permit.
+- Stream lambdas should be **stateless** and **non-interfering**: do not mutate source collections, do not rely on side effects for correctness, and use each stream instance for only one terminal operation.
 
-## 7. Cách thiết kế pipeline để có khả năng hoàn thành
+## 7. Designing Pipelines That Can Terminate
 
-1. **Xác định nguồn**: số phần tử đã biết hay có thể sinh liên tục? `range`, array và collection là nguồn hữu hạn; `iterate`/`generate` mặc định vô hạn trong Java 8.
-2. **Xác định mục đích**: cần toàn bộ kết quả (`collect`, `count`, `reduce`), một kết quả (`findFirst`/`findAny`), hay một kết luận điều kiện (`anyMatch`/`allMatch`/`noneMatch`)?
-3. **Chứng minh điểm dừng**: nếu dùng `limit(k)` sau `filter`, có chắc sẽ tồn tại ít nhất `k` phần tử thỏa điều kiện trong thời gian hữu hạn không? Nếu dùng match, có chắc sẽ xuất hiện điều kiện chứng minh được câu trả lời không?
-4. **Kiểm tra thứ tự thao tác**: mọi phép phải gom/xem toàn bộ dữ liệu như `sorted` có đứng **trước** bước giới hạn không? Có bước nào chỉ sinh hữu hạn kết quả trong khi phải đọc vô hạn input không?
-5. **Kiểm tra tài nguyên**: có đang gom vô hạn phần tử vào bộ nhớ không? Nguồn I/O đã có cơ chế đóng đúng lúc kể cả khi terminal trả sớm chưa?
-6. **Chọn sequential khi cần truy vết hoặc thứ tự ổn định**; dùng parallel khi công việc thật sự có lợi và không phụ thuộc vào thứ tự kiểm tra/phần tử được chọn.
+1. **Identify the source**: is the element count known, or can it generate endlessly? `range`, arrays, and collections are finite sources; `iterate`/`generate` are infinite by default in Java 8.
+2. **Identify the goal**: do you need all results (`collect`, `count`, `reduce`), one result (`findFirst`/`findAny`), or a conditional check (`anyMatch`/`allMatch`/`noneMatch`)?
+3. **Prove termination**: if using `limit(k)` after `filter`, is it certain that at least `k` qualifying elements exist in finite time? If using a match check, is it certain a decisive element will appear?
+4. **Check operation order**: does any operation needing to collect/inspect all data such as `sorted` appear **before** the limiting step? Could any stage emit only finitely many results while consuming an infinite input?
+5. **Check resources**: are you accumulating unbounded elements in memory? Do I/O sources have proper closing in place even when a terminal operation returns early?
+6. **Choose sequential when tracing or stable order is needed**; use parallel when the work genuinely benefits and does not depend on evaluation order or which matching element is chosen.
 
-### Với nguồn tệp: short-circuit vẫn phải đóng tài nguyên
+### For File Sources: Short-Circuiting Still Requires Resource Closing
 
-`Files.lines` tạo stream gắn với tài nguyên I/O. Dù `anyMatch` có thể dừng khi gặp dòng phù hợp, nguồn vẫn phải được đóng bằng `try-with-resources`:
+`Files.lines` creates a stream backed by an I/O resource. Even though `anyMatch` can stop upon finding a matching line, the source must still be closed with `try-with-resources`:
 
 ~~~java
-// Đoạn minh họa: yêu cầu tệp data.txt có thật, không có stdout cố định.
+// Illustrative snippet: requires a real data.txt file, no fixed stdout.
 try (java.util.stream.Stream<String> lines = java.nio.file.Files.lines(
         java.nio.file.Paths.get("data.txt"),
         java.nio.charset.StandardCharsets.UTF_8)) {
@@ -234,38 +234,38 @@ try (java.util.stream.Stream<String> lines = java.nio.file.Files.lines(
 }
 ~~~
 
-Kết thúc traversal, kết quả terminal, và gọi `close()` là ba khái niệm liên quan nhưng khác nhau. Stream tạo từ collection thông thường không cần đóng; stream từ nguồn I/O thường cần đóng.
+Ending traversal, obtaining a terminal result, and calling `close()` are three related but distinct concepts. Streams created from ordinary collections do not need closing; streams from I/O sources generally do.
 
-## 8. Bài tập tự kiểm tra và đáp án
+## 8. Self-Check Exercises and Answers
 
-**Câu 1.** `Stream.iterate(1, n -> n + 1).filter(n -> n % 3 == 0).limit(4).count()` trả bao nhiêu?
+**Question 1.** What does `Stream.iterate(1, n -> n + 1).filter(n -> n % 3 == 0).limit(4).count()` return?
 
-**Đáp án:** `4`. Các phần tử đưa qua `limit` là `3, 6, 9, 12`; sau đó `count` duyệt bốn phần tử hữu hạn.
+**Answer:** `4`. The elements passing `limit` are `3, 6, 9, 12`; `count` then traverses those four finite elements.
 
-**Câu 2.** `Stream.generate(() -> 1).noneMatch(n -> n == 1)` có kết thúc không?
+**Question 2.** Does `Stream.generate(() -> 1).noneMatch(n -> n == 1)` terminate?
 
-**Đáp án:** Có. Nó trả `false` sau khi gặp phần tử `1`; một phần tử thỏa điều kiện đã đủ phủ định “không phần tử nào thỏa”.
+**Answer:** Yes. It returns `false` after encountering `1`; one matching element is enough to refute "no element satisfies the predicate".
 
-**Câu 3.** `Stream.generate(() -> 1).noneMatch(n -> n == 2)` có kết thúc không?
+**Question 3.** Does `Stream.generate(() -> 1).noneMatch(n -> n == 2)` terminate?
 
-**Đáp án:** Không, theo nguồn đã mô tả. Không có phần tử nào thỏa điều kiện, và nguồn không bao giờ cạn để phép kiểm tra có thể khẳng định `true`.
+**Answer:** No, for the described source. No element satisfies the predicate, and the source never runs out so the check can never conclude `true`.
 
-**Câu 4.** `Stream.iterate(1, n -> n + 1).sorted().findFirst()` có bảo đảm hoàn thành không?
+**Question 4.** Is `Stream.iterate(1, n -> n + 1).sorted().findFirst()` guaranteed to complete?
 
-**Đáp án:** Không. `sorted` nằm trước terminal operation và cần duyệt hết nguồn vô hạn. `findFirst` phía sau không cứu được pipeline.
+**Answer:** No. `sorted` sits before the terminal operation and needs to traverse the entire infinite source. `findFirst` downstream cannot rescue the pipeline.
 
-**Câu 5.** Vì sao đổi `findFirst` sang `findAny` có thể làm kết quả khác khi chạy parallel?
+**Question 5.** Why can switching from `findFirst` to `findAny` yield different results under parallel execution?
 
-**Đáp án:** `findFirst` tôn trọng encounter order nếu có; `findAny` có thể trả bất kỳ phần tử nào, nên kết quả có thể thay đổi giữa các lần chạy hoặc cách chia tác vụ.
+**Answer:** `findFirst` respects encounter order when present; `findAny` may return any matching element, so the result can vary across runs or task partitioning.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **Hữu hạn/vô hạn là thuộc tính của nguồn hoặc số phần tử còn lại sau biến đổi**; “terminal” là vị trí kết thúc pipeline API, không phải bảo đảm kết thúc về thời gian.
-- **`limit` là short-circuit trung gian**; **`findFirst`, `findAny`, `anyMatch`, `allMatch`, `noneMatch` là short-circuit terminal** trong Java 8.
-- **Nguồn vô hạn chỉ kết thúc khi có điều kiện dừng thực sự đạt được**; `filter` không tạo được giá trị phù hợp, `sorted` đặt sai vị trí hoặc `distinct` không tìm đủ giá trị đều có thể làm chương trình không hoàn thành.
-- **Không phụ thuộc side effect hoặc số lần đánh giá chính xác**, nhất là khi parallel; đóng stream I/O đúng cách dù kết quả được trả sớm.
+- **Finite/infinite is a property of the source or the elements remaining after transformations**; "terminal" refers to the pipeline-ending API position, not a time-termination guarantee.
+- **`limit` is an intermediate short-circuit**; **`findFirst`, `findAny`, `anyMatch`, `allMatch`, and `noneMatch` are terminal short-circuits** in Java 8.
+- **An infinite source terminates only when an actual stopping condition is reached**; a `filter` that produces nothing, misplaced `sorted`, or `distinct` unable to find enough distinct values can all prevent completion.
+- **Do not depend on side effects or exact evaluation counts**, especially in parallel; close I/O streams properly even when a result is returned early.
 
-### Tài liệu chính thức (Java 8 API, các nguyên tắc vẫn áp dụng)
+### Official Documentation (Java 8 API, Principles Still Apply)
 
 - [Oracle Java SE 8 — java.util.stream package](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html)
-- [Oracle Java SE 8 — Stream API](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html)
+- [Oracle Java SE 8 — Stream API](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Stream.html)

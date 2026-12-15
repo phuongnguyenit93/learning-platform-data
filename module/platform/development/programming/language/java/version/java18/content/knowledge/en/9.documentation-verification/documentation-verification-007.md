@@ -1,78 +1,78 @@
-# Cấu hình classpath hoặc module path cho ví dụ và liên kết API trong tài liệu
+# Configuring Classpath or Module Path for Examples and API Links in Documentation
 
-## 1. Hai việc khác nhau khi Javadoc tham chiếu thư viện ngoài
+## 1. Two Different Tasks When Javadoc References External Libraries
 
-Một API công khai có thể nhận hoặc trả về kiểu được định nghĩa trong thư viện khác. Ví dụ, phương thức của ứng dụng nhận một đối tượng `Point` từ thư viện hình học. Khi tạo tài liệu, Javadoc cần tìm được khai báo kiểu đó để kiểm tra tham chiếu `{@link Point}`. Khi xuất bản HTML, người đọc cũng cần có đường dẫn đến tài liệu API của thư viện hình học.
+A public API may accept or return types defined in another library. For example, an application method takes a `Point` object from a geometry library. When generating documentation, Javadoc must locate that type declaration to validate `{@link Point}` references. When publishing HTML, readers also need links to the geometry library's API documentation.
 
-Để làm đúng cả hai việc, cần phân biệt:
+To handle both properly, distinguish:
 
-1. **Classpath hoặc module path** cho biết nơi tìm bytecode/module để phân giải kiểu và chữ ký API.
-2. **`--link` hoặc `--linkoffline`** cho biết Javadoc liên kết tham chiếu đến trang tài liệu API bên ngoài ở đâu.
+1. **Classpath or module path**, which specifies where to find bytecode/modules to resolve types and API signatures.
+2. **`--link` or `--linkoffline`**, which tells Javadoc where to link references to external API documentation pages.
 
-Hai nhóm cấu hình bổ sung cho nhau:
+These two configuration groups complement each other:
 
-| Cấu hình | Câu hỏi được giải quyết | Ví dụ |
+| Configuration | Question solved | Example |
 | --- | --- | --- |
-| `--class-path` / `-cp` | Thư viện JAR không phải named module nằm ở đâu? | `lib/geometry-api.jar` |
-| `--module-path` / `-p` | Named module nằm ở đâu để công cụ phân giải `requires`? | `mods/` chứa `com.example.geometry.jar` |
-| `--link` | Tài liệu Javadoc đã xuất bản của thư viện ở URL nào? | `https://docs.example.org/geometry/` |
-| `--linkoffline` | URL sẽ ghi vào HTML là gì, và bản sao cục bộ của danh mục API ở đâu? | URL tài liệu cùng thư mục chứa `element-list` |
+| `--class-path` / `-cp` | Where are non-named-module library JARs located? | `lib/geometry-api.jar` |
+| `--module-path` / `-p` | Where are named modules located so tools resolve `requires`? | `mods/` containing `com.example.geometry.jar` |
+| `--link` | At what URL is the library's published Javadoc hosted? | `https://docs.example.org/geometry/` |
+| `--linkoffline` | What URL should be written into HTML, and where is the local copy of the API index? | Documentation URL paired with a directory containing `element-list` |
 
-**Classpath không tự tạo hyperlink đến tài liệu bên ngoài.** Ngược lại, `--link` không đưa JAR vào môi trường phân giải kiểu để Javadoc hiểu chữ ký phương thức. Nếu chỉ có một trong hai, một phần công việc có thể thành công nhưng phần còn lại vẫn thiếu.
+**Classpath does not automatically create hyperlinks to external documentation.** Conversely, `--link` does not put JARs onto the type-resolution path so Javadoc can inspect method signatures. If only one is configured, part of the job succeeds while the other remains broken.
 
-Bài này thuộc phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18**. Ta sẽ xây dựng ví dụ có phụ thuộc thư viện, biên dịch bằng classpath, chuyển sang mô hình named module với module path, rồi tạo liên kết đến tài liệu API ngoài. Các tùy chọn này vẫn được hỗ trợ trên JDK hiện đại.
+This lesson belongs to the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module. We will build an example with a library dependency, compile it via classpath, switch to a named-module model with module path, and then create links to external API docs. These options remain supported on modern JDKs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn classpath cho thư viện trên classpath và module path cho named module.
-- Biên dịch file ví dụ external cùng API mà nó sử dụng.
-- Cấu hình Javadoc phân giải được kiểu ngoài thông qua đúng đường dẫn.
-- Dùng `{@link}` / `@see` cùng `--link` hoặc `--linkoffline` để tạo hyperlink tới API ngoài.
-- Phân biệt `--module-path` với `--module-source-path`.
-- Kiểm tra HTML và chẩn đoán lỗi thiếu JAR, thiếu module hoặc thiếu danh mục tài liệu liên kết.
+- Choose classpath for classpath libraries and module path for named modules.
+- Compile an external example file alongside the API it uses.
+- Configure Javadoc to resolve external types via the right path.
+- Use `{@link}` / `@see` with `--link` or `--linkoffline` to generate hyperlinks to external APIs.
+- Distinguish `--module-path` from `--module-source-path`.
+- Inspect HTML and diagnose missing JARs, missing modules, or missing documentation index files.
 
-## 2. Hiểu đường đi của một tham chiếu API
+## 2. Understanding the Path of an API Reference
 
-Giả sử API ứng dụng có phương thức:
+Suppose an application API declares the method:
 
 ```java
 public static double distance(Point start, Point end)
 ```
 
-`Point` được cung cấp bởi một thư viện khác. Trong comment Javadoc có thể viết:
+`Point` is provided by another library. In a Javadoc comment you can write:
 
 ```java
 /**
- * Tính khoảng cách giữa hai điểm.
+ * Computes the distance between two points.
  *
- * @param start điểm bắt đầu, xem {@link Point}
- * @param end điểm kết thúc
+ * @param start starting point, see {@link Point}
+ * @param end ending point
  * @see Point#x()
  */
 ```
 
-Javadoc cần giải quyết tên `Point` và phương thức `x()` dựa trên khai báo API. Sau đó, Standard Doclet có thể dùng thông tin liên kết ngoài để tạo URL trỏ đến tài liệu của `Point`.
+Javadoc needs to resolve the name `Point` and member `x()` from the API declaration. Then the Standard Doclet can use external link configuration to construct URLs pointing to `Point`'s documentation.
 
 ```mermaid
 flowchart TD
-    A["Nguồn API + comment Javadoc"] --> B["Classpath / module path"]
-    B --> C["Phân giải kiểu và chữ ký Point"]
+    A["API source + Javadoc comments"] --> B["Classpath / module path"]
+    B --> C["Resolve Point type and signature"]
     A --> D["{@link Point} / @see Point#x()"]
-    C --> E["Javadoc tạo mô hình API"]
+    C --> E["Javadoc builds API model"]
     D --> E
-    E --> F["--link hoặc --linkoffline"]
-    F --> G["HTML có hyperlink đến tài liệu thư viện"]
+    E --> F["--link or --linkoffline"]
+    F --> G["HTML has hyperlinks to library docs"]
 ```
 
-`{@link}` là thẻ trong comment để tham chiếu một phần tử Java. `--link` và `--linkoffline` là tùy chọn ở cấp lệnh để Javadoc biết thư mục tài liệu ngoài và cách tạo URL. Khi tham chiếu không phân giải được, hãy kiểm tra **đường dẫn bytecode/module trước**; khi tham chiếu đã được nhận diện nhưng HTML không có URL ngoài, hãy kiểm tra **cấu hình link và danh mục tài liệu**.
+`{@link}` is a comment tag referencing a Java element. `--link` and `--linkoffline` are command-line options telling Javadoc where external documentation lives and how to build URLs. When a reference fails to resolve, check the **bytecode/module path first**; when the type is recognized yet the HTML lacks external URLs, check **link configuration and doc index files**.
 
-## 3. Ví dụ không dùng module: cấu hình classpath
+## 3. Non-Modular Example: Configuring Classpath
 
-### 3.1. Cấu trúc dự án
+### 3.1. Project Layout
 
-Ví dụ dùng thư viện hình học nhỏ. Tính từ thư mục `demo/`:
+This example uses a small geometry library. Relative to `demo/`:
 
 ```text
 demo/
@@ -89,19 +89,19 @@ demo/
 └── build/
 ```
 
-`geometry-api.jar` là thư viện phụ thuộc không được đóng gói thành named module trong ví dụ classpath này. Để tái hiện từ đầu, tạo lớp `Point`:
+`geometry-api.jar` is a dependency not packaged as a named module in this classpath example. To reproduce from scratch, create `Point`:
 
 ```java
 package com.example.geometry;
 
 /**
- * Một điểm trong mặt phẳng hai chiều.
+ * A point in a two-dimensional plane.
  */
 public record Point(double x, double y) {
 }
 ```
 
-Biên dịch và đóng gói JAR:
+Compile and package the JAR:
 
 ```bash
 mkdir -p build/geometry-classes lib
@@ -113,11 +113,11 @@ jar --create --file lib/geometry-api.jar \
   -C build/geometry-classes .
 ```
 
-Thư viện đã có trong JAR nên bước tiếp theo chỉ cần đưa JAR đó lên classpath.
+The library is now inside the JAR, so subsequent steps only need to place that JAR on the classpath.
 
-### 3.2. API ứng dụng tham chiếu kiểu bên ngoài
+### 3.2. Application API Referencing an External Type
 
-Tạo `src/app/com/example/app/DistanceApi.java`:
+Create `src/app/com/example/app/DistanceApi.java`:
 
 ```java
 package com.example.app;
@@ -125,9 +125,9 @@ package com.example.app;
 import com.example.geometry.Point;
 
 /**
- * Cung cấp phép tính khoảng cách cho {@link Point}.
+ * Provides distance calculations for {@link Point}.
  *
- * <p>Ví dụ sử dụng:</p>
+ * <p>Usage example:</p>
  * {@snippet class=DistanceExample region=usage}
  *
  * @see Point#x()
@@ -137,11 +137,11 @@ public final class DistanceApi {
     }
 
     /**
-     * Tính khoảng cách Euclid giữa hai điểm.
+     * Computes the Euclidean distance between two points.
      *
-     * @param start điểm đầu, không được null
-     * @param end điểm cuối, không được null
-     * @return khoảng cách giữa hai điểm
+     * @param start starting point, must not be null
+     * @param end ending point, must not be null
+     * @return distance between the two points
      */
     public static double distance(Point start, Point end) {
         return Math.hypot(start.x() - end.x(), start.y() - end.y());
@@ -149,11 +149,11 @@ public final class DistanceApi {
 }
 ```
 
-Trong comment, `{@link Point}` và `@see Point#x()` tham chiếu tới kiểu và phương thức của thư viện ngoài. `import` chỉ giúp tên ngắn `Point` được dùng trong source; nó **không cung cấp bytecode**. Trình biên dịch và Javadoc vẫn cần tìm được JAR.
+In the comments, `{@link Point}` and `@see Point#x()` reference the external library's type and method. `import` only lets the short name `Point` be used in source; it **does not supply bytecode**. Both the compiler and Javadoc still need to locate the JAR.
 
-### 3.3. External snippet dùng cùng API
+### 3.3. External Snippet Using the Same API
 
-Tạo `src/app/com/example/app/snippet-files/DistanceExample.java`:
+Create `src/app/com/example/app/snippet-files/DistanceExample.java`:
 
 ```java
 package com.example.app;
@@ -161,7 +161,7 @@ package com.example.app;
 import com.example.geometry.Point;
 
 /**
- * Ví dụ chạy được cho DistanceApi.
+ * Runnable example for DistanceApi.
  */
 public final class DistanceExample {
     private DistanceExample() {
@@ -182,11 +182,11 @@ public final class DistanceExample {
 }
 ```
 
-Đây là lớp Java hoàn chỉnh; Javadoc chỉ trích region `usage` để trình bày. Khi kiểm tra mã, phải biên dịch **cả API lẫn file ví dụ**, cùng với JAR mà cả hai sử dụng.
+This is a complete Java class; Javadoc extracts only the `usage` region for display. When verifying code, you must compile **both the API and the example file**, along with the JAR both depend on.
 
-### 3.4. Biên dịch và chạy với classpath
+### 3.4. Compiling and Running with Classpath
 
-Tại thư mục `demo/`, dùng shell POSIX:
+From `demo/`, using a POSIX shell:
 
 ```bash
 mkdir -p build/app-classes
@@ -201,32 +201,32 @@ java --class-path "lib/geometry-api.jar:build/app-classes" \
   com.example.app.DistanceExample
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 5.0
 ```
 
-`--class-path` (viết tắt `-cp`) cho `javac` tìm kiểu `Point` trong JAR. Khi chạy, `java` cũng cần cả JAR và class ứng dụng trên classpath. Trên Windows, dấu phân cách các phần tử classpath là dấu chấm phẩy (`;`), ví dụ:
+`--class-path` (short form `-cp`) tells `javac` to find `Point` in the JAR. At runtime, `java` also needs both the JAR and application classes on the classpath. On Windows, classpath elements are separated by semicolons (`;`), for example:
 
 ```powershell
 javac --release 18 --class-path lib\geometry-api.jar -d build\app-classes src\app\com\example\app\DistanceApi.java src\app\com\example\app\snippet-files\DistanceExample.java
 java --class-path "lib\geometry-api.jar;build\app-classes" com.example.app.DistanceExample
 ```
 
-Nếu bỏ `lib/geometry-api.jar` khỏi lệnh `javac`, compiler không tìm thấy `Point` và báo lỗi phân giải kiểu. Nếu biên dịch được nhưng bỏ JAR khỏi lệnh `java`, ứng dụng có thể kết thúc với `NoClassDefFoundError` khi nạp lớp cần thiết. Đây là hai giai đoạn khác nhau: **compile-time path** và **runtime path**.
+If you omit `lib/geometry-api.jar` from `javac`, the compiler cannot find `Point` and reports a type-resolution error. If compilation succeeds yet you omit the JAR from `java`, the application can terminate with `NoClassDefFoundError` when loading the required class. These are two distinct stages: **compile-time path** and **runtime path**.
 
-## 4. Tạo liên kết đến tài liệu API bên ngoài
+## 4. Linking to External API Documentation
 
-### 4.1. `--link`: tài liệu ngoài có thể truy cập trực tuyến
+### 4.1. `--link`: External Documentation Accessible Online
 
-Giả sử thư viện hình học đã xuất bản Javadoc tại:
+Suppose the geometry library publishes its Javadoc at:
 
 `https://docs.example.org/geometry/`
 
-Thư mục gốc của tài liệu đó phải cung cấp danh mục do Javadoc sinh ra: `package-list` đối với bộ tài liệu theo package, hoặc `element-list` đối với bộ tài liệu module. Đây là hai dạng danh mục theo cấu trúc tài liệu, không phải cách phân biệt JDK cũ và mới. URL phải trỏ tới **thư mục gốc tài liệu**, không phải tới file `Point.html`.
+The root directory of that documentation must expose the Javadoc-generated index: `package-list` for package-based doc sets, or `element-list` for modular doc sets. These are two index formats reflecting documentation layout, not a distinction between old and new JDKs. The URL must point to the **documentation root directory**, not to `Point.html`.
 
-Lệnh tạo tài liệu cho ứng dụng:
+Command to generate application documentation:
 
 ```bash
 javadoc \
@@ -237,22 +237,22 @@ javadoc \
   src/app/com/example/app/DistanceApi.java
 ```
 
-Ở đây:
+Here:
 
-- `--class-path` giúp Javadoc phân giải `Point` và chữ ký `Point#x()`.
-- `--link` hướng các hyperlink tới tài liệu đã xuất bản của thư viện.
-- URL được ghi vào liên kết trong HTML; Javadoc cần truy cập danh mục ở URL đó khi tạo tài liệu.
+- `--class-path` helps Javadoc resolve `Point` and the `Point#x()` signature.
+- `--link` directs hyperlinks to the library's published documentation.
+- The URL is written into links in HTML; Javadoc must be able to fetch the index at that URL during documentation generation.
 
-Thay URL ví dụ bằng URL tài liệu thật của thư viện. Không dùng URL tới một trang HTML riêng lẻ vì Javadoc cần danh mục package/module ở thư mục gốc.
+Replace the example URL with the library's real documentation URL. Do not use a URL pointing to an individual HTML page because Javadoc needs the package/module index at the root directory.
 
-### 4.2. `--linkoffline`: URL công bố và danh mục cục bộ
+### 4.2. `--linkoffline`: Published URL and Local Index
 
-Nếu môi trường build không có mạng, hoặc danh mục ở URL không thể tải trực tiếp, dùng `--linkoffline`. Tùy chọn này nhận **hai đối số**:
+If the build environment has no network access, or the index at the URL cannot be fetched directly, use `--linkoffline`. This option takes **two arguments**:
 
-1. URL sẽ được nhúng vào hyperlink trong tài liệu sinh ra.
-2. Thư mục cục bộ chứa `element-list` hoặc `package-list` của tài liệu ngoài.
+1. The URL to embed in hyperlinks inside generated documentation.
+2. The local directory containing `element-list` or `package-list` for the external documentation.
 
-Trước tiên, nếu có source của thư viện, sinh Javadoc cục bộ:
+First, if library sources are available, generate local Javadoc:
 
 ```bash
 mkdir -p build/geometry-docs
@@ -261,7 +261,7 @@ javadoc -d build/geometry-docs \
   -sourcepath src/geometry com.example.geometry
 ```
 
-Thư mục `build/geometry-docs` là gốc tài liệu package được sinh; nó cần có file `package-list`. Sau đó tạo Javadoc cho ứng dụng:
+`build/geometry-docs` is the root of the generated package documentation; it will contain `package-list`. Next, generate Javadoc for the application:
 
 ```bash
 javadoc \
@@ -272,27 +272,27 @@ javadoc \
   src/app/com/example/app/DistanceApi.java
 ```
 
-Javadoc đọc danh mục ở `build/geometry-docs` để biết phần tử API ngoài, nhưng ghi URL công bố `https://docs.example.org/geometry/` vào HTML. Máy build không cần truy cập URL đó ở thời điểm tạo tài liệu; người đọc cần có quyền truy cập URL khi mở liên kết.
+Javadoc reads the index in `build/geometry-docs` to know the external API elements, yet writes the published URL `https://docs.example.org/geometry/` into HTML. The build machine does not need to reach that URL at generation time; readers need access to the URL when opening links.
 
-Không chỉnh sửa `element-list` hoặc `package-list` bằng tay. Đây là các file chỉ mục do Javadoc sinh ra, dùng để kết nối tài liệu của hai thư viện.
+Do not edit `element-list` or `package-list` manually. These are Javadoc-generated index files used to connect documentation across two libraries.
 
-### 4.3. `{@link}` và `--link` không thay thế nhau
+### 4.3. `{@link}` and `--link` Do Not Replace Each Other
 
-| Thành phần | Nơi khai báo | Tác dụng |
+| Element | Where declared | Effect |
 | --- | --- | --- |
-| `{@link Point}` | Comment Javadoc | Chọn phần tử API muốn liên kết. |
-| `@see Point#x()` | Comment Javadoc | Thêm tham chiếu API ở phần See Also. |
-| `--class-path` | Dòng lệnh Javadoc | Giúp công cụ tìm kiểu `Point` trong JAR. |
-| `--link URL` | Dòng lệnh Javadoc | Ánh xạ tham chiếu API ngoài sang URL tài liệu đã xuất bản. |
-| `--linkoffline URL DIR` | Dòng lệnh Javadoc | Ánh xạ tham chiếu API ngoài khi dùng danh mục tài liệu cục bộ. |
+| `{@link Point}` | Javadoc comment | Chooses which API element to link to. |
+| `@see Point#x()` | Javadoc comment | Adds an API reference under See Also. |
+| `--class-path` | Javadoc command line | Helps the tool locate type `Point` inside the JAR. |
+| `--link URL` | Javadoc command line | Maps external API references to a published documentation URL. |
+| `--linkoffline URL DIR` | Javadoc command line | Maps external API references using a local documentation index. |
 
-Nếu thiếu `{@link}` hoặc `@see`, Javadoc không tự đoán rằng mọi kiểu xuất hiện trong chữ thường đều cần liên kết. Nếu có `{@link}` nhưng kiểu không phân giải được, cần bổ sung classpath/module path. Nếu kiểu đã phân giải nhưng hyperlink không trỏ ra tài liệu ngoài, kiểm tra danh mục và tùy chọn `--link`/`--linkoffline`.
+Without `{@link}` or `@see`, Javadoc will not automatically guess that every type mentioned in plain text needs a link. If `{@link}` is present yet the type fails to resolve, add the classpath/module path. If the type resolves yet hyperlinks do not point to external documentation, inspect the index file and `--link`/`--linkoffline` options.
 
-## 5. Khi thư viện là named module: dùng module path
+## 5. When the Library Is a Named Module: Using Module Path
 
-Classpath phù hợp với thư viện không được sử dụng như named module. Khi thư viện có `module-info.java`, hãy dùng **module path** để giữ thông tin module, quan hệ `requires` và quy tắc export package.
+Classpath suits libraries not consumed as named modules. When a library has `module-info.java`, use the **module path** to preserve module metadata, `requires` relationships, and package export rules.
 
-### 5.1. Cấu trúc hai module
+### 5.1. Two-Module Structure
 
 ```text
 demo-modules/
@@ -310,7 +310,7 @@ demo-modules/
         └── com/example/geometry/Point.java
 ```
 
-Module thư viện `com.example.geometry`:
+Library module `com.example.geometry`:
 
 ```java
 module com.example.geometry {
@@ -318,7 +318,7 @@ module com.example.geometry {
 }
 ```
 
-`Point.java` vẫn là record hai chiều ở phần 3. Module ứng dụng khai báo phụ thuộc:
+`Point.java` remains the 2D record from Section 3. The application module declares its dependency:
 
 ```java
 module com.example.app {
@@ -327,11 +327,11 @@ module com.example.app {
 }
 ```
 
-Trong `DistanceApi.java` và `DistanceExample.java`, nội dung package, import và lời gọi API giống ví dụ classpath ở trên. Điểm khác là mã ứng dụng giờ nằm trong named module và module đó khai báo rõ `requires com.example.geometry`.
+In `DistanceApi.java` and `DistanceExample.java`, the package, imports, and API calls match the classpath example above. The difference is that application code now lives inside a named module that explicitly declares `requires com.example.geometry`.
 
-### 5.2. Đóng gói module thư viện
+### 5.2. Packaging the Library Module
 
-Tại thư mục `demo-modules/`:
+From `demo-modules/`:
 
 ```bash
 mkdir -p build/geometry-module lib
@@ -344,9 +344,9 @@ jar --create --file lib/com.example.geometry.jar \
   -C build/geometry-module .
 ```
 
-JAR này chứa `module-info.class` và các lớp của package được export. Nó là named module trên module path.
+This JAR contains `module-info.class` and classes from exported packages. It acts as a named module on the module path.
 
-### 5.3. Biên dịch ứng dụng bằng `--module-path`
+### 5.3. Compiling the Application with `--module-path`
 
 ```bash
 mkdir -p build/app-module
@@ -357,43 +357,43 @@ javac --module-path lib -d build/app-module \
   src/com.example.app/com/example/app/snippet-files/DistanceExample.java
 ```
 
-`--module-path` (viết tắt `-p`) cho compiler tìm module `com.example.geometry`. Compiler đọc `requires com.example.geometry` trong `module-info.java`, sau đó kiểm tra package `com.example.geometry` có được export và các kiểu có thể truy cập hay không.
+`--module-path` (short form `-p`) lets the compiler locate module `com.example.geometry`. The compiler reads `requires com.example.geometry` in `module-info.java`, then verifies that package `com.example.geometry` is exported and its types are accessible.
 
-Chạy ví dụ:
+Run the example:
 
 ```bash
 java --module-path "lib:build/app-module" \
   --module com.example.app/com.example.app.DistanceExample
 ```
 
-Trên Windows, dùng dấu chấm phẩy giữa các phần tử module path:
+On Windows, use semicolons between module path entries:
 
 ```powershell
 java --module-path "lib;build\app-module" --module com.example.app/com.example.app.DistanceExample
 ```
 
-### 5.4. `--module-path` và `--module-source-path` có nhiệm vụ khác nhau
+### 5.4. `--module-path` and `--module-source-path` Have Distinct Roles
 
-| Tùy chọn | Dùng để |
+| Option | Purpose |
 | --- | --- |
-| `--module-path` | Tìm các module đã được biên dịch, thường là thư mục chứa JAR hoặc thư mục module. |
-| `--module-source-path` | Tìm source của một hoặc nhiều module đang được biên dịch/tài liệu hóa theo cấu trúc thư mục module. |
-| `--module` | Chỉ định tên module cần biên dịch hoặc tạo tài liệu. |
+| `--module-path` | Finds compiled modules, typically directories containing JARs or exploded modules. |
+| `--module-source-path` | Finds sources of one or more modules being compiled/documented in a module directory layout. |
+| `--module` | Specifies the module names to compile or document. |
 
-Nếu gom cả hai module dưới một source root chung tên `src-all/`, có thể biên dịch nhiều module trực tiếp từ cây source được tổ chức theo tên module:
+If both modules sit under a shared source root `src-all/`, you can compile multiple modules directly from a source tree organized by module name:
 
 ```bash
 javac --module-source-path src-all -d build/all-modules \
   --module com.example.geometry,com.example.app
 ```
 
-Trong lệnh này compiler tìm source của hai module dưới `src-all/`. Đây là một mô hình khác với ví dụ đóng gói JAR rồi dùng `--module-path`. Đừng đặt JAR dependency vào `--module-source-path`; hai tùy chọn có vai trò riêng.
+Here the compiler finds sources of both modules under `src-all/`. This is a different model from packaging JARs and using `--module-path`. Do not pass dependency JARs to `--module-source-path`; the two options have separate responsibilities.
 
-## 6. Javadoc cho named module và liên kết tài liệu module ngoài
+## 6. Javadoc for Named Modules and Linking External Module Docs
 
-Javadoc hỗ trợ các tùy chọn module tương ứng như `--module-path`, `--module-source-path` và `--module`. Để tạo tài liệu cho module ứng dụng từ cây source ở phần 5:
+Javadoc supports the corresponding module options `--module-path`, `--module-source-path`, and `--module`. To generate docs for the application module from Section 5's source tree:
 
-Trước hết, tạo bộ tài liệu cho **module thư viện**. Bước này bảo đảm thư mục offline có danh mục module phù hợp, thay vì dùng lại bộ tài liệu classpath ở phần 4:
+First, generate the documentation set for the **library module**. This ensures the offline directory has the appropriate module index rather than reusing the classpath doc set from Section 4:
 
 ```bash
 javadoc \
@@ -402,7 +402,7 @@ javadoc \
   -d build/geometry-docs
 ```
 
-Sau lệnh này, kiểm tra `build/geometry-docs/element-list` tồn tại. Đây là danh mục của bộ tài liệu module hình học, được dùng ở đối số thứ hai của `--linkoffline`.
+After this command, confirm `build/geometry-docs/element-list` exists. This is the index for the geometry module documentation, used as the second argument to `--linkoffline`.
 
 ```bash
 javadoc \
@@ -413,9 +413,9 @@ javadoc \
   -Xdoclint:all -Werror
 ```
 
-Javadoc tìm module ứng dụng trong source path, rồi dùng module path để phân giải dependency được khai báo trong `module-info.java`. Chỉ module được nêu rõ bằng `--module` được chọn để tài liệu hóa theo lệnh này; module phụ thuộc được dùng để phân giải kiểu.
+Javadoc locates the application module on the source path and uses the module path to resolve dependencies declared in `module-info.java`. Only the module named by `--module` is selected for documentation in this run; dependent modules are used for type resolution.
 
-Nếu tài liệu của `com.example.geometry` đã được xuất bản ở URL và danh mục của nó có thể tải trực tuyến, thêm:
+If `com.example.geometry`'s docs are published at a URL whose index can be fetched online, add:
 
 ```bash
 javadoc \
@@ -427,7 +427,7 @@ javadoc \
   -Xdoclint:all -Werror
 ```
 
-Nếu build offline, thay `--link` bằng hai đối số `--linkoffline`:
+For offline builds, replace `--link` with the two-argument `--linkoffline`:
 
 ```bash
 javadoc \
@@ -439,55 +439,55 @@ javadoc \
   -Xdoclint:all -Werror
 ```
 
-Đối với tài liệu module, danh mục `element-list` chứa thông tin module/package. URL đích và danh mục cục bộ phải thuộc cùng một bộ tài liệu và cùng phiên bản API. Nếu tài liệu ngoài thay đổi module/package mà thư mục offline vẫn chứa `element-list` cũ, hyperlink có thể thiếu hoặc trỏ sai.
+For modular documentation, `element-list` holds module/package metadata. The target URL and local index must come from the same doc set and API version. If the external documentation changes modules/packages while the offline folder still holds a stale `element-list`, hyperlinks may go missing or point to broken targets.
 
-## 7. Kiểm tra kết quả: phân giải kiểu và hyperlink là hai điều kiện
+## 7. Verifying Results: Type Resolution and Hyperlinks Are Two Conditions
 
-Sau khi tạo tài liệu, mở trang `build/app-docs/com/example/app/DistanceApi.html` (đường dẫn thực tế có thể có thêm thư mục module tùy cấu trúc đầu ra). Kiểm tra:
+After generating docs, open `build/app-docs/com/example/app/DistanceApi.html` (the exact path may include a module directory depending on output layout). Verify:
 
-- Chữ ký phương thức hiển thị `Point` mà không có lỗi unresolved reference.
-- `{@link Point}` trong phần mô tả trở thành hyperlink tới tài liệu thư viện.
-- `@see Point#x()` trỏ tới đúng thành viên API.
-- URL trong hyperlink bắt đầu bằng URL công bố mà bạn truyền cho `--link` hoặc `--linkoffline`.
-- Liên kết mở được từ môi trường mà người đọc sử dụng.
+- The method signature displays `Point` with no unresolved-reference errors.
+- `{@link Point}` in the description becomes a hyperlink to the library documentation.
+- `@see Point#x()` points to the exact API member.
+- The URL in the hyperlink begins with the published URL passed to `--link` or `--linkoffline`.
+- The link opens cleanly from the reader's environment.
 
-Không chỉ nhìn thấy chữ `Point` có gạch chân rồi kết luận liên kết đúng. Hãy kiểm tra `href` hoặc mở liên kết để xác nhận nó dẫn đến đúng phiên bản tài liệu.
+Do not assume a link is right just because `Point` appears underlined. Inspect `href` or follow the link to verify it leads to the matching documentation version.
 
-### Ma trận chẩn đoán
+### Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `javac` báo `package com.example.geometry does not exist` | Thiếu JAR trong classpath/module path hoặc sai đường dẫn. | Thêm `--class-path` hoặc `--module-path` đúng loại thư viện. |
-| `javac` báo `module not found: com.example.geometry` | Named module không nằm trên module path. | Kiểm tra `--module-path`, tên module trong `module-info.java` và cấu trúc JAR. |
-| Javadoc báo không tìm thấy `Point` | Javadoc thiếu classpath/module path hoặc dependency không export package. | Dùng đúng `--class-path`/`--module-path`; kiểm tra `exports`. |
-| Javadoc nhận diện kiểu nhưng không có hyperlink ngoài | Thiếu `--link`/`--linkoffline`, hoặc comment không có thẻ liên kết. | Thêm `{@link}`/`@see` và cấu hình tài liệu ngoài. |
-| `--link` không tìm thấy danh mục | URL không cung cấp `element-list`/`package-list`, hoặc URL không phải gốc tài liệu. | Dùng URL gốc đúng hoặc chuyển sang `--linkoffline`. |
-| `--linkoffline` không hoạt động | Đối số thứ hai không trỏ tới thư mục chứa danh mục hoặc danh mục sai phiên bản. | Chọn đúng thư mục gốc tài liệu offline và đồng bộ version. |
-| Javadoc sinh được nhưng ví dụ không biên dịch | External snippet chưa được đưa vào `javac`, hoặc build bỏ qua thư mục `snippet-files`. | Biên dịch tường minh file ví dụ cùng dependency. |
-| Chạy chương trình báo `NoClassDefFoundError` | Runtime path thiếu thư viện dù compile path đã đúng. | Thêm JAR/module vào classpath/module path khi chạy. |
-| Module thấy được nhưng không truy cập được kiểu | Package không được `exports`, module chưa `requires`, hoặc API không public. | Sửa module descriptor và khả năng truy cập theo thiết kế API. |
+| `javac` reports `package com.example.geometry does not exist` | Missing JAR on classpath/module path or wrong path. | Add `--class-path` or `--module-path` matching the library type. |
+| `javac` reports `module not found: com.example.geometry` | Named module is not on the module path. | Check `--module-path`, module name in `module-info.java`, and JAR layout. |
+| Javadoc cannot find `Point` | Javadoc lacks classpath/module path or dependency does not export package. | Pass `--class-path`/`--module-path`; check `exports`. |
+| Javadoc recognizes the type yet emits no external hyperlink | Missing `--link`/`--linkoffline`, or comment lacks link tags. | Add `{@link}`/`@see` and external doc link configuration. |
+| `--link` cannot find index | URL does not serve `element-list`/`package-list`, or URL is not doc root. | Point to the exact doc root URL or switch to `--linkoffline`. |
+| `--linkoffline` does not work | Second argument does not point to index folder or index version mismatches. | Point to the offline doc root folder and align versions. |
+| Javadoc succeeds yet example does not compile | External snippet not passed to `javac`, or build ignores `snippet-files`. | Explicitly compile the example file with dependencies. |
+| Running program throws `NoClassDefFoundError` | Runtime path lacks library despite compile path working. | Add JAR/module to classpath/module path at runtime. |
+| Module is visible yet type is inaccessible | Package not `exports`-ed, module not `requires`-ed, or API not public. | Update module descriptor and accessibility per API design. |
 
-## 8. Quy trình kiểm chứng trong CI
+## 8. CI Verification Workflow
 
-Một pipeline cho dự án có thư viện ngoài nên kiểm tra theo thứ tự:
+A pipeline for a project with external dependencies should check steps in order:
 
 ```mermaid
 flowchart TD
-    A["Thay đổi API hoặc snippet"] --> B["Chọn classpath hay module path"]
-    B --> C["javac: biên dịch API + ví dụ"]
-    C --> D{"Compile đạt?"}
-    D -- "Không" --> E["Sửa dependency, module hoặc chữ ký"]
-    D -- "Có" --> F["Chạy ví dụ và test hành vi"]
-    F --> G{"Test đạt?"}
-    G -- "Không" --> H["Sửa logic hoặc kỳ vọng"]
-    G -- "Có" --> I["javadoc: phân giải type và comment"]
+    A["Edit API or snippet"] --> B["Choose classpath or module path"]
+    B --> C["javac: compile API + examples"]
+    C --> D{"Compile passed?"}
+    D -- "No" --> E["Fix dependencies, modules, or signatures"]
+    D -- "Yes" --> F["Run examples and behavior tests"]
+    F --> G{"Tests passed?"}
+    G -- "No" --> H["Fix logic or expectations"]
+    G -- "Yes" --> I["javadoc: resolve types and comments"]
     I --> J["--link / --linkoffline"]
-    J --> K["Kiểm tra HTML và hyperlink"]
+    J --> K["Verify HTML and hyperlinks"]
     E --> C
     H --> F
 ```
 
-Ví dụ shell POSIX cho mô hình classpath:
+POSIX shell example for the classpath model:
 
 ```bash
 set -eu
@@ -507,23 +507,23 @@ javadoc --class-path lib/geometry-api.jar \
   src/app/com/example/app/DistanceApi.java
 ```
 
-`set -e` khiến script dừng khi một lệnh trả mã thoát khác 0. Với dự án module, thay classpath bằng module path và cấu hình `--module-source-path`/`--module` như phần 5–6. CI cần dùng đúng JAR và bộ tài liệu của cùng phiên bản dependency; không để Javadoc liên kết tới tài liệu mới hơn hoặc cũ hơn API đang biên dịch.
+`set -e` stops the script on any non-zero exit code. For modular projects, replace classpath with module path and configure `--module-source-path`/`--module` as shown in Sections 5–6. CI must use the JAR and doc set from the matching dependency version; never let Javadoc link to docs newer or older than the compiled API.
 
-### Bài tự luyện
+### Practice Exercises
 
-1. Bỏ JAR khỏi `--class-path` rồi biên dịch `DistanceApi.java`. Ghi lại lỗi phân giải `Point`.
-2. Giữ classpath cho `javac` nhưng bỏ JAR khỏi lệnh `java`. Giải thích vì sao biên dịch đạt nhưng runtime thất bại.
-3. Xóa `{@link Point}` khỏi comment nhưng giữ `--link`. Điều gì thay đổi trong trang HTML?
-4. Giữ `{@link Point}` nhưng bỏ `--link` và `--linkoffline`. Phân biệt việc Javadoc biết phần tử `Point` với việc tạo URL đến docs bên ngoài.
-5. Chuyển thư viện thành named module. Thêm `requires` và `exports`, sau đó thay `--class-path` bằng `--module-path`.
-6. Thử `--linkoffline` với thư mục không có `element-list`. Javadoc báo gì và vì sao URL đầu tiên không đủ?
-7. Đổi phiên bản thư viện nhưng dùng lại thư mục docs offline cũ. Xác định nguy cơ hyperlink sai phiên bản.
+1. Remove the JAR from `--class-path` and compile `DistanceApi.java`. Record the `Point` resolution error.
+2. Keep the classpath for `javac` but remove the JAR from `java`. Explain why compilation succeeds while runtime fails.
+3. Remove `{@link Point}` from the comment while keeping `--link`. What changes in the HTML page?
+4. Keep `{@link Point}` but remove `--link` and `--linkoffline`. Distinguish Javadoc knowing the `Point` element from generating URLs to external docs.
+5. Convert the library into a named module. Add `requires` and `exports`, then switch `--class-path` to `--module-path`.
+6. Try `--linkoffline` with a directory lacking `element-list`. What does Javadoc report and why is the first URL alone insufficient?
+7. Change the library version while reusing a stale offline docs folder. Identify the risk of version-mismatched hyperlinks.
 
-## 9. Tài liệu tham khảo chính thức
+## 9. Official References
 
-- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--class-path`, `--module-path`, `--module-source-path`, cách tìm kiểu và module.
-- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): các tùy chọn classpath/module path, `--link`, `--linkoffline`, `--module` và `--module-source-path`.
-- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cú pháp `{@link}`, `@see` và cách tham chiếu phần tử API.
-- [JEP 261 — Module System](https://openjdk.org/jeps/261): nền tảng module path và hệ thống module của Java.
+- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--class-path`, `--module-path`, `--module-source-path`, and how types and modules are located.
+- [The javadoc Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): classpath/module path options, `--link`, `--linkoffline`, `--module`, and `--module-source-path`.
+- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): syntax for `{@link}`, `@see`, and referencing API elements.
+- [JEP 261 — Module System](https://openjdk.org/jeps/261): foundation for the module path and Java module system.
 
-**Ghi nhớ:** Để Javadoc hiểu một kiểu ngoài, cung cấp thư viện qua classpath hoặc module path phù hợp. Để hyperlink của `{@link}`/`@see` dẫn tới tài liệu API ngoài, cấu hình thêm `--link` hoặc `--linkoffline`. Kiểm tra riêng bước biên dịch, bước chạy ví dụ và URL trong HTML để chắc chắn tài liệu phản ánh đúng dependency đang sử dụng.
+**Key Takeaway:** For Javadoc to understand an external type, supply the library on the appropriate classpath or module path. For `{@link}`/`@see` hyperlinks to point to external API docs, additionally configure `--link` or `--linkoffline`. Verify compilation, example execution, and HTML URLs separately to ensure documentation reflects the exact dependency in use.

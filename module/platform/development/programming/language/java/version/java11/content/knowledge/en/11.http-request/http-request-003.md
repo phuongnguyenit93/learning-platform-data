@@ -1,38 +1,38 @@
-# GET, POST, PUT, DELETE và phương thức HTTP tùy biến với Java 11+
+# GET, POST, PUT, DELETE, and Custom HTTP Methods with Java 11+
 
-## 1. Từ `HttpRequest` đến HTTP method
+## 1. From `HttpRequest` to HTTP Methods
 
-Từ **Java 11**, package `java.net.http` cung cấp HTTP Client API chuẩn gồm `HttpClient`, `HttpRequest` và `HttpResponse`. Khi một ứng dụng cần gọi REST API, phương thức HTTP (**HTTP method**) cho server biết kiểu thao tác mà client yêu cầu, ví dụ lấy dữ liệu, tạo bản ghi, thay thế tài nguyên hoặc xóa tài nguyên.
+Since **Java 11**, the `java.net.http` package has provided the standard HTTP Client API consisting of `HttpClient`, `HttpRequest`, and `HttpResponse`. When an application needs to call a REST API, the **HTTP method** tells the server what kind of operation the client is requesting—such as fetching data, creating a record, replacing a resource, or deleting a resource.
 
-`HttpRequest` được tạo bằng **builder**. Các phương thức `GET()`, `POST(BodyPublisher)`, `PUT(BodyPublisher)` và `DELETE()` là những cách thiết lập HTTP method thuận tiện. Với phương thức không có hàm tiện ích tương ứng, dùng `method(String, BodyPublisher)`, ví dụ `method("PATCH", ...)` hoặc `method("OPTIONS", BodyPublishers.noBody())`.
+An `HttpRequest` is created using a **builder**. The `GET()`, `POST(BodyPublisher)`, `PUT(BodyPublisher)`, and `DELETE()` methods are convenient ways to set the HTTP method. For methods without a dedicated convenience method, use `method(String, BodyPublisher)`, such as `method("PATCH", ...)` or `method("OPTIONS", BodyPublishers.noBody())`.
 
-Một request gồm các thành phần khác nhau:
+A request consists of distinct parts:
 
-- **URI**: địa chỉ tài nguyên, gồm scheme/host/path và có thể có query, ví dụ `https://api.example.com/items/42?view=full`.
-- **Method**: `GET`, `POST`, `PUT`, `DELETE`, `PATCH` hoặc token HTTP hợp lệ khác.
-- **Headers**: metadata như `Accept`, `Content-Type`, `Authorization`.
-- **Request body** (nếu có): các byte được cung cấp qua `HttpRequest.BodyPublisher`.
+- **URI**: the resource address, consisting of scheme/host/path and optionally a query, e.g., `https://api.example.com/items/42?view=full`.
+- **Method**: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, or another valid HTTP token.
+- **Headers**: metadata such as `Accept`, `Content-Type`, and `Authorization`.
+- **Request body** (if any): bytes provided via `HttpRequest.BodyPublisher`.
 
-`HttpRequest.newBuilder(uri).GET().build()` **chỉ tạo đối tượng request**; nó chưa thực hiện kết nối mạng. Muốn thật sự gửi cần gọi `HttpClient.send(...)` hoặc `sendAsync(...)`. Sau khi `build()`, đối tượng `HttpRequest` là immutable; có thể xây các request khác qua builder.
+`HttpRequest.newBuilder(uri).GET().build()` **only creates the request object**; it does not perform a network connection yet. To actually send it, call `HttpClient.send(...)` or `sendAsync(...)`. After `build()`, the `HttpRequest` object is immutable; other requests can be constructed via the builder.
 
-## 2. Những phương thức dựng request cần nhớ
+## 2. Request-Building Methods to Remember
 
-| HTTP method | API của `HttpRequest.Builder` | Request body | Ý nghĩa thường gặp theo hợp đồng HTTP |
+| HTTP Method | `HttpRequest.Builder` API | Request Body | Common Meaning per HTTP Contract |
 | --- | --- | --- | --- |
-| `GET` | `.GET()`, cũng là method mặc định | Thường không có | Truy xuất biểu diễn của tài nguyên; dữ liệu lọc/tìm kiếm thường ở URI query. |
-| `POST` | `.POST(BodyPublishers.ofString(...))` | Cấp `BodyPublisher`; có thể dùng `noBody()` | Gửi dữ liệu cho tài nguyên xử lý; thường tạo mới hoặc thực hiện hành động. |
-| `PUT` | `.PUT(BodyPublishers.ofString(...))` | Cấp `BodyPublisher` | Tạo/thay thế trạng thái của tài nguyên đích theo hợp đồng API. |
-| `DELETE` | `.DELETE()` | Không truyền body bằng cách tiện ích này | Yêu cầu xóa liên kết/tài nguyên đích. |
-| `PATCH` | `.method("PATCH", publisher)` | Theo hợp đồng API, thường có patch document | Thay đổi một phần tài nguyên; `PATCH` là HTTP method tiêu chuẩn nhưng builder Java 11 không có hàm `PATCH()` riêng. |
-| `OPTIONS` | `.method("OPTIONS", BodyPublishers.noBody())` | Ví dụ này là body rỗng | Hỏi server về tùy chọn giao tiếp của tài nguyên; phản hồi tùy máy chủ. |
+| `GET` | `.GET()`, also the default method | Typically none | Retrieves a representation of a resource; filtering/search parameters are usually in the URI query. |
+| `POST` | `.POST(BodyPublishers.ofString(...))` | Provides `BodyPublisher`; `noBody()` can be used | Submits data for the resource to process; commonly creates a new resource or performs an action. |
+| `PUT` | `.PUT(BodyPublishers.ofString(...))` | Provides `BodyPublisher` | Creates or replaces the state of the target resource according to the API contract. |
+| `DELETE` | `.DELETE()` | No body is passed via this convenience method | Requests deletion of the target resource or association. |
+| `PATCH` | `.method("PATCH", publisher)` | Per API contract, usually a patch document | Partially modifies a resource; `PATCH` is a standard HTTP method, but the Java 11 builder has no dedicated `PATCH()` method. |
+| `OPTIONS` | `.method("OPTIONS", BodyPublishers.noBody())` | Empty body in this example | Queries the server for communication options of a resource; response depends on the server. |
 
-**Điểm khác biệt quan trọng:** `GET()` và `DELETE()` không yêu cầu một `BodyPublisher`, còn `POST(...)` và `PUT(...)` yêu cầu đối số `BodyPublisher`. Nếu muốn gửi `POST` hoặc `PUT` mà không có payload, vẫn truyền `HttpRequest.BodyPublishers.noBody()`. Cách dùng `method(String, BodyPublisher)` xác định **cả tên method lẫn publisher**.
+**Key distinction:** `GET()` and `DELETE()` do not require a `BodyPublisher`, whereas `POST(...)` and `PUT(...)` require a `BodyPublisher` argument. If you want to send a `POST` or `PUT` without a payload, still pass `HttpRequest.BodyPublishers.noBody()`. Calling `method(String, BodyPublisher)` specifies **both the method name and the publisher**.
 
-Số lượng method được server hỗ trợ do **hợp đồng API/server quyết định**. Việc builder tạo được một request `PATCH` không chứng minh endpoint hiểu `PATCH`. Nếu server không hỗ trợ một method cho tài nguyên, có thể trả `405 Method Not Allowed`; nếu không nhận diện/triển khai method, có thể trả `501 Not Implemented`.
+Which methods a server supports is determined by the **API/server contract**. The fact that the builder can construct a `PATCH` request does not prove the endpoint understands `PATCH`. If a server does not support a method for a resource, it may return `405 Method Not Allowed`; if it does not recognize or implement the method, it may return `501 Not Implemented`.
 
-## 3. Chương trình Java 11+ hoàn chỉnh: dựng sáu loại request
+## 3. Complete Java 11+ Program: Building Six Request Types
 
-Chương trình dưới đây có thể biên dịch và chạy **không cần Internet**. Nó chỉ tạo các `HttpRequest` và in cấu hình; không gọi `send` nên không phụ thuộc dữ liệu hay trạng thái của server. Lưu thành **`HttpRequestMethodsDemo.java`**:
+The program below compiles and runs **without Internet access**. It only creates `HttpRequest` objects and prints their configuration; it does not call `send`, so it does not depend on server data or state. Save it as **`HttpRequestMethodsDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -95,14 +95,14 @@ public class HttpRequestMethodsDemo {
 }
 ```
 
-Chạy bằng **JDK 17+**, đồng thời mã nguồn vẫn tương thích Java 11:
+Run with **JDK 17+**, while the source code remains compatible with Java 11:
 
 ```bash
 javac HttpRequestMethodsDemo.java
 java HttpRequestMethodsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 GET -> GET /items | Content-Type: (none)
@@ -113,47 +113,47 @@ PATCH -> PATCH /items/42 | Content-Type: application/json; charset=UTF-8
 OPTIONS -> OPTIONS /items | Content-Type: (none)
 ```
 
-Giải thích:
+Explanation:
 
-1. `GET` dùng `GET()` và không cung cấp payload. Trong Java HTTP client, `GET` cũng là method mặc định của một builder mới, nhưng gọi `GET()` tường minh giúp người đọc dễ hiểu.
-2. `POST` tới `/items` mang JSON `{"name":"Lan"}`; `PUT` tới `/items/42` mang JSON `{"name":"Minh"}`. Chuỗi được biến thành byte UTF-8 bằng `BodyPublishers.ofString(..., StandardCharsets.UTF_8)`.
-3. `DELETE` gọi `DELETE()`, không khai báo request body trong ví dụ.
-4. `PATCH` dùng `method("PATCH", publisher)` vì builder Java 11 không cung cấp hàm `PATCH()` tiện ích. `OPTIONS` dùng `noBody()` vì ví dụ không cần dữ liệu gửi lên.
-5. Chương trình chỉ đọc `request.method()`, `request.uri().getPath()` và header đã đặt. Các chuỗi in ra **không phải** phản hồi từ một server; chúng phản ánh cấu hình request được xây trong bộ nhớ.
+1. `GET` uses `GET()` and provides no payload. In the Java HTTP client, `GET` is also the default method of a new builder, though calling `GET()` explicitly improves readability.
+2. `POST` to `/items` carries JSON `{"name":"Lan"}`; `PUT` to `/items/42` carries JSON `{"name":"Minh"}`. Strings are converted to UTF-8 bytes using `BodyPublishers.ofString(..., StandardCharsets.UTF_8)`.
+3. `DELETE` calls `DELETE()` and declares no request body in this example.
+4. `PATCH` uses `method("PATCH", publisher)` because the Java 11 builder does not provide a `PATCH()` convenience method. `OPTIONS` uses `noBody()` because no outgoing payload is needed in this example.
+5. The program only reads `request.method()`, `request.uri().getPath()`, and the configured header. The printed lines **are not** server responses; they reflect the request configuration constructed in memory.
 
-## 4. `BodyPublisher` và `Content-Type` là hai việc khác nhau
+## 4. `BodyPublisher` and `Content-Type` Are Two Separate Concerns
 
-Phương thức `POST(...)`, `PUT(...)`, `method(..., ...)` nhận một đối tượng `HttpRequest.BodyPublisher`. Publisher chịu trách nhiệm **cung cấp byte của phần request body** khi client thực sự gửi request.
+The `POST(...)`, `PUT(...)`, and `method(..., ...)` methods take an `HttpRequest.BodyPublisher`. The publisher is responsible for **supplying the request body bytes** when the client actually sends the request.
 
-Những cách có giá trị sử dụng hiện nay gồm:
+Still-relevant ways to create one include:
 
-| Publisher | Đầu vào | Khi nên dùng |
+| Publisher | Input | When to Use |
 | --- | --- | --- |
-| `BodyPublishers.noBody()` | Không có payload | Method cần publisher theo chữ ký nhưng request không có body. |
-| `BodyPublishers.ofString(text, StandardCharsets.UTF_8)` | `String` và charset rõ ràng | Gửi JSON, text hoặc dữ liệu text đã được định dạng. |
-| `BodyPublishers.ofByteArray(bytes)` | `byte[]` | Gửi dữ liệu nhị phân đã có trong bộ nhớ. |
-| `BodyPublishers.ofFile(path)` | `Path` đến file | Gửi nội dung file qua publisher; cần xử lý lỗi có thể phát sinh khi thiết lập/đọc file. |
-| `BodyPublishers.ofInputStream(supplier)` | Hàm cung cấp `InputStream` mới | Đọc nội dung từ stream; phải thiết kế supplier phù hợp nếu request cần phát lại body. |
+| `BodyPublishers.noBody()` | No payload | Method signature requires a publisher, but the request has no body. |
+| `BodyPublishers.ofString(text, StandardCharsets.UTF_8)` | `String` and explicit charset | Sending JSON, plain text, or already-formatted text data. |
+| `BodyPublishers.ofByteArray(bytes)` | `byte[]` | Sending binary data already in memory. |
+| `BodyPublishers.ofFile(path)` | `Path` to a file | Sending file contents via a publisher; handle errors that may arise when opening/reading the file. |
+| `BodyPublishers.ofInputStream(supplier)` | Function supplying a new `InputStream` | Reading content from a stream; the supplier must be designed appropriately if the request needs to replay the body. |
 
-**Không đồng nhất body với header.** `BodyPublishers.ofString(json, UTF_8)` chuyển chuỗi sang byte; nó không tự hiểu rằng payload là JSON. Nên đặt header phù hợp:
+**Do not conflate the body with headers.** `BodyPublishers.ofString(json, UTF_8)` converts the string into bytes; it does not automatically know the payload is JSON. Set the appropriate header:
 
 ```java
 .header("Content-Type", "application/json; charset=UTF-8")
 .POST(BodyPublishers.ofString(json, StandardCharsets.UTF_8))
 ```
 
-Đây là **đoạn mã minh họa bên trong chuỗi builder**, với biến `json` do ứng dụng định nghĩa; nó không phải chương trình độc lập. `Content-Type` mô tả **định dạng dữ liệu đang gửi**, còn `Accept` mô tả **kiểu biểu diễn phản hồi mong muốn**:
+This is an **illustrative snippet inside a builder chain**, with the `json` variable defined by the application; it is not a standalone program. `Content-Type` describes the **format of the data being sent**, whereas `Accept` describes the **desired response representation**:
 
 ```java
 .header("Accept", "application/json")
 .header("Content-Type", "application/json; charset=UTF-8")
 ```
 
-Không nên tự thiết lập các header bị HTTP client hạn chế hoặc các header framing như `Content-Length` trừ khi thật sự hiểu API. Content length thường được suy ra từ publisher khi biết được độ dài. Với dữ liệu nhị phân, chọn `Content-Type` thích hợp theo hợp đồng server.
+Avoid manually setting headers restricted by the HTTP client or framing headers such as `Content-Length` unless you thoroughly understand the API. Content length is normally inferred from the publisher when the length is known. For binary data, choose an appropriate `Content-Type` per the server contract.
 
-### URI query không phải request body
+### URI Query Is Not the Request Body
 
-Đối với truy vấn GET, các tham số như trang và từ khóa thường được mã hóa trong URI:
+For GET queries, parameters such as page and keyword are typically encoded in the URI:
 
 ```java
 URI uri = URI.create(
@@ -161,13 +161,13 @@ URI uri = URI.create(
 HttpRequest request = HttpRequest.newBuilder(uri).GET().build();
 ```
 
-Đây là đoạn minh họa, cần import `URI` và `HttpRequest`. Khi URI được xây động, **mã hóa các giá trị query** bằng API phù hợp và charset rõ ràng; không nối trực tiếp chuỗi do người dùng nhập nếu có ký tự đặc biệt. Tránh đặt mật khẩu, token hay dữ liệu nhạy cảm trong query vì URL có thể xuất hiện trong log/lịch sử.
+This is an illustrative snippet requiring `URI` and `HttpRequest` imports. When a URI is built dynamically, **encode query values** using an appropriate API and explicit charset; do not concatenate raw user-supplied strings that may contain special characters. Avoid putting passwords, tokens, or sensitive data in the query because URLs can appear in logs and history.
 
-Việc có body trên `GET` không phải cách truyền dữ liệu phổ biến hoặc có ngữ nghĩa được chấp nhận rộng rãi; các lớp trung gian và server có thể không xử lý như mong đợi. Ưu tiên query hoặc endpoint được API mô tả rõ.
+Having a body on `GET` is neither a common way to pass data nor widely accepted semantically; intermediaries and servers may not process it as expected. Prefer query parameters or an endpoint clearly documented by the API.
 
-## 5. Khi cần method khác: `method(String, BodyPublisher)`
+## 5. When Another Method Is Needed: `method(String, BodyPublisher)`
 
-`HttpRequest.Builder.method(String, BodyPublisher)` cho phép đặt **method token hợp lệ** và body publisher. Ví dụ:
+`HttpRequest.Builder.method(String, BodyPublisher)` lets you specify any **valid method token** and body publisher. For example:
 
 ```java
 HttpRequest patch = HttpRequest.newBuilder(
@@ -183,9 +183,9 @@ HttpRequest options = HttpRequest.newBuilder(
     .build();
 ```
 
-Các đoạn trên dùng lại import của chương trình hoàn chỉnh; không tự gửi request. **`PATCH` là method HTTP tiêu chuẩn**, còn “tùy biến” ở đây chỉ cách dùng API `method(...)` để chỉ định tên method mà builder không có hàm riêng.
+The snippets above reuse the imports from the complete program and do not send requests themselves. **`PATCH` is a standard HTTP method**, and "custom" here simply refers to using the `method(...)` API to specify a method name for which the builder has no dedicated helper.
 
-Một số API riêng có thể định nghĩa HTTP method extension khác. Ví dụ tổng quát:
+Some specialized APIs may define other HTTP extension methods. General example:
 
 ```java
 HttpRequest extension = HttpRequest.newBuilder(uri)
@@ -193,11 +193,11 @@ HttpRequest extension = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-`uri` ở đây là một biến `URI` có sẵn. Chỉ dùng tên method như `REPORT` nếu giao thức/server thực sự hỗ trợ; Java cho phép thiết lập token nhưng **không bảo đảm** server hoặc proxy chấp nhận. Method name là token HTTP và **phân biệt chữ hoa/chữ thường** theo HTTP; nên dùng tên chuẩn viết hoa đúng như tài liệu API. Token không hợp lệ hoặc method bị implementation hạn chế có thể khiến builder ném `IllegalArgumentException`. Ví dụ một số implementation hạn chế `CONNECT`.
+`uri` here is an existing `URI` variable. Only use a method name such as `REPORT` if the protocol/server actually supports it; Java allows setting the token, but **does not guarantee** the server or proxy will accept it. Method names are HTTP tokens and are **case-sensitive** per HTTP; use the exact uppercase standard name documented by the API. Invalid tokens or implementation-restricted methods may cause the builder to throw `IllegalArgumentException`. For example, some implementations restrict `CONNECT`.
 
-### DELETE có body không?
+### Does DELETE Have a Body?
 
-`DELETE()` là cách tiện ích tạo request DELETE **không có body**. Nếu một API **quy định rõ** rằng DELETE cần body, có thể dùng `method(...)`:
+`DELETE()` is a convenience method that creates a DELETE request **without a body**. If an API **explicitly specifies** that DELETE requires a body, `method(...)` can be used:
 
 ```java
 HttpRequest deleteWithBody = HttpRequest.newBuilder(uri)
@@ -207,13 +207,13 @@ HttpRequest deleteWithBody = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đoạn này không phải chương trình độc lập; `uri` là một `URI` có sẵn. Theo HTTP, body của DELETE **không có ngữ nghĩa chung được định nghĩa** và có thể bị một số server/proxy từ chối hoặc xử lý không nhất quán. Không thêm body vào DELETE trừ khi giao thức mà hai phía cùng dùng quy định và hỗ trợ nó.
+This snippet is not a standalone program; `uri` is an existing `URI`. Under HTTP, a DELETE body **has no generally defined semantics** and may be rejected or handled inconsistently by servers/proxies. Do not attach a body to DELETE unless the protocol shared by both sides defines and supports it.
 
-Tương tự, nếu Java 11 cần tạo request `HEAD`, có thể dùng `method("HEAD", BodyPublishers.noBody())`. Tránh dùng hàm `HEAD()` khi mã phải biên dịch bằng JDK 11, vì hàm tiện ích đó chỉ được bổ sung ở các phiên bản JDK mới hơn.
+Similarly, if Java 11 code needs to build a `HEAD` request, use `method("HEAD", BodyPublishers.noBody())`. Avoid calling `HEAD()` when the code must compile under JDK 11, because that convenience method was added in newer JDK versions.
 
-## 6. Gửi request thật bằng `HttpClient`
+## 6. Sending a Real Request with `HttpClient`
 
-Sau khi có `HttpRequest`, ứng dụng tạo/reuse `HttpClient`:
+After building an `HttpRequest`, the application creates/reuses an `HttpClient`:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -225,9 +225,9 @@ int status = response.statusCode();
 String responseBody = response.body();
 ```
 
-Đoạn này là **minh họa đặt trong một phương thức có khai báo hoặc xử lý** `IOException` và `InterruptedException`, với biến `request` đã xây từ trước; cần import `java.net.http.HttpClient`, `java.net.http.HttpResponse` và `StandardCharsets`. Nó sẽ thực sự gửi network request nếu được thực thi. `HttpClient` thường nên được tái sử dụng cho nhiều request để tận dụng quản lý kết nối.
+This snippet is an **illustration placed inside a method declaring or handling** `IOException` and `InterruptedException`, with a previously constructed `request` variable; it requires importing `java.net.http.HttpClient`, `java.net.http.HttpResponse`, and `StandardCharsets`. It will actually send a network request if executed. `HttpClient` should generally be reused across multiple requests to benefit from connection management.
 
-Nếu muốn bất đồng bộ, dùng:
+For asynchronous execution, use:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -236,86 +236,86 @@ CompletableFuture<HttpResponse<String>> future =
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Đây là đoạn minh họa, cần import `java.util.concurrent.CompletableFuture`. Kết quả đến qua `CompletableFuture`; ứng dụng có thể xử lý bằng `thenApply`, `thenAccept`, `handle`... và cần quản lý lỗi bất đồng bộ.
+This is an illustrative snippet requiring `java.util.concurrent.CompletableFuture`. The result arrives via `CompletableFuture`; the application can handle it with `thenApply`, `thenAccept`, `handle`, etc., and must manage asynchronous errors.
 
-**Phân biệt lỗi kết nối với HTTP status:** `send(...)` trả về `HttpResponse` khi server phản hồi, kể cả mã `400`, `404` hoặc `500`; HTTP client không mặc nhiên chuyển mọi status 4xx/5xx thành exception. Ứng dụng phải kiểm tra `response.statusCode()` và xử lý theo hợp đồng API. `IOException` thường liên quan lỗi truyền nhận; `InterruptedException` có thể xuất hiện khi gửi đồng bộ bị ngắt.
+**Distinguish connection errors from HTTP statuses:** `send(...)` returns an `HttpResponse` when the server responds, including codes `400`, `404`, or `500`; the HTTP client does not automatically convert 4xx/5xx statuses into exceptions. The application must inspect `response.statusCode()` and handle it per the API contract. `IOException` usually relates to transport errors; `InterruptedException` can occur if a synchronous send is interrupted.
 
-Ví dụ xử lý minh họa:
+Illustrative handling example:
 
 ```java
 if (status >= 200 && status < 300) {
-    // Xử lý phản hồi thành công theo hợp đồng API.
+    // Handle successful response per API contract.
 } else if (status == 404) {
-    // Xử lý trường hợp tài nguyên không tìm thấy.
+    // Handle resource not found case.
 } else {
-    // Xử lý trạng thái HTTP không mong đợi.
+    // Handle unexpected HTTP status.
 }
 ```
 
-Không có stdout cố định cho ví dụ gửi thật: mã HTTP và response body phụ thuộc endpoint, quyền truy cập, kết nối, dữ liệu server và thời điểm gọi. Phần demo runnable phía trên cố tình **không gửi mạng** để kết quả có thể kiểm tra chính xác.
+There is no fixed stdout for a real send example: HTTP status codes and response bodies depend on the endpoint, access permissions, connectivity, server data, and timing. The runnable demo above intentionally **performs no network I/O** so its output can be verified deterministically.
 
-## 7. GET, POST, PUT, DELETE, PATCH khác nhau về ngữ nghĩa
+## 7. Semantic Differences Between GET, POST, PUT, DELETE, and PATCH
 
-| Method | “Safe” theo HTTP? | “Idempotent” theo HTTP? | Ý nghĩa thực tế |
+| Method | "Safe" per HTTP? | "Idempotent" per HTTP? | Practical Meaning |
 | --- | --- | --- | --- |
-| `GET` | Có | Có | Đọc tài nguyên; nhiều GET lặp lại không được nhằm tạo thay đổi trạng thái theo yêu cầu client. |
-| `POST` | Không | Không được bảo đảm | Thường tạo hoặc xử lý dữ liệu; gửi lại có thể tạo tác động lặp. |
-| `PUT` | Không | Có | Cùng yêu cầu thay thế trạng thái nhiều lần phải có tác động dự kiến như một lần. |
-| `DELETE` | Không | Có | Xóa lặp lại vẫn nhằm cùng trạng thái xóa; response lần hai có thể khác lần đầu. |
-| `PATCH` | Không | Không mặc định | Cập nhật một phần; có thể thiết kế idempotent nhưng không được giả định. |
+| `GET` | Yes | Yes | Reads a resource; repeated GETs are not intended to cause state changes requested by the client. |
+| `POST` | No | Not guaranteed | Usually creates or processes data; resending may cause duplicate side effects. |
+| `PUT` | No | Yes | Repeating the same state-replacement request should have the same intended effect as a single call. |
+| `DELETE` | No | Yes | Repeated deletions still aim for the same deleted state; the second response may differ from the first. |
+| `PATCH` | No | Not by default | Partial update; can be designed to be idempotent, but must not be assumed so. |
 
-“**Safe**” là ngữ nghĩa method về việc không yêu cầu tác động thay đổi trạng thái ngoài ý muốn; không có nghĩa luôn bảo mật hay ứng dụng chắc chắn không có log/counter. “**Idempotent**” là thuộc tính tác động dự kiến của nhiều request giống nhau lên server, **không phải** lời hứa rằng mọi lần đều trả cùng status hoặc response body.
+"**Safe**" is method semantics indicating no unintended state-changing side effect is requested; it does not mean always secure or that the application definitely avoids logging or counters. "**Idempotent**" is a property of the intended effect on the server of multiple identical requests, **not** a promise that every call returns the exact same status code or response body.
 
-Ví dụ, xóa một tài nguyên thành công có thể trả `204 No Content` ở lần đầu và `404 Not Found` ở lần sau, trong khi ý nghĩa idempotent của DELETE vẫn được giữ. Với `POST` tạo giao dịch hoặc đơn hàng, không nên tự động gửi lặp nếu chưa có cơ chế chống trùng lặp (ví dụ idempotency key theo hợp đồng API). Cần xét retry policy, timeout và lỗi mạng với hiểu biết về nghiệp vụ.
+For example, deleting a resource successfully may return `204 No Content` the first time and `404 Not Found` on subsequent calls, while DELETE's idempotent semantics still hold. For a `POST` creating a transaction or order, do not automatically retry without a deduplication mechanism (such as an idempotency key per the API contract). Retry policies, timeouts, and network errors must be evaluated with business semantics in mind.
 
-`PUT` thường hướng tới **thay thế** biểu diễn toàn bộ tài nguyên, còn `PATCH` diễn tả **thay đổi một phần**. Tuy nhiên, cách server kiểm tra payload, định dạng patch và kết quả cập nhật luôn phụ thuộc API cụ thể. Không suy ra “PUT chắc chắn thay mọi field” hay “PATCH luôn an toàn để retry” chỉ từ method.
+`PUT` generally aims to **replace** the full resource representation, whereas `PATCH` expresses a **partial modification**. However, how a server validates payloads, patch formats, and update results always depends on the specific API. Do not infer "PUT always overwrites every field" or "PATCH is always safe to retry" solely from the method name.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-**Lỗi 1 — quên body publisher của POST/PUT.** Không thể viết `.POST()` hay `.PUT()` không đối số. Nếu không cần body, dùng `.POST(BodyPublishers.noBody())` hoặc `.PUT(BodyPublishers.noBody())`.
+**Mistake 1 — forgetting the body publisher for POST/PUT.** You cannot write `.POST()` or `.PUT()` with no arguments. If no body is needed, use `.POST(BodyPublishers.noBody())` or `.PUT(BodyPublishers.noBody())`.
 
-**Lỗi 2 — muốn PATCH nhưng tìm `.PATCH()` trên Java 11.** Builder không có phương thức tiện ích đó. Dùng `.method("PATCH", publisher)`.
+**Mistake 2 — wanting PATCH and looking for `.PATCH()` on Java 11.** The builder does not have that convenience method. Use `.method("PATCH", publisher)`.
 
-**Lỗi 3 — nghĩ `build()` gửi request.** `build()` chỉ tạo `HttpRequest`; muốn gọi server phải có `HttpClient.send` hoặc `sendAsync`.
+**Mistake 3 — thinking `build()` sends the request.** `build()` only creates the `HttpRequest`; to call the server, you need `HttpClient.send` or `sendAsync`.
 
-**Lỗi 4 — gửi JSON nhưng bỏ Content-Type.** Publisher mã hóa chuỗi thành byte, không tự mô tả payload là JSON. Cần khai báo media type tương ứng, ví dụ `application/json; charset=UTF-8` nếu API chấp nhận.
+**Mistake 4 — sending JSON while omitting `Content-Type`.** The publisher encodes the string into bytes; it does not automatically declare the payload as JSON. Declare the corresponding media type, such as `application/json; charset=UTF-8` if accepted by the API.
 
-**Lỗi 5 — đặt sai method/URI.** `GET /items` và `DELETE /items/42` là hai thao tác khác nhau. Dù path giống nhau, method khác sẽ dẫn đến route hoặc xử lý khác. Kiểm tra cả `request.method()` và `request.uri()`.
+**Mistake 5 — setting the wrong method/URI.** `GET /items` and `DELETE /items/42` are different operations. Even with the same path, a different method leads to a different route or handler. Verify both `request.method()` and `request.uri()`.
 
-**Lỗi 6 — coi 404/500 như exception do Java tự ném.** HTTP status có thể được trả về bình thường trong `HttpResponse`; ứng dụng phải phân nhánh theo `statusCode()`.
+**Mistake 6 — treating 404/500 as exceptions thrown automatically by Java.** HTTP statuses are returned normally in `HttpResponse`; the application must branch on `statusCode()`.
 
-**Lỗi 7 — tự retry POST/PATCH mà không hiểu tác động.** Network timeout không chứng minh server chưa xử lý request. Retry phải bám theo chính sách của API và cơ chế chống trùng lặp.
+**Mistake 7 — automatically retrying POST/PATCH without understanding side effects.** A network timeout does not prove the server did not process the request. Retries must follow the API's policy and deduplication mechanisms.
 
-**Lỗi 8 — tự tạo tên method “bất kỳ” mà mong server hiểu.** Builder chỉ bảo đảm tạo request theo hợp đồng của thư viện; server/gateway có thể không hỗ trợ token đó. Method không hợp lệ hoặc bị hạn chế có thể bị từ chối ngay lúc dựng request.
+**Mistake 8 — inventing arbitrary method names expecting the server to understand them.** The builder only guarantees building a request per the library contract; the server/gateway may not support that token. Invalid or restricted methods may be rejected right when building the request.
 
-**Lỗi 9 — nhầm header request với body.** `header("Authorization", "...")` là metadata để server xác thực, không phải request payload. Không đưa token vào URI hay log; chỉ dùng HTTPS cho dữ liệu nhạy cảm.
+**Mistake 9 — confusing request headers with the body.** `header("Authorization", "...")` is metadata for server authentication, not the request payload. Do not place tokens in URIs or logs; use HTTPS only for sensitive data.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1:** Vì sao `HttpRequest.newBuilder(uri).GET().build()` chưa gọi server?
+**Question 1:** Why does `HttpRequest.newBuilder(uri).GET().build()` not call the server yet?
 
-**Đáp án:** `build()` chỉ đóng gói cấu hình thành `HttpRequest`. Cần gọi `HttpClient.send(...)` hoặc `sendAsync(...)`.
+**Answer:** `build()` only packages the configuration into an `HttpRequest`. You must call `HttpClient.send(...)` or `sendAsync(...)`.
 
-**Câu 2:** Đoạn nào tạo POST với body JSON trên Java 11?
+**Question 2:** Which snippet creates a POST with a JSON body on Java 11?
 
-**Đáp án:** `HttpRequest.newBuilder(uri).header("Content-Type", "application/json").POST(BodyPublishers.ofString(json, StandardCharsets.UTF_8)).build()`. `uri`/`json` là các biến đã có, và cần import tương ứng.
+**Answer:** `HttpRequest.newBuilder(uri).header("Content-Type", "application/json").POST(BodyPublishers.ofString(json, StandardCharsets.UTF_8)).build()`. `uri`/`json` are existing variables, and the corresponding imports are needed.
 
-**Câu 3:** Muốn tạo PATCH và OPTIONS không có hàm tiện ích riêng thì làm sao?
+**Question 3:** How do you create PATCH and OPTIONS requests that lack dedicated convenience methods?
 
-**Đáp án:** `.method("PATCH", BodyPublishers.ofString(...))` cho PATCH có payload; `.method("OPTIONS", BodyPublishers.noBody())` cho OPTIONS không có payload.
+**Answer:** `.method("PATCH", BodyPublishers.ofString(...))` for PATCH with a payload; `.method("OPTIONS", BodyPublishers.noBody())` for OPTIONS without a payload.
 
-**Câu 4:** `DELETE()` có tự đính kèm JSON payload không?
+**Question 4:** Does `DELETE()` automatically attach a JSON payload?
 
-**Đáp án:** Không. Phương thức tiện ích `DELETE()` đặt method DELETE mà không cấp body. Chỉ dùng `method("DELETE", publisher)` khi giao thức đích quy định rõ body DELETE.
+**Answer:** No. The `DELETE()` convenience method sets the DELETE method without providing a body. Only use `method("DELETE", publisher)` when the target protocol explicitly specifies a DELETE body.
 
-**Câu 5:** Server trả `404` khi gửi GET, có nhất thiết Java ném `IOException` không?
+**Question 5:** If the server returns `404` on a GET, does Java necessarily throw `IOException`?
 
-**Đáp án:** Không. `HttpClient.send(...)` có thể trả `HttpResponse` chứa `statusCode()==404`. Cần xử lý status ở tầng ứng dụng.
+**Answer:** No. `HttpClient.send(...)` can return an `HttpResponse` with `statusCode() == 404`. Statuses must be handled at the application layer.
 
-**Câu 6:** Cùng một DELETE gửi lại có nhất thiết trả về cùng HTTP status không?
+**Question 6:** Must resending the same DELETE always return the exact same HTTP status?
 
-**Đáp án:** Không. Idempotence mô tả tác động dự kiến lên trạng thái server, không buộc status/response phải giống nhau.
+**Answer:** No. Idempotence describes the intended effect on server state, not a requirement that status codes or responses stay identical.
 
-**Ghi nhớ:** Với Java 11+, dùng `GET()` cho GET, `POST(publisher)` cho POST, `PUT(publisher)` cho PUT, `DELETE()` cho DELETE không body, và `method("PATCH", publisher)` hay `method("OPTIONS", BodyPublishers.noBody())` khi cần method khác. `build()` chỉ tạo request; `HttpClient` mới gửi nó. Kiểm tra method, URI, headers, body và status theo hợp đồng HTTP/API.
+**Key takeaway:** With Java 11+, use `GET()` for GET, `POST(publisher)` for POST, `PUT(publisher)` for PUT, `DELETE()` for DELETE without a body, and `method("PATCH", publisher)` or `method("OPTIONS", BodyPublishers.noBody())` when other methods are needed. `build()` only builds the request; `HttpClient` sends it. Verify method, URI, headers, body, and status codes against the HTTP/API contract.
 
-**Tài liệu chuẩn:** [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java SE 25 — HttpRequest](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.html); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110).
+**Standard References:** [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java SE 25 — HttpRequest](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.html); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110).

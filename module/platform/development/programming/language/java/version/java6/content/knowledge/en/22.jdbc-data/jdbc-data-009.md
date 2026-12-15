@@ -1,111 +1,111 @@
-# NULL SQL, Java null và quy tắc của JDBC driver
+# SQL NULL, Java null, and JDBC Driver Rules
 
-## 1. Hai thế giới cùng dùng chữ “null”, nhưng không hoàn toàn giống nhau
+## 1. Two worlds using the word "null", yet not entirely identical
 
-Trong Java 17+, `null` là một giá trị tham chiếu đặc biệt, biểu thị một reference không trỏ đến object. Một biến kiểu `Integer` hoặc `String` có thể chứa `null`, nhưng biến nguyên thủy kiểu `int` hoặc `boolean` **không** thể. Trong SQL, **`NULL`** là một marker chỉ **giá trị dữ liệu không có/không biết** ở một cột hoặc biểu thức; nó không phải số 0, không phải chuỗi rỗng và không phải một chuỗi văn bản `"NULL"`.
+In Java 17+, `null` is a special reference value denoting a reference that points to no object. A variable of type `Integer` or `String` can hold `null`, whereas a primitive variable like `int` or `boolean` **cannot**. In SQL, **`NULL`** is a marker indicating a **missing/unknown data value** in a column or expression; it is not zero, not an empty string, and not the literal text string `"NULL"`.
 
-Khi ứng dụng Java đọc/ghi dữ liệu qua JDBC, driver phải chuyển giữa hai hệ thống kiểu dữ liệu ấy. Đây là lý do một đoạn code trông rất đơn giản có thể gây lỗi:
+When a Java application reads/writes data through JDBC, the driver must translate between those two type systems. That is why a very simple-looking snippet can introduce bugs:
 
 ~~~java
 int age = rows.getInt("age");
 ~~~
 
-Nếu cột `age` là SQL `NULL`, Javadoc của `ResultSet.getInt` quy định trả **`0`**. Nếu `age` thật sự bằng **`0`**, method cũng trả **`0`**. Không thể phân biệt hai trường hợp bằng biến `age`; cần gọi **`rows.wasNull()` ngay sau getter**.
+If the `age` column is SQL `NULL`, `ResultSet.getInt`'s Javadoc specifies returning **`0`**. If `age` actually equals **`0`**, the method also returns **`0`**. You cannot distinguish the two cases using the `age` variable alone; you must call **`rows.wasNull()` immediately after the getter**.
 
-Trường hợp khác:
+Another case:
 
 ~~~java
 String nickname = rows.getString("nickname");
 ~~~
 
-Nếu cột là SQL `NULL`, `getString` trả Java `null`, nên có thể kiểm tra `nickname == null`. Nếu là chuỗi rỗng, về nguyên tắc giá trị Java sẽ là `""` khi DBMS/driver có phân biệt empty và NULL. Một số DBMS có quy tắc riêng, ví dụ Oracle Database với zero-length character strings; sẽ phân tích ở phần sau.
+If the column is SQL `NULL`, `getString` returns Java `null`, so you can check `nickname == null`. If it is an empty string, in principle the Java value will be `""` when the DBMS/driver distinguishes empty from NULL. Some DBMSs have special rules, such as Oracle Database with zero-length character strings; we will analyze this later.
 
-**Ba lớp cần phân biệt:**
+**Three layers to distinguish:**
 
-1. **SQL / database:** cột nullable, kiểu SQL, ràng buộc `NOT NULL`, mặc định (default), toán tử ba giá trị, collation và các khác biệt vendor.
-2. **JDBC driver:** `PreparedStatement.setNull`, `setObject`, `ResultSet.getInt`, `getString`, `getObject`, `wasNull`, chuyển kiểu SQL–Java và mức hỗ trợ API.
-3. **Java / domain:** `null` reference, primitive defaults, boxed types (`Integer`/`Boolean`), `Optional`, DTO/record, validation và quy tắc nghiệp vụ.
+1. **SQL / database:** nullable columns, SQL types, `NOT NULL` constraints, defaults, three-valued logic operators, collation, and vendor differences.
+2. **JDBC driver:** `PreparedStatement.setNull`, `setObject`, `ResultSet.getInt`, `getString`, `getObject`, `wasNull`, SQL–Java type conversions, and API support level.
+3. **Java / domain:** `null` references, primitive defaults, boxed types (`Integer`/`Boolean`), `Optional`, DTOs/records, validation, and business rules.
 
-**Nguyên tắc:** không tự biến SQL `NULL` thành `0`/`false`/`""` chỉ để tránh null trong Java nếu **sự khác biệt có ý nghĩa**. Và không truyền Java `null` không có kiểu SQL một cách mù quáng khi driver cần biết loại tham số.
+**Principle:** do not blindly convert SQL `NULL` into `0`/`false`/`""` just to avoid null in Java if **the difference is meaningful**. And do not blindly pass an untyped Java `null` without a SQL type when the driver needs to know the parameter type.
 
-Bài dùng các API còn được hỗ trợ trong **Java 17+ và Java SE 25**. Ví dụ có một chương trình độc lập biên dịch/chạy được không cần database; cần phân biệt rõ ví dụ này kiểm thử **application/JDBC API contract** chứ không chứng minh mọi driver và DBMS có cùng hành vi vendor-specific.
+This lesson uses APIs still supported in **Java 17+ and Java SE 25**. Examples include a standalone program that compiles/runs without a database; clearly distinguish that this example tests the **application/JDBC API contract**, rather than proving every driver and DBMS shares identical vendor-specific behavior.
 
-## 2. Bảng đối chiếu SQL NULL với Java null và các giá trị không null
+## 2. Comparison table of SQL NULL vs. Java null and non-null values
 
-| Giá trị ở database | Đọc vào Java | Vì sao cần cẩn thận? |
+| Value in database | Read into Java | Why be careful? |
 | --- | --- | --- |
-| SQL `NULL` từ cột `VARCHAR` | `getString(...)` → `null` | Khác `""` và `"null"` |
-| SQL `NULL` từ cột `INTEGER` | `getInt(...)` → `0`, `wasNull()` → `true` | `0` có thể là giá trị thật |
-| SQL `0` từ `INTEGER` | `getInt(...)` → `0`, `wasNull()` → `false` | `wasNull` phân biệt chính xác |
-| SQL `NULL` từ `BOOLEAN`/`BIT` | `getBoolean(...)` → `false`, `wasNull()` → `true` | Không biến “chưa biết” thành `false` |
-| SQL `FALSE` từ boolean column | `getBoolean(...)` → `false`, `wasNull()` → `false` | Cùng primitive result nhưng khác ngữ nghĩa |
-| SQL `NULL` qua `getObject(...)` | Java `null` | Thường tiện hơn khi muốn giữ nullability |
-| SQL `NULL` qua `getObject(..., Integer.class)` | Java `null` nếu driver hỗ trợ conversion | Typed getter có thể không được hỗ trợ cho một số conversions |
-| SQL `''` (chuỗi rỗng) | Thường `""` với DBMS phân biệt được empty/NULL | Oracle Database có semantics riêng |
-| Không có row trong `ResultSet` | `rs.next() == false` | **Không phải** cùng ý nghĩa với một row có cột `NULL` |
-| Không truyền parameter JDBC `?` | Thường lỗi unset parameter khi execute | **Không** tự đồng nghĩa SQL NULL hoặc DEFAULT |
-| Không có một field trong request/JSON | Tùy application payload contract | **Không** tự coi như yêu cầu set SQL NULL |
+| SQL `NULL` from `VARCHAR` column | `getString(...)` → `null` | Differs from `""` and `"null"` |
+| SQL `NULL` from `INTEGER` column | `getInt(...)` → `0`, `wasNull()` → `true` | `0` could be a real value |
+| SQL `0` from `INTEGER` | `getInt(...)` → `0`, `wasNull()` → `false` | `wasNull` distinguishes accurately |
+| SQL `NULL` from `BOOLEAN`/`BIT` | `getBoolean(...)` → `false`, `wasNull()` → `true` | Do not turn "unknown" into `false` |
+| SQL `FALSE` from boolean column | `getBoolean(...)` → `false`, `wasNull()` → `false` | Same primitive result, different semantics |
+| SQL `NULL` via `getObject(...)` | Java `null` | Often convenient when preserving nullability |
+| SQL `NULL` via `getObject(..., Integer.class)` | Java `null` if driver supports conversion | Typed getter might not be supported for certain conversions |
+| SQL `''` (empty string) | Usually `""` on DBMSs distinguishing empty/NULL | Oracle Database has separate semantics |
+| No row in `ResultSet` | `rs.next() == false` | **Not** the same meaning as a row having a `NULL` column |
+| JDBC parameter `?` not bound | Usually unset parameter error on execute | Does **not** automatically mean SQL NULL or DEFAULT |
+| Missing field in request/JSON | Depends on application payload contract | Do **not** automatically treat as a request to set SQL NULL |
 
-**Không dùng tên field để đoán nullability.** Một cột `age` tên như dữ liệu số nhưng có thể nullable; một cột tên `status` có thể bắt buộc `NOT NULL`. Quy tắc thật là schema + business contract + giá trị thực tế mà driver đọc.
+**Do not guess nullability from field names.** A column named `age` looks numeric yet may be nullable; a column named `status` might require `NOT NULL`. The real rule is schema + business contract + the actual value read by the driver.
 
-### `null` là reference; `NULL` là SQL marker
+### `null` is a reference; `NULL` is a SQL marker
 
 ~~~java
-Integer nullableAge = null; // Hợp lệ.
-String displayName = null;  // Hợp lệ.
+Integer nullableAge = null; // Valid.
+String displayName = null;  // Valid.
 
-// int age = null;          // Không biên dịch: primitive int không nhận null.
-// boolean ready = null;    // Không biên dịch.
+// int age = null;          // Does not compile: primitive int cannot take null.
+// boolean ready = null;    // Does not compile.
 int defaultCount = 0;
 boolean defaultReady = false;
 ~~~
 
-Đây là đoạn minh họa trong method. Java `int 0`/`boolean false` là những giá trị thật, không phải SQL null. JDBC phải dùng quy tắc riêng để chuyển SQL NULL về primitive getter và cung cấp `wasNull`.
+This is an illustrative snippet inside a method. Java `int 0` / `boolean false` are real values, not SQL null. JDBC must apply specific rules to convert SQL NULL to primitive getters and provide `wasNull`.
 
-Cũng không nên dùng câu `String.valueOf(nullableAge)` như cách giữ nguyên missing value: khi đầu vào là `null`, lời gọi có thể cho chuỗi chữ **`"null"`** chứ không phải database SQL NULL. Nên map nullability trước khi format cho UI hay bind SQL.
+Likewise, do not use `String.valueOf(nullableAge)` as a way to preserve a missing value: when the input is `null`, the call yields the literal text string **`"null"`** rather than database SQL NULL. Map nullability before formatting for UI or binding SQL.
 
-## 3. `ResultSet.wasNull()`: phải kiểm tra ngay sau getter liên quan
+## 3. `ResultSet.wasNull()`: must be checked right after the relevant getter
 
-Method chuẩn của JDBC:
+Standard JDBC method:
 
 ~~~java
 boolean wasNull() throws SQLException;
 ~~~
 
-`wasNull()` cho biết **lần đọc cột gần nhất** bằng một `ResultSet` getter có lấy SQL NULL hay không. Nó **không** cho biết liệu **bất kỳ cột nào trong row** đang null, và không phải cờ tồn tại cho cả ResultSet.
+`wasNull()` reports whether **the most recent column read** by a `ResultSet` getter retrieved SQL NULL. It does **not** report whether **any column in the row** is null, and is not an existence flag for the entire ResultSet.
 
-Ví dụ đọc cột số nullable:
+Example reading a nullable numeric column:
 
 ~~~java
 int value = rs.getInt("age");
 Integer age = rs.wasNull() ? null : value;
 ~~~
 
-Đây là đoạn trong method sau khi `rs.next()` đã trả `true`. Nếu DB chứa age NULL, biến `age` cuối cùng là Java null; nếu DB chứa age 0, `age` là Integer 0.
+This is a snippet inside a method after `rs.next()` has returned `true`. If the DB holds age NULL, the resulting `age` variable is Java `null`; if the DB holds age 0, `age` is `Integer` 0.
 
-**Sai do kiểm tra chậm:**
+**Bug caused by checking late:**
 
 ~~~java
 int age = rs.getInt("age");
 String nickname = rs.getString("nickname");
-boolean ageWasNull = rs.wasNull(); // SAI: mô tả nickname, không phải age.
+boolean ageWasNull = rs.wasNull(); // WRONG: describes nickname, not age.
 ~~~
 
-`getString("nickname")` đã thay đổi thông tin của getter gần nhất. Kết quả `ageWasNull` có thể đúng/sai tùy giá trị nickname và hoàn toàn không mô tả cột age nữa.
+`getString("nickname")` changed the state of the most recent getter. The `ageWasNull` result may be true/false depending on nickname and no longer describes the `age` column at all.
 
-**Đúng:**
+**Correct:**
 
 ~~~java
 int ageValue = rs.getInt("age");
-boolean ageWasNull = rs.wasNull(); // Kiểm tra ngay.
+boolean ageWasNull = rs.wasNull(); // Check immediately.
 
 String nickname = rs.getString("nickname");
-boolean nicknameWasNull = rs.wasNull(); // Kiểm tra riêng.
+boolean nicknameWasNull = rs.wasNull(); // Check separately.
 ~~~
 
-Nếu `getString` trả một object, việc kiểm tra `nickname == null` thường đã đủ để biết SQL NULL. Tuy nhiên `wasNull` vẫn hữu ích khi xây mapper thống nhất cho nhiều kiểu getter. Ngược lại, với `getInt`/`getLong`/`getDouble`/`getBoolean`, **phải lưu ý default primitive result**.
+When `getString` returns an object, checking `nickname == null` is usually enough to detect SQL NULL. However, `wasNull` remains useful when building a unified mapper across multiple getter types. Conversely, with `getInt`/`getLong`/`getDouble`/`getBoolean`, **you must watch out for default primitive results**.
 
-### Mẫu mapping với boxed types
+### Mapping pattern with boxed types
 
 ~~~java
 record Person(long id, Integer age, Boolean verified, String nickname) {}
@@ -113,7 +113,7 @@ record Person(long id, Integer age, Boolean verified, String nickname) {}
 static Person mapPerson(ResultSet rs) throws SQLException {
     long id = rs.getLong("id");
     if (rs.wasNull()) {
-        throw new SQLException("id là NULL nhưng domain yêu cầu có ID");
+        throw new SQLException("id is NULL but domain requires an ID");
     }
 
     int ageRaw = rs.getInt("age");
@@ -127,24 +127,24 @@ static Person mapPerson(ResultSet rs) throws SQLException {
 }
 ~~~
 
-Đây là **đoạn dùng trong một class/method**, yêu cầu import `java.sql.ResultSet` và `java.sql.SQLException`. `Person` là record Java 17 hợp lệ. Vì `age`/`verified` nullable, chọn **`Integer` và `Boolean`** thay vì primitives để giữ ba trạng thái: absent, zero/false và nonzero/true. `id` bắt buộc non-null theo giả định của domain; nếu schema cho phép NULL, điều đó phải được giải quyết thay vì lấy `0` làm ID giả.
+This is a **snippet used inside a class/method**, requiring imports `java.sql.ResultSet` and `java.sql.SQLException`. `Person` is a valid Java 17 record. Since `age`/`verified` are nullable, **`Integer` and `Boolean`** are chosen over primitives to preserve three states: absent, zero/false, and nonzero/true. `id` is required non-null by domain assumption; if the schema allows NULL, that must be addressed rather than treating `0` as a fake ID.
 
-**Lưu ý:** không gọi `rs.next()` ở mapper nếu caller đã điều khiển cursor, trừ khi method đó được thiết kế rõ để điều khiển cursor. Map một row hiện tại **khác** với việc xác nhận row tồn tại. Query không trả row nào là một trạng thái riêng, thường cần return `Optional.empty()` hoặc một kết quả nghiệp vụ không tìm thấy.
+**Note:** do not call `rs.next()` inside a mapper if the caller already controls the cursor, unless the method is explicitly designed to control cursor movement. Mapping a current row **differs** from verifying row existence. A query returning zero rows is a separate state, typically returning `Optional.empty()` or a business not-found result.
 
-### Khi nào dùng `getObject`?
+### When to use `getObject`?
 
 ~~~java
 Object raw = rs.getObject("age"); // SQL NULL -> Java null.
 Integer age = rs.getObject("age", Integer.class);
 ~~~
 
-Đây là đoạn trong method. Với `getObject(String)`, Java type của giá trị không null tùy **mappings từ SQL type** của JDBC driver (ví dụ SQL DECIMAL thường là `BigDecimal`, không mặc định Integer). Với `getObject(String, Integer.class)`, ta **yêu cầu conversion cụ thể**; nếu driver/type không hỗ trợ, có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException`. Không ép kiểu `(Integer) rs.getObject(...)` nếu không chắc mapping thực tế.
+This is an in-method snippet. With `getObject(String)`, the Java type of a non-null value depends on the JDBC driver's **mappings from SQL types** (for instance, SQL DECIMAL is usually `BigDecimal`, not `Integer` by default). With `getObject(String, Integer.class)`, we **request a specific conversion**; if unsupported by the driver/type, it may throw `SQLException` or `SQLFeatureNotSupportedException`. Do not cast `(Integer) rs.getObject(...)` unless certain of the actual mapping.
 
-Khi driver hỗ trợ typed `getObject` cho SQL INTEGER, đây là lựa chọn gọn để giữ nullable: `Integer age = rs.getObject("age", Integer.class)`. Hãy kiểm thử với driver và DB thực dùng. Đặc biệt các kiểu `UUID`, JSON, UDT, ARRAY, temporal types hoặc vendor-specific types cần kiểm tra tài liệu driver, không tự suy diễn từ SQL tên cột.
+When the driver supports typed `getObject` for SQL INTEGER, it is a concise choice for preserving nullability: `Integer age = rs.getObject("age", Integer.class)`. Test against the real driver and DB. Especially for `UUID`, JSON, UDT, ARRAY, temporal types, or vendor-specific types, consult driver docs rather than guessing from SQL column names.
 
-## 4. Ghi SQL NULL bằng `PreparedStatement.setNull`
+## 4. Writing SQL NULL with `PreparedStatement.setNull`
 
-Cách **rõ ràng và portable** để bind SQL NULL với kiểu biết trước:
+The **explicit and portable** way to bind SQL NULL with a known type:
 
 ~~~java
 String sql = "INSERT INTO person (id, age, nickname) VALUES (?, ?, ?)";
@@ -156,24 +156,24 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đây là đoạn trong method có `connection`, `id` và bảng `person` hợp lệ; cần import `java.sql.PreparedStatement` và `java.sql.Types`, xử lý `SQLException`. Parameter JDBC **bắt đầu từ 1**. `setNull(2, Types.INTEGER)` chỉ **bind giá trị NULL** cho dấu `?` thứ hai; nó không tự thực thi câu INSERT.
+This is an in-method snippet with valid `connection`, `id`, and `person` table; it requires importing `java.sql.PreparedStatement` and `java.sql.Types`, and handling `SQLException`. JDBC parameters **start at 1**. `setNull(2, Types.INTEGER)` only **binds a NULL value** for the second `?`; it does not execute the INSERT by itself.
 
-Javadoc Java SE 25 nói rõ `setNull(int parameterIndex, int sqlType)` yêu cầu mã kiểu từ `java.sql.Types`. Ví dụ:
+Java SE 25 Javadoc clearly states `setNull(int parameterIndex, int sqlType)` expects a type code from `java.sql.Types`. Examples:
 
-| Kiểu cột/parameter SQL | `setNull` thông thường |
+| SQL column/parameter type | Typical `setNull` |
 | --- | --- |
 | `INTEGER` | `ps.setNull(i, Types.INTEGER)` |
 | `BIGINT` | `ps.setNull(i, Types.BIGINT)` |
 | `DECIMAL`/`NUMERIC` | `ps.setNull(i, Types.DECIMAL)` |
 | `VARCHAR` | `ps.setNull(i, Types.VARCHAR)` |
-| `NVARCHAR` | `ps.setNull(i, Types.NVARCHAR)` khi driver hỗ trợ |
-| `BOOLEAN` | `ps.setNull(i, Types.BOOLEAN)`, hoặc SQL type tương ứng driver |
+| `NVARCHAR` | `ps.setNull(i, Types.NVARCHAR)` when supported by driver |
+| `BOOLEAN` | `ps.setNull(i, Types.BOOLEAN)`, or driver-matching SQL type |
 | `DATE` | `ps.setNull(i, Types.DATE)` |
 | `TIMESTAMP` | `ps.setNull(i, Types.TIMESTAMP)` |
 
-Không chọn bừa `Types.VARCHAR` cho một cột số chỉ vì mọi giá trị null “trông như nhau”. Database/driver có thể cần biết parameter type để chọn SQL conversion, operator overload, stored procedure signature hoặc execution plan.
+Do not blindly pick `Types.VARCHAR` for a numeric column just because all nulls "look alike". The database/driver may need to know the parameter type to choose SQL conversions, operator overloads, stored procedure signatures, or execution plans.
 
-### `setObject(index, null, sqlType)` là lựa chọn có kiểu
+### `setObject(index, null, sqlType)` is a typed option
 
 ~~~java
 ps.setNull(1, Types.INTEGER);
@@ -181,31 +181,31 @@ ps.setObject(2, null, Types.VARCHAR);
 ps.setObject(3, nullableScore, Types.INTEGER);
 ~~~
 
-Đây là đoạn minh họa, phải có ít nhất ba parameter và các biến đã khai báo. `setObject(int,Object,int targetSqlType)` truyền một giá trị Java (kể cả null) cùng target SQL type. Nếu `nullableScore` là một boxed Integer có thể null, API này giúp caller luôn xác định SQL type rõ ràng. Khi dùng `setObject(i, value, SQLType)`, lưu ý overload với `SQLType` có default implementation có thể ném `SQLFeatureNotSupportedException` nếu driver không override; `setObject(..., int Types-code)` thường là lựa chọn dễ tương thích.
+This is an illustrative snippet, requiring at least three parameters and declared variables. `setObject(int, Object, int targetSqlType)` passes a Java value (including null) along with a target SQL type. When `nullableScore` is a nullable boxed `Integer`, this API lets the caller always specify the SQL type clearly. When using `setObject(i, value, SQLType)`, note that the `SQLType` overload has a default implementation that can throw `SQLFeatureNotSupportedException` if not overridden by the driver; `setObject(..., int Types-code)` is usually easier for compatibility.
 
-### Tại sao không dùng `setObject(index, null)` không kiểu?
+### Why avoid untyped `setObject(index, null)`?
 
 ~~~java
-ps.setObject(2, null); // Không có target SQL type.
+ps.setObject(2, null); // No target SQL type.
 ~~~
 
-Javadoc ghi nhận **không phải database nào cũng cho phép truyền NULL không có kiểu tới backend**. Với tính portable, ưu tiên `setNull(index, Types.X)` hoặc `setObject(index, null, Types.X)`. Một driver có thể suy ra kiểu từ SQL metadata, driver khác có thể thất bại hoặc tạo phép conversion khác. Không dựa vào việc một vendor chạy được để tuyên bố JDBC bảo đảm mọi nơi.
+Javadoc notes that **not every database allows passing an untyped NULL to the backend**. For portability, prefer `setNull(index, Types.X)` or `setObject(index, null, Types.X)`. One driver may infer the type from SQL metadata, while another fails or applies a different conversion. Do not rely on one vendor accepting it to claim JDBC guarantees it everywhere.
 
-`PreparedStatement.setString(i, null)` có thể làm việc với một số drivers, nhưng nếu mục đích là **SQL NULL có kiểu VARCHAR**, `setNull(i, Types.VARCHAR)` diễn đạt ý định rõ hơn và tránh những tình huống vendor-dependent. Không thay tất cả dữ liệu null bằng chuỗi `"NULL"`; chuỗi đó là một giá trị **không null**.
+`PreparedStatement.setString(i, null)` may work on some drivers, yet if the intent is **SQL NULL of type VARCHAR**, `setNull(i, Types.VARCHAR)` states intent more clearly and avoids vendor-dependent edge cases. Never replace all null data with the string `"NULL"`; that string is a **non-null** value.
 
-### Khi nào cần `setNull(index, type, typeName)`?
+### When is `setNull(index, type, typeName)` needed?
 
-JDBC có overload:
+JDBC has the overload:
 
 ~~~java
 ps.setNull(index, sqlType, sqlTypeName);
 ~~~
 
-Với **user-defined SQL types** và `REF`, Javadoc chỉ dẫn truyền cả SQL type code và **fully qualified SQL type name** khi cần tính portable. Những type như `STRUCT`, distinct types, named arrays, `JAVA_OBJECT` có thể có yêu cầu driver-specific. `typeName` không phải Java class name tùy ý; đó là tên type trong SQL database. Nếu dùng JSON/JSONB, ENUM, UUID hoặc UDT theo vendor, hãy kiểm tra **driver và database type mapping** thay vì chọn `Types.OTHER` như một câu thần chú cho mọi DBMS.
+For **user-defined SQL types** and `REF`, Javadoc directs passing both the SQL type code and the **fully qualified SQL type name** when portability is needed. Types like `STRUCT`, distinct types, named arrays, and `JAVA_OBJECT` may have driver-specific requirements. `typeName` is not an arbitrary Java class name; it is the type name in the SQL database. If using vendor JSON/JSONB, ENUM, UUID, or UDTs, check the **driver and database type mapping** instead of treating `Types.OTHER` as a magic wand for every DBMS.
 
-### Optional và null ở ranh giới binding
+### Optional and null at the binding boundary
 
-`Optional<Integer>` là một kiểu Java giúp biểu diễn có/không có giá trị ở một số API boundaries; nó **không phải một SQL type tiêu chuẩn** để truyền nguyên object qua `setObject`.
+`Optional<Integer>` is a Java type that expresses presence/absence at certain API boundaries; it is **not a standard SQL type** you can pass wholesale through `setObject`.
 
 ~~~java
 Optional<Integer> age = Optional.empty();
@@ -216,26 +216,26 @@ if (age.isPresent()) {
 }
 ~~~
 
-Đây là đoạn minh họa bên trong method với `ps`, cần import `java.util.Optional` và `java.sql.Types`. Trong application thật có thể dùng `Integer`/`Optional` theo convention của domain, nhưng phải **unwrap** trước khi bind. Không coi `Optional.empty()` và giá trị request field bị thiếu là cùng ý nghĩa trong mọi API patch.
+This is an illustrative snippet inside a method with `ps`, requiring imports `java.util.Optional` and `java.sql.Types`. Real applications may use `Integer`/`Optional` per domain conventions, yet must **unwrap** before binding. Do not treat `Optional.empty()` and an omitted request field as having identical meaning in every PATCH API.
 
-## 5. SQL NULL tuân theo logic ba giá trị
+## 5. SQL NULL follows three-valued logic
 
-SQL có **TRUE**, **FALSE**, và **UNKNOWN** khi đánh giá nhiều biểu thức logic liên quan NULL. Quy tắc quan trọng:
+SQL has **TRUE**, **FALSE**, and **UNKNOWN** when evaluating logical expressions involving NULL. Crucial rule:
 
 ~~~sql
--- Không chọn các row có nickname NULL:
+-- Does NOT select rows with NULL nickname:
 SELECT id FROM person WHERE nickname = NULL;
 
--- Đúng để tìm NULL:
+-- Correct to find NULL:
 SELECT id FROM person WHERE nickname IS NULL;
 
--- Đúng để tìm không NULL:
+-- Correct to find non-NULL:
 SELECT id FROM person WHERE nickname IS NOT NULL;
 ~~~
 
-`nickname = NULL` không trả TRUE ngay cả khi nickname là SQL NULL: phép so sánh thông thường với NULL cho **UNKNOWN**. Mệnh đề `WHERE` chỉ giữ các row có điều kiện **TRUE**; UNKNOWN bị loại giống FALSE về mặt filtering. Tương tự, `NULL = NULL` cho UNKNOWN, không phải TRUE.
+`nickname = NULL` does not return TRUE even when `nickname` is SQL NULL: ordinary comparison with NULL yields **UNKNOWN**. The `WHERE` clause only keeps rows where the condition is **TRUE**; UNKNOWN is filtered out just like FALSE. Similarly, `NULL = NULL` yields UNKNOWN, not TRUE.
 
-| Biểu thức SQL | Kết quả logic ba giá trị |
+| SQL expression | Three-valued logic result |
 | --- | --- |
 | `NULL = NULL` | UNKNOWN |
 | `7 = NULL` | UNKNOWN |
@@ -248,29 +248,29 @@ SELECT id FROM person WHERE nickname IS NOT NULL;
 | `FALSE OR UNKNOWN` | UNKNOWN |
 | `NOT UNKNOWN` | UNKNOWN |
 
-Các biểu thức trong bảng là mô tả logic SQL chuẩn, không phải những câu SELECT cần chạy trực tiếp trên mọi dialect. Một số DBMS có cú pháp/literal Boolean khác nhau.
+The expressions in the table illustrate standard SQL logic, not SELECT statements meant to run verbatim across every dialect. Some DBMSs have differing Boolean syntax/literals.
 
-### Binding null vào `= ?` không tự biến thành `IS NULL`
+### Binding null into `= ?` does not turn it into `IS NULL`
 
 ~~~java
 String sql = "SELECT id FROM person WHERE nickname = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setNull(1, Types.VARCHAR);
     try (ResultSet rs = ps.executeQuery()) {
-        // Không có nghĩa nó sẽ tìm những row nickname IS NULL.
+        // Does not mean it will find rows where nickname IS NULL.
     }
 }
 ~~~
 
-Đây là snippet cần connection, schema và imports. Nếu nickname là SQL NULL, điều kiện `nickname = NULL` vẫn UNKNOWN. **Driver bind NULL không có nhiệm vụ rewrite SQL semantics** theo ý định nghiệp vụ.
+This is a snippet requiring connection, schema, and imports. When `nickname` is SQL NULL, the condition `nickname = NULL` remains UNKNOWN. **The driver binding NULL has no job rewriting SQL semantics** to match business intent.
 
-Nếu business filter là “nickname không có giá trị”:
+If the business filter is "nickname has no value":
 
 ~~~java
 String sql = "SELECT id FROM person WHERE nickname IS NULL";
 ~~~
 
-Nếu input có thể null hoặc một giá trị cụ thể, hãy xây predicate rõ ràng, không nối giá trị user vào SQL:
+If the input can be either null or a concrete value, construct the predicate explicitly without concatenating user values into SQL:
 
 ~~~java
 String sql = nickname == null
@@ -280,57 +280,57 @@ String sql = nickname == null
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     if (nickname != null) ps.setString(1, nickname);
     try (ResultSet rs = ps.executeQuery()) {
-        // Đọc rows theo filter đã chọn.
+        // Read rows matching the chosen filter.
     }
 }
 ~~~
 
-Đây là snippet trong method, `nickname` là tham số đã validate, chọn một trong **hai câu SQL cố định**, không ghép nội dung người dùng vào SQL text. Với các điều kiện tùy chọn phức tạp, có thể dùng query builder/framework phù hợp; vẫn cần test null predicates và query plan.
+This is an in-method snippet where `nickname` is a validated parameter, choosing one of **two fixed SQL statements** without pasting user content into SQL text. For complex optional conditions, use an appropriate query builder/framework; still test null predicates and query plans.
 
-### `IS DISTINCT FROM` và null-safe equality
+### `IS DISTINCT FROM` and null-safe equality
 
-SQL standard có phép so sánh null-aware như `IS DISTINCT FROM` và `IS NOT DISTINCT FROM`, nhưng support/cú pháp theo **DBMS và version** phải được kiểm tra. Không thay mọi `=` bằng một toán tử mà driver/dialect chưa hỗ trợ. Nếu muốn tương đương “hai giá trị đều NULL cũng coi là match”, hãy xác định domain semantics, viết query theo database cụ thể và có integration tests.
+Standard SQL has null-aware comparisons like `IS DISTINCT FROM` and `IS NOT DISTINCT FROM`, but support/syntax by **DBMS and version** must be verified. Do not replace every `=` with an operator not yet supported by your driver/dialect. If you want semantics where "two NULL values are considered a match", define domain semantics, write queries for the specific database, and add integration tests.
 
-### `NOT IN` chứa NULL là bẫy
+### `NOT IN` containing NULL is a trap
 
 ~~~sql
--- Nếu subquery có NULL, NOT IN có thể không trả những row như bạn nghĩ:
+-- If the subquery contains NULL, NOT IN may not return the rows you expect:
 SELECT id FROM person
 WHERE id NOT IN (SELECT owner_id FROM blocked_owner);
 
--- Một hướng thường rõ hơn cho loại trừ theo quan hệ:
+-- A usually clearer approach for relational exclusion:
 SELECT p.id FROM person p
 WHERE NOT EXISTS (
     SELECT 1 FROM blocked_owner b WHERE b.owner_id = p.id
 );
 ~~~
 
-Đây là ví dụ SQL cần bảng thực; `NOT EXISTS` có semantics khác rõ hơn cho “không có record match” khi subquery chứa NULL. Cần bảo đảm business meaning, indexes và dữ liệu owner_id không có lỗi. Với null values trong chính cột so sánh, cũng phải xác định policy cụ thể.
+This is a SQL example needing real tables; `NOT EXISTS` has clearer semantics for "no matching record" when the subquery contains NULL. Ensure business meaning, indexes, and `owner_id` data are sound. For null values in the compared column itself, also define an explicit policy.
 
-## 6. `COALESCE`, `NULLIF`, DEFAULT và dữ liệu rỗng
+## 6. `COALESCE`, `NULLIF`, DEFAULT, and empty data
 
-### `COALESCE` thay thế NULL trong **kết quả biểu thức**
+### `COALESCE` replaces NULL in an **expression result**
 
 ~~~sql
 SELECT id,
-       COALESCE(nickname, '(chưa có tên)') AS display_name
+       COALESCE(nickname, '(unnamed)') AS display_name
 FROM person;
 ~~~
 
-`COALESCE` trả expression không NULL đầu tiên trong danh sách; thường dùng để **hiển thị** hoặc báo cáo. Nó **không sửa trực tiếp dữ liệu lưu trong cột** nếu không nằm trong một câu UPDATE có chủ đích.
+`COALESCE` returns the first non-NULL expression in the list; commonly used for **display** or reporting. It **does not directly alter data stored in the column** unless placed inside an intentional UPDATE statement.
 
-**Đừng dùng `COALESCE(age, 0)` rồi quên mất age có thể NULL.** Có thể phù hợp khi domain xác định “không nhập tuổi xem như 0”, nhưng trong nhiều trường hợp 0 tuổi thật và chưa biết tuổi là khác nhau. Nếu cần cả giá trị hiển thị và nullability, giữ cột gốc hoặc thêm một field boolean/metadata riêng.
+**Do not use `COALESCE(age, 0)` and forget that `age` can be NULL.** It may fit when the domain defines "missing age counts as 0", yet in many cases actual age 0 and unknown age are distinct. If both a display value and nullability are needed, keep the original column or add a separate boolean/metadata field.
 
-### `NULLIF` có thể tạo NULL từ hai giá trị bằng nhau
+### `NULLIF` can produce NULL from two equal values
 
 ~~~sql
 SELECT NULLIF(score, 0) AS score_or_null
 FROM result;
 ~~~
 
-Khi hai arguments bằng nhau, `NULLIF` trả SQL NULL; nếu không thì trả argument đầu. Quy tắc này có ích trong một số phép biến đổi dữ liệu nhưng **có thể làm mất phân biệt** giữa điểm 0 thật và giá trị chưa có điểm. Không dùng chỉ vì muốn tránh code kiểm tra null trong Java.
+When both arguments are equal, `NULLIF` returns SQL NULL; otherwise it returns the first argument. This rule is helpful in certain data transformations, yet **can erase the distinction** between a real score of 0 and an ungraded value. Do not use it just to avoid null-checking code in Java.
 
-### Cột có DEFAULT khác với explicit NULL
+### Columns with DEFAULT differ from explicit NULL
 
 ~~~sql
 CREATE TABLE person (
@@ -340,38 +340,38 @@ CREATE TABLE person (
 );
 ~~~
 
-Đây là DDL minh họa theo một SQL dialect có `BOOLEAN`; cấu trúc/boolean syntax có thể khác giữa DBMS.
+This is illustrative DDL in a SQL dialect with `BOOLEAN`; structure/boolean syntax may vary across DBMSs.
 
-- Nếu câu INSERT **không đưa giá trị cho `active`**, database thường dùng giá trị DEFAULT theo schema.
-- Nếu INSERT truyền **SQL NULL tường minh** cho một cột nullable, thường nó sẽ lưu NULL, **không tự đổi thành DEFAULT**, trừ khi có rule/trigger/vendor behavior được cấu hình.
-- Nếu cột `NOT NULL` mà caller bind `NULL`, DB có thể từ chối với constraint error, dù cột có DEFAULT, theo DBMS/config.
-- JDBC **không tự coi dấu `?` chưa bind là “hãy dùng DEFAULT”**. Nếu cần DEFAULT, viết SQL sử dụng omission hoặc keyword `DEFAULT` theo dialect.
+- If an INSERT **omits a value for `active`**, the database usually applies the schema's DEFAULT value.
+- If an INSERT passes **explicit SQL NULL** for a nullable column, it usually stores NULL, **not automatically switching to DEFAULT**, unless configured via rules/triggers/vendor behavior.
+- If a column is `NOT NULL` and the caller binds `NULL`, the DB may reject it with a constraint error, even if the column has a DEFAULT, depending on DBMS/config.
+- JDBC **does not treat an unbound `?` as "please use DEFAULT"**. When DEFAULT is desired, write SQL using omission or the dialect's `DEFAULT` keyword.
 
-Điều này quan trọng với API PATCH:
+This matters for PATCH APIs:
 
-| Request trạng thái field | Ý nghĩa ứng dụng có thể muốn |
+| Request field state | Desired application intent |
 | --- | --- |
-| Field không xuất hiện | Không thay đổi cột hiện tại |
-| Field có giá trị JSON `null` | Xóa giá trị, ghi SQL NULL nếu schema cho phép |
-| Field có `""` | Ghi chuỗi rỗng, nếu DB giữ phân biệt được |
-| Field có `0` | Ghi giá trị số 0 |
-| Field có `false` | Ghi Boolean false |
+| Field absent | Do not alter current column |
+| Field has JSON `null` | Clear value, write SQL NULL if schema allows |
+| Field has `""` | Write empty string, if DB distinguishes it |
+| Field has `0` | Write numeric value 0 |
+| Field has `false` | Write Boolean false |
 
-**JSON null** trong payload và **SQL NULL** không tự đồng nghĩa nếu dữ liệu được lưu dưới kiểu JSON/JSONB: JSON literal `null` có thể là một giá trị JSON bên trong một cột **không SQL NULL**. Chuyển đổi này thuộc application/driver/DB semantics. Đừng lập cập nhật kiểu “mọi field absent hoặc JSON null đều gọi `setNull`” nếu PATCH contract cần phân biệt no-change và clear-value.
+**JSON null** in a payload and **SQL NULL** are not automatically identical if data is stored in a JSON/JSONB type: a JSON literal `null` can be a JSON value inside a **non-SQL-NULL** column. This conversion belongs to application/driver/DB semantics. Do not carelessly write updates that call `setNull` for every absent or JSON-null field if the PATCH contract must distinguish no-change from clear-value.
 
-### Chuỗi rỗng có phải SQL NULL không?
+### Is an empty string SQL NULL?
 
-Không có quy tắc chung cho mọi DBMS:
+There is no universal rule across all DBMSs:
 
-- PostgreSQL, SQL Server và nhiều DBMS có khả năng phân biệt chuỗi rỗng `''` với SQL NULL ở các character types phù hợp.
-- **Oracle Database** trong nhiều character/string SQL types coi zero-length character string như NULL. Đây là **vendor semantic**, không phải hành vi của `java.lang.String` hoặc `ResultSet.getString`.
-- MySQL có cấu hình/SQL modes ảnh hưởng conversion, nhưng không nên gộp empty với NULL mặc định chỉ vì một hệ thống legacy từng làm thế.
+- PostgreSQL, SQL Server, and many DBMSs distinguish empty string `''` from SQL NULL in suitable character types.
+- **Oracle Database** in many character/string SQL types treats zero-length character strings as NULL. This is a **vendor semantic**, not behavior of `java.lang.String` or `ResultSet.getString`.
+- MySQL has settings/SQL modes affecting conversions, though empty and NULL should not be merged by default just because a legacy system did so.
 
-Nếu chuyển ứng dụng giữa DBMS, test **`""`, SQL NULL, chuỗi toàn dấu cách, trailing spaces, `CHAR` padding và Unicode**. Đừng dùng Java `Objects.toString(value, "")` một cách vô thức vì nó gộp null và empty về một chuỗi rỗng.
+When migrating applications across DBMSs, test **`""`, SQL NULL, whitespace-only strings, trailing spaces, `CHAR` padding, and Unicode**. Do not mindlessly call Java `Objects.toString(value, "")`, which collapses both null and empty into an empty string.
 
-## 7. Aggregates, JOIN và NULL cũng ảnh hưởng dữ liệu Java đọc được
+## 7. Aggregates, JOINs, and NULL also affect what Java reads
 
-### `COUNT(*)` khác `COUNT(column)`
+### `COUNT(*)` differs from `COUNT(column)`
 
 ~~~sql
 SELECT COUNT(*) AS total_rows,
@@ -381,14 +381,14 @@ SELECT COUNT(*) AS total_rows,
 FROM person;
 ~~~
 
-- `COUNT(*)` đếm tất cả rows phù hợp, bao gồm rows có `age` NULL.
-- `COUNT(age)` chỉ đếm các giá trị `age` **không NULL**.
-- `SUM(age)` và `AVG(age)` nói chung bỏ qua NULL trong tập giá trị; nếu không có giá trị non-NULL, kết quả có thể là SQL NULL.
-- `COUNT` trả một số đếm, thường là 0 khi không có rows trong phạm vi; `getLong` có thể phù hợp cho số lượng lớn.
+- `COUNT(*)` counts all matching rows, including rows where `age` is NULL.
+- `COUNT(age)` counts only **non-NULL** `age` values.
+- `SUM(age)` and `AVG(age)` generally ignore NULLs in the value set; if there are no non-NULL values, the result can be SQL NULL.
+- `COUNT` returns a count, usually 0 when no rows match; `getLong` may fit large counts.
 
-**Không** tự đọc `AVG(age)` bằng `getDouble` rồi xem `0.0` là trung bình có thật khi toàn cột NULL; phải kiểm tra `wasNull()` hoặc dùng `getObject` nullable. Việc chọn `COALESCE(AVG(age), 0)` là **quyết định báo cáo**, không phải kết quả trung bình mặc định có cùng ý nghĩa với 0 thật.
+**Do not** blindly read `AVG(age)` with `getDouble` and treat `0.0` as a real average when the entire column is NULL; check `wasNull()` or use a nullable `getObject`. Choosing `COALESCE(AVG(age), 0)` is a **reporting decision**, not a default average meaning the same as an actual 0.
 
-### `LEFT JOIN`: cột bên phải NULL không nhất thiết là dữ liệu thật NULL
+### `LEFT JOIN`: NULL on the right-side column does not necessarily mean the real data was NULL
 
 ~~~sql
 SELECT p.id, d.label, d.id AS detail_id
@@ -396,38 +396,38 @@ FROM person p
 LEFT JOIN person_detail d ON d.person_id = p.id;
 ~~~
 
-Nếu không có row khớp bên phải, các cột `d.label`/`d.id` sẽ hiện ra SQL NULL trong result. Nếu có row detail nhưng `d.label` thật sự NULL, chỉ nhìn `label` không thể phân biệt tình huống ấy với **không có detail row**.
+If there is no matching right-side row, `d.label`/`d.id` appear as SQL NULL in the result. If a detail row exists yet `d.label` is genuinely NULL, inspecting `label` alone cannot distinguish that case from **having no detail row**.
 
-Khi khóa `d.id` được định nghĩa `NOT NULL`, kiểm tra `detail_id` null có thể giúp xác nhận có match hay không. Tùy schema, composite keys và join condition, phải chọn cột nhận diện phù hợp; không dùng một cột nullable bất kỳ để kết luận quan hệ không tồn tại.
+When key `d.id` is defined `NOT NULL`, checking whether `detail_id` is null can confirm whether a match occurred. Depending on schema, composite keys, and join conditions, pick an appropriate identifying column; do not use an arbitrary nullable column to conclude a relationship does not exist.
 
-### `ResultSet.next()` và SQL NULL là hai sự kiện khác nhau
+### `ResultSet.next()` and SQL NULL are two different events
 
 ~~~java
 try (ResultSet rs = ps.executeQuery()) {
     if (!rs.next()) {
-        // Query không trả row nào.
+        // Query returned zero rows.
     } else {
         String nickname = rs.getString("nickname");
-        // Row có tồn tại; nickname có thể SQL NULL.
+        // Row exists; nickname may be SQL NULL.
     }
 }
 ~~~
 
-Snippet cần `ps` đã được chuẩn bị, imports và exception handling. Không viết code `String name = rs.getString("nickname")` trước `rs.next()`; cursor chưa ở một row hợp lệ. Không diễn giải “không tìm thấy user” thành user có nickname NULL.
+This snippet requires a prepared `ps`, imports, and exception handling. Never write `String name = rs.getString("nickname")` before `rs.next()`; the cursor is not on a valid row yet. Never interpret "user not found" as "user with NULL nickname".
 
-## 8. Chương trình Java 17+ hoàn chỉnh: kiểm tra binding và getters
+## 8. Complete Java 17+ program: testing binding and getters
 
-Chương trình sau **không kết nối database**. Nó dùng dynamic proxies để mô phỏng tối thiểu hợp đồng `PreparedStatement`/`ResultSet`, với các giá trị có chủ ý:
+The following program **does not connect to a database**. It uses dynamic proxies to minimally simulate the `PreparedStatement`/`ResultSet` contract with deliberate values:
 
-- Parameter 1 là SQL INTEGER NULL qua `setNull(1, Types.INTEGER)`.
-- Parameter 2 là SQL VARCHAR NULL qua `setObject(2, null, Types.VARCHAR)`.
-- Parameter 3 là integer `0` thật.
-- ResultSet có `age = NULL`, `score = 0`, `enabled = NULL`, `nickname = ""`.
-- Getter `getInt`, `getBoolean`, `getString` và typed `getObject` trả kết quả theo mẫu JDBC chuẩn và cập nhật `wasNull`.
+- Parameter 1 is SQL INTEGER NULL via `setNull(1, Types.INTEGER)`.
+- Parameter 2 is SQL VARCHAR NULL via `setObject(2, null, Types.VARCHAR)`.
+- Parameter 3 is a real integer `0`.
+- ResultSet has `age = NULL`, `score = 0`, `enabled = NULL`, `nickname = ""`.
+- Getters `getInt`, `getBoolean`, `getString`, and typed `getObject` return results per standard JDBC patterns and update `wasNull`.
 
-**Đây là bài kiểm thử application code và lời gọi API, không đại diện cho một driver vendor hay database thật.** Trong production, cơ chế chuyển đổi SQL/Java thực tế phải được chứng minh bằng integration test với driver + schema + DBMS cụ thể.
+**This tests application code and API calls, and does not represent a vendor driver or real database.** In production, real SQL/Java conversion mechanics must be proven via integration tests against the specific driver + schema + DBMS.
 
-Tạo file duy nhất **`JdbcNullSemanticsDemo.java`**:
+Create a single file **`JdbcNullSemanticsDemo.java`**:
 
 ~~~java
 import java.lang.reflect.Proxy;
@@ -554,14 +554,14 @@ public final class JdbcNullSemanticsDemo {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17 trở lên**, không cần dependency:
+Compile/run with **JDK 17 or higher**, no dependencies needed:
 
 ~~~bash
 javac --release 17 JdbcNullSemanticsDemo.java
 java JdbcNullSemanticsDemo
 ~~~
 
-**Stdout chính xác**, được biên dịch và chạy trên **OpenJDK 24.0.2 với `--release 17`**:
+**Exact stdout**, compiled and run on **OpenJDK 24.0.2 with `--release 17`**:
 
 ~~~text
 affected rows (fake): 1
@@ -580,19 +580,19 @@ typed getObject NULL: true
 typed getObject wasNull: true
 ~~~
 
-### Giải thích kết quả và giới hạn
+### Result explanation and limitations
 
-- Fake `PreparedStatement` ghi binding vào `Map<Integer,Object>`. Dùng `containsKey` để phân biệt **có parameter được bind thành null** với **parameter chưa có trong map**. `HashMap.get` trả null cho cả key vắng và key gắn null, giống một bẫy thường gặp khi xử lý PATCH payload.
-- `ps.setNull(1, Types.INTEGER)`, `ps.setObject(2,null,Types.VARCHAR)` gắn SQL-type intent vào binding; `ps.setInt(3,0)` gắn zero thật. Dòng `affected rows (fake): 1` do Proxy trả giả lập, **không có một row database nào được thay đổi**.
-- Getter `getInt("age")` cho `0` và `wasNull()` true; `getInt("score")` cũng cho 0 nhưng `wasNull()` false. Đó là lý do không thể map hai cột vào cùng primitive logic mà không kiểm tra trạng thái.
-- `getBoolean("enabled")` trả false khi SQL NULL trong mô phỏng, `wasNull` true. Đừng hiểu false là giá trị Boolean đã xác nhận trong domain.
-- `getString("nickname")` trả `""` với `wasNull` false; nó là một giá trị chuỗi rỗng trong mô phỏng, không phải SQL NULL. Database thật có thể có quy tắc khác.
-- `getObject("age",Integer.class)` trả null. Với dữ liệu không null, typed conversion phải được driver hỗ trợ; fake `Class.cast` chỉ là bước mô phỏng đơn giản chứ không phải full JDBC conversion.
-- Proxy ném `SQLFeatureNotSupportedException` với tất cả method chưa triển khai. **Không được đưa vào production** hoặc coi nó là JDBC driver thực sự; đây là một công cụ học cách dùng API.
+- Fake `PreparedStatement` records bindings into `Map<Integer, Object>`. `containsKey` distinguishes **a parameter bound as null** from **an absent parameter in the map**. `HashMap.get` returns null for both missing keys and keys mapped to null, mirroring a common trap when handling PATCH payloads.
+- `ps.setNull(1, Types.INTEGER)` and `ps.setObject(2, null, Types.VARCHAR)` attach SQL-type intent to bindings; `ps.setInt(3, 0)` binds an actual zero. The line `affected rows (fake): 1` is returned by the simulated Proxy; **no database row was changed**.
+- `getInt("age")` yields `0` and `wasNull()` true; `getInt("score")` also yields `0`, but `wasNull()` false. That is why you cannot map both columns to the same primitive logic without checking state.
+- `getBoolean("enabled")` returns `false` on SQL NULL in the simulation with `wasNull` true. Do not treat `false` as a confirmed domain Boolean value.
+- `getString("nickname")` returns `""` with `wasNull` false; it is an empty string value in the simulation, not SQL NULL. A real database may have different rules.
+- `getObject("age", Integer.class)` returns null. With non-null data, typed conversion must be supported by the driver; the fake's `Class.cast` is a simple simulation step, not full JDBC conversion.
+- The Proxy throws `SQLFeatureNotSupportedException` on all unimplemented methods. **Do not put it in production** or treat it as a real JDBC driver; it is an API-learning tool.
 
-## 9. Mã JDBC thực tế: ghi nullable và đọc lại an toàn
+## 9. Real JDBC code: writing nullable values and reading safely
 
-Đây là một class kiểu repository dùng **`DataSource` được inject**, để thấy đúng chỗ xử lý null (độc lập với cách tạo pool/driver).
+This is a repository-style class using an **injected `DataSource`**, showing where null handling belongs (independent of pool/driver setup).
 
 ~~~java
 import java.sql.Connection;
@@ -630,7 +630,7 @@ public final class PersonRepository {
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) throw new SQLException("Không tìm thấy person");
+                if (!rs.next()) throw new SQLException("Person not found");
                 int value = rs.getInt(1);
                 return rs.wasNull() ? null : value;
             }
@@ -639,18 +639,18 @@ public final class PersonRepository {
 }
 ~~~
 
-**Class này biên dịch trên Java 17**, nhưng để **chạy SQL thật** phải có JDBC driver, database và bảng `person` phù hợp. Nó không có `main` hay stdout cố định. Việc dùng exception cho “not found” là một policy minh họa; API production thường tách “không tìm thấy row” bằng `Optional` hoặc một result type riêng, còn SQL failures dùng `SQLException`. Không chuyển “not found” thành `null age`, vì người dùng với age NULL là một record **thực sự tồn tại**.
+**This class compiles on Java 17**, yet to **execute real SQL** it requires a JDBC driver, database, and matching `person` table. It has no `main` or fixed stdout. Using an exception for "not found" is an illustrative policy; production APIs typically separate "row not found" using `Optional` or a dedicated result type, reserving `SQLException` for SQL failures. Do not turn "not found" into `null age`, because a user with NULL age is a record **that actually exists**.
 
-Nếu có nhiều statements thuộc cùng transaction, phải dùng **cùng connection và quản lý commit/rollback** theo transaction boundary của framework/ứng dụng. Không tạo/mở DataSource/pool trong mỗi repository method.
+If multiple statements belong to the same transaction, use **the same connection and manage commit/rollback** per the framework/application transaction boundary. Do not create/open a DataSource/pool inside every repository method.
 
-### Đọc `Optional` mà không làm mất ý nghĩa no-row
+### Returning `Optional` without losing the no-row meaning
 
-Một phương thức chỉ trả `Optional<Integer>` **không đủ** khi muốn biểu diễn ba trạng thái:
-- Không tồn tại row.
-- Có row, age SQL NULL.
-- Có row, age là số.
+A method returning just `Optional<Integer>` **is insufficient** when representing three states:
+- Row does not exist.
+- Row exists, `age` is SQL NULL.
+- Row exists, `age` is a number.
 
-Vì `Optional.empty()` có thể đại diện cho cả **no-row** và **SQL NULL**, thiết kế cần kiểu kết quả chứa record hoặc wrapper rõ ràng, ví dụ `Optional<Person>` với `Person.age()` nullable hoặc một sealed result hierarchy do domain định nghĩa.
+Because `Optional.empty()` would represent both **no-row** and **SQL NULL**, the design needs a result type holding a record or explicit wrapper, such as `Optional<Person>` with nullable `Person.age()` or a domain-defined sealed result hierarchy.
 
 ~~~java
 record Person(long id, Integer age) {}
@@ -666,68 +666,68 @@ if (!rs.next()) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method**, cần import `java.util.Optional`, có một `ResultSet` đang mở và cursor do method kiểm soát. Java record là immutable, nhưng component `age` vẫn có thể null nếu contract cho phép. Khi domain cấm nullable, validate hoặc map thành lỗi, đừng âm thầm biến null thành 0.
+This is an **illustrative snippet inside a method**, requiring `import java.util.Optional`, an open `ResultSet`, and cursor control managed by the method. Java records are immutable, yet the `age` component may still be null if the contract allows it. When the domain forbids nullability, validate or map to an error rather than silently turning null into 0.
 
-### Tính toán với wrapper phải tránh auto-unboxing null
+### Calculations with wrappers must avoid null auto-unboxing
 
 ~~~java
 Integer age = null;
-// int value = age; // Chạy sẽ ném NullPointerException do unboxing.
-int value = age != null ? age : 0; // Chỉ khi domain chấp nhận default 0.
+// int value = age; // Running throws NullPointerException due to unboxing.
+int value = age != null ? age : 0; // Only when the domain accepts default 0.
 ~~~
 
-Đây là đoạn minh họa. Dù code biên dịch, auto-unboxing `Integer` null gây `NullPointerException`. Không đẩy trách nhiệm semantic mapping bằng việc trộn nullable wrapper vào phép toán rồi “chữa” bằng default 0 nếu business không cho phép.
+This is an illustrative snippet. Although the code compiles, auto-unboxing a null `Integer` causes `NullPointerException`. Do not abdicate semantic mapping by mixing nullable wrappers into arithmetic and then "patching" with default 0 if business rules forbid it.
 
-## 10. Quy tắc driver và DBMS cần kiểm chứng
+## 10. Driver and DBMS rules to verify
 
-JDBC định nghĩa cách gọi API, nhưng **mức hỗ trợ SQL type, implicit conversion và schema semantics** phụ thuộc driver/database. Các ví dụ thường gặp:
+JDBC defines how APIs are called, while **SQL type support, implicit conversions, and schema semantics** depend on the driver/database. Common cases:
 
-| Chủ đề | Cần kiểm tra |
+| Topic | What to check |
 | --- | --- |
-| Untyped `setObject(i, null)` | Backend có thể cần parameter SQL type rõ; ưu tiên `setNull(i, Types.X)` |
-| `getObject(..., Integer.class)` | Driver có hỗ trợ typed conversion cho cột này không? SQL NULL có trả null không? |
-| `NUMERIC/DECIMAL` | `getObject` thường trả `BigDecimal`, không tự cast `Integer` |
-| `BOOLEAN/BIT/TINYINT` | SQL dialect và getter boolean mapping khác nhau; null cần `wasNull` |
-| `UUID`/JSON/ARRAY/ENUM/UDT | Có thể cần vendor-specific wrapper, typeName hoặc SQL type code riêng |
-| `CHAR`/`VARCHAR` empty string | Oracle zero-length string semantics khác nhiều DBMS |
-| `NOT NULL`/DEFAULT | Constraint, trigger, server SQL mode ảnh hưởng insert/update null |
-| `COALESCE` và type inference | Driver/server quyết định kiểu biểu thức, đôi khi cần CAST |
-| `ResultSetMetaData.isNullable` | Metadata có thể báo nullable, noNulls hoặc unknown; vẫn kiểm tra giá trị thực |
-| Parameter metadata | Không phải driver nào cũng suy ra mọi parameter type từ SQL |
-| Stored procedure OUT parameters | `CallableStatement.registerOutParameter` xác định SQL type và cách đọc OUT |
-| Temporal/timestamp/null | Java `LocalDate`/`OffsetDateTime` conversions cần kiểm tra driver/JDBC mapping |
-| Database collation | Equality/order có thể khác raw Java `String.equals`; collation không tự xóa nullability |
-| SQL feature unsupported | Có thể ném `SQLFeatureNotSupportedException`; xử lý theo driver/version |
+| Untyped `setObject(i, null)` | Backend may require explicit parameter SQL type; prefer `setNull(i, Types.X)` |
+| `getObject(..., Integer.class)` | Does the driver support typed conversion for this column? Does SQL NULL return null? |
+| `NUMERIC/DECIMAL` | `getObject` usually returns `BigDecimal`, not blindly castable to `Integer` |
+| `BOOLEAN/BIT/TINYINT` | SQL dialects and boolean getter mappings vary; null needs `wasNull` |
+| `UUID`/JSON/ARRAY/ENUM/UDT | May require vendor-specific wrapper, typeName, or custom SQL type code |
+| `CHAR`/`VARCHAR` empty string | Oracle zero-length string semantics differ from many DBMSs |
+| `NOT NULL`/DEFAULT | Constraints, triggers, and server SQL modes affect null inserts/updates |
+| `COALESCE` and type inference | Driver/server infer expression type, sometimes needing CAST |
+| `ResultSetMetaData.isNullable` | Metadata may report nullable, noNulls, or unknown; still verify actual values |
+| Parameter metadata | Not every driver infers every parameter type from SQL |
+| Stored procedure OUT parameters | `CallableStatement.registerOutParameter` defines SQL type and OUT reading |
+| Temporal/timestamp/null | Java `LocalDate`/`OffsetDateTime` conversions need driver/JDBC mapping checks |
+| Database collation | Equality/ordering may differ from raw Java `String.equals`; collation does not remove nullability |
+| Unsupported SQL feature | May throw `SQLFeatureNotSupportedException`; handle per driver/version |
 
-### Oracle và empty string
+### Oracle and empty strings
 
-Oracle Database nổi tiếng ở chỗ zero-length strings trong nhiều SQL character types được xử lý như SQL NULL. Vì thế cùng một Java `setString(i, "")`, khi đọc lại bằng `getString` có thể không thu được `""` như trên PostgreSQL. Đây **không phải lỗi chuẩn JDBC getString**, mà là một khác biệt của **database storage semantics**. Nếu business bắt buộc phân biệt “không có giá trị” và “chuỗi rỗng”, phải thiết kế schema/application rules phù hợp DBMS và test lại khi di chuyển hệ thống.
+Oracle Database is well-known for treating zero-length strings in many SQL character types as SQL NULL. Thus the exact same Java `setString(i, "")`, when read back with `getString`, may not yield `""` as it does on PostgreSQL. This is **not a bug in standard JDBC `getString`**, but a difference in **database storage semantics**. If business rules require distinguishing "no value" from "empty string", design schema/application rules for the DBMS and retest during migrations.
 
-### `getObject` có thể không trả kiểu Java như bạn đoán
+### `getObject` may not return the Java type you expect
 
 ~~~java
 Object value = rs.getObject("price");
 if (value instanceof java.math.BigDecimal amount) {
-    // Tính toán tiền tệ theo decimal, không ép sang double.
+    // Perform monetary math with decimal, do not cast to double.
 }
 ~~~
 
-Đây là snippet có một ResultSet hợp lệ. JDBC có mapping tiêu chuẩn cho SQL DECIMAL/NUMERIC, nhưng runtime Java type còn phụ thuộc SQL type chính xác và driver. Không làm `(Integer) rs.getObject("price")` chỉ vì giá trị hiển thị có vẻ là số nguyên. Với tiền tệ, `BigDecimal` thường thích hợp hơn vì tránh mất chính xác do floating point.
+This is a snippet with a valid `ResultSet`. JDBC has standard mappings for SQL DECIMAL/NUMERIC, yet the runtime Java type depends on the exact SQL type and driver. Do not cast `(Integer) rs.getObject("price")` merely because the displayed number looks like an integer. For currency, `BigDecimal` is usually appropriate to avoid floating-point precision loss.
 
-### SQL NULL cho output parameters
+### SQL NULL for output parameters
 
-Với stored procedures, `CallableStatement` có `registerOutParameter(index, Types.X)` trước khi execute. Sau đó đọc bằng `getObject/getXxx` và kiểm tra `wasNull` tương tự ResultSet khi dùng primitive. Hợp đồng argument/OUT type, procedure defaults và driver behavior phụ thuộc DBMS. Đừng tự coi một OUT parameter không được set là same as SQL NULL hoặc zero.
+With stored procedures, `CallableStatement` uses `registerOutParameter(index, Types.X)` before execution. Then read via `getObject/getXxx` and check `wasNull` just like `ResultSet` when using primitives. Argument/OUT type contracts, procedure defaults, and driver behavior depend on the DBMS. Do not assume an unset OUT parameter equals SQL NULL or zero.
 
-## 11. Exception handling, security và logging
+## 11. Exception handling, security, and logging
 
-### SQL NULL hợp lệ khác lỗi JDBC
+### Valid SQL NULL differs from a JDBC error
 
-- SQL NULL là **một giá trị có thể hợp lệ** trong schema.
-- `SQLException` là lỗi truy cập, conversion, constraint, invalid parameter hoặc API usage; có thể chứa SQLState/vendor error code.
-- `SQLFeatureNotSupportedException` cho biết một feature/type/conversion không được driver hỗ trợ theo contract.
-- `SQLIntegrityConstraintViolationException` có thể chỉ ra constraint violation ở một số drivers, ví dụ cố ghi NULL vào cột `NOT NULL`.
+- SQL NULL is **a potentially valid value** in the schema.
+- `SQLException` indicates an access, conversion, constraint, invalid parameter, or API usage error; it may carry SQLState/vendor error codes.
+- `SQLFeatureNotSupportedException` indicates a feature/type/conversion is unsupported by the driver per contract.
+- `SQLIntegrityConstraintViolationException` may indicate a constraint violation in some drivers, such as attempting to write NULL into a `NOT NULL` column.
 
-**Không** catch mọi `SQLException` rồi return `null`: hành động đó làm mất phân biệt “truy vấn lỗi” với “row tồn tại nhưng cột SQL NULL”, khiến nghiệp vụ có thể ra quyết định sai. Thay vào đó, propagate hoặc map lỗi thành một loại rõ ràng và log metadata đã sanitize.
+**Do not** catch every `SQLException` and return `null`: doing so destroys the distinction between "query failed" and "row exists with SQL NULL column", causing business logic to make wrong decisions. Instead, propagate or map the error to an explicit error type and log sanitized metadata.
 
 ~~~java
 try (Connection c = dataSource.getConnection();
@@ -745,19 +745,19 @@ try (Connection c = dataSource.getConnection();
 }
 ~~~
 
-Đây là **đoạn minh họa bên trong một method** có `dataSource`, `id`, record `Person` và method return type `Optional<Person>`; import JDBC/Optional và xử lý SQLExceptions. Nó không phù hợp nếu method nhận một DataSource khác hoặc transaction manager khác mà không điều chỉnh boundary.
+This is an **illustrative snippet inside a method** with `dataSource`, `id`, record `Person`, and return type `Optional<Person>`; add JDBC/Optional imports and handle `SQLException`. It does not apply without boundary adjustments if the method receives a different DataSource or transaction manager.
 
-### Bind parameters vẫn cần thiết dù giá trị là NULL
+### Parameter binding is still required even when the value is NULL
 
-Không nối SQL string với user input để tạo điều kiện truy vấn; dùng `PreparedStatement` và các predicate/query variants cố định. Đừng đưa PII, passwords, access tokens hoặc nguyên parameter object vào logs. Một SQL exception có thể chứa câu SQL, tên cột, URL hoặc thông tin DB; log có kiểm soát và không dùng SQLState một cách sơ sài như bằng chứng duy nhất về intent.
+Never concatenate SQL strings with user input to build query predicates; use `PreparedStatement` and fixed predicates/query variants. Never put PII, passwords, access tokens, or entire parameter objects into logs. A SQL exception can contain SQL text, column names, URLs, or DB details; log under control and do not superficially use SQLState as the sole proof of intent.
 
-### Không dùng NULL như một cơ chế phân quyền
+### Do not use NULL as an authorization mechanism
 
-Nếu giá trị `owner_id` NULL có nghĩa “không có chủ”, đừng tự định nghĩa điều đó thành “ai cũng được phép đọc”. Quyền truy cập phải xuất phát từ policy/access control rõ ràng, với behavior cho missing owner. SQL three-valued logic có thể làm predicates bảo mật bị loại trừ hoặc vô tình bao gồm record nếu query dùng `COALESCE` sai. Kiểm thử quyền truy cập với cả null và non-null.
+If a NULL `owner_id` means "no owner", do not implicitly define that as "everyone is allowed to read". Access rights must come from explicit policy/access control, with defined behavior for missing owners. SQL three-valued logic can cause security predicates to drop or accidentally include records if queries misuse `COALESCE`. Test access controls with both null and non-null values.
 
-## 12. Nullability trong schema và metadata
+## 12. Nullability in schema and metadata
 
-Một schema minh họa:
+An illustrative schema:
 
 ~~~sql
 CREATE TABLE person (
@@ -768,125 +768,125 @@ CREATE TABLE person (
 );
 ~~~
 
-Đây là DDL minh họa theo dialect có `BOOLEAN`; không phải cú pháp chắc chắn dùng nguyên xi ở mọi DBMS. `NOT NULL` ở `id` bảo vệ tính hợp lệ của khóa; `age` và `verified` cho phép “chưa biết” theo ví dụ. Nếu business thực sự chỉ có hai trạng thái verified, nên dùng `NOT NULL DEFAULT FALSE` (khi có lý do nghiệp vụ) thay vì luôn để nullable và thêm xử lý không cần thiết.
+This is illustrative DDL in a dialect supporting `BOOLEAN`; exact syntax is not guaranteed across all DBMSs. `NOT NULL` on `id` protects key validity; `age` and `verified` allow "unknown" in the example. If business logic truly has only two verified states, prefer `NOT NULL DEFAULT FALSE` (when justified by business rules) rather than leaving it nullable and adding unnecessary handling.
 
-`ResultSetMetaData.isNullable(columnIndex)` có thể trả một trong:
+`ResultSetMetaData.isNullable(columnIndex)` may return one of:
 - `ResultSetMetaData.columnNoNulls`;
 - `ResultSetMetaData.columnNullable`;
 - `ResultSetMetaData.columnNullableUnknown`.
 
-Metadata là thông tin khai báo/ước lượng theo query và driver; nó không thay thế việc đọc **giá trị SQL NULL** thực của một row. Biểu thức SELECT hoặc LEFT JOIN có thể khiến nullability của kết quả khác với cột trong bảng, nên hãy test result của truy vấn thực tế.
+Metadata is declarative/estimated information per query and driver; it does not replace reading a row's actual **SQL NULL value**. SELECT expressions or LEFT JOINs can give result columns different nullability from the underlying table columns, so test actual query results.
 
-**Không phải mọi NULL đều nên được cho phép:** schema và domain nên có `NOT NULL` khi missing value là lỗi. Nullable chỉ nên dùng cho dữ liệu thật sự chưa biết/tùy chọn, chứ không phải để tránh validation.
+**Not every NULL should be allowed:** schema and domain should enforce `NOT NULL` when a missing value is an error. Nullable should only be used for genuinely unknown/optional data, not to skip validation.
 
-## 13. Kiểm thử ứng dụng: cần bao phủ các trạng thái khác nhau
+## 13. Application testing: covering all distinct states
 
-### Ma trận test cơ bản
+### Basic test matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Row không tồn tại | `rs.next() == false`, tách khỏi row có cột NULL |
-| Row tồn tại, `INTEGER NULL` | `getInt` = 0, `wasNull` = true, mapper trả Integer null |
-| Row tồn tại, `INTEGER 0` | `getInt` = 0, `wasNull` = false, mapper trả Integer 0 |
-| Row tồn tại, `BOOLEAN NULL` | `getBoolean` = false, `wasNull` = true |
-| Row tồn tại, `BOOLEAN FALSE` | `getBoolean` = false, `wasNull` = false |
+| Row does not exist | `rs.next() == false`, distinct from row with NULL column |
+| Row exists, `INTEGER NULL` | `getInt` = 0, `wasNull` = true, mapper returns Integer null |
+| Row exists, `INTEGER 0` | `getInt` = 0, `wasNull` = false, mapper returns Integer 0 |
+| Row exists, `BOOLEAN NULL` | `getBoolean` = false, `wasNull` = true |
+| Row exists, `BOOLEAN FALSE` | `getBoolean` = false, `wasNull` = false |
 | `VARCHAR NULL` | `getString` = null |
-| `VARCHAR ''` | Chuỗi rỗng nếu DBMS phân biệt empty/NULL |
-| Typed `getObject` | Null giữ null; conversion non-null đúng nếu driver hỗ trợ |
-| `setNull(i, Types.X)` | Driver bind đúng SQL type; NULL được chấp nhận hoặc constraint từ chối |
-| `setObject(i, null, Types.X)` | Tương thích với driver cho type cụ thể |
-| `setObject(i, null)` | Test hoặc tránh vì inference không portable |
-| Parameter không được set | Phải fail hoặc tuân theo driver/SQL contract; không giả định NULL |
-| Nullable column với DEFAULT | Omitted khác explicit NULL |
-| `WHERE col = ?` với parameter NULL | Không match rows NULL bằng equality thông thường |
-| `IS NULL` / `IS NOT NULL` | Rows được lọc đúng |
-| `NOT IN` subquery có NULL | Không loại trừ sai do UNKNOWN |
-| `COUNT(*)` vs `COUNT(col)` | Khác khi col có NULL |
-| `LEFT JOIN` không có match | Column bên phải NULL, tách khỏi row có nullable right-side field |
-| Oracle empty string | Regression riêng theo DBMS |
-| BLOB/CLOB/JSON/UDT nullable | Kiểm tra typed mapping và driver support |
-| Batch/exceptions/transactions | Bind lại mọi parameter và rollback/commit rõ |
+| `VARCHAR ''` | Empty string if DBMS distinguishes empty/NULL |
+| Typed `getObject` | Null stays null; non-null conversion works if supported by driver |
+| `setNull(i, Types.X)` | Driver binds exact SQL type; NULL accepted or constraint rejects |
+| `setObject(i, null, Types.X)` | Compatible with driver for specific type |
+| `setObject(i, null)` | Test or avoid due to non-portable inference |
+| Unbound parameter | Must fail or obey driver/SQL contract; never assume NULL |
+| Nullable column with DEFAULT | Omitted differs from explicit NULL |
+| `WHERE col = ?` with NULL parameter | Does not match NULL rows via ordinary equality |
+| `IS NULL` / `IS NOT NULL` | Rows filtered accurately |
+| `NOT IN` subquery with NULL | Does not wrongly exclude due to UNKNOWN |
+| `COUNT(*)` vs `COUNT(col)` | Differ when col has NULL |
+| `LEFT JOIN` with no match | Right-side columns NULL, distinct from row with nullable right-side field |
+| Oracle empty string | Dedicated regression test per DBMS |
+| Nullable BLOB/CLOB/JSON/UDT | Verify typed mapping and driver support |
+| Batch/exceptions/transactions | Rebind every parameter and explicit rollback/commit |
 
-### Integration test với DB thật
+### Integration testing with a real DB
 
-Một test có ích cần:
-1. Database/container test riêng cùng **driver version, schema, SQL dialect** tương tự production.
-2. Tạo rows với `age NULL`, `age 0`, `age positive`, `nickname NULL`, `nickname ''` khi DB hỗ trợ.
-3. Gọi `setNull`/`setObject` với SQL type cụ thể và kiểm tra `SQLException`/constraint.
-4. SELECT lại từng row, gọi `getInt` + `wasNull` ngay lập tức, `getString`, `getObject` và typed `getObject`.
-5. Thử `IS NULL`, `COALESCE`, aggregates, joins và nullable filters.
-6. Test SQL NULL từ expressions/subqueries, không chỉ cột vật lý.
-7. Kiểm tra constraints, DEFAULT, stored procedures, temporal/UDT mappings nếu app sử dụng.
-8. Đóng `Connection`, `PreparedStatement`, `ResultSet` qua try-with-resources; không dùng production secrets/DB.
-9. Chạy regression khi nâng cấp driver/database để phát hiện khác biệt conversion.
-10. Bảo đảm unit tests không ghi đè integration tests: proxy fake chỉ chứng minh mapper code, không chứng minh behavior của vendor database.
+A useful test needs:
+1. A dedicated test database/container with the same **driver version, schema, and SQL dialect** as production.
+2. Rows with `age NULL`, `age 0`, `age positive`, `nickname NULL`, and `nickname ''` when supported by the DB.
+3. Calling `setNull`/`setObject` with explicit SQL types and checking `SQLException`/constraints.
+4. SELECTing back each row, calling `getInt` + `wasNull` immediately, `getString`, `getObject`, and typed `getObject`.
+5. Testing `IS NULL`, `COALESCE`, aggregates, joins, and nullable filters.
+6. Testing SQL NULL from expressions/subqueries, not only physical columns.
+7. Checking constraints, DEFAULTs, stored procedures, and temporal/UDT mappings if used by the app.
+8. Closing `Connection`, `PreparedStatement`, `ResultSet` with try-with-resources; never using production secrets/DBs.
+9. Running regressions when upgrading drivers/databases to detect conversion changes.
+10. Ensuring unit tests never supersede integration tests: fake proxies only verify mapper code, not vendor database behavior.
 
-### Khi dùng batch update
+### When using batch updates
 
-Với `PreparedStatement.addBatch()`, mỗi iteration phải bind **đầy đủ các parameters** hoặc có chính sách `clearParameters()` thích hợp trước khi bind. Đừng để một giá trị từ lần lặp trước vô tình được tái sử dụng khi field mới absent/null. Với câu SQL UPDATE tùy chọn, tách trường hợp “không thay đổi” khỏi “đặt SQL NULL”, vì một `setNull` nhầm lẫn có thể xóa dữ liệu.
+With `PreparedStatement.addBatch()`, every iteration must bind **all parameters** or have an appropriate `clearParameters()` policy before binding. Never let a value from a previous iteration accidentally carry over when the new field is absent/null. For optional SQL UPDATEs, separate "no change" from "set SQL NULL", because an accidental `setNull` can wipe existing data.
 
-## 14. Những sai lầm phổ biến
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `getInt` và bỏ qua `wasNull` | NULL bị biến thành zero | Gọi `wasNull` ngay; map sang Integer |
-| Dùng `getBoolean` rồi coi false là đã xác minh | SQL NULL trở thành false | Map sang Boolean hoặc typed getObject |
-| Gọi `wasNull` sau một getter khác | Kiểm tra nhầm cột | Gọi ngay sau getter quan tâm |
-| Dùng `getString(...).isEmpty()` ngay | Ném NullPointerException nếu SQL NULL | Kiểm tra null trước |
-| Dùng `getObject` rồi cast tùy ý | ClassCastException hoặc sai conversion | Kiểm tra SQL type/driver hoặc typed getObject |
-| Truyền `setObject(i, null)` không kiểu mọi nơi | Ambiguous parameter type | Dùng `setNull(i, Types.X)` |
-| Dùng `setNull(i, Types.VARCHAR)` cho mọi cột | Conversion/type errors | Chọn type theo schema |
-| Ghi chuỗi `"NULL"` | Lưu text thật, không phải SQL NULL | Bind typed NULL |
-| Ghi `""` để biểu diễn missing number/date | Sai domain và SQL type | Dùng typed null/nullable field |
-| Filter `col = NULL` | UNKNOWN, không tìm rows NULL | Dùng `IS NULL` |
-| Bind NULL cho `WHERE col = ?` rồi trông chờ null match | Không thể match qua equality | Chọn predicate rõ |
-| Dùng `NOT IN` với tập chứa NULL mà không kiểm tra | Bẫy logic UNKNOWN | Cân nhắc `NOT EXISTS` và null policy |
-| Đồng nhất `COUNT(*)` với `COUNT(col)` | Sai số thống kê | Biết COUNT(col) bỏ qua NULL |
-| Xem `COALESCE(x,0)` là raw value x | Mất phân biệt missing/zero | Giữ raw field và presentation separately |
-| Cho rằng explicit NULL kích hoạt DEFAULT | DB có thể lưu NULL hoặc reject | Omit field/keyword DEFAULT theo dialect |
-| Coi absent request = JSON null = SQL NULL | PATCH xóa nhầm data | Dùng presence marker và contract rõ |
-| Coi `Optional.empty()` thể hiện cả row và column một cách không mất mát | Mất trạng thái “row có nhưng column NULL” | Dùng Optional<Person> hoặc result type có cấu trúc |
-| Gộp SQL NULL với empty string theo mọi DBMS | Hỏng data khi migrate | Kiểm tra Oracle/DBMS semantics |
-| Thay mọi SQLException bằng Java null | Che lỗi thật như “không có dữ liệu” | Error/result types tường minh |
-| Tự sửa `SQLException` bằng setObject untyped | Không portable | SQL type đúng và integration test |
-| Chỉ test fake proxy | Không phát hiện driver-specific behavior | Chạy DB/driver integration tests |
-| Không đóng JDBC resources | Connection leak và pool exhaustion | Try-with-resources, owner lifecycle |
+| Calling `getInt` and ignoring `wasNull` | NULL silently turns into zero | Call `wasNull` immediately; map to Integer |
+| Calling `getBoolean` and treating false as verified | SQL NULL becomes false | Map to Boolean or typed getObject |
+| Calling `wasNull` after another getter | Checks the wrong column | Call immediately after the getter of interest |
+| Calling `getString(...).isEmpty()` directly | Throws NullPointerException on SQL NULL | Check null first |
+| Calling `getObject` and casting arbitrarily | ClassCastException or wrong conversion | Check SQL type/driver or typed getObject |
+| Passing untyped `setObject(i, null)` everywhere | Ambiguous parameter type | Use `setNull(i, Types.X)` |
+| Using `setNull(i, Types.VARCHAR)` for every column | Conversion/type errors | Choose type per schema |
+| Writing string `"NULL"` | Stores literal text, not SQL NULL | Bind typed NULL |
+| Writing `""` to represent missing number/date | Violates domain and SQL type | Use typed null / nullable field |
+| Filtering `col = NULL` | UNKNOWN, finds no NULL rows | Use `IS NULL` |
+| Binding NULL to `WHERE col = ?` expecting null match | Cannot match via equality | Choose explicit predicate |
+| Using `NOT IN` on a set containing NULL unchecked | UNKNOWN logic trap | Consider `NOT EXISTS` and null policy |
+| Equating `COUNT(*)` with `COUNT(col)` | Wrong statistics | Know `COUNT(col)` skips NULL |
+| Treating `COALESCE(x,0)` as raw value x | Loses missing vs. zero distinction | Separate raw field and presentation |
+| Assuming explicit NULL triggers DEFAULT | DB may store NULL or reject | Omit field / use `DEFAULT` keyword per dialect |
+| Treating absent request = JSON null = SQL NULL | PATCH accidentally wipes data | Use presence markers and explicit contract |
+| Treating `Optional.empty()` as lossless for both row and column | Loses "row exists with NULL column" state | Use `Optional<Person>` or structured result type |
+| Merging SQL NULL with empty string across all DBMSs | Data corruption during migration | Check Oracle/DBMS semantics |
+| Turning every SQLException into Java null | Masks real failures as "no data" | Explicit error/result types |
+| "Fixing" `SQLException` with untyped `setObject` | Non-portable | Proper SQL type and integration tests |
+| Testing only with fake proxies | Misses driver-specific behavior | Run DB/driver integration tests |
+| Failing to close JDBC resources | Connection leaks and pool exhaustion | Try-with-resources, owner lifecycle |
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. **SQL `NULL` và Java `null` có giống nhau tuyệt đối không?** Không. SQL NULL là marker trong dữ liệu/logic ba giá trị; Java null là reference value. JDBC xác định mapping.
-2. **`getInt("age")` trả gì khi SQL NULL?** Trả 0; gọi ngay `wasNull()` để phân biệt với zero thật.
-3. **`getBoolean("verified")` trả gì với SQL NULL?** Trả false; `wasNull()` cho true.
-4. **`getString("nickname")` trả gì khi SQL NULL?** Java null, không phải `""` hoặc `"NULL"`.
-5. **Tại sao `wasNull` phải gọi ngay?** Vì nó phản ánh getter **gần nhất** trên ResultSet.
-6. **`setNull` cần thông tin nào ngoài parameter index?** SQL type code phù hợp, ví dụ `Types.INTEGER`.
-7. **`setObject(index,null)` có portable không?** Không đủ portable; nhiều database cần type rõ. Chọn `setNull` hoặc typed `setObject`.
-8. **`WHERE age = NULL` có tìm row age NULL không?** Không; biểu thức là UNKNOWN. Dùng `IS NULL`.
-9. **`NULL = NULL` trả TRUE hay UNKNOWN?** UNKNOWN trong SQL logic chuẩn.
-10. **`COUNT(*)` và `COUNT(age)` có luôn bằng nhau không?** Không khi có age NULL.
-11. **`COALESCE(age,0)` có sửa dữ liệu age trong DB không?** Không nếu chỉ dùng trong SELECT; nó thay giá trị của biểu thức.
-12. **Không truyền nickname trong PATCH có đồng nghĩa ghi SQL NULL?** Không; có thể nghĩa là giữ nguyên field.
-13. **Cột có DEFAULT, explicit SQL NULL sẽ luôn dùng DEFAULT?** Không; thường lưu null hoặc bị từ chối theo schema.
-14. **`getObject("price")` luôn trả Integer nếu chữ số không có phần thập phân?** Không; phụ thuộc SQL type/driver, DECIMAL thường là BigDecimal.
-15. **Có thể dùng `Optional<Integer>` vừa biểu thị row không tồn tại vừa biểu thị row có age NULL mà không mất thông tin không?** Không; cần thêm cấu trúc để giữ ba trạng thái.
-16. **Zero-length character string có luôn phân biệt với SQL NULL không?** Không; Oracle có rule đặc biệt.
-17. **`ResultSet.next() == false` có tương đương “column SQL NULL” không?** Không; query không có row.
-18. **Tại sao không catch mọi SQLException rồi return null?** Vì lỗi truy vấn và SQL NULL là hai trạng thái khác.
-19. **`SQLFeatureNotSupportedException` giúp gì?** Cho biết method/type conversion không được driver hỗ trợ.
-20. **Cần test gì trước khi đổi vendor driver?** Typed NULL binding, getters/wasNull, empty vs null, SQL logic, defaults, metadata và migrations.
+1. **Are SQL `NULL` and Java `null` strictly identical?** No. SQL NULL is a data marker in three-valued logic; Java null is a reference value. JDBC defines the mapping.
+2. **What does `getInt("age")` return for SQL NULL?** It returns 0; call `wasNull()` immediately to distinguish from an actual zero.
+3. **What does `getBoolean("verified")` return for SQL NULL?** It returns false; `wasNull()` returns true.
+4. **What does `getString("nickname")` return for SQL NULL?** Java `null`, not `""` or `"NULL"`.
+5. **Why must `wasNull` be called immediately?** Because it reflects the **most recent** getter on the `ResultSet`.
+6. **What information does `setNull` need besides parameter index?** An appropriate SQL type code, e.g., `Types.INTEGER`.
+7. **Is `setObject(index, null)` portable?** Not sufficiently portable; many databases need an explicit type. Prefer `setNull` or typed `setObject`.
+8. **Does `WHERE age = NULL` find rows where age is NULL?** No; the expression evaluates to UNKNOWN. Use `IS NULL`.
+9. **Does `NULL = NULL` return TRUE or UNKNOWN?** UNKNOWN in standard SQL logic.
+10. **Are `COUNT(*)` and `COUNT(age)` always equal?** Not when `age` contains NULLs.
+11. **Does `COALESCE(age, 0)` modify `age` data in the DB?** Not when used only in a SELECT; it alters the expression's value.
+12. **Does omitting `nickname` in a PATCH mean writing SQL NULL?** No; it may mean keeping the existing field unchanged.
+13. **On a column with DEFAULT, will explicit SQL NULL always use DEFAULT?** No; it usually stores null or is rejected per schema.
+14. **Does `getObject("price")` always return Integer if digits have no fractional part?** No; it depends on SQL type/driver, and DECIMAL is usually `BigDecimal`.
+15. **Can `Optional<Integer>` losslessly represent both missing row and row with NULL age?** No; extra structure is needed to preserve all three states.
+16. **Is a zero-length character string always distinguished from SQL NULL?** No; Oracle has a special rule.
+17. **Is `ResultSet.next() == false` equivalent to "NULL column"?** No; the query returned zero rows.
+18. **Why shouldn't you catch every SQLException and return null?** Because a query failure and SQL NULL are two different states.
+19. **What does `SQLFeatureNotSupportedException` tell you?** That a method/type conversion is unsupported by the driver.
+20. **What should be tested before switching vendor drivers?** Typed NULL binding, getters/`wasNull`, empty vs. null, SQL logic, defaults, metadata, and migrations.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Authoritative current references
 
-- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): `setNull`, `setObject` typed/untyped, `setString`, parameter indexes, SQL types và exceptions.
-- [Java SE 25 — ResultSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html): `getInt`, `getBoolean`, `getString`, `getObject`, `wasNull` và driver conversion.
-- [Java SE 25 — java.sql.Types](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Types.html): SQL type codes cho typed null binding.
-- [Java SE 25 — java.sql.JDBCType](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/JDBCType.html): các JDBC SQLType enum values.
-- [Java SE 25 — java.sql.ResultSetMetaData](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSetMetaData.html): `isNullable` và thông tin kiểu cột.
-- [Java SE 25 — SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html): SQLState, error code và handling.
-- [Java SE 25 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): driver không hỗ trợ API/SQL feature.
-- [PostgreSQL — Comparison Functions and Operators](https://www.postgresql.org/docs/current/functions-comparison.html): SQL NULL, `IS NULL`, `IS DISTINCT FROM` và logic so sánh.
+- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): `setNull`, typed/untyped `setObject`, `setString`, parameter indices, SQL types, and exceptions.
+- [Java SE 25 — ResultSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html): `getInt`, `getBoolean`, `getString`, `getObject`, `wasNull`, and driver conversions.
+- [Java SE 25 — java.sql.Types](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Types.html): SQL type codes for typed null binding.
+- [Java SE 25 — java.sql.JDBCType](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/JDBCType.html): JDBC `SQLType` enum values.
+- [Java SE 25 — java.sql.ResultSetMetaData](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSetMetaData.html): `isNullable` and column type metadata.
+- [Java SE 25 — SQLException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLException.html): SQLState, error codes, and handling.
+- [Java SE 25 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): driver unsupported API/SQL feature.
+- [PostgreSQL — Comparison Functions and Operators](https://www.postgresql.org/docs/current/functions-comparison.html): SQL NULL, `IS NULL`, `IS DISTINCT FROM`, and comparison logic.
 - [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): `COUNT(*)`, `COUNT(expression)`, aggregate null semantics.
-- [Oracle Database — Nulls](https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Nulls.html): SQL NULL và empty character string semantics của Oracle.
-- [Microsoft SQL Server — NULL and UNKNOWN](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/null-and-unknown-transact-sql): logic SQL ba giá trị và cách so sánh với NULL.
+- [Oracle Database — Nulls](https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Nulls.html): Oracle SQL NULL and empty character string semantics.
+- [Microsoft SQL Server — NULL and UNKNOWN](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/null-and-unknown-transact-sql): SQL three-valued logic and comparing with NULL.
 
-**Tóm tắt:** SQL `NULL` là một trạng thái dữ liệu, Java `null` là một reference value, còn JDBC driver là lớp **chuyển đổi có quy tắc**. Khi đọc, primitive getters như `getInt` và `getBoolean` **không giữ được nullability nếu thiếu `wasNull()`**. Khi ghi, bind `NULL` **có SQL type rõ ràng**. Khi truy vấn, dùng `IS NULL`, hiểu logic UNKNOWN, giữ phân biệt no-row/row-with-NULL và không để các giá trị mặc định vô tình xóa mất ý nghĩa nghiệp vụ.
+**Summary:** SQL `NULL` is a data state, Java `null` is a reference value, and the JDBC driver is a **rule-governed translation layer**. On read, primitive getters like `getInt` and `getBoolean` **cannot preserve nullability without `wasNull()`**. On write, bind `NULL` **with an explicit SQL type**. In queries, use `IS NULL`, understand UNKNOWN logic, preserve the distinction between no-row and row-with-NULL, and do not let default values accidentally erase business meaning.

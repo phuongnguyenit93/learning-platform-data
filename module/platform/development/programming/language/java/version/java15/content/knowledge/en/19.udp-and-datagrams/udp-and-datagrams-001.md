@@ -1,67 +1,67 @@
-# DatagramSocket và hợp đồng gửi nhận UDP trong Java
+# DatagramSocket and the UDP Send/Receive Contract in Java
 
-## 1. Hiểu đúng UDP và datagram
+## 1. Understanding UDP and Datagrams Correctly
 
-**UDP (User Datagram Protocol)** là giao thức vận chuyển theo thông điệp (*datagram*), không thiết lập phiên kết nối kiểu TCP. Mỗi lần ứng dụng gửi một datagram, UDP chuyển **một thông điệp có ranh giới riêng** đến cặp địa chỉ IP và cổng (port) đích. Bên nhận đọc từng datagram; UDP không biến chúng thành một luồng byte liên tục.
+**UDP (User Datagram Protocol)** is a message-oriented (*datagram*) transport protocol that does not establish a TCP-style connection session. Each time an application sends a datagram, UDP delivers **a single message with distinct boundaries** to the destination IP address and port pair. The receiver reads one datagram at a time; UDP does not merge them into a continuous byte stream.
 
-Đổi lại sự đơn giản và độ trễ thiết lập thấp, UDP **không cam kết** gói sẽ đến, đến đúng một lần, đến theo thứ tự gửi hoặc được bên kia xử lý. `send()` hoàn thành chỉ có nghĩa hệ thống đã chấp nhận thao tác gửi, **không phải** bên nhận đã nhận hay phản hồi. Trên mạng thật, gói có thể bị mất, lặp, đảo thứ tự, chặn bởi firewall hoặc bị loại khi quá lớn.
+In exchange for simplicity and low setup latency, UDP **does not guarantee** that a packet will arrive, arrive only once, arrive in the order sent, or be processed by the remote side. A completed `send()` only means the system accepted the send operation—**not** that the receiver received or replied to it. On a real network, packets can be lost, duplicated, reordered, blocked by a firewall, or dropped if too large.
 
-UDP phù hợp khi ứng dụng tự quyết định cách ứng phó với mất gói: truy vấn ngắn, telemetry, khám phá dịch vụ trong mạng nội bộ, dữ liệu thời gian thực. Nếu nghiệp vụ cần truyền một luồng dữ liệu đầy đủ, đúng thứ tự và đáng tin cậy mà không muốn tự xây cơ chế phục hồi, nên xem xét TCP hoặc giao thức cấp cao hơn.
+UDP fits cases where the application itself decides how to handle packet loss: short queries, telemetry, local network service discovery, or real-time data. If business logic requires transmitting a complete, ordered, and reliable stream of data without building custom recovery mechanisms, consider TCP or a higher-level protocol.
 
-**Phân biệt quan trọng:** Một lần `DatagramSocket.send(packet)` tạo một datagram; một lần `receive(packet)` nhận tối đa một datagram vào vùng nhớ đã cấp. Điều đó **không** có nghĩa mọi lệnh gửi đều tương ứng với một lệnh nhận thành công.
+**Important distinction:** One `DatagramSocket.send(packet)` call creates one datagram; one `receive(packet)` call receives at most one datagram into the allocated memory region. That does **not** mean every send corresponds to a successful receive.
 
-## 2. Các lớp Java và vai trò
+## 2. Java Classes and Their Roles
 
-| Thành phần | Vai trò thực tế |
+| Component | Practical Role |
 | --- | --- |
-| `java.net.DatagramSocket` | Điểm cuối UDP: bind địa chỉ/cổng cục bộ, `send`, `receive`, đặt timeout, `close`. |
-| `java.net.DatagramPacket` | Bao bọc mảng byte, vị trí bắt đầu, số byte, địa chỉ và cổng của datagram gửi/nhận. |
-| `java.net.InetAddress` | Biểu diễn địa chỉ IP của máy/đích. |
-| `java.net.InetSocketAddress` | Gộp địa chỉ và cổng khi cần một `SocketAddress`. |
-| `java.nio.charset.StandardCharsets.UTF_8` | Chuyển chuỗi sang byte và ngược lại theo một encoding đã thống nhất. |
-| `java.net.SocketTimeoutException` | Báo `receive()` hết thời gian chờ khi đã gọi `setSoTimeout(...)`. |
+| `java.net.DatagramSocket` | UDP endpoint: bind local address/port, `send`, `receive`, set timeout, `close`. |
+| `java.net.DatagramPacket` | Wraps a byte array, start offset, byte count, and address/port for a sent/received datagram. |
+| `java.net.InetAddress` | Represents the IP address of a host/destination. |
+| `java.net.InetSocketAddress` | Combines an address and port when a `SocketAddress` is required. |
+| `java.nio.charset.StandardCharsets.UTF_8` | Converts strings to bytes and vice versa using an agreed encoding. |
+| `java.net.SocketTimeoutException` | Signals that `receive()` timed out after calling `setSoTimeout(...)`. |
 
-Các thao tác cơ bản:
+Basic operations:
 
-1. **Bên nhận** mở `new DatagramSocket(port, localAddress)` để bind và lắng nghe một cổng; **bên gửi** có thể dùng `new DatagramSocket(0, localAddress)` để hệ điều hành chọn cổng tạm (*ephemeral port*).
-2. Bên gửi mã hóa dữ liệu thành `byte[]`, tạo `DatagramPacket(data, data.length, destinationIp, destinationPort)`, rồi gọi `socket.send(packet)`.
-3. Bên nhận tạo buffer và `new DatagramPacket(buffer, buffer.length)`, sau đó gọi `socket.receive(packet)`; lệnh này thường chặn cho đến khi có datagram hoặc xảy ra lỗi/timeout.
-4. Sau khi nhận, sử dụng **đúng** `packet.getOffset()` và `packet.getLength()` để giải mã các byte hợp lệ. Dùng `packet.getAddress()` và `packet.getPort()` để biết nguồn gửi và trả lời đúng cổng nguồn.
-5. Đóng socket bằng `try-with-resources` để nhả tài nguyên.
+1. **The receiver** opens `new DatagramSocket(port, localAddress)` to bind and listen on a port; **the sender** can use `new DatagramSocket(0, localAddress)` to let the operating system choose an ephemeral port.
+2. The sender encodes data into a `byte[]`, creates `DatagramPacket(data, data.length, destinationIp, destinationPort)`, and calls `socket.send(packet)`.
+3. The receiver allocates a buffer and `new DatagramPacket(buffer, buffer.length)`, then calls `socket.receive(packet)`; this call normally blocks until a datagram arrives or an error/timeout occurs.
+4. After receiving, use the **exact** `packet.getOffset()` and `packet.getLength()` to decode the valid bytes. Use `packet.getAddress()` and `packet.getPort()` to identify the sender and reply to the correct source port.
+5. Close the socket with `try-with-resources` to release resources.
 
-Cổng mà server bind là **cổng cục bộ**; địa chỉ/cổng trong gói gửi là **đích từ xa**. Một client gửi từ cổng tạm vẫn nhận phản hồi trên chính socket và cổng tạm đó nếu server trả về đúng `getAddress()`/`getPort()`.
+The port a server binds to is the **local port**; the address/port in an outgoing packet is the **remote destination**. A client sending from an ephemeral port still receives replies on that same socket and ephemeral port if the server sends back to `getAddress()`/`getPort()`.
 
-## 3. Xác định “hợp đồng gửi nhận” trước khi viết code
+## 3. Defining the "Send/Receive Contract" Before Writing Code
 
-Một socket chỉ vận chuyển byte; ứng dụng phải thống nhất định dạng và cách xử lý. Ví dụ dưới đây dùng hợp đồng nhỏ, dễ kiểm chứng:
+A socket only transports bytes; the application must agree on format and handling rules. The example below uses a small, easily verifiable contract:
 
-| Mục | Quy ước của ví dụ |
+| Item | Example Convention |
 | --- | --- |
-| Máy chủ | `127.0.0.1`, UDP port `9999`; chỉ trao đổi trên máy đang chạy ví dụ. |
-| Yêu cầu | Chuỗi UTF-8 chính xác `PING|42`. |
-| Phản hồi hợp lệ | Chuỗi UTF-8 chính xác `PONG|42`. |
-| Mã nhận diện | `42` là ID cố định để minh họa cặp request/response; ứng dụng thật phải cấp ID phù hợp cho từng yêu cầu. |
-| Kích thước | Buffer nhận 1.024 byte; thông điệp của ví dụ ngắn hơn giới hạn này. |
-| Timeout | Client chờ tối đa 3 giây cho một phản hồi. |
-| Phạm vi | Server phục vụ **một** datagram rồi đóng; ví dụ chưa triển khai retry, chống gửi trùng, xác thực hoặc nhiều client. |
+| Server | `127.0.0.1`, UDP port `9999`; communicates only on the machine running the example. |
+| Request | Exact UTF-8 string `PING|42`. |
+| Valid response | Exact UTF-8 string `PONG|42`. |
+| Identifier | `42` is a fixed ID to illustrate a request/response pair; a real application must assign an appropriate ID per request. |
+| Size | Receive buffer of 1,024 bytes; the example messages are shorter than this limit. |
+| Timeout | Client waits up to 3 seconds for a response. |
+| Scope | Server handles **one** datagram then closes; the example does not yet implement retries, deduplication, authentication, or multiple clients. |
 
-Luồng một lượt trao đổi:
+Flow of a single exchange:
 
 ```text
-Client (cổng tạm)                  Server (127.0.0.1:9999)
+Client (ephemeral port)             Server (127.0.0.1:9999)
        |                                      |
        | ----------- PING|42 --------------> |
-       |                                      | receive + kiểm tra payload
+       |                                      | receive + check payload
        | <---------- PONG|42 ---------------- |
        |                                      |
-   receive + kiểm tra nguồn/ID             đóng socket
+   receive + check source/ID               close socket
 ```
 
-Định dạng này cố ý đơn giản để làm rõ API. Với giao thức thực tế, cần có **phiên bản giao thức, loại thông điệp, request ID, giới hạn kích thước, quy tắc lỗi và thời hạn xử lý** rõ ràng. Không thể suy ra tính xác thực của một yêu cầu chỉ từ IP/port.
+This format is intentionally simple to clarify the API. A real-world protocol needs explicit **protocol version, message type, request ID, size limits, error rules, and processing deadlines**. Request authenticity cannot be inferred from IP/port alone.
 
-## 4. Ví dụ chạy được: UDP server và client
+## 4. Runnable Example: UDP Server and Client
 
-Hai tệp Java độc lập bên dưới dùng các API chuẩn, tương thích Java 15 và các JDK hiện đại. Không cần thư viện ngoài. Dùng địa chỉ IPv4 loopback để đầu ra ổn định và không mở dịch vụ ra mạng công cộng.
+The two standalone Java files below use standard APIs compatible with Java 15 and modern JDKs. No external libraries are needed. They use the IPv4 loopback address for deterministic output and to avoid exposing a service on a public network.
 
 ### 4.1. `UdpPingServer.java`
 
@@ -102,7 +102,7 @@ public class UdpPingServer {
 }
 ```
 
-Server bind vào `127.0.0.1:9999`, nhận **một** datagram, đọc đúng các byte thực nhận, rồi gửi phản hồi tới IP và cổng nguồn của datagram. Nếu nội dung không phải `PING|42`, server trả `ERROR`; đây là quy tắc minh họa, không phải một bộ giải mã giao thức đầy đủ. `try-with-resources` đóng socket cả khi có ngoại lệ.
+The server binds to `127.0.0.1:9999`, receives **one** datagram, reads only the bytes actually received, and sends a reply to the datagram's source IP and port. If the content is not `PING|42`, the server returns `ERROR`; this is an illustrative rule, not a full protocol decoder. `try-with-resources` closes the socket even if an exception occurs.
 
 ### 4.2. `UdpPingClient.java`
 
@@ -154,29 +154,29 @@ public class UdpPingClient {
 }
 ```
 
-Client bind cổng tạm bằng `0`, gửi yêu cầu đến cổng `9999`, rồi đợi trên **cùng socket**. `setSoTimeout(3_000)` chỉ giới hạn thời gian chặn của `receive()`: hết 3 giây không có datagram phù hợp **không chứng minh** server chưa xử lý yêu cầu. Kiểm tra IP/cổng nguồn và nội dung `PONG|42` giúp bắt lỗi giao thức; IP/cổng **không phải** cơ chế xác thực chống giả mạo.
+The client binds an ephemeral port with `0`, sends the request to port `9999`, and waits on the **same socket**. `setSoTimeout(3_000)` only limits the blocking duration of `receive()`: reaching 3 seconds with no matching datagram **does not prove** the server has not processed the request. Checking the source IP/port and the `PONG|42` content helps catch protocol errors; IP/port is **not** an anti-spoofing authentication mechanism.
 
-### 4.3. Biên dịch và chạy
+### 4.3. Compiling and Running
 
-Lưu hai tệp cạnh nhau, mở **hai terminal** trong thư mục đó. Biên dịch bằng JDK có hỗ trợ `--release 15` (ví dụ JDK 17 hoặc 21):
+Save both files side by side and open **two terminals** in that directory. Compile with a JDK that supports `--release 15` (e.g., JDK 17 or 21):
 
 ```bash
 javac --release 15 UdpPingServer.java UdpPingClient.java
 ```
 
-Terminal thứ nhất chạy server:
+Run the server in the first terminal:
 
 ```bash
 java UdpPingServer
 ```
 
-Terminal thứ hai chạy client **sau khi server đã bắt đầu lắng nghe**:
+Run the client in the second terminal **after the server has started listening**:
 
 ```bash
 java UdpPingClient
 ```
 
-Kết quả thành công của server:
+Successful server output:
 
 ```text
 Server listening on 127.0.0.1:9999
@@ -184,20 +184,20 @@ Server received: PING|42
 Server sent: PONG|42
 ```
 
-Kết quả thành công của client:
+Successful client output:
 
 ```text
 Client sent: PING|42
 Client received: PONG|42
 ```
 
-Đây là đầu ra mỗi tiến trình; thứ tự xen kẽ giữa hai terminal không cần giống nhau. Nếu client chạy khi server chưa lắng nghe, nó có thể hết timeout. Nếu cổng `9999` đã được chiếm, server không bind được; đổi **cùng số cổng** ở cả hai tệp rồi biên dịch lại. Server chỉ xử lý một yêu cầu nên muốn thử lại phải chạy server lần nữa.
+This is per-process output; the interleaving order between the two terminals does not need to match. If the client runs before the server is listening, it may time out. If port `9999` is already in use, the server cannot bind; change to the **same port number** in both files and recompile. Because the server handles only one request, you must run the server again to test another exchange.
 
-## 5. Các chi tiết dễ hiểu sai trong API
+## 5. Commonly Misunderstood API Details
 
-### 5.1. Độ dài của `DatagramPacket` không bằng độ dài buffer
+### 5.1. `DatagramPacket` Length Does Not Equal Buffer Length
 
-`new DatagramPacket(new byte[1024], 1024)` tạo vùng **có thể nhận tối đa** 1.024 byte. Sau `receive()`, `getLength()` là **số byte đã nhận** (không nhất thiết là 1.024), `getOffset()` là vị trí bắt đầu. Không dùng `new String(packet.getData())`: cách đó có thể đọc cả phần buffer chưa dùng hoặc còn dữ liệu cũ.
+`new DatagramPacket(new byte[1024], 1024)` creates a region that **can receive at most** 1,024 bytes. After `receive()`, `getLength()` is the **number of bytes received** (not necessarily 1,024), and `getOffset()` is the starting position. Do not use `new String(packet.getData())`: doing so can read unused buffer space or stale data.
 
 ```java
 String text = new String(
@@ -205,65 +205,65 @@ String text = new String(
         packet.getLength(), StandardCharsets.UTF_8);
 ```
 
-Đoạn trên minh họa khi biến `packet` đã chứa datagram nhận được; đây không phải một chương trình Java độc lập. Với dữ liệu nhị phân, giải mã theo schema của giao thức thay vì ép thành chuỗi.
+This snippet illustrates the case where `packet` already holds a received datagram; it is not a standalone Java program. For binary data, decode according to the protocol schema rather than forcing it into a string.
 
-Nếu tái sử dụng **cùng một đối tượng** `DatagramPacket` qua nhiều lần `receive()`, phải phục hồi sức chứa trước lần nhận tiếp theo, ví dụ `packet.setLength(buffer.length)` (với offset bằng 0), hoặc tạo packet mới. Nếu không, chiều dài datagram ngắn trước đó có thể vô tình trở thành giới hạn lần sau.
+If you reuse the **same `DatagramPacket` object** across multiple `receive()` calls, you must restore its capacity before the next receive—for example `packet.setLength(buffer.length)` (when offset is 0)—or create a new packet. Otherwise, a shorter datagram from an earlier receive can inadvertently become the limit for the next one.
 
-### 5.2. UDP giữ ranh giới thông điệp, nhưng không tự ghép gói lớn
+### 5.2. UDP Preserves Message Boundaries, but Does Not Automatically Reassemble Large Packets
 
-Một lệnh `send()` gửi một datagram, nhưng nếu buffer nhận nhỏ hơn nội dung, dữ liệu có thể **bị cắt** và phần vượt quá không được tự nối vào lần `receive()` kế tiếp. Kích thước datagram cũng bị giới hạn bởi IP/UDP và đường truyền: gói lớn làm tăng nguy cơ phân mảnh, rơi gói và lỗi trên mạng thật.
+One `send()` call sends one datagram, but if the receive buffer is smaller than the content, the data can be **truncated**, and the excess is not automatically appended to the next `receive()` call. Datagram size is also constrained by IP/UDP and the network path: large packets increase the risk of fragmentation, packet drops, and errors on real networks.
 
-Thiết kế payload nhỏ phù hợp với MTU đường đi, xác định giới hạn tối đa ngay trong hợp đồng và từ chối dữ liệu vượt giới hạn. Giá trị khoảng 1.200 byte đôi khi được dùng làm điểm khởi đầu cho giao thức Internet, **không phải** lời bảo đảm không phân mảnh trên mọi mạng. Nếu nghiệp vụ cần chuyển dữ liệu lớn, dùng giao thức có cơ chế chia nhỏ/ghép lại, kiểm tra toàn vẹn và truyền lại, hoặc cân nhắc TCP.
+Design small payloads suited to the path MTU, specify the maximum limit directly in the contract, and reject data exceeding the limit. A value around 1,200 bytes is sometimes used as a starting point for Internet protocols, **not** a guarantee against fragmentation on all networks. If business logic requires transferring large data, use a protocol with chunking/reassembly, integrity checks, and retransmission, or consider TCP.
 
-Với text, hãy kiểm tra giới hạn trên **số byte sau UTF-8 encoding**, vì `String.length()` đếm đơn vị UTF-16, không phải số byte gửi qua UDP.
+For text, check the limit against the **byte count after UTF-8 encoding**, because `String.length()` counts UTF-16 code units, not the number of bytes sent over UDP.
 
-### 5.3. `connect()` trên UDP không tạo một kết nối tin cậy
+### 5.3. `connect()` on UDP Does Not Create a Reliable Connection
 
-`DatagramSocket.connect(remoteAddress, remotePort)` gắn một peer mặc định và lọc datagram theo địa chỉ/cổng của peer đó; nó **không** thực hiện handshake TCP, không xác nhận peer tồn tại và không thêm bảo đảm giao hàng. Có thể dùng `connect()` khi chỉ trao đổi với một peer, nhưng demo chọn `send(packet)` và `receive(packet)` không connect để làm rõ IP/port của từng datagram.
+`DatagramSocket.connect(remoteAddress, remotePort)` associates a default peer and filters datagrams by that peer's address/port; it does **not** perform a TCP handshake, does not verify that the peer exists, and adds no delivery guarantees. You can use `connect()` when communicating with only a single peer, but the demo chose unconnected `send(packet)` and `receive(packet)` to make each datagram's IP/port explicit.
 
-Khi đích không thể tới, một socket UDP đã connect **có thể** gặp `PortUnreachableException`; sự xuất hiện của ngoại lệ này phụ thuộc hệ điều hành và mạng, nên không được dùng nó làm cơ chế phát hiện chắc chắn server có đang chạy hay không.
+When the destination is unreachable, a connected UDP socket **may** encounter `PortUnreachableException`; whether this exception appears depends on the operating system and network, so it must not be used as a reliable mechanism to detect whether a server is running.
 
-### 5.4. Timeout và vòng đời socket
+### 5.4. Timeouts and Socket Lifecycle
 
-- `receive()` chờ datagram; gọi `setSoTimeout(milliseconds)` để không chặn vô hạn khi cần một giới hạn thời gian.
-- `SocketTimeoutException` nghĩa là chưa nhận được trong thời gian chờ, **không** phân biệt được mất request, mất response, server chậm hay firewall.
-- `close()` giải phóng cổng và tài nguyên; dùng `try-with-resources` để đóng đúng cả khi lỗi.
-- Server nhiều request thường có vòng lặp nhận, kiểm tra và phản hồi, nhưng phải có điều kiện dừng, giới hạn tài nguyên, giám sát lỗi và chiến lược xử lý tải.
+- `receive()` waits for a datagram; call `setSoTimeout(milliseconds)` so it does not block indefinitely when a time limit is needed.
+- `SocketTimeoutException` means nothing was received within the wait window; it **cannot** distinguish between a lost request, lost response, slow server, or firewall.
+- `close()` releases the port and resources; use `try-with-resources` so it closes properly even on error.
+- A multi-request server typically has a receive-validate-reply loop, but it must have stop conditions, resource limits, error monitoring, and a load-handling strategy.
 
-## 6. Nâng hợp đồng từ demo lên ứng dụng thực tế
+## 6. Upgrading the Contract from Demo to Production Application
 
-**Độ tin cậy theo yêu cầu nghiệp vụ.** Với thao tác cần phản hồi, client cần timeout và chính sách retry có giới hạn, backoff phù hợp. Mỗi request nên có ID; server ghi nhận ID đã xử lý trong khoảng thời gian cần thiết để tránh thực thi tác dụng phụ hai lần nếu client gửi lại sau khi mất response. Đừng retry mù quáng thao tác không idempotent như ghi nhận thanh toán hay thay đổi số dư.
+**Reliability per business requirements.** For operations requiring a response, the client needs timeouts and a bounded retry policy with appropriate backoff. Each request should have an ID; the server records processed IDs for the required retention window to avoid executing side effects twice if the client resends after losing a response. Do not blindly retry non-idempotent operations such as recording a payment or modifying a balance.
 
-**Xử lý sai thứ tự, trùng và lỗi.** Phản hồi phải gắn `requestId` để client nhận đúng request đang đợi. Khi nhiều yêu cầu cùng lúc, chỉ kiểm tra IP/cổng không đủ. Bên nhận kiểm tra phiên bản, loại thông điệp, độ dài, encoding và các giới hạn giá trị; định nghĩa thông điệp lỗi rõ ràng. Nếu cần truyền dữ liệu có thứ tự, thêm sequence number và quy tắc bỏ gói cũ.
+**Handling out-of-order, duplicate, and invalid packets.** Responses must include `requestId` so the client matches the right pending request. With multiple concurrent requests, checking IP/port alone is insufficient. The receiver validates version, message type, length, encoding, and value bounds; define explicit error messages. If ordered data delivery is required, add sequence numbers and rules for discarding stale packets.
 
-**Bảo mật.** UDP bình thường **không tự mã hóa, xác thực hoặc chống giả mạo nguồn**. Chỉ bind `127.0.0.1` trong bài thực hành để giới hạn phạm vi. Khi dùng mạng không tin cậy, cần giao thức bảo mật phù hợp và kiểm soát truy cập; giới hạn kích thước, tốc độ, số client, vùng nhớ để giảm nguy cơ lạm dụng. Không tin rằng `getAddress()/getPort()` chứng minh danh tính.
+**Security.** Plain UDP **does not provide encryption, authentication, or source anti-spoofing**. Bind only to `127.0.0.1` in exercises to restrict scope. On untrusted networks, an appropriate security protocol and access controls are required; limit size, rate, client count, and memory to reduce abuse risk. Do not trust `getAddress()/getPort()` as proof of identity.
 
-**Quan sát và vận hành.** Ghi log request ID, nguồn, kích thước, timeout và số lần retry; tránh log payload nhạy cảm. Tách rõ lỗi không bind được cổng, lỗi timeout và lỗi dữ liệu. Kiểm thử trên môi trường có mất gói, trễ và đảo thứ tự thay vì chỉ dựa vào localhost.
+**Observability and operations.** Log request ID, source, size, timeouts, and retry counts; avoid logging sensitive payloads. Clearly separate port-binding failures, timeouts, and data errors. Test in environments with packet loss, latency, and reordering rather than relying solely on localhost.
 
-**Chọn API.** `DatagramSocket` vẫn là **API Java công khai, được hỗ trợ** cho UDP đồng bộ đơn giản. Khi cần `Selector`, non-blocking I/O hoặc làm việc qua `ByteBuffer`, cân nhắc `java.nio.channels.DatagramChannel`. Java 15 có JEP 373 **thay thế phần cài đặt nội bộ cũ của DatagramSocket** bằng cơ chế hiện đại hơn; tên JEP chứa chữ “legacy” nói về phần cài đặt trước đó, **không** có nghĩa phải ngừng dùng lớp `DatagramSocket`. Không cần dùng các chi tiết cài đặt nội bộ như `DatagramSocketImpl`.
+**Choosing an API.** `DatagramSocket` remains a **public, supported Java API** for simple synchronous UDP. When you need a `Selector`, non-blocking I/O, or `ByteBuffer`-based workflows, consider `java.nio.channels.DatagramChannel`. Java 15 included JEP 373, which **replaced the old internal implementation of DatagramSocket** with a more modern mechanism; the word "legacy" in the JEP title refers to the prior internal implementation and does **not** mean you should stop using the `DatagramSocket` class. There is no need to touch internal implementation details such as `DatagramSocketImpl`.
 
-## 7. Lỗi thường gặp và cách xác minh
+## 7. Common Errors and How to Verify
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Client timeout | Server chưa chạy, sai IP/cổng, gói bị mất hoặc bị chặn | Kiểm tra server đã bind, đúng endpoint, firewall, logging; bổ sung retry nếu hợp đồng yêu cầu. |
-| `BindException` khi mở server | Cổng đã được tiến trình khác sử dụng hoặc bind không hợp lệ | Chọn cổng còn trống; sửa đồng bộ cấu hình hai phía. |
-| Chuỗi có ký tự rác hoặc ký tự `\u0000` | Giải mã toàn bộ buffer thay vì số byte thực nhận; encoding không khớp | Dùng `getOffset()/getLength()` và UTF-8 nhất quán. |
-| Gói ngắn sau làm gói tiếp theo bị cắt | Tái sử dụng `DatagramPacket` nhưng không reset độ dài | Gọi `setLength(buffer.length)` trước khi nhận lại hoặc tạo packet mới. |
-| Request có vẻ thành công nhưng server không xử lý | Giả định `send()` là xác nhận giao hàng | Dùng phản hồi ứng dụng, timeout, request ID và retry có giới hạn. |
-| Dữ liệu lớn thiếu phần cuối | Buffer nhận nhỏ, datagram bị cắt hoặc phân mảnh gây rơi gói | Thiết kế giới hạn payload nhỏ; xử lý phân mảnh ở cấp giao thức nếu thật sự cần. |
-| Phản hồi sai yêu cầu | Không kiểm tra nguồn hoặc request ID; có nhiều gói cùng lúc | Ghép phản hồi bằng ID, xác minh nguồn theo chính sách và xử lý gói lạ. |
+| Client timeout | Server not running, wrong IP/port, packet lost or blocked | Verify server is bound, endpoint is correct, check firewall and logging; add retries if required by contract. |
+| `BindException` when opening server | Port already in use by another process or invalid bind address | Choose an available port; update configuration consistently on both sides. |
+| String contains garbage or `\u0000` characters | Decoding entire buffer instead of bytes actually received; encoding mismatch | Use `getOffset()/getLength()` and consistent UTF-8. |
+| Subsequent packet after a short packet gets truncated | Reused `DatagramPacket` without resetting length | Call `setLength(buffer.length)` before receiving again or create a new packet. |
+| Request appears to succeed but server never processes it | Assuming `send()` confirms delivery | Use application-level responses, timeouts, request IDs, and bounded retries. |
+| Large data missing its tail | Receive buffer too small, datagram truncated, or fragmentation causing drops | Design small payload limits; handle fragmentation at protocol level if truly necessary. |
+| Response mismatched to request | Missing source or request ID validation; concurrent packets | Correlate responses by ID, verify source per policy, and handle unexpected packets. |
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao client dùng `new DatagramSocket(0, loopback)` vẫn nhận được phản hồi? Hãy giải thích vai trò của cổng tạm và `requestPacket.getPort()`.
-2. Nếu server nhận datagram dài 1.500 byte vào buffer 1.024 byte thì ứng dụng còn đọc được 476 byte dư ở lần `receive()` sau không? Giải thích theo ranh giới datagram.
-3. Nếu server đã xử lý yêu cầu nhưng response bị mất, retry có thể gây lỗi nghiệp vụ gì? Đề xuất `requestId` và quy tắc idempotency.
-4. Thử chạy client trước server và quan sát timeout; giải thích tại sao đây không phải bằng chứng chắc chắn rằng datagram chưa được xử lý.
+1. Why does a client using `new DatagramSocket(0, loopback)` still receive a response? Explain the role of the ephemeral port and `requestPacket.getPort()`.
+2. If the server receives a 1,500-byte datagram into a 1,024-byte buffer, can the application read the remaining 476 bytes on the next `receive()` call? Explain based on datagram boundaries.
+3. If the server already processed a request but the response was lost, what business bug can a retry cause? Propose a `requestId` and idempotency rule.
+4. Try running the client before the server and observe the timeout; explain why this is not conclusive proof that the datagram was not processed.
 
-**Điểm cần nhớ:** `DatagramSocket` cung cấp việc gửi/nhận **datagram**; tính đúng đắn của một giao thức UDP nằm ở hợp đồng dữ liệu, giới hạn byte, kiểm tra nguồn/ID, deadline, xử lý mất hoặc trùng gói và bảo mật ở tầng ứng dụng.
+**Key takeaway:** `DatagramSocket` provides **datagram** send/receive; the correctness of a UDP protocol lies in its data contract, byte limits, source/ID checks, deadlines, handling of lost or duplicate packets, and application-layer security.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Oracle Java API — DatagramSocket (Java 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramSocket.html)
 - [Oracle Java API — DatagramPacket (Java 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramPacket.html)

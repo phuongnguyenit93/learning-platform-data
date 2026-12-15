@@ -1,160 +1,160 @@
-# Phát hiện comment sai vị trí bằng -Xlint:dangling-doc-comments
+# Detecting Misplaced Comments with -Xlint:dangling-doc-comments
 
-> **Chương:** Chất lượng tài liệu — **JAVA_VERSION_JAVA23**. Bài học sử dụng tùy chọn **`javac -Xlint:dangling-doc-comments`** để tìm những documentation comments **thừa, không gắn với declaration, hoặc đặt sau phần bắt đầu của declaration**. Đây là một cải tiến công cụ được bổ sung trong **JDK 23 (JDK-8303689)** và vẫn hữu ích trên các JDK hiện hành; bài cũng liên kết với **Markdown Javadoc `///`** được chuẩn hóa ở JDK 23 (JEP 467).
+> **Chapter:** Documentation Quality — **JAVA_VERSION_JAVA23**. This lesson uses the **`javac -Xlint:dangling-doc-comments`** option to find documentation comments that are **redundant, unattached to a declaration, or placed after the start of a declaration**. This is a tooling improvement added in **JDK 23 (JDK-8303689)** and remains useful on current JDKs; the lesson also connects with **Markdown Javadoc `///`** standardized in JDK 23 (JEP 467).
 
-**Tính cập nhật — 29/11/2026:** `-Xlint:dangling-doc-comments` có trong **JDK 23** và vẫn được mô tả trong tài liệu `javac` của **JDK 27**. Đây là **cảnh báo của compiler**, không phải API runtime, preview hoặc incubator. `///` Markdown documentation comments đã là tính năng **ổn định** từ JDK 23; không cần `--enable-preview` cho nội dung bài. Hãy dùng JDK hiện hành được hỗ trợ để xây dựng sản phẩm, và chọn `--release` theo minimum runtime thật sự cần tương thích.
+**Currency — 2026-11-29:** `-Xlint:dangling-doc-comments` exists in **JDK 23** and remains documented in the **JDK 27** `javac` manual. It is a **compiler warning**, not a runtime API, preview, or incubator feature. `///` Markdown documentation comments have been a **stable** feature since JDK 23; no `--enable-preview` is required for this lesson. Use a currently supported JDK for production builds, and choose `--release` according to the true minimum runtime compatibility target.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **documentation comment** là gì và vì sao **vị trí** của nó ảnh hưởng tài liệu HTML được sinh ra.
-2. Phân biệt comment tài liệu `/** ... */`, `///` với comment thông thường `/* ... */` hoặc `// ...`.
-3. Dùng `javac -Xlint:dangling-doc-comments` để tìm comment tài liệu không được gắn đúng vào declaration.
-4. Phát hiện ba tình huống chính: comment cho class **ở trước package/import**, comment nằm **sau annotation/modifier**, và **nhiều comment tài liệu** cùng đứng trước một declaration.
-5. Giải thích comment nào `javadoc` thực sự dùng khi có nhiều comment ở cùng vị trí.
-6. Nhận diện lỗi riêng của `///` khi **một dòng trắng không có ///** tách comment thành hai đoạn.
-7. Sửa lỗi bằng cách **di chuyển comment**, **gộp comment**, hoặc **đổi decorative banner** thành comment thường.
-8. Kết hợp `-Xlint` với `-Werror` có chủ đích trong CI; tránh nhầm warning với compiler error mặc định.
-9. Dùng `-Xlint:all`, `-Xlint:all,-dangling-doc-comments` và `@SuppressWarnings("dangling-doc-comments")` đúng trường hợp.
-10. Phân biệt **lint vị trí** với **DocLint** (`-Xdoclint`) kiểm tra cú pháp/thẻ/liên kết/nội dung.
-11. Thiết lập workflow Maven/Gradle không làm vỡ bản build bởi nguồn sinh (generated code) có decorative Javadoc.
-12. Thiết kế test âm/dương, checklist review và lộ trình tăng độ nghiêm ngặt cho dự án lớn.
-13. Xác định hạn chế của linter, kể cả **false positives** và vấn đề documentation vẫn thiếu/sai dù lệnh compile không cảnh báo.
+1. Explain what a **documentation comment** is and why its **position** affects the generated HTML documentation.
+2. Distinguish documentation comments `/** ... */`, `///` from regular comments `/* ... */` or `// ...`.
+3. Use `javac -Xlint:dangling-doc-comments` to locate documentation comments not properly attached to declarations.
+4. Detect three primary cases: a class comment **before package/import**, a comment placed **after an annotation/modifier**, and **multiple documentation comments** before a single declaration.
+5. Explain which comment `javadoc` actually uses when multiple comments appear in the same position.
+6. Identify the `///`-specific pitfall where **a blank line without `///`** splits a comment into two parts.
+7. Fix issues by **moving comments**, **merging comments**, or **converting decorative banners** into regular comments.
+8. Combine `-Xlint` with `-Werror` intentionally in CI; avoid confusing warnings with default compiler errors.
+9. Use `-Xlint:all`, `-Xlint:all,-dangling-doc-comments`, and `@SuppressWarnings("dangling-doc-comments")` in the right scenarios.
+10. Distinguish **placement lint** from **DocLint** (`-Xdoclint`), which checks syntax/tags/links/content.
+11. Configure Maven/Gradle workflows so builds do not break on generated sources containing decorative Javadoc.
+12. Design positive/negative tests, review checklists, and a strictness rollout roadmap for large projects.
+13. Identify linter limitations, including **false positives** and cases where documentation remains missing or wrong even when compilation emits no warnings.
 
-**Điều kiện:** Có JDK 23 hoặc mới hơn với `javac`/`javadoc`. Ví dụ Java cơ bản, không dùng thư viện ngoài. Nếu chạy `--release 23` bằng compiler mới, compiler đó phải còn hỗ trợ target 23; xác nhận bằng `javac --help`.
+**Prerequisites:** JDK 23 or newer with `javac`/`javadoc`. Basic Java examples, no external libraries. If running `--release 23` with a newer compiler, that compiler must still support target 23; verify via `javac --help`.
 
-## 2. Comment thông thường và documentation comment
+## 2. Regular comments vs documentation comments
 
-Trong Java, ba kiểu comment có mục đích khác nhau:
+In Java, different comment styles serve different purposes:
 
-| Cú pháp | Loại | Có được Javadoc xem là documentation comment? | Lưu ý |
+| Syntax | Kind | Treated by Javadoc as a documentation comment? | Notes |
 |---|---|---|---|
-| `// Ghi chú` | Comment một dòng | **Không** | Phù hợp giải thích ngắn bên trong code |
-| `/* Ghi chú */` | Comment khối thường | **Không** | Có thể làm banner/ghi chú implementation |
-| `/** Tài liệu */` | **Traditional Javadoc** | **Có** | Phải được gắn đúng chỗ trước declaration |
-| `/// Tài liệu Markdown` | **Markdown Javadoc** | **Có từ JDK 23** | Các dòng `///` phải liền nhau |
+| `// Note` | Single-line comment | **No** | Suitable for short explanations inside code |
+| `/* Note */` | Regular block comment | **No** | Can be used for banners/implementation notes |
+| `/** Documentation */` | **Traditional Javadoc** | **Yes** | Must be attached in the right spot before declaration |
+| `/// Markdown documentation` | **Markdown Javadoc** | **Yes since JDK 23** | `///` lines must be contiguous |
 
-**Documentation comment là metadata phục vụ công cụ**, không chỉ là chữ giúp người đọc source. Javadoc sử dụng chúng để sinh tài liệu API cho class, method, constructor, field, enum constant, package và module tùy ngữ cảnh.
+**Documentation comments are tool-facing metadata**, not merely text for human source readers. Javadoc uses them to generate API docs for classes, methods, constructors, fields, enum constants, packages, and modules depending on context.
 
-Một comment có nội dung rất hay nhưng đặt sai chỗ vẫn có thể **không xuất hiện trên trang API được mong đợi**.
+A well-written comment in the wrong place may still **fail to appear on the expected API page**.
 
-### Một ví dụ đúng
+### A correct example
 
 ~~~java
 package example.docs;
 
-/// Cung cấp phép cộng hai số nguyên với kiểm tra tràn số.
+/// Provides integer addition with overflow checking.
 public final class Calculator {
 
     private Calculator() {
     }
 
-    /// Cộng hai số nguyên, báo lỗi nếu vượt giới hạn `int`.
+    /// Adds two integers, throwing an error if `int` bounds are exceeded.
     ///
-    /// @param a số hạng thứ nhất
-    /// @param b số hạng thứ hai
-    /// @return tổng
+    /// @param a first operand
+    /// @param b second operand
+    /// @return sum
     public static int add(int a, int b) {
         return Math.addExact(a, b);
     }
 }
 ~~~
 
-**Lưu ý:** `@param` phải tương ứng với tham số của declaration đang được tài liệu hóa, không nên đặt `@param a`/`@param b` trong tài liệu class `Calculator`. Lint vị trí không bắt lỗi nội dung tag như thế; sử dụng `-Xdoclint` để kiểm tra nội dung và tham chiếu Javadoc.
+**Note:** `@param` must match the parameters of the declaration being documented; do not put `@param a`/`@param b` on the `Calculator` class documentation. Placement lint does not catch tag-content bugs like that; use `-Xdoclint` to check Javadoc content and references.
 
-### Vì sao cần một warning category riêng?
+### Why is a separate warning category needed?
 
-Javadoc có thể **bỏ qua** những documentation comments không nằm tại vị trí hợp lệ. Nếu chỉ xem HTML được sinh ra, người viết khó phát hiện mô tả đã bị mất. `-Xlint:dangling-doc-comments` giúp phát hiện **ngay khi compile** thay vì đợi review tài liệu HTML.
+Javadoc can **ignore** documentation comments not located in valid positions. Looking only at generated HTML makes it hard for authors to notice a missing description. `-Xlint:dangling-doc-comments` catches them **at compile time** rather than waiting for an HTML documentation review.
 
-## 3. Tính năng đến từ JDK 23 và còn hiệu lực
+## 3. Feature introduced in JDK 23 and still valid
 
-Oracle JDK 23 Release Notes, mục **JDK-8303689**, giới thiệu lint category:
+The Oracle JDK 23 Release Notes, under **JDK-8303689**, introduced this lint category:
 
 ~~~shell
 javac -Xlint:dangling-doc-comments Example.java
 ~~~
 
-Nó có thể được bật theo ba cách:
+It can be enabled in three ways:
 
 ~~~shell
-# Chỉ kiểm tra comment tài liệu bị thừa/sai vị trí:
+# Check only redundant/misplaced documentation comments:
 javac -Xlint:dangling-doc-comments Example.java
 
-# Bật toàn bộ các recommended lint categories:
+# Enable all recommended lint categories:
 javac -Xlint Example.java
 
-# Dạng rõ ràng của toàn bộ categories:
+# Explicit form for all categories:
 javac -Xlint:all Example.java
 ~~~
 
-**Đây là các cách bật kiểm tra**, không nên chạy cả ba trên cùng một file rồi nghĩ rằng chúng tạo ba phép phân tích độc lập. Trong CI, chọn **một** cấu hình được quản lý thống nhất.
+**These are alternative ways to enable checks**; do not run all three on the same file thinking they perform three independent analyses. In CI, choose **one** centrally managed configuration.
 
-### Cảnh báo hay lỗi?
+### Warning or error?
 
-- Nếu đặt `-Xlint:dangling-doc-comments`: compiler có thể **phát warning** nhưng vẫn tạo `.class` nếu source hợp lệ và không có lỗi khác.
-- Nếu thêm **`-Werror`**: bất cứ warning nào được compiler phát trong lần biên dịch có thể làm **compilation thất bại**.
-- `-Werror` **không có nghĩa** chỉ category dangling được coi là error; nếu bật các category khác, những warning đó cũng có thể gây fail.
+- With `-Xlint:dangling-doc-comments`: the compiler can **emit warnings** yet still produce `.class` files if the source is valid and has no other errors.
+- Adding **`-Werror`**: any warning emitted by the compiler during compilation can cause **compilation to fail**.
+- `-Werror` **does not mean** only the dangling category is treated as an error; if other categories are enabled, those warnings can also cause failure.
 
 ~~~shell
 javac -Xlint:dangling-doc-comments -Werror Example.java
 ~~~
 
-**Điểm phiên bản:** `-Xlint:dangling-doc-comments` mới từ JDK 23. Compiler JDK 21 không thể được kỳ vọng hiểu category này. Không cố khắc phục bằng `--enable-preview`; đây là thay đổi **công cụ** chứ không phải tính năng preview của ngôn ngữ.
+**Version point:** `-Xlint:dangling-doc-comments` is new in JDK 23. A JDK 21 compiler cannot be expected to recognize this category. Do not try to work around it with `--enable-preview`; this is a **tooling** change, not a preview language feature.
 
-## 4. Quy tắc cốt lõi: comment phải đứng trước điểm bắt đầu declaration
+## 4. Core rule: comments must precede the start of the declaration
 
-Tài liệu Javadoc chuẩn xác định documentation comment hợp lệ phải nằm **ngay trước điểm bắt đầu declaration**, tức **trước annotation, modifier, keyword hoặc tên** thuộc declaration đó.
+Standard Javadoc documentation specifies that a valid documentation comment must appear **immediately before the start of the declaration**—that is, **before any annotation, modifier, keyword, or name** belonging to that declaration.
 
 ~~~mermaid
 flowchart TD
-    A["Java source"] --> B["Compiler nhận documentation comment"]
-    B --> C{"Comment đứng trước phần đầu declaration?"}
-    C -->|"Có"| D{"Có nhiều documentation comments?"}
-    D -->|"Không"| E["Javadoc có thể dùng comment đó"]
-    D -->|"Có"| F["Comment gần declaration nhất được dùng<br/>các comment thừa bị lint cảnh báo"]
-    C -->|"Không"| G["Dangling / misplaced comment<br/>compiler cảnh báo khi bật Xlint"]
-    F --> H["Gộp tài liệu thành một comment"]
-    G --> I["Đưa comment tới trước annotation/modifier<br/>hoặc đổi sang comment thường"]
+    A["Java source"] --> B["Compiler receives documentation comment"]
+    B --> C{"Comment precedes start of declaration?"}
+    C -->|"Yes"| D{"Multiple documentation comments?"}
+    D -->|"No"| E["Javadoc can use that comment"]
+    D -->|"Yes"| F["Closest comment to declaration is used<br/>extra comments flagged by lint"]
+    C -->|"No"| G["Dangling / misplaced comment<br/>compiler warns when Xlint enabled"]
+    F --> H["Merge documentation into one comment"]
+    G --> I["Move comment before annotation/modifier<br/>or convert to regular comment"]
 ~~~
 
-### Vị trí hợp lệ
+### Valid position
 
 ~~~java
-/** API chuyển đổi dữ liệu. */
+/** Data conversion API. */
 @Deprecated
 public class Converter {
 
-    /** Chuyển nội dung sang chữ hoa. */
+    /** Converts text to uppercase. */
     public String upper(String value) {
         return value.toUpperCase();
     }
 }
 ~~~
 
-Ở đây comment class nằm **trước `@Deprecated`**. Nếu method có annotation `@Override` hay `@Deprecated`, documentation comment của method cũng nên nằm **trước annotation đầu tiên**, không chen giữa modifier và return type.
+Here the class comment sits **before `@Deprecated`**. If a method has `@Override` or `@Deprecated` annotations, its documentation comment should likewise precede **the first annotation**, not sit between modifiers and the return type.
 
-### Vị trí sai
+### Invalid position
 
 ~~~java
 @Deprecated
-/** Comment này xuất hiện sau annotation của class. */
+/** This comment appears after the class annotation. */
 public class Converter {
 }
 ~~~
 
-`@Deprecated` là **phần đầu** của declaration. Một documentation comment chỉ xuất hiện sau đó sẽ bị xem là đặt sai chỗ. **Đừng di chuyển annotation tùy tiện vì mục đích style**; nên đặt Javadoc trước toàn bộ annotation/modifier của cùng declaration.
+`@Deprecated` is **the start** of the declaration. A documentation comment appearing after it is considered misplaced. **Do not move annotations arbitrarily for style**; place Javadoc before all annotations/modifiers of the same declaration.
 
-## 5. Tình huống A: comment cho class đứng trước package/import
+## 5. Scenario A: class comment placed before package/import
 
-Giả sử người viết muốn mô tả class `InvoiceService` nhưng đặt comment ở **đầu file**, rồi mới khai báo `package` và `import`.
+Suppose an author wants to describe `InvoiceService` but puts the comment at the **top of the file**, followed by `package` and `import` declarations.
 
-### Sai: comment đứng xa declaration
+### Wrong: comment stands far from the declaration
 
 File `InvoiceService.java`:
 
 ~~~java
-/** Quản lý hóa đơn của ứng dụng. */
+/** Manages invoices for the application. */
 package example.docs;
 
 import java.math.BigDecimal;
@@ -167,45 +167,45 @@ public class InvoiceService {
 }
 ~~~
 
-Đây là kiểu comment bị Oracle ghi nhận trong danh sách tình huống lint có thể phát hiện: **comment dự định cho top-level class nhưng đứng trước package/import declaration**.
+This is a case explicitly listed by Oracle among scenarios the lint can detect: **a comment intended for a top-level class placed before the package/import declaration**.
 
-**Không hiểu nhầm rằng mọi comment trước `package` đều sai.** Comment tài liệu **cho chính package** có vị trí riêng; Java hiện đại nên đặt nó trong `package-info.java` (phần dưới). Điều sai trong ví dụ là **mục đích mô tả class** nhưng vị trí lại nằm trước một declaration khác.
+**Do not misunderstand this to mean every comment before `package` is wrong.** Documentation comments **for the package itself** have a designated home; modern Java places them in `package-info.java` (below). What is wrong in the example is **intending to document the class** while positioning it before another declaration.
 
-### Đúng: đưa comment xuống ngay trước class
+### Correct: move the comment right before the class
 
 ~~~java
 package example.docs;
 
 import java.math.BigDecimal;
 
-/// Quản lý các thao tác liên quan đến hóa đơn.
+/// Manages invoice-related operations.
 public class InvoiceService {
 
-    /// Trả về giá trị 0 để minh họa.
+    /// Returns zero for illustration.
     public BigDecimal zero() {
         return BigDecimal.ZERO;
     }
 }
 ~~~
 
-`///` là Markdown Javadoc chuẩn từ Java 23. Cách đặt trước `public class` phù hợp với cùng quy tắc của traditional Javadoc.
+`///` is standard Markdown Javadoc from Java 23. Placing it before `public class` follows the exact same rule as traditional Javadoc.
 
-### Nếu tài liệu thực sự mô tả package
+### If the documentation actually describes the package
 
-Tạo file **`package-info.java`** (khác với `InvoiceService.java`):
+Create **`package-info.java`** (distinct from `InvoiceService.java`):
 
 ~~~java
-/// Các API xử lý hóa đơn.
+/// Invoice processing APIs.
 ///
-/// Package cung cấp các thành phần dùng chung cho mô hình hóa đơn.
+/// Package provides shared components for invoice models.
 package example.docs;
 ~~~
 
-**`package-info.java` là cơ chế được khuyến nghị** để cung cấp documentation của package. Không dùng một Javadoc đầu file `InvoiceService.java` như một thay thế thiếu rõ ràng cho package-level documentation.
+**`package-info.java` is the recommended mechanism** for supplying package documentation. Do not use a Javadoc comment at the top of `InvoiceService.java` as an ambiguous substitute for package-level documentation.
 
-### Ghi chú về comment tiêu đề file
+### Note on file header comments
 
-Nếu bạn chỉ muốn ghi license/header không gắn với Java declaration, hãy dùng **comment thường**:
+If you only want a license/header not attached to a Java declaration, use a **regular comment**:
 
 ~~~java
 /*
@@ -215,91 +215,91 @@ Nếu bạn chỉ muốn ghi license/header không gắn với Java declaration,
 package example.docs;
 ~~~
 
-Đây không phải Javadoc. Nó không phải documentation comment và sẽ không bị coi là dangling chỉ vì nằm trước `package`.
+This is not Javadoc. It is not a documentation comment and will not be flagged as dangling simply for appearing before `package`.
 
-## 6. Tình huống B: comment nằm sau annotation hoặc modifier
+## 6. Scenario B: comment placed after an annotation or modifier
 
-### Sai: sau annotation
+### Wrong: after an annotation
 
 ~~~java
 package example.docs;
 
 @Deprecated
-/** Tài liệu class bị đặt sau annotation. */
+/** Class documentation placed after annotation. */
 public class LegacyAdapter {
 }
 ~~~
 
-Đặt comment **trước `@Deprecated`**:
+Place the comment **before `@Deprecated`**:
 
 ~~~java
 package example.docs;
 
-/// Adapter dùng để tương thích với API cũ còn tồn tại.
+/// Adapter for compatibility with remaining legacy APIs.
 ///
-/// @deprecated Sử dụng API mới theo hợp đồng sản phẩm.
+/// @deprecated Use the new API per product contract.
 @Deprecated
 public class LegacyAdapter {
 }
 ~~~
 
-Ở đây `@Deprecated` và `@deprecated` có vai trò **khác nhau**:
+Here `@Deprecated` and `@deprecated` have **different roles**:
 
-- `@Deprecated`: Java annotation đánh dấu API deprecated.
-- `@deprecated`: Javadoc block tag dùng mô tả thay thế/lý do.
+- `@Deprecated`: Java annotation marking the API deprecated.
+- `@deprecated`: Javadoc block tag describing the replacement/reason.
 
-Linter vị trí không thay thế kiểm tra nội dung deprecation; các warning category `deprecation` hoặc `dep-ann` và DocLint có mục tiêu riêng.
+Placement linting does not replace deprecation-content checks; warning categories `deprecation` or `dep-ann` and DocLint have their own purposes.
 
-### Sai: giữa các modifier của method
+### Wrong: between method modifiers
 
 ~~~java
 package example.docs;
 
 public final class PriceRules {
 
-    public /** Comment đặt sau modifier public. */
+    public /** Comment placed after public modifier. */
     static int twice(int x) {
         return x * 2;
     }
 }
 ~~~
 
-### Đúng
+### Correct
 
 ~~~java
 package example.docs;
 
 public final class PriceRules {
 
-    /// Trả về giá trị nhân đôi.
+    /// Returns the doubled value.
     ///
-    /// @param x giá trị đầu vào
-    /// @return hai lần x
+    /// @param x input value
+    /// @return twice x
     public static int twice(int x) {
         return x * 2;
     }
 }
 ~~~
 
-**Nguyên tắc tổng quát:** Đặt doc comment trước **token đầu tiên** của declaration, bất kể token đó là annotation, `public`, `static`, `final` hay tên kiểu.
+**General principle:** Place the doc comment before the **first token** of the declaration, whether that token is an annotation, `public`, `static`, `final`, or a type name.
 
-### Trường hợp @Override
+### The `@Override` case
 
 ~~~java
 public class Printable {
     @Override
-    /** Sai vị trí đối với tài liệu cho method. */
+    /** Wrong position for method documentation. */
     public String toString() {
         return "Printable";
     }
 }
 ~~~
 
-Sửa thành:
+Fix to:
 
 ~~~java
 public class Printable {
-    /// Trả về tên đối tượng dùng khi debug.
+    /// Returns object name used when debugging.
     @Override
     public String toString() {
         return "Printable";
@@ -307,158 +307,158 @@ public class Printable {
 }
 ~~~
 
-Không khẳng định `@Override` luôn cần comment; ví dụ nhằm minh họa **thứ tự đặt doc comment** khi bạn quyết định thêm documentation riêng cho method.
+This does not claim `@Override` always needs a comment; the example illustrates **doc comment ordering** when you decide to add method-specific documentation.
 
-## 7. Tình huống C: nhiều documentation comments đứng trước một declaration
+## 7. Scenario C: multiple documentation comments before one declaration
 
-Javadoc chỉ chọn **một** comment — comment đứng **gần declaration nhất**. Những comment tài liệu khác có thể bị bỏ qua mà không được đưa vào HTML.
+Javadoc selects **only one** comment—the one **closest to the declaration**. Other documentation comments may be ignored without making it into HTML.
 
-### Sai: hai khối comment đều bắt đầu bằng /**
+### Wrong: two comment blocks both starting with `/**`
 
 ~~~java
-/** Mô tả cũ của API. */
-/** Mô tả mới của API. */
+/** Old API description. */
+/** New API description. */
 public class DuplicateDocs {
 }
 ~~~
 
-`javadoc` sẽ dùng comment gần `class DuplicateDocs` hơn; nội dung cũ không được gộp tự động. Khi bật lint, compiler có thể cảnh báo documentation comment thừa.
+`javadoc` uses the comment closer to `class DuplicateDocs`; the old content is not merged automatically. With lint enabled, the compiler can warn about redundant documentation comments.
 
-### Đúng: gộp thành một comment
+### Correct: merge into one comment
 
 ~~~java
 /**
- * API dùng chung của ứng dụng.
+ * Shared application API.
  *
- * <p>Các ghi chú quan trọng được tập hợp tại một nơi.
+ * <p>Important notes are gathered in one place.
  */
 public class DuplicateDocs {
 }
 ~~~
 
-Hoặc dùng Markdown Javadoc:
+Or use Markdown Javadoc:
 
 ~~~java
-/// API dùng chung của ứng dụng.
+/// Shared application API.
 ///
-/// - Giữ đầy đủ mô tả có giá trị.
-/// - Không chia thành nhiều comment cùng tài liệu cho một declaration.
+/// - Keep all valuable descriptions.
+/// - Do not split into multiple comments documenting one declaration.
 public class DuplicateDocs {
 }
 ~~~
 
-### Cảnh báo review
+### Review caution
 
-Không nên **xóa ngay** comment bị lint cảnh báo mà chưa đọc nội dung. Một comment bị bỏ qua có thể chứa cảnh báo concurrency, tham số quan trọng hoặc ví dụ API chưa được copy sang comment gần declaration nhất. Sửa ở mức **nội dung** rồi mới xóa phần thừa.
+Do not **immediately delete** a lint-flagged comment without reading its content. An ignored comment might contain concurrency warnings, important parameter notes, or API examples not yet copied to the closest comment. Fix at the **content level** before deleting the extra part.
 
-## 8. Tình huống D: Markdown Javadoc /// bị ngắt bằng dòng trắng
+## 8. Scenario D: Markdown Javadoc `///` broken by a blank line
 
-Từ **JEP 467**, documentation comments có thể viết thành **các dòng liền nhau bắt đầu bằng `///`**. Dòng trống **không có `///`** sẽ tách chúng thành **hai documentation comments**.
+Since **JEP 467**, documentation comments can be written as **consecutive lines beginning with `///`**. A blank line **without `///`** splits them into **two documentation comments**.
 
-### Sai
+### Wrong
 
 ~~~java
 package example.docs;
 
 public class MarkdownBreak {
 
-    /// Mô tả tổng quan của method.
+    /// Overview description of the method.
 
-    /// @return giá trị mặc định
+    /// @return default value
     public int value() {
         return 1;
     }
 }
 ~~~
 
-Dòng trống giữa hai đoạn `///` không có dấu `///`. Theo JavaDoc Documentation Comment Specification, phần đầu có thể trở thành **dangling**, còn phần sát declaration được nhận làm tài liệu của method.
+The blank line between the two `///` blocks has no `///` marker. Per the JavaDoc Documentation Comment Specification, the first part can become **dangling**, while the part adjacent to the declaration is picked up as the method's documentation.
 
-### Đúng: dòng trống cũng bắt đầu bằng ///
+### Correct: blank lines also begin with `///`
 
 ~~~java
 package example.docs;
 
 public class MarkdownBreak {
 
-    /// Mô tả tổng quan của method.
+    /// Overview description of the method.
     ///
-    /// @return giá trị mặc định
+    /// @return default value
     public int value() {
         return 1;
     }
 }
 ~~~
 
-Khi viết Javadoc Markdown, cần nhớ:
+When writing Markdown Javadoc, remember:
 
-1. Từng dòng của cùng một comment bắt đầu bằng `///`.
-2. Muốn có dòng trống bên trong nội dung, hãy viết một dòng chỉ có `///`.
-3. Dòng trống thực sự không có `///` **chấm dứt comment trước đó**.
-4. Những comment `///` sau một khoảng ngắt có thể được hiểu là comment khác.
-5. Một comment khác, kể cả comment không phải `///`, chen giữa cũng có thể làm chuỗi `///` kết thúc.
+1. Every line of the same comment starts with `///`.
+2. To create a blank line inside the content, write a line containing only `///`.
+3. A real blank line without `///` **terminates the preceding comment**.
+4. Subsequent `///` comments after a gap are interpreted as a separate comment.
+5. Another comment—even a non-`///` comment—inserted in between also terminates the `///` sequence.
 
-**Quy tắc này tiếp tục đúng trên JDK 27**, nên rất quan trọng với tài liệu chất lượng cao viết sau Java 23.
+**This rule remains true in JDK 27**, making it crucial for high-quality documentation written post-Java 23.
 
-### Traditional và Markdown comments có thể cùng tồn tại
+### Traditional and Markdown comments can coexist
 
-Một file Java có thể dùng cả `/** ... */` và `///` cho **những declarations khác nhau**. Nhưng không nên đặt hai documentation comments nối nhau cho **cùng** một declaration; công cụ có quy tắc chọn comment gần nhất và lint có thể cảnh báo comment thừa.
+A single Java file can use both `/** ... */` and `///` for **different declarations**. However, do not place two documentation comments back-to-back for the **same** declaration; tools pick the closest comment and lint can warn on the extra comment.
 
-## 9. Tình huống E: decorative banner bị hiểu nhầm là Javadoc
+## 9. Scenario E: decorative banners mistaken for Javadoc
 
-Một số dự án đặt banner trang trí bằng comment nhiều dấu sao:
+Some projects add decorative banners using multi-asterisk comments:
 
 ~~~java
 /***********************************************
- * VÙNG XỬ LÝ DỮ LIỆU
+ * DATA PROCESSING SECTION
  ***********************************************/
 public class DataProcessor {
 }
 ~~~
 
-Nhiều người nghĩ đây chỉ là comment kiểu `/* ... */`, nhưng nó **bắt đầu bằng `/**`**, tức được công cụ nhận diện như **documentation comment**. Nếu banner không gắn đúng declaration hoặc có thêm documentation comment thật, nó có thể gây **false positive** khi bật lint.
+Many assume this is just a `/* ... */` comment, yet it **starts with `/**`**, so tools recognize it as a **documentation comment**. If the banner is unattached to a declaration or followed by a real documentation comment, it can trigger a **false positive** when lint is enabled.
 
-### Sửa nếu banner không phải tài liệu API
+### Fix if the banner is not API documentation
 
 ~~~java
 /*
  * =============================================
- * VÙNG XỬ LÝ DỮ LIỆU
+ * DATA PROCESSING SECTION
  * =============================================
  */
 public class DataProcessor {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 // ---------------------------------------------
-// VÙNG XỬ LÝ DỮ LIỆU
+// DATA PROCESSING SECTION
 // ---------------------------------------------
 public class DataProcessor {
 }
 ~~~
 
-**Đây là khuyến nghị trực tiếp trong Oracle release notes:** Nếu decorative comment vô tình bắt đầu bằng `/**`, hãy đổi sang dạng comment thường, ví dụ thay dấu sao thứ hai hoặc bỏ một dấu sao.
+**This is recommended directly in the Oracle release notes:** If a decorative comment accidentally begins with `/**`, switch it to a regular comment—for example, replace the second asterisk or drop one asterisk.
 
-Nếu nội dung là **tài liệu API thực sự**, thay vì đổi comment thường, hãy viết nó thành documentation comment hợp lệ ngay trước declaration, tránh đặt thêm nhiều comment tài liệu.
+If the content is **actual API documentation**, instead of switching to a regular comment, write it as a valid documentation comment right before the declaration without adding extra documentation comments.
 
-### Không giải quyết false positive bằng cách tắt toàn bộ lint ngay
+### Do not silence false positives by disabling all lint immediately
 
-Tắt `-Xlint` để né vài banner sẽ làm mất cả khả năng phát hiện comment thực sự sai vị trí. Ưu tiên **sửa cú pháp comment nguồn**, vì lỗi dễ xử lý và tăng chất lượng tài liệu.
+Turning off `-Xlint` to dodge a few banners disables detection of genuinely misplaced comments too. Prefer **fixing the source comment syntax**, as it is straightforward and improves documentation quality.
 
-## 10. Kết hợp -Xlint, -Xlint:all và -Werror đúng mục tiêu
+## 10. Combining -Xlint, -Xlint:all, and -Werror intentionally
 
-| Cấu hình | Ý nghĩa | Dùng khi |
+| Configuration | Meaning | When to use |
 |---|---|---|
-| `-Xlint:dangling-doc-comments` | Chỉ bật category về doc comment đặt sai | Kiểm tra chuyên biệt trong bài, áp dần cho codebase lớn |
-| `-Xlint` | Bật tập warning categories được khuyến nghị | Kiểm tra mã rộng hơn |
-| `-Xlint:all` | Bật tất cả lint categories | Phù hợp dự án muốn quality gate toàn diện |
-| `-Xlint:all,-dangling-doc-comments` | Bật tất cả trừ category dangling | Chỉ là ngoại lệ **tạm thời** khi nguồn sinh chưa sửa được |
-| `-Xlint:dangling-doc-comments -Werror` | Biến warnings của lần compile thành lỗi | CI có baseline sạch |
-| `-Xlint:all -Werror` | Fail compilation nếu có bất kỳ warning nào | Codebase đã quản lý đầy đủ các categories |
+| `-Xlint:dangling-doc-comments` | Enables only the misplaced doc-comment category | Targeted checks in lessons, gradual adoption in large codebases |
+| `-Xlint` | Enables the recommended warning categories | Broader code checks |
+| `-Xlint:all` | Enables all lint categories | Projects wanting a comprehensive quality gate |
+| `-Xlint:all,-dangling-doc-comments` | All except the dangling category | Only as a **temporary** exception when generated sources cannot yet be fixed |
+| `-Xlint:dangling-doc-comments -Werror` | Turns compilation warnings into errors | CI with a clean baseline |
+| `-Xlint:all -Werror` | Fails compilation on any warning | Codebases actively managing all categories |
 
-### Ví dụ lệnh đúng
+### Correct command example
 
 ~~~shell
 javac --release 23 -encoding UTF-8 \
@@ -467,15 +467,15 @@ javac --release 23 -encoding UTF-8 \
   src/main/java/example/docs/GoodDocs.java
 ~~~
 
-Với Bash/Linux/macOS, dấu `\` nối dòng là cú pháp shell. Với PowerShell, sử dụng **một dòng**:
+In Bash/Linux/macOS, trailing `\` is shell line-continuation syntax. In PowerShell, use a **single line**:
 
 ~~~powershell
 javac --release 23 -encoding UTF-8 -Xlint:dangling-doc-comments -d build/classes src/main/java/example/docs/GoodDocs.java
 ~~~
 
-`--release 23` giới hạn language/API/classfile target; **không phải nguyên nhân bật lint**. Linter đến từ compiler JDK 23+, vẫn có thể chạy khi compile cho một target khác mà compiler hỗ trợ. Nếu mục tiêu là Java 25 LTS, hãy dùng `--release 25` theo nhu cầu thật.
+`--release 23` constrains the language/API/classfile target; **it is not what enables lint**. The linter comes from the JDK 23+ compiler and can still run when compiling for another target supported by the compiler. If the target is Java 25 LTS, use `--release 25` according to real needs.
 
-### Negative test với Werror
+### Negative test with Werror
 
 ~~~shell
 javac --release 23 -Xlint:dangling-doc-comments \
@@ -483,212 +483,212 @@ javac --release 23 -Xlint:dangling-doc-comments \
   src/test-fixtures/BadDocs.java
 ~~~
 
-Các đường dẫn là **ví dụ cho file được người học tạo trong repo riêng**. Trong bài học, `BadDocs.java` phải cố ý chứa Javadoc sai vị trí; kết quả mong muốn là **compiler trả exit code khác 0** khi warning xảy ra và `-Werror` được bật. Không hard-code toàn bộ tiếng Anh của diagnostics vì cách diễn đạt có thể thay đổi theo bản build/JDK.
+Paths are **examples for files learners create in their own repo**. In the lesson, `BadDocs.java` intentionally contains misplaced Javadoc; the expected outcome is **the compiler returning a non-zero exit code** when warnings occur and `-Werror` is set. Do not hard-code full English diagnostic wording since phrasing can vary across builds/JDKs.
 
-## 11. Thực hành đối chiếu: file sai, file đúng và comment gắn đúng
+## 11. Side-by-side practice: bad file, good file, and properly attached comments
 
-Hãy dùng **hai file độc lập** trong thư mục thực hành riêng.
+Use **two independent files** in a dedicated practice directory.
 
-### 11.1. BadDocs.java — nguồn cố ý có lỗi
+### 11.1. BadDocs.java — intentionally flawed source
 
 ~~~java
-/** Đây là ghi chú định mô tả class, nhưng trước package. */
+/** Note intending to describe the class, but before package. */
 package example.docs;
 
-/** Đoạn tài liệu thừa sẽ bị bỏ qua. */
-/** Đoạn ngay trước class là đoạn được dùng. */
+/** Extra doc block that will be ignored. */
+/** Block right before the class is the one used. */
 @Deprecated
 public class BadDocs {
 
-    public /** Sai: comment sau modifier. */
+    public /** Wrong: comment after modifier. */
     int number() {
         return 42;
     }
 
-    /// Mô tả method bị tách do dòng trống.
+    /// Method description split by a blank line.
 
-    /// @return chuỗi mặc định
+    /// @return default string
     public String text() {
         return "demo";
     }
 }
 ~~~
 
-Những vấn đề cần tìm:
+Issues to find:
 
-1. Comment đầu file bị đặt sai với mục đích **mô tả class**.
-2. Hai Javadoc đứng liền trước `@Deprecated`, comment đầu có thể bị bỏ qua.
-3. Javadoc của `number` xuất hiện **sau `public`**, không trước declaration.
-4. Chuỗi Markdown Javadoc của `text` bị tách bởi một dòng trắng không có `///`.
+1. File-top comment is misplaced relative to its intent to **describe the class**.
+2. Two Javadoc blocks sit back-to-back before `@Deprecated`; the first may be ignored.
+3. Javadoc for `number` appears **after `public`**, not before the declaration.
+4. The Markdown Javadoc sequence for `text` is split by a blank line lacking `///`.
 
-**Đây là nguồn chủ động tạo warning**. Không chạy `-Werror` trong production source; giữ nó trong tài liệu/test-fixtures của dự án thực hành.
+**This source intentionally triggers warnings**. Do not run `-Werror` on it in production sources; keep it in practice documentation/test-fixtures.
 
-### 11.2. GoodDocs.java — nguồn đã sửa
+### 11.2. GoodDocs.java — corrected source
 
 ~~~java
 package example.docs;
 
-/// Ví dụ tài liệu API được đặt đúng vị trí.
+/// Example of properly positioned API documentation.
 ///
-/// - Không đặt class Javadoc trước package.
-/// - Giữ một comment sát declaration.
+/// - Do not put class Javadoc before package.
+/// - Keep one comment adjacent to the declaration.
 @Deprecated
 public class GoodDocs {
 
-    /// Trả về số mặc định.
+    /// Returns the default number.
     ///
     /// @return 42
     public int number() {
         return 42;
     }
 
-    /// Trả về một chuỗi minh họa.
+    /// Returns a demo string.
     ///
-    /// @return chuỗi demo
+    /// @return demo string
     public String text() {
         return "demo";
     }
 }
 ~~~
 
-Dùng một file có **cùng public class name với tên file** khi thực hành. Kết quả `GoodDocs` không còn những lỗi vị trí có chủ đích trong `BadDocs`.
+Use a file whose **public class name matches the filename** when practicing. `GoodDocs` eliminates all intentional placement errors from `BadDocs`.
 
-### 11.3. Lệnh so sánh
+### 11.3. Comparison commands
 
 ~~~shell
-# Dùng thư mục riêng, không trộn nguồn lỗi vào build sản phẩm.
+# Use a separate directory; do not mix flawed source into production builds.
 javac -Xlint:dangling-doc-comments -d build/classes BadDocs.java
 javac -Xlint:dangling-doc-comments -Werror -d build/classes BadDocs.java
 
-# Sau khi sửa comment:
+# After fixing comments:
 javac -Xlint:dangling-doc-comments -Werror -d build/classes GoodDocs.java
 ~~~
 
-**Lưu ý đường dẫn:** Các lệnh ở mục này giả định bạn đã đặt hai file **ngay tại working directory**. Nếu dùng cây `src/test-fixtures` hoặc `src/main/java` như mục trước, hãy thay đường dẫn cho nhất quán. Package `example.docs` không cấm sử dụng `javac -d` với source file ở bất kỳ thư mục nào, nhưng nên sắp xếp nguồn theo package trong một dự án thực tế.
+**Path note:** commands in this section assume both files are placed **directly in the working directory**. If using a `src/test-fixtures` or `src/main/java` tree as before, adjust paths consistently. Package `example.docs` does not forbid running `javac -d` from any folder, though organizing source by package is best in real projects.
 
-**Không khẳng định số lượng warning cố định.** Compiler có thể cho diagnostics khác nhau về số dòng và thứ tự ở các bản khác nhau; hãy kiểm tra mỗi loại lỗi tồn tại, rồi bảo đảm file đã sửa không có cảnh báo thuộc category này.
+**Do not assert a fixed warning count.** Compilers may emit diagnostics with different line numbers and ordering across versions; verify each error type occurs and ensure the fixed file emits zero warnings in this category.
 
-## 12. Kết quả khi chạy và cách đọc diagnostics
+## 12. Run results and reading diagnostics
 
-Lệnh:
+The command:
 
 ~~~shell
 javac -Xlint:dangling-doc-comments BadDocs.java
 ~~~
 
-có thể tạo warning được diễn đạt tương tự:
+may produce warnings formatted similarly to:
 
 ~~~text
 BadDocs.java:<line>: warning: [dangling-doc-comments] ...
 ~~~
 
-**Đây là dạng output minh họa, không phải bản chép một lần chạy thực tế.** Số dòng và câu chữ tùy compiler. Quan tâm đến:
+**This is an illustrative output pattern, not a literal transcript from an actual run.** Line numbers and phrasing depend on the compiler. Look for:
 
-- **File và vị trí source** đang có comment không được gắn đúng.
-- **Category `dangling-doc-comments`** nếu compiler in code cảnh báo.
-- Có thêm warnings khác hay không nếu bạn bật `-Xlint:all`.
-- **Exit code**: warning đơn thuần thường không ngăn compile; `-Werror` làm compiler fail.
+- **File and source location** of comments not attached properly.
+- **Category `dangling-doc-comments`** if the compiler prints warning codes.
+- Whether additional warnings appear if you enable `-Xlint:all`.
+- **Exit code**: plain warnings usually do not block compilation; `-Werror` causes the compiler to fail.
 
-### Chu trình xử lý
+### Remediation workflow
 
 ~~~mermaid
 flowchart TD
-    A["javac -Xlint:dangling-doc-comments"] --> B{"Có warnings?"}
-    B -->|"Không"| C["Xem tiếp DocLint/Javadoc output"]
-    B -->|"Có"| D["Mở file và xem declaration thật"]
-    D --> E{"Comment là tài liệu API?"}
-    E -->|"Có"| F["Di chuyển trước token đầu tiên<br/>hoặc gộp thành một comment"]
-    E -->|"Không"| G["Đổi /** thành /* hoặc //"]
-    F --> H["Compile lại với -Werror"]
+    A["javac -Xlint:dangling-doc-comments"] --> B{"Any warnings?"}
+    B -->|"No"| C["Proceed to DocLint/Javadoc output"]
+    B -->|"Yes"| D["Open file and inspect actual declaration"]
+    D --> E{"Is comment API documentation?"}
+    E -->|"Yes"| F["Move before first token<br/>or merge into one comment"]
+    E -->|"No"| G["Change /** to /* or //"]
+    F --> H["Re-compile with -Werror"]
     G --> H
-    H --> I{"Warnings còn?"}
-    I -->|"Có"| D
-    I -->|"Không"| J["Review HTML + API docs"]
+    H --> I{"Warnings remain?"}
+    I -->|"Yes"| D
+    I -->|"No"| J["Review HTML + API docs"]
 ~~~
 
-**Không dùng `javadoc` làm kiểm tra duy nhất** cho những vấn đề này. Javadoc có thể bỏ qua comment bị đặt sai và tạo tài liệu thiếu mô tả mà không thể hiện rõ nguyên nhân như `javac` với lint category chuyên dụng.
+**Do not rely on `javadoc` as the sole check** for these problems. Javadoc can skip misplaced comments and emit docs with missing descriptions without highlighting the root cause as clearly as `javac` with its dedicated lint category.
 
-## 13. -Xlint:dangling-doc-comments khác -Xdoclint như thế nào?
+## 13. How does -Xlint:dangling-doc-comments differ from -Xdoclint?
 
-Đây là hai cơ chế **bổ sung nhau**, không thay thế nhau.
+These are **complementary**, not interchangeable mechanisms.
 
-| Vấn đề | `-Xlint:dangling-doc-comments` | `-Xdoclint` / Javadoc DocLint |
+| Issue | `-Xlint:dangling-doc-comments` | `-Xdoclint` / Javadoc DocLint |
 |---|---|---|
-| Comment nằm sau modifier/annotation | **Đúng mục tiêu** | Có thể không nhìn thấy comment bị bỏ qua |
-| Hai comments tài liệu trước một declaration | **Đúng mục tiêu** | Thường chỉ phân tích comment được Javadoc nhận |
-| Chuỗi `///` bị cắt bởi dòng trắng | **Đúng mục tiêu** | Có thể chỉ xem phần gần declaration |
-| Tag `@param` sai tên tham số | Không kiểm tra | **Nhóm reference/syntax** |
-| Link `{@link}` tới type không tồn tại | Không kiểm tra | **Nhóm reference** |
-| HTML markup sai | Không kiểm tra | **Nhóm html/syntax** |
-| Thiếu mô tả public API | Không kiểm tra | **Nhóm missing** tùy cấu hình/visibility |
-| Khả năng truy cập của HTML docs | Không kiểm tra | **Nhóm accessibility** |
+| Comment placed after modifier/annotation | **Primary target** | May not even see the ignored comment |
+| Two doc comments before one declaration | **Primary target** | Usually analyzes only the comment accepted by Javadoc |
+| `///` sequence cut by a blank line | **Primary target** | May inspect only the part closest to declaration |
+| `@param` tag with wrong parameter name | Not checked | **`reference`/`syntax` group** |
+| `{@link}` to non-existent type | Not checked | **`reference` group** |
+| Malformed HTML markup | Not checked | **`html`/`syntax` group** |
+| Missing public API description | Not checked | **`missing` group** depending on config/visibility |
+| HTML docs accessibility | Not checked | **`accessibility` group** |
 
-Các nhóm DocLint được Oracle mô tả: **`accessibility`, `html`, `missing`, `reference`, `syntax`**. Trong `javac`, `-Xdoclint` được **tắt theo mặc định**, còn `javadoc` có cơ chế kiểm tra DocLint khi sinh tài liệu theo phạm vi đã chọn.
+The DocLint groups described by Oracle are: **`accessibility`, `html`, `missing`, `reference`, `syntax`**. In `javac`, `-Xdoclint` is **disabled by default**, whereas `javadoc` checks DocLint when generating documentation for the selected scope.
 
-### Ví dụ kiểm hai tầng
+### Two-layer check example
 
 ~~~shell
-# Tầng 1: comment đặt đúng vị trí.
+# Layer 1: comments placed in valid positions.
 javac --release 23 -Xlint:dangling-doc-comments \
   -d build/classes src/main/java/example/docs/GoodDocs.java
 
-# Tầng 2: kiểm tra nội dung Javadoc và sinh tài liệu.
+# Layer 2: check Javadoc content and generate docs.
 javadoc -encoding UTF-8 -Xdoclint:all \
   -d build/docs src/main/java/example/docs/GoodDocs.java
 ~~~
 
-Với JDK và source có public APIs, Javadoc cũng có thể cảnh báo **missing documentation** cho các thành phần không mô tả; phải phân loại thật thay vì tắt DocLint toàn bộ.
+With JDK and sources having public APIs, Javadoc may also warn about **missing documentation** on undocumented elements; triage genuinely rather than disabling DocLint entirely.
 
-### Một ví dụ cho thấy vị trí đúng vẫn có lỗi nội dung
+### Example showing valid placement can still have content errors
 
 ~~~java
-/// Cộng hai số nguyên.
+/// Adds two integers.
 ///
-/// @param first giá trị thứ nhất
-/// @return tổng
+/// @param first first value
+/// @return sum
 public static int add(int a, int b) {
     return a + b;
 }
 ~~~
 
-Đây là **method fragment** đặt trong class. Comment nằm trước method nên không có lỗi vị trí, nhưng `@param first` **không tồn tại** trong signature, còn tham số `a` và `b` chưa được tài liệu hóa đúng. `-Xdoclint:all` phù hợp hơn để phát hiện lỗi đó.
+This is a **method fragment** inside a class. The comment sits before the method so there is no placement error, yet `@param first` **does not exist** in the signature while `a` and `b` are undocumented. `-Xdoclint:all` is the right tool to catch that.
 
-**Kết luận:** Từ lúc source được viết đến khi API docs được xuất bản, dùng **lint vị trí + DocLint nội dung + review HTML**.
+**Conclusion:** From source authoring to API docs publication, combine **placement lint + content DocLint + HTML review**.
 
-## 14. @SuppressWarnings và khi nào không nên dùng
+## 14. @SuppressWarnings and when NOT to use it
 
-Tài liệu Oracle xác nhận có thể bỏ qua warning category cục bộ bằng:
+Oracle documentation confirms you can suppress the warning category locally using:
 
 ~~~java
 @SuppressWarnings("dangling-doc-comments")
 ~~~
 
-Đặt annotation trên **một declaration bao quanh vị trí cảnh báo** nếu đúng phạm vi và compiler hỗ trợ.
+Place the annotation on **a declaration enclosing the warning location** when scope and compiler support apply.
 
-Ví dụ minh họa một class có tài liệu cũ do generator tạo và chưa thể sửa ngay:
+Example illustrating a class with legacy generator-created docs that cannot be fixed immediately:
 
 ~~~java
 @SuppressWarnings("dangling-doc-comments")
 public final class GeneratedWrapper {
-    // Những warnings có thể nằm trong các members thuộc class này.
+    // Warnings may reside on members belonging to this class.
 }
 ~~~
 
-**Chú ý:** Đoạn này chỉ cho biết cú pháp; nó **không tự tạo warning cần suppress**. Để xác nhận suppression có hiệu lực cho warning cụ thể, hãy kiểm tra warning **trước và sau** với compiler thật. Warning đầu file **trước package** thường không nằm dưới một declaration bao quanh, nên gắn annotation trên một class bất kỳ có thể **không** suppress được.
+**Note:** this snippet only shows the syntax; it **does not itself generate a warning to suppress**. To verify a suppression takes effect on a specific warning, check compiler warnings **before and after**. File-top warnings **before `package`** typically do not sit under an enclosing declaration, so annotating an arbitrary class may **not** suppress them.
 
-### Thứ tự ưu tiên khắc phục
+### Remediation priority order
 
-1. **Sửa trực tiếp** vị trí comment hoặc gộp các comments thừa.
-2. Đổi banner decorative sang comment thường `/* ... */` hay `//` nếu không phải Javadoc.
-3. Nếu warning phát ra từ **generated code**, sửa generator/template tại nguồn.
-4. Nếu thực sự không kiểm soát được generator, cân nhắc **loại source sinh khỏi một quality gate chuyên biệt** hoặc suppress có phạm vi hẹp và có hạn xử lý.
-5. Chỉ trong trường hợp ngoại lệ, cấu hình build tạm thời không bật category này; **ghi rõ lý do và kế hoạch quay lại**.
+1. **Fix directly** by adjusting comment placement or merging redundant comments.
+2. Convert decorative banners to regular `/* ... */` or `//` comments if not Javadoc.
+3. If warnings come from **generated code**, fix the generator/template at the source.
+4. If the generator truly cannot be controlled, consider **isolating generated sources under a dedicated quality gate** or using tightly scoped, time-bound suppression.
+5. Only as an exception, temporarily disable the category in build config; **record the reason and remediation plan**.
 
-**Không gắn `@SuppressWarnings("dangling-doc-comments")` trên toàn bộ module như chính sách mặc định.** Làm vậy che lỗi tài liệu mới của những source không liên quan.
+**Do not apply `@SuppressWarnings("dangling-doc-comments")` across an entire module as a default policy.** Doing so hides new documentation bugs in unrelated code.
 
-## 15. Generated sources và vấn đề false positives khi bật -Werror
+## 15. Generated sources and false positives under -Werror
 
-Một hệ thống thường sinh source bằng annotation processor, code generator, schema tool hoặc framework. Generated source vẫn có thể chứa:
+Systems often generate source via annotation processors, code generators, schema tools, or frameworks. Generated source may still include:
 
 ~~~java
 /**
@@ -702,31 +702,31 @@ public final class GeneratedConfig {
 }
 ~~~
 
-Nếu comment đầu file nhằm làm **header chú thích cho người đọc**, nhưng bắt đầu bằng `/**`, compiler có thể xem nó như documentation comment không gắn với declaration mong muốn. Với `-Xlint:all -Werror`, một warning như thế đủ làm build fail.
+If a file-top comment is meant as a **reader-facing header note** yet begins with `/**`, the compiler may treat it as a documentation comment not attached to the intended declaration. Under `-Xlint:all -Werror`, a single warning like that can fail the build.
 
-**Đây không phải lý do từ bỏ linter**. Cần làm rõ ai sở hữu generated source và sửa template.
+**That is not a reason to abandon the linter**. Identify who owns the generated source and fix the template.
 
-### Các hướng xử lý theo mức ưu tiên
+### Approaches ranked by preference
 
-| Phương án | Ưu điểm | Rủi ro / lưu ý |
+| Approach | Advantage | Risk / note |
 |---|---|---|
-| Sửa generator dùng `/* ... */` cho file header | **Tốt nhất**: sửa nguyên nhân gốc, warnings biến mất | Có thể cần nâng bản generator |
-| Đưa tài liệu thật tới trước class | Javadoc hữu ích, đúng ngữ nghĩa | Không nên biến license thành class docs một cách tùy tiện |
-| Compile generated source riêng với lint policy hẹp | Giữ quality gate cho source do nhóm sở hữu | Cần build configuration rõ, tránh tắt quá nhiều |
-| Dùng `-Xlint:all,-dangling-doc-comments` tạm | Có thể unblock build | **Mất cảnh báo** category này cho toàn compilation |
-| Tắt `-Werror` toàn dự án | Không bị warning mới làm fail | Dễ bỏ qua regression và giảm chất lượng |
+| Fix generator to use `/* ... */` for file headers | **Best**: fixes root cause, warnings disappear | May require upgrading the generator |
+| Move real documentation before the class | Useful, semantically accurate Javadoc | Do not arbitrarily turn license headers into class docs |
+| Compile generated source separately with narrowed lint policy | Preserves quality gate for team-owned source | Requires clear build config; avoid turning off too much |
+| Temporarily use `-Xlint:all,-dangling-doc-comments` | Unblocks build | **Loses warnings** for this category across the entire compilation |
+| Turn off `-Werror` project-wide | New warnings do not fail build | Easy to miss regressions and erode quality |
 
-**Không khuyến nghị sửa file generated trực tiếp**: generator sẽ ghi đè khi build tiếp theo. Nếu plugin/framework chưa có bản sửa, cập nhật issue và ghi debt có thời hạn.
+**Do not edit generated files directly**: the generator will overwrite them on the next build. If a plugin/framework lacks a fix, file an issue and track time-bound tech debt.
 
-### Vì sao warning mới có thể “đột nhiên” làm CI đỏ khi nâng JDK?
+### Why can new warnings "suddenly" turn CI red on a JDK upgrade?
 
-Một mã nguồn không thay đổi có thể build tốt trên JDK 21/22, nhưng khi chuyển sang compiler **JDK 23+**, category mới bắt đầu được nhận diện trong `-Xlint:all`. Khi có `-Werror`, warning thành lỗi build. Đây là thay đổi **hệ thống chẩn đoán source**, không phải lỗi runtime hoặc thay đổi ý nghĩa Java bytecode.
+Unchanged source may build fine on JDK 21/22, yet when switching to a **JDK 23+** compiler, the new category becomes active under `-Xlint:all`. With `-Werror`, warnings become build errors. This is a change in **source diagnostics**, not a runtime bug or Java bytecode semantic change.
 
-## 16. Thiết lập Maven và Gradle
+## 16. Maven and Gradle configuration
 
-### 16.1. Maven — quản lý release và compiler warnings
+### 16.1. Maven — managing release and compiler warnings
 
-Một cấu hình tham khảo trong `pom.xml`:
+Reference configuration in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -750,15 +750,15 @@ Một cấu hình tham khảo trong `pom.xml`:
 </build>
 ~~~
 
-Đây là **fragment** cần đặt trong một POM hợp lệ, không phải một POM hoàn chỉnh. Phiên bản Maven Compiler Plugin ở đây là **ví dụ đã công bố** và cần kiểm tra phiên bản được tổ chức hỗ trợ trước khi sử dụng; compiler `javac` được chọn phải là **JDK 23+**.
+This is a **fragment** to place inside a valid POM, not a complete POM. The Maven Compiler Plugin version here is a **published example** and must be verified against versions approved by your organization before use; the selected `javac` compiler must be **JDK 23+**.
 
-**Quan trọng:** `maven.compiler.release=23` không tự nâng JDK đang dùng để chạy Maven. Nếu Maven/Toolchains chọn javac JDK 21, option `-Xlint:dangling-doc-comments` không được hỗ trợ. Đồng bộ compiler toolchain với CI.
+**Important:** `maven.compiler.release=23` does not automatically upgrade the JDK running Maven. If Maven/Toolchains selects JDK 21 `javac`, `-Xlint:dangling-doc-comments` is unsupported. Align the compiler toolchain with CI.
 
-Khi `-Werror` gây lỗi bởi generated sources, hãy sửa generator hoặc cấu hình phân biệt source sets/profiles có chủ đích, không xóa warnings cho tất cả source.
+When `-Werror` fails on generated sources, fix the generator or intentionally separate source sets/profiles rather than silencing warnings for all code.
 
 ### 16.2. Gradle Kotlin DSL
 
-Một `build.gradle.kts` minh họa:
+An illustrative `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -779,15 +779,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đoạn này chọn **compiler JDK 25** nhưng target API/classfile **Java 23**. `options.release` và **compiler JDK** là hai quyết định khác nhau; linter phải tồn tại trong compiler thật.
+This selects the **JDK 25 compiler** while targeting **Java 23** APIs/classfiles. `options.release` and the **compiler JDK** are two separate decisions; the linter must exist in the actual compiler.
 
-Cấu hình trên áp dụng cho **mọi JavaCompile task** bao gồm test sources; chỉ làm thế khi codebase sạch warning. Nếu cần rollout từng module, giới hạn đúng task/source set và nêu rõ owner.
+The configuration above applies to **every JavaCompile task**, including test sources; do so only once the codebase is warning-free. To roll out module by module, scope to specific tasks/source sets and assign an owner.
 
-### Không khóa target Java 23 chỉ để sử dụng linter
+### Do not lock target to Java 23 just to use the linter
 
-Nếu minimum runtime của ứng dụng là Java 25 LTS, có thể đặt `options.release=25` hoặc `maven.compiler.release=25`. Tùy chọn `-Xlint:dangling-doc-comments` vẫn dùng được; nó không yêu cầu class-file target 23. **JDK 23 là mốc giới thiệu linter, không phải mức target bắt buộc.**
+If an application's minimum runtime is Java 25 LTS, set `options.release=25` or `maven.compiler.release=25`. `-Xlint:dangling-doc-comments` still works; it does not require a Java 23 class-file target. **JDK 23 is when the linter was introduced, not a required compilation target.**
 
-## 17. Bash/PowerShell: smoke test cho comment vị trí
+## 17. Bash/PowerShell: smoke test for comment placement
 
 ### Bash/Linux/macOS
 
@@ -799,12 +799,12 @@ java --version
 javac --version
 mkdir -p build/classes
 
-# File đúng phải compile sạch với quality gate:
+# Good file must compile cleanly under the quality gate:
 javac --release 23 \
   -Xlint:dangling-doc-comments -Werror \
   -d build/classes GoodDocs.java
 
-# File sai phải có warnings, -Werror khiến exit nonzero:
+# Bad file must emit warnings; -Werror forces nonzero exit:
 if javac --release 23 \
     -Xlint:dangling-doc-comments -Werror \
     -d build/classes BadDocs.java; then
@@ -815,7 +815,7 @@ else
 fi
 ~~~
 
-**Đường dẫn giả định:** `GoodDocs.java` và `BadDocs.java` nằm tại working directory nơi chạy script (dù package là `example.docs`); file được tách thành hai lần compile, tránh warning của test âm ảnh hưởng test dương.
+**Assumed paths:** `GoodDocs.java` and `BadDocs.java` sit in the working directory where the script runs (even though the package is `example.docs`); files are compiled in two separate invocations so negative-test warnings do not affect the positive test.
 
 ### Windows PowerShell
 
@@ -837,142 +837,142 @@ if ($LASTEXITCODE -eq 0) {
 Write-Output "PASS: dangling docs detected"
 ~~~
 
-**Lưu ý:** Negative test chỉ xác nhận compiler **trả nonzero**. Để tránh false success do một lỗi cú pháp không liên quan, hãy kiểm tra thêm **stderr chứa category `dangling-doc-comments` hoặc thông báo tương đương**. Không cố giữ một câu tiếng Anh diagnostics cố định qua mọi JDK/vendor.
+**Note:** the negative test only checks that the compiler **returns nonzero**. To avoid false passes from an unrelated syntax error, also verify **stderr contains the `dangling-doc-comments` category or equivalent message**. Do not pin exact English diagnostic wording across all JDKs/vendors.
 
-### Nhớ kiểm compiler version
+### Remember to check the compiler version
 
 ~~~shell
 javac --version
 javac --help
 ~~~
 
-Nếu đang sử dụng compiler JDK 21, target `--release 23` đã không hợp lệ và lint category cũng chưa tồn tại; một test âm chỉ dựa vào exit code sẽ dễ cho kết quả sai. Cần kiểm tra toolchain **trước** khi chạy positive/negative tests.
+If using a JDK 21 compiler, `--release 23` is already invalid and the lint category does not exist yet; a negative test relying solely on exit code could easily give a false result. Verify the toolchain **before** running positive/negative tests.
 
-## 18. Kiểm thử theo tình huống biên
+## 18. Boundary scenario testing
 
-| Test case | Input | Điều cần xác minh |
+| Test case | Input | What to verify |
 |---|---|---|
-| Comment đúng trước class | `/** doc */ public class` | Không có warning dangling vì vị trí |
-| Comment đúng trước annotation | `/** doc */ @Deprecated class` | Không cảnh báo placement |
-| Comment sau annotation | `@Deprecated /** doc */ class` | Có warning vị trí khi bật lint |
-| Comment sau modifier | `public /** doc */ static method` | Có warning vị trí |
-| Hai Javadocs cho một declaration | `/** one */ /** two */ class` | Comment thừa được cảnh báo; Javadoc dùng phần sát nhất |
-| Class doc đặt trước package/import | Header `/** ... */` rồi package/import | Warning khi không gắn đúng declaration mong muốn |
-| Package docs trong package-info.java | `/// ...` ngay trước `package` | Hợp đồng tài liệu package hợp lệ |
-| Hai nhóm `///` tách bởi dòng trống | `/// A`, blank, `/// B` | Nhóm đầu có thể dangling |
-| Dòng trống trong `///` được đánh `///` | `/// A`, `///`, `/// B` | Một comment Markdown hợp lệ |
-| Decorative banner dùng `/***` | Comment nhằm phân cách section | Có thể bị linter xem là Javadoc |
-| Decorative banner dùng `/*` | Comment thường | Không bị xem là Javadoc |
-| Comment đúng vị trí nhưng `@param` sai | Method signature không khớp | Lint placement không báo; DocLint có thể báo |
-| CI dùng `-Werror` | Source có lint warning | Compilation bị dừng |
-| Compiler JDK 21 | Lint category chưa được thêm | Không coi test là hợp lệ; phải dùng JDK 23+ |
+| Valid comment before class | `/** doc */ public class` | No dangling placement warning |
+| Valid comment before annotation | `/** doc */ @Deprecated class` | No placement warning |
+| Comment after annotation | `@Deprecated /** doc */ class` | Placement warning when lint enabled |
+| Comment after modifier | `public /** doc */ static method` | Placement warning |
+| Two Javadocs on one declaration | `/** one */ /** two */ class` | Extra comment warned; Javadoc uses closest |
+| Class doc before package/import | Header `/** ... */` then package/import | Warning when not attached to intended declaration |
+| Package docs in package-info.java | `/// ...` right before `package` | Valid package documentation contract |
+| Two `///` groups split by blank line | `/// A`, blank, `/// B` | First group can become dangling |
+| Blank line inside `///` marked `///` | `/// A`, `///`, `/// B` | One valid Markdown comment |
+| Decorative banner using `/***` | Comment separating sections | May be treated as Javadoc by linter |
+| Decorative banner using `/*` | Regular comment | Not treated as Javadoc |
+| Right position yet wrong `@param` | Signature mismatch | Placement lint silent; DocLint can report |
+| CI using `-Werror` | Source with lint warning | Compilation aborted |
+| JDK 21 compiler | Lint category not yet added | Do not treat test as valid; must use JDK 23+ |
 
-**Đừng khẳng định mọi dòng code giả định luôn sinh chính xác một warning.** Java compilers có thể báo nhiều diagnostics, và warning số lượng/thứ tự khác nhau theo context. Kiểm tra mục đích từng ca và verify fix làm **mất warning đúng category**.
+**Do not claim every hypothetical source line always produces exactly one warning.** Java compilers can emit multiple diagnostics, and warning counts/orders vary by context. Verify each case's purpose and confirm the fix **eliminates warnings in the right category**.
 
-## 19. Quy trình chuẩn hóa trong code review
+## 19. Standardizing code review workflow
 
-### Checklist trước khi merge
+### Pre-merge checklist
 
-- [ ] Javadoc của class/method/field đứng **trước tất cả annotations/modifiers**.
-- [ ] Không có documentation comments thừa cho cùng một declaration.
-- [ ] `///` liên tiếp; dòng trống trong comment có tiền tố `///`.
-- [ ] License/banner dùng comment thường nếu không phục vụ tài liệu API.
-- [ ] Package docs nằm trong `package-info.java`; không gửi nhầm tài liệu class lên đầu file.
-- [ ] Compiler JDK 23+ bật `-Xlint:dangling-doc-comments` hoặc `-Xlint:all`.
-- [ ] Warning mới được sửa tại nguồn, không bị tắt toàn bộ.
-- [ ] CI có quy tắc `-Werror` được rollout sau khi baseline sạch.
-- [ ] Nếu dùng `@SuppressWarnings`, lý do, scope và thời hạn đều rõ.
-- [ ] Generated source/template được kiểm soát, không chỉnh file sinh tạm.
-- [ ] `javadoc`/DocLint chạy bổ sung để kiểm tra nội dung, links và tags.
-- [ ] Kiểm tra HTML/API docs của những API quan trọng, đặc biệt khi có `///` Markdown.
+- [ ] Class/method/field Javadoc stands **before all annotations/modifiers**.
+- [ ] No redundant documentation comments for the same declaration.
+- [ ] `///` lines are contiguous; blank lines inside comments have the `///` prefix.
+- [ ] Licenses/banners use regular comments if not serving as API documentation.
+- [ ] Package docs live in `package-info.java`; class docs are not pushed to the top of the file.
+- [ ] JDK 23+ compiler enables `-Xlint:dangling-doc-comments` or `-Xlint:all`.
+- [ ] New warnings are fixed at source, not suppressed wholesale.
+- [ ] CI enforces `-Werror` rolled out after a clean baseline.
+- [ ] If `@SuppressWarnings` is used, reason, scope, and deadline are explicit.
+- [ ] Generated sources/templates are controlled rather than editing generated files.
+- [ ] `javadoc`/DocLint runs alongside to check content, links, and tags.
+- [ ] HTML/API docs of critical APIs are inspected, especially when using `///` Markdown.
 
-### Cách rollout với codebase lớn
+### Rollout strategy for large codebases
 
-1. Đo **số lượng warnings hiện có** bằng `-Xlint:dangling-doc-comments` mà chưa dùng `-Werror`.
-2. Phân nhóm theo module, source do nhóm sở hữu và generated source.
-3. Sửa các lỗi đơn giản: chuyển banner `/**` → `/*`, chuyển doc trước annotation, gộp comments.
-4. Kiểm tra tài liệu HTML sau sửa để không vô tình mất thông tin có ích.
-5. Tách những warnings từ generator, nâng/fix generator theo kế hoạch.
-6. Với module đã sạch, bật `-Werror` hoặc quality gate tương đương.
-7. Theo dõi warnings mới và định kỳ rà lại những suppression tạm.
+1. Measure **existing warning counts** with `-Xlint:dangling-doc-comments` without `-Werror`.
+2. Group by module, team-owned source, and generated source.
+3. Fix easy cases: convert `/**` banners → `/*`, move docs before annotations, merge comments.
+4. Inspect HTML docs after fixes to ensure no useful details were accidentally lost.
+5. Separate generator warnings and upgrade/fix generators on a plan.
+6. For clean modules, enable `-Werror` or an equivalent quality gate.
+7. Monitor new warnings and periodically audit temporary suppressions.
 
-## 20. Phân biệt với các thay đổi Java 23 khác
+## 20. Distinguishing from other Java 23 changes
 
-Module **JAVA_VERSION_JAVA23** nghiên cứu những cải tiến còn áp dụng cho Java hiện đại và phân biệt stable/preview.
+The **JAVA_VERSION_JAVA23** module examines improvements still applicable to modern Java and distinguishes stable vs preview features.
 
-| Khả năng | Tình trạng ở JDK 23 | Tình trạng trên JDK hiện hành |
+| Capability | Status in JDK 23 | Status on current JDK |
 |---|---|---|
-| **`-Xlint:dangling-doc-comments`** | **Tooling enhancement mới** | Tiếp tục được `javac` JDK 27 hỗ trợ |
-| **Markdown Javadoc `///`** | **Chuẩn, JEP 467** | Tiếp tục trên JDK 25–27 |
-| **`javadoc` + DocLint** | Công cụ ổn định | Tiếp tục, kiểm tra nội dung |
-| **`javac --release`** | Công cụ ổn định | Tiếp tục, chọn target API/classfile theo runtime tối thiểu |
-| **Stream Gatherers** | Preview lần hai (JEP 473) | Final từ Java 24 (JEP 485), **không liên quan lint** |
-| **Các preview features Java 23 khác** | Cần bật preview trên đúng JDK 23 | Phải kiểm JEP ở JDK mới; không giữ binary preview cũ |
+| **`-Xlint:dangling-doc-comments`** | **New tooling enhancement** | Continues to be supported in JDK 27 `javac` |
+| **Markdown Javadoc `///`** | **Standard, JEP 467** | Continues across JDK 25–27 |
+| **`javadoc` + DocLint** | Stable tooling | Continues, checking content |
+| **`javac --release`** | Stable tooling | Continues, selecting API/classfile target per minimum runtime |
+| **Stream Gatherers** | Second preview (JEP 473) | Final since Java 24 (JEP 485), **unrelated to lint** |
+| **Other Java 23 preview features** | Requires enabling preview on JDK 23 | Must check JEP on newer JDK; do not keep old preview binaries |
 
-**Không thêm `--enable-preview` cho `-Xlint:dangling-doc-comments` hay Javadoc Markdown**. Cả hai đã là chức năng chính thức của JDK 23. Khi soạn code mới, ưu tiên toolchain có cập nhật bảo mật và API đã final, không dùng tính năng thử nghiệm đã đổi/ngừng hỗ trợ chỉ để tái hiện hướng dẫn lịch sử.
+**Do not add `--enable-preview` for `-Xlint:dangling-doc-comments` or Javadoc Markdown**. Both have been official JDK 23 features. When writing new code, prefer a toolchain with security updates and finalized APIs rather than experimental features that changed or were dropped just to reproduce historical tutorials.
 
-## 21. Troubleshooting thực tế
+## 21. Practical troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `invalid flag: -Xlint:dangling-doc-comments` | `javac` quá cũ, trước JDK 23 | Chuyển compiler/toolchain lên JDK 23+ |
-| `release version 23 not supported` | Compiler cũ không hỗ trợ target 23 | Dùng `javac --version`/`--help`, chọn target phù hợp |
-| Compile thành công nhưng JavaDoc mất mô tả | Comment đặt sai hoặc bị comment khác che | Bật `-Xlint:dangling-doc-comments`, xem thứ tự comments |
-| Warning ở ngay đầu file trước `package` | Header `/**` hiểu như Javadoc cho class/package sai vị trí | Chuyển thành `/*` hoặc dùng `package-info.java` cho package docs |
-| Warning ở `@Override`/`@Deprecated` | Javadoc đứng sau annotation | Đưa Javadoc lên trước annotation |
-| Warning ở method signature | Javadoc chen sau modifier | Đưa lên trước `public`, `static`, ... |
-| Warning ở dòng `///` đầu | Chuỗi Markdown Javadoc bị ngắt bởi dòng trắng | Dùng `///` cho dòng trống thuộc comment |
-| Warning ở đoạn banner `/****` | Banner bắt đầu bằng `/**` | Đổi thành comment thường |
-| `-Werror` làm CI fail sau khi nâng JDK | JDK 23+ thêm category lint mới, warnings giờ thành errors | Sửa source/generator, rollout từng module |
-| Suppression không có tác dụng | Annotation không bao quanh vị trí warning, hoặc scope sai | Đưa comment đúng chỗ; kiểm lại warning trong compiler |
-| `-Xdoclint:all` báo lỗi dù lint vị trí sạch | Tags/HTML/references sai | Sửa Javadoc content theo DocLint |
-| Lint vị trí có warning nhưng Javadoc vẫn sinh HTML | Javadoc bỏ qua comment thừa, dùng comment sát declaration | Đọc warning, sửa để tài liệu không bị mất |
-| Build trên IDE được, CI fail | JDK compiler/lint flags khác nhau | Khóa toolchain, in `javac --version` |
-| Generated source gây lỗi mà không sửa được file | Generator sinh header `/**` | Sửa template/plugin, không edit output sinh |
-| `-Xlint:all,-dangling-doc-comments` khiến warnings biến mất | Category đã bị tắt | Bật lại khi source/generator được sửa |
-| `@SuppressWarnings("dangling-doc-comments")` vẫn tạo warning khác | Suppression chỉ áp dụng đúng category | Đọc diagnostic khác, sửa theo mục tiêu riêng |
-| Lệnh compile không phát warning nhưng docs sai | Linter chỉ kiểm placement, không kiểm semantics | Chạy Javadoc DocLint và review HTML |
+| `invalid flag: -Xlint:dangling-doc-comments` | `javac` too old, pre-JDK 23 | Upgrade compiler/toolchain to JDK 23+ |
+| `release version 23 not supported` | Older compiler does not support target 23 | Check `javac --version`/`--help`, select supported target |
+| Compiles cleanly yet Javadoc misses description | Misplaced comment or shadowed by another comment | Enable `-Xlint:dangling-doc-comments`, inspect comment order |
+| Warning at file start before `package` | `/**` header parsed as misplaced class/package Javadoc | Convert to `/*` or use `package-info.java` for package docs |
+| Warning at `@Override`/`@Deprecated` | Javadoc stands after annotation | Move Javadoc before annotation |
+| Warning at method signature | Javadoc placed after modifier | Move before `public`, `static`, ... |
+| Warning on initial `///` line | Markdown Javadoc sequence broken by blank line | Use `///` for blank lines inside the comment |
+| Warning on `/****` banner | Banner begins with `/**` | Change to regular comment |
+| `-Werror` fails CI after JDK upgrade | JDK 23+ added new lint category, warnings now errors | Fix source/generators, roll out per module |
+| Suppression has no effect | Annotation does not enclose warning location, or wrong scope | Move comment to valid spot; re-verify compiler warnings |
+| `-Xdoclint:all` fails even though placement lint is clean | Broken tags/HTML/references | Fix Javadoc content per DocLint |
+| Placement lint warns yet Javadoc still builds HTML | Javadoc ignores extra comment and uses closest one | Read warnings and fix so docs are not lost |
+| Builds in IDE, fails in CI | Different JDK compiler/lint flags | Pin toolchain, print `javac --version` |
+| Generated source fails and file cannot be edited | Generator outputs `/**` header | Fix template/plugin, do not edit generated output |
+| `-Xlint:all,-dangling-doc-comments` makes warnings vanish | Category was disabled | Re-enable once source/generator is fixed |
+| `@SuppressWarnings("dangling-doc-comments")` still yields other warnings | Suppression applies only to matching category | Read other diagnostics and fix per target |
+| Compiler emits no warnings yet docs are wrong | Linter checks placement only, not semantics | Run Javadoc DocLint and inspect HTML |
 
-## 22. Bài tập thực hành
+## 22. Practical exercises
 
-1. **Phân loại:** Viết sự khác nhau giữa `/** ... */`, `///`, `/* ... */` và `//`.
-2. **Annotation:** Viết một class có Javadoc sau `@Deprecated`, chạy lint, rồi đưa comment lên trước annotation.
-3. **Modifier:** Viết một method có Javadoc sau `public`; sửa thành comment trước `public`.
-4. **Duplicate:** Đặt hai Javadocs trước class và quan sát comment nào được `javadoc` dùng.
-5. **Package:** Viết sai Javadoc class trước `package`, sau đó tạo `package-info.java` cho package docs và chuyển class docs đúng chỗ.
-6. **Markdown split:** Viết hai cụm `///` tách bằng một dòng trống, sửa bằng một dòng `///`.
-7. **Banner:** Biến một decorative `/**** ... */` thành comment `/* ... */`; giải thích vì sao warning mất.
-8. **Warning vs error:** Biên dịch `BadDocs.java` có và không có `-Werror`; so exit status.
-9. **Lint all:** So `-Xlint:dangling-doc-comments` với `-Xlint:all` trên cùng nguồn và ghi lại warning categories khác nhau.
-10. **DocLint:** Viết một Javadoc method có `@param` sai; chứng minh lint vị trí không thay thế `-Xdoclint:all`.
-11. **Generated source:** Giả lập generator tạo header `/**` trước `package`; thiết kế cách sửa ở template.
-12. **Suppression:** Với member warning nằm trong class, thử `@SuppressWarnings("dangling-doc-comments")` trên một declaration bao quanh; so kết quả và giải thích giới hạn scope.
-13. **Bash:** Viết một quality gate compile positive và negative test; kiểm warning category thay vì chỉ exit code.
-14. **PowerShell:** Viết quality gate tương tự với `$LASTEXITCODE`; kiểm toolchain version trước.
-15. **Javadoc Markdown:** Đặt `///` trước method có `@Override`, rồi sinh HTML bằng `javadoc` JDK 23+.
-16. **Maven:** Đưa flag lint vào Maven Compiler Plugin; bảo đảm compiler thật là JDK 23+ và release đúng runtime tối thiểu.
-17. **Gradle:** Đặt `options.compilerArgs`, `options.release` và toolchain độc lập; giải thích thứ tự.
-18. **CI rollout:** Lập lộ trình baseline warnings → sửa → `-Werror` cho một codebase nhiều module.
-19. **Quality review:** Tạo checklist kiểm tài liệu API có đúng vị trí, nội dung, links và phạm vi.
-20. **JDK hiện hành:** Chạy linter trên JDK 23 và một JDK mới hơn; ghi khác biệt (nếu có) về diagnostics nhưng giữ cùng hợp đồng vị trí.
-21. **Security:** Giải thích vì sao không đưa secret/token hoặc chi tiết triển khai nhạy cảm vào Javadoc có thể được publish công khai.
+1. **Classification:** Write down the differences between `/** ... */`, `///`, `/* ... */`, and `//`.
+2. **Annotation:** Write a class with Javadoc after `@Deprecated`, run lint, then move the comment before the annotation.
+3. **Modifier:** Write a method with Javadoc after `public`; fix it to precede `public`.
+4. **Duplicate:** Place two Javadoc blocks before a class and observe which one `javadoc` uses.
+5. **Package:** Misplace class Javadoc before `package`, then create `package-info.java` for package docs and move class docs to the right spot.
+6. **Markdown split:** Write two `///` groups separated by a blank line, then fix with a `///` line.
+7. **Banner:** Change a decorative `/**** ... */` to `/* ... */`; explain why the warning disappears.
+8. **Warning vs error:** Compile `BadDocs.java` with and without `-Werror`; compare exit statuses.
+9. **Lint all:** Compare `-Xlint:dangling-doc-comments` with `-Xlint:all` on the same source and note different warning categories.
+10. **DocLint:** Write a method Javadoc with a wrong `@param`; prove placement lint does not replace `-Xdoclint:all`.
+11. **Generated source:** Simulate a generator emitting a `/**` header before `package`; design the template fix.
+12. **Suppression:** For a member warning inside a class, test `@SuppressWarnings("dangling-doc-comments")` on an enclosing declaration; compare results and explain scope limits.
+13. **Bash:** Write a quality gate compiling positive and negative tests; check warning categories rather than exit codes alone.
+14. **PowerShell:** Write an equivalent quality gate using `$LASTEXITCODE`; verify toolchain versions beforehand.
+15. **Javadoc Markdown:** Place `///` before a method with `@Override`, then generate HTML with JDK 23+ `javadoc`.
+16. **Maven:** Add the lint flag to Maven Compiler Plugin; ensure the actual compiler is JDK 23+ and release matches minimum runtime.
+17. **Gradle:** Configure `options.compilerArgs`, `options.release`, and toolchain independently; explain the distinction.
+18. **CI rollout:** Outline a baseline warnings → fix → `-Werror` rollout plan for a multi-module codebase.
+19. **Quality review:** Create a checklist verifying API docs placement, content, links, and scope.
+20. **Current JDK:** Run the linter on JDK 23 and a newer JDK; note any diagnostic differences while keeping the same placement contract.
+21. **Security:** Explain why secrets/tokens or sensitive implementation details must not be placed in Javadoc that may be published publicly.
 
-**Tiêu chí hoàn thành:** Bạn nhận diện được comment sai vị trí, chạy `javac -Xlint:dangling-doc-comments` để thấy warning, sửa comment trước declaration, biết dùng `-Werror` trong CI, phân biệt `-Xdoclint` và hiểu quy tắc `///` liên tiếp từ Java 23. Không có bước nào đòi hỏi preview.
+**Completion criteria:** You recognize misplaced comments, run `javac -Xlint:dangling-doc-comments` to see warnings, move comments before declarations, know how to apply `-Werror` in CI, distinguish `-Xdoclint`, and understand contiguous `///` rules from Java 23. No step requires preview.
 
-## 23. Tài liệu tham khảo chính thức và còn hiệu lực
+## 23. Authoritative and still-valid references
 
-1. Oracle, [JDK 23 Consolidated Release Notes — JDK-8303689](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — chính thức bổ sung `-Xlint:dangling-doc-comments`, ba loại lỗi vị trí, false positives decorative comments và suppression.
-2. Oracle, [`javac` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `-Xlint` categories, `-Werror` và `-Xdoclint`.
-3. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — xác nhận category vẫn được hỗ trợ trên JDK hiện hành.
-4. Oracle, [`javadoc` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — quy tắc gắn comment với declaration, comment gần nhất và lint placement.
-5. Oracle, [JavaDoc Documentation Comment Specification — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — vị trí hợp lệ của traditional và Markdown docs, package docs, nhiều comments.
-6. Oracle, [Markdown in Documentation Comments — JDK 23](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html) — `///`, dòng liên tiếp, dòng trống và trường hợp dangling.
-7. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — tính năng chuẩn từ Java 23.
-8. Oracle, [`javadoc` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — DocLint, groups và API docs.
+1. Oracle, [JDK 23 Consolidated Release Notes — JDK-8303689](https://www.oracle.com/java/technologies/javase/23all-relnotes.html) — formally adds `-Xlint:dangling-doc-comments`, the three placement fault types, decorative comment false positives, and suppression.
+2. Oracle, [`javac` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `-Xlint` categories, `-Werror`, and `-Xdoclint`.
+3. Oracle, [`javac` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — confirms the category remains supported on current JDKs.
+4. Oracle, [`javadoc` — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — comment-to-declaration attachment rules, closest comment rule, and placement lint.
+5. Oracle, [JavaDoc Documentation Comment Specification — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — valid positions for traditional and Markdown docs, package docs, multiple comments.
+6. Oracle, [Markdown in Documentation Comments — JDK 23](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html) — `///`, consecutive lines, blank lines, and dangling cases.
+7. OpenJDK, [JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — standard feature since Java 23.
+8. Oracle, [`javadoc` — JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — DocLint, groups, and API docs.
 9. Oracle, [`jdk.compiler` — Java SE 23](https://docs.oracle.com/en/java/javase/23/docs/api/jdk.compiler/module-summary.html) — `@SuppressWarnings("dangling-doc-comments")`.
-10. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — Javadoc Markdown vẫn được hỗ trợ.
-11. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — dùng `--release` để khóa language/API/classfile target.
-12. Apache Maven, [Maven Compiler Plugin — Documentation](https://maven.apache.org/plugins/maven-compiler-plugin/) — cấu hình javac và `compilerArgs`.
-13. Gradle, [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — chọn compiler JDK độc lập với `options.release`.
+10. Oracle, [Markdown in Documentation Comments — JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — Javadoc Markdown remains supported.
+11. OpenJDK, [JEP 247: Compile for Older Platform Versions](https://openjdk.org/jeps/247) — using `--release` to lock language/API/classfile target.
+12. Apache Maven, [Maven Compiler Plugin — Documentation](https://maven.apache.org/plugins/maven-compiler-plugin/) — configuring javac and `compilerArgs`.
+13. Gradle, [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — selecting compiler JDK independently of `options.release`.
 
-> **Ghi nhớ:** `-Xlint:dangling-doc-comments` là **tùy chọn javac được bổ sung từ JDK 23**, vẫn có trên JDK 27. Nó phát hiện **documentation comments đặt sai vị trí, thừa hoặc bị cắt khỏi declaration**. Đặt Javadoc **trước annotation/modifier**, giữ `///` **liền nhau**, đưa package docs vào `package-info.java`, và dùng comment `/* ... */` cho banner không phải tài liệu. Kết hợp **lint vị trí + DocLint nội dung + review HTML**; bật `-Werror` khi baseline sạch. **Không cần preview.**
+> **Remember:** `-Xlint:dangling-doc-comments` is a **`javac` option added in JDK 23**, still present in JDK 27. It catches **misplaced, redundant, or detached documentation comments**. Place Javadoc **before annotations/modifiers**, keep `///` lines **contiguous**, put package docs in `package-info.java`, and use `/* ... */` comments for non-documentation banners. Combine **placement lint + content DocLint + HTML review**; enable `-Werror` once the baseline is clean. **No preview needed.**

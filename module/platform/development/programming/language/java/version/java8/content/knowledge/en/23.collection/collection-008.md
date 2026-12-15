@@ -1,41 +1,41 @@
-# Fail-fast và giới hạn bảo đảm khi có cập nhật đồng thời trong Java Collection
+# Fail-Fast and Guarantee Limits Under Concurrent Updates in Java Collections
 
-## 1. Mục tiêu và điều quan trọng nhất
+## 1. Objectives and the Most Important Point
 
-Khi duyệt một `Collection`, có thể xảy ra tình huống chương trình thay đổi cấu trúc của collection trước khi việc duyệt kết thúc. Nhiều iterator của Java Collections Framework, ví dụ iterator của `ArrayList` và `HashMap`, được mô tả là **fail-fast**: nếu phát hiện kiểu sửa đổi không được phép, chúng có thể ném `ConcurrentModificationException` (viết tắt **CME**) để báo rằng cách duyệt đang không còn hợp lệ.
+When iterating a `Collection`, a situation can arise where the program alters the collection's structure before traversal finishes. Many iterators in the Java Collections Framework, such as those of `ArrayList` and `HashMap`, are described as **fail-fast**: if they detect an unauthorized modification, they may throw `ConcurrentModificationException` (abbreviated **CME**) to signal that traversal is no longer valid.
 
-**Fail-fast không phải cơ chế đồng bộ và không có bảo đảm phát hiện mọi cập nhật đồng thời.** Javadoc của `ArrayList` quy định việc ném CME chỉ là **best effort**. Chương trình đúng **không được phụ thuộc** vào việc CME có xuất hiện để xác định dữ liệu đã an toàn hay chưa. <https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html>
+**Fail-fast is not a synchronization mechanism and carries no guarantee of detecting every concurrent update.** The `ArrayList` Javadoc specifies that throwing CME is only **best effort**. A correct program **must not depend** on whether CME appears to determine whether data is safe. <https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html>
 
-Đến cuối bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích fail-fast, structural modification và vì sao CME có thể xảy ra **ngay trong một thread**.
-2. Phân biệt fail-fast với **weakly consistent iteration** của các collection concurrent và **snapshot iteration** của `CopyOnWriteArrayList`.
-3. Hiểu giới hạn của visibility, atomicity, synchronization và Java Memory Model khi collection có nhiều thread đọc/ghi.
-4. Chọn các biện pháp phù hợp: `Iterator.remove()`, `removeIf(...)`, khóa bảo vệ quá trình duyệt, snapshot bất biến hoặc collection chuyên dụng.
-5. Tránh các lỗi thường gặp khi dùng `Collections.synchronizedList(...)`, `ConcurrentHashMap`, `stream()` và `parallelStream()`.
-6. Kiểm tra những tình huống biên mà không biến ngoại lệ CME thành điều kiện logic nghiệp vụ.
+1. Explain fail-fast, structural modification, and why CME can occur **even within a single thread**.
+2. Distinguish fail-fast from **weakly consistent iteration** in concurrent collections and **snapshot iteration** in `CopyOnWriteArrayList`.
+3. Understand limits of visibility, atomicity, synchronization, and the Java Memory Model when multiple threads read/write a collection.
+4. Choose appropriate measures: `Iterator.remove()`, `removeIf(...)`, locks protecting traversal, immutable snapshots, or specialized collections.
+5. Avoid common mistakes when using `Collections.synchronizedList(...)`, `ConcurrentHashMap`, `stream()`, and `parallelStream()`.
+6. Test edge cases without turning CME exceptions into business-logic conditions.
 
-Các API được trình bày đều **còn sử dụng trong Java hiện đại**. Các ví dụ chạy đầy đủ dùng Java 17+ để có `List.of`, `List.copyOf` và `Stream.toList`; các cơ chế `Iterator`, CME, `Collections.synchronizedList` và `java.util.concurrent` vẫn là kiến thức thiết yếu trên các JDK hiện hành.
+All presented APIs **remain in use in modern Java**. Complete runnable examples use Java 17+ to include `List.of`, `List.copyOf`, and `Stream.toList`; the `Iterator`, CME, `Collections.synchronizedList`, and `java.util.concurrent` mechanisms remain essential knowledge on current JDKs.
 
-## 2. Fail-fast là gì?
+## 2. What Is Fail-Fast?
 
-**Iterator** giữ một vị trí duyệt trên collection. Với một số collection mutable thông thường, iterator phát hiện những thay đổi **cấu trúc** mà nó không quản lý và báo lỗi sớm bằng `ConcurrentModificationException`.
+An **Iterator** maintains a traversal position over a collection. For several standard mutable collections, the iterator detects **structural** changes that it did not manage and fails early with `ConcurrentModificationException`.
 
-Ví dụ thay đổi cấu trúc:
+Examples of structural modification:
 
-- Thêm phần tử bằng `list.add(...)`.
-- Xóa phần tử bằng `list.remove(...)` hoặc `list.clear()`.
-- Thêm/xóa mapping trong `HashMap` khi đang duyệt các view `keySet()`/`values()`/`entrySet()`.
+- Adding an element via `list.add(...)`.
+- Removing an element via `list.remove(...)` or `list.clear()`.
+- Adding/removing mappings in a `HashMap` while iterating its `keySet()`/`values()`/`entrySet()` views.
 
-Một phép thay đổi **không nhất thiết là thay đổi cấu trúc**: với `ArrayList`, thay thế giá trị tại chỉ số đã có bằng `list.set(index, element)` không làm thay đổi số phần tử hoặc cấu trúc danh sách. Tương tự, sửa thuộc tính bên trong một object phần tử không có nghĩa collection đã thêm/xóa phần tử. Tuy nhiên, sự thay đổi thuộc tính có thể tạo **data race** nếu xảy ra giữa các thread và không có quy tắc đồng bộ.
+A modification **is not necessarily a structural modification**: for `ArrayList`, replacing a value at an existing index via `list.set(index, element)` does not alter the element count or list structure. Likewise, modifying a field inside an element object does not mean the collection added or removed elements. However, mutating fields can create a **data race** if it occurs across threads without synchronization rules.
 
-Javadoc dùng khái niệm **structural modification** cho những thay đổi có thể ảnh hưởng việc duyệt. Đừng suy luận rằng mọi lệnh gán giá trị đều kích hoạt CME, hoặc mọi thay đổi nguy hiểm đều tạo CME.
+The Javadoc uses **structural modification** for changes that can affect iteration. Do not infer that every assignment triggers CME, or that every dangerous modification produces CME.
 
-### 2.1. `ConcurrentModificationException` không chứng minh có nhiều thread
+### 2.1. `ConcurrentModificationException` Does Not Prove Multiple Threads Exist
 
-Tên ngoại lệ chứa chữ *Concurrent*, nhưng “concurrent modification” có thể là hai hoạt động **xen kẽ trong cùng một thread**: iterator được tạo, sau đó mã khác sửa collection, rồi iterator tiếp tục duyệt.
+The exception name contains *Concurrent*, yet "concurrent modification" can be two **interleaved operations in the same thread**: an iterator is created, other code mutates the collection, and then the iterator continues traversing.
 
-Lưu thành `FailFastSingleThreadDemo.java`:
+Save as `FailFastSingleThreadDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -51,7 +51,7 @@ public class FailFastSingleThreadDemo {
         Iterator<String> it = names.iterator();
         System.out.println("first = " + it.next());
 
-        names.add("Dung"); // Thay đổi cấu trúc ngoài iterator.
+        names.add("Dung"); // Structural modification outside the iterator.
 
         try {
             System.out.println("next = " + it.next());
@@ -65,14 +65,14 @@ public class FailFastSingleThreadDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FailFastSingleThreadDemo.java
 java FailFastSingleThreadDemo
 ```
 
-Đầu ra trên implementation `ArrayList` của JDK hiện hành:
+Output on the current JDK `ArrayList` implementation:
 
 ```text
 first = An
@@ -80,39 +80,39 @@ detected = ConcurrentModificationException
 size = 4
 ```
 
-Ở ví dụ này **chỉ có một thread**. Sau khi iterator đọc phần tử `An`, chương trình thêm `Dung` trực tiếp vào `names`. Khi đọc tiếp, iterator của `ArrayList` trong JDK phát hiện cấu trúc thay đổi và ném CME.
+In this example **there is only one thread**. After the iterator reads `An`, the program adds `Dung` directly to `names`. When reading next, the JDK `ArrayList` iterator detects the structural change and throws CME.
 
-**Giới hạn kết luận:** Đây là chương trình minh họa có điều kiện thực thi được kiểm soát và đúng với implementation `ArrayList`; không được dùng việc quan sát CME ở ví dụ này để khẳng định rằng *mọi* cập nhật giữa các thread sẽ luôn tạo CME. Trong môi trường đa luồng, việc quan sát có thể còn bị ảnh hưởng bởi lịch chạy và vấn đề visibility.
+**Scope of conclusion:** This is an illustrative program under controlled execution conditions valid for the `ArrayList` implementation; do not use observing CME here to claim that *every* cross-thread update will always throw CME. In a multithreaded environment, observations can also be affected by scheduling and visibility issues.
 
-## 3. Vì sao fail-fast chỉ là best effort?
+## 3. Why Is Fail-Fast Only Best Effort?
 
-Trong một số implementation của JDK, iterator duy trì thông tin về phiên bản cấu trúc dự kiến; khi một thao tác kiểm tra phát hiện phiên bản nguồn đã thay đổi, nó báo CME. Ví dụ `ArrayList` có chi tiết triển khai liên quan tới `modCount`/`expectedModCount`.
+In some JDK implementations, an iterator tracks an expected structural version; when an operation checks and finds the source version changed, it throws CME. For instance, `ArrayList` has implementation details involving `modCount`/`expectedModCount`.
 
-Nhưng **đây là một cách triển khai**, không phải lời hứa rằng:
+However, **this is an implementation technique**, not a promise that:
 
-- Mọi lần truy cập `hasNext()` đều kiểm tra thay đổi.
-- Mọi luồng ghi đều lập tức thấy được từ luồng đang đọc.
-- CME sẽ xuất hiện ngay tại đúng dòng gây sửa đổi.
-- Mọi collection đều dùng cùng bộ đếm, cùng thời điểm kiểm tra hay cùng chiến lược fail-fast.
-- Không thấy CME đồng nghĩa dữ liệu được duyệt là chính xác hoặc nhất quán.
+- Every `hasNext()` call checks for modifications.
+- Every write thread's changes are immediately visible to a reading thread.
+- CME will appear at the exact line causing the modification.
+- Every collection uses the same counter, check timing, or fail-fast strategy.
+- Absence of CME means the traversed data is accurate or consistent.
 
-Điều kiện sửa đổi **không đồng bộ** của nhiều collection thường không có ràng buộc *happens-before* thích hợp giữa các thread. Java Memory Model không bắt buộc một thread ngay lập tức thấy mọi cập nhật từ thread khác khi không có synchronization. Vì thế, khả năng phát hiện sai lệch chỉ theo best effort. Bên cạnh đó, ngay cả khi tất cả thao tác đều quan sát được, implementation có thể không kiểm tra ở mọi điểm.
+Unsynchronized modifications on many collections lack proper *happens-before* edges between threads. The Java Memory Model does not force one thread to immediately observe every update from another thread without synchronization. Thus, detecting discrepancies is strictly best effort. Moreover, even if all operations are visible, an implementation may not check at every point.
 
-> **Quy tắc thiết kế:** CME chỉ hỗ trợ phát hiện lỗi lập trình. Nó không phải transaction rollback, memory fence, mutex, công cụ xác nhận dữ liệu toàn vẹn hay cơ chế thử lại (retry) đáng tin cậy.
+> **Design rule:** CME only helps surface programming bugs. It is not a transaction rollback, memory fence, mutex, data integrity verifier, or reliable retry mechanism.
 
-Việc bắt `ConcurrentModificationException` rồi chạy lại iterator cũng **không đủ** nếu không loại bỏ nguyên nhân: collection có thể tiếp tục bị sửa giữa các lần thử; chương trình có thể đọc dữ liệu không nhất quán hoặc lặp vô hạn. Nếu nghiệp vụ cần snapshot hoặc kiểm soát thứ tự thao tác, hãy chọn một thiết kế có hợp đồng rõ ràng.
+Catching `ConcurrentModificationException` and restarting the iterator is also **insufficient** without removing the root cause: the collection can continue changing between retries; the program may read inconsistent data or loop indefinitely. If business logic needs snapshots or controlled operation ordering, choose a design with an explicit contract.
 
-### 3.1. Không nhầm `ConcurrentModificationException` với `IllegalStateException`
+### 3.1. Do Not Confuse `ConcurrentModificationException` with `IllegalStateException`
 
-`Iterator.remove()` có thể ném `IllegalStateException` nếu gọi trước `next()` hoặc gọi hai lần liên tiếp sau một lần `next()`. Đó là lỗi **trạng thái sử dụng Iterator**.
+`Iterator.remove()` can throw `IllegalStateException` if called before `next()` or called twice in a row after a single `next()`. That is an **Iterator usage state** error.
 
-`ConcurrentModificationException` thường liên quan tới việc iterator phát hiện một thay đổi không phù hợp của nguồn. Hai ngoại lệ có nguyên nhân và hướng sửa khác nhau; không nên viết một `catch (RuntimeException)` chung để che giấu chúng.
+`ConcurrentModificationException` generally relates to the iterator detecting an improper source modification. The two exceptions have different causes and fixes; do not write a broad `catch (RuntimeException)` to mask them.
 
-## 4. Thay đổi an toàn khi duyệt: `Iterator.remove()`
+## 4. Safe Modification While Iterating: `Iterator.remove()`
 
-Đối với iterator có hỗ trợ xóa, **chính iterator** có thể xóa phần tử nó vừa trả về bằng `Iterator.remove()`. Thao tác này là một **optional operation**: một số iterator không cho phép xóa và ném `UnsupportedOperationException`.
+For an iterator that supports removal, **the iterator itself** can remove the element it just returned via `Iterator.remove()`. This is an **optional operation**: some iterators disallow removal and throw `UnsupportedOperationException`.
 
-Lưu `IteratorRemoveSafeDemo.java`:
+Save `IteratorRemoveSafeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -149,36 +149,36 @@ after iterator = [keep, keep2]
 after removeIf = [keep]
 ```
 
-Giải thích:
+Explanation:
 
-1. `it.next()` xác định phần tử hiện tại.
-2. `it.remove()` yêu cầu iterator xóa phần tử vừa trả về và cập nhật trạng thái duyệt tương ứng theo hợp đồng của nó.
-3. `tags.removeIf(...)` là API cấp collection (từ Java 8), rõ ràng hơn khi mục đích chỉ là xóa mọi phần tử khớp điều kiện và nguồn có hỗ trợ chỉnh sửa.
+1. `it.next()` identifies the current element.
+2. `it.remove()` instructs the iterator to remove the element just returned and update traversal state accordingly per its contract.
+3. `tags.removeIf(...)` is a collection-level API (since Java 8), clearer when the goal is simply removing all elements matching a condition and the source supports editing.
 
-**Phạm vi an toàn:** đây là các cách thao tác đúng khi không có nguồn ghi khác can thiệp trái phép. Chúng **không biến một `ArrayList` thành concurrent collection**. Nếu thread khác có thể sửa cùng danh sách, vẫn cần synchronization hoặc thiết kế ownership phù hợp.
+**Scope of safety:** these are valid operations when no other writer interferes improperly. They **do not turn an `ArrayList` into a concurrent collection**. If other threads can mutate the same list, synchronization or proper ownership design is still required.
 
-### 4.1. Cách sai thường gặp trong `for-each`
+### 4.1. Common Mistake in `for-each`
 
-`for (T x : list)` sử dụng iterator của collection trong nhiều trường hợp. Vì vậy, xóa trực tiếp từ danh sách trong thân vòng lặp có thể làm iterator không hợp lệ:
+`for (T x : list)` uses the collection's iterator in many cases. Consequently, removing directly from the list inside the loop body can invalidate the iterator:
 
 ```java
-// MẪU SAI: không thực thi đoạn này trong ứng dụng.
+// WRONG PATTERN: do not execute this in an application.
 // for (String tag : tags) {
 //     if (tag.startsWith("drop-")) {
-//         tags.remove(tag); // Sửa list ngoài iterator đang duyệt.
+//         tags.remove(tag); // Modifies list outside the active iterator.
 //     }
 // }
 ```
 
-*Đoạn trên là pseudocode được comment để chỉ lỗi, không phải ví dụ đầy đủ.* Sử dụng `removeIf(...)`, `Iterator.remove()` (khi được hỗ trợ) hoặc tạo danh sách mới qua `stream().filter(...)`. Việc xóa có gây CME ở một lần chạy cụ thể hay không không phải tiêu chí để kết luận mã đúng.
+*The snippet above is commented-out pseudocode illustrating an error, not a complete example.* Use `removeIf(...)`, `Iterator.remove()` (when supported), or build a new list via `stream().filter(...)`. Whether removal happens to trigger CME in a specific run is not the criterion for judging code correctness.
 
-### 4.2. `ListIterator.add()` và `set()`
+### 4.2. `ListIterator.add()` and `set()`
 
-`ListIterator` mở rộng `Iterator` để hỗ trợ (khi list cho phép) `add`, `set` và duyệt hai chiều. Khi cần thêm phần tử tại vị trí đang duyệt của một danh sách mutable, dùng chính `ListIterator.add()` thay vì `list.add()` bên ngoài. Nhưng đó vẫn là thao tác trên một collection không tự thread-safe.
+`ListIterator` extends `Iterator` to support (when the list permits) `add`, `set`, and bidirectional traversal. When adding an element at the current traversal position of a mutable list, use `ListIterator.add()` itself rather than `list.add()` outside. Even then, this remains an operation on a non-thread-safe collection.
 
-## 5. Sửa phần tử khác sửa cấu trúc
+## 5. Element Modification vs. Structural Modification
 
-Lưu `NonStructuralChangeDemo.java`:
+Save `NonStructuralChangeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -212,42 +212,42 @@ seen = [A, B2, C]
 values = [A, B2, C]
 ```
 
-Với `ArrayList`, `set` thay phần tử ở một index đã có nhưng không thay đổi kích thước danh sách, nên không bị xem là structural modification. Đây là một chương trình tuần tự có hành vi xác định.
+For `ArrayList`, `set` replaces an element at an existing index without changing the list size, so it is not considered a structural modification. This is a sequential program with deterministic behavior.
 
-**Không suy ra “set là an toàn giữa hai thread”.** Nếu thread A đang đọc các object trong list, thread B gọi `set` hoặc sửa trường mutable của object mà không có synchronization, chương trình vẫn có thể có data race, nhìn thấy giá trị cũ/mới không nhất quán hoặc vi phạm invariant của ứng dụng. CME không phát hiện tất cả những trường hợp đó.
+**Do not infer that "`set` is safe across two threads".** If thread A reads objects in the list while thread B calls `set` or mutates an object's mutable field without synchronization, the program can still suffer data races, observe inconsistent old/new values, or violate application invariants. CME does not detect all such cases.
 
-Tương tự, đối với `Map`, cập nhật value gắn với key đã có và thêm/xóa mapping mới là hai trường hợp khác nhau về cấu trúc. Chi tiết fail-fast cụ thể cần theo tài liệu của implementation, không coi mọi thao tác `put` đều giống nhau.
+Similarly, for a `Map`, updating the value associated with an existing key and adding/removing a mapping are two different structural cases. Exact fail-fast details must follow the implementation's documentation rather than assuming all `put` calls behave identically.
 
-## 6. Ba mô hình duyệt cần phân biệt
+## 6. Three Traversal Models to Distinguish
 
-| Loại duyệt | Nguồn tiêu biểu | Khi nguồn thay đổi lúc duyệt | Có bảo đảm là snapshot không? |
+| Traversal Type | Typical Sources | When Source Changes During Traversal | Guaranteed to Be a Snapshot? |
 | --- | --- | --- | --- |
-| **Fail-fast** | `ArrayList`, `HashMap` (view iterator), `LinkedList` | Có thể báo CME theo best effort nếu sửa không được phép | **Không** |
-| **Weakly consistent** | `ConcurrentHashMap`, `ConcurrentLinkedQueue` | Cho phép tiếp tục duyệt trong lúc cập nhật; có thể phản ánh **một số** cập nhật | **Không** |
-| **Snapshot iterator** | `CopyOnWriteArrayList` | Iterator nhìn vào ảnh chụp mảng tại thời điểm tạo iterator; cập nhật sau không làm thay đổi các phần tử tham chiếu đang duyệt | **Có snapshot cấu trúc/tham chiếu**, không phải deep copy |
+| **Fail-fast** | `ArrayList`, `HashMap` (view iterators), `LinkedList` | May throw CME on a best-effort basis if unauthorized mutation occurs | **No** |
+| **Weakly consistent** | `ConcurrentHashMap`, `ConcurrentLinkedQueue` | Allows traversal to proceed during updates; may reflect **some** updates | **No** |
+| **Snapshot iterator** | `CopyOnWriteArrayList` | Iterator sees a snapshot of the array at iterator creation time; later updates do not alter the reference elements being traversed | **Yes, structural/reference snapshot**, not deep copy |
 
-Không gom mọi collection thread-safe vào một loại duyệt. Ví dụ:
+Do not lump all thread-safe collections into one traversal model. For example:
 
-- `Collections.synchronizedList(new ArrayList<>())` là một **synchronized wrapper**, nhưng việc duyệt vẫn cần khóa thủ công trên wrapper.
-- `ConcurrentHashMap` cho phép thao tác read/write đồng thời với weakly consistent iteration; nó không cung cấp một ảnh chụp nguyên tử của toàn bộ map cho iterator.
-- `CopyOnWriteArrayList` thích hợp khi số lượt đọc/duyệt lớn hơn nhiều so với số lần cập nhật. Mỗi cập nhật tạo bản sao mảng nội bộ, nên chi phí ghi và bộ nhớ có thể cao.
-- `List.of(...)` tạo collection không cho thay đổi cấu trúc qua API; đây không phải cùng khái niệm với một “view” không cho sửa nhưng nguồn gốc vẫn có thể bị sửa.
+- `Collections.synchronizedList(new ArrayList<>())` is a **synchronized wrapper**, yet traversal still requires manual locking on the wrapper.
+- `ConcurrentHashMap` allows concurrent reads/writes with weakly consistent iteration; it does not give iterators an atomic snapshot of the whole map.
+- `CopyOnWriteArrayList` fits when reads/traversals vastly outnumber updates. Each update copies the internal array, so write and memory overhead can be high.
+- `List.of(...)` creates a collection that disallows structural modification through its API; this is not the same concept as an unmodifiable "view" whose original source can still be mutated.
 
-Các API này đều hiện hành. Chọn theo **yêu cầu quan sát dữ liệu** và tỷ lệ đọc/ghi, không chỉ dựa trên việc chúng có ném CME hay không.
+All of these APIs are current. Choose based on **data observation requirements** and read/write ratios, not merely on whether they throw CME.
 
-## 7. `ConcurrentHashMap`: weakly consistent, không phải fail-fast
+## 7. `ConcurrentHashMap`: Weakly Consistent, Not Fail-Fast
 
-`ConcurrentHashMap<K,V>` là map thiết kế cho truy cập đồng thời. Iterator, Spliterator và Enumeration của các view như `keySet()`/`entrySet()` không ném `ConcurrentModificationException` do thao tác cập nhật hợp lệ trên map. Chúng **weakly consistent**: có thể thấy một phần cập nhật xảy ra trong thời gian duyệt, nhưng không hứa rằng mọi entry mới sẽ xuất hiện hoặc iterator đại diện cho một trạng thái toàn bộ map tại một thời điểm duy nhất.
+`ConcurrentHashMap<K,V>` is a map designed for concurrent access. Iterators, Spliterators, and Enumerations of views such as `keySet()`/`entrySet()` do not throw `ConcurrentModificationException` on valid map updates. They are **weakly consistent**: they may observe some updates occurring during traversal, but do not promise that every new entry will appear or that the iterator represents the entire map state at a single point in time.
 
-Một vài giới hạn cần nhớ:
+Several limits to remember:
 
-1. **Không giả định snapshot:** iterator không phải ảnh chụp nhất quán của cả map.
-2. **Không giả định thứ tự:** `ConcurrentHashMap` không cam kết encounter order theo key.
-3. **Không điều khiển cùng iterator từ nhiều thread:** chính iterator được thiết kế để một thread sử dụng tại một thời điểm.
-4. **Các phép tổng hợp như `size()`, `isEmpty()`, `containsValue()`** có giá trị quan sát hữu ích nhất khi không có thay đổi đồng thời; đừng dùng `size` trong lúc ghi nhiều để thực hiện kiểm tra transaction.
-5. **Không có null key/null value:** nếu dữ liệu nghiệp vụ thiếu, chọn biểu diễn khác thay vì truyền null.
+1. **Do not assume a snapshot:** the iterator is not a consistent snapshot of the whole map.
+2. **Do not assume order:** `ConcurrentHashMap` does not guarantee key encounter order.
+3. **Do not drive the same iterator from multiple threads:** an iterator itself is designed for one thread at a time.
+4. **Aggregate operations like `size()`, `isEmpty()`, `containsValue()`** are most useful for observation when no concurrent changes are happening; do not use `size` during heavy writes for transactional checks.
+5. **No null keys / null values:** if business data is missing, choose another representation instead of passing null.
 
-Ví dụ sau dùng một thay đổi sau khi tạo iterator; ta **không in nội dung iterator** vì kết quả duyệt có thể khác theo thời điểm hoặc triển khai. Lưu `ConcurrentMapTraversalDemo.java`:
+The following example performs an update after creating the iterator; we **do not print the iterator's contents** because traversal results can vary by timing or implementation. Save `ConcurrentMapTraversalDemo.java`:
 
 ```java
 import java.util.Iterator;
@@ -291,21 +291,21 @@ final map = {alpha=1, beta=2}
 hits = 1000
 ```
 
-- Phần đầu minh họa iterator có thể tiếp tục duyệt dù map được cập nhật. **Không thể suy ra** từ stdout rằng iterator đã thấy `beta`.
-- `new TreeMap<>(map)` được thực hiện sau khi chương trình đã hoàn tất cập nhật, nhằm in key theo thứ tự xác định; nếu có writer khác chạy song song thì một lần copy cũng không tạo ảnh chụp nguyên tử của toàn bộ `ConcurrentHashMap`.
-- `merge("hits", 1, Integer::sum)` là phép cập nhật atomic theo khóa do `ConcurrentHashMap` hỗ trợ, nên 1.000 cập nhật song song mang lại tổng `1000` sau khi pipeline kết thúc.
+- The first part illustrates that the iterator can complete traversal even as the map is updated. **You cannot deduce** from stdout whether the iterator observed `beta`.
+- `new TreeMap<>(map)` is run after the program finishes updating, so keys print in deterministic order; if another writer were running concurrently, a single copy still would not form an atomic snapshot of the entire `ConcurrentHashMap`.
+- `merge("hits", 1, Integer::sum)` is a per-key atomic update supported by `ConcurrentHashMap`, so 1,000 parallel updates yield a total of `1000` after the pipeline completes.
 
-**Lưu ý về độ tuyến tính (linearizability):** Hợp đồng của cập nhật/tra cứu theo từng key không đồng nghĩa một phép quét nhiều entry thấy tất cả key tại cùng một thời điểm. Nếu nghiệp vụ cần bản ghi báo cáo nhất quán theo transaction, cần cơ chế snapshot/lock/version ở tầng thích hợp hoặc khả năng transaction của database.
+**Note on linearizability:** Per-key update/lookup contracts do not imply that a multi-entry scan sees all keys at the exact same instant. If business logic needs a transactionally consistent report, you need an appropriate snapshot/lock/versioning mechanism or database transactions.
 
-### 7.1. `ConcurrentLinkedQueue` và khả năng quan sát phần tử mới
+### 7.1. `ConcurrentLinkedQueue` and Visibility of New Elements
 
-`ConcurrentLinkedQueue` cũng có iterator weakly consistent, thường thích hợp cho hàng đợi không chặn. Nó không cung cấp một snapshot cố định để logic phân tích dữ liệu toàn cục; iterator có thể thấy hoặc không thấy các phần tử mới thêm trong khi đang duyệt. Nếu cần xử lý các phần tử theo giao thức queue, dùng `poll`/`offer` và các cơ chế handoff thích hợp thay vì dựa vào một vòng lặp iterator như một transaction.
+`ConcurrentLinkedQueue` also has a weakly consistent iterator, often suitable for non-blocking queues. It does not provide a fixed snapshot for global data analysis; the iterator may or may not see elements added during traversal. If elements must be consumed per queue protocol, use `poll`/`offer` and proper handoff mechanisms instead of relying on an iterator loop as a transaction.
 
-## 8. `CopyOnWriteArrayList`: iterator snapshot, nhưng không phải “đông cứng object”
+## 8. `CopyOnWriteArrayList`: Snapshot Iterator, Yet Not "Frozen Objects"
 
-`CopyOnWriteArrayList` duy trì mảng nội bộ theo chiến lược copy-on-write. Khi tạo iterator, iterator gắn với một snapshot của mảng **tại thời điểm tạo**. Thay đổi list sau đó không làm thay đổi tập tham chiếu mà iterator cũ đang duyệt.
+`CopyOnWriteArrayList` maintains an internal array using a copy-on-write strategy. When an iterator is created, it attaches to a snapshot of the array **at creation time**. Subsequent list changes do not alter the set of references the old iterator traverses.
 
-Lưu `CopyOnWriteSnapshotDemo.java`:
+Save `CopyOnWriteSnapshotDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -349,21 +349,21 @@ current = [B, C]
 iterator remove unsupported
 ```
 
-Những điều ví dụ chứng minh:
+What this example demonstrates:
 
-- Iterator cũ nhìn vào `A`, `B` dù current list đã là `B`, `C`.
-- `CopyOnWriteArrayList` iterator **không hỗ trợ `remove`, `set` hoặc `add`** thông qua chính iterator/listIterator.
-- Các thay đổi được lưu vào collection mới về mặt mảng chứa tham chiếu, nhưng không tạo deep copy từng object. Nếu phần tử là một `Account` mutable và thread khác sửa trường của Account, snapshot iterator có thể nhìn thấy state mới của object đó. “Snapshot” ở đây là **snapshot cấu trúc/tham chiếu**, không bảo đảm một ảnh chụp sâu, bất biến của toàn bộ object graph.
+- The old iterator sees `A`, `B` even though the current list is already `B`, `C`.
+- The `CopyOnWriteArrayList` iterator **does not support `remove`, `set`, or `add`** via the iterator/listIterator itself.
+- Changes are stored into a new backing array of references, without deep-copying individual objects. If an element is a mutable `Account` and another thread modifies an Account field, the snapshot iterator can observe that object's new state. "Snapshot" here means a **structural/reference snapshot**, not a deep, immutable snapshot of the entire object graph.
 
-Chi phí của copy-on-write thường chấp nhận được khi **đọc thường xuyên, ghi hiếm** (chẳng hạn danh sách listener hoặc cấu hình thay đổi ít). Nếu ghi liên tục hoặc list rất lớn, chi phí copy sẽ tăng; cân nhắc concurrent collection phù hợp hoặc mô hình lưu trữ khác.
+Copy-on-write cost is typically acceptable when **reads are frequent and writes are rare** (such as listener lists or infrequently changing config). If writes are frequent or the list is very large, copy costs grow; consider an appropriate concurrent collection or another storage model.
 
-## 9. `Collections.synchronizedList`: vẫn cần khóa khi duyệt
+## 9. `Collections.synchronizedList`: Locking Is Still Needed During Iteration
 
-`Collections.synchronizedList(...)` trả một wrapper đồng bộ cho các operation riêng lẻ. Tuy nhiên, **đi qua toàn bộ iterator không phải một operation duy nhất**: giữa các lần gọi `hasNext` và `next`, thread khác có thể thay đổi list nếu không bảo vệ toàn bộ chuỗi duyệt bằng cùng một lock.
+`Collections.synchronizedList(...)` returns a wrapper that synchronizes individual operations. However, **iterating through an entire iterator is not a single operation**: between `hasNext` and `next` calls, another thread can modify the list unless the entire traversal sequence is protected with the same lock.
 
-Tài liệu Oracle yêu cầu **tự đồng bộ trên chính wrapper** khi duyệt qua `Iterator`, `Spliterator` hoặc `Stream`. Mọi thread cũng phải truy cập collection nền thông qua wrapper hoặc cùng một cơ chế khóa. <https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html>
+Oracle's documentation requires **manually synchronizing on the wrapper itself** when traversing via `Iterator`, `Spliterator`, or `Stream`. All threads must also access the underlying collection exclusively through the wrapper or the same lock mechanism. <https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html>
 
-Lưu `SynchronizedTraversalDemo.java`:
+Save `SynchronizedTraversalDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -382,7 +382,7 @@ public class SynchronizedTraversalDemo {
         Thread writer = new Thread(() -> {
             try {
                 startWrite.await();
-                shared.add(4); // Dùng wrapper, tôn trọng khóa.
+                shared.add(4); // Uses wrapper, respects the lock.
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
@@ -415,19 +415,19 @@ observed = [1, 2, 3]
 after = [1, 2, 3, 4]
 ```
 
-Lời giải thích không phụ thuộc timing:
+Timing-independent explanation:
 
-1. `main` giữ monitor của `shared` trong **toàn bộ thời gian iterator chạy**.
-2. `startWrite.countDown()` giải phóng thread ghi đang chờ, nhưng `shared.add(4)` phải lấy monitor của synchronized wrapper. Nó không thể thực hiện cập nhật cho đến khi `main` rời khối `synchronized(shared)`.
-3. `writer.join()` bảo đảm thread ghi đã hoàn thành trước khi in `after`.
+1. `main` holds the monitor of `shared` for the **entire duration the iterator runs**.
+2. `startWrite.countDown()` releases the waiting writer thread, yet `shared.add(4)` must acquire the synchronized wrapper's monitor. It cannot perform the update until `main` exits the `synchronized(shared)` block.
+3. `writer.join()` ensures the writer thread has finished before printing `after`.
 
-Kết quả: vòng duyệt thấy ba phần tử ban đầu; phép ghi chỉ hoàn thành sau khi lock được giải phóng. Nếu các writer bỏ qua wrapper và gọi trực tiếp collection nền, ví dụ `backing.add(...)`, bảo đảm khóa của wrapper bị phá vỡ.
+Result: the loop sees the three initial elements; the write only completes after the lock is released. If writers bypass the wrapper and call the underlying collection directly, e.g., `backing.add(...)`, the wrapper's lock guarantee is broken.
 
-**Không nhầm:** đồng bộ khi duyệt không cho phép code bên trong khối khóa tự ý thay đổi cấu trúc list bằng `shared.add(...)` ngoài iterator rồi mong vẫn duyệt hợp lệ. Mutual exclusion xử lý **cạnh tranh giữa thread**; quy tắc không phá hỏng iterator vẫn phải được tuân thủ trong từng thread.
+**Do not confuse:** synchronizing during traversal does not permit code inside the lock block to arbitrarily modify the list structure via `shared.add(...)` outside the iterator and still expect valid traversal. Mutual exclusion handles **contention between threads**; the rule against invalidating an iterator must still be obeyed within each thread.
 
-### 9.1. Với `Collections.synchronizedMap` và các view
+### 9.1. With `Collections.synchronizedMap` and Views
 
-Đối với `Map` đã được bọc bằng `Collections.synchronizedMap(rawMap)`, khi duyệt `map.keySet()`/`entrySet()`, phải khóa trên **`map` wrapper**, không phải trên riêng view `keySet()`. Ví dụ:
+For a `Map` wrapped by `Collections.synchronizedMap(rawMap)`, when iterating `map.keySet()`/`entrySet()`, lock on the **`map` wrapper**, not on the `keySet()` view alone. For example:
 
 ```java
 Map<String, Integer> map =
@@ -435,27 +435,27 @@ Map<String, Integer> map =
 Set<String> keys = map.keySet();
 synchronized (map) {
     for (String key : keys) {
-        // Truy cập các mapping dưới cùng monitor map.
+        // Access mappings under the same map monitor.
     }
 }
 ```
 
-*Đây là snippet minh họa, cần import `Map`, `HashMap`, `Set` và `Collections` nếu đặt trong chương trình. Các sửa đổi đồng thời phải nhất quán dùng cùng wrapper/khóa.*
+*This is an illustrative snippet requiring imports for `Map`, `HashMap`, `Set`, and `Collections` when placed in a program. Concurrent modifications must consistently use the same wrapper/lock.*
 
-Đối với các sorted/navigable view hoặc submap, quy tắc khóa cũng phải tuân theo wrapper gốc như Javadoc hướng dẫn. Không tự suy đoán rằng `synchronized(view)` bảo vệ đầy đủ map gốc.
+For sorted/navigable views or submaps, locking rules must also follow the root wrapper as directed by the Javadoc. Never assume `synchronized(view)` fully protects the underlying map.
 
-## 10. Snapshot thực sự và sự khác biệt với unmodifiable view
+## 10. True Snapshots vs. Unmodifiable Views
 
-Khi cần xử lý một tập dữ liệu **ổn định tại thời điểm lấy mẫu**, có thể tạo **bản sao riêng** trong khi đã giữ khóa cần thiết (nếu nguồn đang được chia sẻ) rồi duyệt bản sao mà không giữ khóa lâu.
+When you need to process a dataset **stable at sampling time**, you can create a **private copy** while holding the required lock (if the source is shared) and then traverse the copy without holding the lock for long.
 
-Với một `List` được dùng tuần tự:
+For a `List` used sequentially:
 
-- `Collections.unmodifiableList(backing)` chỉ là **view không cho sửa thông qua view**. Nếu ai đó sửa `backing`, nội dung quan sát từ view có thể đổi.
-- `List.copyOf(backing)` (từ Java 10) tạo danh sách không sửa được theo hợp đồng và không bị thay đổi cấu trúc do chỉnh sửa về sau của `backing`. API có thể tái sử dụng instance nếu nguồn đã là list không sửa được phù hợp.
-- `List.of(...)` (Java 9+) là collection không sửa được, không nhận phần tử `null` và không cho thêm/xóa thông qua API.
-- Những giải pháp trên chỉ sao chép hoặc giữ **tham chiếu phần tử**; không tự sao chép sâu đối tượng mutable.
+- `Collections.unmodifiableList(backing)` is only a **view disallowing modification through the view**. If someone modifies `backing`, contents observed through the view can change.
+- `List.copyOf(backing)` (since Java 10) creates a contractually unmodifiable list whose structure is not affected by later edits to `backing`. The API may reuse an instance if the source is already a suitable unmodifiable list.
+- `List.of(...)` (Java 9+) is an unmodifiable collection that rejects `null` elements and disallows adding/removing via its API.
+- The options above only copy or hold **element references**; they do not deep-copy mutable objects.
 
-Lưu `UnmodifiableVsSnapshotDemo.java`:
+Save `UnmodifiableVsSnapshotDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -496,37 +496,37 @@ copy = [one, two]
 copy cannot be modified
 ```
 
-**Rất quan trọng với cập nhật đồng thời:** gọi `List.copyOf(sharedArrayList)` trong khi thread khác sửa `sharedArrayList` **không tự trở thành thao tác snapshot an toàn**. Đầu vào vẫn phải được đọc dưới quy tắc đồng bộ thích hợp, hoặc dùng cấu trúc có snapshot/transaction contract riêng.
+**Crucial for concurrent updates:** calling `List.copyOf(sharedArrayList)` while another thread modifies `sharedArrayList` **does not automatically become a safe snapshot operation**. The input must still be read under proper synchronization rules, or a structure with its own snapshot/transaction contract must be used.
 
-Nếu nguồn là `Collections.synchronizedList(...)` và mục tiêu là tạo snapshot cấu trúc, có thể:
+If the source is `Collections.synchronizedList(...)` and the goal is creating a structural snapshot, you can do:
 
 ```java
 List<String> snapshot;
 synchronized (shared) {
     snapshot = List.copyOf(shared);
 }
-// Duyệt snapshot sau khi đã thả khóa.
+// Traverse snapshot after releasing the lock.
 ```
 
-*Đoạn trên là snippet: `shared` phải là một synchronized list được khai báo ở bên ngoài. Tất cả writer phải tuân thủ cùng khóa; các phần tử mutable bên trong không được deep copy.*
+*The snippet above is illustrative: `shared` must be a synchronized list declared externally. All writers must obey the same lock; mutable elements inside are not deep-copied.*
 
-## 11. Streams, Spliterators và cập nhật đồng thời
+## 11. Streams, Spliterators, and Concurrent Updates
 
-`Collection.stream()` và `parallelStream()` dựa trên nguồn duyệt, thường là `Spliterator`. Với các nguồn không hỗ trợ concurrent modification, các thao tác trong pipeline cần **non-interfering**: không tự ý sửa nguồn đang được duyệt.
+`Collection.stream()` and `parallelStream()` rely on a traversal source, typically a `Spliterator`. For sources that do not support concurrent modification, operations in the pipeline must be **non-interfering**: do not modify the source currently being traversed.
 
-Ví dụ có rủi ro:
+Risky example:
 
 ```java
-// Sai thiết kế: sửa nguồn từ chính pipeline.
+// Flawed design: modifying the source from the pipeline itself.
 // List<Integer> values = new ArrayList<>(List.of(1, 2, 3));
 // values.stream().forEach(x -> values.add(x + 10));
 ```
 
-*Các dòng đã comment chỉ để minh họa lỗi, không phải code nên chạy.* Tùy implementation và thời điểm, chương trình có thể ném CME hoặc có những hành vi khác không đúng kỳ vọng. Đừng thử sửa bằng cách đổi `stream()` sang `parallelStream()`; parallel còn tăng phức tạp do interleaving giữa các nhánh.
+*The commented lines merely illustrate a bug, not code to run.* Depending on implementation and timing, the program may throw CME or behave unexpectedly. Do not try to fix it by switching `stream()` to `parallelStream()`; parallel adds complexity from interleaving across branches.
 
-Trong code thực tế, nếu mục tiêu là **tạo một kết quả khác** dựa trên dữ liệu gốc, dùng `map`/`filter`/`collect` hoặc `Stream.toList()`, không mutate chính nguồn trong pipeline.
+In real code, if the goal is **producing another result** from the original data, use `map`/`filter`/`collect` or `Stream.toList()`, rather than mutating the source inside the pipeline.
 
-Lưu `SafeStreamSnapshotDemo.java`:
+Save `SafeStreamSnapshotDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -564,56 +564,56 @@ original = [1, 2, 3, 4, 5, 6]
 snapshot = [1, 2, 3, 4, 5]
 ```
 
-Ở ví dụ này không có thread ghi đồng thời lên `original` khi đang tạo snapshot. `parallelStream` chỉ đọc một nguồn không sửa được, các lambda là stateless/non-interfering và kết quả được `sorted()` theo thứ tự rõ ràng. `Stream.toList()` có từ Java 16; nó trả list không sửa được. Nếu mục tiêu yêu cầu chạy **Java 8**, dùng `collect(Collectors.toList())` nhưng hãy kiểm tra hợp đồng danh sách kết quả theo nhu cầu.
+In this example, no thread concurrently writes to `original` while creating the snapshot. `parallelStream` only reads an unmodifiable source, lambdas are stateless/non-interfering, and the result is explicitly `sorted()`. `Stream.toList()` was added in Java 16 and returns an unmodifiable list. If the target requires running on **Java 8**, use `collect(Collectors.toList())` and verify the resulting list contract as needed.
 
-### 11.1. `parallelStream().forEach(sharedList::add)` là lỗi khác CME
+### 11.1. `parallelStream().forEach(sharedList::add)` Is a Different Bug from CME
 
-Một lỗi riêng biệt là cập nhật **kết quả chung** bằng `ArrayList` trong các task parallel:
+A separate error is updating a **shared result** using an `ArrayList` across parallel tasks:
 
 ```java
-// Sai: nhiều worker thêm vào cùng ArrayList không thread-safe.
+// Wrong: multiple workers add to the same non-thread-safe ArrayList.
 // List<Integer> result = new ArrayList<>();
 // numbers.parallelStream().forEach(result::add);
 ```
 
-Đây là **data race trên kết quả**, không chỉ là vấn đề fail-fast của nguồn. Có thể mất phần tử hoặc phá invariant. Thay bằng phép `collect(Collectors.toList())` cho phép thư viện quản lý các container trung gian. Khi cần concurrent aggregation, chọn collector/concurrent data structure có contract phù hợp.
+This is a **data race on the result**, not merely a source fail-fast issue. Elements can be lost or invariants broken. Replace with `collect(Collectors.toList())`, allowing the library to manage intermediate containers. When concurrent aggregation is needed, choose a collector or concurrent data structure with an appropriate contract.
 
-### 11.2. `Spliterator.CONCURRENT` không làm mọi thao tác an toàn
+### 11.2. `Spliterator.CONCURRENT` Does Not Make Every Operation Safe
 
-Một `Spliterator` có characteristic `CONCURRENT` mô tả **nguồn dữ liệu** cho phép cập nhật đồng thời theo chính sách đã công bố. Nó không bảo đảm một Spliterator object an toàn nếu hai thread cùng gọi `tryAdvance` trên chính object đó, cũng không biến toàn bộ phép tính thành transaction. Với `Spliterator.IMMUTABLE`, nguồn không được sửa cấu trúc khi traversal; hai cờ có ý nghĩa khác nhau.
+A `Spliterator` with the `CONCURRENT` characteristic describes a **data source** that permits concurrent updates according to its published policy. It does not guarantee that a Spliterator object is safe if two threads concurrently call `tryAdvance` on that same object, nor does it turn the entire computation into a transaction. With `Spliterator.IMMUTABLE`, the source cannot be structurally modified during traversal; the two flags mean different things.
 
-## 12. Atomicity và visibility: những gì không thể giải quyết bằng CME
+## 12. Atomicity and Visibility: What CME Cannot Solve
 
-Để thiết kế truy cập nhiều thread đúng, cần tách các khái niệm:
+To design multithreaded access properly, separate these concepts:
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 | --- | --- | --- |
-| **Thread safety** | Cấu trúc dữ liệu có giữ invariant khi nhiều thread thao tác hợp lệ không? | `ConcurrentHashMap.put`, `CopyOnWriteArrayList.add` |
-| **Atomicity** | Một thao tác gồm các bước có được xem là không bị xen giữa theo contract? | `ConcurrentHashMap.merge` cho một khóa |
-| **Visibility** | Thread đọc có quan sát các cập nhật đã được publish theo quy tắc đồng bộ không? | Khóa `synchronized` hoặc các quan hệ happens-before phù hợp |
-| **Snapshot consistency** | Nhiều phần tử/key trong một lượt đọc có thuộc cùng một thời điểm logic không? | Snapshot/transaction/lock bảo vệ toàn bộ lượt đọc |
-| **Fail-fast detection** | Có thông báo nghi ngờ cấu trúc nguồn bị sửa sai cách không? | CME của iterator `ArrayList` theo best effort |
+| **Thread safety** | Does the data structure maintain its invariants when multiple threads perform valid operations? | `ConcurrentHashMap.put`, `CopyOnWriteArrayList.add` |
+| **Atomicity** | Is a multi-step operation treated as un-interleaved per contract? | `ConcurrentHashMap.merge` for a single key |
+| **Visibility** | Do reading threads observe published updates under synchronization rules? | `synchronized` locks or appropriate happens-before relationships |
+| **Snapshot consistency** | Do multiple elements/keys in a single read pass belong to the same logical point in time? | Snapshot/transaction/lock protecting the entire read pass |
+| **Fail-fast detection** | Does it report suspected improper source structural modification? | Best-effort CME of `ArrayList` iterator |
 
-Các hàng này không thay thế lẫn nhau. Có một `ConcurrentHashMap` thread-safe không có nghĩa truy vấn `size()` và sau đó duyệt toàn bộ map là **một transaction atomic**. Có một `Collections.synchronizedList` cũng không có nghĩa mọi tổ hợp `if (!contains) add` đều atomic nếu không giữ khóa cho **toàn bộ** điều kiện và cập nhật.
+These rows do not substitute for one another. Having a thread-safe `ConcurrentHashMap` does not mean querying `size()` and then traversing the whole map is **one atomic transaction**. Having a `Collections.synchronizedList` does not mean every `if (!contains) add` combination is atomic unless the lock is held across **both** the check and the update.
 
-Ví dụ mẫu sai:
+Faulty pattern example:
 
 ```java
-// Hai thao tác riêng có thể bị xen giữa:
+// Two separate operations can be interleaved:
 // if (!map.containsKey(key)) {
 //     map.put(key, value);
 // }
 ```
 
-Khi nhiều thread chạy đoạn trên, có thể cả hai đều thấy key chưa tồn tại và cùng thử ghi. Trên `ConcurrentMap`, dùng `putIfAbsent` hoặc `computeIfAbsent` theo hợp đồng API. Trên map thông thường, dùng một khóa bao bọc cả kiểm tra và cập nhật hoặc thay bằng cấu trúc phù hợp.
+When multiple threads run the snippet above, both may see the key absent and both attempt to write. On `ConcurrentMap`, use `putIfAbsent` or `computeIfAbsent` per API contract. On ordinary maps, wrap both check and update with a single lock or switch to an appropriate structure.
 
-Không coi thêm `volatile` vào tham chiếu `List` là cách biến mọi phép thay đổi cấu trúc bên trong list thành thread-safe. `volatile` cho tham chiếu không tự bảo vệ thao tác `add/remove` hay tạo snapshot của phần tử.
+Do not treat adding `volatile` to a `List` reference as a way to make internal structural changes thread-safe. `volatile` on the reference does not protect `add/remove` operations or create snapshots of elements.
 
-## 13. Cập nhật số đếm đồng thời đúng cách: `merge` và `LongAdder`
+## 13. Updating Concurrent Counts Properly: `merge` and `LongAdder`
 
-`ConcurrentHashMap.merge(key, value, remappingFunction)` hỗ trợ cập nhật atomic cho một key. Với lượng cập nhật lớn, một `LongAdder` cho mỗi khóa có thể giảm tranh chấp ở bộ đếm. Sau khi **tất cả tác vụ đã hoàn thành**, `LongAdder.sum()` cho kết quả tích lũy đã có; nếu vẫn có thread đang tăng, `sum()` không phải snapshot atomic của mọi lần tăng đồng thời.
+`ConcurrentHashMap.merge(key, value, remappingFunction)` supports atomic per-key updates. Under high update contention, a `LongAdder` per key can reduce counter contention. Once **all tasks have finished**, `LongAdder.sum()` returns the accumulated total; if threads are still incrementing, `sum()` is not an atomic snapshot of all concurrent increments.
 
-Lưu `ConcurrentCounterDemo.java`:
+Save `ConcurrentCounterDemo.java`:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -646,81 +646,81 @@ ok = 3000
 keys = 1
 ```
 
-Trong ví dụ, `computeIfAbsent` an toàn khi nhiều thread cùng cần tạo counter cho key `ok`; sau đó mỗi task cập nhật `LongAdder`. `parallel().forEach(...)` là terminal operation, khi lời gọi trở về thì các action của pipeline đó đã kết thúc. Lúc này lấy `sum()` cho giá trị chính xác 3.000 trong ví dụ.
+In this example, `computeIfAbsent` is safe when multiple threads simultaneously need to create a counter for the key `ok`; each task then increments the `LongAdder`. `parallel().forEach(...)` is a terminal operation, so when the call returns, all actions of that pipeline have completed. Calling `sum()` at that point yields the exact value 3,000 in the example.
 
-**Không lấy nguyên tắc này làm cớ cho mọi side effect trong Stream:** phép cập nhật ở đây có thiết kế concurrent/atomic rõ ràng và bài toán cần cập nhật trạng thái chung. Với việc chỉ tổng hợp số từ dữ liệu, `mapToInt(...).sum()` hoặc một collector chuẩn vẫn thường đơn giản và dễ review hơn.
+**Do not use this pattern as an excuse for arbitrary side effects in Streams:** the update here uses an explicit concurrent/atomic design and the problem requires updating shared state. For simply aggregating numbers from data, `mapToInt(...).sum()` or a standard collector is still usually simpler and easier to review.
 
-## 14. Không có CME không có nghĩa có thứ tự hoặc đúng nghiệp vụ
+## 14. No CME Does Not Mean Ordered or Business-Correct
 
-Ba trường hợp dễ gây hiểu lầm:
+Three misleading scenarios:
 
-1. **Weakly consistent iterator hoàn thành:** không có exception, nhưng số entry hoặc giá trị nó đọc được có thể không phù hợp cho báo cáo cần nhất quán.
-2. **Snapshot iterator hoàn thành:** nó đọc cấu trúc tại thời điểm tạo iterator, nên có thể **không thấy** cập nhật mới mà nghiệp vụ muốn hiển thị tức thời.
-3. **Iterator của `ArrayList` không ném CME:** cũng không chứng minh không có thread nào đã can thiệp; nó chỉ chứng minh lần chạy cụ thể không phát hiện sửa đổi theo điều kiện đang quan sát.
+1. **A weakly consistent iterator finishes:** no exception occurred, yet the entry count or values read may be unsuitable for a report requiring consistency.
+2. **A snapshot iterator finishes:** it read the structure at iterator creation time, so it can **miss** new updates that business logic expects to display immediately.
+3. **An `ArrayList` iterator does not throw CME:** this also does not prove no other thread interfered; it only proves that the specific run did not detect a modification under observed conditions.
 
-Nếu cần đọc “tất cả đơn hàng đã hoàn thành tại thời điểm T”, bạn phải định nghĩa rõ T và cơ chế lấy ảnh chụp/transaction. Nếu cần tiêu thụ công việc đến liên tục, nên dùng queue/protocol dành cho concurrent processing. Chỉ thay `ArrayList` bằng `CopyOnWriteArrayList` hoặc `ConcurrentHashMap` không thể tự bảo đảm tất cả yêu cầu nghiệp vụ.
+If you need to read "all orders completed at time T", you must explicitly define T and the snapshot/transaction mechanism. If you need to consume continuously arriving work, use a queue/protocol designed for concurrent processing. Merely swapping `ArrayList` for `CopyOnWriteArrayList` or `ConcurrentHashMap` cannot automatically satisfy all business requirements.
 
-### 14.1. Bộ dữ liệu “không cho sửa” chưa chắc bất biến sâu
+### 14.1. An "Unmodifiable" Dataset Is Not Necessarily Deeply Immutable
 
-`List.of(accountA, accountB)` không cho thêm/xóa phần tử qua list, nhưng `accountA.setBalance(...)` (nếu object mutable) vẫn có thể sửa đối tượng mà các thread đọc qua danh sách. Danh sách không sửa được không biến tất cả phần tử bên trong thành immutable object; vẫn cần thiết kế value object, safe publication hoặc synchronization phù hợp.
+`List.of(accountA, accountB)` prevents adding/removing elements through the list, yet `accountA.setBalance(...)` (if the object is mutable) can still mutate the object that threads read through the list. An unmodifiable list does not turn every element inside into an immutable object; proper value object design, safe publication, or synchronization is still needed.
 
-## 15. Chọn chiến lược theo yêu cầu
+## 15. Choosing a Strategy by Requirement
 
-| Tình huống | Gợi ý | Lý do/giới hạn |
+| Situation | Suggestion | Rationale / Limits |
 | --- | --- | --- |
-| Duyệt/xóa theo điều kiện trong một thread | `Iterator.remove()` hoặc `removeIf(...)` | Thay đổi được thực hiện theo API hợp lệ; không làm nguồn tự thread-safe |
-| Đọc/ghi có cùng monitor, cần iteration nhất quán | `Collections.synchronizedList` + `synchronized(wrapper)` cho toàn bộ duyệt | Tất cả đường truy cập phải tuân thủ cùng khóa; có thể chặn writer |
-| Nhiều thread cập nhật/truy vấn map | `ConcurrentHashMap` | Atomic cho nhiều operation theo key; iterator weakly consistent |
-| Danh sách chủ yếu đọc, rất ít cập nhật | `CopyOnWriteArrayList` | Iterator snapshot cấu trúc; ghi tốn chi phí copy |
-| Cần xử lý tập phần tử cố định | Snapshot được tạo an toàn (ví dụ `List.copyOf` dưới lock) | Chỉ snapshot nông; việc tạo snapshot cũng cần an toàn |
-| Cần kết quả mới từ dữ liệu không bị thay đổi | `stream().filter(...).toList()` / collector | Tách nguồn và kết quả; không sửa source trong pipeline |
-| Cần tổng hợp tại một thời điểm transaction | Snapshot/transaction/khóa được thiết kế riêng | Iterator concurrent thông thường không bảo đảm snapshot đa khóa |
-| Cần nhiều tác vụ tăng counter cùng key | `ConcurrentHashMap.merge` hoặc `LongAdder` | Dùng đúng API atomic; `sum()` khi có writer vẫn đang chạy không phải snapshot |
+| Conditional traversal/removal in a single thread | `Iterator.remove()` or `removeIf(...)` | Modifications follow valid API; does not make source thread-safe |
+| Reads/writes share a monitor, consistent iteration needed | `Collections.synchronizedList` + `synchronized(wrapper)` for the entire traversal | All access paths must obey the same lock; may block writers |
+| Multiple threads updating/querying a map | `ConcurrentHashMap` | Atomic for many per-key operations; weakly consistent iterators |
+| Mostly-read list, very rare updates | `CopyOnWriteArrayList` | Structural snapshot iterator; writes incur copy overhead |
+| Processing a fixed set of elements | Safely created snapshot (e.g., `List.copyOf` under lock) | Shallow snapshot only; creating the snapshot itself must be safe |
+| Needing a new result from unchanged data | `stream().filter(...).toList()` / collector | Separates source and result; do not mutate source in pipeline |
+| Needing aggregation at a transactional point in time | Dedicated snapshot/transaction/locking | Normal concurrent iterators do not guarantee multi-key snapshots |
+| Multiple tasks incrementing a counter on the same key | `ConcurrentHashMap.merge` or `LongAdder` | Use proper atomic APIs; `sum()` while writers are running is not a snapshot |
 
-Để đưa ra lựa chọn chính xác, hãy xác định hai câu hỏi: **“Nguồn có thể thay đổi lúc đọc không?”** và **“Mỗi lượt đọc cần bảo đảm mức nhất quán nào?”**. Nếu câu trả lời thứ hai là “phải thấy toàn bộ cập nhật theo một thời điểm”, một iterator weakly consistent không phù hợp, dù nó không bao giờ ném CME.
+To make the right choice, answer two questions: **"Can the source change while being read?"** and **"What level of consistency does each read pass require?"** If the second answer is "must see all updates as of a single point in time", a weakly consistent iterator is unsuitable, even though it never throws CME.
 
-## 16. Kiểm thử đúng: không chờ CME để xác nhận safety
+## 16. Proper Testing: Do Not Wait for CME to Confirm Safety
 
-### 16.1. Test tuần tự cho vi phạm API
+### 16.1. Sequential Tests for API Violations
 
-Trường hợp `ArrayList` có thể kiểm thử dễ bằng một thread như chương trình `FailFastSingleThreadDemo`: tạo iterator, thay đổi cấu trúc ngoài iterator, sau đó gọi `next()`. Đây là test để hiểu implementation/hành vi điển hình. Nhưng **không** viết unit test kết luận “code an toàn” chỉ vì một lần chạy không ném exception.
+The `ArrayList` case is easy to test on a single thread like `FailFastSingleThreadDemo`: create an iterator, structurally modify outside the iterator, then call `next()`. This tests understanding of typical implementation behavior. However, **never** write a unit test concluding "the code is safe" just because a single run did not throw an exception.
 
-### 16.2. Test concurrency có ràng buộc quan sát rõ
+### 16.2. Concurrency Tests with Explicit Observation Constraints
 
-Hãy kiểm thử **invariant** của ứng dụng: không mất dữ liệu, không trùng xử lý, không sai số đếm, đáp ứng điều kiện khóa/snapshot. Dùng `CountDownLatch`, `ExecutorService`, `Future` hoặc cơ chế phối hợp phù hợp để tạo lịch chạy có kiểm soát; không chỉ dùng `Thread.sleep(...)` để cầu mong hai thread đụng nhau.
+Test application **invariants**: no lost data, no duplicate processing, no wrong counts, locking/snapshot requirements met. Use `CountDownLatch`, `ExecutorService`, `Future`, or proper coordination mechanisms to enforce controlled schedules rather than relying on `Thread.sleep(...)` hoping two threads collide.
 
-Ví dụ `SynchronizedTraversalDemo` dùng `CountDownLatch` để đảm bảo writer chỉ cố cập nhật sau khi thread đọc đã nắm monitor, nên stdout xác định. Test số đếm `ConcurrentCounterDemo` đảm bảo tác vụ kết thúc trước khi so tổng.
+For example, `SynchronizedTraversalDemo` uses `CountDownLatch` to ensure the writer attempts to update only after the reader thread already holds the monitor, making stdout deterministic. The `ConcurrentCounterDemo` test ensures tasks complete before checking the total.
 
-Các kỹ thuật stress test/race detector có thể tìm ra lỗi, nhưng **không chứng minh mọi lịch chạy đều đúng**. Đọc contract của kiểu collection cùng Java Memory Model vẫn là điều bắt buộc khi thiết kế đồng thời.
+Stress tests and race detectors can uncover bugs, yet **they do not prove every schedule is correct**. Reading the collection type's contract alongside the Java Memory Model remains mandatory in concurrent design.
 
-### 16.3. Đừng kiểm thử số lần hoặc thời điểm ném CME
+### 16.3. Do Not Test CME Count or Timing
 
-Đừng viết logic dạng:
+Do not write logic like:
 
 ```java
-// Thiết kế không đúng:
+// Incorrect design:
 // try {
 //     process(list.iterator());
 // } catch (ConcurrentModificationException ex) {
-//     // Giả sử vừa phát hiện một writer, rồi tự retry mãi.
+//     // Assumes a writer was just detected, and retries forever.
 // }
 ```
 
-*Đây là snippet minh họa lỗi, không phải chương trình runnable.* Vì không có bảo đảm CME xuất hiện với mọi thay đổi, cách dùng exception để làm tín hiệu synchronization/retry không đúng. Nếu cần retry do thay đổi phiên bản, dùng versioning/locking/transaction hoặc giao thức optimistic concurrency riêng, có điều kiện kiểm tra atomic và quy tắc retry hữu hạn.
+*This is a bug-illustrating snippet, not a runnable program.* Because there is no guarantee CME appears for every change, using the exception as a synchronization/retry signal is wrong. If retries due to version changes are needed, use explicit versioning/locking/transactions or an optimistic concurrency protocol with atomic checks and bounded retry rules.
 
-## 17. Bài tập áp dụng
+## 17. Practice Exercises
 
-**Bài 1 — Structural modification:** Một `ArrayList` có `[A, B, C]`; tạo iterator rồi gọi `list.set(1, "B2")`. Thao tác có thay đổi cấu trúc không? Tại sao kết quả khác với `list.add("D")`?
+**Exercise 1 — Structural modification:** An `ArrayList` has `[A, B, C]`; create an iterator and call `list.set(1, "B2")`. Does the operation modify structure? Why does the outcome differ from `list.add("D")`?
 
-**Bài 2 — Chọn đúng API:** Cần xóa các phần tử có tên bắt đầu bằng `temp-` trên một `ArrayList` chỉ dùng trong một thread. Hãy viết lời giải bằng `removeIf` và bằng `Iterator.remove`.
+**Exercise 2 — Choosing the right API:** You need to remove elements whose names start with `temp-` from an `ArrayList` used only in one thread. Write solutions using `removeIf` and `Iterator.remove`.
 
-**Bài 3 — Nhiều thread truy cập Map:** Nhiều thread đếm số event theo key; vì sao `ConcurrentHashMap.merge(key, 1, Integer::sum)` phù hợp hơn `HashMap.put(key, map.getOrDefault(key, 0) + 1)`?
+**Exercise 3 — Multiple threads accessing a Map:** Multiple threads count events by key; why is `ConcurrentHashMap.merge(key, 1, Integer::sum)` more suitable than `HashMap.put(key, map.getOrDefault(key, 0) + 1)`?
 
-**Bài 4 — Snapshot hay cập nhật mới:** Một màn hình cần liệt kê tất cả listener tại thời điểm bắt đầu phát sự kiện. Tại sao `CopyOnWriteArrayList` có thể phù hợp? Khi có listener mới được thêm trong lúc phát, nó có nằm trong iterator đã tạo trước đó không?
+**Exercise 4 — Snapshot or live updates:** A screen needs to list all listeners present when an event broadcast starts. Why might `CopyOnWriteArrayList` be suitable? If a new listener is added during the broadcast, does it appear in the previously created iterator?
 
-**Bài 5 — Giới hạn bảo đảm:** Nếu iterator của `ConcurrentHashMap` không ném CME khi writer đang cập nhật, liệu có thể dùng kết quả duyệt để báo cáo tổng tiền chính xác tại một thời điểm? Giải thích.
+**Exercise 5 — Guarantee limits:** If a `ConcurrentHashMap` iterator does not throw CME while a writer updates, can you use the traversal result to report an exact point-in-time total amount? Explain.
 
-Lời giải thực hành cho bài 2–3, lưu `FailFastPractice.java`:
+Hands-on solutions for exercises 2–3, save `FailFastPractice.java`:
 
 ```java
 import java.util.ArrayList;
@@ -767,33 +767,33 @@ iteratorRemove = [keep, done]
 login = 200
 ```
 
-Đáp án bài 1: `set` thay thế phần tử tại index đã có và không đổi cấu trúc `ArrayList`; `add` thêm phần tử và thay đổi cấu trúc. Bài 4: iterator snapshot của `CopyOnWriteArrayList` không thấy phần tử thêm sau thời điểm tạo iterator. Bài 5: không; weakly consistent traversal không phải atomic snapshot của nhiều entry.
+Answers: Exercise 1: `set` replaces an element at an existing index and does not change the structure of `ArrayList`; `add` adds an element and modifies structure. Exercise 4: the snapshot iterator of `CopyOnWriteArrayList` does not see elements added after iterator creation time. Exercise 5: no; weakly consistent traversal is not an atomic multi-entry snapshot.
 
-## 18. Checklist để review code Collection
+## 18. Collection Code Review Checklist
 
-- Tôi có đang sửa cấu trúc nguồn `ArrayList`/`HashMap` trong lúc iterator/stream vẫn duyệt không?
-- Thay đổi được thực hiện qua iterator hợp lệ, `removeIf` hay một API khác đúng contract?
-- Có nhiều thread đọc/ghi cùng collection không? Nếu có, synchronization/ownership nằm ở đâu?
-- Tôi có đang dùng `ConcurrentModificationException` như tín hiệu đảm bảo đồng bộ, kiểm thử an toàn hoặc trigger retry không?
-- Tôi có nhầm cập nhật phần tử với structural modification hoặc nhầm “không có CME” với “không có data race”?
-- `Collections.synchronizedList` đã được khóa khi **duyệt cả iterator**, và mọi writer có tuân thủ cùng wrapper không?
-- `ConcurrentHashMap` có phù hợp với yêu cầu visibility per-key nhưng không yêu cầu snapshot toàn map không?
-- `CopyOnWriteArrayList` có đáp ứng tỷ lệ đọc/ghi, và tôi có hiểu snapshot chỉ nông?
-- Nếu tạo `List.copyOf`/snapshot từ nguồn đang cập nhật, tôi đã bảo vệ **quá trình tạo bản sao** chưa?
-- Stream/parallelStream có tránh side effect gây non-interference và shared mutable state?
-- Kiểm thử có xác nhận invariant, completion/visibility/atomicity thay vì chỉ mong CME?
-- Dữ liệu báo cáo có thật sự cần transaction hoặc consistency mạnh hơn hợp đồng iterator?
+- Am I modifying the structure of `ArrayList`/`HashMap` while an iterator/stream is still traversing it?
+- Are changes performed via a valid iterator, `removeIf`, or another contract-compliant API?
+- Are multiple threads reading/writing the same collection? If so, where do synchronization and ownership live?
+- Am I using `ConcurrentModificationException` as a synchronization guarantee, safety check, or retry trigger?
+- Am I confusing element updates with structural modifications, or confusing "no CME" with "no data race"?
+- Is `Collections.synchronizedList` locked across the **entire iterator traversal**, and do all writers obey the same wrapper?
+- Does `ConcurrentHashMap` fit per-key visibility requirements without requiring a full-map snapshot?
+- Does `CopyOnWriteArrayList` match the read/write ratio, and do I understand the snapshot is shallow?
+- If creating `List.copyOf`/snapshots from an actively updated source, have I protected **the copy creation step**?
+- Do Stream/parallelStream operations avoid side effects that cause interference or shared mutable state?
+- Do tests verify invariants, completion/visibility/atomicity instead of merely expecting CME?
+- Does reporting data genuinely require transactions or stronger consistency than iterator contracts provide?
 
-## 19. Tài liệu API Oracle hiện hành
+## 19. Current Oracle API Documentation
 
-- Java SE 26 — `ArrayList`, fail-fast chỉ là best effort: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html
+- Java SE 26 — `ArrayList`, best-effort fail-fast: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html
 - Java SE 26 — `ConcurrentModificationException`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ConcurrentModificationException.html
 - Java SE 26 — `Iterator`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html
-- Java SE 26 — `Collection`, chính sách synchronization do implementation quyết định: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html
+- Java SE 26 — `Collection`, synchronization policy decided by implementation: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collection.html
 - Java SE 26 — `Collections.synchronizedList` / `synchronizedMap`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html
 - Java SE 26 — `ConcurrentHashMap`, weakly consistent iteration: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
 - Java SE 26 — `CopyOnWriteArrayList`, snapshot iterator: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html
-- Java SE 26 — `java.util.concurrent`, memory consistency và concurrent collection: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html
-- Java SE 26 — `java.util.stream`, non-interference với nguồn: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
+- Java SE 26 — `java.util.concurrent`, memory consistency and concurrent collections: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html
+- Java SE 26 — `java.util.stream`, non-interference with source: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
 
-**Ghi nhớ:** fail-fast là **cảnh báo lỗi theo best effort**, không phải một cam kết đồng bộ. Khi có cập nhật đồng thời, hãy xác định mức nhất quán cần thiết và sử dụng đúng collection/khóa/snapshot/transaction. Iterator weakly consistent có thể cho phép duyệt khi cập nhật nhưng không cho snapshot nguyên tử; iterator snapshot giữ cấu trúc cũ nhưng không phải deep copy. Tính đúng đắn đến từ hợp đồng và cách thiết kế, không đến từ việc một lần chạy có ném `ConcurrentModificationException` hay không.
+**Remember:** fail-fast is a **best-effort bug warning**, not a synchronization guarantee. Under concurrent updates, determine the required consistency level and choose the right collection/lock/snapshot/transaction. Weakly consistent iterators allow traversal during updates without providing an atomic snapshot; snapshot iterators preserve old structure without deep-copying. Correctness comes from contracts and design, not from whether a single run happens to throw `ConcurrentModificationException`.

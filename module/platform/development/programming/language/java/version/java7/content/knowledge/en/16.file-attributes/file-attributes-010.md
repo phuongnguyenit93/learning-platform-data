@@ -1,26 +1,26 @@
-# FileStore và kiểm tra dung lượng khả dụng trong Java
+# `FileStore` and Checking Available Space in Java
 
-## 1. Bài toán: ứng dụng sẽ ghi dữ liệu vào đâu và còn bao nhiêu chỗ?
+## 1. The Problem: Where Will the Application Write Data and How Much Room Remains?
 
-Một dịch vụ xử lý upload, xuất báo cáo, sao lưu hoặc giải nén thường cần biết **nơi lưu file đích còn bao nhiêu dung lượng**. Nếu chỉ gọi `Files.size(file)`, ta biết độ dài logic của một file nhưng không biết còn bao nhiêu byte trên ổ. Nếu chỉ đo dung lượng nơi chạy chương trình, ta có thể đo nhầm volume khi thư mục đích nằm trên mount/drive khác.
+A service handling uploads, report exports, backups, or archive extraction often needs to know **how much space remains where the destination file will be stored**. Calling only `Files.size(file)` tells you the logical length of one file, not how many bytes remain on the drive. Measuring space at the program's working directory can measure the wrong volume if the target directory sits on another mount or drive.
 
-Java NIO.2 có `java.nio.file.FileStore`, được giới thiệu trong Java 7 và **vẫn được hỗ trợ hiện nay**. Nó biểu diễn một vùng lưu trữ do filesystem provider định nghĩa: có thể là partition, volume, storage pool, filesystem hoặc một thiết bị/vùng lưu trữ trừu tượng.
+Java NIO.2 provides `java.nio.file.FileStore`, introduced in Java 7 and **still supported today**. It represents a storage area defined by a file-system provider: a partition, volume, storage pool, file system, or abstract storage device/region.
 
-Cách lấy file store chứa thư mục đích:
+How to obtain the file store containing the destination directory:
 
 ```java
 import java.nio.file.Files;
 import java.nio.file.FileStore;
 import java.nio.file.Path;
 
-// destinationDirectory đã tồn tại và ứng dụng có quyền truy cập.
+// destinationDirectory already exists and the application has access permission.
 Path destinationDirectory = Path.of("data", "uploads");
 FileStore store = Files.getFileStore(destinationDirectory);
 ```
 
-Đoạn trên là **minh họa trong phương thức** có xử lý `IOException`. Nó không phải chương trình độc lập. `Path.of(...)` có từ Java 11; ví dụ đầy đủ trong bài dùng **JDK 17+**.
+This is **illustrative inside a method** with `IOException` handling. It is not a standalone program. `Path.of(...)` dates from Java 11; the complete example in this lesson uses **JDK 17+**.
 
-Sau đó có thể truy vấn:
+You can then query:
 
 ```java
 long totalBytes = store.getTotalSpace();
@@ -29,141 +29,141 @@ long usableBytes = store.getUsableSpace();
 boolean readOnly = store.isReadOnly();
 ```
 
-Ba giá trị dung lượng là `long` tính bằng **byte**; các phương thức dung lượng có thể ném `IOException`.
+The three capacity values are `long` measured in **bytes**; capacity methods can throw `IOException`.
 
-**Kết luận phải nhớ ngay:** `FileStore.getUsableSpace()` chỉ là **ước lượng/gợi ý tại thời điểm đọc**, không dự trữ không gian. Dù hệ thống báo đủ chỗ, các thao tác tạo file, ghi, flush, đóng stream và publish kết quả vẫn có thể thất bại vì I/O, quota hoặc thay đổi đồng thời. Phải xử lý các lỗi đó thật sự.
+**Key takeaway to remember immediately:** `FileStore.getUsableSpace()` is only an **estimate/hint at read time**—it does not reserve space. Even when the system reports plenty of room, creating files, writing, flushing, closing streams, and publishing results can still fail due to I/O, quotas, or concurrent modifications. You must handle those real errors.
 
-## 2. Ba chỉ số dung lượng quan trọng
+## 2. Three Important Capacity Metrics
 
-### 2.1. `getTotalSpace()` — dung lượng tổng
+### 2.1. `getTotalSpace()` — Total Capacity
 
 ```java
 long total = store.getTotalSpace();
 ```
 
-Đây là dung lượng tổng của **file store** được provider báo về. Nó không phải dung lượng còn trống và không phải kích thước của file ở đường dẫn đang xem.
+This is the total capacity of the **file store** reported by the provider. It is not free space and not the size of the file at the inspected path.
 
-Nếu tổng byte vượt `Long.MAX_VALUE`, API Java 17 quy định kết quả là `Long.MAX_VALUE`. Không nên giả định một giá trị `long` sẽ đo được dung lượng của mọi storage không giới hạn một cách chính xác tuyệt đối.
+If total bytes exceed `Long.MAX_VALUE`, the Java 17 API specifies returning `Long.MAX_VALUE`. Do not assume a `long` measures virtually unlimited storage with absolute exactness.
 
-### 2.2. `getUnallocatedSpace()` — byte chưa cấp phát
+### 2.2. `getUnallocatedSpace()` — Unallocated Bytes
 
 ```java
 long unallocated = store.getUnallocatedSpace();
 ```
 
-Con số này phản ánh byte **chưa được cấp phát** trong file store theo cách provider diễn giải. Nó không nhất thiết là số byte tiến trình Java có quyền sử dụng. Chẳng hạn hệ thống có thể dành chỗ riêng hoặc áp quota cho tài khoản.
+This figure reflects **unallocated** bytes in the file store as interpreted by the provider. It is not necessarily the number of bytes the Java process is permitted to use. For instance, the system may reserve space or enforce per-account quotas.
 
-Theo Java API, giá trị là một **hint**, không bảo đảm có thể sử dụng số byte đó trong tương lai. Những thay đổi I/O bên ngoài JVM có thể khiến số đo không còn đúng ngay lập tức.
+Per the Java API, the value is a **hint**, not a guarantee those bytes can be used in the future. I/O outside the JVM can immediately invalidate the measurement.
 
-### 2.3. `getUsableSpace()` — số byte khả dụng đối với JVM
+### 2.3. `getUsableSpace()` — Bytes Available to the JVM
 
 ```java
 long usable = store.getUsableSpace();
 ```
 
-Phương thức này được mô tả là số byte có thể sử dụng bởi **JVM hiện tại** trên file store. Khi cần xét **nơi đích có khả năng đáp ứng một thao tác ghi**, đây thường là chỉ số nên tham khảo trước.
+This method is documented as the number of bytes available to the **current JVM** on the file store. When checking **whether a destination can likely accommodate a write operation**, this is usually the metric to inspect first.
 
-Tuy nhiên:
+However:
 
-- `usable` không phải giao kèo rằng có thể ghi chắc chắn lượng byte đó.
-- Có thể thay đổi tức thời vì luồng khác, process khác, quota, filesystem mạng hoặc các hoạt động I/O.
-- Không xác nhận thư mục cụ thể có cho phép tạo file.
-- Không phản ánh trọn vẹn mọi yêu cầu allocation, block overhead và metadata.
-- Không thay thế giới hạn quota do ứng dụng tự quản lý giữa nhiều người dùng.
+- `usable` is not a contract that that exact byte count can definitely be written.
+- It can change instantly due to other threads, other processes, quotas, network file systems, or I/O activity.
+- It does not confirm whether a specific directory allows creating files.
+- It does not fully reflect allocation requirements, block overhead, and metadata.
+- It does not replace application-managed quotas across multiple users.
 
-### 2.4. Bảng phân biệt
+### 2.4. Comparison Table
 
-| API | Thông tin trả về | Dùng để | Giới hạn |
+| API | Information Returned | Use For | Limitations |
 | --- | --- | --- | --- |
-| `store.getTotalSpace()` | Tổng byte file store | Capacity dashboard | Không phải free space |
-| `store.getUnallocatedSpace()` | Byte chưa cấp phát | Theo dõi filesystem | Không bảo đảm JVM dùng được |
-| `store.getUsableSpace()` | Byte JVM được báo có thể dùng | Cảnh báo/chấp nhận sơ bộ | Không bảo đảm I/O thành công |
-| `Files.size(path)` | Độ dài logic một file | Ước lượng payload nguồn | Không phải dung lượng volume |
-| `store.isReadOnly()` | File store có read-only không | Kiểm tra điều kiện chặn ghi | Không nói mọi thư mục đều writable |
-| `Files.isWritable(path)` | Dấu hiệu được phép ghi tại path hiện tại | Kiểm tra quyền sơ bộ | Không bảo đảm lần ghi tiếp theo |
+| `store.getTotalSpace()` | Total file-store bytes | Capacity dashboards | Not free space |
+| `store.getUnallocatedSpace()` | Unallocated bytes | File-system monitoring | Not guaranteed usable by JVM |
+| `store.getUsableSpace()` | Bytes reported usable by JVM | Preliminary warnings/checks | Does not guarantee I/O success |
+| `Files.size(path)` | Logical length of one file | Estimating source payload | Not volume capacity |
+| `store.isReadOnly()` | Whether file store is read-only | Checking write-blocking condition | Does not mean all directories are writable |
+| `Files.isWritable(path)` | Signal of write permission at current path | Preliminary permission check | Does not guarantee next write succeeds |
 
-**Không tự động suy ra `total = used + usable`.** `usable` có thể thấp hơn `unallocated` do reserved space, quyền hoặc quota; hệ thống lưu trữ với compression, snapshot và thin provisioning còn có cách tính riêng. Các giá trị cũng không được API hứa là một snapshot nguyên tử cùng thời điểm.
+**Do not automatically assume `total = used + usable`.** `usable` may be smaller than `unallocated` due to reserved space, permissions, or quotas; storage systems with compression, snapshots, and thin provisioning also calculate space differently. Nor does the API promise these values form an atomic snapshot taken at the exact same instant.
 
-## 3. Chọn đúng `FileStore` cho đường dẫn đích
+## 3. Selecting the Right `FileStore` for the Destination Path
 
-### 3.1. File chưa tồn tại: đo thư mục cha
+### 3.1. File Does Not Exist Yet: Measure the Parent Directory
 
-`Files.getFileStore(path)` nhận một `Path` tới file hoặc thư mục mà file store chứa nó cần được xác định. Nếu file đích **chưa tồn tại**, gọi trực tiếp với tên file mới có thể gây `NoSuchFileException` hoặc `IOException`.
+`Files.getFileStore(path)` takes a `Path` to an entry whose containing file store needs to be identified. If the destination file **does not exist yet**, calling it directly with the new filename can throw `NoSuchFileException` or `IOException`.
 
 ```java
 Path target = Path.of("data", "uploads", "new-report.zip");
 
-// Không nên truy vấn file chưa được tạo:
+// Do not query a file that has not been created yet:
 // FileStore store = Files.getFileStore(target);
 
 Path existingParent = target.getParent();
 FileStore store = Files.getFileStore(existingParent);
 ```
 
-Điều kiện: `existingParent` thực sự tồn tại, đã được xác minh thuộc vùng cho phép và có thể truy cập. Với path chỉ có tên file, `getParent()` có thể trả `null`; khi đó phải xác định thư mục đích một cách chủ động.
+Precondition: `existingParent` actually exists, has been verified within an allowed area, and is accessible. For a bare filename path, `getParent()` can return `null`; in that case resolve the destination directory explicitly.
 
-Nếu cần tạo cấu trúc thư mục đích, `Files.createDirectories(parent)` là một thao tác I/O riêng có thể thất bại; không dùng nó trên input không tin cậy mà thiếu kiểm tra root/authorization.
+If directory structure must be created, `Files.createDirectories(parent)` is a separate I/O operation that can fail; never run it on untrusted input without root containment and authorization checks.
 
-### 3.2. Đo nơi ghi thực, không đo nơi bắt đầu
+### 3.2. Measure Where Writing Actually Occurs, Not Where It Starts
 
-Một hệ thống có thể chạy từ ổ A nhưng ghi ra ổ B hoặc network share. Ví dụ:
+A system may run from drive A while writing to drive B or a network share. Example:
 
 ```java
 FileStore sourceStore = Files.getFileStore(sourceFile);
 FileStore destinationStore = Files.getFileStore(destinationDirectory);
 ```
 
-Khi quyết định liệu bản sao có đủ chỗ, xem `destinationStore.getUsableSpace()`. Dung lượng ở source không cho biết nơi nhận có đủ chỗ.
+When deciding if a copy has enough room, inspect `destinationStore.getUsableSpace()`. Source space says nothing about whether the destination has enough room.
 
-Một pipeline upload cũng có thể có **hai vị trí ghi**:
+An upload pipeline can also have **two write locations**:
 
 ```text
 HTTP stream
    |
    v
-Staging temp trên volume A
+Staging temp on volume A
    |
    v
-Bản kết quả trên volume B
+Final output on volume B
 ```
 
-Khi đó cả hai volumes đều có thể cần kiểm tra và xử lý lỗi riêng. `Files.createTempFile(...)` không có tham số directory tạo trong vùng tạm mặc định; vùng này có thể **khác file store đích**. Nếu staging cần ở gần đích, dùng `Files.createTempFile(destinationDirectory, prefix, suffix)`.
+Both volumes may need separate checks and error handling. `Files.createTempFile(...)` without a directory argument creates files in the default temp area, which may be **on a different file store from the destination**. If staging should sit near the destination, use `Files.createTempFile(destinationDirectory, prefix, suffix)`.
 
-### 3.3. Mount points và symbolic link
+### 3.3. Mount Points and Symbolic Links
 
-Trong hệ thống có mount riêng dưới một thư mục, chỉ vì hai path có prefix chuỗi giống nhau không có nghĩa chúng nằm cùng volume. Symbolic link cũng có thể dẫn tới filesystem khác.
+On systems with separate mounts under a directory, two paths sharing a string prefix do not necessarily reside on the same volume. Symbolic links can also cross into different file systems.
 
-`Files.getFileStore` định vị theo provider và đường dẫn thực tế; nếu ứng dụng thay đổi mount, đổi tệp hoặc di chuyển path, thông tin đã giữ trước đó có thể không còn phù hợp. Theo tài liệu, hành vi của `FileStore` được giữ sau khi path liên quan bị xóa/chuyển sang store khác là **phụ thuộc implementation**.
+`Files.getFileStore` resolves according to the provider and real path; if the application changes mounts, swaps files, or moves paths, previously held store info may no longer apply. Per the docs, behavior of a retained `FileStore` after the associated path is deleted or moved to another store is **implementation-dependent**.
 
-Đừng cache con số `usable` từ lúc khởi động dịch vụ để ra quyết định nhiều giờ sau.
+Never cache a `usable` count from service startup to make decisions hours later.
 
-## 4. Tính dung lượng dự phòng mà không overflow
+## 4. Computing Reserve Headroom Without Overflow
 
-Một thao tác ghi thường cần nhiều hơn số byte payload: có thể có metadata, block allocation, staging, tệp tạm hay cấu trúc chỉ mục. Ứng dụng có thể đặt `reserveBytes` theo policy để tránh sử dụng hết phần chỗ trống.
+A write operation typically needs more than just payload bytes: there may be metadata, block allocation, staging, temp files, or index structures. Applications can define `reserveBytes` by policy to avoid consuming all remaining space.
 
-Ví dụ chính sách giả lập:
+Conceptual policy example:
 
 ```text
-usable  = 1,000 byte
-payload =   800 byte
-reserve =   100 byte
-=> Có thể đi tiếp theo hint: 800 + 100 <= 1000
+usable  = 1,000 bytes
+payload =   800 bytes
+reserve =   100 bytes
+=> Can proceed per hint: 800 + 100 <= 1000
 
-usable  = 1,000 byte
-payload =   950 byte
-reserve =   100 byte
-=> Cảnh báo hoặc từ chối sớm: vượt phần dự phòng
+usable  = 1,000 bytes
+payload =   950 bytes
+reserve =   100 bytes
+=> Warn or reject early: exceeds reserve headroom
 ```
 
-Dùng `long` thay vì `int`. Đừng kiểm tra bằng:
+Use `long` rather than `int`. Do not check using:
 
 ```java
 return usable >= payload + reserve;
 ```
 
-vì `payload + reserve` có thể **tràn số nguyên `long`**, dẫn tới kết quả sai.
+because `payload + reserve` can **overflow `long`**, yielding a wrong result.
 
-Phiên bản không dùng phép cộng có nguy cơ tràn:
+Overflow-safe version avoiding risky addition:
 
 ```java
 static boolean hasHeadroom(
@@ -176,36 +176,36 @@ static boolean hasHeadroom(
 }
 ```
 
-Điều kiện bảo vệ:
+Guards:
 
-1. Ba tham số không âm.
-2. `reserve` không lớn hơn `usable` trước phép trừ.
-3. `payload` không lớn hơn phần còn lại.
+1. All three parameters are non-negative.
+2. `reserve` does not exceed `usable` before subtraction.
+3. `payload` does not exceed the remaining headroom.
 
-Phương thức này chỉ trả **quyết định theo công thức dung lượng**. Không đặt chỗ thực, không chứng minh quyền ghi và không xét toàn bộ overhead. Có thể dùng tên `probablyEnoughSpace` hay `hasHeadroom` thay vì `willWriteSuccessfully`.
+This method returns only an **arithmetic capacity-policy decision**. It does not reserve real space, prove write permissions, or account for all overhead. Names like `probablyEnoughSpace` or `hasHeadroom` are better than `willWriteSuccessfully`.
 
-### 4.1. Biên số học
+### 4.1. Arithmetic Boundary Cases
 
-| `usable` | `payload` | `reserve` | Kết quả |
+| `usable` | `payload` | `reserve` | Result |
 | ---: | ---: | ---: | --- |
-| 1.000 | 800 | 100 | `true` |
-| 1.000 | 950 | 100 | `false` |
-| 1.000 | 900 | 100 | `true` |
-| 1.000 | 901 | 100 | `false` |
-| 0 | 0 | 0 | `true` — chỉ về số học, không bảo đảm ghi |
+| 1,000 | 800 | 100 | `true` |
+| 1,000 | 950 | 100 | `false` |
+| 1,000 | 900 | 100 | `true` |
+| 1,000 | 901 | 100 | `false` |
+| 0 | 0 | 0 | `true` — arithmetic only, no write guarantee |
 | 0 | 1 | 0 | `false` |
-| 1.000 | -1 | 0 | `false` |
-| `Long.MAX_VALUE` | `Long.MAX_VALUE` | 1 | `false`, không tràn |
+| 1,000 | -1 | 0 | `false` |
+| `Long.MAX_VALUE` | `Long.MAX_VALUE` | 1 | `false`, no overflow |
 
-Nếu payload gồm nhiều file, cộng các `Files.size` bằng `Math.addExact` hoặc xử lý tổng có kiểm soát overflow. Không ép size xuống `int` trước khi cộng.
+If a payload spans multiple files, sum `Files.size` values with `Math.addExact` or overflow-safe accumulation. Never cast sizes down to `int` before summing.
 
-### 4.2. Không biết trước độ lớn của file
+### 4.2. Unknown File Size Up Front
 
-HTTP upload hoặc giải nén có thể không biết chính xác tổng byte sẽ ghi. Không coi `payload=0` là một “bằng chứng đủ chỗ”. Cần giới hạn byte **trong khi đọc/ghi**, áp quota và dọn staging nếu vượt ngưỡng.
+HTTP uploads or archive extractions may not know total bytes to be written in advance. Do not treat `payload=0` as “proof of enough space”. Enforce byte limits **while reading/writing**, enforce quotas, and clean up staging if thresholds are exceeded.
 
-Với file nén, kích thước archive **không phải** dung lượng giải nén; ứng dụng phải giới hạn cả tổng byte được giải nén và số entry theo chính sách an toàn.
+For compressed archives, the archive size **is not** the extracted size; applications must bound both total extracted bytes and entry counts per security policy.
 
-## 5. `isReadOnly` và `Files.isWritable`: bổ sung, không thay thế phép ghi
+## 5. `isReadOnly` and `Files.isWritable`: Complementary, Not Substitutes for Writing
 
 ```java
 boolean readOnly = store.isReadOnly();
@@ -213,12 +213,12 @@ boolean writableDirectory =
         Files.isWritable(destinationDirectory);
 ```
 
-- `isReadOnly() == true` nói file store không hỗ trợ thao tác ghi/thay đổi file. Đó là dấu hiệu mạnh để dừng trước khi ghi.
-- `isReadOnly() == false` **không** nói mọi directory trên volume có thể ghi.
-- `Files.isWritable(directory)` kiểm tra khả năng truy cập tại thời điểm gọi theo khả năng provider; quyền và filesystem có thể đổi ngay sau đó.
-- Cả hai không bảo đảm quota còn đủ.
+- `isReadOnly() == true` means the file store does not support write/modification operations. It is a strong signal to stop before writing.
+- `isReadOnly() == false` **does not** mean every directory on the volume is writable.
+- `Files.isWritable(directory)` probes accessibility at call time per provider capabilities; permissions and file-system state can change right afterward.
+- Neither guarantees sufficient quota remains.
 
-Một kiểm tra chặn sớm:
+An early-blocking check:
 
 ```java
 if (store.isReadOnly()
@@ -227,11 +227,11 @@ if (store.isReadOnly()
 }
 ```
 
-Đây là **minh họa** trong phương thức có import `IOException` và các biến có sẵn. Sau đó vẫn phải xử lý lỗi khi thật sự `Files.newOutputStream`, `Files.copy`, `Files.move` hoặc `Files.write`.
+This is **illustrative** inside a method importing `IOException` with existing variables. Afterward, you must still handle errors during actual `Files.newOutputStream`, `Files.copy`, `Files.move`, or `Files.write`.
 
-**Không dùng `Files.isWritable` làm một cơ chế authorization hoàn chỉnh.** Với đường dẫn không tin cậy, ứng dụng còn phải xét root, symlink, path traversal và quyền của người dùng theo hệ thống.
+**Never use `Files.isWritable` as a complete authorization mechanism.** For untrusted paths, applications must also evaluate roots, symlinks, path traversal, and user privileges per system model.
 
-## 6. `FileStore` còn cho biết gì ngoài dung lượng?
+## 6. What Else Does `FileStore` Expose Besides Space?
 
 ### 6.1. `name()`, `type()`
 
@@ -240,7 +240,7 @@ String name = store.name();
 String type = store.type();
 ```
 
-Hai chuỗi này có định dạng **phụ thuộc filesystem provider** và hệ điều hành. Chúng thích hợp cho chẩn đoán, không phải cơ sở quyết định dung lượng. Không giả định mọi volume Windows sẽ cho cùng `type()` hay `name()` tương ứng drive letter theo một khuôn duy nhất.
+Both strings have formats **dependent on the file-system provider** and OS. They suit diagnostics, not capacity decisions. Do not assume every Windows volume returns the same `type()` or a `name()` formatted uniformly by drive letter.
 
 ### 6.2. `supportsFileAttributeView(...)`
 
@@ -254,30 +254,30 @@ boolean posix = store.supportsFileAttributeView(
         PosixFileAttributeView.class);
 ```
 
-Theo Java API, `BasicFileAttributeView` luôn được hỗ trợ khi gọi method này. `PosixFileAttributeView`, `DosFileAttributeView`, `AclFileAttributeView` và các view khác có thể có hoặc không tùy provider. Hỗ trợ view không có nghĩa caller có quyền sửa mọi thuộc tính.
+Per the Java API, `BasicFileAttributeView` is always supported by this method. `PosixFileAttributeView`, `DosFileAttributeView`, `AclFileAttributeView`, and other views may or may not exist depending on the provider. View support does not mean the caller has privilege to modify all attributes.
 
-Đối với network file store, provider mặc định cũng có thể không bảo đảm kiểm tra attribute view chính xác trong mọi trường hợp (theo lưu ý của API). Đây là **kiểm tra tính năng**, không phải kiểm tra chỗ trống.
+For network file stores, the default provider also may not guarantee accurate attribute-view checks in all cases (per the API note). This is a **feature check**, not a free-space check.
 
 ### 6.3. `getBlockSize()`
 
-`getBlockSize()` có từ Java 10. Nó trả byte trên mỗi block nếu provider hỗ trợ, nhưng có thể ném `UnsupportedOperationException` hoặc `IOException`.
+`getBlockSize()` dates from Java 10. It returns bytes per block if supported by the provider, or throws `UnsupportedOperationException` or `IOException`.
 
 ```java
 try {
     long blockSize = store.getBlockSize();
     System.out.println(blockSize);
 } catch (UnsupportedOperationException notAvailable) {
-    // Không có số block-size từ provider này.
+    // No block-size figure from this provider.
 }
 ```
 
-Đoạn này cần được đặt trong phương thức xử lý `IOException`. Không bắt buộc phải dùng `getBlockSize` để làm bài toán preflight cơ bản. Có block size cũng không cho ứng dụng quyền **reserve** các block.
+This snippet must sit inside a method handling `IOException`. Using `getBlockSize` is not mandatory for basic preflight checks. Knowing block size also does not give an application the ability to **reserve** blocks.
 
 ### 6.4. `getAttribute(String)`
 
-`FileStore.getAttribute` hỗ trợ một số metadata đặc thù dạng `view-name:attribute-name` nếu provider có. Không có một danh sách tên attribute mở rộng chung cho mọi file store. Với attribute đặc thù, kiểm tra hỗ trợ và xử lý `UnsupportedOperationException`/`IOException` thay vì giả định giống nhau giữa ZFS, NTFS, ZIP hoặc storage mạng.
+`FileStore.getAttribute` supports certain provider-specific metadata in `view-name:attribute-name` form when offered by the provider. There is no universal list of extended attribute names across all file stores. For specialized attributes, verify support and handle `UnsupportedOperationException`/`IOException` instead of assuming ZFS, NTFS, ZIP, and network storage behave identically.
 
-### 6.5. `getFileStores()` khác `getFileStore(path)`
+### 6.5. `getFileStores()` vs. `getFileStore(path)`
 
 ```java
 for (FileStore s : FileSystems.getDefault().getFileStores()) {
@@ -285,18 +285,18 @@ for (FileStore s : FileSystems.getDefault().getFileStores()) {
 }
 ```
 
-Đây là **minh họa** cần import `java.nio.file.FileSystems` và `FileStore`. Method này liệt kê các stores mà filesystem mặc định công bố, không phải “trả store của đường dẫn đích trước tiên”.
+This is **illustrative** requiring imports `java.nio.file.FileSystems` and `FileStore`. This method enumerates stores advertised by the default file system, not “returns the destination path's store first”.
 
-Không dùng `getFileStores().iterator().next()` để quyết định nơi ghi; ứng dụng cần **`Files.getFileStore(destinationDirectory)`**. Số lượng và thứ tự các stores không được giả định giống nhau giữa môi trường.
+Never use `getFileStores().iterator().next()` to decide where to write; applications need **`Files.getFileStore(destinationDirectory)`**. Store counts and order must not be assumed identical across environments.
 
-## 7. Quy đổi byte, MiB, GiB và tỷ lệ phần trăm
+## 7. Converting Bytes, MiB, GiB, and Percentages
 
-`FileStore` trả byte. Phải phân biệt:
+`FileStore` returns bytes. Distinguish:
 
-- `1 MB = 1.000.000 byte` và `1 GB = 1.000.000.000 byte` (hệ thập phân).
-- `1 MiB = 1.048.576 byte` và `1 GiB = 1.073.741.824 byte` (hệ nhị phân).
+- `1 MB = 1,000,000 bytes` and `1 GB = 1,000,000,000 bytes` (decimal).
+- `1 MiB = 1,048,576 bytes` and `1 GiB = 1,073,741,824 bytes` (binary).
 
-Nếu muốn hiển thị số GiB:
+Displaying GiB:
 
 ```java
 double gib = usableBytes / (1024.0 * 1024 * 1024);
@@ -304,9 +304,9 @@ System.out.printf(
         java.util.Locale.ROOT, "%.2f GiB%n", gib);
 ```
 
-Đây là đoạn minh họa, `usableBytes` đã được khai báo. Dùng `Locale.ROOT` giúp định dạng số không vô tình thay đổi theo locale khi ghi log có format cố định.
+This is an illustrative snippet where `usableBytes` is already declared. Using `Locale.ROOT` keeps number formatting consistent across locales in structured logs.
 
-**Tính toán chính sách nên giữ byte `long` gốc**, không so sánh số GiB làm tròn. Nếu cần phần trăm sử dụng:
+**Policy calculations should keep raw `long` bytes**, rather than comparing rounded GiB values. Computing usage percentage:
 
 ```java
 if (totalBytes > 0) {
@@ -317,15 +317,15 @@ if (totalBytes > 0) {
 }
 ```
 
-Chỉ là một phép đo mô tả theo chỉ số provider báo; không coi nó là phép đo dung lượng vật lý chính xác của sparse file, snapshot hay hệ storage có deduplication. Đừng chia khi `totalBytes == 0`.
+This is only a descriptive metric from provider-reported numbers; do not treat it as exact physical usage on sparse files, snapshots, or deduplicating storage. Avoid dividing when `totalBytes == 0`.
 
-## 8. Ví dụ Java 17+ chạy độc lập
+## 8. Standalone Runnable Java 17+ Example
 
-Ví dụ sau dùng **một workspace tạm riêng**. Chương trình tạo file nguồn 7 byte, đo `FileStore` ở **thư mục đích**, kiểm tra các trường hợp số học bằng dữ liệu giả lập rồi thực sự copy và kiểm tra nội dung. Cuối cùng nó xóa đúng workspace đã tạo; không xóa thư mục của người dùng.
+The following example uses an **isolated temporary workspace**. The program creates a 7-byte source file, measures `FileStore` at the **destination directory**, tests arithmetic boundary cases using simulated figures, then actually copies and verifies contents. Finally it deletes only the workspace it created, never user directories.
 
-Để stdout dễ kiểm tra giữa nhiều máy, ví dụ không in số GB thật. Có một dòng dựa trên chỉ số dung lượng thực `live.hasRoomForSeven`; giá trị dòng này có thể thay đổi theo máy hoặc thời điểm.
+To keep stdout easy to verify across machines, the example does not print actual GB figures. One line reflects live capacity `live.hasRoomForSeven`; that line's value can vary by machine or time.
 
-Tạo tệp **`FileStoreCapacityDemo.java`**:
+Create **`FileStoreCapacityDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -431,14 +431,14 @@ public final class FileStoreCapacityDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 FileStoreCapacityDemo.java
 java FileStoreCapacityDemo
 ```
 
-**Đầu ra thực tế đã được kiểm thử bằng `javac` và `java` (exit code 0):**
+**Actual output verified with `javac` and `java` (exit code 0):**
 
 ```text
 store.metricsNonNegative=true
@@ -454,45 +454,45 @@ checks=PASS
 workspace.cleaned=true
 ```
 
-#### Giải thích từng kết quả
+#### Explaining Each Result
 
-- `store.metricsNonNegative=true`: các con số dung lượng trả về không âm ở lần chạy thử.
-- `store.basicView=true`: attribute view cơ bản được công bố hỗ trợ.
-- `source.bytes=7`: file `payload.bin` chứa đúng 7 byte của chuỗi ASCII `storage` được mã hóa UTF-8.
-- `policy.allow=true`: yêu cầu 800 byte với dự phòng 100 byte được phép khi usable giả lập là 1.000.
-- `policy.rejectReserve=true`: payload 950 + dự phòng 100 lớn hơn usable 1.000.
-- `policy.rejectOverflow=true`: nhánh `Long.MAX_VALUE` bị từ chối đúng, không cộng tràn.
-- `policy.rejectNegative=true`: không chấp nhận payload âm.
-- `live.hasRoomForSeven=true`: **chỉ là kết quả của máy thử**, có thể là `false` ở môi trường khác; chương trình **không assert dòng này phải true**.
-- `copy.bytesEqual=true`: bản copy chứa bytes đúng trong bài thử.
-- `checks=PASS` và `workspace.cleaned=true`: phép kiểm tra logic thành công và workspace đã được dọn.
+- `store.metricsNonNegative=true`: returned capacity metrics are non-negative in this test run.
+- `store.basicView=true`: the basic attribute view is advertised as supported.
+- `source.bytes=7`: `payload.bin` holds the exact 7 bytes of UTF-8 encoded ASCII `"storage"`.
+- `policy.allow=true`: requesting 800 bytes with a 100-byte reserve is allowed when simulated `usable` is 1,000.
+- `policy.rejectReserve=true`: 950 payload + 100 reserve exceeds 1,000 usable.
+- `policy.rejectOverflow=true`: the `Long.MAX_VALUE` branch is rejected properly without overflow.
+- `policy.rejectNegative=true`: negative payloads are rejected.
+- `live.hasRoomForSeven=true`: **only the test machine's observation**, which could be `false` elsewhere; the program **does not assert this line must be true**.
+- `copy.bytesEqual=true`: the copy contains identical bytes in the test.
+- `checks=PASS` and `workspace.cleaned=true`: logic assertions passed and the workspace was cleaned up.
 
-**Điều ví dụ không hứa:** Không xác minh ACL/owner/permission của bản copy, không mô phỏng cạn đĩa thật, không bảo đảm `getUsableSpace` dự đoán chính xác lần ghi lớn hơn, và không chứng minh mọi filesystem provider hỗ trợ cùng khả năng.
+**What the example does not guarantee:** It does not verify ACL/owner/permissions on the copy, does not simulate real disk exhaustion, does not guarantee `getUsableSpace` accurately predicts larger writes, and does not prove every file-system provider offers identical capabilities.
 
-## 9. Thiết kế preflight trước upload hoặc copy trong sản phẩm thật
+## 9. Designing Production Preflight Checks Before Uploads or Copies
 
-Một trình tự hợp lý:
+A reasonable sequence:
 
 ```text
-Xác thực input và quyền ghi
+Validate input and write permissions
        |
-Chọn staging directory thuộc quyền ứng dụng
+Select an application-owned staging directory
        |
 Files.getFileStore(stagingDirectory)
        |
-Đọc isReadOnly, getUsableSpace và áp reserve/quota
+Read isReadOnly, getUsableSpace, and apply reserve/quota
        |
-Không đủ -> thông báo, từ chối sớm hoặc chọn nơi khác
-Có vẻ đủ -> ghi thực tế có kiểm soát
+Insufficient -> notify, reject early, or pick another location
+Looks enough -> write with bounded controls
        |
-Đóng streams/channels và kiểm tra kết quả
+Close streams/channels and check results
        |
-Đối chiếu bytes, kích thước, checksum theo yêu cầu
+Verify bytes, size, checksum per requirements
        |
-Publish hoàn chỉnh; dọn staging bị lỗi
+Publish complete result; clean up failed staging
 ```
 
-Một helper minh họa:
+An illustrative helper:
 
 ```java
 static boolean probablyEnough(
@@ -513,177 +513,177 @@ static boolean probablyEnough(
 }
 ```
 
-Đây là **phương thức minh họa trong lớp** có `hasHeadroom` và import `FileStore`, `Files`, `Path`, `IOException`. Nó không tạo path và không làm I/O để giữ chỗ; mọi kết quả `true` vẫn phải được theo sau bằng xử lý lỗi khi ghi thật.
+This is an **illustrative method inside a class** that has `hasHeadroom` and imports `FileStore`, `Files`, `Path`, `IOException`. It creates no paths and performs no I/O to reserve space; every `true` result must still be followed by real write error handling.
 
-### 9.1. Staging và tính nguyên tử
+### 9.1. Staging and Atomicity
 
-`Files.copy` không phải thao tác nguyên tử. Nếu copy bị ngắt, target có thể tồn tại nhưng thiếu nội dung. Một số hệ thống nên copy vào staging riêng, xác minh rồi mới publish.
+`Files.copy` is not an atomic operation. If copying is interrupted, the target can exist with incomplete content. Some systems should copy into isolated staging, verify, and only then publish.
 
-`Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)` chỉ khả thi nếu provider hỗ trợ và điều kiện filesystem cho phép; nó có thể ném `AtomicMoveNotSupportedException`. `ATOMIC_MOVE` không bảo đảm mọi hình thức durability/snapshot của dữ liệu và không làm `Files.copy` tự trở thành atomic.
+`Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)` is possible only when supported by the provider and permitted by file-system conditions; it can throw `AtomicMoveNotSupportedException`. `ATOMIC_MOVE` does not guarantee all forms of data durability/snapshots and does not make `Files.copy` atomic.
 
-### 9.2. Xử lý hết chỗ thực sự
+### 9.2. Handling Actual Out-of-Space Conditions
 
-Dù preflight thành công, write có thể ném `IOException` hoặc subclass tương ứng theo provider. Ứng dụng cần:
+Even when preflight succeeds, writing can throw `IOException` or a provider-specific subclass. The application must:
 
-- Dừng thao tác ghi và không công bố file dở dang.
-- Giữ exception gốc phục vụ chẩn đoán.
-- Dọn **chỉ staging do chính job sở hữu**.
-- Nếu cleanup lỗi, ghi nhận hoặc gắn suppressed exception phù hợp.
-- Cập nhật metric/alert, không tiếp tục vô hạn.
-- Không thử “giải phóng dung lượng” bằng cách tự xóa thư mục khác ngoài quyền sở hữu.
+- Stop writing and never publish a partial file.
+- Preserve the original exception for diagnostics.
+- Clean up **only staging owned by that job**.
+- If cleanup fails, log or attach a suppressed exception appropriately.
+- Update metrics/alerts instead of retrying indefinitely.
+- Never attempt to “free space” by deleting other directories outside its ownership.
 
-Không cố tạo file rất lớn chỉ để kiểm tra ổ đĩa có đủ chỗ: điều đó tiêu tốn I/O và có nguy cơ ảnh hưởng dữ liệu của người khác.
+Never try creating a huge file just to probe whether the disk has enough room: that wastes I/O and risks harming other users' data.
 
-## 10. Quota, đồng thời và TOCTOU
+## 10. Quotas, Concurrency, and TOCTOU
 
-**TOCTOU** (*time of check to time of use*) nghĩa là điều kiện thay đổi giữa lúc kiểm tra và lúc sử dụng. Ví dụ:
+**TOCTOU** (*time of check to time of use*) means conditions change between checking and using. For example:
 
 ```text
 T0: getUsableSpace() -> 100 MiB
-T1: một process khác ghi 90 MiB
-T2: ứng dụng muốn ghi 50 MiB
+T1: another process writes 90 MiB
+T2: application attempts to write 50 MiB
 ```
 
-Dù T0 cho thấy đủ chỗ, ở T2 việc ghi có thể thất bại. Hai request cùng đọc số `usable` cũng có thể cùng vượt preflight và tranh một vùng trống.
+Even though T0 showed enough room, at T2 the write can fail. Two concurrent requests reading `usable` can both pass preflight and contend for the same free space.
 
-Giải pháp ở cấp ứng dụng có thể là quota/reservation nội bộ giữa các job và limit byte trong quá trình ghi. Tuy nhiên, đó vẫn **không đặt trước dung lượng cho những tiến trình khác ngoài ứng dụng**. Nếu cần snapshot/transaction thật, phải có cơ chế đặc thù của storage.
+Application-level solutions include internal quotas/reservations across jobs and byte limits while writing. Even so, those **do not reserve space against external processes**. When true snapshots or transactions are needed, storage-specific mechanisms are required.
 
-Đối với multi-tenant service, `getUsableSpace()` không thay thế quota business theo user/organization. Quota business còn phải xét tác vụ đang chạy, dung lượng đã đặt trước và chính sách thu hồi.
+For multi-tenant services, `getUsableSpace()` does not replace per-user/organization business quotas. Business quotas must also track active jobs, reserved space, and reclamation policies.
 
-## 11. Giới hạn cross-platform
+## 11. Cross-Platform Limitations
 
-### 11.1. Local disks và filesystem mạng
+### 11.1. Local Disks and Network File Systems
 
-Network share có thể cung cấp thông số dung lượng từ server, có cache hoặc bị ngắt kết nối. Các giá trị có thể biến động và provider có thể báo lỗi. Không suy từ một test trên local disk ra bảo đảm cho mọi storage.
+Network shares may report capacity from a remote server, use caching, or disconnect. Values can fluctuate and providers can throw errors. Never extrapolate guarantees for all storage from a single local-disk test.
 
-### 11.2. ZIP và filesystem ảo
+### 11.2. ZIP and Virtual File Systems
 
-Một ZIP filesystem có mô hình lưu trữ khác file system chứa chính archive bên ngoài. Không giả định mọi `FileStore` ảo đưa ra số byte phản ánh dung lượng vật lý còn trống của backing store.
+A ZIP file system has a storage model distinct from the file system holding the outer archive itself. Do not assume every virtual `FileStore` reports bytes matching the backing store's physical free space.
 
-### 11.3. Mount, quyền và symlink
+### 11.3. Mounts, Permissions, and Symlinks
 
-Nếu directory có symlink, mount alias hoặc được thay đổi trong lúc thao tác, một phép `Path.normalize()` chỉ xử lý **cấu trúc tên**, không xác minh đường thực. Không dùng `Files.getFileStore` như authorization checker; phải bảo vệ input, quyền truy cập, root cho phép và rủi ro race.
+If a directory contains symlinks, mount aliases, or is altered during operations, `Path.normalize()` only cleans **name syntax**, without resolving real storage paths. Never use `Files.getFileStore` as an authorization checker; protect inputs, access permissions, allowed roots, and race risks.
 
-### 11.4. Filesystem read-only và attr capability
+### 11.4. Read-Only File Systems and Attribute Capabilities
 
-Khi `isReadOnly()==true`, không nên cố ghi và suy rằng một kết quả `usable > 0` có nghĩa có thể ghi. Khi `supportsFileAttributeView("posix")==false`, không thể dùng POSIX attrs như thể được hỗ trợ. Hai nhóm thuộc tính này phải được hiểu độc lập với con số capacity.
+When `isReadOnly()==true`, do not try to write or assume `usable > 0` means writing is possible. When `supportsFileAttributeView("posix")==false`, POSIX attributes cannot be used as if supported. Capacity numbers and attribute-view capabilities must be understood independently.
 
-## 12. Hiệu năng, quan sát và cảnh báo
+## 12. Performance, Observability, and Alerting
 
-`FileStore` hữu ích cho monitor và cảnh báo khi dung lượng còn thấp. Một số metric ứng dụng có thể xuất:
+`FileStore` is useful for monitoring and alerting on low disk space. Sample application metrics to export:
 
 - `filestore_total_bytes`.
 - `filestore_unallocated_bytes`.
 - `filestore_usable_bytes`.
 - `filestore_read_only`.
-- `app_reserved_bytes` nếu ứng dụng có reservation logic riêng.
-- `write_failed_total` và `staging_cleanup_failed_total`.
+- `app_reserved_bytes` if the application implements its own reservation tracking.
+- `write_failed_total` and `staging_cleanup_failed_total`.
 
-Đây là tên metric **do ứng dụng tự đặt**, không phải các metric JVM tự cấp. Khi thu thập, thêm timestamp/nhận diện volume và hạn chế tiết lộ đường dẫn nhạy cảm. Với network filesystem, truy vấn quá dày có thể tốn chi phí hoặc gặp lỗi.
+These are **application-defined** metric names, not automatic JVM metrics. When collecting them, include timestamps/volume identifiers and avoid exposing sensitive paths. On network file systems, polling too frequently can add overhead or fail.
 
-Ngưỡng có thể dựa trên **GiB khả dụng**, **tỷ lệ sử dụng** hoặc tốc độ tiêu hao. Một volume rất lớn còn 10% khác một volume nhỏ còn 10%. Kết hợp cả ngưỡng tuyệt đối và phần trăm khi nghiệp vụ cần.
+Thresholds can be based on **usable GiB**, **utilization percentage**, or burn rate. 10% free on a huge volume differs vastly from 10% free on a tiny volume. Combine absolute and percentage thresholds when business logic calls for it.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why Is It Wrong? | Fix |
 | --- | --- | --- |
-| Dùng `getTotalSpace` để xem còn chỗ không | Total không phải free | Tham khảo `getUsableSpace` |
-| Dùng `getUnallocatedSpace` thay usable | Byte chưa cấp phát có thể không dùng được với JVM | Hiểu rõ quota/reserved |
-| Lấy store của working directory | Target có thể nằm trên volume khác | `Files.getFileStore(targetParent)` |
-| Lấy store của file mới chưa tồn tại | Có thể ném `IOException` | Đo thư mục đích hiện hữu |
-| Cho rằng `usable>=size` bảo đảm thành công | TOCTOU, quota, I/O và permission | Luôn xử lý lỗi ghi thật |
-| Dùng `payload+reserve` không guard | Có thể tràn `long` | So `payload <= usable-reserve` với kiểm tra |
-| Dùng `int` cho byte dung lượng | Tràn khi volume lớn | Dùng `long` |
-| Nhầm GB và GiB | Báo cáo lệch đơn vị | Ghi nhãn theo phép chia |
-| Chỉ đo lúc khởi động | Snapshot nhanh chóng lỗi thời | Đo gần thao tác hơn |
-| `isReadOnly()==false` nghĩa là mọi path writable | Quyền thư mục riêng | Kiểm tra thêm và thử I/O |
-| Đo mỗi vị trí publish, bỏ staging | Staging có thể ở volume khác | Đo mọi nơi sẽ ghi thật |
-| Chọn phần tử đầu của `getFileStores()` | Không gắn với đích | `Files.getFileStore(path)` |
-| Tin vào quota của OS như quota tenant | Không quản lý use cases đồng thời | Quota ứng dụng riêng |
-| Không xử lý file ghi dở | Rò dung lượng, file sai | Staging và cleanup |
-| Test bằng cách làm đầy ổ đĩa chung | Có thể gây hại môi trường | Fake hoặc quota test sandbox |
+| Using `getTotalSpace` to see how much room remains | Total is not free space | Consult `getUsableSpace` |
+| Using `getUnallocatedSpace` instead of usable | Unallocated bytes may be unusable by JVM | Account for quotas and reserved space |
+| Getting the store of the working directory | Target may be on another volume | `Files.getFileStore(targetParent)` |
+| Getting the store of a nonexistent new file | May throw `IOException` | Query the existing target directory |
+| Assuming `usable >= size` guarantees success | TOCTOU, quotas, I/O, and permissions | Always handle real write errors |
+| Writing `payload + reserve` unguarded | Can overflow `long` | Compare `payload <= usable - reserve` with guards |
+| Using `int` for byte capacities | Overflows on large volumes | Use `long` |
+| Confusing GB and GiB | Mismatched unit reporting | Label units according to divisor |
+| Measuring only at startup | Snapshots quickly go stale | Measure closer to the operation |
+| Assuming `isReadOnly()==false` means every path is writable | Per-directory permissions differ | Check further and handle I/O |
+| Measuring only publish destination, ignoring staging | Staging may sit on a different volume | Measure every real write location |
+| Taking the first element of `getFileStores()` | Unrelated to the target | `Files.getFileStore(path)` |
+| Relying on OS quotas as tenant quotas | Does not handle concurrent app use cases | Track application-level quotas |
+| Leaving partial files unhandled | Space leaks, corrupt files | Use staging and cleanup |
+| Testing by filling a shared disk | Can harm the environment | Use arithmetic fakes or isolated quota sandboxes |
 
-## 14. Kiểm thử đúng cho bài toán này
+## 14. Proper Testing for This Topic
 
-### 14.1. Unit tests của `hasHeadroom`
+### 14.1. Unit Tests for `hasHeadroom`
 
-Nên test các bộ (usable, payload, reserve) = (1000,800,100), (1000,950,100), (0,1,0), (0,0,0), giá trị âm và `Long.MAX_VALUE`. Đây là các test **quyết định số học**, có thể chạy trên mọi máy mà không cần tạo file thật.
+Test `(usable, payload, reserve)` combinations such as `(1000,800,100)`, `(1000,950,100)`, `(0,1,0)`, `(0,0,0)`, negative values, and `Long.MAX_VALUE`. These are **pure arithmetic tests** runnable on any machine without creating real files.
 
-### 14.2. Integration tests với FileStore thật
+### 14.2. Integration Tests with a Real `FileStore`
 
-Nên kiểm tra:
+Verify:
 
-- FileStore của một directory đã tồn tại truy vấn thành công.
-- File đích chưa tồn tại có thể gây lỗi; logic dùng parent.
-- Các chỉ số trả về có kiểu và điều kiện hợp lý theo API.
-- Tệp nhỏ có thể được tạo/sao chép trong workspace tạm.
-- Trường hợp read-only, quota thấp hoặc mất quyền bằng môi trường test được quản lý.
-- Vị trí target khác working directory và staging khác target.
-- Provider ảo/network nếu sản phẩm thực sự hỗ trợ chúng.
-- Lỗi I/O trong lúc ghi vẫn được xử lý dù preflight báo “đủ”.
+- `FileStore` of an existing directory queries successfully.
+- A nonexistent target file can fail; logic uses its parent.
+- Returned metrics satisfy API type and range contracts.
+- Small files can be created/copied in a temp workspace.
+- Read-only, low-quota, or permission-denied cases in a managed test environment.
+- Target location differing from working directory, and staging differing from target.
+- Virtual/network providers if actually supported by the product.
+- I/O errors during writing are still handled even when preflight reported “enough room”.
 
-Không kiểm thử bằng cách so `getUsableSpace()==một_số_GiB_cố_định`, bởi dung lượng luôn thay đổi. Cũng không cần tự làm đầy ổ đĩa người dùng để mô phỏng lỗi; dùng test filesystem/quota biệt lập.
+Never test by asserting `getUsableSpace() == a_fixed_GiB_number`, because available space constantly changes. Nor should you fill up a user's disk to simulate errors; use isolated test file systems or quota sandboxes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `FileStore` đại diện một tệp hay một vùng lưu trữ?  
-**Đáp án:** Một vùng lưu trữ do provider xác định.
+**Q1.** Does `FileStore` represent a file or a storage region?  
+**Answer:** A provider-defined storage region.
 
-**Câu 2.** Ba phương thức dung lượng khác nhau thế nào?  
-**Đáp án:** `getTotalSpace` là tổng; `getUnallocatedSpace` là byte chưa phân bổ; `getUsableSpace` là byte JVM được báo có thể dùng.
+**Q2.** How do the three space methods differ?  
+**Answer:** `getTotalSpace` is total; `getUnallocatedSpace` is unallocated bytes; `getUsableSpace` is bytes reported usable by the JVM.
 
-**Câu 3.** Có nên đo `getUsableSpace` trên ổ nguồn khi chuẩn bị copy sang ổ đích?  
-**Đáp án:** Không. Phải đo nơi dữ liệu sẽ ghi, thường là directory đích.
+**Q3.** Should you measure `getUsableSpace` on the source drive before copying to a destination drive?  
+**Answer:** No. Measure where data will be written, typically the destination directory.
 
-**Câu 4.** Khi file đích chưa tồn tại, lấy FileStore ở đâu?  
-**Đáp án:** Thư mục cha đích đã tồn tại, sau khi kiểm tra đường dẫn và quyền truy cập.
+**Q4.** When the target file does not exist yet, where do you obtain the `FileStore`?  
+**Answer:** The existing destination parent directory, after verifying the path and access permissions.
 
-**Câu 5.** `getUsableSpace` trả đủ byte nghĩa là file chắc chắn được tạo không?  
-**Đáp án:** Không. Đó chỉ là hint và không reserve dung lượng; mọi ghi vẫn phải xử lý `IOException`.
+**Q5.** Does `getUsableSpace` returning enough bytes mean file creation is guaranteed?  
+**Answer:** No. It is only a hint and does not reserve space; every write must still handle `IOException`.
 
-**Câu 6.** Vì sao check `payload+reserve` có thể sai?  
-**Đáp án:** Tràn `long`; dùng phép trừ có guard hoặc tính toán overflow-safe.
+**Q6.** Why can checking `payload+reserve` fail?  
+**Answer:** `long` overflow; use guarded subtraction or overflow-safe arithmetic.
 
-**Câu 7.** `isReadOnly()==false` có chứng minh path writable không?  
-**Đáp án:** Không. Quyền của thư mục/file và trạng thái I/O phải xét riêng.
+**Q7.** Does `isReadOnly()==false` prove a path is writable?  
+**Answer:** No. Directory/file permissions and I/O state must be checked separately.
 
-**Câu 8.** Sao một chương trình chạy ở container lại báo dung lượng khác host?  
-**Đáp án:** File stores, mount, quota và provider được nhìn thấy trong container có thể khác host; không tự suy từ host sang đường dẫn ứng dụng.
+**Q8.** Why might a program running in a container report different capacity from the host?  
+**Answer:** File stores, mounts, quotas, and providers visible inside the container can differ from the host; do not extrapolate from host to application path.
 
-**Câu 9.** Kích thước archive nén có cho biết số byte cần giải nén không?  
-**Đáp án:** Không. Cần limit/ước tính riêng cho nội dung sau giải nén.
+**Q9.** Does the size of a compressed archive tell you the bytes needed to extract it?  
+**Answer:** No. Enforce separate limits/estimates for decompressed contents.
 
-**Câu 10.** Đo đủ dung lượng có thay thế bước cleanup staging không?  
-**Đáp án:** Không. File copy có thể bị lỗi giữa chừng và để lại dữ liệu chưa hoàn chỉnh.
+**Q10.** Does measuring enough space replace staging cleanup?  
+**Answer:** No. File copying can still fail mid-way and leave incomplete data behind.
 
-## 16. Checklist áp dụng vào dự án
+## 16. Project Application Checklist
 
-- [ ] Đã xác định đúng **directory sẽ chứa dữ liệu** và directory này tồn tại.
-- [ ] Dùng `Files.getFileStore(destinationDirectory)` thay vì chọn một store tùy ý.
-- [ ] Đã phân biệt `total`, `unallocated`, `usable` và kích thước file.
-- [ ] Dùng `usable` như hint, không phải bảo đảm.
-- [ ] Đã xử lý `IOException` của truy vấn và thao tác ghi thực tế.
-- [ ] Xác định quota, reserve và loại dữ liệu cần cấp phát.
-- [ ] Tính bằng `long` byte, kiểm tra overflow/negative.
-- [ ] Không dùng số đã làm tròn GiB để quyết định chính sách.
-- [ ] Đã xét `isReadOnly`, permissions và mount/symlinks.
-- [ ] Đã đo nơi staging nếu khác volume publish.
-- [ ] Có giới hạn byte cho upload/giải nén không biết trước kích thước.
-- [ ] Có chính sách nhiều request đồng thời và dữ liệu thay đổi.
-- [ ] Có staging, xác minh, publish và cleanup khi copy lỗi.
-- [ ] Đã kiểm thử bằng fake số học cùng integration test provider thật.
-- [ ] Metric/alert có timestamp, phân biệt hint với write failures.
+- [ ] Identified the exact **directory that will hold the data** and verified it exists.
+- [ ] Used `Files.getFileStore(destinationDirectory)` rather than picking an arbitrary store.
+- [ ] Distinguished `total`, `unallocated`, `usable`, and file size.
+- [ ] Treated `usable` as a hint, never a guarantee.
+- [ ] Handled `IOException` on both queries and actual write operations.
+- [ ] Accounted for quotas, reserve headroom, and allocation overhead.
+- [ ] Computed in `long` bytes with overflow/negative checks.
+- [ ] Avoided using rounded GiB figures for policy decisions.
+- [ ] Considered `isReadOnly`, permissions, and mounts/symlinks.
+- [ ] Measured staging if it resides on a different volume from publishing.
+- [ ] Enforced byte limits on unknown-size uploads/extractions.
+- [ ] Defined policies for concurrent requests and changing data.
+- [ ] Implemented staging, verification, publishing, and cleanup on failed copies.
+- [ ] Tested with arithmetic unit tests plus real-provider integration tests.
+- [ ] Timestamped metrics/alerts, distinguishing hints from write failures.
 
-## 17. Kết luận và tài liệu chuẩn còn hiệu lực
+## 17. Conclusion and Current Standard References
 
-**`FileStore` cho phép ứng dụng biết thông tin về vùng lưu trữ của một đường dẫn.** Trong đó, `getUsableSpace()` là chỉ số phù hợp nhất cho một **kiểm tra khả năng ghi sơ bộ**, còn `getTotalSpace()` và `getUnallocatedSpace()` phục vụ theo dõi capacity. Các số đo đều có thể thay đổi ngay sau khi đọc.
+**`FileStore` lets an application inspect information about the storage region behind a path.** Among its methods, `getUsableSpace()` is best suited for a **preliminary writability capacity check**, while `getTotalSpace()` and `getUnallocatedSpace()` support capacity monitoring. All measurements can change immediately after being read.
 
-Thiết kế đúng cần đo trên **thư mục đích hiện có**, kiểm soát reserve/quota không tràn số và thực hiện I/O có xử lý lỗi. Không nên viết code phụ thuộc một con số free space duy nhất rồi coi đó là cam kết từ hệ điều hành.
+Sound design measures on the **existing destination directory**, handles reserves/quotas without arithmetic overflow, and performs I/O with thorough error handling. Never rely on a single free-space figure as a guarantee from the operating system.
 
-Tài liệu Oracle JDK còn áp dụng:
+Current Oracle JDK documentation:
 
 - [Java SE 17 — `java.nio.file.FileStore`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): `getTotalSpace`, `getUnallocatedSpace`, `getUsableSpace`, `isReadOnly`, `getBlockSize`, attribute views.
-- [Java SE 17 — `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): xác định store của đường dẫn.
-- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `size`, `isWritable`, `copy`, `createTempDirectory` và thao tác I/O.
-- [Java SE 17 — `FileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `getFileStores` và filesystem provider.
-- [Java SE 17 — `BasicFileAttributeView`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): thuộc tính tệp cơ bản.
+- [Java SE 17 — `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): identifying the store of a path.
+- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `size`, `isWritable`, `copy`, `createTempDirectory`, and I/O operations.
+- [Java SE 17 — `FileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `getFileStores` and file-system providers.
+- [Java SE 17 — `BasicFileAttributeView`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): basic file attributes.

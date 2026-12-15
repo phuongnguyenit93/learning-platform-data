@@ -1,85 +1,85 @@
-# Phân biệt vòng đời đối tượng với vòng đời tài nguyên ngoài heap
+# Distinguishing Object Lifetime from Off-Heap Resource Lifetime
 
-Một object Java và tài nguyên mà object đó đại diện có thể có hai vòng đời khác nhau. Object wrapper nằm trên Java heap và được Garbage Collector (GC) quản lý. Tài nguyên ngoài heap như native memory, file descriptor, socket handle hoặc handle do thư viện native cấp phát cần được giải phóng theo hợp đồng riêng. Khi wrapper không còn được tham chiếu, điều đó không có nghĩa tài nguyên bên ngoài đã được giải phóng ngay.
+A Java object and the resource that object represents can have two different lifetimes. The wrapper object resides on the Java heap and is managed by the Garbage Collector (GC). Off-heap resources such as native memory, file descriptors, socket handles, or handles allocated by a native library need to be released according to their own contract. When the wrapper is no longer referenced, that does not mean the external resource has been released immediately.
 
-`java.lang.ref.Cleaner` (có từ Java 9) cung cấp một cơ chế dự phòng để chạy cleanup action khi object đã trở nên phantom-reachable. Cleaner giúp giảm hậu quả khi code quên đóng tài nguyên, nhưng không thay thế việc đóng tường minh. Với tài nguyên cần giải phóng đúng thời điểm, hãy thiết kế `AutoCloseable` và dùng `try-with-resources`; Cleaner chỉ là lớp bảo vệ cuối cùng.
+`java.lang.ref.Cleaner` (available since Java 9) provides a fallback mechanism to run a cleanup action when an object has become phantom-reachable. Cleaner helps reduce the consequences when code forgets to close a resource, but it does not replace explicit closing. For resources that need to be released in a timely manner, design `AutoCloseable` and use `try-with-resources`; Cleaner is only the last line of defense.
 
-## 1. Hai vòng đời khác nhau
+## 1. Two Different Lifetimes
 
-| Đối tượng Java | Tài nguyên ngoài heap |
+| Java Object | Off-Heap Resource |
 |---|---|
-| Được cấp phát trên heap và được GC theo dõi | Có thể nằm trong native memory hoặc do hệ điều hành/thư viện native quản lý |
-| Có thể được thu gom khi không còn strong/soft/weak reference phù hợp | Không tự động được giải phóng chỉ vì wrapper Java không còn được dùng |
-| Thời điểm GC thu gom không xác định | Cần API release/close tương ứng với tài nguyên |
-| GC thu hồi vùng nhớ heap của object | Native allocator hoặc hệ điều hành thu hồi tài nguyên khi có thao tác giải phóng phù hợp |
+| Allocated on the heap and tracked by the GC | May reside in native memory or be managed by the OS/native library |
+| Can be collected when no suitable strong/soft/weak references remain | Not automatically released just because the Java wrapper is no longer used |
+| GC collection timing is non-deterministic | Requires a release/close API corresponding to the resource |
+| GC reclaims the object's heap memory | Native allocator or OS reclaims the resource upon an appropriate release operation |
 
-Ví dụ, một class Java có thể chứa `long nativeHandle` trỏ đến vùng nhớ do thư viện C cấp phát. GC hiểu object Java và field nativeHandle là dữ liệu trên heap; GC không hiểu vùng nhớ mà con số đó đại diện. Nếu wrapper biến mất mà không gọi hàm native giải phóng, vùng nhớ ngoài heap có thể bị rò rỉ dù heap vẫn được thu gom bình thường.
+For example, a Java class may hold a `long nativeHandle` pointing to a memory region allocated by a C library. The GC understands the Java object and the `nativeHandle` field as data on the heap; the GC does not understand the memory region that number represents. If the wrapper disappears without calling the native release function, the off-heap memory can leak even though the heap is collected normally.
 
-Ngược lại, một object Java có thể vẫn còn sống trong heap sau khi tài nguyên nó đại diện đã được đóng. Vì vậy API cần xác định trạng thái đóng và từ chối các thao tác tiếp theo.
+Conversely, a Java object may still be alive on the heap after the resource it represents has been closed. Therefore, the API needs to track the closed state and reject subsequent operations.
 
-## 2. Cleaner hoạt động như thế nào?
+## 2. How Does Cleaner Work?
 
-Cleaner theo dõi một referent bằng cơ chế dựa trên phantom reference. Khi object đăng ký trở nên phantom-reachable, Cleaner lên lịch chạy action đã đăng ký trên thread nền của Cleaner.
+Cleaner tracks a referent using a phantom reference-based mechanism. When a registered object becomes phantom-reachable, Cleaner schedules the registered action to run on Cleaner's background thread.
 
-Các thành phần chính:
+Main components:
 
-- `Cleaner.create()` tạo một Cleaner dùng chung cho một nhóm resource.
-- `cleaner.register(referent, action)` đăng ký object cần theo dõi và trả về một `Cleaner.Cleanable`.
-- `Cleanable.clean()` kích hoạt action tường minh. Action được thực hiện tối đa một lần; gọi lại `clean()` không giải phóng tài nguyên lần thứ hai.
-- Nếu chương trình không gọi `clean()`, Cleaner có thể chạy action sau khi referent trở nên phantom-reachable.
+- `Cleaner.create()` creates a shared Cleaner for a group of resources.
+- `cleaner.register(referent, action)` registers the object to track and returns a `Cleaner.Cleanable`.
+- `Cleanable.clean()` triggers the action explicitly. The action is performed at most once; calling `clean()` again does not release the resource a second time.
+- If the program does not call `clean()`, Cleaner may run the action after the referent becomes phantom-reachable.
 
-GC không bảo đảm thời điểm object trở nên phantom-reachable hoặc Cleaner chạy action. Action có thể được chạy muộn; tiến trình cũng có thể kết thúc trước khi action được thực hiện. Không dùng Cleaner làm cơ chế bảo đảm đóng file, trả connection pool, nhả lock hoặc hoàn tất transaction đúng hạn.
+The GC does not guarantee when an object becomes phantom-reachable or when Cleaner runs the action. The action may run late; the process may also terminate before the action is executed. Do not use Cleaner as a mechanism to guarantee closing files, returning pool connections, releasing locks, or completing transactions on time.
 
-Khi gọi `Cleanable.clean()` tường minh, action được thực hiện ngay trong luồng gọi. Khi Cleaner phát hiện referent phantom-reachable, action được thực hiện ở thread nền. Hãy viết action ngắn, an toàn khi chạy đồng thời và không phụ thuộc thread cụ thể.
+When `Cleanable.clean()` is called explicitly, the action is executed immediately in the calling thread. When Cleaner detects that the referent is phantom-reachable, the action is executed on a background thread. Write actions that are short, safe for concurrent execution, and do not depend on a specific thread.
 
-## 3. Đóng tường minh vẫn là đường chính
+## 3. Explicit Closing Remains the Primary Path
 
-Thiết kế resource wrapper theo `AutoCloseable` để người gọi có thể dùng `try-with-resources`:
+Design the resource wrapper to implement `AutoCloseable` so callers can use `try-with-resources`:
 
 ```java
 try (NativeResource resource = new NativeResource(handle)) {
     resource.use();
 }
-// close() đã chạy trước khi thoát khỏi block.
+// close() has already run before exiting the block.
 ```
 
-Trong `close()`, có thể gọi `cleanable.clean()` để kích hoạt cùng action và gỡ đăng ký Cleaner. Việc này cho phép cả hai đường đều dùng chung một logic giải phóng:
+In `close()`, you can call `cleanable.clean()` to trigger the same action and unregister from Cleaner. This allows both paths to share the same release logic:
 
-1. Ứng dụng gọi `close()` → action chạy ngay → handle được giải phóng.
-2. Ứng dụng quên gọi `close()` → wrapper trở nên phantom-reachable → Cleaner chạy action dự phòng.
-3. Nếu cả hai đường cùng xảy ra gần nhau, `Cleanable` bảo đảm action chỉ chạy một lần.
+1. Application calls `close()` → action runs immediately → handle is released.
+2. Application forgets to call `close()` → wrapper becomes phantom-reachable → Cleaner runs the fallback action.
+3. If both paths occur close together, `Cleanable` ensures the action runs only once.
 
-Đây là mô hình phòng vệ: `close()` tạo tính xác định; Cleaner giúp hạn chế rò rỉ khi caller không tuân thủ hợp đồng.
+This is a defensive pattern: `close()` provides determinism; Cleaner helps limit leaks when the caller fails to follow the contract.
 
-## 4. Cleanup action không được giữ lại wrapper
+## 4. The Cleanup Action Must Not Retain the Wrapper
 
-Đây là quy tắc quan trọng nhất khi dùng Cleaner. Action được Cleaner giữ lại cho đến khi referent được thu gom. Nếu action giữ strong reference đến chính referent, referent không thể trở nên phantom-reachable và action sẽ không bao giờ được kích hoạt.
+This is the most important rule when using Cleaner. The action is retained by Cleaner until the referent is collected. If the action holds a strong reference to the referent itself, the referent can never become phantom-reachable and the action will never be triggered.
 
-Tránh các cách sau:
+Avoid the following patterns:
 
 ```java
 class NativeResource {
     private final Cleaner.Cleanable cleanable;
 
     NativeResource() {
-        // Sai: lambda tham chiếu this nên giữ lại wrapper.
+        // Wrong: the lambda references this and thus retains the wrapper.
         cleanable = CLEANER.register(this, () -> release(this));
     }
 }
 ```
 
-Một non-static inner class cũng giữ tham chiếu ngầm đến instance bên ngoài. Lambda gọi field hoặc method của `this` cũng có thể capture wrapper.
+A non-static inner class also holds an implicit reference to the outer instance. A lambda that accesses fields or methods of `this` may also capture the wrapper.
 
-Thay vào đó, dùng một state object độc lập, thường là static nested class, chỉ giữ những dữ liệu cần để giải phóng tài nguyên:
+Instead, use an independent state object, typically a static nested class, holding only the data needed to release the resource:
 
-- Native handle hoặc địa chỉ cần release.
-- Cờ trạng thái hoặc dữ liệu nhỏ cần cho cleanup.
-- Không giữ wrapper, không giữ object graph có đường tham chiếu ngược về wrapper.
-- Không giữ collection, callback hoặc lambda có thể capture wrapper.
+- The native handle or address to release.
+- Status flags or small data needed for cleanup.
+- Do not retain the wrapper, and do not retain an object graph with a reference path back to the wrapper.
+- Do not retain collections, callbacks, or lambdas that could capture the wrapper.
 
-## 5. Làm cleanup idempotent và an toàn khi tranh chấp
+## 5. Make Cleanup Idempotent and Contention-Safe
 
-Cleanup có thể được gọi từ `close()` hoặc Cleaner thread. Thiết kế action để giải phóng tối đa một lần:
+Cleanup can be invoked from `close()` or from the Cleaner thread. Design the action to release at most once:
 
 ```java
 private static final class State implements Runnable {
@@ -99,13 +99,13 @@ private static final class State implements Runnable {
 }
 ```
 
-`getAndSet(0)` lấy handle cũ và đặt trạng thái về giá trị sentinel trong một thao tác nguyên tử. Chỉ một thread nhận được handle khác 0; các lần gọi sau không release lại. Ví dụ giả định 0 có nghĩa là handle đã đóng. Nếu thư viện native cho phép handle 0 hợp lệ, hãy dùng cờ trạng thái riêng thay vì sentinel này.
+`getAndSet(0)` retrieves the old handle and sets the state to a sentinel value in a single atomic operation. Only one thread receives a non-zero handle; subsequent calls do not release again. This example assumes `0` means the handle is closed. If the native library allows `0` as a valid handle, use a separate state flag instead of this sentinel.
 
-Atomic state giúp tránh double-free, nhưng không tự bảo vệ một thao tác native đang chạy đồng thời với `close()`. Nếu `use()` và `close()` có thể chạy từ nhiều thread, wrapper phải điều phối vòng đời bằng lock, trạng thái hoặc cơ chế ownership phù hợp để không giải phóng handle trong khi một thao tác vẫn đang dùng nó.
+Atomic state helps prevent double-free, but it does not automatically protect a native operation running concurrently with `close()`. If `use()` and `close()` can run from multiple threads, the wrapper must coordinate the lifecycle using locks, state, or an appropriate ownership mechanism so the handle is not released while an operation is still using it.
 
-## 6. Ví dụ hoàn chỉnh với Cleaner và try-with-resources
+## 6. Complete Example with Cleaner and try-with-resources
 
-Ví dụ dưới đây mô phỏng một wrapper sở hữu native handle. `NativeApi` là phần giả lập để chương trình chạy độc lập; trong ứng dụng thật, `release()` sẽ gọi API JNI hoặc thư viện native tương ứng. Ví dụ tập trung vào quyền sở hữu và vòng đời, không giả vờ cấp phát native memory bằng một biến Java.
+The example below simulates a wrapper that owns a native handle. `NativeApi` is a stub so the program runs standalone; in a real application, `release()` would call the corresponding JNI API or native library. The example focuses on ownership and lifecycle, without pretending to allocate native memory using a Java variable.
 
 **Main.java**
 
@@ -194,14 +194,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 using native handle: 42
@@ -211,32 +211,32 @@ released native handle: 99
 close called twice safely
 ```
 
-Diễn giải:
+Explanation:
 
-1. `NativeResource` tạo state riêng chứa handle và đăng ký state làm cleanup action. State không tham chiếu ngược về wrapper.
-2. `resource.use()` kiểm tra handle còn mở, thực hiện thao tác native giả lập và dùng `Reference.reachabilityFence(this)` để wrapper không bị xem là unreachable trước khi thao tác kết thúc.
-3. Khi block `try-with-resources` kết thúc, `close()` gọi `cleanable.clean()` và release handle 42 ngay trong luồng hiện tại.
-4. Resource thứ hai được đóng hai lần nhưng handle 99 chỉ được release một lần.
-5. Nếu caller quên đóng resource, Cleaner có thể chạy cùng action sau khi wrapper trở nên phantom-reachable. Thời điểm của đường dự phòng này không xác định, nên ví dụ không dùng `System.gc()` để khẳng định stdout của nó.
+1. `NativeResource` creates a separate state holding the handle and registers the state as the cleanup action. The state has no back-reference to the wrapper.
+2. `resource.use()` checks that the handle is still open, performs the simulated native operation, and uses `Reference.reachabilityFence(this)` so the wrapper is not considered unreachable before the operation finishes.
+3. When the `try-with-resources` block finishes, `close()` calls `cleanable.clean()` and releases handle `42` immediately on the current thread.
+4. The second resource is closed twice, but handle `99` is released only once.
+5. If the caller forgets to close the resource, Cleaner may run the same action after the wrapper becomes phantom-reachable. The timing of this fallback path is non-deterministic, so the example does not use `System.gc()` to assert its stdout.
 
-`Reference.reachabilityFence()` có từ Java 9. Nó bảo đảm referent vẫn strongly reachable đến vị trí fence, hữu ích khi wrapper sở hữu native resource và code native đang dùng handle. Fence không thay thế đồng bộ giữa `use()` và `close()`; ví dụ dùng cùng monitor để hai thao tác tường minh không giải phóng handle giữa lúc đang sử dụng.
+`Reference.reachabilityFence()` has been available since Java 9. It ensures the referent remains strongly reachable up to the fence point, which is useful when a wrapper owns a native resource and native code is actively using the handle. The fence does not replace synchronization between `use()` and `close()`; the example uses the same monitor so two explicit operations do not release the handle while it is in use.
 
-## 7. DirectByteBuffer và native memory
+## 7. DirectByteBuffer and Native Memory
 
-`ByteBuffer.allocateDirect(capacity)` tạo direct buffer có nội dung nằm ngoài Java heap. Bản thân đối tượng `ByteBuffer` vẫn là object Java trên heap; phần dữ liệu backing nằm trong native memory.
+`ByteBuffer.allocateDirect(capacity)` creates a direct buffer whose contents reside outside the Java heap. The `ByteBuffer` object itself is still a Java object on the heap; the backing data resides in native memory.
 
-Điều này tạo ra hai vòng đời:
+This creates two lifetimes:
 
-- GC quản lý wrapper `ByteBuffer`.
-- Bộ nhớ native backing cần được thu hồi qua cơ chế quản lý nội bộ của implementation khi buffer không còn được dùng.
+- The GC manages the `ByteBuffer` wrapper.
+- The backing native memory needs to be reclaimed via the implementation's internal management mechanism when the buffer is no longer used.
 
-API `ByteBuffer` không cung cấp một phương thức `close()` công khai để giải phóng direct memory theo ý muốn. Không dựa vào thời điểm GC để điều tiết mức dùng native memory và không gọi các API nội bộ hoặc reflection để ép giải phóng buffer. Nếu ứng dụng cần kiểm soát vòng đời native memory một cách xác định, hãy chọn API có ownership và scope rõ ràng.
+The `ByteBuffer` API does not provide a public `close()` method to release direct memory on demand. Do not rely on GC timing to regulate native memory usage, and do not call internal APIs or reflection to force-free the buffer. If an application needs deterministic control over native memory lifetime, choose an API with clear ownership and scope.
 
-## 8. MemorySegment và Arena trên JDK 22 trở lên
+## 8. MemorySegment and Arena on JDK 22 and Later
 
-Với ứng dụng mới chạy JDK 22+, Foreign Function & Memory API đã được chuẩn hóa. `Arena` cung cấp lifetime/scope cho native memory; đóng Arena sẽ giải phóng các segment do Arena quản lý và làm các segment đó không còn truy cập được.
+For new applications running on JDK 22+, the Foreign Function & Memory API has been finalized. `Arena` provides a lifetime/scope for native memory; closing an Arena releases the segments managed by that Arena and makes those segments no longer accessible.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.foreign.Arena;
@@ -250,40 +250,40 @@ try (Arena arena = Arena.ofConfined()) {
     int value = segment.get(ValueLayout.JAVA_INT, 0);
     System.out.println(value);
 }
-// Arena đã đóng; segment không còn được dùng.
+// Arena is closed; segment can no longer be used.
 ```
 
-`Arena.ofConfined()` phù hợp khi một thread sở hữu và sử dụng segment; `Arena.ofShared()` dành cho trường hợp cần truy cập từ nhiều thread theo hợp đồng của API. Cả hai đều có vòng đời tường minh qua `close()`. Đây là lựa chọn phù hợp hơn khi ứng dụng cần quản lý native memory theo scope rõ ràng, thay vì đợi GC và Cleaner quyết định thời điểm thu hồi.
+`Arena.ofConfined()` is suitable when a single thread owns and uses the segment; `Arena.ofShared()` is for cases requiring access from multiple threads according to the API contract. Both have an explicit lifecycle via `close()`. This is a better choice when an application needs to manage native memory with a clear scope, rather than waiting for the GC and Cleaner to decide when to reclaim it.
 
-Cleaner vẫn hữu ích cho wrapper native resource tự xây dựng hoặc làm fallback khi caller quên đóng. Nếu dùng FFM Arena, ưu tiên đóng Arena theo scope và không dùng Cleaner để thay thế việc đóng Arena đúng hạn.
+Cleaner remains useful for custom native resource wrappers or as a fallback when callers forget to close. If using FFM Arena, prefer closing the Arena by scope and do not use Cleaner to replace timely closing of the Arena.
 
-## 9. Các lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | How to Handle |
 |---|---|---|
-| Nghĩ wrapper được GC thì native memory được giải phóng ngay | Rò rỉ native memory hoặc file descriptor trong thời gian không xác định | Đóng tường minh; Cleaner chỉ làm fallback |
-| Action capture `this` | Cleaner giữ referent sống, action không được chạy | Dùng static state object độc lập |
-| Tạo Cleaner cho từng resource | Tạo nhiều thread và overhead không cần thiết | Dùng Cleaner dùng chung cho nhóm resource |
-| Cleanup không idempotent | Double-free khi nhiều đường đóng cùng xảy ra | Dùng atomic state hoặc cơ chế one-shot |
-| Dùng Cleaner cho transaction hoặc lock | Thời điểm cleanup không xác định, có thể gây lỗi nghiệp vụ | Commit/rollback và unlock tường minh trong `finally` |
-| Gọi `System.gc()` để chờ cleanup | GC chỉ là yêu cầu/hint, không bảo đảm action chạy đúng hạn | Kiểm thử cleanup tường minh; kiểm thử GC chỉ mang tính best-effort |
-| Cleanup làm I/O hoặc chờ lâu | Có thể làm chậm các cleanup action khác | Giữ action ngắn; chuyển công việc nặng sang cơ chế quản lý riêng |
-| Cho phép use và close tranh chấp | Có thể dùng handle sau khi đã release | Điều phối ownership và đồng bộ hai thao tác |
-| Dùng direct buffer như resource có `close()` | API không có hợp đồng close công khai | Cân nhắc FFM Arena trên JDK 22+ hoặc wrapper native có `AutoCloseable` |
+| Assuming GC of the wrapper immediately releases native memory | Native memory or file descriptor leak for an indeterminate duration | Close explicitly; use Cleaner only as a fallback |
+| Action captures `this` | Cleaner keeps the referent alive; action never runs | Use an independent static state object |
+| Creating a Cleaner per resource | Creates many threads and unnecessary overhead | Use a shared Cleaner for a group of resources |
+| Non-idempotent cleanup | Double-free when multiple close paths occur together | Use atomic state or a one-shot mechanism |
+| Using Cleaner for transactions or locks | Non-deterministic cleanup timing, potentially causing business logic errors | Commit/rollback and unlock explicitly in `finally` |
+| Calling `System.gc()` to wait for cleanup | GC is only a request/hint and does not guarantee timely action execution | Test explicit cleanup; treat GC-based testing as best-effort only |
+| Cleanup performs I/O or waits a long time | Can delay other cleanup actions | Keep actions short; offload heavy work to a dedicated management mechanism |
+| Allowing `use` and `close` to race | May use a handle after it has been released | Coordinate ownership and synchronize the two operations |
+| Treating a direct buffer as a resource with `close()` | The API has no public close contract | Consider FFM Arena on JDK 22+ or a native wrapper implementing `AutoCloseable` |
 
-Không dùng finalization để quản lý tài nguyên. Finalization đã bị deprecated for removal và không cung cấp thời điểm giải phóng xác định. Với code mới, hãy dùng `AutoCloseable`, try-with-resources, Cleaner làm fallback hoặc FFM Arena khi phù hợp.
+Do not use finalization to manage resources. Finalization has been deprecated for removal and does not provide deterministic release timing. For new code, use `AutoCloseable`, try-with-resources, Cleaner as a fallback, or FFM Arena when appropriate.
 
-## 10. Checklist thiết kế resource wrapper
+## 10. Resource Wrapper Design Checklist
 
-- Wrapper có triển khai `AutoCloseable` và có `close()` tường minh không?
-- Caller có thể dùng try-with-resources không?
-- Cleaner action có độc lập, không capture `this` và không giữ object graph dẫn về referent không?
-- Action có idempotent, thread-safe, ngắn và không block không?
-- Native handle có được chuyển sang trạng thái closed trước khi release để tránh double-free không?
-- `use()` và `close()` có được điều phối để tránh use-after-free không?
-- Có cần `Reference.reachabilityFence(this)` sau đoạn gọi native không?
-- Nếu release thất bại, đường close tường minh có cách báo lỗi cho caller không? Cleaner fallback có chính sách ghi nhận lỗi riêng không?
-- Có đang dựa vào GC hoặc `System.gc()` để đáp ứng deadline tài nguyên không?
-- Nếu dùng native memory mới trên JDK 22+, `Arena` có thể biểu diễn scope phù hợp hơn không?
+- Does the wrapper implement `AutoCloseable` and have an explicit `close()`?
+- Can callers use try-with-resources?
+- Is the Cleaner action independent, without capturing `this` or holding an object graph leading back to the referent?
+- Is the action idempotent, thread-safe, short, and non-blocking?
+- Is the native handle transitioned to a closed state before release to prevent double-free?
+- Are `use()` and `close()` coordinated to prevent use-after-free?
+- Is `Reference.reachabilityFence(this)` needed after native call sections?
+- If release fails, does the explicit close path have a way to report errors to the caller? Does the Cleaner fallback have its own error-recording policy?
+- Are you relying on GC or `System.gc()` to meet resource deadlines?
+- If allocating new native memory on JDK 22+, would `Arena` represent the scope more appropriately?
 
-Vòng đời của object Java và vòng đời của tài nguyên ngoài heap phải được thiết kế riêng. GC chỉ quản lý object trên heap; `Cleaner` có thể chạy action khi wrapper trở nên phantom-reachable nhưng thời điểm không xác định. Hãy đóng tài nguyên tường minh bằng `AutoCloseable` và try-with-resources, giữ cleanup state độc lập với wrapper, bảo vệ thao tác native bằng ownership/synchronization phù hợp, và dùng Arena/MemorySegment trên JDK 22+ khi cần lifetime native memory có scope rõ ràng.
+The lifetime of a Java object and the lifetime of an off-heap resource must be designed separately. The GC only manages objects on the heap; `Cleaner` can run an action when the wrapper becomes phantom-reachable, but the timing is non-deterministic. Close resources explicitly with `AutoCloseable` and try-with-resources, keep cleanup state independent of the wrapper, protect native operations with appropriate ownership/synchronization, and use Arena/MemorySegment on JDK 22+ when you need native memory lifetimes with explicit scopes.

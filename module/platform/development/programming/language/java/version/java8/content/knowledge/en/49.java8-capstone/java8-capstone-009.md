@@ -1,29 +1,29 @@
-# Đếm sự kiện đồng thời bằng map và biến tích lũy trong Java
+# Concurrent Event Counting with Maps and Accumulators in Java
 
-## 1. Bài toán: nhiều thread cùng ghi nhận sự kiện
+## 1. Problem: Multiple Threads Recording Events Simultaneously
 
-Một ứng dụng thường cần đếm số lần xuất hiện của từng loại sự kiện: request theo endpoint, đăng nhập, giao dịch theo trạng thái, message theo topic hoặc lỗi theo mã. Khi nhiều thread xử lý sự kiện cùng lúc, nhiều thread có thể cập nhật cùng một bộ đếm.
+Applications often need to count occurrences of each event kind: requests per endpoint, logins, transactions per status, messages per topic, or errors per code. When multiple threads process events concurrently, multiple threads may update the same counters.
 
-Ví dụ, ta muốn giữ hai loại số liệu:
+For instance, suppose we track two metrics:
 
-- **Bộ đếm theo khóa:** map lưu số lần xuất hiện của từng loại sự kiện.
-- **Tổng tích lũy:** một biến đếm tổng số sự kiện đã xử lý.
+- **Per-key counters:** a map storing how many times each event type occurred.
+- **Total accumulator:** a counter tracking the total number of processed events.
 
-Nếu dùng HashMap và biến long thông thường rồi để nhiều thread cùng tăng giá trị, chương trình có thể mất cập nhật. Hai thread đọc cùng giá trị cũ, cùng cộng một, rồi ghi đè kết quả của nhau. Kết quả cuối nhỏ hơn số sự kiện thực tế.
+If you use an ordinary `HashMap` and a plain `long` variable and let multiple threads increment them, updates can be lost. Two threads read the same old value, both add one, and each overwrites the other's write. The final count is smaller than the actual number of events.
 
-Java có các công cụ đồng thời phù hợp: ConcurrentHashMap để cập nhật cấu trúc map an toàn, LongAdder cho bộ đếm chịu nhiều lần cập nhật đồng thời, AtomicLong cho một bộ đếm nguyên tử và Collectors.groupingByConcurrent() khi có thể biểu diễn bài toán dưới dạng Stream reduction.
+Java provides the right concurrency tools: `ConcurrentHashMap` for thread-safe map updates, `LongAdder` for high-contention counters, `AtomicLong` for a single atomic counter, and `Collectors.groupingByConcurrent()` when the problem can be expressed as a Stream reduction.
 
-**Mục tiêu:** chọn đúng cấu trúc cho map và biến tích lũy, bảo đảm không mất cập nhật, đọc kết quả đúng thời điểm và kiểm thử bằng một chương trình có kết quả xác định.
+**Goal:** choose the right data structures for maps and accumulators, guarantee zero lost updates, read results at the right boundary, and verify with a deterministic program.
 
-## 2. Vì sao count++ không an toàn giữa nhiều thread?
+## 2. Why `count++` Is Unsafe Across Multiple Threads
 
-Biểu thức:
+The expression:
 
 ```java
 count++;
 ```
 
-trông giống một thao tác đơn, nhưng với biến số nguyên thông thường, nó tương đương về ý nghĩa với chuỗi đọc, cộng, ghi:
+looks like a single operation, but on an ordinary integer variable it is semantically a read-add-write sequence:
 
 ```java
 long current = count;
@@ -31,31 +31,31 @@ long next = current + 1;
 count = next;
 ```
 
-Giả sử count đang là 10:
+Suppose `count` starts at 10:
 
-1. Thread A đọc 10.
-2. Thread B cũng đọc 10.
-3. Thread A tính 11.
-4. Thread B cũng tính 11.
-5. Thread A ghi 11.
-6. Thread B ghi 11.
+1. Thread A reads 10.
+2. Thread B also reads 10.
+3. Thread A computes 11.
+4. Thread B also computes 11.
+5. Thread A writes 11.
+6. Thread B writes 11.
 
-Hai sự kiện đã xảy ra nhưng bộ đếm chỉ tăng một lần. Đây là lỗi lost update.
+Two events happened, yet the counter increased only once. This is a lost-update bug.
 
-volatile không sửa được vấn đề này. volatile hỗ trợ visibility và thứ tự quan sát đối với biến, nhưng không biến chuỗi đọc-cộng-ghi thành một thao tác nguyên tử.
+`volatile` does not fix this. `volatile` provides visibility and ordering guarantees for the variable, not atomicity for a read-modify-write sequence.
 
 ```java
 volatile long count = 0L;
-count++; // Vẫn có thể mất cập nhật khi nhiều thread cùng chạy.
+count++; // Still loses updates when multiple threads run concurrently.
 ```
 
-Cần dùng một thao tác nguyên tử như AtomicLong.incrementAndGet(), LongAdder.increment() hoặc đồng bộ hóa một critical section.
+You need an atomic operation such as `AtomicLong.incrementAndGet()`, `LongAdder.increment()`, or synchronized access over a critical section.
 
-## 3. Vì sao HashMap không phù hợp cho cập nhật đồng thời?
+## 3. Why `HashMap` Is Unsuitable for Concurrent Updates
 
-HashMap không hỗ trợ nhiều thread cùng sửa đổi map mà không có đồng bộ hóa bên ngoài. Khi nhiều thread gọi put, compute, merge hoặc sửa cấu trúc map cùng lúc, chương trình có thể có race condition, kết quả sai hoặc hành vi không được bảo đảm.
+`HashMap` does not support concurrent modification by multiple threads without external synchronization. When multiple threads call `put`, `compute`, `merge`, or structurally modify the map simultaneously, the program can suffer race conditions, wrong results, or undefined behavior.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Map<String, Long> counts = new HashMap<>();
@@ -66,71 +66,71 @@ events.parallelStream().forEach(type -> {
 });
 ```
 
-Có hai vấn đề:
+There are two bugs here:
 
-- HashMap không thread-safe cho các thao tác ghi đồng thời.
-- Chuỗi get rồi put là read-modify-write; ngay cả khi map có hỗ trợ từng thao tác riêng lẻ, cả chuỗi vẫn có thể bị xen kẽ.
+- `HashMap` is not thread-safe for concurrent writes.
+- The `get`-then-`put` sequence is a read-modify-write; even if each individual operation were synchronized, the two steps could still interleave.
 
-Không nên dùng Collections.synchronizedMap() rồi giả định mọi chuỗi thao tác nhiều bước tự động nguyên tử. Wrapper đồng bộ hóa từng method; nếu cần đọc rồi cập nhật trong một giao dịch nhỏ, phải đồng bộ đúng trên monitor của map hoặc dùng API atomic của concurrent map.
+Do not use `Collections.synchronizedMap()` and assume multi-step call sequences become automatically atomic. The wrapper synchronizes individual methods; if you need read-then-update as one atomic step, either synchronize on the map's monitor explicitly or use a concurrent map's atomic APIs.
 
-## 4. ConcurrentHashMap: map an toàn cho thao tác đồng thời
+## 4. `ConcurrentHashMap`: A Thread-Safe Map for Concurrent Operations
 
-ConcurrentHashMap là map hỗ trợ truy cập đồng thời. Nhiều thread có thể đọc và cập nhật map thông qua API của nó mà không cần khóa toàn bộ map bằng một synchronized block.
+`ConcurrentHashMap` is a map designed for concurrent access. Multiple threads can read and update entries through its API without locking the entire map inside a single `synchronized` block.
 
-Ví dụ tạo map:
+Creating a map:
 
 ```java
 ConcurrentMap<String, Long> counts = new ConcurrentHashMap<>();
 ```
 
-Các method hữu ích cho cập nhật nguyên tử theo khóa:
+Useful methods for atomic per-key updates:
 
-- putIfAbsent(key, value).
-- computeIfAbsent(key, mappingFunction).
-- compute(key, remappingFunction).
-- merge(key, value, remappingFunction).
-- replace(key, oldValue, newValue).
-- remove(key, value).
+- `putIfAbsent(key, value)`.
+- `computeIfAbsent(key, mappingFunction)`.
+- `compute(key, remappingFunction)`.
+- `merge(key, value, remappingFunction)`.
+- `replace(key, oldValue, newValue)`.
+- `remove(key, value)`.
 
-Các method này cho phép thực hiện một phép cập nhật gắn với một khóa theo semantics nguyên tử của concurrent map. Chúng không làm cho mọi chuỗi gọi method tùy ý trở thành một giao dịch chung.
+These methods perform per-key updates under the concurrent map's atomic semantics. They do not turn arbitrary sequences of separate method calls into a multi-step transaction.
 
-### 4.1. Không dùng get rồi put để tăng bộ đếm
+### 4.1. Do not use `get` then `put` to increment a counter
 
-Mẫu dễ viết nhưng sai khi nhiều thread cùng cập nhật:
+Easy to write, wrong under concurrent updates:
 
 ```java
 Long oldValue = counts.get(type);
 counts.put(type, oldValue == null ? 1L : oldValue + 1L);
 ```
 
-Hai thread có thể cùng đọc một giá trị cũ và ghi đè nhau. Hãy dùng merge, compute hoặc map chứa một bộ đếm thread-safe.
+Two threads can read the same old value and overwrite each other. Use `merge`, `compute`, or a map storing a thread-safe counter object.
 
-### 4.2. Dùng merge với giá trị Long bất biến
+### 4.2. Using `merge` with immutable `Long` values
 
-Cách ngắn gọn:
+Concise approach:
 
 ```java
 counts.merge(type, 1L, Long::sum);
 ```
 
-merge thực hiện cập nhật cho khóa theo cách nguyên tử. Nếu chưa có khóa, giá trị mới là 1L; nếu đã có, hàm Long::sum cộng giá trị cũ với một.
+`merge` atomically updates the mapping for that key. If absent, the value becomes `1L`; if present, `Long::sum` adds the old value and `1L`.
 
-Cách này dễ hiểu và phù hợp với số lượng cập nhật vừa phải. Khi một khóa nóng nhận rất nhiều cập nhật, các lần sửa cùng khóa vẫn phải phối hợp với nhau; một Long mới được tạo cho mỗi kết quả cộng.
+This is easy to read and works well for moderate update rates. When a hot key receives heavy updates, writes to that key still coordinate with each other, and a new boxed `Long` is produced on each addition.
 
-### 4.3. Dùng compute khi quy tắc cập nhật phức tạp hơn
+### 4.3. Using `compute` for richer update rules
 
 ```java
 counts.compute(type, (key, oldValue) ->
     oldValue == null ? 1L : oldValue + 1L);
 ```
 
-Hàm remapping nhận khóa và giá trị hiện có, rồi trả về giá trị mới. Nếu trả null, mapping bị loại bỏ. Không gọi các thao tác cập nhật đệ quy trên chính map từ remapping function; giữ hàm ngắn, đơn giản và không có side effect bên ngoài.
+The remapping function receives the key and current value and returns the new value. Returning `null` removes the mapping. Never perform recursive map updates on the same map inside a remapping function; keep the function short, simple, and free of external side effects.
 
-## 5. LongAdder: biến tích lũy cho nhiều lần tăng đồng thời
+## 5. `LongAdder`: Accumulator for High-Concurrency Increments
 
-LongAdder thuộc java.util.concurrent.atomic và có từ Java 8. Nó được thiết kế cho trường hợp nhiều thread thường xuyên cộng hoặc tăng một bộ đếm. Thay vì buộc mọi thread tranh chấp trên một biến duy nhất như AtomicLong, LongAdder có thể phân tán cập nhật qua các ô nội bộ rồi tổng hợp khi đọc.
+`LongAdder` lives in `java.util.concurrent.atomic` and was added in Java 8. It is designed for scenarios where many threads frequently add to or increment a counter. Instead of forcing all threads to contend on a single variable like `AtomicLong`, `LongAdder` can spread updates across internal cells and sum them on read.
 
-Cách dùng:
+Usage:
 
 ```java
 LongAdder total = new LongAdder();
@@ -141,45 +141,45 @@ total.add(5L);
 long current = total.sum();
 ```
 
-Các method thường dùng:
+Common methods:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| increment() | Tăng một |
-| decrement() | Giảm một |
-| add(long x) | Cộng một lượng |
-| sum() | Đọc tổng hiện tại |
-| reset() | Đặt lại bộ đếm |
-| sumThenReset() | Lấy tổng rồi đặt lại |
+| `increment()` | Add one |
+| `decrement()` | Subtract one |
+| `add(long x)` | Add a given amount |
+| `sum()` | Read the current sum |
+| `reset()` | Reset the counter |
+| `sumThenReset()` | Read the sum then reset |
 
-### 5.1. Khi nào chọn LongAdder?
+### 5.1. When to choose `LongAdder`?
 
-Chọn LongAdder khi:
+Choose `LongAdder` when:
 
-- Có nhiều thread cập nhật cùng một bộ đếm.
-- Cần thông lượng cập nhật tốt dưới contention.
-- Chủ yếu đọc kết quả sau một giai đoạn xử lý.
-- Không cần dùng giá trị đọc được làm điều kiện đồng bộ chính xác ngay trong lúc cập nhật.
+- Many threads update the same counter.
+- High update throughput under contention is desired.
+- Results are mainly read after a processing phase.
+- The read value is not used as an exact synchronization condition mid-update.
 
-Đây là lựa chọn phù hợp cho metrics, event counters, số request, số lỗi và các thống kê tích lũy.
+It is a great fit for metrics, event counters, request counts, error counts, and cumulative statistics.
 
-### 5.2. sum() trong lúc đang cập nhật không phải snapshot nguyên tử
+### 5.2. `sum()` during active updates is not an atomic snapshot
 
-LongAdder.sum() cộng các phần dữ liệu nội bộ để trả về tổng tại thời điểm đọc. Trong khi vẫn có thread cập nhật, kết quả không phải một snapshot nguyên tử tại một thời điểm duy nhất. Nó phù hợp để quan sát thống kê đang chạy, nhưng không dùng làm điều kiện đồng bộ yêu cầu một giá trị tuyến tính hóa chính xác.
+`LongAdder.sum()` sums internal cells to compute the total at read time. While threads are still updating, the result is not an atomic snapshot at a single instant. It works well for live monitoring metrics, not for synchronization checks requiring an exact linearizable value.
 
-Sau khi mọi worker đã hoàn tất và không còn cập nhật, sum() trả tổng cuối ổn định. Ví dụ bên dưới đợi mọi Future hoàn thành trước khi đọc.
+Once all workers finish and updates cease, `sum()` returns a stable final total. The complete example below waits for all `Future`s to finish before reading.
 
-### 5.3. reset() và sumThenReset() cần có ranh giới đồng bộ
+### 5.3. `reset()` and `sumThenReset()` require a synchronization boundary
 
-Không reset bộ đếm khi thread khác vẫn đang tăng nếu bạn cần bảo đảm không mất sự kiện ở ranh giới giữa hai kỳ. sumThenReset() không phải một giao dịch nguyên tử với mọi lần cập nhật đồng thời. Hãy thiết kế rõ chu kỳ snapshot/reset, dùng cơ chế đồng bộ phù hợp hoặc thay bộ đếm theo epoch.
+Do not reset a counter while other threads are still incrementing if you cannot afford losing or misattributing events across interval boundaries. `sumThenReset()` is not an atomic transaction across concurrent updates. Design explicit snapshot/reset boundaries, synchronize appropriately, or swap epoch-scoped counters.
 
-### 5.4. LongAdder không thay thế mọi use case của AtomicLong
+### 5.4. `LongAdder` does not replace all `AtomicLong` use cases
 
-LongAdder không cung cấp các thao tác như compareAndSet, getAndIncrement hoặc một phép cập nhật có điều kiện dựa trên giá trị hiện tại. Nếu cần cấp số thứ tự duy nhất, điều khiển ngưỡng, token bucket chính xác hoặc phối hợp trạng thái, hãy xem AtomicLong.
+`LongAdder` does not provide `compareAndSet`, `getAndIncrement`, or conditional updates based on the current value. If you need unique sequence generation, threshold enforcement, exact token buckets, or state coordination, look at `AtomicLong`.
 
-## 6. AtomicLong: bộ đếm nguyên tử với giá trị đọc chính xác
+## 6. `AtomicLong`: Atomic Counter with Exact Reads
 
-AtomicLong có từ các phiên bản Java hỗ trợ package java.util.concurrent.atomic và vẫn là API hiện hành.
+`AtomicLong` has been available since the introduction of `java.util.concurrent.atomic` and remains a current API.
 
 ```java
 AtomicLong total = new AtomicLong();
@@ -189,32 +189,32 @@ long current = total.get();
 boolean changed = total.compareAndSet(10L, 11L);
 ```
 
-Các method hữu ích:
+Useful methods:
 
-- incrementAndGet() và getAndIncrement().
-- addAndGet(delta) và getAndAdd(delta).
-- get(), set(value).
-- compareAndSet(expected, update).
-- updateAndGet(function) và getAndUpdate(function).
+- `incrementAndGet()` and `getAndIncrement()`.
+- `addAndGet(delta)` and `getAndAdd(delta)`.
+- `get()`, `set(value)`.
+- `compareAndSet(expected, update)`.
+- `updateAndGet(function)` and `getAndUpdate(function)`.
 
-AtomicLong phù hợp khi mỗi lần đọc cần quan sát giá trị nguyên tử và ứng dụng cần CAS hoặc cập nhật có điều kiện. Khi nhiều thread cùng tăng một biến duy nhất với contention cao, LongAdder thường có thông lượng tốt hơn, nhưng không cung cấp cùng semantics đọc/cập nhật.
+`AtomicLong` fits when every read must observe an atomic value and the application requires CAS or conditional updates. Under high write contention from many threads on a single counter, `LongAdder` typically offers higher throughput, though with different read/update semantics.
 
-### 6.1. Chọn nhanh giữa LongAdder và AtomicLong
+### 6.1. Quick choice between `LongAdder` and `AtomicLong`
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Typically Suitable Choice |
 | --- | --- |
-| Đếm metrics với nhiều writer | LongAdder |
-| Tổng hợp sau khi worker hoàn tất | LongAdder |
-| Cấp sequence number duy nhất | AtomicLong |
-| CAS hoặc cập nhật có điều kiện | AtomicLong |
-| Cần đọc giá trị nguyên tử làm quyết định | AtomicLong |
-| Một bộ đếm ít contention, cần API đơn giản | Cả hai đều có thể phù hợp |
+| Counting metrics with many writers | `LongAdder` |
+| Summing after workers complete | `LongAdder` |
+| Issuing unique sequence numbers | `AtomicLong` |
+| CAS or conditional updates | `AtomicLong` |
+| Reading exact atomic values for decisions | `AtomicLong` |
+| Low-contention counter needing a simple API | Either can work |
 
-Không chọn chỉ dựa trên tên class. Hãy chọn theo semantics cần bảo đảm và đo workload thật nếu hiệu năng quan trọng.
+Do not choose solely by class name. Choose by required semantic guarantees and measure on real workloads when performance matters.
 
-## 7. Map chứa LongAdder: mẫu đếm theo khóa phổ biến
+## 7. Map Holding `LongAdder`: A Common Per-Key Counting Pattern
 
-Đối với nhiều loại sự kiện, có thể dùng ConcurrentHashMap<K, LongAdder>:
+For multiple event kinds, use `ConcurrentHashMap<K, LongAdder>`:
 
 ```java
 ConcurrentMap<String, LongAdder> counts = new ConcurrentHashMap<>();
@@ -223,14 +223,14 @@ counts.computeIfAbsent(type, key -> new LongAdder())
       .increment();
 ```
 
-Hai bước có vai trò khác nhau:
+The two steps serve distinct roles:
 
-1. computeIfAbsent tạo và đăng ký LongAdder cho khóa nếu chưa có.
-2. increment() tăng bộ đếm thread-safe tương ứng với khóa.
+1. `computeIfAbsent` creates and registers a `LongAdder` for the key if absent.
+2. `increment()` updates that key's thread-safe counter.
 
-Nếu nhiều thread cùng gặp một loại sự kiện, chúng lấy cùng mapping LongAdder và cập nhật bằng API của LongAdder.
+When multiple threads see the same event type, they retrieve the same `LongAdder` instance and increment it using `LongAdder`'s API.
 
-Đây là mẫu thường dùng cho frequency map:
+This is a standard frequency-map idiom:
 
 ```java
 ConcurrentHashMap<String, LongAdder> frequencies =
@@ -242,13 +242,13 @@ for (String word : words) {
 }
 ```
 
-Với ConcurrentHashMap, computeIfAbsent thực hiện việc thiết lập mapping theo semantics nguyên tử của map. Mapping function nên ngắn, đơn giản, không gọi lại thao tác cập nhật trên chính map. Tạo một LongAdder mới là công việc phù hợp.
+In `ConcurrentHashMap`, `computeIfAbsent` installs the mapping atomically. The mapping function should be short, simple, and avoid mutating the same map recursively. Constructing a new `LongAdder` fits well.
 
-### 7.1. Map thread-safe không tự làm value object thread-safe
+### 7.1. A thread-safe map does not make value objects thread-safe
 
-ConcurrentHashMap bảo vệ các thao tác map. Nếu value là một object mutable tùy ý, các thao tác trên object đó vẫn phải có thread-safety riêng.
+`ConcurrentHashMap` protects map operations. If the value is an arbitrary mutable object, operations on that object still need their own thread safety.
 
-Ví dụ:
+For example:
 
 ```java
 ConcurrentMap<String, ArrayList<String>> map =
@@ -257,19 +257,19 @@ ConcurrentMap<String, ArrayList<String>> map =
 map.computeIfAbsent(type, key -> new ArrayList<>()).add(event);
 ```
 
-Phần computeIfAbsent an toàn cho việc tạo mapping, nhưng ArrayList.add() không trở nên thread-safe chỉ vì nó nằm trong ConcurrentHashMap. Nhiều thread cùng thêm vào list vẫn có thể gây race condition.
+`computeIfAbsent` safely inserts the mapping, yet `ArrayList.add()` does not become thread-safe simply by living inside a `ConcurrentHashMap`. Multiple threads adding to the list still cause race conditions.
 
-Với bộ đếm, dùng value là LongAdder hoặc AtomicLong để chính value cũng hỗ trợ cập nhật đồng thời.
+For counters, use `LongAdder` or `AtomicLong` as values so the value itself also supports concurrent updates.
 
-### 7.2. Không xóa mapping trong lúc thread còn giữ reference tới adder
+### 7.2. Never remove mappings while threads still hold references to the adder
 
-Nếu một thread lấy LongAdder cũ, trong khi thread khác xóa key rồi một thread khác tạo adder mới cho cùng key, các lần tăng có thể bị chia vào hai object. Một số lần cập nhật sẽ không nằm trong mapping hiện tại.
+If one thread retrieves an old `LongAdder`, another thread removes the key, and a third thread inserts a fresh adder for the same key, increments split across two objects. Some updates will be absent from the current map entry.
 
-Nếu cần xóa/reset key, hãy có ranh giới đồng bộ hoặc thiết kế epoch/snapshot rõ ràng. Không kết hợp tùy tiện remove với computeIfAbsent và increment khi writers còn hoạt động.
+If keys must be removed or reset, use an explicit synchronization boundary or an epoch/snapshot design. Do not freely mix `remove` with `computeIfAbsent` and `increment` while writers are active.
 
-## 8. Đếm tổng và đếm theo loại sự kiện cùng lúc
+## 8. Counting Both Total and Per-Type Events Together
 
-Một yêu cầu thường gặp là vừa đếm theo từng loại, vừa đếm tổng. Có thể giữ:
+A frequent requirement is counting both per-type counts and an overall total. You can maintain:
 
 ```java
 ConcurrentMap<String, LongAdder> byType =
@@ -277,26 +277,26 @@ ConcurrentMap<String, LongAdder> byType =
 LongAdder total = new LongAdder();
 ```
 
-Khi xử lý mỗi sự kiện:
+When handling each event:
 
 ```java
 byType.computeIfAbsent(type, key -> new LongAdder()).increment();
 total.increment();
 ```
 
-Sau khi tất cả worker kết thúc, đọc total.sum() và từng LongAdder.sum() trong map.
+Once all workers finish, read `total.sum()` and each `LongAdder.sum()` in the map.
 
-**Lưu ý về snapshot:** hai thao tác tăng là hai thao tác riêng. Trong lúc workers đang chạy, một thread đọc tổng và map có thể quan sát chúng ở những thời điểm khác nhau; tổng và tổng các nhóm chưa chắc khớp tại đúng lần đọc đó. Sau khi đã đợi mọi worker hoàn tất, dữ liệu ổn định và có thể kiểm tra:
+**Snapshot note:** the two increments are two separate operations. While workers are running, a reader inspecting `total` and `byType` may observe them at slightly different moments; `total` and the sum of map entries need not match mid-flight. After waiting for all workers to complete, the data stabilizes and can be asserted:
 
 ```text
 total == sum(byType.values())
 ```
 
-Nếu nghiệp vụ yêu cầu một snapshot nhất quán tuyệt đối ngay khi hệ thống vẫn nhận sự kiện, cần thiết kế cơ chế snapshot/locking hoặc luồng ghi sự kiện riêng; hai bộ LongAdder độc lập không tạo thành một transaction chung.
+If the business requires a strictly consistent snapshot while events are actively arriving, design a dedicated snapshot/locking mechanism or single-writer event log; two independent `LongAdder`s do not form a shared transaction.
 
-## 9. Dùng Collectors.groupingByConcurrent() khi đầu vào là Stream
+## 9. Using `Collectors.groupingByConcurrent()` When Input Is a Stream
 
-Nếu dữ liệu đã nằm trong một collection và muốn nhóm bằng parallel stream, có thể dùng collector thay vì tự chia sẻ map bên ngoài:
+If data already resides in a collection and you want to group via a parallel stream, use a collector instead of sharing an external map:
 
 ```java
 ConcurrentMap<String, Long> counts =
@@ -308,26 +308,26 @@ ConcurrentMap<String, Long> counts =
     );
 ```
 
-groupingByConcurrent trả về ConcurrentMap và là collector concurrent, unordered. Collectors.counting() tạo số đếm cho từng khóa. Cách này diễn đạt trực tiếp phép nhóm và để Stream framework quản lý quá trình reduction.
+`groupingByConcurrent` returns a `ConcurrentMap` and is a concurrent, unordered collector. `Collectors.counting()` computes counts per key. This expresses grouping directly and lets the Stream framework manage the reduction.
 
-### 9.1. Khi nào dùng collector thay cho map mutable bên ngoài?
+### 9.1. When to use a collector instead of an external mutable map?
 
-Dùng groupingByConcurrent khi:
+Use `groupingByConcurrent` when:
 
-- Nguồn dữ liệu là Stream.
-- Kết quả chỉ cần tổng hợp sau khi collect hoàn tất.
-- Không cần cập nhật map từ nhiều luồng xử lý độc lập ngoài pipeline.
-- Muốn tránh side effect chia sẻ trong forEach.
+- The data source is a `Stream`.
+- Results are needed only once `collect` completes.
+- You do not need to update the map from independent threads outside the pipeline.
+- You want to avoid shared side effects inside `forEach`.
 
-Nếu stream tuần tự, Collectors.groupingBy() cũng là lựa chọn phù hợp. Với parallel stream, groupingBy() có thể cần ghép các map trung gian; groupingByConcurrent() có thể giảm công việc merge tùy dữ liệu và contention.
+For sequential streams, `Collectors.groupingBy()` is also appropriate. On parallel streams, `groupingBy()` may merge intermediate maps; `groupingByConcurrent()` can reduce map merging depending on data and contention.
 
-### 9.2. groupingByConcurrent không bảo đảm tăng tốc trong mọi trường hợp
+### 9.2. `groupingByConcurrent` does not guarantee speedup in all cases
 
-Nếu tất cả sự kiện cùng rơi vào một khóa nóng, contention trên một nhóm vẫn có thể đáng kể. Nếu key cardinality cao, map và object overhead tăng. Đo bằng dữ liệu có phân bố khóa giống production trước khi kết luận collector nào nhanh hơn.
+If most events hit a single hot key, contention on that key can still be high. With high key cardinality, map and object overhead increases. Measure with production-like key distributions before concluding which collector is faster.
 
-### 9.3. Collector quản lý accumulator khác với side effect trong forEach
+### 9.3. Framework-managed collector vs. side effects in `forEach`
 
-Đoạn sau có cập nhật shared map nhưng không cần thiết nếu có thể dùng collector:
+The code below updates a shared map unnecessarily when a collector would suffice:
 
 ```java
 ConcurrentMap<String, LongAdder> counts = new ConcurrentHashMap<>();
@@ -337,11 +337,11 @@ events.parallelStream().forEach(type ->
 );
 ```
 
-Nó có thể đúng vì map và value đều hỗ trợ concurrency, nhưng pipeline có side effect ra ngoài. groupingByConcurrent thường biểu đạt mục tiêu tổng hợp rõ hơn và dễ kiểm thử hơn.
+It may produce correct counts because both map and value support concurrency, yet the pipeline relies on external side effects. `groupingByConcurrent` usually expresses aggregation intent more cleanly and is easier to test.
 
-## 10. Biến local trong lambda và lỗi effectively final
+## 10. Local Variables in Lambdas and the Effectively Final Error
 
-Java yêu cầu biến local được lambda capture phải là final hoặc effectively final. Vì vậy đoạn code sau không biên dịch:
+Java requires local variables captured by a lambda to be `final` or effectively final. Thus the following does not compile:
 
 ```java
 long total = 0L;
@@ -349,18 +349,18 @@ long total = 0L;
 events.forEach(event -> total++);
 ```
 
-Biến total bị thay đổi sau khi khai báo nên không effectively final. Quy tắc này cũng giúp tránh một kiểu shared mutable local không được Java cho phép.
+`total` is modified after declaration, so it is not effectively final. This rule also prevents one kind of unsafe shared mutable local state.
 
-Một số người dùng mảng một phần tử để lách compiler:
+Some developers try a single-element array to bypass the compiler:
 
 ```java
 long[] total = {0L};
 events.parallelStream().forEach(event -> total[0]++);
 ```
 
-Cách này vẫn không thread-safe. Mảng chỉ giữ một ô nhớ; nhiều thread cùng tăng có thể mất cập nhật.
+This is still not thread-safe. The array holds a single mutable slot; multiple threads incrementing it still lose updates.
 
-Dùng một object có API đồng thời phù hợp:
+Use an object with an appropriate concurrent API:
 
 ```java
 LongAdder total = new LongAdder();
@@ -368,34 +368,34 @@ LongAdder total = new LongAdder();
 events.parallelStream().forEach(event -> total.increment());
 ```
 
-Reference total không thay đổi nên có thể capture; trạng thái nội bộ được cập nhật bằng LongAdder. Tuy vậy, nếu chỉ cần tổng hợp kết quả stream, mapToLong(...).sum() hoặc collect() thường là cách diễn đạt tốt hơn.
+The reference `total` never changes, so it can be captured, while internal state updates safely through `LongAdder`. Even so, if simply summing stream elements, `mapToLong(...).sum()` or `collect()` is usually a cleaner expression.
 
-## 11. Chọn cách đếm theo hình dạng bài toán
+## 11. Choosing a Counting Strategy by Problem Shape
 
-| Bài toán | Cách nên xem xét |
+| Problem | Approach to Consider |
 | --- | --- |
-| Đếm một loại sự kiện, nhiều writer | LongAdder |
-| Đếm một loại sự kiện, cần CAS/sequence | AtomicLong |
-| Đếm theo key, nhiều writer | ConcurrentHashMap<K, LongAdder> |
-| Đếm theo key bằng giá trị immutable | ConcurrentHashMap.merge() |
-| Nhóm collection bằng parallel stream | groupingByConcurrent() |
-| Nhóm tuần tự | groupingBy() |
-| Tổng đơn giản trên numeric stream | mapToLong(...).sum() |
-| Tổng hợp nhiều field từ mỗi phần tử | collect() với accumulator/combiner phù hợp |
+| Count one event kind, many writers | `LongAdder` |
+| Count one event kind, need CAS/sequences | `AtomicLong` |
+| Count by key, many writers | `ConcurrentHashMap<K, LongAdder>` |
+| Count by key with immutable values | `ConcurrentHashMap.merge()` |
+| Group a collection via parallel stream | `groupingByConcurrent()` |
+| Group sequentially | `groupingBy()` |
+| Simple sum on a numeric stream | `mapToLong(...).sum()` |
+| Aggregate multiple fields per element | `collect()` with appropriate accumulator/combiner |
 
-Không nên thêm một map đồng thời nếu kết quả chỉ là một tổng số. Ngược lại, không dùng một LongAdder toàn cục nếu cần phân biệt nhiều key.
+Do not introduce a concurrent map if only a single total is needed. Conversely, do not use a single global `LongAdder` if distinct keys must be tracked.
 
-## 12. Chương trình Java 8 hoàn chỉnh: đếm 10.000 sự kiện trên 4 worker
+## 12. Complete Java 8 Program: Counting 10,000 Events Across 4 Workers
 
-Chương trình dưới đây tạo 10.000 sự kiện có phân bố xác định, chia thành bốn đoạn và giao cho bốn worker. Mỗi worker cập nhật map theo loại sự kiện và một bộ đếm tổng.
+The program below creates 10,000 events with a deterministic distribution, splits them into four ranges, and assigns them to four workers. Each worker updates both the per-type map and a total counter.
 
-- ConcurrentHashMap<String, LongAdder> giữ số lượng theo loại.
-- LongAdder total giữ tổng số sự kiện.
-- Future.get() đợi từng worker hoàn tất và chuyển lỗi từ worker về thread chính.
-- TreeMap tạo snapshot có thứ tự ổn định để stdout dễ kiểm tra.
-- Chương trình xác minh tổng và số lượng từng loại trước khi in.
+- `ConcurrentHashMap<String, LongAdder>` tracks per-type counts.
+- `LongAdder total` tracks the total event count.
+- `Future.get()` waits for each worker to complete and propagates worker exceptions to the main thread.
+- `TreeMap` produces an ordered snapshot so stdout is easy to inspect.
+- The program verifies the total and each per-type count before printing.
 
-Tạo file **ConcurrentEventCounterDemo.java**:
+Create file **`ConcurrentEventCounterDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -501,16 +501,16 @@ public class ConcurrentEventCounterDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK mới có hỗ trợ --release:
+Compile and run using a modern JDK supporting `--release`:
 
 ```bash
 javac --release 8 -encoding UTF-8 ConcurrentEventCounterDemo.java
 java ConcurrentEventCounterDemo
 ```
 
-Nếu dùng JDK 8 trực tiếp, bỏ tùy chọn --release 8 khỏi lệnh javac; các class và method trong ví dụ đều có sẵn từ Java 8.
+If using JDK 8 directly, omit `--release 8` from the `javac` command; all classes and methods in this example exist in Java 8.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 total=10000
@@ -519,35 +519,35 @@ LOGOUT=3000
 PURCHASE=3000
 ```
 
-## 13. Vì sao chương trình cho kết quả ổn định?
+## 13. Why Does This Program Produce Deterministic Results?
 
-### 13.1. Phân bố input được xác định trước
+### 13.1. Deterministic input distribution
 
-Trong mỗi nhóm mười sự kiện:
+In every group of ten events:
 
-- Bốn sự kiện là LOGIN.
-- Ba sự kiện là PURCHASE.
-- Ba sự kiện là LOGOUT.
+- Four events are `LOGIN`.
+- Three events are `PURCHASE`.
+- Three events are `LOGOUT`.
 
-Với 10.000 sự kiện, kết quả kỳ vọng là 4.000, 3.000 và 3.000. Tổng là 10.000.
+Across 10,000 events, expected counts are 4,000, 3,000, and 3,000. The total is 10,000.
 
-### 13.2. Các worker xử lý những đoạn riêng
+### 13.2. Workers process disjoint slices
 
-Với bốn worker, mỗi worker nhận một đoạn chỉ số. Các đoạn không chồng lấn và phủ toàn bộ danh sách. Mỗi event được xử lý đúng một lần trong chương trình này.
+With four workers, each worker receives an index range. The ranges do not overlap and cover the full list. Every event is processed exactly once in this program.
 
-### 13.3. Future.get() tạo ranh giới hoàn tất
+### 13.3. `Future.get()` establishes a completion boundary
 
-Thread chính gọi get() trên tất cả future. Khi tất cả lời gọi trả về, công việc của worker đã hoàn tất; exception trong worker cũng được truyền về caller qua ExecutionException.
+The main thread calls `get()` on every future. Once all calls return, worker execution is complete; any worker exception is also propagated to the caller via `ExecutionException`.
 
-Sau ranh giới này, không còn writer của ví dụ cập nhật map hoặc LongAdder. Đọc sum() và tạo snapshot khi đó cho kết quả cuối ổn định.
+After this boundary, no writers in the example continue updating the map or `LongAdder`. Reading `sum()` and building the snapshot at this point produces a stable final result.
 
-### 13.4. TreeMap chỉ dùng để sắp xếp kết quả hiển thị
+### 13.4. `TreeMap` is used only to sort display output
 
-TreeMap được tạo sau khi worker hoàn tất, chỉ trên thread chính. Nó không tham gia cập nhật đồng thời. Mục đích là in thứ tự key cố định, không phụ thuộc thứ tự iteration của ConcurrentHashMap.
+`TreeMap` is constructed after workers complete, strictly on the main thread. It does not participate in concurrent updates. Its purpose is deterministic key ordering, independent of `ConcurrentHashMap`'s iteration order.
 
-## 14. Biến thể dùng ConcurrentHashMap.merge()
+## 14. Variant Using `ConcurrentHashMap.merge()`
 
-Nếu không cần LongAdder làm value, có thể dùng map số đếm Long:
+If `LongAdder` is not needed as the value, a map of `Long` counts can be used:
 
 ```java
 ConcurrentMap<String, Long> counts = new ConcurrentHashMap<>();
@@ -557,7 +557,7 @@ for (String type : events) {
 }
 ```
 
-Trong xử lý song song:
+In parallel processing:
 
 ```java
 events.parallelStream().forEach(type ->
@@ -565,24 +565,24 @@ events.parallelStream().forEach(type ->
 );
 ```
 
-Mỗi lần merge cập nhật mapping của khóa một cách nguyên tử. Tuy nhiên, ví dụ parallelStream().forEach vẫn là side effect ra map ngoài pipeline. Nếu mục tiêu đơn thuần là nhóm stream, ưu tiên groupingByConcurrent().
+Each `merge` updates the key's mapping atomically. Note, however, that `parallelStream().forEach` still mutates a map outside the pipeline. If the goal is purely grouping a stream, prefer `groupingByConcurrent()`.
 
-Chọn merge khi:
+Choose `merge` when:
 
-- Muốn một biểu thức cập nhật ngắn.
-- Cần giá trị map là Long.
-- Tần suất cập nhật mỗi khóa không quá nóng hoặc hiệu năng đã được đo.
-- Muốn đọc giá trị trực tiếp bằng map sau khi writers hoàn tất.
+- You want a concise update expression.
+- You want the map value type to be `Long`.
+- Per-key update frequency is not excessively hot, or performance has been measured.
+- You want to read values directly from the map after writers finish.
 
-Chọn ConcurrentHashMap<K, LongAdder> khi:
+Choose `ConcurrentHashMap<K, LongAdder>` when:
 
-- Một số khóa nhận nhiều update đồng thời.
-- Bộ đếm chủ yếu tăng và đọc tổng.
-- Chấp nhận semantics đọc sum() không phải snapshot nguyên tử khi writers còn hoạt động.
+- Certain keys receive heavy concurrent updates.
+- Counters are primarily incremented and summed.
+- Non-atomic `sum()` read semantics while writers are active are acceptable.
 
-## 15. Biến thể dùng groupingByConcurrent()
+## 15. Variant Using `groupingByConcurrent()`
 
-Nếu dữ liệu đã có sẵn trong collection, có thể để collector quản lý accumulation:
+When data is already in a collection, let a collector manage accumulation:
 
 ```java
 import java.util.concurrent.ConcurrentMap;
@@ -598,7 +598,7 @@ ConcurrentMap<String, Long> counts =
     );
 ```
 
-Có thể kiểm tra tổng:
+You can verify the total:
 
 ```java
 long total = counts.values().stream()
@@ -606,13 +606,13 @@ long total = counts.values().stream()
     .sum();
 ```
 
-Ở đây total được tính sau khi collect hoàn tất, nên không cần một shared mutable counter trong pipeline. Với yêu cầu thống kê đơn giản, đây thường là cách dễ đọc và dễ kiểm thử.
+Here `total` is computed after `collect` finishes, eliminating any shared mutable counter inside the pipeline. For simple frequency statistics, this is often the cleanest and easiest form to test.
 
-Nếu cần nhiều metric cho từng loại, có thể tạo downstream collector phù hợp hoặc dùng một accumulator type riêng. Đừng lồng nhiều shared map/counter bên ngoài nếu một collector có thể biểu diễn cùng phép tổng hợp.
+If multiple metrics per type are needed, use an appropriate downstream collector or a custom accumulator type. Never nest multiple external shared maps/counters if a single collector can express the same aggregation.
 
-## 16. Dùng LongAccumulator cho phép tích lũy tổng quát
+## 16. Using `LongAccumulator` for General Accumulation
 
-Java 8 còn có LongAccumulator, cho phép khai báo một hàm tích lũy và giá trị identity:
+Java 8 also includes `LongAccumulator`, allowing a custom accumulation function and identity value:
 
 ```java
 LongAccumulator max =
@@ -624,191 +624,191 @@ max.accumulate(35L);
 System.out.println(max.get());
 ```
 
-Nó hữu ích cho các phép tổng hợp như max/min hoặc phép toán khác có identity phù hợp. Để kết quả có ý nghĩa độc lập với thứ tự và cách kết hợp, hàm tích lũy nên associative và commutative, và identity phải đúng với phép toán.
+It is useful for operations like `max`/`min` or others with a valid identity. For results to remain independent of order and grouping, the accumulation function should be associative and commutative, and the identity must match the operation.
 
-Đếm số sự kiện chỉ cần cộng một, vì vậy LongAdder thường đơn giản hơn. Không dùng LongAccumulator chỉ để thay tên cho một bộ đếm.
+Counting events only adds one, so `LongAdder` is usually simpler. Do not use `LongAccumulator` merely as an alias for a basic counter.
 
-## 17. Kiểm thử tính đúng đắn của bộ đếm đồng thời
+## 17. Testing Correctness of Concurrent Counters
 
-Một test hữu ích cần xác định số sự kiện kỳ vọng trước khi chạy, chạy nhiều worker, đợi tất cả worker hoàn tất và so sánh từng key lẫn tổng.
+A solid test computes expected counts beforehand, runs multiple workers, waits for all workers to finish, and checks both each key and the total.
 
-Các điều cần xác minh:
+Things to verify:
 
-1. Mỗi input event được xử lý đúng một lần trong test.
-2. Tổng số đếm bằng số event đầu vào.
-3. Tổng các nhóm bằng tổng chung sau khi workers hoàn tất.
-4. Key không xuất hiện không được tự tạo mapping.
-5. Key trùng lặp được cộng đúng số lần.
-6. Supplier của value được gọi đúng API; không chia sẻ một LongAdder sai cách cho mọi key.
-7. Exception trong worker không bị bỏ qua.
-8. Snapshot được đọc sau ranh giới hoàn tất nếu cần kết quả cuối chính xác.
+1. Each input event is processed exactly once in the test.
+2. Total count equals the number of input events.
+3. Sum of per-key counts equals the overall total after workers complete.
+4. Absent keys never get spurious mappings.
+5. Duplicate keys increment accurately.
+6. Value suppliers follow the API properly; never share one `LongAdder` improperly across keys.
+7. Exceptions inside workers are never ignored.
+8. Snapshots are read after a completion boundary when exact final counts are asserted.
 
-Không dùng Thread.sleep() để đoán rằng workers đã xong. Dùng Future.get(), CountDownLatch, Phaser hoặc cơ chế hoàn tất có semantics rõ ràng.
+Never use `Thread.sleep()` to guess that workers finished. Use `Future.get()`, `CountDownLatch`, `Phaser`, or another completion mechanism with explicit happens-before semantics.
 
-### 17.1. Kiểm thử nhiều lần và nhiều phân bố key
+### 17.1. Testing across multiple runs and key distributions
 
-Một lần chạy thành công chưa đủ để phát hiện mọi race condition. Hãy lặp test với:
+A single passing run does not prove the absence of race conditions. Repeat tests with:
 
-- Một key duy nhất để tạo contention cao.
-- Nhiều key phân bố đều.
-- Một số key rất nóng, nhiều key hiếm.
-- Input rỗng và input một phần tử.
-- Số lượng event không chia hết cho số worker.
-- Nhiều worker hơn số key.
-- Nhiều worker hơn số phần tử.
+- A single key to maximize contention.
+- Uniformly distributed keys.
+- A few very hot keys plus many rare keys.
+- Empty input and single-element input.
+- Event counts not divisible by the worker count.
+- More workers than keys.
+- More workers than events.
 
-Test với một key duy nhất đặc biệt hữu ích để làm lộ lỗi lost update trong implementation dùng get rồi put.
+Testing with a single key is particularly effective at exposing lost updates in `get`-then-`put` implementations.
 
-### 17.2. Kiểm thử snapshot trong lúc writers còn hoạt động
+### 17.2. Testing snapshots while writers are active
 
-Nếu sản phẩm cần dashboard hoặc endpoint đọc số liệu khi workers đang cập nhật, hãy xác định rõ consistency mong muốn. LongAdder.sum() và iteration trên ConcurrentHashMap có thể phản ánh trạng thái đang thay đổi; chúng phù hợp với metrics gần thời gian thực, không tạo snapshot transaction nhất quán trên toàn bộ map.
+If the product needs a dashboard or endpoint reading metrics while writers are active, define the expected consistency guarantee. `LongAdder.sum()` and iterating over `ConcurrentHashMap` can reflect in-progress state; they suit near-real-time metrics rather than a transactionally consistent map-wide snapshot.
 
-Nếu cần snapshot chính xác, hãy thiết kế điểm đồng bộ hoặc copy-on-write/epoch phù hợp. Đừng chỉ gọi sum() nhiều lần rồi giả định các kết quả thuộc cùng một thời điểm.
+If an exact snapshot is needed, design an explicit synchronization point, copy-on-write, or epoch scheme. Never call `sum()` repeatedly assuming all readings represent one frozen instant.
 
-## 18. Hiệu năng, contention và bộ nhớ
+## 18. Performance, Contention, and Memory
 
-### 18.1. Hot key
+### 18.1. Hot keys
 
-Nếu phần lớn event có cùng key, nhiều thread sẽ cập nhật cùng một value. LongAdder được thiết kế để giảm contention cho bộ đếm nóng. AtomicLong đơn giản hơn nhưng có thể tạo điểm tranh chấp trên cùng một biến.
+If most events share one key, many threads update the same value. `LongAdder` is designed to reduce contention on hot counters. `AtomicLong` is simpler, though it can create a contention hotspot on a single variable.
 
 ### 18.2. High cardinality
 
-Nếu mỗi event tạo một key mới, map tăng kích thước liên tục. LongAdder cho mỗi key cũng tiêu tốn bộ nhớ. Cần xác định:
+If every event generates a new key, the map grows continuously. One `LongAdder` per key also consumes memory. Define:
 
-- Key có miền hữu hạn hay không.
-- Khi nào một key hết hạn.
-- Có thể chuẩn hóa hoặc gom nhóm key không.
-- Có cần giới hạn số lượng key.
-- Cách xóa/reset có phối hợp với writers đang chạy không.
+- Whether keys have a bounded domain.
+- When keys expire.
+- Whether keys can be normalized or grouped.
+- Whether key count must be capped.
+- Whether eviction/resets coordinate safely with active writers.
 
-### 18.3. Không reset tùy tiện để chia cửa sổ thời gian
+### 18.3. Do not reset arbitrarily to slice time windows
 
-Gọi sumThenReset() trong lúc update có thể làm ranh giới sự kiện giữa hai cửa sổ không rõ ràng. Nếu cần số liệu theo phút/giờ, hãy cân nhắc map theo bucket/epoch, thay thế accumulator theo chu kỳ với quy trình phối hợp, hoặc một hệ thống metrics đã hỗ trợ window aggregation.
+Calling `sumThenReset()` during active updates blurs event boundaries between windows. If per-minute or per-hour metrics are needed, consider bucketed/epoch maps, periodic accumulator swaps with coordinated handoff, or a metrics library that natively supports windowed aggregation.
 
-### 18.4. Benchmark bằng workload thực
+### 18.4. Benchmark with realistic workloads
 
-Đừng kết luận LongAdder luôn nhanh hơn AtomicLong hoặc groupingByConcurrent luôn nhanh hơn merge. Kết quả phụ thuộc số thread, phân bố key, tỷ lệ đọc/ghi, chi phí tạo event, garbage collection và phần cứng.
+Never assume `LongAdder` always beats `AtomicLong`, or `groupingByConcurrent` always beats `merge`. Performance depends on thread count, key distribution, read/write ratio, event creation cost, GC, and hardware.
 
-Dùng JMH cho microbenchmark với warmup, measurement và forks. Benchmark cần so sánh cùng dữ liệu và cùng semantics; không trộn console I/O vào phép đo cập nhật bộ đếm.
+Use JMH for microbenchmarks with warm-up, measurement, and forks. Benchmarks must compare identical data and semantics; never mix console I/O into counter-update measurements.
 
-## 19. Những lỗi thường gặp và cách sửa
+## 19. Common Mistakes and Fixes
 
-1. **Dùng count++ trên biến long chia sẻ.** Read-modify-write không nguyên tử; dùng LongAdder, AtomicLong hoặc khóa.
-2. **Cho rằng volatile long làm count++ an toàn.** volatile không làm phép cộng thành atomic.
-3. **Dùng HashMap trong nhiều writer.** Dùng ConcurrentHashMap hoặc đồng bộ hóa toàn bộ thao tác đúng cách.
-4. **Dùng get() rồi put() để tăng count.** Hai thao tác có thể xen kẽ; dùng merge, compute hoặc LongAdder.
-5. **Cho rằng ConcurrentHashMap làm value object thread-safe.** Value mutable cần cơ chế riêng.
-6. **Dùng ArrayList trong map đồng thời rồi cùng gọi add.** Map an toàn không bảo vệ list.
-7. **Dùng LongAdder.sum() làm quyết định chính xác trong lúc update.** Kết quả đang chạy không phải snapshot nguyên tử.
-8. **Dùng LongAdder để cấp sequence duy nhất.** Dùng AtomicLong và incrementAndGet().
-9. **Reset adder khi workers vẫn chạy.** Có thể làm mất hoặc phân loại sai update; cần ranh giới đồng bộ.
-10. **Dùng mảng một phần tử để lách effectively final.** Mảng vẫn là shared mutable state không an toàn.
-11. **Dùng parallelStream().forEach với map thường.** Chọn collector hoặc concurrent map/value phù hợp.
-12. **Cho rằng mỗi method call của map tạo thành transaction nhiều bước.** Chỉ semantics của từng API atomic được bảo đảm.
-13. **Xóa key trong lúc thread đang giữ LongAdder cũ.** Có thể chia update giữa adder cũ và mới.
-14. **Bỏ qua exception trong Future.** Gọi get() để phát hiện lỗi worker.
-15. **Dùng sleep để chờ xử lý xong.** Dùng Future/latch/phaser.
-16. **Đọc map khi writer vẫn chạy rồi so với tổng như snapshot.** Chỉ so sánh sau barrier hoặc dùng snapshot protocol.
-17. **Đếm lại event khi retry mà không deduplicate.** Retry có thể làm tăng số đếm hai lần.
-18. **Coi counter là cơ chế exactly-once.** Counter chỉ đếm lần xử lý; cần event ID/idempotency store nếu yêu cầu chống trùng.
-19. **Không giới hạn key cardinality.** Map và bộ đếm theo key có thể tăng bộ nhớ không giới hạn.
-20. **Dùng LongAdder cho phép cập nhật có điều kiện.** Dùng AtomicLong hoặc lock khi cần CAS/threshold semantics.
-21. **Dùng groupingByConcurrent mà không đo hot key.** Một key nóng vẫn có contention.
-22. **Tính tổng bằng shared counter trong khi collector đã làm được việc đó.** Dùng collect, count hoặc numeric reduction nếu phù hợp.
-23. **Giả định hai bộ đếm cập nhật cùng lúc tạo snapshot nhất quán.** Cập nhật map và total là hai thao tác riêng.
-24. **Không xác định overflow policy.** Bộ đếm long có thể tràn; nếu cần phát hiện overflow, thiết kế phép cập nhật có kiểm tra và đồng bộ phù hợp.
-25. **Đánh giá hiệu năng bằng một lần chạy.** Dùng benchmark lặp lại với workload gần thực tế.
+1. **Using `count++` on a shared `long`.** Non-atomic read-modify-write; use `LongAdder`, `AtomicLong`, or locking.
+2. **Thinking `volatile long` makes `count++` safe.** `volatile` provides visibility/ordering, not atomic increment.
+3. **Using `HashMap` across multiple writers.** Use `ConcurrentHashMap` or proper external synchronization.
+4. **Using `get()` then `put()` to increment counts.** Steps interleave; use `merge`, `compute`, or `LongAdder`.
+5. **Assuming `ConcurrentHashMap` makes value objects thread-safe.** Mutable values need their own thread safety.
+6. **Putting an `ArrayList` inside a concurrent map and calling `add`.** A thread-safe map does not protect the list.
+7. **Using `LongAdder.sum()` for exact mid-update decisions.** In-flight reads are not atomic snapshots.
+8. **Using `LongAdder` to issue unique sequences.** Use `AtomicLong` with `incrementAndGet()`.
+9. **Resetting an adder while writers still run.** Can lose or misclassify updates; use a synchronization boundary.
+10. **Using a single-element array to work around effectively final.** The array is still unsafe shared mutable state.
+11. **Using `parallelStream().forEach` with an ordinary map.** Choose a collector or concurrent map/value.
+12. **Assuming every map method call combines into a multi-step transaction.** Only individual atomic API semantics are guaranteed.
+13. **Removing keys while threads still hold old `LongAdder` references.** Updates split between old and new adders.
+14. **Ignoring exceptions in `Future`.** Call `get()` to surface worker failures.
+15. **Using `sleep` to wait for completion.** Use `Future`/latches/phasers.
+16. **Reading the map while writers run and comparing it against `total` as a snapshot.** Compare only after a barrier or use a snapshot protocol.
+17. **Counting retried events without deduplication.** Retries can double-count.
+18. **Treating a counter as an exactly-once mechanism.** Counters count executions; deduplication requires event IDs/idempotency stores.
+19. **Leaving key cardinality unbounded.** Map and per-key counters can grow memory without bound.
+20. **Using `LongAdder` for conditional updates.** Use `AtomicLong` or locks when CAS/threshold semantics are needed.
+21. **Using `groupingByConcurrent` without measuring hot keys.** A single hot key still experiences contention.
+22. **Summing with a shared counter when a collector already does it.** Use `collect`, `count`, or numeric reductions where suitable.
+23. **Assuming updating two counters creates a consistent snapshot.** Updating the map and `total` are two separate operations.
+24. **Not defining an overflow policy.** `long` counters can overflow; if overflow detection is needed, design checked updates and synchronization.
+25. **Judging performance from a single run.** Use repeatable benchmarks on realistic workloads.
 
-## 20. Chọn semantics theo yêu cầu nghiệp vụ
+## 20. Choosing Semantics Based on Business Requirements
 
-Trước khi chọn API, trả lời các câu hỏi:
+Before picking an API, answer these questions:
 
-- Bạn cần đếm tổng hay theo nhiều key?
-- Có bao nhiêu writer cùng cập nhật?
-- Key có nóng hay phân bố đều?
-- Cần đọc trong lúc cập nhật hay chỉ sau khi hoàn tất?
-- Giá trị đọc cần chính xác nguyên tử hay chỉ là metric gần thời gian thực?
-- Có cần cấp sequence hoặc kiểm tra threshold?
-- Có retry hoặc event trùng lặp không?
-- Có cần snapshot nhất quán giữa tổng và từng nhóm?
-- Key có thể tăng không giới hạn không?
-- Có thể biểu diễn bằng Stream collector thay cho side effect không?
+- Are you counting one total or per multiple keys?
+- How many writers update concurrently?
+- Are keys hot or evenly distributed?
+- Do you read during updates or only after completion?
+- Must reads be atomically exact or are near-real-time metrics acceptable?
+- Do you need sequence numbers or threshold checks?
+- Can retries or duplicate events occur?
+- Do you need a consistent snapshot across `total` and all groups?
+- Can keys grow without bound?
+- Can the task be expressed as a Stream collector instead of side effects?
 
-Những câu trả lời này quyết định nên dùng LongAdder, AtomicLong, ConcurrentHashMap.merge, map chứa adder hay groupingByConcurrent.
+These answers determine whether to use `LongAdder`, `AtomicLong`, `ConcurrentHashMap.merge`, a map of adders, or `groupingByConcurrent`.
 
-## 21. Câu hỏi ôn luyện và đáp án
+## 21. Review Questions and Answers
 
-**1. Vì sao count++ không an toàn khi nhiều thread cùng chạy?**  
-Vì đây là chuỗi đọc, cộng và ghi; hai thread có thể đọc cùng giá trị rồi ghi đè kết quả.
+**1. Why is `count++` unsafe across multiple threads?**  
+Because it is a read, add, and write sequence; two threads can read the same value and overwrite each other's result.
 
-**2. volatile có sửa được lost update không?**  
-Không. volatile hỗ trợ visibility/order, không biến increment thành atomic.
+**2. Does `volatile` fix lost updates?**  
+No. `volatile` handles visibility/ordering, not making increments atomic.
 
-**3. Vì sao HashMap không phù hợp cho nhiều writer?**  
-Nó không hỗ trợ sửa đổi cấu trúc đồng thời nếu không có đồng bộ hóa bên ngoài.
+**3. Why is `HashMap` unsuitable for multiple writers?**  
+It does not support concurrent structural modification without external synchronization.
 
-**4. ConcurrentHashMap bảo vệ điều gì?**  
-Các thao tác map được hỗ trợ đồng thời; value mutable vẫn cần thread-safety riêng.
+**4. What does `ConcurrentHashMap` protect?**  
+Concurrent map operations; mutable values still need their own thread safety.
 
-**5. Dùng API nào để tăng giá trị Long trong map nguyên tử?**  
-merge(key, 1L, Long::sum) hoặc compute(...).
+**5. Which API atomically increments a `Long` value in a concurrent map?**  
+`merge(key, 1L, Long::sum)` or `compute(...)`.
 
-**6. Vì sao get rồi put vẫn sai?**  
-Vì cả chuỗi không nguyên tử; cập nhật của thread khác có thể chen giữa.
+**6. Why is `get` then `put` still wrong?**  
+Because the combined sequence is not atomic; another thread's update can interleave in between.
 
-**7. LongAdder phù hợp với tình huống nào?**  
-Nhiều thread thường xuyên cập nhật một bộ đếm, chủ yếu đọc tổng sau hoặc trong quá trình thống kê.
+**7. When is `LongAdder` a good fit?**  
+When many threads frequently update a counter and totals are mostly read afterward or as monitoring metrics.
 
-**8. Khi nào nên chọn AtomicLong?**  
-Khi cần CAS, cấp sequence duy nhất, cập nhật có điều kiện hoặc đọc giá trị nguyên tử làm quyết định.
+**8. When should you choose `AtomicLong`?**  
+When CAS, unique sequences, conditional updates, or exact atomic reads for decisions are required.
 
-**9. LongAdder.sum() có phải snapshot nguyên tử khi writers còn chạy?**  
-Không. Sau khi writers hoàn tất, tổng mới ổn định để kiểm tra kết quả cuối.
+**9. Is `LongAdder.sum()` an atomic snapshot while writers are running?**  
+No. Once writers finish, the sum stabilizes for reading final results.
 
-**10. Tại sao map chứa LongAdder phù hợp với frequency map?**  
-Map quản lý mapping theo key; mỗi LongAdder hỗ trợ nhiều thread tăng bộ đếm của key đó.
+**10. Why does a map of `LongAdder`s fit frequency maps?**  
+The map manages per-key entries; each `LongAdder` supports concurrent increments for that key.
 
-**11. ConcurrentHashMap có làm ArrayList trong value thread-safe không?**  
-Không. Value phải tự có cơ chế đồng bộ phù hợp.
+**11. Does `ConcurrentHashMap` make an `ArrayList` value thread-safe?**  
+No. The value must provide its own synchronization.
 
-**12. computeIfAbsent nên dùng mapping function như thế nào?**  
-Ngắn, đơn giản, không cập nhật đệ quy trên chính map; tạo new LongAdder() là phù hợp.
+**12. What should a `computeIfAbsent` mapping function look like?**  
+Short, simple, without recursive updates on the same map; creating `new LongAdder()` fits well.
 
-**13. groupingByConcurrent() trả về loại kết quả nào?**  
-Một ConcurrentMap<K, D> và collector concurrent, unordered.
+**13. What result type does `groupingByConcurrent()` return?**  
+A `ConcurrentMap<K, D>`, and it is a concurrent, unordered collector.
 
-**14. Khi nào dùng groupingByConcurrent thay cho shared map?**  
-Khi đầu vào là stream và mục tiêu là nhóm/tổng hợp sau pipeline.
+**14. When should you use `groupingByConcurrent` instead of a shared map?**  
+When the input is a stream and the goal is grouping/aggregating at the end of the pipeline.
 
-**15. Vì sao biến local long total không thể tăng trong lambda?**  
-Biến được capture phải final hoặc effectively final.
+**15. Why cannot a local `long total` be incremented inside a lambda?**  
+Captured local variables must be `final` or effectively final.
 
-**16. Mảng một phần tử có giải quyết concurrency không?**  
-Không. Nó chỉ lách giới hạn capture; thao tác tăng vẫn có race condition.
+**16. Does a single-element array solve concurrency?**  
+No. It only bypasses the capture restriction; incrementing still has a race condition.
 
-**17. Vì sao phải gọi Future.get() trong ví dụ?**  
-Để đợi worker hoàn tất và truyền exception của worker về thread chính.
+**17. Why call `Future.get()` in the example?**  
+To wait for workers to finish and propagate worker exceptions to the main thread.
 
-**18. Vì sao TreeMap chỉ được tạo sau khi worker kết thúc?**  
-Để tạo snapshot có thứ tự ổn định trên một thread, không phải map dùng để cập nhật đồng thời.
+**18. Why is `TreeMap` built only after workers finish?**  
+To create an ordered snapshot on a single thread, not as a map for concurrent writes.
 
-**19. Counter có bảo đảm event được xử lý exactly-once không?**  
-Không. Retry hoặc event trùng có thể làm tăng nhiều lần; cần idempotency/deduplication theo event ID.
+**19. Does a counter guarantee events are processed exactly once?**  
+No. Retries or duplicate events can increment multiple times; deduplication requires event IDs and idempotency tracking.
 
-**20. Cần làm gì nếu cần snapshot nhất quán giữa total và mọi key khi hệ thống vẫn chạy?**  
-Thiết kế barrier, lock hoặc epoch/snapshot protocol; các LongAdder riêng lẻ không tạo transaction chung.
+**20. What is needed if a consistent snapshot between `total` and all keys is required while running?**  
+Design a barrier, lock, or epoch/snapshot protocol; separate `LongAdder`s do not form a joint transaction.
 
-## 22. Tài liệu API chính thức
+## 22. Official API Documentation
 
-- [ConcurrentHashMap — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): các thao tác nguyên tử compute, computeIfAbsent, merge và semantics truy cập đồng thời.
-- [LongAdder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): increment, add, sum, reset, contention và semantics đọc tổng.
-- [AtomicLong — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): CAS, increment, add và atomic update.
-- [LongAccumulator — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html): phép tích lũy tổng quát với identity.
-- [Collectors — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): groupingBy, groupingByConcurrent, counting và các downstream collector.
-- [ConcurrentHashMap — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): xác nhận các API concurrent map dùng trong ví dụ đã có từ Java 8.
-- [LongAdder — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/LongAdder.html): xác nhận bộ đếm phân tán đã có từ Java 8.
-- [Stream — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): collect, parallel stream và các thao tác reduction.
+- [ConcurrentHashMap — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic operations `compute`, `computeIfAbsent`, `merge`, and concurrent access semantics.
+- [LongAdder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): `increment`, `add`, `sum`, `reset`, contention, and sum-reading semantics.
+- [AtomicLong — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): CAS, increment, add, and atomic updates.
+- [LongAccumulator — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html): general accumulation with an identity.
+- [Collectors — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `groupingBy`, `groupingByConcurrent`, `counting`, and downstream collectors.
+- [ConcurrentHashMap — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ConcurrentHashMap.html): confirms the concurrent map APIs used in the example exist since Java 8.
+- [LongAdder — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/atomic/LongAdder.html): confirms the striped counter has existed since Java 8.
+- [Stream — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `collect`, parallel streams, and reduction operations.
 
-Các API trong chương trình mẫu đều có từ Java 8. Không cần Hashtable, Vector, API nội bộ của JDK hoặc thư viện đã deprecated để đếm sự kiện đồng thời.
+All APIs in the sample program date back to Java 8. You do not need `Hashtable`, `Vector`, internal JDK APIs, or deprecated libraries for concurrent event counting.
 
-**Nguyên tắc cuối:** map phải an toàn cho cập nhật theo key, value phải an toàn cho việc tích lũy, và kết quả chỉ được coi là snapshot cuối sau khi có ranh giới hoàn tất rõ ràng. Với nhiều writer và bộ đếm metrics, ConcurrentHashMap<K, LongAdder> là mẫu thực dụng; với CAS/sequence dùng AtomicLong, còn với stream aggregation hãy cân nhắc groupingByConcurrent().
+**Final rule:** the map must be safe for per-key updates, the values must be safe for concurrent accumulation, and totals should only be treated as a final snapshot after an explicit completion boundary. With many writers and metrics counters, `ConcurrentHashMap<K, LongAdder>` is a practical pattern; for CAS/sequences use `AtomicLong`, and for stream aggregations consider `groupingByConcurrent()`.

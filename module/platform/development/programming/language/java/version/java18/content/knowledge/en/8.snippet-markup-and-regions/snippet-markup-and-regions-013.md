@@ -1,80 +1,80 @@
-# Region lồng nhau hoặc chồng lấn: đặt tên và xác định điểm kết thúc rõ ràng
+# Nested or Overlapping Regions: Naming and Defining Clear Endpoints
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Javadoc snippet, region xác định một khoảng dòng để markup action tác động hoặc để external snippet trích một phần file. Khi chỉ có một vùng đơn giản, marker không tên có thể đủ. Nhưng khi các vùng lồng nhau hoặc chồng lấn, người viết cần biết **vùng nào đang mở, vùng nào được đóng và phần dòng nào thuộc từng vùng**.
+In Javadoc snippets, a region defines a line range for a markup action to operate on or for an external snippet to extract part of a file. When there is a single simple region, unnamed markers can suffice. However, when regions nest or overlap, authors need to know **which region is open, which is closing, and which lines belong to each region**.
 
-Cách rõ ràng nhất cho cấu trúc phức tạp là đặt tên riêng cho từng region và đóng bằng marker tường minh `@end region="tên"`. Tên region cho phép Javadoc ghép đúng điểm bắt đầu với điểm kết thúc, kể cả khi các vùng chồng lấn và kết thúc không theo thứ tự mở.
+The clearest practice for complex structures is giving each region a distinct name and closing it with an explicit `@end region="name"` marker. Region names let Javadoc pair start and end points accurately, even when regions overlap and close out of opening order.
 
-Cơ chế snippet được giới thiệu trong Java 18 qua JEP 413 và vẫn được hỗ trợ trong JDK hiện đại. Bài học thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Module khám phá các thay đổi Java 18 còn hữu ích trên JDK hiện đại, trong đó có UTF-8 mặc định, Simple Web Server và snippet trong Javadoc; bài này tập trung vào cách tổ chức region để tài liệu API chọn và trình bày đúng phần mã cần thiết.
+The snippet mechanism was introduced in Java 18 via JEP 413 and remains supported in modern JDKs. This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. The module explores Java 18 changes still useful on modern JDKs, including default UTF-8, Simple Web Server, and snippets in Javadoc; this lesson focuses on organizing regions so API documentation selects and presents the right code segments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt region lồng nhau với region chồng lấn.
-- Dùng tên riêng để theo dõi nhiều region cùng mở.
-- Đóng đúng region bằng `@end region="name"`.
-- Giải thích vì sao marker không tên chỉ phù hợp với cấu trúc đóng theo thứ tự gần nhất trước.
-- Đọc sơ đồ phạm vi để xác định dòng nào thuộc một hoặc nhiều region.
-- Dùng named region cho `@highlight`, `@replace`, `@link` và external snippet.
-- Kiểm tra lỗi sai tên, thiếu marker, đóng nhầm vùng và kết quả HTML.
+- Distinguish nested regions from overlapping regions.
+- Use distinct names to track multiple simultaneously open regions.
+- Close the right region using `@end region="name"`.
+- Explain why unnamed markers fit only structures that close in nearest-first order.
+- Read scope diagrams to determine which lines belong to one or more regions.
+- Use named regions for `@highlight`, `@replace`, `@link`, and external snippets.
+- Diagnose misspelled names, missing markers, mismatched closes, and HTML output.
 
-## 1. Nhìn region như một khoảng dòng
+## 1. Viewing a Region as a Range of Lines
 
-Một region có điểm bắt đầu và điểm kết thúc. Có thể biểu diễn phạm vi bằng hai mốc dòng:
+A region has a starting point and an ending point. You can visualize the scope with two line boundaries:
 
 ~~~text
-Dòng 1  ┌── bắt đầu region A
-Dòng 2  │  Nội dung thuộc A
-Dòng 3  │  Nội dung thuộc A
-Dòng 4  └── kết thúc A
-Dòng 5     Nội dung ngoài A
+Line 1  ┌── start region A
+Line 2  │  Content in A
+Line 3  │  Content in A
+Line 4  └── end A
+Line 5     Content outside A
 ~~~
 
-Với markup action như `@highlight`, `@replace` hoặc `@link`, thuộc tính `region` mở phạm vi của action; marker `@end` đóng phạm vi. Với external snippet, marker `@start region="A"` và `@end region="A"` đánh dấu đoạn để `{@snippet file="..." region="A"}` trích ra.
+For markup actions like `@highlight`, `@replace`, or `@link`, the `region` attribute opens the action's scope; `@end` closes it. For external snippets, `@start region="A"` and `@end region="A"` mark the slice for `{@snippet file="..." region="A"}` to extract.
 
-Điều quan trọng là mỗi region có thể có một khoảng dòng riêng. Khi hai khoảng giao nhau, một dòng có thể thuộc cả hai region. Khi một khoảng nằm hoàn toàn bên trong khoảng khác, ta có cấu trúc lồng nhau.
+Crucially, each region can span its own range of lines. When two ranges intersect, a line can belong to both regions. When one range lies completely inside another, you have a nested structure.
 
-### 1.1. Region lồng nhau
+### 1.1. Nested Regions
 
-Region B lồng trong region A khi B bắt đầu sau A và kết thúc trước A:
+Region B is nested inside region A when B starts after A and ends before A:
 
 ~~~text
 A:  [--------------------------------]
 B:       [---------------]
 ~~~
 
-Ví dụ:
+Example:
 
-- A bắt đầu ở dòng 1 và kết thúc ở dòng 10.
-- B bắt đầu ở dòng 3 và kết thúc ở dòng 7.
-- Các dòng 3 đến 7 thuộc cả A và B.
-- Các dòng 1 đến 2 và 8 đến 10 chỉ thuộc A.
+- A starts at line 1 and ends at line 10.
+- B starts at line 3 and ends at line 7.
+- Lines 3 through 7 belong to both A and B.
+- Lines 1 through 2 and 8 through 10 belong only to A.
 
-### 1.2. Region chồng lấn
+### 1.2. Overlapping Regions
 
-Hai region chồng lấn khi chúng giao nhau nhưng không region nào chứa trọn region còn lại:
+Two regions overlap when they intersect yet neither completely contains the other:
 
 ~~~text
 A:  [----------------------]
 B:          [----------------------]
-             <--- phần giao --->
+             <--- overlap --->
 ~~~
 
-Ví dụ:
+Example:
 
-- A bắt đầu ở dòng 1 và kết thúc ở dòng 6.
-- B bắt đầu ở dòng 3 và kết thúc ở dòng 9.
-- Các dòng 3 đến 6 thuộc cả A và B.
-- Các dòng 1 đến 2 chỉ thuộc A.
-- Các dòng 7 đến 9 chỉ thuộc B.
+- A starts at line 1 and ends at line 6.
+- B starts at line 3 and ends at line 9.
+- Lines 3 through 6 belong to both A and B.
+- Lines 1 through 2 belong only to A.
+- Lines 7 through 9 belong only to B.
 
-Điểm khác biệt quyết định là **thứ tự kết thúc**. Trong cấu trúc lồng nhau, vùng mở sau thường kết thúc trước. Trong cấu trúc chồng lấn, vùng mở trước có thể kết thúc trước vùng mở sau. Marker không tên khó diễn đạt trường hợp thứ hai vì nó đóng region chưa đóng gần nhất.
+The decisive difference is **closing order**. In nested structures, the later-opened region closes first. In overlapping structures, the earlier-opened region can close before the later-opened one. Unnamed markers cannot easily express the second case because they always close the most recently opened unclosed region.
 
-## 2. Vì sao nên đặt tên và đóng tường minh?
+## 2. Why Name Regions and Close Explicitly?
 
-Một region không tên được mở bằng thuộc tính `region` không có giá trị và đóng bằng `@end`. `@end` không tên đóng region chưa đóng gần nhất. Cách này phù hợp với cấu trúc đơn giản hoặc lồng nhau theo thứ tự LIFO (last in, first out).
+An unnamed region opens with an unvalued `region` attribute and closes with `@end`. An unnamed `@end` closes the nearest unclosed region. This works for simple structures or LIFO (last in, first out) nesting.
 
-Ví dụ hai region lồng nhau không tên:
+Example of two unnamed nested regions:
 
 ~~~java
 // @highlight region substring="request" type=bold :
@@ -86,9 +86,9 @@ void send(Request request) {
 } // @end
 ~~~
 
-Marker `@end` đầu tiên đóng region trong; marker thứ hai đóng region ngoài. Người đọc phải theo dõi thứ tự mở/đóng để hiểu mỗi marker thuộc về vùng nào.
+The first `@end` closes the inner region; the second closes the outer region. Readers must trace open/close order to tell which marker belongs to which region.
 
-Với named region, ta viết:
+With named regions, write:
 
 ~~~java
 // @highlight region="method" substring="send" type=bold :
@@ -100,13 +100,13 @@ void send(Request request) {
 } // @end region="method"
 ~~~
 
-Tên `method` và `validation` cho biết rõ mỗi marker đóng vùng nào. Cách viết này vẫn dễ đọc nếu sau này có thêm dòng, thêm region hoặc di chuyển marker.
+The names `method` and `validation` show clearly which region each marker closes. This stays readable even if lines or regions are later added or markers move.
 
-**Quy tắc thực hành:** Với region lồng nhau đơn giản, marker không tên vẫn hợp lệ. Với nhiều vùng cùng tồn tại, đặc biệt khi chúng chồng lấn hoặc kết thúc không theo thứ tự mở, đặt tên riêng và dùng `@end region="name"`.
+**Practical rule:** For simple nested regions, unnamed markers remain valid. When multiple regions coexist—especially when they overlap or close out of opening order—assign distinct names and use `@end region="name"`.
 
-## 3. Named region trong markup action
+## 3. Named Regions in Markup Actions
 
-Các markup action có thể mở một region có tên bằng thuộc tính `region`. Dạng tổng quát:
+Markup actions can open a named region via the `region` attribute. General form:
 
 ~~~java
 // @highlight region="validation" substring="input" type=bold :
@@ -114,7 +114,7 @@ Các markup action có thể mở một region có tên bằng thuộc tính `re
 // @end region="validation"
 ~~~
 
-Tương tự, `@replace` và `@link` cũng có thể dùng region:
+Similarly, `@replace` and `@link` can also use regions:
 
 ~~~java
 // @replace region="implementation" substring="calculateDetailed" replacement="calculate" :
@@ -128,21 +128,21 @@ Tương tự, `@replace` và `@link` cũng có thể dùng region:
 // @end region="apiCalls"
 ~~~
 
-Trong các ví dụ trên:
+In the examples above:
 
-- Markup comment mở vùng và xác định hành động.
-- Thuộc tính `region="..."` đặt tên cho vùng.
-- Selector `substring` hoặc `regex` xác định phần văn bản cần thao tác trong vùng.
-- `@end region="..."` đóng đúng vùng có tên.
-- Marker mở và đóng không được hiển thị trong snippet.
+- The markup comment opens the region and defines the action.
+- `region="..."` names the region.
+- Selector `substring` or `regex` identifies the text to operate on within the region.
+- `@end region="..."` closes the exact named region.
+- Opening and closing markers do not appear in the snippet.
 
-Nếu không có selector, action áp dụng lên toàn bộ phạm vi theo quy tắc của markup tag. Khi chỉ muốn nhấn một tên hoặc liên kết một method trong vùng nhiều dòng, hãy giữ selector cụ thể.
+Without a selector, the action applies to the full scope according to the markup tag's rules. When you want to highlight only one name or link one method within a multi-line region, keep a specific selector.
 
-### 3.1. Một named region bao trùm nhiều dòng
+### 3.1. A Named Region Spanning Multiple Lines
 
 ~~~java
 /**
- * Nhấn tất cả lần xuất hiện của input trong quá trình kiểm tra:
+ * Highlights all occurrences of input during validation:
  * {@snippet :
  *     // @highlight region="validation" substring="input" type=bold :
  *     if (input == null) {
@@ -159,13 +159,13 @@ public class ValidationDoc {
 }
 ~~~
 
-Region `validation` bắt đầu ở dòng `if` đầu tiên và kết thúc tại `@end region="validation"`. Selector `substring="input"` được tìm trên toàn bộ phạm vi. Các lần xuất hiện phù hợp trong tên biến và thông báo lỗi đều có thể được làm nổi bật vì markup xử lý văn bản, không phân tích cú pháp Java.
+Region `validation` starts on the first `if` line and ends at `@end region="validation"`. Selector `substring="input"` is searched across the whole scope. Matches inside both variable names and error messages can be highlighted because markup operates on text rather than parsing Java syntax.
 
-### 3.2. Đóng rõ ràng region action khi có vùng con
+### 3.2. Explicitly Closing Action Regions with Sub-Regions
 
 ~~~java
 /**
- * Ví dụ region method và validation lồng nhau:
+ * Example of nested method and validation regions:
  * {@snippet :
  *     public Response handle(Request request) { // @highlight region="method" substring="handle" type=bold
  *         if (request == null) {                 // @highlight region="validation" substring="request" type=highlighted
@@ -179,28 +179,28 @@ public class NestedActionDoc {
 }
 ~~~
 
-`method` bao trùm toàn bộ method; `validation` chỉ bao trùm phần kiểm tra đầu vào. Marker kết thúc có tên giúp nhìn ra ngay vùng trong đóng trước, vùng ngoài đóng sau.
+`method` covers the entire method; `validation` covers only input validation. Named closing markers make it immediately clear that the inner region closes first and the outer region closes last.
 
-## 4. Named region khi các vùng chồng lấn
+## 4. Named Regions When Regions Overlap
 
-Khi hai region chồng lấn, thứ tự kết thúc có thể khác thứ tự mở. Đây là tình huống cần tên region.
+When two regions overlap, closing order can differ from opening order. This requires region names.
 
-Ví dụ sơ đồ:
+Diagram example:
 
 ~~~text
-Dòng 1  @start A
-Dòng 2  Nội dung A
-Dòng 3  @start B
-Dòng 4  Nội dung A + B
-Dòng 5  Nội dung A + B
-Dòng 6  @end A
-Dòng 7  Nội dung B
-Dòng 8  @end B
+Line 1  @start A
+Line 2  Content A
+Line 3  @start B
+Line 4  Content A + B
+Line 5  Content A + B
+Line 6  @end A
+Line 7  Content B
+Line 8  @end B
 ~~~
 
-Khoảng A bắt đầu trước nhưng kết thúc trước B. Khoảng B bắt đầu bên trong A nhưng kết thúc sau A. Hai vùng giao nhau ở các dòng 3 đến 5.
+Span A starts first yet ends before B. Span B starts inside A yet ends after A. The two regions intersect across lines 3 to 5.
 
-Nếu dùng marker không tên, `@end` đóng region chưa đóng gần nhất. Khi A cần kết thúc trước B, thứ tự đóng này không thể diễn đạt đúng hai khoảng giao nhau. Đặt tên cho A và B rồi đóng từng tên riêng:
+With unnamed markers, `@end` closes the nearest unclosed region. When A must end before B, that closing order cannot express the two intersecting spans properly. Name A and B and close each by name:
 
 ~~~java
 // @highlight region="requestFlow" substring="request" type=bold :
@@ -213,19 +213,19 @@ publish(response);
 // @end region="networkFlow"
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `requestFlow` mở trước.
-- `networkFlow` mở sau, trong khi `requestFlow` vẫn đang mở.
-- `@end region="requestFlow"` đóng vùng mở trước.
-- `networkFlow` tiếp tục bao trùm dòng `publish(response)`.
-- `@end region="networkFlow"` đóng vùng còn lại.
+- `requestFlow` opens first.
+- `networkFlow` opens next while `requestFlow` is still open.
+- `@end region="requestFlow"` closes the earlier-opened region.
+- `networkFlow` continues to cover `publish(response)`.
+- `@end region="networkFlow"` closes the remaining region.
 
-Đây là cách đặt tên và kết thúc tường minh cho các region chồng lấn. Không dựa vào vị trí gần nhất để đoán vùng cần đóng.
+This is the explicit way to name and close overlapping regions. Never rely on proximity to guess which region closes.
 
-## 5. Ví dụ external source hoàn chỉnh với hai region chồng lấn
+## 5. Complete External Source Example with Two Overlapping Regions
 
-Một file external snippet có thể chứa nhiều vùng có tên. Ta sẽ dùng một ví dụ Java hoàn chỉnh để có thể biên dịch độc lập.
+An external snippet file can hold multiple named regions. Let's use a complete Java example that compiles independently.
 
 File `RegionFlows.java`:
 
@@ -274,16 +274,16 @@ public final class RegionFlows {
 }
 ~~~
 
-Hai region:
+Two regions:
 
-| Region | Bắt đầu | Kết thúc | Nội dung |
+| Region | Start | End | Content |
 | --- | --- | --- | --- |
-| `requestFlow` | Trước `validate(request)` | Sau `audit(response)` | Validate request, gọi client và audit response. |
-| `networkFlow` | Trước `Response response = ...` | Sau `publish(response)` | Gọi client, audit và publish response. |
+| `requestFlow` | Before `validate(request)` | After `audit(response)` | Validates request, calls client, and audits response. |
+| `networkFlow` | Before `Response response = ...` | After `publish(response)` | Calls client, audits, and publishes response. |
 
-Phần giao nhau gồm lời gọi client và audit. `requestFlow` kết thúc trước; `networkFlow` tiếp tục đến dòng publish.
+The overlap comprises the client call and audit. `requestFlow` ends first; `networkFlow` continues through the publish line.
 
-### 5.1. Tham chiếu từng region từ Javadoc
+### 5.1. Referencing Each Region from Javadoc
 
 File `RegionFlowsDoc.java`:
 
@@ -291,28 +291,28 @@ File `RegionFlowsDoc.java`:
 package demo;
 
 /**
- * Chuẩn bị và kiểm tra request:
+ * Prepares and validates the request:
  * {@snippet file="RegionFlows.java" region="requestFlow"}
  *
- * Xử lý lời gọi mạng và phát hành response:
+ * Handles network call and publishes the response:
  * {@snippet file="RegionFlows.java" region="networkFlow"}
  */
 public final class RegionFlowsDoc {
 }
 ~~~
 
-Kết quả:
+Result:
 
-- Snippet `requestFlow` chứa các dòng từ `validate(request)` đến `audit(response)`.
-- Snippet `networkFlow` chứa các dòng từ lời gọi client đến `publish(response)`.
-- Hai snippet có phần giao nhau vì hai region cùng bao trùm các dòng gọi client và audit.
-- Marker `@start` và `@end` không xuất hiện trong HTML.
+- Snippet `requestFlow` contains lines from `validate(request)` through `audit(response)`.
+- Snippet `networkFlow` contains lines from the client call through `publish(response)`.
+- Both snippets share overlapping lines because both regions encompass the client call and audit lines.
+- `@start` and `@end` markers do not appear in HTML.
 
-Đây là lợi ích của named region: một source có thể cung cấp nhiều góc nhìn khác nhau lên các dòng mã giao nhau mà không cần sao chép nội dung.
+This is the benefit of named regions: one source can expose different views over intersecting code lines without duplicating content.
 
-## 6. Region lồng nhau: dùng tên để nhìn thấy quan hệ cha/con
+## 6. Nested Regions: Using Names to Show Parent/Child Relationships
 
-Với region lồng nhau, tên cũng hữu ích dù marker không tên có thể đóng theo LIFO. Hãy dùng tên thể hiện vai trò:
+For nested regions, names are also helpful even though unnamed markers can close in LIFO order. Use role-descriptive names:
 
 ~~~java
 // @highlight region="requestHandler" substring="handle" type=bold :
@@ -330,39 +330,39 @@ public Response handle(Request request) {
 // @end region="requestHandler"
 ~~~
 
-Có thể đọc cấu trúc:
+The structure reads cleanly:
 
-- `requestHandler` là vùng ngoài, bao trùm method.
-- `inputValidation` và `serviceCall` là hai vùng con nằm trong method.
-- Mỗi vùng con được đóng ngay sau phần nội dung tương ứng.
-- Vùng ngoài đóng ở cuối method.
+- `requestHandler` is the outer region spanning the method.
+- `inputValidation` and `serviceCall` are two sub-regions inside the method.
+- Each sub-region closes right after its corresponding code.
+- The outer region closes at the end of the method.
 
-Tên region không bắt buộc phải thể hiện quan hệ cha/con bằng dấu chấm hoặc tiền tố. Tuy nhiên, dùng quy ước nhất quán như `requestHandler`, `requestHandler.validation` và `requestHandler.serviceCall` có thể giúp source lớn dễ đọc hơn. Đây là quy ước đặt tên của dự án, không phải cú pháp đặc biệt của Javadoc.
+Region names do not have to express parent/child hierarchy with dots or prefixes. Still, a consistent convention like `requestHandler`, `requestHandler.validation`, and `requestHandler.serviceCall` can make large sources easier to read. That is a project naming convention, not special Javadoc syntax.
 
-## 7. Quy tắc ghép marker và những điều cần tránh
+## 7. Marker Matching Rules and What to Avoid
 
-Khi có nhiều region cùng mở, hãy kiểm tra từng cặp theo tên:
+When multiple regions are open simultaneously, verify every pair by name:
 
-| Marker mở | Marker đóng tương ứng |
+| Opening Marker | Matching Closing Marker |
 | --- | --- |
 | `@highlight region="validation"` | `@end region="validation"` |
 | `@replace region="implementation"` | `@end region="implementation"` |
 | `@link region="apiCalls"` | `@end region="apiCalls"` |
 | `@start region="requestFlow"` | `@end region="requestFlow"` |
 
-Các quy tắc thực hành:
+Practical rules:
 
-1. Tên ở marker đóng phải khớp tên đã mở, bao gồm chữ hoa/chữ thường.
-2. Mỗi region đang mở cần một marker kết thúc tương ứng.
-3. Khi có các vùng chồng lấn, đặt tên cho từng vùng và dùng marker đóng có tên.
-4. Tránh mở hai region đang hoạt động với cùng tên; tên riêng giúp việc ghép cặp rõ ràng.
-5. Đừng đổi tên ở một đầu mà quên đầu còn lại.
-6. Đặt marker trên dòng riêng khi dùng `@start`/`@end` cho external file để dễ nhận biết ranh giới.
-7. Với markup action, đặt marker mở ở dòng bắt đầu phạm vi và selector đúng với văn bản cần xử lý.
+1. The closing marker name must match the opening name, including case.
+2. Every open region needs a matching closing marker.
+3. For overlapping regions, name every region and use named closing markers.
+4. Avoid opening two active regions with the same name; distinct names keep pairing clear.
+5. Do not rename one end without updating the other end.
+6. Put markers on their own lines when using `@start`/`@end` in external files so boundaries stand out.
+7. For markup actions, put the opening marker on the starting line of scope with a selector matching the target text.
 
-### 7.1. Sai tên marker kết thúc
+### 7.1. Wrong Closing Marker Name
 
-Sai:
+Wrong:
 
 ~~~java
 // @highlight region="requestFlow" substring="request" type=bold :
@@ -370,9 +370,9 @@ validate(request);
 // @end region="networkFlow"
 ~~~
 
-`requestFlow` được mở nhưng marker đóng lại ghi `networkFlow`. Javadoc không thể ghép marker đóng này với region `requestFlow` như người viết mong muốn.
+`requestFlow` was opened, yet the closing marker says `networkFlow`. Javadoc cannot pair this closing marker with `requestFlow` as intended.
 
-Sửa:
+Fix:
 
 ~~~java
 // @highlight region="requestFlow" substring="request" type=bold :
@@ -380,9 +380,9 @@ validate(request);
 // @end region="requestFlow"
 ~~~
 
-### 7.2. Thiếu marker kết thúc
+### 7.2. Missing Closing Marker
 
-Sai:
+Wrong:
 
 ~~~java
 // @highlight region="validation" substring="input" type=bold :
@@ -392,9 +392,9 @@ if (input == null) {
 System.out.println(input);
 ~~~
 
-Không có `@end region="validation"`. Phạm vi không được đóng tường minh, khiến markup có thể báo lỗi hoặc không tạo phạm vi như dự định.
+`@end region="validation"` is missing. The scope is not closed explicitly, which can cause a markup error or an unintended scope.
 
-Sửa:
+Fix:
 
 ~~~java
 // @highlight region="validation" substring="input" type=bold :
@@ -405,11 +405,11 @@ if (input == null) {
 System.out.println(input);
 ~~~
 
-### 7.3. Đóng region chồng lấn theo kiểu không tên
+### 7.3. Closing Overlapping Regions with Unnamed Markers
 
-Nếu A mở trước B nhưng A kết thúc trước B, không dùng hai marker `@end` không tên để cố mô tả thứ tự kết thúc đó. Marker không tên đóng region chưa đóng gần nhất, phù hợp với cấu trúc lồng nhau LIFO.
+If A opens before B yet A ends before B, do not use two unnamed `@end` markers to express that closing order. Unnamed markers close the nearest unclosed region, suited only to LIFO nesting.
 
-Hãy dùng:
+Use instead:
 
 ~~~java
 // @highlight region="A" substring="request" type=bold :
@@ -421,19 +421,19 @@ publish();
 // @end region="B"
 ~~~
 
-## 8. Phân biệt region của markup action và region chọn external snippet
+## 8. Distinguishing Markup-Action Regions from External-Snippet-Selecting Regions
 
-Tên `region` xuất hiện ở hai ngữ cảnh:
+`region` appears in two contexts:
 
-| Cú pháp | Vai trò |
+| Syntax | Role |
 | --- | --- |
-| `// @highlight region="validation"` ... `// @end region="validation"` | Mở phạm vi để action làm nổi bật văn bản nhiều dòng. |
-| `// @start region="validation"` ... `// @end region="validation"` | Đánh dấu đoạn trong external file để có thể được tham chiếu. |
-| `{@snippet file="Validation.java" region="validation"}` | Chọn vùng đã đánh dấu để đưa vào khối mã HTML. |
+| `// @highlight region="validation"` ... `// @end region="validation"` | Opens a scope for an action to highlight text across multiple lines. |
+| `// @start region="validation"` ... `// @end region="validation"` | Marks a slice in an external file so it can be referenced. |
+| `{@snippet file="Validation.java" region="validation"}` | Selects the marked region to include in the HTML code block. |
 
-Hai cách đầu đều dùng tên và marker đóng, nhưng mục đích khác nhau. `@highlight region` mở phạm vi của action highlight; `@start region` đánh dấu một đoạn external để tag `{@snippet}` chọn.
+Both of the first two use names and closing markers, yet their roles differ. `@highlight region` opens the highlight action's scope; `@start region` marks an external slice for `{@snippet}` to extract.
 
-Ví dụ external file:
+External file example:
 
 ~~~java
 package demo;
@@ -456,48 +456,48 @@ Javadoc:
 
 ~~~java
 /**
- * Chỉ trích phần kiểm tra:
+ * Extracts only the validation check:
  * {@snippet file="Validation.java" region="validation"}
  */
 public final class ValidationDoc {
 }
 ~~~
 
-Nếu muốn làm nổi bật thêm văn bản trong phần được trích, hãy cấu hình markup action phù hợp. Đừng nhầm việc chọn vùng external với việc mở vùng cho một action.
+To highlight text inside the extracted slice as well, configure the appropriate markup action. Do not confuse selecting an external region with opening a region for an action.
 
-## 9. Quy trình thiết kế region cho source lớn
+## 9. Region Design Workflow for Large Sources
 
-Với file có nhiều vùng, hãy lập bản đồ phạm vi trước khi thêm marker. Quy trình sau giúp tránh sai tên và đóng nhầm:
+For files with many regions, map out scopes before adding markers. This workflow prevents misnamed or mismatched closes:
 
-1. **Xác định mục tiêu trình bày.** Quyết định cần trích cả quy trình, một bước con hay hai đoạn mã giao nhau.
-2. **Đánh dấu dòng bắt đầu và kết thúc.** Ghi lại vị trí từng region trước khi viết comment.
-3. **Vẽ khoảng dòng.** Xác định quan hệ là lồng nhau hay chồng lấn.
-4. **Đặt tên riêng.** Chọn tên theo vai trò, ví dụ `requestFlow`, `networkFlow`, `validation`.
-5. **Viết marker mở.** Dùng `@start region="name"` cho external snippet hoặc markup action có `region="name"`.
-6. **Viết marker đóng tường minh.** Dùng `@end region="name"` đúng với từng region.
-7. **Đối chiếu cặp marker.** Mỗi tên mở phải có một điểm kết thúc đúng tên.
-8. **Sinh Javadoc.** Kiểm tra warning/error về region và markup.
-9. **Đọc HTML.** Xác nhận từng snippet có đúng dòng đầu/cuối và phần giao nhau như mong muốn.
-10. **Biên dịch external Java source nếu cần.** Marker là comment, nên file source hoàn chỉnh có thể được kiểm tra độc lập bằng `javac`.
+1. **Define presentation goals.** Decide whether to extract a whole flow, a sub-step, or two intersecting segments.
+2. **Mark start and end lines.** Note each region's endpoints before writing comments.
+3. **Sketch line ranges.** Identify whether relationships are nested or overlapping.
+4. **Assign distinct names.** Choose role-based names such as `requestFlow`, `networkFlow`, `validation`.
+5. **Write opening markers.** Use `@start region="name"` for external snippets or a markup action with `region="name"`.
+6. **Write explicit closing markers.** Use `@end region="name"` accurately for every region.
+7. **Cross-check marker pairs.** Every opened name must have a matching end with the exact name.
+8. **Build Javadoc.** Check for warnings or errors on regions and markup.
+9. **Inspect HTML.** Confirm each snippet starts/ends on the right lines and includes any expected overlap.
+10. **Compile external Java source if needed.** Markers are comments, so complete source files can be validated independently with `javac`.
 
-Bảng theo dõi có thể dùng khi review:
+A tracking table you can use during review:
 
-| Tên region | Dòng bắt đầu | Dòng kết thúc | Quan hệ | Đã kiểm tra |
+| Region Name | Start Line | End Line | Relationship | Verified |
 | --- | --- | --- | --- | --- |
-| `requestHandler` | Khai báo method | Cuối method | Ngoài | Có/Không |
-| `validation` | Bắt đầu kiểm tra | Sau điều kiện cuối | Lồng trong requestHandler | Có/Không |
-| `networkFlow` | Trước client.send | Sau publish | Chồng lấn requestFlow | Có/Không |
+| `requestHandler` | Method declaration | End of method | Outer | Yes/No |
+| `validation` | Start of check | After last condition | Nested inside requestHandler | Yes/No |
+| `networkFlow` | Before client.send | After publish | Overlaps requestFlow | Yes/No |
 
-Bảng này không phải cú pháp Javadoc. Đây là cách quản lý phạm vi khi source có nhiều marker và nhiều người cùng bảo trì.
+This table is not Javadoc syntax. It is a scope-management aid when source files carry many markers maintained by multiple contributors.
 
-## 10. Kiểm chứng bằng `javadoc` và `javac`
+## 10. Verifying with `javadoc` and `javac`
 
-Đối với external snippet, kiểm tra hai lớp riêng biệt:
+For external snippets, verify two separate layers:
 
-- `javac` xác nhận file Java external có cú pháp và kiểu hợp lệ.
-- `javadoc` xác nhận marker region, thuộc tính `region` và nội dung HTML được xử lý đúng.
+- `javac` confirms the external Java file is syntactically and type-wise valid.
+- `javadoc` confirms region markers, `region` attributes, and HTML output are processed properly.
 
-Giả sử cấu trúc:
+Suppose the layout is:
 
 ~~~text
 src/
@@ -507,66 +507,66 @@ src/
         └── RegionFlows.java
 ~~~
 
-Biên dịch file external:
+Compile the external file:
 
 ~~~bash
 javac -d out src/demo/snippet-files/RegionFlows.java
 ~~~
 
-Sinh tài liệu:
+Generate documentation:
 
 ~~~bash
 javadoc -d docs -sourcepath src demo
 ~~~
 
-Mở `docs/demo/RegionFlowsDoc.html` và kiểm tra:
+Open `docs/demo/RegionFlowsDoc.html` and verify:
 
-1. Snippet `requestFlow` bắt đầu tại `validate(request)`.
-2. Snippet `requestFlow` kết thúc sau `audit(response)`.
-3. Snippet `networkFlow` bắt đầu tại `Response response = client.send(...)`.
-4. Snippet `networkFlow` kết thúc sau `publish(response)`.
-5. Các dòng `client.send` và `audit` xuất hiện trong cả hai snippet vì hai vùng chồng lấn.
-6. Marker `@start` và `@end` không xuất hiện trong nội dung mã được hiển thị.
+1. Snippet `requestFlow` starts at `validate(request)`.
+2. Snippet `requestFlow` ends after `audit(response)`.
+3. Snippet `networkFlow` starts at `Response response = client.send(...)`.
+4. Snippet `networkFlow` ends after `publish(response)`.
+5. `client.send` and `audit` appear in both snippets because the two regions overlap.
+6. `@start` and `@end` markers do not appear in rendered code.
 
-Nếu dùng markup action trong inline snippet, mở HTML của class chứa documentation comment và kiểm tra từng phần được highlight/link/replace. Đừng chỉ nhìn tên marker trong source; HTML là kết quả cuối cùng để xác nhận phạm vi.
+If using markup actions in an inline snippet, open the HTML for the class holding the doc comment and check each highlighted/linked/replaced span. Do not rely solely on marker names in source; HTML is the final check confirming scope.
 
-### 10.1. Khi Javadoc báo lỗi
+### 10.1. When Javadoc Reports an Error
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-- Tên region có giống nhau ở điểm mở và điểm đóng không?
-- Có marker kết thúc bị thiếu không?
-- Có marker đóng nhầm tên region khác không?
-- Có hai region cùng tên đang mở khiến việc ghép cặp khó xác định không?
-- Có dùng marker external `@start`/`@end` lẫn với marker của markup action mà không chủ ý không?
-- Thuộc tính `region` của `{@snippet}` có khớp tên vùng trong file external không?
-- File external có nằm trong `snippet-files` hoặc đường dẫn `--snippet-path` được cấu hình không?
+- Are region names identical at start and end?
+- Is a closing marker missing?
+- Does a marker close the wrong region name?
+- Are two regions with the same name open simultaneously, making pairing ambiguous?
+- Were external `@start`/`@end` markers mixed unintentionally with markup-action markers?
+- Does `{@snippet}`'s `region` attribute match a region name in the external file?
+- Does the external file sit inside `snippet-files` or a configured `--snippet-path`?
 
-Sau khi sửa, sinh lại Javadoc và xem HTML mới. Không dùng HTML cũ để kết luận marker đã được sửa đúng.
+After fixing, regenerate Javadoc and inspect the fresh HTML. Never use stale HTML to conclude markers were fixed properly.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng region không tên cho các khoảng chồng lấn. | `@end` không tên đóng region chưa đóng gần nhất, không xác định được cặp kết thúc theo ý muốn. | Đặt tên riêng và dùng `@end region="name"`. |
-| Mở A, mở B, đóng A bằng `@end`. | Marker không tên sẽ đóng B vì B được mở gần nhất. | Dùng `@end region="A"` để đóng A tường minh. |
-| Tên mở và đóng khác nhau. | Javadoc không ghép được marker theo tên. | Đối chiếu chính xác tên ở hai đầu. |
-| Quên đóng region ngoài sau khi đã đóng region trong. | Vùng ngoài vẫn đang mở. | Thêm marker đóng cho từng region. |
-| Tái sử dụng cùng tên cho các vùng đang mở đồng thời. | Khó phân biệt cặp marker và có thể làm cấu trúc không hợp lệ. | Dùng tên riêng cho từng region đang hoạt động. |
-| Nghĩ region có tên tự tạo một snippet riêng. | Tên chỉ định danh phạm vi; phải có `{@snippet region=...}` để chọn external region hoặc markup action để áp dụng định dạng. | Phân biệt marker, selector và tag tham chiếu. |
-| Nghĩ hai region chồng lấn không thể cùng được trích. | Mỗi region có tên có thể được chọn riêng; phần giao có thể xuất hiện trong cả hai snippet. | Tham chiếu từng tên region bằng các `{@snippet}` riêng. |
-| Chỉ kiểm tra file source. | Marker nhìn có vẻ đúng nhưng HTML có thể trích sai phạm vi. | Sinh Javadoc và kiểm tra nội dung, điểm bắt đầu/kết thúc trong HTML. |
-| Chỉ kiểm tra HTML mà bỏ qua source. | Snippet hiển thị có thể đúng nhưng external Java file có thể không biên dịch. | Chạy `javac` khi cần xác nhận source hoàn chỉnh. |
+| Using unnamed regions for overlapping spans. | Unnamed `@end` closes the nearest unclosed region and cannot express the desired closing pairs. | Assign distinct names and use `@end region="name"`. |
+| Opening A, opening B, closing A with `@end`. | The unnamed marker closes B because B was opened most recently. | Use `@end region="A"` to close A explicitly. |
+| Mismatched opening and closing names. | Javadoc cannot pair markers by name. | Match names identically at both ends. |
+| Forgetting to close an outer region after closing an inner one. | The outer region remains open. | Add closing markers for every region. |
+| Reusing the same name for concurrently open regions. | Hard to pair markers and can produce invalid region structure. | Use distinct names for every active region. |
+| Thinking a named region creates a snippet by itself. | A name only identifies a scope; `{@snippet region=...}` must select an external region or a markup action must apply formatting. | Distinguish markers, selectors, and referencing tags. |
+| Thinking two overlapping regions cannot both be extracted. | Each named region can be selected separately; overlapping lines appear in both snippets. | Reference each region name with separate `{@snippet}` tags. |
+| Checking only the source file. | Markers may look right while HTML extracts the wrong span. | Build Javadoc and inspect content and endpoints in HTML. |
+| Checking only HTML while ignoring source. | Rendered snippet may look fine while the external Java file fails to compile. | Run `javac` when source validity must be confirmed. |
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Check Exercises
 
-### Bài 1 — Phân biệt lồng nhau và chồng lấn
+### Exercise 1 — Distinguishing Nested and Overlapping
 
-A mở ở dòng 1, B mở ở dòng 3, A đóng ở dòng 6 và B đóng ở dòng 9. Đây là cấu trúc nào?
+A opens at line 1, B opens at line 3, A closes at line 6, and B closes at line 9. What structure is this?
 
-**Đáp án:** Hai region chồng lấn. A bắt đầu trước nhưng kết thúc trước B; B bắt đầu trong A và tiếp tục sau khi A kết thúc.
+**Answer:** Two overlapping regions. A starts first yet closes before B; B starts inside A and continues after A ends.
 
-### Bài 2 — Vì sao marker không tên không phù hợp?
+### Exercise 2 — Why Are Unnamed Markers Unsuitable?
 
 ~~~java
 // @highlight region substring="request" type=bold :
@@ -578,9 +578,9 @@ publish();
 // @end
 ~~~
 
-Nếu muốn vùng đầu kết thúc ngay sau `client.send` và vùng thứ hai tiếp tục đến sau `publish`, cách viết trên có đáp ứng không?
+If you want the first region to end right after `client.send` and the second to continue past `publish`, does the code above achieve that?
 
-**Đáp án:** Không. `@end` đầu tiên đóng region mở gần nhất, tức region thứ hai. Để đóng vùng đầu trước vùng thứ hai, cần đặt tên:
+**Answer:** No. The first `@end` closes the most recently opened region, namely the second one. To close the first region before the second, assign names:
 
 ~~~java
 // @highlight region="A" substring="request" type=bold :
@@ -592,7 +592,7 @@ publish();
 // @end region="B"
 ~~~
 
-### Bài 3 — Sửa marker kết thúc sai tên
+### Exercise 3 — Fixing a Misnamed Closing Marker
 
 ~~~java
 // @replace region="implementation" substring="internalCall" replacement="call" :
@@ -600,40 +600,40 @@ internalCall();
 // @end region="usage"
 ~~~
 
-**Đáp án:** Đổi marker cuối thành `@end region="implementation"`.
+**Answer:** Change the final marker to `@end region="implementation"`.
 
-### Bài 4 — Chọn vùng external
+### Exercise 4 — Selecting External Regions
 
-File external có hai region `setup` và `send`, hai vùng chồng lấn. Muốn hiển thị từng vùng ở hai đoạn tài liệu, cần viết bao nhiêu tag snippet?
+An external file has two overlapping regions, `setup` and `send`. To display each region in two separate documentation paragraphs, how many snippet tags are needed?
 
-**Đáp án:** Hai tag `{@snippet}`, cùng tham chiếu một file nhưng lần lượt dùng `region="setup"` và `region="send"`.
+**Answer:** Two `{@snippet}` tags, referencing the same file with `region="setup"` and `region="send"` respectively.
 
-### Bài 5 — Region action và external region khác nhau thế nào?
+### Exercise 5 — How Do Action Regions and External Regions Differ?
 
-`@highlight region="validation"` và `@start region="validation"` có cùng chức năng không?
+Do `@highlight region="validation"` and `@start region="validation"` perform the same function?
 
-**Đáp án:** Không. `@highlight region` mở phạm vi cho hành động làm nổi bật. `@start region` đánh dấu một vùng external để tag `{@snippet}` có thể chọn.
+**Answer:** No. `@highlight region` opens a scope for a highlight action. `@start region` marks an external region so a `{@snippet}` tag can select it.
 
-### Bài 6 — Có nên đặt tên cho mọi region?
+### Exercise 6 — Should Every Region Be Named?
 
-Một snippet chỉ có một vùng nhỏ, mở một lần và đóng ngay sau đó. Có bắt buộc đặt tên không?
+A snippet has only one small region, opened once and closed right afterward. Is naming mandatory?
 
-**Đáp án:** Không. Region không tên vẫn phù hợp với phạm vi đơn giản và đóng theo thứ tự LIFO. Tên đặc biệt hữu ích khi có nhiều vùng, lồng nhau sâu hoặc chồng lấn.
+**Answer:** No. Unnamed regions fit simple scopes and close in LIFO order. Naming is especially useful when there are multiple regions, deep nesting, or overlapping spans.
 
-## Tổng kết
+## Summary
 
-- Region lồng nhau có một vùng nằm trọn bên trong vùng khác; region chồng lấn giao nhau nhưng không chứa trọn nhau.
-- Region không tên đóng bằng `@end` và tuân theo quy tắc đóng vùng chưa đóng gần nhất (LIFO).
-- Region có tên mở bằng `region="name"` và đóng tường minh bằng `@end region="name"`.
-- Khi các region chồng lấn và kết thúc khác thứ tự mở, hãy đặt tên riêng cho từng vùng và đóng theo tên.
-- Named region giúp người đọc hiểu điểm bắt đầu/kết thúc, giảm lỗi ghép marker khi source được sửa.
-- `@highlight`, `@replace` và `@link` có thể dùng named region làm phạm vi action; `@start`/`@end` có thể đánh dấu named region trong external snippet.
-- `{@snippet file="..." region="name"}` chọn một named region để hiển thị; các vùng chồng lấn có thể được trích riêng và có phần nội dung giao nhau.
-- Hãy kiểm tra marker, chạy `javadoc` và đọc HTML; với external Java source, chạy thêm `javac` để xác nhận file nguồn hợp lệ.
+- In nested regions, one region lies completely inside another; overlapping regions intersect without full containment.
+- Unnamed regions close with `@end` and follow the nearest-unclosed-region (LIFO) rule.
+- Named regions open with `region="name"` and close explicitly with `@end region="name"`.
+- When regions overlap and close out of opening order, assign distinct names and close by name.
+- Named regions clarify start/end points and reduce marker-pairing errors as source evolves.
+- `@highlight`, `@replace`, and `@link` can use named regions for action scopes; `@start`/`@end` mark named regions in external snippets.
+- `{@snippet file="..." region="name"}` selects a named region to display; overlapping regions can be extracted independently and share overlapping lines.
+- Check markers, run `javadoc`, and inspect HTML; for external Java source, also run `javac` to confirm the source file is valid.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Guide: Snippets, JDK 26, mục Regions](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): region có tên, không tên, nested regions và overlapping regions.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, mục Snippets và Regions](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): cú pháp markup region, marker bắt đầu/kết thúc và cách phân giải phạm vi.
-3. [Oracle — The javadoc Command, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): sinh tài liệu, external snippet và tùy chọn đường dẫn tìm snippet.
-4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): thiết kế snippet và markup comment được đưa vào Java 18.
+1. [Oracle — JavaDoc Guide: Snippets, JDK 26, section Regions](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): named regions, unnamed regions, nested regions, and overlapping regions.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, section Snippets and Regions](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): markup region syntax, start/end markers, and scope resolution.
+3. [Oracle — The javadoc Command, JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): generating docs, external snippets, and snippet search path options.
+4. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet and markup comment design introduced in Java 18.

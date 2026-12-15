@@ -1,18 +1,18 @@
-# Kiểm thử số lượng phát, thứ tự và tính tương đương của pipeline
+# Testing Emission Cardinality, Ordering, and Pipeline Equivalence
 
-Khi dùng Stream.mapMulti để biến một phần tử đầu vào thành không, một hoặc nhiều phần tử đầu ra, cần kiểm tra ba khía cạnh riêng: **số lượng phần tử được phát**, **thứ tự phát**, và **kết quả có tương đương với cách triển khai tham chiếu hay không**. Một pipeline có thể trả về đúng tập giá trị nhưng phát thiếu phần tử trùng lặp, đảo thứ tự hoặc xử lý sai trường hợp không phát phần tử.
+When using Stream.mapMulti to turn one input element into zero, one, or many output elements, three distinct aspects must be verified: **the number of emitted elements**, **emission order**, and **whether the results match a reference implementation**. A pipeline might return the right set of values yet drop duplicates, reverse order, or mishandle the zero-emission case.
 
-mapMulti được giới thiệu trong Java 16 và vẫn là API Stream hiện hành. Bài học này tập trung vào cách viết test có tính xác định trên JDK hiện đại, so sánh với flatMap, kiểm tra stream tuần tự/song song và nhận diện những trường hợp hai pipeline không thể được xem là tương đương chỉ bằng cách so sánh danh sách kết quả.
+mapMulti was introduced in Java 16 and remains current Stream API. This lesson focuses on writing deterministic tests on modern JDKs, comparing against flatMap, testing sequential/parallel streams, and recognizing cases where two pipelines cannot be considered equivalent merely by comparing result lists.
 
-## 1. Xác định hợp đồng đầu ra trước khi viết test
+## 1. Define the Output Contract Before Writing Tests
 
-Với mỗi phần tử đầu vào, mapper của mapMulti có thể gọi Consumer:
+For each input element, the mapMulti mapper can call the Consumer:
 
-- Không lần nào: phần tử đầu vào tạo ra 0 phần tử đầu ra.
-- Một lần: phần tử đầu vào tạo ra đúng 1 phần tử.
-- Nhiều lần: phần tử đầu vào tạo ra nhiều phần tử theo thứ tự gọi accept.
+- Zero times: the input element produces 0 output elements.
+- Once: the input element produces exactly 1 element.
+- Multiple times: the input element produces multiple elements in the order accept is called.
 
-Ví dụ, quy tắc mở rộng một số nguyên n thành các số từ 0 đến n - 1:
+For example, the rule expanding an integer n into numbers from 0 to n - 1:
 
 ~~~java
 List<Integer> result = List.of(0, 1, 3, 2).stream()
@@ -24,28 +24,28 @@ List<Integer> result = List.of(0, 1, 3, 2).stream()
         .toList();
 ~~~
 
-Kết quả mong đợi là:
+The expected result is:
 
 ~~~text
 [0, 0, 1, 2, 0, 1]
 ~~~
 
-Phần tử đầu vào 0 không phát gì, 1 phát một giá trị, 3 phát ba giá trị và 2 phát hai giá trị. Tổng số phần tử đầu ra bằng tổng số lần mapper gọi Consumer, không nhất thiết bằng số phần tử đầu vào.
+Input 0 emits nothing, 1 emits one value, 3 emits three values, and 2 emits two values. Total output count equals the total number of times the mapper calls the Consumer, not necessarily the number of input elements.
 
-Trước khi viết test, hãy ghi rõ:
+Before writing tests, explicitly note:
 
-1. Với từng loại đầu vào, mapper phải phát bao nhiêu phần tử?
-2. Nếu phát nhiều phần tử, thứ tự bên trong một lần mapper là gì?
-3. Thứ tự giữa các phần tử đầu vào có cần được giữ không?
-4. Phần tử trùng lặp có được giữ nguyên hay phải loại bỏ?
-5. Pipeline có được phép chạy song song hoặc bỏ encounter order không?
-6. Có quy tắc lọc, distinct, sort hoặc short-circuit ở downstream không?
+1. For each kind of input, how many elements must the mapper emit?
+2. When emitting multiple elements, what is the order within a single mapper invocation?
+3. Must order across input elements be preserved?
+4. Should duplicate elements be kept or removed?
+5. Is the pipeline allowed to run in parallel or drop encounter order?
+6. Are there downstream filter, distinct, sort, or short-circuit rules?
 
-## 2. Kiểm thử cardinality: 0, 1 và nhiều phần tử
+## 2. Testing Cardinality: 0, 1, and Many Elements
 
-Test cardinality phải bao phủ cả ba trường hợp. Chỉ kiểm tra trường hợp mỗi đầu vào phát một giá trị sẽ bỏ sót lỗi phổ biến như phát thừa, bỏ thiếu hoặc xử lý sai nhánh rỗng.
+Cardinality tests must cover all three cases. Testing only the case where every input emits one value misses common bugs like over-emitting, under-emitting, or mishandling the empty branch.
 
-Ví dụ với JUnit Jupiter:
+Example using JUnit Jupiter:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,9 +72,9 @@ class MapMultiCardinalityTest {
 }
 ~~~
 
-Test này xác nhận cả tổng số phần tử lẫn giá trị và thứ tự. Nếu chỉ kiểm tra size, pipeline có thể phát sáu phần tử sai nội dung mà test vẫn pass.
+This test checks total element count as well as values and order. Checking only size would allow the pipeline to emit six wrong elements and still pass.
 
-### Tách từng trường hợp để thông báo lỗi rõ hơn
+### Separating Cases for Clearer Failure Messages
 
 ~~~java
 @Test
@@ -113,13 +113,13 @@ void handlesMultipleExpansion() {
 }
 ~~~
 
-Trong dự án thực tế, có thể gộp các trường hợp vào một test parameterized. Dù chọn cách nào, tên test và dữ liệu đầu vào nên cho biết rõ đang kiểm tra nhánh 0, 1 hay nhiều lần phát.
+In real projects, you can combine cases into a parameterized test. Whichever style you choose, test names and input data should make clear whether the 0, 1, or multiple-emission branch is under test.
 
-## 3. Kiểm tra công thức số lượng phần tử
+## 3. Verifying the Element-Count Formula
 
-Với một mapper xác định số phần tử phát ra theo từng đầu vào, có thể tính số lượng mong đợi độc lập với pipeline mapMulti.
+When a mapper determines emission count per input, you can compute the expected count independently of the mapMulti pipeline.
 
-Ví dụ, mỗi số nguyên dương n phát n phần tử:
+For example, each positive integer n emits n elements:
 
 ~~~java
 List<Integer> input = List.of(0, 1, 4, 2, 3);
@@ -139,9 +139,9 @@ long actualCount = input.stream()
 assertEquals(expectedCount, actualCount);
 ~~~
 
-Công thức kỳ vọng phải được xây dựng từ quy tắc nghiệp vụ hoặc dữ liệu kiểm thử, không sao chép nguyên logic mapMulti sang phần tính expected. Nếu cả hai phía dùng cùng một vòng lặp sai, test có thể xác nhận sai lầm của chính implementation.
+The expected formula must be derived from business rules or test data, not by copying the exact mapMulti loop into the expected calculation. If both sides share the same buggy loop, the test may validate the implementation's own mistake.
 
-Với mapper phát theo điều kiện, viết rõ số lượng theo từng nhánh. Ví dụ mỗi số chẵn phát hai giá trị, số lẻ phát một giá trị:
+For mappers emitting conditionally, express the count per branch explicitly. For example, each even number emits two values, while odd numbers emit one value:
 
 ~~~java
 long expectedCount = input.stream()
@@ -149,11 +149,11 @@ long expectedCount = input.stream()
         .sum();
 ~~~
 
-Đừng dùng distinct hoặc Set khi mục tiêu là kiểm tra cardinality, vì các phần tử trùng lặp sẽ bị loại bỏ và làm sai số lượng cần xác nhận.
+Do not use distinct or a Set when the goal is verifying cardinality, because duplicate elements will be removed and skew the count under verification.
 
-## 4. Kiểm thử thứ tự trong một lần mapper
+## 4. Testing Order Within a Single Mapper Invocation
 
-Consumer được gọi nhiều lần theo thứ tự imperative trong thân mapper. Nếu mapper phát các giá trị theo vòng lặp, thứ tự đó là một phần của kết quả mong đợi.
+The Consumer is called multiple times in imperative order inside the mapper body. If the mapper emits values in a loop, that order is part of the expected result.
 
 ~~~java
 @Test
@@ -172,13 +172,13 @@ void preservesEmissionOrderWithinEachInput() {
 }
 ~~~
 
-Test này phát hiện các lỗi như đảo thứ tự phần tử trong vòng lặp, gọi Consumer ở nhánh không mong muốn, phát phần tử trước khi kiểm tra điều kiện hoặc dùng cấu trúc dữ liệu không giữ thứ tự khi chuẩn bị các giá trị cần phát.
+This test catches bugs such as reversing element order in a loop, calling the Consumer in an unintended branch, emitting an element before checking a condition, or using an unordered data structure when preparing values to emit.
 
-Nếu thứ tự có ý nghĩa nghiệp vụ, hãy so sánh List đầy đủ thay vì chỉ so sánh Set.
+If order has business significance, compare complete Lists rather than only comparing Sets.
 
-## 5. Kiểm thử encounter order giữa các phần tử đầu vào
+## 5. Testing Encounter Order Across Input Elements
 
-Với ordered stream, các intermediate operation như mapMulti duy trì encounter order. Khi dùng terminal operation giữ thứ tự như toList, kết quả phải phản ánh thứ tự nguồn và thứ tự phát trong từng mapper.
+With an ordered stream, intermediate operations like mapMulti maintain encounter order. When using an order-preserving terminal operation such as toList, results must reflect both source order and per-mapper emission order.
 
 ~~~java
 @Test
@@ -201,13 +201,13 @@ void preservesEncounterOrderForOrderedSource() {
 }
 ~~~
 
-Không chỉ kiểm tra một nguồn List. Nếu ứng dụng dùng nguồn khác như LinkedHashSet, sorted stream, file lines hoặc một custom Spliterator, hãy xác định nguồn đó có encounter order hay không và kiểm thử đúng hợp đồng của nguồn.
+Do not test only a List source. If the application uses other sources such as LinkedHashSet, a sorted stream, file lines, or a custom Spliterator, check whether that source has an encounter order and test against the source's exact contract.
 
-### Ordered stream và unordered stream
+### Ordered Streams vs. Unordered Streams
 
-unordered() cho phép pipeline bỏ yêu cầu encounter order để implementation có thêm tự do tối ưu. Sau khi gọi unordered, không nên viết test yêu cầu một thứ tự cụ thể.
+unordered() allows the pipeline to drop encounter-order requirements so the implementation has more freedom to optimize. After calling unordered, do not write tests expecting a specific order.
 
-Nếu thứ tự không phải hợp đồng, so sánh kết quả đã chuẩn hóa hoặc so sánh tần suất:
+If order is not part of the contract, compare normalized results or compare frequencies:
 
 ~~~java
 List<Integer> actual = input.parallelStream()
@@ -227,11 +227,11 @@ List<Integer> expected = input.stream()
 assertEquals(expected, actual);
 ~~~
 
-Sort chỉ dùng được nếu phần tử có thứ tự tự nhiên hoặc có Comparator phù hợp. Nếu không thể sort, dùng Map đếm tần suất để kiểm tra multiset; cách này giữ được số lần xuất hiện của phần tử trùng lặp.
+Sorting works only if elements have natural order or a suitable Comparator. If sorting is not possible, use a frequency-counting Map to verify the multiset; this preserves duplicate occurrence counts.
 
-## 6. Phân biệt forEach và forEachOrdered trong test song song
+## 6. Distinguishing forEach and forEachOrdered in Parallel Tests
 
-Một ordered parallel stream vẫn có encounter order, nhưng terminal operation forEach không cam kết thực thi action theo thứ tự đó. Nếu test cần quan sát thứ tự, dùng toList hoặc forEachOrdered.
+An ordered parallel stream still has an encounter order, yet the forEach terminal operation does not promise to run its action in that order. If a test needs to observe order, use toList or forEachOrdered.
 
 ~~~java
 @Test
@@ -251,7 +251,7 @@ void preservesEncounterOrderWhenCollectedFromParallelStream() {
 }
 ~~~
 
-Nếu cần ghi nhận bằng side effect trong terminal stage:
+If recording via side effects in the terminal stage is needed:
 
 ~~~java
 List<Integer> observed = new java.util.ArrayList<>();
@@ -264,13 +264,13 @@ input.parallelStream()
         .forEachOrdered(observed::add);
 ~~~
 
-forEachOrdered thực hiện action theo encounter order đối với ordered stream. Ngược lại, không dùng ArrayList thông thường để thu thập side effect từ forEach trên parallel stream; nhiều thread có thể gọi action đồng thời.
+forEachOrdered executes the action in encounter order on ordered streams. Conversely, do not use a plain ArrayList to collect side effects from forEach on a parallel stream; multiple threads can invoke the action concurrently.
 
-Một test không nên dựa vào việc forEach tình cờ giữ thứ tự trên máy phát triển. Nếu hợp đồng yêu cầu thứ tự, hãy dùng terminal operation có bảo đảm đó.
+A test should not rely on forEach happening to preserve order on a developer machine. If the contract requires order, use a terminal operation with that guarantee.
 
-## 7. Kiểm tra phần tử trùng lặp và tần suất
+## 7. Checking Duplicate Elements and Frequencies
 
-mapMulti phát đúng những gì mapper yêu cầu. Nó không tự loại bỏ duplicate. Ví dụ:
+mapMulti emits exactly what the mapper requests. It does not automatically remove duplicates. Example:
 
 ~~~java
 @Test
@@ -286,7 +286,7 @@ void preservesDuplicateEmissions() {
 }
 ~~~
 
-Nếu kết quả không có thứ tự nhưng duplicate vẫn quan trọng, có thể so sánh tần suất:
+If results are unordered yet duplicates still matter, you can compare frequencies:
 
 ~~~java
 Map<Integer, Long> frequencies = actual.stream()
@@ -295,13 +295,13 @@ Map<Integer, Long> frequencies = actual.stream()
                 java.util.stream.Collectors.counting()));
 ~~~
 
-Test tần suất phát hiện trường hợp mapper phát thiếu hoặc thừa một giá trị ngay cả khi tập giá trị duy nhất không thay đổi. Ví dụ [A, A, B] và [A, B, B] có cùng Set là {A, B} nhưng khác số lần xuất hiện.
+Frequency tests catch cases where a mapper emits one too few or one too many of a value even when the set of unique values is unchanged. For instance, [A, A, B] and [A, B, B] share the same Set {A, B} but differ in occurrence counts.
 
-## 8. Dùng flatMap làm implementation tham chiếu
+## 8. Using flatMap as a Reference Implementation
 
-Vì mapMulti và flatMap cùng hỗ trợ một đầu vào tạo ra không hoặc nhiều đầu ra, có thể viết một implementation tham chiếu bằng flatMap rồi so sánh kết quả. Đây là cách hữu ích khi thay thế một pipeline cũ hoặc kiểm tra logic mở rộng phức tạp.
+Because both mapMulti and flatMap allow one input to produce zero or many outputs, you can write a reference implementation using flatMap and compare results. This is useful when replacing an older pipeline or verifying complex expansion logic.
 
-Ví dụ, mỗi số n tạo ra các số từ 0 đến n - 1:
+For example, each number n produces numbers from 0 to n - 1:
 
 ~~~java
 import java.util.List;
@@ -327,7 +327,7 @@ class ExpansionFunctions {
 }
 ~~~
 
-Test tương đương:
+Equivalence test:
 
 ~~~java
 @Test
@@ -340,11 +340,11 @@ void mapMultiMatchesFlatMapReference() {
 }
 ~~~
 
-Implementation tham chiếu nên độc lập về cách biểu diễn. Nếu cả hai pipeline gọi chung một helper có lỗi, phép so sánh không phát hiện được lỗi đó. Trong ví dụ trên, flatMap dùng IntStream.range, còn mapMulti dùng vòng lặp phát Consumer.
+The reference implementation should be independent in how it is expressed. If both pipelines call the same buggy helper, comparing them will not catch that bug. In the example above, flatMap uses IntStream.range, while mapMulti uses a loop calling the Consumer.
 
-## 9. Kiểm thử tương đương với nhiều bộ dữ liệu xác định
+## 9. Testing Equivalence Across Multiple Deterministic Datasets
 
-Một test đơn lẻ có thể bỏ sót biên. Có thể tạo tập đầu vào nhỏ nhưng bao phủ các trường hợp 0, 1, nhiều phần tử, số âm nếu có trong domain và giá trị biên.
+A single test can miss edge cases. You can build small input sets covering 0, 1, many elements, negative numbers if part of the domain, and boundary values.
 
 ~~~java
 @Test
@@ -362,15 +362,15 @@ void mapMultiMatchesFlatMapForManyInputRanges() {
 }
 ~~~
 
-Đây là kiểu kiểm thử theo nhiều trường hợp dữ liệu có tính lặp lại, không cần thêm thư viện property-based. Nếu dự án dùng jqwik hoặc QuickTheories, có thể sinh dữ liệu ngẫu nhiên với seed cố định và thu nhỏ trường hợp lỗi; tuy nhiên, không cần thêm dependency chỉ để kiểm tra một mapper đơn giản.
+This is a repeatable multi-case testing style that requires no extra property-based library. If the project already uses jqwik or QuickTheories, you can generate random data with a fixed seed and shrink failing cases; however, there is no need to add a dependency just to test a simple mapper.
 
-Với dữ liệu có thể chứa số âm, hãy xác định hợp đồng trước. IntStream.range(0, number) phát rỗng khi number nhỏ hơn hoặc bằng 0; vòng lặp i < number cũng phát rỗng. Nếu domain yêu cầu ném exception cho số âm, cả implementation và expected reference phải kiểm tra cùng quy tắc đó.
+With data that can contain negative numbers, define the contract first. IntStream.range(0, number) emits empty when number is less than or equal to 0; the loop i < number also emits empty. If the domain requires throwing an exception for negative numbers, both implementation and expected reference must enforce that same rule.
 
-## 10. So sánh cả pipeline, không chỉ mapper
+## 10. Comparing the Whole Pipeline, Not Just the Mapper
 
-Hai mapper có thể phát cùng dãy phần tử nhưng toàn pipeline vẫn khác nhau nếu các operation phía sau khác thứ tự hoặc có state.
+Two mappers may emit the same sequence of elements while the overall pipelines still differ if subsequent operations have different order or state.
 
-Ví dụ, filter trước mapMulti khác với filter sau mapMulti:
+For example, filter before mapMulti differs from filter after mapMulti:
 
 ~~~java
 List<Integer> filterBefore = input.stream()
@@ -390,24 +390,24 @@ List<Integer> filterAfter = input.stream()
         .toList();
 ~~~
 
-Nếu đầu vào có số âm, hai pipeline trên không cho cùng kết quả: filterBefore loại bỏ đầu vào âm hoàn toàn; filterAfter vẫn giữ bình phương dương do mapper phát ra. Hãy viết test theo đúng vị trí của từng operation.
+If the input has negative numbers, the two pipelines above do not produce the same result: filterBefore drops negative inputs completely; filterAfter still keeps the positive squares emitted by the mapper. Write tests matching the exact placement of each operation.
 
-Khi so sánh pipeline, cần giữ giống nhau:
+When comparing pipelines, keep identical:
 
-- Thứ tự và điều kiện filter.
-- distinct, sorted, limit và skip.
-- Comparator và equality semantics của phần tử.
-- Stream ordered hay unordered.
-- Sequential hay parallel.
-- Terminal operation và cách thu thập kết quả.
+- Filter order and conditions.
+- distinct, sorted, limit, and skip.
+- Comparator and element equality semantics.
+- Ordered vs. unordered Stream.
+- Sequential vs. parallel.
+- Terminal operation and how results are collected.
 
-Không chỉ đổi mapMulti thành flatMap rồi giả định hai pipeline tương đương nếu các operation khác cũng đã được refactor.
+Do not just swap mapMulti for flatMap and assume two pipelines are equivalent if other operations were refactored as well.
 
-## 11. Tương đương có giới hạn khi có side effect
+## 11. Equivalence Limits When Side Effects Exist
 
-Stream pipeline nên dùng mapper stateless và non-interfering. Không nên dựa vào số lần gọi mapper, thứ tự thread hoặc side effect bên trong mapper để xác định kết quả nghiệp vụ.
+Stream pipelines should use stateless and non-interfering mappers. Do not rely on mapper invocation count, thread order, or side effects inside the mapper to determine business results.
 
-Ví dụ sau là test dễ gây nhầm:
+The following test easily misleads:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -420,15 +420,15 @@ List<Integer> result = input.stream()
         .toList();
 ~~~
 
-Đếm số lần mapper được gọi có thể hữu ích khi điều tra một implementation cụ thể, nhưng không nên biến nó thành hợp đồng ứng dụng trừ khi API thật sự quy định số lần đánh giá. Các intermediate operation có side effect không phải nơi an toàn để đặt logic cần được thực thi chính xác một lần.
+Counting how many times a mapper runs can help when investigating a specific implementation, but do not turn it into an application contract unless the API actually specifies evaluation counts. Intermediate operations with side effects are not a safe place for logic that must run exactly once.
 
-Tương tự, không sửa collection nguồn hoặc trạng thái được dùng trong predicate/mapper khi pipeline đang chạy. Việc can thiệp nguồn có thể gây kết quả không xác định hoặc lỗi concurrent modification.
+Similarly, do not modify the source collection or state used by predicates/mappers while the pipeline is running. Interfering with the source can produce undefined results or concurrent modification errors.
 
-Khi so sánh mapMulti với flatMap, hãy ưu tiên mapper thuần: cùng input luôn tạo cùng dãy output, không ghi trạng thái bên ngoài, không phụ thuộc thread và không thay đổi nguồn.
+When comparing mapMulti with flatMap, prefer pure mappers: the same input always yields the same output sequence, with no external state writes, no thread dependency, and no source mutation.
 
-## 12. Short-circuit: kết quả bằng nhau chưa chắc chi phí thực thi bằng nhau
+## 12. Short-Circuiting: Identical Results Do Not Guarantee Identical Execution Cost
 
-mapMulti nhận Consumer để mapper phát phần tử. Consumer không có API cho mapper hỏi downstream đã dừng hay chưa. Nếu mapper chạy một vòng lặp và phát rất nhiều phần tử, downstream limit(1) không phải là tín hiệu để vòng lặp imperative đó tự dừng giữa chừng.
+mapMulti receives a Consumer for the mapper to emit elements. The Consumer has no API for the mapper to ask whether downstream has stopped. If the mapper runs a loop and emits very many elements, a downstream limit(1) is not a signal for that imperative loop to break mid-way.
 
 ~~~java
 List<Integer> actual = Stream.of(100_000)
@@ -441,28 +441,28 @@ List<Integer> actual = Stream.of(100_000)
         .toList();
 ~~~
 
-Kết quả chỉ có một phần tử, nhưng mapper có thể đã gọi Consumer rất nhiều lần trước khi pipeline hoàn tất xử lý đầu vào hiện tại. Vì thế, test chỉ kiểm tra kết quả của limit không chứng minh rằng mapper dừng sớm.
+The result has only one element, yet the mapper may have called the Consumer very many times before the pipeline finished processing the current input. Thus, a test checking only the result of limit does not prove the mapper stopped early.
 
-Với flatMap, mapper trả về Stream con. Stream pipeline có thể truyền yêu cầu short-circuit vào quá trình duyệt Stream con, vì vậy việc duyệt có thể dừng sớm tự nhiên hơn. Hành vi và mức tiết kiệm thực tế vẫn cần được đo trên implementation và pipeline cụ thể.
+With flatMap, the mapper returns a nested Stream. The Stream pipeline can propagate short-circuit requests into nested Stream traversal, so traversal can stop early more naturally. Actual behavior and savings still need to be measured on the specific implementation and pipeline.
 
-Nếu số phần tử phát ra có thể rất lớn, hãy cân nhắc:
+If the number of emitted elements can be very large, consider:
 
-- Đặt giới hạn ngay trong mapper trước khi gọi Consumer.
-- Dùng flatMap khi dữ liệu đã là Stream con và cần short-circuit xuyên xuống nguồn.
-- Dùng API chuyên biệt có hỗ trợ cancellation/backpressure nếu bài toán cần điều khiển luồng.
-- Tránh tạo một dãy khổng lồ trong mapper chỉ để downstream loại bỏ gần hết.
+- Placing a limit right inside the mapper before calling the Consumer.
+- Using flatMap when data is already a nested Stream and short-circuiting must propagate to the source.
+- Using specialized APIs supporting cancellation/backpressure if the problem requires flow control.
+- Avoiding generating a huge sequence inside the mapper only for downstream to discard almost all of it.
 
-## 13. Kiểm thử exception và đầu vào biên
+## 13. Testing Exceptions and Edge Inputs
 
-Test nên xác nhận hành vi khi mapper không thể phát kết quả:
+Tests should verify behavior when the mapper cannot emit results:
 
-- Đầu vào rỗng.
-- Đầu vào null nếu hợp đồng cho phép hoặc từ chối rõ ràng.
-- Giá trị biên như 0, số âm, số rất lớn.
-- Mapper phát một vài giá trị rồi ném exception.
-- Downstream operation ném exception.
+- Empty input.
+- Null input, whether explicitly allowed or rejected by the contract.
+- Boundary values such as 0, negative numbers, very large numbers.
+- Mapper emits a few values and then throws an exception.
+- Downstream operation throws an exception.
 
-Ví dụ, nếu quy tắc domain yêu cầu từ chối số âm:
+For example, if domain rules require rejecting negative numbers:
 
 ~~~java
 @Test
@@ -480,11 +480,11 @@ void rejectsNegativeInput() {
 }
 ~~~
 
-Nếu mapper đã phát một phần tử rồi ném exception, terminal operation không trả về một List một phần. Pipeline thất bại và exception truyền ra. Không nên kiểm tra trạng thái collection ngoài được sửa trong mapper như một cách thu kết quả một phần; đó là side effect làm test khó dự đoán.
+If the mapper emitted one element and then threw an exception, the terminal operation does not return a partial List. The pipeline fails and the exception propagates. Do not inspect an external collection mutated inside the mapper as a way to collect partial results; that is a side effect that makes tests unpredictable.
 
-## 14. Bộ test mẫu: cardinality, order và flatMap equivalence
+## 14. Sample Test Suite: Cardinality, Order, and flatMap Equivalence
 
-Ví dụ hoàn chỉnh sau gom các kiểm tra chính vào một test class:
+The complete example below groups the main checks into one test class:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -558,42 +558,42 @@ class MapMultiPipelineTest {
 }
 ~~~
 
-Các test này chạy trên Java 16 trở lên vì sử dụng mapMulti và Stream.toList. Nếu dự án cần hỗ trợ JDK thấp hơn Java 16, không thể biên dịch trực tiếp test gọi mapMulti trên JDK đó; hãy chạy test bằng toolchain JDK có API tương ứng.
+These tests run on Java 16 and later because they use mapMulti and Stream.toList. If a project needs to support a JDK older than Java 16, tests calling mapMulti cannot compile directly on that JDK; run tests using a JDK toolchain that provides the corresponding API.
 
-## 15. Checklist review test cho mapMulti
+## 15. Test Review Checklist for mapMulti
 
-- [ ] Có test mapper phát 0 phần tử.
-- [ ] Có test mapper phát đúng 1 phần tử.
-- [ ] Có test mapper phát nhiều phần tử.
-- [ ] Cardinality được kiểm tra bằng số lượng chính xác.
-- [ ] Nội dung và thứ tự phát trong mỗi mapper được kiểm tra.
-- [ ] Encounter order giữa các input được kiểm tra khi nguồn có thứ tự.
-- [ ] Duplicate được giữ hoặc loại bỏ theo đúng hợp đồng.
-- [ ] Parallel ordered stream dùng terminal operation giữ thứ tự khi cần.
-- [ ] Unordered stream được so sánh bằng tập/tần suất thay vì thứ tự tùy ý.
-- [ ] Có implementation tham chiếu độc lập bằng flatMap khi phù hợp.
-- [ ] Test nhiều bộ dữ liệu biên và trường hợp rỗng.
-- [ ] Pipeline được so sánh với cùng filter/sort/distinct/limit và terminal operation.
-- [ ] Mapper không phụ thuộc side effect, shared mutable state hoặc thread order.
-- [ ] Nếu dùng short-circuit, đã kiểm tra lượng công việc mapper thực sự thực hiện.
-- [ ] Exception và trường hợp đầu vào không hợp lệ có test riêng.
+- [ ] Is there a test where the mapper emits 0 elements?
+- [ ] Is there a test where the mapper emits exactly 1 element?
+- [ ] Is there a test where the mapper emits multiple elements?
+- [ ] Is cardinality verified by exact count?
+- [ ] Are emitted content and order within each mapper verified?
+- [ ] Is encounter order across inputs verified when the source is ordered?
+- [ ] Are duplicates preserved or removed according to contract?
+- [ ] Do parallel ordered streams use an order-preserving terminal operation when needed?
+- [ ] Are unordered streams compared by set/frequency rather than arbitrary order?
+- [ ] Is there an independent reference implementation with flatMap where appropriate?
+- [ ] Are multiple boundary datasets and empty cases tested?
+- [ ] Are pipelines compared with the same filter/sort/distinct/limit and terminal operation?
+- [ ] Does the mapper avoid side effects, shared mutable state, or thread-order dependencies?
+- [ ] If short-circuiting is used, has the actual amount of work performed by the mapper been checked?
+- [ ] Do exceptions and invalid-input cases have dedicated tests?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- mapMulti có thể phát 0, 1 hoặc nhiều phần tử cho mỗi input.
-- Cardinality là tổng số lần Consumer được gọi; không nhất thiết bằng số input.
-- Với ordered stream, hãy kiểm tra cả thứ tự giữa input và thứ tự emit trong mapper.
-- Parallel stream vẫn có encounter order nếu nguồn ordered và pipeline không bỏ order; dùng toList hoặc forEachOrdered để quan sát thứ tự.
-- forEach không cam kết action theo encounter order trên parallel stream.
-- Không dùng Set hoặc distinct khi cần kiểm tra số lần xuất hiện của duplicate.
-- flatMap là implementation tham chiếu hữu ích nếu mapper thuần và hai pipeline có cùng quy tắc phát.
-- So sánh cả pipeline, không chỉ mapper; vị trí filter, sort, distinct và limit có thể làm đổi kết quả.
-- mapMulti và flatMap không nhất thiết có cùng chi phí khi downstream short-circuit.
-- Tránh side effect trong mapper; test hành vi đầu ra thay vì giả định số lần đánh giá nội bộ.
+- mapMulti can emit 0, 1, or many elements per input.
+- Cardinality is the total number of times the Consumer is called; not necessarily the input count.
+- For ordered streams, verify both order across inputs and emission order inside the mapper.
+- Parallel streams still have encounter order if the source is ordered and the pipeline does not drop order; use toList or forEachOrdered to observe order.
+- forEach does not promise to run actions in encounter order on parallel streams.
+- Do not use a Set or distinct when checking occurrence counts of duplicates.
+- flatMap is a useful reference implementation if the mapper is pure and both pipelines share the same emission rules.
+- Compare the whole pipeline, not just the mapper; placement of filter, sort, distinct, and limit can change results.
+- mapMulti and flatMap do not necessarily have the same cost under downstream short-circuiting.
+- Avoid side effects inside the mapper; test output behavior rather than assuming internal evaluation counts.
 
-Kiểm thử mapMulti tốt cần xác nhận cả số lượng, thứ tự và nội dung đầu ra. Dùng flatMap làm implementation tham chiếu cho mapper thuần, kiểm thử ordered/parallel đúng hợp đồng và giữ riêng các test cho short-circuit sẽ giúp refactor Stream pipeline an toàn hơn trên các JDK hiện đại.
+Good mapMulti testing verifies output count, order, and content. Using flatMap as a reference implementation for pure mappers, testing ordered/parallel contracts properly, and keeping separate tests for short-circuiting makes refactoring Stream pipelines safer on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [Java 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — hợp đồng mapMulti, flatMap, encounter order và terminal operations.
-- [Java 25 Stream package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html) — stateless/non-interfering behavioral parameters, ordering và parallel execution.
+- [Java 25 Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) — contracts for mapMulti, flatMap, encounter order, and terminal operations.
+- [Java 25 Stream package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html) — stateless/non-interfering behavioral parameters, ordering, and parallel execution.

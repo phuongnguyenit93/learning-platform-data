@@ -1,10 +1,10 @@
-# Nest host, nest member và truy cập thành viên private trong Java
+# Nest Hosts, Nest Members, and Private Member Access in Java
 
-> **Bối cảnh:** Chủ đề “Truy cập và nest”, module Java 15. Bài học dùng cơ chế **nest-based access control** chính thức của JVM (có từ Java 11 và tiếp tục được hỗ trợ) cùng khả năng tạo **hidden nestmate** bằng `MethodHandles.Lookup.defineHiddenClass(..., NESTMATE)` (từ Java 15). Tất cả ví dụ dùng API đã chuẩn hóa, chạy được trên JDK 17 trở lên, không dùng preview feature hoặc các thủ thuật truy cập lỗi thời.
+> **Context:** Topic "Access and nests", Java 15 module. This lesson uses the JVM's official **nest-based access control** mechanism (introduced in Java 11 and still supported) together with the ability to create a **hidden nestmate** via `MethodHandles.Lookup.defineHiddenClass(..., NESTMATE)` (since Java 15). All examples use standardized APIs, run on JDK 17 and later, and do not use preview features or obsolete access workarounds.
 
-## 1. Vì sao JVM cần khái niệm nest?
+## 1. Why does the JVM need the nest concept?
 
-Trong mã Java, các lớp được khai báo lồng nhau thường được tổ chức như một đơn vị logic. Lớp bên trong có thể dùng thành viên `private` của lớp bao ngoài; lớp bao ngoài cũng có thể truy cập thành viên `private` của lớp lồng bên trong khi quy tắc của ngôn ngữ cho phép.
+In Java code, classes declared nested within one another are typically organized as a single logical unit. An inner class can use `private` members of its enclosing class; the enclosing class can also access `private` members of a nested inner class when language rules permit.
 
 ```java
 public class Library {
@@ -14,7 +14,7 @@ public class Library {
 
     static class Reader {
         static String read() {
-            return secret(); // Hợp lệ: Reader nằm trong Library.
+            return secret(); // Valid: Reader is inside Library.
         }
 
         private static int code() {
@@ -29,14 +29,14 @@ public class Library {
 }
 ```
 
-Đặt tên tệp là `Library.java`; chạy `javac Library.java` và `java Library`. Stdout:
+Name the file `Library.java`; run `javac Library.java` and `java Library`. Stdout:
 
 ```text
 key
 7
 ```
 
-Tuy nhiên, Java compiler có thể tạo **nhiều class file riêng** từ một cấu trúc nguồn:
+However, the Java compiler can produce **multiple separate class files** from a single source structure:
 
 ```text
 Library.java
@@ -45,20 +45,20 @@ Library.java
     +-- Library$Reader.class
 ```
 
-Với Java hiện đại, JVM hiểu rằng những class file ấy có thể thuộc **cùng một nest**. Nest-based access control cho phép các **nestmate** truy cập thành viên `private` của nhau theo quy tắc của JVM, thay vì coi mọi class file là một ranh giới `private` tuyệt đối.
+In modern Java, the JVM understands that those class files can belong to **the same nest**. Nest-based access control allows **nestmates** to access each other's `private` members according to JVM rules, rather than treating every class file as an absolute `private` boundary.
 
-**Định nghĩa:**
+**Definitions:**
 
-- **Nest:** tập hợp các class/interface cùng runtime package có quan hệ thành viên nest được JVM công nhận; một thành viên đóng vai trò **nest host**.
-- **Nest host:** class hoặc interface đại diện cho nest; với mã `javac` thông thường, class top-level bao ngoài thường là host.
-- **Nest member:** class/interface thuộc nest đó, bao gồm **chính host**.
-- **Nestmate:** hai class/interface có cùng nest host. Một class cũng là nestmate của chính nó.
+- **Nest:** a group of classes/interfaces in the same runtime package that share a JVM-recognized nest membership relationship; one member acts as the **nest host**.
+- **Nest host:** the class or interface representing the nest; with standard `javac` code, the enclosing top-level class is typically the host.
+- **Nest member:** a class/interface belonging to that nest, including **the host itself**.
+- **Nestmate:** two classes/interfaces that share the same nest host. A class is also a nestmate of itself.
 
-Khái niệm này là **quan hệ trong JVM**, không chỉ là cách thụt lề hay cách đặt dấu `$` trong tên class.
+This concept is a **relationship within the JVM**, not merely indentation or the placement of `$` in a class name.
 
-## 2. Ba API phản chiếu cần nắm
+## 2. Three reflection APIs to know
 
-Các phương thức nằm trong `java.lang.Class` và vẫn được hỗ trợ ở những JDK hiện hành:
+These methods reside in `java.lang.Class` and remain supported in current JDKs:
 
 ```java
 public Class<?> getNestHost()
@@ -66,67 +66,67 @@ public Class<?>[] getNestMembers()
 public boolean isNestmateOf(Class<?> c)
 ```
 
-Cả ba được bổ sung từ **Java 11**. Không cần dùng JDK 11 để thực hành: chúng có sẵn trong Java 17, 21, 25 và các bản Java mới hơn.
+All three were added in **Java 11**. You do not need JDK 11 to practice: they are available in Java 17, 21, 25, and newer Java releases.
 
-### 2.1. `getNestHost()`: hỏi “ai là host?”
+### 2.1. `getNestHost()`: asking "who is the host?"
 
 ```java
 Class<?> host = SomeClass.class.getNestHost();
 ```
 
-- Nếu class đang xét thuộc một nest có host khác chính nó, kết quả là đối tượng `Class<?>` của host.
-- Nếu nest chỉ có một thành viên, host **là chính class ấy**; phép so sánh `type.getNestHost() == type` là `true`.
-- Với array class, kiểu primitive hoặc `void.class`, `getNestHost()` trả về chính `Class` ấy theo đặc tả.
-- Với class thường do `javac` sinh từ cấu trúc lồng nhau, host thường là class top-level của tổ chức nguồn.
+- If the class under inspection belongs to a nest whose host is another class, the result is the `Class<?>` object of that host.
+- If the nest has only one member, the host **is that class itself**; the comparison `type.getNestHost() == type` evaluates to `true`.
+- For array classes, primitive types, or `void.class`, `getNestHost()` returns that `Class` itself according to the specification.
+- For normal classes generated by `javac` from nested declarations, the host is usually the top-level class of the source structure.
 
-Ví dụ:
+Example:
 
 ```java
 Class<?> host = Library.Reader.class.getNestHost();
 boolean same = host == Library.class; // true
 ```
 
-Đoạn này được đặt ở mã khác **sau khi** class `Library` của ví dụ trước đã được biên dịch. Phép kiểm tra này trả `true` với class file do trình biên dịch Java hiện đại tạo từ ví dụ.
+This snippet is placed in other code **after** the `Library` class from the previous example has been compiled. This check returns `true` with class files produced by a modern Java compiler from that example.
 
-**Đừng nhầm “host” với superclass**. Nest không phải hệ thống kế thừa; `getSuperclass()` và `getNestHost()` giải đáp hai câu hỏi khác nhau.
+**Do not confuse "host" with superclass.** A nest is not an inheritance hierarchy; `getSuperclass()` and `getNestHost()` answer two different questions.
 
-### 2.2. `isNestmateOf(...)`: kiểm tra quan hệ nest trực tiếp
+### 2.2. `isNestmateOf(...)`: checking a nest relationship directly
 
 ```java
 boolean sameNest =
         Library.Reader.class.isNestmateOf(Library.class);
 ```
 
-Kết quả là `true` vì hai class có cùng host. Đây là lựa chọn đơn giản khi muốn trả lời câu hỏi “hai class này có phải nestmate không?”.
+The result is `true` because the two classes share the same host. This is the straightforward choice when you want to answer the question "are these two classes nestmates?".
 
-Theo định nghĩa:
+By definition:
 
 ```text
-A là nestmate của B
+A is a nestmate of B
      <=>
-A.getNestHost() và B.getNestHost()
-trỏ tới cùng Class<?> đại diện cho host
+A.getNestHost() and B.getNestHost()
+point to the same Class<?> representing the host
 ```
 
-Với hai class hoàn toàn độc lập được khai báo trong **cùng một package**, quan hệ nest **không tự xuất hiện**. Chỉ ở cùng package hoặc cùng class loader không đủ.
+For two completely independent classes declared in **the same package**, a nest relationship **does not arise automatically**. Merely being in the same package or the same class loader is not enough.
 
-Trong công cụ phân tích class file, hãy dùng `isNestmateOf` hoặc `getNestHost` thay vì suy đoán từ chuỗi tên.
+In class file analysis tools, use `isNestmateOf` or `getNestHost` instead of guessing from name strings.
 
-### 2.3. `getNestMembers()`: liệt kê thành viên được ghi nhận
+### 2.3. `getNestMembers()`: listing recorded members
 
 ```java
 Class<?>[] members = Library.class.getNestMembers();
 ```
 
-Những điểm cần đọc kỹ:
+Points to read carefully:
 
-1. Mảng được trả về có phần tử **đầu tiên là nest host**.
-2. Các phần tử tiếp theo là những class/interface được host ghi trong thuộc tính `NestMembers` của class file và được JVM xác nhận thuộc nest.
-3. **Thứ tự của các phần tử tiếp theo không được bảo đảm**, và tài liệu cho phép có phần tử trùng lặp. Đừng kiểm thử bằng cả chuỗi `Arrays.toString(...)` hoặc vị trí phần tử thứ hai trở đi.
-4. Nếu là nest chỉ gồm chính class ấy, mảng thường chỉ chứa một phần tử là host. Với primitive, array và `void.class`, API trả mảng chỉ chứa đối tượng `Class` được hỏi.
-5. **Điểm đặc biệt của Java 15+:** danh sách này **không bao gồm hidden class được thêm động vào nest bằng `defineHiddenClass(..., NESTMATE)`**, bởi những lớp ấy không được ghi trong thuộc tính `NestMembers` tĩnh của host.
+1. The returned array has the **nest host as its first element**.
+2. Subsequent elements are the classes/interfaces recorded by the host in the `NestMembers` attribute of its class file and validated by the JVM as belonging to the nest.
+3. **The order of subsequent elements is not guaranteed**, and the documentation allows duplicate elements. Do not test using the entire `Arrays.toString(...)` string or by indexing from the second element onward.
+4. If the nest consists only of that class itself, the array typically contains only one element, the host. For primitives, arrays, and `void.class`, the API returns an array containing only the queried `Class` object.
+5. **Special note for Java 15+:** this list **does not include hidden classes dynamically added to the nest via `defineHiddenClass(..., NESTMATE)`**, because those classes are not recorded in the host's static `NestMembers` attribute.
 
-Vì thế, với một hidden class `H` mới thêm động, cả hai mệnh đề sau có thể đồng thời đúng:
+Therefore, for a newly dynamically added hidden class `H`, both of the following statements can be true simultaneously:
 
 ```java
 boolean yes = H.isNestmateOf(Host.class); // true
@@ -134,18 +134,18 @@ boolean listed = java.util.Arrays.asList(
         Host.class.getNestMembers()).contains(H); // false
 ```
 
-Đây là snippet với `H` và `Host` mang nghĩa minh họa, **không phải chương trình độc lập**. Mối quan hệ nest vẫn có thật dù `getNestMembers()` không liệt kê đầy đủ mọi **hidden nestmate động**.
+This is an illustrative snippet with `H` and `Host`, **not a standalone program**. The nest relationship is real even though `getNestMembers()` does not list every **dynamic hidden nestmate**.
 
-## 3. Nest được thể hiện trong class file như thế nào?
+## 3. How is a nest represented in a class file?
 
-Cơ chế nest-based access control là quy tắc chính thức của JVM. Class file có hai loại thuộc tính liên quan:
+Nest-based access control is an official JVM rule. Class files have two related attributes:
 
-| Thuộc tính class file | Thường xuất hiện ở đâu? | Vai trò |
+| Class file attribute | Where does it typically appear? | Role |
 | --- | --- | --- |
-| `NestHost` | Class/interface thành viên không phải host | Ghi class/interface mà thành viên **tuyên bố** là nest host |
-| `NestMembers` | Class/interface làm host | Liệt kê các thành viên **được host công nhận** là cùng nest |
+| `NestHost` | Non-host member class/interface | Records the class/interface that the member **claims** as its nest host |
+| `NestMembers` | Host class/interface | Lists the members **recognized by the host** as being in the same nest |
 
-Đối với cấu trúc `Library` ở ví dụ đầu:
+For the `Library` structure in the opening example:
 
 ```text
 Library.class
@@ -155,77 +155,77 @@ Library$Reader.class
     NestHost: Library
 ```
 
-Sơ đồ trên mô tả **quan hệ thông thường** mà trình biên dịch tạo. Nó không có nghĩa class file phải chứa đúng chuỗi văn bản ở dạng này.
+The diagram above describes the **typical relationship** generated by the compiler. It does not mean the class file literally stores text strings in this exact format.
 
-### Tại sao không thể tự ghi tên host là xong?
+### Why can't a class just write down any host name?
 
-JVM kiểm tra tính hợp lệ của quan hệ nest, bao gồm **runtime package** và sự nhất quán giữa thông tin host/member. Một class giả mạo `NestHost` để xin vào nest của một host bất kỳ sẽ không tự được trao quyền truy cập `private`.
+The JVM validates the nest relationship, including the **runtime package** and consistency between host and member information. A class that spoofs `NestHost` to claim membership in an arbitrary host's nest will not automatically be granted `private` access.
 
-- Host và member thông thường phải đáp ứng điều kiện package, class loader/module phù hợp của runtime.
-- Host phải công nhận thành viên được nêu theo cơ chế class file, không chỉ vì tên thành viên có tiền tố giống host.
-- Class file không nhất quán có thể làm quá trình xác định host hoặc truy cập thành viên thất bại với **linkage/access error** tương ứng.
-- Một class/interface không khai báo `NestHost` được coi là host của nest của chính nó, trừ những quy tắc riêng dành cho hidden nestmate động.
+- Ordinary hosts and members must satisfy the appropriate runtime package and class loader/module conditions.
+- The host must recognize the stated member via the class file mechanism, not merely because the member's name has the host as a prefix.
+- Inconsistent class files can cause host resolution or member access to fail with the corresponding **linkage/access error**.
+- A class/interface that does not declare `NestHost` is considered the host of its own nest, subject to the specific rules for dynamic hidden nestmates.
 
-Một class `com.example.Outer$Fake` không thể tự trở thành nestmate chỉ nhờ dấu `$` trong tên.
+A class named `com.example.Outer$Fake` cannot make itself a nestmate just by having `$` in its name.
 
-### Quan hệ source code và quan hệ JVM
+### Source-code relationships vs. JVM relationships
 
-Cú pháp Java nói gì **được phép viết trong mã nguồn**; thuộc tính nest nói JVM làm gì **khi liên kết và kiểm tra quyền truy cập bytecode**.
+Java syntax dictates what **is allowed to be written in source code**; nest attributes dictate what the JVM does **when linking and checking bytecode access permissions**.
 
-Do đó:
+Therefore:
 
-- Các class lồng nhau theo cú pháp Java có thể trực tiếp viết code tham chiếu thành viên `private` của nhau theo quy tắc ngôn ngữ.
-- Hai class top-level độc lập không được phép tự viết truy cập `private` của nhau chỉ vì cùng package.
-- Runtime có thể sinh một **hidden nestmate** hợp lệ để truy cập `private` của nest theo cơ chế JVM, mặc dù hidden class ấy không có khai báo top-level/nested tương ứng trong file nguồn.
+- Syntactically nested Java classes can directly write code referencing each other's `private` members under language rules.
+- Two independent top-level classes are not permitted to write direct accesses to each other's `private` members just because they are in the same package.
+- The runtime can generate a valid **hidden nestmate** to access `private` members of the nest under JVM rules, even though that hidden class has no corresponding top-level/nested declaration in a source file.
 
-Đừng đánh đồng nest với `public`, `protected`, package-private hay kế thừa. Nest mở rộng cách JVM kiểm tra `private` **giữa các thành viên cùng nest**, không phá bỏ các quy tắc module hoặc mọi hạn chế bảo mật khác.
+Do not equate a nest with `public`, `protected`, package-private, or inheritance. A nest extends how the JVM checks `private` **among members of the same nest**; it does not bypass module rules or any other security restrictions.
 
-## 4. Truy cập `private` giữa các nestmate
+## 4. `private` access between nestmates
 
-Trong Java hiện đại, điều kiện cốt lõi về truy cập private ở mức JVM là: một class/interface có thể truy cập thành viên private được khai báo trong **chính nó hoặc một class/interface cùng nest**, với bytecode và các điều kiện liên kết hợp lệ.
+In modern Java, the core condition for private access at the JVM level is: a class/interface can access private members declared in **itself or a class/interface in the same nest**, provided bytecode and linkage conditions are valid.
 
-Ví dụ trong class `Library`:
+Example in the `Library` class:
 
 ```java
 private static String secret() { return "key"; }
 
 static class Reader {
     static String read() {
-        return secret(); // Thành viên nest gọi private của host.
+        return secret(); // Nest member calls host's private method.
     }
 
     private static int code() { return 7; }
 }
 
-// Trong phương thức của Library:
-int number = Reader.code(); // Host gọi private của member.
+// Inside a method of Library:
+int number = Reader.code(); // Host calls member's private method.
 ```
 
-Đây là **các snippet rút từ chương trình ở phần 1**; không nên ghép ngoài class rồi mong chúng tự biên dịch.
+These are **snippets extracted from the program in Section 1**; do not paste them outside a class and expect them to compile on their own.
 
-Bộ đôi truy cập đi **hai chiều**:
+The access pair works **bidirectionally**:
 
-- `Reader` đọc phương thức private của host.
-- Host gọi phương thức private của `Reader`.
+- `Reader` reads the host's private method.
+- The host calls `Reader`'s private method.
 
-Đó là lý do `private` không có nghĩa “chỉ có các dòng trong đúng một file `.class` mới truy cập được”. Trong Java hiện đại, nestmate được JVM công nhận còn có thể truy cập theo cơ chế phù hợp.
+That is why `private` does not mean "only lines within the exact same `.class` file can access it." In modern Java, JVM-recognized nestmates can also access it through the appropriate mechanism.
 
-### Vì sao không nên dựa vào tên nested class?
+### Why should you not rely on nested class names?
 
-`Outer$Inner` thường là binary name mà `javac` dùng cho nested class. Nhưng tên này **không phải bằng chứng đủ** về nest:
+`Outer$Inner` is typically the binary name that `javac` uses for a nested class. However, this name is **not sufficient proof** of a nest:
 
-- JVM không phân loại nest bằng cách tìm dấu `$`.
-- Một class có tên chứa `$` không tự được host công nhận.
-- Local/anonymous class có thể dùng cấu trúc tên đặc biệt nhưng vẫn phải kiểm tra nest theo metadata/runtime.
-- Hidden class có tên runtime đặc biệt với hậu tố do JVM tạo ra; lại càng không thể suy luận nest từ tên.
+- The JVM does not classify nests by searching for `$`.
+- A class whose name contains `$` is not automatically recognized by the host.
+- Local/anonymous classes may use special naming structures yet must still have their nest verified via metadata/runtime.
+- Hidden classes have special runtime names with JVM-generated suffixes; it is even less possible to infer nest membership from the name.
 
-Dùng `Class.getNestHost()` và `Class.isNestmateOf(...)` để hỏi đúng cơ chế.
+Use `Class.getNestHost()` and `Class.isNestmateOf(...)` to query the proper mechanism.
 
-## 5. Hidden class có thể tham gia nest bằng `NESTMATE`
+## 5. Hidden classes can join a nest using `NESTMATE`
 
-**Hidden class** là một class/interface được tạo từ bytecode lúc chạy bằng `MethodHandles.Lookup.defineHiddenClass(...)`. Đây là tính năng chính thức từ Java 15.
+A **hidden class** is a class/interface created from bytecode at runtime via `MethodHandles.Lookup.defineHiddenClass(...)`. This has been an official feature since Java 15.
 
-API chính:
+Core API:
 
 ```java
 MethodHandles.Lookup defineHiddenClass(
@@ -235,18 +235,18 @@ MethodHandles.Lookup defineHiddenClass(
         throws IllegalAccessException
 ```
 
-Tùy chọn `MethodHandles.Lookup.ClassOption.NESTMATE` có ý nghĩa:
+The option `MethodHandles.Lookup.ClassOption.NESTMATE` means:
 
-> Tạo hidden class mới như **một nestmate của lookup class**, tức nó thuộc nest có cùng host với lookup class và có khả năng truy cập thành viên private của các class/interface khác cùng nest theo quy tắc JVM.
+> Create the new hidden class as **a nestmate of the lookup class**, meaning it belongs to the nest with the same host as the lookup class and can access private members of other classes/interfaces in the same nest under JVM rules.
 
-So sánh:
+Comparison:
 
-| Cách tạo hidden class | Nest host của hidden class | Quan hệ với lookup class |
+| How the hidden class is created | Nest host of the hidden class | Relationship to the lookup class |
 | --- | --- | --- |
-| `lookup.defineHiddenClass(bytes, true)` | **Chính hidden class mới**: một nest riêng theo mặc định | Không tự là nestmate của lookup class |
-| `lookup.defineHiddenClass(bytes, true, NESTMATE)` | **Nest host của lookup class** | Hidden class mới là nestmate của lookup class |
+| `lookup.defineHiddenClass(bytes, true)` | **The new hidden class itself**: its own separate nest by default | Not automatically a nestmate of the lookup class |
+| `lookup.defineHiddenClass(bytes, true, NESTMATE)` | **The nest host of the lookup class** | The new hidden class is a nestmate of the lookup class |
 
-Ví dụ nếu đang chạy trong class host `App`:
+Example if running inside a host class `App`:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -261,40 +261,40 @@ Class<?> hidden = hiddenLookup.lookupClass();
 boolean result = hidden.isNestmateOf(App.class); // true
 ```
 
-Đây là snippet cần có bytecode hợp lệ `classBytes` và class `App` thực sự chứa đoạn code. `defineHiddenClass` trả về **Lookup của hidden class**, không trực tiếp trả về `Class<?>`. Gọi `lookupClass()` để nhận class ấy.
+This is a snippet that requires valid bytecode `classBytes` and an actual `App` class containing the code. `defineHiddenClass` returns the **Lookup of the hidden class**, not the `Class<?>` directly. Call `lookupClass()` to obtain that class.
 
-### Nest host nào được chọn?
+### Which nest host is chosen?
 
-Với `NESTMATE`, host được xác định từ **lookup class của Lookup thực hiện lời gọi**, không phải từ một `NestHost` có thể tồn tại trong bytecode nguồn. Nếu lookup class đã nằm trong một nest có host `H`, hidden class được thêm làm nestmate cùng host `H`.
+With `NESTMATE`, the host is determined from **the lookup class of the Lookup performing the call**, not from a `NestHost` attribute that might exist in the source bytecode. If the lookup class is already in a nest with host `H`, the hidden class is added as a nestmate sharing host `H`.
 
-Vì thế, hidden class tạo từ bytecode trước đó của một nested class vẫn có thể nhận quan hệ nest **mới** theo `NESTMATE`. Ví dụ hoàn chỉnh phía dưới sử dụng đúng đặc điểm này.
+Therefore, a hidden class created from previously compiled bytecode of a nested class can still receive a **new** nest relationship via `NESTMATE`. The complete example below leverages this exact behavior.
 
-### Vì sao `getNestMembers()` không thấy hidden nestmate?
+### Why doesn't `getNestMembers()` see hidden nestmates?
 
-Thông tin `NestMembers` trong class file của host là **danh sách tĩnh**. Hidden class chỉ được tạo khi chương trình đang chạy; host không cần và không thể cập nhật class file để chèn tên mới.
+The `NestMembers` information in the host's class file is a **static list**. Hidden classes are created only while the program is running; the host neither needs to nor can update its class file to insert new names.
 
-Do đó:
+Therefore:
 
-- `hidden.getNestHost() == host` có thể là `true`.
-- `hidden.isNestmateOf(host)` có thể là `true`.
-- `Arrays.asList(host.getNestMembers()).contains(hidden)` vẫn là `false`.
+- `hidden.getNestHost() == host` can be `true`.
+- `hidden.isNestmateOf(host)` can be `true`.
+- `Arrays.asList(host.getNestMembers()).contains(hidden)` is still `false`.
 
-Không có mâu thuẫn: `getNestMembers()` không phải API liệt kê mọi hidden class từng được tạo, cũng không là **registry động** của tất cả nestmate.
+There is no contradiction: `getNestMembers()` is neither an API for enumerating every hidden class ever created nor a **dynamic registry** of all nestmates.
 
-## 6. Ví dụ chạy thật: host, member, hidden class và truy cập private
+## 6. Runnable example: host, member, hidden class, and private access
 
-Mục đích của ví dụ:
+Goals of the example:
 
-1. Kiểm tra host và member do `javac` tạo.
-2. Chứng minh host và member truy cập private **hai chiều**.
-3. Chứng minh một top-level class khác **cùng package** nhưng **không** cùng nest.
-4. Định nghĩa hidden class **không có `NESTMATE`**, kiểm tra nest host là chính nó.
-5. Định nghĩa hidden class **có `NESTMATE`**, cho nó gọi phương thức private của host.
-6. Chứng minh `getNestMembers()` của host không liệt kê hidden nestmate động.
+1. Inspect the host and member generated by `javac`.
+2. Demonstrate **bidirectional** private access between host and member.
+3. Demonstrate another top-level class in **the same package** that is **not** in the same nest.
+4. Define a hidden class **without `NESTMATE`** and verify that its nest host is itself.
+5. Define a hidden class **with `NESTMATE`** and have it call a private method of the host.
+6. Demonstrate that the host's `getNestMembers()` does not list dynamic hidden nestmates.
 
-### 6.1. Toàn bộ tệp `NestAccessDemo.java`
+### 6.1. Complete `NestAccessDemo.java` file
 
-Đặt toàn bộ mã sau vào một file `NestAccessDemo.java`, không tách riêng nested class `Template`:
+Place all of the following code into a single file `NestAccessDemo.java`, without separating the nested `Template` class:
 
 ```java
 import java.io.InputStream;
@@ -318,8 +318,8 @@ public class NestAccessDemo {
         }
     }
 
-    // javac tạo file NestAccessDemo$Template.class.
-    // Mã nguồn Template thuộc cùng nest với host.
+    // javac generates the file NestAccessDemo$Template.class.
+    // In source, Template belongs to the same nest as the host.
     static class Template {
         static String readHostSecret() {
             return hostSecret();
@@ -349,7 +349,7 @@ public class NestAccessDemo {
         System.out.println("unrelated.mate="
                 + UnrelatedNest.class.isNestmateOf(host));
 
-        // Đọc bytecode của nested class đã được javac tạo.
+        // Read the bytecode of the nested class generated by javac.
         byte[] bytes;
         try (InputStream in = host.getResourceAsStream(
                 "NestAccessDemo$Template.class")) {
@@ -362,7 +362,7 @@ public class NestAccessDemo {
 
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Không chọn NESTMATE: hidden class có nest riêng.
+        // Without NESTMATE: the hidden class has its own nest.
         MethodHandles.Lookup plainLookup =
                 lookup.defineHiddenClass(bytes, true);
         Class<?> plain = plainLookup.lookupClass();
@@ -372,7 +372,7 @@ public class NestAccessDemo {
         System.out.println("plain.mateHost="
                 + plain.isNestmateOf(host));
 
-        // Có NESTMATE: cùng nest host với lookup class.
+        // With NESTMATE: shares the nest host with the lookup class.
         MethodHandles.Lookup nestLookup =
                 lookup.defineHiddenClass(
                         bytes,
@@ -390,7 +390,7 @@ public class NestAccessDemo {
                 + Arrays.asList(host.getNestMembers())
                         .contains(hidden));
 
-        // Lookup của hidden class có quyền truy cập hợp lệ.
+        // The hidden class's Lookup has valid access privileges.
         MethodHandle action = nestLookup.findStatic(
                 hidden,
                 "readHostSecret",
@@ -403,23 +403,23 @@ public class NestAccessDemo {
     }
 }
 
-// Cùng unnamed package, nhưng KHÔNG phải nested class.
+// Same unnamed package, but NOT a nested class.
 class UnrelatedNest {
 }
 ```
 
-### 6.2. Cách biên dịch và chạy
+### 6.2. How to compile and run
 
-Yêu cầu **JDK 17 trở lên**. Ví dụ dùng API chính thức của `java.base`, không cần thêm thư viện, `--add-opens`, `--enable-preview` hay module phụ.
+Requires **JDK 17 or later**. The example uses official APIs from `java.base`, with no extra libraries, `--add-opens`, `--enable-preview`, or additional modules needed.
 
 ```bash
 javac -encoding UTF-8 NestAccessDemo.java
 java NestAccessDemo
 ```
 
-Cách chạy thông thường là mở terminal ở thư mục chứa file sau khi biên dịch, nơi `javac` tạo các tệp `.class` tương ứng.
+The standard way to run this is to open a terminal in the directory containing the file after compiling, where `javac` produces the corresponding `.class` files.
 
-**Stdout chính xác** khi dùng nguyên mã và class files mới biên dịch cùng nhau:
+**Exact stdout** when using the source code and newly compiled class files together:
 
 ```text
 host.self=true
@@ -441,36 +441,36 @@ hidden.readHostPrivate=KEY-42
 primitive.selfHost=true
 ```
 
-### 6.3. Giải thích từ đầu tới cuối
+### 6.3. Walkthrough from top to bottom
 
-**Nhóm host và member.** `NestAccessDemo.class` là host của nest thông thường do `javac` tạo. `Member.class` là nest member, nên `getNestHost()` trả host và `isNestmateOf` là `true`. Phương thức `Member.readHostSecret()` gọi phương thức `private static` của host; host gọi phương thức `private static` của member. Đó là hai trường hợp private access thực sự, không phải chỉ đọc hằng `static final` đã bị compiler inline.
+**Host and member group.** `NestAccessDemo.class` is the host of the regular nest generated by `javac`. `Member.class` is a nest member, so `getNestHost()` returns the host and `isNestmateOf` is `true`. `Member.readHostSecret()` calls the host's `private static` method; the host calls the member's `private static` method. These are two genuine cases of private access, not just reading a `static final` constant inlined by the compiler.
 
-**Danh sách tĩnh.** Phần tử đầu tiên của `getNestMembers()` là host. `Member` xuất hiện vì được ghi vào metadata của host. Ví dụ **không** dựa vào thứ tự của các member sau host.
+**Static list.** The first element of `getNestMembers()` is the host. `Member` appears because it is recorded in the host's metadata. The example does **not** rely on the order of members after the host.
 
-**Không cùng nest dù cùng package.** `UnrelatedNest` là top-level class khác trong cùng file, cùng unnamed package, nhưng không được khai báo lồng trong `NestAccessDemo`. Vì không tham gia nest, `UnrelatedNest.class.isNestmateOf(host)` là `false`. Cùng file `.java` không có nghĩa cùng nest.
+**Not in the same nest despite being in the same package.** `UnrelatedNest` is another top-level class in the same file and the same unnamed package, but it is not declared nested inside `NestAccessDemo`. Because it does not belong to the nest, `UnrelatedNest.class.isNestmateOf(host)` is `false`. Being in the same `.java` file does not mean being in the same nest.
 
-**Hidden class mặc định.** `plainLookup` tạo hidden class từ bytecode của `Template` nhưng **không** truyền `NESTMATE`. Theo quy tắc của hidden class, quan hệ nest của nó **không lấy từ `NestHost` có sẵn trong bytecode Template**; nó có nest riêng chỉ chứa chính nó. Chúng ta **không gọi** `readHostSecret()` của lớp này, bởi bytecode tham chiếu phương thức private của host nhưng nó **không phải nestmate** của host.
+**Default hidden class.** `plainLookup` creates a hidden class from `Template`'s bytecode **without** passing `NESTMATE`. Under hidden class rules, its nest relationship is **not taken from the `NestHost` already present in `Template`'s bytecode**; it gets its own nest containing only itself. We **do not call** `readHostSecret()` on this class, because its bytecode references the host's private method even though it is **not a nestmate** of the host.
 
-**Hidden class có NESTMATE.** `nestLookup` tạo một hidden class khác, cùng bytecode nhưng chọn `NESTMATE`. Nó trở thành nestmate của `NestAccessDemo`. Do vậy phương thức `readHostSecret()` trong hidden class có thể tham chiếu `hostSecret()` private của host. `findStatic` lấy method handle, `invokeExact` gọi nó, kết quả `KEY-42`.
+**Hidden class with NESTMATE.** `nestLookup` creates another hidden class from the same bytecode, but selects `NESTMATE`. It becomes a nestmate of `NestAccessDemo`. Consequently, `readHostSecret()` in the hidden class can reference the host's private `hostSecret()`. `findStatic` obtains the method handle, `invokeExact` invokes it, and the result is `KEY-42`.
 
-**Hidden không có trong `getNestMembers`.** Dù `hidden.mateHost=true`, danh sách từ `host.getNestMembers()` không ghi thêm hidden class runtime: `members.containsHidden=false`. Đây là khác biệt quan trọng giữa kiểm tra **quan hệ** và liệt kê **metadata tĩnh**.
+**Hidden class absent from `getNestMembers`.** Even though `hidden.mateHost=true`, the list from `host.getNestMembers()` does not add runtime hidden classes: `members.containsHidden=false`. This is an important distinction between checking a **relationship** and listing **static metadata**.
 
-**Primitive.** `int.class` có nest chỉ chứa chính nó theo API; `getNestHost() == int.class` là `true`. Nguyên tắc tương tự áp dụng cho array class và `void.class` khi hỏi host.
+**Primitive.** `int.class` has a nest containing only itself according to the API; `getNestHost() == int.class` is `true`. The same principle applies to array classes and `void.class` when querying the host.
 
-### 6.4. Vì sao hai hidden class không phải cùng một class?
+### 6.4. Why aren't two hidden classes the same class?
 
-Mỗi lời gọi `defineHiddenClass` tạo một hidden class có định danh runtime riêng. Dù chúng dùng cùng `byte[]` nguồn, `plain` và `hidden` là hai đối tượng `Class<?>` khác nhau, và khác `Template.class` thông thường.
+Each call to `defineHiddenClass` creates a hidden class with its own runtime identity. Even though they use the same source `byte[]`, `plain` and `hidden` are two distinct `Class<?>` objects, and both differ from the regular `Template.class`.
 
-- Không so sánh tên hidden class bằng chuỗi cố định: hậu tố tên runtime có thể thay đổi.
-- Không dùng `Class.forName(hidden.getName())` để tìm lại hidden class; loại class này không được khám phá bằng binary name thông thường.
-- Giữ tham chiếu `Class<?>` hoặc `Lookup` trả về từ lúc định nghĩa.
-- `NESTMATE` quyết định quan hệ nest, không biến hidden class thành member class có khai báo trong source.
+- Do not compare hidden class names using fixed strings: the runtime name suffix can vary.
+- Do not use `Class.forName(hidden.getName())` to look up a hidden class again; this kind of class cannot be discovered by a normal binary name.
+- Keep the `Class<?>` or `Lookup` reference returned at definition time.
+- `NESTMATE` determines the nest relationship; it does not turn a hidden class into a source-declared member class.
 
-## 7. Truy cập private và `MethodHandles.Lookup`: có khác reflection không?
+## 7. Private access and `MethodHandles.Lookup`: is it different from reflection?
 
-**Nestmate relationship** là điều kiện liên quan đến kiểm tra quyền private ở mức JVM. **Lookup** lại là đối tượng chứa quyền/capability được dùng khi tìm và gọi method handle. Hai vấn đề liên quan nhưng **không hoàn toàn tương đương**.
+A **nestmate relationship** is a condition related to private permission checks at the JVM level. A **Lookup** is an object holding permissions/capabilities used when finding and invoking method handles. The two concepts are related, yet **not completely equivalent**.
 
-Ví dụ:
+Example:
 
 ```java
 MethodHandles.Lookup nestLookup =
@@ -479,9 +479,9 @@ MethodHandles.Lookup nestLookup =
                 MethodHandles.Lookup.ClassOption.NESTMATE);
 ```
 
-Lời gọi yêu cầu lookup có **full privilege access** và bytecode phù hợp package; không thể đưa bất kỳ mảng bytes hay lookup không đủ quyền nào rồi giả định JVM sẽ cấp quyền.
+The call requires a lookup with **full privilege access** and bytecode matching the package; you cannot supply an arbitrary byte array or an under-privileged lookup and assume the JVM will grant access.
 
-Sau đó:
+Afterward:
 
 ```java
 Class<?> hidden = nestLookup.lookupClass();
@@ -490,40 +490,40 @@ MethodHandle action = nestLookup.findStatic(
         MethodType.methodType(String.class));
 ```
 
-Phương thức `findStatic` tìm thành viên với quyền của `nestLookup`. Thành viên tìm được lại chạy bytecode trong hidden class; vì hidden class là nestmate nên bytecode có thể truy cập phương thức private của host trong ví dụ.
+The `findStatic` method looks up the member with the permissions of `nestLookup`. The located member runs bytecode inside the hidden class; because the hidden class is a nestmate, that bytecode can access the host's private method in the example.
 
-**Không được suy luận:** “Một lớp là nestmate nên mọi đoạn code ở bất kỳ module nào đều đọc được thành viên private của nó.” Khi caller bên ngoài dùng reflection hoặc method handles, **quyền của caller**, quyền truy cập module và API được sử dụng vẫn là các yếu tố phải xét.
+**Do not infer:** "Because a class is a nestmate, any code in any module can read its private members." When an external caller uses reflection or method handles, the **caller's permissions**, module access rules, and the API used are all factors that still apply.
 
-### Nestmate không phải quyền truy cập bừa bãi
+### Nestmate is not unrestricted access
 
-Một số phân biệt quan trọng:
+Several important distinctions:
 
-| Nội dung | Nest quyết định? | Nhận xét |
+| Topic | Determined by nest? | Notes |
 | --- | --- | --- |
-| Hai runtime class có cùng host? | Có | Dùng `isNestmateOf` |
-| Bytecode nestmate có thể tham chiếu private member tương ứng? | Có, dưới các quy tắc truy cập JVM | Đây là mục đích thiết kế nest-based access |
-| Class ngoài nest có thể gọi private member chỉ vì cùng package? | **Không** | Package-private khác private |
-| Module bên ngoài có thể tùy ý `setAccessible(true)`? | **Không** | Vẫn phải thỏa quy tắc truy cập/module của reflection |
-| Hidden class có thể được tìm bằng `Class.forName`? | **Không** | Hidden không có binary name thông thường để tra cứu |
-| `getNestMembers` liệt kê mọi hidden nestmate được tạo động? | **Không** | Nó phản ánh `NestMembers` tĩnh |
-| `NESTMATE` tự bảo đảm bytecode hợp lệ hoặc method handle luôn thành công? | **Không** | Kiểm tra quyền, classfile, method descriptor và liên kết vẫn áp dụng |
+| Do two runtime classes share the same host? | Yes | Use `isNestmateOf` |
+| Can nestmate bytecode reference a corresponding private member? | Yes, under JVM access rules | This is the design goal of nest-based access |
+| Can a class outside the nest call a private member just because it is in the same package? | **No** | Package-private is different from private |
+| Can an external module arbitrarily call `setAccessible(true)`? | **No** | Still subject to reflection access/module rules |
+| Can a hidden class be found via `Class.forName`? | **No** | Hidden classes do not have normal binary names for lookup |
+| Does `getNestMembers` list all dynamically created hidden nestmates? | **No** | It reflects static `NestMembers` |
+| Does `NESTMATE` guarantee valid bytecode or that a method handle will always succeed? | **No** | Privilege, classfile, method descriptor, and linkage checks still apply |
 
-## 8. Những điểm dễ nhầm
+## 8. Common misconceptions
 
-### 8.1. Nested class không đồng nghĩa mọi kiểu là nestmate
+### 8.1. A nested class does not mean every type is a nestmate
 
-Trong ví dụ do `javac` tạo, member class thường là nestmate của host, nhưng **không** nên xây quy tắc “chỉ nhìn `getEnclosingClass()` là đủ”.
+In examples generated by `javac`, member classes are typically nestmates of the host, but you should **not** build a rule that "checking `getEnclosingClass()` is enough."
 
-- `getEnclosingClass()` trả thông tin về cấu trúc khai báo bao quanh khi có.
-- `getNestHost()` trả class host theo quy tắc JVM.
-- `isNestmateOf(...)` kiểm tra quan hệ nest.
-- `isMemberClass()` / `isLocalClass()` / `isAnonymousClass()` phân loại cấu trúc Java, không phải phép kiểm tra nest tổng quát.
+- `getEnclosingClass()` returns information about the enclosing declaration structure when present.
+- `getNestHost()` returns the host class according to JVM rules.
+- `isNestmateOf(...)` checks the nest relationship.
+- `isMemberClass()` / `isLocalClass()` / `isAnonymousClass()` classify Java source structures, not general nest checks.
 
-Hidden class tạo qua `NESTMATE` có thể tham gia nest **không phụ thuộc** việc nó xuất hiện như nested declaration trong mã nguồn. Vì vậy, “có enclosing class” và “là nestmate” là hai đặc tính khác nhau.
+A hidden class created via `NESTMATE` can join a nest **independently** of whether it appears as a nested declaration in source code. Thus, "having an enclosing class" and "being a nestmate" are two distinct properties.
 
-### 8.2. `getNestMembers()` không phải tập hợp động
+### 8.2. `getNestMembers()` is not a dynamic set
 
-Một lỗi thiết kế thường gặp:
+A common design mistake:
 
 ```java
 boolean assumed =
@@ -531,73 +531,73 @@ boolean assumed =
                 .contains(dynamicHidden);
 ```
 
-Giá trị `assumed` **có thể là `false` ngay cả khi hai class là nestmate**. Dùng:
+The value `assumed` **can be `false` even when the two classes are nestmates**. Use:
 
 ```java
 boolean correct = dynamicHidden.isNestmateOf(host);
 ```
 
-Những đoạn này là snippet giả định `host` và `dynamicHidden` đã được khởi tạo thích hợp.
+These are snippets assuming `host` and `dynamicHidden` have been appropriately initialized.
 
-### 8.3. Không chỉ cần trùng tên package
+### 8.3. Matching package names alone is not enough
 
-Hai class có thể có chung chuỗi tên package nhưng thuộc **runtime package khác nhau** do class loader/module và ngữ cảnh JVM. Chúng không thể tự tạo quyền private qua một chuỗi tên package giống nhau. Khả năng truy cập phải tuân theo metadata nest được xác minh và các điều kiện runtime.
+Two classes can share the same package name string yet belong to **different runtime packages** due to class loader/module and JVM context. They cannot grant themselves private access through an identical package name string. Accessibility must obey verified nest metadata and runtime conditions.
 
-### 8.4. `private` không giống `protected` hay kế thừa
+### 8.4. `private` is not the same as `protected` or inheritance
 
-- `private`: được kiểm tra theo quy tắc private của class và nest. Thành viên private không tự được kế thừa theo nghĩa cho phép subclass truy cập.
-- `protected`: có các quy tắc truy cập riêng liên quan package và subclass.
-- Package-private: liên quan runtime package.
-- Nest: là một quan hệ JVM **riêng** để hỗ trợ truy cập private.
+- `private`: checked according to class and nest private rules. Private members are not inherited in a way that lets subclasses access them.
+- `protected`: has its own access rules involving package and subclasses.
+- Package-private: relates to the runtime package.
+- Nest: a **separate** JVM relationship supporting private access.
 
-Nếu `Child extends Parent`, điều đó **không** khiến `Child` trở thành nestmate của `Parent`. Phải kiểm tra nest độc lập.
+If `Child extends Parent`, that does **not** make `Child` a nestmate of `Parent`. Nest membership must be checked independently.
 
-### 8.5. Không cần học hoặc tái sử dụng synthetic accessor cũ
+### 8.5. No need to learn or reuse legacy synthetic accessors
 
-Một số tài liệu về Java đời cũ nhắc đến phương thức truy cập tổng hợp do compiler tạo để hỗ trợ nested class. Trên JDK hiện đại, nest-based access control đã là cơ chế chính thức. Đối với code mới, hãy dùng cú pháp Java thông thường và những API nest hiện hành; **không cần tự viết hoặc mô phỏng synthetic accessor** để hai class khai báo lồng nhau truy cập private.
+Some older Java documentation mentions compiler-generated synthetic accessor methods used to support nested classes. On modern JDKs, nest-based access control is the official mechanism. For new code, use normal Java syntax and the current nest APIs; **there is no need to hand-write or simulate synthetic accessors** for two nested classes to access private members.
 
-## 9. Các lỗi runtime thường gặp khi thao tác nest
+## 9. Common runtime errors when working with nests
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `isNestmateOf(...)` trả `false` | Hai class không cùng host, hoặc một hidden class được tạo **không có `NESTMATE`** | Kiểm tra `getNestHost`, cách tạo class và tùy chọn `NESTMATE` |
-| `getNestMembers()` không có hidden class vừa thêm | Danh sách API không bao gồm hidden nestmate động | Dùng `hidden.isNestmateOf(host)` |
-| `getNestMembers()` có thứ tự lạ | Các phần tử sau host không có thứ tự quy định | Đừng dựa vào index sau 0; dùng so khớp phần tử |
-| Bytecode tham chiếu `private` và bị `IllegalAccessError` | Quan hệ nest/điều kiện truy cập không hợp lệ lúc liên kết hoặc thực thi | Kiểm tra class file, lookup, host/member và cách tạo hidden class |
-| Xác định nest lỗi khi nạp các class file không tương thích | Metadata `NestHost`/`NestMembers` không khớp hoặc classpath trộn class files sai phiên bản | Biên dịch đồng bộ các file liên quan, kiểm tra class loader/module |
-| `defineHiddenClass` ném `IllegalAccessException` | Lookup không có đủ đặc quyền | Lấy đúng `Lookup` được cấp quyền theo thiết kế |
-| `defineHiddenClass` lỗi package/class format | Bytecode không hợp lệ hoặc không cùng package yêu cầu | Biên dịch class mẫu đúng package, không truyền source text thay bytes |
-| `getResourceAsStream(...)` trả `null` | Chưa có `NestAccessDemo$Template.class` hoặc resource không trên classpath | Biên dịch đủ file và chạy với classpath hợp lệ |
-| `Class.forName(hidden.getName())` thất bại | Hidden class không có binary name dùng để tra cứu | Giữ `Lookup` hoặc `Class<?>` nhận được khi tạo |
-| Không gọi được method handle | Sai tên, chữ ký, kiểu trả về hoặc quyền lookup | Kiểm tra `findStatic`, `MethodType`, quyền caller và cách gọi `invokeExact` |
+| `isNestmateOf(...)` returns `false` | The two classes do not share the same host, or a hidden class was created **without `NESTMATE`** | Check `getNestHost`, how the class was created, and the `NESTMATE` option |
+| `getNestMembers()` lacks a newly added hidden class | The API list does not include dynamic hidden nestmates | Use `hidden.isNestmateOf(host)` |
+| `getNestMembers()` has an unexpected order | Elements after the host have no specified order | Do not rely on indices after 0; match elements instead |
+| Bytecode references `private` and fails with `IllegalAccessError` | Invalid nest relationship/access condition at link or execution time | Check class files, lookup, host/member, and how the hidden class was created |
+| Nest resolution fails when loading incompatible class files | Mismatched `NestHost`/`NestMembers` metadata or classpath mixing class files from wrong builds | Compile related files together consistently; check class loader/module |
+| `defineHiddenClass` throws `IllegalAccessException` | Lookup lacks sufficient privileges | Obtain the properly privileged `Lookup` by design |
+| `defineHiddenClass` fails with package/class format error | Invalid bytecode or wrong package | Compile the template class in the right package; do not pass source text instead of bytes |
+| `getResourceAsStream(...)` returns `null` | Missing `NestAccessDemo$Template.class` or resource not on classpath | Compile all files and run with a valid classpath |
+| `Class.forName(hidden.getName())` fails | Hidden classes do not have a binary name for lookup | Retain the `Lookup` or `Class<?>` received at creation |
+| Cannot invoke method handle | Wrong name, signature, return type, or lookup privilege | Check `findStatic`, `MethodType`, caller privileges, and `invokeExact` invocation |
 
-Với class file do framework tạo thủ công, lỗi nest có thể xuất hiện **khi JVM kiểm tra truy cập**, không nhất thiết ngay tại dòng gọi `defineHiddenClass`. Hãy ghi nhận loại ngoại lệ, vị trí và chuỗi sự kiện thật thay vì giả định một thời điểm cố định.
+With class files manually generated by a framework, nest errors may surface **when the JVM checks access**, not necessarily on the line calling `defineHiddenClass`. Record the actual exception type, location, and sequence of events rather than assuming a fixed timing.
 
-## 10. Những quy tắc thiết kế an toàn khi dùng hidden nestmate
+## 10. Safe design rules when using hidden nestmates
 
-1. **Giữ một tham chiếu đáng tin cậy** tới `Lookup`/`Class<?>` mà `defineHiddenClass` trả về; không thiết kế cơ chế tìm lớp theo tên runtime.
-2. **Chọn `NESTMATE` có chủ đích** khi cần cho bytecode động gọi private member của nest. Nếu không cần, tạo hidden class mặc định để giữ quan hệ nest độc lập.
-3. **Không đưa bytes tùy ý từ nguồn không đáng tin** cho lookup có đặc quyền cao. Hidden class và `NESTMATE` không phải sandbox hay cơ chế xác minh an toàn bytecode đầu vào.
-4. **Không suy luận quyền truy cập từ package name dạng text**. JVM kiểm tra runtime package, classfile và các điều kiện liên quan.
-5. **Không dựa vào thời điểm GC/unloading của hidden class**. Tùy chọn `STRONG` điều chỉnh quan hệ vòng đời với class loader, không điều chỉnh quan hệ private/nest.
-6. **Không phụ thuộc vào danh sách `getNestMembers` để quản lý các hidden class động**. Nếu framework cần quản lý chúng, tự giữ registry thích hợp trong phạm vi ứng dụng.
-7. **Ưu tiên API hiện hành** thay vì thao tác class loader không chính thức hoặc tùy chỉnh các access-bridge như hướng dẫn cũ.
-8. **Không dùng nest làm ranh giới bảo mật của dữ liệu**. Dù nest giúp truy cập private giữa các thành viên, cần thiết kế quyền lookup, module và nguồn bytes độc lập.
+1. **Keep a reliable reference** to the `Lookup`/`Class<?>` returned by `defineHiddenClass`; do not design a mechanism to look up the class by runtime name.
+2. **Choose `NESTMATE` intentionally** when dynamically generated bytecode needs to call private members of the nest. If not needed, create a default hidden class to keep its nest independent.
+3. **Do not pass arbitrary bytes from untrusted sources** to a highly privileged lookup. Hidden classes and `NESTMATE` are not a sandbox or a safety verifier for input bytecode.
+4. **Do not infer access rights from text package names.** The JVM checks runtime package, classfile, and related conditions.
+5. **Do not rely on GC/unloading timing for hidden classes.** The `STRONG` option adjusts lifecycle coupling to the class loader, not private/nest relationships.
+6. **Do not rely on the `getNestMembers` list to manage dynamic hidden classes.** If a framework needs to track them, maintain an appropriate registry within the application scope.
+7. **Prefer current APIs** over unofficial class loader manipulation or custom access bridges from older guides.
+8. **Do not use nests as a data security boundary.** Although nests enable private access among members, lookup privileges, modules, and byte sources must still be designed independently.
 
-### `NESTMATE` và `STRONG` là hai quyết định khác nhau
+### `NESTMATE` and `STRONG` are two separate decisions
 
-`MethodHandles.Lookup.ClassOption` hiện có hai tùy chọn quan trọng:
+`MethodHandles.Lookup.ClassOption` currently has two key options:
 
-- `NESTMATE`: quyết định **quan hệ nest và khả năng truy cập private**.
-- `STRONG`: quyết định **quan hệ vòng đời/unloading với class loader** tương tự lớp thông thường.
+- `NESTMATE`: determines **nest membership and private access capability**.
+- `STRONG`: determines **lifecycle/unloading relationship with the class loader**, similar to a normal class.
 
-Có thể dùng cả hai khi thiết kế yêu cầu, nhưng **`STRONG` không tự tạo quyền private giữa các nestmate** và **`NESTMATE` không bảo đảm hidden class sống mãi**.
+Both can be used together when the design requires them, but **`STRONG` does not grant private access between nestmates** and **`NESTMATE` does not guarantee the hidden class stays alive forever**.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-### Bài 1. Nhận diện host và member
+### Exercise 1. Identifying host and member
 
-Cho code:
+Given the code:
 
 ```java
 class Vehicle {
@@ -608,25 +608,25 @@ class Vehicle {
 }
 ```
 
-Hỏi: `Vehicle.Engine.class.getNestHost() == Vehicle.class` trả gì? `Vehicle.Engine.class.isNestmateOf(Vehicle.class)` trả gì?
+Question: What does `Vehicle.Engine.class.getNestHost() == Vehicle.class` return? What does `Vehicle.Engine.class.isNestmateOf(Vehicle.class)` return?
 
-**Đáp án:** Cả hai là `true` khi được `javac` hiện đại biên dịch. `Engine` là thành viên cùng nest với `Vehicle`, nên có thể gọi `private static` method `id()` của host.
+**Answer:** Both are `true` when compiled by modern `javac`. `Engine` is a member in the same nest as `Vehicle`, so it can call the host's `private static` method `id()`.
 
-### Bài 2. Một class top-level ở cùng package
+### Exercise 2. A top-level class in the same package
 
-`Other.class` và `Vehicle.class` là hai class top-level độc lập trong cùng package, không có metadata nest kết nối chúng. Có thể cho rằng chúng là nestmate chỉ từ tên package không?
+`Other.class` and `Vehicle.class` are two independent top-level classes in the same package with no nest metadata connecting them. Can they be assumed to be nestmates based solely on the package name?
 
-**Đáp án:** Không. Hai class cần cùng **nest host** theo cơ chế JVM; cùng package là điều kiện không đủ.
+**Answer:** No. Two classes must share the same **nest host** under the JVM mechanism; being in the same package is not sufficient.
 
-### Bài 3. Kiểm tra thành viên bằng mảng
+### Exercise 3. Checking members using the array
 
-`Vehicle.class.getNestMembers()` có bảo đảm `Engine.class` ở vị trí `[1]` không?
+Does `Vehicle.class.getNestMembers()` guarantee that `Engine.class` is at index `[1]`?
 
-**Đáp án:** Không. Phần tử đầu là host nhưng thứ tự những phần tử sau không được đặc tả. Dùng `Arrays.asList(...).contains(Vehicle.Engine.class)`.
+**Answer:** No. The first element is the host, but the order of subsequent elements is unspecified. Use `Arrays.asList(...).contains(Vehicle.Engine.class)`.
 
-### Bài 4. Hidden class có `NESTMATE`
+### Exercise 4. Hidden class with `NESTMATE`
 
-Một framework dùng:
+A framework uses:
 
 ```java
 MethodHandles.Lookup hiddenLookup = lookup.defineHiddenClass(
@@ -635,66 +635,66 @@ MethodHandles.Lookup hiddenLookup = lookup.defineHiddenClass(
 Class<?> H = hiddenLookup.lookupClass();
 ```
 
-Nếu `lookup.lookupClass()` thuộc nest do `Vehicle.class` làm host, `H.getNestHost() == Vehicle.class` có đúng không?
+If `lookup.lookupClass()` belongs to a nest hosted by `Vehicle.class`, is `H.getNestHost() == Vehicle.class` true?
 
-**Đáp án:** Có, khi định nghĩa thành công. `NESTMATE` dùng nest host của lookup class.
+**Answer:** Yes, when the definition succeeds. `NESTMATE` uses the nest host of the lookup class.
 
-### Bài 5. Vì sao không thấy hidden class trong `getNestMembers`?
+### Exercise 5. Why isn't the hidden class visible in `getNestMembers`?
 
-`H.isNestmateOf(Vehicle.class)` là `true` nhưng `Arrays.asList(Vehicle.class.getNestMembers()).contains(H)` là `false`. Có mâu thuẫn không?
+`H.isNestmateOf(Vehicle.class)` is `true` yet `Arrays.asList(Vehicle.class.getNestMembers()).contains(H)` is `false`. Is this a contradiction?
 
-**Đáp án:** Không. `H` được thêm động; `getNestMembers()` chỉ liệt kê các thành viên được ghi trong `NestMembers` tĩnh của class file.
+**Answer:** No. `H` was added dynamically; `getNestMembers()` only lists members recorded in the class file's static `NestMembers`.
 
-### Bài 6. Lớp ẩn không có `NESTMATE`
+### Exercise 6. Hidden class without `NESTMATE`
 
-Nếu cùng bytes được định nghĩa bằng `lookup.defineHiddenClass(bytes, true)`, hidden class đó tự động có quyền gọi `Vehicle.privateMethod()` không?
+If the same bytes are defined with `lookup.defineHiddenClass(bytes, true)`, does that hidden class automatically have permission to call `Vehicle.privateMethod()`?
 
-**Đáp án:** Không. Mặc định nó có nest riêng. Việc bytecode nguồn từng có `NestHost` không làm nó tự gia nhập nest của lookup class; nếu bytecode cố dùng private member của host, truy cập có thể thất bại theo quy tắc JVM.
+**Answer:** No. By default it has its own nest. The fact that the source bytecode had a `NestHost` attribute does not automatically make it join the lookup class's nest; if the bytecode tries to use a private member of the host, access may fail under JVM rules.
 
-### Bài 7. Host có bắt buộc khác thành viên?
+### Exercise 7. Must a host differ from a member?
 
-`int.class.getNestHost() == int.class` và `String.class.isNestmateOf(String.class)` có hợp lệ không?
+Are `int.class.getNestHost() == int.class` and `String.class.isNestmateOf(String.class)` valid?
 
-**Đáp án:** Có. Một nest có thể chỉ gồm chính lớp/kiểu được xét, và một class luôn là nestmate của chính nó.
+**Answer:** Yes. A nest can consist solely of the class/type itself, and a class is always a nestmate of itself.
 
-### Bài 8. `getEnclosingClass` và `getNestHost`
+### Exercise 8. `getEnclosingClass` vs. `getNestHost`
 
-Tại sao không nên dùng `clazz.getEnclosingClass()` thay thế `clazz.getNestHost()`?
+Why shouldn't `clazz.getEnclosingClass()` be used as a substitute for `clazz.getNestHost()`?
 
-**Đáp án:** `getEnclosingClass` mô tả nguồn khai báo bao quanh; `getNestHost` phản ánh quan hệ nest JVM. Hidden nestmate động là ví dụ rõ ràng cho thấy hai khái niệm khác nhau.
+**Answer:** `getEnclosingClass` describes the enclosing source declaration; `getNestHost` reflects the JVM nest relationship. Dynamic hidden nestmates are a clear example showing that the two concepts differ.
 
-## 12. Checklist, nguyên tắc QA và tài liệu
+## 12. Checklist, QA guidelines, and references
 
 ### Checklist
 
-- [ ] Tôi hiểu **nest**, **nest host**, **nest member** và **nestmate**.
-- [ ] Tôi dùng `getNestHost()` để tìm host và `isNestmateOf(...)` để kiểm tra hai class có cùng nest.
-- [ ] Tôi biết phần tử đầu của `getNestMembers()` là host; các phần tử sau **không có thứ tự được bảo đảm**.
-- [ ] Tôi biết nestmates theo class file dùng `NestHost`/`NestMembers` với điều kiện runtime hợp lệ.
-- [ ] Tôi chứng minh được private access **hai chiều** trong ví dụ nested class.
-- [ ] Tôi hiểu **cùng package**, **cùng file nguồn**, **cùng class loader** hoặc **tên chứa `$`** không đủ để kết luận là nestmate.
-- [ ] Tôi biết `NESTMATE` tạo hidden class cùng nest host với lookup class.
-- [ ] Tôi biết hidden nestmate động **không được liệt kê** trong `getNestMembers()`.
-- [ ] Tôi hiểu vì sao hidden class mặc định (không `NESTMATE`) có nest chỉ gồm chính nó.
-- [ ] Tôi phân biệt quyền truy cập private giữa nestmates với quyền `Lookup` và chính sách module.
-- [ ] Tôi có thể chạy `NestAccessDemo.java` và giải thích đúng từng dòng stdout.
+- [ ] I understand **nest**, **nest host**, **nest member**, and **nestmate**.
+- [ ] I use `getNestHost()` to find the host and `isNestmateOf(...)` to check whether two classes share a nest.
+- [ ] I know the first element of `getNestMembers()` is the host; subsequent elements have **no guaranteed order**.
+- [ ] I know class-file nestmates use `NestHost`/`NestMembers` under valid runtime conditions.
+- [ ] I can demonstrate **bidirectional** private access in a nested class example.
+- [ ] I understand that **same package**, **same source file**, **same class loader**, or **a name containing `$`** is not enough to conclude classes are nestmates.
+- [ ] I know `NESTMATE` creates a hidden class with the same nest host as the lookup class.
+- [ ] I know dynamic hidden nestmates **are not listed** in `getNestMembers()`.
+- [ ] I understand why a default hidden class (without `NESTMATE`) has a nest containing only itself.
+- [ ] I distinguish private access among nestmates from `Lookup` privileges and module policies.
+- [ ] I can run `NestAccessDemo.java` and accurately explain each line of stdout.
 
-### Gợi ý QA code
+### Code QA tips
 
-- Dùng JDK 17+ hoặc JDK LTS hiện hành; không cần `--enable-preview`.
-- Chạy biên dịch sạch `javac -encoding UTF-8 NestAccessDemo.java`, sau đó `java NestAccessDemo`.
-- Nếu đọc tài nguyên lỗi, kiểm tra `NestAccessDemo$Template.class` có nằm cùng package/classpath hay không.
-- Đừng hard-code tên hidden class có hậu tố động làm expected output.
-- Để kiểm tra metadata class file, có thể dùng công cụ JDK `javap -v NestAccessDemo` và `javap -v 'NestAccessDemo$Member'` (cách trích dẫn dấu nháy tùy shell). Đây chỉ là cách quan sát class file tĩnh; không thể dùng `javap` trên file có sẵn để liệt kê các hidden class được tạo lúc chạy.
+- Use JDK 17+ or a current LTS JDK; `--enable-preview` is not needed.
+- Run a clean compile `javac -encoding UTF-8 NestAccessDemo.java`, then `java NestAccessDemo`.
+- If reading the resource fails, verify whether `NestAccessDemo$Template.class` is in the same package/classpath.
+- Do not hard-code a hidden class name with a dynamic suffix as expected output.
+- To inspect class file metadata, you can use the JDK tool `javap -v NestAccessDemo` and `javap -v 'NestAccessDemo$Member'` (quoting style depends on your shell). This only inspects static class files; `javap` cannot be used on existing files to list hidden classes created at runtime.
 
-### Nguồn chính thức
+### Official sources
 
-1. [Oracle Java SE 25 — `Class` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `getNestHost`, `getNestMembers`, `isNestmateOf`, các lưu ý về hidden nestmate trong API Note.
-2. [Oracle Java SE 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, quyền lookup, xác định host theo `NESTMATE`.
-3. [Oracle Java SE 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` và `STRONG`.
-4. [JVM Specification, Java SE 25 — `NestHost` và `NestMembers`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): cấu trúc thuộc tính class file.
-5. [JVM Specification, Java SE 25 — `5.4.4 Access Control`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.4.4): kiểm tra nestmate và quyền truy cập JVM.
-6. [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): bối cảnh và thiết kế cơ chế nest chính thức từ Java 11.
-7. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): hidden class và tùy chọn nestmate đã chuẩn hóa từ Java 15.
+1. [Oracle Java SE 25 — `Class` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `getNestHost`, `getNestMembers`, `isNestmateOf`, and API Notes on hidden nestmates.
+2. [Oracle Java SE 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, lookup privileges, and host resolution under `NESTMATE`.
+3. [Oracle Java SE 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` and `STRONG`.
+4. [JVM Specification, Java SE 25 — `NestHost` and `NestMembers`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): class file attribute structures.
+5. [JVM Specification, Java SE 25 — `5.4.4 Access Control`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.4.4): nestmate checks and JVM access permissions.
+6. [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): background and design of the official nest mechanism since Java 11.
+7. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): hidden classes and the nestmate option standardized since Java 15.
 
-**Tổng kết:** Nest host đại diện cho nhóm class/interface được JVM công nhận là cùng nest. `getNestHost()` tìm host; `isNestmateOf(...)` xác nhận quan hệ; `getNestMembers()` phản ánh thành viên ghi trong class file, **không liệt kê hidden nestmate được thêm động**. Nhờ nest-based access control, các nestmate hợp lệ có thể truy cập thành viên `private` của nhau. Hidden class chỉ tham gia nest của lookup class khi được tạo với `ClassOption.NESTMATE`, chứ không chỉ nhờ tên lớp, package hay metadata nest từng có trong bytes nguồn.
+**Summary:** The nest host represents a group of classes/interfaces recognized by the JVM as belonging to the same nest. `getNestHost()` finds the host; `isNestmateOf(...)` confirms the relationship; `getNestMembers()` reflects members recorded in the class file and **does not list dynamically added hidden nestmates**. Through nest-based access control, valid nestmates can access each other's `private` members. A hidden class joins the lookup class's nest only when created with `ClassOption.NESTMATE`, not merely because of its class name, package, or nest metadata present in the source bytes.

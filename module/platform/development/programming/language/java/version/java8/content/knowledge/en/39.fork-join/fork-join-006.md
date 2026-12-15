@@ -1,102 +1,102 @@
-# Giới hạn khi công việc Fork/Join chặn hoặc thực hiện I/O (Java 8+)
+# Limitations When Fork/Join Tasks Block or Perform I/O (Java 8+)
 
-> **Chủ đề cha:** Fork/Join. `ForkJoinPool` hỗ trợ xử lý song song theo cơ chế *work-stealing*, rất phù hợp khi công việc chủ yếu **CPU-bound**, có thể chia thành các tác vụ tính toán nhỏ rồi gộp kết quả. Nếu tác vụ phải đợi **network, JDBC, file I/O, lock, latch, queue hoặc Future**, worker có thể bị chiếm mà không tính toán hữu ích. Bài này giải thích giới hạn đó, cách dùng `ForkJoinPool.ManagedBlocker`, cách tách CPU và I/O, cùng lựa chọn API hiện đại còn phù hợp trên JDK mới.
+> **Parent topic:** Fork/Join. `ForkJoinPool` supports *work-stealing* parallel execution, well suited when work is primarily **CPU-bound** and splittable into small compute tasks whose results are combined. When tasks must wait on **network, JDBC, file I/O, locks, latches, queues, or Futures**, workers can become occupied without performing useful computation. This lesson explains those limits, how to use `ForkJoinPool.ManagedBlocker`, how to separate CPU and I/O, and modern API choices still appropriate on newer JDKs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Học xong, bạn có thể:
+Upon completion, you can:
 
-1. Giải thích vì sao work-stealing hoạt động tốt với CPU-bound divide-and-conquer.
-2. Phân biệt `ForkJoinTask.join()` với chờ I/O/blocking tùy ý bên trong pool.
-3. Nhận biết *thread starvation*, phụ thuộc chéo trong cùng pool và ảnh hưởng tới common pool.
-4. Đánh giá `parallelStream` / `CompletableFuture.supplyAsync` có thể chiếm worker thế nào nếu callback blocking.
-5. Viết `ForkJoinPool.ManagedBlocker` đúng hợp đồng `isReleasable()` và `block()`.
-6. Tách blocking I/O sang executor riêng, quản lý giới hạn số tác vụ, timeout, backpressure, shutdown.
-7. Biết khi nào dùng API I/O bất đồng bộ hoặc virtual threads từ **Java 21+** mà không nhầm với API Java 8.
-8. Chạy chương trình Java 8 hoàn chỉnh minh họa phép chia để trị, I/O chặn trên executor riêng và managed blocking.
+1. Explain why work-stealing works well for CPU-bound divide-and-conquer.
+2. Distinguish `ForkJoinTask.join()` from arbitrary I/O or blocking waits inside a pool.
+3. Recognize *thread starvation*, cross-dependencies within the same pool, and impacts on the common pool.
+4. Assess how `parallelStream` / `CompletableFuture.supplyAsync` can tie up workers when callbacks block.
+5. Write `ForkJoinPool.ManagedBlocker` adhering to the `isReleasable()` and `block()` contract.
+6. Offload blocking I/O to dedicated executors, managing concurrency caps, timeouts, backpressure, and shutdown.
+7. Know when to use true async I/O APIs or **Java 21+** virtual threads without confusing them with Java 8 APIs.
+8. Run a complete Java 8 program illustrating divide-and-conquer, blocking I/O on a dedicated executor, and managed blocking.
 
-## 2. Vì sao Fork/Join đặc biệt hợp với tác vụ CPU-bound?
+## 2. Why Does Fork/Join Particularly Suit CPU-Bound Tasks?
 
-Một `RecursiveTask<V>` có thể chia vấn đề lớn thành các phần nhỏ; một worker tạo task con bằng `fork()`, tự tính một phần bằng `compute()`, rồi gộp kết quả với `join()`. Worker khác có thể *steal* subtasks và sử dụng lõi CPU đang rảnh.
+A `RecursiveTask<V>` can split a large problem into smaller parts; a worker creates a child task via `fork()`, computes a portion directly via `compute()`, and combines results with `join()`. Other workers can *steal* subtasks and utilize idle CPU cores.
 
 ```java
 class SumTask extends RecursiveTask<Long> {
-    // compute() chia vấn đề, fork một nửa,
-    // tính trực tiếp nửa kia và join để gộp kết quả.
+    // compute() splits the problem, forks one half,
+    // computes the other directly, and joins to combine results.
 }
 ```
 
-Đây là **sơ đồ class**, không phải file biên dịch độc lập. Chương trình ở phần 9 có `RangeSum` đầy đủ.
+This is a **class sketch**, not a standalone compilable file. The program in Section 9 provides a complete `RangeSum`.
 
-### 2.1. Work-stealing không có nghĩa mọi lần chờ đều vô hại
+### 2.1. Work-Stealing Does Not Make Every Wait Harmless
 
-`ForkJoinTask.join()` có cơ chế phối hợp với ForkJoinPool; khi một worker đợi task con, pool có thể sử dụng các chiến lược trợ giúp thực hiện subtasks. Nhưng **`Thread.sleep`, `CountDownLatch.await`, `BlockingQueue.take`, socket read, JDBC query hoặc một blocking API bên ngoài** không nhất thiết được runtime nhận diện như một điểm chờ có thể bù worker.
+`ForkJoinTask.join()` coordinates with `ForkJoinPool`; when a worker waits for a child task, the pool can employ strategies to help execute subtasks. By contrast, **`Thread.sleep`, `CountDownLatch.await`, `BlockingQueue.take`, socket reads, JDBC queries, or external blocking APIs** are not necessarily recognized by the runtime as wait points eligible for worker compensation.
 
-Nếu worker giữ một task đang chờ I/O, worker ấy không thể đồng thời steal và thực thi những tác vụ CPU đã sẵn sàng. Khi nhiều worker cùng chặn, throughput giảm dù CPU của máy có thể vẫn rảnh.
+When a worker holds a task waiting on I/O, that worker cannot simultaneously steal and run ready CPU tasks. If many workers block simultaneously, throughput drops even while machine CPUs may sit idle.
 
-### 2.2. Parallelism là mục tiêu, không phải giới hạn thread tuyệt đối
+### 2.2. Parallelism Is a Target, Not an Absolute Thread Cap
 
 ```java
 ForkJoinPool cpuPool = new ForkJoinPool(2);
 ```
 
-`2` là **target parallelism**, không nhất thiết là số thread tối đa tuyệt đối trong mọi tình huống. Với một số điểm chặn được quản lý, pool có thể bố trí worker bổ sung; việc đó có giới hạn, tốn tài nguyên và **không phải bảo đảm tạo vô hạn thread**. Không chọn `ForkJoinPool(1000)` như cách giải quyết 1000 kết nối mạng đang chờ.
+`2` is the **target parallelism**, not necessarily the absolute maximum thread count in every scenario. For certain managed blocking points, the pool may arrange spare workers; doing so is bounded, resource-intensive, and **not a guarantee of unlimited thread creation**. Never pick `ForkJoinPool(1000)` to handle 1,000 waiting network connections.
 
-## 3. Các kiểu chặn và rủi ro
+## 3. Blocking Types and Risks
 
-| Công việc | Đặc điểm | Trong ForkJoinPool |
+| Work | Characteristics | Inside `ForkJoinPool` |
 | --- | --- | --- |
-| CPU compute, chia để trị | Tính toán hữu ích, có subtasks | Phù hợp nếu kích thước task hợp lý |
-| `ForkJoinTask.join()` | Chờ task con theo giao thức Fork/Join | Pool có cơ chế trợ giúp task |
-| `CountDownLatch.await()` | Đợi tín hiệu ngoài | Worker có thể bị giữ, làm đói task phát tín hiệu |
-| `BlockingQueue.take()` | Đợi producer tạo dữ liệu | Có thể gây starvation nếu producer nằm cùng pool |
-| `Thread.sleep(...)` | Ngừng thực thi nhưng giữ worker | Giảm parallelism hữu ích |
-| `Future.get()` / `CompletableFuture.join()` | Đợi kết quả một task khác | Cần kiểm tra dependency, executor và tính blocking |
-| Socket, HTTP/JDBC sync, file I/O | Đợi tài nguyên ngoài | Work-stealing không tự biến I/O thành nonblocking |
+| CPU compute, divide-and-conquer | Useful computation with subtasks | Well suited if task sizes are appropriate |
+| `ForkJoinTask.join()` | Awaits child task per Fork/Join protocol | Pool has task-helping mechanisms |
+| `CountDownLatch.await()` | Awaits external signal | Worker may be held, starving signaling tasks |
+| `BlockingQueue.take()` | Awaits producer data | Can cause starvation if producer shares the pool |
+| `Thread.sleep(...)` | Halts execution while holding worker | Reduces useful parallelism |
+| `Future.get()` / `CompletableFuture.join()` | Awaits another task's result | Must check dependencies, executors, and blocking nature |
+| Sockets, sync HTTP/JDBC, file I/O | Awaits external resources | Work-stealing does not turn I/O nonblocking |
 
-Không nói mọi `Future.get` đều có cùng cài đặt: JDK có các cơ chế phối hợp nội bộ riêng trong một số loại task/future. **Quy tắc thiết kế vẫn là không dựa vào việc bù worker tự động cho blocking I/O tùy ý**.
+Do not say every `Future.get` has identical implementation behavior: the JDK has internal coordination mechanisms for some task/future kinds. **The design rule remains: do not rely on automatic worker compensation for arbitrary blocking I/O.**
 
-### 3.1. Cạm bẫy phụ thuộc chéo
+### 3.1. The Cross-Dependency Pitfall
 
 ```text
 ForkJoinPool(parallelism = 1)
 
-Task A đang chiếm worker duy nhất
-    -> latch.await() chờ Task B
+Task A occupies the sole worker
+    -> latch.await() waits for Task B
 
-Task B được submit vào chính pool đó
-    -> đợi worker rảnh để gọi latch.countDown()
+Task B is submitted to the very same pool
+    -> waits for a free worker to call latch.countDown()
 
-Nếu A chặn không được quản lý và không có ai bên ngoài mở latch,
-cả hai có thể không tiến được: starvation hoặc deadlock.
+If A performs unmanaged blocking and nothing external opens the latch,
+neither can progress: starvation or deadlock.
 ```
 
-Đây chỉ là **sơ đồ nguy cơ**, không phải code khuyến nghị chạy: một demo có thể treo vô hạn không phù hợp cho bài thực hành.
+This is solely a **risk diagram**, not recommended runnable code: a demo that hangs indefinitely is unsuitable for practice.
 
-### 3.2. Triệu chứng khi pool bị nghẽn
+### 3.2. Symptoms When a Pool Is Congested
 
-Có thể thấy CPU chưa dùng hết, hàng đợi tác vụ tăng, độ trễ p95/p99 tăng, nhiều worker đứng ở `await`/`read`/`get` trong thread dump, cùng các phép tính CPU không liên quan cũng chậm. Hãy kiểm tra đồng thời thread dump, độ trễ I/O, connection-pool saturation, queue depth, số worker hoạt động và tải `ForkJoinPool.commonPool()`. Chỉ nhìn CPU thấp chưa đủ kết luận.
+You may observe underutilized CPU, growing task queues, rising p95/p99 latency, many workers parked at `await`/`read`/`get` in thread dumps, and unrelated CPU computations slowing down. Inspect thread dumps, I/O latency, connection-pool saturation, queue depth, active worker counts, and `ForkJoinPool.commonPool()` load together. Low CPU alone is insufficient for diagnosis.
 
-## 4. Common pool và các tác vụ “async” dễ gây hiểu lầm
+## 4. The Common Pool and Misleading "Async" Tasks
 
 ```java
 ForkJoinPool shared = ForkJoinPool.commonPool();
 ```
 
-Common pool là tài nguyên dùng chung trong JVM. Các thao tác `CompletableFuture.supplyAsync` không chỉ định executor và nhiều parallel stream có thể sử dụng common pool, tùy ngữ cảnh/runtime.
+The common pool is a JVM-wide shared resource. `CompletableFuture.supplyAsync` calls without an explicit executor and many parallel streams may use the common pool depending on context/runtime.
 
 ```java
 CompletableFuture<String> f =
         CompletableFuture.supplyAsync(() -> {
-            // Nếu thay bằng client.send(...) hay JDBC blocking:
-            // thread thực thi supplier vẫn phải đợi I/O.
+            // If replaced with client.send(...) or blocking JDBC:
+            // the thread running the supplier still waits on I/O.
             return "sample";
         });
 ```
 
-**`supplyAsync` không biến blocking I/O thành nonblocking I/O**: nó chỉ lập lịch supplier chạy trên executor. Nếu supplier chặn, thread của executor vẫn bị chiếm. Đổi tên method sang `thenApplyAsync`/`runAsync` không tự giải quyết giới hạn I/O.
+**`supplyAsync` does not turn blocking I/O into nonblocking I/O**: it only schedules the supplier on an executor. If the supplier blocks, that executor thread remains occupied. Switching to `thenApplyAsync`/`runAsync` does not fix I/O blocking limits either.
 
-### 4.1. Parallel stream cũng không phải công cụ mặc định cho mạng/DB
+### 4.1. Parallel Streams Are Not Default Tools for Network/DB Either
 
 ```java
 List<Integer> nums = Arrays.asList(1, 2, 3, 4);
@@ -105,15 +105,15 @@ int sum = nums.parallelStream()
         .sum();
 ```
 
-Đoạn này chỉ tính CPU, thực tế dữ liệu rất nhỏ nên parallel có thể chậm hơn sequential do overhead. Nếu biến `map` trong stream thành RPC/JDBC đồng bộ cho hàng nghìn phần tử, các worker có thể đợi I/O, ảnh hưởng cả tác vụ khác dùng chung pool. Ngoài ra giới hạn kết nối phía downstream không tự tăng theo số worker.
+This snippet performs CPU math only, and on such tiny data parallel can be slower than sequential due to overhead. Turning `map` inside a stream into synchronous RPC/JDBC calls over thousands of items makes workers wait on I/O, hurting other tasks sharing the pool. Moreover, downstream connection limits do not automatically scale with worker count.
 
-## 5. Lựa chọn 1: tách CPU-bound và blocking I/O
+## 5. Option 1: Separating CPU-Bound Work and Blocking I/O
 
-Một thiết kế rõ ràng:
+A clean design:
 
 ```text
-Tác vụ tính CPU ──> ForkJoinPool / CPU executor ──> kết quả tính
-Tác vụ chờ I/O ───> ExecutorService dành cho I/O ──> dữ liệu đọc
+CPU compute tasks ──> ForkJoinPool / CPU executor ──> computed result
+I/O wait tasks    ──> I/O-dedicated ExecutorService ──> read data
 ```
 
 ```java
@@ -121,10 +121,10 @@ ForkJoinPool cpuPool = new ForkJoinPool(2);
 ExecutorService ioPool = Executors.newFixedThreadPool(2);
 try {
     Future<String> response = ioPool.submit(() -> {
-        // Trong ứng dụng thật, thay bằng I/O có timeout.
+        // In real applications, replace with timeout-bounded I/O.
         return "ready";
     });
-    // Gửi tính toán CPU độc lập vào cpuPool.
+    // Submit independent CPU computations to cpuPool.
     String content = response.get();
 } finally {
     ioPool.shutdownNow();
@@ -132,20 +132,20 @@ try {
 }
 ```
 
-Đây là **snippet phân tách executor**, không phải chương trình runnable độc lập. Trong ví dụ đầy đủ dưới đây, một task I/O giả lập thật sự chờ latch, trong lúc CPU pool vẫn tính xong tổng.
+This is an **executor-separation snippet**, not a standalone runnable program. In the complete example below, a simulated I/O task genuinely waits on a latch while the CPU pool still finishes computing a sum.
 
-### 5.1. Fixed thread pool có thể có hàng đợi không giới hạn
+### 5.1. Fixed Thread Pools Can Have Unbounded Queues
 
-`Executors.newFixedThreadPool(n)` giữ số worker cố định nhưng **không tự đặt dung lượng queue hữu hạn**. Với production, nếu request I/O đến nhanh hơn khả năng phục vụ, hàng đợi có thể tăng gây memory pressure và latency. Cần thiết kế:
+`Executors.newFixedThreadPool(n)` fixes the worker count but **does not bound queue capacity**. In production, if I/O requests arrive faster than they are served, queue growth causes memory pressure and high latency. Design for:
 
-- Giới hạn concurrency theo connection pool/downstream quota;
-- Hàng đợi có capacity hoặc `ThreadPoolExecutor` cấu hình queue hữu hạn và rejection/backpressure rõ;
-- Connect/read/request timeout, rate limit, retry có giới hạn và circuit breaker nếu phù hợp;
-- Lifecycle của executor theo ứng dụng (không tạo pool mới mỗi request).
+- Concurrency limits aligned with connection pools/downstream quotas;
+- Bounded queues or a `ThreadPoolExecutor` configured with finite queue capacity and clear rejection/backpressure;
+- Connect/read/request timeouts, rate limits, bounded retries, and circuit breakers where suitable;
+- Application-scoped executor lifecycles (do not create a new pool per request).
 
-Không “chữa” nghẽn mạng bằng executor vô hạn thread. Nó thường chỉ chuyển nghẽn thành cạn bộ nhớ, quá tải DB hoặc vượt quota của dịch vụ đích.
+Do not "cure" network bottlenecks with an unbounded-thread executor. That usually just trades stalls for memory exhaustion, DB overload, or exceeding target-service quotas.
 
-### 5.2. Compose kết quả thay vì chặn giữa pipeline
+### 5.2. Compose Results Instead of Blocking Mid-Pipeline
 
 ```java
 CompletableFuture<String> data =
@@ -155,24 +155,24 @@ CompletableFuture<Integer> result =
         data.thenApply(String::length);
 ```
 
-Khi logic CPU nặng, có thể dùng `thenApplyAsync(fn, cpuExecutor)`. Nên **truyền tiếp stage** thay vì `join()` trong worker để đợi tác vụ khác đang nằm ở cùng một executor có ít thread. Đây là ví dụ cơ chế; supplier thực tế có blocking I/O vẫn cần được cấp resource/timeout phù hợp.
+When CPU logic is heavy, `thenApplyAsync(fn, cpuExecutor)` can be used. **Chain stages forward** instead of calling `join()` inside a worker to wait on another task in the same small-thread executor. This snippet shows the mechanic; real suppliers doing blocking I/O still require proper resource bounds and timeouts.
 
-## 6. Lựa chọn 2: `ForkJoinPool.managedBlock` cho điểm chặn có kiểm soát
+## 6. Option 2: `ForkJoinPool.managedBlock` for Controlled Blocking Points
 
-`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` cho pool biết một task **có khả năng phải chặn**. Nếu đang thực thi trong ForkJoinPool, runtime **có thể** kích hoạt hoặc bố trí thêm worker nhằm duy trì mức song song khi cần. Nó **không bảo đảm** mở worker vô hạn hay bù được mọi tình huống.
+`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` informs the pool that a task **may need to block**. When executing inside a `ForkJoinPool`, the runtime **may** activate or arrange additional workers to preserve parallelism if needed. It **does not guarantee** unbounded worker spawning or compensation in every case.
 
-Interface `ForkJoinPool.ManagedBlocker` có hai phương thức:
+The `ForkJoinPool.ManagedBlocker` interface has two methods:
 
 ```java
-boolean isReleasable();                      // Có thể tiếp tục ngay?
-boolean block() throws InterruptedException; // Chờ nếu cần.
+boolean isReleasable();                      // Can proceed immediately?
+boolean block() throws InterruptedException; // Wait if necessary.
 ```
 
-- `isReleasable()` được phép gọi **nhiều lần**; cần nhẹ, thread-safe, tránh side effect và thường không nên chặn.
-- `block()` chặn nếu cần và trả `true` khi không cần chặn thêm; có thể ném `InterruptedException`.
-- `managedBlock` kiểm tra và gọi hai method theo hợp đồng cho tới khi đã releasable. Khi gọi **ngoài một ForkJoinPool**, nó vẫn thực hiện giao thức chờ nhưng **không kích hoạt cơ chế bù worker của pool**.
+- `isReleasable()` may be called **multiple times**; it must be lightweight, thread-safe, side-effect-free, and generally non-blocking.
+- `block()` blocks if needed and returns `true` when no further blocking is needed; it may throw `InterruptedException`.
+- `managedBlock` checks and invokes these methods per contract until releasable. When called **outside a `ForkJoinPool`**, it still executes the waiting protocol **without triggering the pool's worker-compensation mechanism**.
 
-### 6.1. ManagedBlocker cho CountDownLatch
+### 6.1. `ManagedBlocker` for `CountDownLatch`
 
 ```java
 static final class LatchBlocker implements ForkJoinPool.ManagedBlocker {
@@ -195,60 +195,60 @@ static final class LatchBlocker implements ForkJoinPool.ManagedBlocker {
 }
 ```
 
-Đây là **inner class** cần import hai loại tương ứng, đã có đầy đủ trong chương trình sau. `gate.await` vẫn chặn worker; `managedBlock` chỉ giúp pool có cơ hội bù worker. Không coi đây là API I/O bất đồng bộ.
+This is an **inner class** requiring the corresponding two imports, both present in the full program below. `gate.await` still blocks the worker; `managedBlock` merely gives the pool an opportunity to compensate. Do not treat this as an asynchronous I/O API.
 
-### 6.2. Khi nào managedBlock hợp lý?
+### 6.2. When Does `managedBlock` Make Sense?
 
-- Bạn buộc phải chờ một điều kiện **trong chính ForkJoinTask** và kiểm soát rõ điểm chặn;
-- Có thể định nghĩa `isReleasable` bằng một kiểm tra nhanh (ví dụ queue poll/latch) và `block` có thể chờ đúng cách;
-- Đã đánh giá chi phí thêm worker, giới hạn tài nguyên, cách interrupt/cancel và tình huống fail.
+- You must wait on a condition **inside the `ForkJoinTask` itself** and explicitly control the blocking point;
+- `isReleasable` can be written as a fast check (e.g., queue poll or latch) and `block` can wait cleanly;
+- Extra-worker cost, resource limits, interruption/cancellation, and failure cases have been evaluated.
 
-Đừng mặc định mọi lời gọi `InputStream.read`/JDBC/HTTP được wrapped thành managed blocking. Việc bọc một thao tác I/O dài chỉ **thông báo điểm chặn**, không làm DB truy vấn nhanh hơn, không tăng giới hạn kết nối và không thay thế timeout. Nếu workload chủ yếu là network I/O sync, một executor I/O hoặc virtual threads thường đơn giản hơn một ForkJoinPool phải bù worker liên tục.
+Do not blindly wrap every `InputStream.read`/JDBC/HTTP call in managed blocking. Wrapping a slow I/O operation only **signals the blocking point**; it does not speed up DB queries, raise connection limits, or replace timeouts. If the workload is predominantly synchronous network I/O, an I/O executor or virtual threads are usually simpler than a `ForkJoinPool` constantly compensating workers.
 
-## 7. Lựa chọn 3: I/O bất đồng bộ thật sự và virtual threads
+## 7. Option 3: Truly Asynchronous I/O and Virtual Threads
 
-**API I/O async thực sự:** Chẳng hạn `HttpClient.sendAsync` từ Java 11 trả `CompletableFuture` để quản lý tác vụ I/O bất đồng bộ, khác với chạy `HttpClient.send` đồng bộ bên trong `supplyAsync`. Vẫn phải quản lý timeout, retry, resource limits và error handling.
+**Truly async I/O APIs:** For instance, `HttpClient.sendAsync` from Java 11 returns a `CompletableFuture` for asynchronous I/O management, unlike running synchronous `HttpClient.send` inside `supplyAsync`. Timeouts, retries, resource limits, and error handling are still required.
 
-**Virtual threads trên Java 21+:** `Executors.newVirtualThreadPerTaskExecutor()` phù hợp với rất nhiều blocking I/O tasks viết theo cách đồng bộ, giúp tránh giữ một platform thread riêng cho mỗi task trong nhiều trường hợp. Ví dụ **chỉ dùng trên Java 21+**, không nằm trong chương trình Java 8:
+**Virtual threads on Java 21+:** `Executors.newVirtualThreadPerTaskExecutor()` fits very many synchronously written blocking I/O tasks, avoiding tying up a dedicated platform thread per task in many scenarios. Example **for Java 21+ only**, excluded from the Java 8 program:
 
 ```java
 try (ExecutorService io =
         Executors.newVirtualThreadPerTaskExecutor()) {
     Future<String> result = io.submit(() -> {
-        // Thay bằng I/O blocking của ứng dụng thật.
+        // Replace with real application blocking I/O.
         return "ok";
     });
     System.out.println(result.get());
 }
 ```
 
-Virtual threads **không làm phép tính CPU nhanh hơn**, không tạo vô hạn kết nối DB, không tự thiết lập backpressure và không loại bỏ nhu cầu giới hạn request. Dự án Java 8 vẫn có thể áp dụng executor cho I/O, `ManagedBlocker`, hoặc thư viện async phù hợp phiên bản; không bê nguyên `newVirtualThreadPerTaskExecutor` vào dự án Java 8.
+Virtual threads **do not make CPU computations faster**, do not create infinite DB connections, do not provide automatic backpressure, and do not eliminate request limits. Java 8 projects can still use I/O executors, `ManagedBlocker`, or version-compatible async libraries; do not copy `newVirtualThreadPerTaskExecutor` into a Java 8 project.
 
-## 8. Chọn phương án theo yêu cầu
+## 8. Choosing an Approach by Requirement
 
-| Tình huống | Hướng xử lý |
+| Scenario | Recommended Approach |
 | --- | --- |
-| Tính toán chia để trị, CPU-bound, ít blocking | `RecursiveTask`/`RecursiveAction` trong ForkJoinPool |
-| Blocking I/O là phần lớn workload trên Java 8 | ExecutorService I/O riêng, giới hạn tài nguyên |
-| Bắt buộc đợi ngắn/đợi queue trong ForkJoinTask, kiểm soát blocker | `ForkJoinPool.managedBlock` |
-| Thư viện hỗ trợ I/O async thật sự | Dùng async API, compose kết quả |
-| Nhiều blocking I/O trên Java 21+ | Virtual threads với giới hạn downstream |
-| Tác vụ cần CPU sau khi I/O trả kết quả | Chuyển callback CPU sang executor tính toán phù hợp |
-| Cần độ trễ ổn định, tránh một nhóm I/O ảnh hưởng nhóm khác | Tách executor/resource pool, đặt timeout/backpressure |
-| Muốn “song song nhanh hơn” trên dữ liệu rất nhỏ | Đo trước; sequential có thể tốt hơn |
+| Divide-and-conquer computation, CPU-bound, minimal blocking | `RecursiveTask`/`RecursiveAction` in `ForkJoinPool` |
+| Workload dominated by blocking I/O on Java 8 | Dedicated I/O `ExecutorService`, resource-bounded |
+| Unavoidable short wait/queue wait inside `ForkJoinTask`, controlled blocker | `ForkJoinPool.managedBlock` |
+| Library supports true async I/O | Use async API, compose results |
+| Heavy blocking I/O on Java 21+ | Virtual threads with downstream limits |
+| Tasks needing CPU work after I/O completes | Offload CPU callback to an appropriate compute executor |
+| Need stable latency, preventing one I/O group from hurting another | Separate executors/resource pools, set timeouts/backpressure |
+| Wanting "parallel to be faster" on tiny data | Measure first; sequential may win |
 
 
-## 9. Chương trình Java 8 hoàn chỉnh và kết quả thực tế
+## 9. Complete Java 8 Program and Actual Output
 
-Chương trình thực hành gồm ba tình huống:
+The practice program covers three scenarios:
 
-1. **CPU Fork/Join:** tính tổng 1..10000 bằng `RecursiveTask<Long>`, mẫu `left.fork()`, `right.compute()`, `left.join()`.
-2. **I/O executor riêng:** một task chờ `CountDownLatch.await()` để giả lập lời gọi I/O chưa có kết quả. Trong lúc ấy, CPU pool **không bị chiếm** và vẫn tính tổng 1..1000; thread main sau đó nhả latch để task I/O hoàn thành.
-3. **Managed blocking trong pool nhỏ:** một task trong `ForkJoinPool(1)` gọi `managedBlock` để chờ tín hiệu; một task khác được submit vào cùng pool để giải phóng tín hiệu. Đây là minh họa runtime có thể bù worker khi nhận diện điểm chặn, **không phải lời hứa bù worker vô hạn**.
+1. **CPU Fork/Join:** sum `1..10000` with `RecursiveTask<Long>`, using `left.fork()`, `right.compute()`, `left.join()`.
+2. **Dedicated I/O executor:** a task waits on `CountDownLatch.await()` to simulate an unfinished I/O call. Meanwhile, the CPU pool **is not blocked** and still sums `1..1000`; `main` later releases the latch so the I/O task finishes.
+3. **Managed blocking in a small pool:** a task in `ForkJoinPool(1)` calls `managedBlock` to wait on a signal; another task submitted to the same pool releases the signal. This shows the runtime can compensate with a worker upon recognizing the block, **not a promise of infinite compensation**.
 
-Có `get(..., 10, TimeUnit.SECONDS)` và `finally` để bài test không cố ý đợi vô hạn khi điều kiện demo không được đáp ứng. Những giới hạn thời gian này là cơ chế phòng vệ cho ví dụ, không thay timeout giao thức mạng/DB trong ứng dụng thật.
+`get(..., 10, TimeUnit.SECONDS)` and `finally` ensure the test does not hang forever if demo conditions fail. These timeouts are defensive test guards, not replacements for network/DB protocol timeouts in real apps.
 
-**Lưu file `ForkJoinBlockingDemo.java`:**
+**Save file `ForkJoinBlockingDemo.java`:**
 
 
 ```java
@@ -367,14 +367,14 @@ public class ForkJoinBlockingDemo {
 }
 ```
 
-Biên dịch bằng JDK 17+ với ngôn ngữ/API Java 8 (hoặc dùng compiler JDK 8):
+Compile on JDK 17+ targeting the Java 8 language/API level (or use a JDK 8 compiler):
 
 ```bash
 javac --release 8 ForkJoinBlockingDemo.java
 java ForkJoinBlockingDemo
 ```
 
-**Stdout đã kiểm tra trên OpenJDK 24:**
+**Verified stdout on OpenJDK 24:**
 
 
 ```text
@@ -386,92 +386,92 @@ Managed blocked task: released
 Checks passed.
 ```
 
-### 9.1. Đọc kết quả
+### 9.1. Reading the Results
 
-- `CPU fork/join sum 1..10000` là tổng các số từ 1 đến 10000: 50.005.000. Đó là workload CPU, được chia thành tác vụ nhỏ.
-- `CPU finished while I/O waits` bằng 500.500 cho 1..1000. Bởi I/O đang chờ trên executor riêng, CPU pool tiếp tục làm việc, không cần đợi mở `ioGate`.
-- `I/O response after release` là `ready` sau khi main thread mở latch; nếu không mở latch, task mô phỏng sẽ tiếp tục chờ.
-- `Managed unblock task` và `Managed blocked task` xác nhận kịch bản managedBlock với pool có target parallelism 1 chạy thành công trên runtime kiểm thử. **Không suy ra** mọi cấu hình sẽ tạo thêm worker khi hết tài nguyên.
-- `Checks passed` chỉ in khi tất cả assert đều đúng.
+- `CPU fork/join sum 1..10000` is the sum from 1 to 10000: `50,005,000`. That is a CPU workload split into smaller tasks.
+- `CPU finished while I/O waits` equals `500,500` for `1..1000`. Because I/O waits on a separate executor, the CPU pool keeps progressing without waiting for `ioGate` to open.
+- `I/O response after release` is `ready` once the main thread opens the latch; without opening the latch, the simulated task stays waiting.
+- `Managed unblock task` and `Managed blocked task` confirm the `managedBlock` scenario on a pool with target parallelism `1` succeeded on the test runtime. **Do not infer** that every configuration will spawn extra workers when resources are exhausted.
+- `Checks passed` prints only if every assertion holds.
 
-### 9.2. Vì sao đây không phải benchmark?
+### 9.2. Why Is This Not a Benchmark?
 
-Các lệnh in là kết quả **logic** có thể lặp lại chứ không đo tốc độ/throughput thực. Scheduling thực tế có thể khác nhau giữa JDK, CPU, hệ điều hành và tải máy. Chương trình chứng minh cơ chế với môi trường thử nghiệm, không xác nhận rằng `ManagedBlocker` có hiệu năng tốt nhất cho mọi hệ thống.
+The printed lines are repeatable **logical** results, not measurements of actual speed or throughput. Real scheduling varies across JDKs, CPUs, OSes, and machine loads. The program proves the mechanism in a test environment, not that `ManagedBlocker` gives the best performance for every system.
 
-### 9.3. Xử lý interrupt và hủy tác vụ
+### 9.3. Handling Interruption and Task Cancellation
 
-`ManagedBlocker.block()` có thể ném `InterruptedException`. Trong ví dụ, lambda `Callable` cho phép truyền ngoại lệ ra Future, main chờ với timeout và `finally` mở latch rồi shutdown các executor.
+`ManagedBlocker.block()` can throw `InterruptedException`. In the example, the `Callable` lambda allows propagating the exception to the `Future`, `main` waits with a timeout, and `finally` opens latches and shuts down the executors.
 
-Trong production, hãy quyết định rõ:
-- Khi request bị cancel, có cancel task và đóng I/O resource không?
-- `Future.get(timeout)` ném `TimeoutException` **không đồng nghĩa** công việc nền tự bị hủy.
-- Nếu bắt `InterruptedException` ở một lớp không thể throws, thường phải khôi phục interruption flag bằng `Thread.currentThread().interrupt()` rồi kết thúc/propagate hợp lý.
-- Timeout ở tầng network/DB/connection và giới hạn queue cần tồn tại độc lập với timeout chờ Future.
+In production, decide explicitly:
+- When a request is cancelled, are the task cancelled and I/O resources closed?
+- `Future.get(timeout)` throwing `TimeoutException` **does not mean** background work is automatically cancelled.
+- If catching `InterruptedException` in a layer that cannot throw it, typically restore the interruption flag with `Thread.currentThread().interrupt()` and exit/propagate cleanly.
+- Network/DB/connection timeouts and queue bounds must exist independently of `Future` wait timeouts.
 
-`shutdownNow()` chỉ là lời yêu cầu ngắt các tác vụ và trả về các tác vụ chưa bắt đầu; không bảo đảm mọi I/O tự thoát ngay nếu thư viện không hỗ trợ interrupt/cancellation. Với service thực, nên có lifecycle phối hợp shutdown và `awaitTermination` phù hợp. Trong demo, latch được mở ở finally để giúp các task chờ thoát.
+`shutdownNow()` only requests interruption of tasks and returns unstarted ones; it does not guarantee I/O exits immediately if the underlying library ignores interruption/cancellation. In real services, coordinate shutdown lifecycles with proper `awaitTermination`. In the demo, latches are opened in `finally` to let waiting tasks exit.
 
-## 10. Checklist thiết kế trước khi chọn ForkJoinPool
+## 10. Design Checklist Before Choosing `ForkJoinPool`
 
-| Câu hỏi | Ý nghĩa thiết kế |
+| Question | Design Implication |
 | --- | --- |
-| Task chủ yếu CPU hay đợi I/O? | CPU → Fork/Join, I/O blocking → cân nhắc executor/virtual threads |
-| Có tác vụ nguồn cần đợi nằm trong **chính pool** không? | Tránh phụ thuộc chéo làm nghẽn worker |
-| Callback có thể chặn vô hạn không? | Đặt timeout và cơ chế cancel |
-| Có khả năng dùng ManagedBlocker đúng hợp đồng không? | Pool có thể bù worker nếu cần |
-| Common pool đang được những module nào dùng? | Tránh một RPC chặn làm chậm module khác |
-| I/O downstream cho phép bao nhiêu kết nối? | Không tăng parallelism quá quota |
-| Executor I/O có queue vô hạn không? | Thêm capacity, backpressure và rejection policy |
-| Những thao tác CPU có đủ lớn để đáng chia không? | Đo overhead và target parallelism |
-| Kết quả cần xử lý theo thứ tự cụ thể không? | Xây dependency rõ ràng, đừng dựa vào scheduling |
-| Có thể dùng I/O async hoặc virtual threads không? | Xem phiên bản JDK và thư viện thật |
+| Is the task mostly CPU or waiting on I/O? | CPU → Fork/Join, blocking I/O → consider executor/virtual threads |
+| Are awaited source tasks inside the **same pool**? | Avoid cross-dependencies starving workers |
+| Can callbacks block indefinitely? | Set timeouts and cancellation mechanisms |
+| Can `ManagedBlocker` be used per contract? | Pool may compensate workers if needed |
+| Which modules share the common pool? | Prevent one blocking RPC from slowing other modules |
+| How many downstream I/O connections are allowed? | Do not raise parallelism past quota |
+| Does the I/O executor have an unbounded queue? | Add capacity, backpressure, and rejection policy |
+| Are CPU operations large enough to justify splitting? | Measure overhead and target parallelism |
+| Must results be processed in a specific order? | Build explicit dependencies; never rely on scheduling |
+| Can true async I/O or virtual threads be used? | Check real JDK version and library capabilities |
 
-## 11. Các lỗi phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Cho mọi HTTP/JDBC sync vào commonPool | Worker chờ mạng, công việc không liên quan bị ảnh hưởng | Executor I/O riêng, I/O async hoặc virtual threads |
-| Nghĩ `supplyAsync` tự làm I/O nonblocking | Blocking call vẫn chiếm executor thread | Phân biệt async scheduling với async I/O |
-| Dùng `parallelStream()` để gọi RPC cho mỗi phần tử | Saturation common pool và downstream | Giới hạn concurrency/backpressure |
-| Đặt target parallelism = số request mạng | Fork/Join không phải connection scheduler | Thiết kế executor theo resource limits |
-| Chờ Future của task được submit vào pool đang hết worker | Starvation/dependency cycle | Composition hoặc tách executor |
-| Dùng `Thread.sleep` trong RecursiveTask để chờ dữ liệu | Worker không tính toán, làm giảm throughput | Cơ chế async hoặc managed blocking phù hợp |
-| Nghĩ `ManagedBlocker` luôn tạo worker mới | Chỉ *có thể* bù, có giới hạn | Không phụ thuộc tuyệt đối vào compensation |
-| Viết `isReleasable` có side effect | Runtime có thể gọi lại nhiều lần | Hàm kiểm tra nhẹ, thread-safe |
-| Nuốt `InterruptedException` | Task không thể hủy đúng cách | Propagate/restore flag và dừng hợp lý |
-| Có Future timeout nhưng không cancel/close tài nguyên | Công việc nền tiếp tục chạy | Chính sách cancellation/lifecycle |
-| Dùng fixed thread pool nhưng bỏ qua queue capacity | Queue có thể phình và tăng latency | Bounded queue và rejection policy |
-| Chọn virtual threads để tăng tốc CPU | Virtual threads không tăng CPU cores | Fork/Join hoặc CPU executor |
-| Benchmark bằng một lần chạy demo | Sai vì JIT, scheduling, tải môi trường | Đo bằng JMH/load test thích hợp |
+| Putting all sync HTTP/JDBC onto `commonPool` | Workers wait on network, impacting unrelated work | Dedicated I/O executor, async I/O, or virtual threads |
+| Thinking `supplyAsync` makes I/O nonblocking | Blocking calls still occupy executor threads | Distinguish async scheduling from async I/O |
+| Using `parallelStream()` to invoke RPC per item | Saturates common pool and downstream | Bound concurrency / add backpressure |
+| Setting target parallelism = network request count | Fork/Join is not a connection scheduler | Size executors by resource limits |
+| Awaiting a `Future` submitted to an exhausted pool | Starvation / dependency cycle | Async composition or separate executors |
+| Calling `Thread.sleep` in `RecursiveTask` to wait for data | Worker sits idle, lowering throughput | Async mechanism or proper managed blocking |
+| Thinking `ManagedBlocker` always creates new workers | It only *may* compensate, within limits | Do not depend unconditionally on compensation |
+| Writing `isReleasable` with side effects | Runtime may invoke it multiple times | Keep check lightweight and thread-safe |
+| Swallowing `InterruptedException` | Tasks cannot be cancelled properly | Propagate/restore flag and stop cleanly |
+| Using `Future` timeout without cancelling/closing resources | Background work continues running | Cancellation/lifecycle policies |
+| Using a fixed thread pool while ignoring queue capacity | Queue can bloat and raise latency | Bounded queue and rejection policy |
+| Picking virtual threads to speed up CPU math | Virtual threads do not add CPU cores | Fork/Join or CPU executor |
+| Benchmarking via a single demo run | Skewed by JIT, scheduling, and environment load | Measure with proper JMH / load tests |
 
-## 12. Bài tập thực hành và đáp án
+## 12. Practice Exercises and Answers
 
-**Bài 1.** Một `RecursiveTask` gọi HTTP đồng bộ trong `compute()`, các worker thường đứng chờ. Lựa chọn đầu tiên? — Tách HTTP blocking sang executor I/O hoặc dùng API I/O async, rồi truyền dữ liệu cho phần CPU; chỉ dùng managedBlock khi thật sự phải chặn trong pool.
+**Exercise 1.** A `RecursiveTask` makes synchronous HTTP calls inside `compute()`, and workers frequently sit waiting. What is the first choice? — Offload blocking HTTP to an I/O executor or use an async I/O API, then pass the data to the CPU stage; use `managedBlock` only when blocking inside the pool is truly unavoidable.
 
-**Bài 2.** `ForkJoinPool(1)` có A chờ latch và B mở latch nhưng B cũng nằm trong pool. Điều gì có thể xảy ra? — Nếu A blocking không được quản lý, B có thể không được chạy, gây starvation/deadlock.
+**Exercise 2.** `ForkJoinPool(1)` has A waiting on a latch and B opening the latch, with B also in the pool. What can happen? — If A blocks without management, B may never run, causing starvation/deadlock.
 
-**Bài 3.** `ForkJoinPool.managedBlock` có bảo đảm cấp thêm một thread mới không? — Không. Nó **có thể** bù worker khi cần và đủ điều kiện/tài nguyên.
+**Exercise 3.** Does `ForkJoinPool.managedBlock` guarantee provisioning a new thread? — No. It **may** compensate with a worker when needed and when conditions/resources permit.
 
-**Bài 4.** Vì sao `isReleasable()` phải chịu gọi nhiều lần? — Framework kiểm tra lại xem còn cần chặn không; không đặt side effect chỉ được phép xảy ra một lần bên trong đó.
+**Exercise 4.** Why must `isReleasable()` tolerate being called repeatedly? — The framework rechecks whether blocking is still required; never place one-time side effects inside it.
 
-**Bài 5.** `ForkJoinTask.join()` và `InputStream.read()` có xử lý chờ như nhau không? — Không. `join()` là cơ chế phối hợp Fork/Join, còn blocking I/O tùy ý không nhất thiết được pool nhận diện.
+**Exercise 5.** Do `ForkJoinTask.join()` and `InputStream.read()` handle waiting the same way? — No. `join()` participates in Fork/Join coordination, whereas arbitrary blocking I/O is not necessarily recognized by the pool.
 
-**Bài 6.** `CompletableFuture.supplyAsync(() -> jdbcQuery())` có nghĩa query không blocking không? — Không. Supplier được lập lịch async nhưng `jdbcQuery` sync vẫn chặn worker.
+**Exercise 6.** Does `CompletableFuture.supplyAsync(() -> jdbcQuery())` mean the query is nonblocking? — No. The supplier is scheduled asynchronously, but synchronous `jdbcQuery` still blocks the worker.
 
-**Bài 7.** Khi executor I/O `newFixedThreadPool(8)` quá tải, queue mặc định có hữu hạn không? — Không. Phải đặt giới hạn/backpressure riêng nếu cần kiểm soát memory/latency.
+**Exercise 7.** When an I/O executor `newFixedThreadPool(8)` is overloaded, is its default queue bounded? — No. Explicit capacity/backpressure must be added to control memory/latency.
 
-**Bài 8.** Java 21+ có lựa chọn nào cho nhiều blocking I/O task? — Virtual threads, nhưng vẫn cần giới hạn downstream và timeout.
+**Exercise 8.** What option does Java 21+ offer for many blocking I/O tasks? — Virtual threads, while still requiring downstream limits and timeouts.
 
-**Bài 9.** `Future.get(2,SECONDS)` timeout thì future có tự bị cancel không? — Không nhất thiết; cần thiết kế cancellation và giải phóng tài nguyên.
+**Exercise 9.** When `Future.get(2, SECONDS)` times out, is the future automatically cancelled? — Not necessarily; explicit cancellation and resource cleanup are required.
 
-**Bài 10.** Khi nào có thể giữ Fork/Join mà không cần ManagedBlocker? — Khi task chủ yếu CPU-bound, chia/gộp đúng và không có blocking đáng kể.
+**Exercise 10.** When can you stick with Fork/Join without `ManagedBlocker`? — When tasks are primarily CPU-bound, split/merge cleanly, and involve no significant blocking.
 
-## 13. Tài liệu chính thức, còn áp dụng
+## 13. Official, Currently Applicable Documentation
 
-- [Oracle Java SE 26 — ForkJoinPool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, target parallelism, `commonPool` và `managedBlock`.
-- [Oracle Java SE 26 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): `isReleasable`, `block` và cách pool có thể duy trì parallelism.
-- [Oracle Java SE 26 — ForkJoinTask](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork/join subtasks và coordination.
-- [Oracle Java SE 26 — Executors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): executor cho I/O, work-stealing pools và virtual-thread executor từ Java 21.
-- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): giải pháp hiện đại cho blocking I/O có nhiều tác vụ chờ.
-- [Oracle Java SE 8 — ForkJoinPool](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ForkJoinPool.html): kiểm tra những API chính (`ForkJoinPool`, `ManagedBlocker`) đã có từ Java 8.
+- [Oracle Java SE 26 — `ForkJoinPool`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, target parallelism, `commonPool`, and `managedBlock`.
+- [Oracle Java SE 26 — `ForkJoinPool.ManagedBlocker`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): `isReleasable`, `block`, and how the pool can maintain parallelism.
+- [Oracle Java SE 26 — `ForkJoinTask`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): forking/joining subtasks and coordination.
+- [Oracle Java SE 26 — `Executors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): I/O executors, work-stealing pools, and the virtual-thread executor from Java 21.
+- [Oracle Java SE 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): modern solution for blocking I/O with many waiting tasks.
+- [Oracle Java SE 8 — `ForkJoinPool`](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ForkJoinPool.html): checking core APIs (`ForkJoinPool`, `ManagedBlocker`) available since Java 8.
 
-**Ghi nhớ:** Work-stealing khai thác tốt CPU khi subtasks còn sẵn sàng; **blocking I/O chiếm worker** và có thể gây starvation. Ưu tiên tách I/O hoặc dùng async/virtual threads khi phù hợp. `managedBlock` giúp ForkJoinPool có cơ hội bù worker nhưng **không biến chặn thành nonblocking**, không tăng tốc network và không thay thế giới hạn tài nguyên. Thiết kế timeout, cancellation, backpressure và phép thử tải theo workload thực.
+**Remember:** Work-stealing exploits CPUs well when subtasks remain ready; **blocking I/O occupies workers** and can cause starvation. Prefer isolating I/O or using async/virtual threads where appropriate. `managedBlock` gives `ForkJoinPool` a chance to compensate workers, yet **does not make blocking nonblocking**, does not speed up networks, and does not replace resource limits. Design timeouts, cancellation, backpressure, and load tests around real workloads.

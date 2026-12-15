@@ -1,10 +1,10 @@
-# Kiểm thử tính lười và số phần tử thực sự được duyệt trong Java Stream
+# Testing Laziness and Actual Elements Traversed in Java Streams
 
-> **Phạm vi:** Stream API được giới thiệu từ Java 8 và vẫn được dùng trong Java hiện đại. Ví dụ chỉ dùng các API Stream phổ biến, còn hiệu lực; mã chạy với JDK 17+ (đã kiểm tra trên OpenJDK 24). Trọng tâm là **làm sao kiểm chứng thời điểm xử lý và số lần từng phép biến đổi thực sự được gọi**, thay vì suy luận từ số phần tử đầu ra.
+> **Scope:** The Stream API was introduced in Java 8 and remains in use in modern Java. Examples use only common, current Stream APIs; code runs on JDK 17+ (verified on OpenJDK 24). The focus is **how to verify when processing occurs and how many times each transformation is actually called**, rather than inferring it from the number of output elements.
 
-## 1. Phân biệt bốn đại lượng dễ nhầm
+## 1. Distinguishing Four Easily Confused Quantities
 
-Một pipeline có dạng `nguồn → thao tác trung gian → thao tác kết thúc`, ví dụ:
+A pipeline has the form `source → intermediate operations → terminal operation`, for example:
 
 ```java
 int first = IntStream.rangeClosed(1, 10)
@@ -14,28 +14,28 @@ int first = IntStream.rangeClosed(1, 10)
         .orElse(-1); // 30
 ```
 
-Các con số sau **không đồng nghĩa**:
+The following counts **are not synonymous**:
 
-1. **Số phần tử từ nguồn cần xét:** bao nhiêu giá trị đầu vào phải được lấy để xác định kết quả.
-2. **Số lần gọi predicate của `filter`:** mỗi giá trị đến `filter` được kiểm tra bao nhiêu lần.
-3. **Số lần gọi mapper của `map`:** chỉ các giá trị vượt qua `filter` mới đến `map`; thao tác trung gian có thể bị tối ưu bỏ qua nếu không ảnh hưởng kết quả.
-4. **Số phần tử kết quả:** với `findFirst` tối đa một, dù có thể phải kiểm tra nhiều phần tử đầu vào.
+1. **Number of source elements examined:** how many input values must be pulled to determine the result.
+2. **Number of `filter` predicate invocations:** how many times each value reaching `filter` is tested.
+3. **Number of `map` mapper invocations:** only values passing `filter` reach `map`; intermediate operations may also be optimized away if they do not affect the result.
+4. **Number of output elements:** at most one for `findFirst`, even though many input elements may have to be checked.
 
-Trong ví dụ trên với **stream tuần tự có thứ tự**, giá trị 1 và 2 không đạt `filter`, giá trị 3 đạt, được biến thành 30, rồi `findFirst` dừng. Vì thế có **3 lần kiểm tra `filter`, 1 lần gọi `map`, 1 kết quả**. Không thể lấy số lượng kết quả làm số lượng phần tử đã duyệt.
+In the example above with an **ordered sequential stream**, values 1 and 2 fail `filter`, value 3 passes, is transformed to 30, and then `findFirst` stops. Therefore there are **3 `filter` checks, 1 `map` call, and 1 result**. You cannot treat the result count as the number of traversed elements.
 
-## 2. Tính lười (lazy evaluation) hoạt động thế nào?
+## 2. How Does Lazy Evaluation Work?
 
-- `filter`, `map`, `flatMap`, `distinct`, `sorted`, `limit` tạo các bước *trung gian*. Việc khai báo chúng **chưa** khiến pipeline đọc dữ liệu hay gọi lambda để xử lý phần tử.
-- `findFirst`, `anyMatch`, `collect`, `toArray`, `forEach`, `count` là các thao tác *kết thúc* (terminal); khi chúng được gọi, pipeline mới có thể bắt đầu xử lý để tạo kết quả.
-- Với các bước không lưu trạng thái như `filter` và `map`, một stream tuần tự thường xử lý **theo từng phần tử qua các bước**: lấy một phần tử, lọc, biến đổi, chuyển đến terminal; không bắt buộc lọc toàn bộ nguồn trước rồi mới map toàn bộ.
-- **Short-circuit** là khả năng dừng sau khi đã có đủ thông tin. `findFirst`, `findAny`, `anyMatch`, `allMatch`, `noneMatch` là terminal có thể dừng sớm; `limit(n)` là bước trung gian có thể giới hạn luồng.
-- Sau khi terminal tiêu thụ, **không sử dụng lại cùng một đối tượng Stream**. Nếu muốn chạy phép thử mới, tạo stream mới từ nguồn.
+- `filter`, `map`, `flatMap`, `distinct`, `sorted`, and `limit` create *intermediate* steps. Declaring them **does not** cause the pipeline to read data or invoke lambdas to process elements yet.
+- `findFirst`, `anyMatch`, `collect`, `toArray`, `forEach`, and `count` are *terminal* operations; when they are called, the pipeline can begin processing to produce a result.
+- With stateless steps like `filter` and `map`, a sequential stream typically processes **element-by-element across steps**: pull one element, filter, transform, pass to the terminal; it does not have to filter the entire source first before mapping everything.
+- **Short-circuiting** is the ability to stop once enough information is available. `findFirst`, `findAny`, `anyMatch`, `allMatch`, and `noneMatch` are terminals that can stop early; `limit(n)` is an intermediate step that can cap the stream.
+- After consumption by a terminal operation, **do not reuse the same Stream object**. If you want to run a new test, create a fresh stream from the source.
 
-Lưu ý: “lazy” **không có nghĩa** mỗi pipeline luôn duyệt ít phần tử. Nếu không có cơ hội dừng sớm, nếu cần kết quả từ mọi phần tử, hoặc có bước lưu trạng thái cần nhiều dữ liệu, số phần tử phải xử lý vẫn có thể bằng toàn bộ nguồn.
+Note: "lazy" **does not mean** every pipeline always traverses fewer elements. If there is no opportunity to stop early, if results from every element are required, or if a stateful step needs a lot of data, the number of processed elements can still equal the entire source.
 
-## 3. Phòng thí nghiệm Java: đo ngay trước và sau terminal
+## 3. Java Lab: Measuring Right Before and After the Terminal
 
-Lưu nguyên khối sau vào tệp **`StreamLazinessLab.java`**:
+Save the following complete block into **`StreamLazinessLab.java`**:
 
 ```java
 import java.util.Arrays;
@@ -48,7 +48,7 @@ public class StreamLazinessLab {
         AtomicInteger inspected = new AtomicInteger();
         AtomicInteger mapped = new AtomicInteger();
 
-        // Khai báo pipeline: lambda chưa được gọi.
+        // Declare pipeline: lambdas are not called yet.
         IntStream pipeline = IntStream.rangeClosed(1, 10)
                 .filter(n -> {
                     inspected.incrementAndGet();
@@ -62,13 +62,13 @@ public class StreamLazinessLab {
         System.out.println("Before: inspected=" + inspected.get()
                 + ", mapped=" + mapped.get());
 
-        // Terminal: dừng ở số chia hết cho 3 đầu tiên.
+        // Terminal: stops at the first number divisible by 3.
         OptionalInt first = pipeline.findFirst();
         System.out.println("First=" + first.orElse(-1)
                 + ", inspected=" + inspected.get()
                 + ", mapped=" + mapped.get());
 
-        // filter rồi limit: cần tìm đủ HAI số chia hết cho 3.
+        // filter then limit: needs to find TWO numbers divisible by 3.
         AtomicInteger afterFilter = new AtomicInteger();
         int[] firstTwo = IntStream.rangeClosed(1, 10)
                 .filter(n -> {
@@ -80,7 +80,7 @@ public class StreamLazinessLab {
         System.out.println("Filter then limit=" + Arrays.toString(firstTwo)
                 + ", tested=" + afterFilter.get());
 
-        // limit rồi filter: chỉ xét HAI phần tử nguồn đầu tiên.
+        // limit then filter: only examines the first TWO source elements.
         AtomicInteger afterLimit = new AtomicInteger();
         int[] none = IntStream.rangeClosed(1, 10)
                 .limit(2)
@@ -92,8 +92,8 @@ public class StreamLazinessLab {
         System.out.println("Limit then filter=" + Arrays.toString(none)
                 + ", tested=" + afterLimit.get());
 
-        // sorted cần tiếp nhận toàn bộ nguồn hữu hạn trước khi
-        // biết phần tử nhỏ nhất; map sau sorted chỉ nhận phần tử cần lấy.
+        // sorted must receive the entire finite source before knowing
+        // the smallest element; map after sorted only receives needed elements.
         AtomicInteger beforeSort = new AtomicInteger();
         AtomicInteger afterSort = new AtomicInteger();
         int smallest = IntStream.of(5, 1, 4, 2, 3)
@@ -112,14 +112,14 @@ public class StreamLazinessLab {
                 + ", upstream=" + beforeSort.get()
                 + ", downstream=" + afterSort.get());
 
-        // count có thể suy ra kích thước mà không gọi peek.
+        // count can deduce size without calling peek.
         AtomicInteger peekCalls = new AtomicInteger();
         long count = Arrays.asList("a", "b", "c").stream()
                 .peek(s -> peekCalls.incrementAndGet())
                 .count();
         System.out.println("Count=" + count + ", peek=" + peekCalls.get());
 
-        // Các kiểm tra có kết quả xác định cho pipeline tuần tự ở trên.
+        // Deterministic checks for the sequential pipelines above.
         if (first.orElse(-1) != 30
                 || inspected.get() != 3 || mapped.get() != 1
                 || !Arrays.equals(firstTwo, new int[] {3, 6})
@@ -135,14 +135,14 @@ public class StreamLazinessLab {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac StreamLazinessLab.java
 java StreamLazinessLab
 ```
 
-**Stdout thực tế trên OpenJDK 24:**
+**Actual stdout on OpenJDK 24:**
 
 ```text
 Before: inspected=0, mapped=0
@@ -154,72 +154,72 @@ Count=3, peek=0
 Checks passed.
 ```
 
-Dòng `peek=0` là ví dụ về một **tối ưu hóa hợp lệ**, không phải cam kết của mọi bản JDK; tuyệt đối không tạo unit test đòi `peek` phải chạy chính xác 0 hoặc 3 lần trong pipeline `count()` này. Những kiểm tra còn lại gắn với kết quả và chuỗi xử lý tuần tự đã định rõ trong ví dụ.
+The line `peek=0` is an example of a **valid optimization**, not a guarantee across all JDK releases; never write a unit test requiring `peek` to run exactly 0 or 3 times in this `count()` pipeline. The remaining checks are tied to the deterministic results and sequential processing order defined in the example.
 
-## 4. Đọc trace: chính xác những phần tử nào đi qua pipeline?
+## 4. Reading the Trace: Which Elements Exactly Pass Through the Pipeline?
 
-Với `rangeClosed(1, 10).filter(n -> n % 3 == 0).map(n -> n * 10).findFirst()`:
+For `rangeClosed(1, 10).filter(n -> n % 3 == 0).map(n -> n * 10).findFirst()`:
 
-| Phần tử nguồn | `filter` gọi? | Đạt điều kiện? | `map` gọi? | Điều xảy ra |
+| Source element | `filter` called? | Passes condition? | `map` called? | What happens |
 | --- | --- | --- | --- | --- |
-| 1 | Có | Không | Không | Tiếp tục |
-| 2 | Có | Không | Không | Tiếp tục |
-| 3 | Có | Có | Có, thành 30 | `findFirst` nhận 30, dừng |
-| 4…10 | Không | — | Không | Chưa cần duyệt |
+| 1 | Yes | No | No | Continue |
+| 2 | Yes | No | No | Continue |
+| 3 | Yes | Yes | Yes, becomes 30 | `findFirst` receives 30, stops |
+| 4…10 | No | — | No | Not needed yet |
 
-Bài học: phép đếm đặt ở **đầu pipeline** và ở **sau `filter`** đo hai việc khác nhau. Nếu đặt counter trong `filter`, biến `inspected` đo số **lần gọi predicate**, không mặc nhiên là số phần tử cuối cùng. Trong pipeline tuần tự đơn giản này, ba lần gọi predicate tương ứng với ba phần tử nguồn được xét.
+Lesson: counters placed at the **start of the pipeline** and **after `filter`** measure two different things. If a counter is placed inside `filter`, the variable `inspected` measures the number of **predicate calls**, not automatically the final element count. In this simple sequential pipeline, three predicate calls correspond to the three source elements examined.
 
-### Vị trí của `limit` làm thay đổi cả kết quả lẫn khối lượng xử lý
+### Position of `limit` Changes Both Results and Processing Volume
 
-| Pipeline tuần tự trên 1…10 | Kết quả | Số lần gọi `filter` |
+| Sequential pipeline on 1…10 | Result | `filter` calls |
 | --- | --- | --- |
 | `filter(n % 3 == 0).findFirst()` | 3 | 3 |
 | `filter(n % 3 == 0).limit(2).toArray()` | [3, 6] | 6 |
 | `limit(2).filter(n % 3 == 0).toArray()` | [] | 2 |
-| `filter(n > 100).findFirst()` | rỗng | 10 |
+| `filter(n > 100).findFirst()` | empty | 10 |
 
-- `filter → limit(2)` cần đi qua 1, 2, 3, 4, 5, 6 mới có hai giá trị **hợp lệ** là 3 và 6.
-- `limit(2) → filter` chỉ cho 1 và 2 đi qua; cả hai bị loại, nên kết quả rỗng.
-- Khi **không tồn tại kết quả phù hợp**, `findFirst` phải xét hết nguồn hữu hạn trong ví dụ để xác nhận không tìm thấy.
+- `filter → limit(2)` must pass through 1, 2, 3, 4, 5, 6 before obtaining two **valid** values, 3 and 6.
+- `limit(2) → filter` only lets 1 and 2 through; both are rejected, so the result is empty.
+- When **no matching result exists**, `findFirst` must examine the entire finite source in the example to confirm none is found.
 
-Không hoán đổi thứ tự các bước chỉ để tiết kiệm chi phí nếu việc hoán đổi làm đổi ý nghĩa dữ liệu.
+Do not swap the order of steps just to save cost if swapping changes the meaning of the data.
 
-## 5. Khi “lười” vẫn phải đọc hết: `sorted` và thao tác lưu trạng thái
+## 5. When "Lazy" Still Has to Read Everything: `sorted` and Stateful Operations
 
-`sorted()` là bước trung gian **stateful**. Để chắc chắn giá trị nhỏ nhất trong `[5, 1, 4, 2, 3]` là 1, nó phải tiếp nhận toàn bộ năm phần tử trước khi phát kết quả có thứ tự. Vì thế:
+`sorted()` is a **stateful** intermediate step. To be certain the smallest value in `[5, 1, 4, 2, 3]` is 1, it must receive all five elements before emitting sorted results. Therefore:
 
 ```text
 IntStream.of(5,1,4,2,3)
-  -> map (đếm trước sorted: 5)
-  -> sorted (cần toàn bộ dữ liệu đầu vào)
-  -> map (đếm sau sorted: 1)
-  -> findFirst (trả 1)
+  -> map (count before sorted: 5)
+  -> sorted (needs all input data)
+  -> map (count after sorted: 1)
+  -> findFirst (returns 1)
 ```
 
-`limit(1)` hoặc `findFirst()` **đặt sau `sorted()` không biến việc sắp xếp toàn bộ thành tìm kiếm một phần tử đầu tiên từ nguồn**. Với nguồn vô hạn, `sorted().findFirst()` có thể không bao giờ hoàn tất vì không có điểm kết thúc để biết thứ tự toàn cục.
+Putting `limit(1)` or `findFirst()` **after `sorted()` does not turn a full sort into searching for a single first element from the source**. On an infinite source, `sorted().findFirst()` may never finish because there is no endpoint to determine global order.
 
-`distinct()` cũng là stateful, nhưng mức xử lý phụ thuộc dữ liệu và phép kết thúc. Ví dụ luồng tuần tự `[1, 1, 2, 2, 3] → distinct() → limit(2)` phải xem ba giá trị nguồn đầu tiên mới xuất được hai giá trị duy nhất `[1, 2]`. Khi có dữ liệu trùng lặp, số giá trị đầu vào thường lớn hơn số kết quả.
+`distinct()` is also stateful, though the amount of processing depends on the data and the terminal operation. For example, sequential `[1, 1, 2, 2, 3] → distinct() → limit(2)` must inspect the first three source values before emitting two unique values `[1, 2]`. When duplicate data exists, the number of input values examined is usually larger than the result count.
 
-## 6. Các terminal dừng sớm: đo điều kiện dừng, không suy từ tên hàm
+## 6. Early-Stopping Terminals: Measure Stop Conditions, Don't Guess From Names
 
-Trong các minh họa sau, dùng nguồn **tuần tự có thứ tự** `IntStream.rangeClosed(1, 10)`, không thêm bước stateful:
+In the following illustrations, use the **ordered sequential** source `IntStream.rangeClosed(1, 10)` with no stateful steps added:
 
-| Terminal | Khi nào có thể dừng? | Ví dụ số phần tử cần xét |
+| Terminal | When can it stop? | Example elements examined |
 | --- | --- | --- |
-| `findFirst()` sau `filter(n -> n == 4)` | Tìm được phần tử phù hợp đầu tiên | 4 |
-| `anyMatch(n -> n >= 5)` | Gặp giá trị trả `true` đầu tiên | 5 |
-| `allMatch(n -> n < 5)` | Gặp giá trị trả `false` đầu tiên | 5 |
-| `noneMatch(n -> n == 4)` | Gặp giá trị trả `true` đầu tiên | 4 |
-| `anyMatch(n -> n > 100)` | Không có kết quả đúng: cần xét hết | 10 |
-| `forEach(...)` | Không phải short-circuit terminal | Thông thường toàn bộ 10 |
+| `findFirst()` after `filter(n -> n == 4)` | First matching element is found | 4 |
+| `anyMatch(n -> n >= 5)` | First value returning `true` is seen | 5 |
+| `allMatch(n -> n < 5)` | First value returning `false` is seen | 5 |
+| `noneMatch(n -> n == 4)` | First value returning `true` is seen | 4 |
+| `anyMatch(n -> n > 100)` | No true result exists: must examine all | 10 |
+| `forEach(...)` | Not a short-circuiting terminal | Typically all 10 |
 
-Các biểu thức `anyMatch`, `allMatch`, `noneMatch` lần lượt trả `false`, `true`, `true` trên **stream rỗng** mà không gọi predicate. Không giả định terminal “ngắn” lúc nào cũng dừng sớm: nó chỉ dừng khi đủ dữ kiện xác định đáp án.
+`anyMatch`, `allMatch`, and `noneMatch` return `false`, `true`, and `true` respectively on an **empty stream** without calling the predicate. Do not assume a "short" terminal always stops early: it only stops once it has enough evidence to determine the answer.
 
-`findAny()` được phép chọn phần tử bất kỳ, đặc biệt trong parallel stream. Không dùng `findAny()` để viết test yêu cầu “phải lấy đúng phần tử đầu tiên”; dùng `findFirst()` và giữ encounter order khi điều đó là yêu cầu.
+`findAny()` is allowed to pick any element, especially in a parallel stream. Do not use `findAny()` to write tests requiring "must pick the exact first element"; use `findFirst()` and preserve encounter order when that is a requirement.
 
-## 7. Thiết kế unit test kiểm chứng laziness và số lần gọi
+## 7. Designing Unit Tests to Verify Laziness and Invocation Counts
 
-Một test tốt cần làm rõ *điều đang đo*: trước terminal không gọi predicate; sau một terminal cụ thể thì gọi predicate bao nhiêu lần. Ví dụ dưới đây dùng **JUnit Jupiter (JUnit 5)**, chạy khi dự án đã có dependency/test runner JUnit Jupiter:
+A good test must clarify *what is being measured*: before the terminal, the predicate is not called; after a specific terminal, how many times the predicate is called. The example below uses **JUnit Jupiter (JUnit 5)**, runnable when the project already has the JUnit Jupiter dependency/test runner:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,9 +239,9 @@ class StreamLazinessTest {
                     return n % 3 == 0;
                 });
 
-        assertEquals(0, predicateCalls.get()); // Chỉ mới tạo pipeline
+        assertEquals(0, predicateCalls.get()); // Pipeline only created
         assertEquals(3, pipeline.findFirst().orElse(-1));
-        assertEquals(3, predicateCalls.get()); // Đã xét 1, 2, 3
+        assertEquals(3, predicateCalls.get()); // Examined 1, 2, 3
     }
 
     @Test
@@ -263,62 +263,62 @@ class StreamLazinessTest {
 }
 ```
 
-Ở đây counter chỉ là **thiết bị đo trong test**, không là dữ liệu nghiệp vụ. Trong ứng dụng thực tế, hãy biểu đạt phép tính bằng `filter`/`map`/`collect`/`reduce` thay vì dựa vào việc mutate biến ngoài lambda.
+Here the counter is only a **measurement probe inside the test**, not business data. In real applications, express computations with `filter`/`map`/`collect`/`reduce` rather than relying on mutating variables outside lambdas.
 
-Quy trình thử nghiệm nên gồm:
+Testing methodology should include:
 
-1. **Dùng nguồn nhỏ, hữu hạn, thứ tự xác định** (`IntStream.rangeClosed`, `List.stream()`).
-2. **Tạo counter riêng cho từng bước cần quan sát**; kiểm tra `0` sau bước khai báo và trước terminal.
-3. **Chọn terminal minh bạch** như `findFirst`, `anyMatch`, `toArray`; xác định bằng tay khi nào có đủ kết quả.
-4. **Assert cả đầu ra và số lần gọi ở bước liên quan**, phân biệt số lần gọi hàm với kích thước kết quả.
-5. **Tạo stream mới cho mỗi test**. Không tái sử dụng stream sau terminal.
-6. Nếu thay sang parallel, **viết lại kỳ vọng về traversal**, đừng mang nguyên số lần gọi tuần tự sang.
+1. **Use small, finite, deterministically ordered sources** (`IntStream.rangeClosed`, `List.stream()`).
+2. **Create a separate counter for each step to observe**; assert `0` right after declaration and before the terminal.
+3. **Choose transparent terminals** such as `findFirst`, `anyMatch`, or `toArray`; determine by hand when enough results exist.
+4. **Assert both the output and invocation counts at the relevant step**, distinguishing function call count from result size.
+5. **Create a new stream for each test**. Never reuse a stream after a terminal.
+6. If switching to parallel, **rewrite expectations about traversal**, rather than carrying over sequential invocation counts unchanged.
 
-## 8. Những bẫy khiến phép đo sai
+## 8. Traps That Cause Inaccurate Measurements
 
-### 8.1. `peek` không phải máy đếm phần tử nguồn đáng tin cậy
+### 8.1. `peek` Is Not a Reliable Source-Element Counter
 
-`peek` hữu ích khi **quan sát tạm thời** một pipeline, nhưng không có hợp đồng bảo đảm callback sẽ chạy cho mọi phần tử mà ta *nghĩ* pipeline có. Stream có quyền lược bỏ các thao tác không cần để cho ra kết quả. Ví dụ:
+`peek` is useful for **temporary observation** of a pipeline, but there is no contract guaranteeing the callback will run for every element we *think* the pipeline has. Streams are allowed to elide operations not needed to produce the result. For example:
 
 ```java
 long size = Arrays.asList("a", "b", "c").stream()
         .peek(System.out::println)
-        .count(); // size = 3; có thể không in dòng nào trên JDK hiện đại
+        .count(); // size = 3; may print nothing on modern JDKs
 ```
 
-Khi nguồn có kích thước đã biết và pipeline không làm thay đổi số phần tử, `count()` **có thể tính thẳng kích thước** mà không duyệt và không thực thi `peek` (hành vi được JavaDoc cho phép). Đây là lý do không lấy số lần callback của `peek`/`map` làm chân lý chung về số phần tử nguồn đã đọc, nhất là trong các phép đo hiệu năng.
+When the source has a known size and the pipeline does not change element count, `count()` **can compute the size directly** without traversing elements or executing `peek` (behavior permitted by the Javadoc). This is why you must not treat callback counts of `peek`/`map` as universal truth for source elements read, especially in performance measurements.
 
-### 8.2. Side effect và parallel stream làm kỳ vọng số lần gọi kém ổn định
+### 8.2. Side Effects and Parallel Streams Make Call-Count Expectations Unstable
 
-- `parallel()` có thể xử lý các nhánh đồng thời và có thể làm **nhiều việc hơn mức tối thiểu lý thuyết** trước khi short-circuit dừng các nhánh khác.
-- `AtomicInteger` chỉ đảm bảo phép tăng an toàn khi có nhiều luồng; nó **không đảm bảo** mỗi callback được gọi đúng số lần như luồng tuần tự, và không ép callback phải được thực thi nếu có tối ưu hóa bỏ qua.
-- Không dựa vào thứ tự log của `peek` hoặc `forEach` trong parallel; nếu đầu ra bắt buộc theo encounter order, cân nhắc `forEachOrdered` nhưng vẫn kiểm tra yêu cầu hiệu năng riêng.
-- Hành vi có side effect trong `filter`/`map` có thể gây lỗi về thread safety, tính lặp lại và tối ưu hóa. Tránh dùng counter ngoài lambda làm phần logic vận hành.
+- `parallel()` can process branches concurrently and do **more work than the theoretical minimum** before short-circuiting stops other branches.
+- `AtomicInteger` only ensures thread-safe increments across threads; it **does not guarantee** each callback is called the same number of times as in a sequential stream, nor force a callback to execute if an optimization skips it.
+- Do not rely on log order from `peek` or `forEach` in parallel; if output must follow encounter order, consider `forEachOrdered` while checking performance requirements separately.
+- Side-effecting behavior inside `filter`/`map` can introduce bugs around thread safety, repeatability, and optimizations. Avoid using external counters inside lambdas as part of operational logic.
 
-### 8.3. Đừng đồng nhất “tạo được kết quả” với “đã duyệt đủ dữ liệu”
+### 8.3. Do Not Equate "Producing a Result" With "Traversing Enough Data"
 
-`limit(5)` có thể tạo kết quả hữu hạn từ `Stream.generate(...)` nếu không có bước cản trở trước nó. Nhưng pipeline với `filter` có thể cần xét nhiều hơn năm phần tử nguồn mới có năm phần tử hợp lệ; với `sorted` trước `limit`, việc đợi toàn bộ nguồn có thể khiến stream vô hạn không kết thúc.
+`limit(5)` can produce a finite result from `Stream.generate(...)` if no blocking step precedes it. However, a pipeline with `filter` may need to examine more than five source elements to obtain five valid ones; with `sorted` before `limit`, waiting for the entire source can prevent an infinite stream from terminating.
 
-### 8.4. Phạm vi khẳng định khi test
+### 8.4. Scope of Claims When Testing
 
-- **Có thể khẳng định:** pipeline tuần tự đã cho trả đúng 30; predicate đã được gọi khi terminal cần đánh giá điều kiện; hai biến đếm trong ví dụ `findFirst` lần lượt là 3 và 1.
-- **Không nên khẳng định chung:** mọi pipeline đều thực thi mọi lambda; `count()` luôn gọi `peek`; short-circuit luôn chạm đúng số phần tử tối thiểu trên parallel stream.
-- **Khi phải đo chính xác số phần tử đọc ở tầng nguồn:** chọn lớp bao nguồn hoặc một `Spliterator` instrumented có theo dõi cả `tryAdvance` và `forEachRemaining` (và việc chia nhánh nếu chạy parallel), rồi kiểm chứng trên cấu hình JDK/nguồn thực tế. Counter ở `filter` chỉ đo predicate, không thay thế phép đo ở tầng nguồn trong mọi pipeline.
+- **What can be claimed:** the given sequential pipeline returns 30; the predicate was invoked when the terminal needed to evaluate the condition; the two counters in the `findFirst` example are 3 and 1 respectively.
+- **What should not be claimed generally:** every pipeline executes every lambda; `count()` always calls `peek`; short-circuiting always touches the exact minimum number of elements on a parallel stream.
+- **When you must accurately measure elements read at the source layer:** use a source wrapper or an instrumented `Spliterator` that tracks both `tryAdvance` and `forEachRemaining` (and splitting if running in parallel), then verify on the actual JDK/source configuration. A counter inside `filter` only measures the predicate, not a replacement for source-level instrumentation in every pipeline.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Vì sao tạo `stream.filter(...).map(...)` mà chưa gọi terminal thì hai counter vẫn bằng 0?
-2. Với 1…10, tại sao `filter(n % 3 == 0).limit(2)` phải kiểm tra sáu giá trị nhưng chỉ trả hai giá trị?
-3. Vì sao `sorted().findFirst()` vẫn có thể đọc toàn bộ nguồn dù chỉ cần một kết quả?
-4. Nếu `list.stream().peek(...).count()` không in gì, đây có chắc là bug của Java không?
-5. Vì sao không thể lấy số lần gọi `filter` trong parallel stream làm kiểm chứng cứng giống ví dụ tuần tự?
+1. Why do both counters remain 0 if you create `stream.filter(...).map(...)` without calling a terminal?
+2. For 1…10, why must `filter(n % 3 == 0).limit(2)` check six values yet return only two?
+3. Why might `sorted().findFirst()` still read the entire source even though only one result is needed?
+4. If `list.stream().peek(...).count()` prints nothing, is this definitely a Java bug?
+5. Why can't you use `filter` call counts in a parallel stream as a strict assertion like in the sequential example?
 
-**Đáp án tóm lược:** (1) intermediate lazy; (2) phải tìm hai kết quả đạt điều kiện, ở vị trí 3 và 6; (3) cần biết thứ tự toàn cục; (4) không, `count` có thể tối ưu bỏ traversal; (5) xử lý song song, short-circuit và tối ưu hóa không cam kết cùng số lần thực thi callback.
+**Summary answers:** (1) intermediate operations are lazy; (2) it must find two values matching the condition, at positions 3 and 6; (3) global ordering must be known; (4) no, `count` can optimize away traversal; (5) parallel execution, short-circuiting, and optimizations do not guarantee identical callback invocation counts.
 
-## Tài liệu chuẩn còn hiệu lực
+## Current Official Documentation
 
-- [Java SE 25 — `Stream` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): lazy operations, short-circuit, `count()` và quyền tối ưu bỏ callback.
-- [Java SE 25 — `java.util.stream` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): pipeline, stateless/stateful, traversal, side effects và parallel.
-- [Dev.java — Terminal Operations](https://dev.java/learn/api/streams/terminal-operations/): ý nghĩa và cách dùng các thao tác kết thúc.
+- [Java SE 25 — `Stream` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): lazy operations, short-circuiting, `count()`, and permission to elide callbacks.
+- [Java SE 25 — `java.util.stream` package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): pipeline, stateless/stateful, traversal, side effects, and parallelism.
+- [Dev.java — Terminal Operations](https://dev.java/learn/api/streams/terminal-operations/): meaning and usage of terminal operations.
 
-Các khái niệm trên là hợp đồng Stream API vẫn còn áp dụng trên Java hiện đại; khi cần kết quả đo cụ thể, cố định phiên bản JDK, loại nguồn và chế độ tuần tự/song song của chính bài test.
+The concepts above are Stream API contracts that still apply in modern Java; when specific measurements are needed, fix the JDK version, source type, and sequential/parallel mode of the test itself.

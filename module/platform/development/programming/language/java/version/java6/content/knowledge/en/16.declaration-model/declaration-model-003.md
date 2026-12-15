@@ -1,17 +1,17 @@
-# TypeMirror, DeclaredType, TypeVariable và WildcardType trong mô hình khai báo Java
+# TypeMirror, DeclaredType, TypeVariable, and WildcardType in the Java Declaration Model
 
-`javax.lang.model` là API chuẩn để **mô tả các khai báo và kiểu dữ liệu Java tại thời điểm biên dịch**, thường dùng trong annotation processor, code generator, static analysis và công cụ xử lý mã nguồn. Bốn interface **`TypeMirror`, `DeclaredType`, `TypeVariable` và `WildcardType`** giúp chương trình hiểu các kiểu như `List<String>`, `T extends Number` và `List<? super Integer>` mà **không cần tải class bằng reflection**.
+`javax.lang.model` is the standard API for **describing Java declarations and data types at compile time**, commonly used in annotation processors, code generators, static analysis, and source processing tools. The four interfaces **`TypeMirror`, `DeclaredType`, `TypeVariable`, and `WildcardType`** enable programs to understand types such as `List<String>`, `T extends Number`, and `List<? super Integer>` **without loading classes via reflection**.
 
-Các API này có từ Java 6, nằm trong module `java.compiler`, và **vẫn được hỗ trợ trong Java 17+ cũng như JDK hiện hành**. Những ví dụ bên dưới sử dụng annotation processor Java 17-compatible và thao tác trên type model thực từ `javac`.
+These APIs have existed since Java 6, reside in module `java.compiler`, and **remain supported in Java 17+ as well as current JDKs**. The examples below use a Java 17-compatible annotation processor and operate on real type models from `javac`.
 
-**Mục tiêu:** phân biệt *một khai báo* với *một lần sử dụng kiểu*, đọc chính xác tham số generic và bounds, hiểu wildcard/capture, rồi dùng `Types` để so sánh kiểu đúng ngữ nghĩa.
+**Goal:** distinguish *a declaration* from *a type usage*, accurately read generic parameters and bounds, understand wildcards/capture, and use `Types` to compare types with proper semantics.
 
-## 1. Vì sao phải có TypeMirror?
+## 1. Why Must TypeMirror Exist?
 
-Ví dụ:
+Example:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập:
+// Illustrative code, not a standalone program:
 class Holder<T extends Number> {
     java.util.List<String> names;
     java.util.List<? extends Number> numbers;
@@ -19,106 +19,106 @@ class Holder<T extends Number> {
 }
 ```
 
-Trong lúc compiler xử lý đoạn mã, nó cần biết:
+While the compiler processes this snippet, it needs to know:
 
-- `Holder` là **khai báo** class nào? Có type parameter nào?
-- `names` có kiểu **`List<String>`** chứ không chỉ `List`.
-- `numbers` chứa một **wildcard `? extends Number`**; đó không phải một type variable được developer đặt tên.
-- `value` có kiểu **`T`**, với upper bound `Number`; `T` không phải `Number` và cũng không phải một class runtime có thể nạp độc lập.
-- Hai lần dùng cùng khai báo `List` có thể có các type arguments khác nhau.
+- Which class **declaration** is `Holder`? What type parameters does it have?
+- `names` has type **`List<String>`**, not merely `List`.
+- `numbers` contains a **wildcard `? extends Number`**; that is not a developer-named type variable.
+- `value` has type **`T`**, with upper bound `Number`; `T` is not `Number`, nor is it an independently loadable runtime class.
+- Two usages of the same `List` declaration can have different type arguments.
 
-API phản ánh các khía cạnh đó bằng hai nhóm:
+The API reflects these aspects in two groups:
 
-| Nhóm | Đại diện | Trả lời câu hỏi |
+| Group | Represents | Answers the question |
 | --- | --- | --- |
-| **Element model** | `Element`, `TypeElement`, `TypeParameterElement`, `VariableElement`, `ExecutableElement` | “Khai báo nào, tên gì, nằm ở đâu, có các member/annotation nào?” |
-| **Type model** | `TypeMirror` và các subtype, kết hợp `Types` | “Biểu thức/biến/kiểu được sử dụng với type arguments và bounds nào?” |
+| **Element model** | `Element`, `TypeElement`, `TypeParameterElement`, `VariableElement`, `ExecutableElement` | "Which declaration, what name, where is it located, what members/annotations does it have?" |
+| **Type model** | `TypeMirror` and its subtypes, paired with `Types` | "With what type arguments and bounds is the expression/variable/type used?" |
 
-Ví dụ, `TypeElement` của `java.util.List` đại diện **khai báo interface List**; `DeclaredType` của `List<String>` đại diện **một lần sử dụng List với argument String**. Hai `DeclaredType` cho `List<String>` và `List<Integer>` có thể trả về **cùng một `TypeElement`** ở `asElement()`, nhưng có danh sách `getTypeArguments()` khác nhau.
+For example, the `TypeElement` of `java.util.List` represents the **List interface declaration**; the `DeclaredType` of `List<String>` represents **a usage of List with the argument String**. Two `DeclaredType` instances for `List<String>` and `List<Integer>` can return **the same `TypeElement`** from `asElement()`, yet have different `getTypeArguments()` lists.
 
-**Không nhầm với reflection:** `java.lang.reflect.Type` và `Class<?>` làm việc từ góc độ runtime; `javax.lang.model.type.TypeMirror` là mô hình compile-time, có thể mô tả cả source mới đang biên dịch hoặc type không thể `Class.forName(...)` được.
+**Do not confuse with reflection:** `java.lang.reflect.Type` and `Class<?>` operate from a runtime perspective; `javax.lang.model.type.TypeMirror` is a compile-time model that can also describe newly compiling sources or types that cannot be loaded via `Class.forName(...)`.
 
-## 2. `TypeMirror`: giao diện gốc của kiểu
+## 2. `TypeMirror`: Root Interface of Types
 
-`TypeMirror` là interface cơ sở cho các kiểu trong Java language model. Đối tượng kiểu cung cấp:
+`TypeMirror` is the base interface for types in the Java language model. A type object provides:
 
-- `getKind()` → một giá trị `TypeKind` xác định loại kiểu;
-- `accept(TypeVisitor<R,P>, P)` → dùng visitor để phân tích theo loại một cách có cấu trúc;
-- `getAnnotationMirrors()` → chú giải trên **type use** nếu có;
-- `toString()` → biểu diễn hữu ích cho debugging, **không nên dùng làm bộ phân tích type chính thức**.
+- `getKind()` → a `TypeKind` value identifying the kind of type;
+- `accept(TypeVisitor<R,P>, P)` → uses a visitor to analyze by kind in a structured way;
+- `getAnnotationMirrors()` → annotations on the **type use**, if any;
+- `toString()` → a representation useful for debugging, **should not be used as a formal type parser**.
 
-`TypeMirror` không phải một supertype Java có phương thức `getTypeArguments()` cho mọi trường hợp: chỉ `DeclaredType` mới có phương thức đó. Muốn đọc bounds của type variable/wildcard phải phân nhánh theo `TypeKind` hoặc dùng visitor.
+`TypeMirror` is not a Java supertype that exposes `getTypeArguments()` for every case: only `DeclaredType` has that method. To read bounds of a type variable or wildcard, branch on `TypeKind` or use a visitor.
 
-### Một số giá trị `TypeKind` quan trọng
+### Important `TypeKind` Values
 
-| `TypeKind` | Dạng source / tình huống | Interface phù hợp |
+| `TypeKind` | Source form / situation | Appropriate interface |
 | --- | --- | --- |
 | `DECLARED` | `String`, `List<String>`, `Map<K,V>`, raw class/interface | `DeclaredType` |
-| `TYPEVAR` | `T`, `E`, type variable do wildcard capture tạo | `TypeVariable` |
+| `TYPEVAR` | `T`, `E`, type variable created by wildcard capture | `TypeVariable` |
 | `WILDCARD` | `?`, `? extends Number`, `? super Integer` | `WildcardType` |
 | `ARRAY` | `int[]`, `String[]`, `T[]` | `ArrayType` |
-| `INT`, `BOOLEAN`, v.v. | Kiểu nguyên thủy | `PrimitiveType` |
+| `INT`, `BOOLEAN`, etc. | Primitive types | `PrimitiveType` |
 | `VOID` | Return type `void` | `NoType` |
-| `NULL` | Kiểu null | `NullType` |
-| `EXECUTABLE` | Kiểu chữ ký method/constructor | `ExecutableType` |
-| `INTERSECTION` | Bounds giao nhau, ví dụ `Number & Comparable<T>` | `IntersectionType` |
-| `UNION` | Multi-catch như `IOException | SQLException` | `UnionType` |
-| `ERROR` | Kiểu class/interface không thể giải quyết tại compile time | `ErrorType` |
-| `NONE` | Pseudo-type trong trường hợp không có kiểu phù hợp | `NoType` |
+| `NULL` | The null type | `NullType` |
+| `EXECUTABLE` | Method/constructor signature type | `ExecutableType` |
+| `INTERSECTION` | Intersection bounds, e.g., `Number & Comparable<T>` | `IntersectionType` |
+| `UNION` | Multi-catch such as `IOException \| SQLException` | `UnionType` |
+| `ERROR` | Class/interface type that cannot be resolved at compile time | `ErrorType` |
+| `NONE` | Pseudo-type when no applicable type exists | `NoType` |
 
-`TypeKind.ERROR` đáng chú ý: một symbol chưa được resolve vẫn có thể xuất hiện trong mô hình. Khi phân tích source đang lỗi, **đừng giả định mọi kiểu được báo đều là `DECLARED` hợp lệ**.
+`TypeKind.ERROR` is noteworthy: an unresolved symbol can still appear in the model. When analyzing broken source code, **do not assume every reported type is a valid `DECLARED` type**.
 
-### Cách phân nhánh
+### How to Branch
 
 ```java
-// Mảnh code minh họa, mirror là TypeMirror đã có:
+// Illustrative snippet, mirror is an existing TypeMirror:
 switch (mirror.getKind()) {
     case DECLARED -> {
         DeclaredType declared = (DeclaredType) mirror;
-        // Đọc declared.getTypeArguments().
+        // Read declared.getTypeArguments().
     }
     case TYPEVAR -> {
         TypeVariable variable = (TypeVariable) mirror;
-        // Đọc variable.getUpperBound().
+        // Read variable.getUpperBound().
     }
     case WILDCARD -> {
         WildcardType wildcard = (WildcardType) mirror;
-        // Đọc extends/super bound (có thể null).
+        // Read extends/super bound (may be null).
     }
     default -> {
-        // Xử lý ARRAY, ERROR, primitives, v.v.
+        // Handle ARRAY, ERROR, primitives, etc.
     }
 }
 ```
 
-Đây là **mảnh xử lý cần import `javax.lang.model.type.*`**, không phải chương trình độc lập. Có thể thay `switch` bằng `TypeVisitor` và `mirror.accept(...)` khi xây bộ phân tích nhiều loại kiểu. Documentation của `TypeMirror` khuyên dùng `getKind()` hoặc visitor; dựa hoàn toàn vào `instanceof` không luôn là lựa chọn tốt vì implementation có thể cho một object triển khai nhiều subinterface.
+This is a **processing snippet requiring `import javax.lang.model.type.*`**, not a standalone program. You can replace `switch` with `TypeVisitor` and `mirror.accept(...)` when building an analyzer for many type kinds. `TypeMirror` documentation recommends using `getKind()` or a visitor; relying solely on `instanceof` is not always a good choice because an implementation may have a single object implement multiple subinterfaces.
 
-## 3. `DeclaredType`: class/interface type khi được sử dụng
+## 3. `DeclaredType`: Class/Interface Type When Used
 
-`DeclaredType extends ReferenceType` mô tả kiểu class hoặc interface, bao gồm:
+`DeclaredType extends ReferenceType` describes a class or interface type, including:
 
-- Kiểu thường: `java.lang.String`, `java.lang.Number`;
-- Parameterized type: `java.util.List<java.lang.String>`;
-- Raw generic type: `java.util.List` không có type arguments cụ thể;
-- Một kiểu nested member mang generic arguments.
+- Plain types: `java.lang.String`, `java.lang.Number`;
+- Parameterized types: `java.util.List<java.lang.String>`;
+- Raw generic types: `java.util.List` without explicit type arguments;
+- Nested member types carrying generic arguments.
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Kết quả | Lưu ý |
+| Method | Result | Notes |
 | --- | --- | --- |
-| `asElement()` | `Element` tương ứng khai báo class/interface | Có thể cast thành `TypeElement` sau khi kiểm tra ngữ cảnh. |
-| `getTypeArguments()` | Danh sách các **actual type arguments** của lần sử dụng | Có thể là `DeclaredType`, `TypeVariable`, `WildcardType` hoặc dạng khác hợp lệ. |
-| `getEnclosingType()` | Kiểu enclosing instance của inner class, hoặc `NoType` loại `NONE` | Không đồng nghĩa mọi nested class đều có enclosing instance. |
-| `getKind()` | `DECLARED` cho declared type bình thường | `ErrorType` có kind `ERROR`, cần chú ý riêng. |
+| `asElement()` | `Element` corresponding to the class/interface declaration | Can be cast to `TypeElement` after checking context. |
+| `getTypeArguments()` | List of **actual type arguments** of this usage | May be `DeclaredType`, `TypeVariable`, `WildcardType`, or other valid forms. |
+| `getEnclosingType()` | Enclosing instance type of an inner class, or `NoType` of kind `NONE` | Does not imply every nested class has an enclosing instance. |
+| `getKind()` | `DECLARED` for normal declared types | `ErrorType` has kind `ERROR`, requiring special care. |
 
-Ví dụ:
+Example:
 
 ```java
-// Mảnh source Java để minh họa cấu trúc generic:
+// Java source snippet to illustrate generic structure:
 java.util.Map<String, java.util.List<Integer>> nested;
 ```
 
-Type model có thể hình dung:
+The type model can be visualized as:
 
 ```text
 DeclaredType: java.util.Map<java.lang.String,java.util.List<java.lang.Integer>>
@@ -128,18 +128,18 @@ DeclaredType: java.util.Map<java.lang.String,java.util.List<java.lang.Integer>>
                               getTypeArguments()[0] -> DeclaredType java.lang.Integer
 ```
 
-Với `List<String>`, `getTypeArguments().get(0)` là kiểu `String`; với `List<? extends Number>`, phần tử đầu là `WildcardType`, **không phải `Number`**. Nếu muốn hiểu kiểu tham số, phải kiểm tra kind của từng argument.
+For `List<String>`, `getTypeArguments().get(0)` is type `String`; for `List<? extends Number>`, the first element is a `WildcardType`, **not `Number`**. To understand argument types, you must check the kind of each argument.
 
-### Raw type và nongeneric type
+### Raw Types vs. Non-Generic Types
 
-Danh sách type arguments rỗng **chưa đủ để kết luận kiểu là raw**. Cả `String` (không khai báo generic parameters) và `List` (raw use của interface generic) đều có thể có danh sách rỗng. Cần đối chiếu `TypeElement.getTypeParameters()` của khai báo tương ứng và bối cảnh kiểu enclosing.
+An empty type argument list **is not enough to conclude a type is raw**. Both `String` (which declares no generic parameters) and `List` (a raw use of a generic interface) can have an empty list. You must cross-check `TypeElement.getTypeParameters()` of the corresponding declaration and the enclosing type context.
 
-Đừng gọi `getTypeArguments().get(0)` mà không kiểm tra kích thước danh sách. `DeclaredType` lồng nhau cũng chỉ trả về arguments của **kiểu trong cùng**, không mặc định gộp arguments từ outer type.
+Do not call `getTypeArguments().get(0)` without checking the list size. A nested `DeclaredType` also returns only the arguments of the **innermost type**, without automatically merging arguments from the outer type.
 
-### Từ declared use về declaration
+### From Declared Use Back to Declaration
 
 ```java
-// Mảnh code tích hợp trong annotation processor:
+// Snippet integrated in an annotation processor:
 DeclaredType declared = (DeclaredType) variableElement.asType();
 TypeElement declaration = (TypeElement) declared.asElement();
 
@@ -147,40 +147,40 @@ String qualifiedName = declaration.getQualifiedName().toString();
 List<? extends TypeMirror> actualArguments = declared.getTypeArguments();
 ```
 
-`variableElement` ở đây là `VariableElement` có kiểu class/interface; cần kiểm tra `getKind()==DECLARED` trước khi cast. Nếu code chỉ cần type name có cấu trúc, dùng `TypeElement.getQualifiedName()` thay vì cắt chuỗi từ `DeclaredType.toString()`.
+Here `variableElement` is a `VariableElement` of class/interface type; verify `getKind() == DECLARED` before casting. If code only needs the structured type name, use `TypeElement.getQualifiedName()` instead of slicing strings from `DeclaredType.toString()`.
 
-## 4. `TypeVariable`: kiểu biến `T`, `E` hay capture variable
+## 4. `TypeVariable`: Type Variables `T`, `E`, or Capture Variables
 
-`TypeVariable extends ReferenceType` mô tả các **type variables**, thường là tham số generic được khai báo bởi class, interface, method hoặc constructor.
+`TypeVariable extends ReferenceType` describes **type variables**, typically generic parameters declared by a class, interface, method, or constructor.
 
-Ví dụ:
+Example:
 
 ```java
-// Source minh họa:
+// Illustrative source:
 class Sample<T extends Number & Comparable<T>> {
     T value;
 }
 ```
 
-- `T` là **type variable**; `value.asType().getKind() == TYPEVAR`.
-- `TypeVariable.getUpperBound()` trả bound bên trên của `T`.
-- Trong ví dụ có **hai bounds**, upper bound có `TypeKind.INTERSECTION`, biểu diễn `Number & Comparable<T>`.
-- `TypeVariable.getLowerBound()` với type parameter khai báo bình thường trả `NullType` (`TypeKind.NULL`), không trả Java `null`.
-- `TypeVariable.asElement()` chỉ tới element tương ứng với type variable; với `T` khai báo tường minh, đó là type parameter element.
+- `T` is a **type variable**; `value.asType().getKind() == TYPEVAR`.
+- `TypeVariable.getUpperBound()` returns the upper bound of `T`.
+- In this example there are **two bounds**, so the upper bound has `TypeKind.INTERSECTION`, representing `Number & Comparable<T>`.
+- `TypeVariable.getLowerBound()` for a normally declared type parameter returns `NullType` (`TypeKind.NULL`), not Java `null`.
+- `TypeVariable.asElement()` points to the element corresponding to the type variable; for an explicitly declared `T`, that is a type parameter element.
 
-### `TypeVariable` so với `TypeParameterElement`
+### `TypeVariable` vs. `TypeParameterElement`
 
-Hai abstraction khác nhau:
+Two distinct abstractions:
 
-| API | Đại diện |
+| API | Represents |
 | --- | --- |
-| `TypeParameterElement` | Khai báo tên tham số kiểu (ví dụ `T`), thuộc class/method nào, danh sách bounds đã khai báo. |
-| `TypeVariable` | Kiểu được sử dụng bởi biến hoặc generic signature; có upper/lower bound và có thể hình thành do capture conversion. |
+| `TypeParameterElement` | The named type parameter declaration (e.g., `T`), which class/method it belongs to, and its declared bounds. |
+| `TypeVariable` | The type used by a variable or generic signature; has upper/lower bounds and may result from capture conversion. |
 
-Lấy `TypeVariable` từ element khai báo:
+Obtaining `TypeVariable` from the declaration element:
 
 ```java
-// Mảnh code dùng trong processor đã có TypeElement sample:
+// Snippet used inside a processor that already has TypeElement sample:
 TypeParameterElement typeParameter = sample.getTypeParameters().get(0);
 TypeVariable variable = (TypeVariable) typeParameter.asType();
 
@@ -188,30 +188,30 @@ TypeMirror upper = variable.getUpperBound();
 TypeMirror lower = variable.getLowerBound();
 ```
 
-Chú ý phải import `TypeParameterElement`, `TypeMirror` và `TypeVariable`. Với `T` không khai báo upper bound tường minh, compiler dùng `Object` làm upper bound. Nếu có nhiều bounds, kết quả là `IntersectionType`; có thể đọc `((IntersectionType)upper).getBounds()`. Lower bound bình thường là `NullType`, nhưng **captured type variable** có thể có lower bound mang ý nghĩa khác.
+Remember to import `TypeParameterElement`, `TypeMirror`, and `TypeVariable`. For `T` without an explicit upper bound, the compiler uses `Object` as the upper bound. With multiple bounds, the result is an `IntersectionType`; you can read `((IntersectionType) upper).getBounds()`. The lower bound is normally `NullType`, though a **captured type variable** may have a meaningful lower bound.
 
-### Không đồng nhất `T` với bound của nó
+### Do Not Equate `T` with Its Bound
 
-Từ `T extends Number` không được kết luận `T` chính là `Number`. `T` đại diện kiểu nào đó bị ràng buộc bởi Number. Khi kiểm tra codegen/assignment, dùng `Types.isAssignable` và `isSubtype` theo tình huống, không so sánh tên `toString()` của hai kiểu.
+From `T extends Number`, you must not conclude that `T` is `Number`. `T` represents some unknown type bounded by `Number`. When checking codegen/assignment, use `Types.isAssignable` and `isSubtype` as appropriate, rather than comparing the `toString()` names of the two types.
 
-## 5. `WildcardType`: dấu hỏi trong generic type arguments
+## 5. `WildcardType`: Question Marks in Generic Type Arguments
 
-`WildcardType` mô tả wildcard argument, ví dụ:
+`WildcardType` describes wildcard arguments, for example:
 
 ```java
-// Source minh họa:
+// Illustrative source:
 java.util.List<?> any;
 java.util.List<? extends Number> producer;
 java.util.List<? super Integer> consumer;
 ```
 
-Các hàm chính:
+Key methods:
 
-- `getExtendsBound()`: trả **upper bound được khai báo tường minh** trong `? extends ...`, hoặc Java **`null`** nếu không có.
-- `getSuperBound()`: trả **lower bound được khai báo tường minh** trong `? super ...`, hoặc Java **`null`** nếu không có.
+- `getExtendsBound()`: returns the **explicitly declared upper bound** in `? extends ...`, or Java **`null`** if none.
+- `getSuperBound()`: returns the **explicitly declared lower bound** in `? super ...`, or Java **`null`** if none.
 - `getKind() == TypeKind.WILDCARD`.
 
-Bảng phân tích:
+Analysis table:
 
 | Wildcard | `getExtendsBound()` | `getSuperBound()` |
 | --- | --- | --- |
@@ -219,21 +219,21 @@ Bảng phân tích:
 | `? extends Number` | `Number` (TypeMirror) | `null` |
 | `? super Integer` | `null` | `Integer` (TypeMirror) |
 
-Chỉ một loại bound được khai báo cho một wildcard. Chú ý **`null` ở API này không có nghĩa kiểu `NullType`**. Đó là dấu hiệu không có bound tường minh. Trong khi đó, `TypeVariable.getLowerBound()` với `T` thông thường là **một `TypeMirror` có kind `NULL`**, hoàn toàn khác Java reference `null`.
+At most one kind of bound is declared for a wildcard. Note that **`null` in this API does not mean `NullType`**. It indicates the absence of an explicit bound. Meanwhile, `TypeVariable.getLowerBound()` for an ordinary `T` is **a `TypeMirror` with kind `NULL`**, completely distinct from a Java `null` reference.
 
-### Wildcard không phải type variable
+### Wildcards Are Not Type Variables
 
-- `List<T>`: argument `T` là `TypeVariable`.
-- `List<? extends Number>`: argument là `WildcardType` với bound Number.
-- Sau **capture conversion** (`Types.capture(...)`), compiler có thể biểu diễn wildcard bằng một *captured type variable* mới để giải quyết các phép kiểm tra kiểu. Lúc đó, argument trong type đã capture có thể mang `TypeKind.TYPEVAR`. Không nên gọi wildcard ban đầu là type variable nếu chưa capture.
+- `List<T>`: argument `T` is a `TypeVariable`.
+- `List<? extends Number>`: argument is a `WildcardType` with bound `Number`.
+- After **capture conversion** (`Types.capture(...)`), the compiler may represent a wildcard with a fresh *captured type variable* to resolve type checks. Then, the argument in the captured type can have `TypeKind.TYPEVAR`. Do not call the original uncaptured wildcard a type variable.
 
-`? extends Number` thường phù hợp với nguồn dữ liệu được đọc như Number; `? super Integer` thường cho nơi nhận giá trị Integer. Quy tắc PECS (*Producer Extends, Consumer Super*) là gợi ý về cách khai báo generic API, nhưng khi viết analyzer cần đọc đúng `getExtendsBound` / `getSuperBound` thay vì đoán vai trò dựa trên tên field.
+`? extends Number` typically suits a data source read as `Number`; `? super Integer` typically suits a consumer receiving `Integer` values. The PECS (*Producer Extends, Consumer Super*) guideline helps when designing generic APIs, while an analyzer must read `getExtendsBound` / `getSuperBound` accurately rather than guessing roles from field names.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: khám phá đủ bốn loại kiểu bằng annotation processor
+## 6. Complete Java 17+ Example: Exploring All Four Type Kinds with an Annotation Processor
 
-Ví dụ dùng `javac` chạy processor trên một class mang `@InspectTypes`. Processor sẽ đọc các field `List<String>`, wildcard bounds, type variable `T` và các type arguments lồng nhau, sau đó dùng `Types` để so sánh.
+This example uses `javac` to run a processor on a class annotated with `@InspectTypes`. The processor reads fields of `List<String>`, wildcard bounds, type variable `T`, and nested type arguments, then uses `Types` for comparisons.
 
-Mã thực hành có **ba tệp** dưới cấu trúc:
+The practice code has **three files** under the structure:
 
 ```text
 type-model-demo/
@@ -243,12 +243,12 @@ type-model-demo/
       Sample.java
     tool/
       TypeModelProcessor.java
-  build/                   (được tạo khi chạy lệnh)
+  build/                   (created when running commands)
     processor/
     classes/
 ```
 
-### 6.1. Annotation marker
+### 6.1. Marker Annotation
 
 **`src/demo/InspectTypes.java`**
 
@@ -265,9 +265,9 @@ import java.lang.annotation.Target;
 public @interface InspectTypes {}
 ```
 
-Annotation cần ở source để processor nhìn thấy trong lúc biên dịch; không cần runtime retention nếu ứng dụng không đọc annotation bằng reflection.
+The annotation needs to be in the source so the processor can see it at compile time; runtime retention is unnecessary if the application does not read the annotation via reflection.
 
-### 6.2. Class có các mẫu generic
+### 6.2. Class with Generic Samples
 
 **`src/demo/Sample.java`**
 
@@ -288,9 +288,9 @@ public class Sample<T extends Number & Comparable<T>> {
 }
 ```
 
-Đây là source hợp lệ. Không cần `main` vì nhiệm vụ của nó là **đầu vào cho processor**, không phải chương trình chạy runtime. Các field được khai báo để quan sát type model, không có thao tác runtime hoặc lỗi generics.
+This is valid source code. No `main` is needed because its role is **input to the processor**, not a runtime executable. The fields are declared to observe the type model, without runtime operations or generic errors.
 
-### 6.3. Processor đọc cấu trúc
+### 6.3. Processor Reading the Structure
 
 **`src/tool/TypeModelProcessor.java`**
 
@@ -404,21 +404,21 @@ public final class TypeModelProcessor extends AbstractProcessor {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `@SupportedAnnotationTypes` cho compiler biết processor nhận loại `demo.InspectTypes`. `getSupportedSourceVersion()` trả source version mà runtime compiler hỗ trợ; lệnh build dùng `--release 17` để giới hạn source mục tiêu.
-2. `RoundEnvironment.getElementsAnnotatedWith(...)` tìm type cần phân tích. `TypeElement` đại diện khai báo `demo.Sample`.
-3. `field(...)` tìm `VariableElement` theo tên field; `VariableElement.asType()` trả `TypeMirror`.
-4. `names` là `DeclaredType`, `names.asElement()` trỏ về khai báo `java.util.List`, còn `names.getTypeArguments()` cho biết `String`.
-5. `Sample<T ...>` có `TypeVariable T`, upper bound là `INTERSECTION`, lower bound là `NULL`.
-6. `producer`/`consumer`/`unknown` đều là `DeclaredType` của `List` nhưng argument đầu lần lượt là `? extends Number`, `? super Integer` và `?`, có kind `WILDCARD`.
-7. `Types.capture(producer)` mô hình hóa capture conversion; argument mới trở thành `TYPEVAR`, không còn là wildcard gốc.
-8. `isAssignable(names, unknown)` true: một `List<String>` có thể gán vào biến `List<?>`. `isSameType(names, unknown)` false: hai kiểu không giống nhau.
-9. `Messager` được dùng thay cho việc in trực tiếp ra stdout trong processor. Các dòng `Note: ...` hiển thị bằng công cụ compiler, không phải output từ chương trình `Sample`.
+1. `@SupportedAnnotationTypes` informs the compiler that the processor accepts `demo.InspectTypes`. `getSupportedSourceVersion()` returns the source version supported by the runtime compiler; the build command uses `--release 17` to target Java 17 source.
+2. `RoundEnvironment.getElementsAnnotatedWith(...)` locates the type to analyze. `TypeElement` represents the declaration `demo.Sample`.
+3. `field(...)` finds a `VariableElement` by field name; `VariableElement.asType()` returns a `TypeMirror`.
+4. `names` is a `DeclaredType`, `names.asElement()` points to the `java.util.List` declaration, and `names.getTypeArguments()` yields `String`.
+5. `Sample<T ...>` has `TypeVariable T`, whose upper bound is `INTERSECTION` and lower bound is `NULL`.
+6. `producer`/`consumer`/`unknown` are all `DeclaredType`s of `List`, but their first argument is `? extends Number`, `? super Integer`, and `?` respectively, with kind `WILDCARD`.
+7. `Types.capture(producer)` models capture conversion; the new argument becomes `TYPEVAR`, no longer the original wildcard.
+8. `isAssignable(names, unknown)` is true: a `List<String>` can be assigned to a `List<?>` variable. `isSameType(names, unknown)` is false: the two types are not identical.
+9. `Messager` is used instead of printing directly to stdout in the processor. The `Note: ...` lines are displayed by the compiler tool, not as output from the `Sample` program.
 
-### 6.4. Lệnh biên dịch và kích hoạt processor
+### 6.4. Compile and Processor Activation Commands
 
-Tại thư mục `type-model-demo`:
+From the `type-model-demo` directory:
 
 ```bash
 mkdir -p build/processor build/classes
@@ -426,7 +426,7 @@ javac --release 17 -d build/processor src/tool/TypeModelProcessor.java
 javac --release 17 -proc:only -processorpath build/processor -processor tool.TypeModelProcessor -d build/classes src/demo/InspectTypes.java src/demo/Sample.java
 ```
 
-Tương đương trên PowerShell:
+PowerShell equivalent:
 
 ```powershell
 New-Item -ItemType Directory -Force build/processor,build/classes | Out-Null
@@ -434,9 +434,9 @@ javac --release 17 -d build/processor src/tool/TypeModelProcessor.java
 javac --release 17 -proc:only -processorpath build/processor -processor tool.TypeModelProcessor -d build/classes src/demo/InspectTypes.java src/demo/Sample.java
 ```
 
-Lệnh đầu tạo processor class. Lệnh thứ hai chạy **annotation processing only** nhờ `-proc:only` (không tạo class output thông thường). `-processor` và `-processorpath` chọn processor tường minh, nên vẫn hoạt động theo chính sách bảo mật của `javac` từ JDK 23+.
+The first command builds the processor class. The second runs **annotation processing only** via `-proc:only` (without generating normal class output). `-processor` and `-processorpath` select the processor explicitly, so it continues to work under `javac`'s security policy in JDK 23+.
 
-**Compiler diagnostics đã kiểm chứng bằng `javac` JDK 24:**
+**Compiler diagnostics verified with `javac` JDK 24:**
 
 ```text
 Note: owner=demo.Sample
@@ -460,16 +460,16 @@ Note: value.kind=TYPEVAR
 Note: nested.args=2
 ```
 
-Đây là **diagnostics của compiler** (thường ở stderr), không nên gọi là stdout của chương trình `Sample`. Câu chữ diagnostic do `report(...)` tự tạo, nên phần text này được kiểm chứng ở môi trường thử nghiệm cụ thể; ở môi trường khác có thể có tiền tố và formatting khác.
+These are **compiler diagnostics** (typically on stderr) and should not be called stdout of the `Sample` program. The diagnostic wording is generated by `report(...)`, so this text was verified in the specific test environment; other environments may use different prefixes and formatting.
 
-## 7. Duyệt cấu trúc generic lồng nhau
+## 7. Traversing Nested Generic Structures
 
-Một `DeclaredType` chỉ cung cấp **actual type arguments của chính nó**. Ví dụ field `nested` trong `Sample` có hai arguments:
+A `DeclaredType` provides only **its own actual type arguments**. For example, field `nested` in `Sample` has two arguments:
 
 1. `String` — kind `DECLARED`;
-2. `List<Integer>` — kind `DECLARED`, bên trong có một argument `Integer`.
+2. `List<Integer>` — kind `DECLARED`, containing an argument `Integer` inside.
 
-Muốn phân tích cây generic, cần duyệt đệ quy, không chỉ xem phần tử `getTypeArguments().get(0)`:
+To analyze a generic tree, traverse recursively rather than inspecting only `getTypeArguments().get(0)`:
 
 ```text
 Map<String, List<Integer>>
@@ -479,77 +479,77 @@ Map<String, List<Integer>>
           └── DeclaredType Integer
 ```
 
-Với mọi argument, đọc `getKind()` để quyết định:
+For every argument, read `getKind()` to decide:
 
-- `DECLARED`: đi sâu vào `getTypeArguments()` nếu cần;
-- `WILDCARD`: kiểm tra bound tường minh (có thể null);
-- `TYPEVAR`: kiểm tra element/bounds, đồng thời tránh vòng lặp không dứt với `T extends Comparable<T>`;
-- `ARRAY`: đọc component type qua `ArrayType.getComponentType()`;
-- `ERROR`: báo type chưa resolve rõ ràng, tránh tiếp tục suy luận khi model không đáng tin.
+- `DECLARED`: descend into `getTypeArguments()` if needed;
+- `WILDCARD`: inspect explicit bounds (which may be null);
+- `TYPEVAR`: inspect element/bounds while avoiding infinite loops on `T extends Comparable<T>`;
+- `ARRAY`: read the component type via `ArrayType.getComponentType()`;
+- `ERROR`: report the unresolved type clearly and avoid further inference on an untrusted model.
 
-### Vì sao cần kiểm soát vòng lặp?
+### Why Must Cycles Be Controlled?
 
-Bound có thể **tự tham chiếu**:
+Bounds can be **self-referential**:
 
 ```java
-// Đoạn source minh họa:
+// Illustrative source snippet:
 class Chain<T extends Comparable<T>> {}
 ```
 
-Duyệt naive `T` → upper `Comparable<T>` → argument `T` → upper `Comparable<T>` sẽ lặp vô hạn. Khi viết analyzer/generator, lưu visited stack hoặc giới hạn độ sâu và phân biệt reference đến cùng một type parameter với quá trình mở rộng nội dung type.
+Naively traversing `T` → upper `Comparable<T>` → argument `T` → upper `Comparable<T>` will loop infinitely. When writing an analyzer/generator, maintain a visited stack or depth limit and distinguish a reference to the same type parameter from expanding the type's contents.
 
-## 8. `Types`: so sánh kiểu theo nghĩa Java
+## 8. `Types`: Comparing Types by Java Semantics
 
-`javax.lang.model.util.Types` là utility API do `processingEnv.getTypeUtils()` cung cấp, giúp phân tích các quan hệ ngữ nghĩa giữa các `TypeMirror`. Đây là **đối tác bắt buộc** khi làm việc nghiêm túc với generic types.
+`javax.lang.model.util.Types` is a utility API provided by `processingEnv.getTypeUtils()` to analyze semantic relationships between `TypeMirror`s. It is a **mandatory companion** when working seriously with generic types.
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `isSameType(t1, t2)` | Kiểm tra liệu hai mirrors biểu diễn cùng kiểu theo quy tắc model. |
-| `isSubtype(t1, t2)` | Kiểm tra quan hệ subtype. |
-| `isAssignable(t1, t2)` | Kiểm tra có thể gán giá trị kiểu `t1` vào biến kiểu `t2` hay không. |
-| `erasure(t)` | Trả kiểu sau khi áp dụng type erasure. |
-| `capture(t)` | Áp dụng capture conversion cho wildcard theo quy tắc Java. |
-| `directSupertypes(t)` | Trả các supertype trực tiếp, có thay thế actual type arguments phù hợp. |
-| `getDeclaredType(typeElement, typeArgs...)` | Dựng declared type từ khai báo và actual type arguments. |
-| `getWildcardType(extendsBound, superBound)` | Dựng wildcard với upper hoặc lower bound. |
-| `asMemberOf(containingType, memberElement)` | Xác định kiểu của một member khi được nhìn qua một parameterized containing type. |
-| `isSubsignature(methodA, methodB)` | So sánh mối quan hệ chữ ký executable khi phù hợp. |
+| `isSameType(t1, t2)` | Checks whether two mirrors represent the same type according to model rules. |
+| `isSubtype(t1, t2)` | Checks the subtype relation. |
+| `isAssignable(t1, t2)` | Checks whether a value of type `t1` can be assigned to a variable of type `t2`. |
+| `erasure(t)` | Returns the type after applying type erasure. |
+| `capture(t)` | Applies capture conversion to wildcards per Java rules. |
+| `directSupertypes(t)` | Returns direct supertypes, with appropriate substitution of actual type arguments. |
+| `getDeclaredType(typeElement, typeArgs...)` | Constructs a declared type from a declaration and actual type arguments. |
+| `getWildcardType(extendsBound, superBound)` | Constructs a wildcard with an upper or lower bound. |
+| `asMemberOf(containingType, memberElement)` | Determines a member's type when viewed through a parameterized containing type. |
+| `isSubsignature(methodA, methodB)` | Compares executable subsignature relationships when applicable. |
 
-Không dùng `type1 == type2` hoặc `type1.equals(type2)` để quyết định hai kiểu **tương đương về ngữ nghĩa**. `TypeMirror.equals` là object equality thông thường; không bảo đảm object mirrors là singleton hoặc kết quả equals trùng với `Types.isSameType`.
+Do not use `type1 == type2` or `type1.equals(type2)` to decide if two types are **semantically equivalent**. `TypeMirror.equals` is ordinary object equality; there is no guarantee that mirror objects are singletons or that `equals` matches `Types.isSameType`.
 
-### 8.1. Same type, subtype, assignable là ba câu hỏi khác nhau
+### 8.1. Same Type, Subtype, and Assignable Are Three Different Questions
 
-Ví dụ `List<String>` và `List<?>`:
+Example of `List<String>` and `List<?>`:
 
 ```java
-// Mảnh tích hợp, names là DeclaredType List<String>,
-// unknown là DeclaredType List<?>; types là Types.
+// Integration snippet, names is DeclaredType List<String>,
+// unknown is DeclaredType List<?>; types is Types.
 boolean assignable = types.isAssignable(names, unknown); // true
 boolean exactlySame = types.isSameType(names, unknown);   // false
 ```
 
-Không nhầm `List<String>` thành subtype của `List<Object>`. Java generics nhìn chung **invariant**: từ `String extends Object` không suy ra `List<String> extends List<Object>`.
+Do not mistake `List<String>` for a subtype of `List<Object>`. Java generics are generally **invariant**: `String extends Object` does not imply `List<String> extends List<Object>`.
 
-Tính assignable còn phụ thuộc conversion rules của Java (ví dụ boxing/unboxing trong ngữ cảnh phù hợp), nên không tự giả định `isSubtype` và `isAssignable` luôn cho cùng kết quả.
+Assignability also depends on Java conversion rules (such as boxing/unboxing in applicable contexts), so do not assume `isSubtype` and `isAssignable` always yield the same result.
 
-### 8.2. Erasure không có nghĩa generic arguments giống nhau
+### 8.2. Matching Erasures Do Not Mean Identical Generic Arguments
 
-`Types.erasure(List<String>)` và `Types.erasure(List<Integer>)` đều cho kiểu raw `List`. Điều đó **không chứng minh** hai kiểu gốc giống nhau.
+`Types.erasure(List<String>)` and `Types.erasure(List<Integer>)` both produce raw type `List`. That **does not prove** the two original types are the same.
 
 ```java
-// Mảnh code minh họa dùng types và names trong processor:
+// Illustrative snippet using types and names in a processor:
 TypeMirror rawList = types.erasure(names);
-System.out.println(rawList); // Với javac: java.util.List
+System.out.println(rawList); // With javac: java.util.List
 ```
 
-`erasure` hữu ích khi kiểm tra signatures và liên hệ tới biểu diễn sau generic type erasure, nhưng cần giữ generic arguments nếu mục tiêu là validate compile-time API.
+`erasure` is useful when checking signatures and relating to the representation after generic type erasure, but generic arguments must be preserved when the goal is compile-time API validation.
 
-### 8.3. Capture conversion
+### 8.3. Capture Conversion
 
-Mô hình `List<? extends Number>` có argument `WILDCARD`. Khi `Types.capture(...)` được áp dụng, compiler tạo type variable nội bộ tượng trưng một kiểu chưa biết nhưng bị ràng buộc:
+The model `List<? extends Number>` has a `WILDCARD` argument. When `Types.capture(...)` is applied, the compiler creates an internal type variable representing an unknown but bounded type:
 
 ```java
-// Mảnh code minh họa:
+// Illustrative snippet:
 DeclaredType captured =
         (DeclaredType) types.capture(producer);
 TypeMirror argument = captured.getTypeArguments().get(0);
@@ -557,14 +557,14 @@ boolean isCapturedVariable =
         argument.getKind() == TypeKind.TYPEVAR;
 ```
 
-Kết quả `isCapturedVariable` là `true` trong ví dụ đã kiểm thử. Tên nội bộ của captured variable có thể được compiler hiển thị khác nhau; **không parse chuỗi `capture#...`** để xây logic.
+The result `isCapturedVariable` is `true` in the tested example. The internal name of a captured variable may be rendered differently by compilers; **do not parse `capture#...` strings** to build logic.
 
-### 8.4. Tạo kiểu có tham số qua `Types.getDeclaredType`
+### 8.4. Constructing Parameterized Types via `Types.getDeclaredType`
 
-Khi có một `TypeElement` cho `java.util.List` và `TypeMirror` cho `java.lang.String`, có thể dựng `List<String>`:
+Given a `TypeElement` for `java.util.List` and a `TypeMirror` for `java.lang.String`, you can construct `List<String>`:
 
 ```java
-// Đoạn tích hợp bên trong annotation processor:
+// Integration snippet inside an annotation processor:
 Types types = processingEnv.getTypeUtils();
 TypeElement listElement = processingEnv.getElementUtils()
         .getTypeElement("java.util.List");
@@ -575,168 +575,168 @@ DeclaredType listOfString =
         types.getDeclaredType(listElement, stringElement.asType());
 ```
 
-Đây là **mảnh code**, cần import `Types`, `TypeElement` và `DeclaredType`, đồng thời xử lý null nếu tên type không tìm được. `getDeclaredType` kiểm tra số lượng/giá trị type arguments, không tự tạo class hoặc biên dịch code.
+This is a **code snippet** requiring imports `Types`, `TypeElement`, and `DeclaredType`, as well as null handling if a type name cannot be found. `getDeclaredType` validates the count/types of type arguments; it does not generate classes or compile code.
 
-Tương tự:
+Similarly:
 
 ```java
-// Có thể đặt trong processor khi đã có Types types và TypeMirror numberType:
+// Can be placed in a processor that already has Types types and TypeMirror numberType:
 WildcardType covariant = types.getWildcardType(numberType, null);
 WildcardType contravariant = types.getWildcardType(null, numberType);
 WildcardType any = types.getWildcardType(null, null);
 ```
 
-`getWildcardType` cho phép **upper bound hoặc lower bound hoặc không bound**, nhưng không nhận cả hai cùng lúc. Chỉ dùng reference types phù hợp làm bound.
+`getWildcardType` allows **either an upper bound, a lower bound, or neither**, but does not accept both simultaneously. Use only appropriate reference types as bounds.
 
-### 8.5. `asMemberOf` và thay thế generic parameters
+### 8.5. `asMemberOf` and Generic Parameter Substitution
 
-Giả sử:
+Suppose:
 
 ```java
-// Source minh họa:
+// Illustrative source:
 class Box<T> {
     T value;
 }
 Box<String> box;
 ```
 
-Khai báo field `value` có kiểu `T` trong `Box<T>`. Nhưng khi nhìn qua `Box<String>`, kiểu field đó là `String`. `Types.asMemberOf(DeclaredType containing, Element member)` giải quyết phép thay thế này. Nếu bạn chỉ gọi `member.asType()` mà bỏ context `Box<String>`, bạn vẫn có thể thấy `T`.
+The field declaration `value` has type `T` in `Box<T>`. Yet when viewed through `Box<String>`, that field's type is `String`. `Types.asMemberOf(DeclaredType containing, Element member)` performs this substitution. If you only call `member.asType()` without the `Box<String>` context, you will still see `T`.
 
-Ứng dụng: kiểm tra mapper, serializer, binding generator hoặc chuyển method signature qua kế thừa generic. Khi phân tích method, đôi lúc cần kiểu thành viên trong **declared receiver type cụ thể**, không chỉ kiểu gốc trên declaration.
+Applications: validating mappers, serializers, binding generators, or propagating method signatures through generic inheritance. When analyzing a method, you sometimes need the member's type in a **concrete declared receiver type**, not just the original type on the declaration.
 
-## 9. Các giới hạn và trường hợp đặc biệt
+## 9. Limitations and Special Cases
 
-### 9.1. Source đang lỗi: `ErrorType`
+### 9.1. Broken Source: `ErrorType`
 
-Nếu compiler chưa giải quyết được một tên kiểu, `TypeMirror.getKind()` có thể trả `ERROR`. `ErrorType` thuộc hệ declared/reference type, nhưng thường biểu thị mô hình chưa hoàn chỉnh. Một annotation processor tốt nên:
+If the compiler cannot resolve a type name, `TypeMirror.getKind()` may return `ERROR`. `ErrorType` belongs to the declared/reference type hierarchy, but usually indicates an incomplete model. A good annotation processor should:
 
-1. Phát hiện `ERROR` trước khi giả định fully resolved class.
-2. Có thể hoãn xử lý tới round phù hợp nếu type sẽ được code generator khác tạo ra, nhưng không dựa vào việc lỗi tự biến mất vô điều kiện.
-3. Báo diagnostic hữu ích khi không thể tiếp tục, thay vì crash vì cast sai hoặc classpath thiếu.
+1. Detect `ERROR` before assuming a fully resolved class.
+2. Defer processing to an appropriate later round if the type will be generated by another code generator, without unconditionally assuming the error will vanish.
+3. Emit a helpful diagnostic when it cannot proceed, instead of crashing due to a bad cast or missing classpath.
 
-### 9.2. Intersection và nhiều bounds
+### 9.2. Intersections and Multiple Bounds
 
-`<T extends Number & Comparable<T>>` có upper bound kiểu `INTERSECTION`, không phải một `DeclaredType Number` đơn lẻ. Đọc từng bound qua `IntersectionType.getBounds()` khi thật sự cần phân tích đầy đủ constraints. Dùng `TypeVisitor` hoặc phân nhánh kind để không bỏ qua loại kiểu này.
+`<T extends Number & Comparable<T>>` has an upper bound of type `INTERSECTION`, not a single `DeclaredType Number`. Read each bound via `IntersectionType.getBounds()` when full constraint analysis is genuinely needed. Use `TypeVisitor` or branch on kind so this type kind is not missed.
 
-### 9.3. Annotated type use
+### 9.3. Annotated Type Uses
 
-Java hỗ trợ **type-use annotations**. `TypeMirror` kế thừa `AnnotatedConstruct`, vì vậy `getAnnotationMirrors()` có thể phản ánh annotations trên type use như `@NonNull String` (tùy annotation và cách compiler cung cấp model). Đừng nhầm annotations trên **declaration element** với annotations trên **type occurrence**; hai vị trí có thể mang ý nghĩa khác nhau đối với analyzer.
+Java supports **type-use annotations**. `TypeMirror` extends `AnnotatedConstruct`, so `getAnnotationMirrors()` can reflect annotations on a type use such as `@NonNull String` (depending on the annotation and how the compiler provides the model). Do not confuse annotations on a **declaration element** with annotations on a **type occurrence**; the two positions can carry different meanings for an analyzer.
 
-### 9.4. Giới hạn của `toString()`
+### 9.4. Limitations of `toString()`
 
-`toString()` giúp debug, nhưng không phải một serialized type format với hợp đồng grammar ổn định cho ứng dụng. Để xây output đúng: lấy tên từ `TypeElement`, type arguments từ `DeclaredType`, bounds từ `TypeVariable`/`WildcardType`, sau đó tự format theo định nghĩa API của bạn.
+`toString()` helps with debugging, but is not a serialized type format with a stable grammar contract for applications. To build accurate output: take names from `TypeElement`, type arguments from `DeclaredType`, bounds from `TypeVariable`/`WildcardType`, and then format according to your API definition.
 
-### 9.5. Thời điểm và phạm vi hợp lệ
+### 9.5. Validity Timing and Scope
 
-`TypeMirror`/`Element` thuộc model của môi trường compile/processing cụ thể. Đừng cache chúng vào static global hay lưu qua nhiều compilation invocations rồi dùng lại như object runtime ổn định. Khi cần lưu metadata lâu dài, chuyển thành DTO tên kiểu, danh sách args và các ràng buộc phù hợp.
+`TypeMirror`/`Element` belong to the model of a specific compilation/processing environment. Do not cache them in global statics or store them across multiple compilation invocations to reuse as stable runtime objects. When long-term metadata storage is needed, convert them into DTOs of type names, argument lists, and appropriate constraints.
 
-## 10. Annotation processing trong JDK hiện hành
+## 10. Annotation Processing in Current JDKs
 
-Ví dụ sử dụng annotation processor không phải vì các interface `TypeMirror` chỉ dùng được cho annotation: các công cụ compiler khác cũng dùng model. Nhưng annotation processing là nơi dễ thực hành vì `ProcessingEnvironment` cung cấp ngay:
+Using an annotation processor in the examples does not mean `TypeMirror` interfaces are only for annotations: other compiler tools use the model as well. However, annotation processing is easy to practice with because `ProcessingEnvironment` immediately provides:
 
 ```java
 Types types = processingEnv.getTypeUtils();
 Elements elements = processingEnv.getElementUtils();
 ```
 
-Đây là đoạn tích hợp trong processor, import `javax.lang.model.util.Types` và `Elements`.
+This is an integration snippet inside a processor, importing `javax.lang.model.util.Types` and `Elements`.
 
-Từ **JDK 23**, `javac` không mặc định chạy annotation processors khi chưa có cấu hình xử lý tường minh. Với công cụ mới, **chỉ định processor rõ ràng** (`-processor`, processor path/module path hay cấu hình build tool tương ứng) để tránh hành vi phụ thuộc vào classpath ngẫu nhiên. Ví dụ phần 6 dùng `-proc:only` và `-processor tool.TypeModelProcessor`, nên ý định chạy processor đã rõ.
+Starting in **JDK 23**, `javac` does not run annotation processors by default without explicit processing configuration. With modern tooling, **specify processors explicitly** (`-processor`, processor path/module path, or the corresponding build tool configuration) to avoid relying on incidental classpath behavior. The Section 6 example uses `-proc:only` and `-processor tool.TypeModelProcessor`, making the intent to run the processor explicit.
 
-Các IDE/build tools có thể tự quản lý annotation processing. Nếu processor không được gọi, đừng kết luận `TypeMirror` đã lỗi thời; cần kiểm tra toolchain, plugin cấu hình, processor discovery và source version.
+IDEs/build tools may manage annotation processing themselves. If a processor is not invoked, do not conclude `TypeMirror` is obsolete; check the toolchain, plugin configuration, processor discovery, and source version.
 
-**Điểm khác với runtime reflection:** analyzer dùng `TypeMirror` không yêu cầu class nguồn đã được build thành bytecode và không nên cố `Class.forName(...)` class do user vừa gửi nhưng chưa compile.
+**Difference from runtime reflection:** an analyzer using `TypeMirror` does not require user source classes to already be compiled to bytecode and should not try to call `Class.forName(...)` on a class the user just submitted that has not been compiled yet.
 
-## 11. Lỗi phổ biến và cách tránh
+## 11. Common Errors and How to Avoid Them
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Error | Why it is wrong | How to avoid |
 | --- | --- | --- |
-| Cast mọi `TypeMirror` thành `DeclaredType` | Primitive, array, wildcard, type variable, error... có kind khác. | Dùng `getKind()`/visitor rồi mới cast. |
-| Tưởng `TypeElement` chính là `List<String>` | Element mô tả declaration `List`, không đại diện mọi lần dùng. | Dùng `DeclaredType` và `getTypeArguments()`. |
-| Dùng `toString().split("<")` để parse generic | Nested generics, annotations, wildcard và implementation details làm parser dễ sai. | Duyệt type model theo kind/arguments/bounds. |
-| So sánh bằng `==` hoặc `equals` để kiểm tra cùng kiểu | Object equality không tương đương semantic type equality. | Dùng `Types.isSameType`. |
-| Cho rằng `List<String>` là `List<Object>` | Generic invariance bị hiểu sai. | Dùng `Types.isAssignable` và wildcard bounds đúng ngữ cảnh. |
-| Nhầm `? extends X` thành `X` | Argument gốc là `WildcardType`, không phải DeclaredType X. | Đọc `getExtendsBound()`; cân nhắc `Types.capture` khi cần. |
-| Nhầm `?` không bound với `TypeVariable.getLowerBound()` | Wildcard unbounded trả Java `null`, type variable lower thường là `NullType`. | Phân biệt null reference và `TypeKind.NULL`. |
-| Bỏ qua `INTERSECTION` | Type variable có thể có nhiều upper bounds. | Dùng `IntersectionType.getBounds()`. |
-| Duyệt bound `T extends Comparable<T>` vô hạn | Type graph có chu trình do F-bounded polymorphism. | Theo dõi visited stack hoặc giới hạn độ sâu. |
-| Gán type name bằng `mirror.toString()` làm ID lâu dài | String rendering không phải API identity bền vững. | Đọc `TypeElement.getQualifiedName()` và cấu trúc arguments. |
-| `List` raw bị hiểu là nongeneric | Cả raw và class nongeneric có thể trả args rỗng. | Đối chiếu declaration type parameters. |
-| Bỏ qua `ErrorType` | Model có thể thiếu classpath hoặc source chưa resolve. | Xử lý `TypeKind.ERROR` trước khi suy luận. |
-| Processor không chạy trên JDK 23+ | Không cấu hình processor tường minh. | Chỉ định `-processor`/processor path hoặc build tool config. |
-| Dùng `Class.forName()` để truy cập class đang compile | Class chưa chắc có ở runtime classpath. | Dùng `Elements` và `Types` theo compile-time model. |
-| Chỉ gọi `member.asType()` trên member generic | Bỏ mất substitution theo receiver type. | Dùng `Types.asMemberOf(...)` khi cần context. |
+| Casting every `TypeMirror` to `DeclaredType` | Primitives, arrays, wildcards, type variables, errors... have different kinds. | Use `getKind()`/visitor before casting. |
+| Thinking `TypeElement` is `List<String>` | The element describes the `List` declaration, not every usage. | Use `DeclaredType` and `getTypeArguments()`. |
+| Using `toString().split("<")` to parse generics | Nested generics, annotations, wildcards, and implementation details break naive parsers. | Traverse the type model by kind/arguments/bounds. |
+| Comparing with `==` or `equals` for same type | Object equality is not equivalent to semantic type equality. | Use `Types.isSameType`. |
+| Assuming `List<String>` is a `List<Object>` | Generic invariance is misunderstood. | Use `Types.isAssignable` and wildcard bounds in context. |
+| Mistaking `? extends X` for `X` | The original argument is a `WildcardType`, not `DeclaredType X`. | Read `getExtendsBound()`; consider `Types.capture` when needed. |
+| Confusing unbounded `?` with `TypeVariable.getLowerBound()` | An unbounded wildcard returns Java `null`; a type variable lower bound is usually `NullType`. | Distinguish a null reference from `TypeKind.NULL`. |
+| Ignoring `INTERSECTION` | A type variable can have multiple upper bounds. | Use `IntersectionType.getBounds()`. |
+| Traversing `T extends Comparable<T>` infinitely | The type graph has a cycle due to F-bounded polymorphism. | Track a visited stack or depth limit. |
+| Storing `mirror.toString()` as a long-lived ID | String rendering is not a durable API identity. | Read `TypeElement.getQualifiedName()` and argument structure. |
+| Treating raw `List` as non-generic | Both raw types and non-generic classes can return empty args. | Cross-check declaration type parameters. |
+| Ignoring `ErrorType` | The model may be missing classpath entries or unresolved source. | Handle `TypeKind.ERROR` before making inferences. |
+| Processor not running on JDK 23+ | Processor is not explicitly configured. | Specify `-processor`/processor path or build tool config. |
+| Calling `Class.forName()` to access a class being compiled | The class may not exist on the runtime classpath yet. | Use `Elements` and `Types` via the compile-time model. |
+| Calling only `member.asType()` on a generic member | Loses substitution for the receiver type. | Use `Types.asMemberOf(...)` when context is needed. |
 
-## 12. Checklist cho người viết processor/analyzer
+## 12. Checklist for Processor/Analyzer Authors
 
-1. Xác định đang làm việc với **declaration** (`Element`) hay **type use** (`TypeMirror`).
-2. Lấy kind bằng `getKind()`; không cast theo giả định.
-3. Với `DECLARED`, lấy declaration qua `asElement()` và actual arguments qua `getTypeArguments()`.
-4. Với `TYPEVAR`, đọc upper/lower bounds; xem `INTERSECTION` nếu có nhiều bounds.
-5. Với `WILDCARD`, kiểm tra `getExtendsBound()`/`getSuperBound()` có thể null.
-6. Duyệt nested arguments có giới hạn chu trình, đặc biệt F-bounded type variables.
-7. Dùng `Types.isSameType/isAssignable/isSubtype` đúng câu hỏi, không so sánh chuỗi.
-8. Chỉ dùng `erasure` khi thật sự muốn bỏ generic information; đừng vô tình làm mất thông tin cần thiết.
-9. Dùng `Types.capture` khi phân tích capture conversion, không nhầm type captured với wildcard ban đầu.
-10. Kiểm tra `ERROR`, `NONE`, `ARRAY`, `INTERSECTION` trước các phép cast.
-11. Khi phân tích member generic qua `Box<String>`, xem xét `Types.asMemberOf`.
-12. Khóa Java source release/toolchain và kích hoạt annotation processor tường minh trong build hiện hành.
-13. Viết unit/integration tests với `List<String>`, `List<?>`, `? extends`, `? super`, bounds giao nhau và raw type.
-14. Chuyển kết quả model thành dữ liệu có cấu trúc khi cần lưu lâu dài, không giữ compiler model objects qua nhiều build.
+1. Determine whether you are working with a **declaration** (`Element`) or a **type use** (`TypeMirror`).
+2. Obtain the kind via `getKind()`; do not cast on assumption.
+3. For `DECLARED`, obtain the declaration via `asElement()` and actual arguments via `getTypeArguments()`.
+4. For `TYPEVAR`, read upper/lower bounds; inspect `INTERSECTION` if there are multiple bounds.
+5. For `WILDCARD`, check that `getExtendsBound()`/`getSuperBound()` may be null.
+6. Traverse nested arguments with cycle guards, especially F-bounded type variables.
+7. Use `Types.isSameType/isAssignable/isSubtype` for the exact question; do not compare strings.
+8. Use `erasure` only when you genuinely want to discard generic information; do not accidentally lose needed details.
+9. Use `Types.capture` when analyzing capture conversion; do not confuse the captured type with the original wildcard.
+10. Check `ERROR`, `NONE`, `ARRAY`, and `INTERSECTION` before casting.
+11. When analyzing a generic member through `Box<String>`, consider `Types.asMemberOf`.
+12. Pin the Java source release/toolchain and activate annotation processors explicitly in current builds.
+13. Write unit/integration tests covering `List<String>`, `List<?>`, `? extends`, `? super`, intersection bounds, and raw types.
+14. Convert model results into structured data when long-term persistence is needed; do not retain compiler model objects across builds.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài tập 1 — Thêm raw type.** Thêm field `List raw;` vào `Sample`, rồi bổ sung báo cáo `getTypeArguments().size()` cho `raw` và `names`. Vì sao một danh sách arguments rỗng chưa chứng minh declaration là nongeneric?
+**Exercise 1 — Add a raw type.** Add a field `List raw;` to `Sample`, then report `getTypeArguments().size()` for `raw` and `names`. Why does an empty argument list not prove the declaration is non-generic?
 
-**Bài tập 2 — Duyệt nested generics.** Từ field `nested`, lấy argument thứ 2 là `List<Integer>` rồi in argument `Integer` ở tầng tiếp theo. Không parse chuỗi `toString()`.
+**Exercise 2 — Traverse nested generics.** From the `nested` field, retrieve the second argument `List<Integer>` and print the inner argument `Integer` at the next level. Do not parse the `toString()` string.
 
-**Bài tập 3 — Bounds.** Đổi `T extends Number & Comparable<T>` thành `T extends Number`, chạy lại processor. Dự đoán `T.upper.kind` và giải thích sự thay đổi.
+**Exercise 3 — Bounds.** Change `T extends Number & Comparable<T>` to `T extends Number` and rerun the processor. Predict `T.upper.kind` and explain the change.
 
-**Bài tập 4 — Wildcard.** In `getExtendsBound()` và `getSuperBound()` cho ba field `producer`, `consumer` và `unknown`; so sánh kết quả null/bound.
+**Exercise 4 — Wildcards.** Print `getExtendsBound()` and `getSuperBound()` for the three fields `producer`, `consumer`, and `unknown`; compare the null/bound results.
 
-**Bài tập 5 — Capture.** So sánh `getKind()` của argument trong `producer` trước và sau `types.capture(producer)`; giải thích tại sao captured variable có thể có bound dù wildcard không có tên khai báo.
+**Exercise 5 — Capture.** Compare `getKind()` of the argument in `producer` before and after `types.capture(producer)`; explain why a captured variable can have a bound even though the wildcard has no declared name.
 
-**Bài tập 6 — Type relations.** Dựng `List<String>` và `List<Integer>` bằng `getDeclaredType`, so sánh `isSameType`, `isAssignable` và `erasure`. Không suy ra sự tương đương từ việc hai erasures giống nhau.
+**Exercise 6 — Type relations.** Construct `List<String>` and `List<Integer>` using `getDeclaredType`, then compare `isSameType`, `isAssignable`, and `erasure`. Do not infer equivalence from matching erasures.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Khác biệt giữa `TypeElement` và `DeclaredType` là gì?
+**Question 1.** What is the difference between `TypeElement` and `DeclaredType`?
 
-**Đáp án:** `TypeElement` đại diện khai báo type như `List`; `DeclaredType` đại diện một cách dùng type, ví dụ `List<String>`, kèm actual arguments và enclosing type khi phù hợp.
+**Answer:** `TypeElement` represents a type declaration such as `List`; `DeclaredType` represents a usage of a type, such as `List<String>`, along with actual arguments and an enclosing type when applicable.
 
-**Câu 2.** `List<? extends Number>` có argument kind gì? Bản thân bound kind gì?
+**Question 2.** What argument kind does `List<? extends Number>` have? What kind is the bound itself?
 
-**Đáp án:** argument là `WILDCARD`. `getExtendsBound()` trả TypeMirror của `Number`, thường là `DECLARED`.
+**Answer:** The argument is `WILDCARD`. `getExtendsBound()` returns the `TypeMirror` of `Number`, typically `DECLARED`.
 
-**Câu 3.** `T extends Number & Comparable<T>` có `getUpperBound().getKind()` là gì?
+**Question 3.** What is `getUpperBound().getKind()` for `T extends Number & Comparable<T>`?
 
-**Đáp án:** `INTERSECTION`, vì upper bound gồm nhiều ràng buộc. Với `T` khai báo bình thường, `getLowerBound().getKind()` là `NULL`.
+**Answer:** `INTERSECTION`, because the upper bound consists of multiple constraints. For a normally declared `T`, `getLowerBound().getKind()` is `NULL`.
 
-**Câu 4.** Vì sao `WildcardType.getSuperBound()==null` khác `TypeVariable.getLowerBound().getKind()==NULL`?
+**Question 4.** Why does `WildcardType.getSuperBound() == null` differ from `TypeVariable.getLowerBound().getKind() == NULL`?
 
-**Đáp án:** trường hợp đầu là **không có lower bound được khai báo** (Java null reference); trường hợp sau là **một TypeMirror** đại diện null type.
+**Answer:** The former means **no lower bound was declared** (a Java null reference); the latter is **a TypeMirror** representing the null type.
 
-**Câu 5.** `Types.erasure(List<String>)` giống `Types.erasure(List<Integer>)` có chứng minh chúng cùng type không?
+**Question 5.** Does `Types.erasure(List<String>)` matching `Types.erasure(List<Integer>)` prove they are the same type?
 
-**Đáp án:** không. Generic arguments bị xóa khi erasure; dùng `Types.isSameType` trên kiểu gốc để kiểm tra ngữ nghĩa.
+**Answer:** No. Generic arguments are removed during erasure; use `Types.isSameType` on the original types to check semantics.
 
-**Câu 6.** Khi nào cần `Types.asMemberOf`?
+**Question 6.** When is `Types.asMemberOf` needed?
 
-**Đáp án:** khi phải biết kiểu member sau thay thế generic type parameters trong một containing type cụ thể, ví dụ field `T value` của `Box<T>` khi nhìn qua `Box<String>`.
+**Answer:** When you must know a member's type after substituting generic type parameters in a specific containing type, e.g., field `T value` of `Box<T>` when viewed through `Box<String>`.
 
-**Câu 7.** Có thể lưu `TypeMirror` làm key xuyên các lần compile và dựa vào `equals` không?
+**Question 7.** Can `TypeMirror` be stored as a key across compilations and compared using `equals`?
 
-**Đáp án:** không nên. Mirrors thuộc compilation/model environment; semantic comparisons nên dùng `Types` trong môi trường liên quan, dữ liệu lâu dài nên được chuẩn hóa thành cấu trúc độc lập.
+**Answer:** It should not be. Mirrors belong to a compilation/model environment; semantic comparisons should use `Types` within the relevant environment, and long-lived data should be normalized into independent structures.
 
-## 15. Tài liệu chính thức đang áp dụng
+## 15. Applicable Official Documentation
 
-- [TypeMirror — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html) — interface gốc, `TypeKind`, visitor, chú ý semantic comparison.
-- [DeclaredType — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/DeclaredType.html) — class/interface type, actual arguments và enclosing type.
-- [TypeVariable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeVariable.html) — upper/lower bounds và capture conversion.
+- [TypeMirror — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html) — root interface, `TypeKind`, visitor, semantic comparison notes.
+- [DeclaredType — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/DeclaredType.html) — class/interface type, actual arguments, and enclosing type.
+- [TypeVariable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeVariable.html) — upper/lower bounds and capture conversion.
 - [WildcardType — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/WildcardType.html) — wildcard `?`, `extends`, `super`.
-- [TypeKind — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/TypeKind.html) — các kind hiện hành.
-- [Types — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/util/Types.html) — comparison, capture, erasure, substitution và construction utilities.
-- [TypeElement — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/element/TypeElement.html) — mô hình khai báo class/interface.
+- [TypeKind — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/TypeKind.html) — current kinds.
+- [Types — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/util/Types.html) — comparison, capture, erasure, substitution, and construction utilities.
+- [TypeElement — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/element/TypeElement.html) — class/interface declaration model.
 - [Javac command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release`, `-processor`, `-proc:only`.
 
-**Ghi nhớ:** `TypeMirror` là nền tảng mô hình kiểu tại compile time; **`DeclaredType`** biểu diễn class/interface use với actual arguments; **`TypeVariable`** biểu diễn biến kiểu và bounds; **`WildcardType`** biểu diễn `?` với upper/lower bound có thể thiếu. Muốn so sánh hoặc biến đổi các kiểu này một cách đáng tin, dùng **`Types`**, không dựa vào `toString()`, object equality hoặc runtime reflection.
+**Key takeaway:** `TypeMirror` is the foundation of the compile-time type model; **`DeclaredType`** represents a class/interface use with actual arguments; **`TypeVariable`** represents a type variable and its bounds; **`WildcardType`** represents `?` with optional upper/lower bounds. To compare or transform these types reliably, use **`Types`**, not `toString()`, object equality, or runtime reflection.

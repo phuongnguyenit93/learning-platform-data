@@ -1,70 +1,70 @@
-# Biên dịch, chạy preview bằng cùng phiên bản JDK
+# Compiling and Running Preview Features with the Same JDK Version
 
-Bài này thuộc module **JAVA_VERSION_JAVA26**, tập trung vào cách chuẩn bị môi trường để thực hành các cải tiến của Java 26 về HTTP, pattern matching, đồng thời có cấu trúc, Vector API, bảo mật và tối ưu JVM. Các ví dụ dưới đây dùng JDK 26. Trước khi thử một tính năng, cần xác định nó đã là tính năng chính thức, còn ở trạng thái preview hay thuộc một module incubator; mỗi trạng thái có cách bật và giới hạn tương thích khác nhau.
+This lesson belongs to the **JAVA_VERSION_JAVA26** module and focuses on preparing the environment to practice Java 26 improvements across HTTP, pattern matching, structured concurrency, the Vector API, security, and JVM optimizations. The examples below use JDK 26. Before trying a feature, you need to determine whether it is already a final feature, still in preview status, or part of an incubator module; each status has different activation mechanisms and compatibility constraints.
 
-Mục tiêu là bảo đảm trình biên dịch, bộ chạy và công cụ kiểm thử dùng cùng feature release JDK. Đây là điều kiện quan trọng khi thử preview, vì mã bytecode phụ thuộc preview của một release chỉ chạy trên chính release đó.
+The goal is to ensure that the compiler, runtime, and test tools use the same JDK feature release. This is an important requirement when trying preview features, because bytecode depending on a release's preview features runs only on that exact release.
 
-## 1. Phân biệt trạng thái tính năng trước khi biên dịch
+## 1. Distinguishing Feature Status Before Compiling
 
-| Trạng thái | Ý nghĩa | Cách bật khi biên dịch | Cách bật khi chạy |
+| Status | Meaning | How to Enable at Compile Time | How to Enable at Runtime |
 |---|---|---|---|
-| Chính thức (final) | Đặc tả và API đã ổn định trong Java SE hoặc JDK | Thường dùng **--release 26** | Không cần cờ preview |
-| Preview | Tính năng đã được triển khai để lấy phản hồi nhưng còn có thể thay đổi hoặc bị rút khỏi release sau | **--enable-preview --release 26** bằng javac của JDK 26 | **--enable-preview** bằng java của JDK 26 |
-| Incubator | API nằm trong module thử nghiệm riêng; hợp đồng API chưa được cam kết ổn định | Thêm module bằng **--add-modules** | Thêm cùng module bằng **--add-modules** |
+| Final | Specification and API are stable in Java SE or the JDK | Typically use **--release 26** | No preview flag needed |
+| Preview | Feature implemented for feedback but may still change or be withdrawn in a later release | **--enable-preview --release 26** using JDK 26 `javac` | **--enable-preview** using JDK 26 `java` |
+| Incubator | API resides in a separate experimental module; API contract is not yet guaranteed stable | Add module with **--add-modules** | Add the same module with **--add-modules** |
 
-Java 26 có preview ngôn ngữ **Primitive Types in Patterns, instanceof, and switch (JEP 530)**. API **StructuredTaskScope** cũng được đánh dấu preview trong tài liệu API của JDK 26. Vì vậy, mã dùng các phần này cần bật preview ở cả bước biên dịch lẫn chạy.
+Java 26 includes the language preview **Primitive Types in Patterns, instanceof, and switch (JEP 530)**. The **StructuredTaskScope** API is also marked preview in the JDK 26 API documentation. Therefore, code using these features must enable preview at both compilation and execution time.
 
-Vector API nằm trong module **jdk.incubator.vector** và vẫn được đánh dấu là incubator trong tài liệu JDK 26. Nó cần được đưa vào module graph bằng **--add-modules jdk.incubator.vector**. Cờ này không thay thế **--enable-preview**, và bật preview cũng không tự động bật module incubator.
+The Vector API resides in the **jdk.incubator.vector** module and remains marked as incubator in the JDK 26 documentation. It must be added to the module graph via **--add-modules jdk.incubator.vector**. This flag does not replace **--enable-preview**, and enabling preview does not automatically enable incubator modules.
 
-Không nên suy luận trạng thái chỉ từ tên chủ đề hoặc từ một bài viết cũ. Hãy kiểm tra JEP và tài liệu API của đúng phiên bản JDK đang dùng. Một tính năng từng là preview ở release trước có thể đã trở thành final, tiếp tục preview với thay đổi, hoặc bị loại bỏ.
+Do not infer feature status solely from a topic name or an old article. Check the JEP and API documentation for the exact JDK version you are using. A feature that was preview in an earlier release may have become final, continued in preview with changes, or been removed.
 
-## 2. Xác nhận compiler và runtime cùng dùng JDK 26
+## 2. Confirming Compiler and Runtime Both Use JDK 26
 
-Trên Windows PowerShell, chạy:
+On Windows PowerShell, run:
 
     java --version
     javac --version
     Get-Command java, javac -All | Select-Object Name, Source
     $env:JAVA_HOME
 
-Kết quả mong đợi là cả **java** và **javac** đều báo phiên bản 26.x. Hai lệnh cũng cần trỏ đến cùng thư mục cài đặt JDK. Chỉ nhìn số phiên bản là chưa đủ nếu máy có nhiều JDK 26 của các nhà cung cấp hoặc bản cài khác nhau.
+The expected output is that both **java** and **javac** report version 26.x. Both commands must also point to the same JDK installation directory. Checking the version number alone is not enough if the machine has multiple JDK 26 distributions from different vendors or installations.
 
-**JAVA_HOME** nên trỏ đến thư mục gốc của JDK, còn thư mục **bin** của JDK đó cần đứng trước các đường dẫn Java khác trong **PATH**. Có thể đặt tạm trong cửa sổ PowerShell hiện tại như sau; thay giá trị mẫu bằng đường dẫn cài đặt thật:
+**JAVA_HOME** should point to the JDK root directory, and that JDK's **bin** directory must precede other Java paths in **PATH**. You can set this temporarily in the current PowerShell window as follows, replacing the placeholder with the real installation path:
 
-    $env:JAVA_HOME = '<duong-dan-toi-jdk-26>'
+    $env:JAVA_HOME = '<path-to-jdk-26>'
     $env:Path = "$env:JAVA_HOME/bin;$env:Path"
     & (Join-Path $env:JAVA_HOME 'bin/java.exe') --version
     & (Join-Path $env:JAVA_HOME 'bin/javac.exe') --version
 
-Trên Linux hoặc macOS, dùng **which -a java javac** để xem các executable được tìm thấy và kiểm tra **$JAVA_HOME**. Sau khi đổi JDK, mở terminal mới hoặc nạp lại cấu hình shell để tránh dùng giá trị PATH cũ.
+On Linux or macOS, use **which -a java javac** to see all discovered executables and check **$JAVA_HOME**. After switching JDKs, open a new terminal or reload your shell configuration to avoid using stale `PATH` values.
 
-Cần kiểm tra riêng các tiến trình do IDE hoặc build tool khởi chạy. JDK chạy IDE, JDK chạy Gradle/Maven, compiler toolchain, JVM chạy test và JVM chạy ứng dụng có thể là những cấu hình khác nhau. Việc terminal báo JDK 26 không chứng minh tất cả các tiến trình đó đều dùng JDK 26.
+Check processes launched by an IDE or build tool separately. The JDK running the IDE, the JDK running Gradle/Maven, the compiler toolchain, the test JVM, and the application JVM can all be different configurations. Seeing the terminal report JDK 26 does not prove all of those processes are using JDK 26.
 
-## 3. Biên dịch và chạy mã chỉ dùng tính năng chính thức
+## 3. Compiling and Running Code Using Only Final Features
 
-Với mã Java 26 không dùng preview hay incubator, dùng **--release 26**:
+For Java 26 code that does not use preview or incubator features, use **--release 26**:
 
     javac --release 26 -encoding UTF-8 -d out src/Main.java
     java -cp out Main
 
-**--release 26** đặt đồng thời quy tắc ngôn ngữ, phiên bản bytecode đích và tập API được phép sử dụng cho Java 26. Đây là lựa chọn phù hợp để biên dịch theo một release cụ thể. Không ghép **--release** với **--source** hoặc **--target** trong cùng lệnh.
+**--release 26** sets the language rules, target bytecode version, and allowed API set for Java 26 simultaneously. This is the appropriate option when compiling against a specific release. Do not combine **--release** with **--source** or **--target** in the same command.
 
-Nếu lớp có khai báo package, hãy chạy bằng tên đầy đủ của lớp. Ví dụ lớp **demo.Main** được đặt trong **src/demo/Main.java**, sau khi biên dịch vào **out** thì chạy bằng:
+If the class declares a package, run it using its fully qualified class name. For example, if class **demo.Main** is placed in **src/demo/Main.java**, after compiling into **out**, run it with:
 
     java -cp out demo.Main
 
-Không bật preview cho toàn bộ dự án chỉ vì một bài thực hành có sử dụng preview. Giữ cấu hình mặc định cho phần mã final giúp phát hiện sớm việc vô tình phụ thuộc vào API chưa ổn định.
+Do not enable preview for the entire project just because one exercise uses a preview feature. Keeping the default configuration for final code helps catch accidental dependencies on unstable APIs early.
 
-## 4. Biên dịch và chạy preview của JDK 26
+## 4. Compiling and Running JDK 26 Preview Features
 
-Với mã dùng preview, thêm **--enable-preview** khi biên dịch và khi chạy:
+For code using preview features, add **--enable-preview** both when compiling and when running:
 
     javac --enable-preview --release 26 -encoding UTF-8 -d out src/PreviewDemo.java
     java --enable-preview -cp out PreviewDemo
 
-Cả hai lệnh phải được thực thi bằng JDK 26. Cờ ở bước biên dịch cho phép compiler chấp nhận cú pháp hoặc API preview của release 26. Cờ ở bước chạy cho phép JVM nạp các class phụ thuộc preview của release đó. Thiếu một trong hai bước sẽ dẫn đến lỗi tương ứng ở compile time hoặc runtime.
+Both commands must be executed using JDK 26. The flag at the compilation step allows the compiler to accept preview syntax or APIs of release 26. The flag at the runtime step allows the JVM to load classes that depend on preview features of that release. Omitting either step causes a corresponding compile-time or runtime error.
 
-Ví dụ sau dùng primitive pattern trong **instanceof**, thuộc JEP 530 và đang ở trạng thái preview trong Java 26:
+The following example uses primitive patterns in **instanceof**, part of JEP 530 and in preview status in Java 26:
 
     public class PreviewDemo {
         public static void main(String[] args) {
@@ -76,43 +76,43 @@ Ví dụ sau dùng primitive pattern trong **instanceof**, thuộc JEP 530 và �
         }
     }
 
-Lưu mã vào **src/PreviewDemo.java**, sau đó chạy hai lệnh ở trên. Khi compiler thông báo mã đang dùng preview language features, đó là dấu hiệu cần kiểm tra xem tính năng có đúng là preview và có chủ ý được bật hay không; không nên bỏ qua cảnh báo mà không đọc nội dung.
+Save the code to **src/PreviewDemo.java**, then run the two commands above. When the compiler reports that code uses preview language features, treat it as a signal to verify whether the feature is indeed preview and intentionally enabled; do not ignore the warning without reading its message.
 
-API preview cũng tuân theo quy tắc bật preview ở cả hai phía. Chẳng hạn, **StructuredTaskScope** trong JDK 26 được đánh dấu preview trong Java API Specification. Nếu một bài thực hành dùng API này, hãy biên dịch bằng javac 26 với **--enable-preview** và chạy bằng java 26 với cùng cờ.
+Preview APIs follow the same rule of enabling preview on both sides. For instance, **StructuredTaskScope** in JDK 26 is marked preview in the Java API Specification. If an exercise uses this API, compile with `javac` 26 with **--enable-preview** and run with `java` 26 with the same flag.
 
-Một class file phụ thuộc preview của Java SE 26 được gắn với release 26. Không thể chuyển class file đó sang một release khác rồi kỳ vọng nó chạy chỉ bằng cách thêm **--enable-preview**. Khi nâng lên JDK khác, cần biên dịch lại bằng release mới và điều chỉnh mã theo phiên bản preview tương ứng. Đừng dùng class file cũ trong thư mục output để kết luận rằng mã nguồn tương thích với JDK mới.
+A class file that depends on Java SE 26 preview features is bound to release 26. You cannot take that class file to another release and expect it to run simply by adding **--enable-preview**. When upgrading to another JDK, recompile with the new release and adapt the code to the corresponding preview version. Do not use old class files in an output directory to conclude that source code is compatible with a new JDK.
 
-## 5. Bật Vector API incubator
+## 5. Enabling the Vector API Incubator
 
-Vector API trong JDK 26 được cung cấp qua module **jdk.incubator.vector**. Với chương trình dùng module này nhưng không dùng preview khác, thêm module ở cả compile time và runtime:
+The Vector API in JDK 26 is provided through the **jdk.incubator.vector** module. For a program using this module without other preview features, add the module at both compile time and runtime:
 
     javac --release 26 --add-modules jdk.incubator.vector -d out src/VectorDemo.java
     java --add-modules jdk.incubator.vector -cp out VectorDemo
 
-Nếu một chương trình đồng thời dùng Vector API và cú pháp hoặc API preview, kết hợp cả hai nhóm cờ:
+If a program uses both the Vector API and preview syntax or APIs, combine both sets of flags:
 
     javac --enable-preview --release 26 --add-modules jdk.incubator.vector -d out src/VectorDemo.java
     java --enable-preview --add-modules jdk.incubator.vector -cp out VectorDemo
 
-Trong mã nguồn, chương trình có thể import các lớp thuộc **jdk.incubator.vector**. Nếu dùng dự án module có **module-info.java**, khai báo phụ thuộc module tương ứng theo cấu trúc dự án; các lệnh trên minh họa trường hợp chạy trên class path.
+In source code, the program can import classes from **jdk.incubator.vector**. If using a modular project with **module-info.java**, declare the module dependency according to the project structure; the commands above illustrate running on the class path.
 
-Có thể xác nhận module tồn tại trong JDK đang được gọi bằng:
+You can confirm the module exists in the JDK being invoked with:
 
     java --list-modules | Select-String 'jdk.incubator.vector'
 
-Incubator không đồng nghĩa với preview. Vector API được đánh dấu incubating và tài liệu cảnh báo module có thể bị loại bỏ trong một release tương lai. Vì thế, hãy giới hạn việc dùng API này trong thử nghiệm hoặc thành phần mà dự án chấp nhận rủi ro thay đổi. Không đưa API incubator thành phụ thuộc sản phẩm ổn định nếu chưa có quyết định kỹ thuật rõ ràng và phương án thay thế.
+Incubator is not synonymous with preview. The Vector API is marked incubating, and the documentation warns that the module may be removed in a future release. Therefore, limit usage of this API to experiments or components where the project accepts the risk of change. Do not make an incubator API a dependency of a stable product without an explicit technical decision and a fallback plan.
 
-## 6. Đồng bộ IDE và build tool
+## 6. Synchronizing the IDE and Build Tool
 
-Trong IDE, kiểm tra riêng các cấu hình sau:
+In your IDE, check each of the following settings separately:
 
-- **Project SDK/JDK** trỏ đến JDK 26.
-- Mức ngôn ngữ và compiler dùng release 26.
-- Cấu hình compiler truyền **--enable-preview** cho source set có dùng preview.
-- Cấu hình chạy ứng dụng và cấu hình chạy test truyền **--enable-preview** cho JVM.
-- Nếu dùng Vector API, compiler và runtime đều resolve **jdk.incubator.vector** bằng **--add-modules** hoặc cấu hình module tương ứng.
+- **Project SDK/JDK** points to JDK 26.
+- Language level and compiler use release 26.
+- Compiler settings pass **--enable-preview** for source sets that use preview.
+- Application run configurations and test run configurations pass **--enable-preview** to the JVM.
+- If using the Vector API, both compiler and runtime resolve **jdk.incubator.vector** via **--add-modules** or the corresponding module configuration.
 
-Với Gradle, toolchain giúp chỉ định JDK dùng để biên dịch. Ví dụ Groovy DSL:
+With Gradle, toolchains specify the JDK used to compile. Groovy DSL example:
 
     java {
         toolchain {
@@ -133,46 +133,46 @@ Với Gradle, toolchain giúp chỉ định JDK dùng để biên dịch. Ví d�
         jvmArgs("--enable-preview")
     }
 
-Đây là cấu hình cho dự án có chủ ý dùng preview. Nếu dự án chỉ dùng tính năng final, bỏ **--enable-preview** khỏi compiler và JVM. Phiên bản Gradle wrapper cũng phải hỗ trợ JDK 26; toolchain không tự nâng cấp Gradle hoặc bảo đảm một wrapper cũ tương thích.
+This configuration is for a project that intentionally uses preview features. If the project only uses final features, remove **--enable-preview** from the compiler and JVM. The Gradle wrapper version must also support JDK 26; a toolchain does not automatically upgrade Gradle or guarantee that an old wrapper is compatible.
 
-Với Maven hoặc IDE khác, áp dụng cùng nguyên tắc: cấu hình compiler release 26, bật preview ở compiler, rồi truyền cờ preview cho test runner và application runner. Kiểm tra log của build để xác nhận compiler và JVM thực sự được khởi chạy từ JDK mong muốn. Chỉ đặt **JAVA_HOME** ở terminal không thay thế được cấu hình toolchain hoặc JDK của build daemon.
+With Maven or other IDEs, apply the same principle: configure compiler release 26, enable preview in the compiler, and pass the preview flag to the test runner and application runner. Inspect build logs to confirm the compiler and JVM are actually launched from the desired JDK. Setting **JAVA_HOME** in a terminal alone does not replace toolchain or build daemon JDK settings.
 
-## 7. Xử lý lỗi thường gặp
+## 7. Troubleshooting Common Errors
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | How to Check and Fix |
 |---|---|---|
-| **invalid source release: 26** | javac đang chạy từ JDK thấp hơn 26 | Kiểm tra **javac --version** và đường dẫn bằng **Get-Command javac -All**; sửa PATH hoặc toolchain |
-| Compiler báo preview features are disabled | Thiếu cờ preview khi biên dịch | Dùng javac 26 với **--enable-preview --release 26** |
-| JVM báo preview features are not enabled | Compiler đã bật preview nhưng lệnh chạy thiếu cờ | Thêm **--enable-preview** vào lệnh java, test hoặc run configuration |
-| **UnsupportedClassVersionError** liên quan preview | Class file preview được tạo bởi release khác với JVM đang chạy | Xóa output cũ, chọn cùng feature release JDK và biên dịch lại |
-| Không tìm thấy **jdk.incubator.vector** | Module chưa được resolve hoặc compiler/runtime đang dùng JDK khác | Kiểm tra **java --list-modules**, đường dẫn JDK và thêm **--add-modules jdk.incubator.vector** ở cả hai phía |
-| Terminal chạy đúng nhưng IDE/test thất bại | IDE, build daemon hoặc test worker dùng JDK/cờ JVM khác | Kiểm tra Project SDK, Gradle/Maven toolchain và JVM arguments của test/run task |
+| **invalid source release: 26** | `javac` is running from a JDK older than 26 | Check **javac --version** and paths via **Get-Command javac -All**; fix `PATH` or toolchain |
+| Compiler reports preview features are disabled | Missing preview flag at compile time | Use `javac` 26 with **--enable-preview --release 26** |
+| JVM reports preview features are not enabled | Compiler enabled preview, but the run command lacks the flag | Add **--enable-preview** to the `java` command, test runner, or run configuration |
+| **UnsupportedClassVersionError** related to preview | Preview class files were built by a different release than the running JVM | Delete old output, select the same JDK feature release, and recompile |
+| Cannot find **jdk.incubator.vector** | Module is not resolved, or compiler/runtime use different JDKs | Check **java --list-modules**, JDK paths, and add **--add-modules jdk.incubator.vector** on both sides |
+| Terminal succeeds but IDE/tests fail | IDE, build daemon, or test worker uses a different JDK/JVM flags | Check Project SDK, Gradle/Maven toolchain, and test/run task JVM arguments |
 
-Khi đổi phiên bản JDK hoặc trạng thái preview, hãy xóa thư mục output cũ trước khi biên dịch lại để tránh chạy nhầm class file đã tạo từ cấu hình trước. Trên PowerShell có thể dùng:
+When switching JDK versions or preview status, delete the old output directory before recompiling to avoid accidentally running class files built under a previous configuration. On PowerShell you can run:
 
     Remove-Item -Recurse -Force out -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force out | Out-Null
 
-Trên Linux hoặc macOS, lệnh tương đương là **rm -rf out** rồi tạo lại thư mục output. Chỉ xóa thư mục build của dự án đang thực hành; không xóa thư mục cài JDK hoặc cache dùng chung để xử lý lỗi phiên bản.
+On Linux or macOS, the equivalent is **rm -rf out** followed by recreating the output directory. Delete only the build directory of the practice project; do not delete JDK installation directories or shared caches to fix version errors.
 
-## 8. Quy trình thực hành đề xuất
+## 8. Recommended Practice Workflow
 
-1. Đọc JEP hoặc API Specification của đúng JDK release và xác định trạng thái final, preview hay incubator.
-2. Kiểm tra **java --version**, **javac --version**, **JAVA_HOME** và đường dẫn executable.
-3. Chọn đúng cờ: mã final dùng **--release 26**; preview dùng thêm **--enable-preview** ở compile và run; Vector API dùng thêm **--add-modules jdk.incubator.vector** ở compile và run.
-4. Làm sạch output, biên dịch lại bằng JDK 26 và chạy bằng JDK 26.
-5. Chạy lại test qua chính build tool/IDE sẽ dùng trong dự án, vì môi trường của test runner có thể khác terminal.
-6. Ghi nhận phiên bản JDK và các cờ cần thiết trong hướng dẫn chạy dự án để người khác tái tạo được môi trường.
+1. Read the JEP or API Specification for the exact JDK release and identify whether the feature is final, preview, or incubator.
+2. Check **java --version**, **javac --version**, **JAVA_HOME**, and executable paths.
+3. Choose the right flags: final code uses **--release 26**; preview adds **--enable-preview** at compile and run; the Vector API adds **--add-modules jdk.incubator.vector** at compile and run.
+4. Clean output, recompile with JDK 26, and run with JDK 26.
+5. Re-run tests via the exact build tool/IDE that the project will use, since the test runner's environment may differ from the terminal.
+6. Document the JDK version and required flags in the project run instructions so others can reproduce the environment.
 
-Trước khi kết luận một tính năng đã hoạt động, cần xác nhận cả ba điều: đúng JDK release, đúng cờ tại từng giai đoạn, và đúng trạng thái của tính năng trong tài liệu chính thức. Quy trình này áp dụng cho các bài thực hành HTTP, pattern matching, structured concurrency, Vector API, bảo mật và JVM trong module Java 26; nó giúp tránh nhầm một thử nghiệm preview/incubator với API đã ổn định.
+Before concluding that a feature works, confirm all three points: the right JDK release, the right flags at every stage, and the exact feature status in official documentation. This workflow applies across the HTTP, pattern matching, structured concurrency, Vector API, security, and JVM exercises in the Java 26 module; it prevents mistaking a preview/incubator experiment for a stabilized API.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 — Java Language Updates](https://docs.oracle.com/en/java/javase/26/language/java-se-language-updates.pdf): trạng thái tính năng ngôn ngữ và cách biên dịch/chạy preview.
-- [JDK 26 — The javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): tùy chọn **--release**, **--enable-preview** và **--add-modules**.
-- [JDK 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): tùy chọn runtime và source-file mode.
-- [JDK 26 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/26/language/primitive-types-patterns-instanceof-switch.html): trạng thái preview của JEP 530.
-- [JDK 26 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): xác nhận đây là preview API.
-- [JDK 26 — Vector API package](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): trạng thái incubator của Vector API.
+- [Java SE 26 — Java Language Updates](https://docs.oracle.com/en/java/javase/26/language/java-se-language-updates.pdf): language feature status and how to compile/run preview features.
+- [JDK 26 — The javac Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): **--release**, **--enable-preview**, and **--add-modules** options.
+- [JDK 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): runtime options and source-file mode.
+- [JDK 26 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/26/language/primitive-types-patterns-instanceof-switch.html): preview status of JEP 530.
+- [JDK 26 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): confirmation that this is a preview API.
+- [JDK 26 — Vector API package](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html): incubator status of the Vector API.
 
-Các lệnh và trạng thái trong bài được đối chiếu với tài liệu JDK 26 hiện hành tại ngày 27-11-2026. Khi thực hành trên release khác, hãy thay số release và kiểm tra lại JEP/API tương ứng trước khi dùng cờ hoặc mã nguồn preview.
+The commands and statuses in this lesson were checked against current JDK 26 documentation as of 27-11-2026. When practicing on another release, update the release number and re-check the corresponding JEPs/APIs before using preview flags or source code.

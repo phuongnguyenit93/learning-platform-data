@@ -1,31 +1,31 @@
-# Đặc tính dựa trên giá trị và tránh phụ thuộc định danh
+# Value-Based Characteristics and Avoiding Identity Dependence
 
-Trong Java 9, các factory method `List.of()`, `Set.of()`, `Map.of()`, `Map.ofEntries()` và `Map.entry()` tạo ra các collection hoặc entry không cho phép sửa đổi. Các đối tượng collection được tạo theo cách này có **đặc tính dựa trên giá trị (value-based)**: chương trình nên xem chúng là giá trị được xác định bởi nội dung, thay vì dựa vào danh tính của từng object.
+In Java 9, the `List.of()`, `Set.of()`, `Map.of()`, `Map.ofEntries()`, and `Map.entry()` factory methods create unmodifiable collections or entries. Collection objects created this way have **value-based characteristics**: programs should treat them as values defined by their contents rather than relying on the identity of individual objects.
 
-Điều này ảnh hưởng trực tiếp đến cách so sánh, lưu trữ và đồng bộ hóa. Hãy dùng `equals()` và `hashCode()` để làm việc với giá trị. Tránh dùng tham chiếu collection làm khóa đồng bộ và không dựa vào việc hai lần gọi factory có trả về cùng một instance hay không.
+This directly affects comparison, storage, and synchronization. Use `equals()` and `hashCode()` when working with values. Avoid using collection references as synchronization locks, and do not rely on whether two factory calls return the same instance.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu sự khác nhau giữa equality theo giá trị và identity của object.
-- Nhận biết các factory method collection được bổ sung trong Java 9.
-- Nắm các đặc điểm không cho sửa đổi, từ chối `null`, xử lý phần tử hoặc key trùng và thứ tự duyệt.
-- Tránh các thao tác phụ thuộc identity như so sánh tham chiếu, identity hash code và đồng bộ hóa trên chính collection.
-- Chọn đúng collection factory và kiểm thử theo hợp đồng API.
+- Understand the difference between value-based equality and object identity.
+- Recognize the collection factory methods introduced in Java 9.
+- Master the characteristics of unmodifiability, `null` rejection, handling duplicate elements or keys, and iteration order.
+- Avoid identity-dependent operations such as reference comparisons, identity hash codes, and synchronizing on the collection itself.
+- Choose the right collection factory and test against the API contract.
 
-## 1. Value-based nghĩa là gì?
+## 1. What Does Value-Based Mean?
 
-Java có hai cách nhìn khác nhau về object:
+Java has two different perspectives on objects:
 
-| Cách nhìn | Câu hỏi | Cách kiểm tra |
+| Perspective | Question | How to check |
 | --- | --- | --- |
-| Equality theo giá trị | Hai object có biểu diễn cùng nội dung hay không? | `equals()` và `hashCode()` |
-| Identity | Hai biến có cùng trỏ đến một object cụ thể hay không? | `==`, `System.identityHashCode()` và các thao tác dựa trên monitor của object |
+| Value equality | Do two objects represent the same content? | `equals()` and `hashCode()` |
+| Identity | Do two variables point to the exact same object? | `==`, `System.identityHashCode()`, and operations based on the object's monitor |
 
-Với một value-based object, hợp đồng API yêu cầu chương trình quan tâm đến giá trị mà object biểu diễn. Danh tính của instance không phải một phần của hợp đồng. Vì vậy, không được giả định rằng hai lần tạo collection có cùng nội dung sẽ tạo ra hai object khác nhau, hoặc luôn tạo ra cùng một object.
+For a value-based object, the API contract requires the program to care about the value the object represents. Instance identity is not part of the contract. Therefore, you must not assume that two collection creations with the same content will produce two distinct objects, or always produce the same object.
 
-Factory có thể tạo instance mới hoặc tái sử dụng instance phù hợp. Cách triển khai cụ thể có thể thay đổi giữa các phiên bản Java hoặc giữa các lần chạy. Chương trình dựa vào identity sẽ trở nên không ổn định dù nội dung collection không đổi.
+The factory may create a new instance or reuse an appropriate instance. The exact implementation may vary across Java versions or across runs. Programs that rely on identity become unstable even when the collection contents do not change.
 
-Ví dụ về equality theo giá trị:
+Example of value equality:
 
 ~~~java
 List<String> first = List.of("Java", "Kotlin");
@@ -34,52 +34,52 @@ List<String> second = List.of("Java", "Kotlin");
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai list có cùng phần tử theo cùng thứ tự nên `equals()` trả về `true`. Đây là hợp đồng cần dùng khi so sánh nội dung. Không cần và không nên kiểm tra xem hai biến có trỏ đến cùng một instance hay không.
+Both lists have the same elements in the same order, so `equals()` returns `true`. This is the contract to use when comparing contents. There is no need—and you should not—check whether the two variables point to the same instance.
 
-## 2. Các factory method collection trong Java 9
+## 2. Collection Factory Methods in Java 9
 
-Java 9 cung cấp các factory method tĩnh để tạo collection ngắn gọn, không cho sửa đổi:
+Java 9 provides static factory methods to create concise, unmodifiable collections:
 
-| API | Kết quả | Đặc điểm chính |
+| API | Result | Key characteristics |
 | --- | --- | --- |
-| `List.of(e1, e2, ...)` | `List<E>` | Giữ thứ tự phần tử; cho phép phần tử trùng; từ chối `null` |
-| `Set.of(e1, e2, ...)` | `Set<E>` | Không cho phần tử trùng theo `equals()`; thứ tự duyệt không được bảo đảm; từ chối `null` |
-| `Map.of(k1, v1, ...)` | `Map<K,V>` | Key phải duy nhất theo `equals()`; value có thể trùng; thứ tự duyệt không được bảo đảm; từ chối key/value `null` |
-| `Map.ofEntries(entry1, entry2, ...)` | `Map<K,V>` | Tạo map từ nhiều `Map.Entry`; key phải duy nhất; từ chối entry, key hoặc value `null` |
-| `Map.entry(key, value)` | `Map.Entry<K,V>` | Tạo entry không cho thay key/value; từ chối key/value `null`; bản thân entry có đặc tính value-based |
+| `List.of(e1, e2, ...)` | `List<E>` | Preserves element order; allows duplicates; rejects `null` |
+| `Set.of(e1, e2, ...)` | `Set<E>` | Disallows duplicate elements per `equals()`; iteration order not guaranteed; rejects `null` |
+| `Map.of(k1, v1, ...)` | `Map<K,V>` | Keys must be unique per `equals()`; values may duplicate; iteration order not guaranteed; rejects `null` keys/values |
+| `Map.ofEntries(entry1, entry2, ...)` | `Map<K,V>` | Creates a map from multiple `Map.Entry`; keys must be unique; rejects `null` entries, keys, or values |
+| `Map.entry(key, value)` | `Map.Entry<K,V>` | Creates an entry disallowing key/value changes; rejects `null` keys/values; the entry itself is value-based |
 
-`List.of()`, `Set.of()` và `Map.of()` cũng có overload không tham số để tạo collection rỗng. Các API trả về interface chuẩn (`List`, `Set`, `Map`, `Map.Entry`); không nên phụ thuộc vào class triển khai nội bộ.
+`List.of()`, `Set.of()`, and `Map.of()` also have zero-parameter overloads to create empty collections. These APIs return standard interfaces (`List`, `Set`, `Map`, `Map.Entry`); do not rely on internal implementation classes.
 
 ### 2.1. `List.of()`
 
-`List.of()` tạo list không cho sửa đổi và giữ nguyên thứ tự phần tử được truyền vào. Phần tử trùng được phép:
+`List.of()` creates an unmodifiable list and preserves the order of passed elements. Duplicate elements are allowed:
 
 ~~~java
 List<String> languages = List.of("Java", "Java", "Kotlin");
 System.out.println(languages);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Java, Java, Kotlin]
 ~~~
 
-List so sánh theo thứ tự: hai list chỉ bằng nhau theo `equals()` nếu có cùng số phần tử và các phần tử tương ứng bằng nhau theo đúng thứ tự.
+Lists compare in order: two lists are equal under `equals()` only if they have the same number of elements and corresponding elements are equal in the exact same order.
 
 ### 2.2. `Set.of()`
 
-`Set.of()` tạo set không cho sửa đổi. Hai phần tử được xem là trùng nếu chúng bằng nhau theo `equals()`. Nếu đối số có phần tử trùng, factory ném `IllegalArgumentException` thay vì âm thầm loại bỏ một phần tử.
+`Set.of()` creates an unmodifiable set. Two elements are considered duplicates if they are equal under `equals()`. If arguments contain duplicate elements, the factory throws `IllegalArgumentException` instead of silently dropping one.
 
 ~~~java
 Set<String> languages = Set.of("Java", "Kotlin", "Go");
 ~~~
 
-Set không cam kết thứ tự duyệt cho collection tạo bởi `Set.of()`. Không viết logic hoặc bài kiểm thử giả định phần tử sẽ luôn được duyệt theo thứ tự truyền vào.
+Set does not guarantee iteration order for collections created by `Set.of()`. Do not write logic or tests assuming elements will always be iterated in the order passed.
 
 ### 2.3. `Map.of()`
 
-`Map.of()` nhận các cặp key/value. Key phải duy nhất theo `equals()`; value không cần duy nhất. Nếu có key trùng, factory ném `IllegalArgumentException`.
+`Map.of()` accepts key/value pairs. Keys must be unique under `equals()`; values do not need to be unique. If duplicate keys exist, the factory throws `IllegalArgumentException`.
 
 ~~~java
 Map<String, Integer> versions = Map.of(
@@ -91,11 +91,11 @@ Map<String, Integer> versions = Map.of(
 System.out.println(versions.get("Java")); // 9
 ~~~
 
-Các overload trực tiếp của `Map.of()` hỗ trợ tối đa 10 cặp key/value. Khi cần tạo map từ nhiều hơn 10 cặp, dùng `Map.ofEntries()`.
+The direct overloads of `Map.of()` support up to 10 key/value pairs. When creating a map from more than 10 pairs, use `Map.ofEntries()`.
 
-### 2.4. `Map.ofEntries()` và `Map.entry()`
+### 2.4. `Map.ofEntries()` and `Map.entry()`
 
-`Map.entry(key, value)` tạo một entry không cho thay đổi key hoặc value. `Map.ofEntries()` nhận các entry này để tạo map:
+`Map.entry(key, value)` creates an entry that does not allow changing the key or value. `Map.ofEntries()` accepts these entries to create a map:
 
 ~~~java
 Map<String, Integer> versions = Map.ofEntries(
@@ -105,30 +105,30 @@ Map<String, Integer> versions = Map.ofEntries(
 );
 ~~~
 
-`Map.ofEntries()` phù hợp khi có nhiều cặp key/value hoặc khi dữ liệu đã có dạng các entry. Nếu hai entry có key bằng nhau theo `equals()`, việc tạo map thất bại với `IllegalArgumentException`.
+`Map.ofEntries()` is suitable when there are many key/value pairs or when data is already in entry form. If two entries have keys equal under `equals()`, map creation fails with `IllegalArgumentException`.
 
-## 3. Các đặc điểm chung cần nhớ
+## 3. Common Characteristics to Remember
 
-### 3.1. Không cho sửa đổi
+### 3.1. Unmodifiable
 
-Collection được tạo bởi các factory trên không hỗ trợ thao tác thay đổi cấu trúc hoặc thay phần tử. Các lời gọi như `add`, `remove`, `clear`, `set`, `put` hoặc `replace` sẽ ném `UnsupportedOperationException`.
+Collections created by the factories above do not support operations that alter structure or replace elements. Calls like `add`, `remove`, `clear`, `set`, `put`, or `replace` throw `UnsupportedOperationException`.
 
 ~~~java
 List<String> names = List.of("An", "Binh");
 names.add("Chi"); // UnsupportedOperationException
 ~~~
 
-Không nên dùng một lời gọi mutator để kiểm tra xem collection có cho sửa đổi hay không trong luồng nghiệp vụ. Hãy chọn đúng loại collection từ đầu và thiết kế API theo hợp đồng không cho sửa đổi.
+Do not call a mutator just to check whether a collection is modifiable in business logic. Choose the right collection type from the start and design APIs around the unmodifiable contract.
 
-### 3.2. Không chấp nhận `null`
+### 3.2. Rejects `null`
 
-`List.of()` và `Set.of()` từ chối phần tử `null`. `Map.of()` và `Map.entry()` từ chối cả key `null` lẫn value `null`. `Map.ofEntries()` cũng từ chối entry `null` và các entry có key hoặc value `null`.
+`List.of()` and `Set.of()` reject `null` elements. `Map.of()` and `Map.entry()` reject both `null` keys and `null` values. `Map.ofEntries()` also rejects `null` entries and entries with `null` keys or values.
 
-Đầu vào không hợp lệ sẽ gây `NullPointerException` ngay trong quá trình tạo collection. Nếu miền dữ liệu cần biểu diễn giá trị vắng mặt, hãy biểu diễn trạng thái đó rõ ràng bằng kiểu dữ liệu phù hợp hoặc chọn một implementation có hợp đồng hỗ trợ `null`; đừng truyền `null` vào các factory này.
+Invalid input causes `NullPointerException` right during collection creation. If the data domain needs to represent absent values, express that state explicitly with an appropriate data type or choose an implementation whose contract supports `null`; do not pass `null` into these factories.
 
-### 3.3. Collection không cho sửa đổi không có nghĩa là bất biến sâu
+### 3.3. Unmodifiable collections do not mean deeply immutable
 
-Factory bảo vệ cấu trúc collection, không tự biến các object bên trong thành immutable. Nếu phần tử là object có thể thay đổi, trạng thái nội bộ của phần tử vẫn có thể thay đổi sau khi collection được tạo.
+Factories protect the collection structure, not automatically turning inner objects immutable. If an element is a mutable object, the element's internal state can still change after the collection is created.
 
 ~~~java
 final class Profile {
@@ -153,25 +153,25 @@ profile.rename("Lan Nguyen");
 System.out.println(profiles.get(0).displayName()); // Lan Nguyen
 ~~~
 
-List vẫn giữ nguyên phần tử `profile` và không cho thay cấu trúc, nhưng object `Profile` bên trong đã thay đổi. Đây là tính không cho sửa đổi ở cấp collection, không phải deep immutability.
+The List still holds the `profile` element and prevents structural changes, but the `Profile` object inside has changed. This is collection-level unmodifiability, not deep immutability.
 
-Nếu phần tử được dùng làm key của map hoặc thành viên của set, cần đặc biệt thận trọng khi trạng thái có thể thay đổi làm thay đổi `equals()` hoặc `hashCode()`. Thay đổi đó có thể khiến việc tra cứu hoặc kiểm tra membership không còn hoạt động như mong đợi.
+If an element is used as a map key or set member, be especially cautious when mutable state can change `equals()` or `hashCode()`. Such changes can cause lookup or membership checks to stop working as expected.
 
-### 3.4. Thứ tự duyệt
+### 3.4. Iteration order
 
-- `List.of()` giữ thứ tự phần tử theo đối số.
-- `Set.of()` không cam kết thứ tự duyệt.
-- `Map.of()` và `Map.ofEntries()` không cam kết thứ tự duyệt entry.
+- `List.of()` preserves element order according to the arguments.
+- `Set.of()` does not guarantee iteration order.
+- `Map.of()` and `Map.ofEntries()` do not guarantee entry iteration order.
 
-Chỉ dựa vào thứ tự khi hợp đồng API bảo đảm điều đó. Nếu cần kết quả có thứ tự cụ thể, hãy chọn một implementation có hợp đồng thứ tự phù hợp và kiểm thử theo hợp đồng ấy.
+Only rely on ordering when the API contract guarantees it. If a result with a specific order is needed, choose an implementation with an appropriate ordering contract and test against that contract.
 
-## 4. Tránh phụ thuộc vào identity
+## 4. Avoiding Identity Dependence
 
-Đặc tính value-based của các collection factory có ba hệ quả thực tế.
+The value-based nature of collection factories has three practical consequences.
 
-### 4.1. Không dùng `==` để so sánh nội dung
+### 4.1. Do not use `==` to compare contents
 
-`==` kiểm tra hai tham chiếu có cùng trỏ đến một object hay không. Nó không kiểm tra hai collection có cùng phần tử hay không.
+`==` checks whether two references point to the same object. It does not check whether two collections have the same elements.
 
 ~~~java
 List<String> first = List.of("Java", "Kotlin");
@@ -180,60 +180,60 @@ List<String> second = List.of("Java", "Kotlin");
 boolean sameContents = first.equals(second);
 ~~~
 
-Dùng `equals()` cho equality theo giá trị. Không viết logic nghiệp vụ dựa trên kết quả `first == second`, vì identity của instance không được factory cam kết.
+Use `equals()` for value equality. Do not write business logic based on the result of `first == second`, because instance identity is not guaranteed by the factory.
 
-### 4.2. Không dựa vào identity hash code
+### 4.2. Do not rely on identity hash code
 
-`System.identityHashCode(object)` tạo hash code gắn với identity của object, không phải hash code theo nội dung mà collection dùng trong hợp đồng `hashCode()`. Với value-based collection, identity không phải dữ liệu ổn định để phân loại hoặc so sánh.
+`System.identityHashCode(object)` produces a hash code tied to object identity, not the content-based hash code that collections use under the `hashCode()` contract. For value-based collections, identity is not stable data for classification or comparison.
 
-Nếu cần hash theo giá trị, dùng `collection.hashCode()` và bảo đảm các object phần tử có `equals()`/`hashCode()` nhất quán. Không dùng identity hash code để tạo ID nghiệp vụ hoặc để quyết định hai collection có cùng nội dung.
+If a value-based hash is needed, use `collection.hashCode()` and ensure element objects have consistent `equals()`/`hashCode()`. Do not use identity hash codes to generate business IDs or decide whether two collections have the same contents.
 
-### 4.3. Không đồng bộ hóa trên collection value-based
+### 4.3. Do not synchronize on value-based collections
 
-Không dùng chính collection được tạo bởi các factory này làm monitor:
+Do not use the collection created by these factories as a monitor:
 
 ~~~java
 synchronized (List.of("Java", "Kotlin")) {
-    // Không dùng collection value-based làm khóa đồng bộ.
+    // Do not use a value-based collection as a synchronization lock.
 }
 ~~~
 
-Việc đồng bộ hóa dựa trên identity của object. Khi identity không thuộc hợp đồng, hai đoạn mã có thể không khóa cùng monitor như người viết mong đợi.
+Synchronization relies on object identity. When identity is not part of the contract, two pieces of code may not lock on the same monitor as the author expects.
 
-Nếu cần khóa, tạo một object chuyên dụng có identity ổn định và giữ nó ở phạm vi phù hợp:
+If a lock is needed, create a dedicated object with stable identity and keep it in an appropriate scope:
 
 ~~~java
 private static final Object LOCK = new Object();
 
 void updateSharedState() {
     synchronized (LOCK) {
-        // Đọc hoặc cập nhật trạng thái dùng chung.
+        // Read or update shared state.
     }
 }
 ~~~
 
-Trong ứng dụng cần cơ chế đồng bộ phức tạp hơn, dùng các công cụ trong `java.util.concurrent` phù hợp với bài toán. Collection value-based vẫn chỉ đóng vai trò lưu trữ dữ liệu.
+In applications needing more complex synchronization mechanisms, use tools in `java.util.concurrent` suited to the problem. Value-based collections still serve only as data storage.
 
-## 5. Phân biệt với wrapper không cho sửa đổi
+## 5. Distinguishing from Unmodifiable Wrappers
 
-`Collections.unmodifiableList(list)` tạo một view không cho sửa đổi thông qua wrapper. Nếu một đoạn mã khác vẫn giữ tham chiếu đến list gốc và sửa nó, view sẽ phản ánh thay đổi đó.
+`Collections.unmodifiableList(list)` creates an unmodifiable view through the wrapper. If another piece of code still holds a reference to the original list and modifies it, the view reflects those changes.
 
-Ngược lại, `List.of(e1, e2, ...)` tạo một list không cho sửa đổi từ các phần tử được cung cấp; nó không phải view có thể quan sát một list nguồn đang tiếp tục thay đổi. Tuy nhiên, các object phần tử vẫn có thể mutable như đã trình bày.
+By contrast, `List.of(e1, e2, ...)` creates an unmodifiable list from the provided elements; it is not a view observing a source list that continues to change. However, element objects can still be mutable as explained above.
 
-| Tiêu chí | Factory `List.of()` | `Collections.unmodifiableList(source)` |
+| Criterion | `List.of()` factory | `Collections.unmodifiableList(source)` |
 | --- | --- | --- |
-| Sửa cấu trúc qua collection trả về | Không hỗ trợ | Không hỗ trợ qua wrapper |
-| Thay đổi list nguồn bên ngoài | Không có list nguồn được bọc làm view | Có thể phản ánh thay đổi của `source` |
-| Identity của collection trả về | Value-based; không được dựa vào identity | Không nên giả định về chi tiết identity ngoài hợp đồng wrapper |
-| Trạng thái phần tử | Phần tử có thể mutable | Phần tử có thể mutable |
+| Modifying structure via returned collection | Unsupported | Unsupported via wrapper |
+| External changes to source list | No source list wrapped as a view | Can reflect changes to `source` |
+| Identity of returned collection | Value-based; must not rely on identity | Should not assume identity details beyond wrapper contract |
+| Element state | Elements may be mutable | Elements may be mutable |
 
-Chọn factory khi cần một collection không cho sửa đổi được tạo trực tiếp từ các giá trị đầu vào. Chọn unmodifiable view khi cần cung cấp quyền đọc thông qua một wrapper của collection đang được quản lý ở nơi khác và chấp nhận rằng thay đổi từ nguồn sẽ được nhìn thấy.
+Choose a factory when you need an unmodifiable collection created directly from input values. Choose an unmodifiable view when you need to grant read access through a wrapper over a collection managed elsewhere and accept that changes from the source will be visible.
 
-## 6. Ví dụ hoàn chỉnh chạy trên Java 9
+## 6. Complete Example Running on Java 9
 
-Ví dụ dưới đây minh họa factory method, equality theo giá trị và một số điều kiện đầu vào. Chương trình không kiểm tra identity và không phụ thuộc thứ tự duyệt của `Set` hoặc `Map`.
+The example below demonstrates factory methods, value equality, and several input conditions. The program does not inspect identity and does not depend on the iteration order of `Set` or `Map`.
 
-**Tệp:** `CollectionValueBasedDemo.java`
+**File:** `CollectionValueBasedDemo.java`
 
 ~~~java
 import java.util.List;
@@ -285,7 +285,7 @@ public class CollectionValueBasedDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~text
 javac --release 9 CollectionValueBasedDemo.java
@@ -306,41 +306,41 @@ duplicate map key
 null elements are rejected
 ~~~
 
-Output không in toàn bộ `Set` hoặc `Map`, vì thứ tự duyệt của các collection đó không được bảo đảm. Dòng `true` thứ nhất là kết quả so sánh hai list bằng `equals()`.
+The output does not print the entire `Set` or `Map`, because iteration order for those collections is not guaranteed. The first `true` line is the result of comparing two lists using `equals()`.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng `==` để so sánh hai collection | Nhầm identity với equality theo giá trị | Dùng `equals()` |
-| Dùng collection làm khóa `synchronized` | Monitor dựa trên identity của object | Tạo khóa riêng, có identity ổn định |
-| Dùng `System.identityHashCode()` làm hash nội dung | Identity hash code không phản ánh hợp đồng giá trị của collection | Dùng `hashCode()` |
-| Truyền phần tử trùng vào `Set.of()` | Set factory yêu cầu phần tử duy nhất theo `equals()` | Loại trùng hoặc chọn API có hành vi xử lý trùng đúng với yêu cầu |
-| Truyền key trùng vào `Map.of()` hoặc `Map.ofEntries()` | Map không thể có hai mapping cùng key theo `equals()` | Chuẩn hóa key trước khi tạo map |
-| Truyền `null` vào factory | Các factory này không hỗ trợ null | Kiểm tra dữ liệu hoặc chọn collection có hợp đồng null phù hợp |
-| Gọi `add`, `remove` hoặc `put` | Collection factory không hỗ trợ sửa đổi | Tạo collection mutable riêng nếu nghiệp vụ cần cập nhật |
-| Giả định Set/Map duyệt theo thứ tự đầu vào | API không cam kết thứ tự đó | Dùng implementation có hợp đồng thứ tự phù hợp |
-| Nghĩ phần tử bên trong cũng immutable | Collection chỉ bảo vệ cấu trúc | Dùng phần tử immutable hoặc sao chép dữ liệu khi cần bất biến sâu |
+| Using `==` to compare two collections | Confusing identity with value equality | Use `equals()` |
+| Using a collection as a `synchronized` lock | Monitor depends on object identity | Create a dedicated lock with stable identity |
+| Using `System.identityHashCode()` as a content hash | Identity hash code does not reflect the collection's value contract | Use `hashCode()` |
+| Passing duplicate elements to `Set.of()` | Set factory requires unique elements per `equals()` | Deduplicate or choose an API with duplicate behavior matching requirements |
+| Passing duplicate keys to `Map.of()` or `Map.ofEntries()` | A Map cannot have two mappings with the same key per `equals()` | Normalize keys before creating the map |
+| Passing `null` to a factory | These factories do not support null | Validate data or choose a collection with an appropriate null contract |
+| Calling `add`, `remove`, or `put` | Factory collections do not support modification | Create a separate mutable collection if business logic requires updates |
+| Assuming Set/Map iterates in input order | API does not guarantee that order | Use an implementation with an appropriate ordering contract |
+| Assuming inner elements are also immutable | Collection only protects structure | Use immutable elements or copy data when deep immutability is required |
 
-## 8. Quy tắc thực hành
+## 8. Practical Rules
 
-1. Dùng `List.of()`, `Set.of()`, `Map.of()` hoặc `Map.ofEntries()` khi dữ liệu cần một collection không cho sửa đổi.
-2. Dùng `equals()` và `hashCode()` để so sánh hoặc làm việc với giá trị collection.
-3. Không dựa vào `==`, `System.identityHashCode()` hoặc identity của collection factory.
-4. Không đồng bộ hóa trên collection value-based; dùng một khóa riêng hoặc công cụ đồng bộ thích hợp.
-5. Kiểm tra dữ liệu trùng và `null` trước khi gọi factory nếu dữ liệu đến từ nguồn bên ngoài.
-6. Không giả định thứ tự duyệt của `Set.of()`, `Map.of()` hoặc `Map.ofEntries()`.
-7. Nhớ rằng collection không cho sửa đổi không đồng nghĩa với các phần tử bên trong cũng bất biến.
-8. Chọn `Collections.unmodifiableList()` khi cần một view đọc-only của một list nguồn đang được quản lý riêng; hiểu rằng view phản ánh thay đổi của nguồn.
+1. Use `List.of()`, `Set.of()`, `Map.of()`, or `Map.ofEntries()` when data requires an unmodifiable collection.
+2. Use `equals()` and `hashCode()` to compare or work with collection values.
+3. Do not rely on `==`, `System.identityHashCode()`, or the identity of factory collections.
+4. Do not synchronize on value-based collections; use a dedicated lock or appropriate synchronization utilities.
+5. Check for duplicates and `null` before calling factories if data comes from external sources.
+6. Do not assume the iteration order of `Set.of()`, `Map.of()`, or `Map.ofEntries()`.
+7. Remember that an unmodifiable collection does not mean inner elements are also immutable.
+8. Choose `Collections.unmodifiableList()` when you need a read-only view of a separately managed source list; understand that the view reflects changes from the source.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-- Hai lần gọi `List.of("Java", "Kotlin")` có được bảo đảm trả về cùng một instance không? Không. Identity không phải một phần của hợp đồng value-based.
-- Khi cần so sánh hai list có cùng nội dung, dùng toán tử hay phương thức nào? Dùng `equals()`.
-- `Set.of("Java", "Java")` có tự loại bỏ phần tử trùng không? Không. Factory ném `IllegalArgumentException`.
-- `Map.of()` có cho phép hai key bằng nhau theo `equals()` không? Không. Key trùng gây `IllegalArgumentException`.
-- Vì sao không nên `synchronized` trên collection tạo bởi `List.of()`? Vì đồng bộ hóa phụ thuộc identity/monitor của object, trong khi identity của instance value-based không được cam kết.
-- `List.of(profile)` có làm object `profile` trở thành immutable không? Không. Cấu trúc list không cho sửa đổi, nhưng object phần tử vẫn có thể thay đổi.
-- `Set.of()` và `Map.of()` có bảo đảm thứ tự duyệt không? Không. Không dựa vào thứ tự đó trong logic ứng dụng.
+- Are two calls to `List.of("Java", "Kotlin")` guaranteed to return the same instance? No. Identity is not part of the value-based contract.
+- Which operator or method should be used to compare two lists for equal contents? Use `equals()`.
+- Does `Set.of("Java", "Java")` automatically remove duplicate elements? No. The factory throws `IllegalArgumentException`.
+- Does `Map.of()` allow two keys equal under `equals()`? No. Duplicate keys cause `IllegalArgumentException`.
+- Why should you not `synchronized` on a collection created by `List.of()`? Because synchronization depends on object identity/monitor, whereas the identity of value-based instances is not guaranteed.
+- Does `List.of(profile)` make the `profile` object immutable? No. The list structure is unmodifiable, but the element object can still change.
+- Do `Set.of()` and `Map.of()` guarantee iteration order? No. Do not rely on that order in application logic.
 
-Điểm cốt lõi: **collection value-based được xác định bởi giá trị, không phải identity của instance**. Hãy so sánh bằng `equals()`, tính hash theo `hashCode()`, và dùng một khóa riêng khi cần đồng bộ hóa. Các factory method Java 9 giúp tạo collection ngắn gọn và không cho sửa đổi, đồng thời yêu cầu chương trình tôn trọng hợp đồng về `null`, phần tử trùng và thứ tự duyệt.
+The core takeaway: **value-based collections are defined by their values, not by instance identity**. Compare with `equals()`, compute hashes with `hashCode()`, and use a dedicated lock when synchronization is needed. Java 9 factory methods provide concise, unmodifiable collection creation while requiring programs to respect contracts regarding `null`, duplicate elements, and iteration order.

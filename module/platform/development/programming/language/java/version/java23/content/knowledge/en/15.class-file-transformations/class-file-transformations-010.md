@@ -1,49 +1,49 @@
-# Giới hạn biến đổi đối với framework và công cụ sinh bytecode
+# Transformation Limits for Frameworks and Bytecode Generators
 
-> Cập nhật ngày 29-11-2026. Class-File API (`java.lang.classfile`) đã ổn định từ JDK 24 theo JEP 484. Bài viết dùng API Java SE 27 hiện hành. Cần phân biệt biến đổi byte của class file trước khi nạp với thay đổi định nghĩa của class đã được JVM nạp; hai công việc này có cơ chế và giới hạn khác nhau.
+> Updated 29-11-2026. The Class-File API (`java.lang.classfile`) has been stable since JDK 24 under JEP 484. This article uses the current Java SE 27 API. Distinguish transforming class file bytes before loading from altering the definition of a class already loaded by the JVM; those two tasks have different mechanisms and limits.
 
-Framework, agent và công cụ sinh bytecode thường cần thay đổi class file để thêm mã đo thời gian, kiểm tra quyền, tạo proxy, dệt lời gọi hoặc sinh lớp lúc chạy. Class-File API cung cấp mô hình cấp cao để đọc, tạo và biến đổi class file mà không phải tự thao tác trực tiếp trên từng byte, chỉ số constant pool hay offset của instruction.
+Frameworks, agents, and bytecode generation tools often need to modify class files to add timing code, permission checks, proxies, call weaving, or runtime-generated classes. The Class-File API provides a high-level model for reading, generating, and transforming class files without manually manipulating individual bytes, constant pool indices, or instruction offsets.
 
-Tuy vậy, một class file được ghi ra thành công chưa chắc có thể nạp, liên kết hoặc hoạt động đúng trong ứng dụng. Công cụ phải tính đến phiên bản class file, verifier của JVM, thuộc tính mở rộng, class loader, module, các class phụ thuộc và quy tắc instrumentation. Đây là những giới hạn cần thiết kế ngay từ đầu khi xây dựng framework hoặc bytecode generator.
+Even so, a class file written successfully to bytes is not guaranteed to load, link, or work properly in an application. Tools must account for class file versions, the JVM verifier, extended attributes, class loaders, modules, dependent classes, and instrumentation rules. These are constraints that must be designed for from the start when building a framework or bytecode generator.
 
-## 1. Phân biệt ba phạm vi biến đổi
+## 1. Distinguishing Three Transformation Scopes
 
-Trước khi chọn API, hãy xác định thời điểm và đối tượng cần biến đổi:
+Before choosing an API, determine when and what you need to transform:
 
-| Phạm vi | Cơ chế | Giới hạn chính |
+| Scope | Mechanism | Key Limitations |
 | --- | --- | --- |
-| Biến đổi file `.class` độc lập trước khi chạy | `ClassFile.parse(...)`, `ClassFile.transformClass(...)`, `ClassFile.build(...)` | Công cụ chịu trách nhiệm ghi file mới, cập nhật các class phụ thuộc và kiểm thử artifact sau biến đổi |
-| Biến đổi class khi JVM đang nạp class | `java.lang.instrument.ClassFileTransformer` kết hợp `Instrumentation.addTransformer(...)` | Transformer phải trả về class file hợp lệ trước khi JVM định nghĩa class; thứ tự transformer và class loader ảnh hưởng kết quả |
-| Thay đổi class đã được nạp | `Instrumentation.retransformClasses(...)` hoặc `redefineClasses(...)` | JVM giới hạn thay đổi cấu trúc class; không thể tùy ý thêm/xóa field, method hoặc đổi quan hệ kế thừa |
+| Transforming standalone `.class` files before execution | `ClassFile.parse(...)`, `ClassFile.transformClass(...)`, `ClassFile.build(...)` | The tool is responsible for writing new files, updating dependent classes, and testing transformed artifacts |
+| Transforming classes while the JVM is loading them | `java.lang.instrument.ClassFileTransformer` combined with `Instrumentation.addTransformer(...)` | The transformer must return a valid class file before the JVM defines the class; transformer ordering and class loaders affect the outcome |
+| Modifying already-loaded classes | `Instrumentation.retransformClasses(...)` or `redefineClasses(...)` | The JVM restricts structural class changes; you cannot arbitrarily add/remove fields, methods, or change inheritance relationships |
 
-Class-File API xử lý cấu trúc byte của class file và tạo ra byte mới. Nó không tự định nghĩa class vào một class loader, không thay thế class đã nạp trong JVM và không tự quản lý vòng đời của Java agent. Nếu cần biến đổi trong lúc nạp hoặc thay đổi class đang chạy, phải kết hợp Class-File API với cơ chế phù hợp của `java.instrument` hoặc class loader do ứng dụng quản lý.
+The Class-File API operates on the byte structure of class files and produces new bytes. It does not define classes into a class loader itself, does not replace already-loaded classes in the JVM, and does not manage the lifecycle of a Java agent. When you need load-time transformation or modification of running classes, combine the Class-File API with the appropriate mechanisms from `java.instrument` or application-managed class loaders.
 
-## 2. Class-File API ổn định và phạm vi hỗ trợ
+## 2. Stable Class-File API and Support Scope
 
-Class-File API nằm trong package `java.lang.classfile` thuộc module `java.base`. Đây là API công khai của Java SE từ JDK 24, không phải API preview và không cần bật `--enable-preview`.
+The Class-File API resides in the `java.lang.classfile` package of the `java.base` module. It is a public Java SE API as of JDK 24, not a preview API, and requires no `--enable-preview`.
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview lần 1 |
-| 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần 2 |
-| 24 | [JEP 484](https://openjdk.org/jeps/484) | API ổn định, đưa vào Java SE |
-| 25–27 | — | API tiếp tục ổn định |
+| 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview 1 |
+| 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview 2 |
+| 24 | [JEP 484](https://openjdk.org/jeps/484) | Stable API, included in Java SE |
+| 25–27 | — | API remains stable |
 
-Các thành phần chính của API gồm:
+Core components of the API include:
 
-- `ClassFile`: ngữ cảnh đọc, biến đổi, tạo và kiểm tra class file.
-- `ClassModel`: mô hình bất biến mô tả một class file đã phân tích.
-- `ClassElement`, `MethodModel`, `FieldModel`, `CodeModel`: các phần tử cấu thành class, method, field và mã lệnh.
-- `ClassBuilder`, `MethodBuilder`, `CodeBuilder`: builder tạo class, method và phần thân method.
-- `ClassTransform`, `MethodTransform`, `CodeTransform`: quy tắc biến đổi các phần tử tương ứng.
+- `ClassFile`: context for reading, transforming, building, and verifying class files.
+- `ClassModel`: immutable model representing a parsed class file.
+- `ClassElement`, `MethodModel`, `FieldModel`, `CodeModel`: elements making up classes, methods, fields, and code instructions.
+- `ClassBuilder`, `MethodBuilder`, `CodeBuilder`: builders for creating classes, methods, and method bodies.
+- `ClassTransform`, `MethodTransform`, `CodeTransform`: rules for transforming the corresponding elements.
 
-API dùng mô hình, builder và transform để giữ phần không thay đổi, đồng thời tạo lại phần cần sửa. Nó quản lý nhiều chi tiết định dạng như constant pool, nhãn lệnh, offset và stack map trong các trường hợp được hỗ trợ. Công cụ vẫn phải xác định đúng thay đổi cần thực hiện và bảo đảm kết quả có ý nghĩa đối với chương trình.
+The API uses models, builders, and transforms to retain unchanged parts while regenerating modified parts. It manages many format details such as the constant pool, instruction labels, offsets, and stack maps in supported cases. Tools still must determine the exact changes to perform and ensure the resulting output makes sense for the program.
 
-## 3. Giới hạn của một phép transform đơn lẻ
+## 3. Limits of a Single Transformation
 
-`ClassFile.transformClass(model, transform)` biến đổi một `ClassModel` thành byte của một class file mới. Transform được gọi trên các phần tử của class và có thể giữ nguyên, loại bỏ hoặc thay thế chúng.
+`ClassFile.transformClass(model, transform)` transforms a `ClassModel` into the bytes of a new class file. The transform is invoked on the elements of the class and can retain, drop, or replace them.
 
-Ví dụ sau loại bỏ các method có tên bắt đầu bằng `debug` khỏi một class file độc lập:
+The following example removes methods whose names start with `debug` from a standalone class file:
 
 ```java
 import java.io.IOException;
@@ -69,7 +69,7 @@ public class RemoveDebugMethods {
         byte[] transformed = classFile.transformClass(model, transform);
         var errors = classFile.verify(transformed);
         if (!errors.isEmpty()) {
-            throw new IllegalStateException("Class file có lỗi verifier: " + errors);
+            throw new IllegalStateException("Class file has verifier errors: " + errors);
         }
 
         Files.write(output, transformed);
@@ -77,68 +77,68 @@ public class RemoveDebugMethods {
 }
 ```
 
-Ví dụ này chỉ biến đổi một class file. Nó không tìm và sửa các class khác đang gọi method đã bị xóa. Nếu `ServiceImpl` gọi `Target.debugTrace()`, việc xóa method khỏi `Target` có thể khiến `ServiceImpl` gặp `NoSuchMethodError` khi liên kết hoặc thực thi. `ClassFile.verify(...)` trên file `Target` không chứng minh toàn bộ ứng dụng không còn tham chiếu đến method đó.
+This example transforms only a single class file. It does not locate and update other classes that call the removed methods. If `ServiceImpl` calls `Target.debugTrace()`, removing the method from `Target` can cause `ServiceImpl` to fail with `NoSuchMethodError` at link time or runtime. `ClassFile.verify(...)` on `Target` does not prove that the rest of the application has no remaining references to that method.
 
-Vì vậy, framework cần phân biệt:
+Therefore, frameworks must distinguish:
 
-- **Thay đổi cục bộ:** sửa phần thân method hoặc thêm metadata không làm thay đổi hợp đồng mà caller nhìn thấy.
-- **Thay đổi hợp đồng:** đổi tên class, method, descriptor, access flag, superclass, interface hoặc xóa thành viên. Các class gọi, reflection, annotation processor, cấu hình framework, service descriptor và dữ liệu tuần tự hóa có thể phụ thuộc vào hợp đồng này.
-- **Thay đổi liên class:** một phép đổi tên hoặc di chuyển class thường yêu cầu cập nhật nhiều class file, module descriptor, tài nguyên và metadata liên quan. Một `ClassTransform` không tự tìm và sửa toàn bộ dependency graph.
+- **Local changes:** modifying a method body or adding metadata without altering the contract seen by callers.
+- **Contract changes:** renaming classes, methods, descriptors, access flags, superclasses, or interfaces, or removing members. Calling classes, reflection, annotation processors, framework configurations, service descriptors, and serialized data may depend on that contract.
+- **Cross-class changes:** renaming or moving a class usually requires updating many class files, module descriptors, resources, and related metadata. A single `ClassTransform` does not automatically search and update the entire dependency graph.
 
-## 4. Biến đổi cấu trúc class đã nạp bị giới hạn
+## 4. Structural Changes to Loaded Classes Are Restricted
 
-Class-File API có thể tạo một class file mới với cấu trúc khác. Nhưng khi dùng `Instrumentation.redefineClasses(...)` hoặc `retransformClasses(...)` để thay đổi class đã nạp, JVM áp dụng quy tắc riêng cho hot swap.
+The Class-File API can produce a new class file with a different structure. However, when using `Instrumentation.redefineClasses(...)` or `retransformClasses(...)` to modify already-loaded classes, the JVM enforces strict rules for hot swapping.
 
-Theo hợp đồng instrumentation, việc redefine class đã nạp không được:
+By the instrumentation contract, redefining an already-loaded class cannot:
 
-- Thêm, xóa hoặc đổi tên field.
-- Thêm, xóa hoặc đổi tên method.
-- Thay đổi chữ ký method.
-- Thay đổi modifier của class, field hoặc method theo phạm vi bị JVM bảo vệ.
-- Thay đổi quan hệ kế thừa.
-- Thay đổi các attribute `NestHost`, `NestMembers`, `Record` hoặc `PermittedSubclasses`.
+- Add, remove, or rename fields.
+- Add, remove, or rename methods.
+- Change method signatures.
+- Change modifiers of classes, fields, or methods in ways restricted by the JVM.
+- Change inheritance relationships.
+- Modify `NestHost`, `NestMembers`, `Record`, or `PermittedSubclasses` attributes.
 
-Các thay đổi thường dùng cho instrumentation là sửa phần thân method, constant pool hoặc attribute trong phạm vi JVM cho phép. Nếu framework cần thêm field trạng thái hoặc method hỗ trợ vào một class đang chạy, `redefineClasses` không phải cơ chế để làm việc đó.
+Changes typically permitted by instrumentation include modifying method bodies, the constant pool, or attributes within JVM-allowed limits. If a framework needs to add state fields or helper methods to a running class, `redefineClasses` is not the mechanism for doing so.
 
-Có thể chọn một hướng khác tùy mục tiêu:
+Depending on the goal, you can choose another approach:
 
-- Biến đổi class file trước khi class được nạp.
-- Dùng custom class loader để định nghĩa một class mới từ byte đã biến đổi.
-- Tạo subclass, proxy hoặc decorator nếu có thể mở rộng qua hợp đồng công khai.
-- Chuyển trạng thái bổ sung sang một bảng ngoài như `ClassValue` hoặc cấu trúc quản lý theo instance, nếu thiết kế cho phép.
-- Lên kế hoạch restart hoặc redeploy nếu cần thay đổi schema của class đang chạy.
+- Transform class files before the classes are loaded.
+- Use a custom class loader to define a new class from transformed bytes.
+- Generate a subclass, proxy, or decorator when extension is possible via a public contract.
+- Move additional state into an external table such as `ClassValue` or an instance-keyed structure, if the design permits.
+- Plan for a restart or redeploy if the schema of a running class must change.
 
-## 5. Class loader và module là một phần của hợp đồng
+## 5. Class Loaders and Modules Are Part of the Contract
 
-Hai class có cùng tên nhị phân nhưng được định nghĩa bởi hai class loader khác nhau là hai kiểu runtime khác nhau. Bytecode có thể hợp lệ về mặt cấu trúc nhưng vẫn không liên kết được nếu tham chiếu đến class được định nghĩa trong loader không nhìn thấy được.
+Two classes with the same binary name defined by two different class loaders are two distinct runtime types. Bytecode can be structurally valid yet still fail to link if it references a class defined in a loader that is not visible.
 
-Framework cần xác định rõ:
+A framework must explicitly establish:
 
-- Class nào sẽ định nghĩa class được sinh ra và class loader đó có nhìn thấy mọi kiểu được tham chiếu hay không.
-- Package của class mới có đúng với package và module dự kiến hay không.
-- Các kiểu được tham chiếu có quyền truy cập phù hợp theo access control và module boundaries hay không.
-- Các quan hệ nestmate, sealed hierarchy, record component hoặc metadata module có còn nhất quán sau biến đổi hay không.
-- Class được tạo có cùng miền bảo vệ (`ProtectionDomain`) và chính sách bảo mật phù hợp với ứng dụng hay không.
+- Which loader will define the generated class and whether that class loader can see all referenced types.
+- Whether the new class's package matches the expected package and module.
+- Whether referenced types are accessible under access control and module boundaries.
+- Whether nestmate relationships, sealed hierarchies, record components, or module metadata remain consistent after transformation.
+- Whether the generated class carries the appropriate protection domain (`ProtectionDomain`) and security policy for the application.
 
-Không thể giải quyết các vấn đề này chỉ bằng cách thay chuỗi tên class trong constant pool. Framework phải phối hợp bytecode, class loader, module graph và cơ chế định nghĩa class. Với Java agent, `Instrumentation.redefineModule(...)` có thể điều chỉnh một số quan hệ đọc, export hoặc open của module khi JVM cho phép; nó không tự sửa mọi lỗi liên kết do class loader gây ra.
+These issues cannot be resolved merely by replacing class name strings in the constant pool. Frameworks must coordinate bytecode, class loaders, the module graph, and the class definition mechanism. For Java agents, `Instrumentation.redefineModule(...)` can adjust certain module reads, exports, or opens when permitted by the JVM; it does not automatically fix every linkage error caused by class loaders.
 
-## 6. Verifier, stack map và tính hợp lệ của bytecode
+## 6. The Verifier, Stack Maps, and Bytecode Validity
 
-JVM kiểm tra bytecode trước khi cho phép thực thi. Một phép biến đổi method body có thể làm thay đổi độ sâu operand stack, kiểu dữ liệu trên stack, biến cục bộ, branch target, exception handler và các điểm hợp nhất luồng điều khiển.
+The JVM verifies bytecode before allowing execution. Transforming a method body can alter operand stack depth, stack types, local variables, branch targets, exception handlers, and control-flow merge points.
 
-Class-File API hỗ trợ tạo lại nhiều cấu trúc phụ thuộc:
+The Class-File API helps regenerate many dependent structures:
 
-- Constant pool entries và các tham chiếu tương ứng.
-- Label và vị trí lệnh khi code array thay đổi.
-- Offset của branch và việc mở rộng short jump khi cần.
-- `max_stack`, thông tin biến cục bộ và stack map theo quy tắc builder.
-- Các cấu trúc exception handler gắn với code.
+- Constant pool entries and their corresponding references.
+- Labels and instruction positions when the code array changes.
+- Branch offsets and short-jump expansion when necessary.
+- `max_stack`, local variable information, and stack maps according to builder rules.
+- Exception handler structures attached to the code.
 
-Tuy nhiên, việc builder tạo được byte không có nghĩa logic của transform đúng. Ví dụ, nếu transform chèn một lệnh `invokevirtual` nhưng operand stack không có receiver và đối số đúng kiểu, class có thể thất bại ở bước verifier hoặc khi chạy.
+However, the builder producing bytes does not mean the transform's logic is valid. For example, if a transform inserts an `invokevirtual` instruction when the operand stack lacks the receiver and properly typed arguments, the class may fail at the verifier stage or at runtime.
 
-### Kiểm tra kết quả bằng `ClassFile.verify`
+### Checking Results with `ClassFile.verify`
 
-API cung cấp `ClassFile.verify(byte[])` và `ClassFile.verify(ClassModel)` để trả về danh sách `VerifyError` tìm được:
+The API provides `ClassFile.verify(byte[])` and `ClassFile.verify(ClassModel)` to return a list of any `VerifyError` instances found:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -147,116 +147,116 @@ import java.util.List;
 static void verifyTransformedClass(byte[] bytes) {
     List<VerifyError> errors = ClassFile.of().verify(bytes);
     if (!errors.isEmpty()) {
-        throw new IllegalStateException("Bytecode không vượt qua verifier: " + errors);
+        throw new IllegalStateException("Bytecode failed verifier: " + errors);
     }
 }
 ```
 
-Việc kiểm tra này nên nằm trong pipeline của framework sau mỗi phép biến đổi. Nó vẫn không thay thế kiểm thử nạp class bằng JVM mục tiêu, kiểm thử liên kết với dependency thật hoặc kiểm thử hành vi nghiệp vụ.
+This check should run in the framework's pipeline after every transformation. It still does not replace testing class loading on the target JVM, testing linkage against real dependencies, or testing business behavior.
 
-### Stack map và class hierarchy resolver
+### Stack Maps and the Class Hierarchy Resolver
 
-`StackMapTable` hỗ trợ verifier kiểm tra kiểu tại các basic block. Mặc định, `StackMapsOption.STACK_MAPS_WHEN_REQUIRED` cố gắng tái sử dụng stack map tương thích hoặc sinh lại khi cần. Quá trình sinh có thể thất bại nếu code có vùng không thể tới hoặc các lệnh nhảy kiểu cũ `jsr`/`ret`.
+`StackMapTable` assists the verifier in checking types at basic blocks. By default, `StackMapsOption.STACK_MAPS_WHEN_REQUIRED` attempts to reuse compatible stack maps or regenerate them when needed. Generation can fail if the code contains unreachable regions or legacy `jsr`/`ret` jump instructions.
 
-`DeadCodeOption.PATCH_DEAD_CODE` mặc định có thể thay vùng code không thể tới bằng mã giả để tạo stack map hợp lệ. Nếu công cụ cần giữ nguyên dead code, phải chủ động chọn cách xử lý stack map và cung cấp frame hợp lệ khi cần. Không nên đổi sang `DROP_STACK_MAPS` một cách tùy tiện: với class version yêu cầu stack map, bytecode có branch hoặc exception handler mà không có frame hợp lệ sẽ không vượt qua verifier.
+The default `DeadCodeOption.PATCH_DEAD_CODE` can replace unreachable code regions with dummy code to produce valid stack maps. If a tool needs to keep dead code intact, it must deliberately choose how to handle stack maps and provide valid frames when required. Do not switch arbitrarily to `DROP_STACK_MAPS`: for class versions requiring stack maps, bytecode with branches or exception handlers lacking valid frames will fail the verifier.
 
-Khi sinh code tham chiếu đến class không có trong system class loader, resolver mặc định có thể không đủ thông tin. Framework chạy trong application server, plugin host hoặc agent nên cung cấp `ClassHierarchyResolver` phù hợp với class loader thực tế để API có thể tính common superclass/interface và tạo stack map chính xác.
+When generating code referencing classes outside the system class loader, the default resolver may lack sufficient information. Frameworks running in application servers, plugin hosts, or agents should supply a `ClassHierarchyResolver` matching the actual class loader so the API can compute common superclasses/interfaces and generate accurate stack maps.
 
-## 7. Attribute có thể chứa tham chiếu mà framework không nhìn thấy
+## 7. Attributes Can Contain References Invisible to the Framework
 
-Class file chứa nhiều attribute ngoài bytecode, ví dụ annotation, generic signature, nest metadata, record component, module metadata, line number và thông tin debug. Một số attribute tham chiếu đến constant pool hoặc vị trí trong code array. Khi các vị trí này thay đổi, API có thể cập nhật các tham chiếu mà nó hiểu.
+Class files contain many attributes beyond bytecode, such as annotations, generic signatures, nest metadata, record components, module metadata, line numbers, and debug info. Some attributes reference the constant pool or positions in the code array. When those positions shift, the API can update references it understands.
 
-Không phải attribute nào cũng có dependency được API quản lý. `AttributeMapper.AttributeStability` mô tả mức độ phụ thuộc:
+Not every attribute has dependencies managed by the API. `AttributeMapper.AttributeStability` describes the level of dependency:
 
-| Mức | Ý nghĩa khi biến đổi |
+| Level | Meaning During Transformation |
 | --- | --- |
-| `STATELESS` | Chỉ chứa dữ liệu độc lập; có thể sao chép nguyên dạng |
-| `CP_REFS` | Có tham chiếu constant pool; cần dịch chỉ số nếu constant pool thay đổi |
-| `LABELS` | Có tham chiếu vị trí trong code array; cần cập nhật nếu code thay đổi |
-| `UNSTABLE` | Tham chiếu cấu trúc mà API không quản lý đầy đủ; việc viết lại có thể không còn đúng |
-| `UNKNOWN` | API không biết cấu trúc hoặc dependency của attribute |
+| `STATELESS` | Contains only self-contained data; can be copied verbatim |
+| `CP_REFS` | Has constant pool references; requires index translation if the constant pool changes |
+| `LABELS` | Has references to code array positions; requires updating if the code changes |
+| `UNSTABLE` | References structures that the API does not fully manage; rewriting may no longer be accurate |
+| `UNKNOWN` | The API does not know the structure or dependencies of the attribute |
 
-Mặc định `AttributesProcessingOption.PASS_ALL_ATTRIBUTES` giữ lại các attribute gốc. Điều này hữu ích khi muốn bảo toàn metadata, nhưng không bảo đảm attribute `UNKNOWN` hoặc `UNSTABLE` vẫn chính xác nếu transform thay đổi cấu trúc mà attribute đó tham chiếu.
+The default `AttributesProcessingOption.PASS_ALL_ATTRIBUTES` retains original attributes. This helps preserve metadata, but does not guarantee `UNKNOWN` or `UNSTABLE` attributes remain accurate if a transform changes the structures those attributes reference.
 
-Framework có thể chọn `DROP_UNKNOWN_ATTRIBUTES` hoặc `DROP_UNSTABLE_ATTRIBUTES` để loại bỏ các attribute không thể bảo đảm. Đây là quyết định tương thích, không phải bước tối ưu vô hại: annotation hoặc metadata do framework khác sử dụng có thể biến mất. Nếu cần bảo toàn custom attribute, hãy đăng ký `AttributeMapper` phù hợp, mô tả chính xác cách đọc/ghi và mức `AttributeStability`; chỉ đánh dấu ổn định khi đã hiểu đầy đủ dependency của dữ liệu.
+Frameworks can choose `DROP_UNKNOWN_ATTRIBUTES` or `DROP_UNSTABLE_ATTRIBUTES` to drop attributes that cannot be guaranteed. This is a compatibility trade-off, not a harmless optimization: annotations or metadata used by other frameworks may disappear. If you need to preserve custom attributes, register an appropriate `AttributeMapper` accurately describing read/write behavior and the `AttributeStability` level; mark an attribute as stable only when you fully understand its data dependencies.
 
-## 8. Tương thích với class file của JDK khác
+## 8. Compatibility with Class Files from Other JDKs
 
-Một runtime chỉ hỗ trợ những class file version mà nó hiểu. `ClassFile.latestMajorVersion()` cho biết major version cao nhất mà runtime hiện tại hỗ trợ. JDK 27 có major version 71. Nếu `ClassFile.parse(...)` gặp class file bị lỗi định dạng hoặc có version mới hơn runtime, nó có thể ném `IllegalArgumentException`.
+A runtime supports only the class file versions it understands. `ClassFile.latestMajorVersion()` reports the highest major version supported by the current runtime. JDK 27 has major version 71. If `ClassFile.parse(...)` encounters a malformed class file or a version newer than the runtime, it may throw `IllegalArgumentException`.
 
-Việc parse còn có tính lazy: `parse(...)` có thể trả về `ClassModel` trước khi mọi cấu trúc con được phân tích. Một accessor truy cập đến phần dữ liệu không hợp lệ có thể ném `IllegalArgumentException` sau đó. Vì vậy, framework không nên chỉ bọc lời gọi `parse` rồi coi như đã xác nhận toàn bộ class file.
+Parsing is also lazy: `parse(...)` can return a `ClassModel` before all nested structures have been analyzed. An accessor reading invalid data may throw `IllegalArgumentException` later. Therefore, frameworks should not simply wrap the `parse` call and consider the entire class file validated.
 
-Đối với công cụ phải chạy trên nhiều phiên bản JDK:
+For tools that must run across multiple JDK versions:
 
-- Kiểm tra major/minor version trước khi áp dụng quy tắc có giả định về instruction hoặc attribute.
-- Xác định rõ dải class file version được hỗ trợ; nếu gặp version mới hơn, bỏ qua an toàn hoặc từ chối có thông báo thay vì đoán cấu trúc.
-- Nếu build class file cho runtime cũ, đặt version đích có chủ đích bằng `ClassBuilder.withVersion(...)`; đồng thời chỉ sinh instruction và attribute mà runtime đích hỗ trợ.
-- Không chỉ hạ major version của một class mới rồi kỳ vọng nó chạy trên JDK cũ. Opcode, constant pool entry, attribute và quy tắc verifier mới vẫn có thể không được runtime đó hỗ trợ.
-- Nhận biết class file preview có minor version `65535`. JVM chỉ nạp class preview bằng đúng phiên bản Java tương ứng và khi preview được bật; transform không tự loại bỏ sự phụ thuộc preview.
+- Check major/minor versions before applying rules that make assumptions about instructions or attributes.
+- Define a clear range of supported class file versions; if a newer version is encountered, skip it safely or reject it with an informative message rather than guessing its structure.
+- When building class files for older runtimes, explicitly set the target version with `ClassBuilder.withVersion(...)`; also emit only instructions and attributes supported by the target runtime.
+- Do not merely lower the major version of a newer class and expect it to run on an older JDK. New opcodes, constant pool entries, attributes, and verifier rules may still be unsupported by that runtime.
+- Recognize preview class files carrying minor version `65535`. The JVM loads preview classes only on the exact matching Java version with preview enabled; transformations do not automatically strip preview dependencies.
 
-Các transform có xử lý mọi `ClassElement` hoặc `CodeElement` nên xác định chính sách cho phần tử mới xuất hiện ở JDK sau. Nếu logic bắt buộc hiểu mọi loại element, hãy từ chối khi gặp element chưa biết hoặc class version ngoài phạm vi hỗ trợ. Nếu chỉ sửa một loại element cụ thể, có thể chuyển nguyên những element khác bằng `builder.with(element)` khi chúng không bị ảnh hưởng bởi thay đổi. Bỏ qua một element trong transform đồng nghĩa với việc loại bỏ nó khỏi class file đầu ra.
+Transforms that process every `ClassElement` or `CodeElement` should define a policy for new element kinds introduced in later JDKs. If the logic must understand every element kind, fail when encountering an unknown element or an unsupported class version. If it modifies only one specific element kind, forward other elements via `builder.with(element)` when they are unaffected by the change. Omitting an element in a transform removes it from the output class file.
 
-## 9. Giới hạn của Java Instrumentation
+## 9. Limits of Java Instrumentation
 
-`ClassFileTransformer` là điểm móc để biến đổi class file trong quá trình JVM định nghĩa, redefine hoặc retransform class. Agent đăng ký transformer bằng `Instrumentation.addTransformer(...)`.
+`ClassFileTransformer` is the hook for transforming class files while the JVM defines, redefines, or retransforms classes. Agents register transformers using `Instrumentation.addTransformer(...)`.
 
-Khi transformer không cần thay đổi class, nó nên trả về `null`. Khi có thay đổi, transformer phải tạo và trả về một `byte[]` mới; không sửa trực tiếp `classfileBuffer` đầu vào. Nếu có nhiều transformer, byte đầu ra của transformer trước trở thành đầu vào của transformer tiếp theo.
+When a transformer does not need to modify a class, it should return `null`. When making changes, the transformer must create and return a new `byte[]`; do not mutate the input `classfileBuffer` in place. When multiple transformers are present, the output bytes of the preceding transformer become the input to the next transformer.
 
-Một số giới hạn quan trọng:
+Key limitations:
 
-- Transformer chạy trước khi JVM xác minh và áp dụng class file. JVM vẫn có thể từ chối byte đầu ra nếu sai định dạng, verifier hoặc quy tắc redefine.
-- Khả năng retransformation là tùy chọn. Agent phải khai báo manifest `Can-Retransform-Classes: true`, đăng ký transformer với `canRetransform = true` và kiểm tra `Instrumentation.isRetransformClassesSupported()`.
-- Transformer phải hỗ trợ đúng semantics của retransformation. Với transformer không có khả năng retransformation, JVM tái sử dụng kết quả biến đổi trước đó; với transformer có khả năng retransformation, phương thức `transform` được gọi lại.
-- Khi retransformation, thứ tự gọi transformer được xác định bởi nhóm capable/incapable và thứ tự đăng ký. Không giả định transformer luôn nhận byte gốc chưa qua mọi biến đổi.
-- Nếu transformer ném exception, JVM vẫn tiếp tục gọi các transformer khác và tiếp tục yêu cầu load/redefine/retransform; exception không phải cơ chế chắc chắn để hủy toàn bộ quá trình. Hãy ghi log và trả `null` khi muốn bỏ qua class có lỗi có kiểm soát.
-- Biến đổi core JDK class mà chính transformer cần nạp hoặc resolve trong lúc chạy có thể gây class circularity hoặc `LinkageError`. Cần tránh phụ thuộc vòng và kiểm soát các class mà agent được phép biến đổi.
+- Transformers run before the JVM verifies and applies the class file. The JVM can still reject output bytes if they violate format, verifier, or redefinition rules.
+- Retransformation capability is optional. An agent must declare `Can-Retransform-Classes: true` in its manifest, register the transformer with `canRetransform = true`, and check `Instrumentation.isRetransformClassesSupported()`.
+- Transformers must properly support retransformation semantics. For non-retransform-capable transformers, the JVM reuses previous transformation output; for retransform-capable transformers, `transform` is invoked again.
+- During retransformation, transformer invocation order is determined by capable/incapable grouping and registration order. Do not assume a transformer always receives the raw original bytes untouched by any transformation.
+- If a transformer throws an exception, the JVM continues calling other transformers and proceeds with the load/redefine/retransform request; throwing an exception is not a reliable way to abort the entire operation. Log the issue and return `null` when you want to skip a problematic class in a controlled manner.
+- Transforming core JDK classes that the transformer itself needs to load or resolve at runtime can cause class circularity or `LinkageError`. Avoid circular dependencies and constrain which classes an agent is allowed to transform.
 
-Với agent production, nên lọc theo module, class loader, tên class và điều kiện cần thiết trước khi parse. Không nên parse mọi class của JVM nếu chỉ cần instrument một package của ứng dụng.
+In production agents, filter by module, class loader, class name, and required conditions before parsing. Do not parse every class in the JVM if you only need to instrument one application package.
 
-## 10. Một class file hợp lệ chưa chắc tương thích với framework
+## 10. A Valid Class File Is Not Automatically Framework-Compatible
 
-Bytecode có thể vượt qua verifier nhưng vẫn phá vỡ hợp đồng của framework. Ví dụ:
+Bytecode can pass the verifier and still break a framework's contract. For example:
 
-- Spring hoặc dependency injection framework có thể dựa vào constructor, annotation, modifier, generic signature hoặc tên method để tạo bean và proxy.
-- ORM có thể dựa vào constructor, field access, getter/setter, annotation và metadata record.
-- Serialization framework có thể dựa vào tên field, `serialVersionUID`, constructor đặc biệt hoặc custom serialization methods.
-- Coverage/profiling/monitoring agent có thể dựa vào line number, local variable table, method identity và thứ tự các transformer.
-- Framework proxy có thể cần class không `final`, method có thể override và constructor có thể truy cập được.
+- Spring or dependency injection frameworks may rely on constructors, annotations, modifiers, generic signatures, or method names to create beans and proxies.
+- ORMs may rely on constructors, field access, getters/setters, annotations, and record metadata.
+- Serialization frameworks may rely on field names, `serialVersionUID`, special constructors, or custom serialization methods.
+- Coverage, profiling, and monitoring agents may rely on line numbers, local variable tables, method identities, and transformer ordering.
+- Proxy frameworks may require non-`final` classes, overridable methods, and accessible constructors.
 
-Khi sửa một method body, hãy giữ nguyên các annotation, exception declaration, generic signature, access flag và metadata không liên quan. Khi thêm hoặc xóa thành viên trong quá trình build offline, hãy kiểm tra lại mọi công cụ tiêu thụ metadata và mọi class tham chiếu đến thành viên đó.
+When editing a method body, preserve unrelated annotations, exception declarations, generic signatures, access flags, and metadata. When adding or removing members during an offline build, re-verify every tool consuming metadata and every class referencing those members.
 
-Nếu nhiều agent cùng instrument một class, hãy kiểm tra thứ tự transformer và khả năng phối hợp. Một transform không idempotent có thể chèn cùng đoạn mã nhiều lần khi class bị retransformation. Hãy thiết kế quy tắc nhận diện trạng thái đã instrument hoặc dựa đúng vào semantics của JVM để tránh lặp biến đổi.
+If multiple agents instrument the same class, test transformer ordering and interoperability. A non-idempotent transform can inject the same code multiple times during retransformation. Design rules to detect already-instrumented state or adhere strictly to JVM semantics to prevent repeated transformations.
 
-## 11. Quy trình an toàn cho framework và bytecode generator
+## 11. Safe Workflow for Frameworks and Bytecode Generators
 
-Một pipeline thực tế có thể tổ chức theo trình tự sau:
+A practical pipeline can be structured in the following order:
 
-1. **Xác định mục tiêu:** offline artifact, load-time transformation hay live redefinition.
-2. **Xác định phạm vi hỗ trợ:** JDK runtime, class file version, preview marker, class loader, module và loại class được phép biến đổi.
-3. **Phân tích dependency:** xác định method/field/class bị thay đổi và các caller, reflection lookup, annotation, resource hoặc metadata phụ thuộc.
-4. **Chọn transform nhỏ nhất:** dùng `ClassTransform`, `MethodTransform` hoặc `CodeTransform` ở phạm vi hẹp; chuyển nguyên các element không thay đổi bằng `builder.with(...)`.
-5. **Xử lý attribute:** quyết định giữ, ánh xạ hoặc loại bỏ custom/unknown/unstable attribute; không mặc định metadata luôn còn đúng sau khi code thay đổi.
-6. **Tạo lại và kiểm tra:** chạy `ClassFile.verify(...)`, kiểm tra version, load class bằng JVM mục tiêu và kiểm tra liên kết với dependency thật.
-7. **Kiểm thử hành vi:** chạy test cho nhánh, exception, reflection, proxy, serialization và các framework sử dụng class đã biến đổi.
-8. **Kiểm soát runtime:** với agent, kiểm tra manifest, retransformation support, transformer ordering, logging, idempotency và khả năng rollback.
+1. **Define the goal:** offline artifact, load-time transformation, or live redefinition.
+2. **Define the support scope:** JDK runtime, class file version, preview markers, class loaders, modules, and allowed classes for transformation.
+3. **Analyze dependencies:** identify modified methods/fields/classes along with callers, reflection lookups, annotations, resources, and dependent metadata.
+4. **Pick the narrowest transform:** use `ClassTransform`, `MethodTransform`, or `CodeTransform` at the smallest scope; forward unmodified elements with `builder.with(...)`.
+5. **Handle attributes:** decide whether to retain, map, or drop custom/unknown/unstable attributes; do not assume metadata remains valid after code changes.
+6. **Rebuild and check:** run `ClassFile.verify(...)`, inspect the version, load the class on the target JVM, and verify linkage against real dependencies.
+7. **Test behavior:** run tests covering branches, exceptions, reflection, proxies, serialization, and frameworks consuming the transformed class.
+8. **Control runtime execution:** for agents, verify manifest attributes, retransformation support, transformer ordering, logging, idempotency, and rollback capability.
 
-Nên lưu lại byte gốc, byte sau biến đổi và thông tin phiên bản transform để có thể so sánh, tái tạo lỗi và rollback. Với framework chạy trong môi trường nhiều plugin hoặc nhiều agent, cần cung cấp cấu hình allowlist/denylist thay vì biến đổi mọi class nhìn thấy.
+Retain the original bytes, transformed bytes, and transform version metadata so you can compare differences, reproduce bugs, and roll back. For frameworks running in multi-plugin or multi-agent environments, provide allowlist/denylist configuration rather than transforming every visible class.
 
-## 12. Khi nào dùng Class-File API và khi nào dùng thư viện khác?
+## 12. When to Use the Class-File API vs. Other Libraries?
 
-Class-File API là lựa chọn mặc định tốt khi framework có thể yêu cầu JDK 24 trở lên và muốn dựa vào API công khai của Java để đọc, tạo hoặc biến đổi class file. Nó giúp tránh phụ thuộc vào implementation nội bộ của JDK và cung cấp mô hình tương thích với định dạng class file của JDK đang chạy.
+The Class-File API is a strong default when a framework can require JDK 24 or later and wants to rely on a public Java API for reading, generating, or transforming class files. It avoids depending on internal JDK implementations and offers a model aligned with the class file format of the running JDK.
 
-Thư viện bytecode bên ngoài như ASM vẫn có giá trị. Framework cần hỗ trợ JDK cũ hơn Java 24, cần hệ sinh thái plugin đã tích hợp ASM, hoặc cần các tiện ích chuyên biệt có thể tiếp tục dùng thư viện đó. Không nên dùng package nội bộ như `jdk.internal.org.objectweb.asm` làm dependency ứng dụng: đó không phải API công khai được bảo đảm tương thích.
+External bytecode libraries such as ASM remain valuable. Frameworks that must support JDKs older than Java 24, rely on an established ASM plugin ecosystem, or need specialized utilities can continue using those libraries. Do not use internal packages such as `jdk.internal.org.objectweb.asm` as an application dependency: they are not public APIs with compatibility guarantees.
 
-Lựa chọn công cụ nên dựa trên JDK tối thiểu mà sản phẩm hỗ trợ, mức độ cần kiểm soát class file, yêu cầu về custom attribute, runtime instrumentation và khả năng kiểm thử trên class loader thực tế. Việc đổi thư viện bytecode không tự giải quyết các giới hạn của verifier, class loader hoặc JVM redefinition.
+Choose your tooling based on your product's minimum supported JDK, required level of class file control, custom attribute needs, runtime instrumentation requirements, and ability to test on real class loaders. Switching bytecode libraries does not by itself eliminate the limits of the verifier, class loaders, or JVM redefinition.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 457 — Class-File API (Preview), JDK 22](https://openjdk.org/jeps/457)
 - [JEP 466 — Class-File API (Second Preview), JDK 23](https://openjdk.org/jeps/466)
 - [JEP 484 — Class-File API, JDK 24](https://openjdk.org/jeps/484)
 - [Class-File API — Java SE 27, `ClassFile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)
-- [ClassFileTransform — Java SE 26 API và hướng dẫn transform](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFileTransform.html)
+- [ClassFileTransform — Java SE 26 API and transform guide](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFileTransform.html)
 - [ClassFile.AttributesProcessingOption — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.AttributesProcessingOption.html)
 - [AttributeMapper.AttributeStability — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/AttributeMapper.AttributeStability.html)
 - [ClassFile.StackMapsOption — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html)

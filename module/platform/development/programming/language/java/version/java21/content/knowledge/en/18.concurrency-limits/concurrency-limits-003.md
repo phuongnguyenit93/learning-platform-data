@@ -1,28 +1,28 @@
-# Connection pool cơ sở dữ liệu khi dùng virtual thread
+# Database Connection Pools with Virtual Threads
 
-Virtual thread cho phép ứng dụng Java 21 xử lý rất nhiều request đang chờ I/O mà không cần tạo một platform thread cho mỗi request. Nhưng database vẫn có giới hạn về số connection và lượng truy vấn có thể xử lý hiệu quả cùng lúc. Vì vậy, khi chuyển sang virtual thread, connection pool vẫn cần thiết và trở thành ranh giới điều tiết số tác vụ được truy cập database đồng thời.
+Virtual threads enable Java 21 applications to handle many I/O-waiting requests without creating a platform thread per request. However, databases still have limits on how many connections and queries they can process efficiently at once. Therefore, when adopting virtual threads, connection pools remain essential and become the throttling boundary for how many tasks can access the database concurrently.
 
-Không nên tăng kích thước connection pool theo số virtual thread. Hãy định cỡ pool theo năng lực database, ngân sách connection được cấp cho ứng dụng và thời gian giữ connection của workload. Những virtual thread chưa lấy được connection có thể chờ, còn pool bảo vệ database khỏi việc mở quá nhiều session cùng lúc.
+Do not scale connection pool size with the number of virtual threads. Size the pool based on database capacity, the connection budget allocated to the application, and the workload's connection hold time. Virtual threads that cannot yet obtain a connection can wait, while the pool protects the database from opening too many sessions simultaneously.
 
-## 1. Vì sao vẫn cần connection pool?
+## 1. Why is a connection pool still necessary?
 
-Một JDBC connection đại diện cho một session làm việc với database. Tạo connection vật lý thường cần thiết lập mạng, xác thực, khởi tạo trạng thái session và cấp tài nguyên ở cả phía ứng dụng lẫn database. Tạo mới connection cho từng câu SQL thường tốn kém và làm tăng tải cho database.
+A JDBC connection represents a working session with the database. Creating a physical connection typically involves network setup, authentication, session state initialization, and resource allocation on both the application and database sides. Creating a fresh connection for every SQL statement is expensive and increases load on the database.
 
-Connection pool giữ một nhóm connection vật lý để tái sử dụng:
+A connection pool maintains a group of physical connections for reuse:
 
-- Khi request cần truy cập database, nó lấy một connection từ pool.
-- Khi hoàn thành công việc, nó đóng logical connection để trả connection vật lý về pool.
-- Request khác có thể nhận lại connection đó.
-- Khi tất cả connection đang được sử dụng, request tiếp theo phải chờ hoặc nhận timeout theo cấu hình pool.
+- When a request needs database access, it borrows a connection from the pool.
+- When finished, it closes the logical connection to return the physical connection to the pool.
+- Another request can then reuse that connection.
+- When all connections are in use, subsequent requests wait or time out according to pool configuration.
 
-Virtual thread thay đổi chi phí của việc chờ, nhưng không thay đổi số connection mà database có thể phục vụ. Một request đang chờ connection vẫn là một virtual thread còn sống; nó chưa thực hiện truy vấn và không chiếm một connection database.
+Virtual threads change the cost of waiting, not the number of connections the database can serve. A request waiting for a connection is still a live virtual thread; it has not executed a query yet and does not occupy a database connection.
 
-## 2. Pool là giới hạn database, không phải giới hạn thread
+## 2. The pool is a database limit, not a thread limit
 
-Giả sử ứng dụng có 20.000 request đang chạy trên virtual thread và connection pool có tối đa 30 connection:
+Suppose an application has 20,000 requests running on virtual threads and a connection pool with a maximum of 30 connections:
 
 ~~~text
-             20.000 virtual threads
+             20,000 virtual threads
                        |
                        v
              DataSource.getConnection()
@@ -30,37 +30,37 @@ Giả sử ứng dụng có 20.000 request đang chạy trên virtual thread và
              +---------+---------+
              |                   |
              v                   v
-       Có connection        Pool đã đủ 30
+       Connection available   Pool at max (30)
              |                   |
              v                   v
-       Tối đa 30 tác vụ      Chờ connection
-       đang dùng DB          hoặc hết timeout
+       At most 30 tasks      Wait for connection
+       using DB              or time out
              |                   |
              v                   |
        Query / transaction       |
              |                   |
              v                   |
-       close connection ----------+
+       close connection ---------+
              |
              v
-       Connection trở lại pool
+       Connection returns to pool
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Số virtual thread phản ánh số tác vụ đang được quản lý.
-- Số carrier thread phản ánh số virtual thread có thể chạy Java code tại một thời điểm.
-- Số connection đang được pool cấp phản ánh số tác vụ có thể tương tác với database qua pool đó cùng lúc.
+- The virtual thread count reflects how many tasks are being managed.
+- The carrier thread count reflects how many virtual threads can run Java code at a single moment.
+- The number of connections leased by the pool reflects how many tasks can interact with the database through that pool simultaneously.
 
-Ba con số này phục vụ ba mục đích khác nhau. Không cần một platform thread riêng cho mỗi connection, và cũng không cần tạo một virtual thread pool chỉ để giới hạn số truy vấn.
+These three numbers serve three different purposes. You do not need a dedicated platform thread per connection, nor do you need to create a virtual thread pool just to limit query count.
 
-Tài liệu Oracle về virtual thread nêu rõ connection pool tự đóng vai trò như một semaphore: nếu pool có 10 connection, caller thứ 11 phải chờ lấy connection. Không cần thêm một Semaphore khác để áp đặt đúng cùng giới hạn database đó.
+Oracle's virtual threads documentation explicitly states that a connection pool acts as a semaphore itself: if a pool has 10 connections, the 11th caller must wait for a connection. There is no need to add another Semaphore to enforce that exact same database limit.
 
-## 3. Dùng DataSource và connection pool
+## 3. Using DataSource and a connection pool
 
-Ứng dụng nên phụ thuộc vào javax.sql.DataSource để lấy JDBC connection. DataSource có thể là implementation của pool như HikariCP hoặc một pool do application server/framework quản lý.
+Applications should depend on javax.sql.DataSource to obtain JDBC connections. A DataSource can be a pool implementation such as HikariCP or a pool managed by an application server/framework.
 
-Ví dụ cấu hình HikariCP:
+Example HikariCP configuration:
 
 ~~~java
 HikariConfig config = new HikariConfig();
@@ -75,23 +75,23 @@ config.setConnectionTimeout(1_500);
 HikariDataSource dataSource = new HikariDataSource(config);
 ~~~
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính HikariCP | Ý nghĩa |
+| HikariCP Property | Meaning |
 |---|---|
-| **maximumPoolSize** | Số connection tối đa của pool, tính cả connection idle và connection đang được mượn |
-| **connectionTimeout** | Thời gian tối đa caller chờ lấy connection trước khi pool báo lỗi |
-| **minimumIdle** | Số connection idle tối thiểu pool cố gắng duy trì |
-| **maxLifetime** | Tuổi thọ tối đa của connection trước khi pool loại bỏ nó theo chính sách |
-| **leakDetectionThreshold** | Ngưỡng để pool ghi log khi một connection bị giữ quá lâu, hỗ trợ tìm lỗi quên trả connection |
+| **maximumPoolSize** | Maximum number of connections in the pool, including both idle and leased connections |
+| **connectionTimeout** | Maximum time a caller waits for a connection before the pool throws an error |
+| **minimumIdle** | Minimum number of idle connections the pool tries to maintain |
+| **maxLifetime** | Maximum lifetime of a connection before the pool retires it according to policy |
+| **leakDetectionThreshold** | Threshold at which the pool logs when a connection is held too long, helping detect missing closes |
 
-Ví dụ dùng 20 connection và 1.500 ms chỉ minh họa cách cấu hình. Giá trị production phải dựa trên giới hạn database, số instance ứng dụng, SLA và kết quả load test. Không sao chép nguyên các con số này cho mọi hệ thống.
+The example values of 20 connections and 1,500 ms only illustrate configuration. Production values must be based on database limits, application instance count, SLAs, and load test results. Do not copy these numbers verbatim for every system.
 
-Khởi tạo pool ở vòng đời ứng dụng và đóng nó khi ứng dụng dừng. Không tạo một pool mới cho mỗi request hoặc mỗi virtual thread; mỗi pool có thể mở thêm connection vật lý và làm vượt ngân sách database.
+Initialize the pool with the application lifecycle and close it when the application shuts down. Do not create a new pool per request or per virtual thread; each pool can open additional physical connections and exceed the database budget.
 
-## 4. Lấy và trả connection trong virtual thread
+## 4. Acquiring and returning connections in virtual threads
 
-Virtual thread có thể gọi JDBC API đồng bộ như platform thread. Dùng try-with-resources để đảm bảo connection, statement và result set được đóng dù truy vấn thành công hay phát sinh exception.
+Virtual threads can call synchronous JDBC APIs just like platform threads. Use try-with-resources to ensure connections, statements, and result sets are closed whether queries succeed or throw exceptions.
 
 ~~~java
 static Optional<User> findUser(
@@ -125,15 +125,15 @@ static Optional<User> findUser(
 }
 ~~~
 
-Khi dùng connection pool, connection.close() thông thường trả logical connection về pool thay vì đóng session vật lý ngay lập tức. Đây là hành vi do implementation của pool cung cấp.
+When using a connection pool, connection.close() normally returns the logical connection to the pool rather than immediately closing the physical session. This behavior is provided by the pool implementation.
 
-Không giữ connection trong field static, không chia sẻ cùng một connection cho nhiều virtual thread và không lưu connection trong một object dùng chung giữa các request. Mỗi đơn vị công việc nên sở hữu connection trong khoảng thời gian cần thiết rồi trả lại pool.
+Do not store connections in static fields, share a single connection across multiple virtual threads, or store a connection in an object shared across requests. Each unit of work should own a connection only for the duration needed and then return it to the pool.
 
-## 5. Giữ transaction ngắn và trả connection sớm
+## 5. Keep transactions short and release connections early
 
-Connection thường bị giữ trong suốt transaction. Nếu transaction kéo dài, connection đó không thể được request khác mượn, đồng thời có thể giữ lock hoặc snapshot trong database.
+A connection is typically held for the entire duration of a transaction. If a transaction drags on, that connection cannot be borrowed by another request, and it may also hold locks or snapshots inside the database.
 
-Ví dụ, nếu request cần truy vấn database rồi gọi HTTP service, hãy hoàn thành và đóng phần làm việc với database trước khi chờ dịch vụ bên ngoài:
+For example, if a request needs to query the database and then call an HTTP service, complete and close the database work before waiting on the external service:
 
 ~~~java
 User user;
@@ -147,7 +147,7 @@ try (Connection connection = dataSource.getConnection();
 
     try (ResultSet result = statement.executeQuery()) {
         if (!result.next()) {
-            throw new NoSuchElementException("Không tìm thấy user");
+            throw new NoSuchElementException("User not found");
         }
 
         user = new User(
@@ -157,89 +157,89 @@ try (Connection connection = dataSource.getConnection();
     }
 }
 
-// Connection đã được trả về pool.
-// Có thể chờ HTTP service mà không giữ connection database.
+// Connection has been returned to the pool.
+// Safe to wait on HTTP service without holding a database connection.
 ExternalProfile profile = httpClient.fetchProfile(user.id());
 ~~~
 
-Nếu nghiệp vụ cần transaction bao trùm nhiều câu SQL, hãy dùng cùng một connection cho transaction đó, commit hoặc rollback đúng cách rồi đóng connection. Không tách một transaction logic thành nhiều connection độc lập nếu cần tính nhất quán nguyên tử.
+If business logic requires a transaction spanning multiple SQL statements, use the same connection for that transaction, commit or roll back properly, and then close the connection. Do not split a single logical transaction across multiple independent connections if atomic consistency is required.
 
-Tránh thực hiện các việc sau trong khi đang giữ connection hoặc transaction nếu chúng không cần thiết:
+Avoid doing the following while holding a connection or transaction if unnecessary:
 
-- Gọi HTTP service hoặc RPC bên ngoài.
-- Chờ người dùng nhập liệu hoặc xác nhận.
-- Chờ một semaphore không liên quan tới database.
-- Thực hiện tính toán CPU lâu hoặc xử lý file lớn.
-- Đưa công việc sang một tác vụ khác rồi chờ kết quả trong khi vẫn giữ connection.
+- Calling an external HTTP service or RPC.
+- Waiting for user input or confirmation.
+- Waiting on a semaphore unrelated to the database.
+- Performing long CPU computations or large file processing.
+- Offloading work to another task and waiting for its result while still holding the connection.
 
-Virtual thread giúp request chờ mà không nhất thiết giữ carrier, nhưng connection bị mượn vẫn chiếm một slot của pool trong suốt thời gian đó.
+Virtual threads let a request wait without necessarily holding a carrier, but a borrowed connection still occupies a pool slot for that entire duration.
 
-## 6. Định cỡ pool theo năng lực database
+## 6. Sizing the pool according to database capacity
 
-Số virtual thread có thể lớn hơn số connection rất nhiều. Kích thước pool phải xuất phát từ ngân sách connection và khả năng xử lý thực tế của database.
+The number of virtual threads can be much larger than the number of connections. Pool size must come from the database connection budget and actual processing capability.
 
-Một quy trình định cỡ thực tế:
+A practical sizing process:
 
-1. Xác định giới hạn connection của database hoặc proxy/pooler đứng trước database.
-2. Trừ phần dành cho quản trị, migration, monitoring, batch job và các ứng dụng khác.
-3. Chia ngân sách còn lại cho số replica tối đa của ứng dụng.
-4. Xem xét số DataSource/pool mà mỗi replica tạo ra; tổng các pool mới là số connection tối đa mà replica có thể mở.
-5. Load test với truy vấn, transaction, dữ liệu và mức tải gần production.
-6. Tăng hoặc giảm pool từng bước, theo dõi throughput, latency và tải database để tìm điểm hiệu quả.
+1. Determine the connection limit of the database or the proxy/pooler sitting in front of it.
+2. Subtract capacity reserved for administration, migrations, monitoring, batch jobs, and other applications.
+3. Divide the remaining budget by the maximum number of application replicas.
+4. Account for how many DataSources/pools each replica creates; the sum of those pools is the maximum connections one replica can open.
+5. Load test with queries, transactions, data, and load levels close to production.
+6. Increase or decrease pool size incrementally while monitoring throughput, latency, and database load to find the effective sweet spot.
 
-Ví dụ: ngân sách dành cho một dịch vụ là 120 connection và hệ thống có thể scale tối đa 4 replica. Nếu mỗi replica có một pool, giới hạn ban đầu có thể được phân bổ tối đa 30 connection mỗi replica. Cần trừ thêm nếu mỗi replica có nhiều pool hoặc nếu có worker riêng dùng cùng database.
+Example: a service's budget is 120 connections and the system can scale up to 4 replicas. If each replica has one pool, the initial limit can be allocated up to 30 connections per replica. Subtract further if each replica has multiple pools or if separate workers share the same database.
 
-Không lấy số virtual thread, số request đồng thời hoặc số CPU của application server làm giá trị trực tiếp cho maximumPoolSize.
+Do not take virtual thread count, concurrent request count, or application server CPU count directly as the value for maximumPoolSize.
 
-### Dùng thời gian giữ connection để ước lượng ban đầu
+### Using connection hold time for initial estimation
 
-Định luật Little có thể giúp ước lượng số connection đang bận trung bình:
+Little's Law can help estimate the average number of busy connections:
 
-**Connection đang bận trung bình ≈ Throughput DB × Thời gian giữ connection trung bình**
+**Average busy connections ≈ DB Throughput × Average connection hold time**
 
-Ví dụ, ứng dụng thực hiện trung bình 300 đơn vị công việc database mỗi giây và mỗi đơn vị giữ connection 40 ms:
+For example, an application executes an average of 300 database units of work per second and each unit holds a connection for 40 ms:
 
 ~~~text
-300 × 0,040 = 12
+300 × 0.040 = 12
 ~~~
 
-Khoảng 12 connection đang bận trung bình là điểm tham khảo ban đầu. Đây không phải kích thước pool production đã được xác định: burst, phân bố latency, transaction dài, truy vấn khóa nhau và năng lực database đều ảnh hưởng kết quả. Hãy dùng load test và metrics để xác nhận.
+About 12 average busy connections is an initial reference point. It is not a finalized production pool size: bursts, latency distribution, long transactions, lock-contending queries, and database capacity all affect the outcome. Use load testing and metrics to validate.
 
-Các hướng dẫn sizing của HikariCP cũng khuyến nghị bắt đầu với pool nhỏ, đo trên workload thực tế và tránh giả định nhiều connection hơn luôn làm throughput tăng. Khi database đã bão hòa CPU, I/O hoặc lock contention, tăng connection có thể làm latency xấu hơn.
+HikariCP's sizing guidance also recommends starting with a small pool, measuring on real workloads, and avoiding the assumption that more connections always increase throughput. Once the database is saturated on CPU, I/O, or lock contention, adding connections can make latency worse.
 
-## 7. Phân bổ connection khi chạy nhiều replica
+## 7. Allocating connections across multiple replicas
 
-Giới hạn pool thường áp dụng trên từng process. Nếu chạy nhiều replica, tổng connection có thể vượt xa maximumPoolSize được cấu hình ở một replica.
+Pool limits usually apply per process. When running multiple replicas, total connections can far exceed the maximumPoolSize configured on a single replica.
 
-Ví dụ:
+Example:
 
-| Thành phần | Số lượng |
+| Component | Count |
 |---|---:|
-| Replica tối đa | 5 |
-| maximumPoolSize mỗi replica | 24 |
-| Tổng connection ứng dụng có thể mở | 120 |
-| Ngân sách database dành cho dịch vụ | 100 |
+| Maximum replicas | 5 |
+| maximumPoolSize per replica | 24 |
+| Total connections application can open | 120 |
+| Database budget allocated to service | 100 |
 
-Cấu hình trên có thể vượt ngân sách 20 connection khi tất cả replica đạt cực đại. Cần phân bổ lại pool size hoặc ngân sách replica để tổng connection nằm trong giới hạn.
+The configuration above can exceed the budget by 20 connections when all replicas hit peak. Adjust pool size or replica budget so total connections stay within bounds.
 
-Khi autoscaling, hãy tính theo số replica tối đa có thể chạy đồng thời, không chỉ số replica trung bình. Cũng cần tính các pool riêng cho read/write datasource, tenant, batch worker hoặc service khác dùng chung database.
+With autoscaling, calculate using the maximum number of replicas that can run concurrently, not just the average replica count. Also account for separate pools for read/write datasources, tenants, batch workers, or other services sharing the database.
 
-Nếu dùng database proxy hoặc external pooler, cần hiểu proxy quản lý session vật lý và transaction như thế nào. Không mặc định rằng proxy có thể multiplex mọi connection của ứng dụng thành một số session nhỏ hơn trong mọi kiểu workload.
+If using a database proxy or external pooler, understand how the proxy manages physical sessions and transactions. Do not assume the proxy can multiplex all application connections onto a smaller set of sessions across every workload type.
 
-## 8. Timeout: phân biệt chờ connection và chờ truy vấn
+## 8. Timeouts: distinguishing waiting for a connection from waiting for a query
 
-Có nhiều loại timeout khác nhau. Đặt timeout cho truy vấn không thay thế timeout lấy connection từ pool.
+There are several different kinds of timeouts. Setting a query timeout does not replace the timeout for acquiring a connection from the pool.
 
-| Timeout | Phạm vi | API/vị trí cấu hình |
+| Timeout | Scope | API / configuration location |
 |---|---|---|
-| Chờ lấy connection | Caller chờ pool cấp connection | Cấu hình riêng của pool, ví dụ HikariCP connectionTimeout |
-| Thiết lập kết nối vật lý | Tạo kết nối mới tới database | Driver hoặc DataSource login timeout |
-| Thực thi SQL | Thời gian statement được phép chạy | Statement.setQueryTimeout(seconds) |
-| Chờ phản hồi mạng của connection | Thời gian JDBC connection chờ database trả lời một request mạng | Connection.setNetworkTimeout(executor, milliseconds) nếu driver hỗ trợ |
-| Transaction | Tổng thời gian transaction được phép tồn tại | Database hoặc transaction manager/framework |
-| Toàn bộ request | Ngân sách thời gian xử lý request | Server hoặc tầng ứng dụng |
+| Waiting for connection | Caller waiting for pool to grant a connection | Pool-specific setting, e.g., HikariCP connectionTimeout |
+| Establishing physical connection | Creating a new connection to the database | Driver or DataSource login timeout |
+| SQL execution | Time a statement is allowed to run | Statement.setQueryTimeout(seconds) |
+| Connection network response | Time a JDBC connection waits for database reply to a network request | Connection.setNetworkTimeout(executor, milliseconds) if driver supports it |
+| Transaction | Total time a transaction is allowed to exist | Database or transaction manager/framework |
+| Entire request | Overall request processing time budget | Server or application layer |
 
-Ví dụ đặt query timeout:
+Example setting query timeout:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -249,38 +249,38 @@ try (Connection connection = dataSource.getConnection();
     statement.setQueryTimeout(3);
 
     try (ResultSet result = statement.executeQuery()) {
-        // Đọc kết quả.
+        // Read results.
     }
 }
 ~~~
 
-setQueryTimeout tính bằng giây. Khi timeout, JDBC driver ném SQLTimeoutException nếu truy vấn vượt giới hạn được áp dụng. Chi tiết hủy câu lệnh và tác động lên connection cần được kiểm tra theo driver/database.
+setQueryTimeout is measured in seconds. On timeout, the JDBC driver throws SQLTimeoutException if the query exceeds the enforced limit. Statement cancellation details and effects on the connection must be verified against the specific driver/database.
 
-Connection.setNetworkTimeout có phạm vi khác với query timeout. JDBC API cảnh báo rằng nếu network timeout hết hạn, driver có thể đánh dấu connection đã đóng và các statement/result set liên quan không còn sử dụng được. Phương thức này cũng có thể không được driver hỗ trợ. Không dùng nó như một timeout query thông thường mà không đọc tài liệu driver.
+Connection.setNetworkTimeout has a different scope from query timeout. The JDBC API warns that if a network timeout expires, the driver may mark the connection closed and associated statements/result sets become unusable. This method may also be unsupported by the driver. Do not use it as a regular query timeout without reading driver documentation.
 
-Timeout lấy connection cần phù hợp với deadline tổng thể của request. Nếu request chỉ còn 300 ms, không nên cho nó chờ pool thêm 30 giây. Khi pool thường xuyên timeout, hãy điều tra saturation hoặc query chậm thay vì chỉ tăng timeout.
+Connection acquisition timeout should align with the overall request deadline. If a request only has 300 ms remaining, it should not wait on the pool for 30 seconds. When a pool times out frequently, investigate saturation or slow queries instead of simply raising the timeout.
 
-## 9. Khi pool cạn connection
+## 9. When the pool runs out of connections
 
-Khi toàn bộ connection đang được sử dụng, các virtual thread tiếp tục gọi getConnection() sẽ chờ. Nếu connection được trả về trước khi acquisition timeout hết hạn, một caller có thể tiếp tục. Nếu không, pool báo lỗi để ứng dụng xử lý.
+When all connections are in use, virtual threads continuing to call getConnection() will wait. If a connection is returned before the acquisition timeout expires, a caller can proceed. Otherwise, the pool raises an error for the application to handle.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Pool saturation:** số connection active chạm giới hạn và caller phải chờ.
-- **Connection leak:** code không đóng connection hoặc giữ connection lâu hơn dự kiến.
-- **Slow query/transaction:** connection được dùng quá lâu do SQL, lock hoặc transaction.
-- **Database saturation:** database không thể xử lý thêm công việc hiệu quả dù ứng dụng có thể mở thêm connection.
-- **Request overload:** hệ thống nhận nhiều request hơn khả năng xử lý, làm số virtual thread đang chờ tăng liên tục.
+- **Pool saturation:** active connection count hits the limit and callers must wait.
+- **Connection leak:** code fails to close connections or holds them longer than expected.
+- **Slow query/transaction:** connections are held too long due to SQL, locks, or transactions.
+- **Database saturation:** the database cannot process additional work effectively even if the application could open more connections.
+- **Request overload:** the system receives more requests than it can process, causing waiting virtual threads to grow continuously.
 
-Tăng maximumPoolSize chỉ có thể giúp nếu database còn năng lực xử lý. Nếu database đã bão hòa, tăng pool thường làm tăng số truy vấn cạnh tranh và có thể khiến mọi request chậm hơn.
+Increasing maximumPoolSize only helps if the database still has spare processing capacity. If the database is already saturated, enlarging the pool usually increases contending queries and can slow down every request.
 
-Pool timeout nên được xử lý như một tín hiệu quá tải hoặc lỗi hạ tầng tạm thời. Tùy hợp đồng API, ứng dụng có thể trả lỗi tạm thời như HTTP 503, ghi metric và áp dụng retry có giới hạn ở client. Không retry ngay lập tức liên tục vì điều đó có thể làm pool và database quá tải thêm.
+Pool timeouts should be treated as an overload signal or temporary infrastructure failure. Depending on the API contract, the application can return a transient error such as HTTP 503, record metrics, and apply bounded client-side retries. Do not retry immediately in a tight loop, as that adds further load to the pool and database.
 
-## 10. Có cần thêm Semaphore trước connection pool không?
+## 10. Do you need an extra Semaphore in front of a connection pool?
 
-Thông thường là không, nếu semaphore chỉ có cùng mục tiêu giới hạn số truy cập database như pool.
+Usually no, if the semaphore has the exact same goal of limiting database access as the pool.
 
-Ví dụ không cần thiết:
+Unnecessary example:
 
 ~~~java
 private static final Semaphore DB_LIMIT = new Semaphore(20);
@@ -297,86 +297,86 @@ static User loadUser(DataSource dataSource, long id)
 }
 ~~~
 
-Nếu pool đã có maximumPoolSize = 20, semaphore trên tạo thêm một hàng chờ thứ hai cho cùng giới hạn nhưng không tăng số connection database có thể sử dụng. Hai cơ chế làm đường đi lấy connection khó quan sát hơn; nếu cấu hình hai giới hạn không khớp, semaphore còn có thể giảm concurrency dưới mức pool cho phép.
+If the pool already has maximumPoolSize = 20, the semaphore above creates a second queue for the exact same limit without increasing available database connections. Having two mechanisms makes the connection acquisition path harder to observe; if the two limits fall out of sync, the semaphore can even reduce concurrency below what the pool allows.
 
-Semaphore vẫn có ích nếu nó bảo vệ một tài nguyên khác hoặc một phần workload cụ thể, ví dụ:
+A semaphore is still useful if it protects a different resource or a specific slice of the workload, for example:
 
-- Giới hạn số truy vấn báo cáo nặng để không cạnh tranh với truy vấn giao dịch.
-- Giới hạn số request gọi một dịch vụ ngoài.
-- Bảo vệ một tài nguyên dùng chung không được connection pool quản lý.
+- Limiting heavy reporting queries so they do not starve transactional queries.
+- Limiting requests calling an external service.
+- Protecting a shared resource not managed by a connection pool.
 
-Nếu cần tách workload database, hãy xác định rõ ngân sách connection của từng pool và tổng ngân sách database. Đừng vô tình tạo nhiều pool độc lập có tổng maximumPoolSize vượt giới hạn.
+If you need to isolate database workloads, define clear connection budgets for each pool and for the total database budget. Do not inadvertently create multiple independent pools whose combined maximumPoolSize exceeds the limit.
 
-## 11. Backpressure ở tầng request
+## 11. Backpressure at the request layer
 
-Pool giới hạn số connection đang được sử dụng, nhưng bản thân nó không nhất thiết giới hạn số virtual thread đang chờ lấy connection. Nếu server nhận vô hạn request, số request đang chờ có thể tiếp tục tăng và giữ request body, context, trace span cùng nhiều object khác trong heap.
+The pool limits connections actively in use, but by itself does not necessarily bound the number of virtual threads waiting for a connection. If the server accepts unbounded requests, waiting requests can keep growing and retain request bodies, contexts, trace spans, and many other objects on the heap.
 
-Vì vậy, cần hai lớp điều tiết:
+Therefore, two layers of throttling are needed:
 
-1. **Pool database:** giới hạn số connection và truy vấn có thể hoạt động cùng lúc.
-2. **Admission control/backpressure:** giới hạn số request được nhận hoặc được phép tiến sâu vào luồng xử lý khi hệ thống quá tải.
+1. **Database pool:** limits how many connections and queries can be active simultaneously.
+2. **Admission control/backpressure:** limits how many requests are accepted or allowed deep into the processing pipeline when the system is overloaded.
 
-Tùy server/framework, có thể dùng giới hạn request đang xử lý, queue có giới hạn, rate limiter, từ chối sớm hoặc trả response quá tải. Không dùng một fixed platform-thread pool chỉ để giới hạn truy cập database; connection pool đã có vai trò giới hạn connection.
+Depending on the server/framework, you can use active-request limits, bounded queues, rate limiters, early rejection, or overload responses. Do not use a fixed platform-thread pool solely to limit database access; the connection pool already serves to limit connections.
 
-Nếu có semaphore cho một tài nguyên khác, hãy đặt nó tại đúng ranh giới của tài nguyên đó và luôn release permit trong finally.
+If there is a semaphore for another resource, place it at that resource's exact boundary and always release the permit in finally.
 
-## 12. Theo dõi pool và database
+## 12. Monitoring the pool and database
 
-Để biết pool có đang được định cỡ phù hợp hay không, cần quan sát cả ứng dụng và database.
+To know whether the pool is sized appropriately, observe both the application and the database.
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Active connections | Bao nhiêu connection đang được mượn? Có thường xuyên chạm maximum không? |
-| Idle connections | Pool còn connection sẵn sàng không? |
-| Pending/waiting callers | Có bao nhiêu request đang chờ connection? |
-| Acquisition time | Caller mất bao lâu để lấy được connection? |
-| Connection usage duration | Connection bị giữ trong bao lâu? |
-| Acquisition timeout count | Bao nhiêu request không lấy được connection kịp thời? |
-| Query/transaction latency | SQL hoặc transaction nào giữ connection lâu? |
-| DB CPU, I/O, locks, active sessions | Database còn khả năng xử lý thêm không? |
+| Active connections | How many connections are borrowed? Does it frequently hit maximum? |
+| Idle connections | Does the pool still have ready connections? |
+| Pending/waiting callers | How many requests are waiting for a connection? |
+| Acquisition time | How long does a caller take to obtain a connection? |
+| Connection usage duration | How long is a connection held? |
+| Acquisition timeout count | How many requests failed to get a connection in time? |
+| Query/transaction latency | Which SQL or transaction holds connections for too long? |
+| DB CPU, I/O, locks, active sessions | Does the database still have headroom for more work? |
 
-Với HikariCP, có thể xuất metrics qua cơ chế metrics registry hoặc quan sát qua JMX nếu cấu hình phù hợp. Leak detection giúp phát hiện connection bị giữ quá lâu, nhưng không thay thế việc đóng resource đúng cách.
+With HikariCP, metrics can be exported via a metrics registry or observed via JMX when configured properly. Leak detection helps catch connections held too long, but does not replace closing resources properly.
 
-Một số dấu hiệu và hướng điều tra:
+Some symptoms and investigation directions:
 
-- Active luôn bằng maximum, pending tăng: xem acquisition time, query latency và database capacity.
-- Active thấp nhưng acquisition timeout xuất hiện: kiểm tra kết nối vật lý, pool lifecycle, network và cấu hình nhiều pool.
-- Connection usage duration cao: kiểm tra transaction dài, code chờ HTTP khi giữ connection, ResultSet lớn hoặc xử lý dữ liệu bên trong transaction.
-- Database CPU/lock tăng khi pool tăng: giảm concurrency hoặc tối ưu query/index thay vì tăng connection tiếp.
-- Số virtual thread sống tăng mạnh trong khi pending connection cao: thêm admission control và kiểm tra request nào giữ dữ liệu trong lúc chờ.
+- Active stays at maximum while pending grows: check acquisition time, query latency, and database capacity.
+- Active is low yet acquisition timeouts occur: inspect physical connectivity, pool lifecycle, network, and multi-pool setup.
+- High connection usage duration: inspect long transactions, code waiting on HTTP while holding a connection, large ResultSets, or heavy processing inside transactions.
+- Database CPU/locks spike when pool grows: reduce concurrency or optimize queries/indexes instead of increasing connections further.
+- Live virtual thread count surges while pending connections are high: add admission control and check which requests retain data while waiting.
 
-## 13. Lưu ý về JDBC driver và virtual thread trên Java 21
+## 13. Notes on JDBC drivers and virtual threads on Java 21
 
-Virtual thread được thiết kế để chờ blocking I/O mà không giữ carrier trong nhiều trường hợp. Tuy nhiên, không nên giả định mọi JDBC driver đều có cùng hành vi.
+Virtual threads are designed to wait on blocking I/O without holding a carrier in many cases. However, do not assume every JDBC driver behaves identically.
 
-Trên Java 21–23, virtual thread có thể bị pin vào carrier nếu blocking xảy ra bên trong synchronized hoặc native method. Nếu JDBC driver dùng các đoạn mã như vậy trong đường đi blocking, throughput có thể bị ảnh hưởng. Điều này phụ thuộc driver, phiên bản driver, thao tác SQL và runtime; không có nghĩa mọi JDBC query đều pin virtual thread.
+On Java 21–23, a virtual thread can get pinned to its carrier if blocking occurs inside a synchronized block or a native method. If a JDBC driver uses such constructs on its blocking path, throughput can be affected. This depends on the driver, driver version, SQL operation, and runtime; it does not mean every JDBC query pins virtual threads.
 
-Khi kiểm thử driver:
+When testing a driver:
 
-- Dùng đúng phiên bản JDBC driver dự kiến triển khai.
-- Đo thời gian lấy connection, thời gian query và thời gian giữ connection.
-- Theo dõi JFR event jdk.VirtualThreadPinned trên Java 21.
-- Kiểm tra thread dump khi pool bão hòa hoặc query bị treo.
-- Nâng cấp driver nếu có bản sửa lỗi liên quan đến virtual thread và kiểm thử lại trước khi triển khai.
+- Use the exact JDBC driver version planned for deployment.
+- Measure connection acquisition time, query time, and connection hold time.
+- Monitor the JFR event jdk.VirtualThreadPinned on Java 21.
+- Inspect thread dumps when the pool saturates or queries hang.
+- Upgrade the driver if virtual-thread-related fixes are available and retest before deploying.
 
-Từ Java 24, JEP 491 loại bỏ monitor-related pinning khi blocking bên trong synchronized. Tuy nhiên, native method và foreign function vẫn có thể pin virtual thread. Nếu ứng dụng chạy JDK mới hơn Java 21, hãy áp dụng hướng dẫn tương ứng với runtime thực tế.
+Starting in Java 24, JEP 491 eliminates monitor-related pinning when blocking inside synchronized. However, native methods and foreign functions can still pin virtual threads. If the application runs on a JDK newer than Java 21, apply guidance matching the actual runtime.
 
-## 14. Checklist thiết kế connection pool với virtual thread
+## 14. Connection pool design checklist with virtual threads
 
-- [ ] Dùng một connection pool có vòng đời ở cấp ứng dụng hoặc service.
-- [ ] Không tạo connection pool mới cho từng request hoặc từng virtual thread.
-- [ ] Không tạo virtual thread pool chỉ để giới hạn số truy vấn database.
-- [ ] Đặt maximumPoolSize theo ngân sách database và tổng số replica tối đa.
-- [ ] Dùng acquisition timeout phù hợp với deadline của request.
-- [ ] Dùng try-with-resources để trả connection, statement và result set đúng lúc.
-- [ ] Giữ transaction ngắn; không chờ HTTP, file I/O hoặc người dùng khi đang giữ connection.
-- [ ] Đặt query timeout và timeout mạng theo hỗ trợ của JDBC driver.
-- [ ] Không thêm Semaphore trùng với giới hạn mà connection pool đã thực hiện.
-- [ ] Dùng admission control/backpressure để giới hạn request đang sống khi pool bão hòa.
-- [ ] Theo dõi active, idle, pending, acquisition time, usage duration và timeout.
-- [ ] Load test trên database và JDBC driver giống production trước khi thay đổi pool size.
+- [ ] Use a single connection pool scoped to the application or service lifecycle.
+- [ ] Do not create a new connection pool per request or per virtual thread.
+- [ ] Do not create a virtual thread pool solely to limit database queries.
+- [ ] Set maximumPoolSize based on database budget and maximum replica count.
+- [ ] Use an acquisition timeout aligned with the request deadline.
+- [ ] Use try-with-resources to return connections, statements, and result sets promptly.
+- [ ] Keep transactions short; do not wait on HTTP, file I/O, or users while holding a connection.
+- [ ] Set query timeouts and network timeouts according to JDBC driver support.
+- [ ] Do not add a Semaphore duplicating the limit already enforced by the connection pool.
+- [ ] Use admission control/backpressure to cap live requests when the pool saturates.
+- [ ] Monitor active, idle, pending, acquisition time, usage duration, and timeouts.
+- [ ] Load test against production-like database and JDBC driver before changing pool size.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Oracle Java 21 — Virtual Threads: Use Semaphores to Limit Concurrency](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Java SE 21 API — DataSource](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html)
@@ -386,4 +386,3 @@ Từ Java 24, JEP 491 loại bỏ monitor-related pinning khi blocking bên tron
 - [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing)
 - [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
 - [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491)
-

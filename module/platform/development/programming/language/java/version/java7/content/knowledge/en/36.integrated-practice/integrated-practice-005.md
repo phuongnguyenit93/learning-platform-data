@@ -1,66 +1,66 @@
-# Theo dõi thay đổi thư mục có cơ chế khôi phục sau OVERFLOW
+# Directory Change Watching with OVERFLOW Recovery
 
-## 1. Bài toán thực tế và mục tiêu
+## 1. Real-World Problem and Objectives
 
-Bạn cần theo dõi một thư mục để cập nhật chỉ mục tài liệu, đồng bộ file, kích hoạt tác vụ nhập dữ liệu, hoặc phản ánh trạng thái file mới nhất lên giao diện. Với Java 17+ hiện đại, có thể sử dụng API `java.nio.file.WatchService` (có từ Java 7 và **vẫn được hỗ trợ**) để nhận thông báo khi entry trong thư mục được tạo, xóa hoặc sửa.
+You need to monitor a directory to update a document index, synchronize files, trigger data import jobs, or reflect the latest file state in a UI. With modern Java 17+, you can use `java.nio.file.WatchService` (introduced in Java 7 and **still supported**) to receive notifications when entries in a directory are created, deleted, or modified.
 
-Tuy nhiên, một bộ theo dõi file đúng **không thể giả định mọi thay đổi đều đi qua hàng đợi sự kiện**. Nếu producer ghi quá nhanh hoặc consumer xử lý quá chậm, hệ thống có thể không giữ được tất cả sự kiện. `StandardWatchEventKinds.OVERFLOW` cho biết **có thể đã mất hoặc bỏ một số sự kiện**.
+However, a correct file watcher **cannot assume every change passes through the event queue**. If producers write too quickly or the consumer processes too slowly, the system may fail to retain every event. `StandardWatchEventKinds.OVERFLOW` indicates that **some events may have been lost or discarded**.
 
-Yêu cầu quan trọng nhất của bài thực hành là: **khi xuất hiện `OVERFLOW`, không dựa tiếp vào chuỗi event thiếu hụt; phải quét lại trạng thái thư mục thực và đối soát với snapshot đã lưu**. Chương trình cần duy trì tính đúng đắn của **trạng thái hiện tại** theo khả năng quan sát của hệ thống file, chứ không hứa hẹn khôi phục lại toàn bộ lịch sử thay đổi đã mất.
+The most important requirement of this practice is: **when `OVERFLOW` occurs, do not keep relying on an incomplete event stream; rescan the actual directory state and reconcile it against the stored snapshot**. The program must preserve correctness of the **current state** within what the filesystem can observe, rather than promising to reconstruct the entire lost history of changes.
 
-Trong bài này:
-- Theo dõi **các entry trực tiếp trong một thư mục**, gồm file và thư mục con như một entry; **không theo dõi đệ quy nội dung thư mục con**.
-- Xử lý `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`, `OVERFLOW`.
-- Duy trì `snapshot` gồm kích thước, thời gian sửa, loại entry và `fileKey` (nếu hệ thống file cung cấp).
-- Khi overflow hoặc đọc thuộc tính lỗi: đánh dấu trạng thái **dirty**, quét lại tất cả entry; chỉ thay snapshot cũ nếu quét thành công.
-- Có `--demo` mô phỏng mất event để kiểm tra được việc khôi phục, không phải cố ép WatchService thật xảy ra overflow.
+In this lesson:
+- Watch **direct entries inside a single directory**, treating files and subdirectories alike as single entries; **do not recursively watch subdirectory contents**.
+- Handle `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`, and `OVERFLOW`.
+- Maintain a `snapshot` recording size, modification time, entry type, and `fileKey` (if provided by the filesystem).
+- On overflow or attribute-read failure: mark state as **dirty**, rescan all entries; replace the old snapshot only if the rescan succeeds.
+- Include `--demo` to simulate dropped events so recovery can be tested deterministically without trying to force a real `WatchService` overflow.
 
-## 2. Hiểu chính xác cơ chế WatchService
+## 2. Understanding WatchService Accurately
 
-Các thành phần đang được hỗ trợ trong Java hiện đại:
+Components still supported in modern Java:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `FileSystems.getDefault().newWatchService()` | Tạo dịch vụ lắng nghe thay đổi hệ thống file |
-| `Path.register(watcher, ...)` | Đăng ký **thư mục** và các loại sự kiện cần quan sát |
-| `WatchKey` | Đại diện đăng ký đang có; gắn với một thư mục |
-| `watcher.take()` / `watcher.poll(...)` | Nhận key đã báo có sự kiện; `take()` chờ vô hạn còn `poll(timeout)` cho phép thực hiện việc kiểm tra định kỳ |
-| `key.pollEvents()` | Lấy các event đang đợi cho key đó |
-| `key.reset()` | Đưa key về trạng thái có thể nhận thông báo mới; `false` nghĩa là key đã mất hiệu lực |
-| `WatchService.close()` | Giải phóng tài nguyên khi dừng theo dõi |
+| `FileSystems.getDefault().newWatchService()` | Creates a service listening for filesystem changes |
+| `Path.register(watcher, ...)` | Registers a **directory** and event kinds to observe |
+| `WatchKey` | Represents an active registration; bound to one directory |
+| `watcher.take()` / `watcher.poll(...)` | Retrieves a signaled key; `take()` blocks indefinitely while `poll(timeout)` allows periodic checks |
+| `key.pollEvents()` | Fetches queued events for that key |
+| `key.reset()` | Returns the key to ready state for further notifications; `false` means the key is no longer valid |
+| `WatchService.close()` | Releases resources when stopping observation |
 
-Ba loại sự kiện thông thường:
+Three standard event kinds:
 
-- `ENTRY_CREATE`: một entry xuất hiện trong thư mục, kể cả đổi tên/di chuyển từ nơi khác vào.
-- `ENTRY_DELETE`: một entry biến mất, kể cả đổi tên/di chuyển đi nơi khác.
-- `ENTRY_MODIFY`: entry được báo đã thay đổi. Hệ thống có thể gửi **nhiều sự kiện** cho một lần ghi; `count()` có thể lớn hơn 1.
+- `ENTRY_CREATE`: an entry appears in the directory, including renames/moves into it.
+- `ENTRY_DELETE`: an entry disappears, including renames/moves out of it.
+- `ENTRY_MODIFY`: an entry is reported modified. The system may emit **multiple events** for a single write; `count()` may exceed 1.
 
-`OVERFLOW` là sự kiện **đặc biệt**, tự động được quan sát khi dùng `WatchService`; **không cần đăng ký** nó trong `Path.register`. `OVERFLOW` có `context()` phụ thuộc implementation, thậm chí `null`; **không ép kiểu `context()` thành `Path` trước khi kiểm tra `kind()`**.
+`OVERFLOW` is a **special** event automatically observed when using `WatchService`; **do not register** it in `Path.register`. `OVERFLOW` has an implementation-dependent `context()`, potentially `null`; **never cast `context()` to `Path` before checking `kind()`**.
 
-Đối với các sự kiện entry thông thường, `context()` thường là **đường dẫn tương đối** từ thư mục đã đăng ký. Khi cần đường dẫn đầy đủ, dùng `root.resolve(relative)`; không hiểu sai thành đường dẫn tuyệt đối.
+For ordinary entry events, `context()` is typically a **relative path** from the registered directory. When you need the full path, use `root.resolve(relative)`; do not mistake it for an absolute path.
 
-### Vì sao phải reset key?
+### Why must the key be reset?
 
 ```text
 WatchKey READY
-    │ phát hiện event
+    │ event detected
     ▼
 WatchKey SIGNALED ──► watcher.poll()/take() ──► key.pollEvents()
                                                       │
-                                             xử lý / ghi nhận
+                                             process / record
                                                       │
                                              key.reset()
                                                ├── true ─► READY
                                                └── false ─► INVALID
 ```
 
-Nếu bỏ `reset()`, key có thể không được xếp lại để gửi thông báo tiếp theo. Nếu `reset()` trả `false`, thư mục có thể đã bị xóa hoặc không thể truy cập: **đây không phải `OVERFLOW` thông thường**; cần xử lý tình huống mất thư mục và đăng ký lại khi đã có một thư mục hợp lệ. Ví dụ bên dưới chọn **dừng với thông báo rõ ràng** khi key mất hiệu lực, để không giả vờ vẫn đang theo dõi.
+Skipping `reset()` prevents the key from being requeued to deliver subsequent notifications. If `reset()` returns `false`, the directory may have been deleted or become inaccessible: **this is not an ordinary `OVERFLOW`**; handle the lost directory and re-register once a valid directory exists. The example below chooses to **stop with a clear message** when the key becomes invalid so it never pretends to still be watching.
 
-## 3. Nguyên tắc thiết kế cơ chế khôi phục
+## 3. Recovery Mechanism Design Principles
 
-### 3.1. Snapshot và đối soát
+### 3.1. Snapshot and Reconciliation
 
-Giả sử snapshot đang lưu:
+Suppose the stored snapshot is:
 
 ```text
 known = {
@@ -69,7 +69,7 @@ known = {
 }
 ```
 
-Trong thời gian xử lý chậm, ứng dụng khác sửa `kept.txt`, xóa `removed.txt`, tạo `added.txt`. Nếu hàng đợi báo `OVERFLOW`, ta **không thể biết chuỗi event đầy đủ** nhưng có thể đọc trạng thái hiện tại:
+During slow processing, another application edits `kept.txt`, deletes `removed.txt`, and creates `added.txt`. If the queue reports `OVERFLOW`, we **cannot know the full event sequence**, yet we can read the current state:
 
 ```text
 fresh = {
@@ -78,72 +78,72 @@ fresh = {
 }
 ```
 
-Lấy hợp của hai tập đường dẫn để so sánh:
+Take the union of both path sets to compare:
 
-| Trạng thái snapshot | Trạng thái hiện tại | Kết luận đối soát |
+| Snapshot state | Current state | Reconciliation result |
 | --- | --- | --- |
-| Không có | Có | `CREATE` |
-| Có | Không có | `DELETE` |
-| Có | Có, thuộc tính khác | `MODIFY` |
-| Có | Có, thuộc tính giống | Không phát hiện khác biệt tại mức snapshot |
+| Absent | Present | `CREATE` |
+| Present | Absent | `DELETE` |
+| Present | Present, different attributes | `MODIFY` |
+| Present | Present, identical attributes | No difference detected at snapshot level |
 
-**Đây là mô hình đồng bộ trạng thái**, không phải khôi phục lịch sử theo thứ tự. Một file được tạo rồi xóa giữa hai lần quét có thể không để lại dấu vết; một file bị sửa nội dung nhưng giữ cùng kích thước/thời gian sửa và `fileKey` có thể bị bỏ sót khi chỉ so metadata. Nếu nghiệp vụ cần xác minh byte-for-byte, phải bổ sung hash hoặc kiểm chứng nội dung; vẫn **không thể tái tạo thay đổi ngắn ngủi đã biến mất** từ snapshot sau cùng.
+**This is a state-synchronization model**, not ordered history reconstruction. A file created and deleted between two scans may leave no trace; a file whose content changes while keeping identical size, modification time, and `fileKey` may be missed when comparing metadata alone. If business rules require byte-for-byte verification, add hashing or content checks; even then, **transient changes that vanished** before the latest snapshot cannot be reconstructed.
 
-### 3.2. Khi nào phải full rescan?
+### 3.2. When is a full rescan needed?
 
-Đánh dấu `dirty` và quét lại khi:
-1. Gặp `OVERFLOW`, vì các event thông thường của cùng batch **không đủ tin cậy** để mô tả toàn bộ thay đổi.
-2. Đọc thuộc tính cho một entry bị lỗi, vì có thể đã mất đồng bộ snapshot.
-3. Đến kỳ kiểm tra nền (ví dụ mỗi 30 giây) để giảm nguy cơ sai lệch do race hoặc một số hệ thống file không cung cấp notification đủ tốt.
+Mark `dirty` and rescan when:
+1. `OVERFLOW` occurs, because ordinary events in the same batch **cannot be trusted** to describe all changes.
+2. Reading attributes for an entry fails, because the snapshot may now be out of sync.
+3. A background check interval elapses (e.g., every 30 seconds) to reduce drift from races or filesystems with limited notification support.
 
-**Quy tắc commit:** tạo `fresh` hoàn chỉnh rồi so với `known`. **Chỉ khi quét toàn thư mục thành công** mới thay `known = fresh`. Nếu quét lỗi, giữ snapshot cũ và thử lại sau, không báo `RECOVER DONE` giả. Kết quả giữa hai lần quét vẫn có thể bị ảnh hưởng do thư mục thay đổi đồng thời; theo dõi dài hạn cần tiếp tục nhận event và đối soát định kỳ.
+**Commit rule:** build a complete `fresh` snapshot and diff it against `known`. **Only when scanning the entire directory succeeds** do we swap `known = fresh`. If scanning fails, keep the old snapshot and retry later rather than reporting a false `RECOVER DONE`. Results between two scans can still be affected by concurrent directory mutations; long-lived monitoring continues receiving events and reconciling periodically.
 
-### 3.3. Luồng điều khiển
+### 3.3. Control Flow
 
 ```text
-Tạo WatchService, register thư mục
+Create WatchService, register directory
                 │
                 ▼
-        Chụp snapshot ban đầu
+         Take initial snapshot
                 │
                 ▼
-      poll(timeout) lấy WatchKey
+      poll(timeout) for WatchKey
                 │
        ┌────────┴────────┐
-       │ Có event         │ Không có event
+       │ Events present   │ No events
        ▼                  ▼
-  pollEvents()        Đến kỳ rescan?
+  pollEvents()        Rescan interval due?
        │                  │
-       ├── có OVERFLOW    └── Có ─┐
-       │      │                  │
-       │      ▼                  │
-       │   dirty=true            │
-       │                         │
-       └── chỉ event thường ─► reconcile từng path
+       ├── has OVERFLOW   └── Yes ┐
+       │      │                   │
+       │      ▼                   │
+       │   dirty=true             │
+       │                          │
+       └── normal events only ─► reconcile each path
                  │
              key.reset()
                  │
               valid?
-              ├── false: dừng/cần đăng ký lại
+              ├── false: stop/need re-registration
               └── true
                      │
-               dirty / đến kỳ?
-                 ├── Có: quét toàn thư mục + diff + commit
-                 └── Không: quay lại poll
+               dirty / interval due?
+                 ├── Yes: full directory scan + diff + commit
+                 └── No: loop back to poll
 ```
 
-## 4. Chương trình hoàn chỉnh: DirectoryRecoveryWatcher.java
+## 4. Complete Program: DirectoryRecoveryWatcher.java
 
-Ví dụ dùng **Java 17+**, không phụ thuộc thư viện bên ngoài. `record Stamp` (ổn định từ Java 16) được dùng để so sánh snapshot dễ đọc. File và thư mục con đều được xem như **entry trực tiếp**; không đi theo symbolic link khi đọc thuộc tính (`NOFOLLOW_LINKS`).
+The example uses **Java 17+** with no external libraries. A `record Stamp` (stable since Java 16) makes snapshot comparison readable. Files and subdirectories are both treated as **direct entries**; symbolic links are not followed when reading attributes (`NOFOLLOW_LINKS`).
 
-Cách tổ chức:
-- `scan()`: lấy snapshot toàn bộ các entry ngay dưới root.
-- `reconcileOne()`: cập nhật snapshot từ một đường dẫn có event thông thường, tránh quét toàn bộ cho mọi lần ghi.
-- `reconcile()`: quét lại, so với snapshot cũ, in các khác biệt; chỉ commit sau thành công.
-- `watchForever()`: gom các event theo đường dẫn, xử lý `OVERFLOW`, `reset`, retry và quét kiểm tra định kỳ.
-- `--demo`: tạo thư mục tạm và tạo 3 thay đổi không được đưa qua event loop, sau đó **gọi đúng hàm khôi phục dùng bởi nhánh OVERFLOW thật**. Nhờ vậy output kiểm thử xác định và không phụ thuộc nền tảng.
+Structure:
+- `scan()`: takes a snapshot of all entries directly under root.
+- `reconcileOne()`: updates the snapshot for a single path from a normal event, avoiding full scans on every write.
+- `reconcile()`: rescans, compares against the old snapshot, prints differences, and commits only on success.
+- `watchForever()`: batches events by path, handles `OVERFLOW`, `reset`, retries, and periodic verification scans.
+- `--demo`: creates a temporary directory and makes 3 changes bypassing the event loop, then **invokes the exact recovery function used by the real OVERFLOW branch**. This keeps test output deterministic and platform-independent.
 
-Lưu dưới tên **`DirectoryRecoveryWatcher.java`** (UTF-8):
+Save as **`DirectoryRecoveryWatcher.java`** (UTF-8):
 
 ```java
 import java.io.IOException;
@@ -343,14 +343,14 @@ public class DirectoryRecoveryWatcher implements AutoCloseable {
 }
 ```
 
-### 4.1. Biên dịch và kiểm tra nhánh khôi phục
+### 4.1. Compiling and Testing the Recovery Path
 
 ```bash
 javac --release 17 -encoding UTF-8 DirectoryRecoveryWatcher.java
 java DirectoryRecoveryWatcher --demo
 ```
 
-Stdout chính xác của `--demo` (đã biên dịch/chạy kiểm chứng):
+Exact stdout of `--demo` (compiled and verified):
 
 ```text
 SIMULATED OVERFLOW
@@ -360,40 +360,40 @@ RECOVER DELETE removed.txt
 RECOVER DONE entries=2
 ```
 
-Ở chế độ demo, watcher được tạo và chụp snapshot trước khi các file bị thay đổi. Các event thực được phát ra trong hệ thống file (nếu có) **không được lấy khỏi hàng đợi**; thay vào đó code chủ động gọi `reconcile("RECOVER")` để chứng minh thao tác **khôi phục trạng thái sau khi mất event**. Dòng `SIMULATED OVERFLOW` **không tuyên bố JVM đã thực sự phát ra `OVERFLOW`**.
+In demo mode, the watcher is created and takes a snapshot before the files change. Any real filesystem events emitted (if any) **are not drained from the queue**; instead the code directly calls `reconcile("RECOVER")` to demonstrate **state recovery after dropped events**. The line `SIMULATED OVERFLOW` **does not claim the JVM actually emitted `OVERFLOW`**.
 
-Kết quả đối soát là tất định theo trạng thái file đã tạo:
-- `added.txt`: không có trong snapshot cũ, có trong snapshot mới.
-- `kept.txt`: tồn tại cả hai, nhưng kích thước từ 3 sang 6 byte.
-- `removed.txt`: có trong snapshot cũ, biến mất trong snapshot mới.
+The reconciliation result is deterministic based on the created file states:
+- `added.txt`: absent from the old snapshot, present in the new snapshot.
+- `kept.txt`: present in both, with size changed from 3 to 6 bytes.
+- `removed.txt`: present in the old snapshot, missing from the new snapshot.
 
-### 4.2. Theo dõi một thư mục thật
+### 4.2. Watching a Real Directory
 
-Tạo thư mục trước rồi chạy (ví dụ đường dẫn có thể thay theo hệ điều hành):
+Create a directory first and run (paths can vary by OS):
 
 ```bash
-java DirectoryRecoveryWatcher "/duong/dan/thu-muc-can-theo-doi"
+java DirectoryRecoveryWatcher "/path/to/watched-dir"
 ```
 
-Trên Windows có thể truyền một đường dẫn thực tế như `"C:\\data\\inbox"`. Chương trình chờ và in thông báo khi các entry **trực tiếp** xuất hiện, biến mất hoặc đổi thuộc tính. Ví dụ minh họa (thứ tự và số lần in không cố định):
+On Windows you can pass an actual path such as `"C:\\data\\inbox"`. The program waits and prints notifications as **direct** entries appear, vanish, or change attributes. Illustrative example (order and print count are not fixed):
 
 ```text
-WATCHING <duong-dan-tuy-may>
+WATCHING <machine-specific-path>
 LIVE CREATE new.txt
 LIVE MODIFY new.txt
 LIVE DELETE new.txt
 CHECK DONE entries=0
 ```
 
-Nếu WatchService báo `OVERFLOW`, chương trình có thể in `OVERFLOW: snapshot reconciliation requested` và sau đó `RECOVER ...` khi quét thành công. Không thể ấn định số event hay vị trí overflow trên tất cả filesystem; **không dùng đoạn stdout minh họa này như tiêu chí kiểm thử cố định**.
+If `WatchService` reports `OVERFLOW`, the program may print `OVERFLOW: snapshot reconciliation requested` followed by `RECOVER ...` once scanning succeeds. Event counts and overflow timing cannot be pinned down across all filesystems; **do not use this illustrative stdout as a fixed test assertion**.
 
-Dừng bằng **Ctrl+C**. `try-with-resources` đóng WatchService khi luồng `main` rời `watchForever()` bình thường hoặc khi exception được ném; khi dừng tiến trình trực tiếp, hệ điều hành sẽ giải phóng tài nguyên tiến trình.
+Stop with **Ctrl+C**. `try-with-resources` closes `WatchService` when the `main` thread exits `watchForever()` normally or via an exception; when terminating the process directly, the OS releases process resources.
 
-## 5. Phân tích các điểm tránh mất đồng bộ
+## 5. Analyzing Desynchronization Safeguards
 
-### Kiểm tra OVERFLOW trước khi ép kiểu context
+### Checking OVERFLOW before casting context
 
-Mẫu quan trọng trong event loop:
+Critical pattern inside the event loop:
 
 ```java
 if (event.kind() == OVERFLOW) {
@@ -406,100 +406,100 @@ if (!(event.context() instanceof Path relative)) {
 }
 ```
 
-`OVERFLOW` thường không có `Path context` thích hợp; cast ngầm/ép kiểu vội có thể gây `ClassCastException`. Event không nhận diện được cũng kích hoạt full rescan theo nguyên tắc thận trọng.
+`OVERFLOW` often has no valid `Path context`; an eager or implicit cast can throw `ClassCastException`. Unrecognized events also trigger a full rescan as a conservative safeguard.
 
-### Gom event, dùng trạng thái hiện tại làm nguồn sự thật
+### Coalescing events, using current state as source of truth
 
-Một thao tác ghi của ứng dụng khác có thể tạo nhiều `ENTRY_MODIFY` hoặc `CREATE` rồi `MODIFY` liên tiếp. Chương trình **gom đường dẫn duy nhất** vào `SortedSet` trong một batch rồi `reconcileOne()` trên từng path, thay vì mặc định mỗi event là một transaction duy nhất.
+A single write by another application can generate multiple `ENTRY_MODIFY` events or `CREATE` followed by `MODIFY`. The program **collects unique paths** into a `SortedSet` per batch and runs `reconcileOne()` per path, rather than assuming each event is a discrete transaction.
 
-Lợi ích: giảm xử lý lặp và không phải tin tuyệt đối thứ tự event. Đổi lại, chỉ những khác biệt ở **snapshot quan sát được** mới in thành `CREATE/MODIFY/DELETE`; thông báo event có thể tới sau khi file đã lại đổi hoặc biến mất.
+Benefit: reduces redundant work and avoids blindly trusting event ordering. Trade-off: only differences visible in the **observed snapshot** print as `CREATE/MODIFY/DELETE`; event notifications may arrive after a file has already changed again or disappeared.
 
-### Reset WatchKey dù batch chứa overflow
+### Resetting WatchKey even when a batch contains overflow
 
-Mỗi lần lấy key, phải gọi `key.reset()` sau khi xử lý batch. Nhánh `OVERFLOW` trong ví dụ **đánh dấu dirty**, không cố đọc context, rồi **reset key** và bắt đầu rescan. Nếu `reset()` trả `false`, code dừng vì đăng ký không còn hợp lệ.
+Each time a key is polled, `key.reset()` must be called after processing the batch. The `OVERFLOW` branch in the example **marks dirty**, avoids reading `context`, then **resets the key** and initiates a rescan. If `reset()` returns `false`, the code exits because the registration is no longer valid.
 
-**Không nhầm:** mất event nhưng key còn hiệu lực (`OVERFLOW`) khác hoàn toàn việc root bị xóa/key mất hiệu lực (`reset=false`). Trường hợp sau cần khôi phục khả năng đăng ký hoặc yêu cầu operator tạo lại root; quét lại thôi không đủ.
+**Do not confuse:** losing events while the key remains valid (`OVERFLOW`) is completely different from the root being deleted / key becoming invalid (`reset=false`). The latter requires restoring registration or asking an operator to recreate the root; rescanning alone is insufficient.
 
-### Thất bại khi quét không làm mất snapshot tốt cuối cùng
+### Scan failure does not discard the last good snapshot
 
-`reconcile()` đặt thao tác `scan()` trong `try/catch`: nếu bị từ chối quyền hoặc có lỗi I/O, nó trả `false`, giữ `known` cũ và vòng lặp tiếp tục retry trong chu kỳ sau. `DirectoryIteratorException` do đọc danh sách thư mục bị lỗi cũng được chuyển về `IOException` để đi cùng nhánh retry.
+`reconcile()` wraps `scan()` in `try/catch`: if permission is denied or an I/O error occurs, it returns `false`, keeps the old `known` map, and the loop retries on the next cycle. `DirectoryIteratorException` from an interrupted directory listing is also unwrapped to `IOException` so it follows the same retry path.
 
-Cách này giúp tránh ghi đè snapshot tốt cuối cùng bằng một danh sách chỉ đọc được một phần. Trong hệ thống cần độ tin cậy cao, nên phát cảnh báo/metric theo số lần retry, đặt backoff hợp lý và dừng nhận nhiệm vụ xử lý file khi chưa tái đồng bộ.
+This prevents overwriting the last known-good snapshot with a partial listing. In high-reliability systems, emit alerts/metrics on retry counts, apply sensible backoff, and pause dispatching file-processing jobs until resynchronized.
 
-### Vì sao còn quét định kỳ 30 giây?
+### Why keep a 30-second periodic scan?
 
-Đăng ký event rồi chụp snapshot giúp giảm khoảng trống giữa việc thiết lập watcher và lấy baseline. Tuy nhiên, **không có giao dịch atomic** nối API hệ thống file, snapshot và hàng đợi WatchService. Thư mục có thể thay đổi ngay trong khi quét; event có thể bị gộp hoặc bị mất vì filesystem/provider.
+Registering events before taking the initial snapshot narrows the gap between setting up the watcher and capturing the baseline. However, **there is no atomic transaction** spanning filesystem APIs, snapshots, and the `WatchService` queue. The directory can change during the scan itself; events may be coalesced or dropped by the filesystem/provider.
 
-Chu kỳ `CHECK` mỗi khoảng 30 giây là lớp an toàn bổ sung, không phải bảo đảm không bao giờ mất cập nhật. Với thư mục lớn, rescan có chi phí **O(số entry)** về thời gian và dung lượng snapshot, nên chọn chu kỳ theo yêu cầu consistency, tải và khả năng filesystem.
+The ~30-second `CHECK` cycle is an extra safety net, not a guarantee that updates are never missed. For large directories, rescanning costs **O(number of entries)** in time and snapshot memory, so tune the interval according to consistency needs, load, and filesystem capabilities.
 
-## 6. Các giới hạn quan trọng trong production
+## 6. Important Production Limitations
 
-### 6.1. WatchService không phải cơ sở dữ liệu lịch sử sự kiện
+### 6.1. WatchService is not an event-history database
 
-API không bảo đảm event sẽ tương ứng 1-1 với mỗi lần ghi. Hệ điều hành và provider quyết định thứ tự, số lượng và độ trễ; có thể thấy nhiều `MODIFY` cho một file hoặc mất event. Các thay đổi trên network filesystem cũng không bắt buộc được phát hiện. `OVERFLOW` chỉ báo **có thể đã mất sự kiện**, không cho biết danh sách file bị bỏ sót.
+The API does not guarantee a 1-to-1 correspondence between writes and events. The OS and provider dictate ordering, counts, and latency; you may see multiple `MODIFY` events for one file or missed events. Changes on network filesystems are also not guaranteed to be detected. `OVERFLOW` only signals **events may have been lost**, without listing which files were missed.
 
-**Sau OVERFLOW bạn có thể khôi phục snapshot hiện tại, không thể tái tạo chắc chắn toàn bộ lịch sử.** Nếu cần audit mọi lần thay đổi, event stream đáng tin cậy từ nguồn dữ liệu, transaction log, outbox hoặc manifest có version mới là cơ sở phù hợp hơn.
+**After OVERFLOW you can recover the current snapshot, not reliably reconstruct full history.** If every modification must be audited, a reliable event stream from the source, transaction log, outbox, or versioned manifest is a more appropriate foundation.
 
-### 6.2. Snapshot metadata không phải checksum nội dung
+### 6.2. Snapshot metadata is not a content checksum
 
-`Stamp` ở ví dụ chứa `directory`, `size`, `lastModifiedTime`, `fileKey`. Thuộc tính có thể có độ phân giải khác nhau giữa hệ thống file; `fileKey` có thể `null` và không phải id dùng để theo dõi rename xuyên thư mục. Thay đổi nội dung nhưng giữ cùng metadata có thể không được phát hiện.
+`Stamp` in the example stores `directory`, `size`, `lastModifiedTime`, and `fileKey`. Attributes can vary in resolution across filesystems; `fileKey` can be `null` and is not an ID for tracking cross-directory renames. Content edits preserving size and timestamp can go undetected.
 
-Nếu cần kiểm chứng nội dung, kết hợp hash (như SHA-256) khi file đã **ổn định/đóng ghi**, đối chiếu với dữ liệu đã xử lý và bảo đảm phép xử lý **idempotent**. Việc hash tất cả file lớn ở mỗi lần quét có chi phí I/O cao và vẫn không phục hồi được các trạng thái đã xuất hiện rồi biến mất giữa hai lần quét.
+If content verification is required, combine hashing (such as SHA-256) once the file is **stable/closed for writing**, compare against processed records, and keep processing **idempotent**. Hashing large files on every scan carries high I/O overhead and still cannot recover transient states that appeared and vanished between scans.
 
-### 6.3. Đọc ngay lúc ENTRY_MODIFY không có nghĩa file đã hoàn tất
+### 6.3. Reading immediately on ENTRY_MODIFY does not mean the file is finished
 
-Một chương trình ghi file có thể đang mở stream khi `ENTRY_CREATE` hoặc `ENTRY_MODIFY` tới. Không xử lý file như “đã hoàn chỉnh” chỉ vì thấy event; cần giao thức producer-consumer rõ ràng, ví dụ **ghi vào file tạm rồi đổi tên atomically nếu filesystem hỗ trợ**, hoặc kiểm tra ổn định kích thước/hash trước khi xử lý. Khi xử lý job, dùng retry và tính idempotent vì một file có thể được phát hiện nhiều lần.
+A writer may still hold an open stream when `ENTRY_CREATE` or `ENTRY_MODIFY` arrives. Never treat a file as "complete" merely upon seeing an event; establish an explicit producer-consumer protocol, such as **writing to a temporary file and atomically renaming where the filesystem supports it**, or checking size/hash stability before processing. When executing jobs, design retries and idempotency because a file can be observed multiple times.
 
-### 6.4. Ví dụ chỉ theo dõi trực tiếp, không theo dõi đệ quy
+### 6.4. The example watches only direct entries, not recursively
 
-`Path.register` đăng ký **một thư mục**, không tự đăng ký mọi thư mục con. Để theo dõi cây lớn, cần:
-1. Dùng `Files.walkFileTree` để đăng ký mỗi thư mục đang tồn tại; giữ `Map<WatchKey,Path>`.
-2. Khi có `ENTRY_CREATE` cho thư mục mới, đăng ký thư mục mới và các thư mục con đã tồn tại trong đó.
-3. Sau bất kỳ `OVERFLOW` hoặc phát hiện mất đồng bộ, **quét và đối soát toàn bộ cây cần theo dõi**, đăng ký những thư mục mới xuất hiện và hủy những key không còn hợp lệ.
-4. Không theo symlink bừa bãi vì có thể tạo vòng lặp hoặc quét ngoài phạm vi. Chú ý quyền, số lượng key và chi phí I/O khi số thư mục lớn.
+`Path.register` registers **a single directory** and does not automatically register subdirectories. To watch an entire tree, you must:
+1. Use `Files.walkFileTree` to register every existing directory; maintain `Map<WatchKey, Path>`.
+2. On `ENTRY_CREATE` for a new directory, register the new directory and any subdirectories already inside it.
+3. After any `OVERFLOW` or detected desync, **rescan and reconcile the entire watched tree**, registering newly discovered directories and canceling keys no longer valid.
+4. Never follow symlinks indiscriminately, as doing so can introduce loops or scan out-of-scope paths. Watch permissions, key limits, and I/O overhead when directory counts are large.
 
-Đây là **hướng mở rộng**, không phải tính năng của mã chạy đầy đủ ở trên. Nếu nghiệp vụ thật cần recursive watch, phải triển khai rõ ràng các bước trên trước khi sử dụng.
+This is an **extension path**, not a feature of the complete code above. If real business requirements demand recursive watching, explicitly implement these steps before deploying.
 
-### 6.5. Khi root biến mất hoặc service bị đóng
+### 6.5. When the root disappears or the service closes
 
-`key.reset()==false` nghĩa là đăng ký không còn hợp lệ. Mã mẫu dừng và thông báo để tránh tiếp tục chạy im lặng với watcher hỏng. Một hệ thống phải tự phục hồi sau khi thư mục root bị xóa rồi tạo lại cần có **state machine tái đăng ký**, kiểm tra root tồn tại, tạo `WatchService`/key mới khi cần và chụp lại snapshot phù hợp trước khi nhận việc.
+`key.reset()==false` means the registration is no longer valid. The sample exits and logs so it does not sit silently with a broken watcher. A system expected to recover after the root directory is deleted and recreated needs a **re-registration state machine**, checking root existence, creating a new `WatchService`/key as needed, and taking a fresh snapshot before accepting work.
 
-Nếu `WatchService.close()` được gọi lúc có thread đang `take()` hoặc `poll()`, thread có thể nhận `ClosedWatchServiceException`; ứng dụng đa luồng phải quản lý vòng đời và dừng watcher có chủ đích. Việc retry liên tục trên thư mục bị xóa hoặc không được cấp quyền mà không có cảnh báo là không an toàn trong vận hành.
+If `WatchService.close()` is called while a thread is inside `take()` or `poll()`, that thread may receive `ClosedWatchServiceException`; multithreaded applications must manage lifecycles and stop watchers deliberately. Continuously retrying on a deleted or permission-denied directory without alerting is unsafe operationally.
 
-## 7. Kế hoạch kiểm thử và checklist vận hành
+## 7. Testing Plan and Operations Checklist
 
-| Tình huống kiểm thử | Kỳ vọng đúng |
+| Test scenario | Expected behavior |
 | --- | --- |
-| Tạo file mới khi watcher chạy | Sau event hoặc rescan, snapshot có entry; có thể in `LIVE CREATE` |
-| Chỉnh sửa file đang tồn tại | Snapshot được cập nhật; có thể in `LIVE MODIFY` nếu metadata đổi |
-| Xóa file | Snapshot không còn entry; có thể in `LIVE DELETE` |
-| Mô phỏng mất event bằng `--demo` | Kết quả chính xác gồm một `CREATE`, một `MODIFY`, một `DELETE` |
-| Event batch có `OVERFLOW` thật | Không cast context, đánh dấu dirty, reset key, quét lại toàn thư mục và đối soát |
-| Quét lỗi tạm thời | Giữ snapshot cũ, retry và phát cảnh báo, không thông báo đồng bộ thành công |
-| `reset()` trả `false` | Dừng và thông báo cần đăng ký lại |
-| Tạo rồi xóa file trước lần quét kế tiếp | **Không hứa hẹn** phát hiện nếu không còn dấu vết ở snapshot |
-| Thay đổi trong thư mục con | **Không được theo dõi** trong phiên bản một thư mục này |
-| File ghi dang dở | Không xử lý nội dung cho đến khi đáp ứng điều kiện hoàn tất file của ứng dụng |
+| Create a new file while watcher runs | After event or rescan, snapshot contains entry; may print `LIVE CREATE` |
+| Edit an existing file | Snapshot updates; may print `LIVE MODIFY` if metadata changes |
+| Delete a file | Snapshot removes entry; may print `LIVE DELETE` |
+| Simulate lost events via `--demo` | Exact output with one `CREATE`, one `MODIFY`, one `DELETE` |
+| Real event batch with `OVERFLOW` | Does not cast context, marks dirty, resets key, rescans directory, and reconciles |
+| Temporary scan failure | Keeps old snapshot, retries and warns; never claims sync success |
+| `reset()` returns `false` | Stops and reports re-registration is needed |
+| Create then delete file before next scan | **Not promised** to detect if no trace remains in snapshot |
+| Change inside a subdirectory | **Not watched** in this single-directory version |
+| Partially written file | Do not process contents until application completion criteria are met |
 
-Khi đưa vào vận hành, nên có metric `overflow_count`, `reconcile_failures`, `last_successful_scan_time`, `snapshot_entry_count`, số lần key không hợp lệ và độ trễ xử lý. Nếu quét mất nhiều thời gian, cần kiểm soát backpressure và không thực hiện xử lý nghiệp vụ tốn thời gian ngay trên luồng nhận WatchKey.
+In production, expose metrics such as `overflow_count`, `reconcile_failures`, `last_successful_scan_time`, `snapshot_entry_count`, invalid-key counts, and processing latency. If scanning takes considerable time, apply backpressure and avoid running heavy business logic directly on the `WatchKey` polling thread.
 
-## 8. Những lỗi hay gặp
+## 8. Common Mistakes
 
-- **Bỏ qua `OVERFLOW`**: trạng thái đã mất đồng bộ và có thể không tự sửa. **Giải pháp:** full rescan, diff với snapshot.
-- **Cố đọc `(Path) event.context()` của `OVERFLOW`**: context có thể `null` hoặc kiểu khác. **Giải pháp:** kiểm tra `kind()` trước.
-- **Không gọi `key.reset()`**: key có thể không được báo thêm event. **Giải pháp:** reset sau mỗi batch và kiểm tra boolean.
-- **Nhầm `reset=false` với overflow**: key invalid không tự sống lại nhờ rescan. **Giải pháp:** dừng/re-register khi root hợp lệ.
-- **Ghi đè snapshot cũ ngay sau khi quét được một phần**: có thể tạo sai `DELETE` hàng loạt. **Giải pháp:** chỉ commit sau scan thành công.
-- **Tin rằng `ENTRY_MODIFY` = producer ghi xong**: có thể đọc dữ liệu dở dang. **Giải pháp:** phối hợp giao thức rename/commit/retry.
-- **Cho rằng `register(root)` sẽ theo dõi toàn bộ thư mục con**: API mặc định không recursive. **Giải pháp:** đăng ký từng thư mục hoặc giới hạn scope rõ ràng.
-- **Xem snapshot metadata là bằng chứng nội dung không thay đổi**: thay đổi same-size/same-mtime có thể bị bỏ qua. **Giải pháp:** dùng checksum/manifest khi cần.
-- **Xử lý event bằng tác vụ nặng trong watcher loop**: consumer không kịp đọc queue, tăng rủi ro overflow. **Giải pháp:** tách event ingestion với worker/queue có giới hạn và cơ chế đối soát.
+- **Ignoring `OVERFLOW`**: state falls out of sync and may never self-correct. **Fix:** full rescan, diff against snapshot.
+- **Trying to read `(Path) event.context()` on `OVERFLOW`**: context may be `null` or another type. **Fix:** check `kind()` first.
+- **Not calling `key.reset()`**: the key may stop delivering further events. **Fix:** reset after every batch and check the boolean return.
+- **Confusing `reset=false` with overflow**: an invalid key does not revive via rescan. **Fix:** stop/re-register once the root is valid.
+- **Overwriting the old snapshot after a partial scan**: can trigger false mass `DELETE` events. **Fix:** commit only after a full scan succeeds.
+- **Assuming `ENTRY_MODIFY` means the producer finished writing**: can read incomplete data. **Fix:** coordinate rename/commit/retry protocols.
+- **Assuming `register(root)` watches all subdirectories**: the API is non-recursive by default. **Fix:** register each directory or clearly bound scope.
+- **Treating snapshot metadata as proof content did not change**: same-size/same-mtime edits can be missed. **Fix:** use checksums/manifests when needed.
+- **Running heavy work inside the watcher loop**: consumer falls behind reading the queue, increasing overflow risk. **Fix:** decouple event ingestion from workers via bounded queues and reconciliation.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Một `WatchService` đáng tin cậy cho tác vụ theo dõi thư mục **không dựa vào event stream như nguồn sự thật tuyệt đối**. Hãy đăng ký đúng loại event, kiểm tra `OVERFLOW` trước `context`, reset `WatchKey`, lưu snapshot đã xử lý và khi mất event thì **quét lại trạng thái thực rồi đối soát/commit nguyên khối**. Nếu quét thất bại, giữ snapshot cũ và retry; nếu key không còn hợp lệ, phải tái đăng ký thay vì giả vờ đang theo dõi. Đặt rõ giới hạn: snapshot cho biết **trạng thái quan sát được**, không phục hồi được mọi lần sửa/rename thoáng qua.
+A reliable `WatchService` directory monitor **does not treat the event stream as an absolute source of truth**. Register the right event kinds, check `OVERFLOW` before `context`, reset `WatchKey`, keep a processed snapshot, and when events drop, **rescan real state and reconcile/commit atomically**. If scanning fails, retain the old snapshot and retry; if a key becomes invalid, re-register rather than pretending to still watch. Set clear boundaries: a snapshot reflects **observable state**, not every fleeting edit or rename.
 
-### Tài liệu chính thức vẫn còn áp dụng
+### Official Documentation Still Applicable
 
 - [Java SE 25 — `WatchService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/WatchService.html)
 - [Java SE 25 — `WatchKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/WatchKey.html)

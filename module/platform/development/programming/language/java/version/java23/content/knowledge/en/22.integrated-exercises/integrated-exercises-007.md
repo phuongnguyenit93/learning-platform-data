@@ -1,44 +1,44 @@
-# Thực hành tổng hợp
+# Integrated Exercise
 
-## Thử Vector trên API incubator JDK 27 và so với bản vô hướng
+## Trying Vector on the JDK 27 Incubator API and Comparing with Scalar
 
-Trong bài thực hành này, xây dựng cùng một numeric kernel theo hai cách: vòng lặp scalar và Vector API. Kernel được chọn là SAXPY:
+In this exercise, implement the same numeric kernel in two ways: a scalar loop and the Vector API. The chosen kernel is SAXPY:
 
 \[
 out_i = \alpha \times x_i + y_i
 \]
 
-Mỗi phần tử đầu ra độc lập, nên có thể xử lý nhiều phần tử trong một vector. Bài tập sẽ giúp bạn cấu hình incubator module, chọn `VectorSpecies` phù hợp, xử lý phần đuôi không đủ một vector, kiểm tra tính đúng đắn, nhận biết đường scalar fallback và benchmark sau warmup.
+Each output element is independent, so multiple elements can be processed in a single vector. This exercise helps you configure the incubator module, choose an appropriate `VectorSpecies`, handle tail elements that do not fill a whole vector, verify correctness, recognize scalar fallback paths, and measure timing after warmup.
 
-**Trạng thái API:** Trong JDK 27, Vector API vẫn là incubator lần thứ 12 theo [JEP 537](https://openjdk.org/jeps/537), nằm trong module `jdk.incubator.vector`. API này chưa phải Java SE ổn định và có thể thay đổi hoặc bị loại bỏ trong release tương lai. Cần thêm module ở cả compile và runtime; đây không phải preview feature nên không dùng `--enable-preview`.
+**API Status:** In JDK 27, the Vector API remains in its twelfth incubator under [JEP 537](https://openjdk.org/jeps/537), in module `jdk.incubator.vector`. This API is not yet a stable Java SE API and may change or be removed in a future release. You must add the module at both compile time and runtime; this is not a preview feature, so do not use `--enable-preview`.
 
-### 1. Mục tiêu và điều kiện hoàn thành
+### 1. Objectives and Completion Criteria
 
-Sau bài thực hành, bạn cần:
+After this exercise, you need to:
 
-1. Biên dịch và chạy một chương trình dùng `jdk.incubator.vector` trên JDK 27.
-2. Viết hai hàm tính cùng công thức SAXPY: một hàm scalar, một hàm vector.
-3. Dùng `FloatVector.SPECIES_PREFERRED` thay vì giả định CPU luôn hỗ trợ một độ rộng vector cố định.
-4. Dùng `loopBound()` để xử lý phần vector đầy đủ và vòng lặp scalar cho tail lanes.
-5. So sánh kết quả bằng sai số tuyệt đối/tương đối.
-6. In species, số lane, số phần tử xử lý bằng vector và số phần tử tail.
-7. Chạy warmup trước khi đo thời gian; hiểu rằng kết quả `System.nanoTime()` trong bài là phép đo thăm dò, không phải benchmark công bố.
-8. Giải thích khi nào runtime có thể dùng scalar fallback và cách kiểm tra mã máy nếu cần.
+1. Compile and run a program using `jdk.incubator.vector` on JDK 27.
+2. Write two functions computing the same SAXPY formula: one scalar, one vector.
+3. Use `FloatVector.SPECIES_PREFERRED` rather than assuming the CPU always supports a fixed vector width.
+4. Use `loopBound()` to process full vectors and a scalar loop for tail lanes.
+5. Compare results using absolute and relative tolerances.
+6. Print the species, lane count, vectorized element count, and tail element count.
+7. Run warmup rounds before timing; understand that `System.nanoTime()` in this exercise is an exploratory measurement, not a publishable benchmark.
+8. Explain when the runtime may fall back to scalar execution and how to inspect machine code if needed.
 
-### 2. Cấu hình module incubator
+### 2. Configuring the Incubator Module
 
-Vector API thuộc module `jdk.incubator.vector`. Với chương trình classpath thông thường, thêm module khi biên dịch và chạy:
+The Vector API resides in module `jdk.incubator.vector`. For a standard classpath program, add the module when compiling and running:
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out VectorKernelExercise.java
 java --add-modules jdk.incubator.vector -cp out VectorKernelExercise
 ```
 
-Chạy lệnh bằng `javac` và `java` thuộc JDK 27. Không cần `--enable-preview`. Có thể thấy cảnh báo cho biết đang sử dụng incubator module; đây là trạng thái mong đợi.
+Run the commands using `javac` and `java` from JDK 27. Do not add `--enable-preview`. You may see a warning indicating an incubator module is in use; this is expected.
 
-Nếu bỏ `--add-modules jdk.incubator.vector` ở bước biên dịch, compiler không resolve được package `jdk.incubator.vector`. Nếu compile có module nhưng runtime không thêm module, JVM không resolve module cần thiết khi khởi chạy ứng dụng.
+If you omit `--add-modules jdk.incubator.vector` at compile time, the compiler cannot resolve package `jdk.incubator.vector`. If compiled with the module but run without the module option, the JVM cannot resolve the required module at startup.
 
-Với dự án modular, khai báo dependency trong `module-info.java`:
+For modular projects, declare the dependency in `module-info.java`:
 
 ```java
 module com.example.vectorlab {
@@ -46,11 +46,11 @@ module com.example.vectorlab {
 }
 ```
 
-Sau đó biên dịch/chạy module theo module path và bảo đảm module incubator được resolve. Ví dụ trong bài dùng classpath để tập trung vào phép tính và không yêu cầu tạo `module-info.java`.
+Then compile and run on the module path, ensuring the incubator module is resolved. The example here uses the classpath to focus on the computation without requiring `module-info.java`.
 
-### 3. Chọn species và xử lý tail lanes
+### 3. Choosing a Species and Handling Tail Lanes
 
-Một vector gồm nhiều lane cùng kiểu phần tử. Với `FloatVector`, mỗi lane chứa một giá trị `float`. Số lane phụ thuộc species:
+A vector consists of multiple lanes of the same element type. For `FloatVector`, each lane holds a `float`. The lane count depends on the species:
 
 ```java
 private static final VectorSpecies<Float> SPECIES =
@@ -62,13 +62,13 @@ int vectorBound = SPECIES.loopBound(arrayLength);
 int tailElements = arrayLength - vectorBound;
 ```
 
-`SPECIES_PREFERRED` chọn shape được ưu tiên trên nền tảng hiện tại. Không hardcode `SPECIES_256` hoặc `SPECIES_512` khi muốn chương trình thích ứng với nhiều CPU. `loopBound(n)` trả về bội số lớn nhất của số lane không vượt quá `n`; vòng lặp vector xử lý `[0, vectorBound)`, phần còn lại xử lý scalar.
+`SPECIES_PREFERRED` selects the shape preferred on the current platform. Do not hardcode `SPECIES_256` or `SPECIES_512` when you want the program to adapt across CPUs. `loopBound(n)` returns the largest multiple of the lane count not exceeding `n`; the vector loop processes `[0, vectorBound)`, and the remainder is handled by scalar code.
 
-Ví dụ nếu species có 8 lane và mảng có 19 phần tử, vector loop xử lý 16 phần tử qua hai lượt; 3 phần tử cuối được xử lý bởi scalar tail. Nếu mảng có độ dài chia hết cho số lane, tail bằng 0. Cách dùng `loopBound()` an toàn hơn tự tạo bit mask từ giả định số lane luôn là lũy thừa của hai.
+For example, if the species has 8 lanes and the array has 19 elements, the vector loop processes 16 elements across two iterations; the last 3 elements are handled by the scalar tail. If the array length is divisible by the lane count, the tail is 0. Using `loopBound()` is safer than manually computing bit masks under the assumption that lane counts are always powers of two.
 
-### 4. Viết chương trình scalar và vector hoàn chỉnh
+### 4. Writing the Complete Scalar and Vector Program
 
-Tạo file `VectorKernelExercise.java` với nội dung sau:
+Create `VectorKernelExercise.java` with the following content:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -97,7 +97,7 @@ public final class VectorKernelExercise {
         }
     }
 
-    // Phiên bản vô hướng: xử lý từng phần tử theo thứ tự.
+    // Scalar version: processes each element sequentially.
     static void saxpyScalar(float[] x, float[] y, float alpha, float[] out) {
         checkLengths(x, y, out);
 
@@ -106,7 +106,7 @@ public final class VectorKernelExercise {
         }
     }
 
-    // Phiên bản vector: xử lý các lane đầy đủ, sau đó xử lý tail bằng scalar.
+    // Vector version: processes full vector lanes, then handles tail elements with scalar code.
     static void saxpyVector(float[] x, float[] y, float alpha, float[] out) {
         checkLengths(x, y, out);
 
@@ -117,12 +117,12 @@ public final class VectorKernelExercise {
             FloatVector vx = FloatVector.fromArray(SPECIES, x, i);
             FloatVector vy = FloatVector.fromArray(SPECIES, y, i);
 
-            // Giữ cùng thứ tự nhân rồi cộng như phiên bản scalar.
+            // Preserve the same multiply-then-add order as the scalar version.
             FloatVector result = vx.mul(alpha).add(vy);
             result.intoArray(out, i);
         }
 
-        // Phần tử còn lại không đủ một vector.
+        // Remaining elements that do not fill a full vector.
         for (; i < x.length; i++) {
             out[i] = alpha * x[i] + y[i];
         }
@@ -157,7 +157,7 @@ public final class VectorKernelExercise {
                 continue;
             }
 
-            // Bao gồm infinity cùng dấu và +0.0/-0.0.
+            // Covers infinities with the same sign and +0.0/-0.0.
             if (e == a) {
                 continue;
             }
@@ -220,7 +220,7 @@ public final class VectorKernelExercise {
 
         fillInputs(x, y);
 
-        // Trước tiên xác nhận hai implementation cho kết quả tương đương.
+        // First verify that both implementations produce equivalent results.
         saxpyScalar(x, y, alpha, scalarOut);
         saxpyVector(x, y, alpha, vectorOut);
         Comparison comparison = compare(scalarOut, vectorOut);
@@ -248,13 +248,13 @@ public final class VectorKernelExercise {
             throw new IllegalStateException("Scalar/vector results differ beyond tolerance");
         }
 
-        // Warmup: cho JIT có thời gian biên dịch các hot methods.
+        // Warmup: give the JIT time to compile hot methods.
         for (int round = 0; round < WARMUP_ROUNDS; round++) {
             saxpyScalar(x, y, alpha, scalarOut);
             saxpyVector(x, y, alpha, vectorOut);
         }
 
-        // Đảo thứ tự giữa các round để giảm thiên lệch do thứ tự đo.
+        // Alternate order across rounds to reduce ordering bias.
         long scalarNanos = 0L;
         long vectorNanos = 0L;
 
@@ -268,7 +268,7 @@ public final class VectorKernelExercise {
             }
         }
 
-        // Đọc kết quả sau vùng đo để kết quả tính toán vẫn được quan sát.
+        // Read results after measurement so computed values remain observable.
         double scalarChecksum = checksum(scalarOut);
         double vectorChecksum = checksum(vectorOut);
         double measuredElements = (double) MEASURE_ROUNDS * REPETITIONS * length;
@@ -287,16 +287,16 @@ public final class VectorKernelExercise {
 }
 ```
 
-### 5. Biên dịch và chạy
+### 5. Compiling and Running
 
-Tại thư mục chứa `VectorKernelExercise.java`, chạy:
+In the directory containing `VectorKernelExercise.java`, run:
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out VectorKernelExercise.java
 java --add-modules jdk.incubator.vector -cp out VectorKernelExercise
 ```
 
-Có thể truyền kích thước mảng khác để kiểm tra tail:
+You can pass different array lengths to test tail handling:
 
 ```bash
 java --add-modules jdk.incubator.vector -cp out VectorKernelExercise 1000003
@@ -304,45 +304,45 @@ java --add-modules jdk.incubator.vector -cp out VectorKernelExercise 16
 java --add-modules jdk.incubator.vector -cp out VectorKernelExercise 1
 ```
 
-Kết quả mong đợi có dạng:
+Expected output looks like:
 
 ```text
 JDK: 27...
 species: 512 bits, 16 float lanes
 elements=1000003, vectorBound=1000000, tail=3
 correctness: PASS, mismatches=0, maxAbsError=0.00000000
-scalar: <thời gian phụ thuộc máy> ns/element
-vector: <thời gian phụ thuộc máy> ns/element
-checksum scalar=<giá trị> vector=<giá trị>
+scalar: <machine-dependent time> ns/element
+vector: <machine-dependent time> ns/element
+checksum scalar=<value> vector=<value>
 ```
 
-Số bit và lane phụ thuộc nền tảng; ví dụ `512 bits, 16 float lanes` chỉ là một trường hợp có hỗ trợ shape 512-bit. `vectorBound` và `tail` được tính theo species thực tế. Nếu dùng cùng thứ tự phép nhân rồi cộng, kết quả thường khớp từng phần tử; bài vẫn dùng tolerance để kiểm tra có chủ đích. Hai checksum cần khớp trong sai số nhỏ.
+Bit width and lane count depend on the platform; e.g., `512 bits, 16 float lanes` is just one case where 512-bit shapes are supported. `vectorBound` and `tail` are computed from the actual species. When using the same multiply-then-add order, results typically match element-by-element; the exercise still deliberately applies a tolerance check. The two checksums should match within a small tolerance.
 
-Khi chạy với `length=1`, vòng vector đầy đủ không chạy và toàn bộ phần tử được xử lý bằng scalar tail. Đây là trường hợp hợp lệ, không phải lỗi Vector API. Khi độ dài chia hết cho số lane, tail bằng 0.
+When run with `length=1`, the full vector loop does not execute and all elements are processed by the scalar tail. This is a valid case, not a Vector API bug. When the length is divisible by the lane count, the tail is 0.
 
-### 6. Đọc kết quả correctness
+### 6. Interpreting Correctness Results
 
-Phiên bản scalar và vector đều tính `alpha * x[i] + y[i]`. Trong vector loop, `vx.mul(alpha).add(vy)` thực hiện nhân theo lane rồi cộng theo lane; scalar tail dùng cùng biểu thức. Bài không dùng FMA để tránh cố ý thay đổi quy tắc làm tròn giữa hai implementation.
+Both the scalar and vector versions compute `alpha * x[i] + y[i]`. In the vector loop, `vx.mul(alpha).add(vy)` performs lane-wise multiplication followed by lane-wise addition; the scalar tail uses the same expression. The exercise avoids FMA so it does not intentionally change rounding rules between the two implementations.
 
-Hàm `compare(...)` dùng:
+The `compare(...)` method checks:
 
 \[
 |actual - expected| \leq \varepsilon_{abs} + \varepsilon_{rel} \times \max(|actual|, |expected|)
 \]
 
-Sai số tuyệt đối giúp kiểm tra gần zero; sai số tương đối co giãn theo độ lớn kết quả. Tolerance trong ví dụ là giá trị phục vụ bài thực hành, không phải ngưỡng phổ quát cho mọi ứng dụng. Với bài toán tài chính, mô phỏng khoa học hoặc xử lý yêu cầu bit-for-bit, cần xác định thuật toán và quy tắc số học phù hợp thay vì nới tolerance tùy ý.
+Absolute tolerance checks values near zero; relative tolerance scales with result magnitude. The tolerances in the example are values for this exercise, not universal thresholds for all applications. For financial computations, scientific simulations, or bit-for-bit requirements, choose appropriate algorithms and arithmetic rules instead of loosening tolerances arbitrarily.
 
-Khi kết quả không đạt:
+When results fail:
 
-1. Kiểm tra ba mảng có cùng length không.
-2. Kiểm tra `vectorBound`, bước tăng `SPECIES.length()` và scalar tail có bỏ sót hoặc ghi trùng phần tử không.
-3. Đảm bảo vector load/store dùng cùng offset `i` và không đọc vượt cuối mảng.
-4. Kiểm tra hai phiên bản dùng cùng kiểu `float`, cùng thứ tự nhân rồi cộng và cùng dữ liệu đầu vào.
-5. Kiểm tra NaN, infinity, signed zero và giá trị rất lớn/nhỏ nếu dữ liệu ứng dụng có thể chứa chúng.
+1. Check whether all three arrays have the same length.
+2. Check whether `vectorBound`, the `SPECIES.length()` stride, and the scalar tail skip or overwrite any elements.
+3. Ensure vector loads and stores use the same offset `i` and do not read past the end of the array.
+4. Verify both implementations use `float`, the same multiply-then-add order, and identical inputs.
+5. Check NaN, infinity, signed zero, and extreme magnitudes if application data can contain them.
 
-### 7. Thử cách xử lý tail bằng mask
+### 7. Trying Masked Tail Handling
 
-Ngoài scalar tail, Vector API có thể xử lý lượt cuối bằng `VectorMask`. Ví dụ:
+Beyond a scalar tail, the Vector API can handle the final iteration using `VectorMask`. For example:
 
 ```java
 static void saxpyVectorMasked(
@@ -361,25 +361,25 @@ static void saxpyVectorMasked(
 }
 ```
 
-`indexInRange(i, length)` tạo mask chỉ bật các lane nằm trong giới hạn mảng. Cách này gọn và tránh scalar tail, nhưng mask được tạo ở mọi vòng lặp; với mảng lớn, `loopBound()` cộng scalar tail có thể hiệu quả hơn. Hãy benchmark trên CPU đích thay vì mặc định cách nào luôn nhanh hơn.
+`indexInRange(i, length)` constructs a mask enabling only lanes within array bounds. This is concise and eliminates the scalar tail, but a mask is generated on every iteration; for large arrays, `loopBound()` plus a scalar tail can be faster. Benchmark on the target CPU instead of assuming one approach is always faster.
 
-### 8. Nhận biết scalar fallback và kiểm tra SIMD
+### 8. Recognizing Scalar Fallback and Inspecting SIMD
 
-Vector API diễn đạt phép tính theo lane; runtime quyết định có thể biên dịch thành vector instruction phù hợp hay không. Theo JDK 27 package documentation:
+The Vector API expresses lane-wise computation; the runtime decides whether operations can be compiled into suitable vector instructions. According to JDK 27 package documentation:
 
-- Có default scalar implementation cho mỗi operation khi operation không thể được biên dịch thành vector instruction.
-- Nếu code chọn shape không được phần cứng hỗ trợ, ví dụ yêu cầu vector 512-bit trên nền tảng chỉ hỗ trợ 256-bit, runtime dùng scalar implementation.
-- `SPECIES_PREFERRED` giúp chọn shape được nền tảng ưu tiên, nhưng không phải bằng chứng rằng mọi operation đã được phát thành SIMD instruction.
-- Chương trình vẫn phải cho kết quả đúng khi dùng scalar fallback; chỉ hiệu năng thay đổi.
+- Every operation has a default scalar implementation used when the operation cannot be compiled to vector instructions.
+- If code selects a shape unsupported by hardware, such as requesting 512-bit vectors on a platform supporting only 256-bit vectors, the runtime falls back to the scalar implementation.
+- `SPECIES_PREFERRED` helps pick the platform-preferred shape, but it is not a guarantee that every operation was lowered to SIMD instructions.
+- Programs must still produce correct results under scalar fallback; only performance changes.
 
-Chương trình in `SPECIES.vectorBitSize()` và `SPECIES.length()` để quan sát shape được chọn. API không cung cấp một cờ portable kiểu `isHardwareVectorized()` để xác nhận mã máy thực tế. Để điều tra sâu:
+The program prints `SPECIES.vectorBitSize()` and `SPECIES.length()` to observe the selected shape. The API does not provide a portable flag like `isHardwareVectorized()` to confirm actual machine code. To investigate deeper:
 
-1. Xác định CPU architecture và instruction-set features của máy chạy.
-2. Chạy nhiều kích thước mảng, bao gồm dữ liệu lớn hơn cache, và so sánh scalar/vector sau warmup.
-3. Kiểm tra JIT compilation log nếu cần biết method đã được biên dịch.
-4. Trên HotSpot, có thể yêu cầu in mã máy của method bằng diagnostic option; việc này cần disassembler `hsdis` phù hợp và là kỹ thuật phụ thuộc JVM/platform.
+1. Identify the CPU architecture and instruction-set features of the host machine.
+2. Test across multiple array sizes, including sizes larger than cache, comparing scalar vs. vector after warmup.
+3. Inspect JIT compilation logs if you need to confirm the method was compiled.
+4. On HotSpot, you can request printing machine code for a method using diagnostic options; this requires a matching `hsdis` disassembler and is JVM/platform-specific.
 
-Ví dụ lệnh HotSpot tùy chọn:
+Optional HotSpot command example:
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -388,23 +388,23 @@ java --add-modules jdk.incubator.vector \
      -cp out VectorKernelExercise
 ```
 
-Nếu `hsdis` không được cài hoặc JVM không hỗ trợ lệnh diagnostic tương ứng, bạn có thể không thấy assembly. `-XX:+PrintCompilation` chỉ cho biết method được biên dịch, không chứng minh nó chứa SIMD instruction. Không dùng các HotSpot diagnostic flags này như cấu hình production.
+If `hsdis` is not installed or the JVM does not support the diagnostic command, assembly output may not appear. `-XX:+PrintCompilation` only indicates that a method was compiled, not that it contains SIMD instructions. Do not use these HotSpot diagnostic flags as production settings.
 
-Nếu vector benchmark chậm hơn scalar, chưa thể kết luận API không dùng SIMD. Kiểm tra thêm JIT warmup, kích thước dữ liệu, memory bandwidth, CPU throttling, vector shape, tail/mask overhead và việc benchmark có đo cả cấp phát/khởi tạo dữ liệu hay không.
+If the vector benchmark runs slower than scalar, do not immediately conclude the API failed to use SIMD. Also examine JIT warmup, data size, memory bandwidth, CPU throttling, vector shape, tail/mask overhead, and whether the benchmark is inadvertently timing allocation or initialization.
 
-### 9. Đánh giá benchmark và warmup
+### 9. Evaluating Benchmarks and Warmup
 
-Chương trình có 5 warmup rounds trước khi đo và 6 measurement rounds, mỗi round gọi kernel 8 lần. Thứ tự scalar/vector được đảo qua các round để giảm thiên lệch do đo một implementation luôn trước implementation kia. Thời gian được chuẩn hóa thành nanosecond trên mỗi phần tử.
+The program performs 5 warmup rounds before measurement and 6 measurement rounds, each calling the kernel 8 times. Scalar/vector order alternates across rounds to reduce ordering bias from always measuring one implementation before the other. Elapsed time is normalized to nanoseconds per element.
 
-Đây là benchmark học tập để thấy tác động của JIT và so sánh sơ bộ. `System.nanoTime()` không thay thế một benchmark harness chuyên dụng. Kết quả có thể bị ảnh hưởng bởi:
+This is an educational benchmark to observe JIT effects and obtain a rough comparison. `System.nanoTime()` does not replace a dedicated benchmark harness. Results can be affected by:
 
-- Tiered compilation và thời điểm JIT tối ưu method.
-- CPU frequency scaling, thermal throttling và tiến trình khác trên máy.
-- Cache state, memory bandwidth và kích thước mảng.
-- Garbage collection, hệ điều hành và kiến trúc CPU.
-- Thứ tự chạy và số lần lặp chưa đủ lớn.
+- Tiered compilation and when the JIT optimizes methods.
+- CPU frequency scaling, thermal throttling, and other processes on the machine.
+- Cache state, memory bandwidth, and array size.
+- Garbage collection, operating system, and CPU microarchitecture.
+- Execution order and insufficient iteration counts.
 
-Để đưa ra kết luận hiệu năng đáng tin cậy, tạo benchmark riêng bằng [JMH](https://github.com/openjdk/jmh):
+To draw reliable performance conclusions, write a dedicated benchmark using [JMH](https://github.com/openjdk/jmh):
 
 ```bash
 java --add-modules jdk.incubator.vector \
@@ -412,47 +412,47 @@ java --add-modules jdk.incubator.vector \
      -wi 5 -i 8 -f 3 -prof gc
 ```
 
-`-wi 5` yêu cầu 5 warmup iterations, `-i 8` yêu cầu 8 measurement iterations và `-f 3` chạy 3 forks JVM độc lập. `-prof gc` giúp quan sát allocation/GC. Benchmark JMH cần có benchmark method riêng cho scalar và vector, cùng state, cùng input size, tránh tạo input trong vùng đo và tiêu thụ kết quả bằng `Blackhole` hoặc giá trị trả về.
+`-wi 5` requests 5 warmup iterations, `-i 8` requests 8 measurement iterations, and `-f 3` runs 3 independent JVM forks. `-prof gc` helps observe allocation/GC behavior. JMH benchmarks should define separate benchmark methods for scalar and vector, share state and input sizes, avoid allocating inputs inside the measured region, and consume results via `Blackhole` or return values.
 
-Không kết luận Vector API nhanh hơn chỉ từ một lần chạy hoặc một CPU. So sánh throughput/latency qua nhiều fork và kích thước dữ liệu, xác nhận correctness trước, rồi mới xem xét triển khai.
+Never conclude the Vector API is faster from a single run or a single CPU. Compare throughput/latency across multiple forks and input sizes, verify correctness first, and only then consider deployment.
 
-### 10. Bài tập mở rộng
+### 10. Extension Exercises
 
-1. Chạy với độ dài `1`, `SPECIES.length() - 1`, `SPECIES.length()`, `SPECIES.length() + 1` và `1_000_003`; ghi lại `vectorBound` và `tail`.
-2. Thêm một implementation masked và so sánh với implementation dùng `loopBound()` + scalar tail.
-3. Thử `FloatVector.SPECIES_128`, `SPECIES_256`, `SPECIES_512` nếu máy hỗ trợ; so sánh với `SPECIES_PREFERRED`. Không ép shape không được hỗ trợ làm cấu hình production.
-4. Thay kernel SAXPY bằng `out[i] = x[i] * x[i] + y[i]`; giữ thứ tự phép toán scalar/vector giống nhau rồi kiểm tra tolerance.
-5. Tăng mảng từ vài nghìn lên vài triệu phần tử để quan sát ảnh hưởng cache và memory bandwidth.
-6. Dùng JMH để so sánh nhiều forks và warmup; ghi CPU, JDK build, species, GC và OS cùng kết quả.
-7. Nếu có `hsdis`, kiểm tra mã máy của `saxpyVector`; xác định các load, multiply, add và store có được hạ thành SIMD instruction không.
+1. Run with lengths `1`, `SPECIES.length() - 1`, `SPECIES.length()`, `SPECIES.length() + 1`, and `1_000_003`; record `vectorBound` and `tail`.
+2. Add a masked implementation and compare it against `loopBound()` + scalar tail.
+3. Try `FloatVector.SPECIES_128`, `SPECIES_256`, and `SPECIES_512` if supported by your hardware; compare with `SPECIES_PREFERRED`. Do not force an unsupported shape in production configurations.
+4. Replace the SAXPY kernel with `out[i] = x[i] * x[i] + y[i]`; keep the scalar and vector operation order identical and check against tolerances.
+5. Scale array sizes from thousands to millions of elements to observe cache and memory-bandwidth effects.
+6. Use JMH to compare across multiple forks and warmups; record CPU, JDK build, species, GC, and OS alongside results.
+7. If `hsdis` is available, inspect the machine code of `saxpyVector` and check whether loads, multiplies, adds, and stores lower to SIMD instructions.
 
-### 11. Lỗi thường gặp
+### 11. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `package jdk.incubator.vector does not exist` | Compile chưa resolve module incubator | Thêm `--add-modules jdk.incubator.vector` khi biên dịch. |
-| Runtime báo module chưa được resolve | Compile có module nhưng runtime thiếu module option | Thêm `--add-modules jdk.incubator.vector` khi chạy. |
-| `ArrayIndexOutOfBoundsException` ở lượt cuối | Vòng vector đọc/ghi đủ lane khi mảng còn ít phần tử | Dùng `loopBound()` + scalar tail hoặc masked load/store. |
-| Scalar/vector lệch kết quả | Khác kiểu dữ liệu, thứ tự phép toán hoặc xử lý tail | Giữ cùng công thức, kiểu và thứ tự; kiểm tra toàn bộ phần tử. |
-| Vector chậm hơn scalar | Chưa warmup, dữ liệu nhỏ, fallback, memory-bound hoặc mask overhead | Đo sau warmup, kiểm tra species/CPU, thử dữ liệu lớn và JMH. |
-| Kết quả khác giữa máy | Species/ISA, JIT và memory hierarchy khác nhau | Ghi nhận môi trường và so sánh correctness độc lập với timing. |
+| `package jdk.incubator.vector does not exist` | Incubator module not resolved during compile | Add `--add-modules jdk.incubator.vector` when compiling. |
+| Runtime reports unresolved module | Compiled with module, but runtime missing module option | Add `--add-modules jdk.incubator.vector` when running. |
+| `ArrayIndexOutOfBoundsException` on final iteration | Vector loop loads/stores full lanes when fewer elements remain | Use `loopBound()` + scalar tail or masked loads/stores. |
+| Scalar/vector mismatch | Different data types, operation order, or tail handling | Keep identical formula, types, and order; validate all elements. |
+| Vector slower than scalar | Insufficient warmup, small data, fallback, memory-bound, or mask overhead | Measure after warmup, inspect species/CPU, test larger arrays and JMH. |
+| Results vary across machines | Different species/ISA, JIT, and memory hierarchy | Record environment details and check correctness independently of timing. |
 
-### 12. Trạng thái incubator và cách dùng trong dự án
+### 12. Incubator Status and Project Usage
 
-Vector API trong JDK 27 được phân loại là incubating feature theo JEP 537. Module package documentation cảnh báo API có thể bị loại bỏ trong release tương lai. Điều này khác với API Java SE đã ổn định và cũng khác với preview feature:
+The Vector API in JDK 27 is classified as an incubating feature under JEP 537. Module package documentation warns that the API may be removed in a future release. This differs from stable Java SE APIs as well as preview features:
 
-| Cơ chế | Vector API JDK 27 |
+| Mechanism | JDK 27 Vector API |
 |---|---|
-| Trạng thái | Incubator lần thứ 12, JEP 537. |
+| Status | Twelfth Incubator, JEP 537. |
 | Module | `jdk.incubator.vector`. |
 | Compile | `--add-modules jdk.incubator.vector`. |
 | Runtime | `--add-modules jdk.incubator.vector`. |
-| `--enable-preview` | Không cần cho Vector API. |
-| Tính ổn định | API có thể đổi hoặc bị loại bỏ; cần kiểm tra lại khi nâng JDK. |
+| `--enable-preview` | Not needed for the Vector API. |
+| Stability | API may change or be removed; re-verify when upgrading JDKs. |
 
-Phù hợp dùng trong prototype, benchmark và thử nghiệm tối ưu hóa có kiểm soát. Nếu đưa vào ứng dụng, hãy cô lập phần sử dụng Vector API trong module/package nhỏ, giữ implementation scalar làm đường thay thế và chuẩn bị cập nhật theo JEP ở JDK kế tiếp. Tránh để kiểu incubator xuất hiện trong public API của thư viện cần tương thích dài hạn.
+It is suitable for prototypes, benchmarks, and controlled optimization experiments. If adopted in an application, isolate Vector API usage inside a small module or package, retain a scalar implementation as a fallback path, and plan to update per the next JDK's JEP. Avoid exposing incubator types in public APIs of libraries requiring long-term compatibility.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537)
 - [Package `jdk.incubator.vector` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html)

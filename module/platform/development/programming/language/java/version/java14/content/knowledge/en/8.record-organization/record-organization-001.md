@@ -1,21 +1,21 @@
-# Record generic và ràng buộc tham số kiểu trong Java
+# Generic Records and Type Parameter Bounds in Java
 
-## 1. Record có thể khai báo tham số kiểu như thế nào?
+## 1. How Can a Record Declare Type Parameters?
 
-**Generic record** là một record class có một hoặc nhiều **type parameters** khai báo sau tên record, trước danh sách **record components**. Nhờ đó, cùng một cấu trúc dữ liệu có thể dùng với nhiều kiểu tham chiếu khác nhau mà vẫn được kiểm tra kiểu lúc biên dịch.
+A **generic record** is a record class that has one or more **type parameters** declared after the record name, before the list of **record components**. As a result, the same data structure can be used with different reference types while still being type-checked at compile time.
 
 ```java
 record Box<T>(T value) {}
 record Pair<K, V>(K key, V value) {}
 ```
 
-- `T`, `K` và `V` là **type variables** (tham số kiểu), không phải kiểu dữ liệu cố định.
-- `value` và `key` là **record components**. Với mỗi component, Java cung cấp một trường instance `private final` và một accessor `public` tương ứng.
-- `Box<String>` biểu thị một `Box` có component `value` được kiểm tra như `String`; `Box<Integer>` biểu thị component được kiểm tra như `Integer`.
-- `Pair<String, Integer>` mô tả cặp gồm khóa `String` và giá trị `Integer`.
-- Record có thể dùng type parameter trong component, constructor, accessor, phương thức instance, khai báo `implements` và các kiểu liên quan, miễn tuân theo giới hạn phạm vi sử dụng type variable.
+- `T`, `K`, and `V` are **type variables** (type parameters), not fixed data types.
+- `value` and `key` are **record components**. For each component, Java provides a corresponding `private final` instance field and a `public` accessor.
+- `Box<String>` represents a `Box` whose component `value` is type-checked as `String`; `Box<Integer>` represents the component being type-checked as `Integer`.
+- `Pair<String, Integer>` describes a pair consisting of a `String` key and an `Integer` value.
+- A record can use type parameters in its components, constructors, accessors, instance methods, `implements` clauses, and related types, as long as it obeys the scope rules for using type variables.
 
-Ví dụ sử dụng trong một phương thức:
+Example usage inside a method:
 
 ```java
 Box<String> message = new Box<>("Hello");
@@ -26,31 +26,31 @@ System.out.println(score.key());     // Lan
 System.out.println(score.value());   // 95
 ```
 
-Cú pháp `<>` lúc tạo đối tượng gọi là **diamond operator**: trình biên dịch suy luận tham số kiểu từ ngữ cảnh hoặc đối số. Có thể viết `new Box<String>("Hello")` nếu muốn chỉ rõ.
+The `<>` syntax when creating an object is called the **diamond operator**: the compiler infers the type arguments from the context or arguments. You can write `new Box<String>("Hello")` if you want to specify it explicitly.
 
-**Phạm vi phiên bản:** record chính thức từ **Java 16** và generic record vẫn được hỗ trợ trong các bản Java hiện hành. Các ví dụ ở đây dùng **Java 17+**, không cần bật preview và không phụ thuộc cách dùng record thử nghiệm thời Java 14.
+**Version scope:** records became official in **Java 16**, and generic records continue to be supported in current Java releases. The examples here use **Java 17+**, without needing to enable preview features and without relying on experimental record usage from the Java 14 era.
 
-## 2. Những thành viên nào mang type parameter?
+## 2. Which Members Carry the Type Parameter?
 
-Với khai báo:
+Given the declaration:
 
 ```java
 record Box<T>(T value) {}
 ```
 
-Java cung cấp, về mặt ý nghĩa:
+Java provides, conceptually:
 
-| Thành viên | Với `Box<T>` | Khi biến có kiểu `Box<String>` |
+| Member | For `Box<T>` | When a variable has type `Box<String>` |
 | --- | --- | --- |
-| Component | `T value` | `String value` ở góc nhìn kiểm tra kiểu |
-| Trường tương ứng | `private final T value` | Kiểu component được chuyên biệt hóa ở cấp source |
-| Accessor | `public T value()` | Kết quả của `value()` được kiểm tra là `String` |
-| Canonical constructor | `Box(T value)` | Nhận `String` cho `Box<String>` |
-| Các method record khác | `equals`, `hashCode`, `toString` | Hoạt động theo component; không cần tự viết chỉ vì dùng generic |
+| Component | `T value` | `String value` from the type-checking perspective |
+| Corresponding field | `private final T value` | Component type specialized at the source level |
+| Accessor | `public T value()` | The result of `value()` is type-checked as `String` |
+| Canonical constructor | `Box(T value)` | Accepts `String` for `Box<String>` |
+| Other record methods | `equals`, `hashCode`, `toString` | Operate by component; no need to write them manually just because generics are used |
 
-Bảng trên mô tả các thành viên được cung cấp ngầm định; **không chép lại trường instance vào thân record**. Component field vẫn là `private final`, và generic **không thay đổi** tính bất biến nông của record.
+The table above describes the implicitly provided members; **do not copy instance fields into the record body**. The component field remains `private final`, and generics **do not change** the shallow immutability of a record.
 
-Ví dụ trong phương thức:
+Example inside a method:
 
 ```java
 Box<String> label = new Box<>("ACTIVE");
@@ -58,28 +58,28 @@ String upper = label.value().toLowerCase(java.util.Locale.ROOT);
 System.out.println(upper); // active
 ```
 
-Trình biên dịch cho phép gọi method của `String` vì biết `label.value()` có kiểu `String` ở cấp source. Không phải tự ép kiểu `(String) label.value()` khi đã khai báo đúng `Box<String>`.
+The compiler allows calling `String` methods because it knows `label.value()` has type `String` at the source level. There is no need to manually cast `(String) label.value()` when `Box<String>` has been declared properly.
 
-## 3. Ràng buộc tham số kiểu với `extends`
+## 3. Constraining Type Parameters with `extends`
 
-Một **type bound** đặt yêu cầu cho **kiểu được phép thay vào** tham số kiểu. Cú pháp thông dụng:
+A **type bound** places a requirement on **the types allowed to be substituted** for a type parameter. Common syntax:
 
 ```java
 record NumberBox<T extends Number>(T value) {}
 ```
 
-`T extends Number` nghĩa là `T` phải là `Number` hoặc một kiểu con hợp lệ của `Number`. Những kiểu như `Integer`, `Long`, `Double` và `BigDecimal` đáp ứng; `String` thì không.
+`T extends Number` means that `T` must be `Number` or a valid subtype of `Number`. Types such as `Integer`, `Long`, `Double`, and `BigDecimal` satisfy this; `String` does not.
 
 ```java
 NumberBox<Integer> first = new NumberBox<>(42);
 NumberBox<Double> second = new NumberBox<>(3.5);
 
-// SAI nếu bỏ chú thích:
+// INVALID if uncommented:
 // NumberBox<String> invalid = new NumberBox<>("42");
-// String không phải subtype của Number.
+// String is not a subtype of Number.
 ```
 
-Tại sao dùng bound? Bên trong record, trình biên dịch cho phép gọi các phương thức mà bound bảo đảm có, chẳng hạn `doubleValue()` của `Number`:
+Why use a bound? Inside the record, the compiler allows calling methods that the bound guarantees exist, such as `doubleValue()` of `Number`:
 
 ```java
 record NumberBox<T extends Number>(T value) {
@@ -89,11 +89,11 @@ record NumberBox<T extends Number>(T value) {
 }
 ```
 
-Tuy nhiên, bound **chỉ mô tả kiểu**, không tự kiểm tra nghiệp vụ. `T extends Number` không bảo đảm số dương, hữu hạn, hoặc khác `null`. Nếu ứng dụng cần các ràng buộc đó, phải xác thực ở constructor/phương thức.
+However, a bound **only describes the type**; it does not automatically validate business rules. `T extends Number` does not guarantee that the number is positive, finite, or non-`null`. If the application needs those constraints, they must be validated in the constructor or methods.
 
-### 3.1. Ràng buộc bằng interface
+### 3.1. Interface Bounds
 
-Để record có thể **so sánh thứ tự** hai component cùng kiểu, dùng interface `Comparable`:
+So that a record can **order-compare** two components of the same type, use the `Comparable` interface:
 
 ```java
 record Ordered<T extends Comparable<? super T>>(T start, T end) {
@@ -114,9 +114,9 @@ record Ordered<T extends Comparable<? super T>>(T start, T end) {
 }
 ```
 
-`Comparable<? super T>` cho phép so sánh `T` với một đối tượng thuộc `T` hoặc một **supertype của `T`** mà kiểu đó triển khai `Comparable`. Đây là kiểu bound linh hoạt thường hữu ích cho các API đọc/so sánh; `Comparable<T>` cũng có thể dùng nếu bài toán chỉ yêu cầu trường hợp đúng chính xác `T`.
+`Comparable<? super T>` allows comparing `T` with an object of type `T` or a **supertype of `T`** where that type implements `Comparable`. This is a flexible bound often useful for reading/comparing APIs; `Comparable<T>` can also be used if the problem only requires the exact `T` case.
 
-Ví dụ hợp lệ trong một phương thức:
+Valid example inside a method:
 
 ```java
 Ordered<Integer> numbers = new Ordered<>(10, 20);
@@ -126,11 +126,11 @@ Ordered<String> words = new Ordered<>("apple", "pear");
 System.out.println(words.includes("mango")); // true
 ```
 
-`Integer` và `String` đáp ứng yêu cầu `Comparable<? super T>`. Lời gọi `new Ordered<>(20, 10)` là **đúng kiểu** nhưng constructor sẽ ném `IllegalArgumentException`: bound kiểm tra **khả năng so sánh** tại lúc biên dịch, còn điều kiện `start <= end` là kiểm tra dữ liệu lúc chạy.
+`Integer` and `String` satisfy the `Comparable<? super T>` requirement. Calling `new Ordered<>(20, 10)` is **well-typed**, but the constructor will throw `IllegalArgumentException`: the bound checks **comparability** at compile time, while the condition `start <= end` is a runtime data check.
 
-### 3.2. Nhiều bound: lớp phải đứng trước interface
+### 3.2. Multiple Bounds: The Class Must Come Before Interfaces
 
-Một type variable có thể có nhiều bound được nối bằng ký hiệu `&`:
+A type variable can have multiple bounds joined by the `&` symbol:
 
 ```java
 record Amount<T extends Number & Comparable<T>>(T value) {
@@ -144,7 +144,7 @@ record Amount<T extends Number & Comparable<T>>(T value) {
 }
 ```
 
-Kiểu `T` ở đây phải đồng thời là subtype của `Number` **và** triển khai `Comparable<T>`. Vì vậy bên trong record có thể gọi cả `doubleValue()` lẫn `compareTo()`.
+Here, type `T` must simultaneously be a subtype of `Number` **and** implement `Comparable<T>`. Therefore, inside the record you can call both `doubleValue()` and `compareTo()`.
 
 ```java
 Amount<java.math.BigDecimal> amount =
@@ -155,20 +155,20 @@ System.out.println(
 ); // true
 ```
 
-**Thứ tự bound có ý nghĩa:** nếu có một class bound như `Number`, nó **phải xuất hiện đầu tiên**. Sau đó mới là các interface bound. Ví dụ `<T extends Comparable<T> & Number>` là **sai** vì đặt class `Number` sau interface. Một type variable chỉ có thể có tối đa một class bound, nhưng có thể có nhiều interface bound tương thích.
+**Bound order matters:** if there is a class bound such as `Number`, it **must appear first**. After that come the interface bounds. For example, `<T extends Comparable<T> & Number>` is **invalid** because it places class `Number` after an interface. A type variable can have at most one class bound, but it can have multiple compatible interface bounds.
 
-Bound cũng ảnh hưởng đến **type erasure**: type variable được xóa về bound bên trái cùng. Phần 7 giải thích rõ hơn.
+Bounds also affect **type erasure**: a type variable is erased to its leftmost bound. Section 7 explains this further.
 
-## 4. Suy luận kiểu, diamond và generic static factory
+## 4. Type Inference, Diamond, and Generic Static Factories
 
-Một generic record cho phép tạo object theo cả hai cách:
+A generic record allows creating objects in both ways:
 
 ```java
 Box<String> explicit = new Box<String>("Hi");
 Box<String> inferred = new Box<>("Hi");
 ```
 
-Nếu record tự khai báo **static factory method**, method đó phải khai báo type parameter riêng của chính nó, vì static context không sử dụng trực tiếp tham số kiểu thuộc instance của `Box<T>`:
+If a record declares its own **static factory method**, that method must declare its own type parameter, because a static context cannot directly use the instance-level type parameter of `Box<T>`:
 
 ```java
 record Box<T>(T value) {
@@ -178,7 +178,7 @@ record Box<T>(T value) {
 }
 ```
 
-Cách gọi:
+How to call it:
 
 ```java
 Box<String> word = Box.of("Java");
@@ -187,11 +187,11 @@ System.out.println(word.value());  // Java
 System.out.println(count.value()); // 7
 ```
 
-`<U>` đứng trước kiểu trả về trong chữ ký `static <U> Box<U> of(U value)` là **type parameter của phương thức static**. Nó độc lập với `T` được khai báo ở đầu record. Không được viết `static T fallback;` bên trong `Box<T>`: Java sẽ báo **`non-static type variable T cannot be referenced from a static context`**.
+`<U>` before the return type in the signature `static <U> Box<U> of(U value)` is the **type parameter of the static method**. It is independent of `T` declared at the record header. You cannot write `static T fallback;` inside `Box<T>`: Java will report **`non-static type variable T cannot be referenced from a static context`**.
 
-### 4.1. Constructor của generic record
+### 4.1. Constructors of a Generic Record
 
-Có thể dùng **compact canonical constructor** để kiểm tra dữ liệu:
+You can use a **compact canonical constructor** to validate data:
 
 ```java
 record Box<T>(T value) {
@@ -201,9 +201,9 @@ record Box<T>(T value) {
 }
 ```
 
-Tên `value` trong thân compact constructor là **tham số constructor** ngầm định có kiểu `T`. Khi thân kết thúc bình thường, Java tự gán tham số vào component field. Không tự gán `this.value = value;` bên trong compact constructor.
+The name `value` inside the compact constructor body is the implicit **constructor parameter** of type `T`. When the body completes normally, Java automatically assigns the parameter to the component field. Do not manually write `this.value = value;` inside a compact constructor.
 
-Hoặc dùng normal canonical constructor:
+Or use a normal canonical constructor:
 
 ```java
 record Box<T>(T value) {
@@ -213,22 +213,22 @@ record Box<T>(T value) {
 }
 ```
 
-Đây là **hai cách thay thế**, không khai báo đồng thời trên cùng record. Canonical constructor dùng type variable `T` của record; **không khai báo một danh sách type parameters riêng** cho canonical constructor kiểu `<U> Box(T value)`.
+These are **two alternative forms** and are not declared simultaneously on the same record. The canonical constructor uses the record's type variable `T`; **do not declare a separate type parameter list** on the canonical constructor like `<U> Box(T value)`.
 
-Ngoài canonical constructor, record có thể có constructor phụ với danh sách tham số khác; constructor phụ phải ủy quyền hợp lệ đến constructor khác của cùng record.
+In addition to the canonical constructor, a record can have secondary constructors with different parameter lists; a secondary constructor must properly delegate to another constructor of the same record.
 
-## 5. Giới hạn quan trọng: invariant và wildcard
+## 5. Important Limitation: Invariance and Wildcards
 
-Generic trong Java mặc định là **invariant**: dù `Integer` kế thừa `Number`, `Box<Integer>` **không** là subtype của `Box<Number>`.
+Generics in Java are **invariant** by default: even though `Integer` extends `Number`, `Box<Integer>` is **not** a subtype of `Box<Number>`.
 
 ```java
 Box<Integer> integers = new Box<>(5);
 
-// SAI: không thể gán Box<Integer> vào Box<Number>.
+// INVALID: cannot assign Box<Integer> to Box<Number>.
 // Box<Number> numbers = integers;
 ```
 
-Nếu API chỉ cần **đọc** một giá trị có kiểu con của `Number`, dùng wildcard:
+If an API only needs to **read** a value that is a subtype of `Number`, use a wildcard:
 
 ```java
 static void printNumber(Box<? extends Number> box) {
@@ -237,9 +237,9 @@ static void printNumber(Box<? extends Number> box) {
 }
 ```
 
-Đoạn trên là **phương thức minh họa cần đặt trong một class**. `printNumber(new Box<>(5));` và `printNumber(new Box<>(3.14));` đều hợp lệ. Với `Box<? extends Number>`, giá trị lấy ra có thể xem là `Number`.
+The snippet above is an **illustrative method that needs to be placed inside a class**. Both `printNumber(new Box<>(5));` and `printNumber(new Box<>(3.14));` are valid. With `Box<? extends Number>`, the extracted value can be treated as `Number`.
 
-Nếu không cần thông tin về loại component, `Box<?>` biểu thị box với type argument chưa biết:
+If no information about the component type is needed, `Box<?>` represents a box with an unknown type argument:
 
 ```java
 static void printAny(Box<?> box) {
@@ -248,34 +248,34 @@ static void printAny(Box<?> box) {
 }
 ```
 
-Wildcard không làm thay đổi thực thể record được tạo; nó diễn đạt **điều người gọi được phép giả định về kiểu**. Không nên chuyển sang **raw type** `Box` (bỏ `<...>`) để lách ràng buộc, vì làm mất kiểm tra kiểu và có thể gây unchecked warnings hoặc lỗi ép kiểu khi chạy.
+A wildcard does not change the created record instance; it expresses **what the caller is allowed to assume about the type**. You should not fall back to the **raw type** `Box` (omitting `<...>`) to bypass constraints, as that loses type checking and can cause unchecked warnings or casting errors at runtime.
 
-## 6. Type argument phải là kiểu tham chiếu
+## 6. Type Arguments Must Be Reference Types
 
-Cũng như generic class, generic record không nhận kiểu nguyên thủy làm type argument:
+Just like generic classes, generic records do not accept primitive types as type arguments:
 
 ```java
 Box<Integer> good = new Box<>(123);
 
-// SAI: generic type argument không được là primitive int.
+// INVALID: a generic type argument cannot be primitive int.
 // Box<int> bad = new Box<int>(123);
 ```
 
-Thay `int` bằng wrapper `Integer`, `long` bằng `Long`, v.v. Trong nhiều trường hợp, **autoboxing** cho phép viết `new Box<>(123)` khi type argument được suy luận là `Integer`.
+Replace `int` with the wrapper `Integer`, `long` with `Long`, etc. In many cases, **autoboxing** allows writing `new Box<>(123)` when the type argument is inferred as `Integer`.
 
-**Không nhầm** với component nguyên thủy của record **không generic**:
+**Do not confuse** this with primitive components of a **non-generic** record:
 
 ```java
-record Counter(int value) {} // HỢP LỆ
+record Counter(int value) {} // VALID
 ```
 
-Giới hạn chỉ áp dụng cho **type arguments** của Java generics, không cấm record dùng component có kiểu primitive.
+The restriction applies only to **type arguments** of Java generics; it does not forbid a record from having components of primitive types.
 
-## 7. Type erasure và giới hạn khi chạy
+## 7. Type Erasure and Runtime Limitations
 
-Java generics sử dụng **type erasure**. Tham số kiểu tạo sự an toàn lúc biên dịch, nhưng Java không tạo một class runtime khác nhau cho mỗi kiểu sử dụng generic record.
+Java generics use **type erasure**. Type parameters provide compile-time safety, but Java does not generate a separate runtime class for each parameterized usage of a generic record.
 
-Ví dụ trong một phương thức:
+Example inside a method:
 
 ```java
 Box<String> text = new Box<>("hello");
@@ -284,28 +284,28 @@ Box<Integer> number = new Box<>(123);
 System.out.println(text.getClass().equals(number.getClass())); // true
 ```
 
-Cả hai instance có cùng runtime class `Box`. Khi biên dịch, type variable `T` được erasure theo bound trái nhất:
+Both instances have the same runtime class `Box`. During compilation, type variable `T` is erased according to its leftmost bound:
 
-- `record Box<T>(T value) {}`: `T` mặc định bound là `Object`; erasure của `T` là `Object`.
-- `record NumberBox<T extends Number>(T value) {}`: erasure của `T` là `Number`.
-- `record Amount<T extends Number & Comparable<T>>(T value) {}`: erasure của `T` là `Number`, vì `Number` là bound trái nhất.
+- `record Box<T>(T value) {}`: `T` defaults to bound `Object`; the erasure of `T` is `Object`.
+- `record NumberBox<T extends Number>(T value) {}`: the erasure of `T` is `Number`.
+- `record Amount<T extends Number & Comparable<T>>(T value) {}`: the erasure of `T` is `Number`, because `Number` is the leftmost bound.
 
-Điều này **không xóa bỏ** kiểm tra kiểu tại nguồn: `Box<String>.value()` vẫn được Java compiler kiểm tra như kết quả `String`. Nhưng không thể dùng kiểm tra kiểu đã mất tại runtime như:
+This **does not remove** source-level type checking: `Box<String>.value()` is still type-checked by the Java compiler as a `String` result. However, you cannot perform runtime type checks on information that has been erased, such as:
 
 ```java
-// CỐ Ý SAI: type argument String không thể kiểm tra bằng instanceof.
+// INTENTIONALLY INVALID: type argument String cannot be checked with instanceof.
 // if (someObject instanceof Box<String>) { ... }
 ```
 
-Có thể kiểm tra kiểu chưa biết bằng `instanceof Box<?>`, rồi làm việc với component ở mức `Object` hoặc kiểm tra kiểu thực tế của chính giá trị trả về. Reflection có thể xem **khai báo** type parameter của class, nhưng không tự cho biết kiểu `T` cụ thể được dùng để khai báo một biến tham chiếu trong source.
+You can check for an unknown type using `instanceof Box<?>`, and then work with the component as an `Object` or inspect the actual runtime type of the returned value itself. Reflection can inspect the class's type parameter **declarations**, but it cannot tell you the specific type `T` used to declare a reference variable in source code.
 
-**Khi làm việc với JSON, database hoặc reflection:** nếu một framework cần biết type argument cụ thể tại runtime, cần cung cấp thông tin kiểu một cách tường minh theo cơ chế framework (ví dụ một type token hay type reference), thay vì trông đợi `record` tự lưu `T = String` vào mỗi object.
+**When working with JSON, databases, or reflection:** if a framework needs to know the concrete type argument at runtime, you must provide the type information explicitly according to the framework's mechanism (for example, a type token or type reference), rather than expecting the `record` to store `T = String` inside each object.
 
-## 8. Tính bất biến nông của generic record và sao chép phòng vệ
+## 8. Shallow Immutability of Generic Records and Defensive Copying
 
-Một generic record có component kiểu tham chiếu thường được kỳ vọng biểu diễn dữ liệu giá trị, nhưng `private final` chỉ ngăn thay đổi **tham chiếu của field**, không tự ngăn sửa object mà nó trỏ tới.
+A generic record with a reference-type component is often expected to represent value data, but `private final` only prevents changing the **field's reference**, not mutating the object it points to.
 
-Ví dụ:
+Example:
 
 ```java
 record Snapshot<E>(java.util.List<E> elements) {
@@ -315,7 +315,7 @@ record Snapshot<E>(java.util.List<E> elements) {
 }
 ```
 
-Khi nhận `ArrayList` có thể sửa, compact constructor thay tham số `elements` bằng một danh sách không cho sửa. Đây là thiết kế phù hợp nếu dữ liệu record cần giữ ổn định:
+When passed a mutable `ArrayList`, the compact constructor replaces the `elements` parameter with an unmodifiable list. This is an appropriate design if the record's data needs to stay stable:
 
 ```java
 java.util.ArrayList<String> input =
@@ -327,11 +327,11 @@ input.add("changed");
 System.out.println(snapshot.elements()); // [java]
 ```
 
-Tuy vậy, `List.copyOf` thực hiện **sao chép nông**. Nếu `E` là kiểu mutable, chính đối tượng phần tử có thể vẫn thay đổi. Generic bound như `E extends SomeInterface` không tự bảo đảm tính bất biến sâu hoặc kiểm soát `null`. Quyết định defensive copy cần dựa trên bản chất dữ liệu và hợp đồng API.
+However, `List.copyOf` performs a **shallow copy**. If `E` is a mutable type, the element objects themselves can still be mutated. A generic bound such as `E extends SomeInterface` does not automatically guarantee deep immutability or `null` control. The decision to make defensive copies should be based on the nature of the data and the API contract.
 
-### 8.1. Record có thể triển khai generic interface
+### 8.1. Records Can Implement Generic Interfaces
 
-Generic record không dùng `extends SomeClass` để kế thừa một class do người dùng chọn, vì record kế thừa `java.lang.Record` theo định nghĩa ngôn ngữ. Tuy nhiên, record **có thể `implements` một hay nhiều interface**, kể cả generic interface:
+A generic record cannot use `extends SomeClass` to inherit from a user-chosen class, because records extend `java.lang.Record` by language definition. However, a record **can `implements` one or more interfaces**, including generic interfaces:
 
 ```java
 interface Identified<T> {
@@ -341,24 +341,24 @@ interface Identified<T> {
 record Entry<T>(T id) implements Identified<T> {}
 ```
 
-Accessor `id()` của `Entry<T>` đáp ứng hợp đồng interface `Identified<T>`. Khi interface method phù hợp, compiler có thể dùng accessor được sinh ngầm định làm triển khai; không cần viết lại phương thức `id()` thủ công.
+The `id()` accessor of `Entry<T>` fulfills the `Identified<T>` interface contract. When an interface method matches, the compiler can use the implicitly generated accessor as the implementation; there is no need to write the `id()` method manually.
 
-### 8.2. Record lồng nhau là `static` về mặt ngữ nghĩa
+### 8.2. Nested Records Are Semantically `static`
 
-Một record khai báo bên trong class là **implicitly static**. Nó không bắt giữ instance hay type variables của class bao ngoài:
+A record declared inside a class is **implicitly static**. It does not capture the enclosing class's instance or type variables:
 
 ```java
 class Outer<T> {
-    record Slot<U>(U value) {} // HỢP LỆ: tự khai báo U
-    // record Bad(T value) {} // SAI: T của Outer không ở static context này
+    record Slot<U>(U value) {} // VALID: declares its own U
+    // record Bad(T value) {} // INVALID: Outer's T is not in this static context
 }
 ```
 
-Điều này không cấm generic record; nó chỉ yêu cầu record lồng nhau khai báo và sử dụng **tham số kiểu của chính record**, hoặc một kiểu cụ thể. Generic record có thể khai báo ở top-level, làm member type hoặc làm local record trong phương thức, tuân theo những quy tắc phạm vi tương ứng.
+This does not forbid generic records; it simply requires a nested record to declare and use **its own type parameters**, or concrete types. Generic records can be declared at the top level, as member types, or as local records inside methods, following their respective scoping rules.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, có thể biên dịch và chạy
+## 9. Complete, Compilable, and Runnable Java 17+ Program
 
-Lưu đúng tên tệp **`GenericRecordDemo.java`**:
+Save with the exact filename **`GenericRecordDemo.java`**:
 
 ```java
 import java.math.BigDecimal;
@@ -444,14 +444,14 @@ public class GenericRecordDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 GenericRecordDemo.java
 java GenericRecordDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 JAVA
@@ -465,26 +465,26 @@ number=42
 sameClass=true
 ```
 
-### Tại sao chương trình in đúng các dòng này?
+### Why Does the Program Print These Exact Lines?
 
-1. `JAVA`: `Box.of("java")` suy luận `U = String`; accessor trả `String`, cho phép gọi `toUpperCase`.
-2. `age=21`: `Pair<String, Integer>` có hai component với hai kiểu độc lập.
-3. `includes15=true`: `Integer` triển khai `Comparable<Integer>`; số 15 nằm trong khoảng 10..20.
-4. `atLeast10=true`: `BigDecimal` thỏa cả `Number` và `Comparable<BigDecimal>`; 12.5 lớn hơn 10.
-5. `id=R-7`: accessor `id()` của record đồng thời đáp ứng method trong generic interface.
-6. `snapshot=[java]`: compact constructor đã copy danh sách trước khi caller thêm `"changed"` vào list gốc.
-7. `unmodifiable`: danh sách giữ trong record là `List.copyOf` nên không hỗ trợ `add`.
-8. `number=42`: `Box<Integer>` được chấp nhận ở tham số `Box<? extends Number>`.
-9. `sameClass=true`: các phiên bản tham số kiểu khác nhau sử dụng cùng runtime class do type erasure.
+1. `JAVA`: `Box.of("java")` infers `U = String`; the accessor returns `String`, allowing `toUpperCase` to be called.
+2. `age=21`: `Pair<String, Integer>` has two components with two independent types.
+3. `includes15=true`: `Integer` implements `Comparable<Integer>`; the number 15 lies within the range 10..20.
+4. `atLeast10=true`: `BigDecimal` satisfies both `Number` and `Comparable<BigDecimal>`; 12.5 is greater than 10.
+5. `id=R-7`: the record's `id()` accessor also fulfills the method in the generic interface.
+6. `snapshot=[java]`: the compact constructor copied the list before the caller added `"changed"` to the original list.
+7. `unmodifiable`: the list held in the record is from `List.copyOf`, so it does not support `add`.
+8. `number=42`: `Box<Integer>` is accepted by the `Box<? extends Number>` parameter.
+9. `sameClass=true`: different parameterized instantiations share the same runtime class due to type erasure.
 
-Các record trong ví dụ là member records của class `GenericRecordDemo`, vì vậy mặc định có ngữ nghĩa `static`; việc chạy không cần tạo instance của class bao ngoài.
+The records in the example are member records of class `GenericRecordDemo`, so they have `static` semantics by default; running them does not require creating an instance of the enclosing class.
 
-## 10. Lỗi biên dịch thường gặp
+## 10. Common Compile-Time Errors
 
-### 10.1. Truyền type argument nằm ngoài bound
+### 10.1. Passing a Type Argument Outside the Bound
 
 ```java
-// CỐ Ý SAI: biên dịch thất bại.
+// INTENTIONALLY INVALID: fails to compile.
 record WrongBound<T extends Number>(T value) {}
 
 class InvalidUsage {
@@ -492,33 +492,33 @@ class InvalidUsage {
 }
 ```
 
-`String` không thỏa `T extends Number`, nên compiler báo đại ý `type argument String is not within bounds of type-variable T` và có thể thêm lỗi không suy luận được type argument. Sửa bằng loại component phù hợp (chẳng hạn `WrongBound<Integer>`), hoặc sửa lại bound **chỉ khi** yêu cầu dữ liệu thực sự khác.
+`String` does not satisfy `T extends Number`, so the compiler reports something like `type argument String is not within bounds of type-variable T` and may add an error stating it cannot infer type arguments. Fix this by using an appropriate component type (such as `WrongBound<Integer>`), or revise the bound **only if** the data requirements genuinely differ.
 
-### 10.2. Viết thứ tự nhiều bound sai
+### 10.2. Writing Multiple Bounds in the Wrong Order
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 record WrongOrder<T extends Comparable<T> & Number>(T value) {}
 ```
 
-`Number` là class, nên phải đứng **trước** interface:
+`Number` is a class, so it must appear **before** interfaces:
 
 ```java
 record RightOrder<T extends Number & Comparable<T>>(T value) {}
 ```
 
-Không phải mọi kiểu con của `Number` đều chắc chắn triển khai `Comparable<T>`. Chỉ những kiểu **đáp ứng cả hai yêu cầu** mới dùng được.
+Not every subtype of `Number` necessarily implements `Comparable<T>`. Only types that **satisfy both requirements** can be used.
 
-### 10.3. Tham chiếu type variable của record từ static context
+### 10.3. Referencing the Record's Type Variable from a Static Context
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 record InvalidStatic<T>(T value) {
     static T fallback;
 }
 ```
 
-`T` gắn với tham số kiểu của instance, không thể dùng làm kiểu của một field `static`. Nếu cần static factory tổng quát, khai báo type parameter **riêng** cho method:
+`T` is tied to the type parameter of an instance and cannot be used as the type of a `static` field. If you need a general static factory, declare its **own** type parameter on the method:
 
 ```java
 record Factory<T>(T value) {
@@ -528,10 +528,10 @@ record Factory<T>(T value) {
 }
 ```
 
-### 10.4. Thêm type parameter riêng vào canonical constructor
+### 10.4. Adding Separate Type Parameters to a Canonical Constructor
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 record InvalidGeneric<T>(T value) {
     <U> InvalidGeneric(T value) {
         this.value = value;
@@ -539,63 +539,63 @@ record InvalidGeneric<T>(T value) {
 }
 ```
 
-Canonical constructor **không được khai báo type variables riêng**. Compiler báo `canonical constructor must not declare type variables`. Sửa bằng `InvalidGeneric(T value) { this.value = value; }` hoặc compact form `InvalidGeneric { ... }`.
+A canonical constructor **must not declare its own type variables**. The compiler reports `canonical constructor must not declare type variables`. Fix by using `InvalidGeneric(T value) { this.value = value; }` or the compact form `InvalidGeneric { ... }`.
 
-### 10.5. Nhầm generic bound với kiểm tra giá trị
+### 10.5. Confusing Generic Bounds with Value Validation
 
-`record Amount<T extends Number>(T value) {}` cho phép `new Amount<Integer>(-1)` và `new Amount<Integer>(null)` về mặt kiểu nếu không có kiểm tra bổ sung. Bound không tự chặn `null`, không kiểm tra số âm và không biến dữ liệu mutable thành bất biến. Hãy kiểm tra hợp đồng nghiệp vụ trong constructor.
+`record Amount<T extends Number>(T value) {}` allows `new Amount<Integer>(-1)` and `new Amount<Integer>(null)` at the type level if there are no additional checks. A bound does not automatically reject `null`, check for negative numbers, or turn mutable data into immutable data. Validate business contracts in the constructor.
 
-### 10.6. Cố kiểm tra `instanceof Box<String>`
+### 10.6. Trying to Check `instanceof Box<String>`
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 // if (obj instanceof Box<String>) { ... }
 ```
 
-Type argument `String` không reifiable ở runtime. Dùng `obj instanceof Box<?>` để nhận biết kiểu record tổng quát, rồi kiểm tra component theo nhu cầu, hoặc chuyển thông tin kiểu một cách tường minh qua API.
+The type argument `String` is not reifiable at runtime. Use `obj instanceof Box<?>` to recognize the general record type, and then inspect the component as needed, or pass type information explicitly through the API.
 
-## 11. Bài tập kiểm tra hiểu biết
+## 11. Comprehension Check Exercises
 
-**Câu 1.** `Box<Integer>` có thể gán trực tiếp vào biến `Box<Number>` không? Vì sao?
+**Question 1.** Can `Box<Integer>` be assigned directly to a `Box<Number>` variable? Why or why not?
 
-**Đáp án:** Không. Generic invariant. Nếu chỉ muốn đọc kiểu số, cân nhắc `Box<? extends Number>`.
+**Answer:** No. Generics are invariant. If you only want to read numeric types, consider `Box<? extends Number>`.
 
-**Câu 2.** Trong `record Choice<T extends CharSequence>(T text) {}`, `Choice<String>` có hợp lệ không, và có được gọi `text.length()` bên trong record?
+**Question 2.** In `record Choice<T extends CharSequence>(T text) {}`, is `Choice<String>` valid, and can `text.length()` be called inside the record?
 
-**Đáp án:** Có. `String` triển khai `CharSequence`, nên bound cho phép gọi `length()`. Tuy nhiên, `Choice<Integer>` không thỏa bound.
+**Answer:** Yes. `String` implements `CharSequence`, so the bound allows calling `length()`. However, `Choice<Integer>` does not satisfy the bound.
 
-**Câu 3.** `record Pair<K, V>(K key, V value) {}` với `Pair<String, Integer>` có tạo một runtime class khác với `Pair<Long, String>`?
+**Question 3.** Given `record Pair<K, V>(K key, V value) {}`, does `Pair<String, Integer>` create a different runtime class from `Pair<Long, String>`?
 
-**Đáp án:** Không. Generic record được compiler kiểm tra kiểu khác nhau ở source, nhưng runtime dùng chung class `Pair` do type erasure.
+**Answer:** No. Generic records are type-checked differently at the source level by the compiler, but at runtime they share the same `Pair` class due to type erasure.
 
-**Câu 4.** Vì sao dùng `T extends Number & Comparable<T>` thay vì chỉ `T extends Number` khi cần `compareTo`?
+**Question 4.** Why use `T extends Number & Comparable<T>` instead of only `T extends Number` when `compareTo` is needed?
 
-**Đáp án:** `Number` không bảo đảm mọi subtype của nó có `compareTo`; thêm `Comparable<T>` mới đảm bảo method so sánh phù hợp ở cấp type.
+**Answer:** `Number` does not guarantee that every subtype has `compareTo`; adding `Comparable<T>` ensures the appropriate comparison method exists at the type level.
 
-**Câu 5.** `record Snapshot<E>(List<E> elements) { Snapshot { elements = List.copyOf(elements); } }` có làm mọi phần tử kiểu `E` bất biến sâu không?
+**Question 5.** Does `record Snapshot<E>(List<E> elements) { Snapshot { elements = List.copyOf(elements); } }` make every element of type `E` deeply immutable?
 
-**Đáp án:** Không. `List.copyOf` tạo danh sách không cho sửa và sao chép nông; phần tử `E` có thể vẫn mutable.
+**Answer:** No. `List.copyOf` creates an unmodifiable list and performs a shallow copy; elements of type `E` can still be mutable.
 
-**Câu 6.** Vì sao `record Box<T>(T value) { static <U> Box<U> of(U x) { return new Box<>(x); } }` hợp lệ dù `static T defaultValue;` không hợp lệ?
+**Question 6.** Why is `record Box<T>(T value) { static <U> Box<U> of(U x) { return new Box<>(x); } }` valid even though `static T defaultValue;` is invalid?
 
-**Đáp án:** `<U>` được khai báo riêng ngay trên method static nên nó tồn tại trong phạm vi method; `T` là type variable của generic record và không dùng trực tiếp trong static context.
+**Answer:** `<U>` is declared separately right on the static method, so it exists within the method's scope; `T` is the generic record's type variable and cannot be used directly in a static context.
 
-## 12. Checklist thiết kế generic record
+## 12. Generic Record Design Checklist
 
-- [ ] Đặt các tham số kiểu `<T>`, `<K, V>` ở **sau tên record** và **trước header**.
-- [ ] Chọn bound thấp nhất nhưng đủ đáp ứng các thao tác cần dùng; không thêm `Number`/`Comparable` chỉ để “giới hạn” khi không có nhu cầu.
-- [ ] Với nhiều bound, class (nếu có) phải đứng trước interface; kiểm tra các bound tương thích.
-- [ ] Dùng diamond `<>` hoặc static factory generic riêng để compiler suy luận kiểu hợp lệ.
-- [ ] Tránh raw types và unchecked casts. Dùng wildcard khi API cần nhận nhiều tham số kiểu liên quan.
-- [ ] Nhớ generics không chấp nhận primitive type arguments; sử dụng wrapper khi cần.
-- [ ] Không giả định type argument của object có sẵn ở runtime; cân nhắc type erasure khi làm việc với reflection/serialization.
-- [ ] Kiểm tra dữ liệu runtime riêng: `null`, thứ tự, giá trị hợp lệ, mutable references và defensive copy.
-- [ ] Không dùng type variable của record trực tiếp trong static context; khai báo `<U>` trên static method nếu cần.
-- [ ] Constructor/field/accessor vẫn phải tuân thủ các quy tắc chung của record, kể cả khi record là generic.
+- [ ] Place type parameters `<T>`, `<K, V>` **after the record name** and **before the header**.
+- [ ] Choose the lowest bound that still satisfies the required operations; do not add `Number`/`Comparable` just to "restrict" when there is no need.
+- [ ] With multiple bounds, the class (if any) must come before interfaces; verify that the bounds are compatible.
+- [ ] Use the diamond `<>` or a dedicated generic static factory so the compiler can infer types properly.
+- [ ] Avoid raw types and unchecked casts. Use wildcards when an API needs to accept multiple related type arguments.
+- [ ] Remember that generics do not accept primitive type arguments; use wrappers when needed.
+- [ ] Do not assume an object's type arguments are available at runtime; consider type erasure when working with reflection or serialization.
+- [ ] Perform separate runtime data checks: `null`, ordering, valid values, mutable references, and defensive copying.
+- [ ] Do not use the record's type variable directly in a static context; declare `<U>` on static methods if needed.
+- [ ] Constructors, fields, and accessors must still follow general record rules, even when the record is generic.
 
-## Tài liệu chuẩn đang áp dụng
+## Applicable Official Documentation
 
-- [Java Language Specification, Java SE 27 — Chương 8, `8.10 Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): cú pháp record với `TypeParameters`, component fields, accessor và constructor.
-- [Java Language Specification, Java SE 27 — Chương 4, `4.4 Type Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.4): ràng buộc kiểu với `extends`, nhiều bound và thứ tự.
-- [Java Language Specification, Java SE 27 — Chương 4, `4.5–`4.8](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5): parameterized types, wildcard, type erasure và raw types.
-- [Oracle — Record Classes (Java 17)](https://docs.oracle.com/en/java/javase/17/language/records.html): hướng dẫn record khi đã là tính năng chính thức, với constructor và các thành viên sinh ngầm định.
+- [Java Language Specification, Java SE 27 — Chapter 8, `8.10 Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): record syntax with `TypeParameters`, component fields, accessors, and constructors.
+- [Java Language Specification, Java SE 27 — Chapter 4, `4.4 Type Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.4): type constraints with `extends`, multiple bounds, and ordering.
+- [Java Language Specification, Java SE 27 — Chapter 4, `4.5–`4.8](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5): parameterized types, wildcards, type erasure, and raw types.
+- [Oracle — Record Classes (Java 17)](https://docs.oracle.com/en/java/javase/17/language/records.html): guide to records as a finalized feature, with constructors and implicitly generated members.

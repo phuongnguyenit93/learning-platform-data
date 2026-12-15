@@ -1,14 +1,14 @@
-# LinkedHashMap theo insertion order hoặc access order
+# LinkedHashMap by Insertion Order or Access Order
 
-`LinkedHashMap` là một triển khai của `Map` giữ thứ tự duyệt ổn định. Trong Java 21, lớp này còn triển khai `SequencedMap`, vì vậy có thể đọc, duyệt ngược, lấy hoặc thay đổi vị trí mapping ở hai đầu mà không phải tự viết vòng lặp hay tạo một bản sao đảo ngược.
+`LinkedHashMap` is an implementation of `Map` that maintains a stable iteration order. In Java 21, this class also implements `SequencedMap`, so you can read, iterate in reverse, retrieve, or reposition mappings at both ends without having to write loops manually or create a reversed copy.
 
-`LinkedHashMap` hỗ trợ hai chế độ thứ tự: *insertion order* (thứ tự chèn) và *access order* (thứ tự truy cập). Chế độ chèn phù hợp khi cần giữ trình tự thêm dữ liệu. Chế độ truy cập phù hợp khi thứ tự cần phản ánh mức độ được sử dụng gần đây, chẳng hạn trong một cache kiểu LRU. Java 21 bổ sung các API `SequencedMap` để thao tác rõ ràng với hai đầu và view đảo ngược của map.
+`LinkedHashMap` supports two ordering modes: *insertion order* and *access order*. Insertion order is suitable when you need to preserve the sequence in which data was added. Access order is suitable when the order needs to reflect how recently entries were used, such as in an LRU-style cache. Java 21 adds `SequencedMap` APIs to explicitly operate on both ends and the reversed view of the map.
 
-## 1. LinkedHashMap và encounter order
+## 1. LinkedHashMap and Encounter Order
 
-`HashMap` không cam kết thứ tự duyệt. `LinkedHashMap` duy trì một danh sách liên kết kép đi qua các mapping; danh sách này xác định *encounter order* — thứ tự mà iterator, `forEach` và các collection view trả về phần tử.
+`HashMap` does not guarantee an iteration order. `LinkedHashMap` maintains a doubly-linked list running through its mappings; this list defines the *encounter order* — the order in which iterators, `forEach`, and collection views return elements.
 
-Với constructor thông thường, thứ tự là insertion order:
+With the regular constructor, the order is insertion order:
 
 ```java
 Map<String, Integer> scores = new LinkedHashMap<>();
@@ -20,7 +20,7 @@ System.out.println(scores.keySet());
 // [An, Bình, Chi]
 ```
 
-Khi thêm một key đã tồn tại bằng `put`, giá trị được thay thế nhưng vị trí của key không đổi trong chế độ insertion order:
+When adding an existing key via `put`, its value is replaced, but the key's position does not change in insertion-order mode:
 
 ```java
 scores.put("Bình", 10);
@@ -29,13 +29,13 @@ System.out.println(scores);
 // {An=8, Bình=10, Chi=7}
 ```
 
-Điểm khác biệt này hữu ích khi cần bảo toàn thứ tự nhập hoặc thứ tự cấu hình. Thứ tự không dựa trên phép so sánh key như `TreeMap`; nó phản ánh lịch sử sắp xếp của các mapping trong `LinkedHashMap`.
+This distinction is useful when you need to preserve input order or configuration order. The order is not based on key comparison like `TreeMap`; it reflects the placement history of the mappings in `LinkedHashMap`.
 
-## 2. Insertion order và access order
+## 2. Insertion Order and Access Order
 
-### Insertion order — thứ tự chèn
+### Insertion Order
 
-Constructor mặc định tạo map theo insertion order:
+The default constructor creates a map in insertion order:
 
 ```java
 LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
@@ -50,11 +50,11 @@ System.out.println(map.keySet());
 // [A, B, C]
 ```
 
-Việc đọc `A` hoặc cập nhật giá trị của `B` không thay đổi thứ tự chèn. Nếu chèn lại một key đang có, mapping giữ vị trí cũ.
+Reading `A` or updating the value of `B` does not change the insertion order. Reinserting an existing key keeps the mapping in its old position.
 
-### Access order — thứ tự truy cập
+### Access Order
 
-Có thể bật access order bằng constructor ba tham số. Tham số cuối cùng `true` yêu cầu sắp xếp từ mapping ít được truy cập gần đây nhất ở đầu đến mapping được truy cập gần đây nhất ở cuối:
+You can enable access order using the three-parameter constructor. Passing `true` as the last parameter requests ordering from the least-recently accessed mapping at the beginning to the most-recently accessed mapping at the end:
 
 ```java
 LinkedHashMap<String, Integer> map =
@@ -75,33 +75,33 @@ System.out.println(map.keySet());
 // [C, A, B]
 ```
 
-Trong chế độ này, truy cập một mapping đang tồn tại sẽ chuyển nó về cuối encounter order. Vì vậy, đầu map là ứng viên ít được sử dụng gần đây nhất, cuối map là ứng viên vừa được sử dụng gần đây nhất.
+In this mode, accessing an existing mapping moves it to the end of the encounter order. Thus, the beginning of the map holds the least-recently used candidate, and the end holds the most-recently used candidate.
 
-### Những thao tác nào được tính là access?
+### Which Operations Count as an Access?
 
-Với access-ordered `LinkedHashMap`, các thao tác sau tạo access cho mapping tương ứng nếu mapping còn tồn tại sau khi thao tác hoàn tất:
+For an access-ordered `LinkedHashMap`, the following operations generate an access for the corresponding mapping if the mapping still exists after the operation completes:
 
-| Thao tác | Có tạo access? |
+| Operation | Generates an access? |
 |---|---|
-| `put`, `putIfAbsent` | Có |
-| `get`, `getOrDefault` | Có |
-| `compute`, `computeIfAbsent`, `computeIfPresent` | Có |
-| `merge` | Có |
-| `replace`, `replaceAll` | `replace` chỉ tạo access khi giá trị thực sự được thay thế; `replaceAll` không được liệt kê là thao tác access |
-| `containsKey`, `containsValue` | Không |
-| Duyệt `keySet`, `values`, `entrySet` hoặc các sequenced view | Không |
-| `firstEntry`, `lastEntry`, `pollFirstEntry`, `pollLastEntry` | Không |
-| `putFirst`, `putLast` | Không; đây là thao tác đặt vị trí tường minh |
+| `put`, `putIfAbsent` | Yes |
+| `get`, `getOrDefault` | Yes |
+| `compute`, `computeIfAbsent`, `computeIfPresent` | Yes |
+| `merge` | Yes |
+| `replace`, `replaceAll` | `replace` only generates an access when the value is actually replaced; `replaceAll` is not listed as an access operation |
+| `containsKey`, `containsValue` | No |
+| Iterating over `keySet`, `values`, `entrySet`, or sequenced views | No |
+| `firstEntry`, `lastEntry`, `pollFirstEntry`, `pollLastEntry` | No |
+| `putFirst`, `putLast` | No; these are explicit positioning operations |
 
-`putAll` tạo một access cho mỗi mapping được xử lý, theo thứ tự iterator của `entrySet` của map nguồn. Các thao tác không nằm trong danh sách access của API không tự thay đổi thứ tự chỉ vì chúng đọc thông tin từ map.
+`putAll` generates one access for each processed mapping, in the iterator order of the source map's `entrySet`. Operations not listed as access operations by the API do not automatically alter the order merely because they read information from the map.
 
-Trong reversed view, access cũng được ghi nhận trên map nền. Do hướng encounter order đã đảo, một mapping được truy cập qua reversed view sẽ chuyển về đầu của view đảo, tương ứng với cuối của map gốc.
+In a reversed view, accesses are also recorded on the backing map. Because the direction of the encounter order is inverted, a mapping accessed through the reversed view moves to the beginning of the reversed view, corresponding to the end of the original map.
 
-## 3. LinkedHashMap triển khai SequencedMap từ Java 21
+## 3. LinkedHashMap Implements SequencedMap Since Java 21
 
-Java 21 hoàn thiện Sequenced Collections theo JEP 431. `SequencedMap<K,V>` mở rộng `Map<K,V>` và mô tả map có encounter order xác định, hỗ trợ thao tác ở hai đầu và cung cấp view đảo ngược.
+Java 21 completes Sequenced Collections under JEP 431. `SequencedMap<K,V>` extends `Map<K,V>` and describes a map with a well-defined encounter order, supporting operations at both ends and providing a reversed view.
 
-Có thể khai báo theo interface để thể hiện rõ nhu cầu về thứ tự:
+You can declare variables using the interface to clearly express the need for ordering:
 
 ```java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -110,22 +110,22 @@ scores.put("Bình", 9);
 scores.put("Chi", 7);
 ```
 
-Những API chính của `SequencedMap`:
+Key APIs of `SequencedMap`:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `firstEntry()` | Lấy mapping đầu tiên; trả `null` nếu map rỗng |
-| `lastEntry()` | Lấy mapping cuối cùng; trả `null` nếu map rỗng |
-| `pollFirstEntry()` | Xóa và trả mapping đầu tiên; trả `null` nếu map rỗng |
-| `pollLastEntry()` | Xóa và trả mapping cuối cùng; trả `null` nếu map rỗng |
-| `putFirst(key, value)` | Thêm hoặc cập nhật mapping và đặt nó ở đầu |
-| `putLast(key, value)` | Thêm hoặc cập nhật mapping và đặt nó ở cuối |
-| `reversed()` | Trả về view có encounter order ngược lại |
-| `sequencedKeySet()` | View key có kiểu `SequencedSet` |
-| `sequencedValues()` | View value có kiểu `SequencedCollection` |
-| `sequencedEntrySet()` | View entry có kiểu `SequencedSet` |
+| `firstEntry()` | Retrieves the first mapping; returns `null` if the map is empty |
+| `lastEntry()` | Retrieves the last mapping; returns `null` if the map is empty |
+| `pollFirstEntry()` | Removes and returns the first mapping; returns `null` if the map is empty |
+| `pollLastEntry()` | Removes and returns the last mapping; returns `null` if the map is empty |
+| `putFirst(key, value)` | Inserts or updates the mapping and places it at the beginning |
+| `putLast(key, value)` | Inserts or updates the mapping and places it at the end |
+| `reversed()` | Returns a view with the reversed encounter order |
+| `sequencedKeySet()` | Key view of type `SequencedSet` |
+| `sequencedValues()` | Value view of type `SequencedCollection` |
+| `sequencedEntrySet()` | Entry view of type `SequencedSet` |
 
-Các thao tác đầu/cuối giúp tránh phải lấy iterator rồi gọi `next()` hoặc tự tìm phần tử cuối. Ví dụ:
+First/last operations avoid having to obtain an iterator and call `next()` or manually locate the last element. For example:
 
 ```java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -141,11 +141,11 @@ System.out.println(oldest);              // An=8
 System.out.println(scores.keySet());     // [Bình, Chi]
 ```
 
-`firstEntry()` và `lastEntry()` trả snapshot không hỗ trợ sửa mapping thông qua `setValue`. Hai phương thức `pollFirstEntry()` và `pollLastEntry()` xóa mapping khỏi map rồi trả snapshot tương ứng. Nếu map rỗng, cả bốn phương thức trả `null`.
+`firstEntry()` and `lastEntry()` return snapshots that do not support modifying the mapping via `setValue`. `pollFirstEntry()` and `pollLastEntry()` remove the mapping from the map and return the corresponding snapshot. If the map is empty, all four methods return `null`.
 
-## 4. Đặt mapping vào đầu hoặc cuối
+## 4. Placing a Mapping at the Beginning or End
 
-`putFirst` và `putLast` vừa thêm/cập nhật mapping vừa xác định vị trí encounter order. Nếu key đã tồn tại, mapping được di chuyển đến vị trí được yêu cầu:
+`putFirst` and `putLast` both insert/update a mapping and determine its encounter-order position. If the key already exists, the mapping is moved to the requested position:
 
 ```java
 LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
@@ -160,13 +160,13 @@ map.putLast("A", 10);
 System.out.println(map); // {C=30, B=2, A=10}
 ```
 
-Đây là thao tác định vị tường minh, khác với access order. `putFirst` và `putLast` không được tính là access, kể cả khi map đang ở chế độ access order. Do đó, có thể dùng chúng khi cần sắp xếp vị trí mà không muốn thao tác được hiểu là một lần sử dụng gần đây.
+These are explicit positioning operations, distinct from access order. `putFirst` and `putLast` do not count as accesses, even when the map is in access-order mode. Therefore, you can use them when you need to arrange positions without wanting the operation to be interpreted as a recent use.
 
-`SequencedMap` là interface chung; không phải mọi implementation đều hỗ trợ định vị tùy ý. Ví dụ, map được sắp xếp theo comparator như `TreeMap` không thể tùy ý đặt một key lên đầu hoặc cuối mà vẫn giữ thứ tự so sánh, vì vậy các implementation đó có thể ném `UnsupportedOperationException` cho `putFirst`/`putLast`. `LinkedHashMap` hỗ trợ đầy đủ hai thao tác này.
+`SequencedMap` is a general interface; not every implementation supports arbitrary positioning. For instance, a map sorted by a comparator like `TreeMap` cannot arbitrarily place a key at the beginning or end while preserving comparison order, so such implementations may throw `UnsupportedOperationException` for `putFirst`/`putLast`. `LinkedHashMap` fully supports both operations.
 
-## 5. View đảo ngược với reversed()
+## 5. Reversed View with reversed()
 
-`reversed()` trả về một view có encounter order ngược với map gốc:
+`reversed()` returns a view whose encounter order is the reverse of the original map:
 
 ```java
 LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
@@ -183,7 +183,7 @@ System.out.println(reverse.keySet());
 // [C, B, A]
 ```
 
-Đây là view hai chiều gắn với map nền, không phải bản sao độc lập. Thay đổi qua view được ghi xuống map gốc và thay đổi trên map gốc được phản ánh trong view:
+This is a bidirectional view backed by the underlying map, not an independent copy. Changes through the view are written to the original map, and changes on the original map are reflected in the view:
 
 ```java
 reverse.put("D", 4);
@@ -199,7 +199,7 @@ System.out.println(map.keySet());
 // [D, A, B, C, X]
 ```
 
-Trong reversed view, mọi thao tác có xét encounter order đều hoạt động theo hướng đã đảo. Vì vậy, `reverse.put("D", 4)` thêm mapping ở cuối view đảo, tức là đầu map gốc; `reverse.putFirst("X", 24)` đặt `X` ở đầu view đảo, tức là cuối map gốc. Có thể dùng `reversed()` để duyệt từ cuối về đầu mà không cần tạo `List` trung gian:
+In a reversed view, all operations that consider encounter order work in the reversed direction. Thus, `reverse.put("D", 4)` adds the mapping at the end of the reversed view, which is the beginning of the original map; `reverse.putFirst("X", 24)` places `X` at the beginning of the reversed view, which is the end of the original map. You can use `reversed()` to iterate from end to beginning without creating an intermediate `List`:
 
 ```java
 for (Map.Entry<String, Integer> entry : map.reversed().entrySet()) {
@@ -207,11 +207,11 @@ for (Map.Entry<String, Integer> entry : map.reversed().entrySet()) {
 }
 ```
 
-View đảo cũng có các collection view đảo tương ứng. Ví dụ `map.reversed().sequencedKeySet()` trả về các key theo thứ tự ngược của map gốc. Reversed view thường không serializable ngay cả khi map nền serializable; nếu cần lưu trữ, hãy tạo một map riêng theo thứ tự mong muốn.
+The reversed view also has corresponding reversed collection views. For example, `map.reversed().sequencedKeySet()` returns keys in the reverse order of the original map. Reversed views are generally not serializable even if the backing map is serializable; if persistence is needed, create a separate map in the desired order.
 
-## 6. Sequenced views của key, value và entry
+## 6. Sequenced Views of Keys, Values, and Entries
 
-Các phương thức `keySet()`, `values()` và `entrySet()` hiện có vẫn giữ encounter order khi duyệt, nhưng kiểu trả về của chúng lần lượt là `Set`, `Collection` và `Set`. Java 21 bổ sung các view có kiểu sequenced:
+The existing `keySet()`, `values()`, and `entrySet()` methods still preserve encounter order during iteration, but their return types are `Set`, `Collection`, and `Set`, respectively. Java 21 adds sequenced-typed views:
 
 ```java
 LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
@@ -230,15 +230,15 @@ System.out.println(values.getFirst());     // 1
 System.out.println(entries.reversed());    // [C=3, B=2, A=1]
 ```
 
-Các view này được backing bởi map. Xóa key hoặc entry khỏi view sẽ xóa mapping tương ứng khỏi map; thay đổi map cũng được phản ánh trong view. View không hỗ trợ `add`/`addAll` để tạo key hoặc value độc lập vì một mapping cần cả key lẫn value và phải được thêm thông qua map.
+These views are backed by the map. Removing a key or entry from a view removes the corresponding mapping from the map; modifying the map is also reflected in the views. The views do not support `add`/`addAll` to create standalone keys or values because a mapping requires both a key and a value and must be added through the map.
 
-`sequencedKeySet()` và `sequencedEntrySet()` trả `SequencedSet`; `sequencedValues()` trả `SequencedCollection`. Những kiểu này cung cấp các thao tác đầu/cuối và `reversed()` phù hợp với encounter order. Nếu chỉ cần duyệt theo thứ tự hiện tại, các view Map cũ vẫn hợp lệ; dùng sequenced view khi cần biểu diễn hoặc thao tác thứ tự ở cấp kiểu.
+`sequencedKeySet()` and `sequencedEntrySet()` return `SequencedSet`; `sequencedValues()` returns `SequencedCollection`. These types provide first/last operations and `reversed()` aligned with the encounter order. If you only need to iterate in the current order, the older `Map` views remain valid; use sequenced views when you need to express or manipulate order at the type level.
 
-## 7. Ứng dụng access order để xây dựng LRU cache đơn giản
+## 7. Applying Access Order to Build a Simple LRU Cache
 
-LRU (Least Recently Used) loại bỏ mapping ít được truy cập gần đây nhất khi cache vượt quá dung lượng. Với access-order `LinkedHashMap`, mapping đầu tiên là ứng viên LRU; mỗi lần `get` thành công sẽ chuyển mapping được truy cập về cuối.
+LRU (Least Recently Used) evicts the least-recently accessed mapping when the cache exceeds capacity. With an access-order `LinkedHashMap`, the first mapping is the LRU candidate; each successful `get` moves the accessed mapping to the end.
 
-Ví dụ một cache nhỏ, giới hạn số mapping bằng cách xóa phần tử đầu sau khi thêm:
+Example of a small cache that bounds the number of mappings by removing the first element after insertion:
 
 ```java
 final class LruCache<K, V> {
@@ -274,11 +274,11 @@ final class LruCache<K, V> {
 }
 ```
 
-Ở đây, `get` cập nhật access order; `pollFirstEntry` lấy và xóa ứng viên ít được dùng gần đây nhất. Đây là ví dụ cấu trúc LRU cơ bản, chưa có thời hạn hết hạn, tải dữ liệu khi miss, thống kê, hoặc đồng bộ hóa. `LinkedHashMap` không thread-safe; nếu cache được truy cập đồng thời, cần thiết kế đồng bộ phù hợp hoặc dùng một cache implementation hỗ trợ concurrency và chính sách eviction theo yêu cầu hệ thống.
+Here, `get` updates the access order; `pollFirstEntry` retrieves and removes the least-recently used candidate. This is a basic LRU structure example without expiration times, loading on miss, statistics, or synchronization. `LinkedHashMap` is not thread-safe; if the cache is accessed concurrently, you must design appropriate synchronization or use a cache implementation that supports concurrency and eviction policies as required by your system.
 
-## 8. Lưu ý về iterator, sửa đổi cấu trúc và hiệu năng
+## 8. Notes on Iterators, Structural Modification, and Performance
 
-Trong insertion-order `LinkedHashMap`, chỉ thay đổi value của key đang tồn tại không làm thay đổi encounter order. Trong access-order map, thao tác `get` có thể di chuyển entry và vì vậy được xem là structural modification. Nếu đang duyệt bằng iterator rồi gọi `get` làm thay đổi thứ tự, iterator có thể ném `ConcurrentModificationException`.
+In an insertion-order `LinkedHashMap`, merely changing the value of an existing key does not change the encounter order. In an access-order map, `get` can move an entry and is therefore considered a structural modification. If you are iterating with an iterator and call `get` in a way that changes the order, the iterator may throw `ConcurrentModificationException`.
 
 ```java
 LinkedHashMap<String, Integer> map =
@@ -288,31 +288,31 @@ map.put("B", 2);
 map.put("C", 3);
 
 for (String key : map.keySet()) {
-    // Có thể thay đổi encounter order và làm iterator fail-fast.
+    // Can alter encounter order and trigger fail-fast iterator behavior.
     map.get(key);
 }
 ```
 
-Không dựa vào `ConcurrentModificationException` để bảo đảm tính đúng đắn. Fail-fast chỉ là cơ chế phát hiện lỗi ở mức best-effort; nó không thay thế đồng bộ hóa khi có truy cập đồng thời. Nếu cần vừa duyệt vừa truy cập trong access-order map, hãy thiết kế thao tác sao cho không sửa thứ tự của map đang được duyệt, hoặc duyệt trên snapshot phù hợp.
+Do not rely on `ConcurrentModificationException` for correctness. Fail-fast is only a best-effort bug-detection mechanism; it is not a substitute for synchronization under concurrent access. If you need to both iterate and access an access-order map, design the operations so they do not mutate the order of the map being iterated, or iterate over an appropriate snapshot.
 
-`LinkedHashMap` có chi phí duy trì liên kết cao hơn `HashMap` một chút, nhưng duyệt collection view mất thời gian tỷ lệ với số mapping, không phụ thuộc capacity của bảng hash. Các thao tác cơ bản như `get`, `put` và `remove` có hiệu năng kỳ vọng hằng số khi hàm hash phân bố tốt. Chọn nó khi thứ tự duyệt là yêu cầu thực sự; nếu không cần encounter order, `HashMap` có thể phù hợp hơn.
+`LinkedHashMap` incurs slightly higher overhead than `HashMap` to maintain links, but iterating over collection views takes time proportional to the number of mappings, independent of the hash table capacity. Basic operations like `get`, `put`, and `remove` have constant expected performance with a well-distributed hash function. Choose it when iteration order is a real requirement; if encounter order is unnecessary, `HashMap` may be more suitable.
 
-## 9. Một số khác biệt cần nhớ
+## 9. Key Differences to Remember
 
-| Nhu cầu | Cách dùng |
+| Need | How to use |
 |---|---|
-| Giữ thứ tự thêm vào | `new LinkedHashMap<>()` |
-| Đưa mapping được truy cập gần nhất về cuối | `new LinkedHashMap<>(capacity, loadFactor, true)` |
-| Xem mapping đầu/cuối | `firstEntry()`, `lastEntry()` |
-| Lấy và xóa mapping đầu/cuối | `pollFirstEntry()`, `pollLastEntry()` |
-| Đưa mapping lên đầu/cuối | `putFirst(key, value)`, `putLast(key, value)` |
-| Duyệt ngược | `reversed()` |
-| Lấy view key/value/entry có thứ tự ở cấp kiểu | `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()` |
-| Xây dựng cache LRU cơ bản | Access-order map và loại bỏ `pollFirstEntry()` khi vượt dung lượng |
+| Preserve insertion order | `new LinkedHashMap<>()` |
+| Move most-recently accessed mapping to the end | `new LinkedHashMap<>(capacity, loadFactor, true)` |
+| Inspect first/last mapping | `firstEntry()`, `lastEntry()` |
+| Retrieve and remove first/last mapping | `pollFirstEntry()`, `pollLastEntry()` |
+| Move mapping to the beginning/end | `putFirst(key, value)`, `putLast(key, value)` |
+| Iterate in reverse | `reversed()` |
+| Obtain typed ordered key/value/entry views | `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()` |
+| Build a basic LRU cache | Access-order map and remove with `pollFirstEntry()` when exceeding capacity |
 
-Lưu ý thêm: `Map.equals()` và `hashCode()` vẫn dựa trên nội dung mapping, không dựa trên encounter order. Hai map có cùng cặp key/value vẫn có thể bằng nhau dù thứ tự duyệt khác nhau. Nếu thứ tự là một phần của hợp đồng dữ liệu, hãy kiểm tra thứ tự riêng thay vì chỉ dựa vào `equals()`.
+Additional note: `Map.equals()` and `hashCode()` remain based on mapping contents, not encounter order. Two maps with the same key/value pairs can still be equal even if their iteration orders differ. If order is part of the data contract, check order separately instead of relying solely on `equals()`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle Java SE 21 API — LinkedHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html)
 - [Oracle Java SE 21 API — SequencedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html)

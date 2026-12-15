@@ -1,53 +1,53 @@
-# Chọn định dạng exe, msi, deb, rpm, dmg hoặc pkg theo nền tảng
+# Choosing exe, msi, deb, rpm, dmg, or pkg Format by Platform
 
-Java 16 hoàn thiện công cụ `jpackage`, cho phép đóng gói ứng dụng Java thành bộ cài hoặc application image theo định dạng gốc của hệ điều hành. Thay vì yêu cầu người dùng tự tìm JAR, cài Java và chạy lệnh, bộ cài có thể tạo launcher, đưa ứng dụng vào vị trí cài đặt phù hợp và phân phối runtime Java đi kèm.
+Java 16 finalizes the `jpackage` tool, allowing Java applications to be packaged into installers or application images in the operating system's native format. Instead of requiring users to find the JAR themselves, install Java, and run commands, an installer can create a launcher, place the application in the appropriate installation location, and distribute the bundled Java runtime.
 
-Các định dạng `exe`, `msi`, `deb`, `rpm`, `dmg` và `pkg` phục vụ những hệ điều hành và cách phân phối khác nhau. Không có một định dạng duy nhất phù hợp cho mọi nền tảng. Cần chọn theo hệ điều hành đích, thói quen cài đặt của người dùng, công cụ quản trị phần mềm của tổ chức, yêu cầu ký số và cách cập nhật ứng dụng.
+The `exe`, `msi`, `deb`, `rpm`, `dmg`, and `pkg` formats serve different operating systems and distribution methods. There is no single format suitable for every platform. You need to choose based on the target operating system, user installation habits, the organization's software management tools, code signing requirements, and how the application is updated.
 
-Trong module Java 16, đóng gói JDK và ứng dụng là một phần quan trọng của quá trình đưa ứng dụng đến người dùng. Bài này tập trung vào các định dạng native installer vẫn được sử dụng hiện nay và cách chọn định dạng bằng `jpackage` đã ổn định từ Java 16. Các ví dụ không dựa vào cơ chế thử nghiệm hoặc quy trình phân phối đã lỗi thời.
+In the Java 16 module, packaging the JDK and application is an important part of delivering software to users. This lesson focuses on native installer formats that are still used today and how to choose formats using `jpackage`, which was stabilized in Java 16. The examples do not rely on experimental mechanisms or obsolete distribution workflows.
 
-## 1. Bản đồ định dạng theo hệ điều hành
+## 1. Format Map by Operating System
 
-| Hệ điều hành đích | Định dạng `jpackage` | Vai trò chính |
+| Target Operating System | `jpackage` Format | Primary Role |
 |---|---|---|
-| Windows | `exe` | Trình cài đặt thực thi, thường phù hợp cho tải xuống và cài đặt trực tiếp. |
-| Windows | `msi` | Gói Windows Installer, phù hợp với quy trình triển khai và quản trị phần mềm của tổ chức. |
-| Linux dùng hệ Debian | `deb` | Gói cài đặt dành cho Debian, Ubuntu và các bản phân phối tương thích. |
-| Linux dùng hệ RPM | `rpm` | Gói cài đặt dành cho Fedora, Red Hat Enterprise Linux, SUSE và các bản phân phối tương thích. |
-| macOS | `dmg` | Disk image để phân phối ứng dụng, thường cho phép người dùng mở ảnh đĩa và kéo ứng dụng vào thư mục Applications. |
-| macOS | `pkg` | Gói cài đặt của macOS Installer, phù hợp khi cần quy trình cài đặt có hướng dẫn và quản trị tập trung. |
+| Windows | `exe` | Executable installer, usually suitable for direct download and installation. |
+| Windows | `msi` | Windows Installer package, suitable for organizational software deployment and management workflows. |
+| Debian-based Linux | `deb` | Installation package for Debian, Ubuntu, and compatible distributions. |
+| RPM-based Linux | `rpm` | Installation package for Fedora, Red Hat Enterprise Linux, SUSE, and compatible distributions. |
+| macOS | `dmg` | Disk image for application distribution, typically allowing users to open the disk image and drag the application into the Applications folder. |
+| macOS | `pkg` | macOS Installer package, suitable when a guided installation flow and centralized management are required. |
 
-`jpackage` còn có kiểu `app-image`. Đây là thư mục ứng dụng đã được đóng gói, không phải bộ cài native. Nó hữu ích để kiểm thử ứng dụng trước khi tạo installer hoặc để phân phối theo một quy trình nội bộ riêng.
+`jpackage` also has the `app-image` type. This is a packaged application directory, not a native installer. It is useful for testing the application before creating an installer or for distributing through a custom internal workflow.
 
-## 2. Chọn giữa EXE và MSI trên Windows
+## 2. Choosing Between EXE and MSI on Windows
 
-### EXE: bộ cài thực thi cho người dùng cuối
+### EXE: Executable Installer for End Users
 
-Tệp `.exe` là chương trình cài đặt mà người dùng có thể chạy trực tiếp. Đây thường là lựa chọn thuận tiện khi phát hành ứng dụng trên trang tải xuống của sản phẩm hoặc cung cấp cho người dùng tự cài trên máy Windows.
+An `.exe` file is an installer program that users can run directly. This is often a convenient choice when releasing an application on a product download page or providing it for users to install themselves on Windows machines.
 
-Chọn EXE khi:
+Choose EXE when:
 
-- Người dùng tải ứng dụng và tự chạy trình cài đặt.
-- Muốn quy trình cài đặt có giao diện hướng dẫn quen thuộc.
-- Kênh phân phối của tổ chức đã hỗ trợ triển khai installer dạng EXE và có hướng dẫn tham số cài đặt phù hợp.
+- Users download the application and run the installer themselves.
+- You want a familiar guided installation interface.
+- The organization's distribution channel already supports deploying EXE-based installers and has appropriate installation parameter guidelines.
 
-EXE là định dạng thực thi. Chính sách kiểm soát ứng dụng của Windows hoặc phần mềm bảo mật của tổ chức có thể yêu cầu kiểm tra nhà phát hành và chữ ký số trước khi cho phép chạy.
+EXE is an executable format. Windows application control policies or organizational security software may require verifying the publisher and digital signature before allowing it to run.
 
-### MSI: gói Windows Installer cho quản trị và triển khai
+### MSI: Windows Installer Package for Management and Deployment
 
-`.msi` là gói Windows Installer. Nó phù hợp với môi trường cần quản lý quá trình cài đặt, gỡ cài đặt và triển khai phần mềm bằng công cụ quản trị thiết bị hoặc hệ thống phân phối phần mềm của doanh nghiệp.
+`.msi` is a Windows Installer package. It is suitable for environments that need to manage installation, uninstallation, and software deployment through device management tools or enterprise software distribution systems.
 
-Chọn MSI khi:
+Choose MSI when:
 
-- Bộ phận IT cần triển khai ứng dụng trên nhiều máy Windows.
-- Quy trình quản trị yêu cầu gói Windows Installer.
-- Cần tích hợp cài đặt và gỡ cài đặt với các công cụ quản lý phần mềm đang dùng.
+- IT needs to deploy the application across many Windows machines.
+- Management workflows require a Windows Installer package.
+- Installation and uninstallation need to integrate with existing software management tools.
 
-MSI không tự động bảo đảm mọi chính sách nâng cấp hoặc cấu hình dữ liệu người dùng đều đúng. Cần kiểm tra cách phiên bản mới thay thế phiên bản cũ, cách xử lý shortcut, thư mục dữ liệu và quyền cài đặt trong môi trường thực tế.
+MSI does not automatically guarantee that all upgrade policies or user data configurations are correct. You must test how a new version replaces an old version, as well as how shortcuts, data directories, and installation permissions are handled in a real environment.
 
-### Ví dụ tạo EXE hoặc MSI
+### Example of Creating EXE or MSI
 
-Hai lệnh sau dùng cùng đầu vào ứng dụng; chỉ khác định dạng đầu ra:
+The following two commands use the same application input; only the output format differs:
 
 ```bash
 jpackage --type exe \
@@ -69,19 +69,19 @@ jpackage --type msi \
   --dest dist
 ```
 
-Trong ví dụ, `--input` chỉ thư mục chứa JAR và các file phụ thuộc cần đóng gói; `--main-jar` xác định JAR khởi chạy; `--main-class` chỉ lớp có phương thức `main`; `--dest` chỉ thư mục nhận bộ cài. Thay các giá trị minh họa bằng tên và đường dẫn của dự án.
+In the example, `--input` specifies the directory containing the JAR and dependency files to package; `--main-jar` identifies the launch JAR; `--main-class` specifies the class with the `main` method; `--dest` specifies the directory receiving the installer. Replace the illustrative values with your project's names and paths.
 
-## 3. Chọn giữa DEB và RPM trên Linux
+## 3. Choosing Between DEB and RPM on Linux
 
-Linux có nhiều bản phân phối và hệ thống quản lý gói. Chọn định dạng theo hệ package mà bản phân phối đích hỗ trợ.
+Linux has many distributions and package management systems. Choose the format according to the package system supported by the target distribution.
 
-### DEB: Debian, Ubuntu và các bản tương thích
+### DEB: Debian, Ubuntu, and Compatible Distributions
 
-`.deb` là định dạng gói của hệ Debian. Các công cụ như `apt` và `dpkg` sử dụng định dạng này để cài đặt, gỡ cài đặt và quản lý gói.
+`.deb` is the package format of the Debian family. Tools such as `apt` and `dpkg` use this format to install, uninstall, and manage packages.
 
-Chọn DEB khi ứng dụng hướng đến Debian, Ubuntu hoặc bản phân phối sử dụng hệ gói Debian. Khi phát hành, cần xác định rõ phiên bản hệ điều hành tối thiểu và các thư viện native mà ứng dụng cần.
+Choose DEB when the application targets Debian, Ubuntu, or distributions using the Debian package system. When releasing, clearly specify the minimum operating system version and the native libraries the application requires.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage --type deb \
@@ -95,15 +95,15 @@ jpackage --type deb \
   --dest dist
 ```
 
-`--linux-package-name` đặt tên gói trong hệ Linux; `--linux-deb-maintainer` khai báo thông tin đơn vị duy trì gói. Metadata cần phản ánh thông tin phát hành thực tế của ứng dụng.
+`--linux-package-name` sets the package name in the Linux system; `--linux-deb-maintainer` declares the package maintainer information. Metadata should reflect the actual release information of the application.
 
-### RPM: Fedora, RHEL và SUSE
+### RPM: Fedora, RHEL, and SUSE
 
-`.rpm` là định dạng gói của hệ RPM. Các công cụ như `rpm`, `dnf` và `zypper` sử dụng định dạng này tùy bản phân phối.
+`.rpm` is the package format of the RPM family. Tools such as `rpm`, `dnf`, and `zypper` use this format depending on the distribution.
 
-Chọn RPM khi ứng dụng hướng đến Fedora, Red Hat Enterprise Linux, các bản tương thích RHEL hoặc SUSE. Cần kiểm tra phiên bản hệ điều hành, kiến trúc CPU, thư viện native và chính sách đóng gói của từng môi trường.
+Choose RPM when the application targets Fedora, Red Hat Enterprise Linux, RHEL-compatible distributions, or SUSE. You need to check the operating system version, CPU architecture, native libraries, and packaging policies of each environment.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage --type rpm \
@@ -117,29 +117,29 @@ jpackage --type rpm \
   --dest dist
 ```
 
-`--linux-rpm-license-type` khai báo loại giấy phép trong metadata của gói RPM. Hãy sử dụng giá trị phù hợp với giấy phép thực tế của ứng dụng và các thành phần được phân phối kèm.
+`--linux-rpm-license-type` declares the license type in the RPM package metadata. Use a value that matches the actual license of your application and its bundled components.
 
-### Không xem DEB và RPM là gói Linux dùng chung
+### Do Not Treat DEB and RPM as Interchangeable Linux Packages
 
-Một file `.deb` không thay thế trực tiếp cho `.rpm`, và ngược lại. Cấu trúc metadata, dependency, script cài đặt và công cụ quản lý gói khác nhau. Nếu hỗ trợ cả hai hệ, hãy tạo và kiểm thử hai gói riêng.
+A `.deb` file does not directly substitute for an `.rpm`, and vice versa. Metadata structure, dependencies, installation scripts, and package management tools differ. If supporting both systems, build and test two separate packages.
 
-Ngoài định dạng gói, cần kiểm tra thư viện hệ thống mà ứng dụng phụ thuộc. Một gói cài thành công trên một bản phân phối chưa chứng minh ứng dụng chạy được trên mọi bản phân phối Linux cùng định dạng.
+Beyond the package format, check the system libraries the application depends on. A package that installs successfully on one distribution does not prove the application runs on every Linux distribution sharing that format.
 
-## 4. Chọn giữa DMG và PKG trên macOS
+## 4. Choosing Between DMG and PKG on macOS
 
-### DMG: phân phối ứng dụng qua disk image
+### DMG: Distributing Applications via Disk Image
 
-`.dmg` là ảnh đĩa của macOS. Người dùng mở file để xem nội dung, thường là ứng dụng có thể kéo vào thư mục Applications. Đây là cách phân phối quen thuộc cho ứng dụng desktop tải trực tiếp từ website.
+`.dmg` is a macOS disk image. Users open the file to view its contents, usually an application that can be dragged into the Applications folder. This is a familiar distribution method for desktop applications downloaded directly from a website.
 
-Chọn DMG khi:
+Choose DMG when:
 
-- Muốn cung cấp một file tải xuống để người dùng tự cài ứng dụng.
-- Ứng dụng có cách cài đặt đơn giản, chủ yếu là đưa bundle ứng dụng vào Applications.
-- Muốn kèm hướng dẫn ngắn hoặc nội dung giới thiệu trong cửa sổ disk image.
+- You want to provide a single download file for users to install the application themselves.
+- The application has a simple installation process, primarily placing the application bundle into Applications.
+- You want to include short instructions or introductory content in the disk image window.
 
-DMG là vật chứa phân phối, không phải cùng loại với package cài đặt của macOS Installer. Người dùng thường mở ảnh đĩa rồi thực hiện thao tác cài đặt theo hướng dẫn.
+DMG is a distribution container, not the same kind as a macOS Installer package. Users typically open the disk image and perform the installation steps as instructed.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage --type dmg \
@@ -152,17 +152,17 @@ jpackage --type dmg \
   --dest dist
 ```
 
-### PKG: gói cài đặt của macOS Installer
+### PKG: macOS Installer Package
 
-`.pkg` là package mà macOS Installer có thể mở và thực hiện quy trình cài đặt. Định dạng này phù hợp khi cần trình cài đặt có hướng dẫn, vị trí cài đặt do package xác định hoặc triển khai qua hệ thống quản trị máy Mac.
+`.pkg` is a package that macOS Installer can open and use to execute an installation workflow. This format is suitable when you need a guided installer, an installation location defined by the package, or deployment through a Mac management system.
 
-Chọn PKG khi:
+Choose PKG when:
 
-- Quy trình phát hành yêu cầu package cài đặt thay vì thao tác kéo ứng dụng từ disk image.
-- Tổ chức cần triển khai ứng dụng theo quy trình cài đặt được quản lý.
-- Cần thống nhất cách cài đặt với các package macOS khác đang được phân phối.
+- The release workflow requires an installer package rather than dragging an application from a disk image.
+- The organization needs to deploy the application through a managed installation workflow.
+- You need a consistent installation approach with other distributed macOS packages.
 
-Ví dụ:
+Example:
 
 ```bash
 jpackage --type pkg \
@@ -175,37 +175,37 @@ jpackage --type pkg \
   --dest dist
 ```
 
-`--mac-package-identifier` đặt định danh package theo dạng reverse-DNS. Hãy giữ định danh ổn định giữa các bản phát hành của cùng ứng dụng để hỗ trợ quản lý package và cập nhật.
+`--mac-package-identifier` sets the package identifier in reverse-DNS form. Keep the identifier stable across releases of the same application to support package management and updates.
 
-## 5. Bảng so sánh nhanh
+## 5. Quick Comparison Table
 
-| Định dạng | Nền tảng | Trải nghiệm chính | Phù hợp khi |
+| Format | Platform | Primary Experience | Suitable When |
 |---|---|---|---|
-| EXE | Windows | Chạy trình cài đặt thực thi | Phân phối trực tiếp cho người dùng hoặc kênh đã hỗ trợ EXE. |
-| MSI | Windows | Windows Installer quản lý package | Triển khai tập trung và quản trị thiết bị. |
-| DEB | Debian/Ubuntu và tương thích | Cài qua hệ package Debian | Phát hành cho môi trường dùng `apt`/`dpkg`. |
-| RPM | Fedora/RHEL/SUSE và tương thích | Cài qua hệ package RPM | Phát hành cho môi trường dùng `dnf`/`rpm`/`zypper`. |
-| DMG | macOS | Mở disk image rồi cài ứng dụng | Tải trực tiếp và cài thủ công trên máy Mac. |
-| PKG | macOS | macOS Installer thực hiện cài đặt | Cài đặt có hướng dẫn hoặc triển khai được quản lý. |
+| EXE | Windows | Run an executable installer | Distributing directly to users or channels that support EXE. |
+| MSI | Windows | Windows Installer manages the package | Centralized deployment and device management. |
+| DEB | Debian/Ubuntu and compatible | Install via Debian package system | Releasing for environments using `apt`/`dpkg`. |
+| RPM | Fedora/RHEL/SUSE and compatible | Install via RPM package system | Releasing for environments using `dnf`/`rpm`/`zypper`. |
+| DMG | macOS | Open disk image and install app | Direct download and manual installation on Mac. |
+| PKG | macOS | macOS Installer performs installation | Guided installation or managed deployment. |
 
-## 6. Cách chọn theo kênh phân phối
+## 6. How to Choose by Distribution Channel
 
-Hãy bắt đầu từ môi trường người dùng sẽ cài ứng dụng:
+Start from the environment where users will install the application:
 
-1. **Máy Windows cá nhân:** chọn EXE nếu người dùng tải và chạy installer trực tiếp; chọn MSI nếu kênh phân phối hoặc chính sách IT yêu cầu Windows Installer.
-2. **Máy Windows trong doanh nghiệp:** kiểm tra công cụ quản trị phần mềm của tổ chức. Nếu quy trình tiêu chuẩn nhận MSI, phát hành MSI và kiểm thử cài đặt/gỡ cài đặt theo chính sách đó.
-3. **Máy Linux Debian/Ubuntu:** tạo DEB và xác định các phiên bản bản phân phối được hỗ trợ.
-4. **Máy Linux Fedora/RHEL/SUSE:** tạo RPM và kiểm tra dependency trên từng họ bản phân phối đích.
-5. **Máy Mac của người dùng cuối:** chọn DMG nếu muốn trải nghiệm tải về và kéo ứng dụng vào Applications.
-6. **Máy Mac do tổ chức quản lý:** cân nhắc PKG nếu quy trình triển khai yêu cầu package Installer.
+1. **Personal Windows machines:** choose EXE if users download and run the installer directly; choose MSI if the distribution channel or IT policy requires Windows Installer.
+2. **Enterprise Windows machines:** check the organization's software management tools. If standard workflows accept MSI, release MSI and test installation/uninstallation against that policy.
+3. **Debian/Ubuntu Linux machines:** build DEB and specify the supported distribution versions.
+4. **Fedora/RHEL/SUSE Linux machines:** build RPM and verify dependencies on each target distribution family.
+5. **End-user Mac machines:** choose DMG if you want a download-and-drag-to-Applications experience.
+6. **Organization-managed Mac machines:** consider PKG if deployment workflows require an Installer package.
 
-Nếu cần hỗ trợ nhiều nền tảng, phát hành nhiều artifact riêng. Ví dụ, một sản phẩm desktop có thể cung cấp EXE và MSI cho Windows, DEB và RPM cho Linux, DMG và PKG cho macOS. Không yêu cầu người dùng đổi định dạng để dùng chung một file trên các hệ điều hành khác nhau.
+If you need to support multiple platforms, publish multiple separate artifacts. For example, a desktop product might provide EXE and MSI for Windows, DEB and RPM for Linux, and DMG and PKG for macOS. Do not ask users to convert formats to share a single file across different operating systems.
 
-## 7. Đóng gói runtime Java cùng ứng dụng
+## 7. Bundling the Java Runtime with the Application
 
-Native installer có thể phân phối ứng dụng cùng runtime Java để người dùng không phải tự cài một JDK riêng. Điều này giúp kiểm soát phiên bản runtime mà ứng dụng sử dụng và giảm khác biệt giữa các máy.
+A native installer can distribute the application together with the Java runtime so users do not have to install a separate JDK. This helps control the runtime version the application uses and reduces differences between machines.
 
-Có thể tạo runtime tùy chỉnh bằng `jlink`, sau đó truyền vào `jpackage` qua `--runtime-image`:
+You can create a custom runtime with `jlink`, then pass it to `jpackage` via `--runtime-image`:
 
 ```bash
 jlink \
@@ -216,9 +216,9 @@ jlink \
   --output build/runtime
 ```
 
-Danh sách module trong ví dụ chỉ mang tính minh họa. Hãy xác định đầy đủ module mà ứng dụng và thư viện phụ thuộc cần dùng; ứng dụng thực tế có thể cần thêm module như `java.sql`, `java.net.http`, `jdk.crypto.ec` hoặc các module khác.
+The module list in the example is illustrative only. Identify all modules needed by the application and its dependencies; a real application may require additional modules such as `java.sql`, `java.net.http`, `jdk.crypto.ec`, or others.
 
-Sau đó tạo bộ cài và đính kèm runtime:
+Then build the installer and attach the runtime:
 
 ```bash
 jpackage --type msi \
@@ -230,84 +230,84 @@ jpackage --type msi \
   --dest dist
 ```
 
-Nếu không tự cung cấp runtime image, `jpackage` có thể tạo runtime image trong quá trình đóng gói bằng công cụ `jlink` đi kèm JDK. Với ứng dụng cần kiểm soát chính xác tập module, kích thước và cấu hình runtime, nên tạo và kiểm thử runtime image riêng trước khi đóng gói.
+If you do not provide a runtime image yourself, `jpackage` can generate a runtime image during packaging using the `jlink` tool included with the JDK. For applications that need exact control over the module set, size, and runtime configuration, create and test the runtime image separately before packaging.
 
-Đóng gói runtime làm tăng dung lượng bộ cài nhưng giúp ứng dụng dùng đúng runtime đã kiểm thử. Nếu không đóng gói runtime, tài liệu cài đặt phải nêu rõ phiên bản Java tương thích mà người dùng cần chuẩn bị. Dù chọn cách nào, cần cập nhật runtime theo các bản vá bảo mật và phát hành lại ứng dụng khi cần.
+Bundling the runtime increases installer size, but ensures the application uses the exact tested runtime. If you do not bundle a runtime, installation documentation must clearly state the compatible Java version users need to prepare. Either way, update the runtime for security patches and re-release the application when necessary.
 
-## 8. Xây dựng trên đúng nền tảng đích
+## 8. Building on the Target Platform
 
-`jpackage` tạo định dạng native dựa trên nền tảng đang chạy. Quy trình phát hành cần có môi trường build tương ứng:
+`jpackage` creates native formats based on the running platform. The release workflow needs corresponding build environments:
 
-- Tạo EXE hoặc MSI trên Windows.
-- Tạo DEB hoặc RPM trên Linux có công cụ đóng gói tương ứng.
-- Tạo DMG hoặc PKG trên macOS.
+- Create EXE or MSI on Windows.
+- Create DEB or RPM on Linux with the corresponding packaging tools.
+- Create DMG or PKG on macOS.
 
-Không nên giả định có thể chạy một lệnh trên Windows rồi tạo ra bộ cài macOS hoặc Linux hoàn chỉnh. Hãy dùng máy build hoặc runner CI phù hợp với hệ điều hành đích. Nếu ứng dụng hỗ trợ nhiều kiến trúc CPU, tạo và kiểm thử artifact tương ứng với từng kiến trúc được công bố.
+Do not assume you can run a single command on Windows to produce complete macOS or Linux installers. Use build machines or CI runners matching the target operating system. If the application supports multiple CPU architectures, build and test the corresponding artifact for each announced architecture.
 
-Ngoài hệ điều hành, cần thống nhất phiên bản JDK dùng để build, kiến trúc của JDK và runtime image, kiến trúc máy đích, cùng các thư viện native đi kèm. Runtime image dành cho một hệ điều hành hoặc kiến trúc không thể tùy tiện dùng cho hệ khác.
+Beyond the operating system, align the JDK version used for building, the architecture of the JDK and runtime image, the target machine architecture, and any bundled native libraries. A runtime image built for one operating system or architecture cannot arbitrarily be used for another.
 
-## 9. Ký số và niềm tin của hệ điều hành
+## 9. Code Signing and Operating System Trust
 
-Installer được tạo ra chưa có nghĩa là đã sẵn sàng phát hành công khai. Các hệ điều hành có cơ chế xác minh nhà phát hành và nguồn gốc phần mềm:
+Generating an installer does not mean it is ready for public release. Operating systems have mechanisms to verify the publisher and software origin:
 
-- **Windows:** ký số EXE và MSI bằng chứng thư phù hợp để người dùng và công cụ quản trị có thể xác minh nhà phát hành, đồng thời giảm cảnh báo không rõ nguồn gốc. Kiểm tra chữ ký sau khi đóng gói và trước khi phát hành.
-- **macOS:** ứng dụng phân phối bên ngoài Mac App Store thường cần quy trình code signing bằng Developer ID và notarization để đáp ứng Gatekeeper. Kiểm tra cả ứng dụng bên trong bundle và artifact phân phối theo yêu cầu của kênh phát hành.
-- **Linux:** dùng cơ chế xác thực của kênh phân phối. Khi phát hành qua repository, bảo vệ metadata repository bằng chữ ký và cung cấp package từ nguồn tin cậy; với RPM, có thể áp dụng chữ ký package theo chính sách của hệ thống.
+- **Windows:** sign EXE and MSI with an appropriate certificate so users and administrative tools can verify the publisher and reduce unknown-origin warnings. Verify the signature after packaging and before release.
+- **macOS:** applications distributed outside the Mac App Store generally require code signing with Developer ID and notarization to satisfy Gatekeeper. Verify both the application inside the bundle and the distribution artifact according to release channel requirements.
+- **Linux:** use the verification mechanism of the distribution channel. When releasing through a repository, protect repository metadata with signatures and serve packages from a trusted source; for RPM, package signing may be applied according to system policy.
 
-Quy trình ký số cần được thực hiện bằng chứng thư và khóa do tổ chức quản lý. Không đưa private key vào source code, file cấu hình công khai hoặc artifact phát hành.
+Signing workflows must use certificates and keys managed by the organization. Do not place private keys in source code, public configuration files, or release artifacts.
 
-## 10. Phiên bản, nâng cấp và gỡ cài đặt
+## 10. Versioning, Upgrades, and Uninstallation
 
-Chọn đúng định dạng chỉ là bước đầu. Người dùng còn cần nâng cấp và gỡ ứng dụng mà không mất dữ liệu ngoài dự kiến.
+Choosing the right format is only the first step. Users also need to upgrade and uninstall the application without unexpected data loss.
 
-Trước khi phát hành, xác định:
+Before releasing, determine:
 
-- Tên ứng dụng, phiên bản và định danh package có ổn định giữa các bản phát hành hay không.
-- Bản mới sẽ nâng cấp bản cũ, cài song song hay yêu cầu gỡ bản cũ trước.
-- Shortcut, launcher, file liên kết và thư mục cài đặt được tạo hoặc cập nhật thế nào.
-- Dữ liệu người dùng và cấu hình lưu ở đâu, có được giữ lại khi gỡ cài đặt không.
-- Runtime Java được cập nhật cùng ứng dụng hay theo một quy trình riêng.
-- Cách xử lý khi cài đặt thất bại hoặc cần quay lại phiên bản trước.
+- Whether the application name, version, and package identifier remain stable across releases.
+- Whether a new version upgrades the old version, installs side by side, or requires uninstalling the old version first.
+- How shortcuts, launchers, file associations, and installation directories are created or updated.
+- Where user data and configuration are stored, and whether they are preserved on uninstall.
+- Whether the Java runtime is updated alongside the application or via a separate workflow.
+- How failures during installation or rollbacks to a previous version are handled.
 
-Không lưu dữ liệu người dùng duy nhất bên trong thư mục cài đặt nếu quá trình nâng cấp hoặc gỡ cài đặt có thể thay thế hay xóa thư mục đó. Hãy tách dữ liệu cần giữ lâu dài khỏi file chương trình và kiểm thử chính sách uninstall trên máy sạch.
+Do not store unique user data inside the installation directory if upgrades or uninstallation may replace or delete that directory. Separate long-lived data from program files and test the uninstall policy on a clean machine.
 
-## 11. Kiểm thử artifact trước khi phát hành
+## 11. Testing Artifacts Before Release
 
-Với mỗi định dạng, kiểm tra trên hệ điều hành và phiên bản được hỗ trợ:
+For each format, verify on supported operating systems and versions:
 
-1. Cài mới trên máy sạch hoặc máy ảo tương đương môi trường người dùng.
-2. Khởi chạy launcher, xác nhận ứng dụng tìm thấy runtime và tài nguyên cần thiết.
-3. Kiểm tra shortcut, menu ứng dụng, icon và vị trí cài đặt nếu sản phẩm cung cấp các thành phần đó.
-4. Kiểm tra quyền người dùng thường và quyền quản trị theo kiểu cài đặt dự kiến.
-5. Nâng cấp từ phiên bản trước và xác minh dữ liệu, cấu hình được xử lý đúng.
-6. Gỡ cài đặt, xác minh file chương trình được dọn đúng và dữ liệu người dùng được giữ hoặc xóa theo chính sách đã công bố.
-7. Kiểm tra chữ ký số, cảnh báo bảo mật và log của hệ điều hành.
-8. Kiểm tra trên các kiến trúc CPU và bản phân phối cụ thể mà sản phẩm cam kết hỗ trợ.
+1. Perform a fresh install on a clean machine or virtual machine matching the user environment.
+2. Launch the launcher and confirm the application finds the required runtime and resources.
+3. Verify shortcuts, application menus, icons, and installation locations if the product provides them.
+4. Check standard user permissions and administrative permissions according to the intended installation mode.
+5. Upgrade from a previous version and verify data and configuration are handled properly.
+6. Uninstall, verify program files are cleaned up properly, and confirm user data is preserved or removed according to the published policy.
+7. Check digital signatures, security warnings, and operating system logs.
+8. Test on the specific CPU architectures and distributions the product commits to supporting.
 
-`jpackage --type app-image` có thể tạo application image để kiểm tra launcher và runtime trước khi tạo installer. Tuy nhiên, kiểm thử app-image không thay thế kiểm thử cài đặt, nâng cấp và gỡ cài đặt của EXE, MSI, DEB, RPM, DMG hoặc PKG.
+`jpackage --type app-image` can create an application image to test the launcher and runtime before building an installer. However, testing an app-image does not replace installation, upgrade, and uninstallation testing for EXE, MSI, DEB, RPM, DMG, or PKG.
 
-## 12. Bảng quyết định nhanh
+## 12. Quick Decision Table
 
-| Câu hỏi | Lựa chọn nên cân nhắc |
+| Question | Option to Consider |
 |---|---|
-| Người dùng Windows tải và tự cài? | EXE |
-| Công cụ triển khai Windows của tổ chức yêu cầu Windows Installer? | MSI |
-| Máy Linux đích dùng hệ Debian? | DEB |
-| Máy Linux đích dùng hệ RPM? | RPM |
-| Người dùng Mac tải về và kéo ứng dụng vào Applications? | DMG |
-| Quy trình Mac yêu cầu package cài đặt của Installer? | PKG |
-| Cần kiểm tra bundle trước khi tạo installer? | `app-image` |
-| Cần ứng dụng dùng runtime Java đã kiểm thử? | Đóng gói runtime image cùng ứng dụng |
+| Windows users download and install themselves? | EXE |
+| Organization's Windows deployment tool requires Windows Installer? | MSI |
+| Target Linux machines use Debian family? | DEB |
+| Target Linux machines use RPM family? | RPM |
+| Mac users download and drag the app into Applications? | DMG |
+| Mac workflow requires an Installer package? | PKG |
+| Need to test the bundle before creating an installer? | `app-image` |
+| Need the app to use a tested Java runtime? | Bundle a runtime image with the application |
 
-## 13. Cách áp dụng trong quy trình phát hành Java hiện đại
+## 13. Applying This in Modern Java Release Workflows
 
-- Xác định hệ điều hành, kiến trúc CPU và các phiên bản nền tảng được hỗ trợ trước khi chọn định dạng.
-- Chọn EXE/MSI, DEB/RPM hoặc DMG/PKG theo cách người dùng và bộ phận IT triển khai phần mềm.
-- Dùng `jpackage` của JDK 16 trở lên; đây là công cụ đã được hoàn thiện trong Java 16, không cần bật preview.
-- Dùng `jlink` khi cần tạo runtime image tùy chỉnh và chuyển image vào `jpackage` bằng `--runtime-image`.
-- Build artifact trên nền tảng đích và kiểm thử trên hệ điều hành thực tế.
-- Giữ ổn định tên, phiên bản và định danh package; kiểm thử nâng cấp và gỡ cài đặt.
-- Ký số artifact theo yêu cầu của Windows, macOS hoặc repository Linux trước khi phân phối.
-- Phát hành riêng từng định dạng và ghi rõ nền tảng, kiến trúc, phiên bản hệ điều hành được hỗ trợ.
+- Identify supported operating systems, CPU architectures, and platform versions before choosing formats.
+- Choose EXE/MSI, DEB/RPM, or DMG/PKG based on how users and IT deploy software.
+- Use `jpackage` from JDK 16 or later; it is a finalized tool in Java 16 and does not require enabling preview features.
+- Use `jlink` when you need a custom runtime image and pass it to `jpackage` using `--runtime-image`.
+- Build artifacts on the target platform and test them on real operating systems.
+- Keep names, versions, and package identifiers stable; test upgrades and uninstallation.
+- Sign artifacts according to Windows, macOS, or Linux repository requirements before distribution.
+- Release each format separately and clearly document supported platforms, architectures, and operating system versions.
 
-Chọn định dạng native installer theo nền tảng giúp người dùng cài ứng dụng bằng công cụ quen thuộc của hệ điều hành. `jpackage` cung cấp quy trình đóng gói nhất quán cho ứng dụng Java, còn việc chọn EXE, MSI, DEB, RPM, DMG hay PKG phụ thuộc vào kênh phân phối, quản trị thiết bị và yêu cầu vận hành thực tế. Kết hợp runtime được kiểm thử, ký số và kiểm tra nâng cấp/gỡ cài đặt sẽ tạo ra bộ cài phù hợp để phát hành lâu dài.
+Choosing a native installer format by platform lets users install your application with familiar operating system tools. `jpackage` provides a consistent packaging workflow for Java applications, while deciding between EXE, MSI, DEB, RPM, DMG, or PKG depends on distribution channels, device management, and real operational requirements. Combining a tested runtime, code signing, and upgrade/uninstallation verification yields an installer suitable for long-term release.

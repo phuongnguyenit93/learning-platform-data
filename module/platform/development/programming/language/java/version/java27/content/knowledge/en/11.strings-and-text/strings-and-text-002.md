@@ -1,52 +1,52 @@
-# Text block, escape sequence và định dạng chuỗi
+# Text Blocks, Escape Sequences, and String Formatting
 
-Trong Java 27, `String` vẫn là kiểu nền tảng để biểu diễn dữ liệu văn bản. Khi chuỗi chứa nhiều dòng, dấu nháy kép, ký tự đặc biệt hoặc cần trình bày số và ngày tháng, cách viết literal và cách định dạng phù hợp sẽ ảnh hưởng trực tiếp tới khả năng đọc mã nguồn và tính đúng đắn của dữ liệu.
+In Java 27, `String` remains the foundational type for representing text data. When strings contain multiple lines, double quotes, special characters, or need to present numbers and dates, choosing the right literal syntax and formatting approach directly affects source readability and data correctness.
 
-Bài này tập trung vào ba công cụ còn được hỗ trợ chính thức:
+This lesson focuses on three officially supported tools:
 
-- **String literal** và **escape sequence** để biểu diễn chính xác các ký tự trong chuỗi.
-- **Text block** (`"""`) để viết văn bản nhiều dòng với cấu trúc dễ nhìn; đây vẫn là một `String`, không phải định dạng dữ liệu mới.
-- **String formatting** thông qua `String.format`, `String.formatted`, `Formatter` và các formatter chuyên biệt để đưa dữ liệu vào văn bản có quy tắc.
+- **String literals** and **escape sequences** to accurately represent characters inside strings.
+- **Text blocks** (`"""`) to write multi-line text with clean structure; this is still a `String`, not a new data format.
+- **String formatting** through `String.format`, `String.formatted`, `Formatter`, and specialized formatters to insert data into structured text.
 
-Các ví dụ dùng cú pháp ổn định trong Java 27. Khi gặp nội dung có cấu trúc như JSON, HTML hoặc SQL, cần phân biệt **cách viết chuỗi trong Java** với **cách mã hóa và bảo vệ dữ liệu của định dạng đích**.
+The examples use stable syntax in Java 27. When dealing with structured content such as JSON, HTML, or SQL, distinguish between **how a string is written in Java** and **how data is encoded and protected for the target format**.
 
-## 1. String literal và escape sequence
+## 1. String Literals and Escape Sequences
 
-String literal thông thường được đặt giữa hai dấu nháy kép:
+A standard string literal is enclosed in two double quotes:
 
 ```java
 String title = "Java 27";
 String empty = "";
-String message = "Xin chào";
+String message = "Hello";
 ```
 
-Nếu muốn đặt ký tự đặc biệt vào literal, dùng **escape sequence** bắt đầu bằng dấu gạch chéo ngược `\`.
+To place special characters into a literal, use an **escape sequence** starting with a backslash `\`.
 
 ```java
-String quoted = "Cô ấy nói: \"Xin chào\"";
+String quoted = "She said: \"Hello\"";
 String filePath = "C:\\logs\\today.log";
-String twoLines = "Hàng 1\nHàng 2";
-String tabSeparated = "Mã\tTên\tGiá";
+String twoLines = "Row 1\nRow 2";
+String tabSeparated = "Code\tName\tPrice";
 ```
 
-Các escape sequence phổ biến theo Java Language Specification:
+Common escape sequences per the Java Language Specification:
 
-| Escape | Kết quả | Dùng khi |
+| Escape | Result | When used |
 |---|---|---|
-| `\n` | Line feed (LF), U+000A | Xuống dòng trong chuỗi |
-| `\r` | Carriage return (CR), U+000D | Giao thức cần CR |
-| `\t` | Horizontal tab, U+0009 | Ký tự tab |
-| `\b` | Backspace, U+0008 | Ký tự điều khiển backspace |
-| `\f` | Form feed, U+000C | Ký tự điều khiển form feed |
-| `\"` | Dấu nháy kép `"` | Đưa `"` vào string literal |
-| `\'` | Dấu nháy đơn `'` | Có thể dùng trong literal, thường không cần đối với `String` |
-| `\\` | Dấu gạch chéo ngược `\` | Đường dẫn, biểu thức chính quy |
-| `\s` | Một dấu cách U+0020 | Giữ dấu cách, đặc biệt ở cuối dòng text block |
-| `\<xuống dòng>` | Tiếp dòng; bỏ dấu `\` và line terminator | Nối các dòng trong text block |
+| `\n` | Line feed (LF), U+000A | Newline inside a string |
+| `\r` | Carriage return (CR), U+000D | Protocols requiring CR |
+| `\t` | Horizontal tab, U+0009 | Tab character |
+| `\b` | Backspace, U+0008 | Backspace control character |
+| `\f` | Form feed, U+000C | Form feed control character |
+| `\"` | Double quote `"` | Including `"` inside a string literal |
+| `\'` | Single quote `'` | Allowed in literals, usually unnecessary for `String` |
+| `\\` | Backslash `\` | File paths, regular expressions |
+| `\s` | A single space U+0020 | Preserving spaces, especially at the end of text block lines |
+| `\<line break>` | Line continuation; omits `\` and the line terminator | Joining lines in a text block |
 
-Java cũng định nghĩa dạng **octal escape**, nhưng không nên dùng khi có cách viết rõ ràng hơn. Với ký tự Unicode, nên lưu mã nguồn bằng UTF-8 và dùng ký tự trực tiếp khi dễ đọc; chỉ dùng Unicode escape khi thực sự cần biểu diễn bằng mã.
+Java also defines **octal escapes**, but they should be avoided when clearer syntax is available. For Unicode characters, save source files in UTF-8 and write characters directly when readable; only use Unicode escapes when representation by code is truly needed.
 
-### Phân biệt ký tự đặc biệt với hai ký tự in được
+### Distinguishing a Special Character from Two Printable Characters
 
 ```java
 String actualNewline = "A\nB";
@@ -56,7 +56,7 @@ System.out.println(actualNewline);
 System.out.println(visibleBackslashN);
 ```
 
-Kết quả:
+Output:
 
 ```text
 A
@@ -64,68 +64,68 @@ B
 A\nB
 ```
 
-Chuỗi thứ nhất chứa LF thực sự; chuỗi thứ hai chứa dấu `\` và chữ `n`. Đây là khác biệt quan trọng khi tạo log, gửi dữ liệu qua giao thức hoặc so sánh văn bản.
+The first string contains an actual LF; the second contains a `\` and the letter `n`. This is an important distinction when generating logs, sending protocol payloads, or comparing text.
 
-Khi làm việc với regex, Java và regex đều có quy tắc escape riêng:
+When working with regex, both Java and regex have their own escape rules:
 
 ```java
 String digitsRegex = "\\d+";
 System.out.println("12345".matches(digitsRegex)); // true
 ```
 
-Trong mã nguồn Java, `"\d+"` là literal không hợp lệ vì `\d` không phải escape sequence của Java. Phải viết `"\\d+"` ở mã nguồn để regex engine nhận được `\d+`. Kiểm tra kỹ **hai lớp diễn giải** khi đặt regex bên trong String.
+In Java source code, `"\d+"` is an invalid literal because `\d` is not a Java escape sequence. You must write `"\\d+"` in source code so the regex engine receives `\d+`. Carefully check **both layers of interpretation** when placing regex inside a String.
 
-### Unicode escape được xử lý rất sớm
+### Unicode Escapes Are Processed Very Early
 
-Java nhận Unicode escape dạng `\uXXXX` ở giai đoạn đọc mã nguồn, **trước** khi nhận diện string literal và text block. Vì vậy, cách viết này không hoàn toàn tương đương với escape runtime `\n`.
+Java processes `\uXXXX` Unicode escapes during source reading, **before** recognizing string literals and text blocks. Therefore, this notation is not entirely equivalent to a runtime `\n` escape.
 
 ```java
-String letterA = "\u0041"; // Kết quả là "A"
-String lineBreak = "\n";   // Escape cho LF trong String
+String letterA = "\u0041"; // Result is "A"
+String lineBreak = "\n";   // Escape for LF in String
 ```
 
-Không nên viết `\u000a` trực tiếp trong literal để thay `\n`: compiler có thể biến nó thành ký tự xuống dòng *trong mã nguồn* trước khi phân tích literal, dẫn đến lỗi cú pháp. Nếu cần chuỗi hiển thị nguyên văn `\u0041`, hãy hiểu rõ quy tắc Unicode escape trong JLS thay vì giả định dấu gạch chéo ngược luôn được giữ lại như ký tự thông thường.
+Do not write `\u000a` directly inside a literal to replace `\n`: the compiler can turn it into an actual newline *in the source code* before parsing the literal, causing a syntax error. If you need a string that literally displays `\u0041`, understand the JLS Unicode escape rules rather than assuming backslashes are always kept as ordinary characters.
 
-## 2. Text block: viết chuỗi nhiều dòng
+## 2. Text Blocks: Writing Multi-Line Strings
 
-Text block là cú pháp để tạo một đối tượng `String` từ một khối văn bản nhiều dòng. Tính năng được chính thức hóa trong Java 15 (JEP 378) và tiếp tục được hỗ trợ trong Java 27.
+A text block is syntax for creating a `String` object from a multi-line block of text. The feature was finalized in Java 15 (JEP 378) and continues to be supported in Java 27.
 
 ```java
 String html = """
         <section>
             <h1>Java 27</h1>
-            <p>Text block dễ đọc hơn chuỗi nối dài.</p>
+            <p>Text blocks are more readable than long concatenations.</p>
         </section>
         """;
 
 System.out.print(html);
 ```
 
-Giá trị chuỗi:
+String value:
 
 ```text
 <section>
     <h1>Java 27</h1>
-    <p>Text block dễ đọc hơn chuỗi nối dài.</p>
+    <p>Text blocks are more readable than long concatenations.</p>
 </section>
 ```
 
-Văn bản đầu ra trên **có thêm LF ở cuối**, dù không nhìn thấy trong khối hiển thị. Trong text block, bạn có thể viết dấu nháy kép thông thường mà không phải thêm `\"` cho từng dấu.
+The output text above **includes a trailing LF**, even though it is not visible in the rendered block. Inside a text block, you can write ordinary double quotes without escaping each one with `\"`.
 
-Cú pháp bắt đầu bằng **ba dấu nháy kép**, có thể có khoảng trắng sau đó, rồi **bắt buộc có line terminator**:
+The syntax begins with **three double quotes**, optionally followed by whitespace, and then **must have a line terminator**:
 
 ```java
 String valid = """
-        Chào mừng đến với Java 27
+        Welcome to Java 27
         """;
 
-// Không hợp lệ: thiếu line terminator sau dấu mở.
+// Invalid: missing line terminator after opening delimiter.
 // String invalid = """Hello""";
 ```
 
-Text block không có nội suy biến tự động. Nó tạo ra chuỗi tĩnh sau bước biên dịch; muốn đưa dữ liệu vào mẫu văn bản, bạn cần dùng API định dạng hoặc giải pháp serialization thích hợp.
+Text blocks do not perform automatic variable interpolation. They produce a static string after compilation; to insert data into a text template, use formatting APIs or an appropriate serialization solution.
 
-### Text block và string literal có cùng kiểu
+### Text Blocks and String Literals Have the Same Type
 
 ```java
 String regular = "A\nB\n";
@@ -137,21 +137,21 @@ String block = """
 System.out.println(regular.equals(block)); // true
 ```
 
-Text block không tạo kiểu `RawString` hay đối tượng có hành vi so sánh khác. Các phương thức quen thuộc như `length()`, `lines()`, `replace()`, `formatted()` đều dùng được trên giá trị nhận từ text block.
+A text block does not create a `RawString` type or an object with different comparison behavior. Familiar methods such as `length()`, `lines()`, `replace()`, and `formatted()` all work on values obtained from a text block.
 
-## 3. Quy tắc chuẩn hóa dòng và thụt lề
+## 3. Line Normalization and Indentation Rules
 
-Đây là điểm dễ sai nhất khi chuyển từ string literal sang text block.
+This is the easiest area to get wrong when migrating from string literals to text blocks.
 
-Theo JLS §3.10.6, trình biên dịch chuyển nội dung text block theo ba bước **đúng thứ tự**:
+According to JLS §3.10.6, the compiler transforms text block content in three steps **in exact order**:
 
-1. Chuẩn hóa line terminator trong nội dung về LF (`\n`): CRLF và CR cũng trở thành LF.
-2. Loại bỏ thụt lề ngẫu nhiên (*incidental indentation*) và khoảng trắng cuối dòng tương đương với quy tắc của `String.stripIndent()`.
-3. Diễn giải escape sequence, tương đương với `String.translateEscapes()`.
+1. Normalize line terminators in the content to LF (`\n`): CRLF and CR also become LF.
+2. Remove incidental indentation and trailing whitespace equivalent to the rules of `String.stripIndent()`.
+3. Interpret escape sequences, equivalent to `String.translateEscapes()`.
 
-Thứ tự này giúp code giữ được thụt lề tương đối và cho phép dùng `\s` để bảo tồn dấu cách cuối dòng sau khi các khoảng trắng ngẫu nhiên đã bị loại bỏ.
+This order preserves relative indentation in code and allows `\s` to preserve trailing spaces after incidental whitespace has been stripped.
 
-### Vị trí dấu đóng quyết định thụt lề được giữ
+### Closing Delimiter Position Determines Preserved Indentation
 
 ```java
 String normalized = """
@@ -162,9 +162,9 @@ String normalized = """
 System.out.println(normalized.equals("root\n    child\n")); // true
 ```
 
-Ở đây, các khoảng trắng dùng để đặt text block trong mã nguồn bị loại bỏ, còn bốn dấu cách trước `child` được giữ.
+Here, the spaces used to align the text block in source code are stripped, while the four spaces before `child` are kept.
 
-Nếu dịch dấu đóng sang trái, bạn có thể giữ lại thụt lề chủ ý:
+If you shift the closing delimiter to the left, you can preserve intentional indentation:
 
 ```java
 String indented = """
@@ -173,9 +173,9 @@ String indented = """
     """;
 ```
 
-Dấu đóng của ví dụ này nằm ít thụt lề hơn các dòng nội dung; kết quả vẫn có thêm dấu cách đầu dòng. Hãy thống nhất kiểu căn lề trong dự án để tránh thay đổi vô ý khi format code.
+The closing delimiter in this example is indented less than the content lines; the result retains the extra leading spaces. Standardize indentation style in your project to avoid unintended changes when formatting code.
 
-### Dòng cuối có newline hay không?
+### Does the Last Line Have a Newline?
 
 ```java
 String withFinalLf = """
@@ -191,17 +191,17 @@ System.out.println(withFinalLf.endsWith("\n"));     // true
 System.out.println(withoutFinalLf.endsWith("\n"));  // false
 ```
 
-Với dấu đóng đứng ở dòng riêng, LF ngay trước dấu đóng là một phần của nội dung. Nếu đặt dấu đóng ở cuối dòng nội dung, text block không tự thêm LF sau ký tự cuối.
+With the closing delimiter on its own line, the LF immediately preceding the closing delimiter is part of the content. If the closing delimiter is placed at the end of the content line, the text block does not add an LF after the last character.
 
-Trong file cấu hình, HTTP payload hoặc các bài kiểm thử so sánh chuỗi chính xác, một ký tự LF ở cuối có thể ảnh hưởng đến kết quả. Hãy kiểm tra bằng `endsWith("\n")` hoặc `equals(...)` khi định dạng quan trọng.
+In configuration files, HTTP payloads, or exact-string comparison tests, a single trailing LF can affect the outcome. Verify with `endsWith("\n")` or `equals(...)` when formatting matters.
 
-## 4. Escape sequence trong text block
+## 4. Escape Sequences in Text Blocks
 
-Text block cho phép nhiều dòng và nháy kép trực tiếp nhưng **không phải raw string**. Các escape sequence vẫn được diễn giải.
+Text blocks allow multiple lines and unescaped double quotes, yet they are **not raw strings**. Escape sequences are still interpreted.
 
-### Giữ khoảng trắng cuối dòng bằng \s
+### Preserving Trailing Whitespace with \s
 
-Giả sử định dạng cần hai dấu cách sau dấu hai chấm trước khi xuống dòng:
+Suppose a format requires two spaces after a colon before the newline:
 
 ```java
 String lines = """
@@ -210,30 +210,30 @@ String lines = """
         """;
 ```
 
-Hai `\s` ở cuối dòng được đổi thành hai dấu cách **sau bước stripIndent**, nên được giữ trong giá trị cuối cùng. Gõ hai dấu cách thực sự vào cuối dòng mã nguồn thường không cho kết quả như vậy vì chúng có thể bị loại trong bước chuẩn hóa.
+The two `\s` escapes at the end of the line are converted to two spaces **after the stripIndent step**, so they are preserved in the final value. Typing two literal spaces at the end of a source line usually does not achieve this because they can be stripped during normalization.
 
-Bạn có thể kiểm tra giá trị:
+You can check the value:
 
 ```java
 System.out.println(lines.startsWith("key:  \n")); // true
 ```
 
-### Tiếp dòng bằng dấu gạch chéo ngược
+### Line Continuation with Backslash
 
-Nếu muốn mã nguồn xuống dòng nhưng giá trị `String` nối liền, đặt dấu `\` ngay trước line terminator:
+If you want to break a line in source code while keeping the `String` value continuous, place `\` immediately before the line terminator:
 
 ```java
 String sentence = """
-        Học Java 27 \
-        với text block.
+        Learning Java 27 \
+        with text blocks.
         """;
 
-System.out.println(sentence.equals("Học Java 27 với text block.\n")); // true
+System.out.println(sentence.equals("Learning Java 27 with text blocks.\n")); // true
 ```
 
-Dấu cách sau `27` vẫn là ký tự trong chuỗi; escape tiếp dòng chỉ bỏ dấu gạch chéo ngược và line terminator theo sau. Hãy tránh thêm dấu cách hoặc ký tự khác **sau** dấu `\` vì lúc đó không còn là escape tiếp dòng hợp lệ.
+The space after `27` remains a character in the string; the line-continuation escape only removes the backslash and the following line terminator. Avoid adding spaces or other characters **after** the `\` because it is then no longer a valid line-continuation escape.
 
-### Giữ dấu gạch chéo ngược và ký tự nháy
+### Keeping Backslashes and Quotes
 
 ```java
 String windowsPath = """
@@ -241,32 +241,32 @@ String windowsPath = """
         """;
 ```
 
-Trong đoạn mã trên, mỗi `\\` trong text block là một dấu `\` ở giá trị kết quả. Nếu nhập `C:\logs` với một dấu gạch chéo ngược đơn trong mã nguồn, `\l` không phải escape Java hợp lệ.
+In the snippet above, each `\\` in the text block becomes a single `\` in the resulting value. If you enter `C:\logs` with a single backslash in source code, `\l` is not a valid Java escape.
 
-Dấu nháy kép đơn có thể xuất hiện trực tiếp:
+Single double-quotes can appear directly:
 
 ```java
 String quoted = """
-        Khách hàng nói: "Tôi đồng ý"
+        The customer said: "I agree"
         """;
 ```
 
-Khi nội dung chứa chính chuỗi ba dấu nháy kép liên tiếp, cần escape một dấu nháy để tránh bị hiểu thành dấu đóng text block. Đối với mẫu phức tạp có nhiều ký tự đặc biệt, dùng file tài nguyên riêng nếu điều đó giúp dễ đọc và bảo trì hơn.
+When the content contains a sequence of three consecutive double quotes, you must escape one quote so it is not interpreted as the closing delimiter of the text block. For complex templates with many special characters, use a separate resource file if doing so improves readability and maintainability.
 
-## 5. Những API xử lý văn bản liên quan
+## 5. Related Text-Processing APIs
 
-Một số API hiện hành trong `java.lang.String` hỗ trợ làm việc với nhiều dòng:
+Several current APIs in `java.lang.String` support working with multiple lines:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `lines()` | Trả về stream các dòng văn bản, không bao gồm dấu kết thúc dòng |
-| `stripIndent()` | Loại bỏ thụt lề ngẫu nhiên theo quy tắc của API |
-| `indent(int)` | Thêm hoặc giảm thụt lề đầu dòng và chuẩn hóa line terminator |
-| `translateEscapes()` | Diễn giải các escape sequence được hỗ trợ như trong literal |
-| `strip()`, `stripLeading()`, `stripTrailing()` | Loại khoảng trắng ở đầu/cuối theo Unicode whitespace |
-| `formatted(Object...)` | Áp dụng format specifier trên chính chuỗi nhận |
+| `lines()` | Returns a stream of text lines, excluding line terminators |
+| `stripIndent()` | Removes incidental indentation per the API rules |
+| `indent(int)` | Adds or removes leading indentation and normalizes line terminators |
+| `translateEscapes()` | Interprets supported escape sequences as in a literal |
+| `strip()`, `stripLeading()`, `stripTrailing()` | Removes leading/trailing whitespace per Unicode whitespace |
+| `formatted(Object...)` | Applies format specifiers to the receiver string |
 
-Ví dụ dùng `lines()` để lấy từng dòng:
+Example using `lines()` to extract individual lines:
 
 ```java
 String messages = """
@@ -283,7 +283,7 @@ var normalized = messages.lines()
 System.out.println(normalized); // [alpha, beta, gamma]
 ```
 
-`String.translateEscapes()` hữu ích khi cần diễn giải văn bản chứa escape do ứng dụng chủ động cung cấp:
+`String.translateEscapes()` is useful when you need to interpret text containing escapes intentionally supplied by the application:
 
 ```java
 String encoded = "Line 1\\nLine 2";
@@ -291,41 +291,41 @@ String decoded = encoded.translateEscapes();
 System.out.println(decoded);
 ```
 
-Không gọi `translateEscapes()` lần nữa trên chuỗi đã được giải mã nếu bạn muốn giữ nguyên dấu gạch chéo ngược trong nội dung. API có thể ném `IllegalArgumentException` khi gặp escape không hợp lệ, và nó **không** thay thế bộ giải mã JSON hay các ngôn ngữ có quy tắc escape riêng.
+Do not call `translateEscapes()` a second time on an already-decoded string if you want to preserve backslashes in the content. The API may throw `IllegalArgumentException` on invalid escapes, and it **does not** replace a JSON decoder or languages with their own escape rules.
 
-## 6. Định dạng chuỗi bằng String.format
+## 6. Formatting Strings with String.format
 
-Khi cần chèn giá trị vào mẫu văn bản, `String.format` sử dụng cú pháp của `java.util.Formatter`.
+When you need to insert values into a text template, `String.format` uses the syntax of `java.util.Formatter`.
 
 ```java
 String user = "Lan";
 int count = 3;
 
 String message = String.format(
-    "Xin chào %s, bạn có %d thông báo.",
+    "Hello %s, you have %d notifications.",
     user, count
 );
 
 System.out.println(message);
-// Xin chào Lan, bạn có 3 thông báo.
+// Hello Lan, you have 3 notifications.
 ```
 
-Các format specifier thường gặp:
+Common format specifiers:
 
-| Ký hiệu | Tác dụng | Ví dụ |
+| Specifier | Effect | Example |
 |---|---|---|
-| `%s` | Biểu diễn một đối tượng thành văn bản | `"Java"` |
-| `%d` | Số nguyên dạng thập phân | `27` |
-| `%f` | Số dấu phẩy động dạng thập phân | `12.500000` |
-| `%.2f` | Hiển thị hai chữ số sau dấu phân cách thập phân | `12.50` |
-| `%,.2f` | Có phân nhóm hàng nghìn (theo locale) | `12,345.60` trong `Locale.US` |
-| `%02d` | Độ rộng tối thiểu 2, thêm số 0 ở bên trái | `07` |
-| `%-10s` | Căn trái chuỗi trong vùng rộng tối thiểu 10 | Cột bảng |
-| `%tF` | Ngày dạng ISO 8601 từ giá trị tương thích | `2026-11-27` |
-| `%%` | Dấu phần trăm `%` | Chuỗi tỉ lệ |
-| `%n` | Dấu kết thúc dòng theo nền tảng | In dòng kết thúc |
+| `%s` | Formats an object as text | `"Java"` |
+| `%d` | Decimal integer | `27` |
+| `%f` | Decimal floating-point number | `12.500000` |
+| `%.2f` | Displays two digits after the decimal separator | `12.50` |
+| `%,.2f` | Includes thousands grouping (locale-dependent) | `12,345.60` in `Locale.US` |
+| `%02d` | Minimum width 2, zero-padded on the left | `07` |
+| `%-10s` | Left-aligns a string in a field at least 10 wide | Table column |
+| `%tF` | ISO 8601 date from a compatible value | `2026-11-27` |
+| `%%` | Percent sign `%` | Percentage string |
+| `%n` | Platform-specific line separator | Printing a trailing line break |
 
-Để hiển thị ổn định với dấu thập phân và phân nhóm mong muốn, truyền `Locale` tường minh:
+To display decimal points and grouping consistently as desired, pass an explicit `Locale`:
 
 ```java
 import java.util.Locale;
@@ -336,56 +336,56 @@ String us = String.format(Locale.US, "Price: %,.2f", price);
 System.out.println(us); // Price: 12,345.60
 ```
 
-Không truyền locale thì `String.format(format, args)` dùng locale mặc định cho danh mục FORMAT của môi trường. Điều đó thích hợp với một số thông điệp người dùng nhưng có thể khiến output khác nhau giữa máy và bài kiểm thử.
+Without a locale, `String.format(format, args)` uses the environment's default FORMAT locale. That is fine for some user messages, but can cause output to differ across machines and tests.
 
-### Dùng chỉ số đối số và ký hiệu phần trăm
+### Using Argument Indexes and the Percent Sign
 
 ```java
 String text = String.format(
-    "%2$s có %1$d điểm; tỉ lệ 100%%.",
+    "%2$s scored %1$d points; 100%% rate.",
     95, "Lan"
 );
 
 System.out.println(text);
-// Lan có 95 điểm; tỉ lệ 100%.
+// Lan scored 95 points; 100% rate.
 ```
 
-Chỉ số `%2$s` và `%1$d` giúp dùng các đối số theo thứ tự xác định khi cần. Tuy vậy, với mẫu dài, quá nhiều chỉ số và cờ format thường làm mã khó đọc; nên cân nhắc một phương thức dựng thông điệp có tên rõ ràng hoặc công cụ template dành cho nội dung phức tạp.
+Indexes `%2$s` and `%1$d` let you reuse or reorder arguments explicitly when needed. However, in long templates, too many argument indexes and format flags often hurt readability; consider a clearly named message-building method or a templating tool for complex content.
 
-Sai cú pháp hoặc đối số không tương thích có thể gây các ngoại lệ thuộc nhóm `IllegalFormatException`, ví dụ `MissingFormatArgumentException` khi thiếu đối số. Chỉ dùng **format pattern mà ứng dụng kiểm soát hoặc đã được kiểm tra** nếu cần kết quả ổn định.
+Invalid syntax or incompatible arguments can throw exceptions from the `IllegalFormatException` hierarchy, such as `MissingFormatArgumentException` when an argument is missing. Only use **format patterns controlled or validated by the application** when deterministic output is needed.
 
-## 7. String.formatted: mẫu định dạng là một String
+## 7. String.formatted: The Format Pattern as a String
 
-Phương thức instance `String.formatted(Object...)` hoạt động tương đương `String.format(this, args)`. Đây là lựa chọn gọn khi format pattern được lưu trong một biến hoặc text block:
+The instance method `String.formatted(Object...)` behaves equivalently to `String.format(this, args)`. It is a concise choice when the format pattern is stored in a variable or text block:
 
 ```java
-String greeting = "Xin chào %s, mã đơn %s";
+String greeting = "Hello %s, order code %s";
 String output = greeting.formatted("Lan", "ORD-100");
 
 System.out.println(output);
-// Xin chào Lan, mã đơn ORD-100
+// Hello Lan, order code ORD-100
 ```
 
-Kết hợp trực tiếp với text block:
+Combining directly with a text block:
 
 ```java
 String summary = """
-        ĐƠN HÀNG: %s
-        Khách hàng: %s
-        Số dòng hàng: %d
+        ORDER: %s
+        Customer: %s
+        Line items: %d
         """.formatted("ORD-100", "Lan", 3);
 
 System.out.print(summary);
 ```
 
-Text block giải quyết khả năng đọc **cấu trúc nhiều dòng**; `formatted` giải quyết **gắn đối số vào format specifier**. Hai tính năng độc lập và có thể kết hợp.
+Text blocks solve readability for **multi-line structure**; `formatted` solves **binding arguments to format specifiers**. The two features are independent and composable.
 
-Lưu ý: `formatted` dùng locale mặc định giống `String.format(String, Object...)`. Nếu yêu cầu locale cụ thể, gọi `String.format(locale, template, args)`:
+Note: `formatted` uses the default locale just like `String.format(String, Object...)`. If a specific locale is required, call `String.format(locale, template, args)`:
 
 ```java
 String template = """
-        Khách: %s
-        Số tiền: %,.2f
+        Customer: %s
+        Amount: %,.2f
         """;
 
 String display = String.format(
@@ -393,15 +393,15 @@ String display = String.format(
 );
 ```
 
-## 8. Định dạng số, tiền tệ và ngày tháng phù hợp ngữ cảnh
+## 8. Context-Appropriate Number, Currency, and Date Formatting
 
-Với số và ngày tháng xuất hiện thường xuyên, Java cung cấp các formatter chuyên dụng:
+For numbers and dates that appear frequently, Java provides dedicated formatters:
 
-- `NumberFormat` và `DecimalFormat` để định dạng số và tiền theo locale.
-- `DateTimeFormatter` để định dạng dữ liệu ngày giờ thuộc `java.time`.
-- `String.format` và `Formatter` để căn cột và dựng thông điệp theo format specifier.
+- `NumberFormat` and `DecimalFormat` to format numbers and currencies by locale.
+- `DateTimeFormatter` to format `java.time` date/time data.
+- `String.format` and `Formatter` to align columns and construct messages using format specifiers.
 
-Ví dụ định dạng tiền tệ theo locale:
+Example of locale-aware currency formatting:
 
 ```java
 import java.math.BigDecimal;
@@ -413,9 +413,9 @@ String total = formatter.format(new BigDecimal("1234.50"));
 System.out.println(total); // $1,234.50
 ```
 
-Ký hiệu và dấu phân cách tùy thuộc locale. Việc định dạng số thành tiền tệ không tự áp dụng quy tắc nghiệp vụ về loại tiền, tỷ giá, làm tròn hay độ chính xác tính toán; những quy tắc đó phải được xử lý ở tầng dữ liệu tiền tệ.
+Symbols and separators depend on the locale. Formatting a number as currency does not automatically apply business rules for currency codes, exchange rates, rounding, or calculation precision; those rules must be handled at the monetary data layer.
 
-Với ngày tháng:
+For dates:
 
 ```java
 import java.time.LocalDate;
@@ -433,17 +433,17 @@ System.out.println(iso);       // 2026-11-27
 System.out.println(localized); // 27 Nov 2026
 ```
 
-Dùng formatter có locale, múi giờ hoặc chuẩn ISO rõ ràng khi nội dung được lưu trữ, trao đổi giữa hệ thống hoặc sử dụng để kiểm thử. Một chuỗi hiển thị cho người dùng và một định dạng dữ liệu máy có thể cần quy tắc khác nhau.
+Use formatters with an explicit locale, time zone, or ISO standard when content is stored, exchanged between systems, or used in tests. A user-facing display string and a machine-readable data format may require different rules.
 
-## 9. Dựng chuỗi nhiều phần bằng StringBuilder
+## 9. Building Multi-Part Strings with StringBuilder
 
-`String` là bất biến: nối chuỗi tạo ra giá trị `String` mới. Với một biểu thức ngắn, toán tử `+` vẫn rất dễ đọc và được compiler tối ưu phù hợp:
+`String` is immutable: concatenation produces a new `String` value. For a short expression, the `+` operator remains very readable and is appropriately optimized by the compiler:
 
 ```java
-String message = "Đơn " + orderId + " có " + itemCount + " dòng.";
+String message = "Order " + orderId + " has " + itemCount + " lines.";
 ```
 
-Khi tạo nhiều dòng trong vòng lặp, `StringBuilder` thường tiện hơn vì giảm các giá trị trung gian và quản lý rõ quá trình dựng văn bản:
+When generating many lines in a loop, `StringBuilder` is often more convenient because it reduces intermediate values and explicitly manages text assembly:
 
 ```java
 import java.util.List;
@@ -459,18 +459,18 @@ String report = result.toString();
 System.out.print(report);
 ```
 
-Nếu mục tiêu chỉ là nối các phần tử với dấu phân cách, dùng `String.join` hoặc `Collectors.joining` để mã ngắn và rõ hơn:
+If the goal is solely joining elements with a delimiter, use `String.join` or `Collectors.joining` for shorter, clearer code:
 
 ```java
 String csvLine = String.join(",", "A01", "A02", "A03");
 // A01,A02,A03
 ```
 
-`String.join` **không phải CSV encoder**; nếu giá trị có dấu phẩy, dấu nháy hoặc xuống dòng, cần bộ mã hóa CSV đúng chuẩn của định dạng đích.
+`String.join` **is not a CSV encoder**; if values contain commas, quotes, or newlines, use a CSV encoder compliant with the target format.
 
-## 10. Ví dụ hoàn chỉnh: tạo biên nhận dạng văn bản
+## 10. Complete Example: Generating a Text Receipt
 
-Chương trình sau kết hợp record, text block, StringBuilder, `String.format`, `Locale` và `BigDecimal`. Đặt toàn bộ đoạn mã vào file `TextFormattingDemo.java` rồi chạy bằng JDK 27.
+The following program combines records, text blocks, `StringBuilder`, `String.format`, `Locale`, and `BigDecimal`. Place all the code in `TextFormattingDemo.java` and run it with JDK 27.
 
 ```java
 import java.math.BigDecimal;
@@ -487,7 +487,7 @@ public class TextFormattingDemo {
             Objects.requireNonNull(sku, "sku");
             Objects.requireNonNull(unitPrice, "unitPrice");
             if (sku.isBlank() || quantity <= 0 || unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid line item");
             }
         }
 
@@ -502,7 +502,7 @@ public class TextFormattingDemo {
             Objects.requireNonNull(date, "date");
             items = List.copyOf(items);
             if (code.isBlank() || items.isEmpty()) {
-                throw new IllegalArgumentException("Biên nhận không hợp lệ");
+                throw new IllegalArgumentException("Invalid receipt");
             }
         }
 
@@ -526,10 +526,10 @@ public class TextFormattingDemo {
         }
 
         String template = """
-                BIÊN NHẬN: %s
-                Ngày: %s
+                RECEIPT: %s
+                Date: %s
                 ------------------------------
-                %sTỔNG: %,.2f
+                %sTOTAL: %,.2f
                 """;
 
         return String.format(
@@ -557,31 +557,31 @@ public class TextFormattingDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac TextFormattingDemo.java
 java TextFormattingDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-BIÊN NHẬN: R-100
-Ngày: 2026-11-27
+RECEIPT: R-100
+Date: 2026-11-27
 ------------------------------
   BOOK       2 x    12.50
   PEN        3 x     3.20
-TỔNG: 34.60
+TOTAL: 34.60
 ```
 
-Trong ví dụ, `StringBuilder` xây từng dòng; text block xác định bố cục toàn bộ biên nhận; `String.format(Locale.US, ...)` gắn dữ liệu vào mẫu. Giá trị tiền tính bằng `BigDecimal` trước khi được định dạng; việc hiển thị hai chữ số thập phân không thay thế quy tắc làm tròn dữ liệu nghiệp vụ.
+In this example, `StringBuilder` constructs each row; the text block defines the layout of the entire receipt; `String.format(Locale.US, ...)` binds data into the template. Monetary amounts are calculated with `BigDecimal` before formatting; displaying two decimal places does not replace business rounding rules.
 
-Ví dụ chủ động dùng LF (`'\n'` và text block) cho các dòng của tài liệu. Nếu mục tiêu là in văn bản theo hệ điều hành, cân nhắc `%n` hoặc `System.lineSeparator()`; với dữ liệu theo giao thức, hãy làm đúng quy định cụ thể của giao thức thay vì phụ thuộc nền tảng.
+The example intentionally uses LF (`'\n'` and text blocks) for document lines. If the goal is printing text tailored to the operating system, consider `%n` or `System.lineSeparator()`; for protocol data, follow the protocol's exact specification rather than depending on the platform.
 
-## 11. Text block không tự làm cho JSON, HTML hay SQL an toàn
+## 11. Text Blocks Do Not Automatically Make JSON, HTML, or SQL Safe
 
-Text block phù hợp để trình bày **nội dung tĩnh** nhiều dòng:
+Text blocks are well suited for presenting multi-line **static content**:
 
 ```java
 String jsonExample = """
@@ -593,18 +593,18 @@ String jsonExample = """
         """;
 ```
 
-Đây là một `String` trông giống JSON, nhưng không có bước kiểm tra JSON hay serialize tự động. Khi nội dung động được chèn vào, định dạng đích cần quy tắc escape riêng. Ví dụ, dùng `formatted()` để chèn trực tiếp một tên chứa dấu nháy vào JSON có thể tạo JSON không hợp lệ. Với JSON động, nên dùng thư viện JSON có chức năng serialize hợp lệ.
+This is a `String` that looks like JSON, without JSON validation or automatic serialization. When dynamic content is inserted, the target format requires its own escaping rules. For example, using `formatted()` to directly insert a name containing quotes into JSON can produce invalid JSON. For dynamic JSON, use a JSON library with valid serialization.
 
-Tương tự, khi tạo HTML, cần xử lý ký tự đặc biệt trong đúng ngữ cảnh HTML (text node, attribute, URL...). Chỉ dựa vào `String.format` không bảo vệ khỏi HTML injection.
+Similarly, when generating HTML, special characters must be handled in the proper HTML context (text nodes, attributes, URLs, etc.). Relying solely on `String.format` does not protect against HTML injection.
 
-**Đối với SQL**, không nối hoặc format đầu vào người dùng thành câu lệnh:
+**For SQL**, do not concatenate or format user input into statements:
 
 ```java
-// Ví dụ không an toàn nếu username do người dùng nhập:
+// Unsafe example if username is user-supplied:
 // String sql = "SELECT id FROM users WHERE name = '%s'".formatted(username);
 ```
 
-Dùng parameterized query với `PreparedStatement`:
+Use a parameterized query with `PreparedStatement`:
 
 ```java
 String sql = """
@@ -623,30 +623,30 @@ try (var statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Ở đây `connection` là đối tượng `java.sql.Connection` đã được thiết lập trong tầng truy cập dữ liệu, còn `username` là biến đầu vào. Text block chỉ giúp câu SQL dễ đọc; `PreparedStatement` cung cấp cơ chế gắn giá trị tham số mà không phải ghép chuỗi SQL.
+Here `connection` is a `java.sql.Connection` object established in the data access layer, and `username` is an input variable. The text block simply makes the SQL statement readable; `PreparedStatement` provides the mechanism for binding parameter values without assembling SQL strings.
 
-## 12. Các lỗi phổ biến và cách tránh
+## 12. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng text block là raw string | `\n`, `\t` hoặc `\\` vẫn được diễn giải | Viết escape chính xác và kiểm tra kết quả |
-| Bỏ qua LF ở cuối text block | So sánh chuỗi hoặc dữ liệu đầu ra lệch một ký tự | Chọn vị trí dấu đóng phù hợp |
-| Dùng khoảng trắng cuối dòng để cố định bố cục | Bước stripIndent có thể loại khoảng trắng | Dùng `\s` khi cần giữ dấu cách |
-| Nhầm `\n` với `%n` | Line ending khác nhau theo nền tảng | Chọn LF cố định cho giao thức; `%n` cho hiển thị theo nền tảng |
-| Format số bằng locale mặc định rồi so sánh chuỗi cứng | Dấu phân cách số thay đổi theo máy | Truyền `Locale` tường minh |
-| Sai format specifier hoặc thiếu đối số | `IllegalFormatException` khi chạy | Kiểm tra format pattern và đối số |
-| Dùng `String.join` thay cho CSV encoder | Dữ liệu chứa dấu phẩy bị phân tách sai | Dùng encoder theo định dạng CSV |
-| Dùng `formatted` để chèn SQL người dùng | Có thể tạo SQL injection | Dùng `PreparedStatement` |
-| Dùng text block như JSON serializer | Giá trị động có thể không escape hợp lệ | Dùng thư viện serializer |
-| Dùng `String Templates` preview đã bị rút | Mã không được hỗ trợ trong Java 27 | Dùng API `format`/`formatted` và thư viện template phù hợp |
+| Assuming text blocks are raw strings | `\n`, `\t`, or `\\` are still interpreted | Write escapes accurately and verify the result |
+| Overlooking the trailing LF in a text block | String comparisons or output differ by one character | Choose the closing delimiter position appropriately |
+| Using trailing spaces on lines to fix layout | The stripIndent step can remove spaces | Use `\s` when spaces need to be preserved |
+| Confusing `\n` with `%n` | Line endings vary by platform | Choose fixed LF for protocols; `%n` for platform-native display |
+| Formatting numbers with the default locale and comparing hardcoded strings | Number separators change across machines | Pass an explicit `Locale` |
+| Wrong format specifier or missing argument | `IllegalFormatException` at runtime | Verify format patterns and arguments |
+| Using `String.join` instead of a CSV encoder | Data with commas splits incorrectly | Use a CSV-compliant encoder |
+| Using `formatted` to interpolate user SQL | Can introduce SQL injection | Use `PreparedStatement` |
+| Using a text block as a JSON serializer | Dynamic values may not be validly escaped | Use a serializer library |
+| Using preview `String Templates` that were withdrawn | Code is unsupported in Java 27 | Use `format`/`formatted` APIs and appropriate template libraries |
 
-### Về String Templates từng xuất hiện ở bản preview
+### About Preview String Templates from Earlier Releases
 
-Java từng thử nghiệm cú pháp String Templates trong JDK 21 và 22; tính năng này **đã bị rút**, không phải cú pháp Java chuẩn để dùng trong Java 27. Vì yêu cầu nội dung chỉ bao gồm kiến thức còn áp dụng hiện nay, bài này dùng `String.format`, `String.formatted`, `Formatter`, `StringBuilder` và các formatter chuyên dụng làm công cụ định dạng phù hợp.
+Java previously experimented with String Templates syntax in JDK 21 and 22; this feature **has been withdrawn** and is not standard Java syntax to use in Java 27. Because this material only covers currently applicable knowledge, this lesson uses `String.format`, `String.formatted`, `Formatter`, `StringBuilder`, and specialized formatters as the appropriate formatting tools.
 
-## 13. Câu hỏi và bài tập tự kiểm tra
+## 13. Self-Check Questions and Exercises
 
-**Câu 1.** Cho khai báo:
+**Question 1.** Given the declaration:
 
 ```java
 String value = """
@@ -655,38 +655,38 @@ String value = """
         """;
 ```
 
-Biểu thức `value.equals("A\nB\n")` trả về gì?
+What does the expression `value.equals("A\nB\n")` return?
 
-**Câu 2.** Vì sao chuỗi `"C:\logs\app.log"` có thể không hợp lệ nếu viết với dấu gạch chéo ngược đơn ở mã nguồn? Hãy viết lại đúng.
+**Question 2.** Why can `"C:\logs\app.log"` be invalid if written with single backslashes in source code? Rewrite it correctly.
 
-**Câu 3.** Điểm khác nhau giữa `String.format(Locale.US, "%.2f", 12.5)` và `"%.2f".formatted(12.5)` là gì?
+**Question 3.** What is the difference between `String.format(Locale.US, "%.2f", 12.5)` and `"%.2f".formatted(12.5)`?
 
-**Câu 4.** Khi đưa dữ liệu do người dùng nhập vào câu SQL nhiều dòng, vì sao text block kết hợp `formatted()` không giải quyết được SQL injection?
+**Question 4.** When inserting user-supplied data into a multi-line SQL query, why does a text block combined with `formatted()` not prevent SQL injection?
 
-**Câu 5.** Hãy viết text block biểu diễn hai dòng `one`, `two` và **không** có LF cuối.
+**Question 5.** Write a text block representing two lines `one` and `two` with **no** trailing LF.
 
-**Câu 6.** Một văn bản có nhiều dòng cần giữ khoảng trắng ở cuối mỗi dòng. Nên dùng escape sequence nào để bảo toàn dấu cách cuối dòng?
+**Question 6.** A multi-line text needs to preserve trailing spaces at the end of each line. Which escape sequence should be used to preserve trailing spaces?
 
-**Câu 7.** Khi nào `NumberFormat` hoặc `DateTimeFormatter` thích hợp hơn việc chỉ dùng `%s`?
+**Question 7.** When is `NumberFormat` or `DateTimeFormatter` more appropriate than just using `%s`?
 
-**Đáp án gợi ý**
+**Suggested Answers**
 
-1. `true`; dấu đóng ở dòng riêng nên có LF ở cuối.
-2. Vì dấu `\` mở escape sequence; ví dụ `\l` không hợp lệ. Cách viết đúng trong mã Java là `"C:\\logs\\app.log"`.
-3. Cách thứ nhất truyền tường minh `Locale.US`; `formatted` sử dụng locale FORMAT mặc định.
-4. Vì ghép chuỗi không tách tham số khỏi cấu trúc câu SQL. Dùng `PreparedStatement` và `setString(...)`.
-5. `String value = """` rồi xuống dòng, viết `one`, `two""";` trên dòng tiếp theo với căn lề nhất quán.
-6. `\s`; escape được diễn giải sau khi loại khoảng trắng ngẫu nhiên của text block.
-7. Khi cần quy tắc locale, ngày tháng, đơn vị tiền hoặc chính sách hiển thị riêng, formatter chuyên dụng thể hiện mục đích rõ hơn.
+1. `true`; the closing delimiter is on its own line, so there is a trailing LF.
+2. Because `\` starts an escape sequence; for instance, `\l` is invalid. The correct Java source syntax is `"C:\\logs\\app.log"`.
+3. The first explicitly passes `Locale.US`; `formatted` uses the default FORMAT locale.
+4. Because string interpolation does not separate parameters from SQL statement structure. Use `PreparedStatement` and `setString(...)`.
+5. `String value = """` followed by a newline, then `one`, and `two""";` on the next line with consistent alignment.
+6. `\s`; the escape is interpreted after text block incidental whitespace removal.
+7. When locale rules, dates, currencies, or dedicated display policies are needed, specialized formatters express intent more clearly.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — §3.10.5 String Literals](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.5): quy tắc string literal thông thường.
-- [Java Language Specification, Java SE 27 — §3.10.6 Text Blocks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.6): cú pháp text block và thứ tự chuẩn hóa nội dung.
-- [Java Language Specification, Java SE 27 — §3.10.7 Escape Sequences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.7): các escape sequence hợp lệ.
+- [Java Language Specification, Java SE 27 — §3.10.5 String Literals](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.5): rules for standard string literals.
+- [Java Language Specification, Java SE 27 — §3.10.6 Text Blocks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.6): text block syntax and content normalization order.
+- [Java Language Specification, Java SE 27 — §3.10.7 Escape Sequences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html#jls-3.10.7): valid escape sequences.
 - [Java SE 27 API — String](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): `format`, `formatted`, `stripIndent`, `translateEscapes`, `lines`.
-- [Java SE 27 API — Formatter](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Formatter.html): cú pháp format specifier, flag, width, precision và locale.
-- [Java SE 27 API — NumberFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/NumberFormat.html): định dạng số và tiền theo locale.
-- [Java SE 27 API — DateTimeFormatter](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/format/DateTimeFormatter.html): định dạng ngày giờ hiện hành.
-- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): lịch sử chính thức hóa text block.
-- [Java Language Changes by Release — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): thông tin tính năng String Templates đã bị rút từ JDK 23.
+- [Java SE 27 API — Formatter](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Formatter.html): format specifier syntax, flags, width, precision, and locale.
+- [Java SE 27 API — NumberFormat](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/NumberFormat.html): locale-aware number and currency formatting.
+- [Java SE 27 API — DateTimeFormatter](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/format/DateTimeFormatter.html): current date and time formatting.
+- [JEP 378 — Text Blocks](https://openjdk.org/jeps/378): history of text block finalization.
+- [Java Language Changes by Release — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): information on String Templates being withdrawn as of JDK 23.

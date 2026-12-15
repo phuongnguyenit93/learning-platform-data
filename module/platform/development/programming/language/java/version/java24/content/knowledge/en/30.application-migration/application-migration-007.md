@@ -1,136 +1,136 @@
-# Thiết kế kiểm thử hồi quy cho locale, TLS, serialization và xử lý ngoại lệ
+# Designing Regression Tests for Locale, TLS, Serialization, and Exception Handling
 
-## 1. Bài toán nâng cấp ứng dụng: “chạy được” chưa chứng minh tương thích
+## 1. The Application Upgrade Problem: "It Runs" Does Not Prove Compatibility
 
-Khi nâng một ứng dụng từ JDK 17/21/23 lên **Java 24**, hoặc từ Java 24 sang **JDK 25 LTS, 26, 27**, việc `java -version` đúng và ứng dụng khởi động thành công chỉ chứng minh **lớp tương thích khởi động**. Những sai khác nguy hiểm hơn thường ở **đầu ra và hợp đồng tương tác**:
+When upgrading an application from JDK 17/21/23 to **Java 24**, or from Java 24 to **JDK 25 LTS, 26, 27**, seeing the right `java -version` and watching the application start only proves **startup compatibility**. More dangerous discrepancies usually occur in **outputs and interaction contracts**:
 
-- Một ngày được định dạng khác nhau, giá trị tiền tệ đổi dấu phân cách, hoặc parser không còn đọc được chuỗi do bản Java cũ tạo.
-- Kết nối TLS từng hoạt động nay không bắt tay được vì **chuỗi chứng chỉ, truststore, signature algorithm, cipher suite hoặc protocol** không còn phù hợp.
-- Dữ liệu được ghi bằng `ObjectOutputStream` từ bản cũ không còn được `ObjectInputStream` đọc đúng, hoặc luồng dữ liệu độc hại vượt qua bộ lọc deserialization.
-- Một lỗi nghiệp vụ vẫn xảy ra nhưng bị bắt/sắp xếp lại theo **exception type, cause, suppressed exceptions, timeout hoặc async wrapper** khác, làm API trả sai HTTP status hay tiến trình âm thầm bỏ qua lỗi.
+- A date formats differently, currency values change grouping/decimal separators, or a parser fails on strings produced by an older Java release.
+- A previously working TLS connection fails its handshake because **certificate chain, truststore, signature algorithm, cipher suite, or protocol** no longer meets policy.
+- Data written via `ObjectOutputStream` by an older version is no longer read accurately by `ObjectInputStream`, or malicious streams slip past deserialization filters.
+- A business error still occurs, yet is caught/wrapped under a different **exception type, cause, suppressed exceptions, timeout, or async wrapper**, causing the API to return the wrong HTTP status or a job to silently drop failures.
 
-Bài này thuộc chương **Nâng cấp ứng dụng lên Java 24** trong module `JAVA_VERSION_JAVA24`. Đề bài trực tiếp là **“Thiết kế kiểm thử hồi quy cho locale, TLS, serialization và xử lý ngoại lệ”**. Các ví dụ tập trung vào **Java SE APIs đang dùng được trên JDK 24–27**, không xây dựng tương thích bằng cách bật tính năng legacy thiếu an toàn.
+This lesson belongs to the **Upgrading Applications to Java 24** chapter in module `JAVA_VERSION_JAVA24`. The explicit topic is **"Designing Regression Tests for Locale, TLS, Serialization, and Exception Handling"**. Examples focus on **Java SE APIs valid on JDK 24–27**, without achieving compatibility by enabling unsafe legacy options.
 
-> **Nguyên tắc:** So sánh **hợp đồng người dùng và dữ liệu** trên runtime đích, không so sánh mù quáng từng byte log, stack trace, định dạng theo CLDR hoặc thứ tự nội bộ JVM. Mọi khác biệt phải được phân loại là **bug, thay đổi được chấp nhận có chủ đích, hoặc hành vi không được bảo đảm**.
+> **Principle:** Verify **user-facing and data contracts** on the target runtime, rather than blindly diffing raw log bytes, stack traces, CLDR formatting, or internal JVM ordering. Every difference must be classified as a **bug, an intentional accepted change, or unspecified behavior**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập **regression matrix** cho bốn miền: locale, TLS, Java serialization và exception handling.
-2. Chọn **baseline JDK**, bản Java đích, OS, timezone, truststore, locale và test fixtures có thể tái tạo.
-3. Dùng **CLDR/Javadoc** để giải thích thay đổi định dạng ngày, số, tiền tệ; giữ định dạng **machine-to-machine** độc lập locale.
-4. Kiểm tra TLS **positive/negative handshakes**, hostname verification, chứng chỉ, trust anchors, TLS 1.2/1.3 và thuật toán bị vô hiệu hóa.
-5. Kiểm thử **serialVersionUID**, fixture được tạo bởi JDK/phiên bản ứng dụng cũ, `ObjectInputFilter` và phản ứng với dữ liệu lỗi.
-6. Xác minh **exception class, cause chain, suppressed exceptions, async completion và error mapping** không phụ thuộc toàn văn thông báo.
-7. Tạo test harness Java chạy trên JDK 24+ mà **không cần preview**, có cả ca âm được kiểm soát.
-8. Phân biệt những điểm **đặc thù của JDK 24** với những hướng dẫn vẫn đúng đến **JDK 27 (29/11/2026)**.
+1. Build a **regression matrix** across four domains: locale, TLS, Java serialization, and exception handling.
+2. Select reproducible **baseline JDK**, target Java version, OS, timezone, truststore, locale, and test fixtures.
+3. Use **CLDR/Javadoc** to explain date, number, and currency formatting shifts while keeping **machine-to-machine** formats locale-independent.
+4. Test TLS **positive/negative handshakes**, hostname verification, certificates, trust anchors, TLS 1.2/1.3, and disabled algorithms.
+5. Test **`serialVersionUID`**, fixtures created by older JDK/application builds, `ObjectInputFilter`, and corrupted-input handling.
+6. Verify **exception class, cause chains, suppressed exceptions, async completion, and error mapping** without coupling to full message strings.
+7. Build standalone Java test harnesses runnable on JDK 24+ **without preview features**, including controlled negative cases.
+8. Distinguish points **specific to JDK 24** from guidance that remains valid through **JDK 27 (29/11/2026)**.
 
-## 2. Phạm vi thay đổi theo JDK và tiêu chí đối chiếu
+## 2. Scope of Changes Across JDKs and Comparison Criteria
 
-Không phải mọi kiểm thử trong bài là do **một thay đổi mới của JDK 24** gây ra. Một số rủi ro xuất hiện khi ứng dụng nâng từ bản JDK **cũ hơn**, một số phụ thuộc chính sách bảo mật hoặc dữ liệu CLDR mới, và một số là hợp đồng ứng dụng đã tồn tại lâu năm.
+Not every test in this lesson stems from a **brand-new JDK 24 change**. Some risks arise when upgrading from **much older** JDKs, some stem from updated security policies or CLDR data, and some represent long-standing application contracts.
 
-| Miền | JDK 24 / điểm liên quan | Khi chạy JDK 25–27 | Điều phải kiểm |
+| Domain | JDK 24 / relevant milestone | When running JDK 25–27 | What to check |
 | --- | --- | --- | --- |
-| **Locale/CLDR** | JDK 24 sử dụng **CLDR 46**; provider legacy **JRE/COMPAT đã bị loại bỏ từ JDK 23**. | JDK 25 dùng **CLDR 47**; JDK 26 **CLDR 48**; JDK 27 **CLDR 48.2**. | Format/parse và dữ liệu hiển thị có thể thay đổi giữa release. |
-| **Charset/timezone** | UTF-8 là default charset chuẩn kể từ **JDK 18 (JEP 400)**; tzdb được cập nhật theo các bản JDK. | Không giả định locale/timezone/tzdb của OS, image hoặc JDK luôn giống nhau. | Chỉ định `Charset`, `Locale`, `ZoneId` cho hợp đồng máy. |
-| **TLS/JSSE** | TLS 1.2/1.3 đang là giao thức phù hợp; JDK 24 có tùy chọn **số TLS 1.3 NewSessionTicket** và cơ chế vô hiệu hóa cipher suites theo pattern. | Thuật toán, chính sách PKIX, nhà cung cấp chứng chỉ, truststore và khả năng TLS có thể tiếp tục đổi. | Handshake dương/âm, chain, SAN, mTLS, algorithm constraints, resumption. |
-| **Java serialization** | `Serializable`, `ObjectInputStream`, `ObjectInputFilter` vẫn có; lọc theo **JEP 290/JEP 415**. | Các APIs này tiếp tục tồn tại, nhưng format Java serialization không nên là giao thức mới cho dữ liệu không tin cậy. | Backward/forward fixtures, UID, graph limits, allowlist, lỗi dữ liệu. |
-| **Exceptions** | **Security Manager bị vô hiệu hóa** (JEP 486); warning/deny của JNI và `sun.misc.Unsafe` theo JEP 472/498. | Hành vi runtime/config của từng bản cần kiểm; các lỗi nghiệp vụ/IO/async vẫn cần contract tests. | Loại lỗi, cause, suppressed, cleanup, interrupt, HTTP status và retry. |
+| **Locale/CLDR** | JDK 24 ships **CLDR 46**; legacy **JRE/COMPAT provider was removed in JDK 23**. | JDK 25 uses **CLDR 47**; JDK 26 **CLDR 48**; JDK 27 **CLDR 48.2**. | Formatting/parsing and display text can change across releases. |
+| **Charset/timezone** | UTF-8 is the default charset since **JDK 18 (JEP 400)**; tzdb updates across JDK builds. | Do not assume OS, image, or JDK locale/timezone/tzdb match. | Specify `Charset`, `Locale`, and `ZoneId` explicitly on machine contracts. |
+| **TLS/JSSE** | TLS 1.2/1.3 are current; JDK 24 adds configurable **TLS 1.3 NewSessionTicket count** and pattern-based cipher suite disablement. | Algorithms, PKIX policies, CAs, truststores, and TLS defaults may continue shifting. | Positive/negative handshakes, chains, SANs, mTLS, algorithm constraints, resumption. |
+| **Java serialization** | `Serializable`, `ObjectInputStream`, and `ObjectInputFilter` remain; filtering per **JEP 290/JEP 415**. | These APIs remain, though Java serialization should not be chosen as a new format for untrusted inputs. | Backward/forward fixtures, UID, graph limits, allowlists, malformed inputs. |
+| **Exceptions** | **Security Manager disabled** (JEP 486); JNI and `sun.misc.Unsafe` warn/deny per JEP 472/498. | Per-release runtime/config behaviors must be verified; business/IO/async errors still need contract tests. | Error type, cause, suppressed exceptions, cleanup, interrupts, HTTP status, retries. |
 
-**Nguồn phiên bản:** [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [LocaleServiceProvider JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html), [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html).
+**Version sources:** [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [LocaleServiceProvider JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html), [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html).
 
-**Chỉ cập nhật kiến thức còn áp dụng:** `-Djava.locale.providers=JRE,CLDR` hay `COMPAT` **không phải giải pháp cho JDK 24–27**, vì legacy locale data đã bị xóa từ JDK 23. Hạ TLS xuống TLS 1.0/1.1 hoặc tắt hostname validation để “test xanh” cũng không phải cách nâng cấp an toàn.
+**Apply only current practices:** `-Djava.locale.providers=JRE,CLDR` or `COMPAT` **is not a valid solution for JDK 24–27**, because legacy locale data was removed in JDK 23. Downgrading TLS to TLS 1.0/1.1 or disabling hostname validation to get "green tests" is likewise unsafe.
 
-## 3. Thiết kế regression suite: nhiều lớp bằng chứng, không chỉ unit tests
+## 3. Designing the Regression Suite: Layered Evidence, Not Just Unit Tests
 
-Một thiết kế tốt có **ba trục chính**:
+A solid design covers **three main axes**:
 
-1. **Môi trường:** JDK version/vendor/build, OS/architecture, container image, timezone, locale, security properties, truststore/certificates và dependency versions.
-2. **Hợp đồng:** định dạng người dùng, dữ liệu máy, bảo mật TLS, schema tuần tự hóa, lỗi nghiệp vụ/API.
-3. **Mức kiểm thử:** unit, component, integration và end-to-end, có **positive cases, negative cases và historical fixtures**.
+1. **Environment:** JDK version/vendor/build, OS/architecture, container image, timezone, locale, security properties, truststores/certificates, and dependency versions.
+2. **Contract:** user-facing formatting, machine data, TLS security, serialization schemas, business/API error semantics.
+3. **Test levels:** unit, component, integration, and end-to-end, including **positive cases, negative cases, and historical fixtures**.
 
 ```mermaid
 flowchart TD
-    A["Baseline: JDK cũ + app/dependencies"] --> B["Capture fixtures và kết quả được duyệt"]
-    B --> C["Đóng băng test inputs: locale/zone/cert/serialized bytes"]
-    C --> D["Chạy cùng tests trên JDK 24"]
-    D --> E["Chạy tiếp trên JDK 25 LTS / 27"]
-    E --> F{"Kết quả khác baseline?"}
-    F -->|"Không"| G["Pass nếu security negatives vẫn fail đúng"]
-    F -->|"Có"| H["Phân loại: regression hay policy/CLDR update?"]
-    H --> I["Sửa code/contract/fixtures có review"]
-    I --> J["Lặp lại matrix + performance + rollout"]
+    A["Baseline: old JDK + app/dependencies"] --> B["Capture fixtures and approved results"]
+    B --> C["Freeze test inputs: locale/zone/cert/serialized bytes"]
+    C --> D["Run the same tests on JDK 24"]
+    D --> E["Run next on JDK 25 LTS / 27"]
+    E --> F{"Results differ from baseline?"}
+    F -->|"No"| G["Pass if security negatives still fail as expected"]
+    F -->|"Yes"| H["Classify: regression vs. policy/CLDR update?"]
+    H --> I["Fix code/contract/fixtures with review"]
+    I --> J["Repeat matrix + performance + rollout"]
 ```
 
-### 3.1. Phân chia suites
+### 3.1. Organizing Test Suites
 
-| Suite | Test điển hình | Tiêu chuẩn pass |
+| Suite | Typical tests | Pass criteria |
 | --- | --- | --- |
-| `locale-unit` | Date/number/currency/case mapping/parse/tz | Invariants được bảo đảm, fixed clock, explicit locale/zone. |
-| `locale-snapshot` | Text hiển thị tại `vi-VN`, `en-US`, `tr-TR` và các locale sản phẩm dùng | Golden theo **CLDR/JDK** đã review; không lấy snapshot cũ làm chân lý vĩnh viễn. |
-| `tls-handshake` | TLS 1.3 và 1.2, SAN, CA chain, truststore, mTLS nếu có | Chấp nhận peer hợp lệ, từ chối peer sai hoặc không tin cậy. |
-| `tls-negative` | Wrong hostname, expired/revoked cert theo policy, disabled cipher, wrong client cert | Handshake **thất bại đúng lý do an ninh**, không có bypass. |
-| `serialization-compat` | Đọc fixture do bản cũ ghi, ghi bản mới rồi bản cũ đọc (nếu có yêu cầu) | Graph/fields giữ semantics; UID và schema evolution đúng hợp đồng. |
-| `serialization-security` | Unknown class, quá depth/refs/bytes, corrupted streams | Rejected/exception; không khởi tạo object nguy hiểm. |
-| `exception-contract` | Validation, parse, IO, TLS, serialization, timeout, async | Exception/cause/status/retry/cleanup đúng, không swallow hoặc rò tài nguyên. |
-| `end-to-end` | Request hoàn chỉnh với locale, TLS, payload lưu trữ và thất bại downstream | HTTP response, audit, idempotency và độ trễ phù hợp SLO. |
+| `locale-unit` | Date/number/currency/case mapping/parsing/tz | Invariants preserved, fixed clock, explicit locale/zone. |
+| `locale-snapshot` | Display text in `vi-VN`, `en-US`, `tr-TR`, and product locales | Golden reviewed against **CLDR/JDK**; never treat old snapshots as immutable truth. |
+| `tls-handshake` | TLS 1.3 and 1.2, SAN, CA chain, truststore, mTLS if used | Accepts valid peers, rejects invalid or untrusted peers. |
+| `tls-negative` | Wrong hostname, expired/revoked cert per policy, disabled cipher, wrong client cert | Handshake **fails for the right security reason**, with zero bypasses. |
+| `serialization-compat` | Read old-version fixtures; write new and read from old (if required) | Graph/fields preserve semantics; UID and schema evolution honor contract. |
+| `serialization-security` | Unknown classes, excessive depth/refs/bytes, corrupted streams | Rejected/throws; no dangerous objects instantiated. |
+| `exception-contract` | Validation, parsing, IO, TLS, serialization, timeouts, async | Exception/cause/status/retry/cleanup accurate; no swallowing or resource leaks. |
+| `end-to-end` | Complete request combining locale, TLS, stored payload, and downstream failure | HTTP response, audit, idempotency, and latency meet SLO. |
 
-### 3.2. Tái lập baseline đáng tin cậy
+### 3.2. Reproducing Reliable Baselines
 
-Ghi vào test report, **không hardcode trong logic ứng dụng**:
+Record in the test report, **do not hardcode in application logic**:
 
 ```text
 JDK: vendor + full version/build
 OS/CPU: distro/architecture; container image digest
 Default Locale / FORMAT Locale / DISPLAY Locale
 java.locale.providers; file.encoding; user.timezone
-java.time/tzdb version (ghi từ runtime khi cần)
+java.time/tzdb version (captured from runtime when needed)
 JSSE provider; enabled protocols; disabled algorithms
 KeyStore/TrustStore sources, certificate fingerprints + expiry
 App SHA/commit, dependencies, build tool; test fixture version
 GC/startup flags; security configuration additions
 ```
 
-`java.version` đơn độc không đủ: hai JDK có thể cùng major version nhưng khác **patch update, cacerts, crypto provider hoặc CLDR/tzdata patch set**. Không log password của keystore/truststore, private keys hoặc full TLS secrets.
+`java.version` alone is insufficient: two JDKs can share a major version while differing in **patch updates, `cacerts`, crypto providers, or CLDR/tzdata patch sets**. Never log keystore/truststore passwords, private keys, or full TLS secrets.
 
-### 3.3. Hai phương pháp đối chứng
+### 3.3. Two Control Comparisons
 
-- **Binary compatibility test:** lấy **cùng application JAR** đã biên dịch cho baseline, chạy lần lượt trên JDK baseline và JDK mới. Đặt riêng environment; phát hiện behavior changes mà không trộn với đổi compiler/source.
-- **Rebuild test:** biên dịch lại source bằng toolchain đích và `javac --release <minimum-supported-version>`, cập nhật dependencies được duyệt, sau đó chạy toàn bộ tests. Phát hiện API removed/deprecated/linkage khác.
-  
-Một JAR biên dịch bằng `--release 24` **không chạy trên JDK 21**; nếu cần test chéo baseline JDK 21, biên dịch bằng **`--release 21`** và không sử dụng API chỉ có từ JDK 24 trong artifact chung.
+- **Binary compatibility test:** take the **exact same application JAR** compiled for the baseline and run it on the baseline JDK and the new JDK. Isolate the environment; detect behavioral shifts without mixing in compiler/source edits.
+- **Rebuild test:** recompile source with the target toolchain and `javac --release <minimum-supported-version>`, update approved dependencies, and run the full test suite. Detects removed/deprecated APIs and linkage changes.
 
-## 4. Locale: kiểm tra định dạng hiển thị mà không làm hỏng định dạng máy
+A JAR compiled with `--release 24` **cannot run on JDK 21**; if cross-testing against a JDK 21 baseline, compile with **`--release 21`** and avoid Java 24-only APIs in the shared artifact.
 
-### 4.1. Tại sao CLDR thay đổi lại gây regression?
+## 4. Locale: Testing Human Display Without Breaking Machine Formats
 
-Kể từ **JDK 9**, **CLDR** được dùng mặc định cho dữ liệu locale. CLDR được cập nhật giữa các bản JDK nên có thể thay đổi:
+### 4.1. Why CLDR Updates Cause Regressions
 
-- Ký hiệu phân cách hàng nghìn/thập phân, khoảng trắng chuẩn hoặc non-breaking space.
-- Cách hiển thị tháng, thứ, ngày, múi giờ và tên ngôn ngữ/quốc gia.
-- Ký hiệu tiền tệ, số chữ số thập phân thông thường, cách đặt mã tiền tệ.
-- Cách viết hoa/chữ thường theo ngôn ngữ, collation, các extension của locale.
-- Pattern parse mà `DateFormat`/`DateTimeFormatter` hoặc `NumberFormat` chọn ở dạng localized.
+Since **JDK 9**, **CLDR** provides default locale data. Because CLDR updates between JDK releases, it can change:
 
-**JDK 24 = CLDR 46, JDK 25 = 47, JDK 26 = 48, JDK 27 = 48.2**, theo Javadoc `LocaleServiceProvider` hiện hành. Thay đổi formatting vì CLDR **không luôn là lỗi JDK**; nó có thể là dữ liệu ngôn ngữ mới được chuẩn hóa. Regression test cần tách **contract máy** khỏi **snapshot giao diện**.
+- Thousands/decimal separators, regular spaces vs. non-breaking spaces.
+- Month, weekday, date, time zone, and language/country display names.
+- Currency symbols, standard decimal digits, currency code placement.
+- Language-specific upper/lower casing, collation, locale extensions.
+- Localized parsing patterns selected by `DateFormat`/`DateTimeFormatter` or `NumberFormat`.
 
-### 4.2. Nhóm test locale cần có
+**JDK 24 = CLDR 46, JDK 25 = 47, JDK 26 = 48, JDK 27 = 48.2**, per current `LocaleServiceProvider` Javadoc. Formatting shifts from CLDR updates **are not always JDK bugs**; they often reflect updated linguistic standards. Regression suites must separate **machine contracts** from **UI display snapshots**.
 
-| Dữ liệu | Ca dương | Ca âm/ranh giới | Assertion |
+### 4.2. Required Locale Test Categories
+
+| Data | Positive cases | Negative/boundary cases | Assertion |
 | --- | --- | --- | --- |
-| Date trong giao diện | `LocalDate` cố định với `vi-VN`, `en-US` | Locale lạ, ngày cuối tháng/năm nhuận | Format thành chuỗi hợp lệ; parse theo cùng contract; snapshot được review. |
-| Timestamp trên API | `Instant`/`OffsetDateTime` định dạng ISO 8601 | DST gap/overlap, timezone không khai báo | UTC/offset explicit, round-trip bằng dữ liệu, không dựa OS default. |
-| Number | `BigDecimal` với `NumberFormat` | Số âm, số 0, large values, phân cách đặc biệt | Round-trip trong tolerance/precision đã quy định. |
-| Money | Currency code `VND`, `USD`; amount theo `BigDecimal` | Âm, rounding mode, giá trị nhiều decimals | Storage = số/currency code cố định; presentation có thể thay theo CLDR. |
-| Text casing | `Locale.ROOT` cho keys; `tr-TR` cho Turkish letters | `i/İ/ı/I`, Unicode combining marks | Keys nội bộ ổn định; UI casing theo locale. |
-| Sort/search | `Collator` với locale cụ thể | Dấu tiếng Việt, đồng âm, supplementary chars | Đánh giá tập expected theo version, không assume raw UTF-16 order là locale sort. |
-| Default locale | `Locale.getDefault()`/`FORMAT`/`DISPLAY` | OS/container khác `LANG`, `LC_ALL` | Không phụ thuộc default trong payload persistent/API. |
-| Charset | UTF-8 cho file/network | Byte không hợp lệ, charset khác | Dùng `StandardCharsets.UTF_8`; có error policy. |
+| UI dates | Fixed `LocalDate` with `vi-VN`, `en-US` | Uncommon locales, month-ends/leap years | Formats to valid string; parses under same contract; reviewed snapshot. |
+| API timestamps | `Instant`/`OffsetDateTime` ISO 8601 | DST gap/overlap, missing timezone | Explicit UTC/offset, data round-trip independent of OS default. |
+| Numbers | `BigDecimal` with `NumberFormat` | Negative values, zero, large values, special separators | Round-trip within specified tolerance/precision. |
+| Money | Currency codes `VND`, `USD`; `BigDecimal` amounts | Negatives, rounding modes, multi-decimal values | Storage = numeric/currency code; display may evolve with CLDR. |
+| Text casing | `Locale.ROOT` for keys; `tr-TR` for Turkish letters | `i/İ/ı/I`, Unicode combining marks | Internal keys stable; UI casing locale-aware. |
+| Sorting/search | `Collator` with explicit locale | Vietnamese diacritics, homographs, supplementary chars | Verify expected ordering per version; never assume raw UTF-16 order equals locale collation. |
+| Default locale | `Locale.getDefault()`/`FORMAT`/`DISPLAY` | OS/containers with varying `LANG`, `LC_ALL` | Never rely on defaults in persistent/API payloads. |
+| Charset | UTF-8 for files/network | Invalid byte sequences, differing charsets | Use `StandardCharsets.UTF_8`; enforce error handling policy. |
 
-### 4.3. Cái gì nên dùng giá trị cố định, cái gì không?
+### 4.3. What Should Be Pinned vs. Allowed to Vary
 
-**Golden ổn định cho giao tiếp máy:**
+**Stable golden values for machine communication:**
 
 ```text
 2026-08-15T10:15:30Z
@@ -138,13 +138,13 @@ Kể từ **JDK 9**, **CLDR** được dùng mặc định cho dữ liệu local
 USD
 ```
 
-Lưu timestamp dạng ISO 8601/epoch, tiền dưới dạng `BigDecimal` hoặc integer minor units + mã ISO 4217, và dùng encoding UTF-8 được tuyên bố tường minh. Không serialise một giá trị tiền nghiệp vụ bằng `NumberFormat.getCurrencyInstance(Locale.getDefault())`.
+Persist timestamps as ISO 8601/epoch, monetary values as `BigDecimal` or integer minor units + ISO 4217 code, and declare UTF-8 explicitly. Never serialize business monetary values using `NumberFormat.getCurrencyInstance(Locale.getDefault())`.
 
-**Text hiển thị cho người dùng** được phép khác theo CLDR release. Khi snapshot khác, thực hiện review với product/i18n thay vì cập nhật golden vô điều kiện hoặc quay lại provider `COMPAT` vốn không còn.
+**User-facing text** is allowed to evolve across CLDR releases. When snapshots differ, review with product/i18n teams instead of blindly overwriting goldens or trying to restore the removed `COMPAT` provider.
 
-### 4.4. Không nhầm Locale với timezone
+### 4.4. Do Not Confuse Locale with Time Zone
 
-`Locale` quyết định cách diễn đạt; `ZoneId` quyết định quy chiếu thời gian địa phương. Ví dụ:
+`Locale` governs presentation; `ZoneId` governs local wall-clock rules. Example:
 
 ```java
 Instant instant = Instant.parse("2026-08-15T10:15:30Z");
@@ -156,11 +156,11 @@ DateTimeFormatter formatter =
 String display = formatter.format(local);
 ```
 
-Đây là **đoạn tích hợp**, cần các import `java.time.*` và `java.time.format.*`. Có thể thay đổi **pattern localized** theo CLDR, nhưng instant UTC ban đầu vẫn là cùng mốc thời gian. Kiểm tra DST ở zone có thay đổi giờ (ví dụ `America/New_York`) và cập nhật tzdb; **không suy timezone từ locale**.
+This is an **integration snippet** requiring `java.time.*` and `java.time.format.*` imports. The **localized pattern** may evolve with CLDR, while the underlying UTC instant remains identical. Test DST in zones with shifts (e.g., `America/New_York`) and keep tzdb updated; **never infer time zone from locale**.
 
-## 5. Ví dụ độc lập: `LocaleRegressionDemo.java`
+## 5. Self-Contained Example: `LocaleRegressionDemo.java`
 
-Ví dụ này có **assertion bền vững** cho dữ liệu máy và format/parse, đồng thời **in ra** những chuỗi localized để người học tạo snapshot có review. Nó **không khóa cứng dấu phân cách số hoặc tên tháng** theo một CLDR cũ.
+This example uses **resilient assertions** for machine data and format/parse round-trips, while **printing** localized strings so learners can produce reviewed snapshots. It **does not hardcode numeric separators or month names** from an old CLDR version.
 
 ```java
 import java.math.BigDecimal;
@@ -224,10 +224,10 @@ public final class LocaleRegressionDemo {
                     dateText, numberText, zoneText);
         }
 
-        // Locale.ROOT dành cho identifier machine, không phải UI.
+        // Locale.ROOT is for machine identifiers, not UI.
         require("id".equals("ID".toLowerCase(Locale.ROOT)),
                 "Case normalization");
-        // Turkish casing là ca kiểm thử có ngữ nghĩa ngôn ngữ rõ.
+        // Turkish casing is a test case with clear linguistic semantics.
         require("\u0130".equals("i".toUpperCase(
                 Locale.forLanguageTag("tr-TR"))),
                 "Turkish upper case");
@@ -237,7 +237,7 @@ public final class LocaleRegressionDemo {
 }
 ```
 
-Trên **JDK 24–27**:
+On **JDK 24–27**:
 
 ```bash
 javac --release 24 LocaleRegressionDemo.java
@@ -247,57 +247,57 @@ java -Duser.language=vi -Duser.country=VN \
      LocaleRegressionDemo
 ```
 
-Bạn có thể thử một lần khác với `-Duser.language=en -Duser.country=US`. Vì demo chỉ định `Locale`/`ZoneId` cho những phần quan trọng, các **assertions** nên vẫn pass; đầu ra localized có thể khác giữa CLDR/JDK. Lưu output như **bằng chứng để review**, không coi toàn bộ output là immutable API contract.
+You can also re-run with `-Duser.language=en -Duser.country=US`. Because the demo specifies explicit `Locale`/`ZoneId` for critical parts, **assertions** should still pass; localized output may vary across CLDR/JDK releases. Save output as **review evidence**, not an immutable API contract.
 
-**Không dùng `-Djava.locale.providers=COMPAT,CLDR` để sửa chênh lệch trên JDK 24–27:** legacy `COMPAT/JRE` provider bị loại bỏ từ **JDK 23**. Nếu cần một định dạng cũ bắt buộc, hãy mô tả bằng **`DateTimeFormatter.ofPattern(..., locale)`**, tài liệu hóa rõ ràng và test parse cả dữ liệu cũ.
+**Do not use `-Djava.locale.providers=COMPAT,CLDR` to fix discrepancies on JDK 24–27:** legacy `COMPAT/JRE` providers were removed in **JDK 23**. If a legacy format is strictly required, define it explicitly via **`DateTimeFormatter.ofPattern(..., locale)`**, document it clearly, and test parsing historical data.
 
-## 6. TLS: định nghĩa security contract trước khi đo handshake
+## 6. TLS: Defining the Security Contract Before Measuring Handshakes
 
-Một ca TLS không đơn thuần là `https://...` trả 200. Nó còn phải chứng minh **đã xác thực server đúng tên**, chọn giao thức/thuật toán phù hợp và không âm thầm dùng kết nối thiếu kiểm tra certificate.
+A TLS test case is not just `https://...` returning 200. It must also prove **the server's identity was verified**, compliant protocols/algorithms were negotiated, and connections do not silently skip certificate validation.
 
-**JSSE** là implementation API chủ đạo trên Oracle/OpenJDK. Những nơi cần xét:
+**JSSE** is the primary security API on Oracle/OpenJDK. Areas to test:
 
-- **`SSLContext`**, `SSLSocket`/`SSLEngine` và `HttpsURLConnection`/`java.net.http.HttpClient`.
-- Truststore/`TrustManagerFactory`: những CA/certificates nào được ứng dụng chấp nhận.
-- Keystore/`KeyManagerFactory`: server identity và client certificate khi dùng mTLS.
-- **`SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`**: xác minh hostname/IP trong ứng dụng dùng raw `SSLSocket`/`SSLEngine`.
-- **`jdk.tls.disabledAlgorithms`**: giao thức, cipher suites, signatures/key exchange bị policy vô hiệu hóa.
-- **`jdk.certpath.disabledAlgorithms`**: thuật toán bị hạn chế khi xác minh certificate path.
-- TLS 1.3 session tickets/resumption, SNI, ALPN, timeout và client auth nếu sản phẩm có sử dụng.
+- **`SSLContext`**, `SSLSocket`/`SSLEngine`, and `HttpsURLConnection`/`java.net.http.HttpClient`.
+- Truststore/`TrustManagerFactory`: which CAs/certificates the application trusts.
+- Keystore/`KeyManagerFactory`: server identity and client certificates for mTLS.
+- **`SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`**: hostname/IP verification when using raw `SSLSocket`/`SSLEngine`.
+- **`jdk.tls.disabledAlgorithms`**: protocols, cipher suites, and signatures/key exchanges disabled by policy.
+- **`jdk.certpath.disabledAlgorithms`**: algorithms restricted during certificate path validation.
+- TLS 1.3 session tickets/resumption, SNI, ALPN, timeouts, and client authentication if used.
 
-**Đừng kết luận TLS 1.0/1.1 là lựa chọn khả dụng để tương thích:** nhiều JDK hiện hành vô hiệu hóa chúng theo policy. Mục tiêu là **TLS 1.3**, và TLS 1.2 được hỗ trợ khi cần tương thích với peer phù hợp chính sách. Không xóa algorithm constraints hay tắt trust/hostname verification để làm test xanh.
+**Do not treat TLS 1.0/1.1 as viable compatibility fallbacks:** modern JDKs disable them by policy. Target **TLS 1.3**, supporting TLS 1.2 where needed for policy-compliant peers. Never erase algorithm constraints or disable trust/hostname checks just to turn tests green.
 
-### 6.1. Test matrix cho TLS
+### 6.1. TLS Test Matrix
 
-| Test | Input / điều kiện | Kỳ vọng |
+| Test | Input / condition | Expected outcome |
 | --- | --- | --- |
-| TLS 1.3 handshake | Server/client hỗ trợ TLS 1.3, chain hợp lệ | Thành công, negotiated protocol/cipher thuộc allowlist. |
-| TLS 1.2 compatibility | Peer chỉ TLS 1.2, cipher được phép | Thành công nếu sản phẩm hỗ trợ TLS 1.2. |
-| Version không tương thích | Một phía chỉ protocol bị chặn/không hỗ trợ | **Thất bại**, không downgrade vô kiểm soát. |
-| SAN/hostname | Kết nối `127.0.0.1` với cert SAN IP tương ứng | Thành công sau xác thực hostname. |
-| Wrong hostname | Cert chỉ cho `localhost`/IP khác | **Handshake phải thất bại** khi endpoint identification bật. |
-| Unknown CA | Client truststore không chứa CA/server cert | **Handshake phải thất bại**; không có trust-all fallback. |
-| Expired/not-yet-valid cert | Cert không hợp lệ theo thời gian test cố định | Không được chấp nhận theo certificate validation policy. |
-| Missing intermediate | Chain không xây dựng được | Không được chấp nhận trừ khi trust path hợp lệ theo policy. |
-| Disabled signature/key | Cert/cipher dùng thuật toán bị policy cấm | Thất bại đúng nguyên nhân an toàn. |
-| mTLS | Client có chứng chỉ hợp lệ và server yêu cầu client auth | Thành công với danh tính đúng; thiếu/sai cert phải bị từ chối. |
-| SNI/ALPN | Virtual-host server hoặc HTTP/2 khi thực sự dùng | Negotiated SNI/ALPN, cert/server name hợp lệ. |
-| Resumption/tickets | Hai kết nối có chính sách session tickets cụ thể | Không giả định mỗi kết nối luôn được resume; đối chiếu metrics thực. |
-| Network timeout | Server không trả handshake/đứt kết nối | Timeout hợp lý, đóng socket, retry chỉ theo policy. |
+| TLS 1.3 handshake | Server/client support TLS 1.3, valid chain | Succeeds; negotiated protocol/cipher in allowlist. |
+| TLS 1.2 compatibility | Peer supports only TLS 1.2, allowed cipher | Succeeds if product supports TLS 1.2. |
+| Incompatible version | One side supports only a blocked/unsupported protocol | **Fails**, no uncontrolled downgrade. |
+| SAN/hostname | Connect to `127.0.0.1` with matching IP SAN cert | Succeeds after hostname verification. |
+| Wrong hostname | Cert valid only for `localhost`/different IP | **Handshake must fail** with endpoint identification enabled. |
+| Unknown CA | Client truststore lacks CA/server cert | **Handshake must fail**; no trust-all fallback. |
+| Expired/not-yet-valid cert | Cert invalid at fixed test time | Rejected per certificate validation policy. |
+| Missing intermediate | Chain cannot be built | Rejected unless a valid trust path exists per policy. |
+| Disabled signature/key | Cert/cipher uses policy-banned algorithm | Fails for the right security reason. |
+| mTLS | Client has valid cert and server requires client auth | Succeeds with valid identity; missing/wrong cert rejected. |
+| SNI/ALPN | Virtual-hosted server or HTTP/2 if actually used | Negotiated SNI/ALPN and valid cert/server name. |
+| Resumption/tickets | Two connections under explicit session ticket policy | Do not assume every connection resumes; verify real metrics. |
+| Network timeout | Server stalls handshake or drops connection | Bounded timeout, socket closed, retries follow policy. |
 
-### 6.2. Điểm riêng của JDK 24 đáng đưa vào regression
+### 6.2. JDK 24 Specifics Worth Including in Regression
 
-[Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) nêu:
+[Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) highlights:
 
-1. **Configurable New Session Tickets Count for TLSv1.3**: kiểm tra giá trị **`jdk.tls.server.newSessionTicket`** khi ứng dụng phụ thuộc session resumption/handshake overhead.
-2. **Mechanism to Disable TLS Cipher Suites by Pattern Matching**: xem chính sách cipher suites thực của runtime và các mẫu vô hiệu hóa. Không hardcode một danh sách cipher mặc định bất biến.
-3. **Support for Including Security Properties Files**: các security policy files/layers có thể khác giữa image cũ và mới; phải audit cấu hình được nạp khi chạy.
-  
-Từ **JDK 25** có thêm thay đổi TLS/security; vì vậy suite phải tiếp tục chạy trên JDK 25/27 thay vì coi JDK 24 là chuẩn cuối cùng.
+1. **Configurable New Session Tickets Count for TLSv1.3**: check **`jdk.tls.server.newSessionTicket`** if the app depends on session resumption/handshake overhead.
+2. **Mechanism to Disable TLS Cipher Suites by Pattern Matching**: inspect the runtime's actual cipher suite policy and disable patterns. Never hardcode an immutable default cipher list.
+3. **Support for Including Security Properties Files**: security property files/layers may differ between old and new images; audit the effective runtime configuration.
 
-### 6.3. Xác minh security properties đúng cách
+From **JDK 25** onward, further TLS/security changes occur; therefore keep running the suite on JDK 25/27 instead of treating JDK 24 as the final reference.
 
-`System.getProperty("jdk.tls.disabledAlgorithms")` **không phải** nơi chuẩn để đọc một **security property**. Khi cần chẩn đoán trong code:
+### 6.3. Checking Security Properties Properly
+
+`System.getProperty("jdk.tls.disabledAlgorithms")` is **not** the standard way to read a **security property**. For code diagnostics:
 
 ```java
 import java.security.Security;
@@ -308,15 +308,15 @@ System.out.println("PKIX disabled policy: "
         + Security.getProperty("jdk.certpath.disabledAlgorithms"));
 ```
 
-Đây là **đoạn tích hợp**; trong sản phẩm, không đưa cấu hình nhạy cảm hoặc thông tin nội bộ không cần thiết vào log công khai. `SSLContext.getDefault().getSupportedSSLParameters()` trả về các khả năng có thể hỗ trợ; **không đồng nghĩa giao thức sẽ được phép/được thương lượng trong connection cụ thể**.
+This is an **integration snippet**; in production, avoid writing sensitive configurations or unnecessary internal details to public logs. `SSLContext.getDefault().getSupportedSSLParameters()` returns potentially supported capabilities, **not whether a protocol is permitted or negotiated for a specific connection**.
 
-## 7. Ví dụ tích hợp TLS trên loopback, không bỏ qua xác thực
+## 7. Loopback TLS Integration Example Without Bypassing Verification
 
-Demo này tạo **certificate tự ký chỉ cho môi trường thực hành**, sử dụng truststore **riêng của test** để client chỉ tin certificate đó. Không dùng `TrustManager` nhận mọi chứng chỉ, không tắt hostname verification.
+This demo creates a **self-signed certificate strictly for practice**, using a **test-only truststore** so the client trusts only that certificate. It uses no "accept all" `TrustManager` and keeps hostname verification enabled.
 
-### 7.1. Tạo certificate và truststore **chỉ để test**
+### 7.1. Generating a Certificate and Truststore **for Testing Only**
 
-Trong thư mục thực hành tạm thời, chạy `keytool` của JDK; ví dụ Linux/macOS Bash (các lệnh có thể đặt thành một dòng trong PowerShell):
+In a temporary lab folder, run the JDK's `keytool`; Linux/macOS Bash example (commands can be placed on single lines in PowerShell):
 
 ```bash
 keytool -genkeypair \
@@ -337,9 +337,9 @@ keytool -importcert -noprompt \
   -storepass changeit
 ```
 
-**`changeit` là password công khai của demo**, tuyệt đối **không dùng làm secret production**. Test keystore/truststore nên được tạo trong thư mục cách ly, không commit private key vào repository; CI nên tạo mới rồi dọn dẹp. `-validity 7` khiến fixture hết hạn sau 7 ngày: phù hợp demo ngắn, nhưng cho regression dài hạn hãy **tạo động mỗi lần chạy** hoặc có chính sách fixture rotation thay vì một certificate vĩnh viễn.
+**`changeit` is a public demo password** — never use it as a production secret. Test keystores/truststores should be generated in isolated directories and never committed with private keys to repositories; CI should generate fresh fixtures and clean them up. `-validity 7` expires after 7 days: suitable for short demos, whereas long-lived regression pipelines should **generate fixtures dynamically per run** or rotate fixtures under policy rather than keeping permanent certificates.
 
-### 7.2. Tệp `LocalTlsRegressionDemo.java`
+### 7.2. File `LocalTlsRegressionDemo.java`
 
 ```java
 import java.io.InputStream;
@@ -426,7 +426,7 @@ public final class LocalTlsRegressionDemo {
                 client.setSoTimeout(10000);
                 client.setEnabledProtocols(new String[] {"TLSv1.3"});
 
-                // Raw SSLSocket phải tự bật endpoint identity check.
+                // Raw SSLSocket must explicitly enable endpoint identity check.
                 SSLParameters params = client.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 client.setSSLParameters(params);
@@ -451,51 +451,51 @@ public final class LocalTlsRegressionDemo {
 }
 ```
 
-Biên dịch/chạy trên **JDK 24–27**:
+Compile and run on **JDK 24–27**:
 
 ```bash
 javac --release 24 LocalTlsRegressionDemo.java
 java LocalTlsRegressionDemo server.p12 trust.p12
 ```
 
-**Đầu ra kỳ vọng về mặt hợp đồng**: chương trình in negotiated TLS version/cipher và **`Authenticated loopback TLS: PASS`**. Cipher cụ thể phụ thuộc JDK/provider/policy; không hardcode một cipher duy nhất trừ khi **protocol policy của sản phẩm** thực sự yêu cầu. Vì TLS v1.3 và certificate/key fixture có thể thay đổi theo môi trường, không coi toàn bộ log handshake là golden test.
+**Contract-level expected output**: prints the negotiated TLS version/cipher and **`Authenticated loopback TLS: PASS`**. Exact cipher depends on JDK/provider/policy; do not hardcode a single cipher unless **product protocol policy** explicitly mandates it. Because TLS 1.3 details and cert/key fixtures vary by environment, do not treat the entire handshake log as a golden test.
 
-### 7.3. Negative tests quan trọng
+### 7.3. Essential Negative Tests
 
-- Đổi **client truststore** sang store không chứa certificate server: handshake phải thất bại; đừng tạo trust manager “accept all” để lách.
-- Dùng certificate có SAN khác `127.0.0.1`, nhưng vẫn kết nối tới IP này: với endpoint identification bật, **phải từ chối danh tính sai**.
-- Đổi certificate đã hết hạn (tạo fixture hợp lệ về mặt cú pháp nhưng không hợp lệ thời gian): verifier phải từ chối theo chính sách.
-- Nếu sản phẩm hỗ trợ **mTLS**, bật `setNeedClientAuth(true)` ở server và chạy hai ca **có/không có client certificate**.
-- Chạy TLS 1.2 **chỉ khi sản phẩm thực sự hỗ trợ**; không tắt disabled-algorithm policy để buộc một cipher lỗi thời pass.
-- Thử **wrong trust anchor và wrong hostname** tách biệt để tránh một lỗi che lỗi kia. Trong CI phải reset test context giữa các ca.
+- Swap **client truststore** to one missing the server certificate: handshake must fail; never create an "accept all" trust manager to bypass it.
+- Use a cert whose SAN excludes `127.0.0.1` while connecting to that IP: with endpoint identification enabled, **wrong identity must be rejected**.
+- Use an expired cert (syntactically valid fixture yet outside validity period): verifier must reject per policy.
+- If the product supports **mTLS**, enable `setNeedClientAuth(true)` on the server and run both **with and without a client certificate**.
+- Test TLS 1.2 **only when actually supported by the product**; never strip disabled-algorithm policies to force a weak cipher to pass.
+- Test **wrong trust anchor and wrong hostname** separately so one failure does not mask the other. In CI, reset test contexts between cases.
 
-Đây là ví dụ **tập trung vào ca dương**; các ca âm là những kịch bản cấu hình certificate/SSLContext riêng, không phải lời khẳng định file này đã tự thực hiện tất cả negative tests.
+This example **focuses on the positive path**; negative cases require dedicated certificate/SSLContext fixture setups and are not all executed by this single file alone.
 
-## 8. Chẩn đoán TLS thất bại mà không suy diễn từ thông báo lỗi
+## 8. Diagnosing TLS Failures Without Guessing from Error Messages
 
-### 8.1. Phân biệt các nhóm exception
+### 8.1. Distinguishing Exception Families
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cần xác minh |
+| Symptom | Likely causes | What to verify |
 | --- | --- | --- |
-| `SSLHandshakeException` | Certificate untrusted, wrong SAN, protocol/cipher mismatch, signature constraints. | Cause chain, `TrustManager`, certificate chain, enabled/negotiated protocols. |
-| `SSLProtocolException` | Vi phạm thông điệp/phiên bản/logic protocol. | Phía client/server và TLS handshake transcript. |
-| `SSLException` | TLS-level failure khác, đóng/record/engine state. | Transport, handshake phase, JSSE details. |
-| `CertPathValidatorException`/`CertificateException` | Cert path/time/algorithm/revocation policy. | Trust anchors, PKIX policy, dates, chain, revocation. |
-| `UnknownHostException`/`ConnectException` | DNS/TCP/connectivity trước handshake. | DNS, network path, firewall, port. |
-| `SocketTimeoutException` | Connect/read/handshake không hoàn tất trong timeout. | Time budget và remote behavior, không tự coi là certificate error. |
+| `SSLHandshakeException` | Untrusted cert, wrong SAN, protocol/cipher mismatch, signature constraints. | Cause chain, `TrustManager`, cert chain, enabled/negotiated protocols. |
+| `SSLProtocolException` | Protocol message/version/state violation. | Both client/server sides and TLS handshake transcript. |
+| `SSLException` | Other TLS-level failures, close/record/engine states. | Transport, handshake phase, JSSE details. |
+| `CertPathValidatorException`/`CertificateException` | Cert path/time/algorithm/revocation policy failure. | Trust anchors, PKIX policy, dates, chain, revocation. |
+| `UnknownHostException`/`ConnectException` | DNS/TCP connectivity failure before handshake. | DNS, network path, firewall, port. |
+| `SocketTimeoutException` | Connect/read/handshake missed timeout budget. | Time budget and remote behavior; do not mislabel as cert error. |
 
-Lưu ý: **exception class cụ thể có thể được bọc** bởi `HttpClient`, framework hoặc `ExecutionException`/`CompletionException`. Test nên xác minh **ngữ nghĩa** và nguyên nhân có thể quan sát, không khóa chặt một chuỗi thông báo SunJSSE.
+Note: **specific exception classes may be wrapped** by `HttpClient`, frameworks, or `ExecutionException`/`CompletionException`. Tests should verify **semantics** and observable root causes rather than locking onto exact SunJSSE wording.
 
-### 8.2. Công cụ JSSE debugging
+### 8.2. JSSE Debugging Tools
 
-Trên staging/test, dùng:
+In staging/test environments:
 
 ```bash
 java -Djavax.net.debug=ssl:handshake \
      LocalTlsRegressionDemo server.p12 trust.p12
 ```
 
-Nếu cần kiểm tra chính sách certificate chain:
+When certificate chain policy details are needed:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake,trustmanager \
@@ -503,76 +503,76 @@ java -Djavax.net.debug=ssl,handshake,trustmanager \
      LocalTlsRegressionDemo server.p12 trust.p12
 ```
 
-**Cẩn trọng:** JSSE debug logs có thể chứa thông tin chi tiết về certificate, server identities, handshake, key management và hạ tầng; không bật `all`/`plaintext` trên production rồi lưu vô hạn. Định dạng debug **không được JSSE bảo đảm ổn định giữa các phiên bản**.
+**Caution:** JSSE debug logs can expose certificate details, server identities, handshakes, key management, and infrastructure; never enable `all`/`plaintext` in production with unbounded retention. Debug output formatting **is not guaranteed stable by JSSE across releases**.
 
-Kiểm tra `java.security` thực tế của **runtime image**, `cacerts`/custom truststore, OS CA policy và TLS termination proxy. Một kết nối thành công trên laptop nhưng thất bại trong container có thể do **khác truststore, timezone/cert validity hoặc DNS**, không nhất thiết do “Java 24 lỗi TLS”.
+Inspect the **runtime image's** actual `java.security`, `cacerts`/custom truststores, OS CA policies, and TLS termination proxies. A connection succeeding on a laptop yet failing in a container often stems from **different truststores, timezone/cert validity, or DNS**, not necessarily a "Java 24 TLS bug".
 
-## 9. Java serialization: test dữ liệu cũ, schema evolution và độ an toàn
+## 9. Java Serialization: Testing Old Data, Schema Evolution, and Safety
 
-**Java Object Serialization** (`Serializable`, `ObjectOutputStream`, `ObjectInputStream`) vẫn có trong Java 24–27. Tuy vậy, nó không phải định dạng mới được khuyến nghị để truyền payload **không đáng tin cậy** qua API/public network. Tác động chính khi nâng cấp là **tương thích dữ liệu từng được ghi ra** hoặc luồng RMI/cache/session còn dùng serialization.
+**Java Object Serialization** (`Serializable`, `ObjectOutputStream`, `ObjectInputStream`) remains in Java 24–27. However, it is not recommended as a format for transmitting **untrusted** payloads over APIs/public networks. The main upgrade impact involves **compatibility with previously persisted data** or RMI/cache/session paths still relying on serialization.
 
-### 9.1. Những điều cần kiểm tra
+### 9.1. What Must Be Tested
 
-| Thành phần | Trường hợp regression | Assertion cần có |
+| Aspect | Regression case | Required assertion |
 | --- | --- | --- |
-| **`serialVersionUID`** | Class thay đổi hoặc UID không được khai báo rõ | Đọc fixtures cũ khi tương thích; UID mismatch gây `InvalidClassException`. |
-| **Field evolution** | Thêm/bớt field, đổi tên/type, primitive default | Dữ liệu cũ có semantics đúng, không bất ngờ mất thông tin bắt buộc. |
-| **Custom `readObject`/`writeObject`** | Code thay giữa phiên bản | Vẫn đọc và validate invariant, không gọi side effects nguy hiểm. |
-| **`Externalizable`** | Giao thức tùy biến `readExternal`/`writeExternal` | Có version và backward readers phù hợp. |
-| **Collection/object graph** | List/Map/nested objects, shared references/cycles | Cấu trúc, reference identity và bounds đúng theo contract. |
-| **Serializable records** | Class chuyển từ POJO sang record hoặc ngược lại | Kiểm tra riêng semantics record serialization, constructor/UID; không suy tự động tương thích. |
-| **Missing class** | Fixture tham chiếu class đã đổi package hoặc bị bỏ | Lỗi `ClassNotFoundException` hoặc migration path đã thiết kế. |
-| **Corrupted/truncated bytes** | File/network cắt giữa chừng | `EOFException`, `StreamCorruptedException` hoặc lỗi đọc phù hợp, không trả object hợp lệ giả. |
-| **Deserialization filter** | Class không thuộc allowlist, quá depth/refs/size | Rejected với exception; không cho thực thi gadget/object graph ngoài phạm vi. |
-| **Cross-version fixtures** | Baseline app ghi, target app đọc; target ghi, baseline đọc khi yêu cầu | Giá trị/behavior đúng; test **semantic equality**, không chỉ byte equality. |
+| **`serialVersionUID`** | Class changed or UID undeclared | Reads compatible legacy fixtures; UID mismatch throws `InvalidClassException`. |
+| **Field evolution** | Added/removed fields, renamed/retyped fields, primitive defaults | Old data retains accurate semantics without silently losing mandatory data. |
+| **Custom `readObject`/`writeObject`** | Logic modified between versions | Still reads and validates invariants without dangerous side effects. |
+| **`Externalizable`** | Custom `readExternal`/`writeExternal` wire format | Versioned format with proper backward readers. |
+| **Collections/object graphs** | Lists/Maps/nested objects, shared references/cycles | Structure, reference identity, and bounds honor contract. |
+| **Serializable records** | Class converted from POJO to record or vice versa | Verify record serialization, canonical constructor, and UID semantics separately; never assume automatic compatibility. |
+| **Missing classes** | Fixture references a relocated or removed class | Fails with `ClassNotFoundException` or invokes designed migration path. |
+| **Corrupted/truncated bytes** | Truncated files/network streams | `EOFException`, `StreamCorruptedException`, or appropriate read failure; never returns a half-valid object. |
+| **Deserialization filter** | Disallowed class, excessive depth/refs/size | Rejected with exception; no gadget/out-of-scope object graph instantiation. |
+| **Cross-version fixtures** | Baseline app writes, target reads; target writes, baseline reads when required | Values/behavior accurate; test **semantic equality**, not just raw byte equality. |
 
-**Không chỉ kiểm tra `serialVersionUID`.** UID giống nhau không đảm bảo những thay đổi trong `readObject`, kiểu field, superclass hoặc dữ liệu nullable đều tương thích đúng.
+**Do not check only `serialVersionUID`.** Matching UIDs do not guarantee compatibility across changes in `readObject`, field types, superclasses, or nullable assumptions.
 
-### 9.2. Bộ fixtures cần lưu
+### 9.2. Fixtures to Preserve
 
-Nếu ứng dụng từng tồn tại trên Java 17/21:
+If the application existed on Java 17/21:
 
-1. `order-v1.ser` được tạo bởi **phiên bản app cũ trên JDK baseline**, có đầy đủ metadata của schema.
-2. `order-v1-nullable.ser` cho phép kiểm tra newly optional fields.
-3. `order-v1-nested.ser` cho collections và reference sharing.
-4. `order-v1-malformed.ser` hoặc truncated bytes cố ý.
-5. `order-unsupported-class.ser` để chắc deny policy hoạt động.
-6. Dữ liệu có cyclic graph/depth lớn (giới hạn nhỏ trong test để tránh DOS).
+1. `order-v1.ser` generated by **the old app release on the baseline JDK**, carrying full schema metadata.
+2. `order-v1-nullable.ser` to verify newly optional fields.
+3. `order-v1-nested.ser` for collections and shared object references.
+4. `order-v1-malformed.ser` or intentionally truncated bytes.
+5. `order-unsupported-class.ser` to verify deny policy enforcement.
+6. Cyclic/deep object graphs (kept small in tests to avoid DoS).
 
-Đây là **tên fixture gợi ý trong dự án thử nghiệm**, worker **không tạo các file này trong workspace**. Golden fixtures phải được version-control theo chính sách dữ liệu thử, **không chứa PII, secret hoặc payload deserialization độc hại không được cô lập**. Một `.ser` fixture là binary cần test trên runtime đích, không phải văn bản nên so sánh raw bytes vô điều kiện.
+These are **suggested fixture names for test projects**. Golden fixtures must be version-controlled under test-data governance, **containing no PII, secrets, or unisolated malicious deserialization gadgets**. A `.ser` fixture is binary data tested on the target runtime, not text to compare byte-for-byte unconditionally.
 
-## 10. Bộ lọc deserialization: không để dữ liệu không tin cậy lọt qua
+## 10. Deserialization Filters: Never Let Untrusted Data Through
 
-Từ **JEP 290** và **JEP 415**, `ObjectInputFilter` hỗ trợ:
+Since **JEP 290** and **JEP 415**, `ObjectInputFilter` provides:
 
-- **JVM-wide filter** với `jdk.serialFilter` từ startup hoặc Java security property.
-- **Stream-specific filter** qua `ObjectInputStream.setObjectInputFilter`.
-- **Filter factory** `jdk.serialFilterFactory` để điều phối filter theo từng stream/context.
+- **JVM-wide filter** via `jdk.serialFilter` at startup or as a Java security property.
+- **Stream-specific filter** via `ObjectInputStream.setObjectInputFilter`.
+- **Filter factory** `jdk.serialFilterFactory` to compose filters per stream/context.
 
-Một filter có thể giới hạn **class types, maximum array size, graph depth, references, stream bytes**. Nhưng **Java không tự bật một filter an toàn cho mọi ứng dụng**: theo tài liệu Oracle, serialization filtering phải được cấu hình; nếu không, nguy cơ deserialization dữ liệu không đáng tin vẫn tồn tại.
+A filter can constrain **class types, maximum array size, graph depth, object references, and stream bytes**. However, **Java does not enable a safe filter for every application automatically**: per Oracle docs, serialization filtering must be configured explicitly; otherwise untrusted deserialization risks remain.
 
-### 10.1. Tại sao “UNDECIDED” có thể nguy hiểm?
+### 10.1. Why `UNDECIDED` Can Be Dangerous
 
-`ObjectInputFilter.Status` gồm:
+`ObjectInputFilter.Status` includes:
 
-- `ALLOWED`: ứng dụng chủ ý chấp nhận class/giới hạn tương ứng.
-- `REJECTED`: từ chối.
-- `UNDECIDED`: filter chưa quyết định; nếu không được xử lý bằng chính sách chặt chẽ, **không tự đồng nghĩa từ chối**.
+- `ALLOWED`: application explicitly permits the class/limits.
+- `REJECTED`: denied.
+- `UNDECIDED`: filter has not decided; unless handled by a strict policy, **does not automatically mean rejected**.
 
-Với **allowlist**, sử dụng một filter trả `REJECTED` cho class ngoài danh sách hoặc kết hợp `ObjectInputFilter.rejectUndecidedClass(...)` khi phù hợp. Đặt giới hạn bytes **trước cả khi tạo ObjectInputStream** nếu input có thể rất lớn, tránh cấp phát/buffer không cần thiết.
+For an **allowlist**, write a filter returning `REJECTED` for non-listed classes or combine with `ObjectInputFilter.rejectUndecidedClass(...)` where appropriate. Enforce byte limits **before even creating `ObjectInputStream`** on untrusted large inputs to avoid unnecessary allocation/buffering.
 
-**Quan trọng:** Filter riêng cho stream có thể thay thế/được kết hợp với JVM-wide filter tùy **filter factory**. Khi ứng dụng có chính sách chung, không vô tình thay bộ lọc toàn cục bằng filter yếu hơn mà không review. Đọc [Oracle Serialization Filters](https://docs.oracle.com/en/java/javase/24/core/java-serialization-filters.html) và [ObjectInputFilter.Config JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html).
+**Important:** A stream-level filter can override or combine with the JVM-wide filter depending on the **filter factory**. When a global policy exists, do not accidentally replace it with a weaker stream filter without review. Read [Oracle Serialization Filters](https://docs.oracle.com/en/java/javase/24/core/java-serialization-filters.html) and [ObjectInputFilter.Config JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html).
 
-### 10.2. Ví dụ CLI filter minh họa
+### 10.2. Illustrative CLI Filter Example
 
 ```bash
 java '-Djdk.serialFilter=maxdepth=10;maxrefs=100;maxbytes=65536;maxarray=1024;com.example.model.*;!*' \
      -jar app.jar
 ```
 
-Trên Bash, **dấu chấm phẩy phải được quote** để shell không tách lệnh. Đây là **pattern minh họa**, phải chọn packages/classes đúng thực tế, kiểm tra framework dependencies và policy filter factory. Đừng đặt `*` cuối cùng nếu mục tiêu deny-by-default mà không có validation khác.
+In Bash, **semicolons must be quoted** so the shell does not split commands. This is an **illustrative pattern**; select actual packages/classes and review framework dependencies and filter factory policies. Never leave `*` at the end if aiming for deny-by-default without other validation.
 
-### 10.3. Ví dụ Java độc lập: `SerializationRegressionDemo.java`
+### 10.3. Standalone Java Example: `SerializationRegressionDemo.java`
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -599,7 +599,7 @@ public final class SerializationRegressionDemo {
             this.cents = cents;
         }
 
-        // Invariant phải được kiểm tra lại sau deserialization.
+        // Invariants must be re-validated upon deserialization.
         @Serial
         private void readObject(ObjectInputStream in)
                 throws java.io.IOException, ClassNotFoundException {
@@ -684,14 +684,14 @@ public final class SerializationRegressionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 SerializationRegressionDemo.java
 java SerializationRegressionDemo
 ```
 
-Kỳ vọng dạng hợp đồng:
+Expected contract output:
 
 ```text
 Allowed graph: PASS
@@ -699,56 +699,56 @@ Blocked class: PASS
 Truncated stream: REJECTED
 ```
 
-**Lưu ý chuyên môn:**
+**Technical notes:**
 
-- Ví dụ chỉ dùng **một class `Order` nội bộ** và dữ liệu sinh ngay trong process; **không nhận payload không tin cậy từ mạng**.
-- `serialVersionUID=7L` là số **minh họa**, không phải giá trị nên dùng chung cho các class khác. Trong dự án thật, giữ đúng UID đã công bố của schema legacy.
-- `ObjectInputFilter` được set **trước `readObject()`**; class ngoài allowlist bị reject.
-- Test truncated bắt `IOException` vì các lỗi byte stream có thể thuộc những subclass khác nhau; không kiểm tra toàn văn message.
-- Filter mẫu không thay thế threat modeling hoặc allowlist đầy đủ của giao thức thật, không áp dụng máy móc cho các graph phức tạp.
-- `readObject`/custom callbacks có thể thực thi mã ứng dụng. **Đừng deserialize untrusted input chỉ vì có tên class quen thuộc**; ưu tiên định dạng data-only/versioned schema và kiểm soát input sources khi thiết kế giao thức mới.
-- Zeroize `fixture` mang tính hygiene trong demo, **không có ý nghĩa mật mã** và không bảo đảm mọi bản sao của graph đã được xóa.
+- The example uses only **one internal `Order` class** and in-process generated bytes; **it accepts no untrusted network payloads**.
+- `serialVersionUID=7L` is an **illustrative** constant, not a shared value for other classes. In real projects, preserve the exact published UID of legacy schemas.
+- `ObjectInputFilter` is set **before `readObject()`**; classes outside the allowlist are rejected.
+- Truncated input catches `IOException` because byte-stream errors can throw different subclasses; do not assert full message text.
+- The sample filter does not substitute for full threat modeling or production allowlists and should not be copied blindly onto complex graphs.
+- `readObject`/custom callbacks can execute application code. **Never deserialize untrusted input simply because the class name looks familiar**; prefer data-only/versioned schemas and input validation for new protocols.
+- Zeroing `fixture` is demo hygiene, **carries no cryptographic guarantee**, and does not guarantee all graph copies were cleared.
 
-## 11. Exception regression: phải giữ hợp đồng lỗi, không chỉ đường thành công
+## 11. Exception Regression: Preserve Error Contracts, Not Just Happy Paths
 
-Một migration có thể âm thầm đổi hành vi lỗi: timeout được bọc trong `CompletionException`, validation chuyển từ checked sang unchecked exception, tài nguyên không được đóng khi body và cleanup cùng lỗi, hoặc API trả HTTP 500 thay vì 400/422/503.
+A migration can silently change failure behavior: timeouts get wrapped in `CompletionException`, validation flips from checked to unchecked exceptions, resources stay unclosed when both body and cleanup throw, or an API returns HTTP 500 instead of 400/422/503.
 
-### 11.1. Ma trận exception semantics
+### 11.1. Exception Semantics Matrix
 
-| Nhóm | Input âm | Điều cần assert |
+| Category | Negative input | What to assert |
 | --- | --- | --- |
-| Locale/date | Ngày không hợp lệ `2026-02-30` với strict parser | `DateTimeParseException` hoặc domain validation phù hợp. |
-| Number | Ký tự grouping/decimal không đúng theo contract | Parse bị từ chối, không silently truncate/partial parse. |
-| TLS trust/hostname | Wrong SAN/untrusted certificate | `SSLHandshakeException` hoặc wrapper có cause PKIX; **không bypass**. |
-| Network timeout | Không nhận dữ liệu trong deadline | `SocketTimeoutException`/`HttpTimeoutException` theo API; retry đúng policy. |
-| Serialization UID | Serialized graph có UID mismatch | `InvalidClassException`, không phát sinh object thành công. |
-| Serialization class filter | Class không được phép | `InvalidClassException`/lỗi deserialization tương ứng, được log an toàn. |
-| Stream bytes lỗi | Truncated/malformed bytes | `EOFException`, `StreamCorruptedException` hoặc loại `IOException` phù hợp. |
-| I/O cleanup | Body thất bại và resource `close` cũng thất bại | **Primary** exception không mất; cleanup error nằm trong `getSuppressed()`. |
-| Async futures | Task lỗi trong `CompletableFuture`/`Future` | `CompletionException`/`ExecutionException` có cause đúng, không swallow. |
-| Interruption | Task bị interrupt khi chờ | Trả/carry interrupt đúng, cleanup resource và không vô tình retry. |
-| Security Manager | Gọi `System.setSecurityManager` trong JDK 24 | Theo JEP 486: **`UnsupportedOperationException`**, API không còn vận hành như sandbox. |
-| JNI/FFM denied | `--illegal-native-access=deny` trên restricted operation chưa có quyền | **`IllegalCallerException`**; đây là kiểm thử chuyên biệt khi app thực sự dùng native. |
-| Unsafe memory denied | `--sun-misc-unsafe-memory-access=deny` | **`UnsupportedOperationException`** với memory-access methods bị hạn chế, khác JNI. |
+| Locale/date | Invalid date `2026-02-30` with strict parser | `DateTimeParseException` or matching domain validation. |
+| Number | Grouping/decimal characters violating contract | Parse rejected, no silent truncation/partial parse. |
+| TLS trust/hostname | Wrong SAN/untrusted certificate | `SSLHandshakeException` or wrapper with PKIX cause; **no bypass**. |
+| Network timeout | No data arrives within deadline | `SocketTimeoutException`/`HttpTimeoutException` per API; retry honors policy. |
+| Serialization UID | Serialized graph with UID mismatch | `InvalidClassException`, never instantiates a partial object. |
+| Serialization class filter | Disallowed class | `InvalidClassException`/matching deserialization failure, safely logged. |
+| Corrupted stream bytes | Truncated/malformed bytes | `EOFException`, `StreamCorruptedException`, or matching `IOException`. |
+| I/O cleanup | Both body and resource `close` fail | **Primary** exception preserved; cleanup failure recorded in `getSuppressed()`. |
+| Async futures | Task fails inside `CompletableFuture`/`Future` | `CompletionException`/`ExecutionException` with right cause, not swallowed. |
+| Interruption | Task interrupted while waiting | Interrupt status preserved/propagated, resources cleaned, no accidental retry. |
+| Security Manager | Calling `System.setSecurityManager` in JDK 24 | Per JEP 486: **`UnsupportedOperationException`**, API no longer sandboxes. |
+| JNI/FFM denied | `--illegal-native-access=deny` on ungranted restricted op | **`IllegalCallerException`**; specialized test when app uses native code. |
+| Unsafe memory denied | `--sun-misc-unsafe-memory-access=deny` | **`UnsupportedOperationException`** on restricted memory-access methods, distinct from JNI. |
 
-**Không đồng nhất các exception chỉ vì message giống nhau.** Với API nghiệp vụ, xây **error taxonomy** như `VALIDATION_ERROR`, `TLS_TRUST_FAILURE`, `SERIALIZATION_INCOMPATIBLE`, `DEPENDENCY_TIMEOUT`; chuyển thành HTTP/gRPC response rõ ràng, tránh xuất raw stack trace cho khách hàng.
+**Do not equate exceptions merely because their messages look similar.** In business APIs, define an **error taxonomy** such as `VALIDATION_ERROR`, `TLS_TRUST_FAILURE`, `SERIALIZATION_INCOMPATIBLE`, `DEPENDENCY_TIMEOUT`; map them to clear HTTP/gRPC responses without leaking raw stack traces to clients.
 
-### 11.2. Những assertion không bền vững
+### 11.2. Fragile Assertions to Avoid
 
-**Không nên assert:**
+**Avoid asserting:**
 
-- Toàn bộ `Throwable.getMessage()` của lỗi từ JDK/provider.
-- Dòng cụ thể trong `stackTrace[0]` hoặc số stack frames.
-- Tên implementation internal package như `sun.security.provider...`.
-- Số lần retry do thư viện mới thay đổi nếu contract không quy định.
-- Exact wording của TLS alerts/PKIX chain thay vì kết quả tin cậy đúng.
-- Thời gian wall clock chính xác tuyệt đối dưới tải CPU/GC.
+- Full `Throwable.getMessage()` text from JDK/provider errors.
+- Exact line numbers in `stackTrace[0]` or stack frame counts.
+- Internal implementation package names like `sun.security.provider...`.
+- Exact retry counts altered by a new library unless required by contract.
+- Exact wording of TLS alerts/PKIX chains rather than trust outcome.
+- Exact wall-clock timings under CPU/GC load.
 
-**Nên assert:** error class ở tầng contract, *root cause* nếu cần, error code/mapping, timeout budget trong khoảng phù hợp, resource cleanup, và trạng thái dữ liệu **không bị commit một nửa**.
+**Prefer asserting:** contract-level error class, *root cause* where appropriate, error codes/mappings, bounded timeout budgets, resource cleanup, and **no half-committed data state**.
 
-## 12. Ví dụ độc lập: `ExceptionContractDemo.java`
+## 12. Standalone Example: `ExceptionContractDemo.java`
 
-Demo này dùng API Java chuẩn; không kích hoạt Security Manager hoặc JNI/Unsafe. Nó kiểm tra strict date parser, cause của async exception và suppressed exception khi cleanup thất bại.
+This demo uses standard Java APIs and does not invoke Security Manager or JNI/Unsafe. It verifies strict date parsing, async exception causes, and suppressed exceptions when cleanup fails.
 
 ```java
 import java.io.IOException;
@@ -806,14 +806,14 @@ public final class ExceptionContractDemo {
 }
 ```
 
-Chạy trên **JDK 24–27**, không cần preview:
+Run on **JDK 24–27**, no preview required:
 
 ```bash
 javac --release 24 ExceptionContractDemo.java
 java ExceptionContractDemo
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 Strict date error: PASS
@@ -821,21 +821,21 @@ Async cause: PASS
 Suppressed cleanup: PASS
 ```
 
-**Vì sao phải test suppressed exception?** `try-with-resources` giữ exception gốc từ body và lưu lỗi `close()` trong `Throwable.getSuppressed()`. Nếu migrate sang manual cleanup mà throw cleanup error thay thế body error, telemetry và logic retry có thể xử lý **sai nguyên nhân chính**.
+**Why test suppressed exceptions?** `try-with-resources` preserves the primary exception from the body and attaches `close()` failures in `Throwable.getSuppressed()`. If migrated to manual cleanup that throws the cleanup error and overwrites the body error, telemetry and retry logic can react to the **wrong root cause**.
 
-**Vì sao phải test cause?** `CompletableFuture.join()` dùng `CompletionException` khi hoàn tất với exception, trong khi `Future.get()` dùng `ExecutionException`; các wrappers phải được giải thích đúng trước khi map thành lỗi API. Không bắt mọi `Throwable` rồi return success, không tự retry tác vụ non-idempotent.
+**Why test causes?** `CompletableFuture.join()` wraps failures in `CompletionException`, whereas `Future.get()` throws `ExecutionException`; wrappers must be unwrapped accurately before mapping to API errors. Never catch `Throwable` and return success, and never auto-retry non-idempotent tasks.
 
-## 13. Bộ kiểm thử kết hợp bốn miền trong một luồng nghiệp vụ
+## 13. Combined Test Suite Covering All Four Domains in One Business Flow
 
-Xét một ứng dụng xử lý hóa đơn:
+Consider an invoicing application:
 
-1. Nhận request **HTTPS**.
-2. Parse ngày và số tiền có dữ liệu người dùng nhập tại `vi-VN`, nhưng **ghi DB bằng dạng chuẩn machine**.
-3. Đọc một số trạng thái cũ từ Java serialized cache/file.
-4. Gửi lệnh tới downstream qua TLS.
-5. Trả response hoặc error code sau khi xử lý exception.
+1. Receives an **HTTPS** request.
+2. Parses user-supplied dates and amounts in `vi-VN`, yet **writes canonical machine formats to the DB**.
+3. Reads legacy state from a Java serialized cache/file.
+4. Sends commands downstream over TLS.
+5. Returns a response or error code after exception mapping.
 
-Một workflow regression cần kiểm tra **tất cả ranh giới**, không tách chúng thành unit tests rời rạc rồi kết luận end-to-end đã an toàn.
+A workflow regression test must validate **every boundary**, rather than testing them solely in isolated unit tests and assuming end-to-end safety.
 
 ```mermaid
 flowchart LR
@@ -853,193 +853,192 @@ flowchart LR
     F --> K["Canonical response + localized presentation"]
 ```
 
-### 13.1. Các ca kết hợp bắt buộc
+### 13.1. Mandatory Combined Cases
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expected outcome |
 | --- | --- | --- |
-| **E2E-01** | Valid `vi-VN` input, valid historical fixture, TLS trusted | Thành công, amount/date canonical, không có dữ liệu sai. |
-| **E2E-02** | Cùng input nhưng `en-US` default runtime | Kết quả domain model vẫn như E2E-01 vì locale được chỉ định đúng. |
-| **E2E-03** | Input ngày không tồn tại | 4xx domain validation; không gọi TLS downstream hoặc ghi DB. |
-| **E2E-04** | Input amount chứa dấu grouping bất hợp lệ | Lỗi validation rõ; không tự sửa/parse một phần thành giá trị khác. |
-| **E2E-05** | Historical serialized fixture hợp lệ | Đọc được và chuẩn hóa theo schema hiện tại. |
-| **E2E-06** | Fixture sai UID/class không cho phép | Fail closed, không tiếp tục sử dụng object lỗi. |
-| **E2E-07** | TLS trusted cert/hostname chính xác | Thành công; negotiated protocol/cipher thuộc policy. |
-| **E2E-08** | TLS wrong CA hoặc SAN | Thất bại xác thực; không fallback HTTP/trust-all. |
-| **E2E-09** | Downstream timeout | Trả 503/504 hoặc domain code theo chính sách; timeout/retry phù hợp và không nhân đôi giao dịch. |
-| **E2E-10** | Lỗi cleanup sau lỗi chính | Preserves primary cause; resource release và audit đúng. |
-| **E2E-11** | Chạy cùng fixture trên JDK 24, 25, 27 | Canonical outputs giống nhau; localized snapshots có review theo CLDR. |
-| **E2E-12** | Rebuild với JDK mới và thư viện mới | Không dùng removed API; tests xanh; security negatives vẫn fail đúng. |
+| **E2E-01** | Valid `vi-VN` input, valid historical fixture, trusted TLS | Succeeds, canonical amount/date, no corrupted data. |
+| **E2E-02** | Same input under `en-US` default runtime | Domain model matches E2E-01 because locale is explicit. |
+| **E2E-03** | Non-existent calendar date input | 4xx domain validation; no downstream TLS call or DB write. |
+| **E2E-04** | Amount input with invalid grouping symbols | Clear validation error; no partial parse into another number. |
+| **E2E-05** | Valid historical serialized fixture | Reads and normalizes to current schema. |
+| **E2E-06** | Fixture with wrong UID/disallowed class | Fails closed; never passes corrupt object forward. |
+| **E2E-07** | Trusted TLS cert and matching hostname | Succeeds; negotiated protocol/cipher meets policy. |
+| **E2E-08** | Wrong TLS CA or SAN | Authentication fails; no HTTP or trust-all fallback. |
+| **E2E-09** | Downstream timeout | Returns 503/504 or domain code per policy; bounded timeout/retry without duplicate transactions. |
+| **E2E-10** | Cleanup failure after primary error | Preserves primary cause; proper resource release and auditing. |
+| **E2E-11** | Same fixtures across JDK 24, 25, 27 | Identical canonical outputs; localized snapshots reviewed per CLDR. |
+| **E2E-12** | Rebuild with new JDK and new libraries | Zero removed APIs; green tests; security negatives still fail properly. |
 
-**Không biến “TLS handshake thành công” thành tiêu chuẩn duy nhất của một giao dịch:** còn cần authorization, idempotency, dữ liệu chuẩn và domain exception handling.
+**Do not make "TLS handshake succeeded" the sole success criterion for a transaction:** authorization, idempotency, canonical data, and domain exception handling are equally essential.
 
-## 14. Triển khai trên CI/CD: matrix có thể tái tạo và fail-fast
+## 14. CI/CD Implementation: Reproducible and Fail-Fast Matrix
 
-### 14.1. Các trục cần kiểm tra
+### 14.1. Axes to Cover
 
-| Trục | Mẫu |
+| Axis | Sample |
 | --- | --- |
-| Java runtime | Baseline **JDK 21 LTS**, mục tiêu **JDK 24**, bản hỗ trợ dài hạn **JDK 25 LTS**, nhánh hiện hành **JDK 27**. |
-| OS | Linux production OS/architecture, Windows/macOS nếu sản phẩm hỗ trợ. |
-| Locale | `vi-VN`, `en-US`, `tr-TR` và một locale sản phẩm đang sử dụng. |
-| Timezone | `UTC` và `Asia/Ho_Chi_Minh`; thêm vùng DST như `America/New_York`. |
-| TLS | 1.3, 1.2 nếu hỗ trợ, trusted/untrusted, SAN pass/fail, client cert khi cần. |
-| Serialization | Fixture v1 → reader v2, reader v1 ← writer v2 nếu contract yêu cầu, malformed/blocked inputs. |
-| Exception | Validation, TLS, IO, deserialization, async, cleanup, timeout. |
-| Dependencies | App JAR cũ, recompiled JAR mới, thư viện/crypto provider và Docker images thực tế. |
+| Java runtime | Baseline **JDK 21 LTS**, target **JDK 24**, long-term supported **JDK 25 LTS**, current **JDK 27**. |
+| OS | Production Linux OS/architecture, plus Windows/macOS if supported by product. |
+| Locale | `vi-VN`, `en-US`, `tr-TR`, and a production locale. |
+| Timezone | `UTC` and `Asia/Ho_Chi_Minh`; plus a DST zone like `America/New_York`. |
+| TLS | 1.3, 1.2 if supported, trusted/untrusted, SAN pass/fail, client cert where needed. |
+| Serialization | Fixture v1 → reader v2, reader v1 ← writer v2 if required by contract, malformed/blocked inputs. |
+| Exception | Validation, TLS, IO, deserialization, async, cleanup, timeouts. |
+| Dependencies | Old app JAR, recompiled new JAR, actual libraries/crypto providers, and Docker images. |
 
-**Không cần nổ tổ hợp tất cả mọi trục**: dùng *pairwise coverage* cho môi trường thông thường và full coverage cho các kết hợp rủi ro cao (ví dụ **JDK 27 + production OS + production truststore + mTLS**).
+**No need for a full combinatorial explosion**: apply *pairwise coverage* for standard environments and full coverage on high-risk combinations (e.g., **JDK 27 + production OS + production truststore + mTLS**).
 
-### 14.2. Ví dụ cách chạy tối thiểu
+### 14.2. Minimal Execution Example
 
-Khi đã tạo các file Java từ bài trong một **thư mục thực hành**:
+Once the lesson's Java files are created in a **practice directory**:
 
 ```bash
-# Biên dịch với JDK 24+.
+# Compile with JDK 24+.
 javac --release 24 \
   LocaleRegressionDemo.java \
   LocalTlsRegressionDemo.java \
   SerializationRegressionDemo.java \
   ExceptionContractDemo.java
 
-# Nhóm unit/component, không cần server.
+# Unit/component group, no server required.
 java LocaleRegressionDemo
 java SerializationRegressionDemo
 java ExceptionContractDemo
 
-# Nhóm TLS chạy sau bước keytool tạo fixtures.
+# TLS group runs after keytool generates fixtures.
 java LocalTlsRegressionDemo server.p12 trust.p12
 ```
 
-Để so sánh **binary unchanged** từ JDK 21 lên JDK 24/25/27, hãy build lại demo với **`--release 21`** nếu source không dùng API 24-only, rồi chạy **cùng `.class`** trên từng JDK (trong thực tế nên dùng pipeline bảo quản artifact SHA256/digest):
+To compare **unchanged binaries** from JDK 21 across JDK 24/25/27, rebuild the demos with **`--release 21`** when source uses no 24-only APIs, then execute the **same `.class` files** on each JDK (in real pipelines, track artifact SHA256/digests):
 
 ```bash
-# Ví dụ trên máy có javac JDK 24+, target Java 21 API.
+# Example on a machine with JDK 24+ javac targeting Java 21 APIs.
 javac --release 21 LocaleRegressionDemo.java \
   LocalTlsRegressionDemo.java \
   SerializationRegressionDemo.java \
   ExceptionContractDemo.java
 
-# Sau đó chọn JVM từng phiên bản bằng full path do CI cung cấp:
+# Then invoke each JVM version by full CI-provided path:
 # /path/to/jdk21/bin/java LocaleRegressionDemo
 # /path/to/jdk24/bin/java LocaleRegressionDemo
 # /path/to/jdk25/bin/java LocaleRegressionDemo
 # /path/to/jdk27/bin/java LocaleRegressionDemo
 ```
 
-Đừng chỉ đổi `JAVA_HOME` nhưng để `java`/`javac` từ PATH vẫn trỏ sang runtime khác. Lưu `java -version` và `javac -version` trong CI logs. Trên Windows, sử dụng đường dẫn executable phù hợp và viết lại câu lệnh shell theo PowerShell/CMD.
+Do not change only `JAVA_HOME` while letting `java`/`javac` on `PATH` point elsewhere. Record `java -version` and `javac -version` in CI logs. On Windows, use matching executable paths and adapt shell commands for PowerShell/CMD.
 
-### 14.3. Fail-fast và báo cáo
+### 14.3. Fail-Fast and Reporting
 
-Nên có **bốn loại kết quả riêng**:
+Define **four separate result categories**:
 
-- **FAIL_SECURITY**: cert sai được chấp nhận, filter cho class bị cấm qua, TLS downgraded hoặc hostname verification bị tắt.
-- **FAIL_COMPATIBILITY**: persisted fixture không đọc được, expected exception mapping sai hoặc machine-format output đổi.
-- **REVIEW_I18N**: CLDR localized text/snapshot khác nhưng domain invariant vẫn đúng; cần product/i18n review, không tự động đổi hết golden.
-- **ENVIRONMENT_ERROR**: truststore test thiếu, DNS/port CI lỗi, JDK mismatch, keystore hết hạn; không đánh đồng với bug sản phẩm.
+- **FAIL_SECURITY**: invalid cert accepted, filter allows banned class, TLS downgraded, or hostname verification disabled.
+- **FAIL_COMPATIBILITY**: persisted fixture unreadable, expected exception mapping broken, or machine-format output changed.
+- **REVIEW_I18N**: CLDR localized text/snapshot changed while domain invariants pass; needs product/i18n review rather than blind golden updates.
+- **ENVIRONMENT_ERROR**: missing test truststore, CI DNS/port glitch, JDK mismatch, expired test keystore; never conflate with product bugs.
 
-Mục tiêu pipeline là **bảo vệ hợp đồng**, không cố làm mọi JDK có output nội bộ giống nhau.
+The pipeline's purpose is **protecting contracts**, not forcing every JDK to emit identical internal output.
 
-## 15. Chẩn đoán và xử lý khi test đỏ
+## 15. Diagnosing and Fixing Failing Tests
 
-### 15.1. Bảng phân loại lỗi nhanh
+### 15.1. Quick Error Triage Table
 
-| Dấu hiệu | Nghi ngờ đầu tiên | Bước kiểm tra |
+| Symptom | First suspect | Investigation step |
 | --- | --- | --- |
-| Ngày hiển thị khác trong JDK 24 | **CLDR version / Locale / timezone** | In explicit `Locale`/`ZoneId`, kiểm tra JDK24 CLDR46, đối chiếu product-approved snapshot. |
-| Parser không đọc được ngày từ DB | Dùng localized string làm format persistent | Migrate format ISO/explicit pattern; test đọc lại dữ liệu cũ. |
-| Tiền lệch dấu thập phân | `NumberFormat` và default locale khác | Dùng `BigDecimal`, parse với locale explicit và kiểm tra consumption toàn chuỗi. |
-| TLS `PKIX path building failed` | Truststore thiếu CA/intermediate, cert hết hạn, policy thay | So chain/fingerprint/expiry/`cacerts` và hostname. |
-| TLS `no appropriate protocol` | Chỉ support TLS cũ hoặc algorithm constraints | Kiểm tra enabled/disabled protocols; nâng server, không hạ policy. |
-| TLS handshake pass nhưng endpoint giả | Hostname verification bị tắt | Bật endpoint identification và negative SAN test. |
-| Java serialization `InvalidClassException` | UID/schema mismatch hoặc filter rejection | Đọc cause/message, kiểm tra fixture schema/filter, không disable filter đại trà. |
-| Java serialization `ClassNotFoundException` | Class package/module đổi, thiếu dependency | Kiểm tra classpath/module path và migration reader. |
-| `StreamCorruptedException` | Sai format hoặc input bị sửa/truncated | Xác thực nguồn/dung lượng, không bỏ qua lỗi và không dùng đối tượng nửa hợp lệ. |
-| `CompletionException` thay cho lỗi nghiệp vụ | Async wrapper | Kiểm tra `getCause` và error mapping; tránh double wrap. |
-| `UnsupportedOperationException` khi bật Security Manager | JDK24 JEP486 | Bỏ phụ thuộc Security Manager; dùng OS/container policies. |
-| `IllegalCallerException` khi JNI/FFM | Native access chưa được cấp khi `deny` | Audit module, `--enable-native-access` có chọn lọc. |
-| `UnsupportedOperationException` khi dùng Unsafe với `deny` | JEP498 | Thay memory access bằng `VarHandle`/FFM. |
-| Test pass local, fail container | JDK/OS/tzdb/locale/cacerts/CPU khác | Capture environment manifest và reproduce trong target image. |
+| Date displays differently in JDK 24 | **CLDR version / Locale / timezone** | Print explicit `Locale`/`ZoneId`, check JDK 24 CLDR 46, compare against product-approved snapshot. |
+| Parser fails to read DB date | Localized string persisted as storage format | Migrate to ISO/explicit pattern; test reading historical data. |
+| Currency decimal separator shifted | `NumberFormat` + differing default locale | Use `BigDecimal`, parse with explicit locale, check full string consumption. |
+| TLS `PKIX path building failed` | Truststore missing CA/intermediate, expired cert, changed policy | Inspect chain/fingerprint/expiry/`cacerts` and hostname. |
+| TLS `no appropriate protocol` | Only old TLS supported or algorithm constraints | Check enabled/disabled protocols; upgrade server rather than weakening policy. |
+| TLS handshake succeeds against spoofed endpoint | Hostname verification disabled | Enable endpoint identification and negative SAN tests. |
+| Java serialization `InvalidClassException` | UID/schema mismatch or filter rejection | Read cause/message, inspect fixture schema/filter; do not disable filter globally. |
+| Java serialization `ClassNotFoundException` | Class package/module changed, missing dependency | Check classpath/module path and migration reader. |
+| `StreamCorruptedException` | Wrong format or tampered/truncated input | Verify source/size; never ignore errors or return half-valid objects. |
+| `CompletionException` instead of business error | Async wrapper | Inspect `getCause` and error mapping; avoid double-wrapping. |
+| `UnsupportedOperationException` enabling Security Manager | JDK 24 JEP 486 | Remove Security Manager dependency; use OS/container policies. |
+| `IllegalCallerException` on JNI/FFM | Native access not granted under `deny` | Audit module, selectively apply `--enable-native-access`. |
+| `UnsupportedOperationException` on Unsafe under `deny` | JEP 498 | Replace memory access with `VarHandle`/FFM. |
+| Passes locally, fails in container | Different JDK/OS/tzdb/locale/cacerts/CPU | Capture environment manifest and reproduce inside target image. |
 
-### 15.2. Không lạm dụng cách làm “test xanh”
+### 15.2. Shortcuts That Abuse "Green Tests"
 
-- **Không** bật `TrustManager` chấp nhận tất cả hoặc tắt endpoint identification khi gặp lỗi TLS.
-- **Không** bật TLS 1.0/1.1 hoặc loại bỏ các thuật toán khỏi disabled list chỉ để tương thích với server yếu.
-- **Không** sửa dữ liệu máy bằng `NumberFormat(Locale.getDefault())` hay parse ngày theo pattern phụ thuộc CLDR mà không version.
-- **Không** xóa `serialVersionUID` hoặc vô hiệu hóa `ObjectInputFilter` để đọc bằng mọi giá.
-- **Không** `catch (Exception ignored)` hoặc chỉ log message rồi trả success.
-- **Không** chạy các negative tests với PII, private keys hoặc payload độc hại thật từ internet.
-- **Không** dùng `-Djava.locale.providers=COMPAT` trên JDK 24–27 như workaround hiện hành: legacy provider không còn.
-- **Không** đặt các JDK flags `--enable-preview`/`--illegal-native-access=allow`/`--sun-misc-unsafe-memory-access=allow` làm “fix chung” cho lỗi locale/TLS/serialization.
+- **Do not** install a trust-all `TrustManager` or disable endpoint identification on TLS failures.
+- **Do not** enable TLS 1.0/1.1 or strip algorithms from disabled lists merely to talk to weak servers.
+- **Do not** fix machine data with `NumberFormat(Locale.getDefault())` or parse unversioned CLDR-dependent date patterns.
+- **Do not** delete `serialVersionUID` or disable `ObjectInputFilter` to force deserialization at any cost.
+- **Do not** `catch (Exception ignored)` or merely log and return success.
+- **Do not** run negative tests with PII, private keys, or live malicious payloads from the internet.
+- **Do not** use `-Djava.locale.providers=COMPAT` on JDK 24–27 as a current workaround: the legacy provider is gone.
+- **Do not** treat `--enable-preview`/`--illegal-native-access=allow`/`--sun-misc-unsafe-memory-access=allow` as generic "fixes" for locale/TLS/serialization failures.
 
-## 16. Bài tập thực hành và checklist release
+## 16. Practice Exercises and Release Checklist
 
-### 16.1. Bài tập
+### 16.1. Exercises
 
-1. Chạy `LocaleRegressionDemo` trên JDK 24 và JDK 27. Chỉ ra **hai loại assertion**: những thứ phải giống về nghĩa và những text snapshot cần review theo CLDR.
-2. Đổi default locale từ `vi-VN` sang `en-US` bằng JVM properties; chứng minh input/output chuẩn machine vẫn ổn định.
-3. So sánh cách format tiền `vi-VN` và `en-US`, rồi giải thích vì sao không lưu kết quả `NumberFormat` trực tiếp xuống DB.
-4. Thử `DateTimeFormatter` ở `America/New_York` cho DST transition; dùng `Instant` để lưu mốc thời gian và giải thích vùng chồng giờ.
-5. Tạo `server.p12` và `trust.p12` theo hướng dẫn, chạy `LocalTlsRegressionDemo`. Ghi protocol/cipher mà **không ghi private key**.
-6. Tạo truststore thiếu server certificate; chứng minh kết nối **bị từ chối** thay vì “tự tin cậy” certificate.
-7. Tạo cert có SAN không khớp `127.0.0.1`; chỉ ra vì sao `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` là yêu cầu bảo mật.
-8. Dùng `-Djavax.net.debug=ssl:handshake` để phân tích handshake failure; giải thích vì sao không assert toàn bộ log.
-9. Thử `SerializationRegressionDemo` với filter cho phép/từ chối `Order`; xác nhận `InvalidClassException` tương ứng.
-10. Tạo một fixture từ bản class `Order` v1, đổi một field và UID trong bản v2; giải thích sự khác nhau giữa **compatible schema** và `InvalidClassException`.
-11. Đưa quá depth/refs/bytes vào filter test với input nhỏ, an toàn; vì sao `UNDECIDED` không luôn là “đã từ chối”?
-12. Chạy `ExceptionContractDemo`; sửa đoạn cleanup để ném exception khác và quan sát vai trò của `getSuppressed()`.
-13. So sánh `CompletableFuture.join()` và `Future.get()` khi task thất bại; ghi class wrapper và root cause.
-14. Thiết kế mapping `TLS_TRUST_FAILURE`/`DEPENDENCY_TIMEOUT`/`SERIALIZATION_INCOMPATIBLE` thành API status; tránh leak stack/cert details cho client.
-15. Lập ma trận baseline JDK21 → JDK24 → JDK25 LTS → JDK27; thêm OS/container truststore, CLDR, fixtures và cơ chế chấp nhận deliberate behavior change.
-16. Trình bày lý do không nên làm một snapshot `Locale.getDefault()` hoặc exact TLS error string thành **golden** áp dụng cho mọi JDK/vendor.
+1. Run `LocaleRegressionDemo` on JDK 24 and JDK 27. Identify **two types of assertions**: those that must hold semantically and text snapshots requiring CLDR review.
+2. Switch default locale from `vi-VN` to `en-US` via JVM properties; prove machine-format inputs/outputs remain stable.
+3. Compare currency formatting in `vi-VN` vs. `en-US`, and explain why `NumberFormat` output must not be stored directly in a database.
+4. Test `DateTimeFormatter` in `America/New_York` across DST transitions; persist timestamps using `Instant` and explain overlap windows.
+5. Generate `server.p12` and `trust.p12` per instructions and run `LocalTlsRegressionDemo`. Record protocol/cipher **without logging private keys**.
+6. Create a truststore missing the server certificate; verify the connection **is rejected** instead of "auto-trusting" the cert.
+7. Create a cert whose SAN mismatches `127.0.0.1`; explain why `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` is a security requirement.
+8. Use `-Djavax.net.debug=ssl:handshake` to diagnose a handshake failure; explain why tests must not assert the entire debug log.
+9. Test `SerializationRegressionDemo` with filters allowing vs. rejecting `Order`; verify the resulting `InvalidClassException`.
+10. Create a fixture from `Order` v1, change a field and UID in v2; explain the difference between a **compatible schema** and `InvalidClassException`.
+11. Trigger excessive depth/refs/bytes in filter tests using small safe inputs; why is `UNDECIDED` not always equivalent to "rejected"?
+12. Run `ExceptionContractDemo`; modify cleanup to throw a different exception and observe `getSuppressed()`.
+13. Compare `CompletableFuture.join()` and `Future.get()` on task failure; record wrapper class and root cause.
+14. Design mapping of `TLS_TRUST_FAILURE`/`DEPENDENCY_TIMEOUT`/`SERIALIZATION_INCOMPATIBLE` to API statuses without leaking stack/cert details to clients.
+15. Build a baseline matrix JDK 21 → JDK 24 → JDK 25 LTS → JDK 27 incorporating OS/container truststores, CLDR, fixtures, and deliberate-change approval.
+16. Explain why a `Locale.getDefault()` snapshot or exact TLS error string should not be treated as a universal **golden** across all JDKs/vendors.
 
-### 16.2. Checklist trước khi release
+### 16.2. Pre-Release Checklist
 
-- [ ] Có baseline **JDK/vendor/build**, OS, container image và dependency graph.
-- [ ] Có **một binary unchanged test** và **một rebuild test** với target `--release`.
-- [ ] Có test locale `vi-VN`/`en-US`/locale đặc thù, fixed time/zone/charset.
-- [ ] Phân biệt **localized display snapshots** với định dạng machine persistence/API.
-- [ ] Biết **CLDR46 ở JDK24**, CLDR47 JDK25, CLDR48.2 JDK27; không giữ provider `COMPAT` đã removed.
-- [ ] Dữ liệu ngày/tiền/network được xử lý bằng format schema/version và `UTF-8` explicit.
-- [ ] Có TLS **positive và negative tests** về cert chain, SAN, hostname, truststore, protocols/ciphers.
-- [ ] Không có trust-all TLS hoặc tắt hostname validation trong code production.
-- [ ] Có TLS debug/PKIX diagnostics được quản lý truy cập và xóa đúng hạn.
-- [ ] Có Java serialized fixtures **do bản cũ tạo** và test đọc bằng bản mới; kiểm tra cả UID/schema evolution.
-- [ ] Có `ObjectInputFilter`/factory phù hợp với dữ liệu thực, reject unknown classes và resource limit.
-- [ ] Có negative tests cho truncated bytes, mismatch UID, untrusted TLS và invalid locale input.
-- [ ] Có kiểm tra **exception class/cause/suppressed/async wrapper/interrupt**, không so exact JDK message.
-- [ ] Không biến exception lỗi nghiệp vụ thành success hoặc retry không idempotent.
-- [ ] Có CI gates rõ **FAIL_SECURITY**, **FAIL_COMPATIBILITY**, **REVIEW_I18N**, **ENVIRONMENT_ERROR**.
-- [ ] Có canary, rollback, log/metrics và test lại trên **JDK 25 LTS/JDK 27** nếu đang nâng tiếp.
-- [ ] Không dùng flags/workarounds legacy làm giải pháp chính; mọi khác biệt intentional phải được review.
+- [ ] Recorded baseline **JDK/vendor/build**, OS, container image, and dependency graph.
+- [ ] Have both an **unchanged-binary test** and a **rebuild test** targeting `--release`.
+- [ ] Tested `vi-VN`/`en-US`/product-specific locales with fixed clocks/zones/charsets.
+- [ ] Separated **localized display snapshots** from machine persistence/API formats.
+- [ ] Aware of **CLDR 46 in JDK 24**, CLDR 47 in JDK 25, CLDR 48.2 in JDK 27; removed obsolete `COMPAT` provider settings.
+- [ ] Date/money/network payloads use versioned schemas/formats and explicit `UTF-8`.
+- [ ] TLS has **positive and negative tests** covering cert chains, SANs, hostnames, truststores, and protocols/ciphers.
+- [ ] Zero trust-all TLS or disabled hostname validation in production code.
+- [ ] TLS debug/PKIX diagnostics have strict access controls and retention deletion.
+- [ ] Historical Java serialized fixtures **created by older releases** tested against new readers, covering UID/schema evolution.
+- [ ] `ObjectInputFilter`/factory matches real data, rejecting unknown classes and enforcing resource limits.
+- [ ] Negative tests cover truncated bytes, mismatched UIDs, untrusted TLS, and invalid locale inputs.
+- [ ] Verified **exception class/cause/suppressed/async wrapper/interrupt** contracts without coupling to exact JDK messages.
+- [ ] Never turn business exceptions into successes or auto-retry non-idempotent operations.
+- [ ] CI gates distinguish **FAIL_SECURITY**, **FAIL_COMPATIBILITY**, **REVIEW_I18N**, and **ENVIRONMENT_ERROR**.
+- [ ] Canary, rollback, logs/metrics, and re-verification on **JDK 25 LTS/JDK 27** planned if upgrading further.
+- [ ] No legacy flags/workarounds used as primary fixes; every intentional difference reviewed.
 
-## 17. Nguồn chính thức và kết luận
+## 17. Official Sources and Conclusion
 
-### 17.1. Migration và locale
+### 17.1. Migration and Locale
 
-- [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html), [Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html): trước khi biên dịch lại cần chạy app, so dependencies và kiểm tra thay đổi định dạng date/currency.
-- [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): trạng thái hiện hành của CLDR và legacy provider.
-- [Oracle JDK 24 `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/spi/LocaleServiceProvider.html), [JDK 27 `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): mapping JDK/CLDR (24 = 46, 25 = 47, 26 = 48, 27 = 48.2).
-- [Oracle JDK 27 Internationalization Overview](https://docs.oracle.com/en/java/javase/27/intl/internationalization-overview.html): provider `CLDR`, `HOST`, `SPI` và thứ tự tìm kiếm.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset từ JDK 18; vẫn phải dùng explicit encoding ở data interfaces.
+- [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html), [Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html): running the app before recompiling, comparing dependencies, and checking date/currency formatting changes.
+- [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html), [Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): current status of CLDR and legacy providers.
+- [Oracle JDK 24 `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/spi/LocaleServiceProvider.html), [JDK 27 `LocaleServiceProvider`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): JDK/CLDR mapping (24 = 46, 25 = 47, 26 = 48, 27 = 48.2).
+- [Oracle JDK 27 Internationalization Overview](https://docs.oracle.com/en/java/javase/27/intl/internationalization-overview.html): `CLDR`, `HOST`, `SPI` providers and lookup order.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset since JDK 18; explicit encoding still required on data interfaces.
 
-### 17.2. TLS và an toàn
+### 17.2. TLS and Security
 
-- [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html): session tickets TLS 1.3, disabled cipher suites pattern và security property files.
-- [Oracle JDK 24 JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html), [JDK 27 JSSE Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, identity verification, truststores và debug flags.
-- [Oracle JDK 24 TLS Protocol Overview](https://docs.oracle.com/en/java/javase/24/security/transport-layer-security-tls-protocol-overview.html): khác biệt TLS 1.2/1.3, half-close, cipher suites, session resumption.
-- [Oracle JDK 27 Security Properties](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html): `jdk.tls.disabledAlgorithms` và `jdk.certpath.disabledAlgorithms`.
+- [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html): TLS 1.3 session tickets, pattern-based cipher suite disabling, and security property file includes.
+- [Oracle JDK 24 JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html), [JDK 27 JSSE Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, identity verification, truststores, and debug flags.
+- [Oracle JDK 24 TLS Protocol Overview](https://docs.oracle.com/en/java/javase/24/security/transport-layer-security-tls-protocol-overview.html): TLS 1.2/1.3 differences, half-close, cipher suites, session resumption.
+- [Oracle JDK 27 Security Properties](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html): `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms`.
 
-### 17.3. Serialization và exception handling
+### 17.3. Serialization and Exception Handling
 
-- [Oracle JDK 24 Java Serialization Filters](https://docs.oracle.com/en/java/javase/24/core/java-serialization-filters.html): giới hạn graph, `jdk.serialFilter`, stream filter, filter factory.
-- [Oracle JDK 24 `ObjectInputFilter`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/ObjectInputFilter.html), [JDK 27 `ObjectInputFilter.Config`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html): `UNDECIDED`, `REJECTED`, composition và initialization.
-- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290), [JEP 415 — Context-Specific Deserialization Filters](https://openjdk.org/jeps/415): policy trên input stream.
-- [Oracle JDK 27 `ObjectInputStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputStream.html), [`Serializable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Serializable.html): serial form, class evolution và exception behavior.
-- [Oracle JDK 27 `Throwable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): `getCause()` và `getSuppressed()`.
+- [Oracle JDK 24 Java Serialization Filters](https://docs.oracle.com/en/java/javase/24/core/java-serialization-filters.html): graph limits, `jdk.serialFilter`, stream filters, filter factories.
+- [Oracle JDK 24 `ObjectInputFilter`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/ObjectInputFilter.html), [JDK 27 `ObjectInputFilter.Config`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html): `UNDECIDED`, `REJECTED`, composition, and initialization.
+- [OpenJDK JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290), [JEP 415 — Context-Specific Deserialization Filters](https://openjdk.org/jeps/415): input stream filtering policies.
+- [Oracle JDK 27 `ObjectInputStream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputStream.html), [`Serializable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/Serializable.html): serial form, class evolution, and exception behavior.
+- [Oracle JDK 27 `Throwable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): `getCause()` and `getSuppressed()`.
 - [Oracle JDK 27 `CompletableFuture`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `join()`/`CompletionException`.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486), [JEP 472 — Prepare to Restrict JNI](https://openjdk.org/jeps/472), [JEP 498 — Warn upon Use of sun.misc.Unsafe Memory Access](https://openjdk.org/jeps/498): thay đổi runtime và exception/warning cần kiểm tra đúng phạm vi JDK24+.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486), [JEP 472 — Prepare to Restrict JNI](https://openjdk.org/jeps/472), [JEP 498 — Warn upon Use of sun.misc.Unsafe Memory Access](https://openjdk.org/jeps/498): runtime changes and exceptions/warnings to validate across JDK 24+.
 
-### 17.4. Kết luận
+### 17.4. Conclusion
 
-**Ghi nhớ:** Regression suite cho migration Java 24 phải chứng minh **bốn loại hợp đồng độc lập**: **locale** vẫn tạo/đọc đúng dữ liệu với `Locale`/`ZoneId`/`UTF-8` tường minh (dù **CLDR localized text có thể đổi**); **TLS** chỉ chấp nhận peer được xác thực theo **protocol/certificate/hostname/algorithm policy hiện hành**; **Java serialization** vẫn đọc dữ liệu lịch sử đúng semantics nhưng **từ chối graph/class không đáng tin** qua bộ lọc và giới hạn tài nguyên; **exception handling** giữ đúng loại lỗi, cause, suppressed exceptions và error mapping. **Không hạ bảo mật hoặc che lỗi để làm test xanh.** Dùng **cùng input/fixtures** trên baseline, **JDK 24**, **JDK 25 LTS** và **JDK 27**, tách bản “same binary” khỏi bản “rebuild”, phân loại khác biệt có review và chỉ triển khai khi security-negative tests cùng domain-invariant tests đều đạt.
-
+**Remember:** A Java 24 migration regression suite must verify **four independent contracts**: **locale** continues producing and parsing data accurately with explicit `Locale`/`ZoneId`/`UTF-8` (even though **CLDR localized display text may change**); **TLS** accepts only peers verified under **current protocol/certificate/hostname/algorithm policies**; **Java serialization** reads historical data with preserved semantics while **rejecting untrusted graphs/classes** via filters and resource bounds; and **exception handling** preserves error types, causes, suppressed exceptions, and error mappings. **Never weaken security or hide failures to make tests pass.** Run the **same inputs/fixtures** across baseline, **JDK 24**, **JDK 25 LTS**, and **JDK 27**, separate "same binary" from "rebuild", review discrepancies carefully, and deploy only when both security-negative and domain-invariant tests pass.

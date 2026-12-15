@@ -1,68 +1,68 @@
-# Chi phí common pool và ngưỡng dữ liệu phù hợp khi xử lý mảng trong Java
+# Common Pool Overhead and Appropriate Data Thresholds for Array Processing in Java
 
-## 1. Vấn đề: `parallel` không đồng nghĩa nhanh hơn
+## 1. Problem: `parallel` Does Not Mean Faster
 
-Java cung cấp các thao tác trên **mảng** có phiên bản tuần tự và song song, nổi bật từ Java 8:
+Java provides **array** operations with both sequential and parallel versions, notably since Java 8:
 
-- **`Arrays.sort(array)` và `Arrays.parallelSort(array)`**: sắp xếp tại chỗ. Phiên bản song song có thể chia mảng thành những đoạn nhỏ, sắp xếp các đoạn rồi hợp nhất.
-- **`Arrays.setAll(array, generator)` và `Arrays.parallelSetAll(array, generator)`**: gán giá trị cho từng phần tử dựa vào chỉ số. Phiên bản song song có thể xử lý các chỉ số đồng thời.
-- **`Arrays.parallelPrefix(array, operator)`**: tính phép tích lũy *prefix* trên mảng tại chỗ theo toán tử **kết hợp được**, ví dụ từ `[1,2,3,4]` thành `[1,3,6,10]` khi dùng phép cộng.
+- **`Arrays.sort(array)` and `Arrays.parallelSort(array)`**: in-place sorting. The parallel version can split the array into smaller chunks, sort the chunks, and merge them.
+- **`Arrays.setAll(array, generator)` and `Arrays.parallelSetAll(array, generator)`**: assigns each element's value based on its index. The parallel version can process indices concurrently.
+- **`Arrays.parallelPrefix(array, operator)`**: computes an in-place *prefix* accumulation using an **associative** operator, e.g. turning `[1,2,3,4]` into `[1,3,6,10]` under addition.
 
-Các API này vẫn được hỗ trợ trên JDK hiện đại. Điểm chung: **song song phải trả một chi phí cố định và biến thiên trước khi đem lại lợi ích**. Với mảng nhỏ hoặc phép xử lý đơn giản, bản tuần tự có thể nhanh hơn. Với mảng lớn, nhiều lõi CPU thực sự rảnh và đủ công việc trên mỗi nhánh, xử lý song song *có cơ hội* tốt hơn.
+These APIs remain supported on modern JDKs. What they share: **parallelism pays fixed and variable costs before delivering any benefit**. With small arrays or simple operations, the sequential version can be faster. With large arrays, genuinely idle CPU cores, and enough work per branch, parallel execution *has a chance* to perform better.
 
-Bài này phân tích hai câu hỏi thực tế:
+This lesson analyzes two practical questions:
 
-1. **Chi phí ForkJoin common pool đến từ đâu, và tại sao nó có thể làm chậm thao tác mảng?**
-2. **Cách xác định ngưỡng kích thước mảng phù hợp** cho `parallelSort`, `parallelSetAll` hoặc `parallelPrefix` mà không bịa ra một số cố định?
+1. **Where does ForkJoin common pool overhead come from, and why can it slow down array operations?**
+2. **How do you determine an appropriate array size threshold** for `parallelSort`, `parallelSetAll`, or `parallelPrefix` without inventing a fixed magic number?
 
-> Không có quy tắc chung kiểu “mảng từ 8.192/10.000/100.000 phần tử là nên gọi `parallelSort`”. Những số nội bộ của một phiên bản OpenJDK không phải ngưỡng tăng tốc được Java API cam kết.
+> There is no universal rule like "arrays of 8,192 / 10,000 / 100,000+ elements should call `parallelSort`". Internal constants of a particular OpenJDK version are not speedup thresholds guaranteed by the Java API.
 
-### 1.1. So sánh các API đúng mục tiêu
+### 1.1. Matching APIs to Goals
 
-| Mục tiêu | Cách tuần tự | Cách có cơ chế song song |
+| Goal | Sequential approach | Parallel-capable approach |
 | --- | --- | --- |
-| Sắp xếp `int[]` | `Arrays.sort(a)` | `Arrays.parallelSort(a)` |
-| Sắp xếp `T[]` theo comparator | `Arrays.sort(a, cmp)` | `Arrays.parallelSort(a, cmp)` |
-| Điền giá trị theo chỉ số | `Arrays.setAll(a, i -> ...)` | `Arrays.parallelSetAll(a, i -> ...)` |
-| Tổng lũy kế từng vị trí | Vòng lặp tích lũy tuần tự | `Arrays.parallelPrefix(a, Integer::sum)` |
-| Chỉ cần tổng cuối cùng | Vòng lặp hoặc `Arrays.stream(a).sum()` | Có thể thử primitive stream song song; **không cần** tạo cả mảng prefix |
+| Sort `int[]` | `Arrays.sort(a)` | `Arrays.parallelSort(a)` |
+| Sort `T[]` with comparator | `Arrays.sort(a, cmp)` | `Arrays.parallelSort(a, cmp)` |
+| Fill values by index | `Arrays.setAll(a, i -> ...)` | `Arrays.parallelSetAll(a, i -> ...)` |
+| Cumulative total at each position | Sequential accumulation loop | `Arrays.parallelPrefix(a, Integer::sum)` |
+| Need only the final total | Loop or `Arrays.stream(a).sum()` | Can try parallel primitive stream; **no need** to build a whole prefix array |
 
-`parallelSort` và `parallelSetAll` cập nhật **mảng truyền vào**, không tự tạo bản sao. Muốn giữ đầu vào, dùng `clone()` hoặc cách sao chép thích hợp. `parallelPrefix` cũng sửa mảng tại chỗ.
+`parallelSort` and `parallelSetAll` update **the passed-in array**, without automatically creating a copy. To preserve the input, use `clone()` or an appropriate copy method. `parallelPrefix` also modifies the array in place.
 
-## 2. ForkJoin common pool là gì?
+## 2. What Is the ForkJoin Common Pool?
 
-`ForkJoinPool` là cơ chế thực thi các tác vụ dạng chia nhỏ rồi hợp nhất (*fork/join*) trong `java.util.concurrent`. Nó hỗ trợ *work-stealing*: worker có thể lấy việc từ những worker khác khi còn công việc chưa xử lý.
+`ForkJoinPool` is an execution mechanism for divide-and-conquer (*fork/join*) tasks in `java.util.concurrent`. It supports *work-stealing*: workers can take tasks from other workers when pending work remains.
 
-`ForkJoinPool.commonPool()` là một pool **dùng chung trong JVM** cho nhiều hoạt động sử dụng cơ chế Fork/Join. Theo hợp đồng của `Arrays.parallelSort`, **ForkJoin common pool được dùng để thực thi các tác vụ song song của thuật toán này**. Khi mảng đủ nhỏ, implementation có thể chạy đường tuần tự của `Arrays.sort` thay vì tạo nhiều tác vụ Fork/Join.
+`ForkJoinPool.commonPool()` is a pool **shared across the JVM** by many activities using the Fork/Join mechanism. Per the `Arrays.parallelSort` contract, **the ForkJoin common pool is used to execute parallel tasks for this algorithm**. When an array is small enough, the implementation can take the sequential `Arrays.sort` path instead of spawning Fork/Join tasks.
 
-Sơ đồ ý tưởng khi sắp xếp mảng:
+Conceptual diagram for sorting an array:
 
 ```text
-Mảng gốc
+Original array
    |
-   +-- chia đoạn trái --------> worker A: sort đoạn trái
+   +-- split left segment --------> worker A: sort left segment
    |
-   +-- chia đoạn phải --------> worker B: sort đoạn phải
+   +-- split right segment -------> worker B: sort right segment
                                                |
-                hợp nhất hai đoạn đã sort <----+
+                merge both sorted segments <---+
                            |
-                      mảng đã sort
+                      sorted array
 ```
 
-Hình này chỉ minh họa quy trình; số tác vụ, số nhánh, thứ tự xử lý và mức độ song song phụ thuộc JDK, kích thước và môi trường.
+This figure only illustrates the workflow; task count, branch count, execution order, and degree of parallelism depend on the JDK, size, and environment.
 
-### 2.1. Dùng chung pool có hệ quả gì?
+### 2.1. What Are the Consequences of Sharing the Pool?
 
-- **Không có một worker mới dành riêng cho mỗi phần tử.** Nhiều phần tử được xử lý trong một tác vụ; task scheduling không miễn phí.
-- **Pool có thể đang bận** vì công việc Fork/Join khác. Nếu những tác vụ đó cũng cần CPU hoặc bị chặn, độ trễ xử lý mảng có thể tăng.
-- **Có tranh chấp CPU, cache và băng thông bộ nhớ.** Thêm worker không bảo đảm nhiều dữ liệu được xử lý hơn mỗi giây.
-- **Nhiều request cùng gọi thao tác song song** có thể khiến throughput toàn dịch vụ kém hơn dù từng request riêng lẻ chạy tốt trong bài thử cô lập.
-- **Pool không phải transaction manager.** Một tác vụ lỗi không làm mọi thay đổi mảng tự động rollback.
-- **Không thể truyền riêng một `Executor`/`ForkJoinPool` vào `Arrays.parallelSort(a)`** qua overload chuẩn. Nếu hệ thống cần tài nguyên/cách ly nghiêm ngặt, phải cân nhắc thiết kế xử lý song song khác thay vì giả định có tham số pool ẩn.
+- **There is no dedicated new worker per element.** Many elements are handled within one task; task scheduling is not free.
+- **The pool may already be busy** with other Fork/Join work. If those tasks also demand CPU or block, array-processing latency can increase.
+- **There is contention for CPU, caches, and memory bandwidth.** Adding workers does not guarantee more data processed per second.
+- **Multiple requests calling parallel operations concurrently** can degrade overall service throughput even when each individual request performs well in an isolated test.
+- **The pool is not a transaction manager.** A failing task does not automatically roll back array mutations.
+- **You cannot pass a custom `Executor`/`ForkJoinPool` to `Arrays.parallelSort(a)`** via standard overloads. If a system requires strict resource isolation, consider a different parallel architecture instead of assuming a hidden pool parameter exists.
 
-Một số API khác trong Java cũng có thể sử dụng common pool theo cơ chế và điều kiện riêng; không suy ra **mọi** tác vụ chạy bất đồng bộ đều mặc định dùng chung pool đó.
+Some other Java APIs may also use the common pool under their own mechanisms and conditions; do not infer that **all** asynchronous tasks default to sharing that pool.
 
-### 2.2. Xem thông tin pool, nhưng đừng suy diễn speedup
+### 2.2. Inspecting Pool Info, Without Inferring Speedup
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -73,93 +73,93 @@ int visibleProcessors =
     Runtime.getRuntime().availableProcessors();
 ```
 
-Đây là đoạn mã minh họa đặt trong method. `getCommonPoolParallelism()` mô tả mức **parallelism mục tiêu** của common pool, không phải số worker đang chạy thao tác hiện tại. `availableProcessors()` là số bộ xử lý JVM nhìn thấy ở môi trường đó, **không phải** lượng CPU rảnh hay hệ số tăng tốc bảo đảm.
+This is an illustrative snippet inside a method. `getCommonPoolParallelism()` describes the **target parallelism** level of the common pool, not how many workers are running the current operation. `availableProcessors()` is the processor count visible to the JVM in that environment, **not** idle CPU capacity or a guaranteed speedup factor.
 
-Cấu hình runtime, CPU quota/container, số request đồng thời và các tác vụ khác đều tác động đến công suất thực có. Không điều chỉnh thuộc tính toàn JVM `java.util.concurrent.ForkJoinPool.common.parallelism` một cách tùy tiện chỉ để làm nhanh một mảng: nó ảnh hưởng tài nguyên dùng chung, và việc cấu hình/quan sát pool thay đổi theo JDK.
+Runtime configuration, container CPU quotas, concurrent requests, and other workloads all impact actual available capacity. Do not arbitrarily tune the JVM-wide `java.util.concurrent.ForkJoinPool.common.parallelism` property just to speed up one array: it affects a shared resource, and pool configuration/observability details vary across JDKs.
 
-## 3. Phân rã chi phí song song: chia việc, điều phối, gộp và bộ nhớ
+## 3. Breaking Down Parallel Costs: Splitting, Scheduling, Merging, and Memory
 
-Với thao tác tuần tự, chi phí chủ yếu là thuật toán xử lý mảng. Với thao tác song song, phải cộng thêm những khoản khác:
+With sequential operations, cost comes mainly from the array algorithm itself. With parallel operations, additional terms apply:
 
 ```text
-T_tuan_tu ≈ T_thuat_toan_tuan_tu
+T_sequential ≈ T_sequential_algorithm
 
-T_song_song ≈ T_chia_doan
-            + T_dieu_phoi_ForkJoin
-            + T_thuat_toan_tren_cac_nhanh
-            + T_hop_nhat
-            + T_bo_nho_dong_bo_va_tranh_chap
+T_parallel   ≈ T_splitting
+             + T_ForkJoin_scheduling
+             + T_branch_work
+             + T_merging
+             + T_memory_sync_and_contention
 ```
 
-Mô hình định tính khác:
+Another qualitative model:
 
 ```text
 T_parallel ≈ Overhead + Work / P_effective + Merge + MemoryCost
 
-P_effective <=? số lõi khả dụng, thường thấp hơn mức lý tưởng;
-không có công thức đơn giản dự báo chính xác mọi loại mảng.
+P_effective <=? available cores, often below the ideal;
+no simple formula accurately predicts all array types.
 ```
 
-Các thành phần cụ thể:
+Concrete cost components:
 
-1. **Chia mảng:** tính các đoạn con, tạo/điều phối task và xác định khi nào cần dừng chia.
-2. **Fork/Join scheduling:** đẩy task vào hàng đợi, lấy việc, đồng bộ điểm hoàn thành; work-stealing có ích nhưng không miễn phí.
-3. **Làm việc trên nhánh:** sắp từng phần mảng, gọi comparator hoặc tạo giá trị từ generator.
-4. **Hợp nhất:** với `parallelSort`, các đoạn đã sắp cần được merge; đây là công việc thực sự và có chi phí bộ nhớ.
-5. **Bộ nhớ đệm và băng thông:** nhiều worker đọc/ghi mảng lớn có thể làm tăng cache misses hoặc bão hòa memory bandwidth.
-6. **Cạnh tranh với việc khác:** common pool cùng CPU có thể đang phục vụ những đoạn khác của ứng dụng; tác động tăng mạnh dưới tải đồng thời.
-7. **Cấp phát và GC:** sắp xếp song song có thể dùng vùng làm việc bổ sung; với kiểu đối tượng, comparator hoặc key extractor cũng có thể tạo object tạm.
+1. **Splitting the array:** calculating subranges, creating/dispatching tasks, and deciding when to stop splitting.
+2. **Fork/Join scheduling:** pushing tasks to queues, stealing work, synchronizing join points; work-stealing helps, yet is not free.
+3. **Work on branches:** sorting subranges, invoking comparators, or computing values from generators.
+4. **Merging:** for `parallelSort`, sorted subarrays must be merged; this is real work and carries memory cost.
+5. **Caches and bandwidth:** multiple workers reading/writing large arrays can increase cache misses or saturate memory bandwidth.
+6. **Contention with other work:** the common pool and CPUs may be serving other parts of the application; impact grows sharply under concurrent load.
+7. **Allocation and GC:** parallel sorting may use extra working buffers; for object types, comparators or key extractors can also allocate temporary objects.
 
-**Đánh đổi quan trọng:** sắp xếp song song không nhất thiết tiết kiệm **tổng lượng CPU**. Nó có thể rút ngắn *latency* một phép sort bằng cách dùng **nhiều CPU đồng thời hơn**, làm ảnh hưởng throughput và latency của các request khác.
+**Important trade-off:** parallel sorting does not necessarily save **total CPU time**. It can reduce the *latency* of a single sort by consuming **more CPUs simultaneously**, affecting throughput and latency of other requests.
 
-### 3.1. Chi phí bộ nhớ của `Arrays.parallelSort`
+### 3.1. Memory Cost of `Arrays.parallelSort`
 
-Tài liệu `Arrays.parallelSort` mô tả thuật toán dạng **parallel sort-merge**, có thể cần vùng nhớ làm việc bổ sung **không vượt quá kích thước mảng hoặc vùng mảng đang sắp**, theo cách mô tả của overload tương ứng.
+`Arrays.parallelSort` documentation describes a **parallel sort-merge** algorithm, which may require additional working storage **not exceeding the size of the array or range being sorted**, as stated in the corresponding overloads.
 
-Do đó phải cân nhắc ngân sách RAM khi sắp nhiều mảng lớn đồng thời. Không chỉ xem số lõi CPU: giới hạn heap, GC và vùng đệm dùng để merge có thể quyết định liệu phương án song song có phù hợp.
+Therefore, consider the RAM budget when sorting multiple large arrays concurrently. Do not look only at CPU cores: heap limits, GC, and merge buffers can determine whether parallelism is viable.
 
-`Arrays.sort` cũng có thể cần bộ nhớ tạm tùy kiểu mảng và triển khai; không khẳng định nó tuyệt đối không cấp phát. Chỉ có thể kết luận phương án phù hợp sau khi tính cả chi phí bộ nhớ thực tế.
+`Arrays.sort` can also require temporary memory depending on array type and implementation; do not claim it allocates strictly zero memory. Choose the right approach only after accounting for actual memory cost.
 
-## 4. “Ngưỡng dữ liệu phù hợp” là ngưỡng nào?
+## 4. Which "Appropriate Data Threshold" Do You Mean?
 
-Có **hai khái niệm khác nhau** thường bị đánh đồng:
+There are **two distinct concepts** frequently conflated:
 
-### 4.1. Ngưỡng phân chia bên trong implementation
+### 4.1. Internal Splitting Threshold in the Implementation
 
-Trong mô tả `Arrays.parallelSort`, khi kích thước đoạn xuống tới **minimum granularity**, thuật toán sắp đoạn đó bằng `Arrays.sort`. Nếu mảng ban đầu nhỏ hơn ngưỡng phân chia, đường xử lý có thể chính là sắp xếp tuần tự.
+In the `Arrays.parallelSort` specification, when subarray size reaches a **minimum granularity**, the algorithm sorts that subarray using `Arrays.sort`. If the initial array is smaller than the splitting threshold, execution can directly take the sequential path.
 
-Đây là **chi tiết thuật toán được mô tả bởi JDK**, không phải cấu hình ứng dụng công khai hay cam kết rằng “trên ngưỡng là nhanh hơn”. Kích thước cụ thể, lượng task và heuristics có thể khác giữa phiên bản JDK, kiểu mảng hoặc môi trường. Không hard-code một số rút ra từ mã nguồn JDK để làm **ngưỡng nghiệp vụ phổ quát**.
+This is an **algorithmic detail described by the JDK**, not a public application setting or a guarantee that "above the threshold is faster". Exact sizes, task counts, and heuristics vary across JDK versions, array types, and environments. Do not hard-code a constant read from JDK source code as a **universal business threshold**.
 
-### 4.2. Điểm hòa vốn hiệu năng của ứng dụng
+### 4.2. The Application's Performance Break-Even Point
 
-Điểm hòa vốn (*break-even point*) là kích thước hoặc khối lượng công việc tại đó:
+The *break-even point* is the size or workload at which:
 
 ```text
-Thời gian parallel (bao gồm overhead)
+Parallel time (including overhead)
            <
-Thời gian sequential
+Sequential time
 ```
 
-Ngưỡng thực tế phụ thuộc ít nhất:
+The actual threshold depends on at least:
 
-- **Số phần tử `N`** và loại mảng: `int[]`, `long[]`, `double[]`, `String[]`, đối tượng tùy biến.
-- **Chi phí so sánh:** so số nguyên rẻ; comparator tính nhiều trường hoặc trích thuộc tính phức tạp có thể nặng hơn.
-- **Dạng dữ liệu:** ngẫu nhiên, đã tăng/giảm, gần như đã sắp, có rất nhiều phần tử trùng nhau.
-- **Mức song song hiệu dụng:** lõi CPU, giới hạn container, tải common pool và scheduler.
-- **Chi phí bộ nhớ:** kích thước mảng, vùng đệm merge, GC và memory bandwidth.
-- **Mục tiêu đo:** latency một lần xử lý, throughput theo giây, p95/p99 dưới tải hay mức sử dụng CPU.
+- **Element count `N`** and array type: `int[]`, `long[]`, `double[]`, `String[]`, custom objects.
+- **Comparison cost:** comparing integers is cheap; comparators computing multiple fields or complex attribute extraction can be heavier.
+- **Data distribution:** random, ascending/descending, nearly sorted, or heavily duplicated values.
+- **Effective parallelism:** CPU cores, container limits, common pool load, and scheduler.
+- **Memory cost:** array size, merge buffers, GC, and memory bandwidth.
+- **Measurement goal:** single-operation latency, throughput per second, p95/p99 under load, or CPU utilization.
 
-Một tập dữ liệu `N=100_000` có thể là ứng viên tốt ở máy đa lõi ít tải nhưng không hiệu quả trong container giới hạn CPU hoặc dịch vụ đang bão hòa. Vì vậy, **đo kiểm bằng nhiều kích thước dữ liệu** mới xác định được ngưỡng vận hành.
+A dataset of `N=100_000` might be a good candidate on an unloaded multi-core machine yet ineffective in a CPU-throttled container or saturated service. Thus, **benchmarking across multiple data sizes** is what establishes an operational threshold.
 
-### 4.3. Không dùng một ngưỡng cho tất cả API
+### 4.3. Do Not Use One Threshold Across All APIs
 
-`parallelSort` có chi phí **sort + merge**. `parallelSetAll` không cần merge dữ liệu theo thứ tự sắp xếp, nhưng nếu generator chỉ trả `i+1`, phép toán quá nhẹ và có thể thua `setAll`. `parallelPrefix` cần phối hợp các phần kết quả lũy tích, nên điểm hòa vốn lại khác.
+`parallelSort` pays **sort + merge** overhead. `parallelSetAll` does not merge elements into sorted order, yet if the generator just returns `i+1`, the work is too trivial and can lose to `setAll`. `parallelPrefix` coordinates cumulative partial results, giving yet another break-even point.
 
-Cùng `N` không đồng nghĩa cùng workload. Thay vì “mảng bao nhiêu phần tử?”, hãy hỏi “mỗi phần tử tốn bao nhiêu CPU, dữ liệu dễ chia không, và cần gộp theo thuật toán nào?”.
+The same `N` does not imply the same workload. Instead of asking "how many elements in the array?", ask "how much CPU does each element cost, is the work cleanly splittable, and what merging does the algorithm require?".
 
-## 5. `Arrays.sort` và `Arrays.parallelSort`: lựa chọn theo dữ liệu
+## 5. `Arrays.sort` and `Arrays.parallelSort`: Choosing by Data
 
-### 5.1. So sánh trực tiếp trên mảng primitive
+### 5.1. Direct Comparison on Primitive Arrays
 
 ```java
 int[] original = {5, 1, 4, 2, 3};
@@ -172,27 +172,27 @@ Arrays.parallelSort(parallel);
 boolean same = Arrays.equals(sequential, parallel); // true
 ```
 
-Đây là snippet trong một method (cần `import java.util.Arrays;`). Hai kết quả đều `[1,2,3,4,5]`. `clone()` quan trọng vì cả `sort` và `parallelSort` đều biến đổi mảng truyền vào; nếu dùng cùng một mảng để chạy bản tuần tự trước rồi song song sau thì hai lần chạy **không cùng đầu vào** nữa.
+This is a snippet inside a method (requiring `import java.util.Arrays;`). Both results are `[1,2,3,4,5]`. `clone()` matters because both `sort` and `parallelSort` mutate the passed array; running sequential first and parallel second on the same array means the two runs **no longer have the same input**.
 
-Với primitive, thứ tự mặc định là thứ tự số tương ứng; một số kiểu như `float`/`double` có thêm quy tắc so sánh với `NaN` và số không có dấu, phải theo hợp đồng `Arrays.sort`, không tự thay bằng `a < b` đơn giản.
+For primitives, the default order is the corresponding numeric order; types like `float`/`double` add comparison rules for `NaN` and signed zero, so follow the `Arrays.sort` contract instead of substituting a naive `a < b`.
 
-### 5.2. Sắp xếp mảng đối tượng và chi phí comparator
+### 5.2. Sorting Object Arrays and Comparator Cost
 
 ```java
-Employee[] employees = { /* cac Employee hop le */ };
+Employee[] employees = { /* valid Employees */ };
 
 Arrays.parallelSort(employees,
     Comparator.comparingInt(Employee::score)
               .thenComparing(Employee::id));
 ```
 
-Đây là **snippet minh họa**, yêu cầu lớp `Employee` có `score()` và `id()`, và các import `Arrays`, `Comparator`. Nếu comparator rất nhẹ, overhead chia/merge có thể trội với mảng nhỏ. Nếu comparator nặng, phần công việc trên mỗi nhánh nhiều hơn nhưng phải bảo đảm comparator đúng hợp đồng, **stateless**, không làm thay đổi input hoặc dữ liệu được so sánh.
+This is an **illustrative snippet**, requiring an `Employee` class with `score()` and `id()`, plus imports for `Arrays` and `Comparator`. If the comparator is very light, splitting/merging overhead may dominate on small arrays. If the comparator is heavy, each branch does more work, provided the comparator is contract-compliant, **stateless**, and does not mutate inputs or compared data.
 
-`Arrays.parallelSort(T[], Comparator)` **bảo đảm stable sort**: các phần tử comparator coi là bằng nhau (`compare == 0`) giữ thứ tự tương đối ban đầu. Nhưng “ổn định” không có nghĩa comparator tự tách hai đối tượng khác ID cùng điểm; nếu nghiệp vụ cần thứ tự duy nhất, thêm tie-breaker rõ ràng.
+`Arrays.parallelSort(T[], Comparator)` **guarantees a stable sort**: elements considered equal by the comparator (`compare == 0`) keep their initial relative order. Yet "stable" does not mean the comparator automatically breaks ties between distinct IDs with equal scores; if business rules need a unique order, add an explicit tie-breaker.
 
-Để tránh boxing khi so sánh trường số nguyên, `Comparator.comparingInt` thường phù hợp hơn `Comparator.comparing` với key kiểu `Integer`, tuy nhiên tác động hiệu năng vẫn cần đo.
+To avoid boxing when comparing integer fields, `Comparator.comparingInt` is usually preferable to `Comparator.comparing` with `Integer` keys, though actual performance impact still needs measurement.
 
-### 5.3. Sắp xếp một đoạn: `fromIndex` bao gồm, `toIndex` loại trừ
+### 5.3. Sorting a Range: `fromIndex` Inclusive, `toIndex` Exclusive
 
 ```java
 int[] a = {9, 5, 4, 1, 8};
@@ -200,17 +200,17 @@ Arrays.parallelSort(a, 1, 4);
 // a = [9, 1, 4, 5, 8]
 ```
 
-Chỉ phần tử tại vị trí `1,2,3` được sắp. Không có bảo đảm `parallel` tốt hơn khi khoảng ngắn; trên thực tế đoạn nhỏ thường là trường hợp nên ưu tiên đường tuần tự khi có quyền lựa chọn.
+Only elements at indices `1,2,3` are sorted. There is no guarantee `parallel` is better for short ranges; in practice, small ranges are usually where sequential execution should be preferred when you have the choice.
 
-### 5.4. Dạng dữ liệu khác nhau cho kết quả tốc độ khác nhau
+### 5.4. Different Data Distributions Yield Different Speeds
 
-Mảng gần như đã sắp có thể cho `Arrays.sort` (đặc biệt với kiểu object) cơ hội tận dụng cấu trúc dữ liệu; với mảng ngẫu nhiên lớn, song song có thể có lợi hơn. Mảng có phần tử trùng nhiều, comparator phức tạp hoặc giá trị object lớn có thể thay đổi chi phí gộp và cache.
+Nearly sorted arrays can give `Arrays.sort` (especially for objects) opportunities to exploit existing structure; on large random arrays, parallel may gain more. Arrays with many duplicates, complex comparators, or large object values change merge and cache costs.
 
-Vì vậy bài benchmark nên thử **nhiều phân phối**, không tạo một mảng random duy nhất rồi tuyên bố ngưỡng chung.
+Therefore, benchmarks should test **multiple distributions**, rather than generating one random array and declaring a universal threshold.
 
-## 6. `Arrays.parallelSetAll` và `Arrays.parallelPrefix`: cùng mảng nhưng khác chi phí
+## 6. `Arrays.parallelSetAll` and `Arrays.parallelPrefix`: Same Arrays, Different Costs
 
-### 6.1. `parallelSetAll`: generator tính từng vị trí
+### 6.1. `parallelSetAll`: Generator Computes Each Position
 
 ```java
 int[] values = new int[6];
@@ -218,22 +218,22 @@ Arrays.parallelSetAll(values, index -> index * index);
 // [0, 1, 4, 9, 16, 25]
 ```
 
-`parallelSetAll` gọi generator theo chỉ số để gán giá trị trong mảng. Generator nên là **hàm xác định từ chỉ số/đầu vào bất biến**, không phụ thuộc thứ tự thread hoặc biến đếm chia sẻ. Nếu dùng generator quá rẻ, overhead song song có thể lớn hơn mọi công việc hữu ích.
+`parallelSetAll` invokes the generator by index to assign values in the array. The generator should be a **deterministic function of the index and immutable inputs**, independent of thread order or shared counters. If the generator is too cheap, parallel overhead can outweigh all useful work.
 
-**Không nên:**
+**Avoid:**
 
 ```java
 AtomicInteger counter = new AtomicInteger();
 Arrays.parallelSetAll(values, i -> counter.getAndIncrement());
 ```
 
-Đây là đoạn minh họa dùng `AtomicInteger`, không phải mô hình tối ưu. Kết quả ở từng vị trí phụ thuộc thứ tự thực thi các callback, nên không còn là một hàm theo chỉ số dễ kiểm tra. Atomic chỉ giải quyết tính nguyên tử của biến đếm, không giúp thứ tự được xác định; contention trên một biến chia sẻ cũng làm giảm lợi ích. Muốn `values[i] = i`, hãy dùng trực tiếp `i -> i`.
+This snippet illustrates using `AtomicInteger`, not an optimal pattern. Per-slot results depend on callback execution order, so it is no longer a verifiable function of the index. Atomicity only protects the counter update, without making ordering deterministic; contention on a shared variable also hurts performance. To get `values[i] = i`, write `i -> i` directly.
 
-Theo tài liệu API, nếu generator ném exception, `parallelSetAll` truyền tiếp exception dạng unchecked và **mảng có thể ở trạng thái không xác định** sau khi dừng; không mong chờ rollback. Với nghiệp vụ cần all-or-nothing, tính trên mảng tạm rồi chỉ công bố kết quả sau khi thành công.
+Per the API docs, if the generator throws an exception, `parallelSetAll` propagates an unchecked exception and **the array may be left in an indeterminate state** upon termination; do not expect rollback. Where all-or-nothing is needed, compute into a temporary array and publish only after success.
 
-### 6.2. `parallelPrefix`: điều kiện phép toán kết hợp được
+### 6.2. `parallelPrefix`: Associative Operator Requirement
 
-`parallelPrefix` tính tổng lũy tích (prefix scan):
+`parallelPrefix` computes cumulative totals (prefix scan):
 
 ```java
 int[] prefix = {1, 2, 3, 4, 5};
@@ -241,30 +241,30 @@ Arrays.parallelPrefix(prefix, Integer::sum);
 // [1, 3, 6, 10, 15]
 ```
 
-Giá trị ở vị trí `i` là phép tích lũy từ phần tử đầu đến phần tử `i`. Để chia đoạn và gộp mà không làm đổi ngữ nghĩa, toán tử phải **associative**:
+The value at index `i` is the accumulation from the first element through index `i`. To split ranges and combine results without changing semantics, the operator must be **associative**:
 
 ```text
 op(op(a,b),c) == op(a,op(b,c))
 ```
 
-Các phép cộng số nguyên trên miền dữ liệu có kiểm soát và các phép tính tổng nhóm thích hợp là những ứng viên thông dụng. **Phép trừ** không kết hợp: `(10-3)-2 = 5` trong khi `10-(3-2) = 9`, nên không dùng `(a,b)->a-b` cho prefix song song nếu cần kết quả tuần tự tương ứng. Toán tử cũng phải tránh side effect vì có thể được gọi trong những cách phân hoạch khác nhau.
+Integer additions over controlled data ranges and suitable associative aggregations are common candidates. **Subtraction** is non-associative: `(10-3)-2 = 5` whereas `10-(3-2) = 9`, so do not pass `(a,b)->a-b` to parallel prefix when expecting sequential equivalence. The operator must also avoid side effects because it may run under varying partitions.
 
-**Số thực:** phép cộng `double`/`float` có làm tròn và không kết hợp một cách chính xác; tài liệu `parallelPrefix(double[])` cho phép kết quả có sai khác với cách cộng tuần tự. Khi cần kết quả thập phân chính xác, lựa chọn mô hình dữ liệu hoặc phép tổng hợp phù hợp, không dựa vào số thread.
+**Floating-point:** `double`/`float` addition involves rounding and is not strictly associative; `parallelPrefix(double[])` documentation permits results differing from sequential addition. When exact decimal results are required, pick an appropriate data model or aggregation method instead of relying on thread counts.
 
-Nếu bài toán chỉ cần **một tổng cuối cùng**, `Arrays.stream(a).asLongStream().sum()` (với `int[]`) có thể diễn đạt đúng ý nghĩa mà không cần tính toàn bộ prefix. Nếu muốn tổng số nguyên lớn, tránh tràn `int` bằng cách mở rộng kiểu hoặc kiểm soát miền giá trị.
+If the problem needs only **a single final sum**, `Arrays.stream(a).asLongStream().sum()` (for `int[]`) expresses that intent directly without computing an entire prefix array. To avoid `int` overflow on large sums, widen types or constrain value ranges.
 
-## 7. Ví dụ Java hoàn chỉnh: kết quả đúng không chứng minh tăng tốc
+## 7. Complete Java Example: Correct Output Does Not Prove Speedup
 
-Mã dưới đây chỉ sử dụng API từ Java 8, chạy được trên các JDK hiện đại. Nó kiểm tra:
+The code below uses only Java 8 APIs and runs on modern JDKs. It verifies:
 
-1. `Arrays.sort` và `Arrays.parallelSort` cho cùng thứ tự trên **hai bản sao cùng dữ liệu**.
-2. Mảng gốc vẫn giữ nguyên khi sắp xếp bản sao.
-3. `parallelSort` hoạt động đúng với mảng nhỏ và vùng chỉ số `[fromIndex,toIndex)`.
-4. Sắp xếp **stable** của mảng đối tượng khi nhiều phần tử có cùng điểm.
-5. `parallelSetAll` và `parallelPrefix` cho kết quả dự đoán được với hàm thuần túy và phép toán kết hợp.
-6. Có thể quan sát thông số parallelism mục tiêu mà **không lấy nó làm kết luận hiệu năng**.
+1. `Arrays.sort` and `Arrays.parallelSort` yield identical order on **two copies of the same data**.
+2. The original array stays intact when sorting copies.
+3. `parallelSort` works properly on small arrays and index range `[fromIndex,toIndex)`.
+4. **Stable** object sorting when multiple elements share the same score.
+5. `parallelSetAll` and `parallelPrefix` produce predictable results with pure functions and associative operators.
+6. Observing target parallelism without **using it as a performance conclusion**.
 
-Tạo file **ArrayCommonPoolThresholdDemo.java**:
+Create the file **`ArrayCommonPoolThresholdDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -307,7 +307,7 @@ public class ArrayCommonPoolThresholdDemo {
     public static void main(String[] args) {
         int[] original = new int[20_000];
 
-        // Khoi tao co the lap lai, khong dung random khong seed.
+        // Deterministic initialization, avoiding unseeded randomness.
         Arrays.setAll(original,
             i -> ((i * 37 + 11) % 10_007) - 5_000);
 
@@ -317,22 +317,22 @@ public class ArrayCommonPoolThresholdDemo {
         Arrays.sort(sequential);
         Arrays.parallelSort(parallel);
 
-        System.out.println("Sort cho cung ket qua: "
+        System.out.println("Sort gives same result: "
             + Arrays.equals(sequential, parallel));
-        System.out.println("Ket qua da tang dan: "
+        System.out.println("Result is non-decreasing: "
             + nonDecreasing(parallel));
-        System.out.println("Tong gia tri duoc giu: "
+        System.out.println("Total value preserved: "
             + (checksum(original) == checksum(parallel)));
-        System.out.println("Mang goc khong bi sort: "
+        System.out.println("Original array untouched: "
             + !Arrays.equals(original, sequential));
 
         int[] small = {5, -3, 1, 5, 0};
         Arrays.parallelSort(small);
-        System.out.println("Mang nho: " + Arrays.toString(small));
+        System.out.println("Small array: " + Arrays.toString(small));
 
         int[] range = {9, 4, 7, 2, 8};
         Arrays.parallelSort(range, 1, 4);
-        System.out.println("Sap xep doan [1,4): "
+        System.out.println("Sorted range [1,4): "
             + Arrays.toString(range));
 
         Student[] students = {
@@ -343,7 +343,7 @@ public class ArrayCommonPoolThresholdDemo {
         };
         Arrays.parallelSort(students,
             Comparator.comparingInt(s -> s.score));
-        System.out.println("Sort object stable: "
+        System.out.println("Stable object sort: "
             + Arrays.toString(students));
 
         int[] generated = new int[6];
@@ -363,62 +363,62 @@ public class ArrayCommonPoolThresholdDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ArrayCommonPoolThresholdDemo.java
 java ArrayCommonPoolThresholdDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
-Sort cho cung ket qua: true
-Ket qua da tang dan: true
-Tong gia tri duoc giu: true
-Mang goc khong bi sort: true
-Mang nho: [-3, 0, 1, 5, 5]
-Sap xep doan [1,4): [9, 2, 4, 7, 8]
-Sort object stable: [Hoa:88, Lan:90, Binh:90, An:95]
+Sort gives same result: true
+Result is non-decreasing: true
+Total value preserved: true
+Original array untouched: true
+Small array: [-3, 0, 1, 5, 5]
+Sorted range [1,4): [9, 2, 4, 7, 8]
+Stable object sort: [Hoa:88, Lan:90, Binh:90, An:95]
 parallelSetAll: [0, 1, 4, 9, 16, 25]
 parallelPrefix: [1, 3, 6, 10, 15]
 Common parallelism >= 1: true
 ```
 
-**Vì sao kết quả đáng tin?**
+**Why are the results reliable?**
 
-- `Arrays.setAll` tạo đầu vào xác định. Hai thuật toán sort chạy trên **hai bản sao** giống nhau; `Arrays.equals` xác minh toàn bộ thứ tự kết quả, thay vì chỉ so hai số tổng.
-- So sánh tổng bằng `long` kiểm tra không làm mất giá trị trong ví dụ; nó là phép kiểm tra bổ sung, không thay thế kiểm tra toàn mảng.
-- `Arrays.parallelSort(range,1,4)` chỉ tác động chỉ số `1,2,3`. Kết quả vùng khác phải được giữ nguyên.
-- `Comparator.comparingInt(Student::score)` chỉ so điểm. Thứ tự `Lan` trước `Binh` được giữ lại khi cùng điểm `90`, minh họa stable sort.
-- `parallelSetAll` dùng generator theo **chỉ số**; kết quả không phụ thuộc lịch chạy. `parallelPrefix` dùng phép cộng kết hợp nên cho prefix dự đoán được.
-- `ForkJoinPool.getCommonPoolParallelism()` chỉ xác nhận JVM báo mức parallelism mục tiêu hợp lệ; không chứng minh có nhiều thread chạy, không chứng minh nhanh hơn.
+- `Arrays.setAll` creates deterministic input. Both sorting algorithms run on **two identical copies**; `Arrays.equals` checks the entire resulting order rather than only comparing sums.
+- Comparing checksums in `long` checks that no values were lost in the example; it is an auxiliary check, not a substitute for checking the full array.
+- `Arrays.parallelSort(range,1,4)` affects only indices `1,2,3`. Other regions must stay unchanged.
+- `Comparator.comparingInt(Student::score)` compares only scores. The order `Lan` before `Binh` is preserved for the tied score `90`, illustrating stable sort.
+- `parallelSetAll` uses an **index-based** generator; output does not depend on execution schedule. `parallelPrefix` uses associative addition, producing predictable prefixes.
+- `ForkJoinPool.getCommonPoolParallelism()` only verifies that the JVM reports a valid target parallelism level; it proves neither multi-thread execution nor faster speed.
 
-Chương trình **không in thời gian** vì không có “stdout hiệu năng chuẩn” chung cho mọi máy. Nó được thiết kế để xác minh **tính đúng đắn** trước khi đo tốc độ.
+The program **does not print timings** because there is no universal "standard performance stdout" across all machines. It is designed to verify **correctness** before measuring speed.
 
-## 8. Benchmark để tìm điểm hòa vốn thực tế
+## 8. Benchmarking to Find the Practical Break-Even Point
 
-Để trả lời “mảng đủ lớn là bao nhiêu?”, cần benchmark trên **dữ liệu và môi trường của chính ứng dụng**.
+To answer "how big is big enough?", benchmark on **your own application's data and environment**.
 
-### 8.1. Thiết lập ma trận thí nghiệm
+### 8.1. Setting Up an Experiment Matrix
 
-Thay đổi có kiểm soát các yếu tố:
+Vary factors in a controlled manner:
 
-| Yếu tố | Các trường hợp nên thử | Câu hỏi |
+| Factor | Cases to test | Question |
 | --- | --- | --- |
-| Kích thước | `256`, `2_048`, `16_384`, `131_072`, `1_048_576` hoặc kích thước thực tế | Khi nào chi phí song song được bù? |
-| Kiểu mảng | `int[]`, `long[]`, `double[]`, `T[]` | Primitive và object có cùng điểm hòa vốn không? |
-| Phân bố | Ngẫu nhiên có seed, đã sort, gần sort, nhiều giá trị trùng | Dạng nào ảnh hưởng sort/merge? |
-| Comparator | Số nguyên nhẹ, nhiều trường, so chuỗi, chi phí CPU lớn | Cường độ công việc có thay đổi ngưỡng không? |
-| CPU | Giới hạn 1–2 vCPU, nhiều CPU rảnh, CPU đang bão hòa | Có lợi khi song song hiệu dụng thấp không? |
-| Tải | Chỉ một phép sort, nhiều request cùng lúc | Có tăng latency tail hoặc giảm throughput không? |
-| Tài nguyên | Heap, allocation rate, GC, bandwidth | Memory overhead có làm kết quả kém đi không? |
+| Size | `256`, `2_048`, `16_384`, `131_072`, `1_048_576`, or real sizes | When is parallel overhead paid back? |
+| Array type | `int[]`, `long[]`, `double[]`, `T[]` | Do primitives and objects share the same break-even point? |
+| Distribution | Seeded random, sorted, nearly sorted, many duplicates | Which shapes affect sort/merge? |
+| Comparator | Light integer, multi-field, string compare, high CPU cost | Does work intensity shift the threshold? |
+| CPU | Limited 1–2 vCPUs, many idle CPUs, saturated CPU | Does it help when effective parallelism is low? |
+| Load | Single sort operation, many concurrent requests | Does it raise tail latency or hurt throughput? |
+| Resources | Heap, allocation rate, GC, bandwidth | Does memory overhead degrade results? |
 
-Các kích thước ở bảng **chỉ là điểm thử nghiệm mẫu**, không phải ngưỡng Java cam kết. Mỗi phép toán (`sort`, `setAll`, `prefix`) cần được đo riêng.
+The sizes in the table **are only sample test points**, not Java-guaranteed thresholds. Each operation (`sort`, `setAll`, `prefix`) must be measured separately.
 
-### 8.2. Đo công bằng: cùng dữ liệu đầu vào, không sort một mảng hai lần
+### 8.2. Fair Measurement: Identical Input Data, Never Sort an Array Twice
 
-**Sai:**
+**Wrong:**
 
 ```java
 long start1 = System.nanoTime();
@@ -426,13 +426,13 @@ Arrays.sort(data);
 long t1 = System.nanoTime() - start1;
 
 long start2 = System.nanoTime();
-Arrays.parallelSort(data); // data da duoc sort tu lan dau!
+Arrays.parallelSort(data); // data was already sorted by the first call!
 long t2 = System.nanoTime() - start2;
 ```
 
-Đây là **minh họa sai**, giả sử có biến `int[] data`. Hai lần chạy xử lý hai trạng thái đầu vào khác nhau. Đừng kết luận từ `t1` và `t2`.
+This is a **wrong illustration**, assuming variable `int[] data`. The two runs process two different input states. Draw no conclusions from `t1` and `t2`.
 
-**Đúng về tính công bằng đầu vào:**
+**Fair input setup:**
 
 ```java
 int[] copyA = data.clone();
@@ -451,134 +451,134 @@ if (!Arrays.equals(copyA, copyB)) {
 }
 ```
 
-Đây là snippet trong một method cần `data`, import `Arrays`. Nó tốt hơn vì hai phương án nhận **cùng dữ liệu** và việc clone diễn ra trước khi bắt đầu đo. Tuy nhiên, đây vẫn chỉ là **một phép đo thô**: JIT, warm-up, GC, CPU scaling, scheduler và nội dung cache có thể khiến số đo dao động. Với môi trường sản xuất còn phải tính cả chi phí copy nếu thiết kế ứng dụng đòi giữ bản gốc.
+This is a snippet inside a method needing `data` and `import Arrays`. It is better because both methods receive **identical data** and cloning happens before timing begins. However, this is still only **a rough measurement**: JIT, warm-up, GC, CPU scaling, scheduler, and cache state can make measurements fluctuate. For production environments, also account for copy cost if application design requires preserving the original.
 
-### 8.3. Dùng JMH cho microbenchmark đáng tin
+### 8.3. Use JMH for Reliable Microbenchmarks
 
-**JMH (Java Microbenchmark Harness)** là công cụ phù hợp khi muốn đo chênh lệch của các thao tác Java rất ngắn. Một phương án benchmark hợp lệ thường:
+**JMH (Java Microbenchmark Harness)** is the appropriate tool when measuring differences between very short Java operations. A valid benchmark setup typically:
 
-1. Chuẩn bị dữ liệu trong `@Setup` theo size/config đã chọn, seed cố định và phân bố đại diện.
-2. Với mỗi lần đo `sort`, sử dụng **một bản sao chưa sắp**; không đo liên tiếp trên cùng mảng đã sort.
-3. So sánh `Arrays.sort` và `Arrays.parallelSort` trong cùng điều kiện thử. Nếu benchmark bao gồm chi phí clone ở mỗi invocation, phải **nêu rõ** kết quả là tổng chi phí clone + sort cho cả hai phương án.
-4. Có warm-up, nhiều iteration đo và nhiều fork để hạn chế ảnh hưởng trạng thái JIT/JVM.
-5. Tránh dead-code elimination: đưa kết quả vào cơ chế tiêu thụ kết quả của JMH hoặc trả kết quả benchmark một cách phù hợp.
-6. Tách thử nghiệm **latency cô lập** và **throughput dưới tải đồng thời**. Common pool có thể trông nhanh khi chỉ có một tác vụ nhưng cạnh tranh khi có nhiều request.
-7. Ghi JDK, OS, số vCPU/CPU quota, heap, GC, độ song song common pool và kích thước dữ liệu để tái lập phép thử.
+1. Prepares data in `@Setup` for the chosen size/config, with a fixed seed and representative distribution.
+2. Uses **an unsorted copy** for each `sort` measurement; never runs repeatedly on the already-sorted array.
+3. Compares `Arrays.sort` and `Arrays.parallelSort` under identical conditions. If the benchmark includes `clone` cost per invocation, **explicitly state** that the result measures total clone + sort cost for both options.
+4. Includes warm-up, multiple measurement iterations, and multiple forks to reduce JIT/JVM state bias.
+5. Avoids dead-code elimination: feeds results into JMH's consumption mechanism or returns benchmark outputs properly.
+6. Separates **isolated latency** from **throughput under concurrent load**. The common pool can look fast for a single task yet contend under concurrent requests.
+7. Records JDK, OS, vCPU count/CPU quota, heap, GC, common pool parallelism, and data sizes for reproducibility.
 
-Nếu chưa có JMH, `System.nanoTime()` có thể giúp khám phá sơ bộ, **không** nên dùng một phép đo duy nhất để đưa ra kết luận tuyệt đối.
+Without JMH, `System.nanoTime()` can assist preliminary exploration, yet **must not** be used from a single run to draw absolute conclusions.
 
-### 8.4. Tính speedup và chọn ngưỡng có biên an toàn
+### 8.4. Computing Speedup and Choosing a Threshold with a Safety Margin
 
 ```text
 speedup = T_sequential / T_parallel
 
-speedup > 1  -> parallel nhanh hơn trong phép đo đó
-speedup = 1  -> tương đương trong phép đo đó
-speedup < 1  -> parallel chậm hơn trong phép đo đó
+speedup > 1  -> parallel was faster in that measurement
+speedup = 1  -> equivalent in that measurement
+speedup < 1  -> parallel was slower in that measurement
 ```
 
-Ví dụ **giả định, không phải benchmark thực tế**:
+**Hypothetical example, not a real benchmark:**
 
-| Kích thước | Tuần tự | Song song | Speedup |
+| Size | Sequential | Parallel | Speedup |
 | --- | ---: | ---: | ---: |
-| `1_000` | 0,1 ms | 0,6 ms | 0,17× |
-| `100_000` | 8 ms | 6 ms | 1,33× |
-| `1_000_000` | 100 ms | 42 ms | 2,38× |
+| `1_000` | 0.1 ms | 0.6 ms | 0.17× |
+| `100_000` | 8 ms | 6 ms | 1.33× |
+| `1_000_000` | 100 ms | 42 ms | 2.38× |
 
-Từ bảng minh họa này **không thể kết luận một ngưỡng chung** cho mọi loại mảng. Ngay với một ứng dụng, chọn điểm chuyển chế độ chỉ khi nhiều lần đo cho mức lợi ích **rõ hơn nhiễu**, tiêu thụ CPU/bộ nhớ chấp nhận được và tải thực tế còn phù hợp. Có thể thêm một vùng đệm an toàn (*safety margin*) để tránh chuyển trạng thái theo dao động nhỏ của số liệu.
+From this illustrative table, **you cannot conclude a universal threshold** for all array types. Even for one application, choose a switching point only when repeated runs show gains **well above noise**, CPU/memory usage is acceptable, and real load remains suitable. Adding a *safety margin* helps avoid mode thrashing from minor metric fluctuations.
 
-Một ứng dụng có thể chủ động chọn `Arrays.sort` với input nhỏ, và `Arrays.parallelSort` khi input lớn **theo ngưỡng được kiểm chứng**. Đừng phụ thuộc vào một con số đo trên laptop nếu triển khai trên máy chủ hoặc container khác.
+An application can actively pick `Arrays.sort` for small inputs and `Arrays.parallelSort` for large inputs **per a verified threshold**. Do not rely on a number measured on a laptop if deploying on servers or different containers.
 
-## 9. Khi common pool bị cạnh tranh: nhìn vào toàn hệ thống
+## 9. When the Common Pool Is Contended: Looking at the Whole System
 
-Giả sử dịch vụ web đồng thời xử lý nhiều request; mỗi request có một mảng vài trăm nghìn phần tử. Trong bài benchmark đơn lẻ, `parallelSort` có thể giảm latency. Nhưng nếu nhiều request cùng làm vậy, tất cả cùng cần CPU và có thể tranh common pool, dẫn đến:
+Suppose a web service handles many concurrent requests, each with an array of a few hundred thousand elements. In a single-request benchmark, `parallelSort` might lower latency. Yet when many requests do so simultaneously, all demand CPU and can contend for the common pool, causing:
 
-- Tăng thời gian chờ task hoặc bão hòa CPU.
-- Tăng memory bandwidth/GC do nhiều vùng làm việc song song.
-- Latency của request khác dao động, đặc biệt ở p95/p99.
-- Throughput toàn hệ thống không tăng, thậm chí giảm, dù một phép sort chạy độc lập nhanh hơn.
+- Increased task queuing delays or CPU saturation.
+- Increased memory bandwidth/GC pressure from multiple concurrent merge buffers.
+- Latency jitter on other requests, especially at p95/p99.
+- Flat or lower total system throughput, even though an isolated sort ran faster.
 
-Vì thế phải tách hai mục tiêu:
+Therefore, separate two goals:
 
-- **Latency một thao tác:** `parallelSort` có giảm thời gian hoàn thành một mảng khi hệ thống ít tải không?
-- **Throughput một dịch vụ:** với tải đồng thời, tổng số request/giây và độ ổn định latency có tốt hơn không?
+- **Single-operation latency:** does `parallelSort` reduce completion time for one array when the system is lightly loaded?
+- **Service throughput:** under concurrent load, are total requests/second and latency stability better?
 
-Không có một lựa chọn luôn tối ưu cả hai. Nếu cần **giới hạn đồng thời hoặc cách ly tài nguyên**, có thể giữ `Arrays.sort` theo request hoặc chuyển sang kiến trúc tác vụ có executor riêng và backpressure. Bản thân `Arrays.parallelSort` không nhận executor do ứng dụng truyền vào; không mô tả nó như có thể “đổi common pool” bằng một overload không tồn tại.
+No single choice optimizes both in every case. When you need **concurrency limits or resource isolation**, you can keep per-request `Arrays.sort` or move to an architecture with a dedicated executor and backpressure. `Arrays.parallelSort` itself does not accept a caller-supplied executor; never describe it as able to "swap the common pool" via a nonexistent overload.
 
-`ForkJoinPool` thích hợp với tác vụ tính toán chia nhỏ CPU; các công việc blocking I/O kéo dài trong cùng môi trường có thể làm worker khó duy trì độ song song hiệu dụng. Đừng dùng việc tăng parallelism trên toàn JVM để che giấu bottleneck I/O.
+`ForkJoinPool` fits CPU-bound divide-and-conquer work; long-running blocking I/O in the same pool can hinder workers from maintaining effective parallelism. Do not increase JVM-wide parallelism to mask I/O bottlenecks.
 
-## 10. Các tình huống quyết định
+## 10. Decision Scenarios
 
-| Bài toán thực tế | Nhận định ban đầu | Phương án kiểm chứng |
+| Practical problem | Initial hypothesis | Verification plan |
 | --- | --- | --- |
-| Sort `int[]` vài chục/vài trăm phần tử | Tác vụ rất nhỏ; chi phí song song khó bù | Bắt đầu với `Arrays.sort` |
-| Sort `int[]` hàng triệu phần tử ngẫu nhiên | Có cơ hội tận dụng nhiều lõi | Benchmark `sort` vs `parallelSort` cùng input |
-| Sort mảng đối tượng với comparator nhiều trường | Công việc mỗi so sánh có thể nặng; comparator phải thuần túy | Đo cả comparator cost, GC và tính stable |
-| Sort mảng đã gần đúng thứ tự | Thuật toán tuần tự có thể tận dụng cấu trúc dữ liệu | Thử phân bố gần sort, không chỉ random |
-| Điền mảng bằng `i -> i * 2` | Generator rất nhẹ | `Arrays.setAll` thường là baseline hợp lý |
-| Điền giá trị bằng phép tính CPU độc lập nặng | Có nhiều công việc trên từng chỉ số | Thử `parallelSetAll` sau khi kiểm tra tính thuần túy |
-| Tính prefix tổng trên mảng lớn | Toán tử cộng kết hợp; mục tiêu là tất cả prefix | So vòng lặp và `parallelPrefix` |
-| Chỉ cần tổng cuối, không cần prefix | Tạo toàn bộ prefix là việc thừa | Dùng phép tổng trực tiếp thích hợp |
-| Dịch vụ xử lý nhiều mảng cùng lúc | Cạnh tranh common pool, CPU, bộ nhớ | Đo throughput và tail latency toàn dịch vụ |
-| Container bị quota CPU nhỏ | Ít song song hiệu dụng | Ưu tiên benchmark trực tiếp trên môi trường deploy |
+| Sort `int[]` of tens/hundreds of elements | Very small task; parallel cost unlikely to pay off | Start with `Arrays.sort` |
+| Sort `int[]` of millions of random elements | Opportunity to utilize multiple cores | Benchmark `sort` vs `parallelSort` on same input |
+| Sort object array with multi-field comparator | Per-comparison work may be heavy; comparator must be pure | Measure comparator cost, GC, and stability |
+| Sort nearly ordered array | Sequential algorithm can leverage structure | Test nearly-sorted distributions, not just random |
+| Fill array with `i -> i * 2` | Very light generator | `Arrays.setAll` is usually a sound baseline |
+| Fill values with heavy independent CPU math | Substantial work per index | Try `parallelSetAll` after verifying purity |
+| Compute prefix sums on large array | Associative addition; all prefixes needed | Compare loop vs `parallelPrefix` |
+| Need only final sum, not prefixes | Building full prefix array is wasted work | Use direct sum API appropriately |
+| Service handling many arrays concurrently | Common pool, CPU, and memory contention | Measure service-wide throughput and tail latency |
+| Container with small CPU quota | Little effective parallelism | Prioritize benchmarking directly in target environment |
 
-Các nhận định ở bảng chỉ là **giả thuyết kỹ thuật**, không thay thế số liệu thực tế.
+The hypotheses in the table are only **engineering hypotheses**, not substitutes for real measurements.
 
-## 11. Những lỗi phổ biến cần tránh
+## 11. Common Mistakes to Avoid
 
-### 11.1. Dùng “mốc nội bộ JDK” làm quy tắc nghiệp vụ
+### 11.1. Treating "JDK Internal Milestones" as Business Rules
 
-`Arrays.parallelSort` có ngưỡng chia nhỏ để tránh tạo quá nhiều tác vụ, nhưng con số đó không phải một hứa hẹn speedup. Không viết `if (n >= SOME_JDK_INTERNAL_NUMBER)` chỉ vì thấy hằng số tương ứng trong source của một bản JDK.
+`Arrays.parallelSort` has a splitting threshold to avoid creating excessive tasks, yet that number is not a speedup promise. Do not write `if (n >= SOME_JDK_INTERNAL_NUMBER)` just because you saw that constant in a particular JDK's source code.
 
-### 11.2. Đo trên mảng đã sắp từ phép thử trước
+### 11.2. Measuring on an Array Already Sorted by the Previous Run
 
-`sort` sửa mảng tại chỗ. Benchmark phải clone/reset input để hai phương án được đo cùng trạng thái.
+`sort` mutates the array in place. Benchmarks must clone/reset inputs so both approaches are measured on identical starting states.
 
-### 11.3. Kết luận chỉ từ `getCommonPoolParallelism()`
+### 11.3. Concluding Solely from `getCommonPoolParallelism()`
 
-Mức song song mục tiêu không cho biết CPU còn rảnh, lượng task thực tế đã chia, queue contention hay tốc độ dữ liệu. Không in một số parallelism rồi suy ra speedup xấp xỉ số đó.
+Target parallelism does not tell you how much CPU is free, how many tasks actually split, queue contention, or data speed. Do not print the parallelism number and assume speedup scales by that factor.
 
-### 11.4. Generator hoặc comparator có side effect
+### 11.4. Generators or Comparators with Side Effects
 
-`Arrays.parallelSetAll(a, i -> sharedCounter++)` vừa không an toàn vừa phụ thuộc thứ tự. Comparator thay đổi trạng thái dữ liệu trong khi so sánh có thể vi phạm hợp đồng và làm sort sai. Dùng hàm xác định, không can thiệp vào nguồn đang được thuật toán xử lý.
+`Arrays.parallelSetAll(a, i -> sharedCounter++)` is both unsafe and order-dependent. A comparator mutating state during comparisons can violate its contract and mis-sort. Use deterministic functions that do not interfere with the source being processed.
 
-### 11.5. `parallelPrefix` với phép toán không kết hợp
+### 11.5. `parallelPrefix` with Non-Associative Operations
 
-Phép trừ, chia hoặc phép cộng `double` cần xem xét kỹ: kết quả có thể khác phép tích lũy tuần tự do cách nhóm/độ chính xác. Chọn phép toán có ngữ nghĩa phù hợp và kiểm thử dữ liệu biên.
+Subtraction, division, or `double` addition require careful review: results may diverge from sequential accumulation due to grouping or precision. Choose operators with appropriate semantics and test edge data.
 
-### 11.6. Quên chi phí bộ nhớ và tải đồng thời
+### 11.6. Forgetting Memory Cost and Concurrent Load
 
-Một mảng lớn có thể tận dụng nhiều lõi nhưng đòi thêm vùng làm việc. Khi xử lý nhiều mảng đồng thời, RAM, GC và common pool contention đều cần đo; thời gian một thao tác giảm không bảo đảm throughput tốt hơn.
+One large array may utilize multiple cores, yet requires extra working storage. When processing many arrays concurrently, RAM, GC, and common pool contention all need measurement; lower single-operation latency does not guarantee better throughput.
 
-### 11.7. Tưởng mọi lời gọi “parallel” bắt buộc dùng nhiều worker
+### 11.7. Thinking Every "parallel" Call Forces Multiple Workers
 
-Implementation có thể chọn đường tuần tự cho dữ liệu quá nhỏ, máy giới hạn CPU hoặc điều kiện cụ thể. API tên `parallelSort` cam kết **kết quả sắp xếp đúng**, không cam kết số thread đã thực thi hay phần trăm cải thiện hiệu năng.
+The implementation may choose a sequential path for small data, CPU-limited machines, or specific conditions. An API named `parallelSort` promises **correct sorted output**, not a specific worker thread count or fixed percentage speedup.
 
-### 11.8. Thử dữ liệu không đại diện
+### 11.8. Testing Unrepresentative Data
 
-Các mảng phân bố ngẫu nhiên không giống mảng gần sắp, nhiều giá trị trùng hoặc object comparator phức tạp. Benchmark phải gần với dữ liệu sản xuất và có tái lập.
+Random distributions do not resemble nearly-sorted data, high-duplicate arrays, or complex object comparators. Benchmarks must match production data and be reproducible.
 
-## 12. Checklist trước khi chọn `parallel`
+## 12. Pre-Selection Checklist for `parallel`
 
-1. **Đúng API:** cần sort, setAll hay prefix? Có cần làm thay đổi mảng gốc không?
-2. **Đúng kết quả:** sort tuần tự/song song cho mảng bằng nhau? Comparator có tính nhất quán? Prefix có toán tử kết hợp và không side effect?
-3. **Nguồn công việc:** bao nhiêu phần tử, loại mảng gì, comparator/generator nặng tới đâu?
-4. **Dạng dữ liệu:** random, tăng, giảm, gần sort, nhiều duplicate, có null hoặc dữ liệu biên?
-5. **Chi phí pool:** có chia được hiệu quả, overhead khởi tạo task và merge có lớn không?
-6. **Tài nguyên:** CPU/vCPU thực sự sẵn, heap, bandwidth, common pool đang có tải?
-7. **Benchmark công bằng:** hai bản sao cùng input; warm-up, nhiều iteration/fork, kiểm tra output?
-8. **Mục tiêu:** ưu tiên latency thao tác riêng hay throughput/p95 của cả dịch vụ?
-9. **Ngưỡng:** kết quả có đủ rõ rệt, ổn định qua nhiều tải/JDK để đặt threshold vận hành?
-10. **Giám sát:** nếu dữ liệu/phần cứng/tải thay đổi, có đo lại và điều chỉnh quyết định không?
+1. **Right API:** need `sort`, `setAll`, or `prefix`? Should the original array be mutated?
+2. **Right result:** do sequential/parallel sorts produce equal arrays? Is the comparator consistent? Is the prefix operator associative and side-effect-free?
+3. **Workload:** how many elements, what array type, how heavy is the comparator/generator?
+4. **Data shape:** random, ascending, descending, nearly sorted, many duplicates, nulls, or boundary values?
+5. **Pool overhead:** does it split well, and are task creation and merge overheads significant?
+6. **Resources:** actual available CPUs/vCPUs, heap, bandwidth, current common pool load?
+7. **Fair benchmark:** two copies of identical input; warm-up, multiple iterations/forks, output validation?
+8. **Goal:** optimizing single-operation latency or overall service throughput/p95?
+9. **Threshold:** are gains clear and stable enough across loads/JDKs to set an operational threshold?
+10. **Monitoring:** if data, hardware, or load changes, will you re-measure and adjust?
 
-**Kết luận:** Với mảng, hãy coi `Arrays.sort` và các phép toán tuần tự như **đường baseline cần đo**, không phải phương án “lạc hậu”. `Arrays.parallelSort`, `Arrays.parallelSetAll` và `Arrays.parallelPrefix` là API hiện đại hữu ích khi workload đủ lớn, phép tính chia được và tài nguyên song song thật sự có lợi. **Ngưỡng phù hợp phải được quyết định từ benchmark và yêu cầu toàn hệ thống**, không lấy từ tên hàm hay hằng số nội bộ của một phiên bản JVM.
+**Conclusion:** For arrays, treat `Arrays.sort` and sequential operations as the **baseline to measure against**, not "obsolete" approaches. `Arrays.parallelSort`, `Arrays.parallelSetAll`, and `Arrays.parallelPrefix` are valuable modern APIs when workloads are large enough, computations are splittable, and parallel resources genuinely help. **Appropriate thresholds must come from benchmarks and system-wide requirements**, not from method names or internal constants of one JVM version.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-Các API và hợp đồng trong bài có từ Java 8 và vẫn được duy trì; tài liệu JDK hiện đại mô tả chi tiết:
+The APIs and contracts in this lesson date from Java 8 and continue to be maintained; modern JDK documentation provides full details:
 
-- [`Arrays` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): `sort`, `parallelSort`, minimum granularity, ForkJoin common pool, `setAll`, `parallelSetAll` và `parallelPrefix`.
-- [`ForkJoinPool` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): common pool, work-stealing, parallelism và đặc tính tài nguyên.
-- [`Comparator` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): yêu cầu tính nhất quán của comparator khi sort object.
-- [`IntStream` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html): các phép tính số không yêu cầu tạo toàn bộ mảng prefix.
-- [JMH — OpenJDK Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): phương pháp đo microbenchmark với warm-up, measurement và forks.
+- [`Arrays` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): `sort`, `parallelSort`, minimum granularity, ForkJoin common pool, `setAll`, `parallelSetAll`, and `parallelPrefix`.
+- [`ForkJoinPool` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): common pool, work-stealing, parallelism, and resource characteristics.
+- [`Comparator` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): comparator consistency requirements when sorting objects.
+- [`IntStream` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html): numeric operations without needing to allocate a full prefix array.
+- [JMH — OpenJDK Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): microbenchmark methodology with warm-up, measurement, and forks.

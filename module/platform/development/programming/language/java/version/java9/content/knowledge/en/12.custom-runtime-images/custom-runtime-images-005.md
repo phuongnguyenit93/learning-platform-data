@@ -1,32 +1,32 @@
-# Đưa nhà cung cấp dịch vụ vào image với `--bind-services`
+# Including Service Providers in an Image with `--bind-services`
 
-## 1. Vì sao cần `--bind-services`?
+## 1. Why Is `--bind-services` Needed?
 
-Khi tạo runtime image bằng `jlink`, công cụ chỉ đưa vào các module thuộc đồ thị module đã được phân giải, cùng những dependency cần thiết. Một module cung cấp dịch vụ thường không được module ứng dụng `requires` trực tiếp: ứng dụng chỉ phụ thuộc vào interface dịch vụ và tìm implementation bằng `ServiceLoader` lúc chạy.
+When creating a runtime image with `jlink`, the tool only includes modules belonging to the resolved module graph along with their required dependencies. A module providing a service is usually not directly required via `requires` by the application module: the application depends only on the service interface and discovers implementations with `ServiceLoader` at runtime.
 
-Điều này tạo ra một khoảng cách giữa hai thời điểm:
+This creates a gap between two phases:
 
-- **Lúc chạy ứng dụng:** `ServiceLoader` tìm các implementation đã được đăng ký và có mặt trong runtime.
-- **Lúc tạo image:** `jlink` phải biết module provider nào cần được đưa vào image. Chỉ có file JAR của provider trên module path chưa đủ để bảo đảm nó được liên kết.
+- **At application runtime:** `ServiceLoader` discovers implementations that are registered and present in the runtime.
+- **At image creation time:** `jlink` must know which provider modules need to be included in the image. Simply having the provider's JAR file on the module path is not enough to guarantee it gets linked.
 
-Tùy chọn `--bind-services` yêu cầu `jlink` phân giải cả các module cung cấp những service mà các module trong đồ thị hiện tại khai báo sử dụng. Các module provider và dependency của chúng được đưa vào image. Cơ chế này dựa trên khai báo service của hệ module, nên ứng dụng không cần phụ thuộc trực tiếp vào từng implementation.
+The `--bind-services` option instructs `jlink` to also resolve modules that provide services declared as used by modules in the current graph. Those provider modules and their dependencies are included in the image. This mechanism relies on the module system's service declarations, so the application does not need to depend directly on each implementation.
 
-`--bind-services` được hỗ trợ từ Java 9 và vẫn là tùy chọn hợp lệ trong các JDK hiện hành. Ví dụ bên dưới dùng cú pháp module ổn định và có thể biên dịch bằng JDK 17 trở lên.
+`--bind-services` has been supported since Java 9 and remains a valid option in current JDKs. The example below uses stable module syntax and can be compiled with JDK 17 or later.
 
-## 2. Bốn thành phần cần phân biệt
+## 2. Four Components to Distinguish
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `uses <Service>` | Module tiêu thụ khai báo loại service mà nó cần. |
-| `provides <Service> with <Provider>` | Module provider đăng ký implementation cho service. |
-| `ServiceLoader.load(Service.class)` | Mã ứng dụng tìm và khởi tạo các provider có trong runtime. |
-| `jlink --bind-services` | Khi liên kết image, tìm provider cho các service được khai báo `uses` và đưa provider cùng dependency vào image. |
+| `uses <Service>` | Consumer module declares the type of service it needs. |
+| `provides <Service> with <Provider>` | Provider module registers an implementation for the service. |
+| `ServiceLoader.load(Service.class)` | Application code discovers and instantiates providers available in the runtime. |
+| `jlink --bind-services` | During image linking, finds providers for services declared with `uses` and includes those providers and their dependencies in the image. |
 
-Module ứng dụng cần `requires` module chứa interface service. Nó khai báo `uses` cho interface đó, nhưng không cần `requires` module provider. Đây là điểm giúp thay implementation mà không phải sửa dependency trực tiếp của ứng dụng.
+The application module must `requires` the module containing the service interface. It declares `uses` for that interface, but does not need to `requires` the provider module. This is what allows swapping implementations without modifying the application's direct dependencies.
 
-## 3. Ví dụ với ba module
+## 3. Three-Module Example
 
-Ta tạo một service `GreetingService`, một module ứng dụng tiêu thụ service và một module cung cấp implementation.
+Let's create a `GreetingService` service, an application module that consumes the service, and a module that provides the implementation.
 
 ```text
 src/
@@ -41,7 +41,7 @@ src/
     └── com/acme/provider/EnglishGreetingService.java
 ```
 
-**Module chứa interface — `com.acme.spi/module-info.java`:**
+**Interface module — `com.acme.spi/module-info.java`:**
 
 ```java
 module com.acme.spi {
@@ -59,7 +59,7 @@ public interface GreetingService {
 }
 ```
 
-**Module ứng dụng — `com.acme.app/module-info.java`:**
+**Application module — `com.acme.app/module-info.java`:**
 
 ```java
 module com.acme.app {
@@ -68,9 +68,9 @@ module com.acme.app {
 }
 ```
 
-Dòng `uses` là khai báo quan trọng đối với module ứng dụng. Nó cho hệ module biết ứng dụng cần các provider của `GreetingService`.
+The `uses` line is the crucial declaration for the application module. It tells the module system that the application needs providers of `GreetingService`.
 
-**Ứng dụng — `Main.java`:**
+**Application — `Main.java`:**
 
 ```java
 package com.acme.app;
@@ -89,9 +89,9 @@ public class Main {
 }
 ```
 
-Ứng dụng chỉ biết interface `GreetingService`. Nó không import `EnglishGreetingService` và không khai báo `requires com.acme.provider`.
+The application knows only the `GreetingService` interface. It does not import `EnglishGreetingService` and does not declare `requires com.acme.provider`.
 
-**Module provider — `com.acme.provider/module-info.java`:**
+**Provider module — `com.acme.provider/module-info.java`:**
 
 ```java
 module com.acme.provider {
@@ -101,7 +101,7 @@ module com.acme.provider {
 }
 ```
 
-Khai báo `provides ... with ...` đăng ký implementation với hệ module. Package chứa lớp provider không cần `exports` chỉ để `ServiceLoader` sử dụng provider đã khai báo.
+The `provides ... with ...` declaration registers the implementation with the module system. The package containing the provider class does not need `exports` merely for `ServiceLoader` to use the declared provider.
 
 **Implementation — `EnglishGreetingService.java`:**
 
@@ -118,11 +118,11 @@ public class EnglishGreetingService implements GreetingService {
 }
 ```
 
-Lớp provider trong ví dụ là `public` và có constructor không tham số mặc định. Đây là dạng provider đơn giản mà `ServiceLoader` có thể khởi tạo.
+The provider class in this example is `public` and has a default no-argument constructor. This is the simple provider form that `ServiceLoader` can instantiate.
 
-## 4. Biên dịch module và tạo runtime image
+## 4. Compiling Modules and Creating the Runtime Image
 
-Đứng tại thư mục chứa `src/`, chạy bằng PowerShell trên Windows với một JDK đầy đủ. Biến `JAVA_HOME` cần trỏ đến thư mục JDK để đường dẫn `jmods` tồn tại.
+From the directory containing `src/`, run in PowerShell on Windows with a full JDK. The `JAVA_HOME` variable must point to the JDK directory so the `jmods` path exists.
 
 ```powershell
 New-Item -ItemType Directory -Force mods | Out-Null
@@ -134,71 +134,71 @@ jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.acme.app --bin
 .\runtime-image\bin\java -m com.acme.app/com.acme.app.Main
 ```
 
-`javac` biên dịch ba module vào `mods/`. Khi chạy `jlink`: 
+`javac` compiles the three modules into `mods/`. When running `jlink`:
 
-1. `--module-path` chỉ ra module hệ thống của JDK và các module ứng dụng vừa biên dịch.
-2. `--add-modules com.acme.app` chọn module ứng dụng làm root của đồ thị cần liên kết.
-3. `--bind-services` tìm module provider phù hợp với các khai báo `uses` trong đồ thị đã phân giải.
-4. `--output runtime-image` tạo runtime image riêng chứa ứng dụng, service API, provider được tìm thấy và các dependency cần thiết.
+1. `--module-path` points to the JDK system modules and the newly compiled application modules.
+2. `--add-modules com.acme.app` selects the application module as the root of the graph to link.
+3. `--bind-services` finds provider modules matching the `uses` declarations in the resolved graph.
+4. `--output runtime-image` creates a custom runtime image containing the application, service API, discovered provider, and required dependencies.
 
-Kết quả chạy chương trình:
+Program output:
 
 ```text
 Hello, Java 9!
 ```
 
-Thư mục `runtime-image` phải chưa tồn tại hoặc đang rỗng khi chạy `jlink`. Trên Linux/macOS, dấu phân cách các phần tử của `--module-path` là `:`, ví dụ `"$JAVA_HOME/jmods:mods"`; trên Windows là `;` như lệnh PowerShell ở trên.
+The `runtime-image` directory must not already exist or must be empty when running `jlink`. On Linux/macOS, the separator between `--module-path` entries is `:`, for example `"$JAVA_HOME/jmods:mods"`; on Windows it is `;` as shown in the PowerShell command above.
 
-## 5. Điều gì xảy ra nếu bỏ `--bind-services`?
+## 5. What Happens If `--bind-services` Is Omitted?
 
-Nếu chỉ chạy:
+If you only run:
 
 ```powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.acme.app --output runtime-without-binding
 ```
 
-thì `com.acme.app` và dependency `com.acme.spi` được liên kết, nhưng `com.acme.provider` không tự trở thành dependency chỉ vì module đó đang có mặt trong `mods/`. Khi chạy image này, `ServiceLoader` không tìm thấy provider; ví dụ trên sẽ ném `IllegalStateException` với thông báo `No provider found`.
+then `com.acme.app` and its dependency `com.acme.spi` are linked, but `com.acme.provider` does not automatically become a dependency just because that module is present in `mods/`. When running this image, `ServiceLoader` finds no provider; the example above will throw `IllegalStateException` with the message `No provider found`.
 
-Có thể yêu cầu đưa provider vào một cách tường minh:
+You can explicitly request the provider to be included:
 
 ```powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.acme.app,com.acme.provider --output runtime-with-explicit-provider
 ```
 
-Hai cách giải quyết hai nhu cầu khác nhau:
+These two approaches address different needs:
 
-- Dùng `--bind-services` khi muốn liên kết các provider theo khai báo service, đặc biệt khi có nhiều implementation hoặc provider có dependency riêng.
-- Dùng `--add-modules` khi đã biết chính xác module nào phải có trong image và muốn chỉ định chúng trực tiếp.
+- Use `--bind-services` when you want to link providers according to service declarations, especially when there are multiple implementations or providers have their own dependencies.
+- Use `--add-modules` when you already know the exact modules that must be in the image and want to specify them directly.
 
-`--bind-services` không đưa mọi module trên module path vào image. Nó chỉ bổ sung các module provider phù hợp với service được các module trong đồ thị phân giải khai báo sử dụng, cùng dependency của các provider đó.
+`--bind-services` does not put every module on the module path into the image. It only adds provider modules matching services declared as used by modules in the resolved graph, along with those providers' dependencies.
 
-## 6. Những điều kiện để service được tìm thấy
+## 6. Conditions for Services to Be Discovered
 
-- **Module tiêu thụ phải khai báo `uses`.** Với module có tên, gọi `ServiceLoader.load(...)` mà thiếu khai báo `uses` tương ứng có thể dẫn đến `ServiceConfigurationError` vì module không khai báo quyền sử dụng service đó.
-- **Module provider phải khai báo `provides`.** Tên service và implementation phải khớp với interface mà ứng dụng sử dụng.
-- **Provider phải nằm trên module path khi chạy `jlink`.** `--bind-services` không thể tìm một module không có trong các nguồn module được cung cấp.
-- **Provider phải là module có thể liên kết.** `jlink` tạo image từ các module; một JAR chỉ chạy trên classpath hoặc automatic module không trở thành module có thể liên kết chỉ nhờ có file `META-INF/services`.
-- **Phải kiểm tra dependency của provider.** Nếu một provider cần module khác, module đó cũng phải có trên module path để `jlink` phân giải thành công.
-- **Không dựa vào thứ tự provider.** Nếu có nhiều implementation, `ServiceLoader` có thể trả về nhiều provider. Ví dụ dùng `findFirst()` chỉ để minh họa trường hợp có một provider; không nên xem thứ tự tìm thấy là quy tắc chọn provider ổn định.
+- **The consumer module must declare `uses`.** For a named module, calling `ServiceLoader.load(...)` without a matching `uses` declaration can result in `ServiceConfigurationError` because the module did not declare permission to use that service.
+- **The provider module must declare `provides`.** The service name and implementation must match the interface the application uses.
+- **The provider must be on the module path when running `jlink`.** `--bind-services` cannot locate a module that is not present in the provided module sources.
+- **The provider must be a linkable module.** `jlink` builds images from modules; a classpath-only JAR or automatic module does not become a linkable module merely by having a `META-INF/services` file.
+- **Provider dependencies must be checked.** If a provider needs another module, that module must also be on the module path for `jlink` to resolve successfully.
+- **Do not rely on provider ordering.** When multiple implementations exist, `ServiceLoader` can return multiple providers. The example's use of `findFirst()` only illustrates the single-provider case; do not treat discovery order as a stable provider selection rule.
 
-Việc thêm `--bind-services` có thể làm image lớn hơn vì các provider và dependency của chúng được đưa vào runtime. Nếu muốn image nhỏ, hãy kiểm tra service nào thực sự được khai báo `uses`, provider nào có mặt trên module path và liệu có thể chọn một tập provider hẹp hơn hay không.
+Adding `--bind-services` can make the image larger because providers and their dependencies are included in the runtime. If you want a smaller image, check which services actually declare `uses`, which providers are present on the module path, and whether a narrower set of providers can be chosen.
 
-## 7. Cách xử lý lỗi thường gặp
+## 7. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| `ServiceLoader` không tìm thấy provider | Kiểm tra `uses`, `provides`, service type, module path và việc dùng `--bind-services` hoặc `--add-modules`. |
-| `ServiceConfigurationError` báo module không khai báo `uses` | Bổ sung `uses <Service>` vào `module-info.java` của module gọi `ServiceLoader`. |
-| `jlink` báo không tìm thấy module provider | Kiểm tra module đã biên dịch, tên module trong `module-info.java` và đường dẫn `mods/` trong `--module-path`. |
-| `jlink` báo lỗi khi liên kết một JAR thư viện | Kiểm tra JAR đó có phải explicit module hay không; `jlink` không đóng gói trực tiếp thư viện chỉ nằm trên classpath. |
-| Image chạy được nhưng provider không xuất hiện | Xác nhận provider khai báo đúng `provides`, service được module ứng dụng khai báo `uses`, rồi tạo lại image với `--bind-services` hoặc chỉ định provider bằng `--add-modules`. |
+| `ServiceLoader` finds no provider | Check `uses`, `provides`, service type, module path, and usage of `--bind-services` or `--add-modules`. |
+| `ServiceConfigurationError` reports module does not declare `uses` | Add `uses <Service>` to `module-info.java` of the module calling `ServiceLoader`. |
+| `jlink` reports provider module not found | Check that the module is compiled, the module name in `module-info.java`, and the `mods/` path in `--module-path`. |
+| `jlink` reports an error when linking a library JAR | Check whether that JAR is an explicit module; `jlink` does not directly package classpath-only libraries. |
+| Image runs, yet provider does not appear | Verify the provider declares `provides` properly, the service is declared with `uses` by the application module, then rebuild the image with `--bind-services` or specify the provider via `--add-modules`. |
 
-## 8. Checklist trước khi phát hành image
+## 8. Pre-Release Image Checklist
 
-1. Module ứng dụng `requires` module chứa service interface và khai báo `uses` cho interface đó.
-2. Mỗi module provider khai báo đúng `provides <Service> with <Provider>`.
-3. Các module provider và dependency của chúng có trong module path của lệnh `jlink`.
-4. Chọn `--bind-services` để tự động liên kết provider theo service, hoặc dùng `--add-modules` để chỉ định provider cụ thể.
-5. Chạy ứng dụng bằng Java nằm trong runtime image vừa tạo và kiểm tra kết quả service thực tế.
+1. The application module `requires` the module containing the service interface and declares `uses` for that interface.
+2. Each provider module properly declares `provides <Service> with <Provider>`.
+3. The provider modules and their dependencies are on the module path of the `jlink` command.
+4. Choose `--bind-services` to automatically link providers by service, or use `--add-modules` to specify concrete providers.
+5. Run the application using the `java` inside the newly created runtime image and verify actual service behavior.
 
-`--bind-services` giải quyết việc lựa chọn module provider trong lúc tạo runtime image. `ServiceLoader` vẫn chịu trách nhiệm tìm và sử dụng implementation khi ứng dụng chạy; hai cơ chế phối hợp với nhau nhưng hoạt động ở hai giai đoạn khác nhau.
+`--bind-services` handles selecting provider modules during runtime image creation. `ServiceLoader` remains responsible for discovering and using implementations when the application runs; the two mechanisms work together, operating at different stages.

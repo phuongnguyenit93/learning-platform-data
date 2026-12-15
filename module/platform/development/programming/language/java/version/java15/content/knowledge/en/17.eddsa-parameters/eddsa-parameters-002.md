@@ -1,38 +1,38 @@
-# Chế độ thông thường, prehash và context của EdDSA trong Java 15+
+# Pure, Prehash, and Context Modes of EdDSA in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-EdDSA (*Edwards-Curve Digital Signature Algorithm*) là họ thuật toán **chữ ký số** trên các đường cong Edwards. Java 15 đưa EdDSA vào Java Cryptography Architecture (JCA) theo RFC 8032; Java 17+ tiếp tục cung cấp các API chính thức như `Signature`, `KeyPairGenerator` và `java.security.spec.EdDSAParameterSpec`.
+EdDSA (*Edwards-Curve Digital Signature Algorithm*) is a family of **digital signature** algorithms over Edwards curves. Java 15 introduced EdDSA into the Java Cryptography Architecture (JCA) per RFC 8032; Java 17+ continues to provide official APIs such as `Signature`, `KeyPairGenerator`, and `java.security.spec.EdDSAParameterSpec`.
 
-Bài này phân biệt ba khái niệm dễ lẫn:
+This lesson distinguishes three easily confused concepts:
 
-- **Chế độ thông thường (pure):** chữ ký được tạo trực tiếp theo quy trình EdDSA của biến thể đang chọn, không bật *prehash*.
-- **Prehash (ph):** thông điệp được băm theo cơ chế được định nghĩa **bên trong thuật toán EdDSA ph**, sau đó ký theo biến thể prehash với cơ chế tách miền riêng.
-- **Context:** một mảng byte tùy chọn, do giao thức quyết định và được gắn vào phép ký/xác minh để **tách miền sử dụng (domain separation)**.
+- **Pure mode:** the signature is computed directly according to the EdDSA procedure of the selected variant, without enabling *prehash*.
+- **Prehash (ph):** the message is hashed using the mechanism defined **inside the EdDSA ph algorithm**, then signed according to the prehash variant with its own domain separation mechanism.
+- **Context:** an optional byte array decided by the protocol and attached to the signing/verification operation for **domain separation**.
 
-`EdDSAParameterSpec` cho phép cấu hình hai thông tin: `prehash` (boolean) và `context` (byte array có thể vắng mặt). Kết hợp với tên thuật toán Ed25519/Ed448, các thông tin này chọn ra một trong những biến thể RFC 8032.
+`EdDSAParameterSpec` lets you configure two pieces of information: `prehash` (boolean) and `context` (a byte array that may be absent). Combined with the algorithm name Ed25519/Ed448, this information selects one of the RFC 8032 variants.
 
-**Điểm trọng tâm:** signer và verifier phải thống nhất **cùng thuật toán, khóa tương ứng, thông điệp, chế độ prehash và context**. Đổi context hoặc chế độ có thể khiến `Signature.verify(...)` trả `false` dù dùng đúng public key.
+**Key point:** signer and verifier must agree on **the same algorithm, matching keys, message, prehash mode, and context**. Changing the context or mode can cause `Signature.verify(...)` to return `false` even when using the right public key.
 
-Các tính năng này vẫn được hỗ trợ trong JDK hiện đại; bài không dùng các API legacy hoặc tùy chọn preview.
+These features remain supported in modern JDKs; this lesson does not use legacy APIs or preview options.
 
-## 2. Năm biến thể trong RFC 8032
+## 2. The Five Variants in RFC 8032
 
-RFC 8032 mô tả các biến thể `Ed25519`, `Ed25519ctx`, `Ed25519ph`, `Ed448` và `Ed448ph`. Chúng không phải năm kiểu `KeyPairGenerator` hoàn toàn tách biệt: khóa được tạo trên đường cong **Ed25519** hoặc **Ed448**, còn kiểu ký được chọn bằng **thuật toán Signature và EdDSAParameterSpec**.
+RFC 8032 describes the variants `Ed25519`, `Ed25519ctx`, `Ed25519ph`, `Ed448`, and `Ed448ph`. They are not five completely separate `KeyPairGenerator` types: keys are generated on the **Ed25519** or **Ed448** curve, while the signing mode is chosen via the **Signature algorithm and EdDSAParameterSpec**.
 
-| Biến thể RFC 8032 | Đường cong | Prehash? | Context | Ý nghĩa |
+| RFC 8032 Variant | Curve | Prehash? | Context | Meaning |
 | --- | --- | --- | --- | --- |
-| **Ed25519** (pure) | Ed25519 | `false` | **Không cung cấp** | Dạng ký Ed25519 thông thường |
-| **Ed25519ctx** | Ed25519 | `false` | **Có cung cấp** | Ed25519 có tách miền bằng context |
-| **Ed25519ph** | Ed25519 | `true` | Không hoặc có | Ed25519 dùng bước prehash SHA-512 theo RFC 8032 |
-| **Ed448** (pure) | Ed448 | `false` | Có thể rỗng hoặc có nội dung | Ed448 có cơ chế context ngay trong định nghĩa |
-| **Ed448ph** | Ed448 | `true` | Có thể rỗng hoặc có nội dung | Ed448 dùng prehash SHAKE256 theo RFC 8032 |
+| **Ed25519** (pure) | Ed25519 | `false` | **Not provided** | Standard Ed25519 signing form |
+| **Ed25519ctx** | Ed25519 | `false` | **Provided** | Ed25519 with domain separation via context |
+| **Ed25519ph** | Ed25519 | `true` | Absent or present | Ed25519 using the RFC 8032 SHA-512 prehash step |
+| **Ed448** (pure) | Ed448 | `false` | May be empty or non-empty | Ed448 includes a context mechanism directly in its definition |
+| **Ed448ph** | Ed448 | `true` | May be empty or non-empty | Ed448 using RFC 8032 SHAKE256 prehash |
 
-Các tên `"Ed25519"` và `"Ed448"` là tên thuật toán JCA dùng trong `Signature.getInstance(...)`. **Không nên suy đoán rằng `Signature.getInstance("Ed25519ph")` là tên portable**: API chuẩn dùng `Signature.getInstance("Ed25519")` rồi `setParameter(new EdDSAParameterSpec(true))` để yêu cầu prehash.
+The names `"Ed25519"` and `"Ed448"` are the JCA algorithm names used in `Signature.getInstance(...)`. **Do not assume `Signature.getInstance("Ed25519ph")` is a portable name**: the standard API uses `Signature.getInstance("Ed25519")` followed by `setParameter(new EdDSAParameterSpec(true))` to request prehash.
 
-### 2.1. Pure Ed25519 khác Ed25519ctx ngay cả khi context dài 0 byte
+### 2.1. Pure Ed25519 Differs from Ed25519ctx Even with a 0-Byte Context
 
-Trên Ed25519, Java phân biệt:
+On Ed25519, Java distinguishes:
 
 ```java
 EdDSAParameterSpec pure = new EdDSAParameterSpec(false);
@@ -40,40 +40,40 @@ EdDSAParameterSpec contextProvidedButEmpty =
         new EdDSAParameterSpec(false, new byte[0]);
 ```
 
-- Constructor một tham số **không cung cấp context** (`getContext().isEmpty()`).
-- Constructor hai tham số **có cung cấp context**, kể cả `new byte[0]` (`getContext().isPresent()` là `true`).
-- Với Ed25519 và provider JDK được kiểm chứng, chữ ký pure Ed25519 và Ed25519ctx với context rỗng **khác nhau**, do quy tắc domain separation khác nhau.
+- The one-parameter constructor **does not provide a context** (`getContext().isEmpty()`).
+- The two-parameter constructor **provides a context**, even `new byte[0]` (`getContext().isPresent()` is `true`).
+- With Ed25519 and the tested JDK provider, pure Ed25519 and Ed25519ctx with an empty context produce **different** signatures because their domain separation rules differ.
 
-RFC 8032 khuyên **không dùng context rỗng cho Ed25519ctx** khi có thể; nếu cần domain separation, hãy đặt context cụ thể, có ý nghĩa và ổn định. Đặc biệt, **đừng biến `null`/vắng mặt thành mảng rỗng một cách tự động** trong code cấu hình Ed25519.
+RFC 8032 recommends **not using an empty context for Ed25519ctx** when possible; if domain separation is needed, set a specific, meaningful, and stable context. In particular, **do not automatically convert `null`/absent into an empty array** in Ed25519 configuration code.
 
-Với Ed448, context là một phần của phép ký chuẩn ngay cả khi rỗng; trên JDK được kiểm chứng, `new EdDSAParameterSpec(false)` và `new EdDSAParameterSpec(false, new byte[0])` cho chữ ký giống nhau với cùng khóa/thông điệp. Vẫn nên chọn rõ chính sách context và kiểm thử tương thích với hệ thống đối tác.
+For Ed448, context is part of the standard signing operation even when empty; on the tested JDK, `new EdDSAParameterSpec(false)` and `new EdDSAParameterSpec(false, new byte[0])` produce identical signatures with the same key/message. Still, explicitly choose a context policy and test compatibility with partner systems.
 
-## 3. `EdDSAParameterSpec`: API chính thức từ Java 15
+## 3. `EdDSAParameterSpec`: Official API Since Java 15
 
-Tên đầy đủ: `java.security.spec.EdDSAParameterSpec`. Lớp này triển khai `AlgorithmParameterSpec` và có hai constructor chính:
+Full name: `java.security.spec.EdDSAParameterSpec`. This class implements `AlgorithmParameterSpec` and has two primary constructors:
 
 ```java
 new EdDSAParameterSpec(boolean prehash);
 new EdDSAParameterSpec(boolean prehash, byte[] context);
 ```
 
-Các phương thức đọc cấu hình:
+Configuration accessor methods:
 
 ```java
 boolean isPrehash();
 Optional<byte[]> getContext();
 ```
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `new EdDSAParameterSpec(false)` | Không dùng prehash; context **vắng mặt** |
-| `new EdDSAParameterSpec(true)` | Dùng prehash; context **vắng mặt** |
-| `new EdDSAParameterSpec(false, context)` | Không dùng prehash; **có context** |
-| `new EdDSAParameterSpec(true, context)` | Dùng prehash; **có context** |
-| `spec.isPrehash()` | Kiểm tra cờ prehash |
-| `spec.getContext()` | `Optional<byte[]>`, có giá trị khi context đã được cung cấp |
+| `new EdDSAParameterSpec(false)` | No prehash; context **absent** |
+| `new EdDSAParameterSpec(true)` | Uses prehash; context **absent** |
+| `new EdDSAParameterSpec(false, context)` | No prehash; **has context** |
+| `new EdDSAParameterSpec(true, context)` | Uses prehash; **has context** |
+| `spec.isPrehash()` | Checks the prehash flag |
+| `spec.getContext()` | `Optional<byte[]>`, present when context was supplied |
 
-**Độ dài context tối đa 255 byte**, không phải 255 ký tự Unicode. Constructor có context ném `NullPointerException` nếu mảng `null` và `InvalidParameterException` nếu quá 255 byte.
+**Maximum context length is 255 bytes**, not 255 Unicode characters. The context constructor throws `NullPointerException` if the array is `null` and `InvalidParameterException` if it exceeds 255 bytes.
 
 ```java
 byte[] context = "order-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -83,11 +83,11 @@ System.out.println(p.isPrehash());            // false
 System.out.println(p.getContext().isPresent()); // true
 ```
 
-Đây là snippet cần đặt trong một method; chương trình đầy đủ có ở phần 7. Constructor **sao chép dữ liệu context**, và `getContext()` trả bản sao khi context có mặt, nhằm tránh thay đổi cấu hình ngầm qua tham chiếu mảng bên ngoài. Tuy nhiên, hãy thiết kế context như **giá trị cấu hình bất biến về mặt nghiệp vụ**.
+This is a snippet to place inside a method; the full program is in section 7. The constructor **copies the context data**, and `getContext()` returns a copy when context is present, preventing accidental configuration changes through external array references. Still, design context as a **business-immutable configuration value**.
 
-## 4. Chế độ pure: khi nào nên dùng?
+## 4. Pure Mode: When Should It Be Used?
 
-Với lựa chọn thường gặp là **Ed25519 thuần túy**:
+For the common choice of **pure Ed25519**:
 
 ```java
 Signature signature = Signature.getInstance("Ed25519");
@@ -97,35 +97,35 @@ signature.update(message);
 byte[] signed = signature.sign();
 ```
 
-Đoạn này là minh họa nằm trong method với các biến đã định nghĩa và xử lý `GeneralSecurityException`.
+This snippet is an illustration inside a method with variables already defined and `GeneralSecurityException` handled.
 
-Nếu dùng provider phù hợp, chữ ký Ed25519 thông thường cũng là chế độ mặc định khi không truyền `EdDSAParameterSpec`. Tuy vậy, **khai báo tường minh** ở những nơi cần tuân thủ giao thức và kiểm thử phiên bản sẽ giúp code nói rõ ý định.
+With an appropriate provider, standard Ed25519 is also the default mode when no `EdDSAParameterSpec` is passed. However, **explicitly declaring it** where protocol adherence and version testing are needed makes the code's intent clear.
 
-Chế độ pure **không có nghĩa là thuật toán không dùng hàm băm**: Ed25519 trong RFC 8032 vẫn sử dụng SHA-512 nội bộ khi tạo chữ ký. “Không prehash” chỉ có nghĩa thông điệp **không được biến đổi bởi bước PH(M) riêng của chế độ ph** trước khi đi vào quy trình EdDSA.
+Pure mode **does not mean the algorithm uses no hash function**: Ed25519 in RFC 8032 still uses SHA-512 internally when creating signatures. "No prehash" only means the message **is not transformed by the ph mode's separate PH(M) step** before entering the EdDSA procedure.
 
-Đừng đổi tên `"Ed25519"` sang `"X25519"` khi gặp lỗi: X25519 thuộc **key agreement**, không phải chữ ký EdDSA.
+Do not change `"Ed25519"` to `"X25519"` when encountering errors: X25519 belongs to **key agreement**, not EdDSA signatures.
 
-## 5. Chế độ prehash: `Ed25519ph` và `Ed448ph`
+## 5. Prehash Mode: `Ed25519ph` and `Ed448ph`
 
-Prehash là biến thể **được chuẩn hóa riêng**, không chỉ là việc ứng dụng tự băm thông điệp rồi đem digest đi ký bằng pure EdDSA.
+Prehash is a **separately standardized variant**, not simply the application hashing the message itself and signing the digest with pure EdDSA.
 
-- **Ed25519ph:** dùng bước prehash **SHA-512(M)** tạo digest 64 byte và có cơ chế domain separation của Ed25519ph.
-- **Ed448ph:** dùng bước prehash **SHAKE256(M, 64 byte)** và cơ chế domain separation của Ed448ph.
+- **Ed25519ph:** uses the **SHA-512(M)** prehash step producing a 64-byte digest and uses Ed25519ph's domain separation mechanism.
+- **Ed448ph:** uses the **SHAKE256(M, 64 bytes)** prehash step and Ed448ph's domain separation mechanism.
 
-Cách yêu cầu Java thực hiện prehash đúng chuẩn:
+How to instruct Java to perform standard-compliant prehash:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 signer.setParameter(new EdDSAParameterSpec(true));
-signer.update(message); // Truyền nguyên message, KHÔNG tự SHA-512 trước.
+signer.update(message); // Pass the original message, DO NOT pre-hash with SHA-512 yourself.
 byte[] signatureBytes = signer.sign();
 ```
 
-**Không làm như sau nếu giao thức yêu cầu Ed25519ph:**
+**Do not do the following if the protocol requires Ed25519ph:**
 
 ```java
-// Sai về mặt tương đương thuật toán Ed25519ph:
+// Wrong with respect to Ed25519ph algorithmic equivalence:
 byte[] digest = java.security.MessageDigest.getInstance("SHA-512")
         .digest(message);
 Signature pureSigner = Signature.getInstance("Ed25519");
@@ -134,15 +134,15 @@ pureSigner.update(digest);
 byte[] notEd25519ph = pureSigner.sign();
 ```
 
-Đoạn thứ hai dùng pure Ed25519 để ký **digest**, **không tạo cùng chữ ký** với Ed25519ph: domain separation và quy trình ph khác nhau. Đây chỉ là đoạn phản ví dụ, không nên áp dụng trong sản phẩm.
+The second snippet uses pure Ed25519 to sign **a digest**, which **does not produce the same signature** as Ed25519ph: domain separation and the ph procedure differ. This is only a counterexample and should not be used in production.
 
-**Khi nào nên chọn prehash?** Khi giao thức tương tác hoặc đặc tả hệ thống **yêu cầu đúng biến thể `ph`**. Không tự coi prehash là “nâng cấp bảo mật” bắt buộc, và không bật chỉ vì thông điệp dài. Nếu cả hai bên đang dùng pure Ed25519 và không có yêu cầu tương tác mới, việc bật `prehash=true` sẽ tạo chữ ký không tương thích.
+**When should prehash be chosen?** When an interoperating protocol or system specification **explicitly requires the `ph` variant**. Do not treat prehash as a mandatory "security upgrade," and do not enable it merely because a message is long. If both sides use pure Ed25519 and there is no new interop requirement, enabling `prehash=true` will produce incompatible signatures.
 
-## 6. Context: domain separation nhưng không phải bí mật
+## 6. Context: Domain Separation, Not a Secret
 
-Context là mảng byte được đưa vào cơ chế ký/xác minh để tránh việc một chữ ký cho **một mục đích hoặc miền sử dụng** có thể bị nhầm sang mục đích khác.
+Context is a byte array fed into the signing/verification mechanism to prevent a signature intended for **one purpose or usage domain** from being mistaken for another purpose.
 
-Ví dụ: cùng cặp khóa được một hệ thống dùng ở hai luồng `invoice-v1` và `approval-v1`. Thay vì chỉ ký cùng một chuỗi payload, giao thức có thể yêu cầu domain separation:
+For example: the same key pair is used by a system across two flows `invoice-v1` and `approval-v1`. Instead of merely signing the same payload string, the protocol can require domain separation:
 
 ```java
 byte[] context = "invoice-v1"
@@ -151,39 +151,39 @@ byte[] context = "invoice-v1"
 EdDSAParameterSpec invoiceMode = new EdDSAParameterSpec(false, context);
 ```
 
-Người ký và người xác minh phải sử dụng **chính xác cùng dãy byte context**, kể cả chữ hoa/thường, ký tự Unicode và encoding.
+Signer and verifier must use the **exact same context byte sequence**, including letter case, Unicode characters, and encoding.
 
-**Context không phải:**
+**Context is not:**
 
-- Mật khẩu, secret key hay nonce được giữ bí mật.
-- Giấy chứng nhận danh tính của người ký.
-- Thay thế cho việc xác thực public key, phân quyền, chống phát lại hoặc quản lý phiên bản giao thức.
-- Một trường metadata tự động đi kèm chữ ký: chữ ký EdDSA **không tự chứa context** để bên nhận có thể đoán lại.
+- A password, secret key, or secret nonce.
+- A certificate of the signer's identity.
+- A replacement for public key authentication, authorization, replay protection, or protocol version management.
+- A metadata field automatically embedded in the signature: an EdDSA signature **does not carry the context inside itself** for the recipient to guess.
 
-Vì vậy, ứng dụng cần **quy định context trong giao thức hoặc truyền nó qua metadata đã được bảo vệ thích hợp**; nếu người xác minh chọn nhầm context, chữ ký sẽ không hợp lệ. Domain separation hữu ích nhưng không thay cho chính sách dùng khóa riêng biệt nếu có yêu cầu cô lập mạnh hơn.
+Therefore, the application must **define the context in the protocol or transmit it via suitably protected metadata**; if the verifier selects the wrong context, the signature will be invalid. Domain separation is helpful, but it does not replace using separate keys when stronger isolation is required.
 
-### 6.1. Giới hạn 255 byte và UTF-8
+### 6.1. The 255-Byte Limit and UTF-8
 
-Ví dụ dùng chuỗi Unicode làm context:
+Example using a Unicode string as context:
 
 ```java
 byte[] context = "tài liệu-v1"
         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Số byte UTF-8 có thể lớn hơn số ký tự; kiểm tra `context.length <= 255`, không chỉ `String.length()`. Tránh để hai hệ thống chuyển đổi encoding khác nhau, chuẩn hóa Unicode khác nhau hoặc tự cắt context khi vượt giới hạn.
+The UTF-8 byte count can exceed the character count; check `context.length <= 255`, not just `String.length()`. Avoid having two systems convert encodings differently, apply different Unicode normalizations, or silently truncate context when it exceeds the limit.
 
-### 6.2. Vì sao `getContext().isEmpty()` khác context dài 0?
+### 6.2. Why Does `getContext().isEmpty()` Differ from Length 0?
 
-`EdDSAParameterSpec.getContext()` là `Optional<byte[]>`. `Optional.empty()` nghĩa **không cung cấp context**; `Optional.of(new byte[0])` nghĩa **đã cung cấp một context dài 0 byte**. Sự phân biệt này đặc biệt ảnh hưởng Ed25519 pure so với Ed25519ctx.
+`EdDSAParameterSpec.getContext()` is an `Optional<byte[]>`. `Optional.empty()` means **no context provided**; `Optional.of(new byte[0])` means **a 0-byte context was provided**. This distinction particularly affects pure Ed25519 versus Ed25519ctx.
 
-Đừng dùng `spec.getContext().orElse(new byte[0])` để quyết định pure/ctx: nó làm mất thông tin “vắng mặt” mà API chủ động bảo tồn.
+Do not use `spec.getContext().orElse(new byte[0])` to decide between pure/ctx: it destroys the "absent" information that the API deliberately preserves.
 
-## 7. Chương trình Java 17+ chạy được: so sánh pure, context và prehash
+## 7. Runnable Java 17+ Program: Comparing Pure, Context, and Prehash
 
-Ví dụ dùng **cùng cặp khóa** cho ba biến thể của từng đường cong để thấy rõ rằng việc thay đổi tham số đủ làm thay đổi chữ ký. Chương trình không in private key hoặc bytes chữ ký ngẫu nhiên theo khóa; chỉ in các boolean có thể kiểm tra chính xác.
+The example uses the **same key pair** for all three variants of each curve to clearly show that changing parameters is enough to change the signature. The program does not print private keys or key-dependent random signature bytes; it prints only deterministically verifiable booleans.
 
-Tạo file **`EdDSAParametersDemo.java`**:
+Create the file **`EdDSAParametersDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -273,14 +273,14 @@ public class EdDSAParametersDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên (sử dụng `--release 17` để kiểm tra mức ngôn ngữ và API):
+Compile and run on JDK 17 or newer (using `--release 17` to verify language and API level):
 
 ```bash
 javac --release 17 EdDSAParametersDemo.java
 java EdDSAParametersDemo
 ```
 
-**Stdout chính xác**, đã xác minh trên JDK 24 với mã nguồn biên dịch bằng `--release 17`:
+**Exact stdout**, verified on JDK 24 with source compiled using `--release 17`:
 
 ```text
 Ed25519: pure=true ctx=true ph=true
@@ -293,72 +293,72 @@ prehashFlag=true
 oversize=rejected
 ```
 
-### 7.1. Giải thích từng dòng output
+### 7.1. Explanation of Each Output Line
 
-1. **`pure=true ctx=true ph=true`**: khi signer và verifier dùng cùng curve, public/private key tương ứng, cùng thông điệp, cờ prehash và context, cả ba chế độ đều ký/xác minh được.
-2. **`mismatchContext=false`**: cùng chữ ký và cùng key nhưng đổi context từ `document-v1` thành `other`, nên chữ ký không hợp lệ dưới miền sử dụng mới.
-3. **`mismatchPrehash=false`**: chữ ký tạo bằng `prehash=true` không xác minh đúng khi verifier cấu hình `prehash=false`, kể cả context không thay đổi.
-4. **`pureEqualsContext=false`**: vì domain separation, chữ ký pure và có context khác nhau với cùng key/message.
-5. **`contextAbsent=true`**: `EdDSAParameterSpec(false)` không có context.
-6. **`contextPresentEmpty=true`**: `EdDSAParameterSpec(false, new byte[0])` vẫn ghi nhận context *được cung cấp*.
-7. **`prehashFlag=true`**: `EdDSAParameterSpec(true)` bật prehash.
-8. **`oversize=rejected`**: constructor từ chối context 256 byte vì giới hạn là 255 byte.
+1. **`pure=true ctx=true ph=true`**: when signer and verifier use the same curve, matching public/private keys, same message, prehash flag, and context, all three modes sign and verify successfully.
+2. **`mismatchContext=false`**: same signature and same key, but the context changes from `document-v1` to `other`, so the signature is invalid under the new usage domain.
+3. **`mismatchPrehash=false`**: a signature created with `prehash=true` does not verify properly when the verifier is configured with `prehash=false`, even if the context is unchanged.
+4. **`pureEqualsContext=false`**: due to domain separation, pure and context-bearing signatures differ for the same key/message.
+5. **`contextAbsent=true`**: `EdDSAParameterSpec(false)` has no context.
+6. **`contextPresentEmpty=true`**: `EdDSAParameterSpec(false, new byte[0])` still records that a context was *provided*.
+7. **`prehashFlag=true`**: `EdDSAParameterSpec(true)` enables prehash.
+8. **`oversize=rejected`**: the constructor rejects a 256-byte context because the limit is 255 bytes.
 
-Ví dụ này được kiểm chứng với provider EdDSA tích hợp trong JDK 24. Một số runtime hoặc security providers có thể không cung cấp đầy đủ Ed25519/Ed448 hoặc các mode; trong trường hợp đó cần kiểm tra khả năng provider, không im lặng đổi mode của giao thức.
+This example is verified with the built-in EdDSA provider in JDK 24. Some runtimes or security providers might not provide full Ed25519/Ed448 or all modes; in that case check provider capabilities rather than silently changing the protocol mode.
 
-## 8. Quy trình đúng khi dùng Signature.setParameter
+## 8. Proper Workflow When Using Signature.setParameter
 
-Các bước rõ ràng, ít lỗi cho bên ký:
+Clear, low-error steps for the signing side:
 
 ```text
-1. KeyPairGenerator.getInstance("Ed25519") -> sinh KeyPair
-2. Signature.getInstance("Ed25519") -> tạo engine ký
-3. initSign(privateKey) -> chọn khóa riêng
-4. setParameter(EdDSAParameterSpec) -> xác định mode/context
-5. update(messageBytes) -> đưa nguyên thông điệp vào engine
-6. sign() -> nhận chữ ký
+1. KeyPairGenerator.getInstance("Ed25519") -> generate KeyPair
+2. Signature.getInstance("Ed25519") -> create signing engine
+3. initSign(privateKey) -> select private key
+4. setParameter(EdDSAParameterSpec) -> specify mode/context
+5. update(messageBytes) -> feed original message into engine
+6. sign() -> obtain signature
 ```
 
-Bên xác minh dùng:
+The verifying side uses:
 
 ```text
 1. Signature.getInstance("Ed25519")
 2. initVerify(publicKey)
-3. setParameter(EdDSAParameterSpec khớp hoàn toàn với bên ký)
-4. update(cùng messageBytes)
+3. setParameter(EdDSAParameterSpec matching the signing side exactly)
+4. update(same messageBytes)
 5. verify(signatureBytes) -> boolean
 ```
 
-**Gọi `setParameter(...)` trước `update(...)`**, khi engine chưa xử lý byte thông điệp nào. Ở một số provider, đổi mode/context sau khi đã cập nhật dữ liệu có thể bị từ chối hoặc tạo hành vi không phù hợp hợp đồng. Ví dụ ở trên luôn tạo một `Signature` riêng cho mỗi phép ký hoặc xác minh, tránh chia sẻ state giữa các operation.
+**Call `setParameter(...)` before `update(...)`**, while the engine has not yet processed any message bytes. In some providers, changing mode/context after updating data may be rejected or cause behavior inconsistent with the contract. The example above always creates a separate `Signature` per signing or verification operation, avoiding shared state across operations.
 
-`Signature.setParameter(AlgorithmParameterSpec)` là overload hiện hành; **không** dùng overload `Signature.setParameter(String, Object)` đã deprecated. Sai tham số hoặc provider không hỗ trợ có thể dẫn tới `InvalidAlgorithmParameterException` (thuộc `GeneralSecurityException`).
+`Signature.setParameter(AlgorithmParameterSpec)` is the current overload; do **not** use the deprecated `Signature.setParameter(String, Object)` overload. Invalid parameters or lack of provider support can throw `InvalidAlgorithmParameterException` (a subclass of `GeneralSecurityException`).
 
-`Signature` là engine có trạng thái, không nên dùng cùng một instance đồng thời giữa nhiều luồng. Nếu ký nhiều thông điệp có mode/context khác nhau, tạo các instance phù hợp hoặc đảm bảo khởi tạo lại state đúng cách.
+`Signature` is a stateful engine and should not be used concurrently across multiple threads. If signing multiple messages with different modes/contexts, create separate instances or ensure state is reinitialized properly.
 
-## 9. Bảng quyết định: chọn chế độ như thế nào?
+## 9. Decision Table: How to Choose a Mode?
 
-| Nhu cầu | Lựa chọn thích hợp | Lý do |
+| Need | Appropriate choice | Reason |
 | --- | --- | --- |
-| Giao thức yêu cầu Ed25519 thuần | `Signature("Ed25519")` + `EdDSAParameterSpec(false)` hoặc mặc định được xác nhận | Tương thích pure Ed25519 |
-| Muốn tách miền bằng context trên Ed25519 | `EdDSAParameterSpec(false, contextBytes)` | Chọn Ed25519ctx; cùng context ở cả hai phía |
-| Giao thức yêu cầu Ed25519ph | `EdDSAParameterSpec(true)` hoặc `(true, context)` | Prehash chuẩn cùng domain separation |
-| Giao thức yêu cầu Ed448 | `Signature("Ed448")` + `EdDSAParameterSpec(false)` | Ed448 chuẩn, context mặc định rỗng |
-| Giao thức yêu cầu Ed448 với context | `EdDSAParameterSpec(false, contextBytes)` | Context được đưa vào ký/xác minh |
-| Giao thức yêu cầu Ed448ph | `EdDSAParameterSpec(true)` hoặc `(true, context)` | Prehash SHAKE256 theo RFC 8032 |
-| Chỉ muốn tạo khóa EdDSA | `KeyPairGenerator`, `NamedParameterSpec` nếu cần | Tham số tạo khóa **khác** tham số chế độ ký |
+| Protocol requires pure Ed25519 | `Signature("Ed25519")` + `EdDSAParameterSpec(false)` or confirmed default | Pure Ed25519 compatibility |
+| Want domain separation via context on Ed25519 | `EdDSAParameterSpec(false, contextBytes)` | Selects Ed25519ctx; same context on both sides |
+| Protocol requires Ed25519ph | `EdDSAParameterSpec(true)` or `(true, context)` | Standard prehash with domain separation |
+| Protocol requires Ed448 | `Signature("Ed448")` + `EdDSAParameterSpec(false)` | Standard Ed448, default empty context |
+| Protocol requires Ed448 with context | `EdDSAParameterSpec(false, contextBytes)` | Context included in signing/verification |
+| Protocol requires Ed448ph | `EdDSAParameterSpec(true)` or `(true, context)` | SHAKE256 prehash per RFC 8032 |
+| Only want to generate EdDSA keys | `KeyPairGenerator`, `NamedParameterSpec` if needed | Key generation parameters **differ** from signature mode parameters |
 
-**Đừng tự chuyển chế độ khi chữ ký không xác minh được.** Trước tiên xác định protocol specification và so sánh key, message bytes, context bytes, prehash flag.
+**Do not switch modes arbitrarily when a signature fails to verify.** First check the protocol specification and compare keys, message bytes, context bytes, and the prehash flag.
 
-## 10. Phân biệt EdDSAParameterSpec với NamedParameterSpec
+## 10. Distinguishing EdDSAParameterSpec from NamedParameterSpec
 
-Hai lớp đều là `AlgorithmParameterSpec` nhưng phục vụ **mục đích khác nhau**:
+Both classes implement `AlgorithmParameterSpec` but serve **different purposes**:
 
-| Lớp | Dùng ở đâu? | Quy định gì? |
+| Class | Where is it used? | What does it specify? |
 | --- | --- | --- |
-| `NamedParameterSpec.ED25519` hoặc `ED448` | `KeyPairGenerator.initialize(...)` | Chọn **đường cong của cặp khóa** |
-| `EdDSAParameterSpec` | `Signature.setParameter(...)` | Chọn **prehash và context của phép ký/xác minh** |
+| `NamedParameterSpec.ED25519` or `ED448` | `KeyPairGenerator.initialize(...)` | Selects the **curve of the key pair** |
+| `EdDSAParameterSpec` | `Signature.setParameter(...)` | Selects **prehash and context for signing/verification** |
 
-Ví dụ minh họa khai báo đường cong:
+Illustrative example specifying the curve:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("EdDSA");
@@ -366,82 +366,82 @@ generator.initialize(java.security.spec.NamedParameterSpec.ED25519);
 KeyPair keys = generator.generateKeyPair();
 ```
 
-Sau đó khi ký có thể chọn `EdDSAParameterSpec(false)`, `EdDSAParameterSpec(false, context)` hoặc `EdDSAParameterSpec(true, context)` tùy giao thức. **Không thể dùng `EdDSAParameterSpec` để thay thế tham số tạo cặp khóa** hoặc dùng `NamedParameterSpec` như một cách bật prehash.
+Then when signing, you can choose `EdDSAParameterSpec(false)`, `EdDSAParameterSpec(false, context)`, or `EdDSAParameterSpec(true, context)` depending on the protocol. **You cannot use `EdDSAParameterSpec` as a replacement for key-pair generation parameters**, nor use `NamedParameterSpec` as a way to enable prehash.
 
-Đây là đoạn mã minh họa, cần đặt trong method và xử lý `GeneralSecurityException`; ví dụ phần 7 là chương trình đầy đủ.
+This is an illustrative code snippet and must be placed inside a method that handles `GeneralSecurityException`; section 7 provides the complete program.
 
-## 11. Tình huống liên hệ và khả năng tương tác
+## 11. Interoperability Scenarios
 
-### 11.1. Bên ký không gửi thông tin mode/context
+### 11.1. The Signer Does Not Send Mode/Context Information
 
-Chữ ký EdDSA thông thường là một mảng byte chứa giá trị chữ ký, **không bao gồm tên mode, cờ prehash hoặc context để tự giải mã**. Nếu bên nhận chỉ có public key và bytes chữ ký nhưng không biết mode, việc xác minh có thể thất bại dù khóa đúng.
+A standard EdDSA signature is a byte array containing the signature value, **without the mode name, prehash flag, or context embedded for automatic decoding**. If the recipient only has the public key and signature bytes without knowing the mode, verification may fail even with the right key.
 
-**Giải pháp:** định nghĩa rõ mode/context ngay trong đặc tả giao thức, tên profile hoặc metadata đáng tin cậy; không đoán dựa vào độ dài chữ ký (Ed25519 và Ed25519ph đều có chữ ký 64 byte).
+**Solution:** explicitly define the mode/context in the protocol specification, profile name, or trusted metadata; do not guess based on signature length (Ed25519 and Ed25519ph both have 64-byte signatures).
 
-### 11.2. Dùng cùng text context nhưng khác encoding
+### 11.2. Using the Same Context Text with Different Encodings
 
-Bên ký dùng UTF-8 của `"hồ sơ-v1"`, bên nhận dùng một encoding khác. Dù chữ nhìn giống nhau, các byte context khác nhau sẽ cho kết quả không tương thích.
+The signer uses UTF-8 for `"hồ sơ-v1"`, while the recipient uses a different encoding. Even though the text looks identical, differing context bytes will produce incompatible results.
 
-**Giải pháp:** quy định encoding (thường UTF-8), cách chuẩn hóa văn bản nếu cần, và giới hạn 255 byte; gửi định danh context cố định thay vì chuỗi tùy biến tự do nếu ứng dụng có nhiều thành phần.
+**Solution:** standardize the encoding (usually UTF-8), text normalization rules if needed, and the 255-byte limit; pass fixed context identifiers rather than arbitrary free-form strings when an application has multiple components.
 
-### 11.3. Giả định prehash là SHA-512 cho mọi đường cong
+### 11.3. Assuming Prehash Is SHA-512 for All Curves
 
-Điều này sai: Ed25519ph sử dụng SHA-512(M), còn Ed448ph sử dụng **SHAKE256(M, 64 byte)** theo RFC 8032. Bật `prehash=true` cho `Signature.getInstance("Ed448")` yêu cầu provider thực hiện đúng Ed448ph; đừng tự tạo digest SHA-512 cho cả hai.
+This is wrong: Ed25519ph uses SHA-512(M), whereas Ed448ph uses **SHAKE256(M, 64 bytes)** per RFC 8032. Enabling `prehash=true` on `Signature.getInstance("Ed448")` instructs the provider to execute proper Ed448ph; do not manually create SHA-512 digests for both.
 
-### 11.4. Đổi từ Ed25519 pure sang Ed25519ctx mà không cập nhật verifier
+### 11.4. Switching from Pure Ed25519 to Ed25519ctx Without Updating the Verifier
 
-Nếu bên ký dùng context mới còn verifier vẫn dùng pure, chữ ký sẽ thất bại. Đây là **thay đổi giao thức**, cần triển khai có versioning rõ ràng, đồng bộ bên ký/xác minh và test vectors tương ứng.
+If the signer adopts a new context while the verifier still uses pure mode, signatures will fail. This is a **protocol change** requiring clear versioning, synchronized deployment of signer/verifier, and matching test vectors.
 
-### 11.5. Tưởng context là metadata bảo mật bí mật
+### 11.5. Mistaking Context for Secret Security Metadata
 
-Context **không phải secret**; nó làm rõ miền sử dụng và tăng khả năng tách các hoạt động ký khác nhau, nhưng không tự xác thực khóa công khai, ngăn replay theo thời gian hoặc ràng buộc mọi metadata nghiệp vụ. Nếu cần xác minh những trường này, nội dung được ký phải được thiết kế phù hợp.
+Context **is not a secret**; it clarifies the usage domain and separates different signing operations, but does not by itself authenticate public keys, prevent time-based replay, or bind all business metadata. If those fields need verification, the signed message content must be designed accordingly.
 
-## 12. Lỗi thường gặp và xử lý
+## 12. Common Errors and Handling
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchAlgorithmException` | Provider không hỗ trợ `Ed25519`/`Ed448` | Kiểm tra JDK/provider và thuật toán đã cấu hình |
-| `InvalidAlgorithmParameterException` tại `setParameter` | Provider không hỗ trợ mode/context hoặc tham số không phù hợp | Dùng `EdDSAParameterSpec` đúng và provider hỗ trợ RFC 8032 |
-| `InvalidParameterException` tại constructor | Context vượt **255 byte** | Định nghĩa context ngắn, kiểm tra `context.length` |
-| `NullPointerException` tại constructor hai tham số | `context == null` | Dùng constructor **một** tham số khi muốn vắng context |
-| `SignatureException` | Sai trạng thái engine hoặc dữ liệu chữ ký không hợp lệ về mặt kỹ thuật | Kiểm tra `initSign`/`initVerify`, `setParameter`, `update`, `sign`/`verify` |
-| `verify(...) == false` | Khóa, thông điệp, prehash hoặc context không khớp | So sánh đúng toàn bộ byte và các tham số |
-| Ed25519ctx không tương thích với Ed25519 pure | Context đã được cung cấp, kể cả dài 0 | Giữ đúng distinction “absent” và “empty” |
-| Không khớp chữ ký khi tự băm trước | Băm ngoài và ký bằng pure không tương đương chế độ ph | Đưa **nguyên message** vào `update` khi bật `prehash=true` |
+| `NoSuchAlgorithmException` | Provider does not support `Ed25519`/`Ed448` | Check JDK/provider and configured algorithm |
+| `InvalidAlgorithmParameterException` on `setParameter` | Provider does not support mode/context or parameter is unsuitable | Use proper `EdDSAParameterSpec` and an RFC 8032-compliant provider |
+| `InvalidParameterException` in constructor | Context exceeds **255 bytes** | Define a shorter context, check `context.length` |
+| `NullPointerException` in two-parameter constructor | `context == null` | Use the **one**-parameter constructor when context is absent |
+| `SignatureException` | Invalid engine state or technically malformed signature data | Check `initSign`/`initVerify`, `setParameter`, `update`, `sign`/`verify` |
+| `verify(...) == false` | Key, message, prehash, or context mismatch | Compare all bytes and parameters exactly |
+| Ed25519ctx incompatible with pure Ed25519 | Context was provided, even of length 0 | Preserve the distinction between "absent" and "empty" |
+| Signature mismatch when hashing manually first | External hashing with pure signing is not equivalent to ph mode | Pass the **original message** to `update` when `prehash=true` |
 
-Khi xử lý `verify(...) == false`, hãy xem đó là kết quả xác minh không hợp lệ theo tham số hiện tại, **không phải cơ hội thử qua hàng loạt mode để xem mode nào “qua”** nếu giao thức đã quy định cụ thể.
+When handling `verify(...) == false`, treat it as an invalid verification result under the current parameters—**not an invitation to loop through various modes to see which one "passes"** when the protocol specifies a concrete mode.
 
-## 13. Lưu ý an toàn khi dùng EdDSA trong sản phẩm
+## 13. Production Security Notes for EdDSA
 
-- **Bảo vệ private key:** lưu trong keystore/KMS/HSM theo chính sách; không ghi private seed hoặc khóa dạng PKCS#8 vào log, source code hay test output.
-- **Xác thực nguồn public key:** một chữ ký hợp lệ chỉ chứng minh rằng nó khớp với public key được cung cấp, không tự chứng minh ai là người sở hữu key.
-- **Không tự chế prehash:** provider JCA triển khai quy tắc EdDSA tương ứng; không tự nối context vào message rồi coi là Ed25519ctx.
-- **Khớp tham số trên cả hai phía:** curve, prehash flag, context bytes và bản tin phải giống nhau theo đặc tả.
-- **Context chỉ là một thành phần của domain separation:** vẫn cần versioning, chống replay, phân quyền và canonicalization payload phù hợp hệ thống.
-- **Tránh legacy APIs:** dùng `Signature.setParameter(AlgorithmParameterSpec)`; không dùng overload deprecated `setParameter(String, Object)`.
-- **Kiểm thử liên thông:** khi Java phải làm việc với hệ thống viết bằng ngôn ngữ khác, dùng RFC 8032 test vectors để xác minh đúng biến thể; tránh suy luận từ tên thuật toán riêng của provider.
+- **Protect private keys:** store in keystore/KMS/HSM per policy; never write private seeds or PKCS#8 keys to logs, source code, or test output.
+- **Authenticate the public key source:** a valid signature only proves it matches the supplied public key, not who owns the key.
+- **Do not hand-roll prehash:** the JCA provider implements the corresponding EdDSA rules; do not manually concatenate context onto the message and treat it as Ed25519ctx.
+- **Match parameters on both sides:** curve, prehash flag, context bytes, and message must match per specification.
+- **Context is only one part of domain separation:** versioning, replay protection, authorization, and payload canonicalization are still required by the system.
+- **Avoid legacy APIs:** use `Signature.setParameter(AlgorithmParameterSpec)`; do not use the deprecated `setParameter(String, Object)` overload.
+- **Interoperability testing:** when Java must interoperate with systems written in other languages, use RFC 8032 test vectors to verify the exact variant; avoid guessing from provider-specific algorithm names.
 
-## 14. Checklist ôn tập
+## 14. Review Checklist
 
-- Đã xác định đúng **Ed25519 hay Ed448**?
-- Giao thức yêu cầu **pure, context hay prehash**?
-- Với Ed25519, context là **vắng mặt** hay **mảng rỗng đã cung cấp**?
-- Prehash do `EdDSAParameterSpec(true)` kích hoạt, hay ứng dụng đang tự hash sai cách?
-- Context tính theo **byte**, có tối đa 255 byte, encoding và nội dung được thống nhất?
-- `Signature.setParameter` được gọi trước khi `update`?
-- Người xác minh có đúng public key, cùng message bytes, cờ prehash và context?
-- Các unit test có bao gồm case sai context, sai mode và thay đổi message?
-- Provider của runtime thực tế có hỗ trợ biến thể yêu cầu?
-- Các khóa riêng và metadata nhạy cảm có được bảo vệ đúng cách?
+- Is **Ed25519 or Ed448** correctly identified?
+- Does the protocol require **pure, context, or prehash**?
+- For Ed25519, is context **absent** or a **provided empty array**?
+- Is prehash enabled via `EdDSAParameterSpec(true)`, or is the application manually hashing incorrectly?
+- Is context measured in **bytes**, at most 255 bytes, with agreed encoding and content?
+- Is `Signature.setParameter` called before `update`?
+- Does the verifier have the right public key, exact message bytes, prehash flag, and context?
+- Do unit tests cover wrong context, wrong mode, and modified message cases?
+- Does the production runtime's provider support the required variant?
+- Are private keys and sensitive metadata properly protected?
 
-**Kết luận:** `EdDSAParameterSpec` không chọn đường cong mà chọn **prehash và context cho hoạt động Signature**. Ed25519 pure, Ed25519ctx, Ed25519ph, Ed448 và Ed448ph khác nhau về định nghĩa chữ ký. Sự tương thích đòi hỏi **thống nhất chính xác mode và context ở cả bên ký lẫn bên xác minh**.
+**Conclusion:** `EdDSAParameterSpec` does not choose the curve; it chooses **prehash and context for the Signature operation**. Pure Ed25519, Ed25519ctx, Ed25519ph, Ed448, and Ed448ph differ in signature definition. Compatibility requires **exact agreement on mode and context on both the signing and verifying sides**.
 
-## Tài liệu tham khảo chính thức, còn hiệu lực
+## Official, Currently Applicable References
 
-- [Oracle Java SE 26 — EdDSAParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): constructor, `isPrehash()`, `getContext()`, giới hạn context, phân biệt absent/empty; *Since: 15*.
+- [Oracle Java SE 26 — EdDSAParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): constructors, `isPrehash()`, `getContext()`, context limits, absent/empty distinction; *Since: 15*.
 - [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `Signature.getInstance`, `initSign`, `initVerify`, `update`, `sign`, `verify`, `setParameter(AlgorithmParameterSpec)`.
-- [Oracle Java SE 26 — JDK Providers / SunEC](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): hiện trạng provider hỗ trợ Ed25519/Ed448/EdDSA.
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): các biến thể pure, context, Ed25519ph/Ed448ph, giới hạn context và test vectors.
-- [OpenJDK JEP 339 — EdDSA](https://openjdk.org/jeps/339): EdDSA được chính thức đưa vào Java 15.
+- [Oracle Java SE 26 — JDK Providers / SunEC](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): current provider support status for Ed25519/Ed448/EdDSA.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032): pure, context, Ed25519ph/Ed448ph variants, context limits, and test vectors.
+- [OpenJDK JEP 339 — EdDSA](https://openjdk.org/jeps/339): EdDSA officially introduced in Java 15.
 
-Bài học chỉ dùng API Java còn được hỗ trợ hiện nay, không dùng cơ chế cryptography đã lỗi thời hoặc đã trở thành legacy.
+This lesson uses only currently supported Java APIs and does not rely on outdated or legacy cryptographic mechanisms.

@@ -1,10 +1,10 @@
-# `var` trong phần khởi tạo của vòng lặp `for` (Java 10+)
+# `var` in the Initialization Part of a `for` Loop (Java 10+)
 
-## 1. Vấn đề và mục đích
+## 1. Problem and Purpose
 
-Từ **Java 10**, Java cho phép khai báo biến cục bộ bằng `var` khi trình biên dịch có thể **suy luận kiểu tĩnh của biến từ biểu thức khởi tạo**. Quy tắc này áp dụng cả cho phần **khởi tạo (`ForInit`)** của vòng lặp `for` thông thường (*basic for loop*).
+Starting from **Java 10**, Java allows declaring local variables using `var` when the compiler can **infer the variable's static type from its initializer expression**. This rule also applies to the **initialization part (`ForInit`)** of a standard `for` loop (*basic for loop*).
 
-Hai đoạn mã dưới đây cho cùng hành vi:
+The two snippets below produce the same behavior:
 
 ```java
 for (int index = 0; index < 3; index++) {
@@ -18,26 +18,26 @@ for (var index = 0; index < 3; index++) {
 }
 ```
 
-Trong đoạn thứ hai, `0` là literal kiểu `int`, nên `index` **được suy ra là `int` ngay lúc biên dịch**. Trình biên dịch vẫn kiểm tra kiểu như bình thường: `var` không tạo kiểu động, không cho phép `index` tự đổi sang `String` hoặc kiểu khác sau đó, và không tạo thêm chi phí suy luận kiểu tại thời gian chạy.
+In the second snippet, `0` is an `int` literal, so `index` **is inferred as `int` at compile time**. The compiler still performs normal type checking: `var` does not create a dynamic type, does not let `index` switch to `String` or another type later, and incurs no runtime type-inference overhead.
 
-**Mục đích** của `var` trong `for` là giảm phần khai báo kiểu lặp lại khi kiểu của biến đếm hoặc biến điều khiển đã rõ ở phép khởi tạo. Đây là lựa chọn nhằm làm mã ngắn, dễ đọc; không phải yêu cầu phải thay mọi `int`, `long` hoặc kiểu tường minh bằng `var`.
+The **purpose** of `var` in `for` is to cut down repetitive type declarations when the counter or control variable's type is already clear from the initializer. It is an option to keep code concise and readable, not a requirement to replace every `int`, `long`, or explicit type with `var`.
 
-## 2. Cú pháp: `var` chỉ nằm trong phần khởi tạo
+## 2. Syntax: `var` Belongs Only in the Initialization Part
 
-Một vòng lặp `for` thông thường có dạng:
+A standard `for` loop has the form:
 
 ```java
-for (khoiTao; dieuKien; capNhat) {
-    // Thân vòng lặp
+for (init; condition; update) {
+    // Loop body
 }
 ```
 
-- **`khoiTao` (ForInit):** thực hiện **một lần** trước lần kiểm tra điều kiện đầu tiên. Có thể là khai báo biến cục bộ với `var`.
-- **`dieuKien`:** đánh giá trước mỗi lượt; nếu kết quả là `false` thì dừng, còn `true` thì chạy thân vòng lặp. Trong Java, biểu thức điều kiện phải có kiểu `boolean` hoặc `Boolean` (được unboxing khi cần).
-- **Thân vòng lặp:** thực hiện khi điều kiện đúng.
-- **`capNhat` (ForUpdate):** thực hiện sau thân vòng lặp của một lượt bình thường, rồi quay lại đánh giá điều kiện. `continue` hướng tới vòng `for` này cũng đi qua phần cập nhật; `break` hoặc `return` thì kết thúc/thoát luồng tương ứng.
+- **`init` (ForInit):** executes **once** before the first condition check. It can be a local variable declaration using `var`.
+- **`condition`:** evaluated before each iteration; if `false`, the loop terminates; if `true`, the loop body executes. In Java, the condition expression must have type `boolean` or `Boolean` (unboxed when needed).
+- **Loop body:** executes when the condition evaluates to `true`.
+- **`update` (ForUpdate):** executes after a normal completion of the loop body, before returning to evaluate the condition. A `continue` targeting this `for` loop also goes through the update part; `break` or `return` exits the loop or method accordingly.
 
-Ví dụ với `var`:
+Example with `var`:
 
 ```java
 for (var index = 0; index < 5; index++) {
@@ -45,37 +45,37 @@ for (var index = 0; index < 5; index++) {
 }
 ```
 
-Diễn tiến:
+Execution flow:
 
 ```text
-index = 0 được khởi tạo một lần (kiểu int)
+index = 0 is initialized once (type int)
     ↓
-Kiểm tra index < 5
-    ├─ false → kết thúc vòng lặp
-    └─ true  → chạy thân vòng lặp
+Check index < 5
+    ├─ false → end loop
+    └─ true  → run loop body
                    ↓
                index++
                    ↓
-            quay lại kiểm tra
+            return to condition check
 ```
 
-`index` là **một biến cục bộ của vòng lặp**, không phải biến mới được khai báo lại mỗi lần lặp. `var` chỉ xuất hiện trong phần khởi tạo của ví dụ; điều kiện và cập nhật là **biểu thức**, không phải nơi khai báo kiểu của biến.
+`index` is **one local variable of the loop**, not a fresh variable redeclared on each iteration. In the example, `var` appears only in the initialization part; the condition and update parts are **expressions**, not places to declare variable types.
 
-## 3. Trình biên dịch suy luận kiểu như thế nào?
+## 3. How Does the Compiler Infer the Type?
 
-Kiểu của biến được xác định từ **kiểu tĩnh của biểu thức nằm bên phải dấu `=`**, tại chính thời điểm khai báo. Tên biến, cách dùng trong phần điều kiện, và những phép gán/cập nhật về sau **không được dùng để đoán lại kiểu**.
+The variable's type is determined from the **static type of the expression on the right-hand side of `=`**, right at the declaration point. The variable's name, its usage in the condition, and any subsequent assignments or updates **are not used to re-infer the type**.
 
-| Khai báo ở phần khởi tạo | Kiểu suy ra | Giải thích |
+| Declaration in Initialization Part | Inferred Type | Explanation |
 | --- | --- | --- |
-| `for (var i = 0; ...; ...)` | `int` | Literal số nguyên `0` có kiểu `int`. |
-| `for (var i = 0L; ...; ...)` | `long` | Hậu tố `L` tạo literal `long`. |
-| `for (var step = 0.5; ...; ...)` | `double` | Literal thập phân mặc định là `double`. |
-| `for (var i = Integer.valueOf(0); ...; ...)` | `Integer` | Biểu thức khởi tạo trả về `Integer`; phép `i++` nếu dùng cần unboxing/boxing. |
-| `for (var index = names.size() - 1; ...; ...)` | `int` | `List.size()` trả về `int` (giả sử `names` là `List`). |
+| `for (var i = 0; ...; ...)` | `int` | Integer literal `0` has type `int`. |
+| `for (var i = 0L; ...; ...)` | `long` | Suffix `L` produces a `long` literal. |
+| `for (var step = 0.5; ...; ...)` | `double` | Floating-point literals default to `double`. |
+| `for (var i = Integer.valueOf(0); ...; ...)` | `Integer` | Initializer returns `Integer`; using `i++` triggers unboxing/boxing. |
+| `for (var index = names.size() - 1; ...; ...)` | `int` | `List.size()` returns `int` (assuming `names` is a `List`). |
 
-Những hàng có dấu `...` là **cú pháp minh họa**, không phải vòng lặp đầy đủ có thể chạy nguyên văn.
+Rows containing `...` show **illustrative syntax**, not complete loops runnable verbatim.
 
-Ví dụ sử dụng chỉ số nguyên dài:
+Example using a `long` index:
 
 ```java
 for (var step = 2L; step <= 6L; step += 2L) {
@@ -83,7 +83,7 @@ for (var step = 2L; step <= 6L; step += 2L) {
 }
 ```
 
-Ở đây, `step` có kiểu `long` suốt vòng lặp. Output là:
+Here, `step` has type `long` throughout the loop. The output is:
 
 ```text
 step=2
@@ -91,30 +91,30 @@ step=4
 step=6
 ```
 
-Nếu muốn `long`, ghi `0L` hoặc khai báo `long` tường minh; `var step = 0` sẽ tạo `int`, không tự nâng lên `long` chỉ vì điều kiện hoặc phần cập nhật sử dụng số lớn hơn.
+If you want `long`, write `0L` or declare `long` explicitly; `var step = 0` creates an `int` and does not automatically widen to `long` merely because the condition or update uses larger numbers.
 
-### `var` vẫn được kiểm tra kiểu tĩnh
+### `var` Remains Statically Type-Checked
 
 ```java
 for (var i = 0; i < 3; i++) {
-    // i = "hai"; // Lỗi biên dịch: i có kiểu int
+    // i = "two"; // Compile-time error: i has type int
 }
 ```
 
-Trình biên dịch chỉ thay phần kiểu tường minh bằng kiểu suy ra; các quy tắc gán, so sánh và toán tử không thay đổi.
+The compiler merely replaces the explicit type with the inferred type; assignment, comparison, and operator rules remain unchanged.
 
-## 4. Phạm vi sống và phạm vi sử dụng của biến
+## 4. Variable Lifetime and Scope
 
-Biến khai báo bằng `var` trong `ForInit` có phạm vi bao gồm **phần khởi tạo, điều kiện, cập nhật và thân vòng lặp**. Khi thoát câu lệnh `for`, tên biến ấy không còn nằm trong phạm vi truy cập.
+A variable declared with `var` in `ForInit` has a scope covering **the initialization, condition, update, and loop body**. Once execution exits the `for` statement, that variable name is no longer in scope.
 
 ```java
 for (var index = 0; index < 2; index++) {
-    System.out.println(index); // Hợp lệ: dùng trong thân vòng lặp
+    System.out.println(index); // Valid: used inside loop body
 }
-// System.out.println(index);  // Lỗi biên dịch: index ngoài phạm vi
+// System.out.println(index);  // Compile-time error: index is out of scope
 ```
 
-Bạn cũng có thể khai báo lại cùng một tên ở **vòng lặp độc lập sau đó**, vì phạm vi của vòng trước đã kết thúc:
+You can also redeclare the same name in a **subsequent independent loop**, because the previous loop's scope has ended:
 
 ```java
 for (var i = 0; i < 2; i++) {
@@ -134,28 +134,28 @@ B0
 B1
 ```
 
-Ngược lại, không thể khai báo một biến cục bộ mới **cùng tên `i` ngay trong thân vòng lặp** khi `i` của phần khởi tạo còn đang trong phạm vi:
+Conversely, you cannot declare a new local variable **with the same name `i` inside the loop body** while `i` from the initialization part is still in scope:
 
 ```java
-// Ví dụ cố ý sai:
+// Intentionally invalid example:
 // for (var i = 0; i < 2; i++) {
-//     var i = 10; // Lỗi: khai báo trùng tên biến cục bộ còn trong phạm vi
+//     var i = 10; // Error: redeclaring a local variable name still in scope
 // }
 ```
 
-Cần phân biệt **phạm vi của tên biến** với **mỗi lượt lặp**: giá trị `i` được cập nhật qua các lượt; khai báo ở `ForInit` không tự chạy lại từng lượt.
+Distinguish between **variable name scope** and **each iteration**: the value of `i` updates across iterations; the declaration in `ForInit` does not re-run on each iteration.
 
-## 5. Các quy tắc quan trọng và lỗi biên dịch thường gặp
+## 5. Key Rules and Common Compile-Time Errors
 
-### 5.1. Bắt buộc có biểu thức khởi tạo
+### 5.1. An Initializer Expression Is Mandatory
 
-`var` cần biểu thức cung cấp được kiểu. Vì vậy, ví dụ này sai:
+`var` requires an expression that provides a type. Therefore, this example is invalid:
 
 ```java
-// for (var i; i < 3; i++) { } // Sai: thiếu initializer
+// for (var i; i < 3; i++) { } // Wrong: missing initializer
 ```
 
-Cách sửa:
+Fix:
 
 ```java
 for (var i = 0; i < 3; i++) {
@@ -163,37 +163,37 @@ for (var i = 0; i < 3; i++) {
 }
 ```
 
-Nếu thật sự muốn khai báo trước rồi mới khởi tạo sau, phải dùng kiểu tường minh và tuân thủ quy tắc biến được gán trước khi đọc. Tuy nhiên với biến đếm của `for`, đặt phép khởi tạo ngay trong `ForInit` thường rõ ràng nhất.
+If you genuinely need to declare first and initialize later, you must use an explicit type and satisfy definite assignment rules before reading. However, for a `for` loop counter, placing the initialization right in `ForInit` is usually clearest.
 
-### 5.2. Không thể suy luận kiểu từ `null`
+### 5.2. Cannot Infer a Type from `null`
 
 ```java
-// for (var value = null; value != null; ) { } // Sai: null không cung cấp kiểu
+// for (var value = null; value != null; ) { } // Wrong: null provides no type
 ```
 
-Nếu cần một tham chiếu có thể bắt đầu bằng `null`, hãy khai báo kiểu tường minh:
+If you need a reference that may start as `null`, declare an explicit type:
 
 ```java
 for (String value = null; value != null; ) {
-    // Ví dụ minh họa về cú pháp: vòng này không chạy vì điều kiện false
+    // Syntax illustration: this loop does not run because the condition is false
 }
 ```
 
-Đoạn trên hợp lệ về cú pháp, nhưng không hữu ích cho việc lặp; trong mã thực tế hãy chọn giá trị khởi tạo, điều kiện và cập nhật phù hợp.
+The snippet above is syntactically valid, though not useful for iteration; in real code, choose an appropriate initializer, condition, and update.
 
-### 5.3. Một khai báo `var` chỉ được có **một biến**
+### 5.3. A `var` Declaration May Only Have **One Variable**
 
-Không được dùng dấu phẩy để khai báo nhiều biến cục bộ cùng lúc với `var`:
+You cannot use commas to declare multiple local variables at once with `var`:
 
 ```java
 // for (var left = 0, right = 4; left < right; left++, right--) {
-//     // Sai: khai báo var có nhiều variable declarators
+//     // Wrong: var declaration with multiple variable declarators
 // }
 ```
 
-Có ba hướng hợp lệ, tùy mục đích:
+There are three valid alternatives, depending on your intent:
 
-**Cách 1 — Viết kiểu tường minh cho nhiều biến cùng kiểu:**
+**Option 1 — Write an explicit type for multiple variables of the same type:**
 
 ```java
 for (int left = 0, right = 4; left < right; left++, right--) {
@@ -201,14 +201,14 @@ for (int left = 0, right = 4; left < right; left++, right--) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 0:4
 1:3
 ```
 
-**Cách 2 — Đặt hai khai báo riêng trước vòng lặp** (nếu cần `var` cho cả hai, chấp nhận phạm vi biến rộng hơn):
+**Option 2 — Place two separate declarations before the loop** (if you need `var` for both and accept a wider variable scope):
 
 ```java
 var left = 0;
@@ -218,7 +218,7 @@ for (; left < right; left++, right--) {
 }
 ```
 
-**Cách 3 — Nếu chỉ cần một biến đếm, giữ đúng một khai báo `var` trong `ForInit`:**
+**Option 3 — If only one counter is needed, keep a single `var` declaration in `ForInit`:**
 
 ```java
 for (var index = 0; index < 4; index++) {
@@ -226,65 +226,65 @@ for (var index = 0; index < 4; index++) {
 }
 ```
 
-Lưu ý: Java cho phép **nhiều biểu thức cập nhật** như `left++, right--` ở `ForUpdate`. Giới hạn “một biến” ở đây áp dụng cho **một khai báo cục bộ dùng `var`**, không có nghĩa phần cập nhật chỉ được có một biểu thức.
+Note: Java allows **multiple update expressions** like `left++, right--` in `ForUpdate`. The "one variable" restriction applies to **a local declaration using `var`**, not to the number of expressions in the update clause.
 
-### 5.4. Không khai báo mảng bằng array initializer trần
+### 5.4. Cannot Declare an Array Using a Bare Array Initializer
 
 ```java
-// for (var values = {1, 2, 3}; ...; ...) { } // Sai: thiếu kiểu đích cho { ... }
+// for (var values = {1, 2, 3}; ...; ...) { } // Wrong: missing target type for { ... }
 ```
 
-Hãy viết biểu thức tạo mảng tường minh:
+Write an explicit array creation expression:
 
 ```java
 for (var values = new int[] {1, 2, 3}; values.length > 0; ) {
     System.out.println(values[0]);
-    break; // Dừng chủ động: ví dụ chỉ minh họa cách suy ra int[]
+    break; // Explicit stop: example only illustrates how int[] is inferred
 }
 ```
 
-Kiểu suy ra cho `values` là `int[]`. Đoạn này chủ yếu minh họa cú pháp khởi tạo hợp lệ; khi chỉ muốn duyệt phần tử mảng, vòng `for-each` hoặc vòng chỉ số thường tự nhiên hơn.
+The inferred type for `values` is `int[]`. This snippet mainly illustrates valid initialization syntax; when you only want to iterate over array elements, a `for-each` loop or an index-based loop is usually more natural.
 
-### 5.5. `final var` và toán tử cập nhật
+### 5.5. `final var` and Update Operators
 
-`final var` là khai báo hợp lệ về mặt kiểu, nhưng biến `final` **không thể được gán lại**. Vì vậy, một vòng lặp dùng `i++` trên biến `final` sẽ sai:
+`final var` is a type-valid declaration, yet a `final` variable **cannot be reassigned**. Thus, a loop applying `i++` to a `final` variable will fail:
 
 ```java
-// for (final var i = 0; i < 3; i++) { } // Sai: i++ thay đổi biến final
+// for (final var i = 0; i < 3; i++) { } // Wrong: i++ modifies a final variable
 ```
 
-Chỉ dùng `final` khi vòng lặp không cần thay đổi biến đó; với biến đếm thông thường, hãy dùng `var i = 0`.
+Only use `final` when the loop does not need to modify that variable; for ordinary counters, use `var i = 0`.
 
-### 5.6. Đừng nhầm với `for-each`
+### 5.6. Do Not Confuse with `for-each`
 
-Hai dạng này đều có thể dùng `var` nhưng **khác cơ chế**:
+Both forms can use `var`, yet they operate by **different mechanisms**:
 
 ```java
 var names = java.util.List.of("An", "Binh");
 
-// Basic for: var index ở ForInit; điều kiện và cập nhật dùng index.
+// Basic for: var index in ForInit; condition and update use index.
 for (var index = 0; index < names.size(); index++) {
     System.out.println(names.get(index));
 }
 
-// Enhanced for (for-each): var name là biến phần tử, không có ForInit/ForUpdate.
+// Enhanced for (for-each): var name is the element variable, with no ForInit/ForUpdate.
 for (var name : names) {
     System.out.println(name);
 }
 ```
 
-Ở `basic for`, `index` được suy ra là `int` từ `0`. Ở `for-each`, `name` được suy ra là `String` từ kiểu phần tử của `List<String>`. Chủ đề bài này là **`var` trong phần khởi tạo của `basic for`**.
+In `basic for`, `index` is inferred as `int` from `0`. In `for-each`, `name` is inferred as `String` from the element type of `List<String>`. The topic of this lesson is **`var` in the initialization part of `basic for`**.
 
-## 6. Chương trình Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Program
 
-Lưu chương trình dưới đây vào file **`ForVarDemo.java`**.
+Save the program below into **`ForVarDemo.java`**.
 
 ```java
 public class ForVarDemo {
     public static void main(String[] args) {
         int sum = 0;
 
-        // index có kiểu int, khai báo một lần trước vòng lặp.
+        // index has type int, declared once before the loop.
         for (var index = 0; index < 4; index++) {
             sum += index;
             System.out.println("index=" + index);
@@ -293,12 +293,12 @@ public class ForVarDemo {
 
         var names = java.util.List.of("An", "Binh");
 
-        // Biến index của vòng trước đã hết phạm vi: có thể dùng lại tên.
+        // The previous loop's index is out of scope: the name can be reused.
         for (var index = 0; index < names.size(); index++) {
             System.out.println(index + ": " + names.get(index));
         }
 
-        // Có thể dùng kiểu khác; 2L khiến step được suy ra là long.
+        // Other types can be used; 2L causes step to be inferred as long.
         for (var step = 2L; step <= 6L; step += 2L) {
             System.out.println("step=" + step);
         }
@@ -306,14 +306,14 @@ public class ForVarDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 ForVarDemo.java
 java ForVarDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 index=0
@@ -328,47 +328,47 @@ step=4
 step=6
 ```
 
-Tại sao có kết quả đó?
+Why does this output occur?
 
-1. `index` đầu tiên chạy từ `0` đến `3`; khi đạt `4` thì `index < 4` là `false`. Tổng `0 + 1 + 2 + 3` bằng `6`.
-2. `names` là `List<String>`; vòng thứ hai dùng một biến đếm mới cùng tên `index` để truy cập hai phần tử.
-3. `step` là `long` vì khởi tạo bằng `2L`; sau mỗi lượt tăng `2`, dừng khi vượt `6L`.
+1. The first `index` runs from `0` to `3`; when it reaches `4`, `index < 4` becomes `false`. The sum `0 + 1 + 2 + 3` equals `6`.
+2. `names` is a `List<String>`; the second loop uses a new counter variable with the same name `index` to access the two elements.
+3. `step` is `long` because it is initialized with `2L`; it increments by `2` after each iteration and stops when exceeding `6L`.
 
-Không cần bật tùy chọn preview: cú pháp khai báo biến cục bộ bằng `var` đã là tính năng chính thức từ Java 10 và tiếp tục được hỗ trợ trong các bản Java hiện hành.
+No preview flags are required: local variable declarations with `var` have been an official feature since Java 10 and continue to be supported in current Java releases.
 
-## 7. Khi nào nên chọn `var` cho biến điều khiển vòng lặp?
+## 7. When Should You Choose `var` for Loop Control Variables?
 
-**Nên dùng** khi kiểu suy ra hiển nhiên, chẳng hạn `for (var i = 0; i < n; i++)` hoặc `for (var step = 0L; step < limit; step++)`. Cả hai đều giúp câu lệnh gọn và tên biến/điều kiện nổi bật. Tuy nhiên, dùng `var` không phải cách duy nhất viết mã tốt: `for (int i = 0; ...)` vẫn hoàn toàn hợp lệ và thường dễ đọc.
+**Use it** when the inferred type is obvious, such as `for (var i = 0; i < n; i++)` or `for (var step = 0L; step < limit; step++)`. Both keep the statement concise and let the variable name and condition stand out. However, using `var` is not the only way to write good code: `for (int i = 0; ...)` remains completely valid and often easy to read.
 
-**Nên cân nhắc ghi kiểu tường minh** khi biểu thức khởi tạo phức tạp, khi kiểu là thông tin quan trọng để hiểu vòng lặp, hoặc khi việc suy luận tạo ra kiểu khác dự định. Ví dụ, `for (var cursor = openCursor(); ...; ...)` chỉ dễ hiểu nếu người đọc biết `openCursor()` trả về kiểu nào. Nếu kiểu giữ vai trò giải thích API, viết `Cursor cursor = openCursor()` có thể rõ hơn (đây là mã minh họa, giả định tồn tại kiểu `Cursor` và hàm `openCursor`).
+**Consider writing an explicit type** when the initializer expression is complex, when the type conveys crucial information for understanding the loop, or when inference produces a different type than intended. For example, `for (var cursor = openCursor(); ...; ...)` is easy to follow only if readers know what `openCursor()` returns. If the type helps explain the API, writing `Cursor cursor = openCursor()` may be clearer (this is illustrative code assuming a `Cursor` type and `openCursor` method exist).
 
-Đặc biệt với biểu thức số, hãy nhớ `var i = 0` là `int` và `var i = 0L` là `long`. `var` không đọc ý định từ tên `i`, không nhận kiểu từ điều kiện, và không tự điều chỉnh kiểu qua các phép cập nhật.
+For numeric expressions in particular, remember that `var i = 0` is `int` and `var i = 0L` is `long`. `var` does not read intent from the name `i`, does not take its type from the condition, and does not adjust its type via update expressions.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-**Câu 1.** Trong `for (var i = 1; i <= 3; i++)`, `i` có kiểu gì, phần khởi tạo chạy mấy lần?  
-**Đáp án:** `int`, và phần khởi tạo chạy **một lần** trước vòng lặp.
+**Question 1.** In `for (var i = 1; i <= 3; i++)`, what is the type of `i`, and how many times does the initialization part run?  
+**Answer:** `int`, and the initialization part runs **once** before the loop.
 
-**Câu 2.** Vì sao `for (var i = 0, j = 2; i < j; i++, j--)` không biên dịch?  
-**Đáp án:** Một khai báo cục bộ với `var` không cho phép nhiều variable declarators. Nếu hai biến cùng kiểu, dùng `for (int i = 0, j = 2; ...; ...)`.
+**Question 2.** Why does `for (var i = 0, j = 2; i < j; i++, j--)` fail to compile?  
+**Answer:** A local declaration with `var` does not allow multiple variable declarators. If both variables share the same type, use `for (int i = 0, j = 2; ...; ...)`.
 
-**Câu 3.** Sau khi thoát `for (var i = 0; i < 2; i++)`, có thể gọi `System.out.println(i)` ở lệnh kế tiếp không?  
-**Đáp án:** Không. `i` chỉ nằm trong phạm vi câu lệnh `for` đó.
+**Question 3.** After exiting `for (var i = 0; i < 2; i++)`, can you call `System.out.println(i)` in the very next statement?  
+**Answer:** No. `i` is only in scope within that `for` statement.
 
-**Câu 4.** `for (var i = 0L; i < 3; i++)` có phải tạo biến `int` vì điều kiện so sánh với số `3` không?  
-**Đáp án:** Không. `i` có kiểu `long` từ `0L`; biểu thức so sánh thực hiện chuyển đổi số phù hợp.
+**Question 4.** Does `for (var i = 0L; i < 3; i++)` create an `int` variable because the condition compares against `3`?  
+**Answer:** No. `i` has type `long` from `0L`; the comparison expression performs the appropriate numeric conversion.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- `var` ở `ForInit` cho phép **suy luận kiểu biến cục bộ từ biểu thức khởi tạo**, được hỗ trợ từ Java 10 trở đi.
-- Phần khởi tạo chạy một lần; kiểu đã suy ra **cố định tại lúc biên dịch**.
-- Biến được truy cập trong phần điều kiện, phần cập nhật và thân `for`; **không truy cập được ngoài vòng lặp**.
-- Mỗi khai báo cục bộ bằng `var` chỉ được khai báo **một biến**, và biến **phải có initializer hợp lệ** (không phải literal `null` đứng một mình).
-- Chọn `var` khi kiểu suy ra rõ ràng; dùng kiểu tường minh nếu làm ý đồ của vòng lặp dễ hiểu hơn.
+- `var` in `ForInit` enables **local variable type inference from the initializer expression**, supported from Java 10 onward.
+- The initialization part runs once; the inferred type is **fixed at compile time**.
+- The variable is accessible in the condition, update, and `for` body; it **cannot be accessed outside the loop**.
+- Each local `var` declaration can declare only **one variable**, and that variable **must have a valid initializer** (not a standalone `null` literal).
+- Choose `var` when the inferred type is clear; use an explicit type when it makes the loop's intent easier to understand.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - OpenJDK JEP 286 — Local-Variable Type Inference: https://openjdk.org/jeps/286
 - Dev.java — Using the Var Type Identifier: https://dev.java/learn/language-basics/using-var/
-- Java Language Specification (Java SE 26), `14.4 — Local Variable Declarations: https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.4
-- Java Language Specification (Java SE 26), `14.14.1 — The Basic `for` Statement: https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.14.1
+- Java Language Specification (Java SE 26), §14.4 — Local Variable Declarations: https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.4
+- Java Language Specification (Java SE 26), §14.14.1 — The Basic `for` Statement: https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.14.1

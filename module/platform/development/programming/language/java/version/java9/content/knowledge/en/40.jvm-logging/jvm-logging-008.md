@@ -1,188 +1,188 @@
-# Điều chỉnh cấu hình Logging JVM lúc chạy bằng lệnh chẩn đoán
+# Adjusting JVM Logging Configuration at Runtime via Diagnostic Command
 
-## Mục tiêu
+## Objectives
 
-Trong nhóm **Logging JVM**, Java 9 giới thiệu Unified Logging để ghi thông tin từ các thành phần của máy ảo như garbage collection, class loading, compiler và runtime. Cấu hình có thể được đặt khi khởi động bằng **-Xlog**, hoặc điều chỉnh khi JVM đang chạy bằng lệnh chẩn đoán **jcmd <PID> VM.log**.
+Within **JVM Logging**, Java 9 introduced Unified Logging to record information from virtual machine components such as garbage collection, class loading, the compiler, and the runtime. Configuration can be set at startup with **-Xlog**, or adjusted while the JVM is running using the diagnostic command **jcmd <PID> VM.log**.
 
-Bài này tập trung vào cách dùng lệnh chẩn đoán được hỗ trợ để xem cấu hình log hiện tại, bật thêm một nhóm log, chọn mức chi tiết, chuyển log sang file, cấu hình rotation, thay đổi decorators và tắt logging khi cần. Các ví dụ dùng cú pháp Unified Logging hiện hành trên JDK 17+ và được kiểm tra với JDK 24; tài liệu JDK 26 tiếp tục mô tả cùng lệnh **VM.log**.
+This article focuses on using the supported diagnostic command to inspect the current log configuration, enable an additional log group, choose verbosity levels, route logs to a file, configure rotation, change decorators, and disable logging when needed. Examples use current Unified Logging syntax on JDK 17+ and were verified on JDK 24; JDK 26 documentation continues to describe the same **VM.log** command.
 
-## 1. Unified Logging và phạm vi của VM.log
+## 1. Unified Logging and the Scope of VM.log
 
-Unified Logging là hệ thống log của **JVM**. Mỗi log event có:
+Unified Logging is the **JVM**'s logging system. Each log event has:
 
-- **Tag set**: thành phần hoặc chủ đề phát sinh sự kiện, ví dụ **gc**, **class**, **jit**, **os**.
-- **Level**: mức chi tiết, từ **error**, **warning**, **info**, **debug** đến **trace**; **off** dùng để tắt một lựa chọn log.
-- **Output**: nơi ghi log, chẳng hạn **stdout**, **stderr** hoặc file.
-- **Decorators**: thông tin thêm trước mỗi log message, chẳng hạn uptime, thời gian, PID, thread ID, level và tags.
+- **Tag set**: the component or topic emitting the event, e.g., **gc**, **class**, **jit**, **os**.
+- **Level**: verbosity level, from **error**, **warning**, **info**, **debug** to **trace**; **off** disables a log selection.
+- **Output**: where logs are written, such as **stdout**, **stderr**, or a file.
+- **Decorators**: metadata prepended to each log message, such as uptime, timestamp, PID, thread ID, level, and tags.
 
-**jcmd <PID> VM.log** điều khiển Unified Logging của HotSpot JVM. Lệnh này không thay cấu hình của logger trong ứng dụng như SLF4J, Logback, Log4j hoặc **java.util.logging**; các hệ thống đó có cấu hình riêng.
+**jcmd <PID> VM.log** controls HotSpot JVM Unified Logging. It does not modify configurations of application loggers such as SLF4J, Logback, Log4j, or **java.util.logging**; those systems maintain separate configurations.
 
-Một điểm cần nhớ là cấu hình được thay đổi bằng **jcmd** có hiệu lực với tiến trình hiện tại. Khi khởi động lại ứng dụng, hãy cấu hình lại bằng lệnh hoặc đặt cấu hình tương ứng trên dòng lệnh **-Xlog**.
+Keep in mind that configurations changed via **jcmd** apply only to the running process. Upon application restart, either re-apply via command or place the corresponding configuration on the **-Xlog** command line.
 
-## 2. Tìm đúng JVM và kiểm tra lệnh được hỗ trợ
+## 2. Finding the Right JVM and Checking Supported Commands
 
-Trước khi gửi diagnostic command, cần xác định đúng tiến trình đích.
+Before sending a diagnostic command, identify the exact target process.
 
-Liệt kê các JVM có thể nhìn thấy trên máy:
+List JVMs visible on the machine:
 
 ```bash
 jcmd -l
 ```
 
-Kết quả hiển thị PID và tên main class. Chọn PID của ứng dụng cần chẩn đoán; không gửi lệnh tới PID đoán hoặc PID của một tiến trình khác.
+Output shows PIDs and main class names. Pick the PID of the application under investigation; never send commands to a guessed PID or another process's PID.
 
-Kiểm tra các diagnostic command mà JVM đích hỗ trợ:
+Check the diagnostic commands supported by the target JVM:
 
 ```bash
 jcmd <PID> help
 jcmd <PID> help VM.log
 ```
 
-Lệnh thứ hai in mô tả, cú pháp và các tùy chọn của **VM.log**. Danh sách command có thể khác giữa các JVM, bản JDK và môi trường chạy. Vì vậy, hãy kiểm tra trợ giúp của đúng tiến trình trước khi áp dụng lệnh.
+The second command prints the description, syntax, and options of **VM.log**. Available commands can differ across JVMs, JDK releases, and execution environments. Therefore, check the help output of the exact process before applying commands.
 
-**jcmd** phải chạy trên cùng máy với JVM đích và dưới cùng effective user/group đã khởi chạy JVM. Nếu thiếu quyền attach hoặc PID không thuộc môi trường tiến trình mà công cụ nhìn thấy, lệnh có thể thất bại. Trong container, PID hiển thị từ host và PID bên trong container có thể khác nhau; hãy xác định PID trong đúng namespace.
+**jcmd** must run on the same machine as the target JVM and under the same effective user/group that launched the JVM. If attach permissions are lacking or the PID is not visible in the tool's process namespace, the command may fail. In containers, the PID shown on the host and the PID inside the container may differ; identify the PID in the proper namespace.
 
-## 3. Các tùy chọn của VM.log
+## 3. VM.log Options
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 jcmd <PID> VM.log [options]
 ```
 
-Các tùy chọn được truyền theo dạng **key=value** hoặc **key**:
+Options are passed in **key=value** or **key** form:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| **output** | Chọn tên hoặc index của log output cần cấu hình; ví dụ **stdout**, **stderr**, **#0** hoặc **file=...** |
-| **output_options** | Cấu hình output, ví dụ kích thước file và số file rotation |
-| **what** | Chọn tag set và level cần ghi |
-| **decorators** | Chọn metadata được thêm trước log message |
-| **list=true** | Liệt kê cấu hình log hiện tại, tag, level và decorator có sẵn |
-| **rotate=true** | Yêu cầu JVM rotate các log output hỗ trợ rotation |
-| **disable=true** | Tắt toàn bộ logging và xóa cấu hình log hiện tại |
+| **output** | Selects the name or index of the log output to configure; e.g., **stdout**, **stderr**, **#0**, or **file=...** |
+| **output_options** | Configures output settings, such as file size and rotated file count |
+| **what** | Selects tag sets and levels to record |
+| **decorators** | Selects metadata prepended before log messages |
+| **list=true** | Lists current log configuration and available tags, levels, and decorators |
+| **rotate=true** | Requests the JVM to rotate log outputs that support rotation |
+| **disable=true** | Disables all logging and clears the current log configuration |
 
-Có thể xem cấu hình trước khi thay đổi:
+You can view the configuration before changing it:
 
 ```bash
 jcmd <PID> VM.log list=true
 ```
 
-Kết quả thường có danh sách output theo index, ví dụ **#0** cho stdout và **#1** cho stderr. Một output file được thêm sau đó cũng có thể xuất hiện với index riêng. Dùng **list=true** để kiểm tra cấu hình thực tế thay vì giả định index hoặc trạng thái của output.
+Output typically lists outputs by index, such as **#0** for stdout and **#1** for stderr. A file output added later will also appear with its own index. Use **list=true** to check actual configuration rather than assuming output indices or states.
 
-## 4. Chọn tag và level bằng what
+## 4. Selecting Tags and Levels with what
 
-Giá trị **what** dùng cú pháp tag selection của Unified Logging:
+The **what** value uses Unified Logging tag selection syntax:
 
 ```text
 tag[+tag...][*][=level]
 ```
 
-Một số ví dụ:
+Some examples:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| **gc=info** | Log thông tin garbage collection |
-| **gc=debug** | Log GC với mức chi tiết debug |
-| **gc+heap=debug** | Log debug cho nhóm tag kết hợp gc và heap |
-| **class+load=info** | Theo dõi sự kiện nạp class |
-| **safepoint=info** | Ghi thông tin safepoint |
-| **all=warning** | Chọn các log từ mọi tag set ở mức warning trở lên |
+| **gc=info** | Log garbage collection information |
+| **gc=debug** | Log GC at debug verbosity |
+| **gc+heap=debug** | Debug logs for the combined gc and heap tag group |
+| **class+load=info** | Monitor class loading events |
+| **safepoint=info** | Record safepoint information |
+| **all=warning** | Select logs from all tag sets at warning level and above |
 
-Có thể chỉ định nhiều lựa chọn, phân tách bằng dấu phẩy. Tag kết hợp bằng dấu **+** yêu cầu log event khớp tổ hợp tag đó; dấu **\*** là wildcard khi muốn khớp các tag set rộng hơn.
+Multiple selections can be specified, separated by commas. Tags combined with **+** require log events to match that tag combination; **\*** acts as a wildcard to match broader tag sets.
 
-Các level hiện hành gồm **off**, **trace**, **debug**, **info**, **warning** và **error**. Level càng chi tiết thì lượng log có thể càng lớn. Khi điều tra một vấn đề, hãy bắt đầu bằng tag và level hẹp, sau đó chỉ tăng chi tiết khi cần.
+Current levels include **off**, **trace**, **debug**, **info**, **warning**, and **error**. Higher verbosity can produce larger log volumes. When investigating an issue, start with narrow tags and levels, then increase detail only as needed.
 
-**VM.log list=true** có thể hiển thị danh sách tag và level được JVM đích hỗ trợ. Hãy dùng danh sách đó để tránh chọn tag không tồn tại trong bản JVM đang chạy.
+**VM.log list=true** displays the tags and levels supported by the target JVM. Use that list to avoid specifying tags that do not exist in the running JVM build.
 
-## 5. Ghi log runtime vào file và cấu hình rotation
+## 5. Writing Runtime Logs to a File and Configuring Rotation
 
-Ví dụ bật GC debug log vào một file riêng:
+Example enabling GC debug logging into a dedicated file:
 
 ```bash
 jcmd <PID> VM.log output="file=/var/log/myapp/gc-runtime.log" what="gc=debug" decorators="uptime,level,tags" output_options="filecount=5,filesize=10M"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **output="file=..."** tạo hoặc cấu hình output file.
-- **what="gc=debug"** chọn log GC ở mức debug.
-- **decorators="uptime,level,tags"** thêm uptime, level và tag set vào mỗi dòng.
-- **output_options="filecount=5,filesize=10M"** yêu cầu giữ tối đa năm file trong rotation với kích thước mục tiêu khoảng 10 MB mỗi file.
+- **output="file=..."** creates or configures a file output.
+- **what="gc=debug"** selects GC logs at debug level.
+- **decorators="uptime,level,tags"** prepends uptime, level, and tag set to each line.
+- **output_options="filecount=5,filesize=10M"** requests retaining up to five files in rotation with a target size of roughly 10 MB per file.
 
-Đường dẫn phải tồn tại hoặc có thể được JVM tạo theo quyền của tiến trình. Người dùng chạy JVM cần có quyền ghi vào thư mục đích. Trên Windows, thay đường dẫn ví dụ bằng đường dẫn file hợp lệ của hệ thống, chẳng hạn **file=C:\logs\gc-runtime.log**.
+The path must exist or be creatable by the JVM under its process permissions. The user running the JVM needs write permission to the target directory. On Windows, replace the example path with a valid system file path, such as **file=C:\logs\gc-runtime.log**.
 
-Sau khi cấu hình, kiểm tra lại:
+After configuring, verify again:
 
 ```bash
 jcmd <PID> VM.log list=true
 ```
 
-Trong danh sách, xác nhận output file, tag selection, decorators và các output options đúng như mong muốn. Nếu cần điều chỉnh một output đã có, dùng tên hoặc index được hiển thị trong danh sách, ví dụ **output=#2**.
+In the list, verify that the file output, tag selection, decorators, and output options match expectations. If an existing output needs adjustment, use the name or index shown in the list, such as **output=#2**.
 
-## 6. Thay đổi decorators và output
+## 6. Changing Decorators and Outputs
 
-Decorators thêm ngữ cảnh vào log message. Những giá trị thường dùng:
+Decorators add context to log messages. Common values:
 
-| Decorator | Thông tin |
+| Decorator | Information |
 |---|---|
-| **time** | Thời gian hiện tại theo ISO-8601 |
-| **utctime** | Thời gian UTC |
-| **uptime** | Thời gian kể từ khi JVM khởi động |
+| **time** | Current time in ISO-8601 format |
+| **utctime** | UTC time |
+| **uptime** | Time elapsed since JVM startup |
 | **pid** | Process ID |
 | **tid** | Thread ID |
-| **level** | Level của log event |
-| **tags** | Tag set của log event |
-| **hostname** | Tên host |
+| **level** | Level of the log event |
+| **tags** | Tag set of the log event |
+| **hostname** | Host name |
 
-Ví dụ cấu hình output hiện có để ghi GC info với thời gian và PID:
+Example configuring an existing output to log GC info with timestamp and PID:
 
 ```bash
 jcmd <PID> VM.log output=#0 what="gc=info" decorators="time,pid,level,tags"
 ```
 
-**none** dùng để bỏ decorators:
+**none** removes decorators:
 
 ```bash
 jcmd <PID> VM.log output=#0 decorators=none
 ```
 
-Các output có thể độc lập về tag selection và decorators. Nếu một output đã có nhiều cấu hình, hãy đọc kết quả **list=true** sau mỗi thay đổi để chắc rằng chỉ output dự định được điều chỉnh.
+Outputs can have independent tag selections and decorators. If an output already has multiple configurations, read the **list=true** result after each change to make sure only the intended output was modified.
 
-## 7. Rotate và tắt logging
+## 7. Rotating and Disabling Logging
 
-Khi muốn yêu cầu JVM rotate các log output:
+When requesting the JVM to rotate log outputs:
 
 ```bash
 jcmd <PID> VM.log rotate=true
 ```
 
-Lệnh này áp dụng cho các log output có hỗ trợ rotation. Với file output, rotation theo kích thước và số file còn được điều khiển bằng **output_options**.
+This command applies to log outputs that support rotation. For file outputs, size-based and file-count rotation are additionally controlled by **output_options**.
 
-Để tắt toàn bộ logging và xóa cấu hình hiện tại:
+To disable all logging and clear the current configuration:
 
 ```bash
 jcmd <PID> VM.log disable=true
 ```
 
-Đây là thao tác rộng: nó tắt logging của JVM và xóa cấu hình log, bao gồm cả cấu hình mặc định. Chỉ dùng khi chủ đích là dừng toàn bộ log; nếu chỉ muốn giảm một nhóm log, hãy cấu hình lại **what** cho output tương ứng thay vì tắt tất cả.
+This is a sweeping operation: it turns off JVM logging and clears the log configuration, including default configurations. Use it only when the intent is to stop all logs; if you only want to reduce one log group, reconfigure **what** for the corresponding output instead of disabling everything.
 
-Sau khi thay đổi, có thể chạy **jcmd <PID> VM.log list=true** để kiểm tra trạng thái cuối.
+After making changes, run **jcmd <PID> VM.log list=true** to check the final state.
 
-## 8. Quy trình thực hành hoàn chỉnh
+## 8. Complete Operational Workflow
 
-Giả sử ứng dụng Java đang chạy và cần thu thập thêm GC log trong một khoảng thời gian:
+Suppose a Java application is running and needs extra GC logging collected for a period of time:
 
-1. Chạy **jcmd -l** để tìm PID.
-2. Chạy **jcmd <PID> help VM.log** để xác nhận lệnh và tùy chọn có sẵn.
-3. Chạy **jcmd <PID> VM.log list=true** để lưu lại cấu hình ban đầu.
-4. Thêm output file với **what="gc=debug"** và rotation phù hợp.
-5. Kiểm tra lại bằng **list=true**.
-6. Quan sát file log trong lúc ứng dụng tiếp tục chạy.
-7. Khi đủ dữ liệu, dùng **rotate=true** nếu cần chốt file hiện tại.
-8. Khôi phục cấu hình đã ghi nhận sau khi điều tra xong.
+1. Run **jcmd -l** to locate the PID.
+2. Run **jcmd <PID> help VM.log** to verify available commands and options.
+3. Run **jcmd <PID> VM.log list=true** to record the initial configuration.
+4. Add a file output with **what="gc=debug"** and suitable rotation.
+5. Verify again using **list=true**.
+6. Observe the log file while the application continues running.
+7. Once sufficient data is gathered, use **rotate=true** if you want to seal the current file.
+8. Restore the recorded configuration after completing the investigation.
 
-Ví dụ chuỗi lệnh trên Linux:
+Example command sequence on Linux:
 
 ```bash
 jcmd -l
@@ -193,11 +193,11 @@ jcmd 12345 VM.log list=true
 jcmd 12345 VM.log rotate=true
 ```
 
-Thay **12345** bằng PID thực tế. Các lệnh ví dụ là thao tác trên JVM đích; không chạy nguyên PID minh họa trên hệ thống thật.
+Replace **12345** with the actual PID. Example commands operate on the target JVM; never blindly run illustrative PIDs on a live system.
 
-## 9. Ví dụ Java để thử lệnh chẩn đoán
+## 9. Java Example to Test Diagnostic Commands
 
-Tạo một JVM chạy đủ lâu và chủ động tạo một số GC event để có dữ liệu quan sát. Đây là chương trình thử nghiệm độc lập, không phải mã cấu hình logging trong ứng dụng:
+Create a JVM that stays alive long enough and deliberately triggers several GC events to provide observable data. This is a standalone test program, not application logging configuration code:
 
 ```java
 public class GcLogProbe {
@@ -212,14 +212,14 @@ public class GcLogProbe {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -Xlint:all GcLogProbe.java
 java GcLogProbe
 ```
 
-Chương trình in PID rồi tiếp tục chạy khoảng 30 giây. Trong terminal khác, dùng PID vừa in:
+The program prints its PID and continues running for roughly 30 seconds. In another terminal, using the printed PID:
 
 ```bash
 jcmd <PID> VM.log list=true
@@ -227,54 +227,54 @@ jcmd <PID> VM.log output="file=gc-runtime.log" what="gc=info" decorators="uptime
 jcmd <PID> VM.log list=true
 ```
 
-File **gc-runtime.log** sẽ chứa các GC event được phát sinh sau khi output được cấu hình. Ví dụ dùng **System.gc()** để tạo event; môi trường chạy có thể vô hiệu hóa explicit GC, vì vậy không dùng kết quả của probe này làm cam kết về tần suất GC trong ứng dụng thật.
+The file **gc-runtime.log** will contain GC events generated after the output is configured. The example uses **System.gc()** to produce events; runtime environments may disable explicit GC, so do not treat results from this probe as a guarantee of GC frequency in real applications.
 
-## 10. Cấu hình lúc khởi động và điều chỉnh lúc chạy
+## 10. Startup Configuration vs. Runtime Adjustment
 
-Có hai thời điểm cấu hình Unified Logging:
+There are two points at which Unified Logging can be configured:
 
-| Cách | Khi áp dụng | Công cụ |
+| Approach | When applied | Tool |
 |---|---|---|
-| Startup configuration | Khi tạo JVM | Tùy chọn **-Xlog** trên lệnh java |
-| Runtime configuration | Khi JVM đang chạy | Diagnostic Command **jcmd <PID> VM.log** hoặc JMX |
+| Startup configuration | At JVM creation | **-Xlog** option on the java command |
+| Runtime configuration | While JVM is running | Diagnostic Command **jcmd <PID> VM.log** or JMX |
 
-Ví dụ cấu hình từ lúc khởi động:
+Startup configuration example:
 
 ```bash
 java -Xlog:gc=info:file=gc.log:uptime,level,tags -jar app.jar
 ```
 
-Ví dụ điều chỉnh sau khi ứng dụng đã chạy:
+Post-startup adjustment example:
 
 ```bash
 jcmd <PID> VM.log output="file=gc-runtime.log" what="gc=info" decorators="uptime,level,tags"
 ```
 
-Tài liệu JVM cho phép điều khiển logging khi chạy thông qua Diagnostic Commands; các diagnostic command cũng được phơi bày dưới dạng MBeans, vì vậy có thể thay đổi cấu hình qua JMX khi hệ thống quản trị đã được thiết lập phù hợp.
+JVM documentation allows runtime logging control via Diagnostic Commands; diagnostic commands are also exposed as MBeans, allowing configuration changes via JMX when management infrastructure is properly set up.
 
-Cấu hình runtime chỉ tác động lên tiến trình đang chạy. Nếu cần giữ cùng cấu hình sau restart, hãy đưa lựa chọn tương ứng vào startup configuration hoặc quy trình khởi chạy của dịch vụ.
+Runtime configuration affects only the running process. If the same configuration is needed across restarts, add the corresponding selection to the startup configuration or service launch scripts.
 
-## 11. Phạm vi, quyền hạn và lỗi thường gặp
+## 11. Scope, Permissions, and Common Pitfalls
 
-- **Không tìm thấy PID**: kiểm tra **jcmd -l**, quyền người dùng và namespace của container.
-- **Không có VM.log**: chạy **jcmd <PID> help** trên đúng JVM; command khả dụng phụ thuộc implementation và phiên bản.
-- **Attach bị từ chối**: dùng cùng máy và effective user/group với tiến trình JVM; kiểm tra chính sách bảo mật và quyền của môi trường.
-- **Không thấy log mới**: kiểm tra tag, level, output, quyền ghi file và cấu hình bằng **list=true**.
-- **File log quá lớn**: giảm phạm vi **what**, giảm level từ debug/trace xuống info hoặc warning, và đặt **filesize**/**filecount**.
-- **Không thấy log trong file**: xác nhận output file thực sự được thêm và không nhầm với output stdout/stderr.
-- **Tắt logging quá rộng**: **disable=true** xóa toàn bộ cấu hình; chỉ dùng khi muốn dừng toàn bộ JVM logging.
-- **Nhầm log JVM với log ứng dụng**: **VM.log** không thay cấu hình của Logback, Log4j, SLF4J hay **java.util.logging**.
-- **Dùng tag không được hỗ trợ**: xem danh sách tag và level qua **VM.log list=true** hoặc trợ giúp **-Xlog:help** của đúng JDK.
+- **PID not found**: check **jcmd -l**, user permissions, and container namespaces.
+- **VM.log unavailable**: run **jcmd <PID> help** on the exact JVM; command availability depends on implementation and version.
+- **Attach denied**: use the same machine and effective user/group as the JVM process; check security policies and environment permissions.
+- **No new logs appearing**: verify tags, level, output, file write permissions, and configuration via **list=true**.
+- **Log file too large**: narrow **what**, lower level from debug/trace to info or warning, and set **filesize**/**filecount**.
+- **No logs in file**: verify the file output was actually added and not confused with stdout/stderr outputs.
+- **Disabling logging too broadly**: **disable=true** clears the entire configuration; use only when intending to stop all JVM logging.
+- **Confusing JVM logs with application logs**: **VM.log** does not alter configurations for Logback, Log4j, SLF4J, or **java.util.logging**.
+- **Using unsupported tags**: view tag and level lists via **VM.log list=true** or **-Xlog:help** on the exact JDK.
 
-Chỉ bật log chi tiết trong phạm vi cần thiết và trong khoảng thời gian phù hợp. Mức debug hoặc trace có thể làm tăng dung lượng file và overhead; nên theo dõi disk space, quyền truy cập log và quy trình thu hồi cấu hình sau khi điều tra xong.
+Enable detailed logging only within the necessary scope and for an appropriate duration. Debug or trace levels can increase file size and overhead; monitor disk space, log access permissions, and procedures for reverting configuration after investigation.
 
-## Kết luận
+## Conclusion
 
-Để điều chỉnh Unified Logging khi JVM đang chạy, hãy xác định đúng PID, kiểm tra **help VM.log**, xem cấu hình bằng **list=true**, rồi chọn output, tags, level và decorators cần thiết. Dùng **output_options** để quản lý file log, **rotate=true** để xoay log và chỉ dùng **disable=true** khi cần dừng toàn bộ logging.
+To adjust Unified Logging while the JVM is running, identify the correct PID, check **help VM.log**, inspect the configuration with **list=true**, and choose the needed output, tags, levels, and decorators. Use **output_options** to manage log files, **rotate=true** to rotate logs, and **disable=true** only when all logging must stop.
 
-**jcmd <PID> VM.log** là diagnostic command hiện hành dành cho JVM logging. Việc kiểm tra cấu hình sau mỗi thay đổi và khôi phục trạng thái sau khi điều tra giúp thu thập đủ dữ liệu mà vẫn kiểm soát được lượng log phát sinh.
+**jcmd <PID> VM.log** is the current diagnostic command for JVM logging. Verifying configuration after every change and restoring state once investigation finishes helps capture sufficient data while keeping generated log volume under control.
 
-## Nguồn tham khảo
+## References
 
 - [JDK 26 — The jcmd Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jcmd.html)
 - [JDK 26 — The java Command: Unified Logging](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)

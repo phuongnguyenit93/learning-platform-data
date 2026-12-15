@@ -1,45 +1,45 @@
-# Kiểm thử bản sao có cùng giá trị và dữ liệu thành phần lồng nhau trong record (Java 16+)
+# Testing Value-Equal Copies and Nested Component Data in Records (Java 16+)
 
-## 1. “Bản sao có cùng giá trị” nghĩa là gì?
+## 1. What Does "Value-Equal Copy" Mean?
 
-Một `record` là lớp dữ liệu mà các thành phần (*record components*) được công bố ngay trong phần đầu khai báo. Từ **Java 16**, record là tính năng ngôn ngữ chính thức, không cần preview. Ví dụ:
+A `record` is a data class whose components (*record components*) are declared right in its header. Since **Java 16**, records have been an official language feature requiring no preview flags. For example:
 
 ```java
 record Position(int x, int y) {}
 ```
 
-Khi dùng `new Position(3, 5)` hai lần, ta nhận được hai đối tượng riêng biệt. Tuy nhiên, các phương thức `equals()` và `hashCode()` do trình biên dịch sinh ra so sánh **giá trị các component**, nên hai đối tượng có cùng `x` và `y` được xem là **bằng nhau về giá trị**.
+Calling `new Position(3, 5)` twice creates two distinct objects. However, the compiler-generated `equals()` and `hashCode()` methods compare **component values**, so two instances with the same `x` and `y` are considered **equal by value**.
 
 ```java
-// Đoạn minh họa trong thân phương thức:
+// Illustrative snippet inside a method body:
 Position first = new Position(3, 5);
 Position second = new Position(3, 5);
 
-System.out.println(first == second);      // false: không cùng tham chiếu
-System.out.println(first.equals(second)); // true: cùng giá trị component
+System.out.println(first == second);      // false: distinct references
+System.out.println(first.equals(second)); // true: equal component values
 ```
 
-Phải phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Cùng đối tượng (`==`):** hai biến tham chiếu tới đúng một instance. `new` hai lần thường tạo hai instance khác nhau.
-- **Bằng nhau về giá trị (`equals`):** record mặc định so sánh từng component theo kiểu của component và quy tắc `equals`/so sánh nguyên thủy tương ứng.
-- **Sao chép cấu trúc bên trong (*deep copy*):** tạo các instance con mới khi cần. Hai record có thể `equals` nhau **mà không có deep copy**, vì `equals` không có nhiệm vụ sao chép đối tượng.
+- **Same object (`==`):** two variables refer to the exact same instance. Two `new` calls normally create two distinct instances.
+- **Value equality (`equals`):** a default record compares each component according to the component's type and its corresponding `equals` or primitive comparison rule.
+- **Structural copying (*deep copy*):** creating new nested child instances where needed. Two records can be `equals` **without deep copying**, because `equals` is not responsible for cloning objects.
 
-**Trọng tâm của bài:** kiểm thử bản sao record bằng `equals`, tính nhất quán `hashCode`, trạng thái của **component lồng nhau** (record chứa record, danh sách chứa record, danh sách lồng danh sách), và khả năng bảo vệ giá trị trước dữ liệu mutable.
+**Focus of this lesson:** testing record copies with `equals`, `hashCode` consistency, the state of **nested components** (records inside records, lists of records, nested lists), and protecting values against mutable data.
 
-## 2. Quy tắc sao chép (copy invariant) của record
+## 2. The Record Copy Invariant
 
-Quy tắc quan trọng trong đặc tả Java:
+An important rule in the Java specification:
 
-> Với record `R(c1, c2, ..., cn)`, nếu lấy các giá trị qua accessor của đối tượng `r` rồi truyền vào canonical constructor để tạo một `R` mới, bản sao phải bằng đối tượng ban đầu theo `equals`.
+> For a record `R(c1, c2, ..., cn)`, if you retrieve the values via the accessors of an object `r` and pass them to the canonical constructor to create a new `R`, the copy must equal the original object under `equals`.
 
 ```java
-// Minh họa cho một record R có hai component.
+// Illustration for a record R with two components.
 R copy = new R(original.c1(), original.c2());
-boolean sameValue = original.equals(copy); // phải là true
+boolean sameValue = original.equals(copy); // must be true
 ```
 
-`R` ở đây chỉ là **ký hiệu minh họa**, không phải tên lớp đã định nghĩa. Với `record Position(int x, int y)` thực tế:
+`R` here is merely **illustrative notation**, not a defined class name. For an actual `record Position(int x, int y)`:
 
 ```java
 Position original = new Position(3, 5);
@@ -50,53 +50,53 @@ System.out.println(original.hashCode() == copy.hashCode()); // true
 System.out.println(original == copy);                  // false
 ```
 
-Quy tắc này vẫn có ý nghĩa khi record có component là object hoặc collection. Nhưng **“copy” ở đây là dựng đối tượng mới từ các giá trị accessor**, không cam kết mọi object nằm sâu bên trong sẽ được clone.
+This rule remains meaningful when a record has object or collection components. Yet **"copy" here means constructing a new instance from accessor values**, without guaranteeing that every deeply nested object will be cloned.
 
-Nếu tự viết lại **accessor**, **canonical constructor** hoặc **equals`/`hashCode**, trách nhiệm duy trì quy tắc copy invariant thuộc về người viết. Trình biên dịch không thể tự chứng minh mọi tùy biến đều đúng.
+If you customize an **accessor**, **canonical constructor**, or **`equals`/`hashCode`**, maintaining the copy invariant is your responsibility. The compiler cannot verify that arbitrary customizations preserve it.
 
-### Những khẳng định test cần và không nên dùng
+### Test Assertions You Should and Should Not Write
 
-| Kiểm tra | Kết quả mong muốn | Lý do |
+| Check | Expected result | Rationale |
 | --- | --- | --- |
-| `original.equals(copy)` | `true` nếu component tương đương | Kiểm tra bình đẳng giá trị/copy invariant |
-| `original.hashCode() == copy.hashCode()` | `true` khi `equals` bằng nhau | Hợp đồng `equals`/`hashCode` |
-| `original == copy` | `false` khi tạo mới hai instance | Phân biệt danh tính đối tượng |
-| `original.items().equals(copy.items())` | `true` khi phần tử có giá trị tương đương | `List.equals` so sánh phần tử có thứ tự |
-| `original.items() == copy.items()` | **Không nên mặc định đòi `false`** | Các bản sao có thể chia sẻ danh sách immutable an toàn |
-| `a.hashCode() != b.hashCode()` khi `!a.equals(b)` | **Không được đòi hỏi** | Hash collision có thể xảy ra hợp lệ |
+| `original.equals(copy)` | `true` when components are equivalent | Verifies value equality / copy invariant |
+| `original.hashCode() == copy.hashCode()` | `true` whenever `equals` is true | `equals`/`hashCode` contract |
+| `original == copy` | `false` when creating two distinct instances | Distinguishes object identity |
+| `original.items().equals(copy.items())` | `true` when elements have equivalent values | `List.equals` compares ordered elements |
+| `original.items() == copy.items()` | **Do not assert `false` by default** | Copies may safely share unmodifiable lists |
+| `a.hashCode() != b.hashCode()` when `!a.equals(b)` | **Must not be required** | Hash collisions can validly occur |
 
-Đối với hai record bằng nhau, hash code **bắt buộc tương đương**; chiều ngược lại không đúng.
+For equal records, hash codes **must match**; the reverse is not required.
 
-## 3. Dữ liệu lồng nhau: `equals` thực sự so sánh những gì?
+## 3. Nested Data: What Does `equals` Actually Compare?
 
-Giả sử mô hình có record chứa danh sách record; mỗi record con lại chứa danh sách tag:
+Suppose a model has a record holding a list of records, where each child record holds a list of tags:
 
 ```java
 record Item(String sku, List<String> tags) {}
 record Order(String orderId, List<Item> items) {}
 ```
 
-Trong ví dụ trên, `Order.equals` do compiler sinh ra so sánh:
+In this example, compiler-generated `Order.equals` compares:
 
-1. `orderId` qua ngữ nghĩa bình đẳng của `String`.
-2. `items` qua ngữ nghĩa `List.equals`: hai danh sách phải có cùng số phần tử, **đúng thứ tự**, và mỗi phần tử ở vị trí tương ứng phải bằng nhau.
-3. Mỗi `Item` lại so sánh `sku` và `tags` theo ngữ nghĩa của các component của nó.
-4. `tags` có kiểu `List<String>`, nên so sánh các chuỗi theo thứ tự.
+1. `orderId` via `String` equality semantics.
+2. `items` via `List.equals` semantics: both lists must have the same size, **same order**, and equal elements at each index.
+3. Each `Item` in turn compares `sku` and `tags` per its own components' semantics.
+4. `tags` has type `List<String>`, so it compares strings in order.
 
-Do vậy, một `Order` xây lại với **các instance `Item` mới nhưng có cùng giá trị** vẫn có thể `equals` bản gốc. Đây là so sánh lồng qua các phương thức `equals` của kiểu component. Nó **không phải** một phép “deep equals” tự động cho mọi kiểu dữ liệu trong Java.
+Consequently, an `Order` rebuilt with **fresh `Item` instances holding the same values** still compares `equals` to the original. This is nested delegation through each component type's `equals` method. It is **not** an automatic "deep equals" for all Java types.
 
-Một số trường hợp phải phân biệt:
+Several cases must be distinguished:
 
-- **Record lồng record:** record con dùng `equals` của chính nó, sau đó record cha dùng kết quả này.
-- **`List` / `Map` / `Set`:** dùng hợp đồng bình đẳng của collection tương ứng. `List` phụ thuộc thứ tự; `Set` và `Map` không dựa trên thứ tự duyệt để xác định equality.
-- **Array (`int[]`, `String[]`):** mảng Java **không ghi đè `Object.equals`** để so sánh nội dung; record mặc định so sánh component mảng bằng **danh tính tham chiếu**. Hai mảng khác nhau có cùng phần tử vẫn có thể khiến hai record **không bằng nhau**.
-- **Object mutable tự định nghĩa:** record dùng `equals` của object đó. Nếu object không định nghĩa equality theo giá trị, kết quả có thể phụ thuộc tham chiếu; nếu object bị sửa, kết quả equality của record cha cũng có thể đổi.
+- **Record inside record:** the child record uses its own `equals`, and the parent record uses that result.
+- **`List` / `Map` / `Set`:** follows the corresponding collection's equality contract. `List` is order-sensitive; `Set` and `Map` do not depend on iteration order for equality.
+- **Arrays (`int[]`, `String[]`):** Java arrays **do not override `Object.equals`** to compare contents; default records compare array components by **reference identity**. Two distinct arrays with identical elements still make two records **unequal**.
+- **Custom mutable objects:** the record uses that object's `equals`. If the object does not define value-based equality, results may depend on references; if the object mutates, the parent record's equality result can change too.
 
-**Hệ quả khi kiểm thử:** không suy luận “nested means recursively value-equal” theo cảm tính. Xác định kiểu component ở từng tầng và cách `equals` của mỗi tầng hoạt động.
+**Testing consequence:** never assume "nested means recursively value-equal" by intuition. Identify the component type at every level and how `equals` behaves at each level.
 
-## 4. Chương trình Java 17+ hoàn chỉnh: kiểm thử bản sao, dữ liệu lồng nhau và mảng
+## 4. Complete Java 17+ Program: Testing Copies, Nested Data, and Arrays
 
-Tạo tệp **`RecordCopyValueDemo.java`**:
+Create **`RecordCopyValueDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -128,7 +128,7 @@ public class RecordCopyValueDemo {
         }
     }
 
-    // Sao chép cả danh sách ngoài và từng danh sách con.
+    // Copies both the outer list and each inner list.
     public record Groups(List<List<String>> groups) {
         public Groups {
             Objects.requireNonNull(groups, "groups");
@@ -139,14 +139,14 @@ public class RecordCopyValueDemo {
         }
     }
 
-    // Chỉ sao chép danh sách ngoài: vẫn để lộ danh sách con mutable.
+    // Copies only the outer list: still exposes mutable inner lists.
     public record ShallowGroups(List<List<String>> groups) {
         public ShallowGroups {
             groups = List.copyOf(groups);
         }
     }
 
-    // Dùng để chứng minh record chứa mảng không tự so sánh nội dung.
+    // Demonstrates that array-backed records do not compare contents automatically.
     public record ArrayBox(int[] data) { }
 
     static void check(boolean condition, String label) {
@@ -162,10 +162,10 @@ public class RecordCopyValueDemo {
         itemsInput.add(new Item("  SKU-1  ", tagsInput));
         Order original = new Order(" ORD-9 ", itemsInput);
 
-        // Copy invariant: dùng trực tiếp các accessor.
+        // Copy invariant: use accessors directly.
         Order copied = new Order(original.orderId(), original.items());
 
-        // Tạo mới cả các Item lồng nhau, vẫn cùng giá trị.
+        // Rebuild nested Items as new instances with the same values.
         Order rebuilt = new Order(original.orderId(),
                 original.items().stream()
                         .map(item -> new Item(item.sku(), item.tags()))
@@ -184,7 +184,7 @@ public class RecordCopyValueDemo {
         System.out.println("hashConsistent=" +
                 (original.hashCode() == rebuilt.hashCode()));
 
-        // Sửa đầu vào sau khi tạo record.
+        // Mutate inputs after creating the record.
         tagsInput.add("changed");
         itemsInput.clear();
         check(original.items().size() == 1, "outer stable");
@@ -237,16 +237,16 @@ public class RecordCopyValueDemo {
 }
 ```
 
-**Chạy bằng JDK 17 trở lên:**
+**Run with JDK 17 or newer:**
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordCopyValueDemo.java
 java RecordCopyValueDemo
 ```
 
-`--release 17` kiểm tra mã theo Java 17. Những tính năng được dùng (`record`, `List.copyOf`, `Stream.toList`) đã chính thức trong hoặc trước phiên bản này. Không cần cờ preview.
+`--release 17` compiles against Java 17. The features used (`record`, `List.copyOf`, `Stream.toList`) were standardized in or before this release. No preview flags are needed.
 
-**Đầu ra chính xác của chương trình:**
+**Exact program output:**
 
 ```text
 copyEqual=true
@@ -262,15 +262,15 @@ arrayRecordEqual=false
 arrayCopyInvariant=true
 ```
 
-Hàm `check` ném `AssertionError` nếu điều kiện sai, nên chương trình **kiểm tra thực sự**, kể cả khi chạy `java` mà không thêm `-ea`. Các lệnh in giúp xem kết quả; phép kiểm tra mới là phần xác định thành công/thất bại.
+The `check` helper throws `AssertionError` if any condition fails, so the program **performs real verification** even when running `java` without `-ea`. Print statements show the values; the assertions determine pass/fail.
 
-## 5. Phân tích từng nhóm kiểm thử
+## 5. Analyzing Each Test Group
 
-### 5.1. Bản sao trực tiếp và bản xây lại ở nhiều tầng
+### 5.1. Direct Copies and Multi-Level Rebuilt Copies
 
-`copied = new Order(original.orderId(), original.items())` là phép dựng bản sao theo đúng các accessor của record. `original.equals(copied)` phải trả `true`.
+`copied = new Order(original.orderId(), original.items())` constructs a copy directly from the record's accessors. `original.equals(copied)` must return `true`.
 
-`rebuilt` còn tái tạo từng `Item`:
+`rebuilt` also recreates each `Item`:
 
 ```java
 Order rebuilt = new Order(original.orderId(),
@@ -279,28 +279,28 @@ Order rebuilt = new Order(original.orderId(),
                 .toList());
 ```
 
-Hai đối tượng `Order` có **tham chiếu khác nhau**; hai `Item` tương ứng cũng được khởi tạo riêng. Nhưng chúng có cùng `orderId`, cùng danh sách các `Item` có dữ liệu tương đương, nên **`equals` trả `true`**.
+The two `Order` instances have **distinct references**, and their corresponding `Item` instances are constructed separately. Yet they share the same `orderId` and lists of equivalent `Item` values, so **`equals` returns `true`**.
 
-`hashConsistent=true` chỉ kiểm tra hợp đồng bắt buộc: **nếu `a.equals(b)` thì `a.hashCode() == b.hashCode()`**. Không kiểm tra hash phải khác khi giá trị khác: có thể xảy ra va chạm băm.
+`hashConsistent=true` tests only the required contract: **if `a.equals(b)`, then `a.hashCode() == b.hashCode()`**. It does not assert that unequal values have different hashes: hash collisions can occur.
 
-**Đừng nhầm:** phương thức `List.copyOf` trong constructor `Order` có thể tái sử dụng một danh sách đã unmodifiable; không có bảo đảm rằng `original.items() != copied.items()`. Bài test chỉ đòi các **giá trị** đúng. Nếu yêu cầu dữ liệu thật sự phải nằm trong các instance khác nhau, phải có hợp đồng copy riêng và kiểm tra đúng cấp cần thiết.
+**Do not confuse:** `List.copyOf` inside `Order`'s constructor may reuse an already unmodifiable list; there is no guarantee that `original.items() != copied.items()`. The test asserts only **value** correctness. If distinct internal instances are genuinely required, establish a separate copy contract and assert at the exact level needed.
 
-### 5.2. Vì sao bản sao lồng nhau vẫn giữ giá trị sau khi sửa input?
+### 5.2. Why Do Nested Copies Retain Values After Input Mutation?
 
-`Item` tự làm `tags = List.copyOf(tags)`; `Order` tự làm `items = List.copyOf(items)`. Sau đó:
+`Item` executes `tags = List.copyOf(tags)`; `Order` executes `items = List.copyOf(items)`. Afterwards:
 
 ```java
 tagsInput.add("changed");
 itemsInput.clear();
 ```
 
-Các thao tác này chỉ sửa hai danh sách mutable **do bên gọi giữ**, không sửa trạng thái đã lưu trong `Item` và `Order`. Đây là một test về **bảo vệ alias (aliasing)**: cùng một đối tượng đầu vào không được phép thay đổi record sau khi constructor đã hoàn thành.
+These operations mutate only the two mutable lists **held by the caller**, not the state stored in `Item` and `Order`. This tests **aliasing protection**: passing an input object must not allow mutating the record after the constructor finishes.
 
-Trong ví dụ, `String` bất biến và `Item` không có trạng thái ẩn mutable, nên các tầng được bảo vệ đầy đủ. Trường hợp thay `List<String>` bằng `List<MutableCustomer>` thì `List.copyOf` **chỉ chụp danh sách**, không tự biến mỗi `MutableCustomer` thành immutable.
+In this example, `String` is immutable and `Item` holds no hidden mutable state, so every level is protected. If you replaced `List<String>` with `List<MutableCustomer>`, `List.copyOf` **would only snapshot the list**, without making each `MutableCustomer` immutable.
 
-### 5.3. Vì sao `Groups` ổn định nhưng `ShallowGroups` thay đổi?
+### 5.3. Why Is `Groups` Stable While `ShallowGroups` Changes?
 
-`Groups` sao chép **mỗi danh sách con** bằng `List.copyOf` và thu kết quả vào một danh sách ngoài unmodifiable bằng `Stream.toList`:
+`Groups` copies **each inner list** with `List.copyOf` and collects into an unmodifiable outer list via `Stream.toList`:
 
 ```java
 groups = groups.stream()
@@ -309,19 +309,19 @@ groups = groups.stream()
         .toList();
 ```
 
-`ShallowGroups` chỉ `List.copyOf(groups)`. Điều đó ngăn thêm/xóa phần tử khỏi danh sách ngoài của record, **nhưng không ngăn `inner.add("B")`**, vì phần tử `inner` vẫn là `ArrayList` mutable ban đầu.
+`ShallowGroups` runs only `List.copyOf(groups)`. That stops adding/removing elements on the record's outer list, **but does not stop `inner.add("B")`**, because the `inner` element is still the original mutable `ArrayList`.
 
-Kết quả:
+Result:
 
-- `nested.groups()` của `Groups` giữ nguyên `[[A]]`, dù `inner` đổi thành `[A, B]` và danh sách ngoài nguồn bị xóa.
-- `shallow.groups()` đổi từ `[[A]]` thành `[[A, B]]` sau khi bên ngoài sửa `inner`.
-- `shallow.equals(shallowSnapshot)` **ban đầu bằng nhau**, nhưng sau sửa `inner` sẽ thành `false`.
+- `nested.groups()` on `Groups` stays `[[A]]`, even after `inner` becomes `[A, B]` and the source outer list is cleared.
+- `shallow.groups()` changes from `[[A]]` to `[[A, B]]` after external code mutates `inner`.
+- `shallow.equals(shallowSnapshot)` **is initially true**, then becomes `false` after mutating `inner`.
 
-Đây là lý do phải kiểm thử cả **danh sách ngoài** lẫn **đối tượng/danh sách ở những tầng sâu hơn**. Với dữ liệu cây hoặc đồ thị phức tạp, cần chính sách copy theo từng kiểu thành phần và theo đúng miền dữ liệu; không có phép `List.copyOf` nào tự deep-copy toàn bộ object graph.
+This is why you must test both **outer lists** and **objects/lists at deeper levels**. For trees or complex object graphs, define a copying policy per component type and domain contract; no single `List.copyOf` call deep-copies an arbitrary object graph.
 
-### 5.4. Record chứa mảng: bản sao “cùng nội dung” chưa chắc `equals`
+### 5.4. Array-Backed Records: "Same Content" Copies Are Not Automatically `equals`
 
-`ArrayBox` có component là `int[]`. Hai mảng `new int[]{1,2}` là hai object khác nhau:
+`ArrayBox` has an `int[]` component. Two `new int[]{1,2}` arrays are two distinct objects:
 
 ```java
 ArrayBox a = new ArrayBox(new int[] {1, 2});
@@ -331,47 +331,47 @@ System.out.println(Arrays.equals(a.data(), b.data())); // true
 System.out.println(a.equals(b));                        // false
 ```
 
-`Arrays.equals` so sánh phần tử `int`, còn `equals` mặc định của mảng là so sánh tham chiếu. Record mặc định sử dụng ngữ nghĩa `equals` của component tham chiếu, nên `a.equals(b)` là `false` dù **nội dung hai mảng giống nhau**.
+`Arrays.equals` compares `int` elements, while an array's default `equals` compares references. Default records use the reference component's `equals` semantics, so `a.equals(b)` is `false` even though **both arrays contain identical elements**.
 
-Trong khi đó, nếu viết `new ArrayBox(a.data())` thì component của hai record trỏ **đúng cùng một mảng**, khiến `a.equals(new ArrayBox(a.data()))` là `true`. Điều này thỏa copy invariant nhưng **không bảo vệ khỏi việc mảng bị sửa từ bên ngoài**.
+Meanwhile, `new ArrayBox(a.data())` makes both records point to **the exact same array**, so `a.equals(new ArrayBox(a.data()))` is `true`. That satisfies the copy invariant yet **does not protect the array from external mutation**.
 
-Nếu cần record mang dữ liệu mảng theo giá trị:
+If a record must hold array data as a value:
 
-1. Cân nhắc dùng kiểu collection/value object bất biến có equality phù hợp với dữ liệu trước khi đặt làm component.
-2. Nếu vẫn dùng mảng, copy tại constructor và khi trả qua accessor; cân nhắc tự cài đặt `equals`/`hashCode` theo `Arrays.equals`/`Arrays.hashCode` **một cách nhất quán**.
-3. Kiểm tra kỹ copy invariant với accessor tùy chỉnh; tránh tạo ra record có bản sao từ accessor nhưng lại `equals` khác bản gốc.
+1. Consider an immutable collection or value object with matching equality before choosing an array component.
+2. If keeping the array, copy on construction and accessor read, and consider implementing `equals`/`hashCode` **consistently** using `Arrays.equals`/`Arrays.hashCode`.
+3. Carefully test the copy invariant alongside custom accessors; avoid records whose accessor-reconstructed copies are unequal to the original.
 
-Lưu ý: `Arrays.deepEquals` chỉ thích hợp cho các mảng đối tượng lồng nhau trong ngữ cảnh phù hợp; không tự động thay thế yêu cầu thiết kế equality cho mọi kiểu component.
+Note: `Arrays.deepEquals` is intended for nested object arrays in appropriate contexts; it does not replace designing equality semantics for arbitrary component types.
 
-## 6. Phạm vi bất biến của record và tác động tới test
+## 6. Record Immutability Scope and Its Impact on Tests
 
-Java tạo các trường component dạng `private final`. **`final` cố định tham chiếu được lưu, không làm những object được tham chiếu trở thành bất biến sâu.** Chẳng hạn:
+Java generates `private final` component fields. **`final` fixes the stored reference, not making referenced objects deeply immutable.** For example:
 
 ```java
 record UnsafeContainer(List<List<String>> values) {}
 ```
 
-Chỉ riêng khai báo record trên không ngăn việc sửa danh sách ngoài hoặc danh sách con. Với dữ liệu lồng nhau, test cần chứng minh những điều kiện cụ thể:
+That record declaration alone prevents modifying neither the outer list nor the inner lists. For nested data, tests must verify specific conditions:
 
-- **Không thay đổi sau khi xây:** sửa danh sách nguồn hoặc một object con do caller giữ; nội dung record không đổi nếu bất biến là hợp đồng mong muốn.
-- **Không sửa qua accessor:** thử sửa collection trả về. Nếu accessor trả danh sách unmodifiable, thao tác cấu trúc phải bị từ chối; nếu trả một bản sao mutable, sửa bản sao không được ảnh hưởng record.
-- **Giá trị copy không đổi:** `original.equals(copy)` phải tiếp tục đúng sau các thao tác với nguồn bên ngoài, nếu component đã được cách ly đúng.
-- **Hash ổn định khi dùng làm key:** nếu record dùng làm key của `HashMap`/`HashSet`, mutation của component có thể khiến vị trí hash không còn phù hợp và tra cứu có thể thất bại. Test bằng bản sao tương đương để kiểm chứng.
-- **Không đòi hỏi copy sâu vô điều kiện:** nếu mọi component bên trong đã bất biến, chia sẻ tham chiếu giữa bản gốc và bản sao **không gây rủi ro thay đổi nội dung**. Việc tạo lại toàn bộ đồ thị đối tượng là quyết định riêng của ứng dụng.
+- **Immutable after construction:** mutate the source list or a child object held by the caller; record contents remain unchanged when immutability is part of the contract.
+- **Immutable via accessors:** attempt to modify returned collections. If an accessor returns an unmodifiable list, structural mutations must be rejected; if it returns a mutable copy, modifying that copy must not affect the record.
+- **Copy equality holds:** `original.equals(copy)` remains `true` despite external mutations to inputs, when components are properly isolated.
+- **Stable hashing when used as keys:** if a record serves as a `HashMap`/`HashSet` key, component mutation can shift hash placement and break lookups. Test lookups using equivalent copies.
+- **Do not require unconditional deep copying:** if all nested components are already immutable, sharing references between original and copy **poses no mutation risk**. Re-allocating the entire object graph is a separate application decision.
 
-Ví dụ kết hợp với `HashSet` (đoạn đặt trong phương thức có `original`, `rebuilt` kiểu `Order` của ví dụ chính):
+Example with `HashSet` (placed in a method using `original` and `rebuilt` of type `Order` from the main example):
 
 ```java
 java.util.Set<Order> keys = new java.util.HashSet<>();
 keys.add(original);
-System.out.println(keys.contains(rebuilt)); // true, vì equals/hashCode nhất quán
+System.out.println(keys.contains(rebuilt)); // true, because equals/hashCode match
 ```
 
-Tránh kiểm thử “hash code giữa các đối tượng khác giá trị phải khác nhau”. Yêu cầu đúng là **các đối tượng bằng nhau phải có cùng hash**; hash khác nhau không phải điều kiện cần của `!equals`.
+Avoid testing that "hash codes of unequal objects must differ." The actual requirement is **equal objects must have equal hashes**; distinct hashes are not required for `!equals`.
 
-## 7. Chuyển các kiểm tra thành unit test JUnit Jupiter
+## 7. Converting Checks into JUnit Jupiter Unit Tests
 
-Trong dự án có dependency **JUnit Jupiter**, có thể viết các ca kiểm thử tự động sau. Đoạn dưới giả định `RecordCopyValueDemo` đã nằm trong cùng package hoặc được import phù hợp. Đây là **một lớp test dùng với JUnit**, không phải mã chạy chỉ bằng `javac` của JDK thuần:
+In a project with a **JUnit Jupiter** dependency, you can write the automated tests below. The snippet assumes `RecordCopyValueDemo` is in the same package or imported appropriately. This is a **JUnit test class**, not standalone code compiled solely with plain JDK `javac`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -446,16 +446,16 @@ class RecordCopyValueTest {
 }
 ```
 
-Test này kiểm tra các hợp đồng quan trọng: **copy bằng accessor**, **đối tượng lồng có giá trị tương đương**, **bảo vệ khỏi mutation** và **ngoại lệ mảng**. Chỉ chạy khi dự án đã cấu hình JUnit Jupiter và test task tương ứng; không có thư viện JUnit trong JDK mặc định.
+These tests verify the key contracts: **copying via accessors**, **nested value equivalence**, **mutation protection**, and **array exceptions**. They run only in a project configured with JUnit Jupiter and its test runner; JUnit is not bundled in the standard JDK.
 
-Trong dự án lớn, nên bổ sung các test bao phủ `null`, danh sách rỗng, phần tử `null`, thứ tự danh sách bị đảo, dữ liệu lồng ở nhiều cấp và case có component object mutable. Các test này cần được xác định từ **invariant nghiệp vụ**, không chỉ từ chữ ký record.
+In larger projects, add tests covering `null`, empty lists, `null` elements, reversed list order, multi-level nested data, and mutable component objects. Derive these tests from **domain invariants**, not solely from the record header signature.
 
-## 8. Khi tự định nghĩa accessor/`equals`: đừng phá copy invariant
+## 8. When Customizing Accessors/`equals`: Do Not Break the Copy Invariant
 
-Hầu hết record dữ liệu nên dùng `equals` và `hashCode` mặc định. Nếu tự viết accessor chuyển đổi giá trị hoặc giấu bớt component, bản sao qua accessor có thể **không còn bằng** bản gốc:
+Most data records should keep default `equals` and `hashCode`. If you write a custom accessor that transforms values or hides component details, a copy constructed from accessors may **no longer equal** the original:
 
 ```java
-// Ví dụ không nên áp dụng: accessor không trả component thực tế.
+// Example to avoid: accessor does not return actual component value.
 record Clipped(int score) {
     @Override
     public int score() {
@@ -463,15 +463,15 @@ record Clipped(int score) {
     }
 }
 
-// Đặt trong thân phương thức:
+// Inside a method body:
 Clipped original = new Clipped(150);
-Clipped copied = new Clipped(original.score()); // score thành 100
+Clipped copied = new Clipped(original.score()); // score becomes 100
 System.out.println(original.equals(copied));   // false
 ```
 
-Vì `equals` mặc định dựa trên **component field thực tế**, không phải việc gọi accessor có biến đổi, `original` chứa `150` nhưng `copied` chứa `100`. Đây là **vi phạm tinh thần copy invariant** của record và khiến client khó dự đoán.
+Because default `equals` inspects the **actual component field** rather than invoking a transforming accessor, `original` stores `150` while `copied` stores `100`. This **violates the spirit of the record copy invariant** and surprises callers.
 
-**Thiết kế đúng hơn:** nếu invariant yêu cầu `score <= 100`, hãy chuẩn hóa hoặc từ chối đầu vào **trong canonical constructor** để field luôn hợp lệ ngay từ khi tạo:
+**Better design:** if the domain invariant requires `score <= 100`, normalize or reject inputs **inside the canonical constructor** so the stored field is valid from creation:
 
 ```java
 record Clamped(int score) {
@@ -481,59 +481,59 @@ record Clamped(int score) {
 }
 ```
 
-Với `Clamped`, accessor do compiler sinh trả chính component đã chuẩn hóa, nên bản sao từ accessor bằng bản gốc. Đặt quy tắc chuẩn hóa tại điểm tạo còn giúp `hashCode` và equality không đổi vì dữ liệu được giữ nhất quán.
+With `Clamped`, the compiler-generated accessor returns the normalized component directly, so copies made from accessors equal the original. Enforcing normalization at construction also keeps `hashCode` and equality stable because stored data stays consistent.
 
-Nếu bắt buộc tự định nghĩa `equals`/`hashCode` cho một component đặc biệt, hãy kiểm thử đồng thời **phản xạ, đối xứng, bắc cầu, nhất quán, xử lý `null`, hash contract** và đặc biệt là **copy invariant** của record.
+If you must define custom `equals`/`hashCode` for a special component, test **reflexivity, symmetry, transitivity, consistency, `null` handling, hash contract**, and especially the record's **copy invariant**.
 
-## 9. Checklist kiểm thử thực hành
+## 9. Practical Testing Checklist
 
-| Ca kiểm thử | Cách thực hiện | Tiêu chí đạt |
+| Test case | How to test | Pass criteria |
 | --- | --- | --- |
-| Copy bằng accessor | `new R(original.c1(), ... original.cn())` | `equals` true, hash bằng nhau |
-| Khác instance | Tạo hai lần `new` | `==` false nếu cần xác định instance mới |
-| Copy record con | Dựng lại mỗi component kiểu record lồng | Cha và con đều `equals` theo giá trị |
-| Collection cùng dữ liệu | Tạo `List` với phần tử tương đương, đúng thứ tự | `equals` true |
-| Collection khác thứ tự | Đảo phần tử danh sách có nhiều phần tử khác nhau | `List.equals` false khi thứ tự có ý nghĩa |
-| Thay dữ liệu nguồn | Sửa collection mutable sau constructor | Record giữ invariant nếu đã copy đúng |
-| Sửa qua accessor | Thêm/xóa phần tử ở danh sách nhận từ accessor | Bị từ chối hoặc không ảnh hưởng record |
-| List nhiều tầng | Sửa danh sách con sau `List.copyOf` chỉ ở outer | Test phát hiện mutable alias; dùng defensive copy từng tầng |
-| Array cùng phần tử | Hai instance mảng độc lập nhưng bằng nội dung | `Arrays.equals` true; record default `equals` có thể false |
-| Custom constructor/accessor | Tạo bản sao từ accessor khi có chuẩn hóa | Copy invariant vẫn true |
-| Dùng làm hash key | Cho `original` vào `HashSet` và tìm bằng bản sao tương đương | `contains(copy)` true nếu state ổn định |
-| Input không hợp lệ | Dùng null/giá trị sai quy tắc | Validation từ chối, không trả về record hợp lệ |
+| Copy via accessors | `new R(original.c1(), ... original.cn())` | `equals` true, matching hash codes |
+| Distinct instances | Invoke `new` twice | `==` false when separate instances are expected |
+| Nested record copy | Reconstruct every nested record component | Both parent and child compare `equals` by value |
+| Equal-content collections | Build `List`s with equivalent elements in same order | `equals` true |
+| Differently ordered collections | Reorder elements of a multi-element list | `List.equals` false when order matters |
+| Mutate source inputs | Mutate caller collections after construction | Record keeps invariants if copied properly |
+| Mutate via accessor | Add/remove elements on returned list | Rejected or leaves record unaffected |
+| Nested lists | Mutate inner list after outer-only `List.copyOf` | Test catches mutable alias; use multi-level defensive copy |
+| Equal-content arrays | Two distinct array instances with identical elements | `Arrays.equals` true; default record `equals` may be false |
+| Custom constructor/accessor | Rebuild copy from accessors when normalizing | Copy invariant remains true |
+| Use as hash key | Insert `original` into `HashSet`, look up with equivalent copy | `contains(copy)` true when state is stable |
+| Invalid input | Pass `null` or rule-violating values | Validation rejects input; no invalid record created |
 
-**Các lỗi hay gặp:**
+**Common pitfalls:**
 
-1. Chỉ kiểm tra `==` rồi kết luận hai bản sao record “khác dữ liệu”.
-2. Chỉ kiểm tra `toString()` (hoặc định dạng chuỗi của record) thay vì `equals` và từng component quan trọng.
-3. Dùng `assertNotEquals(hashA, hashB)` cho hai record khác giá trị; điều này không phải hợp đồng `hashCode`.
-4. Gọi `List.copyOf` cho danh sách ngoài rồi tưởng rằng nó deep-copy mọi phần tử bên trong.
-5. So sánh hai mảng cùng nội dung trong record rồi kỳ vọng `equals` tự dùng `Arrays.equals`.
-6. Dùng record làm key trong map/set khi component chứa dữ liệu mutable có thể thay đổi sau khi chèn.
-7. Sửa accessor để trả dữ liệu khác component thực tế, khiến phép copy qua accessor vi phạm invariant.
-8. Dùng unit test dựa trên thứ tự không được API bảo đảm (chẳng hạn kiểm tra thứ tự của `HashMap`) hoặc danh tính của danh sách immutable do `List.copyOf` tạo.
+1. Checking only `==` and concluding two record copies have "different data."
+2. Checking only `toString()` (or string formatting) instead of `equals` and key components.
+3. Calling `assertNotEquals(hashA, hashB)` for unequal records; that is not part of the `hashCode` contract.
+4. Calling `List.copyOf` on an outer list and assuming it deep-copies all inner elements.
+5. Comparing two equal-content arrays inside records and expecting `equals` to use `Arrays.equals` automatically.
+6. Using records with mutable components that can change after insertion as map keys or set elements.
+7. Altering an accessor to return data different from the actual component, breaking copy-via-accessor invariants.
+8. Writing unit tests that depend on unspecified ordering (such as `HashMap` iteration order) or object identity of `List.copyOf` results.
 
-## 10. Tóm tắt quy tắc thiết kế
+## 10. Summary of Design Rules
 
-Một record có thể là **value carrier đáng tin cậy** khi:
+A record serves as a **reliable value carrier** when:
 
-- Các component mô tả trọn vẹn trạng thái cần so sánh; không có state ẩn thay đổi ngầm.
-- Component lồng nhau có equality đúng với nghiệp vụ (record con, `List`, `Map`, hoặc value type phù hợp).
-- Dữ liệu mutable được cách ly tại đúng tầng, dùng loại component bất biến hoặc defensive copy thích hợp.
-- Canonical constructor và accessor giữ **copy invariant**; `equals`/`hashCode` giữ hợp đồng.
-- Bộ test bao gồm copy trực tiếp bằng accessor, bản dựng lại nhiều tầng, khác danh tính, cùng hash khi equals, và thử thay đổi input sau khởi tạo.
+- Its components fully capture the state to be compared, with no hidden mutating state.
+- Nested components have domain-appropriate equality (child records, `List`, `Map`, or suitable value types).
+- Mutable data is isolated at the right boundary using immutable component types or proper defensive copies.
+- Canonical constructors and accessors preserve the **copy invariant**; `equals`/`hashCode` uphold their contracts.
+- Test suites cover direct copies via accessors, multi-level rebuilt copies, distinct object identity, matching hashes on equal values, and post-construction input mutations.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. **Hai `Order` có các `Item` khác instance nhưng cùng `sku`/`tags` có bằng nhau không?** Có, khi `Order` và `Item` dùng equality mặc định theo component và `List` giữ đúng thứ tự, giá trị.
-2. **Vì sao `List.copyOf` danh sách ngoài chưa đủ?** Vì phần tử bên trong có thể là `ArrayList` hoặc object mutable; thay đổi chúng làm dữ liệu được quan sát từ record thay đổi.
-3. **Vì sao hai `ArrayBox` có hai `int[] {1,2}` lại không bằng nhau theo record mặc định?** Vì equality của mảng dựa trên tham chiếu. Muốn so sánh nội dung cần thiết kế equality/component khác.
-4. **Khi record dùng làm key, test quan trọng nhất là gì?** Bản sao cùng giá trị có `equals` và `hashCode` nhất quán, đồng thời trạng thái dùng tính hash không bị sửa từ ngoài sau khi chèn.
+1. **Are two `Order` instances with distinct `Item` instances yet identical `sku`/`tags` equal?** Yes, when `Order` and `Item` use default component equality and the `List`s preserve order and values.
+2. **Why is `List.copyOf` on the outer list alone insufficient?** Because inner elements can be `ArrayList`s or mutable objects; mutating them alters data observed through the record.
+3. **Why are two `ArrayBox` instances holding two separate `int[] {1,2}` arrays unequal by default?** Because array equality is reference-based. Content comparison requires a different component type or custom equality.
+4. **When using a record as a key, what is the most important test?** Equal-value copies produce consistent `equals` and `hashCode`, and hash-contributing state cannot be mutated externally after insertion.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): record chính thức từ Java 16, thiết kế record như đối tượng dữ liệu minh bạch.
-- [Java Language Specification — Record Classes, `8.10](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): ngữ nghĩa `equals`/`hashCode` của component, copy invariant và accessor.
-- [Java SE 25 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): hợp đồng public API, copy invariant.
-- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/records/): khai báo component, canonical/compact constructor, defensive copy và accessor.
-- [Java SE 25 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable collection và null handling.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): records standardized in Java 16, designed as transparent data carriers.
+- [Java Language Specification — Record Classes, §8.10](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): component `equals`/`hashCode` semantics, copy invariant, and accessors.
+- [Java SE 25 API — `java.lang.Record`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): public API contract and copy invariant.
+- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/records/): component declarations, canonical/compact constructors, defensive copying, and accessors.
+- [Java SE 25 API — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable collections and null handling.

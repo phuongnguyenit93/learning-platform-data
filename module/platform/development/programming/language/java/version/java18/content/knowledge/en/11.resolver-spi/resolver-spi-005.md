@@ -1,10 +1,10 @@
-# `LookupPolicy.of()`: tổ hợp `IPV4`, `IPV6`, `IPV4_FIRST` và `IPV6_FIRST` hợp lệ
+# `LookupPolicy.of()`: Valid Combinations of `IPV4`, `IPV6`, `IPV4_FIRST`, and `IPV6_FIRST`
 
-> **Phạm vi:** Bài thuộc chương **Resolver SPI** của Java 18 (JEP 418). `InetAddressResolver.LookupPolicy` vẫn là API công khai trên JDK hiện đại để mô tả họ địa chỉ và thứ tự trả kết quả trong forward lookup. Trọng tâm là factory `LookupPolicy.of(int)`, bốn bit đặc trưng, các tổ hợp hợp lệ/không hợp lệ và cách kiểm chứng bằng Java. Chỉ sử dụng API được hỗ trợ hiện nay, không dựa vào lớp nội bộ hoặc cơ chế legacy.
+> **Scope:** This lesson belongs to the **Resolver SPI** chapter of Java 18 (JEP 418). `InetAddressResolver.LookupPolicy` remains a public API on modern JDKs for describing address families and result ordering in forward lookups. The focus is on the `LookupPolicy.of(int)` factory, the four characteristic bits, valid/invalid combinations, and how to verify them in Java. Only currently supported APIs are used, without relying on internal classes or legacy mechanisms.
 
-## 1. Vì sao cần tạo `LookupPolicy`?
+## 1. Why Do We Need to Create a `LookupPolicy`?
 
-Một hostname có thể phân giải thành nhiều địa chỉ. Ví dụ, một máy chủ dual-stack có cả IPv4 và IPv6:
+A hostname can resolve to multiple addresses. For example, a dual-stack host has both IPv4 and IPv6:
 
 ~~~text
 api.example.test
@@ -13,15 +13,15 @@ api.example.test
    └── IPv6: 2001:db8::40
 ~~~
 
-Caller có thể cần một trong các yêu cầu:
+A caller might need one of the following requirements:
 
-- Chỉ truy vấn địa chỉ IPv4.
-- Chỉ truy vấn địa chỉ IPv6.
-- Truy vấn cả hai họ và ưu tiên IPv4.
-- Truy vấn cả hai họ và ưu tiên IPv6.
-- Truy vấn cả hai họ, để thứ tự theo hệ thống.
+- Query only IPv4 addresses.
+- Query only IPv6 addresses.
+- Query both families and prefer IPv4.
+- Query both families and prefer IPv6.
+- Query both families, leaving the order to the system.
 
-JEP 418 cung cấp `InetAddressResolver.LookupPolicy` để biểu đạt các yêu cầu đó. Một đối tượng policy được truyền vào phương thức:
+JEP 418 provides `InetAddressResolver.LookupPolicy` to express those requirements. A policy object is passed into:
 
 ~~~java
 Stream<InetAddress> lookupByName(
@@ -30,20 +30,20 @@ Stream<InetAddress> lookupByName(
         throws UnknownHostException;
 ~~~
 
-Factory `LookupPolicy.of(int characteristics)` tạo đối tượng policy từ một bitmask. Phương thức này chỉ **tạo và kiểm tra cấu hình yêu cầu**; nó không thực hiện DNS lookup, không kết nối mạng và không tự lọc địa chỉ.
+The factory `LookupPolicy.of(int characteristics)` creates a policy object from a bitmask. This method only **constructs and validates the request configuration**; it performs no DNS lookup, opens no network connection, and does not filter addresses itself.
 
-## 2. Bốn hằng số bitmask
+## 2. The Four Bitmask Constants
 
-`InetAddressResolver.LookupPolicy` công khai bốn hằng số kiểu `int`:
+`InetAddressResolver.LookupPolicy` exposes four `int` constants:
 
-| Hằng số | Giá trị | Bit nhị phân | Ý nghĩa |
+| Constant | Value | Binary Bit | Meaning |
 |---|---:|---|---|
-| `IPV4` | 1 | `0001` | Yêu cầu truy vấn địa chỉ IPv4. |
-| `IPV6` | 2 | `0010` | Yêu cầu truy vấn địa chỉ IPv6. |
-| `IPV4_FIRST` | 4 | `0100` | Yêu cầu resolver trả IPv4 trước IPv6. |
-| `IPV6_FIRST` | 8 | `1000` | Yêu cầu resolver trả IPv6 trước IPv4. |
+| `IPV4` | 1 | `0001` | Request lookup for IPv4 addresses. |
+| `IPV6` | 2 | `0010` | Request lookup for IPv6 addresses. |
+| `IPV4_FIRST` | 4 | `0100` | Request the resolver to return IPv4 before IPv6. |
+| `IPV6_FIRST` | 8 | `1000` | Request the resolver to return IPv6 before IPv4. |
 
-Các bit có thể kết hợp bằng phép OR theo bit (`|`). Ví dụ, yêu cầu cả IPv4 lẫn IPv6, ưu tiên IPv6:
+The bits can be combined using bitwise OR (`|`). For example, requesting both IPv4 and IPv6 while preferring IPv6:
 
 ~~~java
 import java.net.spi.InetAddressResolver.LookupPolicy;
@@ -54,7 +54,7 @@ LookupPolicy policy = LookupPolicy.of(
                 | LookupPolicy.IPV6_FIRST);
 ~~~
 
-Phép OR tạo mask `1011` (thập phân `11`):
+The OR operation yields mask `1011` (decimal `11`):
 
 ~~~text
 IPV4          0001
@@ -64,51 +64,51 @@ IPV6_FIRST    1000
 OR            1011 = 11
 ~~~
 
-Trong mã ứng dụng, hãy dùng tên hằng số thay vì ghi trực tiếp các số `1`, `2`, `4`, `8`. Tên hằng số làm rõ mục đích và giảm lỗi khi ghép bit.
+In application code, use the constant names instead of writing `1`, `2`, `4`, `8` directly. Named constants clarify intent and reduce bit-combining errors.
 
-## 3. Quy tắc để `LookupPolicy.of(int)` chấp nhận mask
+## 3. Rules for `LookupPolicy.of(int)` to Accept a Mask
 
-Javadoc quy định hai điều kiện chính đối với `characteristics`:
+The Javadoc defines two main rules for `characteristics`:
 
-1. Phải bật ít nhất một trong hai bit họ địa chỉ: `IPV4` hoặc `IPV6`.
-2. Không được bật đồng thời `IPV4_FIRST` và `IPV6_FIRST`.
+1. At least one of the two address family bits, `IPV4` or `IPV6`, must be enabled.
+2. `IPV4_FIRST` and `IPV6_FIRST` must not be enabled simultaneously.
 
-Nếu vi phạm một trong hai điều kiện, `LookupPolicy.of(...)` ném `IllegalArgumentException`.
+If either rule is violated, `LookupPolicy.of(...)` throws `IllegalArgumentException`.
 
-### 3.1. Chọn họ địa chỉ
+### 3.1. Choosing the Address Family
 
-Có ba lựa chọn hợp lệ cho hai bit họ địa chỉ:
+There are three valid choices for the two address family bits:
 
-| Bit họ địa chỉ | Mask | Yêu cầu |
+| Address Family Bits | Mask | Requirement |
 |---|---:|---|
-| `IPV4` | 1 | Chỉ IPv4. |
-| `IPV6` | 2 | Chỉ IPv6. |
-| `IPV4 | IPV6` | 3 | Cả IPv4 và IPv6. |
+| `IPV4` | 1 | IPv4 only. |
+| `IPV6` | 2 | IPv6 only. |
+| `IPV4 | IPV6` | 3 | Both IPv4 and IPv6. |
 
-Mask `0` không hợp lệ vì caller chưa yêu cầu họ địa chỉ nào:
+Mask `0` is invalid because the caller requested no address family:
 
 ~~~java
 LookupPolicy.of(0); // IllegalArgumentException
 ~~~
 
-Chỉ bật một bit thứ tự mà không bật bit họ địa chỉ cũng không hợp lệ:
+Enabling only an ordering bit without an address family bit is also invalid:
 
 ~~~java
 LookupPolicy.of(LookupPolicy.IPV4_FIRST); // IllegalArgumentException
 LookupPolicy.of(LookupPolicy.IPV6_FIRST); // IllegalArgumentException
 ~~~
 
-### 3.2. Chọn thứ tự kết quả
+### 3.2. Choosing the Result Ordering
 
-Có ba lựa chọn cho bit thứ tự:
+There are three choices for the ordering bits:
 
-| Bit thứ tự | Mask | Yêu cầu |
+| Ordering Bit | Mask | Requirement |
 |---|---:|---|
-| Không có bit FIRST | 0 | System order. |
-| `IPV4_FIRST` | 4 | IPv4 đứng trước IPv6. |
-| `IPV6_FIRST` | 8 | IPv6 đứng trước IPv4. |
+| No FIRST bit | 0 | System order. |
+| `IPV4_FIRST` | 4 | IPv4 comes before IPv6. |
+| `IPV6_FIRST` | 8 | IPv6 comes before IPv4. |
 
-Không được bật cả hai bit FIRST vì hai yêu cầu thứ tự xung đột:
+Enabling both FIRST bits is disallowed because the two ordering requirements conflict:
 
 ~~~java
 LookupPolicy.of(
@@ -118,19 +118,19 @@ LookupPolicy.of(
                 | LookupPolicy.IPV6_FIRST); // IllegalArgumentException
 ~~~
 
-Nếu không có bit FIRST, policy yêu cầu **system order**. Resolver cần tôn trọng thứ tự hệ thống mà nó sử dụng, thay vì tự áp đặt IPv4-first hoặc IPv6-first.
+If no FIRST bit is set, the policy requests **system order**. The resolver should honor the system order it uses instead of imposing IPv4-first or IPv6-first.
 
-### 3.3. Có chín tổ hợp hợp lệ
+### 3.3. There Are Nine Valid Combinations
 
-Kết hợp ba lựa chọn họ địa chỉ với ba lựa chọn thứ tự tạo ra chín tổ hợp:
+Combining the three address family choices with the three ordering choices yields nine combinations:
 
-| Họ địa chỉ | System order | IPv4 first | IPv6 first |
+| Address Family | System Order | IPv4 First | IPv6 First |
 |---|---:|---:|---:|
-| Chỉ IPv4 | 1 | 5 | 9 |
-| Chỉ IPv6 | 2 | 6 | 10 |
-| IPv4 và IPv6 | 3 | 7 | 11 |
+| IPv4 only | 1 | 5 | 9 |
+| IPv6 only | 2 | 6 | 10 |
+| IPv4 and IPv6 | 3 | 7 | 11 |
 
-Các mask trong bảng được tạo như sau:
+The masks in the table are constructed as follows:
 
 ~~~java
 int ipv4System = LookupPolicy.IPV4;
@@ -146,21 +146,21 @@ int dualIpv4First = dualSystem | LookupPolicy.IPV4_FIRST;
 int dualIpv6First = dualSystem | LookupPolicy.IPV6_FIRST;
 ~~~
 
-Khi chỉ yêu cầu một họ địa chỉ, cờ FIRST không tạo ra khác biệt về thứ tự giữa hai họ vì kết quả không có họ còn lại. Những mask đó vẫn đáp ứng hai điều kiện hợp lệ của Javadoc; trong mã ứng dụng, thường nên chọn system order cho trường hợp một họ để biểu đạt ý định rõ ràng.
+When only one address family is requested, a FIRST flag makes no ordering difference between two families because the result lacks the other family. Those masks still satisfy the two validity conditions in the Javadoc; in application code, choosing system order for the single-family case usually expresses intent more clearly.
 
-## 4. Những mask không hợp lệ
+## 4. Invalid Masks
 
-Các nhóm dưới đây đều dẫn đến `IllegalArgumentException`:
+The following cases all result in `IllegalArgumentException`:
 
-| Mask | Vì sao không hợp lệ |
+| Mask | Why It Is Invalid |
 |---:|---|
-| 0 | Không bật `IPV4` hoặc `IPV6`. |
-| 4 | Chỉ có `IPV4_FIRST`, không có họ địa chỉ. |
-| 8 | Chỉ có `IPV6_FIRST`, không có họ địa chỉ. |
-| 12 | Không có họ địa chỉ và bật cả hai bit FIRST. |
-| 15 | Có cả hai họ nhưng bật đồng thời `IPV4_FIRST` và `IPV6_FIRST`. |
+| 0 | Neither `IPV4` nor `IPV6` is enabled. |
+| 4 | Only `IPV4_FIRST`, no address family. |
+| 8 | Only `IPV6_FIRST`, no address family. |
+| 12 | No address family and both FIRST bits enabled. |
+| 15 | Both families present, yet both `IPV4_FIRST` and `IPV6_FIRST` enabled. |
 
-Ví dụ kiểm tra:
+Verification examples:
 
 ~~~java
 LookupPolicy.of(0);
@@ -171,13 +171,13 @@ LookupPolicy.of(LookupPolicy.IPV4 | LookupPolicy.IPV6
         | LookupPolicy.IPV4_FIRST | LookupPolicy.IPV6_FIRST);
 ~~~
 
-Không nên tự thêm bit ngoài bốn hằng số được API công khai định nghĩa. Ý nghĩa và tính hợp lệ của các bit không được tài liệu hóa không phải hợp đồng mà ứng dụng có thể dựa vào.
+Do not invent bits outside the four constants defined by the public API. The meaning and validity of undocumented bits are not a contract an application can rely on.
 
-## 5. Ví dụ Java 18+: tạo và kiểm tra các tổ hợp
+## 5. Java 18+ Example: Creating and Verifying Combinations
 
-Ví dụ này tạo đủ chín policy hợp lệ, in mask ở dạng thập phân/nhị phân, rồi kiểm tra một số trường hợp không hợp lệ. Chương trình chỉ kiểm tra API tạo policy; nó không thực hiện truy vấn DNS.
+This example creates all nine valid policies, prints each mask in decimal/binary, and tests several invalid cases. The program only exercises the policy creation API; it performs no DNS queries.
 
-Lưu thành `LookupPolicyOfDemo.java`:
+Save as `LookupPolicyOfDemo.java`:
 
 ~~~java
 import java.net.spi.InetAddressResolver.LookupPolicy;
@@ -217,10 +217,10 @@ public final class LookupPolicyOfDemo {
             for (int j = 0; j < ORDERS.length; j++) {
                 int mask = FAMILIES[i] | ORDERS[j];
 
-                // Factory kiểm tra mask và tạo LookupPolicy.
+                // Factory validates the mask and creates LookupPolicy.
                 LookupPolicy policy = LookupPolicy.of(mask);
 
-                // characteristics() trả lại tập cờ của policy.
+                // characteristics() returns the policy's flag set.
                 int actual = policy.characteristics();
                 if (actual != mask) {
                     throw new AssertionError("Unexpected characteristics");
@@ -263,14 +263,14 @@ public final class LookupPolicyOfDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~shell
 javac LookupPolicyOfDemo.java
 java LookupPolicyOfDemo
 ~~~
 
-Kết quả có dạng:
+Output will look like:
 
 ~~~text
 Valid policies:
@@ -291,21 +291,21 @@ IPv6_FIRST without family -> IllegalArgumentException
 Both ordering flags -> IllegalArgumentException
 ~~~
 
-Điều cần quan sát:
+Things to observe:
 
-- Mỗi policy hợp lệ đều có ít nhất một bit họ địa chỉ.
-- Không policy nào chứa đồng thời hai bit FIRST.
-- `characteristics()` cho phép đọc lại mask đã tạo.
-- `of(...)` không gọi resolver; không cần mạng hoặc hostname để kiểm chứng các quy tắc này.
+- Every valid policy has at least one address family bit.
+- No policy contains both FIRST bits simultaneously.
+- `characteristics()` lets you read back the created mask.
+- `of(...)` does not call the resolver; no network or hostname is needed to verify these rules.
 
-## 6. Dùng policy trong một resolver
+## 6. Using a Policy Inside a Resolver
 
-Sau khi tạo policy, JDK truyền nó vào `lookupByName`. Implementation cần dùng hai nhóm bit cho hai việc riêng:
+Once a policy is created, the JDK passes it into `lookupByName`. The implementation must use the two groups of bits for two separate jobs:
 
-1. Lọc địa chỉ: giữ IPv4 nếu `IPV4` bật; giữ IPv6 nếu `IPV6` bật.
-2. Sắp xếp: nếu `IPV4_FIRST` bật thì đặt nhóm IPv4 trước; nếu `IPV6_FIRST` bật thì đặt nhóm IPv6 trước; nếu không có bit FIRST thì giữ system order.
+1. Filtering addresses: keep IPv4 if `IPV4` is set; keep IPv6 if `IPV6` is set.
+2. Sorting: if `IPV4_FIRST` is set, put the IPv4 group first; if `IPV6_FIRST` is set, put the IPv6 group first; if neither FIRST bit is set, preserve system order.
 
-Ví dụ logic rút gọn:
+Condensed logic example:
 
 ~~~java
 int flags = policy.characteristics();
@@ -315,75 +315,75 @@ boolean needIpv6 = (flags & LookupPolicy.IPV6) != 0;
 boolean ipv4First = (flags & LookupPolicy.IPV4_FIRST) != 0;
 boolean ipv6First = (flags & LookupPolicy.IPV6_FIRST) != 0;
 
-// Lọc candidates theo needIpv4 và needIpv6.
-// Sau đó, nếu ipv4First thì nhóm IPv4 đứng trước.
-// Nếu ipv6First thì nhóm IPv6 đứng trước.
-// Nếu cả hai đều false thì giữ system order.
+// Filter candidates by needIpv4 and needIpv6.
+// Next, if ipv4First then the IPv4 group goes first.
+// If ipv6First then the IPv6 group goes first.
+// If both are false then preserve system order.
 ~~~
 
-Không dùng phép so sánh bằng để kiểm tra riêng một bit:
+Do not use equality comparison to test a single bit:
 
 ~~~java
-// Sai khi flags chứa nhiều cờ cùng lúc:
+// Wrong when flags contains multiple flags at once:
 if (flags == LookupPolicy.IPV4) {
     // ...
 }
 
-// Đúng:
+// Correct:
 if ((flags & LookupPolicy.IPV4) != 0) {
     // ...
 }
 ~~~
 
-Cũng không dùng `&&` hoặc `||` để ghép mask. Hai toán tử đó trả về boolean; phép OR bit cần dùng `|`. Phép AND bit cần dùng `&`.
+Also do not use `&&` or `||` to combine masks. Those two operators return booleans; bitwise OR needs `|`, and bitwise AND needs `&`.
 
-## 7. Phân biệt policy do ứng dụng tạo với policy mặc định của nền tảng
+## 7. Distinguishing Application-Created Policy from Platform Default Policy
 
-`LookupPolicy.of(...)` tạo một policy từ các cờ do caller chỉ định. Nó không thay đổi cấu hình toàn JVM và cũng không ghi system property.
+`LookupPolicy.of(...)` constructs a policy from flags specified by the caller. It does not change JVM-wide settings and does not write system properties.
 
-JDK có policy mặc định ở phạm vi nền tảng; cách khởi tạo policy này chịu ảnh hưởng bởi cấu hình mạng và các system properties liên quan đến IPv4/IPv6, chẳng hạn `java.net.preferIPv4Stack` và `java.net.preferIPv6Addresses`. Đây là cơ chế lựa chọn mặc định của `InetAddress`.
+The JDK has a platform-wide default policy; how this policy is initialized is influenced by network settings and system properties related to IPv4/IPv6, such as `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses`. That is `InetAddress`'s default selection mechanism.
 
-Nếu ứng dụng tự tạo policy và truyền nó vào resolver, resolver phải thực hiện đúng policy nhận được. Đừng nhầm việc đặt `java.net.preferIPv6Addresses` với việc gọi `LookupPolicy.of(IPV4 | IPV6 | IPV6_FIRST)`: một bên cấu hình mặc định nền tảng, bên kia tạo một đối tượng policy cụ thể.
+If an application creates a policy itself and passes it to a resolver, the resolver must enforce the exact policy received. Do not confuse setting `java.net.preferIPv6Addresses` with calling `LookupPolicy.of(IPV4 | IPV6 | IPV6_FIRST)`: one configures the platform default, while the other creates a specific policy object.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Chỉ truyền `IPV4_FIRST` hoặc `IPV6_FIRST` | Không có họ địa chỉ được yêu cầu; factory từ chối. | Bật ít nhất `IPV4` hoặc `IPV6`. |
-| Bật cả hai bit FIRST | Hai thứ tự xung đột; factory từ chối. | Chọn một thứ tự hoặc system order. |
-| Dùng `+` để kết hợp cờ | Phép cộng không biểu đạt rõ ý nghĩa bitmask và dễ sai khi lặp cờ. | Dùng OR bit `|`. |
-| Dùng `==` để kiểm tra một cờ trong mask | Không nhận ra cờ khi có nhiều bit cùng bật. | Dùng AND bit `&`. |
-| Nghĩ `of(...)` thực hiện lookup | Dễ thiết kế chương trình chờ mạng ở sai bước. | Dùng policy sau đó trong `lookupByName`. |
-| Cho rằng FIRST có ý nghĩa khi chỉ có một họ | Diễn giải nhầm thứ tự. | Hiểu rằng cờ thứ tự không tạo ra địa chỉ thuộc họ còn lại. |
-| Ghi số mask khó hiểu | Mã khó bảo trì. | Kết hợp các hằng số có tên. |
-| Tự dùng bit ngoài API công khai | Dựa vào hành vi không được bảo đảm. | Chỉ dùng bốn cờ được tài liệu hóa. |
+| Passing only `IPV4_FIRST` or `IPV6_FIRST` | No address family requested; factory rejects it. | Enable at least `IPV4` or `IPV6`. |
+| Enabling both FIRST bits | Conflicting orderings; factory rejects it. | Choose one ordering or system order. |
+| Using `+` to combine flags | Addition does not clearly convey bitmask semantics and breaks on duplicate flags. | Use bitwise OR `|`. |
+| Using `==` to check one flag in a mask | Fails to detect the flag when multiple bits are set. | Use bitwise AND `&`. |
+| Thinking `of(...)` performs a lookup | Leads to designing network waits at the wrong stage. | Apply the policy later inside `lookupByName`. |
+| Assuming FIRST is meaningful with only one family | Misinterprets ordering. | Understand that an ordering flag does not synthesize addresses from the other family. |
+| Hardcoding obscure mask numbers | Code becomes hard to maintain. | Combine named constants. |
+| Using undocumented bits outside the public API | Relies on unguaranteed behavior. | Use only the four documented flags. |
 
-## 9. Checklist và câu hỏi tự đánh giá
+## 9. Checklist and Self-Assessment Questions
 
-Trước khi dùng policy, hãy xác minh:
+Before using a policy, verify:
 
-- [ ] Có ít nhất một trong hai cờ `IPV4` hoặc `IPV6`.
-- [ ] Không bật đồng thời `IPV4_FIRST` và `IPV6_FIRST`.
-- [ ] Các cờ được ghép bằng phép OR theo bit.
-- [ ] Các cờ được đọc bằng phép AND theo bit.
-- [ ] Resolver lọc đúng họ địa chỉ trước khi trả kết quả.
-- [ ] Resolver tôn trọng thứ tự FIRST hoặc system order.
-- [ ] Kiểm thử cả trường hợp hợp lệ lẫn `IllegalArgumentException`.
+- [ ] At least one of `IPV4` or `IPV6` is enabled.
+- [ ] `IPV4_FIRST` and `IPV6_FIRST` are not enabled simultaneously.
+- [ ] Flags are combined using bitwise OR.
+- [ ] Flags are read using bitwise AND.
+- [ ] The resolver filters address families correctly before returning results.
+- [ ] The resolver honors FIRST ordering or system order.
+- [ ] Tests cover both valid cases and `IllegalArgumentException`.
 
-Câu hỏi tự đánh giá:
+Self-assessment questions:
 
-1. Vì sao `LookupPolicy.of(0)` không hợp lệ?
-2. Mask nào yêu cầu cả IPv4 và IPv6, đồng thời ưu tiên IPv6?
-3. Vì sao `IPV4 | IPV6 | IPV4_FIRST | IPV6_FIRST` bị từ chối?
-4. Có thể tạo policy chỉ IPv4 nhưng kèm `IPV6_FIRST` không? Điều gì xảy ra với thứ tự kết quả?
-5. `characteristics()` có thực hiện tra cứu tên hay không?
-6. Vì sao không nên dùng `flags == LookupPolicy.IPV4` để kiểm tra bit IPv4?
+1. Why is `LookupPolicy.of(0)` invalid?
+2. Which mask requests both IPv4 and IPv6 while preferring IPv6?
+3. Why is `IPV4 | IPV6 | IPV4_FIRST | IPV6_FIRST` rejected?
+4. Can you create an IPv4-only policy combined with `IPV6_FIRST`? What happens to the result order?
+5. Does `characteristics()` perform a name lookup?
+6. Why should you not use `flags == LookupPolicy.IPV4` to test the IPv4 bit?
 
-**Ghi nhớ:** `LookupPolicy.of(int)` nhận bitmask có ít nhất một cờ họ địa chỉ (`IPV4` hoặc `IPV6`), và không được đồng thời có hai cờ thứ tự (`IPV4_FIRST`, `IPV6_FIRST`). Ba lựa chọn họ địa chỉ kết hợp ba lựa chọn thứ tự tạo thành chín tổ hợp hợp lệ. Dùng các hằng số có tên để tạo mask, rồi truyền policy vào `lookupByName` để resolver lọc và sắp xếp địa chỉ.
+**Takeaway:** `LookupPolicy.of(int)` accepts a bitmask with at least one address family flag (`IPV4` or `IPV6`), and must not contain both ordering flags (`IPV4_FIRST`, `IPV6_FIRST`). Three address-family choices combined with three ordering choices yield nine valid combinations. Use named constants to build the mask, then pass the policy into `lookupByName` so the resolver filters and orders addresses.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 26: `InetAddressResolver.LookupPolicy` – `of(int)` và `characteristics()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html).
-- [Java SE 26: Constant Field Values – các giá trị IPV4, IPV6, IPV4_FIRST, IPV6_FIRST](https://docs.oracle.com/en/java/javase/26/docs/api/constant-values.html).
-- [Java SE 26: `InetAddressResolver` – hợp đồng `lookupByName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 26: `InetAddressResolver.LookupPolicy` – `of(int)` and `characteristics()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html).
+- [Java SE 26: Constant Field Values – IPV4, IPV6, IPV4_FIRST, IPV6_FIRST values](https://docs.oracle.com/en/java/javase/26/docs/api/constant-values.html).
+- [Java SE 26: `InetAddressResolver` – `lookupByName` contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).

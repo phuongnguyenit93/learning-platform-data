@@ -1,18 +1,18 @@
-# ZoneId và tên vùng thời gian trong Java
+# ZoneId and Time-Zone Names in Java
 
-`java.time.ZoneId` là kiểu nhận diện **vùng thời gian** trong bộ API `java.time` được giới thiệu từ Java 8 và vẫn được hỗ trợ trong các phiên bản Java hiện hành. Một ID vùng như `Asia/Ho_Chi_Minh` hay `America/New_York` cho phép Java tìm **quy tắc đổi từ thời điểm UTC sang giờ địa phương**, bao gồm lịch sử thay đổi offset và những quy tắc giờ mùa hè (*daylight saving time — DST*) khi vùng đó áp dụng.
+`java.time.ZoneId` is the type that identifies a **time-zone region** in the `java.time` API introduced in Java 8 and still supported in current Java versions. A zone ID such as `Asia/Ho_Chi_Minh` or `America/New_York` allows Java to look up the **rules for converting from a UTC instant to local time**, including historical offset changes and daylight saving time (*DST*) rules when that region applies them.
 
-Điều rất dễ nhầm là ba khái niệm sau **không tương đương**:
+A very common point of confusion is that the following three concepts are **not equivalent**:
 
-- **Zone ID:** định danh được dùng để tìm quy tắc của một vùng; ví dụ `America/New_York`.
-- **UTC offset:** độ chênh lệch với UTC tại **một thời điểm**; ví dụ `-05:00` hoặc `-04:00`. Offset có thể thay đổi trong một vùng.
-- **Display name:** tên thân thiện để hiển thị theo ngôn ngữ, ví dụ tên tiếng Anh của vùng; cách hiển thị có thể phụ thuộc dữ liệu bản địa hóa/JDK, **không phải khóa định danh đáng tin cậy**.
+- **Zone ID:** the identifier used to look up a region's rules; for example, `America/New_York`.
+- **UTC offset:** the difference from UTC at **a point in time**; for example, `-05:00` or `-04:00`. The offset can change within a region.
+- **Display name:** a user-friendly name for localized display, such as the English name of the region; display formatting may depend on localization/JDK data and is **not a reliable identifier key**.
 
-Bài này tập trung vào `ZoneId`, cách đặt và kiểm tra **tên vùng thời gian**, phân biệt vùng địa lý với offset cố định, chuyển thời điểm, DST, lưu trữ dữ liệu và cách tránh phụ thuộc vào tên viết tắt mơ hồ. Các ví dụ chạy trên **JDK 17+** và dùng những API hiện còn áp dụng; không dựa vào cách quản lý ngày giờ cũ của `Date` hoặc `Calendar`.
+This lesson focuses on `ZoneId`, how to specify and validate **time-zone names**, distinguishing geographical regions from fixed offsets, converting instants, DST, storing data, and avoiding reliance on ambiguous abbreviations. The examples run on **JDK 17+** and use APIs that are still applicable; they do not rely on the legacy date/time handling of `Date` or `Calendar`.
 
-## 1. ZoneId chứa gì và không chứa gì?
+## 1. What does ZoneId contain and what does it not contain?
 
-Về mặt khái niệm, `ZoneId` là **định danh dùng để tra `ZoneRules`**. Nó không chứa bản thân một ngày-giờ cụ thể. Chỉ khi kết hợp với thời điểm hoặc ngày-giờ địa phương, Java mới quyết định offset nào có hiệu lực.
+Conceptually, `ZoneId` is **an identifier used to look up `ZoneRules`**. It does not contain a specific date-time itself. Only when combined with an instant or a local date-time does Java determine which offset is in effect.
 
 ~~~java
 ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -21,41 +21,41 @@ ZoneId newYork = ZoneId.of("America/New_York");
 String id = vietnam.getId(); // "Asia/Ho_Chi_Minh"
 ~~~
 
-Đây là **mảnh mã** trong phương thức với `import java.time.ZoneId;`.
+This is a **code snippet** inside a method with `import java.time.ZoneId;`.
 
-Trong các khái niệm `java.time`:
+Among `java.time` concepts:
 
-| Kiểu | Biểu diễn | Điều không nên suy ra |
+| Type | Represents | What should not be inferred |
 |---|---|---|
-| `Instant` | Một thời điểm trên trục thời gian UTC | Không có múi giờ người dùng hay “ngày giờ tường” |
-| `LocalDateTime` | Ngày và giờ hiển thị trên đồng hồ, chưa gắn vùng/offset | Chưa đủ để xác định duy nhất một instant |
-| `ZoneId` | Tên vùng hoặc định danh offset cố định | Không chứa một instant |
-| `ZoneOffset` | Độ chênh với UTC, ví dụ `+07:00` | Không chứa lịch sử quy tắc một vùng địa lý |
-| `ZonedDateTime` | Ngày-giờ theo vùng, có quy tắc vùng và offset thực tế | Không phải chỉ ghép chuỗi ngày với tên thành phố |
-| `OffsetDateTime` | Ngày-giờ với một offset cụ thể | Không lưu quy tắc vùng có thể thay đổi theo mùa |
+| `Instant` | A point on the UTC timeline | Has no user time zone or "wall-clock date-time" |
+| `LocalDateTime` | Date and time displayed on a clock, without a zone/offset attached | Not enough to uniquely identify an instant |
+| `ZoneId` | Region name or fixed-offset identifier | Does not contain an instant |
+| `ZoneOffset` | Difference from UTC, e.g., `+07:00` | Does not contain the rule history of a geographical region |
+| `ZonedDateTime` | Date-time in a zone, with region rules and an actual offset | Not merely concatenating a date string with a city name |
+| `OffsetDateTime` | Date-time with a specific offset | Does not store region rules that may change seasonally |
 
-**Ví dụ nghiệp vụ:** “Lúc 09:00 ở New York ngày 10/03/2024” chưa chắc chuyển được trực tiếp thành một instant mà không xét DST; nhưng “instant `2024-03-10T14:00:00Z`” là một thời điểm xác định, có thể nhìn ở nhiều vùng.
+**Business example:** "09:00 in New York on 2024-03-10" cannot necessarily be converted directly into a single instant without considering DST; however, "instant `2024-03-10T14:00:00Z`" is a definite point in time that can be viewed in multiple zones.
 
-### 1.1. Tại sao phải giữ tên vùng thay vì chỉ giữ offset?
+### 1.1. Why store the region name instead of just storing the offset?
 
-`America/New_York` có thể là `-05:00` vào mùa đông và `-04:00` vào mùa hè của nhiều năm. Nếu lưu lịch làm việc “9 giờ sáng New York” nhưng chỉ giữ `-05:00`, khi tới mùa hè lịch có thể lệch một giờ so với mục tiêu nghiệp vụ.
+`America/New_York` can be `-05:00` in winter and `-04:00` in summer across many years. If you store a work schedule of "9 AM New York" by only keeping `-05:00`, when summer arrives the schedule can be off by one hour from the business intent.
 
-Một **region-based ZoneId** có thể áp dụng các quy tắc tương ứng với ngày-giờ đang xét. Một **fixed ZoneOffset** chỉ giữ một chênh lệch không đổi, rất phù hợp để biểu diễn một offset đã biết nhưng không đại diện toàn bộ quy tắc vùng.
+A **region-based ZoneId** can apply the rules corresponding to the date-time under consideration. A **fixed ZoneOffset** only holds a constant difference, which is well suited for representing a known offset but does not represent the full region rules.
 
-### 1.2. Tên vùng là ID, không phải tên quốc gia
+### 1.2. A zone name is an ID, not a country name
 
-IANA TZDB dùng các ID như `Asia/Ho_Chi_Minh`, `Europe/Paris`, `America/New_York`, thường theo cấu trúc `Area/Location`. Đây là tên **vùng có lịch sử đồng hồ chung theo dữ liệu**, không phải “tên một thành phố hiện tại bất biến” hay ánh xạ một-một với quốc gia.
+The IANA TZDB uses IDs such as `Asia/Ho_Chi_Minh`, `Europe/Paris`, and `America/New_York`, typically in the `Area/Location` structure. These are names of **regions that share a clock history according to the data**, not "the immutable name of a current city" or a one-to-one mapping with a country.
 
-Một quốc gia có thể có nhiều vùng thời gian, và tên vùng có thể được duy trì vì tính tương thích lịch sử. Tránh tự suy ra ZoneId chỉ bằng cách ghép tên quốc gia hoặc mã quốc gia; hãy chọn từ danh sách hỗ trợ của runtime.
+A country can have multiple time zones, and zone names may be retained for historical compatibility. Avoid inferring a ZoneId merely by concatenating a country name or country code; choose from the runtime's supported list.
 
-## 2. Những dạng tên ZoneId hợp lệ
+## 2. Valid ZoneId name formats
 
-Theo tài liệu `ZoneId.of(String)`, các dạng quan trọng là:
+According to the `ZoneId.of(String)` documentation, the key formats are:
 
-1. **Vùng địa lý:** `Asia/Ho_Chi_Minh`, `America/New_York`, `Europe/Paris`.
-2. **Offset trực tiếp:** `Z`, `+07:00`, `-05:00`. Java trả `ZoneOffset` cho dạng này.
-3. **Tên chuẩn UTC/UT/GMT:** `UTC`, `UT`, `GMT`; quy tắc tương ứng UTC zero offset.
-4. **Tên tiền tố offset:** `UTC+07:00`, `GMT+7`, `UT-05:00`; phần offset được chuẩn hóa trong ID.
+1. **Geographical region:** `Asia/Ho_Chi_Minh`, `America/New_York`, `Europe/Paris`.
+2. **Direct offset:** `Z`, `+07:00`, `-05:00`. Java returns a `ZoneOffset` for this form.
+3. **Standard UTC/UT/GMT names:** `UTC`, `UT`, `GMT`; rules correspond to UTC zero offset.
+4. **Offset-prefixed names:** `UTC+07:00`, `GMT+7`, `UT-05:00`; the offset part is normalized in the ID.
 
 ~~~java
 ZoneId region = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -68,47 +68,47 @@ System.out.println(withPrefix.getId());       // GMT+07:00
 System.out.println(withPrefix.normalized()); // +07:00
 ~~~
 
-Đây là mảnh code hợp lệ với import `java.time.ZoneId`. `normalized()` có thể trả `ZoneOffset` nếu vùng/ID có **quy tắc offset cố định**; giá trị `getId()` của kết quả chuẩn hóa có thể khác ID ban đầu.
+This is a valid code snippet with `import java.time.ZoneId`. `normalized()` can return a `ZoneOffset` if the zone/ID has **fixed offset rules**; the `getId()` value of the normalized result may differ from the original ID.
 
-| Chuỗi đầu vào | Loại/ý nghĩa | Điều cần nhớ |
+| Input string | Type/meaning | What to remember |
 |---|---|---|
-| `Asia/Ho_Chi_Minh` | Region ID | Quy tắc do TZDB/runtime cung cấp |
-| `America/New_York` | Region ID | Có chuyển đổi DST trong nhiều giai đoạn lịch sử |
-| `UTC` | ID với quy tắc UTC zero offset | `getId()` giữ `UTC` |
-| `Z` | UTC offset trực tiếp | `ZoneOffset.UTC.getId()` là `Z` |
-| `+07:00` | Offset cố định | Không phải ID quy tắc vùng Việt Nam |
-| `GMT+7` | Offset có tiền tố | Chuẩn hóa thành `GMT+07:00` |
-| `PST` | Tên viết tắt mơ hồ | Không dùng như ID chuẩn cho ứng dụng mới |
-| `Mars/Base` | ID vùng không tồn tại trong TZDB chuẩn | Phát sinh lỗi tra cứu |
+| `Asia/Ho_Chi_Minh` | Region ID | Rules provided by TZDB/runtime |
+| `America/New_York` | Region ID | Has DST transitions in many historical periods |
+| `UTC` | ID with UTC zero offset rules | `getId()` keeps `UTC` |
+| `Z` | Direct UTC offset | `ZoneOffset.UTC.getId()` is `Z` |
+| `+07:00` | Fixed offset | Not Vietnam's region-rule ID |
+| `GMT+7` | Prefixed offset | Normalized to `GMT+07:00` |
+| `PST` | Ambiguous abbreviation | Do not use as a standard ID for new applications |
+| `Mars/Base` | Region ID that does not exist in standard TZDB | Causes a lookup error |
 
-**Phân biệt cú pháp hợp lệ và vùng có sẵn:** một chuỗi có dạng `Area/Name` chưa có nghĩa hệ thống cung cấp rules cho tên ấy. `ZoneId.of("Mars/Base")` có thể vượt kiểm tra cú pháp nhưng vẫn ném `ZoneRulesException` do không tìm thấy quy tắc vùng.
+**Distinguish valid syntax from available regions:** a string of the form `Area/Name` does not mean the system provides rules for that name. `ZoneId.of("Mars/Base")` may pass syntax checks but still throw `ZoneRulesException` because no region rules are found.
 
-### 2.1. Một số cạm bẫy của dấu cộng và dấu trừ
+### 2.1. Some pitfalls with plus and minus signs
 
-`ZoneId.of("+07:00")` là offset **đi trước UTC bảy giờ**. Khi một instant là `12:00Z`, giờ hiển thị theo `+07:00` là `19:00`.
+`ZoneId.of("+07:00")` is an offset **seven hours ahead of UTC**. When an instant is `12:00Z`, the time displayed in `+07:00` is `19:00`.
 
-Đừng gán ý nghĩa theo ký hiệu POSIX `Etc/GMT±n` nếu chưa đọc quy tắc của nó. Các ID dạng `Etc/GMT+7` có **quy ước dấu ngược trực giác của offset ISO**, có thể đại diện `UTC-07:00`. Trong code ứng dụng thông thường, hãy dùng `ZoneOffset.of("+07:00")` khi muốn offset ISO cụ thể và dùng tên vùng IANA khi muốn quy tắc địa lý. Không tự nối prefix theo trí nhớ.
+Do not assign meaning using POSIX `Etc/GMT±n` notation without reading its rules. IDs of the form `Etc/GMT+7` follow a **sign convention opposite to intuition for ISO offsets**, and can represent `UTC-07:00`. In normal application code, use `ZoneOffset.of("+07:00")` when you want a specific ISO offset and use an IANA region name when you want geographical rules. Do not concatenate prefixes from memory.
 
-### 2.2. Tên viết tắt không đủ làm định danh
+### 2.2. Abbreviations are not sufficient as identifiers
 
-Các chuỗi ngắn như `PST`, `CST`, `IST` dễ trùng giữa nhiều địa phương hoặc không diễn đạt được DST. `ZoneId.of("PST")` không tự động hiểu đó là `America/Los_Angeles`; với TZDB mặc định, lời gọi có thể bị từ chối.
+Short strings such as `PST`, `CST`, and `IST` easily collide across multiple locales or cannot express DST. `ZoneId.of("PST")` does not automatically interpret that as `America/Los_Angeles`; with the default TZDB, the call may be rejected.
 
-`ZoneId` có overload `of(id, aliasMap)` để giải mã **bí danh đã được ứng dụng cấu hình**, và có `ZoneId.SHORT_IDS` phục vụ tương thích với các tên ngắn cũ. Tuy nhiên **không nên dùng tập ánh xạ short ID đó làm chuẩn lưu trữ mới**: một số ánh xạ có ngữ nghĩa lịch sử, không duy nhất hoặc có thể được cập nhật cùng dữ liệu TZDB.
+`ZoneId` provides an overload `of(id, aliasMap)` to resolve **application-configured aliases**, and provides `ZoneId.SHORT_IDS` for compatibility with legacy short names. However, **you should not use that short-ID mapping set as a standard for new storage**: some mappings have historical semantics, are not unique, or may be updated along with TZDB data.
 
-Khuyến nghị: khi nhận dữ liệu từ hệ thống cũ, ánh xạ bí danh ở **biên nhập liệu** theo một bảng do ứng dụng kiểm soát, rồi lưu **ID vùng đầy đủ**. Không đưa `PST` hoặc `CST` vào hợp đồng API công khai mà không có định nghĩa rõ vùng và quy tắc.
+Recommendation: when receiving data from legacy systems, map aliases at the **input boundary** using an application-controlled table, then store the **full zone ID**. Do not expose `PST` or `CST` in a public API contract without clearly defining the region and rules.
 
-## 3. Tạo ZoneId và kiểm tra đầu vào
+## 3. Creating ZoneId and validating input
 
-### 3.1. Tạo từ cấu hình
+### 3.1. Creating from configuration
 
 ~~~java
 String configured = "Asia/Ho_Chi_Minh";
 ZoneId zone = ZoneId.of(configured);
 ~~~
 
-`ZoneId.of` xác minh ID hợp lệ và có rules cần thiết trong runtime. Nếu cú pháp ID không hợp lệ, có thể ném `DateTimeException`; nếu ID vùng có dạng đúng nhưng không tìm được provider data, có thể ném `ZoneRulesException` (là một loại `DateTimeException`).
+`ZoneId.of` verifies that the ID is valid and has the required rules in the runtime. If the ID syntax is invalid, it may throw `DateTimeException`; if the region ID is well-formed but no provider data is found, it may throw `ZoneRulesException` (which is a subclass of `DateTimeException`).
 
-Không tùy tiện thay lỗi ZoneId bằng UTC nếu người dùng chọn sai: một lệch giờ im lặng có thể khiến tác vụ chạy sai giờ hẹn hoặc dữ liệu báo cáo chênh lệch. Chính sách lỗi nên tường minh:
+Do not arbitrarily replace a ZoneId error with UTC if the user chooses an invalid one: a silent time shift can cause tasks to run at the wrong scheduled time or reports to show discrepancies. The error policy should be explicit:
 
 ~~~java
 ZoneId parseConfiguredZone(String raw) {
@@ -121,9 +121,9 @@ ZoneId parseConfiguredZone(String raw) {
 }
 ~~~
 
-Đây là **mảnh phương thức minh họa**, yêu cầu import `java.time.*;`. Với input trống/null, kiểm trước và trả lỗi validation phù hợp. Nếu hệ thống có chính sách fallback, hãy ghi log, hiển thị cảnh báo và dùng fallback **theo cấu hình sản phẩm**, không che lỗi vô điều kiện.
+This is an **illustrative method snippet**, requiring `import java.time.*;`. For blank/null input, check upfront and return an appropriate validation error. If the system has a fallback policy, log it, display a warning, and use the fallback **according to product configuration**, rather than hiding errors unconditionally.
 
-### 3.2. Kiểm tra vùng có sẵn
+### 3.2. Checking available zones
 
 ~~~java
 Set<String> available = ZoneId.getAvailableZoneIds();
@@ -132,28 +132,28 @@ boolean vietnamPresent =
         available.contains("Asia/Ho_Chi_Minh");
 ~~~
 
-Mảnh mã này cần `import java.util.Set;` và `java.time.ZoneId`. `getAvailableZoneIds()` trả tập ID vùng **được provider của runtime biết đến**, không bao gồm các offset ID trực tiếp như `+07:00`. Tập ấy phụ thuộc phiên bản dữ liệu tzdb và có thể được bổ sung theo thời gian.
+This snippet requires `import java.util.Set;` and `java.time.ZoneId`. `getAvailableZoneIds()` returns the set of region IDs **known to the runtime's providers**, which does not include direct offset IDs like `+07:00`. That set depends on the tzdb data version and can be supplemented over time.
 
-**Không dùng `getAvailableZoneIds().contains("+07:00")` để kết luận offset trực tiếp không hợp lệ.** Danh sách này dành cho **region-based IDs**; `ZoneId.of("+07:00")` vẫn là lời gọi hợp lệ.
+**Do not use `getAvailableZoneIds().contains("+07:00")` to conclude that a direct offset is invalid.** This list is for **region-based IDs**; `ZoneId.of("+07:00")` is still a valid call.
 
-Nếu xây dropdown lựa chọn vùng, nên dùng tập ID có sẵn và sắp/nhóm cho trải nghiệm người dùng. Tuy nhiên tập này có thể gồm **nhiều tên alias/historical**; việc một tên xuất hiện không chứng minh đó là tên muốn dùng cho cấu hình mới. Cần kiểm yêu cầu sản phẩm, khả năng tra rules, và giữ lại ID đã lưu hợp lệ để tránh làm hỏng dữ liệu cũ.
+If building a zone-selection dropdown, use the set of available IDs and sort/group them for user experience. However, this set may include **many alias/historical names**; the fact that a name appears does not prove it is the preferred name for new configurations. You should check product requirements, rule lookup availability, and preserve valid stored IDs to avoid breaking legacy data.
 
-### 3.3. Đừng tự đoán từ tên người dùng nhập
+### 3.3. Do not guess from user-entered names
 
-Những chuỗi như `"Ho Chi Minh City"`, `"Vietnam"` hoặc `"EST"` không phải tự động là ZoneId hợp lệ. Một ô nhập có thể cung cấp **nhãn hiển thị**, nhưng phần backend nên nhận và lưu ID được chọn từ danh sách có tính xác thực, chẳng hạn `Asia/Ho_Chi_Minh`.
+Strings such as `"Ho Chi Minh City"`, `"Vietnam"`, or `"EST"` are not automatically valid ZoneIds. An input field can provide a **display label**, but the backend should receive and store an ID selected from an authoritative list, such as `Asia/Ho_Chi_Minh`.
 
-Nếu hệ thống nhận tên quốc gia/thành phố tự do, cần bước **geocoding/lookup dữ liệu vùng** theo nhà cung cấp, rồi kiểm ID trong Java; `ZoneId.of` không phải công cụ phân giải mọi địa danh tự do.
+If the system accepts free-form country/city names, a **geocoding/zone-data lookup** step via a provider is required, followed by validation of the ID in Java; `ZoneId.of` is not a tool for resolving arbitrary place names.
 
-## 4. ID kỹ thuật và tên hiển thị cho người dùng
+## 4. Technical ID vs. display name for users
 
-`ZoneId.getId()` trả **định danh kỹ thuật**, ví dụ:
+`ZoneId.getId()` returns the **technical identifier**, for example:
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
 System.out.println(zone.getId()); // America/New_York
 ~~~
 
-`ZoneId.getDisplayName(TextStyle style, Locale locale)` trả **tên biểu diễn bằng văn bản** phù hợp để hiển thị. Ví dụ:
+`ZoneId.getDisplayName(TextStyle style, Locale locale)` returns a **textual representation** suitable for display. For example:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -165,33 +165,33 @@ String labelVi = zone.getDisplayName(
         TextStyle.SHORT, Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Đây là mảnh code cần `import java.time.*;`, `java.time.format.TextStyle` và `java.util.Locale`. `TextStyle.FULL` và `TextStyle.SHORT` chọn độ dài của tên; locale chọn ngôn ngữ của dữ liệu bản địa hóa nếu có.
+This code snippet requires `import java.time.*;`, `java.time.format.TextStyle`, and `java.util.Locale`. `TextStyle.FULL` and `TextStyle.SHORT` select the length of the name; the locale selects the language of the localization data if available.
 
-**Không hardcode stdout chính xác cho `getDisplayName`** trên mọi JDK và locale. Tên hiển thị phụ thuộc dữ liệu bản địa hóa của runtime; nếu không tìm thấy tên tương ứng, API có thể trả **full ID** làm fallback.
+**Do not hardcode exact stdout for `getDisplayName`** across all JDKs and locales. Display names depend on the runtime's localization data; if no corresponding name is found, the API may fall back to returning the **full ID**.
 
-### 4.1. ID không phải display name
+### 4.1. An ID is not a display name
 
-Một số khác biệt:
+Some differences:
 
-| Mục tiêu | Giá trị nên dùng | Lý do |
+| Goal | Value to use | Reason |
 |---|---|---|
-| Lưu cấu hình lâu dài | `ZoneId.getId()` | Giữ định danh có thể đưa lại vào `ZoneId.of` |
-| Hiển thị giao diện tiếng Việt | `getDisplayName(style, locale)` hoặc nhãn UI riêng | Dịch theo locale, không nhất thiết duy nhất |
-| API giữa dịch vụ | ID vùng chuẩn, ví dụ `Asia/Ho_Chi_Minh` | Tránh mơ hồ và phụ thuộc ngôn ngữ |
-| Hiển thị offset tại một instant | `zonedDateTime.getOffset()` | Là offset thực tế tại thời điểm |
-| Ghi log có cả giờ và vùng | Định dạng ngày-giờ kèm offset **và** vùng | Dễ đối chiếu nếu DST thay đổi |
-| Phân tích lịch sử lịch hẹn | Instant cùng ZoneId/quy tắc đã xác định | Không suy ra từ tên hiển thị cũ |
+| Long-term config storage | `ZoneId.getId()` | Preserves an identifier that can be passed back into `ZoneId.of` |
+| Localized UI display (e.g., Vietnamese) | `getDisplayName(style, locale)` or custom UI label | Translated by locale, not necessarily unique |
+| Inter-service API | Standard region ID, e.g., `Asia/Ho_Chi_Minh` | Avoids ambiguity and language dependence |
+| Displaying offset at an instant | `zonedDateTime.getOffset()` | The actual offset at that point in time |
+| Logging with both time and zone | Date-time format with both offset **and** zone | Easy to cross-check if DST changes |
+| Analyzing appointment history | Instant together with ZoneId/determined rules | Not inferred from old display names |
 
-Tên display có thể khác nhau theo locale, theo phiên bản JDK, hoặc trùng giữa các vùng. **Không parse chuỗi hiển thị ngược thành ID** bằng bảng do bạn tự đoán hoặc giả định tên tiếng Anh không đổi.
+Display names can vary by locale, by JDK version, or collide across regions. **Do not parse a display string back into an ID** using a guessed lookup table or by assuming English names never change.
 
 ### 4.2. DateTimeFormatter: VV, z, O, X
 
-Trong `DateTimeFormatter`, các ký hiệu thông dụng có mục đích khác nhau:
+In `DateTimeFormatter`, common pattern letters serve different purposes:
 
-- `VV`: **time-zone ID** đầy đủ. Phù hợp khi cần biểu diễn vùng như `Asia/Ho_Chi_Minh` trong chuỗi ngày-giờ.
-- `z`: **tên múi giờ dạng văn bản**; phụ thuộc locale và dữ liệu tên.
-- `O`: **localized zone offset** theo định dạng GMT/UTC dạng văn bản.
-- `X`, `x`, `Z`: các kiểu biểu diễn **offset** với quy tắc định dạng khác nhau; `XXX` thường cho dạng như `+07:00` hoặc `Z`.
+- `VV`: full **time-zone ID**. Suitable when you need to represent a zone such as `Asia/Ho_Chi_Minh` in a date-time string.
+- `z`: **textual time-zone name**; depends on locale and name data.
+- `O`: **localized zone offset** in textual GMT/UTC format.
+- `X`, `x`, `Z`: representations of **offset** with different formatting rules; `XXX` typically produces forms like `+07:00` or `Z`.
 
 ~~~java
 DateTimeFormatter fmt = DateTimeFormatter.ofPattern(
@@ -203,41 +203,41 @@ String text = Instant.parse("2024-01-15T12:00:00Z")
 // 2024-01-15 19:00 +07:00 [Asia/Ho_Chi_Minh]
 ~~~
 
-Đoạn mã này cần import `java.time.*`, `java.time.format.DateTimeFormatter`, `java.util.Locale`. Với dữ liệu định danh vùng, **`VV` khác `z`**: `z` là tên hiển thị, không phải sự thay thế chuẩn cho ID.
+This snippet requires `import java.time.*`, `java.time.format.DateTimeFormatter`, `java.util.Locale`. For zone identification data, **`VV` is different from `z`**: `z` is a display name, not a standard substitute for the ID.
 
-Nếu chọn pattern cho API, hãy định nghĩa nó là **giao ước định dạng chính xác**, gồm locale, zone, ký hiệu offset và khả năng parse. Với dữ liệu liên dịch vụ, ISO 8601/RFC 3339 có offset và trường ZoneId riêng thường dễ tương thích hơn một pattern tùy biến phụ thuộc bản địa hóa.
+If choosing a pattern for an API, define it as an **exact formatting contract**, including locale, zone, offset symbol, and parseability. For inter-service data, ISO 8601/RFC 3339 with an offset and a separate ZoneId field is generally more interoperable than a custom locale-dependent pattern.
 
-### 4.3. Sao không dùng số offset trong nhãn dropdown làm ID?
+### 4.3. Why not use the offset number in a dropdown label as the ID?
 
-Offset tại thời điểm hiện tại **không xác định toàn bộ lịch sử vùng**. Ví dụ, có những vùng hiện cùng offset nhưng đã có hoặc sẽ có quy tắc DST khác nhau. Một nhãn dạng `"(GMT+07:00) Việt Nam"` có thể hữu ích cho UI, nhưng key lưu dữ liệu nên là `Asia/Ho_Chi_Minh` nếu mục tiêu là giờ dân sự theo địa phương.
+The offset at the current moment **does not define the entire history of a zone**. For example, some regions currently share the same offset but have had or will have different DST rules. A label like `"(GMT+07:00) Vietnam"` can be helpful for the UI, but the stored data key should be `Asia/Ho_Chi_Minh` if the goal is local civil time.
 
-Đặc biệt, khi ứng dụng hiển thị người dùng “offset hiện tại”, nó nên ghi rõ **thời điểm tham chiếu**, vì offset có thể thay đổi theo DST. Không coi một offset in ra hôm nay là thuộc tính bất biến của tên vùng.
+In particular, when the application shows users the "current offset", it should clearly state the **reference point in time**, because the offset can change with DST. Do not treat an offset printed today as an immutable property of the zone name.
 
-## 5. ZoneId.systemDefault và sự phụ thuộc môi trường
+## 5. ZoneId.systemDefault and environment dependence
 
 ~~~java
 ZoneId currentEnvironmentZone = ZoneId.systemDefault();
 ~~~
 
-Lời gọi này hỏi vùng thời gian mặc định **của JVM/môi trường**, không nhất thiết là vùng của người dùng cuối hoặc tenant. Trong container, CI, server đặt UTC hay một máy cá nhân, kết quả có thể khác nhau.
+This call queries the default time zone **of the JVM/environment**, which is not necessarily the end user's or tenant's zone. In containers, CI, UTC servers, or a personal machine, the result can differ.
 
-Không đặt nghiệp vụ nhạy cảm thời gian vào giả định “server luôn ở Việt Nam”. Một backend phục vụ người dùng nhiều quốc gia nên thường:
+Do not base time-sensitive business logic on the assumption that "the server is always in Vietnam." A backend serving users in multiple countries should typically:
 
-1. Lưu một cấu hình ZoneId rõ ràng cho người dùng/địa điểm nghiệp vụ.
-2. Chuyển Instant sang vùng được chọn tại thời điểm cần hiển thị.
-3. Nếu cần lịch hẹn trong tương lai, lưu quy tắc giờ địa phương cộng ID vùng.
-4. Cho test sử dụng ZoneId và Clock được truyền vào, không phụ thuộc default zone của máy.
+1. Store an explicit ZoneId configuration for the user/business location.
+2. Convert the Instant to the selected zone at display time.
+3. If future appointments are needed, store local time rules plus the zone ID.
+4. Have tests use passed-in ZoneId and Clock rather than relying on the machine's default zone.
 
-### 5.1. Tránh test phụ thuộc “giờ hiện tại”
+### 5.1. Avoid tests that depend on "current time"
 
-Phản ví dụ cần tránh:
+Anti-pattern to avoid:
 
 ~~~java
 LocalDateTime now = LocalDateTime.now();
-// Test rằng now luôn là 09:00 ở một múi giờ cố định.
+// Testing that now is always 09:00 in a fixed time zone.
 ~~~
 
-`LocalDateTime.now()` sử dụng clock/default zone của môi trường, thay đổi từng lần chạy. Nếu cần kiểm logic chuyển vùng, dùng một instant cố định:
+`LocalDateTime.now()` uses the environment's clock/default zone, changing on every run. If you need to test zone-conversion logic, use a fixed instant:
 
 ~~~java
 Instant fixed = Instant.parse("2024-01-15T12:00:00Z");
@@ -247,7 +247,7 @@ ZonedDateTime time = fixed.atZone(targetZone);
 // 2024-01-15 19:00 +07:00, zone Asia/Ho_Chi_Minh
 ~~~
 
-Nếu code cần “giờ bây giờ”, có thể **inject `Clock`** vào service:
+If code needs "the current time", you can **inject a `Clock`** into the service:
 
 ~~~java
 Clock clock = Clock.fixed(
@@ -257,55 +257,55 @@ Clock clock = Clock.fixed(
 Instant now = clock.instant();
 ~~~
 
-Những mảnh code này có thể chạy với import `java.time.*;`. Trong production dùng `Clock.systemUTC()` hoặc clock phù hợp; trong test dùng `Clock.fixed(...)` để kết quả ổn định.
+These snippets can run with `import java.time.*;`. In production, use `Clock.systemUTC()` or an appropriate clock; in tests, use `Clock.fixed(...)` for deterministic results.
 
-### 5.2. UTC không đồng nghĩa múi giờ người dùng
+### 5.2. UTC is not synonymous with the user's time zone
 
-UTC phù hợp làm mốc dùng chung cho log, trao đổi dữ liệu và lưu instant. Nhưng người dùng tại Việt Nam hoặc New York vẫn có **giờ địa phương** cần hiển thị hoặc giờ hẹn cần lên lịch theo quy tắc vùng. Lưu UTC không thay thế việc biết người dùng muốn nhìn giờ ở vùng nào.
+UTC is suitable as a common reference for logs, data exchange, and storing instants. However, users in Vietnam or New York still have a **local time** to display or appointments to schedule according to region rules. Storing UTC does not replace knowing which zone the user wants to view the time in.
 
-## 6. ZoneRules: quy tắc phụ thuộc thời điểm
+## 6. ZoneRules: time-dependent rules
 
-`zone.getRules()` lấy `ZoneRules` gắn với ID, giúp xác định offset cho một instant hoặc kiểm tra các chuyển đổi lịch sử/về tương lai.
+`zone.getRules()` retrieves the `ZoneRules` associated with the ID, helping determine the offset for an instant or inspect historical/future transitions.
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
 Instant instant = Instant.parse("2024-01-15T12:00:00Z");
 
 ZoneOffset offsetAtInstant = zone.getRules().getOffset(instant);
-// -05:00 trong dữ liệu minh họa năm 2024.
+// -05:00 in the 2024 illustrative data.
 ~~~
 
-Với một **Instant**, Java xác định được một offset theo quy tắc đã biết. Nhưng với một **LocalDateTime**, một số giờ có thể **không tồn tại** hoặc **tồn tại hai lần** vào ngày chuyển DST.
+For an **Instant**, Java determines a single offset according to known rules. However, for a **LocalDateTime**, some times may **not exist** or may **exist twice** on a DST transition day.
 
-### 6.1. Quy tắc có thể được cập nhật
+### 6.1. Rules can be updated
 
-IANA Time Zone Database (TZDB) lưu lịch sử và quy tắc thời gian dân sự và được phát hành cập nhật định kỳ khi chính phủ sửa luật DST/offset. Bản TZDB tại runtime/JDK có thể **khác phiên bản** giữa các máy. Tại thời điểm viết bài (11/2026), IANA đã công bố các bản cập nhật trong năm 2026, cho thấy việc “đặt cứng” offset của một thành phố nhiều năm là không đáng tin.
+The IANA Time Zone Database (TZDB) stores historical and civil-time rules and releases periodic updates when governments amend DST/offset laws. The TZDB bundled in the runtime/JDK can **differ in version** across machines. At the time of writing (11/2026), IANA has published updates in 2026, showing that "hardcoding" a city's offset for many years is unreliable.
 
-**Hệ quả thiết kế:**
+**Design consequences:**
 
-- Giữ **ID vùng** ở dữ liệu lâu dài nếu giờ hẹn phụ thuộc địa phương.
-- Cập nhật JDK/tzdb theo quy trình vận hành, đặc biệt khi phục vụ nhiều khu vực hoặc lịch hẹn tương lai.
-- Với thời điểm mang tính pháp lý/lịch sử, cân nhắc lưu **Instant thực tế đã được chốt**, cùng zone ID và offset tại thời điểm diễn ra để kiểm toán.
-- Không tự nhúng bảng DST dự đoán cho từng quốc gia vào mã khi thư viện và tzdb đã cung cấp quy tắc đang áp dụng.
-- Nếu nhiều dịch vụ cùng tính lịch hẹn tương lai, cần thống nhất chính sách cập nhật tzdb và kiểm thử khi nâng phiên bản.
+- Keep the **region ID** in long-term data if appointments depend on local time.
+- Update the JDK/tzdb according to operational procedures, especially when serving multiple regions or future appointments.
+- For legally or historically significant timestamps, consider storing the **confirmed actual Instant**, together with the zone ID and offset at the time of occurrence for auditing.
+- Do not embed predictive DST tables per country in code when the library and tzdb already provide the active rules.
+- If multiple services compute future schedules together, align on a tzdb update policy and run tests when upgrading versions.
 
-Một ZoneId thường có ID ổn định, nhưng **các quy tắc tương ứng có thể thay đổi theo thời gian hoặc bản cung cấp dữ liệu**. Vì vậy hai máy dùng cùng ID có thể dự đoán offset tương lai khác nhau nếu dữ liệu thời gian khác phiên bản.
+A ZoneId usually has a stable ID, but **its corresponding rules can change over time or across data providers**. Thus two machines using the same ID may predict different future offsets if their time-zone data versions differ.
 
-### 6.2. isFixedOffset không có nghĩa “hiện nay không DST”
+### 6.2. isFixedOffset does not mean "currently no DST"
 
-`zone.getRules().isFixedOffset()` cho biết **quy tắc của zone có offset cố định trên toàn miền dữ liệu hay không**. Với `ZoneOffset.of("+07:00")`, đó là true.
+`zone.getRules().isFixedOffset()` indicates **whether the zone's rules have a fixed offset across the entire data domain**. For `ZoneOffset.of("+07:00")`, this is true.
 
-**Không suy ra:** vì một vùng hiện không đổi giờ mùa hè, nên `isFixedOffset()` chắc chắn true. Một vùng có thể **có lịch sử thay đổi offset** nhưng hiện không đổi giờ theo mùa. Muốn biết offset ở **một thời điểm**, hãy dùng `rules.getOffset(instant)`; muốn xem có DST tại thời điểm đó, dùng các API `ZoneRules` như `isDaylightSavings(instant)`.
+**Do not infer:** because a region does not currently observe daylight saving time, `isFixedOffset()` must be true. A region can **have historical offset changes** even if it does not currently switch seasonally. To know the offset at **a point in time**, use `rules.getOffset(instant)`; to check whether DST is active at that point, use `ZoneRules` APIs such as `isDaylightSavings(instant)`.
 
-Chỉ lấy `zone.getRules().getOffset(Instant.now())` rồi coi nó là offset **đúng cho cả lịch hẹn năm sau** là lỗi thiết kế. Offset phải được tính ở instant/ngày của cuộc hẹn dựa trên rules.
+Calling `zone.getRules().getOffset(Instant.now())` and treating it as the offset **valid for next year's appointment** is a design flaw. The offset must be calculated at the appointment's instant/date based on the rules.
 
-## 7. DST gap và overlap khi dùng LocalDateTime
+## 7. DST gap and overlap when using LocalDateTime
 
-Hai trường hợp khó nhất với tên vùng là thời điểm đổi giờ mùa hè.
+The two trickiest cases with zone names are daylight saving time transitions.
 
-### 7.1. Gap: giờ địa phương không tồn tại
+### 7.1. Gap: non-existent local time
 
-Tại New York năm 2024, đồng hồ chuyển từ 01:59 sang 03:00 vào ngày 10/03. Do đó:
+In New York in 2024, clocks jumped from 01:59 to 03:00 on March 10. Therefore:
 
 ~~~java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -317,18 +317,18 @@ List<ZoneOffset> valid =
 // []
 ~~~
 
-Danh sách rỗng nghĩa là **không có offset hợp lệ** cho giờ địa phương 02:30 hôm đó.
+An empty list means there is **no valid offset** for the local time 02:30 that day.
 
-Nếu dùng quy tắc mặc định của `LocalDateTime.atZone(ny)`, Java **đẩy giờ qua gap**, trong ví dụ này thành `03:30 -04:00`. Đây là một chính sách hợp lệ của API, nhưng với lịch hẹn quan trọng bạn nên quyết định **từ chối giờ không tồn tại hay tự dịch** theo quy tắc nghiệp vụ, thay vì để điều chỉnh âm thầm.
+If using the default rule of `LocalDateTime.atZone(ny)`, Java **pushes the time forward past the gap**, in this example resulting in `03:30 -04:00`. This is a valid API policy, but for critical appointments you should decide whether to **reject non-existent times or shift them explicitly** according to business rules, rather than allowing silent adjustments.
 
 ~~~java
 ZonedDateTime resolved = nonexistent.atZone(ny);
 // 2024-03-10T03:30-04:00[America/New_York]
 ~~~
 
-### 7.2. Overlap: giờ địa phương tồn tại hai lần
+### 7.2. Overlap: local time occurring twice
 
-Tại New York ngày 03/11/2024, đồng hồ lùi từ mùa hè về giờ chuẩn; `01:30` xuất hiện hai lần.
+In New York on 2024-11-03, clocks fell back from summer time to standard time; `01:30` occurred twice.
 
 ~~~java
 LocalDateTime repeated =
@@ -339,7 +339,7 @@ List<ZoneOffset> choices =
 // [-04:00, -05:00]
 ~~~
 
-Khi danh sách có **hai offset**, cùng `LocalDateTime` biểu diễn **hai Instant khác nhau**. Mặc định `repeated.atZone(ny)` chọn offset sớm hơn trong overlap (ví dụ `-04:00`), còn `withLaterOffsetAtOverlap()` chọn offset muộn hơn (`-05:00`).
+When the list has **two offsets**, the same `LocalDateTime` represents **two different Instants**. By default `repeated.atZone(ny)` chooses the earlier offset in the overlap (e.g., `-04:00`), whereas `withLaterOffsetAtOverlap()` chooses the later offset (`-05:00`).
 
 ~~~java
 ZonedDateTime earlier = repeated.atZone(ny);
@@ -349,23 +349,23 @@ System.out.println(earlier.getOffset()); // -04:00
 System.out.println(later.getOffset());   // -05:00
 ~~~
 
-Không tự khẳng định cuộc hẹn “01:30” là một thời điểm duy nhất nếu ngày và vùng có overlap. Đối với hoạt động tài chính, vận hành, hoặc lịch hẹn cần chính xác, nên hỏi/ghi lại lựa chọn offset hoặc chính sách giải quyết trùng giờ.
+Do not assume an appointment at "01:30" is a unique point in time if the date and zone have an overlap. For financial, operational, or precision scheduling activities, ask for or record the offset choice or duplicate-time resolution policy.
 
-### 7.3. Ba trạng thái cần kiểm với ZoneRules
+### 7.3. Three states to check with ZoneRules
 
-| Số offset hợp lệ | Tình huống | Cách xử lý thường phù hợp |
+| Number of valid offsets | Situation | Usually appropriate handling |
 |---|---|---|
-| 1 | Giờ địa phương bình thường | Có thể tạo `ZonedDateTime` cho instant tương ứng |
-| 0 | Gap: giờ không tồn tại | Từ chối hoặc dịch qua gap có chủ đích |
-| 2 | Overlap: giờ xảy ra hai lần | Chọn offset sớm/muộn rõ ràng hoặc hỏi người dùng |
+| 1 | Normal local time | Can create `ZonedDateTime` for the corresponding instant |
+| 0 | Gap: time does not exist | Reject or intentionally shift past the gap |
+| 2 | Overlap: time occurs twice | Explicitly choose earlier/later offset or prompt user |
 
-Có thể dùng `getValidOffsets(LocalDateTime)` để kiểm trước khi lập lịch. `getOffset(LocalDateTime)` chỉ trả một offset “phù hợp nhất” trong các tình huống nhập nhằng; nó **không thay thế** phép kiểm danh sách hợp lệ nếu nghiệp vụ yêu cầu phân biệt gap/overlap.
+You can use `getValidOffsets(LocalDateTime)` to check before scheduling. `getOffset(LocalDateTime)` only returns a "best-fit" offset in ambiguous situations; it **does not replace** checking the valid-offsets list when the business logic requires distinguishing gaps/overlaps.
 
-Dữ liệu tzdb hiện hành có thể sửa quy tắc tương lai của một vùng; các ví dụ dùng **năm 2024** vì kết quả có tính minh họa lịch sử ổn định hơn so với khẳng định một luật DST vĩnh viễn.
+Current tzdb data can revise future rules for a region; the examples use **the year 2024** because historical results are more stable for illustration than asserting permanent DST laws.
 
-## 8. Chuyển giữa các vùng mà không đổi thời điểm
+## 8. Converting between zones without changing the instant
 
-Một `Instant` có thể được nhìn dưới nhiều vùng:
+An `Instant` can be viewed across multiple zones:
 
 ~~~java
 Instant when = Instant.parse("2024-01-15T12:00:00Z");
@@ -376,15 +376,15 @@ ZonedDateTime inNewYork = when.atZone(
         ZoneId.of("America/New_York"));
 ~~~
 
-Hai biểu diễn giờ địa phương khác nhau:
+Two different local time representations:
 
 ~~~text
 Asia/Ho_Chi_Minh:   2024-01-15 19:00 +07:00
 America/New_York:   2024-01-15 07:00 -05:00
-Instant chung:      2024-01-15T12:00:00Z
+Common Instant:     2024-01-15T12:00:00Z
 ~~~
 
-**Không nhầm** `withZoneSameInstant(...)` với `withZoneSameLocal(...)`:
+**Do not confuse** `withZoneSameInstant(...)` with `withZoneSameLocal(...)`:
 
 ~~~java
 ZonedDateTime sameMoment =
@@ -396,27 +396,27 @@ ZonedDateTime sameWallClock =
                 ZoneId.of("America/New_York"));
 ~~~
 
-- `withZoneSameInstant` giữ **Instant không đổi**, thay cách nhìn theo vùng đích.
-- `withZoneSameLocal` cố giữ **ngày-giờ trên đồng hồ** không đổi rồi diễn giải ở vùng mới, vì vậy thường **thay Instant**, và có thể phải giải quyết gap/overlap.
+- `withZoneSameInstant` keeps the **Instant unchanged**, changing the view to the target zone.
+- `withZoneSameLocal` attempts to keep the **wall-clock date-time** unchanged and reinterprets it in the new zone, which therefore usually **changes the Instant** and may need to resolve a gap/overlap.
 
-Khi chuyển lịch sự kiện đã diễn ra sang vùng người xem, thường muốn `withZoneSameInstant`. Khi người dùng chủ đích thay địa điểm của một lịch hẹn **mà vẫn giữ 09:00 theo đồng hồ địa phương**, có thể cần `withZoneSameLocal` hoặc xây lại lịch từ LocalDateTime và ZoneId theo quy tắc nghiệp vụ.
+When converting a past event's time to the viewer's zone, you usually want `withZoneSameInstant`. When a user intentionally changes an appointment's location **while keeping 09:00 on the local clock**, you may need `withZoneSameLocal` or to rebuild the schedule from LocalDateTime and ZoneId according to business rules.
 
-## 9. Thiết kế API lưu ZoneId đúng cách
+## 9. Designing APIs to store ZoneId properly
 
-### 9.1. Cần lưu những gì?
+### 9.1. What needs to be stored?
 
-Tùy mục tiêu:
+Depending on the goal:
 
-| Nghiệp vụ | Dữ liệu nên lưu | Vì sao |
+| Business case | Data to store | Why |
 |---|---|---|
-| Sự kiện đã xảy ra | `Instant` + vùng cần hiển thị nếu có | Xác định một thời điểm duy nhất |
-| Cài đặt vùng người dùng | ID vùng, ví dụ `Asia/Ho_Chi_Minh` | Giờ hiển thị dựa vào vùng đã chọn |
-| Lịch họp một lần đã xác nhận | Instant xác nhận + ZoneId + thông tin đầu vào cần kiểm toán | Không mất instant và bối cảnh hiển thị |
-| Lịch lặp “09:00 thứ Hai tại New York” | Giờ địa phương, quy luật lặp, ZoneId | Giữ ý nghĩa giờ dân sự khi offset/DST đổi |
-| Chỉ có offset ở một giao thức | `ZoneOffset`/`OffsetDateTime` và chính sách rõ | Không tự diễn giải thành một region |
-| Tên múi giờ trong dropdown | ID làm value, display label làm text | Nhãn dịch có thể đổi mà dữ liệu vẫn đúng |
+| Event that already occurred | `Instant` + display zone if needed | Identifies a unique point in time |
+| User zone setting | Region ID, e.g., `Asia/Ho_Chi_Minh` | Displayed time is based on the chosen zone |
+| Confirmed one-time meeting | Confirmed Instant + ZoneId + input info needed for audit | Preserves both the instant and display context |
+| Recurring schedule "Monday 09:00 in New York" | Local time, recurrence rule, ZoneId | Preserves civil-time intent when offset/DST changes |
+| Protocol providing only an offset | `ZoneOffset`/`OffsetDateTime` and a clear policy | Do not infer it into a region |
+| Time-zone name in a dropdown | ID as value, display label as text | Translated labels can change while data stays accurate |
 
-### 9.2. Ví dụ DTO hoặc lưu cấu hình
+### 9.2. Example DTO or configuration storage
 
 ~~~java
 record MeetingPreferences(
@@ -428,13 +428,13 @@ record MeetingPreferences(
 }
 ~~~
 
-Đây là **class minh họa JDK17+** (record có từ Java 16), cần import `java.time.*;` và ràng buộc dữ liệu. Với payload JSON, lưu `"zoneId": "Asia/Ho_Chi_Minh"` là giá trị giao tiếp rõ ràng hơn lưu một nhãn giao diện.
+This is an **illustrative JDK 17+ class** (records were introduced in Java 16), requiring `import java.time.*;` and data validation constraints. For JSON payloads, storing `"zoneId": "Asia/Ho_Chi_Minh"` is a clearer exchange value than storing a UI label.
 
-Với hệ thống lưu vào database, có thể dùng cột `zone_id` dạng string và `instant_utc` dạng timestamp/epoch theo chuẩn dự án. Khi nhận lại, gọi `ZoneId.of(storedZoneId)` và xử lý ID không còn rules trên runtime cũ; không viết code đoán ID từ một số offset cũ.
+For systems persisting to a database, you can use a string `zone_id` column and a timestamp/epoch `instant_utc` column per project conventions. On read-back, call `ZoneId.of(storedZoneId)` and handle IDs that no longer have rules on older runtimes; do not write code guessing an ID from an old offset number.
 
-### 9.3. Time zone và hợp đồng API
+### 9.3. Time zones and API contracts
 
-Nếu API trả thời gian, cần phân biệt các trường:
+If an API returns time data, distinguish the fields clearly:
 
 ~~~json
 {
@@ -445,13 +445,13 @@ Nếu API trả thời gian, cần phân biệt các trường:
 }
 ~~~
 
-Đây là **JSON minh họa**. Không nhất thiết mọi API cần cả bốn trường; nếu trả nhiều trường, phải bảo đảm chúng **nhất quán** tại instant tương ứng. Với lịch hẹn tương lai chưa chốt một instant, `localDateTime + zoneId` có thể là input, nhưng cần có bước giải quyết gap/overlap.
+This is **illustrative JSON**. Not every API needs all four fields; if returning multiple fields, ensure they are **consistent** at the corresponding instant. For future appointments without a locked-in instant yet, `localDateTime + zoneId` can be the input, but a gap/overlap resolution step is required.
 
-Nếu nhận một `localDateTime` và cố định offset hiện tại của vùng, bạn có thể lập lịch sai thời điểm trong tương lai. Offset hợp lệ phụ thuộc **ngày hẹn**, không phụ thuộc ngày server xử lý request.
+If you receive a `localDateTime` and fix the region's current offset, you can schedule the wrong future instant. The valid offset depends on the **appointment date**, not the date the server processes the request.
 
-## 10. Chương trình Java đầy đủ, có stdout xác minh
+## 10. Complete Java program with verified stdout
 
-Tạo file **`ZoneIdNamesDemo.java`**. Chương trình chạy với **JDK 17+**, dùng các API `java.time` vẫn đang được hỗ trợ. Để đầu ra đáng tin, ví dụ dùng Instant/ngày lịch cố định; **không in nội dung cụ thể của tên bản địa hóa**, vì dữ liệu display name có thể thay đổi giữa các JDK. Thay vào đó, chương trình xác minh API trả nhãn khác rỗng.
+Create file **`ZoneIdNamesDemo.java`**. The program runs on **JDK 17+** using `java.time` APIs that remain supported. For deterministic output, the example uses fixed Instants/calendar dates; **it does not print the exact text of localized names**, because display-name data can vary across JDKs. Instead, the program verifies that the API returns a non-blank label.
 
 ~~~java
 import java.time.*;
@@ -533,14 +533,14 @@ public class ZoneIdNamesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ZoneIdNamesDemo.java
 java ZoneIdNamesDemo
 ~~~
 
-Stdout được kiểm chứng trên JDK hiện hành với dữ liệu tzdb tương ứng:
+Verified stdout on a current JDK with corresponding tzdb data:
 
 ~~~text
 Region ID: Asia/Ho_Chi_Minh
@@ -566,46 +566,46 @@ Unknown zone rejected
 Abbreviation rejected
 ~~~
 
-### 10.1. Ý nghĩa từng nhóm kết quả
+### 10.1. Meaning of each result group
 
-1. `Region ID` và `Fixed offset ID` khác nhau dù giờ ở một ngày có thể trùng. `Region equals offset: false` minh họa ID vùng **không đồng nhất** với một offset.
-2. `GMT prefix ID: GMT+07:00` và `Normalized GMT: +07:00` cho thấy chuẩn hóa ID offset có tiền tố.
-3. Cùng Instant `2024-01-15T12:00Z` hiển thị `19:00` ở Hồ Chí Minh, `07:00` ở New York mùa đông. `Same instant: true` là phép so sánh quan trọng.
-4. `NY summer` đổi sang `-04:00` cho thời điểm giữa năm 2024; đây là ví dụ quy tắc theo ngày, không phải một offset duy nhất cho vùng New York.
-5. `Gap valid offsets: []` và `Overlap valid offsets: [-04:00, -05:00]` minh họa giờ không tồn tại và giờ xảy ra hai lần trong hai ngày chuyển DST cụ thể.
-6. `Gap resolved` dịch 02:30 thành 03:30 theo chính sách mặc định. `Overlap early/late` phân biệt hai cách diễn giải 01:30.
-7. `Fixed offset rule: true` với `+07:00` khác `NY fixed rule: false` vì vùng New York có chuyển đổi offset.
-8. `Available HCM: true` kiểm tập vùng có sẵn của runtime; không hứa mọi runtime sẽ có một tập ID y hệt.
-9. `Display name nonempty: true` kiểm nhãn tồn tại mà không phụ thuộc nội dung dịch cụ thể.
-10. `Unknown zone rejected` và `Abbreviation rejected` kiểm đầu vào sai hoặc mơ hồ; không dùng fallback ngầm sang GMT.
+1. `Region ID` and `Fixed offset ID` differ even though the time on a given day may match. `Region equals offset: false` illustrates that a region ID is **not identical** to an offset.
+2. `GMT prefix ID: GMT+07:00` and `Normalized GMT: +07:00` demonstrate normalization of prefixed offset IDs.
+3. The same Instant `2024-01-15T12:00Z` displays `19:00` in Ho Chi Minh City and `07:00` in New York in winter. `Same instant: true` is the critical comparison.
+4. `NY summer` switches to `-04:00` for mid-2024; this demonstrates date-dependent rules rather than a single offset for the New York region.
+5. `Gap valid offsets: []` and `Overlap valid offsets: [-04:00, -05:00]` illustrate a non-existent time and a repeated time on two specific DST transition days.
+6. `Gap resolved` shifts 02:30 to 03:30 per the default policy. `Overlap early/late` distinguishes the two interpretations of 01:30.
+7. `Fixed offset rule: true` for `+07:00` contrasts with `NY fixed rule: false` because New York has offset transitions.
+8. `Available HCM: true` checks the runtime's available zone set; it does not promise every runtime has the exact same set of IDs.
+9. `Display name nonempty: true` checks that a label exists without depending on specific localized text.
+10. `Unknown zone rejected` and `Abbreviation rejected` test invalid or ambiguous inputs; no silent fallback to GMT is performed.
 
-Từng dòng thuộc kết quả đã kiểm được của chương trình dùng thời điểm lịch sử có quy tắc ổn định. Khi chạy với provider tùy biến hoặc TZDB quá cũ/khác bản, cần xem lại điều kiện môi trường; các bản cập nhật rules là một phần lý do nên viết test có tài liệu phiên bản dữ liệu.
+Each line belongs to the verified output of a program using historical points in time with stable rules. When running with custom providers or very old/different TZDB versions, check the environment conditions; rule updates are one reason to write tests that document the data version.
 
-## 11. Kiểm thử ZoneId có chủ đích
+## 11. Purposeful ZoneId testing
 
-### 11.1. Bảng kiểm thử quan trọng
+### 11.1. Key test matrix
 
-| Tình huống | Kỳ vọng cần kiểm |
+| Scenario | Expected verification |
 |---|---|
-| ID vùng hợp lệ | `ZoneId.of(id)` thành công và `getId()` phản ánh ID |
-| ID vùng không có rules | Ném exception, không tự chọn vùng khác |
-| Offset `+07:00` | Tạo `ZoneOffset` hợp lệ, có fixed rules |
-| `UTC` và `Z` | Cùng quy tắc UTC, ID/kiểu có thể khác |
-| `getDisplayName` với locale khác | Nhãn không null, **không hardcode bản dịch** |
-| Region và offset có cùng giờ ở một ngày | Không suy ra `equals(...)` |
-| Instant chuyển giữa hai vùng | `toInstant()` vẫn bằng Instant gốc |
-| New York mùa đông/mùa hè năm 2024 | Offset tương ứng với thời điểm, không chốt một giá trị |
-| DST gap | `getValidOffsets` rỗng |
-| DST overlap | `getValidOffsets` có hai offset |
-| Clock/test thời điểm hiện tại | Dùng Clock cố định, không phụ thuộc máy CI |
-| ID trong cấu hình chưa được runtime hỗ trợ | Có lỗi rõ ràng và kế hoạch cập nhật/fallback |
-| Lịch hẹn tương lai khi tzdb thay đổi | Tính lại theo rules có hiệu lực/chính sách nghiệp vụ |
-| UI label đổi ngôn ngữ | ID lưu không đổi |
-| Tên vùng từ API request | Validate bằng `ZoneId.of` và giới hạn input |
+| Valid region ID | `ZoneId.of(id)` succeeds and `getId()` reflects the ID |
+| Region ID with no rules | Throws exception, does not silently pick another zone |
+| Offset `+07:00` | Creates valid `ZoneOffset` with fixed rules |
+| `UTC` and `Z` | Same UTC rules, ID/type may differ |
+| `getDisplayName` with different locales | Non-null label, **do not hardcode translation text** |
+| Region and offset with same time on one day | Do not infer `equals(...)` |
+| Instant converted between two zones | `toInstant()` still equals original Instant |
+| New York winter/summer in 2024 | Offset corresponds to the instant, not pinned to one value |
+| DST gap | `getValidOffsets` is empty |
+| DST overlap | `getValidOffsets` has two offsets |
+| Clock/testing current time | Use fixed Clock, independent of CI machine |
+| ID in config not yet supported by runtime | Clear error and update/fallback plan |
+| Future appointments when tzdb changes | Recalculate according to active rules/business policy |
+| UI label changes language | Stored ID remains unchanged |
+| Zone name from API request | Validate with `ZoneId.of` and restrict input |
 
-### 11.2. Tránh test tên hiển thị chính xác
+### 11.2. Avoid testing exact display names
 
-Không nên viết:
+Do not write:
 
 ~~~java
 assertEquals("Indochina Time",
@@ -613,9 +613,9 @@ assertEquals("Indochina Time",
               .getDisplayName(TextStyle.FULL, Locale.ENGLISH));
 ~~~
 
-Đây là **phản ví dụ về test dễ vỡ**, không phải đoạn chạy độc lập. Nếu bộ dữ liệu locale đổi, lời khẳng định string chính xác có thể không còn đúng, dù API hoạt động đúng hợp đồng.
+This is an **anti-pattern of a brittle test**, not a standalone runnable snippet. If the locale dataset changes, the exact string assertion may fail even though the API fulfills its contract.
 
-Nên test **điều kiện mà nghiệp vụ thật sự yêu cầu**:
+Instead, test **the condition the business logic actually requires**:
 
 ~~~java
 String label = ZoneId.of("Asia/Ho_Chi_Minh")
@@ -626,9 +626,9 @@ if (label == null || label.isBlank()) {
 }
 ~~~
 
-Và nếu sản phẩm cần một nhãn được dịch đúng theo thương hiệu, kiểm thử tài nguyên bản địa hóa **do chính ứng dụng quản lý** thay vì khóa vào cách Java dịch mọi tên vùng.
+And if the product requires brand-specific localized labels, test the localization resources **managed by the application itself** rather than locking onto how Java translates every zone name.
 
-### 11.3. Kiểm thử vùng theo instant thay vì “offset hiện nay”
+### 11.3. Test regions by instant rather than "current offset"
 
 ~~~java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -642,11 +642,11 @@ ZoneOffset summer = ny.getRules().getOffset(
 // summer: -04:00
 ~~~
 
-Với dữ liệu thời gian lịch sử đã biết, kiểm này xác thực logic cần thiết. Không xây test so sánh offset tại `Instant.now()` với hằng số `-05:00` rồi coi đó là luật cố định của New York.
+Using known historical time data, this test verifies the required logic. Do not build tests comparing the offset at `Instant.now()` against a constant `-05:00` and treating it as a permanent rule of New York.
 
-### 11.4. Không dùng == để so sánh ZoneId
+### 11.4. Do not use == to compare ZoneId
 
-`ZoneId` là một **value-based class**. Khi so sánh ID, dùng `equals`, không dựa vào identity object; không dùng instance `ZoneId` làm monitor cho `synchronized`.
+`ZoneId` is a **value-based class**. When comparing IDs, use `equals`, do not rely on object identity, and do not use a `ZoneId` instance as a monitor for `synchronized`.
 
 ~~~java
 ZoneId a = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -655,92 +655,92 @@ ZoneId b = ZoneId.of("Asia/Ho_Chi_Minh");
 boolean sameId = a.equals(b); // true
 ~~~
 
-Cũng không nên coi `a.equals(ZoneId.of("+07:00"))` là true chỉ vì tại một instant các offset có thể cùng bằng +07. `equals` so sánh **ID**, không so sánh “hai vùng có cùng giờ ở thời điểm đang xét”.
+Nor should `a.equals(ZoneId.of("+07:00"))` be expected to be true just because at a given instant their offsets both equal +07. `equals` compares **IDs**, not "whether two zones have the same clock time at the moment under consideration."
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-**Lỗi 1 — Lưu offset thay vì region.** Nếu lịch hẹn muốn giữ “09:00 tại New York”, offset hiện tại không đủ để dự đoán các ngày khác mùa. Lưu `America/New_York`.
+**Mistake 1 — Storing offset instead of region.** If an appointment must keep "09:00 in New York", the current offset is insufficient to predict days in other seasons. Store `America/New_York`.
 
-**Lỗi 2 — Xem display name là khóa.** Tên theo locale có thể đổi hoặc trùng; lưu `getId()` và tách nhãn giao diện.
+**Mistake 2 — Treating display name as the key.** Localized names can change or collide; store `getId()` and keep UI labels separate.
 
-**Lỗi 3 — Đoán ID từ mã quốc gia/tên thành phố.** Một quốc gia có thể có nhiều vùng; tên do người dùng nhập không phải TZDB ID. Cần lookup/selection rõ.
+**Mistake 3 — Guessing ID from country code/city name.** A country can have multiple zones; user-entered names are not TZDB IDs. Explicit lookup/selection is needed.
 
-**Lỗi 4 — Dùng tên viết tắt `PST`/`CST`/`IST` không định nghĩa.** Chúng mơ hồ, và API `of(String)` không tự giải nghĩa theo ý ứng dụng. Chỉ map aliases ở biên nhập nếu có chính sách rõ.
+**Mistake 4 — Using undefined abbreviations `PST`/`CST`/`IST`.** They are ambiguous, and `of(String)` does not interpret them according to application intent. Only map aliases at the input boundary under an explicit policy.
 
-**Lỗi 5 — Mặc định `ZoneId.systemDefault()` chính là vùng người dùng.** Server/container thường ở múi giờ khác. Truyền ID cấu hình và Clock tường minh.
+**Mistake 5 — Assuming `ZoneId.systemDefault()` is the user's zone.** Servers/containers are often in a different time zone. Pass configured IDs and Clock explicitly.
 
-**Lỗi 6 — Coi `ZoneOffset` và `ZoneId` vùng là một.** Hai ID có thể có cùng offset hiện tại nhưng lịch sử/rules khác; `equals` không mặc định bằng.
+**Mistake 6 — Treating `ZoneOffset` and region `ZoneId` as the same.** Two IDs may share the same current offset while having different histories/rules; `equals` is not true by default.
 
-**Lỗi 7 — Lấy offset tại hôm nay rồi áp vào mọi ngày.** DST và luật địa phương có thể đổi. Cần tính offset theo instant hoặc local date-time đang xét.
+**Mistake 7 — Taking today's offset and applying it to every date.** DST and local laws can change. Calculate the offset at the target instant or local date-time.
 
-**Lỗi 8 — Biến LocalDateTime thành Instant mà không kiểm gap/overlap.** Có giờ không tồn tại, có giờ xuất hiện hai lần. Nếu cần kết quả xác định, kiểm `getValidOffsets` và chọn chính sách.
+**Mistake 8 — Turning LocalDateTime into Instant without checking gap/overlap.** Some times do not exist, and some occur twice. If a deterministic result is needed, check `getValidOffsets` and choose a policy.
 
-**Lỗi 9 — Coi giờ 02:30 trong gap vẫn tồn tại.** `atZone` có thể tự đẩy thời gian; với hệ thống lịch hẹn phải biết và chấp nhận/từ chối chính sách đó.
+**Mistake 9 — Assuming 02:30 during a gap still exists.** `atZone` can automatically shift the time; scheduling systems must understand and explicitly accept or reject that policy.
 
-**Lỗi 10 — Giả định danh sách vùng cố định vĩnh viễn.** TZDB có thêm/thay đổi alias và rules. Đừng hardcode toàn bộ ID trong enum bất biến nếu sản phẩm cần hỗ trợ nhiều quốc gia.
+**Mistake 10 — Assuming the zone list is fixed forever.** TZDB adds/changes aliases and rules. Do not hardcode all IDs in an immutable enum if the product needs to support many countries.
 
-**Lỗi 11 — Tưởng một chuỗi có pattern giống Area/City luôn được hỗ trợ.** `ZoneId.of` còn cần rules provider biết ID. Nhận lỗi rõ ràng khi không có dữ liệu.
+**Mistake 11 — Thinking any string matching Area/City is always supported.** `ZoneId.of` also requires a rules provider that knows the ID. Report a clear error when data is missing.
 
-**Lỗi 12 — Hiển thị `GMT+07:00` rồi tự suy ra tên `Asia/Ho_Chi_Minh`.** Nhiều vùng có thể có cùng offset; ngược lại một vùng có nhiều offset trong lịch sử.
+**Mistake 12 — Displaying `GMT+07:00` and inferring `Asia/Ho_Chi_Minh`.** Multiple zones can share an offset; conversely, one zone can have multiple offsets historically.
 
-**Lỗi 13 — Lưu tên `z` của DateTimeFormatter cho mục tiêu round-trip ID.** Tên hiển thị có thể mơ hồ; dùng vùng ID/`VV` hoặc trường zoneId độc lập.
+**Mistake 13 — Saving DateTimeFormatter's `z` name for round-trip IDs.** Display names can be ambiguous; use the region ID/`VV` or an independent zoneId field.
 
-**Lỗi 14 — Chỉ test mùa hiện tại.** Các nghiệp vụ toàn cầu cần test cả ngày gap/overlap và các thời điểm lịch sử quan trọng.
+**Mistake 14 — Testing only the current season.** Global business logic must test gap/overlap days and key historical points.
 
-**Lỗi 15 — Coi isFixedOffset() giống “hiện không DST”.** Nó xét rules có cố định hay không, không chỉ hiện tượng đổi giờ mùa hè vào năm đang xem.
+**Mistake 15 — Treating isFixedOffset() as "currently no DST".** It checks whether the rules are fixed overall, not just whether daylight saving switches occur in the year being viewed.
 
-**Lỗi 16 — Thiết kế deadline/lịch nhắc nhở bằng máy chủ default zone.** Hãy dùng Instant để chỉ một thời điểm, ZoneId khi phải diễn giải lịch địa phương, và chiến lược tính lại lịch tương lai khi rules đổi.
+**Mistake 16 — Designing deadlines/reminders using the server's default zone.** Use Instant to designate a single point in time, ZoneId when interpreting local schedules, and a strategy for recalculating future schedules when rules change.
 
-## 13. Bài tập tự luyện
+## 13. Self-practice exercises
 
-1. `ZoneId.of("Asia/Ho_Chi_Minh")` và `ZoneId.of("+07:00")` có cùng ID không? Có thể có offset giống nhau tại một instant không?
-2. Vì sao `America/New_York` đáng lưu hơn `-05:00` cho một cuộc họp lặp lại 09:00 theo giờ New York?
-3. `ZoneId.getDisplayName(TextStyle.FULL, Locale.ENGLISH)` có phải ID để ghi database không? Khi không có bản dịch, phương thức có thể trả gì?
-4. Nếu `ZoneId.of("Mars/Base")` ném lỗi, tại sao không nên tự rơi về `UTC` mà không báo?
-5. `ZoneId.getAvailableZoneIds()` có phải danh sách mọi offset trực tiếp không? Tại sao?
-6. Vì sao `ZoneId.systemDefault()` thường không đại diện giờ địa phương của một người dùng web?
-7. Với `2024-03-10 02:30` ở New York, `getValidOffsets` trả bao nhiêu phần tử? `atZone` mặc định xử lý thế nào?
-8. Với `2024-11-03 01:30` ở New York, có bao nhiêu offset hợp lệ? Cách chọn offset sau trong `ZonedDateTime` là gì?
-9. Bạn có hai biểu diễn của cùng một Instant ở Hà Nội/Hồ Chí Minh và New York. `toInstant()` có giống nhau không, và `toLocalDateTime()` có thể khác không?
-10. Khi người dùng đổi locale, key ZoneId lưu trong DB có phải đổi không?
-11. Tại sao `DateTimeFormatter` pattern `VV` và `z` phục vụ mục đích khác nhau?
-12. Nếu cần lịch lặp 08:00 theo giờ địa phương trong nhiều năm, nên lưu local time + ZoneId hay chốt offset hôm nay?
-13. Khi cập nhật tzdb, tại sao tính toán giờ hẹn trong tương lai có thể thay đổi dù zone ID không đổi?
-14. Thiết kế một test không phụ thuộc múi giờ của CI để xác minh offset New York vào tháng 01 và tháng 07/2024.
+1. Do `ZoneId.of("Asia/Ho_Chi_Minh")` and `ZoneId.of("+07:00")` have the same ID? Can they have the same offset at an instant?
+2. Why is `America/New_York` better to store than `-05:00` for a recurring 09:00 New York meeting?
+3. Is `ZoneId.getDisplayName(TextStyle.FULL, Locale.ENGLISH)` an ID to store in a database? When no translation exists, what may the method return?
+4. If `ZoneId.of("Mars/Base")` throws an error, why shouldn't you silently fall back to `UTC`?
+5. Does `ZoneId.getAvailableZoneIds()` list every direct offset? Why?
+6. Why does `ZoneId.systemDefault()` usually not represent a web user's local time?
+7. For `2024-03-10 02:30` in New York, how many elements does `getValidOffsets` return? How does default `atZone` handle it?
+8. For `2024-11-03 01:30` in New York, how many valid offsets exist? How do you select the later offset in `ZonedDateTime`?
+9. You have two representations of the same Instant in Hanoi/Ho Chi Minh City and New York. Are `toInstant()` equal, and can `toLocalDateTime()` differ?
+10. When a user changes their locale, must the ZoneId key stored in the DB change?
+11. Why do `DateTimeFormatter` patterns `VV` and `z` serve different purposes?
+12. If you need a recurring 08:00 local-time schedule over many years, should you store local time + ZoneId or lock in today's offset?
+13. When tzdb is updated, why can future appointment calculations change even though the zone ID has not changed?
+14. Design a test independent of CI time zones to verify New York's offset in January and July 2024.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Không; một ID là vùng, một ID là offset. Chúng có thể cùng offset tại một thời điểm nhưng `equals` không bằng.
-2. New York có quy tắc đổi offset theo mùa/lịch sử; offset một ngày không mô tả toàn bộ vùng.
-3. Không. Nó là nhãn giao diện theo locale, có thể fallback về ID khi thiếu tên bản địa hóa.
-4. Vì sai ID là lỗi cấu hình/input cần sửa; fallback im lặng có thể làm lịch chạy sai giờ.
-5. Không. API liệt kê region-based IDs mà runtime cung cấp; offset trực tiếp tạo qua `ZoneId.of("+07:00")`.
-6. Vì server/container có thể ở UTC hoặc vùng của máy, không phải vùng user.
-7. Không có offset hợp lệ; `atZone` theo chính sách mặc định dịch qua gap thành khoảng 03:30.
-8. Có hai offset; dùng `withLaterOffsetAtOverlap()` để chọn offset muộn hơn.
-9. Có, vì đều biểu diễn cùng instant; giờ trên đồng hồ có thể khác nhau.
-10. Không. ID kỹ thuật giữ nguyên, chỉ cách hiển thị có thể đổi.
-11. `VV` biểu diễn vùng ID, `z` biểu diễn tên vùng bản địa hóa.
-12. Lưu giờ địa phương và ZoneId; nếu chốt một lần, có thể lưu Instant được quyết định cùng bối cảnh.
-13. Vì quy tắc offset/DST do chính phủ thay đổi và được cập nhật ở runtime; ID là khóa tra rules, không phải bộ quy tắc bất biến.
-14. Dùng `Instant.parse` với các ngày cố định và `ZoneId.of("America/New_York")`, không dùng `now()` hay `systemDefault()`.
+1. No; one ID is a region, one ID is an offset. They can share the same offset at a point in time, but `equals` is false.
+2. New York has seasonal/historical offset-change rules; a single day's offset does not describe the whole region.
+3. No. It is a locale-based UI label that may fall back to the ID when a localized name is missing.
+4. Because an invalid ID is a configuration/input error that needs fixing; silent fallback can cause schedules to run at the wrong time.
+5. No. The API lists region-based IDs provided by the runtime; direct offsets are created via `ZoneId.of("+07:00")`.
+6. Because the server/container may be in UTC or the host's region, not the user's region.
+7. Zero valid offsets; `atZone` per its default policy shifts across the gap to around 03:30.
+8. Two offsets; use `withLaterOffsetAtOverlap()` to pick the later offset.
+9. Yes, because both represent the same instant; the clock times may differ.
+10. No. The technical ID stays the same; only the display presentation changes.
+11. `VV` represents the zone ID, whereas `z` represents the localized zone name.
+12. Store local time and ZoneId; if locked once, you can store the resolved Instant along with context.
+13. Because offset/DST rules are changed by governments and updated in the runtime; the ID is a lookup key for rules, not an immutable rule set.
+14. Use `Instant.parse` with fixed dates and `ZoneId.of("America/New_York")`, without using `now()` or `systemDefault()`.
 
-## Ghi nhớ
+## Key takeaways
 
-- `ZoneId` là **định danh quy tắc múi giờ**, không phải một thời điểm và cũng không phải tên giao diện.
-- **ID vùng** như `Asia/Ho_Chi_Minh` hoặc `America/New_York` phản ánh lịch sử/quy tắc của vùng; **offset** như `+07:00` là chênh lệch cố định.
-- Dùng `ZoneId.of(id)` để kiểm ID, `getId()` để lưu key, `getDisplayName(style, locale)` để hiển thị. Không lưu display label làm ZoneId.
-- Tránh các tên viết tắt mơ hồ; không dùng `ZoneId.SHORT_IDS` làm danh sách chuẩn cho dữ liệu mới.
-- Không dựa vào `ZoneId.systemDefault()` cho người dùng toàn cầu; truyền ZoneId/Clock rõ ràng.
-- Với Instant, offset của ZoneId được xác định; với LocalDateTime, DST có thể gây **gap (0 offset hợp lệ)** hoặc **overlap (2 offset hợp lệ)**.
-- Giữ cả ngữ nghĩa giờ địa phương và ZoneId khi lập lịch tương lai; dùng Instant khi cần định danh một thời điểm duy nhất.
-- TZDB có thể được cập nhật. Đừng gắn offset hoặc tên dịch vào ID như một thuộc tính vĩnh viễn.
+- `ZoneId` is a **time-zone rule identifier**, not a point in time and not a UI display name.
+- **Region IDs** like `Asia/Ho_Chi_Minh` or `America/New_York` reflect a region's history/rules; **offsets** like `+07:00` are fixed differences.
+- Use `ZoneId.of(id)` to validate IDs, `getId()` to store keys, and `getDisplayName(style, locale)` for display. Do not store display labels as ZoneIds.
+- Avoid ambiguous abbreviations; do not use `ZoneId.SHORT_IDS` as a standard list for new data.
+- Do not rely on `ZoneId.systemDefault()` for global users; pass ZoneId/Clock explicitly.
+- For an Instant, a ZoneId's offset is uniquely determined; for LocalDateTime, DST can cause a **gap (0 valid offsets)** or an **overlap (2 valid offsets)**.
+- Keep both local-time semantics and ZoneId when scheduling future events; use Instant when identifying a single point in time.
+- TZDB can be updated. Do not attach offsets or translated names to an ID as permanent properties.
 
-### Tài liệu chính thức hiện hành
+### Current official documentation
 
 - [Oracle Java SE 26 — ZoneId](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
 - [Oracle Java SE 26 — ZoneOffset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneOffset.html)
 - [Oracle Java SE 26 — ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
-- [Oracle Java SE 26 — ZoneRules và getValidOffsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html)
+- [Oracle Java SE 26 — ZoneRules and getValidOffsets](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html)
 - [Oracle Java SE 26 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
-- [IANA — Time Zone Database, các bản cập nhật tzdb](https://www.iana.org/time-zones)
+- [IANA — Time Zone Database, tzdb releases](https://www.iana.org/time-zones)

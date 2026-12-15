@@ -1,282 +1,282 @@
-# Đánh đổi giữa độ trễ, CPU và footprint của GC độ trễ thấp (Java 11+)
+# Trade-offs Between Latency, CPU, and Footprint in Low-Latency GC (Java 11+)
 
-**Chủ đề cha: GC độ trễ thấp.** Garbage collector (GC) quyết định không chỉ JVM phải dừng ứng dụng bao lâu để thu gom rác mà còn cần bao nhiêu CPU, heap và bộ nhớ ngoài heap để duy trì công việc. **GC pause ngắn hơn không tự động đồng nghĩa request latency thấp hơn, throughput cao hơn hoặc RSS nhỏ hơn.** Bộ thu gom chạy phần lớn công việc đồng thời (*concurrent*) với Java threads có thể giảm stop-the-world (STW), nhưng phải dành CPU cho GC threads và đủ heap headroom để ứng dụng tiếp tục cấp phát trong lúc thu gom.
+**Parent topic: Low-Latency GC.** The garbage collector (GC) determines not only how long the JVM must pause the application to reclaim garbage, but also how much CPU, heap, and off-heap memory are required to sustain the work. **Shorter GC pauses do not automatically mean lower request latency, higher throughput, or a smaller RSS.** A collector that runs most of its work *concurrently* with Java threads can reduce stop-the-world (STW) pauses, but it must dedicate CPU to GC threads and maintain enough heap headroom for the application to continue allocating during collection.
 
-Từ Java 11 đến JDK hiện đại, việc lựa chọn chủ yếu xoay quanh **G1** (cân bằng), **ZGC** và **Shenandoah** (ưu tiên pause thấp nếu runtime hỗ trợ), **Parallel GC** (ưu tiên throughput) và đôi khi **Serial GC** với workload nhỏ. Bài học giải thích trade-off giữa **độ trễ, CPU và memory footprint**, cách đo đúng, ảnh hưởng của `-Xmx`/`-Xms`/CPU quota, ví dụ Java 11 chạy được, GC logs/JFR và quy trình so sánh cấu hình. Chỉ dùng các kỹ thuật **vẫn còn áp dụng hiện nay**; các collector hoặc flag đã legacy không phải lựa chọn cho hệ thống mới.
+From Java 11 through modern JDKs, the choice primarily revolves around **G1** (balanced), **ZGC** and **Shenandoah** (low-pause oriented when supported by the runtime), **Parallel GC** (throughput oriented), and occasionally **Serial GC** for small workloads. This lesson explains the trade-offs among **latency, CPU, and memory footprint**, how to measure accurately, the effects of `-Xmx`/`-Xms`/CPU quotas, runnable Java 11 examples, GC logs/JFR, and a process for comparing configurations. Only techniques **still applicable today** are used; legacy collectors or flags are not options for new systems.
 
-## 1. Ba mục tiêu khác nhau
+## 1. Three Distinct Goals
 
-| Mục tiêu | Chỉ số quan sát | Câu hỏi |
+| Goal | Observed Metrics | Key Question |
 | --- | --- | --- |
-| **Latency** | End-to-end response p50/p95/p99/p99.9, GC STW pause distribution | Bao nhiêu requests đáp ứng đúng deadline? |
-| **CPU / throughput** | Requests/s, CPU-seconds/request, GC CPU, core utilization, throttling | Chi phí CPU và năng lực phục vụ có chấp nhận được? |
-| **Footprint** | Heap used/committed, process RSS, container working set/limit, native memory | JVM có vừa trong ngân sách RAM và vận hành ổn định? |
+| **Latency** | End-to-end response p50/p95/p99/p99.9, GC STW pause distribution | How many requests meet their deadline? |
+| **CPU / throughput** | Requests/s, CPU-seconds/request, GC CPU, core utilization, throttling | Are CPU cost and serving capacity acceptable? |
+| **Footprint** | Heap used/committed, process RSS, container working set/limit, native memory | Does the JVM fit within the RAM budget and operate stably? |
 
-**Latency** và **throughput** không có cùng mẫu số. Hệ thống xử lý 100.000 requests/s vẫn có thể có p99 latency kém nếu có những đợt STW dài hoặc hàng đợi quá tải. Ngược lại, collector giảm p99 pause có thể dùng thêm một ít CPU nhưng throughput tại tải cần thiết vẫn không đổi.
+**Latency** and **throughput** do not share the same denominator. A system handling 100,000 requests/s can still suffer poor p99 latency if long STW pauses occur or queues saturate. Conversely, a collector that lowers p99 pauses may use slightly more CPU while throughput at the target load remains unchanged.
 
-### Latency được đo ở đâu?
+### Where Is Latency Measured?
 
-- **GC pause:** khoảng JVM dừng application threads do GC, do GC log hoặc JFR ghi nhận.
-- **Request latency:** từ lúc request được nhận đến lúc response hoàn tất, gồm CPU, DB, network, locks, queues, scheduling và GC.
-- **Tail latency:** p99 hoặc p99.9; hữu ích cho ứng dụng có deadline.
-- **SLO:** ví dụ “99% requests dưới 80 ms” — đây là mục tiêu nghiệp vụ, không phải một JVM flag.
+- **GC pause:** the interval during which the JVM stops application threads due to GC, recorded by GC logs or JFR.
+- **Request latency:** from the moment a request arrives until the response completes, encompassing CPU, DB, network, locks, queues, scheduling, and GC.
+- **Tail latency:** p99 or p99.9; essential for applications with deadlines.
+- **SLO:** for example, “99% of requests under 80 ms” — this is a business/service target, not a JVM flag.
 
-Có hai loại sai lầm phổ biến: so **maximum GC pause** với **p99 response** như thể chúng cùng một thống kê, và cho rằng thời gian GC concurrent phải cộng trực tiếp vào thời gian mỗi request. Concurrent work không làm ứng dụng dừng hoàn toàn nhưng có thể **tranh CPU**, nên ảnh hưởng tới throughput, queueing và p99 một cách gián tiếp.
+Two mistakes are common: comparing **maximum GC pause** to **p99 response** as if they were the same statistic, and assuming concurrent GC duration adds directly to every request's duration. Concurrent work does not fully stop the application, yet it can **contend for CPU**, indirectly hurting throughput, queueing, and p99.
 
-### CPU được đo bằng đơn vị nào?
+### In What Units Is CPU Measured?
 
-Phân biệt:
+Distinguish between:
 
-- **CPU time:** thời lượng thực tế các CPU cores xử lý một loại công việc; có thể lớn hơn elapsed wall time khi chạy song song.
-- **CPU utilization:** phần công suất core/quota đang dùng.
-- **Throughput:** số nghiệp vụ/giây; cao chưa chắc hiệu quả chi phí cao.
-- **CPU-seconds/request:** tính tổng CPU consumptions chia requests đã xử lý, giúp so chi phí.
+- **CPU time:** actual time CPU cores spend executing a category of work; can exceed elapsed wall time when running in parallel.
+- **CPU utilization:** share of core capacity or quota currently consumed.
+- **Throughput:** business operations per second; high throughput does not automatically mean high cost efficiency.
+- **CPU-seconds/request:** total CPU consumption divided by processed requests, useful for comparing cost.
 
-Ví dụ minh họa: server A chạy 40.000 requests/s với 2 cores, B chạy 43.000 requests/s nhưng dùng 4 cores. B có throughput tuyệt đối cao hơn nhưng **CPU efficiency có thể kém hơn**. GC concurrent có thể góp phần vào chênh lệch, nhưng phải đo thay vì đoán.
+Illustrative example: server A handles 40,000 requests/s on 2 cores, while B handles 43,000 requests/s using 4 cores. B has higher absolute throughput, yet its **CPU efficiency may be worse**. Concurrent GC can contribute to such differences, but you must measure rather than guess.
 
-## 2. Tam giác latency–CPU–footprint
+## 2. The Latency–CPU–Footprint Triangle
 
 ```text
                        LOW LATENCY
                        /         \
                       /           \
-    Concurrent GC cần CPU        Cần headroom khi app
-    trong lúc app đang chạy      vẫn allocate
+    Concurrent GC needs CPU       Needs headroom while app
+    while the app is running      continues allocating
                     /               \
                    /_________________\
            CPU / THROUGHPUT     MEMORY FOOTPRINT
 
-   Không có một collector / flag luôn tối ưu cả ba.
+   No single collector / flag always optimizes all three.
 ```
 
-Một bảng số liệu **giả định để luyện ra quyết định**, **không phải benchmark thật**:
+A **hypothetical dataset for practicing decision-making**, **not a real benchmark**:
 
-| Candidate | p99 request | Requests/s | CPU trung bình | Peak RSS |
+| Candidate | Request p99 | Requests/s | Average CPU | Peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| A | 105 ms | 24.000 | 2,4 core | 1,7 GiB |
-| B | 68 ms | 22.500 | 2,9 core | 2,3 GiB |
-| C | 130 ms | 21.000 | 2,2 core | 1,3 GiB |
+| A | 105 ms | 24,000 | 2.4 cores | 1.7 GiB |
+| B | 68 ms | 22,500 | 2.9 cores | 2.3 GiB |
+| C | 130 ms | 21,000 | 2.2 cores | 1.3 GiB |
 
-Nếu SLO **p99 dưới 80 ms** và memory budget ít nhất 2,5 GiB, B đáng chọn. Nhưng nếu container RAM chỉ 1,8 GiB thì B **không đạt ràng buộc** bất kể p99 đẹp. Nếu SLO 150 ms và mục tiêu chính là chi phí, C có thể hợp lý. Cũng có thể A tốt hơn khi cần throughput cao.
+If the SLO is **p99 under 80 ms** and the memory budget is at least 2.5 GiB, B is worth choosing. However, if container RAM is only 1.8 GiB, B **fails the constraint** regardless of its attractive p99. If the SLO is 150 ms and cost is the primary objective, C may make sense. A may also be better when high throughput is required.
 
-**Không gán A/B/C cố định cho G1/ZGC/Parallel**: chỉ đo trên máy và workload mới biết thứ tự thực tế. Một GC phù hợp có thể đồng thời cải thiện hai chỉ số; không nên biến trade-off thành quy luật “luôn phải mất X% CPU để được Y ms”.
+**Do not permanently map A/B/C to G1/ZGC/Parallel**: only measuring on your actual machine and workload reveals the real ordering. A well-suited collector can sometimes improve two metrics at once; do not turn trade-offs into a rigid rule like “you must always spend X% CPU to gain Y ms”.
 
-## 3. So sánh các collector còn được hỗ trợ
+## 3. Comparing Still-Supported Collectors
 
-| Collector | Hướng tối ưu | Pause / concurrent work | Điểm cần kiểm tra |
+| Collector | Optimization Focus | Pauses / Concurrent Work | What to Verify |
 | --- | --- | --- | --- |
-| **G1 GC** | Cân bằng pause và throughput | Young/mixed STW, có concurrent phases | GC mặc định của HotSpot phổ biến từ JDK 9; phù hợp khởi đầu Java 11+ |
-| **ZGC** | GC pause rất ngắn và tương đối độc lập heap size | Công việc lớn chủ yếu concurrent | CPU/headroom và phiên bản JVM; production từ JDK 15 |
-| **Shenandoah** | GC pause rất ngắn với concurrent evacuation | Nhiều công việc concurrent | Vendor/build/JDK cụ thể có hỗ trợ không |
-| **Parallel GC** | Throughput trên hệ nhiều CPU | Các đợt GC STW dùng nhiều threads | Có chấp nhận pause lớn hơn không? |
-| **Serial GC** | Overhead/footprint đơn giản ở workload nhỏ | STW đơn luồng | Không mặc định tốt cho heap lớn nhiều core |
+| **G1 GC** | Balances pauses and throughput | Young/mixed STW, with concurrent phases | Common HotSpot default since JDK 9; good starting point for Java 11+ |
+| **ZGC** | Very short GC pauses largely independent of heap size | Heavy work mostly concurrent | CPU/headroom and JVM version; production since JDK 15 |
+| **Shenandoah** | Very short GC pauses with concurrent evacuation | Substantial concurrent work | Whether the specific vendor/build/JDK supports it |
+| **Parallel GC** | Throughput on multi-core systems | Multi-threaded STW GC cycles | Whether longer pauses are acceptable |
+| **Serial GC** | Minimal overhead/footprint for small workloads | Single-threaded STW | Not a good default for large heaps and many cores |
 
-### Những mốc phiên bản cần hiểu đúng
+### Version Milestones to Get Right
 
-- **G1** được chọn mặc định trên nhiều cấu hình HotSpot server-class, bao gồm Java 11 và các JDK hiện đại.
-- **ZGC** xuất hiện như tính năng **experimental của JDK 11 (JEP 333)**, trở thành **production ở JDK 15 (JEP 377)**.
-- **Generational ZGC** xuất hiện trong **JDK 21 (JEP 439)**; từ **JDK 24**, non-generational ZGC bị loại bỏ (**JEP 490**). Trên JDK 24+, không dùng option `ZGenerational` cũ để chọn chế độ.
-- **Shenandoah** vào mainline ở **JDK 12 (JEP 189)**, được chuyển thành product feature ở **JDK 15 (JEP 379)**. Một số bản JDK 11 có backport, nhưng không suy rằng mọi JDK/vendor đều cung cấp.
-- **CMS** từng hướng tới low pause nhưng đã deprecated và **bị xóa khỏi HotSpot từ JDK 14**. Không chọn CMS hoặc flags của nó cho hệ thống mới.
-- Parallel và Serial vẫn là lựa chọn hiện hành, không phải obsolete chỉ vì chúng có STW.
+- **G1** is the default on many server-class HotSpot configurations, including Java 11 and modern JDKs.
+- **ZGC** arrived as an **experimental feature in JDK 11 (JEP 333)** and became **production in JDK 15 (JEP 377)**.
+- **Generational ZGC** appeared in **JDK 21 (JEP 439)**; since **JDK 24**, non-generational ZGC has been removed (**JEP 490**). On JDK 24+, do not use the old `ZGenerational` option to pick a mode.
+- **Shenandoah** entered mainline in **JDK 12 (JEP 189)** and became a product feature in **JDK 15 (JEP 379)**. Some JDK 11 builds include backports, though you should not assume every JDK/vendor provides it.
+- **CMS** previously targeted low pauses, was deprecated, and **was removed from HotSpot in JDK 14**. Do not choose CMS or its flags for new systems.
+- Parallel and Serial remain current options, not obsolete simply because they are STW.
 
-**Lưu ý Special Note:** không lấy lệnh bật ZGC experimental từ JDK 11 làm hướng dẫn triển khai production hiện nay. Nếu đang vận hành Java 11, nên benchmark G1 ổn định trước và dùng các collector khác theo đúng bản build; dự án mới có thể sử dụng JDK LTS hiện đại có collector production được vendor hỗ trợ.
+**Special Note reminder:** do not take experimental ZGC startup commands from JDK 11 as current production deployment instructions. If operating Java 11, benchmark stable G1 first and use other collectors only as supported by the exact build; new projects can adopt modern LTS JDKs with vendor-supported production collectors.
 
-## 4. G1: mục tiêu pause là soft goal
+## 4. G1: The Pause Target Is a Soft Goal
 
-G1 chia Java heap thành regions, thu gom theo từng collection set, điều chỉnh young-generation/collection set để cố đáp ứng **pause-time goal**. Nó còn thực hiện một số marking/refinement concurrent, do đó không phải “GC chỉ chạy STW”.
+G1 splits the Java heap into regions, collects selected collection sets, and tunes young-generation/collection-set sizes to try to meet its **pause-time goal**. It also performs some marking and refinement concurrently, so it is not a “STW-only GC”.
 
-Ví dụ chạy service trên HotSpot hỗ trợ G1:
+Example running a service on HotSpot supporting G1:
 
 ```bash
 java -Xms512m -Xmx2g -XX:+UseG1GC \
   -XX:MaxGCPauseMillis=200 -jar app.jar
 ```
 
-Đây là **lệnh minh họa**; `app.jar` phải tồn tại và RAM/container memory phải đủ. `-XX:MaxGCPauseMillis=200` nghĩa là JVM **cố gắng** giữ các GC pauses theo mục tiêu 200 ms, **không bảo đảm** mọi pause dưới 200 ms và cũng không đặt SLO HTTP 200 ms.
+This is an **illustrative command**; `app.jar` must exist and RAM/container memory must be sufficient. `-XX:MaxGCPauseMillis=200` means the JVM **attempts** to keep GC pauses near a 200 ms target; it does **not guarantee** every pause stays under 200 ms, nor does it set a 200 ms HTTP SLO.
 
-### Giảm mục tiêu pause có thể làm gì?
+### What Can Lowering the Pause Target Do?
 
 ```text
 MaxGCPauseMillis: 200 -> 50 ms
           |
           v
-G1 cố giữ mỗi STW collection nhỏ hơn
+G1 tries to keep each STW collection smaller
           |
-          +-- thường chọn collection set/young gen nhỏ hơn
-          +-- có thể phải GC nhiều lần hơn
-          +-- tăng CPU overhead / metadata / barrier work
-          +-- throughput có thể giảm
-          +-- p99 có thể cải thiện hoặc không
+          +-- typically selects smaller collection sets / young gen
+          +-- may have to run GC more frequently
+          +-- increases CPU overhead / metadata / barrier work
+          +-- throughput may drop
+          +-- p99 may or may not improve
 ```
 
-Điều chỉnh này chỉ hữu ích khi log cho thấy G1 có khả năng chia công việc hiệu quả. Nếu heap quá chật hoặc concurrent marking không kịp, G1 vẫn có thể gặp **evacuation failure, to-space exhausted, Full GC** với pauses lớn.
+This adjustment only helps when logs show G1 can effectively break up the work. If the heap is too tight or concurrent marking falls behind, G1 can still hit **evacuation failures, to-space exhausted, or Full GC** with large pauses.
 
-**Oracle khuyến nghị vẫn phù hợp:** bắt đầu bằng G1 defaults, đặt `-Xmx` có cơ sở, rồi điều chỉnh pause target sau khi đã đo. **Tránh tự cố định young-gen bằng `-Xmn` hoặc `-XX:NewRatio`** khi muốn G1 tiếp tục điều chỉnh kích thước young generation để đạt pause target.
+**Oracle's recommendation remains sound:** start with G1 defaults, set a well-reasoned `-Xmx`, and adjust the pause target only after measuring. **Avoid manually pinning the young generation with `-Xmn` or `-XX:NewRatio`** when you want G1 to keep resizing the young generation to meet its pause goal.
 
-### Tăng mục tiêu pause có khi lại hợp lý
+### Raising the Pause Target Sometimes Makes Sense
 
-Với ứng dụng batch chấp nhận pause vài trăm ms, đặt pause goal quá thấp có thể khiến GC hoạt động quá thường xuyên. Nới mục tiêu từ 50 lên 200 ms có thể giảm overhead và tăng throughput, đổi lại tail pause có thể dài hơn.
+For batch applications that tolerate pauses of a few hundred milliseconds, setting the pause goal too low can force GC to run excessively often. Relaxing the target from 50 to 200 ms can cut overhead and raise throughput, at the cost of potentially longer tail pauses.
 
-**Không có công thức “50 tốt hơn 200”**. Quyết định dựa trên request SLO, CPU budget và kết quả thực tế, không dựa vào tên biến.
+**There is no formula saying “50 is better than 200”.** Decide using request SLOs, CPU budgets, and observed measurements rather than flag names.
 
-## 5. ZGC: ít STW nhưng phải trả công việc concurrent
+## 5. ZGC: Minimal STW, Paid in Concurrent Work
 
-ZGC thực hiện những công việc GC nặng như đánh dấu và di chuyển đối tượng phần lớn **concurrently** với Java threads. Các điểm STW được thiết kế rất ngắn; bản HotSpot hiện đại duy trì low pauses trên nhiều kích thước heap.
+ZGC executes heavy GC tasks like marking and object relocation mostly **concurrently** with Java threads. STW checkpoints are designed to be very brief; modern HotSpot releases maintain low pauses across a wide range of heap sizes.
 
-Nhưng:
+However:
 
-1. **CPU GC:** concurrent workers và các runtime barriers tiêu thụ CPU trong lúc ứng dụng chạy.
-2. **Heap headroom:** Java threads vẫn allocate trong lúc collector tìm và giải phóng object, nên cần dư heap ngoài live set.
-3. **Khả năng theo kịp allocation:** nếu allocation rate vượt khả năng reclaim hoặc heap quá nhỏ, có thể xảy ra allocation stalls/khủng hoảng memory, tùy runtime.
+1. **GC CPU:** concurrent workers and runtime barriers consume CPU while the application runs.
+2. **Heap headroom:** Java threads keep allocating while the collector finds and frees objects, so spare heap beyond the live set is required.
+3. **Keeping up with allocation:** if allocation rate outpaces reclamation or the heap is too small, allocation stalls or memory exhaustion can occur depending on the runtime.
 
-Ví dụ cấu hình cơ bản trên **JDK có ZGC production**:
+Basic configuration example on a **JDK with production ZGC**:
 
 ```bash
 java -Xms1g -Xmx4g -XX:+UseZGC -jar app.jar
 ```
 
-`-Xmx` thường là tham số quan trọng nhất để cấp headroom cho ZGC. Trong container có 2 vCPU và workload sát 100% CPU, chuyển sang collector concurrent **không tạo ra core miễn phí**. Nếu GC cần 0,5 vCPU, app có thể bị tranh CPU/throttling và request queue tăng dù max STW pause giảm.
+`-Xmx` is usually the single most important parameter for giving ZGC headroom. In a container with 2 vCPUs and a workload near 100% CPU, switching to a concurrent collector **creates no free cores**. If GC needs 0.5 vCPU, the app can suffer CPU contention/throttling and growing request queues even as max STW pause drops.
 
-### Lưu ý ở JDK 24+
+### Note on JDK 24+
 
-Từ JDK 24, ZGC là **generational-only** và option `ZGenerational` đã bị loại bỏ. Vì vậy không đưa cấu hình kiểu `-XX:+ZGenerational`/`-XX:-ZGenerational` vào recipe cho JDK 24+. Khi học Java 11 cần biết ZGC lúc đó experimental, không đồng nhất tính sẵn sàng hỗ trợ của Java 11 với collector trong JDK 21/25 hiện đại.
+Starting in JDK 24, ZGC is **generational-only** and the `ZGenerational` option has been removed. Therefore, do not include configurations like `-XX:+ZGenerational`/`-XX:-ZGenerational` in recipes for JDK 24+. When studying Java 11, note that ZGC was experimental then; do not equate Java 11 supportability with the collector in modern JDK 21/25.
 
-## 6. Shenandoah và Parallel GC: hai chiến lược khác
+## 6. Shenandoah and Parallel GC: Two Different Strategies
 
-**Shenandoah** cũng di chuyển/đánh dấu objects với nhiều pha concurrent, ưu tiên hạn chế STW. Nó phù hợp khi tail pause là mục tiêu quan trọng và người vận hành chấp nhận tiêu thụ CPU + heap headroom. Cách bật cơ bản trên **JDK có hỗ trợ**:
+**Shenandoah** also marks and relocates objects with substantial concurrent phases to limit STW pauses. It fits when tail pauses are a priority and operators accept higher CPU + heap headroom usage. Basic enablement on a **supporting JDK**:
 
 ```bash
 java -Xms1g -Xmx4g -XX:+UseShenandoahGC -jar app.jar
 ```
 
-Với Shenandoah, **kiểm tra vendor và build trước**. Không phải mọi JDK 11 đều có hoặc có cùng mode/version; đừng mang một flag điều chỉnh nội bộ từ một bản Shenandoah cũ sang bản khác mà không đọc tài liệu.
+With Shenandoah, **check vendor and build first**. Not every JDK 11 includes it or uses the same mode/version; do not carry an internal tuning flag from an older Shenandoah build to another without checking documentation.
 
-**Parallel GC** cho phép nhiều GC threads dọn heap trong các đợt stop-the-world, hướng tới throughput. Nó còn dùng được trong Java mới:
+**Parallel GC** uses multiple GC threads to clean the heap during stop-the-world pauses, optimizing for throughput. It remains actively usable in modern Java:
 
 ```bash
 java -Xms1g -Xmx4g -XX:+UseParallelGC -jar app.jar
 ```
 
-Trong batch ETL, một pause dài hơn nhưng jobs/hour cao hơn có thể tốt. Trong API deadline 50 ms, pause 300 ms có thể không thể chấp nhận. **Thước đo nghiệp vụ quyết định lựa chọn**, không phải định kiến “concurrent GC luôn nhanh hơn”.
+In batch ETL, a longer pause yielding higher jobs/hour can be advantageous. In a synchronous API with a 50 ms deadline, a 300 ms pause may be unacceptable. **Business metrics decide the choice**, not a bias that “concurrent GC is always faster”.
 
-## 7. Heap headroom, live set và CPU
+## 7. Heap Headroom, Live Set, and CPU
 
-Ba khái niệm:
+Three concepts:
 
-- **Live set:** lượng object còn reachable sau các collection thích hợp.
-- **Allocation rate:** tốc độ tạo object, ví dụ MB/s hoặc GB/s.
-- **Headroom:** chỗ để tiếp tục cấp phát trong khi GC reclaim; cần tính bursts, promotion, fragmentation và nội bộ collector.
+- **Live set:** objects still reachable after appropriate collections.
+- **Allocation rate:** speed of object creation, e.g., MB/s or GB/s.
+- **Headroom:** room to keep allocating while GC reclaims; must cover bursts, promotion, fragmentation, and collector internals.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 -Xmx = 4 GiB
-  live set ổn định       ~2.5 GiB
-  khoảng trống danh nghĩa ~1.5 GiB
+  steady live set        ~2.5 GiB
+  nominal free space     ~1.5 GiB
 
 -Xmx = 2.7 GiB
-  live set ổn định       ~2.5 GiB
-  khoảng trống danh nghĩa ~0.2 GiB
+  steady live set        ~2.5 GiB
+  nominal free space     ~0.2 GiB
 ```
 
-**Khoảng trống danh nghĩa không phải toàn bộ headroom usable**. GC cần không gian riêng cho regions, evacuation, metadata và đối phó biến động allocation; không dùng phép trừ trên như công thức sizing cuối cùng.
+**Nominal free space is not all usable headroom.** GC requires internal room for regions, evacuation, metadata, and allocation variance; do not treat that subtraction as a final sizing formula.
 
-### Vì sao giảm heap có thể làm tăng cả CPU và latency?
+### Why Can Shrinking the Heap Increase Both CPU and Latency?
 
-Khi heap nhỏ hơn:
+When the heap is smaller:
 
-- GC có thể chạy thường xuyên hơn;
-- concurrent collector phải bắt đầu/hoàn tất chu kỳ nhanh hơn;
-- CPU dành cho GC tăng, throughput application có thể giảm;
-- nếu reclaim không theo kịp allocation, xuất hiện stalls, Full GC hoặc OOME;
-- p99 request có thể xấu đi mặc dù RSS giảm.
+- GC may have to run more often;
+- A concurrent collector must start and finish cycles faster;
+- CPU spent on GC rises and application throughput may drop;
+- If reclamation cannot keep pace with allocation, stalls, Full GCs, or OOME appear;
+- Request p99 can worsen even while RSS drops.
 
-Ngược lại, tăng heap có thể giảm áp lực GC/CPU và tail latency nhưng **tăng footprint/cost**. Điểm tối ưu là có đủ headroom với chi phí chấp nhận được, không phải “Xmx càng lớn càng tốt”.
+Conversely, enlarging the heap can ease GC/CPU pressure and tail latency, while **increasing footprint/cost**. The optimum provides adequate headroom at acceptable cost, not “the bigger `-Xmx`, the better”.
 
-## 8. Footprint: Xmx khác RSS và container limit
+## 8. Footprint: Xmx Differs from RSS and Container Limits
 
-**`-Xmx` chỉ giới hạn Java heap.** Bộ nhớ process còn gồm:
+**`-Xmx` bounds only the Java heap.** Process memory also includes:
 
-- Metaspace và class metadata;
+- Metaspace and class metadata;
 - JIT code cache;
-- Java thread stacks, native stacks;
-- Direct/off-heap buffers và JNI allocations;
-- GC bookkeeping, remembered sets, runtime metadata;
-- Vùng mapped memory, thư viện native và một số allocations khác.
+- Java thread stacks and native stacks;
+- Direct/off-heap buffers and JNI allocations;
+- GC bookkeeping, remembered sets, and runtime metadata;
+- Mapped memory regions, native libraries, and miscellaneous allocations.
 
-Với container memory limit 3 GiB và `-Xmx3g`, JVM **có thể vượt limit** vì native memory chưa được tính. Kernel/cgroup OOM killer có thể kết thúc process trước khi Java tạo một `OutOfMemoryError` và không nhất thiết có heap dump.
+With a 3 GiB container memory limit and `-Xmx3g`, the JVM **can exceed the limit** because native memory was omitted. The kernel/cgroup OOM killer can terminate the process before Java throws an `OutOfMemoryError`, without necessarily producing a heap dump.
 
-| Metric | Đo cái gì? | Không nên hiểu |
+| Metric | What Does It Measure? | What Should Not Be Assumed |
 | --- | --- | --- |
-| Heap **used** | Dung lượng Java heap sử dụng tại thời điểm đo | Tổng footprint JVM |
-| Heap **committed** | Heap memory VM đã commit | RSS chính xác |
-| Heap **max** | Giới hạn Java heap | Container memory limit |
-| Process **RSS** | Resident memory của process | Chỉ riêng Java heap |
-| Container memory | Tiêu thụ ở cấp cgroup/container theo metric cụ thể | Luôn bằng process RSS |
-| NMT summary | Các native/JVM categories do HotSpot theo dõi | Bao quát mọi allocations của thư viện bên ngoài |
+| Heap **used** | Java heap space in use at sample time | Total JVM footprint |
+| Heap **committed** | Heap memory committed by the VM | Exact RSS |
+| Heap **max** | Java heap limit | Container memory limit |
+| Process **RSS** | Resident memory of the process | Java heap alone |
+| Container memory | Consumption at cgroup/container level per specific metric | Always equal to process RSS |
+| NMT summary | Native/JVM categories tracked by HotSpot | Covers all allocations by external libraries |
 
-### Xms = Xmx và AlwaysPreTouch
+### Xms = Xmx and AlwaysPreTouch
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xms2g -Xmx2g -XX:+AlwaysPreTouch -jar app.jar
 ```
 
-Điều này có thể giúp giảm heap resizing/page faults trong giai đoạn xử lý tải và làm latency ổn định hơn ở **một số** workload. Đổi lại startup chậm hơn, heap được chạm sớm, RSS và chi phí memory ban đầu tăng. Không mặc định đây là lựa chọn tốt trong container có RAM hẹp hoặc workload scale-to-zero.
+This can reduce heap resizing and page faults during load handling and stabilize latency on **some** workloads. In return, startup is slower, heap pages are touched upfront, and initial RSS and memory cost increase. Do not default to this in RAM-constrained containers or scale-to-zero workloads.
 
-Một số low-latency collectors có thể **uncommit** heap chưa sử dụng để trả bộ nhớ cho OS. Hoạt động commit/uncommit cũng có chi phí và có thể ảnh hưởng latency. Nếu muốn footprint thấp, theo dõi RSS **trong cả giờ tải thấp lẫn peak**, không chỉ một snapshot sau startup.
+Some low-latency collectors can **uncommit** unused heap to return memory to the OS. Committing and uncommitting also carries cost and can affect latency. If low footprint is desired, track RSS **both during low load and at peak**, not just in one post-startup snapshot.
 
-## 9. CPU quota: concurrent work không miễn phí
+## 9. CPU Quota: Concurrent Work Is Not Free
 
-Giả sử:
+Suppose:
 
 ```text
-Ứng dụng cần                 1.7 vCPU
-GC concurrent cần             0.6 vCPU
-Tổng nhu cầu                  2.3 vCPU
-Container quota               2.0 vCPU
-                          -------------
-Thiếu ~0.3 vCPU, có thể bị throttling/queueing
+Application needs              1.7 vCPU
+Concurrent GC needs            0.6 vCPU
+Total demand                   2.3 vCPU
+Container quota                2.0 vCPU
+                           -------------
+Shortfall ~0.3 vCPU, prone to throttling/queueing
 ```
 
-Con số chỉ để hiểu khái niệm. Khi chạm CPU quota, GC threads và request threads có thể tranh nhau thời gian xử lý. **Tail latency do scheduling/queue có thể tăng dù STW pause gần như bằng 0.**
+Numbers are purely conceptual. When hitting the CPU quota, GC threads and request threads compete for execution time. **Tail latency from scheduling/queueing can rise even if STW pauses are near zero.**
 
-Vì thế không có recipe “set số concurrent GC threads thật cao để nhanh hơn” hoặc “giảm về 1 để tiết kiệm CPU”. Heuristics của VM thường là khởi đầu hợp lý; việc can thiệp `ConcGCThreads` cần số liệu về GC throughput, CPU quota và các failure modes.
+Consequently, there is no universal recipe to “crank concurrent GC threads high for speed” or “drop to 1 to save CPU”. VM heuristics are usually a sensible starting point; adjusting `ConcGCThreads` requires data on GC throughput, CPU quota, and failure modes.
 
-Trong Kubernetes, cần quan sát **CPU throttling** (cgroup CPU stats, metrics exporter), không chỉ CPU usage trung bình. Một process dùng 1,9/2 vCPU trung bình có thể vẫn bị throttling do bursts.
+In Kubernetes, monitor **CPU throttling** (cgroup CPU stats, metrics exporters), not only average CPU utilization. A process averaging 1.9/2 vCPU can still experience heavy throttling during bursts.
 
-## 10. Đo đúng: GC pause không phải p99 request
+## 10. Measuring Correctly: GC Pause Is Not Request p99
 
-Giả sử GC log có:
+Suppose a GC log shows:
 
 ```text
-20 GC pauses, mỗi pause khoảng 50 ms
+20 GC pauses, ~50 ms each
 vs
-1000 GC pauses, mỗi pause khoảng 1 ms
+1000 GC pauses, ~1 ms each
 ```
 
-Tổng pause time có thể gần tương đương, nhưng phân phối request latency chịu ảnh hưởng khác nhau. Khi xem một recording:
+Total pause time may be similar, yet the request latency distribution feels very different. When reviewing a recording:
 
-1. **Count:** số pauses, bao nhiêu young/mixed/full collections.
-2. **Pause distribution:** p50/p95/p99/max STW, không chỉ average.
-3. **Application latency:** end-to-end p50/p95/p99 tại tải đã xác định.
-4. **Throughput và CPU:** requests/s, CPU-seconds/request, thời gian GC concurrent.
-5. **Memory:** heap used/committed, RSS peak và cgroup memory limit.
-6. **Failure signals:** Full GC, evacuation failure, allocation stalls, OOM, throttling.
+1. **Count:** number of pauses, and how many young/mixed/full collections.
+2. **Pause distribution:** p50/p95/p99/max STW, not just averages.
+3. **Application latency:** end-to-end p50/p95/p99 at a defined load.
+4. **Throughput and CPU:** requests/s, CPU-seconds/request, concurrent GC time.
+5. **Memory:** heap used/committed, peak RSS, and cgroup memory limit.
+6. **Failure signals:** Full GC, evacuation failures, allocation stalls, OOM, throttling.
 
-**Một GC tốt hơn về pause nhưng thua về request p99 không phải nghịch lý.** Nó có thể chiếm CPU, gây queueing hoặc workload đã bị một thành phần khác chi phối.
+**A GC with better pauses losing on request p99 is not a paradox.** It may consume more CPU, trigger queueing, or the workload may already be dominated by another component.
 
-### Chú ý các pha GC lồng nhau
+### Beware Nested GC Phases
 
-Một số JFR events ghi **toàn bộ GC cycle**, những events khác ghi **STW pause/subphase**. Không cộng bừa duration của mọi GC event để ra “total time JVM bị stop”; có thể double-count các khoảng lồng nhau hoặc cộng cả concurrent phases.
+Some JFR events record the **entire GC cycle**, while others record **STW pauses/subphases**. Do not blindly sum durations across every GC event to claim “total time the JVM was stopped”; you can double-count nested intervals or accidentally include concurrent phases.
 
-## 11. GC Unified Logging trong Java 11
+## 11. Unified GC Logging in Java 11
 
-HotSpot Java 11 đã dùng **Unified JVM Logging** với `-Xlog`. Đây là cú pháp vẫn áp dụng trong Java mới, tốt hơn việc khôi phục các GC logging flags Java 8 đã cũ.
+HotSpot Java 11 already uses **Unified JVM Logging** with `-Xlog`. This syntax remains valid in modern Java and is preferable to reviving legacy Java 8 GC logging flags.
 
-### G1 với log ra file
+### G1 Logging to a File
 
 ```bash
 java -Xms256m -Xmx1g -XX:+UseG1GC \
@@ -284,9 +284,9 @@ java -Xms256m -Xmx1g -XX:+UseG1GC \
   -jar app.jar
 ```
 
-Trong **Bash**, dấu quote giúp giữ nguyên `*`; file/log path phải writable. Đoạn lệnh là ví dụ khi có `app.jar` thật.
+In **Bash**, quotes preserve `*`; the log path must be writable. This command is an example assuming a real `app.jar`.
 
-Muốn xem timing CPU/user/sys của GC:
+To inspect GC CPU/user/sys timings:
 
 ```bash
 java -Xms256m -Xmx1g -XX:+UseG1GC \
@@ -294,36 +294,36 @@ java -Xms256m -Xmx1g -XX:+UseG1GC \
   -jar app.jar
 ```
 
-**Đọc log để nhận biết:**
+**Reading logs to identify key events:**
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 | --- | --- |
-| `Using G1` / `Using ZGC` | GC được VM chọn thật sự |
-| `Pause Young` | Young collection và thời lượng |
+| `Using G1` / `Using ZGC` | Actual GC chosen by the VM |
+| `Pause Young` | Young collection and its duration |
 | `Pause Mixed` | G1 mixed collection |
-| `Pause Full` | Full GC, thường cần điều tra nếu có latency spike |
-| `Concurrent ...` | GC đang làm việc cùng application |
-| `User=..., Sys=..., Real=...` | CPU/wall times được VM ghi cho phase thích hợp |
-| `to-space exhausted` hoặc evacuation failure | Áp lực không gian/promotion |
-| `Allocation Stall` | Collector concurrent có thể không kịp cấp chỗ, tùy GC |
-| `Safepoint` | Dừng chung JVM, có thể không chỉ do GC |
+| `Pause Full` | Full GC, usually requiring investigation if latency spikes |
+| `Concurrent ...` | GC working concurrently with the application |
+| `User=..., Sys=..., Real=...` | CPU/wall times logged by the VM for applicable phases |
+| `to-space exhausted` or evacuation failure | Space/promotion pressure |
+| `Allocation Stall` | Concurrent collector may be unable to satisfy allocations in time, collector-dependent |
+| `Safepoint` | JVM-wide pause, not necessarily caused by GC alone |
 
-Các GC không dùng cùng từ vựng log hoàn toàn. Không viết parser giả định cả G1/Parallel/ZGC/Shenandoah đều có dòng “Pause Mixed”. Phân tích đúng loại event/phase cho collector đang chạy.
+Collectors do not share identical log vocabulary. Do not write a parser assuming G1, Parallel, ZGC, and Shenandoah all emit “Pause Mixed”. Analyze the exact event/phase types of the active collector.
 
-### Đừng quên retention của log
+### Do Not Forget Log Retention
 
-Production chạy dài cần rotation/size limit cho GC logs. Với Unified Logging có thể cấu hình output options như `filecount`/`filesize`; cần bảo đảm disk quota và quy định bảo vệ thông tin chẩn đoán.
+Long-running production services need rotation and size caps for GC logs. Unified Logging supports output options such as `filecount`/`filesize`; enforce disk quotas and safeguard diagnostic details.
 
-## 12. JFR: đối chiếu GC với CPU, thread và request
+## 12. JFR: Correlating GC with CPU, Threads, and Requests
 
-JDK 11 có Java Flight Recorder tích hợp. Khi cần bắt hiện tượng trên JVM đang chạy và có quyền attach:
+JDK 11 includes built-in Java Flight Recorder. When diagnosing a running JVM with attach permissions:
 
 ```bash
 jcmd 12345 JFR.start name=gc-diagnosis settings=profile duration=60s filename=/var/tmp/gc-diagnosis.jfr
 jcmd 12345 JFR.check name=gc-diagnosis
 ```
 
-Sau khi recording đủ thời lượng:
+After the recording completes:
 
 ```bash
 jfr summary /var/tmp/gc-diagnosis.jfr
@@ -331,17 +331,17 @@ jfr print --events jdk.GarbageCollection /var/tmp/gc-diagnosis.jfr
 jfr print --events jdk.GCPhasePause /var/tmp/gc-diagnosis.jfr
 ```
 
-**PID=12345 chỉ minh họa**, cần dùng PID thật. File nằm trong filesystem của JVM target. Event names/fields và khả năng phát sự kiện phụ thuộc JDK/collector/settings; vắng `jdk.GCPhasePause` không chứng minh không có pause. Dùng `JFR.check verbose=true` và metadata khi cần xác nhận cấu hình.
+**PID=12345 is illustrative only**; use the actual PID. The file resides in the target JVM's filesystem. Event names, fields, and emission depend on the JDK, collector, and settings; absence of `jdk.GCPhasePause` does not prove no pauses occurred. Use `JFR.check verbose=true` and metadata to verify settings when needed.
 
-**Ý nghĩa:** nếu response p99 bị chậm nhưng JFR cho thấy GC pause nhỏ, đối chiếu CPU samples, thread blocking, disk I/O và workload, không tiếp tục chỉnh GC chỉ vì nhìn thấy chữ “garbage collection”.
+**Takeaway:** if response p99 is slow while JFR shows tiny GC pauses, cross-check CPU samples, thread blocking, disk I/O, and workload rather than continuing to tweak GC just because “garbage collection” appears in metrics.
 
-## 13. Bài thực hành Java 11: cùng workload, khác GC
+## 13. Java 11 Lab: Same Workload, Different GC
 
-Chương trình sau cố tình tạo nhiều byte arrays để JVM phải dọn các objects chết nhanh. Một phần allocations được giữ trong ring buffer để có live set nhỏ. Nó đo throughput và phân phối thời gian từng operation bằng `System.nanoTime()`, đồng thời in GC MXBean metrics.
+The following program intentionally allocates many byte arrays so the JVM must collect short-lived objects quickly. Part of the allocations are retained in a ring buffer to maintain a small live set. It measures throughput and per-operation duration distribution via `System.nanoTime()`, alongside GC MXBean metrics.
 
-**Đây là workload học tập, không phải benchmark HTTP/production.** Nó không đo max GC pause trực tiếp, không warm up một cách nghiêm ngặt và kết quả phụ thuộc máy/JDK.
+**This is an educational workload, not an HTTP/production benchmark.** It does not measure max GC pause directly, does not perform rigorous warm-up, and results depend on machine and JDK.
 
-### Tệp `GcTradeoffLab.java`
+### File `GcTradeoffLab.java`
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -435,7 +435,7 @@ javac --release 11 -encoding UTF-8 GcTradeoffLab.java
 java -Xms128m -Xmx256m -XX:+UseG1GC GcTradeoffLab
 ```
 
-Với giá trị mặc định, hai dòng đầu và tổng payload là:
+With default arguments, the first two lines and total payload are:
 
 ```text
 operations: 20000
@@ -443,18 +443,18 @@ bytes/array: 8192
 requested payload MiB: 1250.0
 ```
 
-Các dòng còn lại như `throughput ops/sec`, `p50/p95/p99`, GC count/time và checksum thay đổi theo dữ liệu/chạy, **không dùng số cố định để test performance**. `1250.0 MiB` là tổng **payload được yêu cầu** (20.000 × 8 × 8.192 byte), chưa tính headers/alignment; không có nghĩa heap cùng lúc dùng 1.250 MiB.
+The remaining lines—`throughput ops/sec`, `p50/p95/p99`, GC count/time, and checksum—vary by data and run; **do not hardcode fixed numbers for performance assertions**. `1250.0 MiB` is the total **requested payload** (20,000 × 8 × 8,192 bytes), excluding headers and alignment; it does not mean the heap held 1,250 MiB simultaneously.
 
-**Giới hạn phép đo:**
+**Measurement limitations:**
 
-- `p99` ở đây là đuôi thời gian **operation trong ví dụ**, không phải end-to-end HTTP latency.
-- `GarbageCollectorMXBean.getCollectionTime()` trả metric do collector hỗ trợ; không phải tự động là **tổng CPU GC** hoặc tổng STW pause chính xác khi collector có concurrent phases.
-- JIT/safepoint/scheduler cũng có thể làm operations chậm, nên so với GC logs/JFR.
-- Vòng lặp giữ một số arrays trong ring và một observable checksum; JIT vẫn có thể tối ưu theo version. Phép đo tốt hơn cần nhiều lần chạy và/hoặc JMH.
+- `p99` here is the tail of **in-example operation durations**, not end-to-end HTTP latency.
+- `GarbageCollectorMXBean.getCollectionTime()` reports whatever metric the collector exposes; it is not automatically **total GC CPU** or exact total STW pause when a collector has concurrent phases.
+- JIT, safepoints, and scheduling can also slow operations, so compare against GC logs and JFR.
+- The loop retains some arrays in a ring and computes an observable checksum; JIT optimizations may still vary by version. Better measurements require multiple runs and/or JMH.
 
-## 14. Chạy cùng chương trình với G1 và Parallel
+## 14. Running the Same Program with G1 and Parallel
 
-Để xem đặc điểm hai collector có sẵn trên Java 11, dùng **cùng JDK và heap cap**:
+To observe two collectors available in Java 11, use the **same JDK and heap cap**:
 
 ```bash
 javac --release 11 -encoding UTF-8 GcTradeoffLab.java
@@ -468,22 +468,22 @@ java -Xms128m -Xmx256m -XX:+UseParallelGC \
   GcTradeoffLab 20000 8192
 ```
 
-Các bước đánh giá:
+Evaluation steps:
 
-1. Chạy ít nhất vài lượt để loại bớt noise do startup/JIT.
-2. So p95/p99, throughput và số/tổng thời gian GC **trên cùng workload**.
-3. Đọc logs để tìm pauses dài và failure modes.
-4. Với service thật, đưa traffic hỗn hợp đủ dài, có warmup, so ở **cùng offered load**.
-5. Dùng OS process CPU và RSS / container metrics vì Java MXBeans không đo trọn native footprint.
-6. Đánh giá số đo lặp lại và uncertainty, đừng chọn GC theo một lượt tốt nhất.
+1. Run at least several iterations to reduce startup/JIT noise.
+2. Compare p95/p99, throughput, and GC counts/total time **on the same workload**.
+3. Inspect logs for long pauses and failure modes.
+4. For real services, apply a representative mixed-traffic profile long enough with warm-up, comparing at **identical offered load**.
+5. Use OS process CPU and RSS / container metrics because Java MXBeans do not measure total native footprint.
+6. Assess repeatability and variance; never choose a GC from a single best run.
 
-**Một biến tại một thời điểm:** không so G1 trên JDK 11 với ZGC JDK 25 rồi cho rằng mọi khác biệt do collector. Khác JIT, class library, G1/ZGC implementation và heap ergonomics cũng có thể tác động.
+**One variable at a time:** do not compare G1 on JDK 11 against ZGC on JDK 25 and attribute every difference to the collector. Differences in JIT, class libraries, G1/ZGC implementations, and heap ergonomics all contribute.
 
-## 15. Ví dụ Java 11: xem used/committed/max heap
+## 15. Java 11 Example: Inspecting Used/Committed/Max Heap
 
-`java.lang.management` có các API hiện hành giúp lấy snapshot heap/GC. Nó **không thay thế RSS hoặc cgroup metrics** nhưng cung cấp góc nhìn bên trong JVM.
+`java.lang.management` provides current APIs to take heap/GC snapshots. They **do not replace RSS or cgroup metrics** but offer visibility inside the JVM.
 
-### Tệp `GcMemoryView.java`
+### File `GcMemoryView.java`
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -524,168 +524,168 @@ javac --release 11 -encoding UTF-8 GcMemoryView.java
 java -Xmx256m -XX:+UseG1GC GcMemoryView
 ```
 
-Output phụ thuộc JVM/heap ergonomics và máy đang chạy. `nonHeap used` chỉ là thông tin từ memory pools quản lý bởi JVM, **không** bao trọn direct buffers/native allocations. Một số GC beans báo `-1` nếu không hỗ trợ metric. Tránh hard-code tên collector trong parser nhiều JDK.
+Output depends on the JVM, heap ergonomics, and host machine. `nonHeap used` reflects only JVM-managed memory pools and **does not** capture all direct buffers or native allocations. Some GC beans report `-1` if a metric is unsupported. Avoid hardcoding collector names in multi-JDK parsers.
 
 ### Native Memory Tracking
 
-Khi được phép khởi động với NMT:
+When permitted to launch with NMT:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -Xmx2g -jar app.jar
 ```
 
-Lúc JVM đang chạy:
+While the JVM is running:
 
 ```bash
 jcmd 12345 VM.native_memory summary
 ```
 
-NMT có overhead và không nhất thiết thấy **mọi** native allocations do third-party code thực hiện; nó không thay thế OS RSS. `jcmd` phải dùng đúng PID/user/namespace và quyền attach.
+NMT has overhead and does not necessarily track **every** native allocation made by third-party code; it does not replace OS RSS. `jcmd` requires the correct PID/user/namespace and attach permissions.
 
-## 16. Benchmark production: công bằng theo RAM và CPU
+## 16. Production Benchmarking: Fair Comparison by RAM and CPU
 
-Khi thử thay collector, so ở **hai chế độ**:
+When testing a collector change, compare in **two modes**:
 
-1. **Same heap cap:** cùng `-Xmx` để biết collector nào dùng CPU/throughput/latency tốt hơn trong giới hạn heap ấy.
-2. **Same memory budget:** cùng **peak RSS/container limit** để so chi phí vận hành thực, vì collectors có native metadata và committed memory khác nhau.
+1. **Same heap cap:** identical `-Xmx` to see which collector achieves better CPU/throughput/latency within that heap ceiling.
+2. **Same memory budget:** identical **peak RSS/container limit** to compare true operating cost, since collectors differ in native metadata and committed memory.
 
-Ghi lại cả:
+Record all of:
 
-- JDK vendor, full version/update, architecture/OS, GC thực;
+- JDK vendor, full version/update, architecture/OS, actual active GC;
 - CPU quota, core count, throttling, heap `-Xms/-Xmx`;
-- live set và allocation rate, retained heap, old-gen pressure;
-- p99 request, throughput, CPU-seconds/request;
-- GC pause p95/p99/max, số Full GC/allocation stalls;
-- RSS high-water mark và container memory headroom.
+- Live set and allocation rate, retained heap, old-gen pressure;
+- Request p99, throughput, CPU-seconds/request;
+- GC pause p95/p99/max, Full GC / allocation stall counts;
+- RSS high-water mark and container memory headroom.
 
-### Khi nào dùng G1?
+### When to Use G1?
 
-Khi yêu cầu latency vừa phải, throughput quan trọng, GC mặc định đang đáp ứng SLO, hoặc cần vận hành ổn định trên nhiều JDK/vendor. Trước khi đổi collector, thử giảm allocation rate của code và heap sizing hợp lý.
+When latency requirements are moderate, throughput matters, the default GC already meets SLOs, or you need predictable behavior across diverse JDKs/vendors. Before switching collectors, try cutting code allocation rates and right-sizing the heap.
 
-### Khi nào thử ZGC/Shenandoah?
+### When to Try ZGC/Shenandoah?
 
-Khi tail GC pause **được chứng minh** gây lỗi SLO, runtime có support production và CPU/RAM còn dư, hoặc chi phí vi phạm deadline lớn hơn chi phí thêm cores/RAM. Đặt giới hạn CPU/memory từ trước và benchmark trong container thật.
+When tail GC pauses are **proven** to violate SLOs, the runtime provides production support, and spare CPU/RAM is available—or when deadline violations cost more than extra cores/RAM. Set CPU/memory limits upfront and benchmark in a real container.
 
-### Khi nào thử Parallel?
+### When to Try Parallel?
 
-Khi workload batch/streaming ưu tiên jobs/s, GC pauses dài hơn không phá deadline và CPU throughput là trọng tâm. Nếu API đồng bộ cần phản hồi nhanh, kiểm tra worst pauses rất kỹ.
+When batch/streaming workloads prioritize jobs/s, longer GC pauses do not break deadlines, and CPU throughput is central. If synchronous APIs require fast responses, examine worst-case pauses carefully.
 
-### Khi nào tối ưu code trước khi đổi GC?
+### When to Optimize Code Before Changing GC?
 
-Khi allocation rate tăng bất thường do tạo nhiều objects tạm, retained heap lớn do cache không giới hạn hoặc memory leak, thiếu CPU vì locking/database hoặc request queues quá sâu. GC thay đổi **không** khắc phục tất cả nguyên nhân gốc này.
+When allocation rate spikes due to excessive temporary objects, retained heap balloons from unbounded caches or memory leaks, CPU is starved by locking/database contention, or request queues run too deep. Switching GCs **does not** fix these root causes.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao sai | Hướng đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “GC pause = request latency” | Request còn I/O/locks/queueing | Đo end-to-end p99 |
-| “ZGC không tốn CPU vì concurrent” | Concurrent work cạnh tranh CPU với app | Đo CPU-seconds và throttling |
-| “Giảm MaxGCPauseMillis luôn làm nhanh hơn” | Có thể tăng GC frequency/overhead | Benchmark với G1 soft goal |
-| “-Xmx bằng process RSS” | Heap chỉ là một phần memory | Theo dõi RSS/native memory |
-| “Xms=Xmx luôn tốt nhất” | RAM/startup cost có thể tăng | Chỉ dùng khi có lợi về latency và đủ RAM |
-| “Tăng heap không có đánh đổi” | Tăng footprint/cost | Tìm đủ headroom, không lãng phí |
-| “G1 chỉ có STW” | G1 có concurrent phases | Phân biệt hai pha |
-| “Max GC pause thấp là đủ đạt SLO” | CPU queue, DB, network còn ảnh hưởng | Đo p99 thật |
-| “ZGC JDK11 experimental tương đương JDK25” | Đời collector/production support khác | Theo version đang dùng |
-| “JDK24+ vẫn dùng non-generational ZGC” | Mode đó bị xóa | Dùng generational ZGC hiện hành |
-| “Shenandoah ở mọi bản Java 11” | Vendor/backport khác nhau | Kiểm tra JVM target |
-| “CMS là lựa chọn low pause hiện hành” | CMS đã bị xóa | Không dùng CMS/flags legacy |
-| “Một lượt benchmark đủ chọn GC” | JIT, workload variation, scheduler | Nhiều runs, warmup, tải thực tế |
-| “CollectionTime là toàn bộ CPU GC” | MXBean semantics khác theo collector | Kết hợp logs/JFR/OS |
-| “Container OOMKilled = Java heap OOME” | RSS/cgroup còn native memory | So heap và RSS |
-| “Ít GC = hiệu năng tốt hơn” | GC ít nhưng có thể pause rất dài | Xem distribution/throughput |
-| “CPU idle trung bình là không throttling” | Có bursts và quota theo chu kỳ | Đọc CPU throttling metrics |
+| “GC pause = request latency” | Requests also include I/O, locks, queueing | Measure end-to-end p99 |
+| “ZGC uses no CPU because it is concurrent” | Concurrent work competes with the app for CPU | Measure CPU-seconds and throttling |
+| “Lowering MaxGCPauseMillis always speeds things up” | Can increase GC frequency and overhead | Benchmark with G1's soft goal |
+| “`-Xmx` equals process RSS” | Heap is only part of process memory | Track RSS and native memory |
+| “Xms=Xmx is always best” | RAM and startup cost can rise | Use only when latency benefits and RAM allows |
+| “Raising heap has no downsides” | Increases footprint and cost | Provision adequate headroom without waste |
+| “G1 is strictly STW” | G1 has concurrent phases | Distinguish the two phase types |
+| “Low max GC pause suffices for SLO” | CPU queues, DB, and network still contribute | Measure real p99 |
+| “Experimental JDK 11 ZGC equals JDK 25 ZGC” | Collector generation and production support differ | Match guidance to the active version |
+| “JDK 24+ still uses non-generational ZGC” | That mode was removed | Use current generational ZGC |
+| “Shenandoah is in every Java 11” | Vendors and backports vary | Check the target JVM |
+| “CMS is a current low-pause choice” | CMS has been removed | Do not use CMS or legacy flags |
+| “One benchmark run suffices to pick a GC” | JIT, workload variance, scheduling | Multiple runs, warm-up, realistic load |
+| “CollectionTime is total GC CPU” | MXBean semantics vary by collector | Combine logs, JFR, and OS metrics |
+| “Container OOMKilled = Java heap OOME” | RSS/cgroup includes native memory | Compare heap and RSS |
+| “Fewer GCs = better performance” | Infrequent GCs can have huge pauses | Inspect distribution and throughput |
+| “Average idle CPU means no throttling” | Bursts and periodic quotas exist | Read CPU throttling metrics |
 
-## 18. Quy trình ra quyết định theo SLO
+## 18. SLO-Driven Decision Workflow
 
-**Bước 1 — Định nghĩa ràng buộc.** Ví dụ giả định:
+**Step 1 — Define constraints.** Hypothetical example:
 
 ```text
-SLO p99 <= 80 ms tại 15.000 requests/s
+SLO p99 <= 80 ms at 15,000 requests/s
 CPU budget <= 4 vCPU
 Peak RSS <= 3.0 GiB
-Không có OOMKilled / Full GC kéo dài
+No OOMKilled / prolonged Full GCs
 ```
 
-Các giá trị chỉ để minh họa một quyết định nhiều mục tiêu.
+Values only illustrate a multi-objective decision.
 
-**Bước 2 — Baseline.** Giữ workload ổn định, lấy GC logs, JFR, request latency histogram, CPU, RSS và cgroup metrics. Kiểm tra service bottleneck có thật sự là GC hay không.
+**Step 2 — Baseline.** Hold workload steady; collect GC logs, JFR, request latency histograms, CPU, RSS, and cgroup metrics. Verify whether the service bottleneck is genuinely GC.
 
-**Bước 3 — Một thay đổi.** Ví dụ G1 pause target 200 → 100 ms hoặc heap cap 2 → 3 GiB. Nếu G1 vẫn làm mất SLO do pauses, thử ZGC/Shenandoah production khi có quyền và hỗ trợ. Đừng đổi GC + JDK + memory limit đồng thời.
+**Step 3 — One change.** For example, adjust G1 pause target 200 → 100 ms or heap cap 2 → 3 GiB. If G1 still breaches the SLO due to pauses, test production ZGC/Shenandoah where permitted and supported. Do not change GC + JDK + memory limit simultaneously.
 
-**Bước 4 — Đo lặp lại.** Chạy nhiều lần đủ dài, traffic mix và concurrency đại diện. Ghi p50/p95/p99, throughput, CPU-seconds/request, max GC pause, RSS high-water mark và failure events. Có thể đặt điểm A/B/C trên một **Pareto frontier**: một candidate chỉ đáng loại nếu candidate khác không tệ hơn ở bất kỳ mục tiêu nào và tốt hơn ở ít nhất một mục tiêu.
+**Step 4 — Measure repeatedly.** Run sufficiently long multiple trials with representative traffic mix and concurrency. Record p50/p95/p99, throughput, CPU-seconds/request, max GC pause, RSS high-water mark, and failure events. Plot candidates A/B/C on a **Pareto frontier**: a candidate should only be discarded if another is no worse on any objective and strictly better on at least one.
 
-**Bước 5 — Canary/rollback.** Thử ở một tỷ lệ instance, theo dõi SLO và memory/cpu trước khi rollout. Khi RSS sát limit hoặc throttling tăng mạnh, rollback ngay theo policy. Không áp toàn cụm mà chỉ dựa vào lab synthetic.
+**Step 5 — Canary/rollback.** Deploy to a small share of instances, monitor SLOs and memory/CPU before rolling out. If RSS approaches limits or throttling surges, roll back per policy. Never roll out cluster-wide based solely on a synthetic lab test.
 
-### Bảng chấm kết quả sau benchmark
+### Post-Benchmark Scorecard
 
-| Tiêu chí | Baseline | Candidate | Pass? |
+| Criterion | Baseline | Candidate | Pass? |
 | --- | --- | --- | --- |
-| p99 request dưới SLO | Đo thật | Đo thật | Có/không |
-| Peak RSS trong limit | Đo thật | Đo thật | Có/không |
-| CPU-seconds/request | Đo thật | Đo thật | Mức tăng chấp nhận? |
-| Throughput tại tải mục tiêu | Đo thật | Đo thật | Đủ không? |
-| GC pause max / p99 | Đo thật | Đo thật | Nguyên nhân tail giảm? |
-| Full GC / allocation stalls | Đo thật | Đo thật | Không tăng? |
-| Container throttling | Đo thật | Đo thật | Có kiểm soát? |
+| Request p99 below SLO | Measured | Measured | Yes/no |
+| Peak RSS within limit | Measured | Measured | Yes/no |
+| CPU-seconds/request | Measured | Measured | Acceptable increase? |
+| Throughput at target load | Measured | Measured | Sufficient? |
+| GC pause max / p99 | Measured | Measured | Tail cause reduced? |
+| Full GC / allocation stalls | Measured | Measured | No increase? |
+| Container throttling | Measured | Measured | Under control? |
 
-**Giảm p99 25% nhưng tăng RSS 70% và làm pod OOMKilled không phải cải thiện thành công.**
+**Cutting p99 by 25% while raising RSS by 70% and OOM-killing pods is not a successful improvement.**
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-**1.** GC pause 1 ms có bảo đảm response p99 dưới 1 ms không?
+**1.** Does a 1 ms GC pause guarantee response p99 under 1 ms?
 
-**2.** Tại sao collector concurrent giảm STW nhưng có thể làm CPU usage tăng?
+**2.** Why can a concurrent collector reduce STW pauses yet increase CPU usage?
 
-**3.** Live set 3 GiB và `-Xmx3g` có đủ cho ZGC không?
+**3.** With a 3 GiB live set, is `-Xmx3g` enough for ZGC?
 
-**4.** Vì sao `-Xmx2g` không bảo đảm RSS dưới 2 GiB?
+**4.** Why does `-Xmx2g` not guarantee RSS stays under 2 GiB?
 
-**5.** Nếu giảm `-XX:MaxGCPauseMillis` từ 200 xuống 50, G1 có luôn đạt pause dưới 50 ms không?
+**5.** If you reduce `-XX:MaxGCPauseMillis` from 200 to 50, will G1 always achieve pauses under 50 ms?
 
-**6.** Trên JDK 24+, có cần bật `ZGenerational` không?
+**6.** On JDK 24+, do you need to enable `ZGenerational`?
 
-**7.** Hai instances cùng code, một chạy trong container 1 vCPU, một có 8 cores. Có nên giả định kết quả benchmark GC giống nhau không?
+**7.** Two instances run the same code: one in a 1 vCPU container, one on 8 cores. Should you assume identical GC benchmark behavior?
 
-**8.** Một batch job không có request SLO nhưng ưu tiên throughput. Có đáng thử Parallel GC không?
+**8.** A batch job has no request latency SLO and prioritizes throughput. Is Parallel GC worth testing?
 
-**9.** `GarbageCollectorMXBean.getCollectionTime()` có thể thay thế hoàn toàn CPU profiler và GC logs không?
+**9.** Can `GarbageCollectorMXBean.getCollectionTime()` fully replace a CPU profiler and GC logs?
 
-**10.** Nếu p99 request xấu mà GC pause tốt, có nên tiếp tục giảm pause target vô hạn không?
+**10.** If request p99 is bad while GC pauses look good, should you keep lowering the pause target indefinitely?
 
-**Đáp án:** (1) Không; còn nhiều thành phần khác. (2) GC threads/barriers cần CPU. (3) Không; cần headroom cho allocations/concurrent cycle. (4) Native/nonheap/GC metadata thêm vào. (5) Không; soft goal. (6) Không; non-generational đã bị loại và option cũ không còn dùng. (7) Không; CPU quota/throttling rất khác. (8) Có, vẫn là throughput collector còn được hỗ trợ. (9) Không; semantics theo JVM/collector, không phải toàn bộ CPU/STW. (10) Không; cần điều tra CPU, locks, queue, DB và network.
+**Answers:** (1) No; many other components contribute. (2) GC threads and barriers require CPU. (3) No; headroom is needed for allocations and concurrent cycles. (4) Native/non-heap/GC metadata add on top. (5) No; it is a soft goal. (6) No; non-generational mode was removed and the old option is unused. (7) No; CPU quota and throttling differ sharply. (8) Yes, it remains a supported throughput collector. (9) No; semantics depend on JVM/collector and do not capture total CPU/STW. (10) No; investigate CPU, locks, queues, DB, and network.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Xác định rõ thứ tự ưu tiên **latency, CPU, footprint** và các giới hạn.
-- [ ] Có request p99/p99.9, không đánh đồng với GC pause.
-- [ ] Biết JVM vendor/JDK update/collector thực đang chạy.
-- [ ] Đo heap used/committed/max, live set và allocation rate.
-- [ ] Đo RSS/container limit, CPU quota và throttling.
-- [ ] Đọc GC logs/JFR, tìm Full GC, evacuation failures hoặc stalls.
-- [ ] Không dùng CMS hay ZGC experimental flags của Java 11 như recipe hiện đại.
-- [ ] Chỉ bật Shenandoah/ZGC khi JVM target thực sự hỗ trợ.
-- [ ] G1 pause target là **mục tiêu**, không phải cam kết.
-- [ ] So collector ở cùng tải, JDK và memory/cpu budget.
-- [ ] Đo lặp lại, có warmup và kiểm tra hiệu quả kinh doanh.
-- [ ] Có canary, rollback và monitoring liên tục sau đổi.
+- [ ] Clearly rank **latency, CPU, footprint** priorities and constraints.
+- [ ] Track request p99/p99.9 without equating it to GC pauses.
+- [ ] Know the exact JVM vendor, JDK update, and active collector.
+- [ ] Measure heap used/committed/max, live set, and allocation rate.
+- [ ] Measure RSS/container limits, CPU quota, and throttling.
+- [ ] Inspect GC logs/JFR for Full GC, evacuation failures, or stalls.
+- [ ] Do not use CMS or experimental Java 11 ZGC flags as modern recipes.
+- [ ] Enable Shenandoah/ZGC only when the target JVM genuinely supports them.
+- [ ] Treat the G1 pause target as a **goal**, not a guarantee.
+- [ ] Compare collectors under identical load, JDK, and memory/CPU budgets.
+- [ ] Run repeated measurements with warm-up and check cost efficiency.
+- [ ] Maintain canary rollout, rollback triggers, and ongoing post-change monitoring.
 
-## Kết luận
+## Conclusion
 
-**Không có GC low-latency “miễn phí”.** G1 thường là baseline hợp lý và cân bằng. ZGC/Shenandoah có thể giảm mạnh STW, nhưng cần CPU cho concurrent GC và heap headroom để xử lý allocations. Parallel GC có thể tốt hơn về throughput khi được phép pause dài. CPU quota và RSS của container có thể đảo ngược kết quả so với một máy phát triển rộng tài nguyên.
+**There is no “free” low-latency GC.** G1 is usually a sensible, balanced baseline. ZGC and Shenandoah can cut STW pauses dramatically, but they require CPU for concurrent GC and heap headroom to absorb allocations. Parallel GC can deliver higher throughput when longer pauses are acceptable. Container CPU quotas and RSS constraints can flip results seen on a generously provisioned dev box.
 
-Bài toán đúng là **đạt SLO với chi phí CPU và memory có thể chấp nhận**, không phải chỉ giảm một con số GC pause. Hãy đo bằng GC logs/JFR và metrics ứng dụng, thay một yếu tố mỗi lần, thử trên JDK/vendor thực và dùng canary trước khi rollout.
+The real goal is **meeting the SLO at an acceptable CPU and memory cost**, not chasing a single GC pause number. Measure with GC logs, JFR, and application metrics, change one variable at a time, test on your actual JDK/vendor, and canary before full rollout.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 11 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/11/gctuning/garbage-first-garbage-collector-tuning1.html).
 - [Java SE 25 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html).
 - [Java SE 25 — Available Collectors](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html).
 - [Java SE 24 — The Z Garbage Collector (generational, heap headroom)](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html).
 - [Java SE 11 — java command, Unified JVM Logging](https://docs.oracle.com/en/java/javase/11/tools/java.html).
-- [JDK 11 Release Notes — JEP 333 ZGC experimental, để hiểu khác biệt phiên bản](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).
+- [JDK 11 Release Notes — JEP 333 ZGC experimental, for version differences](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).
 - [JDK 15 Release Notes — JEP 377 ZGC production](https://www.oracle.com/java/technologies/javase/15-relnote-issues.html).
-- [Java SE 24 Migration Guide — loại non-generational ZGC](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html).
+- [Java SE 24 Migration Guide — removal of non-generational ZGC](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html).
 - [Inside Java — Generational ZGC, JEP 439](https://inside.java/2023/11/28/gen-zgc-explainer/).
 - [Java SE 11 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html).
 - [Java SE 11 — MemoryMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/MemoryMXBean.html).

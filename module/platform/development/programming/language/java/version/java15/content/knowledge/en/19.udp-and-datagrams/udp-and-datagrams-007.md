@@ -1,12 +1,12 @@
-# Timeout nhận bằng SO_TIMEOUT trong UDP DatagramSocket (Java)
+# Receive Timeouts with `SO_TIMEOUT` in UDP `DatagramSocket` (Java)
 
-**`SO_TIMEOUT`** là tùy chọn cho phép giới hạn thời gian mà một lời gọi **`DatagramSocket.receive(DatagramPacket)`** phải chặn khi chưa nhận được datagram. Nếu quá thời hạn, Java ném **`SocketTimeoutException`**; **socket vẫn hợp lệ** và ứng dụng có thể thử nhận tiếp, hủy request hoặc đóng socket theo chính sách của mình.
+**`SO_TIMEOUT`** is the option that bounds how long a **`DatagramSocket.receive(DatagramPacket)`** call will block while waiting for a datagram. If the deadline expires, Java throws **`SocketTimeoutException`**; **the socket remains valid**, and the application can continue receiving, cancel the request, or close the socket according to its policy.
 
-Đây là kiến thức thuộc nhóm **UDP và datagram**, vẫn sử dụng trực tiếp trên **Java 15 và Java hiện đại** qua API `java.net.DatagramSocket`. Dù UDP nhẹ và thuận tiện cho các thông điệp độc lập, nó **không bảo đảm gói đến nơi, không bảo đảm thứ tự, không tự chống trùng lặp hoặc hỗ trợ request/response đáng tin cậy**. Timeout nhận chỉ giải quyết việc luồng không phải chờ vô hạn trong **một lần `receive`**, chứ không giải quyết mọi vấn đề tin cậy của giao thức.
+This topic belongs to **UDP and Datagrams**, still used directly in **Java 15 and modern Java** via the `java.net.DatagramSocket` API. Although UDP is lightweight and convenient for standalone messages, it **does not guarantee packet delivery, ordering, automatic deduplication, or reliable request/response**. Receive timeouts only prevent a thread from blocking forever on **a single `receive` call**—they do not solve every protocol reliability concern.
 
-## 1. Nhận UDP mặc định chờ như thế nào?
+## 1. How Does Default UDP Receive Wait?
 
-Chương trình đơn giản:
+Simple program:
 
 ```java
 import java.net.DatagramPacket;
@@ -16,43 +16,43 @@ try (DatagramSocket socket = new DatagramSocket(0)) {
     byte[] data = new byte[1024];
     DatagramPacket packet = new DatagramPacket(data, data.length);
 
-    socket.receive(packet); // Có thể chờ vô hạn khi không có datagram.
+    socket.receive(packet); // May block forever when no datagram arrives.
 }
 ```
 
-Đoạn mã trên là **mẫu độc lập về cú pháp**, nhưng không có bên gửi nên không nên chạy nó như một demo sẽ tự kết thúc. `new DatagramSocket(0)` yêu cầu hệ điều hành gán một cổng UDP local còn trống. Trước khi có datagram hoặc một sự kiện lỗi/đóng socket, `receive` chặn luồng.
+The code above is **syntactically standalone**, yet without a sender you should not run it expecting it to terminate on its own. `new DatagramSocket(0)` asks the OS to assign an available local UDP port. Until a datagram arrives or an error/socket-close event occurs, `receive` blocks the thread.
 
-Nếu receiver là một server đang phục vụ nhiều client, trạng thái chờ lâu có thể bình thường. Nhưng đối với client đợi phản hồi, polling, thao tác có deadline hoặc ứng dụng cần dừng có kiểm soát, việc chờ vô hạn thường không phù hợp.
+If the receiver is a server serving many clients, waiting indefinitely can be normal. However, for a client awaiting a reply, polling, deadline-bound operations, or an application needing controlled shutdown, blocking forever is usually unsuitable.
 
-Giải pháp trực tiếp là bật timeout **trước khi vào `receive`**:
+The direct fix is enabling a timeout **before entering `receive`**:
 
 ```java
-socket.setSoTimeout(800); // 800 mili giây cho mỗi lần receive.
+socket.setSoTimeout(800); // 800 milliseconds per receive call.
 socket.receive(packet);
 ```
 
-Đây là **mã minh họa cần đặt trong ngữ cảnh đã có `socket` và `packet`**. Nếu sau khoảng chờ mà chưa nhận được datagram, `receive` ném `java.net.SocketTimeoutException`.
+This is **illustrative code requiring a context where `socket` and `packet` already exist**. If no datagram arrives within the wait period, `receive` throws `java.net.SocketTimeoutException`.
 
-## 2. Ý nghĩa giá trị SO_TIMEOUT
+## 2. Meaning of `SO_TIMEOUT` Values
 
-| Giá trị truyền vào | Ý nghĩa | Kết quả |
+| Value Passed | Meaning | Result |
 | --- | --- | --- |
-| `setSoTimeout(250)` | Chờ khoảng **250 ms** cho một lần blocking receive | Datagram tới thì return bình thường; quá hạn thì `SocketTimeoutException` |
-| `setSoTimeout(1000)` | Chờ khoảng **1 giây** cho một lần receive | Cách xử lý tương tự |
-| `setSoTimeout(0)` | **Tắt** timeout | Có thể chờ vô hạn; không phải non-blocking |
-| `setSoTimeout(-1)` | Giá trị âm không hợp lệ | `IllegalArgumentException` ngay khi cấu hình |
+| `setSoTimeout(250)` | Wait roughly **250 ms** for one blocking receive | Returns normally if datagram arrives; `SocketTimeoutException` on expiration |
+| `setSoTimeout(1000)` | Wait roughly **1 second** for one receive | Same handling pattern |
+| `setSoTimeout(0)` | **Disable** timeout | May block indefinitely; not non-blocking |
+| `setSoTimeout(-1)` | Invalid negative value | `IllegalArgumentException` immediately when configured |
 
-`setSoTimeout` nhận **`int` tính bằng milliseconds**, không phải giây. Muốn 2 giây, dùng `2000`. Nếu muốn kiểm tra cấu hình hiện tại, gọi `socket.getSoTimeout()`; **giá trị 0 nghĩa là không giới hạn thời gian chờ**.
+`setSoTimeout` takes an **`int` in milliseconds**, not seconds. For 2 seconds, pass `2000`. To inspect the current setting, call `socket.getSoTimeout()`; **a value of 0 means unlimited wait time**.
 
-Các điểm phải phân biệt:
+Points to distinguish:
 
-- **Per receive:** cấu hình tác động đến **mỗi lần** `DatagramSocket.receive(...)` chờ. Không phải tổng thời gian của 5 lượt retry.
-- **Socket option:** giá trị gắn với **socket**, không gắn riêng với một `DatagramPacket`.
-- **Thiết lập trước:** theo Javadoc, tùy chọn phải được bật **trước khi vào thao tác blocking** để có hiệu lực. Không trông chờ việc luồng khác thay timeout sẽ lập tức rút ngắn một lần receive đang chặn.
-- **Độ chính xác thực tế:** thời điểm timeout có thể chịu ảnh hưởng của OS scheduler, thread scheduling và timer granularity; không phải cam kết dừng chính xác từng mili giây.
-- **Sau timeout:** socket **không bị đóng**; `isClosed()` tiếp tục là `false` nếu không có thao tác đóng độc lập.
+- **Per receive:** the setting applies to **each** `DatagramSocket.receive(...)` wait, not the total duration across 5 retries.
+- **Socket option:** the value attaches to the **socket**, not to an individual `DatagramPacket`.
+- **Set beforehand:** per Javadoc, the option must be enabled **before entering the blocking operation** to take effect. Do not expect another thread changing the timeout to immediately shorten an already-blocked receive.
+- **Practical precision:** actual timeout timing is affected by OS scheduler, thread scheduling, and timer granularity; it is not a strict millisecond-exact guarantee.
+- **After timeout:** the socket is **not closed**; `isClosed()` remains `false` unless an independent close occurs.
 
-Ví dụ cấu hình nhỏ:
+Small configuration example:
 
 ```java
 import java.net.DatagramSocket;
@@ -69,11 +69,11 @@ public class TimeoutConfigDemo {
 }
 ```
 
-Đoạn trên không gọi `receive`, nên không có khả năng bị chặn bởi một gói chưa đến. Đây là mẫu ngắn bổ trợ; chương trình có gửi/nhận thực tế ở mục 5.
+This snippet does not call `receive`, so it cannot block on an unarrived packet. It is a short supplementary sample; a full program with real send/receive appears in Section 5.
 
-## 3. Cấu trúc xử lý timeout đúng
+## 3. Proper Timeout Handling Structure
 
-Cách phổ biến là:
+The common pattern is:
 
 ```java
 import java.net.DatagramPacket;
@@ -95,19 +95,19 @@ try (DatagramSocket socket = new DatagramSocket(0)) {
 }
 ```
 
-Đây là ví dụ đầy đủ nhưng **kết quả phụ thuộc datagram thực tế có đến hay không**, nên không đưa stdout cố định. Trên cổng được hệ điều hành cấp và không có bên gửi, nó thường in thông báo timeout.
+This is a complete example, yet **its output depends on whether a datagram actually arrives**, so no fixed stdout is shown. On an OS-assigned port with no sender, it normally prints the timeout message.
 
-Khi bắt timeout, ứng dụng nên quyết định dựa trên ngữ cảnh:
+When catching a timeout, the application should decide based on context:
 
-- **Client UDP:** có thể retry một cách hữu hạn, trả lỗi timeout hoặc đổi sang cơ chế đáng tin hơn; không retry vô hạn.
-- **Server UDP:** có thể dùng mỗi timeout để kiểm tra tín hiệu dừng, cập nhật metrics, kiểm tra deadline của các request.
-- **Ứng dụng realtime:** có thể bỏ qua message đã quá hạn, nhưng cần kiểm soát số lần chờ và trạng thái tổng.
-- **Tác vụ quan trọng:** không coi một timeout là bằng chứng server chưa xử lý request; có thể request đã xử lý, còn response bị mất.
+- **UDP client:** may perform bounded retries, return a timeout error, or fall back to a more reliable mechanism; never retry infinitely.
+- **UDP server:** can use each timeout to check shutdown signals, update metrics, or check request deadlines.
+- **Real-time apps:** can drop expired messages while still controlling wait counts and overall state.
+- **Critical operations:** never treat a timeout as proof the server did not process the request; the server may have processed it and the response was lost.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Bind DatagramSocket vào IP/port nhận
+Bind DatagramSocket to receiving IP/port
                |
                v
     setSoTimeout(timeoutMs > 0)
@@ -116,24 +116,24 @@ Bind DatagramSocket vào IP/port nhận
         receive(packet)
         /       |        \\
        /        |         \\
-Datagram     Hết hạn     Lỗi socket/I/O
-  tới        thời gian       |
-   |           |             v
-   v           v       SocketException /
-return     SocketTimeout  IOException khác
-bình thường Exception        |
-   |           |             |
-   v           v             v
-Validate   Retry hữu hạn,  Chẩn đoán lỗi,
-packet     bỏ qua hoặc     xem socket còn
-           hủy request     usable không
+Datagram     Timeout     Socket/I/O error
+ arrives     expired           |
+   |           |               v
+   v           v         SocketException /
+return     SocketTimeout   other IOException
+normally    Exception          |
+   |           |               |
+   v           v               v
+Validate   Bounded retry,  Diagnose error,
+packet     skip, or        check if socket
+           cancel request  is still usable
 ```
 
-`SocketTimeoutException` là một loại `IOException`, nhưng **không báo rằng socket đã chết**.
+`SocketTimeoutException` is a subclass of `IOException`, yet **does not signal that the socket is dead**.
 
-## 4. DatagramPacket: đúng buffer, đúng độ dài
+## 4. `DatagramPacket`: Right Buffer, Right Length
 
-Một lần nhận cần nơi chứa bytes:
+Each receive requires space for incoming bytes:
 
 ```java
 byte[] buffer = new byte[2048];
@@ -142,14 +142,14 @@ DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 socket.receive(packet);
 ```
 
-Đoạn trên là mã minh họa. Sau `receive` thành công, đối tượng `DatagramPacket` chứa:
+This is an illustrative snippet. After `receive` succeeds, the `DatagramPacket` holds:
 
-- `packet.getData()`: mảng byte đang dùng làm buffer.
-- `packet.getOffset()`: vị trí byte đầu dữ liệu trong buffer.
-- `packet.getLength()`: **số byte** nhận được ở datagram hiện tại.
-- `packet.getAddress()` và `packet.getPort()`: IP và port của phía gửi.
+- `packet.getData()`: the byte array used as the buffer.
+- `packet.getOffset()`: index of the first data byte in the buffer.
+- `packet.getLength()`: **number of bytes** received in the current datagram.
+- `packet.getAddress()` and `packet.getPort()`: sender's IP and port.
 
-Khi decode UTF-8, **không chuyển toàn bộ buffer thành String**, vì phần chưa được ghi có thể chứa byte cũ hoặc byte 0:
+When decoding UTF-8, **do not convert the entire buffer into a String**, because unwritten slots may hold stale bytes or zeros:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -161,36 +161,36 @@ String receivedText = new String(
         StandardCharsets.UTF_8);
 ```
 
-Đây là đoạn minh họa phụ thuộc `packet` đã nhận. Với text đến từ mạng và yêu cầu reject UTF-8 không hợp lệ, dùng `CharsetDecoder` với `CodingErrorAction.REPORT` thay vì mặc định thay thế ký tự lỗi.
+This illustrative snippet depends on an already-received `packet`. For network text requiring rejection of invalid UTF-8, use a `CharsetDecoder` with `CodingErrorAction.REPORT` instead of the default replacement-character behavior.
 
-### Tái sử dụng packet có thể làm gói tiếp theo bị cắt
+### Reusing a Packet Can Truncate the Next Packet
 
-Sau khi packet nhận `"OK"`, `packet.getLength()` có thể bằng **2**. Nếu dùng lại cùng packet để nhận datagram dài hơn, **giá trị length hiện tại có thể giới hạn lượng byte được ghi vào lần sau**. Vì vậy:
+After a packet receives `"OK"`, `packet.getLength()` may equal **2**. If the same packet is reused to receive a longer datagram, **the current length value can cap how many bytes are written next time**. Therefore:
 
 ```java
-packet.setLength(buffer.length); // Khôi phục receive capacity.
+packet.setLength(buffer.length); // Restore receive capacity.
 socket.receive(packet);
 ```
 
-Nếu packet có offset khác 0, `setLength(...)` phải tính sao cho offset + length không vượt kích thước mảng.
+If the packet has a non-zero offset, `setLength(...)` must ensure `offset + length` does not exceed array size.
 
-Nếu message đến dài hơn capacity của packet, **datagram bị cắt** (*truncated*). Không có cách mặc định gọi `receive` lần nữa để lấy “phần còn lại” như TCP stream. Một datagram là một thông điệp rời rạc. Muốn bảo đảm không vượt kích thước, giao thức phải có giới hạn payload và buffer đủ lớn hoặc cơ chế xác thực chiều dài ở tầng ứng dụng.
+If an incoming message exceeds the packet's capacity, **the datagram is truncated**. There is no built-in way to call `receive` again to fetch "the remaining bytes" like a TCP stream. Each datagram is a discrete message. To guarantee messages fit, the protocol must set payload limits and provide sufficiently large buffers or application-layer length checks.
 
-Dữ liệu nhận được có thể là **datagram từ bên không mong đợi**. Chỉ việc nhận được bytes trước hạn không chứng minh đó là phản hồi hợp lệ của request đang chờ.
+Received data can also be a **datagram from an unexpected sender**. Simply receiving bytes before the deadline does not prove it is a valid reply for the pending request.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: timeout rồi nhận tiếp trên cùng socket
+## 5. Complete Java 17+ Program: Timeout Then Continue Receiving on the Same Socket
 
-Ví dụ dùng **UDP loopback** để tự kiểm chứng mà không cần server bên ngoài, không dùng cổng cố định và không phụ thuộc Internet.
+This example uses **UDP loopback** to self-verify without an external server, fixed ports, or Internet access.
 
-- Một socket receiver bind vào loopback với port 0 (hệ điều hành tự chọn port).
-- Một socket sender khác cũng bind loopback.
-- Receiver đặt timeout 150 ms rồi gọi `receive` **trước khi gửi**; nhận được timeout.
-- Sau đó receiver vẫn mở, và sender gửi datagram `"pong"`.
-- Receiver nhận thành công, đồng thời kiểm tra port nguồn và length.
-- Nhận tiếp datagram dài hơn bằng cách **reset packet length**.
-- Cuối cùng demo kiểm tra timeout 0 và timeout âm.
+- A receiver socket binds to loopback with port 0 (OS chooses port).
+- A sender socket also binds to loopback.
+- Receiver sets a 150 ms timeout and calls `receive` **before anything is sent**, triggering a timeout.
+- Afterward, the receiver remains open and the sender transmits `"pong"`.
+- Receiver succeeds and checks source port and length.
+- Receives another longer datagram by **resetting packet length**.
+- Finally, the demo tests timeout 0 and a negative timeout.
 
-Lưu toàn bộ thành **`DatagramTimeoutDemo.java`** (UTF-8):
+Save the entire code as **`DatagramTimeoutDemo.java`** (UTF-8):
 
 ```java
 import java.net.DatagramPacket;
@@ -224,7 +224,7 @@ public class DatagramTimeoutDemo {
 
             System.out.println("socketStillOpen=" + !receiver.isClosed());
 
-            // Tăng timeout để thử nhận datagram gửi qua loopback.
+            // Increase timeout to reliably receive the loopback datagram.
             receiver.setSoTimeout(4000);
             send(sender, loopback, receiver.getLocalPort(), "pong");
             receiver.receive(incoming);
@@ -234,7 +234,7 @@ public class DatagramTimeoutDemo {
             System.out.println("senderPortMatches=" +
                     (incoming.getPort() == sender.getLocalPort()));
 
-            // Khôi phục capacity khi reuse DatagramPacket.
+            // Restore capacity when reusing DatagramPacket.
             incoming.setLength(buffer.length);
             send(sender, loopback, receiver.getLocalPort(), "second-datagram");
             receiver.receive(incoming);
@@ -242,7 +242,7 @@ public class DatagramTimeoutDemo {
             System.out.println("secondMessage=" + readText(incoming));
             System.out.println("secondLength=" + incoming.getLength());
 
-            // 0 = tắt timeout; không gọi receive sau khi tắt.
+            // 0 = disable timeout; do not call receive after disabling.
             receiver.setSoTimeout(0);
             System.out.println("timeoutDisabled=" +
                     (receiver.getSoTimeout() == 0));
@@ -270,14 +270,14 @@ public class DatagramTimeoutDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 DatagramTimeoutDemo.java
 java DatagramTimeoutDemo
 ```
 
-**Đầu ra đã biên dịch và chạy thử trên JDK 24, với UDP loopback hoạt động bình thường:**
+**Output compiled and tested on JDK 24 with normal UDP loopback:**
 
 ```text
 timeoutMs=150
@@ -292,28 +292,28 @@ timeoutDisabled=true
 negativeRejected=true
 ```
 
-Chương trình không in thời gian đo thật hay số port ngẫu nhiên nên kết quả dễ kiểm tra. Nếu môi trường cô lập chặn UDP loopback, các lệnh `receive` sau khi gửi vẫn có thể timeout; khi ấy cần kiểm tra chính sách sandbox/firewall, không kết luận lỗi ở API `setSoTimeout`.
+The program prints neither real elapsed timings nor random port numbers, making output easy to verify. If an isolated environment blocks UDP loopback, subsequent `receive` calls after sending can still time out; check sandbox/firewall policy rather than blaming `setSoTimeout`.
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-| Dòng output | Ý nghĩa |
+| Output Line | Meaning |
 | --- | --- |
-| `timeoutMs=150` | `getSoTimeout()` phản ánh cấu hình dương ban đầu |
-| `firstReceive=timeout` | Lần nhận đầu chưa có datagram gửi đến nên hết hạn |
-| `socketStillOpen=true` | Timeout **không tự đóng socket** |
-| `firstMessage=pong` | Cùng receiver nhận được datagram sau timeout |
-| `firstLength=4` | Độ dài payload `"pong"` là 4 byte |
-| `senderPortMatches=true` | Port nguồn trong packet đúng port sender |
-| `secondMessage=second-datagram` | Sau khi reset length, nhận được message dài hơn |
-| `secondLength=15` | Message thứ hai dài 15 byte UTF-8 |
-| `timeoutDisabled=true` | `setSoTimeout(0)` chuyển về chờ vô hạn |
-| `negativeRejected=true` | Giá trị âm bị từ chối bằng `IllegalArgumentException` |
+| `timeoutMs=150` | `getSoTimeout()` reflects initial positive setting |
+| `firstReceive=timeout` | First receive saw no datagram and expired |
+| `socketStillOpen=true` | Timeout **did not close the socket** |
+| `firstMessage=pong` | Same receiver received a datagram after the timeout |
+| `firstLength=4` | Payload length of `"pong"` is 4 bytes |
+| `senderPortMatches=true` | Packet source port matches sender's port |
+| `secondMessage=second-datagram` | After resetting length, longer message was received intact |
+| `secondLength=15` | Second message is 15 UTF-8 bytes long |
+| `timeoutDisabled=true` | `setSoTimeout(0)` switches back to unlimited wait |
+| `negativeRejected=true` | Negative value rejected with `IllegalArgumentException` |
 
-Demo cho thấy điểm quan trọng nhất của bài: **bắt `SocketTimeoutException` xong vẫn có thể dùng cùng một `DatagramSocket`**.
+The demo highlights the lesson's core point: **after catching `SocketTimeoutException`, you can continue using the same `DatagramSocket`**.
 
-## 6. SO_TIMEOUT không phải deadline của cả request
+## 6. `SO_TIMEOUT` Is Not the Whole-Request Deadline
 
-Giả sử bạn gọi:
+Suppose you write:
 
 ```java
 socket.setSoTimeout(500);
@@ -322,24 +322,24 @@ for (int attempt = 0; attempt < 10; attempt++) {
         socket.receive(packet);
         break;
     } catch (SocketTimeoutException ex) {
-        // Chờ tiếp một lượt...
+        // Wait for another attempt...
     }
 }
 ```
 
-Đây là đoạn **minh họa phụ thuộc socket/packet đã khởi tạo**. Mỗi lần chờ có thể mất khoảng 500 ms, nên tổng thời gian chờ có thể tới **khoảng 5 giây hoặc hơn**, chưa tính xử lý và scheduling. **Không có “timeout toàn vòng lặp” tự động**.
+This is an **illustrative snippet relying on an initialized socket/packet**. Each wait can take ~500 ms, so total wait time can reach **around 5 seconds or more**, excluding processing and scheduling. **There is no automatic "loop-wide timeout".**
 
-Để thiết kế một UDP request/response cần giới hạn thời gian, nên có cả:
+To design a time-bounded UDP request/response, include all of:
 
-1. **Timeout từng lần nhận:** dùng `setSoTimeout(perAttemptMs)`, ví dụ 300 ms.
-2. **Deadline tổng:** tính bằng thời gian đã trôi qua, ví dụ 2 giây kể từ khi phát request.
-3. **Số lần thử tối đa:** ví dụ 3–5 lần thay vì lặp vô hạn.
-4. **Quy tắc retry hợp lệ:** không gửi lại vô điều kiện các lệnh gây tác dụng phụ.
-5. **Correlation ID:** chỉ chấp nhận datagram liên quan đúng request, không lấy “bất kỳ gói nào đến” làm câu trả lời.
+1. **Per-receive timeout:** `setSoTimeout(perAttemptMs)`, e.g., 300 ms.
+2. **Total deadline:** measured via elapsed time, e.g., 2 seconds from sending the request.
+3. **Maximum attempt limit:** e.g., 3–5 tries instead of looping forever.
+4. **Valid retry rules:** never unconditionally resend side-effecting commands.
+5. **Correlation ID:** accept only datagrams matching the specific request, rather than treating "any arriving packet" as the answer.
 
-Dùng **`System.nanoTime()`** để đo thời gian đã trôi qua vì nó phù hợp với elapsed time, khác với `System.currentTimeMillis()` có thể thay đổi khi đồng hồ hệ thống bị điều chỉnh.
+Use **`System.nanoTime()`** to measure elapsed time because it is monotonic for elapsed intervals, unlike `System.currentTimeMillis()` which can jump when the system clock changes.
 
-Mẫu phác thảo **không độc lập** (giả định đã có `DatagramSocket socket` và logic validate phản hồi):
+Non-standalone sketch (assumes `DatagramSocket socket` and response-validation logic exist):
 
 ```java
 long deadline = System.nanoTime()
@@ -351,7 +351,7 @@ for (int attempt = 1; attempt <= 5; attempt++) {
         break;
     }
 
-    // Tránh làm tròn xuống 0 ms vì 0 lại nghĩa là vô hạn.
+    // Avoid rounding down to 0 ms because 0 means infinite.
     long remainingMs = Math.max(1,
             java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(remainingNs));
     socket.setSoTimeout((int) Math.min(300L, remainingMs));
@@ -359,165 +359,165 @@ for (int attempt = 1; attempt <= 5; attempt++) {
     DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
     try {
         socket.receive(packet);
-        // Kiểm tra source, requestId, format và nội dung.
-        // Chỉ kết thúc khi đúng phản hồi của request đang chờ.
+        // Check source, requestId, format, and content.
+        // Exit only upon receiving the valid reply for the pending request.
         break;
     } catch (SocketTimeoutException ex) {
-        // Chỉ tiếp tục khi còn deadline và retry vẫn được phép.
+        // Continue only while deadline remains and retries are allowed.
     }
 }
 ```
 
-**Giới hạn của phác thảo:** chưa cài đặt gửi request, chống trùng, xác thực và kiểm tra response thực tế. Một datagram không hợp lệ **không được** làm kết thúc request; trong production, cần lặp tiếp đến khi có một phản hồi hợp lệ hoặc hết deadline. Nếu socket được dùng chung, hãy quản lý việc thay `SO_TIMEOUT` và khôi phục cấu hình cho thao tác sau. Timeouts không phải hard real-time guarantee; khi còn dưới 1 ms thì `Math.max(1, ...)` có thể cho một lượt chờ hơi vượt deadline vì API chỉ nhận đơn vị mili giây.
+**Limitations of the sketch:** does not implement sending the request, deduplication, authentication, or real response checks. An invalid datagram **must not** terminate the request; production code must keep looping until a valid reply arrives or the deadline expires. If a socket is shared, manage changing and restoring `SO_TIMEOUT` for subsequent operations. Timeouts are not hard real-time guarantees; when under 1 ms remains, `Math.max(1, ...)` can slightly overshoot the deadline because the API accepts milliseconds.
 
-### Vì sao cần một deadline tổng?
+### Why Is an Overall Deadline Needed?
 
-Một request có thể hết thời gian do **nhiều thao tác khác nhau**, không chỉ receive: gửi, retry, delay giữa các lần thử, đọc/parse, xử lý ở client và nghẽn thread pool. `SO_TIMEOUT` **không kiểm soát** các bước ấy. Deadline giúp ứng dụng quyết định khi nào trả kết quả timeout cho nghiệp vụ và ngừng chờ.
+A request can run out of time across **many different steps**, not just `receive`: sending, retries, inter-retry backoff delays, reading/parsing, client processing, and thread-pool queuing. `SO_TIMEOUT` **does not bound** those steps. A deadline tells the application when to return a timeout error to the caller and stop waiting.
 
-## 7. Hết timeout có cần gửi lại datagram không?
+## 7. Should You Resend a Datagram After Timeout?
 
-Không nhất thiết. **UDP là giao thức không bảo đảm giao hàng**:
+Not necessarily. **UDP does not guarantee delivery**:
 
-- Datagram được gửi có thể bị mất trên mạng.
-- Gói tới đích nhưng **response** bị mất.
-- Gói có thể tới muộn, lặp lại hoặc sai thứ tự.
-- Sender và receiver có thể đang hoạt động bình thường nhưng mạng/tường lửa/chính sách port chặn lưu lượng.
-- Sender có thể gửi xong trước khi receiver bắt đầu chờ, nhưng datagram chưa chắc được giữ đủ lâu trong queue.
-- Gói nhận tiếp sau một lần timeout có thể là **phản hồi cho request cũ**, không phải request mới.
+- The sent datagram may have been dropped on the network.
+- The packet arrived, yet the **response** was lost.
+- The packet may be delayed, duplicated, or reordered.
+- Both sender and receiver may be healthy while network/firewall/port rules block traffic.
+- The sender may finish sending before the receiver starts listening, and the datagram might not stay in the queue long enough.
+- The packet received after a timeout might be a **delayed reply to an older request**, not the new one.
 
-Giả sử client gửi lệnh “trừ 100.000 VND” và timeout khi đợi phản hồi. Server **có thể đã thực hiện lệnh** nhưng phản hồi bị mất. Nếu client tự động gửi lại không có định danh request, khoản tiền có thể bị trừ hai lần.
+Suppose a client sends "deduct 100,000 VND" and times out waiting for a reply. The server **may already have executed the command**, while the response got lost. If the client automatically resends without a request identifier, the amount could be deducted twice.
 
-Một giao thức UDP cần độ tin cậy ở tầng ứng dụng nên cân nhắc:
+A UDP protocol needing application-layer reliability should consider:
 
-- **`requestId` duy nhất** trong payload và response.
-- **Idempotency key / deduplication** ở server cho những thao tác có side effects.
-- **Số lần retry hữu hạn**, per-attempt timeout và end-to-end deadline.
-- **Backoff + jitter** để tránh nhiều client cùng retry gây quá tải.
-- **Version/sequence** để xử lý gói đến sai thứ tự hoặc gói cũ.
-- **Authentication/integrity** nếu cần chống giả mạo; source IP/port tự nó không đủ cho một ranh giới bảo mật nghiêm ngặt.
-- **Payload size limit** để không cấp phát quá nhiều bộ nhớ hoặc chấp nhận datagram đã bị cắt.
+- **Unique `requestId`** in both payload and response.
+- **Idempotency key / deduplication** on the server for operations with side effects.
+- **Bounded retries**, per-attempt timeouts, and an end-to-end deadline.
+- **Backoff + jitter** so many clients do not retry simultaneously and overload the server.
+- **Version/sequence** to handle out-of-order or stale packets.
+- **Authentication/integrity** to prevent spoofing; source IP/port alone is not a strict security boundary.
+- **Payload size limits** to avoid excessive memory allocation or accepting truncated datagrams.
 
-Nếu yêu cầu giao hàng đúng thứ tự, quản lý stream và xác nhận tích hợp, đôi khi **TCP hoặc một giao thức có cơ chế tin cậy rõ ràng** sẽ phù hợp hơn tự xây lại toàn bộ trên UDP.
+If ordered delivery, stream management, and built-in acknowledgments are required, **TCP or a protocol with explicit reliability mechanisms** is often better than rebuilding everything over UDP.
 
-## 8. SO_TIMEOUT tác động lên API nào?
+## 8. Which APIs Does `SO_TIMEOUT` Affect?
 
-| API / hoạt động | `SO_TIMEOUT` của DatagramSocket |
+| API / Operation | `DatagramSocket` `SO_TIMEOUT` |
 | --- | --- |
-| `DatagramSocket.receive(DatagramPacket)` | **Có**: giới hạn một lần chờ nhận |
-| `DatagramSocket.send(DatagramPacket)` | **Không**: không phải send timeout |
-| Xử lý dữ liệu, parse JSON, decode UTF-8 | **Không** |
-| `Thread.sleep(...)` | **Không** |
-| Tất cả request của một vòng retry | **Không**: phải có deadline riêng |
-| `DatagramChannel.receive(ByteBuffer)` | **Không dùng trực tiếp** tùy chọn này để điều khiển NIO channel |
-| `Socket.getInputStream().read()` của TCP | Có `Socket.setSoTimeout(...)` riêng |
-| `ServerSocket.accept()` | Có `ServerSocket.setSoTimeout(...)` riêng |
+| `DatagramSocket.receive(DatagramPacket)` | **Yes**: bounds one receive wait |
+| `DatagramSocket.send(DatagramPacket)` | **No**: not a send timeout |
+| Data processing, JSON parsing, UTF-8 decoding | **No** |
+| `Thread.sleep(...)` | **No** |
+| Total duration across all retry loop iterations | **No**: requires a separate deadline |
+| `DatagramChannel.receive(ByteBuffer)` | **Not used directly** to control NIO channels |
+| TCP `Socket.getInputStream().read()` | Has its own `Socket.setSoTimeout(...)` |
+| `ServerSocket.accept()` | Has its own `ServerSocket.setSoTimeout(...)` |
 
-Với Java NIO, `DatagramChannel` có thể là **non-blocking**, trong trường hợp đó `receive(ByteBuffer)` có thể trả `null` nếu chưa có datagram. Có thể kết hợp `Selector` và chờ readiness có timeout nếu ứng dụng cần event loop cho nhiều socket.
+With Java NIO, `DatagramChannel` can be **non-blocking**, in which case `receive(ByteBuffer)` can return `null` when no datagram is available. You can pair it with a `Selector` and timed readiness waits if your architecture needs an event loop for multiple sockets.
 
-**Không trộn hai mô hình:** `DatagramSocket.setSoTimeout(...)` là API cho blocking receive trên `DatagramSocket`; `Selector.select(timeout)` là cơ chế chờ sự kiện của channel trong NIO. Nếu `DatagramSocket` liên kết với một `DatagramChannel` đang ở non-blocking mode, các lời gọi kiểu socket có thể ném `IllegalBlockingModeException` theo Javadoc.
+**Do not mix the two models:** `DatagramSocket.setSoTimeout(...)` is the API for blocking `receive` on `DatagramSocket`; `Selector.select(timeout)` is the NIO channel event-waiting mechanism. If a `DatagramSocket` wraps a `DatagramChannel` in non-blocking mode, socket-style calls can throw `IllegalBlockingModeException` per the Javadoc.
 
-Trong Java hiện đại, `DatagramSocket` vẫn là API chuẩn đang được hỗ trợ; không có lý do phải chuyển sang API cũ/nội bộ chỉ để có timeout nhận.
+In modern Java, `DatagramSocket` remains a standard supported API; there is no reason to drop to old/internal APIs just to get receive timeouts.
 
-## 9. Phân biệt các ngoại lệ nhận UDP
+## 9. Distinguishing UDP Receive Exceptions
 
-| Tình huống | Ngoại lệ | Giải thích |
+| Situation | Exception | Explanation |
 | --- | --- | --- |
-| Quá hạn một lần nhận | `SocketTimeoutException` | Socket vẫn dùng được; ứng dụng quyết định retry/cancel |
-| Giá trị `timeout` âm | `IllegalArgumentException` khi set | Lỗi cấu hình |
-| Socket đã đóng hoặc bị đóng từ thread khác | `SocketException` | Khác timeout; không retry trên socket đã đóng |
-| Lỗi socket/I/O khác | `SocketException` hoặc `IOException` | Xem thông tin lỗi và trạng thái socket |
-| Socket UDP đã `connect(...)` đến đích không truy cập được | Có thể `PortUnreachableException` | Không được bảo đảm sẽ luôn phát hiện hoặc ném |
-| DatagramChannel non-blocking mode được dùng qua socket wrapper | `IllegalBlockingModeException` | Cần đồng bộ mô hình blocking/NIO |
-| Datagram tới bình thường | Không có ngoại lệ | Packet chứa địa chỉ/port nguồn, bytes và length |
+| Single receive wait expired | `SocketTimeoutException` | Socket remains usable; application decides to retry or cancel |
+| Negative `timeout` value | `IllegalArgumentException` on set | Configuration error |
+| Socket already closed or closed from another thread | `SocketException` | Different from timeout; do not retry on a closed socket |
+| Other socket/I/O error | `SocketException` or `IOException` | Inspect error info and socket state |
+| UDP socket `connect(...)`ed to unreachable destination | Possibly `PortUnreachableException` | Not guaranteed to always be detected or thrown |
+| Non-blocking `DatagramChannel` used via socket adapter | `IllegalBlockingModeException` | Must align blocking vs NIO models |
+| Datagram arrives normally | No exception | Packet holds source IP/port, bytes, and length |
 
-Lưu ý **`SocketTimeoutException` kế thừa `InterruptedIOException`**, nhưng không có nghĩa timeout nhất thiết do `Thread.interrupt()` gây ra. Khi socket đang bị chặn trong `receive`, thao tác `socket.close()` làm luồng chờ nhận ném `SocketException`. Java hiện đại còn có những quy tắc riêng về interrupt trên socket gắn `DatagramChannel` hoặc virtual thread; hãy dựa trên Javadoc của phiên bản đang dùng.
+Note that **`SocketTimeoutException` extends `InterruptedIOException`**, yet a timeout does not necessarily come from `Thread.interrupt()`. When a socket is blocked in `receive`, calling `socket.close()` causes the blocked thread to throw `SocketException`. Modern Java also defines specific interrupt rules for sockets backed by `DatagramChannel` or virtual threads; consult the Javadoc for your target version.
 
-Mẫu bắt ngoại lệ theo thứ tự cụ thể → rộng:
+Catch exceptions in order from specific to broad:
 
 ```java
 try {
     socket.receive(packet);
-    // Đã có datagram; còn phải kiểm tra nguồn và dữ liệu.
+    // Got a datagram; still must validate source and data.
 } catch (java.net.SocketTimeoutException e) {
-    // Hết thời gian chờ; không tự đóng socket.
+    // Wait expired; does not close socket automatically.
 } catch (java.net.SocketException e) {
-    // Có thể socket/network error hoặc socket đã đóng.
+    // Possible socket/network error or socket was closed.
 } catch (java.io.IOException e) {
-    // Lỗi I/O còn lại.
+    // Remaining I/O errors.
 }
 ```
 
-Mẫu này **cần có socket và packet được tạo trước**. Không bắt `IOException` trước `SocketTimeoutException`, vì đó là subclass và nhánh catch sau sẽ không bao giờ được tới.
+This pattern **requires an existing socket and packet**. Never catch `IOException` before `SocketTimeoutException`, since the latter is a subclass and the subsequent catch branch would be unreachable.
 
-## 10. Checklist khi thiết kế UDP receiver có timeout
+## 10. Checklist When Designing a UDP Receiver with Timeouts
 
-- [ ] Bind socket vào **đúng local address và port**. Dùng port 0 cho client/demo khi cần ephemeral port.
-- [ ] Đặt **`setSoTimeout(positiveMillis)` trước `receive`**.
-- [ ] Hiểu `0` là vô hạn và giá trị âm là lỗi.
-- [ ] Có `try/catch SocketTimeoutException` để trả về trạng thái timeout hoặc retry hữu hạn.
-- [ ] Đặt giới hạn **deadline toàn request** nếu có yêu cầu latency.
-- [ ] Không retry thao tác nghiệp vụ có side effects mà thiếu idempotency/deduplication.
-- [ ] Kiểm tra correlation ID, source và format trước khi nhận một datagram làm phản hồi hợp lệ.
-- [ ] Dùng `packet.getOffset()`/`getLength()`, không đọc toàn bộ buffer.
-- [ ] Reset `packet.setLength(buffer.length)` trước khi reuse packet; hoặc tạo packet mới.
-- [ ] Giới hạn kích thước datagram và xử lý dữ liệu truncated/invalid.
-- [ ] Đóng socket bằng `close()` hoặc `try-with-resources` khi kết thúc vòng đời.
-- [ ] Đừng chia sẻ một socket cùng lúc cho nhiều luồng receive/đổi timeout mà không quản lý ownership rõ ràng.
-- [ ] Phân biệt timeout với socket closed, I/O failure và invalid datagram.
-- [ ] Có test thực trên loopback và môi trường triển khai, bởi firewall/sandbox/network policy có thể ảnh hưởng.
+- [ ] Bind the socket to the **right local address and port**. Use port 0 for clients/demos when an ephemeral port is needed.
+- [ ] Set **`setSoTimeout(positiveMillis)` before `receive`**.
+- [ ] Understand that `0` means infinite and negative values are errors.
+- [ ] Catch `SocketTimeoutException` to return a timeout status or perform bounded retries.
+- [ ] Enforce a **whole-request deadline** when latency requirements exist.
+- [ ] Never retry side-effecting business operations without idempotency/deduplication.
+- [ ] Validate correlation ID, source, and format before accepting a datagram as a valid reply.
+- [ ] Use `packet.getOffset()`/`getLength()`, never reading the entire buffer.
+- [ ] Reset `packet.setLength(buffer.length)` before reusing a packet; or create a new packet.
+- [ ] Bound datagram sizes and handle truncated/invalid data.
+- [ ] Close the socket with `close()` or `try-with-resources` at end of lifecycle.
+- [ ] Never share one socket concurrently across threads calling `receive` or mutating timeout without clear ownership.
+- [ ] Distinguish timeouts from closed sockets, I/O failures, and invalid datagrams.
+- [ ] Test on both loopback and target deployment environments, as firewalls/sandboxes/network policies can interfere.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| `setSoTimeout(0)` là chờ 0 ms | **0 = vô hạn**, không phải non-blocking |
-| Giá trị âm có nghĩa vô hạn | `setSoTimeout(-1)` ném `IllegalArgumentException` |
-| Timeout tự đóng DatagramSocket | `SocketTimeoutException` **không** đóng socket |
-| Timeout là tổng thời gian của mọi lượt retry | Chỉ giới hạn **một lần receive** |
-| SO_TIMEOUT ảnh hưởng cả `send` | Không; không phải send timeout |
-| UDP không có phản hồi nghĩa là server chưa xử lý | Có thể request đã xử lý và response bị mất |
-| Có packet là đã đúng response | Cần correlation ID và kiểm tra nguồn/nội dung |
-| Reuse `DatagramPacket` không cần reset length | Message dài hơn có thể bị cắt |
-| Decode toàn bộ `packet.getData()` | Cần dùng **offset + length** |
-| Datagram dài bị cắt có thể nhận tiếp phần còn lại | Không giống TCP stream |
-| `SocketTimeoutException` đồng nghĩa thread bị interrupt | Timeout I/O không đòi hỏi `Thread.interrupt` |
-| NIO `DatagramChannel.receive` tự tuân thủ DatagramSocket SO_TIMEOUT | Đây là API khác, cần NIO/Selector phù hợp |
+| `setSoTimeout(0)` waits 0 ms | **0 = infinite**, not non-blocking |
+| Negative value means infinite | `setSoTimeout(-1)` throws `IllegalArgumentException` |
+| Timeout closes `DatagramSocket` automatically | `SocketTimeoutException` does **not** close the socket |
+| Timeout covers total time across all retries | It bounds only **one `receive` call** |
+| `SO_TIMEOUT` also applies to `send` | No; it is not a send timeout |
+| No UDP reply means server hasn't processed it | The request may have executed and the response been lost |
+| Receiving any packet means we got the right response | Requires correlation ID and source/content validation |
+| Reusing `DatagramPacket` needs no length reset | Longer subsequent messages may be truncated |
+| Decode all of `packet.getData()` | Must use **offset + length** |
+| A truncated datagram's rest can be fetched later | Not like a TCP stream |
+| `SocketTimeoutException` implies the thread was interrupted | I/O timeout does not require `Thread.interrupt` |
+| NIO `DatagramChannel.receive` follows `DatagramSocket` `SO_TIMEOUT` | Different API; requires NIO/`Selector` handling |
 
-## 12. Bài tập và đáp án
+## 12. Exercises and Answers
 
-**Câu 1.** Socket gọi `setSoTimeout(0)`, sau đó `receive(packet)` khi không có datagram. Nó có return ngay không?
+**Q1.** A socket calls `setSoTimeout(0)`, then `receive(packet)` when no datagram exists. Does it return immediately?
 
-**Câu 2.** Socket gọi `setSoTimeout(200)`, bị timeout ở lần đầu. Ứng dụng có được dùng **cùng socket** để nhận tiếp không?
+**Q2.** A socket calls `setSoTimeout(200)` and times out on the first receive. Can the application continue using **the same socket** to receive?
 
-**Câu 3.** Vì sao `setSoTimeout(1000)` không bảo đảm tổng thời gian một request có 5 lần retry chỉ là 1 giây?
+**Q3.** Why doesn't `setSoTimeout(1000)` guarantee a request with 5 retries takes at most 1 second total?
 
-**Câu 4.** Sau khi nhận `"ok"`, `packet.getLength() == 2`. Muốn nhận một message 100 byte bằng packet cũ, cần chú ý gì?
+**Q4.** After receiving `"ok"`, `packet.getLength() == 2`. To receive a 100-byte message using the old packet, what must you watch out for?
 
-**Câu 5.** Một hệ thống UDP nhận timeout khi đợi phản hồi của lệnh chuyển tiền. Có nên gửi lặp lại ngay mà không kiểm tra ID và trạng thái server?
+**Q5.** A UDP system times out waiting for a money-transfer response. Should it immediately resend without checking IDs and server state?
 
-**Câu 6.** Vì sao `new String(packet.getData(), UTF_8)` có thể làm bẩn kết quả?
+**Q6.** Why can `new String(packet.getData(), UTF_8)` corrupt the result?
 
-**Câu 7.** Nếu server UDP muốn ngừng thread đang bị chặn ở `receive`, gọi `close()` có tác dụng gì?
+**Q7.** If a UDP server wants to stop a thread blocked inside `receive`, what does calling `close()` do?
 
-**Câu 8.** Có thể dùng `DatagramSocket.setSoTimeout(...)` để trực tiếp giới hạn `DatagramChannel.receive(ByteBuffer)` trong non-blocking NIO không?
+**Q8.** Can `DatagramSocket.setSoTimeout(...)` be used directly to bound `DatagramChannel.receive(ByteBuffer)` in non-blocking NIO?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. `0` có nghĩa vô hạn; `receive` có thể chờ đến khi có gói hoặc lỗi/đóng socket.
-2. Được. `SocketTimeoutException` không đóng socket.
-3. Mỗi lượt `receive` có timeout riêng. Năm lượt có thể chờ tổng cộng gần 5 giây hoặc hơn; cần deadline toàn yêu cầu.
-4. Gọi `packet.setLength(buffer.length)` với buffer đủ lớn, hoặc tạo `DatagramPacket` mới. Không reset có thể khiến gói mới bị cắt.
-5. Không nên. Server có thể đã chuyển tiền nhưng phản hồi bị mất. Cần request ID, idempotency và quy tắc retry hữu hạn.
-6. Nó decode cả byte buffer, gồm bytes không thuộc datagram hiện tại. Dùng `getOffset()` và `getLength()`.
-7. `close()` đóng socket và đánh thức lời gọi receive đang bị chặn, thường bằng `SocketException`; không thể tiếp tục dùng socket đã đóng.
-8. Không. Với NIO non-blocking, cần dùng mô hình `DatagramChannel`/`Selector` hoặc cơ chế tương ứng.
+1. No. `0` means infinite; `receive` may block until a packet arrives or an error/socket close occurs.
+2. Yes. `SocketTimeoutException` does not close the socket.
+3. Each `receive` attempt has its own timeout. Five attempts can total nearly 5 seconds or more; a whole-request deadline is needed.
+4. Call `packet.setLength(buffer.length)` with a sufficiently large buffer, or create a new `DatagramPacket`. Not resetting can truncate the new packet.
+5. No. The server may have already transferred the money while the response was lost. Request IDs, idempotency, and bounded retry rules are required.
+6. It decodes the entire byte buffer, including bytes outside the current datagram. Use `getOffset()` and `getLength()`.
+7. `close()` closes the socket and wakes the blocked receive call, typically with `SocketException`; the closed socket cannot be reused.
+8. No. For non-blocking NIO, use `DatagramChannel`/`Selector` patterns or an equivalent mechanism.
 
-## Tài liệu tham khảo còn áp dụng
+## Reference Documentation Still Applicable
 
-- [Oracle Java SE 25 — DatagramSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): `setSoTimeout`, `getSoTimeout`, `receive`, `close` và các ngoại lệ.
-- [Oracle Java SE 25 — DatagramPacket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html): receive buffer, `setLength`, `getLength`, `getOffset`.
-- [Oracle Java SE 25 — SocketTimeoutException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketTimeoutException.html): timeout khi blocking socket operation.
-- [Oracle Java SE 25 — DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): datagram networking theo NIO.
-- [Oracle Java SE 25 — Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): multiplexing và timed readiness.
-- [Oracle Java SE 25 — System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): elapsed time và deadline.
-- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): mô hình datagram của UDP.
+- [Oracle Java SE 25 — DatagramSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html): `setSoTimeout`, `getSoTimeout`, `receive`, `close`, and exceptions.
+- [Oracle Java SE 25 — DatagramPacket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html): receive buffers, `setLength`, `getLength`, `getOffset`.
+- [Oracle Java SE 25 — SocketTimeoutException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketTimeoutException.html): timeout during blocking socket operations.
+- [Oracle Java SE 25 — DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): NIO-based datagram networking.
+- [Oracle Java SE 25 — Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): multiplexing and timed readiness.
+- [Oracle Java SE 25 — System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): elapsed time and deadlines.
+- [RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP's datagram model.

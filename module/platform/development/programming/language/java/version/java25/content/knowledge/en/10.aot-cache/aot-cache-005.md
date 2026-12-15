@@ -1,48 +1,48 @@
-# Chọn tải huấn luyện đại diện cho các đường chạy quan trọng
+# Selecting representative training loads for critical execution paths
 
-**AOT cache** của HotSpot trong Java 25 có thể giảm thời gian khởi động và warm-up bằng cách chuẩn bị trước một số dữ liệu tối ưu hóa từ lần chạy huấn luyện. Chất lượng cache phụ thuộc đáng kể vào **những đường chạy mà ứng dụng thực sự đi qua trong giai đoạn training**. Nếu chỉ gọi endpoint health một lần, cache có thể không phản ánh đường tạo đơn hàng, truy vấn dữ liệu, xử lý message hoặc các nhánh được dùng nhiều khi ứng dụng phục vụ người dùng.
+HotSpot's **AOT cache** in Java 25 can reduce startup and warm-up times by preparing certain optimization data ahead of time from a training run. Cache quality depends heavily on **which execution paths the application actually traverses during the training phase**. Calling only the health endpoint once may leave the cache failing to reflect order creation, data queries, message processing, or branches heavily used when serving users.
 
-Bài học thuộc chương **AOT cache** của lộ trình **Java 25** (`JAVA_VERSION_JAVA25`), với đề bài **“Chọn tải huấn luyện đại diện cho các đường chạy quan trọng”**. Nội dung tập trung vào cách chọn kịch bản, tỷ trọng tải, dữ liệu, thứ tự chạy và tiêu chí xác nhận training đủ đại diện trước khi tạo cache. Ví dụ dùng quy trình AOT hiện hành của JDK 25, ưu tiên cú pháp được đơn giản hóa bởi **JEP 514** và phân biệt với những cơ chế AOT/CDS cũ hoặc những tính năng preview/experimental không cần thiết.
+This lesson belongs to the **AOT cache** chapter of the **Java 25** (`JAVA_VERSION_JAVA25`) track, titled **“Selecting representative training loads for critical execution paths”**. The content focuses on selecting scenarios, load weights, data, execution order, and verification criteria to confirm training is sufficiently representative before building the cache. Examples use the current JDK 25 AOT workflow, preferring the simplified syntax of **JEP 514** and distinguishing it from legacy AOT/CDS mechanisms or unnecessary preview/experimental features.
 
-## 1. AOT cache giải quyết phần nào của startup?
+## 1. Which part of startup does the AOT cache solve?
 
-JVM thông thường cần tải class, phân tích bytecode, liên kết kiểu, khởi tạo một số cấu trúc runtime và thu thập profile khi ứng dụng bắt đầu chạy. Một số công việc có thể được chuẩn bị trước. **AOT cache** là container chứa artifacts do các tối ưu hóa ahead-of-time tạo ra; trong JDK 25, tài liệu launcher mô tả cache hiện chứa **Java classes và heap objects**. Cache giúp giảm công việc lúc startup/warm-up, nhưng **không phải native image, không phải snapshot toàn bộ heap ứng dụng đang chạy và không bảo đảm loại bỏ JIT**.
+A typical JVM must load classes, parse bytecode, link types, initialize runtime structures, and collect profiles when an application starts. Part of this work can be prepared ahead of time. The **AOT cache** is a container holding artifacts produced by ahead-of-time optimizations; in JDK 25, launcher documentation describes the cache as currently containing **Java classes and heap objects**. The cache reduces startup/warm-up work, yet **is not a native image, not a snapshot of the entire running application heap, and does not guarantee eliminating the JIT**.
 
-Quy trình triển khai có ba pha:
+The deployment workflow has three phases:
 
 ```mermaid
 flowchart LR
-    T["1. Training<br/>Chạy tải đại diện"] --> C["AOT configuration<br/>thống kê/metadata"]
-    C --> A["2. Assembly<br/>Tạo file cache .aot"]
-    A --> P["3. Production<br/>Khởi động với cache"]
-    P --> M["Đo startup, warm-up,<br/>latency và throughput"]
+    T["1. Training<br/>Run representative load"] --> C["AOT configuration<br/>statistics/metadata"]
+    C --> A["2. Assembly<br/>Create .aot cache file"]
+    A --> P["3. Production<br/>Boot with cache"]
+    P --> M["Measure startup, warm-up,<br/>latency, and throughput"]
 ```
 
-| Pha | Điều xảy ra | Câu hỏi cần trả lời |
+| Phase | What happens | Question to answer |
 | --- | --- | --- |
-| **Training** | JVM chạy ứng dụng với workload đã chọn và thu thập thông tin phục vụ tối ưu hóa | Đã kích hoạt các đường chạy cần tối ưu chưa? |
-| **Assembly** | JVM dùng dữ liệu training để tạo AOT cache | Cache có được tạo thành công cho đúng build/runtime không? |
-| **Production** | JVM khởi động và thử nạp cache | Cache có tương thích, được dùng và cải thiện SLO không? |
+| **Training** | JVM runs the app with the chosen workload and collects optimization info | Were the paths needing optimization exercised? |
+| **Assembly** | JVM uses training data to create the AOT cache | Was the cache created successfully for the exact build/runtime? |
+| **Production** | JVM starts and tries loading the cache | Is the cache compatible, used, and improving SLOs? |
 
-**Tải huấn luyện** không phải bài load test tìm giới hạn cực đại. Mục tiêu là làm cho JVM quan sát được **đúng class, object và đường xử lý quan trọng** trong một lần chạy có kiểm soát. Tăng request/s vô hạn không đồng nghĩa cache tốt hơn.
+**Training load** is not a load test to find peak capacity limits. The goal is letting the JVM observe **the right classes, objects, and critical processing paths** in a controlled run. Infinitely increasing requests/second does not mean a better cache.
 
-## 2. Tách AOT cache, CDS và AOT method profiling
+## 2. Separating AOT cache, CDS, and AOT method profiling
 
-Các thuật ngữ này liên quan nhưng không nên gộp thành một:
+These terms are related but should not be lumped together:
 
-| Cơ chế | Vai trò | Cần nhớ |
+| Mechanism | Role | Keep in mind |
 | --- | --- | --- |
-| **CDS (Class Data Sharing)** | Chia sẻ dữ liệu class đã chuẩn bị trước, giảm một phần công việc nạp class | Là nền tảng/ý tưởng có trước AOT cache; các archive CDS truyền thống có quy trình và giới hạn riêng |
-| **AOT cache** (JEP 483, JEP 514) | Container cho artifacts AOT; Java 25 có CLI thuận tiện hơn để training, assembly và dùng cache | Cache gắn với ứng dụng, JDK release, OS và CPU architecture |
-| **AOT method profiling** (JEP 515) | Làm method-execution profiles từ lần chạy trước có sẵn ngay khi JVM khởi động để JIT có thông tin sớm hơn | Đây là cải tiến profiling liên quan AOT; không được hiểu là ứng dụng đã được biên dịch thành native executable |
+| **CDS (Class Data Sharing)** | Shares pre-processed class data, reducing part of class-loading work | A predecessor foundation/concept to AOT cache; traditional CDS archives have their own workflow and limits |
+| **AOT cache** (JEP 483, JEP 514) | Container for AOT artifacts; Java 25 offers more ergonomic CLI for training, assembly, and usage | Cache is tied to application, JDK release, OS, and CPU architecture |
+| **AOT method profiling** (JEP 515) | Makes method-execution profiles from a prior run available as soon as the JVM starts so the JIT gets earlier info | A profiling improvement tied to AOT; must not be mistaken for compiling the app into a native executable |
 
-JEP 514 giúp đơn giản hóa lệnh tạo cache cho use case thông thường. JEP 515 cải thiện việc sử dụng method profiles sẵn có lúc khởi động. Khi lập kế hoạch training, vẫn cần kiểm tra tài liệu JDK 25 và log thực tế để biết artifacts nào được tạo/nạp trong cấu hình đang dùng. Không tự suy ra rằng một file cache chứa mọi loại profile hoặc mã máy đã biên dịch.
+JEP 514 simplifies cache creation commands for common use cases. JEP 515 improves availability of method profiles at startup. When planning training, always consult JDK 25 documentation and actual logs to see which artifacts are created/loaded in your configuration. Do not assume a cache file contains every kind of profile or pre-compiled machine code.
 
-## 3. Bắt đầu từ câu hỏi sản phẩm và dữ liệu vận hành
+## 3. Start from product questions and operational data
 
-Đừng chọn training workload chỉ từ tên controller hoặc danh sách endpoint. Trước tiên, hãy xác định **đường chạy nào ảnh hưởng tới startup readiness, time-to-first-useful-request và trải nghiệm của người dùng**.
+Do not pick a training workload just from controller names or an endpoint list. First identify **which paths affect startup readiness, time-to-first-useful-request, and user experience**.
 
-Ví dụ một ứng dụng bán hàng:
+Example of an e-commerce application:
 
 ```text
 Application startup
@@ -65,62 +65,62 @@ Async/background paths
   -> scheduled reconciliation
 ```
 
-Thu thập bằng chứng từ môi trường staging/production đã được phép quan sát:
+Gather evidence from authorized staging/production observability:
 
-- **Tần suất:** request rate theo route, message rate theo loại event, tần suất scheduled jobs.
-- **Độ quan trọng:** SLO, luồng doanh thu, thao tác quản trị quan trọng, luồng phục hồi.
-- **Độ trễ:** p50/p95/p99 và thời gian đến readiness/first useful request.
-- **Lỗi và nhánh thay thế:** validation failure, cache miss, dependency timeout, retry và fallback.
-- **Tải lúc khởi động:** cấu hình, schema metadata, repository mapping, serializer, client initialization.
-- **Thành phần được nạp theo điều kiện:** feature flag, tenant configuration, plugin/module tùy chọn.
+- **Frequency:** request rate per route, message rate per event type, scheduled job cadence.
+- **Criticality:** SLOs, revenue flows, critical admin actions, recovery flows.
+- **Latency:** p50/p95/p99 and time to readiness/first useful request.
+- **Errors and alternative branches:** validation failure, cache miss, dependency timeout, retry, and fallback.
+- **Startup load:** configuration, schema metadata, repository mappings, serializers, client initialization.
+- **Conditionally loaded components:** feature flags, tenant configurations, optional plugins/modules.
 
-JFR, application metrics, traces và log có cấu trúc có thể giúp nhận diện các đường chạy. Dữ liệu quan sát dùng để **lập danh sách và tỷ trọng**, không phải sao chép payload thật hoặc thông tin bí mật vào môi trường training.
+JFR, application metrics, traces, and structured logs can help identify execution paths. Observational data is used to **build the inventory and weights**, not to copy real payloads or secrets into the training environment.
 
-## 4. Lập danh mục critical paths
+## 4. Cataloging critical paths
 
-Một **critical path** là một chuỗi xử lý có ý nghĩa về nghiệp vụ hoặc vận hành. Nó có thể đi qua nhiều class, module, dependency và nhánh điều kiện. Nên lập danh mục trước khi viết script training:
+A **critical path** is a processing sequence that is meaningful operationally or for business logic. It may cross multiple classes, modules, dependencies, and conditional branches. Catalog them before writing training scripts:
 
-| Mã | Đường chạy | Tần suất/ưu tiên | Vì sao quan trọng? | Bằng chứng cần thấy |
+| ID | Execution path | Frequency/priority | Why important? | Evidence needed |
 | --- | --- | --- | --- | --- |
-| P01 | Startup → readiness | Mọi lần khởi động | Ảnh hưởng thời gian scale/rollout | Ứng dụng ready, các thành phần nền đã khởi tạo |
-| P02 | Đọc catalog phổ biến | Cao | Đường request có lưu lượng lớn | Controller/service/repository/serializer đã được kích hoạt |
-| P03 | Tạo đơn hàng thành công | Cao, tác động nghiệp vụ cao | Critical path chính | Validation, inventory, persistence, event publish |
-| P04 | Tạo đơn hàng bị từ chối | Trung bình, quan trọng cho độ tin cậy | Nhánh lỗi phổ biến | Exception mapping, error response |
-| P05 | Consumer xử lý OrderCreated | Theo message rate | Đường async sau request | Deserializer, listener, transaction, handler |
-| P06 | Dependency chậm hoặc timeout | Thấp hơn nhưng ảnh hưởng SLO | Cần kiểm tra fallback/retry | Timeout, error branch, retry policy |
-| P07 | Reconciliation định kỳ | Theo lịch | Có thể không xuất hiện trong HTTP traffic | Scheduler và batch logic |
-| P08 | Admin/report export | Thấp hoặc theo đợt | Có thể dùng code path khác | Query, mapping, streaming/export |
+| P01 | Startup → readiness | Every startup | Impacts scaling/rollout time | App ready, background components initialized |
+| P02 | Popular catalog reads | High | High-traffic request path | Controller/service/repository/serializer triggered |
+| P03 | Successful order creation | High, high business impact | Primary critical path | Validation, inventory, persistence, event publish |
+| P04 | Rejected order creation | Medium, key for reliability | Common error branch | Exception mapping, error response |
+| P05 | Consumer handles OrderCreated | Per message rate | Async path following request | Deserializer, listener, transaction, handler |
+| P06 | Slow or timed-out dependency | Lower but affects SLO | Needs fallback/retry coverage | Timeout, error branch, retry policy |
+| P07 | Periodic reconciliation | Scheduled | May never appear in HTTP traffic | Scheduler and batch logic |
+| P08 | Admin/report export | Low or periodic | May use distinct code paths | Query, mapping, streaming/export |
 
-Không phải mọi đường chạy đều phải có cùng trọng số. Một đường rất hiếm nhưng có rủi ro lớn (ví dụ khởi tạo tenant mới hoặc phục hồi message) có thể cần một lượt training riêng để class và branch liên quan được kích hoạt.
+Not every path needs equal weight. A rare yet high-risk path (such as onboarding a new tenant or recovering messages) may warrant a dedicated training iteration so its classes and branches get activated.
 
-### Phân hạng thực dụng
+### Pragmatic prioritization
 
-| Nhóm | Tiêu chí | Cách đưa vào training |
+| Group | Criteria | How to include in training |
 | --- | --- | --- |
-| **Must-cover** | Ảnh hưởng trực tiếp startup/readiness hoặc luồng nghiệp vụ cốt lõi | Bắt buộc xuất hiện trong mỗi training run |
-| **High-value** | Tần suất cao hoặc ảnh hưởng p95/p99 đáng kể | Lặp theo tỷ trọng tải dự kiến |
-| **Risk path** | Ít gặp nhưng quan trọng với recovery/failure/security | Kích hoạt có kiểm soát ít nhất một lần nếu có thể |
-| **Optional/cold** | Tác vụ hiếm, module tùy chọn, admin | Chỉ thêm nếu ứng dụng thực tế cần tối ưu hoặc có ngân sách |
+| **Must-cover** | Directly affects startup/readiness or core business flows | Mandatory in every training run |
+| **High-value** | High frequency or significant impact on p95/p99 | Repeat according to expected load share |
+| **Risk path** | Uncommon yet vital for recovery/failure/security | Trigger controlled execution at least once if possible |
+| **Optional/cold** | Rare tasks, optional modules, admin | Include only if actually needing optimization or within budget |
 
-**Code coverage không đồng nghĩa AOT training coverage.** Một test suite có thể chạy qua nhiều dòng lệnh nhưng chưa tạo workload, object graph hoặc phân bố thực thi tương tự production. Ngược lại, training run không thay thế unit/integration/security tests và không chứng minh nghiệp vụ đúng.
+**Code coverage does not equal AOT training coverage.** A test suite might touch many lines of code without creating workloads, object graphs, or execution distributions similar to production. Conversely, a training run does not replace unit/integration/security tests and does not prove business correctness.
 
-## 5. Chọn tỷ trọng tải thay vì chỉ gọi mỗi endpoint một lần
+## 5. Selecting load weights instead of calling each endpoint once
 
-Một workload đại diện phải gần với **phân bố sử dụng thật** ở mức cần thiết. Nếu production có 70% đọc catalog, 20% tạo đơn và 10% tra cứu trạng thái, training không nên chạy mỗi luồng đúng một lần rồi coi ba luồng có trọng số ngang nhau.
+A representative workload should match the **real usage distribution** closely enough. If production has 70% catalog reads, 20% order creations, and 10% status lookups, training should not run each flow exactly once and treat all three as equally weighted.
 
-Ví dụ workload mix cho một lần training:
+Example workload mix for a training run:
 
-| Kịch bản | Tỷ trọng mục tiêu minh họa | Lượt trong 1.000 thao tác |
+| Scenario | Illustrative target share | Runs in 1,000 operations |
 | --- | ---: | ---: |
-| Đọc catalog | 70% | 700 |
-| Tạo đơn thành công | 20% | 200 |
-| Tra cứu trạng thái | 8% | 80 |
-| Tạo đơn bị từ chối có kiểm soát | 1% | 10 |
+| Catalog reads | 70% | 700 |
+| Successful order creations | 20% | 200 |
+| Status lookups | 8% | 80 |
+| Controlled rejected orders | 1% | 10 |
 | Dependency timeout/fallback | 1% | 10 |
 
-Đây là **số giả định để minh họa cách chia tải**, không phải tỷ lệ khuyến nghị cho mọi ứng dụng. Thay bằng số đo thực tế, đồng thời giữ các đường bắt buộc/risk path có ít nhất một số lần chạy đủ để kích hoạt code liên quan.
+These are **hypothetical numbers illustrating load splitting**, not recommended ratios for every application. Replace them with real measurements while keeping mandatory/risk paths running enough times to trigger relevant code.
 
-Nếu muốn biểu diễn tỷ trọng bằng một điểm ưu tiên, có thể dùng:
+If you want to express weight as a priority score, you can use:
 
 \[
 \text{priority(path)} =
@@ -129,21 +129,21 @@ Nếu muốn biểu diễn tỷ trọng bằng một điểm ưu tiên, có th�
 \text{startup relevance}
 \]
 
-Các hệ số là đánh giá nội bộ, không phải công thức của JVM. Dùng chúng để **xếp thứ tự thiết kế workload**, không biến thành mục tiêu tối ưu toán học thiếu bằng chứng.
+These coefficients are internal judgments, not a JVM formula. Use them to **order workload design**, rather than turning them into an unverified mathematical optimization target.
 
-### Vì sao không lặp một request duy nhất hàng triệu lần?
+### Why not repeat a single request millions of times?
 
-- Nó có thể làm profile lệch mạnh về một đường duy nhất.
-- Cache có thể thiếu class/object của các module hoặc nhánh khác.
-- Training kéo dài và tốn tài nguyên mà không cải thiện tính đại diện.
-- Nếu request có side effect, có thể tạo dữ liệu rác hoặc gửi tác vụ lặp.
-- Tải nhân tạo có thể làm nóng cache nghiệp vụ hoặc dependency theo cách không giống lần khởi động production.
+- It can heavily skew profiles toward a single path.
+- The cache may miss classes/objects of other modules or branches.
+- Training drags on and consumes resources without improving representativeness.
+- If the request has side effects, it can create junk data or trigger duplicate tasks.
+- Artificial load can warm business caches or dependencies in ways unlike a production boot.
 
-Nên chọn **tập kịch bản nhỏ nhưng có trọng số hợp lý**, lặp đủ để ổn định các thống kê cần thiết và có giới hạn thời gian/tải rõ ràng.
+Pick a **small set of scenarios with sensible weights**, repeated enough to stabilize needed statistics with clear time/load bounds.
 
-## 6. Bao phủ cả startup, warm-up và đường chạy sau readiness
+## 6. Covering startup, warm-up, and post-readiness paths
 
-Đừng chỉ chọn request xảy ra sau khi ứng dụng đã warm. Một workload tốt thường có ba lớp:
+Do not pick only requests that happen after the application is already warm. A good workload typically has three layers:
 
 ```mermaid
 flowchart TD
@@ -155,97 +155,97 @@ flowchart TD
     F --> G["Stop training and assemble cache"]
 ```
 
-| Giai đoạn | Cần kích hoạt | Mục đích |
+| Phase | What to trigger | Purpose |
 | --- | --- | --- |
-| Cold start | Application bootstrap, configuration, DI, ORM/serializer metadata, client setup | Quan sát các lớp và object cần lúc khởi động |
-| Readiness | Health/readiness logic, kết nối dependency bắt buộc | Phản ánh thời điểm instance sẵn sàng nhận traffic |
-| Warm-up | Những request đầu tiên của các critical paths | Kích hoạt class/object chưa xuất hiện lúc startup |
-| Steady-state | Mix request/message gần phân bố thực tế | Bao phủ luồng xử lý quan trọng khi có tải |
-| Background | Scheduled job, consumer, async worker quan trọng | Tránh bỏ sót code chỉ chạy ngoài HTTP request |
+| Cold start | Application bootstrap, configuration, DI, ORM/serializer metadata, client setup | Observe classes and objects needed at startup |
+| Readiness | Health/readiness logic, mandatory dependency connections | Reflect when an instance is ready for traffic |
+| Warm-up | Early requests along critical paths | Activate classes/objects absent during startup |
+| Steady-state | Request/message mix near real distribution | Cover key processing flows under load |
+| Background | Important scheduled jobs, consumers, async workers | Avoid missing code executing outside HTTP requests |
 
-**Không dùng một vòng lặp warm-up giả làm đại diện cho toàn bộ traffic.** Nếu một module chỉ được khởi tạo khi nhận message, training phải phát message thử và cho consumer xử lý. Nếu một tính năng chỉ bật ở một nhóm tenant, dùng fixture đại diện cho cấu hình đó.
+**Do not use a fake warm-up loop as a proxy for all traffic.** If a module only initializes upon receiving a message, training must publish a test message and let the consumer handle it. If a feature is only enabled for certain tenants, use fixtures representing that configuration.
 
-### Lưu ý về cache lạnh và cache nghiệp vụ
+### Note on cold caches and business caches
 
-Training thường nên tái hiện điều kiện khởi động cần tối ưu. Nếu ứng dụng có Redis, local cache hoặc database buffer cache, hãy ghi rõ trạng thái của chúng. Một training run bắt đầu với cache nghiệp vụ đã được làm nóng có thể bỏ qua đường cache miss quan trọng; ngược lại, xóa cache trong khi chạy có thể gây tải không thực tế. Không cần ép mọi cache luôn cold: hãy chọn trạng thái tương ứng với mục tiêu và vận hành thật.
+Training should generally reproduce the startup conditions you want to optimize. If the app uses Redis, local caches, or database buffer caches, explicitly note their state. A training run starting with already-warm business caches may skip important cache-miss paths; conversely, flushing caches mid-run can cause unrealistic load. You do not have to force every cache cold: choose states matching your target and real operations.
 
-## 7. Bao phủ biến thể dữ liệu và nhánh xử lý
+## 7. Covering data variants and processing branches
 
-Một endpoint có thể dẫn đến nhiều đường code tùy dữ liệu. Training chỉ dùng một fixture duy nhất có thể bỏ sót serializer, validator, mapper hoặc nhánh nghiệp vụ quan trọng.
+One endpoint can lead to different code paths depending on data. Training with a single fixture can miss important serializers, validators, mappers, or business branches.
 
-Ví dụ cho `POST /orders`:
+Example for `POST /orders`:
 
-| Biến thể | Vì sao cần cân nhắc? | Cách đưa vào training |
+| Variant | Why consider? | How to include in training |
 | --- | --- | --- |
-| Đơn một mặt hàng | Đường phổ biến, payload nhỏ | Dùng thường xuyên theo traffic mix |
-| Đơn nhiều mặt hàng | Collection/mapping và tính tổng | Có một số lần chạy đại diện |
-| Có mã giảm giá | Nhánh pricing/tax khác | Dùng coupon test hợp lệ |
-| Hàng hết tồn | Nhánh từ chối/compensation | Kích hoạt một số lần có kiểm soát |
-| Khách hàng mới | Có thể kích hoạt khởi tạo profile | Fixture mới, không dùng PII thật |
-| Khách hàng hiện hữu | Đường truy vấn/cache khác | Dùng dữ liệu seed đã xác định |
-| Payload thiếu/sai | Validation và error mapping | Gửi request lỗi có chủ đích |
-| Dependency timeout | Retry/fallback/exception path | Stub dependency để tránh chờ lâu hoặc làm hỏng hệ thống |
+| Single-item order | Common path, small payload | Use frequently in traffic mix |
+| Multi-item order | Collection/mapping and summation | Run several representative iterations |
+| With discount code | Different pricing/tax branch | Use valid test coupons |
+| Out-of-stock item | Rejection/compensation branch | Trigger a controlled number of times |
+| New customer | May trigger profile initialization | Fresh fixture, no real PII |
+| Existing customer | Different query/cache path | Use deterministic seeded data |
+| Missing/invalid payload | Validation and error mapping | Intentionally send invalid requests |
+| Dependency timeout | Retry/fallback/exception path | Stub dependency to avoid long waits or system damage |
 
-Không cần tạo mọi tổ hợp dữ liệu. Chọn các biến thể kích hoạt **những nhánh code có ý nghĩa**, dựa trên production telemetry, test coverage và thay đổi trong phiên bản ứng dụng.
+You do not need every data combination. Pick variants activating **meaningful code branches**, guided by production telemetry, test coverage, and changes in the application release.
 
-### Dữ liệu training phải an toàn và tái lập
+### Training data must be safe and reproducible
 
-- Dùng dữ liệu tổng hợp hoặc đã khử định danh; không lấy nguyên payload chứa PII/credential từ production.
-- Giữ seed và version fixture để các lần training có thể tái tạo.
-- Tách tenant, order ID, event ID theo namespace test để không va chạm dữ liệu.
-- Đặt giới hạn số bản ghi và thời gian lưu; dọn fixture theo quy trình của môi trường thử.
-- Không đưa access token, private key, password, session cookie hoặc secret vào file cấu hình training.
+- Use synthetic or de-identified data; never pull raw payloads containing PII/credentials from production.
+- Version and seed fixtures so training runs are reproducible.
+- Isolate tenants, order IDs, and event IDs in test namespaces to avoid data collisions.
+- Cap record counts and retention; clean up fixtures per test-environment procedures.
+- Never put access tokens, private keys, passwords, session cookies, or secrets in training configs.
 
-Mục tiêu là **phân bố và cấu trúc dữ liệu giống thực tế**, không cần mang dữ liệu nhạy cảm thật vào training.
+The goal is **realistic data distribution and structure**, without bringing real sensitive data into training.
 
-## 8. Thiết kế workload cho async, message và scheduled jobs
+## 8. Designing workloads for async, messaging, and scheduled jobs
 
-Một ứng dụng server thường không chỉ có HTTP. Nếu training chỉ chạy endpoint, các lớp consumer, serializer, retry handler và scheduled jobs có thể không được kích hoạt.
+A server application rarely handles only HTTP. If training runs only endpoints, consumer, serializer, retry handler, and scheduled job classes may remain untriggered.
 
-| Loại workload | Ví dụ | Cách huấn luyện |
+| Workload type | Example | How to train |
 | --- | --- | --- |
-| Message consumer | `OrderCreated`, `PaymentAuthorized` | Publish message test vào broker sandbox và đợi handler hoàn tất |
-| Async executor | Gửi email, tạo invoice, cập nhật search index | Chờ task hoàn tất với timeout, xác minh worker thực sự chạy |
-| Scheduled job | Reconciliation, cleanup, daily report | Gọi entry point được hỗ trợ hoặc cấu hình lịch ngắn trong profile training |
-| Retry/recovery | Dependency tạm lỗi, message redelivery | Dùng stub có kịch bản thất bại hữu hạn, không tạo vòng retry vô hạn |
-| Batch processing | Import/export dữ liệu | Dùng batch fixture có kích thước và phân bố đại diện |
+| Message consumer | `OrderCreated`, `PaymentAuthorized` | Publish test messages to sandbox broker and wait for handler completion |
+| Async executor | Sending email, generating invoice, updating search index | Wait for task completion with timeout, verify worker actually ran |
+| Scheduled job | Reconciliation, cleanup, daily report | Invoke supported entry points or configure short intervals in training profile |
+| Retry/recovery | Transient dependency failure, message redelivery | Use stubs with bounded failure scripts; avoid infinite retry loops |
+| Batch processing | Data import/export | Use batch fixtures with representative size and distribution |
 
-**Không chỉ publish message rồi kết thúc training ngay.** Cần xác nhận consumer đã nhận và chạy đến các đoạn code dự định. Dùng correlation ID/test marker để theo dõi; đợi queue drain hoặc completion signal có timeout.
+**Do not simply publish messages and end training immediately.** Confirm the consumer received them and reached the intended code paths. Track via correlation IDs/test markers; wait for queue drain or completion signals with timeouts.
 
-Với message broker bên ngoài, training cần:
+With external message brokers, training needs:
 
-1. Broker/namespace riêng cho môi trường huấn luyện.
-2. Consumer group hoặc subscription riêng, tránh ảnh hưởng consumer thật.
-3. Message ID và partition/key test ổn định để tái lập.
-4. Xác minh retry/dead-letter behavior không tạo vô hạn.
-5. Chỉ kết thúc training sau khi những luồng bắt buộc đã được xử lý.
+1. Dedicated broker/namespace for the training environment.
+2. Dedicated consumer group or subscription to avoid interfering with real consumers.
+3. Stable test message IDs and partitions/keys for reproducibility.
+4. Verification that retry/dead-letter behavior does not loop endlessly.
+5. Ending training only after mandatory flows finish processing.
 
-Không tạo training workload bằng cách phát message vào topic production. Không để listener gửi email, thanh toán hoặc tạo giao dịch bên ngoài trong một training run nếu không có sandbox/stub và cơ chế chống lặp.
+Do not generate training load by publishing messages to production topics. Never let listeners send real emails, process payments, or create external transactions during a training run without sandboxes/stubs and deduplication safeguards.
 
-## 9. Bảo vệ side effects và tính idempotent của training
+## 9. Protecting against side effects and ensuring training idempotency
 
-Training chạy **ứng dụng thật**, nên mọi side effect trong code có thể xảy ra. Các thao tác như thanh toán, gửi email/SMS, tạo shipment, ghi audit, phát message hoặc xóa dữ liệu cần được kiểm soát.
+Training runs the **real application**, so any side effects in code can execute. Actions like payments, emails/SMS, shipment creation, audit logging, event publishing, or data deletion must be controlled.
 
-| Side effect | Biện pháp cho môi trường training |
+| Side effect | Safeguard for training environment |
 | --- | --- |
-| Thanh toán/hoàn tiền | Payment sandbox hoặc mock provider; dùng test merchant |
-| Email/SMS/push | Mail sink, fake gateway hoặc chặn outbound có chủ đích |
-| Tạo đơn/giao dịch | Database test riêng, namespace dữ liệu riêng, cleanup |
-| Publish event | Broker sandbox, topic test, consumer test |
-| Gọi API đối tác | Stub server hoặc sandbox endpoint được cấp quyền |
-| Gửi webhook | Endpoint giả lập, không dùng URL khách hàng thật |
-| Xóa/đồng bộ dữ liệu | Fixture cô lập, dry-run hoặc test database |
-| Ghi log/audit | Redaction và retention ngắn, không chứa secret/PII |
+| Payment/refund | Payment sandbox or mock provider; use test merchant |
+| Email/SMS/push | Mail sink, fake gateway, or intentional outbound blocking |
+| Order/transaction creation | Dedicated test database, isolated data namespace, cleanup |
+| Event publishing | Sandbox broker, test topic, test consumer |
+| Partner API calls | Stub server or authorized sandbox endpoint |
+| Webhooks | Mock endpoint, never real customer URLs |
+| Data deletion/sync | Isolated fixtures, dry-run, or test database |
+| Audit/logging | Redaction and short retention, free of secrets/PII |
 
-Training workload nên có **tính idempotent** hoặc có thể reset. Nếu một lệnh được gửi lại khi script retry, nó không được tạo thêm khoản thanh toán, gửi thông báo thật hoặc xóa dữ liệu thật. Đây là điều kiện an toàn của workload, không phải tính năng mà AOT cache cung cấp.
+Training workloads should be **idempotent** or resettable. If a command is re-sent during script retries, it must not create extra charges, send real notifications, or delete real data. This is a workload safety requirement, not a feature provided by the AOT cache.
 
-### Phân biệt profile training với môi trường production
+### Distinguishing the training profile from production
 
-Có thể dùng cùng artifact và cùng loại cấu hình ứng dụng, nhưng dependency endpoint, credentials và dữ liệu phải là **bản sandbox tương ứng**. Hãy giữ các khác biệt cần thiết được ghi lại để biết cache đã được huấn luyện với thành phần nào. Không vô tình tạo cache từ một classpath hoặc feature flag khác với bản production dự định chạy.
+You can use the same artifact and application config structure, yet dependency endpoints, credentials, and data must be **corresponding sandbox versions**. Document required differences so you know which components the cache was trained against. Do not accidentally build a cache from a classpath or feature-flag set different from the intended production deployment.
 
-## 10. Lập kịch bản training có trọng số
+## 10. Writing a weighted training script
 
-Một kịch bản nên có cấu trúc dễ review:
+A scenario plan should be structured for easy review:
 
 ```yaml
 training:
@@ -280,257 +280,257 @@ training:
     dataIsSynthetic: true
 ```
 
-Đây là **mẫu kế hoạch**, không phải file cấu hình được JVM đọc trực tiếp. Trường `weight` là tỷ trọng do script/load generator diễn giải; JVM không tự đọc YAML này. Tách kế hoạch workload khỏi các option AOT để người review hiểu **đường nào chạy, tại sao chạy và có side effect gì**.
+This is a **plan template**, not a config file read directly by the JVM. The `weight` field is interpreted by your script/load generator; the JVM does not read this YAML. Separating the workload plan from AOT flags lets reviewers see **which paths run, why they run, and what side effects exist**.
 
-Mỗi kịch bản nên khai báo:
+Each scenario should declare:
 
-- **Precondition:** trạng thái dữ liệu, tenant, feature flag, dependency.
-- **Action:** request/message/job sẽ được kích hoạt.
-- **Expected completion:** response, handler completion hoặc trạng thái test.
-- **Weight/repetition:** tỷ trọng hoặc số lượt dự kiến.
-- **Timeout:** giới hạn chờ cho đường sync/async.
-- **Side effects:** nơi ghi dữ liệu, gửi message hoặc gọi dịch vụ ngoài.
-- **Evidence:** log marker, trace, counter hoặc test result xác nhận đã chạy.
+- **Precondition:** data state, tenant, feature flag, dependencies.
+- **Action:** request/message/job to trigger.
+- **Expected completion:** response, handler completion, or test status.
+- **Weight/repetition:** intended share or iteration count.
+- **Timeout:** wait limit for sync/async paths.
+- **Side effects:** where data is written, messages sent, or external services called.
+- **Evidence:** log markers, traces, counters, or test results confirming execution.
 
-## 11. Đo lường độ đại diện: đủ đường chạy và đúng tỷ trọng
+## 11. Measuring representativeness: sufficient paths and proper weights
 
-Sau một training run, hãy xác minh **kịch bản nào thực sự hoàn tất** thay vì chỉ nhìn vào script đã chạy.
+After a training run, verify **which scenarios actually completed** instead of merely checking that the script ran.
 
-### Ma trận coverage của workload
+### Workload coverage matrix
 
-| Nhóm | Có trong kế hoạch? | Đã chạy? | Hoàn tất? | Ghi chú |
+| Group | In plan? | Executed? | Completed? | Notes |
 | --- | --- | --- | --- | --- |
-| Startup/readiness | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Read catalog | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Create order success | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Validation failure | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Dependency fallback | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Message consumer | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
-| Background/scheduled | Chưa đánh giá | Chưa đo | Chưa đo | Chưa có bằng chứng |
+| Startup/readiness | Not evaluated | Not measured | Not measured | No evidence yet |
+| Read catalog | Not evaluated | Not measured | Not measured | No evidence yet |
+| Create order success | Not evaluated | Not measured | Not measured | No evidence yet |
+| Validation failure | Not evaluated | Not measured | Not measured | No evidence yet |
+| Dependency fallback | Not evaluated | Not measured | Not measured | No evidence yet |
+| Message consumer | Not evaluated | Not measured | Not measured | No evidence yet |
+| Background/scheduled | Not evaluated | Not measured | Not measured | No evidence yet |
 
-Không đánh dấu **PASS** chỉ vì HTTP client nhận status 200. Với async flow, phải có bằng chứng listener đã chạy; với batch, phải có kết quả batch hoàn tất; với retry, phải xác nhận đã đi vào nhánh mong muốn.
+Do not mark **PASS** merely because an HTTP client got status 200. For async flows, verify the listener ran; for batches, verify batch completion; for retries, confirm the intended branch executed.
 
-### Các chỉ số nên lưu
+### Metrics to record
 
-- Số lượt chạy theo path và tỷ trọng thực tế so với mục tiêu.
-- Tỷ lệ kịch bản hoàn tất, timeout và lỗi ngoài dự kiến.
-- Số loại class/module/serializer/client được kích hoạt (dựa trên công cụ quan sát phù hợp).
-- Thời gian training, CPU, heap và lượng dữ liệu test phát sinh.
-- Build ID, JDK vendor/build, OS/CPU, classpath/module path và feature flags.
+- Run counts per path and actual shares vs. target.
+- Completion, timeout, and unexpected error rates across scenarios.
+- Categories of classes/modules/serializers/clients activated (using appropriate observability tools).
+- Training duration, CPU, heap, and volume of test data generated.
+- Build ID, JDK vendor/build, OS/CPU, classpath/module path, and feature flags.
 
-Coverage là **bằng chứng hỗ trợ**, không có một ngưỡng phần trăm class chung bảo đảm cache tối ưu. Hãy ưu tiên coverage của critical paths và tính nhất quán giữa các lần training.
+Coverage is **supporting evidence**; there is no universal class-percentage threshold guaranteeing an optimal cache. Prioritize critical-path coverage and consistency across training runs.
 
-## 12. Quy trình AOT cache đúng với JDK 25
+## 12. Proper AOT cache workflow with JDK 25
 
-### Cách gọn cho use case thông thường (JEP 514)
+### Concise workflow for common cases (JEP 514)
 
-Với một ứng dụng chạy từ JAR, có thể bắt đầu training bằng:
+For an application launched from a JAR, start training with:
 
 ```bash
 java -XX:AOTCacheOutput=shop.aot -jar shop.jar
 ```
 
-Khi option `-XX:AOTCacheOutput` được chỉ định và `AOTMode` không bị đặt khác, mode mặc định `auto` chuyển sang **record**. JVM chạy ứng dụng để thu thập dữ liệu training. Với cache output, JVM sẽ khởi chạy tiến trình JVM thứ hai cho pha **assembly** sau khi recording kết thúc.
+When `-XX:AOTCacheOutput` is specified and `AOTMode` is not overridden, default `auto` mode switches to **record**. The JVM runs the application to gather training data. With cache output set, the JVM launches a second JVM process for the **assembly** phase after recording ends.
 
-Để kết thúc training có kiểm soát khi ứng dụng vẫn chạy:
+To end training in a controlled way while the application is still running:
 
 ```bash
 jcmd -l
 jcmd <pid> AOT.end_recording
 ```
 
-Thay `<pid>` bằng PID của JVM training. Lệnh `AOT.end_recording` dừng việc ghi và lưu kết quả vào file được chỉ định bởi `-XX:AOTCacheOutput` (và/hoặc `-XX:AOTConfiguration`). Chạy `jcmd` trên cùng máy, bằng user/group đủ quyền điều khiển tiến trình. Kiểm tra log của tiến trình assembly và file cache được tạo.
+Replace `<pid>` with the training JVM's PID. `AOT.end_recording` stops recording and saves results to the file specified by `-XX:AOTCacheOutput` (and/or `-XX:AOTConfiguration`). Run `jcmd` on the same machine under a user/group authorized to control the process. Check assembly process logs and the generated cache file.
 
-Sau đó chạy production với cache:
+Then run production with the cache:
 
 ```bash
 java -XX:AOTMode=auto -XX:AOTCache=shop.aot -jar shop.jar
 ```
 
-Ở `auto`, JVM sẽ thử nạp cache; nếu không tương thích, nó có thể tiếp tục chạy không dùng cache. Đây là chế độ phù hợp cho production khi cần ứng dụng tiếp tục hoạt động ngay cả khi cache không dùng được.
+In `auto`, the JVM tries loading the cache; if incompatible, it can continue without the cache. This mode fits production when the application must keep operating even if the cache cannot be used.
 
-### Quy trình tách config và assembly khi cần kiểm soát riêng
+### Split configuration and assembly workflow when separate control is needed
 
-Nếu muốn lưu file cấu hình training riêng rồi tạo cache ở một bước độc lập:
+If you want to store the training configuration separately and build the cache in an independent step:
 
 ```bash
-# 1. Training: chạy workload, giữ PID để điều khiển kết thúc.
+# 1. Training: run workload, keep PID to control shutdown.
 java -XX:AOTMode=record \
      -XX:AOTConfiguration=shop.aotconfig \
      -jar shop.jar
 
-# 2. Kết thúc training, ghi file cấu hình.
+# 2. End training, write configuration file.
 jcmd <pid> AOT.end_recording
 
-# 3. Assembly: JVM tạo cache từ config, không chạy ứng dụng.
+# 3. Assembly: JVM builds cache from config without running app.
 java -XX:AOTMode=create \
      -XX:AOTConfiguration=shop.aotconfig \
      -XX:AOTCache=shop.aot \
      -jar shop.jar
 
-# 4. Production: sử dụng cache.
+# 4. Production: use the cache.
 java -XX:AOTMode=auto \
      -XX:AOTCache=shop.aot \
      -jar shop.jar
 ```
 
-Ở pha `create`, ứng dụng **không được thực thi**; JVM đọc file configuration và ghi artifacts vào cache. Chỉ dùng cách tách pha khi có lý do kiểm soát quy trình/build pipeline; với use case thông thường, `-XX:AOTCacheOutput` giúp giảm số bước.
+In the `create` phase, the application **is not executed**; the JVM reads the configuration file and writes artifacts to the cache. Use split phases only when pipeline/process control requires it; for common cases, `-XX:AOTCacheOutput` reduces steps.
 
-### Khi nào dùng `AOTMode=on`?
+### When to use `AOTMode=on`?
 
-`on` là chế độ **fail-fast**: nếu cache không thể nạp, JVM báo lỗi và dừng. Hữu ích trong CI/staging để phát hiện mismatch; không phải lựa chọn mặc định tốt nhất khi production cần tiếp tục phục vụ request. Có thể dùng `-XX:AOTMode=auto -Xlog:aot` để kiểm tra lý do cache có được dùng hay không.
+`on` is **fail-fast** mode: if the cache cannot load, the JVM errors and exits. Useful in CI/staging to catch mismatches; not the best default when production must keep serving requests. You can use `-XX:AOTMode=auto -Xlog:aot` to see why a cache is or isn't used.
 
-## 13. Điều kiện tương thích và tái tạo cache
+## 13. Compatibility requirements and rebuilding the cache
 
-Oracle JDK 25 mô tả AOT cache phụ thuộc vào tổ hợp:
+Oracle JDK 25 documents that an AOT cache depends on the combination of:
 
-1. **Ứng dụng**: classpath, JAR hoặc module path.
-2. **JDK release**: cache tạo bởi một release không mặc định dùng được ở release khác.
-3. **OS và CPU architecture**.
+1. **Application**: classpath, JARs, or module path.
+2. **JDK release**: a cache built by one release is not assumed to work on another.
+3. **OS and CPU architecture**.
 
-Nếu bất kỳ thành phần nào thay đổi, cần **tạo lại cache**. Ngoài ra, một số JVM options/agent có thể khiến cache không tương thích.
+If any component changes, **rebuild the cache**. Additionally, certain JVM options/agents can make a cache incompatible.
 
-| Thay đổi | Hành động |
+| Change | Action |
 | --- | --- |
-| Thay JDK 25 build/security update hoặc chuyển JDK 25 sang JDK khác | Tạo lại và kiểm thử cache với JDK đích |
-| Thay JAR, dependency version hoặc classpath | Tạo lại cache |
-| Thay module path/module graph | Tạo lại và kiểm tra resolution |
-| Đổi OS hoặc CPU architecture | Tạo cache riêng cho nền tảng đó |
-| Thay JVM flags/agent có tác động tới class loading/instrumentation | Xác minh compatibility; tạo lại nếu có mismatch |
-| Chỉ thay config runtime không ảnh hưởng artifact/classpath | Đánh giá theo mức ảnh hưởng; không mặc định cache vẫn phù hợp |
+| JDK 25 build/security update or moving JDK 25 to another JDK | Rebuild and test cache against target JDK |
+| JAR, dependency version, or classpath change | Rebuild cache |
+| Module path/module graph change | Rebuild and verify resolution |
+| OS or CPU architecture change | Build a separate cache for that platform |
+| JVM flags/agent affecting class loading/instrumentation change | Verify compatibility; rebuild on mismatch |
+| Runtime config changes without touching artifact/classpath | Evaluate impact; do not assume cache remains optimal |
 
-**Không dùng một file `shop.aot` chung cho mọi container, mọi kiến trúc và mọi phiên bản build.** Nên gắn cache với build ID/JDK/platform, đặt tên có version và lưu cùng artifact provenance.
+**Do not share one `shop.aot` file across all containers, architectures, and build versions.** Bind the cache to build ID/JDK/platform, version its filename, and store alongside artifact provenance.
 
-Cache là tối ưu hóa tùy chọn. Nếu không nạp được, chương trình vẫn phải đúng chức năng khi chạy không cache. Tránh cấu trúc triển khai phụ thuộc vào việc AOT cache luôn tồn tại để khởi động thành công.
+The cache is an optional optimization. If it fails to load, the program must still work functionally without cache. Avoid deployment setups that depend on an AOT cache always existing just to boot successfully.
 
-## 14. Đánh giá cache có thực sự cải thiện critical paths không
+## 14. Evaluating whether the cache actually improves critical paths
 
-Training tốt không đồng nghĩa production chắc chắn nhanh hơn. Cần so sánh **cùng artifact, cùng môi trường và cùng workload** giữa:
+Good training does not automatically mean faster production. Compare **same artifact, same environment, and same workload** between:
 
-- **Baseline:** chạy JDK 25 không chỉ định cache.
-- **Candidate:** chạy cùng JDK/app với cache được tạo từ workload đã chọn.
+- **Baseline:** run JDK 25 without specifying a cache.
+- **Candidate:** run the same JDK/app with the cache created from the chosen workload.
 
-Đo ít nhất:
+Measure at least:
 
-| Chỉ số | Cách đo | Vì sao cần |
+| Metric | How to measure | Why needed |
 | --- | --- | --- |
-| Process start → readiness | Timestamp từ start tới readiness | Phản ánh khả năng scale/rollout |
-| Time-to-first-useful-request | Thời gian tới request nghiệp vụ đầu tiên đạt SLO | Phân biệt readiness với khả năng phục vụ thật |
-| Latency request đầu | p50/p95 và số lần thử | AOT có thể ảnh hưởng warm-up |
-| Warm-up duration | Thời gian đến khi latency/throughput ổn định | Đánh giá lợi ích sau startup |
-| Throughput và p95/p99 | Cùng concurrency, dataset, request mix | Đảm bảo cải thiện startup không làm giảm steady-state |
-| CPU/heap/GC | Đo trong cùng cửa sổ thời gian | Phát hiện chi phí phụ |
-| Cache load result | Log `-Xlog:aot` | Xác minh JVM thực sự dùng cache |
+| Process start → readiness | Timestamp from start to readiness | Reflects scaling/rollout speed |
+| Time-to-first-useful-request | Time until first business request meets SLO | Distinguishes readiness from real service capability |
+| Initial request latency | p50/p95 and retry counts | AOT can affect warm-up |
+| Warm-up duration | Time until latency/throughput stabilize | Evaluates post-startup gains |
+| Throughput and p95/p99 | Same concurrency, dataset, request mix | Ensures faster startup doesn't hurt steady-state |
+| CPU/heap/GC | Measure in the same time window | Detects overhead costs |
+| Cache load result | `-Xlog:aot` logs | Verifies JVM actually used cache |
 
-Quy trình:
+Procedure:
 
-1. Chạy warm-up/measurement theo kịch bản lặp lại, tách lần chạy cold-start và lần chạy đã warm OS/page cache nếu cần.
-2. Giữ nguyên container limits, CPU quota, heap, environment variables, dependency versions và database/broker state.
-3. Thực hiện nhiều lượt baseline/candidate, đảo thứ tự hoặc xen kẽ để giảm sai lệch do môi trường.
-4. Ghi p50/p95/p99, trung vị giữa các lượt và độ phân tán; không kết luận từ một lần chạy.
-5. Xác minh cache được nạp thành công. Một phép đo “candidate” mà log báo không dùng cache không phải phép đo AOT.
-6. Đặt ngưỡng lợi ích tối thiểu theo chi phí tạo/lưu/cache distribution; nếu không cải thiện SLO, cân nhắc bỏ quy trình.
+1. Run warm-up/measurement in repeatable scripts, separating cold starts from warm OS/page-cache runs if needed.
+2. Keep container limits, CPU quotas, heap, environment variables, dependency versions, and database/broker states identical.
+3. Run multiple baseline/candidate rounds, alternating or interleaving order to reduce environmental drift.
+4. Record p50/p95/p99, medians across runs, and variance; never conclude from one run.
+5. Verify the cache loaded successfully. A “candidate” run whose logs report no cache used is not an AOT measurement.
+6. Set minimum gain thresholds relative to cache build/storage/distribution costs; if SLOs don't improve, consider dropping the step.
 
-Không chỉ nhìn vào tổng thời gian khởi động. Nếu ứng dụng sẵn sàng sớm hơn nhưng request đầu vẫn chậm, có thể cần training mix bổ sung đường request đó. Nếu cache làm startup nhanh hơn nhưng p99 steady-state xấu đi, phải tìm nguyên nhân trước khi rollout.
+Do not look solely at total startup time. If the app becomes ready sooner yet initial requests remain slow, the training mix may need to emphasize those request paths. If the cache speeds startup while hurting steady-state p99, find the root cause before rolling out.
 
-## 15. Các lỗi thiết kế training thường gặp
+## 15. Common training design mistakes
 
-### Chỉ chạy health check
+### Running only health checks
 
-Health endpoint có thể không đi qua repository, serializer, nghiệp vụ, consumer hoặc dependency chính. Hãy thêm các critical paths có ý nghĩa thay vì xem readiness là workload đầy đủ.
+Health endpoints may never touch repositories, serializers, business logic, consumers, or key dependencies. Include meaningful critical paths instead of treating readiness as a complete workload.
 
-### Chỉ chạy một đường thành công
+### Running only one happy path
 
-Validation, fallback, timeout, retry và dữ liệu nhiều biến thể có thể kích hoạt class/branch khác. Chọn các nhánh quan trọng theo tần suất và rủi ro, không cần mọi tổ hợp.
+Validation, fallbacks, timeouts, retries, and varied data can trigger different classes/branches. Pick key branches by frequency and risk rather than every combination.
 
-### Chạy synthetic load không giống production
+### Running synthetic loads unlike production
 
-Một vòng lặp cực nhanh trên cùng một record có thể tạo profile lệch. Dùng mix dữ liệu và concurrency hợp lý, ghi rõ khác biệt với traffic thực và kiểm tra lại bằng workload độc lập.
+A tight loop over a single record can produce skewed profiles. Use a reasonable data mix and concurrency, document differences from real traffic, and validate with an independent workload.
 
-### Training không đợi async completion
+### Training without waiting for async completion
 
-Script kết thúc ngay sau khi publish message có thể bỏ sót handler. Chờ completion/queue drain có timeout và kiểm tra bằng test marker.
+Scripts exiting right after publishing a message can miss handlers. Wait for completion/queue drain with a timeout and verify via test markers.
 
-### Training gây side effect thật
+### Training causing real side effects
 
-Gọi payment/email/webhook thật trong training có thể tạo giao dịch trùng hoặc gửi dữ liệu sai. Dùng sandbox, sink, stub và fixture idempotent.
+Hitting real payment/email/webhook services during training can create duplicate transactions or leak bad data. Use sandboxes, sinks, stubs, and idempotent fixtures.
 
-### Cache được tạo từ build khác
+### Building cache from a different build
 
-Chạy training trên một commit nhưng deploy artifact mới có thể làm cache không tương thích hoặc không đại diện. Tạo cache từ đúng artifact sẽ deploy và ghi provenance.
+Training on one commit while deploying a newer artifact can render the cache incompatible or unrepresentative. Build the cache from the exact deployable artifact and record provenance.
 
-### Không xác minh cache có được nạp
+### Failing to verify cache loading
 
-Nếu production mode `auto` fallback về không cache, ứng dụng vẫn chạy. Nếu không đọc `-Xlog:aot`, đội triển khai có thể tưởng cache đang được dùng dù không phải vậy.
+If production `auto` mode falls back to uncached execution, the app still runs. Without checking `-Xlog:aot`, teams might assume the cache is active when it isn't.
 
-### Coi AOT training là test hoặc benchmark
+### Treating AOT training as tests or benchmarks
 
-Training chỉ thu thập dữ liệu cho tối ưu hóa. Vẫn cần unit/integration/contract/security tests, load tests và đo hiệu năng độc lập.
+Training only gathers optimization data. You still need unit/integration/contract/security tests, load tests, and independent performance measurements.
 
-## 16. Bài thực hành: xây training mix cho ứng dụng bán hàng
+## 16. Hands-on lab: building a training mix for an e-commerce app
 
-### Bối cảnh
+### Context
 
-Một ứng dụng `shop-service` chạy Java 25, có các chức năng:
+A Java 25 application `shop-service` provides:
 
-- `GET /catalog` đọc dữ liệu sản phẩm.
-- `POST /orders` tạo đơn, kiểm tra tồn kho và publish event.
-- Consumer `OrderCreated` tạo invoice và gửi thông báo.
-- Job `reconcilePayments` chạy định kỳ.
+- `GET /catalog` to read product data.
+- `POST /orders` to create orders, check inventory, and publish events.
+- Consumer `OrderCreated` to generate invoices and send notifications.
+- Periodic job `reconcilePayments`.
 
-Mục tiêu là tạo AOT cache cho đúng image/build sẽ triển khai, giảm startup và warm-up mà không làm phát sinh thanh toán hoặc gửi thông báo thật.
+The goal is to build an AOT cache for the exact deployable image/build, reducing startup and warm-up without triggering real payments or notifications.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Thu thập bằng chứng:** lấy tỷ trọng route/message, latency, lỗi và SLO từ dữ liệu telemetry đã được phép dùng.
-2. **Lập critical-path inventory:** phân hạng startup, catalog, create-order success, validation failure, consumer, reconciliation và dependency fallback.
-3. **Thiết kế workload mix:** đặt trọng số theo traffic; bổ sung lượt tối thiểu cho risk paths quan trọng.
-4. **Chuẩn bị fixture:** sản phẩm, tồn kho, tenant và order tổng hợp; giữ seed để tái lập.
-5. **Cô lập side effects:** payment sandbox, email sink, broker namespace riêng và database test.
-6. **Viết kịch bản training:** precondition, action, expected completion, weight, timeout và evidence cho từng path.
-7. **Chạy training:** dùng JDK 25 và `-XX:AOTCacheOutput`, kích hoạt startup/warm-up/steady-state/async workloads; kết thúc bằng `jcmd <pid> AOT.end_recording` khi cần.
-8. **Kiểm tra assembly:** xác minh cache file, log và build/JDK/platform metadata.
-9. **Chạy candidate:** bật `-XX:AOTCache` ở `AOTMode=auto`, xác minh `-Xlog:aot` cho biết cache có được nạp.
-10. **Đo A/B:** so startup, readiness, first request, warm-up, throughput, p95/p99, CPU và memory dưới cùng điều kiện.
-11. **Đánh giá thiếu coverage:** nếu critical path chưa xuất hiện hoặc kết quả không ổn định, bổ sung workload rồi tạo lại cache.
-12. **Bàn giao:** lưu manifest, workload plan, build provenance, cache artifact và báo cáo so sánh.
+1. **Gather evidence:** extract route/message shares, latencies, errors, and SLOs from authorized telemetry.
+2. **Build critical-path inventory:** classify startup, catalog, create-order success, validation failure, consumer, reconciliation, and dependency fallback.
+3. **Design workload mix:** assign weights matching traffic; add minimum iterations for critical risk paths.
+4. **Prepare fixtures:** synthetic products, inventory, tenants, and orders; keep seeds for reproducibility.
+5. **Isolate side effects:** payment sandbox, email sink, dedicated broker namespace, and test database.
+6. **Write training scenarios:** precondition, action, expected completion, weight, timeout, and evidence per path.
+7. **Run training:** use JDK 25 and `-XX:AOTCacheOutput`, triggering startup/warm-up/steady-state/async workloads; end with `jcmd <pid> AOT.end_recording` when needed.
+8. **Verify assembly:** check cache file, logs, and build/JDK/platform metadata.
+9. **Run candidate:** enable `-XX:AOTCache` in `AOTMode=auto`, verify `-Xlog:aot` confirms cache load.
+10. **A/B benchmark:** compare startup, readiness, first request, warm-up, throughput, p95/p99, CPU, and memory under identical conditions.
+11. **Evaluate coverage gaps:** if a critical path is missing or results fluctuate, refine the workload and rebuild the cache.
+12. **Handover:** store manifest, workload plan, build provenance, cache artifact, and comparison report.
 
-### Mẫu báo cáo
+### Report template
 
-| Hạng mục | Giá trị thực tế | Trạng thái |
+| Item | Actual value | Status |
 | --- | --- | --- |
-| JDK vendor/build | Chưa đo | Chưa kiểm tra |
-| App build/classpath | Chưa ghi | Chưa kiểm tra |
-| OS/CPU/container | Chưa ghi | Chưa kiểm tra |
-| Critical paths bắt buộc | Chưa lập | Chưa kiểm tra |
-| Workload mix và seed dữ liệu | Chưa lập | Chưa kiểm tra |
-| Side effects được cô lập | Chưa xác minh | Chưa kiểm tra |
-| Tỷ lệ path hoàn tất | Chưa đo | Chưa kiểm tra |
-| AOT cache artifact | Chưa tạo | Chưa kiểm tra |
-| Cache được nạp ở candidate | Chưa xác minh | Chưa kiểm tra |
-| Startup/readiness/first-request | Chưa đo | Chưa kiểm tra |
-| Warm-up/throughput/p95/p99 | Chưa đo | Chưa kiểm tra |
-| CPU/heap/GC | Chưa đo | Chưa kiểm tra |
+| JDK vendor/build | Not measured | Not checked |
+| App build/classpath | Not recorded | Not checked |
+| OS/CPU/container | Not recorded | Not checked |
+| Mandatory critical paths | Not listed | Not checked |
+| Workload mix and data seed | Not listed | Not checked |
+| Side effects isolated | Not verified | Not checked |
+| Path completion rate | Not measured | Not checked |
+| AOT cache artifact | Not created | Not checked |
+| Cache loaded in candidate | Not verified | Not checked |
+| Startup/readiness/first-request | Not measured | Not checked |
+| Warm-up/throughput/p95/p99 | Not measured | Not checked |
+| CPU/heap/GC | Not measured | Not checked |
 
-Không điền số giả định vào báo cáo. Kết quả training chỉ được coi là đủ khi có bằng chứng các critical paths bắt buộc đã chạy, async tasks đã hoàn tất, side effects được cô lập và cache được tạo từ đúng artifact/runtime target.
+Do not fill in hypothetical numbers in the report. Training is considered sufficient only with evidence that mandatory critical paths ran, async tasks completed, side effects were isolated, and the cache was built from the exact target artifact/runtime.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Người học hoàn thành khi:
+Learners complete the lab when they can:
 
-- Giải thích được tại sao một training workload phải đại diện cho **tỷ trọng và nhánh quan trọng**, không chỉ một endpoint.
-- Có danh mục critical paths, workload mix, dữ liệu tổng hợp và điều kiện completion có thể tái lập.
-- Training không gửi giao dịch thật, không làm bẩn dữ liệu production và không tạo side effect trùng.
-- Tạo và sử dụng cache bằng quy trình JDK 25, xác minh cache compatibility/load.
-- Đo baseline/candidate cùng workload và đưa ra quyết định dựa trên số liệu startup, warm-up và SLO.
+- Explain why a training workload must represent **key shares and branches**, not just one endpoint.
+- Produce a critical-path inventory, workload mix, synthetic data, and reproducible completion conditions.
+- Ensure training sends no real transactions, pollutes no production data, and triggers no duplicate side effects.
+- Create and use a cache with the JDK 25 workflow and verify cache compatibility/loading.
+- Measure baseline/candidate on the same workload and make decisions backed by startup, warm-up, and SLO data.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): nền tảng AOT cache, training và consistency giữa các lần chạy.
-- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): cú pháp đơn giản hóa cho quy trình AOT cache trong Java 25.
-- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method-execution profiles có sẵn khi JVM khởi động.
-- [Oracle JDK 25 — The java Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): các pha training/assembly/production, `AOTMode`, `AOTCacheOutput`, `AOTConfiguration` và compatibility.
-- [Oracle JDK 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `AOT.end_recording` để kết thúc training.
-- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): tóm tắt thay đổi JDK 25, JEP 514 và JEP 515.
+- [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): AOT cache foundation, training, and consistency across runs.
+- [JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplified syntax for the AOT cache workflow in Java 25.
+- [JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): method-execution profiles available at JVM startup.
+- [Oracle JDK 25 — The java Command, Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): training/assembly/production phases, `AOTMode`, `AOTCacheOutput`, `AOTConfiguration`, and compatibility.
+- [Oracle JDK 25 — The jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `AOT.end_recording` to finish training.
+- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): summary of JDK 25 changes, JEP 514, and JEP 515.
 
-**Kết luận:** AOT cache chỉ có giá trị khi training đã kích hoạt **những đường chạy thực sự quan trọng**. Hãy chọn workload từ telemetry và SLO, cân tỷ trọng request/message, bao phủ startup/warm-up/async và các nhánh rủi ro, dùng dữ liệu tổng hợp, cô lập side effects và xác nhận completion. Sau đó tạo cache từ đúng build/JDK/platform, xác minh JVM nạp cache và đo A/B dưới cùng điều kiện. Một training plan có thể tái lập và có bằng chứng sẽ giúp tối ưu startup/warm-up mà không đánh đổi tính đúng đắn hoặc an toàn vận hành.
+**Conclusion:** An AOT cache only adds value when training activates **the paths that actually matter**. Select workloads from telemetry and SLOs, balance request/message weights, cover startup/warm-up/async and risk branches, use synthetic data, isolate side effects, and confirm completion. Then build the cache from the exact build/JDK/platform, verify the JVM loads the cache, and run A/B benchmarks under identical conditions. A reproducible, evidence-backed training plan optimizes startup/warm-up without trading away correctness or operational safety.

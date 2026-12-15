@@ -1,21 +1,21 @@
-# getCallerClass và lựa chọn khung gọi với StackWalker
+# getCallerClass and Selecting Call Frames with StackWalker
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Dùng \`StackWalker.getCallerClass()\` để lấy class của caller trực tiếp.
-- Hiểu vì sao phải bật \`RETAIN_CLASS_REFERENCE\` khi cần đối tượng \`Class<?>\`.
-- Chọn một khung gọi cụ thể bằng \`walk\`, \`filter\`, \`skip\` và \`findFirst\`.
-- Phân biệt caller trực tiếp với caller nhìn thấy từ bên trong một helper method.
-- Quyết định khi nào cần hiển thị reflection frame hoặc hidden frame.
-- Tránh dùng thông tin stack làm định danh hoặc cơ chế phân quyền bảo mật.
+- Use `StackWalker.getCallerClass()` to obtain the class of the direct caller.
+- Understand why `RETAIN_CLASS_REFERENCE` must be enabled when a `Class<?>` object is needed.
+- Select a specific call frame using `walk`, `filter`, `skip`, and `findFirst`.
+- Distinguish the direct caller from the caller seen inside a helper method.
+- Decide when reflection frames or hidden frames need to be shown.
+- Avoid using stack information as an identity or security authorization mechanism.
 
-## 1. getCallerClass() trả về class nào?
+## 1. Which Class Does getCallerClass() Return?
 
-Java 9 bổ sung \`StackWalker.getCallerClass()\` để lấy class của caller trực tiếp của method đang gọi API. Method này phù hợp khi bạn chỉ cần biết thành phần nào đã gọi method hiện tại và không cần tự duyệt toàn bộ stack.
+Java 9 added `StackWalker.getCallerClass()` to retrieve the class of the direct caller of the method invoking the API. This method is suitable when you only need to know which component called the current method and do not need to walk the entire stack yourself.
 
-Ví dụ, nếu chuỗi lời gọi là:
+For example, if the call chain is:
 
 ~~~text
 Client.start()
@@ -23,31 +23,31 @@ Client.start()
       -> Repository.read()
 ~~~
 
-Khi \`Repository.read()\` gọi \`walker.getCallerClass()\`, kết quả là class \`Service\`, vì \`Service.load()\` là caller trực tiếp của \`Repository.read()\`.
+When `Repository.read()` calls `walker.getCallerClass()`, the result is class `Service`, because `Service.load()` is the direct caller of `Repository.read()`.
 
-Khởi tạo walker với tùy chọn giữ tham chiếu class:
+Initialize a walker with the option to retain class references:
 
 ~~~java
 private static final StackWalker WALKER =
         StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 ~~~
 
-Sau đó gọi:
+Then call:
 
 ~~~java
 Class<?> caller = WALKER.getCallerClass();
 System.out.println(caller.getName());
 ~~~
 
-Nếu walker không được tạo với \`RETAIN_CLASS_REFERENCE\`, lời gọi \`getCallerClass()\` ném \`IllegalCallerException\`. Tùy chọn này cũng cho phép lấy \`Class<?>\` từ \`StackFrame.getDeclaringClass()\`.
+If the walker was not created with `RETAIN_CLASS_REFERENCE`, calling `getCallerClass()` throws `IllegalCallerException`. This option also enables retrieving `Class<?>` from `StackFrame.getDeclaringClass()`.
 
-Khi chỉ cần tên class, có thể dùng \`StackFrame.getClassName()\` trong \`walk\` mà không cần giữ tham chiếu class.
+When only the class name is needed, you can use `StackFrame.getClassName()` inside `walk` without retaining class references.
 
-## 2. Caller trực tiếp khác với class đang chạy method
+## 2. The Direct Caller Differs from the Class Executing the Method
 
-Một nhầm lẫn thường gặp là nghĩ \`getCallerClass()\` trả về class chứa lời gọi API. Thực tế, nó trả về class của caller của method đang gọi API.
+A common misconception is thinking `getCallerClass()` returns the class containing the API call. In reality, it returns the class of the caller of the method invoking the API.
 
-Trong ví dụ:
+In this example:
 
 ~~~java
 class Repository {
@@ -57,11 +57,11 @@ class Repository {
 }
 ~~~
 
-- Class chứa \`read()\` là \`Repository\`.
-- Caller trực tiếp của \`read()\` có thể là \`Service\`.
-- \`getCallerClass()\` trả về \`Service\`.
+- The class containing `read()` is `Repository`.
+- The direct caller of `read()` might be `Service`.
+- `getCallerClass()` returns `Service`.
 
-Điều này đặc biệt quan trọng khi bọc thao tác lấy caller trong một helper:
+This is especially important when wrapping caller lookup inside a helper:
 
 ~~~java
 class CallerTools {
@@ -71,13 +71,13 @@ class CallerTools {
 }
 ~~~
 
-Nếu \`Repository.read()\` gọi \`CallerTools.immediateCaller()\`, kết quả là \`Repository\`, bởi vì \`Repository.read()\` hiện là caller trực tiếp của method helper. Nó không tự động bỏ qua helper để trả về \`Service\`.
+If `Repository.read()` calls `CallerTools.immediateCaller()`, the result is `Repository`, because `Repository.read()` is now the direct caller of the helper method. It does not automatically skip the helper to return `Service`.
 
-Nếu API của bạn cần tìm caller bên ngoài một hoặc nhiều lớp tiện ích, hãy dùng \`walk\` để chọn frame theo quy tắc rõ ràng.
+If your API needs to find a caller outside one or more utility classes, use `walk` to select the frame using explicit rules.
 
-## 3. Duyệt stack bằng walk()
+## 3. Walking the Stack with walk()
 
-\`StackWalker.walk(Function<Stream<StackFrame>, T>)\` cho phép xử lý stream các stack frame trong một callback:
+`StackWalker.walk(Function<Stream<StackFrame>, T>)` lets you process a stream of stack frames inside a callback:
 
 ~~~java
 String methods = WALKER.walk(frames ->
@@ -86,22 +86,22 @@ String methods = WALKER.walk(frames ->
               .collect(Collectors.joining(" -> ")));
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Frame đầu tiên thường là method hiện tại đang gọi \`walk\`.
-- Frame tiếp theo là caller của method đó, sau đó là các caller ở cao hơn.
-- \`filter(predicate)\` chọn các frame thỏa điều kiện.
-- \`skip(n)\` bỏ qua n frame đầu.
-- \`limit(n)\` giới hạn số frame được xử lý.
-- \`findFirst()\` dừng khi tìm được frame đầu tiên phù hợp.
+- The first frame is usually the current method calling `walk`.
+- The next frame is that method's caller, followed by callers higher up.
+- `filter(predicate)` selects frames matching a condition.
+- `skip(n)` skips the first n frames.
+- `limit(n)` limits the number of frames processed.
+- `findFirst()` stops once the first matching frame is found.
 
-Stream chỉ hợp lệ trong callback truyền cho \`walk\`. Không lưu stream vào biến để sử dụng sau khi callback kết thúc, cũng không trả stream ra ngoài callback. Hãy trả về giá trị đã được tính trong callback, chẳng hạn tên method, tên class hoặc một object dữ liệu riêng.
+The stream is valid only inside the callback passed to `walk`. Do not store the stream in a variable to use after the callback finishes, and do not return the stream out of the callback. Return a value already computed inside the callback, such as a method name, class name, or custom data object.
 
-## 4. Chọn frame bằng skip và filter
+## 4. Selecting Frames with skip and filter
 
-### 4.1. Dùng skip khi cấu trúc lời gọi đã biết
+### 4.1. Using skip When the Call Structure Is Known
 
-Nếu \`walk\` được gọi trực tiếp trong \`Repository.read()\`, frame đầu tiên là \`Repository.read()\`, frame thứ hai là caller của nó:
+If `walk` is called directly inside `Repository.read()`, the first frame is `Repository.read()`, and the second frame is its caller:
 
 ~~~java
 Class<?> directCaller = WALKER.walk(frames ->
@@ -111,13 +111,13 @@ Class<?> directCaller = WALKER.walk(frames ->
               .orElseThrow(IllegalStateException::new));
 ~~~
 
-Ở đây \`skip(1)\` bỏ frame hiện tại rồi chọn frame kế tiếp. Để chọn caller cao hơn nữa, có thể tăng số frame bỏ qua.
+Here `skip(1)` skips the current frame and then selects the next frame. To pick an even higher caller, you can increase the number of skipped frames.
 
-Cách này ngắn gọn khi call chain ổn định. Tuy nhiên, nếu thêm helper, proxy hoặc wrapper, chỉ số frame có thể thay đổi. Không nên dựa vào một con số skip cố định khi cấu trúc stack có thể thay đổi thường xuyên.
+This approach is concise when the call chain is stable. However, if helpers, proxies, or wrappers are added, frame indices can shift. Do not rely on a fixed skip count when the stack structure may change frequently.
 
-### 4.2. Dùng filter khi cần chọn theo quy tắc
+### 4.2. Using filter When Selection Must Follow Rules
 
-Nếu mục tiêu là tìm frame thuộc một class hoặc package nhất định, hãy lọc theo thuộc tính thay vì đoán vị trí:
+If the goal is to find a frame belonging to a specific class or package, filter by attributes instead of guessing positions:
 
 ~~~java
 String serviceMethod = WALKER.walk(frames ->
@@ -128,7 +128,7 @@ String serviceMethod = WALKER.walk(frames ->
               .orElse("<not found>"));
 ~~~
 
-Với walker đã bật \`RETAIN_CLASS_REFERENCE\`, có thể lọc theo class thực:
+With a walker that has `RETAIN_CLASS_REFERENCE` enabled, you can filter by the actual class:
 
 ~~~java
 Class<?> serviceClass = WALKER.walk(frames ->
@@ -139,13 +139,13 @@ Class<?> serviceClass = WALKER.walk(frames ->
               .orElseThrow(IllegalStateException::new));
 ~~~
 
-Filter theo class hoặc package thường dễ hiểu và ít phụ thuộc số tầng helper hơn. Hãy xác định rõ frame nội bộ nào cần bỏ qua; một bộ lọc quá rộng có thể chọn nhầm frame hoặc không tìm thấy frame nào.
+Filtering by class or package is usually easier to understand and less coupled to helper nesting depth. Clearly identify which internal frames should be skipped; an overly broad filter may pick the wrong frame or find none at all.
 
-## 5. Reflection frame và hidden frame
+## 5. Reflection Frames and Hidden Frames
 
-Mặc định, StackWalker không hiển thị reflection frame và hidden frame. Điều này giúp stack dễ đọc hơn trong các trường hợp thông thường.
+By default, StackWalker does not show reflection frames or hidden frames. This keeps the stack easier to read in common cases.
 
-Khi cần kiểm tra sâu hơn, có thể tạo walker với các option:
+When deeper inspection is needed, you can create a walker with options:
 
 ~~~java
 Set<StackWalker.Option> options = EnumSet.of(
@@ -156,34 +156,34 @@ Set<StackWalker.Option> options = EnumSet.of(
 StackWalker detailedWalker = StackWalker.getInstance(options);
 ~~~
 
-- \`SHOW_REFLECT_FRAMES\` yêu cầu hiển thị các frame liên quan đến reflection.
-- \`SHOW_HIDDEN_FRAMES\` yêu cầu hiển thị các frame ẩn, chẳng hạn một số frame do runtime hoặc cơ chế thực thi tạo ra.
-- \`RETAIN_CLASS_REFERENCE\` cho phép truy cập đối tượng class qua \`getCallerClass()\` và \`getDeclaringClass()\`.
+- `SHOW_REFLECT_FRAMES` requests showing reflection-related frames.
+- `SHOW_HIDDEN_FRAMES` requests showing hidden frames, such as certain frames generated by the runtime or execution mechanisms.
+- `RETAIN_CLASS_REFERENCE` enables accessing class objects via `getCallerClass()` and `getDeclaringClass()`.
 
-Chỉ bật những option cần thiết. Khi thêm reflection hoặc hidden frame, thứ tự và số lượng frame quan sát được có thể khác, vì vậy các phép \`skip(n)\` viết cho walker mặc định có thể chọn một frame khác.
+Enable only the options needed. Adding reflection or hidden frames can change the order and count of observable frames, so `skip(n)` calls written for the default walker may select a different frame.
 
-Các option được cố định khi tạo walker. Nếu cần cả cách nhìn mặc định và cách nhìn chi tiết, tạo hai walker với hai cấu hình riêng.
+Options are fixed when the walker is created. If you need both the default view and a detailed view, create two walkers with two separate configurations.
 
-## 6. StackFrame chứa những thông tin nào?
+## 6. What Information Does StackFrame Contain?
 
-Một \`StackWalker.StackFrame\` có thể cung cấp:
+A `StackWalker.StackFrame` can provide:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| \`getClassName()\` | Tên class chứa frame |
-| \`getMethodName()\` | Tên method |
-| \`getDeclaringClass()\` | Đối tượng \`Class<?>\`; cần \`RETAIN_CLASS_REFERENCE\` |
-| \`getFileName()\` | Tên file nguồn nếu có |
-| \`getLineNumber()\` | Số dòng nếu runtime có thông tin |
-| \`isNativeMethod()\` | Frame có phải native method hay không |
+| `getClassName()` | Name of the class containing the frame |
+| `getMethodName()` | Method name |
+| `getDeclaringClass()` | `Class<?>` object; requires `RETAIN_CLASS_REFERENCE` |
+| `getFileName()` | Source file name, if available |
+| `getLineNumber()` | Line number, if the runtime has the information |
+| `isNativeMethod()` | Whether the frame is a native method |
 
-Không phải frame nào cũng có file nguồn hoặc số dòng. \`getFileName()\` có thể trả về \`null\`, và \`getLineNumber()\` có thể trả về giá trị âm nếu không có thông tin dòng.
+Not every frame has a source file or line number. `getFileName()` may return `null`, and `getLineNumber()` may return a negative value if line information is unavailable.
 
-Không nên dùng số dòng hoặc tên file làm định danh ổn định cho method. Chúng phụ thuộc cách biên dịch, debug information và runtime.
+Do not use line numbers or file names as stable identifiers for a method. They depend on compilation settings, debug information, and the runtime.
 
-## 7. Ví dụ hoàn chỉnh: caller trực tiếp và caller qua helper
+## 7. Complete Example: Direct Caller vs. Caller Through a Helper
 
-Tạo file **CallerFrameDemo.java**:
+Create the file **CallerFrameDemo.java**:
 
 ~~~java
 import java.lang.StackWalker;
@@ -259,14 +259,14 @@ public class CallerFrameDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out CallerFrameDemo.java
 java -cp out CallerFrameDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 direct caller = Service
@@ -276,87 +276,86 @@ first frames = read -> load -> start -> main
 filtered service method = load
 ~~~
 
-Giải thích:
+Explanation:
 
-- \`Repository.read()\` gọi trực tiếp \`getCallerClass()\`, nên nhận class \`Service\`.
-- \`CallerTools.immediateCaller()\` gọi \`getCallerClass()\` từ bên trong helper; caller trực tiếp của helper là \`Repository\`.
-- \`callerAboveRepository()\` dùng \`walk\` và \`skip(2)\`: bỏ frame helper và frame repository, sau đó chọn \`Service\`.
-- \`first frames\` cho thấy thứ tự từ method hiện tại đi ngược lên caller.
-- \`filter\` tìm frame thuộc \`Service\` và lấy tên method \`load\`.
+- `Repository.read()` calls `getCallerClass()` directly, so it receives class `Service`.
+- `CallerTools.immediateCaller()` calls `getCallerClass()` from inside a helper; the direct caller of the helper is `Repository`.
+- `callerAboveRepository()` uses `walk` and `skip(2)`: it skips the helper frame and the repository frame, then selects `Service`.
+- `first frames` shows the order from the current method walking back up to callers.
+- `filter` locates the frame belonging to `Service` and retrieves the method name `load`.
 
-Trong code thực tế, thay \`skip(2)\` bằng filter theo class/package nếu số tầng helper không cố định.
+In production code, replace `skip(2)` with filtering by class/package if the number of helper layers is not fixed.
 
-## 8. Khi nào nên dùng getCallerClass và khi nào dùng walk?
+## 8. When to Use getCallerClass vs. walk?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Lấy caller trực tiếp của method hiện tại | \`getCallerClass()\` |
-| Chọn frame theo class hoặc package | \`walk(...filter...findFirst())\` |
-| Bỏ một số tầng helper đã biết | \`walk(...skip(n)...) \` |
-| Lấy nhiều method để ghi log | \`walk(...limit...map...collect())\` |
-| Kiểm tra reflection hoặc hidden frame | Walker với option tương ứng |
+| Retrieve the direct caller of the current method | `getCallerClass()` |
+| Select a frame by class or package | `walk(...filter...findFirst())` |
+| Skip a known number of helper layers | `walk(...skip(n)...)` |
+| Collect multiple methods for logging | `walk(...limit...map...collect())` |
+| Inspect reflection or hidden frames | Walker with corresponding options |
 
-Ưu tiên \`getCallerClass()\` khi chỉ cần caller trực tiếp. Dùng \`walk\` khi cần chọn frame theo quy tắc, lấy nhiều frame hoặc thu thập metadata.
+Prefer `getCallerClass()` when you only need the direct caller. Use `walk` when you need rule-based frame selection, multiple frames, or metadata collection.
 
-Giữ callback của \`walk\` ngắn và chỉ lấy thông tin thực sự cần. Stack walking có chi phí; không nên duyệt toàn bộ stack lặp đi lặp lại trong đường xử lý hiệu năng cao nếu một lần lấy caller trực tiếp đã đủ.
+Keep `walk` callbacks short and extract only what is actually needed. Stack walking has a cost; do not traverse the entire stack repeatedly on high-throughput paths if a single direct-caller lookup suffices.
 
-## 9. Giới hạn và lưu ý bảo mật
+## 9. Limitations and Security Considerations
 
-Stack trace mô tả đường gọi tại thời điểm quan sát. Nó không phải một định danh lâu dài của thành phần gọi và không nên được dùng thay cho hợp đồng API rõ ràng.
+A stack trace describes the call path at the time of observation. It is not a durable identifier of the calling component and should not replace explicit API contracts.
 
-Không dùng \`getCallerClass()\` để quyết định quyền truy cập hoặc xác thực người dùng. Proxy, reflection, wrapper, method handle và thay đổi cấu trúc ứng dụng có thể làm caller quan sát được khác với thành phần nghiệp vụ mà bạn định nhận diện. Hãy truyền principal, capability hoặc context tường minh cho logic phân quyền.
+Do not use `getCallerClass()` to decide access permissions or authenticate users. Proxies, reflection, wrappers, method handles, and structural code changes can make the observed caller differ from the business component you intend to identify. Pass explicit principals, capabilities, or context into authorization logic.
 
-Tên class và package có thể tiết lộ cấu trúc nội bộ. Tránh đưa toàn bộ stack hoặc thông tin class nhạy cảm vào log công khai hay response gửi cho client.
+Class and package names can expose internal structure. Avoid leaking full stack traces or sensitive class information into public logs or client responses.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-### Quên RETAIN_CLASS_REFERENCE
+### Forgetting RETAIN_CLASS_REFERENCE
 
-\`getCallerClass()\` và \`StackFrame.getDeclaringClass()\` yêu cầu walker có \`RETAIN_CLASS_REFERENCE\`. Nếu không, API ném \`IllegalCallerException\`.
+`getCallerClass()` and `StackFrame.getDeclaringClass()` require a walker with `RETAIN_CLASS_REFERENCE`. Without it, the API throws `IllegalCallerException`.
 
-### Nhầm caller với class chứa method hiện tại
+### Confusing the Caller with the Current Method's Class
 
-\`getCallerClass()\` trả về caller trực tiếp của method đang gọi API. Class chứa method đó có thể khác.
+`getCallerClass()` returns the direct caller of the method invoking the API. The class containing that method may differ.
 
-### Bọc getCallerClass trong helper rồi mong nó bỏ qua helper
+### Wrapping getCallerClass in a Helper and Expecting It to Skip the Helper
 
-Caller trực tiếp của helper là nơi gọi helper. Nếu cần frame cao hơn, hãy dùng \`walk\` và quy tắc chọn frame rõ ràng.
+The direct caller of a helper is whatever called the helper. If you need a higher frame, use `walk` with an explicit frame selection rule.
 
-### Dùng skip(n) mà không tính frame hiện tại
+### Using skip(n) Without Accounting for the Current Frame
 
-Frame đầu tiên trong \`walk\` thường là method đang gọi \`walk\`. Hãy tính cả frame này trước khi chọn caller.
+The first frame in `walk` is usually the method calling `walk`. Account for that frame before picking the caller.
 
-### Dùng chỉ số skip cố định trong call chain thay đổi
+### Using a Fixed Skip Index in a Changing Call Chain
 
-Thêm wrapper, proxy hoặc reflection có thể làm vị trí frame thay đổi. Filter theo class/package phù hợp hơn khi có thể xác định rõ tiêu chí.
+Adding wrappers, proxies, or reflection can shift frame positions. Filtering by class/package is more appropriate when clear criteria exist.
 
-### Giữ Stream sau khi walk kết thúc
+### Retaining the Stream After walk Finishes
 
-Stream chỉ dùng trong callback. Hãy collect hoặc chuyển thành giá trị cần thiết ngay bên trong callback.
+The stream is only valid inside the callback. Collect or transform into the needed value inside the callback.
 
-### Giả định mọi frame đều có file và số dòng
+### Assuming Every Frame Has a File and Line Number
 
-Runtime có thể không cung cấp debug metadata. Kiểm tra giá trị trả về trước khi hiển thị hoặc sử dụng.
+The runtime may not supply debug metadata. Check returned values before displaying or using them.
 
-### Dùng caller để phân quyền
+### Using the Caller for Authorization
 
-Stack là dữ liệu chẩn đoán, không phải identity hoặc authorization context. Dùng thông tin người gọi được truyền tường minh.
+The stack is diagnostic data, not an identity or authorization context. Use explicitly passed caller credentials/context.
 
 ## 11. Checklist
 
-- [ ] Đã tạo walker với \`RETAIN_CLASS_REFERENCE\` khi cần Class object.
-- [ ] Đã hiểu \`getCallerClass()\` trả về caller trực tiếp của method đang gọi API.
-- [ ] Đã kiểm tra helper có làm thay đổi caller quan sát được hay không.
-- [ ] Đã xác định frame đầu tiên trước khi dùng \`skip(n)\`.
-- [ ] Đã dùng filter theo class/package khi call chain không cố định.
-- [ ] Đã bật reflection/hidden frame option chỉ khi cần.
-- [ ] Đã xử lý khả năng thiếu file name hoặc line number.
-- [ ] Đã giữ toàn bộ thao tác stream bên trong callback \`walk\`.
-- [ ] Không dùng stack frame làm cơ chế phân quyền.
-- [ ] Đã biên dịch và chạy ví dụ với Java 9+.
+- [ ] Created the walker with `RETAIN_CLASS_REFERENCE` when a Class object is required.
+- [ ] Understood that `getCallerClass()` returns the direct caller of the method invoking the API.
+- [ ] Checked whether a helper alters the observed caller.
+- [ ] Accounted for the first frame before using `skip(n)`.
+- [ ] Used class/package filtering when the call chain is not fixed.
+- [ ] Enabled reflection/hidden frame options only when needed.
+- [ ] Handled the possibility of missing file names or line numbers.
+- [ ] Kept all stream operations inside the `walk` callback.
+- [ ] Avoided using stack frames as an authorization mechanism.
+- [ ] Compiled and ran the example with Java 9+.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java SE 17 API: StackWalker](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StackWalker.html)
 - [Java SE 17 API: StackWalker.StackFrame](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StackWalker.StackFrame.html)
-

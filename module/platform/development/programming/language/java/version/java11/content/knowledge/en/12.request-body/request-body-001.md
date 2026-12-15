@@ -1,14 +1,14 @@
-# BodyPublishers.noBody và yêu cầu HTTP không có nội dung (Java 11)
+# BodyPublishers.noBody and HTTP Requests Without a Body (Java 11)
 
-Kể từ **Java 11**, gói chuẩn `java.net.http` cung cấp `HttpClient`, `HttpRequest`, `HttpResponse` và các `BodyPublisher` để gửi yêu cầu HTTP. Không phải request nào cũng cần payload: một lệnh GET thường chỉ truy vấn dữ liệu; một DELETE thường xác định tài nguyên qua URI; một số endpoint POST chỉ kích hoạt một hành động và không yêu cầu body. Trong trường hợp cần tạo **request với body không có nội dung**, dùng:
+Since **Java 11**, the standard `java.net.http` package provides `HttpClient`, `HttpRequest`, `HttpResponse`, and `BodyPublisher` implementations for sending HTTP requests. Not every request needs a payload: a GET command usually only queries data; a DELETE usually identifies the resource via URI; some POST endpoints only trigger an action and require no body. When you need to create a **request with an empty body**, use:
 
 ```java
 HttpRequest.BodyPublishers.noBody()
 ```
 
-Đây là factory trả về `HttpRequest.BodyPublisher` **không phát ra byte nội dung nào**. API này được giới thiệu cùng HTTP Client chuẩn của Java 11 và vẫn sử dụng được trên JDK hiện đại.
+This is a factory method that returns an `HttpRequest.BodyPublisher` which **emits no content bytes**. This API was introduced with the standard Java 11 HTTP Client and remains usable on modern JDKs.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -17,33 +17,33 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là **đoạn mã trong phương thức**, cần imports `java.net.URI` và `java.net.http.HttpRequest`. Nó tạo một request **POST không có body**; chưa gửi request ra mạng. Chỉ gửi thật khi dùng `HttpClient.send` hoặc `sendAsync`, và server phải hỗ trợ hợp đồng endpoint tương ứng.
+This is a **code snippet inside a method**, requiring imports for `java.net.URI` and `java.net.http.HttpRequest`. It builds a **POST request without a body**; it does not send the request over the network yet. It is only actually sent when using `HttpClient.send` or `sendAsync`, and the server must support the corresponding endpoint contract.
 
-**Phân biệt ngay từ đầu:** không có *request body* **không** có nghĩa không có URI, headers, method hay response body; cũng không có nghĩa endpoint là chỉ đọc hay an toàn để gọi lặp. `noBody()` chỉ quyết định phần **nội dung request**.
+**Distinguish from the start:** having no *request body* does **not** mean having no URI, headers, method, or response body; nor does it mean the endpoint is read-only or safe to call repeatedly. `noBody()` only determines the **request content** part.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nắm vai trò của `HttpRequest.BodyPublisher` và `BodyPublishers.noBody()`.
-2. Tạo đúng các request `GET`, `DELETE`, `POST`, `PUT` và phương thức tự khai báo như `PATCH`/`HEAD` khi **hợp đồng server cho phép không có body**.
-3. Hiểu vì sao `POST(noBody())` vẫn là POST và có thể thay đổi trạng thái hệ thống.
-4. Phân biệt **không cung cấp publisher**, **publisher không phát byte nào**, và **publisher của chuỗi rỗng**.
-5. Kiểm tra `bodyPublisher()`, `contentLength()` và hiểu giới hạn của phép kiểm tra đó.
-6. Sử dụng `HttpClient` thật, xác nhận HTTP status, phân biệt request body và response body.
-7. Biết khi nào đặt `Content-Type`, authorization, timeout, kiểm soát retry, và cách test không phụ thuộc mạng bên ngoài.
-8. Tránh dùng những API được bổ sung sau Java 11 khi mục tiêu bài tập là tương thích Java 11.
+1. Understand the role of `HttpRequest.BodyPublisher` and `BodyPublishers.noBody()`.
+2. Properly construct `GET`, `DELETE`, `POST`, `PUT`, and custom-declared methods such as `PATCH`/`HEAD` when **the server contract allows no body**.
+3. Understand why `POST(noBody())` is still a POST and can modify system state.
+4. Distinguish between **providing no publisher**, **a publisher that emits no bytes**, and **a publisher of an empty string**.
+5. Inspect `bodyPublisher()`, `contentLength()`, and understand the limitations of that inspection.
+6. Use a real `HttpClient`, verify the HTTP status, and distinguish between the request body and the response body.
+7. Know when to set `Content-Type`, authorization, timeouts, retry control, and how to test without depending on an external network.
+8. Avoid using APIs added after Java 11 when the target of the exercise is Java 11 compatibility.
 
-## 2. `BodyPublisher` nằm ở đâu trong HTTP Client?
+## 2. Where Does `BodyPublisher` Fit in the HTTP Client?
 
-Một luồng gọi HTTP gồm ba bước:
+An HTTP call flow consists of three steps:
 
 ```text
 HttpRequest.Builder
      |
      +-- URI / method / headers / timeout
      |
-     +-- BodyPublisher  <-- nguồn byte của REQUEST body
+     +-- BodyPublisher  <-- source of bytes for the REQUEST body
              |
              v
          HttpRequest
@@ -56,61 +56,61 @@ HttpRequest.Builder
              |
              +-- statusCode / headers
              |
-             +-- BodyHandler  <-- cách nhận RESPONSE body
+             +-- BodyHandler  <-- how to receive the RESPONSE body
 ```
 
-`BodyPublisher` và `BodyHandler` phục vụ **hai hướng dữ liệu khác nhau**:
+`BodyPublisher` and `BodyHandler` serve **two different data directions**:
 
-- `HttpRequest.BodyPublisher` tạo dữ liệu **đi ra**: bytes của request.
-- `HttpResponse.BodyHandler<T>` hướng dẫn xử lý dữ liệu **đi vào**: ví dụ nhận `String`, `byte[]`, `InputStream` hoặc bỏ qua response body.
-- `BodyPublishers.noBody()` thuộc **request**; `HttpResponse.BodyHandlers.discarding()` thuộc **response**. Hai lời gọi không thay thế cho nhau.
+- `HttpRequest.BodyPublisher` produces **outbound** data: the bytes of the request.
+- `HttpResponse.BodyHandler<T>` instructs how to handle **inbound** data: for example, receiving a `String`, `byte[]`, `InputStream`, or discarding the response body.
+- `BodyPublishers.noBody()` belongs to the **request**; `HttpResponse.BodyHandlers.discarding()` belongs to the **response**. The two calls are not interchangeable.
 
-Theo API Java 11, `BodyPublisher` mở rộng `Flow.Publisher<ByteBuffer>`. Với body có dữ liệu, HTTP Client nhận các byte buffer từ publisher để gửi. `noBody()` là publisher hoàn thành ngay và **không cung cấp nội dung body**. Vì nó báo độ dài bằng 0, HTTP Client có thể không cần subscribe để lấy dữ liệu.
+According to the Java 11 API, `BodyPublisher` extends `Flow.Publisher<ByteBuffer>`. For a body with data, the HTTP Client receives byte buffers from the publisher to send. `noBody()` is a publisher that completes immediately and **provides no body content**. Because it reports a length of 0, the HTTP Client may not need to subscribe to retrieve data.
 
-### Ý nghĩa của `contentLength()`
+### Meaning of `contentLength()`
 
-`HttpRequest.BodyPublisher.contentLength()` trả về số byte dự kiến:
+`HttpRequest.BodyPublisher.contentLength()` returns the expected number of bytes:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `0` | Body có độ dài 0; có thể do `noBody()` hoặc một publisher rỗng khác. |
-| Số dương | Biết trước độ dài body theo byte. |
-| Số âm | Không biết trước độ dài body; HTTP Client lựa chọn cách gửi phù hợp. |
+| `0` | Body has length 0; may be from `noBody()` or another empty publisher. |
+| Positive number | Body length in bytes is known in advance. |
+| Negative number | Body length is not known in advance; the HTTP Client chooses an appropriate sending mechanism. |
 
-Với `HttpRequest.BodyPublishers.noBody()`, kết quả `contentLength()` là **0**.
+For `HttpRequest.BodyPublishers.noBody()`, `contentLength()` returns **0**.
 
-**Không đồng nhất giá trị 0 với một header cụ thể trên dây.** Java API bảo đảm publisher không cung cấp payload; nó không hứa mọi JDK/protocol/server đều biểu diễn request theo cùng một chuỗi headers, chẳng hạn luôn có hoặc luôn không có `Content-Length: 0`. Đặc biệt, chi tiết truyền tải khác nhau giữa HTTP/1.1 và HTTP/2. Nếu giao thức tích hợp cần đúng dạng framing/header, kiểm tra bằng integration test với server tương ứng.
+**Do not equate the value 0 with a specific header on the wire.** The Java API guarantees the publisher provides no payload; it does not promise that every JDK/protocol/server will represent the request with the exact same sequence of headers, such as always including or always omitting `Content-Length: 0`. In particular, transport details differ between HTTP/1.1 and HTTP/2. If an integration protocol requires exact framing/header formatting, verify it with an integration test against the corresponding server.
 
-## 3. Dùng `noBody()` với phương thức nào?
+## 3. Which Methods Use `noBody()`?
 
-`HttpRequest.Builder` trong Java 11 có các phương thức:
+`HttpRequest.Builder` in Java 11 has the following methods:
 
-| Cách xây request | Có cần truyền `BodyPublisher`? | Ghi chú |
+| How to build the request | Needs `BodyPublisher` passed? | Notes |
 | --- | --- | --- |
-| `builder.GET()` | **Không** | GET mặc định, thích hợp khi đọc tài nguyên; không cần ghi `noBody()`. |
-| `builder.DELETE()` | **Không** | Shortcut DELETE thông thường không có request body. |
-| `builder.POST(BodyPublishers.noBody())` | **Có** | POST được tạo nhưng không phát request payload. Chỉ phù hợp khi endpoint cho phép. |
-| `builder.PUT(BodyPublishers.noBody())` | **Có** | PUT không có payload nếu hợp đồng endpoint cho phép; nhiều API PUT thực tế yêu cầu representation. |
-| `builder.method("PATCH", BodyPublishers.noBody())` | **Có** | Có thể tạo phương thức tùy khai báo; PATCH thường yêu cầu tài liệu thay đổi, nên phải theo hợp đồng. |
-| `builder.method("HEAD", BodyPublishers.noBody())` | **Có** | Cách tạo HEAD **tương thích Java 11**; response HEAD không chứa message body theo ngữ nghĩa HTTP. |
-| `builder.method("DELETE", BodyPublishers.noBody())` | **Có** | Viết rõ publisher rỗng; thường đơn giản hơn khi dùng `DELETE()`. |
+| `builder.GET()` | **No** | Default GET, suitable for reading resources; no need to write `noBody()`. |
+| `builder.DELETE()` | **No** | Standard DELETE shortcut with no request body. |
+| `builder.POST(BodyPublishers.noBody())` | **Yes** | Builds a POST that emits no request payload. Only appropriate when the endpoint allows it. |
+| `builder.PUT(BodyPublishers.noBody())` | **Yes** | PUT without a payload if the endpoint contract permits; many real-world PUT APIs require a representation. |
+| `builder.method("PATCH", BodyPublishers.noBody())` | **Yes** | Can create a custom-declared method; PATCH usually requires a change document, so follow the contract. |
+| `builder.method("HEAD", BodyPublishers.noBody())` | **Yes** | **Java 11-compatible** way to create HEAD; a HEAD response contains no message body per HTTP semantics. |
+| `builder.method("DELETE", BodyPublishers.noBody())` | **Yes** | Explicitly specifies an empty publisher; usually simpler to use `DELETE()`. |
 
-**Chi tiết tương thích:** phương thức tiện ích `HttpRequest.Builder.HEAD()` được bổ sung **sau Java 11**. Vì vậy, trong bài học yêu cầu Java 11, dùng `method("HEAD", BodyPublishers.noBody())`. Với GET và DELETE, `GET()`/`DELETE()` đã có từ Java 11 và không bắt bạn truyền publisher.
+**Compatibility detail:** the convenience method `HttpRequest.Builder.HEAD()` was added **after Java 11**. Therefore, in lessons targeting Java 11, use `method("HEAD", BodyPublishers.noBody())`. For GET and DELETE, `GET()`/`DELETE()` have existed since Java 11 and do not require you to pass a publisher.
 
-Một số method có thể bị hạn chế bởi implementation và một số URI/request không được server chấp nhận. Tạo được `HttpRequest` không đồng nghĩa server sẽ trả thành công.
+Some methods may be restricted by the implementation, and some URIs/requests may not be accepted by the server. Being able to build an `HttpRequest` does not mean the server will return success.
 
-### Ví dụ HTTP có tên thao tác nhưng không có body
+### Example of an HTTP Action Name Without a Body
 
-Giả sử server định nghĩa:
+Suppose a server defines:
 
 ```text
 POST /jobs/7/retry
 
-Request body: không có
+Request body: none
 Response: 202 Accepted
 ```
 
-Client Java 11 có thể tạo:
+A Java 11 client can build:
 
 ```java
 HttpRequest req = HttpRequest.newBuilder(
@@ -121,11 +121,11 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là đoạn mã minh họa, không phải endpoint có thể chạy được. **Job ID nằm trong URI**, còn việc server cho phép retry hay không phụ thuộc trạng thái job, phân quyền và hợp đồng API. Dù không có body, request có thể làm thay đổi dữ liệu hoặc chạy tác vụ.
+This is an illustrative snippet, not an executable endpoint. **The job ID is in the URI**, while whether the server allows retrying depends on the job state, authorization, and API contract. Even without a body, the request can modify data or execute a task.
 
-## 4. Ví dụ 1 — chương trình đầy đủ kiểm tra request, không cần mạng
+## 4. Example 1 — Complete Program Inspecting Requests, Without Network
 
-Để nhìn thấy khác biệt giữa các builder mà không gọi server thật, tạo tệp **`NoBodyRequestDemo.java`**:
+To observe the difference between builders without calling a real server, create the file **`NoBodyRequestDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -185,14 +185,14 @@ public class NoBodyRequestDemo {
 }
 ```
 
-Biên dịch bằng compiler vẫn hỗ trợ mức Java 11:
+Compile using a compiler that supports Java 11 level:
 
 ```sh
 javac --release 11 -encoding UTF-8 NoBodyRequestDemo.java
 java NoBodyRequestDemo
 ```
 
-**Stdout với HTTP Client chuẩn của JDK:**
+**Stdout with the standard JDK HTTP Client:**
 
 ```text
 GET method=GET publisher=absent
@@ -205,53 +205,53 @@ No-body length: 0
 Empty-string length: 0
 ```
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `GET()` và `DELETE()` đặt method nhưng không yêu cầu bạn khai báo `BodyPublisher`, nên `bodyPublisher()` của request trên có thể trả `Optional.empty()`; chương trình in `publisher=absent`.
-2. `POST(noBody())`, `PUT(noBody())` và `method(..., noBody())` thiết lập **một publisher cụ thể**, và publisher ấy có `contentLength() == 0`.
-3. `noBody()` và `ofString("")` đều báo body dài **0 byte**. Giá trị 0 **không đủ** để kết luận chúng tạo ra các header HTTP khác nhau khi thực sự gửi request.
-4. Đoạn demo **chỉ xây request, không thực hiện I/O**. Tên miền `example.invalid` cố ý không trỏ tới một API cần liên lạc, giúp bài có đầu ra cố định.
+1. `GET()` and `DELETE()` set the method without requiring you to declare a `BodyPublisher`, so `bodyPublisher()` on those requests may return `Optional.empty()`; the program prints `publisher=absent`.
+2. `POST(noBody())`, `PUT(noBody())`, and `method(..., noBody())` set **a specific publisher**, and that publisher has `contentLength() == 0`.
+3. `noBody()` and `ofString("")` both report a body length of **0 bytes**. A value of 0 is **not sufficient** to conclude whether they produce different HTTP headers when actually sending the request.
+4. This demo **only builds requests and performs no I/O**. The domain `example.invalid` intentionally does not point to a reachable API, giving the lesson deterministic output.
 
-### `bodyPublisher()` là `Optional`
+### `bodyPublisher()` Returns an `Optional`
 
-`HttpRequest.bodyPublisher()` có kiểu:
+`HttpRequest.bodyPublisher()` has the type:
 
 ```java
 Optional<HttpRequest.BodyPublisher>
 ```
 
-Nó cho biết request có **publisher được đặt** hay không. Đây không phải cách kiểm tra server đã nhận body, HTTP client đã gửi request, hoặc một header `Content-Length` nào đã xuất hiện trên mạng. Cần tách ba câu hỏi:
+It indicates whether the request has a **publisher configured**. This is not a way to check whether the server received a body, whether the HTTP client sent the request, or whether a `Content-Length` header appeared on the wire. Separate three questions:
 
-- **Builder đã được gắn publisher chưa?** Kiểm tra `bodyPublisher().isPresent()`.
-- **Publisher dự định phát bao nhiêu byte?** Kiểm tra `contentLength()` nếu có.
-- **Server đã thực nhận request gì?** Cần tích hợp với server thử nghiệm, trace HTTP hoặc kiểm tra log phù hợp.
+- **Was a publisher attached to the builder?** Check `bodyPublisher().isPresent()`.
+- **How many bytes does the publisher intend to emit?** Check `contentLength()` if present.
+- **What request did the server actually receive?** Integrate with a test server, trace HTTP traffic, or check appropriate logs.
 
-Đừng gọi `request.bodyPublisher().get()` khi `Optional` có thể rỗng, vì sẽ gây `NoSuchElementException`. Ví dụ phía trên kiểm tra `isPresent()` trước.
+Do not call `request.bodyPublisher().get()` when the `Optional` might be empty, as that throws `NoSuchElementException`. The example above checks `isPresent()` first.
 
-## 5. `noBody()`, `ofString("")` và `null` khác nhau thế nào?
+## 5. How Do `noBody()`, `ofString("")`, and `null` Differ?
 
-| Biểu thức | Ý định của người viết | Độ dài publisher | Khuyến nghị |
+| Expression | Author's intent | Publisher length | Recommendation |
 | --- | --- | ---: | --- |
-| `BodyPublishers.noBody()` | **Không có nội dung request** | 0 | Ưu tiên khi endpoint thực sự không nhận body |
-| `BodyPublishers.ofString("")` | Có một **representation dạng chuỗi rỗng** | 0 | Dùng khi hợp đồng nói gửi payload chuỗi rỗng |
-| `BodyPublishers.ofByteArray(new byte[0])` | Có representation nhị phân độ dài 0 | 0 | Dùng nếu semantics của payload nhị phân rỗng là điều cần biểu đạt |
-| `BodyPublishers.ofString("{}")` | JSON object rỗng dưới dạng chuỗi | 2 byte UTF-8 | **Không** tương đương không có body; `{}` là dữ liệu hợp lệ |
-| `BodyPublishers.ofString("null")` | Văn bản chứa từ `null` | 4 byte UTF-8 | Cũng **không** tương đương body trống |
-| `POST(null)` | Không tạo được publisher hợp lệ | Không áp dụng | Không dùng; tham số publisher yêu cầu non-null |
+| `BodyPublishers.noBody()` | **No request content** | 0 | Preferred when the endpoint genuinely takes no body |
+| `BodyPublishers.ofString("")` | Has an **empty string representation** | 0 | Use when the contract specifies sending an empty string payload |
+| `BodyPublishers.ofByteArray(new byte[0])` | Has a 0-length binary representation | 0 | Use if the semantics of an empty binary payload need to be expressed |
+| `BodyPublishers.ofString("{}")` | Empty JSON object as a string | 2 UTF-8 bytes | **Not** equivalent to no body; `{}` is valid data |
+| `BodyPublishers.ofString("null")` | Text containing the word `null` | 4 UTF-8 bytes | Also **not** equivalent to an empty body |
+| `POST(null)` | Cannot create a valid publisher | N/A | Do not use; the publisher parameter must be non-null |
 
-**Chú ý giới hạn ngữ nghĩa:** ở mức HTTP message, một representation dài 0 byte và việc không phát byte payload có thể trông giống nhau trong nhiều tình huống. Sự khác biệt ở đây trước hết là **chủ ý và hợp đồng API**. Không giả định mọi server có thể phân biệt các trường hợp chỉ dựa vào phương thức Java đã tạo request. Hãy kiểm thử với hệ thống thật nếu hợp đồng cần phân biệt “body không tồn tại” và “body rỗng”.
+**Note on semantic limits:** at the HTTP message level, a 0-byte representation and emitting no payload bytes can look identical in many situations. The distinction here is primarily about **intent and API contract**. Do not assume every server can distinguish between these cases solely based on which Java method constructed the request. Test against the real system if the contract distinguishes between "absent body" and "empty body".
 
-### Vì sao không dùng `"{}"` thay cho `noBody()`?
+### Why Not Use `"{}"` Instead of `noBody()`?
 
-Một API nhận `POST /tasks/7/run` với **không body** có thể từ chối request mang `{}` vì endpoint không định nghĩa một schema JSON. Ngược lại, endpoint khác lại yêu cầu JSON object hợp lệ, có thể là `{}`. Chọn publisher theo **hợp đồng endpoint**, không theo cảm giác “POST thì luôn có JSON” hoặc “POST không cần dữ liệu thì gửi `{}` cho chắc”.
+An API accepting `POST /tasks/7/run` with **no body** may reject a request carrying `{}` because the endpoint does not define a JSON schema. Conversely, another endpoint might require a valid JSON object, which could be `{}`. Choose the publisher according to the **endpoint contract**, not by gut feeling such as "POST always has JSON" or "send `{}` for an empty POST just to be safe".
 
-Khi dùng `noBody()` mà không gửi representation, thường **không cần đặt `Content-Type: application/json`**, vì không có body JSON để mô tả. Header `Accept: application/json` vẫn có thể cần nếu bạn muốn **response** dạng JSON. Một số API có yêu cầu header đặc biệt dù body rỗng; hãy tuân theo tài liệu của chính API đó.
+When using `noBody()` without sending a representation, you usually **do not need to set `Content-Type: application/json`**, because there is no JSON body to describe. An `Accept: application/json` header may still be needed if you want a JSON **response**. Some APIs require specific headers even with an empty body; follow the documentation of that specific API.
 
-## 6. Ví dụ 2 — gửi HTTP POST không body đến server nội bộ
+## 6. Example 2 — Sending an HTTP POST Without a Body to a Local Server
 
-Để quan sát request thật mà không phụ thuộc dịch vụ bên ngoài, chương trình bên dưới mở một HTTP/1.1 server **chỉ trên loopback `127.0.0.1`**, nhận một request, rồi trả `204 No Content`. Server dùng API socket tiêu chuẩn Java SE; đoạn mã này là **test tối giản**, không phải HTTP server đầy đủ cho production.
+To observe a real request without depending on external services, the program below opens an HTTP/1.1 server **only on loopback `127.0.0.1`**, receives one request, and returns `204 No Content`. The server uses standard Java SE socket APIs; this code is a **minimal test**, not a full production HTTP server.
 
-Tạo tệp **`LocalNoBodyRoundTrip.java`**:
+Create the file **`LocalNoBodyRoundTrip.java`**:
 
 ```java
 import java.io.BufferedReader;
@@ -347,14 +347,14 @@ public class LocalNoBodyRoundTrip {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```sh
 javac --release 11 -encoding UTF-8 LocalNoBodyRoundTrip.java
 java LocalNoBodyRoundTrip
 ```
 
-**Stdout thành công khi hệ điều hành cho phép loopback HTTP:**
+**Successful stdout when the OS permits loopback HTTP:**
 
 ```text
 Method: POST
@@ -363,56 +363,56 @@ Server saw: POST /tasks/7/run HTTP/1.1
 Response status: 204
 ```
 
-Phân tích:
+Analysis:
 
-1. `ServerSocket(0, 1, loopback)` chọn cổng trống do OS cấp phát và chỉ lắng nghe tại địa chỉ loopback, không cần biết trước một cổng cụ thể.
-2. Luồng server đọc **request line và các HTTP headers** tới dòng trống; vì đây là `POST(noBody())` nên không có body bytes để xử lý.
-3. `HttpClient.Version.HTTP_1_1` được chọn để server đơn giản có thể quan sát request line chuẩn HTTP/1.1. Các phiên bản HTTP khác có framing riêng, không phù hợp với parser test rất tối giản này.
-4. `request.bodyPublisher().get().contentLength()` trả 0 vì đã gắn `noBody()` cụ thể.
-5. Server gửi status `204` cùng response body rỗng; client đọc bằng `BodyHandlers.discarding()` nên kiểu kết quả là `HttpResponse<Void>`.
-6. Request vẫn là **POST**; server nhận đường dẫn `/tasks/7/run` và có thể áp nghiệp vụ riêng.
+1. `ServerSocket(0, 1, loopback)` picks an OS-assigned free port and listens only on the loopback address, without needing to know a specific port beforehand.
+2. The server thread reads the **request line and HTTP headers** up to the blank line; because this is `POST(noBody())`, there are no body bytes to process.
+3. `HttpClient.Version.HTTP_1_1` is selected so the simple server can observe a standard HTTP/1.1 request line. Other HTTP versions have their own framing, unsuitable for this very minimal test parser.
+4. `request.bodyPublisher().get().contentLength()` returns 0 because `noBody()` was explicitly attached.
+5. The server sends status `204` with an empty response body; the client reads using `BodyHandlers.discarding()`, so the result type is `HttpResponse<Void>`.
+6. The request is still a **POST**; the server receives the path `/tasks/7/run` and can apply its own business logic.
 
-Chương trình không cần Internet, DNS ngoài mạng hoặc tài khoản API. Tuy vậy, các chính sách bảo mật của OS/container có thể chặn việc mở cổng loopback; khi đó chương trình có thể báo lỗi I/O thay vì in bốn dòng. Ví dụ chủ yếu minh họa ranh giới **request body** và **response body**; parser socket ở đây không xử lý chunking, TLS, nhiều request hoặc mọi trường hợp protocol, nên không sử dụng nó làm server sản xuất.
+The program requires no Internet, external DNS, or API account. However, OS/container security policies may block opening a loopback port; in that case the program may throw an I/O error instead of printing four lines. The example primarily illustrates the boundary between **request body** and **response body**; the socket parser here does not handle chunking, TLS, multiple requests, or all protocol cases, so do not use it as a production server.
 
-### Có thể gửi request nhưng không quan tâm response body
+### Sending a Request Without Caring About the Response Body
 
-Trong chương trình trên:
+In the program above:
 
 ```java
 HttpResponse<Void> response =
         client.send(request, HttpResponse.BodyHandlers.discarding());
 ```
 
-Điều này có nghĩa: **vẫn nhận response HTTP và status**, nhưng không giữ response body dưới dạng `String` hoặc byte array.
+This means: **still receive the HTTP response and status**, but do not retain the response body as a `String` or byte array.
 
-Nếu API trả lỗi với body chứa mã lỗi cần parse, không nên mù quáng dùng `discarding()` cho mọi status. Hãy chọn `BodyHandler` phù hợp, kiểm tra `statusCode()` và giới hạn lượng body nhận được. `noBody()` ở chiều request **không buộc** chiều response phải trống.
+If the API returns errors with a body containing an error code that needs parsing, do not blindly use `discarding()` for all statuses. Choose an appropriate `BodyHandler`, inspect `statusCode()`, and bound the amount of response body received. `noBody()` on the request side **does not force** the response side to be empty.
 
-## 7. HTTP method và hợp đồng nghiệp vụ vẫn quan trọng
+## 7. HTTP Method and Business Contract Still Matter
 
-Một request không có body vẫn có **HTTP method**, **URI**, **query parameters**, **headers** và **tác dụng**. Ví dụ:
+A request without a body still has an **HTTP method**, **URI**, **query parameters**, **headers**, and **effects**. For example:
 
 ```text
-GET    /items/7                 -> xem item
-DELETE /items/7                 -> xóa item (nếu được phép)
-POST   /jobs/7/retry            -> yêu cầu thử lại job
-POST   /payments/7/capture      -> tác vụ tài chính, có side effect
-HEAD   /items/7                 -> lấy metadata theo HTTP
+GET    /items/7                 -> view item
+DELETE /items/7                 -> delete item (if permitted)
+POST   /jobs/7/retry            -> request job retry
+POST   /payments/7/capture      -> financial operation, has side effects
+HEAD   /items/7                 -> retrieve metadata over HTTP
 ```
 
-Đây chỉ là **ví dụ định tuyến**, không phải chuẩn chung của mọi hệ thống.
+These are **routing examples only**, not a universal standard across all systems.
 
-- **GET** về mặt ngữ nghĩa HTTP là phương thức truy xuất dữ liệu. Dùng `builder.GET()` trừ khi hợp đồng có yêu cầu đặc biệt. Không dùng GET để kích hoạt side effect tùy tiện.
-- **DELETE** xác định tài nguyên cần xóa qua URI; `builder.DELETE()` thuận tiện khi không có request payload. Việc DELETE có thực sự idempotent ở mức hệ thống cần được hiểu theo hợp đồng và hành vi server.
-- **POST** có thể không body nhưng vẫn gọi một operation có side effect, vì vậy không tự động retry nếu chưa có cơ chế idempotency phù hợp.
-- **PUT** thường gửi representation mới của tài nguyên. Dùng `PUT(noBody())` chỉ khi endpoint thực sự định nghĩa yêu cầu rỗng; có nhiều API sẽ từ chối bằng `400`, `411`, `415` hoặc `422` tùy hợp đồng.
-- **PATCH** thông thường mang tài liệu cập nhật. `method("PATCH", noBody())` là cú pháp builder hợp lệ, nhưng chỉ có ý nghĩa nếu API thực sự cho phép patch không body.
-- **HEAD** được định nghĩa để lấy metadata của tài nguyên mà response không có content body. Java 11 có thể gọi `method("HEAD", noBody())`; đừng nhầm với API `Builder.HEAD()` của JDK được bổ sung sau này.
+- **GET** in HTTP semantics is a data retrieval method. Use `builder.GET()` unless the contract has a special requirement. Do not use GET to trigger arbitrary side effects.
+- **DELETE** identifies the resource to delete via URI; `builder.DELETE()` is convenient when there is no request payload. Whether DELETE is truly idempotent at the system level must be understood according to the contract and server behavior.
+- **POST** can lack a body and still invoke an operation with side effects, so do not automatically retry without an appropriate idempotency mechanism.
+- **PUT** usually sends a new representation of a resource. Use `PUT(noBody())` only when the endpoint truly defines an empty request; many APIs will reject it with `400`, `411`, `415`, or `422` depending on the contract.
+- **PATCH** normally carries an update document. `method("PATCH", noBody())` is valid builder syntax, but only makes sense if the API actually permits a bodyless patch.
+- **HEAD** is defined to retrieve resource metadata without a content body in the response. Java 11 can call `method("HEAD", noBody())`; do not confuse it with the `Builder.HEAD()` JDK API added later.
 
-**Điểm cốt lõi:** `BodyPublishers.noBody()` chỉ nói **không gửi request content**. Việc request có ý nghĩa nghiệp vụ hay bị từ chối là quyết định của server và hợp đồng tích hợp.
+**Core point:** `BodyPublishers.noBody()` only states **send no request content**. Whether the request has business meaning or gets rejected is decided by the server and integration contract.
 
-### Status cần được kiểm tra riêng
+### Status Must Be Checked Separately
 
-`HttpClient.send(...)` không tự ném `IOException` khi server trả status `400` hoặc `503`. Nó có thể trả một `HttpResponse<T>` chứa status đó. Ví dụ đoạn code trong phương thức:
+`HttpClient.send(...)` does not automatically throw an `IOException` when the server returns status `400` or `503`. It can return an `HttpResponse<T>` containing that status. Example snippet inside a method:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -421,60 +421,60 @@ HttpResponse<String> response = client.send(
                 StandardCharsets.UTF_8));
 
 if (response.statusCode() == 204) {
-    // Operation thành công, response không có content body.
+    // Operation succeeded, response has no content body.
 } else if (response.statusCode() >= 200
         && response.statusCode() < 300) {
-    // Thành công theo hợp đồng, xử lý response nếu cần.
+    // Succeeded per contract, process response if needed.
 } else {
-    // Diễn giải lỗi theo tài liệu API, không coi là IOException.
+    // Interpret error per API docs, do not treat as IOException.
 }
 ```
 
-Đoạn này cần các biến `client` và `request`, imports `HttpResponse` và `StandardCharsets`, cũng như xử lý `IOException`/`InterruptedException` của `send`; **không phải chương trình độc lập**. Trạng thái `202 Accepted` có thể cho biết server mới tiếp nhận tác vụ, **chưa hoàn thành**; không tự đồng nhất mọi 2xx với kết quả cuối cùng.
+This snippet requires `client` and `request` variables, `HttpResponse` and `StandardCharsets` imports, as well as handling `IOException`/`InterruptedException` from `send`; **it is not a standalone program**. Status `202 Accepted` may indicate the server only accepted the task and **has not finished it yet**; do not automatically equate every 2xx with a final result.
 
-## 8. Những header nào vẫn cần khi không có body?
+## 8. Which Headers Are Still Needed When There Is No Body?
 
-Không có payload không đồng nghĩa bỏ mọi header. Tùy API, có thể cần:
+Having no payload does not mean omitting all headers. Depending on the API, you may need:
 
-| Header | Có thể cần khi `noBody()`? | Mục đích |
+| Header | May be needed with `noBody()`? | Purpose |
 | --- | --- | --- |
-| `Authorization` | **Có**, nếu endpoint yêu cầu | Chứng minh quyền gửi thao tác |
-| `Accept` | **Có** | Mong muốn định dạng của **response** |
-| `If-Match` | **Có** | Điều kiện precondition, hỗ trợ tránh thao tác trên phiên bản tài nguyên cũ |
-| `Idempotency-Key` | **Có** nếu API hỗ trợ | Giúp server nhận diện các lần gọi lặp của một tác vụ có side effect |
-| `X-Request-ID` hoặc trace ID | **Có** nếu chính sách yêu cầu | Theo dõi request xuyên hệ thống |
-| `Content-Type` | Thường **không cần** khi không có representation | Mô tả kiểu media của **request body** nếu có |
-| `Content-Length` | Do HTTP Client quản lý theo protocol | Không nên tự gán để “ép” body rỗng; nhiều headers bị hạn chế đặt thủ công |
+| `Authorization` | **Yes**, if endpoint requires it | Proves permission to invoke the operation |
+| `Accept` | **Yes** | Desired format of the **response** |
+| `If-Match` | **Yes** | Precondition to help avoid operating on a stale resource version |
+| `Idempotency-Key` | **Yes** if API supports it | Helps the server recognize repeated calls of an operation with side effects |
+| `X-Request-ID` or trace ID | **Yes** if policy requires it | Tracks requests across systems |
+| `Content-Type` | Usually **not needed** when there is no representation | Describes the media type of the **request body** if present |
+| `Content-Length` | Managed by the HTTP Client per protocol | Should not be manually set to "force" an empty body; many headers are restricted from manual setting |
 
-Không đưa access token vào URL query nếu có thể tránh, bởi URL có thể xuất hiện trong logs, lịch sử và hệ thống giám sát. Không log toàn bộ headers có secrets. Đặt quyền truy cập và TLS theo chính sách của ứng dụng.
+Do not put access tokens in the URL query if avoidable, as URLs may appear in logs, history, and monitoring systems. Do not log full headers containing secrets. Configure access control and TLS per application policy.
 
-### `Content-Length: 0` không phải hợp đồng duy nhất
+### `Content-Length: 0` Is Not the Only Contract
 
-`BodyPublisher.contentLength() == 0` là thông tin bên Java. Nó **không bảo đảm** rằng raw HTTP trên dây phải luôn hiển thị chính xác một dòng `Content-Length: 0`; có thể khác theo method, protocol và implementation. Trên HTTP/2, request không được biểu diễn như một chuỗi dòng HTTP/1.1 tương đương.
+`BodyPublisher.contentLength() == 0` is Java-side information. It **does not guarantee** that raw HTTP on the wire must always display an exact `Content-Length: 0` line; it can vary by method, protocol, and implementation. Over HTTP/2, requests are not represented as an equivalent sequence of HTTP/1.1 lines.
 
-Nếu server hoặc proxy có hành vi đặc biệt khi header `Content-Length` **vắng mặt** so với bằng 0, hãy viết một **integration/contract test** đo request ở phía server; không suy đoán từ `HttpRequest.bodyPublisher()`.
+If a server or proxy behaves specially when the `Content-Length` header is **absent** versus set to 0, write an **integration/contract test** that inspects the request on the server side; do not infer it from `HttpRequest.bodyPublisher()`.
 
-## 9. So sánh thêm các `BodyPublishers` đang sử dụng
+## 9. Further Comparison of Available `BodyPublishers`
 
-| Factory | Nội dung gửi đi | Tình huống phù hợp |
+| Factory | Content sent | Suitable scenario |
 | --- | --- | --- |
-| **`noBody()`** | Không phát request content | Request không yêu cầu body |
-| `ofString("hello")` | UTF-8 bytes của chuỗi | Text/JSON body nhỏ |
-| `ofString(json, StandardCharsets.UTF_8)` | Bytes theo charset cụ thể | Tránh phụ thuộc charset mặc định |
-| `ofByteArray(bytes)` | Bytes trong mảng | Payload nhị phân có sẵn |
-| `ofFile(path)` | Dữ liệu từ file | Gửi file khi API cho phép, cần quản lý file/quyền truy cập |
-| `ofInputStream(supplier)` | Dữ liệu đọc từ stream | Body lớn/streaming, xử lý khả năng gửi lại |
-| `fromPublisher(flowPublisher)` | Nguồn dữ liệu reactive | Tích hợp pipeline `Flow.Publisher` theo hợp đồng |
+| **`noBody()`** | Emits no request content | Request requires no body |
+| `ofString("hello")` | UTF-8 bytes of the string | Small text/JSON body |
+| `ofString(json, StandardCharsets.UTF_8)` | Bytes in a specific charset | Avoid relying on default charset assumptions |
+| `ofByteArray(bytes)` | Bytes in the array | Existing binary payload |
+| `ofFile(path)` | Data from file | Sending a file when API allows, requires managing file/permissions |
+| `ofInputStream(supplier)` | Data read from stream | Large/streaming body, handling resend capability |
+| `fromPublisher(flowPublisher)` | Reactive data source | Integrating a `Flow.Publisher` pipeline per contract |
 
-Tất cả các factory trong bảng là API thuộc `HttpRequest.BodyPublishers` có thể sử dụng ở Java 11. Lựa chọn tùy **dữ liệu cần gửi** và **hợp đồng server**. `noBody()` không phải “cách rút gọn” để thay mọi publisher có dữ liệu.
+All factories in the table belong to the `HttpRequest.BodyPublishers` API usable in Java 11. The choice depends on the **data to send** and the **server contract**. `noBody()` is not a "shortcut" to replace every publisher that carries data.
 
-**Khi nào cần `ofString("")`?** Khi endpoint yêu cầu **representation là chuỗi rỗng**. Nếu endpoint chỉ nói “không có request body”, `noBody()` rõ ý định hơn. Nếu endpoint yêu cầu một object JSON rỗng, phải gửi `{}` với media type phù hợp, không thay bằng `noBody()`.
+**When is `ofString("")` needed?** When the endpoint requires **an empty string representation**. If the endpoint simply states "no request body", `noBody()` expresses intent more clearly. If the endpoint expects an empty JSON object, you must send `{}` with an appropriate media type rather than substituting `noBody()`.
 
-**Khi nào không nên dùng publisher rỗng?** Khi endpoint POST/PUT/PATCH cần metadata bắt buộc trong JSON, multipart hoặc bytes nhị phân. Nếu gửi noBody, server có thể từ chối hoặc thực thi hành vi khác với dự kiến.
+**When should an empty publisher not be used?** When a POST/PUT/PATCH endpoint requires mandatory metadata in JSON, multipart, or binary bytes. Sending `noBody()` in that case may cause the server to reject the request or execute unintended behavior.
 
-## 10. Dùng `noBody()` trong service và adapter
+## 10. Using `noBody()` in Services and Adapters
 
-Trong ứng dụng nhiều lớp, ranh giới phổ biến là:
+In a layered application, a common boundary is:
 
 ```text
 Application service
@@ -492,15 +492,15 @@ HttpClient + HttpRequest.BodyPublishers.noBody()
 External API
 ```
 
-Bài toán nghiệp vụ có thể gọi:
+Business code can call:
 
 ```java
 retryJobGateway.retry(jobId);
 ```
 
-Đây là **dòng mã minh họa**, không phải chương trình độc lập. Tầng domain không cần biết thao tác bên dưới dùng `POST(noBody())` hay API giao tiếp khác.
+This is an **illustrative line of code**, not a standalone program. The domain layer does not need to know whether the underlying operation uses `POST(noBody())` or another communication API.
 
-Ví dụ một HTTP adapter nhỏ:
+Example of a small HTTP adapter:
 
 ```java
 public final class RetryJobHttpGateway {
@@ -532,13 +532,13 @@ public final class RetryJobHttpGateway {
 }
 ```
 
-Đây là **một class minh họa**, chưa bao gồm imports (cần `IOException`, `URI`, `HttpClient`, `HttpRequest`, `HttpResponse`, `Duration`) hoặc ứng dụng có `main`; cũng cần policy xử lý các HTTP status khác. `boolean` trong ví dụ chỉ có nghĩa “server trả `202`”, **không khẳng định job đã chạy xong**.
+This is an **illustrative class**, omitting imports (requires `IOException`, `URI`, `HttpClient`, `HttpRequest`, `HttpResponse`, `Duration`) or an application with `main`; it also needs a policy for handling other HTTP statuses. The `boolean` in the example only means "the server returned `202`", **not** a guarantee that the job has finished running.
 
-Tầng HTTP adapter là nơi quyết định endpoint nào dùng noBody, endpoint nào gửi JSON, và cách diễn giải status. Không cài đặt các chi tiết transport này trong entity hoặc business rule.
+The HTTP adapter layer is where you decide which endpoints use `noBody`, which send JSON, and how to interpret statuses. Do not place these transport details inside entities or business rules.
 
-## 11. Bất đồng bộ với `sendAsync`
+## 11. Asynchronous Requests with `sendAsync`
 
-Cùng một `HttpRequest` không body có thể gửi bất đồng bộ:
+The same bodyless `HttpRequest` can be sent asynchronously:
 
 ```java
 CompletableFuture<HttpResponse<Void>> result =
@@ -547,9 +547,9 @@ CompletableFuture<HttpResponse<Void>> result =
                 HttpResponse.BodyHandlers.discarding());
 ```
 
-Đây là đoạn mã trong một phương thức, cần imports `CompletableFuture` và `HttpResponse`. Trong Java 11, `sendAsync` trả `CompletableFuture<HttpResponse<T>>`; body publisher ở phía request vẫn là `noBody()`.
+This is a snippet inside a method, requiring imports for `CompletableFuture` and `HttpResponse`. In Java 11, `sendAsync` returns `CompletableFuture<HttpResponse<T>>`; the body publisher on the request side is still `noBody()`.
 
-Khi kiểm tra kết quả:
+When checking the result:
 
 ```java
 result.thenApply(HttpResponse::statusCode)
@@ -562,114 +562,114 @@ result.thenApply(HttpResponse::statusCode)
       });
 ```
 
-Đây cũng là **đoạn minh họa**, chưa có bước giữ chương trình đợi future hoàn thành và chưa xử lý các trạng thái exceptionally. Trong ứng dụng thật phải xử lý lỗi bất đồng bộ bằng `handle`, `whenComplete` hoặc cơ chế phù hợp; không chỉ nhìn dòng `thenAccept` mà cho rằng mọi request luôn hoàn thành thành công.
+This is also an **illustrative snippet**, without a step keeping the program waiting for the future to complete and without handling exceptional states. In real applications, asynchronous errors must be handled with `handle`, `whenComplete`, or an appropriate mechanism; do not look solely at `thenAccept` and assume every request always completes successfully.
 
-**Phân biệt lỗi:**
+**Distinguishing errors:**
 
-- Mã `400`, `401`, `404`, `409`, `429`, `503` là **HTTP status**, cần diễn giải theo endpoint.
-- Lỗi DNS, kết nối, TLS, timeout hoặc đọc response có thể khiến `send` ném `IOException` hoặc khiến future của `sendAsync` hoàn tất exceptionally.
-- `send` có thể ném `InterruptedException`; nếu bắt rồi bọc thành loại lỗi khác, thường nên gọi `Thread.currentThread().interrupt()` trước khi propagate.
-- `noBody()` không giúp tránh lỗi kết nối, phân quyền, timeout, hoặc dữ liệu response không hợp lệ.
+- Codes `400`, `401`, `404`, `409`, `429`, `503` are **HTTP statuses**, to be interpreted per endpoint.
+- DNS, connection, TLS, timeout, or response-reading errors can cause `send` to throw `IOException` or cause the `sendAsync` future to complete exceptionally.
+- `send` can throw `InterruptedException`; if caught and wrapped into another error type, you should usually call `Thread.currentThread().interrupt()` before propagating.
+- `noBody()` does not prevent connection errors, authorization failures, timeouts, or invalid response data.
 
-## 12. Retry, idempotency và hệ quả nghiệp vụ
+## 12. Retry, Idempotency, and Business Consequences
 
-Một request `POST(noBody())` có thể kích hoạt một tác vụ có side effect như retry job, thanh toán, gửi email hoặc thay đổi trạng thái. Vì vậy **không có body không có nghĩa thao tác vô hại**.
+A `POST(noBody())` request can trigger an operation with side effects such as retrying a job, processing a payment, sending an email, or changing state. Therefore, **having no body does not mean the operation is harmless**.
 
-Giả sử client POST để kích hoạt hành động, nhưng kết nối đứt trước khi nhận response. Có ít nhất hai khả năng: server chưa xử lý, hoặc server đã xử lý nhưng response bị mất. Gửi lại tự động có thể **thực hiện hai lần**.
+Suppose a client sends a POST to trigger an action, but the connection drops before receiving the response. There are at least two possibilities: the server has not processed it yet, or the server already processed it and the response was lost. Automatically resending could **execute it twice**.
 
-Một thiết kế vững cần xác định:
+A robust design needs to determine:
 
-1. Endpoint có idempotent không? Cùng một request lặp lại có tạo thêm side effect không?
-2. API có hỗ trợ `Idempotency-Key`, version precondition, request ID hoặc truy vấn trạng thái kết quả không?
-3. Những HTTP status/lỗi mạng nào được phép retry? Có `Retry-After` khi bị `429` hoặc `503` không?
-4. Giới hạn **số lần thử, tổng deadline** và số request đồng thời như thế nào?
-5. Nếu server đã nhận yêu cầu nhưng chưa hoàn tất (`202`), application sẽ kiểm tra trạng thái ở đâu?
+1. Is the endpoint idempotent? Does repeating the same request cause additional side effects?
+2. Does the API support `Idempotency-Key`, version preconditions, request IDs, or status polling for results?
+3. Which HTTP statuses/network errors are safe to retry? Is there a `Retry-After` header on `429` or `503`?
+4. What are the limits on **retry attempts, total deadline**, and concurrent requests?
+5. If the server accepted the request without finishing (`202`), where will the application check its status?
 
-Đặt retry tại adapter/gateway hoặc tầng orchestration có hiểu operation; **không** retry mù mọi `POST(noBody())`. `DELETE()` cũng có thể liên quan side effect, đặc biệt khi hệ thống bên ngoài không bảo đảm triển khai đúng ngữ nghĩa HTTP.
+Place retries in the adapter/gateway or orchestration layer that understands the operation; **do not** blindly retry every `POST(noBody())`. `DELETE()` can also involve side effects, especially when external systems do not guarantee strict adherence to HTTP semantics.
 
-## 13. Kiểm thử hành vi request không body
+## 13. Testing Bodyless Request Behavior
 
-Một bộ test tốt chia ra hai lớp:
+A good test suite splits into two layers:
 
-### Test nhanh, không mạng
+### Fast, Network-Free Tests
 
-Dùng `NoBodyRequestDemo` hoặc unit test tương đương để kiểm tra:
+Use `NoBodyRequestDemo` or an equivalent unit test to verify:
 
-- `request.method()` bằng method mong muốn.
-- `request.uri()` khớp endpoint.
-- Các headers do adapter đặt có đúng không.
-- Với `POST(noBody())`, `bodyPublisher()` có mặt và `contentLength() == 0`.
-- Application xử lý `202`, `204`, `4xx`/`5xx` theo hợp đồng.
+- `request.method()` equals the expected method.
+- `request.uri()` matches the endpoint.
+- Headers set by the adapter are correct.
+- For `POST(noBody())`, `bodyPublisher()` is present and `contentLength() == 0`.
+- The application handles `202`, `204`, `4xx`/`5xx` per contract.
 
-Những test này không chứng minh request đã tới server hoặc header trên dây đúng như mong đợi.
+These tests do not prove the request reached the server or that headers on the wire match expectations.
 
-### Integration test với HTTP server thử nghiệm
+### Integration Tests with a Test HTTP Server
 
-Dùng local server như `LocalNoBodyRoundTrip` hoặc mock HTTP server được dự án hỗ trợ để kiểm tra:
+Use a local server like `LocalNoBodyRoundTrip` or a project-supported mock HTTP server to verify:
 
-- HTTP method và URI thực nhận.
-- Request không có content bytes.
-- Auth và headers được xử lý như kỳ vọng.
-- Response status, timeout và lỗi kết nối.
-- HTTP/1.1/HTTP/2 nếu hệ thống yêu cầu cả hai.
-- Thao tác có side effect có cơ chế chống xử lý trùng khi retry.
+- HTTP method and URI actually received.
+- Request has no content bytes.
+- Auth and headers are handled as expected.
+- Response status, timeouts, and connection errors.
+- HTTP/1.1/HTTP/2 if the system requires both.
+- Operations with side effects have duplicate-processing protection on retry.
 
-Đối với API production, ưu tiên local integration/contract tests có dữ liệu thử nghiệm và môi trường kiểm soát; đừng để mỗi unit test phụ thuộc dịch vụ thật hoặc token nhạy cảm.
+For production APIs, prefer local integration/contract tests with test data and controlled environments; do not make every unit test depend on live services or sensitive tokens.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Mistakes and How to Fix Them
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Gọi `POST()` không tham số như `GET()` | `POST` của Java 11 yêu cầu một `BodyPublisher` | Dùng `POST(BodyPublishers.noBody())` |
-| Truyền `null` để biểu diễn không body | Publisher phải là đối tượng hợp lệ | Dùng `BodyPublishers.noBody()` |
-| Dùng `ofString("{}")` cho mọi POST rỗng | `{}` vẫn là JSON payload | Chọn theo hợp đồng API |
-| Cho rằng `noBody()` tự đặt đúng mọi header | API chỉ đảm bảo publisher không phát content | Đặt headers cần thiết; kiểm tra wire bằng integration test |
-| Coi `noBody()` và `BodyHandlers.discarding()` là một | Một cái thuộc request, cái kia thuộc response | Phân biệt chiều gửi và nhận |
-| Gọi `request.bodyPublisher().get()` trên GET | `Optional` có thể rỗng | Kiểm tra `isPresent()` hoặc `map/orElse` |
-| Sử dụng `Builder.HEAD()` rồi biên dịch `--release 11` | `HEAD()` được bổ sung sau Java 11 | Dùng `method("HEAD", noBody())` |
-| Tưởng `POST(noBody())` là thao tác chỉ đọc | Method vẫn có side effect theo hợp đồng | Đánh giá idempotency, quyền và retry |
-| Bỏ qua status vì response không body | Lỗi `401`, `409`, `503` vẫn có thể xảy ra | Kiểm tra `response.statusCode()` |
-| Mặc định Content-Length luôn có đúng một dạng header | Wire formatting do client/protocol quyết định | Dùng test phía server nếu hợp đồng cần |
-| Dùng `Content-Type: application/json` khi không có payload | Có thể gây hiểu sai representation | Chỉ đặt khi hợp đồng yêu cầu |
-| Không đặt timeout | Request có thể chờ quá lâu | Đặt timeout, deadline và chính sách hủy phù hợp |
-| Log URL/token khi gửi POST noBody | URL/headers vẫn có thể nhạy cảm | Redact hoặc không log secrets |
-| Tưởng publisher độ dài 0 ngăn được trả body lớn | Response được xử lý bằng BodyHandler riêng | Giới hạn body của response nếu đầu vào không tin cậy |
-| Test bằng inspect request rồi khẳng định server đã nhận | Chưa có network I/O | Kiểm tra thêm bằng local integration test |
+| Calling `POST()` with no arguments like `GET()` | Java 11 `POST` requires a `BodyPublisher` | Use `POST(BodyPublishers.noBody())` |
+| Passing `null` to represent no body | Publisher must be a valid object | Use `BodyPublishers.noBody()` |
+| Using `ofString("{}")` for every empty POST | `{}` is still a JSON payload | Choose according to the API contract |
+| Assuming `noBody()` automatically sets all right headers | The API only guarantees the publisher emits no content | Set required headers; verify wire format with integration tests |
+| Treating `noBody()` and `BodyHandlers.discarding()` as the same | One belongs to the request, the other to the response | Distinguish outbound and inbound directions |
+| Calling `request.bodyPublisher().get()` on GET | The `Optional` may be empty | Check `isPresent()` or use `map`/`orElse` |
+| Using `Builder.HEAD()` and compiling with `--release 11` | `HEAD()` was added after Java 11 | Use `method("HEAD", noBody())` |
+| Assuming `POST(noBody())` is a read-only operation | Method can still have side effects per contract | Evaluate idempotency, authorization, and retries |
+| Ignoring status because response has no body | Errors like `401`, `409`, `503` can still occur | Check `response.statusCode()` |
+| Assuming `Content-Length` always has one fixed header form | Wire formatting is decided by client/protocol | Use server-side tests if the contract requires it |
+| Setting `Content-Type: application/json` without a payload | Can cause misinterpretation of representation | Only set when the contract requires it |
+| Not setting timeouts | Request can hang indefinitely | Set appropriate timeout, deadline, and cancellation policy |
+| Logging URLs/tokens on bodyless POST | URLs/headers can still be sensitive | Redact or avoid logging secrets |
+| Thinking a 0-length publisher prevents a large response body | Response is handled by a separate `BodyHandler` | Bound response body size if input is untrusted |
+| Testing by inspecting request and claiming server received it | No network I/O occurred | Verify further with local integration tests |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Phân biệt các request.** Chạy `NoBodyRequestDemo.java`. Giải thích vì sao `GET()`/`DELETE()` không cần truyền publisher, còn `POST()` và `PUT()` bắt buộc có publisher. Giải thích tại sao `POST(noBody())` và `POST(ofString(""))` đều có body length bằng 0 nhưng diễn đạt ý định khác nhau.
+**Exercise 1 — Distinguish requests.** Run `NoBodyRequestDemo.java`. Explain why `GET()`/`DELETE()` do not require passing a publisher, while `POST()` and `PUT()` require a publisher. Explain why `POST(noBody())` and `POST(ofString(""))` both have a body length of 0 but express different intents.
 
-**Bài 2 — Đúng method, đúng hợp đồng.** Giả sử endpoint yêu cầu `POST /tasks/15/start` với **không có body**, trả `202 Accepted`. Viết `HttpRequest` dùng `POST(noBody())`, đặt timeout và header `Accept` cần thiết. Nêu vì sao không cần gửi `{}` nếu API không yêu cầu JSON.
+**Exercise 2 — Right method, right contract.** Suppose an endpoint requires `POST /tasks/15/start` with **no body**, returning `202 Accepted`. Write an `HttpRequest` using `POST(noBody())`, setting a timeout and necessary `Accept` header. Explain why you should not send `{}` if the API does not expect JSON.
 
-**Bài 3 — HEAD trên Java 11.** Viết request HEAD tương thích `--release 11` và dùng `BodyHandlers.discarding()` cho response. Giải thích vì sao không dùng `HttpRequest.Builder.HEAD()` trong bài Java 11.
+**Exercise 3 — HEAD on Java 11.** Write a HEAD request compatible with `--release 11` and use `BodyHandlers.discarding()` for the response. Explain why `HttpRequest.Builder.HEAD()` is not used in a Java 11 exercise.
 
-**Bài 4 — Loopback thực tế.** Chạy `LocalNoBodyRoundTrip.java`. Đọc request line và status `204`; thử đổi method từ `POST` sang `PUT`. Kết quả server demo có thể vẫn `204` vì server đơn giản không kiểm tra phương thức, nhưng trong production server phải kiểm tra method và policy.
+**Exercise 4 — Practical loopback.** Run `LocalNoBodyRoundTrip.java`. Read the request line and status `204`; try changing the method from `POST` to `PUT`. The demo server may still return `204` because the simple server does not validate the method, whereas in production a server must validate methods and policies.
 
-**Bài 5 — Response riêng biệt.** Một endpoint nhận `POST(noBody())` nhưng trả JSON `{"jobId":"7","status":"queued"}`. Hãy chọn `BodyHandlers.ofString(UTF_8)` để nhận body, kiểm tra status trước khi parse JSON. Giải thích vì sao `noBody()` không ngăn response có nội dung.
+**Exercise 5 — Separate response.** An endpoint accepts `POST(noBody())` but returns JSON `{"jobId":"7","status":"queued"}`. Choose `BodyHandlers.ofString(UTF_8)` to receive the body, and check the status before parsing JSON. Explain why `noBody()` does not prevent the response from having content.
 
-**Bài 6 — Retry an toàn.** Giả sử `POST(noBody())` kích hoạt gửi một email; client timeout sau khi server đã xử lý. Đề xuất idempotency key hoặc cơ chế kiểm tra trạng thái trước khi retry. Trình bày lý do body rỗng không làm operation tự động idempotent.
+**Exercise 6 — Safe retry.** Suppose `POST(noBody())` triggers sending an email; the client times out after the server already processed it. Propose an idempotency key or status-checking mechanism before retrying. Explain why an empty body does not make an operation automatically idempotent.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Biết `BodyPublishers.noBody()` thuộc API `java.net.http` của Java 11 và trả `BodyPublisher` không phát request content.
-- [ ] Tạo được `POST(noBody())`, `PUT(noBody())`, `method("PATCH", noBody())` khi hợp đồng cho phép.
-- [ ] Biết `GET()` và `DELETE()` không cần truyền publisher; `HEAD` trong Java 11 viết qua `method("HEAD", noBody())`.
-- [ ] Phân biệt request `BodyPublisher` với response `BodyHandler`.
-- [ ] Đọc đúng `bodyPublisher()` là `Optional` và `contentLength() == 0` của `noBody()`.
-- [ ] Không suy ra chính xác headers trên dây chỉ từ `contentLength()`.
-- [ ] Phân biệt không body, chuỗi rỗng và JSON `{}`.
-- [ ] Kiểm tra status, timeout, retry, idempotency và bảo mật khi gửi request.
-- [ ] Biên dịch các ví dụ với compiler hỗ trợ `--release 11` trên một JDK đang được cập nhật.
+- [ ] Know that `BodyPublishers.noBody()` belongs to Java 11's `java.net.http` API and returns a `BodyPublisher` emitting no request content.
+- [ ] Can construct `POST(noBody())`, `PUT(noBody())`, `method("PATCH", noBody())` when the contract permits.
+- [ ] Know that `GET()` and `DELETE()` do not require a publisher; `HEAD` in Java 11 is written via `method("HEAD", noBody())`.
+- [ ] Distinguish request `BodyPublisher` from response `BodyHandler`.
+- [ ] Correctly read `bodyPublisher()` as an `Optional` and `noBody()`'s `contentLength() == 0`.
+- [ ] Do not infer exact wire headers solely from `contentLength()`.
+- [ ] Distinguish no body, empty string, and JSON `{}`.
+- [ ] Verify status, timeouts, retries, idempotency, and security when sending requests.
+- [ ] Compile examples with a compiler supporting `--release 11` on an actively maintained JDK.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
 1. [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — `noBody()`, `ofString`, `ofByteArray`, `ofFile`, `fromPublisher`.
-2. [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — `contentLength()`, `Flow.Publisher<ByteBuffer>` và ngữ nghĩa body rỗng.
-3. [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — `GET`, `DELETE`, `POST`, `PUT` và `method`.
-4. [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html) — `method()`, `uri()`, `bodyPublisher()` và timeout.
-5. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `send`, `sendAsync`, kết nối và cấu hình.
-6. [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — `discarding()`, `ofString` và xử lý response.
-7. [Java SE 25 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — API tiếp tục có trong dòng JDK LTS hiện hành.
+2. [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — `contentLength()`, `Flow.Publisher<ByteBuffer>`, and empty body semantics.
+3. [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html) — `GET`, `DELETE`, `POST`, `PUT`, and `method`.
+4. [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html) — `method()`, `uri()`, `bodyPublisher()`, and timeout.
+5. [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html) — `send`, `sendAsync`, connections, and configuration.
+6. [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html) — `discarding()`, `ofString`, and response handling.
+7. [Java SE 25 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — API continues to be present in current LTS JDK releases.
 
-**Nguyên tắc áp dụng:** khi hợp đồng HTTP yêu cầu **không có request body**, `HttpRequest.BodyPublishers.noBody()` là lựa chọn rõ nghĩa cho các builder yêu cầu publisher. Nó **không quyết định method, headers, HTTP status hoặc response body**; toàn bộ tác động và tính hợp lệ của request vẫn phụ thuộc URI, method, quyền truy cập và hợp đồng server.
+**Guiding principle:** when an HTTP contract requires **no request body**, `HttpRequest.BodyPublishers.noBody()` is the clear choice for builders requiring a publisher. It **does not determine the method, headers, HTTP status, or response body**; the full effect and validity of the request still depend on the URI, method, authorization, and server contract.

@@ -1,236 +1,236 @@
-# Điểm thực thi an toàn và sự phối hợp của luồng đích trong Thread-Local Handshakes (Java 10+)
+# Safe Execution Points and Target Thread Coordination in Thread-Local Handshakes (Java 10+)
 
-## 1. Bản chất vấn đề
+## 1. Nature of the Problem
 
-Một số thao tác bên trong **HotSpot JVM** cần quan sát hoặc xử lý trạng thái của **một Java thread cụ thể** trong một thời điểm mà JVM biết rằng cấu trúc thực thi của luồng đó đủ ổn định. Ví dụ, khi một công cụ chẩn đoán cần lấy stack trace của một luồng đang chạy, việc đọc tùy tiện trong lúc các frame và thanh ghi của luồng đó đang thay đổi có thể không an toàn.
+Certain operations inside the **HotSpot JVM** need to observe or manipulate the state of **a specific Java thread** at a moment when the JVM knows the thread's execution structures are sufficiently stable. For example, when a diagnostic tool needs to capture a stack trace of a running thread, reading arbitrarily while that thread's frames and registers are changing may be unsafe.
 
-Trước khi có cơ chế **Thread-Local Handshakes**, nhiều thao tác kiểu này cần đưa các Java threads về một **global safepoint**: toàn bộ luồng Java được phối hợp về trạng thái có thể được JVM quan sát an toàn. Chi phí đáng kể là những luồng **không liên quan** cũng bị ảnh hưởng.
+Before **Thread-Local Handshakes** existed, many operations of this kind had to bring Java threads to a **global safepoint**: all Java threads were coordinated to a state the JVM could safely observe. A significant cost was that **unrelated** threads were also affected.
 
-**JEP 312 — Thread-Local Handshakes**, được triển khai trong **Java 10**, đưa vào cơ chế để JVM có thể yêu cầu một callback (*handshake operation*) đối với **luồng đích**, mà **không bắt buộc** tạo global safepoint chỉ để thực hiện thao tác đó.
+**JEP 312 — Thread-Local Handshakes**, implemented in **Java 10**, introduced a mechanism allowing the JVM to request a callback (*handshake operation*) for a **target thread**, **without necessarily requiring** a global safepoint solely to perform that operation.
 
-Tư tưởng cốt lõi:
+Core idea:
 
-> JVM phối hợp với luồng đích, chờ hoặc xác nhận một trạng thái **safepoint-safe**, thực hiện thao tác tương ứng, rồi cho luồng đích tiếp tục. Những luồng không liên quan không cần phải dừng cùng lúc **chỉ vì handshake này**.
+> The JVM coordinates with the target thread, waits for or confirms a **safepoint-safe** state, executes the corresponding operation, and then lets the target thread continue. Unrelated threads do not need to stop simultaneously **solely because of this handshake**.
 
-Cơ chế không phải một API lập trình ứng dụng mới như `Thread.handshake()`; nó là **hạ tầng nội bộ của HotSpot**. Các API công khai (chẳng hạn `Thread.getStackTrace()`) hoặc công cụ như JVMTI/JFR có thể được JVM triển khai dựa trên hạ tầng đó, nhưng cách mỗi API được hiện thực có thể thay đổi theo phiên bản JVM.
+This mechanism is not a new application-programming API like `Thread.handshake()`; it is **HotSpot internal infrastructure**. Public APIs (such as `Thread.getStackTrace()`) or tools such as JVMTI/JFR may be implemented by the JVM on top of that infrastructure, though how each API is implemented can vary across JVM versions.
 
-### Tóm tắt qua hai hình dung
+### Summary via Two Visualizations
 
 **Global safepoint:**
 
 ```text
-VM yêu cầu trạng thái an toàn toàn cục
+VM requests globally safe state
                      |
-Thread A:  chạy -> dừng an toàn ----------> tiếp tục
-Thread B:  chạy -> dừng an toàn ----------> tiếp tục
-Thread C:  chạy -> dừng an toàn ----------> tiếp tục
-                     | JVM thực hiện công việc chung
+Thread A:  run -> safe stop ----------> resume
+Thread B:  run -> safe stop ----------> resume
+Thread C:  run -> safe stop ----------> resume
+                     | VM performs shared work
                      v
-              Kết thúc safepoint
+               End safepoint
 ```
 
-**Thread-local handshake với B là luồng đích:**
+**Thread-local handshake with B as target:**
 
 ```text
-VM cần quan sát B
+VM needs to observe B
        |
-A:  tiếp tục chạy bình thường (nếu không có lý do dừng khác)
-B:  chạy -> điểm/trạng thái an toàn -> handshake -> chạy tiếp
-C:  tiếp tục chạy bình thường (nếu không có lý do dừng khác)
+A:  continues running normally (unless another stop reason exists)
+B:  run -> safe point/state -> handshake -> resume
+C:  continues running normally (unless another stop reason exists)
        |
-       +-- chỉ B cần phối hợp cho thao tác dành riêng B
+       +-- only B needs coordination for the operation dedicated to B
 ```
 
-Hình thứ hai là mô hình **khái niệm**, không phải cam kết mọi luồng khác luôn chạy không gián đoạn: scheduler, GC, đồng bộ hóa ứng dụng hoặc một VM operation **khác** vẫn có thể làm chúng bị trì hoãn.
+The second diagram is a **conceptual** model, not a guarantee that all other threads always run uninterrupted: the scheduler, GC, application synchronization, or **another** VM operation can still delay them.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài, bạn có thể:
+After this article, you will be able to:
 
-1. Phân biệt **global safepoint** và **thread-local handshake**.
-2. Giải thích “điểm thực thi an toàn” trong ngữ cảnh JVM khác gì `Thread.State.WAITING` hoặc `Thread.sleep()`.
-3. Mô tả cách HotSpot chèn/kiểm tra **safepoint polls** trong mã interpreted và JIT-compiled.
-4. Hiểu quá trình **yêu cầu → thông báo → đến trạng thái an toàn → xử lý → hoàn tất → tiếp tục**.
-5. Phân biệt hai đường xử lý: **luồng đích tự thực thi callback** và **luồng hỗ trợ/đề nghị xử lý thay khi trạng thái đích đã an toàn**.
-6. Hiểu vì sao không thể tự ý đọc/mutating stack đang chuyển động của luồng khác.
-7. Xem xét các trạng thái đang chạy Java, bị chặn, đang ở native code và lúc chuyển trạng thái.
-8. Phân biệt handshake safety với **Java Memory Model**, `volatile`, locks và `happens-before`.
-9. Nhận diện `-Xlog:handshake=info`/`trace` và cách đọc log HotSpot hiện hành.
-10. Chạy chương trình Java 17+ lấy stack trace từ luồng đang chạy và luồng đang chờ, quan sát hai đường xử lý trên JDK hỗ trợ.
-11. Không suy luận một lần `Thread.getStackTrace()` luôn kích hoạt handshake ở mọi JVM.
-12. Hiểu handshake không đồng nghĩa với real-time guarantee hoặc `Thread.interrupt()`.
-13. Nhận diện giới hạn khi luồng ở JNI/native hoặc các điểm poll bị trì hoãn.
-14. Phân biệt Java platform threads, `JavaThread` nội bộ và virtual threads.
-15. Tránh dùng cờ nội bộ cũ hoặc legacy HotSpot options như một phần API ổn định.
+1. Distinguish **global safepoint** from **thread-local handshake**.
+2. Explain how a "safe execution point" in the JVM context differs from `Thread.State.WAITING` or `Thread.sleep()`.
+3. Describe how HotSpot inserts/checks **safepoint polls** in interpreted and JIT-compiled code.
+4. Understand the flow **request → notification → reach safe state → execute → complete → resume**.
+5. Distinguish two processing paths: **target thread self-executing the callback** and **a helper/requesting thread executing on its behalf when the target state is already safe**.
+6. Understand why another thread's actively mutating stack cannot be read/mutated arbitrarily.
+7. Examine states: running Java, blocked, in native code, and during state transitions.
+8. Distinguish handshake safety from the **Java Memory Model**, `volatile`, locks, and `happens-before`.
+9. Recognize `-Xlog:handshake=info`/`trace` and how to read current HotSpot logs.
+10. Run a Java 17+ program capturing stack traces from both a running thread and a waiting thread, observing both execution paths on a supporting JDK.
+11. Avoid inferring that every `Thread.getStackTrace()` call always triggers a handshake on every JVM.
+12. Understand that handshakes do not imply real-time guarantees or `Thread.interrupt()`.
+13. Identify limitations when threads are in JNI/native or when poll points are delayed.
+14. Distinguish Java platform threads, internal `JavaThread`, and virtual threads.
+15. Avoid treating old internal flags or legacy HotSpot options as a stable API.
 
-## 3. “Safepoint-safe” là gì?
+## 3. What Is "Safepoint-Safe"?
 
-Ở mức JVM, một thao tác đụng đến stack, object references hoặc metadata có thể đòi hỏi trạng thái mà VM **biết cách diễn giải an toàn**. Ví dụ, compiler/JVM cần đủ metadata để xác định nơi lưu các object references trong register hoặc stack frame; một phép stack walk yêu cầu các frame ở trạng thái có thể được quan sát nhất quán theo cơ chế runtime.
+At the JVM level, an operation touching stacks, object references, or metadata may require a state the VM **knows how to interpret safely**. For instance, the compiler/JVM needs sufficient metadata to locate object references in registers or stack frames; a stack walk requires frames to be in a state observable consistently under runtime mechanisms.
 
-Một luồng đang thi hành mã máy của JIT có thể thay đổi:
+A thread executing JIT machine code can change:
 
 - Program counter.
-- Các register chứa giá trị tạm.
+- Registers holding temporary values.
 - Frame layout/stack pointer.
-- Object references trong register hoặc trên stack.
-- Trạng thái chuyển từ Java sang VM/native và ngược lại.
+- Object references in registers or on the stack.
+- Transition state from Java to VM/native and back.
 
-Do đó, **không được xem mọi instruction boundary đều là thời điểm hợp lệ để VM thực hiện mọi callback**.
+Therefore, **not every instruction boundary can be treated as a valid moment for the VM to execute any callback**.
 
-**Safepoint-safe** nghĩa là JVM đã đạt hoặc xác nhận một trạng thái **theo hợp đồng của cơ chế nội bộ**, sao cho thao tác được yêu cầu có thể thực hiện mà không vi phạm các invariant về trạng thái luồng.
+**Safepoint-safe** means the JVM has reached or verified a state **under the internal mechanism's contract** such that the requested operation can run without violating thread-state invariants.
 
-Điều này **không đồng nghĩa**:
+This **does not mean**:
 
-- Luồng Java đã gọi `Thread.yield()`.
-- Luồng bắt buộc ở `Thread.State.WAITING`.
-- Luồng đã thả mọi Java monitor.
-- Luồng đang rảnh CPU.
-- Mọi luồng Java khác đã dừng.
-- Ứng dụng đã đạt một điểm nhất quán transaction.
-- Người lập trình có thể an toàn ghi trực tiếp mọi trường của object thuộc luồng đích.
+- The Java thread called `Thread.yield()`.
+- The thread must be in `Thread.State.WAITING`.
+- The thread released all Java monitors.
+- The thread is CPU-idle.
+- All other Java threads have stopped.
+- The application reached a transactionally consistent point.
+- A programmer can safely write directly to all fields of an object belonging to the target thread.
 
-Phạm vi “an toàn” phụ thuộc vào **operation** và kiểm soát của VM, không phải một biến boolean mà ứng dụng tự quyết.
+The scope of "safe" depends on the **operation** and VM control, not a boolean flag decided by the application.
 
-### Safepoint-safe khác một global safepoint
+### Safepoint-safe differs from a global safepoint
 
-- **Safepoint-safe thread state:** trạng thái của một luồng đã được xác nhận phù hợp để thực hiện một thao tác VM cụ thể.
-- **Global safepoint:** cơ chế JVM phối hợp **tất cả các Java threads liên quan** về trạng thái an toàn để thực hiện tác vụ toàn cục.
-- **Thread-local handshake:** tận dụng trạng thái an toàn **ở luồng đích**, không phải luôn bắt mọi luồng khác cùng tham gia.
+- **Safepoint-safe thread state:** state of a single thread verified to be suitable for performing a specific VM operation.
+- **Global safepoint:** JVM mechanism coordinating **all relevant Java threads** into a safe state to carry out global work.
+- **Thread-local handshake:** leverages a safe state **on the target thread**, without always forcing all other threads to participate together.
 
-Một global safepoint có thể xảy ra đúng lúc ứng dụng đang dùng handshake, nhưng bản thân handshake **không ngụ ý** tạo global safepoint.
+A global safepoint may occur while an application uses handshakes, yet a handshake itself **does not imply** creating a global safepoint.
 
-## 4. “Điểm kiểm tra” (*poll*) của HotSpot
+## 4. HotSpot's "Checkpoint" (*Poll*)
 
-Cách một luồng đang chạy Java nhận biết rằng VM cần phối hợp là thông qua **safepoint polling**. JVM có thể thiết kế các phép kiểm tra phù hợp vào những vị trí mà runtime biết cách xử lý an toàn, chẳng hạn:
+How a thread running Java detects that the VM needs coordination is via **safepoint polling**. The JVM can place suitable checks at locations the runtime knows how to handle safely, such as:
 
-- Các điểm quay lại/đầu vòng lặp (*loop backedges/headers*) trong mã JIT.
-- Các điểm thoát hoặc chuyển tiếp phương thức theo chiến lược compiler.
-- Các điểm trong mã interpreted, tương ứng với hoạt động dispatch/nhánh/return.
-- Những **state transitions** giữa Java, VM và native cần kiểm tra tình trạng safepoint/handshake trước khi tiếp tục chạy Java.
+- Loop backedges/headers in JIT code.
+- Method exit or transition points according to compiler strategy.
+- Points in interpreted code corresponding to dispatch/branch/return activity.
+- **State transitions** between Java, VM, and native that must check safepoint/handshake status before resuming Java execution.
 
-Đây là **ví dụ cơ chế**, không phải cam kết rằng mọi Java statement, every bytecode hoặc mọi iteration có một poll riêng. Vị trí poll phụ thuộc interpreter, compiler tier, CPU architecture, tối ưu hóa, bản JDK và loại method.
+These are **mechanism examples**, not a promise that every Java statement, every bytecode, or every iteration contains a separate poll. Poll placement depends on interpreter, compiler tier, CPU architecture, optimizations, JDK version, and method shape.
 
-JEP 312 cho phép quản lý yêu cầu handshake theo **mức từng luồng**: thay vì chỉ một cơ chế “global poll” cho mọi JavaThread, VM có thể đánh dấu/yêu cầu một luồng đích cụ thể đáp ứng.
+JEP 312 enables managing handshake requests at **per-thread granularity**: instead of only a "global poll" mechanism for every JavaThread, the VM can mark/request a specific target thread to respond.
 
 ```text
-Mã Java / JIT code của thread B
+Java / JIT code of thread B
 
-  [thực thi] -> [thực thi] -> [điểm poll] -> [thực thi]
-                                  |
-                         Có pending handshake?
+  [execute] -> [execute] -> [poll point] -> [execute]
+                                 |
+                        Pending handshake?
                            /           \
-                         Không         Có
-                          |             |
-                     tiếp tục       vào VM handler
-                                      |
+                         No            Yes
+                         |              |
+                     continue      enter VM handler
+                                        |
                                safepoint-safe state
-                                      |
-                                 xử lý operation
-                                      |
-                                 tiếp tục chạy
+                                        |
+                                process operation
+                                        |
+                                  resume running
 ```
 
-Một poll hoạt động như **điểm hợp tác do runtime chèn/kiểm soát**, không phải một lệnh ứng dụng `if (handshakeRequested)`.
+A poll acts as a **cooperative point inserted/controlled by the runtime**, not an application instruction `if (handshakeRequested)`.
 
-## 5. Tại sao phải để luồng đích phối hợp?
+## 5. Why Let the Target Thread Cooperate?
 
-Giả sử một tiến trình muốn xem stack của thread B trong khi B đang thực thi một vòng lặp được JIT tối ưu hóa. Nếu thread khác tự tiện đọc stack/PC/registers của B, có thể thấy một tổ hợp dữ liệu không nhất quán hoặc không đủ metadata để giải mã frame.
+Suppose a process wants to inspect thread B's stack while B executes a JIT-optimized loop. If another thread arbitrarily reads B's stack/PC/registers, it could see an inconsistent combination of data or lack sufficient metadata to decode frames.
 
-Trong handshake:
+In a handshake:
 
-1. **B được xác định** là thread cần quan sát hoặc thao tác.
-2. Một yêu cầu VM được gắn vào trạng thái handshake dành cho B.
-3. VM sắp xếp để B **nhận ra yêu cầu** ở điểm poll hoặc trạng thái/chuyển trạng thái phù hợp.
-4. Thao tác chỉ được thực hiện khi B ở **safepoint-safe state**.
-5. Việc thực hiện được **phối hợp để tránh cả B và luồng hỗ trợ cùng chạy callback hai lần**.
-6. Yêu cầu được đánh dấu hoàn thành và B tiếp tục.
+1. **B is identified** as the thread to observe or operate on.
+2. A VM request is attached to handshake state for B.
+3. The VM arranges for B to **notice the request** at an appropriate poll point or state/transition.
+4. The operation runs only when B is in a **safepoint-safe state**.
+5. Execution is **coordinated to prevent both B and a helper thread from running the callback twice**.
+6. The request is marked completed and B resumes.
 
-Luồng B không phải “đồng ý” bằng một lời gọi ứng dụng công khai; sự hợp tác nằm trong cơ chế interpreter, JIT và VM state transitions.
+Thread B does not "agree" via a public application call; cooperation lives inside interpreter, JIT, and VM state transitions.
 
-### Hợp tác không đồng nghĩa phải chờ B tự làm mọi thứ
+### Cooperation does not mean waiting for B to do everything itself
 
-Nếu B đang **bị chặn** trong một trạng thái mà VM có thể xác minh là an toàn, một thread xử lý handshake ở phía VM có thể thực hiện callback **thay cho B**, trong lúc B vẫn bị chặn. Nhờ đó không cần đánh thức B lên chạy Java code chỉ để thực hiện một stack observation.
+If B is **blocked** in a state the VM can verify as safe, a handshake-handling thread on the VM side can execute the callback **on B's behalf** while B stays blocked. Thus there is no need to wake B up to run Java code just to perform a stack observation.
 
-Cơ chế đã tồn tại từ thiết kế JEP 312 và tiếp tục được phát triển; chính xác thread nào thực hiện thay có thể là VM/service/requesting JavaThread tùy đường xử lý và phiên bản HotSpot. **Không đóng đinh mọi trường hợp chỉ do VMThread thực hiện.**
+This mechanism has existed since JEP 312's design and continues to evolve; exactly which thread executes on B's behalf can be the VM/service/requesting JavaThread depending on the handling path and HotSpot version. **Do not hardcode the assumption that only VMThread ever executes it.**
 
-## 6. Vòng đời của một thao tác thread-local handshake
+## 6. Lifecycle of a Thread-Local Handshake Operation
 
-Có thể mô tả luồng phối hợp tổng quát:
+The general coordination flow can be described as:
 
 ```text
-   [Requester / subsystem JVM]
+   [Requester / JVM subsystem]
                |
-      1. Chọn target B
+      1. Select target B
                |
-      2. Enqueue/đăng ký
+      2. Enqueue/register
          handshake operation
                |
-      3. Arm poll hoặc thiết lập
-         tín hiệu cho target B
+      3. Arm poll or set
+         signal for target B
                |
            +---+-------------------------+
            |                             |
-    B đang chạy Java             B đang ở state an toàn
+    B running Java               B in safe state
            |                             |
-  4a. B gặp safepoint poll       4b. VM xác minh state ổn định
+  4a. B hits safepoint poll     4b. VM verifies stable state
            |                             |
-  5a. B xử lý "by self"          5b. helper/requester xử lý
+  5a. B executes "by self"      5b. helper/requester executes
            |                             |
            +-------------+---------------+
                          |
-                6. Callback hoàn tất
-                   + cập nhật trạng thái
+                6. Callback completes
+                   + update state
                          |
-                7. Disarm/clear yêu cầu
+                7. Disarm/clear request
                          |
-            8. B tiếp tục hoặc giữ trạng thái
-               blocked vốn có của ứng dụng
+            8. B resumes or keeps its
+               application blocked state
                          |
-               Requester nhận hoàn tất
-                (nếu là sync handshake)
+              Requester observes completion
+               (if synchronous handshake)
 ```
 
-**Không xem đây là một implementation spec bất biến**: nội bộ HotSpot có các operation đồng bộ/bất đồng bộ, queue, lock, bộ đếm và quy tắc vòng đời thread có thể thay đổi theo bản JDK. Sơ đồ chỉ thể hiện invariant cốt lõi: **bảo đảm thao tác được xử lý trong điều kiện an toàn cho thread được nhắm tới, không thực thi trùng do race**.
+**Do not treat this as an immutable implementation spec**: HotSpot internals include synchronous/asynchronous operations, queues, locks, counters, and thread lifecycle rules that can change across JDK releases. The diagram shows only the core invariant: **ensuring the operation executes under safe conditions for the targeted thread, without duplicate execution due to races**.
 
-### Vì sao phải “arm” rồi “disarm”?
+### Why "arm" and then "disarm"?
 
-Đây là cơ chế cho VM biết có việc cần phục vụ ở poll tương ứng. Sau khi operation đã được xử lý và không còn yêu cầu, VM có thể bỏ tín hiệu. Nếu không có bước quản lý trạng thái này, luồng có thể bị kiểm tra hoặc đi vào handler không cần thiết, hoặc requester có thể hiểu sai là handshake đã xong.
+This mechanism tells the VM there is work to serve at the corresponding poll. Once the operation is processed and no further requests remain, the VM can clear the signal. Without this state management, threads might perform unnecessary checks or enter handlers needlessly, or the requester could misinterpret whether the handshake completed.
 
-### Handshake không thay Java scheduler
+### Handshakes do not replace the Java scheduler
 
-VM **không hứa** thread B sẽ được CPU ngay lập tức. Nếu B chưa được scheduler cho chạy, hoặc đang ở đoạn runtime/native không sẵn sàng, completion có thể phải chờ. Thread-local handshakes giảm nhu cầu dừng không liên quan, **không bảo đảm deadline cố định**.
+The VM **does not promise** thread B will immediately receive CPU time. If B has not been scheduled yet, or is in an unready runtime/native section, completion may have to wait. Thread-local handshakes reduce unnecessary unrelated stops; they **do not guarantee fixed deadlines**.
 
-## 7. Đường xử lý thứ nhất: luồng đích tự thực hiện (*by self*)
+## 7. First Execution Path: Target Thread Self-Executes (*by self*)
 
-Khi B đang chạy mã Java và gặp poll đã được arm:
+When B is running Java code and encounters an armed poll:
 
-1. JVM chuyển B tới đoạn xử lý handshake thích hợp.
-2. B đi vào trạng thái VM an toàn cho callback.
-3. B thực hiện operation của chính nó.
-4. B thông báo hoàn tất và trở lại việc đang làm.
+1. The JVM transitions B to the appropriate handshake handler.
+2. B enters a VM state safe for the callback.
+3. B executes its own operation.
+4. B signals completion and returns to what it was doing.
 
 ```text
 Thread B (target)
 
-while (đang chạy mã Java) {
+while (running Java code) {
     [JIT/interpreter work]
-    [poll đã arm] --------------------+
-                                     |
-                              handshake handler
-                                     |
-                                callback(B)
-                                     |
-                              clear/complete
-                                     |
-                             resume Java work
+    [armed poll] -----------------------+
+                                        |
+                                handshake handler
+                                        |
+                                   callback(B)
+                                        |
+                                 clear/complete
+                                        |
+                                resume Java work
 }
 ```
 
-**Đây là mã giả, không phải Java code có API `callback(B)`.** JVM quyết định cách chèn poll, cách giữ stack ở trạng thái an toàn và cách xử lý.
+**This is pseudocode, not Java code with a `callback(B)` API.** The JVM decides how polls are inserted, how stacks are kept safe, and how execution proceeds.
 
-### Quan sát bằng HotSpot logging
+### Observing via HotSpot logging
 
-Ở JDK 24 được thử nghiệm, việc gọi `target.getStackTrace()` nhiều lần từ thread chính trong lúc target đang chạy tạo log dạng:
+In tests on JDK 24, calling `target.getStackTrace()` repeatedly from the main thread while the target is running produces logs like:
 
 ```text
 [...][trace][handshake] Proc handshake synchronous ... by self
@@ -239,39 +239,39 @@ while (đang chạy mã Java) {
     Total completion time: ... ns
 ```
 
-Cần hiểu:
+How to read this:
 
-- `GetStackTraceClosure` là **tên callback nội bộ** trong bản HotSpot quan sát được.
-- `Targeted threads: 1`: handshake nhắm vào một target.
-- `Executed by requesting thread: 0` trong lần thử: không có operation nào được requester thực hiện thay; target **tự phục vụ**.
-- `... ns` là thời gian completion đo được **một lần**, không phải chỉ tiêu cố định.
-- Dạng log/đếm và lựa chọn đường xử lý không phải cam kết Java SE API.
+- `GetStackTraceClosure` is an **internal callback name** in the observed HotSpot build.
+- `Targeted threads: 1`: the handshake targeted a single thread.
+- `Executed by requesting thread: 0` in that run: zero operations were executed by the requester on behalf of the target; the target **self-processed**.
+- `... ns` is the completion time measured in **that single instance**, not a fixed benchmark target.
+- Log formatting/counts and path selection are not Java SE API guarantees.
 
-Đừng tự suy luận từ `Thread.getStackTrace()` rằng JVM **luôn** phải dùng handshake; đây là ví dụ cách HotSpot hiện tại sử dụng cơ sở hạ tầng ấy.
+Do not deduce from `Thread.getStackTrace()` that the JVM **must always** use handshakes; this is simply an example of how current HotSpot uses that infrastructure.
 
-## 8. Đường xử lý thứ hai: luồng hỗ trợ xử lý khi target bị chặn
+## 8. Second Execution Path: Helper Thread Handles When Target Is Blocked
 
-Một target có thể đang chờ `CountDownLatch.await()`, Java monitor, park hoặc một tình huống blocked/transition khác. Không phải lúc nào target cũng đang tự chạy mã Java để tiến đến poll.
+A target may be waiting on `CountDownLatch.await()`, a Java monitor, a park, or another blocked/transition situation. Targets are not always actively executing Java code to reach a poll.
 
-Nếu JVM xác minh target đang ở một trạng thái **handshake-safe ổn định**, một phía **helper/handshaker** có thể nhận và thực hiện callback thay:
+If the JVM verifies the target is in a **stable handshake-safe state**, a **helper/handshaker** side can claim and execute the callback on its behalf:
 
 ```text
-Thread B / blocked-target: [await ... vẫn đang chờ]
+Thread B / blocked-target: [await ... still waiting]
                                   |
-Requester/VM:         [kiểm tra B safe?]
+Requester/VM:         [check if B is safe?]
                                   |
-                     [giữ ổn định trạng thái B]
+                     [stabilize/hold B's state]
                                   |
-                     [thực hiện callback cho B]
+                     [execute callback for B]
                                   |
-                     [đánh dấu đã hoàn tất]
+                     [mark as completed]
                                   |
-Thread B:             [vẫn chờ latch như trước]
+Thread B:             [still waiting on latch as before]
 ```
 
-Điều này **không** biến luồng B thành runnable và **không** yêu cầu nó hoàn thành `await()`.
+This **does not** turn thread B runnable and **does not** require it to finish `await()`.
 
-Trong lab JDK 24, `blocked.getStackTrace()` cho log:
+In the JDK 24 lab, `blocked.getStackTrace()` logged:
 
 ```text
 [...][trace][handshake] Processing handshake ... by handshaker(JavaThread)
@@ -280,43 +280,43 @@ Trong lab JDK 24, `blocked.getStackTrace()` cho log:
     Total completion time: ... ns
 ```
 
-Dấu `1` là số operation trong trường log được xử lý bởi requesting thread; **không phải ID của Java thread** và cũng không phải bằng chứng rằng mọi HotSpot version chỉ cho requester xử lý.
+The `1` is the count of operations in that log entry executed by the requesting thread; **it is not a Java thread ID** and not proof that every HotSpot version only lets the requester execute it.
 
-### Vì sao phải xác minh trạng thái ổn định?
+### Why must a stable state be verified?
 
-Một target **có thể đang chuyển từ blocked sang runnable**. Nếu requester chỉ đọc một cờ trạng thái rồi lập tức xử lý stack B, B có thể tiếp tục chạy và thay đổi frame cùng lúc. HotSpot dùng giao thức đồng bộ nội bộ để tránh **race giữa target tự xử lý và helper xử lý**.
+A target **may be transitioning from blocked to runnable**. If a requester merely read a status flag and immediately inspected B's stack, B could resume and alter its frames concurrently. HotSpot uses internal synchronization protocols to prevent **races between target self-processing and helper processing**.
 
-Về nguyên tắc:
+In principle:
 
-- Một bên phải **claim** operation theo quy tắc đồng bộ phù hợp.
-- Target hoặc helper có thể xử lý khi các điều kiện an toàn còn đúng.
-- Bên còn lại không được thực thi cùng callback một lần nữa.
-- Khi operation hoàn tất, trạng thái pending được cập nhật chính xác.
+- One side must **claim** the operation under appropriate synchronization rules.
+- Either the target or helper can process it while safety conditions still hold.
+- The other side must not execute the same callback a second time.
+- Once completed, pending state is updated accurately.
 
-Không dùng `Thread.State.WAITING` như **bằng chứng đủ** để truy cập stack theo kiểu native/Unsafe từ ứng dụng. `Thread.getState()` chỉ là ảnh chụp ở cấp Java và bản thân cũng có thể đổi sau khi đọc.
+Do not use `Thread.State.WAITING` as **sufficient proof** to access stacks via native/Unsafe code from an application. `Thread.getState()` is only a Java-level snapshot and can itself change right after being read.
 
-## 9. So sánh hai đường thực thi
+## 9. Comparing the Two Execution Paths
 
-| Tình huống | Target có thể tự xử lý? | Có thể cần helper? | Điều kiện cốt lõi |
+| Situation | Can target self-process? | Might a helper be needed? | Core condition |
 | --- | --- | --- | --- |
-| Target đang chạy Java và tiến đến safepoint poll | **Có** | Có thể tùy race/triển khai | Handler đưa target vào trạng thái an toàn |
-| Target đang chờ trên monitor/latch/park | Không nhất thiết đang chạy | **Có thể** | VM xác nhận trạng thái blocked ổn định và an toàn |
-| Target đang trong native code | Phụ thuộc transition | **Có thể** nếu đủ điều kiện | State/stack anchor có thể được xác minh safe |
-| Target đang chuyển state | Có thể phải chờ | Không tùy tiện xử lý | Tránh xem transition chưa ổn định là an toàn |
-| Target đã kết thúc | Không còn chạy Java | JVM xử lý life cycle theo hợp đồng | Không dereference JavaThread đã giải phóng |
-| Nhiều targets | Mỗi target cần được xử lý phù hợp | Tùy implementation và loại operation | Không mặc định tạo global pause |
+| Target running Java and reaches safepoint poll | **Yes** | Possible depending on race/implementation | Handler moves target into safe state |
+| Target waiting on monitor/latch/park | Not necessarily running | **Possible** | VM confirms stable and safe blocked state |
+| Target in native code | Depends on transition | **Possible** if eligible | State/stack anchor can be verified safe |
+| Target transitioning state | May need to wait | Do not process arbitrarily | Avoid treating unstable transition as safe |
+| Target has terminated | No longer running Java | JVM handles lifecycle per contract | Do not dereference freed JavaThread |
+| Multiple targets | Each target must be handled appropriately | Depends on implementation and operation type | Does not create a global pause by default |
 
-Bảng mang ý nghĩa **khả năng**, không phải một quy tắc máy móc “Thread.State.X luôn được helper xử lý”.
+This table indicates **possibilities**, not a mechanical rule that "`Thread.State.X` is always handled by a helper."
 
-### Tại sao không cần dừng những thread khác?
+### Why don't other threads need to stop?
 
-Vì **yêu cầu** nhắm tới một hoặc một nhóm thread cụ thể. Nếu target B đã safe và callback chỉ cần trạng thái B, VM không nhất thiết chờ toàn bộ A/C/D đạt safepoint.
+Because the **request** targets one or a specific group of threads. If target B is safe and the callback only needs B's state, the VM does not have to wait for all of A/C/D to reach a safepoint.
 
-Nếu JVM **đồng thời** có hoạt động GC toàn cục, class redefinition hoặc tác vụ yêu cầu global safepoint, các thread không liên quan có thể dừng bởi **tác vụ đó**. Không được khẳng định “trong lúc handshake thì không bao giờ có bất kỳ global pause nào”.
+If the JVM **simultaneously** runs a global GC, class redefinition, or a task requiring a global safepoint, unrelated threads can stop due to **that task**. Never state "during a handshake, no global pause can ever happen."
 
-## 10. Safepoint polling không phải `Thread.sleep`, `yield` hay `onSpinWait`
+## 10. Safepoint Polling Is Not `Thread.sleep`, `yield`, or `onSpinWait`
 
-Một lỗi phổ biến là nghĩ ứng dụng có thể “chỉ định điểm handshake” bằng:
+A common mistake is thinking applications can "designate a handshake point" using:
 
 ```java
 Thread.yield();
@@ -324,94 +324,94 @@ Thread.sleep(1);
 Thread.onSpinWait();
 ```
 
-**Không đúng.**
+**Incorrect.**
 
-- `Thread.yield()` là lời gợi ý scheduler về việc nhường CPU.
-- `Thread.sleep(...)` là yêu cầu ngủ trong một khoảng thời gian, không cam kết đúng giờ và còn chịu interrupt.
-- `Thread.onSpinWait()` là CPU/JVM hint cho một vòng lặp chờ chủ động.
+- `Thread.yield()` is a scheduler hint about yielding CPU.
+- `Thread.sleep(...)` is a timed sleep request, with no exact timing promise and subject to interruption.
+- `Thread.onSpinWait()` is a CPU/JVM hint for an active spin-wait loop.
 
-Chúng **không phải API tạo handshake operation**, cũng không bảo đảm “ngay khi gọi dòng này, pending handshake được xử lý”.
+They **are not APIs to create handshake operations**, nor do they guarantee "as soon as this line runs, pending handshakes execute."
 
-HotSpot tự chèn safepoint polls ở những điểm nội bộ phù hợp; ví dụ chạy vòng lặp có `onSpinWait()` chỉ giúp mô hình busy thread có hoạt động rõ ràng, chứ không “gửi handshake”.
+HotSpot inserts safepoint polls at internal points on its own; for example, running a loop with `onSpinWait()` merely gives a busy thread well-defined spin behavior, rather than "sending a handshake."
 
-### `synchronized` và monitor
+### `synchronized` and monitors
 
-Một luồng đang chờ monitor có thể được JVM xem xét an toàn cho một operation cụ thể, nhưng điều đó không có nghĩa mọi stack operation của người dùng được phép can thiệp vào monitor. JVM quản lý nội bộ sự tương tác này; **Java code vẫn phải tuân thủ khóa, visibility và thread-safety bình thường**.
+A thread waiting on a monitor can be considered safe by the JVM for a specific operation, yet that does not mean user stack operations are allowed to interfere with monitors. The JVM manages this interaction internally; **Java code must still obey normal locking, visibility, and thread-safety rules**.
 
 ### `Thread.interrupt()`
 
-`interrupt()` đặt interrupt status và tác động lên một số blocking operations. Nó **không** là lời gọi yêu cầu JVM thực thi `HandshakeClosure` của JEP 312. Nếu muốn dừng một worker theo thiết kế ứng dụng, dùng cancellation/interrupt/flag theo hợp đồng, không trông chờ handshakes nội bộ.
+`interrupt()` sets interrupt status and affects certain blocking operations. It is **not** a call asking the JVM to run a JEP 312 `HandshakeClosure`. To stop a worker by application design, use cancellation/interrupt/flags per contract rather than relying on internal handshakes.
 
-## 11. Java thread ở native code và lúc chuyển trạng thái
+## 11. Java Threads in Native Code and State Transitions
 
-Không phải mọi Java thread luôn ở trạng thái chạy bytecode hoặc compiled Java method.
+Not every Java thread is always running bytecode or a compiled Java method.
 
-Khi một luồng đi vào **native code/JNI**, trạng thái VM và khả năng đi dọc Java stack có quy tắc riêng. Trong một số tình huống, VM có thể xác minh trạng thái native là safe nếu không có Java frame hoặc stack anchor phù hợp để walk.
+When a thread enters **native code/JNI**, VM state and the ability to walk the Java stack follow dedicated rules. In some situations, the VM can verify the native state is safe if there are no Java frames or there is a suitable walkable stack anchor.
 
-Nhưng **không** suy ra:
+However, **do not** infer:
 
-- “Cứ vào native là handshake thực hiện ngay lập tức.”
-- “Mọi JNI call đều có thể bị chặn giữa bất kỳ machine instruction nào.”
-- “Thread đang ở native thì JVM không cần kiểm tra gì khi trở lại Java.”
-- “Có thể xử lý stack JNI bằng cách đọc dữ liệu object memory tùy tiện.”
+- "Entering native means handshakes always execute instantly."
+- "Every JNI call can be interrupted between any two machine instructions."
+- "A thread in native needs no VM checks when returning to Java."
+- "JNI stacks can be handled by reading object memory arbitrarily."
 
-Ở các state transitions, HotSpot bảo đảm những kiểm tra/thứ tự bộ nhớ cần thiết để luồng **không thoát sang trạng thái không an toàn** trong lúc thao tác VM dựa vào việc nó đang safe.
+At state transitions, HotSpot enforces necessary checks/memory ordering so a thread **cannot escape into an unsafe state** while a VM operation relies on its being safe.
 
-Một native call kéo dài hoặc ở critical region có thể làm latency của một operation bị trì hoãn. Handshake là **cơ chế an toàn**, không có hợp đồng thời gian tối đa để hoàn thành.
+A long-running native call or one in a critical region can delay an operation's latency. A handshake is a **safety mechanism**, carrying no maximum completion-time contract.
 
-### Điểm an toàn không phải điểm mọi đối tượng bất biến
+### A safe point is not a point where all objects are immutable
 
-Đối tượng Java trên heap có thể vẫn được các luồng khác sửa. Safepoint-safe state chỉ nói điều kiện an toàn của **operation VM cụ thể trên target**, **không** bảo đảm dữ liệu ứng dụng toàn cục đạt nhất quán. Muốn snapshot nhất quán của một data structure do nhiều thread cập nhật, cần lock/atomicity/cơ chế riêng.
+Java objects on the heap can still be modified by other threads. A safepoint-safe state only describes safety conditions for **a specific VM operation on the target**; it **does not** guarantee global consistency of application data. For a consistent snapshot of a data structure updated by multiple threads, dedicated locks/atomicity/mechanisms are required.
 
-## 12. Handshake đồng bộ và bất đồng bộ
+## 12. Synchronous and Asynchronous Handshakes
 
-Không phải mọi handshake đều được gọi với cùng yêu cầu thời điểm hoàn tất.
+Not every handshake is invoked with the same completion-timing requirement.
 
-**Synchronous handshake** theo nghĩa chung: requester cần biết operation đã được thực hiện/xử lý đủ trước khi tiếp tục công việc phụ thuộc vào nó.
+**Synchronous handshake** in general terms: the requester needs to know the operation has been executed/processed sufficiently before continuing dependent work.
 
-**Asynchronous handshake**: VM có thể gửi một operation và tiếp tục xử lý những công việc khác mà không đợi callback hoàn tất ngay tại chỗ.
+**Asynchronous handshake:** the VM can dispatch an operation and continue with other tasks without waiting in place for the callback to finish.
 
-Nội bộ HotSpot hiện đại có nhiều lớp operation và đường lập lịch, tuy nhiên chi tiết **queue, type, ownership, cancellation, timeout, spin/yield** là implementation details. Không viết code Java dựa trên số lần poll hay thứ tự completion giả định.
+Modern HotSpot internals contain multiple operation classes and scheduling paths, yet **queue, type, ownership, cancellation, timeout, and spin/yield** details are implementation details. Do not write Java code relying on assumed poll counts or completion ordering.
 
-Với một handshake nhắm tới **nhiều target**:
+For a handshake targeting **multiple targets**:
 
-- Mỗi target phải đến trạng thái safe tương ứng.
-- Các callback không nhất thiết chạy tại cùng thời điểm.
-- Target nào xử lý xong có thể tiếp tục sớm hơn target khác theo triển khai/cấu hình.
-- Không đồng nghĩa một **global barrier** cho toàn bộ Java threads.
+- Each target must reach an appropriate safe state.
+- Callbacks do not necessarily run at the same instant.
+- Whichever target finishes can resume earlier than another depending on implementation/configuration.
+- It is not equivalent to a **global barrier** for all Java threads.
 
-**Câu chốt:** “Thread-local” nói về **mức độ nhắm đích của cơ chế**, không ngụ ý mọi callback luôn có thời gian hoàn thành bằng nhau.
+**Key sentence:** "Thread-local" refers to **the targeting granularity of the mechanism**, not an implication that all callbacks have equal completion times.
 
-## 13. Ứng dụng thực tế: lấy stack trace của một thread cụ thể
+## 13. Practical Application: Capturing a Specific Thread's Stack Trace
 
-Một hoạt động dễ quan sát là **lấy stack trace của thread khác** qua API công khai:
+An easily observable action is **capturing another thread's stack trace** via public API:
 
 ```java
 StackTraceElement[] trace = target.getStackTrace();
 ```
 
-Từ phía Java, bạn nhận một mảng stack frames. Cơ chế **bên trong JVM** để thu thập có thể sử dụng per-thread handshake khi cần quan sát target an toàn, như đã được kiểm thử trên **HotSpot JDK 24.0.2**.
+From the Java side, you receive an array of stack frames. The **internal JVM** mechanism to collect it can use a per-thread handshake when safely observing the target, as verified on **HotSpot JDK 24.0.2**.
 
-**Không được coi `getStackTrace()` là API “gửi handshake” được bảo đảm bởi Java SE.** Java API chỉ hứa các thuộc tính của việc lấy stack trace; HotSpot có quyền thay đổi cách hiện thực, và các JVM khác có thể xử lý khác.
+**Do not treat `getStackTrace()` as a "send handshake" API guaranteed by Java SE.** The Java API only promises the properties of retrieving a stack trace; HotSpot is free to change its implementation, and other JVMs may handle it differently.
 
-Trong bài lab này, các thao tác:
+In this lab, the calls:
 
 ```java
 target.getStackTrace();
 blocked.getStackTrace();
 ```
 
-được dùng vì trên HotSpot JDK 24 chúng cho phép **quan sát handshake logs trực tiếp**. Đây là kỹ thuật học/diagnostics, không phải một cơ chế để ứng dụng “dừng chính xác thread B tại điểm an toàn đã chọn”.
+are used because on HotSpot JDK 24 they allow **observing handshake logs directly**. This is a learning/diagnostic technique, not a mechanism for an application to "precisely pause thread B at a chosen safe point."
 
-### Stack trace không phải snapshot trạng thái kinh doanh
+### A stack trace is not a business-state snapshot
 
-Một stack trace cho biết các phương thức/frame được quan sát tại một thời điểm. Nó **không** chứa đầy đủ các field/transactions, không bảo đảm một snapshot atomic trên nhiều luồng và không phải cách an toàn để trực tiếp can thiệp vào nội dung stack của một luồng khác.
+A stack trace shows the methods/frames observed at a moment. It **does not** contain full fields/transactions, does not guarantee an atomic snapshot across threads, and is not a safe way to directly interfere with another thread's stack contents.
 
-Nếu muốn thu thập thông tin phục vụ vận hành, nên dùng API chẩn đoán chuẩn (`Thread.getStackTrace`, `ThreadMXBean`, `Thread.dumpStack` trong ngữ cảnh tương ứng), JFR hoặc jcmd theo yêu cầu. Không dùng các lớp `sun.*`/`jdk.internal.*` không được hỗ trợ như API ứng dụng.
+When collecting operational information, use standard diagnostic APIs (`Thread.getStackTrace`, `ThreadMXBean`, `Thread.dumpStack` in appropriate contexts), JFR, or `jcmd` as required. Never use unsupported `sun.*`/`jdk.internal.*` classes as application APIs.
 
-## 14. Chương trình Java 17+ độc lập: target đang chạy và target đang chờ
+## 14. Standalone Java 17+ Program: Running Target and Waiting Target
 
-Tạo tệp **`ThreadHandshakeSafetyDemo.java`**:
+Create file **`ThreadHandshakeSafetyDemo.java`**:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -516,39 +516,39 @@ public final class ThreadHandshakeSafetyDemo {
 }
 ```
 
-### Cách hoạt động
+### How It Works
 
-**Giai đoạn 1 — target đang chạy:**
+**Phase 1 — running target:**
 
-- `running-target` và `unrelated-peer` được khởi chạy.
-- `CountDownLatch begun` chờ cả hai thread bước vào thân hàm.
-- Trong vòng lặp, mỗi thread tăng một `AtomicLong` và dùng `onSpinWait` như một *spin-wait hint*.
-- Thread `main` đọc `target.getStackTrace()` **32 lần**, trong lúc target còn chạy.
-- `running.set(false)` và `join()` dừng có phối hợp, không sử dụng `Thread.stop()` hay busy waiting vô hạn.
-- Các giá trị `targetTicks`/`peerTicks` được kiểm bằng điều kiện dương, **không** assert số vòng lặp chính xác theo scheduler.
+- `running-target` and `unrelated-peer` are started.
+- `CountDownLatch begun` waits until both threads enter their bodies.
+- Inside the loop, each thread increments an `AtomicLong` and calls `onSpinWait` as a *spin-wait hint*.
+- The `main` thread reads `target.getStackTrace()` **32 times** while the target is still running.
+- `running.set(false)` and `join()` shut down cooperatively, avoiding `Thread.stop()` or unbounded busy-waiting.
+- `targetTicks`/`peerTicks` values are checked via a positive condition, **not** asserting exact loop counts tied to scheduling.
 
-**Giai đoạn 2 — target đang chờ:**
+**Phase 2 — waiting target:**
 
-- `blocked-target` gọi `releaseBlocked.await()` và có state `WAITING` tại thời điểm được quan sát.
-- Thread `main` chỉ có tối đa 3 giây để đợi state WAITING trong **môi trường lab**; nếu không thấy, chương trình báo lỗi rõ thay vì giả vờ kiểm thử thành công.
-- Thread `main` lấy stack trace **12 lần** khi target chưa được giải phóng latch.
-- `finally` giải phóng latch, sau đó `join()` để tránh bỏ lại background thread.
+- `blocked-target` calls `releaseBlocked.await()` and has state `WAITING` when observed.
+- `main` allows up to 3 seconds to observe `WAITING` in the **lab environment**; if not seen, it fails clearly instead of pretending the test succeeded.
+- `main` captures stack traces **12 times** before releasing the target's latch.
+- `finally` releases the latch and calls `join()` to avoid leaving background threads behind.
 
-**Phần quan trọng:** hai giai đoạn tạo tình huống dễ quan sát, nhưng **không** biến `Thread.State.WAITING` thành API xác nhận handshake-safe hay mô tả bắt buộc quá trình bên trong VM.
+**Important part:** the two phases create easily observable situations, yet they **do not** turn `Thread.State.WAITING` into an API confirming handshake-safety or mandating internal VM processes.
 
-### Lệnh biên dịch
+### Compile command
 
 ```bash
 javac --release 17 -encoding UTF-8 ThreadHandshakeSafetyDemo.java
 ```
 
-Chạy bình thường:
+Normal run:
 
 ```bash
 java ThreadHandshakeSafetyDemo
 ```
 
-**Stdout của chương trình:**
+**Program stdout:**
 
 ```text
 runningSamples=32
@@ -561,51 +561,51 @@ blockedStacksPresent=true
 allThreadsTerminated=true
 ```
 
-Đây là stdout **đã được xác minh** trên bản HotSpot JDK 24. Chương trình không in actual thread IDs, thứ tự xuất hiện của log JVM, thời gian pause hay giá trị bộ đếm thay đổi theo scheduler.
+This is stdout **verified** on HotSpot JDK 24. The program does not print actual thread IDs, JVM log arrival order, pause durations, or scheduler-dependent counter values.
 
-### Phân tích output
+### Output analysis
 
-- `runningSamples=32` và `blockedSamples=12` xác nhận số lần lấy stack trace mà code đã thực hiện.
-- `runningStacksPresent=true` và `blockedStacksPresent=true` xác nhận target có frame trong các lần đọc đã chọn.
-- `runningTargetProgress=true`: target đã thực thi code và tăng bộ đếm.
-- `unrelatedThreadProgress=true`: luồng khác đã thực thi code. **Đây không phải bằng chứng toán học rằng peer chạy liên tục không dừng ở mọi nano-giây trong handshake.**
-- `blockedReachedWaiting=true`: target đã ở state WAITING lúc quan sát, sau đó được giải phóng latch.
-- `allThreadsTerminated=true`: cả ba worker threads đã kết thúc có kiểm soát.
+- `runningSamples=32` and `blockedSamples=12` confirm the number of stack trace captures performed by the code.
+- `runningStacksPresent=true` and `blockedStacksPresent=true` confirm the targets had frames during the selected reads.
+- `runningTargetProgress=true`: target executed code and incremented its counter.
+- `unrelatedThreadProgress=true`: the other thread executed code. **This is not mathematical proof that the peer ran continuously without stopping at every nanosecond during handshakes.**
+- `blockedReachedWaiting=true`: target was in `WAITING` state when observed, then had its latch released.
+- `allThreadsTerminated=true`: all three worker threads finished cleanly.
 
-Chương trình **không tự gọi một `Handshake` API công khai**, vì không có API Java SE như vậy. Phần chứng minh cơ chế nằm ở **HotSpot logs** sau khi bật logging.
+The program **does not call a public `Handshake` API**, as no such Java SE API exists. Evidence of the mechanism comes from **HotSpot logs** once logging is enabled.
 
-## 15. Quan sát log handshake trên HotSpot
+## 15. Observing Handshake Logs on HotSpot
 
-Trên các HotSpot JDK hỗ trợ Unified Logging tag `handshake`, chạy:
+On HotSpot JDKs supporting the Unified Logging tag `handshake`, run:
 
 ```bash
 java -Xlog:handshake=trace ThreadHandshakeSafetyDemo
 ```
 
-Log chứa nhiều thông tin nội bộ và có thể đan xen stdout. Để tách riêng:
+Logs contain substantial internal detail and may interleave with stdout. To separate them:
 
 ```bash
 java -Xlog:handshake=trace:file=handshake.log:uptime,level,tags \
      ThreadHandshakeSafetyDemo
 ```
 
-PowerShell (một dòng):
+PowerShell (one line):
 
 ```powershell
 java "-Xlog:handshake=trace:file=handshake.log:uptime,level,tags" ThreadHandshakeSafetyDemo
 ```
 
-**Kiểm tra tag được JVM hỗ trợ:**
+**Check tags supported by the JVM:**
 
 ```bash
 java -Xlog:help
 ```
 
-Tìm tên tag `handshake` trong danh sách; đó là tag HotSpot logging có trong runtime lab. Nếu runtime không hỗ trợ tag/log syntax hoặc không có event ứng với API, không tự kết luận rằng ứng dụng Java sai.
+Look for the tag name `handshake` in the list; that is the HotSpot logging tag present in the lab runtime. If a runtime does not support that tag/log syntax or produces no events for the API, do not automatically conclude the Java application is wrong.
 
-### Log quan sát được trong lab JDK 24
+### Logs observed in the JDK 24 lab
 
-Với chương trình trên và đúng cấu hình logging:
+With the program above and proper logging configuration:
 
 ```text
 ... Proc handshake synchronous ... by self
@@ -619,19 +619,19 @@ Với chương trình trên và đúng cấu hình logging:
     Total completion time: ... ns
 ```
 
-Hai nhóm minh họa:
+Two illustrated groups:
 
-- Luồng đang chạy: **32 operation** được log theo đường `by self`.
-- Luồng đang chờ: **12 operation** được log như do **requesting thread** thực hiện.
-- Cả hai đều nhắm **1 target** cho mỗi lời gọi được quan sát.
+- Running thread: **32 operations** logged along the `by self` path.
+- Waiting thread: **12 operations** logged as executed by the **requesting thread**.
+- Both targeted **1 target** per observed call.
 
-**Không được assert literal timestamp, memory addresses, thời lượng nanoseconds hoặc thứ tự toàn bộ logs.** Con số 32/12 thuộc **một lần chạy đã kiểm thử**; các JDK khác có thể dùng cơ chế khác, gộp events hoặc chọn đường self/helper khác dù cùng hành vi Java.
+**Never assert literal timestamps, memory addresses, nanosecond durations, or exact full-log ordering.** The counts 32/12 belong to **one tested run**; other JDKs may use different mechanisms, coalesce events, or choose different self/helper paths given identical Java behavior.
 
-### Chú ý cách diễn giải log
+### Notes on interpreting logs
 
-`Executed by requesting thread: 1` **không** có nghĩa thread ID = 1. Đây là thống kê số handshake operations trong một event đã được requester xử lý thay. Log cũng có thể là một asynchronous event trong tình huống khác; không suy ngược tất cả các handshake của ứng dụng từ một dòng.
+`Executed by requesting thread: 1` **does not** mean thread ID = 1. It is the count of handshake operations in that event handled by the requester on the target's behalf. Logs can also reflect asynchronous events in other scenarios; do not reverse-infer all application handshakes from a single line.
 
-Để xem nhanh trên Linux/macOS:
+To quickly inspect on Linux/macOS:
 
 ```bash
 grep -E 'GetStackTraceClosure|by self|by handshaker' handshake.log
@@ -643,122 +643,122 @@ PowerShell:
 Select-String -Path .\handshake.log -Pattern 'GetStackTraceClosure|by self|by handshaker'
 ```
 
-Các lệnh trên chỉ lọc **log đã sinh**, không làm thay đổi Java source. Tránh để `handshake=trace` trong môi trường production lâu dài nếu log quá lớn/tiết lộ thông tin runtime hoặc tạo overhead không cần thiết.
+These commands only filter **generated logs** and do not modify Java source. Avoid leaving `handshake=trace` on long-term in production if logs grow too large, expose runtime info, or add unnecessary overhead.
 
-## 16. Sự phối hợp an toàn tránh thực thi callback trùng lặp
+## 16. Safe Coordination Preventing Duplicate Callback Execution
 
-Một race điển hình cần JVM phòng vệ:
+A classic race the JVM must guard against:
 
-1. Requester thấy target B đang blocked.
-2. Nó cân nhắc thực hiện operation thay B.
-3. Đúng lúc đó B thức dậy và đi tới safepoint poll.
-4. **Cả hai bên** đều có thể phát hiện pending operation.
+1. Requester sees target B is blocked.
+2. It considers executing the operation on B's behalf.
+3. At that exact moment, B wakes up and approaches a safepoint poll.
+4. **Both sides** might notice the pending operation.
 
-Nếu mỗi bên tự chạy callback mà không có giao thức đồng bộ, operation có thể bị thực thi **hai lần**, hoặc target tiếp tục trong lúc helper đang dựa vào state cũ.
+If both sides ran the callback without a synchronization protocol, the operation could execute **twice**, or the target could resume while the helper was relying on stale state.
 
-HotSpot xử lý bằng trạng thái handshake và đồng bộ thích hợp (ownership/locking/claim/queue/counter theo triển khai). Ý nghĩa cần nắm:
+HotSpot handles this via handshake state and appropriate synchronization (ownership/locking/claiming/queues/counters depending on implementation). The key principles to grasp:
 
-- Không thực hiện operation cho target khi state chưa đủ an toàn.
-- Bảo vệ ranh giới giữa helper xác nhận safe state và B tiếp tục.
-- Không để self và helper đồng thời xử lý **cùng operation** ngoài hợp đồng.
-- Hoàn tất/cancel operation khi target kết thúc đúng quy tắc quản lý vòng đời.
-- Thông báo cho phía requester biết các conditions hoàn tất của operation đồng bộ.
+- Never execute an operation for a target before its state is sufficiently safe.
+- Guard the boundary between a helper verifying safe state and B resuming.
+- Never allow self and helper to simultaneously process the **same operation** outside the protocol.
+- Complete/cancel operations when a target terminates per lifecycle rules.
+- Notify the requester of completion conditions for synchronous operations.
 
-Số tên lớp nội bộ như `HandshakeState` hoặc chi tiết `Semaphore`/`Mutex` của một commit HotSpot **không phải API public hay tài liệu thiết kế bất biến**. Hãy dựa trên invariants, đối chiếu source tương ứng với JDK version nếu cần debug sâu.
+Internal class names such as `HandshakeState` or `Semaphore`/`Mutex` details from a specific HotSpot commit **are not public APIs or immutable design docs**. Rely on invariants and check the source matching your JDK version when deep debugging is required.
 
-## 17. Handshake và Java Memory Model không thay thế nhau
+## 17. Handshakes and the Java Memory Model Do Not Replace Each Other
 
-Một sai lầm nguy hiểm:
+A dangerous mistake:
 
-> “Có handshake thì mình có thể đọc field thường của thread khác an toàn mà không cần volatile hoặc lock.”
+> "With handshakes, I can safely read regular fields of another thread without volatile or locks."
 
-**Sai.** Safepoint-safe liên quan sự ổn định và khả năng quan sát của JVM trong một callback nội bộ. Điều đó **không tự tạo quy tắc đồng bộ ứng dụng** cho mọi dữ liệu chia sẻ.
+**False.** Safepoint-safety concerns JVM stability and observability during an internal callback. It **does not create application-level synchronization rules** for shared data.
 
-Trong chương trình minh họa:
+In the demo program:
 
 ```java
 var running = new AtomicBoolean(true);
 var counter = new AtomicLong();
 ```
 
-Dùng `AtomicBoolean` để luồng khác nhìn thấy yêu cầu dừng theo hợp đồng concurrency, và `AtomicLong` để phép tăng/đọc bộ đếm được xử lý atomic. `CountDownLatch` dùng để phối hợp điểm bắt đầu/kết thúc; `Thread.join` bảo đảm chờ luồng kết thúc.
+`AtomicBoolean` ensures other threads observe the stop signal under concurrency contracts, and `AtomicLong` ensures counter increments/reads are atomic. `CountDownLatch` coordinates start/end points; `Thread.join` ensures waiting for thread termination.
 
-Nếu thay tất cả bằng trường `boolean` thường và vòng lặp tối ưu hóa cao, code có thể mắc lỗi visibility độc lập với việc JVM hỗ trợ thread-local handshakes.
+If all of them were replaced with plain `boolean` fields and heavily optimized loops, the code could suffer visibility bugs regardless of JVM support for thread-local handshakes.
 
-### `volatile` có ý nghĩa riêng
+### `volatile` has its own semantics
 
-`volatile` tạo các quan hệ visibility/happens-before cho việc đọc/ghi theo Java Memory Model. Nó không yêu cầu JVM dừng luồng đích tại safepoint hoặc chờ callback nội bộ.
+`volatile` establishes visibility/happens-before relationships for reads/writes under the Java Memory Model. It does not ask the JVM to pause the target thread at a safepoint or wait for an internal callback.
 
-**Tách hai tầng:**
+**Separate the two layers:**
 
-| Tầng | Ví dụ | Mục tiêu |
+| Layer | Examples | Purpose |
 | --- | --- | --- |
-| **Java application concurrency** | `volatile`, `AtomicBoolean`, `synchronized`, `CountDownLatch` | Đồng bộ/visibility dữ liệu ứng dụng |
-| **HotSpot safepoint/handshake** | Per-thread poll, safe-state checks, handshake closure | Cho VM thực hiện thao tác nội bộ với trạng thái luồng an toàn |
+| **Java application concurrency** | `volatile`, `AtomicBoolean`, `synchronized`, `CountDownLatch` | Application data synchronization/visibility |
+| **HotSpot safepoint/handshake** | Per-thread poll, safe-state checks, handshake closure | Enabling the VM to perform internal operations with safe thread state |
 
-Không coi handshakes là cách làm thay hoặc tối ưu đồng bộ dữ liệu ứng dụng.
+Do not treat handshakes as a replacement or optimization for application data synchronization.
 
-## 18. Bị chặn, native và những giới hạn về thời gian
+## 18. Blocked, Native, and Timing Limitations
 
-Handshake không có cam kết real-time. Thời gian hoàn tất có thể thay đổi bởi:
+Handshakes have no real-time guarantees. Completion times can vary due to:
 
-- Scheduler chưa chạy target.
-- Target đang trong một đoạn native/JNI/critical code.
-- Target đang ở state transition cần được kiểm tra.
-- Compiler/runtime đang thực hiện các công việc khác.
-- Contention khi nhiều thread cùng xử lý một request nội bộ.
-- Một số thao tác yêu cầu global safepoint thực sự.
-- Cấu hình CPU/container và hoạt động GC.
+- The scheduler has not run the target yet.
+- The target is inside native/JNI/critical code.
+- The target is in a state transition needing verification.
+- The compiler/runtime is performing other work.
+- Contention when multiple threads handle an internal request.
+- Certain operations genuinely needing a global safepoint.
+- CPU/container configurations and GC activity.
 
-Một luồng rất bận rộn **không nhất thiết** gây handshake chậm nếu liên tục đi qua safepoint polls; ngược lại một luồng chờ dài có thể được helper xử lý khi safe. Không thể đơn giản kết luận “bận thì không thể handshaking” hay “chờ thì luôn tức thì”.
+A very busy thread **does not necessarily** make handshakes slow if it continually passes safepoint polls; conversely, a long-waiting thread can be processed by a helper when safe. One cannot simply conclude "busy cannot handshake" or "waiting is always instantaneous."
 
-### Còn native/JNI thì sao?
+### What about native/JNI?
 
-Trong một số trạng thái native, VM có thể xác nhận Java stack anchor có thể walk và thực hiện callback khi không phải chờ target chạy trở lại. Nhưng không phải mọi native call đều safe theo cùng cách. Khi trở lại Java, VM kiểm tra pending operations ở những transition cần thiết.
+In some native states, the VM can confirm a walkable Java stack anchor and run the callback without waiting for the target to resume running. Yet not every native call is safe in the same way. Upon returning to Java, the VM checks pending operations at necessary transitions.
 
-Các quy tắc dành cho native pinning và JVMTI cũng thay đổi theo JDK. Khi điều tra một runtime cụ thể, cần đọc logs và source **đúng JDK build**, không áp dụng một sơ đồ JDK 10 cho mọi chi tiết JDK 26.
+Rules for native pinning and JVMTI also evolve across JDKs. When investigating a specific runtime, inspect logs and source **for that exact JDK build**, rather than applying a JDK 10 diagram to every detail of JDK 26.
 
-## 19. JavaThread nội bộ khác `java.lang.Thread` và virtual thread
+## 19. Internal JavaThread Differs from `java.lang.Thread` and Virtual Threads
 
-Đọc JEP 312 hoặc source HotSpot, bạn sẽ thấy từ **`JavaThread`**. Đây là lớp C++ bên trong HotSpot đại diện cho luồng thực thi Java trong VM. Nó không phải cùng type với `java.lang.Thread` của Java source.
+Reading JEP 312 or HotSpot source, you will encounter **`JavaThread`**. This is a C++ class inside HotSpot representing a Java execution thread in the VM. It is not the same type as `java.lang.Thread` in Java source.
 
-Với **platform thread** truyền thống, việc lấy stack trace trong bài lab gắn với một luồng thực thi do HotSpot quản lý. Từ Java 21, **virtual threads** xuất hiện như một loại `java.lang.Thread`, có thể được mount/unmount trên carrier platform threads. Vì vậy không được mặc định:
+With traditional **platform threads**, capturing stack traces in the lab maps to an execution thread managed by HotSpot. Since Java 21, **virtual threads** exist as a type of `java.lang.Thread` that can mount/unmount on carrier platform threads. Therefore, never assume:
 
-- Mọi `java.lang.Thread` hiện đại ánh xạ **1:1 vĩnh viễn** tới một HotSpot `JavaThread`/OS thread.
-- Handshake luôn nhắm trực tiếp từng virtual thread như một OS thread riêng.
-- Chiến lược stack walking/continuation/carrier của virtual thread giống hệt ví dụ platform thread.
-- Mọi lời gọi `getStackTrace()` của virtual thread sẽ tạo cùng `GetStackTraceClosure` log.
+- Every modern `java.lang.Thread` maps **1:1 permanently** to a HotSpot `JavaThread`/OS thread.
+- Handshakes always directly target each virtual thread like a separate OS thread.
+- Virtual-thread stack walking/continuation/carrier strategies are identical to the platform-thread example.
+- Every `getStackTrace()` call on a virtual thread emits the same `GetStackTraceClosure` log.
 
-Bài lab chủ động dùng **platform threads** qua `new Thread(...)` để minh họa rõ hạ tầng JEP 312. Với virtual threads, hãy theo tài liệu và triển khai của phiên bản JDK đang sử dụng.
+This lab intentionally uses **platform threads** via `new Thread(...)` to clearly illustrate JEP 312 infrastructure. For virtual threads, follow the documentation and implementation of the JDK version in use.
 
-### Handshake không phải lệnh Thread.stop
+### Handshake is not `Thread.stop`
 
-`Thread.stop()` đã bị deprecated và loại bỏ khả năng tương thích theo thời gian vì nguy cơ làm hỏng bất biến ứng dụng. Cơ chế handshake an toàn của JVM **không trao quyền cho Java developer dừng cưỡng bức một luồng tùy ý giữa các instruction**. Để dừng công việc, dùng cooperative cancellation thông qua interrupt/flag/structured concurrency phù hợp.
+`Thread.stop()` was deprecated and had its compatibility removed over time due to the risk of corrupting application invariants. The JVM's safe handshake mechanism **does not grant Java developers the ability to forcibly halt any thread between arbitrary instructions**. To stop work, use cooperative cancellation via appropriate interrupts/flags/structured concurrency.
 
-## 20. Ứng dụng và hướng phát triển của cơ chế
+## 20. Applications and Evolution of the Mechanism
 
-Thread-local handshakes được thiết kế làm **hạ tầng VM đa mục đích**:
+Thread-local handshakes were designed as **general-purpose VM infrastructure**:
 
-- Quan sát stack của một JavaThread với phạm vi mục tiêu hẹp.
-- Hỗ trợ những nhu cầu diagnostics/profiling có lợi khi không phải dừng toàn JVM.
-- Cung cấp cơ chế nhận các VM callbacks ở safe states.
-- Là nền tảng cho những cải thiện JVM khác về latency và phối hợp thread.
+- Observing a single JavaThread's stack with a narrow target scope.
+- Supporting diagnostics/profiling needs that benefit from not halting the whole JVM.
+- Providing a mechanism to deliver VM callbacks at safe states.
+- Serving as a foundation for other JVM improvements in latency and thread coordination.
 
-Không cần khẳng định mọi tính năng JVMTI, JFR, profiler hay GC đều **chỉ** sử dụng handshake. Một số hoạt động vẫn cần global safepoint hoặc có cơ chế bất đồng bộ riêng.
+Do not claim every JVMTI, JFR, profiler, or GC feature **exclusively** uses handshakes. Some operations still require global safepoints or have separate asynchronous mechanisms.
 
-### Tránh ví dụ chỉ đúng lịch sử
+### Avoiding historically-only examples
 
-JEP 312 từng nêu **biased-lock revocation** như một trường hợp hứa hẹn tối ưu, nhưng **biased locking đã bị vô hiệu hóa/loại bỏ** trong quá trình phát triển Java sau đó. Vì Special Note chỉ lấy kiến thức còn áp dụng, bài tập trung vào **mô hình per-thread safepoint-safe callback và diagnostics vẫn tồn tại**, không hướng dẫn bật biased-locking flags hoặc coi cơ chế ấy là tính năng mặc định JDK hiện đại.
+JEP 312 originally cited **biased-lock revocation** as a promising optimization case, yet **biased locking was later disabled and removed** during Java's evolution. Because Special Note keeps only still-applicable knowledge, this article focuses on the **still-present per-thread safepoint-safe callback model and diagnostics**, rather than instructing you to enable biased-locking flags or treating that mechanism as a default modern JDK feature.
 
-## 21. Đo lường và chẩn đoán handshake latency
+## 21. Measuring and Diagnosing Handshake Latency
 
-Khi một hệ thống có nhiều thread hoặc cần quan sát phản hồi JVM, cần phân biệt:
+When a system has many threads or needs JVM responsiveness analysis, distinguish:
 
-- **Global safepoint pause**: ứng dụng có thể bị dừng trên phạm vi nhiều Java threads.
-- **Handshake completion time**: thời gian một handshake request hoàn tất, không đồng nghĩa toàn ứng dụng bị STW với cùng duration.
-- **Java application latency**: thời gian request người dùng, bao gồm scheduler, lock, I/O, GC và nhiều yếu tố khác.
+- **Global safepoint pause**: the application can be paused across many Java threads.
+- **Handshake completion time**: time for one handshake request to finish, not synonymous with the whole application being STW for the same duration.
+- **Java application latency**: user request duration, involving scheduler, locks, I/O, GC, and many other factors.
 
-Một log:
+A log entry:
 
 ```text
 Handshake "GetStackTraceClosure", Targeted threads: 1,
@@ -766,194 +766,194 @@ Executed by requesting thread: 0,
 Total completion time: 27000 ns
 ```
 
-không chứng minh tất cả luồng Java cùng bị ngưng trong 27 microseconds. Nó đo **thời gian hoàn tất operation đó** trên runtime/lần chạy tương ứng.
+does not prove all Java threads were frozen for 27 microseconds. It measures **the completion time of that operation** on that runtime/run.
 
-### Quy trình khi thấy handshake chậm
+### Procedure when handshakes appear slow
 
-1. Xác định phiên bản JDK và runtime là HotSpot hay implementation khác.
-2. Bật logging có kiểm soát: `-Xlog:handshake=info` trước, `trace` khi cần chi tiết.
-3. Xem handshake type/closure name và số target.
-4. Phân biệt self execution và requesting/helper processing nếu có log tương ứng.
-5. Đối chiếu `-Xlog:safepoint=info` khi cần xem các global safepoints khác.
-6. Kiểm GC pauses, native/JNI, thread dumps, CPU contention và thread states.
-7. Quan sát nhiều lần, không kết luận từ một latency sample.
-8. Nếu cần benchmark, chạy trên đúng JDK build, CPU/container limits, cùng workload.
-9. Gỡ hoặc giảm verbose logging sau chẩn đoán để tránh overhead/để lộ thông tin runtime.
+1. Identify the JDK version and whether the runtime is HotSpot or another implementation.
+2. Enable logging carefully: `-Xlog:handshake=info` first, `trace` when detail is needed.
+3. Inspect handshake type/closure name and target count.
+4. Distinguish self-execution from requesting/helper processing if logged.
+5. Correlate with `-Xlog:safepoint=info` when checking other global safepoints.
+6. Check GC pauses, native/JNI, thread dumps, CPU contention, and thread states.
+7. Observe multiple samples; do not conclude from a single latency measurement.
+8. If benchmarking, run on the exact JDK build, CPU/container limits, and identical workload.
+9. Remove or dial back verbose logging after diagnosis to avoid overhead/exposing runtime info.
 
-**Không nên** tăng/giảm random JVM internal flags của thread handshakes để “cắt giảm” latency trước khi có hiểu biết và tài liệu hỗ trợ. Nhiều flag từ JDK 10 không còn tồn tại hoặc không còn dành cho cấu hình production.
+**Do not** randomly tweak internal JVM thread-handshake flags to "cut" latency without proper understanding and documentation. Many flags from JDK 10 no longer exist or are not intended for production tuning.
 
-## 22. Những sai lầm phổ biến
+## 22. Common Pitfalls
 
-### Lỗi 1 — Handshake phải dừng toàn JVM
+### Pitfall 1 — A handshake must stop the entire JVM
 
-Không. Mục tiêu của JEP 312 là cho phép **per-thread** callbacks không bắt buộc global safepoint. Một tác vụ toàn cục khác vẫn có thể dừng JVM độc lập.
+No. JEP 312's goal is enabling **per-thread** callbacks without requiring a global safepoint. Another global task can still pause the JVM independently.
 
-### Lỗi 2 — Handshake là một callback Java do ứng dụng đăng ký
+### Pitfall 2 — A handshake is an application-registered Java callback
 
-Không. Đây là **HotSpot internal mechanism**; không có public `Thread.handshake(Runnable)` trong Java SE.
+No. It is a **HotSpot internal mechanism**; there is no public `Thread.handshake(Runnable)` in Java SE.
 
-### Lỗi 3 — Target nhất thiết phải tự thực thi callback
+### Pitfall 3 — The target must always self-execute the callback
 
-Không. Khi target ở safe blocked state, một handshaker/helper có thể thực hiện thay. Trên JDK 24 lab, log ghi requester xử lý thay blocked target.
+No. When the target is in a safe blocked state, a handshaker/helper can execute on its behalf. In the JDK 24 lab, logs showed the requester handling it for the blocked target.
 
-### Lỗi 4 — Một thread khác cứ nhìn thấy `WAITING` là được sửa stack
+### Pitfall 4 — Another thread seeing `WAITING` can modify the stack
 
-Sai. `Thread.State` chỉ là trạng thái Java được quan sát; HotSpot cần kiểm tra/synchronization nội bộ để bảo đảm safe state ổn định.
+False. `Thread.State` is only an observable Java state; HotSpot needs internal checks/synchronization to ensure a stable safe state.
 
-### Lỗi 5 — `Thread.sleep` là một safepoint-poll API
+### Pitfall 5 — `Thread.sleep` is a safepoint-poll API
 
-Sai. Nó là API chờ theo thời gian. Polls thuộc interpreter/JIT/VM.
+False. It is a timed wait API. Polls belong to the interpreter/JIT/VM.
 
-### Lỗi 6 — `Thread.yield` và `onSpinWait` chắc chắn khiến handshake hoàn tất
+### Pitfall 6 — `Thread.yield` and `onSpinWait` guarantee handshake completion
 
-Sai. Đây là scheduler/spin hints. Không thể cam kết completion timing từ những lời gọi này.
+False. These are scheduler/spin hints. Completion timing cannot be guaranteed from these calls.
 
-### Lỗi 7 — Log `Executed by requesting thread: 1` là thread ID bằng 1
+### Pitfall 7 — Log `Executed by requesting thread: 1` means thread ID equals 1
 
-Sai. Đây là **số operation** mà requester thực hiện trong event tương ứng.
+False. It is the **count of operations** handled by the requester in that event.
 
-### Lỗi 8 — `getStackTrace()` luôn bắt buộc dùng GetStackTraceClosure
+### Pitfall 8 — `getStackTrace()` must always use `GetStackTraceClosure`
 
-Sai. Java API không cố định implementation; kết quả lab đúng với HotSpot JDK 24. Runtime khác có thể dùng kỹ thuật khác.
+False. The Java API does not fix the implementation; lab results hold for HotSpot JDK 24. Other runtimes may use different techniques.
 
-### Lỗi 9 — Handshake đảm bảo data race của ứng dụng được sửa
+### Pitfall 9 — Handshakes guarantee application data races are fixed
 
-Sai. Phải dùng `Atomic*`, `volatile`, locks, latch và Java Memory Model đúng cách.
+False. You must properly use `Atomic*`, `volatile`, locks, latches, and the Java Memory Model.
 
-### Lỗi 10 — Native thread luôn ở trạng thái an toàn
+### Pitfall 10 — Native threads are always in a safe state
 
-Sai. Phụ thuộc JNI/native state, khả năng đi dọc Java stack và transitions.
+False. It depends on JNI/native state, ability to walk the Java stack, and transitions.
 
-### Lỗi 11 — Mọi virtual thread tương đương một JavaThread/OS thread riêng
+### Pitfall 11 — Every virtual thread equals a separate JavaThread/OS thread
 
-Sai. Virtual threads có thể sử dụng carrier platform threads và continuations; áp dụng assumptions 1:1 dễ dẫn tới giải thích sai.
+False. Virtual threads can use carrier platform threads and continuations; applying 1:1 assumptions leads to incorrect explanations.
 
-### Lỗi 12 — Nhờ handshake nên mọi JVM operation từ Java 10 đều không STW
+### Pitfall 12 — Thanks to handshakes, no JVM operation since Java 10 is STW
 
-Sai. Global safepoints còn cần cho nhiều công việc khác. Handshake chỉ **mở thêm khả năng** thực hiện tác vụ có mục tiêu hẹp.
+False. Global safepoints remain necessary for many other tasks. Handshakes only **open the capability** to run narrowly targeted tasks.
 
-### Lỗi 13 — Đo completion time rồi gọi là “pause toàn ứng dụng”
+### Pitfall 13 — Measuring completion time and calling it "application-wide pause"
 
-Không đúng. Scope một handshake có thể chỉ là một target; app latency có nhiều thành phần khác.
+Incorrect. A handshake's scope may be a single target; app latency has many other components.
 
-### Lỗi 14 — Muốn test handshake thì gọi `Thread.stop()`
+### Pitfall 14 — Calling `Thread.stop()` to test handshakes
 
-Sai và nguy hiểm. `Thread.stop` không phải cơ chế handshake và đã bị deprecated/loại bỏ. Dùng cooperative lifecycle.
+Wrong and dangerous. `Thread.stop` is not a handshake mechanism and was deprecated/removed. Use cooperative lifecycles.
 
-### Lỗi 15 — Đưa tên class nội bộ của JDK 10 vào mã Java production
+### Pitfall 15 — Putting JDK 10 internal class names into production Java code
 
-Không nên. Các lớp C++ nội bộ như `HandshakeState` là implementation details có thể đổi; use public, supported APIs trong code sản phẩm.
+Do not do this. Internal C++ classes like `HandshakeState` are implementation details that can change; use public, supported APIs in production code.
 
-## 23. Checklist khi đọc source hoặc log HotSpot
+## 23. Checklist When Reading HotSpot Source or Logs
 
-1. **Đúng JDK release/build chưa?** Không áp dụng trực tiếp chi tiết một patch JDK 10 cho JDK 26.
-2. **Đang xem global safepoint hay thread-local handshake?**
-3. **Operation nhắm một target hay nhiều targets?**
-4. **Target đang chạy Java, blocked, native hay transition?**
-5. **Có bằng chứng poll được arm/target tự process không?**
-6. **Có bằng chứng requester/helper process thay target không?**
-7. **Có bảo vệ việc callback chỉ được xử lý theo hợp đồng không?**
-8. **Có khả năng target kết thúc trong khi request đang pending không?**
-9. **Kết quả timing là handshake completion hay stop-the-world pause?**
-10. **Có log `handshake`, `safepoint` và GC cần đối chiếu không?**
-11. **Có dùng `Thread.State` như dữ liệu tham khảo thay vì internal proof không?**
-12. **Có phân biệt `Thread.onSpinWait` với safepoint poll không?**
-13. **Có dùng `AtomicBoolean` hoặc visibility hợp lệ cho cờ điều khiển ứng dụng không?**
-14. **Có dùng public supported API thay vì `jdk.internal.*` trong Java source không?**
-15. **Có kiểm lý do JNI/native code trì hoãn execution không?**
-16. **Có đang phân tích platform thread hay virtual thread?**
-17. **Có tránh khai báo hiệu quả realtime/latency tuyệt đối không?**
-18. **Có tránh assume mọi stack trace sẽ log cùng một closure name không?**
-19. **Có đọc chính xác log number “Executed by requesting thread” không?**
-20. **Có làm giảm verbose logging sau khi kết thúc điều tra không?**
+1. **Exact JDK release/build?** Do not directly apply a JDK 10 patch detail to JDK 26.
+2. **Looking at a global safepoint or a thread-local handshake?**
+3. **Does the operation target one thread or multiple targets?**
+4. **Is the target running Java, blocked, native, or in transition?**
+5. **Is there evidence of an armed poll / target self-processing?**
+6. **Is there evidence of the requester/helper processing on the target's behalf?**
+7. **Is callback execution guarded so it runs only per contract?**
+8. **Can the target terminate while the request is pending?**
+9. **Is the timing metric handshake completion or a stop-the-world pause?**
+10. **Are there `handshake`, `safepoint`, and GC logs to correlate?**
+11. **Is `Thread.State` used only as reference data rather than internal proof?**
+12. **Is `Thread.onSpinWait` distinguished from safepoint polls?**
+13. **Are `AtomicBoolean` or valid visibility controls used for application control flags?**
+14. **Are public supported APIs used instead of `jdk.internal.*` in Java source?**
+15. **Have JNI/native code delays on execution been checked?**
+16. **Are you analyzing a platform thread or a virtual thread?**
+17. **Have claims of real-time/absolute latency guarantees been avoided?**
+18. **Have assumptions that every stack trace logs the same closure name been avoided?**
+19. **Was the log number "Executed by requesting thread" read accurately?**
+20. **Was verbose logging dialed down after finishing the investigation?**
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Câu 1.** Mục tiêu của JEP 312 là dừng cả JVM ở global safepoint để xử lý một thread hay cho phép per-thread handshake?
+**Question 1.** Is JEP 312's goal to stop the whole JVM at a global safepoint to handle one thread, or to enable per-thread handshakes?
 
-**Câu 2.** Safepoint-safe state có đồng nghĩa với `Thread.State.WAITING` không?
+**Question 2.** Is a safepoint-safe state synonymous with `Thread.State.WAITING`?
 
-**Câu 3.** Một thread chạy mã JIT làm sao biết VM có pending handshake theo nguyên lý tổng quát?
+**Question 3.** How does a thread running JIT code know the VM has a pending handshake in general principle?
 
-**Câu 4.** Có phải mọi Java statement là một safepoint poll không?
+**Question 4.** Is every Java statement a safepoint poll?
 
-**Câu 5.** Nếu target đang chạy và gặp poll, ai có thể thực hiện callback?
+**Question 5.** If the target is running and hits a poll, who can execute the callback?
 
-**Câu 6.** Nếu target đang blocked trong một state được VM xác minh an toàn, ai có thể xử lý callback?
+**Question 6.** If the target is blocked in a state verified safe by the VM, who can process the callback?
 
-**Câu 7.** Vì sao VM phải đồng bộ khi target tự phục vụ và helper có thể xử lý thay?
+**Question 7.** Why must the VM synchronize when the target can self-process and a helper can process on its behalf?
 
-**Câu 8.** `Thread.onSpinWait()` có buộc HotSpot thực thi pending handshake ngay lập tức không?
+**Question 8.** Does `Thread.onSpinWait()` force HotSpot to execute a pending handshake immediately?
 
-**Câu 9.** `Thread.interrupt()` có phải lời gọi `HandshakeClosure` của JEP 312 không?
+**Question 9.** Is `Thread.interrupt()` a JEP 312 `HandshakeClosure` call?
 
-**Câu 10.** Trong log `Targeted threads: 1, Executed by requesting thread: 1`, số 1 thứ hai có phải thread ID không?
+**Question 10.** In the log `Targeted threads: 1, Executed by requesting thread: 1`, is the second `1` a thread ID?
 
-**Câu 11.** Có thể xem `Thread.getStackTrace()` như API quản lý thread-local handshakes chính thức không?
+**Question 11.** Can `Thread.getStackTrace()` be considered the official API for managing thread-local handshakes?
 
-**Câu 12.** Một callback trong handshake có bảo đảm transaction/data structures của ứng dụng đồng thời nhất quán không?
+**Question 12.** Does a callback inside a handshake guarantee concurrent consistency for application transactions/data structures?
 
-**Câu 13.** Nếu một target không được CPU scheduler chạy trong thời gian dài, handshake có cam kết completion deadline cố định không?
+**Question 13.** If a target is not scheduled by the OS CPU scheduler for a long time, does a handshake guarantee a fixed completion deadline?
 
-**Câu 14.** Java 21+ virtual threads có luôn ánh xạ 1:1 đến một OS thread cho toàn thời gian sống không?
+**Question 14.** Do Java 21+ virtual threads always map 1:1 to an OS thread for their entire lifetime?
 
-**Câu 15.** Nếu hệ thống vẫn có global STW GC, điều đó chứng minh JEP 312 không hoạt động không?
+**Question 15.** If a system still has global STW GCs, does that prove JEP 312 is not working?
 
-**Câu 16.** Tại sao câu “đang ở native code luôn safe” là kết luận thiếu điều kiện?
+**Question 16.** Why is "being in native code is always safe" an unqualified conclusion?
 
-**Câu 17.** Nên dùng gì để ứng dụng tự phối hợp dừng thread một cách chuẩn?
+**Question 17.** What should applications use to cooperatively stop threads in a standard way?
 
-**Câu 18.** Trong lab, tại sao có thể có log `by self` khi target running và `by handshaker` khi target WAITING?
+**Question 18.** In the lab, why can logs show `by self` when the target is running and `by handshaker` when the target is `WAITING`?
 
-**Câu 19.** Có nên dùng legacy biased locking flag để thử nghiệm lợi ích handshakes trên JDK 26 không?
+**Question 19.** Should legacy biased locking flags be used to test handshake benefits on JDK 26?
 
-**Câu 20.** Vì sao không được lấy số nanoseconds của một handshake rồi tuyên bố đó là downtime toàn hệ thống?
+**Question 20.** Why shouldn't the nanoseconds of a single handshake be taken and declared system-wide downtime?
 
-**Đáp án:**
+**Answers:**
 
-1. Cho phép per-thread handshakes mà **không bắt buộc global safepoint**.
-2. Không; đây là một khái niệm VM internal và cần xác nhận điều kiện phù hợp.
-3. Qua **safepoint polling** do VM/compiler/runtime bố trí.
-4. Không; vị trí poll phụ thuộc compiler/interpreter và runtime.
-5. Chính target trong đường `process-by-self`.
-6. Một VM/helper/requesting thread thích hợp có thể xử lý thay theo quy tắc đồng bộ.
-7. Để giữ safety invariant, không xử lý trùng callback hoặc thao tác trong lúc target đã tiếp tục chạy.
-8. Không; `onSpinWait` chỉ là spin hint.
-9. Không; `interrupt` có ngữ nghĩa cancellation/blocking riêng.
-10. Không; đó là **số operation** trong log.
-11. Không; API lấy stack trace không cam kết cách hiện thực.
-12. Không; vẫn cần cơ chế Java Memory Model/locks phù hợp.
-13. Không; scheduling/native/VM state ảnh hưởng latency.
-14. Không; virtual threads dùng carriers và có thể mount/unmount.
-15. Không; global safepoints vẫn cần cho những tác vụ khác.
-16. Chỉ safe khi VM có thể xác nhận thread state/stack anchor và điều kiện không bị race.
-17. `interrupt`, `AtomicBoolean`/`volatile`, `CountDownLatch`, cancellation hoặc cơ chế lifecycle được hỗ trợ.
-18. Running thread có thể đến poll và tự process; blocked thread có thể được requester xử lý khi safe.
-19. Không; biased locking là cơ chế lịch sử không còn mặc định/phù hợp ở JVM hiện đại.
-20. Vì handshake có scope hẹp; completion time không đồng nhất với stop-the-world pause của tất cả application threads.
+1. To allow per-thread handshakes **without requiring a global safepoint**.
+2. No; it is an internal VM concept and requires verifying appropriate conditions.
+3. Via **safepoint polling** placed by the VM/compiler/runtime.
+4. No; poll placement depends on compiler/interpreter and runtime.
+5. The target itself along the `process-by-self` path.
+6. An appropriate VM/helper/requesting thread can process on its behalf under synchronization rules.
+7. To preserve safety invariants, avoiding duplicate callback execution or operating while the target has resumed running.
+8. No; `onSpinWait` is only a spin hint.
+9. No; `interrupt` has its own cancellation/blocking semantics.
+10. No; it is the **operation count** in the log.
+11. No; stack-trace retrieval APIs make no implementation guarantees.
+12. No; proper Java Memory Model/locking mechanisms are still required.
+13. No; scheduling/native/VM states affect latency.
+14. No; virtual threads use carriers and can mount/unmount.
+15. No; global safepoints are still needed for other tasks.
+16. It is safe only when the VM can verify thread state/stack anchor and non-racy conditions.
+17. `interrupt`, `AtomicBoolean`/`volatile`, `CountDownLatch`, cancellation, or supported lifecycle mechanisms.
+18. A running thread can hit a poll and self-process; a blocked thread can be handled by the requester when safe.
+19. No; biased locking is a historical mechanism no longer default or relevant in modern JVMs.
+20. Because a handshake has narrow scope; completion time is not identical to a stop-the-world pause of all application threads.
 
-## 25. Tổng kết và nguồn còn áp dụng
+## 25. Summary and Still-Applicable Sources
 
-- **JEP 312 (Java 10)** cung cấp hạ tầng **Thread-Local Handshakes** để thực hiện một VM callback ở thread target **không nhất thiết phải dừng tất cả Java threads**.
-- An toàn dựa vào **safepoint-safe state**, không phải bất kỳ thời điểm nào trên luồng.
-- Target đang chạy Java có thể tự phục vụ operation tại **safepoint poll**.
-- Target đang blocked hoặc ở trạng thái khác đủ an toàn có thể được **helper/requester/VM xử lý thay** sau khi xác minh state ổn định.
-- JVM phải bảo vệ race giữa **self processing** và **helper processing**, cũng như xử lý completion/lifecycle.
-- `Thread.sleep`, `yield`, `onSpinWait` và `interrupt` **không** phải public handshake API.
-- `Thread.getStackTrace` có thể giúp quan sát handshake logs trên HotSpot JDK 24, nhưng **không bảo đảm** implementation giống nhau ở mọi JDK.
-- Handshake không thay thế `volatile`/`Atomic*`/locks của ứng dụng và không bảo đảm thời gian hoàn thành cố định.
-- Với virtual threads và JDK mới, phân biệt `JavaThread` nội bộ với `java.lang.Thread`; không dùng assumptions 1:1 cho carrier threads.
-- Chỉ sử dụng nguồn và APIs **còn áp dụng trong Java hiện đại**, tránh dùng legacy biased-locking examples/flags làm cách triển khai.
+- **JEP 312 (Java 10)** provides **Thread-Local Handshakes** infrastructure to execute a VM callback on a target thread **without necessarily stopping all Java threads**.
+- Safety relies on a **safepoint-safe state**, not any arbitrary point on a thread.
+- A target running Java code can self-serve the operation at a **safepoint poll**.
+- A target blocked or in another sufficiently safe state can be **handled by a helper/requester/VM** after verifying a stable state.
+- The JVM must guard against races between **self-processing** and **helper processing**, as well as handle completion/lifecycle.
+- `Thread.sleep`, `yield`, `onSpinWait`, and `interrupt` are **not** public handshake APIs.
+- `Thread.getStackTrace` can help observe handshake logs on HotSpot JDK 24, yet **does not guarantee** identical implementations across all JDKs.
+- Handshakes do not replace application `volatile`/`Atomic*`/locks and do not guarantee fixed completion times.
+- With virtual threads and newer JDKs, distinguish internal `JavaThread` from `java.lang.Thread`; do not apply 1:1 assumptions to carrier threads.
+- Use only sources and APIs **still applicable in modern Java**, avoiding legacy biased-locking examples/flags as deployment patterns.
 
-**Nguồn tham khảo:**
+**References:**
 
-1. [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): động cơ và phạm vi per-thread callbacks không cần global safepoint.
-2. [OpenJDK JDK 10 release features](https://openjdk.org/projects/jdk/10/): JEP 312 là tính năng Java 10.
-3. [OpenJDK HotSpot — handshake.hpp, mã hiện hành](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): giao thức handshake và điều kiện an toàn theo runtime.
-4. [OpenJDK HotSpot — handshake.cpp, mã hiện hành](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.cpp): self/helper paths và đồng bộ callback, chỉ để đọc hiểu implementation.
-5. [OpenJDK HotSpot — safepointMechanism.hpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepointMechanism.hpp): safepoint polling và per-thread poll control.
-6. [Java SE 26 — Thread.getStackTrace](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html#getStackTrace()): public API stack trace, không cam kết chiến lược handshake bên dưới.
-7. [Java SE 26 — Thread.onSpinWait](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html#onSpinWait()): spin-loop hint, không phải handshake request.
-8. [Java SE 26 — AtomicBoolean](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): visibility và atomic state cho phối hợp ứng dụng.
-9. [Java SE 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): Unified Logging `-Xlog` và cách xem hỗ trợ logging.
-10. [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): phân biệt virtual threads với platform/carrier threads.
+1. [OpenJDK JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312): motivation and scope of per-thread callbacks without global safepoints.
+2. [OpenJDK JDK 10 release features](https://openjdk.org/projects/jdk/10/): JEP 312 as a Java 10 feature.
+3. [OpenJDK HotSpot — handshake.hpp, current source](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.hpp): handshake protocol and runtime safety conditions.
+4. [OpenJDK HotSpot — handshake.cpp, current source](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/handshake.cpp): self/helper paths and callback synchronization, for understanding the implementation only.
+5. [OpenJDK HotSpot — safepointMechanism.hpp](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepointMechanism.hpp): safepoint polling and per-thread poll control.
+6. [Java SE 26 — Thread.getStackTrace](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html#getStackTrace()): public stack trace API, making no promise about the underlying handshake strategy.
+7. [Java SE 26 — Thread.onSpinWait](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html#onSpinWait()): spin-loop hint, not a handshake request.
+8. [Java SE 26 — AtomicBoolean](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html): visibility and atomic state for application coordination.
+9. [Java SE 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): Unified Logging `-Xlog` and checking logging support.
+10. [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): distinguishing virtual threads from platform/carrier threads.

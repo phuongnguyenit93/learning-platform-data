@@ -1,28 +1,28 @@
-# Nối chuỗi qua invokedynamic và StringConcatFactory trong Java
+# String Concatenation via invokedynamic and StringConcatFactory in Java
 
-Từ Java 9, trình biên dịch Java sử dụng cơ chế **invokedynamic** cho các biểu thức nối chuỗi thông thường. Lời gọi động được liên kết với các bootstrap method trong **StringConcatFactory**, cho phép JVM lựa chọn cách triển khai phù hợp với kiểu dữ liệu và tối ưu hóa ở thời điểm chạy.
+Since Java 9, the Java compiler uses the **invokedynamic** mechanism for ordinary string concatenation expressions. The dynamic call is linked to bootstrap methods in **StringConcatFactory**, allowing the JVM to choose an implementation suited to the data types and optimize it at runtime.
 
-Nhờ vậy, mã nguồn vẫn viết tự nhiên bằng toán tử cộng chuỗi, còn compiler và JVM có thêm thông tin để tối ưu việc chuyển các toán hạng thành chuỗi. Ứng dụng thông thường nên tiếp tục dùng toán tử + cho biểu thức nối có cấu trúc rõ ràng; StringConcatFactory là cơ chế nền tảng mà compiler sử dụng và cũng là API dành cho các trường hợp xây dựng call site động chuyên biệt.
+As a result, source code can continue to be written naturally with the string concatenation operator, while the compiler and JVM gain additional information to optimize converting operands into strings. Typical applications should continue using the + operator for clearly structured concatenation expressions; StringConcatFactory is the underlying mechanism used by the compiler and also an API for specialized dynamic call site construction.
 
-## 1. Nối chuỗi trong ngôn ngữ Java
+## 1. String concatenation in the Java language
 
-Toán tử + thực hiện phép nối khi một toán hạng thuộc kiểu String. Ví dụ:
+The + operator performs concatenation when one operand is of type String. For example:
 
 ~~~java
 String message = "User " + name + " has " + count + " items.";
 ~~~
 
-Biểu thức vẫn tuân theo ngữ nghĩa Java:
+The expression still obeys Java semantics:
 
-- Các toán hạng được đánh giá theo thứ tự từ trái sang phải.
-- Giá trị không phải String được chuyển thành biểu diễn chuỗi theo quy tắc string conversion của Java.
-- Giá trị tham chiếu null được biểu diễn thành chuỗi "null".
-- Nếu không có toán hạng String, + có thể vẫn là phép cộng số học.
-- Kết quả của biểu thức nối là một String.
+- Operands are evaluated in left-to-right order.
+- Non-String values are converted to a string representation according to Java string conversion rules.
+- A null reference value is represented as the string "null".
+- If there is no String operand, + may still be arithmetic addition.
+- The result of the concatenation expression is a String.
 
-Có thể nối chuỗi với primitive, object, kết quả lời gọi method và các hằng số. Compiler phải giữ nguyên kết quả quan sát được của biểu thức khi chuyển nó thành bytecode.
+Strings can be concatenated with primitives, objects, method call results, and constants. The compiler must preserve the observable result of the expression when translating it into bytecode.
 
-Ví dụ:
+Example:
 
 ~~~java
 String user = "An";
@@ -30,54 +30,54 @@ int score = 95;
 String message = "user=" + user + ", score=" + score;
 ~~~
 
-Mã nguồn không cần gọi StringConcatFactory trực tiếp. Từ Java 9, javac có thể phát một lệnh invokedynamic cho biểu thức này và để JVM liên kết lời gọi khi cần.
+Source code does not need to call StringConcatFactory directly. Since Java 9, javac can emit an invokedynamic instruction for this expression and let the JVM link the call when needed.
 
-## 2. invokedynamic là gì?
+## 2. What is invokedynamic?
 
-**invokedynamic** là một lệnh bytecode của JVM dùng để gọi một phương thức thông qua call site được liên kết bằng bootstrap method. Khác với một lệnh gọi method thông thường có symbolic reference trực tiếp tới method đích, invokedynamic mô tả kiểu lời gọi và chỉ định bootstrap method để tạo CallSite.
+**invokedynamic** is a JVM bytecode instruction used to invoke a method through a call site linked by a bootstrap method. Unlike a normal method invocation with a direct symbolic reference to the target method, invokedynamic describes the call type and specifies a bootstrap method to create a CallSite.
 
-Với nối chuỗi, compiler phát một invokedynamic có descriptor thể hiện các toán hạng và kiểu trả về String. Ví dụ một call site có thể có kiểu:
+For string concatenation, the compiler emits an invokedynamic whose descriptor reflects the operands and the String return type. For example, a call site may have the type:
 
 ~~~text
 (String, int)String
 ~~~
 
-Nó nhận một String và một int, sau đó trả về String.
+It takes a String and an int, then returns a String.
 
-Khi JVM liên kết call site lần đầu, nó gọi bootstrap method với các thông tin chính:
+When the JVM links the call site for the first time, it invokes the bootstrap method with the following key information:
 
-1. **Lookup:** đối tượng MethodHandles.Lookup đại diện cho ngữ cảnh tra cứu của class đang chứa call site.
-2. **Name:** tên call site.
-3. **MethodType:** kiểu tham số và kiểu trả về của lời gọi động.
-4. **Bootstrap arguments:** các hằng số tĩnh được lưu cùng call site, tùy bootstrap method.
+1. **Lookup:** a MethodHandles.Lookup object representing the lookup context of the class containing the call site.
+2. **Name:** the call site name.
+3. **MethodType:** the parameter types and return type of the dynamic call.
+4. **Bootstrap arguments:** static constants stored with the call site, depending on the bootstrap method.
 
-Bootstrap method trả về một CallSite có target tương thích với MethodType. JVM dùng target đó cho các lần thực hiện call site tiếp theo.
+The bootstrap method returns a CallSite whose target is compatible with the MethodType. The JVM uses that target for subsequent executions of the call site.
 
 ~~~text
-Mã nguồn Java
+Java source code
    |
    | javac
    v
-Bytecode có invokedynamic
+Bytecode with invokedynamic
    |
-   | liên kết lần đầu
+   | first-time linkage
    v
 Bootstrap method
    |
    | StringConcatFactory
    v
-CallSite có MethodHandle đích
+CallSite with target MethodHandle
    |
-   | các lần gọi tiếp theo
+   | subsequent invocations
    v
-Tạo String theo ngữ nghĩa Java
+Create String per Java semantics
 ~~~
 
-Điểm quan trọng: invokedynamic không phải một thuật toán nối chuỗi. Nó là cơ chế liên kết lời gọi động. StringConcatFactory cung cấp bootstrap method chuyên dùng để tạo call site cho phép nối chuỗi.
+Key point: invokedynamic is not a string concatenation algorithm. It is a dynamic call linkage mechanism. StringConcatFactory provides specialized bootstrap methods for creating call sites for string concatenation.
 
-## 3. Vai trò của StringConcatFactory
+## 3. Role of StringConcatFactory
 
-StringConcatFactory nằm trong package java.lang.invoke và được cung cấp từ Java 9. API có hai bootstrap method chính:
+StringConcatFactory resides in package java.lang.invoke and has been provided since Java 9. The API has two primary bootstrap methods:
 
 ~~~java
 CallSite makeConcat(
@@ -97,146 +97,146 @@ CallSite makeConcatWithConstants(
 )
 ~~~
 
-Cả hai trả về CallSite có thể thực hiện phép nối chuỗi theo kiểu được khai báo trong concatType.
+Both return a CallSite capable of performing string concatenation according to the type declared in concatType.
 
 ### makeConcat
 
-makeConcat dùng khi mọi phần của kết quả đều đến từ các tham số động của call site. Kiểu trả về của concatType là String; các tham số là những giá trị cần nối.
+makeConcat is used when every part of the result comes from the dynamic parameters of the call site. The return type of concatType is String; the parameters are the values to be concatenated.
 
-Ví dụ kiểu:
+Example type:
 
 ~~~text
 (String, int, boolean)String
 ~~~
 
-Call site nhận ba đối số động và tạo ra một chuỗi từ các giá trị đó.
+The call site accepts three dynamic arguments and produces a string from those values.
 
 ### makeConcatWithConstants
 
-makeConcatWithConstants cho phép kết hợp:
+makeConcatWithConstants allows combining:
 
-- Các đối số động được truyền khi gọi call site.
-- Các hằng số được truyền vào bootstrap method lúc liên kết.
-- Văn bản cố định nằm trực tiếp trong recipe.
+- Dynamic arguments passed when invoking the call site.
+- Constants passed to the bootstrap method at linkage time.
+- Fixed text embedded directly in the recipe.
 
-Cách này phù hợp với biểu thức như:
+This fits expressions such as:
 
 ~~~text
 "user=" + user + "; status=ACTIVE; count=" + count
 ~~~
 
-Compiler có thể biểu diễn phần văn bản cố định và hằng số ngay trong bootstrap arguments, còn user và count là đối số động ở mỗi lần gọi.
+The compiler can represent the fixed text and constants directly in bootstrap arguments, while user and count are dynamic arguments on each call.
 
-## 4. Recipe: phân biệt đối số động và hằng số
+## 4. Recipe: distinguishing dynamic arguments and constants
 
-Recipe là một chuỗi mô tả thứ tự các phần tạo nên kết quả. Ngoài các ký tự văn bản thông thường, recipe dùng hai marker đặc biệt:
+A recipe is a string describing the order of parts that form the result. Besides ordinary text characters, a recipe uses two special markers:
 
-| Marker | Ý nghĩa |
+| Marker | Meaning |
 |---|---|
-| U+0001, viết trong mã Java là \u0001 | Thay bằng đối số động tiếp theo của call site |
-| U+0002, viết trong mã Java là \u0002 | Thay bằng hằng số tiếp theo trong mảng constants của bootstrap |
+| U+0001, written in Java code as \u0001 | Replaced by the next dynamic argument of the call site |
+| U+0002, written in Java code as \u0002 | Replaced by the next constant in the bootstrap constants array |
 
-Ví dụ recipe:
+Example recipe:
 
 ~~~java
 "user=\u0001; status=\u0002; count=\u0001"
 ~~~
 
-Với MethodType:
+With MethodType:
 
 ~~~text
 (String, int)String
 ~~~
 
-và hằng số:
+and constants:
 
 ~~~java
 new Object[] {"ACTIVE"}
 ~~~
 
-thì các phần được ghép theo thứ tự:
+the parts are assembled in order:
 
-1. Văn bản cố định "user=".
-2. Đối số động thứ nhất, kiểu String.
-3. Văn bản cố định "; status=".
-4. Hằng số thứ nhất, giá trị "ACTIVE".
-5. Văn bản cố định "; count=".
-6. Đối số động thứ hai, kiểu int.
+1. Fixed text "user=".
+2. First dynamic argument, of type String.
+3. Fixed text "; status=".
+4. First constant, value "ACTIVE".
+5. Fixed text "; count=".
+6. Second dynamic argument, of type int.
 
-Nếu gọi với ("An", 3), kết quả là:
+If invoked with ("An", 3), the result is:
 
 ~~~text
 user=An; status=ACTIVE; count=3
 ~~~
 
-Số marker U+0001 phải khớp với số đối số động trong MethodType. Các marker U+0002 phải khớp với các hằng số bootstrap được cung cấp. Recipe và danh sách constants phải được xây dựng đồng bộ; nếu sai số lượng hoặc kiểu dữ liệu, việc tạo call site có thể thất bại.
+The number of U+0001 markers must match the number of dynamic arguments in MethodType. The U+0002 markers must match the provided bootstrap constants. The recipe and constants list must be constructed in sync; if the count or data types mismatch, call site creation may fail.
 
-Các ký tự marker là ký tự điều khiển, không phải chuỗi hai ký tự gồm dấu gạch chéo và chữ số. Khi đọc bytecode bằng javap, chúng thường được hiển thị dưới dạng escape để dễ quan sát.
+The marker characters are control characters, not two-character strings consisting of a backslash and a digit. When reading bytecode with javap, they are typically displayed in escaped form for readability.
 
-## 5. MethodType xác định hợp đồng của call site
+## 5. MethodType defines the call site contract
 
-MethodType mô tả chính xác kiểu lời gọi:
+MethodType describes the exact invocation signature:
 
 ~~~java
 MethodType type =
     MethodType.methodType(String.class, String.class, int.class);
 ~~~
 
-Kiểu này tương đương:
+This type is equivalent to:
 
 ~~~text
 (String, int)String
 ~~~
 
-Đối với StringConcatFactory:
+For StringConcatFactory:
 
-- Kiểu trả về phải là String.
-- Các tham số là những giá trị động được dùng trong phép nối.
-- Kiểu của từng đối số quyết định cách giá trị đó được chuyển thành chuỗi.
-- Số tham số phải phù hợp với recipe nếu dùng makeConcatWithConstants.
+- The return type must be String.
+- The parameters are the dynamic values used in the concatenation.
+- Each argument's type determines how that value is converted to a string.
+- The parameter count must match the recipe if using makeConcatWithConstants.
 
-MethodType không chỉ phục vụ kiểm tra ở compile time. Nó là một phần của hợp đồng linkage giữa invokedynamic, bootstrap method và CallSite.
+MethodType is not only for compile-time checking. It is part of the linkage contract between invokedynamic, the bootstrap method, and the CallSite.
 
-Khi tự xây dựng call site, hãy tạo MethodType chính xác với kiểu thực tế của các đối số. Không dựa vào ép kiểu ngầm của Java compiler tại vị trí gọi để sửa một descriptor sai.
+When constructing a call site manually, create the MethodType with the exact actual types of the arguments. Do not rely on implicit casts by the Java compiler at the call site to fix an incorrect descriptor.
 
-## 6. Quy trình liên kết call site
+## 6. Call site linkage workflow
 
-Một biểu thức nối chuỗi được compiler chuyển thành invokedynamic thường đi qua các bước sau:
+A string concatenation expression translated by the compiler into invokedynamic typically goes through the following steps:
 
-1. **Compiler phân tích biểu thức:** xác định các toán hạng động, phần văn bản cố định và kiểu dữ liệu.
-2. **Compiler tạo constant-pool entry:** entry InvokeDynamic tham chiếu tới bootstrap method và descriptor của call site.
-3. **JVM gặp call site:** khi lệnh invokedynamic được thực hiện lần đầu, JVM bắt đầu quá trình linkage.
-4. **Bootstrap method chạy:** StringConcatFactory nhận Lookup, tên call site, MethodType và các bootstrap arguments.
-5. **CallSite được trả về:** target của call site có kiểu tương thích với descriptor.
-6. **Call site được sử dụng:** các lần gọi sau đi qua target đã liên kết; JIT có thể tiếp tục tối ưu đường chạy nóng.
+1. **Compiler analyzes the expression:** identifies dynamic operands, fixed text parts, and data types.
+2. **Compiler creates a constant-pool entry:** an InvokeDynamic entry referencing the bootstrap method and the call site descriptor.
+3. **JVM encounters the call site:** when the invokedynamic instruction is executed for the first time, the JVM begins the linkage process.
+4. **Bootstrap method runs:** StringConcatFactory receives Lookup, the call site name, MethodType, and bootstrap arguments.
+5. **CallSite is returned:** the call site's target has a type compatible with the descriptor.
+6. **Call site is used:** subsequent invocations go through the linked target; JIT can further optimize the hot path.
 
-Linkage không có nghĩa là mỗi lần nối chuỗi đều phải gọi lại bootstrap method. Bootstrap method thiết lập call site; target của call site được dùng cho các lần gọi sau.
+Linkage does not mean every string concatenation must invoke the bootstrap method again. The bootstrap method sets up the call site; the call site's target is used for subsequent calls.
 
-## 7. Vì sao Java 9 dùng invokedynamic cho phép nối chuỗi?
+## 7. Why does Java 9 use invokedynamic for string concatenation?
 
-JEP 280 giới thiệu cách triển khai này để cải thiện khả năng tối ưu phép nối chuỗi. Compiler không cần cố định một chuỗi thao tác cụ thể trong bytecode cho mọi biểu thức. Thay vào đó, nó mô tả phép nối bằng một call site có kiểu và để StringConcatFactory/JVM lựa chọn cách triển khai.
+JEP 280 introduced this implementation to improve optimization capabilities for string concatenation. The compiler does not need to hardcode a specific sequence of bytecode operations for every expression. Instead, it describes the concatenation via a typed call site and lets StringConcatFactory/JVM choose the implementation.
 
-Lợi ích thiết kế:
+Design benefits:
 
-- **Compiler phát bytecode ổn định hơn:** chi tiết triển khai phép nối không bị đóng cứng vào từng chuỗi lệnh.
-- **JVM có thêm ngữ cảnh:** bootstrap nhận kiểu của toàn bộ toán hạng và cấu trúc biểu thức.
-- **Tối ưu theo runtime:** JVM có thể chọn chiến lược phù hợp với dữ liệu primitive, reference và hằng số.
-- **JIT có thể tối ưu call site:** đường thực thi nóng có thể được inline hoặc tối ưu dựa trên thông tin runtime.
-- **Tương thích ngữ nghĩa:** biểu thức vẫn phải cho kết quả đúng theo quy tắc nối chuỗi của Java.
+- **Compiler emits more stable bytecode:** concatenation implementation details are not baked into every instruction sequence.
+- **JVM receives richer context:** the bootstrap receives the types of all operands and the expression structure.
+- **Runtime-specific optimization:** the JVM can select a strategy suited to primitive, reference, and constant data.
+- **JIT can optimize the call site:** hot execution paths can be inlined or optimized based on runtime information.
+- **Semantic compatibility:** expressions must still produce results consistent with Java's string concatenation rules.
 
-Không nên diễn giải lợi ích này thành cam kết rằng mọi phép nối chuỗi trong mọi workload đều nhanh hơn một cách cố định. Kết quả thực tế còn phụ thuộc số toán hạng, kích thước chuỗi, tần suất gọi, allocation, JIT warm-up và workload tổng thể.
+Do not interpret these benefits as a guarantee that every string concatenation in every workload is uniformly faster. Actual results still depend on operand count, string sizes, call frequency, allocation, JIT warm-up, and the overall workload.
 
-## 8. Nối chuỗi thông thường và khi nào dùng API khác
+## 8. Ordinary string concatenation and when to use other APIs
 
-Với biểu thức có số phần nối hữu hạn, rõ ràng, dùng toán tử +:
+For expressions with a finite, clear number of parts to join, use the + operator:
 
 ~~~java
 String message = "user=" + user + ", score=" + score;
 ~~~
 
-Đây là cách viết dễ đọc và compiler hiện đại đã xử lý qua invokedynamic.
+This is readable, and modern compilers already handle it via invokedynamic.
 
-Với việc tích lũy nhiều phần trong vòng lặp, cân nhắc StringBuilder để thể hiện rõ một bộ đệm được cập nhật qua nhiều bước:
+For accumulating many parts in a loop, consider StringBuilder to clearly express a buffer updated across multiple steps:
 
 ~~~java
 StringBuilder result = new StringBuilder();
@@ -251,13 +251,13 @@ for (String part : parts) {
 String joined = result.toString();
 ~~~
 
-Với các phần tử có dấu phân cách, API chuyên dụng có thể rõ ràng hơn:
+For elements with a delimiter, dedicated APIs can be clearer:
 
 ~~~java
 String joined = String.join(", ", parts);
 ~~~
 
-Hoặc dùng StringJoiner khi cần prefix/suffix:
+Or use StringJoiner when prefix/suffix are needed:
 
 ~~~java
 StringJoiner joiner = new StringJoiner(", ", "[", "]");
@@ -268,13 +268,13 @@ joiner.add("blue");
 String colors = joiner.toString();
 ~~~
 
-Việc chọn API dựa trên cấu trúc công việc và khả năng đọc hiểu, không chỉ dựa vào giả định về số allocation. Đừng tự gọi StringConcatFactory cho phép nối chuỗi thông thường; compiler đã làm việc đó.
+Choose the API based on the structure of the task and readability, not solely on assumptions about allocation counts. Do not manually call StringConcatFactory for ordinary concatenation; the compiler already does that.
 
-## 9. Gọi StringConcatFactory trực tiếp
+## 9. Calling StringConcatFactory directly
 
-Trong thư viện xây dựng call site hoặc công cụ runtime chuyên biệt, có thể gọi bootstrap method và lấy MethodHandle từ CallSite.
+In libraries that build call sites or specialized runtime tools, you can invoke the bootstrap method and obtain a MethodHandle from the CallSite.
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodType type =
@@ -292,25 +292,25 @@ MethodHandle target = callSite.dynamicInvoker();
 String result = (String) target.invokeExact("An", 3);
 ~~~
 
-Ở đây:
+Here:
 
-- Lookup là ngữ cảnh tra cứu của class hiện tại.
-- Tên call site là "concat".
-- MethodType khai báo hai đối số động String và int, kết quả String.
-- Recipe chứa hai marker đối số động và một marker hằng số.
-- "ACTIVE" là hằng số được chèn tại marker U+0002.
-- dynamicInvoker() trả về MethodHandle đại diện cho target của CallSite.
+- Lookup is the lookup context of the current class.
+- The call site name is "concat".
+- MethodType declares two dynamic arguments String and int, returning String.
+- The recipe contains two dynamic argument markers and one constant marker.
+- "ACTIVE" is the constant inserted at marker U+0002.
+- dynamicInvoker() returns a MethodHandle representing the CallSite's target.
 
-Lời gọi invokeExact phải khớp chính xác MethodType. Trong ví dụ, đối số đầu là String, đối số thứ hai là int và kết quả được ép kiểu String.
+The invokeExact call must match the MethodType exactly. In the example, the first argument is String, the second argument is int, and the result is cast to String.
 
-Việc gọi makeConcatWithConstants trực tiếp trong ví dụ là lời gọi Java thông thường tới factory để minh họa hợp đồng bootstrap. Nó không tự biến dòng gọi đó thành bytecode invokedynamic. Lệnh invokedynamic thật xuất hiện khi compiler tạo call site trong bytecode hoặc khi một class file khai báo bootstrap linkage tương ứng.
+Calling makeConcatWithConstants directly in the example is an ordinary Java call to the factory to illustrate the bootstrap contract. It does not automatically turn that line into an invokedynamic bytecode instruction. Real invokedynamic instructions appear when the compiler emits a call site in bytecode or when a class file declares the corresponding bootstrap linkage.
 
-## 10. Ví dụ Java chạy được: compiler và factory
+## 10. Runnable Java example: compiler and factory
 
-Chương trình sau so sánh hai cách:
+The following program compares two approaches:
 
-- compiler xử lý biểu thức + thông thường.
-- chương trình gọi StringConcatFactory để tạo CallSite với recipe và hằng số.
+- the compiler handling a regular + expression.
+- the program calling StringConcatFactory to create a CallSite with a recipe and constant.
 
 ~~~java
 import java.lang.invoke.CallSite;
@@ -347,37 +347,37 @@ public class StringConcatIndyExample {
 }
 ~~~
 
-Lưu trong tệp StringConcatIndyExample.java, biên dịch và chạy với Java 9 trở lên:
+Save in file StringConcatIndyExample.java, compile and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all StringConcatIndyExample.java
 java StringConcatIndyExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 compiler=user=An, count=3
 factory=user=An; status=ACTIVE; count=3
 ~~~
 
-Phân tích:
+Analysis:
 
-1. compilerConcat dùng toán tử +. Khi biên dịch với Java 9, javac tạo invokedynamic call site cho biểu thức nối động.
-2. factoryConcat tạo MethodType cho hai đối số động và một kết quả String.
-3. makeConcatWithConstants liên kết recipe với một hằng số ACTIVE.
-4. dynamicInvoker lấy MethodHandle của CallSite; invokeExact gọi target với đúng kiểu.
-5. Hai cách cho kết quả khác nhau vì recipe của factory có thêm status=ACTIVE; cả hai đều tuân thủ ngữ nghĩa đã mô tả.
+1. compilerConcat uses the + operator. When compiled with Java 9, javac emits an invokedynamic call site for the dynamic concatenation expression.
+2. factoryConcat creates a MethodType for two dynamic arguments and a String return value.
+3. makeConcatWithConstants links the recipe with an ACTIVE constant.
+4. dynamicInvoker obtains the CallSite's MethodHandle; invokeExact invokes the target with exact types.
+5. The two approaches produce different results because the factory's recipe includes status=ACTIVE; both follow the semantics described.
 
-## 11. Kiểm tra bytecode bằng javap
+## 11. Inspecting bytecode with javap
 
-Có thể xác minh compiler tạo invokedynamic bằng:
+You can verify that the compiler emits invokedynamic using:
 
 ~~~shell
 javap -c -v StringConcatIndyExample
 ~~~
 
-Trong output, tìm các mục:
+In the output, look for the entries:
 
 ~~~text
 InvokeDynamic
@@ -385,61 +385,61 @@ BootstrapMethods
 java/lang/invoke/StringConcatFactory.makeConcatWithConstants
 ~~~
 
-Một phần bytecode có thể có dạng:
+Part of the bytecode may look like:
 
 ~~~text
 invokedynamic #... // InvokeDynamic #...:makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;
 ~~~
 
-Trong BootstrapMethods, sẽ thấy bootstrap handle trỏ tới:
+Under BootstrapMethods, you will see a bootstrap handle pointing to:
 
 ~~~text
 java/lang/invoke/StringConcatFactory.makeConcatWithConstants
 ~~~
 
-và các bootstrap arguments có recipe chứa marker động/hằng số.
+and bootstrap arguments with a recipe containing dynamic/constant markers.
 
-Các chỉ số constant-pool như #7 hoặc #35 có thể thay đổi theo compiler version, tên class và nội dung chương trình. Khi kiểm tra, hãy dựa vào tên bootstrap method, descriptor và recipe thay vì so sánh số chỉ mục cố định.
+Constant-pool indices such as #7 or #35 may vary by compiler version, class name, and program content. When inspecting, rely on the bootstrap method name, descriptor, and recipe rather than comparing hardcoded index numbers.
 
-Có thể dùng javap -c để xem lệnh bytecode và -v để xem constant pool cùng BootstrapMethods. Đây là cách xác minh compiler output mà không cần suy đoán từ mã nguồn.
+You can use javap -c to view bytecode instructions and -v to view the constant pool along with BootstrapMethods. This is how to verify compiler output without guessing from source code.
 
-## 12. Những giới hạn và lưu ý khi tối ưu
+## 12. Limitations and optimization considerations
 
-StringConcatFactory giúp JVM có cơ hội tối ưu, nhưng không loại bỏ chi phí tạo kết quả String. Mỗi kết quả vẫn cần biểu diễn nội dung chuỗi theo ngữ nghĩa Java.
+StringConcatFactory gives the JVM optimization opportunities, but it does not eliminate the cost of creating the resulting String. Each result still needs a string representation adhering to Java semantics.
 
-Khi đánh giá hiệu năng, chú ý:
+When evaluating performance, pay attention to:
 
-- **Allocation:** số lượng và kích thước chuỗi kết quả, cùng các object trung gian nếu có.
-- **Operand conversion:** chi phí chuyển object hoặc primitive thành chuỗi.
-- **String length:** chuỗi lớn có chi phí sao chép và cấp phát lớn hơn.
-- **Call frequency:** biểu thức chạy một lần khác với biểu thức nằm trong vòng lặp nóng.
-- **JIT warm-up:** kết quả đo quá sớm có thể phản ánh đường interpreter hoặc compilation chưa ổn định.
-- **GC pressure:** nhiều chuỗi tạm thời có thể làm tăng lượng cấp phát và hoạt động thu gom.
-- **Contention:** hiệu năng của ứng dụng còn chịu ảnh hưởng bởi thread và tài nguyên dùng chung.
+- **Allocation:** number and size of resulting strings, as well as any intermediate objects.
+- **Operand conversion:** cost of converting objects or primitives to strings.
+- **String length:** larger strings incur higher copy and allocation costs.
+- **Call frequency:** an expression executed once differs from one inside a hot loop.
+- **JIT warm-up:** measurements taken too early may reflect the interpreter path or unstable compilation.
+- **GC pressure:** many temporary strings can increase allocation volume and collection activity.
+- **Contention:** application performance is also affected by threads and shared resources.
 
-Không tối ưu bằng cách viết code phức tạp chỉ vì đoán compiler sẽ phát bytecode theo một dạng nhất định. Hãy đo trong workload đại diện, dùng profiler hoặc benchmark có kiểm soát, và ưu tiên cấu trúc code thể hiện đúng ý định.
+Do not optimize by writing convoluted code merely because you guess the compiler will emit a certain bytecode form. Measure under a representative workload, use a profiler or controlled benchmark, and favor code structure that expresses intent clearly.
 
-Khi benchmark, tránh nối chuỗi trong chính vòng đo mà không kiểm soát dữ liệu đầu vào, dead-code elimination và warm-up. Dùng JMH cho microbenchmark cần độ tin cậy, sau đó xác nhận lại trong ứng dụng thực tế.
+When benchmarking, avoid concatenating strings inside the measurement loop without controlling input data, dead-code elimination, and warm-up. Use JMH for microbenchmarks needing reliability, then confirm in the real application.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-- **Nghĩ invokedynamic là một thuật toán nối chuỗi:** nó là cơ chế linkage; StringConcatFactory cung cấp bootstrap chuyên biệt.
-- **Nghĩ bootstrap method chạy lại cho mọi lần nối:** bootstrap thiết lập CallSite; các lần gọi tiếp theo dùng target đã liên kết.
-- **Nhầm recipe marker U+0001 và U+0002:** marker đầu là đối số động, marker sau là hằng số bootstrap.
-- **Số marker không khớp MethodType/constants:** call site có thể không được tạo thành công.
-- **MethodType khai báo sai kiểu trả về:** StringConcatFactory cần kiểu trả về String.
-- **Gọi invokeExact với kiểu không khớp:** lời gọi MethodHandle yêu cầu descriptor chính xác.
-- **Cho rằng gọi factory trực tiếp chính là lệnh invokedynamic:** đó là lời gọi Java tới API; invokedynamic là lệnh bytecode có bootstrap linkage.
-- **Tự gọi StringConcatFactory trong code nghiệp vụ:** toán tử + thường là lựa chọn rõ ràng; compiler đã dùng cơ chế phù hợp.
-- **Cho rằng mọi biểu thức + đều nhanh hơn mọi cách khác:** performance phụ thuộc workload, allocation và JIT.
-- **Dùng + để tích lũy vô hạn trong vòng lặp mà không đo:** cân nhắc StringBuilder, StringJoiner hoặc String.join theo cấu trúc công việc.
-- **So sánh số constant-pool index giữa hai lần build:** các chỉ số có thể đổi; đọc tên bootstrap và descriptor.
-- **Đo hiệu năng chỉ bằng một lần chạy:** cần warm-up, workload đại diện và công cụ benchmark phù hợp.
+- **Thinking invokedynamic is a concatenation algorithm:** it is a linkage mechanism; StringConcatFactory provides specialized bootstraps.
+- **Thinking the bootstrap method runs again for every concatenation:** the bootstrap sets up the CallSite; subsequent calls use the linked target.
+- **Confusing recipe markers U+0001 and U+0002:** the former is a dynamic argument, the latter is a bootstrap constant.
+- **Mismatch between marker count and MethodType/constants:** call site creation may fail.
+- **Declaring the wrong return type in MethodType:** StringConcatFactory requires a String return type.
+- **Calling invokeExact with mismatched types:** MethodHandle invocation requires an exact descriptor match.
+- **Assuming calling the factory directly is an invokedynamic instruction:** that is a Java API call; invokedynamic is a bytecode instruction with bootstrap linkage.
+- **Calling StringConcatFactory manually in business code:** the + operator is usually the clear choice; the compiler already uses the appropriate mechanism.
+- **Assuming every + expression is faster than every alternative:** performance depends on workload, allocation, and JIT.
+- **Using + to accumulate unboundedly in a loop without measuring:** consider StringBuilder, StringJoiner, or String.join depending on task structure.
+- **Comparing constant-pool index numbers across two builds:** indices can change; read the bootstrap name and descriptor instead.
+- **Measuring performance with a single run:** warm-up, representative workload, and proper benchmarking tools are needed.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
-- StringConcatFactory — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/StringConcatFactory.html — bootstrap methods, MethodType, recipe và constants.
-- CallSite — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/CallSite.html — target và dynamicInvoker.
-- MethodHandle — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html — invokeExact và kiểu lời gọi.
-- Java Virtual Machine Specification, invokedynamic: https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-6.html#jvms-6.5.invokedynamic — linkage và thực thi lệnh invokedynamic.
-- JEP 280: Indify String Concatenation: https://openjdk.org/jeps/280 — thiết kế nối chuỗi qua invokedynamic từ Java 9.
+- StringConcatFactory — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/StringConcatFactory.html — bootstrap methods, MethodType, recipe, and constants.
+- CallSite — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/CallSite.html — target and dynamicInvoker.
+- MethodHandle — Java SE 26 API: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html — invokeExact and invocation types.
+- Java Virtual Machine Specification, invokedynamic: https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-6.html#jvms-6.5.invokedynamic — linkage and execution of the invokedynamic instruction.
+- JEP 280: Indify String Concatenation: https://openjdk.org/jeps/280 — design of string concatenation via invokedynamic since Java 9.

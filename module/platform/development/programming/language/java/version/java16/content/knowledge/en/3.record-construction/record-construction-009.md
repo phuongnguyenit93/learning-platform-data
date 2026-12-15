@@ -1,31 +1,31 @@
-# Constructor bổ sung và yêu cầu ủy quyền bằng this
+# Secondary Constructors and the `this(...)` Delegation Requirement
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này giải thích constructor bổ sung (non-canonical constructor), yêu cầu ủy quyền đến canonical constructor và thay đổi quan trọng của Java 25 về vị trí câu lệnh `this(...)`.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson explains secondary (non-canonical) constructors, the requirement to delegate to the canonical constructor, and Java 25's important change regarding where `this(...)` can appear.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt canonical constructor với constructor bổ sung của record.
-- Giải thích vì sao mọi constructor không phải canonical phải ủy quyền bằng `this(...)` đến một constructor khác của cùng record.
-- Tổ chức chuỗi overload sao cho cuối cùng đi đến canonical constructor.
-- Dùng constructor bổ sung để cung cấp giá trị mặc định hoặc chuyển đổi dạng đầu vào.
-- Nhận diện chu trình ủy quyền và các trường hợp gọi `super(...)` không hợp lệ.
-- Áp dụng đúng quy tắc theo phiên bản Java: từ Java 25, các câu lệnh hợp lệ có thể xuất hiện trước `this(...)`.
-- Tránh truy cập đối tượng đang được tạo trong phần mã chạy trước lời gọi constructor.
+- Distinguish a record's canonical constructor from secondary constructors.
+- Explain why every non-canonical constructor must delegate via `this(...)` to another constructor of the same record.
+- Organize overload chains so they ultimately reach the canonical constructor.
+- Use secondary constructors to provide default values or convert input forms.
+- Identify delegation cycles and invalid `super(...)` calls.
+- Apply Java-version-appropriate rules: starting in Java 25, valid statements can appear before `this(...)`.
+- Avoid accessing the object under construction in code running before the constructor call.
 
-## 1. Canonical constructor và constructor bổ sung
+## 1. Canonical Constructor and Secondary Constructors
 
-Record mô tả dữ liệu bằng các component trong record header:
+A record describes data through components in the record header:
 
 ```java
 public record UserProfile(String username, int age) {}
 ```
 
-Với khai báo này, canonical constructor (constructor chuẩn) có chữ ký tương ứng với `UserProfile(String username, int age)`. Nếu không khai báo constructor tường minh, compiler tự sinh canonical constructor để khởi tạo tất cả component field.
+With this declaration, the canonical constructor has a signature matching `UserProfile(String username, int age)`. If no explicit constructor is declared, the compiler generates the canonical constructor to initialize all component fields.
 
-Bạn có thể tự khai báo canonical constructor dạng đầy đủ:
+You can declare the canonical constructor explicitly in full form:
 
 ```java
 public record UserProfile(String username, int age) {
@@ -36,7 +36,7 @@ public record UserProfile(String username, int age) {
 }
 ```
 
-Hoặc dạng compact:
+Or in compact form:
 
 ```java
 public record UserProfile(String username, int age) {
@@ -51,9 +51,9 @@ public record UserProfile(String username, int age) {
 }
 ```
 
-Ngoài canonical constructor, record có thể khai báo constructor với danh sách tham số khác. Những constructor đó được gọi là **non-canonical constructor** hoặc constructor bổ sung.
+Beyond the canonical constructor, a record can declare constructors with different parameter lists. Those constructors are called **non-canonical constructors** or secondary constructors.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserProfile(String username, int age) {
@@ -63,15 +63,15 @@ public record UserProfile(String username, int age) {
 }
 ```
 
-Constructor `UserProfile(String username)` là constructor bổ sung vì nó không có danh sách tham số tương ứng toàn bộ component trong header. Nó cung cấp cách khởi tạo tiện lợi khi người gọi chỉ có username.
+The constructor `UserProfile(String username)` is a secondary constructor because it does not have a parameter list matching all components in the header. It provides a convenient way to construct a record when the caller only has a username.
 
-## 2. Yêu cầu bắt buộc: constructor bổ sung phải ủy quyền bằng this(...)
+## 2. Mandatory Requirement: Secondary Constructors Must Delegate via `this(...)`
 
-Mọi constructor không phải canonical trong record đều phải chứa một **alternate constructor invocation** bằng `this(...)`. Lời gọi này chuyển quá trình khởi tạo sang một constructor khác của chính record.
+Every non-canonical constructor in a record must contain an **alternate constructor invocation** using `this(...)`. That call transfers initialization to another constructor of the same record.
 
-Mỗi thân constructor chỉ có tối đa một constructor invocation. Vì vậy, không thể đặt nhiều lời gọi `this(...)` trong các nhánh `if` để chọn đường khởi tạo; hãy tính toán đối số trong phần prologue rồi thực hiện một lời gọi ủy quyền.
+Each constructor body can contain at most one constructor invocation. Therefore, you cannot place multiple `this(...)` calls inside `if` branches to choose an initialization path; compute the arguments in the prologue first and then perform a single delegating call.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 public record UserProfile(String username, int age) {
@@ -82,12 +82,12 @@ public record UserProfile(String username, int age) {
 }
 ```
 
-Lệnh `this(username, 0)` gọi canonical constructor `UserProfile(String username, int age)`. Canonical constructor chịu trách nhiệm khởi tạo component field và thực hiện các quy tắc xác thực dữ liệu.
+`this(username, 0)` invokes the canonical constructor `UserProfile(String username, int age)`. The canonical constructor is responsible for initializing component fields and enforcing data validation rules.
 
-Constructor bổ sung không được tự gán component field để thay thế việc ủy quyền:
+A secondary constructor cannot manually assign component fields instead of delegating:
 
 ```java
-// SAI: constructor bổ sung không thể tự khởi tạo component field.
+// WRONG: a secondary constructor cannot initialize component fields directly.
 public record UserProfile(String username, int age) {
     public UserProfile(String username) {
         this.username = username;
@@ -96,15 +96,15 @@ public record UserProfile(String username, int age) {
 }
 ```
 
-Đoạn mã sai vì constructor bổ sung không gọi constructor khác bằng `this(...)`. Component field của record là `private final` và được khởi tạo qua canonical constructor.
+This snippet is invalid because the secondary constructor does not call another constructor via `this(...)`. A record's component fields are `private final` and are initialized through the canonical constructor.
 
-Quy tắc này giúp mọi đường tạo đối tượng đều đi qua cùng một cơ chế khởi tạo chuẩn. Nhờ đó, các bất biến đặt trong canonical constructor được áp dụng nhất quán.
+This rule ensures every object creation path goes through the same standard initialization mechanism. As a result, invariants placed in the canonical constructor are applied consistently.
 
-## 3. Chuỗi ủy quyền phải kết thúc ở canonical constructor
+## 3. The Delegation Chain Must End at the Canonical Constructor
 
-Một record có thể có nhiều overload. Một constructor bổ sung có thể gọi canonical constructor trực tiếp hoặc gọi một constructor bổ sung khác. Dù tổ chức theo cách nào, chuỗi gọi phải kết thúc ở canonical constructor.
+A record can have multiple overloads. A secondary constructor can call the canonical constructor directly or call another secondary constructor. Regardless of how it is organized, the call chain must end at the canonical constructor.
 
-Ví dụ:
+Example:
 
 ```java
 public record ConnectionConfig(
@@ -136,7 +136,7 @@ public record ConnectionConfig(
 }
 ```
 
-Chuỗi ủy quyền:
+Delegation chain:
 
 ```text
 new ConnectionConfig()
@@ -154,24 +154,24 @@ ConnectionConfig(String host, int port, boolean secure)
 canonical constructor
 ```
 
-Khi gọi `new ConnectionConfig()`:
+When calling `new ConnectionConfig()`:
 
-1. Constructor không tham số gọi `this("localhost")`.
-2. Constructor một tham số gọi `this(host, 443)`.
-3. Constructor hai tham số gọi `this(host, port, true)`.
-4. Canonical constructor xác thực dữ liệu và khởi tạo component field.
-5. Sau khi constructor được ủy quyền hoàn tất, phần thân còn lại của constructor gọi nó (nếu có) mới tiếp tục chạy.
+1. The no-arg constructor calls `this("localhost")`.
+2. The one-arg constructor calls `this(host, 443)`.
+3. The two-arg constructor calls `this(host, port, true)`.
+4. The canonical constructor validates the data and initializes the component fields.
+5. After the delegated constructor completes, any remaining body in the calling constructor (if present) continues executing.
 
-Các constructor bổ sung nên tập trung vào việc cung cấp giá trị mặc định hoặc chuyển đổi đầu vào. Quy tắc bất biến chung nên đặt trong canonical constructor.
+Secondary constructors should focus on supplying default values or converting inputs. General invariant rules belong in the canonical constructor.
 
-## 4. Vị trí của this(...): quy tắc Java 16 và thay đổi Java 25
+## 4. Position of `this(...)`: Java 16 Rule and Java 25 Change
 
-Đây là điểm cần chú ý khi học record từ Java 16 nhưng viết code cho Java hiện đại.
+This is an important detail when learning records from Java 16 while writing code for modern Java.
 
-**Trước Java 25**, nếu constructor có lời gọi `this(...)` thì lời gọi đó phải là câu lệnh đầu tiên trong thân constructor. Vì thế, đoạn mã dưới đây không hợp lệ với quy tắc ngôn ngữ Java 16 đến Java 24 ở chế độ phát hành thông thường:
+**Prior to Java 25**, if a constructor had a `this(...)` call, that call had to be the first statement in the constructor body. Thus, the code below is invalid under Java 16 through Java 24 language rules in standard release mode:
 
 ```java
-// Không hợp lệ khi biên dịch theo ngôn ngữ Java 16 đến Java 24.
+// Invalid when compiling under Java 16 through Java 24 language rules.
 public record UserId(String value) {
     public UserId(long id) {
         if (id < 0) {
@@ -182,9 +182,9 @@ public record UserId(String value) {
 }
 ```
 
-Từ **Java 25**, tính năng *Flexible Constructor Bodies* được hoàn thiện qua JEP 513. Constructor có thể chứa một số câu lệnh hợp lệ trước lời gọi `this(...)` hoặc `super(...)`. Với record, constructor bổ sung vẫn phải ủy quyền bằng `this(...)`; thay đổi nằm ở chỗ phần mã chuẩn bị (prologue) có thể xuất hiện trước lời gọi đó.
+Starting in **Java 25**, *Flexible Constructor Bodies* was finalized via JEP 513. A constructor can contain certain valid statements before a `this(...)` or `super(...)` call. For records, a secondary constructor must still delegate via `this(...)`; the change is that preparatory code (a prologue) may appear before that call.
 
-Ví dụ hợp lệ từ Java 25:
+Valid example from Java 25 onward:
 
 ```java
 public record UserId(String value) {
@@ -206,36 +206,36 @@ public record UserId(String value) {
 }
 ```
 
-Trong constructor `UserId(long id)`:
+In `UserId(long id)`:
 
-- Điều kiện kiểm tra `id` chạy trước.
-- Nếu `id` âm, constructor ném ngoại lệ và không tiếp tục ủy quyền.
-- Nếu hợp lệ, `this(Long.toString(id))` gọi canonical constructor.
-- Canonical constructor tiếp tục kiểm tra và chuẩn hóa giá trị `String`.
+- The `id` check runs first.
+- If `id` is negative, the constructor throws an exception and does not proceed to delegation.
+- If valid, `this(Long.toString(id))` invokes the canonical constructor.
+- The canonical constructor further checks and normalizes the `String` value.
 
-Đối với dự án cần tương thích Java 16 đến Java 24, hãy đặt `this(...)` ở đầu constructor hoặc dùng helper static bên trong đối số. Nếu dự án biên dịch bằng Java 25 trở lên, có thể sử dụng phần mã chuẩn bị trước lời gọi theo các giới hạn của early construction context. Tính năng này từng ở dạng preview trong một số bản Java trước 25; bài này sử dụng cú pháp đã được hoàn thiện, không yêu cầu bật preview.
+For projects needing Java 16 through Java 24 compatibility, place `this(...)` at the start of the constructor or use a static helper inside the argument list. If the project compiles with Java 25 or later, you can use preparatory code before the call subject to early construction context restrictions. This feature appeared in preview form in some releases before Java 25; this lesson uses the finalized syntax, requiring no preview flags.
 
-## 5. Early construction context: được làm gì trước this(...)?
+## 5. Early Construction Context: What Is Allowed Before `this(...)`?
 
-Các câu lệnh trước `this(...)` trong Java 25+ thuộc **early construction context**. Chúng được phép xử lý dữ liệu đầu vào và chuẩn bị đối số, nhưng không được truy cập instance đang được tạo.
+Statements before `this(...)` in Java 25+ are in an **early construction context**. They may process input data and prepare arguments, but must not access the instance under construction.
 
-Có thể thực hiện:
+Allowed actions:
 
-- Kiểm tra tham số constructor.
-- Ném ngoại lệ nếu đầu vào không hợp lệ.
-- Khai báo và gán biến cục bộ.
-- Tính toán giá trị từ tham số.
-- Gọi phương thức `static` hoặc dùng hằng static.
-- Đọc và xử lý một đối tượng khác được truyền vào như tham số.
+- Validating constructor parameters.
+- Throwing exceptions if inputs are invalid.
+- Declaring and assigning local variables.
+- Computing values from parameters.
+- Calling `static` methods or referencing static constants.
+- Reading and processing another object passed in as a parameter.
 
-Không được:
+Disallowed actions:
 
-- Dùng `this` để tham chiếu instance đang tạo.
-- Đọc hoặc ghi component field của record đang tạo.
-- Gọi phương thức instance của record đang tạo.
-- Dùng `super` để truy cập trạng thái hoặc hành vi instance trong phần mã chuẩn bị.
+- Using `this` to refer to the instance being constructed.
+- Reading or writing component fields of the record being constructed.
+- Calling instance methods of the record being constructed.
+- Using `super` to access instance state or behavior inside the prologue.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 public record Dimensions(double width, double height) {
@@ -265,12 +265,12 @@ public record Dimensions(double width, double height) {
 record Pair<T>(T first, T second) {}
 ```
 
-Phần trước `this(w, h)` chỉ làm việc với tham số `pair` và biến cục bộ `w`, `h`. Nó không truy cập instance `Dimensions` đang được tạo. Sau lời gọi, canonical constructor xác thực miền giá trị và khởi tạo field.
+The code before `this(w, h)` works solely with parameter `pair` and local variables `w` and `h`. It does not access the `Dimensions` instance being created. After the call, the canonical constructor validates value ranges and initializes the fields.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
-// SAI trong early construction context.
+// WRONG in an early construction context.
 public record UserId(String value) {
     public UserId(long id) {
         System.out.println(this);
@@ -279,13 +279,13 @@ public record UserId(String value) {
 }
 ```
 
-Lệnh `System.out.println(this)` truy cập đối tượng đang được tạo trước khi ủy quyền. Java không cho phép thao tác này trong phần mã trước `this(...)`.
+`System.out.println(this)` accesses the instance under construction prior to delegation. Java forbids this operation in code before `this(...)`.
 
-## 6. Có thể dùng biến cục bộ để chuẩn bị đối số
+## 6. Local Variables Can Be Used to Prepare Arguments
 
-Java 25+ cho phép khai báo biến cục bộ trước lời gọi constructor. Điều này hữu ích khi đầu vào cần chuyển đổi qua nhiều bước.
+Java 25+ allows declaring local variables before the constructor call. This is helpful when input requires multi-step conversion.
 
-Ví dụ chuyển chuỗi thành số tiền:
+Example parsing a string into a monetary amount:
 
 ```java
 import java.math.BigDecimal;
@@ -323,21 +323,21 @@ public record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Constructor `Money(String amountText, String currency)` thực hiện các bước:
+`Money(String amountText, String currency)` performs these steps:
 
-1. Kiểm tra `amountText` không null.
-2. Phân tích chuỗi thành `BigDecimal` và xử lý lỗi định dạng.
-3. Lưu kết quả vào biến cục bộ `parsed`.
-4. Gọi `this(parsed, currency)` để ủy quyền đến canonical constructor.
-5. Canonical constructor kiểm tra và chuẩn hóa các component.
+1. Check that `amountText` is not null.
+2. Parse the string into a `BigDecimal` and handle format errors.
+3. Store the result in local variable `parsed`.
+4. Call `this(parsed, currency)` to delegate to the canonical constructor.
+5. The canonical constructor validates and normalizes the components.
 
-Ví dụ này sử dụng cú pháp prologue của Java 25+. Nếu cần tương thích Java 16 đến Java 24, hãy chuyển phần phân tích sang helper static được gọi trực tiếp trong đối số `this(...)`.
+This example uses Java 25+ prologue syntax. If Java 16 through Java 24 compatibility is needed, move the parsing into a static helper called directly inside the `this(...)` argument.
 
-## 7. Cách viết tương thích Java 16: dùng helper static
+## 7. Java 16-Compatible Approach: Using a Static Helper
 
-Trước Java 25, bạn vẫn có thể kiểm tra hoặc chuyển đổi dữ liệu trước khi ủy quyền bằng cách đặt lời gọi helper static trong đối số của `this(...)`.
+Prior to Java 25, you can still validate or transform data before delegating by placing a static helper call inside the `this(...)` argument.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserId(String value) {
@@ -362,15 +362,15 @@ public record UserId(String value) {
 }
 ```
 
-Lời gọi `this(toValue(id))` vẫn là câu lệnh đầu tiên. Phương thức static xử lý dữ liệu trước khi constructor canonical được gọi.
+`this(toValue(id))` remains the first statement. The static method processes data before the canonical constructor is called.
 
-Cách này vẫn hợp lệ trong Java hiện đại và phù hợp khi code cần chạy trên nhiều phiên bản Java. Khi dùng Java 25+, bạn có thêm lựa chọn viết phần kiểm tra hoặc chuyển đổi trực tiếp trong prologue.
+This approach remains valid in modern Java and works well when code must run across multiple Java versions. On Java 25+, you gain the additional option of writing checks or conversions directly in the prologue.
 
-## 8. Constructor bổ sung có thể cung cấp giá trị mặc định
+## 8. Secondary Constructors Can Supply Default Values
 
-Một mục đích phổ biến của overload là cho phép người gọi bỏ qua component có giá trị mặc định.
+A common purpose of overloads is letting callers omit components that have default values.
 
-Ví dụ:
+Example:
 
 ```java
 public record PageRequest(int page, int size, String sort) {
@@ -402,7 +402,7 @@ public record PageRequest(int page, int size, String sort) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 PageRequest firstPage = new PageRequest();
@@ -413,15 +413,15 @@ System.out.println(firstPage);
 // PageRequest[page=1, size=20, sort=createdAt]
 ```
 
-Các constructor bổ sung tạo giá trị mặc định rồi ủy quyền đến canonical constructor. Vì vậy, các kiểm tra `page`, `size` và `sort` vẫn được áp dụng cho tất cả cách khởi tạo.
+The secondary constructors supply default values and then delegate to the canonical constructor. Thus, checks on `page`, `size`, and `sort` still apply to all creation paths.
 
-Một record có component vẫn có canonical constructor, không tự động có constructor không tham số như một class thông thường. Nếu muốn `new PageRequest()`, bạn phải tự khai báo overload không tham số và ủy quyền như ví dụ trên.
+A record with components still has a canonical constructor—it does not automatically get a no-arg constructor like an ordinary class. If you want `new PageRequest()`, you must declare a no-arg overload and delegate as shown above.
 
-## 9. Constructor bổ sung có thể chuyển đổi kiểu đầu vào
+## 9. Secondary Constructors Can Convert Input Types
 
-Overload cũng hữu ích khi API muốn nhận kiểu dữ liệu khác với kiểu component, sau đó chuyển đổi về dạng record chuẩn.
+Overloads are also useful when an API wants to accept a different type than the component type and then convert it to the canonical record form.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -442,9 +442,9 @@ public record UserName(String value) {
 }
 ```
 
-Constructor `UserName(CharSequence input)` chuyển đầu vào thành `String` rồi ủy quyền đến canonical constructor. Nếu đầu vào null, canonical constructor từ chối theo chính sách dữ liệu của record.
+`UserName(CharSequence input)` converts the input into a `String` and delegates to the canonical constructor. If input is null, the canonical constructor rejects it according to the record's data policy.
 
-Một ví dụ khác nhận số:
+Another example accepting a number:
 
 ```java
 public record UserId(String value) {
@@ -461,16 +461,16 @@ public record UserId(String value) {
 }
 ```
 
-Hai constructor nhận hai dạng đầu vào khác nhau. Constructor số chuyển đổi thành chuỗi rồi gọi canonical constructor, nơi quy tắc dữ liệu được áp dụng tập trung.
+Both constructors accept different input forms. The numeric constructor converts to a string and calls the canonical constructor, where data rules are enforced centrally.
 
-## 10. Không tạo chuỗi ủy quyền vòng lặp
+## 10. Do Not Create Cyclic Delegation Chains
 
-Constructor bổ sung có thể gọi constructor bổ sung khác, nhưng chuỗi phải kết thúc ở canonical constructor. Nếu các constructor gọi lẫn nhau tạo thành chu trình, compiler báo lỗi.
+A secondary constructor can invoke another secondary constructor, but the chain must end at the canonical constructor. If constructors call one another in a cycle, the compiler reports an error.
 
-Ví dụ sai:
+Invalid example:
 
 ```java
-// SAI: hai constructor bổ sung gọi vòng lặp lẫn nhau.
+// WRONG: two secondary constructors call each other recursively.
 public record Token(String value, int version, boolean active) {
 
     public Token(String value) {
@@ -483,13 +483,13 @@ public record Token(String value, int version, boolean active) {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Token(String value)` gọi `Token(String value, int version)`.
-- `Token(String value, int version)` gọi ngược lại `Token(String value)`.
-- Không constructor nào đi đến canonical constructor `Token(String value, int version, boolean active)`.
+- `Token(String value)` calls `Token(String value, int version)`.
+- `Token(String value, int version)` calls `Token(String value)` back.
+- Neither constructor reaches the canonical constructor `Token(String value, int version, boolean active)`.
 
-Cách sửa:
+Fix:
 
 ```java
 public record Token(String value, int version, boolean active) {
@@ -513,16 +513,16 @@ public record Token(String value, int version, boolean active) {
 }
 ```
 
-Cả hai constructor bổ sung đều gọi thẳng canonical constructor, do đó không có chu trình.
+Both secondary constructors call the canonical constructor directly, so there is no cycle.
 
-## 11. Constructor record không được gọi super(...)
+## 11. Record Constructors Cannot Call `super(...)`
 
-Record có superclass trực tiếp là `java.lang.Record`. Tuy nhiên, constructor của record không được khai báo lời gọi `super(...)`. Với constructor bổ sung, quy tắc yêu cầu dùng `this(...)` để chuyển đến constructor khác của cùng record.
+A record's direct superclass is `java.lang.Record`. However, record constructors cannot declare a `super(...)` call. For secondary constructors, the rule requires using `this(...)` to transfer to another constructor of the same record.
 
-Ví dụ sai:
+Invalid example:
 
 ```java
-// SAI: constructor bổ sung của record không được gọi super(...).
+// WRONG: a secondary record constructor cannot call super(...).
 public record Tag(String value) {
     public Tag() {
         super();
@@ -530,7 +530,7 @@ public record Tag(String value) {
 }
 ```
 
-Cách đúng:
+Right approach:
 
 ```java
 public record Tag(String value) {
@@ -540,13 +540,13 @@ public record Tag(String value) {
 }
 ```
 
-Lời gọi `this("default")` chuyển việc khởi tạo về canonical constructor `Tag(String value)`. Quan hệ với superclass `java.lang.Record` được Java xử lý theo quy tắc riêng của record.
+`this("default")` routes initialization to the canonical constructor `Tag(String value)`. The relationship with the superclass `java.lang.Record` is handled by Java per record rules.
 
-## 12. Không lặp validation trong mọi overload
+## 12. Do Not Duplicate Validation in Every Overload
 
-Một thiết kế không tốt là sao chép cùng một quy tắc xác thực vào từng constructor bổ sung. Khi yêu cầu thay đổi, các bản sao có thể không còn đồng nhất.
+A poor design is copying the same validation rules into each secondary constructor. When requirements change, the copies can drift out of sync.
 
-Hãy đặt bất biến chung ở canonical constructor:
+Place common invariants in the canonical constructor:
 
 ```java
 public record EmailAddress(String value) {
@@ -568,25 +568,25 @@ public record EmailAddress(String value) {
 }
 ```
 
-Các overload chỉ chuyển đổi kiểu hoặc cung cấp giá trị mặc định. Canonical constructor là nơi xác thực và chuẩn hóa component, vì vậy mọi đường khởi tạo đều có cùng chính sách.
+Overloads only convert types or supply defaults. The canonical constructor is where components are validated and normalized, so all construction paths share the same policy.
 
-Có thể dùng prologue Java 25+ cho những điều kiện đặc thù của một dạng đầu vào. Tuy nhiên, các bất biến áp dụng cho mọi cách tạo record vẫn nên được kiểm tra trong canonical constructor.
+You can use a Java 25+ prologue for conditions specific to one input form. Still, invariants applying to all ways of creating the record should be checked in the canonical constructor.
 
-## 13. Khi nào nên dùng overload, khi nào nên dùng static factory?
+## 13. When to Use Overloads vs. Static Factories?
 
-Không nên tạo overload chỉ để tăng số lượng cách khởi tạo. Mỗi constructor bổ sung nên giải quyết một nhu cầu API cụ thể.
+Do not create overloads just to multiply ways of instantiating a record. Each secondary constructor should address a concrete API need.
 
-| Nhu cầu | Cách thiết kế |
+| Need | Design approach |
 | --- | --- |
-| Cung cấp giá trị mặc định đơn giản | Overload gọi `this(...)` với giá trị mặc định. |
-| Nhận kiểu đầu vào khác | Chuyển đổi rồi ủy quyền đến canonical constructor. |
-| Rút gọn lời gọi thường gặp | Thêm overload có chữ ký rõ ràng. |
-| Chọn một cấu hình theo ý nghĩa nghiệp vụ | Cân nhắc static factory có tên mô tả. |
-| Giữ validation nhất quán | Tập trung bất biến trong canonical constructor. |
+| Provide simple default values | Overload calling `this(...)` with defaults. |
+| Accept another input type | Convert and delegate to the canonical constructor. |
+| Shorten common call sites | Add an overload with a clear signature. |
+| Choose a configuration with business meaning | Consider a descriptively named static factory. |
+| Keep validation consistent | Centralize invariants in the canonical constructor. |
 
-Nếu nhiều cách khởi tạo có ý nghĩa riêng, factory method có tên như `of(...)`, `from(...)` hoặc `defaultConfig()` có thể dễ đọc hơn overload.
+If multiple creation modes have distinct domain meanings, named factory methods like `of(...)`, `from(...)`, or `defaultConfig()` can be easier to read than overloads.
 
-Ví dụ:
+Example:
 
 ```java
 public record ServerPort(int value) {
@@ -607,13 +607,13 @@ public record ServerPort(int value) {
 }
 ```
 
-Factory method không thay thế constructor chuẩn; chúng gọi constructor để tạo record đã được xác thực. Ưu điểm là tên phương thức mô tả mục đích sử dụng rõ ràng.
+Factory methods do not replace the canonical constructor; they call a constructor to create a validated record. Their advantage is that the method name clearly describes the intended usage.
 
-## 14. Kiểm thử constructor bổ sung
+## 14. Testing Secondary Constructors
 
-Hãy kiểm thử giá trị mà từng overload tạo ra và xác nhận canonical validation vẫn được áp dụng.
+Test the values produced by each overload and confirm that canonical validation still applies.
 
-Ví dụ với JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -642,42 +642,42 @@ class PageRequestTest {
 }
 ```
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-- Mỗi overload tạo đúng component value mong đợi.
-- Giá trị mặc định được truyền đúng.
-- Đầu vào được chuyển đổi chính xác.
-- Dữ liệu không hợp lệ vẫn bị canonical constructor từ chối.
-- Prologue trước `this(...)` chỉ sử dụng tham số, biến cục bộ và thành phần static.
-- Chuỗi ủy quyền không tạo vòng lặp.
-- Không có constructor bổ sung nào tự khởi tạo component field.
+- Each overload produces the expected component values.
+- Default values are passed accurately.
+- Inputs are converted properly.
+- Invalid data is still rejected by the canonical constructor.
+- Any prologue before `this(...)` uses only parameters, local variables, and static members.
+- The delegation chain contains no cycles.
+- No secondary constructor initializes component fields directly.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Constructor bổ sung không chứa `this(...)` | Không đáp ứng quy tắc non-canonical constructor của record. | Ủy quyền đến constructor khác cùng record. |
-| Gọi `super(...)` trong record constructor | Record constructor không được gọi superclass constructor tường minh. | Dùng `this(...)` trong constructor bổ sung. |
-| Gán trực tiếp component field trong overload | Constructor bổ sung phải ủy quyền; field được canonical constructor khởi tạo. | Chuyển giá trị qua `this(...)`. |
-| Tạo chuỗi `this(...)` gọi vòng lặp | Compiler không tìm được đường khởi tạo kết thúc. | Thiết kế chuỗi kết thúc ở canonical constructor. |
-| Dùng `this` hoặc instance field trước `this(...)` trong Java 25+ | Vi phạm giới hạn early construction context. | Chỉ xử lý tham số và dữ liệu độc lập với instance. |
-| Cho rằng `this(...)` luôn phải là câu lệnh đầu tiên | Quy tắc này đã thay đổi trong Java 25. | Dùng quy tắc tương ứng với source level của dự án. |
-| Lặp validation ở từng overload | Các đường khởi tạo có thể áp dụng chính sách khác nhau. | Đặt bất biến chung trong canonical constructor. |
-| Dùng overload cho nhiều lựa chọn có tên nghiệp vụ | Chữ ký constructor có thể khó hiểu. | Cân nhắc static factory có tên rõ nghĩa. |
+| Secondary constructor without `this(...)` | Fails the record non-canonical constructor requirement. | Delegate to another constructor of the same record. |
+| Calling `super(...)` in a record constructor | Record constructors cannot explicitly call superclass constructors. | Use `this(...)` in secondary constructors. |
+| Directly assigning component fields in an overload | Secondary constructors must delegate; fields are initialized by the canonical constructor. | Pass values through `this(...)`. |
+| Creating a cyclic `this(...)` chain | Compiler finds no terminating initialization path. | Design the chain to end at the canonical constructor. |
+| Using `this` or instance fields before `this(...)` in Java 25+ | Violates early construction context restrictions. | Process only parameters and instance-independent data. |
+| Assuming `this(...)` must always be the first statement | That rule changed in Java 25. | Follow the rules matching your project's source level. |
+| Duplicating validation in every overload | Creation paths can enforce inconsistent policies. | Put shared invariants in the canonical constructor. |
+| Using overloads for multiple domain-named choices | Constructor signatures can become confusing. | Consider clearly named static factories. |
 
-## 16. Bài tập tự luyện
+## 16. Practice Exercises
 
-### Bài 1: Hoàn thiện constructor mặc định
+### Exercise 1: Complete the default constructor
 
-Cho record:
+Given the record:
 
 ```java
 public record RetryPolicy(int maxAttempts, long delayMillis) {}
 ```
 
-Viết constructor không tham số dùng `maxAttempts = 3` và `delayMillis = 500`.
+Write a no-arg constructor using `maxAttempts = 3` and `delayMillis = 500`.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 public record RetryPolicy(int maxAttempts, long delayMillis) {
@@ -687,11 +687,11 @@ public record RetryPolicy(int maxAttempts, long delayMillis) {
 }
 ```
 
-Lời gọi `this(3, 500)` ủy quyền đến canonical constructor.
+`this(3, 500)` delegates to the canonical constructor.
 
-### Bài 2: Sửa constructor bổ sung
+### Exercise 2: Fix the secondary constructor
 
-Đoạn mã sau không hợp lệ theo quy tắc Java 16 đến Java 24:
+The following code is invalid under Java 16 through Java 24 rules:
 
 ```java
 public record UserId(String value) {
@@ -704,7 +704,7 @@ public record UserId(String value) {
 }
 ```
 
-**Đáp án cho Java 16 đến Java 24:**
+**Answer for Java 16 through Java 24:**
 
 ```java
 public record UserId(String value) {
@@ -721,23 +721,23 @@ public record UserId(String value) {
 }
 ```
 
-**Đáp án cho Java 25 trở lên:** có thể giữ phần kiểm tra tham số trước `this(...)`, vì flexible constructor bodies đã trở thành tính năng chính thức.
+**Answer for Java 25 and later:** you can keep the parameter check before `this(...)`, as flexible constructor bodies have become a finalized feature.
 
-### Bài 3: Xác định chuỗi ủy quyền
+### Exercise 3: Trace the delegation chain
 
-Với record `Config(String host, int port, boolean tls)`:
+For `record Config(String host, int port, boolean tls)`:
 
-- `Config()` gọi `this("localhost")`.
-- `Config(String host)` gọi `this(host, 443)`.
-- `Config(String host, int port)` gọi `this(host, port, true)`.
+- `Config()` calls `this("localhost")`.
+- `Config(String host)` calls `this(host, 443)`.
+- `Config(String host, int port)` calls `this(host, port, true)`.
 
-Chuỗi ủy quyền kết thúc ở constructor nào?
+Which constructor does the delegation chain terminate at?
 
-**Đáp án:** Canonical constructor `Config(String, int, boolean)`. Các constructor bổ sung chỉ chuyển giá trị và không tự gán field.
+**Answer:** The canonical constructor `Config(String, int, boolean)`. Secondary constructors only pass values along and do not assign fields themselves.
 
-### Bài 4: Phân biệt prologue hợp lệ
+### Exercise 4: Identify the valid prologue
 
-Với Java 25 trở lên, đoạn mã nào hợp lệ trong constructor bổ sung?
+Under Java 25 and later, which snippet is valid in a secondary constructor?
 
 **A**
 
@@ -763,17 +763,17 @@ public record Tag(String value) {
 }
 ```
 
-**Đáp án:** A hợp lệ vì phần prologue chỉ đọc tham số và kiểm tra dữ liệu. B không hợp lệ vì truy cập `this` trước lời gọi ủy quyền.
+**Answer:** A is valid because the prologue only reads parameters and checks data. B is invalid because it accesses `this` before the delegating call.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mọi constructor bổ sung của record phải ủy quyền đến constructor khác cùng record bằng `this(...)`, và chuỗi gọi phải kết thúc ở canonical constructor. Không được dùng `super(...)` hoặc tự khởi tạo component field trong constructor bổ sung. Từ Java 25, nhờ Flexible Constructor Bodies, bạn có thể đặt phần kiểm tra và chuẩn bị dữ liệu trước `this(...)`, nhưng phần mã này không được truy cập instance đang được tạo. Khi cần tương thích Java 16 đến Java 24, giữ `this(...)` ở đầu constructor hoặc dùng helper static trong đối số.
+Every secondary constructor of a record must delegate to another constructor of the same record via `this(...)`, and the call chain must terminate at the canonical constructor. You cannot use `super(...)` or directly initialize component fields in a secondary constructor. Starting in Java 25, thanks to Flexible Constructor Bodies, you can place validation and data preparation before `this(...)`, though that code must not access the instance under construction. When Java 16 through Java 24 compatibility is required, keep `this(...)` at the start of the constructor or use a static helper in the arguments.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Java SE 26, `8.10.4` Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4).
 - [Java Language Specification — Java SE 26, `8.8.7` Constructor Body](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.8.7).
 - [Oracle Java 26 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html).
-- [JEP 513 — Flexible Constructor Bodies (hoàn thiện trong Java 25)](https://openjdk.org/jeps/513).
+- [JEP 513 — Flexible Constructor Bodies (finalized in Java 25)](https://openjdk.org/jeps/513).
 - [Java Language Specification — Java SE 16, `8.10.4` Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10.4).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

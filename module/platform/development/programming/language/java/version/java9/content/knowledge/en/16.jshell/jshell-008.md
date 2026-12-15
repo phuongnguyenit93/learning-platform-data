@@ -1,26 +1,26 @@
-# Cấu hình class path, module path và mô-đun bổ sung trong Java
+# Configuring Class Path, Module Path, and Additional Modules in Java
 
-Java có hai cơ chế tìm và phân giải mã thư viện thường gặp: **class path** cho mã chạy trong unnamed module và **module path** cho các mô-đun có tên trong hệ thống mô-đun Java (JPMS). Khi cần kích hoạt thêm một mô-đun mà ứng dụng không tự kéo vào đồ thị mô-đun ban đầu, có thể dùng tùy chọn `--add-modules`.
+Java has two common mechanisms for locating and resolving library code: the **class path** for code running in the unnamed module and the **module path** for named modules in the Java Platform Module System (JPMS). When you need to activate an additional module that the application does not automatically pull into the initial module graph, you can use the `--add-modules` option.
 
-Các tùy chọn này được dùng khi biên dịch và chạy chương trình. Ví dụ dưới đây dùng cú pháp hiện hành, tương thích Java 17 trở lên; phần lệnh được kiểm tra bằng JDK 24.
+These options are used when compiling and running programs. The examples below use current syntax compatible with Java 17 and later; the commands were verified with JDK 24.
 
-## 1. Class path là gì?
+## 1. What Is the Class Path?
 
-Class path là danh sách thư mục, tệp JAR hoặc ZIP mà trình biên dịch và JVM tìm kiếm các lớp Java. Nó thường được dùng cho ứng dụng chưa khai báo mô-đun hoặc thư viện được đưa vào ứng dụng theo cách truyền thống.
+The class path is a list of directories, JAR files, or ZIP files where the compiler and JVM search for Java classes. It is commonly used for applications that do not declare modules or libraries included in the traditional way.
 
-Hai lệnh chính:
+Two primary commands:
 
-- `javac --class-path <path>` hoặc `javac -cp <path>`: chỉ định nơi `javac` tìm lớp phụ thuộc khi biên dịch.
-- `java --class-path <path>` hoặc `java -cp <path>`: chỉ định nơi JVM tìm lớp ứng dụng và thư viện khi chạy.
+- `javac --class-path <path>` or `javac -cp <path>`: specifies where `javac` looks for dependent classes when compiling.
+- `java --class-path <path>` or `java -cp <path>`: specifies where the JVM looks for application and library classes when running.
 
-Một mục class path có thể là:
+A class path entry can be:
 
-- Thư mục gốc chứa cây package đã biên dịch, ví dụ `out/`.
-- Tệp JAR chứa các lớp, ví dụ `lib/textlib.jar`.
-- Tệp ZIP chứa các lớp.
-- Danh sách nhiều thư mục hoặc archive.
+- A root directory containing a compiled package tree, such as `out/`.
+- A JAR file containing classes, such as `lib/textlib.jar`.
+- A ZIP file containing classes.
+- A list of multiple directories or archives.
 
-Nếu thư mục chứa lớp `com.example.text.Text`, cấu trúc phải bắt đầu từ thư mục gốc class path như sau:
+If a directory contains the class `com.example.text.Text`, the structure must start from the class path root directory as follows:
 
 ~~~text
 out/
@@ -30,11 +30,11 @@ out/
             └── Text.class
 ~~~
 
-JVM tìm lớp theo tên đầy đủ `com.example.text.Text` tương ứng với đường dẫn tương đối `com/example/text/Text.class` bên dưới mỗi mục class path. Các mục được tìm theo thứ tự; nếu cùng một tên lớp xuất hiện ở nhiều vị trí, mục được tìm thấy trước có thể che khuất bản còn lại. Vì vậy, cần tránh đưa nhiều phiên bản khác nhau của cùng một thư viện vào class path.
+The JVM looks up the class by its fully qualified name `com.example.text.Text`, corresponding to the relative path `com/example/text/Text.class` under each class path entry. Entries are searched in order; if the same class name appears in multiple locations, the first entry found can shadow the others. Therefore, avoid placing multiple different versions of the same library on the class path.
 
-### Ví dụ: dùng thư viện JAR trên class path
+### Example: Using a Library JAR on the Class Path
 
-Giả sử thư viện được biên dịch và đóng gói thành `lib/textlib.jar`, chứa lớp sau:
+Suppose the library is compiled and packaged as `lib/textlib.jar`, containing the following class:
 
 ~~~java
 package com.example.text;
@@ -46,7 +46,7 @@ public class Text {
 }
 ~~~
 
-Ứng dụng sử dụng lớp đó:
+The application using that class:
 
 ~~~java
 package com.example.app;
@@ -60,7 +60,7 @@ public class Main {
 }
 ~~~
 
-Trên PowerShell, tạo các thư mục đầu ra, biên dịch thư viện và đóng gói JAR:
+In PowerShell, create the output directories, compile the library, and package the JAR:
 
 ~~~powershell
 New-Item -ItemType Directory -Force lib,lib-classes,out | Out-Null
@@ -68,47 +68,47 @@ javac --release 17 -d lib-classes src-lib/com/example/text/Text.java
 jar --create --file lib/textlib.jar -C lib-classes .
 ~~~
 
-Biên dịch ứng dụng với thư viện trên class path:
+Compile the application with the library on the class path:
 
 ~~~powershell
 javac --release 17 --class-path "lib/textlib.jar" -d out src/com/example/app/Main.java
 ~~~
 
-Chạy ứng dụng trên Windows:
+Run the application on Windows:
 
 ~~~powershell
 java --class-path "out;lib/textlib.jar" com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from class path
 ~~~
 
-Trên Linux hoặc macOS, dấu phân cách các mục trong class path là dấu hai chấm (`:`), vì vậy lệnh chạy tương ứng là:
+On Linux or macOS, the separator between class path entries is a colon (`:`), so the corresponding run command is:
 
 ~~~bash
 java --class-path "out:lib/textlib.jar" com.example.app.Main
 ~~~
 
-Có thể dùng wildcard để đưa các JAR trực tiếp trong một thư mục vào class path, ví dụ `lib/*`. Wildcard này giúp tránh phải liệt kê từng JAR; nó không tìm JAR đệ quy trong mọi thư mục con.
+You can use a wildcard to include JARs directly inside a directory on the class path, such as `lib/*`. This wildcard avoids listing every JAR individually; it does not search recursively for JARs in subdirectories.
 
-## 2. Module path là gì?
+## 2. What Is the Module Path?
 
-Module path là danh sách vị trí để Java tìm các mô-đun có tên. Một mô-đun có tên được nhận diện bằng tệp `module-info.class` trong mô-đun đã biên dịch hoặc trong JAR mô-đun. Tệp nguồn `module-info.java` khai báo tên mô-đun, các phụ thuộc và package được công khai cho mô-đun khác.
+The module path is a list of locations where Java searches for named modules. A named module is identified by a `module-info.class` file in a compiled module or in a modular JAR. The `module-info.java` source file declares the module name, its dependencies, and packages exported to other modules.
 
-Tùy chọn chính:
+Key options:
 
-- `javac --module-path <path>` hoặc `javac -p <path>`: nơi trình biên dịch tìm các mô-đun phụ thuộc.
-- `java --module-path <path>` hoặc `java -p <path>`: nơi JVM tìm các mô-đun khi chạy.
-- `java --module <module>` hoặc `java -m <module>`: khởi chạy mô-đun được chỉ định; có thể thêm `/fully.qualified.MainClass` để chỉ rõ lớp main.
+- `javac --module-path <path>` or `javac -p <path>`: where the compiler searches for dependent modules.
+- `java --module-path <path>` or `java -p <path>`: where the JVM searches for modules at runtime.
+- `java --module <module>` or `java -m <module>`: launches the specified module; `/fully.qualified.MainClass` can be appended to specify the main class explicitly.
 
-Một mục module path có thể trỏ đến một modular JAR hoặc một thư mục chứa các mô-đun đã giải nén (exploded modules). Ví dụ, nếu thư mục `mods` chứa `com.example.app` và `com.example.greeter`, có thể dùng `mods` làm module path.
+A module path entry can point to a modular JAR or a directory containing exploded modules. For example, if the `mods` directory contains `com.example.app` and `com.example.greeter`, you can use `mods` as the module path.
 
-### Module descriptor và quan hệ phụ thuộc
+### Module Descriptors and Dependencies
 
-Một mô-đun khai báo những gì nó cần và những package nào được phép truy cập từ bên ngoài. Ví dụ:
+A module declares what it requires and which packages are accessible from the outside. For example:
 
 ~~~java
 module com.example.greeter {
@@ -116,9 +116,9 @@ module com.example.greeter {
 }
 ~~~
 
-`exports` công khai package cho các mô-đun khác đọc mô-đun này. Nó không làm cho mọi package nội bộ trở thành API công khai.
+`exports` exposes a package to other modules that read this module. It does not turn every internal package into public API.
 
-Mô-đun ứng dụng khai báo phụ thuộc bằng `requires`:
+An application module declares dependencies using `requires`:
 
 ~~~java
 module com.example.app {
@@ -126,11 +126,11 @@ module com.example.app {
 }
 ~~~
 
-Khi mô-đun ứng dụng yêu cầu `com.example.greeter`, trình phân giải mô-đun cần tìm được mô-đun đó trên module path. Những phụ thuộc được khai báo bằng `requires` được đưa vào đồ thị mô-đun khi phân giải ứng dụng.
+When the application module requires `com.example.greeter`, the module resolver must locate that module on the module path. Dependencies declared with `requires` are included in the module graph when resolving the application.
 
-### Ví dụ: hai mô-đun chạy trên module path
+### Example: Two Modules Running on the Module Path
 
-Cấu trúc mã nguồn:
+Source code structure:
 
 ~~~text
 src/
@@ -184,15 +184,15 @@ public class Main {
 }
 ~~~
 
-Biên dịch cả hai mô-đun từ thư mục gốc dự án:
+Compile both modules from the project root directory:
 
 ~~~bash
 javac --release 17 -d mods --module-source-path src -m com.example.greeter,com.example.app
 ~~~
 
-`--module-source-path src` cho biết cách tìm mã nguồn theo cấu trúc thư mục mô-đun; `-m` chọn các mô-đun cần biên dịch; `-d mods` đặt đầu ra đã biên dịch vào thư mục `mods`.
+`--module-source-path src` specifies how to locate source code according to the module directory layout; `-m` selects the modules to compile; `-d mods` places the compiled output in the `mods` directory.
 
-Sau khi biên dịch, thư mục đầu ra có dạng:
+After compilation, the output directory looks like:
 
 ~~~text
 mods/
@@ -204,19 +204,19 @@ mods/
     └── com/example/app/Main.class
 ~~~
 
-Chạy mô-đun ứng dụng:
+Run the application module:
 
 ~~~bash
 java --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from module path
 ~~~
 
-Có thể đóng gói mỗi thư mục mô-đun thành modular JAR bằng công cụ `jar`:
+You can package each module directory into a modular JAR with the `jar` tool:
 
 ~~~bash
 mkdir -p mlib
@@ -225,53 +225,53 @@ jar --create --file mlib/com.example.app.jar -C mods/com.example.app .
 java --module-path mlib --module com.example.app/com.example.app.Main
 ~~~
 
-Khi chạy, JVM tìm hai modular JAR trong `mlib`, đọc descriptor, phân giải `requires com.example.greeter` và khởi chạy lớp main của `com.example.app`.
+At runtime, the JVM locates the two modular JARs in `mlib`, reads their descriptors, resolves `requires com.example.greeter`, and launches the main class of `com.example.app`.
 
-## 3. Khác nhau giữa class path và module path
+## 3. Differences Between Class Path and Module Path
 
-| Tiêu chí | Class path | Module path |
+| Criterion | Class path | Module path |
 |---|---|---|
-| Đơn vị tìm kiếm | Thư mục lớp, JAR, ZIP | Modular JAR hoặc thư mục mô-đun đã giải nén |
-| Mô hình mã | Unnamed module | Named modules |
-| Khai báo phụ thuộc | Thường dựa vào thư viện được đưa vào class path | `requires` trong `module-info.java` |
-| Công khai package | Mã class path không có ranh giới export theo JPMS | `exports` xác định package được mô-đun khác truy cập |
-| Cách chạy phổ biến | Chỉ định lớp main | Chỉ định mô-đun bằng `-m` hoặc `--module` |
-| Cách chỉ định | `-cp` hoặc `--class-path` | `-p` hoặc `--module-path` |
+| Search unit | Class directories, JARs, ZIPs | Modular JARs or exploded module directories |
+| Code model | Unnamed module | Named modules |
+| Dependency declaration | Typically relies on libraries placed on the class path | `requires` in `module-info.java` |
+| Package exposure | Class path code has no JPMS export boundaries | `exports` specifies packages accessible to other modules |
+| Common run style | Specify the main class | Specify the module with `-m` or `--module` |
+| How specified | `-cp` or `--class-path` | `-p` or `--module-path` |
 
-Class path và module path có thể cùng xuất hiện trong một lệnh chạy. Khi đó, lớp từ class path thuộc unnamed module; các mô-đun có tên được phân giải từ module path. Cần bảo đảm ứng dụng và thư viện nằm đúng cơ chế mà cấu trúc của chúng yêu cầu.
+Class path and module path can appear together in the same launch command. In that case, classes from the class path belong to the unnamed module; named modules are resolved from the module path. Ensure the application and libraries are placed under the mechanism their structure requires.
 
-Nếu đặt một JAR có `module-info.class` lên class path, ứng dụng dùng JAR đó như thư viện class path; descriptor không được dùng để tạo một named module trong lần chạy này. Vì vậy, vị trí của JAR có thể làm thay đổi cách Java áp dụng ranh giới mô-đun.
+If you place a JAR containing `module-info.class` onto the class path, the application uses that JAR as a class path library; the descriptor is not used to create a named module during that run. Thus, a JAR's placement can change how Java applies module boundaries.
 
-Một JAR không có `module-info.class` nhưng được đặt trên module path có thể được xử lý như **automatic module**. Tên mô-đun có thể lấy từ thuộc tính `Automatic-Module-Name` trong manifest hoặc được suy ra từ tên JAR. Cơ chế này hỗ trợ tích hợp dần các thư viện; với mô-đun do mình phát triển, descriptor tường minh giúp tên, phụ thuộc và API ổn định hơn.
+A JAR without `module-info.class` placed on the module path can be treated as an **automatic module**. The module name can come from the `Automatic-Module-Name` attribute in the manifest or be derived from the JAR filename. This mechanism supports gradual library adoption; for modules you develop yourself, an explicit descriptor keeps names, dependencies, and APIs more stable.
 
-## 4. Bổ sung mô-đun bằng --add-modules
+## 4. Adding Modules with --add-modules
 
-`--add-modules` yêu cầu trình phân giải đưa một hoặc nhiều mô-đun làm root module bổ sung, bên cạnh các mô-đun ban đầu của ứng dụng. Tùy chọn này có trên cả `java` và `javac`.
+`--add-modules` instructs the resolver to add one or more modules as additional root modules alongside the application's initial modules. This option is available on both `java` and `javac`.
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 java --add-modules module.name --class-path out com.example.Main
 javac --add-modules module.name --class-path lib/example.jar -d out src/com/example/Main.java
 ~~~
 
-Có thể chỉ định nhiều mô-đun bằng dấu phẩy:
+You can specify multiple modules separated by commas:
 
 ~~~bash
 java --add-modules java.sql,jdk.httpserver --class-path out com.example.Main
 ~~~
 
-Một số giá trị đặc biệt được hỗ trợ:
+Several special values are supported:
 
-- `ALL-DEFAULT`: các mô-đun mặc định.
-- `ALL-SYSTEM`: tất cả mô-đun hệ thống.
-- `ALL-MODULE-PATH`: tất cả mô-đun tìm thấy trên module path.
+- `ALL-DEFAULT`: the default modules.
+- `ALL-SYSTEM`: all system modules.
+- `ALL-MODULE-PATH`: all modules found on the module path.
 
-Chỉ dùng giá trị bao quát khi thực sự cần mở rộng tập mô-đun được phân giải. Thông thường nên chỉ định tên mô-đun cụ thể để cấu hình dễ hiểu và hạn chế phụ thuộc ngoài dự kiến.
+Only use broad values when you genuinely need to expand the set of resolved modules. Usually, it is better to specify concrete module names so the configuration remains easy to understand and limits unexpected dependencies.
 
-### Ví dụ: thêm mô-đun hệ thống jdk.httpserver
+### Example: Adding the System Module jdk.httpserver
 
-Ứng dụng sau sử dụng API `HttpServer` thuộc mô-đun hệ thống `jdk.httpserver`:
+The following application uses the `HttpServer` API from the `jdk.httpserver` system module:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -288,65 +288,65 @@ public class HttpModuleCheck {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 --add-modules jdk.httpserver -d out src/HttpModuleCheck.java
 java --add-modules jdk.httpserver --class-path out HttpModuleCheck
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 ~~~
 
-Cổng được yêu cầu là `0` để hệ điều hành chọn một cổng trống. Chương trình kiểm tra cổng đã cấp có giá trị dương rồi dừng server; kết quả không phụ thuộc vào số cổng cụ thể.
+Port `0` is requested so the operating system picks an available port. The program checks that the assigned port is positive and then stops the server; the result does not depend on a specific port number.
 
-Khi một named module đã được khai báo trong `requires` của mô-đun ứng dụng, trình phân giải tự đưa nó vào đồ thị phụ thuộc. Không cần thêm `--add-modules` chỉ để lặp lại một phụ thuộc đã khai báo. Tùy chọn này hữu ích khi cần bổ sung root module mà ứng dụng không yêu cầu trực tiếp, chẳng hạn một mô-đun hệ thống được ứng dụng class path sử dụng.
+When a named module is already declared in `requires` of an application module, the resolver automatically includes it in the dependency graph. There is no need to add `--add-modules` merely to repeat a declared dependency. This option is useful when adding a root module that the application does not directly require, such as a system module used by a class path application.
 
-## 5. Phân biệt --add-modules với các tùy chọn truy cập mô-đun
+## 5. Distinguishing --add-modules from Module Access Options
 
-Một số lỗi JPMS không phải do thiếu mô-đun. Các tùy chọn sau xử lý những khía cạnh khác nhau:
+Some JPMS errors are not caused by a missing module. The following options handle different aspects:
 
-- `--add-reads source=target` bổ sung quan hệ đọc giữa hai mô-đun.
-- `--add-exports source/package=target` cho phép mô-đun đích truy cập package được chỉ định của mô-đun nguồn.
-- `--add-opens source/package=target` mở package cho truy cập phản chiếu sâu (deep reflection) từ mô-đun đích.
+- `--add-reads source=target` adds a readability edge between two modules.
+- `--add-exports source/package=target` allows the target module to access the specified package of the source module.
+- `--add-opens source/package=target` opens a package for deep reflection from the target module.
 
-Các tùy chọn này không thay thế `--add-modules`. Nếu mô-đun chưa được tìm thấy hoặc chưa được phân giải, cần kiểm tra module path và đồ thị mô-đun trước. Chỉ dùng các tùy chọn mở rộng quyền truy cập khi có yêu cầu tương thích cụ thể; với mã mới, nên khai báo `requires`, `exports` hoặc `opens` đúng trong descriptor của mô-đun do mình quản lý.
+These options do not replace `--add-modules`. If a module has not been found or resolved yet, check the module path and module graph first. Only use options that widen access when there is a specific compatibility requirement; for new code, declare `requires`, `exports`, or `opens` properly in the descriptors of modules you control.
 
-## 6. Kiểm tra và chẩn đoán cấu hình
+## 6. Inspecting and Diagnosing Configuration
 
-Các lệnh sau giúp xác định Java đang nhìn thấy những mô-đun nào và vì sao cấu hình chạy thất bại:
+The following commands help identify which modules Java sees and why a run configuration fails:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `java --list-modules` | Liệt kê các mô-đun hệ thống và mô-đun có thể quan sát từ runtime. |
-| `java --describe-module java.sql` | Xem descriptor của một mô-đun cụ thể. |
-| `java --show-module-resolution -m com.example.app/com.example.app.Main` | Hiển thị quá trình phân giải mô-đun khi khởi chạy. |
-| `java --validate-modules` | Kiểm tra tính hợp lệ và xung đột trong tập mô-đun quan sát được. |
-| `javac --module-path mods ...` | Biên dịch khi cần tìm các mô-đun phụ thuộc. |
+| `java --list-modules` | List system modules and modules observable from the runtime. |
+| `java --describe-module java.sql` | View the descriptor of a specific module. |
+| `java --show-module-resolution -m com.example.app/com.example.app.Main` | Display module resolution steps on startup. |
+| `java --validate-modules` | Validate observable modules for correctness and conflicts. |
+| `javac --module-path mods ...` | Compile when dependent modules need to be located. |
 
-Một số thông báo lỗi phổ biến:
+Common error messages:
 
-- **`ClassNotFoundException` hoặc `NoClassDefFoundError`:** kiểm tra class path lúc chạy, tên lớp đầy đủ và việc JAR có thực sự chứa lớp cần dùng hay không.
-- **`package ... does not exist` khi biên dịch:** kiểm tra class path hoặc module path được truyền cho `javac`, tên package và thư viện đã biên dịch.
-- **`module not found`:** kiểm tra tên trong `requires` hoặc `--add-modules`, đường dẫn module path và cấu trúc modular JAR/thư mục mô-đun.
-- **Package không được export hoặc mô-đun không đọc được:** kiểm tra `exports` và `requires` trong descriptor. Chỉ cân nhắc tùy chọn `--add-exports` hoặc `--add-reads` khi cần tương thích đặc biệt.
-- **Nhiều phiên bản thư viện gây hành vi không nhất quán:** kiểm tra thứ tự class path và loại bỏ các bản JAR trùng lặp không cần thiết.
+- **`ClassNotFoundException` or `NoClassDefFoundError`:** check the runtime class path, the fully qualified class name, and whether the JAR actually contains the required class.
+- **`package ... does not exist` during compilation:** check the class path or module path passed to `javac`, the package name, and compiled libraries.
+- **`module not found`:** check the name in `requires` or `--add-modules`, the module path, and the modular JAR or module directory layout.
+- **Package not exported or module not readable:** check `exports` and `requires` in the descriptor. Only consider `--add-exports` or `--add-reads` when special compatibility is needed.
+- **Multiple library versions causing inconsistent behavior:** check class path order and remove unnecessary duplicate JARs.
 
-Luôn kiểm tra lệnh biên dịch và lệnh chạy riêng biệt. Một thư viện có mặt trong class path của `javac` nhưng không có trong class path của `java` vẫn có thể khiến ứng dụng biên dịch thành công nhưng lỗi khi chạy.
+Always verify compilation and execution commands separately. A library present on `javac`'s class path but missing from `java`'s class path can still allow the application to compile successfully while failing at runtime.
 
-## 7. Thực hành tốt khi cấu hình dependency
+## 7. Best Practices for Configuring Dependencies
 
-- Dùng `--class-path` cho ứng dụng class path và `--module-path` cho ứng dụng/module có tên; không trộn hai cơ chế theo thói quen.
-- Khai báo phụ thuộc của named module trong `module-info.java` bằng `requires`, và chỉ `exports` package cần làm API.
-- Giữ một nguồn rõ ràng cho từng phiên bản thư viện; kiểm tra thứ tự class path khi có lớp trùng tên.
-- Dùng đường dẫn tương đối hoặc cấu hình build có thể tái lập; đặt trong dấu nháy khi đường dẫn chứa khoảng trắng.
-- Nhớ rằng dấu phân cách nhiều mục là `;` trên Windows và `:` trên Linux/macOS.
-- Dùng `--add-modules` cho root module bổ sung cụ thể; tránh thêm toàn bộ mô-đun nếu ứng dụng không cần.
-- Kiểm tra module path bằng `--show-module-resolution` và `--validate-modules` khi có lỗi phân giải.
-- Với dự án dùng Maven hoặc Gradle, quản lý dependency và cấu hình module thông qua build script; lệnh `javac`/`java` trực tiếp hữu ích để hiểu hoặc tái hiện lỗi cấu hình.
-- Tránh đặt class path toàn cục trong môi trường phát triển dùng chung. Truyền class path và module path rõ ràng theo từng lệnh giúp cấu hình dễ tái hiện và chẩn đoán hơn.
+- Use `--class-path` for class path applications and `--module-path` for named module applications/modules; do not mix the two mechanisms out of habit.
+- Declare dependencies of a named module in `module-info.java` using `requires`, and only `exports` packages intended as API.
+- Maintain a single clear source for each library version; check class path order when duplicate class names exist.
+- Use relative paths or reproducible build configurations; enclose paths in quotes when they contain spaces.
+- Remember that the multi-entry separator is `;` on Windows and `:` on Linux/macOS.
+- Use `--add-modules` for specific additional root modules; avoid adding all modules if the application does not need them.
+- Inspect the module path with `--show-module-resolution` and `--validate-modules` when resolution errors occur.
+- For projects using Maven or Gradle, manage dependencies and module configuration via the build script; direct `javac`/`java` commands are useful for understanding or reproducing configuration errors.
+- Avoid setting a global class path in shared development environments. Passing explicit class path and module path per command makes configurations easier to reproduce and diagnose.
 
-Khi chọn đúng cơ chế, class path giúp ứng dụng và thư viện không dùng descriptor mô-đun làm việc cùng nhau; module path bổ sung phân giải phụ thuộc có tên và ranh giới package rõ ràng. `--add-modules` chỉ mở rộng tập root module được phân giải trong trường hợp cần thiết.
+When chosen appropriately, the class path lets applications and libraries without module descriptors work together; the module path adds named dependency resolution and clear package boundaries. `--add-modules` only expands the set of resolved root modules when necessary.

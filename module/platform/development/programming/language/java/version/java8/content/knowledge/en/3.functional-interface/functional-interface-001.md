@@ -1,15 +1,15 @@
-# Single Abstract Method (SAM) và Functional Descriptor trong Java
+# Single Abstract Method (SAM) and Functional Descriptor in Java
 
-## 1. Hai khái niệm quyết định lambda có hợp lệ hay không
+## 1. Two concepts that determine whether a lambda is valid
 
-**Functional interface** là interface mang đúng **một hợp đồng phương thức trừu tượng độc lập** để một lambda hoặc method reference có thể triển khai. Hợp đồng ấy thường được gọi là **Single Abstract Method (SAM)**. Trong Java Language Specification, **function type** của functional interface mô tả chữ ký mà lambda phải đáp ứng; trong tài liệu học và cách nói thông dụng, tập thông tin đó thường được gọi là **functional descriptor**.
+A **functional interface** is an interface that carries exactly **one independent abstract method contract** that a lambda or method reference can implement. That contract is commonly called the **Single Abstract Method (SAM)**. In the Java Language Specification, the **function type** of a functional interface describes the signature that a lambda must satisfy; in learning materials and everyday usage, that set of information is commonly called the **functional descriptor**.
 
-Có thể hình dung hai khái niệm như sau:
+You can picture the two concepts as follows:
 
-- **SAM** trả lời: *Phương thức trừu tượng nào đóng vai trò hành vi chính của interface?*
-- **Functional descriptor** trả lời: *Một giá trị lambda phải nhận những tham số gì, trả kiểu nào và được phép khai báo checked exception nào để khớp hợp đồng?*
+- **SAM** answers: *Which abstract method serves as the primary behavior of the interface?*
+- **Functional descriptor** answers: *What parameters must a lambda value accept, what type must it return, and what checked exceptions is it allowed to declare to match the contract?*
 
-Ví dụ:
+Example:
 
 ~~~java
 @FunctionalInterface
@@ -18,27 +18,27 @@ interface NameChecker {
 }
 ~~~
 
-`NameChecker` có một SAM là `check`; descriptor tương ứng là:
+`NameChecker` has one SAM, `check`; the corresponding descriptor is:
 
 ~~~text
 (String) -> boolean
 ~~~
 
-Một lambda phù hợp:
+A matching lambda:
 
 ~~~java
 NameChecker nonBlank = name -> name != null && !name.isBlank();
 ~~~
 
-Trong ví dụ này, `name` nhận một `String` và thân lambda tạo một `boolean`. Phương thức `String.isBlank()` có từ Java 11; đây là API hiện đại, không có trong JDK 8. Nếu dự án phải biên dịch bằng đúng JDK 8, có thể dùng `name -> name != null && !name.trim().isEmpty()` (đồng thời hiểu rằng hai cách xác định khoảng trắng không hoàn toàn đồng nhất). Phần còn lại của bài sử dụng ví dụ tương thích Java 8 khi có thể, nhưng các nguyên tắc SAM vẫn áp dụng trên JDK hiện tại.
+In this example, `name` receives a `String` and the lambda body produces a `boolean`. The `String.isBlank()` method was introduced in Java 11; it is a modern API, not available in JDK 8. If a project must compile strictly with JDK 8, you can use `name -> name != null && !name.trim().isEmpty()` (while understanding that the two ways of defining whitespace are not completely identical). The rest of this article uses Java 8-compatible examples where possible, though the SAM principles still apply on current JDKs.
 
-> Lưu ý thuật ngữ: **descriptor là mô tả hợp đồng kiểu**, không phải một chuỗi khai báo độc lập của Java và cũng không phải tên một lớp được tạo ra ở runtime. `(String) -> boolean` ở trên là cách ghi dễ đọc, không phải một dòng mã Java có thể biên dịch riêng.
+> Terminology note: **a descriptor is a type contract description**, not a standalone Java declaration syntax and not the name of a class generated at runtime. `(String) -> boolean` above is a human-readable notation, not a line of Java code that can compile on its own.
 
-## 2. Quy tắc xác định SAM: không chỉ đếm dòng khai báo
+## 2. Rules for determining the SAM: not just counting declaration lines
 
-Một interface được coi là functional interface khi tập các phương thức trừu tượng hợp lệ của nó quy về **một phương thức chức năng** theo quy tắc chữ ký, kế thừa và kiểu trả về của Java.
+An interface is considered a functional interface when its set of valid abstract methods reduces to **one functional method** according to Java's signature, inheritance, and return type rules.
 
-### 2.1. Interface có một abstract method
+### 2.1. An interface with one abstract method
 
 ~~~java
 @FunctionalInterface
@@ -47,16 +47,16 @@ interface Formatter {
 }
 ~~~
 
-Đây là ví dụ đơn giản nhất. `Formatter` có SAM `format(String)` và descriptor `(String) -> String`.
+This is the simplest example. `Formatter` has the SAM `format(String)` and descriptor `(String) -> String`.
 
-Annotation `@FunctionalInterface` **không bắt buộc** để dùng lambda. Nó có tác dụng yêu cầu trình biên dịch kiểm tra interface có đúng một hợp đồng chức năng. Khi interface bị sửa thành không còn functional, lỗi được phát hiện ngay ở chỗ khai báo interface.
+The `@FunctionalInterface` annotation is **not required** to use a lambda. Its purpose is to ask the compiler to verify that the interface has exactly one functional contract. When the interface is modified so that it is no longer functional, the error is detected right at the interface declaration.
 
-### 2.2. `default` và `static` không tạo thêm SAM
+### 2.2. `default` and `static` do not create additional SAMs
 
 ~~~java
 @FunctionalInterface
 interface TextAction {
-    void perform(String value); // SAM duy nhất
+    void perform(String value); // The single SAM
 
     default void performTwice(String value) {
         perform(value);
@@ -69,30 +69,30 @@ interface TextAction {
 }
 ~~~
 
-`perform` là abstract method cần triển khai. `performTwice` đã có thân `default`; `normalize` là phương thức `static` thuộc interface. Chúng **không** làm thay đổi số lượng abstract method. Trong Java hiện đại, interface còn có thể có phương thức private để chia sẻ logic nội bộ (từ Java 9); các phương thức có thân này cũng không thêm SAM.
+`perform` is the abstract method to be implemented. `performTwice` already has a `default` body; `normalize` is a `static` method belonging to the interface. They **do not** change the number of abstract methods. In modern Java, an interface can also have `private` methods to share internal logic (since Java 9); these methods with bodies also do not add a SAM.
 
-**Không nhầm** một phương thức `default` có thể *gọi* SAM với việc nó là SAM mới: chỉ hợp đồng abstract cần được lambda cung cấp phần cài đặt.
+**Do not confuse** the fact that a `default` method can *call* the SAM with it being a new SAM: only the abstract contract needs an implementation supplied by the lambda.
 
-### 2.3. Phương thức tương ứng với public method của `Object` được loại khỏi phép đếm
+### 2.3. Methods corresponding to `public` methods of `Object` are excluded from the count
 
 ~~~java
 @FunctionalInterface
 interface EventListener {
     void onEvent(String event); // SAM
 
-    boolean equals(Object other); // Tương ứng Object.equals
+    boolean equals(Object other); // Corresponds to Object.equals
 }
 ~~~
 
-`equals(Object)` đã là public instance method của `java.lang.Object`, nên khai báo abstract có chữ ký tương ứng **không được tính thành hành vi chức năng thứ hai**. Tương tự, có thể xét các chữ ký tương ứng `hashCode()` và `toString()`.
+`equals(Object)` is already a public instance method of `java.lang.Object`, so an abstract declaration with a matching signature **is not counted as a second functional behavior**. Similarly, you can consider signatures corresponding to `hashCode()` and `toString()`.
 
-Điều này **không** có nghĩa mọi phương thức có tên giống `Object` đều được bỏ qua. Ví dụ một phương thức tùy biến `boolean equals(String other)` có tham số khác `Object.equals(Object)` sẽ là một hợp đồng riêng.
+This **does not** mean every method with the same name as an `Object` method is ignored. For example, a custom method `boolean equals(String other)` has a different parameter from `Object.equals(Object)` and will be a separate contract.
 
-Interface chỉ khai báo `equals(Object)` mà không có thêm SAM độc lập sẽ **không** phải functional interface. Không có hành vi mới nào để lambda triển khai.
+An interface that only declares `equals(Object)` without an additional independent SAM will **not** be a functional interface. There is no new behavior for a lambda to implement.
 
-### 2.4. Các abstract method kế thừa có thể cùng một hợp đồng
+### 2.4. Inherited abstract methods can share the same contract
 
-Hai interface cha có thể cùng khai báo một chữ ký:
+Two parent interfaces can declare the same signature:
 
 ~~~java
 interface Starts {
@@ -108,11 +108,11 @@ interface CombinedAction extends Starts, Runs {
 }
 ~~~
 
-`CombinedAction` vẫn là functional interface: hai khai báo `execute()` là các phương thức **override-equivalent**, quy về cùng hợp đồng `void execute()`.
+`CombinedAction` is still a functional interface: the two `execute()` declarations are **override-equivalent** methods, reducing to the same contract `void execute()`.
 
-Vì vậy quy tắc “đúng một abstract method” là cách nhớ ngắn gọn; khi có kế thừa, cần nhìn vào **các chữ ký trừu tượng độc lập** sau khi áp dụng quy tắc override, chứ không đơn thuần đếm các dòng `abstract` trên mọi interface cha. Những trường hợp nhiều khai báo cùng tên nhưng chữ ký không tương thích hoặc kiểu trả về không tương thích có thể làm interface không hợp lệ hay không còn functional.
+Therefore, the rule "exactly one abstract method" is a shorthand mnemonic; when inheritance is involved, you must look at **independent abstract signatures** after applying overriding rules, rather than merely counting `abstract` lines across all parent interfaces. Cases with multiple declarations sharing a name but having incompatible signatures or incompatible return types can make the interface invalid or no longer functional.
 
-### 2.5. Nhiều hợp đồng độc lập thì không thể là functional interface
+### 2.5. Multiple independent contracts cannot form a functional interface
 
 ~~~java
 interface InvalidAction {
@@ -121,47 +121,47 @@ interface InvalidAction {
 }
 ~~~
 
-`InvalidAction` có hai hành vi độc lập. Không thể viết một lambda để cung cấp đồng thời cả `start` và `stop`. Nếu thêm `@FunctionalInterface` vào interface trên, trình biên dịch báo lỗi ở khai báo annotation. Để dùng lambda, hãy thiết kế lại thành một SAM phản ánh đúng hành vi, hoặc giữ interface nhiều phương thức và triển khai bằng lớp thông thường.
+`InvalidAction` has two independent behaviors. You cannot write a single lambda to supply both `start` and `stop` at once. If you add `@FunctionalInterface` to the interface above, the compiler reports an error at the annotation declaration. To use a lambda, redesign it into a single SAM that accurately reflects the behavior, or keep the multi-method interface and implement it with a regular class.
 
-## 3. Functional descriptor gồm những gì?
+## 3. What does a functional descriptor include?
 
-Với functional interface, function type/descriptor mô tả các thành phần sau:
+For a functional interface, the function type/descriptor describes the following components:
 
-1. **Số lượng và kiểu tham số** mà lambda nhận.
-2. **Kiểu kết quả**: `void`, primitive hoặc reference type; thân lambda phải tương thích.
-3. **Danh sách checked exception cho phép** từ phương thức chức năng (theo quy tắc `throws` và kế thừa). Lambda không được tự ý ném checked exception rộng hơn hợp đồng.
-4. **Thông tin generic/type parameter** khi kiểu đích hoặc chữ ký SAM có tham số kiểu. Việc thay `T`, `R` bằng kiểu cụ thể có thể làm descriptor tại nơi sử dụng cụ thể hơn.
+1. **The number and types of parameters** that the lambda accepts.
+2. **The result type**: `void`, primitive, or reference type; the lambda body must be compatible.
+3. **The list of permitted checked exceptions** from the functional method (according to `throws` and inheritance rules). A lambda cannot arbitrarily throw checked exceptions broader than the contract.
+4. **Generic/type parameter information** when the target type or SAM signature has type parameters. Substituting `T`, `R` with concrete types can make the descriptor at the call site more specific.
 
-Bảng đối chiếu những interface vẫn dùng rộng rãi:
+Comparison table of widely used interfaces:
 
-| Kiểu đích | SAM | Descriptor dễ đọc | Ý nghĩa |
+| Target type | SAM | Human-readable descriptor | Meaning |
 | --- | --- | --- | --- |
-| `Runnable` | `void run()` | `() -> void` | Hành động không nhận tham số |
-| `Supplier<String>` | `String get()` | `() -> String` | Tạo/cung cấp chuỗi |
-| `Consumer<String>` | `void accept(String)` | `(String) -> void` | Tiêu thụ chuỗi |
-| `Predicate<String>` | `boolean test(String)` | `(String) -> boolean` | Điều kiện |
-| `Function<String,Integer>` | `Integer apply(String)` | `(String) -> Integer` | Ánh xạ |
-| `BiFunction<Integer,Integer,Integer>` | `Integer apply(Integer,Integer)` | `(Integer,Integer) -> Integer` | Kết hợp hai giá trị |
-| `Comparator<String>` | `int compare(String,String)` | `(String,String) -> int` | Quy tắc thứ tự |
-| `IntUnaryOperator` | `int applyAsInt(int)` | `(int) -> int` | Biến đổi `int` không boxing |
-| `Callable<String>` | `String call() throws Exception` | `() -> String`, cho phép `Exception` | Tác vụ trả kết quả |
+| `Runnable` | `void run()` | `() -> void` | Action taking no parameters |
+| `Supplier<String>` | `String get()` | `() -> String` | Creates/provides a string |
+| `Consumer<String>` | `void accept(String)` | `(String) -> void` | Consumes a string |
+| `Predicate<String>` | `boolean test(String)` | `(String) -> boolean` | Condition |
+| `Function<String,Integer>` | `Integer apply(String)` | `(String) -> Integer` | Mapping |
+| `BiFunction<Integer,Integer,Integer>` | `Integer apply(Integer,Integer)` | `(Integer,Integer) -> Integer` | Combines two values |
+| `Comparator<String>` | `int compare(String,String)` | `(String,String) -> int` | Ordering rule |
+| `IntUnaryOperator` | `int applyAsInt(int)` | `(int) -> int` | Transforms `int` without boxing |
+| `Callable<String>` | `String call() throws Exception` | `() -> String`, allows `Exception` | Task returning a result |
 
-**Chú ý**: `Comparator<T>` có thêm các phương thức mặc định/static và công khai `equals(Object)` nhưng SAM vẫn là `compare(T,T)`. `Callable<V>` có chữ ký `throws Exception`; không nên suy diễn rằng mọi `Supplier<V>` hay `Runnable` cũng cho phép ném checked exception.
+**Note**: `Comparator<T>` has additional default/static methods and publicly declares `equals(Object)`, yet its SAM is still `compare(T,T)`. `Callable<V>` has the signature `throws Exception`; do not infer that every `Supplier<V>` or `Runnable` also permits throwing checked exceptions.
 
-### Generic thay đổi kiểu descriptor tại nơi dùng
+### Generics change the descriptor type at the use site
 
 ~~~java
 java.util.function.Function<String, Integer> length = String::length;
 java.util.function.Function<Integer, String> stringify = Object::toString;
 ~~~
 
-Với `Function<T,R>`, SAM được khai báo ở mức tổng quát là `R apply(T value)`. Khi chọn `Function<String,Integer>`, đầu vào là `String` và kết quả là `Integer`. Method reference `String::length` trả primitive `int`, được **boxing** thành `Integer` theo ngữ cảnh. Tương tự, `Object::toString` ở đây có thể được áp dụng trên đối số `Integer` rồi trả `String`.
+For `Function<T,R>`, the SAM is declared generically as `R apply(T value)`. When choosing `Function<String,Integer>`, the input is `String` and the result is `Integer`. The method reference `String::length` returns primitive `int`, which is **boxed** into `Integer` according to context. Similarly, `Object::toString` here can be applied to an `Integer` argument and return a `String`.
 
-Generic là cơ chế kiểm tra kiểu ở thời điểm biên dịch; lambda không đòi bạn viết một phiên bản riêng cho từng kiểu khi API được tham số hóa thích hợp.
+Generics are a compile-time type-checking mechanism; lambdas do not require you to write a separate version for each type when the API is properly parameterized.
 
-## 4. Ví dụ Java chạy được: nhận diện SAM, `default`, `static` và `Object`
+## 4. Runnable Java example: identifying SAM, `default`, `static`, and `Object`
 
-Tạo tệp **SamDescriptorDemo.java**:
+Create the file **SamDescriptorDemo.java**:
 
 ~~~java
 public class SamDescriptorDemo {
@@ -170,7 +170,7 @@ public class SamDescriptorDemo {
     interface StringRule {
         boolean check(String text); // SAM
 
-        boolean equals(Object other); // Không tính thêm SAM
+        boolean equals(Object other); // Does not count as an extra SAM
 
         default String label() {
             return "rule";
@@ -198,14 +198,14 @@ public class SamDescriptorDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+ (toàn bộ cấu trúc trong ví dụ tương thích Java 8):
+Compile/run with JDK 17+ (all constructs in this example are Java 8-compatible):
 
 ~~~bash
 javac SamDescriptorDemo.java
 java SamDescriptorDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 true
@@ -215,17 +215,17 @@ rule
 SAM
 ~~~
 
-Giải thích:
+Explanation:
 
-- `StringRule` có SAM `boolean check(String)`; `equals(Object)` tương ứng với `Object.equals` không tạo thêm hợp đồng chức năng.
-- `label()` đã được cài bằng `default`, còn `kind()` là `static`, vì thế cả hai không ngăn việc dùng lambda.
-- Hai lambda có cùng descriptor `(String) -> boolean` nhưng cài **hai quy tắc khác nhau**: kiểm tra hậu tố và kiểm tra độ dài.
-- `suffix` là biến local được capture. Nó effectively final vì không bị gán lại. Capture không đổi descriptor: `StringRule.check` vẫn chỉ nhận đúng một tham số `String`.
-- `"Example"` có 7 ký tự, nhỏ hơn 8, nên dòng thứ ba là `false`.
+- `StringRule` has the SAM `boolean check(String)`; `equals(Object)` corresponds to `Object.equals` and does not create an extra functional contract.
+- `label()` is implemented with `default`, and `kind()` is `static`, so neither prevents using a lambda.
+- Both lambdas have the same descriptor `(String) -> boolean` but implement **two different rules**: suffix check and length check.
+- `suffix` is a captured local variable. It is effectively final because it is never reassigned. Capturing does not change the descriptor: `StringRule.check` still accepts only one `String` parameter.
+- `"Example"` has 7 characters, which is less than 8, so the third line is `false`.
 
-## 5. Descriptor quyết định lambda hợp lệ ra sao?
+## 5. How does a descriptor determine whether a lambda is valid?
 
-Java kiểm tra lambda dựa trên **target type** là một functional interface, không dựa vào hình dạng văn bản của lambda một cách độc lập.
+Java checks a lambda based on a **target type** that is a functional interface, not based on the textual shape of the lambda in isolation.
 
 ~~~java
 java.util.function.Predicate<String> nonEmpty =
@@ -238,63 +238,63 @@ java.util.function.IntUnaryOperator doubleIt =
         value -> value * 2;
 ~~~
 
-Trong ba phép gán:
+In these three assignments:
 
-- `Predicate<String>` yêu cầu một `String` và trả `boolean`.
-- `Consumer<String>` yêu cầu một `String` và trả `void`; phần thân là một lời gọi phương thức, phù hợp lambda thân biểu thức dạng *statement expression*.
-- `IntUnaryOperator` yêu cầu một `int` và trả `int`.
+- `Predicate<String>` requires a `String` and returns `boolean`.
+- `Consumer<String>` requires a `String` and returns `void`; the body is a method invocation, which fits an expression-bodied lambda in *statement expression* form.
+- `IntUnaryOperator` requires an `int` and returns `int`.
 
-### 5.1. Suy luận kiểu tham số
+### 5.1. Parameter type inference
 
-Vì kiểu đích đã rõ, có thể viết `s -> s.length()` thay vì `(String s) -> s.length()` trong ngữ cảnh đích `ToIntFunction<String>`.
+Because the target type is already known, you can write `s -> s.length()` instead of `(String s) -> s.length()` in the target context of `ToIntFunction<String>`.
 
 ~~~java
 java.util.function.ToIntFunction<String> size = s -> s.length();
 ~~~
 
-Dù không ghi `String` trong lambda, Java vẫn biết `s` là `String` từ descriptor. Khi cần, có thể khai báo kiểu tham số tường minh:
+Even without writing `String` in the lambda, Java knows `s` is a `String` from the descriptor. When needed, you can declare parameter types explicitly:
 
 ~~~java
 java.util.function.ToIntFunction<String> size =
         (String s) -> s.length();
 ~~~
 
-Trong một danh sách tham số lambda, không trộn tùy tiện tham số có kiểu khai báo tường minh với tham số suy luận kiểu; dùng một cách nhất quán và để trình biên dịch kiểm tra.
+Within a lambda parameter list, do not arbitrarily mix parameters with explicitly declared types and type-inferred parameters; use one style consistently and let the compiler check it.
 
-### 5.2. Kiểu kết quả và `void`
+### 5.2. Result types and `void`
 
-Những đoạn sau **cố ý không biên dịch** (đặt độc lập trong phương thức để minh họa lỗi):
+The following snippets **intentionally fail to compile** (placed standalone inside a method to illustrate errors):
 
 ~~~java
 java.util.function.Predicate<String> p = s -> s.length();
-// Sai: int không chuyển thành boolean
+// Error: int cannot be converted to boolean
 
 java.util.function.Supplier<Integer> number = () -> "one";
-// Sai: String không thể là Integer
+// Error: String cannot be an Integer
 
 Runnable task = () -> 42;
-// Sai: literal 42 không phải thân lambda phù hợp void
+// Error: literal 42 is not a void-compatible lambda body
 ~~~
 
-Với SAM trả `void`, lambda có thể có thân khối không `return` giá trị hoặc biểu thức là statement expression (như lời gọi phương thức). Với SAM trả kết quả, mỗi đường đi hoàn tất bình thường qua thân khối phải cung cấp kết quả đúng kiểu theo quy tắc Java; với thân biểu thức, giá trị biểu thức phải tương thích kiểu trả về.
+For a SAM returning `void`, a lambda may have a block body that does not `return` a value or an expression that is a statement expression (such as a method invocation). For a SAM returning a value, every normal completion path through a block body must supply a result of the right type according to Java rules; for an expression body, the expression's value must be compatible with the return type.
 
-### 5.3. Khi không có kiểu đích
+### 5.3. When there is no target type
 
 ~~~java
-var operation = x -> x + 1; // Cố ý không biên dịch
+var operation = x -> x + 1; // Intentionally fails to compile
 ~~~
 
-Lambda không có kiểu độc lập để Java tự suy ra chỉ từ `x -> x + 1`. Cần chỉ rõ functional interface:
+A lambda has no standalone type for Java to infer solely from `x -> x + 1`. You must specify a functional interface:
 
 ~~~java
 java.util.function.IntUnaryOperator operation = x -> x + 1;
 ~~~
 
-Tương tự, không thể gán trực tiếp một lambda “trần” vào `Object`. Có thể truyền lambda vào lời gọi phương thức có tham số kiểu functional interface, gán cho biến có kiểu functional interface hoặc ép kiểu lambda sang functional interface để cung cấp target type. Đây là một trong những vai trò thực tế quan trọng nhất của descriptor.
+Similarly, you cannot assign a "bare" lambda directly to `Object`. You can pass a lambda into a method call with a functional-interface parameter, assign it to a variable with a functional-interface type, or cast the lambda to a functional interface to supply the target type. This is one of the most important practical roles of the descriptor.
 
-## 6. Ví dụ Java chạy được: cùng cú pháp, descriptor khác nhau
+## 6. Runnable Java example: same syntax, different descriptors
 
-Tạo tệp **DescriptorTargetDemo.java**:
+Create the file **DescriptorTargetDemo.java**:
 
 ~~~java
 import java.util.function.Consumer;
@@ -333,7 +333,7 @@ public class DescriptorTargetDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac DescriptorTargetDemo.java
@@ -350,19 +350,19 @@ Java
 hello
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `Converter<T,R>` tự định nghĩa có SAM `R convert(T)`. Đối với `Converter<String,Integer>`, descriptor áp dụng tại đây là `(String) -> Integer`. Method reference `String::length` tương thích nhờ boxing `int` thành `Integer`.
-2. Với `Converter<String,String>`, method reference `String::trim` phù hợp descriptor `(String) -> String`.
-3. `Function<String,Integer>` tiếp nhận `Integer::parseInt`. Phương thức `parseInt` trả `int`, được boxing; trong `parse.apply("21") + 1`, `Integer` lại được unboxing để thực hiện phép cộng.
-4. `IntUnaryOperator` dùng `int` ở cả đầu vào/đầu ra nên tránh boxing cho thao tác số học này.
-5. `Supplier<String>` có descriptor `() -> String`; `Consumer<String>` có descriptor `(String) -> void`. Hai hành vi được kết hợp ở nơi gọi bằng `show.accept(greeting.get())`.
+1. The custom `Converter<T,R>` has the SAM `R convert(T)`. For `Converter<String,Integer>`, the descriptor applied here is `(String) -> Integer`. The method reference `String::length` is compatible thanks to boxing `int` into `Integer`.
+2. For `Converter<String,String>`, the method reference `String::trim` matches the descriptor `(String) -> String`.
+3. `Function<String,Integer>` accepts `Integer::parseInt`. The `parseInt` method returns `int`, which is boxed; in `parse.apply("21") + 1`, `Integer` is unboxed again to perform addition.
+4. `IntUnaryOperator` uses `int` for both input and output, avoiding boxing for this arithmetic operation.
+5. `Supplier<String>` has the descriptor `() -> String`; `Consumer<String>` has the descriptor `(String) -> void`. The two behaviors are combined at the call site via `show.accept(greeting.get())`.
 
-**Lưu ý:** cú pháp `String::length`, `String::trim` và `Integer::parseInt` không quyết định kiểu đích một cách độc lập; compiler so khớp method reference với descriptor ở vị trí sử dụng. Một method reference có thể không phù hợp với một SAM khác dù tên phương thức giống nhau.
+**Note:** the syntax `String::length`, `String::trim`, and `Integer::parseInt` does not determine the target type independently; the compiler matches the method reference against the descriptor at the use site. A method reference may not fit a different SAM even if the method name is the same.
 
-## 7. Checked exception là một phần của hợp đồng
+## 7. Checked exceptions are part of the contract
 
-Giả sử muốn truyền hành vi đọc dữ liệu có thể ném `IOException`.
+Suppose you want to pass a data-reading behavior that can throw `IOException`.
 
 ~~~java
 @FunctionalInterface
@@ -371,7 +371,7 @@ interface TextLoader {
 }
 ~~~
 
-Descriptor của `TextLoader` không chỉ nói `() -> String`; nó còn **cho phép `IOException`** khi hành vi được gọi.
+The descriptor of `TextLoader` does not merely say `() -> String`; it also **permits `IOException`** when the behavior is invoked.
 
 ~~~java
 TextLoader loader = () -> {
@@ -379,19 +379,19 @@ TextLoader loader = () -> {
 };
 ~~~
 
-Hai đoạn trên là **mảnh mã minh họa**, cần đặt trong lớp/phương thức thích hợp để chạy. Chúng hợp lệ vì SAM khai báo `throws IOException`. Ở phía gọi, phương thức `loader.load()` vẫn phải được xử lý bằng `try/catch` hoặc khai báo `throws`.
+The two snippets above are **illustrative snippets**, which must be placed inside an appropriate class/method to run. They are valid because the SAM declares `throws IOException`. On the caller side, `loader.load()` must still be handled with `try/catch` or declared with `throws`.
 
-Ngược lại, các SAM chuẩn như `Supplier.get()`, `Function.apply()`, `Predicate.test()`, `Runnable.run()` **không khai báo checked exception**. Không thể đưa trực tiếp lambda ném `IOException` chưa xử lý vào chúng. Cần xử lý lỗi trong callback hoặc định nghĩa interface có hợp đồng `throws` phù hợp. `Callable<V>.call()` cho phép `throws Exception` nhưng là hợp đồng tác vụ trả kết quả; không nên dùng `Callable` chỉ để né thiết kế lỗi của một API hoàn toàn khác.
+Conversely, standard SAMs such as `Supplier.get()`, `Function.apply()`, `Predicate.test()`, and `Runnable.run()` **do not declare checked exceptions**. You cannot directly pass a lambda that throws an unhandled `IOException` into them. You must handle the error inside the callback or define an interface with an appropriate `throws` contract. `Callable<V>.call()` allows `throws Exception`, but it is a contract for a value-returning task; you should not use `Callable` merely to bypass error design in an unrelated API.
 
-**Phân biệt:** unchecked exception (`RuntimeException` và các lớp con) không bị áp cùng hạn chế khai báo `throws` như checked exception. Tuy vậy, API vẫn phải làm rõ cách xử lý/thông báo lỗi callback.
+**Distinction:** unchecked exceptions (`RuntimeException` and its subclasses) are not subject to the same `throws` declaration restrictions as checked exceptions. Even so, the API should still clarify how callback errors are handled or reported.
 
-## 8. Kế thừa, override-equivalent và các trường hợp cần thận trọng
+## 8. Inheritance, override-equivalence, and cases requiring caution
 
-Ở những trường hợp kế thừa phức tạp, Java xem xét tập abstract method sau khi loại những chữ ký tương ứng với public instance method của `Object`. Một phương thức có thể đóng vai trò đại diện cho toàn bộ hợp đồng nếu chữ ký của nó **subsignature** với các phương thức còn lại và kiểu trả về **return-type-substitutable** theo quy tắc ngôn ngữ.
+In complex inheritance cases, Java evaluates the set of abstract methods after excluding signatures that correspond to public instance methods of `Object`. One method can represent the entire contract if its signature is a **subsignature** of the remaining methods and its return type is **return-type-substitutable** according to the language rules.
 
-Không cần thuộc lòng các quy tắc này để sử dụng `Predicate` hoặc `Function` hàng ngày, nhưng cần biết chúng để hiểu vì sao **hai khai báo** không nhất thiết có nghĩa là hai SAM, và vì sao một số cách kết hợp interface không hợp lệ.
+You do not need to memorize these rules for daily use of `Predicate` or `Function`, but you should know them to understand why **two declarations** do not necessarily mean two SAMs, and why certain interface combinations are invalid.
 
-Ví dụ thêm về kiểu trả về hiệp biến (*covariant return*):
+Additional example of *covariant return* types:
 
 ~~~java
 interface HasValue {
@@ -407,13 +407,13 @@ interface IntegerValueSource extends HasValue, HasIntegerValue {
 }
 ~~~
 
-`Integer` là kiểu con của `Number`; hai hợp đồng có cùng tên/danh sách tham số và kiểu trả về tương thích, nên có thể được thỏa bằng một cài đặt trả `Integer`. Đối với một API public, nên giữ hợp đồng rõ ràng: nếu cấu trúc kế thừa quá phức tạp, việc khai báo lại SAM rõ kiểu trả về hoặc đơn giản hóa interface thường giúp mã dễ đọc hơn.
+`Integer` is a subtype of `Number`; the two contracts share the same name/parameter list and have compatible return types, so they can be satisfied by a single implementation returning `Integer`. For a public API, keep contracts clear: if an inheritance hierarchy is overly complex, redeclaring the SAM with a clear return type or simplifying the interface often makes the code more readable.
 
-Nếu thêm vào interface một abstract method hoàn toàn mới, chẳng hạn `void reset()`, annotation `@FunctionalInterface` sẽ báo lỗi. Không nên loại bỏ annotation để “sửa” lỗi; vấn đề thực tế là giao diện đã không còn biểu diễn một hành vi đơn lẻ thích hợp cho lambda.
+If a brand-new abstract method is added to an interface, such as `void reset()`, the `@FunctionalInterface` annotation will report an error. Do not remove the annotation to "fix" the error; the real problem is that the interface no longer represents a single behavior suitable for a lambda.
 
-## 9. Descriptor gắn với target typing và overload
+## 9. Descriptors tied to target typing and overloading
 
-Phương thức nhận lambda thường khai báo tham số bằng functional interface:
+Methods that accept lambdas typically declare their parameters using functional interfaces:
 
 ~~~java
 static void process(java.util.function.Predicate<String> rule) {
@@ -421,69 +421,69 @@ static void process(java.util.function.Predicate<String> rule) {
 }
 ~~~
 
-Lời gọi (minh họa đặt trong lớp/phương thức thích hợp):
+Invocation (illustrative, placed inside an appropriate class/method):
 
 ~~~java
 process(text -> text.length() == 4); // true
 ~~~
 
-Kiểu tham số của `process` định hướng Java rằng `text` là `String` và kết quả phải là `boolean`.
+The parameter type of `process` guides Java to infer that `text` is `String` and the result must be `boolean`.
 
-Tuy nhiên, overload có thể gây mơ hồ. Ví dụ giả sử có hai overload:
+However, overloading can introduce ambiguity. Suppose there are two overloads:
 
 ~~~java
 static void fetch(java.util.function.Supplier<String> source) {}
 static void fetch(java.util.concurrent.Callable<String> source) {}
 ~~~
 
-Lời gọi sau (minh họa lỗi) không đủ thông tin để chọn một overload:
+The following call (illustrating an error) does not provide enough information to pick one overload:
 
 ~~~java
-fetch(() -> "data"); // Có thể mơ hồ giữa Supplier và Callable
+fetch(() -> "data"); // Ambiguous between Supplier and Callable
 ~~~
 
-Cách giải quyết là dùng tên API có nghĩa rõ ràng hoặc cung cấp target type trước:
+The solution is to use distinct, meaningful API names or supply the target type beforehand:
 
 ~~~java
 java.util.function.Supplier<String> source = () -> "data";
 fetch(source);
 ~~~
 
-Trong các mảnh mã trên, chỉ tiêu đề overload ở ví dụ tương ứng mới cần được định nghĩa để biên dịch; chúng không phải chương trình hoàn chỉnh. Bài học thiết kế là **không nên overload cùng tên nhiều lần chỉ khác những functional interface có descriptor tương tự** nếu người gọi sẽ thường truyền lambda trần.
+In the snippets above, only the overload headers in the respective example need to be defined to compile; they are not complete programs. The design lesson is **not to overload the same method name multiple times differing only by functional interfaces with similar descriptors** if callers will frequently pass bare lambdas.
 
-## 10. Method reference cũng phải khớp descriptor
+## 10. Method references must also match the descriptor
 
-Method reference là cách viết ngắn cho việc chuyển lời gọi tới phương thức hoặc constructor đã có. Nó cũng cần target type là một functional interface:
+A method reference is shorthand for forwarding a call to an existing method or constructor. It also requires a functional interface target type:
 
-| Dạng | Ví dụ | Kiểu đích thường gặp |
+| Form | Example | Common target type |
 | --- | --- | --- |
-| Phương thức static | `Integer::parseInt` | `Function<String,Integer>` |
-| Phương thức instance của một đối tượng cụ thể | `System.out::println` | `Consumer<String>` |
-| Phương thức instance của đối tượng sẽ nhận lúc gọi | `String::length` | `ToIntFunction<String>` |
+| Static method | `Integer::parseInt` | `Function<String,Integer>` |
+| Instance method of a specific object | `System.out::println` | `Consumer<String>` |
+| Instance method of an object received at call time | `String::length` | `ToIntFunction<String>` |
 | Constructor | `java.util.ArrayList<String>::new` | `Supplier<java.util.List<String>>` |
 
-Lưu ý hai trường hợp instance khác nhau:
+Note the two different instance cases:
 
-- `object::method` sử dụng đối tượng receiver đã có khi tạo method reference.
-- `Type::instanceMethod` sử dụng một tham số của descriptor làm receiver. Ví dụ `String::length` phù hợp `ToIntFunction<String>` vì nó có thể hiểu là `s -> s.length()`.
+- `object::method` uses a receiver object that already exists when the method reference is created.
+- `Type::instanceMethod` uses a parameter of the descriptor as the receiver. For example, `String::length` fits `ToIntFunction<String>` because it can be understood as `s -> s.length()`.
 
-Không phải mọi method reference đều đơn giản hơn lambda. Khi cần biến đổi thêm dữ liệu trước khi gọi hoặc khi dạng tham chiếu làm người đọc khó suy luận về receiver, lambda có tên tham số tường minh có thể rõ hơn.
+Not every method reference is simpler than a lambda. When additional data transformation is needed before calling, or when the reference form makes it hard for readers to deduce the receiver, a lambda with explicit parameter names may be clearer.
 
-## 11. Những nhầm lẫn và lỗi thường gặp
+## 11. Common confusions and mistakes
 
-1. **“SAM bằng một dòng abstract khai báo trong interface.”** Cần tính cả kế thừa, chữ ký override-equivalent và loại các public method tương ứng của `Object`. `default`/`static` không thêm abstract contract.
-2. **“Không có `@FunctionalInterface` thì không thể dùng lambda.”** Annotation chỉ thêm kiểm tra compile-time; interface thực sự hợp lệ vẫn dùng được dù không ghi annotation.
-3. **“Descriptor là tên method hoặc tên interface.”** Descriptor mô tả tham số, kiểu trả về, checked exception và generic trong function type; tên method hỗ trợ khai báo SAM, nhưng kiểu lambda phải được suy ra từ target interface.
-4. **“Cứ cùng số tham số là lambda hợp lệ.”** Kiểu tham số, kiểu trả về và kiểm tra exception đều phải khớp.
-5. **“Lambda tạo ra là chạy ngay.”** SAM cho biết hình dạng lời gọi, không quy định callback chạy lúc nào, mấy lần, có bất đồng bộ hay không.
-6. **“Lambda có thể được suy ra kiểu chỉ từ cú pháp.”** Không thể viết `var f = x -> x + 1` nếu không có target type.
-7. **“Function trả `Integer` thì không dùng được method trả `int`.”** Boxing/unboxing có thể làm tương thích, nhưng cũng có chi phí cần cân nhắc nếu xử lý dữ liệu số quy mô lớn.
-8. **“Có `throws` ở thân lambda là có thể ném checked exception ra ngoài.”** Phải xem descriptor có cho phép checked exception đó hay không và caller phải xử lý theo hợp đồng SAM.
-9. **“Nhiều overload nhận lambda luôn tốt.”** Các descriptor gần nhau có thể gây lời gọi mơ hồ; API thường rõ hơn nếu dùng tên khác hoặc mục đích hành vi khác nhau.
+1. **"SAM equals a single abstract declaration line written in the interface."** You must account for inheritance, override-equivalent signatures, and excluding matching `Object` public methods. `default`/`static` methods do not add abstract contracts.
+2. **"Without `@FunctionalInterface`, you cannot use a lambda."** The annotation only adds compile-time checking; any genuinely valid interface still works without the annotation.
+3. **"A descriptor is a method name or an interface name."** A descriptor describes parameters, return type, checked exceptions, and generics in the function type; the method name supports declaring the SAM, while the lambda's type must be inferred from the target interface.
+4. **"As long as the parameter count matches, the lambda is valid."** Parameter types, return type, and exception checks must all match.
+5. **"Once created, a lambda runs immediately."** The SAM specifies the call shape, not when the callback runs, how many times it runs, or whether it runs asynchronously.
+6. **"A lambda's type can be inferred purely from its syntax."** You cannot write `var f = x -> x + 1` without a target type.
+7. **"A `Function` returning `Integer` cannot use a method returning `int`."** Boxing/unboxing can make them compatible, though it carries a cost to consider when processing large-scale numeric data.
+8. **"Having `throws` in a lambda body lets it throw checked exceptions outward."** You must check whether the descriptor permits that checked exception and the caller must handle it according to the SAM contract.
+9. **"More overloads accepting lambdas is always better."** Similar descriptors can cause ambiguous calls; APIs are usually clearer with distinct names or distinct behavioral purposes.
 
-## 12. Bài tập tự luyện
+## 12. Practice exercises
 
-**Bài 1 — Xác định SAM.** Với interface sau, hãy ghi SAM và descriptor, giải thích vì sao `reset` không thêm abstract method:
+**Exercise 1 — Identify the SAM.** For the following interface, state the SAM and descriptor, and explain why `reset` does not add an abstract method:
 
 ~~~java
 @FunctionalInterface
@@ -502,11 +502,11 @@ interface Formatter {
 }
 ~~~
 
-Đáp án đối chiếu: SAM là `format(String)`, descriptor `(String) -> String`. `reset` có thân `default`, `identity` là `static`, `equals(Object)` tương ứng public instance method của `Object`.
+Reference answer: The SAM is `format(String)`, descriptor `(String) -> String`. `reset` has a `default` body, `identity` is `static`, and `equals(Object)` corresponds to a public instance method of `Object`.
 
-**Bài 2 — Chọn interface chuẩn.** Với từng hành vi, chọn một functional interface có sẵn và viết lambda phù hợp: (a) kiểm tra `Integer` dương; (b) chuyển `String` thành độ dài `int`; (c) in một `String`; (d) tạo một `String` không nhận tham số. So sánh `ToIntFunction<String>` với `Function<String,Integer>` về boxing.
+**Exercise 2 — Choose standard interfaces.** For each behavior, pick a built-in functional interface and write a matching lambda: (a) check whether an `Integer` is positive; (b) convert a `String` to its `int` length; (c) print a `String`; (d) create a `String` taking no parameters. Compare `ToIntFunction<String>` with `Function<String,Integer>` regarding boxing.
 
-**Bài 3 — Phát hiện lỗi biên dịch.** Giải thích vì sao ba lời gán này không hợp lệ:
+**Exercise 3 — Spot compile errors.** Explain why these three assignments are invalid:
 
 ~~~java
 java.util.function.Predicate<String> a = s -> s.length();
@@ -514,14 +514,14 @@ java.util.function.Supplier<Integer> b = () -> "abc";
 java.util.function.Consumer<String> c = s -> { return s; };
 ~~~
 
-Đối chiếu: `a` trả `int` thay vì `boolean`; `b` trả `String` thay vì `Integer`; `c` cố trả một `String` trong SAM `void`.
+Reference answer: `a` returns `int` instead of `boolean`; `b` returns `String` instead of `Integer`; `c` attempts to return a `String` inside a `void` SAM.
 
-**Bài 4 — Thiết kế interface có checked exception.** Tạo `@FunctionalInterface interface FileLoader { String load() throws IOException; }`, cài một lambda đọc nội dung từ tệp bằng API `Files.readString(Path)` trên JDK 17+ và bắt `IOException` tại chỗ gọi. Giải thích vì sao đổi kiểu đích thành `Supplier<String>` buộc bạn xử lý exception trong lambda hoặc đổi thiết kế API. `Files.readString` là API từ Java 11, còn quy tắc descriptor là nền tảng Java 8 đến nay.
+**Exercise 4 — Design an interface with checked exceptions.** Create `@FunctionalInterface interface FileLoader { String load() throws IOException; }`, implement a lambda that reads file contents using `Files.readString(Path)` on JDK 17+, and catch `IOException` at the call site. Explain why changing the target type to `Supplier<String>` forces you to handle the exception inside the lambda or redesign the API. `Files.readString` is a Java 11 API, while descriptor rules are foundational from Java 8 onward.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **SAM** là hợp đồng abstract duy nhất của functional interface sau khi xét đúng quy tắc kế thừa, chữ ký và các phương thức `Object`. Annotation `@FunctionalInterface` giúp kiểm tra hợp đồng này khi biên dịch.
-- **Functional descriptor/function type** diễn tả số lượng/kiểu tham số, kết quả, checked exception và generic của SAM tại target type. Nó quyết định lambda và method reference có tương thích hay không.
-- `default` và `static` không làm phát sinh thêm SAM; hai khai báo kế thừa có thể cùng biểu diễn một hợp đồng khi override-equivalent và tương thích.
-- Java sử dụng **target typing**: lambda không phải một hàm độc lập tự suy ra mọi kiểu; interface đích cung cấp thông tin để trình biên dịch kiểm tra và suy luận.
-- Kiểu descriptor quy định **hình dạng lời gọi**, còn việc gọi lúc nào, bao nhiêu lần và trên luồng nào thuộc về API nhận callback. Những nguyên tắc này vẫn thiết yếu trong Java hiện đại và các API Stream, collection, callback, executor.
+- **SAM** is the single abstract contract of a functional interface after properly applying inheritance, signature, and `Object` method rules. The `@FunctionalInterface` annotation helps verify this contract at compile time.
+- **Functional descriptor/function type** expresses the parameter count/types, result, checked exceptions, and generics of the SAM at the target type. It determines whether lambdas and method references are compatible.
+- `default` and `static` do not introduce additional SAMs; two inherited declarations can represent the same contract when they are override-equivalent and compatible.
+- Java uses **target typing**: a lambda is not an independent function that infers all types on its own; the target interface supplies the information for the compiler to check and infer.
+- The descriptor type governs the **shape of the call**, whereas when it is called, how many times, and on which thread belong to the API accepting the callback. These principles remain essential in modern Java and in Stream, collection, callback, and executor APIs.

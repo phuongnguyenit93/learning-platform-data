@@ -1,29 +1,29 @@
-# External snippet với file: tách ví dụ khỏi comment tài liệu
+# External Snippets with file: Separating Examples from Documentation Comments
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-JEP 413 đưa thẻ `{@snippet ...}` vào Javadoc từ **JDK 18**. Tính năng này vẫn được hỗ trợ trên JDK hiện đại, giúp tài liệu API trình bày ví dụ mã rõ ràng, có thể chọn vùng và tái sử dụng. Khi nội dung dài, có cú pháp khó đặt trong comment hoặc cần được biên dịch/chạy như mã nguồn thật, **external snippet** là lựa chọn phù hợp.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. This feature continues to be supported on modern JDKs, helping API documentation present clear code examples with region selection and reuse. When content is long, contains syntax awkward inside comments, or needs to be compiled/run as real source code, an **external snippet** is the right choice.
 
-External snippet lấy nội dung từ một tệp riêng hoặc từ một lớp Java. Trong comment Javadoc, tác giả khai báo nguồn bằng thuộc tính `file` hoặc `class`. Nhờ vậy, comment mô tả API không phải chứa toàn bộ mã minh họa.
+External snippets pull content from a separate file or Java class. Inside the Javadoc comment, the author declares the source using the `file` or `class` attribute. That way, API documentation comments do not have to hold all illustrative code inline.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích external snippet và phân biệt với inline/hybrid snippet.
-- Tổ chức tệp trong thư mục `snippet-files` theo package chứa Javadoc.
-- Dùng `--snippet-path` khi muốn lưu ví dụ ở một thư mục riêng.
-- Chọn `file` cho tệp văn bản có cấu trúc và `class` cho nguồn Java.
-- Trích một phần tệp bằng `region` và markup comment.
-- Biên dịch/chạy ví dụ external riêng với việc tạo tài liệu Javadoc.
+- Explain external snippets and distinguish them from inline and hybrid snippets.
+- Organize files inside the `snippet-files` directory per package containing Javadoc.
+- Use `--snippet-path` when storing examples in a separate directory.
+- Choose `file` for structured text files and `class` for Java sources.
+- Extract part of a file using `region` and markup comments.
+- Compile and run external examples separately from Javadoc generation.
 
-Bài này nằm trong chương **Javadoc snippet** của module `JAVA_VERSION_JAVA18`. Mục tiêu của chương là hiểu các tính năng Java 18 vẫn hữu ích trên JDK hiện đại, trong đó có cách viết ví dụ API có thể kiểm chứng. External snippet là một phần của JEP 413, không phải API runtime mới.
+This lesson belongs to the **Javadoc snippet** chapter of module `JAVA_VERSION_JAVA18`. The chapter focuses on Java 18 features that remain useful on modern JDKs, including how to write verifiable API examples. External snippets are part of JEP 413, not a new runtime API.
 
-## 2. External snippet là gì?
+## 2. What Is an External Snippet?
 
-Một external snippet là nội dung của thẻ `{@snippet ...}` được lấy từ **một tệp hoặc một lớp Java riêng**. Trong comment tài liệu, thẻ chỉ tham chiếu đến nguồn:
+An external snippet is a `{@snippet ...}` tag whose content comes from a **separate file or Java class**. Inside the documentation comment, the tag merely references the source:
 
 ~~~java
 /**
- * Ví dụ sử dụng:
+ * Usage example:
  *
  * {@snippet file="OrderExamples.java"}
  */
@@ -31,51 +31,51 @@ public class OrderService {
 }
 ~~~
 
-Không có dấu hai chấm, dòng mới mở đầu phần thân hoặc nội dung mã inline trong thẻ. Standard Doclet tìm tệp được chỉ định, đọc nội dung và tạo khối mã trong trang HTML.
+There is no colon, body-starting newline, or inline code inside the tag. The Standard Doclet locates the specified file, reads its contents, and generates the code block in the HTML page.
 
-External snippet có các đặc điểm:
+External snippets have these characteristics:
 
-- Nội dung được lưu độc lập với comment Javadoc.
-- Có thể chứa nhiều dòng, block comment `/* ... */`, string literal hoặc ký tự mà inline snippet không thể biểu diễn an toàn trong traditional comment.
-- Một tệp có thể chứa nhiều vùng, mỗi vùng được tham chiếu bởi một thẻ snippet khác nhau.
-- Có thể chứa Java source hoặc dạng văn bản có cấu trúc khác như Properties, JSON, XML hay HTML.
-- Có thể được biên dịch và chạy riêng nếu tệp chứa mã nguồn thực thi phù hợp.
+- Content is stored independently of the Javadoc comment.
+- Can contain many lines, `/* ... */` block comments, string literals, or characters that inline snippets cannot safely represent in traditional comments.
+- One file can hold multiple regions, each referenced by a different snippet tag.
+- Can contain Java source or other structured text such as Properties, JSON, XML, or HTML.
+- Can be compiled and run separately if the file contains suitable executable source code.
 
-Standard Doclet không biên dịch hoặc chạy snippet khi tạo Javadoc. Việc tách mã ra tệp ngoài giúp các công cụ build và test thông thường có thể kiểm tra ví dụ dễ hơn.
+The Standard Doclet does not compile or run snippets when generating Javadoc. Moving code into external files makes it easier for standard build and test tools to verify examples.
 
-## 3. Vì sao nên tách ví dụ khỏi comment tài liệu?
+## 3. Why Separate Examples from Documentation Comments?
 
-Inline snippet tiện cho đoạn mã ngắn, nhưng có những giới hạn do nội dung nằm bên trong comment `/** ... */`:
+Inline snippets are convenient for short code fragments, but suffer limitations because content lives inside a `/** ... */` comment:
 
-- Không thể chứa chuỗi `*/` vì cặp ký tự này kết thúc comment bên ngoài.
-- Unicode escape trong mã nguồn được xử lý trước khi Javadoc đọc comment.
-- Dấu ngoặc nhọn trong nội dung inline phải cân bằng và lồng đúng thứ tự.
+- Cannot contain the sequence `*/`, because that pair closes the outer comment.
+- Unicode escapes in source code are translated before Javadoc reads the comment.
+- Curly braces inside inline content must be balanced and properly nested.
 
-Những giới hạn này gây khó khăn khi ví dụ cần:
+These limitations make inline snippets difficult when examples need:
 
-- Block comment Java.
-- Regex hoặc glob chứa chuỗi `*/`.
-- String literal, text block hoặc dữ liệu JSON có dấu ngoặc phức tạp.
-- Một lớp Java hoàn chỉnh có import, constructor, main và nhiều phương thức.
-- Nhiều vùng mã cần tái sử dụng ở các phần khác nhau của tài liệu.
+- Java block comments.
+- Regexes or globs containing `*/`.
+- String literals, text blocks, or JSON data with complex braces.
+- A complete Java class with imports, constructors, `main`, and multiple methods.
+- Multiple code regions reused across different parts of documentation.
 
-External snippet lấy nội dung từ tệp nằm ngoài comment bao quanh, nên không bị các giới hạn cú pháp inline nói trên. Ví dụ sau có thể đặt nguyên vẹn trong tệp riêng:
+External snippets read content from files outside the enclosing comment, avoiding those inline syntax limitations. The following example can live intact in a separate file:
 
 ~~~java
 String glob = "reports/*.csv";
 String regex = "a.*/b";
 
-/* Một block comment trong ví dụ. */
+/* A block comment inside the example. */
 System.out.println(regex);
 ~~~
 
-Trong inline snippet nằm trong traditional documentation comment, cặp `*/` sẽ đóng comment. Với external snippet, Javadoc đọc nội dung từ tệp riêng nên có thể trình bày nguyên vẹn các dòng đó.
+In an inline snippet inside a traditional documentation comment, `*/` would close the comment. With an external snippet, Javadoc reads the content from a separate file and can display those lines intact.
 
-## 4. Tổ chức thư mục snippet-files
+## 4. Organizing the snippet-files Directory
 
-Cách đơn giản nhất là đặt thư mục `snippet-files` bên cạnh mã nguồn package chứa comment có thẻ snippet.
+The simplest layout places a `snippet-files` directory alongside the package source containing the comment with the snippet tag.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/
@@ -88,33 +88,33 @@ src/
             └── response.json
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- `OrderService.java` chứa Javadoc có thẻ `{@snippet ...}`.
-- `snippet-files/` là thư mục chứa nguồn snippet cho package đó.
-- `OrderExamples.java` là ví dụ Java.
-- `OrderProperties.properties` là ví dụ cấu hình.
-- `samples/response.json` là tệp JSON nằm trong thư mục con của nguồn snippet.
+- `OrderService.java` contains Javadoc with `{@snippet ...}` tags.
+- `snippet-files/` holds snippet sources for that package.
+- `OrderExamples.java` is a Java example.
+- `OrderProperties.properties` is a configuration example.
+- `samples/response.json` is a JSON file inside a subdirectory of snippet sources.
 
-Standard Doclet tự tìm thư mục `snippet-files` theo package chứa thẻ. Với cấu trúc cục bộ như trên, thường **không cần** truyền thêm tùy chọn tìm kiếm khi chạy Javadoc.
+The Standard Doclet automatically searches `snippet-files` relative to the package containing the tag. With this local layout, you normally **do not** need to pass extra search options when running Javadoc.
 
-### Ví dụ comment tham chiếu tệp
+### Example Comment Referencing Files
 
-Trong `src/example/OrderService.java`:
+In `src/example/OrderService.java`:
 
 ~~~java
 package example;
 
 /**
- * Các ví dụ liên quan đến đơn hàng:
+ * Order-related examples:
  *
  * {@snippet file="OrderExamples.java"}
  *
- * Cấu hình mặc định:
+ * Default configuration:
  *
  * {@snippet file="OrderProperties.properties"}
  *
- * Phản hồi API:
+ * API response:
  *
  * {@snippet file="samples/response.json"}
  */
@@ -122,23 +122,23 @@ public class OrderService {
 }
 ~~~
 
-Đường dẫn trong thuộc tính `file` là đường dẫn tương đối từ thư mục snippet root tương ứng. Vì vậy:
+The path in the `file` attribute is relative to the corresponding snippet root directory. Thus:
 
-- `OrderExamples.java` trỏ đến `snippet-files/OrderExamples.java`.
-- `OrderProperties.properties` trỏ đến `snippet-files/OrderProperties.properties`.
-- `samples/response.json` trỏ đến `snippet-files/samples/response.json`.
+- `OrderExamples.java` points to `snippet-files/OrderExamples.java`.
+- `OrderProperties.properties` points to `snippet-files/OrderProperties.properties`.
+- `samples/response.json` points to `snippet-files/samples/response.json`.
 
-Không cần đưa tiền tố `snippet-files/` vào giá trị `file` khi dùng thư mục cục bộ theo package. Hãy dùng đường dẫn tương đối ngắn từ thư mục gốc snippet.
+Do not include the `snippet-files/` prefix in the `file` value when using the package-local folder. Use the short relative path from the snippet root.
 
-### Lưu ý với hệ thống build
+### Note on Build Systems
 
-Một số hệ thống build có thể hiểu nhầm thư mục `snippet-files` là một phần của package hierarchy hoặc đưa tệp trong đó vào tập nguồn Java chính. Đây là thư mục phụ dành cho nội dung snippet, không phải một package Java. Nếu công cụ build không xử lý đúng cấu trúc này, hãy chuyển các tệp snippet sang một thư mục riêng và cấu hình `--snippet-path`.
+Some build systems may mistake the `snippet-files` directory for part of the package hierarchy or include files inside it in the main Java compilation sources. It is an auxiliary folder for snippet content, not a Java package. If a build tool mishandles this layout, move snippet files into a separate directory and configure `--snippet-path`.
 
-## 5. Dùng --snippet-path cho thư mục ngoài package
+## 5. Using --snippet-path for Directories Outside Packages
 
-Khi muốn lưu ví dụ ở một vị trí riêng, không nằm trong package source, có thể truyền đường dẫn gốc bằng tùy chọn `--snippet-path` của lệnh `javadoc`.
+When storing examples in a separate location outside package sources, you can pass the root path using the `javadoc` command's `--snippet-path` option.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 project/
@@ -152,15 +152,15 @@ project/
         └── response.json
 ~~~
 
-Trong Javadoc, vẫn tham chiếu bằng đường dẫn tương đối từ thư mục được cấu hình:
+In Javadoc, still reference using relative paths from the configured root directory:
 
 ~~~java
 /**
- * Ví dụ tạo đơn hàng:
+ * Example creating an order:
  *
  * {@snippet file="OrderExamples.java" region=create-order}
  *
- * Cấu hình:
+ * Configuration:
  *
  * {@snippet file="OrderProperties.properties" region=server}
  */
@@ -168,66 +168,66 @@ public class OrderService {
 }
 ~~~
 
-Chạy Javadoc từ thư mục gốc dự án:
+Run Javadoc from the project root directory:
 
 ~~~sh
 javadoc --snippet-path snippets -d build/docs -sourcepath src example
 ~~~
 
-Tùy chọn `--snippet-path snippets` cho Standard Doclet biết nơi tìm các tệp external. Giá trị `file` vẫn là đường dẫn tương đối bên trong thư mục gốc đó.
+The `--snippet-path snippets` option tells the Standard Doclet where to look for external files. The `file` value remains a relative path inside that root directory.
 
-Có thể chỉ định nhiều đường dẫn snippet theo cú pháp tùy chọn của Javadoc, phân cách bằng dấu phân tách đường dẫn của hệ điều hành. Trên Windows, dấu phân tách thường là dấu chấm phẩy; trên Linux/macOS thường là dấu hai chấm. Khi cấu hình build đa nền tảng, nên để build tool xử lý danh sách đường dẫn thay vì hard-code dấu phân cách.
+You can specify multiple snippet paths according to Javadoc option syntax, separated by the OS path separator. On Windows, the separator is typically a semicolon; on Linux/macOS, typically a colon. In cross-platform build configurations, let the build tool manage path lists instead of hardcoding separators.
 
-**Không nên dùng đường dẫn tuyệt đối gắn với máy cá nhân** trong thuộc tính `file`. Đường dẫn tương đối trong `snippet-files` hoặc `--snippet-path` giúp tài liệu có thể được sinh lại trên máy khác và trong CI.
+**Do not use machine-specific absolute paths** in the `file` attribute. Relative paths inside `snippet-files` or `--snippet-path` keep documentation reproducible on other machines and in CI.
 
-## 6. Chọn file hay class?
+## 6. Choosing file or class?
 
-Có hai cách chỉ định nguồn external:
+There are two ways to specify an external source:
 
-| Thuộc tính | Nguồn | Khi nào dùng |
+| Attribute | Source | When to Use |
 | --- | --- | --- |
-| `file` | Tệp theo đường dẫn tương đối | Dùng cho Java source hoặc tệp văn bản có cấu trúc như Properties, JSON, XML, HTML. |
-| `class` | Tên lớp Java | Dùng khi nguồn snippet là một tệp Java được xác định qua tên lớp. |
+| `file` | File by relative path | Use for Java source or structured text files like Properties, JSON, XML, HTML. |
+| `class` | Java class name | Use when the snippet source is a Java file identified by class name. |
 
-### Dùng file
+### Using file
 
-`file` phù hợp khi bạn muốn chỉ rõ tên tệp và có thể dùng cho cả Java source lẫn dữ liệu không phải Java:
+`file` is suitable when you want to name the file explicitly and works for both Java source and non-Java data:
 
 ~~~java
 /**
- * Ví dụ Java:
+ * Java example:
  *
  * {@snippet file="OrderExamples.java"}
  *
- * Cấu hình:
+ * Configuration:
  *
  * {@snippet file="OrderProperties.properties"}
  */
 ~~~
 
-Với tệp không phải Java, `file` là cách chỉ định nguồn cần dùng. Javadoc trình bày nội dung có cấu trúc trong khối mã HTML; nó không phân tích hay thực thi ngữ nghĩa của định dạng đó.
+For non-Java files, `file` is the required way to specify the source. Javadoc displays structured text inside an HTML code block; it does not parse or execute that format's semantics.
 
-### Dùng class cho Java source
+### Using class for Java Source
 
-Nếu tệp ngoài là mã Java, có thể tham chiếu bằng tên lớp:
+If the external file is Java code, you can reference it by class name:
 
 ~~~java
 /**
- * Ví dụ tạo đơn hàng:
+ * Example creating an order:
  *
  * {@snippet class=OrderExamples}
  */
 ~~~
 
-Standard Doclet dùng tên lớp để xác định tệp Java trong hệ thống thư mục snippet. Ví dụ trong hướng dẫn chính thức là `{@snippet class=HelloWorld}`, tham chiếu nguồn `snippet-files/HelloWorld.java` đặt dưới thư mục package chứa comment có thẻ snippet. Dùng tên lớp đơn giản làm giá trị `class`; nếu muốn chỉ rõ đường dẫn tệp hoặc nguồn không phải Java, dùng `file`.
+The Standard Doclet uses the class name to locate the Java file in the snippet directory structure. The official guide shows `{@snippet class=HelloWorld}`, referencing `snippet-files/HelloWorld.java` under the package containing the snippet tag. Pass the simple class name as the `class` value; if you want an explicit file path or a non-Java source, use `file`.
 
-Không dùng `class` cho tệp JSON, Properties hoặc văn bản thuần; các định dạng đó không phải lớp Java. Dùng `file` cho chúng.
+Do not use `class` for JSON, Properties, or plain text files; those formats are not Java classes. Use `file` for them.
 
-## 7. Trích một phần tệp bằng region
+## 7. Extracting Part of a File Using region
 
-Nếu external file chứa nhiều ví dụ, không nhất thiết phải hiển thị toàn bộ tệp. Có thể đánh dấu từng vùng bằng markup comment `@start` và `@end` rồi chọn vùng bằng thuộc tính `region`.
+If an external file contains multiple examples, you do not have to display the whole file. Mark each region with `@start` and `@end` markup comments and select it with the `region` attribute.
 
-Tệp `snippet-files/OrderExamples.java`:
+File `snippet-files/OrderExamples.java`:
 
 ~~~java
 package example;
@@ -251,39 +251,39 @@ public final class OrderExamples {
 }
 ~~~
 
-Tham chiếu riêng từng vùng trong Javadoc:
+Reference each region separately in Javadoc:
 
 ~~~java
 /**
- * Tạo đơn hàng:
+ * Create an order:
  *
  * {@snippet file="OrderExamples.java" region=create-order}
  *
- * Hủy đơn hàng:
+ * Cancel an order:
  *
  * {@snippet file="OrderExamples.java" region=cancel-order}
  */
 ~~~
 
-Kết quả:
+Result:
 
-- Snippet thứ nhất chỉ hiển thị phần nằm trong vùng `create-order`.
-- Snippet thứ hai chỉ hiển thị phần nằm trong vùng `cancel-order`.
-- Các dòng `@start` và `@end` là markup comment nên không xuất hiện trong mã được hiển thị.
+- The first snippet displays only the code inside `create-order`.
+- The second snippet displays only the code inside `cancel-order`.
+- The `@start` and `@end` lines are markup comments and do not appear in the displayed code.
 
-Một external file có thể chứa nhiều vùng để các phần tài liệu khác nhau tham chiếu lại. Tên vùng cần thống nhất giữa comment markup và thuộc tính `region`.
+An external file can hold multiple regions so different documentation sections can reuse it. Region names must match between markup comments and the `region` attribute.
 
-### Vùng lồng nhau và vùng chồng lấp
+### Nested and Overlapping Regions
 
-Các region có thể lồng nhau. Với vùng lồng nhau, có thể đặt tên hoặc không đặt tên tùy nhu cầu. Nếu các vùng chồng lấp nhưng không lồng nhau, cần dùng tên để xác định cặp bắt đầu/kết thúc tương ứng.
+Regions can be nested. Nested regions may be named or unnamed as needed. If regions overlap without being strictly nested, names are required to pair each start and end marker.
 
-Khi tài liệu có nhiều snippet lấy từ cùng một tệp, hãy dùng tên region mô tả mục đích như `create-order`, `validate-customer` hoặc `serialize-response`. Tránh tên chung chung như `part1`, `part2` nếu tài liệu được duy trì lâu dài.
+When documentation pulls multiple snippets from the same file, pick descriptive region names like `create-order`, `validate-customer`, or `serialize-response`. Avoid generic names like `part1` or `part2` for long-lived docs.
 
-## 8. Markup comment trong external file
+## 8. Markup Comments in External Files
 
-Markup comment điều khiển cách Javadoc trình bày snippet. Chúng có thể làm nổi bật một phần văn bản, tạo liên kết đến API hoặc thay thế một đoạn hiển thị. Các comment markup được loại bỏ khỏi kết quả HTML.
+Markup comments control how Javadoc renders a snippet. They can highlight text, link to APIs, or replace displayed text. Markup comments are stripped from the HTML output.
 
-Ví dụ trong tệp Java:
+Example in a Java file:
 
 ~~~java
 // @start region=create-order
@@ -292,38 +292,38 @@ System.out.println(id);
 // @end region=create-order
 ~~~
 
-Thẻ tham chiếu:
+Reference tag:
 
 ~~~java
 {@snippet file="OrderExamples.java" region=create-order}
 ~~~
 
-Markup comment có thể nằm cuối dòng mã hoặc ở một dòng riêng. Nếu comment kết thúc bằng dấu hai chấm, chỉ thị được áp dụng cho dòng ngay sau đó:
+A markup comment can sit at the end of a code line or on its own line. If the comment ends with a colon, the directive applies to the immediately following line:
 
 ~~~java
 // @highlight substring="createOrder" :
 String id = OrderService.createOrder("customer-42");
 ~~~
 
-Với Java, markup thường dùng comment dòng `//`. Với tệp Properties, comment markup phải bắt đầu bằng `#` ở đầu dòng sau khoảng trắng. Không giả định cú pháp comment của một ngôn ngữ có thể dùng cho định dạng khác.
+For Java, markup typically uses `//` line comments. For Properties files, markup comments must begin with `#` at the start of the line after optional whitespace. Do not assume one language's comment syntax works in another format.
 
-### Markup không phải nội dung chương trình
+### Markup Is Not Program Content
 
-Markup comment được viết để Standard Doclet xử lý. Nó không xuất hiện trong snippet cuối cùng. Vì vậy, nếu một comment có ý nghĩa thực sự với người đọc hoặc là một phần của ví dụ, hãy dùng comment bình thường không bắt đầu bằng một tên markup được nhận diện hoặc viết lời giải thích bên ngoài snippet.
+Markup comments are written for the Standard Doclet to process. They do not appear in the final snippet. Therefore, if a comment carries real meaning for readers or is part of the example itself, use a regular comment not starting with a recognized markup tag name, or put the explanation outside the snippet.
 
-Đừng nhầm markup comment với comment mã nguồn thông thường. Markup có tên được Standard Doclet nhận diện sẽ bị xử lý; comment không được nhận diện như markup sẽ có thể xuất hiện nguyên văn trong kết quả.
+Do not confuse markup comments with ordinary source comments. Comments starting with recognized Standard Doclet markup names are processed; unrecognized comments may appear verbatim in the output.
 
-## 9. Ví dụ thực tế hoàn chỉnh: API đơn hàng
+## 9. Complete Practical Example: Order API
 
-Giả sử API có hai thao tác tạo và hủy đơn hàng. Tệp `src/example/OrderService.java`:
+Suppose an API provides two operations: creating and canceling orders. File `src/example/OrderService.java`:
 
 ~~~java
 package example;
 
 /**
- * API thao tác đơn hàng.
+ * Order operations API.
  *
- * <p>Ví dụ tạo đơn hàng:
+ * <p>Example creating an order:
  *
  * {@snippet file="OrderExamples.java" region=create-order}
  */
@@ -332,11 +332,11 @@ public final class OrderService {
     }
 
     /**
-     * Tạo mã đơn hàng cho khách hàng.
+     * Creates an order ID for a customer.
      *
-     * @param customerId mã khách hàng không được null hoặc trống
-     * @return mã đơn hàng có dạng order:customerId
-     * @throws IllegalArgumentException nếu customerId null hoặc trống
+     * @param customerId customer ID; must not be null or blank
+     * @return order ID in the form order:customerId
+     * @throws IllegalArgumentException if customerId is null or blank
      */
     public static String createOrder(String customerId) {
         if (customerId == null || customerId.isBlank()) {
@@ -345,7 +345,7 @@ public final class OrderService {
         return "order:" + customerId;
     }
 
-    /** Hủy đơn hàng theo mã. */
+    /** Cancels an order by ID. */
     public static void cancelOrder(String orderId) {
         if (orderId == null || orderId.isBlank()) {
             throw new IllegalArgumentException("orderId must not be blank");
@@ -354,7 +354,7 @@ public final class OrderService {
 }
 ~~~
 
-Tệp `src/example/snippet-files/OrderExamples.java`:
+File `src/example/snippet-files/OrderExamples.java`:
 
 ~~~java
 package example;
@@ -378,119 +378,118 @@ public final class OrderExamples {
 }
 ~~~
 
-Từ thư mục gốc dự án, tạo Javadoc:
+From the project root directory, generate Javadoc:
 
 ~~~sh
 javadoc -d build/docs -sourcepath src example
 ~~~
 
-Vì tệp nằm trong `src/example/snippet-files`, Standard Doclet tìm thấy nó theo cấu trúc package và không cần `--snippet-path`.
+Because the file resides in `src/example/snippet-files`, the Standard Doclet finds it via the package layout without needing `--snippet-path`.
 
-Biên dịch cả API và lớp ví dụ:
+Compile both the API and the example class:
 
 ~~~sh
 javac -d build/classes src/example/OrderService.java src/example/snippet-files/OrderExamples.java
 ~~~
 
-Chạy ví dụ:
+Run the example:
 
 ~~~sh
 java -cp build/classes example.OrderExamples
 ~~~
 
-Chương trình kết thúc bình thường nếu kết quả tạo đơn hàng đúng và thao tác hủy không phát sinh lỗi. Đây là kiểm chứng riêng đối với mã ví dụ. Lệnh `javadoc` chỉ tạo trang tài liệu; nó không thay thế bước biên dịch hoặc chạy.
+The program exits normally if order creation returns the right result and cancellation throws no errors. This is a separate verification of the example code. The `javadoc` command only builds documentation pages; it does not replace compiling or running.
 
-### Kiểm tra nội dung HTML
+### Inspecting HTML Content
 
-Sau khi tạo tài liệu, mở trang `OrderService.html` và xác nhận:
+After generating documentation, open `OrderService.html` and verify:
 
-- Phần ví dụ tạo đơn hàng hiển thị đúng vùng `create-order`.
-- Các comment `@start` và `@end` không xuất hiện.
-- Mã có thụt lề và xuống dòng đúng.
-- Nút sao chép snippet sao chép đúng nội dung.
-- Khi sửa tệp external, chạy lại Javadoc để cập nhật trang HTML.
+- The order creation example displays only the `create-order` region.
+- `@start` and `@end` comments do not appear.
+- Code indentation and line breaks are preserved.
+- The snippet copy button copies the intended content.
+- After editing an external file, re-run Javadoc to update the HTML page.
 
-## 10. Khi nào dùng external, inline hoặc hybrid?
+## 10. When to Use External, Inline, or Hybrid?
 
-| Dạng | Đặc điểm | Nên dùng khi |
+| Form | Characteristics | When to Use |
 | --- | --- | --- |
-| Inline | Nội dung nằm trực tiếp trong comment Javadoc. | Ví dụ ngắn, dễ đọc ngay cạnh mô tả API. |
-| External | Nội dung nằm trong tệp/lớp riêng, thẻ chỉ tham chiếu nguồn. | Ví dụ dài, nhiều vùng, có block comment hoặc cần biên dịch/chạy riêng. |
-| Hybrid | Vừa có nội dung inline vừa tham chiếu tệp ngoài. | Muốn người đọc source thấy mã tại chỗ, đồng thời đối chiếu với tệp ví dụ. |
+| Inline | Content sits directly inside the Javadoc comment. | Short examples easy to read next to the API description. |
+| External | Content lives in a separate file/class; tag only references the source. | Long examples, multiple regions, block comments, or separate compile/run needs. |
+| Hybrid | Has both inline content and a reference to an external file. | When source readers should see code in place while cross-checking against an external file. |
 
-Hybrid snippet yêu cầu kết quả xử lý nội dung inline và external phải khớp nhau; nếu khác, Standard Doclet báo lỗi. Vì vậy, thường nên phát triển ví dụ dưới dạng inline hoặc external trước, rồi chỉ chuyển thành hybrid khi nội dung đã ổn định.
+Hybrid snippets require the processed inline and external outputs to match; otherwise, the Standard Doclet reports an error. Therefore, it is usually best to develop examples as inline or external first, converting to hybrid only once the content stabilizes.
 
-Với phần lớn ví dụ dài có thể chạy được, external snippet là lựa chọn dễ kiểm thử và bảo trì. Không cần dùng hybrid nếu việc duy trì hai bản nội dung không mang lại lợi ích rõ ràng.
+For most long, runnable examples, external snippets are easier to test and maintain. There is no reason to use hybrid unless maintaining two representations provides clear value.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Javadoc không tìm thấy tệp. | Sai tên hoặc đặt tệp ngoài `snippet-files` mà chưa cấu hình `--snippet-path`. | Kiểm tra đường dẫn tương đối và thư mục gốc tìm kiếm. |
-| Tham chiếu sai vùng. | Tên `region` trong thẻ khác với tên `@start`/`@end`. | Đối chiếu chính xác tên vùng và cặp mở/đóng. |
-| Toàn bộ tệp xuất hiện thay vì phần mong muốn. | Thiếu thuộc tính `region`. | Khai báo region tương ứng trong thẻ snippet. |
-| Tệp Properties hiển thị comment markup. | Dùng comment cuối dòng kiểu Java thay vì comment `#` ở đầu dòng. | Dùng cú pháp markup comment phù hợp với Properties. |
-| Ví dụ external hiển thị nhưng không biên dịch. | Javadoc chỉ đọc và trình bày tệp; chưa chạy compiler. | Biên dịch và chạy riêng tệp Java. |
-| Build tool coi `snippet-files` là package. | Công cụ build quét thư mục snippet như source package thông thường. | Dùng thư mục snippet riêng và cấu hình `--snippet-path`. |
-| Đường dẫn hoạt động trên một máy nhưng lỗi trên máy khác. | Dùng đường dẫn tuyệt đối hoặc cấu trúc thư mục cục bộ. | Dùng đường dẫn tương đối và đưa nguồn snippet vào repository. |
-| Hybrid snippet báo lỗi không khớp. | Nội dung inline và kết quả xử lý external khác nhau. | Đồng bộ hai bản hoặc tiếp tục dùng external thuần. |
+| Javadoc cannot find the file. | Wrong filename or file placed outside `snippet-files` without configuring `--snippet-path`. | Check the relative path and search root directories. |
+| Wrong region referenced. | `region` attribute differs from `@start`/`@end` name. | Match region names and open/close markers accurately. |
+| Entire file renders instead of the desired section. | Missing `region` attribute. | Declare the corresponding region in the snippet tag. |
+| Properties file displays markup comments. | Used Java end-of-line comments instead of leading `#` comments. | Use markup comment syntax appropriate for Properties. |
+| External example renders but does not compile. | Javadoc only reads and displays the file; compiler was never run. | Compile and run the Java file separately. |
+| Build tool treats `snippet-files` as a package. | Build tool scans snippet folders as ordinary source packages. | Use a separate snippet directory and configure `--snippet-path`. |
+| Paths work on one machine but fail on another. | Used absolute paths or local-only directory structure. | Use relative paths and check snippet sources into the repository. |
+| Hybrid snippet reports a mismatch error. | Inline body and processed external output differ. | Synchronize both copies or stick to pure external snippets. |
 
-## 12. Quy trình xây dựng external snippet có thể kiểm chứng
+## 12. Workflow for Building Verifiable External Snippets
 
-1. **Xác định mục tiêu ví dụ:** mô tả API, cấu hình hay dữ liệu cần trình bày.
-2. **Chọn nguồn:** Java source có thể dùng `class` hoặc `file`; dữ liệu có cấu trúc dùng `file`.
-3. **Đặt tệp đúng chỗ:** dùng `snippet-files` trong package hoặc thư mục riêng với `--snippet-path`.
-4. **Tách vùng cần hiển thị:** dùng `@start region=name` và `@end region=name` nếu tệp chứa nhiều ví dụ.
-5. **Thêm markup cần thiết:** highlight, link hoặc replace bằng comment phù hợp ngôn ngữ.
-6. **Tham chiếu từ Javadoc:** khai báo `file` hoặc `class` và `region` khi cần.
-7. **Tạo tài liệu:** chạy Javadoc trên JDK mục tiêu, kiểm tra lỗi đường dẫn và vùng.
-8. **Biên dịch/chạy ví dụ:** dùng `javac` và `java` hoặc parser phù hợp với loại tệp.
-9. **Đồng bộ khi API thay đổi:** cập nhật hợp đồng, nguồn snippet và kiểm thử cùng một thay đổi.
+1. **Define the example's purpose:** API usage, configuration, or data to present.
+2. **Choose the source type:** Java source can use `class` or `file`; structured data uses `file`.
+3. **Place files properly:** use package-local `snippet-files` or a separate folder with `--snippet-path`.
+4. **Mark regions to display:** use `@start region=name` and `@end region=name` if the file holds multiple examples.
+5. **Add needed markup:** highlight, link, or replace using language-appropriate comments.
+6. **Reference from Javadoc:** declare `file` or `class`, plus `region` when needed.
+7. **Generate documentation:** run Javadoc on the target JDK and check for path or region errors.
+8. **Compile/run the example:** use `javac` and `java` or a parser appropriate to the file type.
+9. **Sync on API changes:** update contracts, snippet sources, and tests in the same change.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Practice
 
-### Bài tập 1: Tạo external snippet từ Java source
+### Exercise 1: Create an External Snippet from Java Source
 
-Tạo package `example` có lớp `OrderService` và thư mục `snippet-files`. Đặt một lớp `OrderExamples.java` trong đó, đánh dấu vùng `create-order` và tham chiếu bằng:
+Create package `example` with class `OrderService` and folder `snippet-files`. Place `OrderExamples.java` inside it, mark region `create-order`, and reference it using:
 
 ~~~java
 {@snippet file="OrderExamples.java" region=create-order}
 ~~~
 
-Tạo Javadoc và xác nhận chỉ phần vùng được chọn xuất hiện.
+Generate Javadoc and confirm only the selected region appears.
 
-### Bài tập 2: Dùng --snippet-path
+### Exercise 2: Use --snippet-path
 
-Di chuyển tệp ví dụ sang thư mục `snippets` ở ngoài source package. Chạy Javadoc với `--snippet-path snippets`. Giữ nguyên đường dẫn tương đối trong thuộc tính `file` và kiểm tra tài liệu vẫn tìm thấy nguồn.
+Move the example file into a `snippets` folder outside the source package. Run Javadoc with `--snippet-path snippets`. Keep the relative path in the `file` attribute and confirm documentation still finds the source.
 
-### Bài tập 3: So sánh file và class
+### Exercise 3: Compare file and class
 
-Với tệp Java `OrderExamples.java`, viết hai cách tham chiếu: `file="OrderExamples.java"` và `class=OrderExamples`. Với tệp `application.properties`, dùng `file`. Giải thích vì sao `class` chỉ phù hợp với nguồn Java.
+For `OrderExamples.java`, write both forms: `file="OrderExamples.java"` and `class=OrderExamples`. For `application.properties`, use `file`. Explain why `class` only fits Java sources.
 
-### Bài tập 4: Kiểm chứng hành vi
+### Exercise 4: Verify Behavior
 
-Trong vùng `create-order`, gọi API và kiểm tra kết quả bằng `if` cùng `AssertionError`. Cố ý thay đổi chuỗi kỳ vọng để chương trình thất bại. Quan sát rằng Javadoc vẫn có thể tạo tài liệu trong khi bước chạy ví dụ phát hiện sai lệch.
+Inside the `create-order` region, call the API and check the result with `if` and `AssertionError`. Intentionally alter the expected string so the program fails. Observe that Javadoc still builds documentation while the execution step catches the mismatch.
 
-### Bài tập 5: Trình bày ký tự đặc biệt
+### Exercise 5: Present Special Characters
 
-Đưa một block comment và một string literal chứa `*/` vào tệp external. Tham chiếu tệp bằng `file`. Giải thích vì sao nội dung này không thể đặt trực tiếp trong inline snippet của traditional documentation comment.
+Put a block comment and a string literal containing `*/` into an external file. Reference the file via `file`. Explain why this content cannot be placed directly in an inline snippet of a traditional documentation comment.
 
-**Tự kiểm:** tệp nằm đúng thư mục; đường dẫn tương đối hợp lệ; region khớp; markup comment bị loại khỏi output; ví dụ được biên dịch/chạy riêng; tài liệu và hành vi API không mâu thuẫn.
+**Self-check:** files are in the right directory; relative paths are valid; regions match; markup comments are stripped from output; examples are compiled/run separately; documentation and API behavior do not contradict each other.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **External snippet lấy mã từ tệp hoặc lớp Java riêng.** Thẻ Javadoc chỉ cần tham chiếu bằng `file` hoặc `class`.
-- **`snippet-files` là vị trí mặc định theo package.** Dùng `--snippet-path` khi nguồn snippet nằm ở thư mục riêng.
-- **`file` dùng cho tệp văn bản có cấu trúc; `class` dùng cho nguồn Java.** Chọn thuộc tính theo loại nguồn.
-- **`region` cho phép tái sử dụng một tệp cho nhiều ví dụ.** Các vùng được đánh dấu bằng `@start` và `@end`.
-- **External snippet có thể chứa nội dung không thể nhúng inline**, như block comment hoặc chuỗi `*/`.
-- **Javadoc không kiểm thử snippet.** Hãy biên dịch, chạy hoặc xác thực nguồn riêng bằng công cụ phù hợp.
-- **Giữ đường dẫn tương đối và cấu trúc nguồn trong repository** để tài liệu có thể sinh lại trên máy khác và trong CI.
+- **External snippets pull code from separate files or Java classes.** The Javadoc tag only references the source via `file` or `class`.
+- **`snippet-files` is the default package-local directory.** Use `--snippet-path` when snippet sources live in a separate directory.
+- **`file` is for structured text files; `class` is for Java sources.** Pick the attribute matching the source type.
+- **`region` lets one file serve multiple examples.** Regions are marked with `@start` and `@end`.
+- **External snippets can hold content that cannot be embedded inline**, such as block comments or `*/` sequences.
+- **Javadoc does not test snippets.** Compile, run, or validate sources separately with the right tools.
+- **Keep relative paths and source layouts in the repository** so documentation builds reproducibly across machines and CI.
 
-## Tài liệu chính thống
+## Official References
 
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục External Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Javadoc Snippets Guide, External Snippets section](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
 - [Oracle – JDK 26 Documentation Comment Specification, External snippets](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – JDK 26 The javadoc Command, tùy chọn --snippet-path](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html).
-
+- [Oracle – JDK 26 The javadoc Command, --snippet-path option](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html).

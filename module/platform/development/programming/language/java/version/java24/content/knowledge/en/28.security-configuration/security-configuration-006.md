@@ -1,12 +1,12 @@
-# Kiểm tra cấu hình TLS và chứng thư khi chuyển runtime Java 24–27
+# Verifying TLS Configuration and Certificates When Switching Java 24–27 Runtimes
 
-> **Chương:** Cấu hình bảo mật JDK 24  
-> **Module:** `JAVA_VERSION_JAVA24` — khảo sát các khả năng Java 24 vẫn có giá trị khi phát triển trên JDK mới, phân biệt tính năng chuẩn với chính sách phụ thuộc bản JDK và chọn cách ứng dụng, kiểm thử, nâng cấp.  
-> **Thời điểm đối chiếu:** 29/11/2026. Bài sử dụng tài liệu Oracle JSSE/Security JDK 24 và JDK 27 cùng các release notes chính thức. **Không khuyến nghị bật lại giao thức hoặc thuật toán đã bị vô hiệu hóa**, không chỉ dẫn tắt xác minh hostname/chứng thư để ứng dụng “chạy được”. Những giá trị mặc định thay đổi theo **JDK vendor, update release, provider và cấu hình triển khai**: phải kiểm tra trên JVM thực sự đang chạy.
+> **Chapter:** JDK 24 Security Configuration  
+> **Module:** `JAVA_VERSION_JAVA24` — examines Java 24 capabilities that remain valuable when developing on newer JDKs, distinguishes standard features from JDK-version-dependent policies, and selects how to apply, test, and upgrade them.  
+> **Reference date:** 2026-11-29. This lesson uses Oracle JSSE/Security JDK 24 and JDK 27 documentation along with official release notes. **It never recommends re-enabling disabled protocols or algorithms**, nor does it instruct disabling hostname/certificate verification to make an application “work”. Default values vary across **JDK vendors, update releases, providers, and deployment configurations**: always inspect the JVM actually running.
 
-## 1. Vấn đề: cập nhật JDK thành công nhưng TLS handshake thất bại
+## 1. The problem: JDK upgrade succeeds, yet TLS handshakes fail
 
-Ứng dụng Java giao tiếp với API HTTPS, message broker, LDAP/LDAPS, database qua TLS, internal microservices hoặc hệ thống thanh toán. Sau khi thay JDK 21/23 bằng JDK 24/25/27 hoặc chuyển sang một image runtime khác, Java source vẫn biên dịch nhưng bắt đầu xuất hiện:
+Java applications communicate with HTTPS APIs, message brokers, LDAP/LDAPS, databases over TLS, internal microservices, or payment systems. After replacing JDK 21/23 with JDK 24/25/27 or moving to another runtime image, Java source still compiles, yet exceptions begin appearing:
 
 ```text
 javax.net.ssl.SSLHandshakeException:
@@ -19,21 +19,21 @@ javax.net.ssl.SSLHandshakeException:
     Received fatal alert: handshake_failure
 ```
 
-Đây là **thông báo minh họa**, không phải log của một máy chủ thật. Những lỗi này có thể xuất phát từ **truststore khác**, root CA thay đổi, chuỗi intermediate bị thiếu, certificate hết hạn, **SAN không đúng hostname**, chứng thư client mTLS sai, giao thức/cipher/key exchange không có giao nhau hoặc **cryptographic algorithm bị cấm** bởi cấu hình bảo mật mới.
+These are **illustrative messages**, not logs from a real server. Such failures can stem from a **different truststore**, changed root CAs, missing intermediate chains, expired certificates, **mismatched SAN hostnames**, wrong mTLS client certificates, non-overlapping protocols/ciphers/key exchanges, or **cryptographic algorithms banned** by new security defaults.
 
-Điểm cốt lõi: **TLS hoạt động ở cả hai đầu kết nối**. Một runtime mới có thể thay đổi chính sách mặc định mà code Java không đổi; đồng thời proxy, load balancer, CA, Kubernetes secret hoặc certificate phía server có thể thay đổi độc lập. Cần **tách chứng cứ** trước khi kết luận “lỗi Java 24”.
+Key insight: **TLS operates at both ends of the connection**. A new runtime may alter default policy without Java code changes; simultaneously, proxies, load balancers, CAs, Kubernetes secrets, or server certificates can change independently. **Isolate the evidence** before concluding “Java 24 bug”.
 
-### 1.1. Mục tiêu kiểm tra trước/sau chuyển runtime
+### 1.1. Verification objectives before/after switching runtimes
 
-1. Xác định chính xác **JDK vendor, build/patch, provider JSSE, OS/architecture và image digest** thực sự chạy.
-2. Kiểm tra **protocols/cipher suites/named groups** được JVM hỗ trợ, được bật, và **bị chặn bởi chính sách**.
-3. Xác định **truststore của client**, keystore danh tính của server và của client mTLS, và CA chain nào được tin.
-4. Kiểm tra **X.509 chain**, DNS/IP **Subject Alternative Name (SAN)**, validity, KeyUsage, ExtendedKeyUsage, thuật toán/key sizes và revocation policy.
-5. Kiểm thử **bắt tay TLS thật** tới endpoint đại diện bằng **chính JVM/config đích**, không chỉ đọc metadata hoặc dùng OpenSSL của OS.
-6. Bật JSSE/CertPath diagnostics **trên staging có thời hạn**, xác định nguyên nhân, không đưa secret/handshake dump vào CI logs công khai.
-7. Thực hiện **sửa đúng nguyên nhân**, canary theo SLA và giữ rollback đúng keystore/truststore và cấu hình TLS.
+1. Identify the exact **JDK vendor, build/patch, JSSE provider, OS/architecture, and image digest** actually running.
+2. Check which **protocols/cipher suites/named groups** are supported by the JVM, enabled, and **blocked by policy**.
+3. Identify the **client truststore**, server and mTLS client identity keystores, and which CA chains are trusted.
+4. Check the **X.509 chain**, DNS/IP **Subject Alternative Name (SAN)**, validity, KeyUsage, ExtendedKeyUsage, algorithms/key sizes, and revocation policy.
+5. Test a **real TLS handshake** against a representative endpoint using the **exact target JVM/config**, rather than merely reading metadata or using OS OpenSSL.
+6. Enable JSSE/CertPath diagnostics **time-boxed on staging**, pinpoint the cause, and never dump secrets/handshake traces into public CI logs.
+7. Apply the **proper root-cause fix**, canary against SLAs, and maintain rollback capability for keystores/truststores and TLS configuration.
 
-### 1.2. Mô hình luồng xác minh
+### 1.2. Verification flow model
 
 ```mermaid
 flowchart LR
@@ -41,193 +41,193 @@ flowchart LR
     B --> C["Server / LB / proxy"]
     C --> D["ServerHello + certificate chain"]
     D --> E["TrustManager + PKIX CertPath"]
-    E --> F["Hostname / SAN và chính sách"]
-    F --> G{"TLS handshake hợp lệ?"}
-    G -->|"Có"| H["Kết nối mã hóa + ứng dụng"]
-    G -->|"Không"| I["SSLHandshakeException / cảnh báo"]
+    E --> F["Hostname / SAN and policy"]
+    F --> G{"TLS handshake valid?"}
+    G -->|"Yes"| H["Encrypted channel + application"]
+    G -->|"No"| I["SSLHandshakeException / alert"]
 ```
 
-Sơ đồ này giản lược TLS 1.3: quy tắc thứ tự certificate/key exchange và xử lý mTLS thực tế phức tạp hơn. **Trust chain hợp lệ, hostname khớp và ciphers được chấp nhận là những kiểm tra độc lập cần cùng đạt**, không phải “cài chứng thư vào Java là đủ”.
+This diagram simplifies TLS 1.3: actual certificate/key-exchange ordering and mTLS handling are more intricate. **A valid trust chain, matching hostname, and policy-compliant ciphers are independent checks that must all pass**, not “importing a cert into Java is enough”.
 
-## 2. Phân biệt keystore, truststore và chứng thư X.509
+## 2. Distinguishing keystores, truststores, and X.509 certificates
 
-| Khái niệm | Mục đích | Ví dụ trong một kết nối |
+| Concept | Purpose | Example in a connection |
 |---|---|---|
-| **Keystore chứa `PrivateKeyEntry`** | Lưu **private key cùng certificate chain** để một endpoint chứng minh danh tính khi bắt tay TLS. | Server dùng keystore của nó; **client mTLS** cũng có keystore định danh riêng. |
-| **Truststore chứa `trustedCertEntry`** | Danh sách trust anchors hoặc material để kiểm tra **chứng thư của peer** theo chính sách trust. | Client tin root/intermediate CA của server; server mTLS tin CA cấp cert cho client. |
-| **Leaf/end-entity certificate** | Chứng thư cụ thể cho `api.example.com` hoặc một định danh client. | Có SAN, validity, EKU và public key. |
-| **Intermediate CA certificate** | Dẫn chuỗi từ leaf tới root được tin cậy. | Server nên cung cấp đầy đủ intermediate phù hợp. |
-| **Root CA / trust anchor** | Điểm bắt đầu tin cậy do đội vận hành/PKI quyết định. | Root cần có trong truststore hoặc trust provider theo chính sách. |
-| **TLS server authentication** | Client xác thực server và hostname, mặc định cần cho HTTPS đúng chuẩn. | Thiếu root, SAN không khớp hoặc cert hết hạn → từ chối. |
-| **mTLS / client authentication** | Server **cũng yêu cầu client** chứng minh danh tính bằng certificate/private key. | Client có identity keystore; server có truststore để kiểm tra client cert. |
+| **Keystore containing `PrivateKeyEntry`** | Stores a **private key and certificate chain** so an endpoint proves its identity during a TLS handshake. | A server uses its keystore; an **mTLS client** also has its own identity keystore. |
+| **Truststore containing `trustedCertEntry`** | List of trust anchors or material for validating the **peer's certificate** under trust policy. | Client trusts the server's root/intermediate CA; mTLS server trusts the CA issuing client certs. |
+| **Leaf/end-entity certificate** | Specific certificate for `api.example.com` or a client identity. | Carries SAN, validity, EKU, and public key. |
+| **Intermediate CA certificate** | Bridges the chain from leaf to a trusted root. | Server should supply the full appropriate intermediate chain. |
+| **Root CA / trust anchor** | Starting point of trust decided by operations/PKI. | Root must exist in the truststore or trust provider per policy. |
+| **TLS server authentication** | Client verifies the server and hostname, required by default for standard HTTPS. | Missing root, mismatched SAN, or expired cert → rejected. |
+| **mTLS / client authentication** | Server **also requires the client** to prove identity with a certificate/private key. | Client has an identity keystore; server has a truststore to verify client certs. |
 
-**Không nhập nhằng:** thêm **private key vào truststore** không phải cách sửa lỗi PKIX. Truststore dành cho điểm tin cậy; keystore danh tính chứa key bí mật. Trên một số store có thể chứa cả hai kiểu entry, nhưng vai trò **KeyManager** và **TrustManager** vẫn khác nhau.
+**Do not mix them up:** putting a **private key into a truststore** is not the fix for PKIX errors. A truststore holds trust anchors; an identity keystore holds secret keys. A single store file can technically hold both entry types, yet **KeyManager** and **TrustManager** roles remain distinct.
 
-### 2.1. TLS server-only so với mTLS
+### 2.1. Server-only TLS vs mTLS
 
 ```mermaid
 flowchart TD
-    A["HTTPS thông thường"] --> B["Server gửi certificate + chain"]
-    B --> C["Client xác minh PKIX + hostname"]
-    D["mTLS"] --> E["Server cũng xác minh client certificate"]
+    A["Standard HTTPS"] --> B["Server sends certificate + chain"]
+    B --> C["Client verifies PKIX + hostname"]
+    D["mTLS"] --> E["Server also verifies client certificate"]
     E --> F["Server truststore + Client KeyManager"]
-    C --> G["Kênh TLS khi các điều kiện đạt"]
+    C --> G["TLS channel when all checks pass"]
     F --> G
 ```
 
-Với ứng dụng Java làm **client**:
+For a Java application acting as **client**:
 
-- `javax.net.ssl.trustStore` ảnh hưởng **nguồn chứng thư tin cậy** của default JSSE TrustManager.
-- `javax.net.ssl.keyStore` ảnh hưởng **danh tính Java client** có thể trình bày cho server khi cần mTLS.
+- `javax.net.ssl.trustStore` determines the **trusted certificate source** for the default JSSE TrustManager.
+- `javax.net.ssl.keyStore` determines the **Java client identity** presented to the server when mTLS is requested.
 
-Với ứng dụng Java làm **server**:
+For a Java application acting as **server**:
 
-- Identity keystore của server chứa private key và certificate chain cho domain mà client kết nối.
-- Khi bật client-auth, TrustManager/truststore phía server phải xác minh được certificate của client.
+- The server's identity keystore holds the private key and certificate chain for the domain clients connect to.
+- When client-auth is enabled, the server-side TrustManager/truststore must be able to verify the client's certificate.
 
-Đừng sửa mTLS bằng cách xóa kiểm tra client certificate hoặc sử dụng một `TrustManager` luôn chấp nhận mọi peer. Đó là **hạ cấp mô hình xác thực**, không phải migration.
+Never “fix” mTLS by removing client certificate checks or installing a `TrustManager` that accepts every peer. That is **downgrading the authentication model**, not migrating.
 
-## 3. Phần nào của JDK 24–27 thực sự thay đổi?
+## 3. What actually changed in JDK 24–27?
 
-| Mốc | Khả năng / chính sách còn quan trọng | Ý nghĩa khi nâng runtime |
+| Milestone | Still-relevant capability / policy | Runtime upgrade implication |
 |---|---|---|
-| **JDK 11 trở lên** | **TLS 1.3** được triển khai; TLS 1.2 vẫn được hỗ trợ. | Không coi TLS 1.3 là tính năng mới riêng JDK 24. |
-| **Các JDK hiện đại trước JDK 24** | SSLv3, TLS 1.0/1.1 và nhiều cipher yếu đã bị vô hiệu hóa **theo mặc định**. | Không dùng hướng dẫn bật lại `TLSv1`/`TLSv1.1` để chữa handshake. |
-| **JDK 24** | **Bổ sung `include` trong security properties files** để quản lý policy có cấu trúc. | Có thể tách profile bảo mật theo môi trường, nhưng phải kiểm tra thứ tự ghi đè và quyền file. |
-| **JDK 24** | **Pattern matching trong `jdk.tls.disabledAlgorithms`**; các `TLS_RSA_*` cipher suites bị **vô hiệu hóa mặc định**. | Tránh static RSA key exchange không có forward secrecy; sửa endpoint/peer sử dụng ECDHE/TLS 1.3. |
-| **JDK 24** | Có cấu hình số TLS 1.3 new session tickets qua `jdk.tls.server.newSessionTicketCount`. | Không đồng nghĩa thay đổi certificate validation; chỉ tuning session resumption khi có lý do. |
-| **JDK 25–26** | Tiếp tục sử dụng JSSE, PKIX, truststore/keystore và security properties; patch releases có thể cập nhật CA/ciphers. | Audit **bản vá cụ thể**, không gộp tất cả JVM cùng tên major vào một chính sách. |
-| **JDK 27** | [JEP 527](https://openjdk.org/jeps/527): **TLS 1.3 post-quantum hybrid key exchange** trong SunJSSE. | `X25519MLKEM768` được ưu tiên mặc định **nếu peer cùng hỗ trợ**; không tự đổi cert server sang ML-DSA. |
-| **JDK 27** | SunJSSE TLS 1.3 dùng key algorithm `Generic` khi tạo DH shared secret, thay vì `TlsPremasterSecret`. | JCE provider tùy biến phải hỗ trợ; nếu không có thể gặp `Could not generate secret`. |
+| **JDK 11 and later** | **TLS 1.3** implemented; TLS 1.2 still supported. | Do not treat TLS 1.3 as a new JDK 24-only feature. |
+| **Modern JDKs prior to JDK 24** | SSLv3, TLS 1.0/1.1, and many weak ciphers disabled **by default**. | Do not follow advice to re-enable `TLSv1`/`TLSv1.1` to fix handshakes. |
+| **JDK 24** | **Added `include` in security properties files** for structured policy management. | Allows splitting security profiles per environment, but requires checking override order and file permissions. |
+| **JDK 24** | **Pattern matching in `jdk.tls.disabledAlgorithms`**; `TLS_RSA_*` cipher suites **disabled by default**. | Eliminates static RSA key exchange lacking forward secrecy; fix endpoints/peers to use ECDHE/TLS 1.3. |
+| **JDK 24** | Configurable TLS 1.3 new session ticket count via `jdk.tls.server.newSessionTicketCount`. | Does not change certificate validation; only tunes session resumption when justified. |
+| **JDK 25–26** | Continue using JSSE, PKIX, truststores/keystores, and security properties; patch releases may update CAs/ciphers. | Audit the **specific patch**, rather than assuming all JVMs with the same major name share one policy. |
+| **JDK 27** | [JEP 527](https://openjdk.org/jeps/527): **TLS 1.3 post-quantum hybrid key exchange** in SunJSSE. | `X25519MLKEM768` is preferred by default **when the peer also supports it**; does not switch server certs to ML-DSA. |
+| **JDK 27** | SunJSSE TLS 1.3 uses key algorithm `Generic` when deriving DH shared secrets, instead of `TlsPremasterSecret`. | Custom JCE providers must support it; otherwise `Could not generate secret` may occur. |
 
-Tài liệu nguồn quan trọng: [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html), [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html), [Oracle JSSE JDK 27](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html).
+Key source documents: [Oracle JDK 24 Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html), [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html), [Oracle JSSE JDK 27](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html).
 
-**Giới hạn cần nêu:** Bản JSSE do vendor cung cấp hoặc provider khác SunJSSE có thể có chính sách/khả năng khác. Tính năng post-quantum của JDK 27 không bảo đảm mọi client/server bắt tay bằng hybrid nếu peer không hỗ trợ, hoặc app đã ghim các `namedGroups` cũ.
+**Stated limitations:** Vendor-supplied JSSE builds or non-SunJSSE providers may have different policies/capabilities. JDK 27's post-quantum feature does not guarantee every client/server negotiates hybrid if the peer lacks support or the app pinned older `namedGroups`.
 
-## 4. Hai lớp cấu hình phải kiểm tra: system properties và security properties
+## 4. Two configuration layers to inspect: system properties and security properties
 
-Nhiều lỗi di trú xuất phát từ việc nhìn một dòng `-D...` rồi kết luận toàn bộ JVM policy đã đổi.
+Many migration mistakes come from reading a single `-D...` flag and assuming the entire JVM policy changed.
 
-| Nhóm | Ví dụ | Cách đọc | Vai trò |
+| Group | Examples | How to read | Role |
 |---|---|---|---|
-| **System properties** | `javax.net.ssl.trustStore`, `javax.net.ssl.keyStore`, `jdk.tls.client.protocols`, `https.protocols`, `javax.net.debug` | `System.getProperty(...)`, launcher/environment. | Đường dẫn store, cấu hình liên quan kết nối hoặc chẩn đoán. |
-| **Security properties** | `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.legacyAlgorithms`, `security.provider.n` | `Security.getProperty(...)`; file `java.home/conf/security/java.security`. | Hạn chế thuật toán/cert path và thứ tự providers. |
-| **Mã ứng dụng/library** | `SSLParameters.setProtocols`, `setCipherSuites`, custom `SSLContext`/`TrustManager` | Code/config framework. | Có thể **ghi đè hành vi mặc định**; không phải thư viện nào cũng dùng `SSLContext.getDefault()`. |
-| **Infrastructure** | Load balancer TLS, ingress, proxy, mTLS gateway, CA/PKI. | Endpoint config, remote handshake và certificates. | Peer quyết định tập protocol/cipher và chứng thư gửi đi. |
+| **System properties** | `javax.net.ssl.trustStore`, `javax.net.ssl.keyStore`, `jdk.tls.client.protocols`, `https.protocols`, `javax.net.debug` | `System.getProperty(...)`, launcher/environment. | Store locations, connection-related settings, or diagnostics. |
+| **Security properties** | `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `jdk.tls.legacyAlgorithms`, `security.provider.n` | `Security.getProperty(...)`; `java.home/conf/security/java.security`. | Algorithm/cert-path restrictions and provider ordering. |
+| **Application/library code** | `SSLParameters.setProtocols`, `setCipherSuites`, custom `SSLContext`/`TrustManager` | Code/framework config. | Can **override defaults**; not every library uses `SSLContext.getDefault()`. |
+| **Infrastructure** | TLS load balancer, ingress, proxy, mTLS gateway, CA/PKI. | Endpoint config, remote handshake, and certificates. | Peer determines offered/accepted protocols, ciphers, and certificates. |
 
-**Quan trọng:** `-Djdk.tls.disabledAlgorithms=...` **không phải cách chung được bảo đảm để thay security property**. Hãy hiểu cơ chế `java.security`/`Security.getProperty` của JDK cụ thể. Nếu viết một file bổ sung, phải bảo vệ permission và **không vô tình xóa hết danh sách restriction mặc định**.
+**Important:** `-Djdk.tls.disabledAlgorithms=...` **is not a guaranteed general way to alter a security property**. Understand how `java.security`/`Security.getProperty` works on your exact JDK. If writing an additional file, protect file permissions and **do not accidentally wipe out the default restriction list**.
 
-### 4.1. Đọc cấu hình của đúng JDK
+### 4.1. Reading configuration from the right JDK
 
 ```bash
 java -version
 java -XshowSettings:security -version
 
-# Xem security properties và nguồn cấu hình (staging; có thể rất nhiều log).
-# -XshowSettings:security khởi tạo phần security settings cần quan sát:
+# Inspect security properties and config sources (staging; can be verbose).
+# -XshowSettings:security initializes the security settings to observe:
 java -Djava.security.debug=properties -XshowSettings:security -version
 ```
 
-Đường dẫn chính cho JDK 24–27:
+Primary paths for JDK 24–27:
 
 ```text
 <java.home>/conf/security/java.security
-<java.home>/lib/security/jssecacerts     (nếu có)
+<java.home>/lib/security/jssecacerts     (if present)
 <java.home>/lib/security/cacerts
 ```
 
-Đây là dạng **đường dẫn minh họa**. JDK container, build custom `jlink` hoặc vendor có thể đóng gói khác; lấy `java.home` của **runtime process thực**, không dùng đường dẫn JDK trong IDE/laptop để kết luận production.
+These are **illustrative paths**. Container JDKs, custom `jlink` builds, or vendor distributions may package differently; check `java.home` of the **actual runtime process**, rather than using the JDK path in an IDE/laptop to judge production.
 
-### 4.2. Tệp security policy bổ sung và `include` (JDK 24+)
+### 4.2. Supplemental security policy files and `include` (JDK 24+)
 
-Từ JDK 24, Oracle hỗ trợ chỉ thị `include` trong security properties file. Ví dụ **nội dung trong file cấu hình do quản trị viên kiểm soát**:
+Starting in JDK 24, Oracle supports the `include` directive inside security properties files. Example **contents of an administrator-controlled config file**:
 
 ```properties
-# Ví dụ nội dung /etc/java-policy/security-extra.properties
-# Chỉ dẫn chung về profile: không sao chép danh sách cipher yếu.
-# Các hạn chế mặc định vẫn phải được giữ và kiểm tra ở runtime.
+# Example contents of /etc/java-policy/security-extra.properties
+# General profile guidance: do not copy weak cipher lists.
+# Default restrictions must still be preserved and verified at runtime.
 include /etc/java-policy/security-team.properties
 ```
 
-Tùy cách triển khai, có thể truyền một file bổ sung:
+Depending on deployment, you can pass a supplemental file:
 
 ```bash
-# Một dấu = trong -Djava.security.properties: bổ sung/ghi đè chọn lọc.
+# Single = in -Djava.security.properties: selective append/override.
 java -Djava.security.properties=/etc/java-policy/security-extra.properties \
      -XshowSettings:security -version
 ```
 
-**Phân biệt:** `-Djava.security.properties=/path/file` là **bổ sung** vào master file (các property trùng được ghi đè), trong khi `-Djava.security.properties==/path/file` là **thay toàn bộ** master security properties. **Không khuyến nghị dạng hai dấu bằng** khi di trú TLS thông thường: rất dễ làm mất provider declarations và các thuật toán bị vô hiệu hóa theo mặc định.
+**Distinction:** `-Djava.security.properties=/path/file` **appends** to the master file (matching properties are overridden), whereas `-Djava.security.properties==/path/file` **completely replaces** the master security properties file. **Double equals is not recommended** during normal TLS migrations: it easily drops provider declarations and default disabled algorithms.
 
-Quy tắc quản trị:
+Governance rules:
 
-1. File `include` cần có quyền đọc hợp lệ và **chỉ người tin cậy được ghi**, cả thư mục cha.
-2. Thứ tự `include`/property definition quyết định giá trị cuối, cần kiểm tra `Security.getProperty(...)` hoặc `-Djava.security.debug=properties`.
-3. **Không sao chép nguyên `java.security` từ JDK 21 vào JDK 27**; điều đó có thể phá các chính sách mới, provider lists và algorithm restrictions.
-4. Với custom policy, hãy quản lý version trong CI, có review bảo mật, checksum và thử handshake thật.
-5. Đừng sửa `java.security` toàn cục ở production image chỉ để giúp một endpoint legacy; hãy sửa peer để dùng TLS hiện đại.
+1. Included files must have valid read permissions and **be writable only by trusted parties**, including all parent directories.
+2. Inclusion/property definition order decides the final value; verify with `Security.getProperty(...)` or `-Djava.security.debug=properties`.
+3. **Never copy `java.security` verbatim from JDK 21 into JDK 27**; doing so can break new policies, provider lists, and algorithm restrictions.
+4. For custom policies, version them in CI with security review, checksums, and real handshake tests.
+5. Never modify global `java.security` in a production image just to appease one legacy endpoint; fix the peer to use modern TLS.
 
-## 5. SSL/TLS protocols, cipher suites và thuật toán bị vô hiệu hóa
+## 5. SSL/TLS protocols, cipher suites, and disabled algorithms
 
-### 5.1. Supported, enabled và disabled là ba trạng thái khác
+### 5.1. Supported, enabled, and disabled are three distinct states
 
-| Trạng thái | Ý nghĩa | Sai lầm thường gặp |
+| State | Meaning | Common mistake |
 |---|---|---|
-| **Supported** | Provider có khả năng triển khai protocol hoặc cipher suite. | “Hiển thị trong `getSupportedProtocols()` nên JVM đang dùng nó”. |
-| **Enabled** | Được cấu hình là ứng viên khi tạo socket/engine. | “Enabled nghĩa handshake sẽ dùng nó dù peer không hỗ trợ”. |
-| **Disabled bởi security policy** | Bị chặn bởi `jdk.tls.disabledAlgorithms` hoặc constraints tương đương; **không thể thương lượng thành công**, dù code cố enable. | “`setEnabledCipherSuites` luôn vượt qua chính sách cấm”. |
-| **Negotiated** | Protocol + cipher mà hai peer thực tế đã đồng ý sau handshake. | “Bảng hỗ trợ của client đủ chứng minh server tương thích”. |
+| **Supported** | The provider implements the protocol or cipher suite. | “It shows up in `getSupportedProtocols()`, so the JVM is using it.” |
+| **Enabled** | Configured as a candidate when creating a socket/engine. | “Enabled means the handshake will use it even if the peer doesn't support it.” |
+| **Disabled by security policy** | Blocked by `jdk.tls.disabledAlgorithms` or equivalent constraints; **cannot negotiate successfully** even if code enables it. | “`setEnabledCipherSuites` always overrides bans.” |
+| **Negotiated** | Protocol + cipher both peers actually agreed on after the handshake. | “Client's supported table suffices to prove server compatibility.” |
 
-Các bản Oracle JDK 24 và JDK 27 theo tài liệu JSSE bật **TLS 1.2 và 1.3** trong tập giao thức hiện đại; các version yếu như **SSLv3, TLS 1.0 và 1.1 đã bị vô hiệu hóa theo mặc định**, cùng nhiều ciphers không còn an toàn.
+Per JSSE documentation, Oracle JDK 24 and JDK 27 enable **TLS 1.2 and 1.3** among modern protocols; weak versions like **SSLv3, TLS 1.0, and 1.1 are disabled by default**, along with many insecure ciphers.
 
-Đặc biệt, từ JDK 24, mục `TLS_RSA_*` trong `jdk.tls.disabledAlgorithms` chặn **static RSA key-exchange suites** không có forward secrecy. Cú pháp wildcard này được JDK 24 hỗ trợ trong property. **Không nhầm `TLS_RSA_*` với mọi chứng thư RSA**: TLS 1.2 dùng **ECDHE_RSA** và TLS 1.3 với server certificate RSA phù hợp vẫn có thể được chấp nhận nếu toàn bộ thuật toán/chính sách khác hợp lệ.
+Specifically, starting in JDK 24, `TLS_RSA_*` in `jdk.tls.disabledAlgorithms` blocks **static RSA key-exchange suites** lacking forward secrecy. This wildcard syntax is supported in the property since JDK 24. **Do not confuse `TLS_RSA_*` with all RSA certificates**: TLS 1.2 with **ECDHE_RSA** and TLS 1.3 with an eligible RSA server certificate can still succeed if all other algorithms and policies pass.
 
-### 5.2. `jdk.tls.disabledAlgorithms` khác `jdk.certpath.disabledAlgorithms`
+### 5.2. `jdk.tls.disabledAlgorithms` vs `jdk.certpath.disabledAlgorithms`
 
-| Property | Kiểm soát cái gì? | Ví dụ tác động |
+| Property | What does it control? | Example impact |
 |---|---|---|
-| **`jdk.tls.disabledAlgorithms`** | Protocol versions, TLS cipher suites, key exchange, handshake signatures và các lựa chọn thuật toán TLS. | Peer chỉ có `TLS_RSA_*` hoặc TLS 1.0 có thể handshake fail trên JDK 24+. |
-| **`jdk.certpath.disabledAlgorithms`** | Thuật toán/key sizes sử dụng trong kiểm tra đường chứng thực (CertPath). | Một certificate chain chứa chữ ký/khóa không được phép có thể bị PKIX từ chối. |
-| **`jdk.tls.legacyAlgorithms`** | Đánh dấu thuật toán yếu được cân nhắc sau cùng khi còn được phép. | “Legacy” **không** có nghĩa an toàn; nếu cùng nằm trong `disabledAlgorithms` thì vẫn bị chặn. |
-| **`jdk.crypto.disabledAlgorithms`** (JDK mới) | Có thể chặn thêm những cryptographic services ở cấp JCA/JCE. | Một provider/API mã hóa khác cũng có hạn chế theo cấu hình. |
+| **`jdk.tls.disabledAlgorithms`** | Protocol versions, TLS cipher suites, key exchange, handshake signatures, and TLS algorithm choices. | A peer with only `TLS_RSA_*` or TLS 1.0 can fail handshakes on JDK 24+. |
+| **`jdk.certpath.disabledAlgorithms`** | Algorithms/key sizes used when validating certificate paths (CertPath). | A certificate chain containing a disallowed signature/key may be rejected by PKIX. |
+| **`jdk.tls.legacyAlgorithms`** | Marks weak algorithms to consider last if still permitted. | “Legacy” **does not** mean safe; if also in `disabledAlgorithms`, it remains blocked. |
+| **`jdk.crypto.disabledAlgorithms`** (newer JDKs) | Can restrict additional cryptographic services at the JCA/JCE level. | Other cryptographic providers/APIs are also constrained by configuration. |
 
-Trong JDK 27, Oracle mô tả thêm các handshake signature dùng SHA-1 bị hạn chế theo `jdk.tls.disabledAlgorithms`; phần `jdk.certpath.disabledAlgorithms` có những điều kiện **cụ thể** như `SHA1 jdkCA & usage TLSServer`. **Không giản lược** thành “mọi chứng thư SHA-1 luôn bị từ chối ở mọi hoàn cảnh” hoặc “chỉ cần đổi chứng thư leaf thành SHA-256 là đủ”: cần xem **chuỗi, trust anchor, mục đích sử dụng và security property thực tế**.
+In JDK 27, Oracle documents additional restrictions on SHA-1 handshake signatures in `jdk.tls.disabledAlgorithms`; `jdk.certpath.disabledAlgorithms` contains **specific** conditions such as `SHA1 jdkCA & usage TLSServer`. **Never oversimplify** this to “every SHA-1 cert is always rejected in every circumstance” or “swapping only the leaf cert to SHA-256 is enough”: inspect the **full chain, trust anchor, intended usage, and actual security properties**.
 
-### 5.3. Tại sao không re-enable TLSv1.0/TLSv1.1 để qua test?
+### 5.3. Why not re-enable TLSv1.0/TLSv1.1 to pass tests?
 
-Giao thức/cipher suite bị cấm là một **security boundary**. Bật lại chỉ để kết nối với endpoint cũ:
+A banned protocol/cipher suite is a **security boundary**. Re-enabling it just to reach an old endpoint:
 
-- làm hạ cấp mức bảo mật của client hoặc server, có thể ngoài phạm vi một endpoint;
-- che đi lỗi phía peer cần upgrade hoặc tách ra gateway;
-- khiến cấu hình dễ bị lỗi lại sau bản update/vòng kiểm toán.
+- downgrades client or server security, potentially beyond that single endpoint;
+- masks a peer issue that needs upgrading or gateway isolation;
+- causes configurations to break again after updates or security audits.
 
-**Cách bền vững:** sửa peer/server/LB để hỗ trợ TLS 1.2 hoặc 1.3, ciphers có forward secrecy và thuật toán chứng thư đáp ứng policy. Nếu cần nối với hệ thống không nâng được, dùng **gateway có biện pháp cô lập được security team phê duyệt**, hạn chế thời gian sử dụng và ghi rõ rủi ro, không biến ngoại lệ thành default fleet-wide.
+**Sustainable path:** update the peer/server/LB to support TLS 1.2 or 1.3, ciphers with forward secrecy, and policy-compliant certificate algorithms. If an un-upgradable system must be reached, use an **isolated gateway approved by the security team** with a sunset date and documented risk, rather than making the exception a fleet-wide default.
 
-## 6. Truststore trên JDK đích: thứ tự tìm và một lỗi rất nguy hiểm
+## 6. Truststores on the target JDK: lookup order and a very dangerous trap
 
-Với **SunJSSE default TrustManager** trong Oracle/OpenJDK, khi không được cấu hình thủ công, quy trình thường là:
+For the **SunJSSE default TrustManager** in Oracle/OpenJDK, when not manually configured, lookup typically follows:
 
-1. Nếu có `javax.net.ssl.trustStore`, JSSE dùng **đường dẫn do property này chỉ định**.
-2. Nếu không có property đó, ưu tiên `java.home/lib/security/jssecacerts` **nếu file tồn tại**.
-3. Nếu không có `jssecacerts`, dùng `java.home/lib/security/cacerts`.
-4. Nếu không có truststore, default TrustManager không có những CA anchors thông thường (đối với kết nối xác thực cần CA).
+1. If `javax.net.ssl.trustStore` is set, JSSE uses the **path specified by this property**.
+2. Otherwise, it prefers `java.home/lib/security/jssecacerts` **if that file exists**.
+3. If `jssecacerts` does not exist, it uses `java.home/lib/security/cacerts`.
+4. If no truststore exists, the default TrustManager has none of the standard CA anchors (for connections requiring CA verification).
 
-**Lỗi dễ bỏ sót:** Nếu **đã đặt `javax.net.ssl.trustStore` nhưng file không tồn tại**, SunJSSE **không âm thầm quay về `cacerts`**; nó có thể khởi tạo **empty keystore/truststore**, khiến hàng loạt kết nối TLS không tìm được trust anchor.
+**Easy-to-miss trap:** If **`javax.net.ssl.trustStore` is set yet the file does not exist**, SunJSSE **does not silently fall back to `cacerts`**; it may initialize an **empty keystore/truststore**, causing widespread TLS connections to fail to find trust anchors.
 
-### 6.1. Cách xác minh file và danh sách CA
+### 6.1. How to verify files and CA lists
 
 Linux/macOS:
 
 ```bash
 java -XshowSettings:properties -version
 
-# Dùng keytool thuộc CHÍNH JDK mục tiêu; có thể hỏi mật khẩu nếu cần.
+# Use keytool from the EXACT target JDK; may prompt for password if needed.
 keytool -list -cacerts
 
-# Đọc certificate riêng từ PEM/DER file:
+# Inspect a standalone certificate from a PEM/DER file:
 keytool -printcert -file corp-root.pem -v
 
-# Đọc truststore riêng, có thể yêu cầu store password:
+# Inspect a custom truststore; may prompt for store password:
 keytool -list -v -keystore /etc/acme/truststore.p12 -storetype PKCS12
 ```
 
@@ -239,18 +239,18 @@ keytool -list -cacerts
 keytool -list -v -keystore C:\app\security\truststore.p12 -storetype PKCS12
 ```
 
-**Chú ý:** `keytool -list -cacerts` liệt kê trust anchors của **JDK mà lệnh keytool đang dùng**. Hãy dùng executable đúng `java.home/bin/keytool` để tránh chênh lệch giữa IDE/tooling và container runtime. Một số distro có thể liên kết CA store Java với OS packages; kiểm tra image thực, đừng đoán các roots giống hệt.
+**Note:** `keytool -list -cacerts` lists trust anchors for the **JDK owning that `keytool` binary**. Run the exact `java.home/bin/keytool` executable to avoid mismatches between IDE/tooling and container runtimes. Some distros link Java's CA store to OS packages; inspect the actual image rather than guessing roots match.
 
-### 6.2. Thêm CA nội bộ đúng cách
+### 6.2. Adding an internal CA properly
 
-Nếu endpoint dùng private/internal CA, hãy **xác minh fingerprint SHA-256 qua một kênh đáng tin độc lập** trước khi import:
+If an endpoint uses a private/internal CA, **verify its SHA-256 fingerprint over an independent trusted channel** before importing:
 
 ```bash
-# Hiển thị fingerprint trước khi import; xác minh với PKI administrator.
+# Display fingerprint before importing; verify with your PKI administrator.
 keytool -printcert -file /secure/pki/corp-root.pem -v
 
-# Ví dụ nhập vào CUSTOM truststore do vận hành quản lý.
-# keytool sẽ yêu cầu password/confirmation phù hợp; không đặt password trong CLI.
+# Example import into a CUSTOM operations-managed truststore.
+# keytool prompts appropriately for password/confirmation; never put passwords in CLI.
 keytool -importcert \
   -alias corp-root-2026 \
   -file /secure/pki/corp-root.pem \
@@ -258,71 +258,71 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-**Không nhập một leaf certificate bất kỳ lấy qua mạng rồi nhấn “trust” vô điều kiện**. Nếu hệ thống dùng private PKI, nên import **root CA đã xác thực** hoặc trust anchors được chính sách phê duyệt, và yêu cầu server cung cấp chain intermediate đúng. Root/issuer được tin có thể thay đổi theo thời gian; cần quy trình rotation, revocation và inventory.
+**Never grab an arbitrary leaf certificate off the network and unconditionally click “trust”.** If your system uses a private PKI, import the **verified root CA** or policy-approved trust anchors, and have the server send the proper intermediate chain. Trusted roots/issuers change over time; maintain rotation, revocation, and inventory processes.
 
-Một **custom truststore mới chỉ có corporate root** không tự động bao gồm public CA roots trong `cacerts`. Nếu ứng dụng còn kết nối các API public, hãy thiết kế chính sách trust hợp lý (hoặc truststore có **tập roots đã phê duyệt**), thay vì ngạc nhiên khi các kết nối public TLS khác thất bại.
+A **new custom truststore containing only a corporate root** does not automatically include the public CA roots from `cacerts`. If the application also calls public APIs, design a complete trust policy (or a truststore containing the **approved set of roots**) instead of being surprised when public TLS calls fail.
 
-### 6.3. Ví dụ runtime override truststore
+### 6.3. Runtime truststore override example
 
 ```bash
-# Kiểm tra file trước khi khởi chạy — KHÔNG để JSSE nhận path trống/sai:
+# Check file before launching — NEVER hand JSSE a missing/wrong path:
 test -r /secure/app/truststore.p12
 
-# Ví dụ thông báo vị trí/type; với store có mật khẩu, cần cơ chế cấp
-# credentials an toàn theo deployment, không hard-code trong command line.
+# Illustrative location/type; for password-protected stores, supply
+# credentials securely per deployment, never hardcoded on the command line.
 java \
   -Djavax.net.ssl.trustStore=/secure/app/truststore.p12 \
   -Djavax.net.ssl.trustStoreType=PKCS12 \
   -jar service.jar
 ```
 
-**Giới hạn ví dụ:** Với truststore có password/PKCS #12 và các trust material được bảo vệ, JVM/client có thể cần password để kiểm tra integrity/đọc store. **Không** sao chép mẫu trên vào production mà bỏ qua password policy; cung cấp secret qua cơ chế bảo vệ được hệ thống phê duyệt, hoặc tạo `SSLContext`/`TrustManagerFactory` từ store được nạp an toàn trong code/framework.
+**Example limitation:** For password-protected/PKCS #12 truststores and protected trust material, the JVM/client may require the password to check integrity or read the store. **Never** copy the snippet above to production while ignoring password policy; supply secrets through an approved secure mechanism, or build `SSLContext`/`TrustManagerFactory` from a store loaded securely in code/framework.
 
-**Không đưa password vào mẫu lệnh** như `-Djavax.net.ssl.trustStorePassword=plain-text-secret` trên môi trường dùng chung: process list, crash/JFR dumps và nhật ký deploy có thể lộ giá trị. Đừng in nguyên `VM.command_line` ra ticket public.
+**Never include passwords in command templates** like `-Djavax.net.ssl.trustStorePassword=plain-text-secret` in shared environments: process lists, crash/JFR dumps, and deployment logs can expose the value. Never paste raw `VM.command_line` into public tickets.
 
-## 7. Kiểm tra X.509 chain, SAN, validity và KeyUsage/EKU
+## 7. Checking X.509 chains, SAN, validity, and KeyUsage/EKU
 
-Khi TLS server gửi leaf certificate và intermediates, client phải xác minh:
+When a TLS server sends a leaf certificate and intermediates, the client must validate:
 
-| Kiểm tra | Câu hỏi | Triệu chứng thất bại |
+| Check | Question | Failure symptom |
 |---|---|---|
-| **Chain/issuer/trust anchor** | Có đường chứng thực hợp lệ từ leaf tới root được tin không? | `PKIX path building failed`, unable to find valid certification path. |
-| **NotBefore/NotAfter** | Cert đã có hiệu lực và chưa hết hạn ở thời điểm hệ thống? | `CertificateExpiredException`/`CertificateNotYetValidException`. |
-| **SAN DNS/IP** | Hostname/IP người dùng kết nối có khớp danh sách được chứng thực? | `No subject alternative DNS name matching ...`. |
-| **EKU** | Leaf có được phép xác thực **TLS server** hoặc **TLS client** theo vai trò? | ExtendedKeyUsage không phù hợp / cert không được chấp nhận. |
-| **KeyUsage** | Các mục đích ký số/key agreement của cert có đáp ứng mode? | PKIX/KeyManager có thể bỏ cert hoặc handshake fail. |
-| **Signature algorithm, key length** | Chain có thuật toán/key size bị policy cấm? | `Algorithm constraints check failed` hoặc validation failure. |
-| **CA BasicConstraints** | Chứng thư intermediates/root có đúng vai trò CA/path length? | Validation fail do chain sai. |
-| **Revocation/OCSP/CRL** | Chính sách revocation được cấu hình và có dữ liệu truy cập không? | Cert bị thu hồi hoặc validation bị lỗi theo policy/timeouts. |
+| **Chain/issuer/trust anchor** | Is there a valid certification path from leaf to a trusted root? | `PKIX path building failed`, unable to find valid certification path. |
+| **NotBefore/NotAfter** | Is the cert currently within its validity window per system clock? | `CertificateExpiredException`/`CertificateNotYetValidException`. |
+| **SAN DNS/IP** | Does the hostname/IP being connected to match an authenticated SAN? | `No subject alternative DNS name matching ...`. |
+| **EKU** | Is the leaf authorized for **TLS server** or **TLS client** authentication per role? | Incompatible ExtendedKeyUsage / cert rejected. |
+| **KeyUsage** | Do the cert's digital signature/key agreement bits match the mode? | PKIX/KeyManager may skip cert or handshake fails. |
+| **Signature algorithm, key length** | Does the chain use any policy-banned algorithm/key size? | `Algorithm constraints check failed` or validation failure. |
+| **CA BasicConstraints** | Do intermediate/root certs have proper CA/path-length constraints? | Validation fails due to malformed chain. |
+| **Revocation/OCSP/CRL** | Is revocation policy configured and revocation data reachable? | Cert revoked or validation fails on policy/timeouts. |
 
-**SAN chứ không chỉ CN:** với HTTPS hiện đại, chuẩn hóa/cấp mới chứng thư với DNS/IP SAN đúng tên endpoint. Không dùng một certificate được cấp cho `backend-internal` rồi kết nối bằng `api.public.example` và tắt hostname verification. Nếu ứng dụng qua proxy/ingress, hostname dùng để verify phải là danh tính đã thống nhất, không nhất thiết là internal Pod IP.
+**SAN, not just CN:** for modern HTTPS, issue/standardize certificates with DNS/IP SANs matching the exact endpoint name. Do not issue a certificate for `backend-internal`, connect as `api.public.example`, and disable hostname verification. If traffic flows through a proxy/ingress, the verified hostname must be the agreed identity, not necessarily an internal Pod IP.
 
-### 7.1. Trình tự sửa lỗi “thiếu CA” có trách nhiệm
+### 7.1. Responsible troubleshooting sequence for “missing CA”
 
-1. Kiểm tra endpoint thực, SNI/proxy, certificate chain thực được server gửi.
-2. Dùng `keytool -printcert -sslserver host:port -v` để **quan sát** certificate, không coi đây là phép xác minh Java PKIX đầy đủ.
-3. Đối chiếu issuer, intermediates, expiry, SAN, EKU và trust anchor của **đúng runtime JDK**.
-4. Nếu thiếu **intermediate**, ưu tiên sửa cấu hình server/LB để gửi đầy đủ chain, thay vì import leaf vào mọi client.
-5. Nếu thiếu private CA root, nhận CA certificate từ PKI admin, xác minh fingerprint độc lập, thêm vào **truststore được quản lý**.
-6. Chạy lại handshake bằng **Java client thật**, với hostname verification mặc định và đúng JDK đích.
+1. Inspect the real endpoint, SNI/proxy, and actual certificate chain returned by the server.
+2. Use `keytool -printcert -sslserver host:port -v` to **observe** the certificate, without treating it as complete Java PKIX verification.
+3. Cross-check issuer, intermediates, expiry, SAN, EKU, and trust anchors of the **exact runtime JDK**.
+4. If an **intermediate** is missing, prefer fixing the server/LB configuration to send the full chain rather than importing leaf certs onto every client.
+5. If a private CA root is missing, obtain the CA certificate from the PKI admin, verify its fingerprint independently, and add it to a **managed truststore**.
+6. Re-run the handshake with a **real Java client**, default hostname verification enabled, on the exact target JDK.
 
-Ví dụ chẩn đoán certificate của peer:
+Peer certificate inspection commands:
 
 ```bash
-# Dùng keytool JDK đích, xem certificate phía server; KHÔNG thay thế trust validation.
+# Use target JDK's keytool to view server certificate; DOES NOT replace trust validation.
 keytool -printcert -sslserver api.example.com:443 -v
 
-# Nếu có openssl và được phép dùng: quan sát chain + SNI.
-# OpenSSL thường sử dụng CA store riêng; một kết quả OK ở đây KHÔNG chứng minh JSSE OK.
+# If openssl is available and permitted: observe chain + SNI.
+# OpenSSL often uses a separate CA store; an OK result here DOES NOT prove JSSE is OK.
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -showcerts
 ```
 
-**Không dựa vào tên `api.example.com` làm endpoint thật**: thay bằng hostname được phê duyệt của môi trường triển khai. Khi dùng SNI/certificate nhiều domain, cần kiểm tra chính xác certificate mà peer gửi **cho hostname đó**.
+**Do not treat `api.example.com` as a real endpoint**: substitute an approved hostname in your deployment environment. When using SNI/multi-domain certificates, inspect the exact certificate the peer serves **for that hostname**.
 
-## 8. Ví dụ Java 1: kiểm tra cấu hình JSSE/security đang có hiệu lực
+## 8. Java Example 1: auditing active JSSE/security configuration
 
-File `TlsSecurityAudit.java` dùng **API Java chuẩn**, biên dịch với `--release 24`. Nó không mở kết nối mạng và không truy cập passwords. Kết quả cho biết **protocol/cipher suites mặc định và được hỗ trợ** của provider được chọn, cùng các restrictions thực tế.
+`TlsSecurityAudit.java` uses **standard Java APIs** and compiles with `--release 24`. It opens no network connections and accesses no passwords. Its output shows the **default and supported protocols/cipher suites** of the chosen provider, along with active restrictions.
 
 ```java
 import java.security.KeyStore;
@@ -366,7 +366,7 @@ public final class TlsSecurityAudit {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --version
@@ -374,23 +374,23 @@ javac --release 24 TlsSecurityAudit.java
 java TlsSecurityAudit
 ```
 
-Đây là một phép **audit cục bộ**, không phải kết quả kết nối với peer. `getSupportedSSLParameters()` có thể liệt kê những lựa chọn bị disable bởi policy; mã Java/framework còn có thể chỉnh `SSLParameters` riêng cho từng socket. Để biết **protocol/cipher được thương lượng thực**, phải tiến hành handshake, như ví dụ tiếp theo.
+This is a **local audit**, not a test against a peer. `getSupportedSSLParameters()` can list options blocked by policy; Java/framework code can also customize `SSLParameters` per socket. To know the **actually negotiated protocol/cipher**, perform a real handshake as shown in the next example.
 
-### 8.1. Cùng source, khác output trên hai JDK
+### 8.1. Same source, different output on two JDKs
 
-Hãy chạy `TlsSecurityAudit` trên hai runtime đích bằng **đúng đường dẫn `java`**. Lưu:
+Run `TlsSecurityAudit` on both target runtimes using the **exact `java` binary paths**. Record:
 
-- JDK vendor/update và provider.
+- JDK vendor/update and provider.
 - Enabled protocols/cipher suites.
-- Chính xác string của `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`.
-- Truststore path được deployment thiết lập (không in mật khẩu).
-- Có `-Djava.security.properties`/custom policy hoặc provider khác hay không.
+- Exact strings for `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms`.
+- Truststore path configured by deployment (never print passwords).
+- Whether `-Djava.security.properties`/custom policy or another provider is in use.
 
-Không sao chép các giá trị này làm bảng “mặc định Java 24” cho mọi distribution: CA roots, provider và disabled algorithms có thể được cập nhật trong bản vá bảo mật.
+Do not copy these outputs as a universal “Java 24 defaults” table across distributions: CA roots, providers, and disabled algorithms can change in security patch releases.
 
-## 9. Ví dụ Java 2: bắt tay HTTPS thật, giữ nguyên hostname/trust verification
+## 9. Java Example 2: real HTTPS handshake preserving hostname/trust verification
 
-File `HttpsHandshakeProbe.java` sử dụng **Java HttpClient chuẩn** (Java 11+). Không thiết lập custom TrustManager/HostnameVerifier nào để bỏ qua kiểm tra. Sau khi kết nối, chương trình in TLS protocol, cipher suite và certificate của peer.
+`HttpsHandshakeProbe.java` uses **standard Java `HttpClient`** (Java 11+). It sets no custom TrustManager or HostnameVerifier to bypass checks. Upon connecting, it prints the TLS protocol, cipher suite, and peer certificates.
 
 ```java
 import java.net.URI;
@@ -448,34 +448,34 @@ public final class HttpsHandshakeProbe {
 }
 ```
 
-Biên dịch/chạy trong môi trường có kết nối và được phép gửi HTTPS request:
+Compile and run in an environment with network connectivity and permission to send HTTPS requests:
 
 ```bash
 javac --release 24 HttpsHandshakeProbe.java
 
-# Thay bằng URL của staging endpoint thuộc quyền kiểm thử:
+# Replace with the URL of an authorized staging endpoint:
 java HttpsHandshakeProbe https://api.example.com/health
 
-# Chạy lại bằng JDK đích, và nếu cần chỉ định truststore đã phê duyệt:
+# Re-run with target JDK and, if needed, an approved truststore:
 java -Djavax.net.ssl.trustStore=/secure/app/truststore.p12 \
      -Djavax.net.ssl.trustStoreType=PKCS12 \
      HttpsHandshakeProbe https://api.example.com/health
 ```
 
-**Điểm cần đọc đúng:**
+**How to interpret properly:**
 
-- Nếu lệnh thành công và nhận `SSLSession`, handshake của **kết nối đó** đã đạt các kiểm tra Java HttpClient mặc định; status HTTP 401/404 không tự là lỗi TLS.
-- Nếu certificate/hostname không hợp lệ, Java HttpClient phải **báo lỗi** thay vì in “OK”.
-- `tls.getProtocol()` và `getCipherSuite()` là **giá trị đã thương lượng**, không phải tập supported suites.
-- `getPeerCertificates()` cho chain peer đã gửi/được nhìn thấy theo session; không dùng nó để tự thay thế PKIX validation.
-- Chương trình gọi GET `/health`: chọn **endpoint được phê duyệt, không có tác động phụ**, và kiểm soát timeout. Không chấp nhận URL do untrusted users gửi đến để biến thành công cụ SSRF.
-- Mặc định Java HttpClient thực hiện HTTPS hostname verification. **Không** cấu hình `jdk.internal.httpclient.disableHostnameVerification` hay trust-all manager để ép kiểm thử PASS.
+- If the command succeeds and obtains an `SSLSession`, that **connection's** handshake passed Java `HttpClient`'s default checks; an HTTP 401/404 status is not a TLS failure.
+- If the certificate/hostname is invalid, Java `HttpClient` must **fail** rather than printing “OK”.
+- `tls.getProtocol()` and `getCipherSuite()` are **negotiated values**, not the supported suites set.
+- `getPeerCertificates()` returns the chain sent/observed in the session; do not use it to replace PKIX validation yourself.
+- The program issues GET `/health`: choose an **approved, side-effect-free endpoint**, and enforce timeouts. Never accept arbitrary URLs from untrusted users and turn this into an SSRF tool.
+- By default, Java `HttpClient` performs HTTPS hostname verification. **Never** set `jdk.internal.httpclient.disableHostnameVerification` or a trust-all manager to force tests to PASS.
 
-**Giới hạn:** Chương trình dùng default SSLContext của ứng dụng nhỏ. Một framework như Netty/Apache HttpClient/custom SDK có thể tự tạo SSLContext, chọn provider khác hoặc custom trust manager; trong production phải kiểm tra chính **client library** đang được triển khai, không giả định output demo là cấu hình của mọi ứng dụng.
+**Limitation:** The program uses the default `SSLContext` of a small standalone app. Frameworks like Netty, Apache HttpClient, or custom SDKs may create their own `SSLContext`, choose another provider, or supply custom trust managers; in production, test the exact **deployed client library**, rather than assuming demo output reflects every application.
 
-## 10. Ví dụ Java 3: đọc certificate file mà không tự tạo quyết định tin cậy
+## 10. Java Example 3: inspecting a certificate file without making trust decisions
 
-File `X509CertificateAudit.java` sử dụng `CertificateFactory` để **đọc metadata** của leaf/intermediate CA từ PEM/DER. Nó **không** tự xây PKIX path hoặc xác minh hostname; mục đích là phát hiện những lỗi hiển nhiên trước khi chạy integration tests.
+`X509CertificateAudit.java` uses `CertificateFactory` to **read metadata** of a leaf/intermediate CA from PEM/DER. It **does not** build a PKIX path or verify hostnames; its purpose is catching obvious errors before running integration tests.
 
 ```java
 import java.io.InputStream;
@@ -532,330 +532,330 @@ public final class X509CertificateAudit {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 X509CertificateAudit.java
 java X509CertificateAudit server-leaf.pem
 ```
 
-`cert.checkValidity()` chỉ kiểm tra **thời gian hiệu lực của một certificate**. Nó **không** chứng minh root được tin, chain hợp lệ, SAN đúng hostname, EKU phù hợp, revocation hay thuật toán đáp ứng policy. Vì vậy **không viết gate bảo mật chỉ dựa vào dòng “Validity interval: PASS”**. Hãy tiếp tục dùng Java HttpClient/JSSE hoặc `CertPathValidator` theo chính sách phù hợp.
+`cert.checkValidity()` checks **only a single certificate's validity timestamps**. It **does not** prove the root is trusted, the chain is valid, SAN matches hostname, EKU fits, revocation status passes, or algorithms satisfy policy. Therefore **never build a security gate solely on “Validity interval: PASS”**. Follow up with Java `HttpClient`/JSSE or `CertPathValidator` under the proper policy.
 
-## 11. Kiểm tra mTLS: hai chiều trust và quản lý chứng thư
+## 11. Verifying mTLS: mutual trust and certificate management
 
-Một lỗi mTLS phổ biến là client có certificate hợp lệ nhưng server vẫn từ chối, hoặc server có chain đúng nhưng client không gửi certificate vì KeyManager không tìm thấy alias phù hợp.
+A common mTLS failure occurs when the client holds a valid certificate yet the server rejects it, or the server has the right chain yet the client sends no certificate because `KeyManager` cannot find a matching alias.
 
-### 11.1. Tài sản và trách nhiệm của hai phía
+### 11.1. Assets and responsibilities on both sides
 
-| Phía | Phải có | Kiểm tra ở đâu |
+| Side | Must have | Where to inspect |
 |---|---|---|
-| **Server** | Server private key + certificate chain trong keystore/HSM, SAN đúng hostname. | KeyManager, alias và TLS server config. |
-| **Client** | Trust anchors để xác minh server. | TrustManager, `javax.net.ssl.trustStore` hoặc custom SSLContext. |
-| **Client mTLS** | Client private key + certificate chain trong keystore/HSM; EKU phù hợp. | `javax.net.ssl.keyStore`, KeyManager/alias của client library. |
-| **Server mTLS** | Trust anchors và policy để xác minh client certificate, đồng thời ràng buộc client identity/role. | Server TrustManager + application authentication/authorization. |
+| **Server** | Server private key + certificate chain in keystore/HSM, SAN matching hostname. | KeyManager, alias, and TLS server config. |
+| **Client** | Trust anchors to verify the server. | TrustManager, `javax.net.ssl.trustStore`, or custom `SSLContext`. |
+| **mTLS client** | Client private key + certificate chain in keystore/HSM; proper EKU. | `javax.net.ssl.keyStore`, client library KeyManager/alias. |
+| **mTLS server** | Trust anchors and policy to verify client cert, plus binding client identity/role. | Server TrustManager + application authentication/authorization. |
 
-**Cẩn trọng:** Client certificate hợp lệ về chữ ký không đồng nghĩa client được phép thao tác với mọi tài nguyên. Application layer cần map danh tính certificate (SAN/subject/issuer/serial hoặc identity mapping được policy định nghĩa) tới **quyền thực tế**, cùng rotation/revocation.
+**Caution:** A cryptographically valid client certificate does not mean the client is authorized to access every resource. The application layer must map certificate identity (SAN/subject/issuer/serial or policy-defined identity mapping) to **actual permissions**, alongside rotation and revocation.
 
-### 11.2. Kiểm tra keystore định danh, không tiết lộ private key
+### 11.2. Inspecting an identity keystore without exposing private keys
 
 ```bash
-# Hỏi mật khẩu bảo vệ store; KHÔNG đặt password trong lệnh ví dụ.
+# Prompts for store protection password; NEVER put passwords in example commands.
 keytool -list -v \
   -keystore /secure/app/identity.p12 -storetype PKCS12
 ```
 
-Đảm bảo:
+Ensure:
 
-1. Entry cần dùng thực sự là **`PrivateKeyEntry`**, không chỉ `trustedCertEntry`.
-2. Chain gắn với private key bao gồm leaf và intermediates phù hợp.
-3. Client/server leaf có EKU, KeyUsage, SAN theo chính sách; chain còn hạn và chưa bị thu hồi.
-4. Alias thực tế được KeyManager chọn, kể cả khi store có **nhiều cert/key**.
-5. Password và private key được quản lý qua cơ chế bảo vệ được phê duyệt; không đưa keystore lên git, log hoặc container image public.
-6. Server/client peers hỗ trợ **ít nhất một TLS protocol và cipher suite** cùng hợp lệ.
+1. The target entry is truly a **`PrivateKeyEntry`**, not merely a `trustedCertEntry`.
+2. The chain bound to the private key includes the leaf and appropriate intermediates.
+3. The client/server leaf has policy-compliant EKU, KeyUsage, and SAN; the chain is unexpired and unrevoked.
+4. The exact alias selected by `KeyManager` is verified, especially when the store holds **multiple certs/keys**.
+5. Passwords and private keys are managed through approved protections; never commit keystores to Git, logs, or public container images.
+6. Server/client peers support **at least one mutually valid TLS protocol and cipher suite**.
 
-Nếu ứng dụng cần gọi HSM/PKCS#11 hoặc provider riêng, đừng giả định `PrivateKey.getEncoded()` trả secret bytes hoặc có thể copy một file PKCS12 thay thế. Kiểm tra provider/slot/alias/native library và lifecycle của KMS/HSM.
+If the application uses an HSM/PKCS#11 or custom provider, do not assume `PrivateKey.getEncoded()` returns secret bytes or that a PKCS12 file can simply be copied instead. Verify the provider/slot/alias/native library and KMS/HSM lifecycle.
 
-## 12. Phân biệt các loại lỗi handshake và cách sửa đúng
+## 12. Distinguishing handshake failure types and fixing them properly
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý an toàn |
+| Symptom | Common cause | Safe resolution |
 |---|---|---|
-| `PKIX path building failed` | Client thiếu trust anchor, chain thiếu intermediate, đường truststore sai. | Kiểm tra truststore của **JVM thực**, sửa server chain, import CA đã xác minh. |
-| `trustAnchors parameter must be non-empty` | Truststore rỗng/sai định dạng/sai đường dẫn. | Kiểm tra `javax.net.ssl.trustStore`, file exists, type/password, jssecacerts/cacerts precedence. |
-| `No subject alternative DNS name matching ...` | Certificate thiếu SAN hostname phù hợp, proxy/SNI sai. | Cấp lại certificate có SAN chính xác; sửa endpoint/SNI, **không tắt hostname check**. |
-| `CertificateExpiredException` | Leaf/intermediate hết hạn hoặc đồng hồ máy sai. | Renew/rotate certificate, kiểm tra đồng hồ/NTP, chain còn hiệu lực. |
-| `Algorithm constraints check failed` | Key/signature/path algorithm bị security properties cấm. | Nâng certificate/key sizes/algorithm và cấu hình peer; không bỏ bảo vệ toàn cục. |
-| `protocol_version` | Server/client chỉ có TLS version không giao nhau. | Bật TLS 1.2/1.3 ở peer; không phụ thuộc TLS 1.0/1.1. |
-| `handshake_failure` hoặc `no cipher suites in common` | Cipher suites, signature schemes, named groups hoặc client-auth không tương thích. | So ClientHello/ServerHello, logs hai phía và cert config. |
-| `bad_certificate` / `certificate_unknown` khi mTLS | Peer từ chối certificate hoặc không tin CA/identity. | Kiểm tra mTLS truststore, EKU, chain, alias, identity policy ở **phía báo lỗi**. |
-| `Empty client certificate chain` | Client không chọn được cert phù hợp hoặc không được cấu hình identity. | Kiểm tra client keystore, KeyManager, alias, acceptable CAs từ server. |
-| `Could not generate secret` trên JDK 27 với JCE provider khác SunJCE | Provider không hỗ trợ key algorithm `Generic` mới dùng trong TLS 1.3. | Upgrade/fix provider; workaround property chỉ theo hướng dẫn vendor và test có thời hạn. |
-| Kết nối từ OpenSSL OK, Java fail | OpenSSL truststore/provider/policy/SNI khác SunJSSE. | Chạy Java HttpClient trên đúng JVM; xem `javax.net.debug`/`java.security.debug`. |
-| `javax.net.ssl.trustStore` đã đặt nhưng không thấy root public | Custom truststore chỉ chứa corporate roots. | Thiết kế trust policy có tập CA đầy đủ, không mặc định nối với `cacerts`. |
-| JDK 27 không thương lượng hybrid | Peer không hỗ trợ hoặc namedGroups/provider bị tùy chỉnh. | Xem `key_share` TLS 1.3; không xem đây là lỗi chứng thư. |
+| `PKIX path building failed` | Client lacks trust anchor, chain lacks intermediate, wrong truststore path. | Check **actual JVM** truststore, fix server chain, import verified CA. |
+| `trustAnchors parameter must be non-empty` | Empty/corrupt truststore or wrong path. | Check `javax.net.ssl.trustStore`, file existence, type/password, `jssecacerts`/`cacerts` precedence. |
+| `No subject alternative DNS name matching ...` | Certificate missing matching SAN hostname, proxy/SNI mismatch. | Reissue cert with accurate SAN; fix endpoint/SNI, **never disable hostname check**. |
+| `CertificateExpiredException` | Leaf/intermediate expired or host clock skewed. | Renew/rotate cert, check clock/NTP, verify valid chain. |
+| `Algorithm constraints check failed` | Key/signature/path algorithm banned by security properties. | Upgrade cert/key sizes/algorithms and peer config; never strip global protections. |
+| `protocol_version` | Server/client have no overlapping TLS version. | Enable TLS 1.2/1.3 on peer; never rely on TLS 1.0/1.1. |
+| `handshake_failure` or `no cipher suites in common` | Incompatible cipher suites, signature schemes, named groups, or client-auth. | Compare ClientHello/ServerHello, logs on both sides, and cert config. |
+| `bad_certificate` / `certificate_unknown` in mTLS | Peer rejects certificate or distrusts CA/identity. | Inspect mTLS truststore, EKU, chain, alias, and identity policy on the **rejecting side**. |
+| `Empty client certificate chain` | Client cannot select a suitable cert or has no identity configured. | Check client keystore, KeyManager, alias, and server's acceptable CAs. |
+| `Could not generate secret` on JDK 27 with non-SunJCE JCE provider | Provider does not support the new `Generic` key algorithm used in TLS 1.3. | Upgrade/fix provider; use property workaround only per vendor guidance with a time limit. |
+| `openssl` connects OK, Java fails | OpenSSL truststore/provider/policy/SNI differs from SunJSSE. | Run Java `HttpClient` on the exact JVM; inspect `javax.net.debug`/`java.security.debug`. |
+| `javax.net.ssl.trustStore` set yet public roots missing | Custom truststore contains corporate roots only. | Design a trust policy with the full CA set; do not assume merging with `cacerts`. |
+| JDK 27 does not negotiate hybrid | Peer lacks support or `namedGroups`/provider customized. | Inspect TLS 1.3 `key_share`; do not treat as a certificate error. |
 
-Không có một “fix-all” duy nhất. **Một exception lớp ngoài có thể bọc nhiều nguyên nhân**, và server có thể gửi alert chung thay vì thông báo chi tiết. Thu stack trace/JSSE logs và kiểm tra cả client, server, proxy/load balancer khi cần.
+There is no single “fix-all”. **An outer exception can wrap multiple causes**, and a server may send a generic alert instead of detailed diagnostics. Gather stack traces/JSSE logs and inspect client, server, and proxy/load balancer as needed.
 
-## 13. Chẩn đoán JSSE và CertPath có kiểm soát
+## 13. Controlled JSSE and CertPath diagnostics
 
-### 13.1. Các cờ debug đáng dùng trên staging
+### 13.1. Useful debug flags in staging
 
 ```bash
-# Nhìn vào handshake và trust manager, tránh dữ liệu plaintext/packet.
+# Inspect handshake and trust manager without plaintext/packet dumps.
 java -Djavax.net.debug=ssl,handshake,trustmanager \
      -jar service.jar
 
-# Khi cần phân tích xây CertPath/algorithm constraints:
+# When analyzing CertPath building/algorithm constraints:
 java -Djavax.net.debug=ssl,handshake,trustmanager \
      -Djava.security.debug=certpath \
      -jar service.jar
 ```
 
-Đọc log theo hướng:
+Read logs focusing on:
 
-- **ClientHello**: protocol candidates, cipher suites, `supported_groups`, SNI/ALPN khi có.
-- **ServerHello**: TLS protocol, cipher/group được chọn.
-- **Certificate**: server leaf/intermediate, signature algorithms, validity; phía mTLS có thêm client certificate.
-- **TrustManager/CertPath**: trust anchors, đường build chain, điều kiện bị từ chối.
-- **Alert**: phân biệt alert do client hay server gửi, kết hợp stack và server logs.
+- **ClientHello**: candidate protocols, cipher suites, `supported_groups`, SNI/ALPN if present.
+- **ServerHello**: selected TLS protocol, cipher/group.
+- **Certificate**: server leaf/intermediate, signature algorithms, validity; for mTLS, also client certificate.
+- **TrustManager/CertPath**: trust anchors, chain building path, rejection criteria.
+- **Alert**: distinguish client-sent vs server-sent alerts; correlate stack trace and server logs.
 
-Các định dạng log là **chi tiết triển khai**, có thể đổi giữa JDK updates. Đừng viết parser phụ thuộc vào đúng một dòng log tên `"CertificateMessage.java:..."` hay một thứ tự frames.
+Log formats are **implementation details** that can change across JDK updates. Never write parsers depending on an exact log line like `"CertificateMessage.java:..."` or a fixed frame order.
 
-### 13.2. Cảnh báo về dữ liệu nhạy cảm
+### 13.2. Sensitive data warning
 
-`-Djavax.net.debug=all` hoặc cấu hình chứa `record,plaintext,packet,data` có thể đưa **dữ liệu nhạy cảm** và metadata giao thức ra log. Dù tùy chọn debug không luôn hiện private keys, **không được xem nó là an toàn để bật tùy ý**.
+`-Djavax.net.debug=all` or options including `record,plaintext,packet,data` can emit **sensitive data** and protocol metadata into logs. Even though debug flags do not always print private keys, **never treat them as safe to turn on arbitrarily**.
 
-Khuyến nghị:
+Recommendations:
 
-1. Bật trong thời gian ngắn, trên môi trường thử nghiệm được phép; không ghi vào logs công khai.
-2. Chỉ chọn `ssl,handshake,trustmanager` và `certpath` khi cần; hạn chế nội dung/retention.
-3. Không log `javax.net.ssl.keyStorePassword`, `trustStorePassword` hoặc nguyên JVM arguments chứa secrets.
-4. Che hostnames nội bộ, user identities, certificate subjects và session metadata theo chính sách khi chia sẻ.
-5. Sau điều tra, tắt debug và cập nhật runbook/monitoring ít xâm lấn hơn.
+1. Enable briefly in authorized test environments; never send to public logs.
+2. Select only `ssl,handshake,trustmanager` and `certpath` when needed; limit content and retention.
+3. Never log `javax.net.ssl.keyStorePassword`, `trustStorePassword`, or raw JVM arguments containing secrets.
+4. Redact internal hostnames, user identities, certificate subjects, and session metadata per policy when sharing.
+5. Disable debugging after investigation and update runbooks/monitoring with less intrusive telemetry.
 
-### 13.3. Dùng JFR để quan sát nhưng không suy diễn quá mức
+### 13.3. Using JFR to observe without over-interpreting
 
-JFR có thể ghi sự kiện liên quan TLS/certificates/handshake tùy profile và phiên bản JVM. Dùng `jfr metadata`/`jfr summary` của JDK đích kiểm tra **những event thực sự hỗ trợ và được bật**; sự kiện có ngưỡng hoặc thiếu payload có thể không cho biết đầy đủ chain/hostname.
+JFR can record TLS/certificate/handshake events depending on profile and JVM version. Use the target JDK's `jfr metadata`/`jfr summary` to check **which events are actually supported and enabled**; thresholded events or missing payloads may not show the full chain/hostname.
 
 ```bash
 java -XX:StartFlightRecording=filename=tls-audit.jfr,dumponexit=true,settings=profile \
      -jar service.jar
 
-# Sau khi recording được flush:
+# After the recording flushes:
 jfr summary tls-audit.jfr
 ```
 
-JFR hữu ích cho **mốc thời gian, latency và những handshake events đã ghi**, nhưng **không thay** JSSE TrustManager logs hoặc Java client test để chẩn đoán một CertPath validation failure cụ thể. Nếu mTLS handshake thất bại trước khi app gửi request, hãy xem server-side logs và alerts đồng thời.
+JFR is valuable for **timelines, latency, and recorded handshake events**, yet **does not replace** JSSE TrustManager logs or Java client probes for diagnosing a specific CertPath validation failure. If an mTLS handshake fails before the app sends a request, inspect server-side logs and alerts alongside client traces.
 
-## 14. JDK 27: post-quantum hybrid TLS 1.3 và tương thích với peer
+## 14. JDK 27: post-quantum hybrid TLS 1.3 and peer compatibility
 
-[JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) có trong **JDK 27**; SunJSSE hỗ trợ ba named groups:
+[JEP 527 — Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) is included in **JDK 27**; SunJSSE supports three named groups:
 
-| Named group | Kết hợp | Trạng thái JDK 27 |
+| Named group | Combination | JDK 27 status |
 |---|---|---|
-| **`X25519MLKEM768`** | X25519 (ECDHE) + ML-KEM-768. | **Ưu tiên và bật mặc định** nếu peer tương thích. |
-| **`SecP256r1MLKEM768`** | P-256 (ECDHE) + ML-KEM-768. | Được hỗ trợ; cấu hình theo nhu cầu. |
-| **`SecP384r1MLKEM1024`** | P-384 (ECDHE) + ML-KEM-1024. | Được hỗ trợ; cấu hình theo nhu cầu. |
+| **`X25519MLKEM768`** | X25519 (ECDHE) + ML-KEM-768. | **Preferred and enabled by default** if peer is compatible. |
+| **`SecP256r1MLKEM768`** | P-256 (ECDHE) + ML-KEM-768. | Supported; configure as needed. |
+| **`SecP384r1MLKEM1024`** | P-384 (ECDHE) + ML-KEM-1024. | Supported; configure as needed. |
 
-JDK 27 áp dụng các nhóm này **cho TLS 1.3 key exchange**; nhóm hybrid được thương lượng **chỉ khi cả hai phía chấp nhận**. Trình ứng dụng dùng `javax.net.ssl` có thể hưởng lợi mặc định mà không cần code mới, **nếu không bị cấu hình khác chặn**. Một peer chỉ hỗ trợ classical `x25519` vẫn có thể kết nối theo chính sách hiện có.
+JDK 27 applies these groups **for TLS 1.3 key exchange**; a hybrid group is negotiated **only when both sides agree**. Applications using `javax.net.ssl` can benefit by default with no new code, **unless blocked by other settings**. A peer supporting only classical `x25519` can still connect under existing policies.
 
-**Quan trọng:** Đây là **hybrid key exchange dùng ML-KEM**. Nó **không** có nghĩa JDK 27 tự đổi server certificate sang ML-DSA hoặc mọi X.509 PKI đã có chữ ký hậu lượng tử. **Authentication/certificate trust vẫn là luồng cần kiểm tra riêng**.
+**Important:** This is **hybrid key exchange using ML-KEM**. It **does not** mean JDK 27 automatically switches server certificates to ML-DSA or gives X.509 PKI post-quantum signatures. **Authentication/certificate trust remains a separate flow to verify**.
 
-### 14.1. Xác minh negotiated group
+### 14.1. Verifying the negotiated group
 
-Trên JDK 27, dùng:
+On JDK 27, run:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake \
      HttpsHandshakeProbe https://api.example.com/health
 ```
 
-Trong phần `ServerHello`, xem extension **`key_share`** và `named group`. Nếu thấy `x25519mlkem768` thì kết nối đó đã dùng hybrid group. Nếu không, cần kiểm tra:
+In `ServerHello`, look at the **`key_share`** extension and `named group`. Seeing `x25519mlkem768` confirms that connection used the hybrid group. If not, check:
 
-- endpoint có thật sự hỗ trợ TLS 1.3 và hybrid group hay không;
-- client/server có dùng **SunJSSE** và bản JDK 27 phù hợp không;
-- proxy/TLS terminator có chặn/đổi handshake không;
-- application đã cấu hình `jdk.tls.namedGroups` hoặc `SSLParameters.setNamedGroups(...)`, làm mất hybrid group mặc định không.
+- whether the endpoint actually supports TLS 1.3 and the hybrid group;
+- whether client/server use **SunJSSE** and an appropriate JDK 27 build;
+- whether a proxy/TLS terminator blocks or alters the handshake;
+- whether the application set `jdk.tls.namedGroups` or `SSLParameters.setNamedGroups(...)`, dropping the default hybrid group.
 
-**Không ép chỉ một hybrid group trong production** nếu còn peers chưa hỗ trợ. Khi thay `jdk.tls.namedGroups` bằng một danh sách tùy chọn, bạn có thể vô tình làm mất fallback classical và gây lỗi kết nối; nên có ma trận peer compatibility và security review.
+**Do not force only a single hybrid group in production** while peers still lack support. Replacing `jdk.tls.namedGroups` with a custom list can accidentally drop classical fallback and break connectivity; maintain a peer compatibility matrix and security review.
 
-### 14.2. Thay đổi TLS 1.3 key derivation đối với provider tùy biến
+### 14.2. TLS 1.3 key derivation change for custom providers
 
-Oracle JDK 27 release notes ghi nhận TLS 1.3 key agreement dùng key algorithm **`Generic`** cho DH shared secrets thay vì **`TlsPremasterSecret`**. Với SunJCE thông thường thay đổi này **không cần sửa ứng dụng**. Nhưng một **JCE provider/HSM tùy biến** không xử lý `Generic` có thể gặp `SSLHandshakeException: Could not generate secret`.
+Oracle JDK 27 release notes document that TLS 1.3 key agreement uses key algorithm **`Generic`** for DH shared secrets instead of **`TlsPremasterSecret`**. With standard SunJCE, this change **requires no application edits**. However, a **custom JCE provider/HSM** that does not handle `Generic` may throw `SSLHandshakeException: Could not generate secret`.
 
-**Hướng sửa ưu tiên:** cập nhật provider/HSM middleware để hỗ trợ behavior mới, test provider compatibility theo JDK 27. Oracle ghi có system property `jdk.tls.t13KeyDerivationAlgorithm=TlsPremasterSecret` để phục hồi behavior cũ **khi gặp sự cố tương thích**; chỉ xem như **workaround tạm có kiểm soát/vendor guidance**, không mặc định dùng nó trong cấu hình mới.
+**Preferred fix:** update the provider/HSM middleware to support the new behavior and test provider compatibility against JDK 27. Oracle documents system property `jdk.tls.t13KeyDerivationAlgorithm=TlsPremasterSecret` to restore legacy behavior **when hitting compatibility issues**; treat it strictly as a **controlled temporary workaround per vendor guidance**, not a default in new configurations.
 
-## 15. Chứng thư và mã hóa hậu lượng tử: không nhầm mục tiêu
+## 15. Certificates and post-quantum cryptography: do not confuse goals
 
-| Tính năng | Mốc | Đối tượng bảo vệ | Có thay thế TLS truststore/PKIX không? |
+| Feature | Milestone | What it protects | Replaces TLS truststore/PKIX? |
 |---|---|---|---|
-| **ML-KEM qua JCA** | [JEP 496](https://openjdk.org/jeps/496), JDK 24 | Key encapsulation API độc lập cho PQC. | **Không.** |
-| **ML-DSA qua JCA** | [JEP 497](https://openjdk.org/jeps/497), JDK 24 | Chữ ký số post-quantum ở API crypto. | **Không tự động** đổi TLS certificate chain/CA/tooling. |
-| **Hybrid TLS 1.3 key exchange** | [JEP 527](https://openjdk.org/jeps/527), JDK 27 | Thành phần key exchange của TLS kết hợp classical + PQC. | **Không.** Peer certificate vẫn phải xác thực. |
-| **PKI/X.509/JSSE TrustManager** | Được hỗ trợ lâu dài qua JCA/JSSE. | Xác thực danh tính public key/chain, hostname và policy. | **Đây là lớp trust cần duy trì.** |
+| **ML-KEM via JCA** | [JEP 496](https://openjdk.org/jeps/496), JDK 24 | Standalone key encapsulation API for PQC. | **No.** |
+| **ML-DSA via JCA** | [JEP 497](https://openjdk.org/jeps/497), JDK 24 | Post-quantum digital signatures in crypto APIs. | **Does not automatically** change TLS certificate chains/CAs/tooling. |
+| **Hybrid TLS 1.3 key exchange** | [JEP 527](https://openjdk.org/jeps/527), JDK 27 | TLS key-exchange component combining classical + PQC. | **No.** Peer certificates still must be validated. |
+| **PKI/X.509/JSSE TrustManager** | Long-term support via JCA/JSSE. | Authenticates public key/chain identity, hostname, and policy. | **This is the trust layer to maintain.** |
 
-Đây là lý do khi nâng JDK có hai phép kiểm tra khác nhau:
+That is why JDK upgrades require two distinct checks:
 
-1. **Handshake encryption/key exchange** sử dụng những protocol/groups/ciphers mà hai bên cùng hỗ trợ.
-2. **Peer authentication** dùng certificate chain, trust anchors, EKU, hostname, revocation policy và identity mapping.
+1. **Handshake encryption/key exchange** uses protocols/groups/ciphers mutually supported by both sides.
+2. **Peer authentication** uses certificate chains, trust anchors, EKU, hostnames, revocation policy, and identity mapping.
 
-Một kết nối có thể sử dụng hybrid key exchange **nhưng vẫn lỗi PKIX do thiếu corporate CA**; ngược lại, có thể có certificate tin cậy và hợp lệ nhưng không thương lượng được một TLS group/cipher chung. Xác minh cả hai.
+A connection can negotiate hybrid key exchange **yet still fail PKIX due to a missing corporate CA**; conversely, a certificate can be trusted and valid yet fail to negotiate a common TLS group/cipher. Verify both.
 
-## 16. Kiểm thử CI/CD và rollout khi thay JDK hoặc container image
+## 16. CI/CD testing and rollout when changing JDK or container images
 
-### 16.1. Ma trận endpoint tối thiểu
+### 16.1. Minimum endpoint matrix
 
-| Loại endpoint | Bằng chứng cần có |
+| Endpoint category | Required evidence |
 |---|---|
-| Public HTTPS (CA công cộng) | JVM mới tin đúng public roots, chain và hostname hợp lệ. |
-| Internal HTTPS (private CA) | Truststore nội bộ được import/đóng gói đúng, root đã xác minh. |
-| TLS qua proxy/load balancer/ingress | SNI, certificate chain do TLS terminator gửi, ALPN/hostnames đúng. |
-| mTLS client-to-server | Client identity keystore, server trust roots/alias/EKU và ứng dụng authorization. |
-| Database TLS / broker TLS | Driver/provider JSSE thực dùng, truststore/keystore/hostname policy và connect timeouts. |
-| Nhiều certificate domains | SAN wildcard/IDN/IP, SNI và routing chính xác. |
-| Peer TLS 1.2 only | Ciphers ECDHE và cert phù hợp; không dựa vào TLS_RSA_* hoặc TLS 1.0. |
-| Peer TLS 1.3 (JDK 27) | Named groups, hybrid negotiation nếu hỗ trợ; fallback nếu peer cũ. |
+| Public HTTPS (public CA) | New JVM trusts standard public roots, chains, and valid hostnames. |
+| Internal HTTPS (private CA) | Internal truststore properly imported/packaged with verified root. |
+| TLS via proxy/load balancer/ingress | SNI, certificate chain sent by TLS terminator, ALPN/hostnames accurate. |
+| Client-to-server mTLS | Client identity keystore, server trust roots/alias/EKU, and application authorization. |
+| Database TLS / broker TLS | Driver/JSSE provider actually used, truststore/keystore/hostname policy, and connect timeouts. |
+| Multi-domain certificates | SAN wildcard/IDN/IP, SNI, and routing accurate. |
+| TLS 1.2-only peer | ECDHE ciphers and compliant certs; no reliance on `TLS_RSA_*` or TLS 1.0. |
+| TLS 1.3 peer (JDK 27) | Named groups, hybrid negotiation when supported; fallback for older peers. |
 | Custom HSM/provider | KeyStore provider, alias selection, TLS 1.3 key derivation compatibility. |
 
-### 16.2. Quy trình CI phù hợp
+### 16.2. Proper CI workflow
 
 ```mermaid
 flowchart TD
-    A["Chọn JDK vendor/update và deployment image"] --> B["Audit security properties + truststore/keystore"]
-    B --> C["Kiểm tra certificate SAN/EKU/expiry và chain"]
-    C --> D["Handshake probes bằng Java client thật"]
+    A["Select JDK vendor/update and deployment image"] --> B["Audit security properties + truststore/keystore"]
+    B --> C["Verify certificate SAN/EKU/expiry and chain"]
+    C --> D["Handshake probes using real Java client"]
     D --> E{"TLS 1.2/1.3 + PKIX + mTLS PASS?"}
-    E -->|"Không"| F["JSSE/CertPath debug có kiểm soát"]
-    F --> G["Sửa chain / CA / certificate / peer policy"]
+    E -->|"No"| F["Controlled JSSE/CertPath debug"]
+    F --> G["Fix chain / CA / certificate / peer policy"]
     G --> D
-    E -->|"Có"| H["Load test + JFR + latency/throughput"]
+    E -->|"Yes"| H["Load test + JFR + latency/throughput"]
     H --> I["Canary + monitoring + rollback"]
 ```
 
-1. **Baseline cũ:** lưu JDK vendor/update, active policies, certificates/aliases, chain và kết quả handshake từ release đang chạy.
-2. **Build mới:** dùng cùng một tập endpoints/credentials được phê duyệt; ghi image digest và Java process identity.
-3. **Static audit:** kiểm tra CA roots/truststore, certificate expiry, SAN/EKU, chain và ciphers bị cấm.
-4. **Handshake integration:** chạy **client implementation giống production** với đúng keystore/truststore, kiểm tra cả success và failure cases.
-5. **Negative tests:** không chấp nhận certificate không tin, hostname không khớp, expired certificate hoặc peer không đáp ứng policy. Đây là **bằng chứng kiểm soát bảo mật còn hiệu lực**.
-6. **mTLS:** test client cert được chấp nhận đúng identity, cert sai/thu hồi bị từ chối; các message nghiệp vụ vẫn được authorization riêng.
-7. **JDK 27 feature tests:** với peer hỗ trợ, kiểm tra negotiated hybrid group; với peer chỉ classical TLS1.3, kiểm tra fallback đúng policy.
-8. **SLO và rollout:** đo handshake latency, connection pool/resumption, request p95/p99, error rates, CPU và logs; canary theo vùng/peer.
-9. **Rollback:** giữ cả JDK image, CA/truststore, private key/certificate và cấu hình TLS/ingress tương ứng; thử khả năng quay lại mà không làm hỏng cert rotation.
+1. **Old baseline:** capture JDK vendor/update, active policies, certificates/aliases, chains, and handshake results from the live release.
+2. **New build:** test the same set of approved endpoints/credentials; record image digest and Java process identity.
+3. **Static audit:** inspect CA roots/truststores, certificate expiry, SAN/EKU, chains, and banned ciphers.
+4. **Handshake integration:** run the **production-equivalent client implementation** with exact keystores/truststores, testing both success and failure paths.
+5. **Negative tests:** reject untrusted certificates, mismatched hostnames, expired certificates, and policy-violating peers. This is **proof that security controls remain active**.
+6. **mTLS:** test valid client cert acceptance with identity mapping, and rejection of wrong/revoked certs; business messages still undergo separate authorization.
+7. **JDK 27 feature tests:** for supporting peers, verify negotiated hybrid group; for classical-only TLS 1.3 peers, verify policy-compliant fallback.
+8. **SLOs and rollout:** measure handshake latency, connection pool/resumption, request p95/p99, error rates, CPU, and logs; canary per region/peer.
+9. **Rollback:** retain JDK image, CA/truststore, private keys/certificates, and matching TLS/ingress configs; test rollback without breaking certificate rotation.
 
-### 16.3. Đặt policy trong deployment có thể review
+### 16.3. Placing policy in reviewable deployments
 
-Không nhét truststore passwords/secret file vào plain-text image layer. Có thể mount truststore/cert identity từ hệ thống bí mật (Kubernetes Secret, vault, KMS/HSM) với quyền file chỉ service được đọc; **Secret không tự mã hóa an toàn trong mọi trạng thái** nếu cluster không có chính sách bảo vệ đầy đủ. Chọn image build và native provider ổn định; audit actual command line, environment injection và volume mounts.
+Never bake truststore passwords or secret files into plain-text image layers. Mount truststores/identity certs from a secrets system (Kubernetes Secret, vault, KMS/HSM) with service-read-only file permissions; **Secrets are not automatically encrypted safely in every state** unless the cluster enforces full protections. Choose stable image builds and native providers; audit actual command lines, environment injection, and volume mounts.
 
-**Kiểm tra có đường dẫn thật:** Khi file/volume thay đổi trong cluster, Java process có thể vẫn giữ **SSLContext/TrustManager đã khởi tạo lúc startup**. Đừng giả định certificate rotation “đã có file mới” đồng nghĩa mọi persistent connections đã được thay chain; cần cơ chế reload SSLContext hoặc rolling restart theo framework.
+**Test real paths:** When files/volumes update in a cluster, a running Java process may still hold the **`SSLContext`/TrustManager initialized at startup**. Never assume certificate rotation “put the new file on disk” means persistent connections already picked up the new chain; use an `SSLContext` reload mechanism or framework-controlled rolling restart.
 
-## 17. Các sai lầm cần tránh
+## 17. Mistakes to avoid
 
-| “Fix” nhanh thường thấy | Vì sao sai/rủi ro? | Thay bằng |
+| Common “quick fix” | Why wrong/risky? | Use instead |
 |---|---|---|
-| `TrustManager` luôn trả thành công. | Bỏ xác thực certificate; dễ MITM. | Sửa root/chain/SAN/PKIX đúng chính sách. |
-| `HostnameVerifier` luôn trả true. | Chấp nhận server không đúng domain; mất authentication. | Cấp cert đúng SAN/hostname hoặc sửa URL/SNI. |
-| Bật TLSv1.0/1.1, SSLv3. | Downgrade protocol, xung đột security baseline. | Upgrade peer/LB/gateway lên TLS1.2/1.3. |
-| Xóa `TLS_RSA_*` khỏi danh sách disabled. | Khôi phục static RSA key exchange không có forward secrecy. | Bật ECDHE và ciphers mạnh trên server. |
-| Ghi đè toàn bộ `jdk.tls.disabledAlgorithms` bằng một danh sách ngắn. | Có thể bỏ mất restrictions/bảo vệ mới của JDK. | Giữ defaults, review change cụ thể, kiểm tra security properties. |
-| Copy nguyên `java.security` từ bản JDK cũ. | Bỏ sót providers, new policies và CA changes. | Quản lý profile chọn lọc, `include`/file bổ sung được review. |
-| Thêm leaf cert của server từ internet vào truststore theo lời cảnh báo. | Có thể chấp nhận attacker hoặc phá rotation. | Xác minh PKI/root fingerprints qua kênh đáng tin. |
-| Kiểm tra SSL bằng OpenSSL và kết luận Java phải PASS. | Khác truststore và provider/policy. | Chạy Java probe trên đúng JVM và app client library. |
-| Thiếu `trustStore` file thì JSSE tự fallback về `cacerts`. | Với explicit path sai, SunJSSE có thể có truststore rỗng. | Kiểm tra file trước startup, fail-fast. |
-| Đưa keystore password vào CLI/CI logs. | Lộ secrets qua process list/artifacts. | Dùng secrets management, secure custom SSLContext hoặc protected config. |
-| Bật debug `record,plaintext,packet` rộng ở production. | Rủi ro dữ liệu/overhead/log volume lớn. | Dùng `ssl,handshake,trustmanager` có thời hạn trên staging. |
-| Bỏ qua client cert vì “TLS server đã được tin”. | mTLS cần xác thực **cả hai phía**. | Kiểm tra KeyManager/TrustManager hai chiều và authorization. |
-| Ghim `jdk.tls.namedGroups=x25519` cho mọi dịch vụ JDK 27 theo thói quen. | Có thể loại nhóm hybrid PQC mới được bật mặc định. | Review default/peer compatibility trước khi tùy chỉnh. |
-| Xem JDK 27 hybrid TLS là thay thế chứng thư/CA ML-DSA. | Key exchange khác peer authentication. | Duy trì PKIX/SAN/identity checks, nghiên cứu PQC cert riêng. |
+| `TrustManager` always succeeds. | Disables certificate validation; exposes to MITM. | Fix root/chain/SAN/PKIX per policy. |
+| `HostnameVerifier` always returns true. | Accepts wrong-domain servers; breaks authentication. | Issue cert with right SAN/hostname or fix URL/SNI. |
+| Enable TLSv1.0/1.1, SSLv3. | Protocol downgrade; violates security baseline. | Upgrade peer/LB/gateway to TLS 1.2/1.3. |
+| Remove `TLS_RSA_*` from disabled list. | Restores static RSA key exchange without forward secrecy. | Enable ECDHE and strong ciphers on server. |
+| Overwrite `jdk.tls.disabledAlgorithms` with a short list. | Can drop newly added JDK restrictions/protections. | Preserve defaults, review specific changes, inspect security properties. |
+| Copy `java.security` verbatim from an older JDK. | Misses providers, new policies, and CA changes. | Manage selective profiles with reviewed `include`/supplemental files. |
+| Import an internet server's leaf cert into truststore after a warning. | May trust an attacker or break on rotation. | Verify PKI/root fingerprints over a trusted channel. |
+| Test SSL with OpenSSL and assume Java will PASS. | Different truststore, provider, policy, and SNI. | Run Java probe on the exact JVM and app client library. |
+| Assume missing `trustStore` file makes JSSE fall back to `cacerts`. | With an invalid explicit path, SunJSSE can start with an empty truststore. | Verify file before startup; fail fast. |
+| Put keystore passwords in CLI/CI logs. | Exposes secrets via process lists/artifacts. | Use secrets management, secure custom `SSLContext`, or protected configs. |
+| Enable verbose `record,plaintext,packet` debug in production. | Data exposure risk, overhead, huge log volume. | Use `ssl,handshake,trustmanager` time-boxed on staging. |
+| Skip client certs because “the TLS server is already trusted”. | mTLS requires **mutual** authentication. | Verify bidirectional KeyManager/TrustManager and authorization. |
+| Pin `jdk.tls.namedGroups=x25519` on all JDK 27 services out of habit. | Can strip newly default-enabled hybrid PQC groups. | Review defaults/peer compatibility before customizing. |
+| Treat JDK 27 hybrid TLS as a replacement for ML-DSA certs/CAs. | Key exchange is distinct from peer authentication. | Keep PKIX/SAN/identity checks; evaluate PQC certs separately. |
 
-## 18. Checklist review trước production
+## 18. Pre-production review checklist
 
 ```text
-[ ] Đã xác định JDK vendor/update, JSSE provider, runtime image digest.
-[ ] Đã ghi active TLS protocols, ciphers, named groups của đúng JVM.
-[ ] Đã đối chiếu jdk.tls.disabledAlgorithms và jdk.certpath.disabledAlgorithms.
-[ ] Không re-enable SSLv3/TLS 1.0/1.1 hoặc TLS_RSA_* chỉ để qua test.
-[ ] Đã kiểm tra security file, custom -Djava.security.properties và include.
-[ ] Đã kiểm tra java.home, cacerts, jssecacerts và explicit trustStore path.
-[ ] Nếu trustStore được chỉ định, file có tồn tại và storetype/password đúng.
-[ ] CA nội bộ đã được xác minh fingerprint qua kênh đáng tin trước import.
-[ ] Server gửi chain intermediates đúng; leaf còn hạn, SAN/EKU đúng.
-[ ] Kiểm tra expiry/clock, signature/key sizes và revocation policy.
-[ ] Identity keystore server/mTLS client có PrivateKeyEntry và alias đúng.
-[ ] TLS handshake PASS với Java HttpClient hoặc app client thực, đúng host/SNI.
-[ ] Negative tests từ chối hostname sai, cert hết hạn và CA không tin cậy.
-[ ] mTLS xác thực hai chiều, vẫn có application authorization.
-[ ] JDK 27: custom namedGroups và hybrid TLS 1.3 được kiểm tra khi cần.
-[ ] JDK 27: HSM/JCE provider tương thích key derivation Generic nếu sử dụng.
-[ ] JSSE/CertPath debug chỉ bật có thời hạn, logs được bảo vệ/redact.
-[ ] CI có matrix endpoints (public, internal, proxy, mTLS, database/broker).
-[ ] Có canary, handshake latency/error alerts và rollback cả trust material.
-[ ] Certificate rotation/reload/rollout đã được thử với persistent connections.
+[ ] Identified exact JDK vendor/update, JSSE provider, runtime image digest.
+[ ] Recorded active TLS protocols, ciphers, and named groups of the exact JVM.
+[ ] Cross-checked jdk.tls.disabledAlgorithms and jdk.certpath.disabledAlgorithms.
+[ ] Did not re-enable SSLv3/TLS 1.0/1.1 or TLS_RSA_* just to pass tests.
+[ ] Checked security files, custom -Djava.security.properties, and includes.
+[ ] Checked java.home, cacerts, jssecacerts, and explicit trustStore path.
+[ ] If trustStore is specified, file exists and storetype/password are valid.
+[ ] Internal CA fingerprints verified over a trusted channel before import.
+[ ] Server sends proper intermediate chain; leaf is unexpired with right SAN/EKU.
+[ ] Checked expiry/clock, signature/key sizes, and revocation policy.
+[ ] Server/mTLS client identity keystore has PrivateKeyEntry and right alias.
+[ ] TLS handshake PASSES with Java HttpClient or real app client, right host/SNI.
+[ ] Negative tests reject wrong hostname, expired cert, and untrusted CA.
+[ ] mTLS authenticates both sides, with application authorization in place.
+[ ] JDK 27: custom namedGroups and hybrid TLS 1.3 checked where applicable.
+[ ] JDK 27: HSM/JCE provider compatibility with Generic key derivation checked if used.
+[ ] JSSE/CertPath debug enabled only time-boxed, logs protected/redacted.
+[ ] CI covers endpoint matrix (public, internal, proxy, mTLS, database/broker).
+[ ] Canary, handshake latency/error alerts, and rollback for trust material ready.
+[ ] Certificate rotation/reload/rollout tested with persistent connections.
 ```
 
-### 18.1. Điều kiện chấp nhận
+### 18.1. Acceptance criteria
 
-| Phạm vi | Tiêu chí PASS |
+| Area | PASS criterion |
 |---|---|
-| **Cấu hình** | Security properties và system properties được lưu, review, đúng trên runtime thực. |
-| **Trust** | Đường PKIX hợp lệ với CA đáng tin, hostname/SAN/EKU/cert validity được kiểm tra, không dùng trust-all. |
-| **Tương thích** | Protocol/cipher/group thương lượng thành công cho peers được hỗ trợ; fail đóng khi peer yếu. |
-| **mTLS** | Cả hai phía xác thực đúng identity và application policy, secrets không bị lộ. |
-| **Observability** | Có logs/JFR, không lạm dụng verbose TLS packet/plaintext dumps. |
-| **Hiệu năng** | Handshake time, errors, requests p95/p99 và connection pools đạt SLA. |
-| **Rollback** | Thực hiện được rollback JDK/image và TLS material mà không tái mở chính sách yếu. |
+| **Configuration** | Security properties and system properties saved, reviewed, and accurate on the real runtime. |
+| **Trust** | Valid PKIX path to trusted CA, hostname/SAN/EKU/cert validity verified, no trust-all. |
+| **Compatibility** | Protocol/cipher/group negotiated successfully for supported peers; fails closed for weak peers. |
+| **mTLS** | Both sides authenticate identity and application policy properly; secrets never exposed. |
+| **Observability** | Logs/JFR available without abusing verbose TLS packet/plaintext dumps. |
+| **Performance** | Handshake time, error rate, request p95/p99, and connection pools meet SLAs. |
+| **Rollback** | Can roll back JDK/image and TLS material without reopening weak policies. |
 
-## 19. Bài tập tự đánh giá
+## 19. Self-assessment exercises
 
-**Bài 1 — Truststore precedence:** Nếu `-Djavax.net.ssl.trustStore=/tmp/not-found.p12` được truyền cho SunJSSE nhưng file không tồn tại, JVM có tự fallback sang `cacerts` không? Vì sao đây là một lỗi cấu hình nguy hiểm khi chuyển image?
+**Exercise 1 — Truststore precedence:** If `-Djavax.net.ssl.trustStore=/tmp/not-found.p12` is passed to SunJSSE and the file does not exist, does the JVM automatically fall back to `cacerts`? Why is this a dangerous configuration bug when switching images?
 
-**Bài 2 — Chain vs hostname:** Server certificate được ký bởi CA mà Java tin, nhưng SAN chỉ có `internal.example` trong khi client kết nối `api.example`. Vì sao kết nối HTTPS phải bị từ chối? Cách sửa nào **không** làm mất hostname verification?
+**Exercise 2 — Chain vs hostname:** A server certificate is signed by a CA Java trusts, yet its SAN only lists `internal.example` while the client connects to `api.example`. Why must the HTTPS connection be rejected? What fix **preserves** hostname verification?
 
-**Bài 3 — TLS_RSA:** Một peer Java 24 chỉ hỗ trợ `TLS_RSA_WITH_AES_128_GCM_SHA256`. Vì sao suite này không được thương lượng? Hãy đề xuất update peer hỗ trợ ECDHE/TLS 1.3 và thử bằng Java client mới.
+**Exercise 3 — TLS_RSA:** A peer on Java 24 only supports `TLS_RSA_WITH_AES_128_GCM_SHA256`. Why isn't this suite negotiated? Propose upgrading the peer to support ECDHE/TLS 1.3 and testing with a modern Java client.
 
-**Bài 4 — Security properties:** Phân biệt `-Djavax.net.ssl.trustStore=...` với `jdk.certpath.disabledAlgorithms`. Vì sao `-Djdk.tls.disabledAlgorithms=...` không phải biện pháp cấu hình đúng mặc định cho mọi provider?
+**Exercise 4 — Security properties:** Distinguish `-Djavax.net.ssl.trustStore=...` from `jdk.certpath.disabledAlgorithms`. Why isn't `-Djdk.tls.disabledAlgorithms=...` a valid default configuration method across providers?
 
-**Bài 5 — Java audit:** Chạy `TlsSecurityAudit` trên JDK 24 và 27, so output. Những trường nào chứng minh config khác nhau, và vì sao “Supported” không bằng “Negotiated”?
+**Exercise 5 — Java audit:** Run `TlsSecurityAudit` on JDK 24 and 27 and compare outputs. Which fields prove configuration differs, and why does “Supported” not equal “Negotiated”?
 
-**Bài 6 — Handshake:** Chạy `HttpsHandshakeProbe` trên endpoint staging do nhóm quản lý, ghi TLS protocol/cipher/peer certificates. Kiểm tra tình huống hostname sai hoặc private CA root thiếu; **không được sửa bằng trust-all**.
+**Exercise 6 — Handshake:** Run `HttpsHandshakeProbe` against a team-managed staging endpoint and record TLS protocol/cipher/peer certificates. Test mismatched hostname or missing private CA root cases; **never fix with trust-all**.
 
-**Bài 7 — Certificate metadata:** Chạy `X509CertificateAudit` trên leaf certificate. Nếu `checkValidity()` PASS, còn thiếu những điều kiện nào để chấp nhận TLS server? Liệt kê PKIX, trust anchor, SAN, EKU và revocation.
+**Exercise 7 — Certificate metadata:** Run `X509CertificateAudit` on a leaf certificate. If `checkValidity()` PASSES, what conditions are still missing to accept a TLS server? List PKIX, trust anchor, SAN, EKU, and revocation.
 
-**Bài 8 — mTLS:** Client có certificate trong truststore nhưng không có private key. Vì sao nó **không thể chứng minh danh tính client**? Trình bày cách dùng KeyManager và TrustManager đúng vai trò.
+**Exercise 8 — mTLS:** A client has a certificate in its truststore yet has no private key. Why **cannot it prove client identity**? Explain the proper roles of KeyManager and TrustManager.
 
-**Bài 9 — Kịch bản JDK 27:** Một peer hỗ trợ TLS 1.3 nhưng không hỗ trợ `X25519MLKEM768`. JDK 27 có bắt buộc thất bại không? Giải thích fallback nhóm nếu danh sách mặc định còn classical groups.
+**Exercise 9 — JDK 27 scenario:** A peer supports TLS 1.3 but not `X25519MLKEM768`. Must JDK 27 fail? Explain group fallback when the default list still includes classical groups.
 
-**Bài 10 — Custom JCE provider:** JDK 27 handshake lỗi `Could not generate secret` sau đổi provider. Điều nào trong release notes về thuật toán `Generic` đáng điều tra, và đâu là cách sửa ưu tiên thay vì dùng workaround dài hạn?
+**Exercise 10 — Custom JCE provider:** A JDK 27 handshake fails with `Could not generate secret` after switching providers. What release-note item regarding the `Generic` algorithm should be investigated, and what is the preferred fix instead of a long-term workaround?
 
-**Bài 11 — CI/CD:** Thiết kế matrix public HTTPS, private CA, mTLS và database TLS với negative tests. Khi certificate rotation xảy ra giữa rollout, bạn kiểm tra SSLContext reload và persistent connections như thế nào?
+**Exercise 11 — CI/CD:** Design a matrix covering public HTTPS, private CA, mTLS, and database TLS with negative tests. When certificate rotation occurs mid-rollout, how do you verify `SSLContext` reload and persistent connections?
 
-**Bài 12 — Phân tích lỗi:** Một lệnh `openssl s_client` báo verify OK nhưng Java process báo `PKIX path building failed`. Lập checklist kiểm tra JDK truststore, SNI, explicit path, root CA, intermediates, provider và policy.
+**Exercise 12 — Failure analysis:** `openssl s_client` reports verify OK while the Java process reports `PKIX path building failed`. Build a checklist inspecting JDK truststore, SNI, explicit path, root CA, intermediates, provider, and policy.
 
-## 20. Kết luận áp dụng khi chuyển runtime hiện hành
+## 20. Conclusion for current runtime transitions
 
-Kiểm tra TLS và chứng thư khi đổi JDK không chỉ là “Java 24 có hỗ trợ TLS 1.3 không?”. **JDK 24** cung cấp khả năng quản lý security properties bằng `include` và hỗ trợ hạn chế cipher suites theo mẫu; static RSA key-exchange suites `TLS_RSA_*` bị cấm theo mặc định. **JDK 27** còn có TLS 1.3 hybrid key exchange `X25519MLKEM768` được ưu tiên khi cả hai phía hỗ trợ, cùng một thay đổi có thể ảnh hưởng **custom JCE providers**. Song song, mọi JDK update/container image đều có thể làm thay đổi CA roots, algorithms policy và TLS provider thực tế.
+Checking TLS and certificates when changing JDKs is more than asking “Does Java 24 support TLS 1.3?”. **JDK 24** introduces security property management via `include` and pattern-based cipher suite restrictions; static RSA key-exchange suites `TLS_RSA_*` are banned by default. **JDK 27** further adds TLS 1.3 hybrid key exchange `X25519MLKEM768`, preferred when both sides support it, along with a change that can affect **custom JCE providers**. Meanwhile, any JDK update or container image can change CA roots, algorithm policies, and the active TLS provider.
 
-Quy trình bền vững là **kiểm kê cấu hình đang có hiệu lực**, phân biệt keystore/truststore, xác nhận `cacerts/jssecacerts` và explicit truststore path, kiểm tra certificate chain, SAN, EKU, validity, ciphers và PKIX; sau đó **chạy handshake thật** bằng JVM/app client đích. Với lỗi, dùng `javax.net.debug` và `java.security.debug=certpath` có kiểm soát để tìm nguyên nhân, **không tắt xác minh danh tính hoặc nới các thuật toán bị cấm**. Đánh giá mTLS, secret storage, canary, rotation và rollback như những phần bắt buộc của chuyển đổi runtime.
+A sustainable workflow is **inventorying active configuration**, separating keystores from truststores, verifying `cacerts/jssecacerts` and explicit truststore paths, inspecting certificate chains, SAN, EKU, validity, ciphers, and PKIX; and then **running real handshakes** with the target JVM/app client. On failures, use controlled `javax.net.debug` and `java.security.debug=certpath` to find the cause, **never disabling identity verification or loosening banned algorithms**. Treat mTLS, secret storage, canaries, rotation, and rollback as mandatory parts of every runtime transition.
 
-## 21. Nguồn chính thức và tài liệu thực hành
+## 21. Official sources and practical documentation
 
-1. [Oracle JDK 24 — Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) — cập nhật security properties `include`, TLS cipher-pattern restrictions, TLS 1.3 session ticket config.
-2. [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — JDK-8341964 và JDK-8245545 (cấm `TLS_RSA_*`), những thay đổi security-libs.
+1. [Oracle JDK 24 — Security Updates](https://docs.oracle.com/en/java/javase/24/migrate/security-updates.html) — security properties `include`, TLS cipher-pattern restrictions, TLS 1.3 session ticket config.
+2. [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — JDK-8341964 and JDK-8245545 (banning `TLS_RSA_*`), security-libs changes.
 3. [Oracle JDK 24 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-secure-socket-extension-jsse-reference-guide.html) — default TLS protocols, truststores, CertPath algorithm policy.
-4. [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — cấu hình TLS hiện hành, key/trust managers, security properties, hybrid TLS và debug.
-5. [Oracle JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — `Security.getProperty`, `java.security.properties`, `include`, file ownership và profiles.
-6. [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — hybrid groups mặc định, provider `Generic` cho TLS 1.3, compatibility note.
-7. [OpenJDK — JEP 527: Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) — thiết kế và phạm vi hybrid key exchange JDK 27.
-8. [Inside.java — JDK 27 Post-Quantum Hybrid Key Exchange](https://inside.java/2026/05/17/quality-heads-up/) — nhóm `X25519MLKEM768` mặc định và cách kiểm thử với named groups.
-9. [Oracle JDK 27 — keytool Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/keytool.html) — `-list -cacerts`, `-printcert -sslserver`, import keystore/truststore.
-10. [Oracle JDK 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XshowSettings:security`, JVM system properties và runtime diagnostics.
-11. [Oracle JDK 27 — SSLContext API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLContext.html) — default context và key/trust managers.
-12. [Oracle JDK 27 — SSLParameters API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLParameters.html) — enabled protocols/ciphers, endpoint identification và named groups.
-13. [Oracle JDK 27 — X509Certificate API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/cert/X509Certificate.html) — SAN, EKU, BasicConstraints và validity checks.
-14. [Oracle JDK 27 — HttpClient API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html) — HTTPS client được dùng trong probe, SSL session và timeout.
+4. [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — current TLS configuration, key/trust managers, security properties, hybrid TLS, and debugging.
+5. [Oracle JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — `Security.getProperty`, `java.security.properties`, `include`, file ownership, and profiles.
+6. [Oracle JDK 27 — Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — default hybrid groups, `Generic` provider change for TLS 1.3, compatibility notes.
+7. [OpenJDK — JEP 527: Post-Quantum Hybrid Key Exchange for TLS 1.3](https://openjdk.org/jeps/527) — design and scope of JDK 27 hybrid key exchange.
+8. [Inside.java — JDK 27 Post-Quantum Hybrid Key Exchange](https://inside.java/2026/05/17/quality-heads-up/) — default `X25519MLKEM768` group and how to test named groups.
+9. [Oracle JDK 27 — keytool Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/keytool.html) — `-list -cacerts`, `-printcert -sslserver`, keystore/truststore import.
+10. [Oracle JDK 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XshowSettings:security`, JVM system properties, and runtime diagnostics.
+11. [Oracle JDK 27 — SSLContext API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLContext.html) — default context and key/trust managers.
+12. [Oracle JDK 27 — SSLParameters API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/net/ssl/SSLParameters.html) — enabled protocols/ciphers, endpoint identification, and named groups.
+13. [Oracle JDK 27 — X509Certificate API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/cert/X509Certificate.html) — SAN, EKU, BasicConstraints, and validity checks.
+14. [Oracle JDK 27 — HttpClient API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html) — HTTPS client used in the probe, SSL session, and timeout.
 15. [Oracle JDK 27 — JSSE Debugging TLS Connections](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — `javax.net.debug=ssl,handshake,trustmanager`.
 16. [Oracle JDK 27 — Java Security Developer's Guide](https://docs.oracle.com/en/java/javase/27/security/) — PKIX, provider/keystores/SSL security.
-17. [OpenJDK — JEP 496: ML-KEM](https://openjdk.org/jeps/496) và [JEP 497: ML-DSA](https://openjdk.org/jeps/497) — phân biệt JCA PQC algorithms từ JDK 24 với TLS hybrid KEX JDK 27.
-18. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — quy tắc handshake/cryptographic negotiation.
-19. [RFC 5280 — PKIX Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280) — chain validation, KeyUsage, EKU và certificate profiles.
-20. [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525) — hướng dẫn cập nhật về đối chiếu hostname và service identity trong TLS.
+17. [OpenJDK — JEP 496: ML-KEM](https://openjdk.org/jeps/496) and [JEP 497: ML-DSA](https://openjdk.org/jeps/497) — distinguishing JCA PQC algorithms from JDK 24 vs JDK 27 hybrid TLS KEX.
+18. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — handshake/cryptographic negotiation rules.
+19. [RFC 5280 — PKIX Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280) — chain validation, KeyUsage, EKU, and certificate profiles.
+20. [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525) — updated guidance on verifying hostnames and service identity in TLS.
 
-> **Phạm vi thực hành:** Mọi hostname, đường dẫn `/secure/...`, certificate, JAR và mật khẩu đề cập trong bài là ví dụ hoặc dữ liệu hệ thống do người học cung cấp. Không có chứng thư/khóa private thật được tạo hay xuất. Việc viết bài ở **STEP 4** chưa bao gồm chạy kiểm thử TLS trên endpoint của tổ chức, load test hoặc vòng Content QA chuyên môn **STEP 6**.
+> **Practice scope:** All hostnames, `/secure/...` paths, certificates, JARs, and passwords mentioned in this lesson are illustrative examples or learner-supplied system data. No real certificates or private keys were generated or exported. Authoring at **STEP 4** does not yet include running TLS tests against organizational endpoints, load tests, or the specialized **STEP 6** Content QA review.

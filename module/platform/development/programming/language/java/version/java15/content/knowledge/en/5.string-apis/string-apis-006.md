@@ -1,14 +1,14 @@
-# String.stripIndent() với văn bản nhận từ bên ngoài (Java 15+)
+# String.stripIndent() with Externally Received Text (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Biết khi nào nên dùng **String.stripIndent()** để chuẩn hóa phần thụt lề chung của văn bản nhiều dòng được đọc từ **tệp, phản hồi mạng hoặc nguồn dữ liệu bên ngoài**; hiểu chính xác cơ chế loại khoảng trắng và chuẩn hóa xuống dòng; phân biệt phương thức này với **strip()**, **stripTrailing()** và việc xử lý text block trong mã nguồn. Đặc biệt, nhận biết trường hợp dữ liệu đầu vào **có ký tự xuống dòng ở cuối**, vì nó có thể khiến phần thụt lề chung không bị loại bỏ.
+Know when to use **String.stripIndent()** to normalize shared indentation in multi-line text read from **files, network responses, or external data sources**; understand the exact whitespace-removal and line-ending normalization mechanics; distinguish this method from **strip()**, **stripTrailing()**, and source-code text block processing. In particular, recognize the case where input data **has a trailing newline character**, because it can prevent common indentation from being removed.
 
-**String.stripIndent()** có từ Java 15 và vẫn là API chính thức trong Java 17 trở lên. Phương thức không cần tham số, trả về **String** và không thay đổi chuỗi gốc.
+**String.stripIndent()** has existed since Java 15 and remains an official API in Java 17 and later. The method takes no parameters, returns a **String**, and does not mutate the original string.
 
-## 1. Tình huống: dữ liệu nhiều dòng đến từ bên ngoài
+## 1. Scenario: Multi-Line Data Coming from Outside
 
-Giả sử ứng dụng đọc một đoạn XML phục vụ hiển thị từ tệp UTF-8. Nội dung tệp có thể là:
+Suppose an application reads an XML snippet for display from a UTF-8 file. The file content might look like:
 
 ~~~text
     <list>
@@ -16,14 +16,14 @@ Giả sử ứng dụng đọc một đoạn XML phục vụ hiển thị từ t
     </list>
 ~~~
 
-Bốn dấu cách đầu mỗi dòng có thể là phần thụt lề thêm vào khi lưu trữ, trong khi hai dấu cách trước thẻ item là cấu trúc tương đối cần giữ. Nếu dữ liệu được nhận dưới dạng một biến String và **không có ký tự xuống dòng cuối**, có thể chuẩn hóa:
+The four leading spaces on each line may be indentation added during storage, while the two extra spaces before the item tag represent relative structure to preserve. If the data is received as a String variable and **has no trailing newline**, it can be normalized:
 
 ~~~java
 String incoming = "    <list>\n      <item>Tea</item>\n    </list>";
 String normalized = incoming.stripIndent();
 ~~~
 
-Khi đó, normalized tương đương với:
+Then normalized is equivalent to:
 
 ~~~text
 <list>
@@ -31,21 +31,21 @@ Khi đó, normalized tương đương với:
 </list>
 ~~~
 
-**Điểm khác với text block:** Text block trong mã nguồn Java được trình biên dịch xử lý phần thụt lề không chủ ý khi tạo literal. Dữ liệu đọc lúc chạy từ tệp hoặc mạng là **String đã tồn tại**; cú pháp text block không thể tự xử lý dữ liệu đó. Gọi **incoming.stripIndent()** sẽ áp dụng phép xử lý tại thời điểm chạy lên chính chuỗi nhận được.
+**How it differs from text blocks:** Text blocks in Java source code have incidental indentation stripped by the compiler when creating the literal. Data read at runtime from a file or network is an **already existing String**; text block syntax cannot automatically process that data. Calling **incoming.stripIndent()** applies the processing at runtime to the received string itself.
 
-Mục đích là dời **toàn bộ khối** về bên trái một lượng phù hợp, đồng thời giữ **mức thụt lề tương đối** giữa các dòng còn lại. Đây không phải thao tác xóa toàn bộ dấu cách đầu từng dòng.
+The goal is to shift **the entire block** left by an appropriate amount while preserving the **relative indentation** among the remaining lines. This is not an operation that strips all leading spaces from every line.
 
-## 2. stripIndent() hoạt động như thế nào?
+## 2. How Does stripIndent() Work?
 
-Theo hợp đồng API Java, phương thức xử lý nội dung theo các bước:
+Per the Java API contract, the method processes content in these steps:
 
-1. **Tách thành các dòng.** Dấu kết thúc dòng được nhận diện là LF, CR hoặc cặp CRLF. Các dấu kết thúc dòng sẽ được chuẩn hóa thành **LF (ký tự \n)** ở chuỗi kết quả.
-2. **Tìm mức thụt lề chung nhỏ nhất.** Đếm các ký tự whitespace ở đầu mỗi dòng **không trống**. Dòng cuối cũng được xét, kể cả khi dòng cuối trống. Đây là lý do dữ liệu có dấu kết thúc dòng cuối có thể cho kết quả khác.
-3. **Giảm thụt lề.** Trừ mức chung đó khỏi đầu các dòng không trống; **cấu trúc thụt lề tương đối** còn lại được giữ.
-4. **Xử lý phần cuối dòng.** Whitespace cuối mỗi dòng không trống bị loại bỏ; dòng chỉ chứa whitespace biến thành dòng rỗng.
-5. **Ghép các dòng lại.** Kết quả dùng LF. Số lượng dấu kết thúc dòng được giữ; nếu đầu vào có dấu kết thúc dòng ở cuối thì đầu ra cũng có dấu kết thúc dòng ở cuối.
+1. **Split into lines.** Line terminators recognized are LF, CR, or the CRLF pair. Line terminators are normalized to **LF (the \n character)** in the resulting string.
+2. **Find the minimum common indentation.** Count leading whitespace characters on each **non-blank** line. The last line is also considered, even if the last line is blank. This is why data with a trailing line terminator can produce a different result.
+3. **Reduce indentation.** Remove that common amount from the beginning of non-blank lines; the remaining **relative indentation structure** is preserved.
+4. **Process line endings.** Trailing whitespace on each non-blank line is removed; lines containing only whitespace become empty lines.
+5. **Rejoin the lines.** The result uses LF. The number of line terminators is preserved; if the input ended with a line terminator, the output also ends with a line terminator.
 
-Ví dụ xét nội dung sau, biểu diễn khoảng trắng đầu dòng bằng dấu chấm để dễ đếm:
+For example, consider the following content, representing leading spaces with dots for easy counting:
 
 ~~~text
 ....A
@@ -53,45 +53,45 @@ Ví dụ xét nội dung sau, biểu diễn khoảng trắng đầu dòng bằng
 ....C
 ~~~
 
-Các dòng không trống lần lượt thụt vào 4, 6 và 4 dấu cách; mức chung là 4. Sau khi stripIndent(), kết quả có dòng A và C sát lề trái, còn B vẫn lùi 2 dấu cách.
+The non-blank lines are indented by 4, 6, and 4 spaces respectively; the common amount is 4. After stripIndent(), lines A and C sit flush against the left margin, while B remains indented by 2 spaces.
 
-**Đừng hiểu rằng phương thức chỉ loại dấu cách ASCII.** API dựa vào định nghĩa whitespace của **Character.isWhitespace**; dấu tab cũng được tính là **một ký tự**, không tự quy đổi thành nhiều cột hiển thị. Nếu dữ liệu trộn tab và dấu cách không nhất quán, kết quả có thể vẫn lệch khi xem trong trình soạn thảo.
+**Do not assume the method only removes ASCII spaces.** The API relies on **Character.isWhitespace**; a tab is also counted as **one character**, rather than automatically expanding into multiple display columns. If data mixes tabs and spaces inconsistently, the result may still look misaligned in an editor.
 
-## 3. Lưu ý quan trọng: văn bản bên ngoài kết thúc bằng newline
+## 3. Important Caveat: External Text Ending with a Newline
 
-Một tệp văn bản thông thường hay có dấu kết thúc dòng cuối, chẳng hạn:
+An ordinary text file often has a trailing line terminator, such as:
 
 ~~~java
 String withoutFinalNewline = "    A\n      B";
 String withFinalNewline = "    A\n      B\n";
 ~~~
 
-Kết quả:
+Results:
 
 ~~~text
 withoutFinalNewline.stripIndent() -> "A\n  B"
 withFinalNewline.stripIndent()    -> "    A\n      B\n"
 ~~~
 
-Ở trường hợp thứ hai, chuỗi kết thúc bằng dấu xuống dòng. Dòng cuối trống làm mức thụt lề chung bằng **0**, nên các dấu cách **đầu dòng** vẫn còn. Phương thức vẫn chuẩn hóa kiểu xuống dòng, bỏ whitespace cuối các dòng không trống và giữ dấu kết thúc dòng cuối.
+In the second case, the string ends with a newline character. The empty last line makes the common indentation **0**, so the **leading** spaces remain. The method still normalizes line-ending styles, strips trailing whitespace from non-blank lines, and preserves the final line terminator.
 
-**Hệ quả thực tế:** nếu API hoặc tệp thường luôn kết thúc bằng CRLF/LF, việc gọi **raw.stripIndent()** có thể không cho kết quả “dịch cả khối về trái” như mong muốn, dù đoạn văn đang có phần thụt lề chung rõ ràng. Khi viết chương trình, phải kiểm tra dữ liệu đầu vào có kết thúc bằng dòng mới hay không, thay vì chỉ quan sát các dòng nội dung trên màn hình.
+**Practical consequence:** if an API or file typically ends with CRLF/LF, calling **raw.stripIndent()** may fail to "shift the whole block left" as desired, even when the passage visibly has clear common indentation. When writing code, inspect whether input data ends with a newline rather than just looking at content lines on screen.
 
-Nếu **yêu cầu nghiệp vụ cho phép bỏ toàn bộ whitespace cuối văn bản**, có thể gọi:
+If **business requirements allow discarding all trailing whitespace at the end of the text**, you can call:
 
 ~~~java
 String normalized = raw.stripTrailing().stripIndent();
 ~~~
 
-Cách này bỏ whitespace ở **cuối toàn bộ String trước**, trong đó có các dấu xuống dòng hoặc các dòng trống cuối, rồi mới tìm thụt lề chung. **Không dùng cách này** nếu bắt buộc giữ nguyên số dòng rỗng cuối, dấu xuống dòng cuối, hoặc dấu cách có ý nghĩa. Khi cần vừa giữ chính xác các dòng cuối vừa khử thụt lề, hãy viết quy tắc riêng, định nghĩa rõ số dòng cần bảo toàn và kiểm thử từng trường hợp.
+This strips whitespace at the **end of the entire String first**, including trailing newlines or blank lines, before computing the common indentation. **Do not use this** if you must preserve the exact number of trailing blank lines, a trailing newline, or meaningful spaces. When you need to preserve exact trailing lines while stripping indentation, write custom rules, clearly define how many lines to preserve, and test each case.
 
-Lưu ý thêm: khi một dòng trống ở cuối chứa dấu cách, chính số whitespace của dòng cuối đó cũng có thể giới hạn lượng thụt lề được loại bỏ. Vì vậy, cùng một nội dung nhìn thấy có thể xử lý khác nhau tùy phần cuối của chuỗi.
+Additional note: when a blank last line contains spaces, the whitespace count of that final line itself can also limit how much indentation is removed. Thus, the same visible content may be processed differently depending on the end of the string.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: đọc dữ liệu từ tệp
+## 4. Complete Java 17+ Example: Reading Data from a File
 
-Ví dụ tạo một tệp tạm UTF-8 để mô phỏng dữ liệu từ bên ngoài, đọc lại bằng **Files.readString(...)**, áp dụng **stripIndent()** và đối chiếu trường hợp có CRLF cuối. Phương thức **visible(...)** giúp hiển thị rõ dấu xuống dòng dưới dạng ký tự gạch chéo và chữ n/r thay vì xuống dòng thật, nên dễ kiểm tra kết quả.
+This example creates a temporary UTF-8 file to simulate external data, reads it back with **Files.readString(...)**, applies **stripIndent()**, and compares the case with a trailing CRLF. The **visible(...)** method renders line breaks as slash-and-letter `n`/`r` rather than real line breaks, making results easy to verify.
 
-Lưu mã với tên **ExternalStripIndentDemo.java**:
+Save the code as **ExternalStripIndentDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -135,14 +135,14 @@ public class ExternalStripIndentDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 ExternalStripIndentDemo.java
 java ExternalStripIndentDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 raw: [    <list>\r\n      <item>Tea</item>   \r\n    </list>]
@@ -153,60 +153,60 @@ strip: [A\n      B]
 stripIndent 2: [A\n  B]
 ~~~
 
-Phân tích các dòng kết quả:
+Analysis of the output lines:
 
-- **raw:** giữ đúng nội dung đọc từ tệp, gồm CRLF và ba dấu cách ở cuối dòng item.
-- **stripIndent:** bỏ 4 dấu cách đầu dòng chung; dòng item vẫn thụt 2 dấu cách; các khoảng trắng cuối dòng item bị bỏ; CRLF đổi thành LF.
-- **final CRLF:** khi dữ liệu kết thúc bằng CRLF, mức thụt lề chung thực tế bằng 0, nên cả khối vẫn thụt vào; CRLF cuối trở thành LF.
-- **trailing removed first:** bỏ phần trắng cuối văn bản trước khi khử thụt lề nên có thể dời khối về trái; đổi lại, dấu xuống dòng cuối bị mất.
-- **strip / stripIndent 2:** phương thức strip() chỉ loại whitespace **ở hai đầu toàn bộ String**; nó không đồng loạt loại thụt lề chung từng dòng. stripIndent() loại mức chung và bảo toàn phần thụt vào tương đối của dòng B.
+- **raw:** preserves the exact content read from the file, including CRLF and three trailing spaces on the item line.
+- **stripIndent:** removes the 4 common leading spaces; the item line stays indented by 2 spaces; trailing spaces on the item line are removed; CRLF turns into LF.
+- **final CRLF:** when data ends with CRLF, the effective common indentation is 0, so the entire block stays indented; the trailing CRLF becomes LF.
+- **trailing removed first:** removing trailing whitespace from the text before stripping indentation shifts the block left; in return, the final line break is lost.
+- **strip / stripIndent 2:** strip() only removes whitespace **at the two ends of the entire String**; it does not uniformly strip common indentation per line. stripIndent() removes the common level and preserves line B's relative indentation.
 
-Chương trình đã được biên dịch bằng **javac --release 17** và chạy trên JDK 24. Tệp tạm được xóa trong khối finally kể cả khi quá trình đọc hoặc ghi phát sinh IOException.
+The program was compiled with **javac --release 17** and run on JDK 24. The temporary file is deleted in the finally block even if an IOException occurs during reading or writing.
 
-## 5. Chọn API phù hợp với dữ liệu nhận được
+## 5. Choosing the Right API for Received Data
 
-| Nhu cầu | API / cách làm | Điều cần chú ý |
+| Need | API / Approach | What to Watch Out For |
 | --- | --- | --- |
-| Xóa whitespace ở **đầu và cuối toàn bộ** đoạn văn | **strip()** | Không xử lý đồng đều đầu từng dòng; có thể bỏ các newline cuối. |
-| Xóa whitespace ở **cuối toàn bộ** đoạn văn | **stripTrailing()** | Mất các dòng trống hoặc newline cuối; chỉ dùng nếu cho phép. |
-| Loại phần **thụt lề chung** của khối đa dòng | **stripIndent()** | Có trường hợp newline cuối làm mức thụt lề chung bằng 0; whitespace cuối từng dòng bị bỏ. |
-| Thêm hoặc bớt **số ký tự thụt lề cố định** trên từng dòng | **indent(int n)** | Quy tắc khác stripIndent(); cần xem rõ tác động lên newline. |
-| Giữ nguyên văn bản để xác minh chữ ký, so sánh byte, lưu log pháp lý hoặc phân tích giao thức | **Không biến đổi tùy tiện** | Hãy lưu/kiểm tra bản gốc; chỉ chuẩn hóa khi định dạng dữ liệu cho phép. |
+| Remove whitespace at **both ends of the entire** text | **strip()** | Does not handle the start of every line uniformly; may strip trailing newlines. |
+| Remove whitespace at the **end of the entire** text | **stripTrailing()** | Loses trailing blank lines or newlines; only use if allowed. |
+| Remove **common indentation** of a multi-line block | **stripIndent()** | A trailing newline can make common indentation 0; trailing whitespace per line is removed. |
+| Add or remove a **fixed number of indent characters** per line | **indent(int n)** | Different rules from stripIndent(); check its effect on newlines carefully. |
+| Keep text intact for signature verification, byte comparison, legal logging, or protocol parsing | **Do not alter arbitrarily** | Store/verify the original; normalize only when the data format permits. |
 
-Đặc biệt, **stripIndent() không phải thuật toán định dạng lại nội dung tùy ý**. Với YAML, Markdown, mã nguồn Python, dữ liệu căn cột hoặc văn bản mà khoảng trắng có ngữ nghĩa, thụt lề và whitespace cuối dòng có thể là một phần của nội dung đúng. Việc tự động biến đổi có thể làm sai dữ liệu.
+Specifically, **stripIndent() is not an algorithm for arbitrarily reformatting content**. With YAML, Markdown, Python source code, column-aligned data, or text where whitespace carries semantics, indentation and trailing whitespace may be part of valid content. Automatic transformation can corrupt data.
 
-## 6. Những trường hợp cần thận trọng với nguồn bên ngoài
+## 6. Cases Requiring Caution with External Sources
 
-**Chuỗi không phải văn bản đa dòng:** một String ngắn hoặc không có thụt lề chung thường không cần stripIndent(). Việc gọi phương thức không thay thế kiểm tra schema và định dạng.
+**Strings that are not multi-line text:** a short String or one without common indentation usually does not need stripIndent(). Calling the method does not replace schema and format validation.
 
-**Nội dung chứa tab:** Character.isWhitespace tính mỗi tab là một đơn vị whitespace, không đo chiều rộng hiển thị. Đừng trông đợi nó căn chỉnh chính xác các cột lẫn tab và dấu cách.
+**Content containing tabs:** Character.isWhitespace counts each tab as one whitespace unit, not by visual display width. Do not expect it to align columns mixing tabs and spaces accurately.
 
-**Dữ liệu CRLF từ Windows:** stripIndent() chuẩn hóa các dấu xuống dòng về LF. Điều này thuận tiện cho hiển thị và xử lý nội bộ, nhưng không phù hợp nếu cần giữ nguyên byte của tệp gốc hoặc gửi lại đúng giao thức yêu cầu CRLF.
+**CRLF data from Windows:** stripIndent() normalizes line breaks to LF. This is convenient for display and internal processing, but unsuitable if original file bytes must be preserved or resent over a protocol requiring CRLF.
 
-**Dòng trống và khoảng trắng cuối dòng:** dòng trống được biến thành chuỗi rỗng; whitespace cuối dòng không trống bị loại. Nếu dấu cách cuối dòng có ý nghĩa (ví dụ một số cú pháp Markdown hoặc văn bản định dạng cố định), cần cân nhắc trước khi xử lý.
+**Blank lines and trailing spaces:** blank lines become empty strings; trailing whitespace on non-blank lines is removed. If trailing spaces are meaningful (such as certain Markdown syntax or fixed-format text), consider carefully before processing.
 
-**Văn bản lớn:** Files.readString và các phép biến đổi String xử lý dữ liệu trong bộ nhớ. Nếu đầu vào rất lớn, hãy đặt giới hạn kích thước và cân nhắc thuật toán xử lý nhiều dòng có quy tắc rõ ràng; tìm thụt lề tối thiểu toàn khối thường cần xem xét toàn bộ dữ liệu.
+**Large text:** Files.readString and String transformations process data in memory. If inputs are very large, enforce size limits and consider multi-line processing algorithms with explicit rules; finding the minimum indentation across a whole block generally requires inspecting all the data.
 
-**Dữ liệu không tin cậy:** stripIndent() chỉ xử lý whitespace. Nó **không** escape HTML, không chống SQL injection và không làm sạch script. Để đưa dữ liệu từ người dùng vào SQL, HTML hoặc JSON, dùng API tham số hóa hay thư viện encoding/serialization tương ứng.
+**Untrusted data:** stripIndent() only processes whitespace. It **does not** escape HTML, prevent SQL injection, or sanitize scripts. To place user data into SQL, HTML, or JSON, use parameterized APIs or corresponding encoding/serialization libraries.
 
-**Chuỗi null hoặc lỗi I/O:** phương thức là lời gọi trên một String; nếu biến nhận dữ liệu là null thì gọi trực tiếp sẽ gây NullPointerException. Các thao tác đọc/ghi tệp có thể phát sinh IOException, vì vậy cần xử lý lỗi và tài nguyên thích hợp.
+**Null strings or I/O errors:** the method is invoked on a String; if the receiving variable is null, calling it directly causes a NullPointerException. File read/write operations can throw IOException, so proper error and resource handling is required.
 
-**Dấu backslash và chữ n:** khi đọc văn bản thực từ tệp, hai ký tự backslash + n không tự thành ký tự xuống dòng. stripIndent() không biên dịch lại escape sequence của ngôn ngữ Java. Nó chỉ nhìn thấy các ký tự thật đã có trong String.
+**Backslash and the letter n:** when reading real text from a file, the two characters backslash + n do not automatically become a newline character. stripIndent() does not recompile Java language escape sequences. It only sees the actual characters already inside the String.
 
-## 7. Quy trình áp dụng trong ứng dụng
+## 7. Application Workflow
 
-1. **Biết chính xác nguồn văn bản.** Dùng charset rõ ràng khi đọc tệp và hiểu API mạng trả về nội dung đã giải mã hay chưa.
-2. **Xác định whitespace nào chỉ dùng để trình bày.** Chỉ loại thụt lề chung nếu định dạng và người dùng chấp nhận điều đó.
-3. **Kiểm tra phần cuối chuỗi.** Phân biệt không có newline, có một newline, có nhiều dòng trống cuối và dòng cuối chỉ chứa whitespace.
-4. **Chọn cách chuẩn hóa phù hợp.** stripIndent() phù hợp với khối có phần thụt lề chung; stripTrailing().stripIndent() chỉ phù hợp khi có thể bỏ whitespace cuối toàn bộ chuỗi.
-5. **Kiểm thử bằng chuỗi có dấu xuống dòng và whitespace hiển thị rõ.** So sánh equals với giá trị mong muốn hoặc hiển thị các ký tự \r, \n, \t trong test. Kiểm tra cả file dùng CRLF lẫn LF, dòng rỗng, dấu tab và chuỗi trống.
-6. **Giữ bản gốc nếu cần kiểm tra hoặc khôi phục.** Phương thức trả về String khác về mặt giá trị khi có thay đổi; lưu riêng bản gốc khi có yêu cầu audit, chữ ký hoặc xử lý lại.
+1. **Know the exact text source.** Use an explicit charset when reading files and understand whether network APIs return decoded content.
+2. **Identify which whitespace is purely presentational.** Only strip common indentation if the format and consumers permit it.
+3. **Inspect the end of the string.** Distinguish between no trailing newline, one trailing newline, multiple trailing blank lines, and a last line containing only whitespace.
+4. **Pick the right normalization approach.** stripIndent() fits blocks with common indentation; stripTrailing().stripIndent() fits only when trailing whitespace at the end of the entire string may be discarded.
+5. **Test using strings with visible newlines and whitespace.** Compare with equals against expected values or render `\r`, `\n`, `\t` characters in tests. Test CRLF and LF files, empty lines, tabs, and empty strings.
+6. **Keep the original if verification or recovery is needed.** The method returns a different String value when changes occur; store the original separately when audit, signatures, or reprocessing are required.
 
-## 8. Ghi nhớ
+## 8. Takeaway
 
-**String.stripIndent()** dùng để loại phần thụt lề không chủ ý trên một **String đa dòng đã nhận được tại runtime**. Nó tính mức thụt lề chung, giữ mức thụt lề tương đối, bỏ whitespace cuối từng dòng không trống và chuẩn hóa CR/LF/CRLF thành LF. Với dữ liệu bên ngoài, **đặc biệt phải kiểm tra newline cuối**, vì nó có thể khiến khối không được dịch trái. Chỉ dùng khi quy tắc của dữ liệu cho phép thay đổi whitespace.
+**String.stripIndent()** removes incidental indentation from a **multi-line String received at runtime**. It computes common indentation, preserves relative indentation, drops trailing whitespace on each non-blank line, and normalizes CR/LF/CRLF to LF. With external data, **pay special attention to a trailing newline**, as it can prevent the block from shifting left. Use only when the data's rules allow whitespace modification.
 
-## Tham khảo
+## References
 
-- Tài liệu chính thức Oracle, **String.stripIndent()**, Java 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#stripIndent()
-- Tài liệu chính thức Oracle, **Text Blocks**, Java 17: https://docs.oracle.com/en/java/javase/17/text-blocks/index.html
+- Oracle Official Documentation, **String.stripIndent()**, Java 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#stripIndent()
+- Oracle Official Documentation, **Text Blocks**, Java 17: https://docs.oracle.com/en/java/javase/17/text-blocks/index.html

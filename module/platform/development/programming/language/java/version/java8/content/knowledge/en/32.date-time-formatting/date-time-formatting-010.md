@@ -1,36 +1,36 @@
-# Tái sử dụng DateTimeFormatter bất biến giữa nhiều luồng trong Java
+# Reusing Immutable `DateTimeFormatter` Across Multiple Threads in Java
 
-`DateTimeFormatter`, thuộc `java.time.format`, là bộ định dạng và phân tích ngày giờ được giới thiệu từ **Java 8**. Khác với một đối tượng định dạng có cấu hình thay đổi trong quá trình sử dụng, **`DateTimeFormatter` là immutable (bất biến) và thread-safe (an toàn luồng)** theo hợp đồng chính thức của Java: có thể tạo một formatter một lần, rồi cho nhiều request hoặc thread cùng gọi `format` và `parse` trên chính instance đó mà **không cần khóa** chỉ để bảo vệ formatter.
+`DateTimeFormatter`, in `java.time.format`, is the date-time formatting and parsing class introduced in **Java 8**. Unlike formatters whose configuration changes during use, **`DateTimeFormatter` is immutable and thread-safe** by Java's official contract: you can create a formatter once and have multiple requests or threads concurrently call `format` and `parse` on that exact instance **without locking** to protect the formatter.
 
 ~~~java
 private static final DateTimeFormatter API_TIMESTAMP =
     DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 ~~~
 
-Đây là đoạn **minh họa field trong một class**, cần `import java.time.format.DateTimeFormatter;`. Các luồng cùng dùng `API_TIMESTAMP` sẽ không sửa cấu hình của nó khi format hoặc parse.
+This is an **illustrative class field snippet**, requiring `import java.time.format.DateTimeFormatter;`. Threads sharing `API_TIMESTAMP` cannot alter its configuration while formatting or parsing.
 
-Điều quan trọng là **phạm vi bảo đảm**: formatter bất biến không có nghĩa mọi đối tượng được truyền vào hoặc mọi bộ đệm đầu ra đều thread-safe. Nó cũng không biến `LocalDateTime` thành một mốc thời gian toàn cầu nếu dữ liệu thiếu offset/zone; không làm một `ArrayList` chứa kết quả parse trở thành an toàn khi nhiều luồng cùng ghi.
+What matters is the **scope of that guarantee**: an immutable formatter does not mean every object passed into it or every output buffer is thread-safe. Nor does it turn a `LocalDateTime` into a global timestamp if offset/zone data is missing, or make a shared `ArrayList` holding parse results safe when multiple threads write to it simultaneously.
 
-Bài tập trung vào **tái sử dụng formatter bất biến giữa nhiều luồng** trong phần **Định dạng ngày giờ**: nguyên tắc safe sharing; `static final`, dependency injection, các biến thể theo locale/zone, cấu hình strict parsing; so sánh formatter với builder; giới hạn của `formatTo`, mutable input và external state; thiết kế cache; ví dụ chạy đa luồng; hiệu năng, kiểm thử và lỗi phổ biến. Tất cả kiến thức/API trình bày **vẫn áp dụng trong Java hiện đại**; chương trình hoàn chỉnh chỉ sử dụng API có từ Java 8, chạy được trên JDK 17+.
+This lesson focuses on **reusing immutable formatters across multiple threads** under **Date-Time Formatting**: safe sharing principles; `static final`, dependency injection, locale/zone variants, and strict parsing configuration; comparing formatters with builders; boundaries of `formatTo`, mutable inputs, and external state; cache design; a multi-threaded example; performance, testing, and common pitfalls. All concepts/APIs covered **remain applicable in modern Java**; the complete program uses only APIs available since Java 8 and runs on JDK 17+.
 
-## 1. Tại sao tính bất biến giúp chia sẻ formatter?
+## 1. Why does immutability enable sharing a formatter?
 
-Một formatter định nghĩa các quy tắc như:
+A formatter defines rules such as:
 
-- Pattern xuất/đọc trường ngày giờ: `uuuu-MM-dd`, `dd MMM uuuu HH:mm`, `HH:mm:ssXXX`.
-- Locale dùng để đọc/in chữ tháng, thứ và mẫu localized.
-- ResolverStyle quy định cách chuyển các trường đã parse thành ngày giờ hợp lệ.
-- Override ZoneId khi cần định dạng hoặc parse có ngữ cảnh vùng.
-- DecimalStyle/Chronology khi ứng dụng dùng quy tắc phù hợp.
+- Pattern for printing/parsing date-time fields: `uuuu-MM-dd`, `dd MMM uuuu HH:mm`, `HH:mm:ssXXX`.
+- `Locale` used to parse/print month names, weekday names, and localized formats.
+- `ResolverStyle` specifying how parsed fields resolve into valid date-times.
+- Override `ZoneId` when formatting or parsing with regional context.
+- `DecimalStyle`/Chronology when applications need specific rules.
 
-Khi đối tượng định dạng **mutable**, một thread có thể chỉnh cấu hình đúng lúc thread khác đang dùng nó; kết quả sẽ phụ thuộc vào thứ tự truy cập và có thể phát sinh race condition.
+When a formatter object is **mutable**, one thread can modify its configuration right while another thread is using it; outcomes then depend on access timing and race conditions can occur.
 
-`DateTimeFormatter` có thiết kế ngược lại. Sau khi tạo, cấu hình một instance là bất biến. Các phương thức xử lý có thể sử dụng dữ liệu tạm nội bộ theo **từng lời gọi**, nhưng không khiến thread khác thấy formatter bị thay đổi. Java API tuyên bố rõ class này **immutable and thread-safe**. Nhờ đó:
+`DateTimeFormatter` is designed the opposite way. Once created, an instance's configuration cannot change. Processing methods may use **per-call** temporary data internally without letting other threads observe any mutation of the formatter. The Java API explicitly specifies this class as **immutable and thread-safe**. As a result:
 
-1. Thread A có thể format một `OffsetDateTime`.
-2. Thread B có thể parse một `String` theo cùng formatter.
-3. Thread C có thể format một `Instant` (nếu formatter có đủ zone/field thích hợp).
-4. Không cần bọc **chính các lời gọi formatter** trong `synchronized`.
+1. Thread A can format an `OffsetDateTime`.
+2. Thread B can parse a `String` using the same formatter.
+3. Thread C can format an `Instant` (if the formatter has an appropriate zone/fields).
+4. **The formatter calls themselves** do not need to be wrapped in `synchronized`.
 
 ~~~java
 DateTimeFormatter fmt =
@@ -40,13 +40,13 @@ String x = fmt.format(LocalDate.of(2024, 2, 29));
 LocalDate y = LocalDate.parse("2024-02-29", fmt);
 ~~~
 
-Đây là mã minh họa, cần imports `LocalDate` và `DateTimeFormatter`. Dù hai câu lệnh được chạy từ nhiều thread, cùng một formatter có thể dùng lại an toàn.
+This is illustrative code requiring imports for `LocalDate` and `DateTimeFormatter`. Even when both statements run across multiple threads, the same formatter can be reused safely.
 
-**Lưu ý:** điều này không phải cam kết “một instance formatter chỉ tạo một đối tượng tạm trên JVM” hoặc “không có cấp phát bộ nhớ”. API cam kết **tính đúng và an toàn luồng của formatter**, không cam kết số allocations, locks nội bộ hay mức speedup cố định.
+**Note:** this does not guarantee "one formatter instance creates only one temporary object on the JVM" or "zero memory allocation." The API guarantees **correctness and thread safety of the formatter**, not allocation counts, internal locking details, or a fixed speedup factor.
 
-## 2. Mô hình tái sử dụng phổ biến: `private static final`
+## 2. Common reuse pattern: `private static final`
 
-Một định dạng ổn định dùng trên nhiều request nên được khai báo **một lần**:
+A stable format shared across requests should be declared **once**:
 
 ~~~java
 public final class TimestampFormats {
@@ -68,23 +68,23 @@ public final class TimestampFormats {
 }
 ~~~
 
-Đây là **đoạn minh họa về class tiện ích**; cần import `java.time.ZoneId`, `java.time.format.DateTimeFormatter`, `ResolverStyle` và `java.util.Locale`.
+This is an **illustrative utility class snippet**; requires importing `java.time.ZoneId`, `java.time.format.DateTimeFormatter`, `ResolverStyle`, and `java.util.Locale`.
 
-### Ý nghĩa của ba phần
+### Meaning of the three parts
 
-- **`static`:** dùng chung formatter ở cấp lớp. Không cần mỗi request tạo lại cùng pattern.
-- **`final`:** không được gán lại reference field sau khi khởi tạo. `final` giúp truyền đạt ý định cấu hình ổn định và tham gia cơ chế công bố field qua quá trình khởi tạo lớp.
-- **Đối tượng `DateTimeFormatter`:** bản thân formatter đã immutable/thread-safe theo hợp đồng; **không phải chỉ vì field được gắn `final` mà đối tượng tùy ý nào cũng tự an toàn luồng**.
+- **`static`:** shares the formatter at the class level. Avoids re-parsing the same pattern on every request.
+- **`final`:** the field reference cannot be reassigned after initialization. `final` communicates stable configuration intent and participates in safe field publication via class initialization.
+- **`DateTimeFormatter` object:** the formatter itself is immutable/thread-safe by contract; **marking any arbitrary object's field `final` does not magically make that object thread-safe**.
 
-Java đảm bảo quá trình khởi tạo lớp được đồng bộ theo quy tắc JVM, nên tham chiếu được tạo đúng trong `static final` có cơ chế **safe publication** phù hợp cho các luồng sử dụng sau khi class được khởi tạo.
+Java guarantees class initialization is synchronized per JVM rules, so a reference initialized properly in `static final` has proper **safe publication** for threads reading it after class initialization.
 
-Nếu formatter là cấu hình runtime thay đổi theo tenant/request, không bắt buộc ép tất cả về `static final`. Ta có thể tạo phiên bản phù hợp, giữ trong cấu hình immutable, tiêm qua constructor, hoặc cache an toàn. Nhưng đừng biến một **formatter dùng chung** thành object mutable: nó vẫn immutable, chỉ có **reference bao quanh** là thứ cần quản lý nếu có thể thay đổi.
+If a formatter is runtime-configured per tenant/request, you do not have to force everything into `static final`. You can construct the appropriate version, hold it in immutable configuration, inject it via constructor, or cache it safely. Just never treat a **shared formatter** as mutable: the formatter stays immutable, while any **surrounding reference** that can change is what must be managed.
 
-## 3. Dùng hằng formatter ISO để tránh tạo pattern lại
+## 3. Using ISO formatter constants to avoid rebuilding patterns
 
-Java cung cấp nhiều formatter dựng sẵn, chẳng hạn:
+Java supplies built-in formatters, such as:
 
-| Hằng | Ví dụ chuỗi | Kiểu thường dùng |
+| Constant | Example string | Typical type |
 | --- | --- | --- |
 | `ISO_LOCAL_DATE` | `2024-02-29` | `LocalDate` |
 | `ISO_LOCAL_TIME` | `09:30:45` | `LocalTime` |
@@ -94,7 +94,7 @@ Java cung cấp nhiều formatter dựng sẵn, chẳng hạn:
 | `ISO_INSTANT` | `2024-02-29T02:30:45Z` | `Instant` |
 | `BASIC_ISO_DATE` | `20240229` | `LocalDate` |
 
-Các hằng này là **formatter immutable** đã được định nghĩa sẵn. Có thể chuyển thẳng chúng vào service:
+These constants are pre-defined **immutable formatters**. They can be used directly inside services:
 
 ~~~java
 private static final DateTimeFormatter ISO =
@@ -109,13 +109,13 @@ public OffsetDateTime decode(String text) {
 }
 ~~~
 
-Đây là đoạn minh họa một phần class. Hợp đồng về thời điểm vẫn phải rõ: `ISO_LOCAL_DATE_TIME` **không cung cấp offset**, còn `ISO_OFFSET_DATE_TIME` có offset cụ thể. Không phải cứ dùng formatter tên ISO là Java có thể xác định duy nhất một instant.
+This snippet shows part of a class. The instant contract must still be clear: `ISO_LOCAL_DATE_TIME` **supplies no offset**, whereas `ISO_OFFSET_DATE_TIME` carries a concrete offset. Having "ISO" in the formatter name does not guarantee Java can infer a unique instant.
 
-**Lưu ý về giao thức bên ngoài:** `ISO_ZONED_DATE_TIME` có thể xuất phần `[Region/City]`, một phần mở rộng ISO-like của Java. Không mặc định mọi hệ thống chỉ hỗ trợ ISO-8601 thuần đều đọc phần này. Việc tái sử dụng formatter không thay thế thỏa thuận schema giữa các dịch vụ.
+**Note on external protocols:** `ISO_ZONED_DATE_TIME` outputs `[Region/City]`, Java's ISO-like extension. Do not assume systems supporting pure ISO-8601 only can parse that part. Reusing a formatter does not substitute for schema alignment across services.
 
-## 4. Các phương thức `with...` trả formatter mới, không sửa bản chia sẻ
+## 4. `with...` methods return a new formatter without modifying the shared one
 
-Một nhầm lẫn rất dễ tạo bug là nghĩ `withLocale` hoặc `withZone` sửa cấu hình **đang dùng chung**. Trong thực tế, chúng **trả về một formatter khác về mặt cấu hình**, instance gốc không bị thay đổi.
+A mistake that easily creates bugs is thinking `withLocale` or `withZone` modifies **the shared configuration**. In reality, they **return a formatter with a different configuration**, leaving the original instance unchanged.
 
 ~~~java
 DateTimeFormatter base =
@@ -127,74 +127,74 @@ DateTimeFormatter utc =
     base.withZone(ZoneOffset.UTC);
 ~~~
 
-Ở đây:
+Here:
 
-- `base` tiếp tục hiển thị theo `Asia/Ho_Chi_Minh`.
-- `utc` có override zone `UTC`.
-- Nếu nhiều thread đang dùng `base` thì thao tác tạo `utc` **không gây một thay đổi cấu hình bất ngờ** đối với các thread đó.
-- Cả hai formatter đều immutable và có thể được chia sẻ độc lập.
+- `base` continues displaying in `Asia/Ho_Chi_Minh`.
+- `utc` has override zone `UTC`.
+- If multiple threads are using `base`, creating `utc` **causes no unexpected configuration change** for those threads.
+- Both formatters are immutable and independently shareable.
 
-Các nhóm method tương tự:
+Similar methods:
 
-| Phương thức | Biến thể được trả về | Ảnh hưởng đến formatter cũ |
+| Method | Returned variant | Effect on old formatter |
 | --- | --- | --- |
-| `withLocale(locale)` | Formatter với locale khác | Không sửa |
-| `withZone(zone)` | Formatter với override zone khác | Không sửa |
-| `withResolverStyle(style)` | Formatter với quy tắc resolve khác | Không sửa |
-| `withChronology(chrono)` | Formatter với chronology override | Không sửa |
-| `withDecimalStyle(decimalStyle)` | Formatter với cách biểu diễn chữ số phù hợp | Không sửa |
-| `withResolverFields(fields)` | Formatter giới hạn các trường dùng khi resolve | Không sửa |
+| `withLocale(locale)` | Formatter with different locale | Unmodified |
+| `withZone(zone)` | Formatter with different override zone | Unmodified |
+| `withResolverStyle(style)` | Formatter with different resolver policy | Unmodified |
+| `withChronology(chrono)` | Formatter with override chronology | Unmodified |
+| `withDecimalStyle(decimalStyle)` | Formatter with matching digit/sign style | Unmodified |
+| `withResolverFields(fields)` | Formatter restricting fields used in resolution | Unmodified |
 
-### Đừng bỏ qua kết quả của `with...`
+### Do not discard the return value of `with...`
 
 ~~~java
 DateTimeFormatter english =
     DateTimeFormatter.ofPattern("dd MMM uuuu", Locale.ENGLISH);
 
-english.withLocale(Locale.FRENCH); // Kết quả bị bỏ đi.
+english.withLocale(Locale.FRENCH); // Return value is discarded.
 
-// english VẪN mang Locale.ENGLISH.
+// english STILL has Locale.ENGLISH.
 ~~~
 
-Cách đúng:
+Right way:
 
 ~~~java
 DateTimeFormatter french =
     english.withLocale(Locale.FRENCH);
 ~~~
 
-Bất biến không có nghĩa mọi formatter luôn “mới theo reference”. Với cấu hình không thay đổi, implementation có thể trả cùng instance; **không kiểm tra `==` để suy ra thay đổi thành công**. Kiểm tra `getLocale()`, `getZone()`, `getResolverStyle()` hoặc hành vi format/parse tương ứng.
+Immutability does not guarantee every call allocates a "reference-new" object. If configuration does not change, the implementation can return the same instance; **never use `==` to verify a configuration update succeeded**. Inspect `getLocale()`, `getZone()`, `getResolverStyle()`, or actual format/parse behavior.
 
-### `withLocale` không đồng nghĩa đổi toàn bộ chronology/timezone
+### `withLocale` does not alter chronology/timezone
 
-`withLocale` chủ yếu tác động đến thông tin bản địa hóa của formatter (ví dụ tên tháng, mẫu localized). Nó không tự biến một `Instant` thành giờ Paris hoặc làm mọi field được sửa theo một lịch tùy ý. Với zone, dùng `withZone` hoặc chuyển temporal qua `atZone`. Có thêm các API bản địa hóa chuyên biệt trên JDK mới, nhưng **không cần chúng để hiểu hoặc dùng đúng `DateTimeFormatter` của Java 8**.
+`withLocale` primarily affects localization details of the formatter (such as month names and localized styles). It does not convert an `Instant` into Paris time or adjust fields to an arbitrary calendar. For zones, use `withZone` or convert the temporal via `atZone`. Newer JDKs offer specialized localization APIs, yet **none are needed to understand or use Java 8's `DateTimeFormatter` properly**.
 
-## 5. Formatter bất biến không có nghĩa chuỗi đầu vào và output buffer đều an toàn
+## 5. An immutable formatter does not make input strings or output buffers safe
 
-### 5.1. `format(temporal)` trả một `String` riêng cho lời gọi
+### 5.1. `format(temporal)` returns a separate `String` per call
 
 ~~~java
 String text = formatter.format(temporal);
 ~~~
 
-Đây là mã minh họa, giả sử `formatter`/`temporal` hợp lệ. `String` là immutable; các lời gọi riêng biệt không yêu cầu các thread phải chia sẻ một bộ đệm đầu ra mutable.
+This is illustrative code assuming `formatter`/`temporal` are valid. `String` is immutable; separate calls do not force threads to share a mutable output buffer.
 
-### 5.2. `formatTo(temporal, Appendable)` ghi vào đối tượng do caller đưa vào
+### 5.2. `formatTo(temporal, Appendable)` writes to a caller-provided object
 
-API hỗ trợ:
+The API supports:
 
 ~~~java
 StringBuilder out = new StringBuilder();
 formatter.formatTo(temporal, out);
 ~~~
 
-`StringBuilder` **không thread-safe** nếu các thread cùng append vào một instance. `DateTimeFormatter.formatTo` có thể được gọi song song trên **cùng formatter**, nhưng nếu hai thread ghi đồng thời vào **cùng `StringBuilder`**, kết quả có thể sai hoặc bị lẫn văn bản.
+`StringBuilder` is **not thread-safe** if multiple threads append to the same instance. `DateTimeFormatter.formatTo` can be called concurrently on **the same formatter**, yet if two threads write concurrently to **the same `StringBuilder`**, output can be corrupted or interleaved.
 
-**Phản ví dụ:**
+**Counter-example:**
 
 ~~~java
-// SHARED_FORMATTER là DateTimeFormatter hợp lệ,
-// nhưng SHARED_BUILDER bị nhiều thread cùng append.
+// SHARED_FORMATTER is a valid DateTimeFormatter,
+// but SHARED_BUILDER is appended to by multiple threads.
 private static final StringBuilder SHARED_BUILDER =
     new StringBuilder();
 
@@ -203,78 +203,78 @@ void unsafe(LocalDate day) {
 }
 ~~~
 
-Đoạn trên chỉ minh họa ý tưởng, chưa có khai báo `SHARED_FORMATTER`; không phải class chạy độc lập.
+This snippet only illustrates the idea (`SHARED_FORMATTER` is not declared) and is not a standalone runnable class.
 
-**Cách đúng:** tạo `StringBuilder` cục bộ trong từng lời gọi, truyền buffer độc lập, hoặc dùng trực tiếp `format`:
+**Right approach:** create a local `StringBuilder` per call, pass an independent buffer, or call `format` directly:
 
 ~~~java
 String result = formatter.format(day);
 
-// Hoặc nếu cần nhiều phần vào một buffer:
+// Or if appending multiple parts into one buffer:
 StringBuilder local = new StringBuilder();
 formatter.formatTo(day, local);
 String resultFromBuffer = local.toString();
 ~~~
 
-Một callback format được gọi từ nhiều luồng có thể cùng tái sử dụng formatter; **đối tượng mutable do caller sở hữu vẫn cần quy tắc riêng**.
+A formatting callback invoked from multiple threads can safely reuse the formatter; **mutable objects owned by callers still need their own thread-safety rules**.
 
-### 5.3. Input CharSequence mutable cũng cần được kiểm soát
+### 5.3. Mutable `CharSequence` inputs must also be controlled
 
-`parse(CharSequence)` nhận `CharSequence`, không bắt buộc là `String`. Nếu một thread thay nội dung `StringBuilder` trong lúc thread khác parse nó, formatter không biến quá trình đọc dữ liệu đang thay đổi thành an toàn.
+`parse(CharSequence)` accepts any `CharSequence`, not strictly `String`. If one thread mutates a `StringBuilder` while another thread parses it, the formatter does not make reading changing data safe.
 
 ~~~java
-// Cần snapshot input nếu nguồn là dữ liệu mutable chia sẻ:
+// Snapshot the input if the source is shared mutable data:
 String stableInput = sharedBuilder.toString();
 
 LocalDate result =
     LocalDate.parse(stableInput, DateTimeFormatter.ISO_LOCAL_DATE);
 ~~~
 
-Đây là minh họa; `sharedBuilder` được tạo ở nơi khác. **Quan trọng:** chính thao tác lấy snapshot `toString()` cũng phải được phối hợp đúng nếu có writer concurrent, nếu không nội dung snapshot vẫn có thể không nhất quán. An toàn nhất là nhận `String` bất biến đã hoàn tất từ ranh giới I/O hoặc sao chép trong một cơ chế đồng bộ phù hợp.
+This is illustrative; `sharedBuilder` is created elsewhere. **Importantly:** taking the `toString()` snapshot itself must be coordinated properly if concurrent writers exist, otherwise the snapshot can still be inconsistent. Safest is accepting completed immutable `String`s from I/O boundaries or copying under proper synchronization.
 
-## 6. Bất biến của formatter khác với trạng thái mutable trong ứng dụng
+## 6. Formatter immutability vs. mutable application state
 
-Hãy tách các tầng:
+Separate the layers:
 
 1. **Formatter:** immutable, thread-safe.
-2. **Giá trị ngày giờ chuẩn:** `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `Instant` đều immutable và thread-safe.
-3. **Container/biến chứa dữ liệu:** `ArrayList`, `HashMap` mutable, biến tham chiếu có thể gán lại, cache không đồng bộ... có thể **không thread-safe**.
-4. **Logic nghiệp vụ và I/O:** database, file, log, queue, gửi email... có hợp đồng concurrency riêng.
+2. **Standard date-time values:** `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `Instant` are all immutable and thread-safe.
+3. **Containers/variables holding data:** mutable `ArrayList`, `HashMap`, reassignable reference fields, unsynchronized caches... may **not be thread-safe**.
+4. **Business logic and I/O:** databases, files, logs, queues, email sending... have their own concurrency contracts.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~java
 List<String> results = new ArrayList<>();
 
-// Nếu nhiều thread cùng dùng results:
+// If multiple threads share results:
 results.add(DateTimeFormatter.ISO_LOCAL_DATE.format(date));
 ~~~
 
-Formatter vẫn an toàn; thao tác `results.add` trên cùng `ArrayList` có thể không an toàn. Dùng cơ chế thu thập kết quả theo task, `Future`, thread-safe queue, collector phù hợp hoặc khóa đúng cách.
+The formatter remains safe; calling `results.add` on a shared `ArrayList` is not. Collect per-task results, use `Future`, thread-safe queues, appropriate collectors, or proper locking.
 
-Một trường hợp khác:
+Another case:
 
 ~~~java
 private static DateTimeFormatter current =
     DateTimeFormatter.ISO_LOCAL_DATE;
 
-// Một thread:
+// One thread:
 current = DateTimeFormatter.ofPattern("dd/MM/uuuu");
 
-// Các thread khác đọc current.
+// Other threads read current.
 ~~~
 
-Đây là mô hình dùng **reference có thể đổi** giữa nhiều luồng. Formatter cũ và formatter mới đều immutable, nhưng việc **công bố, thời điểm thay và chính sách nhất quán của biến `current`** phải được thiết kế. Nếu cần thay cấu hình đồng thời, dùng `volatile`/`AtomicReference<DateTimeFormatter>`/cấu hình immutable thay thế nguyên tử hoặc khóa theo yêu cầu, thay vì nghĩ tính immutable tự bảo vệ phép gán reference.
+This pattern uses a **mutable reference** shared across threads. Both old and new formatters are immutable, yet **publication, swap timing, and consistency policy for `current`** must be designed. For concurrent configuration updates, use `volatile`/`AtomicReference<DateTimeFormatter>`/atomic immutable config replacement or appropriate locking, rather than assuming immutability protects reference reassignment.
 
-Ngay cả `volatile` cũng không làm một workflow nhiều bước thành transaction. Nếu mỗi request cần một version cấu hình nhất quán, **lấy một snapshot formatter reference ở đầu request** rồi dùng biến cục bộ xuyên suốt request, thay vì đọc biến global nhiều lần và có thể nhận hai version.
+Even `volatile` does not make a multi-step workflow atomic. If a request needs a consistent configuration version throughout, **take one snapshot of the formatter reference at the start of the request** and pass that local variable, rather than reading the global field repeatedly and risking two versions.
 
-## 7. `DateTimeFormatterBuilder` là mutable builder, không chia sẻ lúc cấu hình
+## 7. `DateTimeFormatterBuilder` is a mutable builder—do not share during construction
 
-`DateTimeFormatterBuilder` cũng thuộc `java.time.format` nhưng **khác hẳn `DateTimeFormatter`**:
+`DateTimeFormatterBuilder` also resides in `java.time.format`, yet is **completely different from `DateTimeFormatter`**:
 
-- Builder **mutable**, dùng để lắp parser/printer theo các bước.
-- Tài liệu Oracle nói builder dành cho **một luồng trong giai đoạn tạo cấu hình**.
-- Sau `toFormatter()`, kết quả `DateTimeFormatter` là **immutable và thread-safe** và có thể chia sẻ giữa nhiều thread.
+- The builder is **mutable**, used to assemble parsers/printers step by step.
+- Oracle documentation states the builder is intended for **a single thread during configuration construction**.
+- After `toFormatter()`, the resulting `DateTimeFormatter` is **immutable and thread-safe** and can be shared across threads.
 
 ~~~java
 DateTimeFormatter fmt =
@@ -284,28 +284,28 @@ DateTimeFormatter fmt =
         .withResolverStyle(ResolverStyle.STRICT);
 ~~~
 
-Đây là mã minh họa; cần imports `DateTimeFormatter`, `DateTimeFormatterBuilder`, `ResolverStyle` và `Locale`. Có thể đặt `fmt` ở `private static final` sau khi xây xong.
+This is illustrative code requiring imports for `DateTimeFormatter`, `DateTimeFormatterBuilder`, `ResolverStyle`, and `Locale`. `fmt` can be stored in `private static final` once constructed.
 
-**Không chia sẻ một builder đang gọi `append...` ở nhiều request**:
+**Never share a builder calling `append...` across requests**:
 
 ~~~java
-// Thiết kế cần tránh:
+// Design to avoid:
 private static final DateTimeFormatterBuilder SHARED_BUILDER =
     new DateTimeFormatterBuilder();
 
-// Nhiều thread cùng gọi SHARED_BUILDER.appendPattern(...)
-// không có hợp đồng thread-safe.
+// Multiple threads calling SHARED_BUILDER.appendPattern(...)
+// have no thread-safety guarantee.
 ~~~
 
-`final` ở đây chỉ làm reference builder không bị gán lại, **không làm builder mutable thành immutable**. Đây là bài học bao quát: **phải đọc hợp đồng của class**, không chỉ tên package hoặc cách khai báo field.
+`final` here only prevents reassigning the builder reference; it **does not make a mutable builder immutable**. This is a broad lesson: **read the class contract**, not just the package name or field modifiers.
 
-Nếu builder chỉ cần lắp cấu hình một lần trong static initializer/class constructor rồi chuyển thành `DateTimeFormatter`, đây là cách dùng đúng. Không cần giữ lại builder để tiếp tục append trong lúc formatter đã được công bố.
+If the builder is used once in a static initializer/class constructor and converted to `DateTimeFormatter`, that is proper usage. Do not retain the builder to keep appending while the formatter is already published.
 
-## 8. Dùng đúng formatter cho kiểu ngày giờ đang có
+## 8. Use the right formatter for the date-time type you have
 
-Tính thread-safe không thể sửa lỗi thiếu trường dữ liệu.
+Thread safety cannot fix missing data fields.
 
-### 8.1. Ngày/giờ cục bộ không có offset
+### 8.1. Local date-time without offset
 
 ~~~java
 LocalDateTime local =
@@ -316,18 +316,18 @@ String text =
 // "2024-02-29T09:30:45"
 ~~~
 
-`LocalDateTime` không mang zone/offset. Nếu gọi:
+`LocalDateTime` has no zone/offset. Calling:
 
 ~~~java
-// Phản ví dụ: local không chứa offset để xuất.
+// Counter-example: local lacks an offset to print.
 DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(local);
 ~~~
 
-API có thể ném `DateTimeException` do thiếu field offset; đây không phải race condition. Muốn một timestamp có offset, phải **có thông tin offset/ZoneId thực**, ví dụ gắn local với `ZoneId.of("Asia/Ho_Chi_Minh")` theo quy tắc nghiệp vụ.
+throws `DateTimeException` due to the missing offset field; this is not a race condition. To get a timestamp with an offset, obtain **real offset/`ZoneId` information**, e.g., associating the local time with `ZoneId.of("Asia/Ho_Chi_Minh")` per business rules.
 
-### 8.2. Format `Instant` thành giờ địa phương cần ZoneId
+### 8.2. Formatting an `Instant` as local time requires a `ZoneId`
 
-`Instant` mang một mốc trên dòng thời gian, nhưng **không chứa các trường ngày-giờ địa phương** theo region. Formatter pattern như `"uuuu-MM-dd HH:mm"` thường cần một override zone hoặc đầu vào `ZonedDateTime`.
+`Instant` carries a point on the timeline, **not regional local date-time fields**. A pattern like `"uuuu-MM-dd HH:mm"` requires an override zone or a `ZonedDateTime` input.
 
 ~~~java
 Instant instant =
@@ -342,23 +342,23 @@ System.out.println(inHcm.format(instant));
 // 2024-02-29 09:30
 ~~~
 
-`withZone` cung cấp vùng cho phép chuyển `Instant` sang các trường local khi format. Tính bất biến giúp các thread dùng formatter chung và cùng zone một cách ổn định; nó **không** khiến các múi giờ khác nhau có thể bị đổi tùy tiện trên cùng instance. Muốn hiển thị UTC, tạo một formatter riêng bằng `inHcm.withZone(ZoneOffset.UTC)`.
+`withZone` supplies the region allowing `Instant` to render local fields. Immutability ensures threads share the formatter and zone consistently; it **does not** let different time zones be swapped arbitrarily on the same instance. To display UTC, create a separate formatter via `inHcm.withZone(ZoneOffset.UTC)`.
 
-### 8.3. Không dùng formatter để thay chính sách DST
+### 8.3. Do not use a formatter to substitute for DST policy
 
-`ZoneId` vùng như `Europe/Paris` dùng quy tắc tzdb, có gap/overlap. Nếu input chỉ là `LocalDateTime`, thêm `withZone(zone)` vào formatter **không tự định nghĩa** nên chọn offset nào khi giờ địa phương mơ hồ và không làm dữ liệu có “một instant duy nhất” một cách thần kỳ. Cần một chính sách rõ về `ZoneRules.getValidOffsets`, giờ không tồn tại, giờ lặp lại và instant cố định so với giờ lịch.
+Region `ZoneId` values such as `Europe/Paris` follow tzdb rules with gaps/overlaps. If input is only `LocalDateTime`, adding `withZone(zone)` to a formatter **does not define** which offset to choose when local time is ambiguous, nor magically give the data "a unique instant." You need an explicit policy using `ZoneRules.getValidOffsets` for nonexistent times, repeated times, and fixed instants vs. calendar wall times.
 
-Nếu ứng dụng đặt lịch tương lai phải giữ 09:00 giờ Paris theo luật vùng, lưu `LocalDateTime`, `ZoneId` và chính sách DST phù hợp; không chỉ lưu một offset mùa hè lấy từ ngày hiện tại.
+If a future scheduling app must preserve 09:00 Paris time under regional rules, store `LocalDateTime`, `ZoneId`, and the DST policy rather than saving only a summer offset taken from today's date.
 
-## 9. ResolverStyle: một cấu hình phải nhất quán giữa các luồng
+## 9. `ResolverStyle`: one configuration must stay consistent across threads
 
-Khi parse, Java nhận các trường từ chuỗi rồi **resolve** chúng thành ngày giờ hợp lệ. `ResolverStyle` gồm:
+When parsing, Java extracts fields from the string and **resolves** them into a valid date-time. `ResolverStyle` includes:
 
-- **`STRICT`:** kiểm tra nghiêm ngặt ngày/giờ hợp lệ.
-- **`SMART`:** có thể điều chỉnh một số trường ngày theo quy tắc thông minh.
-- **`LENIENT`:** cho phép những kiểu chuẩn hóa giá trị ngoài phạm vi theo quy tắc riêng.
+- **`STRICT`:** enforces valid date/time strictly.
+- **`SMART`:** adjusts certain date fields intelligently.
+- **`LENIENT`:** permits calendar normalization of out-of-range values per specific rules.
 
-Các formatter ISO dựng sẵn như `ISO_LOCAL_DATE` sử dụng `STRICT`. `DateTimeFormatter.ofPattern(...)` thường tạo formatter mặc định với `SMART`.
+Built-in ISO formatters like `ISO_LOCAL_DATE` use `STRICT`. `DateTimeFormatter.ofPattern(...)` normally creates a formatter defaulting to `SMART`.
 
 ~~~java
 DateTimeFormatter smart =
@@ -372,24 +372,24 @@ LocalDate adjusted =
 // 2024-02-29
 
 // LocalDate.parse("2024-02-30", strict)
-// ném DateTimeParseException.
+// throws DateTimeParseException.
 ~~~
 
-Điểm liên quan đến chia sẻ formatter: `strict` và `smart` là **hai cấu hình riêng bất biến**, có thể được dùng đồng thời. Tạo formatter strict **không thay đổi** việc một thread khác dùng `smart`.
+How this relates to sharing: `strict` and `smart` are **two separate immutable configurations** that can be used concurrently. Creating `strict` **does not alter** `smart` for another thread using it.
 
-Trong dữ liệu giao dịch/ngày đến hạn, nếu yêu cầu là phải từ chối ngày không tồn tại, chọn `STRICT` và unit test. Nếu yêu cầu cố ý “chỉnh về ngày cuối tháng”, nêu rõ policy SMART; đừng để một thay đổi cấu hình tình cờ tạo sai ngày trong hệ thống.
+For transaction/due-date inputs, if nonexistent dates must be rejected, choose `STRICT` and unit-test it. If business rules intentionally "clamp to month-end," document the `SMART` policy; never let an accidental config change corrupt dates system-wide.
 
-### `uuuu` khác `yyyy` và `YYYY`
+### `uuuu` differs from `yyyy` and `YYYY`
 
-- `uuuu`: proleptic year; phù hợp với ngày ISO khi parse strict không có era.
-- `yyyy`: year-of-era; parse STRICT có thể cần thông tin era.
-- `YYYY`: week-based-year; có thể khác năm lịch gần cuối/đầu năm.
+- `uuuu`: proleptic year; fits ISO dates during strict parsing without an era.
+- `yyyy`: year-of-era; `STRICT` parsing may require era data.
+- `YYYY`: week-based-year; can differ from calendar year around year-end/start.
 
-Với ngày ISO thông dụng, `ofPattern("uuuu-MM-dd")` rõ ràng hơn `"yyyy-MM-dd"` trong trường hợp strict. Tính immutable giúp formatter cố định cách hiểu ký hiệu, nhưng **không giúp một pattern sai trở nên đúng**.
+For common ISO dates, `ofPattern("uuuu-MM-dd")` is clearer than `"yyyy-MM-dd"` in strict mode. Immutability locks in how symbols are interpreted, yet **cannot make an incorrect pattern right**.
 
-## 10. Locale và timezone: tái sử dụng theo cấu hình cụ thể
+## 10. `Locale` and time zone: reusing per explicit configuration
 
-Nếu có nhiều nhóm người dùng, tránh một formatter global cố gắng thay locale theo request. Thay vào đó, dùng **một formatter cơ sở** và tạo biến thể:
+When serving multiple user groups, avoid one global formatter trying to mutate locale per request. Instead, start from a **base formatter** and create variants:
 
 ~~~java
 DateTimeFormatter base =
@@ -403,25 +403,25 @@ DateTimeFormatter german =
     base.withLocale(Locale.GERMAN);
 ~~~
 
-Các formatter này không thay đổi lẫn nhau. Có thể giữ chúng trong cấu hình bất biến hoặc cache khi số lượng biến thể được kiểm soát.
+These formatters do not affect one another. Store them in immutable configuration or cache them when variant counts are bounded.
 
-### 10.1. Locale có thể ảnh hưởng output, nhưng không phải dữ liệu cần lưu
+### 10.1. `Locale` can affect output, not stored data
 
-Một ngày `LocalDate.of(2024,2,29)` có cùng giá trị khi format bằng tiếng Anh, Pháp hoặc Việt; chữ tháng hiển thị khác vì locale. Đối với giao tiếp máy–máy, nên dùng một schema ISO rõ ràng như `ISO_LOCAL_DATE` hoặc `ISO_OFFSET_DATE_TIME` thay vì giá trị phụ thuộc locale của giao diện.
+`LocalDate.of(2024, 2, 29)` holds the same value whether formatted in English, French, or Vietnamese; only the month text differs by locale. For machine-to-machine communication, use an explicit ISO schema like `ISO_LOCAL_DATE` or `ISO_OFFSET_DATE_TIME` rather than UI-locale-dependent strings.
 
-### 10.2. Formatter có cấu hình cố định không cố định bản dữ liệu ngôn ngữ/tzdb của JDK
+### 10.2. A fixed-configuration formatter does not freeze JDK locale/tzdb data
 
-`DateTimeFormatter` immutable bảo đảm **cấu hình instance không bị sửa**; nó **không hứa** mọi phiên bản JDK, dữ liệu locale, tzdb hoặc rule múi giờ trong mọi môi trường sẽ tạo output giống hệt cho mọi ngày. Ví dụ `ofLocalizedDate(FormatStyle.LONG)` có thể dùng pattern/dữ liệu locale khác theo runtime, và một vùng có thể đổi luật DST về sau.
+`DateTimeFormatter` immutability guarantees **instance configuration is not mutated**; it **does not promise** every JDK version, locale data set, tzdb, or time-zone rule in every environment produces identical output for every date. For example, `ofLocalizedDate(FormatStyle.LONG)` can pick up different patterns/data per runtime, and regions can change DST rules later.
 
-Với test cần output chính xác, chọn `Locale` tường minh, input cụ thể, `ZoneId` rõ ràng và kiểm chứng rules/runtime. Đừng dùng `Locale.getDefault()` hoặc `ZoneId.systemDefault()` một cách vô tình cho định dạng API cần tái lập.
+For tests requiring exact outputs, specify `Locale` explicitly, use fixed inputs, set `ZoneId` explicitly, and verify runtime rules. Never accidentally rely on `Locale.getDefault()` or `ZoneId.systemDefault()` for reproducible API formats.
 
-### 10.3. Tạo formatter theo request có phải sai?
+### 10.3. Is creating a formatter per request wrong?
 
-Không. Tạo một formatter per-request **vẫn đúng về chức năng**, nhưng nếu mỗi request lặp lại cùng một pattern/locale/zone, có thể tăng số lần xử lý pattern và cấp phát không cần thiết. Với cấu hình **động** ít dùng, tạo phiên bản trên request có thể đơn giản và an toàn hơn một cache phức tạp. Cân nhắc hiệu năng bằng số liệu thực tế chứ không tối ưu quá sớm.
+No. Creating a formatter per request **remains functionally correct**, though repeating the same pattern/locale/zone on every request increases pattern parsing and unnecessary allocations. For rarely used **dynamic** configurations, creating an instance per request can be simpler and safer than a complex cache. Base performance decisions on measurements rather than premature optimization.
 
-## 11. Thiết kế cache formatter khi số lượng biến thể tăng
+## 11. Designing a formatter cache when variants grow
 
-Trường hợp cố định vài formatter, dùng `static final` hoặc DI singleton. Khi ứng dụng thật sự cần nhiều tổ hợp pattern + locale + zone + resolver style, có thể xây một cache nhỏ:
+When you have a few fixed formatters, use `static final` or DI singletons. When an application genuinely needs many combinations of pattern + locale + zone + resolver style, a small cache can help:
 
 ~~~java
 ConcurrentMap<Locale, DateTimeFormatter> formats =
@@ -436,32 +436,32 @@ DateTimeFormatter forLocale(Locale locale) {
 }
 ~~~
 
-Đây là đoạn **minh họa một phần class**, cần imports `ConcurrentMap`, `ConcurrentHashMap`, `Locale` và `DateTimeFormatter`. Mỗi giá trị cache là immutable nên sau khi công bố, các thread có thể cùng format/parse. `ConcurrentHashMap.computeIfAbsent` phối hợp việc gắn formatter cho một key để tránh “check rồi put” thiếu nguyên tử.
+This is an **illustrative partial class snippet**, requiring imports for `ConcurrentMap`, `ConcurrentHashMap`, `Locale`, and `DateTimeFormatter`. Each cached value is immutable, so once published, threads can format/parse concurrently. `ConcurrentHashMap.computeIfAbsent` coordinates associating a formatter with a key, avoiding non-atomic "check-then-put" races.
 
-### Tránh thiết kế cache có khóa không đủ thông tin
+### Avoid cache keys missing distinguishing fields
 
-Nếu formatter phụ thuộc **pattern, locale, zone, resolver style**, chỉ dùng key là locale thì kết quả có thể sai. Thiết kế key bất biến (value object) chứa toàn bộ cấu hình cần phân biệt.
+If a formatter depends on **pattern, locale, zone, and resolver style**, keying solely by locale produces wrong results. Design an immutable key (value object) containing every distinguishing setting.
 
-Không cache không giới hạn các pattern tự do do người dùng gửi nếu tập giá trị có thể tăng mãi; cân nhắc giới hạn cardinality, kiểm soát input, eviction và đo bộ nhớ. Những kỹ thuật như LRU hay thư viện cache chuyên dụng chỉ dùng khi workload thực sự cần, không phải mặc định cho vài hằng ISO.
+Never cache unbounded user-supplied arbitrary patterns if the key space can grow indefinitely; enforce cardinality limits, validate input, configure eviction, and measure memory. Techniques like LRU or dedicated caching libraries belong only where workloads justify them—not as defaults for a handful of ISO constants.
 
-### Đừng cho side effect vào mapping function
+### Do not put side effects inside the mapping function
 
-Hàm tạo formatter nên **thuần và nhẹ**; không làm I/O, thanh toán hoặc sửa một shared state bên ngoài. API cache có thể được thay implementation, và remapping callbacks ở những cấu trúc concurrent khác nhau có hợp đồng khác nhau về retry. Cần tách việc parse pattern ra khỏi logic nghiệp vụ khó lặp.
+The formatter creation function should be **pure and lightweight**; do no I/O, billing, or external shared-state mutation. Cache implementations can change, and remapping callbacks across concurrent structures differ in retry semantics. Keep pattern parsing separate from non-idempotent business logic.
 
-**Đơn giản nhất** vẫn là `private static final` khi schema không đổi. `ConcurrentHashMap` không tự làm một thiết kế cache thiếu chính sách locale/zone trở nên đúng.
+**Simplest** remains `private static final` when schemas are static. `ConcurrentHashMap` cannot fix a cache design lacking proper locale/zone policies.
 
-## 12. Ví dụ Java hoàn chỉnh: dùng chung formatter với 6 luồng
+## 12. Complete Java example: sharing formatters across 6 threads
 
-Chương trình **`SharedDateTimeFormatterDemo.java`** dưới đây có các đặc điểm:
+The program **`SharedDateTimeFormatterDemo.java`** below has these characteristics:
 
-1. Dùng **cùng một instance `DateTimeFormatter`** để format/parse timestamp từ nhiều worker.
-2. Dùng formatter strict cho ngày và formatter hiển thị theo một `ZoneId` tường minh.
-3. Tạo formatter biến thể UTC bằng `withZone` mà không sửa bản HCM.
-4. Chứng minh `DateTimeFormatterBuilder` chỉ dùng ở thời điểm cấu hình rồi trả formatter bất biến.
-5. Dùng `CountDownLatch` để các worker cùng bắt đầu; dùng `Future.get()` để chờ hoàn tất và nhận exception; không cho nhiều worker ghi vào một `ArrayList` kết quả chung.
-6. Dữ liệu đầu vào cố định nên output kiểm thử không phụ thuộc đồng hồ hiện tại hoặc thứ tự thread hoàn thành.
+1. Uses **the same `DateTimeFormatter` instance** to format/parse timestamps from multiple workers.
+2. Uses a strict date formatter and a display formatter with an explicit `ZoneId`.
+3. Creates a UTC variant using `withZone` without altering the HCM instance.
+4. Demonstrates `DateTimeFormatterBuilder` is used only at configuration time, yielding an immutable formatter.
+5. Uses `CountDownLatch` so workers start together; uses `Future.get()` to await completion and propagate exceptions; avoids having multiple workers write into a shared `ArrayList`.
+6. Uses fixed input data so test output does not depend on the current clock or thread completion order.
 
-Mọi API trong chương trình có từ Java 8; có thể chạy trên JDK 17+.
+All APIs in the program have existed since Java 8; compiles and runs on JDK 17+.
 
 ~~~java
 import java.time.Instant;
@@ -489,24 +489,24 @@ public final class SharedDateTimeFormatterDemo {
     private static final ZoneId BUSINESS_ZONE =
             ZoneId.of("Asia/Ho_Chi_Minh");
 
-    // Formatter chung cho timestamp có UTC offset.
+    // Shared formatter for timestamps with UTC offset.
     private static final DateTimeFormatter API =
             DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
-    // Cấu hình rõ ràng, từ chối ngày không tồn tại.
+    // Explicit configuration, rejects nonexistent dates.
     private static final DateTimeFormatter STRICT_DATE =
             DateTimeFormatter
                     .ofPattern("uuuu-MM-dd", Locale.ROOT)
                     .withResolverStyle(ResolverStyle.STRICT);
 
-    // Formatter hiển thị chung, zone và locale cố định.
+    // Shared display formatter, fixed zone and locale.
     private static final DateTimeFormatter DISPLAY_HCM =
             DateTimeFormatter
                     .ofPattern(
                         "dd MMM uuuu HH:mm", Locale.ENGLISH)
                     .withZone(BUSINESS_ZONE);
 
-    // withZone trả một formatter mới, không sửa DISPLAY_HCM.
+    // withZone returns a new formatter without modifying DISPLAY_HCM.
     private static final DateTimeFormatter DISPLAY_UTC =
             DISPLAY_HCM.withZone(ZoneOffset.UTC);
 
@@ -514,7 +514,7 @@ public final class SharedDateTimeFormatterDemo {
             DateTimeFormatter
                     .ofPattern("uuuu-MM-dd", Locale.ROOT);
 
-    // Builder chỉ được dùng trong lúc cấu hình.
+    // Builder is used only during configuration.
     private static final DateTimeFormatter BUILT =
             new DateTimeFormatterBuilder()
                     .appendPattern("uuuu/MM/dd")
@@ -575,7 +575,7 @@ public final class SharedDateTimeFormatterDemo {
                                 base.plusSeconds(
                                     (long) workerId * PER_WORKER + i);
 
-                        // Các task dùng cùng formatter API.
+                        // Tasks share the same API formatter.
                         String wire = API.format(candidate);
                         OffsetDateTime roundTrip =
                                 OffsetDateTime.parse(wire, API);
@@ -585,7 +585,7 @@ public final class SharedDateTimeFormatterDemo {
                                 "OffsetDateTime round trip");
                         }
 
-                        // Các task cũng dùng formatter hiển thị chung.
+                        // Tasks also share the display formatter.
                         String display =
                                 DISPLAY_HCM.format(
                                     candidate.toInstant());
@@ -631,14 +631,14 @@ public final class SharedDateTimeFormatterDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac -encoding UTF-8 SharedDateTimeFormatterDemo.java
 java SharedDateTimeFormatterDemo
 ~~~
 
-**Đầu ra kỳ vọng:**
+**Expected output:**
 
 ~~~text
 api=2024-02-29T09:30:45+07:00
@@ -654,37 +654,37 @@ strictRejected=true
 roundTrips=2400
 ~~~
 
-### Vì sao có thể tin vào output này?
+### Why can you trust this output?
 
-- `base` dùng ngày nhuận `2024-02-29` có offset `+07:00`, nên `toInstant` là `2024-02-29T02:30:45Z`.
-- `DISPLAY_HCM` dùng locale English và zone `Asia/Ho_Chi_Minh`, hiển thị 09:30; `DISPLAY_UTC` là formatter khác với zone `Z`, hiển thị 02:30 nhưng bản gốc **không đổi**.
-- Builder đã được dùng xong để tạo formatter `uuuu/MM/dd`; kết quả `2024/02/29` là ngày có các trường hợp lệ.
-- `SMART_DATE` có thể điều chỉnh `2024-02-30` thành `2024-02-29`, còn `STRICT_DATE` từ chối giá trị này.
-- Mỗi task xử lý các offset giây khác nhau trên **cùng dữ liệu base bất biến**. `WORKERS=6`, `PER_WORKER=400` nên có **2.400 lượt round-trip**. Giá trị in ra được tổng hợp bằng `Future.get()` sau khi các task kết thúc.
-- Các thread **không cùng sửa** một formatter, `StringBuilder` hay một List kết quả. `futures` chỉ được thread main cập nhật; kết quả từng task được trả qua `Future`.
-- `CountDownLatch` tạo một thời điểm bắt đầu tương đối đồng thời, hữu ích để thể hiện tranh chấp khi chạy nhiều worker; nó không tự chứng minh một benchmark về tốc độ.
-- Không có `now()`, timezone mặc định hoặc output ghi từ worker vào stdout. Thứ tự task hoàn tất không làm thay đổi các dòng kết quả.
+- `base` uses leap day `2024-02-29` with offset `+07:00`, so `toInstant` is `2024-02-29T02:30:45Z`.
+- `DISPLAY_HCM` uses English locale and zone `Asia/Ho_Chi_Minh`, displaying `09:30`; `DISPLAY_UTC` is a separate formatter with zone `Z`, displaying `02:30` while the original **remains unchanged**.
+- The builder finished constructing the `uuuu/MM/dd` formatter; `2024/02/29` has valid date fields.
+- `SMART_DATE` adjusts `2024-02-30` to `2024-02-29`, whereas `STRICT_DATE` rejects it.
+- Each task processes distinct second offsets on **the same immutable `base` data**. `WORKERS=6`, `PER_WORKER=400`, giving **2,400 round-trips**. Output totals are aggregated via `Future.get()` after tasks complete.
+- Threads **do not mutate** a shared formatter, `StringBuilder`, or result `List`. `futures` is updated solely by the main thread; each task returns its count through `Future`.
+- `CountDownLatch` creates a relatively simultaneous start to exercise concurrency across workers; it is not a speed benchmark.
+- No `now()`, default time zone, or worker stdout writes occur. Task completion order cannot alter printed output.
 
-**Phạm vi chứng minh:** ví dụ cho thấy cách áp dụng hợp đồng an toàn luồng trong một chương trình cụ thể. Việc chạy thành công nhiều lần không thay thế tài liệu API, không tự chứng minh ứng dụng phức tạp đã hết mọi data race.
+**Scope of proof:** the example shows how to apply the thread-safety contract in a concrete program. Multiple clean runs do not replace API documentation and do not automatically prove a complex application is free of all data races.
 
-## 13. So sánh ba cách tạo và sử dụng formatter
+## 13. Comparing approaches for creating and using formatters
 
-| Cách | Có đúng không? | Khi phù hợp | Chi phí/lưu ý |
+| Approach | Valid? | When suitable | Cost/notes |
 | --- | --- | --- | --- |
-| `DateTimeFormatter.ISO_*` trực tiếp | Có | Schema ISO dựng sẵn | Không cần thiết kế một pattern mới |
-| `private static final DateTimeFormatter` | Có | Pattern/locale/zone dùng chung ổn định | Tạo một lần, chia sẻ mọi request |
-| Formatter được tạo trong constructor và giữ ở `final` field | Có | Service có cấu hình riêng theo instance | Cấu hình bất biến, dễ tiêm và test |
-| `withLocale/withZone` tạo biến thể theo yêu cầu | Có | Nhiều người dùng/vùng | Giữ biến thể nếu sử dụng lại nhiều |
-| `new DateTimeFormatterBuilder()` cục bộ rồi `toFormatter()` | Có | Cần cấu hình phức tạp | Builder mutable chỉ dùng khi cấu hình |
-| Tạo `ofPattern` mỗi request | Có | Cấu hình động, ít gọi | Có thể tốn tạo pattern/cấp phát không cần thiết |
-| `ThreadLocal<DateTimeFormatter>` chỉ vì sợ race | Thường không cần | Hiếm có lý do khác theo ứng dụng | `DateTimeFormatter` đã thread-safe |
-| Chia sẻ `DateTimeFormatterBuilder` đang bị sửa | Không nên | Không phù hợp | Builder không có bảo đảm thread-safe |
+| `DateTimeFormatter.ISO_*` directly | Yes | Standard ISO schemas | No need to invent a custom pattern |
+| `private static final DateTimeFormatter` | Yes | Stable shared pattern/locale/zone | Built once, shared across all requests |
+| Formatter created in constructor, held in `final` field | Yes | Service with per-instance configuration | Immutable config, easy to inject and test |
+| `withLocale/withZone` creating variants on demand | Yes | Multiple users/regions | Retain variants if reused heavily |
+| Local `new DateTimeFormatterBuilder()` then `toFormatter()` | Yes | Complex configuration | Mutable builder used only during setup |
+| Creating `ofPattern` per request | Yes | Dynamic config, infrequent calls | May cause extra pattern parsing/allocations |
+| `ThreadLocal<DateTimeFormatter>` out of fear of races | Usually unnecessary | Rarely justified for other app reasons | `DateTimeFormatter` is already thread-safe |
+| Sharing a `DateTimeFormatterBuilder` while mutating it | No | Inappropriate | Builder has no thread-safety guarantee |
 
-Mục tiêu là **dễ hiểu và đúng trước khi tối ưu**. Với một vài schema ổn định, hằng ISO hoặc `static final` thường đủ. Với nhiều cấu hình tenant, ưu tiên key đầy đủ, giá trị bất biến, chính sách cache hợp lý và test chính xác.
+The goal is **clarity and correctness before optimization**. For a few static schemas, ISO constants or `static final` suffice. For many tenant configurations, favor complete keys, immutable values, sensible cache policies, and thorough tests.
 
-## 14. Những lỗi thường gặp khi chia sẻ formatter
+## 14. Common mistakes when sharing formatters
 
-### Lỗi 1 — Khóa mọi lần gọi `format`/`parse` không cần thiết
+### Mistake 1 — Locking every `format`/`parse` call unnecessarily
 
 ~~~java
 synchronized (FORMATTER) {
@@ -692,110 +692,110 @@ synchronized (FORMATTER) {
 }
 ~~~
 
-Đây là phản ví dụ trong một method (giả sử FORMATTER/value đã định nghĩa). Formatter immutable đã thread-safe; `synchronized` trên một object dùng chung có thể tạo contention không cần thiết. Còn một lưu ý khác: các đối tượng value-based của java.time không nên được dùng làm khóa monitor theo identity. Nếu nghiệp vụ thực sự phải đồng bộ tài nguyên bên ngoài, khóa **tài nguyên đó** bằng một lock thích hợp, không khóa formatter một cách tùy tiện.
+This is a counter-example inside a method (assuming `FORMATTER`/`value` are defined). Immutable formatters are already thread-safe; `synchronized` on a shared object creates unnecessary contention. Also note: value-based `java.time` objects should not be used as identity monitor locks. If business logic genuinely needs synchronization around an external resource, lock **that resource** with an appropriate lock, not the formatter arbitrarily.
 
-### Lỗi 2 — Tưởng `withZone` sửa formatter chung
+### Mistake 2 — Thinking `withZone` mutates the shared formatter
 
 ~~~java
 BASE.withZone(ZoneOffset.UTC);
-// BASE vẫn cấu hình cũ nếu không dùng giá trị trả về.
+// BASE retains its old configuration if the return value is ignored.
 ~~~
 
-Dùng `DateTimeFormatter utc = BASE.withZone(ZoneOffset.UTC);`. Ngược lại, đừng lo việc tạo biến thể UTC sẽ làm thread khác đang dùng BASE đổi output.
+Use `DateTimeFormatter utc = BASE.withZone(ZoneOffset.UTC);`. Conversely, do not worry that creating a UTC variant will alter `BASE`'s output for other threads.
 
-### Lỗi 3 — Dùng chung một `StringBuilder` làm output
+### Mistake 3 — Sharing a `StringBuilder` for output
 
-`formatter.formatTo(value, sharedBuilder)` ghi vào đối tượng mutable do caller đưa vào. Nếu nhiều worker append cùng một builder không đồng bộ, kết quả có thể hỏng dù formatter an toàn. Dùng `formatter.format(value)` hoặc buffer riêng từng lời gọi.
+`formatter.formatTo(value, sharedBuilder)` writes into a caller-supplied mutable object. If multiple workers append to the same unsynchronized builder, output corrupts even though the formatter is safe. Use `formatter.format(value)` or a per-call buffer.
 
-### Lỗi 4 — Cùng một formatter nhưng logic parse/format sai kiểu
+### Mistake 4 — Same formatter, wrong date-time type logic
 
-`ISO_OFFSET_DATE_TIME` không tự thêm offset cho `LocalDateTime`. Nếu input thiếu zone/offset, phải xác định nghiệp vụ trước. Đừng che `DateTimeException` bằng cách gắn UTC ngẫu nhiên.
+`ISO_OFFSET_DATE_TIME` does not invent an offset for `LocalDateTime`. If input lacks zone/offset, determine business policy first. Never mask `DateTimeException` by attaching UTC arbitrarily.
 
-### Lỗi 5 — Cho rằng `final StringBuilder`/builder tự an toàn
+### Mistake 5 — Assuming `final StringBuilder`/builder makes it safe
 
-`final` bảo vệ việc gán lại reference, **không** bảo vệ trạng thái mutable của instance. `DateTimeFormatterBuilder` là ví dụ điển hình.
+`final` protects against reassigning the reference, **not** against mutating the instance's internal state. `DateTimeFormatterBuilder` is a prime example.
 
-### Lỗi 6 — Dùng `yyyy` hoặc `YYYY` sai trường năm
+### Mistake 6 — Using `yyyy` or `YYYY` with the wrong year semantics
 
-Ở strict parsing, `yyyy` là year-of-era có thể yêu cầu era; `YYYY` là năm theo tuần, không phải năm lịch. Dùng `uuuu` khi mong muốn proleptic year của ngày ISO. Test ranh giới 31/12–01/01.
+In strict parsing, `yyyy` is year-of-era and may require an era; `YYYY` is week-based-year, not calendar year. Use `uuuu` when wanting ISO proleptic years. Test the Dec 31–Jan 01 boundary.
 
-### Lỗi 7 — Dùng formatter SMART khi input phải tuyệt đối hợp lệ
+### Mistake 7 — Using a `SMART` formatter when inputs must be strictly valid
 
-`ofPattern` mặc định dùng `ResolverStyle.SMART`. Khi cần từ chối ngày 30/2, thêm `withResolverStyle(STRICT)`; các thread có thể dùng formatter strict chia sẻ mà không cần khóa.
+`ofPattern` defaults to `ResolverStyle.SMART`. When Feb 30 must be rejected, add `withResolverStyle(STRICT)`; threads can share the strict formatter with zero locking.
 
-### Lỗi 8 — Dùng Locale/Zone mặc định rồi mong output giữa các server như nhau
+### Mistake 8 — Relying on default `Locale`/Zone and expecting identical server outputs
 
-Cùng formatter logic nhưng kết quả hiển thị có thể khác do locale, zone, tzdb của môi trường. Với API cần đầu ra ổn định, truyền locale và zone tường minh.
+Same formatter logic can produce different display output due to environment locale, zone, or tzdb. For APIs requiring stable output, pass locale and zone explicitly.
 
-### Lỗi 9 — Trông chờ tạo formatter mới trong từng request là cách tránh data race duy nhất
+### Mistake 9 — Assuming recreating formatters per request is the only way to avoid data races
 
-Đây là thói quen không cần thiết đối với `DateTimeFormatter`. Tạo lại có thể làm tăng cấp phát, nhưng cũng không sửa race condition ở `ArrayList` hoặc state nghiệp vụ dùng chung.
+This is unnecessary for `DateTimeFormatter`. Recreating can increase allocations while failing to fix races on a shared `ArrayList` or mutable business state.
 
-### Lỗi 10 — Thay một global formatter reference mà không có chiến lược đồng bộ
+### Mistake 10 — Swapping a global formatter reference without a visibility strategy
 
-Cả formatter cũ và mới đều immutable; biến global `currentFormatter` được thay bởi một thread và đọc bởi các thread khác vẫn cần safe publication/visibility và chính sách nhất quán của request. Dùng cấu hình immutable, `volatile`/`AtomicReference` khi phù hợp.
+Both old and new formatters are immutable; yet a global `currentFormatter` field updated by one thread and read by others still needs safe publication/visibility and a per-request consistency policy. Use immutable config, `volatile`/`AtomicReference` as appropriate.
 
-### Lỗi 11 — Dùng builder mutable như singleton trên nhiều thread
+### Mistake 11 — Using a mutable builder as a singleton across multiple threads
 
-Chỉ dùng `DateTimeFormatterBuilder` trong giai đoạn tạo cấu hình (thường trong một thread), gọi `toFormatter`, rồi chia sẻ formatter kết quả.
+Only use `DateTimeFormatterBuilder` during configuration setup (typically in one thread), call `toFormatter`, and share the resulting formatter.
 
-### Lỗi 12 — Cache formatter theo mỗi locale nhưng pattern/zone lại thay đổi
+### Mistake 12 — Caching formatters keyed by locale while pattern/zone vary
 
-Key của cache phải mô tả đầy đủ các thành phần ảnh hưởng kết quả. Nếu dùng pattern không kiểm soát làm key vô hạn, cache có thể ăn bộ nhớ ngày càng nhiều.
+Cache keys must capture every component affecting output. If unbounded user patterns serve as keys, cache memory can grow without bound.
 
-### Lỗi 13 — Dùng custom callback/TemporalAccessor có shared mutable state
+### Mistake 13 — Using custom callbacks/`TemporalAccessor` with shared mutable state
 
-`DateTimeFormatter` có thể tương tác với `TemporalAccessor`, `TemporalQuery`, `TemporalField` hoặc logic do ứng dụng tự triển khai. Tính thread-safe của formatter chuẩn **không tự bảo đảm** một `TemporalAccessor` tùy chỉnh có trạng thái mutable cũng thread-safe. Nếu nhiều thread dùng dữ liệu tùy chỉnh, kiểm tra hợp đồng/đồng bộ của chính implementation đó.
+`DateTimeFormatter` interacts with `TemporalAccessor`, `TemporalQuery`, `TemporalField`, or application implementations. Thread safety of standard formatters **does not make** a custom mutable `TemporalAccessor` thread-safe. If threads share custom implementations, check their synchronization contracts.
 
-### Lỗi 14 — Cho rằng thread-safe đảm bảo format cực nhanh trong mọi workload
+### Mistake 14 — Assuming thread safety guarantees extreme speed in every workload
 
-Thread safety là tính đúng, **không phải benchmark**. Chi phí pattern/locale lookup, zone conversion, độ dài input, GC và contention của ứng dụng đều ảnh hưởng tốc độ. Dùng JMH nếu tối ưu là mục tiêu thực sự.
+Thread safety is correctness, **not a benchmark**. Pattern/locale lookups, zone conversions, input lengths, GC, and application contention all affect speed. Use JMH if optimization is an actual goal.
 
-### Lỗi 15 — Không test ngày tháng biên và input sai
+### Mistake 15 — Skipping boundary dates and invalid input tests
 
-Bài toán concurrency chỉ là một phần. Test năm nhuận, ngày không tồn tại, giờ ranh giới 00:00/23:59, offset +/-, locale có chữ tháng, DST gap/overlap và precision nanosecond nếu cần. Tránh giả định một formatter tái sử dụng đúng về thread thì mọi schema/logic cũng đúng.
+Concurrency is only part of the picture. Test leap years, nonexistent dates, midnight boundaries `00:00`/`23:59`, `+/-` offsets, localized month names, DST gaps/overlaps when using zones, and nanosecond precision if needed. Never assume a formatter reused safely across threads guarantees schema or logic correctness.
 
-## 15. Kiểm thử concurrency và benchmark thực tế
+## 15. Concurrency testing and realistic benchmarking
 
-Để kiểm thử việc dùng formatter chung, nên:
+To test shared formatter usage:
 
-1. **Cố định cấu hình:** pattern, locale, zone, resolver style và dữ liệu đầu vào.
-2. **Sử dụng cùng formatter:** các task giữ cùng reference `static final` hoặc cùng object được tiêm.
-3. **Tạo input độc lập:** mỗi task có chuỗi/ngày giờ riêng hoặc dùng cùng các value immutable.
-4. **Round-trip:** `parse(format(x))` phải khớp các trường được formatter biểu diễn; với ISO_OFFSET_DATE_TIME có thể so đầy đủ `OffsetDateTime.equals`.
-5. **Đối chiếu kết quả:** không chỉ đếm số task, mà kiểm tra đúng nội dung format và kiểu temporal.
-6. **Lặp các case biên:** ngày nhuận, giờ qua nửa đêm, offset khác nhau, lịch có DST khi dùng zone.
-7. **Thu thập thread-safe:** `Future`, queue/collector phù hợp, không append vào cùng `ArrayList` hoặc `StringBuilder` thiếu đồng bộ.
-8. **Lan truyền lỗi:** dùng `Future.get()` hoặc cơ chế phù hợp để test thất bại nếu task ném exception.
-9. **Bảo đảm cleanup:** `shutdown()` executor sau khi kiểm thử; xử lý interruption theo chính sách ứng dụng.
-10. **Không biến kiểm thử thành kết luận tốc độ:** bài test chức năng không đo được throughput và latency một cách tin cậy.
+1. **Pin configuration:** pattern, locale, zone, resolver style, and test data.
+2. **Share the same formatter:** tasks hold the same `static final` reference or injected instance.
+3. **Create independent inputs:** each task has its own strings/dates or shares immutable values.
+4. **Round-trip:** `parse(format(x))` must match fields represented by the formatter; for `ISO_OFFSET_DATE_TIME` you can assert full `OffsetDateTime.equals`.
+5. **Verify content:** do not merely count completed tasks—check formatted content and temporal types.
+6. **Exercise edge cases:** leap days, midnight crossings, distinct offsets, DST zones.
+7. **Thread-safe collection:** `Future`, queues/collectors, never appending to a shared unsynchronized `ArrayList` or `StringBuilder`.
+8. **Propagate failures:** use `Future.get()` or equivalent so tests fail if any task throws.
+9. **Ensure cleanup:** `shutdown()` the executor after testing; handle interruption per policy.
+10. **Do not turn functional tests into speed claims:** functional tests do not reliably measure throughput or latency.
 
-Khi cần đo hiệu năng thật, dùng **JMH** và so sánh cấu hình hợp lệ: hằng ISO, `ofPattern` mỗi lần, formatter dùng chung, và các workload với locale/zone. Đo allocations, throughput, GC và latency ở kích thước dữ liệu mục tiêu. Đừng dựa vào `System.nanoTime()` trong một vòng lặp ngắn để khẳng định formatter dùng chung nhanh hơn chính xác bao nhiêu lần.
+When real performance measurements are needed, use **JMH** and compare valid setups: ISO constants, per-call `ofPattern`, shared formatters, and localized/zoned workloads. Measure allocations, throughput, GC, and latency at target data sizes. Never rely on `System.nanoTime()` in a short loop to claim a shared formatter is an exact multiple faster.
 
-**Điểm thiết kế quan trọng:** tái sử dụng formatter immutable có thể giảm công việc tạo cấu hình lại, nhưng mục tiêu lớn nhất là **đơn giản hóa quyền sở hữu, làm rõ schema và tránh biến động cấu hình khi nhiều thread đang dùng**.
+**Key design point:** reusing immutable formatters avoids rebuilding configurations, yet its biggest benefit is **simplifying ownership, clarifying schemas, and preventing configuration drift while multiple threads run**.
 
-## 16. Checklist áp dụng trong dịch vụ thực tế
+## 16. Practical service checklist
 
-- Formatter sử dụng có phải **`DateTimeFormatter`** chuẩn, không phải một builder mutable?
-- Formatter có được khởi tạo một lần qua `static final`, DI singleton hoặc một cơ chế safe publication tương đương khi cần dùng chung?
-- Có dùng đúng hằng ISO theo dữ liệu: local date, local datetime, offset datetime, instant?
-- Pattern tùy chỉnh có được cố định và dùng đúng `uuuu`, `MM`/`mm`, `HH`, offset hay zone không?
-- Locale/ZoneId có được cung cấp rõ ràng cho dữ liệu cần tái lập giữa server?
-- `withLocale`, `withZone`, `withResolverStyle` có được **giữ giá trị trả về** hay bị gọi rồi bỏ?
-- Nếu thay cấu hình ở runtime, có cơ chế công bố reference và chụp snapshot cấu hình theo request?
-- Input có là `String` ổn định hoặc một `CharSequence` được bảo vệ đúng khi nhiều thread truy cập?
-- Khi dùng `formatTo`, mỗi thread có một Appendable/`StringBuilder` riêng không?
-- `TemporalAccessor` tùy chỉnh và callback do ứng dụng viết có thread-safe nếu được chia sẻ không?
-- Kết quả parse/format có được gom vào một container thread-safe hay qua `Future`/collector đúng hợp đồng?
-- Nếu dùng cache theo tenant/locale/zone, key có đủ thông tin và số lượng mục có được quản lý?
-- Có test cả correctness và negative paths, không chỉ kiểm tra “không xảy ra exception”?
-- Có tránh khóa trên formatter chỉ để format/parse khi không có tài nguyên mutable khác cần bảo vệ?
-- Đã phân biệt khả năng thread-safe với hiệu năng thật, và đo bằng workload phù hợp khi cần tối ưu?
-- Có nhận thức rằng thay đổi tzdb/locale data của runtime có thể tác động output hiển thị dù formatter vẫn immutable không?
+- Is the shared formatter a standard **`DateTimeFormatter`**, not a mutable builder?
+- Is it initialized once via `static final`, DI singleton, or equivalent safe publication when shared?
+- Are the right ISO constants used for the data: local date, local datetime, offset datetime, instant?
+- Are custom patterns pinned and using `uuuu`, `MM`/`mm`, `HH`, offset, or zone properly?
+- Are `Locale`/`ZoneId` supplied explicitly where cross-server reproducibility is needed?
+- Are return values of `withLocale`, `withZone`, `withResolverStyle` **captured** rather than discarded?
+- If configuration changes at runtime, is there reference publication and per-request config snapshotting?
+- Are inputs immutable `String`s or properly guarded `CharSequence`s when accessed by multiple threads?
+- When using `formatTo`, does each thread have its own `Appendable`/`StringBuilder`?
+- Are custom `TemporalAccessor`s and callbacks thread-safe if shared?
+- Are parsed/formatted results collected into thread-safe containers or via `Future`/collectors per contract?
+- If caching by tenant/locale/zone, are keys complete and cache size bounded?
+- Are both correctness and negative paths tested, not just "no exception thrown"?
+- Are unnecessary locks on the formatter avoided when no external mutable state needs protection?
+- Have you distinguished thread safety from actual performance, benchmarking properly when optimizing?
+- Are you aware runtime tzdb/locale data updates can change display output even while the formatter stays immutable?
 
-**Kết luận:** `DateTimeFormatter` là **immutable và thread-safe** theo hợp đồng Java; tái sử dụng một instance qua `private static final` hoặc dependency injection là một giải pháp hiện hành, rõ ràng và phù hợp với ứng dụng đồng thời. `withZone`/`withLocale`/`withResolverStyle` tạo cấu hình khác mà không sửa bản chia sẻ. Nhưng các đối tượng **mutable bao quanh** như `StringBuilder` đầu ra, builder lúc cấu hình, collection chứa kết quả, input mutable và reference cấu hình có thể đổi **không tự trở nên thread-safe**. Chọn đúng kiểu ngày giờ, locale, zone, resolver style và kiểm thử round-trip là điều kiện quan trọng không kém tái sử dụng object.
+**Conclusion:** `DateTimeFormatter` is **immutable and thread-safe** by Java's contract; reusing one instance via `private static final` or dependency injection is current, clear, and well suited to concurrent applications. `withZone`/`withLocale`/`withResolverStyle` produce separate configurations without mutating the shared one. Surrounding **mutable** objects—output `StringBuilder`s, builders under construction, result collections, mutable inputs, and mutable config references—**do not become thread-safe automatically**. Picking the right temporal type, locale, zone, resolver style, and round-trip tests matters just as much as reusing the formatter object.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Oracle Java SE 26 — DateTimeFormatter: immutable and thread-safe; format/parse; withLocale, withZone, ResolverStyle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
 - [Oracle Java SE 26 — DateTimeFormatterBuilder: mutable builder intended for use from a single thread](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)

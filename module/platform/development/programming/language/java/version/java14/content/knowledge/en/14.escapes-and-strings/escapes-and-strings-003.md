@@ -1,44 +1,44 @@
-# Thứ tự xử lý xuống dòng, thụt lề và escape trong Java text blocks
+# Processing Order of Line Terminators, Indentation, and Escapes in Java Text Blocks
 
-## 1. Vì sao thứ tự xử lý quan trọng?
+## 1. Why Does Processing Order Matter?
 
-**Text block** là một dạng `String` literal nhiều dòng, được mở và đóng bằng ba dấu nháy kép `"""`. Dù source được căn lề đẹp, giá trị `String` cuối cùng không nhất thiết chứa đúng những dấu cách, dấu xuống dòng và dấu gạch chéo ngược mà ta nhìn thấy. Đối với **nội dung text block**, Java áp dụng **ba bước theo thứ tự cố định**:
+A **text block** is a multiline `String` literal opened and closed with three double quotes `"""`. Even when source code is neatly indented, the resulting `String` value does not necessarily contain the exact spaces, line breaks, and backslashes you see in the source. For **text block content**, Java applies **three steps in a fixed order**:
 
-1. **Normalize line terminators**: chuẩn hóa các ký tự kết thúc dòng thật trong nội dung nguồn (CRLF, CR, LF) về LF (`\n`).
-2. **Strip incidental white space**: loại phần thụt lề chung (incidental indentation) và trailing whitespace được coi là không chủ ý.
-3. **Translate escape sequences**: sau cùng mới dịch `\s`, `\n`, `\t`, `\r`, `\\`, `\040` và escape nối dòng `\` ngay trước line terminator.
+1. **Normalize line terminators**: normalize actual line endings in the source content (CRLF, CR, LF) to LF (`\n`).
+2. **Strip incidental white space**: remove common indentation (incidental indentation) and trailing whitespace deemed unintentional.
+3. **Translate escape sequences**: only last, translate `\s`, `\n`, `\t`, `\r`, `\\`, `\040`, and the line continuation escape `\` right before a line terminator.
 
 ```text
 Java source file
     │
-    ├─ Trước khi nhận diện literal: xử lý Unicode escapes của source
+    ├─ Before literal recognition: process source Unicode escapes
     │
-    └─ Đối với nội dung text block:
+    └─ For text block content:
           1. CRLF/CR → LF
-          2. Bỏ incidental indentation và trailing whitespace
-          3. Dịch escape sequences
+          2. Strip incidental indentation and trailing whitespace
+          3. Translate escape sequences
                     ↓
               java.lang.String
 ```
 
-**Điểm mấu chốt:** bước 2 xảy ra **trước** bước 3. Vì vậy `\s` có thể giữ những dấu cách cuối dòng; `\n` tạo ra newline sau khi bước xóa whitespace đã kết thúc; và `\` + xuống dòng thực sự có thể xóa newline đó dù bước 1 đã chuẩn hóa nó thành LF.
+**Key takeaway:** step 2 occurs **before** step 3. Therefore, `\s` can preserve trailing spaces; `\n` introduces a newline after whitespace stripping has finished; and `\` + an actual line break can remove that newline even though step 1 normalized it to LF.
 
-Các quy tắc này thuộc tính năng **text blocks chính thức từ Java 15 (JEP 378)** và vẫn có trong Java 17, 21, 25, 26. Java 14 chỉ là giai đoạn preview lần hai (JEP 368), đã mang lại `\s` và escape nối dòng; không cần bật preview cho ví dụ Java 17+ hiện nay.
+These rules belong to **standard text blocks since Java 15 (JEP 378)** and continue to apply in Java 17, 21, 25, and 26. Java 14 was only the second preview (JEP 368), which introduced `\s` and line continuation escapes; preview flags are not needed for modern Java 17+ examples.
 
-## 2. Phân biệt ba lớp biến đổi thường bị nhầm
+## 2. Distinguishing Three Often-Confused Transformation Layers
 
-Cần tách **việc đọc toàn bộ Java source** ra khỏi **ba bước xử lý nội dung text block**.
+You should separate **reading the entire Java source** from the **three processing steps of text block content**.
 
-| Giai đoạn | Đối tượng xử lý | Kết quả điển hình |
+| Stage | What is processed | Typical outcome |
 | --- | --- | --- |
-| Xử lý Unicode escapes của source | Source Java trước khi token hóa | `\u0020` trong source trở thành một space quá sớm, không phải “hàng rào” giữ trailing spaces |
-| Normalize line terminators | Các line terminators **thật** nằm trong text block | CRLF hay CR trở thành LF |
-| Strip incidental white space | Các dòng văn bản trong text block | Xóa lề chung và dấu cách/tab cuối dòng |
-| Translate escape sequences | Escape còn nguyên trong nội dung | `\s` → space; `\r` → CR; `\` + newline → chuỗi rỗng |
+| Source Unicode escape processing | Java source before tokenization | `\u0020` in source turns into a space too early, so it is not a "fence" preserving trailing spaces |
+| Normalize line terminators | **Actual** line terminators inside the text block | CRLF or CR becomes LF |
+| Strip incidental white space | Text lines inside the text block | Removes common left margin and trailing spaces/tabs |
+| Translate escape sequences | Escapes still intact in the content | `\s` → space; `\r` → CR; `\` + newline → empty string |
 
-Khi nói “dịch escape cuối cùng”, đó là **escape sequences trong text block**. **Unicode escapes dạng `\uXXXX`** là một cơ chế source-level xảy ra trước, nên không được lẫn hai cơ chế này.
+When we say "escapes are translated last", we mean **escape sequences inside the text block**. **Unicode escapes of the form `\uXXXX`** are a source-level mechanism that runs earlier, so the two mechanisms must not be confused.
 
-Một trường hợp thường gặp:
+A common case:
 
 ```java
 String a = """
@@ -47,11 +47,11 @@ String a = """
         """;
 ```
 
-Giá trị `a` là `"Hello\nWorld\n"`. Dòng `Hello` và `World` trong source có cùng mức lề; phần lề ấy không xuất hiện trong giá trị chuỗi. LF cuối chuỗi được giữ vì dòng `World` kết thúc bằng newline thật trước delimiter đóng.
+The value of `a` is `"Hello\nWorld\n"`. The `Hello` and `World` lines in source share the same indentation level; that margin does not appear in the string value. The trailing LF is kept because the `World` line ends with a real newline before the closing delimiter.
 
-## 3. Bước 1 — Chuẩn hóa các ký tự xuống dòng của source
+## 3. Step 1 — Normalizing Source Line Terminators
 
-Java source có thể được lưu bằng **LF** (thường ở Unix) hoặc **CRLF** (thường ở Windows). Text block chuẩn hóa những line terminators **đang là ký tự kết thúc dòng của nội dung** về LF (`\n`), giúp giá trị `String` không đổi chỉ vì file dùng quy ước kết thúc dòng khác nhau.
+Java source files may be saved with **LF** (typical on Unix) or **CRLF** (typical on Windows). Text blocks normalize line terminators **that serve as line endings in the content** to LF (`\n`), ensuring the `String` value does not change merely because a file uses a different line-ending convention.
 
 ```java
 String lines = """
@@ -62,26 +62,26 @@ String lines = """
 System.out.println(lines.equals("red\nblue\n")); // true
 ```
 
-Khi file source được lưu với CRLF, giá trị `lines` vẫn chứa **LF**, không phải `\r\n`. Biểu diễn gọn là `red<LF>blue<LF>`.
+When the source file is saved with CRLF, the value of `lines` still contains **LF**, not `\r\n`. Written compactly, it is `red<LF>blue<LF>`.
 
-**Giới hạn của bước 1:** `\n` và `\r` gồm các dấu `\`, `n`/`r` trong source là **escape sequences**, chưa phải LF/CR thực vào thời điểm normalize. Chúng chỉ trở thành các ký tự điều khiển ở bước **3**, sau khi chuẩn hóa đã hoàn tất:
+**Boundary of step 1:** `\n` and `\r` written as `\`, `n`/`r` in source are **escape sequences**, not yet actual LF/CR characters at normalization time. They only become control characters in step **3**, after normalization has completed:
 
 ```java
 String actualCR = """
         left\rRight\
         """;
-// actualCR là "left\rRight", có CR thực giữa "left" và "Right".
+// actualCR is "left\rRight", with an actual CR between "left" and "Right".
 ```
 
-`actualCR` vẫn có ký tự CR vì escape `\r` được dịch cuối cùng; không có giai đoạn normalize thứ hai sau khi escape đã dịch.
+`actualCR` keeps the CR character because the `\r` escape is translated last; there is no second normalization pass after escapes are translated.
 
-### 3.1. LF không nhất thiết bằng dấu xuống dòng của hệ điều hành
+### 3.1. LF Is Not Necessarily the OS Line Separator
 
-Nếu cần chuyển LF sang quy ước của môi trường ghi file/giao thức, hãy làm **rõ ràng tại ranh giới xuất dữ liệu**, chẳng hạn dùng API text writer phù hợp. Không giả định rằng text block tự tạo `System.lineSeparator()`. Với giao thức có quy định chính xác CRLF, phải chuyển đổi theo hợp đồng giao thức, đồng thời kiểm thử số byte/ký tự thật.
+If you need to convert LF to the convention of a target file writer or protocol, do so **explicitly at the output boundary**, for example using an appropriate text writer API. Do not assume a text block automatically emits `System.lineSeparator()`. For protocols specifying exact CRLF, convert according to the protocol contract and test actual byte/character counts.
 
-## 4. Bước 2 — Loại incidental indentation
+## 4. Step 2 — Stripping Incidental Indentation
 
-Một text block thường được thụt vào trong thân method/class để source dễ đọc. Compiler cố loại **lề dùng để trình bày source**, giữ lại lề tương đối của nội dung.
+A text block is usually indented inside a method or class body to keep source code readable. The compiler aims to remove **indentation used for source layout** while preserving the relative indentation of the content.
 
 ```java
 String text = """
@@ -90,19 +90,19 @@ String text = """
         """;
 ```
 
-Giá trị tương đương:
+Equivalent value:
 
 ```java
 String text = "first\n  second\n";
 ```
 
-Dòng `second` vẫn có **hai dấu cách tương đối** so với `first`; các dấu cách căn thẳng cả khối với code Java đã được loại.
+The `second` line retains **two relative spaces** compared to `first`; the spaces aligning the entire block with Java code have been stripped.
 
-### 4.1. Lề chung được xác định như thế nào?
+### 4.1. How Is the Common Margin Determined?
 
-Ở mức khái niệm, compiler xem các dòng có nội dung và **vị trí delimiter đóng nếu ở dòng riêng** để xác định lề chung có thể loại. Nó bỏ phần lề chung đó ở đầu mỗi dòng, không xóa tùy ý khoảng trắng **bên trong** văn bản.
+Conceptually, the compiler inspects non-blank content lines and **the position of the closing delimiter if it is on its own line** to determine how much common indentation can be removed. It strips that common margin from the start of each line without arbitrarily deleting whitespace **inside** the text.
 
-Ví dụ:
+Example:
 
 ```java
 String html = """
@@ -112,19 +112,19 @@ String html = """
         """;
 ```
 
-Ở đây delimiter đóng được đặt **ít thụt hơn** các dòng nội dung. Một phần lề đầu dòng của nội dung có thể được **giữ lại có chủ ý** sau khi phần lề chung bị loại. Vị trí đóng `"""` do đó **có ảnh hưởng tới kết quả**, không chỉ là vấn đề trang trí.
+Here the closing delimiter is indented **less** than the content lines. Part of the leading margin on content lines may therefore be **intentionally preserved** after the common margin is removed. The position of the closing `"""` thus **affects the result**, rather than being purely decorative.
 
-Nếu muốn lề dữ liệu chính xác, hãy thiết kế vị trí delimiter rõ ràng, hoặc xử lý sau bằng `String.indent(int)` và kiểm thử đầu ra. Không nên tự đếm số khoảng trắng bằng mắt khi các dòng còn bị formatter tác động.
+If you need exact data indentation, position the delimiter deliberately, or post-process with `String.indent(int)` and test the output. Avoid counting spaces by eye when lines may be touched by a code formatter.
 
-### 4.2. Dấu cách và tab không tương đương khi hiển thị
+### 4.2. Spaces and Tabs Are Not Equivalent Based on Visual Width
 
-Ở bước xác định incidental white space, **mỗi ký tự whitespace ở đầu dòng được xét như một ký tự**, không phải theo độ rộng “tab = 4 hoặc 8 ô” do editor hiển thị. Khi các dòng trộn tabs và spaces, hai dòng trông giống lề nhau có thể có số ký tự whitespace khác nhau, gây lệch nội dung sau khi strip.
+When determining incidental white space, **each leading whitespace character counts as one character**, not according to an editor's visual "tab = 4 or 8 columns" setting. When lines mix tabs and spaces, two lines that appear aligned may have different leading whitespace character counts, causing shifted content after stripping.
 
-**Thực hành:** thống nhất kiểu thụt lề trong text block, tránh tab/space trộn lẫn; với `javac`, có thể bật `-Xlint:text-blocks` để tìm một số vấn đề căn lề/trailing whitespace. Không nên giả định mọi editor sẽ hiển thị tab giống nhau.
+**Practice:** keep indentation style consistent within text blocks and avoid mixing tabs and spaces; with `javac`, you can enable `-Xlint:text-blocks` to catch certain alignment/trailing-whitespace issues. Never assume every editor renders tabs at the same width.
 
-### 4.3. Whitespace cuối dòng cũng bị loại
+### 4.3. Trailing Whitespace Is Also Stripped
 
-Bước 2 không chỉ bỏ lề bên trái mà còn bỏ **trailing whitespace** trên mỗi dòng. Điều này ngăn việc editor tự xóa dấu cách cuối dòng làm thay đổi String mà mắt thường không phát hiện.
+Step 2 strips not only the left margin but also **trailing whitespace** on each line. This prevents editors that auto-trim trailing spaces from silently changing `String` values.
 
 ```java
 String s = """
@@ -133,26 +133,26 @@ String s = """
         """;
 ```
 
-Khi cần dấu cách thật ở cuối các dòng, **không dựa vào khoảng trắng vô hình trong source**. Các escape `\s` và `\040` chỉ trở thành space ở bước 3, nên hữu ích hơn.
+When real spaces are required at the end of lines, **do not rely on invisible whitespace in source**. Escapes `\s` and `\040` only become spaces in step 3, making them reliable for that purpose.
 
-## 5. Bước 3 — Dịch escape sequences cuối cùng
+## 5. Step 3 — Translating Escape Sequences Last
 
-Sau khi hoàn thành normalize + strip, compiler mới dịch escape sequences trong text block:
+After normalization and stripping complete, the compiler translates escape sequences inside the text block:
 
-| Escape trong source | Ký tự/kết quả sau bước 3 | Ghi chú |
+| Escape in source | Character/result after step 3 | Notes |
 | --- | --- | --- |
-| `\n` | LF (U+000A) | Có thể chèn newline **bên trong cùng một dòng source** |
-| `\r` | CR (U+000D) | Không bị normalize lại thành LF |
-| `\t` | Tab (U+0009) | Xuất hiện sau bước tính lề |
-| `\s` | Một space (U+0020) | Giữ trailing spaces có chủ ý |
-| `\040` | Một space (octal escape) | Cũng dịch sau bước strip |
-| `\\` | Một backslash thật | Dùng khi nội dung cần dấu `\` |
-| `\"` | Dấu nháy kép | Trong text block thường không cần trừ khi cần tránh kết thúc delimiter |
-| `\` + line terminator thật | **Không thêm ký tự nào** | Nối hai dòng nguồn hoặc bỏ newline cuối |
+| `\n` | LF (U+000A) | Can insert a newline **within the same source line** |
+| `\r` | CR (U+000D) | Not re-normalized to LF |
+| `\t` | Tab (U+0009) | Introduced after margin calculation |
+| `\s` | One space (U+0020) | Preserves intentional trailing spaces |
+| `\040` | One space (octal escape) | Also translated after stripping |
+| `\\` | One literal backslash | Use when content requires `\` |
+| `\"` | Double quote | Usually unnecessary in text blocks unless avoiding the closing delimiter |
+| `\` + actual line terminator | **Adds zero characters** | Joins two source lines or omits trailing newline |
 
-Các escape `\b`, `\f`, `\'` và octal escapes hợp lệ khác cũng theo các quy tắc String literal của Java. Text block **không phải raw string**: backslash vẫn có ý nghĩa escape.
+`\b`, `\f`, `\'`, and other valid octal escapes also follow Java's `String` literal rules. Text blocks are **not raw strings**: backslashes still have escape semantics.
 
-### 5.1. Escape tạo ký tự sau khi đã strip
+### 5.1. Escapes Create Characters After Stripping
 
 ```java
 String escapedNewline = """
@@ -160,9 +160,9 @@ String escapedNewline = """
         """;
 ```
 
-Một dòng source chứa `X\nY`, rồi `\` ngay trước newline cuối. Kết quả `"X\nY"`: có **LF giữa X và Y**, không có LF cuối. Trình tự là: strip xử lý lề trước, `\n` mới thêm LF, còn escape nối dòng cuối xóa newline nguồn.
+A single source line contains `X\nY`, followed by `\` right before the final newline. The result is `"X\nY"`: there is **an LF between X and Y**, and no trailing LF. The sequence is: stripping handles margins first, `\n` then adds the LF, and the final line continuation escape deletes the source newline.
 
-Tương tự:
+Similarly:
 
 ```java
 String tab = """
@@ -170,11 +170,11 @@ String tab = """
         """;
 ```
 
-kết quả là ba ký tự `x`, TAB, `Y`. Dấu tab được tạo **sau** bước strip, nên không tự chuyển thành dấu cách hoặc bị “căn lề” bởi compiler.
+produces the three characters `x`, TAB, `Y`. The tab is created **after** stripping, so it is never converted to spaces or "aligned" by the compiler.
 
-## 6. Vì sao `\s` giữ được trailing spaces?
+## 6. Why Does `\s` Preserve Trailing Spaces?
 
-Xét:
+Consider:
 
 ```java
 String padded = """
@@ -184,7 +184,7 @@ String padded = """
         """;
 ```
 
-Sau bước 1, source được normalize về LF; bước 2 bỏ lề chung nhưng các phần cuối dòng **chưa được dịch escape**:
+After step 1, source line endings are normalized to LF; step 2 removes common indentation, while the ends of the lines **have not had escapes translated yet**:
 
 ```text
 red  \s<LF>
@@ -192,7 +192,7 @@ green\s<LF>
 blue \s<LF>
 ```
 
-`\s` hoạt động như một **hàng rào ký tự** sau các dấu cách nguồn. Ở bước 2, các dấu cách đứng trước escape không bị coi là trailing whitespace cần xóa. Sau bước 3, các escape tạo thêm một dấu cách thật:
+`\s` acts as a **character fence** after the source spaces. In step 2, spaces before the escape are not considered trailing whitespace to delete. After step 3, each escape adds one more literal space:
 
 ```text
 red···<LF>
@@ -200,7 +200,7 @@ green·<LF>
 blue··<LF>
 ```
 
-Trong biểu diễn trên, `·` chỉ một dấu cách. Độ dài mỗi dòng tính trước LF là **6 ký tự**: `red` + 3, `green` + 1, `blue` + 2.
+In the notation above, `·` denotes one space. Each line length before LF is **6 characters**: `red` + 3, `green` + 1, `blue` + 2.
 
 ```java
 System.out.println(
@@ -210,25 +210,25 @@ System.out.println(
 ); // [6, 6, 6]
 ```
 
-**Lưu ý nguồn:** `\u0020` **không** thay được `\s` trong trường hợp này. Unicode escapes được xử lý **trước khi parser nhận diện text block**, nghĩa là `\u0020` sớm trở thành space thật và lại có thể bị loại ở bước strip. Trái lại, `\s`/`\040` còn được giữ dưới dạng escape cho tới bước 3.
+**Source note:** `\u0020` **cannot** replace `\s` here. Unicode escapes are processed **before the parser recognizes the text block**, meaning `\u0020` turns into a real space early and can be removed during stripping. In contrast, `\s`/`\040` remain escapes until step 3.
 
-### 6.1. Khác biệt giữa Java `\s` và regex `\s`
+### 6.1. Difference Between Java `\s` and Regex `\s`
 
 ```java
-// Java compiler dịch "\s" thành một space trước khi regex engine nhận:
+// Java compiler translates "\s" into a space before the regex engine receives it:
 java.util.regex.Pattern onlySpaces =
         java.util.regex.Pattern.compile("\s+");
 
-// Regex engine cần nhận một dấu backslash rồi chữ s:
+// The regex engine needs to receive a backslash followed by s:
 java.util.regex.Pattern whitespace =
         java.util.regex.Pattern.compile("\\s+");
 ```
 
-Dạng thứ hai là cách viết Java để regex nhận `\s+` theo ngữ nghĩa biểu thức chính quy. Cẩn thận khi để regex hay JSON trong text block vì các lớp escape có thể được xử lý ở các giai đoạn khác nhau.
+The second form is the Java syntax needed so regex receives `\s+` with regular-expression whitespace semantics. Be careful when placing regex or JSON inside text blocks, as different escape layers may be processed at different stages.
 
-## 7. Escape nối dòng: `\` + newline xóa newline sau khi normalize
+## 7. Line Continuation Escape: `\` + Newline Deletes the Newline After Normalization
 
-Xét:
+Consider:
 
 ```java
 String joined = """
@@ -237,22 +237,22 @@ String joined = """
         """;
 ```
 
-Bước 1 normalize các newline nguồn thành LF. Bước 2 bỏ lề chung. Bước 3 thực hiện hai escape nối dòng:
+Step 1 normalizes source newlines to LF. Step 2 removes common indentation. Step 3 executes the two line continuation escapes:
 
-- Dòng `Hello \`: loại `\` + LF, nhưng **giữ một dấu cách** trước `\`, nên `Hello` và `Java` không dính vào nhau.
-- Dòng `Java\`: loại newline cuối trước delimiter đóng.
+- Line `Hello \`: deletes `\` + LF, while **keeping one space** before `\`, so `Hello` and `Java` do not run together.
+- Line `Java\`: deletes the trailing newline before the closing delimiter.
 
-Giá trị chính xác là `"Hello Java"`, một dòng, **không có LF cuối**:
+The exact value is `"Hello Java"`, a single line with **no trailing LF**:
 
 ```java
 System.out.println(joined.equals("Hello Java")); // true
 ```
 
-Nếu **không có** dấu cách trước `\` ở dòng đầu, `Hello\` + `Java` tạo `"HelloJava"`. Escape nối dòng **không tự chèn space**.
+If there is **no** space before `\` on the first line, `Hello\` + `Java` yields `"HelloJava"`. Line continuation escapes **do not insert spaces automatically**.
 
-Dấu `\` phải nằm **liền trước line terminator thực**; nếu có dấu cách sau backslash, đó không còn là escape nối dòng. Tránh những công cụ tự chèn khoảng trắng cuối dòng hoặc cắt dòng nguồn mà không hiểu Java escape.
+The `\` must sit **immediately before an actual line terminator**; if there is a space after the backslash, it is no longer a line continuation escape. Avoid tools that automatically insert trailing spaces or wrap source lines without understanding Java escapes.
 
-### 7.1. Newline cuối text block
+### 7.1. Trailing Newline of a Text Block
 
 ```java
 String withLF = """
@@ -266,9 +266,9 @@ String noLF = """
         """;
 ```
 
-`withLF` có giá trị `"A\nB\n"`; `noLF` có giá trị `"A\nB"`. Sự khác biệt là LF **sau chữ B**. Để giá trị đúng với định dạng test, HTTP payload, snapshot hoặc file text, phải quyết định rõ có muốn newline cuối hay không.
+`withLF` has the value `"A\nB\n"`; `noLF` has the value `"A\nB"`. The difference is the LF **after B**. To match test fixtures, HTTP payloads, snapshots, or text files, you must deliberately decide whether a trailing newline is wanted.
 
-Có thể đặt delimiter đóng ngay sau ký tự cuối để bỏ newline:
+You can also place the closing delimiter immediately after the last character to omit the newline:
 
 ```java
 String alsoNoLF = """
@@ -276,11 +276,11 @@ String alsoNoLF = """
         B""";
 ```
 
-Nhưng cách đó cũng có thể ảnh hưởng tới mức incidental indentation; khi muốn delimiter trên dòng riêng, escape nối dòng cuối thường dễ hiểu hơn.
+However, that can also affect the incidental indentation calculation; when you want the delimiter on its own line, a final line continuation escape is often clearer.
 
-## 8. Chương trình Java 17+ hoàn chỉnh, biên dịch và chạy được
+## 8. Complete, Compilable, Runnable Java 17+ Program
 
-Lưu thành **`EscapeOrderDemo.java`**:
+Save as **`EscapeOrderDemo.java`**:
 
 ```java
 public class EscapeOrderDemo {
@@ -348,14 +348,14 @@ public class EscapeOrderDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac --release 17 EscapeOrderDemo.java
 java EscapeOrderDemo
 ```
 
-Kết quả chính xác khi chạy:
+Exact output when run:
 
 ```text
 normal=red<LF>··blue<LF>
@@ -373,27 +373,27 @@ directSpace=A·B
 lineCount=2
 ```
 
-**Quy ước output:** method `visible` biến mỗi dấu cách thật thành `·`, TAB thành `<TAB>`, CR thành `<CR>` và LF thành `<LF>`. Nó còn biến một ký tự backslash thật thành hai ký tự backslash để nhìn rõ. Đây là **ký hiệu hiển thị trong demo**, không phải cách Java tự biểu diễn chuỗi.
+**Output convention:** the `visible` method turns each actual space into `·`, TAB into `<TAB>`, CR into `<CR>`, and LF into `<LF>`. It also turns one literal backslash into two backslashes for visibility. This is **demo display notation**, not how Java itself represents strings.
 
-### Giải thích kết quả theo giai đoạn
+### Explaining Results by Stage
 
-1. `normal`: sau normalize và strip, chuỗi gồm `red`, LF, hai dấu cách, `blue`, LF. Phần lề chung của mã Java không còn.
-2. `padded`: mỗi `\s` giữ trailing spaces; ba dòng có độ dài 6, và LF cuối.
-3. `joined`: `\` + LF ở hai vị trí bị bỏ ở bước 3; giữ một space giữa hai từ.
-4. `withFinalLF` so với `withoutFinalLF`: chỉ khác dấu LF cuối.
-5. `escapedNewline`: escape `\n` trong source trở thành LF thực **sau** bước strip.
-6. `escapedCR`: escape `\r` tạo CR thực ở bước 3; **không bị normalize lại**.
-7. `tab`: escape `\t` tạo TAB thực sau xử lý lề.
-8. `backslash`: source `C:\\data` cho String `C:\data`; method `visible` in thành `C:\\data` để tránh khó nhìn.
-9. `stripIndent`: phương thức `String.stripIndent()` xử lý một String runtime và giữ hai dấu cách tương đối trên dòng thứ hai.
-10. `directSpace`: `\s` cũng là space escape trong literal `"..."` thông thường.
-11. `lineCount=2`: `String.lines()` của `red\n  blue\n` cho hai dòng nội dung, không tạo thêm một dòng thứ ba chỉ vì kết thúc bằng LF.
+1. `normal`: after normalization and stripping, the string contains `red`, LF, two spaces, `blue`, LF. The Java code's common margin is gone.
+2. `padded`: each `\s` preserves trailing spaces; the three lines have length 6, plus the final LF.
+3. `joined`: `\` + LF at both places are removed in step 3; one space is kept between the two words.
+4. `withFinalLF` vs `withoutFinalLF`: differs only by the trailing LF.
+5. `escapedNewline`: the `\n` escape in source becomes an actual LF **after** stripping.
+6. `escapedCR`: the `\r` escape creates an actual CR in step 3; **it is not re-normalized**.
+7. `tab`: the `\t` escape produces a real TAB after margin processing.
+8. `backslash`: source `C:\\data` produces the `String` `C:\data`; `visible` prints `C:\\data` to make it clearly visible.
+9. `stripIndent`: `String.stripIndent()` processes a runtime `String` and keeps the two relative spaces on the second line.
+10. `directSpace`: `\s` is also a space escape in ordinary `"..."` literals.
+11. `lineCount=2`: `String.lines()` on `red\n  blue\n` yields two content lines, without creating an extra third line just for ending with LF.
 
-**Kiểm thử cross-platform:** ví dụ này đã được biên dịch với source file dùng CRLF; kết quả `normal` vẫn hiển thị `<LF>` thay vì `<CR><LF>`.
+**Cross-platform test:** this example was compiled from a source file using CRLF; `normal` still prints `<LF>` rather than `<CR><LF>`.
 
-## 9. Xử lý ở compile time và các String API runtime không giống nhau
+## 9. Compile-Time Processing and Runtime String APIs Are Not the Same
 
-Ba bước ở đầu bài áp dụng cho việc xác định **giá trị text block literal** từ source. Sau khi có object `String`, bạn vẫn có thể gọi các phương thức xử lý chuỗi ở runtime, nhưng **chúng là thao tác riêng** chứ không làm Java “biên dịch lại” text block.
+The three steps at the start apply to determining a **text block literal's value** from source code. Once you have a `String` object, you can still call string-processing methods at runtime, but **those are separate operations** rather than making Java "recompile" the text block.
 
 ### 9.1. `String.stripIndent()`
 
@@ -404,30 +404,30 @@ String cleaned = raw.stripIndent();
 System.out.println(cleaned.equals("one\n  two")); // true
 ```
 
-`stripIndent()` xử lý thụt lề trong **giá trị String đã tồn tại**. Nó có thể hữu ích khi nguồn dữ liệu nhiều dòng đến từ tệp hoặc API chứ không phải text block. Tuy nhiên, có/không có newline cuối ảnh hưởng tới thuật toán xác định lề trong một số trường hợp; hãy kiểm thử thay vì tưởng rằng `stripIndent` lúc nào cũng loại hết lề như ý.
+`stripIndent()` strips indentation from an **existing `String` value**. It can be helpful when multiline data comes from a file or API rather than a text block. However, whether there is a trailing newline affects the margin calculation in some cases; test rather than assuming `stripIndent` always removes all indentation as expected.
 
 ### 9.2. `String.translateEscapes()`
 
 ```java
-String encoded = "\\n"; // Giá trị gồm hai ký tự backslash, n.
+String encoded = "\\n"; // Value contains two characters: backslash, n.
 String decoded = encoded.translateEscapes();
 
 System.out.println(decoded.equals("\n")); // true
 ```
 
-`translateEscapes()` dịch escape từ một **String runtime**, không thực hiện toàn bộ ba bước đặc thù của text block literal, và không dùng để dịch Unicode source escapes theo cách compiler làm. Hãy dùng khi thật sự nhận dữ liệu được encode theo escape rules tương thích; đừng dùng nó như JSON parser hay decoder cho mọi định dạng bên ngoài.
+`translateEscapes()` translates escapes from a **runtime `String`**; it does not run all three steps specific to text block literals, nor does it translate source Unicode escapes the way the compiler does. Use it only when genuinely receiving data encoded under compatible escape rules; do not use it as a JSON parser or decoder for arbitrary external formats.
 
-### 9.3. `String.indent(int)`, `lines()` và `formatted(...)`
+### 9.3. `String.indent(int)`, `lines()`, and `formatted(...)`
 
-- `indent(int n)` thay đổi lề **sau khi** String đã tồn tại; kiểm tra hợp đồng newline của method nếu dữ liệu yêu cầu chính xác.
-- `lines()` duyệt các dòng, hữu ích khi kiểm chứng chiều dài và whitespace; một String kết thúc bằng newline không nhất thiết sinh thêm dòng rỗng cuối.
-- `formatted(...)` thay thế placeholder theo cú pháp Formatter, **không** phải nội suy biến tự động hay escaping an toàn cho JSON/HTML/SQL.
+- `indent(int n)` adjusts indentation **after** a `String` already exists; check the method's newline contract if data must be exact.
+- `lines()` streams lines without line terminators, useful for verifying lengths and whitespace; a `String` ending with a newline does not necessarily produce an extra empty line at the end.
+- `formatted(...)` substitutes placeholders using `Formatter` syntax; it is **not** automatic variable interpolation or safe escaping for JSON/HTML/SQL.
 
-Chọn đúng tầng xử lý: nếu định dạng source cố định, dùng text block và escape hợp lý; nếu dữ liệu đến từ người dùng hoặc hệ thống khác, dùng API xử lý runtime/serializer phù hợp.
+Choose the right processing layer: for fixed source formats, use text blocks and appropriate escapes; for data from users or external systems, use runtime APIs or proper serializers.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-### Lỗi A — Nghĩ rằng `\n` được normalize trước khi strip
+### Mistake A — Thinking `\n` Is Normalized Before Stripping
 
 ```java
 String s = """
@@ -435,28 +435,28 @@ String s = """
         """;
 ```
 
-`\n` **chưa** là newline khi chạy bước 1 và 2, nên nó trở thành LF ở bước 3. Đừng tính lề các dòng mới tạo bởi escape `\n` như thể chúng đã tồn tại trong source trước bước strip.
+`\n` is **not yet** a newline during steps 1 and 2; it becomes LF in step 3. Do not treat lines newly created by `\n` escapes as if they existed in source prior to stripping.
 
-### Lỗi B — Dùng `\u0020` để giữ trailing spaces
+### Mistake B — Using `\u0020` to Preserve Trailing Spaces
 
 ```java
-// CỐ Ý MINH HỌA KHÔNG NÊN LÀM:
+// INTENTIONALLY ILLUSTRATING WHAT NOT TO DO:
 String value = """
         red\u0020
         """;
 ```
 
-`\u0020` là Unicode escape source-level, được chuyển thành dấu cách sớm nên có thể bị strip. Thay bằng `red\s` hoặc `red\040` nếu muốn một space cuối dòng thực sự.
+`\u0020` is a source-level Unicode escape, converted to a space early and therefore susceptible to stripping. Replace it with `red\s` or `red\040` if you want an actual trailing space.
 
-### Lỗi C — Nhầm `\r` và CRLF của file nguồn
+### Mistake C — Confusing `\r` with Source-File CRLF
 
-Nếu nguồn text block dùng CRLF, bước 1 đổi chúng thành LF. Nhưng `\r` là escape được dịch ở bước 3, do đó có thể tạo CR thật. Đừng viết phép thay thế dòng theo hệ điều hành chỉ dựa vào nơi source file được tạo.
+If a text block source uses CRLF, step 1 turns those into LF. However, `\r` is an escape translated in step 3 and therefore can produce an actual CR. Do not write OS-dependent line replacements based solely on where the source file was authored.
 
-### Lỗi D — Cho rằng tabs bằng một số dấu cách cố định
+### Mistake D — Assuming Tabs Equal a Fixed Number of Spaces
 
-Một tab ở lề source là **một ký tự**, không phải bốn hay tám dấu cách cố định do Java compiler giả định. Dùng tabs/spaces nhất quán; nếu phải giữ tab trong dữ liệu, `\t` được dịch sau bước strip giúp ý định rõ hơn.
+A tab in source indentation is **one character**, not four or eight spaces assumed by the Java compiler. Use tabs/spaces consistently; if data must preserve a tab, `\t` translated after stripping makes the intent clearer.
 
-### Lỗi E — Mặc định text block có/không có newline cuối
+### Mistake E — Assuming a Text Block Always Has/Lacks a Trailing Newline
 
 ```java
 String a = """
@@ -467,9 +467,9 @@ String b = """
         """;
 ```
 
-`a.equals("ready\n")` là `true`; `b.equals("ready")` cũng là `true`. Khi viết tests, file generation hay payload, cần so khớp newline cuối.
+`a.equals("ready\n")` is `true`; `b.equals("ready")` is also `true`. When writing tests, file generation, or payloads, check trailing newline matching explicitly.
 
-### Lỗi F — Không đặt space trước escape nối dòng
+### Mistake F — Omitting the Space Before a Line Continuation Escape
 
 ```java
 String glued = """
@@ -478,9 +478,9 @@ String glued = """
         """;
 ```
 
-Giá trị là `"HelloJava"`, không phải `"Hello Java"`. Muốn một dấu cách, đặt `Hello \` ở dòng đầu. Không đặt dấu cách **sau** `\` vì khi đó escape nối dòng có thể không còn hợp lệ.
+The value is `"HelloJava"`, not `"Hello Java"`. If you want a space, write `Hello \` on the first line. Do not place a space **after** `\` because the line continuation escape may then become invalid.
 
-### Lỗi G — Nghĩ text block là raw string
+### Mistake G — Thinking Text Blocks Are Raw Strings
 
 ```java
 String path = """
@@ -488,68 +488,68 @@ String path = """
         """;
 ```
 
-Giá trị chứa **một** backslash trước `data`, không phải hai; `\\` vẫn là Java escape. Nếu tạo JSON/regex có nhiều lớp escaping, hãy dùng serializer hoặc parser đúng định dạng, tránh ghép thủ công thiếu an toàn.
+The value contains **one** backslash before `data`, not two; `\\` is still a Java escape. When generating JSON or regex with multiple escaping layers, use a proper serializer or parser instead of unsafe manual concatenation.
 
-### Lỗi H — Mở text block trên cùng dòng nội dung
+### Mistake H — Opening a Text Block on the Same Line as Content
 
 ```java
-// CỐ Ý KHÔNG BIÊN DỊCH:
+// INTENTIONALLY DOES NOT COMPILE:
 String invalid = """same line""";
 ```
 
-Thiếu line terminator sau opening delimiter. Dùng `String s = "same line";` cho chuỗi một dòng hoặc chuyển nội dung xuống dòng tiếp theo.
+Missing line terminator after the opening delimiter. Use `String s = "same line";` for a single-line string, or move the content to the next line.
 
-### Lỗi I — Chỉ nhìn `println`, bỏ qua ký tự ẩn
+### Mistake I — Relying Only on `println` and Missing Hidden Characters
 
-`println` tự chèn newline khi in nên khó phân biệt String có LF cuối hay không; TAB cũng nhìn giống vài space tùy editor. Dùng `equals`, `length`, `lines()` hoặc method hiển thị ký tự ẩn như `visible` trong demo. Với giao thức yêu cầu chính xác byte, kiểm tra theo encoding thực tế.
+`println` appends its own newline when printing, making it hard to tell whether a `String` has a trailing LF; a TAB can also look like several spaces depending on the editor. Use `equals`, `length`, `lines()`, or a visibility helper like `visible` in the demo. For byte-exact protocols, verify against the actual encoding.
 
-## 11. Bài tập kiểm tra hiểu biết
+## 11. Comprehension Check Exercises
 
-**Câu 1:** Ba bước xử lý text block theo đúng thứ tự là gì?
+**Question 1:** What are the three text block processing steps in exact order?
 
-**Đáp án:** Normalize line terminators → strip incidental whitespace → translate escape sequences. Unicode source escapes là bước sớm **trước** quá trình phân tích literal, không phải bước dịch escape cuối của text block.
+**Answer:** Normalize line terminators → strip incidental whitespace → translate escape sequences. Source Unicode escapes happen earlier **before** literal parsing, not during the final text block escape translation step.
 
-**Câu 2:** Tại sao cùng một text block có source CRLF trên Windows và LF trên Linux vẫn cho giá trị giống nhau?
+**Question 2:** Why does the same text block saved with CRLF on Windows and LF on Linux still produce the same value?
 
-**Đáp án:** Bước normalize chuyển line terminators thực tế trong nội dung text block thành LF; source editor không quyết định kiểu newline của String kết quả.
+**Answer:** The normalization step converts actual line terminators in text block content to LF; the source editor does not dictate the newline style of the resulting `String`.
 
-**Câu 3:** `\r` nằm trong nội dung text block có trở thành LF ở bước 1 không?
+**Question 3:** Does `\r` written inside text block content become LF in step 1?
 
-**Đáp án:** Không. `\r` khi ấy là hai ký tự escape, chỉ được dịch thành CR ở bước 3; không có normalize lại sau đó.
+**Answer:** No. At that point `\r` is two escape characters, translated to CR only in step 3; no re-normalization follows.
 
-**Câu 4:** Vì sao `red  \s` giữ được ba dấu cách cuối dòng?
+**Question 4:** Why does `red  \s` preserve three trailing spaces?
 
-**Đáp án:** `\s` vẫn là escape chưa dịch ở bước 2 nên các space trước nó không bị xóa; bước 3 thêm một space thứ ba.
+**Answer:** `\s` is still an untranslated escape in step 2, so the preceding spaces are not stripped; step 3 adds a third space.
 
-**Câu 5:** Đoạn nào bỏ LF cuối chuỗi: `"B\n"` hay text block kết thúc bằng `B\` trước newline nguồn?
+**Question 5:** Which drops the trailing LF of the string: `"B\n"` or a text block ending with `B\` before the source newline?
 
-**Đáp án:** `\n` thêm LF, còn `B\` + newline nguồn xóa newline đó; trường hợp thứ hai không có LF cuối.
+**Answer:** `\n` adds an LF, whereas `B\` + source newline removes that newline; the second case has no trailing LF.
 
-**Câu 6:** `String s = "    one\n      two"; s.stripIndent()` có phải compiler chạy lại toàn bộ quy trình text block cho source ban đầu không?
+**Question 6:** Does `String s = "    one\n      two"; s.stripIndent()` re-run the entire compiler text block pipeline on the original source?
 
-**Đáp án:** Không. Đó là method trên String runtime, có quy tắc của `stripIndent()`, không phải compiler token hóa lại source rồi thực hiện lại cả ba bước.
+**Answer:** No. It is a runtime `String` method with `stripIndent()` rules, not the compiler re-tokenizing source and re-running all three steps.
 
-**Câu 7:** Vì sao một regex muốn nhận whitespace thường cần Java literal `"\\s+"` thay vì `"\s+"`?
+**Question 7:** Why does a regex matching whitespace usually need the Java literal `"\\s+"` rather than `"\s+"`?
 
-**Đáp án:** `\s` trong Java là **space** thật, còn `\\s` chuyển dấu backslash tới regex engine để nó diễn giải nhóm whitespace.
+**Answer:** `\s` in Java is a literal **space**, whereas `\\s` passes a backslash to the regex engine so it interprets the whitespace character class.
 
-## 12. Checklist khi áp dụng
+## 12. Checklist for Applying These Rules
 
-- [ ] Chọn Java **15+** cho text blocks chính thức; trong dự án Java 17+ không dùng preview flags cũ.
-- [ ] Phân biệt Unicode escape xử lý sớm của source với escape được dịch **sau** bước strip của text block.
-- [ ] Chỉ trông đợi LF đối với **line terminators thật** trong source text block, không đối với escape `\r`.
-- [ ] Đảm bảo mức thụt lề và vị trí delimiter đóng phản ánh số dấu cách muốn giữ.
-- [ ] Không trộn tab/space ở lề nếu không có lý do; bật `-Xlint:text-blocks` khi cần kiểm tra.
-- [ ] Sử dụng `\s` hoặc `\040` để giữ trailing spaces có chủ ý.
-- [ ] Dùng `\` ngay trước newline nguồn khi muốn nối dòng; tự đặt space giữa các từ nếu cần.
-- [ ] Kiểm soát LF cuối của String bằng vị trí delimiter và escape nối dòng cuối.
-- [ ] Nhớ rằng text block không phải raw string và không tự thực hiện escaping JSON, SQL hay regex.
-- [ ] Dùng test so khớp chuỗi thật (kể cả CR, LF, TAB, space) khi định dạng là yêu cầu chức năng.
+- [ ] Choose Java **15+** for standard text blocks; in Java 17+ projects, do not use old preview flags.
+- [ ] Distinguish early source-level Unicode escape processing from escapes translated **after** text block stripping.
+- [ ] Expect LF only for **actual line terminators** in text block source, not for the `\r` escape.
+- [ ] Ensure indentation levels and closing delimiter placement reflect the exact spaces you want to keep.
+- [ ] Do not mix tabs and spaces in margins without reason; enable `-Xlint:text-blocks` when needed.
+- [ ] Use `\s` or `\040` to preserve intentional trailing spaces.
+- [ ] Use `\` immediately before a source newline when joining lines; add spaces between words explicitly if needed.
+- [ ] Control trailing LF in the `String` via delimiter placement and final line continuation escapes.
+- [ ] Remember that text blocks are not raw strings and do not automatically perform JSON, SQL, or regex escaping.
+- [ ] Write tests matching actual string values (including CR, LF, TAB, spaces) when formatting is a functional requirement.
 
-## Tài liệu chuẩn, vẫn áp dụng hiện nay
+## Official References Still Applicable Today
 
-1. [Java Language Specification, Java SE 26 — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.6): trình tự normalize line terminators, strip incidental white space và translate escapes.
-2. [Oracle — Text Blocks (Java 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): phân biệt lề nguồn, trailing whitespace, ``\s` và line continuation.
-3. [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): giải thích và ví dụ về normalize, strip, escape, newline cuối.
-4. [Java Language Specification, Java SE 26 — `3.3 Unicode Escapes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.3): lý do Unicode source escapes được xử lý trước.
-5. [Oracle — Java SE 17 String API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `stripIndent`, `translateEscapes`, `indent` và `lines`.
+1. [Java Language Specification, Java SE 26 — §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.6): order of normalizing line terminators, stripping incidental white space, and translating escapes.
+2. [Oracle — Text Blocks (Java 26)](https://docs.oracle.com/en/java/javase/26/language/text-blocks.html): distinguishing source margins, trailing whitespace, `\s`, and line continuation.
+3. [Oracle — Programmer's Guide to Text Blocks (Java 17)](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): explanations and examples for normalization, stripping, escapes, and trailing newlines.
+4. [Java Language Specification, Java SE 26 — §3.3 Unicode Escapes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.3): why source Unicode escapes are processed early.
+5. [Oracle — Java SE 17 String API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `stripIndent`, `translateEscapes`, `indent`, and `lines`.

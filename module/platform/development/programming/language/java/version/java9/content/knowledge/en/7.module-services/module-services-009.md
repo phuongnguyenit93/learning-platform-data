@@ -1,40 +1,40 @@
-# Khám phá dịch vụ theo ModuleLayer
+# Service Discovery with ModuleLayer
 
-Trong JPMS, `ModuleLayer` cho phép tạo một lớp mô-đun ở thời điểm chạy dựa trên một đồ thị module đã được phân giải. Một ứng dụng có thể dùng cơ chế này để nạp các module mở rộng từ thư mục plugin, tìm provider của một service và giữ các phần mở rộng trong một lớp mô-đun con có quan hệ rõ với lớp cha.
+In JPMS, `ModuleLayer` allows creating a layer of modules at runtime based on a resolved module graph. An application can use this mechanism to load extension modules from a plugin directory, locate service providers, and keep extensions inside a child module layer with a well-defined relationship to its parent layer.
 
-Khi kết hợp `ModuleFinder`, `Configuration.resolveAndBind(...)`, `ModuleLayer.defineModulesWithOneLoader(...)` và `ServiceLoader.load(layer, Service.class)`, ứng dụng có thể phát hiện dịch vụ từ module được nạp động mà không cần biên dịch trực tiếp với class triển khai. Hợp đồng service vẫn được chia sẻ qua module API.
+By combining `ModuleFinder`, `Configuration.resolveAndBind(...)`, `ModuleLayer.defineModulesWithOneLoader(...)`, and `ServiceLoader.load(layer, Service.class)`, an application can discover services from dynamically loaded modules without compiling directly against implementation classes. The service contract remains shared through an API module.
 
-Bài học này dùng các API JPMS hiện hành và ví dụ chạy được bằng Java 17 trở lên. Các module trong ví dụ cùng chạy trong một JVM; ModuleLayer giúp tổ chức việc phân giải và nạp module, không tạo tiến trình hoặc sandbox riêng.
+This lesson uses current JPMS APIs, and the examples run on Java 17 or later. The modules in the example run inside a single JVM; ModuleLayer organizes module resolution and loading, and does not create a separate process or sandbox.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ModuleLayer`, `Configuration` và `ModuleFinder`.
-- Phân biệt lớp mô-đun boot, lớp mô-đun ứng dụng và lớp mô-đun con được tạo động.
-- Phân giải một module plugin cùng các dependency của nó.
-- Dùng `resolveAndBind` để gắn provider theo các directive `uses` và `provides`.
-- Tạo lớp mô-đun mới với class loader phù hợp.
-- Dùng `ServiceLoader.load(layer, serviceType)` để tìm provider trong lớp mô-đun và các lớp cha.
-- Giữ service API có cùng identity giữa module gọi và module provider.
-- Xử lý lỗi phân giải, provider và vòng đời plugin.
+- Explain the roles of `ModuleLayer`, `Configuration`, and `ModuleFinder`.
+- Distinguish between the boot module layer, the application module layer, and dynamically created child module layers.
+- Resolve a plugin module along with its dependencies.
+- Use `resolveAndBind` to bind providers according to `uses` and `provides` directives.
+- Create a new module layer with an appropriate class loader.
+- Use `ServiceLoader.load(layer, serviceType)` to find providers in a module layer and its parent layers.
+- Maintain identical service API identity between the calling module and provider modules.
+- Handle resolution errors, provider errors, and plugin lifecycle.
 
-## 1. ModuleLayer là gì?
+## 1. What Is ModuleLayer?
 
-### 1.1. Đồ thị module và lớp mô-đun lúc chạy
+### 1.1. The Module Graph and Runtime Module Layers
 
-JPMS mô tả module bằng `module-info.java`. Descriptor khai báo tên module, dependency, package export, service usage và service provider. Khi chạy, JVM cần phân giải các module này thành một đồ thị hợp lệ.
+JPMS describes modules using `module-info.java`. A descriptor declares the module name, dependencies, exported packages, service usage, and service providers. At runtime, the JVM must resolve these modules into a valid graph.
 
-Có ba khái niệm liên quan:
+There are three related concepts:
 
-- **ModuleFinder:** tìm các module có thể được phân giải từ module path, thư mục module hoặc nguồn module khác.
-- **Configuration:** biểu diễn đồ thị module đã được phân giải, gồm các module được chọn và quan hệ dependency của chúng.
-- **ModuleLayer:** biểu diễn các module đã được định nghĩa trong JVM cùng class loader tương ứng và quan hệ với lớp mô-đun cha.
+- **ModuleFinder:** locates resolvable modules from a module path, module directory, or other module source.
+- **Configuration:** represents a resolved module graph, containing the selected modules and their dependency relationships.
+- **ModuleLayer:** represents the modules defined in the JVM along with their corresponding class loaders and relationships to parent module layers.
 
-Có thể hình dung quy trình:
+The workflow can be visualized as:
 
 ~~~text
-Nguồn module / thư mục plugin
+Module source / plugin directory
           |
           v
      ModuleFinder
@@ -55,11 +55,11 @@ Nguồn module / thư mục plugin
  ServiceLoader.load(layer, Service.class)
 ~~~
 
-`Configuration` giải quyết câu hỏi module nào có mặt và dependency nào được thỏa mãn. `ModuleLayer` biến cấu hình đó thành các module có thể được nạp và sử dụng tại runtime.
+`Configuration` answers which modules are present and how dependencies are satisfied. `ModuleLayer` turns that configuration into modules that can be loaded and used at runtime.
 
-### 1.2. Quan hệ cha và con
+### 1.2. Parent and Child Relationships
 
-Một ModuleLayer có thể có một hoặc nhiều lớp cha. Lớp con có thể đọc các module từ lớp cha theo module graph đã phân giải. Mô hình phổ biến cho plugin là:
+A ModuleLayer can have one or more parent layers. A child layer can read modules from its parent layer according to the resolved module graph. A common plugin pattern is:
 
 ~~~text
 Parent layer
@@ -72,27 +72,27 @@ Child layer
 └── greeting.provider
 ~~~
 
-Trong ví dụ, module API nằm ở lớp cha. Module feature và provider nằm ở lớp con. Provider phụ thuộc vào cùng module API mà ứng dụng sử dụng, vì vậy kiểu service được chia sẻ chính xác giữa hai lớp.
+In this example, the API module resides in the parent layer. The feature and provider modules reside in the child layer. The provider depends on the same API module used by the application, so the service type is shared identically between the two layers.
 
-Lớp cha có thể là boot layer, application layer hoặc một lớp do ứng dụng tạo trước đó. Không mặc định rằng `ModuleLayer.boot()` luôn là lớp cha phù hợp. Hãy chọn lớp đang chứa service API mà provider cần triển khai. Có thể lấy lớp đó bằng:
+The parent layer can be the boot layer, an application layer, or a previously created application layer. Do not assume `ModuleLayer.boot()` is always the right parent layer. Select the layer containing the service API that providers need to implement. You can obtain that layer with:
 
 ~~~java
 ModuleLayer parent = Greeter.class.getModule().getLayer();
 ~~~
 
-Cách này giúp provider phân giải dependency tới đúng module chứa `Greeter`, kể cả khi ứng dụng được khởi chạy trong application layer nằm phía trên boot layer.
+This allows the provider to resolve its dependency to the exact module containing `Greeter`, even when the application is launched in an application layer above the boot layer.
 
-### 1.3. ModuleLayer không phải process hoặc sandbox
+### 1.3. ModuleLayer Is Not a Process or Sandbox
 
-Các module trong cùng JVM vẫn chia sẻ tài nguyên tiến trình và có thể tương tác qua API mà chúng được phép truy cập. ModuleLayer tổ chức module graph, package encapsulation và class loading; nó không cách ly mã plugin không đáng tin cậy như một tiến trình riêng.
+Modules in the same JVM still share process resources and can interact through any APIs they are permitted to access. ModuleLayer organizes the module graph, package encapsulation, and class loading; it does not isolate untrusted plugin code like a separate process.
 
-Nếu cần chạy plugin không đáng tin cậy, hãy dùng ranh giới tiến trình hoặc container cùng cơ chế kiểm soát tài nguyên phù hợp. Không xem ModuleLayer như một ranh giới bảo mật.
+If you need to run untrusted plugins, use process boundaries or containers with proper resource controls. Do not treat ModuleLayer as a security boundary.
 
-## 2. ModuleFinder: tìm module ở đâu?
+## 2. ModuleFinder: Where Are Modules Located?
 
-### 2.1. Tìm module từ module path
+### 2.1. Finding Modules from a Module Path
 
-`ModuleFinder` là abstraction để tìm module theo tên. Một số cách tạo finder phổ biến:
+`ModuleFinder` is the abstraction for locating modules by name. Common ways to create a finder include:
 
 ~~~java
 ModuleFinder systemFinder = ModuleFinder.ofSystem();
@@ -100,16 +100,16 @@ ModuleFinder pathFinder = ModuleFinder.of(Path.of("mods"));
 ModuleFinder pluginFinder = ModuleFinder.of(Path.of("plugins"));
 ~~~
 
-- `ModuleFinder.ofSystem()` tìm các module hệ thống của JDK.
-- `ModuleFinder.of(path...)` tìm module trong các vị trí được chỉ định. Đường dẫn có thể là modular JAR hoặc thư mục chứa các module đã biên dịch.
-- `find(moduleName)` trả về một `Optional<ModuleReference>`.
-- `findAll()` trả về các module mà finder có thể tìm thấy.
+- `ModuleFinder.ofSystem()` locates the JDK's system modules.
+- `ModuleFinder.of(path...)` locates modules in the specified locations. Paths can be modular JARs or directories containing compiled modules.
+- `find(moduleName)` returns an `Optional<ModuleReference>`.
+- `findAll()` returns the modules that the finder can locate.
 
-Thư mục plugin có thể chứa nhiều module đã biên dịch dạng exploded module hoặc modular JAR. Trong ví dụ, `plugins/` chứa thư mục `greeting.provider/` và `plugin.feature/`, mỗi thư mục có `module-info.class` ở gốc module.
+A plugin directory can contain multiple compiled modules as exploded modules or modular JARs. In the example, `plugins/` contains the directories `greeting.provider/` and `plugin.feature/`, each with `module-info.class` at the module root.
 
-### 2.2. Kiểm tra module trước khi phân giải
+### 2.2. Checking a Module Before Resolution
 
-Có thể xác minh một module có tồn tại:
+You can verify that a module exists:
 
 ~~~java
 ModuleReference reference = pluginFinder.find("greeting.provider")
@@ -117,15 +117,15 @@ ModuleReference reference = pluginFinder.find("greeting.provider")
                 new IllegalArgumentException("Plugin module not found"));
 ~~~
 
-Việc tìm thấy `ModuleReference` chỉ xác nhận finder nhìn thấy module. Module vẫn có thể không phân giải được nếu thiếu dependency, có xung đột tên, yêu cầu phiên bản không phù hợp hoặc có cấu hình không hợp lệ.
+Finding a `ModuleReference` only confirms that the finder sees the module. The module can still fail to resolve if dependencies are missing, names conflict, version requirements do not match, or the configuration is invalid.
 
-### 2.3. Tránh để plugin path thay thế nhầm module API
+### 2.3. Preventing the Plugin Path from Shadowing the API Module
 
-Khi một module plugin khai báo `requires greeting.api;`, resolver cần dùng đúng module API mà ứng dụng đã nạp. Nếu plugin finder được ưu tiên trước parent configuration, một bản sao `greeting.api` có thể được chọn vào lớp con.
+When a plugin module declares `requires greeting.api;`, the resolver must use the exact API module already loaded by the application. If the plugin finder is searched before the parent configuration, a duplicate copy of `greeting.api` could be selected into the child layer.
 
-Điều đó tạo ra hai module API khác nhau và hai identity của kiểu `Greeter`. Provider triển khai bản sao ở lớp con sẽ không tương thích với service interface mà ứng dụng đang dùng ở lớp cha.
+That creates two distinct API modules and two distinct identities of the `Greeter` type. A provider implementing the child layer's copy will be incompatible with the service interface used by the application in the parent layer.
 
-Khi muốn dependency của plugin được thỏa mãn từ parent trước, truyền finder plugin ở tham số `after` của phương thức resolve:
+When plugin dependencies should be satisfied from the parent first, pass the plugin finder in the `after` parameter of the resolve method:
 
 ~~~java
 parent.configuration().resolveAndBind(
@@ -135,13 +135,13 @@ parent.configuration().resolveAndBind(
 );
 ~~~
 
-Tham số `before` được tìm trước parent configurations; tham số `after` được tìm sau parent configurations. Đặt finder plugin ở `after` giúp module API đã có trong parent được ưu tiên. Đây là điểm quan trọng để giữ cùng một service type giữa các layer.
+The `before` parameter is searched before parent configurations; the `after` parameter is searched after parent configurations. Placing the plugin finder in `after` ensures API modules already present in the parent take precedence. This is essential for preserving a single service type across layers.
 
-## 3. Configuration: phân giải module graph
+## 3. Configuration: Resolving the Module Graph
 
-### 3.1. resolve và resolveAndBind
+### 3.1. resolve and resolveAndBind
 
-Sau khi có ModuleFinder, ứng dụng cần tạo Configuration:
+Once you have a ModuleFinder, the application must create a Configuration:
 
 ~~~java
 Configuration configuration = parent.configuration().resolve(
@@ -151,11 +151,11 @@ Configuration configuration = parent.configuration().resolve(
 );
 ~~~
 
-`resolve` phân giải các module gốc và dependency cần thiết để tạo đồ thị hợp lệ.
+`resolve` resolves root modules and their required dependencies to form a valid graph.
 
-`resolveAndBind` thực hiện phân giải và thêm bước service binding. Bước này xem các directive `uses` trong đồ thị module được phân giải và tìm các module provider phù hợp theo directive `provides` có trong các finder. Các provider được tìm thấy có thể được thêm vào đồ thị cùng dependency của chúng.
+`resolveAndBind` performs resolution and adds a service binding step. This step inspects `uses` directives in the resolved module graph and searches for matching provider modules via `provides` directives in the finders. Discovered providers can be added to the graph along with their dependencies.
 
-Ví dụ:
+Example:
 
 ~~~java
 Configuration configuration = parent.configuration().resolveAndBind(
@@ -165,35 +165,35 @@ Configuration configuration = parent.configuration().resolveAndBind(
 );
 ~~~
 
-Nếu `plugin.feature` khai báo `uses com.acme.greeter.api.Greeter;` và finder có module khai báo `provides ... Greeter ...`, service binding có thể thêm provider vào cấu hình.
+If `plugin.feature` declares `uses com.acme.greeter.api.Greeter;` and the finder has a module declaring `provides ... Greeter ...`, service binding can add the provider to the configuration.
 
-### 3.2. Root modules là gì?
+### 3.2. What Are Root Modules?
 
-Tham số `roots` là tập tên module mà ứng dụng muốn đưa vào cấu hình. Resolver bắt đầu từ các root này, rồi bổ sung dependency cần thiết.
+The `roots` parameter is the set of module names the application wants to bring into the configuration. The resolver starts from these roots and adds required dependencies.
 
-Ví dụ:
+For example:
 
-- `plugin.feature` là root vì ứng dụng muốn nạp tính năng đó.
-- `greeting.api` đã nằm trong parent layer nên được dùng làm dependency của plugin.
-- `greeting.provider` được thêm nhờ service binding vì module feature sử dụng service mà provider cung cấp.
+- `plugin.feature` is a root because the application wants to load that feature.
+- `greeting.api` is already in the parent layer and is used as the plugin's dependency.
+- `greeting.provider` is added through service binding because the feature module uses the service supplied by the provider.
 
-Nếu provider là mục tiêu nạp trực tiếp, có thể đặt tên provider trong roots. Nếu muốn để service binding chọn provider từ các module sử dụng service, đặt module sử dụng service làm root và dùng `resolveAndBind`.
+If a provider is the direct target to load, you can list the provider's name in roots. If you want service binding to select providers from modules that use the service, put the service-consuming module in roots and use `resolveAndBind`.
 
-### 3.3. Service binding không bỏ qua dependency
+### 3.3. Service Binding Does Not Skip Dependencies
 
-Một provider vẫn phải đáp ứng tất cả dependency của nó. Nếu provider yêu cầu một module không có trong parent hoặc plugin finder, việc phân giải thất bại. `resolveAndBind` không tự tải thư viện từ internet hay đoán dependency còn thiếu.
+A provider must still satisfy all of its dependencies. If a provider requires a module absent from the parent and plugin finders, resolution fails. `resolveAndBind` does not automatically download libraries from the internet or guess missing dependencies.
 
-Nên xử lý rõ các lỗi:
+Handle these errors explicitly:
 
-- `FindException`: finder không thể tìm module hoặc module reference không hợp lệ.
-- `ResolutionException`: module graph không thể phân giải do thiếu hoặc xung đột dependency.
-- `LayerInstantiationException`: không thể tạo layer theo cấu hình hoặc class loader đã chọn.
+- `FindException`: the finder could not locate a module or a module reference is invalid.
+- `ResolutionException`: the module graph could not be resolved due to missing or conflicting dependencies.
+- `LayerInstantiationException`: the layer could not be created with the chosen configuration or class loaders.
 
-## 4. Tạo ModuleLayer
+## 4. Creating a ModuleLayer
 
 ### 4.1. defineModulesWithOneLoader
 
-Sau khi có Configuration, tạo lớp mô-đun:
+Once you have a Configuration, create the module layer:
 
 ~~~java
 ModuleLayer layer = parent.defineModulesWithOneLoader(
@@ -202,29 +202,29 @@ ModuleLayer layer = parent.defineModulesWithOneLoader(
 );
 ~~~
 
-Phương thức này tạo các module trong configuration và dùng một class loader cho các module mới trong layer. Class loader được truyền vào đóng vai trò parent loader của loader được tạo cho layer.
+This method creates the modules in the configuration and uses one class loader for the new modules in the layer. The passed-in class loader acts as the parent loader for the loader created for the layer.
 
-Lựa chọn một loader phù hợp khi các module plugin có thể dùng chung một class loader. Điều này thường đơn giản cho một nhóm plugin có quan hệ chặt chẽ.
+Choosing one loader works well when plugin modules can share a single class loader. This is usually straightforward for a tightly related group of plugins.
 
-### 4.2. Các cách tạo layer khác
+### 4.2. Other Ways to Create a Layer
 
-JPMS cung cấp các lựa chọn khác:
+JPMS provides other options:
 
-- `defineModulesWithManyLoaders(...)`: tạo loader riêng cho từng module trong layer.
-- `defineModules(...)`: cho phép ứng dụng cung cấp hàm ánh xạ module name sang class loader.
-- Các overload tạo layer với nhiều parent layers khi kiến trúc cần ghép nhiều đồ thị module.
+- `defineModulesWithManyLoaders(...)`: creates a separate class loader for each module in the layer.
+- `defineModules(...)`: allows the application to supply a function mapping module names to class loaders.
+- Overloads creating a layer with multiple parent layers when an architecture needs to merge multiple module graphs.
 
-Chọn cách tạo loader theo yêu cầu về chia sẻ class, dependency và cách nạp plugin. Nhiều loader có thể tạo ranh giới class-loading rõ hơn, nhưng cũng làm phức tạp việc chia sẻ kiểu giữa các module.
+Choose a loader creation strategy based on class sharing, dependencies, and plugin loading requirements. Multiple loaders can create cleaner class-loading boundaries, but also complicate type sharing across modules.
 
-### 4.3. ModuleLayer là bất biến sau khi tạo
+### 4.3. ModuleLayer Is Immutable After Creation
 
-Sau khi layer được tạo, module graph của layer đó không được thêm module mới bằng cách sửa trực tiếp layer. Để nạp một nhóm plugin khác, ứng dụng tạo Configuration và ModuleLayer mới với parent phù hợp.
+Once a layer is created, new modules cannot be added to that layer's module graph by mutating the layer directly. To load another group of plugins, the application creates a new Configuration and ModuleLayer with an appropriate parent.
 
-Các layer có thể cùng dùng chung API ở lớp cha. Việc tạo layer mới không tự thay thế instance đang được sử dụng từ layer cũ.
+Multiple layers can share the same API in the parent layer. Creating a new layer does not automatically replace instances already in use from an older layer.
 
-### 4.4. Kiểm tra module trong layer
+### 4.4. Inspecting Modules in a Layer
 
-Có thể kiểm tra module đã được tạo:
+You can inspect the created modules:
 
 ~~~java
 layer.findModule("greeting.provider");
@@ -232,17 +232,17 @@ layer.modules();
 layer.findLoader("greeting.provider");
 ~~~
 
-- `findModule` trả về `Optional<Module>`.
-- `modules` trả về tập module trực tiếp thuộc layer đó.
-- `findLoader` trả về class loader được dùng cho module được chỉ định.
+- `findModule` returns an `Optional<Module>`.
+- `modules` returns the set of modules belonging directly to that layer.
+- `findLoader` returns the class loader used for the specified module.
 
-`layer.modules()` chỉ liệt kê module thuộc layer hiện tại, không gộp các module ở lớp cha. Để xem module cha, truy cập layer cha tương ứng.
+`layer.modules()` lists only modules in the current layer and does not include modules in parent layers. To inspect parent modules, access the corresponding parent layer.
 
-## 5. Khai báo service trong JPMS
+## 5. Declaring Services in JPMS
 
-### 5.1. Service API khai báo trong module riêng
+### 5.1. Service API Declared in a Separate Module
 
-Service là hợp đồng mà consumer cần sử dụng. Ví dụ:
+A service is the contract used by consumers. Example:
 
 ~~~java
 package com.acme.greeter.api;
@@ -252,7 +252,7 @@ public interface Greeter {
 }
 ~~~
 
-Module API công bố package chứa service:
+The API module exports the package containing the service:
 
 ~~~java
 module greeting.api {
@@ -260,11 +260,11 @@ module greeting.api {
 }
 ~~~
 
-Provider và consumer cùng tham chiếu module API. Giữ API ổn định giúp thay provider mà không buộc consumer biết class triển khai cụ thể.
+Both providers and consumers reference the API module. Keeping the API stable allows swapping providers without forcing consumers to know concrete implementation classes.
 
-### 5.2. Provider khai báo provides
+### 5.2. Provider Declares provides
 
-Module triển khai khai báo:
+The implementation module declares:
 
 ~~~java
 module greeting.provider {
@@ -275,7 +275,7 @@ module greeting.provider {
 }
 ~~~
 
-Class provider:
+Provider class:
 
 ~~~java
 package com.acme.greeter.provider;
@@ -293,13 +293,13 @@ public final class FriendlyGreeter implements Greeter {
 }
 ~~~
 
-Với cách đăng ký provider class này, class provider phải public và có public no-argument constructor. Package triển khai không cần export chỉ để ServiceLoader tạo provider theo khai báo `provides`.
+With this provider class registration style, the provider class must be public and have a public no-argument constructor. The implementation package does not need to be exported solely so ServiceLoader can instantiate the provider via the `provides` declaration.
 
-JPMS cũng hỗ trợ provider method: module có thể khai báo class provider có phương thức public static `provider()` trả về service type. Cách này hữu ích khi muốn tạo service bằng factory hoặc khi class triển khai không trực tiếp là provider class được khởi tạo theo constructor thông thường.
+JPMS also supports provider methods: a module can declare a provider class with a public static `provider()` method returning the service type. This is useful when you want to create the service with a factory or when the implementation class is not directly a provider class instantiated via a regular constructor.
 
-### 5.3. Consumer khai báo uses
+### 5.3. Consumer Declares uses
 
-Module sử dụng service khai báo:
+The module using the service declares:
 
 ~~~java
 module launcher.app {
@@ -308,28 +308,28 @@ module launcher.app {
 }
 ~~~
 
-Directive `uses` nói rõ module này tiêu thụ service. Khi gọi ServiceLoader từ named module, module gọi cần khai báo `uses` cho service tương ứng.
+The `uses` directive states explicitly that this module consumes the service. When calling ServiceLoader from a named module, the calling module must declare `uses` for the corresponding service.
 
-## 6. ServiceLoader kết hợp với ModuleLayer
+## 6. Combining ServiceLoader with ModuleLayer
 
-### 6.1. Tìm provider trong một layer cụ thể
+### 6.1. Locating Providers in a Specific Layer
 
-Khi provider nằm trong child layer, dùng overload nhận ModuleLayer:
+When providers reside in a child layer, use the overload taking ModuleLayer:
 
 ~~~java
 ServiceLoader<Greeter> loader =
         ServiceLoader.load(layer, Greeter.class);
 ~~~
 
-Overload này tìm provider trong layer được chỉ định và các layer cha của nó. Nó phù hợp khi ứng dụng muốn khám phá provider trong một layer plugin cụ thể.
+This overload searches for providers in the specified layer and its parent layers. It fits when an application wants to discover providers within a specific plugin layer.
 
-Nếu dùng `ServiceLoader.load(Greeter.class)`, việc tìm provider dựa trên ngữ cảnh loader của API đó và không diễn đạt rõ layer plugin cần truy vấn. Với kiến trúc nhiều layer, hãy truyền layer rõ ràng.
+If you use `ServiceLoader.load(Greeter.class)`, provider lookup depends on that API's loader context and does not explicitly express which plugin layer to query. In multi-layer architectures, pass the layer explicitly.
 
-### 6.2. Provider được nạp khi cần
+### 6.2. Providers Are Loaded on Demand
 
-ServiceLoader không nhất thiết tạo tất cả provider ngay khi tạo loader. Provider được tìm và khởi tạo khi ứng dụng duyệt loader hoặc gọi các thao tác như `findFirst()`, `iterator()` hoặc `stream()`.
+ServiceLoader does not necessarily instantiate all providers immediately when the loader is created. Providers are discovered and instantiated when the application traverses the loader or calls operations such as `findFirst()`, `iterator()`, or `stream()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Greeter greeter = ServiceLoader.load(layer, Greeter.class)
@@ -338,7 +338,7 @@ Greeter greeter = ServiceLoader.load(layer, Greeter.class)
                 new IllegalStateException("No Greeter provider"));
 ~~~
 
-Nếu có nhiều provider, có thể duyệt tất cả:
+If multiple providers exist, you can iterate over all of them:
 
 ~~~java
 for (Greeter greeter : ServiceLoader.load(layer, Greeter.class)) {
@@ -346,24 +346,24 @@ for (Greeter greeter : ServiceLoader.load(layer, Greeter.class)) {
 }
 ~~~
 
-Thứ tự provider không nên được dùng làm quy tắc ưu tiên nghiệp vụ nếu ứng dụng cần một lựa chọn xác định. Khi cần chọn provider, hãy thêm metadata hoặc cấu hình riêng để xác định lựa chọn.
+Provider order should not be used as a business priority rule if the application needs a deterministic choice. When provider selection is needed, add explicit metadata or configuration to determine the choice.
 
-### 6.3. Provider không cần export package triển khai
+### 6.3. Providers Do Not Need to Export Implementation Packages
 
-Module provider có thể giữ class triển khai trong package không export. Consumer chỉ cần biết service interface. Điều này giúp ứng dụng không import class như `FriendlyGreeter` và không bị phụ thuộc vào package triển khai.
+A provider module can keep implementation classes in unexported packages. The consumer only needs to know the service interface. This prevents the application from importing classes like `FriendlyGreeter` and becoming coupled to implementation packages.
 
-Điểm cốt lõi là service type phải là cùng một class/module identity ở phía consumer và provider. Vì vậy, module provider cần đọc đúng API module ở parent layer, không nạp một bản sao API khác vào child layer.
+The core requirement is that the service type must have the same class/module identity on both the consumer and provider sides. Therefore, the provider module must read the exact API module in the parent layer rather than loading another copy of the API into the child layer.
 
-## 7. Ví dụ hoàn chỉnh: khám phá Greeter trong child ModuleLayer
+## 7. Complete Example: Discovering Greeter in a Child ModuleLayer
 
-Ví dụ có bốn module:
+The example has four modules:
 
-- `greeting.api`: công bố interface Greeter trong parent layer.
-- `launcher.app`: tạo layer plugin và tìm service.
-- `plugin.feature`: module gốc được yêu cầu nạp; khai báo uses Greeter.
-- `greeting.provider`: cung cấp implementation và được service binding thêm vào child layer.
+- `greeting.api`: publishes the Greeter interface in the parent layer.
+- `launcher.app`: creates the plugin layer and locates the service.
+- `plugin.feature`: root module requested to load; declares uses Greeter.
+- `greeting.provider`: supplies the implementation and is added to the child layer by service binding.
 
-Cấu trúc source:
+Source structure:
 
 ~~~text
 src/
@@ -432,7 +432,7 @@ public final class FriendlyGreeter implements Greeter {
 }
 ~~~
 
-Package `com.acme.greeter.provider` không export. Ứng dụng chỉ nhận interface Greeter.
+The package `com.acme.greeter.provider` is not exported. The application receives only the Greeter interface.
 
 ### 7.3. Module plugin.feature
 
@@ -460,7 +460,7 @@ public final class FeatureMarker {
 }
 ~~~
 
-Module feature là root được ứng dụng yêu cầu nạp. Directive `uses` cho biết module này cần service Greeter; service binding có thể tìm provider tương ứng trong plugin finder.
+The feature module is the root requested to load by the application. The `uses` directive states that this module needs the Greeter service; service binding can locate the matching provider in the plugin finder.
 
 ### 7.4. Module launcher.app
 
@@ -487,14 +487,14 @@ import java.util.Set;
 
 public final class Main {
     public static void main(String[] args) {
-        // Parent phải chứa đúng service API mà provider sẽ triển khai.
+        // Parent must contain the exact service API that providers will implement.
         ModuleLayer parent = Greeter.class.getModule().getLayer();
 
-        // plugins/ là thư mục chứa các module plugin đã biên dịch.
+        // plugins/ is the directory containing compiled plugin modules.
         ModuleFinder pluginFinder = ModuleFinder.of(Path.of("plugins"));
 
-        // Tìm plugin.feature sau parent configuration để dùng lại greeting.api
-        // từ parent; service binding bổ sung greeting.provider.
+        // Search plugin.feature after the parent configuration to reuse greeting.api
+        // from the parent; service binding adds greeting.provider.
         Configuration configuration = parent.configuration()
                 .resolveAndBind(
                         ModuleFinder.of(),
@@ -531,27 +531,27 @@ public final class Main {
 }
 ~~~
 
-### 7.5. Biên dịch và chạy bằng Java 17+
+### 7.5. Compiling and Running with Java 17+
 
-Từ thư mục chứa `src`, biên dịch API và launcher vào module path chính:
+From the directory containing `src`, compile the API and launcher into the main module path:
 
 ~~~bash
 javac --release 17 --module-source-path src -d mods -m greeting.api,launcher.app
 ~~~
 
-Biên dịch provider và feature vào thư mục plugin, dùng API đã biên dịch làm module path:
+Compile the provider and feature into the plugin directory, using the compiled API as the module path:
 
 ~~~bash
 javac --release 17 --module-path mods --module-source-path src -d plugins -m greeting.provider,plugin.feature
 ~~~
 
-Chạy launcher. Thư mục `plugins` phải nằm trong working directory vì code dùng `Path.of("plugins")`:
+Run the launcher. The `plugins` directory must be in the working directory because the code uses `Path.of("plugins")`:
 
 ~~~bash
 java --module-path mods -m launcher.app/com.acme.launcher.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello, Ada!
@@ -560,53 +560,53 @@ child layer modules=[greeting.provider, plugin.feature]
 provider reads parent API=true
 ~~~
 
-Kết quả cho thấy:
+The output shows:
 
-1. `plugin.feature` được chọn làm root của child configuration.
-2. `resolveAndBind` tìm module provider có `provides Greeter` vì feature khai báo `uses Greeter`.
-3. Provider được tạo trong child layer và đọc đúng service API từ parent.
-4. `ServiceLoader.load(layer, Greeter.class)` tìm được provider trong child layer.
-5. Ứng dụng chỉ gọi interface Greeter, không phụ thuộc class triển khai FriendlyGreeter.
+1. `plugin.feature` was chosen as the root of the child configuration.
+2. `resolveAndBind` located the provider module with `provides Greeter` because the feature declares `uses Greeter`.
+3. The provider was created in the child layer and reads the exact service API from the parent.
+4. `ServiceLoader.load(layer, Greeter.class)` located the provider in the child layer.
+5. The application only invokes the Greeter interface without depending on the FriendlyGreeter implementation class.
 
-## 8. Chọn class loader và chia sẻ class
+## 8. Choosing Class Loaders and Sharing Classes
 
-### 8.1. Một loader hay nhiều loader?
+### 8.1. One Loader or Many Loaders?
 
-`defineModulesWithOneLoader` thường phù hợp khi các module plugin cần chia sẻ class trong cùng một nhóm. `defineModulesWithManyLoaders` có thể phù hợp khi cần tách class loader theo module.
+`defineModulesWithOneLoader` generally works well when plugin modules need to share classes within the same group. `defineModulesWithManyLoaders` can be suitable when you need separate class loaders per module.
 
-Việc chọn loader ảnh hưởng đến identity của class. Hai class có cùng tên đầy đủ nhưng được định nghĩa bởi hai class loader khác nhau vẫn là hai kiểu khác nhau trong JVM.
+Loader choice affects class identity. Two classes with the same fully qualified name defined by two different class loaders are still two distinct types in the JVM.
 
-### 8.2. Giữ service API ở lớp cha
+### 8.2. Keeping the Service API in the Parent Layer
 
-Một lỗi phổ biến là đưa cả API module vào plugin finder trong khi API đã tồn tại ở parent. Nếu resolver tạo bản sao API trong child layer, provider có thể triển khai một kiểu Greeter khác với kiểu mà launcher đang sử dụng.
+A common mistake is placing the API module into the plugin finder when the API already exists in the parent. If the resolver creates a duplicate API in the child layer, the provider may implement a different Greeter type than the one used by the launcher.
 
-Để tránh lỗi:
+To avoid this mistake:
 
-- Giữ module API trong parent layer.
-- Biên dịch provider dựa vào đúng API module.
-- Đặt plugin finder ở tham số `after` khi cần ưu tiên parent configuration.
-- Dùng `ServiceLoader.load(layer, Greeter.class)` với chính service class mà launcher import từ parent.
-- Kiểm tra `providerModule.canRead(serviceType.getModule())` khi cần chẩn đoán.
+- Keep the API module in the parent layer.
+- Compile providers against the exact same API module.
+- Pass the plugin finder in the `after` parameter when the parent configuration should take precedence.
+- Use `ServiceLoader.load(layer, Greeter.class)` with the exact service class imported by the launcher from the parent.
+- Check `providerModule.canRead(serviceType.getModule())` when diagnosing issues.
 
-Không đóng gói một bản sao service API trong mỗi plugin trừ khi kiến trúc cố ý dùng một API độc lập với identity riêng.
+Do not bundle a copy of the service API inside each plugin unless the architecture deliberately uses an independent API with a separate identity.
 
-### 8.3. Class loader của plugin
+### 8.3. Plugin Class Loader
 
-Có thể lấy loader cho module trong layer:
+You can retrieve the loader for a module in a layer:
 
 ~~~java
 ClassLoader loader = layer.findLoader("greeting.provider");
 ~~~
 
-Không giả định mọi module trong mọi layer dùng cùng loader. Nếu dùng nhiều loader, hãy dựa trên module cụ thể cần nạp thay vì giữ một loader chung tùy tiện.
+Do not assume every module across every layer uses the same loader. If multiple loaders are used, look up by the specific module to load rather than holding onto an arbitrary shared loader.
 
-## 9. Nhiều provider và lựa chọn dịch vụ
+## 9. Multiple Providers and Service Selection
 
-### 9.1. Một service có thể có nhiều provider
+### 9.1. A Service Can Have Multiple Providers
 
-Một service có thể có nhiều module cùng khai báo `provides`. Khi các provider đều có mặt trong layer hoặc các layer cha, ServiceLoader có thể trả về nhiều implementation.
+A service can have multiple modules declaring `provides`. When those providers are present in the layer or its parent layers, ServiceLoader can return multiple implementations.
 
-Duyệt provider:
+Iterate over providers:
 
 ~~~java
 ServiceLoader<Greeter> loader =
@@ -617,79 +617,79 @@ for (Greeter greeter : loader) {
 }
 ~~~
 
-Nếu cần ưu tiên provider theo cấu hình, không dựa vào thứ tự tìm thấy. Hãy thiết kế metadata, tên provider hoặc cấu hình lựa chọn rõ ràng.
+If providers need to be prioritized by configuration, do not rely on discovery order. Design explicit metadata, provider names, or selection configuration.
 
-### 9.2. Lazy loading và lỗi provider
+### 9.2. Lazy Loading and Provider Errors
 
-ServiceLoader có thể trì hoãn việc tạo provider cho đến khi ứng dụng duyệt. Lỗi có thể xuất hiện khi provider được khởi tạo hoặc khi đọc metadata, ví dụ:
+ServiceLoader can defer instantiating providers until the application iterates. Errors can surface when a provider is instantiated or when metadata is read, for example:
 
-- Provider thiếu public no-argument constructor theo dạng provider class.
-- Provider không thể được nạp do dependency hoặc class loader.
-- Constructor/provider method ném exception.
-- Module descriptor khai báo sai service type hoặc implementation.
+- A constructor-style provider lacks a public no-argument constructor.
+- A provider cannot be loaded due to missing dependencies or class loader issues.
+- A constructor or provider method throws an exception.
+- A module descriptor declares the wrong service type or implementation.
 
-Các lỗi cấu hình provider thường được báo qua `ServiceConfigurationError`. Hãy bắt và ghi log ở ranh giới nạp plugin nếu ứng dụng cần tiếp tục hoạt động khi một plugin lỗi.
+Provider configuration errors are typically reported via `ServiceConfigurationError`. Catch and log them at the plugin loading boundary if the application must continue operating when one plugin fails.
 
-### 9.3. Không dùng tên class triển khai làm hợp đồng plugin
+### 9.3. Do Not Use Implementation Class Names as a Plugin Contract
 
-Consumer nên phụ thuộc vào service interface. Nếu consumer gọi trực tiếp `FriendlyGreeter`, lợi ích của service discovery bị mất và việc thay provider trở nên khó khăn.
+Consumers should depend on the service interface. If a consumer references `FriendlyGreeter` directly, the benefits of service discovery are lost and swapping providers becomes difficult.
 
-Giữ API nhỏ, ổn định và tách khỏi package triển khai giúp thêm provider mà không sửa mã consumer.
+Keeping the API small, stable, and separated from implementation packages allows adding providers without modifying consumer code.
 
-## 10. Vòng đời và cập nhật plugin
+## 10. Plugin Lifecycle and Updates
 
-### 10.1. Tạo layer mới cho phiên bản plugin mới
+### 10.1. Creating a New Layer for a New Plugin Version
 
-ModuleLayer không có thao tác thêm module vào layer hiện tại. Khi cần nạp phiên bản plugin khác, ứng dụng có thể tạo layer mới với module finder và configuration mới.
+ModuleLayer has no operation to add modules to an existing layer. When a different version of a plugin needs to be loaded, the application can create a new layer with a new module finder and configuration.
 
-Ứng dụng cần quyết định thời điểm chuyển sang layer mới, cách quản lý service instance và cách ngừng sử dụng instance từ layer cũ.
+The application must decide when to switch to the new layer, how to manage service instances, and how to stop using instances from the old layer.
 
-### 10.2. Không có bảo đảm unload ngay lập tức
+### 10.2. No Guarantee of Immediate Unloading
 
-Java không cung cấp thao tác chung để cưỡng bức unload một ModuleLayer. Class loader và class của plugin chỉ có thể được thu hồi khi không còn tham chiếu giữ chúng và JVM có thể garbage-collect loader đó.
+Java provides no general operation to force-unload a ModuleLayer. A plugin's class loader and classes can only be reclaimed when no references hold them and the JVM can garbage-collect that loader.
 
-Để hỗ trợ thu hồi tài nguyên:
+To facilitate resource reclamation:
 
-- Dừng sử dụng service instance thuộc layer cũ.
-- Đóng tài nguyên mà plugin đã mở, ví dụ file, socket, executor hoặc thread.
-- Xóa tham chiếu tới class, object, callback và class loader của layer cũ.
-- Tránh để thread hoặc static registry ở parent giữ đối tượng của child layer.
+- Stop using service instances belonging to the old layer.
+- Close resources opened by the plugin, such as files, sockets, executors, or threads.
+- Clear references to classes, objects, callbacks, and class loaders from the old layer.
+- Avoid letting threads or static registries in the parent hold objects from the child layer.
 
-Ngay cả khi không còn tham chiếu, thời điểm garbage collection không được bảo đảm.
+Even when no references remain, the timing of garbage collection is not guaranteed.
 
-### 10.3. ModuleLayer không tự quản lý lifecycle nghiệp vụ
+### 10.3. ModuleLayer Does Not Manage Business Lifecycle
 
-Layer chỉ tổ chức module và class loading. Ứng dụng vẫn cần một hợp đồng lifecycle nếu plugin cần khởi động, dừng, giải phóng tài nguyên hoặc nhận cấu hình.
+Layers only organize modules and class loading. An application still needs a lifecycle contract if plugins must start, stop, release resources, or receive configuration.
 
-Có thể định nghĩa service riêng như `PluginLifecycle` với `start()` và `stop()`, hoặc một interface quản lý plugin có trách nhiệm rõ. Đừng giả định việc bỏ tham chiếu tới ModuleLayer sẽ tự gọi cleanup.
+You can define a dedicated service such as `PluginLifecycle` with `start()` and `stop()`, or a plugin management interface with clear responsibilities. Do not assume that dropping references to a ModuleLayer automatically runs cleanup.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
+| Symptom | Common Cause | How to Check or Resolve |
 | --- | --- | --- |
-| `FindException` | Plugin finder không thấy module | Kiểm tra module path, thư mục exploded module và tên module |
-| `ResolutionException` | Thiếu dependency hoặc module graph xung đột | Kiểm tra requires và các module có trong parent/plugin finder |
-| Không tìm thấy provider | Thiếu `provides`, `uses`, provider chưa được bind hoặc đang tìm sai layer | Kiểm tra descriptor, roots, resolveAndBind và layer truyền vào ServiceLoader |
-| Provider không tương thích với service type | API bị nạp thành hai module/class identity khác nhau | Đặt API ở parent, ưu tiên parent bằng finder `after` |
-| `ServiceConfigurationError` | Provider class hoặc quá trình khởi tạo không hợp lệ | Kiểm tra constructor/provider method và dependency lúc runtime |
-| `LayerInstantiationException` | Cấu hình không thể tạo thành layer theo class loader đã chọn | Kiểm tra package, module graph và cách ánh xạ loader |
-| Plugin cũ vẫn còn được giữ | Object, thread hoặc loader còn tham chiếu | Thiết kế cleanup và bỏ tham chiếu rõ ràng |
+| `FindException` | Plugin finder cannot see the module | Check module path, exploded module directory, and module name |
+| `ResolutionException` | Missing dependency or conflicting module graph | Check requires clauses and modules present in parent/plugin finders |
+| No provider found | Missing `provides`, `uses`, provider not bound, or searching the wrong layer | Check descriptors, roots, resolveAndBind, and the layer passed to ServiceLoader |
+| Provider incompatible with service type | API loaded as two different module/class identities | Place API in parent, prioritize parent using `after` finder |
+| `ServiceConfigurationError` | Invalid provider class or instantiation failure | Check constructor/provider method and runtime dependencies |
+| `LayerInstantiationException` | Configuration cannot form a layer with the chosen class loaders | Check packages, module graph, and loader mapping |
+| Old plugin still retained | Objects, threads, or loaders still referenced | Design explicit cleanup and clear references |
 
-Một số lỗi chỉ xuất hiện khi ServiceLoader thực sự duyệt provider. Vì vậy, kiểm thử cần chạy tới bước lấy và gọi service, không dừng ngay sau khi Configuration hoặc ModuleLayer được tạo.
+Some errors appear only when ServiceLoader actually traverses providers. Therefore, tests should run through fetching and invoking the service, rather than stopping right after Configuration or ModuleLayer creation.
 
-## 12. Checklist thiết kế ModuleLayer
+## 12. ModuleLayer Design Checklist
 
-- [ ] Phân biệt được ModuleFinder, Configuration và ModuleLayer.
-- [ ] Xác định đúng parent layer đang chứa service API.
-- [ ] Đưa module plugin vào đúng finder và module path.
-- [ ] Chọn roots phản ánh module feature cần nạp.
-- [ ] Dùng resolveAndBind khi cần service binding.
-- [ ] Hiểu thứ tự finder before, parent configuration và finder after.
-- [ ] Khai báo `uses` trong module tiêu thụ service.
-- [ ] Khai báo `provides ... with ...` trong module provider.
-- [ ] Dùng `ServiceLoader.load(layer, Service.class)` để truy vấn đúng layer.
-- [ ] Giữ service API identity thống nhất giữa parent và child.
-- [ ] Chọn one-loader hoặc many-loaders theo nhu cầu chia sẻ class.
-- [ ] Xử lý lỗi phân giải và lỗi khởi tạo provider.
-- [ ] Có quy trình dừng plugin và giải phóng tài nguyên.
-- [ ] Không xem ModuleLayer là sandbox hoặc cơ chế unload tức thì.
+- [ ] Distinguish between ModuleFinder, Configuration, and ModuleLayer.
+- [ ] Identify the right parent layer containing the service API.
+- [ ] Place plugin modules in the proper finder and module path.
+- [ ] Select roots that reflect the feature modules to load.
+- [ ] Use resolveAndBind when service binding is needed.
+- [ ] Understand the ordering of the before finder, parent configuration, and after finder.
+- [ ] Declare `uses` in modules that consume the service.
+- [ ] Declare `provides ... with ...` in provider modules.
+- [ ] Use `ServiceLoader.load(layer, Service.class)` to query the exact layer.
+- [ ] Keep service API identity consistent between parent and child.
+- [ ] Choose one-loader or many-loaders according to class-sharing needs.
+- [ ] Handle resolution errors and provider instantiation errors.
+- [ ] Have a procedure for stopping plugins and releasing resources.
+- [ ] Do not treat ModuleLayer as a sandbox or an instant-unload mechanism.

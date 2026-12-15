@@ -1,137 +1,137 @@
-# Tạo cặp khóa ML-KEM và lựa chọn provider qua JCA
+# Generating ML-KEM Key Pairs and Selecting Providers via JCA
 
-## 1. Vì sao cần hiểu cả ML-KEM lẫn provider của Java?
+## 1. Why understand both ML-KEM and Java providers?
 
-Một hệ thống trao đổi khóa hiện đại không chỉ cần gọi “tạo khóa” mà còn phải biết **thuật toán nào tạo khóa, bộ tham số nào được chọn, security provider nào thực hiện**, và bên nhận có thực sự khôi phục cùng **shared secret** với bên gửi hay không. Điều này đặc biệt quan trọng khi ứng dụng chuyển từ các cơ chế trao đổi khóa truyền thống sang cơ chế được thiết kế để chống tấn công bằng máy tính lượng tử.
+A modern key-exchange system must do more than simply call "generate key"—it must know **which algorithm generated the key, which parameter set was chosen, which security provider performed the work**, and whether the receiver actually recovers the same **shared secret** as the sender. This is especially important when migrating applications from classical key-exchange mechanisms to mechanisms designed to resist quantum-computer attacks.
 
-**ML-KEM** (*Module-Lattice-Based Key-Encapsulation Mechanism*) là cơ chế đóng gói khóa tiêu chuẩn hóa trong **NIST FIPS 203**, dựa trên bài toán **Module Learning with Errors**. Nó gồm ba thao tác khái niệm:
+**ML-KEM** (*Module-Lattice-Based Key-Encapsulation Mechanism*) is a key-encapsulation mechanism standardized in **NIST FIPS 203**, based on the **Module Learning with Errors** problem. Conceptually, it comprises three operations:
 
-1. **Key generation:** bên nhận tạo `public key` và `private key`.
-2. **Encapsulation:** bên gửi dùng **public key** của bên nhận, tạo một **shared secret** và một **encapsulation message** (thường gọi là KEM ciphertext).
-3. **Decapsulation:** bên nhận dùng **private key** và encapsulation message để nhận được shared secret tương ứng.
+1. **Key generation:** the receiver creates a `public key` and a `private key`.
+2. **Encapsulation:** the sender uses the receiver's **public key** to generate a **shared secret** and an **encapsulation message** (commonly called a KEM ciphertext).
+3. **Decapsulation:** the receiver uses its **private key** and the encapsulation message to obtain the corresponding shared secret.
 
-Trong module `JAVA_VERSION_JAVA24`, **JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism** tích hợp **ML-KEM làm tính năng chính thức của JDK 24**. Trên JDK 25 LTS, JDK 26 và JDK 27, ứng dụng tiếp tục sử dụng các lớp chuẩn `java.security.KeyPairGenerator`, `java.security.spec.NamedParameterSpec`, `java.security.KeyFactory` và `javax.crypto.KEM`.
+In module `JAVA_VERSION_JAVA24`, **JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism** integrates **ML-KEM as an official feature of JDK 24**. On JDK 25 LTS, JDK 26, and JDK 27, applications continue using the standard classes `java.security.KeyPairGenerator`, `java.security.spec.NamedParameterSpec`, `java.security.KeyFactory`, and `javax.crypto.KEM`.
 
-**Đề bài trực tiếp:** *Tạo cặp khóa ML-KEM và lựa chọn provider qua JCA*. Vì vậy bài tập trung vào `KeyPairGenerator.getInstance(...)`, bộ tham số ML-KEM-512/768/1024, chọn hoặc chỉ định `Provider`, kiểm tra provider thực tế, và minh họa vòng KEM khép kín để xác nhận cặp khóa hoạt động.
+**Core topic:** *Generating ML-KEM key pairs and selecting providers via JCA*. Consequently, this lesson focuses on `KeyPairGenerator.getInstance(...)`, the ML-KEM-512/768/1024 parameter sets, choosing or pinning a `Provider`, inspecting the actual provider, and walking through a closed KEM round trip to confirm the key pair works.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo cặp khóa bằng `KeyPairGenerator.getInstance("ML-KEM")` với `NamedParameterSpec.ML_KEM_768`.
-- Giải thích vì sao **ML-KEM-768 là tên bộ tham số**, không có nghĩa public key dài 768 bit hoặc khóa AES dài 768 bit.
-- Liệt kê dịch vụ ML-KEM được đăng ký trong JCA, đọc `generator.getProvider()` và hiểu thứ tự ưu tiên provider.
-- Phân biệt provider của **KeyPairGenerator** với provider thực sự được chọn khi **KEM** tạo `Encapsulator`/`Decapsulator`.
-- Thực hiện `encapsulate`/`decapsulate` và kiểm tra shared secret trong ví dụ an toàn.
-- Phân biệt ML-KEM, ML-DSA, HKDF, AES-GCM, X25519 và cơ chế xác thực public key.
-- Kiểm thử thay đổi JDK/provider/HSM, xử lý khóa không export được và lựa chọn bộ tham số theo yêu cầu giao thức.
+- Generate key pairs using `KeyPairGenerator.getInstance("ML-KEM")` with `NamedParameterSpec.ML_KEM_768`.
+- Explain why **ML-KEM-768 is a parameter set name**, not a 768-bit public key or a 768-bit AES key.
+- List registered ML-KEM services in JCA, inspect `generator.getProvider()`, and understand provider precedence.
+- Distinguish the provider of **`KeyPairGenerator`** from the provider actually selected when **`KEM`** creates an `Encapsulator`/`Decapsulator`.
+- Perform `encapsulate`/`decapsulate` and verify the shared secret in a safe example.
+- Distinguish ML-KEM, ML-DSA, HKDF, AES-GCM, X25519, and public key authentication mechanisms.
+- Test across JDK/provider/HSM changes, handle non-exportable keys, and choose parameter sets based on protocol requirements.
 
-## 2. Trạng thái chuẩn hóa: JDK 24 đã final, không phải preview
+## 2. Standardization status: final in JDK 24, not preview
 
-| Thành phần | Mốc chuẩn hóa | Đến JDK 27 |
+| Component | Standardization Milestone | Through JDK 27 |
 | --- | --- | --- |
-| **KEM API** (`javax.crypto.KEM`) | [JEP 452](https://openjdk.org/jeps/452) — **JDK 21**, final | API chuẩn vẫn dùng được; không cần `--enable-preview`. |
-| **ML-KEM implementation** | [JEP 496](https://openjdk.org/jeps/496) — **JDK 24**, final | Provider tiêu chuẩn Oracle/OpenJDK tiếp tục hỗ trợ `ML-KEM` và ba bộ tham số. |
-| **FIPS 203** | [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), công bố **13/08/2024** | Nền tảng đặc tả thuật toán ML-KEM; phải đọc thêm errata/cập nhật chính thức khi làm crypto review. |
-| **NamedParameterSpec.ML_KEM_512/768/1024** | Các hằng được thêm vào **JDK 24** | Có trong `java.security.spec.NamedParameterSpec` hiện hành. |
-| **KDF API / HKDF** (`javax.crypto.KDF`) | JDK 24 **preview** (JEP 478), **final từ JDK 25** (JEP 510) | Dùng HKDF để dẫn xuất khóa phiên theo giao thức; đừng trộn cờ preview của JDK 24 với ML-KEM. |
+| **KEM API** (`javax.crypto.KEM`) | [JEP 452](https://openjdk.org/jeps/452) — **JDK 21**, final | Standard API remains usable; does not require `--enable-preview`. |
+| **ML-KEM implementation** | [JEP 496](https://openjdk.org/jeps/496) — **JDK 24**, final | Standard Oracle/OpenJDK providers continue to support `ML-KEM` and all three parameter sets. |
+| **FIPS 203** | [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), published **August 13, 2024** | Foundational ML-KEM algorithm specification; check official errata/updates during crypto reviews. |
+| **NamedParameterSpec.ML_KEM_512/768/1024** | Constants added in **JDK 24** | Present in current `java.security.spec.NamedParameterSpec`. |
+| **KDF API / HKDF** (`javax.crypto.KDF`) | JDK 24 **preview** (JEP 478), **final in JDK 25** (JEP 510) | Use HKDF to derive session keys per protocol; do not confuse JDK 24 preview flags with ML-KEM. |
 
-**Mốc rà soát: 29/11/2026.** JDK 24 là bản **non-LTS**, nhưng tính năng ML-KEM được chuẩn hóa ở đó vẫn phù hợp trong JDK 25 LTS–27. Trên **JDK 24**, đoạn mã trong bài **không cần `--enable-preview` chỉ vì dùng ML-KEM**. Đừng nhầm với API KDF ở JDK 24 còn preview.
+**Review date: November 29, 2026.** JDK 24 is a **non-LTS** release, but the ML-KEM feature standardized there carries forward cleanly into JDK 25 LTS–27. On **JDK 24**, the code in this lesson **does not require `--enable-preview` for ML-KEM**. Do not confuse this with the KDF API, which was still preview in JDK 24.
 
-ML-KEM không có nghĩa “mọi giao thức Java mặc định đã tự chuyển sang hậu lượng tử”. **Ứng dụng phải chọn và tích hợp thuật toán trong một giao thức được hỗ trợ**. Việc JDK cung cấp `KeyPairGenerator` và `KEM` chưa tự tạo TLS handshake hậu lượng tử, chứng thực peer hoặc chống tấn công man-in-the-middle.
+ML-KEM does not mean "every Java protocol automatically switches to post-quantum by default." **Applications must choose and integrate the algorithm within a supported protocol.** The fact that the JDK provides `KeyPairGenerator` and `KEM` does not by itself create a post-quantum TLS handshake, authenticate peers, or prevent man-in-the-middle attacks.
 
-## 3. KEM hoạt động thế nào trước khi đi vào API?
+## 3. How does KEM work before diving into the API?
 
 ```mermaid
 sequenceDiagram
-    participant R as Bên nhận
-    participant S as Bên gửi
+    participant R as Receiver
+    participant S as Sender
     R->>R: KeyGen: public + private
-    R->>S: Public key đã xác thực
+    R->>S: Authenticated public key
     S->>S: Encapsulate(public)
     Note over S: Shared secret S
     S->>R: Encapsulation message
     R->>R: Decapsulate(private, message)
     Note over R: Shared secret S
-    Note over R,S: Cùng keying material, dùng KDF + AEAD theo protocol
+    Note over R,S: Identical keying material, fed into KDF + AEAD per protocol
 ```
 
-**Bên nhận giữ private key.** Bên gửi **không cần private key** của bên nhận để tạo shared secret. Nó chỉ cần **public key chính xác và được xác thực** cùng một hệ thống thuật toán/bộ tham số tương thích.
+**The receiver holds the private key.** The sender **does not need the receiver's private key** to establish the shared secret. It needs only an **accurate, authenticated public key** along with a compatible algorithm and parameter set.
 
-| Vật liệu | Bên sở hữu/tạo | Có thể công bố? | Ghi chú |
+| Material | Owner / Creator | Publishable? | Notes |
 | --- | --- | --- | --- |
-| **ML-KEM public key** | Bên nhận tạo | **Có, sau khi gắn với danh tính hợp lệ** | Phải có cơ chế xác thực/chứng thực hoặc phân phối tin cậy để chống thay public key. |
-| **ML-KEM private key** | Bên nhận giữ | **Không** | Bảo vệ bằng KMS/HSM/secret store phù hợp; không đưa vào log hoặc truyền cho bên gửi. |
-| **Encapsulation message (KEM ciphertext)** | Bên gửi tạo | **Có thể truyền công khai** | Không phải bản mã của plaintext ứng dụng; phải có framing và xác thực giao thức. |
-| **Shared secret** | Cả hai bên có sau encapsulate/decapsulate | **Không** | Thường đưa vào KDF để dẫn xuất key cho AES-GCM/traffic protection. |
-| **Transcript/role/context** | Hai bên xác định theo giao thức | Thường không cần bí mật | Tham gia binding/domain separation; không được tự phát minh khi giao thức đã có chuẩn. |
+| **ML-KEM public key** | Generated by receiver | **Yes, once bound to a valid identity** | Requires authentication, certification, or trusted distribution to prevent key substitution. |
+| **ML-KEM private key** | Held by receiver | **No** | Protect with an appropriate KMS/HSM/secret store; never log or send to the sender. |
+| **Encapsulation message (KEM ciphertext)** | Generated by sender | **Yes, can travel in the clear** | Not an application-plaintext ciphertext; requires protocol framing and authentication. |
+| **Shared secret** | Obtained by both sides after encapsulate/decapsulate | **No** | Typically passed to a KDF to derive AES-GCM / traffic-protection keys. |
+| **Transcript/role/context** | Determined by both sides per protocol | Usually not secret | Participates in binding and domain separation; do not invent ad-hoc values when a protocol specifies them. |
 
-ML-KEM **không ký số**, **không xác thực danh tính người gửi** và **không mã hóa trực tiếp dữ liệu người dùng**. Để có kênh an toàn phải có xác thực public key/peer, dẫn xuất khóa đúng cách và authenticated encryption.
+ML-KEM **does not sign data**, **does not authenticate the sender's identity**, and **does not directly encrypt user data**. A secure channel requires public key / peer authentication, proper key derivation, and authenticated encryption.
 
-## 4. Ba bộ tham số của FIPS 203: 512, 768, 1024
+## 4. The three FIPS 203 parameter sets: 512, 768, 1024
 
-FIPS 203 mô tả ba bộ tham số có **mức độ an toàn, kích thước dữ liệu và chi phí tính toán khác nhau**.
+FIPS 203 defines three parameter sets with **different security levels, data sizes, and computational costs**.
 
-| Bộ tham số | Mức an toàn NIST | Public key raw | Private key raw | Ciphertext raw | Shared secret |
+| Parameter Set | NIST Security Level | Raw Public Key | Raw Private Key | Raw Ciphertext | Shared Secret |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **ML-KEM-512** | Category **1** | 800 B | 1.632 B | 768 B | 32 B |
-| **ML-KEM-768** | Category **3** | 1.184 B | 2.400 B | 1.088 B | 32 B |
-| **ML-KEM-1024** | Category **5** | 1.568 B | 3.168 B | 1.568 B | 32 B |
+| **ML-KEM-512** | Category **1** | 800 B | 1,632 B | 768 B | 32 B |
+| **ML-KEM-768** | Category **3** | 1,184 B | 2,400 B | 1,088 B | 32 B |
+| **ML-KEM-1024** | Category **5** | 1,568 B | 3,168 B | 1,568 B | 32 B |
 
-Các số này là **kích thước dạng raw trong FIPS 203**, không phải chiều dài `PublicKey.getEncoded()` hoặc `PrivateKey.getEncoded()`: JCA thường bao gói public key theo `X.509/SubjectPublicKeyInfo` và private key theo `PKCS#8`, thêm metadata nên kích thước encoded có thể lớn hơn.
+These numbers are **raw FIPS 203 sizes**, not the lengths of `PublicKey.getEncoded()` or `PrivateKey.getEncoded()`: JCA typically wraps public keys in `X.509/SubjectPublicKeyInfo` and private keys in `PKCS#8`, adding metadata so encoded sizes can be larger.
 
-**Đừng suy ra “ML-KEM-768 = khóa 768-bit”.** Số 768 là tên tập tham số xác định cấu hình lattice, không phải kích thước secret key. Cả ba bộ tham số đều tạo **32 byte shared secret** theo chuẩn, nhưng mức an toàn trước tấn công không giống nhau.
+**Do not assume "ML-KEM-768 = 768-bit key."** The number 768 identifies a parameter set defining the lattice configuration, not a secret key length. All three parameter sets produce a **32-byte shared secret** per the standard, while offering different security margins against attack.
 
-Trên provider **SunJCE** của Oracle/OpenJDK:
+On the Oracle/OpenJDK **SunJCE** provider:
 
-- `KeyPairGenerator.getInstance("ML-KEM")` mà **không initialize** dùng mặc định **ML-KEM-768**.
-- Nên **khởi tạo tường minh** `NamedParameterSpec.ML_KEM_768` để policy không phụ thuộc mặc định provider, kể cả khi trùng giá trị SunJCE hiện tại.
-- `ML-KEM-512`, `ML-KEM-768` và `ML-KEM-1024` còn là các tên thuật toán hợp lệ khi tạo `KeyPairGenerator`.
-- Việc chọn 512/768/1024 cần theo **giao thức và yêu cầu an toàn**, kiểm tra cả khả năng giao tiếp, overhead network/handshake và compliance.
+- Calling `KeyPairGenerator.getInstance("ML-KEM")` **without `initialize`** defaults to **ML-KEM-768**.
+- You should **explicitly initialize** `NamedParameterSpec.ML_KEM_768` so policy never depends on provider defaults, even when they match SunJCE's current default.
+- `ML-KEM-512`, `ML-KEM-768`, and `ML-KEM-1024` are also valid algorithm names when requesting `KeyPairGenerator`.
+- Choosing 512/768/1024 should follow **protocol and security requirements**, checking interoperability, network/handshake overhead, and compliance.
 
-## 5. JCA service provider: ai thực sự tạo cặp khóa?
+## 5. JCA service providers: who actually generates the key pair?
 
-**Java Cryptography Architecture (JCA)** tách **engine API** khỏi **service provider implementation**:
+**Java Cryptography Architecture (JCA)** separates the **engine API** from the **service provider implementation**:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng: KeyPairGenerator.getInstance('ML-KEM')"] --> B["JCA/JCE provider lookup"]
-    B --> C["Provider ưu tiên: SunJCE / vendor khác"]
+    A["Application: KeyPairGenerator.getInstance('ML-KEM')"] --> B["JCA/JCE provider lookup"]
+    B --> C["Preferred provider: SunJCE / other vendor"]
     C --> D["KeyPairGeneratorSpi ML-KEM"]
     D --> E["KeyPair (PublicKey, PrivateKey)"]
     E --> F["KEM.newEncapsulator / newDecapsulator"]
-    F --> G["Chọn KEM provider theo key nếu không pin provider"]
+    F --> G["Selects KEM provider based on key if unpinned"]
 ```
 
-Các engine liên quan có **vai trò khác nhau**:
+The relevant engines serve **distinct roles**:
 
-| JCA engine | Câu lệnh tiêu biểu | Ý nghĩa |
+| JCA Engine | Typical Call | Purpose |
 | --- | --- | --- |
-| **`KeyPairGenerator`** | `getInstance("ML-KEM")` | Tạo public/private key. |
-| **`KeyFactory`** | `getInstance("ML-KEM")` | Tái tạo/kiểm tra cấu trúc khóa từ key specification như `X509EncodedKeySpec`. |
-| **`KEM`** (`javax.crypto`) | `getInstance("ML-KEM")` | Tạo encapsulator/decapsulator cho cặp khóa phù hợp. |
-| **`SecureRandom`** | `new SecureRandom()` | Cấp entropy cho sinh key pair và encapsulation; cần nguồn đủ mạnh. |
-| **`KDF`** (JDK 25+) | `getInstance("HKDF-SHA256")` | Từ shared secret dẫn xuất khóa có ngữ cảnh. |
-| **`Cipher`** | `getInstance("AES/GCM/NoPadding")` | Mã hóa/xác thực dữ liệu ứng dụng bằng khóa đã được chọn/derive. |
-| **`Signature`** | `getInstance("ML-DSA")` | Ký và xác thực chữ ký; **không phải** chức năng của ML-KEM. |
+| **`KeyPairGenerator`** | `getInstance("ML-KEM")` | Generate public/private key pairs. |
+| **`KeyFactory`** | `getInstance("ML-KEM")` | Reconstruct/validate key structures from key specifications such as `X509EncodedKeySpec`. |
+| **`KEM`** (`javax.crypto`) | `getInstance("ML-KEM")` | Create encapsulator/decapsulator instances for matching key pairs. |
+| **`SecureRandom`** | `new SecureRandom()` | Supply entropy for key-pair generation and encapsulation; must come from a strong source. |
+| **`KDF`** (JDK 25+) | `getInstance("HKDF-SHA256")` | Derive context-bound keys from the shared secret. |
+| **`Cipher`** | `getInstance("AES/GCM/NoPadding")` | Encrypt and authenticate application data with the chosen/derived key. |
+| **`Signature`** | `getInstance("ML-DSA")` | Sign and verify signatures; **not** an ML-KEM capability. |
 
-### 5.1. Provider mặc định so với provider chỉ định
+### 5.1. Default provider vs. explicit provider
 
-`KeyPairGenerator.getInstance("ML-KEM")` nhờ JCA chọn provider hỗ trợ dựa trên cấu hình thứ tự ưu tiên, thường là **SunJCE** trong Oracle/OpenJDK nguyên bản. `generator.getProvider()` cho biết provider **đã được chọn cho việc tạo khóa**.
+`KeyPairGenerator.getInstance("ML-KEM")` lets JCA select a supporting provider based on configured priority order, usually **SunJCE** in standard Oracle/OpenJDK builds. `generator.getProvider()` reveals which provider **was selected for key generation**.
 
-Có thể ép provider bằng `KeyPairGenerator.getInstance("ML-KEM", "SunJCE")`, nhưng **không nên hardcode SunJCE trong library dùng chung** nếu không có yêu cầu cụ thể:
+You can pin a provider with `KeyPairGenerator.getInstance("ML-KEM", "SunJCE")`, but **avoid hardcoding `SunJCE` in shared libraries** unless specifically required:
 
-- Tên provider và implementation có thể khác giữa Oracle/OpenJDK, distribution khác hoặc ứng dụng dùng HSM.
-- Lựa chọn default có thể tận dụng provider ưu tiên cao hơn cho tăng tốc phần cứng/chính sách.
-- Một provider hỗ trợ `KeyPairGenerator` **không nhất thiết** hỗ trợ `KEM` hoặc `KeyFactory` cho đúng loại key.
-- Thứ tự chọn provider còn có thể chịu ảnh hưởng của cấu hình security riêng như `jdk.security.provider.preferred`; không coi thứ tự `Security.getProviders()` là toàn bộ câu chuyện.
-- Nếu security/compliance yêu cầu nhà cung cấp cụ thể, hãy **cấu hình có kiểm soát, kiểm tra provider thực tế, test trên đúng runtime image**, và fail-fast khi provider không hỗ trợ thuật toán.
+- Provider names and implementations may differ across Oracle/OpenJDK builds, other distributions, or HSM-backed deployments.
+- Default selection can take advantage of higher-priority providers for hardware acceleration or policy enforcement.
+- A provider supporting `KeyPairGenerator` **does not necessarily** support `KEM` or `KeyFactory` for the same key type.
+- Provider selection order can also be affected by security configuration properties such as `jdk.security.provider.preferred`; do not treat `Security.getProviders()` order as the whole picture.
+- If security or compliance requires a specific provider, **configure it intentionally, verify the active provider, test on the exact target runtime image**, and fail fast if the provider lacks algorithm support.
 
-**Không đăng ký một provider tự viết hoặc thay đổi thứ tự provider toàn cục trong code nghiệp vụ** như giải pháp thử-sai. Đó là thay đổi security surface cho toàn JVM.
+**Never register custom providers or mutate global provider ordering inside business logic** as trial-and-error workarounds. Doing so alters the security surface for the entire JVM.
 
-### 5.2. Cách xác minh provider trong runtime
+### 5.2. Verifying providers at runtime
 
-Ở code:
+In code:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-KEM");
@@ -139,18 +139,18 @@ System.out.println("KeyPairGenerator provider: "
         + generator.getProvider().getName());
 ```
 
-Ở JVM:
+From the JVM CLI:
 
 ```bash
 java -version
 java -XshowSettings:security:providers -version
 ```
 
-Tùy JDK vendor/launcher, `-XshowSettings:security:providers` liệt kê thông tin security providers đã đăng ký. Đây là **bước quan sát**, không thay cho việc gọi `getInstance` thực tế: provider được liệt kê có thể không triển khai đúng service/algorithm bạn yêu cầu.
+Depending on the JDK vendor/launcher, `-XshowSettings:security:providers` prints information about registered security providers. This is an **inspection step**, not a substitute for actually calling `getInstance`: a listed provider might not implement the exact service or algorithm you need.
 
-## 6. Ví dụ độc lập: tạo cặp khóa ML-KEM-768 và kiểm chứng KEM
+## 6. Standalone example: generating an ML-KEM-768 key pair and verifying KEM
 
-Tạo tệp **`MLKEMJcaDemo.java`**. Ví dụ dùng **API chuẩn có từ JDK 24**, không dùng thư viện bên ngoài và không cần preview. Nó tạo key pair, hiển thị provider đã chọn, dùng public key cho encapsulation và private key cho decapsulation, sau đó so sánh shared secret **nhưng không in secret bytes**.
+Create **`MLKEMJcaDemo.java`**. This example uses **standard APIs available since JDK 24**, with no external libraries and no preview flags. It generates a key pair, prints the selected providers, uses the public key for encapsulation and the private key for decapsulation, and compares the shared secrets **without printing secret bytes**.
 
 ```java
 import java.security.KeyPair;
@@ -163,7 +163,7 @@ import javax.crypto.SecretKey;
 
 public final class MLKEMJcaDemo {
     public static void main(String[] args) throws Exception {
-        // Chọn thuật toán họ ML-KEM và tham số cụ thể.
+        // Choose the ML-KEM algorithm family and a specific parameter set.
         KeyPairGenerator generator =
                 KeyPairGenerator.getInstance("ML-KEM");
 
@@ -180,7 +180,7 @@ public final class MLKEMJcaDemo {
         System.out.println("Private algorithm: "
                 + receiverKeys.getPrivate().getAlgorithm());
 
-        // Cùng thuật toán KEM, KEM provider có thể chọn theo key.
+        // For the KEM algorithm, the KEM provider may be chosen per key.
         KEM kem = KEM.getInstance("ML-KEM");
 
         KEM.Encapsulator sender =
@@ -194,8 +194,8 @@ public final class MLKEMJcaDemo {
         SecretKey receiverSecret =
                 receiver.decapsulate(packet.encapsulation());
 
-        // Ví dụ SunJCE cho phép export shared secret.
-        // HSM/other provider có thể dùng key không export được.
+        // SunJCE allows exporting the shared secret in this example.
+        // HSMs/other providers may return non-exportable keys.
         byte[] left = senderSecret.getEncoded();
         byte[] right = receiverSecret.getEncoded();
         if (left == null || right == null) {
@@ -217,14 +217,14 @@ public final class MLKEMJcaDemo {
             throw new AssertionError("KEM secret mismatch");
         }
 
-        // Với demo: chỉ quan sát kết quả. Không log hay truyền secret.
+        // Demo only: inspect result only. Never log or transmit secrets.
         java.util.Arrays.fill(left, (byte) 0);
         java.util.Arrays.fill(right, (byte) 0);
     }
 }
 ```
 
-Chạy trên **JDK 24, 25 LTS, 26 hoặc 27** có implementation ML-KEM:
+Run on **JDK 24, 25 LTS, 26, or 27** with an ML-KEM implementation:
 
 ```bash
 java -version
@@ -232,7 +232,7 @@ javac --release 24 MLKEMJcaDemo.java
 java MLKEMJcaDemo
 ```
 
-Đầu ra có dạng:
+Output looks like:
 
 ```text
 Key generator: ML-KEM
@@ -246,27 +246,27 @@ Secret length: 32
 Shared secrets match: true
 ```
 
-Đây là **ví dụ kỳ vọng trên Oracle/OpenJDK SunJCE với ML-KEM-768**, không phải hợp đồng mọi JCA provider phải in cùng tên. Nhà cung cấp khác có thể đặt tên/format/encoding khóa khác; 1.088 byte ciphertext và 32 byte shared secret là kích thước theo **FIPS 203** của bộ tham số đã chọn.
+This is the **expected example output on Oracle/OpenJDK SunJCE with ML-KEM-768**, not a contract requiring every JCA provider to print the exact same names. Other vendors may use different key names, formats, or encodings; the 1,088-byte ciphertext and 32-byte shared secret reflect **FIPS 203** sizes for the selected parameter set.
 
-**Những điểm chính trong ví dụ:**
+**Key takeaways from the example:**
 
-1. `KeyPairGenerator` tạo cặp khóa nhưng **không** trực tiếp tạo shared secret.
-2. `NamedParameterSpec.ML_KEM_768` làm **bộ tham số cụ thể** trở thành một phần tường minh của giao thức.
-3. `KEM.getInstance("ML-KEM")` chọn engine KEM; khi không pin provider, lựa chọn thực sự ở `newEncapsulator`/`newDecapsulator` có thể phụ thuộc kiểu key và provider.
-4. `packet.encapsulation()` là **message cần gửi đến bên nhận**; `packet.key()` là **bí mật phía gửi**, không được truyền qua kênh đó.
-5. `receiver.decapsulate(...)` sử dụng private key của đúng key pair; nếu thành công về mặt protocol, hai bên thu được cùng shared secret.
-6. Dùng `MessageDigest.isEqual` để so sánh bytes **chỉ trong test**; trong giao thức thật, cần đưa shared secret vào KDF/AEAD và không xuất ra logs.
-7. Với key **không export được**, ví dụ sẽ báo lỗi rõ ràng; không cố ép `getEncoded()` hoặc bỏ bảo vệ HSM. Dùng cơ chế so sánh/integration test do provider cung cấp.
+1. `KeyPairGenerator` generates the key pair, **not** the shared secret directly.
+2. `NamedParameterSpec.ML_KEM_768` makes the **exact parameter set** an explicit part of the protocol.
+3. `KEM.getInstance("ML-KEM")` acquires the KEM engine; when unpinned, actual provider selection at `newEncapsulator`/`newDecapsulator` can depend on key type and provider capabilities.
+4. `packet.encapsulation()` is the **message sent to the receiver**; `packet.key()` is the **sender-side secret** and must never be sent over that channel.
+5. `receiver.decapsulate(...)` uses the private key from the matching key pair; on a valid protocol run, both sides obtain the same shared secret.
+6. Using `MessageDigest.isEqual` to compare bytes is **for tests only**; in a real protocol, feed the shared secret into KDF/AEAD and never print it to logs.
+7. For **non-exportable** keys, this example fails clearly; do not try to force `getEncoded()` or bypass HSM protections. Use provider-supplied comparison or integration tests instead.
 
-**Cảnh báo zeroization:** `Arrays.fill(left, 0)` chỉ làm sạch hai bản `byte[]` do ứng dụng đang nắm giữ. `SecretKey`, implementation KEM và heap/JVM có thể có bản sao riêng; đừng coi cleanup này bảo đảm mọi dấu vết secret đã biến mất. Code production cần quản lý lifecycle của khóa theo threat model.
+**Zeroization warning:** `Arrays.fill(left, 0)` only clears the two `byte[]` copies held by the application. `SecretKey`, the KEM implementation, and heap/JVM memory may retain internal copies; do not treat this cleanup as proof that all traces of the secret are gone. Production code must manage key lifecycles per its threat model.
 
-### 6.1. Vì sao không dùng `KeyPairGenerator.initialize(768)`?
+### 6.1. Why not use `KeyPairGenerator.initialize(768)`?
 
-`KeyPairGenerator.initialize(int keysize)` mang ý nghĩa **algorithm-specific**. Số `768` trong “ML-KEM-768” là tên bộ tham số tiêu chuẩn, **không phải kích thước RSA modulus hoặc bitlength của secret**. Dùng **`NamedParameterSpec.ML_KEM_768`** rõ ràng và ít rủi ro hơn việc đoán cách provider diễn giải số nguyên. Đây là cơ chế được JCA standard names/JDK docs hỗ trợ.
+`KeyPairGenerator.initialize(int keysize)` has **algorithm-specific** semantics. The `768` in "ML-KEM-768" is a standardized parameter set name, **not an RSA modulus size or secret bit length**. Using **`NamedParameterSpec.ML_KEM_768`** is explicit and avoids guessing how a provider interprets an integer key size. It is the mechanism documented in JCA standard names and JDK guides.
 
-### 6.2. Cách viết thứ hai: chọn tên bộ tham số từ lúc tạo engine
+### 6.2. Second style: selecting the parameter set name when obtaining the engine
 
-Oracle/OpenJDK SunJCE hỗ trợ:
+Oracle/OpenJDK SunJCE supports:
 
 ```java
 KeyPairGenerator generator =
@@ -274,21 +274,21 @@ KeyPairGenerator generator =
 KeyPair receiver = generator.generateKeyPair();
 ```
 
-Câu lệnh thứ nhất yêu cầu **service của bộ tham số 1024**. Đây là lựa chọn hợp lệ trên provider có tên service đó; kiểm thử tính sẵn có trước khi dùng trong library đa vendor. `receiver.getPublic().getAlgorithm()` có thể vẫn là **`"ML-KEM"`**, vì đây là **tên họ thuật toán** của key, không phải cách phản ánh chính xác bộ tham số qua `getAlgorithm()`.
+The first statement requests **the service for the 1024 parameter set**. This is valid on providers that register that service name; test availability before relying on it in multi-vendor libraries. `receiver.getPublic().getAlgorithm()` may still return **`"ML-KEM"`**, since that is the key's **algorithm family name**, so `getAlgorithm()` cannot reliably report the parameter set.
 
-**Ưu tiên trong tài liệu/dự án nhiều provider:** chọn `KeyPairGenerator.getInstance("ML-KEM")` rồi `initialize(NamedParameterSpec.ML_KEM_768)`, kiểm tra provider. Còn kiểu tên `ML-KEM-768` thuận tiện khi provider/JCA hỗ trợ service theo bộ tham số cố định.
+**Recommended in multi-provider documentation and projects:** use `KeyPairGenerator.getInstance("ML-KEM")` followed by `initialize(NamedParameterSpec.ML_KEM_768)` and inspect the provider. Fixed parameter-set names like `ML-KEM-768` are convenient when the provider/JCA guarantees per-parameter services.
 
-## 7. Liệt kê provider hỗ trợ ML-KEM một cách có kiểm soát
+## 7. Listing providers that support ML-KEM cleanly
 
-JCA cho phép duyệt các `Provider` đã đăng ký và các `Provider.Service`. Khi debug lỗi “thuật toán không tồn tại”, điều này giúp phân biệt:
+JCA lets you inspect registered `Provider` instances and their `Provider.Service` entries. When debugging "algorithm not found" errors, this helps distinguish:
 
-- Máy chỉ có JDK cũ **chưa hỗ trợ ML-KEM**.
-- Provider hiện tại không triển khai service `KeyPairGenerator`, `KEM` hoặc `KeyFactory`.
-- Dịch vụ tồn tại nhưng một **bộ tham số/kiểu key cụ thể** không được hỗ trợ.
-- Runtime có provider khác với IDE hoặc CI.
-- Một provider tồn tại trên danh sách nhưng **không được ưu tiên/chọn** cho call thực tế.
+- Machines running an older JDK **without ML-KEM support**.
+- Current providers that do not implement `KeyPairGenerator`, `KEM`, or `KeyFactory` services.
+- A service existing while a **specific parameter set or key type** is unsupported.
+- Runtime environments with different providers than your IDE or CI.
+- A provider present in the list but **not prioritized or selected** for actual calls.
 
-Tệp **`ListMlKemProviders.java`** (độc lập):
+File **`ListMlKemProviders.java`** (standalone):
 
 ```java
 import java.security.Provider;
@@ -321,14 +321,14 @@ public final class ListMlKemProviders {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 ListMlKemProviders.java
 java ListMlKemProviders
 ```
 
-Ví dụ với JDK Oracle/OpenJDK có SunJCE, bạn sẽ thấy các service như:
+On an Oracle/OpenJDK build with SunJCE, you will see services such as:
 
 ```text
 SunJCE | KeyPairGenerator | ML-KEM
@@ -336,41 +336,41 @@ SunJCE | KeyFactory | ML-KEM
 SunJCE | KEM | ML-KEM
 ```
 
-**Không coi danh sách hiển thị là bất biến:** provider còn có thể công bố các service tên `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024`, thứ tự khác nhau, hoặc các **alias** không hiện thành một `Provider.Service` riêng. Code trên chỉ liệt kê **service đã đăng ký với tên được công bố**, chưa phải bài kiểm tra khả năng tạo khóa thực tế.
+**Do not treat this printed list as exhaustive or immutable:** providers may also publish `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024`, appear in different orders, or expose **aliases** that do not appear as separate `Provider.Service` entries. This snippet only lists **registered services with published names** and does not test actual key-generation capability.
 
-Nếu cần kiểm tra một provider cụ thể, hãy **thử tạo engine và generate key pair** trong integration test, chứ không chỉ đọc service metadata.
+To verify a specific provider, **instantiate the engine and generate a key pair** in an integration test rather than relying solely on service metadata.
 
-### 7.1. Chọn provider động theo chính sách
+### 7.1. Dynamic provider selection by policy
 
-Đối với ứng dụng bình thường:
+For standard applications:
 
 ```java
 KeyPairGenerator generator =
         KeyPairGenerator.getInstance("ML-KEM");
 ```
 
-Đối với môi trường **bắt buộc provider cụ thể** sau khi đã xác nhận service và compliance:
+For environments **requiring a specific provider** after verifying services and compliance:
 
 ```java
-// Đây là ví dụ ràng buộc vào SunJCE, không phải lựa chọn mặc định chung.
+// Example pinning to SunJCE; not recommended as a universal default.
 KeyPairGenerator generator =
         KeyPairGenerator.getInstance("ML-KEM", "SunJCE");
 generator.initialize(NamedParameterSpec.ML_KEM_768);
 ```
 
-Nếu `SunJCE` không được đăng ký: `NoSuchProviderException`. Nếu provider không triển khai `ML-KEM`: `NoSuchAlgorithmException`. Nếu provider không hỗ trợ tham số yêu cầu: `InvalidAlgorithmParameterException` hoặc lỗi cụ thể do implementation.
+If `SunJCE` is not registered: `NoSuchProviderException`. If the provider does not implement `ML-KEM`: `NoSuchAlgorithmException`. If the provider does not support the requested parameter set: `InvalidAlgorithmParameterException` or an implementation-specific exception.
 
-Trong ứng dụng HSM, provider được chỉ định có thể chỉ hỗ trợ keypair generation nhưng không export private key. **Không buộc mọi provider phải trả `PrivateKey.getEncoded()`**; điều đó đi ngược mục đích giữ khóa trong phần cứng.
+In HSM deployments, the designated provider may support keypair generation without allowing private key export. **Never require every provider to return `PrivateKey.getEncoded()`**; doing so defeats keeping keys inside hardware.
 
-## 8. Phân biệt provider của KeyPairGenerator và provider của KEM
+## 8. Distinguishing the `KeyPairGenerator` provider from the `KEM` provider
 
-Đây là khác biệt quan trọng trong JCA/JCE:
+This is a critical distinction in JCA/JCE:
 
-**`KeyPairGenerator`:** `getInstance("ML-KEM")` chọn một service/provider tạo cặp khóa. `generator.getProvider().getName()` xác nhận provider này.
+**`KeyPairGenerator`:** `getInstance("ML-KEM")` picks a key-pair generation service/provider immediately. `generator.getProvider().getName()` confirms that provider.
 
-**`KEM`:** nếu gọi `KEM.getInstance("ML-KEM")` **không chỉ định provider**, engine có thể **lựa chọn provider ở thời điểm `newEncapsulator(publicKey)` hoặc `newDecapsulator(privateKey)`**. Provider thực tế có thể khác nhau giữa hai thao tác, tùy loại public/private key và khả năng của các provider.
+**`KEM`:** if you call `KEM.getInstance("ML-KEM")` **without specifying a provider**, the engine can **defer provider selection until `newEncapsulator(publicKey)` or `newDecapsulator(privateKey)`**. The actual providers can differ between the two calls depending on the public/private key types and provider capabilities.
 
-Chẩn đoán đúng:
+Proper diagnostics:
 
 ```java
 KEM kem = KEM.getInstance("ML-KEM");
@@ -381,21 +381,21 @@ System.out.println("Encap provider: " + sender.providerName());
 System.out.println("Decap provider: " + receiver.providerName());
 ```
 
-Ở đây `publicKey` và `privateKey` là các biến giả định đã được tạo/lấy hợp lệ. Không gọi nhầm `kem.getProvider()` như với `KeyPairGenerator`; **để xem provider đã chọn cho KEM, dùng `providerName()` trên encapsulator/decapsulator**.
+Here `publicKey` and `privateKey` are assumed to be valid existing key instances. Do not mistakenly try `kem.getProvider()` as with `KeyPairGenerator`; **to inspect the provider chosen for KEM, call `providerName()` on the encapsulator/decapsulator**.
 
-### 8.1. Vì sao provider bị chọn muộn?
+### 8.1. Why is provider selection delayed?
 
-Một key có thể là:
+A key may be:
 
-- Java software key do **SunJCE** tạo và có thể export encoded representation.
-- Opaque private key nằm trên **HSM**; Java chỉ có object handle do provider trả về, không có private bytes.
-- Key từ một provider thứ ba cần service KEM tương thích với loại key của nó.
+- A Java software key generated by **SunJCE** with an exportable encoded form.
+- An opaque private key stored on an **HSM**, where Java holds only a provider handle with no raw private bytes.
+- A key from a third-party provider requiring a KEM service compatible with that key type.
 
-Nếu `KEM.getInstance("ML-KEM")` chọn provider **quá sớm**, nó có thể chọn implementation không thể sử dụng key. Cơ chế *delayed provider selection* giúp engine tìm service phù hợp khi đã biết **kiểu key đầu vào**. Do đó việc kiểm tra chỉ `KeyPairGenerator.getProvider()` là **chưa đủ** để chứng minh toàn bộ luồng encapsulation/decapsulation tuân thủ một provider/compliance boundary mong muốn.
+If `KEM.getInstance("ML-KEM")` committed to a provider **too early**, it might choose an implementation unable to use the key. *Delayed provider selection* lets the engine match a suitable service once the **input key type** is known. Checking only `KeyPairGenerator.getProvider()` is therefore **insufficient** to prove the entire encapsulation/decapsulation flow stays within an intended provider or compliance boundary.
 
-### 8.2. Khi nào cần ép provider cho cả hai bước?
+### 8.2. When should you pin the provider for both steps?
 
-Nếu kiến trúc bắt buộc dùng **một crypto provider đã xác định**, có thể ràng buộc cả:
+If your architecture mandates a **single designated crypto provider**, you can bind both:
 
 ```java
 KeyPairGenerator kpg =
@@ -403,20 +403,20 @@ KeyPairGenerator kpg =
 KEM kem = KEM.getInstance("ML-KEM", "SunJCE");
 ```
 
-Nhưng với HSM provider, không giả định nó hỗ trợ cả hai dịch vụ dưới cùng tên. **Hãy xác minh matrix dịch vụ/provider** và phân biệt mục tiêu compliance với mục tiêu hiệu năng. Nếu một bên trong mạng sử dụng provider A còn bên kia provider B, **độ tương thích ở mức FIPS 203 và key format/protocol** mới quyết định có giao tiếp được hay không; tên provider không phải trường phải bằng nhau giữa hai hệ thống.
+With an HSM provider, however, do not assume both services exist under the same provider name. **Verify the service/provider matrix** and distinguish compliance goals from performance goals. When one side of a network uses provider A and the other uses provider B, **compatibility at the FIPS 203, key-format, and protocol levels** determines whether they interoperate; provider names do not have to match across systems.
 
-## 9. Lưu trữ và tái tạo public key qua KeyFactory
+## 9. Storing and reconstructing public keys via `KeyFactory`
 
-Bên nhận thường công bố public key (chẳng hạn trong chứng chỉ/cấu hình tin cậy), bên gửi cần tải nó vào Java. Khi provider hỗ trợ encoded keys, **`KeyFactory`** giúp biến bytes đã mã hóa theo một key specification chuẩn thành `PublicKey`.
+The receiver typically publishes its public key (e.g., in a certificate or trusted configuration), and the sender must load it in Java. When the provider supports encoded keys, **`KeyFactory`** converts bytes encoded under a standard key specification back into a `PublicKey`.
 
-Ví dụ **phương thức tích hợp**, dùng keypair đã tạo trong mục 6:
+**Integration method snippet**, reusing the key pair from Section 6:
 
 ```java
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 
-// Cả hai biến bên dưới giả định tồn tại trong method của ứng dụng.
+// Both variables below are assumed to exist in an application method.
 byte[] encodedPublic = receiverKeys.getPublic().getEncoded();
 if (encodedPublic == null) {
     throw new IllegalStateException("Public key not exportable");
@@ -426,29 +426,29 @@ KeyFactory factory = KeyFactory.getInstance("ML-KEM");
 PublicKey reconstructed =
         factory.generatePublic(new X509EncodedKeySpec(encodedPublic));
 
-// PublicKey này dùng với KEM.newEncapsulator(...)
+// This PublicKey can be passed to KEM.newEncapsulator(...)
 System.out.println("Decoded algorithm: "
         + reconstructed.getAlgorithm());
 ```
 
-Cách trên dành cho **public key X.509 SubjectPublicKeyInfo/DER**, không phải **raw FIPS 203 public-key bytes**. Nếu cần trao đổi raw bytes, bạn phải dùng **cơ chế import/export được provider và protocol định nghĩa**, không đơn giản đặt raw bytes vào `X509EncodedKeySpec` rồi mong giải mã đúng.
+This approach expects **X.509 SubjectPublicKeyInfo/DER public keys**, not **raw FIPS 203 public-key bytes**. If you need to exchange raw bytes, use an **import/export mechanism defined by the provider and protocol**, rather than wrapping raw bytes directly in `X509EncodedKeySpec` and expecting it to parse.
 
-Đối với private key xuất được, Java thường dùng `PKCS8EncodedKeySpec`, nhưng **không nên xuất private key chỉ để minh họa**; với HSM, `PrivateKey.getEncoded()` có thể trả `null` có chủ ý. Nếu cần persistence, chọn KMS/HSM/KeyStore tương thích thay vì đưa private key vào plaintext file hoặc logs.
+For exportable private keys, Java commonly uses `PKCS8EncodedKeySpec`, but **do not export private keys just for demonstration**; on an HSM, `PrivateKey.getEncoded()` may intentionally return `null`. For persistence, choose a compatible KMS, HSM, or KeyStore rather than writing private keys to plaintext files or logs.
 
-### 9.1. Chứng thực public key: bước không thể bỏ qua
+### 9.1. Public key authentication: an unskippable step
 
-Một public key có thể công bố **không có nghĩa** có thể tin nó. Nếu attacker thay public key của bên nhận bằng key của mình, bên gửi sẽ encapsulate cho attacker. Vì ML-KEM **không tự xác thực danh tính**, cần một cơ chế như:
+Publishing a public key **does not make it trustworthy**. If an attacker substitutes the receiver's public key with their own, the sender will encapsulate to the attacker. Because ML-KEM **does not authenticate identity**, you need a mechanism such as:
 
-- PKI/certificates và kiểm tra chain/identity tương ứng giao thức.
-- Khóa được provision/pin từ một kênh tin cậy.
-- Protocol có signature/transcript authentication đã được thiết kế an toàn.
-- TLS 1.3 hoặc HPKE/hybrid KEM implementation được hỗ trợ, khi phù hợp.
+- PKI/certificates with protocol-appropriate chain and identity validation.
+- Keys provisioned or pinned over a trusted channel.
+- A securely designed protocol providing signature and transcript authentication.
+- TLS 1.3 or a supported HPKE/hybrid KEM implementation where applicable.
 
-**Không tự phát minh giao thức handshake chỉ vì đã có KeyPairGenerator và KEM.** Đây là bài thực hành API, không phải thiết kế giao thức production hoàn chỉnh.
+**Do not invent a custom handshake protocol just because you have `KeyPairGenerator` and `KEM`.** This is an API exercise, not a complete production protocol design.
 
-## 10. ML-KEM với KDF, AES-GCM và mật mã hậu lượng tử
+## 10. ML-KEM with KDF, AES-GCM, and post-quantum cryptography
 
-Tạo key pair chỉ là **bước khởi đầu**. Trong một giao thức bảo mật, shared secret từ `KEM` thường trở thành **input keying material** của **HKDF**, sau đó dùng key dẫn xuất cho **AES-GCM** hoặc cơ chế AEAD phù hợp.
+Generating a key pair is only **the first step**. In a secure protocol, the shared secret from `KEM` usually becomes **input keying material** for **HKDF**, whose derived keys then drive **AES-GCM** or another suitable AEAD cipher.
 
 ```mermaid
 flowchart LR
@@ -457,161 +457,161 @@ flowchart LR
     C --> D["Shared secret 32 bytes"]
     D --> E["HKDF + context / transcript"]
     E --> F["Traffic key / role-specific key"]
-    F --> G["AES-GCM hoặc AEAD"]
-    H["Xác thực public key/peer"] --> C
+    F --> G["AES-GCM or AEAD"]
+    H["Public key / peer authentication"] --> C
 ```
 
-**Phân biệt:**
+**Key distinctions:**
 
-- **ML-KEM** là **Key Encapsulation Mechanism** (FIPS 203); nó không trực tiếp bảo vệ thông điệp nghiệp vụ.
-- **ML-DSA** là thuật toán **chữ ký số** (FIPS 204, JEP 497 trên JDK 24), không được dùng để encapsulate key.
-- **HKDF** là **KDF**, không phải giải pháp thay thế key exchange hoặc signature; trên JDK 24, `javax.crypto.KDF` vẫn preview, còn JDK 25+ đã final.
-- **AES-GCM** là cơ chế **authenticated encryption**; yêu cầu nonce không bị tái sử dụng với cùng key, tag cần được xác minh.
-- **KEM ciphertext** là message truyền từ sender sang receiver trong cơ chế đóng gói, **không phải ciphertext của dữ liệu ứng dụng**.
-- Một shared secret không đồng nghĩa với **peer authentication** hoặc key confirmation; điều đó phải được protocol xử lý.
+- **ML-KEM** is a **Key Encapsulation Mechanism** (FIPS 203); it does not directly protect application payloads.
+- **ML-DSA** is a **digital signature** algorithm (FIPS 204, JEP 497 in JDK 24); it cannot encapsulate keys.
+- **HKDF** is a **KDF**, not a substitute for key exchange or signatures; in JDK 24, `javax.crypto.KDF` is preview, whereas in JDK 25+ it is final.
+- **AES-GCM** provides **authenticated encryption**; it requires nonces never to repeat under the same key, and tags must be verified.
+- **KEM ciphertext** is the message sent from sender to receiver during encapsulation, **not the ciphertext of application data**.
+- Having a shared secret does not imply **peer authentication** or key confirmation; the protocol must handle those.
 
-**Không dùng trực tiếp `packet.key().getEncoded()` làm khóa AES trong mọi ứng dụng** chỉ vì shared secret dài 32 byte. Nhiều giao thức yêu cầu HKDF, transcript binding, domain separation, rotation và tách khóa gửi/nhận. Tài liệu chuẩn của giao thức quyết định cấu trúc và nhãn.
+**Do not use `packet.key().getEncoded()` directly as an AES key in general applications** merely because the shared secret is 32 bytes. Protocols normally require HKDF, transcript binding, domain separation, key rotation, and directional key separation. Follow the protocol specification for structure and labels.
 
-### 10.1. Hybrid key exchange không phải ghép chuỗi tùy ý
+### 10.1. Hybrid key exchange is not arbitrary byte concatenation
 
-Một số giao thức hiện đại kết hợp **ML-KEM** với **X25519/ECDHE** để bảo vệ trước cả rủi ro của thuật toán mới và tấn công lượng tử trong mô hình cụ thể. Nhưng cách kết hợp shared secrets, transcript và labels phải theo **specification được phân tích**, không phải chỉ nối `mlkemSecret || x25519Secret` rồi tự đặt một công thức hash.
+Some modern protocols combine **ML-KEM** with **X25519/ECDHE** to protect against weaknesses in either a newly standardized algorithm or classical assumptions under a given threat model. However, how shared secrets, transcripts, and labels are combined must follow an **analyzed specification**, not simply concatenating `mlkemSecret || x25519Secret` with an invented hash formula.
 
-Trên JDK 27, tài liệu SunJSSE liệt kê một số **hybrid named groups** cho TLS; việc có provider ML-KEM **không tự bật mọi hybrid mode** hoặc bảo đảm peer hỗ trợ. Khi triển khai TLS, dùng cơ chế negotiation/trust management của library thay vì thay code ứng dụng bằng demo `KEM`.
+In JDK 27, SunJSSE documentation lists **hybrid named groups** for TLS; having an ML-KEM provider **does not automatically enable every hybrid mode** or ensure peer support. When deploying TLS, rely on the library's negotiation and trust management rather than replacing application code with a raw `KEM` demo.
 
-## 11. Lựa chọn bộ tham số và provider cho production
+## 11. Selecting parameter sets and providers for production
 
-Một quyết định hợp lý cần căn cứ vào **mức an toàn, tuân thủ, tương thích mạng, khả năng HSM và chi phí vận hành**.
+A sound decision rests on **security level, compliance, network compatibility, HSM capabilities, and operational cost**.
 
-| Tình huống | Lựa chọn cần xét | Rủi ro nếu bỏ qua |
+| Scenario | Consideration / Choice | Risk if Ignored |
 | --- | --- | --- |
-| Giao thức yêu cầu mức an toàn tương ứng ML-KEM-768 | Chọn `NamedParameterSpec.ML_KEM_768`, xác minh provider và peer. | Hai bên chọn khác bộ tham số, ciphertext/key không tương thích. |
-| Nền tảng hạn chế băng thông/packet size | Đo public key/ciphertext trên đường truyền và framing. | Handshake lớn gây fragmentation hoặc timeout. |
-| Cần nhà cung cấp FIPS-validated/HSM | Dùng provider đúng cryptographic boundary và certification status; kiểm tra service thực. | Có thuật toán chuẩn **không tự đồng nghĩa** module/provider đã được FIPS validated. |
-| Cloud deployment nhiều JDK vendor | Dùng `getInstance("ML-KEM")` rồi xác minh provider trong smoke tests. | Hardcode `SunJCE` làm ứng dụng không chạy khi JDK khác. |
-| Private key phải không export được | HSM/KMS/PKCS#11 provider có hỗ trợ ML-KEM **thực tế**. | Code gọi `getEncoded()` làm rò key hoặc thất bại. |
-| High-volume key establishment | Benchmark keygen, encapsulate, decapsulate và allocated bytes. | Chọn bộ tham số quá nặng/không phù hợp SLA. |
-| Long-term archival security | Xem chính sách rotation, algorithm agility, protocol và threat model. | Có khả năng thay thuật toán trong tương lai nhưng wire format không versioned. |
-| Bên gửi/bên nhận dùng provider khác nhau | Test import/export public key, FIPS 203 encoding và KEM interop. | Nhầm encoded X.509 với raw FIPS 203, không tái tạo được public key. |
+| Protocol mandates security matching ML-KEM-768 | Select `NamedParameterSpec.ML_KEM_768`, verify provider and peer. | Two sides pick incompatible parameter sets, breaking key/ciphertext interoperability. |
+| Bandwidth- or packet-size-constrained platform | Measure public key/ciphertext on the wire and framing overhead. | Large handshakes cause fragmentation or timeouts. |
+| FIPS-validated / HSM provider required | Use a provider with the right cryptographic boundary and certification status; test actual services. | Standard algorithm support **does not automatically mean** the module/provider is FIPS validated. |
+| Multi-vendor JDK cloud deployment | Call `getInstance("ML-KEM")` and verify the provider in smoke tests. | Hardcoding `SunJCE` breaks portability on different JDK distributions. |
+| Private keys must be non-exportable | Use an HSM/KMS/PKCS#11 provider with **real** ML-KEM support. | Calling `getEncoded()` either leaks keys or fails. |
+| High-volume key establishment | Benchmark keygen, encapsulate, decapsulate, and allocations. | Choosing an overly heavy parameter set violates SLA latency/CPU budgets. |
+| Long-term archival security | Review rotation policy, algorithm agility, protocol, and threat model. | Future algorithm migration fails if wire formats are unversioned. |
+| Sender and receiver use different providers | Test public key import/export, FIPS 203 encoding, and KEM interop. | Confusing X.509 encoding with raw FIPS 203 bytes breaks key loading. |
 
-### 11.1. Không lấy tên provider làm chứng chỉ an toàn
+### 11.1. Never treat a provider name as a security certification
 
-`SunJCE` là implementation do JDK cung cấp, không phải nhãn “mặc nhiên đạt mọi chứng nhận”. `KeyPairGenerator.getProvider().getName()` chỉ trả **tên provider**. Nếu sản phẩm yêu cầu chứng nhận FIPS/PKCS#11, cần kiểm tra phiên bản module, chế độ vận hành, boundary và validation thực tế từ vendor/compliance team.
+`SunJCE` is a JDK-provided implementation, not a blanket label meaning "certified for every regulation." `KeyPairGenerator.getProvider().getName()` returns only the **provider name**. If a product requires FIPS or PKCS#11 certification, verify the exact module version, operating mode, boundary, and validation certificate with your vendor and compliance team.
 
-Không đưa provider name vào định dạng khóa truyền qua mạng như một điều kiện để hai bên giao tiếp. Thông điệp mạng cần khai báo **algorithm/parameter set/encoding** theo protocol; hai provider tuân thủ cùng chuẩn có thể làm việc với nhau dù tên khác.
+Never embed provider names into network wire formats as a requirement for communication. Wire messages should declare the **algorithm, parameter set, and encoding** per the protocol; two compliant providers can interoperate even when their names differ.
 
-## 12. Kiểm thử và các lỗi thường gặp khi đổi JDK/provider
+## 12. Testing and common pitfalls when switching JDKs or providers
 
-### 12.1. Test matrix tối thiểu
+### 12.1. Minimum test matrix
 
-| Bài kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expectation |
 | --- | --- | --- |
-| **Keygen parameter set** | Sinh keypair với `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024` | Provider chấp nhận bộ tham số được hỗ trợ, key pair có đúng loại. |
-| **Provider selection** | `getInstance("ML-KEM")` | Ghi provider `getProvider()` và xác nhận trong policy allowlist nếu cần. |
-| **Provider pinning** | `getInstance("ML-KEM", providerName)` | Fail-fast nếu không có provider/dịch vụ đúng, không tự đổi sang thuật toán yếu. |
-| **KEM end-to-end** | Encap với public key, decap với private key cùng cặp | Hai shared secrets trùng nhau, không cần in secret bytes. |
-| **Wrong private key** | Encapsulation của key A, decapsulation với private key B | Không chấp nhận như một phiên giao tiếp thành công; điều kiện chứng thực qua KDF/AEAD phải thất bại. |
-| **Tampered ciphertext** | Sửa 1 byte trong encapsulation message | Không được giả định mọi provider ném exception; quan sát hành vi decap và xác thực giao thức. |
-| **Wire format** | Export/import public key qua `KeyFactory` | Tái tạo đúng key theo encoding và provider hỗ trợ. |
-| **Opaque HSM key** | `PrivateKey.getEncoded() == null` | Luồng KEM vẫn hoạt động nếu provider hỗ trợ, không phụ thuộc export private bytes. |
-| **Provider mismatch** | KeyPairGenerator provider A, KEM provider B | Nếu hai provider tương thích, thành công; nếu không, lỗi rõ và không fallback thiếu kiểm soát. |
-| **JDK matrix** | JDK 24, 25 LTS, 26, 27 | Không cần `--enable-preview` cho ML-KEM; tên service và encoding được kiểm thử. |
-| **CSPRNG** | `SecureRandom` đã khởi tạo đúng | Không dùng random deterministic/dữ liệu cố định trong production. |
-| **Compliance** | Bật security configuration thật | Provider, version, approved mode và key policy phù hợp môi trường. |
-| **Performance** | Warmup và đo nhiều lần trên workload đại diện | So sánh latency/keygen, encap, decap, allocations; không lấy một lần đo làm SLA. |
+| **Keygen parameter set** | Generate keypairs with `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024` | Provider accepts supported parameter sets; key pairs have the expected types. |
+| **Provider selection** | `getInstance("ML-KEM")` | Log `getProvider()` and verify against policy allowlist if required. |
+| **Provider pinning** | `getInstance("ML-KEM", providerName)` | Fail fast if the provider/service is unavailable; never silently fall back to a weaker algorithm. |
+| **KEM end-to-end** | Encapsulate with public key, decapsulate with matching private key | Both shared secrets match without printing secret bytes. |
+| **Wrong private key** | Encapsulation for key A, decapsulation with private key B | Must not be accepted as a valid session; KDF/AEAD verification must fail. |
+| **Tampered ciphertext** | Flip 1 byte in the encapsulation message | Do not assume every provider throws an exception; verify decapsulation behavior and protocol authentication. |
+| **Wire format** | Export/import public key via `KeyFactory` | Reconstructs key accurately using supported encoding and provider. |
+| **Opaque HSM key** | `PrivateKey.getEncoded() == null` | KEM flow still works if supported by provider without exporting private bytes. |
+| **Provider mismatch** | `KeyPairGenerator` on provider A, `KEM` on provider B | Succeeds if providers interoperate; otherwise fails clearly with no uncontrolled fallback. |
+| **JDK matrix** | JDK 24, 25 LTS, 26, 27 | No `--enable-preview` needed for ML-KEM; service names and encodings tested. |
+| **CSPRNG** | Properly initialized `SecureRandom` | Never use deterministic RNG or fixed seeds in production. |
+| **Compliance** | Production security configuration enabled | Provider, version, approved mode, and key policy match environment requirements. |
+| **Performance** | Warm-up and repeated runs on representative workloads | Compare keygen, encap, decap latencies and allocations; never rely on single-shot runs for SLAs. |
 
-### 12.2. Tính chất quan trọng của ciphertext sai
+### 12.2. Crucial property of invalid ciphertexts
 
-ML-KEM dùng **implicit rejection** khi một số ciphertext không hợp lệ: decapsulation **có thể trả một shared secret giả định** thay vì luôn ném lỗi tức thì. Vì vậy kiểm thử “sửa byte phải ném exception” là sai kỳ vọng tổng quát.
+ML-KEM applies **implicit rejection** to certain invalid ciphertexts: decapsulation **can return a pseudorandom fallback shared secret** instead of immediately throwing an exception. Expecting "any modified byte throws an exception" is therefore incorrect in general.
 
-Điều cần bảo đảm ở cấp giao thức là **shared secret đã dẫn xuất không khớp**, dẫn tới **key confirmation/AEAD authentication thất bại** khi message bị sửa hoặc khi dùng sai private key. Đừng log raw shared secrets để debug và đừng để kết quả decapsulation khác nhau lộ ra theo timing/error oracle không cần thiết.
+What the protocol must guarantee is that **derived shared secrets mismatch**, causing **key confirmation or AEAD authentication to fail** whenever a message is altered or the wrong private key is used. Never log raw shared secrets for debugging, and avoid exposing differing decapsulation results through unnecessary timing or error oracles.
 
-**Đừng coi shared-secret equality test trong demo là một cơ chế chống MITM:** một attacker có thể thay public key trước khi sender encapsulate. Cần xác thực public key trước khi dùng.
+**Never treat the demo's shared-secret equality check as MITM protection:** an attacker can swap the public key before the sender encapsulates. Authenticate the public key before use.
 
-### 12.3. Bảng lỗi và cách xử lý
+### 12.3. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân thường gặp | Giải pháp |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchAlgorithmException: ML-KEM` | JDK quá cũ, provider không cung cấp service hoặc bị tắt trong security configuration. | Dùng JDK 24+ có ML-KEM, kiểm tra danh sách provider/services. |
-| `NoSuchProviderException` | Ép một tên provider không được đăng ký. | Cấu hình provider đúng; tránh hardcode khi không cần. |
-| `InvalidAlgorithmParameterException` | Bộ tham số không được provider hỗ trợ. | Dùng `NamedParameterSpec.ML_KEM_512/768/1024` theo khả năng thực tế. |
-| `InvalidKeyException` khi tạo `KEM.Encapsulator` | Public key sai loại, không thuộc bộ tham số/format provider chấp nhận. | Kiểm tra source/provider/key format và thực hiện interop test. |
-| `InvalidKeyException` khi tạo `KEM.Decapsulator` | Private key không hợp lệ hoặc provider không hiểu opaque key. | Chọn KEM provider tương thích với nơi key được tạo/giữ. |
-| `InvalidKeySpecException` | Dùng raw FIPS203 bytes như X.509/PKCS8 hoặc encoded key không hợp lệ. | Dùng đúng `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` và decoder tương ứng. |
-| `getEncoded() == null` | Provider cố tình cấm xuất private/secret key. | Tránh export, thực hiện tác vụ bên trong provider/HSM. |
-| `Shared secrets match: false` trong demo | Mismatched keys, sai ciphertext, provider lỗi hoặc biến đổi giao thức không đúng. | Kiểm tra đúng cặp key, wire format và provider; không giải quyết bằng hardcode key. |
-| Không có `KEM.getProvider()` | KEM chọn provider tại thời điểm tạo encapsulator/decapsulator. | Gọi `providerName()` trên các đối tượng đó. |
-| `key.getAlgorithm()` in `ML-KEM` chứ không phải `ML-KEM-768` | Key trả tên **họ thuật toán**; bộ tham số là metadata riêng. | Ghi bộ tham số khi initialize/protocol metadata, đừng suy từ `getAlgorithm()`. |
-| “ML-KEM đã bật nên kênh TLS được bảo vệ lượng tử” | API tồn tại không có nghĩa handshake đã negotiate. | Kiểm tra TLS named groups, peer support, policy và audit protocol. |
-| Lỗi khi chuyển khóa sang provider khác | Key object thuộc implementation riêng, encoding/format không được hỗ trợ. | Test interoperability với public key chuẩn và cơ chế private key an toàn. |
+| `NoSuchAlgorithmException: ML-KEM` | JDK too old, provider lacks the service, or disabled in security config. | Use JDK 24+ with ML-KEM; inspect registered providers and services. |
+| `NoSuchProviderException` | Pinning an unregistered provider name. | Configure the provider properly; avoid unnecessary hardcoding. |
+| `InvalidAlgorithmParameterException` | Parameter set unsupported by the provider. | Pass `NamedParameterSpec.ML_KEM_512/768/1024` matching provider support. |
+| `InvalidKeyException` creating `KEM.Encapsulator` | Wrong public key type, parameter set, or unsupported key format. | Check key provenance, provider, and key format; run interop tests. |
+| `InvalidKeyException` creating `KEM.Decapsulator` | Invalid private key or provider cannot handle opaque key. | Select a KEM provider compatible with where the key was generated/stored. |
+| `InvalidKeySpecException` | Passing raw FIPS 203 bytes as X.509/PKCS8, or malformed encoded key. | Use `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` with the matching encoded format. |
+| `getEncoded() == null` | Provider intentionally prohibits exporting private or secret keys. | Avoid exporting; perform operations inside the provider/HSM. |
+| `Shared secrets match: false` in demo | Mismatched keys, corrupted ciphertext, provider bug, or improper protocol transform. | Verify key pair, wire format, and provider; never work around with hardcoded keys. |
+| No `KEM.getProvider()` method | KEM selects its provider when creating the encapsulator/decapsulator. | Call `providerName()` on those objects. |
+| `key.getAlgorithm()` prints `ML-KEM` instead of `ML-KEM-768` | Keys report the **algorithm family** name; parameter set is separate metadata. | Track the parameter set at initialization/protocol metadata; do not infer from `getAlgorithm()`. |
+| "ML-KEM is enabled so TLS is quantum-protected" | Having the API does not mean the handshake negotiated it. | Verify TLS named groups, peer support, policy, and protocol audits. |
+| Errors transferring keys between providers | Key object is provider-specific or encoding/format is unsupported. | Test interoperability using standard public key formats and secure private key handling. |
 
-## 13. Vận hành, quản trị vòng đời khóa và logging an toàn
+## 13. Operations, key lifecycle governance, and safe logging
 
-### 13.1. Quy tắc bảo vệ khóa
+### 13.1. Key protection rules
 
-- **Private key** và **shared secret** là bí mật: tránh log, debug dumps, exception messages, metrics labels, serialization tùy tiện.
-- **Public key** có thể phân phối nhưng phải gắn đúng với **danh tính đã xác thực**; dùng chứng chỉ hoặc trust store đáng tin cậy khi phù hợp.
-- Không lưu private key trong source code, file plaintext hoặc image/container layer công khai.
-- Với HSM/KMS, kiểm tra **key generation, non-extractability, KEM service support, audit và rotation** trên thiết bị thật.
-- Ghi **key ID, algorithm, parameter set, provider và version**, nhưng không ghi secret bytes. Dùng key ID ổn định để tra cứu private key và thiết kế thời gian hiệu lực/rotation.
-- Không sử dụng một key pair cho nhiều giao thức không có security proof; tuân thủ key usage/lifecycle.
-- Khi xóa `byte[]` tạm, xem đó là **best effort**, không bảo đảm xóa các bản sao bên trong provider.
-- Với secret từ KEM, dùng KDF/AEAD theo giao thức để **tách khóa theo mục đích**; không dùng cùng bytes cho mọi vai trò.
+- **Private keys** and **shared secrets** are sensitive: keep them out of logs, debug dumps, exception messages, metric labels, and ad-hoc serialization.
+- **Public keys** may be distributed, but must be bound to an **authenticated identity**; use certificates or trusted trust stores where appropriate.
+- Never store private keys in source code, plaintext files, or public container/image layers.
+- With HSMs/KMSs, test **key generation, non-extractability, KEM service support, auditing, and rotation** on real hardware.
+- Log **key ID, algorithm, parameter set, provider, and version**, never secret bytes. Use stable key IDs for private key lookup and enforce validity windows and rotation.
+- Never reuse a single key pair across unrelated protocols without a security proof; follow key-usage and lifecycle policies.
+- Treat zeroing temporary `byte[]` buffers as **best effort**, not guaranteed erasure of copies inside providers.
+- For KEM secrets, use KDF/AEAD per the protocol to **separate keys by purpose**; never reuse the same bytes across all roles.
 
-### 13.2. Giám sát mà không lộ dữ liệu
+### 13.2. Monitoring without leaking sensitive data
 
-Nên theo dõi:
+What to track:
 
-| Metric | Có thể log | Không nên log |
+| Metric | Safe to Log | Never Log |
 | --- | --- | --- |
-| JDK/provider | JDK vendor/build, provider name/version, algorithm và parameter set | Private key hoặc raw shared secret |
-| Hiệu năng | Keygen/encap/decap latency, timeout/error counts | Ciphertext/private-key bytes trong log không cần thiết |
-| Giao thức | Handshake outcome, selected algorithm, key ID, authenticated peer ID đã được xử lý quyền riêng tư | Raw application secrets, plaintext |
-| Tài nguyên | CPU, memory, provider/hardware availability | HSM credentials/PIN hoặc key blobs |
-| Lỗi | Loại exception, bước xảy ra, mã lỗi đã lọc | Full dump chứa khóa hoặc transcript bí mật |
+| JDK/provider | JDK vendor/build, provider name/version, algorithm, parameter set | Private keys or raw shared secrets |
+| Performance | Keygen/encap/decap latencies, timeout/error counts | Raw ciphertext or private-key bytes unnecessarily |
+| Protocol | Handshake outcome, selected algorithm, key ID, privacy-safe authenticated peer ID | Raw application secrets or plaintext |
+| Resources | CPU, memory, provider/hardware availability | HSM credentials/PINs or key blobs |
+| Errors | Exception type, stage of failure, sanitized error codes | Full dumps containing keys or confidential transcripts |
 
-Một log “Provider: SunJCE” **không chứng minh** key vẫn nằm trong HSM hoặc security boundary đúng. Cần kiểm tra KEM provider thực, key policy và auditing tại provider.
+A log entry saying "Provider: SunJCE" **does not prove** the key stayed inside an HSM or proper security boundary. Verify the active KEM provider, key policy, and provider audit logs.
 
-### 13.3. Khi nâng JDK/provider
+### 13.3. When upgrading JDK or providers
 
-1. Pin version JDK và provider trong test matrix, đừng coi default provider cố định vĩnh viễn.
-2. Chạy self-test **keygen → encapsulate → decapsulate** khi triển khai, kiểm tra bộ tham số đúng.
-3. Test export/import **public key**, không bắt buộc export **private key**.
-4. Test một provider riêng và trường hợp provider missing/unavailable, không âm thầm chuyển sang thuật toán không tương đương.
-5. Test key rotation, thông điệp được lưu trước rotation, key ID và khả năng giải mã/xác minh các phiên cũ theo retention policy.
-6. Đánh giá thỏa thuận cryptographic protocol/hybrid key exchange ở tầng TLS hoặc application, không chỉ unit-test JCA.
-7. Với chương trình JDK 24 sử dụng riêng ML-KEM, không giữ cờ preview không cần thiết; nếu đồng thời dùng `javax.crypto.KDF` bản preview của JDK 24 thì flags là chuyện riêng của phần KDF.
-8. Theo dõi errata và hướng dẫn từ **NIST FIPS 203** cùng thông báo security updates của JDK/vendor.
+1. Pin JDK versions and providers in your test matrix; never assume the default provider stays fixed forever.
+2. Run a **keygen → encapsulate → decapsulate** self-test on deployment, checking the expected parameter set.
+3. Test **public key** export/import without requiring **private key** export.
+4. Test dedicated providers and missing/unavailable provider cases without silently falling back to weaker algorithms.
+5. Test key rotation, messages stored before rotation, key IDs, and decryption/verification of older sessions per retention policy.
+6. Validate cryptographic protocol negotiation / hybrid key exchange at the TLS or application layer, not only JCA unit tests.
+7. For JDK 24 programs using only ML-KEM, do not retain unnecessary preview flags; if also using JDK 24 preview `javax.crypto.KDF`, treat those flags as a separate KDF concern.
+8. Monitor **NIST FIPS 203** errata/guidance and JDK/vendor security advisories.
 
-## 14. Bài tập thực hành theo mức độ
+## 14. Practice exercises by difficulty
 
-1. Chạy `MLKEMJcaDemo` với `NamedParameterSpec.ML_KEM_512` và `ML_KEM_1024`. In **tên provider, ciphertext length và secret length** (không in secret).
-2. So sánh `KeyPairGenerator.getInstance("ML-KEM")` (không initialize, chỉ để quan sát provider default) với `initialize(NamedParameterSpec.ML_KEM_768)` trên SunJCE; giải thích vì sao vẫn nên initialize tường minh.
-3. Chạy `ListMlKemProviders` trong hai JDK distributions; so sánh services và kết quả thực tế của `getInstance`.
-4. Thử `getInstance("ML-KEM", "ProviderNotInstalled")` và ghi nhận loại lỗi; không thêm fallback yếu.
-5. Đọc `sender.providerName()`/`receiver.providerName()`. Vì sao không thể suy ra chúng chỉ từ `generator.getProvider()` trong mọi hệ thống?
-6. Lưu `receiverKeys.getPublic().getEncoded()` vào một buffer thử nghiệm, tái dựng bằng `KeyFactory` và `X509EncodedKeySpec`, rồi encapsulate bằng public key tái dựng.
-7. Thử dùng **private key khác** hoặc sửa encapsulation message; mô tả lý do **không được phụ thuộc ngoại lệ decap** để phát hiện tấn công.
-8. Thiết kế một integration test không export được private key (HSM giả lập hoặc test double), xác minh code không gọi `getEncoded()` lên private key.
-9. Vẽ sơ đồ tách biệt **ML-KEM → HKDF → AEAD** và đánh dấu rõ dữ liệu bí mật/công khai, vai trò sender/receiver.
-10. Lập chính sách key rotation và provider migration: metadata nào phải versioned để biết dùng key nào, tập tham số nào và wire encoding nào.
-11. Benchmark ba bộ tham số trên đúng JDK/CPU/HSM mục tiêu: keygen latency, encap/decap throughput, p95/p99, handshake message size.
-12. Viết một đoạn giải thích vì sao `ML-DSA` không thay thế `ML-KEM` và vì sao ML-KEM không chứng thực public key.
+1. Run `MLKEMJcaDemo` with `NamedParameterSpec.ML_KEM_512` and `ML_KEM_1024`. Print **provider name, ciphertext length, and secret length** (never print the secret).
+2. Compare `KeyPairGenerator.getInstance("ML-KEM")` (uninitialized, solely to observe the provider default) against `initialize(NamedParameterSpec.ML_KEM_768)` on SunJCE; explain why explicit initialization is still recommended.
+3. Run `ListMlKemProviders` across two JDK distributions; compare registered services and actual `getInstance` outcomes.
+4. Call `getInstance("ML-KEM", "ProviderNotInstalled")` and observe the exception type; do not add a weak fallback.
+5. Inspect `sender.providerName()` and `receiver.providerName()`. Why can't you infer them solely from `generator.getProvider()` in every system?
+6. Save `receiverKeys.getPublic().getEncoded()` to a test buffer, reconstruct it via `KeyFactory` and `X509EncodedKeySpec`, and encapsulate using the reconstructed public key.
+7. Test using a **different private key** or modifying the encapsulation message; explain why you **must not rely on a decapsulation exception** to detect attacks.
+8. Design an integration test for a non-exportable private key (simulated HSM or test double) verifying that your code never calls `getEncoded()` on the private key.
+9. Draw a diagram separating **ML-KEM → HKDF → AEAD**, clearly marking confidential vs. public data and sender vs. receiver roles.
+10. Draft a key rotation and provider migration policy: specify which metadata must be versioned to identify the key, parameter set, and wire encoding.
+11. Benchmark all three parameter sets on your target JDK/CPU/HSM: keygen latency, encap/decap throughput, p95/p99, and handshake message size.
+12. Write a short explanation of why `ML-DSA` cannot replace `ML-KEM` and why ML-KEM does not authenticate public keys.
 
-## 15. Nguồn chính thức và ghi nhớ
+## 15. Official sources and key takeaways
 
-- [OpenJDK JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism](https://openjdk.org/jeps/496): mốc hỗ trợ **ML-KEM final trong JDK 24**.
-- [NIST FIPS 203 — Module-Lattice-Based Key-Encapsulation Mechanism Standard](https://csrc.nist.gov/pubs/fips/203/final): ba bộ tham số, thuật toán và mô hình bảo mật hậu lượng tử. Xem ghi chú errata hiện hành trên trang chuẩn.
-- [Oracle JDK 24 — Security Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): SunJCE/ML-KEM, provider precedence và default parameter set.
-- [Oracle JDK 27 — Security Providers](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): danh sách hiện hành `KeyPairGenerator`, `KeyFactory`, `KEM` ML-KEM của SunJCE và chú ý không hardcode provider khi không có lý do.
-- [Oracle JDK 24 — `KeyPairGenerator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyPairGenerator.html): `getInstance`, `initialize(AlgorithmParameterSpec, SecureRandom)`, `getProvider` và `generateKeyPair`.
-- [Oracle JDK 27 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/NamedParameterSpec.html): `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`; các hằng có từ JDK 24.
+- [OpenJDK JEP 496 — Quantum-Resistant Module-Lattice-Based Key-Encapsulation Mechanism](https://openjdk.org/jeps/496): milestone for **final ML-KEM support in JDK 24**.
+- [NIST FIPS 203 — Module-Lattice-Based Key-Encapsulation Mechanism Standard](https://csrc.nist.gov/pubs/fips/203/final): three parameter sets, algorithms, and post-quantum security model. Check current errata on the standard page.
+- [Oracle JDK 24 — Security Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): SunJCE/ML-KEM, provider precedence, and default parameter set.
+- [Oracle JDK 27 — Security Providers](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): current list of SunJCE ML-KEM `KeyPairGenerator`, `KeyFactory`, and `KEM` services, plus guidance against hardcoding providers unnecessarily.
+- [Oracle JDK 24 — `KeyPairGenerator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyPairGenerator.html): `getInstance`, `initialize(AlgorithmParameterSpec, SecureRandom)`, `getProvider`, and `generateKeyPair`.
+- [Oracle JDK 27 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/NamedParameterSpec.html): `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`; constants available since JDK 24.
 - [Oracle JDK 27 — `KEM`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KEM.html): `getInstance`, `newEncapsulator`, `newDecapsulator`, delayed provider selection.
-- [Oracle JDK 27 — `KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KEM.Encapsulator.html): `encapsulate()` và `providerName()`.
-- [Oracle JDK 27 — `KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KEM.Decapsulator.html): `decapsulate()` và `providerName()`.
-- [Oracle JDK 27 — `KeyFactory`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyFactory.html), [`X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): import public key encoded.
-- [Oracle JDK 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): cơ chế service lookup, provider, KEM và crypto workflow.
-- [Oracle JDK 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): tên `ML-KEM`, `ML-KEM-512/768/1024` và quy tắc tên thuật toán key.
-- [OpenJDK JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510): HKDF/KDF trở thành API chuẩn từ JDK 25.
-- [NIST SP 800-227 — Recommendations for Key-Encapsulation Mechanisms](https://csrc.nist.gov/pubs/sp/800/227/final): hướng dẫn triển khai/khả năng sử dụng KEM trong giao thức bảo mật.
+- [Oracle JDK 27 — `KEM.Encapsulator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KEM.Encapsulator.html): `encapsulate()` and `providerName()`.
+- [Oracle JDK 27 — `KEM.Decapsulator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KEM.Decapsulator.html): `decapsulate()` and `providerName()`.
+- [Oracle JDK 27 — `KeyFactory`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyFactory.html), [`X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html): importing encoded public keys.
+- [Oracle JDK 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): service lookup, providers, KEM, and crypto workflows.
+- [Oracle JDK 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): `ML-KEM`, `ML-KEM-512/768/1024` names, and key algorithm naming rules.
+- [OpenJDK JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510): HKDF/KDF as a standard API from JDK 25.
+- [NIST SP 800-227 — Recommendations for Key-Encapsulation Mechanisms](https://csrc.nist.gov/pubs/sp/800/227/final): guidance on implementing and using KEMs in security protocols.
 
-**Ghi nhớ:** ML-KEM theo **FIPS 203** được hỗ trợ **chính thức từ JDK 24 (JEP 496)**, còn `javax.crypto.KEM` đã final từ JDK 21. Để sinh key pair, chọn **`KeyPairGenerator.getInstance("ML-KEM")`**, **`initialize(NamedParameterSpec.ML_KEM_768, new SecureRandom())`**, rồi **`generateKeyPair()`**. Với JCA, **để provider được chọn theo cấu hình** trừ khi có yêu cầu cụ thể, kiểm chứng bằng **`generator.getProvider()`**; khi encapsulate/decapsulate, phải xem **`Encapsulator.providerName()`** và **`Decapsulator.providerName()`** vì KEM có thể chọn provider muộn theo key. Public key phải **được xác thực**, private key và shared secret phải **giữ bí mật**, và ML-KEM cần được phối hợp với **KDF, AEAD và protocol được phân tích** để tạo kênh liên lạc an toàn.
+**Remember:** ML-KEM per **FIPS 203** is **officially supported starting in JDK 24 (JEP 496)**, while `javax.crypto.KEM` has been final since JDK 21. To generate a key pair, use **`KeyPairGenerator.getInstance("ML-KEM")`**, **`initialize(NamedParameterSpec.ML_KEM_768, new SecureRandom())`**, and **`generateKeyPair()`**. In JCA, **let provider selection follow configuration** unless specifically required, and verify via **`generator.getProvider()`**; during encapsulation/decapsulation, inspect **`Encapsulator.providerName()`** and **`Decapsulator.providerName()`** because KEM may defer provider selection per key. Public keys must be **authenticated**, private keys and shared secrets must be **kept secret**, and ML-KEM must be paired with a **KDF, AEAD, and reviewed protocol** to build a secure communication channel.

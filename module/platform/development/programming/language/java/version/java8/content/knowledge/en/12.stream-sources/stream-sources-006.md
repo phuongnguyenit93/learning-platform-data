@@ -1,8 +1,8 @@
-# Stream.concat và nối nguồn trong Java
+# Stream.concat and Concatenating Sources in Java
 
-## 1. Mục tiêu: nối các nguồn Stream mà không cần tạo danh sách trung gian
+## 1. Goal: Concatenating Stream Sources Without Creating an Intermediate List
 
-Khi xử lý dữ liệu bằng Java Stream API, ta thường có **hai nguồn** cần đưa vào cùng một pipeline: bản ghi cũ và mới, kết quả từ hai collection, hai nguồn file, hoặc hai nhóm sự kiện. Từ Java 8, `java.util.stream.Stream` có phương thức tĩnh:
+When processing data with the Java Stream API, we often have **two sources** to feed into the same pipeline: old and new records, results from two collections, two file sources, or two groups of events. Since Java 8, `java.util.stream.Stream` provides the static method:
 
 ```java
 static <T> Stream<T> concat(
@@ -10,9 +10,9 @@ static <T> Stream<T> concat(
         Stream<? extends T> b)
 ```
 
-`Stream.concat(a, b)` tạo một **Stream mới được nối lười** (*lazily concatenated stream*). Về mặt thứ tự logic, các phần tử từ `a` xuất hiện **trước** các phần tử từ `b`. Nếu **cả hai** Stream đầu vào có encounter order, Stream kết quả cũng **có thứ tự**. Nếu **ít nhất một** đầu vào ở parallel mode, Stream kết quả ở parallel mode. Khi đóng Stream kết quả, các close handlers của **cả hai** đầu vào được kích hoạt.
+`Stream.concat(a, b)` creates a **lazily concatenated Stream**. Logically, elements from `a` appear **before** elements from `b`. If **both** input Streams have an encounter order, the resulting Stream is also **ordered**. If **at least one** input is in parallel mode, the resulting Stream is in parallel mode. When the resulting Stream is closed, close handlers of **both** inputs are invoked.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 import java.util.Arrays;
@@ -31,18 +31,18 @@ List<String> combined = Stream.concat(
 System.out.println(combined); // [A, B, C, D]
 ```
 
-`Stream.concat` chỉ xây **một Stream kết hợp**. Nó không tự nối hai `List` bằng cách thêm phần tử từ `after` vào `before`. Collection nguồn vẫn được giữ nguyên nếu callback của bạn không sửa chúng. Lệnh `collect` mới tạo List kết quả.
+`Stream.concat` only builds **a combined Stream**. It does not join two `List`s by appending elements from `after` into `before`. The source collections remain untouched unless your callbacks mutate them. Only `collect` creates the resulting List.
 
-**Bốn điều cần nhớ ngay:**
+**Four things to remember immediately:**
 
-1. **Nối, không merge/sort:** `concat` nối hai chuỗi phần tử, không sắp xếp, không loại trùng và không kiểm tra các phần tử có khóa giống nhau.
-2. **Lazy traversal:** tạo Stream kết quả không đồng nghĩa xử lý toàn bộ phần tử ngay.
-3. **Một lần tiêu thụ:** các Stream đầu vào đã gắn vào phép nối, không được cố dùng lại riêng biệt; Stream kết quả cũng không thể chạy hai terminal operations độc lập.
-4. **Quản lý tài nguyên:** `concat` kết hợp các close handlers, nhưng gọi `count`/`collect` không tự đóng Stream; nếu một nguồn gắn với I/O, phải thiết kế `try-with-resources` thích hợp.
+1. **Concatenates, does not merge/sort:** `concat` joins two element sequences end-to-end; it does not sort, deduplicate, or match elements with identical keys.
+2. **Lazy traversal:** creating the resulting Stream does not mean processing all elements immediately.
+3. **Single-use consumption:** the input Streams have been attached to the concatenation and must not be reused separately; nor can the resulting Stream run two independent terminal operations.
+4. **Resource management:** `concat` combines close handlers, but calling `count`/`collect` does not automatically close the Stream; if a source is backed by I/O, design `try-with-resources` properly.
 
-Đây là các quy tắc từ Java 8 vẫn còn hiệu lực trên Java SE hiện đại. Bài không cần dùng thư viện legacy.
+These rules from Java 8 remain valid on modern Java SE. This lesson does not need legacy libraries.
 
-## 2. Dễ hình dung: nguồn A, nguồn B, Stream nối
+## 2. Visualizing: Source A, Source B, Concatenated Stream
 
 ```text
 Stream A: [a1, a2, a3]
@@ -53,18 +53,18 @@ Stream A: [a1, a2, a3]
                     /
 Stream B: [b1, b2]
 
-Kết quả logic có encounter order:
+Logical result with encounter order:
 [a1, a2, a3, b1, b2]
 ```
 
-Có hai lớp ý nghĩa cần tách biệt:
+Two layers of meaning must be kept separate:
 
-- **Thứ tự kết quả logic**: khi hai nguồn có encounter order, các phần tử của A đứng trước B trong sequence kết quả. Đây là ngữ nghĩa của `concat`.
-- **Thứ tự callback chạy thực tế**: trong pipeline parallel, các callback trong `map`, `filter` hoặc `peek` có thể được lên lịch khác nhau. Ngay cả với nguồn ordered, `forEach` song song không bảo đảm thứ tự in log.
+- **Logical result order**: when both sources have an encounter order, elements of A precede B in the resulting sequence. This is the semantics of `concat`.
+- **Actual callback execution order**: in a parallel pipeline, callbacks inside `map`, `filter`, or `peek` may be scheduled differently. Even with ordered sources, parallel `forEach` does not guarantee log print order.
 
-Do đó, `concat` không có nghĩa JVM sẽ luôn xử lý từng phần tử A xong mới bắt đầu mọi công việc liên quan B trong bất kỳ chế độ nào. **Thứ tự của các giá trị sau phép nối** khác với **thứ tự thực thi side effect trong các stage**.
+Therefore, `concat` does not mean the JVM will always finish processing every element of A before starting any work related to B in every execution mode. **The order of values after concatenation** differs from **the execution order of side effects across stages**.
 
-### 2.1. Mô hình trên một nguồn rỗng
+### 2.1. Behavior with an Empty Source
 
 ```java
 List<String> result = Stream.concat(
@@ -74,21 +74,21 @@ List<String> result = Stream.concat(
 // [X, Y]
 ```
 
-Nối với Stream rỗng ở đầu không làm thay đổi sequence phần tử còn lại. Tương tự, nối với Stream rỗng ở cuối không thêm giá trị mới.
+Concatenating an empty Stream at the start does not alter the remaining element sequence. Likewise, concatenating an empty Stream at the end adds no new values.
 
-`Stream.empty()` là một **Stream hợp lệ không có phần tử**, khác với giá trị tham chiếu `null` cho một đối số đầu vào.
+`Stream.empty()` is a **valid Stream with zero elements**, unlike passing a `null` reference for an input argument.
 
-### 2.2. Nối không thêm một phần tử phân cách
+### 2.2. Concatenation Inserts No Separator Element
 
 ```java
 List<String> result = Stream.concat(
         Stream.of("A", "B"),
         Stream.of("C", "D")
 ).collect(Collectors.toList());
-// [A, B, C, D], không có dấu phân cách.
+// [A, B, C, D], no separator inserted.
 ```
 
-Nếu cần chèn một marker giữa hai nguồn, bạn phải thể hiện nó như dữ liệu:
+If a marker must be inserted between two sources, represent it explicitly as data:
 
 ```java
 Stream<String> withMarker = Stream.concat(
@@ -97,11 +97,11 @@ Stream<String> withMarker = Stream.concat(
 );
 ```
 
-Ví dụ trên nối ba nguồn nhỏ và hợp lệ. Với **nhiều** nguồn, không nên lặp `concat` thành cây quá sâu; xem giải pháp `flatMap` ở mục 11.
+The example above joins three small sources validly. For **many** sources, avoid nesting `concat` into an overly deep tree; see the `flatMap` solution in Section 11.
 
-## 3. Chữ ký generic và phép suy luận kiểu
+## 3. Generic Signature and Type Inference
 
-Chữ ký:
+Signature:
 
 ```java
 static <T> Stream<T> concat(
@@ -109,9 +109,9 @@ static <T> Stream<T> concat(
         Stream<? extends T> b)
 ```
 
-cho phép hai nguồn có phần tử thuộc những kiểu con thích hợp của cùng một kiểu đích `T`.
+allows the two sources to have elements of compatible subtypes of a common target type `T`.
 
-### 3.1. Hai Stream cùng kiểu
+### 3.1. Two Streams of the Same Type
 
 ```java
 Stream<String> names = Stream.concat(
@@ -120,9 +120,9 @@ Stream<String> names = Stream.concat(
 );
 ```
 
-`T` được suy luận là `String`. Đây là trường hợp đơn giản nhất.
+`T` is inferred as `String`. This is the simplest case.
 
-### 3.2. Hai Stream có kiểu phần tử khác nhau nhưng tương thích
+### 3.2. Two Streams with Different but Compatible Element Types
 
 ```java
 Stream<Number> numbers = Stream.<Number>concat(
@@ -134,19 +134,19 @@ double sum = numbers.mapToDouble(Number::doubleValue)
         .sum(); // 11.0
 ```
 
-`Stream<Integer>` và `Stream<Double>` có thể cùng được xem qua `Stream<? extends Number>`. Biểu thức `Stream.<Number>concat(...)` sử dụng **type witness** để nói rõ kiểu phần tử kết quả là `Number`.
+`Stream<Integer>` and `Stream<Double>` can both be viewed via `Stream<? extends Number>`. `Stream.<Number>concat(...)` uses a **type witness** to specify that the resulting element type is `Number`.
 
-Đây không phải việc cast số nguyên sang số thực khi nối. Các đối tượng phần tử giữ kiểu của chúng, và `Number::doubleValue` mới chuyển cách đọc số để tính tổng.
+This does not cast integers to doubles during concatenation. Element objects keep their runtime types, and `Number::doubleValue` reads each number uniformly to sum them.
 
-### 3.3. Chú ý generic invariance
+### 3.3. Watch Out for Generic Invariance
 
-`Stream<Integer>` không phải subtype của `Stream<Number>` theo Java generics. Vì thế, chữ ký `? extends T` của `concat` rất hữu ích: nhận các nguồn là producer của subtype. Tuy nhiên, đầu ra `Stream<Number>` không tự cung cấp một phép biến đổi mọi phần tử thành đúng class `Number` ở runtime.
+`Stream<Integer>` is not a subtype of `Stream<Number>` under Java generics. Thus, `concat`'s `? extends T` signature is helpful: it accepts producer sources of subtypes. However, outputting `Stream<Number>` does not automatically convert all elements into a single concrete `Number` subclass at runtime.
 
-Nếu bạn thật sự cần kiểu dữ liệu đồng nhất về representation, hãy viết `map` thích hợp thay vì dùng unchecked cast.
+If you genuinely need a uniform data representation, write an appropriate `map` instead of an unchecked cast.
 
-### 3.4. Nối Stream khác với nối hai kiểu `Collection`
+### 3.4. Concatenating Streams Differs from Concatenating Two `Collection`s
 
-Ví dụ:
+Example:
 
 ```java
 List<String> left = Arrays.asList("a", "b");
@@ -156,18 +156,18 @@ Stream<String> combined = Stream.concat(
         left.stream(), right.stream());
 ```
 
-Phương thức `concat` nhận **Stream**, không nhận trực tiếp `Collection`:
+`concat` accepts **Streams**, not `Collection`s directly:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Stream.concat(left, right);
 ```
 
-Nếu cần kết quả là một List, hãy gọi terminal `collect` hoặc `toList()` phù hợp với phiên bản. `Stream.toList()` có từ Java 16; ví dụ tương thích Java 8 trong bài dùng `Collectors.toList()`.
+If a List result is needed, call `collect` or `toList()` depending on your Java version. `Stream.toList()` exists since Java 16; Java 8-compatible examples in this lesson use `Collectors.toList()`.
 
-## 4. `concat` là lazy, nhưng cần hiểu đúng thời điểm nguồn bị ràng buộc
+## 4. `concat` Is Lazy, but Understand When Sources Are Bound
 
-Javadoc hiện hành mô tả `concat` là **lazily concatenated stream**. Điều đó nói rằng các phần tử không bị duyệt, ánh xạ hoặc thu thập ngay khi `concat` được gọi.
+Current Javadoc describes `concat` as creating a **lazily concatenated stream**. That means elements are not traversed, mapped, or collected immediately when `concat` is called.
 
 ```java
 Stream<String> joined = Stream.concat(
@@ -187,15 +187,15 @@ List<String> firstTwo =
         joined.limit(2).collect(Collectors.toList());
 ```
 
-Trong pipeline **sequential, ordered** trên, hai phần tử từ nguồn trái đủ để thỏa `limit(2)`. Vì vậy nó có thể kết thúc mà không thực hiện mapper của nguồn phải; các callback trong stage `map` không chạy tại thời điểm chỉ tạo `joined`.
+In this **sequential, ordered** pipeline, two elements from the left source suffice to satisfy `limit(2)`. Thus it can finish without invoking the right source's mapper; callbacks inside the `map` stages do not run when merely constructing `joined`.
 
-Tuy nhiên, có một chi tiết quan trọng hơn câu “lazy”:
+However, there is a detail more important than "lazy":
 
-> Theo `Stream.concat` Javadoc, phép nối **binds each input stream to its source**.
+> Per the `Stream.concat` Javadoc, concatenation **binds each input stream to its source**.
 
-Nghĩa là `concat` thao tác lên cả hai Stream đầu vào để ràng buộc chúng với nguồn; những thay đổi sau đó ở nguồn của Stream đầu vào **có thể không được phản ánh** trong kết quả của phép nối. Không dùng sự lười của việc duyệt như một bảo đảm nguồn còn late-binding sau khi đã gọi `concat`.
+This means `concat` acts on both input Streams to bind them to their sources; subsequent modifications to an input Stream's source **may not be reflected** in the concatenated result. Do not rely on traversal laziness as a guarantee that sources remain late-binding after calling `concat`.
 
-### 4.1. Lazy element traversal không phải lazy object construction
+### 4.1. Lazy Element Traversal Is Not Lazy Object Construction
 
 ```java
 static String loadName() {
@@ -209,11 +209,11 @@ Stream<String> joined = Stream.concat(
 );
 ```
 
-Đây là một đoạn **minh họa trong một class có `loadName()`**. Java đánh giá biểu thức đối số trước khi gọi `Stream.of`. Do đó, `loadName()` có thể chạy **ngay trong lúc dựng nguồn**, trước bất kỳ terminal operation nào. `concat` không khiến các biểu thức đối số của lời gọi đã diễn ra trở nên lazy.
+This is an **illustrative snippet inside a class defining `loadName()`**. Java evaluates argument expressions before calling `Stream.of`. Therefore, `loadName()` runs **immediately while building the source**, before any terminal operation. `concat` does not make already-evaluated call arguments lazy.
 
-Nếu muốn tạo phần tử theo nhu cầu, bạn có thể dùng nguồn supplier như `Stream.generate`, nhưng phải hiểu nguồn tạo như vậy thường là **vô hạn** và cần giới hạn khi chỉ muốn một số lượng hữu hạn.
+To produce elements on demand, you can use a supplier source like `Stream.generate`, while keeping in mind such sources are typically **infinite** and need bounding when only a finite number is wanted.
 
-### 4.2. Đừng phụ thuộc vào việc sửa nguồn sau khi ghép
+### 4.2. Do Not Rely on Mutating the Source After Concatenation
 
 ```java
 List<String> left = new ArrayList<>(
@@ -223,16 +223,16 @@ Stream<String> leftStream = left.stream();
 Stream<String> joined = Stream.concat(
         leftStream, Stream.of("B"));
 
-left.add("C"); // Không được dựa vào C xuất hiện trong joined.
+left.add("C"); // Do not rely on C appearing in joined.
 ```
 
-Đoạn này minh họa **điều không nên dựa vào**; không tự chạy tiếp terminal rồi khẳng định đầu ra luôn là một danh sách cố định trên mọi nguồn/implementation. Theo hợp đồng `concat`, input stream có thể đã bị bind vào source tại lúc nối; thay đổi sau đó có thể không xuất hiện.
+This snippet illustrates **what not to rely on**; do not run a terminal operation afterward and assert the output is always a fixed list across every source/implementation. Per the `concat` contract, input streams may already be bound to their sources at concatenation time; later mutations may not appear.
 
-Giải pháp khi cần một bộ dữ liệu cố định: chuẩn bị **snapshot rõ ràng trước khi tạo Stream**, hoặc xây Stream **sau khi** hoàn tất thay đổi collection.
+Solution when a fixed dataset is required: prepare an **explicit snapshot before creating Streams**, or build Streams **after** finishing collection updates.
 
-### 4.3. Nối không có nghĩa đã materialize
+### 4.3. Concatenating Does Not Mean Materializing
 
-`Stream.concat(a,b)` tạo một Stream đại diện cho phép nối. Nó không tương đương với việc gọi:
+`Stream.concat(a,b)` creates a Stream representing the concatenation. It is not equivalent to executing:
 
 ```java
 List<T> both = new ArrayList<>();
@@ -240,13 +240,13 @@ both.addAll(listA);
 both.addAll(listB);
 ```
 
-Đoạn trên là **mã giả Java theo generic `T`** trong ngữ cảnh các biến đã có; nó tạo một collection mới bằng cách sao chép references. `concat` trì hoãn tiêu thụ phần tử cho tới khi terminal cần kết quả, và có thể short-circuit mà không phải duyệt hết nguồn.
+The snippet above is **Java pseudocode using generic `T`** in the context of existing variables; it creates a new collection by copying references. `concat` defers consuming elements until a terminal needs results, and can short-circuit without traversing entire sources.
 
-## 5. Encounter order: quy tắc A trước B
+## 5. Encounter Order: The A-Before-B Rule
 
-Theo API `Stream.concat`, Stream kết quả có thứ tự **nếu cả hai Stream đầu vào có thứ tự**.
+Per the `Stream.concat` API, the resulting Stream is ordered **if both input Streams are ordered**.
 
-Với `List`:
+With `List`:
 
 ```java
 List<String> first = Arrays.asList("A1", "A2");
@@ -259,11 +259,11 @@ List<String> result = Stream.concat(
 // [A1, A2, B1, B2]
 ```
 
-Thứ tự nguồn được giữ theo hợp đồng. Vì `Collectors.toList()` giữ encounter order của ordered stream, giá trị cuối xác định.
+Source order is preserved by contract. Because `Collectors.toList()` preserves the encounter order of an ordered stream, the final values are deterministic.
 
-### 5.1. Nếu một đầu vào unordered thì sao?
+### 5.1. What If One Input Is Unordered?
 
-`HashSet` thường không có encounter order được bảo đảm:
+`HashSet` generally has no guaranteed encounter order:
 
 ```java
 Set<String> set = new HashSet<>(
@@ -275,9 +275,9 @@ Stream<String> right = Stream.of("A", "B");
 Stream<String> combined = Stream.concat(left, right);
 ```
 
-Vì không thể nói tất cả hai nguồn đều ordered, `combined` **không có bảo đảm ordered** của phép nối. Không dùng output quan sát được trong một lần chạy để khẳng định thứ tự X/Y/Z hoặc một quy tắc sắp xếp cố định.
+Because we cannot state that both sources are ordered, `combined` **has no ordered guarantee** from concatenation. Do not use output observed in a single run to assert the order of X/Y/Z or a fixed sorting rule.
 
-Khi cần thứ tự ổn định, hãy sắp xếp hoặc chọn collection có encounter order trước:
+When stable ordering is required, sort or pick an ordered collection first:
 
 ```java
 List<String> stable = Stream.concat(
@@ -285,12 +285,12 @@ List<String> stable = Stream.concat(
         Stream.of("A", "B")
 ).collect(Collectors.toList());
 
-// Nếu set có X, Y, Z: [X, Y, Z, A, B].
+// If set contains X, Y, Z: [X, Y, Z, A, B].
 ```
 
-`sorted` áp đặt thứ tự trên nhánh trái. Nó có thể cần thu thập/buffer các phần tử bên trong nhánh trái, vì vậy không nhất thiết là cách tối ưu về hiệu năng; nhưng khi nghiệp vụ đòi hỏi thứ tự, cách làm này rõ nghĩa.
+`sorted` imposes order on the left branch. It may need to collect/buffer elements within the left branch, so it is not necessarily optimal for performance; however, when business logic demands order, this approach is unambiguous.
 
-### 5.2. Parallel mode không xóa ngữ nghĩa encounter order
+### 5.2. Parallel Mode Does Not Erase Encounter Order Semantics
 
 ```java
 List<String> result = Stream.concat(
@@ -301,15 +301,15 @@ List<String> result = Stream.concat(
 // [A, B, C, D]
 ```
 
-Stream kết quả ở parallel mode vì nhánh trái parallel. Nhưng **kết quả ordered** vẫn giữ A/B trước C/D khi collector tôn trọng encounter order. Điều không được bảo đảm là callback nào chạy trên thread nào, vào thời điểm nào.
+The resulting Stream is in parallel mode because the left branch is parallel. Yet the **ordered result** still keeps A/B before C/D when the collector respects encounter order. What is not guaranteed is which callback runs on which thread, and when.
 
-## 6. Chế độ parallel của Stream sau khi nối
+## 6. Parallel Mode of the Stream After Concatenation
 
-Javadoc ghi rõ:
+The Javadoc states explicitly:
 
-> Stream kết quả là parallel nếu một trong hai Stream đầu vào là parallel.
+> The resulting stream is parallel if either of the input streams is parallel.
 
-Bảng quyết định:
+Decision table:
 
 | A | B | `Stream.concat(A,B).isParallel()` |
 | --- | --- | --- |
@@ -318,7 +318,7 @@ Bảng quyết định:
 | Sequential | Parallel | `true` |
 | Parallel | Parallel | `true` |
 
-Có thể quan sát:
+Observable via:
 
 ```java
 boolean sequential = Stream.concat(
@@ -330,9 +330,9 @@ boolean parallel = Stream.concat(
 ).isParallel(); // true
 ```
 
-**Chú ý:** trạng thái parallel là chế độ thực thi, không phải cam kết pipeline luôn dùng nhiều worker hoặc nhanh hơn. Với hai nguồn rất nhỏ, overhead của parallel có thể vượt xa lợi ích.
+**Note:** parallel state is an execution mode, not a promise that the pipeline always uses multiple workers or runs faster. With two tiny sources, parallel overhead can far outweigh any benefit.
 
-### 6.1. Đổi mode sau khi nối
+### 6.1. Switching Mode After Concatenation
 
 ```java
 Stream<String> combined = Stream.concat(
@@ -343,11 +343,11 @@ Stream<String> combined = Stream.concat(
 boolean mode = combined.isParallel(); // false
 ```
 
-Bạn có thể đổi chế độ của **Stream kết quả** bằng `sequential()` hoặc `parallel()`. Tuy vậy, Javadoc `concat` nêu rõ những thay đổi mode sau đó trên Stream kết quả **không được bảo đảm lan truyền tới các input streams**.
+You can change the mode of the **resulting Stream** via `sequential()` or `parallel()`. However, the `concat` Javadoc notes that subsequent mode changes on the resulting Stream **are not guaranteed to propagate to the input streams**.
 
-Vì vậy, không dựa vào việc thay đổi mode của Stream kết quả để khẳng định mọi input stream riêng lẻ đã bị thay đổi mode. Đối với tính đúng của dữ liệu, hãy tập trung vào contract của pipeline cuối cùng và tránh shared mutable state.
+Therefore, do not rely on changing the mode of the resulting Stream to claim every individual input stream had its mode changed. For data correctness, focus on the final pipeline contract and avoid shared mutable state.
 
-### 6.2. `forEach` khác `forEachOrdered`
+### 6.2. `forEach` vs. `forEachOrdered`
 
 ```java
 Stream.concat(
@@ -356,9 +356,9 @@ Stream.concat(
 ).forEach(System.out::println);
 ```
 
-Với parallel Stream, `forEach` **không bảo đảm thứ tự in**. Không dùng đầu ra của đoạn này làm stdout mẫu cố định.
+With a parallel Stream, `forEach` **does not guarantee print order**. Do not treat output from this snippet as fixed sample stdout.
 
-Nếu cần thứ tự:
+If order is required:
 
 ```java
 Stream.concat(
@@ -367,7 +367,7 @@ Stream.concat(
 ).forEachOrdered(System.out::println);
 ```
 
-Kết quả theo encounter order ở ví dụ này:
+Output in encounter order in this example:
 
 ```text
 A
@@ -376,11 +376,11 @@ C
 D
 ```
 
-`forEachOrdered` đưa ra hợp đồng thứ tự của các hành động terminal theo encounter order, **không** có nghĩa mọi intermediate callback trước đó đều được thực thi tuần tự hoặc cùng một thread.
+`forEachOrdered` contracts the order of terminal actions by encounter order; it **does not** mean all upstream intermediate callbacks execute sequentially or on the same thread.
 
-## 7. Các terminal operations sau `concat`
+## 7. Terminal Operations After `concat`
 
-Sau khi nối, bạn có thể dùng các intermediate và terminal operations thông thường của `Stream<T>`:
+After concatenation, you can use ordinary intermediate and terminal operations of `Stream<T>`:
 
 ```java
 List<String> names = Stream.concat(
@@ -394,9 +394,9 @@ List<String> names = Stream.concat(
 // [BINH, CHI, DUONG]
 ```
 
-Phép nối chỉ tạo nguồn logic gồm bốn phần tử; `filter` và `map` tiếp tục là intermediate lazy. `collect` mới yêu cầu dữ liệu.
+Concatenation merely builds a logical four-element source; `filter` and `map` remain lazy intermediate stages. `collect` actually requests the data.
 
-### 7.1. `limit(n)`: có thể tránh duyệt nhánh B
+### 7.1. `limit(n)`: Can Avoid Traversing Branch B
 
 ```java
 List<Integer> firstThree = Stream.concat(
@@ -409,11 +409,11 @@ List<Integer> firstThree = Stream.concat(
 // [1, 2, 3]
 ```
 
-Trong pipeline sequential, ordered, chỉ cần lấy ba phần tử đầu bên trái. Nhánh bên phải không cần được duyệt để tạo kết quả này. Điều đó có thể tiết kiệm tài nguyên CPU khi nhánh phải có phép biến đổi đắt.
+In a sequential, ordered pipeline, only the first three elements from the left branch are needed. The right branch does not need to be traversed to produce this result. That can save CPU resources when the right branch has expensive transformations.
 
-**Nhưng đừng kết luận nhánh phải không hề có chi phí khởi tạo.** `Stream.concat` đã nhận cả hai đối số Stream, nên biểu thức tạo nguồn bên phải và những tác vụ thiết lập có thể đã xảy ra khi dựng pipeline.
+**Do not conclude, however, that the right branch had zero initialization cost.** `Stream.concat` already received both Stream arguments, so expressions constructing the right source and setup tasks may already have occurred when assembling the pipeline.
 
-### 7.2. `skip(n)`: bỏ qua đầu nguồn trái rồi tới nguồn phải
+### 7.2. `skip(n)`: Skips the Head of Left Source Then Right Source
 
 ```java
 List<Integer> tail = Stream.concat(
@@ -426,9 +426,9 @@ List<Integer> tail = Stream.concat(
 // [5]
 ```
 
-Với hai ordered sources, `skip(4)` bỏ bốn phần tử đầu của sequence logic `[1,2,3,4,5]`; không bỏ riêng bốn phần tử từ từng nguồn.
+With two ordered sources, `skip(4)` skips the first four elements of the combined logical sequence `[1,2,3,4,5]`, not four elements separately from each source.
 
-### 7.3. `findFirst()`: ưu tiên A khi A có phần tử phù hợp
+### 7.3. `findFirst()`: Favors A When A Has a Matching Element
 
 ```java
 Optional<String> first = Stream.concat(
@@ -439,9 +439,9 @@ Optional<String> first = Stream.concat(
 // Optional[A].
 ```
 
-Với nguồn có encounter order, `findFirst()` lấy phần tử đầu tiên của sequence nối. Nếu nhánh A rỗng, phần tử đầu nhánh B là ứng viên tiếp theo.
+With ordered sources, `findFirst()` takes the first element of the concatenated sequence. If branch A is empty, the first element of branch B is the next candidate.
 
-Khi thêm `filter`:
+When adding `filter`:
 
 ```java
 Optional<String> firstLong = Stream.concat(
@@ -453,9 +453,9 @@ Optional<String> firstLong = Stream.concat(
 // Optional[BB].
 ```
 
-Đừng chuyển `findFirst` thành `findAny` nếu nghiệp vụ cần bảo đảm ưu tiên phần tử đầu theo thứ tự nối. `findAny` có thể trả phần tử phù hợp bất kỳ, đặc biệt khi parallel.
+Do not switch `findFirst` to `findAny` if business logic requires preferring the first element in concatenation order. `findAny` can return any matching element, especially in parallel.
 
-### 7.4. `count()`: đếm không đồng nghĩa gọi hết callback
+### 7.4. `count()`: Counting Does Not Imply Running All Callbacks
 
 ```java
 long count = Stream.concat(
@@ -464,7 +464,7 @@ long count = Stream.concat(
 ).count(); // 5
 ```
 
-Javadoc `concat` nói việc bind source tạo cơ hội tối ưu khi biết kích thước chính xác của cả hai đầu vào. `count()` có thể dùng metadata thay vì duyệt từng phần tử ở một số pipeline. Do đó, không viết code nghiệp vụ phụ thuộc `peek` hoặc `map` chắc chắn sẽ chạy khi terminal chỉ cần số lượng.
+The `concat` Javadoc notes that binding sources enables optimizations when exact sizes of both inputs are known. `count()` can use metadata instead of traversing every element in some pipelines. Hence, never write business logic relying on `peek` or `map` definitely running when the terminal only needs the count.
 
 ```java
 long n = Stream.concat(
@@ -472,14 +472,14 @@ long n = Stream.concat(
         Stream.of("C")
 ).count();
 
-// n == 3, nhưng không bảo đảm "A", "B" được in.
+// n == 3, but there is no guarantee "A", "B" are printed.
 ```
 
-Các phép tối ưu loại bỏ việc gọi callback không ảnh hưởng kết quả là hành vi hợp lệ. `peek` chủ yếu hữu ích để quan sát khi debug, **không phải audit/logging bắt buộc**.
+Optimizations eliding callbacks that do not affect the result are valid behavior. `peek` is primarily useful for debugging observation, **not mandatory auditing/logging**.
 
-## 8. Nối nguồn có dữ liệu trùng và null
+## 8. Concatenating Sources with Duplicates and Nulls
 
-### 8.1. `concat` không loại trùng
+### 8.1. `concat` Does Not Deduplicate
 
 ```java
 List<Integer> result = Stream.concat(
@@ -490,7 +490,7 @@ List<Integer> result = Stream.concat(
 // [1, 2, 2, 2, 3]
 ```
 
-Nếu nghiệp vụ muốn các giá trị duy nhất, đó là bước **riêng**:
+If business logic wants unique values, that is a **separate** step:
 
 ```java
 List<Integer> unique = Stream.concat(
@@ -501,11 +501,11 @@ List<Integer> unique = Stream.concat(
 // [1, 2, 3].
 ```
 
-Trên ordered streams, `distinct()` giữ phần tử xuất hiện sớm nhất trong encounter order. Vì vậy duplicate từ B không thay thế bản được gặp trước từ A. Tuy nhiên, `distinct` có thể là stateful operation và cần bộ nhớ theo số giá trị đã thấy.
+On ordered streams, `distinct()` keeps the earliest element in encounter order. Thus a duplicate from B does not replace an earlier occurrence from A. However, `distinct` can be a stateful operation requiring memory proportional to seen distinct values.
 
-### 8.2. Phần tử null khác với tham số Stream null
+### 8.2. Null Elements vs. a Null Stream Argument
 
-Nguồn có thể chứa phần tử null:
+Sources can contain null elements:
 
 ```java
 List<String> result = Stream.concat(
@@ -516,9 +516,9 @@ List<String> result = Stream.concat(
 // [null, ok]
 ```
 
-`concat` không tự lọc null và không kiểm tra các phần tử có hợp đồng non-null hay không. Nếu mapper phía sau gọi `s.length()` với `s == null`, kết quả có thể là `NullPointerException`.
+`concat` does not filter nulls automatically and does not verify whether elements satisfy a non-null contract. If a downstream mapper calls `s.length()` when `s == null`, a `NullPointerException` can occur.
 
-Nếu ứng dụng không chấp nhận phần tử null, lọc rõ ràng:
+If the application rejects null elements, filter explicitly:
 
 ```java
 List<String> result = Stream.concat(
@@ -530,18 +530,18 @@ List<String> result = Stream.concat(
 // [ok].
 ```
 
-Trái lại, **đối số Stream** của `concat` phải không null:
+By contrast, **the Stream arguments** to `concat` must be non-null:
 
 ```java
-// KHÔNG HỢP LỆ khi chạy: truyền một Stream null.
+// INVALID at runtime: passing a null Stream.
 // Stream.concat(Stream.of("A"), null);
 ```
 
-Trường hợp này ném `NullPointerException`, không được hiểu như nối với Stream rỗng. Nếu đầu vào có thể không tồn tại, hãy đưa ra chính sách chuyển thành `Stream.empty()` hoặc trả lỗi rõ ràng, thay vì ngầm bỏ qua.
+This throws `NullPointerException`; it is not interpreted as concatenating with an empty Stream. If an input may be absent, define a policy converting it to `Stream.empty()` or returning an explicit error instead of silently ignoring it.
 
-## 9. Nối Stream không có nghĩa nối chuỗi ký tự
+## 9. Stream Concatenation Does Not Mean String Concatenation
 
-Tên “concat” xuất hiện trong cả `String.concat(String)` và `Stream.concat(Stream, Stream)` nhưng có kiểu/đầu ra khác nhau.
+The word "concat" appears in both `String.concat(String)` and `Stream.concat(Stream, Stream)` with different types and outputs.
 
 ```java
 String value = "A".concat("B"); // "AB"
@@ -549,10 +549,10 @@ String value = "A".concat("B"); // "AB"
 Stream<String> values = Stream.concat(
         Stream.of("A"), Stream.of("B")
 );
-// Stream chứa hai phần tử "A" và "B".
+// Stream containing two elements "A" and "B".
 ```
 
-Nếu muốn **một String** tạo từ nhiều phần tử, hãy dùng `Collectors.joining`:
+If you want **a single String** built from multiple elements, use `Collectors.joining`:
 
 ```java
 String joined = Stream.concat(
@@ -563,11 +563,11 @@ String joined = Stream.concat(
 // "A-B-C-D"
 ```
 
-`Collectors.joining("-")` thêm dấu phân cách khi **chuyển Stream<String> thành String**, không phải ở bước `Stream.concat`. Vì vậy, đừng nhầm `concat` với `Collectors.joining` hay `StringBuilder.append`.
+`Collectors.joining("-")` inserts the delimiter when **reducing Stream<String> into a String**, not at the `Stream.concat` step. Thus, do not confuse `concat` with `Collectors.joining` or `StringBuilder.append`.
 
-## 10. Nối hai primitive Stream
+## 10. Concatenating Two Primitive Streams
 
-Java có ba biến thể primitive streams trong Stream API:
+Java has three primitive stream variants in the Stream API:
 
 ```java
 IntStream.concat(IntStream a, IntStream b)
@@ -575,7 +575,7 @@ LongStream.concat(LongStream a, LongStream b)
 DoubleStream.concat(DoubleStream a, DoubleStream b)
 ```
 
-Chúng giữ dạng primitive để phù hợp với pipeline số học:
+They stay in primitive form to fit arithmetic pipelines:
 
 ```java
 int sum = IntStream.concat(
@@ -594,18 +594,18 @@ double doubleSum = DoubleStream.concat(
 ).sum(); // 7.0
 ```
 
-Các API này có từ Java 8, vẫn được sử dụng. Chúng cũng có ngữ nghĩa nối lazy và các quy tắc ordered/parallel/close tương ứng theo tài liệu API.
+These APIs exist since Java 8 and remain in use. They share lazy concatenation semantics and corresponding ordered/parallel/close rules per the API documentation.
 
-### 10.1. Không dùng `Stream.concat` trực tiếp cho `IntStream`
+### 10.1. Do Not Pass `IntStream` Directly to `Stream.concat`
 
-`IntStream` không phải `Stream<Integer>`. Vì vậy:
+`IntStream` is not a `Stream<Integer>`. Therefore:
 
 ```java
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 // Stream.concat(IntStream.of(1), IntStream.of(2));
 ```
 
-Nếu cả hai nguồn đều primitive, chọn `IntStream.concat`. Nếu cần đưa vào một pipeline object với `Stream<Integer>`, có thể gọi `boxed()`:
+If both sources are primitive, choose `IntStream.concat`. If they must enter an object pipeline as `Stream<Integer>`, call `boxed()`:
 
 ```java
 Stream<Integer> boxed = Stream.concat(
@@ -614,15 +614,15 @@ Stream<Integer> boxed = Stream.concat(
 );
 ```
 
-Boxing có chi phí biểu diễn riêng; ưu tiên primitive Stream khi mục tiêu là số học đơn giản.
+Boxing has its own representation overhead; prefer primitive Streams when the goal is simple arithmetic.
 
-### 10.2. Nguồn số lớn và tính kết hợp
+### 10.2. Large Numeric Sources and Associativity
 
-`IntStream.concat` không tự chứng minh phép tính `reduce` của bạn an toàn để chạy song song. Nếu callback dùng shared mutable state hoặc phép reduction không associative, tính đúng vẫn có thể bị ảnh hưởng. Lời khuyên chung: dùng `sum`, `average`, `summaryStatistics` hoặc phép reduction có hợp đồng rõ khi phù hợp.
+`IntStream.concat` does not automatically prove your `reduce` computation is safe for parallel execution. If callbacks use shared mutable state or a non-associative reduction, correctness can still break. General advice: use `sum`, `average`, `summaryStatistics`, or a well-contracted reduction when appropriate.
 
-## 11. Nối nhiều hơn hai Stream: vì sao cần cân nhắc `flatMap`?
+## 11. Concatenating More Than Two Streams: Why Consider `flatMap`?
 
-`Stream.concat` chỉ nhận **hai Stream**. Khi có ba Stream, bạn có thể lồng:
+`Stream.concat` accepts only **two Streams**. With three Streams, you can nest calls:
 
 ```java
 Stream<String> a = Stream.of("A");
@@ -633,9 +633,9 @@ Stream<String> all =
         Stream.concat(Stream.concat(a, b), c);
 ```
 
-Với ba nguồn nhỏ, code này ổn. Nhưng nếu viết vòng lặp nối một Stream mới với kết quả cũ **hàng nghìn/hàng chục nghìn lần**, cấu trúc có thể rất sâu. Javadoc `Stream.concat` cảnh báo **deep call chains** và thậm chí `StackOverflowError` khi truy cập phần tử trên một Stream được lồng `concat` quá sâu.
+With three small sources, this code is fine. However, if you write a loop concatenating a new Stream onto the previous result **thousands or tens of thousands of times**, the structure becomes very deep. The `Stream.concat` Javadoc warns of **deep call chains** and even `StackOverflowError` when accessing elements on a deeply nested `concat` Stream.
 
-**Cách thường được khuyến nghị khi có nhiều nguồn:**
+**Recommended approach when you have many sources:**
 
 ```java
 Stream<String> all = Stream.of(
@@ -650,11 +650,11 @@ List<String> result =
 // [A, B, C]
 ```
 
-Đây là Java 8-compatible code. `Stream.of(s1, s2, s3)` tạo **Stream<Stream<String>>**, rồi `flatMap(Function.identity())` làm phẳng các Stream con thành một chuỗi phần tử.
+This is Java 8-compatible code. `Stream.of(s1, s2, s3)` creates a **Stream<Stream<String>>**, and `flatMap(Function.identity())` flattens the inner Streams into a single sequence of elements.
 
-Javadoc `concat` cũng nêu `Stream.of(s1,s2,s3,s4).flatMap(s -> s)` như phương án để nối nhiều nguồn **không lồng các lần `concat`**.
+The `concat` Javadoc also cites `Stream.of(s1,s2,s3,s4).flatMap(s -> s)` as an option to combine multiple sources **without nested `concat` calls**.
 
-### 11.1. Không nhầm Stream các Stream với Stream phần tử
+### 11.1. Do Not Confuse a Stream of Streams with an Element Stream
 
 ```java
 Stream<Stream<String>> nested = Stream.of(
@@ -663,9 +663,9 @@ Stream<Stream<String>> nested = Stream.of(
 );
 ```
 
-`nested` chứa **hai đối tượng Stream**, không chứa trực tiếp hai giá trị `"A"`, `"B"`. Nếu collector `toList()` ngay, kết quả sẽ là List các Stream, không phải List<String>.
+`nested` holds **two Stream objects**, not directly the two values `"A"`, `"B"`. If you immediately collect with `toList()`, the result will be a List of Streams, not List<String>.
 
-Đúng:
+Correct:
 
 ```java
 List<String> values = Stream.of(
@@ -677,9 +677,9 @@ List<String> values = Stream.of(
 // [A, B].
 ```
 
-### 11.2. Nguồn của bạn đã là `List<List<T>>` hoặc `List<Collection<T>>`?
+### 11.2. Is Your Source Already a `List<List<T>>` or `List<Collection<T>>`?
 
-Khi các nguồn nằm sẵn trong một collection, thường không cần tạo từng Stream bằng tay:
+When sources already live inside a collection, you usually do not need to create individual Streams by hand:
 
 ```java
 List<List<String>> groups = Arrays.asList(
@@ -695,29 +695,29 @@ List<String> flattened = groups.stream()
 // [a, b, c, d, e].
 ```
 
-Lúc này `flatMap` là đúng mô hình: **mỗi List trong groups là một nguồn con**, và ta ghép phần tử của các nguồn đó theo thứ tự các nhóm. Với `groups` là List ordered và mỗi nhóm ordered, pipeline sequential cho kết quả có thứ tự rõ ràng.
+Here `flatMap` matches the model: **each List in groups is a sub-source**, and we concatenate elements from those sources in group order. When `groups` is an ordered List and each group is ordered, a sequential pipeline gives cleanly ordered results.
 
-### 11.3. Dùng `concat` hay `flatMap`?
+### 11.3. Use `concat` or `flatMap`?
 
-| Tình huống | Cách phù hợp thường gặp |
+| Scenario | Common suitable approach |
 | --- | --- |
-| Có đúng hai Stream rõ ràng | `Stream.concat(a, b)` — đơn giản, trực tiếp |
-| Có ba nguồn nhỏ, cố định | Lồng một vài `concat` hoặc `Stream.of(...).flatMap(...)` |
-| Có rất nhiều nguồn Stream | `Stream.of(streams...).flatMap(Function.identity())` hoặc nguồn chứa streams |
-| Có `List<List<T>>` | `groups.stream().flatMap(List::stream)` |
-| Nối primitive streams | `IntStream/LongStream/DoubleStream.concat` hoặc `flatMapToInt` tương ứng |
-| Muốn gộp bản ghi theo khóa, sort hoặc loại trùng | Chỉ `concat` không đủ; thêm operation phù hợp |
-| Nguồn gắn với tài nguyên I/O | Thiết kế close/ownership rõ ràng trước khi chọn biểu thức |
+| Exactly two clear Streams | `Stream.concat(a, b)` — simple, direct |
+| Three small, fixed sources | A couple nested `concat` calls or `Stream.of(...).flatMap(...)` |
+| Many Stream sources | `Stream.of(streams...).flatMap(Function.identity())` or a source supplying streams |
+| Have `List<List<T>>` | `groups.stream().flatMap(List::stream)` |
+| Concatenating primitive streams | `IntStream/LongStream/DoubleStream.concat` or corresponding `flatMapToInt` |
+| Want to merge records by key, sort, or deduplicate | `concat` alone is insufficient; add suitable operations |
+| Sources backed by I/O resources | Design explicit close/ownership before choosing an expression |
 
-Không có quy tắc “flatMap luôn nhanh hơn concat” hoặc ngược lại. Với đúng hai nguồn, `concat` ngắn gọn và có cơ hội tối ưu size. Với nhiều nguồn động, tránh cây lồng sâu thường là lý do kiến trúc quan trọng hơn microbenchmark.
+There is no rule that "flatMap is always faster than concat" or vice versa. With exactly two sources, `concat` is concise and has size-optimization opportunities. With many dynamic sources, avoiding deeply nested chains is an architectural reason more important than microbenchmarks.
 
-## 12. Đóng Stream kết quả và cả hai nguồn
+## 12. Closing the Resulting Stream and Both Sources
 
-Đây là một trong những hành vi quan trọng của `concat` được ghi rõ trong Javadoc:
+This is one of the key behaviors of `concat` explicitly documented in the Javadoc:
 
-> Khi Stream kết quả được đóng, close handlers của **cả hai Stream đầu vào** được gọi.
+> When the resulting stream is closed, the close handlers of **both input streams** are invoked.
 
-Ví dụ:
+Example:
 
 ```java
 Stream<String> left = Stream.of("A")
@@ -730,12 +730,12 @@ try (Stream<String> joined = Stream.concat(left, right)) {
     System.out.println(
             joined.collect(Collectors.joining(",")));
 }
-// Đóng joined sẽ kích hoạt handlers của left và right.
+// Closing joined will trigger handlers of both left and right.
 ```
 
-Đây là đoạn minh họa cơ chế đóng; nếu cần một stdout tuyệt đối ổn định, đừng phụ thuộc một thứ tự log close handlers không được bạn xác nhận bằng chính hợp đồng API. Ở chương trình chạy độc lập của bài, việc kiểm tra close được làm bằng cách thu thập các nhãn rồi sắp xếp trước khi in.
+This snippet illustrates the closing mechanism; if you need strictly deterministic stdout, do not depend on a close-handler log order unless verified against the API contract itself. In the standalone runnable program later in this lesson, close verification collects labels and sorts them before printing.
 
-### 12.1. Terminal operation không tự đóng Stream
+### 12.1. A Terminal Operation Does Not Automatically Close the Stream
 
 ```java
 Stream<String> left = Stream.of("A")
@@ -745,37 +745,37 @@ Stream<String> joined =
         Stream.concat(left, Stream.of("B"));
 
 long count = joined.count(); // 2
-// Handler "closed" không tự chạy chỉ vì count() hoàn tất.
+// The "closed" handler does not automatically run just because count() finished.
 
-joined.close(); // Đây mới là thao tác close.
+joined.close(); // This is the actual close operation.
 ```
 
-`close()` khác với terminal operation như `count()` hay `collect()`. Việc đã đọc hết các phần tử không tự tương đương `close()`. Với các nguồn Collection/array thông thường, thường không cần close để giải phóng tài nguyên hệ thống; với file/socket/IO, phải có chính sách close rõ ràng.
+`close()` is distinct from terminal operations like `count()` or `collect()`. Having read all elements is not automatically equivalent to `close()`. With ordinary Collection/array sources, closing is usually unnecessary to release OS resources; with files/sockets/I/O, an explicit close policy is required.
 
-### 12.2. `onClose` để đăng ký cleanup
+### 12.2. `onClose` for Registering Cleanup
 
-`BaseStream.onClose(Runnable)` đăng ký một handler chạy khi Stream được đóng. Đây là API lifecycle, không phải một intermediate operation xử lý từng phần tử.
+`BaseStream.onClose(Runnable)` registers a handler that runs when the Stream is closed. This is a lifecycle API, not a per-element intermediate operation.
 
 ```java
 Stream<String> s = Stream.of("A")
         .onClose(() -> releaseSomeResource());
 ```
 
-`releaseSomeResource()` ở đây là phương thức **giả định của ứng dụng**, không thuộc Java SE; đoạn code chỉ minh họa ý nghĩa của `onClose`. Handler sẽ được gọi khi Stream được đóng, không phải mỗi lần một phần tử được duyệt.
+`releaseSomeResource()` here is a **hypothetical application method**, not part of Java SE; the snippet only illustrates the meaning of `onClose`. The handler runs when the Stream is closed, not once per traversed element.
 
-Đừng dùng `onClose` để thay thế `map`/`forEach`, hoặc kỳ vọng nó tự chạy sau mỗi terminal.
+Do not use `onClose` in place of `map`/`forEach`, or expect it to run automatically after every terminal operation.
 
-### 12.3. Exception khi đóng nhiều nguồn
+### 12.3. Exceptions When Closing Multiple Sources
 
-Một close handler có thể ném exception. API Stream định nghĩa việc các close handlers liên quan vẫn được xem xét; ngoại lệ đầu tiên có thể được ném và các ngoại lệ khác được thêm dưới dạng suppressed theo hợp đồng thích hợp. Không nuốt exception đóng tài nguyên một cách im lặng trong mã xử lý file.
+A close handler may throw an exception. The Stream API ensures all relevant close handlers are still executed; the first exception can be thrown and subsequent exceptions added as suppressed exceptions per contract. Do not silently swallow resource-closing exceptions in file-processing code.
 
-Với I/O, `try-with-resources` giúp quản lý việc đóng ngay cả khi terminal operation ném lỗi trong lúc duyệt. Khi cần xử lý lỗi I/O và lỗi cleanup, xem cả suppressed exceptions để không mất thông tin chẩn đoán.
+With I/O, `try-with-resources` ensures closing even when a terminal operation throws during traversal. When handling both I/O and cleanup failures, inspect suppressed exceptions as well so diagnostic details are not lost.
 
-## 13. Nối hai nguồn file: quản lý tài nguyên đúng cách
+## 13. Concatenating Two File Sources: Proper Resource Management
 
-Một tình huống phổ biến là nối các dòng từ hai file. `Files.lines(path)` trả `Stream<String>` gắn với tài nguyên I/O, nên phải đóng sau sử dụng.
+A common scenario is concatenating lines from two files. `Files.lines(path)` returns a `Stream<String>` backed by an I/O resource, so it must be closed after use.
 
-Ví dụ method Java 8-compatible:
+Java 8-compatible method example:
 
 ```java
 import java.io.IOException;
@@ -800,25 +800,25 @@ static List<String> readBoth(Path first, Path second)
 }
 ```
 
-Đây là **một method minh họa trong một lớp**, không phải file chạy độc lập. Các nguồn `a` và `b` được quản lý bằng `try-with-resources`, và `combined` cũng đóng trong cùng scope. Khi gọi `combined.close()`, các close handlers của hai input streams được gọi; việc đóng lại trực tiếp `b`/`a` theo `try-with-resources` là idempotent theo hợp đồng `BaseStream.close()`.
+This is **an illustrative method inside a class**, not a standalone runnable file. Sources `a` and `b` are managed with `try-with-resources`, and `combined` also closes in the same scope. When `combined.close()` runs, the close handlers of both input streams are called; closing `b`/`a` again via `try-with-resources` is idempotent per the `BaseStream.close()` contract.
 
-Việc khai báo nguồn trong danh sách resource bảo đảm nếu **mở file thứ hai thất bại**, resource đầu tiên đã mở vẫn được đóng theo quy tắc `try-with-resources`. Đây là lý do an toàn hơn so với tạo hai `Files.lines` bên trong biểu thức `Stream.concat(...)` mà không quản lý tình huống khởi tạo một nửa:
+Declaring the sources in the resource list guarantees that if **opening the second file fails**, the already-opened first resource is still closed per `try-with-resources` rules. This is safer than creating two `Files.lines` calls inline inside `Stream.concat(...)` without handling partial initialization:
 
 ```java
-// Không khuyến nghị khi cả hai factory mở tài nguyên:
+// Not recommended when both factories open resources:
 // Stream<String> both = Stream.concat(
 //         Files.lines(first), Files.lines(second));
 ```
 
-Nếu `Files.lines(second)` ném exception sau khi nguồn thứ nhất đã mở, bạn có thể không có biến sở hữu nguồn thứ nhất để cleanup đúng cách. Hãy dùng scope resource rõ ràng như ví dụ trước.
+If `Files.lines(second)` throws an exception after the first source was opened, you may lack a variable owning the first source for proper cleanup. Use explicit resource scoping as in the prior example.
 
-### 13.1. `concat` không đồng nghĩa đọc hết file đầu rồi mới mở file sau
+### 13.1. `concat` Does Not Mean Reading File A Completely Before Opening File B
 
-`Files.lines` có thể mở tài nguyên khi factory được gọi; cả hai factory `a` và `b` được thực hiện **trước** khi `concat` và terminal duyệt các dòng. Điều bảo đảm là **sequence logic** của phần tử đầu ra khi hai nguồn ordered: dòng từ file A trước dòng từ file B.
+`Files.lines` may open the resource when the factory is called; both factories `a` and `b` run **before** `concat` and before the terminal traverses lines. What is guaranteed is the **logical sequence** of output elements when both sources are ordered: lines from file A precede lines from file B.
 
-Nếu cần “đọc file A, đóng A hoàn toàn rồi **mới mở** file B”, hãy thiết kế logic nguồn tuần tự khác, không mặc định `Stream.concat(Files.lines(a),Files.lines(b))` có trình tự mở/đóng như vậy.
+If you need "read file A, close A completely, and **only then open** file B," design sequential source logic separately instead of assuming `Stream.concat(Files.lines(a),Files.lines(b))` has that open/close sequence.
 
-### 13.2. Dừng sớm không miễn trừ trách nhiệm close
+### 13.2. Stopping Early Does Not Exempt You from Closing
 
 ```java
 try (Stream<String> a = Files.lines(first);
@@ -830,13 +830,13 @@ try (Stream<String> a = Files.lines(first);
 }
 ```
 
-Đoạn này minh họa trong một method có `Path first, second` và xử lý `IOException` phù hợp. `findFirst()` có thể kết thúc trước khi đọc hết hai file, nhưng cả hai nguồn đã mở vẫn cần đóng.
+This snippet illustrates code inside a method with `Path first, second` and proper `IOException` handling. `findFirst()` may terminate before reading both files completely, yet both opened sources still need to be closed.
 
-Lưu ý kiểu ký tự: nếu không truyền `StandardCharsets.UTF_8`, overload `Files.lines(Path)` hiện đại dùng UTF-8 theo API. Khi hệ thống có encoding khác, chỉ định charset đúng hợp đồng dữ liệu.
+Note on character encoding: if `StandardCharsets.UTF_8` is omitted, the modern `Files.lines(Path)` overload defaults to UTF-8 per API. When systems use another encoding, specify the charset matching the data contract.
 
-## 14. Nối nhiều nguồn có thứ tự: ví dụ ứng dụng nghiệp vụ
+## 14. Concatenating Ordered Sources: Business Use-Case Examples
 
-### 14.1. Dữ liệu lịch sử trước dữ liệu hiện tại
+### 14.1. Historical Data Before Live Data
 
 ```java
 List<String> history = Arrays.asList("H1", "H2");
@@ -850,11 +850,11 @@ List<String> events = Stream.concat(
 // [H1, H2, L1, L2]
 ```
 
-Đây là *append semantics*: sự kiện lịch sử được xếp trước sự kiện hiện tại. Nhưng nó không tự kiểm tra timestamp. Nếu `live` chứa sự kiện timestamp cũ hơn `history`, `concat` vẫn nối theo thứ tự nguồn, **không tự merge theo thời gian**.
+This is *append semantics*: historical events are placed before live events. However, it does not inspect timestamps. If `live` contains an event with an older timestamp than `history`, `concat` still follows source order and **does not merge chronologically**.
 
-Nếu yêu cầu một timeline toàn cục theo timestamp, bạn phải sắp xếp hoặc dùng thuật toán merge có comparator. Việc đó có chi phí và ngữ nghĩa khác.
+If a global timeline by timestamp is required, you must sort or use a merge algorithm with a comparator. That carries different costs and semantics.
 
-### 14.2. Kết hợp dữ liệu dự phòng
+### 14.2. Combining Primary and Fallback Data
 
 ```java
 Stream<String> preferred = Stream.of("A", "B");
@@ -867,11 +867,11 @@ List<String> results = Stream.concat(
 // [A, B, C].
 ```
 
-**Không nhầm với failover:** `concat` nối **cả hai nguồn**, không có nghĩa chỉ chạy fallback nếu preferred không có kết quả. Nếu nghiệp vụ thật sự cần “nếu A rỗng thì dùng B”, bạn cần kiểm tra điều kiện và thiết kế fallback có khả năng trì hoãn mở B khi không cần.
+**Do not confuse with failover:** `concat` joins **both sources**; it does not mean "run fallback only if preferred has no results." If business logic truly needs "if A is empty then use B," check conditions explicitly and design a fallback that delays opening B when unnecessary.
 
-Có thể kết hợp `findFirst` với nguồn phụ trong một số tình huống để tránh duyệt hết B, nhưng **không bảo đảm B không được khởi tạo**, vì cả hai Stream đều được xây trước khi gọi `concat`.
+You can combine `findFirst` with a secondary source in some cases to avoid traversing B, but **that does not guarantee B is never initialized**, since both Streams are constructed before calling `concat`.
 
-### 14.3. Nối các kết quả phân trang
+### 14.3. Concatenating Paginated Results
 
 ```java
 List<String> page1 = Arrays.asList("P1-A", "P1-B");
@@ -883,21 +883,21 @@ List<String> all = Stream.concat(
 ).collect(Collectors.toList());
 ```
 
-Đối với một số lượng trang nhỏ và đã có trong bộ nhớ, `concat` phù hợp. Đối với **rất nhiều trang hoặc trang cần tải theo mạng**, nên thiết kế nguồn lazily loading/backpressure và giới hạn truy cập riêng; đừng tạo một cây `concat` sâu hoặc mở tất cả request trước khi xử lý.
+For a small number of pages already in memory, `concat` works well. For **many pages or network-loaded pages**, design a lazily loaded source with backpressure and explicit access limits; avoid deep `concat` trees or firing all requests upfront before processing.
 
-### 14.4. Nối nguồn nhưng muốn loại trùng theo khóa
+### 14.4. Concatenating Sources While Deduplicating by Key
 
-`distinct()` dùng `equals`/`hashCode` của phần tử. Nếu dữ liệu là record nghiệp vụ mà “trùng” được xác định bởi `id`, cần chiến lược đúng theo khóa. Không có tham số kiểu `distinctByKey` trong Stream API Java 8. Bạn có thể:
+`distinct()` uses element `equals`/`hashCode`. If data consists of business records where "duplicate" is defined by `id`, use an explicit key-based strategy. There is no built-in `distinctByKey` parameter in the Java 8 Stream API. You can:
 
-- Định nghĩa `equals`/`hashCode` của value object theo đúng identity nghiệp vụ nếu phù hợp.
-- Dùng một collector tạo `Map<Id,Record>` với merge policy rõ ràng.
-- Dùng bước nhóm hoặc giải quyết xung đột theo id tường minh.
+- Define `equals`/`hashCode` on a value object to reflect true business identity when appropriate.
+- Use a collector building a `Map<Id,Record>` with an explicit merge policy.
+- Use an explicit grouping or conflict-resolution step by id.
 
-Đừng sửa `equals` của một domain entity chỉ để một đoạn `concat(...).distinct()` có kết quả mong muốn khi điều đó mâu thuẫn với ngữ nghĩa toàn hệ thống.
+Do not alter a domain entity's `equals` just to make one `concat(...).distinct()` snippet behave as desired when doing so conflicts with system-wide semantics.
 
-## 15. Thời điểm tiêu thụ và lỗi reuse Stream
+## 15. Consumption Timing and Stream Reuse Errors
 
-Một Stream không phải Collection tái duyệt được. Sau khi đưa input stream vào `Stream.concat(a,b)`, các input streams đã tham gia vào một pipeline mới, vì vậy không được dùng chúng lại như hai nguồn độc lập.
+A Stream is not a re-iterable Collection. Once input streams are passed into `Stream.concat(a,b)`, those input streams have joined a new pipeline, so they must not be used again as independent sources.
 
 ```java
 Stream<String> a = Stream.of("A", "B");
@@ -906,14 +906,14 @@ Stream<String> b = Stream.of("C");
 Stream<String> combined = Stream.concat(a, b);
 long count = combined.count(); // 3
 
-// KHÔNG HỢP LỆ theo nguyên tắc single-use:
+// INVALID under the single-use principle:
 // long again = a.count();
 // long twice = combined.count();
 ```
 
-Một implementation thường phát hiện reuse và ném `IllegalStateException`, nhưng API không hứa mọi dạng reuse sai đều được phát hiện theo một cách nhất quán. Không dùng thành công tình cờ của một lời gọi lại làm bằng chứng code đúng.
+An implementation typically detects reuse and throws `IllegalStateException`, though the API does not guarantee all forms of misuse are detected uniformly. Do not treat an incidental successful call as proof the code is valid.
 
-Nếu muốn hai phép tính độc lập từ hai Collections, hãy **tạo Stream mới mỗi lần**:
+If you need two independent computations from two Collections, **create fresh Streams each time**:
 
 ```java
 List<String> a = Arrays.asList("A", "B");
@@ -925,24 +925,24 @@ List<String> copy = Stream.concat(a.stream(), b.stream())
         .collect(Collectors.toList());
 ```
 
-Ở đây `a.stream()` và `b.stream()` được gọi lại, tạo **Stream mới** từ collection nguồn (khi collection còn ở trạng thái phù hợp).
+Here `a.stream()` and `b.stream()` are called again, producing **fresh Streams** from the source collections (assuming the collections remain in a valid state).
 
-## 16. Stream vô hạn khi nối: một bẫy logic
+## 16. Infinite Streams When Concatenating: A Logic Trap
 
-Một nguồn Stream có thể vô hạn, ví dụ `Stream.iterate` hoặc `Stream.generate`. Với nối logic A trước B, nếu A vô hạn và không bị giới hạn, những phép duyệt ordered sequential thông thường sẽ không bao giờ đi đến phần tử B:
+A Stream source can be infinite, such as `Stream.iterate` or `Stream.generate`. With logical A-before-B ordering, if A is infinite and unbounded, ordinary ordered sequential traversals will never reach B's elements:
 
 ```java
 Stream<Long> infinite = Stream.iterate(0L, n -> n + 1);
 Stream<Long> finite = Stream.of(100L, 200L);
 
-// KHÔNG CHẠY collect() không giới hạn trên dòng sau:
+// DO NOT RUN unbounded collect() on the following line:
 // Stream.concat(infinite, finite)
 //       .collect(Collectors.toList());
 ```
 
-Vì đầu vào A không bao giờ kết thúc, terminal muốn thu mọi phần tử sẽ không thể hoàn tất bình thường.
+Because input A never ends, a terminal wanting all elements cannot complete normally.
 
-### 16.1. Giới hạn riêng nhánh A trước khi nối
+### 16.1. Limit Branch A Before Concatenating
 
 ```java
 List<Long> values = Stream.concat(
@@ -953,9 +953,9 @@ List<Long> values = Stream.concat(
 // [0, 1, 2, 100, 200].
 ```
 
-`limit(3)` trong **nhánh A** làm A hữu hạn, vì vậy Stream kết quả có thể đi tới B.
+`limit(3)` on **branch A** makes A finite, allowing the resulting Stream to reach B.
 
-### 16.2. `limit` sau concat khác `limit` trên nhánh A
+### 16.2. `limit` After concat Differs from `limit` on Branch A
 
 ```java
 List<Long> first = Stream.concat(
@@ -966,91 +966,91 @@ List<Long> first = Stream.concat(
 // [0, 1, 2].
 ```
 
-Ở đây `limit(3)` áp dụng lên **Stream kết quả**, vì vậy chỉ có ba phần tử đầu A, B không xuất hiện. Cả hai ví dụ kết thúc, nhưng ý nghĩa nghiệp vụ khác nhau.
+Here `limit(3)` applies to the **resulting Stream**, so only the first three elements of A appear and B is never reached. Both examples terminate, yet their business meanings differ.
 
-Cần xác định bạn muốn **lấy N phần tử của toàn bộ nguồn nối** hay **lấy N phần tử từ một nguồn rồi tiếp tục nguồn sau**. Không hoán đổi vị trí `limit` tùy tiện.
+Determine whether you want **N elements from the entire concatenated source** or **N elements from the first source followed by the second**. Never swap `limit` placement casually.
 
-## 17. `concat`, `flatMap`, `reduce` và `collect` khác nhau thế nào?
+## 17. How Do `concat`, `flatMap`, `reduce`, and `collect` Differ?
 
-| Công cụ | Hình dung | Khi nên dùng |
+| Tool | Mental model | When to use |
 | --- | --- | --- |
-| `Stream.concat(a,b)` | Nối hai Stream thành một sequence | Có đúng hai Stream, muốn giữ thứ tự logic A rồi B |
-| `Stream.of(s1,s2,...).flatMap(identity)` | Làm phẳng Stream các Stream | Nhiều nguồn, tránh nối sâu |
-| `groups.stream().flatMap(Collection::stream)` | Làm phẳng Collection của các Collection | Nguồn nhiều nhóm đã lưu trong Collection |
-| `collect(Collectors.toList())` | Đưa Stream vào List kết quả | Cần lưu trữ kết quả |
-| `collect(Collectors.joining(...))` | Nối các chuỗi phần tử thành một String | Đầu ra là một chuỗi văn bản |
-| `reduce(...)` | Gộp nhiều phần tử thành một giá trị bằng phép kết hợp | Tổng, tích, các phép aggregate phù hợp |
-| `sorted(comparator)` | Sắp xếp phần tử | Cần thứ tự theo khóa/comparator |
-| `distinct()` | Bỏ các phần tử trùng theo equality | Cần unique elements |
-| `flatMap` có mapper sinh Stream mới | Một phần tử nguồn có thể tạo nhiều phần tử đầu ra | Quan hệ một-nhiều |
+| `Stream.concat(a,b)` | Joins two Streams into one sequence | Exactly two Streams, wanting logical order A then B |
+| `Stream.of(s1,s2,...).flatMap(identity)` | Flattens a Stream of Streams | Many sources, avoiding deep nesting |
+| `groups.stream().flatMap(Collection::stream)` | Flattens a Collection of Collections | Multiple groups already stored in a Collection |
+| `collect(Collectors.toList())` | Materializes Stream into a result List | Need stored results |
+| `collect(Collectors.joining(...))` | Joins string elements into one String | Output is a single text string |
+| `reduce(...)` | Combines elements into one value via associative op | Sums, products, suitable aggregations |
+| `sorted(comparator)` | Sorts elements | Need ordering by key/comparator |
+| `distinct()` | Removes duplicate elements by equality | Need unique elements |
+| `flatMap` with mapper yielding a Stream | One source element can emit multiple output elements | One-to-many expansion |
 
-Một nhầm lẫn phổ biến là dùng `concat` khi thực chất cần **join** hai tập dữ liệu theo khóa. `concat` chỉ xếp các phần tử thành một chuỗi; không ghép cặp, không tra cứu theo key và không hợp nhất các trường.
+A common mistake is using `concat` when you actually need to **join** two datasets by key. `concat` merely lines elements up in sequence; it does not pair items, look up by key, or merge fields.
 
-## 18. Những lỗi thường gặp và cách sửa
+## 18. Common Mistakes and Fixes
 
-### Lỗi 1: Tưởng `concat` tạo List mới ngay
+### Mistake 1: Thinking `concat` Immediately Creates a New List
 
-`Stream.concat` trả `Stream<T>`, không phải `List<T>`. Khi cần danh sách, dùng terminal `collect(Collectors.toList())` hoặc `toList()` trên JDK hỗ trợ.
+`Stream.concat` returns `Stream<T>`, not `List<T>`. When a list is needed, use a terminal `collect(Collectors.toList())` or `toList()` on supported JDKs.
 
-### Lỗi 2: Nghĩ `concat` tự loại trùng hoặc sắp xếp
+### Mistake 2: Assuming `concat` Deduplicates or Sorts Automatically
 
-Nó nối hai sequences. Nếu muốn unique/sorted, phải thêm `distinct` hoặc `sorted` đúng ngữ nghĩa. Việc thêm stage có thể tăng chi phí và làm mất ưu điểm duyệt lười.
+It joins two sequences. If uniqueness or sorting is needed, add `distinct` or `sorted` according to semantics. Adding those stages can increase cost and forfeit lazy streaming benefits.
 
-### Lỗi 3: Dùng `Stream.of(a,b)` với hai Stream rồi quên `flatMap`
+### Mistake 3: Using `Stream.of(a,b)` with Two Streams and Forgetting `flatMap`
 
-`Stream.of(a,b)` tạo `Stream<Stream<T>>`, không phải `Stream<T>`. Dùng `Stream.concat(a,b)` hoặc `Stream.of(a,b).flatMap(Function.identity())`.
+`Stream.of(a,b)` creates `Stream<Stream<T>>`, not `Stream<T>`. Use `Stream.concat(a,b)` or `Stream.of(a,b).flatMap(Function.identity())`.
 
-### Lỗi 4: Nối hàng nghìn Stream bằng một chuỗi `concat` lồng sâu
+### Mistake 4: Concatenating Thousands of Streams via a Deeply Nested `concat` Chain
 
-Javadoc cảnh báo call chains sâu và nguy cơ `StackOverflowError`. Với rất nhiều nguồn, dùng Stream các Stream + `flatMap` hoặc thiết kế nguồn phù hợp để tránh cấu trúc lồng sâu.
+The Javadoc warns of deep call chains and `StackOverflowError` risk. For very many sources, use a Stream of Streams + `flatMap` or a suitable source design to avoid deep nesting.
 
-### Lỗi 5: Đổi nguồn sau `concat` rồi đòi kết quả luôn cập nhật
+### Mistake 5: Mutating the Source After `concat` and Expecting Updated Results
 
-`concat` binds input streams to sources. Không dựa vào sửa collection sau khi nối như một cách cập nhật Stream kết quả; chuẩn bị dữ liệu rồi tạo pipeline, hoặc thiết kế nguồn có hợp đồng cập nhật rõ.
+`concat` binds input streams to sources. Do not rely on mutating collections after concatenation as a way to update the resulting Stream; prepare data before creating the pipeline, or design a source with an explicit update contract.
 
-### Lỗi 6: Cho rằng `concat` luôn sequential
+### Mistake 6: Assuming `concat` Is Always Sequential
 
-Nếu **một** đầu vào parallel, kết quả parallel. Kiểm tra `isParallel()` khi quan trọng; đổi mode của Stream kết quả nếu cần. Không dùng mode như bằng chứng số thread.
+If **either** input is parallel, the result is parallel. Check `isParallel()` when it matters; switch mode on the resulting Stream if needed. Never treat mode as proof of thread count.
 
-### Lỗi 7: Tin rằng parallel `forEach` giữ thứ tự A trước B trong log
+### Mistake 7: Believing Parallel `forEach` Preserves A-Before-B Order in Logs
 
-Với parallel execution, `forEach` không giữ encounter order. Dùng `forEachOrdered` nếu side effect cần thứ tự; hoặc tập trung kết quả qua ordered collector.
+Under parallel execution, `forEach` does not preserve encounter order. Use `forEachOrdered` if side effects require order, or gather results with an ordered collector.
 
-### Lỗi 8: Chỉ có một input stream null nên coi như rỗng
+### Mistake 8: Passing a Null Input Stream Expecting It to Act as Empty
 
-`null` không phải `Stream.empty()`. Không truyền null cho `concat`; quyết định rõ chính sách khi không có nguồn.
+`null` is not `Stream.empty()`. Never pass null to `concat`; define an explicit policy when a source is absent.
 
-### Lỗi 9: Dùng lại Stream đầu vào hoặc Stream đã nối
+### Mistake 9: Reusing Input Streams or the Concatenated Stream
 
-Stream single-use. Sau khi dựng phép nối, không tiếp tục tiêu thụ hai Stream đầu vào như các pipeline riêng. Tạo Stream mới khi cần một lần tính khác.
+Streams are single-use. Once inputs are passed into concatenation, do not continue consuming the two input Streams as separate pipelines. Create fresh Streams when another computation is needed.
 
-### Lỗi 10: Tưởng terminal tự gọi `close()`
+### Mistake 10: Assuming Terminal Operations Call `close()` Automatically
 
-`count`, `collect`, `findFirst` không tự thay thế `close`. Khi nguồn gắn với file/socket/I/O, dùng `try-with-resources` và quản lý nguồn ngay cả khi short-circuit.
+`count`, `collect`, and `findFirst` do not replace `close`. When sources are backed by files/sockets/I/O, use `try-with-resources` and manage resources even on short-circuit.
 
-### Lỗi 11: Đóng Stream kết quả rồi vẫn cần dùng đầu vào
+### Mistake 11: Closing the Resulting Stream While Expecting Inputs to Stay Open
 
-Đóng Stream kết quả sẽ gọi close handlers của cả hai input streams. Không chia sẻ input stream có tài nguyên giữa nhiều chủ sở hữu mà không xác định rõ lifecycle.
+Closing the resulting Stream invokes close handlers of both input streams. Do not share resource-backed input streams across multiple owners without defining clear lifecycle ownership.
 
-### Lỗi 12: Dùng `concat` cho nguồn vô hạn A nhưng muốn đi tới B
+### Mistake 12: Using `concat` with an Infinite Source A While Expecting to Reach B
 
-Nếu A vô hạn, phép duyệt ordered sequential không có điểm chuyển sang B khi không cắt A. Đặt `limit` vào nhánh A theo ý nghĩa nghiệp vụ.
+If A is infinite, ordered sequential traversal never reaches B unless A is bounded. Put `limit` on branch A according to business meaning.
 
-### Lỗi 13: Cho rằng `peek` sẽ luôn chạy đủ trong `concat(...).count()`
+### Mistake 13: Expecting `peek` to Always Run Completely in `concat(...).count()`
 
-`count` có thể dùng metadata kích thước để tối ưu. Side effects trong intermediate stages không phải hợp đồng kiểm toán/logging.
+`count` can use size metadata to optimize. Side effects inside intermediate stages are not a reliable auditing/logging contract.
 
-### Lỗi 14: Đọc file B “chỉ khi cần” nhưng tạo `Files.lines(B)` ngay
+### Mistake 14: Trying to Read File B "Only When Needed" While Creating `Files.lines(B)` Upfront
 
-`Files.lines` có thể mở resource khi factory được gọi, mặc dù dữ liệu chưa được duyệt. `concat` nhận cả hai Stream đã được tạo. Nếu mục tiêu là trì hoãn **mở** B, thiết kế resource supplier/lazy source rõ ràng thay vì chỉ trông đợi terminal short-circuit.
+`Files.lines` can open the resource when the factory is invoked, even before data is traversed. `concat` receives two already-created Streams. If the goal is deferring **opening** B, design an explicit resource supplier/lazy source instead of relying solely on terminal short-circuiting.
 
-### Lỗi 15: Chuyển `IntStream` trực tiếp vào `Stream.concat`
+### Mistake 15: Passing `IntStream` Directly to `Stream.concat`
 
-Primitive streams dùng `IntStream.concat`, `LongStream.concat` hoặc `DoubleStream.concat`. Nếu cần object Stream, có thể `boxed()`.
+Primitive streams use `IntStream.concat`, `LongStream.concat`, or `DoubleStream.concat`. If an object Stream is needed, call `boxed()`.
 
-## 19. Chương trình Java hoàn chỉnh: nối nguồn, ngữ nghĩa và lifecycle
+## 19. Complete Java Program: Concatenating Sources, Semantics, and Lifecycle
 
-Tạo file **`ConcatSourcesDemo.java`**. Chương trình chỉ dùng API có từ Java 8, biên dịch/chạy với JDK 17+ và **không phụ thuộc scheduling của parallel workers** để xác định stdout.
+Create file **`ConcatSourcesDemo.java`**. The program uses only Java 8 APIs, compiles/runs with JDK 17+, and **does not depend on parallel worker scheduling** for deterministic stdout.
 
 ```java
 import java.util.ArrayList;
@@ -1152,14 +1152,14 @@ public class ConcatSourcesDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac ConcatSourcesDemo.java
 java ConcatSourcesDemo
 ```
 
-**Stdout của chương trình:**
+**Program stdout:**
 
 ```text
 Basic: [A, B, C, D]
@@ -1180,43 +1180,43 @@ Close events: [left, right]
 Count: 3
 ```
 
-### Giải thích chương trình
+### Program Explanation
 
-1. **Basic**: nối hai ordered List sources thành `[A,B,C,D]`.
-2. **Parallel mode**: input trái ở parallel mode nên Stream kết quả có `isParallel() == true`.
-3. **Parallel ordered**: kết quả collector vẫn giữ encounter order của hai List; không ghi log từ callback của parallel pipeline.
-4. **Pipeline creation**: chỉ tạo `Stream.concat` và đăng ký mapper; không có log `left map` hoặc `right map` trước dòng `Before terminal`.
-5. **Short-circuit**: `limit(2)` trên Stream ordered sequential chỉ cần hai phần tử từ nhánh trái; mapper nhánh phải không tham gia lấy phần tử kết quả.
-6. **Unique**: `distinct` sau nối bỏ duplicate và giữ lần xuất hiện đầu trên ordered stream.
-7. **Many sources**: `Stream.of(streams...).flatMap(Function.identity())` làm phẳng ba nguồn theo thứ tự L, M, R mà không cần cây `concat` lồng.
-8. **Primitive sum**: `IntStream.concat` giữ primitive pipeline, tổng 1+2+3+4 = 10.
-9. **First value**: `findFirst` lấy X từ đầu nguồn trái trong sequence ordered.
-10. **Lifecycle**: `count()` hoàn tất nhưng chưa kích hoạt close handlers; `events.size() == 0` trước khi kết thúc `try-with-resources`.
-11. **Close both**: khi kết thúc `try`, `combined.close()` gọi close handlers của cả left/right. Ta sắp xếp các nhãn trước khi in để **không đưa ra giả định về thứ tự thực hiện handler** khi mục tiêu test chỉ là kiểm tra cả hai được gọi.
-12. **Count**: `count()` trên nguồn khác trả 3; chương trình không dựa vào callback side effect được gọi.
+1. **Basic**: concatenates two ordered List sources into `[A,B,C,D]`.
+2. **Parallel mode**: left input is in parallel mode so the resulting Stream has `isParallel() == true`.
+3. **Parallel ordered**: the collector result still preserves the encounter order of both Lists; no logs are emitted from callbacks in parallel pipelines.
+4. **Pipeline creation**: merely creates `Stream.concat` and registers mappers; no `left map` or `right map` log appears before `Before terminal`.
+5. **Short-circuit**: `limit(2)` on an ordered sequential Stream needs only two elements from the left branch; the right branch's mapper does not participate in fetching result elements.
+6. **Unique**: `distinct` after concatenation removes duplicates and keeps the first occurrence on an ordered stream.
+7. **Many sources**: `Stream.of(streams...).flatMap(Function.identity())` flattens three sources in order L, M, R without nested `concat` trees.
+8. **Primitive sum**: `IntStream.concat` stays in a primitive pipeline, summing 1+2+3+4 = 10.
+9. **First value**: `findFirst` takes X from the start of the left source in the ordered sequence.
+10. **Lifecycle**: `count()` finishes without firing close handlers; `events.size() == 0` before leaving `try-with-resources`.
+11. **Close both**: on exiting `try`, `combined.close()` invokes close handlers for both left and right. We sort the labels before printing so **we make no assumption about handler execution order** when the test only verifies both were invoked.
+12. **Count**: `count()` on another source returns 3; the program does not rely on side-effect callbacks being called.
 
-**Lưu ý QA:** ví dụ không cố in thứ tự `parallel forEach`, tên thread hay thông số thời gian, vì các giá trị đó không được Java Stream API cam kết cố định. Các ví dụ lỗi biên dịch và nguồn vô hạn ở mục khác đã được tách riêng và không nằm trong file chạy này.
+**QA note:** the example avoids printing `parallel forEach` order, thread names, or timings, as those values are not fixed by the Java Stream API. Compile-error and infinite-source examples from earlier sections are kept separate and excluded from this runnable file.
 
-## 20. Kiểm thử khi dùng `concat` trong production
+## 20. Testing When Using `concat` in Production
 
-### 20.1. Kiểm thử thứ tự và giá trị
+### 20.1. Testing Order and Values
 
-Đặt test cho các ca:
+Write tests for these cases:
 
-- A có phần tử, B có phần tử.
-- A rỗng, B có phần tử.
-- A có phần tử, B rỗng.
-- Cả hai rỗng.
-- Trùng phần tử giữa A và B.
-- Một nguồn có null nếu hợp đồng cho phép.
-- Hai nguồn có encounter order và một nguồn unordered.
-- Nguồn có nhiều phần tử và pipeline có short-circuit.
+- A has elements, B has elements.
+- A is empty, B has elements.
+- A has elements, B is empty.
+- Both are empty.
+- Overlapping elements between A and B.
+- A source containing null if allowed by contract.
+- Two sources with encounter order, and one unordered source.
+- Sources with many elements and a short-circuiting pipeline.
 
-Chỉ kiểm tra thứ tự khi **nguồn và operation đều hứa encounter order**. Nếu nguồn là `HashSet` không ordered, test so sánh tập hợp hoặc sắp xếp đầu ra trước khi so sánh.
+Assert order only when **both sources and operations promise encounter order**. If a source is an unordered `HashSet`, tests should compare sets or sort outputs before comparing.
 
-### 20.2. Kiểm thử mode nhưng không test số thread
+### 20.2. Testing Mode Without Testing Thread Count
 
-Nếu nghiệp vụ cần xác minh mode:
+If business logic needs to verify mode:
 
 ```java
 boolean p = Stream.concat(
@@ -1224,19 +1224,19 @@ boolean p = Stream.concat(
 ).isParallel(); // true
 ```
 
-Không assert “đúng 4 worker” hay “mapper chạy trên ForkJoinPool nào”, vì đó không phải hợp đồng ổn định của phép nối.
+Do not assert "exactly 4 workers" or "which ForkJoinPool runs the mapper," as those are not stable contracts of concatenation.
 
-### 20.3. Kiểm thử close ở cả hai nguồn
+### 20.3. Testing Close on Both Sources
 
-Dùng `onClose` hoặc fake closeable resources để assert khi **Stream kết quả được đóng**, cleanup của cả hai nguồn đã xảy ra. Test lỗi trong terminal và lỗi đóng nguồn riêng biệt. Không chỉ test terminal success rồi nghĩ rằng mọi tài nguyên đều đã được cleanup.
+Use `onClose` or fake closeable resources to assert that when the **resulting Stream is closed**, cleanup of both sources occurs. Test terminal errors and resource-close errors separately. Never test only the happy-path terminal and assume all resources were cleaned up.
 
-### 20.4. Kiểm thử không reuse
+### 20.4. Testing Non-Reuse
 
-Nếu API trả một Stream kết quả cho caller, hãy ghi rõ **caller sở hữu và tiêu thụ/đóng Stream**. Đừng đồng thời chia sẻ hai input streams ra bên ngoài để những phần khác của ứng dụng tiêu thụ lần nữa. Nếu cần reuse dữ liệu, truyền Collections, arrays, hoặc một `Supplier<Stream<T>>` có khả năng tạo nguồn mới theo hợp đồng.
+If an API returns a concatenated Stream to a caller, explicitly document that **the caller owns, consumes, and closes the Stream**. Never simultaneously expose the two input streams externally for other parts of the application to consume again. If data reuse is needed, pass Collections, arrays, or a `Supplier<Stream<T>>` contracted to produce fresh sources.
 
-### 20.5. Kiểm thử số nguồn và khả năng mở rộng
+### 20.5. Testing Source Count and Scalability
 
-Với đúng hai nguồn nhỏ, `concat` đơn giản. Với hàng nghìn nguồn, test độ sâu cấu trúc, thời gian mở resources, mức bộ nhớ và khả năng hủy/đóng. Tránh viết code:
+For two small sources, `concat` is simple. With thousands of sources, test chain depth, resource open duration, memory footprint, and cancellation/closing. Avoid writing:
 
 ```java
 Stream<T> result = Stream.empty();
@@ -1245,76 +1245,76 @@ for (Stream<T> next : sources) {
 }
 ```
 
-Đây là **mã minh họa generic trong ngữ cảnh `sources` có sẵn**, không phải file chạy độc lập. Nó tạo một chain nối ngày càng sâu. Nếu danh sách nguồn lớn, ưu tiên một luồng nguồn cấp streams rồi `flatMap` hoặc thiết kế custom Spliterator thích hợp khi có yêu cầu cao.
+This is **illustrative generic code assuming `sources` exists**, not a standalone runnable file. It builds an increasingly deep concatenation chain. If the source list is large, prefer a stream supplying streams plus `flatMap`, or design an appropriate custom Spliterator when requirements demand it.
 
-## 21. Bảng quyết định nhanh
+## 21. Quick Decision Table
 
-| Nhu cầu | Giải pháp khuyến nghị | Cảnh báo |
+| Need | Recommended solution | Warning |
 | --- | --- | --- |
-| Nối A rồi B, cả hai là Stream | `Stream.concat(a,b)` | Input streams single-use |
-| Nối hai List mà cần một List kết quả | `Stream.concat(a.stream(),b.stream()).collect(toList())` | Không tự deep-copy phần tử |
-| Nối số nguyên primitive | `IntStream.concat(a,b)` | Đừng boxing không cần thiết |
-| Nối rất nhiều Stream | `Stream.of(...).flatMap(identity)` | Quản lý nguồn/lifecycle rõ ràng |
-| Nối nhiều Collections đã ở trong List | `groups.stream().flatMap(Collection::stream)` | Không giả định các groups unordered có order |
-| Muốn unique | `concat(...).distinct()` | Equality, stateful/buffering |
-| Muốn sorted global | `concat(...).sorted(comparator)` | Cần so sánh toàn bộ các phần tử liên quan |
-| Muốn chỉ N phần tử của toàn sequence | `concat(a,b).limit(n)` | Có thể chỉ duyệt A |
-| Muốn N phần tử A rồi tiếp B | `concat(a.limit(n),b)` | Khác ngữ nghĩa limit sau concat |
-| Muốn một chuỗi văn bản | `concat(...).collect(joining(delimiter))` | Dấu nối do collector |
-| Muốn xử lý song song | Dùng input parallel hoặc `parallel()` trên kết quả khi phù hợp | Không cam kết nhanh hơn hoặc callback order |
-| Hai nguồn file | `Files.lines` + `try-with-resources` + `concat` | Mở/đóng resource an toàn, kể cả khi lỗi |
-| Muốn fallback nếu A rỗng | Thiết kế điều kiện fallback riêng | `concat` luôn có cả hai nguồn logic |
-| Muốn merge theo timestamp/key | Thuật toán merge/sort/group tương ứng | `concat` không join theo key |
+| Join A then B, both are Streams | `Stream.concat(a,b)` | Input streams are single-use |
+| Join two Lists into one result List | `Stream.concat(a.stream(),b.stream()).collect(toList())` | Does not deep-copy elements |
+| Concatenate primitive ints | `IntStream.concat(a,b)` | Avoid unnecessary boxing |
+| Concatenate many Streams | `Stream.of(...).flatMap(identity)` | Manage source/lifecycle clearly |
+| Concatenate multiple Collections in a List | `groups.stream().flatMap(Collection::stream)` | Do not assume unordered groups have order |
+| Want unique elements | `concat(...).distinct()` | Equality, stateful/buffering |
+| Want global sort | `concat(...).sorted(comparator)` | Must compare all relevant elements |
+| Want only N elements of combined sequence | `concat(a,b).limit(n)` | May traverse only A |
+| Want N elements of A followed by B | `concat(a.limit(n),b)` | Different semantics from limit after concat |
+| Want a single text string | `concat(...).collect(joining(delimiter))` | Delimiter comes from collector |
+| Want parallel processing | Use parallel input or `parallel()` on result when appropriate | Does not guarantee faster run or callback order |
+| Two file sources | `Files.lines` + `try-with-resources` + `concat` | Open/close resources safely, even on errors |
+| Want fallback if A is empty | Design explicit fallback condition | `concat` always takes both logical sources |
+| Want merge by timestamp/key | Appropriate merge/sort/grouping algorithm | `concat` does not join by key |
 
-## 22. Checklist trước khi đưa code nối Stream vào hệ thống
+## 22. Checklist Before Shipping Stream Concatenation Code
 
-1. Có **đúng hai Stream** hay nhiều nguồn động? Với nhiều nguồn, cân nhắc `flatMap`.
-2. Các nguồn có **encounter order** không? Nếu có, bạn có cần giữ thứ tự A rồi B không?
-3. Các đầu vào là Stream objects đã được tiêu thụ trước đó chưa? Không reuse.
-4. Đã chọn đúng **kiểu phần tử generic** chưa? Nếu là primitive, cân nhắc `IntStream/LongStream/DoubleStream.concat`.
-5. Có thể có **null Stream argument** không? Xử lý rõ bằng policy; không tự coi null là empty.
-6. Có thể có **null element** không? Các downstream operations đã xử lý đúng chưa?
-7. Có cần **distinct/sorted/join theo key** không? `concat` không thực hiện những việc đó.
-8. Có nguồn vô hạn không? Nếu có, khi nào pipeline có thể đến phần tử của nguồn B?
-9. Có đặt `limit` ở đúng chỗ theo nghiệp vụ: trước hay sau phép nối?
-10. Có hiểu rằng `concat` **binds inputs to sources** và source mutation sau đó có thể không phản ánh trong kết quả?
-11. Có dùng nguồn I/O không? Nếu có, resource được mở/đóng an toàn kể cả khi mở nguồn B hoặc terminal ném exception?
-12. Có xác định quyền sở hữu Stream sau khi nối không? Ai sẽ consume và close?
-13. Có cần parallel mode không? Có tránh side effects không đồng bộ, không can thiệp nguồn không?
-14. Có đang test stdout không ổn định do parallel callback, thread scheduling hoặc close order không?
-15. Có tối ưu đếm kích thước không? Đừng dựa vào `peek` chắc chắn được gọi khi `count`.
-16. Có tạo cây `concat` quá sâu không? Tránh nguy cơ `StackOverflowError` được cảnh báo trong Javadoc.
-17. Nếu nguồn là Collection mutable, có chuẩn bị dữ liệu trước khi nối hoặc snapshot đúng cách không?
-18. Có kiểm thử nguồn rỗng, chỉ một nguồn có dữ liệu, trùng dữ liệu, short-circuit và lỗi resource chưa?
-19. Có yêu cầu Java source level nào? `Stream.concat`, primitive `concat`, `flatMap` và `Collectors.toList` đều có từ Java 8; `Stream.toList` là Java 16+.
-20. Có thể trình bày một ví dụ dễ hiểu hơn bằng vòng lặp hoặc List copy không? Đừng dùng Stream chỉ để tạo cú pháp phức tạp khi mô hình dữ liệu đơn giản.
+1. Are there **exactly two Streams** or many dynamic sources? With many sources, consider `flatMap`.
+2. Do the sources have an **encounter order**? If so, do you need A-before-B order preserved?
+3. Have any input Stream objects already been consumed earlier? Never reuse.
+4. Did you pick the right **generic element type**? For primitives, consider `IntStream/LongStream/DoubleStream.concat`.
+5. Could there be a **null Stream argument**? Handle via explicit policy; never treat null as empty.
+6. Could there be **null elements**? Do downstream operations handle them properly?
+7. Do you need **distinct/sorted/keyed join**? `concat` does not do those.
+8. Is any source infinite? If so, can the pipeline ever reach source B's elements?
+9. Is `limit` placed in the right spot per business logic: before or after concatenation?
+10. Do you understand that `concat` **binds inputs to sources** and later source mutations may not show up in results?
+11. Are I/O sources used? If so, are resources opened/closed safely even if opening source B or the terminal throws?
+12. Is Stream ownership defined after concatenation? Who will consume and close it?
+13. Is parallel mode needed? Have you avoided unsynchronized side effects and source interference?
+14. Are you testing unstable stdout caused by parallel callbacks, thread scheduling, or close order?
+15. Could size optimizations apply? Never rely on `peek` definitely running during `count`.
+16. Are you building an overly deep `concat` tree? Avoid the `StackOverflowError` risk warned in the Javadoc.
+17. If sources are mutable Collections, is data prepared before concatenation or properly snapshotted?
+18. Have you tested empty sources, single-populated source, duplicates, short-circuiting, and resource failures?
+19. What is the required Java source level? `Stream.concat`, primitive `concat`, `flatMap`, and `Collectors.toList` all exist since Java 8; `Stream.toList` is Java 16+.
+20. Could a simpler loop or List copy express the logic more clearly? Never use Streams just to create complex syntax when the data model is simple.
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge Self-Check
 
-1. `Stream.concat(a,b)` trả `List<T>` hay `Stream<T>`?
-2. Khi nào các phần tử ở B xuất hiện sau A trong encounter order?
-3. Nếu A sequential nhưng B parallel, `concat(a,b).isParallel()` trả gì?
-4. Vì sao `concat(a,b)` lazy nhưng việc sửa collection nguồn **sau khi gọi concat** có thể không phản ánh trong kết quả?
-5. `Stream.concat(Stream.empty(), Stream.of("A"))` khác gì `Stream.concat(null, Stream.of("A"))`?
-6. `Stream.concat(Stream.of("A"),Stream.of("B")).count()` có bắt buộc gọi mọi callback `peek` không?
-7. `Stream.of(streamA,streamB)` chứa những kiểu phần tử gì? Cần thêm operation nào để lấy `Stream<T>`?
-8. Vì sao lặp `result=Stream.concat(result,next)` hàng nghìn lần có thể nguy hiểm?
-9. `IntStream.of(1,2)` có truyền trực tiếp được vào `Stream.concat` không?
-10. Nếu A là một Stream vô hạn và không bị giới hạn, `concat(A,B).collect(toList())` có thể hoàn tất bình thường không?
-11. Sự khác nhau giữa `concat(A.limit(3), B)` và `concat(A,B).limit(3)` là gì?
-12. Nếu hai input streams có `onClose` handlers, đóng Stream nối sẽ ảnh hưởng những handler nào?
-13. Gọi `collect` có tự đóng Stream gắn với file không?
-14. Nếu mở file A thành công nhưng mở file B thất bại, `try-with-resources` nên được bố trí thế nào để không rò tài nguyên A?
-15. Vì sao kết quả ordered `collect(toList())` có thể đúng thứ tự dù callback chạy song song khác thứ tự?
-16. `concat` tự loại trùng phần tử giữa hai nguồn không?
-17. Muốn gộp hai tập bản ghi theo timestamp, chỉ `concat` có đủ không?
-18. Vì sao không nên phụ thuộc `findAny` để lấy phần tử ưu tiên của nguồn A?
-19. Hai Stream đã được đưa vào `concat` có nên tiếp tục được consume riêng không?
-20. Khi nào nên chọn `flatMap` thay vì `concat`?
+1. Does `Stream.concat(a,b)` return `List<T>` or `Stream<T>`?
+2. When do elements in B appear after A in encounter order?
+3. If A is sequential and B is parallel, what does `concat(a,b).isParallel()` return?
+4. Why is `concat(a,b)` lazy yet modifying a source collection **after calling concat** might not be reflected in the result?
+5. How does `Stream.concat(Stream.empty(), Stream.of("A"))` differ from `Stream.concat(null, Stream.of("A"))`?
+6. Is `Stream.concat(Stream.of("A"),Stream.of("B")).count()` guaranteed to run every `peek` callback?
+7. What element types does `Stream.of(streamA,streamB)` contain? What operation is needed to obtain `Stream<T>`?
+8. Why can looping `result=Stream.concat(result,next)` thousands of times be dangerous?
+9. Can `IntStream.of(1,2)` be passed directly into `Stream.concat`?
+10. If A is an infinite unbounded Stream, can `concat(A,B).collect(toList())` terminate normally?
+11. What is the difference between `concat(A.limit(3), B)` and `concat(A,B).limit(3)`?
+12. If both input streams have `onClose` handlers, which handlers are affected when closing the concatenated Stream?
+13. Does calling `collect` automatically close a file-backed Stream?
+14. If opening file A succeeds but opening file B fails, how should `try-with-resources` be arranged to avoid leaking resource A?
+15. Why can an ordered `collect(toList())` result have the right order even if callbacks run out of order in parallel?
+16. Does `concat` automatically deduplicate elements across the two sources?
+17. To merge two record sets by timestamp, is `concat` alone enough?
+18. Why shouldn't you rely on `findAny` to prefer an element from source A?
+19. Should two Streams passed into `concat` continue to be consumed separately?
+20. When should you choose `flatMap` instead of `concat`?
 
-**Kết luận:** `Stream.concat(a,b)` là công cụ chuẩn và trực tiếp để **nối hai Stream** thành một sequence lazy trong Java. Nó giữ ngữ nghĩa A rồi B khi các nguồn có encounter order, đưa Stream kết quả vào parallel mode nếu một đầu vào parallel, và truyền trách nhiệm close tới cả hai nguồn. Nhưng `concat` cũng **binds inputs to sources**, chỉ nhận hai Stream, không tự loại trùng/sort/merge theo khóa và không biến nguồn I/O thành tài nguyên tự đóng sau terminal. Với hai nguồn rõ ràng, dùng `concat`; với nhiều nguồn, cân nhắc `Stream.of(streams...).flatMap(Function.identity())`; với nguồn có tài nguyên, luôn thiết kế ownership/close có thể kiểm chứng.
+**Conclusion:** `Stream.concat(a,b)` is the standard, direct tool for **joining two Streams** into one lazy sequence in Java. It preserves A-then-B semantics when sources have encounter order, puts the resulting Stream in parallel mode if either input is parallel, and propagates close responsibility to both sources. However, `concat` also **binds inputs to sources**, accepts only two Streams, does not automatically deduplicate/sort/key-join, and does not turn I/O sources into self-closing resources after terminal operations. For two clear sources, use `concat`; for many sources, consider `Stream.of(streams...).flatMap(Function.identity())`; for resource-backed sources, always design verifiable ownership and closing.
 
-## Tài liệu tham khảo chuẩn
+## Standard References
 
 - Java SE 25 API, **`java.util.stream.Stream.concat`** (lazy concatenation, ordered/parallel, close propagation, binding input sources, deep-concat warning): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html#concat(java.util.stream.Stream,java.util.stream.Stream)
 - Java SE 25 API, **`java.util.stream.Stream`** (intermediate/terminal, `flatMap`, `count`, `collect`): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
@@ -1322,5 +1322,5 @@ for (Stream<T> next : sources) {
 - Java SE 25 API, **`LongStream.concat`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/LongStream.html#concat(java.util.stream.LongStream,java.util.stream.LongStream)
 - Java SE 25 API, **`DoubleStream.concat`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/DoubleStream.html#concat(java.util.stream.DoubleStream,java.util.stream.DoubleStream)
 - Java SE 25 API, **`java.util.stream.BaseStream`** (single-use, close, onClose): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
-- Java SE 25 API, **`Files.lines`** (tài nguyên I/O, UTF-8, close): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path)
+- Java SE 25 API, **`Files.lines`** (I/O resources, UTF-8, close): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path)
 - Java SE 25, **`java.util.stream` package summary** (pipeline, ordering, parallel, stateless callbacks): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html

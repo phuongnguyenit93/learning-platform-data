@@ -1,105 +1,105 @@
-# String.getBytes với Charset tường minh
+# String.getBytes with an Explicit Charset
 
-## 1. Từ chuỗi sang byte cần một quy ước
+## 1. Going from String to Bytes Requires a Convention
 
-`String` là dữ liệu ký tự trong Java. Tệp, gói tin và nhiều giao thức lại làm việc với byte. Muốn chuyển từ chuỗi sang byte, phải chọn cách biểu diễn ký tự thành các giá trị byte — đó là vai trò của **bộ mã ký tự (`Charset`)**.
+`String` holds character data in Java. Files, packets, and many protocols operate on bytes. To convert from a string to bytes, you must choose how characters are represented as byte values — that is the role of the **character set (`Charset`)**.
 
 ```text
-String --mã hóa theo Charset--> byte[]
-byte[] --giải mã theo Charset--> String
+String --encode using Charset--> byte[]
+byte[] --decode using Charset--> String
 ```
 
-Hai phía phải thống nhất charset theo hợp đồng dữ liệu. Dùng cùng một chuỗi nhưng charset khác có thể tạo dãy byte khác; dùng đúng byte nhưng giải mã sai charset cũng có thể tạo nội dung sai.
+Both sides must agree on the charset according to the data contract. Using the same string with different charsets can produce different byte sequences; using the right bytes but decoding with the wrong charset can also produce wrong content.
 
-Ở đây, “mã hóa” là chuyển biểu diễn ký tự, không phải mã hóa bảo mật. `getBytes` không che giấu nội dung, không băm và không tạo Base64.
+Here, "encoding" means converting character representations, not security encryption. `getBytes` does not obscure content, does not hash, and does not produce Base64.
 
-Bài sử dụng Java 17+ để minh họa cách dùng còn áp dụng hiện nay. Overload nhận `Charset` có từ Java 6; `StandardCharsets` có từ Java 7 và là cách thuận tiện trên Java hiện đại.
+This lesson uses Java 17+ to illustrate practices that remain relevant today. The overload taking `Charset` has existed since Java 6; `StandardCharsets` has existed since Java 7 and is the convenient approach in modern Java.
 
-## 2. Dùng overload nhận Charset
+## 2. Using the Overload Taking Charset
 
-Ví dụ ở nơi đã có biến `String text`:
+Example where a `String text` variable already exists:
 
 ```java
 byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Điều này nói rõ dữ liệu đầu ra dùng UTF-8. Bên nhận tạo lại chuỗi bằng cùng quy ước:
+This states explicitly that the output data uses UTF-8. The receiver reconstructs the string using the same convention:
 
 ```java
 String restored = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-`getBytes(Charset)` trả về một mảng byte mới; nó không thay đổi nội dung `String`. Nếu `text` là `null`, lời gọi instance ném `NullPointerException`. Truyền một `Charset` bằng `null` cũng không có nghĩa “dùng mặc định”.
+`getBytes(Charset)` returns a new byte array; it does not modify the `String` content. If `text` is `null`, the instance call throws `NullPointerException`. Passing a `null` `Charset` does not mean "use default" either.
 
-Các hằng như `StandardCharsets.UTF_8`, `US_ASCII` hoặc `ISO_8859_1` tránh phải viết tên charset bằng chuỗi ở mọi nơi. Những charset chuẩn này được nền tảng Java bảo đảm hỗ trợ. Xem [StandardCharsets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html).
+Constants such as `StandardCharsets.UTF_8`, `US_ASCII`, or `ISO_8859_1` avoid writing charset names as strings everywhere. These standard charsets are guaranteed to be supported by the Java platform. See [StandardCharsets](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html).
 
-Không cần bắt `UnsupportedEncodingException` cho lời gọi nhận `Charset`. Nếu tên charset đến từ cấu hình bên ngoài, phải xác thực nó bằng API tra cứu phù hợp và xử lý tên không hợp lệ/không được hỗ trợ ở biên cấu hình; đừng âm thầm chuyển sang charset khác.
+There is no need to catch `UnsupportedEncodingException` for the call taking `Charset`. If a charset name comes from external configuration, validate it using the appropriate lookup API and handle invalid/unsupported names at the configuration boundary; do not silently fall back to another charset.
 
-## 3. Vì sao vẫn nên ghi rõ charset?
+## 3. Why Still Specify the Charset Explicitly?
 
-Lời gọi không tham số:
+The no-argument call:
 
 ```java
 byte[] implicit = text.getBytes();
 ```
 
-dùng charset mặc định của JVM. Java hiện đại mặc định UTF-8, nhưng cơ chế thay đổi theo cách triển khai và môi trường cần được đối chiếu với JDK thực tế.
+uses the JVM's default charset. Modern Java defaults to UTF-8, yet variation across implementations and environments must be checked against the actual JDK.
 
-Tường minh vẫn có giá trị ngay cả khi mặc định cũng là UTF-8:
+Being explicit remains valuable even when the default is also UTF-8:
 
-- Hợp đồng tệp/giao thức được nhìn thấy ngay trong mã.
-- Không phụ thuộc một cấu hình mặc định ở nơi khác.
-- Đọc lại hoặc tích hợp với hệ thống khác có cùng quy ước rõ ràng.
-- Người sửa mã không phải suy luận từ máy hoặc phiên bản JDK.
+- The file/protocol contract is visible directly in the code.
+- It does not depend on a default setting elsewhere.
+- Reading it back or integrating with another system shares the same clear convention.
+- Maintainers do not have to infer behavior from the host machine or JDK version.
 
-Không nói rằng `getBytes()` luôn dùng một charset cũ đặc thù Windows, cũng không nói mọi nơi trong Java đều dùng cùng charset vì JVM mặc định UTF-8. Đó là những khẳng định quá rộng. Xem [Charset mặc định](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html#defaultCharset()).
+Do not claim that `getBytes()` always uses some legacy Windows-specific charset, nor claim that everything in Java uses the same charset just because the JVM defaults to UTF-8. Those are overly broad statements. See [default Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html#defaultCharset()).
 
-Lựa chọn charset phải theo định dạng/giao thức. UTF-8 thường phù hợp cho văn bản Unicode, nhưng nếu đang giao tiếp với một định dạng yêu cầu charset cụ thể thì cần tuân thủ yêu cầu đó, không tự đổi vì sở thích của một bên.
+The choice of charset must follow the format/protocol. UTF-8 is usually appropriate for Unicode text, but if you are communicating with a format that requires a specific charset, comply with that requirement rather than changing it based on one side's preference.
 
-## 4. Số byte không bằng độ dài String
+## 4. Byte Count Does Not Equal String Length
 
-Trong API Java, `String.length()` đếm đơn vị mã UTF-16, không phải số byte UTF-8 và cũng không nhất thiết là số ký tự mà người dùng nhìn thấy.
+In Java APIs, `String.length()` counts UTF-16 code units, not UTF-8 bytes, and not necessarily the number of characters the user sees.
 
-Xét chuỗi có nội dung `Aé😀`:
+Consider the string with content `Aé😀`:
 
-| Thành phần | Code point | Số đơn vị UTF-16 | Byte UTF-8 |
+| Element | Code Point | UTF-16 Unit Count | UTF-8 Bytes |
 | --- | --- | --- | --- |
 | `A` | U+0041 | 1 | `41` |
 | `é` | U+00E9 | 1 | `C3 A9` |
 | `😀` | U+1F600 | 2 | `F0 9F 98 80` |
 
-Cả chuỗi có 4 đơn vị UTF-16, 3 code point và 7 byte UTF-8.
+The entire string has 4 UTF-16 units, 3 code points, and 7 UTF-8 bytes.
 
-Vì vậy:
+Therefore:
 
-- Không cấp phát bộ đệm byte chỉ theo `text.length()` rồi giả định luôn đủ.
-- Nếu giao thức yêu cầu độ dài payload theo byte, đo `bytes.length` của nội dung thực sự gửi.
-- Không cắt tùy ý một dãy UTF-8 giữa các byte của cùng một ký tự.
-- Không ép từng `char` sang `byte` để thay thế một encoder.
+- Do not allocate a byte buffer sized solely by `text.length()` and assume it is always enough.
+- If a protocol requires payload length in bytes, measure `bytes.length` of the actual data sent.
+- Do not arbitrarily slice a UTF-8 sequence between the bytes of a single character.
+- Do not cast each `char` to `byte` as a substitute for an encoder.
 
-Biểu diễn lưu trữ nội bộ mà JVM tối ưu cho `String` không thay đổi hợp đồng `length()` hoặc quy tắc charset đầu ra. Không coi `getBytes(UTF_8)` là thao tác lấy nguyên bộ nhớ bên trong đối tượng.
+Internal storage optimizations the JVM uses for `String` do not change the `length()` contract or output charset rules. Do not treat `getBytes(UTF_8)` as directly grabbing the object's internal memory.
 
-## 5. Chọn đúng charset chưa đủ nếu dữ liệu không biểu diễn được
+## 5. Choosing the Right Charset Is Not Enough if Data Is Unrepresentable
 
-UTF-8 biểu diễn được các ký tự Unicode hợp lệ. US-ASCII chỉ biểu diễn một tập hẹp hơn, nên các ký tự như `é` hoặc emoji không thể mã hóa đúng thành ASCII.
+UTF-8 can represent valid Unicode characters. US-ASCII only represents a narrower set, so characters like `é` or emoji cannot be encoded faithfully as ASCII.
 
-Điểm dễ bỏ sót: `String.getBytes(Charset)` thay thế đầu vào sai dạng hoặc không ánh xạ được bằng byte thay thế của charset. Nó không tự ném lỗi cho mọi trường hợp mất dữ liệu.
+An easily overlooked point: `String.getBytes(Charset)` replaces malformed or unmappable input with the charset's replacement byte(s). It does not automatically throw an error for every case of data loss.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 ```
 
-Nếu `text` chứa ký tự ngoài ASCII, lời gọi vẫn có thể trả mảng byte, nhưng không còn biểu diễn nguyên nội dung ban đầu. Khi giải mã lại bằng ASCII, không thể phục hồi các ký tự đã bị thay thế.
+If `text` contains non-ASCII characters, the call can still return a byte array, yet it no longer represents the original content intact. Decoding it back with ASCII cannot recover the replaced characters.
 
-Ngay cả `String` cũng có thể chứa surrogate đơn lẻ không hợp lệ, ví dụ một high surrogate không có low surrogate đi cùng. Khi cần phát hiện các trường hợp này, không chỉ chọn UTF-8 rồi coi mọi dữ liệu đầu vào đều hợp lệ.
+Even a `String` itself can contain invalid lone surrogates, such as a high surrogate without an accompanying low surrogate. When such cases must be detected, do not merely pick UTF-8 and assume all input data is valid.
 
-Hợp đồng thay thế lỗi xem [String.getBytes(Charset)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#getBytes(java.nio.charset.Charset)).
+For the error-replacement contract, see [String.getBytes(Charset)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#getBytes(java.nio.charset.Charset)).
 
-### Khi nào cần CharsetEncoder?
+### When Is CharsetEncoder Needed?
 
-Nếu dữ liệu phải được bảo toàn hoặc yêu cầu từ chối đầu vào không hợp lệ, dùng `CharsetEncoder` với chính sách báo lỗi:
+If data must be preserved or invalid input must be rejected, use `CharsetEncoder` with a report error policy:
 
 ```java
 var encoder = java.nio.charset.StandardCharsets.UTF_8.newEncoder()
@@ -107,13 +107,13 @@ var encoder = java.nio.charset.StandardCharsets.UTF_8.newEncoder()
         .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
 ```
 
-Đây là đoạn tạo encoder, chưa phải chương trình độc lập. `MalformedInput` nói về dữ liệu ký tự sai dạng; `UnmappableCharacter` nói về ký tự hợp lệ nhưng charset đích không biểu diễn được.
+This is an encoder setup snippet, not a standalone program. `MalformedInput` refers to malformed character data; `UnmappableCharacter` refers to valid characters that the target charset cannot represent.
 
-Encoder là đối tượng có trạng thái, không được mặc nhiên dùng chung đồng thời giữa nhiều luồng. `Charset` có thể dùng chung, còn encoder cần được quản lý phù hợp. Xem [CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html).
+An encoder is stateful and must not be shared concurrently across threads by default. `Charset` can be shared, whereas encoders must be managed appropriately. See [CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html).
 
-## 6. Ví dụ đầy đủ: byte, round-trip và lỗi mã hóa
+## 6. Complete Example: Bytes, Round-Trip, and Encoding Errors
 
-Tệp `ExplicitCharsetDemo.java`:
+File `ExplicitCharsetDemo.java`:
 
 ```java
 import java.nio.CharBuffer;
@@ -160,7 +160,7 @@ public final class ExplicitCharsetDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 ExplicitCharsetDemo.java
@@ -181,63 +181,63 @@ asciiStrict=UnmappableCharacterException
 malformedStrict=MalformedInputException
 ```
 
-Chuỗi được viết bằng Unicode escape để không phụ thuộc cách trình soạn thảo lưu các ký tự `é` và emoji. Nội dung runtime vẫn là `Aé😀`.
+The string is written with Unicode escapes so it does not depend on how an editor saves `é` and emoji characters. The runtime content is still `Aé😀`.
 
-Giải thích từng nhóm:
+Explanation of each group:
 
-1. **Kích thước:** 4 đơn vị UTF-16, 3 code point nhưng 7 byte UTF-8.
-2. **Cùng charset:** mã hóa và giải mã UTF-8 khôi phục đúng chuỗi hợp lệ ban đầu.
-3. **Sai charset:** đọc byte UTF-8 như ISO-8859-1 tạo nội dung khác; một phép giải mã không ném ngoại lệ vẫn có thể sai hợp đồng.
-4. **Mất dữ liệu:** mã hóa bằng ASCII qua `getBytes(Charset)` không giữ được chuỗi ban đầu.
-5. **Báo lỗi nghiêm ngặt:** encoder ASCII từ chối ký tự không ánh xạ được; encoder UTF-8 từ chối surrogate đơn lẻ.
+1. **Sizes:** 4 UTF-16 units, 3 code points, yet 7 UTF-8 bytes.
+2. **Same charset:** encoding and decoding with UTF-8 restores the exact valid original string.
+3. **Wrong charset:** reading UTF-8 bytes as ISO-8859-1 produces different content; a decoding operation that throws no exception can still violate the contract.
+4. **Data loss:** encoding with ASCII via `getBytes(Charset)` fails to preserve the original string.
+5. **Strict error reporting:** the ASCII encoder rejects unmappable characters; the UTF-8 encoder rejects a lone surrogate.
 
-`HexFormat` chỉ giúp hiển thị byte bằng số hex, không tham gia mã hóa ký tự. Chương trình chỉ in thông tin ASCII/hex để việc kiểm chứng stdout không phụ thuộc khả năng hiển thị emoji của terminal.
+`HexFormat` only helps display bytes as hex numbers and plays no part in character encoding. The program prints only ASCII/hex output so verifying stdout does not depend on the terminal's ability to render emoji.
 
-## 7. Áp dụng ở biên tệp và mạng
+## 7. Applying at File and Network Boundaries
 
-### Khi có sẵn String và cần byte
+### When You Have a String and Need Bytes
 
 ```java
 byte[] payload = message.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 output.write(payload);
 ```
 
-Đoạn mã minh họa giả định đã có `String message` và một `OutputStream output`. Nó không tự mở/đóng luồng. Phạm vi gọi phải xác định ai sở hữu luồng, khi nào flush/đóng và cách xử lý lỗi I/O.
+This illustrative snippet assumes `String message` and an `OutputStream output` already exist. It does not open or close the stream itself. The calling scope must determine who owns the stream, when to flush/close, and how to handle I/O errors.
 
-Nếu giao thức có trường charset, giá trị khai báo phải khớp với byte thực tế. `getBytes(UTF_8)` không tự thêm HTTP header hoặc metadata charset vào một định dạng bất kỳ.
+If a protocol has a charset field, the declared value must match the actual bytes. `getBytes(UTF_8)` does not automatically attach an HTTP header or charset metadata to any format.
 
-### Khi ghi văn bản lớn
+### When Writing Large Text
 
-`getBytes` tạo mảng chứa toàn bộ kết quả. Với văn bản rất lớn hoặc dữ liệu đến theo từng phần, có thể cần cơ chế ghi/encode theo luồng thay vì tạo thêm một mảng lớn cho toàn nội dung.
+`getBytes` allocates an array holding the entire result. For very large text or data arriving incrementally, you may need streaming write/encode mechanisms instead of creating another large array for the entire content.
 
-Một `Writer` hoặc encoder cũng cần charset và chính sách lỗi phù hợp; chuyển sang API khác không tự loại bỏ quyết định này. Khi dùng encoder tăng dần, phải tôn trọng trạng thái và ranh giới đầu vào, không mã hóa từng khối tách rời một cách tùy ý.
+A `Writer` or encoder also needs an appropriate charset and error policy; switching to another API does not eliminate this decision. When using an encoder incrementally, respect its state and input boundaries rather than encoding isolated chunks arbitrarily.
 
-### Khi dữ liệu thực chất là nhị phân
+### When the Data Is Actually Binary
 
-Không biến ảnh, ZIP hoặc byte bất kỳ thành `String` bằng UTF-8 chỉ để chứa nó, rồi mong `getBytes(UTF_8)` lấy lại nguyên byte. Dữ liệu nhị phân có thể không phải chuỗi UTF-8 hợp lệ và có thể bị thay thế trong quá trình giải mã.
+Do not turn an image, ZIP archive, or arbitrary bytes into a `String` using UTF-8 merely to hold it, expecting `getBytes(UTF_8)` to recover the exact bytes. Binary data may not be valid UTF-8 sequences and may be altered by replacement during decoding.
 
-Giữ dữ liệu nhị phân dưới dạng byte; nếu cần biểu diễn văn bản cho nó thì chọn một định dạng phù hợp như Base64 theo hợp đồng truyền nhận. Charset và Base64 giải quyết hai vấn đề khác nhau.
+Keep binary data as bytes; if a text representation is required for it, choose an appropriate format such as Base64 per the transmission contract. Charset and Base64 solve two different problems.
 
-## 8. Lỗi thường gặp và dấu hiệu nhận biết
+## 8. Common Mistakes and Warning Signs
 
-| Lỗi | Hậu quả/cách kiểm tra |
+| Mistake | Consequence / How to Check |
 | --- | --- |
-| Mã hóa UTF-8 nhưng giải mã charset khác | Nội dung sai dù các bước đều chạy xong; đối chiếu byte hex và charset hai phía |
-| Dùng `text.length()` làm độ dài byte | Sai khi có ký tự nhiều byte; tính từ payload đã mã hóa |
-| Dùng ASCII cho văn bản cần giữ dấu/emoji | Có thể thay thế ký tự; dùng encoder báo lỗi khi không được phép mất dữ liệu |
-| Gọi `bytes.toString()` để đọc nội dung | Không giải mã mảng byte; dùng `new String(bytes, charset)` cho văn bản |
-| Gọi `getBytes` trên null | `NullPointerException`; xác định chính sách thiếu dữ liệu trước |
-| “Sửa lỗi font” bằng cách encode/decode qua nhiều charset đoán mò | Có thể làm hỏng thêm dữ liệu; tìm chính xác bước dùng sai charset |
-| Cho rằng charset tường minh tự chuẩn hóa Unicode | Các chuỗi code point khác nhau vẫn có thể tạo byte khác dù nhìn giống nhau |
+| Encoding as UTF-8 but decoding with another charset | Wrong content even though every step completes; compare hex bytes and charsets on both sides |
+| Using `text.length()` as byte length | Wrong when multi-byte characters exist; measure from the encoded payload |
+| Using ASCII for text needing accents/emoji | Characters can be replaced; use a reporting encoder when data loss is forbidden |
+| Calling `bytes.toString()` to read content | Does not decode the byte array; use `new String(bytes, charset)` for text |
+| Calling `getBytes` on null | `NullPointerException`; define the missing-data policy beforehand |
+| "Fixing garbled text" by guessing encodes/decodes across multiple charsets | Can further corrupt data; locate the exact step using the wrong charset |
+| Assuming an explicit charset normalizes Unicode | Different code point sequences can still produce different bytes even when they look alike |
 
-Nếu byte đã mất thông tin do thay thế, đổi sang UTF-8 ở bước cuối không tự phục hồi dữ liệu gốc. Cần sửa tại biên nơi phép chuyển đổi sai xảy ra và đọc lại dữ liệu nguồn còn nguyên nếu có.
+If bytes have already lost information due to replacement, switching to UTF-8 at the final step cannot recover the original data. You must fix the boundary where the wrong conversion occurred and re-read intact source data if available.
 
-Một phép round-trip thành công là bằng chứng hữu ích cho chuỗi thử với charset đã chọn; nó không tự chứng minh mọi dữ liệu tương lai, mọi dạng Unicode hoặc mọi phía giao tiếp đều tuân thủ hợp đồng.
+A successful round-trip is useful evidence for the test string under the chosen charset; it does not prove that all future data, all Unicode forms, or every communicating party follows the contract.
 
-## 9. Tự thực hành
+## 9. Self-Practice
 
-1. Đổi chuỗi thành `"ABC"`; dự đoán `length()` và số byte UTF-8 rồi chạy xác nhận.
-2. Giữ chuỗi có dấu/emoji, đổi charset đích thành ASCII và giải thích vì sao `getBytes` vẫn có thể trả kết quả.
-3. Với một giao thức có độ dài payload, nêu nên dùng `String.length()` hay `byte[].length` và ở thời điểm nào.
-4. Phân biệt ba lỗi: dùng sai charset, ký tự không biểu diễn được và đầu vào surrogate sai dạng.
-5. Chọn chính sách lỗi cho xuất dữ liệu cần bảo toàn: thay thế, bỏ qua hay báo lỗi; giải thích quyết định.
+1. Change the string to `"ABC"`; predict `length()` and the UTF-8 byte count, then run to confirm.
+2. Keep the accented/emoji string, change the target charset to ASCII, and explain why `getBytes` still returns a result.
+3. For a protocol with a payload length field, state whether to use `String.length()` or `byte[].length` and at what stage.
+4. Distinguish three errors: wrong charset, unmappable character, and malformed surrogate input.
+5. Choose an error policy for exporting data that must be preserved: replace, ignore, or report; explain your decision.

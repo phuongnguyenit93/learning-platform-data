@@ -1,42 +1,42 @@
-# Event tùy biến và trường dữ liệu trong Java Flight Recorder (Java 11+)
+# Custom Events and Data Fields in Java Flight Recorder (Java 11+)
 
-## 1. Event tùy biến là gì, và khi nào cần tạo?
+## 1. What Is a Custom Event, and When Should You Create One?
 
-**Java Flight Recorder (JFR)** là hệ thống quan sát/ghi dữ liệu chẩn đoán hiệu năng tích hợp vào JVM. Từ **Java 11**, OpenJDK cung cấp JFR chính thức theo **JEP 328** và module công khai `jdk.jfr`. Ngoài những event do JVM phát ra (GC, thread, I/O...), ứng dụng có thể định nghĩa **custom events** để ghi lại các mốc có ý nghĩa với sản phẩm, như một bước xử lý đơn hàng, cache miss, thao tác đọc dữ liệu chậm, hoặc một pha của batch job.
+**Java Flight Recorder (JFR)** is a performance diagnostic observation/recording system built into the JVM. Since **Java 11**, OpenJDK officially provides JFR under **JEP 328** and the public `jdk.jfr` module. Beyond events emitted by the JVM (GC, threads, I/O, etc.), applications can define **custom events** to record milestones meaningful to the product, such as an order processing step, a cache miss, a slow data read, or a batch job phase.
 
-Một custom event gồm:
+A custom event consists of:
 
-1. **Event type**: kiểu sự kiện do một class `extends jdk.jfr.Event` định nghĩa; mô tả **tên, danh mục, metadata và schema trường dữ liệu**.
-2. **Event instance**: một đối tượng của event type được tạo khi ứng dụng đang thực hiện công việc. Mỗi instance có thể mang **giá trị trường riêng**.
-3. **Thời gian**: timestamp và duration mà JFR có thể ghi cho event; mặc định có những thông tin như thread/stack trace tùy setting.
-4. **Settings**: cấu hình của recording quyết định event có được bật, có đạt threshold, có lấy stack trace hay không.
-5. **Commit**: ứng dụng gọi `event.commit()` để gửi dữ liệu tới hệ thống ghi JFR. **Commit không bảo đảm** mọi instance đều xuất hiện trong tệp `.jfr`: event có thể bị tắt, dưới threshold, hoặc dữ liệu có thể không được giữ do hạn chế buffer/retention.
+1. **Event type**: the event kind defined by a class that `extends jdk.jfr.Event`; describes **name, category, metadata, and field schema**.
+2. **Event instance**: an object of the event type instantiated while the application performs work. Each instance can carry its **own field values**.
+3. **Timing**: timestamp and duration that JFR can record for the event; by default includes details like thread/stack trace depending on settings.
+4. **Settings**: recording configuration deciding whether the event is enabled, meets the threshold, or captures a stack trace.
+5. **Commit**: the application calls `event.commit()` to submit data to JFR recording. **Commit does not guarantee** every instance appears in the `.jfr` file: the event may be disabled, below threshold, or evicted due to buffer/retention limits.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 class OrderStep extends Event
        |              (schema: stepName, itemCount, payloadBytes...)
        v
-new OrderStep() + gán field
+new OrderStep() + assign fields
        |
-       +-- begin() --> code nghiệp vụ --> end()
+       +-- begin() --> business code --> end()
        |
-       +-- isEnabled()/shouldCommit() kiểm tra nhu cầu ghi
+       +-- isEnabled()/shouldCommit() check capture need
        |
        v
 commit() --> JFR recorder/buffers --> recording/chunks --> dump .jfr
                                                        |
                                                        v
                                      RecordingFile / jfr print
-                                     đọc event + field values
+                                     read event + field values
 ```
 
-JFR là **công cụ chẩn đoán**, không phải log giao dịch bền vững bắt buộc giữ đủ mọi event. Nếu cần audit, accounting hay exactly-once records, dùng cơ chế lưu bền vững riêng. Những API `Event`, `Recording`, `EventType` và `RecordingFile` trong bài vẫn áp dụng trên các JDK hiện đại; ví dụ được viết cho **Java 11** để tránh API mới không có ở phiên bản đó.
+JFR is a **diagnostic tool**, not a durable transaction log guaranteed to preserve every event. If you need auditing, accounting, or exactly-once records, use a dedicated durable storage mechanism. The `Event`, `Recording`, `EventType`, and `RecordingFile` APIs in this lesson still apply on modern JDKs; examples target **Java 11** to avoid newer APIs missing from that version.
 
-## 2. Khai báo custom event bằng `extends Event`
+## 2. Declaring a Custom Event with `extends Event`
 
-Cách đơn giản và thường tối ưu nhất khi biết schema từ lúc biên dịch là tạo một class kế thừa `jdk.jfr.Event`:
+The simplest and usually most optimal approach when the schema is known at compile time is creating a class extending `jdk.jfr.Event`:
 
 ```java
 import jdk.jfr.Category;
@@ -61,22 +61,22 @@ class OrderStep extends Event {
 }
 ```
 
-Đây là **class minh họa**, không chứa `main` và chưa mở `Recording`. Các điểm cần hiểu:
+This is an **illustrative class** without `main` and without opening a `Recording`. Key points:
 
-- `@Name("demo.OrderStep")` đặt tên định danh ổn định cho event type. Nếu không đặt, JFR thường lấy tên class đủ package. Một tên có namespace rõ giúp các công cụ lọc và tránh trùng với built-in events như `jdk.*`.
-- `@Label` cung cấp **nhãn dễ đọc**, không phải tên field mà API dùng khi gọi `RecordedEvent.getString("stepName")`. Getter dùng **tên Java field**.
-- `@Description` bổ sung mô tả cho người điều tra.
-- `@Category({"Demo", "Orders"})` biểu diễn **đường dẫn danh mục**; metadata có thể được truy vấn bằng `EventType.getCategoryNames()`.
-- Những field instance kiểu được hỗ trợ (như `String`, `int`, `boolean`) là **payload của event**. Không cần khai báo method setter cho từng field để JFR đọc được.
-- **Không có “tự động gửi event” chỉ vì class được khai báo.** Ứng dụng phải tạo instance, gán giá trị và gọi `commit()` trong khi recording phù hợp hoạt động.
+- `@Name("demo.OrderStep")` sets a stable identifier for the event type. If omitted, JFR generally uses the fully qualified class name. A clearly namespaced name helps tools filter and prevents collisions with built-in `jdk.*` events.
+- `@Label` provides a **human-readable label**, not the field name used by the API when calling `RecordedEvent.getString("stepName")`. Getters use the **Java field name**.
+- `@Description` adds a description for investigators.
+- `@Category({"Demo", "Orders"})` represents a **category path**; metadata can be queried via `EventType.getCategoryNames()`.
+- Instance fields of supported types (such as `String`, `int`, `boolean`) form the **event payload**. You do not need setter methods for JFR to read each field.
+- **There is no "automatic event emission" just from declaring a class.** The application must instantiate it, assign values, and call `commit()` while a suitable recording is active.
 
-Khi schema được biết trước, cách khai báo tĩnh thường tốt hơn `EventFactory`: JFR/JVM có thể tối ưu đường phát event, kể cả hạn chế chi phí khi event bị tắt. `EventFactory` vẫn là API công khai, nhưng chỉ dùng khi thật sự phải tạo schema **lúc runtime** (mục 8).
+When the schema is known ahead of time, static declaration is generally preferable to `EventFactory`: JFR/JVM can optimize the event emission path, including minimizing overhead when the event is disabled. `EventFactory` remains a public API, but use it only when you truly must construct schemas **at runtime** (Section 8).
 
-## 3. Kiểu dữ liệu nào được JFR ghi thành field?
+## 3. Which Data Types Does JFR Record as Fields?
 
-Theo Javadoc `jdk.jfr.Event` của **Java 11 và các JDK hiện đại**, các **instance fields** có kiểu sau được hỗ trợ:
+Per the `jdk.jfr.Event` Javadoc for **Java 11 and modern JDKs**, **instance fields** of the following types are supported:
 
-| Kiểu Java | Ví dụ field | Đọc lại từ `RecordedEvent` |
+| Java Type | Field Example | Reading Back from `RecordedEvent` |
 | --- | --- | --- |
 | `boolean` | `boolean success;` | `getBoolean("success")` |
 | `byte` | `byte state;` | `getByte("state")` |
@@ -90,56 +90,56 @@ Theo Javadoc `jdk.jfr.Event` của **Java 11 và các JDK hiện đại**, các 
 | `Thread` | `Thread sourceThread;` | `getThread("sourceThread")` → `RecordedThread` |
 | `Class` | `Class<?> component;` | `getClass("component")` → `RecordedClass` |
 
-**Chỉ những kiểu tham chiếu `String`, `Thread` và `Class` được hỗ trợ trực tiếp** ngoài primitive. Những kiểu như `List`, `Map`, `UUID`, `BigDecimal`, `Instant`, enum, array hoặc một object domain bất kỳ **không được JFR tự serialize** thành field event.
+**Only the reference types `String`, `Thread`, and `Class` are directly supported** besides primitives. Types such as `List`, `Map`, `UUID`, `BigDecimal`, `Instant`, enums, arrays, or arbitrary domain objects **are not automatically serialized by JFR** as event fields.
 
-Ví dụ các field JFR **bỏ qua một cách im lặng**:
+Examples of fields JFR **silently ignores**:
 
 ```java
 class DataEvent extends jdk.jfr.Event {
-    String description;              // Được hỗ trợ.
-    long bytes;                      // Được hỗ trợ.
+    String description;              // Supported.
+    long bytes;                      // Supported.
 
-    static String shared = "static"; // KHÔNG được ghi: static.
-    transient String temp;           // KHÔNG được ghi: transient.
-    String[] tags;                   // KHÔNG được ghi: array.
-    java.util.List<String> details;  // KHÔNG được ghi: kiểu tham chiếu khác.
-    Status status;                   // KHÔNG được ghi: enum.
+    static String shared = "static"; // NOT recorded: static.
+    transient String temp;           // NOT recorded: transient.
+    String[] tags;                   // NOT recorded: array.
+    java.util.List<String> details;  // NOT recorded: other reference type.
+    Status status;                   // NOT recorded: enum.
 }
 
 enum Status { OK, FAILED }
 ```
 
-Đây là **đoạn mã minh họa** (không có `main`). Code Java vẫn có các field trên, nhưng schema JFR **không chứa** chúng. Đây là điểm nguy hiểm: chương trình có thể compile/run và `commit()` mà **không có exception** dù những field bạn mong muốn không tồn tại trong recording.
+This is an **illustrative snippet** (no `main`). Java code still compiles with these fields, but the JFR schema **does not contain** them. This is a dangerous pitfall: the program compiles, runs, and calls `commit()` with **no exception** even though expected fields are absent from the recording.
 
-Nếu muốn ghi enum, hãy chuyển nó thành một `String` có ý nghĩa, ví dụ `event.statusName = status.name()`; nếu muốn ghi object, hãy chọn **một số primitive/String fields có ích** (request type, số lượng, byte count, tên bước, result code...), không dùng `object.toString()` bừa bãi vì có thể dài, không ổn định hoặc lộ bí mật.
+To record an enum, convert it to a meaningful `String`, e.g., `event.statusName = status.name()`; to record an object, select **a few useful primitive/`String` fields** (request type, count, byte count, step name, result code, etc.), rather than blindly calling `object.toString()`, which can be long, unstable, or leak secrets.
 
-### Giá trị mặc định và rủi ro gán thiếu
+### Default Values and Missing Assignment Risks
 
-Nếu chưa gán, instance primitive fields theo quy tắc Java mang giá trị mặc định (số 0, `false`); reference fields là `null`. JFR không suy ra rằng `0` nghĩa “chưa biết” hay `false` nghĩa “lỗi”. Ứng dụng nên thiết kế schema có ý nghĩa và gán field nhất quán **trước `commit()`**. Khi cần phân biệt không có giá trị, cân nhắc một field `boolean hasX` hoặc một quy ước được tài liệu hóa, không ép sentinel tùy tiện vào kiểu đo lường.
+If unassigned, Java rules give instance primitive fields default values (0, `false`) and reference fields `null`. JFR does not infer that `0` means "unknown" or `false` means "error". Applications should design meaningful schemas and assign fields consistently **before `commit()`**. When distinguishing absence of a value is necessary, consider a `boolean hasX` field or a documented convention rather than overloading arbitrary sentinels onto measurement fields.
 
-### Field của `Class`/`Thread` không phải Java object được serialize
+### `Class`/`Thread` Fields Are Not Serialized Live Java Objects
 
-Một field `Class<?>` hoặc `Thread` được ghi theo mô hình metadata của JFR. Khi đọc file, bạn lấy **`RecordedClass`** hoặc **`RecordedThread`**, không phải instance `Class`/`Thread` đang sống có thể gọi lại vào JVM ban đầu. Không cố downcast `RecordedThread` thành `Thread` hay dùng nó để điều khiển thread ở thời điểm phân tích.
+A `Class<?>` or `Thread` field is recorded using JFR's metadata model. When reading the file, you obtain a **`RecordedClass`** or **`RecordedThread`**, not a live `Class`/`Thread` instance capable of calling back into the original JVM. Never attempt to downcast `RecordedThread` to `Thread` or use it to control threads during analysis.
 
-## 4. Metadata annotations: tên, nhãn, đơn vị và cách công cụ hiển thị
+## 4. Metadata Annotations: Names, Labels, Units, and Tool Display
 
-Các annotations của `jdk.jfr` cung cấp **ngữ nghĩa** cho event type và từng field:
+Annotations in `jdk.jfr` provide **semantics** for the event type and each field:
 
-| Annotation | Áp dụng | Ý nghĩa và lưu ý |
+| Annotation | Applies To | Meaning and Notes |
 | --- | --- | --- |
-| `@Name("demo.OrderStep")` | Event type | Tên định danh dùng để lọc; nên có namespace ổn định |
-| `@Label("Order Step")` | Type hoặc field | Nhãn dễ đọc, không đổi tên Java field dùng trong getters |
-| `@Description("...")` | Type hoặc field | Mô tả mục đích và cách diễn giải |
-| `@Category({"Demo", "Orders"})` | Event type | Nhóm phân cấp trong công cụ phân tích |
-| `@Timespan(Timespan.MILLISECONDS)` | Field số đo duration | Cho biết giá trị field **đang dùng đơn vị mili-giây** |
-| `@DataAmount(DataAmount.BYTES)` | Field kích thước dữ liệu | Cho biết field biểu diễn số **byte** |
-| `@Unsigned` | Field số nguyên | Gợi ý cách diễn giải unsigned; **không tự kiểm tra** giá trị bạn gán |
-| `@Percentage` | Field số tỷ lệ | Metadata phần trăm/tỷ lệ cho công cụ hiển thị |
-| `@Enabled(false)` | Event type | Mặc định type không được bật; recording vẫn có thể bật tường minh |
-| `@Threshold("10 ms")` | Event type | Giá trị threshold mặc định; recording có thể override qua settings |
-| `@StackTrace(false)` | Event type | Mặc định không lưu stack trace; có thể điều chỉnh bằng recording settings |
+| `@Name("demo.OrderStep")` | Event type | Identifier used for filtering; should have a stable namespace |
+| `@Label("Order Step")` | Type or field | Human-readable label; does not rename the Java field used in getters |
+| `@Description("...")` | Type or field | Describes purpose and interpretation |
+| `@Category({"Demo", "Orders"})` | Event type | Hierarchical group in analysis tools |
+| `@Timespan(Timespan.MILLISECONDS)` | Numeric duration field | Indicates the field value **uses milliseconds** |
+| `@DataAmount(DataAmount.BYTES)` | Data size field | Indicates the field represents **bytes** |
+| `@Unsigned` | Integer field | Hint for unsigned interpretation; **does not validate** assigned values |
+| `@Percentage` | Ratio field | Percentage/ratio metadata for display tools |
+| `@Enabled(false)` | Event type | Disabled by default; recordings can still enable explicitly |
+| `@Threshold("10 ms")` | Event type | Default threshold; recordings can override via settings |
+| `@StackTrace(false)` | Event type | No stack trace by default; adjustable via recording settings |
 
-**Annotations không tự tính toán đơn vị hoặc giá trị.** Nếu field được khai báo:
+**Annotations do not compute units or values automatically.** If fields are declared as:
 
 ```java
 @Label("Business Duration")
@@ -151,34 +151,34 @@ long businessMillis;
 long payloadBytes;
 ```
 
-thì ứng dụng **phải tự gán** số mili-giây/số byte tương ứng. `@Timespan` không gọi đồng hồ hệ thống để tính duration hộ bạn; `@DataAmount` không tự đo độ dài request body. Những metadata này giúp `jfr print`, JDK Mission Control và API reader **hiểu đơn vị**.
+the application **must assign** milliseconds and bytes itself. `@Timespan` does not query the system clock to measure duration for you; `@DataAmount` does not measure request body length automatically. This metadata helps `jfr print`, JDK Mission Control, and API readers **interpret units**.
 
-**Phân biệt hai loại thời lượng:**
+**Distinguish two kinds of duration:**
 
-- **Duration chuẩn của event**, lấy bằng `RecordedEvent.getDuration()`: JFR tính từ `Event.begin()` tới `Event.end()` (hoặc thời điểm `commit()` nếu chưa `end()`).
-- **Một field nghiệp vụ `businessMillis`**: do code ứng dụng gán; nó có thể biểu diễn thời gian chờ một service khác, không nhất thiết bằng duration đo bởi JFR cho chính event.
+- **Standard event duration**, retrieved via `RecordedEvent.getDuration()`: calculated by JFR from `Event.begin()` to `Event.end()` (or `commit()` if `end()` was not called).
+- **A business field `businessMillis`**: assigned by application code; it may represent time waiting on another service and need not equal the duration JFR measured for the event itself.
 
-Khi đọc field có `@Timespan`, có thể dùng `RecordedEvent.getDuration("businessMillis")` để JFR diễn giải thành `Duration`; hoặc `getLong("businessMillis")` để nhận giá trị thô. Đừng lấy `event.getDuration()` rồi coi đó là `businessMillis` nếu hai đại lượng không được đo cùng cách.
+When reading a field annotated with `@Timespan`, you can use `RecordedEvent.getDuration("businessMillis")` so JFR interprets it as a `Duration`, or `getLong("businessMillis")` for the raw value. Do not take `event.getDuration()` and treat it as `businessMillis` if the two quantities were not measured the same way.
 
-**Những annotation đó không mã hóa dữ liệu, không bỏ qua dữ liệu nhạy cảm và không quyết định lưu giữ.** Quyết định ghi hay không thuộc về event settings/`commit()` và recording; quyết định giữ lịch sử thuộc về repository/retention.
+**These annotations do not encrypt data, redact sensitive data, or control retention.** Recording decisions belong to event settings/`commit()` and recordings; history retention belongs to the repository/retention settings.
 
-## 5. Vòng đời của một event: tạo, đo, gán field và `commit()`
+## 5. Lifecycle of an Event: Create, Time, Assign Fields, and `commit()`
 
-Phương thức cốt lõi của `jdk.jfr.Event` là:
+Core methods of `jdk.jfr.Event`:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `new MyEvent()` | Tạo object event; chưa phải bản ghi trong `.jfr` |
-| `begin()` | Bắt đầu đo thời gian cho event |
-| `end()` | Kết thúc khoảng thời gian; phải gọi sau `begin()` |
-| `commit()` | Gửi các giá trị field cùng thời gian/duration vào hệ thống JFR |
-| `isEnabled()` | `true` nếu có ít nhất một recording đang chạy bật event type |
-| `shouldCommit()` | `true` nếu event được bật và duration đạt threshold đang có |
-| `set(int,Object)` | **Chỉ dùng với events tạo bằng `EventFactory`**, không dùng làm setter thông thường cho subclass |
+| `new MyEvent()` | Creates an event object; not yet a record in `.jfr` |
+| `begin()` | Starts timing the event |
+| `end()` | Ends the time interval; must be called after `begin()` |
+| `commit()` | Submits field values along with timestamp/duration to JFR |
+| `isEnabled()` | `true` if at least one running recording enables this event type |
+| `shouldCommit()` | `true` if the event is enabled and duration meets active thresholds |
+| `set(int,Object)` | **Only for events created with `EventFactory`**, not a general setter for subclasses |
 
-Hai lối phát event thường gặp:
+Two common emission patterns:
 
-**Event tức thời**, khi chỉ cần đánh dấu “đã xảy ra”:
+**Instant event**, when you only need to mark "this happened":
 
 ```java
 OrderStep e = new OrderStep();
@@ -188,14 +188,14 @@ e.success = true;
 e.commit();
 ```
 
-**Event có duration**, khi muốn đo một bước xử lý:
+**Duration event**, when measuring a processing step:
 
 ```java
 OrderStep e = new OrderStep();
 if (e.isEnabled()) {
     e.begin();
     try {
-        performBusinessStep(); // Hàm do ứng dụng định nghĩa.
+        performBusinessStep(); // Application-defined method.
         e.success = true;
     } catch (RuntimeException ex) {
         e.success = false;
@@ -210,9 +210,9 @@ if (e.isEnabled()) {
 }
 ```
 
-Hai đoạn trên là **mã minh họa không độc lập** (cần class `OrderStep` và hàm `performBusinessStep()` tương ứng). Đoạn thứ hai dành để giải thích control flow; ứng dụng thật **vẫn phải thực thi business step dù event bị tắt**. Nghĩa là điều kiện `isEnabled()` nên dùng để **bỏ công việc đo đạc/chuẩn bị payload đắt đỏ**, không được vô tình bỏ luôn logic nghiệp vụ. Một dạng triển khai an toàn hơn là chạy nghiệp vụ bên ngoài nhánh kiểm tra, hoặc tạo event luôn nhưng chỉ bật việc thu thập phụ khi cần.
+Both snippets are **non-standalone illustrations** (requiring `OrderStep` and `performBusinessStep()`). The second snippet demonstrates control flow; real applications **must still execute the business step even when the event is disabled**. That means `isEnabled()` should be used to **skip expensive timing/payload preparation**, never accidentally skipping business logic. A safer implementation runs business work outside the check, or creates the event unconditionally while guarding only auxiliary collection.
 
-### Cách áp dụng an toàn trong ứng dụng
+### Safe Application Pattern
 
 ```java
 OrderStep e = new OrderStep();
@@ -221,7 +221,7 @@ if (capture) {
     e.begin();
 }
 try {
-    // Nghiệp vụ chính luôn chạy, dù JFR đang bật hay tắt.
+    // Core business logic always runs, whether JFR is on or off.
     performBusinessStep();
 } finally {
     if (capture) {
@@ -234,26 +234,26 @@ try {
 }
 ```
 
-Đây vẫn là **minh họa**, không có `performBusinessStep`. Nếu muốn ghi cả outcome thành công/thất bại, thêm biến `success` được cập nhật rõ trong `try/catch` thay vì mặc định true. Trong ứng dụng nhiều threads, **không dùng cùng một `Event` object để nhiều thread gán field/commit cạnh tranh**. Thường tạo **một instance cho một thao tác**, rồi gán field và commit trong phạm vi kiểm soát.
+This is still an **illustration**, lacking `performBusinessStep`. If you want to record both success/failure outcomes, add a `success` variable updated explicitly in `try/catch` rather than assuming true. In multithreaded applications, **never share a single `Event` object across threads for concurrent field writes/commits**. Typically create **one instance per operation**, assign fields, and commit within controlled scope.
 
-### Cẩn thận với điều kiện `shouldCommit()`
+### Care with `shouldCommit()`
 
-`isEnabled()` chỉ xét event có bật bởi recording đang chạy; `shouldCommit()` còn xét threshold/duration. Khi nhiều recordings đồng thời với threshold khác nhau, nó xét ngưỡng áp dụng theo cơ chế JFR; không phải một boolean cam kết event sẽ còn trong **mọi** recording. Chẳng hạn một recording thu event ≥10 ms và recording khác chỉ thu ≥100 ms: một event 20 ms có thể xuất hiện ở recording thứ nhất nhưng không ở recording thứ hai.
+`isEnabled()` only checks whether an active recording enables the event; `shouldCommit()` also checks threshold/duration. With multiple concurrent recordings using different thresholds, it checks the effective threshold per JFR rules; it is not a boolean guaranteeing the event will persist in **every** recording. For instance, one recording captures events ≥10 ms and another captures ≥100 ms: a 20 ms event can appear in the first recording but not the second.
 
-Một số event định nghĩa duration rất ngắn; trong demo runnable dưới đây dùng `withThreshold(Duration.ZERO)` để bảo đảm threshold không lọc mất các event thao tác nhanh. Không biến threshold 0 thành mặc định mọi production event: nếu workload phát triệu events/giây, việc bật mọi sự kiện có thể tiêu tốn CPU, memory và disk.
+Some events have very short durations; the runnable demo below uses `withThreshold(Duration.ZERO)` to prevent fast operations from being filtered out. Do not make threshold 0 the default for every production event: if a workload emits millions of events/second, capturing all of them can consume substantial CPU, memory, and disk.
 
-## 6. Ví dụ hoàn chỉnh: custom fields, metadata, recording và đọc lại
+## 6. Complete Example: Custom Fields, Metadata, Recording, and Readback
 
-Đây là **chương trình Java 11+ chạy độc lập**, không cần Internet. Chương trình cho thấy:
+This is a **standalone runnable Java 11+ program** requiring no Internet access. It demonstrates:
 
-- Dùng `@Name`, `@Label`, `@Description`, `@Category` ở event type và `@Unsigned`/`@DataAmount`/`@Timespan` ở các field.
-- Có những field **được ghi**: `String`, `int`, `long`, `boolean`, `Class<?>`, `Thread`.
-- Có những field **bị bỏ qua**: `static`, `transient` và `String[]`.
-- Tạo hai event riêng dưới một `Recording` có cấu hình bật type/threshold 0.
-- Dump file `.jfr`, dùng `RecordingFile` đọc từng `RecordedEvent`, lọc theo tên và lấy giá trị bằng typed getters.
-- In kết quả ổn định, không in thời điểm, thread ID hay tên thư mục tạm ngẫu nhiên; dọn tài nguyên qua `try-with-resources` và `finally`.
+- Using `@Name`, `@Label`, `@Description`, `@Category` on the event type and `@Unsigned`/`@DataAmount`/`@Timespan` on fields.
+- Fields **that are recorded**: `String`, `int`, `long`, `boolean`, `Class<?>`, `Thread`.
+- Fields **that are ignored**: `static`, `transient`, and `String[]`.
+- Creating two separate events under a `Recording` configured with the type enabled and threshold 0.
+- Dumping a `.jfr` file, reading each `RecordedEvent` with `RecordingFile`, filtering by name, and reading values with typed getters.
+- Printing deterministic output without printing timestamps, thread IDs, or random temp directory names; cleaning up via `try-with-resources` and `finally`.
 
-Lưu tệp **`JfrCustomFieldsDemo.java`**:
+Save file **`JfrCustomFieldsDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -370,14 +370,14 @@ public class JfrCustomFieldsDemo {
 }
 ```
 
-**Biên dịch/chạy:** cài JDK 17+ hoặc JDK 11 có module `jdk.jfr`; mã được kiểm tra ở API/bytecode Java 11 bằng `--release 11`:
+**Compile/run:** install JDK 17+ or JDK 11 with the `jdk.jfr` module; the code is verified at Java 11 API/bytecode level using `--release 11`:
 
 ```bash
 javac --release 11 JfrCustomFieldsDemo.java
 java JfrCustomFieldsDemo
 ```
 
-**Stdout chính xác** trong môi trường có JFR và quyền ghi thư mục tạm:
+**Exact stdout** in an environment with JFR and write access to the temp directory:
 
 ```text
 eventType=demo.OrderStep
@@ -394,57 +394,57 @@ validated=3:256:10:true
 outputFileExists=true
 ```
 
-Chương trình này đã **được biên dịch bằng `javac --release 11` và chạy trên OpenJDK 24**, đúng toàn bộ 12 dòng stdout trên. Nếu JVM build không cung cấp JFR hoặc không có quyền ghi thư mục tạm, chương trình cần môi trường khác; có thể dùng `FlightRecorder.isAvailable()` để kiểm tra JFR có sẵn.
+This program was **compiled with `javac --release 11` and run on OpenJDK 24**, matching all 12 stdout lines above. If the JVM build lacks JFR or temp directory write permission, the program needs a different environment; `FlightRecorder.isAvailable()` can check JFR availability.
 
-### Đọc output và ý nghĩa của schema
+### Reading the Output and Schema Significance
 
-1. `eventType=demo.OrderStep` là **tên định danh `@Name`**, không phải `@Label`.
-2. `category=Demo/Orders` thể hiện metadata phân cấp từ `@Category`.
-3. `hasPayloadField=true` và `timespanAnnotated=true` chứng minh `EventType.getField(...)` tìm thấy mô tả field được hỗ trợ, kèm annotation đơn vị.
-4. `hasTransientField=false`, `hasStaticField=false` và `hasArrayField=false` chứng minh ba field Java vẫn tồn tại nhưng **không nằm trong schema ghi JFR**. Đây là kiểm tra rất có giá trị khi thêm hoặc đổi schema.
-5. `enabledDuringRecording=true` cho biết recording đã chạy và bật event type. Nếu không có recording phù hợp, `isEnabled()` có thể là false.
-6. `recordedEvents=2`: trong một bài kiểm thử tải nhẹ, cả hai instance đã được ghi và xuất. `withThreshold(Duration.ZERO)` tránh lọc do event quá nhanh, `withoutStackTrace()` giảm overhead.
-7. Các dòng `charged=...`, `validated=...` là kết quả đọc typed field values. `TreeMap` sắp theo `stepName` cho output ổn định; không suy ra thứ tự vật lý của mọi event từ bảng này.
-8. `outputFileExists=true`: `recording.dump(output)` đã xuất file. Đây là **file recording** để đọc, không phải một event instance hoặc repository tạm. File được xóa cuối chương trình để bài demo không để lại dữ liệu.
+1. `eventType=demo.OrderStep` is the **`@Name` identifier**, not `@Label`.
+2. `category=Demo/Orders` shows hierarchical metadata from `@Category`.
+3. `hasPayloadField=true` and `timespanAnnotated=true` prove `EventType.getField(...)` finds supported field descriptors along with unit annotations.
+4. `hasTransientField=false`, `hasStaticField=false`, and `hasArrayField=false` prove those three Java fields exist in source yet **are excluded from the JFR recording schema**. This is a valuable check when adding or changing schemas.
+5. `enabledDuringRecording=true` indicates the recording is running and enables the event type. Without an active matching recording, `isEnabled()` can be false.
+6. `recordedEvents=2`: in a lightly loaded test, both instances were recorded and exported. `withThreshold(Duration.ZERO)` prevents filtering overly fast events, and `withoutStackTrace()` reduces overhead.
+7. The `charged=...` and `validated=...` lines are results from reading typed field values. `TreeMap` sorts by `stepName` for stable output; do not infer physical event ordering from this table.
+8. `outputFileExists=true`: `recording.dump(output)` exported the file. This is a **recording file** to read, not an event instance or temporary repository. The file is deleted at the end so the demo leaves no artifacts behind.
 
-Lưu ý: chương trình gán `businessMillis=10` hoặc `20` để trình bày đơn vị; **nó không thực sự ngủ 10/20 ms**. Duration chuẩn của JFR từ `begin/end` rất ngắn. Không được nhầm metadata field này với `RecordedEvent.getDuration()`.
+Note: the program assigns `businessMillis=10` or `20` to illustrate units; **it does not actually sleep 10/20 ms**. JFR's standard duration from `begin/end` is very short. Never confuse this metadata field with `RecordedEvent.getDuration()`.
 
-### Vì sao dùng `recording.dump(...)` và `RecordingFile`?
+### Why Use `recording.dump(...)` and `RecordingFile`?
 
-`recording.start()` cho phép ghi events; `stop()` kết thúc phiên ghi; `dump(Path)` tạo một file `.jfr` có thể đọc được. `RecordingFile` là API Java 11 cho phép duyệt events **theo luồng từ file**, không cần gom toàn bộ dữ liệu vào bộ nhớ. Mỗi file có thể có các built-in events khác; đoạn code lọc tên `demo.OrderStep` để chỉ tính những event do ứng dụng tự định nghĩa.
+`recording.start()` enables capturing events; `stop()` ends the session; `dump(Path)` creates a readable `.jfr` file. `RecordingFile` is the Java 11 API for iterating events **as a stream from a file**, avoiding loading all data into memory. Any file may contain other built-in events; the code filters for `demo.OrderStep` to count only application-defined events.
 
-Nếu mục tiêu là chạy ví dụ rồi **giữ file để phân tích bằng CLI**, bỏ bước xóa `output` trong `finally` và lưu đúng đường dẫn do bạn quản lý. Với bài demo này, việc dọn file là có chủ ý.
+If your goal is to run the example and **keep the file for CLI analysis**, remove the `output` deletion in `finally` and save to a path you manage. For this demo, cleanup is intentional.
 
-## 7. Truy vấn schema và đọc field theo type
+## 7. Querying Schemas and Reading Typed Fields
 
-Hai cấp API thường dùng:
+Two commonly used API levels:
 
-- **`EventType`** mô tả schema: `getName()`, `getLabel()`, `getCategoryNames()`, `getDescription()`, `getFields()`, `getField("name")`, `getSettingDescriptors()`.
-- **`RecordedEvent`** chứa một instance đã ghi: `getEventType()`, `getStartTime()`, `getEndTime()`, `getDuration()`, `getThread()`, `getStackTrace()`; các getter kế thừa từ `RecordedObject` đọc field có tên.
+- **`EventType`** describes the schema: `getName()`, `getLabel()`, `getCategoryNames()`, `getDescription()`, `getFields()`, `getField("name")`, `getSettingDescriptors()`.
+- **`RecordedEvent`** represents a recorded instance: `getEventType()`, `getStartTime()`, `getEndTime()`, `getDuration()`, `getThread()`, `getStackTrace()`; getters inherited from `RecordedObject` read named fields.
 
-Bảng ví dụ:
+Example table:
 
-| Cần đọc | API Java 11 | Kiểu kết quả |
+| To Read | Java 11 API | Return Type |
 | --- | --- | --- |
-| Tên type | `event.getEventType().getName()` | `String` |
-| Tên bước | `event.getString("stepName")` | `String` |
-| Số lượng | `event.getInt("itemCount")` | `int` |
-| Số byte | `event.getLong("payloadBytes")` | `long` |
-| Kết quả | `event.getBoolean("success")` | `boolean` |
-| Duration do JFR đo | `event.getDuration()` | `Duration` |
-| Timespan field nghiệp vụ | `event.getDuration("businessMillis")` | `Duration` nếu field có metadata phù hợp |
-| Loại Java | `event.getClass("component")` | `RecordedClass` |
-| Thread được gán vào field | `event.getThread("sourceThread")` | `RecordedThread` |
-| Kiểm tra schema | `event.hasField("stepName")` | `boolean` |
+| Type name | `event.getEventType().getName()` | `String` |
+| Step name | `event.getString("stepName")` | `String` |
+| Item count | `event.getInt("itemCount")` | `int` |
+| Byte count | `event.getLong("payloadBytes")` | `long` |
+| Outcome | `event.getBoolean("success")` | `boolean` |
+| JFR-measured duration | `event.getDuration()` | `Duration` |
+| Business timespan field | `event.getDuration("businessMillis")` | `Duration` if field has suitable metadata |
+| Java class | `event.getClass("component")` | `RecordedClass` |
+| Assigned thread field | `event.getThread("sourceThread")` | `RecordedThread` |
+| Schema check | `event.hasField("stepName")` | `boolean` |
 
-**Không dùng `getValue(...)` rồi ép kiểu Java tùy tiện.** Với field `Class<?>`, giá trị đọc là `RecordedClass`; với `Thread`, là `RecordedThread`. Đối với một số built-in events, field có cấu trúc lồng nhau; `RecordedObject` còn hỗ trợ đường dẫn dấu chấm khi đọc, nhưng schema có thể thay đổi theo JDK. Với custom event do chính bạn định nghĩa, ưu tiên schema/tên field ổn định, có kiểm tra `hasField(...)` khi cần tương thích file từ các version khác.
+**Do not call `getValue(...)` and cast arbitrarily to Java types.** For a `Class<?>` field, the read value is `RecordedClass`; for `Thread`, `RecordedThread`. For some built-in events, fields have nested structures; `RecordedObject` supports dot-delimited paths when reading, though schemas may vary across JDKs. For your own custom events, favor stable schemas/field names, checking `hasField(...)` when cross-version compatibility is needed.
 
-Mã minh họa trong vòng đọc event:
+Illustrative snippet inside an event read loop:
 
 ```java
 if (event.hasField("component") && event.getClass("component") != null) {
     String javaClassName = event.getClass("component").getName();
-    // Sử dụng javaClassName cho chẩn đoán nếu phù hợp.
+    // Use javaClassName for diagnostics if appropriate.
 }
 if (event.hasField("sourceThread") &&
         event.getThread("sourceThread") != null) {
@@ -452,21 +452,21 @@ if (event.hasField("sourceThread") &&
 }
 ```
 
-Đoạn trên là **minh họa**, cần biến `event` kiểu `RecordedEvent` cùng import liên quan. Khi xử lý dữ liệu nhạy cảm, tránh gửi trực tiếp các tên class, thread hoặc field mang user IDs vào logging public. Và vì JFR lưu snapshot của metadata, giá trị sau khi đọc file không phải reference tới object live.
+The snippet above is **illustrative**, requiring a `RecordedEvent event` variable and relevant imports. When handling sensitive data, avoid sending class names, thread names, or fields carrying user IDs straight into public logs. And because JFR stores metadata snapshots, values read from a file are not references to live objects.
 
-### Đọc metadata của field
+### Reading Field Metadata
 
-`EventType.getField("businessMillis")` trả một `ValueDescriptor`. Có thể đọc `getName()`, `getTypeName()`, `getLabel()` và `getAnnotation(Timespan.class)` để hiểu schema/đơn vị. Không nhất thiết phải có nhãn ở mọi field; cần xử lý khả năng `getLabel() == null`. `getField(...)` cũng trả null nếu field không tồn tại; **đừng gọi `.getTypeName()` ngay trên kết quả chưa kiểm tra**.
+`EventType.getField("businessMillis")` returns a `ValueDescriptor`. You can read `getName()`, `getTypeName()`, `getLabel()`, and `getAnnotation(Timespan.class)` to understand schema/units. Not every field must have a label; handle `getLabel() == null`. `getField(...)` also returns null if the field does not exist; **never call `.getTypeName()` directly on an unchecked result**.
 
-`EventType.getFields()` có thể bao gồm cả các trường chuẩn phục vụ JFR (timestamp, duration, thread...) bên cạnh fields do bạn khai báo; **đừng khẳng định số fields bằng số field trong source code**. Tốt hơn hãy kiểm tra sự tồn tại và type của những fields mà hệ thống quan tâm.
+`EventType.getFields()` can include standard JFR fields (timestamp, duration, thread, etc.) alongside fields you declared; **do not assert the field count equals the number of fields in your source code**. Instead, verify the presence and types of the specific fields your system cares about.
 
-## 8. Event động bằng `EventFactory` và `Event.set(index, value)`
+## 8. Dynamic Events with `EventFactory` and `Event.set(index, value)`
 
-Khi **schema chỉ biết ở runtime** (ví dụ plugin tạo event type khác nhau), Java 11 có `jdk.jfr.EventFactory`. API tạo event type từ danh sách **`ValueDescriptor`** và **`AnnotationElement`**. Kiểu event được tạo có thể instantiate qua `newEvent()` và gán dữ liệu bằng `Event.set(index,Object)`.
+When **the schema is known only at runtime** (for instance, plugins creating distinct event types), Java 11 provides `jdk.jfr.EventFactory`. The API creates an event type from a list of **`ValueDescriptor`** and **`AnnotationElement`** instances. The generated event type can be instantiated via `newEvent()` and populated via `Event.set(index,Object)`.
 
-Ví dụ Java 11 **độc lập**, không cần recording (dùng để minh họa schema; `commit()` khi không có recording phù hợp không nhất thiết tạo bản ghi):
+A **standalone** Java 11 example needing no recording (used to illustrate schema; `commit()` without a suitable active recording does not necessarily produce a record):
 
-Lưu tệp **`JfrDynamicEventDemo.java`**:
+Save file **`JfrDynamicEventDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -501,79 +501,79 @@ public class JfrDynamicEventDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac --release 11 JfrDynamicEventDemo.java
 java JfrDynamicEventDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 dynamicEventType=demo.RuntimeStep
 customFields=true
 ```
 
-Ví dụ đã **biên dịch và chạy trên OpenJDK 24 với target Java 11**, đúng output. Các **chỉ số 0 và 1** trong `event.set(...)` khớp **thứ tự `ValueDescriptor` lúc tạo EventFactory**; chúng không phải chỉ số trong `EventType.getFields()` sau khi JFR bổ sung built-in fields.
+This example was **compiled and run on OpenJDK 24 targeting Java 11** with matching output. The **indices 0 and 1** in `event.set(...)` match **the order of `ValueDescriptor`s when creating the EventFactory**; they are not indices into `EventType.getFields()` after JFR adds built-in fields.
 
-**Chỉ dùng `Event.set(int,Object)` cho instance do `EventFactory` tạo.** Nếu gọi nó trên một subclass `extends Event` thông thường, API có thể ném `UnsupportedOperationException`. Với schema được biết từ source, nên dùng field assignment như `event.stepName = "validated"` vì rõ, type-safe và thường tối ưu hơn.
+**Only call `Event.set(int,Object)` on instances created by `EventFactory`.** Calling it on an ordinary `extends Event` subclass may throw `UnsupportedOperationException`. When the schema is known in source code, use direct field assignment like `event.stepName = "validated"`, which is clearer, type-safe, and generally better optimized.
 
-`factory.unregister()` hủy đăng ký event type động khi không còn cần dùng; không phải thao tác xóa vĩnh viễn các events đã được ghi trong file `.jfr`. Đừng tạo hàng ngàn event types mới trên mỗi request nếu chỉ khác **giá trị field**; thông thường một type ổn định và nhiều instances rẻ/dễ phân tích hơn.
+`factory.unregister()` unregisters the dynamic event type when no longer needed; it does not permanently erase events already written in `.jfr` files. Do not create thousands of new event types per request when only **field values** differ; one stable type with many instances is cheaper and far easier to analyze.
 
-## 9. Thiết kế trường dữ liệu hữu ích, ít overhead và không rò bí mật
+## 9. Designing Useful, Low-Overhead, Non-Leaky Data Fields
 
-Custom events tốt thường có schema **nhỏ, ổn định và có ý nghĩa chẩn đoán**:
+Good custom events usually have a **small, stable, diagnostically meaningful** schema:
 
-| Nhu cầu | Field gợi ý | Vì sao |
+| Need | Suggested Field | Why |
 | --- | --- | --- |
-| Phân biệt bước nghiệp vụ | `String operation` (giá trị nhóm cố định) | Dễ filter/aggregate |
-| Phân biệt kết quả | `boolean success` hoặc `int statusCode` | Dễ so sánh tỉ lệ lỗi |
-| Số lượng | `int itemCount` | Không phải biến object thành chuỗi |
-| Kích thước request/response | `@DataAmount long bytes` | Công cụ hiểu đơn vị |
-| Thời gian thao tác | `@Timespan long elapsedNanos` | Phân biệt thời lượng nghiệp vụ với duration JFR chuẩn |
-| Thành phần Java | `Class<?> component` | Định danh nơi xử lý khi có ích |
-| Thread liên quan | `Thread sourceThread` | JFR có thể lưu thread metadata; cân nhắc overhead |
+| Distinguish business step | `String operation` (fixed group values) | Easy to filter/aggregate |
+| Distinguish outcome | `boolean success` or `int statusCode` | Easy to compare failure rates |
+| Quantity | `int itemCount` | Avoids stringifying objects |
+| Request/response size | `@DataAmount long bytes` | Tools understand the unit |
+| Operation time | `@Timespan long elapsedNanos` | Distinguishes business duration from standard JFR duration |
+| Java component | `Class<?> component` | Identifies handler location when useful |
+| Related thread | `Thread sourceThread` | JFR can store thread metadata; weigh overhead |
 
-**Những điều nên tránh:**
+**What to avoid:**
 
-- Không ghi **mật khẩu, access token, session token, API key, dữ liệu thẻ thanh toán, thông tin sức khỏe hoặc nội dung request riêng tư** vào field. File `.jfr` và công cụ phân tích có thể làm thông tin lan ra.
-- Không ghi nguyên request/response body; chọn **byte count, status, loại thao tác, timing** và mã lỗi đã chuẩn hóa.
-- Không biến mọi object thành `toString()`. Cách này vừa khó phân tích, vừa có thể ném lỗi hoặc chứa bí mật.
-- Tránh chuỗi có **cardinality quá cao** như raw UUID của từng request nếu mục tiêu là tổng hợp; nếu cần correlation ID, phải có chính sách giảm nhạy cảm, retention và quyền truy cập.
-- Không tính payload nặng chỉ để commit một event đã bị tắt/dưới threshold: dùng `isEnabled()` trước phần đo đạc phụ và `shouldCommit()` trước khi tính metadata tốn kém.
-- Dùng `withoutStackTrace()` hoặc cấu hình threshold hợp lý khi stack traces của từng event không cần cho chẩn đoán; dữ liệu stack có thể tăng chi phí.
-- Định nghĩa **units** và semantics chính xác bằng annotations. Đừng gán mili-giây vào field có `@Timespan(NANOSECONDS)`.
-- Dùng tên type và tên field ổn định khi công cụ hậu xử lý phụ thuộc vào schema; thay tên field có thể khiến truy vấn file lịch sử lỗi.
+- Never put **passwords, access tokens, session tokens, API keys, payment card data, health info, or private request content** into fields. `.jfr` files and analysis tools can spread that data.
+- Do not record entire request/response bodies; pick **byte counts, status, operation type, timing**, and standardized error codes.
+- Do not convert arbitrary objects via `toString()`. This is hard to analyze, can throw errors, and may leak secrets.
+- Avoid strings with **excessively high cardinality** like raw per-request UUIDs when aggregation is the goal; if a correlation ID is needed, enforce de-identification, retention, and access control.
+- Do not compute heavy payloads only to commit an event that is disabled or below threshold: use `isEnabled()` before auxiliary measurement and `shouldCommit()` before expensive metadata calculation.
+- Use `withoutStackTrace()` or suitable thresholds when per-event stack traces are not needed for diagnostics; stack data increases cost.
+- Define **units** and exact semantics via annotations. Never assign milliseconds into a field with `@Timespan(NANOSECONDS)`.
+- Keep type and field names stable when post-processing tools depend on the schema; renaming fields can break historical file queries.
 
-### Quan hệ với thread và xử lý bất đồng bộ
+### Relation to Threads and Asynchronous Processing
 
-Nếu một tác vụ bắt đầu ở thread A và kết thúc ở thread B, hãy thiết kế cách chuyển thông tin đo lường/chủ sở hữu event rõ ràng; không gán state vào cùng một `Event` instance từ nhiều thread **đồng thời** mà thiếu đồng bộ. JFR có thể lưu thread của lúc commit và field `Thread` do ứng dụng gán, nhưng **hai thông tin này có thể khác nhau**; phân biệt chúng trong phân tích.
+If a task starts on thread A and completes on thread B, design measurement transfer and event ownership cleanly; do not mutate the same `Event` instance from multiple threads **concurrently** without synchronization. JFR may record the committing thread alongside an application-assigned `Thread` field, and **those two values can differ**; distinguish them during analysis.
 
-Đừng đo performance bằng cách log thời gian tường từng microsecond rồi khẳng định JFR luôn giữ mọi event và mọi giá trị chính xác. Sự kiện được thu theo settings và điều kiện thực tế; time/sampling/flush đều có chi phí và hạn chế. Với workload quan trọng, nên benchmark overhead trước/sau khi bật event có stack traces.
+Do not benchmark performance by logging wall-clock microseconds and claiming JFR always retains every event and exact value. Events are captured according to settings and runtime conditions; timing, sampling, and flushing all have costs and limits. For critical workloads, benchmark overhead before and after enabling events with stack traces.
 
-### Quản lý output file
+### Output File Management
 
-- `Recording.setToDisk(true)` cho phép JFR ghi chunk vào repository tạm; không có nghĩa mỗi commit đã thành một file riêng.
-- `Recording.dump(Path)` xuất một file `.jfr` có thể lưu/phân tích; `close()` giải phóng dữ liệu recording.
-- Cấu hình `maxage/maxsize` và dọn file output theo policy để tránh đầy đĩa.
-- Kiểm soát quyền đọc và thời hạn lưu file JFR; ngay cả field không phải secret cũng có thể làm lộ tên hệ thống và topology qua metadata.
-- JFR **không thay thế** durable tracing/logging nếu yêu cầu giữ mọi event hoặc tìm kiếm phân tán theo thời gian thực.
+- `Recording.setToDisk(true)` lets JFR write chunks to a temporary repository; each commit does not create its own file.
+- `Recording.dump(Path)` exports a `.jfr` file for storage/analysis; `close()` releases recording data.
+- Configure `maxage/maxsize` and clean up output files per policy to avoid filling disk.
+- Control read permissions and retention periods for JFR files; even non-secret fields can reveal system names and topology through metadata.
+- JFR **does not replace** durable tracing/logging if you require retaining every single event or real-time distributed search.
 
-## 10. Kiểm thử custom event có hệ thống
+## 10. Systematic Testing of Custom Events
 
-Khi một team bổ sung event mới, kiểm tra **cả schema lẫn dữ liệu thực**:
+When a team adds a new event, test **both schema and actual data**:
 
-1. **Schema check:** `EventType.getEventType(MyEvent.class)` phải có đúng tên, label/category và các fields cần thiết. Kiểm tra field bị đánh dấu `static`/`transient`/unsupported không bị ghi.
-2. **Settings:** bật event trong một `Recording` test và đặt `threshold=0`. Nếu cần kiểm thử threshold, tạo riêng kịch bản duration ngắn/dài; đừng trộn vào bài kiểm thử schema.
-3. **Lifecycle:** `start()` trước khi commit, `stop()` và `dump()` trước khi `close()`. Kiểm tra file được tạo và đọc được.
-4. **Round-trip:** lọc `RecordedEvent` theo `getEventType().getName()`; kiểm tra typed field values. Đừng giả định file không có built-in events.
-5. **Metadata units:** kiểm tra `ValueDescriptor.getAnnotation(Timespan.class)` / `DataAmount` nếu công cụ phân tích dựa trên đơn vị.
-6. **Độc lập môi trường:** không assert duration nanosecond, thread IDs, event type ID, file size hoặc thứ tự events ngoài những điều đã được ứng dụng kiểm soát.
-7. **Cleanup:** đóng `Recording`/`RecordingFile` qua `try-with-resources` và xóa file test đã tạo.
-8. **Khả dụng:** CI/JVM phải hỗ trợ JFR và quyền ghi file. Nếu môi trường cấm, tách bài test logic khỏi integration test JFR; không kết luận API sai chỉ vì thiếu quyền file tạm.
+1. **Schema check:** `EventType.getEventType(MyEvent.class)` must have the expected name, label/category, and required fields. Verify `static`/`transient`/unsupported fields are excluded.
+2. **Settings:** enable the event in a test `Recording` and set `threshold=0`. To test thresholds, create separate short/long duration scenarios; do not mix them into schema tests.
+3. **Lifecycle:** `start()` before committing, `stop()` and `dump()` before `close()`. Verify the file is created and readable.
+4. **Round-trip:** filter `RecordedEvent` by `getEventType().getName()`; verify typed field values. Never assume the file contains no built-in events.
+5. **Metadata units:** inspect `ValueDescriptor.getAnnotation(Timespan.class)` / `DataAmount` if analysis tools rely on units.
+6. **Environment independence:** do not assert nanosecond durations, thread IDs, event type IDs, file sizes, or event ordering beyond what the application controls.
+7. **Cleanup:** close `Recording`/`RecordingFile` via `try-with-resources` and delete created test files.
+8. **Availability:** CI/JVM must support JFR and file write permissions. If restricted, separate logic tests from JFR integration tests; do not blame the API for missing temp directory permissions.
 
-**Đọc file bằng CLI** sau khi giữ lại output:
+**Inspecting files via CLI** after retaining output:
 
 ```bash
 jfr summary events.jfr
@@ -581,63 +581,63 @@ jfr print --events demo.OrderStep events.jfr
 jfr metadata events.jfr
 ```
 
-Đây là lệnh minh họa, `events.jfr` phải nằm ở thư mục làm việc hiện tại hoặc thay bằng path thật. `jfr print` có thể hiển thị nhãn/đơn vị, thời điểm và fields; format output phụ thuộc công cụ/JDK, nên không sao chép một mẫu CLI stdout giả làm kết quả ổn định.
+These are illustrative commands; `events.jfr` must be in the current working directory or replaced with a real path. `jfr print` displays labels/units, timestamps, and fields; output format depends on the tool/JDK, so never hardcode a sample CLI stdout as a guaranteed invariant.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm/sai | Cách sửa |
+| Mistake | Why It Is Dangerous/Wrong | How to Fix |
 | --- | --- | --- |
-| Chỉ định nghĩa `extends Event` rồi tưởng JFR tự ghi | Chưa có instance và `commit()` | Tạo, gán field, commit khi recording bật |
-| Nghĩ `commit()` luôn làm event xuất hiện trong file | Có thể bị tắt, dưới threshold, mất do buffer/retention | Kiểm tra settings và round-trip file |
-| Dùng `String[]`, enum, `Map` làm JFR payload | Kiểu không được hỗ trợ, có thể bị bỏ qua im lặng | Chuyển thành primitive/String/Thread/Class fields có ý nghĩa |
-| Đặt dữ liệu quan trọng trong `static`/`transient` | Hai loại field không được ghi | Dùng instance fields hợp lệ |
-| Nghĩ `@Label` đổi tên field để đọc | Label chỉ là metadata hiển thị | Getter dùng tên Java field như `"stepName"` |
-| Nghĩ `@Timespan` tự đo thời gian | Chỉ gắn đơn vị | Tự gán số đúng đơn vị; `Event.begin/end` đo duration chuẩn |
-| Nghĩ `@Unsigned` làm Java `int` không thể âm | Chỉ là metadata/diễn giải | Validate giá trị theo domain logic |
-| Gọi `event.set(0,x)` trên subclass tĩnh | API dành cho event do `EventFactory` tạo | Gán trực tiếp field ở subclass |
-| Đọc `RecordedEvent.getClass("x")` và ép sang `Class<?>` | JFR trả `RecordedClass` | Dùng `RecordedClass.getName()` |
-| Nhầm `getDuration()` với `getDuration("field")` | Một cái duration chuẩn của event, một cái field timespan | Chọn API đúng đại lượng |
-| Bật mọi custom event với threshold 0 trên luồng nóng | Gây overhead/dung lượng lớn | Chọn threshold/stack trace/settings theo mục tiêu |
-| Thu thập payload nặng rồi mới kiểm tra `isEnabled()` | Lãng phí CPU khi recorder không cần dữ liệu | Kiểm tra sớm; `shouldCommit()` trước phần field tốn kém |
-| Đưa token, raw payload/PII vào event | File JFR có thể bị copy/đọc bởi người khác | Giảm nhạy cảm, giữ schema tối thiểu |
-| Assert chính xác số byte file, event duration hoặc event type ID | Phụ thuộc JDK, tốc độ ghi, môi trường | Assert schema/type và giá trị field do test tự gán |
-| Gọi `close()` trước `dump()` rồi mong file tồn tại | Đã giải phóng dữ liệu recording | Dump trước khi close |
-| Tạo `EventFactory` type mới cho mỗi request | Phát sinh metadata/types không cần thiết | Dùng một event type với field values thay đổi |
+| Only defining `extends Event` thinking JFR records automatically | No instance or `commit()` | Create, assign fields, commit while recording enabled |
+| Thinking `commit()` guarantees the event appears in the file | May be disabled, below threshold, or lost to buffer/retention | Check settings and file round-trip |
+| Using `String[]`, enums, `Map` as JFR payload | Unsupported types may be silently ignored | Convert to meaningful primitive/String/Thread/Class fields |
+| Putting important data in `static`/`transient` fields | Both field types are excluded | Use valid instance fields |
+| Thinking `@Label` renames the field for reading | Label is only display metadata | Getters use the Java field name like `"stepName"` |
+| Thinking `@Timespan` measures time automatically | Only attaches unit metadata | Assign values in the right unit; `Event.begin/end` measures standard duration |
+| Thinking `@Unsigned` prevents Java `int` from being negative | Only metadata/interpretation hint | Validate values in domain logic |
+| Calling `event.set(0,x)` on a static subclass | API is for `EventFactory`-created events | Assign fields directly on static subclasses |
+| Reading `RecordedEvent.getClass("x")` and casting to `Class<?>` | JFR returns `RecordedClass` | Use `RecordedClass.getName()` |
+| Confusing `getDuration()` with `getDuration("field")` | One is event duration, one is a timespan field | Pick the API matching the quantity |
+| Enabling all custom events with threshold 0 on hot paths | High overhead and data volume | Tune threshold/stack trace/settings by goal |
+| Building heavy payloads before checking `isEnabled()` | Wastes CPU when recorder needs no data | Check early; `shouldCommit()` before expensive fields |
+| Putting tokens, raw payloads/PII into events | `.jfr` files can be copied/read by others | Minimize sensitivity and keep schema minimal |
+| Asserting exact file bytes, event duration, or event type ID | Depends on JDK, execution speed, environment | Assert schema/type and test-assigned field values |
+| Calling `close()` before `dump()` expecting a file | Recording data already released | Dump before close |
+| Creating a new `EventFactory` type per request | Creates unnecessary metadata/types | Use one event type with varying field values |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1:** `@Name("demo.OrderStep")`, `@Label("Order Step")` và Java field `stepName` khác nhau ở đâu?
+**Q1:** How do `@Name("demo.OrderStep")`, `@Label("Order Step")`, and the Java field `stepName` differ?
 
-**Đáp án:** `@Name` đặt định danh event type để lọc; `@Label` là nhãn người đọc; `stepName` là tên field để `RecordedEvent.getString("stepName")` lấy giá trị.
+**Answer:** `@Name` sets the event type identifier for filtering; `@Label` is a human-readable label; `stepName` is the field name used by `RecordedEvent.getString("stepName")` to read the value.
 
-**Câu 2:** Các field `String[] tags` và `transient String temp` có xuất hiện trong schema JFR Java 11 không?
+**Q2:** Do `String[] tags` and `transient String temp` appear in the Java 11 JFR schema?
 
-**Đáp án:** Không. Array không thuộc nhóm kiểu field được hỗ trợ; transient fields bị loại dù kiểu `String` vốn hỗ trợ.
+**Answer:** No. Arrays are not among the supported field types; transient fields are excluded even though `String` itself is supported.
 
-**Câu 3:** `Event.commit()` có chắc chắn làm event thành một bản ghi tồn tại trong file không?
+**Q3:** Does `Event.commit()` guarantee the event becomes a persisted record in the file?
 
-**Đáp án:** Không. Event phải được bật, thỏa threshold, recording chạy và dữ liệu còn được lưu/được dump.
+**Answer:** No. The event must be enabled, satisfy thresholds, have an active recording, and data must be retained/dumped.
 
-**Câu 4:** `isEnabled()` và `shouldCommit()` có giống nhau không?
+**Q4:** Are `isEnabled()` and `shouldCommit()` the same?
 
-**Đáp án:** Không. `isEnabled()` xét có recording bật event type; `shouldCommit()` còn xét duration/threshold. Dùng chúng để tránh instrumentation tốn kém không cần thiết.
+**Answer:** No. `isEnabled()` checks whether a recording enables the event type; `shouldCommit()` also checks duration/threshold. Use them to avoid unnecessary expensive instrumentation.
 
-**Câu 5:** Nếu field `businessMillis=20` có `@Timespan(MILLISECONDS)`, `RecordedEvent.getDuration()` có bắt buộc là 20 ms không?
+**Q5:** If `businessMillis=20` has `@Timespan(MILLISECONDS)`, must `RecordedEvent.getDuration()` equal 20 ms?
 
-**Đáp án:** Không. `getDuration()` là duration chuẩn từ `begin/end`; `businessMillis` là field ứng dụng tự gán. Có thể đọc field riêng qua `getLong("businessMillis")` hoặc `getDuration("businessMillis")`.
+**Answer:** No. `getDuration()` is the standard duration from `begin/end`; `businessMillis` is an application-assigned field. Read that field separately via `getLong("businessMillis")` or `getDuration("businessMillis")`.
 
-**Câu 6:** Vì sao `getThread("sourceThread")` không thể trả lại object `Thread` cũ để bạn gọi `interrupt()`?
+**Q6:** Why can't `getThread("sourceThread")` return the original `Thread` object so you can call `interrupt()`?
 
-**Đáp án:** File recording chứa metadata/snapshot đã ghi; API reader trả `RecordedThread` để phân tích, không phải live thread của tiến trình gốc.
+**Answer:** Recording files store recorded metadata/snapshots; the reader API returns `RecordedThread` for analysis, not a live thread of the original process.
 
-**Câu 7:** `Event.set(1, 7)` dùng trong hoàn cảnh nào?
+**Q7:** When is `Event.set(1, 7)` used?
 
-**Đáp án:** Chỉ khi event được `EventFactory.newEvent()` tạo từ schema động, với index tương ứng thứ tự `ValueDescriptor` lúc tạo factory. Với subclass tĩnh, gán field trực tiếp.
+**Answer:** Only when the event was created by `EventFactory.newEvent()` from a dynamic schema, with the index matching the `ValueDescriptor` order at factory creation. For static subclasses, assign fields directly.
 
-**Câu 8:** Vì sao test không nên khẳng định thời gian `Event.getDuration()` luôn chính xác một số nano/milli-giây cố định?
+**Q8:** Why shouldn't tests assert that `Event.getDuration()` is an exact fixed number of nanoseconds/milliseconds?
 
-**Đáp án:** Scheduling, VM và workload làm thời gian thực tế biến động. Cần kiểm tra giá trị ứng dụng chủ động gán và ràng buộc có ý nghĩa, thay vì một duration tuyệt đối.
+**Answer:** Scheduling, VM behavior, and workload cause actual timing to vary. Check application-assigned values and meaningful invariants rather than an absolute duration.
 
-**Ghi nhớ:** Custom JFR event trong Java 11+ là một **class `extends Event` với các instance fields thuộc kiểu được hỗ trợ**; annotations mô tả name/label/category/units; `begin/end` đo duration; `commit` đề nghị ghi. Khi cần, `isEnabled/shouldCommit` giảm overhead; `Recording` bật event và xuất `.jfr`, `RecordingFile` đọc `RecordedEvent`. Chỉ 8 primitive types cùng `String`, `Thread`, `Class` được hỗ trợ trực tiếp; các array/enum/object khác, `static` và `transient` không thành field JFR. Dùng `EventFactory` chỉ khi phải định nghĩa schema động, và luôn bảo vệ dữ liệu nhạy cảm.
+**Remember:** A custom JFR event in Java 11+ is a **class that `extends Event` with instance fields of supported types**; annotations describe name/label/category/units; `begin/end` measures duration; `commit` proposes recording. When needed, `isEnabled/shouldCommit` reduce overhead; `Recording` enables events and exports `.jfr`, while `RecordingFile` reads `RecordedEvent`. Only the 8 primitive types plus `String`, `Thread`, and `Class` are directly supported; arrays/enums/other objects, `static`, and `transient` fields do not become JFR fields. Use `EventFactory` only when dynamic schemas are required, and always protect sensitive data.
 
-**Tài liệu chính thức (API vẫn còn hiệu lực):** [Java SE 11 — jdk.jfr.Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html); [Java SE 11 — package jdk.jfr](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html); [Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html); [Java SE 11 — EventFactory](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventFactory.html); [Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html); [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html); [Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html); [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328).
+**Official Documentation (Still Applicable APIs):** [Java SE 11 — jdk.jfr.Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html); [Java SE 11 — package jdk.jfr](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html); [Java SE 11 — EventType](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html); [Java SE 11 — EventFactory](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventFactory.html); [Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html); [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html); [Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html); [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328).

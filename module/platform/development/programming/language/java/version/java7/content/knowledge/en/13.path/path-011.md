@@ -1,10 +1,10 @@
-# Kiểm tra đường dẫn nằm trong thư mục được phép bằng `Path` (Java 7+)
+# Checking Whether a Path Stays Within an Allowed Directory Using `Path` (Java 7+)
 
-> **Chủ đề:** Kiểm tra một đường dẫn có thuộc phạm vi thư mục được phép hay không khi ứng dụng nhận tên tệp/thư mục từ bên ngoài. Trọng tâm là dùng `java.nio.file.Path` thay cho phép so sánh tiền tố chuỗi; hiểu vai trò của `toAbsolutePath()`, `normalize()` và `startsWith(Path)` đối với cấu trúc đường dẫn; kiểm chứng symlink bằng `toRealPath()` đối với đối tượng đã tồn tại; và nhận biết giới hạn của cách “kiểm tra xong rồi mở tệp” trước các thay đổi filesystem đồng thời (*TOCTOU*). Các API NIO.2 cốt lõi có từ Java 7 và **vẫn phù hợp trên Java 17+**.
+> **Topic:** Checking whether a path falls inside an allowed directory when an application receives file/directory names from outside. Focus is on using `java.nio.file.Path` instead of string prefix comparisons; understanding the roles of `toAbsolutePath()`, `normalize()`, and `startsWith(Path)` for path structure; verifying symlinks via `toRealPath()` for existing objects; and recognizing the limits of "check then open" against concurrent filesystem modifications (*TOCTOU*). Core NIO.2 APIs date back to Java 7 and **remain appropriate in Java 17+**.
 
-## 1. Bài toán: cho phép trong vùng A, từ chối đường dẫn ra ngoài vùng A
+## 1. Problem: Allow Inside Zone A, Reject Paths Going Outside Zone A
 
-Giả sử ứng dụng chỉ cho phép đọc tài liệu trong một thư mục do hệ thống quản lý:
+Suppose an application only permits reading documents inside a system-managed directory:
 
 ```text
 allowed/
@@ -18,22 +18,22 @@ outside/
   secret.txt
 ```
 
-Đây là **sơ đồ cấu trúc thư mục**, không phải lệnh tạo file. Nếu một request yêu cầu `reports/jan.txt`, hệ thống có thể chấp nhận. Nếu request yêu cầu `../outside/secret.txt`, chính sách cần **từ chối**, dù ứng dụng vẫn có quyền filesystem để đọc tệp đó.
+This is a **directory structure diagram**, not file-creation commands. If a request asks for `reports/jan.txt`, the system can accept it. If a request asks for `../outside/secret.txt`, policy must **reject** it, even if the application still has filesystem permissions to read that file.
 
-Mục tiêu kiểm soát được gọi là **path containment**: một đường dẫn được chấp nhận chỉ khi nằm trong vùng đường dẫn/tài nguyên được cho phép theo một **chính sách xác định**.
+The control objective is called **path containment**: a path is accepted only if it lies within the permitted path/resource area according to a **defined policy**.
 
-Nhưng “nằm trong” có ít nhất hai nghĩa cần phân biệt:
+Yet "inside" has at least two meanings to distinguish:
 
-1. **Containment theo cú pháp (*lexical*):** sau khi tạo một `Path` tuyệt đối và rút gọn các đoạn `.`/`..`, các name elements của candidate bắt đầu bằng những name elements của base.
-2. **Containment của đối tượng filesystem thật (*physical/real*):** khi đã phân giải các symbolic links và thực thể filesystem, đối tượng đích thật sự nằm dưới phạm vi được phép.
+1. **Syntactic (*lexical*) containment:** after building an absolute `Path` and collapsing `.`/`..` segments, the candidate's name elements begin with the base's name elements.
+2. **Real filesystem object (*physical/real*) containment:** once symbolic links and filesystem entities are resolved, the actual target object lies beneath the allowed scope.
 
-Hai nghĩa này **không luôn tương đương**. Một đường dẫn trông như `allowed/link/secret.txt` có thể đi qua symbolic link `link` trỏ tới `outside`. Nó vượt qua phép kiểm tra lexical nhưng **không** vượt qua kiểm tra real path nếu kiểm tra đúng đường dẫn đã tồn tại.
+These two meanings are **not always equivalent**. A path looking like `allowed/link/secret.txt` can traverse a symbolic link `link` pointing to `outside`. It passes the lexical check yet **fails** a real-path check if existing paths are verified properly.
 
-**Giới hạn quan trọng:** ngay cả việc kiểm tra real path trước rồi mới gọi `Files.readString` hoặc `Files.newOutputStream` **không mặc nhiên loại bỏ race condition** nếu kẻ khác có quyền thay đổi thư mục/symlink giữa hai thao tác. Đừng trình bày một phép `startsWith` hay `toRealPath` duy nhất như một giải pháp sandbox tuyệt đối.
+**Critical limitation:** even checking the real path first and then calling `Files.readString` or `Files.newOutputStream` **does not automatically eliminate race conditions** if someone else has permission to alter directories/symlinks between the two operations. Never present a single `startsWith` or `toRealPath` check as an absolute sandbox.
 
-## 2. Phân biệt `Path` với chuỗi ký tự đường dẫn
+## 2. Distinguishing `Path` from Path Character Strings
 
-`Path` đại diện cho một đường dẫn theo **quy tắc của file-system provider**. Nó có thành phần root và các **name elements**. Java có thể kiểm tra mối quan hệ cấu trúc bằng các method chuẩn:
+`Path` represents a path according to **file-system provider rules**. It has a root component and **name elements**. Java can inspect structural relationships using standard methods:
 
 ```java
 Path base = Path.of("safe").toAbsolutePath().normalize();
@@ -42,23 +42,23 @@ Path candidate = base.resolve("docs").resolve("report.txt").normalize();
 boolean inside = candidate.startsWith(base);
 ```
 
-Đây là snippet với import `java.nio.file.Path`. Với provider mặc định thông thường, `inside` là `true`. Không cần biết dấu phân cách trên máy là `/` hay `\`; `Path.startsWith(Path)` so sánh **các thành phần đường dẫn**, không đơn giản là `String.startsWith`.
+This is a snippet with `import java.nio.file.Path`. On a typical default provider, `inside` is `true`. Regardless of whether the machine separator is `/` or `\`, `Path.startsWith(Path)` compares **path components**, not simply `String.startsWith`.
 
-Từ Java 7 có thể sử dụng `java.nio.file.Paths.get(...)` để tạo Path. `Path.of(...)` là cách viết được bổ sung từ Java 11; dùng trong các chương trình Java 17+ ở bài này. Điều kiện containment và cách đọc cấu trúc Path vẫn là kiến thức còn hiệu lực.
+Since Java 7, `java.nio.file.Paths.get(...)` can be used to create Paths. `Path.of(...)` was added in Java 11 and is used in the Java 17+ programs in this lesson. Containment rules and reading Path structure remain current knowledge.
 
-### 2.1. Vì sao `String.startsWith` dễ sai?
+### 2.1. Why is `String.startsWith` error-prone?
 
-So sánh theo chuỗi:
+String comparison:
 
 ```java
 String base = ".../safe";
 String candidate = ".../safe-backup/report.txt";
-boolean allowed = candidate.startsWith(base); // Có thể true dù nằm ngoài.
+boolean allowed = candidate.startsWith(base); // Can be true even though outside.
 ```
 
-Đây là snippet minh họa **lỗi thiết kế**, không phải kiểm tra bảo mật. `safe-backup` chỉ có tiền tố ký tự giống `safe`; nó **không phải con** của thư mục `safe`.
+This snippet illustrates a **design flaw**, not a security check. `safe-backup` merely shares a character prefix with `safe`; it is **not a child** of the `safe` directory.
 
-Sửa bằng so sánh `Path` sau khi đã chuyển chúng về cùng ngữ cảnh/kiểu đường dẫn phù hợp:
+Fix by comparing `Path` values after converting them into a matching context/path form:
 
 ```java
 Path base = Path.of("safe").toAbsolutePath().normalize();
@@ -68,42 +68,42 @@ Path sibling = base.resolveSibling(base.getFileName() + "-backup")
 boolean allowed = sibling.startsWith(base); // false.
 ```
 
-Các name elements của `sibling` chứa `safe-backup` tại vị trí tương ứng, không phải `safe`. `Path.startsWith` tính mối quan hệ theo **ranh giới component**, ngăn lỗi nhầm tiền tố chuỗi.
+`sibling`'s name elements contain `safe-backup` at that position, not `safe`. `Path.startsWith` evaluates the relationship along **component boundaries**, preventing string-prefix confusion.
 
-**Không nhầm:** `Path.startsWith(String other)` (nếu gọi overload String trên Path) cũng chuyển đối số thành một Path và so sánh theo ngữ nghĩa `Path`. Sai lầm chính là **`candidate.toString().startsWith(base.toString())`**.
+**Do not confuse:** `Path.startsWith(String other)` (if calling the String overload on Path) also converts the argument to a Path and compares using `Path` semantics. The main mistake is **`candidate.toString().startsWith(base.toString())`**.
 
-### 2.2. Bốn toán tử không có cùng nhiệm vụ
+### 2.2. Four operators do not share the same job
 
-| API | Ý nghĩa | Có truy cập filesystem không? |
+| API | Meaning | Accesses the filesystem? |
 | --- | --- | --- |
-| `base.resolve(relative)` | Ghép đường dẫn theo quy tắc provider | Không |
-| `path.toAbsolutePath()` | Đưa Path về biểu diễn absolute | Không cần xác minh file tồn tại |
-| `path.normalize()` | Rút gọn các đoạn `.` và `..` về cú pháp | Không |
-| `path.startsWith(base)` | So sánh prefix theo root/name elements | Không |
-| `path.toRealPath()` | Lấy đường dẫn thật của đối tượng đã tồn tại, theo quy tắc giải symlink | Có |
+| `base.resolve(relative)` | Appends paths per provider rules | No |
+| `path.toAbsolutePath()` | Converts Path to absolute form | Does not require verifying file existence |
+| `path.normalize()` | Collapses `.` and `..` segments syntactically | No |
+| `path.startsWith(base)` | Compares prefixes by root/name elements | No |
+| `path.toRealPath()` | Retrieves the real path of an existing object, per symlink resolution rules | Yes |
 
-Chọn đúng tầng kiểm tra theo hành động sắp thực hiện. Nếu cần xác minh một Path thuộc một thư mục theo **cú pháp**, bốn method đầu có vai trò chính. Nếu cần bảo vệ một hành động với **file đã tồn tại** và có symlink, `toRealPath` là thành phần bổ sung quan trọng.
+Pick the checking layer appropriate for the upcoming action. If verifying that a Path belongs to a directory **syntactically**, the first four methods play the primary role. If protecting an action on an **existing file** where symlinks may exist, `toRealPath` is a key additional layer.
 
-## 3. Đầu vào tuyệt đối, tương đối và dấu `..`
+## 3. Absolute Inputs, Relative Inputs, and `..`
 
-Một ứng dụng thường yêu cầu khách hàng gửi **đường dẫn tương đối** như `reports/jan.txt` chứ không phải full path từ hệ điều hành.
+An application usually requires callers to submit a **relative path** like `reports/jan.txt` rather than a full OS path.
 
-Các ví dụ cần phân biệt:
+Examples to distinguish:
 
-| Giá trị do caller đưa vào | Ý nghĩa và chính sách minh họa |
+| Caller-supplied value | Meaning and illustrative policy |
 | --- | --- |
-| `reports/jan.txt` | Một đường dẫn tương đối có thể nằm trong vùng được phép |
-| `reports/../ok.txt` | Sau lexical normalize, vẫn nằm trong base; có thể chấp nhận nếu chính sách cho phép |
-| `../secret.txt` | Có ý định đi ra thư mục cha; phải từ chối khi normalized target nằm ngoài |
-| `a/../../secret.txt` | Dù ban đầu có tên `a` bên trong, normalize có thể đi ra ngoài |
-| `.` | Trỏ tới base; có thể từ chối nếu API chỉ cho phép một **file bên trong**, không cho phép chính thư mục root |
-| Đường dẫn absolute | Có thể chỉ tới ngoài vùng cho phép; chính sách minh họa **từ chối ngay** |
+| `reports/jan.txt` | A relative path that can lie inside the allowed area |
+| `reports/../ok.txt` | After lexical normalization, still inside base; acceptable if policy permits |
+| `../secret.txt` | Attempts to climb to parent directory; must be rejected when normalized target is outside |
+| `a/../../secret.txt` | Despite starting with an inner folder name `a`, normalization escapes outside |
+| `.` | Points to `base` itself; may be rejected if API allows only a **file inside**, not the root directory itself |
+| Absolute path | Can point outside the allowed area; illustrative policy **rejects immediately** |
 
-**Luật quan trọng:** trước khi đánh giá containment, cần nêu rõ **loại input được phép**. Nếu API nói chỉ chấp nhận *relative path*, nên từ chối input absolute ngay. Không dựa vào việc `resolve` sẽ luôn “nhét” một absolute path vào base, bởi quy tắc `resolve` có thể ưu tiên đường dẫn tuyệt đối đầu vào.
+**Important rule:** before evaluating containment, specify **what input forms are allowed**. If an API states it accepts only *relative paths*, reject absolute inputs upfront. Do not rely on `resolve` always "tucking" an absolute path under `base`, because `resolve` rules prioritize an absolute input path.
 
-### 3.1. Normalize sau khi ghép
+### 3.1. Normalizing after joining
 
-Một chuỗi thao tác thường dùng:
+A common sequence of operations:
 
 ```java
 Path base = trustedRoot.toAbsolutePath().normalize();
@@ -111,23 +111,23 @@ Path requested = Path.of(userSuppliedText);
 Path candidate = base.resolve(requested).normalize();
 ```
 
-Đây là snippet: `trustedRoot` là Path đã được cấu hình đáng tin cậy và `userSuppliedText` là chuỗi cần validate. Trước `resolve`, hãy xác nhận `requested` **không absolute** theo chính sách. Sau `resolve`, normalize để phần `..` được rút gọn trong biểu diễn Path.
+This is a snippet: `trustedRoot` is a trusted configured Path and `userSuppliedText` is the string to validate. Before `resolve`, confirm `requested` is **not absolute** per policy. After `resolve`, normalize so `..` segments are collapsed in the Path representation.
 
-**Không chỉ normalize chuỗi input rồi so sánh text:** thao tác này phải xét cả **base Path** và **candidate Path** sau khi ghép theo provider. Khi root/base có dạng tương đối, đường dẫn của hai phía phải được đưa về ngữ cảnh nhất quán trước khi so sánh.
+**Do not only normalize the input string and compare text:** this must consider both the **base Path** and **candidate Path** after joining via the provider. When root/base starts relative, both sides must be brought to a consistent context before comparing.
 
-### 3.2. Có nên cấm mọi thành phần `..`?
+### 3.2. Should every `..` component be banned?
 
-Một chính sách bảo thủ có thể **cấm mọi thành phần `..`** ngay từ đầu nếu ứng dụng không có lý do nghiệp vụ cho chúng. Tuy vậy đây là **quyết định chính sách**, không phải yêu cầu bắt buộc của Java.
+A conservative policy may **forbid all `..` components** from the start if the application has no business reason for them. Still, that is a **policy decision**, not a mandatory Java requirement.
 
-Ví dụ `reports/../ok.txt` sau normalize vẫn là `ok.txt` trong base; nếu API cho phép đường dẫn có đoạn tham chiếu cha rồi rút gọn, lexical containment có thể chấp nhận. Nếu quy ước đầu vào chỉ cho phép tên đơn giản hoặc “không có đường dẫn ngược”, cứ từ chối `..` ở mức parsing/validation.
+For instance, `reports/../ok.txt` after normalization is still `ok.txt` inside `base`; if the API permits paths with parent references that collapse inward, lexical containment may allow it. If the input convention allows only simple names or "no upward segments", simply reject `..` during parsing/validation.
 
-Đừng nhầm “đã từ chối `..`” với “đã bảo vệ hoàn toàn”: symbolic links, absolute input và race condition vẫn cần chính sách riêng.
+Do not confuse "rejected `..`" with "fully secured": symbolic links, absolute inputs, and race conditions still require separate policies.
 
-## 4. Chương trình hoàn chỉnh: kiểm tra lexical containment
+## 4. Complete Program: Checking Lexical Containment
 
-Đây là **kiểm tra cấu trúc**, hữu ích khi root và nội dung thư mục là phần đáng tin cậy hoặc khi bạn mới muốn lọc các request có thể thoát ra theo `..`. Nó **không** tự xác nhận tài nguyên trên đĩa có tồn tại và **không tự chống symlink escape**.
+This is a **structural check**, useful when the root and directory contents are trusted or when first filtering requests that might escape via `..`. It **does not** verify resources exist on disk and **does not automatically stop symlink escapes**.
 
-Lưu thành `LexicalContainmentDemo.java`:
+Save as `LexicalContainmentDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -173,14 +173,14 @@ public class LexicalContainmentDemo {
 }
 ```
 
-Biên dịch/chạy trên JDK 17+:
+Compile/run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 LexicalContainmentDemo.java
 java LexicalContainmentDemo
 ```
 
-Stdout chính xác đã kiểm chứng (ví dụ chuẩn hóa dấu phân cách **chỉ khi hiển thị**):
+Verified exact stdout (example normalizes separators **solely for display**):
 
 ```text
 nested=ACCEPT:reports/2026.txt
@@ -191,34 +191,34 @@ rootOnly=REJECT
 absoluteInput=REJECT
 ```
 
-### 4.1. Phân tích từng tình huống
+### 4.1. Analyzing each scenario
 
-- `nested` là `reports/2026.txt`: sau `base.resolve(...)` và `normalize()`, candidate vẫn bắt đầu bằng base và không trùng base nên được chấp nhận.
-- `escape` là `../secret.txt`: normalize làm candidate đi lên trên base, nên `candidate.startsWith(base)` là false; từ chối.
-- `doubleEscape` có `a/../../secret.txt`: dù có một tên thư mục con ban đầu, đường dẫn đã normalize đi ra ngoài; từ chối.
-- `withinAfterNormalize` có `a/../ok.txt`: kết quả là `ok.txt` trong base; chính sách demo cho phép.
-- `rootOnly` có `.`: ứng với chính base. `Path.startsWith(base)` sẽ true, nhưng demo **cấm dùng base như đích cuối** bằng `target.equals(base)` vì API này được thiết kế cho tệp **bên trong** vùng.
-- `absoluteInput` truyền một absolute Path; ứng dụng từ chối **trước** bước resolve.
+- `nested` is `reports/2026.txt`: after `base.resolve(...)` and `normalize()`, candidate still starts with base and is not equal to base, so it is accepted.
+- `escape` is `../secret.txt`: normalizing moves candidate above base, making `candidate.startsWith(base)` false; rejected.
+- `doubleEscape` has `a/../../secret.txt`: despite an initial subdirectory name, the normalized path goes outside; rejected.
+- `withinAfterNormalize` has `a/../ok.txt`: results in `ok.txt` inside base; permitted by demo policy.
+- `rootOnly` has `.`: corresponds to `base` itself. `Path.startsWith(base)` would be true, yet the demo **forbids using `base` as the final target** via `target.equals(base)` because this API targets files **inside** the zone.
+- `absoluteInput` passes an absolute Path; the application rejects it **before** resolving.
 
-Đường dẫn được in ra theo dạng tương đối để không lộ hoặc phụ thuộc thư mục làm việc thực tế. `replace('\\','/')` chỉ phục vụ **hiển thị stdout**, không làm thay nhiệm vụ kiểm tra hay chuyển Path cho filesystem.
+Paths are printed in relative form to avoid exposing or depending on the actual working directory. `replace('\\','/')` is strictly for **stdout display**, neither validating nor passing Paths to the filesystem.
 
-### 4.2. Tiền điều kiện của hàm minh họa
+### 4.2. Preconditions of the illustrative method
 
-`checked` yêu cầu base đã là absolute. Trong code thực tế, hãy chuẩn hóa **base** từ một cấu hình đáng tin cậy và kiểm soát vòng đời của nó. Nếu base đã chứa các đoạn `..` nhưng chưa normalize, so sánh lexical có thể làm kết quả khó hiểu.
+`checked` requires `base` to already be absolute. In real code, normalize `base` from trusted configuration and control its lifecycle. If `base` itself contains unnormalized `..` segments, lexical comparisons can become confusing.
 
-Ví dụ thường tạo base một lần:
+Typically `base` is built once:
 
 ```java
 Path base = configuredRoot.toAbsolutePath().normalize();
 ```
 
-Đây là snippet, `configuredRoot` phải đến từ cấu hình đáng tin và được validate. **Không** lấy `configuredRoot` trực tiếp từ cùng đầu vào chưa tin cậy mà bạn đang cố kiểm soát. Nếu caller có thể chọn cả root, mọi containment check trở nên vô nghĩa về quyền truy cập.
+This is a snippet; `configuredRoot` must come from trusted configuration and be validated. **Never** take `configuredRoot` directly from the same untrusted input you are trying to confine. If a caller can choose the root too, every containment check becomes meaningless for access control.
 
-Nếu API cho phép chọn **chính thư mục base**, bỏ điều kiện `target.equals(base)` một cách có chủ đích; đừng coi root bắt buộc được phép hay cấm cho mọi bài toán.
+If an API allows selecting the **`base` directory itself**, intentionally omit the `target.equals(base)` condition; do not assume root must always be allowed or forbidden for every problem.
 
-## 5. Chương trình kiểm chứng bẫy tiền tố chuỗi
+## 5. Program Demonstrating the String Prefix Trap
 
-Lưu thành `PrefixBoundaryDemo.java`:
+Save as `PrefixBoundaryDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -247,7 +247,7 @@ javac -encoding UTF-8 --release 17 PrefixBoundaryDemo.java
 java PrefixBoundaryDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 stringPrefix=true
@@ -257,49 +257,49 @@ rootIsInsideWhenAllowed=true
 lexicalParentContained=true
 ```
 
-**Tại sao đây là phép thử quan trọng?**
+**Why is this an important test?**
 
-- Base kết thúc bằng một name element `safe`.
-- Sibling có name element `safe-backup`, là **tên khác**, dù chuỗi ký tự bắt đầu bằng `safe`.
-- `String.startsWith` trả true → kiểm tra **sai** sẽ chấp nhận ngoài phạm vi.
-- `Path.startsWith(Path)` trả false → so sánh **theo ranh giới tên**, không nhầm hai thư mục.
-- `base.startsWith(base)` trả true: **prefix theo Path thường bao gồm chính base**, nên muốn chỉ cho phép con thật sự thì thêm chính sách khác biệt với root.
+- `base` ends with name element `safe`.
+- `sibling` has name element `safe-backup`, a **different name**, even though the character string starts with `safe`.
+- `String.startsWith` returns true → a **buggy** check would accept out-of-scope paths.
+- `Path.startsWith(Path)` returns false → compares **by name boundaries**, without confusing the two directories.
+- `base.startsWith(base)` returns true: **Path prefix matching includes `base` itself**, so if you only want strict children, add a distinct-from-root policy check.
 
-Không cần tự chèn dấu `/` ở cuối tên base để “sửa” `String.startsWith`. Làm vậy vẫn phụ thuộc separator/provider và dễ phát sinh tình huống cạnh. Dùng thẳng `Path`.
+Do not manually append `/` to the end of `base`'s name to "patch" `String.startsWith`. That still depends on separators/providers and creates edge cases. Use `Path` directly.
 
-## 6. `Path.startsWith` là kiểm tra name elements, không phải chứng nhận quyền
+## 6. `Path.startsWith` Checks Name Elements, Not Access Permission
 
-Các thuộc tính của `startsWith(Path other)`:
+Properties of `startsWith(Path other)`:
 
-- Xem root và từng **name element** theo semantics của file-system provider.
-- Không tự resolve symlink.
-- Không tự đi đọc tệp hoặc kiểm tra quyền filesystem.
-- Không tự normalize toàn bộ chuỗi mà bạn đưa vào trước đó; hãy gọi `normalize()` có chủ đích nếu đó là mô hình muốn áp dụng.
-- Nếu hai Path không tương thích về filesystem/provider/root, phép so sánh có thể không cho kết quả “trong phạm vi” dù chuỗi hiển thị giống nhau.
+- Inspects the root and each **name element** per file-system provider semantics.
+- Does not resolve symlinks.
+- Does not read files or check filesystem permissions.
+- Does not automatically normalize all segments you previously supplied; call `normalize()` deliberately if that is the desired model.
+- If two Paths are incompatible in filesystem/provider/root, the comparison may not yield "in scope" even if their display strings look similar.
 
-### 6.1. Tại sao phải so sánh Path cùng ngữ cảnh?
+### 6.1. Why must Paths be compared in the same context?
 
-Nếu một Path là tương đối, một Path là tuyệt đối, câu hỏi “bắt đầu bằng” có thể không có ý nghĩa containment như mong muốn. Vì thế hãy dùng một base tin cậy và tạo candidate **từ base đó**. Với đối tượng đã tồn tại, thường nên so sánh hai `toRealPath()` để làm rõ symlink và canonical names.
+If one Path is relative and the other is absolute, asking "starts with" may not carry the containment meaning expected. Therefore, start from a trusted base and construct candidates **from that base**. For existing objects, you should usually compare two `toRealPath()` values to resolve symlinks and canonical names.
 
-Trên hệ điều hành có filesystem case-insensitive, cách Path/provider xử lý ký tự hoa/thường có thể khác môi trường case-sensitive. Đừng tự chuẩn hóa case bằng cách `toLowerCase()` trên chuỗi đường dẫn như một giải pháp đa nền tảng; dùng provider-aware operations và kiểm thử trên hệ thống thực tế.
+On operating systems with case-insensitive filesystems, how Path/provider handles letter casing can differ from case-sensitive environments. Do not manually normalize casing via `toLowerCase()` on path strings as a cross-platform fix; use provider-aware operations and test on real systems.
 
-### 6.2. `normalize()` không xác minh file tồn tại
+### 6.2. `normalize()` does not verify file existence
 
-`Path.of("folder","..","secret.txt").normalize()` có thể thành `secret.txt` ngay cả khi `folder` chưa tồn tại. Đây là **lexical transformation**, không phải truy vấn thư mục.
+`Path.of("folder","..","secret.txt").normalize()` yields `secret.txt` even if `folder` does not exist. This is a **lexical transformation**, not a directory query.
 
-Nếu mục tiêu là chỉ kiểm tra *tên đường dẫn cho phép*, điều đó hữu ích. Nếu mục tiêu là truy cập một file đã tồn tại theo đúng đối tượng thực, phải xem các bước tiếp theo.
+If the goal is solely checking *allowed path names*, that is useful. If the goal is accessing an existing file targeting the real object, see the next steps.
 
-### 6.3. Tập tên có ký tự ngăn cách
+### 6.3. Restricting names containing separators
 
-Nếu API nhận tên file đơn (không cho phép nhiều cấp thư mục), nên validate theo hợp đồng riêng: path phải có **đúng một name element hợp lệ**, không phải absolute/root-only, không là `"."` hoặc `".."`, và không chứa cú pháp điều hướng bị cấm.
+If an API accepts a single filename (no nested subdirectories), validate per its own contract: the path must have **exactly one valid name element**, not be absolute/root-only, not be `"."` or `".."`, and contain no forbidden navigation syntax.
 
-Một ứng dụng chỉ chấp nhận `avatar.png` thường không cần mở rộng bề mặt tấn công bằng việc cho phép `folder/subfolder/avatar.png`. Nếu cần subdirectory, mới dùng containment tương ứng. **Thu hẹp chức năng đầu vào** thường dễ đánh giá quyền hơn là cố chấp nhận mọi biến thể path.
+An application that only accepts `avatar.png` usually has no reason to widen its attack surface by permitting `folder/subfolder/avatar.png`. Only apply multi-level containment when subdirectories are genuinely needed. **Narrowing input capabilities** is usually easier to secure than accepting every path variation.
 
-## 7. Đối tượng đã tồn tại: dùng `toRealPath()` để phát hiện symlink
+## 7. Existing Objects: Using `toRealPath()` to Detect Symlinks
 
-`toRealPath()` trả đường dẫn thật của một file/directory **đã tồn tại**; theo mặc định, nó **giải symbolic links** đến đích cuối cùng (theo chính sách provider).
+`toRealPath()` returns the real path of an **existing** file/directory; by default, it **resolves symbolic links** to their final destination (per provider policy).
 
-Ví dụ:
+Example:
 
 ```java
 Path realBase = allowedDirectory.toRealPath();
@@ -310,25 +310,25 @@ if (!realTarget.startsWith(realBase)) {
 }
 ```
 
-Đây là **snippet trong method khai báo hoặc xử lý `IOException`**, với `allowedDirectory`/`requestedFile` đã có. Nó là **kiểm tra tại thời điểm thực thi**, không phải chứng minh một file handle sẽ luôn trỏ cùng đối tượng nếu có thay đổi đồng thời ở filesystem.
+This is a **snippet inside a method declaring or handling `IOException`**, with existing `allowedDirectory`/`requestedFile`. It is a **point-in-time execution check**, not proof that a file handle will always point to the same object if concurrent filesystem mutations occur.
 
-### 7.1. Cần bảo đảm cả base là thư mục đáng tin
+### 7.1. Ensure the base itself is a trusted directory
 
-Dùng `toRealPath()` với cả root và target giúp so sánh hai Path cùng biểu diễn thực tế. Tuy nhiên root phải được kiểm soát từ cấu hình và chính sách hệ thống; nếu root là symlink do bên không tin cậy thay được, việc giải root một lần không tự biến nó thành điểm neo bất biến.
+Calling `toRealPath()` on both root and target compares two Paths in the same real representation. Still, `root` must come from trusted configuration and system policy; if `root` is a symlink mutable by untrusted parties, resolving `root` once does not make it an immutable anchor.
 
-Nên có:
-- Thư mục được phép do ứng dụng/quản trị tạo và kiểm soát.
-- Quyền filesystem hạn chế người không tin cậy thay đổi cấu trúc thư mục, liên kết hoặc parent.
-- Root thực (`realBase`) được xác định trước phiên truy cập và quản lý trong phạm vi hợp lý.
-- Phương án đặc biệt khi một đối tượng vẫn có thể bị đổi giữa lúc check và lúc open.
+You should have:
+- An allowed directory created and controlled by the application/administrator.
+- Filesystem permissions preventing untrusted users from altering directory structure, links, or parents.
+- The real root (`realBase`) determined prior to the access session and managed within reasonable scope.
+- Specialized strategies when an object can still be swapped between check time and open time.
 
-### 7.2. Nếu file chưa tồn tại thì `toRealPath()` làm gì?
+### 7.2. What does `toRealPath()` do if the file does not exist yet?
 
-`requestedFile.toRealPath()` thường ném `IOException`/`NoSuchFileException` khi file không tồn tại. Vì thế không dùng code kiểm tra cho **file đã tồn tại** để kiểm soát trực tiếp **file mới sắp tạo**. Với create-new cần kiểm tra parent hiện hữu và thực hiện thao tác tạo file theo chính sách khác, sẽ được minh họa ở phần 10.
+`requestedFile.toRealPath()` typically throws `IOException`/`NoSuchFileException` when the file does not exist. Therefore, do not use the **existing-file** check directly to gate **newly created files**. For create-new workflows, inspect the existing parent and perform file creation under a separate policy, illustrated in section 10.
 
-## 8. Ví dụ runnable: kiểm tra file hiện hữu
+## 8. Runnable Example: Checking Existing Files
 
-Lưu thành `ExistingFileContainmentDemo.java`:
+Save as `ExistingFileContainmentDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -391,7 +391,7 @@ javac -encoding UTF-8 --release 17 ExistingFileContainmentDemo.java
 java ExistingFileContainmentDemo
 ```
 
-Stdout trên môi trường cho phép tạo file tạm:
+Stdout in an environment permitting temp file creation:
 
 ```text
 inside=true
@@ -401,24 +401,24 @@ outside=REJECT
 missing=REJECT
 ```
 
-**Giải thích từng đường đi:**
+**Explaining each path:**
 
-1. `Files.createTempDirectory` tạo một base thật; `Files.createDirectory` tạo thư mục con thật.
-2. `Files.writeString` (có từ Java 11) tạo nội dung `hello`.
-3. `checkExisting` phân giải `realBase` và `realRequested`. File trong `reports` có real path bắt đầu bằng base nên được chấp nhận.
-4. Một file tạm **ngoài base** bị từ chối vì `realRequested.startsWith(realBase) == false`. Không dựa vào tên tiền tố tình cờ giống nhau.
-5. Một file không tồn tại bị báo `NoSuchFileException`, tức không thể được xác nhận là file hiện hữu trong chính sách đang dùng.
-6. `finally` chỉ xóa những file/thư mục tạm mà chương trình tự tạo. Không dùng đoạn cleanup như thao tác xóa dữ liệu thật của người dùng.
+1. `Files.createTempDirectory` creates a real base; `Files.createDirectory` creates a real subdirectory.
+2. `Files.writeString` (since Java 11) writes `"hello"`.
+3. `checkExisting` resolves `realBase` and `realRequested`. The file under `reports` has a real path starting with base, so it is accepted.
+4. A temp file **outside base** is rejected because `realRequested.startsWith(realBase) == false`. It does not rely on coincidentally similar prefix names.
+5. A nonexistent file raises `NoSuchFileException`, meaning it cannot be confirmed as an existing file under the policy.
+6. `finally` deletes only temp files/directories created by the program itself. Never reuse cleanup snippets to delete real user data.
 
-**Quan trọng:** ví dụ có bước `checkExisting` rồi bước `Files.readString(checked)` riêng biệt. Trong mô hình có đối thủ đủ quyền sửa filesystem giữa hai bước, đây **chưa phải bảo đảm race-free**. Tên `checkExisting` có ý nghĩa kiểm tra tại thời điểm gọi; không cam kết một open sau đó sẽ tham chiếu cùng inode/object.
+**Important:** the example has a `checkExisting` step followed by a separate `Files.readString(checked)` step. In a threat model where an adversary can modify the filesystem between those two steps, this is **not yet a race-free guarantee**. `checkExisting` means checking at call time; it does not lock a subsequent open to the same inode/object.
 
-### 8.1. Khi nào trả về `Path` đã real-resolved?
+### 8.1. When should you return the real-resolved `Path`?
 
-Trả real Path giúp caller sử dụng biểu diễn đối tượng đã được kiểm tra, giảm nguy cơ vô tình quay lại một đường dẫn lexical qua symlink ban đầu. Tuy nhiên thực thể filesystem có thể thay đổi sau khi hàm trả về, nên **trả Path không khóa object**. Nếu yêu cầu an toàn cao, phải kiểm soát quyền sửa thư mục và dùng chiến lược thao tác dựa trên handle.
+Returning the real Path helps callers work with the verified object representation, reducing the risk of accidentally falling back to a lexical path through the original symlink. Still, filesystem entities can change after the method returns, so **returning a Path does not lock the object**. Where high security is needed, restrict directory modification permissions and use handle-based operation strategies.
 
-### 8.2. Không dùng `Files.exists` như bước “chứng nhận an toàn”
+### 8.2. Do not use `Files.exists` as a "safety certification" step
 
-Mô hình:
+The pattern:
 
 ```java
 if (Files.exists(candidate)) {
@@ -426,11 +426,11 @@ if (Files.exists(candidate)) {
 }
 ```
 
-Đây là **snippet thiếu cơ chế xử lý rủi ro và lỗi**. `exists` không chứng minh candidate thuộc base, không bảo vệ symlink escape, và file có thể bị xóa/thay thế giữa check và read. Cách tốt hơn là mở tệp theo chính sách đã xác định và xử lý `IOException`/quyền truy cập theo hợp đồng. Đừng dùng `Files.exists` thay `toRealPath`/`Path.startsWith`.
+is a **snippet lacking risk and error handling**. `exists` does not prove `candidate` is under base, does not prevent symlink escape, and the file can be deleted/replaced between check and read. A better pattern is opening the file per defined policy and handling `IOException`/permissions per contract. Do not substitute `Files.exists` for `toRealPath`/`Path.startsWith`.
 
-## 9. Bẫy symlink: đường dẫn nhìn nằm trong nhưng đích nằm ngoài
+## 9. Symlink Trap: Path Looks Inside Yet Target Lies Outside
 
-Ví dụ:
+Example:
 
 ```text
 base/
@@ -441,14 +441,14 @@ outside/
   secret.txt
 ```
 
-Đây là sơ đồ **minh họa symbolic link**, không phải cú pháp chạy được trên mọi hệ điều hành. Nếu `shortcut` là symlink tới một thư mục bên ngoài, thì đường dẫn `base/shortcut/secret.txt`:
+This is a **symbolic link illustration diagram**, not syntax executable on every OS. If `shortcut` is a symlink to an external directory, then `base/shortcut/secret.txt`:
 
-- **Lexical containment:** true, vì các name elements bắt đầu bằng base.
-- **Real containment:** false, vì hệ thống giải liên kết đến thư mục ngoài.
+- **Lexical containment:** true, because the name elements start with `base`.
+- **Real containment:** false, because the system resolves the link to the outside directory.
 
-### 9.1. Chương trình có kiểm thử tùy khả năng tạo symbolic link
+### 9.1. Program testing symlink capability conditionally
 
-Lưu thành `SymlinkEscapeDemo.java`:
+Save as `SymlinkEscapeDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -495,47 +495,47 @@ javac -encoding UTF-8 --release 17 SymlinkEscapeDemo.java
 java SymlinkEscapeDemo
 ```
 
-**Kết quả trên máy cho phép tạo symlink**:
+**Output on a machine permitting symlink creation:**
 
 ```text
 lexicalInside=true
 realInside=false
 ```
 
-**Kết quả trên môi trường từ chối hoặc không hỗ trợ tạo symlink** (như môi trường Windows kiểm thử không có quyền cần thiết):
+**Output in an environment denying or not supporting symlink creation** (such as a Windows test environment without required privileges):
 
 ```text
 symlinkTest=SKIPPED
 ```
 
-Hai nhánh là có chủ đích; đây là test phụ thuộc **capability và quyền của OS**. Nếu symlink được tạo, assertion bắt buộc xác nhận lexical là true trong khi physical là false. Nếu không thể tạo, chương trình ghi rõ `SKIPPED` chứ không giả vờ đã chứng minh tình huống đó. Cần chạy test trên môi trường CI có khả năng symlink nếu đây là yêu cầu bảo mật quan trọng.
+Both branches are intentional; this test depends on **OS capability and permissions**. If the symlink is created, assertions strictly verify `lexical` is true while `physical` is false. If it cannot be created, the program explicitly logs `SKIPPED` instead of pretending it proved that property. Run tests in a CI environment supporting symlinks if this is an important security requirement.
 
-### 9.2. Có nên chỉ dùng `LinkOption.NOFOLLOW_LINKS`?
+### 9.2. Should you just pass `LinkOption.NOFOLLOW_LINKS`?
 
-`LinkOption.NOFOLLOW_LINKS` kiểm soát việc đi theo symbolic links ở các API có hỗ trợ option này. Nhưng không thể đơn giản thêm option vào một nơi và kết luận **toàn bộ đường dẫn gồm mọi thư mục cha** đều không thể chứa symlink. Ngữ nghĩa no-follow khác nhau theo method và provider. Nếu cần traversal an toàn, phải thiết kế rõ **mỗi thành phần** được giải quyết ra sao, quyền thư mục nào được tin tưởng và file handle được mở khi nào.
+`LinkOption.NOFOLLOW_LINKS` controls following symbolic links in APIs that support this option. However, you cannot simply add the option in one place and conclude **the entire path including all parent directories** contains no symlinks. No-follow semantics differ across methods and providers. For safe traversal, design explicitly how **each component** is resolved, which directory permissions are trusted, and when file handles are opened.
 
-**Lưu ý kỹ thuật:** `toRealPath(LinkOption.NOFOLLOW_LINKS)` không phải giải pháp thay thế cho `toRealPath()` khi mục tiêu là xác định **đích thực theo các symlink**. Nó chủ đích thay đổi quy tắc follow link. Lựa chọn nào đúng tùy chính sách: *cấm symlink*, *cho phép symlink nếu đích vẫn trong vùng* hay *theo semantics của provider*.
+**Technical note:** `toRealPath(LinkOption.NOFOLLOW_LINKS)` is not a drop-in replacement for `toRealPath()` when the goal is identifying the **real target across symlinks**. It deliberately alters link-following rules. Which choice is right depends on policy: *ban symlinks*, *allow symlinks only if the real target stays inside the zone*, or *follow provider semantics*.
 
-## 10. File chưa tồn tại: kiểm tra parent thực và tạo không ghi đè
+## 10. Nonexistent Files: Checking the Real Parent and Creating Without Overwriting
 
-Một hệ thống upload cần tạo file **mới**; đích chưa tồn tại nên `toRealPath()` trên chính file mới không dùng được như ở phần 8.
+An upload system needs to create a **new** file; the target does not exist yet, so calling `toRealPath()` on the new file itself does not work as in section 8.
 
-Chiến lược **giảm rủi ro cho thư mục do ứng dụng kiểm soát**:
+A **risk-reduction strategy for application-controlled directories**:
 
-1. Root được lấy từ cấu hình đáng tin và đã tồn tại.
-2. Chỉ nhận relative path theo policy; không nhận absolute input.
-3. Tạo candidate bằng `base.resolve(relative).normalize()`.
-4. Yêu cầu lexical candidate nằm trong base; cấm candidate bằng chính base nếu đích phải là file.
-5. Xác định `candidate.getParent()` và gọi `parent.toRealPath()` nếu parent đã tồn tại.
-6. Chỉ chấp nhận khi **real parent** vẫn nằm trong real base.
-7. Tạo file bằng một thao tác yêu cầu **tên đích chưa tồn tại**, ví dụ `StandardOpenOption.CREATE_NEW`.
-8. Giữ quyền sửa thư mục thuộc ứng dụng; nếu adversary có thể đổi parent giữa bước 6 và bước 7, **vẫn có TOCTOU**.
+1. Root comes from trusted configuration and already exists.
+2. Accept only relative paths per policy; reject absolute inputs.
+3. Construct candidate via `base.resolve(relative).normalize()`.
+4. Require lexical candidate to lie inside `base`; forbid candidate equal to `base` when the target must be a file.
+5. Determine `candidate.getParent()` and call `parent.toRealPath()` when parent already exists.
+6. Accept only if **real parent** still resides inside real base.
+7. Create the file with an operation requiring the **target name not to exist yet**, such as `StandardOpenOption.CREATE_NEW`.
+8. Restrict directory modification permissions to the application; if an adversary can swap `parent` between step 6 and step 7, **TOCTOU still exists**.
 
-**Bước 8 không phải tiểu tiết.** Hai lần kiểm tra riêng biệt có thể đúng ở từng thời điểm nhưng một attacker có quyền thay directory entry trước khi mở file. Với hệ thống chịu đầu vào thù địch hoặc nhiều tenant, dùng cơ chế thao tác dựa trên directory handle khi provider hỗ trợ và bảo vệ filesystem permissions.
+**Step 8 is not a minor detail.** Two separate checks may succeed at their respective moments while an attacker with write access alters directory entries before file open. For systems facing adversarial inputs or multi-tenant environments, use directory-handle-based operations where supported by the provider and lock down filesystem permissions.
 
-### 10.1. Chương trình đầy đủ: create-new có kiểm tra vị trí
+### 10.1. Complete program: create-new with location validation
 
-Lưu thành `NewFileContainmentDemo.java`:
+Save as `NewFileContainmentDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -605,7 +605,7 @@ javac -encoding UTF-8 --release 17 NewFileContainmentDemo.java
 java NewFileContainmentDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 created=true
@@ -614,322 +614,322 @@ escape=REJECT
 overwrite=REJECT
 ```
 
-**Điều chương trình xác minh:**
+**What the program verifies:**
 
-- `destination(...)` kiểm tra lexical, sau đó dùng `toRealPath()` của parent đã tồn tại.
-- Một tên file nằm trong thư mục con được phép có thể được tạo.
-- `Path.of("..","outside.txt")` bị từ chối trước khi có file nào được tạo bên ngoài.
-- `Files.newOutputStream(..., CREATE_NEW, WRITE)` từ chối ghi đè một file đã tồn tại, bao gồm tình huống tên đích đã được chiếm; trên provider tuân thủ hợp đồng, `CREATE_NEW` có phép kiểm tra sự tồn tại và tạo tên mới **atomic**.
-- Những thao tác này được thực hiện trong thư mục tạm do chương trình sở hữu, rồi dọn sạch.
+- `destination(...)` performs lexical checking, then calls `toRealPath()` on the existing parent.
+- A filename inside an allowed subdirectory can be created.
+- `Path.of("..","outside.txt")` is rejected before any file is created outside.
+- `Files.newOutputStream(..., CREATE_NEW, WRITE)` refuses to overwrite an existing file, including if the target name was taken; on contract-compliant providers, `CREATE_NEW` atomically checks existence and creates the new entry.
+- These operations execute inside a temp directory owned by the program and are cleaned up afterward.
 
-**Không khẳng định quá mức:** `CREATE_NEW` ngăn ghi đè **tại tên cuối** theo hợp đồng open/create, nhưng **không tự cố định toàn bộ các thư mục cha** nếu chúng bị kẻ khác thay đổi đồng thời. Tham số `root` cũng phải thuộc phạm vi đã được xác minh và không được lấy từ cùng đầu vào untrusted.
+**Do not overclaim:** `CREATE_NEW` prevents overwriting **at the final name** per open/create contract, yet **does not lock all parent directories** if someone else mutates them concurrently. The `root` parameter must also come from a verified scope and never from the same untrusted input.
 
-### 10.2. Vì sao không dùng `Files.newOutputStream(path)` mặc định?
+### 10.2. Why not use default `Files.newOutputStream(path)`?
 
-Khi không truyền open options, API có thể tạo file mới **hoặc truncate file đã tồn tại**. Nếu việc ghi là upload phải **không ghi đè**, đây là rủi ro không cần thiết.
+When no open options are passed, the API can create a new file **or truncate an existing file**. If a write is an upload that must **not overwrite**, that is an unnecessary risk.
 
-`CREATE_NEW` thể hiện chính sách rõ: chỉ tạo khi chưa tồn tại. Nếu sản phẩm **cần** ghi đè, phải có quyền rõ ràng, kiểm tra tính toàn vẹn và quy trình thay thế file an toàn riêng; đừng ngầm coi mọi tên file do người dùng cung cấp đều có quyền overwrite.
+`CREATE_NEW` states an explicit policy: create only if nonexistent. If the product **needs** overwriting, enforce explicit authorization, integrity checks, and a safe file replacement workflow; never implicitly assume every user-supplied filename has overwrite permission.
 
-### 10.3. Parent không tồn tại thì sao?
+### 10.3. What if parent does not exist yet?
 
-`parent.toRealPath()` sẽ thất bại khi thư mục parent chưa tồn tại. Đó là chủ ý của ví dụ: yêu cầu thư mục cấp cha đã được ứng dụng tạo và kiểm soát. Nếu hệ thống cho phép tạo cả cây thư mục con, hãy thiết kế một quy trình tạo từng đoạn tên với kiểm tra quyền và symlink/handle thích hợp.
+`parent.toRealPath()` fails when the parent directory does not exist. That is intentional in the example: it requires parent directories to already be created and controlled by the application. If the system permits creating nested subdirectories too, design a segment-by-segment creation workflow with permission checks and proper symlink/handle controls.
 
-Không thể chỉ thêm `Files.createDirectories(untrustedPath)` trước khi validate rồi coi kết quả an toàn: bạn có thể đã tạo thư mục ở ngoài root trước khi phát hiện lỗi.
+You cannot simply add `Files.createDirectories(untrustedPath)` before validation and call it safe: you might already have created directories outside root before detecting the error.
 
-## 11. TOCTOU: kiểm tra đúng tại thời điểm A chưa bảo đảm thao tác đúng tại thời điểm B
+## 11. TOCTOU: Valid at Time A Does Not Guarantee Valid at Time B
 
-**TOCTOU** là viết tắt của *time of check to time of use*. Có thể xảy ra khi:
+**TOCTOU** stands for *time of check to time of use*. It can occur when:
 
 ```text
-T1: Ứng dụng kiểm tra /allowed/reports/file.txt => nằm trong base
-T2: Tác nhân khác đổi /allowed/reports thành symlink trỏ ra ngoài
-T3: Ứng dụng mở lại tên /allowed/reports/file.txt
-T4: Tên ở thời điểm T3 có thể dẫn đến file khác so với T1
+T1: Application checks /allowed/reports/file.txt => inside base
+T2: Another actor replaces /allowed/reports with a symlink pointing outside
+T3: Application re-opens the name /allowed/reports/file.txt
+T4: The name at time T3 can lead to a different file than at T1
 ```
 
-Đây là sơ đồ rủi ro; khả năng xảy ra phụ thuộc **quyền sửa thư mục/symlink**, filesystem và cách chương trình mở file.
+This is a risk diagram; feasibility depends on **directory/symlink modification permissions**, the filesystem, and how the program opens files.
 
-### 11.1. Những gì `toRealPath()` giải quyết và chưa giải quyết
+### 11.1. What `toRealPath()` solves and does not solve
 
-`toRealPath` giải symbolic links và các thành phần để xác định một **real path tại thời điểm gọi**. Nó rất hữu ích để phát hiện symlink đã tồn tại trỏ ngoài phạm vi. Nhưng khi một thao tác tiếp theo mở file **qua tên**, filesystem có thể thay đổi giữa hai thời điểm.
+`toRealPath` resolves symbolic links and components to find a **real path at call time**. It is very effective at catching existing symlinks pointing out of scope. Yet when a subsequent operation opens the file **by name**, the filesystem can change in between.
 
-Tương tự, gọi `Files.exists` rồi `Files.newInputStream` không loại bỏ race. Bản chất rủi ro không nằm ở một method cụ thể mà ở **chuỗi check-then-use không atomic**.
+Similarly, calling `Files.exists` then `Files.newInputStream` does not remove races. The root risk does not lie in one specific method, but in the **non-atomic check-then-use sequence**.
 
-### 11.2. Cách giảm thiểu theo mô hình đe dọa
+### 11.2. Mitigations based on threat model
 
-- **Ưu tiên thư mục do ứng dụng quản lý:** người dùng bình thường không được phép sửa cấu trúc directory entries và symlinks của thư mục root/parent.
-- **Dùng các operation mang tính atomic khi có:** ví dụ `CREATE_NEW` để ngăn file name tồn tại/overwrite tại thao tác create.
-- **Dùng directory-handle-relative operations** khi bảo mật yêu cầu: Java NIO.2 cung cấp `SecureDirectoryStream` trên provider hỗ trợ.
-- **Không mở lại path không kiểm soát:** khi đã có một file handle phù hợp, làm việc trên handle đã mở thay vì liên tục kiểm tra tên rồi mở lại mà không có kiểm soát.
-- **Giới hạn quyền của process:** dù code sai, tài khoản chạy ứng dụng không nên có quyền đọc/ghi những khu vực hệ thống không thuộc trách nhiệm của nó.
-- **Kiểm thử với attacker model thực tế:** một môi trường user có thể chỉ gửi request nhưng không sửa filesystem khác đáng kể với môi trường user có quyền tạo symlink trong vùng upload.
+- **Prefer application-managed directories:** ordinary users lack permission to alter directory entries and symlinks in root/parent folders.
+- **Use atomic operations where available:** e.g., `CREATE_NEW` to prevent existing filename/overwrite races during creation.
+- **Use directory-handle-relative operations** when security demands it: Java NIO.2 offers `SecureDirectoryStream` on supporting providers.
+- **Do not re-open unchecked paths:** once you hold a suitable file handle, operate on the open handle rather than repeatedly checking names and reopening without control.
+- **Restrict process privileges:** even if code has a bug, the application's OS account should lack read/write permissions to system areas outside its responsibility.
+- **Test against a realistic attacker model:** an environment where users only send requests differs significantly from one where users can create symlinks inside upload directories.
 
-**Không có một câu lệnh `normalize().startsWith(...)` nào thay thế được tất cả các lớp bảo vệ trên.**
+**No single `normalize().startsWith(...)` statement can replace all of these layers.**
 
-## 12. `SecureDirectoryStream`: dành cho truy cập nhạy cảm với race
+## 12. `SecureDirectoryStream`: For Race-Sensitive Access
 
-`java.nio.file.SecureDirectoryStream` đã có từ Java 7, triển khai các thao tác tương đối với **thư mục đang mở** thay vì chỉ tên Path có thể thay đổi. Javadoc mô tả nó dành cho những ứng dụng cần duyệt/hoạt động trên directory theo cách giảm race condition.
+`java.nio.file.SecureDirectoryStream` has existed since Java 7, implementing operations relative to an **open directory** rather than mutable Path names. Javadoc describes it for applications needing to traverse/operate on directories in a way that reduces race conditions.
 
-Các thao tác tiêu biểu gồm mở stream của thư mục con, lấy channel, đọc attributes và xóa/move entries bằng tên tương đối với directory handle.
+Typical operations include opening streams of subdirectories, acquiring channels, reading attributes, and deleting/moving entries by name relative to a directory handle.
 
-**Hai giới hạn phải biết:**
+**Two limitations to know:**
 
-1. `SecureDirectoryStream` chỉ khả dụng nếu **file-system provider/OS hỗ trợ**. Khi gọi `Files.newDirectoryStream(dir)`, đối tượng trả về **không được bảo đảm** luôn implements `SecureDirectoryStream`.
-2. Vẫn phải thiết kế **từng bước duyệt tên**, quy tắc symlink/no-follow và quyền truy cập. Nếu truyền một đường dẫn nhiều cấp chứa liên kết không kiểm soát mà không xét semantics, bạn không tự động có một sandbox an toàn.
+1. `SecureDirectoryStream` is available only if **supported by the file-system provider/OS**. Calling `Files.newDirectoryStream(dir)` is **not guaranteed** to return an object implementing `SecureDirectoryStream`.
+2. You must still design **step-by-step name traversal**, symlink/no-follow rules, and access permissions. Passing a multi-level path containing uncontrolled links without respecting semantics does not automatically yield a safe sandbox.
 
-Một snippet chỉ để phát hiện khả năng hỗ trợ:
+A snippet strictly for detecting capability support:
 
 ```java
 try (java.nio.file.DirectoryStream<Path> opened =
          java.nio.file.Files.newDirectoryStream(base)) {
     if (opened instanceof java.nio.file.SecureDirectoryStream) {
-        // Có thể thiết kế thao tác directory-handle-relative.
+        // Directory-handle-relative operations can be designed here.
     } else {
-        // Không có capability: dùng phương án phù hợp hoặc từ chối.
+        // Capability missing: use an appropriate fallback or reject.
     }
 }
 ```
 
-Đây là **snippet trong method có import Path, base tồn tại và handle IOException**, không phải một quy trình an toàn hoàn chỉnh. `SecureDirectoryStream` triển khai `AutoCloseable` qua `DirectoryStream` nên cần đóng bằng `try-with-resources`.
+This is a **snippet inside a method with `Path` imported, an existing `base`, and `IOException` handling**, not a complete security workflow. `SecureDirectoryStream` extends `AutoCloseable` via `DirectoryStream`, so it must be closed with `try-with-resources`.
 
-Khi nhà cung cấp không hỗ trợ, hãy chọn một trong các hành động **theo mô hình đe dọa**: kiểm soát quyền thư mục tốt hơn, dùng một khu vực staging cách ly, hoặc từ chối chức năng đòi hỏi bảo đảm race-free. Đừng tự báo “an toàn tương đương” chỉ vì đã thêm `Files.isSymbolicLink`.
+When the provider lacks support, choose an action **aligned with your threat model**: tighten directory permissions, use an isolated staging area, or refuse functionality requiring race-free guarantees. Never claim "equivalent safety" simply because you added `Files.isSymbolicLink`.
 
-## 13. `NOFOLLOW_LINKS`, symlink và hard links
+## 13. `NOFOLLOW_LINKS`, Symlinks, and Hard Links
 
-Một số người nghĩ:
+Some assume:
 
 ```java
 boolean linked = Files.isSymbolicLink(path);
 if (!linked) {
-    // Chắc chắn an toàn?
+    // Definitely safe?
 }
 ```
 
-Đây là **mẫu kiểm tra không đủ**. Có ít nhất hai vấn đề:
+This is an **insufficient check pattern**. There are at least two issues:
 
-- Một symlink có thể nằm ở **thư mục cha**, không phải leaf `path`.
-- Giữa bước kiểm tra và bước sử dụng, một entry có thể bị thay thế nếu tác nhân khác có quyền sửa filesystem.
+- A symlink can exist in a **parent directory**, not the leaf `path`.
+- Between check and use, an entry can be replaced if another actor has filesystem write permissions.
 
-`LinkOption.NOFOLLOW_LINKS` có ích khi làm việc với API cho phép lựa chọn follow link; tuy nhiên không nên suy rộng rằng nó có thể “khóa” toàn bộ path đã normalize. Cần xem tài liệu method cụ thể, hỗ trợ OS/provider và trạng thái quyền của thư mục.
+`LinkOption.NOFOLLOW_LINKS` is helpful when working with APIs that accept link-following options; however, do not generalize that it can "lock" an entire normalized path. Consult the specific method docs, OS/provider support, and directory permission state.
 
-**Hard link** cũng nhắc rằng quan hệ “đường dẫn nằm dưới base” không luôn đồng nghĩa “dữ liệu này có nguồn gốc và quyền sở hữu độc quyền của base”. Trên những filesystem hỗ trợ hard links, cùng nội dung/inode có thể có nhiều tên trong các vị trí khác nhau theo quyền hệ thống. Chính sách quyền dữ liệu cần xét thực tế nguồn tài nguyên, không chỉ hình dáng của tên.
+**Hard links** also remind us that "a path lies under base" does not always mean "this data originates from and is exclusively owned by base". On filesystems supporting hard links, the same content/inode can have multiple names in different locations per system permissions. Data permission policies must account for the real source of resources, not just name shapes.
 
-**Quyền filesystem vẫn là lớp bảo vệ cuối quan trọng:** chương trình xử lý tài nguyên chỉ nên chạy với quyền cần thiết. Đừng cấp quyền truy cập toàn ổ đĩa rồi kỳ vọng một phép phân tích Path duy nhất thay thế quyền OS.
+**Filesystem permissions remain a critical final defense:** programs handling resources should run with least privilege. Never grant whole-disk access expecting a single Path check to substitute for OS permissions.
 
-## 14. Khi dữ liệu đầu vào đến từ URL, HTTP upload hoặc ZIP entry
+## 14. When Input Comes from URLs, HTTP Uploads, or ZIP Entries
 
-`Path.of(raw)` phân tích một **chuỗi path filesystem**, không tự biết các quy ước escaping của URL/HTTP hoặc định dạng archive.
+`Path.of(raw)` parses a **filesystem path string**, without knowing URL/HTTP escaping conventions or archive formats.
 
-Nếu input đến từ một URL:
-- HTTP layer thường đã thực hiện một số xử lý/decoding theo hợp đồng.
-- `%2e%2e` là một chuỗi dấu phần trăm và chữ số nếu đưa thẳng vào `Path.of`; nó **không tự biến thành `..`** trong Path.
-- Nhưng nếu một tầng khác decode lại, cùng dữ liệu có thể thay đổi ý nghĩa. Phải xác định **chuỗi path cuối cùng được sử dụng thực sự** và validate ở đúng ranh giới, tránh việc kiểm tra một chuỗi nhưng mở tệp bằng một chuỗi khác.
+If input comes from a URL:
+- The HTTP layer has often performed some parsing/decoding per contract.
+- `%2e%2e` is literally percent signs and characters if passed straight to `Path.of`; it **does not automatically turn into `..`** inside Path.
+- Yet if another layer decodes again, the same data can change meaning. Identify the **exact final path string actually used** and validate at that boundary, avoiding checking one string and opening a file with another.
 
-Nếu input là tên ZIP entry hoặc tên file upload:
-- Đừng tin rằng tên do client cung cấp đã nằm trong vùng được phép.
-- Một entry có thể có tên chứa dấu phân cách, `..` hoặc đường dẫn absolute.
-- Nếu chương trình trích xuất vào một root, cần kiểm tra từng entry theo cấu trúc Path, xử lý đúng định dạng archive và kiểm soát symlink/parent.
-- Không tự động suy ra một URL path và một filesystem Path có cùng quy tắc dấu phân cách trên mọi nền tảng.
+If input is a ZIP entry name or uploaded filename:
+- Never trust client-supplied names to stay inside allowed boundaries.
+- An entry name may contain separators, `..`, or an absolute path.
+- If extracting into a root, inspect each entry by Path structure, respect archive format semantics, and control symlinks/parents.
+- Do not assume a URL path and a filesystem Path follow the same separator rules on every platform.
 
-Điểm cốt lõi là **validate sau bước parsing/canonicalization phù hợp và trước khi thực hiện operation**, trên chính dạng dữ liệu mà operation sử dụng.
+The core rule is **validate after appropriate parsing/canonicalization and before performing the operation**, on the exact representation used by the operation.
 
-## 15. Giới hạn phạm vi: “đường dẫn hợp lệ” chưa chắc “được phép đọc/ghi”
+## 15. Scope Limits: "Valid Path" Does Not Mean "Authorized to Read/Write"
 
-Giả sử một tệp nằm bên trong `allowed/users/alice/private.txt`. Một request của Bob có thể vượt qua containment check vì vẫn dưới root. Điều đó **không có nghĩa Bob có quyền truy cập tài liệu của Alice**.
+Suppose a file sits under `allowed/users/alice/private.txt`. A request from Bob might pass containment checks because it remains under root. That **does not mean Bob is authorized to access Alice's document**.
 
-Containment chỉ trả lời một điều kiện về **vị trí theo path**, còn authorization có thể cần:
-- Quyền theo user/tenant/session.
-- ID tài liệu do server cấp, không phụ thuộc trực tiếp tên file do client chọn.
-- Các quyền đọc, tạo, cập nhật, xóa riêng nhau.
-- Metadata sở hữu file, nhãn phân loại, trạng thái lưu trữ.
-- Quy tắc không truy cập nội dung nội bộ hoặc thư mục staging chỉ dành cho hệ thống.
+Containment answers only a **path location** condition, whereas authorization may require:
+- Permissions by user/tenant/session.
+- Server-issued document IDs rather than relying directly on client-chosen filenames.
+- Separate permissions for read, create, update, and delete.
+- File ownership metadata, classification labels, storage status.
+- Rules preventing access to internal content or system-only staging directories.
 
-Một cách giảm rủi ro là **không nhận raw filesystem path từ client** khi ứng dụng chỉ cần một document ID. Server có thể ánh xạ ID đã kiểm tra quyền sang đường dẫn do server kiểm soát. Nếu ứng dụng thật sự phải nhận subpath (ví dụ file manager), kiểm soát containment vẫn cần nhưng phải đi kèm authorization đầy đủ.
+One risk-reduction approach is **never accepting raw filesystem paths from clients** when the application only needs a document ID. The server maps an authorized ID to a server-controlled path. If the application genuinely needs subpaths (e.g., a file manager), containment checks remain mandatory alongside full authorization.
 
-## 16. Thiết kế một API kiểm tra có hợp đồng rõ ràng
+## 16. Designing a Validation API with a Clear Contract
 
-Trước khi viết hàm, trả lời những câu hỏi sau:
+Before writing the function, answer these questions:
 
-1. **Input là gì?** Một tên file đơn, relative path nhiều cấp, absolute path hay URI?
-2. **Root lấy từ đâu?** Cấu hình tin cậy cố định, tenant-specific directory do server chọn, hay người dùng gửi?
-3. **Tài nguyên đã tồn tại chưa?** Đọc/đổi tên file có sẵn khác với tạo upload mới.
-4. **Cho phép symlink không?** Nếu có, chỉ cho phép link mà **đích thật** vẫn dưới base, hay cấm mọi link?
-5. **Có cần cho phép đúng root không?** Một file API thường không; một API liệt kê thư mục có thể có.
-6. **Có cho phép `..` được normalize nhưng vẫn trong base không?** Đó là chính sách đầu vào.
-7. **Có tác nhân khác sửa filesystem đồng thời không?** Quyết định liệu lexical/real-path precheck là đủ hay cần handle-relative ops.
-8. **Operation thực tế là gì?** `READ`, `CREATE_NEW`, `WRITE`, `DELETE` hay `LIST` có ràng buộc riêng.
-9. **Lỗi được xử lý ra sao?** Malformed path, outside root, not found, permission denied và I/O error cần được phân biệt khi thích hợp.
-10. **Có dữ liệu nhạy cảm trong đường dẫn không?** Không gửi full server path/stack trace trong error response công khai.
+1. **What is the input?** Single filename, multi-level relative path, absolute path, or URI?
+2. **Where does root come from?** Fixed trusted config, server-selected tenant-specific directory, or user-submitted?
+3. **Does the resource already exist?** Reading/renaming an existing file differs from creating a new upload.
+4. **Are symlinks permitted?** If yes, only links whose **real target** stays under base, or forbid all links?
+5. **Should `base` itself be permitted?** A file API usually forbids it; a directory-listing API might allow it.
+6. **Is `..` allowed if it normalizes inside base?** That is an input policy choice.
+7. **Can other actors mutate the filesystem concurrently?** Decides whether lexical/real-path prechecks suffice or handle-relative ops are needed.
+8. **What is the actual operation?** `READ`, `CREATE_NEW`, `WRITE`, `DELETE`, or `LIST` each have distinct constraints.
+9. **How are errors handled?** Malformed path, outside root, not found, permission denied, and I/O errors should be distinguished appropriately.
+10. **Is there sensitive data in paths?** Do not leak full server paths/stack traces in public error responses.
 
-Mẫu tên API nên phản ánh **mức bảo đảm**. Ví dụ `checkLexicalRelativePath(...)` nói rõ chỉ kiểm tra cấu trúc; `findRealExistingPathUnder(...)` nói rõ đối tượng phải tồn tại; `createNewFileUnderManagedRoot(...)` nên triển khai policy tạo file rõ ràng, không chỉ trả về một `Path` “đã check”.
+API method names should reflect **their level of guarantee**. For example, `checkLexicalRelativePath(...)` clarifies structural checks only; `findRealExistingPathUnder(...)` makes clear the object must exist; `createNewFileUnderManagedRoot(...)` should implement an explicit creation policy rather than merely returning a "checked" `Path`.
 
-**Tránh những cái tên gây hiểu nhầm như `isSafePath(...)` khi hàm chỉ gọi `normalize().startsWith(...)`**; nó khiến người dùng API tưởng mọi vấn đề symlink/TOCTOU/authorization đã được giải quyết.
+**Avoid misleading names like `isSafePath(...)` when the function only calls `normalize().startsWith(...)`**; it misleads API callers into thinking symlinks/TOCTOU/authorization are all solved.
 
-## 17. Bảng chọn phương pháp theo tình huống
+## 17. Method Selection Table by Scenario
 
-| Tình huống | Kiểm tra nền tảng | Lớp bảo vệ bổ sung |
+| Scenario | Foundational check | Additional defense layers |
 | --- | --- | --- |
-| UI muốn hiển thị một relative path dưới root | `resolve`, `normalize`, `startsWith(Path)` | Validate tên và format hiển thị |
-| App chỉ đọc file từ thư mục do chính nó kiểm soát, không ai khác sửa được | Lexical containment rồi open theo policy | File permissions, xử lý IOException |
-| App đọc file đã tồn tại và có thể có symlinks | `toRealPath` của base/target rồi so sánh `startsWith(Path)` | Cấm/kiểm soát symlinks, TOCTOU mitigation |
-| App tạo một file upload mới | Check relative/lexical + real parent đã tồn tại | `CREATE_NEW`, managed root, không cho ghi đè, tránh race ở parent |
-| App cần duyệt/thao tác nhạy cảm với rename/symlink race | Directory-handle-relative API | `SecureDirectoryStream` nếu provider hỗ trợ, chính sách fallback |
-| App nhận tên ZIP entry | Resolve vào root và kiểm tra từng entry | Kiểm tra archive semantics, link entries và loại thao tác |
-| App xử lý nhiều user/tenant | Containment theo tenant root | Authorization per user/document, isolation/permissions |
-| App nhận đường dẫn absolute từ người dùng | Thường từ chối nếu API chỉ cần relative | Nếu thật sự cho phép, xác định policy root và kiểm tra real path |
-| App chỉ nhận tên file một cấp | Kiểm tra không absolute và chỉ một name element hợp lệ | Deny traversal/dot/empty, không tạo nested subdir |
-| App cần tạo file khi parent chưa tồn tại | Quy trình tạo từng cấp theo policy | Không `createDirectories` trên untrusted path trước khi xác minh |
+| UI wants to display a relative path under root | `resolve`, `normalize`, `startsWith(Path)` | Name validation and display formatting |
+| App only reads files from a self-controlled directory nobody else can modify | Lexical containment then open per policy | File permissions, IOException handling |
+| App reads existing files where symlinks may exist | `toRealPath` of base/target then `startsWith(Path)` | Disallow/control symlinks, TOCTOU mitigation |
+| App creates a new uploaded file | Relative/lexical check + existing real parent | `CREATE_NEW`, managed root, no overwrite, guard parent against races |
+| App needs traversal/operations sensitive to rename/symlink races | Directory-handle-relative API | `SecureDirectoryStream` if provider supports, fallback policy |
+| App receives ZIP entry names | Resolve into root and check each entry | Verify archive semantics, link entries, and operation type |
+| App serves multiple users/tenants | Containment per tenant root | Authorization per user/document, isolation/permissions |
+| App receives absolute paths from users | Usually reject if API only needs relative | If genuinely allowed, define root policy and check real paths |
+| App accepts only a single-level filename | Check non-absolute and single valid name element | Deny traversal/dots/empty, do not create nested subdirs |
+| App needs to create a file when parent doesn't exist | Step-by-step creation workflow per policy | Never `createDirectories` on untrusted path before validation |
 
-## 18. Các lỗi thường gặp và cách sửa
+## 18. Common Mistakes and Fixes
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Harm | Fix |
 | --- | --- | --- |
-| `candidate.toString().startsWith(base.toString())` | Nhận nhầm `safe-backup` là con của `safe` | `Path.startsWith(Path)` |
-| Chỉ tìm chuỗi `"../"` trong input | Bỏ sót nhiều cách biểu diễn/path parsing | Dùng `Path`, normalize, policy rõ |
-| Ghép `base + "/" + userInput` | Phụ thuộc OS/provider và không kiểm soát absolute path | `Path.resolve` + validate input |
-| Không từ chối absolute input khi chỉ cho phép relative | Candidate có thể trỏ nơi khác | Check `isAbsolute()` trước resolve |
-| So sánh relative Path với absolute base | Dễ sai ngữ cảnh | Dùng absolute/real paths tương thích |
-| Không normalize trước so sánh lexical | `..` có thể thay đổi vị trí logic | `resolve(...).normalize()` |
-| Coi lexical containment đủ chống symlink | Link trỏ ra ngoài được bỏ qua | Dùng `toRealPath` khi cần file thật |
-| Dùng `toRealPath` cho file chưa tạo | Thường báo file không tồn tại | Xác minh parent hiện hữu, tạo theo policy |
-| Coi `toRealPath` precheck là race-free | Path có thể thay sau check | Hạn chế quyền thay đổi directory/handle-relative ops |
-| Nghĩ `NOFOLLOW_LINKS` tự xử lý mọi ancestor | Có thể vẫn follow symlinks ở parent | Kiểm soát từng thành phần và API semantics |
-| `Files.exists` rồi mở mà không xử lý lỗi | TOCTOU và không chứng nhận containment | Mở theo policy và bắt IOException |
-| `Files.newOutputStream(path)` mặc định cho upload mới | Có thể truncate file cũ | `CREATE_NEW` khi không cho phép overwrite |
-| Cho rằng `CREATE_NEW` bảo vệ mọi thư mục cha | Chỉ atomic ở tên cuối trong thao tác create | Kiểm soát parent/permissions |
-| Tin tên file client là tên server thật | Khách hàng có thể gửi traversal hoặc tên xung đột | Dùng ID do server cấp và kiểm tra quyền |
-| Dùng `Path.of` mà code target Java 7 | `Path.of` chỉ có từ Java 11 | Java 7 dùng `Paths.get` |
-| Log nguyên full path server ra response | Lộ cấu trúc máy và dữ liệu | Dùng error code phù hợp, log nội bộ tối thiểu |
-| Đưa logic kiểm tra vào một helper tên “safe” rồi bỏ authorization | Vẫn truy cập nhầm dữ liệu user khác | Kiểm tra quyền ở tầng nghiệp vụ |
+| `candidate.toString().startsWith(base.toString())` | Mistakes `safe-backup` as child of `safe` | `Path.startsWith(Path)` |
+| Searching only for `"../"` string in input | Misses alternative representations/path parsing | Use `Path`, normalize, clear policy |
+| Concatenating `base + "/" + userInput` | OS/provider dependent and fails on absolute paths | `Path.resolve` + validate input |
+| Not rejecting absolute input when only relative is allowed | Candidate can point elsewhere | Check `isAbsolute()` before resolve |
+| Comparing relative Path with absolute base | Context mismatch | Use compatible absolute/real paths |
+| Not normalizing before lexical comparison | `..` can alter logical position | `resolve(...).normalize()` |
+| Treating lexical containment as enough against symlinks | External links bypass check | Use `toRealPath` when real files are involved |
+| Using `toRealPath` for uncreated files | Typically fails as nonexistent | Verify existing parent, create per policy |
+| Treating `toRealPath` precheck as race-free | Path can change after check | Restrict directory mutation permissions / handle-relative ops |
+| Thinking `NOFOLLOW_LINKS` covers all ancestors | May still follow symlinks in parents | Control each component and check API semantics |
+| `Files.exists` then open without error handling | TOCTOU and does not prove containment | Open per policy and catch IOException |
+| Default `Files.newOutputStream(path)` for new uploads | Can truncate existing files | Use `CREATE_NEW` when overwrite is disallowed |
+| Thinking `CREATE_NEW` protects all parent directories | Only atomic at final name during creation | Control parents/permissions |
+| Trusting client filename as actual server filename | Clients can send traversal or colliding names | Use server-issued IDs and check permissions |
+| Using `Path.of` while targeting Java 7 | `Path.of` appeared in Java 11 | In Java 7 use `Paths.get` |
+| Logging full server path into responses | Leaks machine layout and sensitive paths | Return appropriate error codes, minimal internal logs |
+| Putting check logic into a helper named "safe" and skipping authorization | Wrongly accesses other users' data | Enforce authorization at the business layer |
 
-## 19. Kịch bản kiểm thử nên có
+## 19. Recommended Test Cases
 
-Một test suite path-containment cần có cả **đường được phép** và **đường phải bị từ chối**:
+A path-containment test suite should cover both **allowed paths** and **paths that must be rejected**:
 
-1. Relative path một tên, ví dụ `report.txt`.
-2. Relative path nhiều cấp, ví dụ `reports/2026.txt`.
-3. Path có `.` hoặc `a/../ok.txt` nhưng normalized target vẫn bên trong.
-4. `../outside.txt` thoát một cấp.
-5. `a/../../outside.txt` thoát nhiều cấp.
-6. Absolute path đầu vào khi policy chỉ cho phép relative.
-7. Candidate bằng chính base (`"."`) khi operation chỉ cho phép file con.
-8. Sibling có tiền tố tên tương tự như `safe-backup` để bắt String prefix bug.
-9. File đã tồn tại trong root: toRealPath và đọc thành công.
-10. File thật đã tồn tại ngoài root: bị từ chối.
-11. File không tồn tại: lỗi rõ, không báo “đã xác minh tồn tại”.
-12. Symlink từ trong base trỏ ra ngoài: kiểm tra lexical và physical **khác nhau**.
-13. Tạo file mới có parent thật trong base.
-14. Tạo file mới với parent symlink trỏ ngoài base: từ chối nếu policy yêu cầu.
-15. Tên file đã tồn tại: `CREATE_NEW` từ chối ghi đè.
-16. File-system provider không hỗ trợ symlink hoặc secure directory operations: xử lý capability rõ ràng.
-17. Đường dẫn từ URL/ZIP sau bước decode/parse: validate chính chuỗi cuối cùng dùng để mở.
-18. Permission denied, file bị đổi hoặc bị xóa khi thao tác: kiểm soát lỗi I/O.
-19. Nhiều user/tenant: một Path đúng dưới root nhưng user không có quyền vẫn phải bị từ chối.
-20. Các thay đổi đồng thời đối với thư mục không đáng tin: thử nghiệm trên môi trường có quyền và công cụ kiểm tra race phù hợp.
+1. Single-name relative path, e.g., `report.txt`.
+2. Multi-level relative path, e.g., `reports/2026.txt`.
+3. Path with `.` or `a/../ok.txt` whose normalized target stays inside.
+4. `../outside.txt` escaping one level.
+5. `a/../../outside.txt` escaping multiple levels.
+6. Absolute input path when policy permits only relative.
+7. Candidate equal to `base` itself (`"."`) when operation permits only child files.
+8. Sibling with a similar prefix like `safe-backup` to catch String prefix bugs.
+9. Existing file inside root: `toRealPath` and read succeed.
+10. Real existing file outside root: rejected.
+11. Nonexistent file: clear error, never reported as "verified existing".
+12. Symlink from inside base pointing outside: lexical and physical checks **differ**.
+13. Creating a new file with real parent inside base.
+14. Creating a new file with parent symlink pointing outside base: rejected if policy requires.
+15. Target filename already exists: `CREATE_NEW` refuses to overwrite.
+16. File-system provider lacking symlink or secure directory operations support: handle capability explicitly.
+17. Path from URL/ZIP after decoding/parsing: validate the exact final string used to open.
+18. Permission denied, file modified or deleted mid-operation: handle I/O errors.
+19. Multi-user/tenant: a Path validly under root that the user lacks permission to access must still be rejected.
+20. Concurrent modifications to untrusted directories: test in environments with appropriate permissions and race-testing tools.
 
-### 19.1. Test không nên phụ thuộc tên thư mục tạm ngẫu nhiên
+### 19.1. Tests should not depend on random temporary directory names
 
-Các chương trình ở bài in **kết quả boolean, tên file đơn và trạng thái**. Chúng không hard-code một full path từ `Files.createTempDirectory`, vì đường dẫn này có suffix ngẫu nhiên và phụ thuộc hệ điều hành. Nhờ vậy stdout của phần lớn ví dụ ổn định hơn.
+Programs in this lesson print **booleans, simple filenames, and status flags**. They do not hardcode a full path from `Files.createTempDirectory`, because that path has a random suffix and depends on the OS. As a result, stdout for most examples stays stable.
 
-### 19.2. Test với symlink là một capability-dependent test
+### 19.2. Symlink tests are capability-dependent tests
 
-Nếu không thể tạo symlink trong môi trường hiện tại, đừng báo rằng test “đã PASS chống symlink”. Phải ghi rõ `SKIPPED` và thực hiện test trên môi trường có hỗ trợ khi rủi ro này nằm trong yêu cầu bảo mật. Đó là khác biệt giữa “chương trình chạy thành công” và “đã chứng minh một tính chất cụ thể”.
+If symlinks cannot be created in the current environment, never report the test "PASSED symlink protection". Clearly record `SKIPPED` and run the test in a supporting environment when this risk is part of security requirements. That is the difference between "the program ran without crashing" and "a specific property was proven".
 
-### 19.3. Kiểm thử quyền và thời gian sống
+### 19.3. Testing permissions and lifetime
 
-Bên cạnh test Path thuần túy, hãy tạo bài kiểm thử tích hợp trong thư mục do test sở hữu. Một test có thể kiểm tra việc cấp/thu hồi quyền, nhưng không nên âm thầm thay đổi quyền của thư mục thật trong máy người dùng. Bài tập quan trọng hơn là xác nhận **mọi trường hợp reject xảy ra trước thao tác đọc/ghi ngoài vùng**.
+Alongside pure Path tests, build integration tests inside test-owned directories. A test can verify granting/revoking permissions, though it should never quietly alter permissions of real directories on a user's machine. Even more important is confirming that **every rejection happens before reading/writing outside the zone**.
 
-## 20. Bài tập thực hành có đáp án
+## 20. Practice Exercises with Answers
 
-**Câu 1.** Vì sao `String.startsWith` không đủ để kiểm tra directory containment?  
-**Đáp án:** Nó so ký tự, không có ranh giới name element. `safe-backup` có tiền tố `safe` nhưng là thư mục khác. Dùng `Path.startsWith(Path)`.
+**Question 1.** Why is `String.startsWith` insufficient for directory containment checks?  
+**Answer:** It compares characters, ignoring name-element boundaries. `safe-backup` starts with `safe` yet is a different directory. Use `Path.startsWith(Path)`.
 
-**Câu 2.** Sau `base.resolve(Path.of("..","secret.txt")).normalize()`, candidate có luôn ở trong base không?  
-**Đáp án:** Không. Normalize có thể đưa nó lên thư mục cha bên ngoài base; cần kiểm tra `startsWith(base)` sau đó.
+**Question 2.** After `base.resolve(Path.of("..","secret.txt")).normalize()`, is candidate always inside base?  
+**Answer:** No. Normalizing can move it up to a parent directory outside base; check `startsWith(base)` afterward.
 
-**Câu 3.** Nếu API chỉ cho phép relative path, bước nào cần làm trước `resolve`?  
-**Đáp án:** Từ chối `supplied.isAbsolute()`, sau đó mới ghép vào base và normalize theo policy.
+**Question 3.** If an API allows only relative paths, what check is needed before `resolve`?  
+**Answer:** Reject `supplied.isAbsolute()`, then join onto base and normalize per policy.
 
-**Câu 4.** `candidate.startsWith(base)` true khi `candidate.equals(base)` đúng hay sai?  
-**Đáp án:** Đúng. Nếu API chỉ cho phép file **bên trong**, cần tự từ chối candidate bằng base.
+**Question 4.** True or false: `candidate.startsWith(base)` is true when `candidate.equals(base)`.  
+**Answer:** True. If the API only allows files **inside**, explicitly reject `candidate.equals(base)`.
 
-**Câu 5.** `normalize()` có mở file hay kiểm tra symlink không?  
-**Đáp án:** Không. Nó là phép rút gọn lexical, không truy vấn filesystem.
+**Question 5.** Does `normalize()` open files or check symlinks?  
+**Answer:** No. It is a lexical reduction without querying the filesystem.
 
-**Câu 6.** Vì sao cần `toRealPath()` khi có symlink?  
-**Đáp án:** Để xem đường dẫn thực của file/directory đã tồn tại sau khi giải symbolic links theo policy, từ đó phát hiện link trỏ ngoài base.
+**Question 6.** Why is `toRealPath()` needed when symlinks exist?  
+**Answer:** To inspect the real path of an existing file/directory after resolving symbolic links per policy, detecting links pointing outside base.
 
-**Câu 7.** `toRealPath()` có dùng được trực tiếp cho một file mới chưa tạo không?  
-**Đáp án:** Thường không; file chưa tồn tại gây lỗi. Kiểm tra parent thật đã tồn tại và tạo file bằng operation thích hợp.
+**Question 7.** Can `toRealPath()` be used directly for a new file not yet created?  
+**Answer:** Usually not; a nonexistent file throws an error. Verify the existing real parent and create the file via an appropriate operation.
 
-**Câu 8.** Vì sao check real path rồi open theo tên vẫn có rủi ro?  
-**Đáp án:** Đường dẫn/symlink có thể bị thay giữa kiểm tra và open nếu tác nhân khác có quyền sửa; đó là TOCTOU.
+**Question 8.** Why does checking real path then opening by name still carry risk?  
+**Answer:** Paths/symlinks can be altered between check and open if another actor has write access; this is TOCTOU.
 
-**Câu 9.** `CREATE_NEW` bảo đảm điều gì?  
-**Đáp án:** Từ chối tạo tại tên cuối nếu đối tượng đó đã tồn tại, với bước kiểm tra tên và tạo mới atomic theo hợp đồng. Nó **không** tự cố định toàn bộ các thư mục cha.
+**Question 9.** What does `CREATE_NEW` guarantee?  
+**Answer:** It refuses to create at the final name if that object already exists, with atomic existence checking and creation per contract. It **does not** lock all parent directories.
 
-**Câu 10.** Có thể dựa hoàn toàn vào `Files.exists` để xác nhận file an toàn không?  
-**Đáp án:** Không. Nó không kiểm tra containment/authorization và không loại bỏ race.
+**Question 10.** Can you rely entirely on `Files.exists` to certify a file is safe?  
+**Answer:** No. It checks neither containment/authorization nor eliminates races.
 
-**Câu 11.** Nếu tạo symlink bị từ chối trong test, có nên ghi “symlink-safe PASS” không?  
-**Đáp án:** Không. Ghi `SKIPPED` và kiểm thử trên môi trường hỗ trợ khi cần chứng minh.
+**Question 11.** If creating a symlink is denied during a test, should you log "symlink-safe PASS"?  
+**Answer:** No. Log `SKIPPED` and test in a supporting environment when verification is needed.
 
-**Câu 12.** `SecureDirectoryStream` có luôn sẵn trong mọi JDK/OS không?  
-**Đáp án:** Không. Nó là API Java, nhưng capability phụ thuộc file-system provider/OS; phải kiểm tra trước khi dùng.
+**Question 12.** Is `SecureDirectoryStream` always available in every JDK/OS?  
+**Answer:** No. It is a Java API, yet capability depends on the file-system provider/OS; check before relying on it.
 
-**Câu 13.** Nếu một Path nằm dưới base nhưng thuộc dữ liệu người dùng khác, có nên cho đọc không?  
-**Đáp án:** Không chỉ dựa vào containment. Cần kiểm tra authorization theo user/tenant/tài liệu.
+**Question 13.** If a Path sits under base yet belongs to another user's data, should reading be allowed?  
+**Answer:** Not on containment alone. Enforce authorization by user/tenant/document.
 
-**Câu 14.** Tại sao không gửi nguyên full real path cho client khi bị từ chối?  
-**Đáp án:** Có thể lộ cấu trúc máy hoặc vị trí dữ liệu nhạy cảm. Trả thông báo/error code phù hợp; log thông tin chi tiết có kiểm soát.
+**Question 14.** Why not send the full real path back to the client upon rejection?  
+**Answer:** It can leak machine layout or sensitive data locations. Return appropriate messages/error codes; log details internally under control.
 
-**Câu 15.** Trong Java 7, có `Path.of(...)` chưa?  
-**Đáp án:** Chưa. Dùng `java.nio.file.Paths.get(...)`. `Path.of(...)` từ Java 11, còn các API path containment cốt lõi vẫn áp dụng.
+**Question 15.** Did Java 7 already have `Path.of(...)`?  
+**Answer:** No. Use `java.nio.file.Paths.get(...)`. `Path.of(...)` arrived in Java 11, while core path containment APIs still apply.
 
-**Câu 16.** Chỉ từ chối chuỗi chứa `".."` có đủ không?  
-**Đáp án:** Không. Phải xác định parsing/decoding thực tế, absolute path, symlinks, quyền filesystem và race conditions.
+**Question 16.** Is rejecting strings containing `".."` enough?  
+**Answer:** No. You must account for actual parsing/decoding, absolute paths, symlinks, filesystem permissions, and race conditions.
 
-### Thực hành A — Kiểm tra lexical
+### Practice A — Lexical checking
 
-Chạy `LexicalContainmentDemo`; thêm `Path.of("reports","..","images","icon.png")` và xem nó có được chấp nhận theo policy của demo không. Thử đổi điều kiện để cấm **mọi** thành phần `..` và giải thích sự khác biệt giữa policy và quy tắc Java.
+Run `LexicalContainmentDemo`; add `Path.of("reports","..","images","icon.png")` and observe whether it is accepted under the demo policy. Try changing the condition to forbid **all** `..` components and explain the difference between policy and Java rules.
 
-### Thực hành B — Prefix trap
+### Practice B — Prefix trap
 
-Chạy `PrefixBoundaryDemo`; đổi `safe-backup` thành `safe-logs` và kiểm tra tại sao `String.startsWith` vẫn sai nhưng `Path.startsWith` trả false.
+Run `PrefixBoundaryDemo`; change `safe-backup` to `safe-logs` and verify why `String.startsWith` still fails while `Path.startsWith` returns false.
 
-### Thực hành C — File thực
+### Practice C — Real files
 
-Chạy `ExistingFileContainmentDemo`, thêm một file ở thư mục con thứ hai của root và một file ở thư mục sibling. Đảm bảo hàm chỉ chấp nhận đúng file trong root.
+Run `ExistingFileContainmentDemo`, adding a file in a second subdirectory of root and a file in a sibling directory. Ensure the method accepts only files genuinely under root.
 
-### Thực hành D — Symlink
+### Practice D — Symlink
 
-Chạy `SymlinkEscapeDemo` trên một môi trường hỗ trợ symbolic links, kiểm tra `lexicalInside=true`/`realInside=false`. Nếu test bị skip, ghi rõ hạn chế môi trường thay vì đoán.
+Run `SymlinkEscapeDemo` in an environment supporting symbolic links, verifying `lexicalInside=true`/`realInside=false`. If the test is skipped, document the environment limitation instead of guessing.
 
-### Thực hành E — Create new
+### Practice E — Create new
 
-Chạy `NewFileContainmentDemo`, kiểm tra `CREATE_NEW` ngăn ghi đè. Sau đó thử dùng một parent không tồn tại: phải nhận lỗi từ việc lấy real path parent, không tạo cả cây ngoài vùng.
+Run `NewFileContainmentDemo`, confirming `CREATE_NEW` prevents overwriting. Then test with a nonexistent parent: it must fail when obtaining the parent's real path rather than creating an entire tree out of scope.
 
-### Thực hành F — Chính sách cho phép root
+### Practice F — Allowing root policy
 
-Sửa `checked(...)` để cho phép candidate bằng base trong API liệt kê thư mục, nhưng vẫn cấm trong API đọc một file con. Viết hai test để thể hiện sự khác biệt của **hợp đồng nghiệp vụ**.
+Modify `checked(...)` to permit `candidate` equal to `base` in a directory-listing API, while still forbidding it in a child-file-reading API. Write two tests showing the difference in **business contracts**.
 
-### Thực hành G — Quyền truy cập
+### Practice G — Access permissions
 
-Tạo hai tenant directories riêng; viết phương thức chỉ nhận document ID và ánh xạ ID sang relative file name do server chọn. Thử yêu cầu tài liệu khác tenant và bảo đảm **authorization** được kiểm tra, kể cả khi Path vẫn nằm dưới root chung.
+Create two separate tenant directories; write a method accepting only a document ID and mapping it to a server-chosen relative filename. Attempt requesting another tenant's document and ensure **authorization** is checked even when the Path sits under a shared root.
 
-### Thực hành H — Threat model
+### Practice H — Threat model
 
-Viết ngắn một bảng gồm “người gửi request có quyền tạo symlink?”, “có quyền đổi parent folder?”, “có thể tạo file cùng tên?”, “ứng dụng chạy với quyền OS nào?”; từ đó xác định khi nào lexical check chỉ là bộ lọc đầu vào và khi nào cần thao tác directory-handle-relative.
+Write a short table listing "can the requester create symlinks?", "can they alter parent folders?", "can they create colliding filenames?", and "which OS privileges does the app run with?"; from that, decide when lexical checks are just input filtering and when directory-handle-relative operations are required.
 
-## 21. Tài liệu chính thức
+## 21. Official Documentation
 
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `startsWith`, `toAbsolutePath` và `toRealPath`.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `newInputStream`, `newOutputStream`, `newByteChannel`, kiểm tra/cấp phát tài nguyên filesystem.
-- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW` và các điều kiện mở file.
-- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác relative-to-directory handle cho ứng dụng nhạy cảm với race.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): lựa chọn `NOFOLLOW_LINKS` ở API tương thích.
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): các quy tắc đường dẫn theo provider.
-- [Java SE 17 — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): tạo `Path` kiểu Java 7.
-- [Java SE 17 — IOException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOException.html): mô hình báo lỗi khi đối tượng filesystem không hiện hữu hoặc không thể truy cập.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `startsWith`, `toAbsolutePath`, and `toRealPath`.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `newInputStream`, `newOutputStream`, `newByteChannel`, inspecting/allocating filesystem resources.
+- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW` and file open options.
+- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): relative-to-directory handle operations for race-sensitive applications.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` option on compatible APIs.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): provider-specific path rules.
+- [Java SE 17 — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): Java 7-style `Path` creation.
+- [Java SE 17 — IOException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOException.html): error model when filesystem objects are missing or inaccessible.
 
-**Tóm tắt cốt lõi:** Kiểm tra đường dẫn trong thư mục được phép phải dùng **`Path` theo ranh giới name elements**, không dùng tiền tố `String`. Với đầu vào tương đối, thực hiện `resolve` + `normalize` + `startsWith(Path)` để kiểm tra **lexical containment**. Với file có thật và symlinks, `toRealPath()` bổ sung kiểm tra **real containment**. Khi mở/tạo/xóa file thật, phải xét **quyền filesystem, symlink, TOCTOU, các option atomic như `CREATE_NEW` và authorization theo người dùng**. Một phép kiểm tra đúng ở tầng đường dẫn là cần thiết, nhưng chỉ trở thành hệ thống an toàn khi gắn với đúng mô hình đe dọa và thao tác I/O.
+**Core summary:** Checking whether a path stays inside an allowed directory must use **`Path` along name-element boundaries**, not `String` prefixes. For relative inputs, perform `resolve` + `normalize` + `startsWith(Path)` for **lexical containment**. For real files and symlinks, `toRealPath()` adds **real containment** checks. When opening/creating/deleting real files, account for **filesystem permissions, symlinks, TOCTOU, atomic options like `CREATE_NEW`, and per-user authorization**. A sound check at the path layer is necessary, yet becomes a secure system only when paired with the right threat model and I/O operations.

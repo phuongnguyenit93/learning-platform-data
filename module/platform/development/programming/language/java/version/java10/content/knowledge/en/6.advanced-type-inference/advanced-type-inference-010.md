@@ -1,46 +1,46 @@
-# Java 10 – Ranh giới giữa suy luận biến cục bộ và hợp đồng API công khai
+# Java 10 – Boundaries Between Local-Variable Inference and Public API Contracts
 
-> **Chủ đề:** Java 10 → Kiểu suy luận nâng cao → Ranh giới giữa suy luận biến cục bộ và hợp đồng API công khai. Bài học dùng những quy tắc còn hiệu lực trong Java 17+ và các JDK hiện đại. Local-variable type inference bằng `var` bắt đầu từ Java 10 (JEP 286). Cú pháp `var` cho tham số lambda được bổ sung ở Java 11 (JEP 323); `record` và `Stream.toList()` trong ví dụ hoàn chỉnh có từ Java 16. Các mốc này giúp phân biệt chính xác tính năng của Java 10 với tiện ích hiện đại.
+> **Topic:** Java 10 → Advanced Type Inference → Boundaries Between Local-Variable Inference and Public API Contracts. This lesson uses rules still valid in Java 17+ and modern JDKs. Local-variable type inference with `var` started in Java 10 (JEP 286). The `var` syntax for lambda parameters was added in Java 11 (JEP 323); `record` and `Stream.toList()` in the complete example have been available since Java 16. These milestones help accurately distinguish Java 10 features from modern conveniences.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích tại sao `var` rút gọn **khai báo biến cục bộ** nhưng không thể dùng thay kiểu trả về hay kiểu tham số trong chữ ký API công khai.
-2. Phân biệt **kiểu suy luận của một biến bên trong phương thức** với **hợp đồng kiểu mà caller nhìn thấy** qua `public` interface/class/method.
-3. Thiết kế API công khai bền vững bằng các kiểu tường minh như `List<UserView>`, `Optional<UserView>`, interface, generic type parameter, ngoại lệ và quy ước dữ liệu.
-4. Nhận biết trường hợp `var` vô tình suy luận kiểu implementation cụ thể hoặc generic quá rộng, từ đó ảnh hưởng overload resolution và khả năng tái cấu trúc code.
-5. Xử lý rõ ràng giới hạn của `var` đối với lambda/method reference, `null`, diamond (`<>`), collection rỗng và generic factory.
-6. Phân biệt hợp đồng kiểu với những cam kết bổ sung như có thể sửa collection, nullability, thứ tự, quyền sở hữu, thread safety.
-7. Biên dịch và chạy chương trình Java 17+ dùng một API công khai ổn định trong khi implementation tự do dùng `var`.
+1. Explain why `var` shortens **local variable declarations** yet cannot replace return types or parameter types in public API signatures.
+2. Distinguish the **inferred type of a variable inside a method** from the **type contract seen by callers** through `public` interfaces/classes/methods.
+3. Design resilient public APIs using explicit types such as `List<UserView>`, `Optional<UserView>`, interfaces, generic type parameters, exceptions, and data contracts.
+4. Recognize cases where `var` unintentionally infers a concrete implementation type or an overly broad generic type, thereby affecting overload resolution and refactoring ability.
+5. Clearly handle the limits of `var` with lambdas/method references, `null`, diamond (`<>`), empty collections, and generic factories.
+6. Distinguish type contracts from additional guarantees such as collection mutability, nullability, ordering, ownership, and thread safety.
+7. Compile and run a Java 17+ program using a stable public API while the implementation freely uses `var`.
 
-## 2. Khái niệm: suy luận là tiện ích tại **vị trí khai báo biến**, hợp đồng API là lời hứa với người gọi
+## 2. Concept: Inference Is a Convenience at the **Variable Declaration Site**, While an API Contract Is a Promise to Callers
 
-Xét hai đoạn:
+Consider two snippets:
 
 ~~~java
-var users = repository.findAll();             // biến cục bộ
-public List<UserView> findAll() { /* ... */ } // chữ ký API
+var users = repository.findAll();             // local variable
+public List<UserView> findAll() { /* ... */ } // API signature
 ~~~
 
-- `var users = ...`: trình biên dịch tính kiểu tĩnh của **biểu thức khởi tạo** rồi dùng nó cho biến `users`. Kiểu chỉ cần xác định được trong phạm vi khai báo đó.
-- `public List<UserView> findAll()`: chữ ký công khai nói với **mọi caller** rằng phương thức trả một `List<UserView>`. Hợp đồng này được dùng để biên dịch code ở module khác, tạo tài liệu API, kiểm tra override và đánh giá khả năng tương thích giữa các phiên bản thư viện.
-- Trong phần thân `findAll`, implementation vẫn có thể dùng `var` cho biến tạm. Cách viết biến tạm không tự đổi kiểu trả về công khai.
+- `var users = ...`: the compiler computes the static type of the **initializer expression** and uses it for the `users` variable. The type only needs to be determined within that declaration scope.
+- `public List<UserView> findAll()`: the public signature tells **all callers** that the method returns a `List<UserView>`. This contract is used to compile code in other modules, generate API documentation, check overrides, and evaluate compatibility across library versions.
+- Inside the body of `findAll`, the implementation can still use `var` for temporary variables. How temporary variables are written does not alter the public return type.
 
-Từ Java 10, khai báo:
+Since Java 10, declarations:
 
 ~~~java
 var size = 10;            // int
 var names = List.of("An"); // List<String>
 ~~~
 
-được kiểm tra **tĩnh tại thời điểm biên dịch**. Sau đó `size` không thể trở thành `String` chỉ vì một phép gán khác. `var` cũng không mang kiểu “tùy ý” tương tự JavaScript.
+are checked **statically at compile time**. Afterward `size` cannot become `String` merely because of another assignment. Nor does `var` carry an "arbitrary" type like in JavaScript.
 
-**Nguyên tắc:** Dùng `var` để giảm lặp kiểu tại nơi kiểu suy luận rõ ràng và người đọc có thể quan sát initializer. Dùng tên kiểu tường minh để diễn đạt ranh giới tương tác giữa các phương thức, lớp, package và module.
+**Principle:** Use `var` to reduce type repetition where the inferred type is obvious and readers can inspect the initializer. Use explicit type names to express interaction boundaries between methods, classes, packages, and modules.
 
-## 3. Những vị trí `var` được và không được sử dụng
+## 3. Where `var` Can and Cannot Be Used
 
-### 3.1. Được dùng ở khai báo biến cục bộ có initializer
+### 3.1. Allowed in local variable declarations with initializers
 
 ~~~java
 void process() {
@@ -53,62 +53,62 @@ void process() {
 }
 ~~~
 
-Java 10 hỗ trợ `var` cho biến cục bộ trong block, biến của vòng `for`, enhanced `for` và tài nguyên trong `try-with-resources`. Biến vẫn tuân thủ scope, definite assignment và kiểm tra kiểu tĩnh thông thường.
+Java 10 supports `var` for local variables in blocks, `for` loop variables, enhanced `for` loops, and resources in `try-with-resources`. Variables still follow normal scope, definite assignment, and static type-checking rules.
 
 ~~~java
 try (var reader = new java.io.StringReader("abc")) {
-    System.out.println(reader.read()); // 97, mã UTF-16 của 'a'
+    System.out.println(reader.read()); // 97, UTF-16 code unit of 'a'
 }
 ~~~
 
-`var` cần initializer để suy luận kiểu và không nhận initializer là literal `null` trần:
+`var` requires an initializer to infer a type and rejects a bare `null` literal initializer:
 
 ~~~java
-// var x;             // lỗi: thiếu initializer
-// var x = null;      // lỗi: không suy luận được kiểu
-String x = null;      // cú pháp hợp lệ; cần kiểm soát null khi sử dụng
+// var x;             // error: missing initializer
+// var x = null;      // error: cannot infer type
+String x = null;      // valid syntax; null must be handled when used
 ~~~
 
-### 3.2. Không được dùng `var` làm kiểu trong **chữ ký public method/field/constructor parameter**
+### 3.2. Cannot use `var` as a type in **public method/field/constructor parameter signatures**
 
-Các dòng comment là ví dụ **không biên dịch** nếu bỏ comment:
+The commented lines are examples that **do not compile** if uncommented:
 
 ~~~java
 class CatalogApi {
-    // public var findAll() { return java.util.List.of(); } // SAI: return type
-    // public void save(var name) { }                        // SAI: method parameter
-    // public var names = java.util.List.of();              // SAI: field
+    // public var findAll() { return java.util.List.of(); } // INVALID: return type
+    // public void save(var name) { }                        // INVALID: method parameter
+    // public var names = java.util.List.of();              // INVALID: field
 
-    public java.util.List<String> findAll() { // ĐÚNG
+    public java.util.List<String> findAll() { // VALID
         var result = java.util.List.<String>of();
         return result;
     }
 
-    public void save(String name) {           // ĐÚNG
+    public void save(String name) {           // VALID
         var normalized = name.trim();
         System.out.println(normalized);
     }
 }
 ~~~
 
-Điều này đúng cả với phương thức `private`: `var` không phải kiểu trả về hoặc kiểu tham số phương thức thông thường, bất kể mức visibility. Tương tự, không dùng `var` làm type argument hoặc kiểu phần tử field tùy tiện như một tên kiểu thực.
+This also holds for `private` methods: `var` is not a regular method return type or parameter type, regardless of visibility level. Likewise, do not arbitrarily use `var` as a type argument or field element type as if it were a real type name.
 
-### 3.3. Ngoại lệ cần biết: `var` trong lambda từ Java 11
+### 3.3. Exception to know: `var` in lambdas since Java 11
 
-Java 11 cho phép viết:
+Java 11 allows writing:
 
 ~~~java
 java.util.function.BiFunction<Integer, Integer, Integer> add =
         (var a, var b) -> a + b;
 ~~~
 
-Kiểu `a` và `b` vẫn đến từ **target type** `BiFunction<Integer,Integer,Integer>`; đây là lambda expression, không phải chữ ký của một phương thức `public`. Không trộn `(var a, int b)` hoặc `(var a, b)` trong cùng danh sách tham số lambda.
+The types of `a` and `b` still come from the **target type** `BiFunction<Integer,Integer,Integer>`; this is a lambda expression, not a `public` method signature. Do not mix `(var a, int b)` or `(var a, b)` in the same lambda parameter list.
 
-Java 10 tự nó chưa có cú pháp `var` cho lambda parameters, nên ví dụ này là kiến thức mở rộng dành cho Java hiện đại. Phân biệt chỗ dùng này để tránh nhận định thiếu chính xác rằng “`var` chỉ được viết trước biến cục bộ và không bao giờ xuất hiện trước tham số”.
+Java 10 itself did not yet have `var` syntax for lambda parameters, so this example is extended knowledge for modern Java. Distinguish this usage to avoid the inaccurate claim that "`var` may only be written before local variables and never appears before parameters."
 
-## 4. API công khai cần kiểu tường minh vì code ở nơi khác phải dựa vào hợp đồng
+## 4. Public APIs Need Explicit Types Because External Code Depends on the Contract
 
-Giả sử xây dựng module đọc người dùng:
+Suppose you build a user-reading module:
 
 ~~~java
 public interface UserReader {
@@ -117,43 +117,43 @@ public interface UserReader {
 }
 ~~~
 
-Từ chữ ký này, caller có thể biết **trước khi chạy chương trình**:
+From this signature, callers know **before running the program**:
 
-- `findAll()` trả `List<UserView>`; phần tử phải tuân theo kiểu `UserView`.
-- `findById(String id)` nhận một `String` và trả `Optional<UserView>`, thể hiện khả năng không tìm thấy bằng `Optional.empty()`.
-- Caller không cần biết implementation dùng `ArrayList`, truy vấn database, HTTP client hay in-memory cache.
-- Trình biên dịch có đủ thông tin cho method references, generic calls và overload resolution.
+- `findAll()` returns `List<UserView>`; elements must conform to the `UserView` type.
+- `findById(String id)` accepts a `String` and returns `Optional<UserView>`, expressing the not-found case via `Optional.empty()`.
+- Callers do not need to know whether the implementation uses `ArrayList`, a database query, an HTTP client, or an in-memory cache.
+- The compiler has sufficient information for method references, generic calls, and overload resolution.
 
-Khi code bên ngoài viết:
+When external code writes:
 
 ~~~java
-var users = reader.findAll(); // vẫn là List<UserView>
+var users = reader.findAll(); // still List<UserView>
 ~~~
 
-`var` của **caller** suy luận từ **kiểu trả về được công bố** của `UserReader.findAll()`. Nó không nhìn vào thân phương thức triển khai, không tự chuyển `List<UserView>` thành `ArrayList<UserView>` dựa trên object thực tế.
+The caller's `var` infers from the **published return type** of `UserReader.findAll()`. It does not inspect the implementing method body and does not automatically turn `List<UserView>` into `ArrayList<UserView>` based on the actual object.
 
-Đây là ranh giới quan trọng: **implementation sở hữu quyết định nội bộ; API sở hữu lời hứa với caller**. Thay đổi cách implementation tạo danh sách không buộc caller sửa mã nếu chữ ký và hợp đồng hành vi được giữ nguyên.
+This is the crucial boundary: **the implementation owns internal decisions; the API owns promises to callers**. Changing how the implementation constructs the list does not force callers to modify code if the signature and behavioral contract are preserved.
 
-### 4.1. Kiểu trong API còn hỗ trợ JavaDoc, IDE, reflection và công cụ
+### 4.1. Types in APIs also support JavaDoc, IDEs, reflection, and tooling
 
-Một chữ ký công khai `List<UserView> findAll()` có thể được hệ thống tài liệu/IDE trình bày rõ, giúp IDE kiểm tra compile-time khi caller dùng method, và được class file mô tả bằng metadata phương thức. Generic type arguments được ghi trong thông tin signature, nhưng **type erasure** có nghĩa không thể giả định `List<UserView>` còn đầy đủ type argument ở mọi phép kiểm tra runtime.
+A public signature `List<UserView> findAll()` can be clearly presented by documentation tools/IDEs, enables compile-time IDE checks when callers invoke the method, and is described in class files via method metadata. Generic type arguments are recorded in signature info, yet **type erasure** means you cannot assume `List<UserView>` retains full type arguments in every runtime check.
 
-Ngược lại, `var` là tiện ích của **source code cục bộ**; nó không tạo thêm một loại API dynamic và không thay thế việc thiết kế các public declarations. Các biến cục bộ có thể xuất hiện trong thông tin debug tùy cách biên dịch, nhưng chúng không tạo thành chữ ký mà các module khác gọi.
+By contrast, `var` is a **local source-code** convenience; it does not add a dynamic API kind and does not replace designing public declarations. Local variables may appear in debug info depending on compilation flags, yet they do not form signatures that other modules call.
 
-## 5. Đừng để `var` vô tình khóa code vào kiểu implementation
+## 5. Do Not Let `var` Accidentally Lock Code into an Implementation Type
 
-### 5.1. Cùng initializer nhưng kiểu biến có thể khác
+### 5.1. Same initializer, yet variable types can differ
 
 ~~~java
 var concrete = new java.util.ArrayList<String>();
 java.util.List<String> abstraction = new java.util.ArrayList<>();
 ~~~
 
-- `concrete` có kiểu tĩnh `ArrayList<String>` do `var` lấy kiểu của initializer.
-- `abstraction` có kiểu tĩnh `List<String>` do kiểu được khai báo ở vế trái.
-- Hai biến lúc này đều trỏ đến object `ArrayList`, nhưng **bộ phương thức thấy được và lựa chọn overload** có thể khác.
+- `concrete` has static type `ArrayList<String>` because `var` takes the initializer's type.
+- `abstraction` has static type `List<String>` because the type is declared on the left-hand side.
+- Both variables currently point to `ArrayList` objects, yet **the visible method set and overload selection** may differ.
 
-Ví dụ minh họa (hai overload ở cùng lớp):
+Illustrative example (two overloads in the same class):
 
 ~~~java
 static String inspect(java.util.Collection<String> x) { return "Collection"; }
@@ -165,70 +165,70 @@ System.out.println(inspect(concrete));    // ArrayList
 System.out.println(inspect(abstraction)); // Collection
 ~~~
 
-Overload được chọn **lúc biên dịch** theo **kiểu tĩnh của biểu thức truyền vào**. Trong ví dụ, biến khai báo dưới kiểu `List<String>` chỉ khớp trực tiếp với overload nhận `Collection<String>`; compiler không chọn overload `ArrayList<String>` bằng cách đoán runtime type.
+The overload is selected **at compile time** according to the **static type of the argument expression**. In the example, the variable declared as `List<String>` only matches the overload taking `Collection<String>` directly; the compiler does not choose the `ArrayList<String>` overload by guessing the runtime type.
 
-Vì vậy, khi dùng `var` với constructor class cụ thể, thay đổi initializer sang một implementation khác có thể buộc sửa các chỗ sử dụng phương thức đặc thù hoặc làm thay đổi overload được chọn. Cân nhắc kiểu interface khi ý định là chỉ phụ thuộc hợp đồng của interface.
+Therefore, when using `var` with a concrete class constructor, switching the initializer to a different implementation may force edits at sites using concrete-specific methods or change which overload gets selected. Consider an interface type when the intent is to depend solely on the interface contract.
 
-### 5.2. Tình huống nên dùng kiểu tường minh
+### 5.2. Situations where an explicit type should be used
 
 ~~~java
-List<String> names = new ArrayList<>();           // contract theo interface
-Map<String, Integer> counts = new HashMap<>();    // contract key/value rõ
-Collection<UserView> users = loadUserViews();      // chỉ cần thao tác Collection
+List<String> names = new ArrayList<>();           // interface-based contract
+Map<String, Integer> counts = new HashMap<>();    // explicit key/value contract
+Collection<UserView> users = loadUserViews();      // only Collection operations needed
 ~~~
 
-Kiểu tường minh đặc biệt hữu ích ở các ranh giới logic dài, với code cần thay implementation mà không ảnh hưởng caller hoặc khi tên biến/initializer không tiết lộ đủ ý nghĩa. `var` không xấu; vấn đề là chọn nó ở vị trí khiến ý định kiểu bị che khuất.
+Explicit types are especially useful across long logic boundaries, for code that needs to swap implementations without affecting callers, or when variable names/initializers do not reveal enough meaning. `var` is not bad; the issue is choosing it where type intent becomes obscured.
 
-### 5.3. `var` vẫn hữu ích với method đã có chữ ký tốt
+### 5.3. `var` remains useful with methods that already have good signatures
 
 ~~~java
-var response = client.fetchUsers();     // kiểu theo return type của fetchUsers()
-var users = response.users();           // kiểu theo return type của users()
+var response = client.fetchUsers();     // type from return type of fetchUsers()
+var users = response.users();           // type from return type of users()
 var count = users.size();               // int
 ~~~
 
-Nếu các method đã có API rõ ràng và tên biến có nghĩa, `var` giúp đoạn code ngắn và dễ đọc. Cần kiểm tra hợp đồng trả về của method, không chỉ suy đoán từ tên method hay dạng giá trị khi chạy.
+When methods already have clear APIs and variable names are meaningful, `var` keeps code concise and readable. Check the method's return contract rather than merely guessing from method names or runtime value shapes.
 
-## 6. Generic type inference: API rõ kiểu bảo vệ caller và cả code cục bộ
+## 6. Generic Type Inference: Explicitly Typed APIs Protect Both Callers and Local Code
 
-### 6.1. Diamond với `var` có thể suy luận `Object` ngoài ý muốn
+### 6.1. Diamond with `var` can unexpectedly infer `Object`
 
 ~~~java
 var values = new ArrayList<>(); // ArrayList<Object>
 values.add("An");
-values.add(42);                 // biên dịch được: Integer là Object
+values.add(42);                 // compiles: Integer is an Object
 ~~~
 
-Khi `new ArrayList<>()` không nhận target type cũng không có constructor argument mang loại phần tử, kiểu generic của instance thường được suy luận là `Object`. Các lệnh `add` ở phía sau **không làm suy luận lại** generic type.
+When `new ArrayList<>()` receives neither a target type nor a constructor argument carrying element type info, the instance's generic type is typically inferred as `Object`. Subsequent `add` statements **do not re-infer** the generic type.
 
-Nếu ý định là danh sách String, nên viết:
+If the intent is a list of Strings, write:
 
 ~~~java
-List<String> names = new ArrayList<>(); // vế trái làm target type
-var names2 = new ArrayList<String>();  // constructor ghi rõ type argument
+List<String> names = new ArrayList<>(); // left-hand side acts as target type
+var names2 = new ArrayList<String>();  // constructor explicitly states type argument
 ~~~
 
-### 6.2. Generic factory rỗng cũng cần target type hoặc type witness
+### 6.2. Empty generic factories also need a target type or type witness
 
 ~~~java
 var unknown = List.of();                 // List<Object>
-List<String> names = List.of();          // List<String> nhờ target type
-var names2 = List.<String>of();          // List<String> nhờ type witness
+List<String> names = List.of();          // List<String> thanks to target type
+var names2 = List.<String>of();          // List<String> thanks to type witness
 ~~~
 
-Đặt `var` trước `List.of()` rỗng có thể làm mất thông tin domain. Còn chữ ký API:
+Putting `var` before an empty `List.of()` can lose domain information. Meanwhile, an API signature:
 
 ~~~java
 public List<String> emptyNames() {
-    return List.of(); // target type ở return context là List<String>
+    return List.of(); // target type in return context is List<String>
 }
 ~~~
 
-vẫn rõ và hợp lệ. Caller sử dụng `var result = emptyNames();` có kiểu `List<String>` do chữ ký phương thức, bất kể runtime trả danh sách rỗng.
+remains clear and valid. Callers writing `var result = emptyNames();` get type `List<String>` from the method signature, even though runtime returns an empty list.
 
-Cần nhớ generic type và mutability là hai chuyện khác nhau: `List.<String>of()` có kiểu phần tử String nhưng không cho sửa cấu trúc; `new ArrayList<String>()` vừa mang kiểu String vừa có thể thêm/bớt phần tử.
+Remember that generic types and mutability are two separate things: `List.<String>of()` has `String` element type yet disallows structural modification; `new ArrayList<String>()` both has `String` type and allows adding/removing elements.
 
-### 6.3. API generic công khai và suy luận ở lời gọi là hai tầng riêng biệt
+### 6.3. Public generic APIs and call-site inference are two separate layers
 
 ~~~java
 public static <T> List<T> snapshot(Collection<? extends T> source) {
@@ -236,36 +236,36 @@ public static <T> List<T> snapshot(Collection<? extends T> source) {
 }
 ~~~
 
-Chữ ký `<T> List<T> snapshot(Collection<? extends T> source)` công bố **mối quan hệ kiểu** giữa tham số và kết quả cho mọi caller. Khi gọi:
+The signature `<T> List<T> snapshot(Collection<? extends T> source)` publishes the **type relationship** between parameter and result to every caller. When calling:
 
 ~~~java
 List<String> names = List.of("An");
 var snapshot = snapshot(names); // List<String>
 ~~~
 
-trình biên dịch suy luận type argument `T` của generic method từ đối số `names`, rồi `var` lấy kiểu của **biểu thức gọi method**. Đây là hai cơ chế liên quan nhưng khác vị trí: generic method type inference diễn ra ở lời gọi API; local-variable inference diễn ra ở khai báo biến.
+the compiler infers the type argument `T` of the generic method from the argument `names`, and then `var` takes the type of the **method call expression**. These are two related mechanisms at different sites: generic method type inference happens at the API call; local-variable inference happens at the variable declaration.
 
-API dùng generic type parameter tường minh để bảo toàn tính an toàn kiểu. Không thay method generic bằng kiểu `List<Object>` chỉ để thuận tiện cho implementation: `List<Object>` và `List<String>` là các parameterized types bất biến (invariant) theo quan hệ subtype, không hoán đổi trực tiếp.
+APIs use explicit generic type parameters to preserve type safety. Do not replace a generic method with `List<Object>` merely for implementation convenience: `List<Object>` and `List<String>` are invariant parameterized types under subtyping and are not directly interchangeable.
 
-## 7. Method references và lambda cần một hợp đồng kiểu đích
+## 7. Method References and Lambdas Need a Target Type Contract
 
-Với lambda hoặc method reference đứng độc lập, compiler thường cần functional interface làm target type:
+For a standalone lambda or method reference, the compiler usually requires a functional interface as the target type:
 
 ~~~java
-// var formatter = text -> text.trim(); // lỗi: lambda thiếu target type
-// var cleaner = String::trim;           // lỗi: method reference thiếu target type
+// var formatter = text -> text.trim(); // error: lambda lacks target type
+// var cleaner = String::trim;           // error: method reference lacks target type
 
 java.util.function.Function<String, String> cleaner = String::trim;
 var normalized = cleaner.apply("  ready  "); // String
 ~~~
 
-Không có kiểu “lambda” chung chung để `var` tự suy ra như từ constructor. Nếu thật sự cần dùng `var`, có thể cung cấp target type bằng cast:
+There is no generic "lambda" type for `var` to infer automatically as from a constructor. If using `var` is truly needed, you can supply a target type with a cast:
 
 ~~~java
 var cleaner = (java.util.function.Function<String, String>) String::trim;
 ~~~
 
-Nhưng kiểu tường minh ở vế trái thường dễ đọc hơn ở trường hợp này. Public API nào **nhận callback** cũng nên khai báo rõ functional interface:
+However, an explicit type on the left is usually more readable in this case. Any public API that **accepts a callback** should also explicitly declare a functional interface:
 
 ~~~java
 public void mapNames(java.util.function.Function<String, String> transform) {
@@ -273,63 +273,63 @@ public void mapNames(java.util.function.Function<String, String> transform) {
 }
 ~~~
 
-Caller có thể truyền lambda với các parameter được suy luận theo `Function<String,String>`. Đây là **target typing của lambda**, không phải việc đưa `var` vào method parameter công khai.
+Callers can pass a lambda whose parameters are inferred from `Function<String,String>`. This is **lambda target typing**, not putting `var` into a public method parameter.
 
-## 8. Kiểu trả về công khai khác hợp đồng hành vi: mutability, null và ownership
+## 8. Public Return Types Differ from Behavioral Contracts: Mutability, Null, and Ownership
 
-### 8.1. `List<T>` không tự hứa danh sách immutable
+### 8.1. `List<T>` does not automatically promise an immutable list
 
-Hai cách triển khai cùng một chữ ký `public List<String> names()`:
+Two implementations of the same signature `public List<String> names()`:
 
 ~~~java
 public List<String> namesA() {
-    return new ArrayList<>(List.of("An")); // caller có thể sửa list trả ra
+    return new ArrayList<>(List.of("An")); // caller can modify returned list
 }
 public List<String> namesB() {
-    return List.of("An");                 // caller không sửa được cấu trúc
+    return List.of("An");                 // caller cannot modify structure
 }
 ~~~
 
-Kiểu trả về tường minh `List<String>` **không** tự đảm bảo danh sách có thể sửa hay không, có đồng bộ hay không hoặc việc sửa list có ảnh hưởng kho dữ liệu gốc hay không. Những điều đó thuộc hợp đồng hành vi cần được thiết kế/tài liệu hóa và kiểm thử.
+The explicit return type `List<String>` does **not** by itself guarantee whether the list is modifiable, whether it is synchronized, or whether modifying the list affects the underlying data store. Those belong to the behavioral contract that must be designed/documented and tested.
 
-Nếu API muốn trả snapshot không sửa được, có thể chọn:
+If an API wants to return an unmodifiable snapshot, it can choose:
 
 ~~~java
 public List<UserView> findAll() {
-    var rows = readCurrentRows();  // giả định trả List<UserView>
-    return List.copyOf(rows);      // cấu trúc không sửa được qua List API
+    var rows = readCurrentRows();  // assumed to return List<UserView>
+    return List.copyOf(rows);      // structure unmodifiable via List API
 }
 ~~~
 
-`List.copyOf` có từ Java 10 và vẫn dùng rộng rãi. Nó ngăn thay đổi **cấu trúc collection** và, với nguồn mutable, không phản ánh lần thêm/bớt source sau khi copy. Tuy nhiên nó **không deep-copy** object phần tử. Muốn snapshot dữ liệu bất biến sâu, phần tử cũng phải immutable hoặc được sao chép phòng vệ.
+`List.copyOf` has existed since Java 10 and remains widely used. It prevents changes to **collection structure** and, for a mutable source, does not reflect additions/removals to the source after copying. However, it **does not deep-copy** element objects. For a deeply immutable data snapshot, elements themselves must also be immutable or defensively copied.
 
-### 8.2. `Optional<T>` thể hiện khả năng vắng mặt tốt hơn quy ước null tùy tiện
+### 8.2. `Optional<T>` expresses potential absence better than arbitrary null conventions
 
 ~~~java
 public Optional<UserView> findById(String id);
 ~~~
 
-Caller biết cách xử lý có/không có giá trị mà không giả định object luôn khác null. Nhưng `Optional<UserView>` **không tự động** xác thực `id`, không bảo đảm thread safety, và cũng không mô tả đầy đủ các lỗi I/O/nghiệp vụ có thể xảy ra. Hợp đồng API cần xác định thêm ngoại lệ, điều kiện hợp lệ và thông điệp lỗi khi chúng quan trọng.
+Callers know how to handle presence/absence of a value without assuming the object is always non-null. Yet `Optional<UserView>` does **not automatically** validate `id`, guarantee thread safety, or describe all possible I/O/business errors. The API contract must additionally specify exceptions, validity conditions, and error semantics when they matter.
 
-Nếu dữ liệu nghiệp vụ cho phép `null` trong một public method trả `UserView`, cần quy định/annotation nullability theo tiêu chuẩn dự án. Kiểu `UserView` trong Java thông thường không có ý nghĩa “non-null tuyệt đối” như một số type system khác. Dùng `var` ở caller không giúp suy luận nullability.
+If business data permits `null` in a public method returning `UserView`, specify/annotate nullability per project standards. An ordinary Java `UserView` type does not mean "strictly non-null" as in some other type systems. Using `var` at the call site does not infer nullability either.
 
-### 8.3. Những điều hợp đồng public API có thể phải nêu ngoài kiểu
+### 8.3. Aspects a public API contract may need to state beyond types
 
-| Thành phần | Ví dụ | Lý do |
+| Component | Example | Reason |
 | --- | --- | --- |
-| Kiểu và generic | `List<UserView>`, `Optional<UserView>` | Caller biết phần tử/kết quả có kiểu gì |
-| Mutability/ownership | Trả snapshot hoặc view; caller có quyền sửa không | Tránh sửa dữ liệu không mong muốn |
-| Nullability | Có nhận/trả null không; quy tắc với dữ liệu rỗng | Tránh lỗi runtime và mơ hồ |
-| Thứ tự | Kết quả được sắp xếp theo tiêu chí nào | Caller không dựa trên thứ tự ngẫu nhiên |
-| Ngoại lệ | `IllegalArgumentException`, `IOException` hoặc lỗi nghiệp vụ | Caller biết xử lý failure |
-| Thread safety | Có thể gọi đồng thời hay không | Tránh truy cập cạnh tranh vào state |
-| Phiên bản/tương thích | Kiểu và semantics có được giữ khi nâng cấp không | Tránh làm hỏng client đã biên dịch/triển khai |
+| Types and generics | `List<UserView>`, `Optional<UserView>` | Callers know what types elements/results have |
+| Mutability/ownership | Returns snapshot or view; whether callers may mutate | Prevents unintended data modification |
+| Nullability | Whether null is accepted/returned; rules for empty data | Prevents runtime errors and ambiguity |
+| Ordering | Criteria by which results are sorted | Callers do not rely on arbitrary ordering |
+| Exceptions | `IllegalArgumentException`, `IOException`, or domain errors | Callers know how to handle failures |
+| Thread safety | Whether concurrent calls are allowed | Prevents race conditions on state |
+| Versioning/compatibility | Whether types and semantics are preserved on upgrade | Prevents breaking compiled/deployed clients |
 
-`var` không thay thế bất kỳ thành phần hợp đồng nào ở bảng trên. Chọn kiểu và tài liệu công khai là quyết định thiết kế API; chọn `var` là quyết định cục bộ về độ rõ và sự lặp cú pháp.
+`var` does not replace any contract item in the table above. Choosing public types and documentation is an API design decision; choosing `var` is a local decision about clarity and syntactic repetition.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh: dùng `var` trong implementation, API vẫn rõ kiểu
+## 9. Complete Java 17+ Example: Using `var` Inside the Implementation While Keeping the API Explicitly Typed
 
-Lưu đoạn code dưới đây trong file **`ApiBoundaryDemo.java`**. Ví dụ gồm một public interface `UserReader`, DTO `record UserView` (Java 16+), implementation có danh sách mutable nội bộ, API trả snapshot qua `List.copyOf` (Java 10), và caller dùng `var` để lấy kiểu từ chữ ký public.
+Save the code below in **`ApiBoundaryDemo.java`**. The example includes a public interface `UserReader`, a DTO `record UserView` (Java 16+), an implementation with an internal mutable list, an API returning snapshots via `List.copyOf` (Java 10), and a caller using `var` to receive types from public signatures.
 
 ~~~java
 import java.util.ArrayList;
@@ -418,14 +418,14 @@ public class ApiBoundaryDemo {
 }
 ~~~
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ~~~bash
 javac --release 17 ApiBoundaryDemo.java
 java ApiBoundaryDemo
 ~~~
 
-**Stdout chính xác** khi biên dịch và chạy trên JDK hiện đại:
+**Exact stdout** when compiled and run on a modern JDK:
 
 ~~~text
 snapshot: [UserView[id=u1, name=An], UserView[id=u2, name=Binh]]
@@ -440,26 +440,26 @@ broad empty: 0
 cleaned: ready
 ~~~
 
-### 9.1. Phân tích chi tiết chương trình
+### 9.1. Detailed program analysis
 
-1. `UserReader` công bố `List<UserView> findAll()` và `Optional<UserView> findById(String id)`. Caller chỉ cần interface để biên dịch; `InMemoryUserReader` là lựa chọn implementation **nội bộ**.
-2. Bên trong `findAll`, `var snapshot = List.copyOf(data)` có kiểu `List<UserView>` vì `data` đã có generic type. Cách dùng `var` không biến return type public thành kiểu mơ hồ.
-3. `var snapshot = api.findAll()` tại caller cũng có kiểu `List<UserView>` do chữ ký `UserReader`. Caller không thấy thông tin triển khai `ArrayList` từ body method.
-4. Sau `implementation.addUser(...)`, snapshot cũ vẫn có hai phần tử, còn `api.findAll()` mới có ba. Đây là hợp đồng snapshot được **implementation chủ động tạo**, không phải tính năng tự phát của `var` hay `List<T>`.
-5. `displayNames` công bố `List<String>`, còn `var users` và `var labels` là chi tiết cục bộ. `Stream.toList()` (Java 16+) tạo danh sách kết quả không cho sửa cấu trúc.
-6. `inspect(concrete)` chọn overload `ArrayList` do kiểu tĩnh của `concrete`; `inspect(abstractView)` chọn overload `Collection` do biến khai báo kiểu `List<String>`.
-7. `List.of()` rỗng dưới `var` được suy luận `List<Object>`, chứng minh bằng phép gán vào `List<Object> broad`. `List.<String>of()` giữ `String` thông qua type witness và có thể truyền vào `acceptStrings(List<String>)`.
-8. `Function<String,String> cleaner` cung cấp target type cho method reference `String::trim`. Biến kết quả `cleaned` mới thích hợp dùng `var`.
+1. `UserReader` publishes `List<UserView> findAll()` and `Optional<UserView> findById(String id)`. Callers only need the interface to compile; `InMemoryUserReader` is an **internal** implementation choice.
+2. Inside `findAll`, `var snapshot = List.copyOf(data)` has type `List<UserView>` because `data` already has a generic type. Using `var` does not turn the public return type into an ambiguous type.
+3. `var snapshot = api.findAll()` at the caller also has type `List<UserView>` due to `UserReader`'s signature. The caller does not see the `ArrayList` implementation detail from the method body.
+4. After `implementation.addUser(...)`, the old snapshot still has two elements, while the fresh `api.findAll()` has three. This is a snapshot contract **actively created by the implementation**, not an automatic feature of `var` or `List<T>`.
+5. `displayNames` publishes `List<String>`, while `var users` and `var labels` are local details. `Stream.toList()` (Java 16+) produces a resulting list that disallows structural modification.
+6. `inspect(concrete)` selects the `ArrayList` overload due to the static type of `concrete`; `inspect(abstractView)` selects the `Collection` overload because the variable is declared as `List<String>`.
+7. An empty `List.of()` under `var` is inferred as `List<Object>`, demonstrated by assigning to `List<Object> broad`. `List.<String>of()` preserves `String` via a type witness and can be passed to `acceptStrings(List<String>)`.
+8. `Function<String,String> cleaner` supplies the target type for method reference `String::trim`. The resulting variable `cleaned` is a suitable place to use `var`.
 
-### 9.2. Giới hạn ví dụ
+### 9.2. Limitations of the example
 
-`record UserView(String id, String name)` chứa hai `String` vốn immutable; ở đây kết quả `List.copyOf` là snapshot thích hợp. Nếu DTO chứa danh sách/array mutable, `record` không tự deep-freeze thành phần ấy. Implementation `InMemoryUserReader` dùng `ArrayList` không đồng bộ; chương trình là ví dụ **đơn luồng**, không chứng minh repository có thể được gọi an toàn đồng thời. API production cần quy định concurrency và bảo vệ dữ liệu tương ứng.
+`record UserView(String id, String name)` contains two `String`s which are immutable; here `List.copyOf` produces an appropriate snapshot. If a DTO contains a mutable list/array, `record` does not deep-freeze that component automatically. The `InMemoryUserReader` implementation uses an unsynchronized `ArrayList`; the program is a **single-threaded** example and does not prove the repository can be called concurrently safely. Production APIs must specify concurrency and protect data accordingly.
 
-## 10. Ranh giới cần cân nhắc khi nâng cấp thư viện hoặc thay implementation
+## 10. Boundaries to Consider When Upgrading Libraries or Swapping Implementations
 
-### 10.1. Thay đổi local `var` thường không phải thay đổi chữ ký public
+### 10.1. Changing a local `var` is usually not a public signature change
 
-Giả sử giữ nguyên:
+Suppose you keep:
 
 ~~~java
 public List<String> names() {
@@ -469,59 +469,59 @@ public List<String> names() {
 }
 ~~~
 
-Bạn có thể đổi code nội bộ để lấy dữ liệu từ cache, database hoặc stream, miễn vẫn đáp ứng `List<String>` và các cam kết hành vi của API. Caller không cần biết nội bộ viết `var` hay `List<String>`. Tuy vậy, vì kiểu static của biến `var` phụ thuộc initializer, sửa initializer vẫn có thể gây **lỗi biên dịch hoặc thay đổi overload được chọn bên trong implementation**; cần chạy lại tests của implementation.
+You can change internal code to fetch data from a cache, database, or stream, as long as it still satisfies `List<String>` and the API's behavioral promises. Callers do not need to know whether the internals use `var` or `List<String>`. Still, because the static type of a `var` variable depends on its initializer, changing the initializer can still cause **compile errors or change selected overloads inside the implementation**; implementation tests must be re-run.
 
-### 10.2. Thay đổi kiểu trong chữ ký public là quyết định tương thích
+### 10.2. Changing a type in a public signature is a compatibility decision
 
-Xét API đã phát hành:
+Consider a published API:
 
 ~~~java
 public List<String> names();
 ~~~
 
-Nếu thay thành:
+If changed to:
 
 ~~~java
 public ArrayList<String> names();
 ~~~
 
-đây là thay đổi **declared return type**, dù implementation có thể vẫn trả `ArrayList` từ trước. Việc đổi kiểu trả về có thể ảnh hưởng source compatibility, override và cả khả năng liên kết binary của client đã biên dịch, tùy loại thay đổi và cách thư viện được phân phối. Không thay chữ ký public chỉ để “phù hợp kiểu mà `var` suy luận bên trong”.
+this is a change to the **declared return type**, even if the implementation already returned an `ArrayList` before. Changing the return type can affect source compatibility, overrides, and even binary linkage of already-compiled clients, depending on the kind of change and how the library is distributed. Do not change public signatures just to "match the type `var` inferred internally."
 
-Đặc biệt:
+In particular:
 
-- JVM method descriptor chứa các kiểu tham số và kiểu trả về đã xóa generic. Thay kiểu trả về từ `List` sang `ArrayList` làm thay descriptor và có thể khiến client đã biên dịch không tìm được phương thức mà nó mong đợi (ví dụ `NoSuchMethodError`) nếu không xây dựng/giữ lớp tương thích phù hợp.
-- Đổi type argument generic, ví dụ `List<String>` thành `List<Object>`, có thể không đổi descriptor sau erasure nhưng vẫn gây lỗi compile-time cho **source client** hoặc làm mất hợp đồng kiểu mà caller dựa vào.
-- Việc thêm overload, đổi tham số, đổi tên phương thức, chuyển checked exceptions hay thay semantics cũng có thể tác động client ngay cả khi không liên quan `var`.
+- JVM method descriptors contain erased parameter and return types. Changing the return type from `List` to `ArrayList` alters the descriptor and can prevent already-compiled clients from finding the method they expect (e.g. `NoSuchMethodError`) unless appropriate compatibility layers are built/retained.
+- Changing generic type arguments, such as `List<String>` to `List<Object>`, may not change the erased descriptor yet still causes compile-time errors for **source clients** or breaks the type contract callers depend on.
+- Adding overloads, changing parameters, renaming methods, switching checked exceptions, or altering semantics can also impact clients even when unrelated to `var`.
 
-Khi duy trì thư viện, đánh giá thay đổi public API riêng với thay đổi implementation. Có thể dùng công cụ so sánh API/binary compatibility và chạy test client thật trên version mới; `var` không cung cấp “bảo hiểm tương thích”.
+When maintaining a library, evaluate public API changes separately from implementation changes. You can use API/binary compatibility comparison tools and run real client tests against the new version; `var` provides no "compatibility insurance."
 
-### 10.3. Chọn return interface hay concrete type
+### 10.3. Choosing an interface or concrete return type
 
-Trong API ứng dụng nói chung, một return type như `List<UserView>` hoặc `Collection<UserView>` thường cho phép đổi implementation thuận lợi hơn kiểu cụ thể `ArrayList<UserView>`. Tuy nhiên không có quy tắc tuyệt đối bắt mọi API trả interface: đôi khi một class cụ thể chính là hợp đồng có ý nghĩa (ví dụ một immutable value type chuyên biệt). Quyết định phải dựa trên tính năng caller cần và khả năng tiến hóa API, chứ không dựa trên việc dùng `var` trong body.
+In application APIs in general, a return type such as `List<UserView>` or `Collection<UserView>` usually allows swapping implementations more smoothly than a concrete type `ArrayList<UserView>`. However, there is no absolute rule forcing every API to return an interface: sometimes a concrete class itself is the meaningful contract (for example, a specialized immutable value type). The decision must be based on capabilities callers need and API evolution, not on using `var` in the body.
 
-### 10.4. Ẩn implementation không có nghĩa che mọi chi tiết hành vi
+### 10.4. Hiding implementation does not mean hiding all behavioral details
 
-Nếu API trả `List<T>`, caller vẫn có thể kiểm tra object ở runtime, nhưng không nên ép sử dụng implementation type không được hợp đồng công bố. Trả concrete mutable list nội bộ có thể vô tình lộ state; trả wrapper hay copy đúng giúp bảo vệ quyền sở hữu dữ liệu. Các hợp đồng về error handling, null, sort order và concurrency vẫn phải được thiết kế dù code bên trong dùng `var` hay kiểu tường minh.
+If an API returns `List<T>`, callers can still inspect the object at runtime, yet should not be forced to depend on an uncontracted implementation type. Returning an internal concrete mutable list can accidentally expose state; returning an appropriate wrapper or copy protects data ownership. Contracts regarding error handling, null, sort order, and concurrency still must be designed whether internal code uses `var` or explicit types.
 
-## 11. Những bẫy nâng cao cần tránh
+## 11. Advanced Pitfalls to Avoid
 
-| Bẫy | Điều thực sự xảy ra | Cách xử lý |
+| Pitfall | What actually happens | How to handle it |
 | --- | --- | --- |
-| “`var` tự chọn kiểu tốt nhất cho API về sau” | Suy luận chỉ dựa initializer ở vị trí khai báo | Viết kiểu tường minh ở public boundary, nhất là generics |
-| “Method trả `var` sẽ suy ra từ `return`” | Java không cho `var` làm return type của method | Khai báo `List<UserView>`, `Optional<UserView>`, `String`… |
-| “Public parameter có thể dùng `var` như lambda” | Method/constructor parameters cần kiểu; `var` lambda chỉ là cú pháp Java 11+ ở expression | Phân biệt lambda target typing với method signature |
-| “`var x = new ArrayList<>()` đủ chứng minh List<String>” | Không có target type hay type argument; suy luận `ArrayList<Object>` | `List<String> x = new ArrayList<>()` hoặc `var x = new ArrayList<String>()` |
-| “`var x = List.of()` tự biết domain String” | Generic factory rỗng thường suy luận `List<Object>` | `List<String> x = List.of()` hoặc `var x = List.<String>of()` |
-| “`var` không thay đổi overload được gọi” | Inferred static type có thể là implementation cụ thể, ảnh hưởng overload resolution | Khi cần hợp đồng interface, khai báo interface ngay ở biến |
-| “`var action = x -> ...` có thể tự suy luận” | Lambda cần functional interface làm target type | `Function<String,String> action = ...` |
-| “`List<T>` cam kết không cho sửa” | Generic type chỉ nói kiểu phần tử, không nói mutability | Công bố semantics và trả copy/view phù hợp |
-| “Có `final` hoặc `record` thì object sâu bên trong bất biến” | `final` khóa gán lại field; record shallow immutable | Dùng defensive copy và phần tử immutable khi cần |
-| “Đổi return type public là refactor nội bộ vô hại” | Có thể phá source/binary compatibility | Giữ signature hoặc chuẩn bị migration/versioning |
-| “`var` suy ra non-null, thread-safe, có thứ tự” | Những thuộc tính đó không được suy ra từ `var` | Kiểm thử/tài liệu hóa các cam kết riêng |
+| "`var` automatically picks the best type for future APIs" | Inference relies solely on the initializer at the declaration site | Write explicit types at public boundaries, especially generics |
+| "A method returning `var` will infer from `return`" | Java does not allow `var` as a method return type | Declare `List<UserView>`, `Optional<UserView>`, `String`… |
+| "Public parameters can use `var` like lambdas" | Method/constructor parameters need types; lambda `var` is only Java 11+ expression syntax | Distinguish lambda target typing from method signatures |
+| "`var x = new ArrayList<>()` suffices to prove List<String>" | No target type or type argument; infers `ArrayList<Object>` | `List<String> x = new ArrayList<>()` or `var x = new ArrayList<String>()` |
+| "`var x = List.of()` knows the String domain automatically" | Empty generic factory typically infers `List<Object>` | `List<String> x = List.of()` or `var x = List.<String>of()` |
+| "`var` does not change which overload is called" | Inferred static type can be a concrete implementation, affecting overload resolution | When an interface contract is needed, declare the interface right on the variable |
+| "`var action = x -> ...` can infer on its own" | Lambdas require a functional interface as target type | `Function<String,String> action = ...` |
+| "`List<T>` guarantees unmodifiability" | Generic type only specifies element type, not mutability | Publish semantics and return an appropriate copy/view |
+| "With `final` or `record`, the object is deeply immutable" | `final` locks field reassignment; records are shallowly immutable | Use defensive copies and immutable elements when needed |
+| "Changing a public return type is a harmless internal refactor" | Can break source/binary compatibility | Preserve signatures or prepare migration/versioning |
+| "`var` infers non-null, thread-safe, ordered" | Those properties are not inferred by `var` | Test/document separate guarantees |
 
-### 11.1. Ví dụ `var` với anonymous class: càng cần giữ ranh giới
+### 11.1. Example of `var` with an anonymous class: even more reason to hold the boundary
 
-Một số kiểu của biểu thức khởi tạo có thể là lớp ẩn danh với member không có trong interface cha:
+Some initializer expression types can be anonymous classes with members not present in the parent interface:
 
 ~~~java
 var local = new Object() {
@@ -530,120 +530,120 @@ var local = new Object() {
 System.out.println(local.label()); // internal
 ~~~
 
-Từ Java 10, `var` có thể giữ kiểu anonymous class ở phạm vi cục bộ, cho phép gọi member thêm vào bởi anonymous class trong tình huống thích hợp. Nhưng không thể dùng anonymous type này như kiểu trả về public được khai báo bằng `var`. Dựa vào member nội bộ mà caller bên ngoài không nhìn thấy sẽ làm code khó chuyển qua API ổn định.
+Since Java 10, `var` can preserve an anonymous class type in a local scope, allowing calls to members added by the anonymous class in appropriate situations. Yet this anonymous type cannot be used as a public return type declared with `var`. Relying on internal members invisible to external callers makes code hard to evolve into a stable API.
 
-Với API công khai, hãy định nghĩa interface/record/class có tên và chữ ký rõ ràng. Đoạn này chỉ là ví dụ minh họa **cú pháp nội bộ**, không khuyến nghị mở rộng diện tích code phụ thuộc vào anonymous type.
+For public APIs, define a named interface/record/class with an explicit signature. This snippet only illustrates **internal syntax**, not a recommendation to expand the surface area of code depending on anonymous types.
 
-### 11.2. Vì sao không được “đọc suy luận” từ runtime object
+### 11.2. Why you must not "read inference" from runtime objects
 
 ~~~java
 List<String> apiView = new ArrayList<>();
-var same = apiView; // kiểu tĩnh là List<String>
+var same = apiView; // static type is List<String>
 ~~~
 
-`same.getClass()` có thể phản ánh `ArrayList` tại runtime, nhưng `same` vẫn có **kiểu tĩnh `List<String>`**. Việc chọn overload, kiểm tra method availability và generic safety được thực hiện theo kiểu tĩnh. Không dùng `getClass()` để đoán chữ ký generic đã bị xóa kiểu hoặc để thay thế kiểm tra code của compiler.
+`same.getClass()` may reflect `ArrayList` at runtime, yet `same` still has **static type `List<String>`**. Overload selection, method availability checks, and generic safety are performed using static types. Do not use `getClass()` to guess erased generic signatures or to substitute for compiler checking.
 
-## 12. Checklist thiết kế và review API có sử dụng `var`
+## 12. Checklist for Designing and Reviewing APIs That Use `var`
 
-Trước khi merge PR hoặc công bố thư viện, kiểm tra tuần tự:
+Before merging a PR or releasing a library, check sequentially:
 
-1. **Public surface:** Mọi public/protected method, constructor parameter, interface contract, field cần thiết đều dùng kiểu tường minh đúng ý nghĩa domain chưa?
-2. **Generic precision:** Các type argument `<T>`, wildcard, type parameter `<T extends ...>` đã mô tả ràng buộc caller cần chưa? Có vô tình xuất hiện `Object`/raw type do `var` và factory rỗng không?
-3. **Implementation independence:** Return type và parameter type có gắn chặt vào một implementation cụ thể khi không cần thiết không?
-4. **Target typing:** Lambda/method reference có functional interface xác định không? Generic method có đủ thông tin từ đối số hoặc target context không?
-5. **Overload stability:** Có phép gọi method nào đổi overload chỉ vì initializer của biến `var` thay đổi không?
-6. **Null và lỗi:** API có quy định input null, output rỗng, unchecked/checked exceptions, validation và failure modes không?
-7. **Collections:** API trả mutable list, live view hay snapshot? Caller có được sửa không? Phần tử bên trong có mutable không?
-8. **Thread safety:** Mutable state có được đồng bộ hoặc giới hạn phạm vi sử dụng không? `var` và `final` không tự tạo thread safety.
-9. **Compatibility:** Có thay chữ ký đã phát hành không? Nếu có, đã đánh giá source/binary compatibility, versioning và đường di chuyển cho caller chưa?
-10. **Test:** Đã chạy build/test của module và kiểm tra call site đại diện; có tài liệu/JavaDoc cho hành vi cần biết bên ngoài không?
+1. **Public surface:** Do all public/protected methods, constructor parameters, interface contracts, and necessary fields use explicit types matching domain meaning?
+2. **Generic precision:** Do `<T>` type arguments, wildcards, and `<T extends ...>` type parameters express the constraints callers need? Did `Object`/raw types accidentally appear due to `var` and empty factories?
+3. **Implementation independence:** Are return types and parameter types unnecessarily coupled to a concrete implementation?
+4. **Target typing:** Do lambdas/method references have a definite functional interface? Do generic methods have sufficient info from arguments or target context?
+5. **Overload stability:** Could any method call switch overloads merely because a `var` variable's initializer changed?
+6. **Null and errors:** Does the API specify null inputs, empty outputs, unchecked/checked exceptions, validation, and failure modes?
+7. **Collections:** Does the API return a mutable list, live view, or snapshot? May callers modify it? Are inner elements mutable?
+8. **Thread safety:** Is mutable state synchronized or confined in scope? `var` and `final` do not automatically create thread safety.
+9. **Compatibility:** Were any published signatures changed? If so, have source/binary compatibility, versioning, and caller migration paths been assessed?
+10. **Tests:** Have module builds/tests run and representative call sites been checked; is there documentation/JavaDoc for externally relevant behavior?
 
-### 12.1. Quy ước thực hành hữu ích
+### 12.1. Useful practical conventions
 
-- Ở **ranh giới module/API**, ưu tiên kiểu tường minh nói đúng ngôn ngữ nghiệp vụ.
-- Ở **implementation cục bộ**, dùng `var` khi bên phải hiển nhiên về kiểu và tên biến đủ nghĩa.
-- Khi khởi tạo generic rỗng, làm rõ type argument bằng vế trái hoặc constructor/type witness.
-- Đừng yêu cầu mọi local phải dùng `var`, cũng đừng cấm toàn bộ `var`; mục tiêu là dễ đọc và ít rủi ro thay đổi.
-- Khi muốn thay đổi API, điều chỉnh hợp đồng có chủ đích và kiểm thử tương thích, không thay vì một lời gọi `var` trông ngắn hơn.
+- At **module/API boundaries**, prefer explicit types speaking the domain language.
+- In **local implementations**, use `var` when the right-hand side's type is obvious and the variable name is meaningful.
+- When initializing empty generics, clarify type arguments via the left-hand side or constructor/type witness.
+- Neither mandate `var` for every local variable nor forbid `var` altogether; the goal is readability and low change risk.
+- When wanting to change an API, deliberately adjust the contract and run compatibility tests rather than letting a shorter-looking `var` dictate it.
 
-## 13. Bài tập tự kiểm tra có đáp án
+## 13. Self-Check Exercises with Answers
 
-**Bài 1.** API sau có hợp lệ không và vì sao?
+**Exercise 1.** Is the following API valid, and why?
 
 ~~~java
 // public var listUsers() { return List.of("An"); }
 ~~~
 
-**Đáp án:** Không. `var` không được dùng làm return type của method. Dùng `public List<String> listUsers() { return List.of("An"); }` (với `import java.util.List;`) để công bố contract.
+**Answer:** No. `var` cannot be used as a method return type. Use `public List<String> listUsers() { return List.of("An"); }` (with `import java.util.List;`) to publish the contract.
 
-**Bài 2.** Tại caller:
+**Exercise 2.** At the caller:
 
 ~~~java
 List<String> loadNames() { return List.of(); }
-// Trong cùng lớp/phương thức khác:
+// In the same class / another method:
 var names = loadNames();
 ~~~
 
-**Đáp án:** `names` là `List<String>`. Chữ ký method cung cấp kiểu, dù runtime trả danh sách rỗng.
+**Answer:** `names` is `List<String>`. The method signature supplies the type, even though runtime returns an empty list.
 
-**Bài 3.** Điều gì khác nhau giữa `var a = new ArrayList<String>();` và `List<String> b = new ArrayList<>();`?
+**Exercise 3.** What differs between `var a = new ArrayList<String>();` and `List<String> b = new ArrayList<>();`?
 
-**Đáp án:** `a` có kiểu tĩnh `ArrayList<String>`, `b` có kiểu tĩnh `List<String>`. Chúng có thể cùng instance implementation nhưng việc chọn overload và các phương thức nhìn thấy qua biến khác nhau.
+**Answer:** `a` has static type `ArrayList<String>`, while `b` has static type `List<String>`. They may hold instances of the same implementation, yet overload selection and methods visible through the variable differ.
 
-**Bài 4.** `var xs = new ArrayList<>(); xs.add("A");` có thể truyền ngay vào `save(List<String>)` không?
+**Exercise 4.** Can `var xs = new ArrayList<>(); xs.add("A");` be passed directly to `save(List<String>)`?
 
-**Đáp án:** Không. `xs` suy luận `ArrayList<Object>` khi không có target type/constructor argument; `add` không đổi loại phần tử đã suy luận. Chọn `List<String> xs = new ArrayList<>();` hoặc `var xs = new ArrayList<String>();`.
+**Answer:** No. `xs` infers `ArrayList<Object>` without a target type or constructor argument; `add` does not alter the inferred element type. Choose `List<String> xs = new ArrayList<>();` or `var xs = new ArrayList<String>();`.
 
-**Bài 5.** Vì sao `var mapper = (String value) -> value.trim();` không biên dịch?
+**Exercise 5.** Why does `var mapper = (String value) -> value.trim();` fail to compile?
 
-**Đáp án:** Lambda standalone cần functional interface làm target type. Viết `Function<String,String> mapper = value -> value.trim();`. Có khai báo kiểu tham số lambda cũng không thay thế được kiểu đích của cả lambda expression.
+**Answer:** A standalone lambda needs a functional interface as target type. Write `Function<String,String> mapper = value -> value.trim();`. Explicitly typing the lambda parameter does not replace the target type of the lambda expression as a whole.
 
-**Bài 6.** `List<UserView> findAll()` có tự hứa trả kết quả không sửa được không?
+**Exercise 6.** Does `List<UserView> findAll()` automatically promise to return an unmodifiable result?
 
-**Đáp án:** Không. Chữ ký bảo đảm kiểu của phần tử, còn mutability/view/snapshot phải được xác định riêng. Nếu muốn snapshot không sửa cấu trúc, một cách là trả `List.copyOf(source)` và ghi rõ hợp đồng.
+**Answer:** No. The signature guarantees the element type, while mutability/view/snapshot must be specified separately. If an unmodifiable snapshot is desired, one way is to return `List.copyOf(source)` and document the contract clearly.
 
-**Bài 7.** Một implementation đổi từ `ArrayList` sang `LinkedList` nhưng giữ `public List<String> names()` và hành vi đã công bố. Caller có bắt buộc sửa không?
+**Exercise 7.** An implementation switches from `ArrayList` to `LinkedList` while keeping `public List<String> names()` and the published behavior. Must callers change?
 
-**Đáp án:** Thông thường không, nếu caller tuân thủ contract và không phụ thuộc chi tiết implementation. Nhưng implementation nội bộ có dùng `var` có thể cần sửa vì kiểu suy luận theo initializer; vẫn phải chạy test.
+**Answer:** Typically no, if callers adhere to the contract and do not depend on implementation details. However, internal implementation code using `var` may need updates because types are inferred from initializers; tests must still be run.
 
-**Bài 8.** Tại sao đổi `public List<String> names()` thành `public ArrayList<String> names()` không đơn thuần là sửa biến cục bộ?
+**Exercise 8.** Why is changing `public List<String> names()` to `public ArrayList<String> names()` not merely a local variable edit?
 
-**Đáp án:** Đây là thay chữ ký public. Client có thể bị ảnh hưởng ở compile time, override hoặc binary linkage; cần đánh giá compatibility trước khi phát hành.
+**Answer:** That is a public signature change. Clients can be affected at compile time, in overrides, or in binary linkage; compatibility must be evaluated before release.
 
-**Bài 9.** `var empty = List.of();` và `List<String> empty2 = List.of();` khác nhau thế nào?
+**Exercise 9.** How do `var empty = List.of();` and `List<String> empty2 = List.of();` differ?
 
-**Đáp án:** `empty` suy luận `List<Object>` vì generic factory rỗng không có target type; `empty2` là `List<String>` từ khai báo tường minh. Cả hai không cho sửa cấu trúc.
+**Answer:** `empty` infers `List<Object>` because the empty generic factory lacks a target type; `empty2` is `List<String>` from the explicit declaration. Neither allows structural modification.
 
-**Bài 10.** Lệnh `var result = api.findAll();` có suy ra kiểu thực tế do implementation bên trong trả `ArrayList` không?
+**Exercise 10.** Does `var result = api.findAll();` infer the actual type because the internal implementation returns `ArrayList`?
 
-**Đáp án:** Không. `result` suy luận theo **declared return type** của phương thức được gọi, chẳng hạn `List<UserView>`; không theo lớp runtime của object hay tên biến.
+**Answer:** No. `result` infers from the **declared return type** of the called method, such as `List<UserView>`; not from the runtime class of the object or variable names.
 
-**Bài 11.** `var fn = String::trim;` có hợp lệ không? Cách thay thế rõ ràng?
+**Exercise 11.** Is `var fn = String::trim;` valid? What is a clear alternative?
 
-**Đáp án:** Không, method reference thiếu target type. Dùng `Function<String,String> fn = String::trim;`.
+**Answer:** No, the method reference lacks a target type. Use `Function<String,String> fn = String::trim;`.
 
-**Bài 12.** Đã dùng `final var result = repository.load();` thì danh sách trả ra tự thành immutable/thread-safe chưa?
+**Exercise 12.** After using `final var result = repository.load();`, does the returned list automatically become immutable/thread-safe?
 
-**Đáp án:** Chưa. `final` chỉ ngăn gán lại biến, `var` chỉ suy luận kiểu, còn trạng thái collection và thread safety thuộc hợp đồng/implementation.
+**Answer:** Not yet. `final` only prevents reassigning the variable and `var` only infers the type, whereas collection state and thread safety belong to the contract/implementation.
 
-**Bài 13.** `var local = new Object() { String label() { return "x"; } };` có thể gọi `local.label()` trong method không? Có thể khai báo `public var create()` để trả kiểu đó không?
+**Exercise 13.** Given `var local = new Object() { String label() { return "x"; } };`, can `local.label()` be called inside the method? Can `public var create()` be declared to return that type?
 
-**Đáp án:** Trong tình huống này lời gọi `local.label()` hợp lệ nhờ kiểu anonymous class mà local inference giữ được; `public var create()` vẫn không hợp lệ. Muốn công khai chức năng, định nghĩa interface/class có tên và return type tường minh.
+**Answer:** In this situation calling `local.label()` is valid thanks to the anonymous class type preserved by local inference; `public var create()` remains invalid. To expose functionality publicly, define a named interface/class and an explicit return type.
 
-**Bài 14.** Chức năng `var` cho lambda parameters có thuộc Java 10 không?
+**Exercise 14.** Does `var` for lambda parameters belong to Java 10?
 
-**Đáp án:** Không. Local-variable inference có từ Java 10; cú pháp `(var x, var y) -> ...` được bổ sung trong Java 11 và vẫn áp dụng ở Java hiện đại. Nó không cho phép `var` làm kiểu tham số method public.
+**Answer:** No. Local-variable inference started in Java 10; the syntax `(var x, var y) -> ...` was added in Java 11 and still applies in modern Java. It does not permit `var` as a public method parameter type.
 
-## 14. Tài liệu chính thức để tra cứu
+## 14. Authoritative References
 
-1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi `var`, giới hạn của Java 10 và nguyên tắc suy luận kiểu từ initializer.
-2. [OpenJDK – Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): thực hành dùng `var`, đặc biệt với diamond, generic factory và khả năng đọc code.
-3. [OpenJDK – Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): câu hỏi về `var`, các phép gán tiếp theo, public API và những trường hợp suy luận nâng cao.
-4. [JEP 323 – Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): bổ sung ở Java 11, tách biệt chữ ký method thông thường.
-5. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.4): quy tắc khai báo local và xác định kiểu.
-6. [Java Language Specification – Method Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.4): cách khai báo chữ ký method, tham số và kiểu trả về.
-7. [Java Language Specification – Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se26/html/jls-13.html): phân tích sự tiến hóa API và ảnh hưởng với chương trình đã biên dịch.
-8. [Dev.java – Type Inference](https://dev.java/learn/language/fp/generics/type-inference/): diamond, generic method và target typing.
-9. [Java SE API – List](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): hợp đồng `List.of` và `List.copyOf`.
+1. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): scope of `var`, Java 10 limits, and rules for inferring types from initializers.
+2. [OpenJDK – Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): practices for using `var`, especially with diamonds, generic factories, and readability.
+3. [OpenJDK – Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): questions on `var`, subsequent assignments, public APIs, and advanced inference cases.
+4. [JEP 323 – Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): added in Java 11, separate from regular method signatures.
+5. [Java Language Specification – Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-14.html#jls-14.4): local declaration rules and type determination.
+6. [Java Language Specification – Method Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.4): how method signatures, parameters, and return types are declared.
+7. [Java Language Specification – Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se26/html/jls-13.html): analyzing API evolution and impact on compiled programs.
+8. [Dev.java – Type Inference](https://dev.java/learn/language/fp/generics/type-inference/): diamonds, generic methods, and target typing.
+9. [Java SE API – List](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): contracts of `List.of` and `List.copyOf`.
 
-**Ghi nhớ:** `var` là cú pháp giảm lặp khi khai báo **biến cục bộ**, còn public API là **hợp đồng lâu dài với caller**. Kiểu trả về, tham số, generic constraints và lời hứa về mutability/null/concurrency vẫn cần được thiết kế, công bố và kiểm thử rõ ràng. Chọn `var` bên trong implementation khi nó giúp code dễ đọc; giữ public API độc lập với chi tiết implementation để thay đổi hệ thống an toàn.
+**Takeaway:** `var` is syntax to reduce repetition when declaring **local variables**, whereas a public API is a **long-term contract with callers**. Return types, parameters, generic constraints, and promises about mutability/null/concurrency still need to be clearly designed, published, and tested. Choose `var` inside implementations when it improves readability; keep public APIs independent of implementation details so the system can evolve safely.

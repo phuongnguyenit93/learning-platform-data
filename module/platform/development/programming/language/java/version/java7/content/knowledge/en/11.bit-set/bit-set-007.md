@@ -1,69 +1,69 @@
-# Biên chỉ số, tập rỗng và việc chia sẻ `BitSet` giữa nhiều luồng
+# Index Bounds, Empty Sets, and Sharing `BitSet` Across Multiple Threads
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-`java.util.BitSet` là một cấu trúc dữ liệu **có thể thay đổi** (*mutable*) dùng để lưu các cờ nhị phân tại những vị trí được đánh số bằng **chỉ số nguyên không âm**. Mỗi bit có hai trạng thái `false` hoặc `true`. `BitSet` tự tăng khả năng biểu diễn khi cần, nên phù hợp với các bài toán đánh dấu vị trí đã xử lý, quyền/feature flag theo ID nguyên, tập chỉ số và các phép toán bit.
+`java.util.BitSet` is a **mutable** data structure used to store binary flags at positions numbered by **non-negative integer indices**. Each bit has two states: `false` or `true`. `BitSet` grows its representational capacity automatically as needed, making it suitable for tracking processed positions, permissions/feature flags by integer ID, index sets, and bitwise operations.
 
-Bài học này tập trung vào ba nhóm lỗi thường gây hiểu nhầm:
+This lesson focuses on three categories of commonly misunderstood bugs:
 
-1. **Biên chỉ số:** chỉ số bắt đầu từ 0; khoảng thao tác có đầu bao gồm, cuối loại trừ; chỉ số âm bị từ chối; cần phân biệt giới hạn do API quy định với giới hạn **nghiệp vụ** do ứng dụng tự đặt.
-2. **Tập rỗng:** `isEmpty()`, `length()`, `cardinality()` và `size()` **không có cùng nghĩa**. Một `BitSet` có sức chứa đã cấp phát vẫn có thể không có bit nào bật.
-3. **Chia sẻ giữa nhiều luồng:** `BitSet` **không thread-safe** khi có truy cập đồng thời thiếu đồng bộ ngoài. Không nên dựa vào `volatile`, các chỉ số khác nhau hoặc những thử nghiệm ngẫu nhiên để kết luận đọc/ghi an toàn. Cần quản lý ownership, một cơ chế đồng bộ nhất quán hoặc bản sao đọc độc lập.
+1. **Index bounds:** indices start at 0; range operations are start-inclusive, end-exclusive; negative indices are rejected; distinguish API-enforced bounds from application-enforced **business** bounds.
+2. **Empty sets:** `isEmpty()`, `length()`, `cardinality()`, and `size()` **do not mean the same thing**. A `BitSet` with allocated capacity can still have no bits set.
+3. **Sharing across multiple threads:** `BitSet` is **not thread-safe** under concurrent access without external synchronization. Do not rely on `volatile`, disjoint indices, or ad-hoc test runs to conclude reads/writes are safe. Manage ownership, a consistent synchronization policy, or independent read snapshots.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dự đoán chính xác kết quả các lời gọi `set`, `get`, `clear`, `flip`, `get(from,to)`, `nextSetBit` và `previousSetBit` ở những biên quan trọng.
-- Biết khi nào `IndexOutOfBoundsException` xuất hiện và khi nào `-1` là **giá trị trả về hợp lệ**, không phải chỉ số bit.
-- Chọn phép kiểm tra tập rỗng phù hợp và tránh nhầm dung lượng `size()` với số phần tử.
-- Viết vòng lặp duyệt bit bật không bị lỗi khi `nextSetBit` trả `-1` hoặc ở sát `Integer.MAX_VALUE`.
-- Biết cách đồng bộ **cả đọc lẫn ghi**, tạo bản sao bằng `clone()` dưới cùng khóa và xử lý `stream()` an toàn khi dữ liệu nguồn có thể thay đổi.
-- Viết code Java 17+ có test biên; chọn cấu trúc dữ liệu khác nếu cần chia sẻ trạng thái cập nhật thường xuyên mà không muốn một khóa chung.
+- Accurately predict the results of `set`, `get`, `clear`, `flip`, `get(from,to)`, `nextSetBit`, and `previousSetBit` at key boundaries.
+- Know when `IndexOutOfBoundsException` occurs and when `-1` is a **valid return value** rather than a bit index.
+- Pick the right emptiness check and avoid confusing `size()` capacity with element count.
+- Write loops iterating over set bits that do not fail when `nextSetBit` returns `-1` or approaches `Integer.MAX_VALUE`.
+- Know how to synchronize **both reads and writes**, create copies via `clone()` under the same lock, and handle `stream()` safely when the source data can change.
+- Write Java 17+ code with boundary tests; pick another data structure if frequent concurrent updates are needed without a shared lock.
 
-**Bối cảnh phiên bản:** `BitSet` **không phải class mới của Java 7**; nó tồn tại từ các JDK đầu tiên. Tuy nhiên, `previousSetBit(int)`, `previousClearBit(int)` và các phương thức chuyển đổi biểu diễn đã có thêm trong Java 7. Những quy tắc cốt lõi về chỉ số, tập rỗng và thread safety **vẫn áp dụng trong Java hiện hành**. Ví dụ trong bài được biên dịch với Java 17+ và đối chiếu với Java SE 26 API; khi đề cập method mới hơn Java 7 (như `BitSet.stream()` từ Java 8 và `Stream.toList()` từ Java 16), bài ghi rõ mốc.
+**Version context:** `BitSet` is **not a new Java 7 class**; it has existed since early JDKs. However, `previousSetBit(int)`, `previousClearBit(int)`, and representation-conversion methods were added in Java 7. Core rules about indices, empty sets, and thread safety **still apply in current Java**. Examples in this lesson compile with Java 17+ and cross-check against the Java SE 26 API; where methods newer than Java 7 appear (such as `BitSet.stream()` from Java 8 and `Stream.toList()` from Java 16), the lesson notes the version.
 
-Nguồn chính: [Oracle Java SE 26 — BitSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html) và [Oracle Java SE 7 — BitSet](https://docs.oracle.com/javase/7/docs/api/java/util/BitSet.html).
+Primary sources: [Oracle Java SE 26 — BitSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html) and [Oracle Java SE 7 — BitSet](https://docs.oracle.com/javase/7/docs/api/java.base/java/util/BitSet.html).
 
-## 2. Mô hình dữ liệu: vị trí bit không phải kích thước cố định của một mảng
+## 2. Data Model: Bit Positions Are Not a Fixed-Size Array
 
-Hình dung một `BitSet` có các bit bật ở vị trí 0, 3 và 8:
+Picture a `BitSet` with bits set at positions 0, 3, and 8:
 
 ~~~text
-Chỉ số:      0 1 2 3 4 5 6 7 8 9 ...
-Trạng thái:  1 0 0 1 0 0 0 0 1 0 ...
-Tập chỉ số bật: {0, 3, 8}
+Index:        0 1 2 3 4 5 6 7 8 9 ...
+State:        1 0 0 1 0 0 0 0 1 0 ...
+Set indices: {0, 3, 8}
 ~~~
 
-Đây là sơ đồ, không phải Java source. Quan trọng:
+This is a diagram, not Java source. Important points:
 
-- Chỉ số **bắt đầu từ 0**, không phải 1.
-- Vị trí được biểu diễn theo **số nguyên không âm**. `-1` không phải chỉ số được phép gọi `set(-1)` hay `get(-1)`.
-- `BitSet` ban đầu có tất cả các bit là `false`. Khi hỏi `get(i)` với chỉ số không âm chưa từng được bật, kết quả là `false`.
-- `BitSet` không có giới hạn nghiệp vụ cố định chỉ vì bạn truyền một số `nbits` vào constructor. `new BitSet(16)` không cấm bạn gọi `set(16)` hoặc `set(100)`; nó chỉ gợi ý vùng sức chứa ban đầu, và BitSet có thể mở rộng.
-- `BitSet` biểu diễn **tập chỉ số bit đang bật**, không phải `java.util.Set<Integer>`. Nó không implement interface `Set` và không có các method như `add(Integer)`/`contains(Integer)` của Collection API.
+- Indices **start at 0**, not 1.
+- Positions are represented by **non-negative integers**. `-1` is not a permitted index for `set(-1)` or `get(-1)`.
+- A `BitSet` initially has all bits `false`. Calling `get(i)` on a non-negative index that has never been set returns `false`.
+- `BitSet` does not acquire a fixed business limit simply because you pass `nbits` to the constructor. `new BitSet(16)` does not prevent calling `set(16)` or `set(100)`; it only hints initial capacity, and the BitSet can grow.
+- `BitSet` represents **a set of enabled bit indices**, not `java.util.Set<Integer>`. It does not implement the `Set` interface and has no Collection API methods like `add(Integer)`/`contains(Integer)`.
 
-Với bit được bật ở các vị trí `{0, 3, 8}`:
+With bits set at `{0, 3, 8}`:
 
-| Phương thức | Kết quả | Ý nghĩa |
+| Method | Result | Meaning |
 | --- | --- | --- |
-| `isEmpty()` | `false` | Có ít nhất một bit đang bật |
-| `cardinality()` | `3` | Có đúng ba bit `true` |
-| `length()` | `9` | Chỉ số bật lớn nhất (8) cộng 1 |
-| `get(4)` | `false` | Bit 4 chưa bật |
-| `get(8)` | `true` | Bit 8 đang bật |
-| `nextSetBit(4)` | `8` | Bit bật đầu tiên từ chỉ số 4 trở đi |
-| `nextSetBit(9)` | `-1` | Không còn bit bật |
-| `nextClearBit(0)` | `1` | Bit tắt đầu tiên tính từ 0 |
-| `size()` | Không ấn định cụ thể | Dung lượng biểu diễn phụ thuộc triển khai |
+| `isEmpty()` | `false` | At least one bit is set |
+| `cardinality()` | `3` | Exactly three `true` bits |
+| `length()` | `9` | Highest set index (8) plus 1 |
+| `get(4)` | `false` | Bit 4 is not set |
+| `get(8)` | `true` | Bit 8 is set |
+| `nextSetBit(4)` | `8` | First set bit from index 4 onward |
+| `nextSetBit(9)` | `-1` | No set bits remaining |
+| `nextClearBit(0)` | `1` | First clear bit starting from 0 |
+| `size()` | Not fixed | Representation capacity depends on implementation |
 
-**Đừng viết test buộc `size()==9`.** Mức sử dụng bộ nhớ nội bộ có thể được cấp theo đơn vị từ (*word*), không chỉ đúng số bit đang có nội dung. Đặc tả API cũng nói `size()` phụ thuộc implementation.
+**Do not write tests asserting `size()==9`.** Internal memory may be allocated in *word* units rather than just the exact number of populated bits. The API specification also states that `size()` is implementation-dependent.
 
-## 3. Ba con số dễ nhầm: `length()`, `cardinality()` và `size()`
+## 3. Three Easily Confused Numbers: `length()`, `cardinality()`, and `size()`
 
-### 3.1. `length()` là độ dài logic
+### 3.1. `length()` Is the Logical Length
 
-`length()` trả **chỉ số của bit bật cao nhất cộng 1**; nếu không có bit nào bật, trả 0.
+`length()` returns **the index of the highest set bit plus 1**; if no bits are set, returns 0.
 
-Ví dụ:
+Example:
 
 ~~~java
 BitSet bits = new BitSet();
@@ -72,30 +72,30 @@ bits.set(100);
 System.out.println(bits.length()); // 101
 ~~~
 
-Đây là đoạn minh họa trong một phương thức đã import `java.util.BitSet`.
+This is an illustrative snippet inside a method that has imported `java.util.BitSet`.
 
-Một tập chỉ có **hai** bit bật tại 3 và 100 có `length()==101`, **không** phải 2. `length()` cũng không phải tổng số vị trí bắt buộc phải quét khi duyệt các bit `true`; khi số bit bật rất ít, `nextSetBit()` thường có ý nghĩa hơn việc quét từng vị trí.
+A set with only **two** bits enabled at 3 and 100 has `length()==101`, **not** 2. `length()` is also not the mandatory number of positions to scan when iterating over `true` bits; when set bits are very sparse, `nextSetBit()` usually makes more sense than scanning every index.
 
-### 3.2. `cardinality()` là số bit đang bật
+### 3.2. `cardinality()` Is the Number of Set Bits
 
-`cardinality()` đếm đúng số bit đang ở trạng thái `true`. Với `{3, 100}`, kết quả là `2`. Nó phù hợp cho các câu hỏi như “có bao nhiêu vị trí đã xử lý?” hoặc “có bao nhiêu feature đang bật?”, miễn dữ liệu không bị luồng khác thay đổi không đồng bộ.
+`cardinality()` counts the exact number of bits in state `true`. For `{3, 100}`, the result is `2`. It answers questions like "how many positions have been processed?" or "how many features are enabled?", provided the data is not being modified unsynchronized by another thread.
 
-### 3.3. `size()` là mức dung lượng biểu diễn
+### 3.3. `size()` Is the Representation Capacity
 
-`size()` không đếm bit bật; cũng không nhất thiết bằng `length()`. Nó cho biết số bit dung lượng mà BitSet đang sử dụng để biểu diễn theo triển khai.
+`size()` does not count set bits; nor does it necessarily equal `length()`. It reports the number of bits of space the BitSet is currently using to represent bits per its implementation.
 
-Nếu `new BitSet(1000)` chưa bật bit nào:
+If `new BitSet(1000)` has no bits set yet:
 
-- `isEmpty()` là `true`.
-- `length()` là `0`.
-- `cardinality()` là `0`.
-- `size()` vẫn có thể phản ánh dung lượng đã dự trữ đủ cho 1000 bit.
+- `isEmpty()` is `true`.
+- `length()` is `0`.
+- `cardinality()` is `0`.
+- `size()` may still reflect capacity reserved for at least 1000 bits.
 
-Không dùng `size()==0` để kiểm tra tập rỗng. Và không dùng `size()` để đặt giới hạn nghiệp vụ; BitSet tự mở rộng, nên điều kiện hợp lệ của ID phải được kiểm tra riêng.
+Do not use `size()==0` to check if a set is empty. And do not use `size()` to enforce business limits; BitSet grows automatically, so ID validity must be checked separately.
 
-### 3.4. Chương trình đầy đủ: qua ranh giới 63/64
+### 3.4. Complete Program: Across the 63/64 Boundary
 
-Tạo file `BitSetBasicsDemo.java`:
+Create the file `BitSetBasicsDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -125,14 +125,14 @@ public class BitSetBasicsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 BitSetBasicsDemo.java
 java BitSetBasicsDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 initialEmpty=true
@@ -146,44 +146,44 @@ afterClearEmpty=true
 afterClearLength=0
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Constructor `new BitSet(130)` dự trữ mức biểu diễn ban đầu phù hợp nhưng **không bật sẵn 130 bit**.
-2. Các vị trí 63 và 64 nằm ở hai phía một ranh giới thường gặp khi lưu bit bằng các word 64-bit. Ở tầng API, bạn không cần quản lý việc tách word; `set` và `get` xử lý theo chỉ số bit.
-3. `cardinality()==4` vì bật bốn vị trí, trong khi `length()==130` vì bit cao nhất ở 129.
-4. `get(130)` trả `false` chứ không phải lỗi truy cập mảng: chỉ số 130 **không âm**, nhưng bit này đang tắt. Không suy ra `get(index)` bị chặn bởi kích thước cấp phát ban đầu.
-5. Sau `clear()`, tất cả bit trở về `false`, nên `isEmpty()==true` và `length()==0`. Không cần và không nên giả định `clear()` buộc `size()` trở thành 0.
+1. The constructor `new BitSet(130)` reserves suitable initial representation capacity, yet **does not pre-enable 130 bits**.
+2. Positions 63 and 64 sit on opposite sides of a common boundary when storing bits in 64-bit words. At the API level, you do not have to manage word splitting; `set` and `get` operate by bit index.
+3. `cardinality()==4` because four positions are enabled, while `length()==130` because the highest bit is at 129.
+4. `get(130)` returns `false` rather than an array bounds error: index 130 is **non-negative**, and the bit is simply off. Do not assume `get(index)` is blocked by the initial allocation size.
+5. After `clear()`, every bit returns to `false`, so `isEmpty()==true` and `length()==0`. Do not assume `clear()` forces `size()` back to 0.
 
-Các kết quả cố định của chương trình không dựa trên chính xác `size()` là 192 hay 256 ở một JVM nhất định, vì đó là chi tiết triển khai.
+The program's deterministic checks do not depend on whether `size()` is specifically 192 or 256 on a given JVM, because that is an implementation detail.
 
-## 4. Biên khoảng: `[fromIndex, toIndex)`
+## 4. Range Bounds: `[fromIndex, toIndex)`
 
-Các overload nhận hai chỉ số như `set(fromIndex, toIndex)`, `clear(fromIndex, toIndex)`, `flip(fromIndex, toIndex)` và `get(fromIndex, toIndex)` dùng **khoảng nửa mở**:
+Two-index overloads such as `set(fromIndex, toIndex)`, `clear(fromIndex, toIndex)`, `flip(fromIndex, toIndex)`, and `get(fromIndex, toIndex)` use a **half-open interval**:
 
 ~~~text
 [fromIndex, toIndex)
-     ^ được tính
-                      ^ không được tính
+     ^ included
+                     ^ excluded
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 bits.set(2, 6);
 ~~~
 
-Lệnh này bật **2, 3, 4, 5**, **không bật** vị trí 6. Với ba thao tác chỉnh sửa khoảng:
+This turns on **2, 3, 4, 5**, and **does not turn on** position 6. For the range operations:
 
-- `set(from,to)`: gán `true` cho các bit từ `from` đến trước `to`.
-- `clear(from,to)`: gán `false` cho các bit trong khoảng.
-- `flip(from,to)`: đảo trạng thái từng bit trong khoảng.
-- `get(from,to)`: trả **một BitSet mới** gồm dữ liệu trong khoảng, với **chỉ số được đánh lại từ 0** theo `from` của nguồn.
+- `set(from,to)`: sets bits from `from` up to before `to` to `true`.
+- `clear(from,to)`: sets bits in the range to `false`.
+- `flip(from,to)`: inverts each bit's state in the range.
+- `get(from,to)`: returns **a new BitSet** containing the range's data, with **indices renumbered from 0** relative to the source's `from`.
 
-Quy tắc hợp lệ là `0 <= fromIndex <= toIndex`. Nếu `from==to`, khoảng **rỗng**: thao tác `set`/`clear`/`flip` không tác động bit nào; `get(from,from)` trả BitSet rỗng. Nếu `from>to` hoặc một trong hai âm, API ném `IndexOutOfBoundsException`.
+The validity rule is `0 <= fromIndex <= toIndex`. If `from==to`, the range is **empty**: `set`/`clear`/`flip` affect no bits; `get(from,from)` returns an empty BitSet. If `from>to` or either is negative, the API throws `IndexOutOfBoundsException`.
 
-### 4.1. Chương trình ví dụ về khoảng và lát cắt
+### 4.1. Example Program on Ranges and Slices
 
-Tạo file `BitSetRangeDemo.java`:
+Create the file `BitSetRangeDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -228,39 +228,39 @@ equalRangeEmpty=true
 originalAfterSliceChange={2, 6}
 ~~~
 
-Diễn giải:
+Interpretation:
 
-1. `set(2,6)` bật 2,3,4,5.
-2. `clear(3,5)` tắt 3,4 nên còn 2,5.
-3. `flip(5,7)` tắt 5 và bật 6, kết quả 2,6.
-4. `get(2,7)` trích dữ liệu gốc các vị trí 2 đến 6; vị trí 2 chuyển thành **0**, vị trí 6 chuyển thành **4** trong BitSet mới.
-5. `slice.set(1)` chỉ sửa bản sao; BitSet nguồn không đổi.
-6. `get(4,4)` là khoảng rỗng hợp lệ, không phải lỗi.
+1. `set(2,6)` sets 2, 3, 4, 5.
+2. `clear(3,5)` clears 3, 4, leaving 2, 5.
+3. `flip(5,7)` clears 5 and sets 6, yielding 2, 6.
+4. `get(2,7)` extracts source positions 2 through 6; position 2 becomes **0**, and position 6 becomes **4** in the new BitSet.
+5. `slice.set(1)` modifies only the copy; the source BitSet does not change.
+6. `get(4,4)` is a valid empty range, not an error.
 
-**Sai lầm biên phổ biến:** nếu muốn bật những phần tử có chỉ số `0` đến `limit-1`, dùng `set(0, limit)`; không dùng `set(0, limit-1)`, vì tham số thứ hai **bị loại trừ**.
+**Common boundary mistake:** to enable elements indexed `0` through `limit-1`, use `set(0, limit)`; do not use `set(0, limit-1)`, because the second parameter is **exclusive**.
 
-### 4.2. Phạm vi logic khác giới hạn miền ứng dụng
+### 4.2. Logical Scope Differs from Application Domain Bounds
 
-BitSet không biết “bảng của bạn có 16 record”. `set(16)` là thao tác **hợp lệ về mặt BitSet** trên một đối tượng ban đầu được tạo bằng `new BitSet(16)`; nhưng nó có thể là **lỗi nghiệp vụ** nếu ID hợp lệ chỉ từ 0 đến 15.
+BitSet does not know "your table has 16 records". `set(16)` is a **valid BitSet operation** on an object initially created with `new BitSet(16)`; however, it may be a **business bug** if valid IDs are only 0 through 15.
 
-Cách xử lý đúng: kiểm tra index theo giới hạn miền ứng dụng **trước** khi thao tác, thay vì hy vọng BitSet ném lỗi cho mọi index ngoài giới hạn mong muốn. Sẽ có chương trình kiểm chứng ở mục 11.
+Proper handling: validate indices against application domain bounds **before** mutating, rather than expecting BitSet to throw for every index outside your intended range. A verification program appears in section 11.
 
-## 5. Biên chỉ số âm và loại exception chính xác
+## 5. Negative Index Boundaries and Exact Exception Types
 
-Java không cho phép bit index âm ở các lệnh `set(int)`, `get(int)`, `clear(int)`, `flip(int)`, `nextSetBit(int)` hay `nextClearBit(int)`. Với chỉ số âm ở những method này, API ném `IndexOutOfBoundsException`.
+Java disallows negative bit indices in `set(int)`, `get(int)`, `clear(int)`, `flip(int)`, `nextSetBit(int)`, and `nextClearBit(int)`. For negative indices in these methods, the API throws `IndexOutOfBoundsException`.
 
-Đối với **khoảng**, `from<0`, `to<0` hoặc `from>to` cũng khiến `IndexOutOfBoundsException`.
+For **ranges**, `from<0`, `to<0`, or `from>to` also causes `IndexOutOfBoundsException`.
 
-**Ngoại lệ quan trọng:**
+**Important exceptions to that rule:**
 
-- `previousSetBit(-1)` **trả `-1`**, để biểu diễn “không còn bit bật ở trước mốc đầu”.
-- `previousClearBit(-1)` cũng **trả `-1`**.
-- Chỉ số **nhỏ hơn `-1`** ở hai method `previous...` mới bị `IndexOutOfBoundsException`.
-- `new BitSet(-1)` ném **`NegativeArraySizeException`**, vì tham số của constructor là kích thước dự trữ ban đầu, không phải một bit index.
+- `previousSetBit(-1)` **returns `-1`**, representing "no set bits remain before the start".
+- `previousClearBit(-1)` also **returns `-1`**.
+- Only indices **less than `-1`** in those two `previous...` methods throw `IndexOutOfBoundsException`.
+- `new BitSet(-1)` throws **`NegativeArraySizeException`**, because the constructor argument is an initial reserved size, not a bit index.
 
-Đừng gộp mọi tham số âm thành một quy tắc duy nhất. `-1` hợp lệ là **sentinel** cho các thao tác tìm về trước, không phải một bit thật có thể lưu.
+Do not lump all negative arguments into a single rule. `-1` is a valid **sentinel** for backward-search operations, not a real storable bit.
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `bits.set(-1)` | `IndexOutOfBoundsException` |
 | `bits.get(-1)` | `IndexOutOfBoundsException` |
@@ -270,12 +270,12 @@ Java không cho phép bit index âm ở các lệnh `set(int)`, `get(int)`, `cle
 | `bits.previousSetBit(-1)` | **`-1`** |
 | `bits.previousSetBit(-2)` | `IndexOutOfBoundsException` |
 | `new BitSet(-1)` | `NegativeArraySizeException` |
-| `new BitSet().nextSetBit(0)` | **`-1`** vì không có bit bật |
-| `new BitSet().nextClearBit(0)` | **`0`** vì bit đầu tiên đã tắt |
+| `new BitSet().nextSetBit(0)` | **`-1`** because no bits are set |
+| `new BitSet().nextClearBit(0)` | **`0`** because the first bit is already clear |
 
-### 5.1. Chương trình kiểm thử exception và sentinel
+### 5.1. Program Testing Exceptions and Sentinels
 
-Tạo file `BitSetBoundsDemo.java`:
+Create the file `BitSetBoundsDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -332,33 +332,33 @@ nextSetEmpty=-1
 nextClearEmpty=0
 ~~~
 
-Chương trình bắt ngoại lệ **chỉ để quan sát quy tắc API**. Trong code sản phẩm, không nên dùng exception làm phương thức bình thường để phát hiện ID xấu; thường tốt hơn là kiểm tra index và tạo thông báo lỗi nghiệp vụ trước khi thao tác.
+This program catches exceptions **solely to observe API rules**. In production code, do not use exceptions as normal control flow to detect bad IDs; it is generally better to validate indices and produce business error messages before operating.
 
-### 5.2. Tại sao `nextClearBit` trên tập rỗng không trả `-1`?
+### 5.2. Why Does `nextClearBit` on an Empty Set Not Return `-1`?
 
-`nextSetBit(from)` tìm bit **đang bật**. Nếu tập rỗng, không có bit nào bật, nên nó trả `-1`.
+`nextSetBit(from)` searches for a **set** bit. If the set is empty, no bit is set, so it returns `-1`.
 
-Ngược lại, `nextClearBit(from)` tìm bit **đang tắt**. Theo mô hình BitSet, bit chưa từng bật vẫn có giá trị `false`, kể cả bên ngoài độ dài logic hiện tại. Vì vậy với tập rỗng và `from=0`, bit 0 đã là bit tắt đầu tiên: kết quả là **0**, không phải `-1`.
+Conversely, `nextClearBit(from)` searches for a **clear** bit. In the BitSet model, bits never set still have value `false`, even outside the current logical length. Thus, for an empty set and `from=0`, bit 0 is already the first clear bit: the result is **0**, not `-1`.
 
-Nếu bạn chỉ muốn tìm bit chưa bật **trong miền ID 0..limit-1 của ứng dụng**, cần kiểm tra kết quả `nextClearBit(0) < limit`. Đừng dùng việc hàm có trả một chỉ số không âm để suy ra nó nằm trong miền hợp lệ của bạn.
+If you only want clear bits **within the application's ID domain 0..limit-1**, check `nextClearBit(0) < limit`. Do not infer from a non-negative return value that it lies inside your valid domain.
 
-## 6. “Tập rỗng” không đồng nghĩa “chưa từng cấp phát bộ nhớ”
+## 6. "Empty Set" Does Not Mean "Never Allocated Memory"
 
-Một BitSet được coi là rỗng khi **không có bất kỳ bit `true` nào**. Mức dung lượng đã cấp phát không quyết định tập rỗng.
+A BitSet is considered empty when **there are no `true` bits**. Allocated capacity does not determine emptiness.
 
-Có ba cách diễn đạt cùng một tính chất khi không có concurrent modification:
+There are three ways to express the same property when there is no concurrent modification:
 
-- `bits.isEmpty()` → tên method nói rõ mục đích và nên ưu tiên.
-- `bits.cardinality() == 0` → đúng về giá trị, nhưng đang tính số bit bật khi chỉ cần biết rỗng.
-- `bits.length() == 0` → đúng vì không có bit bật cao nhất; biểu thị độ dài logic.
+- `bits.isEmpty()` → method name clearly states intent and should be preferred.
+- `bits.cardinality() == 0` → accurate in value, but counts set bits when you only need to know emptiness.
+- `bits.length() == 0` → accurate because there is no highest set bit; expresses logical length.
 
-Không dùng `bits.size() == 0` làm điều kiện rỗng.
+Do not use `bits.size() == 0` as an emptiness condition.
 
-### 6.1. So sánh hai BitSet rỗng có dung lượng khác nhau
+### 6.1. Comparing Two Empty BitSets with Different Capacities
 
-`BitSet.equals(Object)` so sánh **trạng thái các bit**, không so sánh sức chứa. Hai BitSet rỗng vẫn **bằng nhau** ngay cả khi một bên yêu cầu dung lượng khởi tạo lớn hơn bên kia.
+`BitSet.equals(Object)` compares **bit states**, not capacity. Two empty BitSets remain **equal** even when one requested a larger initial capacity than the other.
 
-Tạo file `BitSetEmptyDemo.java`:
+Create the file `BitSetEmptyDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -401,33 +401,33 @@ emptyAgain=true
 equalsAgain=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `new BitSet(1000)` cho biết vùng dung lượng ban đầu mong muốn, **không** có nghĩa 1000 bit đã được bật.
-2. `a.equals(b)` đúng vì cả hai đều có mọi bit bằng `false`; `equals` không quan tâm kích thước cấp phát nội bộ.
-3. Sau khi bật rồi tắt bit 15, `b` lại là một BitSet rỗng theo nghĩa logic. Số dung lượng nội bộ mà `size()` báo về **không bắt buộc** thu lại thành 0.
-4. Chuỗi `{}` là biểu diễn của tập không có chỉ số nào được bật, không phải một loại dữ liệu khác.
+1. `new BitSet(1000)` indicates desired initial capacity, **not** that 1000 bits are enabled.
+2. `a.equals(b)` is true because both have all bits equal to `false`; `equals` ignores internal allocation size.
+3. After setting and clearing bit 15, `b` is logically empty again. The internal capacity reported by `size()` **does not have to** shrink back to 0.
+4. `{}` represents a set with no indices enabled, not a different data type.
 
-**Lưu ý khi dùng làm khóa của Map/Set:** BitSet là mutable. Khi đã đặt một BitSet làm khóa của hash-based collection, sửa nó làm thay đổi hash/equality theo bit có thể khiến việc tra cứu không còn như mong đợi. Nếu cần khóa, hãy dùng bản sao **không bị sửa trong suốt thời gian làm khóa** hoặc chọn biểu diễn bất biến phù hợp.
+**Note on using as a Map/Set key:** BitSet is mutable. Once a BitSet is placed as a key in a hash-based collection, mutating it alters its bit-based hash/equality and can break lookups. If a key is needed, use a copy **that is never modified while serving as a key** or choose an immutable representation.
 
-### 6.2. Tập rỗng sau các phép toán logic
+### 6.2. Empty Sets After Logical Operations
 
-Một `BitSet` có thể trở thành rỗng do:
+A `BitSet` can become empty due to:
 
-- `clear()`: tắt tất cả các bit.
-- `and(other)`: nếu không có bit nào cùng bật trong hai BitSet.
-- `andNot(other)`: nếu `other` loại bỏ hết các bit đang bật.
-- `xor(other)`: nếu hai BitSet có cùng trạng thái các bit tương ứng.
+- `clear()`: clears all bits.
+- `and(other)`: if no bits are simultaneously set in both BitSets.
+- `andNot(other)`: if `other` removes all currently set bits.
+- `xor(other)`: if both BitSets have identical states at all positions.
 
-Những phép toán `and`, `or`, `xor`, `andNot` **sửa trực tiếp BitSet đích**, không trả về một đối tượng kết quả bất biến. Nếu `bits` đang được chia sẻ giữa nhiều luồng, cả những phép toán này cũng phải nằm trong chính sách đồng bộ của đối tượng.
+The operations `and`, `or`, `xor`, and `andNot` **mutate the target BitSet directly**, rather than returning an immutable result object. If `bits` is shared across threads, these operations must also be covered by the object's synchronization policy.
 
-## 7. Duyệt các bit bật và những trường hợp biên của `-1`
+## 7. Iterating Set Bits and `-1` Boundary Cases
 
-### 7.1. `nextSetBit(fromIndex)` tìm về trước
+### 7.1. `nextSetBit(fromIndex)` Searches Forward
 
-`nextSetBit(fromIndex)` trả chỉ số bit bật đầu tiên **bằng hoặc lớn hơn** `fromIndex`. Khi không còn bit bật, trả `-1`.
+`nextSetBit(fromIndex)` returns the index of the first set bit **equal to or greater than** `fromIndex`. When no set bits remain, it returns `-1`.
 
-Mẫu lặp thường thấy:
+Common loop idiom:
 
 ~~~java
 for (int i = bits.nextSetBit(0);
@@ -440,21 +440,21 @@ for (int i = bits.nextSetBit(0);
 }
 ~~~
 
-Đây là **đoạn minh họa** trong phương thức có `bits` và `process(int)` đã khai báo. Điều kiện `if (i == Integer.MAX_VALUE) break;` rất quan trọng khi cần chuẩn bị code cho toàn miền `int`: nếu `i` đã bằng `Integer.MAX_VALUE`, phép `i+1` sẽ **tràn số nguyên thành giá trị âm**. JavaDoc chính thức minh họa chính cách bảo vệ này.
+This is an **illustrative snippet** in a method where `bits` and `process(int)` are declared. The guard `if (i == Integer.MAX_VALUE) break;` is critical when preparing code for the full `int` range: if `i` reaches `Integer.MAX_VALUE`, `i+1` will **overflow into a negative value**. The official JavaDoc illustrates this exact guard.
 
-Không dùng việc `-1` là sentinel để bỏ qua điều kiện `i>=0`; nếu truyền `nextSetBit(-1)`, API sẽ ném `IndexOutOfBoundsException`.
+Do not rely on `-1` being a sentinel to skip `i>=0`; passing `nextSetBit(-1)` throws `IndexOutOfBoundsException`.
 
-**Giới hạn thực tế:** Bật một bit ở chỉ số gần `Integer.MAX_VALUE` có thể cần lượng bộ nhớ rất lớn do BitSet biểu diễn theo vị trí cao nhất. Ví dụ không cố cấp phát một BitSet khổng lồ chỉ để chứng minh overflow; guard ở vòng lặp vẫn là lựa chọn đúng nếu API của bạn phải hỗ trợ chỉ số sát giới hạn.
+**Practical limit:** Setting a bit near `Integer.MAX_VALUE` can require a massive amount of memory because BitSet allocates representation up to the highest position. Examples do not try to allocate a giant BitSet just to demonstrate overflow; the loop guard is still the right practice when your API must support indices near the limit.
 
-### 7.2. `previousSetBit(fromIndex)` tìm về sau
+### 7.2. `previousSetBit(fromIndex)` Searches Backward
 
-`previousSetBit(fromIndex)` trả chỉ số bit bật gần nhất **không lớn hơn** `fromIndex`. Nếu không có bit phù hợp hoặc truyền `-1`, trả `-1`. Điểm khác `nextSetBit` là **`previousSetBit(-1)` hợp lệ**.
+`previousSetBit(fromIndex)` returns the nearest set bit index **less than or equal to** `fromIndex`. If none matches or `-1` is passed, it returns `-1`. Unlike `nextSetBit`, **`previousSetBit(-1)` is valid**.
 
-Với BitSet có `length()==0`, cách tính `length()-1` cho ra `-1`, và `previousSetBit(-1)` sẽ trả `-1` an toàn.
+For a BitSet with `length()==0`, `length()-1` evaluates to `-1`, and `previousSetBit(-1)` safely returns `-1`.
 
-### 7.3. Chương trình đi xuôi, đi ngược và Stream
+### 7.3. Program Going Forward, Backward, and via Stream
 
-Tạo file `BitSetIterationDemo.java`:
+Create the file `BitSetIterationDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -509,40 +509,40 @@ stream=[1, 3, 66]
 emptyPrevious=-1
 ~~~
 
-Những chi tiết cần nắm:
+Details to note:
 
-- Duyệt xuôi hoặc ngược cho cùng tập bit bật nhưng thứ tự khác nhau.
-- `nextSetBit` và `previousSetBit` thuận tiện khi các bit bật **thưa**, tránh quét mọi index từ 0 đến `length()-1`.
-- `BitSet.stream()` trả một `IntStream` chứa các **chỉ số đang bật theo thứ tự tăng dần**, không trả từng giá trị boolean.
-- `BitSet.stream()` có từ **Java 8**; `Stream.toList()` có từ **Java 16**. Vì vậy toàn bộ chương trình dùng `--release 17` là hợp lệ, nhưng không nên coi hai API này là tính năng Java 7.
-- Code duyệt ở mục này giả định không có thread khác thay đổi BitSet đồng thời. Nếu chia sẻ trạng thái, cần khóa hoặc snapshot trước khi duyệt.
+- Forward and backward traversal visit the same set bits in opposite order.
+- `nextSetBit` and `previousSetBit` are convenient when set bits are **sparse**, avoiding scanning every index from 0 to `length()-1`.
+- `BitSet.stream()` returns an `IntStream` containing the **enabled indices in ascending order**, not individual boolean values.
+- `BitSet.stream()` has existed since **Java 8**; `Stream.toList()` since **Java 16**. Thus the entire program is valid under `--release 17`, though these two APIs should not be mistaken for Java 7 features.
+- Traversal code in this section assumes no other thread mutates the BitSet concurrently. If state is shared, lock or snapshot before iterating.
 
-### 7.4. Không dùng `nextClearBit` như phép duyệt hữu hạn không giới hạn
+### 7.4. Do Not Use `nextClearBit` as an Unbounded Finite Traversal
 
-Vì BitSet có các bit `false` ở ngoài độ dài logic, `nextClearBit(0)` có thể trả chỉ số hợp lệ ngay cả khi toàn bộ tập rỗng. Nếu ứng dụng cần các vị trí còn trống trong miền `[0,limit)`, hãy **dừng khi kết quả >= limit**, không coi mọi giá trị trả về là một slot có thể dùng.
+Because BitSet has `false` bits outside its logical length, `nextClearBit(0)` can return a valid index even when the entire set is empty. If the application needs free positions within `[0,limit)`, **stop when the result >= limit** rather than treating every returned value as a usable slot.
 
-## 8. Bản sao và lát cắt: tránh chia sẻ đối tượng mutable ngoài ý muốn
+## 8. Copies and Slices: Avoiding Unintended Sharing of Mutable Objects
 
-`BitSet` là mutable. Nếu hai biến tham chiếu tới **cùng một đối tượng**, thay đổi qua một biến sẽ tác động tới đối tượng mà biến kia nhìn thấy:
+`BitSet` is mutable. If two variables refer to **the same object**, changes through one variable are visible through the other:
 
 ~~~java
 BitSet first = new BitSet();
 BitSet second = first;
 second.set(3);
-// first.get(3) cũng là true.
+// first.get(3) is also true.
 ~~~
 
-Đây là **đoạn minh họa**. `second = first` **không tạo bản sao**.
+This is an **illustrative snippet**. `second = first` **does not create a copy**.
 
-Khi cần độc lập trạng thái:
+When independent state is needed:
 
-- `(BitSet) source.clone()` tạo bản sao có cùng trạng thái các bit tại thời điểm sao chép.
-- `source.get(from, to)` tạo BitSet mới chỉ gồm một khoảng của nguồn, **đánh lại index từ 0**.
-- Nếu nguồn đang được truy cập bởi nhiều thread, **phải snapshot khi đang giữ cùng khóa bảo vệ nguồn**. `clone()` không tự tạo an toàn khi một thread khác đang thay đổi dữ liệu bên trong.
+- `(BitSet) source.clone()` creates a copy with the same bit states at the moment of cloning.
+- `source.get(from, to)` creates a new BitSet containing just a range of the source, **reindexed from 0**.
+- If the source is accessed by multiple threads, **you must snapshot while holding the same lock protecting the source**. `clone()` does not automatically provide safety while another thread mutates internal data.
 
-### 8.1. Ví dụ độc lập bản sao
+### 8.1. Example of Copy Independence
 
-Tạo file `BitSetSnapshotDemo.java`:
+Create the file `BitSetSnapshotDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -580,74 +580,74 @@ slice={0, 5}
 copyStillHas4=true
 ~~~
 
-`copy` vẫn có bit 4 vì nó là bản sao. `slice` chứa các vị trí 0 và 5 vì nguồn lúc cắt có bit 4 và 9; cắt khoảng bắt đầu tại 4 nên hai index bị **dịch** 4 đơn vị.
+`copy` still has bit 4 because it is a clone. `slice` contains positions 0 and 5 because at slice time the source had bits 4 and 9; slicing from 4 **shifted** both indices by 4 units.
 
-Một bản sao là đối tượng mutable riêng; nếu chính bản sao ấy lại được gửi cho nhiều thread và bị ghi đồng thời, nó cũng cần chính sách đồng bộ riêng. “Snapshot” ở đây nghĩa là **bản chụp tách biệt khỏi nguồn trong thời điểm tạo**, không phải class bất biến.
+A copy is itself a separate mutable object; if that copy is passed to multiple threads and mutated concurrently, it also needs its own synchronization policy. "Snapshot" here means **a capture isolated from the source at creation time**, not an immutable class.
 
-## 9. `BitSet` không an toàn khi bị nhiều luồng truy cập thiếu đồng bộ
+## 9. `BitSet` Is Not Safe for Unsynchronized Multithreaded Access
 
-JavaDoc hiện hành nói rõ: **“A BitSet is not safe for multithreaded use without external synchronization.”** Điều này có nghĩa code không thể mặc định gọi `set`, `clear`, `flip`, `and`, `or`, `get`, `isEmpty`, `cardinality`, `stream` hoặc `clone` trên cùng một BitSet đang thay đổi từ nhiều thread mà vẫn có kết quả nhất quán.
+The current JavaDoc states clearly: **"A BitSet is not safe for multithreaded use without external synchronization."** This means code cannot safely call `set`, `clear`, `flip`, `and`, `or`, `get`, `isEmpty`, `cardinality`, `stream`, or `clone` on the same mutating BitSet from multiple threads and expect consistent results.
 
-### 9.1. Những sai lầm thường gặp
+### 9.1. Common Mistakes
 
-**Sai lầm 1 — “Mỗi thread chỉ sửa một bit riêng, nên không race”:**
+**Mistake 1 — "Each thread modifies a different bit, so there's no race":**
 
 ~~~java
-// Minh họa nguy cơ, KHÔNG phải code nên dùng.
+// Illustrating the hazard, NOT code to use.
 BitSet shared = new BitSet();
 threadA(() -> shared.set(1));
 threadB(() -> shared.set(2));
 ~~~
 
-Hai hàm `threadA/threadB` chỉ là placeholder diễn đạt hai tác vụ, **không phải API Java**. Dù các bit khác nhau, chúng có thể nằm trong cùng vùng dữ liệu lưu trữ bên trong. Thao tác đọc–sửa–ghi, cập nhật sức chứa và các trường trạng thái nội bộ không được `BitSet` cam kết atomic/thread-safe. Một lần chạy “đúng” không chứng minh không có data race.
+`threadA/threadB` are placeholders representing two tasks, **not Java APIs**. Even though the bits differ, they can reside in the same internal storage word. Read-modify-write operations, capacity resizing, and internal state fields are not guaranteed by `BitSet` to be atomic or thread-safe. One "passing" run does not prove the absence of a data race.
 
-**Sai lầm 2 — “Đặt tham chiếu là `volatile` là đủ”:**
+**Mistake 2 — "Making the reference `volatile` is enough":**
 
 ~~~java
-// Minh họa sai lầm; chỉ giúp nhận diện.
+// Illustrating a mistake; for recognition only.
 volatile BitSet shared = new BitSet();
 ~~~
 
-Đây là **đoạn field trong class**. `volatile` giúp một số bảo đảm về việc đọc/ghi tham chiếu và thứ tự/khả năng quan sát tương ứng, **không biến các thao tác bên trong BitSet thành atomic**, không làm an toàn thao tác cập nhật nhiều bước.
+This is a **field snippet in a class**. `volatile` provides certain guarantees for reading/writing the reference and corresponding ordering/visibility, **without making internal BitSet operations atomic** or multi-step updates safe.
 
-**Sai lầm 3 — “Chỉ khóa writer, reader thì không cần”:**
+**Mistake 3 — "Lock only the writer; readers don't need locks":**
 
 ~~~java
-// Minh họa không đầy đủ, không nên dùng:
+// Incomplete illustration, do not use:
 synchronized (lock) {
     shared.set(5);
 }
-boolean active = shared.get(5); // Đọc không giữ lock tương ứng.
+boolean active = shared.get(5); // Reading without holding the corresponding lock.
 ~~~
 
-Ở đây `shared` và `lock` giả định đã tồn tại. Nếu reader chạy đồng thời với writer mà không theo cùng chính sách đồng bộ, chương trình vẫn thiếu bảo đảm nhất quán/visibility. **Khóa phải được mọi truy cập cùng tham gia**, không chỉ ở chỗ ghi.
+Here `shared` and `lock` are assumed to exist. If a reader runs concurrently with a writer without following the same synchronization policy, the program lacks consistency/visibility guarantees. **The lock must cover every access**, not just writes.
 
-**Sai lầm 4 — “Có `final BitSet` thì không thể thay đổi”:** `final` chỉ không cho gán lại **tham chiếu field**, không ngăn `shared.set(...)` sửa nội dung.
+**Mistake 4 — "With `final BitSet`, it can't change":** `final` only prevents reassigning the **field reference**; it does not prevent `shared.set(...)` from mutating the contents.
 
-**Sai lầm 5 — “Dùng `Collections.synchronizedSet`”:** `BitSet` không implement `Set`, nên không phải đối tượng trực tiếp đưa vào wrapper `Collections.synchronizedSet`. Nếu cần API Set đồng thời, chọn cấu trúc dữ liệu thực sự implement Set và thỏa hợp đồng cập nhật mong muốn.
+**Mistake 5 — "Use `Collections.synchronizedSet`":** `BitSet` does not implement `Set`, so it cannot be passed directly to the `Collections.synchronizedSet` wrapper. If a concurrent Set API is needed, choose a data structure that actually implements `Set` and satisfies your update contract.
 
-### 9.2. Nguyên tắc đồng bộ đúng
+### 9.2. Proper Synchronization Principles
 
-Một lớp sở hữu duy nhất có thể giữ:
+A single owning class can hold:
 
 ~~~java
 private final Object lock = new Object();
 private final BitSet bits = new BitSet();
 ~~~
 
-Đây là hai **field trong một class**. Mọi method đọc hoặc ghi đều phải:
+These are two **fields in a class**. Every read or write method must:
 
-1. Lấy **cùng `lock`** trước khi truy cập `bits`.
-2. Hoàn thành những thao tác cần nhất quán khi vẫn giữ khóa.
-3. Không trả trực tiếp tham chiếu mutable `bits` cho caller không tuân theo lock.
-4. Nếu cần trả một ảnh chụp, tạo `(BitSet) bits.clone()` **bên trong khóa**, rồi trả bản sao; caller dùng bản sao một cách độc lập.
-5. Nếu cần nhiều thay đổi phải được xem như một giao dịch logic, thực hiện chúng trong **cùng một khối đồng bộ**, thay vì nhiều lần set/get tách rời để thread khác chen vào.
+1. Acquire **the same `lock`** before accessing `bits`.
+2. Complete operations needing consistency while holding the lock.
+3. Never return the mutable `bits` reference directly to callers that do not obey the lock.
+4. If returning a snapshot, create `(BitSet) bits.clone()` **inside the lock**, then return the copy; callers use the copy independently.
+5. If multiple updates must appear as a single logical transaction, execute them inside the **same synchronized block**, rather than separate set/get calls where another thread can interleave.
 
-Khóa riêng tư `new Object()` giúp API che giấu cơ chế synchronization. Có thể đồng bộ trên chính BitSet nếu **tất cả** bên tham gia luôn dùng chung monitor, nhưng làm vậy với đối tượng bị chia sẻ công khai dễ thất lạc quy ước lock hơn.
+A private `new Object()` lock lets the API encapsulate its synchronization mechanism. You can synchronize on the `BitSet` itself if **all** participants consistently share that monitor, though doing so on a publicly exposed object risks losing lock discipline.
 
-### 9.3. Chương trình đa luồng an toàn: 2 tác vụ, 1 BitSet, 1 lock
+### 9.3. Safe Multithreaded Program: 2 Tasks, 1 BitSet, 1 Lock
 
-Tạo file `BitSetConcurrentDemo.java`:
+Create the file `BitSetConcurrentDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -733,7 +733,7 @@ javac --release 17 BitSetConcurrentDemo.java
 java BitSetConcurrentDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 sharedCount=1000
@@ -743,30 +743,30 @@ snapshotCount=1000
 snapshotStreamCount=1000
 ~~~
 
-**Vì sao kết quả xác định được dù thứ tự chạy thread không cố định?**
+**Why is the output deterministic even though thread scheduling is not?**
 
-1. Hai tác vụ ghi vào các chỉ số chẵn và lẻ trong miền `0..999`. Mỗi lần ghi đều đi qua method `SharedBits.set`, nơi đồng bộ với cùng một `lock`. Do đó không có hai thread cùng sửa nội bộ BitSet mà thiếu đồng bộ.
-2. `Future.get()` đợi từng tác vụ hoàn thành; sau hai lời gọi này, toàn bộ 1000 bit đã được đặt trước khi in số lượng.
-3. `SharedBits.count` và `SharedBits.get` cũng lấy cùng khóa, chứ không chỉ các phương thức ghi.
-4. `SharedBits.snapshot` clone nguồn khi khóa đang được giữ, tạo bản sao nhất quán tại thời điểm lấy snapshot.
-5. Sau khi xóa bit 0 ở nguồn, `sharedZero=false` nhưng `snapshotZero=true` vì hai đối tượng độc lập. Snapshot vẫn có 1000 bit đang bật.
-6. `snapshot.stream().count()` có thể chạy mà không khóa nguồn, vì chính snapshot không bị thread khác thay đổi trong ví dụ.
+1. Two tasks write to even and odd indices in `0..999`. Every write passes through `SharedBits.set`, which synchronizes on the same `lock`. Thus no two threads modify BitSet internals without synchronization.
+2. `Future.get()` waits for each task to finish; after both calls, all 1000 bits are set before printing counts.
+3. `SharedBits.count` and `SharedBits.get` also acquire the same lock, not only write methods.
+4. `SharedBits.snapshot` clones the source while holding the lock, creating a consistent copy at snapshot time.
+5. After clearing bit 0 on the source, `sharedZero=false` while `snapshotZero=true` because they are independent objects. The snapshot still has 1000 set bits.
+6. `snapshot.stream().count()` can run without locking the source, because the snapshot itself is not modified by any other thread in the example.
 
-Đây là ví dụ **an toàn và có stdout cố định**, không phải benchmark hiệu năng. Khóa chung có thể gây tranh chấp khi nhiều thread cập nhật với tần suất cao; nếu cần thông lượng lớn, hãy cân nhắc cấu trúc dữ liệu đồng thời phù hợp với bài toán.
+This is a **safe example with deterministic stdout**, not a performance benchmark. A shared lock can cause contention when many threads update frequently; if high throughput is needed, consider a concurrent data structure suited to the problem.
 
-**Lưu ý về lifecycle:** `ExecutorService.shutdown()` không thay thế `Future.get()` trong ví dụ. `Future.get()` bảo đảm hai công việc đã hoàn thành trước khi đọc dữ liệu. Với hệ thống thật, cần xác định chính sách xử lý lỗi tác vụ, timeout, interrupt và shutdown.
+**Lifecycle note:** `ExecutorService.shutdown()` does not replace `Future.get()` in this example. `Future.get()` ensures both tasks have completed before reading results. In real systems, define policies for task failure handling, timeouts, interruption, and shutdown.
 
-## 10. `BitSet.stream()` và việc thay đổi trong lúc duyệt
+## 10. `BitSet.stream()` and Mutating During Traversal
 
-Từ Java 8, `BitSet.stream()` trả một `IntStream` các **chỉ số bit bật**. Theo Javadoc hiện hành, stream có kiểu **late-binding**: nó gắn với BitSet khi thực hiện thao tác terminal, và **nếu BitSet bị sửa trong thời gian thực hiện terminal operation thì kết quả là undefined**.
+Since Java 8, `BitSet.stream()` returns an `IntStream` of **enabled bit indices**. Per current Javadoc, the stream is **late-binding**: it binds to the BitSet when the terminal operation runs, and **if the BitSet is modified during the terminal operation, the result is undefined**.
 
-Cần tách ba trường hợp:
+Separate three cases:
 
-1. **Không có thread nào ghi trong lúc duyệt:** có thể dùng `bits.stream()` bình thường.
-2. **Nguồn chia sẻ có writer:** không đủ nếu chỉ `synchronized(lock) { return bits.stream(); }`, vì method trả về stream trước khi terminal operation diễn ra; lock đã được thả.
-3. **Muốn đọc không giữ khóa lâu:** clone BitSet trong lock, rồi gọi `snapshot.stream()` **sau** khi ra khỏi lock, miễn không có thread nào sửa snapshot.
+1. **No thread writes during traversal:** `bits.stream()` can be used normally.
+2. **Shared source with writers:** `synchronized(lock) { return bits.stream(); }` is insufficient, because the method returns the stream before the terminal operation executes; the lock has already been released.
+3. **Wanting to read without holding the lock long:** clone the BitSet under the lock, then call `snapshot.stream()` **after** exiting the lock, provided no thread mutates the snapshot.
 
-Mẫu:
+Pattern:
 
 ~~~java
 BitSet snapshot;
@@ -777,17 +777,17 @@ synchronized (lock) {
 long selected = snapshot.stream().count();
 ~~~
 
-Đây là **đoạn minh họa trong phương thức** với `lock` và `bits` đã khai báo. `stream().count()` trả số phần tử kiểu `long`, tương ứng số bit bật trong snapshot. Không nhầm với `bits.size()` của nguồn.
+This is an **illustrative snippet inside a method** with `lock` and `bits` already declared. `stream().count()` returns a `long` element count matching the number of set bits in the snapshot. Do not confuse it with `bits.size()` of the source.
 
-Nếu cần duyệt nguồn trực tiếp và đảm bảo một chuỗi thao tác có ảnh chụp nhất quán, có thể giữ lock **trong toàn bộ terminal operation**, nhưng đó có thể là khóa dài. Cách clone dưới lock thường dễ giới hạn thời gian giữ khóa hơn, đánh đổi chi phí bộ nhớ và sao chép.
+If you need to traverse the source directly and guarantee a consistent view across a pipeline, you can hold the lock **throughout the entire terminal operation**, though that may mean a long lock hold. Cloning under the lock usually limits lock hold time more easily, trading off memory and copying cost.
 
-**Không gọi thao tác biến đổi nguồn ngay trong lambda xử lý stream** và nghĩ stream sẽ tự thích ứng; Javadoc nói rõ kết quả khi sửa trong terminal operation là không xác định.
+**Do not call mutating operations on the source inside a stream lambda** expecting the stream to adapt; the Javadoc explicitly states the result of modifying during a terminal operation is undefined.
 
-## 11. Biên của BitSet không phải biên ID ứng dụng
+## 11. BitSet Bounds Are Not Application ID Bounds
 
-Giả sử miền của ứng dụng có đúng 16 slot, ID hợp lệ `0..15`. `BitSet` vẫn cho phép `set(16)`, vì index 16 là **chỉ số không âm**. Đừng dựa vào `new BitSet(16)` để làm validation.
+Suppose an application's domain has exactly 16 slots, with valid IDs `0..15`. `BitSet` still allows `set(16)`, because index 16 is a **non-negative index**. Do not rely on `new BitSet(16)` for validation.
 
-Mẫu hợp lý: lưu một `limit` riêng, kiểm tra trước khi `set`/`get` khi quy tắc nghiệp vụ yêu cầu:
+Reasonable pattern: store a separate `limit` and validate before `set`/`get` when business rules require it:
 
 ~~~java
 static void setChecked(BitSet bits, int index, int limit) {
@@ -799,11 +799,11 @@ static void setChecked(BitSet bits, int index, int limit) {
 }
 ~~~
 
-Đây là **phương thức trong class** đã import `BitSet`, không phải chương trình độc lập. Logic cho phép index 0, cho phép index `limit-1` và từ chối index `limit`.
+This is a **method inside a class** that has imported `BitSet`, not a standalone program. The logic permits index 0, permits `limit-1`, and rejects `limit`.
 
-### 11.1. Ví dụ Java 17+ với miền cố định
+### 11.1. Java 17+ Example with a Fixed Domain
 
-Tạo file `BitSetDomainDemo.java`:
+Create the file `BitSetDomainDemo.java`:
 
 ~~~java
 import java.util.BitSet;
@@ -850,143 +850,143 @@ beyondLogical=false
 bitsetLength=16
 ~~~
 
-Ở đây bit 15 đã được bật nên `length()==16`. Yêu cầu bật bit 16 bị **helper nghiệp vụ** từ chối; không phải BitSet tự ném lỗi vì vượt sức chứa khởi tạo.
+Here bit 15 was set, so `length()==16`. The request to set bit 16 was rejected by the **business helper**; BitSet itself did not throw for exceeding initial capacity.
 
-### 11.2. Kiểm tra số nguyên trước khi tính biên trên
+### 11.2. Check Integers Before Computing an Upper Bound
 
-Nếu muốn thao tác đến **và bao gồm** index `last` bằng API khoảng nửa mở `set(0, last+1)`, phải cân nhắc tràn số nguyên ở `last+1`. Cách tránh ở code nghiệp vụ là có **giới hạn miền rõ ràng**, xác thực `last` và chỉ cộng khi còn trong vùng biểu diễn của `int`.
+If you want to operate up to **and including** index `last` using the half-open API `set(0, last+1)`, watch out for integer overflow at `last+1`. The safe approach in business code is to maintain an **explicit domain limit**, validate `last`, and only add when within `int` range.
 
-Không tự ý truyền `Integer.MAX_VALUE + 1` vào `set(from,to)`: biểu thức kiểu `int` sẽ bị tràn thành giá trị âm. Nếu chỉ muốn bật đúng một bit có index lớn, API có `set(index)`; tuy nhiên index cực lớn có thể đòi lượng bộ nhớ không phù hợp. Cần áp đặt giới hạn thực tế theo thiết kế sản phẩm, không chỉ theo kiểu `int`.
+Do not pass `Integer.MAX_VALUE + 1` into `set(from,to)`: that `int` expression overflows to a negative number. If you only want to set a single bit with a large index, the API has `set(index)`; however, extreme indices can demand unsuitable amounts of memory. Impose practical limits based on product design, not merely `int` range.
 
-### 11.3. Khi ID không liên tục hoặc rất thưa
+### 11.3. When IDs Are Non-Contiguous or Very Sparse
 
-`BitSet` có thể hiệu quả với miền chỉ số tương đối dày và không quá lớn. Nhưng nếu ID chỉ xuất hiện ở vài vị trí như 1, 10 và hàng trăm triệu, BitSet có thể phải giữ nhiều vùng bit chưa sử dụng chỉ vì index lớn nhất. Khi đó cân nhắc `Set<Integer>`/cấu trúc sparse thích hợp, đặc biệt nếu ứng dụng còn cần cập nhật đồng thời.
+`BitSet` can be efficient for relatively dense, moderately sized index domains. However, if IDs only appear at a few positions such as 1, 10, and hundreds of millions, BitSet may have to retain large unused bit regions solely due to the largest index. In that case, consider `Set<Integer>` or an appropriate sparse structure, especially if concurrent updates are also needed.
 
-## 12. Chọn cấu trúc dữ liệu khi có nhiều thread
+## 12. Choosing a Data Structure with Multiple Threads
 
-Không có một giải pháp phù hợp mọi trường hợp. Hãy căn cứ vào **cách biểu diễn miền chỉ số**, **tần suất đọc/ghi**, **nhu cầu snapshot** và **số lượng luồng**.
+There is no one-size-fits-all solution. Base the choice on **index domain representation**, **read/write frequency**, **snapshot needs**, and **thread count**.
 
-| Nhu cầu | Phương án cân nhắc | Lưu ý |
+| Need | Option to consider | Notes |
 | --- | --- | --- |
-| Một thread sở hữu BitSet; nhiều nơi cần đọc trạng thái đã chốt | Chỉ công bố bản sao/snapshot để đọc, không cho sửa nó | Bảo đảm snapshot không bị thread khác mutate |
-| Nhiều thread đọc/ghi cùng một BitSet nhỏ/vừa | Bao `BitSet` trong class với một lock nhất quán | Đồng bộ **mọi thao tác** trên nguồn, kể cả copy và stream terminal nếu dùng trực tiếp |
-| Một luồng ghi, nhiều luồng cần ảnh chụp | Clone dưới lock, dùng snapshot ngoài lock | Có chi phí sao chép; snapshot có thể cũ so với trạng thái hiện tại |
-| Nhiều thread cập nhật cờ theo một miền **cố định** và cần atomic operations | Xem `AtomicLongArray` với mask bit và CAS phù hợp | Phải tự ánh xạ index → word/bit; xử lý biên, memory ordering và thao tác tổng hợp |
-| Tập ID thưa, cần `Set<Integer>` hỗ trợ truy cập đồng thời | Xem `ConcurrentHashMap.newKeySet()` | Có overhead khác BitSet; phù hợp mô hình Set hơn thao tác bit vector |
-| Cần immutable state chia sẻ giữa reader | Tạo snapshot an toàn và công bố không cho chỉnh sửa | `BitSet` không phải immutable; cần quy ước hoặc kiểu wrapper bảo vệ ownership |
-| Cần cấu trúc có nén/chỉ số lớn | Đánh giá thư viện bitset/bitmap chuyên biệt theo yêu cầu | Kiểm tra tính đúng, thread safety và chi phí thật trong môi trường chạy |
+| One thread owns the BitSet; multiple places read finalized state | Publish only a copy/snapshot for reading; disallow mutating it | Ensure the snapshot is never mutated by another thread |
+| Multiple threads read/write the same small/medium BitSet | Wrap `BitSet` in a class with one consistent lock | Synchronize **every operation** on the source, including clone and stream terminal ops if used directly |
+| One writer thread, multiple threads needing snapshots | Clone under lock, use snapshot outside lock | Has copy overhead; snapshot may be stale relative to live state |
+| Multiple threads updating flags over a **fixed** domain needing atomic ops | Consider `AtomicLongArray` with bit masks and proper CAS | Must map index → word/bit yourself; handle boundaries, memory ordering, and compound ops |
+| Sparse ID set needing concurrent `Set<Integer>` | Consider `ConcurrentHashMap.newKeySet()` | Different overhead than BitSet; fits Set model better than bit-vector operations |
+| Need immutable state shared across readers | Create a safe snapshot and publish without allowing edits | `BitSet` is not immutable; enforce conventions or a protective wrapper type |
+| Need compressed/large-index structures | Evaluate specialized bitset/bitmap libraries per requirements | Verify correctness, thread safety, and real runtime cost |
 
-**Không khẳng định `AtomicLongArray` là một “BitSet thread-safe” thay thế trực tiếp.** Nó cung cấp thao tác atomic trên từng phần tử kiểu `long`; bạn phải thiết kế cập nhật bit bằng phép toán mask, kiểm tra index và kết hợp nhiều word nếu có yêu cầu nhất quán trên toàn bộ tập. Tương tự, `ConcurrentHashMap.newKeySet()` là một Set hỗ trợ đồng thời, không có mọi phép toán bit vector của BitSet.
+**Do not claim `AtomicLongArray` is a direct drop-in "thread-safe BitSet".** It provides atomic operations on individual `long` elements; you must design bit updates via mask operations, index validation, and multi-word coordination if whole-set consistency is required. Likewise, `ConcurrentHashMap.newKeySet()` is a concurrent Set and lacks BitSet's bit-vector operations.
 
-Nguồn tham khảo API: [AtomicLongArray, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html) và [ConcurrentHashMap, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
+API references: [AtomicLongArray, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html) and [ConcurrentHashMap, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
 
-## 13. Các lỗi và hiểu nhầm thường gặp
+## 13. Common Mistakes and Misconceptions
 
-| Sai lầm | Cách hiểu đúng |
+| Mistake | Correct understanding |
 | --- | --- |
-| “BitSet đánh số bit từ 1.” | Bắt đầu từ **0**. |
-| “`new BitSet(16)` chỉ cho phép index 0..15.” | Đây là sức chứa khởi tạo, BitSet **có thể mở rộng**; kiểm tra giới hạn nghiệp vụ riêng. |
-| “`get(100000)` chắc chắn lỗi nếu chưa có dung lượng.” | Với index **không âm** nhưng bit chưa bật, `get` trả `false`. |
-| “`set(2,6)` bật cả bit 6.” | Khoảng là **[2,6)**: chỉ 2,3,4,5. |
-| “`set(5,5)` là khoảng sai.” | Khoảng rỗng hợp lệ và không đổi trạng thái. |
-| “Mọi chỉ số âm đều hợp lệ làm sentinel.” | Chỉ một số method tìm về trước chấp nhận **-1**; `set(-1)`/`nextSetBit(-1)` lỗi. |
-| “`new BitSet(-1)` ném cùng lỗi với `set(-1)`.” | Constructor ném `NegativeArraySizeException`; bit index âm gây `IndexOutOfBoundsException`. |
-| “Tập rỗng nghĩa là `size()==0`.” | Dùng `isEmpty()`; `size()` là dung lượng triển khai. |
-| “`length()` là số bit bật.” | `length()` là chỉ số bật cao nhất +1; số bit bật là `cardinality()`. |
-| “Hai BitSet rỗng khác capacity thì không bằng nhau.” | `equals` dựa trên bit bật, không dựa vào `size()`. |
-| “`nextSetBit(0)` của tập rỗng trả 0.” | Trả **-1** vì không có bit bật. |
-| “`nextClearBit(0)` của tập rỗng trả -1.” | Trả **0** vì bit 0 đang tắt. |
-| “Duyệt `nextSetBit(i+1)` luôn an toàn số nguyên.” | Guard khi i ở `Integer.MAX_VALUE` để tránh overflow. |
-| “`get(from,to)` trả view có chung storage với nguồn.” | Trả **BitSet mới**, index được dời về 0. |
-| “`BitSet` là thread-safe vì thao tác bit đơn giản.” | JavaDoc yêu cầu **external synchronization** khi nhiều thread dùng chung. |
-| “Hai thread ghi bit khác nhau không thể bị race.” | Có thể cùng đụng word/trạng thái nội bộ; không có bảo đảm atomic. |
-| “`final`/`volatile` là đủ để mọi thao tác BitSet an toàn.” | Không biến các method mutable thành atomic/thread-safe. |
-| “Chỉ khóa `set`, `get` đọc thoải mái.” | Mọi truy cập đồng thời phải theo **một chính sách đồng bộ**. |
-| “Gọi `bits.stream()` trong lock là đủ.” | Terminal operation có thể chạy **sau khi lock đã thả**; dùng snapshot hoặc giữ khóa hết terminal. |
-| “Clone từ BitSet đang bị thread khác sửa vẫn là snapshot nhất quán.” | Clone cần cùng lock hoặc cơ chế phối hợp tương đương với writer. |
-| “Thêm `BitSet` vào HashMap làm key rồi cứ chỉnh bit.” | Thay đổi trạng thái có thể thay hash/equality và phá kỳ vọng tra cứu. |
-| “Dùng `Collections.synchronizedSet(bits)`.” | `BitSet` không implement `Set`; phải có wrapper riêng hoặc chọn collection khác. |
+| "BitSet numbers bits starting from 1." | Starts at **0**. |
+| "`new BitSet(16)` only allows indices 0..15." | That is initial capacity; BitSet **can grow**; validate business bounds separately. |
+| "`get(100000)` definitely throws if capacity hasn't been allocated." | For a **non-negative** index with an unset bit, `get` returns `false`. |
+| "`set(2,6)` sets bit 6 too." | Range is **[2,6)**: only 2, 3, 4, 5. |
+| "`set(5,5)` is an invalid range." | An empty range is valid and makes no state changes. |
+| "All negative indices are valid as sentinels." | Only certain backward-search methods accept **-1**; `set(-1)`/`nextSetBit(-1)` throw. |
+| "`new BitSet(-1)` throws the same exception as `set(-1)`." | Constructor throws `NegativeArraySizeException`; negative bit indices throw `IndexOutOfBoundsException`. |
+| "Empty set means `size()==0`." | Use `isEmpty()`; `size()` is implementation capacity. |
+| "`length()` is the number of set bits." | `length()` is highest set index + 1; number of set bits is `cardinality()`. |
+| "Two empty BitSets with different capacities are not equal." | `equals` compares set bits, not `size()`. |
+| "`nextSetBit(0)` on an empty set returns 0." | Returns **-1** because no bits are set. |
+| "`nextClearBit(0)` on an empty set returns -1." | Returns **0** because bit 0 is clear. |
+| "Looping `nextSetBit(i+1)` is always integer-safe." | Guard when `i` equals `Integer.MAX_VALUE` to avoid overflow. |
+| "`get(from,to)` returns a view sharing storage with the source." | Returns a **new BitSet** with indices shifted to 0. |
+| "`BitSet` is thread-safe because bit ops are simple." | JavaDoc requires **external synchronization** when shared across threads. |
+| "Two threads writing different bits cannot race." | They can hit the same word/internal state; no atomicity guarantee exists. |
+| "`final`/`volatile` is enough to make all BitSet operations safe." | Does not make mutable methods atomic or thread-safe. |
+| "Lock only `set`; `get` can read freely." | All concurrent accesses must follow **one synchronization policy**. |
+| "Calling `bits.stream()` inside a lock is enough." | The terminal operation can run **after the lock is released**; use a snapshot or hold the lock across the terminal op. |
+| "Cloning a BitSet while another thread modifies it still yields a consistent snapshot." | Cloning requires the same lock or equivalent coordination with the writer. |
+| "Put a `BitSet` in a HashMap as a key and keep editing bits." | Mutating state can alter hash/equality and break lookups. |
+| "Use `Collections.synchronizedSet(bits)`." | `BitSet` does not implement `Set`; write a custom wrapper or pick another collection. |
 
-## 14. Checklist kiểm thử biên và concurrency trong dự án
+## 14. Project Boundary and Concurrency Testing Checklist
 
-1. **Xác định phạm vi index**: 0-based hay được ánh xạ từ ID khác? Có giới hạn `[0,limit)` riêng của ứng dụng?
-2. **Test các vị trí biên**: 0, 1, limit-1, limit; với thao tác bit vector, thêm các vị trí 63/64 nếu phù hợp.
-3. **Test range**: `from==to`, `from<to`, `from>to` và giá trị âm.
-4. **Test empty**: mới khởi tạo, sau `clear()`, sau bật rồi tắt bit cuối, sau giao hai tập không giao nhau.
-5. **Không dùng `size()` làm assertion số bit**; dùng `cardinality()` khi đếm, `length()` khi xét index cao nhất.
-6. **Kiểm tra sentinel**: `nextSetBit(0)==-1` cho tập rỗng, `previousSetBit(-1)==-1`, `nextSetBit(-1)` phải bị từ chối.
-7. **Duyệt không overflow**: có guard cho `Integer.MAX_VALUE` khi cập nhật `i+1`.
-8. **Duyệt không bị sửa giữa chừng**: cố định quyền sở hữu hoặc lấy snapshot trước khi tạo/consume stream.
-9. **Kiểm tra mọi entry point đọc và ghi**: `get`, `set`, `clear`, `flip`, `cardinality`, `equals`, `clone`, `stream` và các phép logic. Có đường nào bỏ qua lock không?
-10. **Quản lý thời điểm hoàn thành tác vụ**: nếu đọc sau cập nhật bất đồng bộ, đợi bằng `Future.get`/cơ chế phối hợp phù hợp.
-11. **Không rò rỉ BitSet mutable ra khỏi wrapper**: trả snapshot có kiểm soát hoặc API truy cập theo lock.
-12. **Cân nhắc hiệu năng và độ thưa**: index cực cao có thể tốn bộ nhớ; một lock chung có thể làm giảm song song. Đo trên workload thật trước khi chọn cấu trúc khác.
-13. **Đặt kỳ vọng cho snapshot**: snapshot là ảnh chụp tại một thời điểm, không tự cập nhật theo nguồn; caller không được xem nó là “live view”.
-14. **Kiểm tra compiler release**: ví dụ có `BitSet.stream()` và `Stream.toList()` cần Java 8+/16+; nếu dự án hỗ trợ Java 17+ thì dùng bình thường.
-15. **Không dùng một run concurrency test làm bằng chứng duy nhất**: race có thể không xuất hiện ở từng lần chạy. Chứng minh tính đúng qua hợp đồng đồng bộ, và thêm test đa luồng để phát hiện hồi quy.
+1. **Define index scope**: 0-based or mapped from another ID? Does the application have its own `[0,limit)` bound?
+2. **Test boundary positions**: 0, 1, `limit-1`, `limit`; for bit-vector operations, also include positions 63/64 if relevant.
+3. **Test ranges**: `from==to`, `from<to`, `from>to`, and negative values.
+4. **Test empty cases**: newly constructed, after `clear()`, after setting and clearing the last bit, after intersecting two disjoint sets.
+5. **Do not assert bit counts using `size()`**; use `cardinality()` for counting and `length()` for highest index + 1.
+6. **Check sentinels**: `nextSetBit(0)==-1` on empty set, `previousSetBit(-1)==-1`, `nextSetBit(-1)` must be rejected.
+7. **Overflow-free traversal**: guard `Integer.MAX_VALUE` when advancing `i+1`.
+8. **No concurrent modification during traversal**: fix ownership or capture a snapshot before creating/consuming a stream.
+9. **Audit every read and write entry point**: `get`, `set`, `clear`, `flip`, `cardinality`, `equals`, `clone`, `stream`, and logical ops. Does any path bypass the lock?
+10. **Manage task completion timing**: when reading after async updates, wait with `Future.get` or appropriate coordination.
+11. **Do not leak the mutable BitSet out of its wrapper**: return controlled snapshots or lock-guarded access APIs.
+12. **Consider performance and sparsity**: extreme indices can consume memory; a single lock can reduce parallelism. Measure on real workloads before switching structures.
+13. **Set expectations for snapshots**: a snapshot captures one point in time and does not auto-update with the source; callers must not treat it as a "live view".
+14. **Check compiler release**: examples using `BitSet.stream()` and `Stream.toList()` require Java 8+/16+; if the project targets Java 17+, they work normally.
+15. **Do not rely on a single concurrency test run as sole proof**: races may not surface on every run. Prove correctness through the synchronization contract, and add multithreaded tests to catch regressions.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `BitSet bits = new BitSet(50);` chưa gọi `set`. `bits.isEmpty()` và `bits.length()` là gì?  
-**Đáp án:** `true` và `0`. Tham số 50 chỉ định sức chứa ban đầu, không bật 50 bit.
+**Question 1.** `BitSet bits = new BitSet(50);` has not called `set`. What are `bits.isEmpty()` and `bits.length()`?  
+**Answer:** `true` and `0`. The 50 parameter specifies initial capacity, not 50 enabled bits.
 
-**Câu 2.** `bits.set(3); bits.set(20);` thì `cardinality()` và `length()` bao nhiêu?  
-**Đáp án:** `2` và `21`.
+**Question 2.** If `bits.set(3); bits.set(20);`, what are `cardinality()` and `length()`?  
+**Answer:** `2` and `21`.
 
-**Câu 3.** `bits.set(3,7)` bật những index nào?  
-**Đáp án:** 3,4,5,6. Index 7 bị loại trừ.
+**Question 3.** Which indices does `bits.set(3,7)` turn on?  
+**Answer:** 3, 4, 5, 6. Index 7 is excluded.
 
-**Câu 4.** `bits.set(7,3)` có phải khoảng rỗng hợp lệ?  
-**Đáp án:** Không. Vì `from>to`, nó ném `IndexOutOfBoundsException`. Khoảng rỗng hợp lệ có `from==to`.
+**Question 4.** Is `bits.set(7,3)` a valid empty range?  
+**Answer:** No. Because `from>to`, it throws `IndexOutOfBoundsException`. A valid empty range has `from==to`.
 
-**Câu 5.** `bits.get(-1)` và `bits.previousSetBit(-1)` có giống nhau không?  
-**Đáp án:** Không. `get(-1)` ném `IndexOutOfBoundsException`; `previousSetBit(-1)` trả `-1`.
+**Question 5.** Do `bits.get(-1)` and `bits.previousSetBit(-1)` behave the same?  
+**Answer:** No. `get(-1)` throws `IndexOutOfBoundsException`; `previousSetBit(-1)` returns `-1`.
 
-**Câu 6.** Tập rỗng có `nextSetBit(0)` và `nextClearBit(0)` bằng gì?  
-**Đáp án:** Lần lượt `-1` và `0`.
+**Question 6.** What do `nextSetBit(0)` and `nextClearBit(0)` return on an empty set?  
+**Answer:** `-1` and `0`, respectively.
 
-**Câu 7.** Vì sao `size()` không dùng để biết có bao nhiêu bit bật?  
-**Đáp án:** Nó cho biết dung lượng biểu diễn phụ thuộc implementation; `cardinality()` mới là số bit `true`.
+**Question 7.** Why is `size()` not used to find how many bits are set?  
+**Answer:** It reports implementation-dependent representation capacity; `cardinality()` gives the number of `true` bits.
 
-**Câu 8.** Hai BitSet có dung lượng ban đầu 64 và 1024 nhưng đều rỗng có thể `equals` không?  
-**Đáp án:** Có. `BitSet.equals` so sánh trạng thái bit, không so sánh `size()`.
+**Question 8.** Can two BitSets with initial capacities 64 and 1024 that are both empty be `equals`?  
+**Answer:** Yes. `BitSet.equals` compares bit states, not `size()`.
 
-**Câu 9.** Một BitSet được tạo bởi `new BitSet(16)` có tự từ chối `set(16)` không?  
-**Đáp án:** Không. Chỉ số không âm 16 hợp lệ với BitSet; muốn giới hạn miền 0..15 thì ứng dụng tự kiểm tra.
+**Question 9.** Does a BitSet created by `new BitSet(16)` automatically reject `set(16)`?  
+**Answer:** No. Non-negative index 16 is valid for BitSet; to restrict to `0..15`, the application must check itself.
 
-**Câu 10.** Hai thread `set(2)` và `set(3)` trên cùng một BitSet có tự an toàn vì khác chỉ số không?  
-**Đáp án:** Không. JavaDoc không bảo đảm thread safety; dùng đồng bộ ngoài hoặc cấu trúc dữ liệu khác phù hợp.
+**Question 10.** Are two threads calling `set(2)` and `set(3)` on the same BitSet automatically safe because the indices differ?  
+**Answer:** No. The JavaDoc does not guarantee thread safety; use external synchronization or an appropriate alternative data structure.
 
-**Câu 11.** Đặt `volatile BitSet bits` rồi gọi `bits.set` từ nhiều thread đã giải quyết race chưa?  
-**Đáp án:** Chưa. `volatile` trên tham chiếu không làm mọi cập nhật nội bộ BitSet thành atomic.
+**Question 11.** Does declaring `volatile BitSet bits` and calling `bits.set` from multiple threads resolve the race?  
+**Answer:** No. `volatile` on the reference does not make internal BitSet updates atomic.
 
-**Câu 12.** `synchronized(lock) { return bits.stream(); }` có đủ bảo vệ việc duyệt không?  
-**Đáp án:** Không nhất thiết. Stream gắn với nguồn khi terminal operation chạy, có thể sau khi khóa đã thả. Dùng snapshot dưới lock hoặc giữ lock suốt terminal operation.
+**Question 12.** Is `synchronized(lock) { return bits.stream(); }` sufficient to protect traversal?  
+**Answer:** Not necessarily. The stream binds to the source when the terminal operation runs, which may happen after the lock is released. Use a snapshot under the lock or hold the lock throughout the terminal operation.
 
-**Câu 13.** `(BitSet) bits.clone()` có tạo một snapshot độc lập không?  
-**Đáp án:** Có nếu được tạo khi trạng thái nguồn nhất quán; với nguồn đang bị cập nhật từ thread khác phải clone khi giữ cùng khóa/cơ chế phối hợp.
+**Question 13.** Does `(BitSet) bits.clone()` produce an independent snapshot?  
+**Answer:** Yes, if created when the source state is consistent; if the source is being updated by another thread, you must clone while holding the same lock or equivalent coordination.
 
-**Câu 14.** `BitSet.stream()` trả các giá trị boolean hay chỉ số của bit bật?  
-**Đáp án:** Các **chỉ số int** của bit bật theo thứ tự tăng dần.
+**Question 14.** Does `BitSet.stream()` return boolean values or indices of set bits?  
+**Answer:** The **`int` indices** of set bits in ascending order.
 
-**Câu 15.** Khi duyệt bằng `nextSetBit(i+1)`, tại sao cần guard `i==Integer.MAX_VALUE`?  
-**Đáp án:** Vì `i+1` trên `int` sẽ overflow thành số âm và lời gọi `nextSetBit` sau đó sẽ không hợp lệ.
+**Question 15.** When iterating with `nextSetBit(i+1)`, why is the guard `i==Integer.MAX_VALUE` needed?  
+**Answer:** Because `i+1` on `int` overflows to a negative number, making the subsequent `nextSetBit` call invalid.
 
-**Câu 16.** Tại sao hai biến cùng tham chiếu BitSet không tạo snapshot?  
-**Đáp án:** Vì gán tham chiếu không clone đối tượng. Muốn tách trạng thái, clone hoặc dùng `get(from,to)` tùy phạm vi.
+**Question 16.** Why does assigning two variables to the same BitSet not create a snapshot?  
+**Answer:** Because reference assignment does not clone the object. To isolate state, clone or use `get(from,to)` depending on scope.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Oracle Java SE 26 — java.util.BitSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): định nghĩa chỉ số không âm, BitSet mở rộng khi cần, khác biệt giữa `size()` và `length()`, trạng thái ban đầu và **cảnh báo không thread-safe**.
-- [Oracle Java SE 26 — BitSet.set/get/clear/flip](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#set(int,int)): khoảng `[from,to)` và `IndexOutOfBoundsException` khi biên không hợp lệ.
-- [Oracle Java SE 26 — BitSet.nextSetBit](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#nextSetBit(int)): sentinel `-1`, lỗi index âm và guard `Integer.MAX_VALUE` chống overflow.
-- [Oracle Java SE 26 — BitSet.previousSetBit](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#previousSetBit(int)): ý nghĩa đặc biệt của `fromIndex=-1` và ngoại lệ khi nhỏ hơn `-1`.
-- [Oracle Java SE 26 — BitSet.isEmpty/cardinality/length/size](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): bốn đại lượng có ý nghĩa khác nhau.
-- [Oracle Java SE 26 — BitSet.stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#stream()): stream các index bật, *late-binding* và kết quả không xác định nếu BitSet bị sửa trong terminal operation.
-- [Oracle Java SE 26 — BitSet.equals/clone](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): so sánh theo bit đang bật, sao chép giá trị vào đối tượng BitSet mới.
-- [Oracle Java SE 7 — java.util.BitSet](https://docs.oracle.com/javase/7/docs/api/java/util/BitSet.html): nguồn lịch sử về các method có từ Java 7, trong đó có `previousSetBit`/`previousClearBit`.
-- [Oracle Java SE 26 — java.util.concurrent.atomic.AtomicLongArray](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html): phần tử long với thao tác atomic, có thể làm cơ sở cho bộ cờ đồng thời được thiết kế riêng.
-- [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): lựa chọn API Set đồng thời qua `newKeySet()` khi mô hình dữ liệu là tập chỉ số thưa.
-- [Oracle Java SE 26 — java.util.concurrent.Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): `get()` đợi nhiệm vụ hoàn thành, quan trọng khi kiểm tra kết quả cập nhật từ executor.
+- [Oracle Java SE 26 — java.util.BitSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): definition of non-negative indices, BitSet growing on demand, difference between `size()` and `length()`, initial state, and **not-thread-safe warning**.
+- [Oracle Java SE 26 — BitSet.set/get/clear/flip](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#set(int,int)): `[from,to)` interval and `IndexOutOfBoundsException` on invalid bounds.
+- [Oracle Java SE 26 — BitSet.nextSetBit](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#nextSetBit(int)): `-1` sentinel, negative index error, and `Integer.MAX_VALUE` overflow guard.
+- [Oracle Java SE 26 — BitSet.previousSetBit](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#previousSetBit(int)): special meaning of `fromIndex=-1` and exception when less than `-1`.
+- [Oracle Java SE 26 — BitSet.isEmpty/cardinality/length/size](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): four metrics with distinct meanings.
+- [Oracle Java SE 26 — BitSet.stream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#stream()): stream of set indices, *late-binding*, and undefined result if the BitSet is modified during a terminal operation.
+- [Oracle Java SE 26 — BitSet.equals/clone](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html): comparison by set bits, copying values into a new BitSet object.
+- [Oracle Java SE 7 — java.util.BitSet](https://docs.oracle.com/javase/7/docs/api/java.base/java/util/BitSet.html): historical source for methods introduced in Java 7, including `previousSetBit`/`previousClearBit`.
+- [Oracle Java SE 26 — java.util.concurrent.atomic.AtomicLongArray](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html): long elements with atomic operations, usable as a foundation for custom-designed concurrent flag sets.
+- [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent Set API option via `newKeySet()` when the data model is a sparse index set.
+- [Oracle Java SE 26 — java.util.concurrent.Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): `get()` waits for task completion, important when checking updated results from an executor.
 
-**Ghi nhớ:** `BitSet` cho phép chỉ số bit **không âm** và khoảng **[from,to)**; một BitSet có sức chứa lớn vẫn có thể **rỗng**; `cardinality` đếm bit bật còn `length` chỉ vị trí bật cao nhất +1. Khi chia sẻ cùng một BitSet giữa các thread, **đừng dựa vào may mắn**: bảo vệ mọi thao tác bằng một chính sách đồng bộ nhất quán hoặc chuyển giao các bản sao độc lập được tạo an toàn.
+**Key takeaway:** `BitSet` accepts **non-negative** bit indices and **[from,to)** ranges; a BitSet with large capacity can still be **empty**; `cardinality` counts set bits while `length` indicates highest set position + 1. When sharing the same BitSet across threads, **do not rely on luck**: protect every operation with a consistent synchronization policy or pass safely created independent copies.

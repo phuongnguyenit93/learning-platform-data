@@ -1,100 +1,100 @@
-# Chọn ngưỡng phân chia Fork/Join theo chi phí thực tế
+# Choosing Fork/Join Splitting Thresholds Based on Real Cost
 
-> **Mục tiêu bài học:** Chọn và kiểm chứng ngưỡng `threshold` (hay *cutoff/grain size*) để biết khi nào `RecursiveTask.compute()` nên **ngừng chia** và thực hiện công việc tuần tự. Ngưỡng tốt không phải một con số Java quy định sẵn: nó phụ thuộc vào chi phí thực tế của từng đơn vị dữ liệu, overhead tạo và điều phối task, khả năng chạy song song, độ lệch tải, locality bộ nhớ và môi trường chạy. Bài thuộc **Fork/Join** trong Java 7; các API `ForkJoinPool`, `ForkJoinTask`, `RecursiveTask` và `RecursiveAction` vẫn còn áp dụng trong Java 17+. Mã minh họa dùng JDK 17 và có lệnh biên dịch/chạy, kết quả cố định khi phù hợp; mọi số đo thời gian chỉ là quan sát trên một môi trường, không phải ngưỡng tối ưu toàn cục.
+> **Lesson Goal:** Choose and verify the `threshold` (or *cutoff/grain size*) so you know when `RecursiveTask.compute()` should **stop splitting** and execute work sequentially. A good threshold is not a preset number mandated by Java: it depends on the real cost of each data unit, task creation and coordination overhead, parallelizability, load skew, memory locality, and the runtime environment. This lesson belongs to **Fork/Join** in Java 7; the APIs `ForkJoinPool`, `ForkJoinTask`, `RecursiveTask`, and `RecursiveAction` still apply in Java 17+. Illustrative code uses JDK 17 with compile/run commands and deterministic outputs where appropriate; any timing measurements are observations in a single environment, not universal optimal thresholds.
 
-## 1. Threshold kiểm soát điều gì?
+## 1. What Does Threshold Control?
 
-Fork/Join thực hiện một công việc lớn bằng cách **chia thành công việc con**, cho phép các worker xử lý song song rồi **kết hợp kết quả**. Một cấu trúc quen thuộc:
+Fork/Join executes a large piece of work by **splitting into subtasks**, letting workers process them concurrently, and **combining results**. A familiar structure:
 
 ```text
-Công việc [lo, hi)
+Work [lo, hi)
        |
-       | kích thước > threshold?
+       | size > threshold?
        |        \
-       |         yes -> chia [lo,mid) + [mid,hi)
+       |         yes -> split [lo,mid) + [mid,hi)
        |                    /              \
-       |               task trái         task phải
+       |               left task        right task
        |                    \              /
-       |                     kết hợp kết quả
+       |                     combine results
        |
        no
        |
        v
-  xử lý tuần tự trong một leaf task
+  process sequentially in a leaf task
 ```
 
-Một `threshold` nhỏ tạo **nhiều leaf tasks** và **nhiều split/fork/join**. Một `threshold` lớn tạo **ít tasks hơn**, nhưng có thể không đủ công việc song song để bận các worker.
+A small `threshold` produces **many leaf tasks** and **many splits/forks/joins**. A large `threshold` produces **fewer tasks**, which may not provide enough parallel work to keep workers busy.
 
-Ví dụ với mảng 16.384 phần tử và chia giữa đều đặn:
+Example with a 16,384-element array and uniform midpoint splitting:
 
-| Threshold theo số phần tử | Số leaf tasks | Số lần phân nhánh | Độ sâu chia tối đa |
+| Threshold in Elements | Leaf Tasks | Splits | Max Split Depth |
 | ---: | ---: | ---: | ---: |
-| 1 | 16.384 | 16.383 | 14 |
+| 1 | 16,384 | 16,383 | 14 |
 | 64 | 256 | 255 | 8 |
-| 1.024 | 16 | 15 | 4 |
-| 16.384 | 1 | 0 | 0 |
+| 1,024 | 16 | 15 | 4 |
+| 16,384 | 1 | 0 | 0 |
 
-Các con số này chính xác cho **thuật toán chia đôi và dữ liệu đó**, không phải đặc tính chung của mọi ForkJoinTask. Một bài toán chia không cân hoặc điều kiện dừng khác sẽ có số tasks khác.
+These numbers are exact for **that binary-split algorithm and dataset**, not a general property of all ForkJoinTasks. An unevenly split problem or different stopping condition will yield different task counts.
 
-### 1.1. Leaf work và task overhead
+### 1.1. Leaf Work and Task Overhead
 
-Gọi:
+Let:
 
-- `N`: tổng số đơn vị dữ liệu hoặc đơn vị việc (work units).
-- `T`: threshold, số đơn vị công việc tối đa một leaf xử lý tuần tự.
-- `L`: số leaf tasks (xấp xỉ `N/T` nếu work phân bố đều).
-- `P`: số workers đủ điều kiện làm CPU work (không nhất thiết bằng toàn bộ số lõi vật lý).
-- `c`: chi phí xử lý một đơn vị công việc ở leaf (đơn vị thời gian, có thể phụ thuộc dữ liệu).
-- `h`: overhead trung bình cho split, task allocation, queue, fork, steal, join và scheduling.
-- `m`: chi phí bộ nhớ/cache/GC/merge, có thể thay đổi theo workload và độ song song.
+- `N`: total data units or work units.
+- `T`: threshold, maximum work units a leaf processes sequentially.
+- `L`: number of leaf tasks (approximately `N/T` if work is uniformly distributed).
+- `P`: number of workers eligible to do CPU work (not necessarily equal to all physical cores).
+- `c`: cost of processing one work unit in a leaf (in time units, possibly data-dependent).
+- `h`: average overhead for splitting, task allocation, queuing, forking, stealing, joining, and scheduling.
+- `m`: memory/cache/GC/merge cost, which can vary with workload and parallelism.
 
-Một mô hình **trực giác**, không phải định luật chính xác:
+An **intuitive model**, not an exact law:
 
 \[
 \text{time} \approx \frac{\text{useful work}}{\text{effective parallelism}}+
    \text{task overhead}+\text{memory/merge costs}+\text{load imbalance}.
 \]
 
-Giảm `T` có thể tăng parallelism nhưng cũng tăng số tasks và overhead. Tăng `T` có thể tiết kiệm overhead nhưng làm workers chờ leaf lớn. Hiệu năng tốt là **điểm cân bằng**, thường thay đổi theo input size và đặc điểm dữ liệu.
+Lowering `T` can increase parallelism yet also increases task count and overhead. Raising `T` saves overhead yet may leave workers waiting on large leaves. Good performance is a **sweet spot**, often shifting with input size and data characteristics.
 
-### 1.2. Chọn threshold theo **chi phí** thay vì chỉ chiều dài
+### 1.2. Choosing Threshold by **Cost** Instead of Length Alone
 
-Hai khoảng dữ liệu đều dài 1.000 phần tử có thể rất khác:
-- Một khoảng chỉ cộng 1.000 số nguyên.
-- Khoảng khác chạy thuật toán giải mã, parse JSON hoặc kiểm tra trạng thái nhiều lần trên mỗi phần tử.
-- Một nhánh chạm cache CPU; nhánh khác truy cập RAM không liên tục.
-- Một nhánh chứa các phần tử “khó” phải thực hiện nhiều vòng tính toán.
+Two data slices of 1,000 elements each can differ dramatically:
+- One slice simply sums 1,000 integers.
+- Another slice runs decoding, JSON parsing, or repeated state checks on every element.
+- One branch hits CPU cache; another touches scattered RAM.
+- One branch contains "heavy" elements requiring many computation loops.
 
-Với workload đồng nhất, `hi-lo` là proxy hữu ích. Với workload lệch, nên ước lượng **work units** bằng trọng số/cost estimator hoặc thiết kế chia theo chi phí thay vì số phần tử. `Threshold=4096` không tự nói gì về số microseconds nếu mỗi phần tử không có cost tương đương.
+For uniform workloads, `hi-lo` is a useful proxy. For skewed workloads, estimate **work units** using weights/cost estimators or design cost-based splitting rather than element counts. `Threshold=4096` says nothing on its own about microseconds if elements do not have equal cost.
 
-## 2. Vì sao quá nhiều tasks làm chậm?
+## 2. Why Do Too Many Tasks Slow Execution Down?
 
-ForkJoinPool dùng worker threads và work-stealing queues để phân phối các `ForkJoinTask`. Việc tạo, xếp hàng và hoàn tất mỗi task không miễn phí:
+`ForkJoinPool` uses worker threads and work-stealing queues to distribute `ForkJoinTask`s. Creating, queuing, and completing each task is not free:
 
-1. Cấp phát object task và lưu các tham số `lo`/`hi`.
-2. Đưa một task vào queue bằng `fork()`.
-3. Worker khác có thể tìm và “steal” task; có chi phí phối hợp.
-4. Sau khi xử lý, caller hoặc worker phải `join()` và kết hợp kết quả.
-5. Task objects phát sinh áp lực lên allocator và Garbage Collector.
-6. Các leaf quá nhỏ có thể mất lợi thế locality, hoặc phải tranh cache lines.
-7. Instrumentation/Atomic counters nếu đặt vào từng leaf có thể làm tăng contention và đổi kết quả benchmark.
+1. Allocating the task object and storing `lo`/`hi` fields.
+2. Pushing a task onto the queue via `fork()`.
+3. Another worker potentially finding and "stealing" the task; coordination has cost.
+4. After execution, the caller or worker must `join()` and combine results.
+5. Task objects put pressure on the allocator and Garbage Collector.
+6. Tiny leaves can lose cache locality or contend on cache lines.
+7. Instrumentation/atomic counters placed in every leaf can raise contention and skew benchmark results.
 
-Giả sử một leaf cộng 4 phần tử trong vài nanoseconds nhưng mất thêm overhead điều phối task đáng kể; tạo hàng chục nghìn tasks như vậy thường không có ích. Ngược lại, nếu một leaf xử lý hàng nghìn operations CPU phức tạp, overhead fork/join có thể chiếm tỷ lệ nhỏ hơn.
+Suppose a leaf adds 4 elements in a few nanoseconds while incurring significant task coordination overhead; creating tens of thousands of such tasks is rarely beneficial. Conversely, if a leaf runs thousands of complex CPU operations, fork/join overhead becomes a smaller fraction.
 
-Không có giá trị overhead `h` cố định: nó thay đổi theo JDK/JIT, CPU, queue contention, thread load, memory topology, GC và độ dài của computation. **Đo trên workload thực**, không lấy một “giá task” từ bài viết rồi coi đúng cho mọi máy.
+There is no fixed overhead constant `h`: it varies by JDK/JIT, CPU, queue contention, thread load, memory topology, GC, and computation length. **Measure on the real workload** rather than taking a "task cost" from an article and assuming it holds on every machine.
 
-### 2.1. Quy tắc định tính
+### 2.1. Qualitative Guidelines
 
-- **Leaf quá nhỏ** → tổng overhead/GC/stealing cao, nhiều tasks, thời gian có thể tệ hơn tuần tự.
-- **Leaf vừa phải** → đủ công việc bên trong mỗi task để bù overhead, vẫn có nhiều leaf giúp work stealing.
-- **Leaf quá lớn** → ít tasks hơn workers, một số workers nhàn rỗi, load imbalance cao.
-- **N quá nhỏ** → thường không nên fork song song, dù `P` lớn.
-- **N rất lớn nhưng bị giới hạn memory bandwidth** → thêm tasks/threads chưa chắc nhanh hơn.
-- **Work thực tế có chi phí không đồng đều** → threshold theo số phần tử đơn thuần dễ tạo “straggler” kéo dài tail latency.
+- **Leaf too small** → high total overhead/GC/stealing, many tasks, runtime can be worse than sequential.
+- **Leaf moderate** → enough work inside each task to amortize overhead, while still enough leaves for work stealing.
+- **Leaf too large** → fewer tasks than workers, idle workers, high load imbalance.
+- **N too small** → generally do not fork in parallel, even if `P` is large.
+- **N very large but memory-bandwidth-bound** → adding tasks/threads may not speed things up.
+- **Uneven real work cost** → element-count-only threshold easily creates "stragglers" that stretch tail latency.
 
-## 3. Mẫu `RecursiveTask` hiện hành và thứ tự fork/compute/join
+## 3. Current `RecursiveTask` Pattern and fork/compute/join Order
 
-Một pattern được dùng rộng rãi:
+A widely used pattern:
 
 ```java
 @Override
@@ -112,33 +112,33 @@ protected Long compute() {
 }
 ```
 
-Đây là **snippet minh họa**, với `Task`, `lo`, `hi`, `threshold` và `computeSequentially` do bài toán cụ thể định nghĩa; không phải file Java đầy đủ. Thứ tự này:
-- `fork` **một** nửa để worker khác có cơ hội lấy việc.
-- Xử lý nửa còn lại trực tiếp bằng `compute()` trên worker hiện tại.
-- `join` nửa đã fork khi cần kết quả.
+This is an **illustrative snippet**, where `Task`, `lo`, `hi`, `threshold`, and `computeSequentially` are defined by the specific problem; it is not a complete Java file. This order:
+- `fork`s **one** half so another worker has a chance to take work.
+- Processes the other half directly via `compute()` on the current worker.
+- `join`s the forked half when the result is needed.
 
-Thường tốt hơn việc fork **cả hai** nửa rồi join cả hai vì có thể giảm overhead tạo queue và tránh worker hiện tại đứng chờ trong khi có công việc sẵn để làm.
+This is usually better than forking **both** halves and joining both, because it can reduce queuing overhead and keep the current worker from sitting idle while ready work exists.
 
-### 3.1. Luôn bảo đảm thuật toán tiến tới leaf
+### 3.1. Always Guarantee the Algorithm Progresses to a Leaf
 
-- `threshold` phải dương, hoặc điều kiện dừng phải bảo đảm `hi-lo<=1`.
-- Với range rỗng `[lo,lo)`, trả kết quả rỗng và **không tiếp tục chia**.
-- Dùng `int mid = lo + (hi-lo)/2` để tránh overflow của `(lo+hi)/2`.
-- Hai child ranges nên là `[lo,mid)` và `[mid,hi)`: không trùng, không bỏ sót.
-- Không recursion vô hạn khi một child có kích thước 0 còn nhánh cha không giảm.
-- Không chia cho mục đích “thêm song song” khi thuật toán con không độc lập hoặc có shared mutable state nguy hiểm.
+- `threshold` must be positive, or the base case must guarantee `hi-lo<=1`.
+- For an empty range `[lo,lo)`, return the empty result and **do not split further**.
+- Use `int mid = lo + (hi-lo)/2` to avoid overflow from `(lo+hi)/2`.
+- Child ranges should be `[lo,mid)` and `[mid,hi)`: no overlap, no gaps.
+- Avoid infinite recursion where one child has size 0 and the parent branch does not shrink.
+- Never split just for "more parallelism" when subproblems are not independent or have dangerous shared mutable state.
 
-### 3.2. `RecursiveTask` hay `RecursiveAction`?
+### 3.2. `RecursiveTask` or `RecursiveAction`?
 
-`RecursiveTask<V>` trả một kết quả có thể join/merge (ví dụ sum). `RecursiveAction` phù hợp tác vụ không trả result (ví dụ xử lý một vùng mảng *độc lập*), nhưng tác dụng phụ vẫn phải thread-safe. Cả hai dùng nguyên tắc cutoff theo công việc thực, không phải hai thuật toán hoàn toàn khác nhau.
+`RecursiveTask<V>` returns a result that can be joined/merged (e.g., sum). `RecursiveAction` fits tasks with no return value (e.g., transforming an *independent* array region), though side effects must still be thread-safe. Both follow the same real-work cutoff principles rather than being completely different algorithms.
 
-`ForkJoinPool.commonPool()` là pool chung có thể bị tải bởi workloads khác. Khi đo threshold, dùng **dedicated ForkJoinPool** với số workers xác định sẽ giúp bớt nhiễu. Đừng gọi `shutdown()` lên common pool như thể nó thuộc sở hữu của ứng dụng; nếu tạo custom pool thì quản lý lifecycle của pool đó.
+`ForkJoinPool.commonPool()` is a shared pool that can be loaded by other workloads. When measuring thresholds, using a **dedicated ForkJoinPool** with a deterministic worker count reduces noise. Do not call `shutdown()` on the common pool as though the application owned it; if you create a custom pool, manage its lifecycle explicitly.
 
-## 4. Chương trình 1 — nhìn trực tiếp số task do threshold tạo ra
+## 4. Program 1 — Directly Observing Task Counts Produced by Threshold
 
-Chương trình dùng `RecursiveTask<Shape>` để đếm leaf, lần split, độ sâu và leaf lớn nhất. **Instrumentation trong kết quả** là để quan sát cấu trúc cây, **không dùng làm code benchmark thời gian**.
+This program uses `RecursiveTask<Shape>` to count leaves, splits, max depth, and largest leaf. **Instrumentation in the result** is for observing tree structure, **not for timing benchmark code**.
 
-Lưu thành `ThresholdTreeShapeDemo.java`:
+Save as `ThresholdTreeShapeDemo.java`:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -190,14 +190,14 @@ public class ThresholdTreeShapeDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 --release 17 ThresholdTreeShapeDemo.java
 java ThresholdTreeShapeDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 threshold=1 leaves=16384 forks=16383 depth=14 maxLeaf=1 sum=16384
@@ -206,23 +206,23 @@ threshold=1024 leaves=16 forks=15 depth=4 maxLeaf=1024 sum=16384
 threshold=16384 leaves=1 forks=0 depth=0 maxLeaf=16384 sum=16384
 ```
 
-**Giải thích:**
-- Ngưỡng 1 buộc toàn bộ mảng tách đến từng phần tử: 16.384 leaf tasks, 16.383 internal splits, độ sâu 14.
-- Ngưỡng 64 tạo 256 lá, một leaf tối đa 64 phần tử.
-- Ngưỡng 1.024 tạo 16 lá, một leaf tối đa 1.024 phần tử.
-- Ngưỡng bằng N không chia; task gốc trực tiếp tính tuần tự.
+**Explanation:**
+- Threshold 1 forces the entire array to split down to individual elements: 16,384 leaf tasks, 16,383 internal splits, depth 14.
+- Threshold 64 produces 256 leaves, at most 64 elements per leaf.
+- Threshold 1,024 produces 16 leaves, at most 1,024 elements per leaf.
+- Threshold equal to N does not split; the root task computes sequentially directly.
 
-Bài này **không đo tốc độ** và **không nói 1.024 là tối ưu**; số leaf chỉ giúp dự đoán granularity. Do `Shape` objects được tạo/merge ở mọi leaf/internal node, chúng **làm lệch overhead thật** nếu dùng để benchmark một thuật toán chỉ cộng số.
+This program **does not measure speed** and **does not claim 1,024 is optimal**; leaf counts only help predict granularity. Because `Shape` objects are allocated/merged at every leaf and internal node, they **distort true overhead** if used to benchmark an addition-only algorithm.
 
-### 4.1. Vì sao `leaves≈N/T` không phải công thức chính xác?
+### 4.1. Why Is `leaves≈N/T` Not an Exact Formula?
 
-Chia đôi tạo các ranges có kích thước gần nhau nhưng không nhất thiết đúng bằng T. Ví dụ N không phải lũy thừa của 2; số lá là kết quả của cây phân chia, có thể hơi khác phép chia số học `ceil(N/T)`. Với mô hình chi phí trong planning, dùng `N/T` như **ước lượng**, còn production metrics nên đo theo thuật toán thực.
+Halving creates similarly sized ranges that are not necessarily equal to T. For instance, N may not be a power of 2; the leaf count comes from the split tree and can differ slightly from integer division `ceil(N/T)`. In cost modeling during planning, use `N/T` as an **estimate**, while production metrics should be measured on the actual algorithm.
 
-## 5. Chương trình 2 — bài toán sum với threshold và kiểm tra đúng
+## 5. Program 2 — Sum Problem with Threshold and Correctness Verification
 
-Một ví dụ gần với code thật dùng `RecursiveTask<Long>` để cộng 100.000 phần tử. Ở đây dùng `long` để tránh tràn số nguyên khi tính tổng 1..N.
+An example closer to real code uses `RecursiveTask<Long>` to sum 100,000 elements. Here `long` avoids integer overflow when summing 1..N.
 
-Lưu thành `RangeSumForkJoinDemo.java`:
+Save as `RangeSumForkJoinDemo.java`:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -279,7 +279,7 @@ javac -encoding UTF-8 --release 17 RangeSumForkJoinDemo.java
 java RangeSumForkJoinDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 sum=5000050000
@@ -288,29 +288,29 @@ threshold=4096
 leaves=32
 ```
 
-Ngưỡng `4096` nghĩa là **mỗi leaf được phép tính tối đa 4096 phần tử**, không có nghĩa Java tạo đúng 4096 tasks. Với 100.000 phần tử chia đôi, ta nhận 32 lá, mỗi lá gần 3.125 phần tử. Tổng kết quả đúng `5.000.050.000` theo công thức cấp số cộng.
+A threshold of `4096` means **each leaf is allowed to compute at most 4096 elements**, not that Java creates 4096 tasks. Halving 100,000 elements yields 32 leaves, about 3,125 elements each. The sum matches `5,000,050,000` per the arithmetic series formula.
 
-**Quan trọng khi đo:** `AtomicInteger leaves.incrementAndGet()` được đặt vào code chỉ để quan sát. Nếu dùng bản này đo throughput, atomic contention và kết cấu `Long` object có thể làm méo kết quả. Trong benchmark hiệu năng, nên **loại bỏ counters và side-effects không thuộc workload**, rồi đo cấu trúc task riêng khi cần.
+**Important when measuring:** `AtomicInteger leaves.incrementAndGet()` is placed in the code purely for observation. If this version is used to measure throughput, atomic contention and `Long` object boxing can skew results. In performance benchmarks, **remove counters and non-workload side effects**, measuring task structure separately when needed.
 
-## 6. Lập một mô hình chọn ngưỡng ban đầu
+## 6. Building an Initial Threshold Selection Model
 
-Chưa đo gì thì vẫn cần **một điểm khởi đầu để thử nghiệm**. Một heuristic thường dùng là tạo nhiều leaf hơn số workers một vài lần, ví dụ target `P*k` leaf tasks với k là hệ số “đủ job để steal” (2, 4, 8...). Với input đồng nhất và split cân:
+Before measuring anything, you still need **a starting point for experiments**. A common heuristic is creating several times more leaves than workers, e.g., targeting `P*k` leaf tasks where `k` is a "plenty of stealable jobs" factor (2, 4, 8...). With uniform input and balanced splits:
 
 \[
 T_{\text{parallelism}} \approx \left\lceil \frac{N}{P\cdot k} \right\rceil.
 \]
 
-Đây là **heuristic tạo thí nghiệm**, không phải “công thức Java khuyến nghị” và không đảm bảo tốc độ. Ngưỡng vừa đủ để bù overhead có thể lớn hơn kết quả trên; việc chạy N nhỏ hoặc chi phí phần tử cực thấp có thể khiến chạy tuần tự nhanh hơn mọi cutoff Fork/Join.
+This is an **experiment-generation heuristic**, not an "officially recommended Java formula" and not a speed guarantee. A threshold large enough to offset overhead may be larger than what this yields; running small N or ultra-cheap per-element costs can make sequential faster than any Fork/Join cutoff.
 
-### 6.1. Vì sao cần nhiều leaf hơn số workers?
+### 6.1. Why Are More Leaves Than Workers Needed?
 
-Nếu P=4 mà chỉ có 2 leaf tasks, tối đa hai phần việc lớn có thể chạy cùng lúc; hai workers còn lại có thể rảnh. Nếu P=4 và có 16 leaf tasks, scheduler có dư nhiệm vụ để phân phối khi một worker xong sớm hoặc steal. Nhưng nếu tăng lên 100.000 leaf rất nhỏ, overhead vượt lợi ích.
+If P=4 and there are only 2 leaf tasks, at most two large chunks can run concurrently; two workers sit idle. If P=4 and there are 16 leaf tasks, the scheduler has spare tasks to distribute when a worker finishes early or steals. Yet increasing to 100,000 tiny leaves makes overhead exceed gains.
 
-`k` càng lớn chưa chắc tốt. Work stealing cần **đủ** granularity, không cần tạo task cho mọi phần tử.
+Larger `k` is not automatically better. Work stealing needs **enough** granularity, not one task per element.
 
-### 6.2. Chương trình 3 — heuristic theo N và P, có kiểm tra input
+### 6.2. Program 3 — Heuristic by N and P with Input Validation
 
-Lưu thành `ThresholdSizingHeuristicDemo.java`:
+Save as `ThresholdSizingHeuristicDemo.java`:
 
 ```java
 public class ThresholdSizingHeuristicDemo {
@@ -346,7 +346,7 @@ javac -encoding UTF-8 --release 17 ThresholdSizingHeuristicDemo.java
 java ThresholdSizingHeuristicDemo
 ```
 
-Stdout đã chạy:
+Executed stdout:
 
 ```text
 heuristicThreshold=6250
@@ -356,47 +356,47 @@ smallLeaves=10
 zeroWorkers=REJECTED
 ```
 
-Với N=100.000, P=4, k=4: 100.000/(4×4)=6.250 phần tử/leaf, tạo 16 lá với split đều. Trường hợp N=10 thì threshold clamp về 1; code mô hình vẫn có 10 leaf, không cố “phát minh” thêm phần tử để đủ 16 tasks. Input invalid P=0 bị từ chối thay vì chia cho 0.
+With N=100,000, P=4, k=4: 100,000/(4×4)=6,250 elements/leaf, yielding 16 leaves under even splits. For N=10, threshold clamps to 1; the model still yields 10 leaves without trying to "invent" elements to reach 16 tasks. Invalid input P=0 is rejected instead of dividing by 0.
 
-**Đừng copy mặc định P=4/k=4 vào production như chân lý.** P phải phản ánh workers thực sự dành cho workload, k phải thử nghiệm. Ngay cả khi `Runtime.getRuntime().availableProcessors()` báo nhiều CPUs, container quotas, CPU contention, cgroup limits và những ứng dụng khác dùng `commonPool` có thể khiến khả năng song song hữu dụng thấp hơn.
+**Do not blindly copy P=4/k=4 into production as truth.** `P` must reflect workers genuinely dedicated to the workload, and `k` must be tested. Even when `Runtime.getRuntime().availableProcessors()` reports many CPUs, container quotas, CPU contention, cgroup limits, and other applications sharing `commonPool` can make usable parallelism lower.
 
-## 7. “Chi phí thực tế” không tỷ lệ đơn giản với số phần tử
+## 7. "Real Cost" Is Not Simply Proportional to Element Count
 
-Trong sum long[] đơn giản, 100 phần tử gần như đồng nhất về công việc. Nhưng một bộ xử lý tài liệu có thể gặp:
-- 100 bản ghi ngắn chỉ kiểm tra một flag;
-- 100 bản ghi dài parse hàng nghìn ký tự;
-- các phần tử lệch theo cấu trúc cây và độ sâu recursion;
-- một nhóm dữ liệu đã ở cache và nhóm khác gây cache misses;
-- computation có sớm thoát (early return), nên cùng số phần tử nhưng work khác.
+In a simple `long[]` sum, 100 elements represent nearly identical work. However, a document processor might encounter:
+- 100 short records checking a single flag;
+- 100 long records parsing thousands of characters;
+- elements skewed by tree structure and recursion depth;
+- one data group cached while another causes cache misses;
+- computations with early returns, so equal element counts have different work.
 
-Nếu chỉ tách mảng ở midpoint `(lo+hi)/2`, hai nửa có số phần tử bằng nhau nhưng **tổng cost rất lệch**. Work stealing chỉ giúp khi có đủ task còn chia được; một leaf “quá nặng” còn lại có thể giữ toàn bộ request dù nhiều workers rảnh.
+Simply splitting the array at midpoint `(lo+hi)/2` gives halves of equal element count yet **heavily skewed total cost**. Work stealing only helps while splittable tasks remain; a single "overly heavy" leaf left behind can stall the entire request even with idle workers.
 
-### 7.1. Đơn vị công việc và prefix cost
+### 7.1. Work Units and Prefix Cost
 
-Nếu ước lượng chi phí mỗi phần tử `w[i]` là số nguyên dương, có thể tính prefix sums:
+If each element's estimated cost `w[i]` is a positive integer, we can compute prefix sums:
 
 \[
 C(0)=0,\qquad C(i+1)=C(i)+w[i].
 \]
 
-Tổng work ước lượng trong `[lo,hi)` là `C(hi)-C(lo)`. Một cách chia cân là chọn mid sao cho `C(mid)-C(lo)` gần một nửa tổng work. Khi đó **threshold tính theo work units**, không chỉ chiều dài phần tử.
+Total estimated work in `[lo,hi)` is `C(hi)-C(lo)`. A balanced split picks `mid` so `C(mid)-C(lo)` is close to half of total work. Then **threshold is measured in work units**, not merely element length.
 
-Lưu ý cost estimator cũng có overhead. Nếu muốn tính chính xác `w[i]` phải parse/đọc hết input trước thì khả năng lời lỗ của bước tiền xử lý cần được đo. Với data nhỏ hoặc cost đồng đều, việc đo prefix/weighted split có thể tốn hơn lợi ích.
+Note that a cost estimator also has overhead. If computing exact `w[i]` requires parsing/reading the entire input up front, the net gain of preprocessing must be measured. For small data or uniform costs, prefix/weighted splitting may cost more than it saves.
 
-### 7.2. Ví dụ tải lệch
+### 7.2. Skewed Load Example
 
-Xét trọng số:
+Consider weights:
 
 ```text
 index :   0  1  2  3 | 4   5   6   7
 weight:   1  1  1  1 | 32  32  32  32
 ```
 
-Chia theo số phần tử tại index 4 tạo work 4 và 128; một bên quá nhẹ, bên kia quá nặng. Chọn split gần một nửa **tổng 132 work units** tại index 6 tạo 68 và 64 — cân hơn nhiều.
+Splitting by element count at index 4 gives work 4 and 128; one side is tiny, the other huge. Splitting near half of **total 132 work units** at index 6 gives 68 and 64 — far more balanced.
 
-### 7.3. Chương trình 4 — chia theo prefix work cost
+### 7.3. Program 4 — Splitting by Prefix Work Cost
 
-Lưu thành `WeightedWorkThresholdDemo.java`:
+Save as `WeightedWorkThresholdDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -475,7 +475,7 @@ javac -encoding UTF-8 --release 17 WeightedWorkThresholdDemo.java
 java WeightedWorkThresholdDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 countSplitWork=4/128
@@ -483,54 +483,54 @@ costSplitWork=68/64
 sumMatches=true
 ```
 
-Ở đây mỗi phần tử thực hiện số vòng `work(...)` tỷ lệ với trọng số; dùng cùng công thức trong đường tuần tự và Fork/Join. Kết quả sum khớp. Chênh lệch 4/128 và 68/64 là **ước lượng work**, không phải đo thời gian thực của hai nhánh. Do loop ngắn và CPU/JIT, runtime thực không nhất thiết tỷ lệ chính xác 4:128.
+Here each element runs `work(...)` iterations proportional to its weight; the exact same formula is used in the sequential path and Fork/Join. Sums match. The 4/128 vs. 68/64 contrast is **estimated work**, not actual timing of the two branches. Because the loop is short and subject to CPU/JIT effects, actual runtime does not necessarily scale strictly as 4:128.
 
-### 7.4. Giới hạn của bestSplit trong ví dụ
+### 7.4. Limitations of bestSplit in the Example
 
-- Trọng số ở ví dụ **dương**, prefix tăng đơn điệu nên `Arrays.binarySearch` có thể chọn split theo cost.
-- Code dùng `int` vì fixture rất nhỏ; ở dữ liệu lớn, prefix có thể tràn int, nên dùng `long[]` và kiểm tra overflow.
-- Một phần tử đơn lẻ có work cost rất lớn không thể chia nhỏ hơn index; cần thuật toán tách phần tử hoặc chấp nhận straggler.
-- Ước lượng cost có thể sai: input phân bố thay đổi hoặc JIT/cache khác; đo lại trên data đại diện.
-- Việc xây prefix và binary search có overhead, chỉ nên làm nếu skew đủ lớn để bù lại.
+- Weights in the example are **positive**, so prefix sums increase monotonically, allowing `Arrays.binarySearch` to pick a cost-balanced split.
+- The code uses `int` because the fixture is tiny; for large data, prefix sums can overflow `int`, so use `long[]` and check for overflow.
+- A single element with huge work cost cannot be split below one index; you need an intra-element splitting algorithm or accept the straggler.
+- Cost estimates can be inaccurate: input distributions shift or JIT/cache behavior differs; re-measure on representative data.
+- Building prefix sums and running binary search has overhead, justified only if skew is large enough to pay it back.
 
-## 8. Từ overhead và chi phí đơn vị tới một “cửa sổ ngưỡng”
+## 8. From Overhead and Unit Cost to a "Threshold Window"
 
-Giả sử ước lượng overhead bình quân để tách/điều phối một leaf-equivalent là `h` nanoseconds, còn xử lý một phần tử là `c` nanoseconds. Nếu muốn một leaf có công việc ít nhất gấp `q` lần overhead:
+Suppose average overhead to split/coordinate one leaf-equivalent is estimated at `h` nanoseconds, while processing one element takes `c` nanoseconds. If you want a leaf to have at least `q` times as much work as overhead:
 
 \[
 T_{\text{overhead}} \gtrsim \frac{q\cdot h}{c}.
 \]
 
-Đây chỉ là cách suy nghĩ về **minimum useful work**, không phải công thức được JDK bảo đảm. Đồng thời để có khoảng `P*k` leaf jobs cho work cân:
+This is just a way to think about **minimum useful work**, not a JDK-guaranteed formula. Meanwhile, to have roughly `P*k` leaf jobs for load balance:
 
 \[
 T_{\text{parallelism}} \lesssim \frac{N}{P\cdot k}.
 \]
 
-Đôi khi hai mong muốn mâu thuẫn: leaf đủ lớn để bù overhead thì số leaf lại quá ít. Khi đó **không có cutoff thần kỳ** làm song song có lợi cho input nhỏ — chạy tuần tự có thể là lựa chọn tốt nhất.
+Sometimes both goals conflict: a leaf large enough to amortize overhead leaves too few leaves. When that happens, **there is no magic cutoff** making parallel execution worthwhile for small input — sequential execution may be best.
 
-### 8.1. Cách dùng thực tế
+### 8.1. Practical Usage
 
-1. Đo một leaf chạy tuần tự với dữ liệu đại diện để ước lượng “công việc hữu ích”.
-2. Đo hiệu ứng tăng task count, allocation, GC và stealing trên cùng môi trường.
-3. Chọn vài ngưỡng làm thí nghiệm sao cho số leaf và cost mỗi leaf đều hợp lý.
-4. Test nhiều input sizes và số workers, không chỉ một N duy nhất.
-5. Khi có nhiều workloads, cân nhắc **chọn ngưỡng theo nhóm dữ liệu** hoặc estimated cost.
-6. Luôn có fallback serial với input quá nhỏ và kiểm tra đúng kết quả.
+1. Measure a sequential leaf on representative data to estimate "useful work."
+2. Measure the effects of higher task count, allocation, GC, and stealing in the same environment.
+3. Choose several candidate thresholds so both leaf count and per-leaf cost look reasonable.
+4. Test across multiple input sizes and worker counts, not a single N.
+5. With varied workloads, consider **choosing thresholds by data group** or estimated cost.
+6. Always keep a serial fallback for very small inputs and verify correctness.
 
-### 8.2. Đừng lấy một nanosecond “h” duy nhất rồi áp mọi nơi
+### 8.2. Do Not Take One Nanosecond "h" and Apply It Everywhere
 
-Chi phí queue/steal của một task có thể khác khi pool rảnh, khi tất cả workers bận, khi có nhiều requests đồng thời hoặc khi GC/CPU throttling xảy ra. Mô hình `h/c` hữu ích để định hướng, nhưng con số phải kiểm chứng bằng benchmark và profiling đại diện.
+Queuing/stealing cost per task differs when the pool is idle, when all workers are busy, under concurrent requests, or during GC/CPU throttling. The `h/c` model is helpful for guidance, yet numbers must be verified with representative benchmarks and profiling.
 
-## 9. Chương trình 5 — heuristic kết hợp đủ việc song song và cost mỗi leaf
+## 9. Program 5 — Heuristic Combining Sufficient Parallel Work and Cost Per Leaf
 
-Một chính sách ban đầu có thể chọn threshold lớn hơn hai ràng buộc:
-- Có đủ leaf để khoảng `P*k` công việc có thể phân tán.
-- Mỗi leaf mang ít nhất một lượng **estimated useful work** cho phép bù overhead.
+An initial policy can pick a threshold satisfying the stricter of two constraints:
+- Enough leaves so roughly `P*k` units of work can be distributed.
+- Each leaf carries at least an **estimated useful work** amount to offset overhead.
 
-Ví dụ `minUsefulWork=10_000` chỉ là **tham số đầu vào để minh họa mô hình**, không phải một số cố định Java khuyến nghị. Khi một phần tử có cost 1 unit, cần khoảng 10.000 phần tử mới đạt 10.000 units; nếu cost 100 units, cần khoảng 100 phần tử, nên cutoff có thể nhỏ hơn.
+For example, `minUsefulWork=10_000` is purely an **input parameter illustrating the model**, not a fixed number recommended by Java. When an item costs 1 unit, about 10,000 items are needed to reach 10,000 units; if an item costs 100 units, about 100 items suffice, so the cutoff can be smaller.
 
-Lưu thành `AdaptiveThresholdPolicyDemo.java`:
+Save as `AdaptiveThresholdPolicyDemo.java`:
 
 ```java
 public class AdaptiveThresholdPolicyDemo {
@@ -565,7 +565,7 @@ javac -encoding UTF-8 --release 17 AdaptiveThresholdPolicyDemo.java
 java AdaptiveThresholdPolicyDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 cheapThreshold=10000
@@ -574,68 +574,68 @@ costlierNeedsNoLargerThreshold=true
 guardOne=1
 ```
 
-Ở input N=100.000, P=4, target 4 leaf/worker, `byParallelism=6.250`. Công việc rẻ 1 unit/item đặt `byWork=10.000` nên chọn 10.000. Công việc đắt 100 units/item đặt `byWork=100` nên chọn 6.250. Thông điệp là **một threshold tính theo số phần tử có thể đổi khi cost mỗi phần tử đổi**, không phải công thức này đã tìm được ngưỡng nhanh nhất.
+For N=100,000, P=4, target 4 leaves/worker, `byParallelism=6,250`. Cheap work at 1 unit/item sets `byWork=10,000`, so 10,000 is chosen. Expensive work at 100 units/item sets `byWork=100`, so 6,250 is chosen. The message is that **an element-count threshold can change when per-element cost changes**, not that this formula has found the fastest threshold.
 
-### 9.1. Những lưu ý khi đưa heuristic lên production
+### 9.1. Considerations When Taking Heuristics to Production
 
-- `estimatedCostPerItem` phải được đo/hiệu chỉnh từ telemetry hoặc profile, không đoán “100” vì nhìn code có 100 dòng.
-- `minimumUsefulWork` cần được gắn với overhead thực tế (và môi trường CPU), không cố định ở mọi node.
-- Nếu hai điều kiện khó cùng thỏa, chạy tuần tự.
-- Nếu data skew, estimate cost theo range/record, không giả định mỗi item cùng cost.
-- Dùng kiểu số rộng cho phép nhân `N`, `P`, `k` và tổng work; tránh overflow.
-- Ước lượng có thể giảm chất lượng khi task chứa locks, I/O hoặc external calls; Fork/Join không tự chữa được blocking workloads.
-- Reconfiguration threshold khi requests đang chạy phải tránh trạng thái chia không nhất quán. Thông thường lấy “snapshot” threshold lúc khởi tạo root task và truyền xuống mọi children.
+- `estimatedCostPerItem` must be measured/calibrated from telemetry or profiling, not guessed as "100" because the code looks 100 lines long.
+- `minimumUsefulWork` must reflect actual overhead (and CPU environment), not stay fixed across every node.
+- If both constraints cannot easily be met together, run sequentially.
+- If data is skewed, estimate cost per range/record rather than assuming uniform per-item cost.
+- Use wide numeric types when multiplying `N`, `P`, `k`, and total work to avoid overflow.
+- Estimates degrade when tasks involve locks, I/O, or external calls; Fork/Join does not cure blocking workloads.
+- Reconfiguring thresholds while requests are in flight must avoid inconsistent splitting states. Usually take a "snapshot" of the threshold when initializing the root task and pass it down to all children.
 
-## 10. Đo hiệu năng đúng: warmup, input đại diện, nhiều lượt
+## 10. Measuring Performance Properly: Warmup, Representative Input, Multiple Runs
 
-Chọn threshold bằng cảm giác hoặc từ một lần `System.nanoTime()` thường dễ sai do:
-- JVM JIT compilation và warmup;
-- CPU frequency scaling, nhiệt độ, power modes;
-- GC và áp lực heap;
-- CPU load bởi tiến trình khác, container quotas;
-- fork/join threads mới khởi tạo khi lần chạy đầu;
-- khả năng cache và data locality thay đổi giữa các lượt;
-- OS scheduler và work stealing không quyết định tuyệt đối;
-- data distributions khác nhau, đôi khi input ngắn **không đáng fork**.
+Picking a threshold by gut feel or a single `System.nanoTime()` call is error-prone due to:
+- JVM JIT compilation and warmup;
+- CPU frequency scaling, thermals, power modes;
+- GC and heap pressure;
+- CPU load from other processes, container quotas;
+- newly spawned fork/join threads on the first run;
+- varying cache state and data locality across runs;
+- non-deterministic OS scheduler and work stealing;
+- varying data distributions, where short inputs **aren't worth forking**.
 
-### 10.1. Quy trình tối thiểu có trách nhiệm
+### 10.1. Minimum Responsible Procedure
 
-1. Tạo input **bất biến, đại diện** và chuẩn bị ngoài vùng đo.
-2. Tính **baseline tuần tự** và kiểm tra checksum/result của mọi threshold.
-3. Dùng cùng pool size, số workers và hardware cho các cấu hình.
-4. **Warm up** JIT/classes/task path trước khi lấy số liệu.
-5. Đo nhiều lần sau warmup; dùng median và xem độ phân tán, không chỉ min.
-6. Ngăn JIT bỏ công việc bằng cách sử dụng kết quả (blackhole/volatile) và tránh constant folding không đúng.
-7. Không cấp phát/khởi tạo input trong timing nếu muốn đo chỉ compute.
-8. Tránh log/Atomic counters/metrics ở từng leaf trong benchmark chính.
-9. Kiểm tra GC, allocation rate, CPU saturation và run-to-run variance.
-10. Lặp trên nhiều N, nhiều cost/element, dữ liệu skewed và nhiều giá trị P.
-11. Chạy nhiều JVM forks/iterations; nếu kết luận cho production, nên dùng một harness chuyên dụng như **JMH**.
-12. Kiểm chứng trên môi trường triển khai thật (CPU limits, NUMA/cache, JDK version), không coi máy developer là chuẩn.
+1. Create **immutable, representative** input and prepare it outside the timed region.
+2. Compute a **sequential baseline** and verify checksum/results for every threshold.
+3. Use the same pool size, worker count, and hardware across configurations.
+4. **Warm up** JIT/classes/task paths before collecting metrics.
+5. Measure multiple iterations after warmup; use median and inspect variance, not just min.
+6. Prevent JIT from dead-code eliminating work by consuming results (blackhole/volatile) and avoid invalid constant folding.
+7. Do not allocate/initialize input inside timing if measuring compute only.
+8. Avoid logging/Atomic counters/metrics in every leaf during the main benchmark.
+9. Monitor GC, allocation rate, CPU saturation, and run-to-run variance.
+10. Repeat across multiple N, multiple cost/element settings, skewed data, and multiple P values.
+11. Run across multiple JVM forks/iterations; for production conclusions, use a dedicated harness like **JMH**.
+12. Verify in the real deployment environment (CPU limits, NUMA/cache, JDK version) rather than treating a developer laptop as ground truth.
 
-### 10.2. Tại sao cần so với tuần tự?
+### 10.2. Why Compare Against Sequential?
 
-Một ngưỡng `T>=N` thực hiện **một** leaf trong ForkJoinPool; nó vẫn phải submit/invoke root task, nên khác một vòng for trực tiếp ngoài pool. Nếu workload quá nhỏ, mọi threshold Fork/Join có thể chậm hơn vòng for thuần. Quyết định thiết kế đôi khi là “**không chia, không vào pool**” thay vì “tìm một T cực lớn”.
+A threshold `T>=N` runs **one** leaf inside `ForkJoinPool`; it still submits/invokes a root task, so it differs from a direct `for` loop outside the pool. If a workload is too small, every Fork/Join threshold can be slower than a plain `for` loop. The right design decision is sometimes "**do not split, do not enter the pool**" rather than "pick a huge T."
 
-### 10.3. Ngưỡng đo nên theo cấp số nhân trước
+### 10.3. Sweep Candidate Thresholds Exponentially First
 
-Đừng thử lần lượt threshold 1024, 1025, 1026 khi chưa biết khu vực tốt. Bắt đầu các mốc phân biệt như 256, 2048, 16384, 131072; sau khi thấy một vùng tiềm năng, thử dày hơn và nhiều JVM forks. Mục tiêu là tìm **vùng hiệu năng ổn định** chứ không tối ưu noise ở một điểm ngẫu nhiên.
+Do not test thresholds 1024, 1025, 1026 one by one before knowing the good region. Start with distinct points like 256, 2048, 16384, 131072; once a promising region emerges, test more densely across multiple JVM forks. The goal is finding a **stable performance plateau**, not overfitting noise at one lucky point.
 
-## 11. Chương trình 6 — benchmark đơn giản, minh bạch giới hạn
+## 11. Program 6 — Simple Benchmark, Transparent About Limitations
 
-Đây là một harness chỉ dùng JDK, để bạn chạy ngay và quan sát cutoff tác động ra sao với công việc **rẻ (0 rounds)** và **đắt hơn (24 rounds)**. Nó:
-- tạo `int[]` ngoài thời gian đo;
-- dùng một `ForkJoinPool(4)`;
-- warmup hai lần/cấu hình;
-- đo năm lần bằng `System.nanoTime()`, báo median ms;
-- so với checksum tuần tự;
-- lưu kết quả vào `volatile blackhole`;
-- không dùng Atomic counters ở mỗi leaf;
-- báo ngưỡng nhanh nhất **trong lần đo này**.
+This is a JDK-only harness you can run immediately to observe how cutoffs affect **cheap work (0 rounds)** vs. **costlier work (24 rounds)**. It:
+- creates `int[]` outside timed sections;
+- uses one `ForkJoinPool(4)`;
+- warms up twice per configuration;
+- measures five runs via `System.nanoTime()`, reporting median ms;
+- verifies against a sequential checksum;
+- stores results into a `volatile blackhole`;
+- avoids Atomic counters per leaf;
+- reports the fastest threshold **observed in this run**.
 
-**Giới hạn:** đây là một demo đo nhanh cho bài học, chưa phải benchmark nghiêm ngặt. Thời gian rất ngắn (cỡ dưới 1 ms) đặc biệt nhiễu; thứ tự các thresholds cố định, chỉ một JVM process, không kiểm soát GC/scheduler. **Không dùng nó thay cho JMH khi quyết định production threshold**.
+**Limitations:** this is a quick lesson demo, not a rigorous benchmark. Very short timings (under 1 ms) are especially noisy; threshold order is fixed, it runs in a single JVM process, and it does not control GC or the scheduler. **Do not use it in place of JMH when choosing production thresholds**.
 
-Lưu thành `ThresholdMeasurementDemo.java`:
+Save as `ThresholdMeasurementDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -737,7 +737,7 @@ javac -encoding UTF-8 --release 17 ThresholdMeasurementDemo.java
 java ThresholdMeasurementDemo
 ```
 
-**Ví dụ stdout được ghi lại từ một lần chạy trên JDK 17** (đây là số đo **biến thiên giữa các lần chạy**, không phải expected output cố định):
+**Sample stdout recorded from a run on JDK 17** (these measurements **vary across runs**, not fixed expected output):
 
 ```text
 rounds=0
@@ -755,105 +755,105 @@ fastestObservedThreshold=2048
 allChecksPassed=true
 ```
 
-**Chỉ những điều sau có ý nghĩa ổn định trong chương trình:**
-- `correct=true` cho mọi threshold nếu implementation đúng.
-- `allChecksPassed=true` khi không có lỗi.
-- Có hai nhóm rounds và bốn thresholds, nhưng **các số median và fastestObservedThreshold có thể thay đổi**.
-- Ở rounds=0, task creation rất nhỏ có thể là overhead lớn tương đối.
-- Ở rounds=24, việc tính toán nhiều hơn thường có thêm cơ hội song song.
-- Threshold >=N tạo một leaf tính trên worker, **không hoàn toàn bằng** vòng for sequential trên caller.
+**Only the following are stable properties of the program:**
+- `correct=true` for every threshold if the implementation is right.
+- `allChecksPassed=true` when no errors occur.
+- There are two round groups and four thresholds, yet **median numbers and `fastestObservedThreshold` can change**.
+- At `rounds=0`, tiny task creation can be a relatively large overhead.
+- At `rounds=24`, heavier per-element computation creates more opportunity for parallelism.
+- `Threshold >= N` creates one leaf running on a worker, which is **not identical to** a sequential `for` loop on the caller.
 
-### 11.1. Cách diễn giải số liệu đúng
+### 11.1. Interpreting the Numbers Properly
 
-Trong ví dụ này, threshold=16.384 nhanh nhất **cho rounds=0**, còn threshold=2.048 nhanh nhất **cho rounds=24**. Điều này minh họa rằng **cost/element thay đổi thì cutoff tốt có thể thay đổi**. Nhưng chênh lệch 0.025 vs 0.030 ms nhỏ và nhiễu; một lần chạy không đủ làm căn cứ production. Đừng tuyên bố 16.384 hay 2.048 là “tối ưu Java 17”.
+In this run, threshold=16,384 was fastest **for rounds=0**, while threshold=2,048 was fastest **for rounds=24**. This illustrates that **when cost/element changes, the optimal cutoff can change**. Yet the 0.025 vs. 0.030 ms difference is tiny and noisy; a single run is not enough for production decisions. Do not declare 16,384 or 2,048 "optimal for Java 17."
 
-### 11.2. Vì sao dùng `volatile blackhole`?
+### 11.2. Why Use `volatile blackhole`?
 
-Nếu benchmark tính kết quả nhưng không bao giờ sử dụng, JIT có thể tối ưu bỏ hoặc đơn giản hóa computation. Việc so sánh với expected và gán vào `volatile` làm kết quả quan sát được, giảm rủi ro dead-code elimination trong demo. Nó **không** biến harness này thành một benchmark nghiêm ngặt bằng JMH; compiler vẫn có nhiều tối ưu hợp lệ khác.
+If a benchmark computes a result and never uses it, JIT can optimize away or simplify the computation. Comparing against `expected` and assigning to a `volatile` makes the result observable, reducing dead-code elimination risk in the demo. It **does not** turn this harness into a benchmark as rigorous as JMH; the compiler still has many other valid optimizations.
 
-### 11.3. Tại sao chọn median?
+### 11.3. Why Pick the Median?
 
-Median của năm lượt giảm ảnh hưởng của một lần pause/outlier so với mean đơn lẻ, nhưng không loại hết JIT, CPU frequency, GC, drift hay bias do thứ tự test. JMH với forks/warmup/measurement riêng, kết quả phân phối và độ lệch sẽ đáng tin hơn.
+The median of five runs dampens the effect of a single pause/outlier compared to a single mean, though it does not eliminate JIT, CPU frequency, GC, drift, or test-order bias. JMH with separate forks, warmup, measurement, distribution reporting, and error bars is much more reliable.
 
-### 11.4. Nếu “ngưỡng nhanh nhất” đảo vị trí ở lần chạy kế
+### 11.4. What If the "Fastest Threshold" Flips on the Next Run?
 
-Đó là chuyện có thể xảy ra, nhất là khi chênh lệch nhỏ. Kết luận cần dựa trên **vùng ổn định** qua nhiều iterations, nhiều input kích thước và JVM forks. Nếu hai threshold tương đương về hiệu năng trong sai số, ưu tiên phương án đơn giản, dễ đọc, ít allocation hơn và phù hợp p95/p99 latency.
+That can certainly happen, especially when differences are small. Conclusions should rest on a **stable plateau** across multiple iterations, input sizes, and JVM forks. If two thresholds perform equivalently within noise, prefer the simpler, more readable one with fewer allocations and better p95/p99 latency.
 
-## 12. Benchmark production với JMH: điều nên biết
+## 12. Production Benchmarking with JMH: What to Know
 
-**JMH (Java Microbenchmark Harness)** là dự án OpenJDK dùng để xây benchmark JVM, cho phép cấu hình warmup, measurement, forks, threads, benchmark modes và state. Nó thường được dùng để so sánh các cutoff trên JVM; muốn chạy cần thêm JMH dependencies/build plugin từ dự án riêng.
+**JMH (Java Microbenchmark Harness)** is an OpenJDK project for building JVM benchmarks, supporting configuration of warmup, measurement, forks, threads, benchmark modes, and state. It is commonly used to compare cutoffs on the JVM; running it requires adding JMH dependencies and build plugins in a separate project.
 
-Một benchmark dự định triển khai nên:
-- Dùng `@State(Scope.Benchmark)` để chuẩn bị input bên ngoài hot loop.
-- Test `@Param` cho các threshold candidate, n, work cost, data distribution.
-- Dùng `@Benchmark` cho đường compute; tách baseline serial.
-- Có `@Warmup`, `@Measurement`, `@Fork`, chế độ `AverageTime` hoặc `Throughput` phù hợp.
-- Dùng `Blackhole.consume(result)`, không in log trong body benchmark.
-- Ghi lại JDK version/flags, CPU model, pool size, RAM/GC, OS và CPU quotas.
-- Lặp lại với input skewed và input lớn hơn cache, không chỉ một array ở L1/L2.
-- Đo allocation, GC, CPU utilization, steal counts nếu có, tránh instrumentation làm lệch hot path.
-- Với throughput server, đo **end-to-end p95/p99 latency dưới concurrent load**, không chỉ microbenchmark latency một task.
+An intended benchmark should:
+- Use `@State(Scope.Benchmark)` to prepare inputs outside the hot loop.
+- Use `@Param` for candidate thresholds, `n`, work cost, and data distributions.
+- Use `@Benchmark` for the compute path; keep a separate serial baseline.
+- Configure `@Warmup`, `@Measurement`, `@Fork`, and appropriate `AverageTime` or `Throughput` mode.
+- Use `Blackhole.consume(result)`, never logging in the benchmark body.
+- Record JDK version/flags, CPU model, pool size, RAM/GC, OS, and CPU quotas.
+- Repeat with skewed inputs and inputs larger than CPU cache, not just one array sitting in L1/L2.
+- Measure allocations, GC, CPU utilization, and steal counts if relevant, avoiding instrumentation that alters the hot path.
+- For server throughput, measure **end-to-end p95/p99 latency under concurrent load**, not just single-task microbenchmark latency.
 
-**Không kèm code JMH giả chạy với javac thuần**: các annotation/classes JMH không thuộc `java.base`; cần dependency được khai báo trong dự án. Những sáu chương trình JDK-only trong bài đã được kiểm thử độc lập; phần này là hướng dẫn xây benchmark nâng cao, không giả định máy đọc đã cài JMH.
+**No fake JMH code claiming to compile with plain javac is included**: JMH annotations/classes are not in `java.base`; they require declared project dependencies. The seven JDK-only programs in this lesson were tested standalone; this section provides advanced benchmarking guidance without assuming JMH is already installed.
 
-## 13. Chọn ngưỡng theo **thể loại bottleneck**
+## 13. Choosing Thresholds by **Bottleneck Category**
 
-### 13.1. Compute-bound, cost đều
+### 13.1. Compute-Bound, Uniform Cost
 
-Khi mỗi phần tử thực hiện phép biến đổi CPU nặng và độc lập, có cơ hội tăng throughput khi chia đủ leaf cho các workers. Với nhiều CPU cores, cutoff nhỏ hơn một chút có thể hữu ích, **nếu** leaf vẫn lớn so với overhead. Đo speedup thực để xác định.
+When each element performs heavy, independent CPU work, splitting into enough leaves for workers can raise throughput. With more CPU cores, a slightly smaller cutoff can help, **provided** leaves remain large relative to overhead. Measure actual speedup to confirm.
 
-### 13.2. Memory bandwidth-bound
+### 13.2. Memory Bandwidth-Bound
 
-Với vòng lặp chỉ đọc/cộng `long[]`, CPU có thể bị giới hạn tốc độ đọc bộ nhớ trước khi tận dụng hết cores. Thêm workers có thể saturate bandwidth, làm tăng cache misses và memory traffic chứ không tăng throughput. Một threshold lớn hơn hoặc chạy tuần tự có thể tốt hơn.
+With a loop simply reading/summing `long[]`, the CPU can become bottlenecked by memory read bandwidth before saturating all cores. Adding workers can saturate bandwidth, increasing cache misses and memory traffic without increasing throughput. A larger threshold or sequential execution may perform better.
 
-### 13.3. Cache locality và false sharing
+### 13.3. Cache Locality and False Sharing
 
-Hai leaf truy cập các vùng mảng không chồng lấn thường có locality tốt hơn so với nhiều threads sửa xen kẽ một vùng nhỏ. Nếu mỗi task ghi vào shared counters cạnh nhau trên cache line, false sharing/cache coherence có thể làm chậm dù không có data race. Thiết kế data ownership theo contiguous ranges, giảm shared writes và kiểm tra bằng profiler.
+Two leaves accessing non-overlapping array regions generally enjoy good locality compared to multiple threads interleaving writes on a small region. If tasks write to shared counters sitting next to each other on the same cache line, false sharing/cache coherence can slow execution despite having no data race. Design data ownership over contiguous ranges, minimize shared writes, and verify with a profiler.
 
-### 13.4. Work không cân bằng
+### 13.4. Unbalanced Work
 
-Một vài leaf nặng có thể kéo tail completion. Giảm threshold giúp task nặng có cơ hội tiếp tục chia, nhưng tạo overhead hơn. Khi cost skew cực lớn, mô hình cost-aware split hoặc dynamic chunks hiệu quả hơn việc chỉ giảm T vô hạn.
+A few heavy leaves can drag out tail completion. Lowering the threshold lets heavy tasks split further, at higher overhead. When cost skew is extreme, cost-aware splitting or dynamic chunks are more effective than reducing `T` endlessly.
 
-### 13.5. Merge/combine quá đắt
+### 13.5. Expensive Merge/Combine
 
-Nếu mỗi internal node thực hiện merge O(length) hoặc copy mảng, tổng combine cost có thể lớn. Threshold không chỉ ảnh hưởng leaf cost mà còn **số tầng merge**, temporary allocations và cache. Đo full algorithm, không chỉ leaf function. Merge sort Fork/Join là ví dụ: threshold tốt phụ thuộc cả sorting leaf và merging.
+If each internal node performs an `O(length)` merge or array copy, total combine cost can be high. Threshold affects not only leaf cost, but also **merge tree depth**, temporary allocations, and cache behavior. Measure the full algorithm, not just the leaf function. Fork/Join merge sort is a prime example: the best threshold depends on both leaf sorting and merging.
 
-### 13.6. Blocking I/O trong `compute()`
+### 13.6. Blocking I/O Inside `compute()`
 
-ForkJoinPool chủ yếu tối ưu workload chia nhỏ CPU-bound; blocking I/O hoặc chờ lock vô hạn trên worker có thể làm thiếu threads. Nếu phải block trong ForkJoin task, nghiên cứu `ForkJoinPool.managedBlock(ManagedBlocker)` khi phù hợp, hoặc tách I/O khỏi CPU pool. **Đừng “chữa” blocking bằng cách hạ threshold** rồi tạo thêm hàng nghìn blocked tasks.
+`ForkJoinPool` is primarily optimized for splittable CPU-bound workloads; blocking I/O or unbounded lock waits on workers can starve threads. If blocking inside a ForkJoin task is unavoidable, examine `ForkJoinPool.managedBlock(ManagedBlocker)` where appropriate, or separate I/O from the CPU pool. **Do not "fix" blocking by lowering the threshold** and spawning thousands of blocked tasks.
 
-### 13.7. Các requests cạnh tranh cùng pool
+### 13.7. Concurrent Requests Competing for the Same Pool
 
-Một request duy nhất trong pool 4 workers khác với 100 concurrent requests cùng dùng commonPool. Nếu tất cả đều sinh rất nhiều tasks, queue contention/GC có thể tăng. Tối ưu threshold dưới **throughput và tail latency của ứng dụng thật**, không chỉ speedup microbenchmark một request.
+A single request in a 4-worker pool behaves very differently from 100 concurrent requests sharing `commonPool`. If all spawn huge task counts, queue contention and GC can spike. Optimize thresholds under **real application throughput and tail latency**, not just single-request microbenchmark speedup.
 
-## 14. Vì sao `Runtime.availableProcessors()` không là số worker tối ưu mặc định?
+## 14. Why Is `Runtime.availableProcessors()` Not Always the Optimal Default Worker Count?
 
-`Runtime.getRuntime().availableProcessors()` cho biết estimate số processors hiện có với JVM, nhưng:
-- môi trường container có CPU quotas/limits khác nhau;
-- hyperthreading không tương đương cores vật lý;
-- JVM có thể nhận CPU count biến động theo cấu hình runtime;
-- một phần CPU bị hệ thống và các tasks khác dùng;
-- pool size và concurrent workloads quyết định số worker hữu dụng.
+`Runtime.getRuntime().availableProcessors()` reports an estimate of processors available to the JVM, yet:
+- container environments enforce different CPU quotas/limits;
+- hyperthreading does not equal full physical cores;
+- the JVM may observe varying CPU counts depending on runtime configuration;
+- part of CPU capacity is used by the OS and other tasks;
+- pool size and concurrent workloads determine usable workers.
 
-Do đó `P` trong heuristic nên đại diện **parallelism được cấp cho workload này**, thường là `ForkJoinPool.getParallelism()` của custom pool, chứ không đương nhiên bằng tổng CPU machine. Nếu sản phẩm vận hành với CPU throttling, phải benchmark trong đúng cgroup/container limits.
+Hence `P` in heuristics should represent the **parallelism allocated to this workload**, typically `ForkJoinPool.getParallelism()` of a custom pool, rather than blindly assuming total machine CPUs. If production runs with CPU throttling, benchmark under actual cgroup/container limits.
 
-### 14.1. Common pool vs custom pool
+### 14.1. Common Pool vs. Custom Pool
 
-`ForkJoinPool.commonPool()` tiện nhưng là pool chung; việc đo bằng commonPool có thể bị hoạt động ngoài bài toán làm nhiễu. Custom pool:
-- phù hợp khi muốn cố định P trong benchmark;
-- có thể tách resource giữa services/subsystems;
-- cần lifecycle rõ: `shutdown()`/`awaitTermination` khi hoàn tất các tasks;
-- không nên tạo/đóng một pool mới **cho từng leaf** hoặc mỗi phần tử.
+`ForkJoinPool.commonPool()` is convenient yet shared; measurements on `commonPool` can suffer noise from external activity. A custom pool:
+- fits when you want a fixed `P` in benchmarks;
+- can isolate resources across services/subsystems;
+- requires clear lifecycle management: `shutdown()`/`awaitTermination` when tasks finish;
+- should not be created/closed **per leaf** or per element.
 
-Các chương trình trong bài tạo **một pool** cho toàn bộ demo, rồi gọi `pool.shutdown()` trong finally. Vì `pool.invoke` đã đợi tasks hoàn tất, không còn pending work khi shutdown trong các chương trình này.
+The programs in this lesson create **one pool** for the whole demo, then call `pool.shutdown()` in `finally`. Because `pool.invoke` awaits task completion, no pending work remains when shutting down in these programs.
 
-## 15. Một threshold cố định có thể làm sai phép tính floating-point
+## 15. A Poorly Chosen Threshold Can Alter Floating-Point Calculations
 
-Khi kết hợp kết quả, thuật toán không chỉ phải nhanh mà còn **đúng theo contract mong muốn**. Với số nguyên `long`, phép cộng có tính kết hợp theo bit-pattern modulo 2^64 của Java khi overflow; nhưng ứng dụng vẫn phải xét overflow theo yêu cầu nghiệp vụ. Với `double`, phép cộng **không kết hợp** do làm tròn. Ngưỡng thay đổi cây phân chia và thứ tự cộng nên có thể thay đổi kết quả số học.
+When combining results, an algorithm must not only be fast, it must remain **correct under the intended contract**. For `long` integers, addition is associative modulo `2^64` bit patterns in Java on wraparound; still, applications must address overflow per business rules. For `double`, addition is **not associative** due to rounding. Changing the threshold alters the split tree and summation order, which can change the numerical result.
 
-### 15.1. Chương trình 7 — thứ tự tổng hợp làm đổi kết quả double
+### 15.1. Program 7 — Combine Order Changes Double Results
 
-Lưu thành `FloatingPointOrderDemo.java`:
+Save as `FloatingPointOrderDemo.java`:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -905,7 +905,7 @@ javac -encoding UTF-8 --release 17 FloatingPointOrderDemo.java
 java FloatingPointOrderDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 sequential=1.0
@@ -914,281 +914,281 @@ threshold4=1.0
 sameResult=false
 ```
 
-Vì `1e16+1` làm tròn về `1e16` trong double, tổng theo hai nửa khác với tổng tuần tự theo thứ tự đầu vào. Cả hai đều là kết quả của phép cộng floating-point theo trình tự khác nhau. Nếu cần độ tái lập chính xác, cần quy định reduction order, dùng kỹ thuật compensated summation/kiểu dữ liệu phù hợp, hoặc đánh giá sai số theo tolerance nghiệp vụ; đừng dùng equality `==` như một phép kiểm tổng quát cho kết quả double song song.
+Because `1e16+1` rounds to `1e16` in `double`, summing by halves produces a different result from left-to-right sequential summation. Both are valid floating-point sums under different evaluation orders. If exact reproducibility is required, specify a fixed reduction order, use compensated summation or an appropriate numeric type, or check error within domain tolerance; never rely on `==` as a general check for parallel `double` results.
 
-### 15.2. Khi thay threshold, phải kiểm chứng gì?
+### 15.2. What Must Be Verified Whenever Threshold Changes?
 
-- Mỗi phần tử có được xử lý đúng một lần?
-- Range [lo,hi) không trùng hoặc bị bỏ sót?
-- Phép merge có thực sự associative theo dữ liệu/business semantics không?
-- Có side effects phụ thuộc thứ tự không?
-- Có data races trên shared arrays/maps/counters?
-- Có overflow khi cộng hoặc tính prefix work?
-- Có cần deterministic order/reproducibility không?
-- Có giữ invariant trong các trường hợp N=0, N=1, threshold=1, threshold>=N?
-- Có phát hiện exception của leaf ở `join` thay vì nuốt lỗi và trả partial result?
+- Is every element processed exactly once?
+- Are `[lo,hi)` ranges free of overlaps and gaps?
+- Is the merge operation genuinely associative under the data and business semantics?
+- Are there order-dependent side effects?
+- Are there data races on shared arrays, maps, or counters?
+- Can overflow occur when summing or computing prefix work?
+- Is deterministic order/reproducibility required?
+- Do invariants hold for `N=0`, `N=1`, `threshold=1`, and `threshold>=N`?
+- Are leaf exceptions detected at `join` instead of swallowed into partial results?
 
-Một threshold chỉ được gọi là “tốt” khi **tính đúng được đảm bảo**, rồi mới so sánh tốc độ.
+A threshold can only be called "good" once **correctness is guaranteed**, and only then compared for speed.
 
-## 16. Khi nào nên đổi thuật toán thay vì đổi threshold?
+## 16. When Should You Change the Algorithm Instead of the Threshold?
 
-Có những tình huống hạ/tăng T không thể giải quyết:
-- Vòng lặp tuần tự đã nhanh hơn vì input rất nhỏ.
-- Thông lượng bị chặn bởi memory bandwidth.
-- Một phần tử duy nhất chiếm gần hết work và không thể chia.
-- Thuật toán con có lock làm tuần tự hóa mọi workers.
-- Tất cả tasks đều block I/O hoặc chờ external resources.
-- Combine/merge có độ phức tạp quá cao.
-- Dữ liệu phân phối rất lệch; chia theo index không cân.
-- Pool concurrency bị giới hạn bởi quota, những services khác hoặc nested parallelism.
+There are cases that lowering or raising `T` cannot fix:
+- A sequential loop is already faster because input is very small.
+- Throughput is capped by memory bandwidth.
+- A single element accounts for nearly all work and cannot be split.
+- Subtasks contain a lock serializing all workers.
+- All tasks block on I/O or external resources.
+- Combine/merge complexity is too high.
+- Data distribution is heavily skewed; index splitting is unbalanced.
+- Pool concurrency is capped by quotas, other services, or nested parallelism.
 
-Lúc này nên cân nhắc tối ưu thuật toán, layout dữ liệu, cache, batching, tránh allocation, tách I/O, thay partition strategy hoặc chạy sequential fallback. Không cần ép Fork/Join cho mọi đoạn mã chỉ vì CPU có nhiều lõi.
+In those cases, optimize the algorithm, data layout, cache usage, batching, allocation avoidance, I/O separation, partitioning strategy, or fall back to sequential execution. Do not force Fork/Join onto every loop simply because the CPU has multiple cores.
 
-## 17. Đo dữ liệu nào để ra quyết định?
+## 17. What Data Should Be Recorded to Make a Decision?
 
-Một bảng thực nghiệm nên có ít nhất:
+An empirical table should capture at least:
 
-| Nhóm thông số | Cần ghi |
+| Metric Group | What to Record |
 | --- | --- |
-| Workload | N, phân bố dữ liệu, cost/record, input cache locality |
-| Threshold | T, số leaf ước lượng, số tasks thực tế nếu đo ngoài hot path |
-| Pool | P, custom/common, số requests đồng thời |
-| Correctness | checksum hoặc đối chiếu baseline tuần tự, error tolerance |
-| Time | median/p95, throughput, số JVM forks/warmup/measurements |
-| CPU | utilization, throttling, context switches |
-| Memory | allocation, GC pauses, cache misses, bandwidth |
-| Stealing | queue/steal metrics chỉ như **chẩn đoán**, không xem là objective độc lập |
-| Môi trường | JDK, GC, heap, OS, CPU, cgroup limits, JVM flags |
-| Quyết định | vùng threshold có hiệu năng ổn định, fallback serial, ngày benchmark |
+| Workload | N, data distribution, cost/record, input cache locality |
+| Threshold | T, estimated leaf count, actual task count if measured outside hot path |
+| Pool | P, custom/common, number of concurrent requests |
+| Correctness | Checksum or sequential baseline comparison, error tolerance |
+| Time | Median/p95, throughput, number of JVM forks/warmup/measurements |
+| CPU | Utilization, throttling, context switches |
+| Memory | Allocation, GC pauses, cache misses, bandwidth |
+| Stealing | Queue/steal metrics as **diagnostics** only, not an independent objective |
+| Environment | JDK, GC, heap, OS, CPU, cgroup limits, JVM flags |
+| Decision | Stable high-performance threshold region, serial fallback, benchmark date |
 
-### 17.1. Dùng metrics của ForkJoinPool đúng cách
+### 17.1. Using ForkJoinPool Metrics Properly
 
-`ForkJoinPool.getStealCount()` cung cấp một ước lượng tổng số tasks được steal; `getQueuedTaskCount()` là ước lượng số task đang chờ trong queues; `getActiveThreadCount()`/`getRunningThreadCount()` là các metrics trạng thái. Chúng có giá trị để **chẩn đoán** thiếu việc, tranh chấp hay imbalance, nhưng không thể trực tiếp suy “steals càng nhiều càng tốt” hoặc “steals càng ít càng tốt”. Số đo có thể thay đổi khi threads xử lý song song và thường không phải ảnh chụp nhất quán tuyệt đối.
+`ForkJoinPool.getStealCount()` provides an estimate of total stolen tasks; `getQueuedTaskCount()` estimates tasks waiting in queues; `getActiveThreadCount()`/`getRunningThreadCount()` are status metrics. They are valuable for **diagnosing** underutilization, contention, or imbalance, yet you cannot directly conclude "more steals is better" or "fewer steals is better." Measurements shift while threads run concurrently and are generally not consistent point-in-time snapshots.
 
-Đừng gọi mọi method lấy metrics tại **mỗi leaf** trong timed benchmark. Hãy lấy snapshot ở mức coarse-grained hoặc dùng profiling riêng để tránh instrument overhead thay đổi threshold winner.
+Do not call every metrics method inside **every leaf** during timed benchmarks. Take coarse-grained snapshots or use separate profiling so instrumentation overhead does not pick the wrong threshold winner.
 
-### 17.2. False sharing và shared counters
+### 17.2. False Sharing and Shared Counters
 
-Nếu các tasks cùng cập nhật một `AtomicLong` cho từng phần tử, điểm nghẽn có thể chuyển từ leaf computation sang cache coherence và CAS contention. Hãy xử lý local trong mỗi leaf rồi combine kết quả; nếu cần telemetry, sampling/LongAdder có thể giảm contention nhưng vẫn có overhead. Đừng thêm counters rồi quy kết speedup giảm là do Fork/Join threshold đơn thuần.
+If tasks update a single `AtomicLong` per element, the bottleneck can shift from leaf computation to cache coherence and CAS contention. Accumulate locally within each leaf and combine afterward; if telemetry is needed, sampling or `LongAdder` reduces contention, though overhead remains. Do not add counters and then blame lower speedup purely on the Fork/Join threshold.
 
-## 18. Những lỗi tuning rất thường gặp
+## 18. Very Common Tuning Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn T=1 cho mọi thuật toán | Tạo gần một task mỗi item, overhead/GC cực cao | Đo granularity, tăng cutoff |
-| Chọn T=N/P và coi là tối ưu | Ít việc để steal, load imbalance | Thử k>1, đo skew |
-| Hard-code “threshold=1000 luôn nhanh” | Workload/hardware thay đổi | Benchmark theo input/cost/P |
-| Chia cả hai nửa bằng fork | Thêm queue work không cần thiết | Fork một nửa, compute nửa kia, join |
-| Threshold=0 với recursion không guard | Chia mãi trên range 1, stack overflow | Enforce T>=1, base case |
-| Chia theo index khi cost rất lệch | Stragglers | Weighted/cost-aware partitioning |
-| Dùng Atomic counters trong benchmark | Contention che mất hiệu ứng thật | Tách instrumentation khỏi timed path |
-| Chỉ đo lần chạy đầu | JIT/pool initialization bias | Warmup, nhiều iterations/forks |
-| Chỉ đo 1 N và 1 pool size | Không tổng quát | Matrix nhiều N, P, data distributions |
-| Bỏ baseline sequential | Song song có thể chậm hơn | So đo đường tuần tự trực tiếp |
-| Không consume result | JIT có thể đơn giản hóa | Validate checksum, Blackhole/volatile |
-| Chỉ nhìn median nhỏ hơn vài microseconds | Noise tạo winner giả | Đo phương sai/vùng ổn định |
-| Mỗi request tạo pool mới | Thread/resource churn | Reuse dedicated pool |
-| Dùng commonPool rồi đo dưới tải không kiểm soát | Nhiễu và contention | Isolate hoặc đo tải thật có ghi nhận |
-| Chặn I/O trong leaf | Worker starvation | Tách I/O, managedBlock nếu cần |
-| Không xử lý data races | Kết quả không đúng, khó debug | Immutable ranges/local accumulators |
-| Coi floating-point sum associative | T khác có thể cho kết quả khác | Reduction policy/tolerance |
-| Chỉ tính số phần tử | Không thấy cost variance | Cost model, profiles, weighted split |
-| Không đo GC/cache | Tệ hơn dù CPU leaf nhanh | Profiling và full-workload test |
-| Coi một lần đo JDK17 là kết luận cho mọi máy | Thiếu độ tin cậy | JMH và triển khai theo môi trường |
-
-## 19. Quy trình thực hành chọn threshold cho một workload thật
-
-### Bước 1 — định nghĩa correctness và dữ liệu
-
-Đặt test cases N=0, 1, 100, 10.000, 1.000.000 (nếu phù hợp), dữ liệu đồng nhất và dữ liệu lệch, input có nhiều giá trị biên, phân phối hiện tại của hệ thống. Xây baseline tuần tự, thêm checksum và kiểm tra overflow/precision.
-
-### Bước 2 — xác định đơn vị cost
+| Picking T=1 for every algorithm | Nearly one task per item, massive overhead/GC | Measure granularity, raise cutoff |
+| Picking T=N/P and calling it optimal | Little work to steal, load imbalance | Try k>1, measure skew |
+| Hard-coding "threshold=1000 is always fast" | Workload/hardware varies | Benchmark by input/cost/P |
+| Splitting both halves via fork | Unnecessary queue work | Fork one half, compute the other, join |
+| Threshold=0 with unguarded recursion | Infinite splitting on size-1 ranges, stack overflow | Enforce T>=1, base case |
+| Splitting by index under heavy cost skew | Stragglers | Weighted/cost-aware partitioning |
+| Putting Atomic counters in benchmarks | Contention masks real effects | Separate instrumentation from timed path |
+| Measuring only the first run | JIT/pool initialization bias | Warmup, multiple iterations/forks |
+| Measuring only 1 N and 1 pool size | Does not generalize | Matrix across multiple N, P, distributions |
+| Skipping sequential baseline | Parallel may actually be slower | Measure direct sequential path |
+| Not consuming results | JIT may optimize work away | Validate checksum, Blackhole/volatile |
+| Focusing on a median diff of a few microseconds | Noise picks fake winners | Measure variance / stable plateau |
+| Creating a new pool per request | Thread/resource churn | Reuse a dedicated pool |
+| Measuring commonPool under uncontrolled load | Noise and contention | Isolate or measure realistic load explicitly |
+| Blocking I/O in leaves | Worker starvation | Separate I/O, managedBlock if needed |
+| Ignoring data races | Wrong results, hard to debug | Immutable ranges / local accumulators |
+| Treating floating-point sum as associative | Different T yields different results | Reduction policy / tolerance |
+| Counting only element numbers | Misses cost variance | Cost model, profiles, weighted split |
+| Ignoring GC/cache | Worse overall despite fast leaf CPU | Profiling and full-workload tests |
+| Treating one JDK 17 run as truth for all hosts | Unreliable | JMH and per-environment verification |
+
+## 19. Practical Workflow for Picking Threshold on a Real Workload
+
+### Step 1 — Define Correctness and Data
+
+Build test cases for N=0, 1, 100, 10,000, 1,000,000 (as appropriate), uniform and skewed data, boundary values, and real system distributions. Build a sequential baseline with checksums and overflow/precision checks.
+
+### Step 2 — Identify the Unit of Cost
 
-Với sum một mảng, work unit là phần tử. Với parse documents, có thể là tổng bytes, số tokens, độ sâu cây hoặc các chỉ số proxy. Nếu work units không đồng đều, đo cost per partition và cân nhắc weighted split.
-
-### Bước 3 — thiết kế pool và phân chia đúng
+For summing an array, the work unit is an element. For parsing documents, it may be byte count, token count, tree depth, or proxy metrics. If work units are uneven, measure cost per partition and consider weighted splitting.
+
+### Step 3 — Design the Pool and Splitting Properly
 
-Chọn `RecursiveTask` hoặc `RecursiveAction`, đảm bảo base case tiến tới leaf, một child fork một child compute, return/join có cấu trúc; không dùng mutable shared state thiếu synchronization. Chọn custom pool với P có giới hạn trong test.
+Choose `RecursiveTask` or `RecursiveAction`, ensure the base case terminates at leaves, fork one child and compute the other, structure returns/joins cleanly, and avoid unsynchronized mutable shared state. Use a custom pool with bounded `P` during tests.
 
-### Bước 4 — chọn candidate thresholds
+### Step 4 — Pick Candidate Thresholds
 
-Dùng heuristic `ceil(N/(P*k))` với k=2..8 như điểm khởi đầu, kết hợp minimum useful work. Thử dải cấp số nhân quanh vùng này, có cả `T>=N` và baseline tuần tự; không bỏ trường hợp không fork.
+Use the `ceil(N/(P*k))` heuristic with k=2..8 as a starting point, combined with minimum useful work. Sweep exponentially around that region, including `T>=N` and the sequential baseline; never omit the non-forking case.
 
-### Bước 5 — benchmark có kiểm soát
+### Step 5 — Benchmark Under Control
 
-Warm up, đo nhiều iterations, consume result, so correctness, tránh load phụ, ghi GC/CPU/JDK/OS. Đừng chỉ nhìn một số nanoTime. Với production, dùng JMH và full application benchmark.
+Warm up, run multiple iterations, consume results, verify correctness, avoid background load, and record GC/CPU/JDK/OS. Never rely on a single `nanoTime`. For production, use JMH and full application benchmarks.
 
-### Bước 6 — đọc nguyên nhân
+### Step 6 — Diagnose Root Causes
 
-Nếu T thấp tạo task count rất cao, allocation/GC lớn: tăng T. Nếu T cao có ít leaf hơn P, workers idle và critical path dài: giảm T hoặc chia theo cost. Nếu mọi T tương đương, ưu tiên đơn giản và ít overhead; nếu sequential thắng, không fork cho input này.
+If low `T` yields huge task counts and high allocation/GC: increase `T`. If high `T` yields fewer leaves than `P`, idle workers, and long critical paths: lower `T` or split by cost. If all `T` values perform similarly, prefer simplicity and lower overhead; if sequential wins, do not fork for that input.
 
-### Bước 7 — chọn chính sách thay vì hằng số mù
+### Step 7 — Adopt a Policy Rather Than a Blind Constant
 
-Chính sách có thể là:
-- Với `N < smallInputCutoff`, chạy tuần tự.
-- Với N lớn và cost đều, chọn threshold từ bảng đo theo N/P.
-- Với cost khác biệt, dùng estimated work units hoặc weighted partitioning.
-- Với resource contention/cgroup, giới hạn P và đặt trần số outstanding tasks.
-- Ghi lại giả định, monitor performance drift và benchmark lại khi JVM/hardware/input đổi.
+A policy might state:
+- For `N < smallInputCutoff`, run sequentially.
+- For large `N` and uniform cost, select threshold from a measured table by `N/P`.
+- For variable cost, use estimated work units or weighted partitioning.
+- Under resource contention/cgroups, limit `P` and cap outstanding tasks.
+- Document assumptions, monitor performance drift, and re-benchmark when JVM/hardware/input changes.
 
-### Bước 8 — regression và deployment
+### Step 8 — Regression Testing and Deployment
 
-Đảm bảo output vẫn đúng, memory/GC không tăng bất thường, p95/p99 của request không xấu đi và application không starvation khi nhiều workloads cùng chạy. Không chỉ triển khai vì một microbenchmark tối ưu vài phần trăm trên máy dev.
+Confirm outputs stay accurate, memory/GC do not spike abnormally, request p95/p99 latency does not regress, and the application does not starve under concurrent workloads. Never deploy purely based on a few percent gain in a dev-machine microbenchmark.
 
-## 20. Checklist code review
+## 20. Code Review Checklist
 
-1. Base case có `threshold>=1` và xử lý range 0/1 không?
-2. Split có bảo đảm `lo<=mid<=hi` và hai child tiến tới nhỏ hơn?
-3. Có dùng `mid = lo + (hi-lo)/2` tránh overflow?
-4. Leaf work có độc lập hoặc đồng bộ hóa đúng không?
-5. Có fork một child rồi compute child còn lại?
-6. Có join mọi child đã fork, propagate exception đúng?
-7. Có tính đúng khi N nhỏ hơn T và khi T>=N?
-8. Có checksum/baseline tuần tự cho mọi candidate threshold?
-9. Phép merge có associative/commutative đủ cho business semantics?
-10. Floating-point precision có được kiểm soát?
-11. Có tránh contention/Atomic counters trong timed hot path?
-12. Có xác định cost thực tế của mỗi phần tử/leaf không?
-13. Nếu cost skew, có tránh split theo count một cách ngây thơ?
-14. Có tránh cost estimator đắt hơn lợi ích của weighted splitting?
-15. Có xét GC/allocation từ số tasks tăng?
-16. Có xét cache locality/false sharing?
-17. Có phân biệt CPU-bound và memory-bandwidth-bound?
-18. Có tránh blocking I/O trên worker threads?
-19. Pool size P có phản ánh deployment CPU/quotas không?
-20. Custom pool có được reuse và shutdown đúng ownership?
-21. Có so sánh với đường chạy tuần tự trực tiếp, không chỉ một root task?
-22. Benchmark có warmup, đo nhiều lượt và consume result?
-23. Có ghi lại JDK/CPU/GC/heap/OS/input/P?
-24. Có test nhiều N và nhiều cost/element?
-25. Có đo variation, không chỉ min của một lần?
-26. Có dùng JMH khi cần kết luận production?
-27. Có xét throughput và p95/p99 latency dưới concurrent requests?
-28. Có đo steals/queues như metrics chẩn đoán thay vì chỉ tiêu?
-29. Có tránh hard-code threshold không nguồn gốc?
-30. Có benchmark lại khi hardware/JVM/workload thay đổi?
+1. Does the base case enforce `threshold>=1` and handle size 0/1?
+2. Does splitting guarantee `lo<=mid<=hi` and strictly smaller children?
+3. Is `mid = lo + (hi-lo)/2` used to prevent overflow?
+4. Is leaf work independent or properly synchronized?
+5. Does it fork one child and compute the other?
+6. Are all forked children joined and exceptions propagated properly?
+7. Is it correct when `N < T` and when `T >= N`?
+8. Is there a checksum/sequential baseline for every candidate threshold?
+9. Is the merge operation associative/commutative enough for business semantics?
+10. Is floating-point precision controlled?
+11. Are contention and Atomic counters avoided on the timed hot path?
+12. Has the real cost of each element/leaf been identified?
+13. If costs are skewed, are naive count-based splits avoided?
+14. Are cost estimators more expensive than weighted splitting's benefit avoided?
+15. Have GC and allocations from higher task counts been evaluated?
+16. Have cache locality and false sharing been considered?
+17. Are CPU-bound vs. memory-bandwidth-bound workloads distinguished?
+18. Is blocking I/O avoided on worker threads?
+19. Does pool size `P` reflect deployment CPUs and quotas?
+20. Is a custom pool reused and shut down by its owner?
+21. Has it been compared against a direct sequential loop, not just a single root task?
+22. Do benchmarks include warmup, multiple iterations, and result consumption?
+23. Are JDK/CPU/GC/heap/OS/input/`P` documented?
+24. Have multiple `N` and cost/element levels been tested?
+25. Is variance measured, rather than only a single run's minimum?
+26. Is JMH used for production-level conclusions?
+27. Are throughput and p95/p99 latency evaluated under concurrent requests?
+28. Are steals/queues used as diagnostic metrics rather than targets?
+29. Are unsubstantiated hard-coded thresholds avoided?
+30. Are benchmarks re-run when hardware, JVM, or workloads change?
 
-## 21. Câu hỏi ôn tập kèm đáp án
+## 21. Review Questions with Answers
 
-**Câu 1.** Threshold trong `RecursiveTask` có nghĩa gì?  
-**Đáp án:** Điều kiện dừng chia; khi work đủ nhỏ thì xử lý tuần tự trong leaf.
+**Q1.** What does `threshold` mean in `RecursiveTask`?  
+**Answer:** The condition to stop splitting; when work is small enough, process sequentially in a leaf.
 
-**Câu 2.** T nhỏ luôn nhanh hơn?  
-**Đáp án:** Không, task overhead/GC/stealing có thể vượt useful work.
+**Q2.** Is a smaller `T` always faster?  
+**Answer:** No, task overhead/GC/stealing can exceed useful work.
 
-**Câu 3.** T lớn luôn nhanh hơn vì ít tasks?  
-**Đáp án:** Không, có thể thiếu parallelism và tạo stragglers.
+**Q3.** Is a larger `T` always faster because there are fewer tasks?  
+**Answer:** No, it can starve parallelism and create stragglers.
 
-**Câu 4.** Vì sao không có ngưỡng “chuẩn Java 7”?  
-**Đáp án:** Cost/element, pool size, data distribution, hardware và JIT khác nhau.
+**Q4.** Why is there no "standard Java 7 threshold"?  
+**Answer:** Per-element cost, pool size, data distribution, hardware, and JIT vary.
 
-**Câu 5.** N=16.384, T=64 theo chia đôi tạo bao nhiêu leaf trong demo?  
-**Đáp án:** 256, với thuật toán chia đều cụ thể.
+**Q5.** With `N=16,384` and `T=64`, how many leaves does binary splitting create in the demo?  
+**Answer:** 256, with that specific uniform splitting algorithm.
 
-**Câu 6.** P=4, k=4, N=100.000 cho heuristic T bao nhiêu?  
-**Đáp án:** 6.250, chỉ là điểm thí nghiệm.
+**Q6.** With `P=4`, `k=4`, `N=100,000`, what heuristic `T` is produced?  
+**Answer:** 6,250, purely as an experimental starting point.
 
-**Câu 7.** `N/T` có luôn đúng số leaf?  
-**Đáp án:** Không; đây là ước lượng khi chia đều.
+**Q7.** Is `N/T` always the exact leaf count?  
+**Answer:** No; it is an estimate under uniform splitting.
 
-**Câu 8.** Vì sao fork một child và compute một child?  
-**Đáp án:** Worker hiện tại vẫn làm việc thay vì queue cả hai rồi chờ; có thể giảm overhead.
+**Q8.** Why fork one child and compute the other?  
+**Answer:** The current worker stays busy instead of queuing both and waiting; this can reduce overhead.
 
-**Câu 9.** Vì sao không dùng `AtomicInteger` ở mỗi leaf khi benchmark?  
-**Đáp án:** Contention và allocation/instrumentation làm lệch thời gian.
+**Q9.** Why avoid `AtomicInteger` in every leaf during benchmarks?  
+**Answer:** Contention and allocation/instrumentation skew timing.
 
-**Câu 10.** Cost/element không đồng đều thì sao?  
-**Đáp án:** Dùng cost-aware split/weighted work units nếu lợi ích vượt overhead của estimator.
+**Q10.** What if per-element cost is uneven?  
+**Answer:** Use cost-aware splitting / weighted work units if the gain outweighs estimator overhead.
 
-**Câu 11.** 4 phần tử nhẹ và 4 nặng, split midpoint cân cost không?  
-**Đáp án:** Không; ví dụ tạo 4/128 work units, weighted split tạo 68/64.
+**Q11.** With 4 light elements and 4 heavy ones, does a midpoint split balance cost?  
+**Answer:** No; the example yields 4/128 work units, whereas weighted splitting yields 68/64.
 
-**Câu 12.** Vì sao benchmark phải có baseline tuần tự?  
-**Đáp án:** Để phát hiện input quá nhỏ hoặc memory-bound khiến Fork/Join chậm hơn for loop.
+**Q12.** Why must a benchmark include a sequential baseline?  
+**Answer:** To catch small or memory-bound inputs where Fork/Join is slower than a `for` loop.
 
-**Câu 13.** Chạy năm lần và median có đảm bảo kết quả đáng tin production?  
-**Đáp án:** Không; cần nhiều forks, warmup, môi trường/đầu vào đại diện; dùng JMH.
+**Q13.** Do five runs and a median guarantee production-reliable results?  
+**Answer:** No; multiple forks, warmup, and representative environments/inputs are needed; use JMH.
 
-**Câu 14.** Thay threshold có đổi output `double` không?  
-**Đáp án:** Có thể, vì phép cộng floating-point không kết hợp chính xác.
+**Q14.** Can changing threshold alter `double` output?  
+**Answer:** Yes, because floating-point addition is not strictly associative.
 
-**Câu 15.** `getStealCount()` tăng có luôn là tốt?  
-**Đáp án:** Không; nhiều steals có thể là dư việc hoặc overhead cao.
+**Q15.** Is a rising `getStealCount()` always good?  
+**Answer:** No; many steals can indicate overly fine tasks or high overhead.
 
-**Câu 16.** `Runtime.availableProcessors()` có chắc bằng số workers hữu dụng?  
-**Đáp án:** Không; containers, hyperthreads và workloads khác ảnh hưởng.
+**Q16.** Does `Runtime.availableProcessors()` always equal usable workers?  
+**Answer:** No; containers, hyperthreads, and other workloads affect availability.
 
-**Câu 17.** Vì sao `System.nanoTime` được dùng đo?  
-**Đáp án:** Đo duration giữa hai mốc, tránh trộn thời gian tường có thể thay đổi.
+**Q17.** Why use `System.nanoTime` for measurements?  
+**Answer:** It measures elapsed duration between two points, avoiding wall-clock time shifts.
 
-**Câu 18.** Blocking I/O trong leaf xử lý bằng giảm T?  
-**Đáp án:** Không; cần thiết kế concurrency/I/O đúng hoặc `managedBlock` khi phù hợp.
+**Q18.** Can blocking I/O in leaves be fixed by lowering `T`?  
+**Answer:** No; proper concurrency/I/O design or `managedBlock` (when appropriate) is needed.
 
-**Câu 19.** Khi T>=N, có nghĩa benchmark đúng bằng tuần tự trực tiếp?  
-**Đáp án:** Không, vẫn có chi phí pool invoke/root task.
+**Q19.** When `T >= N`, is benchmark timing identical to direct sequential execution?  
+**Answer:** No, there is still pool invoke / root task overhead.
 
-**Câu 20.** Khi nào nên chọn serial fallback?  
-**Đáp án:** Work quá nhỏ, chi phí task không bù, hoặc kết quả đo cho thấy tuần tự tốt hơn.
+**Q20.** When should serial fallback be chosen?  
+**Answer:** When work is too small, task cost isn't offset, or measurements show sequential performs better.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài A — Kiểm chứng số tasks
+### Exercise A — Verify Task Counts
 
-Chạy `ThresholdTreeShapeDemo` với thresholds 2, 32, 512 và N=16.384. Tính trước số leaf/splits rồi đối chiếu.
+Run `ThresholdTreeShapeDemo` with thresholds 2, 32, 512 and `N=16,384`. Calculate leaves/splits in advance and compare.
 
-### Bài B — Thử T khác với sum
+### Exercise B — Try Different T Values with Sum
 
-Chạy `RangeSumForkJoinDemo`, thay 4096 bằng 256 và 16.384. Mỗi lần phải giữ `sumMatches=true`; đối chiếu số leaves. Không dùng AtomicInteger leaf counter để kết luận tốc độ.
+Run `RangeSumForkJoinDemo`, replacing 4096 with 256 and 16,384. `sumMatches=true` must hold every time; compare leaf counts. Do not use the `AtomicInteger` leaf counter to infer speed.
 
-### Bài C — Heuristic song song
+### Exercise C — Parallelism Heuristic
 
-Chạy `ThresholdSizingHeuristicDemo` với P=2,4,8, k=2,4,8. Quan sát số leaf; giải thích vì sao đây chưa phải lựa chọn tối ưu.
+Run `ThresholdSizingHeuristicDemo` with `P=2,4,8` and `k=2,4,8`. Observe leaf counts; explain why this is not yet an optimal choice.
 
-### Bài D — Weighted split
+### Exercise D — Weighted Split
 
-Chạy `WeightedWorkThresholdDemo`, đổi trọng số 32 thành 4 và 256. So sánh work chia theo count midpoint và theo prefix cost; phân tích khi nào estimator đáng tiền.
+Run `WeightedWorkThresholdDemo`, changing weight 32 to 4 and 256. Compare work split by midpoint count vs. prefix cost; analyze when an estimator pays off.
 
-### Bài E — Chi phí rẻ vs đắt
+### Exercise E — Cheap vs. Expensive Cost
 
-Chạy `AdaptiveThresholdPolicyDemo`, thay estimatedCostPerItem=2,20,200. Giải thích vì sao threshold theo phần tử có thể giảm khi work mỗi item tăng.
+Run `AdaptiveThresholdPolicyDemo`, changing `estimatedCostPerItem=2,20,200`. Explain why element-based threshold can drop as per-item work increases.
 
-### Bài F — Benchmark theo dữ liệu thật
+### Exercise F — Benchmark on Real Data
 
-Chạy `ThresholdMeasurementDemo` ba lần; ghi lại median và fastestObservedThreshold cho rounds 0 và 24. Đánh dấu các kết quả khác nhau là **noise/distribution effects**, không tự sửa thuật toán vì một lần thay winner.
+Run `ThresholdMeasurementDemo` three times; record medians and `fastestObservedThreshold` for rounds 0 and 24. Note differing winners as **noise/distribution effects** instead of altering the algorithm over one run.
 
-### Bài G — So với baseline tuần tự
+### Exercise G — Compare Against Sequential Baseline
 
-Mở rộng `ThresholdMeasurementDemo` để đo `sequential(data,rounds)` trong cùng điều kiện warmup/measurement, rồi tính speedup. Cân nhắc chi phí pool.invoke ở ngưỡng T>=N.
+Extend `ThresholdMeasurementDemo` to measure `sequential(data,rounds)` under the same warmup/measurement setup, then compute speedup. Account for `pool.invoke` cost when `T >= N`.
 
-### Bài H — JMH
+### Exercise H — JMH
 
-Tạo dự án benchmark riêng có JMH, `@Param` cho ngưỡng và `@Fork` nhiều JVM. So kết quả với harness đơn giản và giải thích JIT/pool/GC bias.
+Create a separate JMH benchmark project with `@Param` for threshold and `@Fork` across multiple JVMs. Compare results against the simple harness and explain JIT/pool/GC biases.
 
-### Bài I — Floating-point correctness
+### Exercise I — Floating-Point Correctness
 
-Chạy `FloatingPointOrderDemo`. Giải thích vì sao threshold2=0.0 và threshold4=1.0; đề xuất contract kiểm tra sai số phù hợp.
+Run `FloatingPointOrderDemo`. Explain why `threshold2=0.0` and `threshold4=1.0`; propose an appropriate error-tolerance check contract.
 
-### Bài J — Memory bandwidth
+### Exercise J — Memory Bandwidth
 
-Thay công việc giả lập trong `ThresholdMeasurementDemo` bằng vòng chỉ đọc/cộng `long[]` rất lớn và thử nhiều P. Quan sát liệu thêm workers có bão hòa bandwidth.
+Replace the simulated work in `ThresholdMeasurementDemo` with a loop just reading/summing a huge `long[]` and test multiple `P` values. Observe whether adding workers saturates bandwidth.
 
-### Bài K — Production scenario
+### Exercise K — Production Scenario
 
-Thiết kế một bộ xử lý hàng triệu records có chi phí parse lệch: đặt telemetry, cost estimation, thresholds theo nhóm input, fallback serial và p95/p99 evaluation.
+Design a processor for millions of records with skewed parsing cost: add telemetry, cost estimation, per-input-group thresholds, serial fallback, and p95/p99 evaluation.
 
-### Bài L — Regression test
+### Exercise L — Regression Tests
 
-Viết test cho N=0,1,2,threshold=1,threshold>=N; xác minh task không recursion vô hạn, không bỏ sót, không trùng ranges, và exceptions được propagate.
+Write tests for `N=0,1,2`, `threshold=1`, `threshold>=N`; verify no infinite recursion, no dropped elements, no overlapping ranges, and proper exception propagation.
 
-## 23. Tài liệu Java chính thức và công cụ đo
+## 23. Official Java Documentation and Measurement Tools
 
-- [Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work stealing, parallelism, pool lifecycle và diagnostic counters.
+- [Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work stealing, parallelism, pool lifecycle, and diagnostic counters.
 - [Java SE 17 — ForkJoinTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): fork, join, invoke, computation design.
-- [Java SE 17 — RecursiveTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): return result và split/merge.
-- [Java SE 17 — RecursiveAction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveAction.html): task không trả result.
-- [Java SE 17 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): phối hợp blocking khi cần.
-- [Java SE 17 — Runtime.availableProcessors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): processors estimate.
-- [Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): thời gian monotonic để đo elapsed.
-- [OpenJDK — JMH](https://openjdk.org/projects/code-tools/jmh/): framework đo microbenchmark cho JVM.
+- [Java SE 17 — RecursiveTask](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveTask.html): return results and split/merge.
+- [Java SE 17 — RecursiveAction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/RecursiveAction.html): tasks without return values.
+- [Java SE 17 — ForkJoinPool.ManagedBlocker](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html): coordinating blocking when needed.
+- [Java SE 17 — Runtime.availableProcessors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): processor estimate.
+- [Java SE 17 — System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic clock for elapsed measurement.
+- [OpenJDK — JMH](https://openjdk.org/projects/code-tools/jmh/): microbenchmarking framework for the JVM.
 
-**Kết luận:** Chọn threshold Fork/Join là bài toán **định lượng giữa useful work và task overhead**, không phải chọn một số phần tử tùy ý. Trước hết bảo đảm thuật toán đúng và task tree tiến tới base case; sau đó ước lượng cost/leaf, đảm bảo đủ jobs cho P workers nhưng không quá nhiều; đo nhiều threshold, kích thước input và workloads với baseline tuần tự và warmup đầy đủ. Nếu cost lệch, cân nhắc weighted split; nếu work quá nhỏ hoặc memory-bound, đừng ngại chạy tuần tự. Chỉ công bố “ngưỡng tốt” cùng điều kiện benchmark và tái kiểm chứng khi môi trường triển khai thay đổi.
+**Conclusion:** Choosing a Fork/Join threshold is a **quantitative trade-off between useful work and task overhead**, not picking an arbitrary element count. First ensure algorithm correctness and that the task tree progresses to the base case; then estimate cost/leaf to supply enough jobs for `P` workers without creating too many; measure multiple thresholds, input sizes, and workloads against a sequential baseline with proper warmup. If cost is skewed, consider weighted splitting; if work is too small or memory-bound, do not hesitate to run sequentially. Only publish a "good threshold" alongside its benchmark conditions and re-verify whenever the deployment environment changes.

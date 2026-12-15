@@ -1,115 +1,115 @@
-# Vòng đời `StructuredTaskScope` trong `try-with-resources`
+# `StructuredTaskScope` Lifecycle in `try-with-resources`
 
-## 1. Mục tiêu bài học và trạng thái theo phiên bản
+## 1. Lesson Objectives and Version Status
 
-`StructuredTaskScope` là API của **Structured Concurrency**, một cách tổ chức nhiều tác vụ đồng thời thành **một đơn vị công việc có vòng đời rõ ràng**. Thay vì để các `Future` hoặc thread con sống ngoài phạm vi của hàm gọi, scope quản lý việc tạo subtasks, chờ kết quả, xử lý thất bại và kết thúc các subtasks trước khi rời phạm vi.
+`StructuredTaskScope` is the API for **Structured Concurrency**, a way to organize multiple concurrent tasks into **a single unit of work with a well-defined lifecycle**. Instead of letting `Future`s or child threads outlive the calling method, the scope manages subtask creation, waiting for results, failure handling, and terminating subtasks before leaving the scope.
 
-Bài này thuộc chương **Structured Concurrency** trong module **JAVA_VERSION_JAVA24**. Đề bài cụ thể là **vòng đời của `StructuredTaskScope` trong `try-with-resources`**: tạo scope, `fork`, `join`, xử lý kết quả, `shutdown` và `close`, kể cả các đường đi lỗi, hủy, timeout và interrupt.
+This lesson belongs to the **Structured Concurrency** chapter in the **JAVA_VERSION_JAVA24** module. The specific topic is **the lifecycle of `StructuredTaskScope` in `try-with-resources`**: creating a scope, `fork`, `join`, handling results, `shutdown`, and `close`, including failure, cancellation, timeout, and interrupt paths.
 
-> **Quan trọng khi dùng kiến thức hiện nay (29/11/2026):** `StructuredTaskScope` trong **JDK 24 là preview lần thứ tư theo JEP 499**. Từ **JDK 25**, API thay đổi lớn: dùng `StructuredTaskScope.open(...)` và chính sách `Joiner` thay cho các constructor/`ShutdownOnFailure`/`ShutdownOnSuccess` của Java 24. **JDK 27 vẫn là preview lần bảy (JEP 533)**. **JEP 543 đã được tích hợp vào mã nguồn JDK 28** để chuẩn hóa API, nhưng **JDK 28 chưa phát hành GA** vào ngày viết bài. Do vậy, cú pháp Java 24 dưới đây được giữ nhằm **hiểu, kiểm thử và di trú đúng mã Java 24**, không phải mẫu để chép nguyên vào dự án mới nhắm JDK 27/28.
+> **Important when applying this knowledge today (29/11/2026):** `StructuredTaskScope` in **JDK 24 is the fourth preview under JEP 499**. Starting in **JDK 25**, the API changed significantly: `StructuredTaskScope.open(...)` and `Joiner` policies replace Java 24's constructors/`ShutdownOnFailure`/`ShutdownOnSuccess`. **JDK 27 is still the seventh preview (JEP 533)**. **JEP 543 has been integrated into the JDK 28 source tree** to finalize the API, but **JDK 28 has not reached GA** as of this writing. Therefore, the Java 24 syntax below is preserved to **understand, test, and migrate Java 24 code properly**, not as a template to copy verbatim into new projects targeting JDK 27/28.
 
-| JDK | Trạng thái Structured Concurrency | Cách mở scope chủ đạo |
+| JDK | Structured Concurrency Status | Primary Way to Open a Scope |
 | --- | --- | --- |
-| Java 19–20 | Incubator — JEP 428/437 | API incubator, chỉ dùng để đối chiếu lịch sử |
-| Java 21–23 | Preview 1–3 — JEP 453/462/480 | Dạng `new StructuredTaskScope...` |
-| **Java 24** | **Preview lần 4 — JEP 499** | **`new StructuredTaskScope<>()` hoặc `new StructuredTaskScope.ShutdownOnFailure()`**, cần `--enable-preview` |
-| Java 25 | Preview lần 5 — JEP 505; **thiết kế API thay đổi** | `StructuredTaskScope.open(...)`, `Joiner` |
-| Java 26 | Preview lần 6 — JEP 525 | `open(...)`, `Joiner` có chỉnh sửa chữ ký |
-| **Java 27** | **Preview lần 7 — JEP 533** | `open(...)`; vẫn cần `--enable-preview` |
-| **Java 28 (đang phát triển)** | **JEP 543 đã integrated, dự kiến chuẩn hóa**; chưa có GA tính tới 29/11/2026 | Theo API JDK 27, nhưng chỉ nên đánh giá qua JDK 28 EA và kiểm tra khi GA |
+| Java 19–20 | Incubator — JEP 428/437 | Incubator API, for historical reference only |
+| Java 21–23 | Preview 1–3 — JEP 453/462/480 | `new StructuredTaskScope...` form |
+| **Java 24** | **Fourth Preview — JEP 499** | **`new StructuredTaskScope<>()` or `new StructuredTaskScope.ShutdownOnFailure()`**, requires `--enable-preview` |
+| Java 25 | Fifth Preview — JEP 505; **API design changed** | `StructuredTaskScope.open(...)`, `Joiner` |
+| Java 26 | Sixth Preview — JEP 525 | `open(...)`, `Joiner` with signature refinements |
+| **Java 27** | **Seventh Preview — JEP 533** | `open(...)`; still requires `--enable-preview` |
+| **Java 28 (in development)** | **JEP 543 integrated, targeted for finalization**; not GA as of 29/11/2026 | Follows JDK 27 API, but should only be evaluated via JDK 28 EA and verified at GA |
 
-Những **nguyên tắc** như cha–con, `fork → join → close`, giới hạn thời gian tồn tại của subtask và cancellation hợp tác vẫn hữu ích lâu dài. **Không đồng nhất những nguyên tắc ấy với chữ ký Java 24 đã bị thay thế trong các JDK sau.**
+**Principles** such as parent–child structure, `fork → join → close`, bounding subtask lifetimes, and cooperative cancellation remain useful long-term. **Do not equate those principles with Java 24 signatures that were replaced in later JDKs.**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ai là **owner thread**, một scope được mở/đóng khi nào và vì sao `close()` là “ranh giới an toàn” chứ không chỉ giải phóng một đối tượng.
-2. Phân biệt `fork`, `join`, `joinUntil`, `shutdown` và `close`; hiểu khi nào có thể đọc `Subtask.get()` hoặc `Subtask.exception()`.
-3. Sử dụng `try-with-resources` đúng với ba chính sách trong **Java 24**: scope thường, `ShutdownOnFailure` và `ShutdownOnSuccess`.
-4. Chẩn đoán việc quên `join`, gọi từ thread không sở hữu, timeout, interrupt, subtask không đáp ứng hủy và lồng scope sai cấu trúc.
-5. Chuyển sang cách viết mới theo Javadoc **Java 25–27**, đồng thời đánh giá JEP 543 cho Java 28 thay vì dựa vào ví dụ preview cũ.
+1. Explain who the **owner thread** is, when a scope is opened/closed, and why `close()` is a "safety boundary" rather than merely freeing an object.
+2. Distinguish `fork`, `join`, `joinUntil`, `shutdown`, and `close`; understand when `Subtask.get()` or `Subtask.exception()` may be read.
+3. Use `try-with-resources` properly with the three policies in **Java 24**: the plain scope, `ShutdownOnFailure`, and `ShutdownOnSuccess`.
+4. Diagnose forgotten `join`, calls from a non-owner thread, timeouts, interrupts, subtasks unresponsive to cancellation, and improperly nested scopes.
+5. Transition to the new style per **Java 25–27** Javadocs, while evaluating JEP 543 for Java 28 rather than relying on old preview examples.
 
-Nguồn chính: [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499), [Oracle JDK 24 — Structured Concurrency](https://docs.oracle.com/en/java/javase/24/core/structured-concurrency.html), [Javadoc JDK 24 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+Primary sources: [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499), [Oracle JDK 24 — Structured Concurrency](https://docs.oracle.com/en/java/javase/24/core/structured-concurrency.html), [JDK 24 Javadoc — StructuredTaskScope](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-## 2. Vì sao một task scope cần có vòng đời hữu hạn?
+## 2. Why Does a Task Scope Need a Bounded Lifecycle?
 
-Giả sử một request phải truy vấn hai dịch vụ song song rồi ghép kết quả:
+Suppose a request must query two services in parallel and combine their results:
 
 ```text
 Request (owner)
-  ├─ Subtask A: tải thông tin khách hàng
-  └─ Subtask B: tải quyền truy cập
+  ├─ Subtask A: load customer info
+  └─ Subtask B: load access permissions
        ↓
-    Tập hợp kết quả
+    Aggregate results
        ↓
-    Trả response
+    Return response
 ```
 
-Nếu tự khởi tạo thread hoặc `CompletableFuture` mà không quản lý đủ đường đi ngoại lệ, request có thể đã kết thúc nhưng A/B vẫn chạy, hoặc A lỗi mà B tiếp tục tiêu tốn tài nguyên vô ích. Structured Concurrency đề xuất **cấu trúc cây**: subtasks thuộc về một scope do owner mở ra, và owner chỉ có thể rời scope sau khi các thread con đã kết thúc.
+If you manually spawn threads or `CompletableFuture`s without handling every exception path, the request might finish while A/B keep running, or A might fail while B continues wasting resources. Structured Concurrency introduces a **tree structure**: subtasks belong to a scope opened by an owner, and the owner can only exit the scope after its child threads have terminated.
 
 ```mermaid
 flowchart TD
-    A[Owner mở scope trong try-with-resources] --> B[scope.fork A]
+    A[Owner opens scope in try-with-resources] --> B[scope.fork A]
     B --> C[scope.fork B]
-    C --> D[scope.join hoặc joinUntil]
-    D --> E{Kết quả và chính sách}
-    E -->|Đủ thành công| F[Owner đọc Subtask.get]
-    E -->|Lỗi, timeout hoặc interrupt| G[Xử lý lỗi / hủy]
-    F --> H[Tự động scope.close]
+    C --> D[scope.join or joinUntil]
+    D --> E{Result and policy}
+    E -->|Sufficient success| F[Owner reads Subtask.get]
+    E -->|Error, timeout, or interrupt| G[Handle error / cancellation]
+    F --> H[Automatic scope.close]
     G --> H
-    H --> I[Ngắt subtasks chưa xong và CHỜ thread con chấm dứt]
-    I --> J[Owner đi tiếp ngoài try]
+    H --> I[Interrupt unfinished subtasks and WAIT for child threads to terminate]
+    I --> J[Owner continues outside try]
 ```
 
-Sơ đồ biểu diễn **cấu trúc vòng đời**, không phải thứ tự kết thúc thực tế. A và B thực thi đồng thời; chính sách `ShutdownOnFailure` hoặc `ShutdownOnSuccess` có thể cho `join` thức dậy **trước khi tất cả subtasks thực sự dừng**, nhưng **`close` vẫn chờ** các thread còn lại kết thúc.
+This diagram illustrates the **lifecycle structure**, not the actual completion order. A and B execute concurrently; `ShutdownOnFailure` or `ShutdownOnSuccess` policies may let `join` wake up **before all subtasks actually stop**, yet **`close` still waits** for remaining threads to terminate.
 
-### 2.1. Owner thread là gì?
+### 2.1. What Is the Owner Thread?
 
-**Owner** là thread gọi constructor tạo `StructuredTaskScope` trên JDK 24. Tùy constructor, mặc định mỗi lần `fork(Callable)` bắt đầu **một virtual thread** riêng. `fork` trả về một `StructuredTaskScope.Subtask<T>`, tức handle theo dõi kết quả của subtask; nó **không** phải `Future` và không đồng nghĩa với `Thread`.
+The **owner** is the thread that calls the constructor creating the `StructuredTaskScope` on JDK 24. Depending on the constructor, each `fork(Callable)` starts **a dedicated virtual thread** by default. `fork` returns a `StructuredTaskScope.Subtask<T>`, a handle for tracking the subtask's result; it is **not** a `Future` and not synonymous with `Thread`.
 
-Javadoc JDK 24 áp đặt quy tắc **owner-only** cho `join`/`joinUntil` và `close`. Riêng `fork` và `shutdown` có thể được gọi bởi **owner hoặc một thread nằm trong scope (kể cả scope con)**, với những kiểm tra về cấu trúc và scoped-value bindings. Thread hoàn toàn ở ngoài cấu trúc này không được thao tác với scope. Không chuyền scope ra một thread tùy ý để gọi `join()` hoặc `close()`; việc đó gây `WrongThreadException`. Các subtasks có thể tự mở **scope con** trong thread của mình; đây là một phần của cấu trúc cha–con hợp lệ.
+The JDK 24 Javadoc enforces an **owner-only** rule for `join`/`joinUntil` and `close`. However, `fork` and `shutdown` can be called by **the owner or a thread contained within the scope (including child scopes)**, subject to structural and scoped-value binding checks. Threads completely outside this hierarchy must not interact with the scope. Do not pass a scope to an arbitrary thread to call `join()` or `close()`; doing so throws `WrongThreadException`. Subtasks may open their own **child scopes** on their own threads; this is part of a valid parent–child structure.
 
-### 2.2. Vì sao phải dùng `try-with-resources`?
+### 2.2. Why Must `try-with-resources` Be Used?
 
-`StructuredTaskScope` thực hiện `AutoCloseable`. Khi viết:
+`StructuredTaskScope` implements `AutoCloseable`. When you write:
 
 ```java
 try (var scope = new StructuredTaskScope<Object>()) {
-    // fork, join, đọc kết quả
-} // Java tự gọi scope.close() kể cả khi khối try ném ngoại lệ
+    // fork, join, read results
+} // Java automatically calls scope.close() even if the try block throws an exception
 ```
 
-JVM thực hiện `close()` trên cả **đường bình thường** lẫn **đường bất thường** (ví dụ lỗi khi tạo tác vụ, exception từ code xử lý kết quả, hoặc owner bị interrupt). Đây là cơ chế bảo đảm các tác vụ con không đơn giản bị bỏ lại sau khi request cha rời phạm vi. Tuy nhiên, **`close` có thể chờ rất lâu** nếu subtask không chịu kết thúc khi bị interrupt.
+The JVM executes `close()` on both the **normal path** and **abnormal paths** (e.g., an error when creating tasks, an exception from result-processing code, or the owner being interrupted). This ensures child tasks are not simply left behind after the parent request exits the scope. However, **`close` can wait for a very long time** if a subtask refuses to terminate when interrupted.
 
-## 3. Vòng đời Java 24: `open → fork → join → results → close`
+## 3. Java 24 Lifecycle: `open → fork → join → results → close`
 
-### 3.1. Các hành động và điều kiện hợp lệ
+### 3.1. Actions and Valid Conditions
 
-| Bước | Thao tác trên JDK 24 | Ý nghĩa và điều cần nhớ |
+| Step | Operation on JDK 24 | Meaning and Things to Remember |
 | --- | --- | --- |
-| **Tạo** | `new StructuredTaskScope<Object>()` | Owner là thread hiện tại; mặc định sẽ tạo virtual threads |
-| **Fork** | `scope.fork(callable)` | Mở một subtask, tạo thread chạy `Callable.call()`, trả `Subtask<T>` |
-| **Join** | `scope.join()` | Owner chờ mọi subtask hoàn thành hoặc scope bị shutdown/owner bị interrupt |
-| **Đọc kết quả** | `subtask.state()`, `subtask.get()`, `subtask.exception()` | Owner cần gọi `join` trước; chỉ `get` khi state là `SUCCESS`, `exception` khi `FAILED` |
-| **Shutdown sớm** | `scope.shutdown()` | Ngăn bắt đầu tác vụ mới, gửi interrupt tới các thread chưa xong, đánh thức owner đang `join` |
-| **Close** | `scope.close()` ngầm ở cuối `try` | Shutdown nếu cần, sau đó **chờ tất cả thread con dừng hẳn**, rồi giải phóng scope |
+| **Create** | `new StructuredTaskScope<Object>()` | Owner is the current thread; creates virtual threads by default |
+| **Fork** | `scope.fork(callable)` | Starts a subtask, spawns a thread running `Callable.call()`, returns `Subtask<T>` |
+| **Join** | `scope.join()` | Owner waits for all subtasks to complete, or for scope shutdown/owner interruption |
+| **Read results** | `subtask.state()`, `subtask.get()`, `subtask.exception()` | Owner must call `join` first; only call `get` when state is `SUCCESS`, `exception` when `FAILED` |
+| **Early shutdown** | `scope.shutdown()` | Prevents starting new tasks, sends interrupts to unfinished threads, wakes owner waiting in `join` |
+| **Close** | `scope.close()` implicitly at end of `try` | Shuts down if needed, then **waits for all child threads to fully stop**, then releases the scope |
 
-`join()` **không đóng scope**; `shutdown()` **không đồng nghĩa với `close()`**. Đặc biệt, trong scope thường của Java 24, một subtask thất bại **không tự động làm `join` ném lỗi của subtask**; sau khi `join`, owner phải kiểm tra từng `Subtask.State` hoặc sử dụng chính sách `ShutdownOnFailure` khi cần fail-fast.
+`join()` **does not close the scope**; `shutdown()` **is not synonymous with `close()`**. In particular, in a plain Java 24 scope, a failing subtask **does not automatically make `join` throw the subtask's error**; after `join`, the owner must inspect each `Subtask.State` or use the `ShutdownOnFailure` policy when fail-fast behavior is needed.
 
-### 3.2. Ba trạng thái của `Subtask`
+### 3.2. Three States of `Subtask`
 
-Java 24 định nghĩa:
+Java 24 defines:
 
-- **`SUCCESS`:** subtask đã hoàn thành và có thể lấy kết quả bằng `get()`, kể cả khi kết quả là `null`.
-- **`FAILED`:** subtask hoàn thành bằng exception, xem qua `exception()`.
-- **`UNAVAILABLE`:** kết quả/exception chưa sẵn có, bao gồm khi chưa hoàn thành, hoàn thành sau khi scope bị shutdown, hoặc được fork khi scope đã shutdown.
+- **`SUCCESS`:** the subtask completed normally and its result can be retrieved with `get()`, even if the result is `null`.
+- **`FAILED`:** the subtask completed with an exception, accessible via `exception()`.
+- **`UNAVAILABLE`:** no result or exception is available yet, including when not yet finished, finished after the scope was shut down, or forked when the scope was already shut down.
 
-**Không có một trạng thái riêng tên `CANCELLED` trong enum `Subtask.State` của JDK 24.** Không được suy ra “mọi subtask sau khi scope.shutdown đã `FAILED`”; tác vụ bị gián đoạn và hoàn thành muộn có thể mang trạng thái `UNAVAILABLE` theo chính sách và thời điểm xảy ra.
+**There is no separate `CANCELLED` state in JDK 24's `Subtask.State` enum.** Do not assume "every subtask after `scope.shutdown` is `FAILED`"; an interrupted task that finishes late may have state `UNAVAILABLE` depending on the policy and timing.
 
-Đối với **owner**, Javadoc yêu cầu đã thực hiện `join`/`joinUntil` sau `fork` trước khi gọi `get()` hoặc `exception()`. Đọc `get()` trước `join` gây `IllegalStateException`, ngay cả khi bạn nghĩ subtask đã chạy xong. Điều này giúp ngăn xử lý kết quả theo thời điểm bất định.
+For the **owner**, the Javadoc requires calling `join`/`joinUntil` after `fork` before invoking `get()` or `exception()`. Reading `get()` before `join` throws `IllegalStateException`, even if you think the subtask has already finished. This prevents processing results based on nondeterministic timing.
 
-## 4. Ví dụ 1 — Scope thường với `try-with-resources` trên JDK 24
+## 4. Example 1 — Plain Scope with `try-with-resources` on JDK 24
 
-Tạo `ScopeLifecycle24.java`:
+Create `ScopeLifecycle24.java`:
 
 ```java
 import java.util.concurrent.StructuredTaskScope;
@@ -117,7 +117,7 @@ import java.util.concurrent.StructuredTaskScope.Subtask;
 
 public class ScopeLifecycle24 {
     private static String loadProfile() throws InterruptedException {
-        Thread.sleep(100); // đại diện cho một thao tác chờ I/O
+        Thread.sleep(100); // represents an I/O wait operation
         return "user-42";
     }
 
@@ -133,7 +133,7 @@ public class ScopeLifecycle24 {
             Subtask<Integer> permissions = scope.fork(
                     ScopeLifecycle24::loadPermissionCount);
 
-            scope.join(); // owner đã đợi cả hai subtask
+            scope.join(); // owner waited for both subtasks
 
             if (profile.state() == Subtask.State.SUCCESS
                     && permissions.state() == Subtask.State.SUCCESS) {
@@ -141,13 +141,13 @@ public class ScopeLifecycle24 {
             } else {
                 System.out.println("Some subtasks failed");
             }
-        } // tự gọi close; không còn subtask nào chạy sau đây
+        } // close called automatically; no subtasks remain running afterward
         System.out.println("scope closed");
     }
 }
 ```
 
-Trên **JDK 24**:
+On **JDK 24**:
 
 ```bash
 java --version
@@ -156,26 +156,26 @@ javac --enable-preview --release 24 ScopeLifecycle24.java
 java --enable-preview ScopeLifecycle24
 ```
 
-Kết quả logic mong đợi:
+Expected logical output:
 
 ```text
 user-42 / 3
 scope closed
 ```
 
-Vì `Thread.sleep` minh họa một tác vụ chờ, hai subtasks có thể thực thi đồng thời; không có lời hứa chính xác về thời gian mỗi task được scheduler chạy. `try-with-resources` đảm bảo scope được đóng dù có ngoại lệ. Nếu cần thử nhanh một file, trên đúng JDK 24 cũng có thể dùng:
+Because `Thread.sleep` illustrates a waiting task, the two subtasks may execute concurrently; there is no guarantee on the exact timing each task is scheduled. `try-with-resources` ensures the scope is closed even if an exception occurs. To quickly test a single file on JDK 24, you can also use:
 
 ```bash
 java --enable-preview --source 24 ScopeLifecycle24.java
 ```
 
-**Cấu hình preview:** Trong `javac`, dùng `--enable-preview` cùng `--release 24` hoặc `-source 24`. Runtime cũng cần `--enable-preview` khi chạy class từ preview. JDK mới hơn không thể “bật lại API preview Java 24” bằng `--release 24 --enable-preview`; phải build theo API và quy tắc **của JDK đích**.
+**Preview configuration:** In `javac`, use `--enable-preview` together with `--release 24` or `-source 24`. The runtime also requires `--enable-preview` when running preview classes. Newer JDKs cannot "re-enable Java 24 preview APIs" via `--release 24 --enable-preview`; you must build against the API and rules **of the target JDK**.
 
-## 5. Ví dụ 2 — Scope fail-fast: `ShutdownOnFailure`
+## 5. Example 2 — Fail-Fast Scope: `ShutdownOnFailure`
 
-Trong nhiều request, **cần đủ cả hai kết quả**; nếu một task thất bại, kết quả task còn lại trở nên vô ích. Java 24 cung cấp `StructuredTaskScope.ShutdownOnFailure` để **ghi nhận lỗi đầu tiên**, gửi interrupt tới các task chưa hoàn thành và đánh thức owner đang join.
+In many requests, **both results are required**; if one task fails, the other task's result becomes useless. Java 24 provides `StructuredTaskScope.ShutdownOnFailure` to **record the first error**, interrupt incomplete tasks, and wake up the owner waiting in `join`.
 
-Tạo `FailurePolicy24.java`:
+Create `FailurePolicy24.java`:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -196,27 +196,27 @@ public class FailurePolicy24 {
 
             scope.join().throwIfFailed();
 
-            // Chỉ tới đây nếu không subtask nào thất bại
+            // Reached only if no subtask failed
             System.out.println(account.get() + " / " + balance.get());
         }
     }
 }
 ```
 
-Chạy trên JDK 24 với:
+Run on JDK 24 with:
 
 ```bash
 javac --enable-preview --release 24 FailurePolicy24.java
 java --enable-preview FailurePolicy24
 ```
 
-Nếu thay thân `balance` bằng `throw new IllegalStateException("service unavailable");`, `scope.join()` có thể thức dậy khi phát hiện thất bại, và `throwIfFailed()` ném `ExecutionException` chứa exception từ subtask làm `cause`. `close()` vẫn chạy trên đường exception và **chờ** các thread còn lại kết thúc. Có thể bắt `ExecutionException` ở ngoài `try` để chuyển thành mã lỗi HTTP phù hợp hoặc gắn correlation ID.
+If you replace the body of `balance` with `throw new IllegalStateException("service unavailable");`, `scope.join()` can wake up upon detecting the failure, and `throwIfFailed()` throws an `ExecutionException` containing the subtask's exception as its `cause`. `close()` still runs on the exception path and **waits** for the remaining threads to finish. You can catch `ExecutionException` outside the `try` block to map it to an appropriate HTTP status code or attach a correlation ID.
 
-**Hai hiểu nhầm cần tránh:** `join()` của `ShutdownOnFailure` có thể **trả về sớm**, không có nghĩa mọi task đã dừng ngay. Ngoài ra, **interrupt không phải “kill thread”**: mã đang chạy cần hỗ trợ interrupt đúng cách. Một subtask mắc kẹt trong native I/O không interruptible có thể kéo dài `close`.
+**Two misconceptions to avoid:** `ShutdownOnFailure`'s `join()` can **return early**, which does not mean all tasks stopped immediately. Furthermore, **interrupt is not "kill thread"**: running code must handle interruption properly. A subtask stuck in uninterruptible native I/O can prolong `close`.
 
-### 5.1. Timeout: `joinUntil(Instant)` không phải hard deadline của `close`
+### 5.1. Timeout: `joinUntil(Instant)` Is Not a Hard Deadline for `close`
 
-Ví dụ Java 24:
+Java 24 example:
 
 ```java
 import java.time.Instant;
@@ -231,7 +231,7 @@ public class Timeout24 {
                 return "slow-response";
             });
 
-            // Deadline tuyệt đối được tính ở thời điểm đợi.
+            // Absolute deadline computed at the time of waiting.
             scope.joinUntil(Instant.now().plusMillis(200)).throwIfFailed();
             System.out.println(slow.get());
         } catch (TimeoutException timeout) {
@@ -241,11 +241,11 @@ public class Timeout24 {
 }
 ```
 
-Ở JDK 24, `joinUntil` ném `TimeoutException` nếu vượt deadline; khi block `try` thoát, `close` shutdown và chờ những subtasks chưa xong. Nếu subtasks tôn trọng interrupt, thời gian chờ bổ sung thường nhỏ, nhưng **không có bảo đảm request sẽ thoát đúng 200 ms**. Với tác vụ giao tiếp mạng/DB, cần cấu hình timeout ở chính thư viện I/O, deadline tổng thể và khả năng hủy của client; `joinUntil` không thay tất cả các timeout đó.
+On JDK 24, `joinUntil` throws `TimeoutException` if the deadline is exceeded; when the `try` block exits, `close` shuts down and waits for unfinished subtasks. If subtasks respect interruption, the extra wait time is usually small, but **there is no guarantee the request will exit at exactly 200 ms**. For network/DB tasks, configure timeouts in the I/O library itself, an overall deadline, and client cancellation; `joinUntil` does not replace all those timeouts.
 
-## 6. Ví dụ 3 — `ShutdownOnSuccess`: dừng khi đã có kết quả hợp lệ
+## 6. Example 3 — `ShutdownOnSuccess`: Stop Once a Valid Result Is Available
 
-Một use case khác là gọi nhiều nguồn **thay thế lẫn nhau**: lấy kết quả thành công đầu tiên từ cache/CDN và dịch vụ dự phòng. Java 24 cung cấp `ShutdownOnSuccess<T>`:
+Another use case is querying multiple **interchangeable** sources: taking the first successful result from a cache/CDN and a fallback service. Java 24 provides `ShutdownOnSuccess<T>`:
 
 ```java
 import java.util.concurrent.StructuredTaskScope;
@@ -265,50 +265,50 @@ public class FirstSuccess24 {
             scope.join();
             String selected = scope.result();
             System.out.println("winner=" + selected);
-        } // close chờ task bị interrupt thực sự kết thúc
+        } // close waits for interrupted tasks to actually finish
     }
 }
 ```
 
-Ví dụ này in một kết quả thành công; trong điều kiện bình thường `primary` có thể thắng, **nhưng không bảo đảm** kết quả “primary” trên mọi máy vì lịch chạy không tất định. Nếu tất cả subtasks thất bại, `result()` ném `ExecutionException`. Các subtasks chưa cần nữa được **yêu cầu** dừng bằng interrupt; `close()` vẫn bảo đảm không rời scope khi thread con còn chạy.
+This example prints one successful result; under normal conditions `primary` will likely win, **but "primary" is not guaranteed** on every machine because scheduling is nondeterministic. If all subtasks fail, `result()` throws `ExecutionException`. Subtasks no longer needed are **requested** to stop via interrupt; `close()` still ensures the scope is not exited while child threads are running.
 
-**So sánh chính sách của đúng Java 24:**
+**Policy comparison for Java 24:**
 
-| Chính sách | Điều kiện `join()` có thể kết thúc | Owner lấy gì sau `join`? | Điều kiện hủy subtasks còn lại |
+| Policy | Condition under which `join()` may return | What does the owner read after `join`? | Condition for cancelling remaining subtasks |
 | --- | --- | --- | --- |
-| `new StructuredTaskScope<T>()` | Tất cả hoàn thành hoặc scope shutdown/owner bị interrupt | Từng `Subtask.State`, sau đó `get`/`exception` hợp lệ | Không tự shutdown chỉ vì một subtask ném exception |
-| `new StructuredTaskScope.ShutdownOnFailure()` | Tất cả hoàn thành **hoặc** phát hiện lỗi đầu tiên | `throwIfFailed()`, rồi đọc `Subtask.get()` nếu thành công | Khi có lỗi subtask, scope shutdown và interrupt task chưa xong |
-| `new StructuredTaskScope.ShutdownOnSuccess<T>()` | Thành công đầu tiên **hoặc** tất cả không thành công | `result()` hoặc exception khi không có thành công | Khi đã có kết quả thành công, scope shutdown và interrupt task khác |
+| `new StructuredTaskScope<T>()` | All complete, or scope shut down / owner interrupted | Each `Subtask.State`, then valid `get`/`exception` | Does not automatically shut down merely because one subtask throws |
+| `new StructuredTaskScope.ShutdownOnFailure()` | All complete **or** first failure detected | `throwIfFailed()`, then read `Subtask.get()` if successful | On subtask failure, scope shuts down and interrupts unfinished tasks |
+| `new StructuredTaskScope.ShutdownOnSuccess<T>()` | First success **or** all fail | `result()`, or exception when none succeeded | Once a successful result arrives, scope shuts down and interrupts other tasks |
 
-Tất cả các cách trên vẫn phải đặt trong `try-with-resources` và để `close` thực hiện việc chờ kết thúc cuối cùng.
+All of the above must still be placed inside `try-with-resources`, letting `close` perform the final wait for termination.
 
-## 7. `close()` làm gì khi rời `try`?
+## 7. What Does `close()` Do When Leaving `try`?
 
-Đây là phần cốt lõi của **vòng đời có cấu trúc**:
+This is the core of the **structured lifecycle**:
 
-1. **`close` yêu cầu shutdown** nếu scope chưa shutdown: chặn các thread mới khởi chạy trong scope, gửi interrupt đến các thread đang chạy chưa xong.
-2. **Chờ mọi thread con của scope kết thúc**, kể cả khi `join` đã thức dậy sớm nhờ chính sách hoặc bị ngắt.
-3. **Bảo vệ cấu trúc**: `close` phải được owner gọi; việc quên `join` sau khi đã fork, đóng scope lồng nhau sai thứ tự hoặc sai phạm cấu trúc scoped values có thể khiến `close` ném exception **sau khi đã thực hiện cleanup**.
-4. Trả quyền điều khiển cho owner **chỉ sau** khi các thread con đã hoàn tất.
+1. **`close` requests shutdown** if the scope is not already shut down: blocks new threads from starting in the scope and sends interrupts to unfinished running threads.
+2. **Waits for all child threads of the scope to finish**, even if `join` woke up early due to a policy or interruption.
+3. **Protects structure**: `close` must be called by the owner; forgetting `join` after forking, closing nested scopes out of order, or violating scoped-value structure can cause `close` to throw an exception **after performing cleanup**.
+4. Returns control to the owner **only after** child threads have completed.
 
-### 7.1. Vì sao `close` không thay thế `join`?
+### 7.1. Why Does `close` Not Replace `join`?
 
-**Sai:** cố dùng `close` làm phép chờ duy nhất:
+**Wrong:** trying to use `close` as the sole wait mechanism:
 
 ```java
-// MÃ CỐ Ý SAI VỀ GIAO THỨC SCOPE (JDK 24)
+// CODE INTENTIONALLY VIOLATING THE SCOPE PROTOCOL (JDK 24)
 try (var scope = new StructuredTaskScope<Object>()) {
     scope.fork(() -> {
         Thread.sleep(100);
         return "work";
     });
-    // Quên scope.join().
-} // close vẫn dọn dẹp, nhưng sau đó ném IllegalStateException
+    // Forgot scope.join().
+} // close still cleans up, but then throws IllegalStateException
 ```
 
-Javadoc Java 24 quy định **owner phải thực hiện `join`/`joinUntil` sau khi fork**. Nếu không, `close()` vẫn shutdown/chờ subtasks, rồi ném `IllegalStateException`. Vì vậy, `close` **không phải** cách hợp lệ để thay cho `join` trong đường chạy bình thường. Một ngoại lệ được ném **trước khi kịp gọi join** vẫn kích hoạt cleanup nhờ `try-with-resources`, nhưng hãy tính đến khả năng có thêm `IllegalStateException` trong xử lý ngoại lệ.
+The Java 24 Javadoc specifies that **the owner must execute `join`/`joinUntil` after forking**. Otherwise, `close()` still shuts down/waits for subtasks, and then throws `IllegalStateException`. Thus, `close` is **not** a valid replacement for `join` on the normal execution path. An exception thrown **before `join` is reached** still triggers cleanup via `try-with-resources`, but account for the possibility of an additional `IllegalStateException` in exception handling.
 
-**Đúng:**
+**Correct:**
 
 ```java
 try (var scope = new StructuredTaskScope<Object>()) {
@@ -318,35 +318,35 @@ try (var scope = new StructuredTaskScope<Object>()) {
 }
 ```
 
-### 7.2. `shutdown` không xóa ngay một subtask
+### 7.2. `shutdown` Does Not Immediately Erase a Subtask
 
-`scope.shutdown()` khác `scope.close()`:
+`scope.shutdown()` differs from `scope.close()`:
 
-- `shutdown()` **bắt đầu** hủy: ngăn công việc mới, interrupt các thread chưa xong và đánh thức owner đang join.
-- `close()` **kết thúc** vòng đời: bảo đảm chờ các thread con thực sự dừng.
-- Không kết luận rằng một subtask đã hủy chỉ vì `isShutdown()` trả `true`; cần kiểm tra trạng thái và tính đáp ứng interrupt của code tác vụ.
+- `shutdown()` **initiates** cancellation: prevents new work, interrupts unfinished threads, and wakes up the owner in `join`.
+- `close()` **ends** the lifecycle: guarantees waiting until child threads actually stop.
+- Do not conclude that a subtask has cancelled just because `isShutdown()` returns `true`; inspect its state and the task code's responsiveness to interrupts.
 
-**Trong `try-with-resources`**, `close()` vẫn được gọi khi owner ném exception ở bất kỳ thời điểm nào trong block, nhưng một subtask **bỏ qua interrupt** có thể kéo dài hoặc làm tắc quá trình đóng scope. Không có cách hợp lệ an toàn để ép buộc dừng tùy ý một thread Java.
+**In `try-with-resources`**, `close()` is still invoked if the owner throws an exception at any point in the block, yet a subtask that **ignores interrupts** can delay or block scope closing. There is no safe, valid way to forcibly terminate an arbitrary Java thread.
 
-### 7.3. Ngoại lệ trong khối và ngoại lệ lúc đóng
+### 7.3. Exceptions in the Block vs. Exceptions on Close
 
-`try-with-resources` tuân thủ cơ chế exception của Java: nếu thân `try` đã ném một exception và `close()` cũng ném, exception từ `close` thường trở thành **suppressed exception** trên ngoại lệ ban đầu. Do vậy, khi thấy lỗi gián tiếp từ việc **quên join** hoặc **vi phạm cấu trúc**, kiểm tra cả `getSuppressed()` thay vì chỉ xem exception đầu tiên.
+`try-with-resources` follows Java's exception mechanism: if the `try` body throws an exception and `close()` also throws, the exception from `close` typically becomes a **suppressed exception** on the primary exception. Therefore, when seeing indirect errors from **forgetting `join`** or **structure violations**, check `getSuppressed()` as well rather than looking only at the first exception.
 
-## 8. Chủ sở hữu, scope lồng nhau, Scoped Values và observability
+## 8. Ownership, Nested Scopes, Scoped Values, and Observability
 
-### 8.1. Sai thread sở hữu
+### 8.1. Wrong Owner Thread
 
-**Không** làm như sau:
+**Do not** do the following:
 
 ```java
-// Mã minh họa một lần gọi sai owner, nhưng bắt lỗi để quan sát.
-// Đặt trong phương thức khai báo throws InterruptedException,
-// sau khi import java.util.concurrent.StructuredTaskScope.
+// Code illustrating a wrong-owner call, catching the error to observe it.
+// Place inside a method declaring throws InterruptedException,
+// after importing java.util.concurrent.StructuredTaskScope.
 try (var scope = new StructuredTaskScope<Object>()) {
     var subtask = scope.fork(() -> "done");
     Thread helper = Thread.ofVirtual().start(() -> {
         try {
-            scope.join(); // LỖI RUNTIME: helper không phải scope owner
+            scope.join(); // RUNTIME ERROR: helper is not the scope owner
         } catch (java.lang.WrongThreadException expected) {
             System.out.println("join from wrong owner");
         } catch (InterruptedException interrupted) {
@@ -354,53 +354,53 @@ try (var scope = new StructuredTaskScope<Object>()) {
         }
     });
     helper.join();
-    scope.join(); // ĐÚNG: owner thực hiện join
+    scope.join(); // CORRECT: owner performs join
     System.out.println(subtask.get());
 }
 ```
 
-Đoạn này minh họa: `scope.join()` thuộc **owner**, nên gọi từ helper độc lập sẽ ném `WrongThreadException` dù helper là một virtual thread. Một thread **được scope tạo ra hoặc thuộc scope con** có thể gọi `fork`/`shutdown` theo Javadoc JDK 24, nhưng **không được thay owner gọi `join` hoặc `close`**. Khi chỉ cần hai tác vụ đồng thời, cách dễ đọc nhất vẫn là để owner điều phối `fork → join → close`.
+This snippet demonstrates that `scope.join()` belongs to the **owner**, so calling it from an independent helper throws `WrongThreadException` even though the helper is a virtual thread. A thread **created by the scope or belonging to a child scope** may call `fork`/`shutdown` per the JDK 24 Javadoc, but **must not call `join` or `close` on behalf of the owner**. When only two concurrent tasks are needed, the most readable approach is still having the owner coordinate `fork → join → close`.
 
-### 8.2. Scope lồng nhau phải đóng đúng thứ tự
+### 8.2. Nested Scopes Must Close in the Proper Order
 
-Một subtask có thể là owner của **scope con** do chính nó tạo. Nếu muốn chạy các tác vụ con ở nhiều tầng, hãy mở và đóng các scope theo dạng cây và hoàn thành theo cấu trúc `try-with-resources`. Đóng một scope trong khi những scope lồng thuộc cùng owner vẫn đang mở hoặc thay đổi scoped-value bindings không đúng thứ tự có thể dẫn tới `StructureViolationException`. Đừng giữ một scope trong field rồi truyền cho callback để đóng ở thời điểm không xác định.
+A subtask can be the owner of a **child scope** it creates itself. To run multi-level child tasks, open and close scopes in a tree and finish within `try-with-resources` blocks. Closing a scope while nested scopes belonging to the same owner are still open, or changing scoped-value bindings out of order, can trigger `StructureViolationException`. Do not store a scope in a field and pass it to a callback to be closed at an indeterminate time.
 
-Trong Java 24, **Scoped Values (JEP 487)** cũng đang ở preview và có thể được **kế thừa có cấu trúc** bởi các subtasks của `StructuredTaskScope`. Khi mở scope, binding của owner được ghi nhận để dùng cho các subtasks; `close` bảo đảm chúng không tồn tại vượt qua phạm vi binding cha. Trên JDK 25 trở đi, Scoped Values đã được chuẩn hóa qua JEP 506, nhưng **Structured Concurrency tiếp tục tiến hóa độc lập**; phải kiểm tra trạng thái và chữ ký đúng bản JDK.
+In Java 24, **Scoped Values (JEP 487)** were also in preview and can be **structurally inherited** by `StructuredTaskScope` subtasks. When opening a scope, the owner's bindings are captured for use by subtasks; `close` ensures they do not outlive the parent binding's scope. From JDK 25 onward, Scoped Values were standardized via JEP 506, while **Structured Concurrency continued evolving independently**; verify the status and signatures for the exact JDK version.
 
-### 8.3. Quan sát và kiểm thử
+### 8.3. Observability and Testing
 
-Thread dump của JDK mới hỗ trợ nhìn các **mối quan hệ giữa owner và subtasks** (khả năng hiển thị phụ thuộc công cụ, bản JDK và chế độ dump). Ví dụ có thể tạo thread dump bằng:
+Thread dumps in newer JDKs support viewing **relationships between owner and subtasks** (visibility depends on the tool, JDK version, and dump format). For example, you can capture a thread dump via:
 
 ```bash
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-Các chỉ số cần kiểm tra: **tốc độ tạo scope**, số subtasks đồng thời, latencies từ `fork` đến `join`, timeout rate, failure rate, thời gian `close` chờ hủy, số thread còn sống và mức đáp ứng interrupt. JFR và thread dumps giúp tìm chỗ bị treo, nhưng không chứng minh các luồng đã hoàn thành tốt về nghiệp vụ nếu không có các bài kiểm thử kết quả.
+Key metrics to inspect: **scope creation rate**, concurrent subtask count, latencies from `fork` to `join`, timeout rate, failure rate, time `close` spends waiting for cancellation, live thread count, and interrupt responsiveness. JFR and thread dumps help locate hangs, but do not prove business-level correctness without result tests.
 
-## 9. Bảng chẩn đoán lỗi thường gặp
+## 9. Common Error Diagnostic Table
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Subtask.get()` trả `IllegalStateException` | Owner đọc trước `join` hoặc subtask chưa `SUCCESS` | Gọi `join`, kiểm tra `state()` rồi mới đọc |
-| `close()` ném `IllegalStateException` | Owner đã fork nhưng không thực hiện `join`/`joinUntil` | Bảo đảm `join` ở đường chạy bình thường; kiểm tra suppressed exceptions trên đường lỗi |
-| `WrongThreadException` | Thread không phải owner gọi `join`/`close`, hoặc thread nằm ngoài cả cây scope gọi `fork`/`shutdown` | Giữ `join`/`close` ở owner; chỉ cho owner/threads thuộc scope `fork` và `shutdown` theo Javadoc |
-| `join()` đã trả nhưng vẫn thấy thread con đang chạy | `ShutdownOnFailure`/`ShutdownOnSuccess` đã shutdown sớm | `close` vẫn chờ; kiểm tra tính đáp ứng interrupt |
-| `joinUntil(...)` ném `TimeoutException` | Deadline `Instant` đã đến trước khi đạt điều kiện join | Bắt lỗi, dọn dẹp bằng `try-with-resources` và áp timeout riêng cho downstream |
-| Đóng scope kéo dài bất thường | Subtask chặn ở native I/O hoặc không chịu hủy | Sửa điểm blocking, thêm timeout/interruptible I/O; không dùng `close` như “kill” |
-| `StructureViolationException` | Lồng scope/scoped value sai cấu trúc | Giữ thứ tự đóng LIFO, không làm scope thoát khỏi lexical block |
-| `class StructuredTaskScope.ShutdownOnFailure not found` trên JDK 25+ | API 24 **đã thay đổi** | Chuyển sang `StructuredTaskScope.open(...)` và chính sách `Joiner` của JDK đích |
-| `--enable-preview` không kích hoạt được ví dụ Java 24 trên JDK 27 | Preview là theo **mỗi release**, không bảo đảm tương thích API cũ | Biên dịch lại và sửa mã theo Javadoc JDK 27 |
-| Ứng dụng chậm dù có virtual threads | Dịch vụ ngoài, lock, connection pool hoặc blocking I/O | Phân biệt throughput/latency/giới hạn tài nguyên, không quy mọi lỗi cho scope |
+| `Subtask.get()` throws `IllegalStateException` | Owner read before `join` or subtask is not `SUCCESS` | Call `join`, check `state()`, then read |
+| `close()` throws `IllegalStateException` | Owner forked but did not call `join`/`joinUntil` | Ensure `join` on the normal path; check suppressed exceptions on error paths |
+| `WrongThreadException` | Non-owner thread called `join`/`close`, or a thread outside the scope tree called `fork`/`shutdown` | Keep `join`/`close` on the owner; only allow owner/contained threads to `fork` and `shutdown` per Javadoc |
+| `join()` returned but child threads are still running | `ShutdownOnFailure`/`ShutdownOnSuccess` shut down early | `close` still waits; verify interrupt responsiveness |
+| `joinUntil(...)` throws `TimeoutException` | `Instant` deadline arrived before join condition was met | Catch error, clean up via `try-with-resources`, and apply dedicated downstream timeouts |
+| Closing scope takes unusually long | Subtask blocked in native I/O or ignores cancellation | Fix blocking point, add timeouts/interruptible I/O; do not treat `close` as "kill" |
+| `StructureViolationException` | Improperly nested scopes or scoped values | Preserve LIFO closing order; do not let scope escape its lexical block |
+| `class StructuredTaskScope.ShutdownOnFailure not found` on JDK 25+ | Java 24 API **changed** | Migrate to `StructuredTaskScope.open(...)` and `Joiner` policies of target JDK |
+| `--enable-preview` fails to enable Java 24 examples on JDK 27 | Preview is **per release**, with no backward API compatibility guarantee | Recompile and update code per JDK 27 Javadoc |
+| Application is slow despite virtual threads | External service, locks, connection pool, or blocking I/O | Distinguish throughput/latency/resource limits; do not blame the scope for everything |
 
-## 10. Nâng cấp: giữ ý tưởng, thay đúng API của JDK mới
+## 10. Upgrading: Keep the Concepts, Replace with the New JDK's Exact API
 
-### 10.1. Bước ngoặt Java 25
+### 10.1. The Java 25 Turning Point
 
-Từ **Java 25 (JEP 505)**, `StructuredTaskScope` không còn có các public constructors và nested policy classes của Java 24. Thay vào đó, API dùng **`StructuredTaskScope.open(...)`** và **`StructuredTaskScope.Joiner`**. `join()` mang outcome của scope và chính sách fail-fast được quản lý khác với `join().throwIfFailed()` của JDK 24. Các phiên bản 26/27 tiếp tục sửa chữ ký `Joiner`, kiểu trả về và exception. Vì thế **không** nâng cấp máy chạy Java rồi giữ nguyên mã nguồn Java 24 một cách máy móc.
+Starting with **Java 25 (JEP 505)**, `StructuredTaskScope` no longer has Java 24's public constructors and nested policy classes. Instead, the API uses **`StructuredTaskScope.open(...)`** and **`StructuredTaskScope.Joiner`**. `join()` carries the scope's outcome, and fail-fast policy is handled differently from JDK 24's `join().throwIfFailed()`. Versions 26/27 continued modifying `Joiner` signatures, return types, and exceptions. Therefore, **do not** upgrade the Java runtime while leaving Java 24 source code untouched.
 
-### 10.2. Ví dụ riêng cho Java 27 — không dùng để chạy trên Java 24
+### 10.2. Separate Example for Java 27 — Do Not Use to Run on Java 24
 
-**Ví dụ chỉ minh họa hình dạng API JDK 27 (JEP 533):**
+**Example illustrating only the JDK 27 (JEP 533) API shape:**
 
 ```java
 import java.util.concurrent.StructuredTaskScope;
@@ -411,50 +411,50 @@ public class Scope27 {
             var left = scope.fork(() -> "left");
             var right = scope.fork(() -> 27);
 
-            scope.join(); // trên JDK 27 có thể ném ExecutionException
+            scope.join(); // on JDK 27 may throw ExecutionException
             System.out.println(left.get() + " / " + right.get());
         }
     }
 }
 ```
 
-Trên **JDK 27**, thử:
+On **JDK 27**, try:
 
 ```bash
 javac --enable-preview --release 27 Scope27.java
 java --enable-preview Scope27
 ```
 
-Đầu ra mẫu: `left / 27`. Ví dụ này dùng **`StructuredTaskScope.open()`**, không dùng `ShutdownOnFailure` cũ. Javadoc Java 27 mô tả scope là **sealed interface có ba type parameters** `<T, R, R_X extends Throwable>`, trong đó tham số thứ ba gắn với exception của `join`. Nhớ đọc **đúng tài liệu** khi port code cho Java 25, 26 hoặc 27: không gộp chúng thành “cùng một API `open` hoàn toàn giống nhau”.
+Sample output: `left / 27`. This example uses **`StructuredTaskScope.open()`**, not the old `ShutdownOnFailure`. The Java 27 Javadoc describes the scope as a **sealed interface with three type parameters** `<T, R, R_X extends Throwable>`, where the third parameter binds to `join`'s exception. Remember to read **the exact documentation** when porting code for Java 25, 26, or 27: do not lump them together as "one identical `open` API".
 
-### 10.3. JDK 28: đã tích hợp JEP 543, chưa GA
+### 10.3. JDK 28: JEP 543 Integrated, Not Yet GA
 
-JEP 543 được **tích hợp vào nhánh phát triển JDK 28 trong tháng 10/2026** với mục tiêu đưa Structured Concurrency thành API chuẩn **không còn preview**, dựa trên thiết kế API Java 27. Đến **29/11/2026**, bản GA mới nhất đã phát hành là **JDK 27**, vì vậy:
+JEP 543 was **integrated into the JDK 28 development branch in October 2026** to make Structured Concurrency a standard API **no longer in preview**, based on the Java 27 API design. As of **29/11/2026**, the latest released GA version is **JDK 27**, so:
 
-- Khi viết tài liệu cho **Java 24**, luôn giữ nhãn **Fourth Preview** và mẫu constructor đúng bản 24.
-- Khi **triển khai hiện nay** trên JDK 27, vẫn phải bật preview và kiểm thử theo JEP 533.
-- Khi thử **JDK 28 Early Access**, kiểm tra Javadoc/build thực tế và coi đó là môi trường thử nghiệm; **không mô tả JDK 28 như một bản GA đã phát hành**.
-- Khi JDK 28 GA, ưu tiên đọc đặc tả bản phát hành để quyết định bỏ cờ preview và chính thức hóa các tích hợp.
+- When writing documentation for **Java 24**, always retain the **Fourth Preview** label and Java 24 constructor patterns.
+- When **deploying today** on JDK 27, preview must still be enabled and tested against JEP 533.
+- When trying **JDK 28 Early Access**, check the actual Javadoc/build and treat it as an experimental environment; **do not describe JDK 28 as an already-released GA version**.
+- Once JDK 28 reaches GA, prioritize reading the release specification to decide on removing preview flags and finalizing integrations.
 
-Trong sản phẩm cần độ ổn định mà chưa thể phụ thuộc một API preview, có thể giữ luồng nghiệp vụ với **virtual threads đã chính thức từ Java 21** và `Executors.newVirtualThreadPerTaskExecutor()`, dùng `Future.get()`/`cancel(true)` trong `try-with-resources`, đồng thời tự kiểm tra kết quả, timeout, hủy và bảo đảm tác vụ kết thúc. Tuy nhiên, `ExecutorService` **không tự cấp đầy đủ chính sách structured concurrency giống `StructuredTaskScope`**; đoạn thay thế phải được thiết kế và kiểm thử để không làm thất lạc subtasks. Không khuyến nghị quay về các cách tạo thread thủ công thiếu quản lý vòng đời.
+In production systems needing stability that cannot yet depend on a preview API, keep business flows using **virtual threads (final since Java 21)** and `Executors.newVirtualThreadPerTaskExecutor()`, using `Future.get()`/`cancel(true)` inside `try-with-resources`, while explicitly checking results, timeouts, cancellation, and ensuring task completion. However, `ExecutorService` **does not automatically provide full structured concurrency policies like `StructuredTaskScope`**; the replacement must be designed and tested so subtasks are not leaked. Falling back to manual thread creation without lifecycle management is not recommended.
 
-### 10.4. Checklist khi review một scope
+### 10.4. Checklist When Reviewing a Scope
 
-1. **Ghi phiên bản JDK và JEP** thực sự: JDK 24/499, 25/505, 26/525, 27/533, hay JDK 28 EA/543.
-2. **Xác nhận owner** mở scope, gọi `join` và `close`; `fork`/`shutdown` có thể do owner hoặc thread chứa trong scope gọi, nhưng không đưa scope ra thread tùy ý hoặc giao đóng cho thread khác.
-3. **Fork trước, join sau:** không đọc `Subtask.get()` quá sớm; không coi `close` là phép thay thế `join`.
-4. **Chọn chính sách đúng:** tất cả kết quả, fail-fast hoặc first-success; không trộn chữ ký `ShutdownOn...` của 24 với `Joiner` của 25+.
-5. **Giải quyết hủy hợp tác:** subtask phải trả về/thoát sớm sau interrupt; có timeout tại các HTTP/DB/native APIs cần thiết.
-6. **Giữ thứ tự close của scopes lồng nhau**, xử lý cả suppressed exceptions và đảm bảo scoped-value bindings không thoát phạm vi.
-7. **Kiểm tra failure path:** một subtask lỗi, tất cả lỗi, một subtask treo, owner bị interrupt, timeout và exception ném giữa các lần fork.
-8. **Biên dịch/chạy trên JDK đích**, dùng đúng `--enable-preview` cho bản vẫn preview; đo latency, tài nguyên và các đường đi retry/hủy.
+1. **Record the exact JDK version and JEP**: JDK 24/499, 25/505, 26/525, 27/533, or JDK 28 EA/543.
+2. **Verify the owner** opens the scope, calls `join`, and calls `close`; `fork`/`shutdown` may be called by the owner or a contained thread in the scope (on JDK 24), but never hand the scope to an arbitrary thread or delegate closing to another thread.
+3. **Fork first, join later:** do not read `Subtask.get()` prematurely; do not treat `close` as a substitute for `join`.
+4. **Pick the right policy:** all results, fail-fast, or first-success; do not mix Java 24 `ShutdownOn...` signatures with 25+ `Joiner`.
+5. **Address cooperative cancellation:** subtasks must return/exit promptly after interruption; apply timeouts to HTTP/DB/native APIs as needed.
+6. **Maintain closing order of nested scopes**, handle suppressed exceptions too, and ensure scoped-value bindings do not escape scope.
+7. **Test failure paths:** one subtask fails, all fail, one subtask hangs, owner interrupted, timeout, and exceptions thrown between forks.
+8. **Compile/run on the target JDK**, using the right `--enable-preview` for still-preview releases; measure latency, resources, and retry/cancellation paths.
 
-## 11. Tài liệu chính thức và nguồn theo phiên bản
+## 11. Official Documentation and Version-Specific Sources
 
-1. [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): phạm vi **Java 24** và mục tiêu quản lý thời gian sống của subtasks.
-2. [Oracle JDK 24 — Structured Concurrency](https://docs.oracle.com/en/java/javase/24/core/structured-concurrency.html): hướng dẫn tạo scope trong `try-with-resources`, `fork`, `join` và hai chính sách phổ biến.
-3. [Javadoc Java 24 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `join`, `joinUntil`, `shutdown`, `close`, owner-only và cấu trúc lồng nhau.
-4. [Javadoc Java 24 — ShutdownOnFailure](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html), [ShutdownOnSuccess](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnSuccess.html), [Subtask](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html): trạng thái và chính sách Java 24.
-5. [Oracle JDK 25 — Structured Concurrency](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html) và [Javadoc Java 25 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): **mốc đổi API sang `open` và `Joiner`**.
-6. [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), [Javadoc Java 27 — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [JDK 27 release notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): **JEP 533 — Seventh Preview**, trạng thái GA hiện hành.
-7. [JEP 543 — Structured Concurrency](https://openjdk.org/jeps/543) và [OpenJDK review triển khai JEP 543](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html): đã tích hợp chuẩn hóa vào **JDK 28 đang phát triển**, không đồng nghĩa Java 28 đã GA.
+1. [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): **Java 24** scope and goal of bounding subtask lifetimes.
+2. [Oracle JDK 24 — Structured Concurrency](https://docs.oracle.com/en/java/javase/24/core/structured-concurrency.html): guide to creating scopes in `try-with-resources`, `fork`, `join`, and the two common policies.
+3. [Java 24 Javadoc — StructuredTaskScope](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `join`, `joinUntil`, `shutdown`, `close`, owner-only rules, and nesting structure.
+4. [Java 24 Javadoc — ShutdownOnFailure](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnFailure.html), [ShutdownOnSuccess](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.ShutdownOnSuccess.html), [Subtask](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html): Java 24 states and policies.
+5. [Oracle JDK 25 — Structured Concurrency](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html) and [Java 25 Javadoc — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): **milestone shifting the API to `open` and `Joiner`**.
+6. [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), [Java 27 Javadoc — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html), [JDK 27 release notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): **JEP 533 — Seventh Preview**, current GA status.
+7. [JEP 543 — Structured Concurrency](https://openjdk.org/jeps/543) and [OpenJDK review of JEP 543 implementation](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html): finalization integrated into **JDK 28 in development**, not synonymous with Java 28 GA.

@@ -1,57 +1,57 @@
-# Ứng dụng cho request ID, thông tin người dùng và cấu hình theo yêu cầu
+# Applications for Request IDs, User Information, and Per-Request Configuration
 
-## 1. Phạm vi bài học và phiên bản Java
+## 1. Lesson Scope and Java Version
 
-Một yêu cầu đọc đơn hàng thường cần nhiều lớp cùng biết mã yêu cầu, người đang thao tác và cấu hình đã chọn cho yêu cầu đó. Nếu truyền tất cả qua mọi phương thức, những lớp trung gian phải nhận thêm các tham số mà chúng không sử dụng.
+An order-reading request often requires multiple classes to know the request ID, the acting user, and the configuration selected for that request. Passing everything through every method forces intermediate layers to accept extra parameters they do not use.
 
-Scoped Values phù hợp khi những dữ liệu này được thiết lập ở đầu luồng xử lý và được đọc ở các lời gọi phía dưới. Bài học tập trung vào ba ứng dụng của chương Scoped Value: liên kết log bằng request ID, cung cấp danh tính đã xác thực và áp dụng cấu hình theo yêu cầu.
+Scoped Values fit when such data is established at the start of a processing flow and read in downstream calls. This lesson focuses on three applications in the Scoped Value chapter: correlating logs with a request ID, providing an authenticated identity, and applying per-request configuration.
 
-Trong Java 22, `ScopedValue` còn là API preview. Tính năng này đã xuất hiện trước Java 22 và trở thành API chính thức ở Java 25. Bài dùng API ổn định từ Java 25, với các thao tác vẫn có trong tài liệu Java 27; các ví dụ không cần bật preview chỉ để sử dụng Scoped Values. Xem [API Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html), [thông báo của nhóm Java về việc hoàn tất tính năng ở Java 25](https://inside.java/2025/10/20/jdk-25-performance-improvements/#enhancements-in-jdk-libraries) và [API Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html).
+In Java 22, `ScopedValue` was still a preview API. The feature had appeared prior to Java 22 and became a final API in Java 25. This article uses the stable API from Java 25, with operations still present in Java 27 documentation; the examples do not require enabling preview just to use Scoped Values. See the [Java 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/ScopedValue.html), the [Java team's announcement on finalizing the feature in Java 25](https://inside.java/2025/10/20/jdk-25-performance-improvements/#enhancements-in-jdk-libraries), and the [Java 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html).
 
-## 2. Chọn dữ liệu nào để đưa vào ngữ cảnh
+## 2. Choosing Which Data Belongs in Context
 
-| Loại dữ liệu | Giá trị minh họa | Nơi thiết lập | Nơi sử dụng |
+| Data Type | Illustrative Value | Where Set | Where Used |
 | --- | --- | --- | --- |
-| Request ID | `req-1001` | Bộ phận tiếp nhận yêu cầu | Log, thông tin chẩn đoán, lời gọi dịch vụ khác |
-| Danh tính người dùng | User ID, tenant ID, quyền đã xác định | Sau bước xác thực và xác định tenant hợp lệ | Kiểm tra quyền, chọn phạm vi dữ liệu, ghi nhận người thao tác |
-| Cấu hình theo yêu cầu | Locale, chế độ hiển thị, phiên bản cấu hình | Sau khi tổng hợp chính sách và tùy chọn được phép | Định dạng kết quả, chọn hành vi phụ trợ, giải thích kết quả |
+| Request ID | `req-1001` | Request ingress component | Logs, diagnostics, outbound service calls |
+| User identity | User ID, tenant ID, resolved permissions | After authentication and valid tenant resolution | Permission checks, data-scope selection, actor auditing |
+| Per-request configuration | Locale, display mode, config version | After merging policies and allowed preferences | Output formatting, auxiliary behavior selection, result explanation |
 
-Nên tiếp tục truyền tường minh những đầu vào trực tiếp của nghiệp vụ. Ví dụ, `orderId` là đối tượng mà thao tác đọc đơn hàng cần xử lý, nên xuất hiện trong chữ ký phương thức. Request ID chủ yếu phục vụ việc quan sát hoạt động của thao tác đó, nên có thể được cung cấp qua ngữ cảnh.
+Continue passing direct business inputs explicitly. For example, `orderId` is the subject the order-reading operation acts on, so it belongs in the method signature. The request ID primarily serves observability for that operation, so it can be supplied via context.
 
-Cách phân chia này giúp người đọc nhận ra phương thức đang làm việc với đơn hàng nào, trong khi các lớp ghi log không cần nhận thêm request ID từ mọi lớp trung gian.
+This division helps readers see which order a method operates on, while logging layers do not have to accept a request ID from every intermediate layer.
 
-## 3. Vòng đời của một ngữ cảnh yêu cầu
+## 3. Lifecycle of a Request Context
 
-Luồng xử lý đề xuất:
+Recommended processing flow:
 
 ```text
-Tiếp nhận yêu cầu
+Receive request
     |
-    +-- Tạo hoặc chuẩn hóa request ID
-    +-- Xác thực danh tính và tenant
-    +-- Tính cấu hình hiệu lực
+    +-- Generate or normalize request ID
+    +-- Authenticate identity and tenant
+    +-- Compute effective configuration
     |
-    +-- Thiết lập các binding bằng where(...).call(...)
+    +-- Establish bindings via where(...).call(...)
             |
-            +-- Lớp điều phối
-            +-- Lớp nghiệp vụ: đọc danh tính, kiểm tra quyền
-            +-- Lớp dữ liệu: nhận tenant/user/order ID tường minh
-            +-- Log: đọc request ID
+            +-- Orchestration layer
+            +-- Business layer: read identity, check permissions
+            +-- Data layer: receive tenant/user/order ID explicitly
+            +-- Logging: read request ID
             |
-        Trả kết quả hoặc ném ngoại lệ
+        Return result or throw exception
     |
-Các binding của yêu cầu kết thúc
+Request bindings end
 ```
 
-`ScopedValue.where(key, value)` tạo một `Carrier` chứa ánh xạ. Việc tạo carrier chưa làm ngữ cảnh có hiệu lực; `run(...)` hoặc `call(...)` mới thực thi công việc với các binding đó. Dùng `run` cho thao tác không trả kết quả và `call` cho thao tác trả kết quả.
+`ScopedValue.where(key, value)` creates a `Carrier` holding the mapping. Creating the carrier does not activate the context; `run(...)` or `call(...)` executes work with those bindings. Use `run` for operations without a return value and `call` for operations returning a value.
 
-Khi công việc kết thúc, kể cả bằng ngoại lệ, binding trước đó được khôi phục; nếu trước đó chưa có binding thì scoped value trở về trạng thái chưa được gán trong thread đang chạy. Không cần viết thao tác xóa binding ở cuối yêu cầu. Hành vi này được quy định trong [API ScopedValue.Carrier của Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
+When work ends, including via exception, the prior binding is restored; if there was no prior binding, the scoped value returns to the unbound state on the running thread. There is no need to write code clearing bindings at the end of a request. This behavior is specified in the [Java 25 `ScopedValue.Carrier` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html).
 
-## 4. Ví dụ hoàn chỉnh: đọc đơn hàng trong ngữ cảnh yêu cầu
+## 4. Complete Example: Reading an Order Within a Request Context
 
-Ví dụ sau dùng ba khóa riêng vì cấu hình có thể cần được thay thế trong một phạm vi con, trong khi request ID và danh tính vẫn giữ nguyên. Toàn bộ lớp có thể đặt trong tệp `RequestScopeDemo.java`.
+The following example uses three separate keys because configuration may need to be replaced in a child scope while request ID and identity stay the same. The entire class can be placed in `RequestScopeDemo.java`.
 
-Đây là chương trình minh họa độc lập. Danh tính trong `main` là dữ liệu mẫu; trong ứng dụng thực tế, chỉ gọi `handleVerifiedRequest` sau khi lớp tiếp nhận đã xác thực người dùng, chuẩn hóa request ID và tính cấu hình hợp lệ.
+This is a standalone demonstration program. The identity in `main` is sample data; in a real application, call `handleVerifiedRequest` only after the ingress layer has authenticated the user, normalized the request ID, and computed valid configuration.
 
 ```java
 import java.math.BigDecimal;
@@ -102,7 +102,7 @@ public final class RequestScopeDemo {
             BigDecimal amount) {
     }
 
-    // Dữ liệu trong bộ nhớ chỉ phục vụ ví dụ.
+    // In-memory data for demonstration purposes only.
     private static final Map<String, Order> ORDERS = Map.of(
             "O-101",
             new Order(
@@ -129,7 +129,7 @@ public final class RequestScopeDemo {
                 "cfg-42");
 
         System.out.println(
-                "Trước yêu cầu: " + REQUEST_ID.isBound());
+                "Before request: " + REQUEST_ID.isBound());
 
         String result = handleVerifiedRequest(
                 "req-1001",
@@ -140,7 +140,7 @@ public final class RequestScopeDemo {
         System.out.println(result);
 
         System.out.println(
-                "Sau yêu cầu: " + REQUEST_ID.isBound());
+                "After request: " + REQUEST_ID.isBound());
     }
 
     static String handleVerifiedRequest(
@@ -164,10 +164,10 @@ public final class RequestScopeDemo {
     static String summarizeOrder(String orderId) {
         Identity actor = USER.orElseThrow(
                 () -> new IllegalStateException(
-                        "Thiếu danh tính trong ngữ cảnh yêu cầu"));
+                        "Missing identity in request context"));
 
         if (!actor.permissions().contains("orders:read")) {
-            throw new SecurityException("Không có quyền đọc đơn hàng");
+            throw new SecurityException("Not authorized to read orders");
         }
 
         Order order = findOwnedOrder(
@@ -177,21 +177,21 @@ public final class RequestScopeDemo {
 
         RequestOptions originalOptions = OPTIONS.get();
 
-        log("Đọc đơn " + order.id()
+        log("Read order " + order.id()
                 + "; config=" + originalOptions.configVersion());
 
         String standard = formatOrder(order);
 
-        // Chỉ thay locale cho bản hiển thị phụ.
+        // Change locale only for the secondary display.
         String alternate = ScopedValue
                 .where(OPTIONS, originalOptions.withLocale(Locale.US))
                 .call(() -> {
-                    log("Locale trong scope con: "
+                    log("Locale in child scope: "
                             + OPTIONS.get().locale().toLanguageTag());
                     return formatOrder(order);
                 });
 
-        log("Locale sau scope con: "
+        log("Locale after child scope: "
                 + OPTIONS.get().locale().toLanguageTag());
 
         return standard + System.lineSeparator() + alternate;
@@ -208,7 +208,7 @@ public final class RequestScopeDemo {
                 || !order.tenantId().equals(tenantId)
                 || !order.ownerId().equals(userId)) {
             throw new SecurityException(
-                    "Đơn hàng không thuộc phạm vi được phép");
+                    "Order is outside the allowed scope");
         }
 
         return order;
@@ -219,7 +219,7 @@ public final class RequestScopeDemo {
 
         return String.format(
                 locale,
-                "Đơn %s: %,.2f",
+                "Order %s: %,.2f",
                 order.id(),
                 order.amount());
     }
@@ -239,152 +239,152 @@ public final class RequestScopeDemo {
         Objects.requireNonNull(value, name);
 
         if (value.isBlank()) {
-            throw new IllegalArgumentException(name + " không được rỗng");
+            throw new IllegalArgumentException(name + " must not be blank");
         }
     }
 }
 ```
 
-Với JDK 25 hoặc mới hơn, có thể biên dịch và chạy bằng:
+With JDK 25 or newer, this can be compiled and run with:
 
 ```shell
 javac -encoding UTF-8 RequestScopeDemo.java
 java RequestScopeDemo
 ```
 
-Những hành vi cần quan sát khi chạy:
+Behaviors to observe when running:
 
-| Thời điểm | Hành vi dự kiến |
+| Point in Time | Expected Behavior |
 | --- | --- |
-| Trước `handleVerifiedRequest` | `REQUEST_ID.isBound()` là `false` |
-| Trong các lời gọi nghiệp vụ và log | Cùng đọc được `req-1001`, `u-01` và `shop-a` |
-| Khi định dạng thông thường | Dùng locale `vi-VN` |
-| Khi định dạng bản phụ | Dùng locale `en-US`; request ID và danh tính không đổi |
-| Sau scope con | Locale trở lại `vi-VN` |
-| Sau khi xử lý xong | `REQUEST_ID.isBound()` lại là `false` |
+| Before `handleVerifiedRequest` | `REQUEST_ID.isBound()` is `false` |
+| Inside business and logging calls | All read `req-1001`, `u-01`, and `shop-a` |
+| When formatting standard output | Uses locale `vi-VN` |
+| When formatting secondary output | Uses locale `en-US`; request ID and identity stay unchanged |
+| After the child scope | Locale returns to `vi-VN` |
+| After processing finishes | `REQUEST_ID.isBound()` is `false` again |
 
-Số tiền được định dạng theo hai locale khác nhau, nhưng giá trị `BigDecimal` của đơn hàng không bị thay đổi. Scope con chỉ quyết định cách biểu diễn.
+The amount is formatted according to two different locales, but the order's `BigDecimal` value is not modified. The child scope determines only the presentation.
 
-Trong ví dụ, phương thức dữ liệu vẫn nhận `tenantId` và `userId` tường minh. Khi chuyển sang cơ sở dữ liệu, cần đưa các điều kiện giới hạn dữ liệu tương ứng vào truy vấn hoặc cơ chế kiểm soát dữ liệu đang dùng.
+In the example, the data method still takes `tenantId` and `userId` explicitly. When moving to a database, apply the corresponding data-scoping conditions in queries or whatever data access control mechanism is used.
 
-## 5. Ứng dụng request ID: nối các sự kiện của cùng một yêu cầu
+## 5. Request ID Application: Connecting Events of the Same Request
 
-Một lần đọc đơn hàng có thể phát sinh nhiều log: bắt đầu xử lý, kiểm tra quyền, đọc dữ liệu và trả kết quả. Gắn cùng request ID giúp tìm lại chuỗi sự kiện khi điều tra lỗi.
+Reading an order once can emit multiple logs: starting processing, checking permissions, reading data, and returning the result. Attaching the same request ID helps trace the event sequence when investigating errors.
 
-Nên tạo một mã nội bộ ở ranh giới tiếp nhận. Nếu hệ thống cho phép nhận correlation ID từ bên ngoài, hãy kiểm tra định dạng và giới hạn độ dài trước khi sử dụng; cũng có thể lưu mã bên ngoài ở trường riêng. Request ID không chứng minh danh tính người gửi.
+Generate an internal ID at the ingress boundary. If the system accepts an external correlation ID, validate its format and length limit before using it; you can also store the external ID in a separate field. A request ID does not prove the sender's identity.
 
-Trong ví dụ, `log` lấy request ID từ ngữ cảnh ngay tại thời điểm ghi. Vì vậy, `formatOrder` hoặc lớp trung gian không phải nhận thêm request ID chỉ để chuyển tiếp cho logger.
+In the example, `log` pulls the request ID from context at the moment of logging. Thus, `formatOrder` or intermediate layers do not have to accept a request ID just to pass it to the logger.
 
-Khi tích hợp vào hệ thống thực tế, cần xác định rõ ba ranh giới:
+When integrating into a real system, clearly define three boundaries:
 
-- **Log trong tiến trình:** logger hoặc lớp bọc logger phải chủ động đọc ngữ cảnh và ghi trường request ID.
-- **Lời gọi ra ngoài:** HTTP client hoặc bộ phát thông điệp phải chủ động đưa mã tương quan vào metadata theo quy ước của hệ thống.
-- **Xử lý tại dịch vụ nhận:** dịch vụ đó kiểm tra metadata rồi tạo ngữ cảnh cục bộ của chính nó.
+- **In-process logging:** the logger or logger wrapper must actively read context and record the request ID field.
+- **Outbound calls:** the HTTP client or message producer must actively attach the correlation ID to metadata per system convention.
+- **Handling at the receiving service:** that service validates metadata and creates its own local context.
 
-`ScopedValue` không tự thêm trường vào MDC, header HTTP hay hệ thống tracing. Nếu ứng dụng đã dùng MDC hoặc tracing context, hãy xây dựng phần tích hợp tại đúng ranh giới và kiểm tra cách thư viện đó truyền ngữ cảnh khi đổi thread.
+`ScopedValue` does not automatically add fields to MDC, HTTP headers, or tracing systems. If the application already uses MDC or a tracing context, build the integration at the right boundary and check how that library propagates context across thread switches.
 
-Cũng nên phân biệt request ID của ứng dụng với trace ID/span ID của hệ thống quan sát. Một mã có thể được dùng để tra cứu mã còn lại, nhưng việc đặt request ID vào scoped value không tự tạo một trace phân tán.
+Also distinguish an application request ID from an observability system's trace ID/span ID. One ID can be used to look up the other, but putting a request ID into a scoped value does not automatically create a distributed trace.
 
-## 6. Ứng dụng thông tin người dùng: cung cấp danh tính đã xác thực
+## 6. User Information Application: Providing an Authenticated Identity
 
-Ngữ cảnh người dùng nên là ảnh chụp nhỏ của thông tin cần cho thao tác hiện tại. Với ví dụ đọc đơn hàng, ba trường có ý nghĩa trực tiếp:
+User context should be a small snapshot of information needed for the current operation. For the order-reading example, three fields have direct meaning:
 
-- `userId`: người đang thao tác.
-- `tenantId`: phạm vi tổ chức mà yêu cầu được phép sử dụng.
-- `permissions`: các quyền mà lớp xác thực/phân quyền đã xác định.
+- `userId`: the user performing the operation.
+- `tenantId`: the organizational scope the request is permitted to access.
+- `permissions`: the permissions determined by the authentication/authorization layer.
 
-Không lấy `userId`, `tenantId` hay quyền quản trị từ một header tùy ý rồi coi đó là danh tính đáng tin cậy. Lớp tiếp nhận phải xác định các giá trị này từ cơ chế xác thực và chính sách của ứng dụng trước khi thiết lập binding.
+Do not take `userId`, `tenantId`, or admin privileges from an arbitrary header and treat them as a trusted identity. The ingress layer must establish these values from the application's authentication mechanism and policies before setting up the binding.
 
-### 6.1. Có danh tính vẫn phải kiểm tra quyền
+### 6.1. Having an Identity Still Requires Checking Permissions
 
-Trong ví dụ có hai bước riêng:
+In the example there are two separate steps:
 
-1. Kiểm tra quyền `orders:read`.
-2. Giới hạn đơn hàng theo tenant và người sở hữu.
+1. Check the `orders:read` permission.
+2. Restrict the order by tenant and owner.
 
-Một người có quyền đọc đơn hàng chưa chắc được đọc mọi đơn hàng của mọi tenant. Scoped Values giúp đưa thông tin đến nơi cần kiểm tra; quyết định cho phép truy cập vẫn thuộc chính sách nghiệp vụ.
+Someone with permission to read orders is not necessarily allowed to read every order of every tenant. Scoped Values deliver the information to where checks are performed; the access-granting decision still belongs to business policy.
 
-Quyền trong ví dụ được chụp tại lúc nhận yêu cầu. Với thao tác yêu cầu thông tin quyền mới nhất, như thay đổi đặc quyền hoặc xử lý giao dịch nhạy cảm, ứng dụng cần thực hiện kiểm tra bổ sung tại thời điểm phù hợp với chính sách của mình.
+Permissions in the example are captured when receiving the request. For operations requiring up-to-the-minute privilege information, such as changing privileges or handling sensitive transactions, the application needs to perform additional checks at the points required by its policy.
 
-### 6.2. Thiếu danh tính phải được xử lý tường minh
+### 6.2. Missing Identity Must Be Handled Explicitly
 
-`USER.orElseThrow(...)` làm rõ điều kiện gọi phương thức: thao tác này cần có danh tính. Không tạo người dùng mặc định mang quyền cao khi ngữ cảnh bị thiếu.
+`USER.orElseThrow(...)` clarifies the precondition for calling the method: this operation requires an identity. Do not fabricate a default user with elevated privileges when context is missing.
 
-Đối với endpoint cho phép khách chưa đăng nhập, có thể thiết kế một kiểu danh tính thể hiện rõ trạng thái khách và chỉ cấp các khả năng dành cho khách. Quyết định đó phải là một phần của mô hình phân quyền, thay vì được suy ra từ việc quên tạo binding.
+For endpoints permitting unauthenticated guests, you can design an identity type that explicitly represents guest state and grants only guest capabilities. That decision must be part of the authorization model, rather than inferred from forgetting to create a binding.
 
-### 6.3. Giữ khóa trong phạm vi truy cập hẹp
+### 6.3. Keep Key Access Scope Narrow
 
-Ví dụ khai báo các khóa là `private static final`. Mã cần sử dụng thông tin đi qua các phương thức do lớp sở hữu ngữ cảnh cung cấp.
+The example declares keys as `private static final`. Code needing the information goes through methods provided by the class owning the context.
 
-Nếu công khai khóa ra mọi nơi, mã giữ khóa có thể tạo binding mới trong scope con. Vì thế, tính chất binding không bị sửa tại chỗ không có nghĩa là mã không thể thay thế danh tính trong một phạm vi lồng nhau.
+If the key is exposed everywhere, code holding the key can create a new binding in a child scope. Therefore, the fact that a binding cannot be mutated in place does not mean code cannot replace the identity in a nested scope.
 
-Tài liệu Java mô tả đối tượng `ScopedValue` như một khóa để truy cập giá trị; việc kiểm soát nơi giữ khóa là một phần của thiết kế. Xem [Scoped Values as capabilities](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html#scoped-values-as-capabilities).
+Java documentation describes a `ScopedValue` object as a key for accessing a value; controlling where the key is held is part of the design. See [Scoped Values as capabilities](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html#scoped-values-as-capabilities).
 
-Với ứng dụng nhiều lớp, có thể tách thành lớp quản lý ngữ cảnh và chỉ công bố các hàm đọc phù hợp. Điểm vào có quyền tạo binding nên nằm ở lớp tích hợp đã được xác định rõ.
+In layered applications, you can separate a context-management class and expose only appropriate read functions. Entry points authorized to create bindings should live in a clearly defined integration layer.
 
-## 7. Ứng dụng cấu hình theo yêu cầu: dùng một ảnh chụp nhất quán
+## 7. Per-Request Configuration Application: Using a Consistent Snapshot
 
-Giả sử locale có thể được xác định từ cấu hình hệ thống, thiết lập của tenant và tùy chọn người dùng được phép thay đổi. Một chính sách minh họa là:
+Suppose locale can be determined from system configuration, tenant settings, and user preferences allowed to change. An illustrative policy is:
 
 ```text
-Cấu hình mặc định
-    -> Áp dụng thiết lập tenant hợp lệ
-    -> Áp dụng tùy chọn người dùng nằm trong danh sách được phép
-    -> Kiểm tra giá trị cuối cùng
-    -> Tạo RequestOptions
-    -> Thiết lập binding cho yêu cầu
+Default configuration
+    -> Apply valid tenant settings
+    -> Apply user preferences within allowed list
+    -> Validate final values
+    -> Construct RequestOptions
+    -> Establish binding for the request
 ```
 
-Thứ tự ưu tiên phải do ứng dụng quy định. Không nên để mọi tham số mà client gửi đều có quyền ghi đè cấu hình máy chủ.
+The precedence order must be defined by the application. Not every parameter sent by a client should be allowed to override server configuration.
 
-Việc tạo `RequestOptions` một lần giúp các bước của cùng yêu cầu sử dụng cùng lựa chọn cấu hình. Nếu kho cấu hình được cập nhật giữa chừng, yêu cầu hiện tại vẫn có thể tiếp tục với ảnh chụp đã chọn; yêu cầu tiếp theo có thể dùng phiên bản mới. Đây là lựa chọn thiết kế về tính nhất quán, không phải cơ chế tự cập nhật do Scoped Values cung cấp.
+Constructing `RequestOptions` once helps all steps of the same request use the same configuration choices. If the configuration store is updated mid-flight, the current request can still continue with its chosen snapshot; the next request can use the new version. This is a design choice about consistency, not an auto-update mechanism provided by Scoped Values.
 
-Trường `configVersion` trong ví dụ giúp giải thích một kết quả đã được tạo với cấu hình nào. Trong hệ thống thực tế, phiên bản nên do thành phần quản lý cấu hình cấp hoặc xác định.
+The `configVersion` field in the example helps explain which configuration produced a given result. In a real system, the version should be issued or determined by the configuration-management component.
 
-### 7.1. Ghi đè trong phạm vi con
+### 7.1. Overriding in a Child Scope
 
-Ví dụ tạo bản hiển thị phụ bằng `originalOptions.withLocale(Locale.US)`, rồi bind riêng đối tượng mới cho `OPTIONS`. Khi scope con kết thúc, binding cấu hình bên ngoài tiếp tục có hiệu lực. Request ID và danh tính không cần bind lại trong chuỗi lời gọi đồng bộ đó.
+The example creates a secondary display via `originalOptions.withLocale(Locale.US)`, then binds only the new object for `OPTIONS`. When the child scope ends, the outer configuration binding remains active. Request ID and identity do not need to be rebound in that synchronous call chain.
 
-Đây là rebinding: scope con có một giá trị cấu hình khác. Đối tượng cấu hình ban đầu vẫn giữ nguyên. Cơ chế khôi phục cũng áp dụng nếu phần định dạng bên trong ném ngoại lệ. Xem [API Carrier của Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
+This is rebinding: the child scope has a different configuration value. The original configuration object remains intact. The restoration mechanism also applies if the inner formatting logic throws an exception. See the [Java 27 `Carrier` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html#call(java.lang.ScopedValue.CallableOp)).
 
-Chỉ nên áp dụng kiểu ghi đè này cho lựa chọn mà thao tác con được phép thay đổi, chẳng hạn locale của một bản xuất. Việc thay tenant, nâng quyền hoặc bỏ điều kiện kiểm soát truy cập phải tuân theo chính sách phân quyền tương ứng.
+Apply this kind of override only to options that the child operation is permitted to change, such as the locale of an export. Changing tenants, elevating privileges, or bypassing access-control checks must obey the corresponding authorization policies.
 
-### 7.2. Bất biến phải bao gồm dữ liệu được giữ bên trong
+### 7.2. Immutability Must Cover Data Held Inside
 
-Một record có trường `Set` hoặc `Map` chưa tự làm cho tập hợp đó trở nên bất biến. Trong ví dụ, constructor của `Identity` sử dụng `Set.copyOf` để tránh giữ tập quyền có thể bị người gọi thay đổi.
+A record having a `Set` or `Map` field does not automatically make that collection immutable. In the example, the `Identity` constructor uses `Set.copyOf` to avoid retaining a permission set that the caller might mutate.
 
-Nếu cấu hình chứa collection, cũng cần tạo bản sao phù hợp và bảo đảm các phần tử bên trong không chứa trạng thái thay đổi ngoài ý muốn. `Map.copyOf` không biến mọi đối tượng được map tham chiếu thành đối tượng bất biến sâu.
+If configuration contains collections, likewise create appropriate copies and ensure inner elements do not hold unintended mutable state. `Map.copyOf` does not turn every object referenced by the map into a deeply immutable object.
 
-Đừng đặt một đối tượng cấu hình toàn cục có thể sửa vào scoped value rồi kỳ vọng các yêu cầu sẽ có ảnh chụp riêng. Nhiều binding vẫn có thể cùng tham chiếu một đối tượng.
+Do not place a mutable global configuration object into a scoped value and expect requests to have separate snapshots. Multiple bindings can still reference the same object.
 
-## 8. Khi luồng xử lý đổi thread
+## 8. When Processing Switches Threads
 
-Binding được sử dụng theo thread đang thực thi. Một lambda được tạo trong scope không tự mang binding sang nơi lambda đó chạy sau này.
+Bindings are used according to the executing thread. A lambda created inside a scope does not automatically carry the binding to wherever that lambda runs later.
 
-| Cách thực thi công việc | Có thể trông chờ tự thấy binding hiện tại không? |
+| How Work Executes | Can You Expect to See the Current Binding Automatically? |
 | --- | --- |
-| Gọi phương thức đồng bộ trong cùng scope | Có |
-| `new Thread(...)` hoặc bắt đầu một virtual thread thông thường | Không |
-| Gửi task vào `ExecutorService` thông thường | Không |
-| `CompletableFuture.supplyAsync(...)` | Không |
-| Callback được lưu lại rồi chạy sau khi scope kết thúc | Không |
-| Task được `fork` trong `StructuredTaskScope` đúng cấu trúc | Có cơ chế kế thừa do API quy định |
+| Synchronous method call in the same scope | Yes |
+| `new Thread(...)` or starting a regular virtual thread | No |
+| Submitting a task to a regular `ExecutorService` | No |
+| `CompletableFuture.supplyAsync(...)` | No |
+| Callback stored and run after the scope ends | No |
+| Task `fork`ed in a properly structured `StructuredTaskScope` | Has API-specified inheritance mechanism |
 
-Dùng virtual thread không tự giải quyết việc truyền ngữ cảnh. Các nguyên tắc về scope và ranh giới thực thi vẫn cần được áp dụng.
+Using virtual threads does not automatically solve context propagation. Principles of scope and execution boundaries still must be applied.
 
-Với Structured Concurrency, binding được chụp khi mở task scope và được các thread do scope đó tạo kế thừa. Task scope phải được quản lý trong vòng đời bao quanh thích hợp. Tài liệu Java 27 vẫn đánh dấu `StructuredTaskScope` là preview, dù `ScopedValue` đã là API chính thức. Xem [mục kế thừa của ScopedValue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html#inheritance) và [API StructuredTaskScope Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+With Structured Concurrency, bindings are captured when opening the task scope and inherited by threads created by that scope. The task scope must be managed within an appropriate enclosing lifetime. Java 27 documentation still marks `StructuredTaskScope` as preview, even though `ScopedValue` is a final API. See [`ScopedValue` inheritance](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html#inheritance) and [Java 27 `StructuredTaskScope` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-### 8.1. Tạo binding tường minh cho một task trong executor
+### 8.1. Creating Explicit Bindings for an Executor Task
 
-Khi cần tích hợp với executor thông thường, có thể chụp các giá trị cần dùng trước lúc gửi task và tạo scope mới bên trong task.
+When integrating with a regular executor, you can capture the needed values before submitting the task and create a new scope inside the task.
 
-Đoạn mở rộng sau có thể đặt trong lớp `RequestScopeDemo`; nó dùng tên đầy đủ của `Callable` để không cần thêm import:
+The extension below can be placed in the `RequestScopeDemo` class; it uses the fully qualified name of `Callable` so no extra import is needed:
 
 ```java
 static java.util.concurrent.Callable<String> captureSummaryTask(
         String orderId) {
 
-    // Phải gọi phương thức này khi ngữ cảnh yêu cầu còn hiệu lực.
+    // This method must be called while the request context is still active.
     String capturedRequestId = REQUEST_ID.get();
     Identity capturedUser = USER.get();
     RequestOptions capturedOptions = OPTIONS.get();
@@ -397,33 +397,33 @@ static java.util.concurrent.Callable<String> captureSummaryTask(
 }
 ```
 
-Người gọi tạo task trong scope hiện tại rồi gửi nó vào executor. Khi executor thực thi task, task thiết lập các binding của chính nó. Đây là truyền dữ liệu tường minh kết hợp với một scope mới.
+The caller creates the task inside the current scope and submits it to the executor. When the executor runs the task, the task establishes its own bindings. This is explicit data passing combined with a new scope.
 
-Cách này không tự áp đặt thời hạn, hủy tác vụ hay buộc task kết thúc cùng request ban đầu. Thành phần điều phối vẫn phải quản lý kết quả, lỗi và vòng đời tác vụ. Nếu yêu cầu bị hủy, việc task con phải dừng thế nào cần được thiết kế riêng.
+This approach does not automatically impose deadlines, task cancellation, or force the task to finish alongside the original request. The coordinator must still manage results, errors, and task lifecycles. If a request is cancelled, how child tasks should stop must be designed separately.
 
-### 8.2. Công việc nền cần ngữ cảnh riêng
+### 8.2. Background Work Needs Its Own Context
 
-Task được trả về ở trên giữ tham chiếu đến các giá trị đã chụp. Các giá trị đó có thể còn tồn tại sau khi binding nguồn kết thúc. Thoát scope không thu hồi những tham chiếu đã được lưu ở nơi khác.
+The task returned above holds references to the captured values. Those values may continue to live after the source binding ends. Exiting a scope does not reclaim references stored elsewhere.
 
-Vì vậy, với công việc nền dài hạn, thường nên tạo một dữ liệu công việc riêng: mã công việc, mã tương quan, đối tượng nghiệp vụ cần xử lý và thông tin người khởi tạo ở mức cần thiết. Tác vụ nền xác định lại quyền và cấu hình theo chính sách của loại công việc đó.
+Therefore, for long-running background work, it is usually better to create dedicated job data: job ID, correlation ID, target business entity, and only the necessary initiator information. The background task re-resolves permissions and configuration according to the policy for that kind of job.
 
-Không nên giữ cả đối tượng HTTP request, session, token xác thực hoặc toàn bộ ngữ cảnh người dùng chỉ vì task ban đầu được tạo trong một request.
+Do not retain an entire HTTP request object, session, auth token, or full user context just because the task was originally created during a request.
 
-## 9. Thiết kế giá trị bắt buộc và giá trị tùy chọn
+## 9. Designing Mandatory vs. Optional Values
 
-Chính sách đọc ngữ cảnh nên được quyết định theo loại dữ liệu:
+Context-reading policy should be decided per data category:
 
-| Dữ liệu | Khi thiếu binding | Cách xử lý đề xuất |
+| Data | When Binding Is Missing | Recommended Handling |
 | --- | --- | --- |
-| Danh tính cho thao tác yêu cầu đăng nhập | Vi phạm điều kiện thực thi | Dừng bằng lỗi rõ ràng |
-| Tenant của thao tác có phân vùng dữ liệu | Không xác định được phạm vi truy cập | Dừng trước khi đọc dữ liệu |
-| Request ID trong bộ xử lý HTTP | Thường là thiếu bước khởi tạo | Sửa ranh giới tiếp nhận hoặc tạo mã trước khi vào nghiệp vụ |
-| Locale trong tiện ích được phép chạy độc lập | Có thể là trường hợp hợp lệ | Dùng một giá trị mặc định đã thống nhất |
-| Cấu hình bắt buộc cho quyết định nghiệp vụ | Không có đủ đầu vào | Báo thiếu cấu hình thay vì đoán |
+| Identity for operations requiring login | Precondition violation | Fail fast with a clear error |
+| Tenant for data-partitioned operations | Access scope cannot be determined | Stop before reading data |
+| Request ID in an HTTP handler | Usually a missing initialization step | Fix the ingress boundary or generate an ID before entering business logic |
+| Locale in a utility allowed to run standalone | May be a valid case | Use an agreed default value |
+| Configuration mandatory for business decisions | Insufficient input | Report missing configuration instead of guessing |
 
-`get()` ném `NoSuchElementException` khi chưa có binding; `orElse` và `orElseThrow` cho phép biểu đạt chính sách thay thế hoặc báo lỗi. Xem [các phương thức của ScopedValue Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#method-summary).
+`get()` throws `NoSuchElementException` when unbound; `orElse` and `orElseThrow` allow expressing fallback or error-reporting policies. See [Java 25 `ScopedValue` methods](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html#method-summary).
 
-Ví dụ, một tiện ích định dạng được thiết kế để hoạt động cả ngoài request có thể chọn locale như sau:
+For example, a formatting utility designed to work outside requests as well can choose a locale like this:
 
 ```java
 static Locale optionalLocale() {
@@ -433,48 +433,48 @@ static Locale optionalLocale() {
 }
 ```
 
-Ngược lại, `summarizeOrder` trong ví dụ chính yêu cầu ngữ cảnh đầy đủ. Không nên thêm fallback vào đó chỉ để che việc lời gọi đã đi ra ngoài scope.
+Conversely, `summarizeOrder` in the main example requires full context. Do not add a fallback there just to hide calls made outside the scope.
 
-API cho phép bind giá trị `null`; có binding và có đối tượng hợp lệ là hai điều khác nhau. Ví dụ chính chủ động từ chối các giá trị ngữ cảnh `null` ở ranh giới tạo scope, nhờ đó các phương thức phía dưới có điều kiện thực thi rõ ràng.
+The API allows binding `null`; having a binding and having a valid object are two different things. The main example proactively rejects `null` context values at the scope-creation boundary, giving downstream methods clear execution preconditions.
 
-## 10. Khi nào dùng một khóa, khi nào dùng nhiều khóa?
+## 10. When to Use One Key vs. Multiple Keys?
 
-Ba khóa trong ví dụ thể hiện ba vai trò và cho phép ghi đè cấu hình riêng. Với ứng dụng có nhiều trường luôn đi cùng nhau, có thể gom thành một record `RequestContext` rồi bind một khóa.
+The three keys in the example represent three roles and allow overriding configuration separately. In applications where multiple fields always travel together, they can be grouped into a `RequestContext` record and bound to one key.
 
-| Phương án | Phù hợp khi | Điều cần cân nhắc |
+| Approach | Appropriate When | Considerations |
 | --- | --- | --- |
-| Một `ScopedValue<RequestContext>` | Các trường có cùng vòng đời và thường được sử dụng cùng nhau | Lớp chỉ cần request ID có thể bị cung cấp nhiều thông tin hơn cần thiết |
-| Một số khóa theo vai trò | Có nhu cầu truy cập hoặc rebinding độc lập | Tránh tạo quá nhiều khóa nhỏ |
-| Tham số phương thức tường minh | Đầu vào quyết định trực tiếp ý nghĩa nghiệp vụ | Có thể phải truyền qua các lớp điều phối |
+| One `ScopedValue<RequestContext>` | Fields share the same lifetime and are typically used together | A layer needing only request ID may be exposed to more info than necessary |
+| A few keys by role | Independent access or rebinding is needed | Avoid creating too many small keys |
+| Explicit method parameters | Inputs directly determine business meaning | May have to pass through coordination layers |
 
-Tài liệu Java khuyến khích giữ số lượng scoped value ở mức nhỏ và cân nhắc gom các giá trị liên quan vào record. Đây là định hướng thiết kế, không phải cam kết rằng một phương án luôn nhanh hơn trong mọi ứng dụng. Xem [ghi chú triển khai ScopedValue Java 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html).
+Java documentation encourages keeping the number of scoped values small and considering grouping related values into a record. This is a design guideline, not a guarantee that one option is always faster in every application. See [Java 26 `ScopedValue` implementation notes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ScopedValue.html).
 
-Đối với bài này, lợi ích cần đánh giá trước tiên là sự rõ ràng của vòng đời ngữ cảnh và nơi chịu trách nhiệm thiết lập dữ liệu. Nếu cần so sánh hiệu năng, hãy đo trong tải công việc thực tế của ứng dụng.
+For this article, the primary benefit to evaluate is clarity of context lifetime and ownership of setting the data. If performance comparisons are needed, measure under the application's actual workload.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 | --- | --- | --- |
-| Chỉ tạo carrier rồi gọi nghiệp vụ ở bên ngoài `run/call` | Nghiệp vụ không có binding mong đợi | Đưa toàn bộ phần cần ngữ cảnh vào thao tác được thực thi bởi carrier |
-| Dùng một biến `static` thường để giữ người dùng hiện tại | Các yêu cầu có thể đọc nhầm dữ liệu của nhau | Dùng binding có vòng đời theo yêu cầu |
-| Bind tập quyền có thể sửa | Quyết định quyền thay đổi ngoài ý muốn | Chụp dữ liệu bất biến trước khi tạo scope |
-| Dựa vào tenant ID do client tự khai | Có thể truy cập sai phạm vi dữ liệu | Xác minh quyền tham gia tenant trước khi bind |
-| Công khai khóa danh tính cho mã không cần tạo scope | Khó kiểm soát nơi rebinding xảy ra | Giới hạn truy cập khóa và cung cấp hàm đọc phù hợp |
-| Cho rằng executor tự kế thừa ngữ cảnh | Task thiếu binding hoặc xử lý sai điều kiện đầu vào | Truyền dữ liệu cần thiết và tạo scope trong task |
-| Trả callback hoặc luồng dữ liệu lười rồi xử lý sau | Công việc thực sự chạy khi binding đã kết thúc | Thực thi phần cần ngữ cảnh trong scope hoặc truyền dữ liệu ra rõ ràng |
-| Cho rằng hết scope là mọi dữ liệu đã bị xóa | Task hoặc cache vẫn giữ đối tượng đã chụp | Quản lý riêng những tham chiếu có vòng đời dài hơn |
-| Thay mọi tham số bằng ngữ cảnh ẩn | Khó hiểu và khó tái sử dụng phương thức | Giữ đầu vào nghiệp vụ tường minh; giới hạn dữ liệu ngữ cảnh |
+| Only creating a carrier and calling business logic outside `run/call` | Business logic lacks expected bindings | Put the entire part needing context inside the operation executed by the carrier |
+| Using a plain `static` variable to hold the current user | Requests may read each other's data by mistake | Use per-request scoped bindings |
+| Binding a mutable permission set | Authorization decisions change unexpectedly | Snapshot immutable data before creating the scope |
+| Trusting a client-supplied tenant ID | May access the wrong data scope | Verify tenant membership before binding |
+| Exposing the identity key to code that should not create scopes | Hard to control where rebinding occurs | Restrict key access and provide appropriate readers |
+| Assuming executors automatically inherit context | Tasks lack bindings or process wrong preconditions | Pass needed data and create scopes inside tasks |
+| Returning a callback or lazy stream to process later | Actual work runs after the binding has ended | Execute the context-dependent part in scope or pass data out explicitly |
+| Assuming exiting scope deletes all data | Tasks or caches still retain captured objects | Manage longer-lived references separately |
+| Replacing all parameters with implicit context | Hard to understand and reuse methods | Keep business inputs explicit; limit contextual data |
 
-Trong một bộ xử lý HTTP có streaming hoặc callback bất đồng bộ, thời điểm phương thức handler trả về có thể khác thời điểm công việc hoàn tất. Khi tích hợp, cần xác định chính xác đoạn nào được thực thi trong scope và đoạn nào sẽ chạy sau đó.
+In an HTTP handler with streaming or asynchronous callbacks, when the handler method returns may differ from when the work finishes. When integrating, determine precisely which part runs in scope and which part runs afterward.
 
-## 12. Quan sát thêm từ ví dụ
+## 12. Further Observations from the Example
 
-Có thể thay đổi đầu vào của chương trình để tự quan sát các điều kiện thực thi:
+You can vary the program inputs to observe the execution conditions yourself:
 
-- Giữ `u-01/shop-a` nhưng yêu cầu `O-202`: thao tác bị từ chối vì đơn hàng nằm ngoài phạm vi dữ liệu.
-- Tạo danh tính không có `orders:read`: thao tác dừng trước khi đọc đơn hàng.
-- Gọi `summarizeOrder` trực tiếp ngoài `handleVerifiedRequest`: phương thức báo thiếu danh tính.
-- Đặt một lời gọi yêu cầu hợp lệ sau lời gọi trước: yêu cầu mới phải tạo các binding của riêng mình.
-- Cho phần xử lý bên trong scope ném ngoại lệ rồi bắt ngoại lệ ở bên ngoài: các binding của scope đã thoát không tiếp tục là ngữ cảnh hiện tại.
+- Keep `u-01/shop-a` but request `O-202`: the operation is rejected because the order is outside the data scope.
+- Create an identity without `orders:read`: the operation stops before reading the order.
+- Call `summarizeOrder` directly outside `handleVerifiedRequest`: the method reports a missing identity.
+- Place a second valid request call after the first: the new request must create its own bindings.
+- Have processing inside the scope throw an exception and catch it outside: bindings of the exited scope do not remain the current context.
 
-Khi đưa mẫu này vào ứng dụng, hãy đặt việc tạo binding tại ranh giới có đủ thông tin đã xác minh. Các lớp nghiệp vụ đọc ngữ cảnh cần thiết, kiểm tra chính sách tương ứng và truyền rõ phạm vi dữ liệu tới lớp truy cập dữ liệu.
+When bringing this pattern into an application, place binding creation at a boundary with sufficient verified information. Business layers read the needed context, check the corresponding policies, and pass explicit data scopes to the data-access layer.

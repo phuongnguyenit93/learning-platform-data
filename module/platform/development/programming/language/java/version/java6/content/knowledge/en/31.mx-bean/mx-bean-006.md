@@ -1,32 +1,32 @@
-# JMX.newMXBeanProxy và gọi MXBean qua proxy trong Java
+# JMX.newMXBeanProxy and Invoking MXBeans via Proxy in Java
 
-## 1. Vì sao cần MXBean proxy?
+## 1. Why is an MXBean proxy needed?
 
-Trong JMX (Java Management Extensions), một **MXBean** là giao diện quản trị cho phép giám sát và điều khiển thành phần của ứng dụng/JVM bằng **Open Types**. Một công cụ theo dõi có thể đọc thông tin hiệu năng từ một MBean server mà không cần tải tất cả các class Java nội bộ của đối tượng được giám sát.
+In JMX (Java Management Extensions), an **MXBean** is a management interface that lets monitoring and control tools observe and operate on application/JVM components using **Open Types**. A monitoring tool can read performance data from an MBean server without loading all the internal Java classes of the monitored object.
 
-Ở phía ứng dụng, bạn có hai cách tương tác với MBean đã đăng ký:
+On the application side, you have two ways to interact with a registered MBean:
 
-- **Dùng API cấp thấp** `MBeanServerConnection.getAttribute(...)`, `setAttribute(...)` và `invoke(...)` với tên thuộc tính, operation và `ObjectName` dạng chuỗi.
-- **Dùng typed proxy** tạo bởi `JMX.newMXBeanProxy(...)`, sau đó gọi như một Java interface thông thường: `proxy.getSize()`, `proxy.setMode("active")`, `proxy.reset()`.
+- **Low-level API:** `MBeanServerConnection.getAttribute(...)`, `setAttribute(...)`, and `invoke(...)` with string attribute/operation names and an `ObjectName`.
+- **Typed proxy:** created via `JMX.newMXBeanProxy(...)`, then invoked like an ordinary Java interface: `proxy.getSize()`, `proxy.setMode("active")`, `proxy.reset()`.
 
-`JMX.newMXBeanProxy` thuộc package `javax.management`, module `java.management`, và **vẫn là API hiện hành trên Java 17+**. Nó không khởi động một server JMX, không kết nối mạng nếu bạn đưa vào local MBeanServer và không tự cấp quyền truy cập. Nhiệm vụ chính là tạo **Java dynamic proxy** biết chuyển đổi Java types ↔ JMX Open Types rồi chuyển lời gọi qua `MBeanServerConnection`.
+`JMX.newMXBeanProxy` belongs to package `javax.management`, module `java.management`, and **remains the current API in Java 17+**. It does not start a JMX server, make network calls when given a local `MBeanServer`, or grant access permissions automatically. Its core responsibility is creating a **Java dynamic proxy** that converts Java types ↔ JMX Open Types and forwards calls over `MBeanServerConnection`.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Hiểu chữ ký hai overloads của `JMX.newMXBeanProxy` và bốn input cốt lõi.
-2. Tạo MXBean, đăng ký vào MBeanServer, tạo proxy, đọc/ghi attributes và gọi operations.
-3. Quan sát ánh xạ `List<String> ↔ String[]`, `Map<String,Integer> ↔ TabularData` và `MemoryUsage ↔ CompositeData`.
-4. Hiểu `MBeanServerInvocationHandler`, `Proxy`, semantics `equals/hashCode/toString`.
-5. Đăng ký và hủy lắng nghe notification qua `notificationEmitter=true`.
-6. Phân biệt proxy creation với sự tồn tại/quyền truy cập MBean đích.
-7. Biết khi nào chọn `newMXBeanProxy`, `newMBeanProxy` và `ManagementFactory.newPlatformMXBeanProxy`.
-8. Quản lý lỗi, kết nối remote, authorization và lifecycle tài nguyên.
+1. Understand the signatures of both `JMX.newMXBeanProxy` overloads and the four core inputs.
+2. Create an MXBean, register it in an `MBeanServer`, build a proxy, read/write attributes, and invoke operations.
+3. Observe mappings `List<String> ↔ String[]`, `Map<String,Integer> ↔ TabularData`, and `MemoryUsage ↔ CompositeData`.
+4. Understand `MBeanServerInvocationHandler`, `Proxy`, and `equals/hashCode/toString` semantics.
+5. Subscribe and unsubscribe to notifications via `notificationEmitter=true`.
+6. Distinguish proxy creation from target MBean existence or access permissions.
+7. Know when to choose `newMXBeanProxy`, `newMBeanProxy`, and `ManagementFactory.newPlatformMXBeanProxy`.
+8. Manage errors, remote connections, authorization, and resource lifecycles.
 
-> **Nhớ:** Typed proxy là một **client-side adapter** cho API JMX; nó **không biến** một MBean bất kỳ thành MXBean, không tạo server và không bảo đảm kết nối/operation sẽ thành công.
+> **Remember:** A typed proxy is a **client-side adapter** for the JMX API; it **does not turn** an arbitrary MBean into an MXBean, create a server, or guarantee that connections or operations will succeed.
 
-## 2. Ba thực thể khác nhau: interface, MBean instance và proxy
+## 2. Three distinct entities: interface, MBean instance, and proxy
 
-Giả sử bạn muốn theo dõi trạng thái cache.
+Suppose you want to monitor cache state:
 
 ~~~java
 public interface CacheMXBean {
@@ -35,7 +35,7 @@ public interface CacheMXBean {
 }
 ~~~
 
-Interface này mô tả hợp đồng quản trị. Một object `Cache` implements nó chứa trạng thái thật. Đối tượng được đăng ký vào một `MBeanServer` với `ObjectName`, ví dụ `demo.cache:type=Cache`. Cuối cùng, một client tạo **proxy** từ connection + ObjectName + interface class:
+This interface defines the management contract. A `Cache` object implementing it holds the real state. The object is registered in an `MBeanServer` under an `ObjectName`, e.g. `demo.cache:type=Cache`. Finally, a client creates a **proxy** from connection + `ObjectName` + interface class:
 
 ~~~java
 CacheMXBean proxy = JMX.newMXBeanProxy(
@@ -47,9 +47,9 @@ int current = proxy.getSize();
 proxy.clear();
 ~~~
 
-Đây là snippet, `connection` phải là `MBeanServerConnection` trỏ đến server chứa Cache MBean; `CacheMXBean` và implementation cần được khai báo hợp lệ. Chưa có chúng, code riêng lẻ chưa phải một chương trình chạy đầy đủ. Chương trình hoàn chỉnh ở mục 11 cung cấp tất cả definitions và môi trường nội bộ.
+This is a snippet: `connection` must be an `MBeanServerConnection` pointing to the server holding the Cache MBean; `CacheMXBean` and its implementation must be validly declared. Without them, the isolated lines are not a complete runnable program. The full program in section 11 provides all definitions and the local environment.
 
-### 2.1. Luồng gọi qua proxy
+### 2.1. Call flow through the proxy
 
 ~~~text
 Java client code                         MBeanServer
@@ -75,24 +75,24 @@ OpenType -> Java type conversion
 int size returned to caller
 ~~~
 
-Khi operation có tham số kiểu phức tạp, proxy còn **chuyển Java argument thành OpenData** trước khi gửi, rồi chuyển kết quả OpenData trở lại kiểu khai báo trong MXBean interface.
+When an operation takes complex parameter types, the proxy also **converts Java arguments to OpenData** before sending, then converts the OpenData return value back to the type declared on the MXBean interface.
 
-### 2.2. Không nhầm ObjectName và Java class name
+### 2.2. Do not confuse `ObjectName` with Java class name
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
 | `CacheMXBean.class` | Management interface contract | Public Java interface |
-| `new Cache()` | Implementation object có state | In-memory cache |
-| `MBeanServer` | Registry/dispatcher của MBeans | Local server do app tạo |
-| `ObjectName` | Tên instance trong registry | `demo.cache:type=Cache` |
-| `MBeanServerConnection` | Đường gọi local hoặc remote đến registry | `MBeanServer` cũng là một connection |
+| `new Cache()` | Implementation object holding state | In-memory cache |
+| `MBeanServer` | MBean registry/dispatcher | Local server created by app |
+| `ObjectName` | Instance name in the registry | `demo.cache:type=Cache` |
+| `MBeanServerConnection` | Local or remote call path to the registry | `MBeanServer` is also a connection |
 | `CacheMXBean proxy` | Client adapter forwarding calls | JDK dynamic proxy object |
 
-Nhiều MBean instances có thể cùng Java interface nhưng khác ObjectName; một proxy trỏ tới **một connection và một ObjectName cụ thể**. Việc đổi instance ở phía server hoặc unregister sẽ ảnh hưởng đến các lời gọi tiếp theo; proxy không tự sở hữu hay khóa vòng đời đối tượng.
+Multiple MBean instances can share the same Java interface with different `ObjectName`s; a single proxy points to **one connection and one specific `ObjectName`**. Swapping or unregistering the server-side instance affects subsequent calls; the proxy neither owns nor locks the target object's lifecycle.
 
-## 3. API JMX.newMXBeanProxy hiện hành
+## 3. Current `JMX.newMXBeanProxy` API
 
-Hai overloads:
+Two overloads:
 
 ~~~java
 public static <T> T newMXBeanProxy(
@@ -107,46 +107,46 @@ public static <T> T newMXBeanProxy(
         boolean notificationEmitter);
 ~~~
 
-Đây là chữ ký minh họa đã đối chiếu Java SE 26. Overload ba tham số tương đương gọi overload bốn tham số với `notificationEmitter=false`.
+These are illustrative signatures verified against Java SE 26. The three-argument overload is equivalent to calling the four-argument overload with `notificationEmitter=false`.
 
-| Tham số | Ý nghĩa | Điểm cần validate |
+| Parameter | Meaning | What to validate |
 | --- | --- | --- |
-| `connection` | MBeanServerConnection để forward operations | Local/remote nào, đang mở, auth/permissions gì |
-| `objectName` | Instance được target trong server | Name đúng domain/properties và được phép truy cập |
-| `interfaceClass` | Java interface dùng làm hợp đồng proxy | Mappable theo MXBean rules, khớp contract server |
-| `notificationEmitter` | Khi true, proxy còn implements `NotificationEmitter` | MBean phía server thực sự phát notifications |
+| `connection` | `MBeanServerConnection` to forward operations | Local/remote target, open state, auth/permissions |
+| `objectName` | Target instance in the server | Valid domain/properties and authorized access |
+| `interfaceClass` | Java interface serving as the proxy contract | Mappable under MXBean rules, matches server contract |
+| `notificationEmitter` | When true, proxy also implements `NotificationEmitter` | Server-side MBean actually emits notifications |
 
-Kiểu trả về `T` để caller giữ typed reference: `CacheMXBean proxy`. Nội bộ nó là object do `java.lang.reflect.Proxy` tạo, với handler `MBeanServerInvocationHandler`.
+The return type `T` gives the caller a typed reference: `CacheMXBean proxy`. Internally, it is an instance created by `java.lang.reflect.Proxy` with an `MBeanServerInvocationHandler`.
 
-**Không có tham số hostname/port** trong `newMXBeanProxy`. Nếu làm remote JMX, bước kết nối/định danh server nằm ở `JMXConnectorFactory` và `MBeanServerConnection` **trước đó**.
+**There are no hostname/port parameters** in `newMXBeanProxy`. For remote JMX, establishing and identifying the server happens beforehand via `JMXConnectorFactory` and `MBeanServerConnection`.
 
-### 3.1. Phép kiểm interface và lỗi tuân thủ
+### 3.1. Interface check and compliance errors
 
-`JMX.newMXBeanProxy` có thể ném `IllegalArgumentException` nếu `interfaceClass` không phải management interface thích hợp/không có MXBean type mapping hợp lệ. **Điều đó không đồng nghĩa method sẽ từ chối mọi interface thiếu hậu tố MXBean**. Thí nghiệm Java17/JDK24 cho thấy một public interface `PlainView` chỉ khai báo `String getMode()`, dù `JMX.isMXBeanInterface(PlainView.class) == false`, vẫn tạo được typed proxy và đọc attribute `Mode` từ một MXBean phù hợp.
+`JMX.newMXBeanProxy` can throw `IllegalArgumentException` if `interfaceClass` is not a valid management interface or lacks valid MXBean type mappings. **That does not mean the method rejects every interface lacking the `MXBean` suffix.** Testing on Java 17/JDK24 shows that a public interface `PlainView` declaring only `String getMode()`, even though `JMX.isMXBeanInterface(PlainView.class) == false`, can still create a typed proxy and read the `Mode` attribute from a compatible MXBean.
 
-Phân biệt:
+Distinguish:
 
-- `JMX.isMXBeanInterface(type)`: **quy tắc nhận diện interface để export tự động** theo public, suffix `MXBean` hoặc `@MXBean`.
-- `JMX.newMXBeanProxy(..., type)`: **khả năng tạo client proxy** với management method signatures mappable.
-- `MBeanServer.isRegistered(name)` và descriptor `mxbean`: **thực thể đã đăng ký** trên server.
-- Thực tế lời gọi `proxy.getX()`: **một lần JMX I/O/dispatch và chuyển đổi dữ liệu**, có thể thất bại vì target, type, quyền, mạng hoặc server-side operation.
+- `JMX.isMXBeanInterface(type)`: **auto-export recognition rules** based on `public`, `MXBean` suffix, or `@MXBean`.
+- `JMX.newMXBeanProxy(..., type)`: **client proxy creation capability** with mappable management method signatures.
+- `MBeanServer.isRegistered(name)` and `mxbean` descriptor: **the registered entity** on the server.
+- Actual call `proxy.getX()`: **a JMX I/O/dispatch and data conversion**, which can fail due to target absence, type mismatch, permissions, network, or server-side logic.
 
-Tốt nhất, public API nên dùng **đúng MXBean interface contract** mà server công bố, thay vì dựa vào một interface gần giống chỉ tình cờ có methods tương thích.
+Preferably, public APIs should use the **exact MXBean interface contract** published by the server rather than relying on a look-alike interface that happens to have matching methods.
 
-## 4. Điều kiện trước khi tạo proxy
+## 4. Prerequisites before creating a proxy
 
-Một quy trình đáng tin cho ứng dụng:
+A reliable workflow for applications:
 
-1. Xác định interface quản trị được server công bố (ví dụ `MetricsMXBean`).
-2. Xác định chính xác `ObjectName` đã đăng ký.
-3. Chuẩn bị `MBeanServerConnection`: local server hoặc authenticated/authorized remote connector.
-4. Nếu cần fail fast, kiểm `isRegistered(name)` và `getMBeanInfo(name)`, đặc biệt descriptor MXBean.
-5. Gọi `JMX.newMXBeanProxy(connection, name, MetricsMXBean.class)`.
-6. Thực hiện getter/setter/operations theo contract.
-7. Bắt và xử lý lỗi tại **mỗi lời gọi**, không chỉ ở bước tạo proxy.
-8. Khi dùng notifications, đăng ký listener, tháo listener trong `finally` và đóng connector do caller sở hữu.
+1. Identify the management interface published by the server (e.g., `MetricsMXBean`).
+2. Determine the exact registered `ObjectName`.
+3. Obtain an `MBeanServerConnection`: local server or authenticated/authorized remote connector.
+4. To fail fast, check `isRegistered(name)` and `getMBeanInfo(name)`, especially the `mxbean` descriptor.
+5. Call `JMX.newMXBeanProxy(connection, name, MetricsMXBean.class)`.
+6. Invoke getters, setters, and operations per contract.
+7. Catch and handle errors on **every call**, not only at proxy creation.
+8. When using notifications, register the listener, remove it in `finally`, and close any caller-owned connector.
 
-### 4.1. Kiểm target đã đăng ký
+### 4.1. Checking whether the target is registered
 
 ~~~java
 if (!connection.isRegistered(objectName)) {
@@ -154,9 +154,9 @@ if (!connection.isRegistered(objectName)) {
 }
 ~~~
 
-Đây là snippet, `connection` và `objectName` đã được tạo. `isRegistered` là một lời gọi có thể liên quan tới remote I/O; giữa phép kiểm và lời gọi tiếp theo, MXBean vẫn có thể bị unregister hoặc connection mất. Đây là **preflight hữu ích**, không phải giao dịch nguyên tử chặn race.
+This is a snippet where `connection` and `objectName` are already created. `isRegistered` is a call that can involve remote I/O; between this check and the next call, the MXBean could still be unregistered or the connection dropped. It is a **useful preflight check**, not an atomic transaction preventing races.
 
-### 4.2. Kiểm metadata của instance, không chỉ suffix Java
+### 4.2. Checking instance metadata, not just the Java suffix
 
 ~~~java
 MBeanInfo info = connection.getMBeanInfo(objectName);
@@ -167,13 +167,13 @@ boolean isMxBean = Boolean.parseBoolean(
         String.valueOf(rawFlag));
 ~~~
 
-JMX descriptor field `mxbean` giúp xác định instance đã được đăng ký với MXBean semantics. Đừng coi ObjectName có `type=MXBean` là bằng chứng: đó chỉ là phần text trong tên instance.
+The JMX `mxbean` descriptor field verifies whether the instance was registered with MXBean semantics. Do not treat `type=MXBean` in the `ObjectName` as proof: that is just text in the instance name.
 
-Nếu MXBean do provider bên thứ ba triển khai, hãy kiểm metadata và OpenType definitions theo contract, xử lý trường vắng mặt hoặc lỗi một cách có kiểm soát.
+If an MXBean is implemented by a third-party provider, inspect metadata and OpenType definitions per contract and handle missing fields or errors gracefully.
 
-### 4.3. Tạo proxy không đòi hỏi MBean đích đang tồn tại
+### 4.3. Creating a proxy does not require the target MBean to exist
 
-Đây là một đặc điểm quan trọng đã kiểm chứng:
+This is an important verified behavior:
 
 ~~~java
 ObjectName missing =
@@ -183,17 +183,17 @@ MetricsMXBean proxy = JMX.newMXBeanProxy(
         connection, missing, MetricsMXBean.class);
 ~~~
 
-Proxy có thể được **tạo thành công** mặc dù `connection.isRegistered(missing)==false`. Nhưng `proxy.getMode()` sẽ thất bại khi invocation thực sự được forward tới server. Đừng viết health check chỉ bằng:
+The proxy **constructs successfully** even when `connection.isRegistered(missing)==false`. However, `proxy.getMode()` fails when the invocation is actually forwarded to the server. Never write a health check like:
 
 ~~~java
 boolean healthy = proxy != null;
 ~~~
 
-Nó chỉ chứng minh object proxy được tạo, **không chứng minh** server tồn tại, kết nối đang hoạt động, user được cấp quyền hoặc dữ liệu trả về hợp lệ.
+That only proves the proxy object was created; it **does not prove** the server exists, the connection is active, the user is authorized, or returned data is valid.
 
-## 5. Getter và setter đi qua MBeanServerConnection ra sao?
+## 5. How do getters and setters pass through `MBeanServerConnection`?
 
-Một MXBean interface thường dùng JavaBeans-like conventions:
+An MXBean interface typically uses JavaBeans-like conventions:
 
 ~~~java
 public interface MetricsMXBean {
@@ -204,14 +204,14 @@ public interface MetricsMXBean {
 }
 ~~~
 
-Chữ ký thông thường:
+Standard signatures:
 
-- `getMode()` → đọc attribute `"Mode"`.
-- `setMode(value)` → cập nhật attribute `"Mode"`.
-- `isEnabled()` → đọc boolean attribute `"Enabled"`.
-- `reset()` → gọi JMX operation `"reset"`.
+- `getMode()` → reads attribute `"Mode"`.
+- `setMode(value)` → updates attribute `"Mode"`.
+- `isEnabled()` → reads boolean attribute `"Enabled"`.
+- `reset()` → invokes JMX operation `"reset"`.
 
-Khi dùng typed proxy:
+When using a typed proxy:
 
 ~~~java
 String original = proxy.getMode();
@@ -220,7 +220,7 @@ String updated = proxy.getMode();
 proxy.reset();
 ~~~
 
-Đây là snippet; `proxy` là `MetricsMXBean` đã khởi tạo. Bên dưới, handler thường dùng:
+This is a snippet; `proxy` is an initialized `MetricsMXBean`. Underneath, the handler typically executes:
 
 ~~~java
 connection.getAttribute(name, "Mode");
@@ -232,30 +232,30 @@ connection.setAttribute(
 connection.invoke(name, "reset", new Object[0], new String[0]);
 ~~~
 
-Đây là **diễn giải tương đương về cơ chế**, không nhất thiết là call sequence/implementation detail tuyệt đối của mọi JDK/provider; `name` là ObjectName. Proxy che bớt chuỗi tên attribute, `Attribute` wrapper và operation signatures.
+This is an **equivalent conceptual illustration of the mechanism**, not necessarily the exact internal call sequence of every JDK/provider; `name` is the `ObjectName`. The proxy hides raw attribute strings, `Attribute` wrappers, and operation signatures.
 
-### 5.1. Lợi ích type-safe và giới hạn
+### 5.1. Type-safety benefits and limitations
 
-Ưu điểm:
+Benefits:
 
-- Java compiler kiểm tên method và kiểu arguments/return từ interface.
-- Không phải tự viết `getAttribute("...")` và ép kiểu OpenData ở mọi điểm.
-- Có thể tái sử dụng chung interface giữa MXBean producer và client khi classpath phù hợp.
+- The Java compiler checks method names and argument/return types against the interface.
+- Avoids writing `getAttribute("...")` and OpenData casts at every call site.
+- Can share the same interface between MXBean producer and client when classpath alignment is appropriate.
 
-Giới hạn:
+Limitations:
 
-- Type-safe **tại compile time** không đảm bảo server-side MBean vẫn có đúng attribute/operation.
-- Một method có thể ném lỗi do remote I/O, security, mapping hoặc business logic.
-- Đồng thời giữa hai lời gọi getter và setter, state có thể thay đổi; proxy không tạo transaction.
-- Một proxy không tự retry, không tự thay đổi ObjectName khi service restart và không tự khóa consistency.
+- **Compile-time** type safety does not guarantee the server-side MBean still exposes that attribute/operation.
+- Any method can fail due to remote I/O, security, mapping, or business logic errors.
+- Between a getter and a subsequent setter call, state can change concurrently; a proxy does not create a transaction.
+- A proxy does not auto-retry, follow `ObjectName` changes across restarts, or lock consistency.
 
-### 5.2. Không biến getter thành công việc nặng
+### 5.2. Never turn getters into heavy work
 
-MXBean getter có thể được gọi liên tục bởi monitoring agents. Cân nhắc trả metric snapshot nhỏ, không làm database scan, network call hoặc blocking operation vô hạn. Một typed proxy giúp code dễ đọc nhưng không giới hạn thời gian/memory của server-side method.
+MXBean getters may be polled continuously by monitoring agents. Return a small metric snapshot rather than running database scans, network calls, or unbounded blocking operations. A typed proxy improves readability, not the runtime time/memory cost of server-side methods.
 
-## 6. Gọi operations và xử lý tham số
+## 6. Invoking operations and handling parameters
 
-Giả sử interface có:
+Suppose the interface declares:
 
 ~~~java
 public interface MetricsMXBean {
@@ -276,42 +276,42 @@ List<String> mirrored = proxy.reverse(
 proxy.reset();
 ~~~
 
-Kết quả mong đợi trong demo:
+Expected demo output:
 
 ~~~text
 sum = 7
 mirrored = [c, b, a]
 ~~~
 
-Đây là kết quả của implementation minh họa, **không phải method tiêu chuẩn của Java JMX**. Ở mức JMX server, `add` và `reverse` là operations; proxy chuyển arguments sang Open Types, gọi `MBeanServerConnection.invoke(...)`, sau đó chuyển kết quả.
+These are results of the illustrative implementation, **not standard built-in Java JMX methods**. At the JMX server level, `add` and `reverse` are operations; the proxy converts arguments to Open Types, calls `MBeanServerConnection.invoke(...)`, and converts the result back.
 
-### 6.1. Generic types và reconstruction
+### 6.1. Generic types and reconstruction
 
-`List<String>` không được truyền nguyên trạng như một `java.util.List` khi đi qua MXBean mapping chuẩn. MXBean mapping chuyển nó thành `String[]`, có thể dùng được với công cụ JMX generic. Khi proxy nhận `String[]`, handler tái tạo kiểu danh sách theo contract.
+`List<String>` is not sent verbatim as a `java.util.List` across standard MXBean mapping. MXBean mapping turns it into `String[]`, usable by generic JMX tools. When the proxy receives `String[]`, the handler reconstructs the list type per the contract.
 
-Điều này khác với Standard MBean có thể làm lộ Java-specific types. Vì vậy `JMX.newMXBeanProxy` **không đơn giản là một cái tên khác** của `JMX.newMBeanProxy`.
+This differs from Standard MBeans, which can expose Java-specific types directly. Thus `JMX.newMXBeanProxy` is **not simply another name** for `JMX.newMBeanProxy`.
 
-### 6.2. Không gọi operations tùy ý từ input
+### 6.2. Never invoke arbitrary operations from user input
 
-Nếu client có thể truyền tên operation do user nhập vào và bạn tự gọi `connection.invoke(...)` thì cần allowlist và authorization. Typed interface giảm bề mặt gọi nhầm, nhưng **không thay security policy**: nếu operation `reset()` có ảnh hưởng production, access tới management connection cũng phải được kiểm soát.
+If a client accepts user-supplied operation names and forwards them to `connection.invoke(...)`, apply allowlisting and authorization. A typed interface reduces accidental misuse, yet **does not replace security policy**: if `reset()` affects production, access to the management connection itself must be restricted.
 
 ## 7. OpenType mapping: List, Map, CompositeData
 
-MXBean được thiết kế để chuyển một tập Java types sang JMX Open Data. Đó là điểm quan trọng nhất khi gọi qua proxy.
+MXBeans are designed to convert a defined set of Java types into JMX Open Data. That is the most important aspect when calling via proxy.
 
-| Java type trong MXBean interface | Raw JMX OpenType phổ biến | Giá trị khi qua typed proxy |
+| Java type in MXBean interface | Common raw JMX OpenType | Value through typed proxy |
 | --- | --- | --- |
-| `int` / `long` / `boolean` | Primitive/wrapper tương ứng | Kiểu đã khai báo |
+| `int` / `long` / `boolean` | Corresponding primitive/wrapper | Declared type |
 | `String` | `String` | `String` |
-| `List<String>` | `String[]` qua `ArrayType` | `List<String>` |
+| `List<String>` | `String[]` via `ArrayType` | `List<String>` |
 | `Map<String,Integer>` | `TabularData` | `Map<String,Integer>` |
 | `MemoryUsage` | `CompositeData` | `MemoryUsage` |
-| Java enum đủ điều kiện | `String` biểu diễn enum name | Enum value |
+| Eligible Java enum | `String` of enum name | Enum value |
 | `ObjectName` | `ObjectName` | `ObjectName` |
-| MXBean reference đủ điều kiện | `ObjectName` | MXBean proxy/reference phù hợp |
-| `Object` tùy ý | **Không có mapping tổng quát** | Không tự hợp lệ |
+| Eligible MXBean reference | `ObjectName` | Appropriate MXBean proxy/reference |
+| Arbitrary `Object` | **No general mapping** | Not valid automatically |
 
-**Không suy đoán tất cả Java classes đều chuyển được.** Các type có thể cần `@ConstructorProperties`, `from(CompositeData)` hoặc những quy tắc reconstruction khác, tùy loại và API. Tập hợp/map nested có điều kiện mapping riêng.
+**Do not assume every Java class can be converted.** Types may require `@ConstructorProperties`, `from(CompositeData)`, or other reconstruction rules depending on the type and API. Nested collections/maps carry their own mapping requirements.
 
 ### 7.1. `List<String>`
 
@@ -323,7 +323,7 @@ public List<String> getTags() {
 }
 ~~~
 
-Nếu đã đăng ký thành MXBean:
+When registered as an MXBean:
 
 ~~~java
 Object raw = server.getAttribute(name, "Tags");
@@ -332,7 +332,7 @@ boolean openArray = raw instanceof String[];
 List<String> typed = proxy.getTags();
 ~~~
 
-Trong demo, `openArray==true` và `typed.equals(List.of("alpha","beta"))==true`. Không nhầm raw OpenData response với return type của proxy.
+In the demo, `openArray==true` and `typed.equals(List.of("alpha","beta"))==true`. Do not confuse the raw OpenData response with the proxy's return type.
 
 ### 7.2. `Map<String,Integer>`
 
@@ -358,17 +358,17 @@ Map<String, Integer> counts = proxy.getCounts();
 int accepted = counts.get("accepted");
 ~~~
 
-Test xác nhận raw data là `TabularData` nhưng proxy trả `Map<String,Integer>`. **Không dựa vào iteration order** của Map sau OpenData reconstruction trừ khi contract riêng có yêu cầu và được test.
+The test confirms raw data is `TabularData`, while the proxy returns `Map<String,Integer>`. **Do not rely on Map iteration order** after OpenData reconstruction unless a specific contract requires and tests it.
 
-### 7.3. `MemoryUsage` và `CompositeData`
+### 7.3. `MemoryUsage` and `CompositeData`
 
-`java.lang.management.MemoryUsage` là loại MXBean-friendly được JDK dùng rộng rãi. Trong demo:
+`java.lang.management.MemoryUsage` is an MXBean-friendly type widely used by the JDK. In the demo:
 
 ~~~java
 MemoryUsage usage = new MemoryUsage(1L, 2L, 3L, 4L);
 ~~~
 
-Các trường `init`, `used`, `committed` và `max` trong ví dụ lần lượt là 1,2,3,4. Khi đọc raw attribute `UsageSnapshot` từ MBeanServer, giá trị là `CompositeData`; typed proxy có thể tái tạo `MemoryUsage`.
+Fields `init`, `used`, `committed`, and `max` in the example are 1, 2, 3, and 4 respectively. When reading raw attribute `UsageSnapshot` from `MBeanServer`, the value is `CompositeData`; the typed proxy reconstructs `MemoryUsage`.
 
 ~~~java
 Object rawUsage = server.getAttribute(
@@ -377,9 +377,9 @@ Object rawUsage = server.getAttribute(
 MemoryUsage typedUsage = proxy.getUsageSnapshot();
 ~~~
 
-Chương trình xác nhận `rawUsage instanceof CompositeData` và bốn giá trị trong `typedUsage`. Không cần người viết client tự bóc `CompositeData.get("used")` rồi dựng MemoryUsage cho trường hợp thông thường.
+The program confirms `rawUsage instanceof CompositeData` and verifies all four values in `typedUsage`. Client code does not have to manually unpack `CompositeData.get("used")` and construct `MemoryUsage` in normal usage.
 
-### 7.4. Vì sao không nên dùng `Object` làm return type tùy ý?
+### 7.4. Why shouldn't arbitrary `Object` be used as a return type?
 
 ~~~java
 public interface InvalidMXBean {
@@ -387,11 +387,11 @@ public interface InvalidMXBean {
 }
 ~~~
 
-`Object` không có ánh xạ OpenType tổng quát để bảo đảm client bên kia hiểu/reconstruct được. Trong kiểm thử, `JMX.newMXBeanProxy(..., InvalidMXBean.class)` bị từ chối bằng `IllegalArgumentException`. Nên thiết kế management contract bằng những types/DTO được JMX mapping hỗ trợ, thay vì trả object domain nội bộ không kiểm soát.
+`Object` has no general OpenType mapping ensuring the remote client can understand or reconstruct it. In testing, `JMX.newMXBeanProxy(..., InvalidMXBean.class)` is rejected with `IllegalArgumentException`. Design management contracts with JMX-supported types/DTOs rather than returning arbitrary internal domain objects.
 
-## 8. Dynamic proxy, InvocationHandler và Object methods
+## 8. Dynamic proxy, `InvocationHandler`, and `Object` methods
 
-`JMX.newMXBeanProxy` trả object thuộc `java.lang.reflect.Proxy`, với invocation handler kiểu `javax.management.MBeanServerInvocationHandler`.
+`JMX.newMXBeanProxy` returns an object of `java.lang.reflect.Proxy` backed by an invocation handler of type `javax.management.MBeanServerInvocationHandler`.
 
 ~~~java
 MetricsMXBean proxy = JMX.newMXBeanProxy(
@@ -404,7 +404,7 @@ MBeanServerInvocationHandler handler =
         Proxy.getInvocationHandler(proxy);
 ~~~
 
-`dynamic` là true trong test. Handler cung cấp:
+`dynamic` is `true` in the test. The handler exposes:
 
 ~~~java
 boolean mx = handler.isMXBean();
@@ -416,33 +416,33 @@ ObjectName objectName =
         handler.getObjectName();
 ~~~
 
-Cả ba giá trị giúp xác nhận proxy forward bằng **MXBean conversion** qua đúng server và đúng ObjectName. Chúng **không** thay thế authorization hoặc health check: handler chỉ chứa metadata phía client.
+All three help confirm the proxy forwards using **MXBean conversion** over the expected server and `ObjectName`. They do **not** replace authorization or health checks: the handler holds only client-side metadata.
 
-### 8.1. `equals`, `hashCode` và `toString` không phải remote business calls thông thường
+### 8.1. `equals`, `hashCode`, and `toString` are not ordinary remote business calls
 
-Theo JavaDoc `MBeanServerInvocationHandler`:
+Per the `MBeanServerInvocationHandler` Javadoc:
 
-- `toString()` thường trả string mô tả proxy.
-- `hashCode()` thường dựa trên identity của connection/ObjectName/interface.
-- `equals(Object)` so sánh proxy class cùng invocation handler phù hợp với connection, ObjectName và interface class.
+- `toString()` typically returns a string describing the proxy.
+- `hashCode()` is typically derived from the identity of connection/`ObjectName`/interface.
+- `equals(Object)` compares proxy class and invocation handler matching connection, `ObjectName`, and interface class.
 
-Nếu management interface **tự khai báo** một method tương ứng, behavior có thể khác và method có thể được forward. Vì vậy đừng nhầm:
+If the management interface **explicitly declares** one of these methods, behavior can differ and the call may be forwarded. Thus never confuse:
 
 ~~~java
 proxy.equals(otherProxy)
 ~~~
 
-với so sánh trạng thái cache phía server. Trong demo, hai proxies được tạo bằng cùng `MBeanServerConnection`, `ObjectName` và `MetricsMXBean.class` được xác nhận `equals==true` và hashCode giống nhau.
+with comparing server-side cache state. In the demo, two proxies created with the same `MBeanServerConnection`, `ObjectName`, and `MetricsMXBean.class` are verified to have `equals==true` and matching `hashCode`.
 
-Không dùng `proxy.toString()` làm nguồn business data hoặc identity bảo mật; đó là biểu diễn client proxy, không phải chứng thư của remote server.
+Never use `proxy.toString()` as a source of business data or security identity; it is a client proxy representation, not a remote server certificate.
 
-### 8.2. Cùng ObjectName nhưng khác connection không chắc bằng nhau
+### 8.2. Same `ObjectName` across different connections may not be equal
 
-Hai proxies cùng trỏ tới tên `demo.metrics:type=Service` trên hai server/connector khác nhau có thể không bằng nhau. `ObjectName` chỉ duy nhất **trong một MBean server**, không phải định danh toàn cầu của mọi JVM. Khi cache proxies, nên gắn lifecycle của cache với connection/target JVM cụ thể.
+Two proxies pointing to `demo.metrics:type=Service` on two different servers or connectors may not be equal. An `ObjectName` is unique **within one MBean server**, not globally across all JVMs. When caching proxies, tie cache keys and lifecycles to the specific connection and target JVM.
 
-## 9. Tham số `notificationEmitter=true` và NotificationEmitter
+## 9. The `notificationEmitter=true` parameter and `NotificationEmitter`
 
-Overload bốn tham số:
+Four-argument overload:
 
 ~~~java
 MetricsMXBean proxy = JMX.newMXBeanProxy(
@@ -452,7 +452,7 @@ MetricsMXBean proxy = JMX.newMXBeanProxy(
         true);
 ~~~
 
-Khi flag `true`, proxy còn triển khai `javax.management.NotificationEmitter`; lời gọi `addNotificationListener/removeNotificationListener` được forward qua `MBeanServerConnection`.
+When the flag is `true`, the proxy also implements `javax.management.NotificationEmitter`; calls to `addNotificationListener`/`removeNotificationListener` are forwarded over `MBeanServerConnection`.
 
 ~~~java
 NotificationEmitter emitter =
@@ -473,55 +473,55 @@ try {
 }
 ~~~
 
-Đây là snippet; chỉ hoạt động đúng nếu target thực sự là `NotificationBroadcaster/NotificationEmitter` được server expose và đã được phép subscribe. Gọi overload bốn tham số với `false` không tự thêm interface NotificationEmitter vào proxy.
+This is a snippet; it works only if the target actually is a server-exposed `NotificationBroadcaster`/`NotificationEmitter` and subscription is permitted. Calling the four-argument overload with `false` does not add `NotificationEmitter` to the proxy.
 
-### 9.1. Flag true không làm target tự phát notification
+### 9.1. Flag `true` does not make the target emit notifications on its own
 
-`notificationEmitter=true` chỉ yêu cầu client-side proxy forwarding. Actual MBean phải hỗ trợ phát notification. Trong chương trình:
+`notificationEmitter=true` only configures client-side proxy forwarding. The actual MBean must support emitting notifications. In the program:
 
 - Implementation `Metrics` extends `NotificationBroadcasterSupport`.
-- `reset()` gọi `sendNotification(new Notification(...))`.
-- Listener đếm đúng **một** notification sau một lần reset.
-- Listener được gỡ trong `finally`.
-- Lần reset tiếp theo không còn gọi listener đã tháo.
+- `reset()` calls `sendNotification(new Notification(...))`.
+- The listener counts **exactly one** notification after one reset.
+- The listener is removed in `finally`.
+- A subsequent reset no longer triggers the removed listener.
 
-Đừng tạo `notificationEmitter=true` cho mọi MBean chỉ vì mong có events. Nếu server không support, listener operations sẽ gặp lỗi JMX tương ứng.
+Do not pass `notificationEmitter=true` for every MBean hoping for events. If the server does not support it, listener operations fail with JMX errors.
 
-### 9.2. Listener lifecycle và memory leak
+### 9.2. Listener lifecycle and memory leaks
 
-Một listener đăng ký vào remote/local MBeanServer có thể giữ tham chiếu đến object client hoặc làm connection tiếp tục tiêu thụ tài nguyên. Luôn:
+A listener registered with a remote/local `MBeanServer` can retain references to client objects or keep the connection consuming resources. Always:
 
-1. Đăng ký listener một cách có kiểm soát.
-2. Xác định NotificationFilter và handback nếu cần.
-3. Tháo listener khi subscription dừng.
-4. Khi dùng remote connector, đóng connector lúc hoàn tất.
-5. Xử lý reconnection/re-subscribe theo policy, không giả định subscription sống qua mất kết nối.
+1. Register listeners in a controlled manner.
+2. Specify `NotificationFilter` and handback where needed.
+3. Remove the listener when the subscription ends.
+4. When using a remote connector, close the connector when finished.
+5. Handle reconnection/re-subscription per policy; never assume subscriptions survive disconnects.
 
-Notification events có thể tới bất đồng bộ, không nên dựng logic core business đòi exactly-once delivery chỉ dựa vào JMX notifications.
+Notification events can arrive asynchronously; never build core business logic requiring exactly-once delivery on JMX notifications alone.
 
-## 10. Lỗi: proxy được tạo thành công vẫn có thể gọi thất bại
+## 10. Failures: a constructed proxy can still fail on invocation
 
-Những trường hợp tiêu biểu:
+Typical failure points:
 
-| Giai đoạn | Rủi ro | Hướng xử lý |
+| Stage | Risk | Handling |
 | --- | --- | --- |
-| Tạo ObjectName | Syntax sai | Bắt `MalformedObjectNameException`, validate config |
-| Tạo proxy | Interface không compliant, OpenType mapping sai | `IllegalArgumentException`, sửa contract |
-| Kiểm isRegistered | Server không có MBean, remote I/O lỗi | Fail fast, retry bounded theo policy |
-| Getter | Attribute không tồn tại hoặc không được đọc | Kiểm `MBeanInfo`/server version |
-| Setter | Attribute read-only hoặc giá trị bị từ chối | Đọc metadata, validate allowed values |
-| Operation | Method/signature không khớp | So interface/server contract |
-| OpenType conversion | Kiểu raw không đúng hoặc reconstruction thất bại | Kiểm mapping, provider/versions |
-| Remote connector | Mất mạng, timeout, authorization lỗi | Limit time, reconnect có kiểm soát |
-| Notification subscribe | Target không phát notifications/quyền thiếu | Chỉ subscribe nếu supported |
-| Sau unregister | ObjectName biến mất | Refresh discovery/re-register theo lifecycle |
-| Proxy equals/toString | Hiểu nhầm là server call | Không dùng làm health check |
+| Creating `ObjectName` | Invalid syntax | Catch `MalformedObjectNameException`, validate config |
+| Creating proxy | Non-compliant interface, invalid OpenType mapping | `IllegalArgumentException`, fix contract |
+| Checking `isRegistered` | Server lacks MBean, remote I/O failure | Fail fast, bounded retry per policy |
+| Getter | Attribute missing or unreadable | Check `MBeanInfo`/server version |
+| Setter | Attribute read-only or value rejected | Inspect metadata, validate allowed values |
+| Operation | Method/signature mismatch | Align interface and server contract |
+| OpenType conversion | Wrong raw type or reconstruction failure | Verify mapping and provider/versions |
+| Remote connector | Network loss, timeout, authorization error | Set time limits, controlled reconnect |
+| Notification subscribe | Target does not emit / missing permissions | Subscribe only when supported |
+| After unregister | `ObjectName` vanished | Refresh discovery / re-register per lifecycle |
+| Proxy `equals`/`toString` | Mistaken for server call | Never use as a health check |
 
-Các `MBeanServerConnection` methods có checked exceptions như `IOException`, `InstanceNotFoundException`, `AttributeNotFoundException`, `MBeanException`, `ReflectionException`, `JMRuntimeException` tùy operation. Khi gọi qua typed proxy, checked exception **không khai báo trên interface** có thể đi qua dynamic proxy dưới dạng `UndeclaredThrowableException`; cũng có thể gặp các runtime exceptions khác. Hãy xem **cause chain** và phân loại lỗi thay vì catch `Exception` rồi biến thành "0 metrics".
+`MBeanServerConnection` methods declare checked exceptions such as `IOException`, `InstanceNotFoundException`, `AttributeNotFoundException`, `MBeanException`, `ReflectionException`, and `JMRuntimeException` depending on the operation. Through a typed proxy, checked exceptions **not declared on the interface** can surface via the dynamic proxy as `UndeclaredThrowableException`, alongside other runtime exceptions. Inspect the **cause chain** and classify errors rather than catching `Exception` and silently turning it into "0 metrics".
 
-### 10.1. Target chưa đăng ký: lỗi phát sinh lúc invocation
+### 10.1. Unregistered target: failure occurs at invocation time
 
-Demo kiểm:
+The demo verifies:
 
 ~~~java
 ObjectName missing =
@@ -530,47 +530,47 @@ ObjectName missing =
 MetricsMXBean lazy = JMX.newMXBeanProxy(
         server, missing, MetricsMXBean.class);
 
-// lazy được tạo, nhưng target không có.
-lazy.getMode(); // Gây lỗi tại thời điểm dispatch.
+// lazy is created, yet the target does not exist.
+lazy.getMode(); // Fails at dispatch time.
 ~~~
 
-Đừng chủ quan rằng constructor proxy đã kiểm remote target hoặc authentication. Để kiểm ready/health, dùng `isRegistered` và một getter không có side effects nếu contract định nghĩa; vẫn cần timeouts/circuit breaker với remote JMX.
+Never assume the proxy constructor verified the remote target or authentication. For readiness/health checks, use `isRegistered` and a side-effect-free getter if defined by the contract; remote JMX still requires timeouts/circuit breakers.
 
-### 10.2. Khi OpenType không match
+### 10.2. When OpenTypes do not match
 
-Nếu server đổi `getCounts()` từ `Map<String,Integer>` sang kiểu khác, client interface cũ vẫn compile nhưng invocation có thể fail ở runtime hoặc reconstruction. Quản lý compatibility:
+If the server changes `getCounts()` from `Map<String,Integer>` to another type, the old client interface still compiles, yet invocations fail at runtime or reconstruction. Manage compatibility by:
 
-- Ưu tiên giữ contract ổn định.
-- Có versioning rõ ràng cho management interfaces/ObjectNames khi đổi semantics.
-- Không serialize Java implementation classes qua JMX mong clients không có classpath vẫn dùng được.
-- Kiểm `MBeanInfo` và `OpenType` trong integration tests.
-- Triển khai rollout/reconnect có kiểm soát.
+- Keeping contracts stable whenever possible.
+- Explicitly versioning management interfaces/`ObjectName`s when semantics change.
+- Not serializing Java implementation classes over JMX while expecting classpath-free clients to work.
+- Checking `MBeanInfo` and `OpenType` in integration tests.
+- Rolling out updates and reconnects in a controlled way.
 
-### 10.3. Không retry operation thay đổi state tùy ý
+### 10.3. Never blindly retry state-mutating operations
 
-Một call `reset()` hoặc `clear()` có thể **đã thực thi trên server** nhưng client mất kết nối trước khi nhận response. Retry mù có thể tạo side effects trùng lặp. Với operation nhạy cảm, thiết kế idempotency, confirmation hoặc status query theo protocol của ứng dụng; đừng giả định transport tự biết request đã được xử lý hay chưa.
+A call to `reset()` or `clear()` might **have executed on the server** even if the client loses the connection before receiving the response. Blind retries can cause duplicate side effects. For sensitive operations, design idempotency, confirmation, or status queries at the application protocol level; never assume the transport knows whether the request ran.
 
-## 11. Ví dụ #1 hoàn chỉnh: typed proxy, OpenData, notification
+## 11. Complete Example #1: typed proxy, OpenData, notification
 
-### 11.1. Mục đích và giới hạn
+### 11.1. Purpose and scope
 
-Chương trình `MxBeanProxyDemo.java` là Java 17+ độc lập, không cần Maven, credentials, port hay JVM khác. Nó:
+The program `MxBeanProxyDemo.java` is standalone Java 17+, requiring no Maven, credentials, open ports, or separate JVMs. It:
 
-- Tạo một `MBeanServer` tạm **trong JVM hiện tại** bằng `MBeanServerFactory.createMBeanServer`.
-- Đăng ký `Metrics` implements `MetricsMXBean` dưới ObjectName cụ thể.
-- Đọc metadata và xác minh descriptor `mxbean=true`.
-- Tạo `JMX.newMXBeanProxy(...)` và xác minh JDK Proxy/handler.
-- Gọi getters, setters và operations.
-- Kiểm raw OpenData `String[]`, `TabularData`, `CompositeData` và typed results.
-- Kiểm `equals/hashCode/toString` cho hai proxies cùng connection/name/interface.
-- Thử một **plain interface không có suffix** nhưng method signature phù hợp với attribute có sẵn.
-- Thử interface trả `Object` không mappable, xác nhận proxy creation bị từ chối.
-- Tạo `notificationEmitter=true` proxy, thêm listener, gọi reset, tháo listener và xác minh.
-- Chứng minh proxy có thể tạo khi ObjectName không đăng ký, nhưng invocation thất bại.
-- `finally` unregister và release MBeanServer tạm.
-- Không khởi động JMX remote connector, không mở TCP socket.
+- Creates a temporary `MBeanServer` **in the current JVM** using `MBeanServerFactory.createMBeanServer`.
+- Registers `Metrics` implementing `MetricsMXBean` under a specific `ObjectName`.
+- Inspects metadata and verifies the `mxbean=true` descriptor.
+- Creates `JMX.newMXBeanProxy(...)` and verifies the JDK Proxy/handler.
+- Invokes getters, setters, and operations.
+- Verifies raw OpenData (`String[]`, `TabularData`, `CompositeData`) and typed results.
+- Verifies `equals/hashCode/toString` for two proxies sharing connection/name/interface.
+- Tests a **plain interface without suffix** whose method signature matches an existing attribute.
+- Tests an interface returning unmappable `Object`, confirming proxy creation is rejected.
+- Creates a `notificationEmitter=true` proxy, adds a listener, calls `reset`, removes the listener, and verifies.
+- Proves a proxy can be created for an unregistered `ObjectName`, failing on invocation.
+- `finally` unregisters and releases the temporary `MBeanServer`.
+- Starts no JMX remote connector and opens no TCP sockets.
 
-Toàn bộ test chạy trên JDK24 qua `javac --release 17`. Các số liệu là dữ liệu giả lập trong memory, không phải metrics thực tế của máy.
+All checks ran on JDK24 with `javac --release 17`. Metrics are in-memory dummy values, not real host metrics.
 
 ### 11.2. Source `MxBeanProxyDemo.java`
 
@@ -856,18 +856,18 @@ public final class MxBeanProxyDemo {
 }
 ~~~
 
-### 11.3. Biên dịch và chạy
+### 11.3. Compiling and running
 
-Lưu file đúng tên `MxBeanProxyDemo.java`:
+Save as `MxBeanProxyDemo.java`:
 
 ~~~sh
 javac --release 17 MxBeanProxyDemo.java
 java MxBeanProxyDemo
 ~~~
 
-Không có dependencies ngoài JDK. Do dùng module `java.management` thuộc hệ thống modules chuẩn, không cần flags đặc biệt với cấu hình Java 17 thông thường.
+No dependencies outside the JDK. Since `java.management` is part of the standard module system, no special flags are needed on standard Java 17 setups.
 
-**Đầu ra chính xác đã kiểm thử trên JDK24 — 16 dòng:**
+**Exact output verified on JDK24 — 16 lines:**
 
 ~~~text
 Registered MXBean descriptor: true
@@ -888,50 +888,50 @@ Local MBeanServer cleaned: true
 No remote JMX connector created: true
 ~~~
 
-### 11.4. Kết quả quan trọng nhất
+### 11.4. Key takeaways from the results
 
-**Proxy là JDK dynamic proxy:** `Proxy.isProxyClass` và `MBeanServerInvocationHandler.isMXBean` đều xác nhận. Điều này giải thích vì sao method calls chuyển sang `MBeanServerConnection` chứ không trực tiếp gọi instance backing từ phía client.
+**Proxy is a JDK dynamic proxy:** `Proxy.isProxyClass` and `MBeanServerInvocationHandler.isMXBean` both confirm this. That explains why method calls dispatch through `MBeanServerConnection` rather than calling the backing instance directly on the client side.
 
-**Getter/setter/operation:** `proxy.setMode("active")` cập nhật state thực, đọc qua MBeanServer cũng thấy `active`; `add(2,5)` trả 7, `reverse([a,b,c])` trả `[c,b,a]`.
+**Getters/setters/operations:** `proxy.setMode("active")` updates the real state, which reads back as `active` via `MBeanServer`; `add(2,5)` returns `7`, and `reverse([a,b,c])` returns `[c,b,a]`.
 
-**OpenData mapping:** Raw MBeanServer returns `String[]`, `TabularData` và `CompositeData` cho các getter đã nêu; proxy tái tạo `List`, `Map` và `MemoryUsage`.
+**OpenData mapping:** Raw `MBeanServer` returns `String[]`, `TabularData`, and `CompositeData` for those getters; the proxy reconstructs `List`, `Map`, and `MemoryUsage`.
 
-**Plain interface nuance:** Interface `PlainView` không đủ điều kiện auto-recognition, nhưng proxy dùng nó để gọi `getMode()` vẫn hoạt động với MBean đã đăng ký; điều này không cấp quyền xuất một MBean mới và không phải lời khuyên thay đổi public contract.
+**Plain interface nuance:** `PlainView` does not qualify for auto-recognition, yet a proxy using it to call `getMode()` still works against the registered MBean; this does not grant permission to export a new MBean and is not advice to alter public contracts.
 
-**Notification:** Listener nhận reset event một lần; khi removed, lần reset kế tiếp không tăng counter. Trong local test, NotificationBroadcasterSupport thực thi listener trực tiếp; remote transport có thể khác timing và delivery.
+**Notifications:** The listener receives the reset event once; once removed, the next reset does not increment the counter. In the local test, `NotificationBroadcasterSupport` invokes listeners synchronously; remote transports may differ in timing and delivery.
 
-**Proxy được tạo trước target:** `lazy` object tồn tại nhưng `lazy.getMode()` thất bại; proxy object non-null không chứng minh target healthy.
+**Proxy created before target:** The `lazy` object exists, yet `lazy.getMode()` fails; a non-null proxy object does not prove the target is healthy.
 
-**Cleanup:** MBeanServer tạo riêng trong process test, unregister rồi release. Không mở JMXConnectorServer, port hoặc kết nối remote.
+**Cleanup:** A private `MBeanServer` is created in the test process, unregistered, and released. No `JMXConnectorServer`, port, or remote connection is opened.
 
-### 11.5. Giới hạn của bản demo
+### 11.5. Scope limits of the demo
 
-- Không benchmark latency hoặc throughput của MXBean proxies.
-- Không gọi remote JMX server, không cần credential/JMX service URL.
-- Không thử JMX notifications qua mạng, reconnect, serialization cross-version.
-- Chưa xây distributed authorization policy cho operations.
-- Không thử schema evolution hoặc certificate/TLS handshake.
-- Không phơi state JVM thật ngoài dữ liệu minh họa; `MemoryUsage` là object được tạo bằng giá trị cố định.
-- Chương trình chỉ dùng port-less local MBeanServer; điều này **không đồng nghĩa** rằng tất cả ứng dụng production có platform MBeanServer đều mặc định an toàn nếu remote management được bật.
+- Does not benchmark latency or throughput of MXBean proxies.
+- Does not call a remote JMX server, nor require credentials or a JMX service URL.
+- Does not test JMX notifications over a network, reconnects, or cross-version serialization.
+- Does not establish a distributed authorization policy for operations.
+- Does not test schema evolution or certificate/TLS handshakes.
+- Does not expose real JVM state beyond illustrative data; `MemoryUsage` is built with hardcoded numbers.
+- The program uses only a port-less local `MBeanServer`; this **does not mean** every production application with a platform `MBeanServer` is automatically safe when remote management is enabled.
 
-## 12. Ví dụ #2: proxy cho platform MXBeans sẵn có trong JVM
+## 12. Example #2: proxy for built-in JVM platform MXBeans
 
-JDK cũng cung cấp các MXBeans quản lý JVM như `RuntimeMXBean`, `MemoryMXBean`, `ThreadMXBean`. Bạn có thể dùng `ManagementFactory` để lấy platform MBeanServer và tạo typed proxies mà không cần tự viết implementation.
+The JDK also supplies JVM management MXBeans such as `RuntimeMXBean`, `MemoryMXBean`, and `ThreadMXBean`. You can use `ManagementFactory` to obtain the platform `MBeanServer` and create typed proxies without writing an implementation yourself.
 
-### 12.1. Mục tiêu
+### 12.1. Objectives
 
 File `PlatformMxBeanProxyDemo.java`:
 
-- Tạo `MBeanServerConnection` từ `ManagementFactory.getPlatformMBeanServer()`.
-- Tạo `RuntimeMXBean` proxy với `ManagementFactory.RUNTIME_MXBEAN_NAME`.
-- Đọc VM name, startTime và uptime; không in data nhạy cảm.
-- Kiểm raw `InputArguments` trả `String[]`, còn proxy trả `List<String>`.
-- Tạo `MemoryMXBean` proxy với `ManagementFactory.MEMORY_MXBEAN_NAME`.
-- Kiểm raw heap memory là `CompositeData`, typed proxy là `MemoryUsage`.
-- Xác nhận ObjectName từ platform MXBean trùng tên được `ManagementFactory` công bố.
-- Không mở JMX network connector; chỉ đọc platform registry trong JVM.
+- Obtain `MBeanServerConnection` from `ManagementFactory.getPlatformMBeanServer()`.
+- Create a `RuntimeMXBean` proxy with `ManagementFactory.RUNTIME_MXBEAN_NAME`.
+- Read VM name, `startTime`, and `uptime`; avoid printing sensitive data.
+- Verify raw `InputArguments` returns `String[]`, while the proxy returns `List<String>`.
+- Create a `MemoryMXBean` proxy with `ManagementFactory.MEMORY_MXBEAN_NAME`.
+- Verify raw heap memory is `CompositeData`, while the typed proxy returns `MemoryUsage`.
+- Verify the `ObjectName` from the platform MXBean matches the name published by `ManagementFactory`.
+- Do not open a JMX network connector; read only the local JVM's platform registry.
 
-Đừng in `RuntimeMXBean.getInputArguments()` trực tiếp vào public logs: JVM startup arguments có thể chứa file paths, system properties hoặc cấu hình nhạy cảm. Ví dụ chỉ kiểm đúng kiểu.
+Never print `RuntimeMXBean.getInputArguments()` directly to public logs: JVM startup arguments can contain file paths, system properties, or sensitive configuration. The example checks only its type.
 
 ### 12.2. Source `PlatformMxBeanProxyDemo.java`
 
@@ -1015,14 +1015,14 @@ public final class PlatformMxBeanProxyDemo {
 }
 ~~~
 
-### 12.3. Biên dịch và output
+### 12.3. Compilation and output
 
 ~~~sh
 javac --release 17 PlatformMxBeanProxyDemo.java
 java PlatformMxBeanProxyDemo
 ~~~
 
-**Stdout chính xác đã chạy trên JDK24 — 5 dòng:**
+**Exact stdout verified on JDK24 — 5 lines:**
 
 ~~~text
 Platform RuntimeMXBean proxy reads VM data: true
@@ -1032,11 +1032,11 @@ Platform RuntimeMXBean ObjectName matches: true
 No connector or network access required: true
 ~~~
 
-Ở đây dữ liệu VM đang chạy biến đổi theo OS/JVM, nên ví dụ không in start time, uptime, heap bytes hoặc startup arguments thành các giá trị cố định. Nó chỉ assert các thuộc tính API mang tính ổn định.
+Because running VM data varies by OS and JVM, the example does not print start time, uptime, heap bytes, or startup arguments as fixed literals. It asserts only stable API properties.
 
-### 12.4. Có API platform MXBean chuyên dụng khác
+### 12.4. Other specialized platform MXBean APIs
 
-Với các MXBeans chuẩn JDK, `ManagementFactory` có những factory methods dành riêng:
+For standard JDK MXBeans, `ManagementFactory` offers dedicated factory methods:
 
 ~~~java
 RuntimeMXBean runtime =
@@ -1046,15 +1046,15 @@ MemoryMXBean memory =
         ManagementFactory.getMemoryMXBean();
 ~~~
 
-Đây là cách lấy platform MXBean **trực tiếp trong cùng JVM**. Nếu bạn cần typed proxy trên một `MBeanServerConnection` (đặc biệt remote), có thể dùng `ManagementFactory.newPlatformMXBeanProxy(...)` hoặc những overload `getPlatformMXBean(connection, interface)` tùy loại/điều kiện hỗ trợ. `JMX.newMXBeanProxy` là giải pháp tổng quát cho MXBean interfaces, không chỉ platform MXBeans.
+This obtains platform MXBeans **directly within the same JVM**. When you need a typed proxy over an `MBeanServerConnection` (especially remotely), you can use `ManagementFactory.newPlatformMXBeanProxy(...)` or `getPlatformMXBean(connection, interface)` overloads depending on type and support. `JMX.newMXBeanProxy` is the general solution for MXBean interfaces, not just platform MXBeans.
 
-### 12.5. Local platform MBeanServer không phải phép thử từ xa
+### 12.5. Local platform `MBeanServer` is not a remote test
 
-`ManagementFactory.getPlatformMBeanServer()` trả registry trong JVM hiện hành. Nó không mở RMI/TCP connector hoặc cấu hình TLS. Để kiểm remote MXBeans của **JVM khác**, cần có một `MBeanServerConnection` từ JMX connector được xác thực/bảo vệ; `ObjectName` vẫn là tên MBean trên server mục tiêu, không phải URL kết nối.
+`ManagementFactory.getPlatformMBeanServer()` returns the registry in the current JVM. It opens no RMI/TCP connector and configures no TLS. To inspect remote MXBeans of **another JVM**, you need an `MBeanServerConnection` from an authenticated/secured JMX connector; `ObjectName` remains the MBean name on the target server, not a connection URL.
 
-## 13. Từ local sang remote JMX: nguyên tắc cấu hình
+## 13. From local to remote JMX: configuration principles
 
-Ở phía remote, bạn có thể dùng connector được tổ chức vận hành cung cấp:
+On the remote client side, you can use an operations-approved connector:
 
 ~~~java
 JMXServiceURL approvedUrl = /* trusted configuration */;
@@ -1075,61 +1075,61 @@ try (JMXConnector connector =
 }
 ~~~
 
-Đây là **snippet kiến trúc**, không phải file chạy độc lập: `approvedUrl`, `environment` và `MetricsMXBean` cần do hệ thống cung cấp/kiểm soát. Cần imports `javax.management.remote.JMXServiceURL`, `JMXConnector`, `JMXConnectorFactory` và `javax.management.*`, `java.util.Map`. Đoạn này **không phải hướng dẫn bật một JMX port không bảo mật**.
+This is an **architectural snippet**, not a standalone runnable file: `approvedUrl`, `environment`, and `MetricsMXBean` must be supplied and controlled by the system. It requires imports `javax.management.remote.JMXServiceURL`, `JMXConnector`, `JMXConnectorFactory`, `javax.management.*`, and `java.util.Map`. This snippet is **not instructions for opening an unsecured JMX port**.
 
-### 13.1. Những điểm bắt buộc với remote connector
+### 13.1. Mandatory rules for remote connectors
 
-- **URL từ trusted config**, không dùng arbitrary JMX URL do request ngoài cung cấp.
-- **Authentication** cho quản trị; credentials quản lý bằng secret manager.
-- **TLS** và xác minh danh tính endpoint, không tắt certificate/hostname validation.
-- **Authorization** theo ObjectName/attribute/operation; không cho reader gọi destructive operations nếu không có quyền.
-- Network ACL/firewall, không phơi remote JMX port công khai.
-- Timeouts, rate limits và network error handling theo connector/provider.
-- `try-with-resources` hoặc `finally` để đóng `JMXConnector`; typed proxy **không tự đóng** connector.
-- Nếu dùng notifications, remove listener và cleanup ngay cả khi operation thất bại.
-- Không log password, raw remote exceptions chứa secret data, hoặc toàn bộ sensitive MXBean attributes.
+- **URL from trusted config**: never accept arbitrary JMX URLs from external requests.
+- **Authentication** for administration; manage credentials via a secret manager.
+- **TLS** and endpoint identity verification; never disable certificate or hostname validation.
+- **Authorization** scoped by `ObjectName`/attribute/operation; never grant destructive operations to read-only viewers.
+- Network ACLs/firewalls; never expose a remote JMX port publicly.
+- Timeouts, rate limits, and network error handling per connector/provider.
+- `try-with-resources` or `finally` to close `JMXConnector`; a typed proxy **does not close** the connector automatically.
+- When using notifications, remove listeners and clean up even on failure.
+- Never log passwords, raw remote exceptions containing secrets, or entire sensitive MXBean attributes.
 
-### 13.2. Proxy lifecycle gắn với connection
+### 13.2. Proxy lifecycle is bound to the connection
 
-Một proxy được tạo từ `connection`. Nếu connector bị đóng:
+A proxy is built from `connection`. If the connector closes:
 
-- Proxy Java object có thể vẫn tồn tại.
-- Những method calls sau đó có thể fail vì underlying connection không còn hoạt động.
-- Không mong proxy tự reconnect.
-- Khi reconnect, lấy connection mới và thường tạo **proxy mới** với đúng ObjectName/interface.
+- The Java proxy object may still sit in memory.
+- Subsequent method calls fail because the underlying connection is no longer active.
+- Do not expect the proxy to reconnect automatically.
+- Upon reconnecting, obtain a new connection and typically create a **new proxy** with the same `ObjectName`/interface.
 
-Không cache proxy giữa các deployment/JVM khác nhau chỉ vì ObjectName trùng. Gắn cache key với target identity và connection lifecycle.
+Never cache proxies across different deployments or JVMs simply because the `ObjectName` matches. Tie cache keys to target identity and connection lifecycle.
 
-### 13.3. Không coi JMX là một public REST API
+### 13.3. Do not treat JMX as a public REST API
 
-JMX dành cho management/monitoring. Một remote connector mở ra quyền đọc/điều khiển state JVM; đôi khi có thông tin rất nhạy cảm. Nếu cần expose metrics tới người dùng/third-party, nên có một service/exporter với allowlist và validation, thay vì cấp quyền remote JMX rộng rãi.
+JMX is built for management and monitoring. A remote connector exposes JVM state readouts and control operations, sometimes with highly sensitive data. To expose metrics to users or third parties, build a dedicated service/exporter with allowlisting and validation rather than granting broad remote JMX access.
 
-## 14. Security: typed proxy không thêm authorization
+## 14. Security: a typed proxy adds no authorization
 
-Những thuộc tính có thể chứa dữ liệu nhạy cảm:
+Attributes that can hold sensitive data include:
 
 - JVM input arguments / system properties.
-- Tên host, đường dẫn file, thread names và stack traces.
-- Heap/memory usage và tên pools; một số runtime details.
-- Trạng thái cache nội bộ/feature flags/connection pools.
-- Các operations như `reset`, `clear` hoặc thay logging level.
+- Hostnames, file paths, thread names, and stack traces.
+- Heap/memory usage and pool names; certain runtime details.
+- Internal cache states, feature flags, and connection pools.
+- Operations like `reset`, `clear`, or changing logging levels.
 
-Dù gọi qua typed interface, một getter vẫn truy cập dữ liệu thật và một operation có thể tác động production.
+Even when invoked through a typed interface, a getter reads real data and an operation can impact production.
 
-**Policy đề xuất:**
+**Recommended policy:**
 
-1. Cấp quyền **tối thiểu** cho connector/service account.
-2. Cho phép chỉ những ObjectNames/attributes/operations cần thiết.
-3. Tách tài khoản read-only monitoring khỏi tài khoản vận hành có quyền thay state.
-4. Không để mỗi HTTP request tự chọn ObjectName rồi dùng privileged JMX connection.
-5. Thêm audit log cho operations có side effect, nhưng mask thông tin nhạy cảm.
-6. Không chuyển trực tiếp JMX exceptions chứa thông tin nội bộ tới API clients.
-7. Đánh giá input validation ở server-side MXBean, ngay cả khi client dùng typed proxy.
-8. Với remote access, ràng buộc TLS/identity/credentials và giới hạn network.
-9. Tôn trọng user data privacy khi export thread names, args hoặc cấu hình JVM.
-10. Không để một MXBean getter thực hiện tính toán nặng gây DoS trên monitoring path.
+1. Grant **least privilege** to connector/service accounts.
+2. Allow only necessary `ObjectName`s/attributes/operations.
+3. Separate read-only monitoring accounts from operational accounts permitted to mutate state.
+4. Never let arbitrary HTTP requests choose an `ObjectName` and invoke over a privileged JMX connection.
+5. Add audit logging for operations with side effects, masking sensitive values.
+6. Never forward raw JMX exceptions containing internal details directly to API clients.
+7. Enforce server-side input validation in the MXBean implementation, even when clients use typed proxies.
+8. For remote access, enforce TLS, identity checks, credentials, and network restrictions.
+9. Respect user data privacy when exporting thread names, args, or JVM configuration.
+10. Never let an MXBean getter perform heavy computation that creates a DoS vector on the monitoring path.
 
-### 14.1. Một interface Java có thể đẹp nhưng vẫn xuất quá nhiều quyền
+### 14.1. A clean Java interface can still expose excessive privilege
 
 ~~~java
 public interface MaintenanceMXBean {
@@ -1138,267 +1138,267 @@ public interface MaintenanceMXBean {
 }
 ~~~
 
-Đây là snippet **minh họa rủi ro**. Nếu cùng một remote principal được gọi cả hai methods, việc bạn gọi `proxy.isHealthy()` từ dashboard **không ngăn** principal đó gọi `proxy.deleteAllCachedEntries()`. Security boundary phải nằm tại server/connector authorization và thiết kế management contract.
+This snippet **illustrates the risk**. If the same remote principal is allowed to call both methods, calling `proxy.isHealthy()` from a dashboard **does not stop** that principal from calling `proxy.deleteAllCachedEntries()`. The security boundary must reside in server/connector authorization and management contract design.
 
-### 14.2. Notification content cũng cần kiểm soát
+### 14.2. Notification content also needs control
 
-JMX `Notification` có `message`, `userData`, `source`, timestamp, sequenceNumber. Nếu server đặt bí mật vào `userData`, subscribers có quyền có thể đọc được. Thiết kế notification payload tối thiểu và không coi userData là channel truyền secret.
+A JMX `Notification` carries `message`, `userData`, `source`, `timeStamp`, and `sequenceNumber`. If the server puts secrets into `userData`, authorized subscribers can read them. Keep notification payloads minimal and never use `userData` as a channel for secrets.
 
-## 15. So sánh ba kiểu proxy JMX dễ nhầm
+## 15. Comparing three easily confused JMX proxy types
 
-| API | Khi dùng | Chuyển OpenTypes tự động? |
+| API | When to use | Automatic OpenType conversion? |
 | --- | --- | --- |
-| `JMX.newMXBeanProxy(conn,name,MXInterface.class)` | MXBean tự viết hoặc platform MXBean với đúng interface | **Có**, theo MXBean mapping |
-| `JMX.newMBeanProxy(conn,name,StandardInterface.class)` | Standard MBean | **Không theo MXBean mapping** |
-| `ManagementFactory.newPlatformMXBeanProxy(conn,name,PlatformInterface.class)` | Platform MXBeans chuẩn JDK trên connection | **Có**, theo platform MXBean contract |
+| `JMX.newMXBeanProxy(conn,name,MXInterface.class)` | Custom MXBean or platform MXBean with matching interface | **Yes**, per MXBean mapping |
+| `JMX.newMBeanProxy(conn,name,StandardInterface.class)` | Standard MBean | **No MXBean mapping applied** |
+| `ManagementFactory.newPlatformMXBeanProxy(conn,name,PlatformInterface.class)` | Standard JDK platform MXBeans over a connection | **Yes**, per platform MXBean contract |
 
-Đừng mặc định `newMBeanProxy` và `newMXBeanProxy` luôn hoán đổi được chỉ vì getter trả `String`. Sự khác biệt thấy rõ với `List`, `Map`, custom composite types hoặc MXBean references.
+Never assume `newMBeanProxy` and `newMXBeanProxy` are interchangeable just because a getter returns `String`. The difference shows immediately with `List`, `Map`, custom composite types, or MXBean references.
 
-### 15.1. Khi nào không dùng proxy?
+### 15.1. When NOT to use a proxy?
 
-Dùng `MBeanServerConnection.getMBeanInfo/getAttribute/invoke` trực tiếp khi:
+Use `MBeanServerConnection.getMBeanInfo`/`getAttribute`/`invoke` directly when:
 
-- Bạn xây công cụ JMX generic không có compile-time interface class.
-- Bạn muốn khám phá MBeans động theo descriptor/OpenType.
-- Version của interface server/client không đồng bộ, cần xử lý schema runtime.
-- Bạn muốn export OpenData thành JSON/metrics theo controlled mapping.
-- Bạn cần thực hiện query/aggregation hoặc kiểm toàn bộ attributes trước khi gọi.
+- Building a generic JMX tool with no compile-time interface class.
+- Dynamically discovering MBeans via descriptors/`OpenType`.
+- Server and client interface versions differ and runtime schema inspection is required.
+- Exporting OpenData to JSON/metrics via controlled mapping.
+- Querying, aggregating, or inspecting all attributes before invoking.
 
-Proxy phù hợp khi **contract đã biết và ổn định**, không phải thay thế cho mọi JMX discovery tooling.
+Proxies fit when the **contract is known and stable**, not as a replacement for all JMX discovery tooling.
 
-## 16. Test matrix cho MXBean proxy
+## 16. Test matrix for MXBean proxies
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Interface hợp lệ + registered MXBean | Tạo proxy, đọc getter |
-| Interface thiếu suffix nhưng phương thức mappable tương thích | Proxy có thể tạo/gọi theo kiểm thử, không thay auto-recognition |
-| Interface có `Object` return không mappable | `IllegalArgumentException` lúc tạo proxy |
-| Đúng ObjectName nhưng server đã unregister | Gọi method fail |
-| Proxy được tạo với ObjectName không tồn tại | Có thể tạo, invocation fail |
-| Getter read-only | Đọc được qua proxy |
-| Setter writable | State server cập nhật |
-| Setter bị cấm/bad value | Propagate lỗi, không giả thành công |
-| Operation có primitive args | `add(2,5)==7` |
-| Operation có List args/result | `List<String> ↔ String[]` |
-| Getter trả `List<String>` | Raw `String[]`, typed List |
-| Getter trả `Map<String,Integer>` | Raw `TabularData`, typed Map |
-| Getter trả `MemoryUsage` | Raw `CompositeData`, typed MemoryUsage |
+| Valid interface + registered MXBean | Creates proxy, reads getter |
+| Interface missing suffix with compatible mappable methods | Proxy can construct/call in test, does not replace auto-recognition |
+| Interface with unmappable `Object` return | `IllegalArgumentException` at proxy creation |
+| Valid `ObjectName`, but server unregistered it | Method call fails |
+| Proxy created for non-existent `ObjectName` | Construction succeeds, invocation fails |
+| Read-only getter | Readable via proxy |
+| Writable setter | Updates server state |
+| Forbidden/invalid setter value | Propagates error, never fakes success |
+| Operation with primitive args | `add(2,5)==7` |
+| Operation with `List` args/result | `List<String> ↔ String[]` |
+| Getter returning `List<String>` | Raw `String[]`, typed `List` |
+| Getter returning `Map<String,Integer>` | Raw `TabularData`, typed `Map` |
+| Getter returning `MemoryUsage` | Raw `CompositeData`, typed `MemoryUsage` |
 | Proxy handler inspection | `MBeanServerInvocationHandler.isMXBean()==true` |
-| Hai proxies cùng connection/name/interface | `equals/hashCode` phù hợp |
-| `toString()` trên proxy | Không dùng làm server health |
-| `notificationEmitter=false` | Không yêu cầu support emitter |
-| `notificationEmitter=true` với broadcaster | Add/remove listener hoạt động |
-| `notificationEmitter=true` với target không hỗ trợ | Subscribe có thể fail theo JMX |
-| Listener removal | Không nhận event sau khi tháo |
-| JMX remote connection closed | Proxy calls fail, không tự reconnect |
-| Malformed ObjectName | Bắt lỗi cấu hình |
+| Two proxies with same connection/name/interface | Matching `equals/hashCode` |
+| `toString()` on proxy | Never used as server health |
+| `notificationEmitter=false` | Does not require emitter support |
+| `notificationEmitter=true` with broadcaster | Add/remove listener works |
+| `notificationEmitter=true` with unsupported target | Subscribe fails per JMX |
+| Listener removal | Receives no events after removal |
+| Remote JMX connection closed | Proxy calls fail, no auto-reconnect |
+| Malformed `ObjectName` | Config error caught |
 | Missing attribute/operation | Handle runtime/checked cause chain |
-| MXBean type schema change | Compatibility/integration test fail rõ ràng |
-| Remote authorization denied | Không fallback privileged hoặc trust-all |
+| MXBean type schema change | Compatibility/integration test fails clearly |
+| Remote authorization denied | Never falls back to privileged or trust-all |
 | Network timeout | Bounded retry/backoff/circuit breaker |
-| JMX platform proxy | Runtime/Memory MXBean hoạt động cục bộ |
-| Java17 compatibility | `javac --release 17` cả hai chương trình |
+| JMX platform proxy | Runtime/Memory MXBeans work locally |
+| Java17 compatibility | `javac --release 17` builds both programs |
 | Cleanup | Unregister/release local server, close remote connector |
-| Sensitive args | Không in JVM args vào logs |
-| No remote connector in unit demo | Không mở port/test network |
+| Sensitive args | JVM args never printed to logs |
+| No remote connector in unit demo | No open ports or network test |
 
-### 16.1. Test concurrency
+### 16.1. Testing concurrency
 
-Nếu nhiều threads gọi `proxy.setMode` và `getMode` cùng lúc:
+If multiple threads call `proxy.setMode` and `getMode` simultaneously:
 
-- Bản thân proxy không đảm bảo transaction hoặc global ordering.
-- MXBean implementation phải bảo đảm thread-safety cho state được chia sẻ.
-- Remote calls có latency và có thể được xử lý xen kẽ.
-- Không khẳng định getter ngay sau setter từ **thread khác** sẽ luôn thấy state mong muốn nếu implementation không đồng bộ đúng.
+- The proxy itself provides no transaction or global ordering.
+- The MXBean implementation must ensure thread safety for shared state.
+- Remote calls have latency and may interleave.
+- Do not assert that a getter from **another thread** immediately after a setter will always observe the desired state unless the implementation synchronizes properly.
 
-Trong demo, `Metrics.getMode/setMode` được `synchronized` để bảo vệ state; `getCounts/reset` cũng đồng bộ. Đây là lựa chọn của implementation demo, **không phải tính năng tự thêm của JMX.newMXBeanProxy**.
+In the demo, `Metrics.getMode/setMode` are `synchronized` to protect state; `getCounts/reset` are also synchronized. That is a choice of the demo implementation, **not an automatic feature added by `JMX.newMXBeanProxy`**.
 
-### 16.2. Test remote behavior
+### 16.2. Testing remote behavior
 
-Trên môi trường được phép, tạo JMX connector với TLS/auth, test:
+In an authorized environment, configure a JMX connector with TLS/auth and test:
 
-- Credential đúng/sai.
-- Allowed ObjectName và disallowed ObjectName.
-- Read-only vs privileged operations.
-- Disconnect trong khi getter chạy.
-- Reconnect và proxy mới.
+- Valid vs. invalid credentials.
+- Allowed `ObjectName` vs. disallowed `ObjectName`.
+- Read-only vs. privileged operations.
+- Disconnect while a getter is running.
+- Reconnect and fresh proxy creation.
 - Notification subscription removal.
-- Unregister/re-register same ObjectName.
+- Unregister/re-register of the same `ObjectName`.
 - MXBean interface version mismatch.
-- Timeout/slow provider và loại lỗi mà client nhận.
+- Timeout/slow provider and the resulting client exception types.
 
-Không kiểm thử bằng cách mở public JMX port hoặc dùng credentials thật trong source code/CI logs.
+Never test by opening a public JMX port or placing real credentials in source code or CI logs.
 
-## 17. Troubleshooting theo triệu chứng
+## 17. Troubleshooting by symptom
 
-### 17.1. `JMX.newMXBeanProxy` tạo được nhưng `getMode()` lỗi
+### 17.1. `JMX.newMXBeanProxy` constructs, yet `getMode()` fails
 
-Kiểm connection, ObjectName, target registered state, MBeanInfo attributes, MXBean descriptor, quyền truy cập và server-side exception. Một proxy có thể tồn tại mà target không tồn tại.
+Check the connection, `ObjectName`, target registration state, `MBeanInfo` attributes, MXBean descriptor, access permissions, and server-side exceptions. A proxy can exist even when the target does not.
 
-### 17.2. Nhận `ClassCastException` hoặc lỗi mapping
+### 17.2. `ClassCastException` or mapping error
 
-So Java interface return/argument types với MBeanInfo OpenTypes thực tế. Nếu server trả raw `CompositeData` nhưng client tưởng `String`, interface contract đã lệch. Không cast `CompositeData` thẳng thành một Java domain object khi không có conversion.
+Compare Java interface return/argument types against actual `MBeanInfo` OpenTypes. If the server returns raw `CompositeData` while the client expects `String`, the interface contract has drifted. Never cast `CompositeData` directly to a Java domain object without conversion.
 
-### 17.3. `List<String>` bị lộ là `String[]`
+### 17.3. `List<String>` surfaces as `String[]`
 
-Nếu bạn gọi trực tiếp `getAttribute`, đó là **đúng** raw OpenType mapping. Dùng `JMX.newMXBeanProxy` nếu muốn khai báo và nhận kiểu `List<String>`.
+If calling `getAttribute` directly, that is **correct** raw OpenType mapping. Use `JMX.newMXBeanProxy` if you want to declare and receive `List<String>`.
 
-### 17.4. `Map<K,V>` đọc thành TabularData
+### 17.4. `Map<K,V>` reads as `TabularData`
 
-Cũng là OpenType mapping. Nếu làm công cụ generic, đọc `TabularData` theo schema; nếu là typed client contract, dùng MXBean proxy.
+Also OpenType mapping. If building a generic tool, read `TabularData` per its schema; for a typed client contract, use an MXBean proxy.
 
-### 17.5. Không nhận được notifications
+### 17.5. Not receiving notifications
 
-Kiểm MBean thực sự hỗ trợ NotificationEmitter, type/filter, đăng ký listener trước sự kiện, `notificationEmitter=true`, thời gian sống connector và server-side `sendNotification`.
+Verify that the MBean actually supports `NotificationEmitter`, check type/filter, ensure the listener is added before the event fires, `notificationEmitter=true`, connector lifetime, and server-side `sendNotification`.
 
-### 17.6. Notification nhận quá nhiều lần
+### 17.6. Receiving notifications multiple times
 
-Có thể listener được đăng ký trùng hoặc reconnect tạo subscriptions mới mà không gỡ cái cũ. Quản lý subscription state, idempotent re-registration và cleanup trong `finally`.
+A listener may have been registered repeatedly, or reconnects created new subscriptions without removing old ones. Manage subscription state, idempotent re-registration, and cleanup in `finally`.
 
-### 17.7. `equals` của proxies trả false
+### 17.7. Proxy `equals` returns false
 
-Kiểm cùng `MBeanServerConnection` instance, cùng ObjectName, cùng interfaceClass/proxy class. Một connection mới đến cùng remote JVM có thể khiến equality khác; không coi equals là phép so underlying MBean state.
+Check for identical `MBeanServerConnection` instance, identical `ObjectName`, and identical `interfaceClass`/proxy class. A new connection to the same remote JVM can break equality; never treat `equals` as comparing underlying MBean state.
 
-### 17.8. RuntimeMXBean proxy không có một thuộc tính mong đợi
+### 17.8. `RuntimeMXBean` proxy lacks an expected property
 
-Kiểm JDK version, ObjectName, platform MXBean interface, server version và metadata. Không giả định mọi property của platform management interface được phép truy cập qua mọi connector hoặc mọi security context.
+Check JDK version, `ObjectName`, platform MXBean interface, server version, and metadata. Never assume every property of a platform management interface is accessible over every connector or security context.
 
-### 17.9. Remote client không đóng hoặc JVM chưa thoát
+### 17.9. Remote client hangs or JVM fails to exit
 
-Nếu bạn tạo `JMXConnector` hoặc listeners, hãy đóng/unsubscribe. Chương trình demo sử dụng local server tạm và release trong finally, không tạo socket. Remote connectors có threads/resources riêng.
+If you created a `JMXConnector` or listeners, close/unsubscribe them. The demo uses a temporary local server released in `finally` with no sockets. Remote connectors spawn their own threads and resources.
 
 ### 17.10. `UndeclaredThrowableException`
 
-Dynamic proxy có thể bọc một checked exception từ JMX/remote call vì interface getter không khai báo nó. Kiểm `getUndeclaredThrowable()` hoặc `getCause()`, phân loại dựa trên root cause và giữ context của failing ObjectName/method ở logs an toàn.
+The dynamic proxy can wrap a checked exception from a JMX/remote call because the interface getter does not declare it. Inspect `getUndeclaredThrowable()` or `getCause()`, classify by root cause, and log the failing `ObjectName`/method safely.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. `JMX.newMXBeanProxy` trả về object loại gì?**
+**1. What kind of object does `JMX.newMXBeanProxy` return?**
 
-Trả về typed Java dynamic proxy, thường do `java.lang.reflect.Proxy` tạo với `MBeanServerInvocationHandler`.
+It returns a typed Java dynamic proxy, typically created by `java.lang.reflect.Proxy` with an `MBeanServerInvocationHandler`.
 
-**2. Proxy có trực tiếp chứa implementation MXBean không?**
+**2. Does the proxy directly hold the MXBean implementation?**
 
-Không. Nó giữ connection, ObjectName và interface; lời gọi được forward tới MBeanServer.
+No. It holds the connection, `ObjectName`, and interface; calls are forwarded to `MBeanServer`.
 
-**3. Có phải tạo JMX remote connector mới dùng được proxy không?**
+**3. Must you create a JMX remote connector to use a proxy?**
 
-Không. Local `MBeanServer` cũng là `MBeanServerConnection`; hai demo chạy không cần mạng.
+No. A local `MBeanServer` is also an `MBeanServerConnection`; both demos run without networking.
 
-**4. Proxy creation thành công có chứng minh ObjectName đang đăng ký?**
+**4. Does successful proxy creation prove the `ObjectName` is registered?**
 
-Không. Có thể tạo proxy cho ObjectName không tồn tại; call sau đó mới thất bại.
+No. You can create a proxy for a non-existent `ObjectName`; the call fails later on invocation.
 
-**5. Vì sao phải dùng `ObjectName` chính xác?**
+**5. Why must an exact `ObjectName` be used?**
 
-Nó xác định instance cụ thể trong một MBean server. Cùng interface có thể được nhiều objects export.
+It identifies the specific instance within an MBean server. The same interface can be exported by multiple objects.
 
-**6. `proxy.getMode()` ánh xạ đến JMX API nào về nguyên tắc?**
+**6. Which JMX API does `proxy.getMode()` map to conceptually?**
 
-Thường là đọc attribute `"Mode"` bằng `MBeanServerConnection.getAttribute`.
+Typically reading attribute `"Mode"` via `MBeanServerConnection.getAttribute`.
 
-**7. `proxy.setMode(...)` có bảo đảm quyền sửa state không?**
+**7. Does `proxy.setMode(...)` guarantee permission to modify state?**
 
-Không. Server/connector authorization và implementation validation quyết định được phép hay không.
+No. Server/connector authorization and implementation validation decide whether it is permitted.
 
-**8. `List<String>` ở raw JMX thường được nhìn dưới dạng gì?**
+**8. How does `List<String>` appear in raw JMX?**
 
-`String[]` theo MXBean OpenType mapping; proxy tái tạo `List<String>` cho typed client.
+`String[]` per MXBean OpenType mapping; the proxy reconstructs `List<String>` for typed clients.
 
-**9. `Map<String,Integer>` raw dùng kiểu nào?**
+**9. What raw type does `Map<String,Integer>` use?**
 
-`TabularData`; typed MXBean proxy chuyển lại Map khi mapping hợp lệ.
+`TabularData`; a typed MXBean proxy converts it back to `Map` when mapping is valid.
 
-**10. `MemoryUsage` raw thường là gì?**
+**10. What is `MemoryUsage` in raw form?**
 
-`CompositeData`; proxy có thể chuyển thành `MemoryUsage`.
+`CompositeData`; the proxy converts it back to `MemoryUsage`.
 
-**11. Dùng `JMX.newMBeanProxy` thay newMXBeanProxy có luôn đúng không?**
+**11. Is using `JMX.newMBeanProxy` instead of `newMXBeanProxy` always equivalent?**
 
-Không. Standard MBean proxy không áp MXBean OpenType conversions theo cùng cách.
+No. A Standard MBean proxy does not apply MXBean OpenType conversions in the same way.
 
-**12. Khi nào `notificationEmitter=true` có tác dụng?**
+**12. When does `notificationEmitter=true` take effect?**
 
-Khi target hỗ trợ JMX notifications và bạn muốn proxy triển khai `NotificationEmitter` để add/remove listeners.
+When the target supports JMX notifications and you want the proxy to implement `NotificationEmitter` to add/remove listeners.
 
-**13. Flag `true` có tạo notification source không?**
+**13. Does flag `true` create a notification source?**
 
-Không. Server MBean phải thực sự hỗ trợ và phát notifications.
+No. The server MBean itself must support and emit notifications.
 
-**14. Khi listener không còn cần, phải làm gì?**
+**14. When a listener is no longer needed, what must you do?**
 
-Gỡ bằng `removeNotificationListener`, thường trong `finally`, và đóng remote connector khi xong.
+Remove it via `removeNotificationListener`, typically in `finally`, and close the remote connector when done.
 
-**15. Có nên cache proxy đã tạo qua nhiều lần reconnect không?**
+**15. Should you cache a created proxy across reconnects?**
 
-Không. Proxy gắn với connection cũ; tạo proxy mới với connection mới và kiểm lại target.
+No. The proxy is bound to the old connection; create a new proxy with the new connection and re-verify the target.
 
-**16. `equals` hai proxies có kiểm business data equality không?**
+**16. Does `equals` on two proxies check business data equality?**
 
-Không. Nó so client-side proxy identity dựa trên connection/ObjectName/interface theo JDK handler.
+No. It compares client-side proxy identity based on connection/`ObjectName`/interface per the JDK handler.
 
-**17. Vì sao một interface không có suffix MXBean vẫn có thể dùng để tạo proxy?**
+**17. Why can an interface without the `MXBean` suffix still be used to create a proxy?**
 
-`isMXBeanInterface` là quy tắc auto-export nhận diện, còn proxy constructor kiểm interface/mapping theo cách khác. Đừng coi điều này thay việc dùng contract chuẩn.
+`isMXBeanInterface` governs auto-export recognition, whereas the proxy constructor checks the interface and mappings differently. Do not rely on this instead of standard contracts.
 
-**18. Nếu interface có `Object getUnsupported()` thì sao?**
+**18. What happens if an interface declares `Object getUnsupported()`?**
 
-Không có mapping tổng quát cho tùy ý Java Object; demo xác nhận tạo proxy bị từ chối.
+There is no general mapping for an arbitrary Java `Object`; the demo confirms proxy creation is rejected.
 
-**19. Một RuntimeMXBean proxy có cần mở JMX network connector?**
+**19. Does a `RuntimeMXBean` proxy require opening a JMX network connector?**
 
-Không nếu sử dụng platform MBeanServer của JVM hiện tại; remote JVM mới cần kết nối tương ứng.
+No if using the current JVM's platform `MBeanServer`; a remote JVM requires an appropriate connection.
 
-**20. `getInputArguments()` của RuntimeMXBean có nên log thẳng không?**
+**20. Should `RuntimeMXBean.getInputArguments()` be logged directly?**
 
-Không. Input args có thể chứa sensitive config hoặc paths. Chỉ thu thập những fields được phê duyệt.
+No. Input arguments can contain sensitive configuration or paths. Collect only approved fields.
 
-**21. Có thể dùng MXBean proxy làm một REST endpoint mà không thêm security checks không?**
+**21. Can an MXBean proxy be exposed directly as a REST endpoint without extra security checks?**
 
-Không. Management operations có thể thay đổi state và lộ dữ liệu; cần authentication/authorization, allowlist và privacy controls.
+No. Management operations can mutate state and leak data; authentication/authorization, allowlisting, and privacy controls are mandatory.
 
-**22. Nếu JMX invocation mất mạng ngay sau khi reset, có retry ngay không?**
+**22. If a JMX call drops the network right after `reset`, should it retry immediately?**
 
-Không tự động. Operation có thể đã chạy server-side, nên cần kiểm trạng thái/idempotency để tránh side effects lặp.
+Not automatically. The operation may already have executed server-side, so check state/idempotency to avoid duplicate side effects.
 
-**23. Vì sao cần kiểm MBeanInfo descriptor?**
+**23. Why inspect the `MBeanInfo` descriptor?**
 
-Để biết instance thực tế được đăng ký với MXBean semantics; interface name một mình không xác nhận.
+To confirm the instance was actually registered with MXBean semantics; the interface name alone does not verify this.
 
-**24. Bài tự kiểm thử hoàn chỉnh xác minh gì?**
+**24. What does the complete self-test verify?**
 
-Typed method forwarding, OpenType round-trip, notification listener lifecycle, dynamic proxy identity, invalid mapping, missing target behavior, platform MXBeans và cleanup — **không** xác nhận remote TLS/auth vì không mở kết nối ngoài.
+Typed method forwarding, OpenType round-trips, notification listener lifecycle, dynamic proxy identity, invalid mapping rejection, missing target behavior, platform MXBeans, and cleanup — **not** remote TLS/auth, since no external connection is opened.
 
-## 19. Checklist dùng thực tế
+## 19. Practical checklist
 
-- [ ] Interface quản trị public, OpenType-mappable, được quản lý phiên bản.
-- [ ] MBean implementation đăng ký đúng `ObjectName` và MXBean descriptor.
-- [ ] Caller dùng đúng `MBeanServerConnection` và quyền truy cập tối thiểu.
-- [ ] Proxy tạo bằng `JMX.newMXBeanProxy(..., Interface.class)`.
-- [ ] Method calls được bao bằng timeout/error policy khi remote.
-- [ ] Getter, setter, operation và OpenType conversions đã có integration tests.
-- [ ] Không dùng `proxy != null` làm health check.
-- [ ] Không dùng `equals/toString` làm dữ liệu từ server.
-- [ ] Không dùng untrusted ObjectName/operation name để invoke quyền cao.
-- [ ] NotificationEmitter flag chỉ bật khi target hỗ trợ.
-- [ ] Listener được gỡ và connector được đóng theo lifecycle.
-- [ ] Không log JVM input arguments, credentials, raw exception sensitive data.
-- [ ] Không retry operations có side effects khi chưa xác định kết quả.
-- [ ] Có kiểm compatibility sau nâng cấp JDK/provider hoặc MXBean interface.
-- [ ] Remote JMX được bảo vệ bằng TLS, identity, ACL, auth và authorization.
+- [ ] Management interface is public, OpenType-mappable, and versioned.
+- [ ] MBean implementation is registered with the right `ObjectName` and MXBean descriptor.
+- [ ] Caller uses the proper `MBeanServerConnection` with least-privilege permissions.
+- [ ] Proxy is created with `JMX.newMXBeanProxy(..., Interface.class)`.
+- [ ] Remote method calls are wrapped in timeout/error policies.
+- [ ] Getters, setters, operations, and OpenType conversions have integration tests.
+- [ ] `proxy != null` is never used as a health check.
+- [ ] `equals/toString` are never used as server data.
+- [ ] Untrusted `ObjectName`/operation names are never passed to high-privilege invocations.
+- [ ] `NotificationEmitter` flag is enabled only when the target supports it.
+- [ ] Listeners are removed and connectors closed per lifecycle.
+- [ ] JVM input arguments, credentials, and raw sensitive exception data are never logged.
+- [ ] Operations with side effects are never retried blindly without checking outcomes.
+- [ ] Compatibility is tested after JDK/provider or MXBean interface upgrades.
+- [ ] Remote JMX is protected with TLS, identity verification, ACLs, auth, and authorization.
 
-**Ghi nhớ:** `JMX.newMXBeanProxy(connection, objectName, MXBeanInterface.class)` tạo typed **client proxy** forward getter/setter/operations đến MBeanServer và chuyển đổi dữ liệu giữa Java types và JMX Open Types. `List<String>` ↔ `String[]`, `Map` ↔ `TabularData`, `MemoryUsage` ↔ `CompositeData` là những ví dụ quan trọng. Overload `notificationEmitter=true` thêm khả năng subscribe notifications nhưng không làm target tự phát event. **Tạo proxy không xác nhận target tồn tại hoặc có quyền truy cập**; remote JMX vẫn cần authentication, authorization, TLS, timeout và resource cleanup.
+**Remember:** `JMX.newMXBeanProxy(connection, objectName, MXBeanInterface.class)` builds a typed **client proxy** forwarding getters/setters/operations to `MBeanServer` and converting data between Java types and JMX Open Types. `List<String>` ↔ `String[]`, `Map` ↔ `TabularData`, and `MemoryUsage` ↔ `CompositeData` are key examples. The `notificationEmitter=true` overload adds listener subscription forwarding without making the target emit events by itself. **Creating a proxy does not verify the target exists or that the caller is authorized**; remote JMX still demands authentication, authorization, TLS, timeouts, and resource cleanup.
 
-### Tài liệu chính thức còn hiệu lực
+### Current official documentation
 
-- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `newMXBeanProxy` overloads, type mapping, notificationEmitter, `newMBeanProxy`.
-- [Oracle Java SE 26 — MBeanServerInvocationHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerInvocationHandler.html): dynamic proxy, forwarding, equals/hashCode/toString, MXBean conversions.
-- [Oracle Java SE 26 — MXBean annotation và mapping specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): MXBean types, OpenData mapping, interface conventions.
-- [Oracle Java SE 26 — MBeanServerConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerConnection.html): `getAttribute`, `setAttribute`, `invoke`, `isRegistered`, notifications và exceptions.
+- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): `newMXBeanProxy` overloads, type mapping, `notificationEmitter`, `newMBeanProxy`.
+- [Oracle Java SE 26 — MBeanServerInvocationHandler](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerInvocationHandler.html): dynamic proxy, forwarding, `equals/hashCode/toString`, MXBean conversions.
+- [Oracle Java SE 26 — MXBean annotation and mapping specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): MXBean types, OpenData mapping, interface conventions.
+- [Oracle Java SE 26 — MBeanServerConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerConnection.html): `getAttribute`, `setAttribute`, `invoke`, `isRegistered`, notifications, and exceptions.
 - [Oracle Java SE 26 — NotificationEmitter](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotificationEmitter.html): notification listener API.
-- [Oracle Java SE 26 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): emitter helper và notification lifecycle.
-- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): platform MXBeans và typed proxy access.
-- [Oracle Java SE 26 — MemoryUsage](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryUsage.html): composite mapping cho JVM memory metrics.
+- [Oracle Java SE 26 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): emitter helper and notification lifecycle.
+- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): platform MXBeans and typed proxy access.
+- [Oracle Java SE 26 — MemoryUsage](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryUsage.html): composite mapping for JVM memory metrics.
 - [Oracle Java SE 26 — OpenType](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/OpenType.html): Java/OpenData representation.
 - [Oracle Java SE 26 — JMXConnector](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/remote/JMXConnector.html): remote connection lifecycle/close.
-- [Oracle Java SE 17 — JMX](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/JMX.html): đối chiếu tương thích Java 17.
+- [Oracle Java SE 17 — JMX](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/JMX.html): Java 17 compatibility reference.

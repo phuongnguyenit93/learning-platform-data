@@ -1,73 +1,73 @@
-# Ghi lại môi trường, phần cứng và tiêu chí đánh giá
+# Recording Environment, Hardware, and Evaluation Criteria
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập hồ sơ môi trường chạy Java đủ chi tiết để người khác tái lập một lần đo.
-- Phân biệt tài nguyên vật lý của máy với tài nguyên thực tế JVM được cấp trong container hoặc máy ảo.
-- Thu thập thông tin JDK, JVM, hệ điều hành, phần cứng, ứng dụng và workload bằng công cụ phù hợp.
-- Xây dựng phép đo riêng cho startup, warmup, throughput, latency, GC và mức sử dụng tài nguyên.
-- Ghi đúng trạng thái tính năng Java 26 là chính thức, preview hay incubator cùng các cờ biên dịch và chạy cần thiết.
+- Build a Java execution environment profile detailed enough for others to reproduce a measurement run.
+- Distinguish physical machine resources from the resources actually allocated to a JVM inside a container or virtual machine.
+- Collect JDK, JVM, OS, hardware, application, and workload information using appropriate tools.
+- Design separate measurements for startup, warmup, throughput, latency, GC, and resource utilization.
+- Accurately record whether a Java 26 feature is final, preview, or incubator along with required compile and run flags.
 
-## 1. Vì sao phải ghi lại môi trường?
+## 1. Why Must the Environment Be Recorded?
 
-Một kết quả benchmark chỉ có ý nghĩa khi biết nó được tạo ra trong điều kiện nào. Cùng một JAR có thể cho kết quả khác đáng kể khi đổi JDK build, nhà cung cấp JDK, CPU, giới hạn container, hệ điều hành, GC, heap, dữ liệu đầu vào hoặc số luồng đồng thời.
+A benchmark result is meaningful only when you know the conditions under which it was produced. The exact same JAR can yield significantly different numbers when you change the JDK build, JDK vendor, CPU, container limits, operating system, GC, heap, input dataset, or concurrency level.
 
-Ví dụ, nếu một lần chạy Java 26 nhanh hơn Java 25, chưa thể kết luận nguyên nhân là JDK mới. Máy chạy Java 26 có thể được cấp nhiều CPU hơn, dùng bản JDK đã vá khác, có dữ liệu trong filesystem cache hoặc nhận workload nhẹ hơn. Khi nhiều yếu tố đổi cùng lúc, kết quả không còn chỉ ra được thay đổi nào tạo ra khác biệt.
+For example, if a Java 26 run is faster than Java 25, you cannot immediately conclude the new JDK caused it. The machine running Java 26 might have been given more CPU, used a differently patched JDK build, had data warm in the filesystem cache, or received a lighter workload. When multiple factors change simultaneously, results can no longer isolate which change produced the difference.
 
-Một hồ sơ benchmark nên trả lời được năm câu hỏi:
+A benchmark profile should answer five questions:
 
-1. **Chạy cái gì?** Mã nguồn, commit, artifact, thư viện và cấu hình ứng dụng nào?
-2. **Chạy ở đâu?** JDK, JVM, hệ điều hành, CPU, RAM, ổ đĩa và môi trường ảo hóa nào?
-3. **Được cấp bao nhiêu tài nguyên?** Số CPU và giới hạn bộ nhớ thực tế mà tiến trình được phép sử dụng là bao nhiêu?
-4. **Chạy theo cách nào?** Cấu hình JVM, workload, dữ liệu, mức đồng thời và trạng thái cache ra sao?
-5. **Đánh giá bằng gì?** Chỉ số, cách lấy mẫu, số lần lặp và điều kiện đạt yêu cầu là gì?
+1. **What is running?** Which source code, commit, artifact, libraries, and application settings?
+2. **Where is it running?** Which JDK, JVM, OS, CPU, RAM, disk, and virtualization layer?
+3. **How many resources are allocated?** What CPU count and memory limits is the process actually allowed to use?
+4. **How is it run?** What are the JVM flags, workload, dataset, concurrency, and cache state?
+5. **How is it evaluated?** What are the metrics, sampling method, iteration counts, and pass criteria?
 
-Nên lưu hồ sơ cùng kết quả đo, mã nguồn benchmark và log. Khi chạy lại sau một bản cập nhật JDK hoặc thay đổi cấu hình, có thể so sánh hai hồ sơ để xác định nguyên nhân.
+Store the profile alongside measurement results, benchmark source code, and logs. When re-running after a JDK update or configuration change, you can compare two profiles to pinpoint the cause.
 
-## 2. Ghi lại phần cứng và hệ điều hành
+## 2. Recording Hardware and Operating System
 
 ### CPU
 
-Ghi tối thiểu:
+Record at minimum:
 
-- Tên và model CPU, kiến trúc (x86-64, AArch64...), thế hệ hoặc vi kiến trúc nếu xác định được.
-- Số lõi vật lý và số CPU logic; ghi rõ có SMT/Hyper-Threading hay không.
-- Tần số cơ bản và khả năng tăng xung; chế độ quản lý điện năng và nguy cơ thermal throttling.
-- Cấu trúc NUMA nếu máy có nhiều node.
-- Tập lệnh CPU có liên quan đến workload, đặc biệt các phần mở rộng SIMD nếu đánh giá Vector API.
-- Giới hạn CPU do máy ảo, container hoặc bộ lập lịch áp dụng.
+- CPU name and model, architecture (x86-64, AArch64, etc.), and generation or microarchitecture if identifiable.
+- Physical core count and logical CPU count; explicitly note whether SMT/Hyper-Threading is enabled.
+- Base frequency and boost capability; power management mode and thermal throttling risk.
+- NUMA topology if the machine has multiple nodes.
+- CPU instruction sets relevant to the workload, especially SIMD extensions if evaluating the Vector API.
+- CPU limits enforced by a VM, container, or scheduler.
 
-Không lấy số CPU logic làm số lõi vật lý. Cũng không mặc định JVM được dùng toàn bộ CPU của máy chủ. Một container có thể chạy trên máy 64 CPU nhưng chỉ được cấp quota tương đương 2 CPU.
+Do not mistake logical CPU count for physical core count. Nor assume the JVM can use all CPUs on the host. A container can run on a 64-CPU host yet receive a quota equivalent to only 2 CPUs.
 
 ### RAM
 
-Ghi dung lượng RAM vật lý, dung lượng khả dụng khi bắt đầu thử nghiệm, tốc độ hoặc cấu hình bộ nhớ nếu cần phân tích hiệu năng, swap/pagefile và giới hạn bộ nhớ của container.
+Record physical RAM capacity, available RAM at test start, memory speed or layout if needed for performance analysis, swap/pagefile settings, and container memory limits.
 
-Phân biệt ba đại lượng:
+Distinguish three quantities:
 
-- **RAM máy:** bộ nhớ vật lý được cài đặt trên host.
-- **Giới hạn tiến trình/container:** mức bộ nhớ mà môi trường cho phép sử dụng.
-- **Bộ nhớ JVM:** heap tối đa, heap đang dùng và bộ nhớ native ngoài heap.
+- **Host RAM:** physical memory installed on the host.
+- **Process/container limit:** memory ceiling permitted by the environment.
+- **JVM memory:** maximum heap, used heap, and off-heap native memory.
 
-Heap không bao gồm toàn bộ RSS của tiến trình. Metaspace, code cache, thread stack, direct buffer, thư viện native và các vùng native khác cũng dùng RAM. Vì vậy, chỉ ghi `-Xmx` là chưa đủ để đánh giá nguy cơ hết bộ nhớ.
+Heap does not account for the process's entire RSS. Metaspace, code cache, thread stacks, direct buffers, native libraries, and other native allocations also consume RAM. Recording `-Xmx` alone is therefore insufficient to assess out-of-memory risk.
 
-### Lưu trữ
+### Storage
 
-Ghi model hoặc loại ổ đĩa (NVMe, SSD SATA, HDD), filesystem, mount options đáng chú ý, dung lượng trống và vị trí của JDK, artifact, log cùng dữ liệu thử nghiệm.
+Record disk model or type (NVMe, SATA SSD, HDD), filesystem, notable mount options, free space, and paths of the JDK, artifacts, logs, and test data.
 
-Startup có thể bị ảnh hưởng bởi thời gian đọc JAR, lớp, thư viện native và AOT cache. Cần phân biệt lần chạy lạnh (dữ liệu chưa có trong filesystem page cache) với lần chạy ấm (dữ liệu đã được hệ điều hành giữ trong cache). Không xóa page cache trên máy dùng chung hoặc máy production chỉ để tạo phép đo lạnh; hãy dùng môi trường kiểm thử cô lập và mô tả rõ cách chuẩn bị trạng thái cache.
+Startup can be affected by the time spent reading JARs, classes, native libraries, and AOT caches. Distinguish cold runs (data not yet in the OS filesystem page cache) from warm runs (data already retained in OS cache). Do not drop page caches on shared or production machines just to manufacture a cold measurement; use an isolated test environment and document how cache state was prepared.
 
-### Hệ điều hành và môi trường ảo hóa
+### Operating System and Virtualization
 
-Ghi tên, phiên bản, bản build và kiến trúc hệ điều hành; kernel trên Linux; loại máy ảo hoặc hypervisor nếu có; phiên bản runtime container; timezone và cấu hình đồng hồ nếu workload phụ thuộc thời gian.
+Record OS name, version, build, and architecture; Linux kernel version; VM or hypervisor type if applicable; container runtime version; and timezone or clock settings if the workload is time-dependent.
 
-Đối với benchmark mạng hoặc HTTP, cần ghi thêm vùng triển khai, đường mạng, DNS, proxy, độ trễ tới máy chủ và trạng thái TLS. Đối với benchmark CPU thuần, cần giữ máy ở cùng chế độ nguồn và tránh tác vụ nền gây tranh chấp CPU.
+For network or HTTP benchmarks, also record deployment region, network path, DNS, proxies, latency to server, and TLS state. For CPU-bound benchmarks, keep the machine in the same power mode and avoid background tasks competing for CPU.
 
-## 3. Thu thập thông tin trên từng hệ điều hành
+## 3. Collecting Information on Each Operating System
 
-Chạy lệnh trong đúng máy hoặc container nơi ứng dụng thực sự chạy. Các lệnh dưới đây chỉ thu thập thông tin; một số lệnh có thể cần quyền đọc hệ thống.
+Run commands inside the exact host or container where the application actually runs. The commands below are read-only; some may require system read permissions.
 
 ### Windows PowerShell
 
@@ -94,7 +94,7 @@ Get-Process java |
   Select-Object Id, CPU, WorkingSet64, StartTime
 ~~~
 
-Lệnh đo dung lượng RAM theo từng thanh trả về tổng ở thuộc tính `Sum` (đơn vị byte). `WorkingSet64` là working set hiện tại của tiến trình, không phải tổng bộ nhớ mà JVM đã cam kết sử dụng.
+The command summing RAM modules returns the total in the `Sum` property (in bytes). `WorkingSet64` is the process's current working set, not the total memory committed by the JVM.
 
 ### Linux
 
@@ -107,7 +107,7 @@ df -hT
 nproc
 ~~~
 
-Nếu dùng cgroup v2, kiểm tra thêm các giới hạn sau (đường dẫn có thể khác theo cách cấu hình container):
+If using cgroup v2, also inspect these limits (paths may vary depending on container configuration):
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -116,7 +116,7 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.current
 ~~~
 
-Trong `cpu.max`, hai giá trị lần lượt là quota và period theo microsecond; ví dụ `200000 100000` tương đương giới hạn trung bình 2 CPU. Giá trị `max` biểu thị không đặt quota ở cấp đó. `memory.max` có thể là `max` nếu không có giới hạn tại cgroup đang đọc. Cgroup v1 có các đường dẫn và file giới hạn khác.
+In `cpu.max`, the two values are quota and period in microseconds; for instance, `200000 100000` corresponds to an average limit of 2 CPUs. The value `max` indicates no quota is set at that level. `memory.max` may show `max` if there is no limit on the cgroup being read. Cgroup v1 uses different paths and limit files.
 
 ### macOS
 
@@ -131,13 +131,13 @@ system_profiler SPHardwareDataType SPStorageDataType
 df -h
 ~~~
 
-Một số thuộc tính CPU khác nhau giữa máy Intel và Apple Silicon. Nếu một khóa `sysctl` không tồn tại, dùng thông tin từ `system_profiler` để ghi model và cấu hình tương ứng.
+Some CPU properties differ between Intel Macs and Apple Silicon Macs. If a `sysctl` key does not exist, use output from `system_profiler` to record the corresponding model and hardware configuration.
 
-## 4. Ghi lại JDK, JVM và cấu hình chạy
+## 4. Recording JDK, JVM, and Runtime Configuration
 
-Không chỉ ghi “Java 26”. Cần ghi nhà cung cấp, phiên bản đầy đủ, build number, kiến trúc, đường dẫn JDK và loại JVM. Hai bản JDK cùng số phiên bản nhưng khác vendor hoặc patch build vẫn có thể khác về sửa lỗi, tối ưu và cấu hình mặc định.
+Do not merely write "Java 26". Record vendor, full version, build number, architecture, JDK path, and JVM type. Two JDK distributions sharing the same version number but from different vendors or patch builds can still differ in bug fixes, optimizations, and defaults.
 
-### Lệnh thu thập cơ bản
+### Basic Collection Commands
 
 ~~~bash
 java -version
@@ -147,9 +147,9 @@ java -XshowSettings:system -version
 java --list-modules
 ~~~
 
-Các lệnh giúp xác nhận phiên bản runtime/compiler, thuộc tính như `java.vendor`, `java.version`, `os.arch`, cấu hình hệ thống mà JVM nhận biết và các module có sẵn. Không cần lưu toàn bộ output công khai nếu nó chứa đường dẫn hoặc thông tin môi trường nội bộ; hãy lọc và che dữ liệu nhạy cảm trước khi chia sẻ.
+These commands verify runtime/compiler versions, properties such as `java.vendor`, `java.version`, and `os.arch`, system configuration detected by the JVM, and available modules. Do not publish raw output publicly if it contains internal paths or environment details; filter and redact sensitive information before sharing.
 
-Kiểm tra đường dẫn thực thi để tránh trường hợp terminal đang dùng một JDK khác với IDE hoặc service:
+Check executable paths to avoid cases where the terminal uses a different JDK than the IDE or service:
 
 ~~~powershell
 Get-Command java | Select-Object Source
@@ -161,13 +161,13 @@ command -v java
 echo "$JAVA_HOME"
 ~~~
 
-Ghi lại các tùy chọn JVM thực tế: heap min/max, GC được chọn, cờ preview, module bổ sung, AOT cache, agents, system properties có ảnh hưởng đến ứng dụng, encoding, timezone và các cờ thử nghiệm. Có thể lưu danh sách cờ mặc định và cờ đã bật:
+Record actual JVM options: min/max heap, selected GC, preview flags, added modules, AOT cache, agents, application-affecting system properties, encoding, timezone, and experimental flags. You can capture default and enabled flags with:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-Đối với một JVM đang chạy, dùng `jcmd` từ cùng JDK và tài khoản có quyền attach phù hợp:
+For a running JVM, use `jcmd` from the same JDK with an account that has attach permissions:
 
 ~~~bash
 jcmd -l
@@ -177,121 +177,121 @@ jcmd <pid> VM.flags -all
 jcmd <pid> GC.heap_info
 ~~~
 
-Thay `<pid>` bằng PID thực tế. Lệnh `VM.command_line` và system properties có thể chứa đường dẫn, token hoặc thông tin nhạy cảm; không đăng nguyên output lên issue hoặc báo cáo công khai. Không chạy attach diagnostics trong môi trường bị cấm attach hoặc khi thao tác có thể ảnh hưởng SLA.
+Replace `<pid>` with the actual PID. `VM.command_line` and system properties can expose paths, tokens, or sensitive details; do not paste raw output into public issues or reports. Do not run attach diagnostics where attaching is prohibited or where the operation could affect SLAs.
 
-### Trạng thái tính năng Java 26
+### Java 26 Feature Status
 
-JDK 26 là một feature release. Không nên giả định nó có thời hạn hỗ trợ LTS; thời gian cập nhật và hỗ trợ phụ thuộc nhà cung cấp JDK. Hồ sơ cần ghi rõ vendor, build, kênh phát hành và chính sách cập nhật của môi trường sử dụng.
+JDK 26 is a feature release. Do not assume it carries an LTS support lifecycle; update and support timelines depend on the JDK vendor. Profiles should clearly record the vendor, build, release channel, and update policy of the environment in use.
 
-Khi thử tính năng mới, ghi trạng thái của tính năng ngay trong hồ sơ:
+When testing new features, record the feature's status directly in the profile:
 
-| Trạng thái | Cách nhận biết và cách chạy | Điều cần lưu |
+| Status | How to Identify and Run | What to Record |
 |---|---|---|
-| Đã được chuẩn hóa (final) | Thuộc Java SE; không cần bật preview chỉ để sử dụng tính năng đó. | JDK tối thiểu, API và cấu hình liên quan. |
-| Preview | Có thể cần `--enable-preview` khi biên dịch và chạy; chỉ có hiệu lực với đúng release hỗ trợ preview đó. | JDK release/build, lệnh compile/run, cảnh báo và giới hạn preview. |
-| Incubator | API nằm trong module incubator; cần thêm module tương ứng, ví dụ `--add-modules jdk.incubator.vector`. | Tên module, phiên bản API, cờ module và cảnh báo incubator. |
+| Standardized (final) | Part of Java SE; no preview flag needed solely for that feature. | Minimum JDK, API, and relevant settings. |
+| Preview | May require `--enable-preview` when compiling and running; valid only on the exact release supporting that preview. | JDK release/build, compile/run commands, warnings, and preview constraints. |
+| Incubator | API resides in an incubator module; requires adding the module, e.g., `--add-modules jdk.incubator.vector`. | Module name, API version, module flags, and incubator warnings. |
 
-Ví dụ, khi đo Vector API, ghi rõ module `jdk.incubator.vector`, cờ `--add-modules`, CPU và khả năng SIMD thực tế. Khi đo một tính năng preview như Structured Concurrency ở release đang thử nghiệm, ghi rõ `--enable-preview` trong cả bước biên dịch và chạy nếu yêu cầu của release đó quy định như vậy. Không lấy kết quả từ một bản preview để kết luận API đã ổn định hoặc tương thích với release sau.
+For example, when measuring the Vector API, record the `jdk.incubator.vector` module, `--add-modules` flag, CPU, and actual SIMD capabilities. When measuring a preview feature such as Structured Concurrency on the test release, record `--enable-preview` in both compilation and execution steps if required by that release. Do not treat results from a preview build as proof that the API is stable or compatible with later releases.
 
-## 5. Ghi lại ứng dụng và workload
+## 5. Recording Application and Workload
 
-Thông tin phần cứng và JDK vẫn chưa đủ nếu không biết chương trình đang được đo. Hồ sơ cần ghi:
+Hardware and JDK details remain incomplete without knowing the program being measured. The profile should record:
 
-- Repository, commit hash, nhánh và trạng thái working tree.
-- Artifact (JAR hoặc image), checksum SHA-256, thời điểm build và phiên bản build tool.
-- Phiên bản thư viện, plugin, native library và cấu hình ứng dụng.
-- Dữ liệu đầu vào hoặc cách sinh dữ liệu, kích thước dữ liệu và seed ngẫu nhiên.
-- Số request, số tác vụ, độ đồng thời, phân bố kích thước request và tỷ lệ lỗi.
-- Cấu hình JVM, biến môi trường có liên quan và giới hạn tài nguyên.
-- Endpoint, máy chủ phụ thuộc, cơ sở dữ liệu, cache, broker và dịch vụ bên ngoài được gọi trong phép đo.
+- Repository, commit hash, branch, and working tree status.
+- Artifact (JAR or image), SHA-256 checksum, build timestamp, and build tool version.
+- Library, plugin, and native library versions, plus application configuration.
+- Input dataset or data generation method, data size, and random seed.
+- Request count, task count, concurrency, request size distribution, and error rate.
+- JVM configuration, relevant environment variables, and resource limits.
+- Endpoints, upstream/downstream hosts, databases, caches, brokers, and external services invoked during measurement.
 
-Không đưa password, access token, private key, cookie, dữ liệu cá nhân hoặc nội dung bí mật vào hồ sơ. Ghi tên biến và nguồn cấu hình; thay giá trị bí mật bằng dấu che hoặc tham chiếu tới secret manager.
+Never put passwords, access tokens, private keys, cookies, personal data, or secret values into the profile. Record variable names and configuration sources; replace secret values with placeholders or references to a secret manager.
 
-Cần giữ workload giống nhau khi so sánh. Một phép đo xử lý 10.000 request nhỏ không thể so trực tiếp với phép đo xử lý 10.000 request lớn. Nếu workload được sinh ngẫu nhiên, ghi seed và thuật toán sinh để có thể tái tạo.
+Keep workloads identical across comparisons. A run processing 10,000 small requests cannot be directly compared against a run processing 10,000 large requests. If a workload is randomly generated, record the seed and generation algorithm so it can be reproduced.
 
-## 6. Tiêu chí đánh giá hiệu năng
+## 6. Performance Evaluation Criteria
 
-Chọn chỉ số dựa trên mục tiêu của ứng dụng. Không dùng một con số throughput để đại diện cho mọi khía cạnh hiệu năng.
+Select metrics based on the application's goals. Never use a single throughput number to represent every aspect of performance.
 
-| Chỉ số | Cách hiểu | Khi cần theo dõi |
+| Metric | Meaning | When to Track |
 |---|---|---|
-| Startup to ready | Thời gian từ lúc tiến trình bắt đầu đến khi ứng dụng thực sự sẵn sàng nhận việc. | Khởi động service, autoscaling, serverless và AOT. |
-| Warmup time | Thời gian để hiệu năng đạt vùng ổn định sau khi bắt đầu nhận workload. | JIT, profile và workload chạy lâu. |
-| Throughput | Số tác vụ hoặc request hoàn tất trong một đơn vị thời gian. | Xử lý batch, server và workload đồng thời. |
-| Latency p50/p95/p99 | Phân vị thời gian phản hồi; p99 phản ánh phần đuôi chậm của phân bố. | API, hệ thống tương tác và yêu cầu SLA. |
-| CPU utilization | Mức CPU dùng trong khi chạy; cần đặt cạnh throughput. | Phân tích chi phí và khả năng mở rộng. |
-| Heap, RSS, allocation rate | Bộ nhớ heap, bộ nhớ tiến trình và tốc độ cấp phát. | Workload tạo nhiều object, container có giới hạn RAM. |
-| GC pause và GC CPU | Thời gian dừng, tần suất và CPU dành cho GC. | Đánh giá collector, độ trễ và throughput. |
-| Error rate | Tỷ lệ lỗi, timeout, retry và request bị hủy. | Kiểm tra tính đúng và độ ổn định khi tải cao. |
+| Startup to ready | Time from process start until the application is genuinely ready to serve work. | Service startup, autoscaling, serverless, and AOT. |
+| Warmup time | Time until performance reaches steady state after starting to receive workload. | JIT, profiling, and long-running workloads. |
+| Throughput | Tasks or requests completed per unit of time. | Batch processing, servers, and concurrent workloads. |
+| Latency p50/p95/p99 | Response time percentiles; p99 reflects the slow tail of the distribution. | APIs, interactive systems, and SLA requirements. |
+| CPU utilization | CPU used during execution; should be evaluated alongside throughput. | Cost analysis and scalability. |
+| Heap, RSS, allocation rate | Heap usage, process resident memory, and allocation rate. | Allocation-heavy workloads and RAM-constrained containers. |
+| GC pause and GC CPU | Pause duration, frequency, and CPU spent on GC. | Evaluating collectors, latency, and throughput. |
+| Error rate | Rate of failures, timeouts, retries, and canceled requests. | Verifying correctness and stability under high load. |
 
-Với phép đo startup, xác định mốc readiness bằng health check hoặc tín hiệu sẵn sàng của ứng dụng. Thời gian đến hàm `main` trả về không phản ánh đầy đủ thời điểm service có thể nhận request.
+For startup measurements, define the readiness milestone using a health check or application readiness signal. Time until `main` returns does not accurately reflect when a service can accept requests.
 
-Với latency, ghi phân vị trên cùng một cách lấy mẫu và cùng khoảng đo. Không lấy trung bình của các p99 theo từng batch để suy ra p99 tổng; cần tính phân vị trên tập mẫu phù hợp hoặc dùng công cụ đo có khả năng tổng hợp histogram chính xác.
+For latency, compute percentiles using the same sampling method and measurement window. Do not average per-batch p99 values to infer an overall p99; compute percentiles over the combined sample set or use a measurement tool capable of accurately merging histograms.
 
-## 7. Thiết kế phép so sánh có thể tái lập
+## 7. Designing Reproducible Comparisons
 
-Một quy trình so sánh cơ bản:
+A basic comparison workflow:
 
-1. **Đặt câu hỏi và giả thuyết.** Ví dụ: “JDK 26 giảm thời gian từ process start đến readiness với cùng workload và giới hạn CPU/RAM”.
-2. **Chọn baseline.** Ghi rõ JDK, artifact, cấu hình và số liệu hiện tại.
-3. **Chỉ thay đổi một nhóm yếu tố.** Nếu đồng thời đổi JDK, GC, heap và thư viện, không thể xác định yếu tố nào tạo ra kết quả.
-4. **Giữ workload và dữ liệu tương đương.** Cố định seed, số request, độ đồng thời, thời gian chạy và điều kiện phụ thuộc.
-5. **Tách cold start và warm start.** Mô tả cách chuẩn bị filesystem cache, AOT cache và trạng thái ứng dụng.
-6. **Chạy warmup và đo lường riêng.** Không gộp các vòng JIT warmup vào kết quả steady-state nếu mục tiêu là hiệu năng ổn định.
-7. **Lặp lại bằng process/fork độc lập.** Đổi thứ tự baseline và candidate để giảm ảnh hưởng của nhiệt độ, tải nền hoặc biến động tài nguyên.
-8. **Phân tích độ biến thiên.** Báo cáo số lần chạy, median hoặc trung bình phù hợp, độ phân tán và khoảng tin cậy nếu có.
-9. **Kiểm tra tính đúng.** So sánh kết quả đầu ra, lỗi, timeout và dữ liệu nghiệp vụ để chắc rằng phiên bản nhanh hơn vẫn thực hiện cùng công việc.
-10. **Lưu hồ sơ và log.** Lưu JDK build, cờ JVM, workload, kết quả thô và commit cùng báo cáo.
+1. **State the question and hypothesis.** Example: "JDK 26 reduces time from process start to readiness under the same workload and CPU/RAM limits."
+2. **Choose the baseline.** Record exact JDK, artifact, configuration, and current metrics.
+3. **Change only one group of factors.** If you change JDK, GC, heap, and libraries at the same time, you cannot attribute which factor caused the outcome.
+4. **Keep workload and data equivalent.** Fix seed, request count, concurrency, run duration, and dependency conditions.
+5. **Separate cold start and warm start.** Document how filesystem cache, AOT cache, and application state are prepared.
+6. **Run warmup and measurement separately.** Do not fold JIT warmup iterations into steady-state numbers when measuring sustained performance.
+7. **Repeat across independent processes/forks.** Alternate baseline and candidate order to reduce effects of temperature, background load, or resource drift.
+8. **Analyze variability.** Report run count, median or appropriate mean, dispersion, and confidence intervals if available.
+9. **Verify correctness.** Compare output results, errors, timeouts, and business data to confirm the faster version performs the exact same work.
+10. **Save profile and logs.** Store the JDK build, JVM flags, workload, raw results, and commit alongside the report.
 
-Đối với microbenchmark Java, ưu tiên JMH thay vì tự viết vòng lặp dùng `System.nanoTime()`. JMH xử lý nhiều vấn đề như warmup, fork, dead-code elimination và cách tổng hợp phép đo. Một lệnh ví dụ với benchmark JMH đã build:
+For Java microbenchmarks, prefer JMH instead of hand-written loops using `System.nanoTime()`. JMH handles issues such as warmup, forking, dead-code elimination, and measurement aggregation. Example command for a built JMH benchmark:
 
 ~~~bash
 java -jar target/benchmarks.jar -wi 5 -i 10 -f 3
 ~~~
 
-Các giá trị warmup, measurement và fork trong ví dụ chỉ là điểm khởi đầu. Hãy điều chỉnh theo thời lượng chạy, độ ổn định và đặc điểm benchmark. Microbenchmark chỉ trả lời câu hỏi hẹp về đoạn mã; nó không thay thế phép đo end-to-end với workload thực tế.
+The warmup, measurement, and fork counts in this example are starting points only. Adjust them for run duration, stability, and benchmark characteristics. Microbenchmarks answer narrow questions about code snippets; they do not replace end-to-end measurements under realistic workloads.
 
-### Phân biệt các trạng thái chạy
+### Distinguishing Execution States
 
-- **Cold process:** tiến trình JVM mới, chưa có JIT profile trong tiến trình đó.
-- **Warm JVM:** tiến trình đã chạy workload đủ lâu để JIT tối ưu một phần đường thực thi.
-- **Cold filesystem cache:** dữ liệu cần đọc chưa nằm trong page cache của hệ điều hành.
-- **Warm filesystem cache:** dữ liệu đã được hệ điều hành cache; lần đọc sau có thể nhanh hơn.
-- **AOT cache available:** tệp AOT tồn tại và JVM có thể nạp; cần kiểm tra log để xác nhận cache thực sự được dùng.
+- **Cold process:** fresh JVM process with no JIT profiles built in that process yet.
+- **Warm JVM:** process that has executed the workload long enough for the JIT to optimize hot execution paths.
+- **Cold filesystem cache:** data to be read is not yet in the OS page cache.
+- **Warm filesystem cache:** data is already cached by the OS; subsequent reads may be faster.
+- **AOT cache available:** an AOT file exists and the JVM can load it; check logs to confirm the cache was actually used.
 
-Các trạng thái này độc lập. Một tiến trình JVM mới vẫn có thể đọc JAR từ filesystem cache ấm. Một lần chạy có AOT cache cũng không mặc nhiên là cold hoặc warm ở cấp filesystem. Báo cáo phải ghi rõ trạng thái nào đang được so sánh.
+These states are independent. A fresh JVM process can still read JARs from a warm filesystem cache. A run with an AOT cache is not automatically cold or warm at the filesystem level. Reports must specify which states are being compared.
 
-## 8. Tiêu chí riêng theo nhóm cải tiến Java 26
+## 8. Criteria Specific to Java 26 Improvement Areas
 
-### HTTP và HTTP Client
+### HTTP and HTTP Client
 
-Khi đánh giá HTTP, ghi protocol thực tế đã thương lượng (HTTP/1.1, HTTP/2 hoặc HTTP/3 nếu môi trường và client/server hỗ trợ), phiên bản TLS, ALPN, DNS, proxy, connection reuse, keep-alive, compression, kích thước payload và số kết nối đồng thời.
+When evaluating HTTP, record the actual negotiated protocol (HTTP/1.1, HTTP/2, or HTTP/3 if supported by environment and client/server), TLS version, ALPN, DNS, proxy, connection reuse, keep-alive, compression, payload size, and concurrent connection count.
 
-Giữ cùng endpoint, server build, vị trí mạng và dữ liệu. Phân biệt thời gian thiết lập kết nối/TLS với thời gian gửi request trên kết nối đã tái sử dụng. Nếu thử HTTP/3, xác nhận giao thức thực sự được dùng ở cả hai đầu và ghi lại việc fallback nếu xảy ra; chỉ đặt tùy chọn client không chứng minh request đã chạy bằng HTTP/3.
+Keep the same endpoint, server build, network location, and payload. Separate connection/TLS setup time from request time over reused connections. If testing HTTP/3, verify the protocol actually used at both ends and log any fallback if it occurs; merely setting a client option does not prove requests ran over HTTP/3.
 
-### Pattern matching
+### Pattern Matching
 
-Dùng cùng tập dữ liệu và cùng phân bố kiểu đầu vào khi so sánh các cách xử lý. Ghi tỷ lệ mỗi nhánh được chọn, trường hợp null, kích thước tập dữ liệu và trạng thái preview của tính năng đang thử. Với nhánh hiếm, cần workload đủ lớn để kết quả phản ánh phân bố thực tế.
+Use the same dataset and input type distribution when comparing implementations. Record branch selection ratios, null cases, dataset size, and preview status of the tested feature. For rare branches, use a workload large enough for results to reflect the realistic distribution.
 
 ### Structured Concurrency
 
-Ghi số task, thời lượng task, độ lệch thời gian hoàn thành, tỷ lệ lỗi, timeout, hủy tác vụ và mức đồng thời. So sánh cùng semantics: thời điểm trả kết quả, quy tắc hủy, xử lý lỗi và thời gian chờ task con phải tương đương. Nếu API đang ở trạng thái preview, ghi JDK build và cờ preview; không kết luận về độ ổn định API từ benchmark.
+Record task count, task duration, completion time skew, failure rate, timeouts, cancellation, and concurrency level. Compare equivalent semantics: return timing, cancellation rules, error handling, and subtask wait times must match. If the API is in preview status, record the JDK build and preview flags; do not draw conclusions about API stability from benchmarks.
 
 ### Vector API
 
-Ghi CPU model, kiến trúc và tập lệnh SIMD được hỗ trợ, module incubator, loại vector được chọn và kích thước dữ liệu. Kiểm tra cả đường vector và đường scalar, xác nhận kết quả giống nhau và dữ liệu đủ lớn để lợi ích vector hóa có thể bù chi phí chuẩn bị. Một máy có CPU khác có thể chọn vector shape khác và cho kết quả khác.
+Record CPU model, architecture, supported SIMD instruction sets, incubator module, chosen vector species, and dataset size. Test both vector and scalar paths, verify identical outputs, and ensure data sizes are large enough for vectorization benefits to outweigh setup overhead. A machine with a different CPU may select a different vector shape and yield different results.
 
-### Bảo mật
+### Security
 
-Ghi security provider, thuật toán, kích thước khóa, loại keystore/truststore, TLS version, cipher suite và cấu hình xác thực. Đo riêng handshake mới với kết nối tái sử dụng; ghi chi phí mã hóa/giải mã, xác thực và kiểm tra chứng thư nếu đó là mục tiêu. Không ghi khóa, mật khẩu hoặc nội dung chứng thư riêng tư vào báo cáo.
+Record security provider, algorithm, key size, keystore/truststore type, TLS version, cipher suite, and authentication settings. Measure fresh handshakes separately from reused connections; record encryption/decryption, authentication, and certificate validation costs when those are the target. Never record private keys, passwords, or private certificate contents in reports.
 
-### JVM và GC
+### JVM and GC
 
-Ghi GC được chọn, `-Xms`, `-Xmx`, số luồng, cờ JIT/AOT, các tùy chọn thay đổi object layout, container limits và log. Khi so sánh G1, ZGC hoặc collector khác, giữ workload và tài nguyên tương đương. Đo đồng thời throughput, tail latency, GC CPU, pause và RSS; một collector giảm pause nhưng tiêu thụ CPU hoặc RAM cao hơn có thể không phù hợp với mục tiêu triển khai.
+Record the chosen GC, `-Xms`, `-Xmx`, thread counts, JIT/AOT flags, options affecting object layout, container limits, and logs. When comparing G1, ZGC, or other collectors, keep workload and resources equivalent. Measure throughput, tail latency, GC CPU, pauses, and RSS together; a collector that lowers pauses while consuming more CPU or RAM may not fit deployment goals.
 
-## 9. Theo dõi runtime bằng JFR và log
+## 9. Runtime Monitoring with JFR and Logs
 
-Java Flight Recorder (JFR) có thể ghi sự kiện runtime như CPU, cấp phát, GC, thread và I/O với chi phí thường phù hợp cho phân tích hiệu năng. Ví dụ, bắt đầu một bản ghi ngắn trên tiến trình đang chạy:
+Java Flight Recorder (JFR) can record runtime events such as CPU, allocations, GC, threads, and I/O with overhead usually suitable for performance analysis. For example, start a short recording on a running process:
 
 ~~~bash
 jcmd <pid> JFR.start name=benchmark settings=profile filename=benchmark.jfr
@@ -300,24 +300,24 @@ jcmd <pid> JFR.stop name=benchmark
 jfr summary benchmark.jfr
 ~~~
 
-Dùng cấu hình ghi phù hợp với mục tiêu và kiểm tra overhead của việc ghi. Không nên bật mọi sự kiện ở mức chi tiết cao trong phép đo cần độ chính xác tối đa nếu chưa đánh giá ảnh hưởng của profiler.
+Use recording settings aligned with your objective and measure recording overhead. Avoid enabling every event at high detail during precision measurements unless you have assessed profiler overhead.
 
-Để quan sát GC và safepoint, có thể bật unified logging:
+To observe GC and safepoints, enable unified logging:
 
 ~~~bash
 java -Xlog:gc*,safepoint -jar app.jar
 ~~~
 
-Khi so sánh, giữ cấu hình logging giống nhau ở baseline và candidate. Log có thể tăng I/O và làm thay đổi kết quả; nên có một lượt đo chính với instrumentation tối thiểu và lượt chẩn đoán riêng để tìm nguyên nhân.
+Keep logging settings identical between baseline and candidate during comparisons. Logging can increase I/O and alter results; perform a primary measurement run with minimal instrumentation and separate diagnostic runs to investigate root causes.
 
-## 10. Mẫu hồ sơ benchmark
+## 10. Benchmark Profile Template
 
-Dùng mẫu dưới đây cho mỗi lần chạy. Có thể lưu dưới dạng Markdown hoặc YAML cùng artifact kết quả.
+Use the template below for each run. It can be stored as Markdown or YAML alongside result artifacts.
 
 ~~~yaml
 benchmark:
   name: "java26-http-startup"
-  objective: "Đo thời gian từ process start đến readiness"
+  objective: "Measure time from process start to readiness"
   date_utc: "YYYY-MM-DDTHH:MM:SSZ"
   operator: "team-or-owner"
 
@@ -390,27 +390,27 @@ method:
   notes: "known deviations and observations"
 ~~~
 
-Thay các giá trị mẫu bằng dữ liệu thật. Nếu một trường không áp dụng, ghi `not-applicable`; nếu chưa thu thập, ghi `unknown`. Không để số 0 khiến người đọc hiểu nhầm là đã đo và kết quả bằng 0.
+Replace template values with real data. If a field does not apply, enter `not-applicable`; if not yet collected, enter `unknown`. Do not leave `0` where readers might misinterpret it as a measured result of zero.
 
-## 11. Đọc kết quả và quyết định
+## 11. Interpreting Results and Making Decisions
 
-Một candidate chỉ nên được xem là cải thiện khi:
+A candidate should be considered an improvement only when it:
 
-- Thực hiện cùng công việc và vượt qua kiểm tra tính đúng.
-- Kết quả lặp lại được trong cùng điều kiện.
-- Mức cải thiện lớn hơn độ nhiễu của phép đo.
-- Đáp ứng mục tiêu quan trọng của hệ thống, chẳng hạn p99, startup hoặc throughput.
-- Không tạo ra đánh đổi không chấp nhận được về CPU, RAM, lỗi, bảo mật hoặc khả năng vận hành.
+- Performs the exact same work and passes correctness checks.
+- Produces repeatable results under the same conditions.
+- Shows an improvement larger than measurement noise.
+- Meets the system's key objectives, such as p99, startup, or throughput.
+- Introduces no unacceptable trade-offs in CPU, RAM, errors, security, or operability.
 
-Ví dụ, nếu startup giảm nhưng warmup dài hơn, cần xem mục tiêu triển khai có ưu tiên thời gian sẵn sàng ban đầu hay thời gian đạt hiệu năng ổn định. Nếu throughput tăng nhưng p99 xấu đi, hệ thống có thể không phù hợp với dịch vụ có SLA độ trễ nghiêm ngặt. Nếu benchmark chạy nhanh hơn trong máy phát triển nhưng chậm hơn trong container có quota thấp, phải đánh giá theo môi trường triển khai thực tế.
+For instance, if startup drops while warmup lengthens, evaluate whether deployment prioritizes initial readiness time or time to steady-state performance. If throughput rises while p99 degrades, the configuration may not suit services with strict latency SLAs. If a benchmark runs faster on a developer machine but slower in a low-quota container, evaluate against the actual deployment environment.
 
-Khi kết quả không ổn định, kiểm tra tải nền, CPU throttling, GC, nhiệt độ, page cache, network jitter, DNS, kết nối phụ thuộc, dữ liệu đầu vào và sự khác nhau giữa các lần chạy. Không tùy tiện loại bỏ lần chạy chậm; hãy xác định nguyên nhân và ghi rõ quy tắc loại trừ trước khi thu thập dữ liệu.
+When results are unstable, inspect background load, CPU throttling, GC, thermal state, page cache, network jitter, DNS, dependent connections, input data, and differences across runs. Never arbitrarily discard slow runs; determine the cause and define exclusion rules before collecting data.
 
-## Kết luận
+## Conclusion
 
-Một benchmark Java 26 có thể tái lập cần hồ sơ đầy đủ về JDK build, JVM flags, ứng dụng, hệ điều hành, CPU, RAM, storage, giới hạn container và workload. Tiêu chí đo phải khớp mục tiêu: startup đến readiness, warmup, throughput, latency, bộ nhớ, GC hoặc chi phí bảo mật. Với tính năng preview và incubator, cần ghi đúng release cùng cờ biên dịch/chạy và module; kết quả hiệu năng không chứng minh API đã ổn định. Khi giữ các điều kiện so sánh tương đương, lặp lại phép đo và lưu dữ liệu thô, nhóm có thể giải thích được thay đổi hiệu năng và đưa ra quyết định nâng cấp đáng tin cậy.
+A reproducible Java 26 benchmark requires a complete profile covering JDK build, JVM flags, application, OS, CPU, RAM, storage, container limits, and workload. Evaluation metrics must match the objective: startup to readiness, warmup, throughput, latency, memory, GC, or security overhead. For preview and incubator features, record the exact release, compile/run flags, and modules; performance results do not prove API stability. By keeping comparison conditions equivalent, repeating measurements, and preserving raw data, teams can explain performance changes and make reliable upgrade decisions.
 
-## Tài liệu tham khảo
+## References
 
 - [JDK 26 Documentation](https://docs.oracle.com/en/java/javase/26/)
 - [The java Command – JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)

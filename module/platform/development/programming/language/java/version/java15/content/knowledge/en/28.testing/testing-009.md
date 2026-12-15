@@ -1,60 +1,60 @@
-# Kiểm thử IPv4, IPv6 và họ giao thức không hỗ trợ trong Java
+# Testing IPv4, IPv6, and Unsupported Protocol Families in Java
 
-## 1. Mục tiêu của phép kiểm thử
+## 1. Purpose of the Tests
 
-Khi một ứng dụng Java dùng TCP/UDP, câu hỏi “máy có hỗ trợ mạng không?” chưa đủ. Một runtime có thể phân giải được chuỗi địa chỉ IPv6 nhưng không mở được socket IPv6; một máy có IPv6 nhưng service chỉ bind IPv4; hoặc một loại **protocol family** được Java biểu diễn bằng enum nhưng không được API socket đang dùng hỗ trợ.
+When a Java application uses TCP/UDP, asking "does the machine have networking?" is not enough. A runtime may be able to parse an IPv6 address string yet fail to open an IPv6 socket; a machine may have IPv6 enabled while a service binds only IPv4; or a **protocol family** may be represented as a Java enum constant yet be unsupported by the socket API in use.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **địa chỉ IPv4**, **địa chỉ IPv6**, **họ giao thức của socket**, và **giao thức vận chuyển TCP/UDP**.
-2. Thiết kế kiểm thử độc lập: **parse địa chỉ → tạo socket đúng family → bind → gửi/nhận dữ liệu → kiểm tra lỗi**.
-3. Xác minh hành vi trên **JDK + hệ điều hành + cấu hình JVM thực tế**, không suy luận kết quả chỉ vì Java có lớp API tương ứng.
-4. Kiểm tra đúng tình huống **family không hỗ trợ** (`UnsupportedOperationException`) và phân biệt nó với địa chỉ không phù hợp, lỗi bind hoặc timeout.
-5. Ghi nhận **PASS, FAIL, SKIP có điều kiện** sao cho CI không che giấu một yêu cầu IPv6 bắt buộc.
+1. Distinguish an **IPv4 address**, an **IPv6 address**, a **socket protocol family**, and a **TCP/UDP transport protocol**.
+2. Design independent tests: **parse address → open socket with proper family → bind → send/receive data → check errors**.
+3. Verify behavior on the **actual JDK + OS + JVM configuration**, rather than assuming support merely because Java exposes the API class.
+4. Properly test the **unsupported family** scenario (`UnsupportedOperationException`) and distinguish it from mismatched addresses, bind failures, or timeouts.
+5. Record **PASS, FAIL, or conditional SKIP** so CI never masks a mandatory IPv6 requirement.
 
-Các API `InetAddress`, `Inet4Address`, `Inet6Address`, `StandardProtocolFamily`, `DatagramSocket`, `DatagramChannel` và cách cấu hình `java.net` dưới đây còn được hỗ trợ trong các JDK hiện đại. Ví dụ chạy bằng **Java 17+** và có thể kiểm tra trên JDK 21; nội dung không dựa vào API nội bộ của JDK.
+The `InetAddress`, `Inet4Address`, `Inet6Address`, `StandardProtocolFamily`, `DatagramSocket`, `DatagramChannel` APIs and `java.net` configuration properties below remain supported in modern JDKs. Examples run on **Java 17+** and can be checked on JDK 21; nothing relies on internal JDK APIs.
 
-## 2. Bốn khái niệm thường bị nhầm
+## 2. Four Frequently Confused Concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **IPv4 address** | `127.0.0.1` | Địa chỉ IP 32 bit; `InetAddress` trả về `Inet4Address` khi phân giải literal hợp lệ. |
-| **IPv6 address** | `::1` | Địa chỉ IP 128 bit; tương ứng `Inet6Address`. |
-| **Protocol family** | `StandardProtocolFamily.INET`, `INET6`, `UNIX` | Chọn họ địa chỉ/socket cho API có nhận `ProtocolFamily`. `INET` dành cho IPv4, `INET6` dành cho IPv6. |
-| **Transport protocol** | TCP hoặc UDP | Xác định cơ chế truyền. `SocketChannel` dùng TCP, `DatagramChannel` dùng UDP; family không thay TCP thành UDP. |
+| **IPv4 address** | `127.0.0.1` | 32-bit IP address; `InetAddress` returns `Inet4Address` when resolving a valid literal. |
+| **IPv6 address** | `::1` | 128-bit IP address; corresponds to `Inet6Address`. |
+| **Protocol family** | `StandardProtocolFamily.INET`, `INET6`, `UNIX` | Selects the address/socket family for APIs accepting `ProtocolFamily`. `INET` is for IPv4; `INET6` is for IPv6. |
+| **Transport protocol** | TCP or UDP | Defines transport mechanics. `SocketChannel` uses TCP, `DatagramChannel` uses UDP; protocol family does not turn TCP into UDP. |
 
-Hai địa chỉ loopback dùng trong bài:
+Two loopback addresses used in this lesson:
 
-- `127.0.0.1`: IPv4 loopback, gói quay lại chính máy.
-- `::1`: IPv6 loopback, cũng quay lại chính máy, **nếu hệ điều hành/JVM cho phép sử dụng socket IPv6**.
+- `127.0.0.1`: IPv4 loopback, packets stay on the local machine.
+- `::1`: IPv6 loopback, also stays on the local machine, **if the OS/JVM allows IPv6 sockets**.
 
-Đừng đồng nhất `localhost` với một địa chỉ duy nhất: tùy hệ điều hành, resolver, cấu hình JVM và `/etc/hosts`, `localhost` có thể ánh xạ tới IPv4, IPv6 hoặc cả hai. Muốn kiểm tra từng họ riêng biệt, dùng literal `127.0.0.1` và `::1` để loại biến số DNS.
+Do not equate `localhost` with a single fixed address: depending on OS, resolver, JVM config, and `/etc/hosts`, `localhost` may resolve to IPv4, IPv6, or both. To test each family separately, use the literals `127.0.0.1` and `::1` to eliminate DNS variables.
 
-`0.0.0.0` và `::` là **địa chỉ wildcard khi bind** (lắng nghe trên những interface phù hợp); không dùng chúng như địa chỉ máy chủ đích trong giao thức ứng dụng. Với URL/URI, IPv6 literal có cổng thường phải đặt trong dấu ngoặc vuông, ví dụ `http://[::1]:8080/`. Dấu ngoặc vuông này là cú pháp URI, không phải một phần của các byte địa chỉ IP.
+`0.0.0.0` and `::` are **wildcard bind addresses** (listening across eligible interfaces); do not use them as target server addresses in application protocols. In URLs/URIs, an IPv6 literal with a port usually must be wrapped in square brackets, such as `http://[::1]:8080/`. Those brackets are URI syntax, not part of the IP address bytes.
 
-**Một sự thật quan trọng:** `InetAddress.getByName("::1")` có thể tạo được `Inet6Address` ngay cả khi máy **không mở được socket IPv6**. Parse địa chỉ thành công chỉ kiểm tra cú pháp/biểu diễn; nó chưa kiểm tra năng lực của network stack.
+**An important fact:** `InetAddress.getByName("::1")` can instantiate `Inet6Address` even when the machine **cannot open an IPv6 socket**. Successful address parsing only validates syntax/representation; it does not test the network stack's capabilities.
 
-## 3. Đặt hợp đồng kiểm thử trước khi viết code
+## 3. Defining the Test Contract Before Writing Code
 
-Thay vì một phép thử chỉ kiểm tra `instanceof Inet6Address`, hãy tách các lớp bằng chứng:
+Instead of a single test checking `instanceof Inet6Address`, separate the layers of evidence:
 
-| Test ID | Điều kiện | Hành động | Kết quả kỳ vọng |
+| Test ID | Condition | Action | Expected result |
 | --- | --- | --- | --- |
-| T1 — IPv4 parse | JDK có Java networking API | Parse `127.0.0.1` | `Inet4Address`, không cần kết nối mạng. |
-| T2 — IPv6 parse | JDK có Java networking API | Parse `::1` | `Inet6Address`; không suy ra OS hỗ trợ IPv6. |
-| T3 — IPv4 bind | IPv4 loopback khả dụng | `DatagramChannel.open(INET)` và bind loopback/cổng `0` | Socket được tạo, bind thành công. |
-| T4 — IPv4 UDP round trip | IPv4 loopback khả dụng | Gửi `PING` tới socket nhận trên chính máy | Nhận đúng 4 byte UTF-8 và đúng địa chỉ nguồn. |
-| T5 — IPv6 bind | IPv6 là năng lực được yêu cầu **hoặc tùy chọn** | `DatagramChannel.open(INET6)` và bind `::1` | PASS khi khả dụng; phân loại lỗi theo yêu cầu môi trường. |
-| T6 — IPv6 UDP round trip | T5 đã thành công | Gửi/nhận gói `PING` qua `::1` | Nhận đúng payload; nếu lỗi, không giả định chỉ vì IPv6 bind được là có giao tiếp. |
-| T7 — Family không hỗ trợ | JDK 17+ | `DatagramChannel.open(UNIX)` | `UnsupportedOperationException` đối với Unix-domain datagram theo API hiện hành. |
+| T1 — IPv4 parse | JDK has Java networking API | Parse `127.0.0.1` | `Inet4Address`, no network connection needed. |
+| T2 — IPv6 parse | JDK has Java networking API | Parse `::1` | `Inet6Address`; do not infer OS IPv6 support. |
+| T3 — IPv4 bind | IPv4 loopback available | `DatagramChannel.open(INET)` and bind loopback/port `0` | Socket created and bound successfully. |
+| T4 — IPv4 UDP round trip | IPv4 loopback available | Send `PING` to local receiving socket | Receives exact 4 UTF-8 bytes and matching source address. |
+| T5 — IPv6 bind | IPv6 is a required **or optional** capability | `DatagramChannel.open(INET6)` and bind `::1` | PASS when available; classify failure per environment requirements. |
+| T6 — IPv6 UDP round trip | T5 succeeded | Send/receive `PING` over `::1` | Receives exact payload; on error, do not assume bind alone guarantees communication. |
+| T7 — Unsupported family | JDK 17+ | `DatagramChannel.open(UNIX)` | `UnsupportedOperationException` for Unix-domain datagrams per current API. |
 
-Ở T3/T5, cổng `0` yêu cầu hệ điều hành tự chọn một **cổng tạm** đang khả dụng, giảm xung đột với tiến trình khác. Ở T4/T6, phép thử vẫn đặt **timeout**; test network không nên treo vô hạn.
+In T3/T5, port `0` asks the OS to pick an available **ephemeral port**, reducing collisions with other processes. In T4/T6, tests still configure a **timeout**; network tests must never hang indefinitely.
 
-T7 là một **negative test**: phép thử PASS chính khi API từ chối một family không được hỗ trợ. Khác với T5, đây không phải trường hợp “môi trường thiếu IPv6”. `UNIX` là họ địa chỉ dành cho Unix-domain sockets; Java có thể hỗ trợ loại socket này qua **stream** `SocketChannel`/`ServerSocketChannel` trên nền tảng phù hợp, nhưng `DatagramChannel` không hỗ trợ **Unix-domain datagram**. Không suy diễn “UNIX bị Java loại bỏ hoàn toàn”.
+T7 is a **negative test**: the test PASSES specifically when the API rejects an unsupported family. Unlike T5, this is not an "environment missing IPv6" case. `UNIX` is the family for Unix-domain sockets; Java supports this socket type via **stream** `SocketChannel`/`ServerSocketChannel` on compatible platforms, whereas `DatagramChannel` does not support **Unix-domain datagrams**. Do not infer that "UNIX was completely removed from Java."
 
-## 4. Các API và ngoại lệ cần hiểu
+## 4. APIs and Exceptions to Understand
 
-### 4.1. Parse và phân loại địa chỉ
+### 4.1. Parsing and Classifying Addresses
 
 ```java
 InetAddress v4 = InetAddress.getByName("127.0.0.1");
@@ -64,11 +64,11 @@ boolean isIPv4 = v4 instanceof Inet4Address;
 boolean isIPv6 = v6 instanceof Inet6Address;
 ```
 
-Đoạn trên là **trích đoạn minh họa**, chưa phải file chạy độc lập; các import và chương trình hoàn chỉnh xuất hiện ở phần sau. `getByName` nhận IP literal thì không cần lấy bản ghi DNS để biết địa chỉ; trái lại, khi gọi `getByName("example.com")` hoặc `getAllByName(...)`, kết quả phụ thuộc resolver/DNS, cache và chính sách ưu tiên địa chỉ.
+This is an **illustrative snippet**, not a standalone runnable file; imports and the complete program follow later. Passing an IP literal to `getByName` requires no DNS lookup; by contrast, calling `getByName("example.com")` or `getAllByName(...)` depends on the resolver/DNS, caching, and address-preference policies.
 
-Không kiểm tra IPv4/IPv6 bằng độ dài của chuỗi `getHostAddress()`: IPv6 có cách viết rút gọn, có thể có phạm vi (*scope*) và có những biểu diễn tương đương. Sử dụng `Inet4Address`/`Inet6Address` hoặc độ dài `getAddress()` (4/16 byte) theo nhu cầu.
+Do not distinguish IPv4 from IPv6 by checking the string length of `getHostAddress()`: IPv6 has compressed forms, optional *scope* IDs, and equivalent representations. Use `Inet4Address`/`Inet6Address` or `getAddress().length` (4 vs. 16 bytes) as needed.
 
-### 4.2. Tạo socket gắn với family
+### 4.2. Opening a Socket Bound to a Family
 
 ```java
 try (DatagramChannel channel =
@@ -78,27 +78,27 @@ try (DatagramChannel channel =
 }
 ```
 
-Đây cũng là **trích đoạn minh họa**. `DatagramChannel.open(ProtocolFamily)` mở UDP channel thuộc family chỉ định. API có thể ném:
+This is also an **illustrative snippet**. `DatagramChannel.open(ProtocolFamily)` opens a UDP channel for the specified family. The API may throw:
 
-- **`UnsupportedOperationException`:** family được yêu cầu không được hỗ trợ, ví dụ `INET6` khi IPv6 không khả dụng, hoặc `UNIX` với UDP datagram.
-- **`IOException`:** lỗi I/O trong thao tác mở/bind, ví dụ không thể bind địa chỉ, thiếu tài nguyên hoặc cổng không khả dụng.
-- **`UnsupportedAddressTypeException`:** địa chỉ dùng với channel không thuộc loại mà channel chấp nhận, chẳng hạn cố bind IPv6 vào channel chỉ có family IPv4 trên các triển khai hỗ trợ kiểm tra này.
+- **`UnsupportedOperationException`:** the requested family is not supported, e.g. `INET6` when IPv6 is unavailable, or `UNIX` for UDP datagrams.
+- **`IOException`:** I/O error during open/bind, e.g. unable to bind address, insufficient resources, or port unavailable.
+- **`UnsupportedAddressTypeException`:** the address passed to the channel does not match what the channel accepts, such as attempting to bind an IPv6 address to an IPv4-only channel on implementations that enforce this check.
 
-`UnsupportedOperationException` và `UnsupportedAddressTypeException` đều là unchecked exceptions nhưng **không có cùng ý nghĩa**. `UnknownHostException` là vấn đề phân giải địa chỉ; `SocketTimeoutException` khi đợi UDP phản hồi là vấn đề thời gian chờ; cả hai không tự chứng minh family không được OS hỗ trợ.
+`UnsupportedOperationException` and `UnsupportedAddressTypeException` are both unchecked exceptions yet **have distinct meanings**. `UnknownHostException` is an address-resolution failure; `SocketTimeoutException` waiting on UDP is a timeout; neither by itself proves the OS lacks family support.
 
-### 4.3. Hỗ trợ của OS và khả năng kết nối là hai tầng khác nhau
+### 4.3. OS Support and Reachability Are Two Different Layers
 
-Nếu `DatagramChannel.open(INET6)` thành công, ta mới biết JDK/OS chấp nhận tạo channel; sau đó vẫn cần `bind`. Nếu bind thành công, ta biết địa chỉ local hợp lệ; nhưng vẫn chưa biết firewall, network route hoặc server từ xa có cho phép kết nối hay không. Vì vậy phải tách **socket capability test**, **loopback test**, **DNS test** và **remote integration test**.
+If `DatagramChannel.open(INET6)` succeeds, we only know the JDK/OS allows creating the channel; we still must `bind`. If `bind` succeeds, we know the local address is valid; yet we still do not know whether firewalls, network routes, or remote servers permit traffic. Hence you must separate **socket capability tests**, **loopback tests**, **DNS tests**, and **remote integration tests**.
 
-## 5. Chương trình kiểm thử chạy được bằng Java 17+
+## 5. Runnable Java 17+ Test Program
 
-Tệp **`IpFamilyTests.java`** bên dưới kiểm tra:
+The file **`IpFamilyTests.java`** below checks:
 
-- Parse literal IPv4 và IPv6.
-- Mở/bind UDP channel theo `INET` và `INET6`.
-- Gửi/nhận datagram UTF-8 trên loopback với timeout.
-- Negative test: `UNIX` không được hỗ trợ trong `DatagramChannel`.
-- In ra trạng thái rõ ràng nếu môi trường không dùng được IPv6.
+- Parsing IPv4 and IPv6 literals.
+- Opening/binding UDP channels with `INET` and `INET6`.
+- Sending/receiving UTF-8 datagrams over loopback with a timeout.
+- Negative test: `UNIX` is unsupported in `DatagramChannel`.
+- Printing clear status if the environment cannot use IPv6.
 
 ```java
 import java.io.IOException;
@@ -178,29 +178,29 @@ public final class IpFamilyTests {
 }
 ```
 
-**Giải thích chương trình:**
+**Program walkthrough:**
 
-1. Hai literal `127.0.0.1` và `::1` cho phép chọn rõ họ địa chỉ mà không phụ thuộc tên `localhost`.
-2. `verifyIp` thử `DatagramChannel.open(family)` và `bind`; nếu thành công mới chạy thử UDP thực.
-3. `udpLoopback` tạo hai socket bind trên cùng địa chỉ local nhưng cổng tạm khác nhau; socket gửi `PING` đến đúng `receiver.getLocalPort()`.
-4. `setSoTimeout(1500)` chặn việc test treo vô hạn; khi timeout, exception được chuyển tới phần xử lý ở `main`.
-5. Khi nhận datagram, chương trình so sánh **đúng vùng dữ liệu** qua `getOffset()` và `getLength()`, rồi kiểm tra IP nguồn với địa chỉ loopback mong đợi.
-6. `try-with-resources` đóng channel/socket kể cả khi test lỗi.
-7. Với IPv4, lỗi được phép thoát khỏi `main`: bài test coi đây là lỗi môi trường/test. Với IPv6, ví dụ chỉ **ghi nhận chẩn đoán** để người chạy quyết định xem hỗ trợ IPv6 là bắt buộc hay tùy chọn.
-8. Negative test `UNIX` thành công khi ném `UnsupportedOperationException`; nếu API bất ngờ chấp nhận Unix-domain datagram, chương trình ném `AssertionError` để báo giả định cần kiểm tra lại.
+1. The two literals `127.0.0.1` and `::1` explicitly select each address family without depending on `localhost`.
+2. `verifyIp` attempts `DatagramChannel.open(family)` and `bind`; only if that succeeds does it test real UDP.
+3. `udpLoopback` binds two sockets on the same local address with distinct ephemeral ports; the sender transmits `PING` to `receiver.getLocalPort()`.
+4. `setSoTimeout(1500)` prevents infinite hangs; on timeout, the exception propagates to `main`.
+5. On receipt, the program slices the **exact payload region** via `getOffset()` and `getLength()`, then checks the source IP against the expected loopback address.
+6. `try-with-resources` closes channels/sockets even when assertions fail.
+7. For IPv4, failures propagate out of `main`: this test treats IPv4 unavailability as an environment/test failure. For IPv6, the example **logs a diagnostic** so the operator can decide whether IPv6 support is mandatory or optional.
+8. The `UNIX` negative test passes when `UnsupportedOperationException` is thrown; if the API unexpectedly accepts Unix-domain datagrams, the program throws `AssertionError` to signal that the test assumption needs review.
 
-**Giới hạn của ví dụ:** Đây là chương trình kiểm tra khả năng theo môi trường, **chưa phải bộ test tự động chốt toàn bộ yêu cầu ứng dụng**. Nó sử dụng loopback, không chứng minh đi được tới máy bên ngoài; kiểm thử payload `PING` không thay thế kiểm thử tải, phân mảnh, mất gói, bảo mật hoặc dual-stack từ mạng thực.
+**Example limitations:** This is an environment-capability probe, **not a complete automated suite covering all application requirements**. It uses loopback and does not prove external reachability; sending a `PING` payload does not replace load, fragmentation, packet loss, security, or dual-stack testing on real networks.
 
-## 6. Biên dịch, chạy và đọc kết quả
+## 6. Compiling, Running, and Interpreting Output
 
-Dùng JDK 17 trở lên (ví dụ JDK 21). Lưu file đúng tên `IpFamilyTests.java` rồi thực hiện trong thư mục chứa file:
+Use JDK 17 or newer (e.g., JDK 21). Save the file strictly as `IpFamilyTests.java` and run from its directory:
 
 ```bash
 javac --release 17 -encoding UTF-8 IpFamilyTests.java
 java IpFamilyTests
 ```
 
-Trên môi trường đã kiểm thử thực tế bằng **OpenJDK 21 trên Linux với IPv4 và IPv6 loopback khả dụng**, stdout là:
+On an environment verified with **OpenJDK 21 on Linux with IPv4 and IPv6 loopback enabled**, stdout is:
 
 ```text
 Address classes: PASS
@@ -211,7 +211,7 @@ IPv6: UDP loopback PASS
 UNIX datagram: UNSUPPORTED (expected)
 ```
 
-**Không được xem đây là stdout bắt buộc trên mọi máy.** Nếu IPv6 không khả dụng hoặc bị JVM cấu hình tắt, kết quả có thể là:
+**Do not treat this as mandatory stdout on every machine.** If IPv6 is unavailable or disabled by JVM configuration, output can be:
 
 ```text
 Address classes: PASS
@@ -221,30 +221,30 @@ IPv6: UNAVAILABLE_OR_ERROR (UnsupportedOperationException)
 UNIX datagram: UNSUPPORTED (expected)
 ```
 
-Dòng `UNAVAILABLE_OR_ERROR` là **dữ liệu chẩn đoán**, chưa phải PASS cho một yêu cầu IPv6. Nếu ứng dụng của bạn **bắt buộc hỗ trợ IPv6**, phải để CI FAIL khi gặp dòng này (ví dụ đổi `catch` để ném `AssertionError` sau khi ghi nguyên nhân). Nếu dự án **chủ động không yêu cầu IPv6 trên runner đó**, có thể phân loại SKIP cùng lý do và kiểm thử IPv6 ở một runner khác có IPv6.
+The `UNAVAILABLE_OR_ERROR` line is **diagnostic data**, not a PASS for an IPv6 requirement. If your application **requires IPv6 support**, CI must FAIL upon seeing this line (for instance, change the `catch` block to throw `AssertionError` after logging the cause). If the project **deliberately does not require IPv6 on that runner**, classify it as SKIP with a reason and run IPv6 tests on another runner that has IPv6.
 
-### Thử cấu hình IPv4-only trong một tiến trình mới
+### Testing an IPv4-Only Configuration in a Fresh Process
 
 ```bash
 java -Djava.net.preferIPv4Stack=true IpFamilyTests
 ```
 
-Trên OpenJDK 21 Linux, lệnh này cho kết quả IPv4 PASS, IPv6 báo `UNAVAILABLE_OR_ERROR (UnsupportedOperationException)`, và negative test UNIX vẫn PASS. Thuộc tính `java.net.preferIPv4Stack` được xét tại **khởi động JVM**; không nên mong `System.setProperty(...)` sau khi socket đã hoạt động sẽ thay đổi lại network stack.
+On OpenJDK 21 Linux, this command yields IPv4 PASS, IPv6 reporting `UNAVAILABLE_OR_ERROR (UnsupportedOperationException)`, and the UNIX negative test still PASSES. The `java.net.preferIPv4Stack` property is read at **JVM startup**; do not expect `System.setProperty(...)` after sockets are active to reconfigure the network stack.
 
-Nếu kiểm thử trong PowerShell, có thể dùng các lệnh `javac`/`java` tương tự khi JDK nằm trên `PATH`. Để so sánh nhiều JDK, chạy với đường dẫn đầy đủ đến từng executable hoặc cấu hình toolchain phù hợp, ghi lại `java --version` cho **mỗi lượt**, không chỉ kiểm tra máy developer.
+In PowerShell, use the same `javac`/`java` commands when the JDK is on `PATH`. To compare multiple JDKs, invoke full paths to each executable or configure your toolchain, recording `java --version` for **every run**, not just on a developer's laptop.
 
-## 7. JVM networking properties: kiểm tra chứ không đoán
+## 7. JVM Networking Properties: Test Rather Than Guess
 
-Hai property liên quan tới IPv4/IPv6 là:
+Two properties affecting IPv4/IPv6 are:
 
-| Property | Giá trị thường gặp | Tác dụng | Điều không thể kết luận |
+| Property | Typical values | Effect | What cannot be concluded |
 | --- | --- | --- | --- |
-| `java.net.preferIPv4Stack` | Mặc định `false`; đặt `true` khi chủ động muốn dùng IPv4-only | Khi `true`, dùng IPv4-only sockets; không thể liên lạc trực tiếp với IPv6-only hosts bằng stack đó. | `false` **không chứng minh** OS/CI có IPv6. |
-| `java.net.preferIPv6Addresses` | Mặc định `false`; có thể là `true` hoặc `system` | Ảnh hưởng thứ tự ưu tiên địa chỉ khi một hostname có IPv4 và IPv6; `system` theo thứ tự hệ thống trả về. | `true` **không bật IPv6** nếu socket IPv6 không được hỗ trợ. |
+| `java.net.preferIPv4Stack` | Default `false`; set `true` when explicitly desiring IPv4-only | When `true`, uses IPv4-only sockets; cannot reach IPv6-only hosts directly using that stack. | `false` **does not prove** OS/CI has IPv6. |
+| `java.net.preferIPv6Addresses` | Default `false`; may be `true` or `system` | Affects address ordering when a hostname has both IPv4 and IPv6; `system` follows OS order. | `true` **does not enable IPv6** if IPv6 sockets are unsupported. |
 
-Theo tài liệu `java.net` hiện hành, cả hai property này đều được kiểm tra **một lần lúc startup**. Vì thế mỗi tổ hợp cấu hình phải chạy trong **JVM riêng**. Nếu test thay đổi property giữa các case trong cùng một JVM rồi giả định stack đổi theo, kết quả có thể sai.
+Per current `java.net` documentation, both properties are evaluated **once at startup**. Hence each configuration combination must run in a **separate JVM**. If a test mutates these properties between cases within one JVM and assumes the stack switches accordingly, results may be invalid.
 
-Ví dụ kiểm tra các lần chạy tách biệt:
+Example of separate runs:
 
 ```bash
 java IpFamilyTests
@@ -253,20 +253,20 @@ java -Djava.net.preferIPv6Addresses=true IpFamilyTests
 java -Djava.net.preferIPv6Addresses=system IpFamilyTests
 ```
 
-Chương trình này dùng IP literal nên hai biến thể `preferIPv6Addresses` **không nhất thiết tạo khác biệt** trong output. Chúng chủ yếu có giá trị khi đánh giá cách resolver trả về và lựa chọn các địa chỉ từ hostname có cả bản ghi A/AAAA. Không dùng sự thay đổi (hoặc không đổi) của output loopback làm bằng chứng về DNS.
+Because this program uses IP literals, the `preferIPv6Addresses` variants **do not necessarily produce different output**. They primarily matter when evaluating how the resolver returns and orders addresses for hostnames with both A and AAAA records. Do not treat changes (or lack of changes) in loopback output as evidence about DNS.
 
-Trong ứng dụng thực, ngoài giá trị JVM properties còn cần ghi cấu hình OS, interface IPv6, container networking, firewall, DNS và các chính sách sandbox. Kết quả trên máy local không đảm bảo giống CI và production.
+In real applications, besides JVM properties, also record OS configuration, IPv6 interfaces, container networking, firewalls, DNS, and sandbox policies. Results on a local workstation do not guarantee identical behavior in CI or production.
 
-## 8. Test DNS và lựa chọn địa chỉ theo đúng phạm vi
+## 8. Scoping DNS and Address-Selection Tests Properly
 
-Một phép thử DNS tốt cần tách:
+A solid DNS test separates:
 
-- **DNS resolve:** `InetAddress.getAllByName(host)` trả về những địa chỉ nào; mỗi địa chỉ là `Inet4Address` hay `Inet6Address`?
-- **Address selection:** client chọn một địa chỉ, thử từng địa chỉ hay có cơ chế fallback?
-- **Transport:** kết nối TCP/UDP tới địa chỉ đã chọn có thực sự thành công?
-- **Service:** server có lắng nghe trên họ giao thức đó hay không?
+- **DNS resolution:** which addresses does `InetAddress.getAllByName(host)` return; is each `Inet4Address` or `Inet6Address`?
+- **Address selection:** does the client pick one address, try each sequentially, or implement fallback?
+- **Transport:** does TCP/UDP connectivity to the chosen address actually succeed?
+- **Service:** is the server listening on that protocol family?
 
-Đoạn mã minh họa cách quan sát family của các địa chỉ đã phân giải (chạy trong chương trình có import `java.net.*` và `java.util.*`):
+Illustrative snippet showing how to inspect the family of resolved addresses (inside a program importing `java.net.*` and `java.util.*`):
 
 ```java
 InetAddress[] addresses = InetAddress.getAllByName("localhost");
@@ -276,134 +276,134 @@ for (InetAddress address : addresses) {
 }
 ```
 
-Đoạn trên **không phải chương trình độc lập** và thứ tự/độ dài danh sách là **đầu ra phụ thuộc môi trường**. Không viết test khẳng định `localhost` luôn có đúng hai địa chỉ hoặc IPv6 phải đứng trước IPv4.
+This snippet is **not a standalone program** and the list order/length is **environment-dependent output**. Do not assert that `localhost` always has two addresses or that IPv6 precedes IPv4.
 
-Với ứng dụng kết nối tới hostname thật, hãy kiểm thử khả năng xử lý khi chỉ có A, chỉ có AAAA, có cả hai nhưng một đường lỗi, DNS thất bại và khi kết quả DNS bị thay đổi. Tách mỗi test theo môi trường kiểm soát được, tránh phụ thuộc dịch vụ Internet công cộng không thuộc quyền kiểm soát của test suite.
+For applications connecting to real hostnames, test handling of A-only, AAAA-only, dual A/AAAA where one path fails, DNS failure, and DNS record changes. Isolate each test in a controlled environment rather than relying on public Internet services outside the test suite's control.
 
-**IPv4-mapped IPv6 address** và socket dual-stack có thể khiến một socket IPv6 xử lý traffic IPv4 ở một số nền tảng/cấu hình. Tuy nhiên không được suy ra việc mở `INET6` thành công có nghĩa ứng dụng chấp nhận cả IPv4 và IPv6 trên mọi OS. Nếu hệ thống yêu cầu dual-stack, phải kiểm tra **hai phía client và server thật**, port bind, wildcard, interface, firewall và cấu hình v6-only ở môi trường đích.
+**IPv4-mapped IPv6 addresses** and dual-stack sockets allow an IPv6 socket to handle IPv4 traffic on certain platforms/configurations. However, never infer that opening `INET6` means the application accepts both IPv4 and IPv6 on every OS. If dual-stack is required, test **both real IPv4 and IPv6 clients and servers**, port binds, wildcards, interfaces, firewalls, and v6-only configs in the target environment.
 
-## 9. Kiểm thử âm tính: family hoặc address không tương thích
+## 9. Negative Testing: Incompatible Family or Address
 
-Có ít nhất ba trường hợp khác nhau cần gắn nhãn đúng.
+At least three distinct cases must be labeled accurately.
 
-### 9.1. Family không được hỗ trợ bởi API
+### 9.1. Family Unsupported by the API
 
-`DatagramChannel.open(StandardProtocolFamily.UNIX)` là negative test phù hợp trên JDK 17+: Java hỗ trợ Unix-domain **stream** socket ở những cấu hình phù hợp, nhưng tài liệu `DatagramChannel.open` nói **Unix domain sockets are not supported** cho datagram channel. Ngoại lệ `UnsupportedOperationException` ở đây là kết quả mong đợi, không phải một sự cố mạng.
+`DatagramChannel.open(StandardProtocolFamily.UNIX)` is a valid negative test on JDK 17+: Java supports Unix-domain **stream** sockets in suitable configurations, whereas `DatagramChannel.open` documentation states **Unix domain sockets are not supported** for datagram channels. `UnsupportedOperationException` here is the expected outcome, not a network outage.
 
-`StandardProtocolFamily.UNIX` được bổ sung từ JDK 16. Nếu cần chạy source trực tiếp trên JDK 15, không tham chiếu hằng enum này trong source dành riêng cho JDK 15; bài thực hành dùng `--release 17` vì muốn minh họa ranh giới Unix-domain socket theo API hiện đại.
+`StandardProtocolFamily.UNIX` was added in JDK 16. If you need source that compiles directly on JDK 15, do not reference this enum constant in JDK-15-only source; this lab uses `--release 17` to illustrate the Unix-domain socket boundary in modern APIs.
 
-### 9.2. Family có trong API nhưng OS/JVM không cung cấp
+### 9.2. Family Exists in the API, Unavailable in OS/JVM
 
-`DatagramChannel.open(StandardProtocolFamily.INET6)` có thể ném `UnsupportedOperationException` khi IPv6 chưa được bật hoặc không sẵn có. Điều đó không có nghĩa `INET6` là API lỗi thời. Kết luận đúng là **không khả dụng trong runtime/cấu hình đang kiểm tra**.
+`DatagramChannel.open(StandardProtocolFamily.INET6)` may throw `UnsupportedOperationException` when IPv6 is disabled or unavailable. That does not mean `INET6` is deprecated. The accurate conclusion is **unavailable in the tested runtime/configuration**.
 
-Kiểm tra thêm `java.net.preferIPv4Stack`, khả năng bind `::1`, cấu hình interface và container. Không thử “sửa” bằng cách đổi tùy tiện thành `INET`, vì như vậy test không còn xác minh yêu cầu IPv6.
+Inspect `java.net.preferIPv4Stack`, `::1` bindability, interface configuration, and container settings. Do not "fix" the test by arbitrarily switching it to `INET`, as that stops verifying the IPv6 requirement.
 
-### 9.3. Channel và địa chỉ không khớp
+### 9.3. Mismatched Channel and Address
 
-Ví dụ tạo channel family `INET` (IPv4) nhưng cố bind địa chỉ IPv6 `::1` là **address-family mismatch**. Một triển khai có thể báo `UnsupportedAddressTypeException`; các lỗi khác còn tùy bước và môi trường. Nếu muốn kiểm thử trường hợp này, hãy chỉ định rõ **family channel** và **loại address**, đừng suy từ thông điệp hệ điều hành.
+For instance, opening an `INET` (IPv4) channel and trying to bind the IPv6 address `::1` is an **address-family mismatch**. An implementation may report `UnsupportedAddressTypeException`; other exceptions vary by step and environment. To test this case, explicitly specify both the **channel family** and **address type** rather than relying on OS error text.
 
-Các exception thường gặp không đồng nghĩa nhau:
+Common exceptions are not interchangeable:
 
-| Dấu hiệu | Cách diễn giải | Hướng kiểm tra |
+| Signal | Interpretation | What to inspect |
 | --- | --- | --- |
-| `UnsupportedOperationException` từ `open(INET6)` | Family không được provider/OS hỗ trợ lúc đó. | JVM flags, IPv6 OS/container, provider. |
-| `UnsupportedOperationException` từ `open(UNIX)` trên UDP | Negative test PASS cho API datagram hiện hành. | Contract của `DatagramChannel.open`. |
-| `UnsupportedAddressTypeException` | Kiểu địa chỉ không phù hợp channel/socket. | Đối chiếu `INET`/`INET6` với `Inet4Address`/`Inet6Address`. |
-| `BindException`/`SocketException` | Không bind được địa chỉ/cổng hoặc lỗi native socket. | Địa chỉ local, port, interface, quyền, stack. |
-| `UnknownHostException` | Không parse/resolve được host. | IP literal, DNS, hosts, resolver. |
-| `SocketTimeoutException` | Đợi nhận UDP quá hạn; chưa thấy datagram. | Nguồn/đích, route, firewall, server, timeout. |
-| Gửi được nhưng không nhận | UDP không bảo đảm delivery; sai family/port, gói bị drop hoặc server không trả lời. | Phân biệt send, receive, app protocol; log và test theo từng lớp. |
+| `UnsupportedOperationException` from `open(INET6)` | Family unsupported by provider/OS at runtime. | JVM flags, OS/container IPv6, provider. |
+| `UnsupportedOperationException` from `open(UNIX)` on UDP | Negative test PASS for current datagram API. | `DatagramChannel.open` contract. |
+| `UnsupportedAddressTypeException` | Address type incompatible with channel/socket. | Match `INET`/`INET6` with `Inet4Address`/`Inet6Address`. |
+| `BindException`/`SocketException` | Cannot bind address/port or native socket error. | Local address, port, interface, permissions, stack. |
+| `UnknownHostException` | Cannot parse/resolve host. | IP literal, DNS, hosts file, resolver. |
+| `SocketTimeoutException` | UDP receive timed out; no datagram seen. | Source/destination, route, firewall, server, timeout. |
+| Sent without error, nothing received | UDP has no delivery guarantee; wrong family/port, dropped packet, or silent server. | Separate send, receive, and app protocol; log and test layer by layer. |
 
-Không viết một khối `catch (Exception)` rồi tuyên bố tất cả là “unsupported family”: làm vậy khiến CI mất khả năng chỉ ra lỗi triển khai hay cấu hình thực.
+Do not write a single `catch (Exception)` block declaring everything "unsupported family": doing so blinds CI to real deployment or configuration errors.
 
-## 10. Chính sách PASS, SKIP, FAIL cho CI
+## 10. PASS, SKIP, and FAIL Policy for CI
 
-Khả năng IPv6 phải được xác định theo **mục tiêu sản phẩm**, không theo việc test muốn chạy xanh.
+IPv6 expectations must be driven by **product requirements**, not a desire for green test runs.
 
-| Tình huống | Quyết định | Vì sao |
+| Situation | Decision | Rationale |
 | --- | --- | --- |
-| IPv4 là yêu cầu nền tảng, T3/T4 lỗi | **FAIL** | Không thỏa yêu cầu chạy ứng dụng. |
-| IPv6 bắt buộc ở production, T5/T6 lỗi | **FAIL** | Một tính năng bắt buộc không đạt; cần sửa hoặc thay runner. |
-| Runner chuyên chạy IPv4-only, IPv6 sẽ được test ở runner riêng | **SKIP có lý do** trên runner đó | Test không có điều kiện tiên quyết; vẫn phải có lượt kiểm thử IPv6 thực tế ở chỗ khác. |
-| `DatagramChannel.open(UNIX)` ném đúng `UnsupportedOperationException` | **PASS** negative test | API từ chối family không hỗ trợ đúng contract. |
-| Negative test `UNIX` mở thành công bất ngờ | **FAIL / cần điều tra** | Contract hoặc nền tảng thay đổi so với giả định của test. |
-| Parse `::1` thành `Inet6Address` nhưng bind IPv6 lỗi | **KHÔNG tự PASS** | Parse không chứng minh mở socket được; áp chính sách yêu cầu IPv6. |
-| Test dùng hostname được phân giải khác trên các runner | **Ghi dữ liệu môi trường rồi điều tra** | Thứ tự A/AAAA có thể thay đổi; chưa chứng minh lỗi ứng dụng. |
+| IPv4 is a baseline requirement, T3/T4 fails | **FAIL** | Fails fundamental application runtime requirements. |
+| IPv6 is mandatory in production, T5/T6 fails | **FAIL** | Required capability missing; fix or change the runner. |
+| Dedicated IPv4-only runner, IPv6 is tested on a separate runner | **SKIP with reason** on that runner | Precondition absent; real IPv6 verification must still run elsewhere. |
+| `DatagramChannel.open(UNIX)` throws `UnsupportedOperationException` | **PASS** negative test | API rejects unsupported family per contract. |
+| Negative `UNIX` test unexpectedly opens | **FAIL / investigate** | Contract or platform behavior changed relative to test assumptions. |
+| Parsing `::1` yields `Inet6Address` while IPv6 bind fails | **DO NOT auto-PASS** | Parsing does not prove socket creation; apply the IPv6 requirement policy. |
+| Hostname test resolves differently across runners | **Record environment data and investigate** | A/AAAA order may vary; not automatic proof of an app bug. |
 
-Trong JUnit 5 hoặc framework kiểm thử khác, có thể dùng assumptions để **skip một test môi trường tùy chọn**. Chỉ sử dụng assumptions cho điều kiện thực sự tùy chọn và luôn ghi lý do. Test bắt buộc phải dùng assertions để FAIL nếu thiếu điều kiện tiên quyết. Ví dụ CLI phía trên in dòng chẩn đoán nhưng **chưa tự fail** khi IPv6 không khả dụng; muốn dùng làm gate bắt buộc, hãy sửa nhánh `catch` IPv6 theo policy đã duyệt.
+In JUnit 5 or other test frameworks, assumptions can **skip an optional environment test**. Use assumptions strictly for truly optional conditions and always record a reason. Mandatory tests must use assertions to FAIL when preconditions are missing. The CLI example above prints diagnostics and **does not automatically fail** when IPv6 is unavailable; to use it as a required gate, modify the IPv6 `catch` block per your approved policy.
 
-Nên gắn nhãn riêng cho `ipv4`, `ipv6`, `dual-stack`, `unsupported-family`, chạy các case trên OS/container/JDK mục tiêu và lưu stdout/stderr cùng `java --version`. Với UDP, test round trip trên loopback nên tách khỏi integration test giữa hai host; không được xem PASS localhost là bằng chứng đường truyền production hoạt động.
+Tag tests separately as `ipv4`, `ipv6`, `dual-stack`, and `unsupported-family`, run them on target OSes/containers/JDKs, and preserve stdout/stderr alongside `java --version`. For UDP, keep loopback round-trip tests separate from two-host integration tests; never treat a localhost PASS as proof that production network paths work.
 
-## 11. Các điểm thiết kế giúp test đáng tin cậy
+## 11. Design Practices for Reliable Tests
 
-### Không phụ thuộc port cố định
+### Avoid Fixed Ports
 
-Bind cổng `0` để lấy port hệ điều hành chọn; gửi đến `receiver.getLocalPort()`. Cách này giảm lỗi do CI chạy song song. Nếu cần kiểm tra ứng dụng có bind port cấu hình thật hay không, dùng integration test riêng và quản lý vòng đời service.
+Bind port `0` to obtain an OS-assigned port and send to `receiver.getLocalPort()`. This prevents collisions during parallel CI runs. If you need to test whether the application binds a configured port, use an isolated integration test with explicit service lifecycle management.
 
-### Luôn giới hạn thời gian chờ
+### Always Bound Wait Times
 
-UDP `receive` có thể chặn vô hạn. `DatagramSocket.setSoTimeout` giới hạn thời gian chờ để test kết thúc và chẩn đoán được; timeout không chứng minh đối tác không nhận request. Với `DatagramChannel` non-blocking, cơ chế timeout phù hợp là `Selector`/deadline, không giả định timeout của `DatagramSocket` hoạt động y hệt khi truy cập qua channel.
+UDP `receive` can block indefinitely. `DatagramSocket.setSoTimeout` caps waiting so tests terminate and report diagnostics; a timeout does not prove the peer never received the request. For non-blocking `DatagramChannel`, the proper timeout mechanism is a `Selector`/deadline—do not assume `DatagramSocket` timeout behavior works identically through a channel.
 
-### Kiểm tra byte hợp lệ
+### Validate Exact Bytes
 
-Một `DatagramPacket` có buffer lớn hơn dữ liệu nhận được. Dùng `getOffset()` và `getLength()`, không giải mã cả buffer. Nếu test giao thức có nhiều byte hoặc nhị phân, xác minh độ dài, schema và checksum khi có; payload `PING` chỉ kiểm tra vòng đi/đến tối thiểu.
+A `DatagramPacket` buffer is often larger than the received payload. Use `getOffset()` and `getLength()` rather than decoding the entire buffer. For multi-byte or binary protocols, verify length, schema, and checksums where applicable; a `PING` payload tests only minimal round-trip connectivity.
 
-### Không bỏ qua cấu hình bảo mật
+### Do Not Ignore Security Configurations
 
-Loopback chỉ kiểm tra kết nối nội bộ; nó không đại diện cho firewall, NAT, IPv6 link-local scope, routing, multicast hoặc khả năng một client không tin cậy làm sai giao thức. Với IPv6 link-local (`fe80::/10`), địa chỉ có thể cần **zone/scope ID** gắn interface; không coi literal link-local không scope là testcase portable. Với IP công cộng, chỉ thử trên hệ thống/dải địa chỉ được phép kiểm tra.
+Loopback only tests local transport; it does not represent firewalls, NAT, IPv6 link-local scoping, routing, multicast, or malformed traffic from untrusted clients. For IPv6 link-local (`fe80::/10`), addresses may require an interface-bound **zone/scope ID**; do not treat unscoped link-local literals as portable fixtures. For public IPs, test only against systems and address ranges you are authorized to probe.
 
-### Không dùng tên exception làm tiêu chí duy nhất
+### Do Not Rely Solely on Exception Names
 
-Một runtime bị hạn chế quyền, thiếu interface, sai bind address hoặc thiếu IPv6 có thể báo lỗi ở những bước khác nhau. Test phải ghi lại **đã đến bước nào** (parse/open/bind/send/receive), family, địa chỉ, JDK và OS. Khi xảy ra lỗi không mong đợi, giữ nguyên stack trace hoặc nguyên nhân gốc ở báo cáo CI.
+Restricted permissions, missing interfaces, bad bind addresses, or missing IPv6 can fail at different stages. Tests should log **which step was reached** (parse/open/bind/send/receive), family, address, JDK, and OS. On unexpected errors, preserve the full stack trace or root cause in CI reports.
 
-### Không gắn nhãn “IPv6 unsupported” từ DNS
+### Do Not Infer "IPv6 Unsupported" from DNS
 
-Không tìm thấy bản ghi AAAA cho hostname **không chứng minh** máy không có IPv6; ngược lại, có AAAA **không chứng minh** tới được địa chỉ đó. Phân loại DNS và socket capability phải độc lập.
+Seeing no AAAA record for a hostname **does not prove** the host lacks IPv6; conversely, having an AAAA record **does not prove** the address is reachable. Classify DNS and socket capabilities independently.
 
-## 12. Kịch bản mở rộng để ứng dụng thực đạt chất lượng
+## 12. Scaling Up to a Production-Quality Test Suite
 
-Sau khi chương trình ví dụ chạy thành công, có thể xây một bộ test theo các lớp sau:
+Once the example program passes, organize a layered test suite:
 
-1. **Unit:** parse IPv4/IPv6, kiểm tra `Inet4Address`/`Inet6Address`, format URI `[::1]`, validate input, không cần network.
-2. **Local integration:** bind và gửi/nhận trên loopback IPv4/IPv6 ở những runner phù hợp, timeout hữu hạn và cleanup socket.
-3. **Negative/contract:** `open(UNIX)` cho `DatagramChannel` bị từ chối; IPv6 phải không bị đánh dấu PASS khi runner không hỗ trợ; address family mismatch được ghi là lỗi cấu hình/kiểu.
-4. **Dual-stack integration:** chạy service thật, thử client IPv4 lẫn IPv6 tới endpoint đã cấu hình, quan sát server bind, firewall và tính năng fallback nếu ứng dụng yêu cầu.
-5. **DNS integration:** mô phỏng A-only, AAAA-only, dual A/AAAA và DNS fail bằng resolver môi trường kiểm soát được; xác định thứ tự lựa chọn mà code cam kết, không assert thứ tự resolver chung.
-6. **Transport fault:** tiêm mất gói, trễ, reorder/duplicate ở lớp test phù hợp, quan sát timeout/retry/idempotency của giao thức UDP ứng dụng.
-7. **Deployment:** thực hiện test trên JDK, kernel, base image và network mode tương đồng production; không chỉ dùng máy developer.
+1. **Unit:** IPv4/IPv6 parsing, `Inet4Address`/`Inet6Address` checks, `[::1]` URI formatting, input validation—no network needed.
+2. **Local integration:** IPv4/IPv6 loopback bind and send/receive on matching runners, with bounded timeouts and socket cleanup.
+3. **Negative/contract:** `open(UNIX)` rejected for `DatagramChannel`; IPv6 never marked PASS when unsupported by the runner; address-family mismatches reported as configuration/type errors.
+4. **Dual-stack integration:** run the real service, test both IPv4 and IPv6 clients against the configured endpoint, inspecting server binds, firewalls, and fallback behavior if required.
+5. **DNS integration:** simulate A-only, AAAA-only, dual A/AAAA, and DNS failures using a controlled resolver; assert the selection rules your code commits to, not generic resolver ordering.
+6. **Transport fault:** inject packet loss, delay, reordering, or duplication at the appropriate test boundary to verify application UDP timeout/retry/idempotency logic.
+7. **Deployment:** execute tests on JDKs, kernels, base images, and network modes matching production, not solely on developer machines.
 
-Có thể tạo một bảng kết quả cho mỗi lần chạy:
+You can capture a run summary table for each execution:
 
 ```text
-JDK version/vendor: <giá trị thực của java --version>
-OS/container: <nền tảng và network mode thực>
-JVM flags: <cờ -D hoặc flags liên quan>
+JDK version/vendor: <actual java --version output>
+OS/container: <actual platform and network mode>
+JVM flags: <relevant -D or runtime flags>
 IPv4 parse / bind / UDP: PASS | FAIL
 IPv6 parse / bind / UDP: PASS | FAIL | SKIP (reason)
 UNIX datagram negative test: PASS | FAIL
 Dual-stack application test: PASS | FAIL | NOT_RUN
-Evidence: <log/test report của chính lượt chạy>
+Evidence: <logs/test report from this exact run>
 ```
 
-Đây là mẫu **biên bản**, không phải stdout của chương trình. Giá trị phải được điền từ bằng chứng, không suy đoán.
+This is a **report template**, not program stdout. Populate values from observed evidence, never assumptions.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Vì sao `InetAddress.getByName("::1") instanceof Inet6Address` là `true` nhưng `DatagramChannel.open(INET6)` vẫn có thể ném `UnsupportedOperationException`?
-2. Sự khác nhau giữa `StandardProtocolFamily.INET6` và giao thức TCP/UDP là gì? Vì sao `DatagramChannel.open(UNIX)` thất bại không đồng nghĩa Unix-domain stream socket không được hỗ trợ?
-3. Nếu `IPv6: UNAVAILABLE_OR_ERROR` xuất hiện trên CI, trường hợp nào được SKIP, trường hợp nào phải FAIL? Ai cần xác định tiêu chí đó?
-4. Điều gì chứng minh **bind thành công** nhưng vẫn chưa chứng minh client IPv6 ở máy khác truy cập được service?
-5. Vì sao hai lần chạy `java -Djava.net.preferIPv4Stack=true ...` và `java ...` phải nằm trong hai tiến trình JVM riêng?
-6. Vì sao test `localhost` có thể thay đổi kết quả giữa Windows, Linux và container dù ứng dụng không đổi?
-7. Bạn sẽ thêm test nào để phát hiện service vô tình chỉ bind IPv4 sau khi triển khai IPv6?
+1. Why can `InetAddress.getByName("::1") instanceof Inet6Address` return `true` while `DatagramChannel.open(INET6)` still throws `UnsupportedOperationException`?
+2. What is the difference between `StandardProtocolFamily.INET6` and the TCP/UDP protocols? Why does `DatagramChannel.open(UNIX)` failing not imply Unix-domain stream sockets are unsupported?
+3. If `IPv6: UNAVAILABLE_OR_ERROR` appears in CI, when is SKIP valid and when must it FAIL? Who defines that rule?
+4. What explains a case where **bind succeeds** yet an IPv6 client on another machine still cannot reach the service?
+5. Why must `java -Djava.net.preferIPv4Stack=true ...` and `java ...` run in two separate JVM processes?
+6. Why can a `localhost` test produce different results across Windows, Linux, and containers even with unchanged application code?
+7. What test would you add to catch a service accidentally binding IPv4-only after IPv6 rollout?
 
-## 14. Nguồn tham khảo chính thức
+## 14. Official Reference Documentation
 
-- [Oracle Java API — DatagramChannel (JDK 25): open(ProtocolFamily), unsupported family và Unix-domain datagram](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html).
+- [Oracle Java API — DatagramChannel (JDK 25): open(ProtocolFamily), unsupported family, and Unix-domain datagrams](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html).
 - [Oracle Java API — StandardProtocolFamily (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/StandardProtocolFamily.html).
-- [Oracle Java API — InetAddress (JDK 21): loopback, parse, getAllByName, địa chỉ IP](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/InetAddress.html).
-- [Oracle Java API — DatagramSocket (JDK 21): bind, send, receive và SO_TIMEOUT](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramSocket.html).
+- [Oracle Java API — InetAddress (JDK 21): loopback, parsing, getAllByName, IP addresses](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/InetAddress.html).
+- [Oracle Java API — DatagramSocket (JDK 21): bind, send, receive, and SO_TIMEOUT](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramSocket.html).
 - [Oracle Java — Networking Properties (JDK 21): preferIPv4Stack, preferIPv6Addresses](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/doc-files/net-properties.html).
 - [Oracle Java API — UnixDomainSocketAddress (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/UnixDomainSocketAddress.html).
 
-**Điểm cần nhớ:** Kiểm thử IPv4/IPv6 phải tách **loại địa chỉ**, **family được API/OS chấp nhận**, **bind**, **gửi nhận thật** và **yêu cầu sản phẩm**. Một kết quả `UnsupportedOperationException` chỉ có ý nghĩa khi biết chính xác lời gọi nào ném ra nó: có thể là negative test PASS (`UNIX` với datagram), hoặc dấu hiệu cần sửa môi trường/đánh FAIL cho yêu cầu IPv6.
+**Key takeaway:** IPv4/IPv6 testing must separate **address type**, **family accepted by API/OS**, **bind**, **real send/receive**, and **product requirements**. An `UnsupportedOperationException` is only meaningful when you know which exact call threw it: either a passing negative test (`UNIX` with datagrams), or a signal to fix the environment or FAIL a mandatory IPv6 check.

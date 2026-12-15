@@ -1,24 +1,24 @@
-# Pipeline lồng nhau và tranh chấp tài nguyên trong Java Parallel Stream
+# Nested Pipelines and Resource Contention in Java Parallel Streams
 
-Trong Java, một Stream có thể tạo **pipeline con ngay trong `map`, `flatMap` hoặc `forEach`**. Khi cả pipeline ngoài lẫn pipeline trong đều dùng `parallel()`/`parallelStream()`, chương trình có **song song lồng nhau** (*nested parallelism*). Cú pháp này hợp lệ, nhưng **nhiều tầng song song không có nghĩa là nhiều hiệu năng hơn**. Chi phí lập lịch, chờ kết quả, tranh chấp CPU, khóa và kết nối có thể lớn hơn phần việc hữu ích.
+In Java, a Stream can create a **sub-pipeline directly inside `map`, `flatMap`, or `forEach`**. When both the outer pipeline and inner pipeline use `parallel()`/`parallelStream()`, the program has **nested parallelism**. This syntax is valid, yet **more layers of parallelism do not mean more performance**. Scheduling overhead, waiting for results, CPU contention, locks, and connections can outweigh useful work.
 
-Ví dụ thường gặp là xử lý dữ liệu phân cấp: `batches → scores`, `orders → orderLines`, `departments → employees`, `files → records`. Một hệ thống còn có thể lồng những truy cập HTTP, database hoặc ghi tệp trong từng bước; đây là nơi **resource contention** dễ khiến toàn ứng dụng chậm hơn.
+Common examples involve hierarchical data: `batches → scores`, `orders → orderLines`, `departments → employees`, `files → records`. A system may also nest HTTP, database, or file-write calls inside each step; this is where **resource contention** easily slows down the entire application.
 
-Mục tiêu bài học:
-- Nhận diện các dạng pipeline lồng nhau và **chọn tầng cần song song**.
-- Phân biệt **tính đúng**, **thread-safety** và **hiệu năng**.
-- Hiểu vai trò `ForkJoinPool`/common pool và các loại tranh chấp tài nguyên.
-- Tránh ghi chung `ArrayList`, `HashMap`, biến đếm hoặc đồng bộ hóa không cần thiết.
-- Biết khi nào dùng `reduce`, `collect`, `groupingByConcurrent`, `ExecutorService`, batching và giới hạn concurrency.
-- Đo đúng trước khi tối ưu, không khẳng định một biến thể luôn nhanh nhất.
+Lesson objectives:
+- Recognize forms of nested pipelines and **choose which layer to parallelize**.
+- Distinguish **correctness**, **thread-safety**, and **performance**.
+- Understand the role of `ForkJoinPool`/common pool and types of resource contention.
+- Avoid writing to shared `ArrayList`, `HashMap`, counters, or unnecessary synchronization.
+- Know when to use `reduce`, `collect`, `groupingByConcurrent`, `ExecutorService`, batching, and concurrency limits.
+- Measure properly before optimizing, without asserting one variant is always fastest.
 
-Các API `Stream`, `ForkJoinPool` và `ExecutorService` vẫn là kiến thức đang được sử dụng trong Java hiện đại. Các ví dụ chạy trên **JDK 17+**; một số cú pháp như `record` và `Stream.toList()` được bổ sung sau Java 8, sẽ được chú thích rõ.
+The `Stream`, `ForkJoinPool`, and `ExecutorService` APIs remain actively used knowledge in modern Java. Examples run on **JDK 17+**; newer syntax such as `record` and `Stream.toList()` added after Java 8 will be clearly noted.
 
-## 1. Năm cách tổ chức xử lý dữ liệu nhiều cấp
+## 1. Five ways to organize multi-level data processing
 
-Giả sử có `List<Batch> batches`, mỗi `Batch` giữ một `List<Integer> scores`. Ta muốn tính tổng tất cả `scores`. Có những phương án sau:
+Suppose we have `List<Batch> batches`, where each `Batch` holds a `List<Integer> scores`. We want to sum all `scores`. Here are the options:
 
-**(1) Cả hai tầng tuần tự** — baseline đơn giản:
+**(1) Both layers sequential** — simple baseline:
 
 ```java
 long sum = batches.stream()
@@ -27,7 +27,7 @@ long sum = batches.stream()
         .sum();
 ```
 
-**(2) Ngoài song song, trong tuần tự** — mỗi batch là một công việc độc lập:
+**(2) Outer parallel, inner sequential** — each batch is an independent unit of work:
 
 ```java
 long sum = batches.parallelStream()
@@ -36,7 +36,7 @@ long sum = batches.parallelStream()
         .sum();
 ```
 
-**(3) Ngoài tuần tự, trong song song** — xử lý lần lượt các batch, nhưng mỗi batch có thể chia nhỏ:
+**(3) Outer sequential, inner parallel** — process batches one by one, but each batch can be split:
 
 ```java
 long sum = batches.stream()
@@ -45,7 +45,7 @@ long sum = batches.stream()
         .sum();
 ```
 
-**(4) Cả hai tầng song song** — nested parallel stream:
+**(4) Both layers parallel** — nested parallel stream:
 
 ```java
 long sum = batches.parallelStream()
@@ -54,7 +54,7 @@ long sum = batches.parallelStream()
         .sum();
 ```
 
-**(5) Trải phẳng rồi song song một lần** — không cần ranh giới batch khi tổng hợp:
+**(5) Flatten then parallelize once** — no batch boundary needed during aggregation:
 
 ```java
 long sum = batches.stream()
@@ -64,13 +64,13 @@ long sum = batches.stream()
         .sum();
 ```
 
-Không có phương án nào mặc định nhanh nhất. Với 1.000 batch, mỗi batch 3 số, xử lý tuần tự từng batch nhưng song song ở cấp ngoài thường hợp lý để **thử nghiệm**. Nếu chỉ có 2 batch nhưng mỗi batch chứa hàng triệu số thì phải xem khả năng phân hoạch ở cấp trong/trải phẳng. Nếu tất cả phép tính nhẹ, xử lý tuần tự có thể nhanh hơn vì tránh overhead. Phải đo trên dữ liệu thật.
+No option is fastest by default. With 1,000 batches of 3 numbers each, processing sequentially inside each batch while parallelizing the outer level usually makes sense to **test**. If there are only 2 batches each containing millions of numbers, check partitioning at the inner/flattened level. If all computations are light, sequential processing can be faster by avoiding overhead. Measure on real data.
 
-`parallelStream()` **không tạo một thread cho mỗi phần tử**, và hai lời gọi song song **không có nghĩa tạo hai thread pool riêng**. Runtime phân chia công việc thành task rồi sử dụng các worker sẵn có.
+`parallelStream()` **does not create one thread per element**, and two parallel calls **do not create two separate thread pools**. The runtime splits work into tasks and uses available workers.
 
-## 2. Ví dụ Java 17+ đầy đủ: kết quả bằng nhau, lịch thực thi khác nhau
+## 2. Complete Java 17+ example: equal results, different execution schedules
 
-Tạo tệp `NestedPipelineDemo.java`:
+Create file `NestedPipelineDemo.java`:
 
 ```java
 import java.util.List;
@@ -136,13 +136,13 @@ onePipeline = 21
 per batch = {A=6, B=9, C=6}
 ```
 
-**Giải thích:** Tất cả phương án đều có cùng tổng toán học: `1+2+3+4+5+6 = 21`. `TreeMap` giúp in Map theo thứ tự khóa để có stdout cố định; `Collectors.toMap` không cam kết thứ tự của Map trả về và ví dụ giả định tên batch không trùng. Không có số liệu thời gian trong stdout vì bài học này **không dùng một lần chạy để kết luận tốc độ**.
+**Explanation:** All options yield the same mathematical sum: `1+2+3+4+5+6 = 21`. `TreeMap` prints the Map in sorted key order so stdout is fixed; `Collectors.toMap` does not guarantee key order of the returned Map and the example assumes unique batch names. No timings appear in stdout because this lesson **does not use a single run to draw speed conclusions**.
 
-`record` cần Java 16+, `List.of` cần Java 9+. Nếu phải dùng đúng JDK 8, thay `record` bằng class có constructor/getter và `List.of` bằng `Arrays.asList`; cơ chế Stream, `Collectors`, `parallelStream` vẫn có từ Java 8.
+`record` requires Java 16+, `List.of` requires Java 9+. If strictly targeting JDK 8, replace `record` with a class having constructor/getters and `List.of` with `Arrays.asList`; Stream, `Collectors`, and `parallelStream` mechanics have existed since Java 8.
 
-## 3. Vì sao nested parallelism có thể làm chậm?
+## 3. Why can nested parallelism slow things down?
 
-Một pipeline ngoài chia batch thành task; mỗi task lại có thể tạo tác vụ song song để xử lý danh sách bên trong. Các task phải được xếp lịch và kết hợp kết quả. Khi quá nhỏ, phần **phí tổ chức** có thể vượt lợi ích của nhiều worker.
+An outer pipeline splits batches into tasks; each task may in turn create parallel tasks to process its inner list. Tasks must be scheduled and results combined. When too small, **organizational overhead** can exceed the benefit of multiple workers.
 
 ```text
 outer parallel stream
@@ -155,65 +155,65 @@ outer parallel stream
                 outer reduction
 ```
 
-Các nguồn chi phí chính:
-- **Task creation/scheduling:** phân chia đầu vào, đưa task vào hàng đợi, work-stealing và kết hợp kết quả.
-- **Nested completion:** outer task cần kết quả của inner pipeline trước khi hoàn thành bước `mapToLong`; chi tiết thực thi/chờ phụ thuộc implementation.
-- **CPU contention:** nhiều task muốn chạy cùng lúc nhưng số lõi vật lý là hữu hạn.
-- **Cache và memory bandwidth:** nhiều worker truy cập bộ nhớ hoặc cùng cache line; allocation/GC tăng.
-- **Imbalance:** một batch rất nặng, các batch khác rất nhẹ. Chia theo batch có thể không phân bổ đều công việc.
-- **Competition với workload khác:** ứng dụng có thể cùng lúc thực thi nhiều parallel stream, fork/join task hoặc công việc khác.
+Main sources of overhead:
+- **Task creation/scheduling:** partitioning input, enqueuing tasks, work-stealing, and combining results.
+- **Nested completion:** the outer task needs the inner pipeline's result before completing the `mapToLong` step; execution/waiting details depend on the implementation.
+- **CPU contention:** many tasks want to run simultaneously while physical cores are finite.
+- **Cache and memory bandwidth:** multiple workers accessing memory or the same cache line; increased allocation/GC.
+- **Imbalance:** one very heavy batch while others are very light. Splitting by batch may not distribute work evenly.
+- **Competition with other workloads:** the application may simultaneously execute multiple parallel streams, fork/join tasks, or other work.
 
-Đừng suy ra số thread bằng `số batch × số phần tử`. Nhiều task không đồng nghĩa tạo từng ấy thread. Điều cần đánh giá là **có bao nhiêu tác vụ thực sự cần CPU hoặc chờ tài nguyên cùng lúc**, không phải đếm số chữ `parallel`.
+Do not deduce thread count equals `number of batches × elements`. Many tasks do not mean creating that many threads. What must be evaluated is **how many tasks genuinely need CPU or wait on resources concurrently**, not counting occurrences of the word `parallel`.
 
-### `flatMap` không phải thuốc tăng tốc vạn năng
+### `flatMap` is not a universal speedup silver bullet
 
-Trải phẳng thành một pipeline có thể giảm độ phức tạp về cấu trúc và bớt nested operations. Tuy nhiên, việc chia công việc tùy thuộc nguồn và `Spliterator`; với một batch cực lớn và nhiều batch nhỏ, một pipeline có `flatMapToLong` chưa chắc phân hoạch tối ưu cho mọi trường hợp. Nếu cần giữ thông tin batch hoặc kết quả theo nhóm, flatten có thể phải mang theo khóa nhóm và thêm bước grouping.
+Flattening into a single pipeline can reduce structural complexity and cut nested operations. However, work splitting depends on the source and `Spliterator`; with one huge batch and many tiny batches, a pipeline with `flatMapToLong` may not partition optimally in every case. If batch info or per-group results must be preserved, flattening may require carrying group keys and adding a grouping step.
 
-## 4. `ForkJoinPool`, common pool và tính chia sẻ tài nguyên
+## 4. `ForkJoinPool`, common pool, and resource sharing
 
-Trong các JDK phổ biến, parallel stream sử dụng cơ chế thực thi task của `ForkJoinPool` với **work-stealing**. Khi chạy từ thread ứng dụng thông thường, các tác vụ của parallel stream thường sử dụng `ForkJoinPool.commonPool()`; khi đang ở trong một `ForkJoinPool` worker, ngữ cảnh pool có thể khác. Đây là chi tiết triển khai cần hiểu khi chẩn đoán, **không phải lời hứa của Stream API rằng mọi pipeline luôn dùng common pool**.
+In common JDKs, parallel streams use `ForkJoinPool`'s task execution mechanism with **work-stealing**. When invoked from an ordinary application thread, parallel stream tasks typically use `ForkJoinPool.commonPool()`; when already inside a `ForkJoinPool` worker, the pool context may differ. This is an implementation detail worth knowing when diagnosing, **not a Stream API promise that every pipeline always uses the common pool**.
 
-`ForkJoinPool` phù hợp với công việc tính toán có thể chia nhỏ, nơi các worker lấy task của nhau để cân bằng. Nhưng **common pool là tài nguyên chung của tiến trình**. Nếu một nghiệp vụ đẩy nhiều task nặng vào đó, những công việc khác cũng cần common pool có thể bị chậm.
+`ForkJoinPool` fits dividable computational work where workers steal tasks from each other to balance load. However, **the common pool is a process-wide shared resource**. If one feature pushes many heavy tasks into it, other work needing the common pool can slow down.
 
-Lưu ý:
-- `Stream.parallel()` bật chế độ song song nhưng **không nhận `Executor` làm tham số**. Không có API `parallelStream(executor)` trong `Stream` chuẩn.
-- Không gọi `ForkJoinPool.commonPool().shutdown()` để “dọn tài nguyên của một stream”; đây là pool chia sẻ và shutdown không có tác dụng như đối với private pool.
-- Không tự ý thay đổi `java.util.concurrent.ForkJoinPool.common.parallelism` trên toàn JVM chỉ vì một pipeline chậm: thay đổi cấu hình chung có thể ảnh hưởng nhiều thư viện.
-- Custom `ForkJoinPool` có thể phù hợp cho kiến trúc task chuyên biệt, nhưng cách chạy parallel stream bên trong task custom pool có chi tiết implementation. Nếu cần hợp đồng điều phối chặt, nên thiết kế bằng `ExecutorService`/fork-join tasks trực tiếp thay vì giả định Stream cho chọn executor.
-- **Nested parallel không mặc định gây deadlock.** Rủi ro deadlock/starvation đến từ phụ thuộc tác vụ, giữ khóa, blocking và thiết kế tài nguyên.
+Notes:
+- `Stream.parallel()` enables parallel mode but **does not accept an `Executor` parameter**. There is no `parallelStream(executor)` API in standard `Stream`.
+- Do not call `ForkJoinPool.commonPool().shutdown()` to "clean up a stream's resources"; this is a shared pool and shutdown does not act like on a private pool.
+- Do not arbitrarily change `java.util.concurrent.ForkJoinPool.common.parallelism` JVM-wide just because one pipeline is slow: changing global settings can affect many libraries.
+- A custom `ForkJoinPool` can fit specialized task architectures, yet running a parallel stream inside a custom pool's task involves implementation details. If a strict coordination contract is needed, design directly with `ExecutorService`/fork-join tasks instead of assuming Stream lets you pick an executor.
+- **Nested parallel does not cause deadlock by default.** Deadlock/starvation risk comes from task dependencies, holding locks, blocking, and resource design.
 
-## 5. Tranh chấp tài nguyên: không chỉ có CPU
+## 5. Resource contention: it is not just CPU
 
-**Contention** xảy ra khi nhiều tác vụ cần cùng một tài nguyên hữu hạn: CPU, mutex, bộ đếm, database connection, HTTP connection, tốc độ truy vấn, băng thông ổ đĩa hoặc memory allocator.
+**Contention** occurs when multiple tasks need the same finite resource: CPU, mutexes, counters, database connections, HTTP connections, query throughput, disk bandwidth, or the memory allocator.
 
-| Tài nguyên | Tình huống trong pipeline lồng nhau | Hậu quả | Hướng xử lý |
+| Resource | Situation in nested pipeline | Consequence | Mitigation |
 | --- | --- | --- | --- |
-| CPU | Nhiều tác vụ tính toán cùng lúc | Overhead, tranh lõi, throughput không tăng | Chọn một tầng, tăng kích thước batch, benchmark |
-| `synchronized`/`Lock` | Mọi mapper cập nhật cùng object | Chặn worker, nối đuôi nhau | Giảm critical section; thu kết quả cục bộ bằng collector |
-| `AtomicInteger` | Tất cả phần tử tăng một biến chung | Contentious writes/cache-line contention | `count()`, `sum()`, `reduce()` |
-| `ConcurrentHashMap` | Nhiều phần tử cùng ghi một key nóng | Hotspot dù cấu trúc thread-safe | Phân hoạch khác, kiểm tra key skew, collector phù hợp |
-| DB connection pool | Mỗi dòng hàng gọi query, pool có 8 connection | Chờ connection, timeout | Batch query, giới hạn concurrency, tránh N+1 |
-| HTTP/API | Nhiều yêu cầu bị chặn/chờ rate limit | 429, backlog, retry storm | Rate limit, backpressure, timeout/cancel, batching |
-| Tệp/ổ đĩa | Nhiều worker đọc cùng thiết bị | I/O queue tăng, băng thông không tăng | Đo throughput, cân nhắc sequential/batch I/O |
-| Heap/GC | Mỗi task tạo Map/list/buffer | Allocation/GC và memory pressure | Giảm intermediate allocations, tránh pipeline lồng quá sâu |
+| CPU | Many compute tasks at once | Overhead, core contention, flat throughput | Choose one layer, increase batch size, benchmark |
+| `synchronized`/`Lock` | Every mapper updates the same object | Blocks workers, serializes work | Shrink critical section; accumulate locally via collector |
+| `AtomicInteger` | All elements increment a shared variable | Contended writes/cache-line contention | `count()`, `sum()`, `reduce()` |
+| `ConcurrentHashMap` | Many elements write to one hot key | Hotspot despite thread-safe structure | Different partitioning, inspect key skew, proper collector |
+| DB connection pool | Each line item queries, pool has 8 connections | Connection waits, timeouts | Batch queries, limit concurrency, avoid N+1 |
+| HTTP/API | Many requests blocked/waiting on rate limits | 429s, backlog, retry storms | Rate limits, backpressure, timeouts/cancel, batching |
+| Files/disk | Many workers reading same device | I/O queue grows, bandwidth flat | Measure throughput, consider sequential/batch I/O |
+| Heap/GC | Each task allocates Maps/lists/buffers | Allocation/GC and memory pressure | Reduce intermediate allocations, avoid deeply nested pipelines |
 
-**Thread-safe không có nghĩa là nhanh**. Một `ConcurrentHashMap` hay `AtomicInteger` có thể giữ đúng dữ liệu nhưng vẫn là hotspot. Ngược lại, một chương trình chạy nhanh ở vài lần thử không chứng minh nó đúng nếu có data race.
+**Thread-safe does not mean fast.** A `ConcurrentHashMap` or `AtomicInteger` can keep data correct while still being a hotspot. Conversely, a program running fast in a few test runs does not prove correctness if it has a data race.
 
-## 6. Sai lầm thường gặp: shared mutable state trong lambda
+## 6. Common mistake: shared mutable state in lambdas
 
-### Ghi vào `ArrayList` chung là không an toàn
+### Writing to a shared `ArrayList` is unsafe
 
 ```java
 List<Integer> results = new ArrayList<>();
 
 IntStream.range(0, 10_000)
         .parallel()
-        .forEach(results::add); // SAI: ArrayList.add không thread-safe.
+        .forEach(results::add); // WRONG: ArrayList.add is not thread-safe.
 ```
 
-Đây là **phản ví dụ**, không phải chương trình khuyến nghị. Nhiều worker cùng sửa `ArrayList` có thể gây lost updates hoặc làm hỏng cấu trúc dữ liệu. Việc kết quả “có vẻ đúng” trên một máy không biến cách làm thành đúng.
+This is a **counter-example**, not recommended code. Multiple workers modifying `ArrayList` concurrently can cause lost updates or corrupt the data structure. Results "looking right" on one machine do not make the approach valid.
 
-Thay bằng collector/terminal operation:
+Replace with a collector/terminal operation:
 
 ```java
 List<Integer> results = IntStream.range(0, 10_000)
@@ -222,9 +222,9 @@ List<Integer> results = IntStream.range(0, 10_000)
         .toList(); // Java 16+
 ```
 
-`Stream.toList()` tạo danh sách **unmodifiable** và giữ encounter order nếu nguồn có thứ tự. Trên Java 8 có thể dùng `collect(Collectors.toList())`; API này không cam kết lớp triển khai hoặc khả năng sửa của danh sách. Nếu cần danh sách có thể sửa, chọn collector hoặc copy có mục đích.
+`Stream.toList()` produces an **unmodifiable** list and preserves encounter order if the source is ordered. On Java 8 you can use `collect(Collectors.toList())`; that API does not guarantee concrete implementation class or mutability of the list. If a mutable list is needed, pick an explicit collector or copy.
 
-### `AtomicInteger` đúng về đồng bộ, nhưng tạo điểm tranh chấp
+### `AtomicInteger` is synchronization-correct, yet creates a contention point
 
 ```java
 AtomicInteger count = new AtomicInteger();
@@ -234,7 +234,7 @@ IntStream.range(0, 10_000)
 System.out.println(count.get()); // 10000
 ```
 
-`incrementAndGet` nguyên tử, nhưng mọi task tranh quyền cập nhật **một địa chỉ bộ nhớ**. Nếu chỉ cần đếm, không cần ghi trạng thái chung:
+`incrementAndGet` is atomic, yet every task competes to update **a single memory location**. If only counting is needed, avoid writing shared state:
 
 ```java
 long count = IntStream.range(0, 10_000)
@@ -242,9 +242,9 @@ long count = IntStream.range(0, 10_000)
         .count(); // 10000
 ```
 
-Khi thật sự cần bộ đếm concurrent cho nhiều tác vụ độc lập, `LongAdder` có thể có lợi dưới mức tranh chấp cao, nhưng không nên đổi một phép `count()` thuần túy thành side effect chỉ để sử dụng API concurrent.
+When a concurrent counter for many independent tasks is genuinely needed, `LongAdder` can help under high contention, though you should not turn a pure `count()` into a side effect just to use concurrent APIs.
 
-### `synchronized` có thể khiến xử lý có phần tuần tự
+### `synchronized` can serialize part of the work
 
 ```java
 Object lock = new Object();
@@ -259,15 +259,15 @@ long total = IntStream.range(0, 1_000)
 // total == 499500
 ```
 
-Ví dụ minh họa chạy trong phương thức đã import `IntStream`. Kết quả đúng nhưng tất cả task cùng đi qua một critical section. Với phép cộng đơn giản, `IntStream.range(0, 1000).asLongStream().sum()` diễn đạt bài toán tốt hơn và không cần khóa.
+Illustrative snippet running inside a method that imported `IntStream`. The result is right, yet all tasks pass through a single critical section. For simple summation, `IntStream.range(0, 1000).asLongStream().sum()` expresses the problem better without locks.
 
-Không giữ lock khi đợi HTTP/DB/Future/inner task. Nếu task A giữ khóa và chờ task B mà B phải lấy cùng khóa đó, có thể xảy ra **vòng chờ**. Deadlock đến từ thiết kế phụ thuộc, **không phải vì một code fragment có hai lần `parallel()`**.
+Do not hold a lock while waiting on HTTP/DB/Future/inner tasks. If task A holds a lock and waits for task B while B must acquire that same lock, a **circular wait** can occur. Deadlocks come from dependency design, **not because a code fragment contains `parallel()` twice**.
 
-## 7. Dùng reduction thay cho cập nhật trạng thái chung
+## 7. Use reduction instead of updating shared state
 
-Các phép `sum()`, `count()`, `reduce()` và `collect()` được thiết kế để kết hợp kết quả từ những phần công việc. Với phép toán kết hợp (associative), identity đúng và accumulator stateless, runtime có thể gom nhiều kết quả cục bộ mà không buộc mọi mapper ghi vào một biến ngoài pipeline.
+`sum()`, `count()`, `reduce()`, and `collect()` are designed to combine results from work chunks. With an associative operation, valid identity, and stateless accumulator, the runtime can aggregate multiple local results without forcing every mapper to write to an external variable.
 
-Ví dụ:
+Example:
 
 ```java
 long total = IntStream.rangeClosed(1, 10_000)
@@ -277,20 +277,20 @@ long total = IntStream.rangeClosed(1, 10_000)
 // 50005000
 ```
 
-Với collector tùy biến, phải bảo đảm quy tắc `supplier`, `accumulator`, `combiner` và các characteristics. Không sử dụng một `ArrayList` mutable duy nhất làm shared result container của các partition khi collector không được thiết kế concurrent.
+With custom mutable collectors, enforce rules for `supplier`, `accumulator`, `combiner`, and characteristics. Do not use a single mutable `ArrayList` as a shared result container across partitions unless the collector is genuinely designed to be concurrent.
 
-### `groupingBy` và `groupingByConcurrent`
+### `groupingBy` and `groupingByConcurrent`
 
-- `Collectors.groupingBy` hỗ trợ parallel collection, thường bằng nhiều Map cục bộ được **merge** ở bước combiner. Điều này có thể tốn chi phí nếu dữ liệu lớn và nhiều khóa.
-- `Collectors.groupingByConcurrent` dùng concurrent collector, có thể tránh một số chi phí merge và hoạt động tốt trong vài bài toán phân nhóm; **không cam kết thứ tự các phần tử bên trong mỗi nhóm**. Downstream collector được tích hợp thông qua hợp đồng Collector, không có nghĩa mọi thao tác sửa cấu trúc ngoài pipeline đều an toàn.
-- Với key phân phối lệch, một vài key xuất hiện cực nhiều có thể gây contention. Concurrent collection **không đồng nghĩa lock-free** hoặc nhanh hơn cho mọi workload.
-- Nếu yêu cầu thứ tự encounter order của danh sách theo từng nhóm là quan trọng, cân nhắc `groupingBy`/collector khác có semantics phù hợp.
+- `Collectors.groupingBy` supports parallel collection, typically via multiple local Maps **merged** in the combiner step. This can be costly with large datasets and many keys.
+- `Collectors.groupingByConcurrent` uses a concurrent collector, potentially avoiding some merge overhead and working well for certain grouping tasks; **it does not guarantee element order within each group**. Downstream collectors integrate via the Collector contract, which does not make arbitrary external structural modifications safe.
+- With skewed key distributions, a few ultra-frequent keys can cause contention. Concurrent collections **do not mean lock-free** or faster for every workload.
+- If encounter order of lists per group matters, consider `groupingBy` or another collector with suitable semantics.
 
-Sự lựa chọn tùy tính đúng và performance benchmark, không phải cứ thấy `parallel()` là thay toàn bộ collector bằng loại Concurrent.
+The choice depends on correctness and performance benchmarks, not replacing every collector with a Concurrent variant whenever `parallel()` is present.
 
-## 8. Ví dụ đầy đủ: song song an toàn và kết quả xác định
+## 8. Complete example: safe parallelism and deterministic results
 
-Tạo tệp `SafeAggregationDemo.java`:
+Create file `SafeAggregationDemo.java`:
 
 ```java
 import java.util.List;
@@ -350,13 +350,13 @@ ordered = [0, 1, 2, 3, 4]
 atomic = 10000
 ```
 
-`count` và `sum` không cần shared mutable accumulator trong lambda. `groupingByConcurrent` trả kết quả đếm ổn định; `TreeMap` chỉ phục vụ in thứ tự khóa. `ordered` giữ encounter order, dù worker xử lý các phần tử lúc nào không được bảo đảm. `atomic` cho kết quả đúng về thread-safety, **nhưng điều đó không chứng minh cách cập nhật chung này có performance tốt**.
+`count` and `sum` need no shared mutable accumulator inside lambdas. `groupingByConcurrent` returns stable counts; `TreeMap` serves only to print keys in order. `ordered` preserves encounter order, even though when workers process elements is unspecified. `atomic` is thread-safe and correct, **yet that does not prove this shared update pattern has good performance**.
 
-## 9. Blocking I/O: nơi nested parallel dễ lộ nhược điểm
+## 9. Blocking I/O: where nested parallel easily exposes weaknesses
 
-Khi mapper thực hiện HTTP, database, tệp hoặc chờ mutex/semaphore, worker có thể phải **dừng chờ** thay vì tính toán. `ForkJoinPool` có cơ chế quản lý việc chia task nhưng không bảo đảm tự bù đủ worker trong mọi tình huống **unmanaged blocking I/O** hoặc đồng bộ hóa bên ngoài. `ForkJoinPool.ManagedBlocker` là API hỗ trợ trường hợp chặn được khai báo; không phải cách tự động sửa mọi lời gọi I/O trong stream.
+When a mapper performs HTTP, database, file I/O, or waits on a mutex/semaphore, the worker may have to **block and wait** instead of computing. `ForkJoinPool` manages task splitting, yet does not guarantee compensating enough workers in all **unmanaged blocking I/O** or external synchronization scenarios. `ForkJoinPool.ManagedBlocker` is an API supporting declared blocking; it is not an automatic fix for every I/O call inside a stream.
 
-Đoạn sau chỉ **minh họa cấu trúc nguy hiểm**, không phải mã Java độc lập vì thiếu khai báo biến nghiệp vụ:
+The following snippet **illustrates a dangerous structure only**, not standalone Java code because business variables are omitted:
 
 ```java
 orders.parallelStream().forEach(order ->
@@ -364,22 +364,22 @@ orders.parallelStream().forEach(order ->
                 externalService.process(line)));
 ```
 
-Nếu cả hai cấp đều tạo các thao tác cần connection từ pool hữu hạn, nhiều task có thể chờ nhau gián tiếp. Timeout và retry có thể đẩy thêm tải lên hệ thống. Nếu mỗi phần tử mở một truy vấn, còn có nguy cơ **N+1 queries**.
+If both levels trigger operations requiring connections from a finite pool, tasks can wait on each other indirectly. Timeouts and retries can add load onto the system. If every element opens a query, there is also **N+1 queries** risk.
 
-Giải pháp thường đáng thử trước:
-1. **Batch I/O** và truy vấn một lần cho nhiều phần tử, nếu backend hỗ trợ.
-2. **Giới hạn số request đồng thời** theo connection pool, tài nguyên dịch vụ và SLA.
-3. **Timeout, cancellation, retry có giới hạn**, tránh retry storm.
-4. **Bounded queue/backpressure** nếu tốc độ phát sinh công việc lớn hơn tốc độ xử lý.
-5. Phân biệt **CPU-bound** (parallel stream có thể phù hợp) với **I/O-bound** (thường cần mô hình điều phối tài nguyên khác).
+Solutions usually worth trying first:
+1. **Batch I/O** and query once for multiple elements, if the backend supports it.
+2. **Limit concurrent requests** according to connection pool, service resources, and SLA.
+3. **Bounded timeouts, cancellation, and retries**, avoiding retry storms.
+4. **Bounded queue/backpressure** if task generation rate exceeds processing rate.
+5. Separate **CPU-bound** (parallel stream may fit) from **I/O-bound** (usually needs a different resource coordination model).
 
-Với Java 21+, virtual threads có thể phù hợp cho nhiều tác vụ blocking I/O đồng bộ, nhưng chúng **không làm tăng số CPU core hay số database connection**. Cần vẫn áp đặt giới hạn lưu lượng. Không dùng `parallelStream` như một bộ điều tiết API rate limit.
+With Java 21+, virtual threads can fit many synchronous blocking I/O tasks, yet they **do not increase CPU cores or database connections**. Traffic limits must still be enforced. Do not use `parallelStream` as an API rate limiter.
 
-## 10. Ví dụ đầy đủ: Executor giới hạn số worker
+## 10. Complete example: Executor bounding worker count
 
-Đôi khi cần điều phối công việc bên ngoài Stream với quyền kiểm soát số task chạy đồng thời. `ExecutorService` và `ThreadPoolExecutor` là công cụ hiện hành cho việc này.
+Sometimes work must be coordinated outside Streams with control over how many tasks run concurrently. `ExecutorService` and `ThreadPoolExecutor` are the current tools for this.
 
-Tạo `BoundedTasksDemo.java`:
+Create `BoundedTasksDemo.java`:
 
 ```java
 import java.util.List;
@@ -420,118 +420,118 @@ java BoundedTasksDemo
 bounded sum = 30
 ```
 
-`newFixedThreadPool(2)` chạy tối đa hai task cùng lúc trên worker của pool, không tạo bốn worker cho bốn `Callable`. `invokeAll` chờ công việc kết thúc và trả `Future` theo thứ tự danh sách đầu vào. `shutdown()` ngừng nhận việc mới; chương trình mẫu nhỏ đã chờ đủ mọi `Future` trước khi shutdown.
+`newFixedThreadPool(2)` runs at most two tasks at once on pool workers, rather than creating four workers for four `Callable`s. `invokeAll` waits for work to finish and returns `Future`s in input list order. `shutdown()` stops accepting new tasks; the small sample program waits for all `Future`s before shutting down.
 
-**Đừng nhầm giới hạn worker với backpressure hoàn chỉnh:** `Executors.newFixedThreadPool` dùng hàng đợi không có giới hạn kích thước cố định. Với sản xuất task liên tục, cần thiết kế queue có giới hạn hoặc cơ chế chặn/từ chối với `ThreadPoolExecutor` và timeout/cancel khi cần. Một pool hai worker vẫn có thể giữ hàng triệu task chờ nếu thiếu backpressure.
+**Do not confuse worker limits with full backpressure:** `Executors.newFixedThreadPool` uses a queue without a fixed size bound. With continuous task production, design a bounded queue or blocking/rejection policy with `ThreadPoolExecutor` and timeouts/cancellation when needed. A two-worker pool can still accumulate millions of waiting tasks without backpressure.
 
-Ví dụ dùng `try/finally` để chạy trên JDK 17+. Các API vòng đời như `close()` trên `ExecutorService` có khác biệt theo phiên bản JDK; khi cần mã JDK 17, `shutdown`/`awaitTermination` và quản lý interruption rõ ràng hơn là giả định có thể tự động close bằng `try-with-resources`.
+The example uses `try/finally` to run on JDK 17+. Lifecycle APIs such as `close()` on `ExecutorService` differ across JDK versions; when targeting JDK 17, explicit `shutdown`/`awaitTermination` and interruption handling is clearer than assuming automatic closing with `try-with-resources`.
 
-## 11. Deadlock, starvation, blocking và contention khác gì nhau?
+## 11. How do deadlock, starvation, blocking, and contention differ?
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Contention** | Nhiều task tranh tài nguyên hữu hạn | 12 task đợi một mutex hoặc 4 connection |
-| **Blocking** | Một task chờ I/O, khóa, Future hoặc quota | HTTP chậm, connection pool hết slot |
-| **Starvation** | Task không có cơ hội tiến triển đủ vì tài nguyên luôn bị chiếm | Work queue kéo dài, task chờ lâu |
-| **Deadlock** | Các bên có phụ thuộc chờ lẫn nhau thành vòng | Outer giữ khóa A, chờ inner; inner chờ A |
-| **Oversubscription** | Quá nhiều runnable work so với năng lực xử lý hiệu quả | Lập lịch nhiều task nhưng CPU/bộ nhớ đã bão hòa |
+| **Contention** | Multiple tasks competing for a finite resource | 12 tasks waiting on one mutex or 4 connections |
+| **Blocking** | A task waiting on I/O, locks, Futures, or quotas | Slow HTTP, exhausted connection pool |
+| **Starvation** | A task lacks sufficient progress opportunity because resources stay occupied | Long work queue, task waits indefinitely |
+| **Deadlock** | Parties with dependencies wait on each other in a cycle | Outer holds lock A, waits on inner; inner waits on A |
+| **Oversubscription** | Too much runnable work relative to effective processing capacity | Scheduling many tasks while CPU/memory is saturated |
 
-Nested parallel **không tự động sinh deadlock**; một phép tổng thuần tính toán có thể chạy hoàn toàn đúng. Deadlock cần có vòng phụ thuộc thực sự, thường liên quan lock, task join hoặc tài nguyên được giữ khi chờ một công việc khác. Hãy kiểm tra thread dump, lock owner, pool state và đường chờ khi nghi ngờ deadlock, thay vì gắn nhãn mọi lần chậm là deadlock.
+Nested parallel **does not automatically produce deadlock**; a pure computational sum can run completely fine. Deadlock requires a real dependency cycle, typically involving locks, task joins, or resources held while waiting on other work. Inspect thread dumps, lock owners, pool state, and wait chains when suspecting deadlock, instead of labeling every slowdown a deadlock.
 
-Có thể có **thread-safe nhưng contention cao**. Với `synchronized`, tính đúng được bảo vệ bằng khóa nhưng throughput giảm nếu critical section quá lớn. Với `AtomicInteger`, update đúng nguyên tử nhưng nhiều core phải cạnh tranh trên cùng biến.
+You can have **thread-safe yet high contention**. With `synchronized`, correctness is protected by locks, yet throughput drops if the critical section is too large. With `AtomicInteger`, updates are atomically correct, yet multiple cores contend on the same variable.
 
-## 12. Thứ tự, side effects và đặc tính kết hợp của reduce
+## 12. Ordering, side effects, and associativity of reduce
 
-- `parallelStream().forEach(System.out::println)` **không cam kết thứ tự**. Không dùng stdout từ `forEach` để xác định thứ tự phần tử của pipeline.
-- `forEachOrdered` giữ encounter order khi nguồn có thứ tự, nhưng có thể tốn chi phí phối hợp và giảm lợi ích song song.
-- `Stream.toList()` trả danh sách theo encounter order nếu nguồn có thứ tự, không hứa mapper luôn được gọi theo thứ tự đó hoặc trên cùng thread.
-- Lambda nên **non-interfering, stateless**. Không sửa `ArrayList` nguồn trong khi Stream đang duyệt, kể cả khi chạy tuần tự; việc sửa nguồn có thể làm sai kết quả hoặc ném ngoại lệ.
-- Đừng lạm dụng `peek`/`map` để thực hiện side effect bắt buộc. Một số terminal như `count()` có thể tối ưu không duyệt từng phần tử trong điều kiện thích hợp; side effect có thể không được gọi như bạn mong đợi.
-- `reduce(identity, accumulator)` phải bảo đảm identity và tính **associative** khi muốn kết quả đúng với nhiều cách phân hoạch. Phép trừ không phải phép gộp kết hợp đơn giản; phép cộng `double` có sai số phụ thuộc thứ tự tính trong nhiều trường hợp.
-- Khi dùng mutable collector tùy biến, các accumulator/combiner phải tuân thủ hợp đồng. Không dùng một container mutable chia sẻ cho mọi partition trừ khi collector thực sự được thiết kế concurrent và đáp ứng các yêu cầu an toàn.
+- `parallelStream().forEach(System.out::println)` **does not guarantee order**. Do not use stdout from `forEach` to determine pipeline element order.
+- `forEachOrdered` keeps encounter order when the source is ordered, but can incur coordination overhead and reduce parallel benefits.
+- `Stream.toList()` returns a list in encounter order if the source is ordered, without promising mappers always run in that order or on the same thread.
+- Lambdas should be **non-interfering and stateless**. Do not modify a source `ArrayList` while Stream traverses it, even when running sequentially; modifying the source can corrupt results or throw exceptions.
+- Do not abuse `peek`/`map` for mandatory side effects. Some terminal ops like `count()` can optimize away traversing every element under suitable conditions; side effects may not run as expected.
+- `reduce(identity, accumulator)` must ensure valid identity and **associativity** when correct results across multiple partitions are required. Subtraction is not a simple associative combining op; `double` addition has order-dependent rounding error in many cases.
+- When using a custom mutable collector, accumulators/combiners must follow the contract. Do not share one mutable container across all partitions unless the collector is genuinely designed concurrent and satisfies safety requirements.
 
-## 13. Checklist lựa chọn chiến lược theo workload
+## 13. Checklist for choosing strategy by workload
 
-| Hoàn cảnh | Thử trước | Tránh |
+| Situation | Try first | Avoid |
 | --- | --- | --- |
-| Rất ít nhóm, mỗi nhóm có vài item | Tuần tự cả hai cấp | Bật song song chỉ để “tối ưu” |
-| Nhiều nhóm độc lập, CPU-bound, chi phí gần đồng đều | Outer `parallelStream`, inner tuần tự | Tự bật thêm inner parallel khi chưa đo |
-| Ít nhóm nhưng mỗi nhóm rất lớn | Inner parallel hoặc cải thiện partition | Chia outer thành quá ít task |
-| Không cần kết quả theo nhóm | Một pipeline `flatMap...parallel` | Giữ nhiều nested pipelines không cần thiết |
-| Cần kết quả per-group | Outer parallel, inner tuần tự và collector đúng | Shared mutable Map/List không đồng bộ |
-| Có DB/HTTP blocking | Batch + bounded executor/concurrency + timeout | Dùng parallel stream làm rate limiter |
-| Nhiều giá trị cùng một key | Đo `groupingBy` và `groupingByConcurrent` | Cho rằng concurrent luôn nhanh hơn |
-| Phải giữ thứ tự kết quả | Thu kết quả theo encounter order/`forEachOrdered` | Dùng `forEach` rồi dựa vào thứ tự log |
+| Very few groups, each with a few items | Sequential at both levels | Enabling parallel just to "optimize" |
+| Many independent, CPU-bound groups, fairly uniform cost | Outer `parallelStream`, inner sequential | Adding inner parallel without measuring |
+| Few groups, each very large | Inner parallel or improve partitioning | Splitting outer into too few tasks |
+| No per-group results needed | Single `flatMap...parallel` pipeline | Keeping unnecessary nested pipelines |
+| Need per-group results | Outer parallel, inner sequential, proper collector | Unsynchronized shared mutable Map/List |
+| Has blocking DB/HTTP | Batch + bounded executor/concurrency + timeouts | Using parallel stream as rate limiter |
+| Many values per key | Measure `groupingBy` vs `groupingByConcurrent` | Assuming concurrent is always faster |
+| Must preserve result order | Collect in encounter order/`forEachOrdered` | Using `forEach` and relying on log order |
 
-Đây là hướng dẫn **để đo thử**, không phải kết luận hiệu năng tổng quát. Điều kiện quyết định là số lõi, chi phí mỗi item, số lượng nhóm, kích thước nguồn, mức độ lệch, latency tài nguyên ngoài và tải đồng thời từ phần còn lại của ứng dụng.
+These are guidelines **for benchmarking**, not universal performance conclusions. Deciding factors are core count, per-item cost, group count, source size, skew level, external resource latency, and concurrent load from the rest of the application.
 
-## 14. Đo và chẩn đoán hiệu năng đúng cách
+## 14. Proper performance measurement and diagnosis
 
-1. **Có baseline tuần tự.** Đảm bảo mọi biến thể trả cùng giá trị; correctness phải được kiểm tra trước performance.
-2. **Dùng dữ liệu đại diện.** Thử các trường hợp nhóm đều, nhóm lệch nhiều, nhiều batch nhỏ, batch lớn và số request cao.
-3. **Warm-up rồi đo nhiều lần.** JVM JIT, GC, allocation, tải máy và cache có thể làm biến động mạnh; với microbenchmark nên dùng **JMH** thay vì một `System.nanoTime()` đơn lẻ.
-4. **Đo throughput và latency**, không chỉ thời gian của một task. Với dịch vụ, xem cả p95/p99 latency và ảnh hưởng của một workload tới workload khác.
-5. **Quan sát tài nguyên.** CPU usage, blocked threads, queue, connection wait, GC, allocation, fork/join active tasks, thread dump, tốc độ I/O.
-6. **Chọn cách đơn giản đạt mục tiêu.** Nếu outer-only và nested cho hiệu năng tương đương, outer-only thường dễ kiểm soát hơn.
-7. **Kiểm tra ngoại lệ và dọn tài nguyên.** Không bỏ qua failure của Future, timeout hay cancellation. Đừng dùng parallel stream với source IO như `Files.lines` mà quên đóng Stream khi cần.
+1. **Have a sequential baseline.** Ensure every variant returns identical values; correctness must be checked before performance.
+2. **Use representative data.** Test uniform groups, heavily skewed groups, many small batches, large batches, and high request rates.
+3. **Warm up then measure multiple times.** JVM JIT, GC, allocation, machine load, and caches can fluctuate strongly; for microbenchmarks use **JMH** rather than a single `System.nanoTime()`.
+4. **Measure throughput and latency**, not just single-task duration. For services, inspect p95/p99 latency and one workload's impact on others.
+5. **Observe resources.** CPU usage, blocked threads, queues, connection waits, GC, allocation, fork/join active tasks, thread dumps, and I/O speed.
+6. **Pick the simpler option meeting goals.** If outer-only and nested give similar performance, outer-only is usually easier to control.
+7. **Check exceptions and resource cleanup.** Do not ignore Future failures, timeouts, or cancellation. Do not use parallel streams on I/O sources like `Files.lines` and forget to close the Stream when needed.
 
-Thước đo “càng nhiều thread càng nhanh” dễ sai. Khi CPU bão hòa, thêm runnable work có thể tăng context switching/cache pressure; khi I/O bão hòa, thêm request có thể tăng queue và timeout. Chẩn đoán đúng **tài nguyên giới hạn** rồi mới chọn mức concurrency.
+The rule "more threads = faster" easily misleads. When CPU is saturated, adding runnable work increases context switching/cache pressure; when I/O is saturated, adding requests increases queues and timeouts. Diagnose the true **limiting resource** before choosing concurrency level.
 
-## 15. Lỗi phổ biến
+## 15. Common mistakes
 
-1. **Hai tầng `parallelStream()` và tưởng tăng tốc gấp đôi.** Thường chỉ tạo thêm cơ hội phân rã task và overhead.
-2. **Dùng shared `ArrayList`/`HashMap` trong `forEach`.** Data race và khả năng hỏng dữ liệu.
-3. **Bọc mọi ghi bằng một `synchronized` lớn.** Có thể đúng dữ liệu nhưng làm vô hiệu phần lớn song song.
-4. **Dùng `AtomicInteger` cho phép đếm mà `count()` đã làm được.** Đúng nhưng tạo tranh chấp không cần thiết.
-5. **Cho rằng `groupingByConcurrent` giữ thứ tự phần tử trong nhóm.** Không có bảo đảm ấy.
-6. **Nhầm thread pool với connection pool.** 16 worker không tạo 16 connection nếu pool DB chỉ cho 8.
-7. **Cho rằng virtual threads (Java 21+) làm tăng tốc CPU-bound.** Virtual threads giúp nhiều tác vụ chờ I/O, không tạo thêm lõi CPU.
-8. **Lập trình blocking trong common pool mà không kiểm soát.** Task có thể chờ tài nguyên và ảnh hưởng workload khác.
-9. **Cho rằng nested parallel luôn deadlock.** Deadlock phụ thuộc vòng chờ/khóa/nguồn lực, không phải cú pháp Stream.
-10. **Dựa vào thứ tự `forEach` khi song song.** Thứ tự callback có thể thay đổi.
-11. **Tối ưu dựa trên vài phần tử và một lần đo.** Chưa đủ bằng chứng về hiệu năng.
-12. **Dùng lại một Stream sau terminal operation.** `collect`, `sum`, `count` tiêu thụ pipeline; lấy Stream mới từ collection khi cần chạy lại.
+1. **Two layers of `parallelStream()` expecting double speedup.** Usually just creates extra task decomposition and overhead.
+2. **Using a shared `ArrayList`/`HashMap` in `forEach`.** Data races and potential data corruption.
+3. **Wrapping every write in a coarse `synchronized`.** May keep data right while nullifying most parallelism.
+4. **Using `AtomicInteger` for counting when `count()` already works.** Correct yet creates needless contention.
+5. **Assuming `groupingByConcurrent` preserves element order within groups.** No such guarantee exists.
+6. **Confusing thread pool with connection pool.** 16 workers do not create 16 connections if the DB pool allows only 8.
+7. **Assuming virtual threads (Java 21+) speed up CPU-bound work.** Virtual threads help many I/O-waiting tasks, not create extra CPU cores.
+8. **Doing uncontrolled blocking inside the common pool.** Tasks can wait on resources and affect other workloads.
+9. **Assuming nested parallel always deadlocks.** Deadlock depends on wait cycles/locks/resources, not Stream syntax.
+10. **Relying on `forEach` order when parallel.** Callback order can vary.
+11. **Optimizing based on a few elements and one run.** Insufficient evidence of performance.
+12. **Reusing a Stream after a terminal operation.** `collect`, `sum`, `count` consume the pipeline; obtain a fresh Stream from the collection when rerunning.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Câu 1.** Vì sao `groups.parallelStream().map(g -> g.items().parallelStream()...)` không chắc nhanh hơn chỉ song song ở ngoài?  
-**Đáp án:** Cần thêm lập lịch, phân chia, gom task; các tầng vẫn cùng cạnh tranh CPU/worker và tài nguyên hữu hạn. Hiệu năng cần benchmark.
+**Question 1.** Why isn't `groups.parallelStream().map(g -> g.items().parallelStream()...)` guaranteed faster than parallelizing only the outer level?  
+**Answer:** It requires extra scheduling, splitting, and task merging; both layers still compete for finite CPU/workers and resources. Performance must be benchmarked.
 
-**Câu 2.** Có đúng là mỗi lời gọi `parallelStream()` tạo pool riêng không?  
-**Đáp án:** Không. Stream API không có bảo đảm đó; JDK phổ biến dùng `ForkJoinPool`, thường là common pool từ caller thông thường.
+**Question 2.** Does every `parallelStream()` call create its own pool?  
+**Answer:** No. The Stream API makes no such guarantee; common JDKs use `ForkJoinPool`, typically the common pool from ordinary callers.
 
-**Câu 3.** `AtomicInteger` có giải quyết data race khi tăng đếm không? Có đảm bảo tốc độ tốt không?  
-**Đáp án:** `incrementAndGet` nguyên tử cho đếm đúng, nhưng nhiều task có thể tranh cùng biến; `count()` thường phù hợp hơn.
+**Question 3.** Does `AtomicInteger` solve data races when incrementing a counter? Does it guarantee good speed?  
+**Answer:** `incrementAndGet` is atomic for accurate counting, yet many tasks may contend on the same variable; `count()` is usually better.
 
-**Câu 4.** Trong parallel stream, `ArrayList.add` vào chung một danh sách có an toàn không?  
-**Đáp án:** Không. Dùng `collect`/`toList` hoặc cơ chế có contract phù hợp.
+**Question 4.** In a parallel stream, is calling `ArrayList.add` on one shared list safe?  
+**Answer:** No. Use `collect`/`toList` or a mechanism with an appropriate contract.
 
-**Câu 5.** Tại sao dùng parallel stream để gọi 10.000 truy vấn trên pool có 8 kết nối là rủi ro?  
-**Đáp án:** Connection vẫn hữu hạn. Các task có thể đợi, làm tăng queue, timeout, retry; cần batch/giới hạn concurrency.
+**Question 5.** Why is using a parallel stream to run 10,000 queries on an 8-connection pool risky?  
+**Answer:** Connections remain finite. Tasks can wait, increasing queues, timeouts, and retries; batching/concurrency limits are needed.
 
-**Câu 6.** `groupingByConcurrent` có luôn nhanh và đảm bảo thứ tự trong nhóm không?  
-**Đáp án:** Không. Có thể có hotspot, contention, và không bảo đảm encounter order trong mỗi nhóm.
+**Question 6.** Is `groupingByConcurrent` always fast and guaranteed to preserve order within groups?  
+**Answer:** No. It can suffer hotspots and contention, and does not guarantee encounter order within each group.
 
-**Câu 7.** Nếu cần đầu ra theo thứ tự từ một Stream có thứ tự, nên dùng `forEach` hay `forEachOrdered`?  
-**Đáp án:** `forEachOrdered` hoặc thu dữ liệu thành list/mảng theo thứ tự rồi trình bày, tùy yêu cầu.
+**Question 7.** If ordered output is needed from an ordered Stream, should you use `forEach` or `forEachOrdered`?  
+**Answer:** `forEachOrdered`, or collect data into an ordered list/array and then display it, depending on requirements.
 
-**Câu 8.** Deadlock có mặc định xảy ra khi dùng nested parallel không?  
-**Đáp án:** Không. Chỉ xuất hiện khi có vòng phụ thuộc/chờ, thường liên quan giữ khóa hoặc tài nguyên.
+**Question 8.** Does deadlock happen by default when using nested parallel?  
+**Answer:** No. It only occurs when there is a dependency/wait cycle, usually involving holding locks or resources.
 
-**Câu 9.** Khi chỉ cần tổng mọi item, vì sao cân nhắc `flatMapToLong` rồi một lần `parallel()`?  
-**Đáp án:** Giảm cấu trúc lồng nhau, mô tả một pipeline tính toán; nhưng khả năng partition vẫn phụ thuộc nguồn và phải đo.
+**Question 9.** When only the sum of all items is needed, why consider `flatMapToLong` followed by a single `parallel()`?  
+**Answer:** It reduces nested structure and expresses a single computation pipeline; however, partitioning efficiency still depends on the source and must be measured.
 
-**Câu 10.** Vì sao Java 17 không nên giả định `ExecutorService` dùng được trong `try-with-resources`?  
-**Đáp án:** API `AutoCloseable`/`close` của ExecutorService được bổ sung ở những phiên bản sau. Trên JDK 17, sử dụng `shutdown()` trong `finally` cùng chính sách chờ và dọn task phù hợp.
+**Question 10.** Why shouldn't Java 17 assume `ExecutorService` works in `try-with-resources`?  
+**Answer:** `ExecutorService`'s `AutoCloseable`/`close` API was added in later versions. On JDK 17, use `shutdown()` in `finally` with appropriate waiting and task cleanup policies.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Phân tầng song song là quyết định kiến trúc, không chỉ là thay `stream()` bằng `parallelStream()`.** Nested parallel stream có thể đúng và đôi khi hữu ích, nhưng cũng có thể tăng scheduling overhead, khóa, áp lực bộ nhớ hoặc bão hòa tài nguyên I/O. Bắt đầu bằng pipeline tuần tự làm chuẩn, chỉ song song một tầng khi có lý do, dùng reduction/collector thay mutable state và giới hạn concurrency với tài nguyên ngoài. Đánh giá dựa trên **tính đúng + throughput/latency thực tế**.
+**Parallel layering is an architectural decision, not just replacing `stream()` with `parallelStream()`.** Nested parallel streams can be correct and occasionally useful, yet can also increase scheduling overhead, locking, memory pressure, or I/O resource saturation. Start with a sequential pipeline as a baseline, parallelize one layer only with good reason, use reductions/collectors instead of mutable state, and bound concurrency for external resources. Evaluate based on **correctness + real throughput/latency**.
 
-### Tài liệu Java API chính thức
+### Official Java API documentation
 
 - [java.util.stream — Parallelism, non-interference, statefulness, side effects, concurrent reduction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
 - [Stream — parallel, flatMap, reduce, collect, forEach, forEachOrdered](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
-- [Collectors — groupingBy, groupingByConcurrent và các collector chuẩn](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
+- [Collectors — groupingBy, groupingByConcurrent, and standard collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
 - [ForkJoinPool — commonPool, work-stealing, ManagedBlocker](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
-- [ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) và [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — quản lý lifecycle, worker và queue.
+- [ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) and [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — lifecycle, worker, and queue management.

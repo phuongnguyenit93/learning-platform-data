@@ -1,94 +1,94 @@
-# Quan hệ cha con, vòng đời tác vụ và nguyên tắc kết thúc tác vụ trong phạm vi sở hữu
+# Parent-Child Relationships, Task Lifecycle, and Task Termination Within the Ownership Scope
 
-Khi một yêu cầu cần lấy hồ sơ người học và tiến độ học tập, hai thao tác có thể chạy đồng thời. Tuy nhiên, yêu cầu đó vẫn phải có nơi chịu trách nhiệm thu kết quả, xử lý lỗi và chờ công việc liên quan kết thúc. Structured concurrency tổ chức trách nhiệm này thành một cây tác vụ có phạm vi sống rõ ràng.
+When a request needs to fetch a learner's profile and learning progress, the two operations can run concurrently. However, the request still needs a single place responsible for collecting results, handling errors, and waiting for related work to finish. Structured concurrency organizes this responsibility into a task tree with a well-defined lifetime.
 
-Trong bài này, **tác vụ cha sở hữu vòng đời của nhóm tác vụ con**: cha không hoàn tất việc rời phạm vi sở hữu khi những thread con do phạm vi đó quản lý còn đang chạy. Biết nguyên tắc này giúp bạn phân biệt việc đã có kết quả, đã yêu cầu hủy và đã thực sự kết thúc.
+In this article, **the parent task owns the lifecycle of the subtask group**: the parent does not finish leaving its ownership scope while child threads managed by that scope are still running. Knowing this principle helps you distinguish between having a result, having requested cancellation, and having actually terminated.
 
-## 1. Mốc phiên bản và phạm vi áp dụng
+## 1. Version Milestone and Scope of Application
 
-Trong Java 22, Structured Concurrency là preview theo JEP 462; tài liệu của phiên bản đó mô tả cách nhóm và quản lý các tác vụ liên quan. Xem [Structured Concurrency trong Java 22](https://docs.oracle.com/en/java/javase/22/core/structured-concurrency.html).
+In Java 22, Structured Concurrency is a preview feature under JEP 462; the documentation for that release describes how to group and manage related tasks. See [Structured Concurrency in Java 22](https://docs.oracle.com/en/java/javase/22/core/structured-concurrency.html).
 
-Tại mốc đối chiếu **JDK 27**, tính năng vẫn là **preview**, được liệt kê là Seventh Preview theo JEP 533. Vì vậy, không nên coi API là hợp đồng ổn định giữa mọi phiên bản Java. Xem [các thay đổi của JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
+At the reference milestone **JDK 27**, the feature is still in **preview**, listed as the Seventh Preview under JEP 533. Therefore, the API should not be treated as a stable contract across all Java versions. See [Significant Changes in JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html).
 
-Để học phần kiến thức từ Java 22 còn áp dụng đến hiện tại, bài tập trung vào quan hệ sở hữu và nguyên tắc kết thúc. Các đoạn mã cụ thể sử dụng **API JDK 27**, với `StructuredTaskScope.open()`, `fork()`, `join()` và `close()`; không dùng lại cách khởi tạo và các lớp chính sách của những preview cũ.
+To focus on the knowledge from Java 22 that still applies today, this article emphasizes ownership relationships and termination principles. Concrete code snippets use the **JDK 27 API**, with `StructuredTaskScope.open()`, `fork()`, `join()`, and `close()`; they do not reuse the constructors and policy classes from older previews.
 
-Lệnh thực hành trong bài yêu cầu JDK 27 và bật preview cả lúc biên dịch lẫn chạy. Quy tắc bật preview theo đúng phiên bản được giải thích trong [hướng dẫn Preview Features của Oracle](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
+The practice commands in this article require JDK 27 with preview enabled at both compile time and runtime. Version-specific rules for enabling preview are explained in [Oracle's Preview Features guide](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html).
 
-## 2. Cha, con và owner là những vai trò nào?
+## 2. What Are the Parent, Child, and Owner Roles?
 
-Giả sử phương thức `loadDashboard` xử lý một yêu cầu xem bảng tiến độ:
+Suppose the `loadDashboard` method handles a request to view a progress dashboard:
 
 ```text
 loadDashboard
-└── scope của yêu cầu
-    ├── lấy hồ sơ người học
-    └── lấy tiến độ học tập
+└── request scope
+    ├── fetch learner profile
+    └── fetch learning progress
 ```
 
-- **Tác vụ cha** là công việc tổng thể: tạo dữ liệu bảng tiến độ.
-- **Tác vụ con** là phần việc được tách ra bằng `scope.fork(...)`.
-- **Scope** là phạm vi quản lý các tác vụ được fork vào nó.
-- **Owner thread** là thread mở scope; thread này điều phối việc fork, join và đóng scope.
+- **Parent task** is the overall unit of work: constructing the progress dashboard data.
+- **Subtask (child task)** is a unit of work split off using `scope.fork(...)`.
+- **Scope** is the boundary that manages tasks forked into it.
+- **Owner thread** is the thread that opens the scope; this thread coordinates forking, joining, and closing the scope.
 
-Quan hệ trên mô tả trách nhiệm đối với công việc. Một thread được tạo thủ công bên trong phương thức không tự trở thành tác vụ con do scope quản lý chỉ vì nằm trong cùng đoạn mã.
+This relationship describes responsibility for work. A thread created manually inside the method does not automatically become a subtask managed by the scope merely because it sits in the same block of code.
 
-Theo hướng dẫn hiện hành, tác vụ con có thể mở scope riêng để sinh các tác vụ con tiếp theo, tạo thành một hệ phân cấp. Scope mặc định dùng virtual thread cho công việc được fork. Xem [mô hình scope và tác vụ con](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
+According to current guidance, a subtask can open its own scope to spawn further subtasks, forming a hierarchy. By default, a scope uses virtual threads for forked work. See [the scope and subtask model](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
 
-Ví dụ, thao tác lấy tiến độ có thể chia thành lấy số bài hoàn thành và kết quả đánh giá:
+For example, fetching progress can be split into fetching completed lesson counts and assessment scores:
 
 ```mermaid
 flowchart TD
-    P["Tác vụ cha: tạo dashboard"] --> S["Scope S: owner là thread của cha"]
-    S --> A["Con A: lấy hồ sơ"]
-    S --> B["Con B: lấy tiến độ"]
-    B --> S2["Scope S2: owner là thread chạy B"]
-    S2 --> C["Con của B: lấy số bài"]
-    S2 --> D["Con của B: lấy điểm"]
+    P["Parent task: build dashboard"] --> S["Scope S: owner is parent's thread"]
+    S --> A["Child A: fetch profile"]
+    S --> B["Child B: fetch progress"]
+    B --> S2["Scope S2: owner is thread running B"]
+    S2 --> C["Child of B: fetch lesson count"]
+    S2 --> D["Child of B: fetch scores"]
 ```
 
-Sơ đồ thể hiện quan hệ sở hữu, không ấn định thứ tự các thread được lập lịch. A và B có thể hoàn thành theo bất kỳ thứ tự nào phù hợp với công việc của chúng.
+The diagram shows ownership relationships, not a fixed thread scheduling order. A and B may finish in whatever order suits their work.
 
-## 3. Vòng đời: mở, fork, join, đóng
+## 3. Lifecycle: Open, Fork, Join, Close
 
-Một lần sử dụng scope nên có hình dạng rõ ràng:
+A single use of a scope should follow a clear shape:
 
 ```text
-Mở scope
-    → Fork các phần việc
-    → Join theo chính sách của nhóm
-    → Xử lý kết quả
-    → Close: hoàn tất trách nhiệm đối với các thread con
-Rời phạm vi sở hữu
+Open scope
+    → Fork subtasks
+    → Join according to the group's policy
+    → Process results
+    → Close: fulfill responsibility for child threads
+Leave ownership scope
 ```
 
-Có ba mốc cần tách biệt:
+There are three milestones to keep separate:
 
-| Mốc | Câu hỏi được trả lời |
+| Milestone | Question Answered |
 | --- | --- |
-| Có kết quả hoặc lỗi của nhóm | Cha có thể quyết định kết quả nghiệp vụ chưa? |
-| Scope bị hủy | Đã yêu cầu các công việc không còn cần thiết dừng chưa? |
-| Đóng scope hoàn tất | Các thread do scope khởi chạy đã kết thúc hết chưa? |
+| Group result or error is available | Can the parent decide the business outcome yet? |
+| Scope is cancelled | Have tasks that are no longer needed been requested to stop? |
+| Scope close completes | Have all threads launched by the scope finished? |
 
-`join()` có thể hoàn tất khi các tác vụ đã hoàn thành hoặc khi chính sách khiến scope bị hủy. `close()` chờ tất cả thread tác vụ con kết thúc; nếu scope chưa bị hủy, nó yêu cầu hủy trước khi chờ. Các thao tác `fork`, `join`, `close` chỉ được gọi bởi owner. Xem [hợp đồng StructuredTaskScope của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+`join()` may complete when tasks finish or when the policy causes the scope to be cancelled. `close()` waits for all subtask threads to finish; if the scope has not yet been cancelled, it requests cancellation before waiting. The `fork`, `join`, and `close` operations may only be called by the owner. See [the JDK 27 StructuredTaskScope contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Với cách sử dụng đúng cấu trúc, quan hệ thời gian quan trọng là:
+When used with proper structure, the key temporal relationship is:
 
 ```text
-Thời điểm close hoàn tất
-    ≥ thời điểm kết thúc của từng thread con đã được scope khởi chạy
+Time when close completes
+    ≥ completion time of each child thread launched by the scope
 ```
 
-Một thông báo “đã yêu cầu hủy” chưa đủ chứng minh phạm vi sở hữu đã kết thúc. Thread con có thể còn đang xử lý interrupt, chạy `finally` hoặc giải phóng tài nguyên.
+A “cancellation requested” notice is not enough to prove the ownership scope has finished. Child threads may still be handling interrupts, running `finally` blocks, or releasing resources.
 
-### Chính sách kết quả không thay thế trách nhiệm đóng scope
+### Result Policies Do Not Replace the Responsibility to Close the Scope
 
-Với chính sách cần tất cả kết quả, cha chờ nhóm thành công hoặc phát hiện lỗi. Với chính sách chọn một kết quả thành công, cha có thể có đáp án trong khi các tác vụ khác đang dừng. `Joiner` quyết định kết quả và thời điểm hủy; nó không loại bỏ việc đóng scope. Các chính sách này được mô tả trong [StructuredTaskScope.Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
+With a policy that requires all results, the parent waits for the group to succeed or detects a failure. With a policy that picks one successful result, the parent can obtain an answer while other tasks are still stopping. `Joiner` determines the result and when cancellation occurs; it does not eliminate closing the scope. These policies are described in [StructuredTaskScope.Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
 
-Trong một yêu cầu đọc dữ liệu, việc chọn chính sách nên xuất phát từ nhu cầu: dashboard cần cả hồ sơ lẫn tiến độ, còn việc đọc cùng một dữ liệu từ hai nguồn dự phòng có thể chỉ cần một câu trả lời thành công.
+In a data-reading request, choosing a policy should follow the requirement: a dashboard needs both profile and progress, whereas reading the same data from two redundant sources may need only one successful response.
 
-## 4. Ví dụ hoàn chỉnh: một cha, hai con
+## 4. Complete Example: One Parent, Two Children
 
-Lưu nội dung sau vào `ScopeLifecycleDemo.java`. Ví dụ dùng thời gian chờ để mô phỏng hai thao tác đọc dữ liệu; nó không truy cập dịch vụ bên ngoài.
+Save the following content to `ScopeLifecycleDemo.java`. The example uses sleep durations to simulate two data-reading operations; it does not access external services.
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -145,7 +145,7 @@ public class ScopeLifecycleDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```shell
 javac --enable-preview --release 27 ScopeLifecycleDemo.java
@@ -153,52 +153,52 @@ java --enable-preview ScopeLifecycleDemo
 java --enable-preview ScopeLifecycleDemo --fail
 ```
 
-Đây là các lệnh để người học thực hành. Các dòng kết quả bên dưới là kết quả mong đợi, không phải một lịch thực thi bắt buộc.
+These commands are for practicing. The output lines below show expected outcomes, not a guaranteed execution schedule.
 
-### Khi cả hai tác vụ thành công
+### When Both Tasks Succeed
 
-`StructuredTaskScope.open()` dùng chính sách mặc định: `join()` hoàn tất bình thường khi mọi tác vụ thành công; nếu có tác vụ lỗi, nó ném `ExecutionException`. Khi join thành công, owner lấy hai giá trị để tạo `Dashboard`.
+`StructuredTaskScope.open()` uses the default policy: `join()` completes normally when every task succeeds; if any task fails, it throws `ExecutionException`. Once join succeeds, the owner retrieves both values to construct `Dashboard`.
 
-Dòng kết quả cuối cùng mong đợi:
+Expected final output line:
 
 ```text
 Ket qua: Dashboard[learner=Learner[id=42, name=An], progress=Progress[completedLessons=12]]
 ```
 
-Hai thông báo từ `finally` xuất hiện trước dòng kết quả cuối. Không dùng thứ tự giữa hai thông báo đó để suy ra thứ tự đã fork hoặc để kiểm chứng tính đúng đắn của chương trình.
+The two messages from `finally` appear before the final result line. Do not use the order between those two messages to infer fork order or to verify program correctness.
 
-`Subtask.get()` lấy giá trị đã thành công sau khi owner join; nó không đóng vai trò thay `join()` để chờ tùy ý từng tác vụ. Gọi không đúng thời điểm hoặc khi kết quả không thành công có thể ném `IllegalStateException`. Xem [hợp đồng Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
+`Subtask.get()` retrieves a succeeded value after the owner has joined; it does not serve as a substitute for `join()` to wait arbitrarily on individual tasks. Calling it at the wrong time or when the outcome is not successful can throw `IllegalStateException`. See [the Subtask contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
-### Khi tác vụ lấy tiến độ thất bại
+### When the Progress Task Fails
 
-Với tham số `--fail`, thao tác lấy tiến độ ném lỗi sau thời gian chờ mô phỏng. Chính sách mặc định khiến scope hủy công việc chưa hoàn thành và `join()` báo lỗi.
+With the `--fail` argument, the progress operation throws an error after the simulated wait. The default policy causes the scope to cancel incomplete work and `join()` reports the failure.
 
-Luồng trách nhiệm là:
+The flow of responsibility is:
 
 ```text
-Con lấy tiến độ lỗi
-    → Nhóm có kết quả thất bại
-    → Công việc còn lại được yêu cầu hủy
-    → Rời try và thực hiện close
-    → Chờ các thread con kết thúc
-    → Ngoại lệ được chuyển đến catch ở main
+Progress child fails
+    → Group has a failure outcome
+    → Remaining work is requested to cancel
+    → Exit try and execute close
+    → Wait for child threads to finish
+    → Exception propagates to catch in main
 ```
 
-Nếu thao tác lấy hồ sơ còn ở `Thread.sleep`, interrupt làm nó thoát bằng `InterruptedException` và chạy `finally`. Nếu hồ sơ đã hoàn thành trước đó, không có công việc đang chạy để dừng. Khoảng ngủ 80 ms và 300 ms phục vụ minh họa; hệ điều hành và scheduler vẫn có thể làm thay đổi thứ tự quan sát được.
+If the profile task is still in `Thread.sleep`, the interrupt causes it to exit with `InterruptedException` and run `finally`. If the profile task had already completed earlier, there is no running work left to stop. The 80 ms and 300 ms sleep intervals are illustrative; the OS and scheduler can still change the observed order.
 
-Dòng kết quả lỗi mong đợi:
+Expected error output line:
 
 ```text
 Yeu cau that bai: Khong doc duoc tien do
 ```
 
-`return new Dashboard(...)` nằm trong `try` cũng không cho phép phương thức vượt qua việc đóng scope. Với `try`-with-resources, việc đóng tài nguyên xảy ra trước khi chuyển điều khiển ra ngoài câu lệnh; nếu vừa có lỗi trong thân `try` vừa có lỗi đóng tài nguyên, lỗi đóng có thể trở thành suppressed exception. Xem [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
+Even `return new Dashboard(...)` inside `try` does not allow the method to bypass closing the scope. With `try`-with-resources, resource closing occurs before transferring control out of the statement; if both the `try` body and resource closing throw, the closing error can become a suppressed exception. See [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.20.3).
 
-## 5. Hủy là hợp tác, kết thúc là điều phải chờ
+## 5. Cancellation Is Cooperative, Termination Must Be Awaited
 
-Java dùng interrupt như một yêu cầu để thread ngừng hoạt động hiện tại. Mã tác vụ phải phản hồi yêu cầu đó. `Thread.sleep` ném `InterruptedException`; mã tính toán dài có thể kiểm tra `isInterrupted()`. Khi bắt `InterruptedException`, thông thường hãy truyền tiếp hoặc khôi phục trạng thái interrupt trước khi chuyển sang cách xử lý khác. Xem [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html).
+Java uses interruption as a request for a thread to stop its current activity. Task code must respond to that request. `Thread.sleep` throws `InterruptedException`; long-running computation code can check `isInterrupted()`. When catching `InterruptedException`, typically propagate it or restore the interrupt status before switching to another handling path. See [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html).
 
-Ví dụ một phương thức tính toán có thể làm tác vụ con:
+Example of a computational method that can serve as a subtask:
 
 ```java
 static long sumInterruptibly(int[] values) throws InterruptedException {
@@ -213,17 +213,17 @@ static long sumInterruptibly(int[] values) throws InterruptedException {
 }
 ```
 
-Phương thức trên giả định mảng khác `null`; mỗi lần cộng là công việc ngắn. Việc kiểm tra sau mỗi nhóm 1.024 phần tử chỉ là lựa chọn cho ví dụ, không phải ngưỡng chung của structured concurrency. Với thuật toán có mỗi bước rất lâu, cần đặt điểm kiểm tra phù hợp với độ trễ hủy mong muốn.
+The method above assumes the array is non-`null`; each addition is short work. Checking every 1,024 elements is just a choice for this example, not a universal threshold for structured concurrency. For algorithms where each step takes a long time, place check points appropriate for the desired cancellation latency.
 
-Một cách xử lý nên tránh là bắt `InterruptedException` rồi tiếp tục lặp như chưa có gì xảy ra. Khi tác vụ không chịu kết thúc, thời gian đóng scope cũng kéo dài.
+An anti-pattern to avoid is catching `InterruptedException` and continuing the loop as if nothing happened. When a task refuses to finish, closing the scope is also prolonged.
 
-Nếu owner bị interrupt trong `join`, nó có thể nhận `InterruptedException`; khi thoát `try`, việc đóng scope vẫn diễn ra. Nếu owner tiếp tục bị interrupt trong lúc `close` đang chờ, `close` tiếp tục chờ các thread kết thúc rồi hoàn tất với trạng thái interrupt được đặt. Nó không bỏ mặc các thread con. Hợp đồng này được quy định tại [StructuredTaskScope.close](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
+If the owner is interrupted during `join`, it can receive `InterruptedException`; upon exiting `try`, closing the scope still occurs. If the owner is interrupted again while `close` is waiting, `close` continues waiting for child threads to finish and then completes with the interrupt status set. It does not abandon child threads. This contract is specified at [StructuredTaskScope.close](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html).
 
-Trong mã phục vụ yêu cầu, hãy thiết kế tác vụ con sao cho việc dọn dẹp ngắn và có giới hạn phù hợp. Dùng một thao tác I/O không phản hồi interrupt mà không có cơ chế timeout riêng có thể khiến việc kết thúc kéo dài, dù phía cha đã biết yêu cầu thất bại.
+In request-handling code, design subtasks so that cleanup is short and appropriately bounded. Using an I/O operation that does not respond to interrupts without its own timeout mechanism can prolong termination even after the parent already knows the request has failed.
 
-## 6. Timeout không phải cam kết về thời gian close
+## 6. Timeout Is Not a Guarantee on Close Time
 
-Trong API JDK 27, có thể cấu hình timeout khi mở scope. Đoạn thay thế sau sử dụng các phương thức của ví dụ chính:
+In the JDK 27 API, you can configure a timeout when opening a scope. The following replacement snippet uses the methods from the main example:
 
 ```java
 try (var scope = StructuredTaskScope.open(
@@ -235,23 +235,23 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Đoạn này nằm trong phương thức trả về `Dashboard` và khai báo `throws InterruptedException, ExecutionException` như `loadDashboard`. `withTimeout` tạo cấu hình timeout; thời gian được tính từ lúc scope mở, gồm cả giai đoạn fork. Xem [StructuredTaskScope.Configuration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
+This snippet sits inside a method returning `Dashboard` and declaring `throws InterruptedException, ExecutionException` like `loadDashboard`. `withTimeout` creates a timeout configuration; elapsed time is measured from when the scope opens, including the fork phase. See [StructuredTaskScope.Configuration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
 
-Với chính sách mặc định của JDK 27, timeout dẫn đến hủy scope và `join()` báo `ExecutionException` có nguyên nhân là `CancelledByTimeoutException`. Điều đó biểu thị hết thời gian chờ kết quả theo cấu hình. Nó không có nghĩa mọi thread đã dừng đúng tại mốc hai giây.
+Under the JDK 27 default policy, a timeout cancels the scope and `join()` reports `ExecutionException` whose cause is `CancelledByTimeoutException`. This indicates the configured wait time for results has expired. It does not mean every thread stopped precisely at the two-second mark.
 
-Có thể hình dung thời gian trả về cho bên gọi gồm:
+You can think of the time before returning to the caller as comprising:
 
 ```text
-Thời gian chờ kết quả
-    + thời gian tác vụ phản hồi hủy
-    + thời gian hoàn tất dọn dẹp
+Time waiting for results
+    + time for tasks to respond to cancellation
+    + time to complete cleanup
 ```
 
-Đây là cách phân tích độ trễ, không phải công thức dự đoán chính xác. Nếu yêu cầu nghiệp vụ cần deadline, hãy kiểm tra cả timeout của thao tác đọc dữ liệu, khả năng phản hồi interrupt và thời gian giải phóng tài nguyên. Structured concurrency cung cấp nơi giữ trách nhiệm; nó không biến mọi thao tác bên dưới thành thao tác có thời gian dừng cố định.
+This is a way to break down latency, not an exact predictive formula. If a business requirement imposes a deadline, verify data-read timeouts, interrupt responsiveness, and resource-release time together. Structured concurrency provides the place that holds responsibility; it does not turn every underlying operation into one with a fixed stop time.
 
-## 7. Scope lồng nhau: con sở hữu công việc của chính nó
+## 7. Nested Scopes: A Child Owns Its Own Work
 
-Giả sử phần lấy tiến độ cần gọi thêm hai nguồn độc lập. Con B có thể mở scope S2 trong chính thread của B:
+Suppose fetching progress needs to call two additional independent sources. Child B can open scope S2 on B's own thread:
 
 ```java
 static Progress loadDetailedProgress() throws InterruptedException,
@@ -272,39 +272,39 @@ static Progress loadDetailedProgress() throws InterruptedException,
 }
 ```
 
-Đặt phương thức này vào lớp ví dụ, rồi thay tác vụ lấy tiến độ bằng:
+Place this method in the example class, then replace the progress task with:
 
 ```java
 var progress = scope.fork(ScopeLifecycleDemo::loadDetailedProgress);
 ```
 
-Trong cấu trúc đó, thread của cha sở hữu scope ngoài; thread chạy `loadDetailedProgress` sở hữu scope trong. Con B không dùng scope ngoài để fork công việc mới: trong API JDK 27, nó không phải owner của scope ngoài.
+In that structure, the parent's thread owns the outer scope; the thread running `loadDetailedProgress` owns the inner scope. Child B does not use the outer scope to fork new work: under the JDK 27 API, it is not the owner of the outer scope.
 
-Khi B thoát phương thức, nó đã đi qua phần đóng scope trong. Vì vậy, lúc scope ngoài chờ B kết thúc, nó cũng gián tiếp chờ trách nhiệm của B đối với các tác vụ phía dưới được hoàn tất.
+When B exits the method, it has already passed through closing the inner scope. Therefore, when the outer scope waits for B to finish, it indirectly waits for B's responsibility toward its underlying tasks to be completed as well.
 
-Nếu B bị interrupt khi chờ `inner.join()`, ngoại lệ khiến B rời `try`; scope trong được đóng và hủy các công việc còn chạy của nó. Cơ chế này nối trách nhiệm dừng và dọn dẹp theo các tầng. Nó vẫn phụ thuộc vào việc mỗi tác vụ phản hồi hủy và mỗi scope được đóng đúng cấu trúc.
+If B is interrupted while waiting on `inner.join()`, the exception causes B to leave `try`; the inner scope is closed and cancels its still-running work. This mechanism chains stopping and cleanup responsibilities across layers. It still depends on each task responding to cancellation and each scope being closed cleanly in structure.
 
-Không đưa scope vào một registry dùng chung để các thread bất kỳ mở rộng nhóm công việc. Giữ quyền điều phối ở owner và để mỗi nhánh mở scope riêng khi cần chia nhỏ công việc sẽ làm cây trách nhiệm dễ hiểu hơn.
+Do not place a scope in a shared registry so arbitrary threads can expand the work group. Keeping coordination rights with the owner and letting each branch open its own scope when splitting work makes the responsibility tree much easier to understand.
 
-## 8. Trạng thái kết quả khác với trạng thái thread
+## 8. Result State Differs from Thread State
 
-Trong JDK 27, trạng thái `Subtask` gồm:
+In JDK 27, the `Subtask` states are:
 
-| Trạng thái | Ý nghĩa về kết quả |
+| State | Meaning Regarding Outcome |
 | --- | --- |
-| `SUCCESS` | Tác vụ hoàn thành thành công và có thể lấy kết quả theo hợp đồng |
-| `FAILED` | Tác vụ thất bại và có thể xem ngoại lệ theo hợp đồng |
-| `UNAVAILABLE` | Kết quả hoặc ngoại lệ không sẵn có |
+| `SUCCESS` | The task completed successfully and its result can be obtained per contract |
+| `FAILED` | The task failed and its exception can be inspected per contract |
+| `UNAVAILABLE` | No result or exception is available |
 
-`UNAVAILABLE` không chỉ có nghĩa “đang chạy”. Nó còn có thể xuất hiện khi fork sau khi scope bị hủy hoặc khi công việc hoàn thành sau khi scope đã bị hủy. Đây không phải enum có trạng thái `CANCELLED` riêng. Xem [Subtask.State của JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html).
+`UNAVAILABLE` does not only mean “still running”. It can also appear when a task is forked after the scope was cancelled or when work completes after the scope was already cancelled. This enum does not have a separate `CANCELLED` state. See [JDK 27 Subtask.State](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html).
 
-Do đó, không suy luận “thread còn sống” chỉ từ `UNAVAILABLE`, hoặc “mọi thread đã dừng” chỉ từ `scope.isCancelled()`. Trong thiết kế của bài, mốc rời phạm vi sở hữu sau khi đóng scope là nơi xác định trách nhiệm với các thread con đã được hoàn tất.
+Consequently, do not infer “the thread is still alive” solely from `UNAVAILABLE`, or “all threads have stopped” solely from `scope.isCancelled()`. In this article's design, the point of leaving the ownership scope after closing the scope is what determines that responsibility for child threads has completed.
 
-Với chính sách mặc định, đường đi đơn giản là join thành công rồi lấy kết quả. Nếu dùng chính sách chọn một kết quả, không cố gọi `get()` cho mọi handle còn lại vì không phải mọi nhánh đều có giá trị thành công được công bố.
+With the default policy, the straightforward path is to join successfully and then read results. If using a policy that picks one result, do not attempt to call `get()` on every remaining handle because not every branch will have a published successful value.
 
-## 9. Công việc nào có thể thoát khỏi phạm vi sở hữu?
+## 9. What Work Can Escape the Ownership Scope?
 
-Đoạn sau minh họa một lỗi tổ chức công việc. Nó có thể biên dịch khi đặt trong phương thức có khai báo ngoại lệ thích hợp, nhưng không bảo đảm quản lý vòng đời của công việc nền:
+The following snippet illustrates an anti-pattern in work organization. It compiles when placed in a method declaring the appropriate exceptions, but it does not guarantee lifecycle management for the background work:
 
 ```java
 try (var scope = StructuredTaskScope.open()) {
@@ -318,31 +318,31 @@ try (var scope = StructuredTaskScope.open()) {
 }
 ```
 
-Tác vụ được `fork` chỉ gửi một công việc vào `CompletableFuture`, rồi trả về. `runAsync` dùng cơ chế thực thi bất đồng bộ riêng, mặc định dựa trên common pool; xem [CompletableFuture.runAsync](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
+The task passed to `fork` merely submits work to `CompletableFuture` and returns. `runAsync` uses its own asynchronous execution mechanism, defaulting to the common pool; see [CompletableFuture.runAsync](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
 
-Scope biết thread chạy phần gửi việc, không tự nhận thêm quyền quản lý công việc đã được gửi sang executor khác. Việc công việc nền tình cờ chạy xong trước không tạo thành bảo đảm về vòng đời.
+The scope knows the thread that submitted the work; it does not automatically assume authority over work submitted to another executor. Even if the background work happens to finish earlier, that does not constitute a lifecycle guarantee.
 
-Với công việc thuộc cùng yêu cầu, cách tổ chức dễ kiểm soát là để callable thực hiện phần việc đó trực tiếp, hoặc mở scope lồng nhau khi nó cần chia tiếp. Nếu thực sự cần một tác vụ nền có vòng đời riêng, hãy giao nó cho thành phần có chủ sở hữu và cơ chế kết thúc riêng của ứng dụng.
+For work belonging to the same request, a controllable organization is to have the callable perform that work directly, or open a nested scope when it needs to split further. If you genuinely need a background task with its own lifecycle, hand it off to a component with its own owner and shutdown mechanism in the application.
 
-Nguyên tắc kết thúc trong scope cũng áp dụng cho công việc cục bộ được quản lý, không tự hoàn tác hành động bên ngoài. Nếu một nhánh đã ghi dữ liệu trước khi nhánh khác lỗi, hủy nhóm không biến lần ghi thành chưa từng xảy ra. Trong thiết kế nghiệp vụ, xử lý transaction hoặc bù trừ là trách nhiệm cần xác định riêng.
+The termination principle within a scope also applies to managed local work; it does not automatically roll back external actions. If one branch already wrote data before another branch failed, cancelling the group does not make the write as if it never happened. In business design, transactions or compensation remain a separate responsibility to define.
 
-## 10. Những lỗi làm mờ quyền sở hữu
+## 10. Mistakes That Blur Ownership
 
-| Cách viết | Hệ quả cần nhận ra |
+| Pattern | Consequence to Recognize |
 | --- | --- |
-| Fork rồi return trước khi gọi join | Thiếu bước nhận kết quả nhóm; sau khi đóng, API có thể báo `IllegalStateException` vì owner chưa thử join |
-| Để con gọi fork/join/close trên scope của cha | Vi phạm quy tắc owner của API JDK 27 |
-| Dùng close như cách bỏ qua join | Lẫn lộn bước nhận kết quả với bước hoàn tất vòng đời |
-| Nuốt interrupt rồi tiếp tục xử lý dài | Yêu cầu hủy không làm công việc kết thúc kịp thời |
-| Kết luận đã dừng chỉ vì join báo lỗi | Những nhánh khác có thể còn đang dọn dẹp |
-| Trả một future đang chạy cho bên gọi rồi coi yêu cầu đã xong | Công việc đã có vòng đời cần được một chủ sở hữu khác quản lý |
+| Forking and returning before calling join | Missing the step to obtain the group outcome; upon closing, the API may throw `IllegalStateException` because the owner did not attempt to join |
+| Letting a child call fork/join/close on the parent's scope | Violates the owner rule of the JDK 27 API |
+| Using close as a way to skip join | Confuses obtaining the outcome with completing the lifecycle |
+| Swallowing an interrupt and continuing long processing | Cancellation request fails to stop work in time |
+| Concluding everything has stopped just because join threw an error | Other branches may still be cleaning up |
+| Returning a running future to the caller and considering the request done | The work now has a lifecycle that another owner must manage |
 
-Lỗi xảy ra trước bước join vẫn cần được truyền đi sau quá trình đóng scope. Không dùng việc API phát hiện vi phạm cấu trúc làm luồng điều khiển bình thường. Hãy để hình dạng phương thức thể hiện rõ: ai mở nhóm, ai nhận kết quả và ai chờ kết thúc.
+Errors occurring before the join step still need to be propagated after closing the scope. Do not use the API's detection of structural violations as normal control flow. Let the shape of the method make clear: who opens the group, who receives the result, and who waits for termination.
 
-## 11. Áp dụng khi thiết kế một yêu cầu thực tế
+## 11. Applying This When Designing a Real Request
 
-Với dashboard người học, hãy bắt đầu bằng việc xác định những kết quả bắt buộc. Nếu thiếu hồ sơ hoặc tiến độ đều khiến yêu cầu không dùng được, chính sách cần tất cả thành công phù hợp với ví dụ. Nếu một dữ liệu chỉ là phần bổ sung tùy chọn, hãy định nghĩa rõ kết quả thay thế thay vì bắt mọi lỗi của nhóm rồi trả một dashboard không rõ trạng thái.
+For the learner dashboard, start by identifying the required results. If missing either the profile or the progress makes the request unusable, a policy requiring all to succeed fits the example. If one piece of data is optional supplemental information, explicitly define a fallback result instead of catching every group error and returning a dashboard in an ambiguous state.
 
-Tiếp theo, xác định từng nhánh có phản hồi hủy không và tài nguyên của nó được giải phóng ở đâu. Giữ thao tác đọc, tính toán và dọn dẹp bên trong công việc do scope quản lý. Khi một nhánh cần chia nhỏ, nhánh đó mở và đóng scope riêng.
+Next, determine whether each branch responds to cancellation and where its resources are released. Keep reading, computation, and cleanup inside the work managed by the scope. When a branch needs to split further, that branch opens and closes its own scope.
 
-Khi đọc mã, bạn cần chỉ ra được ba nơi: **scope mở ở đâu, kết quả được quyết định ở đâu và việc chờ các thread con kết thúc diễn ra ở đâu**. Với các scope được dùng đúng cấu trúc, bên gọi nhận được kết quả hoặc lỗi sau khi phương thức hoàn tất trách nhiệm đối với cây công việc mà nó sở hữu.
+When reading code, you should be able to point to three places: **where the scope opens, where the result is decided, and where waiting for child threads to finish happens**. With properly structured scopes, the caller receives a result or error after the method fulfills its responsibility for the task tree it owns.

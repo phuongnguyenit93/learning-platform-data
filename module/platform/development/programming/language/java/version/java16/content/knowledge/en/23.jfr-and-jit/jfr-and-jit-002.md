@@ -1,226 +1,226 @@
-# Phân biệt lấy mẫu cấp phát với ghi nhận mọi lần cấp phát
+# Distinguishing Allocation Sampling from Recording Every Allocation
 
-Khi cần tìm nguồn tạo object nhiều trong Java, Java Flight Recorder (JFR) cung cấp hai cách quan sát chính: lấy mẫu cấp phát và ghi các event chi tiết gắn với một số đường cấp phát cụ thể. Hai cách này khác nhau về mức độ chi tiết, chi phí thu thập và cách diễn giải dữ liệu.
+When you need to find sources of heavy object creation in Java, Java Flight Recorder (JFR) provides two primary observation methods: allocation sampling and recording detailed events tied to specific allocation paths. These two approaches differ in level of detail, collection cost, and how the data is interpreted.
 
-JDK 16 bổ sung **jdk.ObjectAllocationSample** để profiling allocation với overhead thấp. JFR vẫn có các event **jdk.ObjectAllocationInNewTLAB** và **jdk.ObjectAllocationOutsideTLAB** để quan sát những trường hợp cấp phát liên quan đến Thread Local Allocation Buffer (TLAB). Tuy nhiên, tên của hai event TLAB dễ gây hiểu nhầm: chúng không tạo ra một bản ghi cho mọi object được cấp phát trong heap. Bài học này làm rõ sự khác biệt để chọn cách thu thập phù hợp trong Java hiện đại.
+JDK 16 added **jdk.ObjectAllocationSample** for low-overhead allocation profiling. JFR still has the **jdk.ObjectAllocationInNewTLAB** and **jdk.ObjectAllocationOutsideTLAB** events to observe allocation cases involving Thread Local Allocation Buffers (TLAB). However, the names of those two TLAB events are easily misunderstood: they do not produce a record for every object allocated on the heap. This lesson clarifies the distinction so you can choose the appropriate collection method in modern Java.
 
-## 1. Vì sao cần quan sát allocation?
+## 1. Why Observe Allocations?
 
-Mỗi lần ứng dụng tạo object, JVM phải cấp phát vùng nhớ trên heap. Các object tạm thời thường được thu hồi nhanh, nhưng nếu ứng dụng tạo chúng với tốc độ cao, garbage collector phải làm việc nhiều hơn. Điều này có thể làm tăng tần suất GC, tiêu thụ CPU và ảnh hưởng latency.
+Every time an application creates an object, the JVM must allocate memory on the heap. Temporary objects are usually reclaimed quickly, but if the application creates them at a high rate, the garbage collector must work harder. This can increase GC frequency, consume CPU, and affect latency.
 
-Một số nguồn allocation thường gặp:
+Some common allocation sources:
 
-- Tạo DTO hoặc object trung gian khi xử lý từng request.
-- Chuyển đổi dữ liệu qua nhiều lớp hoặc nhiều định dạng.
-- Tạo chuỗi tạm trong vòng lặp.
-- Boxing primitive thành wrapper khi không cần thiết.
-- Sao chép collection hoặc tạo buffer mới cho mỗi lần đọc/ghi.
-- Tạo iterator, lambda capture hoặc object callback lặp lại trong một đường xử lý nóng.
+- Creating DTOs or intermediate objects when processing each request.
+- Converting data across multiple layers or multiple formats.
+- Creating temporary strings inside loops.
+- Unnecessarily boxing primitives into wrapper types.
+- Copying collections or creating a new buffer for each read/write operation.
+- Repeatedly creating iterators, capturing lambdas, or callback objects on a hot execution path.
 
-Muốn tối ưu đúng chỗ, cần xác định class nào được cấp phát nhiều, thread nào tạo chúng và stack trace dẫn tới call site nào. JFR có thể thu thập dữ liệu này với nhiều mức độ chi tiết khác nhau.
+To optimize the right place, you need to identify which classes are allocated frequently, which threads create them, and which stack traces lead to which call sites. JFR can collect this data at varying levels of detail.
 
-## 2. TLB và đường cấp phát object trong HotSpot
+## 2. TLAB and Object Allocation Paths in HotSpot
 
-HotSpot thường sử dụng **Thread Local Allocation Buffer (TLAB)** để cấp phát object nhỏ nhanh chóng. Mỗi Java thread có một vùng cấp phát riêng. Khi còn chỗ trong TLAB, JVM có thể cấp phát object bằng cách di chuyển con trỏ trong vùng nhớ đó.
+HotSpot typically uses a **Thread Local Allocation Buffer (TLAB)** to allocate small objects quickly. Each Java thread has its own allocation buffer. When space remains in the TLAB, the JVM can allocate an object simply by advancing a pointer within that memory region.
 
-Khi TLAB hiện tại hết chỗ hoặc không còn phù hợp với object cần cấp phát, JVM có thể cấp phát một TLAB mới. Object quá lớn hoặc không phù hợp với TLAB có thể được cấp phát bên ngoài TLAB.
+When the current TLAB runs out of space or is no longer suitable for the object being allocated, the JVM may allocate a new TLAB. Objects that are too large or unsuitable for a TLAB may be allocated outside the TLAB.
 
-Có thể hình dung đơn giản:
+This can be visualized simply as:
 
 ~~~text
 Java thread
    |
-   +-- TLAB còn chỗ ------> cấp phát object trong TLAB hiện tại
+   +-- TLAB has space ----------> allocate object in current TLAB
    |
-   +-- TLAB cần refill ---> cấp phát TLAB mới, rồi cấp phát object
+   +-- TLAB needs refill -------> allocate new TLAB, then allocate object
    |
-   +-- object không phù hợp TLAB ---> cấp phát ngoài TLAB
+   +-- object unsuitable for TLAB ---> allocate outside TLAB
 ~~~
 
-Phần lớn object nhỏ được cấp phát nhanh trong TLAB hiện có. Vì vậy, nếu chỉ ghi event khi TLAB được cấp phát mới hoặc khi object nằm ngoài TLAB, recording sẽ không có event tương ứng với mọi object trong heap.
+Most small objects are allocated quickly within the existing TLAB. Therefore, if events are only recorded when a new TLAB is allocated or when an object is placed outside a TLAB, the recording will not have an event corresponding to every object on the heap.
 
-Đây là cơ sở để hiểu đúng ba event allocation của JFR.
+This is the basis for properly understanding JFR's three allocation events.
 
-## 3. ObjectAllocationSample: lấy mẫu allocation
+## 3. ObjectAllocationSample: Allocation Sampling
 
-JDK 16 bổ sung event **jdk.ObjectAllocationSample** cho JFR. Event này được thiết kế để profiling allocation với overhead thấp, phù hợp với việc theo dõi thường xuyên hoặc tìm xu hướng cấp phát trong một workload.
+JDK 16 added the **jdk.ObjectAllocationSample** event to JFR. This event is designed for low-overhead allocation profiling, suited for routine monitoring or identifying allocation trends in a workload.
 
-Event có các trường chính:
+The event has the following main fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **objectClass** | Class của object được chọn làm mẫu |
-| **weight** | Trọng số tương đối của mẫu, tính bằng byte |
-| **thread** | Thread thực hiện cấp phát |
-| **stackTrace** | Call stack tại vị trí mẫu được ghi nhận |
+| **objectClass** | Class of the sampled object |
+| **weight** | Relative weight of the sample, in bytes |
+| **thread** | Thread performing the allocation |
+| **stackTrace** | Call stack where the sample was recorded |
 
-### Hiểu đúng weight
+### Understanding weight properly
 
-**weight** không phải kích thước chính xác của object được lấy mẫu. Đây là trọng số đại diện cho lượng allocation tương ứng với mẫu. Khi tổng hợp weight của nhiều event theo class, thread hoặc stack trace, kết quả tạo ra một ước lượng thống kê về allocation pressure.
+**weight** is not the exact size of the sampled object. It is a weight representing the amount of allocation corresponding to the sample. When aggregating weight across many events by class, thread, or stack trace, the result yields a statistical estimate of allocation pressure.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Class | Tổng weight trong recording |
+| Class | Total weight in recording |
 | --- | ---: |
 | **byte[]** | 720 MB |
 | **String** | 480 MB |
 | **OrderDto** | 160 MB |
 
-Bảng này gợi ý rằng **byte[]** là nhóm allocation đáng điều tra. Nó không có nghĩa recording đã ghi chính xác từng object byte array với tổng kích thước đúng bằng 720 MB. Hãy dùng weight để xếp hạng và tìm call site, sau đó đối chiếu với GC, latency và workload thực tế.
+This table suggests that **byte[]** is an allocation group worth investigating. It does not mean the recording captured every individual byte array object totaling exactly 720 MB. Use weight to rank and locate call sites, then cross-check against GC, latency, and the actual workload.
 
-### Sampling không ghi mọi object
+### Sampling does not record every object
 
-JFR giới hạn tần suất event sample để kiểm soát overhead. Một recording có thể chứa rất ít event so với số object ứng dụng thực sự tạo ra. Các mẫu được tổng hợp theo weight để phản ánh allocation pressure, không dùng số event đơn thuần làm tổng số object.
+JFR rate-limits sample events to control overhead. A recording may contain very few events compared to the number of objects the application actually creates. Samples are aggregated by weight to reflect allocation pressure; do not treat the raw event count as the total number of objects.
 
-Tài liệu JDK 16 ghi nhận event này được bật trong cả hai cấu hình **default** và **profile**, với giới hạn tối đa tại thời điểm phát hành lần lượt là 150 và 300 event mỗi giây. Cấu hình JDK hiện hành có thể thay đổi theo phiên bản và nhà phân phối; hãy kiểm tra file JFC đang dùng trước khi dựa vào một con số cụ thể.
+The JDK 16 documentation notes that this event is enabled in both the **default** and **profile** configurations, with maximum limits at release time of 150 and 300 events per second, respectively. Current JDK configurations may vary by version and distribution; check the JFC file in use before relying on a specific number.
 
-## 4. Hai event TLAB ghi nhận trường hợp cấp phát cụ thể
+## 4. Two TLAB Events That Record Specific Allocation Cases
 
-JFR còn có hai event allocation chi tiết hơn. Chúng vẫn có trong JDK hiện đại, nhưng có overhead cao hơn nên không được bật mặc định trong các cấu hình tiêu chuẩn của JDK 16.
+JFR also has two more detailed allocation events. They still exist in modern JDKs, but because they incur higher overhead, they are not enabled by default in the standard JDK 16 configurations.
 
 ### jdk.ObjectAllocationInNewTLAB
 
-Event này được phát khi một allocation dẫn tới việc cấp phát hoặc refill TLAB. Nó ghi lại:
+This event is emitted when an allocation triggers the allocation or refill of a TLAB. It records:
 
-- **objectClass:** class của object làm phát sinh lần refill.
-- **allocationSize:** kích thước của object đó.
-- **tlabSize:** kích thước TLAB mới được cấp phát.
-- **thread** và **stackTrace:** thread và call stack tại vị trí cấp phát.
+- **objectClass:** class of the object that triggered the refill.
+- **allocationSize:** size of that object.
+- **tlabSize:** size of the newly allocated TLAB.
+- **thread** and **stackTrace:** thread and call stack at the allocation site.
 
-Điểm quan trọng: event mô tả object khiến JVM phải refill TLAB. Nó không ghi từng object nhỏ được cấp phát sau đó trong TLAB mới. Những object được cấp phát nhanh trong TLAB đang có không tạo ra một event **ObjectAllocationInNewTLAB** riêng cho từng object.
+Key point: the event describes the object that forced the JVM to refill a TLAB. It does not record every small object allocated afterward in that new TLAB. Objects allocated quickly inside an existing TLAB do not produce individual **ObjectAllocationInNewTLAB** events.
 
 ### jdk.ObjectAllocationOutsideTLAB
 
-Event này được phát khi object được cấp phát bên ngoài TLAB. Nó ghi lại:
+This event is emitted when an object is allocated outside a TLAB. It records:
 
-- **objectClass:** class của object.
-- **allocationSize:** kích thước của object.
-- **thread** và **stackTrace:** thread và call stack tại vị trí cấp phát.
+- **objectClass:** class of the object.
+- **allocationSize:** size of the object.
+- **thread** and **stackTrace:** thread and call stack at the allocation site.
 
-Với đường cấp phát ngoài TLAB, event có thể được ghi cho từng object thuộc trường hợp này. Tuy nhiên, nó không bao gồm những object được cấp phát bình thường trong TLAB hiện có.
+For the outside-TLAB allocation path, an event can be recorded for each object in this category. However, it does not include normal objects allocated within an existing TLAB.
 
-### So sánh ba event
+### Comparing the three events
 
-| Đặc điểm | ObjectAllocationSample | ObjectAllocationInNewTLAB | ObjectAllocationOutsideTLAB |
+| Characteristic | ObjectAllocationSample | ObjectAllocationInNewTLAB | ObjectAllocationOutsideTLAB |
 | --- | --- | --- | --- |
-| Cách thu thập | Lấy mẫu | Event khi TLAB được cấp phát/refill | Event cho allocation ngoài TLAB |
-| Phạm vi | Mẫu đại diện cho allocation pressure | Object làm phát sinh TLAB mới | Object được cấp phát ngoài TLAB |
-| Kích thước | **weight** là trọng số mẫu | **allocationSize** và **tlabSize** | **allocationSize** |
-| Stack trace | Có thể thu thập | Có thể thu thập | Có thể thu thập |
-| Overhead | Thấp hơn | Cao hơn | Cao hơn |
-| Phù hợp | Profiling thường xuyên, tìm hot spot | Điều tra chi tiết refill TLAB | Điều tra object cấp phát ngoài TLAB |
+| Collection method | Sampling | Event when a TLAB is allocated/refilled | Event for allocations outside a TLAB |
+| Scope | Samples representing allocation pressure | Object triggering a new TLAB | Object allocated outside a TLAB |
+| Size | **weight** is sample weight | **allocationSize** and **tlabSize** | **allocationSize** |
+| Stack trace | Can be collected | Can be collected | Can be collected |
+| Overhead | Lower | Higher | Higher |
+| Best suited for | Routine profiling, finding hot spots | Detailed investigation of TLAB refills | Investigating objects allocated outside TLABs |
 
-Vì vậy, không nên gọi hai event TLAB là chế độ ghi nhận mọi lần cấp phát trên heap. Kết hợp chúng cũng không tạo thành một trace đầy đủ cho tất cả object: các allocation thông thường bên trong TLAB hiện tại vẫn không có event riêng.
+Therefore, the two TLAB events should not be called a mode that records every heap allocation. Combining them still does not form a complete trace of all objects: normal allocations inside an existing TLAB still have no individual events.
 
-## 5. JDK 16 thay đổi cách bật event allocation như thế nào?
+## 5. How Did JDK 16 Change Which Allocation Events Are Enabled?
 
-Theo JDK 16 Release Notes:
+According to the JDK 16 Release Notes:
 
-- **jdk.ObjectAllocationSample** được giới thiệu và bật trong **default** cùng **profile**.
-- **jdk.ObjectAllocationInNewTLAB** và **jdk.ObjectAllocationOutsideTLAB** có overhead cao hơn.
-- Hai event TLAB được tắt trong cả hai cấu hình tiêu chuẩn để giảm overhead.
+- **jdk.ObjectAllocationSample** was introduced and enabled in both **default** and **profile**.
+- **jdk.ObjectAllocationInNewTLAB** and **jdk.ObjectAllocationOutsideTLAB** incur higher overhead.
+- Both TLAB events were disabled in both standard configurations to reduce overhead.
 
-Đây là lý do nên bắt đầu profiling bằng **ObjectAllocationSample**. Khi sampling chỉ ra một nhóm allocation đáng nghi nhưng chưa đủ chi tiết để điều tra, có thể bật thêm event TLAB trong một recording ngắn và có mục tiêu.
+This is why profiling should start with **ObjectAllocationSample**. When sampling points to a suspicious allocation group that lacks enough detail for investigation, you can enable the TLAB events in a short, targeted recording.
 
-Các file **default.jfc** và **profile.jfc** là cấu hình mẫu đi kèm JDK. **default.jfc** hướng tới recording liên tục với overhead thấp; **profile.jfc** thu thập nhiều dữ liệu hơn và có thể ảnh hưởng hiệu năng lớn hơn. Kiểm tra cấu hình của đúng JDK đang chạy vì các mức event và thiết lập có thể khác theo phiên bản.
+The **default.jfc** and **profile.jfc** files are template configurations bundled with the JDK. **default.jfc** targets continuous recording with low overhead; **profile.jfc** collects more data and can have a larger performance impact. Inspect the configuration of the exact JDK you are running, as event rates and settings can differ by version.
 
-## 6. Khi nào nên chọn sampling, khi nào bật event TLAB?
+## 6. When Should You Choose Sampling vs. Enabling TLAB Events?
 
-| Tình huống | Cách thu thập nên bắt đầu |
+| Scenario | Collection approach to start with |
 | --- | --- |
-| Muốn biết class và call site nào tạo nhiều object trong workload thực | **ObjectAllocationSample** |
-| Cần profiling thường xuyên trong môi trường production | **default.jfc** với sampling mặc định |
-| Điều tra ngắn một allocation hot spot đã xác định | **profile.jfc**, sau đó cân nhắc bật event TLAB |
-| Nghi ngờ object lớn được cấp phát ngoài TLAB | Bật **ObjectAllocationOutsideTLAB** trong recording ngắn |
-| Muốn xem những allocation làm refill TLAB | Bật **ObjectAllocationInNewTLAB** trong recording ngắn |
-| Muốn đếm chính xác mọi object trên heap | Các event JFR trên không cung cấp trace đầy đủ; cần instrumentation chuyên biệt và đánh giá overhead |
+| Want to know which classes and call sites create many objects in a real workload | **ObjectAllocationSample** |
+| Need routine profiling in a production environment | **default.jfc** with default sampling |
+| Short investigation of an already identified allocation hot spot | **profile.jfc**, then consider enabling TLAB events |
+| Suspect large objects are being allocated outside TLABs | Enable **ObjectAllocationOutsideTLAB** in a short recording |
+| Want to see which allocations cause TLAB refills | Enable **ObjectAllocationInNewTLAB** in a short recording |
+| Want to count every single object on the heap accurately | The JFR events above do not provide a full trace; specialized instrumentation and overhead evaluation are needed |
 
-Không bật event TLAB chỉ vì muốn có nhiều event hơn. Recording có nhiều event không tự động đồng nghĩa với dữ liệu hữu ích hơn. Hãy xác định câu hỏi cần trả lời trước, sau đó chọn event vừa đủ.
+Do not enable TLAB events simply because you want more events. A recording with more events does not automatically mean more useful data. Define the question you need to answer first, then select just enough events.
 
-## 7. Tạo cấu hình JFR để bật event TLAB
+## 7. Creating a JFR Configuration to Enable TLAB Events
 
-Trên JDK hiện đại, có thể dùng **jfr configure** để tạo file cấu hình riêng dựa trên **profile.jfc**. Ví dụ bật hai event TLAB:
+On modern JDKs, you can use **jfr configure** to create a custom configuration file based on **profile.jfc**. For example, to enable both TLAB events:
 
 ~~~bash
 jfr configure --input "/path/to/jdk/lib/jfr/profile.jfc" --output allocation-detail.jfc jdk.ObjectAllocationInNewTLAB#enabled=true jdk.ObjectAllocationOutsideTLAB#enabled=true
 ~~~
 
-Thay **/path/to/jdk** bằng đường dẫn JDK đang dùng. Lệnh tạo file **allocation-detail.jfc**, giữ cấu hình profile làm nền và bật hai event được chọn. Không chỉnh sửa trực tiếp file cấu hình mặc định trong thư mục JDK; hãy tạo một file riêng để dễ kiểm soát thay đổi.
+Replace **/path/to/jdk** with the path to the JDK in use. The command creates **allocation-detail.jfc**, keeping the profile configuration as the base and enabling the two selected events. Do not edit the default configuration files directly in the JDK directory; create a separate file so changes are easy to control.
 
-Khởi chạy ứng dụng với cấu hình mới:
+Launch the application with the new configuration:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=allocation-detail.jfr,settings=allocation-detail.jfc,duration=60s -jar app.jar
 ~~~
 
-Ví dụ này ghi recording trong 60 giây. Chọn khoảng thời gian đủ bao phủ workload cần điều tra và tránh giữ cấu hình chi tiết lâu hơn cần thiết.
+This example captures a 60-second recording. Choose a duration long enough to cover the workload under investigation and avoid keeping the detailed configuration active longer than necessary.
 
-Nếu ứng dụng đã chạy, có thể dùng **jcmd** để bắt đầu recording:
+If the application is already running, you can use **jcmd** to start the recording:
 
 ~~~bash
 jcmd <pid> JFR.start name=AllocationDetail settings=allocation-detail.jfc duration=60s filename=allocation-detail.jfr
 ~~~
 
-Thay **<pid>** bằng process ID của JVM cần kiểm tra. Lệnh cần chạy trên cùng máy và bằng tài khoản có quyền attach phù hợp với tiến trình JVM.
+Replace **<pid>** with the process ID of the JVM to inspect. The command must be run on the same machine under an account with appropriate attach permissions for the JVM process.
 
-## 8. Đọc và so sánh dữ liệu trong recording
+## 8. Reading and Comparing Data in a Recording
 
-Bắt đầu bằng tổng quan recording:
+Start with a recording overview:
 
 ~~~bash
 jfr summary allocation-detail.jfr
 ~~~
 
-In các event allocation TLAB:
+Print the TLAB allocation events:
 
 ~~~bash
 jfr print --events jdk.ObjectAllocationInNewTLAB,jdk.ObjectAllocationOutsideTLAB --stack-depth 20 allocation-detail.jfr
 ~~~
 
-Khi đọc kết quả, chú ý:
+When reading the results, pay attention to:
 
-- **ObjectAllocationInNewTLAB:** xem class và stack trace của object làm phát sinh refill; phân biệt **allocationSize** với **tlabSize**.
-- **ObjectAllocationOutsideTLAB:** xem class, kích thước và call site của object được cấp phát ngoài TLAB.
-- **ObjectAllocationSample:** xem tổng weight theo class, thread và stack trace để tìm nhóm allocation có áp lực lớn.
-- **Thread:** xác định allocation đến từ request handler, worker, scheduler hay tác vụ nền.
-- **Stack trace:** truy ngược tới phương thức tạo object, rồi kiểm tra code có thể tránh tạo object tạm hoặc sao chép dữ liệu lặp lại hay không.
+- **ObjectAllocationInNewTLAB:** inspect the class and stack trace of the object triggering the refill; distinguish **allocationSize** from **tlabSize**.
+- **ObjectAllocationOutsideTLAB:** inspect the class, size, and call site of objects allocated outside a TLAB.
+- **ObjectAllocationSample:** inspect total weight by class, thread, and stack trace to find allocation groups with high pressure.
+- **Thread:** identify whether allocations come from request handlers, workers, schedulers, or background tasks.
+- **Stack trace:** trace back to the method creating the object, then inspect the code to see if temporary object creation or repeated data copying can be avoided.
 
-Có thể mở file **.jfr** bằng JDK Mission Control (JMC) để lọc event, nhóm theo class và xem stack trace trực quan. Khi so sánh hai recording, dùng cùng workload, cấu hình, thời lượng và điều kiện chạy để kết quả có ý nghĩa.
+You can open the **.jfr** file in JDK Mission Control (JMC) to filter events, group by class, and view stack traces visually. When comparing two recordings, use the same workload, configuration, duration, and run conditions so the results are meaningful.
 
-## 9. Ví dụ cách diễn giải dữ liệu
+## 9. Example of How to Interpret the Data
 
-Giả sử recording sample cho thấy **byte[]** có weight lớn, tập trung trong stack trace của hàm đọc file. Đây là dấu hiệu nên kiểm tra cách cấp phát buffer.
+Suppose a sampling recording shows **byte[]** has large weight, concentrated in the stack trace of a file-reading method. This is a sign to inspect how buffers are allocated.
 
-Sau đó, bật event TLAB trong một recording ngắn và nhận thấy nhiều event **ObjectAllocationOutsideTLAB** đến từ một hàm xử lý ảnh. Có thể hàm này đang tạo các mảng lớn vượt khả năng cấp phát TLAB thông thường. Hãy kiểm tra kích thước buffer, số lần tạo và khả năng tái sử dụng bộ đệm theo vòng đời phù hợp.
+Next, enable TLAB events in a short recording and notice many **ObjectAllocationOutsideTLAB** events coming from an image-processing method. That method may be creating large arrays that exceed normal TLAB allocation capacity. Inspect the buffer sizes, creation frequency, and whether buffers can be reused over an appropriate lifecycle.
 
-Nếu event **ObjectAllocationInNewTLAB** xuất hiện thường xuyên, hãy xem object nào làm phát sinh refill và stack trace tương ứng. Không cộng **tlabSize** vào tổng object allocation: đây là kích thước vùng cấp phát mới, không phải kích thước object.
+If **ObjectAllocationInNewTLAB** events appear frequently, inspect which objects trigger refills and their corresponding stack traces. Do not add **tlabSize** to total object allocation: it is the size of the new allocation buffer, not the size of the object.
 
-Sau khi thay đổi code, ghi lại JFR với cùng workload và so sánh:
+After modifying the code, record JFR again under the same workload and compare:
 
-1. Tổng weight của **ObjectAllocationSample** theo class và call site.
-2. Số lượng cùng kích thước allocation trong các event TLAB đã bật.
-3. Tốc độ GC và thời gian dành cho GC.
-4. Throughput và latency của ứng dụng.
+1. Total **ObjectAllocationSample** weight by class and call site.
+2. Count and allocation sizes in the enabled TLAB events.
+3. GC rate and time spent in GC.
+4. Application throughput and latency.
 
-Đừng kết luận một thay đổi tốt chỉ vì số event giảm. Hãy xem cả allocation pressure, GC và hiệu năng đầu cuối.
+Do not conclude a change is good solely because the event count dropped. Look at allocation pressure, GC, and end-to-end performance together.
 
-## 10. Giới hạn và lưu ý khi cần độ chính xác cao
+## 10. Limitations and Notes When High Accuracy Is Required
 
-- **Sampling là ước lượng:** không dùng số event sample để đếm số object hoặc xem weight là kích thước chính xác của object.
-- **InNewTLAB không ghi mọi object trong TLAB:** nó phản ánh allocation làm phát sinh TLAB mới.
-- **OutsideTLAB chỉ phản ánh allocation ngoài TLAB:** object được cấp phát trong TLAB hiện có không xuất hiện trong event này.
-- **Event chi tiết có overhead cao hơn:** chỉ bật trong thời gian và phạm vi cần thiết; đo ảnh hưởng trên workload đại diện.
-- **JFR không phải bộ đếm mọi allocation:** nếu yêu cầu trace từng object, cần instrumentation ở cấp bytecode hoặc giải pháp profiling chuyên biệt. Cần kiểm tra khả năng bao phủ và đo overhead trước khi dùng trong môi trường production.
-- **Allocation không đồng nghĩa memory leak:** muốn tìm object bị giữ lại lâu dài, cần xem thêm live set, GC root, heap dump hoặc event **jdk.OldObjectSample**.
-- **Cấu hình phụ thuộc phiên bản:** kiểm tra file JFC và metadata của đúng JDK thay vì giả định mọi bản phân phối có cùng thiết lập.
+- **Sampling is an estimate:** do not use sample event counts to count objects or treat weight as the exact size of an object.
+- **InNewTLAB does not record every object in a TLAB:** it reflects allocations that trigger a new TLAB.
+- **OutsideTLAB only reflects allocations outside a TLAB:** objects allocated within an existing TLAB do not appear in this event.
+- **Detailed events incur higher overhead:** enable them only for the required duration and scope; measure impact on a representative workload.
+- **JFR is not a counter for every allocation:** if per-object tracing is required, bytecode-level instrumentation or a specialized profiling solution is needed. Verify coverage and measure overhead before using in production.
+- **Allocation does not equal a memory leak:** to find objects retained long-term, also inspect the live set, GC roots, heap dumps, or the **jdk.OldObjectSample** event.
+- **Configurations depend on version:** inspect the JFC files and metadata of the exact JDK rather than assuming all distributions share the same settings.
 
-## 11. Kết luận
+## 11. Conclusion
 
-**jdk.ObjectAllocationSample** phù hợp để tìm xu hướng và allocation hot spot với overhead thấp. Hai event **jdk.ObjectAllocationInNewTLAB** và **jdk.ObjectAllocationOutsideTLAB** cung cấp thông tin chi tiết hơn cho các trường hợp refill TLAB và allocation ngoài TLAB, nhưng chúng không ghi lại mọi object được cấp phát trên heap.
+**jdk.ObjectAllocationSample** is well-suited for finding trends and allocation hot spots with low overhead. The two events **jdk.ObjectAllocationInNewTLAB** and **jdk.ObjectAllocationOutsideTLAB** provide more detailed information for TLAB refills and outside-TLAB allocations, but they do not record every object allocated on the heap.
 
-Trong Java hiện đại, hãy bắt đầu bằng sampling, dùng event TLAB trong recording ngắn khi cần thêm bằng chứng, rồi phân tích class, weight, kích thước và stack trace. Chọn mức thu thập theo câu hỏi cần trả lời, kiểm tra overhead và xác nhận kết quả bằng workload tương đương sau khi tối ưu.
+In modern Java, start with sampling, use TLAB events in short recordings when additional evidence is needed, and then analyze class, weight, size, and stack trace. Choose the collection level based on the question you need to answer, verify overhead, and confirm results with an equivalent workload after optimizing.
 
-## Tài liệu tham khảo
+## References
 
 - [Consolidated JDK 16 Release Notes — New jdk.ObjectAllocationSample Event](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
 - [Troubleshoot Performance Issues Using Flight Recorder — Java SE 16](https://docs.oracle.com/en/java/javase/16/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
@@ -229,4 +229,3 @@ Trong Java hiện đại, hãy bắt đầu bằng sampling, dùng event TLAB tr
 - [The jfr Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jfr.html)
 - [JFR Event Metadata — OpenJDK](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml)
 - [HotSpot Allocation Implementation — OpenJDK](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/shared/memAllocator.cpp)
-

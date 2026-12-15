@@ -1,44 +1,44 @@
-# Ghi kèm Throwable và tham số định dạng với System.Logger trong Java
+# Logging Throwable and Format Parameters with System.Logger in Java
 
-## 1. Mục tiêu của hai nhóm overload
+## 1. Purpose of the Two Overload Groups
 
-System.Logger cung cấp API logging chuẩn trong Java Platform. Khi ghi một sự kiện, ứng dụng thường cần hai loại thông tin:
+`System.Logger` provides the standard logging API in the Java Platform. When recording an event, applications typically need two kinds of information:
 
-- **Thông điệp có tham số**: chèn dữ liệu như mã đơn hàng, tên khách hàng hoặc thời gian vào mẫu thông điệp.
-- **Throwable đi kèm**: đính kèm exception đã gây ra lỗi để backend có thể ghi loại lỗi, stack trace và chuỗi nguyên nhân.
+- **Parameterized messages**: inserting data such as an order ID, customer name, or duration into a message template.
+- **Accompanying Throwable**: attaching the exception that caused an error so the backend can record the error type, stack trace, and cause chain.
 
-System.Logger có overload riêng cho từng mục đích. Tham số định dạng được truyền vào nhóm overload varargs; Throwable được truyền vào overload chuyên biệt. Phân biệt đúng hai nhóm này giúp log giữ đủ ngữ cảnh và nguyên nhân.
+`System.Logger` has dedicated overloads for each purpose. Format parameters are passed to the varargs overload group; `Throwable` is passed to dedicated overloads. Distinguishing these two groups properly ensures logs retain both sufficient context and the underlying cause.
 
-System.Logger và các overload dưới đây có từ Java 9. Ví dụ trong bài dùng Java 17 trở lên để biên dịch và chạy.
+`System.Logger` and the overloads below have existed since Java 9. Examples in this article use Java 17 or later to compile and run.
 
-## 2. Lấy logger và chọn mức
+## 2. Obtaining a Logger and Choosing a Level
 
-Lấy logger theo tên class:
+Obtain a logger by class name:
 
 ~~~java
 private static final System.Logger LOG =
     System.getLogger(OrderService.class.getName());
 ~~~
 
-Các mức phổ biến:
+Common levels:
 
-- TRACE: thông tin chẩn đoán rất chi tiết.
-- DEBUG: thông tin phục vụ gỡ lỗi.
-- INFO: sự kiện vận hành bình thường.
-- WARNING: tình huống bất thường cần chú ý.
-- ERROR: thao tác thất bại hoặc lỗi nghiêm trọng.
+- `TRACE`: very detailed diagnostic information.
+- `DEBUG`: information for debugging.
+- `INFO`: normal operational events.
+- `WARNING`: unusual situations requiring attention.
+- `ERROR`: failed operations or serious errors.
 
-System.Logger là facade. LoggerFinder lựa chọn backend thực tế; backend có thể là java.util.logging hoặc provider tùy chỉnh. API ghi log không yêu cầu code gọi phải phụ thuộc trực tiếp vào backend đó.
+`System.Logger` is a facade. `LoggerFinder` selects the actual backend; the backend may be `java.util.logging` or a custom provider. The logging API does not require calling code to depend directly on that backend.
 
-## 3. Ghi thông điệp có tham số định dạng
+## 3. Logging Parameterized Messages
 
-Dùng overload:
+Use the overload:
 
 ~~~java
 log(Level level, String format, Object... params)
 ~~~
 
-Mẫu format sử dụng cú pháp của java.text.MessageFormat. Placeholder được đánh số từ 0:
+The format template uses `java.text.MessageFormat` syntax. Placeholders are zero-indexed:
 
 ~~~java
 LOG.log(
@@ -49,13 +49,13 @@ LOG.log(
 );
 ~~~
 
-Nếu orderId là 731 và customerName là "An", message sau khi định dạng là:
+If `orderId` is `731` and `customerName` is `"An"`, the formatted message is:
 
 ~~~text
 Order 731 processed for customer An
 ~~~
 
-Có thể truyền một mảng tham số tường minh:
+You can pass an explicit parameter array:
 
 ~~~java
 Object[] params = { orderId, customerName };
@@ -67,24 +67,24 @@ LOG.log(
 );
 ~~~
 
-Dùng mảng tường minh hữu ích khi tham số đã có sẵn trong Object[] hoặc khi muốn tránh nhầm overload.
+Using an explicit array is helpful when parameters are already in an `Object[]` or when you want to avoid overload ambiguity.
 
-## 4. Cú pháp MessageFormat thường dùng
+## 4. Common MessageFormat Syntax
 
-System.Logger dùng MessageFormat cho overload có tham số, không dùng cú pháp %s của String.format.
+`System.Logger` uses `MessageFormat` for parameterized overloads, not `String.format`'s `%s` syntax.
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| {0} | Chèn tham số thứ nhất |
-| {1} | Chèn tham số thứ hai |
-| {0,number} | Định dạng số |
-| {0,number,currency} | Định dạng tiền tệ theo locale |
-| {0,number,percent} | Định dạng phần trăm |
-| {0,date,short} | Định dạng ngày |
-| {0,time,short} | Định dạng giờ |
-| {0,choice,...} | Chọn thông điệp theo khoảng giá trị |
+| {0} | Inserts the first parameter |
+| {1} | Inserts the second parameter |
+| {0,number} | Formats a number |
+| {0,number,currency} | Formats currency according to locale |
+| {0,number,percent} | Formats a percentage |
+| {0,date,short} | Formats a date |
+| {0,time,short} | Formats a time |
+| {0,choice,...} | Selects a message by value range |
 
-Ví dụ:
+Example:
 
 ~~~java
 LOG.log(
@@ -96,19 +96,19 @@ LOG.log(
 );
 ~~~
 
-Kết quả hiển thị phụ thuộc locale và formatter của backend. Nếu cần output ổn định cho log machine-readable, hãy cân nhắc format rõ ràng hoặc dùng cấu trúc log mà backend hỗ trợ.
+The displayed output depends on the locale and the backend's formatter. If stable output is needed for machine-readable logs, consider explicit formatting or a structured log format supported by the backend.
 
-MessageFormat dùng dấu nháy đơn để quote cú pháp đặc biệt. Muốn ghi dấu nháy đơn literal trong pattern, viết hai dấu nháy đơn liên tiếp. Vì vậy, pattern có apostrophe cần được kiểm tra cẩn thận; một chuỗi có dấu nháy đơn không đúng vị trí có thể làm placeholder bị hiểu khác dự định.
+`MessageFormat` uses single quotes to quote special syntax. To emit a literal single quote in a pattern, write two consecutive single quotes. Therefore, patterns containing apostrophes should be checked carefully; a misplaced single quote can cause placeholders to be interpreted differently than intended.
 
-## 5. Gắn Throwable vào log
+## 5. Attaching Throwable to Logs
 
-Dùng overload chuyên biệt:
+Use the dedicated overload:
 
 ~~~java
 log(Level level, String msg, Throwable thrown)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -122,26 +122,26 @@ try {
 }
 ~~~
 
-Throwable được gắn riêng vào bản ghi log. Với backend JUL, nó được lưu trong trường thrown của LogRecord, không phải trong mảng parameters. Formatter có thể dùng trường này để xuất stack trace hoặc thông tin exception.
+`Throwable` is attached separately to the log record. With the JUL backend, it is stored in the `thrown` field of `LogRecord`, not in the `parameters` array. A formatter can use this field to output the stack trace or exception details.
 
-Đây là điểm khác biệt quan trọng:
+This is an important distinction:
 
-- msg là message hoặc message key.
-- thrown là Throwable gắn với sự kiện.
-- Throwable không được tự động chèn vào placeholder {0}.
+- `msg` is the message or message key.
+- `thrown` is the `Throwable` associated with the event.
+- `Throwable` is not automatically substituted into placeholder `{0}`.
 
-Không chỉ ghi exception.getMessage() khi cần điều tra lỗi. Cách đó làm mất stack trace và thông tin cause mà backend có thể ghi lại khi nhận Throwable đầy đủ.
+Do not log only `exception.getMessage()` when error investigation is needed. Doing so loses the stack trace and cause information that the backend can record when receiving the full `Throwable`.
 
-## 6. Overload resolution: bẫy khi tham số cuối là Throwable
+## 6. Overload Resolution: Trap When the Last Argument Is Throwable
 
-System.Logger có hai overload cùng bắt đầu bằng Level và String:
+`System.Logger` has two overloads both starting with `Level` and `String`:
 
 ~~~java
 log(Level level, String msg, Throwable thrown)
 log(Level level, String format, Object... params)
 ~~~
 
-Khi đối số thứ ba có kiểu Throwable, Java ưu tiên overload fixed-arity nhận Throwable. Ví dụ:
+When the third argument has type `Throwable`, Java prefers the fixed-arity overload taking `Throwable`. Example:
 
 ~~~java
 Throwable failure =
@@ -154,9 +154,9 @@ LOG.log(
 );
 ~~~
 
-Lời gọi trên được hiểu là message đi kèm Throwable. failure không phải tham số định dạng; placeholder {0} vẫn còn nguyên nếu backend không có parameters để thay thế.
+The call above is interpreted as a message with an attached `Throwable`. `failure` is not a format parameter; placeholder `{0}` remains unreplaced if the backend has no `parameters` to substitute.
 
-Nếu mục đích là đưa chính Throwable vào danh sách tham số định dạng, phải buộc compiler chọn overload varargs:
+If the goal is to pass the `Throwable` itself into the format parameter list, you must force the compiler to choose the varargs overload:
 
 ~~~java
 LOG.log(
@@ -166,9 +166,9 @@ LOG.log(
 );
 ~~~
 
-Cách này chỉ định dạng biểu diễn của object theo formatter. Nó không đính kèm exception như một Throwable của bản ghi log. Khi cần stack trace, hãy dùng overload nhận Throwable.
+This only formats the object's representation according to the formatter. It does not attach the exception as a `Throwable` on the log record. When you need a stack trace, use the overload taking `Throwable`.
 
-Với một tham số thông thường không phải Throwable, ví dụ Integer hoặc String, overload varargs được chọn:
+With a normal non-`Throwable` parameter, such as `Integer` or `String`, the varargs overload is selected:
 
 ~~~java
 LOG.log(
@@ -178,11 +178,11 @@ LOG.log(
 );
 ~~~
 
-## 7. Vừa định dạng message vừa đính kèm Throwable
+## 7. Formatting a Message and Attaching a Throwable Together
 
-System.Logger không có một overload trực tiếp nhận đồng thời format, Object... params và Throwable. Có hai cách rõ ràng để giữ cả nội dung định dạng lẫn exception.
+`System.Logger` does not have a single overload that simultaneously takes `format`, `Object... params`, and `Throwable`. There are two clear ways to preserve both formatted content and the exception.
 
-**Cách 1: định dạng trước bằng MessageFormat**
+**Approach 1: pre-format using MessageFormat**
 
 ~~~java
 String message = MessageFormat.format(
@@ -194,9 +194,9 @@ String message = MessageFormat.format(
 LOG.log(System.Logger.Level.ERROR, message, failure);
 ~~~
 
-Message đã được tạo trước; Throwable vẫn được gắn riêng vào bản ghi.
+The message is built beforehand; the `Throwable` is still attached separately to the record.
 
-**Cách 2: dùng Supplier cùng Throwable**
+**Approach 2: use Supplier together with Throwable**
 
 ~~~java
 LOG.log(
@@ -210,13 +210,13 @@ LOG.log(
 );
 ~~~
 
-Supplier chỉ được gọi khi logger bật mức ERROR. Cách này tránh tạo message và chạy MessageFormat khi log level đang bị tắt.
+The `Supplier` is invoked only when the logger enables `ERROR`. This avoids building the message and running `MessageFormat` when the log level is disabled.
 
-Nếu message format đơn giản và không tốn chi phí, cách 1 dễ đọc. Nếu tạo message cần truy vấn hoặc tính toán đáng kể, cách 2 có thể tiết kiệm công việc không cần thiết.
+If message formatting is simple and inexpensive, Approach 1 is easy to read. If building the message requires queries or significant computation, Approach 2 can save unnecessary work.
 
-## 8. Supplier để tạo message lười
+## 8. Supplier for Lazy Message Construction
 
-Các overload nhận Supplier hữu ích khi dựng message tốn chi phí:
+Overloads taking `Supplier` are useful when building the message is costly:
 
 ~~~java
 LOG.log(
@@ -225,9 +225,9 @@ LOG.log(
 );
 ~~~
 
-Nếu logger không bật DEBUG, Supplier không được gọi theo hợp đồng của default implementation. Do đó, không cần tự dựng chuỗi trước khi gọi log.
+If the logger does not enable `DEBUG`, the `Supplier` is not called under the contract of the default implementation. Thus, you do not need to build the string beforehand before calling `log`.
 
-Có overload kết hợp Supplier và Throwable:
+There is an overload combining `Supplier` and `Throwable`:
 
 ~~~java
 LOG.log(
@@ -237,20 +237,20 @@ LOG.log(
 );
 ~~~
 
-Overload này vừa tạo message lười, vừa đính kèm Throwable. Nếu cần placeholder MessageFormat, có thể gọi MessageFormat bên trong Supplier.
+This overload both constructs the message lazily and attaches the `Throwable`. If `MessageFormat` placeholders are needed, you can call `MessageFormat` inside the `Supplier`.
 
-Không đặt side effect quan trọng trong Supplier. Backend có thể không gọi Supplier nếu mức log bị tắt; Supplier nên chỉ tạo nội dung chẩn đoán.
+Do not place important side effects inside a `Supplier`. The backend may skip calling the `Supplier` if the log level is disabled; a `Supplier` should only produce diagnostic content.
 
-## 9. Kết hợp ResourceBundle và tham số
+## 9. Combining ResourceBundle and Parameters
 
-Khi cần message localization, dùng ResourceBundle overload:
+When message localization is needed, use the `ResourceBundle` overloads:
 
 ~~~java
 log(Level level, ResourceBundle bundle, String format, Object... params)
 log(Level level, ResourceBundle bundle, String msg, Throwable thrown)
 ~~~
 
-Ví dụ định dạng thông điệp đã bản địa hóa:
+Example formatting a localized message:
 
 ~~~java
 ResourceBundle messages =
@@ -264,9 +264,9 @@ LOG.log(
 );
 ~~~
 
-Trong ResourceBundle, order.processed có thể là mẫu như Order {0} processed for {1} ở một locale và có bản dịch khác ở locale khác. Sau khi chọn message theo bundle, các tham số được xử lý theo cú pháp MessageFormat.
+In the `ResourceBundle`, `order.processed` might have the pattern `Order {0} processed for {1}` in one locale and a different translation in another locale. After selecting the message from the bundle, parameters are processed using `MessageFormat` syntax.
 
-Gắn Throwable với message key:
+Attaching a `Throwable` with a message key:
 
 ~~~java
 LOG.log(
@@ -277,27 +277,27 @@ LOG.log(
 );
 ~~~
 
-Ở overload này, message key được tra trong bundle và Throwable vẫn được đính kèm riêng.
+In this overload, the message key is looked up in the bundle and the `Throwable` is still attached separately.
 
-Có thể lấy localized logger:
+You can obtain a localized logger:
 
 ~~~java
 System.Logger localizedLogger =
     System.getLogger(OrderService.class.getName(), messages);
 ~~~
 
-Với localized logger mặc định, các overload không nhận bundle được chuyển qua bundle đã gắn. Tuy nhiên, chuỗi do Supplier trả về được coi là message đã hoàn chỉnh, không mặc định là message key cần localization. Nếu cần tra key, hãy dùng overload nhận ResourceBundle tường minh.
+With the default localized logger, overloads that do not take a bundle are routed through the attached bundle. However, a string returned by a `Supplier` is treated as an already-complete message, not by default as a message key requiring localization. If key lookup is needed, use an overload taking an explicit `ResourceBundle`.
 
-## 10. Khi nào nên log Throwable?
+## 10. When Should You Log a Throwable?
 
-Gắn Throwable khi exception là một phần quan trọng để hiểu sự kiện:
+Attach a `Throwable` when the exception is an important part of understanding the event:
 
-- Một thao tác I/O hoặc truy cập database thất bại.
-- Một request không thể hoàn tất vì lỗi bên dưới.
-- Một bước xử lý dữ liệu phát sinh exception cần điều tra.
-- Một lỗi được chuyển thành exception khác và cần giữ cause.
+- An I/O operation or database access fails.
+- A request cannot complete due to an underlying error.
+- A data-processing step raises an exception requiring investigation.
+- An error is translated into another exception and the cause needs to be preserved.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -312,7 +312,7 @@ try {
 }
 ~~~
 
-Chỉ log tại nơi có trách nhiệm xử lý hoặc kết thúc luồng lỗi. Nếu tầng dưới đã log cùng exception rồi tầng trên tiếp tục log lại nguyên stack trace, một lỗi có thể xuất hiện nhiều lần và gây nhiễu. Khi chuyển lỗi lên tầng trên, giữ nguyên cause:
+Log only where there is responsibility for handling or terminating the error flow. If a lower layer already logged the same exception and an upper layer logs the full stack trace again, a single error can appear multiple times and create noise. When propagating an error upward, preserve the cause:
 
 ~~~java
 throw new OrderProcessingException(
@@ -321,28 +321,28 @@ throw new OrderProcessingException(
 );
 ~~~
 
-Không bắt Throwable chỉ để log rồi tiếp tục như không có lỗi. Error thường biểu thị tình huống nghiêm trọng của JVM hoặc môi trường; chỉ bắt khi có lý do cụ thể và biết cách xử lý.
+Do not catch `Throwable` just to log and continue as if no error occurred. `Error` usually indicates a serious JVM or environment condition; catch it only when there is a specific reason and you know how to handle it.
 
-## 11. Backend quyết định cách hiển thị Throwable và format
+## 11. The Backend Decides How Throwable and Format Are Displayed
 
-System.Logger xác định dữ liệu được gửi đến LoggerFinder. Backend quyết định cách chuyển dữ liệu thành output.
+`System.Logger` defines what data is sent to `LoggerFinder`. The backend decides how to turn that data into output.
 
-Với JUL mặc định:
+With default JUL:
 
-- Message và parameters được đưa vào LogRecord.
-- Throwable được lưu trong LogRecord.getThrown().
-- Formatter thường dùng MessageFormat để thay thế tham số.
-- Handler quyết định nơi ghi log và cách xuất stack trace.
+- The message and parameters are placed into `LogRecord`.
+- The `Throwable` is stored in `LogRecord.getThrown()`.
+- The formatter typically uses `MessageFormat` to substitute parameters.
+- The handler decides where to write logs and how to emit the stack trace.
 
-Một formatter có thể ghi cả message đã định dạng và stack trace. Formatter khác có thể ghi JSON, gửi dữ liệu đến hệ thống tập trung hoặc ẩn một số trường.
+One formatter may write both the formatted message and the stack trace. Another formatter may write JSON, send data to a centralized system, or redact certain fields.
 
-Không giả định mọi backend đều hiển thị stack trace giống nhau. Khi tích hợp backend tùy chỉnh, kiểm tra rằng adapter giữ nguyên Throwable thay vì chuyển nó thành chuỗi rồi làm mất cause.
+Do not assume every backend displays stack traces identically. When integrating a custom backend, verify that the adapter preserves `Throwable` rather than converting it to a string and losing the cause.
 
-## 12. Ví dụ hoàn chỉnh: tham số, Throwable và Supplier
+## 12. Complete Example: Parameters, Throwable, and Supplier
 
-Chương trình dưới đây cấu hình JUL để minh họa System.Logger. Formatter in message đã định dạng và loại/message của Throwable để output dễ kiểm tra.
+The program below configures JUL to demonstrate `System.Logger`. The formatter prints the formatted message and the `Throwable`'s type/message so the output is easy to inspect.
 
-**Tệp SystemLoggerThrowableDemo.java:**
+**File SystemLoggerThrowableDemo.java:**
 
 ~~~java
 import java.text.MessageFormat;
@@ -416,7 +416,7 @@ public class SystemLoggerThrowableDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all SystemLoggerThrowableDemo.java
@@ -432,28 +432,28 @@ SEVERE: Could not process order 731 [thrown=IllegalStateException: database unav
 FINE: diagnostic for order 731
 ~~~
 
-JUL ánh xạ System.Logger.Level.ERROR sang SEVERE và DEBUG sang FINE. Formatter của ví dụ chỉ in loại exception và message; formatter production có thể ghi stack trace đầy đủ bằng printStackTrace hoặc cách xuất tương ứng.
+JUL maps `System.Logger.Level.ERROR` to `SEVERE` and `DEBUG` to `FINE`. The example's formatter only prints the exception type and message; a production formatter can output the full stack trace using `printStackTrace` or the corresponding export format.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-- **Dùng %s thay {0}:** overload tham số của System.Logger dùng cú pháp MessageFormat.
-- **Truyền Throwable như tham số cuối và nghĩ nó sẽ thay placeholder:** compiler chọn overload nhận Throwable; exception được đính kèm chứ không vào parameters.
-- **Bỏ Throwable, chỉ nối exception.getMessage():** mất stack trace và cause.
-- **Dùng Throwable làm tham số định dạng khi cần stack trace:** new Object[] { throwable } chỉ biến nó thành tham số; dùng overload Throwable nếu cần đính kèm lỗi.
-- **Không định dạng trước khi gọi overload Throwable:** nếu cần cả placeholder và exception, tạo message bằng MessageFormat rồi truyền message cùng Throwable, hoặc dùng Supplier+Throwable.
-- **Định dạng message tốn kém trước khi kiểm tra level:** dùng Supplier để chỉ tạo message khi mức log được bật.
-- **Đưa side effect vào Supplier:** Supplier có thể không được gọi; chỉ dùng để tạo message.
-- **Quên truyền Object[] rõ ràng khi dữ liệu đã là mảng:** truyền mảng vào varargs để các phần tử trở thành tham số định dạng.
-- **Nhầm format với localization:** ResourceBundle chọn mẫu theo locale; MessageFormat thay placeholder trong mẫu đó.
-- **Log cùng một exception ở mọi tầng:** tạo nhiều bản ghi lặp; chọn một boundary chịu trách nhiệm log.
-- **Backend làm mất Throwable:** adapter nên chuyển exception vào trường thrown của record, không chỉ nối thành chuỗi.
-- **Ghi dữ liệu bí mật vào message:** không log password, token, credential hoặc thông tin cá nhân không cần thiết.
+- **Using %s instead of {0}:** `System.Logger` parameter overloads use `MessageFormat` syntax.
+- **Passing a Throwable as the last argument expecting it to replace a placeholder:** The compiler chooses the overload taking `Throwable`; the exception is attached rather than placed in `parameters`.
+- **Omitting Throwable and only concatenating exception.getMessage():** Loses the stack trace and cause.
+- **Using Throwable as a format parameter when a stack trace is needed:** `new Object[] { throwable }` only turns it into a parameter; use the `Throwable` overload when attaching an error.
+- **Forgetting to pre-format before calling the Throwable overload:** If both placeholders and an exception are needed, build the message with `MessageFormat` and pass the message with `Throwable`, or use `Supplier`+`Throwable`.
+- **Formatting expensive messages before checking the level:** Use `Supplier` to build the message only when the log level is enabled.
+- **Putting side effects inside Supplier:** `Supplier` might not be invoked; use it only to build messages.
+- **Forgetting to pass an explicit Object[] when data is already an array:** Pass the array to varargs so its elements become format parameters.
+- **Confusing formatting with localization:** `ResourceBundle` selects the template by locale; `MessageFormat` substitutes placeholders in that template.
+- **Logging the same exception at every layer:** Creates duplicate records; pick one boundary responsible for logging.
+- **Backend losing Throwable:** Adapters should place the exception in the record's `thrown` field rather than only concatenating it as a string.
+- **Logging secret data in messages:** Do not log passwords, tokens, credentials, or unnecessary personal data.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Dùng log(level, format, params...) để thay placeholder MessageFormat. Dùng log(level, message, throwable) để đính kèm exception cho backend. Nếu cần cả hai, định dạng message trước bằng MessageFormat rồi gọi overload Throwable, hoặc dùng Supplier kết hợp Throwable để tạo message lười. Cẩn thận overload resolution: đối số cuối có kiểu Throwable sẽ chọn overload Throwable, không phải tham số format. Với localization, dùng ResourceBundle overload để dịch message key rồi định dạng tham số. Ghi log ở đúng boundary, giữ nguyên cause và tránh lặp lại cùng stack trace ở nhiều tầng.
+Use `log(level, format, params...)` to substitute `MessageFormat` placeholders. Use `log(level, message, throwable)` to attach an exception for the backend. If both are needed, pre-format the message with `MessageFormat` and call the `Throwable` overload, or use `Supplier` combined with `Throwable` for lazy message construction. Watch out for overload resolution: a last argument of type `Throwable` selects the `Throwable` overload, not a format parameter. For localization, use the `ResourceBundle` overloads to translate the message key and then format parameters. Log at the proper boundary, preserve the cause, and avoid repeating the same stack trace across multiple layers.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [System.Logger – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.Logger.html)
 - [System.LoggerFinder – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.LoggerFinder.html)

@@ -1,28 +1,28 @@
-# Java agent và API Instrumentation trong công cụ quan sát Java hiện đại
+# Java Agents and the Instrumentation API in Modern Java Observability
 
-## 1. Vì sao Java agent có vai trò trong observability?
+## 1. Why do Java agents play a role in observability?
 
-Khi cần biết một hệ thống Java đang hoạt động như thế nào, đôi lúc chúng ta không thể, hoặc không muốn, sửa tất cả các thư viện và thành phần nghiệp vụ chỉ để đo thời gian của mỗi HTTP request, truy vết một database call hay đếm những class được tải. **Java agent** là cơ chế do JVM cung cấp để một công cụ thực thi mã lúc ứng dụng khởi động hoặc — nếu runtime cho phép — khi ứng dụng đã chạy. Agent có thể **quan sát việc nạp lớp** và, trong giới hạn được JVM chấp nhận, **biến đổi bytecode** của các lớp.
+When we need to understand how a Java system is operating, sometimes we cannot, or do not want to, modify all libraries and business components just to measure the duration of every HTTP request, trace a database call, or count loaded classes. A **Java agent** is a mechanism provided by the JVM that allows a tool to execute code when an application starts up or — if the runtime permits — while the application is already running. An agent can **observe class loading** and, within limits accepted by the JVM, **transform the bytecode** of classes.
 
-Các mục tiêu thường gặp:
+Common goals include:
 
-- **Tracing**: tạo các span cho HTTP, database, messaging và outbound RPC; liên kết chúng bằng context propagation.
-- **Metrics**: số requests, lỗi, độ trễ và các chỉ số JVM/resource.
-- **Profiling/diagnostics**: phát hiện các class/module, đo tác động của instrumentation, tìm vùng nghi vấn.
-- **Coverage/testing**: thêm các điểm ghi nhận khi method hoặc nhánh được thực thi.
-- **Runtime observability**: quan sát class loading hoặc gắn telemetry vào thư viện đã được biên dịch mà không trực tiếp sửa source của thư viện ấy.
+- **Tracing**: creating spans for HTTP, database, messaging, and outbound RPC; linking them via context propagation.
+- **Metrics**: request counts, errors, latency, and JVM/resource metrics.
+- **Profiling/diagnostics**: discovering classes/modules, measuring instrumentation impact, and identifying hotspots or suspect areas.
+- **Coverage/testing**: adding recording points when methods or branches are executed.
+- **Runtime observability**: observing class loading or attaching telemetry to compiled libraries without directly modifying their source code.
 
-Trong Java 17+ và Java SE 25, API chuẩn là **`java.lang.instrument`** thuộc **module `java.instrument`**. Lối vào của agent là một **JAR có manifest hợp lệ**, không phải gọi `new Instrumentation()` hoặc một thư viện JAR tự động được JVM biến thành agent.
+In Java 17+ and Java SE 25, the standard API is **`java.lang.instrument`**, which belongs to the **`java.instrument` module**. An agent's entry point is a **JAR with a valid manifest**, not calling `new Instrumentation()` or a library JAR automatically turned into an agent by the JVM.
 
-**Phân biệt:** một Java agent là **cơ chế triển khai instrumentation**, còn observability là **mục tiêu**. Không phải cứ gắn `-javaagent` thì đã có hệ thống tracing/metrics an toàn; agent còn cần thu thập tín hiệu chính xác, giới hạn overhead, redaction, context propagation và pipeline xuất dữ liệu phù hợp.
+**Distinction:** a Java agent is the **deployment mechanism for instrumentation**, whereas observability is the **goal**. Simply attaching `-javaagent` does not guarantee a safe tracing/metrics system; the agent also needs accurate signal collection, bounded overhead, redaction, context propagation, and an appropriate export pipeline.
 
-### Tổng quan luồng khởi động
+### Startup flow overview
 
 ~~~text
 java -javaagent:observe-agent.jar=demo -cp observe-agent.jar ObservedApp
                       |
                       v
-         JVM đọc MANIFEST.MF của agent JAR
+         JVM reads agent JAR MANIFEST.MF
                Premain-Class: ObserveAgent
                       |
                       v
@@ -31,112 +31,112 @@ java -javaagent:observe-agent.jar=demo -cp observe-agent.jar ObservedApp
             inst.addTransformer(transformer)
                       |
                       v
-            Application main() bắt đầu
+            Application main() begins
                       |
-             JVM define class ObservedTarget
-                      |
-                      v
-        ClassFileTransformer.transform(...) được gọi
-                      |
-              return null (chỉ quan sát)
-              hoặc return byte[] (biến đổi)
+             JVM defines class ObservedTarget
                       |
                       v
-             JVM xác minh/định nghĩa class
+        ClassFileTransformer.transform(...) is invoked
                       |
-             Application method được gọi
+              return null (observation only)
+              or return byte[] (transformation)
+                      |
+                      v
+             JVM verifies/defines class
+                      |
+             Application method is invoked
 ~~~
 
-Điểm then chốt: agent khởi động qua `premain` chạy **trước application `main`**, nhưng **không có nghĩa tất cả classes trong JVM chỉ bắt đầu được tải sau premain**. JVM, Java platform và chính agent có thể đã tải một số lớp trước đó. Nếu muốn xử lý lớp đã nạp, cần các khả năng `retransformClasses` hoặc `redefineClasses`, và phải kiểm tra capability/`isModifiableClass` riêng.
+Key takeaway: an agent started via `premain` runs **before application `main`**, but that **does not mean all classes in the JVM only start loading after `premain`**. The JVM, the Java platform, and the agent itself may have already loaded some classes beforehand. If you want to process already-loaded classes, you need `retransformClasses` or `redefineClasses` capabilities, and you must check capability/`isModifiableClass` separately.
 
-## 2. Khi nào nên dùng agent, khi nào nên chọn JFR, JMX hay code instrumentation?
+## 2. When should you use an agent, and when should you choose JFR, JMX, or code instrumentation?
 
-| Nhu cầu | Cách tiếp cận thường phù hợp | Hạn chế |
+| Need | Typically suitable approach | Limitations |
 | --- | --- | --- |
-| Auto-instrument các thư viện HTTP/DB phổ biến | OpenTelemetry Java agent được quản trị, khởi động bằng `-javaagent` | Cần kiểm version, overhead và telemetry policy |
-| Thu thập traces nghiệp vụ tùy biến | OpenTelemetry API/SDK hoặc manual library instrumentation | Cần thêm code tại chỗ phù hợp |
-| Profile CPU, allocation, GC, locks và runtime events | Java Flight Recorder (JFR), `jdk.jfr` | Không tự sinh distributed trace/span semantics |
-| Xem thông số và trạng thái JVM | JMX/MXBeans như `ThreadMXBean`, `MemoryMXBean` | Snapshot/metrics khác với trace của từng request |
-| Đếm class load hoặc thay đổi bytecode có chọn lọc | `java.lang.instrument.Instrumentation`, `ClassFileTransformer` | Cần agent JAR, quyền triển khai và test các class versions |
-| Thay nguyên implementation của method trong class đã loaded | `retransformClasses`, `redefineClasses` nếu supported | Hạn chế cấu trúc, rủi ro lỗi và ảnh hưởng các stack frames |
-| Muốn export logs/traces/metrics | SDK/exporter/collector | Instrumentation API **không tự gửi** dữ liệu |
-| Audit bảo mật bất biến, không được phép mất | Durable audit log/outbox | Agent callback không phải durable queue |
+| Auto-instrument popular HTTP/DB libraries | Managed OpenTelemetry Java agent, launched with `-javaagent` | Requires checking versions, overhead, and telemetry policy |
+| Collect custom business traces | OpenTelemetry API/SDK or manual library instrumentation | Requires adding code in appropriate places |
+| Profile CPU, allocation, GC, locks, and runtime events | Java Flight Recorder (JFR), `jdk.jfr` | Does not automatically generate distributed trace/span semantics |
+| View JVM parameters and status | JMX/MXBeans such as `ThreadMXBean`, `MemoryMXBean` | Snapshots/metrics differ from per-request traces |
+| Count class loads or selectively transform bytecode | `java.lang.instrument.Instrumentation`, `ClassFileTransformer` | Requires an agent JAR, deployment privileges, and testing across class versions |
+| Replace method implementations in already-loaded classes | `retransformClasses`, `redefineClasses` if supported | Structural restrictions, error risks, and impact on active stack frames |
+| Export logs/traces/metrics | SDK/exporter/collector | The Instrumentation API **does not export data by itself** |
+| Immutable security auditing that must not lose events | Durable audit log/outbox | An agent callback is not a durable queue |
 
-OpenTelemetry hiện khuyến nghị bắt đầu từ Java agent khi phù hợp để tự động instrument các thư viện phổ biến; xem tài liệu chính thức ở cuối bài. Nhưng với mục tiêu chỉ đo GC hoặc allocation, **JFR có thể đơn giản hơn**, không cần tự sửa bytecode. Với service status/JVM memory, dùng MXBean/JMX khi đủ. Hãy chọn công cụ theo tín hiệu cần thu, không chọn agent chỉ vì nó có quyền can thiệp vào runtime.
+OpenTelemetry currently recommends starting with the Java agent when appropriate to automatically instrument popular libraries; see the official documentation at the end of this article. However, if your goal is only to measure GC or allocation, **JFR can be simpler**, with no need to modify bytecode yourself. For service status/JVM memory, use MXBean/JMX when sufficient. Choose the tool based on the signals you need to collect, not an agent simply because it has runtime intervention privileges.
 
-## 3. API Instrumentation: vai trò từng phương thức
+## 3. The Instrumentation API: role of each method
 
-`Instrumentation` là interface được JVM truyền tới agent qua `premain` hoặc `agentmain`. Không có constructor public để bạn tự tạo. Những methods đáng học:
+`Instrumentation` is an interface passed by the JVM to an agent via `premain` or `agentmain`. There is no public constructor for you to instantiate it yourself. Notable methods to learn:
 
-| Method | Nhiệm vụ | Giới hạn cần nhớ |
+| Method | Responsibility | Limitations to remember |
 | --- | --- | --- |
-| `addTransformer(transformer)` | Đăng ký callback cho class definitions/redefinitions | Mặc định **không** có retransform-capable flag |
-| `addTransformer(transformer, canRetransform)` | Đăng ký với quyền tham gia retransformation nếu supported | Chỉ truyền true khi manifest/runtime cho phép |
-| `removeTransformer(transformer)` | Gỡ đăng ký một transformer | Callback đang chạy vẫn có thể kết thúc sau khi gỡ |
-| `isRetransformClassesSupported()` | Kiểm JVM/agent đã cấp retransform capability | Phụ thuộc `Can-Retransform-Classes` trong manifest |
-| `retransformClasses(Class<?>...)` | Yêu cầu chạy lại quá trình transformation cho các lớp đã loaded | Không phải class nào cũng modifiable |
-| `isRedefineClassesSupported()` | Kiểm capability thay hẳn class definition | Phụ thuộc `Can-Redefine-Classes` và JVM |
-| `redefineClasses(ClassDefinition...)` | Cung cấp bytes lớp mới thay definition hiện tại | Giới hạn structural changes, bytecode phải hợp lệ |
-| `isModifiableClass(Class<?>)` | Kiểm một class cụ thể có thể chỉnh được không | true không bảo đảm mọi phép biến đổi sẽ hợp lệ |
-| `getAllLoadedClasses()` | Snapshot các Class objects đã loaded | Có thể đắt, không phải streaming event log |
-| `getInitiatedClasses(ClassLoader)` | Classes mà loader đã initiated theo contract | Khác với “classloader đã define class” |
-| `getObjectSize(Object)` | Ước tính dung lượng lưu object | **Shallow approximation**, không phải retained heap size |
-| `appendToBootstrapClassLoaderSearch(JarFile)` | Thêm helper JAR vào bootstrap search | Classloader boundary, chỉ helper an toàn |
-| `appendToSystemClassLoaderSearch(JarFile)` | Thêm helper JAR vào system search | Cấu hình custom loader có thể hạn chế |
-| `isModifiableModule(Module)` | Kiểm khả năng điều chỉnh module | Không ngụ ý có thể tùy ý mở mọi module |
-| `redefineModule(...)` | Bổ sung read/exports/opens/uses/provides ở runtime | Quyền rất mạnh; không phải cách bypass tùy tiện |
-| `isNativeMethodPrefixSupported()` | Kiểm khả năng native method prefix | Niche capability, không dùng mặc định |
+| `addTransformer(transformer)` | Registers a callback for class definitions/redefinitions | By default **does not** have the retransform-capable flag |
+| `addTransformer(transformer, canRetransform)` | Registers with permission to participate in retransformation if supported | Only pass `true` when permitted by manifest/runtime |
+| `removeTransformer(transformer)` | Unregisters a transformer | An in-flight callback may still finish after removal |
+| `isRetransformClassesSupported()` | Checks whether the JVM/agent granted retransform capability | Depends on `Can-Retransform-Classes` in the manifest |
+| `retransformClasses(Class<?>...)` | Requests re-running transformation for already-loaded classes | Not every class is modifiable |
+| `isRedefineClassesSupported()` | Checks capability to completely replace a class definition | Depends on `Can-Redefine-Classes` and the JVM |
+| `redefineClasses(ClassDefinition...)` | Supplies new class bytes to replace the current definition | Structural change restrictions; bytecode must be valid |
+| `isModifiableClass(Class<?>)` | Checks whether a specific class can be modified | `true` does not guarantee every transformation will be valid |
+| `getAllLoadedClasses()` | Snapshot of loaded `Class` objects | Can be expensive; not a streaming event log |
+| `getInitiatedClasses(ClassLoader)` | Classes whose loading was initiated by the loader per contract | Differs from "classes defined by the classloader" |
+| `getObjectSize(Object)` | Estimates object storage size | **Shallow approximation**, not retained heap size |
+| `appendToBootstrapClassLoaderSearch(JarFile)` | Adds a helper JAR to the bootstrap search path | Classloader boundary; safe helpers only |
+| `appendToSystemClassLoaderSearch(JarFile)` | Adds a helper JAR to the system search path | Custom loader configurations may impose restrictions |
+| `isModifiableModule(Module)` | Checks whether a module can be modified | Does not imply any module can be opened arbitrarily |
+| `redefineModule(...)` | Adds reads/exports/opens/uses/provides at runtime | Very powerful privilege; not an arbitrary bypass mechanism |
+| `isNativeMethodPrefixSupported()` | Checks native method prefix capability | Niche capability; not used by default |
 
-### Hai nhóm không nên đánh đồng
+### Two categories not to conflate
 
-- **Observation-only transformer:** nhận callback và metadata, trả **`null`**, JVM giữ nguyên class bytes. Ví dụ số 1 làm đúng như vậy.
-- **Bytecode-transforming agent:** tạo **`byte[]` hợp lệ** và trả lại, JVM dùng bytes mới để định nghĩa/biến đổi class. Ví dụ số 2 dùng **Class-File API chuẩn Java 24+** để chứng minh một thay đổi bytecode có thật.
+- **Observation-only transformer:** receives callbacks and metadata, returns **`null`**, and the JVM preserves the original class bytes. Example 1 does exactly this.
+- **Bytecode-transforming agent:** produces a **valid `byte[]`** and returns it; the JVM uses the new bytes to define/transform the class. Example 2 uses the **standard Java 24+ Class-File API** to demonstrate an actual bytecode modification.
 
-**Return `null` không có nghĩa “xóa class” hoặc “trả class rỗng”.** Theo contract, nó nói transformer **không thay bytes**. Return một mảng rỗng hay bytecode invalid có thể làm class load/retransform thất bại. Không sửa `classfileBuffer` tại chỗ; muốn biến đổi, tạo mảng bytes mới.
+**Returning `null` does not mean "delete the class" or "return an empty class".** Per the contract, it tells the JVM the transformer **did not modify the bytes**. Returning an empty array or invalid bytecode can cause class loading/retransformation to fail. Never mutate `classfileBuffer` in place; if you want to transform it, create a new byte array.
 
-## 4. Khởi động agent: premain, agentmain và manifest JAR
+## 4. Starting an agent: premain, agentmain, and JAR manifest
 
-Một Java agent có ít nhất một entry point tùy cách triển khai:
+A Java agent has at least one entry point depending on how it is deployed:
 
 ~~~java
 public static void premain(String agentArgs, Instrumentation inst)
 ~~~
 
-được JVM gọi khi bạn đặt agent ở command-line `-javaagent:path/to/agent.jar`.
+is called by the JVM when you specify the agent on the command line with `-javaagent:path/to/agent.jar`.
 
 ~~~java
 public static void agentmain(String agentArgs, Instrumentation inst)
 ~~~
 
-được JVM gọi khi agent được nạp **sau khi JVM đã bắt đầu** và runtime/permissions cho phép. Cả hai có overload chỉ nhận `String`, nhưng khi học API Instrumentation, dạng hai tham số là lựa chọn trực tiếp.
+is called by the JVM when the agent is loaded **after the JVM has already started** and runtime/permissions allow it. Both have an overload that takes only `String`, but when learning the Instrumentation API, the two-parameter form is the direct choice.
 
-Đây là **chữ ký minh họa**, không phải hai phương thức phải đặt cùng một class có implementation rỗng. Một agent có thể hỗ trợ cả hai, nhưng workflow startup và attach có **manifest, timing và policy khác nhau**.
+These are **illustrative signatures**, not two methods that must be placed in the same class with empty implementations. An agent can support both, but startup and attach workflows have **different manifests, timing, and policies**.
 
-| Manifest attribute | Trường hợp | Bắt buộc? |
+| Manifest attribute | Scenario | Required? |
 | --- | --- | --- |
-| `Premain-Class: com.example.ObserveAgent` | Agent JAR dùng `-javaagent` lúc startup | **Có** |
-| `Agent-Class: com.example.ObserveAgent` | Agent được runtime nạp vào JVM đã chạy | **Có** cho dynamic agent |
-| `Launcher-Agent-Class: ...` | Agent gói cùng executable application JAR | Chỉ khi dùng cơ chế này |
-| `Can-Retransform-Classes: true` | Agent cần `retransformClasses` | Phải yêu cầu và JVM cũng phải hỗ trợ |
-| `Can-Redefine-Classes: true` | Agent cần `redefineClasses` | Phải yêu cầu và JVM cũng phải hỗ trợ |
-| `Can-Set-Native-Method-Prefix: true` | Agent cần prefix native method | Chỉ khi thực sự có nhu cầu |
-| `Boot-Class-Path` | Helper code cho bootstrap loader | Nên tránh khi không thực sự cần |
+| `Premain-Class: com.example.ObserveAgent` | Agent JAR used with `-javaagent` at startup | **Yes** |
+| `Agent-Class: com.example.ObserveAgent` | Agent loaded at runtime into an already-running JVM | **Yes** for a dynamic agent |
+| `Launcher-Agent-Class: ...` | Agent packaged together with an executable application JAR | Only when using this mechanism |
+| `Can-Retransform-Classes: true` | Agent requires `retransformClasses` | Must be requested and also supported by the JVM |
+| `Can-Redefine-Classes: true` | Agent requires `redefineClasses` | Must be requested and also supported by the JVM |
+| `Can-Set-Native-Method-Prefix: true` | Agent requires native method prefixing | Only when genuinely needed |
+| `Boot-Class-Path` | Helper code for the bootstrap loader | Should be avoided when not strictly necessary |
 
-Chương trình số 1 dùng default package để dễ chạy trên cả Windows và Linux. **Production nên dùng package namespace riêng** cho agent, cô lập phụ thuộc, định nghĩa manifest theo tên class đầy đủ và version hóa agent JAR.
+Program 1 uses the default package so it runs easily on both Windows and Linux. **Production should use a dedicated package namespace** for the agent, isolate dependencies, specify the fully qualified class name in the manifest, and version the agent JAR.
 
-### Phương án đề xuất cho ứng dụng production
+### Recommended approach for production applications
 
 ~~~bash
 java -javaagent:/opt/agents/approved-agent.jar -jar application.jar
 ~~~
 
-Đây là **mẫu cú pháp**, không giả định file tồn tại. Path và options phải phù hợp môi trường. Agent là một thành phần code đáng tin cậy chạy cùng quyền JVM, vì thế **không tải JAR không rõ nguồn hoặc tự động chấp nhận plugin do người ngoài gửi**.
+This is a **syntax pattern**, without assuming the file exists. Paths and options must fit the environment. An agent is a trusted code component running with the same privileges as the JVM, so **do not load JARs from unknown sources or automatically accept externally submitted plugins**.
 
-Một Java 17+ runtime bình thường có module `java.instrument`; để compile code có `java.lang.instrument.*` bằng `javac --release 17` không cần dependencies ngoài. Nếu deployment dùng custom runtime image (`jlink`) đã loại bỏ module đó, phải giải quyết ở cấu hình image trước khi chạy agent. Đừng dựa vào việc nạp thêm module sau khi JVM đã thiếu nó.
+A standard Java 17+ runtime includes the `java.instrument` module; compiling code that uses `java.lang.instrument.*` with `javac --release 17` requires no external dependencies. If a deployment uses a custom runtime image (`jlink`) that omitted that module, you must resolve it in the image configuration before running the agent. Do not rely on loading the module afterward once the JVM lacks it.
 
-## 5. Chương trình hoàn chỉnh số 1: Java 17+ startup agent chỉ quan sát
+## 5. Complete Program 1: Java 17+ observation-only startup agent
 
-Bài thực hành này minh họa **API Instrumentation mà không thay đổi hành vi ứng dụng**. Nó chạy bằng JDK chuẩn, không cần Maven, ASM, Byte Buddy, network hoặc Attach API. Hai source files được biên dịch cùng nhau rồi đóng thành một JAR để bạn có thể kiểm tra cách JVM gọi premain.
+This lab demonstrates the **Instrumentation API without altering application behavior**. It runs with a standard JDK, requiring no Maven, ASM, Byte Buddy, network, or Attach API. Two source files are compiled together and packaged into a JAR so you can inspect how the JVM invokes `premain`.
 
 **File 1: `ObserveAgent.java`**
 
@@ -249,7 +249,7 @@ final class ObservedTarget {
 }
 ~~~
 
-**File 3: `MANIFEST.MF`** — file text có dòng trống cuối:
+**File 3: `MANIFEST.MF`** — text file with a trailing blank line:
 
 ~~~text
 Manifest-Version: 1.0
@@ -258,11 +258,11 @@ Can-Retransform-Classes: true
 
 ~~~
 
-`Can-Retransform-Classes: true` rất quan trọng: nếu không có nó hoặc runtime từ chối capability, `Instrumentation.isRetransformClassesSupported()` có thể trả false. Nếu thiếu `Premain-Class`, `-javaagent` không tìm được entry point và JVM startup thất bại.
+`Can-Retransform-Classes: true` is critical: without it or if the runtime denies the capability, `Instrumentation.isRetransformClassesSupported()` may return `false`. If `Premain-Class` is missing, `-javaagent` cannot find the entry point and JVM startup fails.
 
-### Compile, đóng JAR và chạy
+### Compiling, packaging the JAR, and running
 
-Chạy trong thư mục chứa ba files, với JDK 17 trở lên:
+Run in the directory containing the three files, with JDK 17 or higher:
 
 ~~~bash
 mkdir out
@@ -271,9 +271,9 @@ jar --create --file observe-agent.jar --manifest MANIFEST.MF -C out .
 java -javaagent:observe-agent.jar=demo -cp observe-agent.jar ObservedApp
 ~~~
 
-Các câu lệnh này cũng dùng được trong PowerShell hiện đại; nếu thư mục `out` đã tồn tại, không cần tạo lại. Với một bài thực hành độc lập, để đảm bảo sạch artifacts, nên dùng thư mục riêng. Trong production, agent JAR và application JAR thường **được phân phối riêng**; bài gộp cả hai vào một JAR để lệnh có thể tái lập với ít bước.
+These commands also work in modern PowerShell; if the `out` directory already exists, you do not need to recreate it. For a standalone lab, use a dedicated directory to keep artifacts clean. In production, the agent JAR and application JAR are typically **distributed separately**; this example combines both into one JAR so the command is reproducible in fewer steps.
 
-**Stdout chính xác đã được kiểm thử** trên **OpenJDK 24.0.2**, biên dịch với `javac --release 17`:
+**Exact stdout verified** on **OpenJDK 24.0.2**, compiled with `javac --release 17`:
 
 ~~~text
 agent option accepted: true
@@ -289,33 +289,33 @@ target method unchanged: true
 transformer removed: true
 ~~~
 
-### Vì sao có từng dòng output?
+### Why does each output line appear?
 
-**`agent option accepted: true`:** JVM truyền chuỗi sau dấu bằng của `-javaagent:observe-agent.jar=demo` cho `premain`. Nó không tự parse thành key-value hay JSON. Đừng đưa secrets/access tokens vào agent options trong command line vì có thể xuất hiện ở process listings và logs.
+**`agent option accepted: true`:** the JVM passes the string after the equals sign in `-javaagent:observe-agent.jar=demo` to `premain`. It does not automatically parse it into key-value pairs or JSON. Do not put secrets/access tokens in agent options on the command line because they can appear in process listings and logs.
 
-**`agent started before main: true`:** `premain` đã lưu `Instrumentation` và đánh dấu khởi tạo trước khi `ObservedApp.main` chạy. Agent không nên thực hiện blocking I/O hoặc network retry vô hạn trong premain — một lỗi có thể khiến cả ứng dụng không khởi động.
+**`agent started before main: true`:** `premain` stored `Instrumentation` and marked initialization before `ObservedApp.main` ran. An agent should not perform blocking I/O or infinite network retries inside `premain` — an error there can prevent the entire application from starting.
 
-**`target class load callbacks: 1`:** class `ObservedTarget` được định nghĩa sau khi transformer đăng ký; callback có `className="ObservedTarget"` và `classBeingRedefined==null`. Với một package class thực, tên sẽ ở dạng slash như `com/example/ObservedTarget`, không phải dotted class name.
+**`target class load callbacks: 1`:** the class `ObservedTarget` was defined after the transformer was registered; the callback received `className="ObservedTarget"` and `classBeingRedefined==null`. For a class in an actual package, the name will be in slash-separated form like `com/example/ObservedTarget`, not a dotted class name.
 
-**`target listed as loaded: true`:** `getAllLoadedClasses()` trả một snapshot có class target. Dùng nó trong demo được; **không** quét tất cả classes liên tục trong request hot path vì chi phí CPU/memory và lượng metadata lớn.
+**`target listed as loaded: true`:** `getAllLoadedClasses()` returns a snapshot containing the target class. Using it in a demo is fine; **do not** repeatedly scan all classes on request hot paths due to CPU/memory cost and large amounts of metadata.
 
-**`target class modifiable: true`:** JVM này cho phép điều chỉnh class target, nhưng ngay cả khi true, **một bytecode transformation bất hợp lệ vẫn thất bại**.
+**`target class modifiable: true`:** this JVM permits modifying the target class, but even when `true`, **an invalid bytecode transformation will still fail**.
 
-**`shallow object size positive: true`:** `getObjectSize(target)` trả ước lượng dung lượng lưu object. Nó **không** bao gồm toàn bộ object graph được tham chiếu, heap retained size, direct ByteBuffers/native memory hay kích thước dữ liệu serialize. Giá trị bytes cụ thể phụ thuộc JVM, architecture và object layout, vì thế demo chỉ kiểm `> 0` thay vì hardcode số bytes.
+**`shallow object size positive: true`:** `getObjectSize(target)` returns an estimate of the object's storage size. It **does not** include the entire referenced object graph, retained heap size, direct `ByteBuffer`s/native memory, or serialized data size. The exact byte count depends on the JVM, architecture, and object layout, so the demo only checks `> 0` instead of hardcoding a byte count.
 
-**`retransformation requested: true` và `target retransform callbacks: 1`:** agent có manifest capability, JVM hỗ trợ và target modifiable. Callback chạy lần thứ hai với `classBeingRedefined != null`. **Retransform không có nghĩa đã sửa hành vi** — transformer trả `null` nên `target method unchanged: true`.
+**`retransformation requested: true` and `target retransform callbacks: 1`:** the agent has the manifest capability, the JVM supports it, and the target is modifiable. The callback ran a second time with `classBeingRedefined != null`. **Retransform does not mean behavior was modified** — the transformer returned `null`, so `target method unchanged: true`.
 
-**`transformer removed: true`:** subscription của transformer được gỡ. Theo Javadoc, một callback đã bắt đầu có thể vẫn tiếp tục được gọi sau `removeTransformer`, và **việc remove không tự hoàn tác class bytes đã được biến đổi trước đó**.
+**`transformer removed: true`:** the transformer's subscription was removed. Per the Javadoc, a callback that has already started may continue executing after `removeTransformer`, and **removing it does not automatically revert previously transformed class bytes**.
 
-### Phạm vi và tính di động
+### Scope and portability
 
-Dòng `retransformation requested: true` và `target class modifiable: true` là kết quả của **runtime HotSpot đã thử nghiệm**, không phải universal truth. Với JVM thiếu retransform capability, ví dụ có thể in false; nếu muốn một bài kiểm thử portable, dùng capability gating và chỉ assert tương ứng với runtime.
+The lines `retransformation requested: true` and `target class modifiable: true` are results of the **tested HotSpot runtime**, not universal truth. On a JVM lacking retransform capability, the example may print `false`; if you want a portable test, use capability gating and assert accordingly against the runtime.
 
-Ví dụ này chỉ quan sát **một class cụ thể**; nó **không** thu mọi method call, không xuất traces, không ghi metrics ra hệ thống monitoring, không bật tự động can thiệp các JDK classes và **không tạo remote access**. Đó là lựa chọn có chủ đích để hiểu vòng đời `Instrumentation` với rủi ro thấp.
+This example only observes **one specific class**; it **does not** capture every method call, export traces, write metrics to a monitoring system, enable automatic intervention in JDK classes, or **create remote access**. That is an intentional design choice to understand the `Instrumentation` lifecycle with low risk.
 
-## 6. Đọc kỹ ClassFileTransformer trong Java 17+
+## 6. Reading ClassFileTransformer carefully in Java 17+
 
-Một transformer sử dụng override module-aware:
+A transformer uses the module-aware override:
 
 ~~~java
 @Override
@@ -325,82 +325,82 @@ public byte[] transform(Module module, ClassLoader loader, String className,
     if (!"com/example/Service".equals(className)) {
         return null;
     }
-    // Quan sát metadata hoặc tạo một byte[] mới nếu cần transform.
+    // Observe metadata or build a new byte[] if transformation is needed.
     return null;
 }
 ~~~
 
-Đây là snippet **bên trong class implements ClassFileTransformer**, không phải một file Java độc lập. Method sáu tham số xuất hiện từ Java 9 và nhận `Module`. `className` dùng **internal form `com/example/Service`**, có thể `null` trong một số tình huống như hidden class; đừng dereference mà không kiểm tra. `loader` có thể `null` nếu bootstrap class loader, không tự tạo một ClassLoader để “thay thế” nó.
+This is a snippet **inside a class implementing `ClassFileTransformer`**, not a standalone Java file. The six-parameter method was introduced in Java 9 and receives `Module`. `className` uses the **internal form `com/example/Service`**, and can be `null` in certain cases such as hidden classes; do not dereference it without checking. `loader` can be `null` for the bootstrap class loader; do not fabricate a `ClassLoader` to "substitute" for it.
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `module` | Module của class cần transform |
-| `loader` | Defining ClassLoader, có thể null cho bootstrap |
-| `className` | Internal class name, slash-separated, có thể null |
-| `classBeingRedefined` | Null khi load mới; class nếu redefine/retransform |
-| `protectionDomain` | ProtectionDomain liên quan class (có thể null) |
-| `classfileBuffer` | Bytes classfile đầu vào để đọc/biến đổi, **không sửa tại chỗ** |
+| `module` | Module of the class being transformed |
+| `loader` | Defining `ClassLoader`, may be `null` for bootstrap |
+| `className` | Internal class name, slash-separated, may be `null` |
+| `classBeingRedefined` | `null` on initial load; the `Class` if redefining/retransforming |
+| `protectionDomain` | `ProtectionDomain` associated with the class (may be `null`) |
+| `classfileBuffer` | Input classfile bytes to read/transform, **do not modify in place** |
 
-**Transformers có thể được gọi song song bởi nhiều class-loading threads.** Biến đổi phải đủ thread-safe; tránh dùng shared mutable buffers, recursion không kiểm soát, khóa dài, synchronous exporters và thao tác tải chính class mà transformer đang instrument. Trong ví dụ, `AtomicInteger` bảo vệ counters và callback chỉ làm một phép so tên.
+**Transformers can be invoked concurrently by multiple class-loading threads.** Transformations must be sufficiently thread-safe; avoid shared mutable buffers, uncontrolled recursion, long-held locks, synchronous exporters, and operations that load the very class the transformer is instrumenting. In the example, `AtomicInteger` protects the counters and the callback only performs a name comparison.
 
-### Phân biệt tên class qua module/classloader
+### Distinguishing class names across modules/classloaders
 
-Hai classes có cùng internal name nhưng khác ClassLoader là **hai Class objects khác nhau**. Bộ lọc chỉ bằng `className` có thể áp nhầm instrument lên application plugin, test class loader, class do framework generate hoặc tenant khác. Trong production cần whitelist cả **module/loader/source code location** theo nhu cầu và tránh instrument agent/helper classes.
+Two classes with the same internal name but different `ClassLoader`s are **two distinct `Class` objects**. Filtering solely by `className` can mistakenly apply instrumentation to application plugins, test class loaders, framework-generated classes, or other tenants. In production, whitelist **module/loader/code source location** as needed and avoid instrumenting agent/helper classes.
 
-Một class trong module `java.base` khác class của ứng dụng trong unnamed module; việc dùng `Instrumentation.redefineModule` hay mở một package không làm chúng trở thành cùng classloader/trust domain.
+A class in the `java.base` module differs from an application class in the unnamed module; using `Instrumentation.redefineModule` or opening a package does not place them in the same classloader or trust domain.
 
-### Những lỗi trong callback nguy hiểm
+### Dangerous mistakes inside callbacks
 
-- Trả bytecode bị hỏng sẽ dẫn đến `ClassFormatError`, `VerifyError` hoặc `LinkageError`.
-- Callback đọc `classfileBuffer` như UTF-8 text là sai: đó là **binary class file**, không phải Java source.
-- Instrument bootstrap classes hoặc class đang phục vụ logger/exporter có thể gây infinite recursion.
-- Không dùng mọi load event để gửi một HTTP request đồng bộ; latency có thể tăng mạnh hoặc deadlock.
-- Không swallow mọi exception rồi tuyên bố đã instrument thành công. Javadoc có các quy tắc fail-open cho exceptions ở transformer chain; kiểm test/metrics chứ không tin “không có exception” nghĩa là method đã được biến đổi.
-- Nếu cần bytecode rewriting, dùng API/thư viện được kiểm chứng thay vì sửa offsets/constant pool bằng cách thay bytes tùy tiện.
+- Returning corrupted bytecode will cause `ClassFormatError`, `VerifyError`, or `LinkageError`.
+- Reading `classfileBuffer` as UTF-8 text in a callback is wrong: it is a **binary class file**, not Java source code.
+- Instrumenting bootstrap classes or classes serving the logger/exporter can cause infinite recursion.
+- Do not send a synchronous HTTP request on every load event; latency can spike drastically or deadlock.
+- Do not swallow all exceptions and claim instrumentation succeeded. The Javadoc specifies fail-open rules for exceptions in the transformer chain; check tests/metrics rather than assuming "no exception" means the method was transformed.
+- If bytecode rewriting is needed, use a proven API/library instead of modifying offsets or the constant pool via arbitrary byte replacement.
 
-## 7. Retransformation và redefinition: hai cách điều chỉnh class đã loaded
+## 7. Retransformation and redefinition: two ways to modify loaded classes
 
-| Tiêu chí | `retransformClasses` | `redefineClasses` |
+| Criterion | `retransformClasses` | `redefineClasses` |
 | --- | --- | --- |
-| Dữ liệu đầu vào | Class<?> và transformer chain đã đăng ký | `ClassDefinition(clazz, byte[])` cung cấp bytes thay thế |
-| Cần manifest capability | `Can-Retransform-Classes` | `Can-Redefine-Classes` |
-| Kiểm runtime | `isRetransformClassesSupported()` | `isRedefineClassesSupported()` |
-| Kiểm class cụ thể | `isModifiableClass(clazz)` | Tương tự |
-| Có gọi transformer? | Có, theo các quy tắc capable/incapable | Transformers có thể tham gia redefine |
-| Ứng dụng thực tế | Thêm/đổi instrumentation trên class đã loaded | Thay bytes của một class theo contract hỗ trợ |
-| Được thêm method/field mới vô hạn? | Không, có structural restrictions | Không, có structural restrictions |
-| Active stack frames | Frame đang thực thi có thể tiếp tục dùng old bytecodes | Frame đang thực thi có thể tiếp tục dùng old bytecodes |
-| Có reset static fields/instances không? | Không tự reset | Không tự reset |
-| Ngăn mọi race khi deploy? | Không | Không |
+| Input data | `Class<?>` and the registered transformer chain | `ClassDefinition(clazz, byte[])` supplying replacement bytes |
+| Required manifest capability | `Can-Retransform-Classes` | `Can-Redefine-Classes` |
+| Runtime check | `isRetransformClassesSupported()` | `isRedefineClassesSupported()` |
+| Per-class check | `isModifiableClass(clazz)` | Same |
+| Invokes transformers? | Yes, per capable/incapable rules | Transformers can participate in redefine |
+| Practical use case | Adding/changing instrumentation on loaded classes | Replacing a class's bytes per supported contract |
+| Unlimited new methods/fields? | No, structural restrictions apply | No, structural restrictions apply |
+| Active stack frames | Currently executing frames may continue using old bytecodes | Currently executing frames may continue using old bytecodes |
+| Resets static fields/instances? | Does not reset automatically | Does not reset automatically |
+| Prevents all deploy races? | No | No |
 
-**Retransform không phải “đọc lại file .class trên disk”.** Javadoc mô tả JVM bắt đầu từ một representation của initial class-file bytes, tái dùng kết quả trước của những transformers không capable và chạy lại transformers capable. Constant pool/layout của bytes đầu vào **không nhất thiết giống từng byte** với nguồn gốc trên disk.
+**Retransform is not "re-reading the `.class` file from disk".** The Javadoc states that the JVM starts from a representation of the initial class-file bytes, reuses previous results from incapable transformers, and re-runs capable transformers. The constant pool/layout of the input bytes **is not necessarily byte-for-byte identical** to the original source on disk.
 
-Một method có stack frame đang active khi redefine/retransform có thể **tiếp tục chạy old bytecode** cho frame ấy, trong khi lần gọi mới sử dụng version đã update. Vì thế không dùng hot swap để sửa tức thì mọi business transaction đang chạy; muốn an toàn cần rollout/rollback strategy ở application level.
+A method with an active stack frame during redefine/retransform may **continue running the old bytecode** for that frame, while new invocations use the updated version. Therefore, do not use hot swapping to instantaneously fix all in-flight business transactions; for safety, you need an application-level rollout/rollback strategy.
 
-### Capability checks trong code
+### Capability checks in code
 
 ~~~java
-Instrumentation inst = ...;      // JVM đã truyền vào premain/agentmain.
-Class<?> target = ...;           // Đúng class đã loaded.
+Instrumentation inst = ...;      // Passed by the JVM to premain/agentmain.
+Class<?> target = ...;           // The actual loaded class.
 if (inst.isRetransformClassesSupported()
         && inst.isModifiableClass(target)) {
     inst.retransformClasses(target);
 }
 ~~~
 
-Đây là snippet bên trong method có `Instrumentation`. Khi capability không có, **không** cố gọi rồi catch tổng quát và bỏ qua; hãy báo “unsupported” trong telemetry của công cụ. Ngay cả nếu cả hai checks true, structural restrictions/invalid bytes vẫn có thể khiến call thất bại.
+This is a snippet inside a method that has `Instrumentation`. When the capability is absent, **do not** attempt the call and broadly catch and ignore it; report "unsupported" in your tool's telemetry. Even if both checks return `true`, structural restrictions or invalid bytes can still cause the call to fail.
 
-Với `redefineClasses` phải chuẩn bị `ClassDefinition` mới và cân nhắc các lớp liên quan trong cùng một batch; đừng tự tạo unsigned/unverified replacement bytecode từ remote input. Một agent quan sát đơn giản thường **không** cần redefine capability.
+With `redefineClasses`, you must prepare new `ClassDefinition` objects and consider related classes in the same batch; do not construct unsigned/unverified replacement bytecode from remote input. A simple observation agent typically **does not** need the redefine capability.
 
-### Vì sao manifest capability không phải luôn có?
+### Why are manifest capabilities not always enabled?
 
-Khả năng mutate lớp là quyền mạnh. Agent chỉ đếm class loads nên có thể chọn không yêu cầu `Can-Redefine-Classes`. Với công cụ cần retransform rõ ràng, đặt `Can-Retransform-Classes: true` trong manifest và kiểm VM. Không cấp cả hai chỉ vì “để phòng khi cần”.
+The ability to mutate classes is a powerful privilege. An agent that only counts class loads can choose not to request `Can-Redefine-Classes`. For tools that explicitly need retransformation, set `Can-Retransform-Classes: true` in the manifest and check the VM. Do not grant both just "in case".
 
-## 8. Java 24+: Class-File API chuẩn giúp viết bytecode transformer an toàn hơn
+## 8. Java 24+: Standard Class-File API makes writing bytecode transformers safer
 
-Từ **Java 24**, `java.lang.classfile` trở thành **API chuẩn, không còn preview** (JEP 484). Nó cung cấp `ClassFile`, `ClassModel`, `ClassTransform`, `CodeTransform` và những representation có kiểu của instructions/constant pool. Java 17 **không có API ổn định này**; để viết transformer chạy trên Java 17, có thể dùng **thư viện bytecode tương thích** đã được review như ASM/Byte Buddy theo dependency governance hoặc giữ ở chế độ quan sát như ví dụ 1.
+Starting in **Java 24**, `java.lang.classfile` became a **standard, non-preview API** (JEP 484). It provides `ClassFile`, `ClassModel`, `ClassTransform`, `CodeTransform`, and typed representations of instructions and the constant pool. Java 17 **does not have this stable API**; to write a transformer running on Java 17, you can use a reviewed **compatible bytecode library** such as ASM or Byte Buddy under dependency governance, or stay in observation mode as in Example 1.
 
-Để chứng minh sự khác nhau giữa “chỉ quan sát” và “thay bytecode thật”, ví dụ số 2 cố ý **thay đúng một literal `"ORIGINAL"` thành `"INSTRUMENTED"`** trong method `MetricTarget.value()`. Đây là **một transformation làm đổi hành vi** để có assertion rõ ràng, **không phải thiết kế monitoring production được khuyến nghị**. Instrumentation thực tế nên **bổ sung phép đo/counters/spans**, giữ business semantics và tránh thay dữ liệu kết quả.
+To demonstrate the difference between "observation only" and "actual bytecode modification", Example 2 intentionally **replaces one literal `"ORIGINAL"` with `"INSTRUMENTED"`** in `MetricTarget.value()`. This is **a behavior-changing transformation** for a clear assertion, **not a recommended production monitoring design**. Real-world instrumentation should **add measurements/counters/spans**, preserve business semantics, and avoid altering return data.
 
 ### File 1: BytecodeAgent.java — Java 24+
 
@@ -477,9 +477,9 @@ Premain-Class: BytecodeAgent
 
 ~~~
 
-Ở đây không cần `Can-Retransform-Classes` vì transformation xảy ra khi class `MetricTarget` được **define lần đầu** và transformer được đăng ký trong `premain`. Không gọi redefine/retransform và không cần xin thêm capability.
+Here `Can-Retransform-Classes` is unnecessary because the transformation occurs when `MetricTarget` is **first defined** and the transformer is registered in `premain`. Neither redefine nor retransform is invoked, and no extra capability needs to be requested.
 
-### Build và chạy với JDK 24+
+### Build and run with JDK 24+
 
 ~~~bash
 mkdir out24
@@ -488,95 +488,95 @@ jar --create --file bytecode-agent.jar --manifest BYTECODE.MF -C out24 .
 java -javaagent:bytecode-agent.jar -cp bytecode-agent.jar BytecodeApp
 ~~~
 
-**Stdout chính xác** đã chạy bằng OpenJDK 24.0.2:
+**Exact stdout** run on OpenJDK 24.0.2:
 
 ~~~text
 target result after instrumentation: INSTRUMENTED
 transformed class count: 1
 ~~~
 
-Không dùng `javac --release 17` cho ví dụ này: `java.lang.classfile` chuẩn chỉ có từ Java 24. Nếu ứng dụng target đang ở Java 17, có thể dùng một agent build cho Java 24 trên **JVM 24+ đang chạy app classfiles Java 17**, nhưng **không** chạy chính agent compiled Java 24 trên một JVM chỉ có Java 17.
+Do not use `javac --release 17` for this example: standard `java.lang.classfile` only exists from Java 24 onward. If the target application is on Java 17, you can run an agent built for Java 24 on a **JVM 24+ executing Java 17 app classfiles**, but **you cannot** run an agent compiled for Java 24 on a JVM that only has Java 17.
 
-### Giải thích bytecode transform
+### Explaining the bytecode transform
 
-1. `Instrumentation.addTransformer(...)` đăng ký callback trước khi `MetricTarget` được define.
-2. Callback lọc tên internal `MetricTarget`; các classes không liên quan trả `null`, tránh instrument cả JVM.
-3. `ClassFile.of().parse(bytes)` xây một `ClassModel` từ classfile hợp lệ.
-4. `ClassTransform.transformingMethodBodies(...)` chỉ chọn method có tên `value`. Ví dụ cố tình nhỏ: trong production nên match cả **descriptor** và classloader/module để không áp nhầm overload.
-5. `CodeTransform` duyệt các `CodeElement`; khi thấy `ConstantInstruction.LoadConstantInstruction` có value `"ORIGINAL"`, builder phát instruction `ldc("INSTRUMENTED")`. Tất cả code elements khác được giữ qua `builder.with(element)`.
-6. `cf.transformClass(...)` tạo **byte[] mới** hợp lệ. Agent trả bytes ấy cho JVM để define target.
-7. `BytecodeApp` gọi `new MetricTarget().value()` và nhận `INSTRUMENTED`, nên bài này thực sự chứng minh bytecode được đổi, **khác** `return null` của ví dụ 1.
+1. `Instrumentation.addTransformer(...)` registers the callback before `MetricTarget` is defined.
+2. The callback filters for internal name `MetricTarget`; unrelated classes return `null`, avoiding instrumenting the entire JVM.
+3. `ClassFile.of().parse(bytes)` builds a `ClassModel` from a valid classfile.
+4. `ClassTransform.transformingMethodBodies(...)` selects only methods named `value`. The example is intentionally small: in production you should also match the **descriptor** and classloader/module to avoid mistakenly affecting overloads.
+5. `CodeTransform` iterates over `CodeElement`s; when it encounters a `ConstantInstruction.LoadConstantInstruction` with value `"ORIGINAL"`, the builder emits an `ldc("INSTRUMENTED")` instruction. All other code elements are preserved via `builder.with(element)`.
+6. `cf.transformClass(...)` produces a **valid new `byte[]`**. The agent returns those bytes to the JVM to define the target.
+7. `BytecodeApp` calls `new MetricTarget().value()` and receives `INSTRUMENTED`, so this example truly proves the bytecode was altered, **unlike** the `return null` in Example 1.
 
-**Giới hạn của bài học:** thay string constant chỉ là phép đổi hành vi có kiểm soát để đo tác dụng API, không phải auto-instrumentation đầy đủ. Với timing một method thực tế phải xử lý method entry/exit, returns, exceptions, constructors, stack map frames, class hierarchies, context propagation và recursion; các bytecode transformations đó cần test kỹ hoặc dùng agent instrumentation SDK đã được review.
+**Scope of this lesson:** replacing a string constant is only a controlled behavior change to measure the API's effect, not full auto-instrumentation. Timing a real-world method requires handling method entry/exit, returns, exceptions, constructors, stack map frames, class hierarchies, context propagation, and recursion; those bytecode transformations require thorough testing or a reviewed agent instrumentation SDK.
 
-### Vì sao không sửa mảng bytes bằng thao tác chuỗi?
+### Why not modify the byte array with string operations?
 
-Class file có constant pool, bytecode offsets, attributes, metadata, stack maps và constraints theo JVM Specification. Thay text bytes trực tiếp có thể phá indexes, version hoặc verification. Class-File API từ Java 24 cung cấp models/builders để thao tác có kiểu; **nhưng API không tự chứng minh business semantics vẫn tương đương**. Một transformer biên dịch thành công vẫn có thể gây lỗi logic sau khi chạy, nên cần integration tests và staged rollout.
+A class file has a constant pool, bytecode offsets, attributes, metadata, stack maps, and constraints under the JVM Specification. Directly replacing text bytes can corrupt indices, version metadata, or verification. The Class-File API from Java 24 provides typed models/builders for structured manipulation; **however, the API does not automatically prove business semantics remain equivalent**. A transformer that compiles cleanly can still cause logic errors at runtime, so integration tests and staged rollouts are essential.
 
-## 9. Agentmain, Attach API và JEP 451: giới hạn nạp động
+## 9. Agentmain, Attach API, and JEP 451: restrictions on dynamic loading
 
-Trong hệ thống cũ, một công cụ có thể dùng **Attach API** để nạp agent khi process đã chạy, thông qua `Agent-Class` và `agentmain(...)`. Cơ chế này **không phải** giải pháp nên chọn mặc định cho observability production hiện nay.
+In legacy systems, a tool could use the **Attach API** to load an agent into an already-running process via `Agent-Class` and `agentmain(...)`. That mechanism is **not** the recommended default for modern production observability.
 
-**JEP 451, đưa vào JDK 21**, bắt đầu cảnh báo khi agent được nạp động và chuẩn bị một chính sách **integrity by default** chặt hơn: các phiên bản JDK tương lai có thể không cho phép dynamic agent loading mặc định. Javadoc `java.lang.instrument` Java SE 25 cũng nói việc nạp agent sau startup phụ thuộc implementation và trên HotSpot có option **`-XX:+EnableDynamicAgentLoading`** để explicit opt-in/suppress warnings theo runtime. Vì chính sách thay đổi theo JDK build và cấu hình, **đọc docs của đúng runtime đang dùng**, không tuyên bố mọi JDK phiên bản đều tự cho phép attach.
+**JEP 451, integrated in JDK 21**, introduced warnings when an agent is loaded dynamically and prepares a stricter **integrity by default** policy: future JDK releases may disallow dynamic agent loading by default. The Java SE 25 `java.lang.instrument` Javadoc also notes that loading an agent after startup is implementation-dependent, and on HotSpot there is an **`-XX:+EnableDynamicAgentLoading`** option to explicitly opt in or suppress warnings depending on runtime configuration. Because policies vary by JDK build and configuration, **read the docs for the exact runtime you use** rather than claiming every JDK version permits attach automatically.
 
-### Phân biệt ba trường hợp
+### Distinguishing the three cases
 
-| Cơ chế | Entry point | Cách vận hành phù hợp |
+| Mechanism | Entry point | Appropriate operational practice |
 | --- | --- | --- |
-| Startup agent `-javaagent:path` | `premain` | Được chủ sở hữu ứng dụng/deployment cấu hình rõ, ưu tiên cho monitoring |
-| Executable JAR `Launcher-Agent-Class` | `agentmain` trước application main | Khi cần agent đóng cùng ứng dụng và launcher hỗ trợ |
-| Dynamic attach agent | `agentmain` khi JVM đang chạy | Chỉ nếu VM/policy/permissions cho phép; cần audit, sự đồng ý của owner |
+| Startup agent `-javaagent:path` | `premain` | Explicitly configured by the application/deployment owner; preferred for monitoring |
+| Executable JAR `Launcher-Agent-Class` | `agentmain` before application `main` | When the agent needs to be packaged with the app and the launcher supports it |
+| Dynamic attach agent | `agentmain` while JVM is running | Only if VM/policy/permissions allow; requires auditing and owner consent |
 
-Đừng nhầm **`agentmain`** với **application `main`**. Một method `agentmain` không làm ứng dụng tự động được monitor nếu không có cơ chế launcher/attach thực tế. Và chỉ thêm `Agent-Class` vào manifest không tự khiến JVM đang chạy nạp JAR.
+Do not confuse **`agentmain`** with **application `main`**. Having an `agentmain` method does not make an application automatically monitored without an actual launcher or attach mechanism. Simply adding `Agent-Class` to a manifest does not make a running JVM automatically load the JAR.
 
-### Ví dụ chữ ký agentmain (không tự chạy)
+### Example agentmain signature (not standalone runnable)
 
 ~~~java
 public static void agentmain(String args, Instrumentation inst) {
-    // Khởi tạo transformer và telemetry pipeline sau startup,
-    // chỉ khi deployment và JVM đã chủ động cho phép dynamic load.
+    // Initialize transformers and telemetry pipeline after startup,
+    // only when deployment and the JVM have explicitly permitted dynamic loading.
 }
 ~~~
 
-Đây là **snippet trong một agent class**, không phải file standalone. Một agent có cả `premain` và `agentmain` có thể gọi chung helper initialization, nhưng cần xử lý idempotency: tránh đăng ký cùng transformer hoặc exporter hai lần.
+This is a **snippet inside an agent class**, not a standalone file. An agent that has both `premain` and `agentmain` can call a shared initialization helper, but it must handle idempotency: avoid registering the same transformer or exporter twice.
 
-**Không nên hướng dẫn bypass kiểm soát JVM để nạp JAR vào process không do mình quản lý.** Dynamic attach mở khả năng chạy code cùng quyền process mục tiêu và sửa bytecode. Với môi trường thực tế, chỉ dùng trên JVM thuộc quyền quản lý, với quy trình thay đổi, agent JAR đã được phê duyệt, quyền OS/Attach phù hợp và log sự kiện.
+**Never instruct users to bypass JVM controls to load JARs into processes they do not manage.** Dynamic attach grants the ability to run code with the target process's privileges and modify bytecode. In real environments, only use it on JVMs you own/manage, with change control, approved agent JARs, proper OS/Attach permissions, and event logging.
 
-### Vì sao chọn -javaagent cho bài này?
+### Why choose `-javaagent` for this lesson?
 
-- Có cấu hình triển khai rõ trong process startup.
-- Không dựa vào việc JDK cho phép attach một JVM đang chạy.
-- Có thể quan sát classes app được tải sau premain.
-- Dễ rollback bằng cách gỡ startup flag và restart.
-- Đơn giản để test CI: cùng app + JDK + JAR/version tạo cùng kết quả.
-- Có quyền quản lý để kiểm signature/SBOM/checksum agent JAR trước deployment.
+- Explicit deployment configuration at process startup.
+- Does not rely on the JDK permitting attach to a running JVM.
+- Can observe application classes loaded after `premain`.
+- Easy to roll back by removing the startup flag and restarting.
+- Simple to test in CI: the same app + JDK + JAR/version produces consistent results.
+- Allows governance to verify the agent JAR's signature/SBOM/checksum before deployment.
 
-Agent load lúc startup **không bị JEP 451 coi là dynamic agent load** theo mô tả cảnh báo đó. Nhưng mọi agent vẫn phải được kiểm duyệt vì cùng chạy trong process Java.
+Loading an agent at startup **is not treated as dynamic agent loading by JEP 451** per its warning scope. Still, every agent must be vetted because it runs inside the Java process.
 
-## 10. Module system: Java 9+ và tác động với agent
+## 10. The module system: Java 9+ and its impact on agents
 
-Từ Java 9, `ClassFileTransformer.transform(...)` có dạng module-aware như hai chương trình. Một class trong **named module** có khả năng nhìn thấy package/method khác với một class trên classpath trong **unnamed module**.
+Since Java 9, `ClassFileTransformer.transform(...)` has the module-aware form shown in both programs. A class in a **named module** has different package/method visibility than a class on the classpath in the **unnamed module**.
 
-Những vấn đề cần biết:
+Key points to know:
 
-- `module` parameter cho biết module được transform.
-- `loader` parameter cho biết defining classloader; có thể `null` cho bootstrap.
-- Agent class thường được system classloader tải và nằm trong unnamed module theo package specification.
-- JVM cung cấp cơ chế readability cho transformed code dùng helper class từ agent/bootstrap unnamed module trong những trường hợp được đặc tả, nhưng điều đó **không** giải quyết mọi inaccessible/non-public API.
-- `Instrumentation.redefineModule(...)` cho phép **bổ sung** reads/exports/opens/uses/provides, khi module có thể được chỉnh. Đây là quyền mạnh và nên xem là thay đổi security boundary.
-- CLI `--add-opens module/package=target` hay `--add-exports` cũng là thay đổi ranh giới truy cập; chỉ dùng khi agent được kiểm chứng và thật sự cần.
+- The `module` parameter identifies the module being transformed.
+- The `loader` parameter identifies the defining classloader; it may be `null` for bootstrap.
+- Agent classes are normally loaded by the system classloader and reside in the unnamed module per the package specification.
+- The JVM provides readability mechanisms so transformed code can access helper classes from an agent/bootstrap unnamed module in specified situations, but that **does not** resolve all inaccessible/non-public APIs.
+- `Instrumentation.redefineModule(...)` allows **adding** reads/exports/opens/uses/provides when the module is modifiable. This is a powerful privilege and should be treated as a security boundary change.
+- CLI flags `--add-opens module/package=target` or `--add-exports` also alter access boundaries; use them only when the agent is verified and genuinely needs them.
 
-Không ép mở `java.base/java.lang=ALL-UNNAMED` một cách mù quáng để “sửa” một `InaccessibleObjectException`. Hãy xác định agent cần loại truy cập gì, kiểm sự tương thích của phiên bản thư viện, ưu tiên public APIs và giảm phạm vi module được mở.
+Do not blindly force open `java.base/java.lang=ALL-UNNAMED` to "fix" an `InaccessibleObjectException`. Identify what access the agent actually needs, verify library version compatibility, prefer public APIs, and minimize the scope of opened modules.
 
-### Helper classes trong bootstrap
+### Helper classes on the bootstrap classpath
 
-`Instrumentation.appendToBootstrapClassLoaderSearch(JarFile)` hỗ trợ thêm helper code cần hiển thị cho các lớp do bootstrap loader định nghĩa. Nhưng helper loaded qua bootstrap không thể đơn giản phụ thuộc các class chỉ nằm trên system classpath; classloader isolation và package placement có thể gây `NoClassDefFoundError` hoặc `LinkageError`.
+`Instrumentation.appendToBootstrapClassLoaderSearch(JarFile)` helps add helper code that must be visible to classes defined by the bootstrap loader. However, helpers loaded via bootstrap cannot simply depend on classes present only on the system classpath; classloader isolation and package placement can trigger `NoClassDefFoundError` or `LinkageError`.
 
-Các trường hợp instrument `java.base` classes cần kiểm thử riêng, classpath/module packaging cẩn thận, và tránh recursion khi helper tự gọi đến các thư viện đang bị instrument. **Trong ví dụ 1 và 2, chúng ta không cần mở module hoặc append bootstrap JAR** vì chỉ instrument application classes trong cùng demo JAR.
+Cases that instrument `java.base` classes require dedicated testing, careful classpath/module packaging, and avoiding recursion when helpers call back into instrumented libraries. **In Examples 1 and 2, we do not need to open modules or append a bootstrap JAR** because we only instrument application classes inside the same demo JAR.
 
-## 11. Thiết kế observability pipeline với agent
+## 11. Designing an observability pipeline with an agent
 
-Một công cụ quan sát hiện đại không dừng ở việc thêm transformer:
+A modern observability tool does not stop at adding a transformer:
 
 ~~~text
 Application method call
@@ -600,20 +600,20 @@ Collector / metrics and trace backend
 Dashboard / alerting / SLO
 ~~~
 
-**Không tự export trong ClassFileTransformer.transform**. Callback xảy ra trong đường nạp lớp, nơi code của bạn có thể còn chưa được initialize hoàn toàn. Nếu callback tạo client HTTP, load serializer, initialize logging và lại nạp classes, có thể bị recursive class loading, deadlock hoặc startup latency cao. Transformer nên chỉ làm công việc bytecode transformation **ngắn, deterministic**; telemetry hooks ở method runtime gửi vào pipeline đã khởi tạo cẩn thận.
+**Never export directly inside `ClassFileTransformer.transform`.** The callback occurs on the class-loading path, where your code may not yet be fully initialized. If the callback creates an HTTP client, loads a serializer, initializes logging, and loads more classes, you can trigger recursive class loading, deadlocks, or high startup latency. A transformer should only perform **short, deterministic** bytecode transformation; runtime telemetry hooks in methods feed into a carefully initialized pipeline.
 
-### Metrics và traces nên được tạo thế nào?
+### How should metrics and traces be generated?
 
-- Với **traces**, tạo span cho ranh giới request, RPC hoặc database operation; đảm bảo context propagation qua threads/executors và virtual threads, theo conventions của hệ telemetry đang dùng.
-- Với **metrics**, aggregate counters/histograms cho số lượng, lỗi, latency; không tạo metric mới cho từng user ID, order ID hay raw URL có cardinality vô hạn.
-- Với **logs**, dùng correlation IDs đã sanitize; không dump method arguments chứa credentials hoặc PII.
-- Với **sampling**, chọn tỷ lệ phù hợp, có bias awareness, không ghi quá nhiều events vào synchronous hot path.
-- Với **errors**, tránh nuốt exceptions hoặc tự biến exception thành success; preserve stack trace và application behavior.
-- Với **export**, giới hạn queue/batch/retries/timeouts; không block request thread vô hạn khi backend metrics chết.
+- For **traces**, create spans at request, RPC, or database operation boundaries; ensure context propagation across threads/executors and virtual threads following the conventions of your telemetry system.
+- For **metrics**, aggregate counters/histograms for counts, errors, and latency; do not create a new metric per user ID, order ID, or raw URL with unbounded cardinality.
+- For **logs**, use sanitized correlation IDs; do not dump method arguments containing credentials or PII.
+- For **sampling**, choose an appropriate rate, be aware of bias, and avoid emitting excessive events on synchronous hot paths.
+- For **errors**, avoid swallowing exceptions or turning an exception into success; preserve stack traces and application behavior.
+- For **export**, bound queues/batches/retries/timeouts; never block request threads indefinitely when the metrics backend is down.
 
-**OpenTelemetry Java agent** là ví dụ hiện hành của zero-code auto-instrumentation: nạp bằng `-javaagent:path/to/opentelemetry-javaagent.jar`, hỗ trợ nhiều thư viện và có cấu hình exporter/context propagation. Không cần tự viết agent như bài thực hành nếu nhu cầu production đã được công cụ này đáp ứng. Dùng bản agent phù hợp với JDK/framework và governance, cấu hình service name/resource attributes, exporter endpoint, sampling và TLS secrets theo tài liệu dự án.
+The **OpenTelemetry Java agent** is a current example of zero-code auto-instrumentation: loaded with `-javaagent:path/to/opentelemetry-javaagent.jar`, it supports many libraries and provides exporter and context-propagation configuration. You do not need to write an agent like this lab from scratch if production needs are already met by it. Use an agent version compatible with your JDK/frameworks and governance, and configure service name/resource attributes, exporter endpoint, sampling, and TLS secrets per project documentation.
 
-Ví dụ cú pháp từ tài liệu OpenTelemetry:
+Example syntax from the OpenTelemetry documentation:
 
 ~~~bash
 java -javaagent:path/to/opentelemetry-javaagent.jar \
@@ -621,290 +621,290 @@ java -javaagent:path/to/opentelemetry-javaagent.jar \
   -jar application.jar
 ~~~
 
-Đây là mẫu Unix shell giả định bạn có JAR **đã kiểm checksum/version**. Không tải file qua URL chưa kiểm, không chèn secrets vào command-line. Với Windows PowerShell dùng một dòng hoặc nối dòng theo cú pháp PowerShell. Không tự khẳng định agent sẽ xuất dữ liệu thành công nếu exporter/collector chưa cấu hình.
+This is a Unix shell example assuming you have a **checksum/version-verified** JAR. Do not download files from unverified URLs, and do not embed secrets on the command line. On Windows PowerShell, write it on one line or use PowerShell line-continuation syntax. Never claim an agent will export data successfully if the exporter/collector has not been configured.
 
-## 12. JFR, MXBeans và bytecode agent bổ sung nhau thế nào?
+## 12. How do JFR, MXBeans, and bytecode agents complement each other?
 
-**JFR** thu runtime events như allocation, GC, thread scheduling, lock contention, profile samples; thường là lựa chọn tốt cho phân tích performance. Có thể tạo custom JFR events bằng `jdk.jfr.Event` nếu cần, không bắt buộc sửa bytecode cho từng method.
+**JFR** captures runtime events such as allocations, GC, thread scheduling, lock contention, and profiling samples; it is usually the best choice for performance analysis. You can create custom JFR events using `jdk.jfr.Event` if needed, without modifying bytecode for individual methods.
 
-**JMX/MXBeans** cung cấp trạng thái và counters của JVM/application, ví dụ `ThreadMXBean`, `MemoryMXBean`, `GarbageCollectorMXBean`, có thể giám sát theo thời gian. MXBean không tự tạo distributed traces hay đi qua mọi HTTP client library.
+**JMX/MXBeans** expose JVM/application status and counters, such as `ThreadMXBean`, `MemoryMXBean`, and `GarbageCollectorMXBean`, which can be monitored over time. MXBeans do not automatically create distributed traces or cross every HTTP client library.
 
-**Java agent** thay đổi/quan sát class definitions, có thể gắn telemetry hooks vào các framework APIs mà app không trực tiếp instrument. Agent không tự thay JFR hay JMX: nó là một công cụ trong kiến trúc observability.
+**A Java agent** modifies/observes class definitions and can attach telemetry hooks into framework APIs that the application does not instrument directly. An agent does not replace JFR or JMX: it is one component in an observability architecture.
 
-| Câu hỏi | Chọn đầu tiên |
+| Question | First choice |
 | --- | --- |
-| Tại sao GC pause tăng? | JFR/GC metrics |
-| HTTP request mất thời gian ở đâu qua nhiều services? | Distributed tracing/OpenTelemetry |
-| Có bao nhiêu platform threads và CPU time? | ThreadMXBean/JFR |
-| Ứng dụng đang tải class nào? | Class loading metrics, JFR hoặc agent callback |
-| Muốn quan sát một thư viện bên thứ ba không sửa source? | Auto-instrumentation agent nếu supported |
-| Muốn biết những class nào có thể retransform? | Instrumentation capability/loaded classes |
-| Muốn đo retained heap chính xác của object graph? | Heap analysis/profiler; không dùng getObjectSize đơn độc |
-| Cần alerting/SLI liên tục | Metrics/exporter + backend, không chỉ ClassFileTransformer |
+| Why are GC pauses increasing? | JFR/GC metrics |
+| Where is an HTTP request spending time across multiple services? | Distributed tracing/OpenTelemetry |
+| How many platform threads and how much CPU time? | `ThreadMXBean`/JFR |
+| Which classes is the application loading? | Class loading metrics, JFR, or an agent callback |
+| Want to observe a third-party library without modifying source? | Auto-instrumentation agent if supported |
+| Want to know which classes can be retransformed? | `Instrumentation` capability/loaded classes |
+| Want to accurately measure retained heap of an object graph? | Heap analysis/profiler; do not use `getObjectSize` alone |
+| Need continuous alerting/SLIs? | Metrics/exporter + backend, not `ClassFileTransformer` alone |
 
-## 13. Performance: giảm footprint và tránh tự gây sự cố
+## 13. Performance: reducing footprint and avoiding self-inflicted incidents
 
-### 13.1. Chi phí ở class loading
+### 13.1. Cost at class loading time
 
-Transformer có thể được gọi **rất nhiều lần** trong lúc JVM khởi động và khi các frameworks tạo classes. Hãy lọc cực nhanh theo module/package/class name trước khi parse classfile. Đừng parse mọi file rồi mới quyết định có instrument hay không.
+A transformer can be called **very frequently** during JVM startup and whenever frameworks generate classes. Filter extremely fast by module/package/class name before parsing the classfile. Do not parse every file before deciding whether to instrument it.
 
-### 13.2. Chi phí ở runtime methods
+### 13.2. Cost in runtime methods
 
-Instrumentation thêm gọi telemetry vào hot methods có thể:
-- tăng số instructions, allocations, CPU time;
-- ảnh hưởng JIT inlining và tối ưu hóa;
-- làm stack traces/exception paths phức tạp;
-- tạo additional objects và GC pressure;
-- thay behavior khi thread scheduling thay đổi.
+Instrumentation that adds telemetry calls into hot methods can:
+- increase instruction count, allocations, and CPU time;
+- affect JIT inlining and optimizations;
+- complicate stack traces and exception paths;
+- create additional objects and GC pressure;
+- change behavior when thread scheduling shifts.
 
-Benchmark **có và không có agent** ở cùng load/JDK/config, theo dõi p50/p95/p99 latency, CPU, GC, allocation, startup time và memory footprint. Không chỉ nhìn output của một unit test rồi tuyên bố “zero overhead”.
+Benchmark **with and without the agent** under identical load/JDK/config, monitoring p50/p95/p99 latency, CPU, GC, allocations, startup time, and memory footprint. Do not look at a single unit test's output and claim "zero overhead".
 
-### 13.3. Loại trừ agent/helper/exporter classes
+### 13.3. Excluding agent/helper/exporter classes
 
-Một trace exporter thường dùng HTTP client, DNS, thread pools và logger. Nếu agent lại instrument chính các thư viện mà exporter sử dụng, có thể tạo vòng:
-`instrumented HTTP call → export span → instrument exporter HTTP call → export thêm span → ...`
+A trace exporter typically uses an HTTP client, DNS, thread pools, and a logger. If the agent also instruments the libraries the exporter uses, it can create a loop:
+`instrumented HTTP call → export span → instrument exporter HTTP call → export another span → ...`
 
-Định nghĩa excludes cho agent classes, exporter libraries hoặc cơ chế suppression/context instrumentation đúng theo SDK. Không giải quyết vòng này bằng cách bắt exception ở cuối recursion.
+Define exclusions for agent classes, exporter libraries, or proper SDK suppression/context mechanisms. Do not resolve this loop by catching an exception at the end of recursion.
 
-### 13.4. Thread safety trong callback
+### 13.4. Thread safety in callbacks
 
-`ClassFileTransformer` có thể chạy trên nhiều class loaders và threads. Mọi mutable state phải thread-safe. Chương trình 1 dùng `AtomicInteger`, còn transformer thứ hai không sửa shared data ngoại trừ một counter. Đừng dùng một `ByteArrayOutputStream` hoặc visitor có mutable state dùng chung giữa các callbacks mà không reset/cô lập.
+`ClassFileTransformer` can run across multiple class loaders and threads. All mutable state must be thread-safe. Program 1 uses `AtomicInteger`, while the second transformer modifies no shared data other than a single counter. Do not share a single `ByteArrayOutputStream` or mutable visitor across callbacks without resetting or isolating it.
 
-### 13.5. Cấu hình fail-open/fail-closed có chủ đích
+### 13.5. Intentional fail-open / fail-closed configuration
 
-Một observability agent thường nên **fail-open đối với luồng nghiệp vụ** (không để exporter outage làm ứng dụng chết) nhưng **fail-closed đối với integrity/security policy** khi bytecode không hợp lệ, dữ liệu agent không đáng tin hoặc cấu hình cấm. Không có một chiến lược error handling phù hợp mọi deployment:
-- Lỗi telemetry export: giới hạn và drop sau deadline + metrics.
-- Lỗi class transformation đã được yêu cầu: báo sự cố, không ngầm tuyên bố instrument thành công.
-- Lỗi agent trong premain: có thể khiến JVM startup abort; test trên canary.
-- Lỗi nhầm critical class: rollback bằng **remove flag và restart** thường đáng tin hơn cố hot-uninstrument mọi class.
+An observability agent should generally **fail open with respect to business flows** (do not let an exporter outage crash the application), while **failing closed on integrity/security policy** when bytecode is invalid, agent data is untrusted, or configuration forbids it. No single error-handling strategy fits every deployment:
+- Telemetry export errors: bound and drop after a deadline + record metrics.
+- Requested class transformation errors: report the failure; do not silently claim instrumentation succeeded.
+- Agent errors in `premain`: can cause JVM startup to abort; test on a canary first.
+- Mistakenly instrumenting a critical class: rolling back by **removing the flag and restarting** is usually more reliable than trying to hot-uninstrument every class.
 
-## 14. Bảo mật của agent: privileged code trong JVM
+## 14. Agent security: privileged code inside the JVM
 
-Agent có thể nhìn class metadata, class bytes và đôi khi dữ liệu runtime nhạy cảm. Chạy một agent tương tự chấp thuận **một thư viện có quyền rất rộng trong process**:
+An agent can inspect class metadata, class bytes, and sometimes sensitive runtime data. Running an agent is equivalent to approving **a library with very broad privileges in the process**:
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| JAR bị thay hoặc supply-chain compromise | Pin version, checksum/signature, SBOM, allowlisted artifacts |
-| Agent đọc arguments/headers mang secret | Redaction, denylist sensitive fields, không log raw payloads |
-| Telemetry xuất ra ngoài môi trường tin cậy | Collector allowlist, TLS, auth, egress policy |
-| Instrument nhầm internal/JDK classes | Include/exclude scopes, integration tests, classloader filters |
-| Remote/dynamic attach không kiểm soát | Chính sách JEP 451, explicit opt-in và owner approval |
-| Mở module không cần thiết | Least privilege, audit `--add-opens`/`redefineModule` |
-| Agent overhead/DoS | Bounded queues, sampling, circuit breaker, perf budgets |
-| Agent bị lỗi trong premain | Canary startup checks, rollback flag/version |
-| Object retention qua static caches | Weak keys/loader lifecycle, remove listeners và close exporters |
-| Long-lived classes bị retransform nhiều lần | Idempotent transformation, versioned state, compatibility tests |
-| Accidentally exposing heap/class names | Quyền truy cập JFR/JMX/profiler/trace backend, retention policy |
+| Tampered JAR or supply-chain compromise | Pin versions, checksums/signatures, SBOM, allowlisted artifacts |
+| Agent reads arguments/headers carrying secrets | Redaction, sensitive-field denylist, never log raw payloads |
+| Telemetry exported outside trusted boundaries | Collector allowlist, TLS, auth, egress policy |
+| Accidentally instrumenting internal/JDK classes | Include/exclude scopes, integration tests, classloader filters |
+| Uncontrolled remote/dynamic attach | JEP 451 policy, explicit opt-in, and owner approval |
+| Unnecessary module opening | Least privilege, audit `--add-opens`/`redefineModule` |
+| Agent overhead/DoS | Bounded queues, sampling, circuit breakers, perf budgets |
+| Agent fails in `premain` | Canary startup checks, rollback flag/version |
+| Object retention via static caches | Weak keys/loader lifecycle, remove listeners and close exporters |
+| Long-lived classes retransformed repeatedly | Idempotent transformation, versioned state, compatibility tests |
+| Accidentally exposing heap/class names | Access controls on JFR/JMX/profiler/trace backends, retention policy |
 
-**Không dùng agent như cách vượt kiểm soát bảo mật hoặc sửa một JVM không được cấp quyền.** Hãy coi JAR agent là một artifact đã được security review như application code, và đánh giá cả license/dependencies của thư viện instrumentation.
+**Never use an agent to bypass security controls or modify a JVM without authorization.** Treat an agent JAR as a security-reviewed artifact just like application code, and evaluate the licenses and dependencies of instrumentation libraries as well.
 
-### Vì sao getObjectSize không dùng để định giá heap người dùng?
+### Why isn't `getObjectSize` used to gauge user heap usage?
 
-`Instrumentation.getObjectSize(obj)` trả ước lượng kích thước **shallow storage** của object, với alignment/layout phụ thuộc JVM. Nếu đối tượng giữ tham chiếu tới Map, List, byte array, direct buffer hoặc native memory, kết quả không phản ánh toàn bộ retained heap. Để phân tích memory leak, dùng heap dump, JFR allocation profiling hoặc profiler chuyên dụng có chính sách bảo mật và giới hạn overhead.
+`Instrumentation.getObjectSize(obj)` returns an estimate of the **shallow storage** size of the object, with JVM-dependent alignment and layout. If the object holds references to a `Map`, `List`, byte array, direct buffer, or native memory, the result does not reflect total retained heap. To analyze memory leaks, use heap dumps, JFR allocation profiling, or a dedicated profiler with security policies and bounded overhead.
 
-## 15. ClassLoader, modules và vòng đời agent trong ứng dụng lớn
+## 15. ClassLoaders, modules, and agent lifecycle in large applications
 
-Ứng dụng server/plugin có thể tạo nhiều classloaders cho cùng một class name. Một agent không nên:
-- Giữ strong reference vô hạn tới mọi ClassLoader trong static map;
-- Giữ `Class<?>` làm key của cache vĩnh viễn khi ứng dụng có hot redeploy;
-- Giả một class name xác định duy nhất một definition;
-- Tự động đặt helper vào bootstrap nếu không thực sự cần;
-- Quên dọn executor, scheduler và exporter lúc shutdown.
+Server/plugin applications can create multiple classloaders for the same class name. An agent should not:
+- hold unbounded strong references to every `ClassLoader` in a static map;
+- use `Class<?>` as a permanent cache key when the application supports hot redeployment;
+- assume a class name uniquely identifies a single definition;
+- automatically place helpers on the bootstrap classpath unless genuinely needed;
+- forget to clean up executors, schedulers, and exporters on shutdown.
 
-Với cache per classloader, cân nhắc weak references hoặc lifecycle hooks và chống memory leak. Không cache một byte[] class file vô thời hạn cho mọi class. Khi có retransform nhiều lần, phải biết transformer chain và phiên bản class hiện tại; một thay đổi không idempotent có thể chèn cùng hook hai lần.
+For per-classloader caches, consider weak references or lifecycle hooks to prevent memory leaks. Do not cache a `byte[]` class file indefinitely for every class. When multiple retransformations occur, you must understand the transformer chain and current class version; a non-idempotent change can insert the same hook twice.
 
-### Repeated retransform không phải repeated business operation
+### Repeated retransform is not a repeated business operation
 
-Trong ví dụ 1, target callback load=1, retransform=1, nhưng `ObservedTarget.work()` được gọi hai lần mà **không thay kết quả**. Callback `transform` xảy ra trong class definition/redefinition/retransformation, **không** xảy ra mỗi lần method invocation. Muốn đo mỗi invocation, bạn phải **thực sự thêm bytecode hooks** hoặc instrument qua các API thư viện đã có. Nhầm lẫn này gây ra metrics sai khi dùng class-load count làm request count.
+In Example 1, target callbacks are load=1, retransform=1, yet `ObservedTarget.work()` is invoked twice without **changing its result**. The `transform` callback happens during class definition/redefinition/retransformation, **not** on each method invocation. To measure every invocation, you must **actually add bytecode hooks** or instrument through existing library APIs. Confusing these leads to incorrect metrics when class-load counts are treated as request counts.
 
-### Metadata vs application execution
+### Metadata vs. application execution
 
-Không dùng `ClassFileTransformer` để đo thời lượng thực thi một method chỉ bằng thời gian chạy callback. Thời lượng callback chỉ phản ánh hoạt động **instrumentation**, không phải hoạt động method trong ứng dụng. Với production method latency, dùng tracing/timing hooks ở runtime.
+Do not use `ClassFileTransformer` to measure a method's execution duration by timing the callback itself. Callback duration only reflects **instrumentation** activity, not application method execution. For production method latency, use runtime tracing/timing hooks.
 
-## 16. Troubleshooting: lỗi nào nằm ở đâu?
+## 16. Troubleshooting: where does each error come from?
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `Failed to find Premain-Class manifest attribute` | JAR thiếu manifest entry | Kiểm `jar --describe-module`/`jar tf` và manifest |
-| JVM không gọi `premain` | Thiếu `-javaagent`, sai path/class name | Kiểm command line và tên class trong manifest |
-| `ClassNotFoundException` khi nạp agent | Agent JAR thiếu class/helper/dependency | Đóng gói phù hợp system loader/JPMS |
-| `NoClassDefFoundError` từ helper | Agent helper sai loader/module | Kiểm dependency placement/bootstrap |
-| Agent chạy nhưng không thấy target class | Target đã loaded trước addTransformer, sai filter | Kiểm className internal form; retransform nếu supported |
-| className có slash nhưng filter dùng dấu chấm | Không match | Dùng `com/example/Service` |
-| `classBeingRedefined==null` | Đang class load mới | Điều kiện bình thường, không phải lỗi |
-| transformer trả `null` mà hành vi không đổi | Null nghĩa no transform | Trả well-formed new bytes nếu muốn thay |
-| `isRetransformClassesSupported()==false` | Manifest không xin, JVM không cấp | Kiểm `Can-Retransform-Classes` và runtime |
-| `UnmodifiableClassException` | Class cụ thể không modifiable | Kiểm `isModifiableClass`, không force |
-| `UnsupportedOperationException` khi retransformation | Capability/loại transform không hỗ trợ | Không retry vô hạn, báo giới hạn |
-| `VerifyError` hoặc `ClassFormatError` | Bytecode/stack maps invalid | Sử dụng Class-File API/thư viện chuẩn và test |
-| `LinkageError` sau transformation | Classloader/module/definition mismatch | Tách loader/module và tránh structural changes |
-| Startup bị treo | Transformer gọi I/O hoặc recursion | Filter trước, bỏ synchronous exporter |
-| Không có retransform callback dù load có | addTransformer không canRetransform true | Đăng ký với flag đúng, manifest/runtime cho phép |
-| target kết quả còn `ORIGINAL` khi test ví dụ 2 | Target đã loaded trước transformer hoặc method filter sai | Kiểm JAR/class loading order và name |
-| `NoClassDefFoundError: java/lang/classfile/...` | Chạy ví dụ Java 24 trên JDK cũ | Dùng JDK 24+ hoặc bytecode library tương thích |
-| JAR không có `Agent-Class` khi attach | Dynamic manifest thiếu | Chỉ nạp nếu runtime có quyền và policy cho phép |
-| Cảnh báo dynamic agent loading | JEP 451/HotSpot policy | Ưu tiên startup `-javaagent`, xem docs runtime |
-| `InaccessibleObjectException` | Module chưa mở package cần reflection | Xem public API và cấp đúng scope, không mở rộng vô tội vạ |
-| `getObjectSize` trả số khác CI | Layout/architecture/JDK khác | Kiểm tính dương/chấp nhận approximate |
-| `removeTransformer` xong mà behavior vẫn instrumented | Class bytes đã biến đổi trước | Rollback với class retransform/redefine đã kiểm hoặc restart |
-| Traces/metrics thiếu | Chỉ có transformer chứ chưa có hooks/exporter | Thiết kế pipeline và thực thi runtime hooks |
-| Logs lộ request tokens | Telemetry payload không redact | Data minimization + redaction policy |
-| JFR có events nhưng OTel trace không có | Hai hệ tín hiệu khác contract | Cấu hình JFR/profiler và tracing riêng |
-| Ứng dụng chậm sau deploy | Instrument quá nhiều hot paths | Sampling/excludes/performance profiling, rollback |
-| Agent JAR từ nguồn lạ | Supply-chain risk | Không chạy, verify provenance |
+| `Failed to find Premain-Class manifest attribute` | JAR missing the manifest entry | Check `jar --describe-module`/`jar tf` and manifest |
+| JVM does not invoke `premain` | Missing `-javaagent`, wrong path or class name | Verify command line and class name in manifest |
+| `ClassNotFoundException` loading agent | Agent JAR missing class/helper/dependency | Package properly for system loader/JPMS |
+| `NoClassDefFoundError` from helper | Agent helper in wrong loader/module | Check dependency placement/bootstrap |
+| Agent runs but misses target class | Target loaded before `addTransformer`, wrong filter | Verify internal form of `className`; retransform if supported |
+| `className` has slashes but filter uses dots | No match | Use `com/example/Service` |
+| `classBeingRedefined==null` | Initial class load | Normal condition, not an error |
+| Transformer returns `null` and behavior is unchanged | `null` means no transform | Return well-formed new bytes if you intend to modify |
+| `isRetransformClassesSupported()==false` | Manifest did not request it, or JVM denied it | Check `Can-Retransform-Classes` and runtime |
+| `UnmodifiableClassException` | Specific class is not modifiable | Check `isModifiableClass`, do not force |
+| `UnsupportedOperationException` on retransformation | Capability/transform type unsupported | Do not retry infinitely; report limitation |
+| `VerifyError` or `ClassFormatError` | Invalid bytecode/stack maps | Use Class-File API/standard library and test |
+| `LinkageError` after transformation | Classloader/module/definition mismatch | Separate loaders/modules and avoid structural changes |
+| Startup hangs | Transformer performs I/O or recursion | Filter first; remove synchronous exporters |
+| No retransform callback even though load callback ran | `addTransformer` lacked `canRetransform=true` | Register with proper flag; ensure manifest/runtime allow |
+| Target result stays `ORIGINAL` in Example 2 | Target loaded before transformer or wrong method filter | Check JAR/class loading order and names |
+| `NoClassDefFoundError: java/lang/classfile/...` | Running Java 24 example on an older JDK | Use JDK 24+ or a compatible bytecode library |
+| JAR missing `Agent-Class` on attach | Dynamic manifest entry missing | Only load if runtime permissions and policy allow |
+| Dynamic agent loading warning | JEP 451/HotSpot policy | Prefer startup `-javaagent`; check runtime docs |
+| `InaccessibleObjectException` | Module has not opened package needed for reflection | Check public APIs and grant minimal scope; never open indiscriminately |
+| `getObjectSize` returns different number in CI | Different layout/architecture/JDK | Assert positivity or treat as approximate |
+| Behavior remains instrumented after `removeTransformer` | Class bytes were transformed earlier | Roll back with tested class retransform/redefine or restart |
+| Missing traces/metrics | Transformer present without hooks/exporter | Design pipeline and implement runtime hooks |
+| Logs leak request tokens | Telemetry payload not redacted | Data minimization + redaction policy |
+| JFR has events but OTel traces are missing | Two signal systems with different contracts | Configure JFR/profiler and tracing separately |
+| App slows down after deploy | Instrumenting too many hot paths | Sampling/exclusions/performance profiling, rollback |
+| Agent JAR from unknown source | Supply-chain risk | Do not run; verify provenance |
 
-### Test bằng cách chạy không có agent
+### Testing by running without the agent
 
 ~~~bash
 java -cp observe-agent.jar ObservedApp
 ~~~
 
-Đây **không phải** test của bài vì `ObservedApp` gọi trực tiếp `ObserveAgent.started()/requestRetransform` và giả định premain đã cấp Instrumentation. Trong một ứng dụng production, thư viện business logic không nên **bắt buộc** agent luôn có mặt như demo này. Bài cố tình cho app gọi helper để hiển thị trạng thái; với production, giữ ứng dụng chạy bình thường khi agent không được cài bằng API telemetry no-op/fallback rõ ràng.
+This is **not** a valid test for this lesson because `ObservedApp` directly calls `ObserveAgent.started()/requestRetransform` and assumes `premain` supplied `Instrumentation`. In a production application, business-logic libraries should not **require** an agent to always be present as in this demo. The lesson intentionally has the app call helpers to display status; in production, keep the application running normally when the agent is absent by using clear no-op/fallback telemetry APIs.
 
-## 17. Bảng kiểm thử cho agent hiện đại
+## 17. Test checklist for modern agents
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| `-javaagent` JAR manifest có Premain-Class | JVM gọi premain trước main |
-| Thiếu Premain-Class khi startup | JVM abort/ báo manifest error |
-| Truyền `=demo` option | premain nhận chuỗi demo |
-| Agent không có classloader dependencies thiếu | Startup success |
-| Class target nạp sau transformer | Callback thấy đúng className |
-| Class name có package | Dùng slash internal form |
-| ClassLoader khác nhau cùng binary name | Filter không nhầm identity |
-| Class loaded trước transformer | Không tự có load callback sau đó |
-| Transformer trả null | Application behavior không đổi |
-| Transformer trả valid byte[] | Application dùng class bytes đã đổi |
-| ClassFile API Java24+ | Biên dịch/chạy được trên JDK24+, không JDK17 |
-| Transformer match method descriptor | Không đổi nhầm overload |
-| Transformer thay `ORIGINAL` → `INSTRUMENTED` | Output thay thật, một class được chỉnh |
-| `Can-Retransform-Classes` + runtime supported | isRetransformClassesSupported true |
-| Retransform một class modifiable | capable transformer callback có classBeingRedefined |
-| Retransform class không modifiable | Fail/không cố đổi |
-| Basic observation-only after retransform | Target method vẫn trả DONE |
-| removeTransformer | Gỡ đăng ký, có thể còn in-flight callbacks |
-| Snapshot getAllLoadedClasses | Có target Class, nhưng không phải lịch sử |
-| getObjectSize(target)>0 | Shallow estimate, không assert exact byte count |
-| Agent JAR có dependencies | Classloader/module resolution đúng |
-| Named module target | Agent module/readability/opens đúng |
-| Multiple agents | Xác định transformer order và kết quả composition |
-| Bad transformed bytes | Detected by JVM verification/linkage |
-| Callback recursively triggers itself | Có guard/exclusion, không deadlock |
-| Agent startup with export backend down | App vẫn đạt policy fail-open theo thiết kế |
-| Bytecode transformer on JDK new class version | Hỗ trợ/cảnh báo rõ; không silently corrupt |
-| Java 21+ dynamic attach | Chính sách cảnh báo/opt-in theo runtime |
-| Unauthorized dynamic attach | Không được phép, event được audit |
-| Trace context across threads | Parent/span propagation đúng |
-| Sensitive method args | Redacted, không gửi secrets |
-| Metrics dimensions | Bounded cardinality |
-| Agent memory/CPU overhead | Trong SLO budget |
-| Agent removal/rollback | Xác định cần restart hay untransform |
-| ClassLoader unload/redeploy | Cache không giữ references vô hạn |
-| Container custom JRE missing java.instrument | Báo runtime module issue |
-| OpenTelemetry agent version upgrade | Test regression JDK/framework/telemetry exporter |
-| JFR complement | Kiểm events riêng với agent traces |
+| `-javaagent` JAR manifest has `Premain-Class` | JVM invokes `premain` before `main` |
+| Missing `Premain-Class` at startup | JVM aborts / reports manifest error |
+| Passing `=demo` option | `premain` receives string `"demo"` |
+| Agent has no missing classloader dependencies | Startup succeeds |
+| Target class loaded after transformer | Callback sees exact `className` |
+| Class name has a package | Uses slash-separated internal form |
+| Different `ClassLoader`s with same binary name | Filter does not confuse identities |
+| Class loaded before transformer | Does not receive a retroactive load callback |
+| Transformer returns `null` | Application behavior unchanged |
+| Transformer returns valid `byte[]` | Application uses modified class bytes |
+| Java 24+ ClassFile API | Compiles/runs on JDK 24+, not JDK 17 |
+| Transformer matches method descriptor | Does not mistakenly transform overloads |
+| Transformer changes `ORIGINAL` → `INSTRUMENTED` | Output actually changes; one class modified |
+| `Can-Retransform-Classes` + runtime supported | `isRetransformClassesSupported` is `true` |
+| Retransform a modifiable class | Capable transformer callback receives `classBeingRedefined` |
+| Retransform an unmodifiable class | Fails / does not attempt to modify |
+| Basic observation-only after retransform | Target method still returns `DONE` |
+| `removeTransformer` | Unregisters; in-flight callbacks may still occur |
+| Snapshot `getAllLoadedClasses` | Contains target `Class`, but is not a history |
+| `getObjectSize(target) > 0` | Shallow estimate; do not assert exact byte count |
+| Agent JAR with dependencies | Classloader/module resolution is correct |
+| Named module target | Agent module/readability/opens are correct |
+| Multiple agents | Transformer order and composition results verified |
+| Invalid transformed bytes | Detected by JVM verification/linkage |
+| Callback recursively triggers itself | Guard/exclusion prevents deadlock |
+| Agent startup with export backend down | App still satisfies fail-open policy by design |
+| Bytecode transformer on newer JDK class version | Supported or warns clearly; does not silently corrupt |
+| Java 21+ dynamic attach | Warning/opt-in policy per runtime |
+| Unauthorized dynamic attach | Disallowed; event audited |
+| Trace context across threads | Parent/span propagation works properly |
+| Sensitive method args | Redacted; secrets not transmitted |
+| Metric dimensions | Bounded cardinality |
+| Agent memory/CPU overhead | Within SLO budget |
+| Agent removal/rollback | Clear whether restart or untransform is needed |
+| ClassLoader unload/redeploy | Caches do not hold references indefinitely |
+| Container custom JRE missing `java.instrument` | Reports runtime module issue |
+| OpenTelemetry agent version upgrade | Regression-tested across JDK/framework/telemetry exporter |
+| JFR complement | Events verified separately from agent traces |
 
-## 18. Những nhầm lẫn phổ biến
+## 18. Common misconceptions
 
-| Nhầm lẫn | Giải thích chính xác |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “Agent là thư viện đặt vào classpath.” | Cần entrypoint + manifest và cơ chế `-javaagent`/attach |
-| “premain chạy sau application main.” | Startup premain chạy trước main |
-| “premain nhìn được mọi class JVM lúc class-load.” | Một số classes đã loaded trước premain |
-| “Agent có thể new Instrumentation.” | Interface do JVM cung cấp qua entrypoint |
-| “ClassFileTransformer callback là mỗi method call.” | Nó được gọi ở class definition/redefine/retransform |
-| “Return null nghĩa JVM bỏ class.” | Null là không thay classfile |
-| “Sửa trực tiếp byte[] classfileBuffer là đúng.” | Không mutate input; tạo byte[] mới |
-| “getAllLoadedClasses là event stream.” | Đây là snapshot tại thời điểm gọi |
-| “getObjectSize là retained heap size.” | Chỉ shallow estimate, implementation-dependent |
-| “isModifiableClass true nghĩa mọi thay đổi đều hợp lệ.” | Vẫn có structural/bytecode restrictions |
-| “retransform tự thêm bất kỳ fields/methods mới.” | JVM hạn chế structural changes |
-| “removeTransformer khôi phục bytecode gốc.” | Không tự undo transformations đã áp |
-| “Can-Retransform-Classes chỉ là metadata trang trí.” | Nó tham gia cấp capability thực |
-| “Can-Redefine-Classes luôn cần cho mọi agent.” | Chỉ xin khi cần redefine |
-| “JEP 451 cấm hoàn toàn mọi -javaagent.” | JEP nhắm nạp động; startup -javaagent là cơ chế rõ ràng |
-| “Dynamic agent loading luôn được bật.” | Còn tùy JDK/version/flag/permissions |
-| “SNI/module/loader không liên quan instrumentation.” | Module và classloader quyết định identity/access |
-| “Agent trong unnamed module mở mọi package private.” | Không; JPMS access constraints vẫn áp |
-| “Java 17 có java.lang.classfile API ổn định.” | API chuẩn từ Java 24 (JEP 484) |
-| “Có output transformed class nghĩa production-safe.” | Ví dụ thay hành vi; cần correctness/perf testing |
-| “OTel agent và JFR là cùng một hệ thống.” | Một bên auto-instrument traces, bên kia JVM event recording |
-| “Java agent export tracing tự động nhờ Instrumentation.” | Phải có hooks/SDK/exporter/context |
-| “Có JAR agent là được phép nạp vào bất kỳ JVM.” | Quyền quản lý, integrity/security policy bắt buộc |
-| “Transformer blocking I/O không ảnh hưởng application.” | Class loading/startup có thể bị chậm hoặc deadlock |
-| “Agent static cache ClassLoader không nguy hiểm.” | Có thể ngăn class unloading, gây memory leak |
-| “Method latency bằng thời gian transform callback.” | Callback đo class definition, không phải invocation |
-| “Không có exception là bytecode chắc chắn đúng.” | Phải kiểm outputs, bytecode validation và integration behavior |
+| "An agent is a library placed on the classpath." | Needs an entry point + manifest and `-javaagent`/attach mechanism |
+| "`premain` runs after application `main`." | Startup `premain` runs before `main` |
+| "`premain` sees every JVM class at class-load time." | Some classes are already loaded before `premain` |
+| "An agent can `new Instrumentation()`." | Interface supplied by the JVM via entry point |
+| "`ClassFileTransformer` callback runs on every method call." | It runs on class definition/redefine/retransform |
+| "Returning `null` tells the JVM to drop the class." | `null` means leave the classfile unchanged |
+| "Modifying `byte[] classfileBuffer` directly is right." | Do not mutate input; create a new `byte[]` |
+| "`getAllLoadedClasses` is an event stream." | It is a point-in-time snapshot when called |
+| "`getObjectSize` is retained heap size." | Shallow estimate only, implementation-dependent |
+| "`isModifiableClass` `true` means any change is valid." | Structural/bytecode restrictions still apply |
+| "`retransform` can freely add any new fields/methods." | The JVM restricts structural changes |
+| "`removeTransformer` restores original bytecode." | Does not automatically undo applied transformations |
+| "`Can-Retransform-Classes` is purely decorative metadata." | It participates in granting the actual capability |
+| "`Can-Redefine-Classes` is always required for every agent." | Only request when redefine is needed |
+| "JEP 451 bans all `-javaagent` usage." | The JEP targets dynamic loading; startup `-javaagent` is explicit |
+| "Dynamic agent loading is always enabled." | Depends on JDK/version/flags/permissions |
+| "SNI/modules/loaders are unrelated to instrumentation." | Modules and classloaders determine identity and access |
+| "An agent in the unnamed module opens every private package." | No; JPMS access constraints still apply |
+| "Java 17 has the stable `java.lang.classfile` API." | Standard API since Java 24 (JEP 484) |
+| "Seeing transformed class output means production-safe." | Example changes behavior; correctness/perf testing is required |
+| "OTel agent and JFR are the same system." | One auto-instruments traces; the other records JVM events |
+| "A Java agent exports tracing automatically via `Instrumentation`." | Requires hooks/SDK/exporter/context |
+| "Having an agent JAR grants permission to load it into any JVM." | Management privileges and integrity/security policies are mandatory |
+| "Blocking I/O in a transformer doesn't affect the app." | Class loading/startup can slow down or deadlock |
+| "An agent static cache of `ClassLoader` is harmless." | Can prevent class unloading and cause memory leaks |
+| "Method latency equals transform callback duration." | Callback measures class definition, not method invocation |
+| "No exception means the bytecode is definitely right." | Must verify outputs, bytecode validation, and integration behavior |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Java agent là gì? — Code JVM tải qua cơ chế agent để quan sát/biến đổi classes.
-2. API tiêu chuẩn? — `java.lang.instrument` trong `java.instrument`.
-3. Ai truyền Instrumentation instance? — JVM, qua premain/agentmain.
-4. Cách khởi động rõ ràng cho production? — `-javaagent:path/to/agent.jar` với JAR đáng tin.
-5. Manifest startup cần gì? — `Premain-Class`.
-6. Agent load sau startup cần gì? — `Agent-Class` và agentmain, runtime policy cho phép.
-7. Premain chạy khi nào? — Trước application main.
-8. Tất cả classes có chắc loaded sau premain? — Không.
-9. addTransformer nhận gì? — `ClassFileTransformer` callback.
-10. Callback có thể chạy trên nhiều threads không? — Có.
-11. className có dấu chấm hay slash? — Internal name với slash.
-12. classBeingRedefined null khi nào? — Class definition mới.
-13. return null nghĩa gì? — Không thay bytes.
-14. Có nên mutate classfileBuffer không? — Không.
-15. isRetransformClassesSupported phụ thuộc gì? — Manifest capability và JVM.
-16. isModifiableClass có đảm bảo mọi transform thành công? — Không.
-17. retransformClasses làm gì? — Yêu cầu chạy lại transformation cho class loaded.
-18. redefineClasses khác gì? — Cung cấp ClassDefinition với bytes mới.
-19. Vì sao có structural restrictions? — JVM phải giữ compatible class/runtime state.
-20. Active frame có thể tiếp tục chạy old bytecode không? — Có.
-21. removeTransformer có tự rollback bytes không? — Không.
-22. getObjectSize đo gì? — Shallow approximation, không phải retained heap.
-23. getAllLoadedClasses trả gì? — Snapshot Class[] hiện loaded.
-24. addTransformer(..., false) khác true? — False không tham gia rerun capable transformer khi retransform.
-25. Agent Java 17 demo có đổi behavior không? — Không, callback return null.
-26. Vì sao vẫn thấy retransform callback? — Cả manifest/runtime đều cho capability và target modifiable.
-27. Example Java 24 cần API mới nào? — `java.lang.classfile`.
-28. Class-File API ổn định từ JDK nào? — 24.
-29. Java24 demo biến literal gì? — `ORIGINAL` thành `INSTRUMENTED`.
-30. Nó có là phương pháp auto-observability production tốt không? — Không, chỉ chứng minh transformation thật.
-31. JEP 451 liên quan gì? — Dynamic agent loading warnings và chuyển sang integrity-by-default.
-32. JEP 451 có cấm startup javaagent không? — Không theo phạm vi mô tả.
-33. Agent có thể bypass modules tùy tiện không? — Không; chỉ mở có chủ đích với quyền và review.
-34. Vì sao cần exclude exporter? — Tránh telemetry recursion.
-35. Có nên xuất HTTP trong transform callback? — Không.
-36. Agent đếm class loads có đếm request? — Không.
-37. Khi nào chọn JFR thay agent? — Profile JVM events mà không cần sửa method bytecode.
-38. Khi nào chọn MXBean? — Đọc trạng thái/counters JVM/application.
-39. Khi nào chọn OpenTelemetry Java agent? — Auto-instrument thư viện/traces theo docs.
-40. Kiểm performance agent bằng gì? — So latency, CPU, GC, startup và allocations với/không agent.
-41. Production agent JAR phải được bảo vệ thế nào? — Pin version/checksum, least privilege, review supply chain.
-42. Nếu telemetry backend không sẵn sàng? — Bounded buffer/retries/fail-open theo SLO và policy.
-43. Nếu agent lỗi trong premain? — JVM có thể không khởi động; rollout/canary trước.
-44. Nếu classloader redeploy liên tục? — Tránh strong caches giữ ClassLoader/Class forever.
-45. Nếu phải tắt agent nhanh? — Thường gỡ startup flag và restart theo deployment, kiểm side effects.
-46. Khi cần mở module private? — Đánh giá quyền và mở phạm vi tối thiểu.
-47. Có nên copy stack trace chứa PII vào logs? — Không nếu không được redact.
-48. Có thể dùng dynamic attach vào JVM không thuộc quyền quản lý? — Không.
-49. Vì sao kiểm callback loaded class với target list? — Phân biệt load event và loaded snapshot.
-50. Khi build agent Java24 cho JVM17 có chạy được không? — Không; bytecode/API yêu cầu JVM24+.
+1. What is a Java agent? — Code loaded by the JVM via the agent mechanism to observe/transform classes.
+2. What is the standard API? — `java.lang.instrument` in `java.instrument`.
+3. Who supplies the `Instrumentation` instance? — The JVM, via `premain`/`agentmain`.
+4. What is the explicit startup approach for production? — `-javaagent:path/to/agent.jar` with a trusted JAR.
+5. What does a startup manifest require? — `Premain-Class`.
+6. What does an agent loaded after startup require? — `Agent-Class` and `agentmain`, when runtime policy permits.
+7. When does `premain` run? — Before application `main`.
+8. Are all classes guaranteed to load after `premain`? — No.
+9. What does `addTransformer` take? — A `ClassFileTransformer` callback.
+10. Can callbacks run on multiple threads? — Yes.
+11. Does `className` use dots or slashes? — Internal name with slashes.
+12. When is `classBeingRedefined` `null`? — On a new class definition.
+13. What does returning `null` mean? — Do not modify bytes.
+14. Should `classfileBuffer` be mutated? — No.
+15. What does `isRetransformClassesSupported` depend on? — Manifest capability and the JVM.
+16. Does `isModifiableClass` guarantee every transform will succeed? — No.
+17. What does `retransformClasses` do? — Requests re-running transformation for already-loaded classes.
+18. How does `redefineClasses` differ? — Supplies a `ClassDefinition` with new bytes.
+19. Why do structural restrictions exist? — The JVM must maintain compatible class/runtime state.
+20. Can an active frame continue executing old bytecode? — Yes.
+21. Does `removeTransformer` automatically roll back bytes? — No.
+22. What does `getObjectSize` measure? — Shallow approximation, not retained heap.
+23. What does `getAllLoadedClasses` return? — Snapshot `Class[]` currently loaded.
+24. How does `addTransformer(..., false)` differ from `true`? — `false` does not participate in re-running capable transformers on retransform.
+25. Does the Java 17 demo agent change behavior? — No, the callback returns `null`.
+26. Why is a retransform callback still observed? — Both manifest and runtime grant capability and the target is modifiable.
+27. Which new API does the Java 24 example need? — `java.lang.classfile`.
+28. Since which JDK is the Class-File API stable? — 24.
+29. Which literal does the Java 24 demo transform? — `ORIGINAL` to `INSTRUMENTED`.
+30. Is that a good production auto-observability approach? — No, it only proves real transformation.
+31. What is JEP 451 about? — Warnings on dynamic agent loading and moving toward integrity-by-default.
+32. Does JEP 451 prohibit startup `-javaagent`? — Not within its described scope.
+33. Can an agent bypass modules arbitrarily? — No; only open intentionally with authorization and review.
+34. Why must exporters be excluded? — To avoid telemetry recursion.
+35. Should you export over HTTP inside a `transform` callback? — No.
+36. Does an agent counting class loads count requests? — No.
+37. When choose JFR over an agent? — To profile JVM events without modifying method bytecode.
+38. When choose MXBeans? — To read JVM/application state and counters.
+39. When choose the OpenTelemetry Java agent? — To auto-instrument libraries/traces per docs.
+40. How do you verify agent performance? — Compare latency, CPU, GC, startup, and allocations with/without the agent.
+41. How must a production agent JAR be protected? — Pin versions/checksums, least privilege, supply-chain review.
+42. What if the telemetry backend is unavailable? — Bounded buffers/retries/fail-open per SLO and policy.
+43. What if an agent fails in `premain`? — The JVM may fail to start; roll out on canary first.
+44. What if classloaders redeploy continuously? — Avoid strong caches retaining `ClassLoader`/`Class` forever.
+45. How do you disable an agent quickly? — Usually remove the startup flag and restart per deployment, checking side effects.
+46. When private module access is needed? — Evaluate privileges and open the minimal scope.
+47. Should stack traces containing PII be copied into logs? — Not without redaction.
+48. Can dynamic attach be used on a JVM you do not manage? — No.
+49. Why compare loaded-class callbacks with a target list? — To distinguish load events from a loaded snapshot.
+50. If an agent is built for Java 24, can it run on JVM 17? — No; bytecode/API requires JVM 24+.
 
-## 20. Nguồn chính thức và còn hiện hành
+## 20. Current official sources
 
 - [Java SE 25 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html): agent entrypoints, JAR manifest, startup/dynamic loading, module/classloader behavior.
-- [Java SE 25 — Instrumentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformer registration, retransform/redefine capabilities, getObjectSize, loaded classes và redefineModule.
-- [Java SE 25 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback 6 tham số, transformer chain, return null/new bytes và retransform semantics.
-- [Java SE 25 — ClassDefinition](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): thay bytes qua redefineClasses.
-- [Java SE 25 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): lỗi khi class không thể đổi.
+- [Java SE 25 — Instrumentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): transformer registration, retransform/redefine capabilities, `getObjectSize`, loaded classes, and `redefineModule`.
+- [Java SE 25 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): 6-parameter callback, transformer chain, returning `null`/new bytes, and retransform semantics.
+- [Java SE 25 — ClassDefinition](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): replacing bytes via `redefineClasses`.
+- [Java SE 25 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): error when a class cannot be modified.
 - [Java SE 25 — ClassFile](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html): Class-File API parse/transform/build bytes.
 - [Java SE 25 — ClassTransform](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassTransform.html): `transformingMethodBodies`.
-- [Java SE 25 — CodeTransform](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/CodeTransform.html): transformation của code elements.
-- [Java SE 25 — LoadConstantInstruction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/instruction/ConstantInstruction.LoadConstantInstruction.html): mô hình `ldc` constant instruction.
-- [OpenJDK — JEP 484 Class-File API](https://openjdk.org/jeps/484): Class-File API được hoàn thiện ở JDK 24.
-- [OpenJDK — JEP 451 Dynamic Agent Loading](https://openjdk.org/jeps/451): chuẩn bị integrity-by-default và cảnh báo dynamic attach.
-- [Oracle Java SE 25 — Java Flight Recorder API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): JVM runtime events và custom JFR events.
-- [OpenTelemetry — Java Instrumentation Ecosystem](https://opentelemetry.io/docs/languages/java/instrumentation/): manual vs automatic instrumentation và context propagation.
-- [OpenTelemetry — Zero-code Java Agent](https://opentelemetry.io/docs/zero-code/java/agent/): Java agent hiện hành cho nhiều thư viện/framework.
-- [OpenTelemetry — Java Agent Getting Started](https://opentelemetry.io/docs/zero-code/java/agent/getting-started/): `-javaagent` và cấu hình service/exporter, supported libraries.
+- [Java SE 25 — CodeTransform](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/CodeTransform.html): transformation of code elements.
+- [Java SE 25 — LoadConstantInstruction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/instruction/ConstantInstruction.LoadConstantInstruction.html): model of `ldc` constant instructions.
+- [OpenJDK — JEP 484 Class-File API](https://openjdk.org/jeps/484): Class-File API finalized in JDK 24.
+- [OpenJDK — JEP 451 Dynamic Agent Loading](https://openjdk.org/jeps/451): preparing integrity-by-default and dynamic attach warnings.
+- [Oracle Java SE 25 — Java Flight Recorder API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): JVM runtime events and custom JFR events.
+- [OpenTelemetry — Java Instrumentation Ecosystem](https://opentelemetry.io/docs/languages/java/instrumentation/): manual vs. automatic instrumentation and context propagation.
+- [OpenTelemetry — Zero-code Java Agent](https://opentelemetry.io/docs/zero-code/java/agent/): current Java agent for many libraries/frameworks.
+- [OpenTelemetry — Java Agent Getting Started](https://opentelemetry.io/docs/zero-code/java/agent/getting-started/): `-javaagent` and service/exporter configuration, supported libraries.
 
-**Kết luận:** Agent Java hiện đại dùng `-javaagent` + `Premain-Class` để JVM gọi `premain(String, Instrumentation)` **trước application main**. `Instrumentation` có thể đăng ký `ClassFileTransformer`, quan sát class loading, xin `retransformClasses`/`redefineClasses` khi được phép, nhưng phải kiểm capabilities và hạn chế cấu trúc. **Return null** từ transformer nghĩa là chỉ quan sát, còn **return well-formed new byte[]** mới thực sự thay class. Từ Java 24, **Class-File API** chuẩn là lựa chọn có kiểu khi muốn tự viết bytecode transform. Đối với production, ưu tiên agent/SDK quan sát đã được kiểm chứng, startup có chủ đích, redaction, bounded telemetry pipeline, kiểm overhead và bảo mật JAR; không dựa vào dynamic attach không kiểm soát hoặc coi công cụ observability là cách vượt policy JVM.
+**Conclusion:** Modern Java agents use `-javaagent` + `Premain-Class` so the JVM calls `premain(String, Instrumentation)` **before application `main`**. `Instrumentation` can register `ClassFileTransformer`s, observe class loading, and request `retransformClasses`/`redefineClasses` when permitted, but must check capabilities and structural restrictions. **Returning `null`** from a transformer means observation only, whereas **returning a well-formed new `byte[]`** actually replaces the class. Starting with Java 24, the standard **Class-File API** is the typed option when writing custom bytecode transforms. For production, prefer proven observability agents/SDKs, intentional startup configuration, redaction, bounded telemetry pipelines, overhead measurement, and JAR security; do not rely on uncontrolled dynamic attach or treat observability tools as a way to bypass JVM policy.

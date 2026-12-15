@@ -1,26 +1,26 @@
-# Đọc log GC để đánh giá độ trễ, tốc độ cấp phát và áp lực heap
+# Reading GC Logs to Evaluate Latency, Allocation Rate, and Heap Pressure
 
-## 1. Mục tiêu: đọc log để hiểu ứng dụng đang chịu áp lực gì
+## 1. Goal: Read Logs to Understand What Pressure the Application Faces
 
-**Generational Shenandoah** là chế độ thu gom rác theo thế hệ của Shenandoah GC, được hoàn thiện trong **JDK 25 qua JEP 521**. Nó tận dụng giả thuyết rằng phần lớn object có vòng đời ngắn: thu gom Young thường xuyên hơn và xử lý Old ít thường xuyên hơn, trong khi vẫn giữ phần lớn công việc GC chạy đồng thời với ứng dụng.
+**Generational Shenandoah** is the generational garbage collection mode of Shenandoah GC, finalized in **JDK 25 via JEP 521**. It leverages the hypothesis that most objects have short lifetimes: collecting Young more frequently and processing Old less frequently, while keeping most GC work concurrent with the application.
 
-Trong module **JAVA_VERSION_JAVA25**, bài này hướng dẫn đọc log để trả lời ba câu hỏi vận hành:
+In the **JAVA_VERSION_JAVA25** module, this lesson guides reading logs to answer three operational questions:
 
-1. **Độ trễ:** thời gian ứng dụng thực sự bị dừng vì GC là bao nhiêu? Có độ trễ do pacing hoặc concurrent work mà pause log không thể hiện không?
-2. **Tốc độ cấp phát:** ứng dụng tạo object nhanh đến mức nào? Collector có theo kịp tốc độ đó không?
-3. **Áp lực heap:** Young/Old còn đủ vùng trống để hấp thụ cấp phát và di chuyển object không? Live set có tăng dần hay heap chỉ đang dao động theo tải?
+1. **Latency:** How long is the application actually paused due to GC? Is there latency caused by pacing or concurrent work that pause logs do not show?
+2. **Allocation rate:** How fast is the application creating objects? Is the collector keeping up with that rate?
+3. **Heap pressure:** Do Young/Old still have enough free regions to absorb allocations and object relocation? Is the live set growing steadily or is the heap merely fluctuating with load?
 
-Một dòng log riêng lẻ hiếm khi đủ để kết luận. Hãy đọc theo chuỗi thời gian, kết hợp log GC với latency/throughput của ứng dụng, allocation metrics và giới hạn CPU/memory của môi trường.
+A single log line is rarely enough to draw a conclusion. Read across time series, combining GC logs with application latency/throughput, allocation metrics, and the environment's CPU/memory limits.
 
-**Phạm vi Java 25 cần nhớ:**
+**Java 25 scope to remember:**
 
-- JEP 521 đưa Generational Shenandoah thành tính năng **final** trong JDK 25; không cần tùy chọn preview hoặc mở khóa experimental VM options để bật chế độ này.
-- Generational mode **chưa phải mặc định** trong JDK 25. Cần chỉ định tùy chọn ShenandoahGCMode là generational; chế độ mặc định vẫn là single-generation SATB.
-- Chỉ một số bản phân phối JDK có Shenandoah. Hãy xác minh đúng runtime/vendor trước khi dùng; không suy ra mọi bản JDK đều có collector này.
+- JEP 521 makes Generational Shenandoah a **final** feature in JDK 25; no preview options or experimental VM option unlocks are needed to enable this mode.
+- Generational mode is **not yet the default** in JDK 25. You must specify the `ShenandoahGCMode` option as `generational`; the default mode remains single-generation SATB.
+- Only certain JDK distributions include Shenandoah. Verify the exact runtime/vendor before using it; do not assume every JDK includes this collector.
 
-## 2. Bật Generational Shenandoah và ghi log bằng Unified Logging
+## 2. Enabling Generational Shenandoah and Logging with Unified Logging
 
-Ví dụ chạy ứng dụng JAR trên HotSpot JDK 25:
+Example running a JAR application on HotSpot JDK 25:
 
 ```bash
 java \
@@ -32,39 +32,39 @@ java \
   -jar app.jar
 ```
 
-Ý nghĩa các tùy chọn:
+Option meanings:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| -XX:+UseShenandoahGC | Chọn Shenandoah GC |
-| -XX:ShenandoahGCMode=generational | Bật Young/Old generations trong JDK 25 |
-| -Xms4g -Xmx4g | Đặt heap khởi đầu và giới hạn heap tối đa bằng nhau trong ví dụ để giảm biến động do co/giãn heap |
-| -Xlog:gc*=info | Ghi sự kiện GC, các pha, heap và thông tin liên quan |
-| -Xlog:gc+ergo=debug | Ghi quyết định heuristic và lý do kích hoạt chu kỳ |
-| -Xlog:gc+stats=info | Ghi thống kê chu kỳ, phase timing, evacuation và allocation pacing |
-| filecount=5,filesize=20M | Xoay vòng log, tránh file tăng không giới hạn |
+| -XX:+UseShenandoahGC | Selects Shenandoah GC |
+| -XX:ShenandoahGCMode=generational | Enables Young/Old generations in JDK 25 |
+| -Xms4g -Xmx4g | Sets initial heap and maximum heap limit equal in the example to reduce variance from heap shrinking/expanding |
+| -Xlog:gc*=info | Records GC events, phases, heap, and related info |
+| -Xlog:gc+ergo=debug | Records heuristic decisions and cycle trigger reasons |
+| -Xlog:gc+stats=info | Records cycle statistics, phase timings, evacuation, and allocation pacing |
+| filecount=5,filesize=20M | Rotates logs, preventing unbounded file growth |
 
--Xms bằng -Xmx là một cấu hình thử nghiệm dễ so sánh, không phải quy tắc bắt buộc cho mọi production workload. Nếu cần tối ưu footprint hoặc môi trường container có giới hạn bộ nhớ, hãy benchmark các cấu hình heap khác nhau.
+Setting `-Xms` equal to `-Xmx` is an experimental setup for easier comparison, not a mandatory rule for every production workload. If optimizing footprint or running in memory-constrained container environments, benchmark different heap configurations.
 
-### Xác minh runtime có hỗ trợ Shenandoah
+### Verifying Runtime Supports Shenandoah
 
-Chạy:
+Run:
 
 ```bash
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xlog:gc -version
 ```
 
-Trong log khởi động, kiểm tra JVM xác nhận đang dùng Shenandoah. Nếu báo tùy chọn không hợp lệ hoặc collector không khả dụng, hãy kiểm tra vendor/build JDK và platform. Không thêm tùy chọn experimental cũ chỉ để làm lệnh chạy được trên một JDK không hỗ trợ chế độ final.
+In the startup log, check that the JVM confirms Shenandoah is in use. If it reports an invalid option or unavailable collector, inspect the JDK vendor/build and platform. Do not add old experimental options just to make a command run on a JDK that does not support the final mode.
 
-## 3. Nhận diện các phần của một dòng log
+## 3. Identifying the Parts of a Log Line
 
-Unified Logging của HotSpot có cấu trúc chung:
+HotSpot Unified Logging follows a general structure:
 
 ```text
-[uptime][level][tags] nội dung thông báo
+[uptime][level][tags] message content
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 [12.345s][info][gc,start] GC(42) Pause Init Mark
@@ -72,69 +72,69 @@ Ví dụ minh họa:
 [12.347s][info][gc] GC(42) Concurrent marking ...
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| 12.345s | Thời gian từ khi JVM khởi động |
-| info | Mức log |
-| gc,start, gc,phases, gc,heap | Nhóm tag cho biết loại thông tin |
-| GC(42) | ID của chu kỳ/sự kiện GC |
-| Pause ... | Pha dừng ứng dụng (stop-the-world) |
-| Concurrent ... | Pha collector chạy đồng thời với application threads |
+| 12.345s | Time since JVM startup |
+| info | Log level |
+| gc,start, gc,phases, gc,heap | Tag group indicating information category |
+| GC(42) | ID of the GC cycle/event |
+| Pause ... | Stop-the-world phase pausing the application |
+| Concurrent ... | Phase where the collector runs concurrently with application threads |
 
-Các tên phase và chi tiết format có thể thay đổi giữa các JDK build. Khi đọc log, ưu tiên ý nghĩa của phase và thời lượng thực tế thay vì phụ thuộc regex vào một chuỗi cố định.
+Phase names and formatting details can change across JDK builds. When reading logs, prioritize phase meaning and actual durations rather than relying on regex against a fixed string.
 
-**Quy tắc đầu tiên:** phân biệt thời gian **Pause** với thời gian **Concurrent**. Tổng thời gian một chu kỳ có thể dài hàng chục hoặc hàng trăm mili giây, nhưng application threads chỉ bị dừng ở các pause tương ứng. Các pha concurrent vẫn tiêu thụ CPU, băng thông bộ nhớ và có thể ảnh hưởng throughput/latency.
+**First rule:** distinguish **Pause** duration from **Concurrent** duration. Total cycle duration can span tens or hundreds of milliseconds, while application threads are only stopped during their respective pauses. Concurrent phases still consume CPU and memory bandwidth and can affect throughput/latency.
 
-## 4. Generational Shenandoah tổ chức chu kỳ Young và Old ra sao?
+## 4. How Generational Shenandoah Organizes Young and Old Cycles
 
-Generational mode chia heap thành **Young generation** và **Old generation**:
+Generational mode divides the heap into **Young generation** and **Old generation**:
 
-- Object mới được cấp phát chủ yếu vào Young.
-- Object sống sót qua các chu kỳ có thể được promotion sang Old.
-- Young collection tập trung thu gom object mới, thường xuyên hơn.
-- Old collection xử lý object sống lâu và có thể chạy song song với các chu kỳ Young.
-- Có những thao tác toàn heap hoặc Full GC khi cần.
+- New objects are allocated primarily into Young.
+- Objects surviving cycles can be promoted to Old.
+- Young collections focus on reclaiming new objects, running more frequently.
+- Old collections process long-lived objects and can run alongside Young cycles.
+- Whole-heap operations or Full GCs occur when needed.
 
 ```mermaid
 flowchart TD
-    A["Object mới được cấp phát"] --> B["Young generation"]
-    B --> C{"Object còn sống sau GC?"}
-    C -->|"Không"| D["Thu hồi vùng nhớ"]
-    C -->|"Có"| E["Survive / aging"]
-    E --> F["Promotion sang Old"]
+    A["New object allocated"] --> B["Young generation"]
+    B --> C{"Object still alive after GC?"}
+    C -->|"No"| D["Reclaim memory"]
+    C -->|"Yes"| E["Survive / aging"]
+    E --> F["Promote to Old"]
     F --> G["Old generation"]
-    G --> H["Old collection khi cần"]
-    H --> I["Thu hồi object chết lâu năm"]
+    G --> H["Old collection when needed"]
+    H --> I["Reclaim long-lived dead objects"]
 ```
 
-Khi đọc log:
+When reading logs:
 
-- Nhiều Young cycles là hành vi bình thường nếu ứng dụng tạo nhiều object ngắn hạn.
-- Old collection ít hơn Young collection là điều thường thấy, nhưng cần xem Old usage có được kiểm soát không.
-- Young cycle có thể preempt old marking để xử lý yêu cầu Young. Một thông báo như Preempting old generation mark to allow Young GC tự nó không có nghĩa GC lỗi.
-- Nếu Old usage tăng liên tục, old marking thường xuyên bị ngắt và cuối cùng xuất hiện allocation failure/degenerated/full GC, cần điều tra khả năng collector không theo kịp live-set growth hoặc allocation pressure.
+- Many Young cycles are normal behavior if the application creates many short-lived objects.
+- Fewer Old collections than Young collections is expected, but verify whether Old usage stays under control.
+- A Young cycle can preempt old marking to handle Young demand. A message like `Preempting old generation mark to allow Young GC` by itself does not mean a GC failure.
+- If Old usage grows continuously, old marking is frequently interrupted, and allocation failures/degenerated/full GCs eventually appear, investigate whether the collector is failing to keep up with live-set growth or allocation pressure.
 
-Không áp dụng cách diễn giải log của G1 nguyên xi cho Shenandoah. Shenandoah có phase, generation và heuristic riêng.
+Do not apply G1 log interpretation verbatim to Shenandoah. Shenandoah has its own phases, generations, and heuristics.
 
-## 5. Đọc pause time để đánh giá độ trễ do GC
+## 5. Reading Pause Times to Evaluate GC-Induced Latency
 
-Các pause thường gặp trong chu kỳ Shenandoah gồm:
+Common pauses in a Shenandoah cycle include:
 
 - Pause Init Mark
 - Pause Final Mark
 - Pause Init Update Refs
 - Pause Final Update Refs
-- Các pause Degenerated hoặc Full GC khi collector phải chuyển sang đường xử lý dừng ứng dụng.
+- Degenerated or Full GC pauses when the collector must fall back to a stop-the-world path.
 
-Đây là các điểm application threads có thể bị dừng. Để đánh giá latency:
+These are the points where application threads can be stopped. To evaluate latency:
 
-1. Tính tổng thời gian các pause trong cửa sổ quan sát.
-2. Xem pause count và phân bố duration, đặc biệt p95/p99/max.
-3. Tìm pause bất thường trùng với spike của request latency.
-4. Xác định pause đến từ phase nào và generation nào.
-5. So sánh với cùng workload ở các lần chạy khác.
+1. Sum total pause duration within the observation window.
+2. Check pause count and duration distribution, especially p95/p99/max.
+3. Find abnormal pauses coinciding with request latency spikes.
+4. Identify which phase and which generation produced the pause.
+5. Compare against the same workload across other runs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Pause Init Mark        0.8 ms
@@ -142,59 +142,59 @@ Pause Final Mark       1.4 ms
 Pause Init Update Refs 0.1 ms
 Pause Final Update Refs 0.5 ms
 
-Tổng pause trong chu kỳ: 2.8 ms
+Total pause in cycle: 2.8 ms
 ```
 
-Các giá trị chỉ là ví dụ, không phải cam kết của Shenandoah.
+These values are examples only, not Shenandoah guarantees.
 
-**Không dùng pause time làm đại diện cho toàn bộ request latency.** Request có thể chậm do pacing, CPU contention, network, lock, scheduler hoặc concurrent GC work ngay cả khi các pause rất ngắn.
+**Do not use pause time as a proxy for overall request latency.** Requests can be delayed by pacing, CPU contention, network, locks, scheduler, or concurrent GC work even when pauses are very short.
 
-### Pause time không phải service p99
+### Pause Time Is Not Service p99
 
-| Số liệu | Trả lời câu hỏi |
+| Metric | Question Answered |
 |---|---|
-| GC pause p99 | 99% pause GC ngắn hơn hoặc bằng bao nhiêu |
-| Request latency p99 | 99% request hoàn thành trong bao lâu |
-| GC concurrent cycle duration | Collector cần bao lâu để hoàn thành công việc nền |
-| End-to-end latency | Người dùng thực sự chờ bao lâu |
+| GC pause p99 | 99% of GC pauses are shorter than or equal to what duration |
+| Request latency p99 | 99% of requests complete within how long |
+| GC concurrent cycle duration | How long the collector needs to finish background work |
+| End-to-end latency | How long the user actually waits |
 
-Cần đặt các biểu đồ cùng trục thời gian hoặc tương quan bằng uptime/timestamp. Không so sánh pause p99 với request p99 như thể chúng là cùng một metric.
+Align charts on the same time axis or correlate using uptime/timestamps. Do not compare pause p99 with request p99 as if they were the same metric.
 
-## 6. Concurrent phase dài có luôn là vấn đề không?
+## 6. Is a Long Concurrent Phase Always a Problem?
 
-Shenandoah thực hiện phần lớn marking, evacuation và update references đồng thời với ứng dụng. Vì vậy một chu kỳ có thể kéo dài khá lâu mà pause vẫn thấp.
+Shenandoah performs most marking, evacuation, and reference updates concurrently with the application. Therefore, a cycle can span a relatively long duration while pauses remain low.
 
-Các phase cần quan sát:
+Phases to observe:
 
-| Phase | Công việc | Dấu hiệu cần chú ý |
+| Phase | Work | Signs to Watch |
 |---|---|---|
-| Concurrent marking | Tìm object còn sống | Kéo dài khi live set lớn hoặc object graph phức tạp |
-| Concurrent evacuation | Di chuyển object sống ra khỏi collection set | Tốn CPU/băng thông; có thể cạnh tranh với application |
-| Concurrent update references | Sửa reference trỏ tới vị trí object mới | Phụ thuộc số object/reference cần xử lý |
-| Concurrent cleanup | Thu hồi region đã trống | Ít pause nhưng cần theo dõi tiến độ thu hồi |
+| Concurrent marking | Finds live objects | Lengthens when live set is large or object graph is complex |
+| Concurrent evacuation | Moves live objects out of the collection set | Consumes CPU/bandwidth; can compete with application |
+| Concurrent update references | Updates references pointing to new object locations | Depends on number of objects/references to process |
+| Concurrent cleanup | Reclaims emptied regions | Minimal pauses, but monitor reclamation progress |
 
-Một concurrent phase dài không tự động đồng nghĩa với lỗi. Hãy xem thêm:
+A long concurrent phase does not automatically indicate an error. Also check:
 
-- Phase có hoàn thành trước khi free space cạn không?
-- GC cycles có chạy liên tiếp gần như không có khoảng nghỉ không?
-- Allocation pacing có tăng không?
-- Degenerated/Full GC có xuất hiện không?
-- Throughput của ứng dụng có giảm khi concurrent work tăng không?
+- Does the phase finish before free space runs out?
+- Are GC cycles running back-to-back with virtually no idle gap?
+- Is allocation pacing increasing?
+- Do Degenerated/Full GCs appear?
+- Does application throughput drop as concurrent work increases?
 
-Nếu collector hoàn thành công việc nền đúng hạn và latency của ứng dụng vẫn đạt SLO, một chu kỳ concurrent dài có thể chấp nhận được.
+If the collector completes background work on time and application latency still meets SLOs, a long concurrent cycle can be acceptable.
 
-## 7. Đọc heap occupancy: used, committed và maximum
+## 7. Reading Heap Occupancy: Used, Committed, and Maximum
 
-Khi đọc log heap, cần phân biệt:
+When reading heap logs, distinguish:
 
-- **Used:** dung lượng đang được sử dụng bởi object/region.
-- **Committed:** dung lượng heap đã được JVM commit và có thể dùng.
-- **Maximum (Xmx):** giới hạn heap tối đa.
-- **Free:** phần dung lượng còn có thể cấp phát trong phạm vi heap/region hiện tại.
+- **Used:** capacity currently occupied by objects/regions.
+- **Committed:** heap capacity the JVM has committed and can use.
+- **Maximum (Xmx):** maximum heap limit.
+- **Free:** remaining capacity available for allocation within the current heap/regions.
 
-Không đồng nhất committed với used hoặc Xmx. Heap có thể còn nhiều vùng đã commit nhưng đang trống; ngược lại, used cao không nhất thiết là memory leak.
+Do not equate committed with used or Xmx. The heap may have many committed regions that are currently empty; conversely, high used does not necessarily mean a memory leak.
 
-### Ví dụ đọc before/after
+### Example Reading Before/After
 
 ```text
 Heap before GC: 3.2 GB
@@ -203,96 +203,96 @@ Committed:      4.0 GB
 Maximum:        4.0 GB
 ```
 
-Diễn giải: tại thời điểm được ghi, khoảng 1.1 GB usage đã được giải phóng hoặc trở thành vùng có thể tái sử dụng theo cách collector báo cáo. Khoảng 2.1 GB còn lại có thể là live data và các khoản usage/waste mà collector tính vào heap. Đây chưa phải bằng chứng leak.
+Interpretation: at the recorded point, roughly 1.1 GB of usage was freed or became reusable capacity as reported by the collector. The remaining 2.1 GB may consist of live data and usage/waste accounted for in the heap by the collector. This is not yet proof of a leak.
 
-**Lưu ý với Shenandoah:** heap usage có thể tăng trong concurrent marking/evacuation vì application vẫn tiếp tục cấp phát. So sánh before/after ở các mốc khác nhau phải xét cả công việc GC đang chạy và allocation diễn ra trong cùng khoảng thời gian.
+**Note for Shenandoah:** heap usage can grow during concurrent marking/evacuation because the application continues allocating. Comparing before/after across different points must account for both ongoing GC work and allocations happening within that same interval.
 
-## 8. Đánh giá áp lực Young và Old riêng biệt
+## 8. Evaluating Young and Old Pressure Separately
 
-Generational mode cho phép nhìn hai phần heap theo vòng đời object:
+Generational mode lets you examine the two parts of the heap by object lifecycle:
 
-### Young generation
+### Young Generation
 
-Theo dõi:
+Monitor:
 
-- Tần suất Young collection.
-- Young usage trước/sau collection.
-- Số object sống sót và promotion.
-- Khoảng thời gian giữa các Young cycles.
-- Tình trạng free space và pacing khi workload tăng.
+- Young collection frequency.
+- Young usage before/after collection.
+- Surviving object count and promotion.
+- Interval between Young cycles.
+- Free space status and pacing as workload grows.
 
-Nếu Young collection diễn ra dày nhưng phần lớn object được thu hồi, đó có thể là ứng dụng có allocation rate cao nhưng object lifetime ngắn. Điều này không tự động là xấu; cần xem pacing và throughput.
+If Young collections happen frequently yet most objects are reclaimed, the application likely has a high allocation rate with short object lifetimes. This is not automatically bad; check pacing and throughput.
 
-### Old generation
+### Old Generation
 
-Theo dõi:
+Monitor:
 
-- Old usage sau các old marking/collection.
-- Xu hướng Old live data qua nhiều chu kỳ.
-- Số lần old cycle bị preempt/cancel.
-- Promotion từ Young sang Old.
-- Allocation failure hoặc Full GC liên quan đến thiếu chỗ cho promotion/evacuation.
+- Old usage after old marking/collections.
+- Old live data trend across multiple cycles.
+- Number of old cycles preempted/cancelled.
+- Promotion from Young to Old.
+- Allocation failures or Full GCs tied to insufficient space for promotion/evacuation.
 
-Một Old generation tăng dần qua nhiều chu kỳ có thể do cache, session, queue hoặc dữ liệu nghiệp vụ được giữ lâu hơn. Hãy so sánh sau các chu kỳ old hoàn tất, không chỉ đọc một snapshot giữa lúc concurrent marking.
+An Old generation growing steadily over many cycles can result from caches, sessions, queues, or business data held longer. Compare after completed old cycles rather than reading a single snapshot mid-concurrent marking.
 
-## 9. Tốc độ cấp phát: đo gross allocation, không suy từ heap delta
+## 9. Allocation Rate: Measure Gross Allocation, Do Not Infer from Heap Delta
 
-**Allocation rate** là lượng object bytes ứng dụng cấp phát trong một đơn vị thời gian, thường biểu diễn bằng MB/s hoặc GB/s.
+**Allocation rate** is the volume of object bytes an application allocates per unit of time, typically expressed in MB/s or GB/s.
 
-Công thức:
+Formula:
 
 \[
 \text{Allocation rate} =
-\frac{\text{Bytes allocated trong khoảng đo}}
-{\text{Thời lượng khoảng đo}}
+\frac{\text{Bytes allocated in measurement window}}
+{\text{Duration of measurement window}}
 \]
 
-Ví dụ giả định: ứng dụng cấp phát 1.5 GB trong 30 giây:
+Hypothetical example: the application allocates 1.5 GB in 30 seconds:
 
 \[
 1.5 \text{ GB} / 30 \text{ s} = 51.2 \text{ MB/s}
 \]
 
-(Theo cách quy đổi 1 GB = 1024 MB.)
+(Using the conversion 1 GB = 1024 MB.)
 
-### Vì sao không thể lấy heap delta làm allocation rate chính xác?
+### Why Cannot Heap Delta Serve as Exact Allocation Rate?
 
-Giả sử heap usage tăng từ 1.8 GB lên 2.2 GB trong 10 giây. Chênh lệch ròng là 0.4 GB, nhưng trong 10 giây đó:
+Suppose heap usage increases from 1.8 GB to 2.2 GB over 10 seconds. The net difference is 0.4 GB, yet during those 10 seconds:
 
-- Application có thể cấp phát 2 GB object.
-- GC có thể đồng thời thu hồi 1.6 GB object.
-- Heap usage ròng chỉ tăng 0.4 GB.
+- The application might allocate 2 GB of objects.
+- GC might concurrently reclaim 1.6 GB of objects.
+- Net heap usage rises by only 0.4 GB.
 
-Do đó:
+Therefore:
 
 \[
 \text{Gross allocation} \ne \text{Heap usage}_{t2} - \text{Heap usage}_{t1}
 \]
 
-GC log giúp nhận biết collector phải làm việc thường xuyên đến đâu và pacing có xuất hiện không. Để đo gross allocation rate chính xác hơn, hãy bổ sung allocation counters/metrics của runtime hoặc instrumentation phù hợp; JFR allocation sampling hữu ích để tìm class cấp phát nhiều nhưng là dữ liệu sampling, không phải bộ đếm byte tuyệt đối.
+GC logs show how frequently the collector must work and whether pacing appears. To measure gross allocation rate more accurately, add runtime allocation counters/metrics or appropriate instrumentation; JFR allocation sampling is useful for finding top-allocating classes, but it is sampled data rather than an absolute byte counter.
 
-### Cách dùng GC log để đánh giá gián tiếp
+### Using GC Logs Indirectly
 
-- Young cycles xuất hiện dày hơn khi traffic tăng: có thể allocation pressure đang tăng.
-- Young usage tăng nhanh giữa hai lần thu gom: có thể Young đang được lấp nhanh.
-- Pacing delay xuất hiện/tăng: mutator allocation đang tiến gần hoặc vượt tốc độ collector có thể xử lý.
-- Old usage tăng sau nhiều chu kỳ: cần xem promotion và live-set growth.
-- Degenerated/full GC tăng: có thể heap slack không đủ để hấp thụ allocation trong lúc concurrent GC chạy.
+- Young cycles occur more densely as traffic rises: allocation pressure may be increasing.
+- Young usage climbs rapidly between two collections: Young may be filling quickly.
+- Pacing delays appear/increase: mutator allocation is approaching or exceeding collector capacity.
+- Old usage grows across many cycles: inspect promotion and live-set growth.
+- Degenerated/full GCs increase: heap slack may be insufficient to absorb allocations while concurrent GC runs.
 
-Không kết luận allocation rate chỉ từ số lượng GC cycles; heuristic và free space cũng ảnh hưởng thời điểm kích hoạt.
+Do not deduce allocation rate solely from GC cycle count; heuristics and free space also influence trigger timing.
 
-## 10. Pacing: độ trễ có thể bị ẩn khỏi pause log
+## 10. Pacing: Latency That Can Hide from Pause Logs
 
-Shenandoah có **allocation pacing** để điều tiết các thread cấp phát khi GC cần thêm thời gian hoàn thành công việc. Nếu collector thấy application đang tiêu thụ free space nhanh hơn tiến độ thu gom, pacer có thể làm chậm các allocation threads.
+Shenandoah features **allocation pacing** to throttle allocating threads when GC needs extra time to complete work. If the collector sees the application consuming free space faster than collection progress, the pacer can slow down allocation threads.
 
-Điểm quan trọng:
+Key points:
 
-- Pacing tác động lên từng thread cấp phát.
-- Thời gian bị pacing không nhất thiết xuất hiện như một stop-the-world pause.
-- Pacing có thể làm tăng request latency và end-to-end latency dù GC pause vẫn rất thấp.
-- gc+stats có thể cung cấp thống kê pacing, gồm maximum pacing delay và histogram độ trễ thực tế tùy JDK build.
+- Pacing affects individual allocating threads.
+- Time spent paced does not necessarily appear as a stop-the-world pause.
+- Pacing can raise request latency and end-to-end latency even while GC pauses remain very low.
+- `gc+stats` can provide pacing statistics, including maximum pacing delay and an actual delay histogram depending on the JDK build.
 
-Ví dụ minh họa thống kê:
+Illustrative statistics example:
 
 ```text
 ALLOCATION PACING:
@@ -306,96 +306,96 @@ From -       To          Count
 8 ms        16 ms         1733
 ```
 
-Các giá trị trên là ví dụ minh họa cách đọc histogram, không phải kết quả của ứng dụng cụ thể.
+These values are illustrative examples of how to read a histogram, not results from a specific application.
 
-Nếu histogram có nhiều mẫu ở các bucket lớn, hãy kiểm tra:
+If the histogram has many samples in larger buckets, check:
 
-- Allocation rate có tăng đột biến không?
-- Concurrent GC có chạy back-to-back không?
-- Heap có đủ free space để hấp thụ allocation trong khi collector làm việc không?
-- Live set có quá lớn khiến marking/evacuation kéo dài không?
-- Request latency có tăng đúng trong khoảng pacing xảy ra không?
+- Did the allocation rate spike suddenly?
+- Is concurrent GC running back-to-back?
+- Does the heap have enough free space to absorb allocations while the collector works?
+- Is the live set large enough to prolong marking/evacuation?
+- Does request latency rise during the exact window pacing occurs?
 
-**Không tăng ShenandoahPacingMaxDelay chỉ để làm giảm số Degenerated GC.** Tăng delay có thể khiến allocation threads bị chờ lâu hơn và chuyển latency từ STW pause sang mutator path. Hãy đo end-to-end latency trước khi thay đổi.
+**Do not increase `ShenandoahPacingMaxDelay` solely to reduce Degenerated GC counts.** Increasing the delay can make allocation threads wait longer, shifting latency from STW pauses onto the mutator path. Measure end-to-end latency before changing it.
 
-## 11. Degenerated GC và Full GC là dấu hiệu áp lực nghiêm trọng
+## 11. Degenerated GC and Full GC Are Signs of Severe Pressure
 
-Shenandoah có các mức suy giảm khi collector không theo kịp application allocation:
+Shenandoah has degradation levels when the collector cannot keep pace with application allocation:
 
-1. **Pacing:** điều tiết thread cấp phát để tạo thời gian cho GC.
-2. **Degenerated GC:** nếu allocation failure xảy ra, collector có thể phải hoàn tất phần công việc còn lại trong một pha dừng ứng dụng.
-3. **Full GC:** khi các bước trước không giải phóng đủ vùng nhớ, JVM có thể phải chạy Full GC để thu hồi/compact toàn heap.
+1. **Pacing:** throttles allocating threads to buy time for GC.
+2. **Degenerated GC:** if an allocation failure occurs, the collector may have to finish remaining work in a stop-the-world pause.
+3. **Full GC:** when prior steps fail to free enough memory, the JVM may have to run a Full GC to collect/compact the entire heap.
 
-Trong Generational Shenandoah, Young/Old degenerated cycles có thể nâng cấp lên Full GC; Full GC có thể được kích hoạt trực tiếp bởi yêu cầu GC tường minh hoặc bởi điều kiện cấp phát thất bại.
+In Generational Shenandoah, Young/Old degenerated cycles can escalate to Full GC; Full GC can also be triggered directly by explicit GC requests or allocation failure conditions.
 
-Bảng đánh giá:
+Evaluation table:
 
-| Quan sát | Ý nghĩa có thể có | Hành động điều tra |
+| Observation | Possible Meaning | Investigation Action |
 |---|---|---|
-| Không có Degenerated/Full GC | Collector đang xử lý được workload trong cửa sổ quan sát | Tiếp tục theo dõi SLO và pacing |
-| Degenerated GC lẻ tẻ khi có allocation spike | Collector bị vượt trong một khoảng ngắn | Đối chiếu spike, heap slack và allocation rate |
-| Degenerated GC lặp lại | Concurrent cycle thường không hoàn thành kịp | Kiểm tra live set, allocation pressure, CPU cạnh tranh |
-| Full GC do allocation failure | Áp lực heap nghiêm trọng hoặc collector không kịp giải phóng vùng nhớ | Xem old/young usage, promotion, heap sizing và object retention |
-| Full GC lặp lại | Có thể sắp cạn heap hoặc giữ live data quá lớn | Kiểm tra memory leak/retention, workload và cấu hình heap |
+| No Degenerated/Full GC | Collector handles the workload in the observed window | Continue monitoring SLOs and pacing |
+| Isolated Degenerated GC during an allocation spike | Collector was briefly outpaced | Correlate spike, heap slack, and allocation rate |
+| Repeated Degenerated GCs | Concurrent cycles routinely fail to finish in time | Inspect live set, allocation pressure, CPU contention |
+| Full GC due to allocation failure | Severe heap pressure or collector unable to free memory quickly enough | Inspect old/young usage, promotion, heap sizing, and object retention |
+| Repeated Full GCs | May be running out of heap or holding excessive live data | Check memory leaks/retention, workload, and heap config |
 
-Không xem một Degenerated GC đơn lẻ là bằng chứng memory leak. Cần kết hợp tần suất, nguyên nhân, heap usage sau GC và xu hướng qua nhiều cửa sổ.
+Do not treat a single Degenerated GC as proof of a memory leak. Combine frequency, cause, post-GC heap usage, and trends across multiple windows.
 
-## 12. Đọc heuristic log để hiểu vì sao GC bắt đầu
+## 12. Reading Heuristic Logs to Understand Why GC Started
 
-gc+ergo giúp thấy quyết định heuristic: vì sao Young/Old cycle được yêu cầu, vì sao một old cycle bị preempt hoặc tại sao collector chọn đường xử lý khác.
+`gc+ergo` reveals heuristic decisions: why a Young/Old cycle was requested, why an old cycle was preempted, or why the collector chose a different path.
 
-Một số thông điệp có thể gặp:
+Some messages you may encounter:
 
-- Start GC cycle (Young) hoặc thông điệp tương đương: bắt đầu chu kỳ Young.
-- Thông báo bắt đầu Old cycle: collector chuyển sang xử lý old-generation marking/collection.
-- Preempting old generation mark to allow Young GC: ưu tiên Young collection; tự nó không phải lỗi.
-- Preparation for old generation cycle was cancelled: bước chuẩn bị Old bị dừng để xử lý yêu cầu khác.
-- Thông báo allocation failure/degenerated/full: collector đã chuyển sang mức xử lý khẩn cấp hơn.
+- `Start GC cycle (Young)` or equivalent message: starts a Young cycle.
+- Old cycle start message: collector switches to processing old-generation marking/collection.
+- `Preempting old generation mark to allow Young GC`: prioritizes Young collection; not an error on its own.
+- `Preparation for old generation cycle was cancelled`: Old preparation stopped to handle another request.
+- Allocation failure/degenerated/full messages: collector escalated to a more urgent level.
 
-Hãy đọc thông điệp theo GC ID, timestamp/uptime và các phase cùng chu kỳ. Không dựa vào một dòng Preempting để kết luận Old generation bị lỗi; cần xem Old usage có tiếp tục tăng và collector có quay lại hoàn tất old work hay không.
+Read messages by GC ID, timestamp/uptime, and phases within the same cycle. Do not rely on a single `Preempting` line to conclude the Old generation is broken; check whether Old usage keeps climbing and whether the collector returns to finish old work.
 
-## 13. Tương quan GC log với latency và throughput của ứng dụng
+## 13. Correlating GC Logs with Application Latency and Throughput
 
-GC log không biết request nào đang chậm. Muốn kết luận GC ảnh hưởng tới người dùng, cần kết hợp:
+GC logs do not know which request is slow. To conclude that GC affects users, combine:
 
 - Request latency p50/p95/p99.
-- Throughput/requests per second.
-- Error rate và timeout.
-- CPU utilization và CPU throttling của container.
-- GC pause timeline, concurrent phase, pacing histogram.
-- Heap used/committed và Young/Old usage.
+- Throughput / requests per second.
+- Error rate and timeouts.
+- Container CPU utilization and CPU throttling.
+- GC pause timeline, concurrent phases, pacing histogram.
+- Heap used/committed and Young/Old usage.
 
-### Quy trình tương quan
+### Correlation Procedure
 
-1. Dùng cùng mốc thời gian (timestamp hoặc uptime) cho GC log và application metrics.
-2. Tìm cửa sổ request p99 tăng.
-3. Xem có pause GC trùng thời điểm không.
-4. Nếu pause thấp, kiểm tra pacing và concurrent GC CPU.
-5. Nếu không có dấu hiệu GC, xem CPU quota, scheduler, network, database, lock và application queue.
-6. Lặp lại với cùng workload để kiểm tra tính tái lập.
+1. Use the same time reference (wall-clock timestamp or uptime) for GC logs and application metrics.
+2. Locate windows where request p99 rises.
+3. Check whether GC pauses coincide with that timestamp.
+4. If pauses are low, check pacing and concurrent GC CPU.
+5. If there are no GC signs, check CPU quota, scheduler, network, database, locks, and application queues.
+6. Repeat with the same workload to verify reproducibility.
 
-Ví dụ: p99 tăng từ 80 ms lên 500 ms trong khi GC pause lớn nhất chỉ 2 ms. Nếu cùng thời điểm gc+stats ghi nhận pacing delay lớn, có thể allocation threads bị điều tiết. Nếu không có pacing, cần tìm nguyên nhân khác; không nên đổ lỗi cho GC chỉ vì log có nhiều chu kỳ concurrent.
+Example: p99 rises from 80 ms to 500 ms while the largest GC pause is only 2 ms. If `gc+stats` simultaneously records large pacing delays, allocation threads may be getting throttled. If there is no pacing, look elsewhere; do not blame GC merely because logs show many concurrent cycles.
 
-## 14. Tốc độ cấp phát và áp lực heap: một ma trận chẩn đoán
+## 14. Allocation Rate and Heap Pressure: A Diagnostic Matrix
 
-| Allocation rate | Live set / Old usage | Pacing / GC signals | Cách diễn giải |
+| Allocation Rate | Live Set / Old Usage | Pacing / GC Signals | Interpretation |
 |---|---|---|---|
-| Cao | Thấp, ổn định | Ít pacing, không degenerated | Nhiều object ngắn hạn; collector có thể đang xử lý tốt |
-| Cao | Tăng dần | Pacing tăng | Cấp phát cao và dữ liệu sống tăng; cần tìm allocation hot spots và retention |
-| Cao | Cao, ổn định | Concurrent cycles liên tục | Collector phải làm việc liên tục để duy trì free space |
-| Vừa phải | Cao, tăng qua nhiều old cycles | Old collection khó thu hồi | Có thể có object retention/cache/session tăng |
-| Đột biến | Chưa tăng đáng kể | Pacing spike, một degenerated cycle | Allocation burst có thể vượt free-space slack tạm thời |
-| Cao | Rất cao | Degenerated/Full GC lặp lại | Collector không theo kịp; kiểm tra heap sizing, live set và allocation pressure |
+| High | Low, stable | Little pacing, no degenerated | Many short-lived objects; collector likely handling well |
+| High | Gradually increasing | Pacing increasing | High allocation and rising live data; look for allocation hot spots and retention |
+| High | High, stable | Back-to-back concurrent cycles | Collector works continuously to maintain free space |
+| Moderate | High, rising across old cycles | Old collections struggle to reclaim | Possible growing object retention/cache/session |
+| Spiking | Not yet notably rising | Pacing spike, one degenerated cycle | Allocation burst temporarily exceeded free-space slack |
+| High | Very high | Repeated Degenerated/Full GCs | Collector falling behind; inspect heap sizing, live set, and allocation pressure |
 
-Đây là ma trận gợi ý điều tra, không phải luật xác định nguyên nhân duy nhất. Một hệ thống có thể đồng thời có allocation spike, CPU quota thấp và live set lớn.
+This is an investigative guidance matrix, not a rule identifying a single cause. A system can simultaneously experience allocation spikes, low CPU quota, and a large live set.
 
-## 15. Thực hành: đọc một cửa sổ log và đưa ra kết luận có căn cứ
+## 15. Practice: Reading a Log Window and Drawing Well-Founded Conclusions
 
-### Bối cảnh
+### Context
 
-Ứng dụng API xử lý đơn hàng chạy trên JDK 25, heap tối đa 4 GB, bật Generational Shenandoah. Trong giờ cao điểm, request p99 tăng từ 90 ms lên 420 ms.
+An order-processing API application runs on JDK 25 with a 4 GB max heap and Generational Shenandoah enabled. During peak hours, request p99 rises from 90 ms to 420 ms.
 
-### Bước 1 — Thu log đủ chi tiết
+### Step 1 — Collect Sufficiently Detailed Logs
 
 ```bash
 java \
@@ -406,78 +406,78 @@ java \
   -jar orders-api.jar
 ```
 
-### Bước 2 — Lập timeline
+### Step 2 — Build a Timeline
 
-Với từng chu kỳ, ghi timestamp/uptime và GC ID, Young/Old/Global cycle, các pause và duration, concurrent phase duration, heap usage trước/sau, pacing histogram và Degenerated/Full GC cùng nguyên nhân.
+For each cycle, record timestamp/uptime and GC ID, Young/Old/Global cycle, pauses and durations, concurrent phase durations, heap usage before/after, pacing histogram, and Degenerated/Full GCs with their causes.
 
-### Bước 3 — Đối chiếu application metrics
+### Step 3 — Cross-Check Application Metrics
 
-Tạo bảng theo cùng cửa sổ 30 hoặc 60 giây:
+Create a table over the same 30- or 60-second windows:
 
-| Cửa sổ | Request p99 | Max GC pause | Pacing | Young/Old usage | Degenerated/Full |
+| Window | Request p99 | Max GC Pause | Pacing | Young/Old Usage | Degenerated/Full |
 |---|---:|---:|---|---|---|
-| Bình thường | 90 ms | 1.2 ms | Gần 0 | Ổn định | 0 / 0 |
-| Cao điểm | 420 ms | 1.8 ms | Bucket 8–16 ms tăng | Old tăng | 1 / 0 |
+| Normal | 90 ms | 1.2 ms | Near 0 | Stable | 0 / 0 |
+| Peak | 420 ms | 1.8 ms | 8–16 ms bucket rises | Old increases | 1 / 0 |
 
-Số liệu chỉ là giả định minh họa.
+Numbers are illustrative hypothetical data.
 
-### Bước 4 — Viết kết luận đúng mức
+### Step 4 — Write an Appropriately Scoped Conclusion
 
-Từ bảng giả định:
+From the hypothetical table:
 
-- GC pause không giải thích trực tiếp phần tăng 330 ms của request p99.
-- Pacing tăng cùng lúc, nên cần kiểm tra thời gian thread cấp phát bị điều tiết.
-- Old usage tăng, cần xem promotion và live data sau các old cycles.
-- Một Degenerated GC cho thấy có ít nhất một thời điểm collector gặp allocation pressure đáng kể.
-- Chưa đủ bằng chứng kết luận memory leak; cần theo dõi xu hướng Old usage qua nhiều chu kỳ và kiểm tra object retention.
+- GC pauses do not directly explain the 330 ms increase in request p99.
+- Pacing rises concurrently, so check how long allocating threads are throttled.
+- Old usage increases, requiring inspection of promotion and live data after old cycles.
+- One Degenerated GC shows the collector experienced significant allocation pressure at least once.
+- Evidence is not yet sufficient to conclude a memory leak; monitor Old usage trends across multiple cycles and inspect object retention.
 
-### Bước 5 — Thử nghiệm thay đổi có kiểm soát
+### Step 5 — Test Controlled Changes
 
-Thử từng thay đổi riêng biệt:
+Test each change individually:
 
-1. Giảm allocation hot spots ở tầng serialization/DTO nếu profile xác nhận.
-2. Kiểm tra cache/session/queue có giữ object lâu hơn dự kiến không.
-3. Đánh giá heap slack và CPU quota để concurrent GC có đủ tài nguyên hoàn thành.
-4. Chạy lại cùng workload, so sánh p99, pacing, old usage và số Degenerated/Full GC.
-5. Chỉ điều chỉnh JVM option khi log chỉ ra rõ heuristic/heap pressure cần xử lý.
+1. Reduce allocation hot spots in the serialization/DTO layer if profiling confirms them.
+2. Check whether caches/sessions/queues retain objects longer than expected.
+3. Evaluate heap slack and CPU quota so concurrent GC has enough resources to complete.
+4. Rerun the exact same workload and compare p99, pacing, old usage, and Degenerated/Full GC counts.
+5. Adjust JVM options only when logs clearly indicate heuristic/heap pressure that needs addressing.
 
-Không tăng heap, thay heuristic hoặc tăng pacing delay đồng thời rồi không thể xác định thay đổi nào tạo ra kết quả.
+Do not increase heap, change heuristics, and raise pacing delay simultaneously, or you will be unable to tell which change produced the outcome.
 
-## 16. Những ngộ nhận khi đọc log Shenandoah
+## 16. Misconceptions When Reading Shenandoah Logs
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Pause thấp nghĩa là GC không ảnh hưởng latency | Pacing và concurrent CPU contention vẫn có thể tăng latency |
-| Concurrent phase dài là application bị dừng | Concurrent phase chạy cùng application threads, nhưng vẫn tiêu thụ tài nguyên |
-| Heap usage tăng trong concurrent marking nghĩa là GC không thu gom | Application vẫn cấp phát trong lúc marking; cần đọc toàn bộ cycle |
-| Young GC nhiều là bất thường | Có thể bình thường với workload nhiều object ngắn hạn |
-| Old cycle bị preempt luôn là lỗi | Young GC có thể được ưu tiên; cần xem Old có được tiếp tục và thu gom sau đó không |
-| Heap used cao là memory leak | Cần xem live-set trend sau GC và object retention |
-| Heap delta bằng allocation rate | Đó là net change sau khi allocation và reclamation cùng diễn ra |
-| Không có Full GC nghĩa heap pressure thấp | Pacing/degenerated hoặc concurrent cycles liên tục vẫn có thể là áp lực |
-| Generational mode là mặc định của Java 25 | Trong JDK 25, phải bật tường minh bằng tùy chọn ShenandoahGCMode=generational |
-| Mọi JDK vendor đều có Shenandoah | Khả năng có collector phụ thuộc distribution/build |
+| Low pauses mean GC does not affect latency | Pacing and concurrent CPU contention can still raise latency |
+| Long concurrent phases mean the application is paused | Concurrent phases run alongside application threads, yet still consume resources |
+| Heap usage rising during concurrent marking means GC is not collecting | The application continues allocating during marking; read the full cycle |
+| Frequent Young GCs are abnormal | Can be normal for workloads with many short-lived objects |
+| A preempted Old cycle is always a bug | Young GC can take priority; verify whether Old resumes and reclaims afterward |
+| High heap used means a memory leak | Check post-GC live-set trends and object retention |
+| Heap delta equals allocation rate | That is net change while allocation and reclamation occur simultaneously |
+| No Full GC means heap pressure is low | Pacing/degenerated or continuous concurrent cycles can still reflect pressure |
+| Generational mode is Java 25's default | In JDK 25, it must be explicitly enabled via `ShenandoahGCMode=generational` |
+| Every JDK vendor includes Shenandoah | Collector availability depends on the distribution/build |
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- [ ] Xác nhận JDK 25 runtime/vendor có Shenandoah.
-- [ ] Bật UseShenandoahGC và ShenandoahGCMode=generational khi muốn dùng generational mode.
-- [ ] Hiểu JEP 521 là final trong JDK 25; không cần preview hoặc experimental VM options.
-- [ ] Không giả định generational mode là mặc định của JDK 25.
-- [ ] Dùng Unified Logging (-Xlog) để ghi GC, heuristic và stats.
-- [ ] Tách Pause khỏi Concurrent phase.
-- [ ] Theo dõi Young/Old usage, promotion và xu hướng live data.
-- [ ] Không suy gross allocation rate từ heap usage delta.
-- [ ] Dùng allocation counters/metrics hoặc JFR để đo gross allocation và tìm allocation hot spots.
-- [ ] Đọc gc+stats để xem phase timings, allocation pacing và histogram.
-- [ ] Theo dõi Degenerated GC, Full GC và allocation failure.
-- [ ] Tương quan GC timeline với request p95/p99, throughput và CPU throttling.
-- [ ] Không tăng pacing delay chỉ để làm pause/degenerate count trông thấp hơn.
-- [ ] Đo cùng workload trước/sau khi thay đổi heap hoặc JVM options.
-- [ ] Không dùng các flag GC logging legacy; ưu tiên Unified Logging.
-- [ ] Bảo vệ log theo chính sách vận hành và kiểm tra format khi nâng JDK/vendor build.
+- [ ] Confirm the JDK 25 runtime/vendor includes Shenandoah.
+- [ ] Enable `UseShenandoahGC` and `ShenandoahGCMode=generational` when generational mode is desired.
+- [ ] Understand JEP 521 is final in JDK 25; no preview or experimental VM options needed.
+- [ ] Do not assume generational mode is JDK 25's default.
+- [ ] Use Unified Logging (`-Xlog`) to record GC, heuristics, and stats.
+- [ ] Separate Pause phases from Concurrent phases.
+- [ ] Track Young/Old usage, promotion, and live data trends.
+- [ ] Do not infer gross allocation rate from heap usage delta.
+- [ ] Use allocation counters/metrics or JFR to measure gross allocation and locate allocation hot spots.
+- [ ] Read `gc+stats` to inspect phase timings, allocation pacing, and histograms.
+- [ ] Monitor Degenerated GC, Full GC, and allocation failures.
+- [ ] Correlate the GC timeline with request p95/p99, throughput, and CPU throttling.
+- [ ] Do not increase pacing delay merely to make pause/degenerate counts look lower.
+- [ ] Measure the same workload before/after changing heap or JVM options.
+- [ ] Do not use legacy GC logging flags; prefer Unified Logging.
+- [ ] Retain logs per operational policy and recheck formatting when upgrading JDK/vendor builds.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [JEP 521 — Generational Shenandoah (JDK 25)](https://openjdk.org/jeps/521)
 2. [OpenJDK Shenandoah — Performance Guidelines and Diagnostics](https://wiki.openjdk.org/display/shenandoah/Main)

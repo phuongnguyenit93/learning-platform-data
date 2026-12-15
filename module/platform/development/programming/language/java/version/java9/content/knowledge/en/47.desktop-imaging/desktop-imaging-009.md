@@ -1,68 +1,68 @@
-# Java 9+: `@BeanProperty`, `@JavaBean` và `@SwingContainer` cho metadata giao diện
+# Java 9+: `@BeanProperty`, `@JavaBean`, and `@SwingContainer` for UI Metadata
 
-## 1. Vì sao giao diện desktop cần metadata JavaBeans?
+## 1. Why Do Desktop UIs Need JavaBeans Metadata?
 
-Một thư viện thành phần giao diện có thể được dùng trong *GUI builder*, property inspector hoặc công cụ cấu hình. Những công cụ này cần biết: lớp/component mô tả gì, thuộc tính nào nên hiển thị trước, thuộc tính nào dành cho chuyên gia, giá trị nào là bắt buộc và nếu component nhận con thì các component con nên thêm vào đâu.
+A UI component library may be used inside a *GUI builder*, property inspector, or configuration tool. Such tools need to know: what a class/component represents, which property should appear first, which properties belong in advanced/expert mode, which values are required, and—if a component accepts children—where child components should be added.
 
-**JavaBeans Introspection** là cơ chế tiêu chuẩn của Java cho phép công cụ đọc thông tin của một lớp thông qua tên phương thức như `getTitle()`, `setTitle(...)`, `isEnabled()`, các sự kiện kiểu `add...Listener`/`remove...Listener` và đối tượng metadata `BeanInfo`. Từ **Java 9 (JEP 256)**, Java cung cấp ba annotation giúp gắn metadata trực tiếp trên mã nguồn lớp/phương thức để `Introspector` tạo `BeanInfo` tự động:
+**JavaBeans Introspection** is Java's standard mechanism allowing tools to inspect a class via method naming conventions like `getTitle()`, `setTitle(...)`, `isEnabled()`, event pairs like `add...Listener`/`remove...Listener`, and `BeanInfo` metadata objects. Since **Java 9 (JEP 256)**, Java provides three annotations for attaching metadata directly to class and method source code so `Introspector` can generate `BeanInfo` automatically:
 
-- `@JavaBean` — mô tả **toàn bộ bean**: chú thích lớp và thuộc tính/sự kiện mặc định.
-- `@BeanProperty` — mô tả **một thuộc tính** JavaBeans qua getter hoặc setter: mức ưu tiên, thuộc tính bound, mô tả, giá trị gợi ý...
-- `@SwingContainer` — mô tả **component Swing như một container trong công cụ thiết kế**, gồm khả năng nhận các component con và phương thức trả về container nhận con.
+- `@JavaBean` — describes the **whole bean**: class description and default property/event set.
+- `@BeanProperty` — describes **a single property** via its getter or setter: priority, bound flag, description, suggested values, etc.
+- `@SwingContainer` — describes a **Swing component as a container in design tools**, including whether it accepts child components and which method returns the child-holding container.
 
-**Phạm vi hiện hành:** cả ba annotation vẫn hiện diện trong module **`java.desktop`** của Java SE hiện nay, dùng được trên JDK 17+ và các JDK mới hơn. Đây là metadata cho JavaBeans/Swing và công cụ đọc `BeanInfo`; **không biến annotation thành cơ chế tự sinh UI, tự validate hoặc tự repaint**. Dùng chúng khi dự án thực sự có GUI builder, property editor, component library hoặc introspection runtime.
+**Current scope:** all three annotations remain present in the **`java.desktop`** module of current Java SE, working on JDK 17+ and newer JDKs. They provide metadata for JavaBeans/Swing and `BeanInfo` consumers; **they do not turn annotations into an automatic UI generator, auto-validator, or auto-repaint engine**. Use them when your project actually involves a GUI builder, property editor, component library, or runtime introspection.
 
-## 2. Ba annotation cùng làm gì và khác nhau thế nào?
+## 2. What Do the Three Annotations Do and How Do They Differ?
 
-| Annotation | Package | Gắn ở đâu? | Metadata tiêu biểu |
+| Annotation | Package | Where is it placed? | Typical metadata |
 |---|---|---|---|
 | `@JavaBean` | `java.beans` | **Class/interface type** — `@Target(TYPE)` | `description`, `defaultProperty`, `defaultEventSet` |
-| `@BeanProperty` | `java.beans` | **Method** — `@Target(METHOD)`, thường getter | `description`, `bound`, `expert`, `hidden`, `preferred`, `required`, `visualUpdate`, `enumerationValues` |
-| `@SwingContainer` | `javax.swing` | **Class/type** — `@Target(TYPE)` | `value` (có nên coi là container?), `delegate` (tên getter của container nhận con) |
+| `@BeanProperty` | `java.beans` | **Method** — `@Target(METHOD)`, usually getter | `description`, `bound`, `expert`, `hidden`, `preferred`, `required`, `visualUpdate`, `enumerationValues` |
+| `@SwingContainer` | `javax.swing` | **Class/type** — `@Target(TYPE)` | `value` (should it be treated as a container?), `delegate` (getter name for the child-accepting container) |
 
-Cả ba đều có **`@Retention(RUNTIME)`**, cho phép sử dụng trong lúc chạy thông qua JavaBeans introspection. `@JavaBean` và `@BeanProperty` còn có `@Documented`. Không cần thư viện ngoài: API thuộc JDK (module `java.desktop`).
+All three carry **`@Retention(RUNTIME)`**, enabling runtime inspection via JavaBeans introspection. `@JavaBean` and `@BeanProperty` also carry `@Documented`. No external library is needed: the APIs live in the JDK (`java.desktop` module).
 
-Các annotation được dùng khi `Introspector` **tự phân tích** bean. Theo Javadoc, nếu lớp có một **`BeanInfo` tự định nghĩa** khiến phân tích tự động bị bỏ qua, các annotation này không được dùng trong nhánh tương ứng. Vì vậy hãy kiểm tra kết quả `Introspector.getBeanInfo(...)` thực tế nếu một thư viện đã cung cấp `SomeComponentBeanInfo` riêng.
+The annotations are processed when `Introspector` **automatically analyzes** a bean. Per the Javadoc, if a class has a **custom `BeanInfo`** that bypasses automatic introspection, these annotations are ignored on that path. Always check actual `Introspector.getBeanInfo(...)` output if a library already ships a dedicated `SomeComponentBeanInfo`.
 
-## 3. `@JavaBean` — metadata ở cấp lớp
+## 3. `@JavaBean` — Class-Level Metadata
 
-Khai báo:
+Declaration:
 
 ~~~java
 import java.beans.JavaBean;
 
 @JavaBean(
-    description = "Thanh thông báo có nhãn và vùng chứa nội dung",
+    description = "Notification bar with label and content area",
     defaultProperty = "caption"
 )
 public class NoticePanel {
-    // Chỉ là khai báo minh họa; ví dụ đầy đủ ở phần 7.
+    // Illustrative declaration only; full example in section 7.
 }
 ~~~
 
-Ba thành phần của `@JavaBean`:
+Three elements of `@JavaBean`:
 
-| Thành phần | Mặc định | Ý nghĩa |
+| Element | Default | Meaning |
 |---|---|---|
-| `description` | `""` | Mô tả ngắn của bean, xuất hiện trong `BeanDescriptor.getShortDescription()`. |
-| `defaultProperty` | `""` | **Tên thuộc tính** được GUI builder ưu tiên khi chỉnh sửa. `Introspector` chuyển tên này thành `BeanInfo.getDefaultPropertyIndex()` trong mảng `PropertyDescriptor[]`. |
-| `defaultEventSet` | `""` | **Tên bộ sự kiện** mặc định, được chuyển thành `BeanInfo.getDefaultEventIndex()` trong mảng `EventSetDescriptor[]`. |
+| `description` | `""` | Short description of the bean, surfaced via `BeanDescriptor.getShortDescription()`. |
+| `defaultProperty` | `""` | **Property name** prioritized by GUI builders when editing. `Introspector` resolves this name to `BeanInfo.getDefaultPropertyIndex()` in `PropertyDescriptor[]`. |
+| `defaultEventSet` | `""` | Default **event set name**, resolved to `BeanInfo.getDefaultEventIndex()` in `EventSetDescriptor[]`. |
 
-Ví dụ bean có phương thức `getCaption()` và `setCaption(String)` thì tên property là **`caption`**, không phải `getCaption`. Do đó `defaultProperty = "caption"` mới khớp.
+For example, if a bean defines `getCaption()` and `setCaption(String)`, the property name is **`caption`**, not `getCaption`. Hence `defaultProperty = "caption"` matches.
 
-Đối với `defaultEventSet`, tên phải khớp một event set **thực sự được `Introspector` nhận diện**. Nếu không có thuộc tính/sự kiện tên đã khai báo, Javadoc cho phép `Introspector` tính chỉ số mặc định theo trạng thái hiện tại; trong công cụ tiêu thụ metadata, luôn **kiểm tra chỉ số có hợp lệ** trước khi dùng (thường `-1` nghĩa là không có mặc định). Không giả định annotation tự tạo ra thuộc tính hay sự kiện.
+For `defaultEventSet`, the name must match an event set **actually recognized by `Introspector`**. If no property or event matches the declared name, the Javadoc allows `Introspector` to compute the default index according to its current state; tools consuming metadata should always **check whether the index is valid** before indexing (typically `-1` means no default). Never assume the annotation generates properties or events on its own.
 
-**`@JavaBean` không bắt buộc có trên mọi JavaBean.** Một lớp có `getX`/`setX` đúng quy ước vẫn có thể được `Introspector` phát hiện mà không cần annotation. Annotation bổ sung metadata phục vụ hiển thị/thiết kế.
+**`@JavaBean` is not mandatory on every JavaBean.** A class following `getX`/`setX` conventions is still discovered by `Introspector` without the annotation. The annotation simply enriches display and design-time metadata.
 
-## 4. `@BeanProperty` — metadata của từng thuộc tính
+## 4. `@BeanProperty` — Per-Property Metadata
 
-JavaBeans xem các phương thức getter/setter theo quy ước là một *property*. Annotation `@BeanProperty` đặt trên **phương thức** cho phép bổ sung thông tin khi `Introspector` sinh `PropertyDescriptor`:
+JavaBeans treats conventional getter/setter methods as a *property*. Placing `@BeanProperty` on a **method** supplies extra metadata when `Introspector` builds `PropertyDescriptor`:
 
 ~~~java
 import java.beans.BeanProperty;
 
 @BeanProperty(
-    description = "Nội dung được hiển thị ở phần đầu",
+    description = "Text displayed in the header",
     preferred = true,
     bound = true,
     required = true,
@@ -73,39 +73,39 @@ public String getCaption() {
 }
 ~~~
 
-Có thể gắn annotation lên setter. **Khi cả getter và setter của cùng property đều có `@BeanProperty`, annotation trên getter được ưu tiên và thay thế annotation trên setter** theo Javadoc. Vì vậy, thông thường nên đặt tại getter để tránh metadata mâu thuẫn.
+You can place the annotation on the setter as well. **When both the getter and setter of the same property carry `@BeanProperty`, the annotation on the getter takes precedence and overrides the setter's annotation** per the Javadoc. Therefore, placing it on the getter is standard practice to avoid conflicting metadata.
 
-### 4.1. Các phần tử của `@BeanProperty`
+### 4.1. Elements of `@BeanProperty`
 
-| Phần tử | Mặc định | Tác động lên metadata |
+| Element | Default | Effect on metadata |
 |---|---|---|
-| `description` | `""` | Mô tả ngắn của `PropertyDescriptor`; đọc qua `getShortDescription()`. |
-| `bound` | `true` | Đánh dấu property là **bound** nếu bean có event set `propertyChange`; đọc qua `PropertyDescriptor.isBound()`. |
-| `expert` | `false` | Dành cho chế độ nâng cao của property editor; đọc qua `isExpert()`. |
-| `hidden` | `false` | Đánh dấu không nên hiển thị cho người dùng thông thường; đọc qua `isHidden()`. |
-| `preferred` | `false` | Đánh dấu property quan trọng nên được ưu tiên hiển thị; đọc qua `isPreferred()`. |
-| `required` | `false` | Gợi ý property bắt buộc; lưu dưới feature attribute `"required"`; đọc qua `getValue("required")`. |
-| `visualUpdate` | `false` | Metadata cho công cụ biết việc đổi property liên quan cập nhật hiển thị; đọc qua `getValue("visualUpdate")`. |
-| `enumerationValues` | mảng rỗng | Danh sách tên field `public static` để công cụ xây các giá trị có thể lựa chọn. |
+| `description` | `""` | Short description on `PropertyDescriptor`; read via `getShortDescription()`. |
+| `bound` | `true` | Marks the property as **bound** if the bean has a `propertyChange` event set; read via `PropertyDescriptor.isBound()`. |
+| `expert` | `false` | Intended for advanced mode in property editors; read via `isExpert()`. |
+| `hidden` | `false` | Marks the property as not intended for normal user display; read via `isHidden()`. |
+| `preferred` | `false` | Marks an important property for prioritized display; read via `isPreferred()`. |
+| `required` | `false` | Hints that the property is required; stored under feature attribute `"required"`; read via `getValue("required")`. |
+| `visualUpdate` | `false` | Metadata indicating to tools that changing this property affects visual rendering; read via `getValue("visualUpdate")`. |
+| `enumerationValues` | empty array | Names of `public static` fields for tools to build selectable choice lists. |
 
-**Hai giới hạn đặc biệt quan trọng:**
+**Two particularly important limitations:**
 
-1. **`bound = true` không tự phát ra `PropertyChangeEvent`.** Bean phải có cơ chế listener và setter phải **thực sự phát sự kiện** khi giá trị đổi. Với Swing, `JComponent`/`Component` có sẵn `addPropertyChangeListener` và `firePropertyChange`; với POJO dùng `PropertyChangeSupport`.
-2. **`required = true` không tự kiểm tra `null` hay chặn setter; `visualUpdate = true` không tự gọi `repaint()`.** Đây là metadata mà công cụ có thể lựa chọn tuân theo. Nếu muốn validate dữ liệu hoặc cập nhật giao diện, hãy viết logic trong setter/ứng dụng.
+1. **`bound = true` does not automatically fire `PropertyChangeEvent`.** The bean must support listeners and the setter must **explicitly fire the event** when the value changes. In Swing, `JComponent`/`Component` already provide `addPropertyChangeListener` and `firePropertyChange`; for POJOs, use `PropertyChangeSupport`.
+2. **`required = true` does not check for `null` or block setters; `visualUpdate = true` does not call `repaint()`.** These are metadata hints that tools may choose to honor. To validate input or repaint the UI, write that logic in your setter/application.
 
-### 4.2. `enumerationValues` dành cho property editor
+### 4.2. `enumerationValues` for property editors
 
-Với giá trị thuộc một tập hữu hạn, có thể chỉ định tên các field `public static` để BeanInfo tạo feature attribute `"enumerationValues"`:
+For values drawn from a finite set, you can list `public static` field names so BeanInfo populates the `"enumerationValues"` feature attribute:
 
 ~~~java
-// Mã minh họa trong một bean, không phải chương trình main độc lập.
+// Illustrative code inside a bean, not a standalone main program.
 public static final int VIEW_LIST = 1;
 public static final int VIEW_GRID = 2;
 
 private int viewMode = VIEW_LIST;
 
 @BeanProperty(
-    description = "Cách hiển thị nội dung",
+    description = "Content display mode",
     enumerationValues = {"VIEW_LIST", "VIEW_GRID"}
 )
 public int getViewMode() {
@@ -117,37 +117,37 @@ public void setViewMode(int viewMode) {
 }
 ~~~
 
-`PropertyDescriptor.getValue("enumerationValues")` sẽ chứa dữ liệu phục vụ bộ chọn/nguồn sinh code; trong JDK, các mục được biểu diễn theo nhóm **tên hiển thị, giá trị thực, biểu thức mã Java** của từng lựa chọn. Ví dụ được kiểm chứng với `VIEW_LIST=1` và `VIEW_GRID=2` cho mảng kiểu:
+`PropertyDescriptor.getValue("enumerationValues")` holds data for pickers and code generators; in the JDK, entries are represented as triples of **display name, actual value, and Java code expression** for each option. A verified example with `VIEW_LIST=1` and `VIEW_GRID=2` yields an array formatted like:
 
 ~~~text
 [VIEW_LIST, 1, VIEW_LIST, VIEW_GRID, 2, VIEW_GRID]
 ~~~
 
-Đây là **metadata dành cho công cụ** chứ không thay thế kiểm tra đầu vào trong `setViewMode`. Nếu muốn giới hạn giá trị hợp lệ trong runtime, setter phải tự kiểm tra hoặc dùng kiểu dữ liệu phù hợp.
+This is **tool metadata**, not a substitute for input validation inside `setViewMode`. To enforce valid values at runtime, validate inside the setter or use an appropriate type such as an enum.
 
-## 5. `@SwingContainer` — metadata dành cho GUI builder Swing
+## 5. `@SwingContainer` — Metadata for Swing GUI Builders
 
-Một điều dễ nhầm: rất nhiều thành phần Swing kế thừa `java.awt.Container`, nhưng **không phải thành phần nào cũng nên được GUI builder cho phép thả thêm component con vào trực tiếp**. Với một số component, vị trí chứa con thực tế còn là một container lồng bên trong.
+A subtle pitfall: many Swing components extend `java.awt.Container`, yet **not every one of them should allow GUI builders to drop child components directly into it**. For some components, the actual container accepting children is an inner sub-container.
 
-`@SwingContainer` cung cấp hai thành phần:
+`@SwingContainer` provides two elements:
 
-| Thành phần | Mặc định | Ý nghĩa |
+| Element | Default | Meaning |
 |---|---|---|
-| `value` | `true` | `true` nếu lớp nên được xem là một container nhận Swing component con trong GUI builder; `false` nếu không nên được sử dụng như container trong công cụ thiết kế. |
-| `delegate` | `""` | **Tên phương thức getter** của bean trả về container nhận con thực tế, ví dụ `"getContentPane"`. Để rỗng nếu không có delegate. |
+| `value` | `true` | `true` if the class should be treated as a container accepting Swing child components in a GUI builder; `false` if it should not be used as a container in design tools. |
+| `delegate` | `""` | **Getter method name** on the bean returning the actual child-receiving container, e.g., `"getContentPane"`. Leave empty if there is no delegate. |
 
-Ví dụ:
+Example:
 
 ~~~java
 import javax.swing.SwingContainer;
 
 @SwingContainer(value = true, delegate = "getContentPane")
 public class CustomPanel {
-    // Khai báo minh họa; ví dụ chạy đầy đủ bên dưới.
+    // Illustrative declaration; full runnable example below.
 }
 ~~~
 
-Thông tin được đưa vào `BeanDescriptor` dưới các feature attributes:
+This information is placed in `BeanDescriptor` as feature attributes:
 
 ~~~java
 BeanInfo info = Introspector.getBeanInfo(CustomPanel.class);
@@ -155,30 +155,30 @@ Object isContainer = info.getBeanDescriptor().getValue("isContainer");
 Object delegateName = info.getBeanDescriptor().getValue("containerDelegate");
 ~~~
 
-Với annotation trên, giá trị tương ứng là `true` và `"getContentPane"`. `delegate` phải là tên getter có thật, được dùng bởi công cụ tích hợp, trả về `java.awt.Container` thích hợp.
+With the annotation above, the corresponding values are `true` and `"getContentPane"`. `delegate` must be the name of a real getter method used by integrating tools that returns an appropriate `java.awt.Container`.
 
-**Quan trọng:** `@SwingContainer` **không tự chuyển hướng** lời gọi `add(child)` tại runtime, không tự thêm container con vào cây Swing và không tự áp dụng layout. GUI builder đọc metadata rồi quyết định nơi đặt child. Lớp Swing vẫn cần constructor, cấu trúc component và layout đúng.
+**Important:** `@SwingContainer` **does not redirect** `add(child)` calls at runtime, does not automatically add a child container to the Swing tree, and does not configure layouts. A GUI builder reads the metadata and decides where to place children. The Swing class still needs proper constructors, component hierarchy, and layout management.
 
-Ví dụ `@SwingContainer(false)` hợp lý nếu bạn tạo một component chỉ để hiển thị mà không muốn GUI builder đề nghị thêm component con. Đây cũng chỉ là quy tắc hiển thị của builder, không cấm Java code gọi một phương thức `add(...)` còn khả dụng từ lớp cha.
+For example, `@SwingContainer(false)` makes sense for a display-only composite component when you do not want a GUI builder suggesting adding child components to it. This is likewise a builder-display convention, not a restriction blocking Java code from calling inherited `add(...)` methods.
 
-## 6. `Introspector` chuyển annotation thành những descriptor nào?
+## 6. Which Descriptors Does `Introspector` Produce from Annotations?
 
-`java.beans.Introspector.getBeanInfo(SomeBean.class)` phân tích bean và tạo `BeanInfo`; ứng dụng/tool có thể đọc:
+`java.beans.Introspector.getBeanInfo(SomeBean.class)` inspects the bean and constructs a `BeanInfo`; applications/tools can read:
 
-| API | Dữ liệu |
+| API | Data |
 |---|---|
-| `beanInfo.getBeanDescriptor()` | Metadata toàn bean: mô tả, các feature attributes như `isContainer` / `containerDelegate`. |
-| `beanInfo.getPropertyDescriptors()` | Các property theo quy ước getter/setter: kiểu dữ liệu, read/write method, `bound`, `preferred`, `hidden`, `required`... |
-| `beanInfo.getEventSetDescriptors()` | Các event set nhận diện từ quy ước listener của JavaBeans. |
-| `beanInfo.getDefaultPropertyIndex()` | Chỉ số property mặc định trong mảng property descriptors; có thể không có. |
-| `beanInfo.getDefaultEventIndex()` | Chỉ số event set mặc định trong mảng event descriptors; có thể không có. |
+| `beanInfo.getBeanDescriptor()` | Whole-bean metadata: description, feature attributes such as `isContainer` / `containerDelegate`. |
+| `beanInfo.getPropertyDescriptors()` | Properties matching getter/setter conventions: type, read/write methods, `bound`, `preferred`, `hidden`, `required`, etc. |
+| `beanInfo.getEventSetDescriptors()` | Event sets detected from JavaBeans listener conventions. |
+| `beanInfo.getDefaultPropertyIndex()` | Index of the default property in the property descriptors array; may be absent. |
+| `beanInfo.getDefaultEventIndex()` | Index of the default event set in the event descriptors array; may be absent. |
 
-Có hai kiểu dữ liệu bạn thường gặp:
+You will typically encounter two kinds of metadata access:
 
-- **Thuộc tính trực tiếp** của `FeatureDescriptor`: `getName()`, `getShortDescription()`, `isExpert()`, `isHidden()`, `isPreferred()`.
-- **Feature attribute tùy chọn**: `descriptor.getValue("required")`, `getValue("visualUpdate")`, hoặc ở mức bean `getValue("isContainer")`, `getValue("containerDelegate")`. Các attribute này có thể trả `null` nếu không được đặt, vì thế đừng ép kiểu tùy tiện.
+- **Direct properties** on `FeatureDescriptor`: `getName()`, `getShortDescription()`, `isExpert()`, `isHidden()`, `isPreferred()`.
+- **Optional feature attributes**: `descriptor.getValue("required")`, `getValue("visualUpdate")`, or at bean level `getValue("isContainer")`, `getValue("containerDelegate")`. These attributes can return `null` if unset, so never cast blindly.
 
-Sơ đồ xử lý:
+Processing diagram:
 
 ~~~text
 class + public getters/setters + JavaBeans listener methods
@@ -196,18 +196,18 @@ class + public getters/setters + JavaBeans listener methods
              |
         GUI builder / property editor
              |
-        Hiển thị metadata hoặc gợi ý thao tác thiết kế
+        Display metadata or suggest design-time actions
 ~~~
 
-Không nên coi annotation là *reflection API* thay thế introspection: mặc dù `@Retention(RUNTIME)` giúp `Class.getAnnotation(...)` hoặc `Method.getAnnotation(...)` đọc trực tiếp, **đầu ra chuẩn dành cho JavaBeans tool là `BeanInfo` và các descriptor**.
+Do not treat the annotations as a *reflection API* replacing introspection: even though `@Retention(RUNTIME)` lets `Class.getAnnotation(...)` or `Method.getAnnotation(...)` read them directly, **the standard output for JavaBeans tools is `BeanInfo` and its descriptors**.
 
-`Introspector` có cơ chế cache. Trong tình huống đặc biệt ứng dụng thay đổi thông tin `BeanInfo`/classloader khi đang chạy, có thể dùng `Introspector.flushFromCaches(SomeBean.class)` hoặc `flushCaches()` theo nhu cầu quản lý cache; thông thường không cần gọi các phương thức này cho những lớp được định nghĩa cố định.
+`Introspector` uses an internal cache. In special cases where an application modifies `BeanInfo` or reloads classes dynamically, you can call `Introspector.flushFromCaches(SomeBean.class)` or `flushCaches()` as needed; normally this is unnecessary for statically defined classes.
 
-## 7. Ví dụ Java 17+ độc lập: cả ba annotation trong một Swing component
+## 7. Standalone Java 17+ Example: All Three Annotations on a Swing Component
 
-Ví dụ sử dụng `JPanel`, hoạt động ngay cả khi chạy không có cửa sổ GUI. Nó chứng minh `Introspector` thực sự đọc annotation và nhận ra `PropertyChangeEvent` từ setter.
+This example uses `JPanel` and runs even without a GUI window. It verifies that `Introspector` actually reads the annotations and observes `PropertyChangeEvent` emitted by the setter.
 
-Tạo file **`BeanMetadataDemo.java`**:
+Create **`BeanMetadataDemo.java`**:
 
 ~~~java
 import java.awt.BorderLayout;
@@ -224,7 +224,7 @@ import javax.swing.SwingContainer;
 
 public class BeanMetadataDemo {
     @JavaBean(
-            description = "Bang thong bao",
+            description = "Notice banner",
             defaultProperty = "caption")
     @SwingContainer(value = true, delegate = "getContentPane")
     public static class NoticePanel extends JPanel {
@@ -236,13 +236,13 @@ public class BeanMetadataDemo {
             add(contentPane, BorderLayout.CENTER);
         }
 
-        // GUI builder có thể chọn container thật này để thêm con.
+        // GUI builders can pick this actual container to add child components.
         public Container getContentPane() {
             return contentPane;
         }
 
         @BeanProperty(
-                description = "Noi dung thong bao",
+                description = "Notice text",
                 bound = true,
                 preferred = true,
                 required = true,
@@ -254,9 +254,9 @@ public class BeanMetadataDemo {
         public void setCaption(String value) {
             String old = caption;
             caption = value;
-            // Đây mới là hành vi thực sự phát PropertyChangeEvent.
+            // This is what actually fires the PropertyChangeEvent.
             firePropertyChange("caption", old, value);
-            repaint(); // Cập nhật UI do code thực hiện, không do annotation.
+            repaint(); // UI update performed by code, not by the annotation.
         }
     }
 
@@ -296,21 +296,21 @@ public class BeanMetadataDemo {
 }
 ~~~
 
-Chạy bằng Java 17+ (module `java.desktop` là thành phần tiêu chuẩn của JDK):
+Run with Java 17+ (`java.desktop` is a standard JDK module):
 
 ~~~bash
 javac BeanMetadataDemo.java
 java BeanMetadataDemo
 ~~~
 
-Stdout đã được đối chiếu với **OpenJDK 24**:
+Stdout verified against **OpenJDK 24**:
 
 ~~~text
-Bean: Bang thong bao
+Bean: Notice banner
 Default property: caption
 Swing container: true
 Delegate: getContentPane
-Property: Noi dung thong bao
+Property: Notice text
 Bound: true
 Preferred: true
 Required: true
@@ -318,17 +318,17 @@ Visual update: true
 Changed: Updated
 ~~~
 
-**Giải thích theo dòng kết quả:**
+**Line-by-line explanation:**
 
-1. `Bean: ...` và `Default property: caption` do `@JavaBean` tạo metadata ở mức class.
-2. `Swing container: true` và `Delegate: getContentPane` đến từ `@SwingContainer`, lưu ở `BeanDescriptor`.
-3. `Property: ...`, `Bound`, `Preferred`, `Required`, `Visual update` lấy từ annotation `@BeanProperty` trên getter `getCaption()`.
-4. `Changed: Updated` **không được annotation tự sinh**: đây là callback nhận `PropertyChangeEvent` do setter gọi `firePropertyChange`.
-5. Constructor thực sự thêm `contentPane` vào `JPanel` để có cấu trúc UI hợp lệ. Annotation delegate chỉ để công cụ thiết kế biết container nào nên nhận component con.
+1. `Bean: ...` and `Default property: caption` come from class-level `@JavaBean` metadata.
+2. `Swing container: true` and `Delegate: getContentPane` come from `@SwingContainer`, stored on `BeanDescriptor`.
+3. `Property: ...`, `Bound`, `Preferred`, `Required`, and `Visual update` come from `@BeanProperty` on the `getCaption()` getter.
+4. `Changed: Updated` is **not generated by the annotation**: it comes from the `PropertyChangeEvent` listener invoked when the setter calls `firePropertyChange`.
+5. The constructor actually adds `contentPane` to the `JPanel` to maintain a valid UI hierarchy. The delegate annotation only informs design tools which container should receive child components.
 
-Class ví dụ dùng chuỗi ASCII trong `description` và output để có stdout dễ đối chiếu trên nhiều terminal. Trong ứng dụng thực tế có thể mô tả bằng tiếng Việt và hiển thị trong GUI builder có hỗ trợ mã hóa Unicode.
+The example class uses ASCII strings in `description` and output so stdout compares cleanly across terminals. In real applications, localized Unicode descriptions can be used and displayed in Unicode-capable GUI builders.
 
-Nếu viết ứng dụng dạng Java module có `module-info.java`, khai báo:
+If writing a modular Java application with `module-info.java`, declare:
 
 ~~~java
 module demo.beans.gui {
@@ -336,16 +336,16 @@ module demo.beans.gui {
 }
 ~~~
 
-Không cần dependency Maven/Gradle riêng cho các annotation này.
+No separate Maven/Gradle dependency is needed for these annotations.
 
-## 8. Ứng dụng trong giao diện Swing thực tế
+## 8. Usage in Real Swing UIs
 
 ### 8.1. Property inspector
 
-Một công cụ thiết kế có thể lấy danh sách property:
+A design tool can iterate over properties like this:
 
 ~~~java
-// Đoạn minh họa, không phải chương trình độc lập:
+// Illustrative snippet, not a standalone program:
 BeanInfo info = Introspector.getBeanInfo(NoticePanel.class);
 for (PropertyDescriptor descriptor : info.getPropertyDescriptors()) {
     if (descriptor.isHidden()) {
@@ -357,67 +357,67 @@ for (PropertyDescriptor descriptor : info.getPropertyDescriptors()) {
 }
 ~~~
 
-`isHidden()` chỉ là **gợi ý** cho công cụ. Không nên dùng nó để ngăn truy cập tài liệu nhạy cảm hoặc che một API công khai; Java code vẫn có thể gọi getter/setter theo quyền truy cập bình thường.
+`isHidden()` is only a **hint** for tools. Do not use it to restrict access to sensitive data or hide a public API; Java code can still invoke public getters and setters normally.
 
-### 8.2. GUI builder có vùng chứa riêng
+### 8.2. GUI builder with a dedicated child container
 
-Giả sử bạn tạo component dạng “card” có header và body panel. GUI builder có thể đọc `delegate = "getContentPane"` rồi chỉ thêm child vào body panel theo quy ước thiết kế. Điều này hữu ích hơn việc mặc định thả child trực tiếp vào lớp cha.
+Suppose you build a "card" component with a header and a body panel. A GUI builder can read `delegate = "getContentPane"` and add child components exclusively into the body panel per your design, which is far cleaner than dropping children directly onto the outer component.
 
-Một builder không hiểu `@SwingContainer` sẽ không tự thực hiện hành vi delegate. Khi đó, API thiết kế component hoặc hướng dẫn sử dụng cần cung cấp cách thêm con đúng, ví dụ `panel.getContentPane().add(child)`.
+A builder that ignores `@SwingContainer` will not automatically perform delegation. In that case, your component's API or documentation should tell developers how to add children, such as `panel.getContentPane().add(child)`.
 
-### 8.3. Khi nào nên dùng annotation, khi nào không cần?
+### 8.3. When to use annotations vs. when they are unnecessary
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 |---|---|
-| Thiết kế component Swing sẽ được khám phá bằng `Introspector` | Dùng `@JavaBean`/`@BeanProperty` để thể hiện metadata có ích; `@SwingContainer` nếu builder cần biết vùng chứa. |
-| Thư viện component có nhiều getter/setter và property inspector riêng | Có thể dùng annotation cùng `BeanInfo` để gợi ý thứ tự, mô tả và nhóm giá trị; phải kiểm tra `BeanInfo` được tool thực sự tiêu thụ. |
-| Chỉ viết một Swing form bằng code tay | Không bắt buộc thêm annotation; dùng getter/setter, layout, event listener bình thường. |
-| Cần validation nghiệp vụ tại runtime | Viết logic setter/service hoặc cơ chế validation thích hợp; `required` không tự validate. |
-| Cần tự động redraw khi dữ liệu đổi | Gọi `repaint()`/`revalidate()` phù hợp trên EDT và sử dụng mô hình Swing đúng; `visualUpdate` không thực thi redraw. |
-| Cần quản lý thread UI | Sử dụng **Swing Event Dispatch Thread (EDT)** để cập nhật UI; annotation JavaBeans không thay thế quy tắc này. |
+| Designing Swing components discovered via `Introspector` | Use `@JavaBean`/`@BeanProperty` for useful metadata; add `@SwingContainer` if builders need a target container. |
+| Component library with many getters/setters and a custom property inspector | Use annotations alongside `BeanInfo` to guide ordering, descriptions, and value sets; verify `BeanInfo` is actually consumed by the tool. |
+| Hand-coding a single Swing form | Annotations are unnecessary; write normal getters/setters, layouts, and event listeners. |
+| Enforcing runtime business validation | Implement validation in setters/services or a validation layer; `required` does not validate at runtime. |
+| Triggering redraws when data changes | Call `repaint()`/`revalidate()` appropriately on the EDT following Swing rules; `visualUpdate` does not trigger redraws. |
+| Managing UI threads | Use the **Swing Event Dispatch Thread (EDT)** for UI updates; JavaBeans annotations do not replace threading rules. |
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common Mistakes and How to Fix Them
 
-**Lỗi 1: Dùng sai tên property.** Annotation `@JavaBean(defaultProperty = "getCaption")` thay vì `"caption"` khiến default property không khớp. `Introspector` suy ra tên từ cặp `getCaption()`/`setCaption(...)` theo quy ước JavaBeans.
+**Mistake 1: Wrong property name.** Writing `@JavaBean(defaultProperty = "getCaption")` instead of `"caption"` prevents the default property from matching. `Introspector` derives property names from `getCaption()`/`setCaption(...)` per JavaBeans naming conventions.
 
-**Lỗi 2: Đặt `@BeanProperty` lên field.** Annotation có `@Target(METHOD)`, nên phải gắn lên getter hoặc setter. Với cả hai được chú thích, getter có ưu tiên.
+**Mistake 2: Placing `@BeanProperty` on a field.** The annotation has `@Target(METHOD)`, so it must go on a getter or setter. When both are annotated, the getter takes precedence.
 
-**Lỗi 3: Cho rằng `bound=true` sẽ phát event.** Nếu setter không phát `PropertyChangeEvent` (hoặc bean không có `propertyChange` event set), listener sẽ không nhận thông báo. Trong Swing có thể dùng `firePropertyChange(...)`, với POJO dùng `PropertyChangeSupport` và các phương thức đăng ký listener.
+**Mistake 3: Assuming `bound=true` fires events.** If the setter does not fire `PropertyChangeEvent` (or the bean lacks a `propertyChange` event set), listeners will not be notified. In Swing, use `firePropertyChange(...)`; in POJOs, use `PropertyChangeSupport` with listener registration methods.
 
-**Lỗi 4: `required=true` được hiểu là `@NotNull`.** Đây là feature attribute `"required"` phục vụ UI builder/property editor, không phải một constraint được Java runtime tự động kiểm tra. Việc chặn giá trị không hợp lệ phải tự thực hiện.
+**Mistake 4: Treating `required=true` like `@NotNull`.** It is a `"required"` feature attribute for UI builders/property editors, not a runtime constraint checked by Java. Rejecting invalid values must be coded explicitly.
 
-**Lỗi 5: `visualUpdate=true` được hiểu là gọi `repaint()`.** Metadata không thực thi hành vi UI. Cập nhật component trên EDT, gọi `repaint()`/`revalidate()` khi cần; ví dụ phần 7 thể hiện rõ hai bước riêng.
+**Mistake 5: Assuming `visualUpdate=true` calls `repaint()`.** Metadata never executes UI behavior. Update components on the EDT and call `repaint()`/`revalidate()` when needed; section 7 shows those two steps explicitly.
 
-**Lỗi 6: `@SwingContainer(value=true)` tự chuyển mọi `add(child)` vào `delegate`.** Sai. Metadata chỉ giúp tool quyết định container, còn phương thức `add(...)` của đối tượng vẫn hoạt động theo code Java/Swing hiện hữu.
+**Mistake 6: Expecting `@SwingContainer(value=true)` to redirect `add(child)` into `delegate`.** Incorrect. Metadata only guides tools on container selection; the object's own `add(...)` method behaves according to regular Java/Swing code.
 
-**Lỗi 7: `delegate` là tên field thay vì tên getter.** Javadoc yêu cầu tên của **getter method** trả về container. Với ví dụ, đặt `"getContentPane"`, không đặt `"contentPane"`.
+**Mistake 7: Using a field name instead of a getter name in `delegate`.** The Javadoc requires the name of the **getter method** returning the container. In the example, specify `"getContentPane"`, not `"contentPane"`.
 
-**Lỗi 8: Có custom `BeanInfo` nhưng mong annotation tự ghi đè.** Nếu BeanInfo tự định nghĩa khiến introspection tự động không chạy, annotation không được dùng trong nhánh đó. Hãy kiểm tra kết quả thực `Introspector.getBeanInfo(...)` và chọn chiến lược metadata nhất quán.
+**Mistake 8: Having a custom `BeanInfo` and expecting annotations to override it.** If a custom `BeanInfo` suppresses automatic introspection, annotations are not evaluated on that branch. Inspect `Introspector.getBeanInfo(...)` output and keep a consistent metadata strategy.
 
-**Lỗi 9: Giả định mọi getter sẽ xuất hiện mà không cần quy ước.** JavaBeans nhận diện `getX()` (getter thường), `isX()` (boolean), `setX(...)` (setter), cùng các quy tắc tên property. Getter tự đặt tên khác có thể không được công cụ đọc như property chuẩn.
+**Mistake 9: Assuming every getter appears without naming conventions.** JavaBeans recognizes `getX()` (general getters), `isX()` (boolean), and `setX(...)` (setters) following property naming rules. Custom-named getters may not be recognized as standard properties.
 
-**Lỗi 10: Nhầm metadata với bảo mật hoặc API bắt buộc.** `hidden`/`expert`/`preferred` không chặn gọi phương thức, `required` không đảm bảo dữ liệu hợp lệ, và `@SwingContainer` không cưỡng chế cấu trúc cây Swing. Các quy tắc nghiệp vụ và bảo mật vẫn phải cài đặt trong mã chạy.
+**Mistake 10: Confusing metadata with security or API enforcement.** `hidden`/`expert`/`preferred` do not block method calls, `required` does not guarantee valid data, and `@SwingContainer` does not enforce Swing tree structure. Business and security rules must still be implemented in executable code.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. **`@JavaBean` khác `@BeanProperty` ở đâu?** — `@JavaBean` mô tả class/bean; `@BeanProperty` mô tả một property được nhận diện qua method getter/setter.
-2. **`@SwingContainer(delegate="getContentPane")` khiến `panel.add(child)` tự chuyển vào `getContentPane()` không?** — Không. GUI builder có thể sử dụng metadata để quyết định cách thêm con; runtime không tự sửa hành vi `add`.
-3. **`@BeanProperty(bound=true)` đã đủ để listener nhận thông báo chưa?** — Chưa. Bean phải hỗ trợ propertyChange event set và setter phải thực sự phát event.
-4. **`required=true` có tự từ chối chuỗi rỗng không?** — Không. Đây là metadata; cần validation trong code.
-5. **Làm sao đọc default property?** — Gọi `BeanInfo.getDefaultPropertyIndex()`, kiểm tra chỉ số hợp lệ rồi truy cập `getPropertyDescriptors()[index]`.
-6. **Làm sao đọc tên container delegate?** — Gọi `Introspector.getBeanInfo(MyClass.class).getBeanDescriptor().getValue("containerDelegate")`.
-7. **Nếu getter và setter cùng có `@BeanProperty` khác nhau?** — Annotation của getter có ưu tiên theo Javadoc.
-8. **Ba annotation này có còn dùng trên JDK hiện nay?** — Có, thuộc module `java.desktop`; chúng hữu ích khi JavaBeans/Swing metadata còn được công cụ tiêu thụ.
+1. **How does `@JavaBean` differ from `@BeanProperty`?** — `@JavaBean` describes the class/bean; `@BeanProperty` describes a single property identified by a getter/setter method.
+2. **Does `@SwingContainer(delegate="getContentPane")` automatically redirect `panel.add(child)` into `getContentPane()`?** — No. GUI builders can use the metadata to decide how to add children; runtime does not alter `add` behavior.
+3. **Is `@BeanProperty(bound=true)` enough for listeners to receive notifications?** — No. The bean must support the `propertyChange` event set and the setter must explicitly fire the event.
+4. **Does `required=true` reject empty strings automatically?** — No. It is metadata; validation must be written in code.
+5. **How do you read the default property?** — Call `BeanInfo.getDefaultPropertyIndex()`, check that the index is valid, and access `getPropertyDescriptors()[index]`.
+6. **How do you read the container delegate name?** — Call `Introspector.getBeanInfo(MyClass.class).getBeanDescriptor().getValue("containerDelegate")`.
+7. **What if a getter and setter carry different `@BeanProperty` annotations?** — Per the Javadoc, the annotation on the getter takes precedence.
+8. **Are these three annotations still used on current JDKs?** — Yes, in the `java.desktop` module; they remain useful whenever JavaBeans/Swing metadata is consumed by tools.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java SE 26 — `java.beans.JavaBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/JavaBean.html): `description`, `defaultProperty`, `defaultEventSet` và phạm vi áp dụng.
-- [Java SE 26 — `java.beans.BeanProperty`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/BeanProperty.html): các thuộc tính property và quy tắc ưu tiên getter.
-- [Java SE 26 — `javax.swing.SwingContainer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/SwingContainer.html): `value`, `delegate`, metadata `isContainer` của Swing GUI builder.
-- [Java SE 26 — `java.beans.Introspector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/Introspector.html): tạo `BeanInfo` và cơ chế cache.
-- [Java SE 26 — `java.beans.BeanInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/BeanInfo.html): bean/property/event descriptors và default indices.
-- [Java SE 26 — `java.beans.PropertyDescriptor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/PropertyDescriptor.html): property methods, `isBound` và metadata.
+- [Java SE 26 — `java.beans.JavaBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/JavaBean.html): `description`, `defaultProperty`, `defaultEventSet`, and scope.
+- [Java SE 26 — `java.beans.BeanProperty`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/BeanProperty.html): property attributes and getter precedence rules.
+- [Java SE 26 — `javax.swing.SwingContainer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/swing/SwingContainer.html): `value`, `delegate`, and `isContainer` metadata for Swing GUI builders.
+- [Java SE 26 — `java.beans.Introspector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/Introspector.html): generating `BeanInfo` and cache management.
+- [Java SE 26 — `java.beans.BeanInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/BeanInfo.html): bean/property/event descriptors and default indices.
+- [Java SE 26 — `java.beans.PropertyDescriptor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/PropertyDescriptor.html): property methods, `isBound`, and metadata.
 - [Java SE 26 — `java.beans.FeatureDescriptor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/beans/FeatureDescriptor.html): `getShortDescription`, `isPreferred`, `getValue`.
-- [OpenJDK JEP 256 — BeanInfo Annotations](https://openjdk.org/jeps/256): thay đổi được giới thiệu từ Java 9.
+- [OpenJDK JEP 256 — BeanInfo Annotations](https://openjdk.org/jeps/256): feature introduced in Java 9.
 
-**Ghi nhớ:** `@JavaBean` mô tả **bean**, `@BeanProperty` mô tả **thuộc tính**, còn `@SwingContainer` cung cấp **hướng dẫn container cho công cụ Swing**. Chúng bổ sung metadata vào `BeanInfo`; tác động runtime như phát event, kiểm tra dữ liệu và vẽ lại giao diện vẫn phải được triển khai bằng Java code.
+**Remember:** `@JavaBean` describes **the bean**, `@BeanProperty` describes **a property**, and `@SwingContainer` provides **container hints for Swing tools**. They populate metadata in `BeanInfo`; runtime behavior such as firing events, validating input, and repainting UI must still be implemented in Java code.

@@ -1,10 +1,10 @@
-# Giữ đường dẫn mục giải nén trong vùng đích cho phép (Java NIO.2 và ZIP)
+# Keeping Extracted Entry Paths Within the Permitted Target Area (Java NIO.2 and ZIP)
 
-> **Mục tiêu:** Ngăn *Zip Slip* — lỗi cho phép tên mục trong ZIP làm extractor ghi file **ra ngoài thư mục đích được phép**. Khi nhận ZIP từ nguồn không tin cậy, phải kiểm tra tên từng `ZipEntry`, tính `Path` bên dưới root được kiểm soát, tránh symbolic-link escapes, không tự ghi đè, giới hạn dữ liệu và chỉ công bố kết quả sau khi toàn bộ archive đã được xác minh. Bài dùng API NIO.2 từ **Java 7** hiện vẫn áp dụng và những tiện ích trong **Java 11**, minh họa bằng **JDK 17**. Mục tiêu là hiểu đầy đủ mô hình an toàn chứ không chỉ học một biểu thức `normalize().startsWith(root)`.
+> **Goal:** Prevent *Zip Slip* — a vulnerability allowing entry names inside a ZIP to make an extractor write files **outside the permitted target directory**. When receiving a ZIP from an untrusted source, you must validate each `ZipEntry`'s name, resolve the `Path` beneath a controlled root, prevent symbolic-link escapes, avoid accidental overwrites, enforce data quotas, and publish results only after the entire archive is verified. This lesson uses NIO.2 APIs from **Java 7** that remain current alongside utilities from **Java 11**, demonstrated with **JDK 17**. The objective is understanding the full security model rather than merely memorizing a single `normalize().startsWith(root)` expression.
 
-## 1. Vấn đề của entry name chưa được tin cậy
+## 1. The Problem with Untrusted Entry Names
 
-Một ZIP archive có thể chứa những mục:
+A ZIP archive can contain entries such as:
 
 ```text
 documents/readme.txt
@@ -16,43 +16,43 @@ C:/Windows/system.ini
 folder\..\escape.txt
 ```
 
-Một extractor ngây thơ tạo output bằng cách nối tên entry với root:
+A naive extractor builds the output path by joining the entry name onto the root:
 
 ```java
 Path output = root.resolve(entry.getName());
 Files.copy(zipInputStream, output);
 ```
 
-Đây là **đoạn minh họa sai**, không sử dụng cho ZIP từ người dùng. Tên `../escape.txt` có thể dẫn ra thư mục cha; tên absolute trên một hệ thống có thể bỏ qua root; dấu `\` có thể là separator trên Windows; còn thư mục cha bên trong root có thể là symlink tới nơi khác. Dữ liệu độc hại có thể viết đè configuration, file người khác hoặc một vị trí trái quyền.
+This is a **wrong illustrative snippet**—never use it on user-supplied ZIPs. `../escape.txt` can climb into parent directories; an absolute name on some systems can discard `root`; `\` acts as a separator on Windows; and a parent folder inside `root` might be a symlink pointing elsewhere. Malicious payloads could overwrite configuration files, other users' files, or unauthorized locations.
 
-### 1.1. Cần phân biệt ba loại đường dẫn
+### 1.1. Distinguish Three Types of Paths
 
-| Đường dẫn | Ví dụ | Ý nghĩa |
+| Path | Example | Meaning |
 | --- | --- | --- |
-| Archive host Path | `/tmp/upload.zip` | File ZIP trên filesystem host |
-| Entry name | `docs/readme.txt` | Chuỗi tên nằm trong archive, **chưa tin cậy** |
-| Output host Path | `/srv/app/staging/docs/readme.txt` | Nơi được phép ghi sau khi validate |
+| Archive host `Path` | `/tmp/upload.zip` | The ZIP file on the host filesystem |
+| Entry name | `docs/readme.txt` | Name string stored inside the archive, **untrusted** |
+| Output host `Path` | `/srv/app/staging/docs/readme.txt` | Permitted write location after validation |
 
-Khi dùng ZIP FileSystem (`jdk.zipfs`), `zipFs.getPath("/docs/readme.txt")` là Path **bên trong ZIP**, không phải Path của host. Khi copy ZIP entry ra host phải tạo một host Path mới từ output root được phép.
+When using the ZIP `FileSystem` (`jdk.zipfs`), `zipFs.getPath("/docs/readme.txt")` is a `Path` **inside the ZIP**, not a host `Path`. When copying a ZIP entry out to the host, you must build a new host `Path` under the permitted output root.
 
-### 1.2. Điều kiện đúng cần đồng thời thỏa mãn
+### 1.2. Conditions That Must Hold Simultaneously
 
-1. Chỉ chấp nhận tên entry theo một grammar đã định, **không tin raw string**.
-2. Entry phải tương đối, không được absolute/drive/UNC.
-3. Không cho bất kỳ thành phần `..` hoặc `.` không mong muốn; có quy tắc cho backslash, dấu hai chấm, tên thiết bị.
-4. Sau khi ghép, Path chuẩn hóa nằm dưới root theo **Path components**, không phải String prefix.
-5. Root/parent directories là directories thực, không phải symlinks bị lợi dụng.
-6. Attacker không thể đổi root/parent entries trong lúc extraction, hoặc cần dùng cơ chế directory handle.
-7. Output file mới được tạo bằng `CREATE_NEW`; không mặc định overwrite.
-8. Có giới hạn số entry, độ sâu tên, bytes giải nén từng entry, tổng bytes và thời gian.
-9. Archive lỗi phải bị từ chối; output chưa hoàn tất chỉ nằm trong **staging riêng**, không publish.
-10. Cleanup chỉ đụng tới resources **do job thực sự sở hữu**.
+1. Accept entry names strictly matching a defined grammar; **never trust raw strings**.
+2. Entries must be relative, never absolute/drive/UNC.
+3. Disallow any `..` or unwanted `.` segments; enforce rules for backslashes, colons, and device names.
+4. Once resolved, the normalized `Path` must sit strictly beneath `root` by **Path components**, not string prefix.
+5. Root/parent directories must be real directories, not exploited symlinks.
+6. Attackers must be unable to swap root/parent entries during extraction, or directory-handle mechanisms must be used.
+7. New output files must be created with `CREATE_NEW`; never overwrite by default.
+8. Enforce caps on entry count, name depth, per-entry decompressed bytes, total bytes, and time.
+9. Corrupt/invalid archives must be rejected; incomplete output stays inside **isolated staging**, never published.
+10. Cleanup touches only resources **actually owned by the job**.
 
-## 2. Hai sai lầm dễ gặp: String prefix và absolute Path
+## 2. Two Common Pitfalls: String Prefix and Absolute `Path`
 
-### 2.1. `String.startsWith` không kiểm tra directory boundary
+### 2.1. `String.startsWith` Does Not Check Directory Boundaries
 
-Giả sử root là `/var/app/extract`, còn output là `/var/app/extract-backup/private.txt`. Chuỗi output vẫn bắt đầu bằng chữ `/var/app/extract` nhưng nằm ở **thư mục bên cạnh**.
+Suppose `root` is `/var/app/extract` while `output` is `/var/app/extract-backup/private.txt`. The output string still starts with the characters `/var/app/extract` yet lies in a **sibling directory**.
 
 ```java
 Path base = destination.toAbsolutePath().normalize();
@@ -62,49 +62,49 @@ if (!candidate.startsWith(base)) {
 }
 ```
 
-Đây là snippet với `Path destination`, `relativeEntry` đã được khai báo, và phù hợp khi `base` và candidate thuộc cùng provider. `Path.startsWith(Path)` kiểm tra prefix theo các **name elements**, tránh nhầm tên sibling cùng prefix như kiểm tra String.
+This is a snippet assuming `Path destination` and `relativeEntry` are declared and share the same provider. `Path.startsWith(Path)` checks prefixes by **name elements**, avoiding the sibling-prefix trap of string checks.
 
-### 2.2. `Path.resolve` có quy tắc với argument absolute
+### 2.2. `Path.resolve` Has Special Rules for Absolute Arguments
 
-Đừng chỉ gọi `root.resolve(rawEntry)` rồi mặc định kết quả luôn dưới root. Nếu `rawEntry` là absolute, `resolve` có thể trả nguyên Path đó. Trên Windows còn có drive roots, UNC shares và quy tắc tên đặc biệt.
+Never just call `root.resolve(rawEntry)` and assume the result stays beneath `root`. If `rawEntry` is absolute, `resolve` can return that `Path` verbatim. On Windows, there are also drive roots, UNC shares, and special filename rules.
 
-Phải **chặn tuyệt đối/drive** ngay từ trước khi resolve, đồng thời kiểm tra kết quả sau normalize. Hai bước bổ sung nhau.
+You must **block absolute/drive forms** before calling `resolve`, and also check the result after `normalize`. Both checks complement each other.
 
-### 2.3. `normalize` vẫn chỉ là lexical
+### 2.3. `normalize` Is Still Purely Lexical
 
-`normalize` loại `.` và xử lý `..` theo các thành phần tên. Nó **không làm I/O**, không giải symbolic links, không kiểm tra quyền, không xác minh file tồn tại. Đường dẫn `root/shared/data.txt` nhìn có vẻ nằm trong root, nhưng `shared` có thể là symlink sang một thư mục ngoài root.
+`normalize` removes `.` and collapses `..` across name segments. It **performs no I/O**, does not resolve symbolic links, checks no permissions, and does not verify file existence. `root/shared/data.txt` may look inside `root`, yet `shared` could be a symlink pointing outside `root`.
 
-Đừng gọi `normalize().startsWith(base)` là một sandbox hoàn chỉnh. Nó là **bước kiểm tra tên**, chưa phải kiểm soát cả filesystem.
+Never call `normalize().startsWith(base)` a complete sandbox. It is a **name check**, not full filesystem control.
 
-## 3. Chọn grammar ZIP entry nghiêm ngặt, portable
+## 3. Choosing a Strict, Portable ZIP Entry Grammar
 
-Tên ZIP thông thường dùng `/` làm separator. Để có cùng cách diễn giải giữa Windows và Unix, bài chọn **một strict profile**:
+Standard ZIP names use `/` as separator. To interpret names consistently across Windows and Unix, this lesson chooses a **strict profile**:
 
-- Không null/empty; không bắt đầu bằng `/` hoặc `\`.
-- Cấm mọi `\`, vì có thể là path separator trên Windows nhưng là ký tự thường ở Unix.
-- Cấm `:`, giảm ambiguity với Windows drive và alternate data streams.
-- Cấm NUL/control characters.
-- Cấm `//`, thành phần rỗng, `.` và `..`.
-- Cho phép một dấu `/` ở cuối khi entry là directory.
-- Cấm component kết thúc bằng dấu chấm hoặc khoảng trắng để giảm khác biệt cách đặt tên trên Windows.
-- Cấm `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9` kể cả phần mở rộng.
-- Tính relative Path bằng **filesystem của root**, giải target từ root rồi normalize.
-- Từ chối target bằng chính root hoặc không nằm dưới root.
-- Cuối cùng phải thực hiện các bước I/O có bảo vệ: kiểm tra parent directories, mở file CREATE_NEW và ngân sách dữ liệu.
+- Reject null/empty; reject leading `/` or `\`.
+- Forbid all `\`, since it acts as a path separator on Windows yet a regular character on Unix.
+- Forbid `:`, reducing ambiguity with Windows drives and alternate data streams.
+- Forbid NUL/control characters.
+- Forbid `//`, empty segments, `.`, and `..`.
+- Allow a single trailing `/` when the entry is a directory.
+- Forbid segments ending in a dot or space to reduce Windows naming differences.
+- Forbid `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, including with extensions.
+- Build a relative `Path` using **`root`'s filesystem**, resolve against `root`, and normalize.
+- Reject targets equal to `root` itself or outside `root`.
+- Finally, execute guarded I/O steps: inspect parent directories, open files with `CREATE_NEW`, and enforce data budgets.
 
-**Đây là chính sách bảo thủ của ứng dụng**, không phải toàn bộ chuẩn ZIP. Một ZIP hợp lệ theo quy ước khác vẫn có thể bị từ chối. Khi nghiệp vụ buộc hỗ trợ tên Unicode phức tạp, đường dẫn từ nhiều hệ điều hành hay archive legacy, phải định nghĩa một chính sách mapping rõ ràng và kiểm thử collision thực tế, không bỏ validation để “cho dễ chạy”.
+**This is a conservative application policy**, not the entire ZIP specification. Valid ZIPs following looser conventions may still be rejected. When business rules require complex Unicode names, multi-OS paths, or legacy archives, define an explicit mapping policy and test real collisions instead of dropping validation to "make it run."
 
-### 3.1. Vì sao từ chối cả `docs/../inside.txt`?
+### 3.1. Why Reject Even `docs/../inside.txt`?
 
-Dù normalize có thể đặt nó trong root, `..` khiến semantics khó hơn khi tồn tại symlink ancestors, provider differences hoặc xử lý khác nhau trước/sau canonicalization. Strict policy **không cho `..` ở mọi vị trí**, đơn giản và dễ kiểm toán hơn.
+Although `normalize` places it inside `root`, `..` complicates semantics in the presence of symlink ancestors, provider differences, or differing pre/post-canonicalization handling. A strict policy **disallows `..` everywhere**, staying simpler and easier to audit.
 
-### 3.2. Vì sao `.hidden.txt` được phép còn `.` không?
+### 3.2. Why Is `.hidden.txt` Permitted While `.` Is Not?
 
-Tên `.hidden.txt` là một component thông thường, khác với component `.` có ý nghĩa “thư mục hiện tại”. Chính sách phân biệt hai trường hợp này.
+`.hidden.txt` is an ordinary filename segment, unlike the `.` segment meaning "current directory." The policy distinguishes the two cases.
 
-## 4. Chương trình 1: kiểm tra tên ZIP entry thuần Path
+## 4. Program 1: Pure `Path`-Level ZIP Entry Name Validation
 
-Không cần quyền tạo symlink hoặc có file ZIP thật. Lưu thành `ZipEntryPathPolicyDemo.java`:
+Requires no symlink privileges or real ZIP files. Save as `ZipEntryPathPolicyDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -166,14 +166,14 @@ public class ZipEntryPathPolicyDemo {
 }
 ```
 
-Chạy bằng JDK 17:
+Run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 ZipEntryPathPolicyDemo.java
 java ZipEntryPathPolicyDemo
 ```
 
-Stdout **đã kiểm thử**:
+**Tested** stdout:
 
 ```text
 ALLOW docs/readme.txt -> docs/readme.txt
@@ -192,106 +192,106 @@ REJECT docs/trailing.
 ALLOW docs/note.txt -> docs/note.txt
 ```
 
-### 4.1. Vì sao test in `docs/backslash.txt` ở dòng REJECT?
+### 4.1. Why Does the Test Print `docs/backslash.txt` on the `REJECT` Line?
 
-Vì câu lệnh in dùng `replace('\\','/')` để **định dạng output ổn định**. Input ban đầu chứa `\` đã bị từ chối. Đừng hiểu đó là bộ chuẩn hóa biến input độc hại thành hợp lệ.
+Because the print statement applies `replace('\\','/')` to **keep output formatting consistent**. The original input containing `\` was rejected. Do not mistake that print formatting for a sanitizer turning malicious input into valid input.
 
-### 4.2. Quy tắc dấu slash cuối
+### 4.2. Trailing Slash Rule
 
-Directory entry có thể kết thúc `/`. Policy tách dấu đó để kiểm tra các thành phần tên rồi tạo host directory. File entry không thể kết thúc `/` theo quy ước được chọn. Không bao giờ cho tên rỗng hoặc `/` ghi vào chính root.
+Directory entries may end with `/`. The policy strips that trailing slash to inspect segments and then create the host directory. File entries cannot end with `/` under the chosen convention. Never allow empty names or `/` to write onto `root` itself.
 
-### 4.3. Đây chưa phải extractor hoàn chỉnh
+### 4.3. This Is Not Yet a Complete Extractor
 
-`resolveEntry` chỉ tính một Path hợp lệ về **mặt tên**. Nó không chứng minh directory thật tồn tại, không kiểm tra symlink, không ngăn ghi đè, không kiểm soát quota và không bảo đảm người khác không sửa cây đích giữa kiểm tra và ghi.
+`resolveEntry` only computes a **syntactically** valid `Path`. It does not prove real directories exist, check symlinks, prevent overwrites, enforce quotas, or prevent concurrent modification of the target tree between checking and writing.
 
-## 5. Chọn root staging do ứng dụng sở hữu
+## 5. Choosing an Application-Owned Staging Root
 
-Một biện pháp mạnh là không giải nén trực tiếp vào thư mục chứa dữ liệu hoạt động của người dùng. Thay vào đó, mỗi upload/job dùng **staging directory mới, riêng**, chỉ process tin cậy có quyền ghi:
+A strong safeguard is never extracting directly into live user-data directories. Instead, each upload/job uses a **fresh, dedicated staging directory** writable only by the trusted process:
 
 ```java
 Path work = Files.createTempDirectory("extract-");
 Path stage = Files.createDirectory(work.resolve("stage"));
 ```
 
-Đây là snippet với `Files`/`Path` và method xử lý IOException.
+This is a snippet using `Files`/`Path` inside a method handling `IOException`.
 
-Đừng hiểu `Files.createTempDirectory` một mình bảo đảm permission isolation trên mọi nền tảng. Production phải xác minh ACL/quyền của thư mục cha, sandbox/container/tenant isolation và quyền tài khoản chạy. Mục đích là **không cho attacker sửa entry/staging đồng thời**.
+Do not assume `Files.createTempDirectory` alone guarantees permission isolation across all platforms. Production deployments must verify parent-directory ACLs/permissions, sandbox/container/tenant isolation, and service-account privileges. The goal is **preventing attackers from modifying entries/staging concurrently**.
 
-### 5.1. Luồng lifecycle nên dùng
+### 5.1. Recommended Lifecycle Flow
 
 ```text
-Nhận archive
+Receive archive
    |
    v
-Tạo staging riêng + kiểm tra quyền
+Create isolated staging + verify permissions
    |
    v
-Đọc entry -> validate name -> validate output Path
+Read entry -> validate name -> validate output Path
    |
    v
-Kiểm tra parent directories -> create new file -> stream giới hạn
+Verify parent directories -> create new file -> bounded stream
    |
    v
-Nếu có lỗi: abort + đóng streams + dọn staging, KHÔNG publish
+On any error: abort + close streams + clean staging, DO NOT publish
    |
    v
-Nếu toàn bộ thành công: kiểm tra nghiệp vụ/integrity
+If all succeed: business/integrity checks
    |
    v
-Publish kết quả theo chính sách riêng
+Publish results per explicit policy
 ```
 
-Giải nén nhiều file không tự là transaction. `ATOMIC_MOVE` có thể không được hỗ trợ giữa filesystems hoặc thư mục riêng; không hứa một loạt file được publish nguyên tử nếu chưa thiết kế được điều đó.
+Extracting multiple files is not automatically a transaction. `ATOMIC_MOVE` may be unsupported across filesystems or specific folders; never promise atomic multi-file publishing without designing for it.
 
-### 5.2. Vì sao tạo staging mới trước khi kiểm tra archive?
+### 5.2. Why Create New Staging Before Checking the Archive?
 
-Nếu entry thứ 100 độc hại, 99 file trước có thể đã được ghi. Trên staging riêng, chúng không trở thành dữ liệu được công bố. Nếu giải nén trực tiếp vào output chính, chương trình có thể để lại file dở hoặc overwrite dữ liệu của người khác trước khi phát hiện archive lỗi.
+If the 100th entry is malicious, the first 99 files may already have been written. Inside isolated staging, they never become published data. If extracting directly into primary output, a program could leave partial files or overwrite other data before detecting the bad archive.
 
-## 6. Symlink parent: vấn đề mà normalize không giải quyết
+## 6. Parent Symlinks: A Problem `normalize` Cannot Solve
 
-Giả sử:
+Suppose:
 
 ```text
 /app/extract/
    reports -> /outside/private/
 ```
 
-Tên entry `reports/data.txt` qua `normalize` vẫn bắt đầu bằng `/app/extract`. Nhưng nếu thao tác ghi file theo symlink `reports`, nó có thể kết thúc tại `/outside/private/data.txt`.
+The entry name `reports/data.txt` after `normalize` still begins with `/app/extract`. Yet if file writes follow the `reports` symlink, they can land in `/outside/private/data.txt`.
 
-### 6.1. Kiểm tra thư mục cha với `NOFOLLOW_LINKS`
+### 6.1. Inspecting Parent Directories with `NOFOLLOW_LINKS`
 
-`Files.readAttributes(dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)` xem **directory entry** chứ không tự đi theo symlink. Đối với mỗi component trong đường dẫn từ root tới parent của file:
-- Nếu component chưa có, tạo directory mới trong root.
-- Nếu đã có, xác nhận là directory thực, **không phải symbolic link**.
-- Nếu là file thường hoặc symlink, từ chối.
-- Đảm bảo root/ancestor không được untrusted actor thay thế trong suốt extraction, hoặc dùng cách làm dựa trên handles.
+`Files.readAttributes(dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)` inspects the **directory entry itself** without following symlinks. For each component from `root` to the file's parent:
+- If the component does not exist, create a new directory under `root`.
+- If it already exists, confirm it is a real directory, **not a symbolic link**.
+- If it is a regular file or symlink, reject.
+- Ensure root/ancestors cannot be replaced by an untrusted actor during extraction, or use handle-based approaches.
 
-`Files.createDirectories(parent)` riêng lẻ không phải giải pháp chống symlink: khi một directory path đã tồn tại dưới dạng link đến directory khác, method có thể follow link hoặc xem target là directory tùy API/provider. Vì vậy code có kiểm tra từng component.
+`Files.createDirectories(parent)` alone is not an anti-symlink solution: if a directory path already exists as a link to another directory, the method can follow the link or treat the target as a directory depending on the API/provider. That is why code inspects each component individually.
 
-### 6.2. `NOFOLLOW_LINKS` ở file cuối không bảo vệ mọi ancestor
+### 6.2. `NOFOLLOW_LINKS` on the Final File Does Not Protect Every Ancestor
 
-`Files.newOutputStream(target, CREATE_NEW, WRITE, NOFOLLOW_LINKS)` kiểm soát thao tác tạo **file đích**. Nó không tự cấm `target.getParent()` là symlink. Cần kết hợp cả ownership/quyền thư mục, kiểm tra parents và, nếu threat model có concurrent attacker, directory-handle APIs.
+`Files.newOutputStream(target, CREATE_NEW, WRITE, NOFOLLOW_LINKS)` governs creating the **final target file**. It does not forbid `target.getParent()` from being a symlink. Combine directory ownership/permissions, parent inspection, and—if your threat model includes concurrent attackers—directory-handle APIs.
 
-### 6.3. TOCTOU là gì?
+### 6.3. What Is TOCTOU?
 
-Một chương trình có thể đọc metadata và xác nhận parent là directory thật ở T1. Nếu user có quyền thay nó bằng symlink trước khi thao tác mở file ở T2, kết quả có thể khác. Đây là *time-of-check to time-of-use*. `toRealPath` cũng chỉ chứng minh real path **ở thời điểm gọi**, không tự giữ directory entry bất biến.
+A program can read metadata and verify a parent is a real directory at time T1. If a user has permission to replace it with a symlink before opening the file at T2, the outcome changes. This is *time-of-check to time-of-use*. `toRealPath` likewise proves the real path **only at the moment of the call**, without freezing the directory entry.
 
-Không quảng cáo việc kiểm tra từng directory component là bảo vệ tuyệt đối trên một cây mà attacker có quyền sửa đồng thời.
+Never advertise per-component directory checks as absolute protection on a tree where an attacker has concurrent write access.
 
-## 7. Chương trình 2: extractor an toàn theo threat model staging riêng
+## 7. Program 2: Safe Extractor Under an Isolated-Staging Threat Model
 
-Chương trình dưới đây:
-- tạo một ZIP hợp lệ và một ZIP chứa `../escape.txt`;
-- tạo hai staging roots riêng trong temp directory do chính nó sở hữu;
-- kiểm tra tên từng entry **trước khi ghi**;
-- xác nhận root và các parent directories bằng metadata `NOFOLLOW_LINKS`;
-- dùng `CREATE_NEW` và `NOFOLLOW_LINKS` cho file mới;
-- giới hạn bytes từng file/tổng và số entries;
-- từ chối archive ngay khi gặp tên entry nguy hiểm;
-- không publish staging khi lỗi;
-- dọn riêng mọi file tạm do demo tạo.
+The program below:
+- creates one valid ZIP and one ZIP containing `../escape.txt`;
+- creates two isolated staging roots inside a temp directory it owns;
+- validates each entry's name **before writing**;
+- verifies the root and parent directories using `NOFOLLOW_LINKS` metadata;
+- uses `CREATE_NEW` and `NOFOLLOW_LINKS` for new files;
+- caps per-file/total bytes and entry counts;
+- rejects the archive immediately upon encountering a dangerous entry name;
+- does not publish staging on failure;
+- cleans up only the temporary files created by the demo.
 
-Lưu thành `ZipSlipSafeExtractionDemo.java`:
+Save as `ZipSlipSafeExtractionDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -459,14 +459,14 @@ public class ZipSlipSafeExtractionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 --release 17 ZipSlipSafeExtractionDemo.java
 java ZipSlipSafeExtractionDemo
 ```
 
-Stdout đã chạy trên JDK 17:
+Stdout run on JDK 17:
 
 ```text
 safeFiles=2
@@ -476,37 +476,37 @@ unsafeArchiveBlocked=true
 escapedFileExists=false
 ```
 
-### 7.1. Tại sao số file hợp lệ là 2?
+### 7.1. Why Is the Valid File Count 2?
 
-`safe.zip` chứa hai mục file: `good/data.txt` và `good/sub/nested.txt`. Chương trình tạo các thư mục cha cần thiết, chỉ đếm file đã ghi. Nội dung được đối chiếu bằng `Files.readString`.
+`safe.zip` holds two file entries: `good/data.txt` and `good/sub/nested.txt`. The program creates the needed parent directories and counts only written files. Contents are verified via `Files.readString`.
 
-### 7.2. Tại sao archive xấu bị từ chối?
+### 7.2. Why Was the Bad Archive Rejected?
 
-`bad.zip` có hai file hợp lệ rồi đến `../escape.txt`. Khi tới mục nguy hiểm, `destination` phát hiện segment `..` và ném `IllegalArgumentException` trước khi mở output cho entry đó. Vì vậy `unsafeArchiveBlocked=true` và không có file thoát root.
+`bad.zip` has two valid files followed by `../escape.txt`. Upon reaching the dangerous entry, `destination` catches the `..` segment and throws `IllegalArgumentException` before opening output for that entry. Thus `unsafeArchiveBlocked=true` and no file escapes the root.
 
-Hai file trước đó **có thể đã nằm trong bad-stage**. Đây là lý do archive không được publish khi thất bại; chương trình dọn toàn bộ workspace trong `finally`. Một dịch vụ cần dọn staging hỏng hoặc giữ cách ly với chính sách expiry/audit, tuyệt đối không expose partial outputs.
+The two earlier files **may already reside in `bad-stage`**. That is why the archive is not published upon failure; the program deletes the entire workspace in `finally`. A service must purge broken staging or keep it isolated with expiry/audit policies, never exposing partial outputs.
 
-### 7.3. Vì sao không “skip” malicious entry rồi tiếp tục?
+### 7.3. Why Not "Skip" Malicious Entries and Continue?
 
-`ZipInputStream.closeEntry()` có thể phải đọc/tiêu thụ phần nội dung còn lại để sang entry kế tiếp. Với ZIP bombs, thao tác bỏ qua vẫn có thể gây tốn CPU/I/O. Khi gặp tên entry không hợp lệ từ archive không tin cậy, **fail-fast và đóng stream** thường dễ kiểm soát hơn.
+`ZipInputStream.closeEntry()` can read/consume remaining payload bytes to advance to the next entry. With ZIP bombs, skipping can still consume heavy CPU/I/O. When encountering an invalid entry name from an untrusted archive, **failing fast and closing the stream** is much safer to control.
 
-### 7.4. Đoạn tạo directory làm gì?
+### 7.4. What Does the Directory-Creation Helper Do?
 
-`makeDirectoriesNoLinks` tiến từng component từ root đến parent, cố tạo directory mới, hoặc nếu entry đã tồn tại thì đọc attrs `NOFOLLOW_LINKS` để từ chối file/symlink. Nó giảm khả năng đi theo một parent symlink có sẵn.
+`makeDirectoriesNoLinks` walks segment by segment from `root` to `parent`, attempting to create a new directory or—if the entry already exists—reading `NOFOLLOW_LINKS` attributes to reject regular files/symlinks. It reduces the chance of following an existing parent symlink.
 
-**Giới hạn:** nếu attacker được phép thay đường dẫn cha ngay sau metadata check, vẫn có race. Ví dụ dựa trên giả định stage do ứng dụng sở hữu và untrusted actors **không được sửa stage**.
+**Limitation:** if an attacker is able to swap a parent path right after the metadata check, a race still exists. The example assumes the stage is application-owned and untrusted actors **cannot modify the stage**.
 
-### 7.5. Giới hạn bytes demo
+### 7.5. Demo Byte Limits
 
-`64 bytes/entry`, `128 bytes/job` và `20 entries` là limits nhỏ để minh họa. Ứng dụng thật tự định nghĩa số lượng/bytes/depth/time theo yêu cầu nghiệp vụ. Không lấy giới hạn của bài học làm mặc định production.
+`64 bytes/entry`, `128 bytes/job`, and `20 entries` are small illustrative limits. Real applications define counts/bytes/depth/time limits per business requirements. Do not adopt lesson numbers as production defaults.
 
-### 7.6. Cleanup có thể ném lỗi
+### 7.6. Cleanup Can Throw Errors
 
-Nếu I/O hoặc đóng stream thất bại, cleanup cũng có thể thất bại; production cần ghi lại nguyên nhân đầy đủ, không báo thành công. Chỉ xóa staging mà job sở hữu; đừng gọi cleanup lên một root tùy ý từ request.
+If I/O or closing streams fails, cleanup can fail too; production code must log full root causes rather than reporting success. Delete only staging owned by the job; never call cleanup on an arbitrary root from a request.
 
-## 8. Ghi file mới không ghi đè: `CREATE_NEW`
+## 8. Writing New Files Without Overwriting: `CREATE_NEW`
 
-Đoạn dễ mắc lỗi:
+An error-prone pattern:
 
 ```java
 if (!Files.exists(target)) {
@@ -514,9 +514,9 @@ if (!Files.exists(target)) {
 }
 ```
 
-Đây là ví dụ **không đủ an toàn**: một tiến trình khác có thể tạo file sau check; mở stream với option mặc định có thể truncate một file đã có. `Files.exists` cũng không phải phép xác minh tuyệt đối, và không khóa directory entry.
+This is **not safe enough**: another process can create the file after the check; opening the stream with default options can truncate an existing file. `Files.exists` is also not an absolute verification, and does not lock the directory entry.
 
-Cách phù hợp hơn:
+A better approach:
 
 ```java
 try (OutputStream out = Files.newOutputStream(
@@ -524,19 +524,19 @@ try (OutputStream out = Files.newOutputStream(
         StandardOpenOption.CREATE_NEW,
         StandardOpenOption.WRITE,
         LinkOption.NOFOLLOW_LINKS)) {
-    // Ghi payload trong giới hạn đã kiểm tra.
+    // Write payload within checked limits.
 }
 ```
 
-Đây là snippet với `OutputStream`, `Path target`, method xử lý IOException và parent directories đã được bảo vệ. `CREATE_NEW` kiểm tra tồn tại và tạo file một cách nguyên tử tương ứng với filesystem operations, giảm race ở **tên cuối**. `NOFOLLOW_LINKS` không tự cấm symlinks ở **thư mục cha**.
+This is a snippet with `OutputStream`, `Path target`, inside a method handling `IOException` with already-protected parent directories. `CREATE_NEW` checks existence and creates the file atomically at the filesystem level, reducing races on the **final name**. `NOFOLLOW_LINKS` does not by itself forbid symlinks on **parent directories**.
 
-### 8.1. Nếu open CREATE_NEW thất bại
+### 8.1. If Opening with `CREATE_NEW` Fails
 
-Không được tự xóa `target` trong catch, vì target có thể là file của người khác đã tồn tại trước. Trong extractor mẫu, chỉ sau khi `newOutputStream` **thành công** mới có `created` stream. Nếu quá trình **ghi file mới do chính mình tạo** thất bại, finally mới xóa file đó. Đây là một khác biệt quan trọng giữa cleanup hợp lệ và xóa nhầm dữ liệu.
+Never delete `target` in `catch`, because `target` may be a pre-existing file belonging to someone else. In the sample extractor, `created` exists only after `newOutputStream` **succeeds**. Only if writing **the newly created file owned by ourselves** fails does `finally` delete that file. This is a critical distinction between valid cleanup and accidentally deleting existing data.
 
-## 9. Chương trình 3: chống ghi đè với `CREATE_NEW` và `NOFOLLOW_LINKS`
+## 9. Program 3: Preventing Overwrites with `CREATE_NEW` and `NOFOLLOW_LINKS`
 
-Lưu thành `CreateNewNoFollowDemo.java`:
+Save as `CreateNewNoFollowDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -577,7 +577,7 @@ javac -encoding UTF-8 --release 17 CreateNewNoFollowDemo.java
 java CreateNewNoFollowDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 created=SAFE
@@ -585,23 +585,23 @@ overwriteBlocked=true
 rootIsDirectory=true
 ```
 
-Lần đầu mở `CREATE_NEW` tạo file `SAFE`. Lần thứ hai cùng tên bị từ chối với `FileAlreadyExistsException` thay vì cắt ngắn dữ liệu. Mã này không thay thế các bước kiểm tra root và parent directories.
+The first `CREATE_NEW` open creates `SAFE`. The second open on the same name is rejected with `FileAlreadyExistsException` instead of truncating data. This code does not replace checking root and parent directories.
 
-## 10. Symbolic link ở thư mục cha có thể vượt qua lexical containment
+## 10. Parent Directory Symbolic Links Can Bypass Lexical Containment
 
-Giả sử `root/shared` là symlink trỏ tới `/other/private`. `root.resolve("shared/data.txt").normalize().startsWith(root)` có thể true, nhưng thực tế open có thể đi tới `/other/private/data.txt`.
+Suppose `root/shared` is a symlink pointing to `/other/private`. `root.resolve("shared/data.txt").normalize().startsWith(root)` can evaluate to `true`, yet opening it actually reaches `/other/private/data.txt`.
 
-Nên tách:
-- **Lexical containment**: Path theo tên nằm dưới root.
-- **Entry inspection**: parent entries thực là directories không phải symlinks.
-- **Filesystem authorization**: caller được phép ghi vào đâu.
-- **Race resistance**: có ai có quyền đổi entry giữa check và use hay không.
+Separate:
+- **Lexical containment**: `Path` by name lies under `root`.
+- **Entry inspection**: parent entries are real directories, not symlinks.
+- **Filesystem authorization**: where the caller is permitted to write.
+- **Race resistance**: whether anyone has permission to swap entries between check and use.
 
-`Path.toRealPath()` giúp kiểm tra một đường dẫn đã tồn tại sau khi giải links, nhưng cũng chỉ phản ánh **thời điểm kiểm tra**, không đóng băng filesystem.
+`Path.toRealPath()` helps inspect an existing path after resolving links, yet it also reflects only **the moment of the check** without freezing the filesystem.
 
-## 11. Chương trình 4: minh họa parent symlink và giới hạn kiểm thử
+## 11. Program 4: Demonstrating Parent Symlinks and Testing Limitations
 
-Lưu thành `SymlinkParentGuardDemo.java`:
+Save as `SymlinkParentGuardDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -650,7 +650,7 @@ javac -encoding UTF-8 --release 17 SymlinkParentGuardDemo.java
 java SymlinkParentGuardDemo
 ```
 
-Nếu provider cho tạo symbolic link, dự kiến:
+If the provider permits creating symbolic links, expected output is:
 
 ```text
 symlink=CREATED
@@ -660,65 +660,65 @@ realParentInside=false
 rejectParent=true
 ```
 
-**Kết quả thật trên Windows kiểm thử bị giới hạn quyền:**
+**Actual result on tested permission-restricted Windows:**
 
 ```text
 symlink=SKIPPED
 ```
 
-Bài kiểm thử đã biên dịch và chạy, nhưng nhánh symlink thật **chưa được kiểm chứng thực nghiệm** trên máy này. Không được báo nhánh `CREATED` là PASS; cần chạy tại CI/test environment có quyền tạo symbolic links.
+The test compiled and ran, yet the real symlink branch **was not empirically exercised** on this machine. Never report the `CREATED` branch as PASS; run it in a CI/test environment with symbolic-link creation privileges.
 
-## 12. `SecureDirectoryStream` và TOCTOU
+## 12. `SecureDirectoryStream` and TOCTOU
 
-`java.nio.file.SecureDirectoryStream` có từ Java 7 và còn áp dụng cho ứng dụng nhạy cảm về race. Nó cho phép những thao tác I/O tương đối với một **directory handle đã mở**, giúp tránh một số race khi directory name bị thay trong thời gian thao tác.
+`java.nio.file.SecureDirectoryStream` has existed since Java 7 and remains relevant for race-sensitive applications. It supports I/O operations relative to an **open directory handle**, helping prevent races when directory names are swapped mid-operation.
 
-Ví dụ nhận diện capability:
+Capability detection example:
 
 ```java
 try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
     if (stream instanceof SecureDirectoryStream<?>) {
-        // Có thể thiết kế traversal bằng open directory handles.
+        // Can design traversal using open directory handles.
     } else {
-        // Từ chối chế độ cần race-resistance hoặc dùng root đã khóa quyền.
+        // Reject race-resistant mode or use a permission-locked root.
     }
 }
 ```
 
-Đây là **snippet** có `DirectoryStream`, `SecureDirectoryStream`, `Files`, `Path` được import và method xử lý IOException; nó chưa phải extractor hoàn chỉnh.
+This is a **snippet** importing `DirectoryStream`, `SecureDirectoryStream`, `Files`, and `Path` inside a method handling `IOException`; it is not a complete extractor.
 
-`SecureDirectoryStream` cung cấp:
+`SecureDirectoryStream` provides:
 - `newDirectoryStream(relativeChild, NOFOLLOW_LINKS)`;
 - `newByteChannel(relativeName, options, attrs)`;
 - `deleteFile(relativeName)`, `deleteDirectory(relativeName)`;
 - `move(relativeName, targetStream, targetName)`;
 - `getFileAttributeView(...)`.
 
-Nếu provider hỗ trợ, các operation này định vị entry tương đối với directory handle, giảm phụ thuộc vào tên đường dẫn ngoài có thể bị rename. Nhưng **không có nghĩa một đoạn `instanceof` tự động bảo vệ toàn bộ extractor**. Phải thiết kế traversal từng component, mở handles có `NOFOLLOW_LINKS`, kiểm tra quyền, quản lý handles và fail nếu thiếu khả năng an ninh cần thiết.
+When supported by the provider, these operations resolve entries relative to the directory handle, reducing reliance on external path names that could be renamed. Still, **an `instanceof` check alone does not automatically secure an entire extractor**. You must design per-component traversal, open handles with `NOFOLLOW_LINKS`, check permissions, manage handles, and fail if required security capabilities are absent.
 
-Nếu attacker có quyền sửa staging đồng thời và `SecureDirectoryStream` không hỗ trợ, không nên âm thầm hạ cấp sang check-then-write theo path string rồi tuyên bố race-free. Cần thay đổi mô hình permission/root isolation hoặc từ chối operation.
+If an attacker can modify staging concurrently and `SecureDirectoryStream` is unsupported, never silently downgrade to check-then-write on path strings and claim race freedom. Change the permission/root-isolation model or reject the operation.
 
-## 13. Giới hạn kích thước khi streaming ZIP
+## 13. Limiting Size When Streaming a ZIP
 
-Tên entry hợp lệ vẫn có thể thuộc ZIP bomb. Kích thước ZIP nén nhỏ không chứng minh dữ liệu giải nén nhỏ.
+A valid entry name can still belong to a ZIP bomb. A small compressed ZIP size does not prove the decompressed data is small.
 
-### 13.1. `ZipEntry.getSize()` có thể là `-1`
+### 13.1. `ZipEntry.getSize()` Can Be `-1`
 
-Theo Javadoc, `getSize()` trả uncompressed size, **hoặc -1 nếu chưa biết**. Metadata có thể chỉ được biết sau khi xử lý entry; vì vậy không thể chỉ đọc size rồi `Files.copy` toàn bộ không giới hạn.
+Per the Javadoc, `getSize()` returns the uncompressed size, **or `-1` if unknown**. Metadata may only become known after processing the entry; thus you cannot simply read `getSize()` and run an unbounded `Files.copy`.
 
-Quy tắc:
-- dùng buffer cố định;
-- đếm bytes **thực đọc từ ZIP input**;
-- giới hạn bytes mỗi entry và bytes tổng;
-- giới hạn số file, tên và độ sâu;
-- xem xét thời gian/CPU, compression ratio, hạ tầng và memory quotas.
+Rules:
+- use a fixed buffer;
+- count bytes **actually read from the ZIP input**;
+- cap bytes per entry and total bytes;
+- cap file count, name length, and depth;
+- account for time/CPU, compression ratio, infrastructure, and memory quotas.
 
-### 13.2. Vượt hạn mức thì stop, không chỉ “skip”
+### 13.2. When Limits Are Exceeded, Stop—Do Not Just "Skip"
 
-`ZipInputStream.closeEntry()` có thể tiêu thụ phần dữ liệu còn lại để đến entry tiếp theo. Với archive không tin cậy, limit exceeded nên kết thúc extraction, đóng stream và dọn staging; không cố đọc tiếp.
+`ZipInputStream.closeEntry()` may consume remaining data to reach the next entry. For untrusted archives, exceeding a limit should terminate extraction, close streams, and purge staging; do not keep reading.
 
-## 14. Chương trình 5: xác minh ngân sách bytes
+## 14. Program 5: Enforcing a Byte Budget
 
-Lưu thành `ZipStreamBudgetDemo.java`:
+Save as `ZipStreamBudgetDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -782,7 +782,7 @@ javac -encoding UTF-8 --release 17 ZipStreamBudgetDemo.java
 java ZipStreamBudgetDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 largeRejected=true
@@ -790,11 +790,11 @@ smallName=small.txt
 smallContent=OK
 ```
 
-**Lưu ý quan trọng:** đây là bài test với fixture `4096 bytes` do chính chương trình tạo. Nó cố ý gọi `closeEntry` sau khi gặp limit để quan sát entry sau trong ZIP nhỏ đã biết. **Không dùng cách tiếp tục này cho ZIP độc hại trong production**: khi vượt hạn mức hãy abort stream ngay. Với file lớn thật, nên stream trực tiếp vào output giới hạn, thay vì tích lũy `ByteArrayOutputStream` trong RAM như demo nhỏ.
+**Important note:** this tests a `4096 bytes` fixture created by the program itself. It intentionally calls `closeEntry` after hitting the limit to observe the subsequent entry in a small known ZIP. **Do not continue like this on malicious ZIPs in production**: when a limit is exceeded, abort the stream immediately. For real large files, stream directly to a bounded output rather than buffering in `ByteArrayOutputStream` in RAM as in this small demo.
 
-## 15. Dùng ZIP FileSystem khi cần nhưng không bỏ qua containment
+## 15. Using ZIP `FileSystem` When Needed Without Skipping Containment
 
-Trong JDK hiện đại, module `jdk.zipfs` cho phép mount archive thành ZIP FileSystem:
+In modern JDKs, the `jdk.zipfs` module lets you mount an archive as a ZIP `FileSystem`:
 
 ```java
 URI uri = URI.create("jar:" + archive.toUri());
@@ -804,20 +804,20 @@ try (FileSystem zipFs =
 }
 ```
 
-Đây là **snippet** trong method xử lý IOException, dùng ZIP provider có scheme `jar` và `Map.of` Java 9+. `archive` là Path của file ZIP trên host, còn `entry` là Path **bên trong ZIPFS**.
+This is a **snippet** inside a method handling `IOException`, using the `jar`-scheme ZIP provider and Java 9+ `Map.of`. `archive` is the host `Path` of the ZIP file, while `entry` is a `Path` **inside ZIPFS**.
 
-Khi copy entry sang host:
-1. Xác định relative entry name theo policy.
-2. Tạo host Path từ **host output root**.
-3. Kiểm tra lexical containment và parents.
-4. Dùng no-overwrite và quotas.
-5. Copy/stream dữ liệu, kiểm tra I/O và cleanup.
+When copying an entry to the host:
+1. Determine the relative entry name per policy.
+2. Construct a host `Path` from the **host output root**.
+3. Verify lexical containment and parents.
+4. Enforce no-overwrite and quotas.
+5. Copy/stream data, verify I/O, and clean up.
 
-Không tin ZIPFS tự sanitize mọi dữ liệu độc hại. Không dùng `zipEntry.toFile()` để biến ZIP entry thành host file; ZIP Path không phải file riêng trên host.
+Do not trust ZIPFS to sanitize all malicious inputs automatically. Never call `zipEntry.toFile()` to turn a ZIP entry into a host file; a ZIP `Path` is not a standalone file on the host.
 
-## 16. Chương trình 6: ZIPFS Path và host Path khác filesystem
+## 16. Program 6: ZIPFS `Path` and Host `Path` Belong to Different Filesystems
 
-Lưu thành `ZipFsCopyContainmentDemo.java`:
+Save as `ZipFsCopyContainmentDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -868,7 +868,7 @@ javac -encoding UTF-8 --release 17 ZipFsCopyContainmentDemo.java
 java ZipFsCopyContainmentDemo
 ```
 
-Stdout đã kiểm chứng trên JDK 17 có `jdk.zipfs`:
+Stdout verified on JDK 17 with `jdk.zipfs`:
 
 ```text
 entryUsesZip=true
@@ -877,190 +877,190 @@ insideOutput=true
 copied=FROM ZIP
 ```
 
-**Giới hạn của ví dụ:** archive, entry và root đều do chính demo tạo, không có input độc hại. `Files.createDirectories` và `Files.copy` ở đây **chỉ minh họa chuyển giữa hai FileSystem namespaces**, không phải extractor bảo mật cho ZIP tùy ý. Khi xử lý ZIP từ user, phải áp lại strict validator, parent `NOFOLLOW_LINKS`, CREATE_NEW, quotas và staging. Không được dùng mỗi đoạn này như một giải pháp Zip Slip hoàn chỉnh.
+**Limitation of this example:** the archive, entry, and root are all created by the demo itself with no malicious input. `Files.createDirectories` and `Files.copy` here **only illustrate transferring between two `FileSystem` namespaces**, not a secure extractor for arbitrary ZIPs. When processing user-submitted ZIPs, apply the strict validator, parent `NOFOLLOW_LINKS`, `CREATE_NEW`, quotas, and staging. Never use this snippet alone as a complete Zip Slip defense.
 
-## 17. Các trường hợp path collision và metadata khác
+## 17. Path Collisions and Other Metadata Cases
 
-Một ZIP có thể có:
-- nhiều entry names trùng nhau;
-- tên `Readme.txt` và `readme.txt` mà host case-insensitive coi là một file;
-- hai chuỗi Unicode khác nhau nhưng host xử lý tương đương;
-- một file `docs` và entry `docs/report.txt` tạo xung đột;
-- tên thiết bị Windows hoặc phần mở rộng đặc biệt;
-- directory entry lặp lại;
-- metadata Unix symbolic-link dù ZIP reader đơn giản chỉ trình bày tên và bytes.
+A ZIP may contain:
+- duplicate entry names;
+- `Readme.txt` and `readme.txt`, which a case-insensitive host treats as the same file;
+- two different Unicode sequences that the host treats as equivalent;
+- a file `docs` and an entry `docs/report.txt` creating a conflict;
+- Windows device names or special extensions;
+- repeated directory entries;
+- Unix symbolic-link metadata even though simple ZIP readers expose only names and bytes.
 
-Không suy từ `String.equals` rằng hai entries chắc chắn tạo ra hai host files riêng. Kết quả thực tế phụ thuộc host provider và filesystem.
+Never infer from `String.equals` that two entries definitely produce two distinct host files. Actual behavior depends on the host provider and filesystem.
 
-### 17.1. Chiến lược collision conservative
+### 17.1. Conservative Collision Strategy
 
-- Mở file đầu ra bằng `CREATE_NEW`.
-- Nếu tên đã có: **fail** hoặc áp explicit business policy, không tự ghi đè.
-- Với directory đã tồn tại: đọc attributes NOFOLLOW, từ chối nếu không phải real directory.
-- Có thể giữ tập những tên đã thấy để reject duplicates sớm, nhưng vẫn phải dùng filesystem-level checks.
-- Không thêm suffix tự động nếu điều đó phá cấu trúc archive/manifest mà nghiệp vụ cần.
+- Open output files with `CREATE_NEW`.
+- If the name already exists: **fail** or apply an explicit business policy; never overwrite automatically.
+- For an existing directory: read `NOFOLLOW` attributes and reject if not a real directory.
+- You can maintain a set of seen names to reject duplicates early, yet still keep filesystem-level checks.
+- Do not auto-append suffixes if doing so would break archive/manifest structure needed by business logic.
 
-### 17.2. Chú ý symlink entry bên trong ZIP
+### 17.2. Caution on Symlink Entries Inside a ZIP
 
-Một số định dạng ZIP lưu metadata biểu thị symbolic link. Không phải mọi Java ZIP API mặc định diễn giải nó như nhau. Nếu ứng dụng không cần symlinks, policy nên chỉ xuất regular file/directory đã xác minh và **không tự tạo symbolic links** từ nội dung archive. Đối với app cần links, phải có thiết kế riêng về target validation, vòng tham chiếu và root containment.
+Some ZIP tools store metadata marking symbolic links. Not every Java ZIP API interprets it identically by default. If your app does not need symlinks, enforce a policy extracting only verified regular files/directories and **never create symbolic links** from archive contents. For apps that require links, design dedicated target validation, cycle detection, and root containment.
 
-### 17.3. Encoding tên entry
+### 17.3. Entry-Name Encoding
 
-`ZipInputStream` mặc định dùng UTF-8 cho tên ZIP khi phù hợp; có constructor với Charset. Một archive cũ có encoding khác có thể tạo ra tên không như dự đoán. Không tự hợp thức hóa tên giải mã sai; phải xác định format/charset đầu vào và áp validation **sau khi giải mã đúng**, rồi kiểm tra target trong filesystem đích.
+`ZipInputStream` defaults to UTF-8 for ZIP names when applicable, and offers a constructor taking a `Charset`. A legacy archive with another encoding can yield unexpected names. Never normalize/accept mis-decoded names; determine the input format/charset and run validation **after decoding properly**, then validate the target on the destination filesystem.
 
-## 18. Những lỗi thường gặp khi extract
+## 18. Common Errors During Extraction
 
-| Tình huống | Kết quả hoặc exception | Hướng xử lý |
+| Situation | Outcome or Exception | Handling |
 | --- | --- | --- |
-| `../escape.txt` | Validator từ chối | Abort archive |
-| Tên absolute hoặc drive | Validator từ chối | Không resolve trực tiếp |
-| Backslash/colon bị cấm | Validator từ chối theo portable policy | Không “sửa” im lặng |
-| File trùng tên | `FileAlreadyExistsException` | Không overwrite |
-| Parent symlink | Metadata NOFOLLOW báo isSymbolicLink | Abort, kiểm tra quyền root |
-| Parent không phải directory | `NotDirectoryException`/IOException | Abort |
-| ZIP hỏng | `ZipException`/IOException | Không publish partial |
-| Vượt entry/byte limit | Exception do app phát sinh | Stop stream, cleanup |
-| Thiếu quyền | `AccessDeniedException`/IOException | Báo lỗi quyền, không suy là missing |
-| Provider không hỗ trợ option | `UnsupportedOperationException` | Không silently hạ cấp bảo vệ |
-| ZIPFS không có trong runtime | `ProviderNotFoundException` | Kiểm tra module |
-| ZIPFS đã đóng | `ClosedFileSystemException` | Giữ resource mở trong scope |
-| Invalid host Path | `InvalidPathException` | Từ chối tên |
-| Root bị thay trong lúc ghi | Race/TOCTOU | Cần protected root hoặc directory handles |
+| `../escape.txt` | Validator rejects | Abort archive |
+| Absolute or drive name | Validator rejects | Do not resolve directly |
+| Disallowed backslash/colon | Validator rejects per portable policy | Never silently "sanitize" |
+| Duplicate filename | `FileAlreadyExistsException` | Do not overwrite |
+| Parent symlink | `NOFOLLOW` metadata reports `isSymbolicLink` | Abort, check root permissions |
+| Parent is not a directory | `NotDirectoryException`/`IOException` | Abort |
+| Corrupt ZIP | `ZipException`/`IOException` | Do not publish partial output |
+| Entry/byte limit exceeded | App-thrown exception | Stop stream, clean up |
+| Insufficient permissions | `AccessDeniedException`/`IOException` | Report permission error; do not treat as missing |
+| Provider lacks option support | `UnsupportedOperationException` | Never silently downgrade protection |
+| ZIPFS absent in runtime | `ProviderNotFoundException` | Check modules |
+| ZIPFS already closed | `ClosedFileSystemException` | Keep resource open in scope |
+| Invalid host `Path` | `InvalidPathException` | Reject name |
+| Root swapped mid-write | Race/TOCTOU | Requires protected root or directory handles |
 
-### 18.1. Không dựa duy nhất vào `Files.exists`
+### 18.1. Do Not Rely Solely on `Files.exists`
 
-`Files.exists` có thể trả false vì không có file **hoặc không xác định được trạng thái**, và kết quả lập tức có thể cũ. Kiểm tra `exists` trước `newOutputStream` không thay thế `CREATE_NEW`. Với input không tin cậy, nên coi errors và uncertainty là lý do không publish staging.
+`Files.exists` can return `false` because no file exists **or because state cannot be determined**, and its result can immediately become stale. Checking `exists` before `newOutputStream` does not replace `CREATE_NEW`. For untrusted input, treat errors and uncertainty as reasons not to publish staging.
 
-### 18.2. Cleanup phải bảo toàn lỗi gốc
+### 18.2. Cleanup Must Preserve the Original Error
 
-Nếu ghi entry thất bại rồi việc xóa file tạm cũng thất bại, dịch vụ cần ghi lại nguyên nhân và cleanup error. Không biến lỗi partial thành success. Nếu một file đã tồn tại trước khi CREATE_NEW được gọi, **đừng xóa nó chỉ vì open failed**.
+If writing an entry fails and deleting the temp file also fails, the service must log both the root cause and the cleanup error. Never turn a partial failure into success. If a file already existed before `CREATE_NEW` was called, **never delete it just because opening failed**.
 
-## 19. Checklist code review
+## 19. Code Review Checklist
 
-1. Entry name có được xem là dữ liệu chưa tin cậy?
-2. Root có được tạo riêng cho một job và bảo vệ quyền?
-3. Tất cả entry names được validate trước khi mở output?
-4. Có cấm absolute/drive/UNC, `..` và separator ambiguity?
-5. Có quy tắc với `.`, empty segments, trailing slash và directory entries?
-6. Có cấm Windows reserved names và tên có colon?
-7. Có dùng `Path.startsWith(Path)` thay cho String prefix?
-8. Có kiểm tra target không bằng chính root?
-9. Có tạo output Path trong **host filesystem**?
-10. Có đọc root và parent attrs bằng NOFOLLOW?
-11. Có từ chối symlink parents?
-12. Attacker có quyền sửa staging/root đồng thời không?
-13. Nếu cần tránh race, provider có SecureDirectoryStream không?
-14. Có dùng CREATE_NEW để chặn overwrite?
-15. Khi CREATE_NEW thất bại, có tránh xóa file chưa sở hữu?
-16. Khi ghi một file mới dở, có xóa partial đúng tên?
-17. Có giới hạn số entry, bytes/file, bytes/job và depth?
-18. Có abort stream khi vượt quota với ZIP không tin cậy?
-19. Có kiểm soát memory/CPU/time không?
-20. Có kiểm tra duplicate/case-insensitive/unicode collisions?
-21. Có từ chối hoặc xử lý special entries theo policy?
-22. Có xử lý ZipException và I/O ở tất cả các bước?
-23. Có dọn staging nếu một entry ở cuối ZIP bị reject?
-24. Có chỉ publish sau khi mọi entry và business checks thành công?
-25. Có kiểm thử trên Windows/Linux và providers thực tế?
-26. Có ghi rõ các nhánh symlink bị SKIPPED khi thiếu quyền?
-27. Có dùng API hiện hành, không dựa trên những thủ thuật File/Path legacy?
-28. Có tránh hiển thị full path nhạy cảm trong error message gửi client?
+1. Are entry names treated as untrusted data?
+2. Is the root created per job with protected permissions?
+3. Are all entry names validated before opening outputs?
+4. Are absolute/drive/UNC names, `..`, and separator ambiguities forbidden?
+5. Are rules enforced for `.`, empty segments, trailing slashes, and directory entries?
+6. Are Windows reserved names and colon-containing names forbidden?
+7. Is `Path.startsWith(Path)` used instead of string prefix checks?
+8. Do you check that the target is not equal to `root` itself?
+9. Is the output `Path` constructed in the **host filesystem**?
+10. Are root and parent attributes read with `NOFOLLOW`?
+11. Are symlink parents rejected?
+12. Does an attacker have permission to modify staging/root concurrently?
+13. If race resistance is needed, does the provider support `SecureDirectoryStream`?
+14. Is `CREATE_NEW` used to block overwrites?
+15. When `CREATE_NEW` fails, do you avoid deleting unowned pre-existing files?
+16. When writing a new file fails midway, is only that partial file deleted?
+17. Are entry count, bytes/file, bytes/job, and depth capped?
+18. Does the stream abort when quotas are exceeded on untrusted ZIPs?
+19. Are memory/CPU/time controlled?
+20. Are duplicate, case-insensitive, and Unicode collisions checked?
+21. Are special entries rejected or handled per policy?
+22. Are `ZipException` and I/O handled at every step?
+23. Is staging purged if an entry near the end of the ZIP is rejected?
+24. Are results published only after all entries and business checks pass?
+25. Has the code been tested across Windows/Linux and real providers?
+26. Are symlink test branches marked `SKIPPED` when privileges are lacking?
+27. Are current APIs used without relying on legacy `File`/`Path` tricks?
+28. Do client-facing error messages avoid leaking sensitive full paths?
 
-## 20. Câu hỏi ôn tập và đáp án
+## 20. Review Questions and Answers
 
-**Câu 1.** Zip Slip xảy ra khi nào? — Khi extractor cho phép tên entry khiến output nằm ngoài vùng đích cho phép.
+**Q1.** When does Zip Slip occur? — When an extractor lets an entry name direct output outside the permitted target region.
 
-**Câu 2.** Vì sao `String.startsWith(root)` không đủ? — Nó so prefix ký tự, không bảo đảm directory boundary; `extract-other` có cùng prefix với `extract`.
+**Q2.** Why is `String.startsWith(root)` insufficient? — It compares character prefixes rather than directory boundaries; `extract-other` shares a prefix with `extract`.
 
-**Câu 3.** `Path.normalize()` có xác minh symlink không? — Không; chỉ xử lý tên lexical.
+**Q3.** Does `Path.normalize()` verify symlinks? — No; it handles names only lexically.
 
-**Câu 4.** Tại sao phải chặn absolute path trước `resolve`? — `resolve` có thể trả absolute argument, bỏ qua base.
+**Q4.** Why must absolute paths be blocked before `resolve`? — `resolve` can return an absolute argument verbatim, bypassing the base.
 
-**Câu 5.** Vì sao cấm `..` dù target sau normalize còn dưới root? — Để giảm ambiguity/rủi ro và có strict policy dễ kiểm toán.
+**Q5.** Why forbid `..` even if the target after `normalize` remains under `root`? — To reduce ambiguity/risk and maintain a simpler, auditable strict policy.
 
-**Câu 6.** Vì sao cấm `\` trong entry name? — Nó có semantics separator trên Windows và ký tự tên trên Unix.
+**Q6.** Why forbid `\` in entry names? — It has separator semantics on Windows and filename-character semantics on Unix.
 
-**Câu 7.** `.hidden.txt` khác `.` ở đâu? — Dotfile là tên thông thường; `.` biểu diễn thư mục hiện tại.
+**Q7.** How does `.hidden.txt` differ from `.`? — A dotfile is a normal name; `.` represents the current directory.
 
-**Câu 8.** `CREATE_NEW` giải quyết rủi ro nào? — Tránh tạo/ghi đè một file tại tên đã tồn tại bằng operation tạo mới.
+**Q8.** What risk does `CREATE_NEW` address? — Prevents creating/overwriting an already-existing file via a create-only operation.
 
-**Câu 9.** `NOFOLLOW_LINKS` ở file cuối có ngăn mọi parent symlink? — Không.
+**Q9.** Does `NOFOLLOW_LINKS` on the final file block every parent symlink? — No.
 
-**Câu 10.** `Files.createDirectories(parent)` có chứng minh parent không phải symlink? — Không, cần metadata không follow và quyền phù hợp.
+**Q10.** Does `Files.createDirectories(parent)` prove `parent` is not a symlink? — No; non-following metadata checks and proper permissions are needed.
 
-**Câu 11.** `toRealPath()` có loại bỏ TOCTOU? — Không, vì path có thể đổi sau check.
+**Q11.** Does `toRealPath()` eliminate TOCTOU? — No, because paths can change after the check.
 
-**Câu 12.** `SecureDirectoryStream` có trên mọi provider? — Không.
+**Q12.** Is `SecureDirectoryStream` available on every provider? — No.
 
-**Câu 13.** Vì sao cần staging? — Để cách ly partial extraction và chỉ publish sau thành công.
+**Q13.** Why is staging needed? — To isolate partial extraction and publish only after success.
 
-**Câu 14.** Vượt bytes limit nên làm gì? — Abort ZIP input và dọn staging, không tiếp tục bỏ qua entry lớn.
+**Q14.** What should you do when the byte limit is exceeded? — Abort the ZIP input and purge staging rather than continuing past the large entry.
 
-**Câu 15.** `ZipEntry.getSize()` có thể trả gì khi chưa biết kích thước? — `-1`.
+**Q15.** What can `ZipEntry.getSize()` return when size is unknown? — `-1`.
 
-**Câu 16.** ZIPFS Path là host Path không? — Không, nó nằm trong ZIP FileSystem namespace.
+**Q16.** Is a ZIPFS `Path` a host `Path`? — No, it lives in the ZIP `FileSystem` namespace.
 
-**Câu 17.** Một ZIP có hai entry giống nhau có nên tự overwrite? — Không, phải có explicit collision policy.
+**Q17.** Should two identical entries in a ZIP overwrite each other automatically? — No, an explicit collision policy is required.
 
-**Câu 18.** Compile PASS nhưng symbolic link test in SKIPPED có chứng minh nhánh symlink thật? — Không.
+**Q18.** If compiling passes and the symbolic-link test prints `SKIPPED`, does that prove the real symlink branch? — No.
 
-**Câu 19.** Nếu archive có một entry độc hại sau 50 entries hợp lệ thì sao? — Từ chối archive, không publish staging chưa hoàn chỉnh.
+**Q19.** What happens if an archive has one malicious entry after 50 valid entries? — Reject the archive and do not publish the incomplete staging.
 
-**Câu 20.** Vì sao phải giới hạn tổng bytes ngoài per-entry bytes? — Nhiều entries nhỏ vẫn có thể tiêu thụ tổng tài nguyên lớn.
+**Q20.** Why cap total bytes in addition to per-entry bytes? — Many small entries together can still consume huge resources.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài A — Bảng tên path độc hại
+### Exercise A — Malicious Path Table
 
-Thêm các tên `../../outside`, `C:/temp/x`, `//server/share`, `a/../b` và `AUX.txt` vào `ZipEntryPathPolicyDemo`; dự đoán và xác minh kết quả.
+Add `../../outside`, `C:/temp/x`, `//server/share`, `a/../b`, and `AUX.txt` to `ZipEntryPathPolicyDemo`; predict and verify the results.
 
-### Bài B — Kiểm tra prefix sibling
+### Exercise B — Sibling Prefix Check
 
-Giả sử root là `/tmp/extract`, candidate là `/tmp/extract-backup/item`. So sánh `String.startsWith` với `Path.startsWith(Path)`.
+Suppose `root` is `/tmp/extract` and `candidate` is `/tmp/extract-backup/item`. Compare `String.startsWith` with `Path.startsWith(Path)`.
 
-### Bài C — Hai entries trùng đích
+### Exercise C — Two Entries with Colliding Targets
 
-Tạo ZIP có hai entries cùng tên bằng công cụ thích hợp, thử extractor với `CREATE_NEW`. Xác minh không overwrite tên đã có.
+Create a ZIP containing two entries with the same name using an appropriate tool and run an extractor with `CREATE_NEW`. Verify the existing file is not overwritten.
 
-### Bài D — Parent symlink
+### Exercise D — Parent Symlink
 
-Chạy `SymlinkParentGuardDemo` trên môi trường có quyền tạo symlink; đối chiếu lexicalInside và realParentInside. Nếu SKIPPED, ghi rõ chưa test nhánh thật.
+Run `SymlinkParentGuardDemo` in an environment permitting symlink creation; compare `lexicalInside` and `realParentInside`. If `SKIPPED`, note explicitly that the real branch was not tested.
 
-### Bài E — Vượt ngân sách dữ liệu
+### Exercise E — Exceeding Data Budget
 
-Tăng fixture trong `ZipStreamBudgetDemo`, kiểm tra bytes limit và giải thích vì sao production phải abort thay vì tiếp tục `closeEntry`.
+Increase the fixture in `ZipStreamBudgetDemo`, test the byte limit, and explain why production code must abort rather than continuing `closeEntry`.
 
-### Bài F — Archive có entry độc hại ở cuối
+### Exercise F — Archive with a Malicious Entry at the End
 
-Chạy `ZipSlipSafeExtractionDemo`. Thay `../escape.txt` bằng `good/../../outside.txt`, bảo đảm archive bị reject và không publish bad-stage.
+Run `ZipSlipSafeExtractionDemo`. Replace `../escape.txt` with `good/../../outside.txt`, ensuring the archive is rejected and `bad-stage` is never published.
 
-### Bài G — ZIPFS sang host
+### Exercise G — ZIPFS to Host
 
-Chạy `ZipFsCopyContainmentDemo` và in schemes của hai Path. Lý giải vì sao output path phải được tạo từ host root sau validation.
+Run `ZipFsCopyContainmentDemo` and print the schemes of both `Path`s. Explain why the output path must be built from the host root after validation.
 
-### Bài H — Mô hình concurrency
+### Exercise H — Concurrency Model
 
-Giả sử attacker có quyền thay directory cha sau khi extractor kiểm tra. Viết threat model và đề xuất ACL/ownership hoặc SecureDirectoryStream thay vì chỉ normalize.
+Suppose an attacker can swap a parent directory after the extractor checks it. Write a threat model and propose ACL/ownership or `SecureDirectoryStream` rather than relying on `normalize` alone.
 
-### Bài I — Case-insensitive collisions
+### Exercise I — Case-Insensitive Collisions
 
-Trên filesystem phù hợp, thử entries `readme.txt` và `README.txt`. Dùng CREATE_NEW và log kết quả mà không ghi đè.
+On an appropriate filesystem, test entries `readme.txt` and `README.txt`. Use `CREATE_NEW` and log the result without overwriting.
 
-### Bài J — Thiết kế kết quả có trạng thái
+### Exercise J — Stateful Result Design
 
-Tạo một `enum ExtractionStatus` với COMPLETE, INVALID_PATH, IO_FAILED, LIMIT_EXCEEDED, COLLISION. Chỉ phát download link hoặc publish khi COMPLETE.
+Create an `enum ExtractionStatus` with `COMPLETE`, `INVALID_PATH`, `IO_FAILED`, `LIMIT_EXCEEDED`, `COLLISION`. Emit download links or publish only when `COMPLETE`.
 
-## 22. Tài liệu Java chính thức
+## 22. Official Java Documentation
 
 - [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `startsWith`, `toRealPath`.
 - [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `newOutputStream`, `readAttributes`, `createDirectory`, `createTempDirectory`, `copy`, `walk`.
-- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW` và `WRITE`.
+- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW` and `WRITE`.
 - [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): operations tương đối với open directory, hỗ trợ giảm race khi provider cho phép.
-- [Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isDirectory` và `isSymbolicLink`.
-- [Java SE 17 — ZipEntry](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/ZipEntry.html): tên entry, directory metadata, kích thước có thể unknown.
+- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): operations relative to an open directory, reducing races when supported by the provider.
+- [Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isDirectory` and `isSymbolicLink`.
+- [Java SE 17 — ZipEntry](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/ZipEntry.html): entry name, directory metadata, possibly unknown size.
 - [Java SE 17 — ZipInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/ZipInputStream.html): `getNextEntry`, `read`, `closeEntry`.
-- [Java SE 17 — ZipFile](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/ZipFile.html): đọc ZIP entries qua archive file.
-- [JDK 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): ZIP FileSystem provider.
+- [Java SE 17 — ZipFile](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/ZipFile.html): reading ZIP entries from an archive file.
+- [JDK 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): ZIP `FileSystem` provider.
 
-**Kết luận:** Đừng bao giờ tin trực tiếp `ZipEntry.getName()`. Hãy áp một policy tên relative rõ ràng, từ chối absolute/`..`/tên không portable, tạo Path trong vùng đích và kiểm tra theo `Path.startsWith`, bảo vệ parent directories/symlinks và root ownership, dùng `CREATE_NEW` để tránh ghi đè, đặt hạn mức streaming và cô lập bằng staging. Với adversary có thể sửa thư mục đồng thời, lexical checks không đủ; phải dùng quyền filesystem/handle-based operations hoặc từ chối khi không có capability. Chỉ công bố kết quả sau khi archive được giải nén đầy đủ và kiểm chứng thành công.
+**Conclusion:** Never trust `ZipEntry.getName()` directly. Enforce a clear relative-name policy rejecting absolute/`..`/non-portable names, construct target `Path`s within the destination area and verify with `Path.startsWith`, guard parent directories/symlinks and root ownership, use `CREATE_NEW` to prevent overwrites, enforce streaming limits, and isolate work in staging. When an adversary can modify directories concurrently, lexical checks are insufficient; use filesystem permissions/handle-based operations or reject when capabilities are unavailable. Publish results only after the archive is extracted completely and verified successfully.

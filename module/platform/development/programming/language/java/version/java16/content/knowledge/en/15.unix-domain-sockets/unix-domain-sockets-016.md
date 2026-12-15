@@ -1,89 +1,89 @@
-# Kiểm thử trao đổi thông điệp giữa hai tiến trình Java
+# Testing Message Exchange Between Two Java Processes
 
-> **Chương:** Unix-domain socket  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá những cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là Unix-domain socket trong NIO. Bài này hướng dẫn kiểm thử tích hợp để xác nhận hai JVM độc lập có thể kết nối qua socket path, trao đổi thông điệp đúng giao thức và dọn tài nguyên an toàn.
+> **Chapter:** Unix-domain sockets  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring improvements from Java 16 that remain useful in modern Java, especially Unix-domain sockets in NIO. This lesson guides integration testing to verify that two independent JVMs can connect via a socket path, exchange messages according to protocol, and clean up resources safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt unit test cho một channel với integration test giữa hai tiến trình Java.
-- Khởi chạy server JVM con bằng `ProcessBuilder` từ JUnit.
-- Đồng bộ test với server bằng tín hiệu readiness sau khi bind.
-- Gửi và nhận thông điệp UTF-8 qua `SocketChannel`.
-- Kiểm thử framing khi dữ liệu được ghi thành nhiều phần.
-- Xác minh exit code, log, timeout và socket path sau khi process kết thúc.
-- Dừng process con an toàn khi test thành công hoặc thất bại.
-- Tổ chức CI để kiểm thử UDS trên các JDK và hệ điều hành mục tiêu.
+- Distinguish unit tests for a single channel from integration tests between two Java processes.
+- Launch a child server JVM using `ProcessBuilder` from JUnit.
+- Synchronize the test with the server using a readiness signal after bind.
+- Send and receive UTF-8 messages via `SocketChannel`.
+- Test framing when data is written across multiple parts.
+- Verify exit code, logs, timeouts, and the socket path after the process exits.
+- Safely stop the child process whether the test passes or fails.
+- Organize CI to test UDS across target JDKs and operating systems.
 
-## 1. Vì sao cần kiểm thử giữa hai tiến trình?
+## 1. Why Is Cross-Process Testing Needed?
 
-Một unit test có thể mở server và client channel trong cùng JVM. Cách đó hữu ích để kiểm tra API và giao thức, nhưng chưa mô phỏng đầy đủ cách ứng dụng vận hành khi server và client là hai process độc lập.
+A unit test can open server and client channels in the same JVM. That is useful for testing APIs and protocols, yet it does not fully simulate how the application behaves when server and client are two independent processes.
 
-Integration test giữa hai JVM kiểm tra thêm:
+Integration tests between two JVMs additionally verify:
 
-- JVM server có khởi động được trên runtime mục tiêu không.
-- Server có bind được vào socket path được cấu hình không.
-- Client process khác có nhìn thấy cùng socket path và connect được không.
-- Hai phía có trao đổi dữ liệu đúng encoding và framing không.
-- Server có thoát đúng sau khi xử lý request không.
-- Socket path có được dọn sau shutdown không.
-- Lỗi startup hoặc lỗi giao tiếp có được phát hiện với thông tin hữu ích không.
+- Whether the server JVM can start on the target runtime.
+- Whether the server can bind to the configured socket path.
+- Whether another client process can see the same socket path and connect.
+- Whether both sides exchange data with proper encoding and framing.
+- Whether the server exits properly after handling the request.
+- Whether the socket path is cleaned up after shutdown.
+- Whether startup or communication errors are surfaced with useful diagnostics.
 
-Trong bài này, JUnit chạy ở process cha. Test khởi chạy một JVM server con bằng `ProcessBuilder`, sau đó JUnit process đóng vai trò client. Như vậy, dữ liệu thực sự đi qua ranh giới process của hệ điều hành.
+In this lesson, JUnit runs in the parent process. The test launches a child server JVM using `ProcessBuilder`, and then the JUnit process acts as the client. Thus, data genuinely crosses the operating system process boundary.
 
 ```mermaid
 flowchart TD
-    A["JUnit JVM (process cha)"] --> B["ProcessBuilder.start()"]
-    B --> C["Server JVM con"]
-    C --> D["Mở ServerSocketChannel (UNIX)"]
+    A["JUnit JVM (parent process)"] --> B["ProcessBuilder.start()"]
+    B --> C["Child server JVM"]
+    C --> D["Open ServerSocketChannel (UNIX)"]
     D --> E["Bind socket path"]
-    E --> F["Ghi readiness marker"]
-    A --> G["Đợi marker và kiểm tra process"]
-    G --> H["Mở SocketChannel (UNIX)"]
-    H --> I["Connect và gửi thông điệp"]
+    E --> F["Write readiness marker"]
+    A --> G["Wait for marker and check process"]
+    G --> H["Open SocketChannel (UNIX)"]
+    H --> I["Connect and send message"]
     I --> C
-    C --> J["Đọc request và gửi response"]
+    C --> J["Read request and send response"]
     J --> A
-    A --> K["Kiểm tra exit code, log và cleanup"]
+    A --> K["Verify exit code, logs, and cleanup"]
 ```
 
-## 2. Phân biệt unit test và process integration test
+## 2. Distinguishing Unit Tests and Process Integration Tests
 
-| Loại test | Cách chạy | Điều kiểm chứng chính |
+| Test type | How it runs | Main verification target |
 | --- | --- | --- |
-| Unit test giao thức | Tạo channel trong cùng JVM | Framing, encoding, xử lý buffer |
-| Integration test channel | Server/client channel trong cùng JVM | Bind, connect, accept và I/O |
-| Process integration test | Server chạy ở JVM con, client ở JVM cha | Startup, endpoint, IPC thật, exit code và cleanup |
-| Deployment test | Chạy trên OS/container giống production | Provider, filesystem, quyền và namespace thực tế |
+| Protocol unit test | Creates channels/buffers in same JVM | Framing, encoding, buffer handling |
+| Channel integration test | Server/client channels in same JVM | Bind, connect, accept, and I/O |
+| Process integration test | Server in child JVM, client in parent JVM | Startup, endpoint, real IPC, exit code, and cleanup |
+| Deployment test | Runs on OS/container matching production | Real provider, filesystem, permissions, and namespaces |
 
-Không cần biến mọi test thành process integration test. Unit test vẫn phù hợp để kiểm tra parser, encoder và logic xử lý request. Process integration test nên tập trung vào các ranh giới mà test cùng JVM không thể xác nhận.
+There is no need to turn every test into a process integration test. Unit tests remain appropriate for parsers, encoders, and request handling logic. Process integration tests should focus on boundaries that in-JVM tests cannot verify.
 
-## 3. Thiết kế giao thức nhỏ cho bài kiểm thử
+## 3. Designing a Small Protocol for Testing
 
-Ví dụ sử dụng giao thức dòng văn bản UTF-8:
+The example uses a UTF-8 text-line protocol:
 
-- Client gửi một dòng kết thúc bằng byte newline (`\n`).
-- Server đọc đến newline.
-- Server phản hồi bằng `ACK:` cộng nội dung request và newline.
-- Mỗi kết nối chỉ trao đổi một request và một response.
+- The client sends a line terminated by a newline byte (`\n`).
+- The server reads up to the newline.
+- The server responds with `ACK:` plus the request content and a newline.
+- Each connection exchanges one request and one response.
 
-Ví dụ:
+Example:
 
 ```text
 Request: Xin chào 🌱\n
 Response: ACK:Xin chào 🌱\n
 ```
 
-Stream socket không giữ ranh giới giữa các lần `write`. Vì vậy, server phải tích lũy byte cho đến khi gặp delimiter. Client cũng cần đọc đến newline thay vì giả định một lần `read` nhận toàn bộ response.
+Stream sockets do not preserve boundaries between `write` calls. Thus, the server must accumulate bytes until encountering the delimiter. The client must also read until the newline instead of assuming one `read` receives the full response.
 
-Trong ví dụ này, giới hạn request là 4096 byte để tránh client gửi một dòng không giới hạn. Giới hạn được tính theo byte sau UTF-8 encoding, không phải số ký tự Unicode hiển thị.
+In this example, the request limit is 4096 bytes to prevent a client from sending an unbounded line. The limit is counted in bytes after UTF-8 encoding, not visible Unicode character count.
 
-## 4. Viết server chạy trong JVM con
+## 4. Writing the Server Running in the Child JVM
 
-Tạo lớp `IpcServerMain`. Server nhận hai tham số: socket path và readiness marker path.
+Create the `IpcServerMain` class. The server accepts two arguments: the socket path and the readiness marker path.
 
-Server chỉ tạo readiness marker sau khi bind thành công. Test process có thể đợi marker để biết server đã sẵn sàng nhận kết nối.
+The server creates the readiness marker only after binding succeeds. The test process can wait on the marker to know when the server is ready to accept connections.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -203,13 +203,13 @@ public final class IpcServerMain {
 }
 ```
 
-Điểm quan trọng là marker chỉ xuất hiện sau `server.bind(...)`. Nếu test chỉ đợi socket path xuất hiện, có thể gặp khác biệt về thời điểm tạo path giữa các hệ điều hành. Marker do chính server ghi sau bind thể hiện trạng thái sẵn sàng rõ hơn.
+The critical detail is that the marker appears only after `server.bind(...)`. If the test only waits for the socket path to appear, OS differences in path-creation timing may cause issues. A marker written by the server itself after binding indicates readiness much more reliably.
 
-Khối `finally` chỉ xóa socket path nếu lần chạy này bind thành công. Nếu bind thất bại vì path thuộc server khác, process không được xóa endpoint của process đó.
+The `finally` block deletes the socket path only if this run bound successfully. If binding failed because the path belonged to another server, the process must not delete that process's endpoint.
 
-## 5. Khởi chạy JVM con bằng ProcessBuilder
+## 5. Launching the Child JVM with ProcessBuilder
 
-Test cần xác định executable Java đang chạy JUnit. Có thể lấy từ `java.home`:
+The test needs to locate the Java executable running JUnit. It can retrieve this from `java.home`:
 
 ```java
 import java.nio.file.Path;
@@ -230,7 +230,7 @@ static Path javaExecutable() {
 }
 ```
 
-Sau đó tạo process command:
+Then build the process command:
 
 ```java
 Path java = javaExecutable();
@@ -245,15 +245,15 @@ ProcessBuilder builder = new ProcessBuilder(
 );
 ```
 
-Dùng `ProcessBuilder` với từng đối số riêng giúp tránh lỗi quoting khi path chứa khoảng trắng. Không ghép toàn bộ command thành một chuỗi shell.
+Using `ProcessBuilder` with separate arguments avoids quoting errors when paths contain spaces. Never concatenate the entire command into a single shell string.
 
-`System.getProperty("java.class.path")` phù hợp với nhiều cấu hình classpath đơn giản. Với Maven Surefire, Gradle worker, executable JAR hoặc ứng dụng modular, classpath của process con có thể cần được lấy từ cấu hình test/build tool tương ứng. Hãy bảo đảm JVM con có thể tải được lớp `IpcServerMain`.
+`System.getProperty("java.class.path")` works for many simple classpath setups. With Maven Surefire, Gradle workers, executable JARs, or modular applications, the child process's classpath may need to be obtained from the corresponding test/build tool configuration. Ensure the child JVM can load the `IpcServerMain` class.
 
-## 6. Ghi output của server vào file log
+## 6. Redirecting Server Output to a Log File
 
-Không nên để process con ghi ra pipe mà test không đọc. Nếu pipe đầy, server có thể bị chặn khi ghi log và test chờ mãi.
+Never let a child process write to a pipe that the test does not read. If the pipe fills up, the server can block while logging and cause the test to hang.
 
-Có thể chuyển stdout và stderr vào cùng một file:
+You can redirect stdout and stderr into the same file:
 
 ```java
 Path logFile = tempDir.resolve("server.log");
@@ -271,7 +271,7 @@ Process process = new ProcessBuilder(
         .start();
 ```
 
-Sau khi process kết thúc, test đọc file log để chẩn đoán:
+After the process exits, the test reads the log file for diagnostics:
 
 ```java
 String serverLog = Files.exists(logFile)
@@ -279,15 +279,15 @@ String serverLog = Files.exists(logFile)
         : "";
 ```
 
-Không ghi credential hoặc payload nhạy cảm vào log trong ứng dụng thực tế. Với test fixture, thông điệp giả lập không nhạy cảm giúp xác định request đã đến server hay chưa.
+Never log credentials or sensitive payloads in real applications. With test fixtures, non-sensitive mock messages help verify whether the request reached the server.
 
-## 7. Đồng bộ bằng readiness marker thay vì sleep cố định
+## 7. Synchronizing via a Readiness Marker Instead of Fixed Sleep
 
-Ngay sau `ProcessBuilder.start()`, JVM con có thể chưa khởi tạo xong. Nếu client connect ngay lập tức, test có thể thất bại do server chưa bind.
+Right after `ProcessBuilder.start()`, the child JVM may not have finished initializing. If the client connects immediately, the test can fail because the server has not bound yet.
 
-Không nên giải quyết bằng `Thread.sleep(1000)` cố định. Máy nhanh có thể chờ thừa; CI chậm có thể vẫn chưa đủ thời gian.
+Do not solve this with a fixed `Thread.sleep(1000)`. Fast machines wait unnecessarily; slow CI runners may still not have enough time.
 
-Thay vào đó, server ghi marker sau bind. Test chờ marker với deadline và đồng thời kiểm tra process còn sống:
+Instead, have the server write a marker after bind. The test polls for the marker with a deadline while also checking that the process is still alive:
 
 ```java
 import java.io.IOException;
@@ -333,13 +333,13 @@ static void awaitReady(
 }
 ```
 
-Đây là polling có deadline ngắn, không phải một khoảng sleep cố định để đoán thời gian startup. Test kết thúc sớm khi marker xuất hiện hoặc process chết, và có giới hạn tổng thời gian chờ.
+This is short-interval polling with a deadline, not a fixed sleep guessing startup duration. The test returns early as soon as the marker appears or the process dies, and enforces a total wait cap.
 
-Nếu hệ thống test có cơ chế readiness/lifecycle riêng, có thể dùng cơ chế đó. Nguyên tắc là tín hiệu sẵn sàng phải phát ra sau khi server thực sự bind thành công.
+If the test harness has its own readiness/lifecycle mechanism, you can use that mechanism. The rule is that the readiness signal must be emitted only after the server actually binds successfully.
 
-## 8. Viết helper gửi đủ buffer và đọc một dòng
+## 8. Writing Helpers to Send Full Buffers and Read a Line
 
-Một lần `SocketChannel.write` có thể chỉ ghi một phần buffer. Helper cần tiếp tục cho đến khi buffer được tiêu thụ hết:
+One `SocketChannel.write` call may write only part of a buffer. The helper must loop until the buffer is completely consumed:
 
 ```java
 static void writeFully(
@@ -353,7 +353,7 @@ static void writeFully(
 }
 ```
 
-Client đọc đến newline:
+Client reading up to newline:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -397,11 +397,11 @@ static String readLine(SocketChannel channel) throws IOException {
 }
 ```
 
-Helper trên phục vụ giao thức test một dòng. Giao thức production cần thêm giới hạn kích thước response và xử lý nhiều frame trong cùng kết nối.
+The helper above serves the single-line test protocol. Production protocols must add response size limits and handle multiple frames on the same connection.
 
-## 9. Viết JUnit test trao đổi thông điệp giữa hai JVM
+## 9. Writing a JUnit Test Exchanging Messages Between Two JVMs
 
-Test sau sử dụng `@TempDir` để tạo socket path, marker và log riêng. JUnit process khởi chạy server JVM con, đợi marker, sau đó connect bằng UDS và trao đổi thông điệp.
+The test below uses `@TempDir` to create dedicated socket path, marker, and log files. The JUnit process starts the child server JVM, awaits the marker, connects via UDS, and exchanges messages.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -467,7 +467,7 @@ class IpcProcessIntegrationTest {
                 byte[] request =
                         "Xin chào 🌱\n".getBytes(StandardCharsets.UTF_8);
 
-                // Tách write thành hai phần, kể cả giữa một UTF-8 sequence.
+                // Split write into two parts, even mid-way through a UTF-8 sequence.
                 int splitAt = 7;
 
                 writeFully(
@@ -514,18 +514,18 @@ class IpcProcessIntegrationTest {
         }
     }
 
-    // Đặt các helper javaExecutable, awaitReady, writeFully,
-    // readLine và stopProcess trong cùng test class.
+    // Place the javaExecutable, awaitReady, writeFully,
+    // readLine, and stopProcess helpers in the same test class.
 }
 ```
 
-Test chứng minh server chạy ở PID khác với JUnit process, request UTF-8 đến được server và response quay lại đúng nội dung. Hai lần write cố ý chia payload thành các phần; hệ điều hành vẫn có thể gộp các lần ghi thành một lần đọc, vì vậy test xác nhận parser xử lý stream đúng mà không phụ thuộc ranh giới read cụ thể.
+The test proves the server runs in a different PID than the JUnit process, the UTF-8 request reaches the server, and the response returns with exact content. The two writes deliberately split the payload into pieces; the OS may still coalesce writes into a single read, so the test verifies the parser handles the stream cleanly without depending on specific read boundaries.
 
-Trong dự án thực tế, đặt `IpcServerMain` ở test fixture hoặc ứng dụng server được build riêng. Đảm bảo classpath của process con chứa lớp đó.
+In a real project, place `IpcServerMain` in a test fixture or separately built server application. Ensure the child process classpath contains that class.
 
-## 10. Dừng process con an toàn
+## 10. Safely Stopping the Child Process
 
-Test phải dừng server process ngay cả khi assertion thất bại hoặc client không connect được.
+The test must stop the server process even if assertions fail or the client cannot connect.
 
 Helper:
 
@@ -546,148 +546,148 @@ static void stopProcess(Process process) throws InterruptedException {
 }
 ```
 
-`destroy()` yêu cầu process kết thúc theo cơ chế của nền tảng. Nếu process không thoát trong thời hạn, `destroyForcibly()` yêu cầu kết thúc mạnh hơn.
+`destroy()` asks the process to terminate via the platform mechanism. If the process does not exit within the deadline, `destroyForcibly()` requests forced termination.
 
-Server nên có shutdown hook hoặc cơ chế đóng channel phù hợp nếu ứng dụng production cần graceful shutdown. Test fixture đơn giản có thể dừng process trong `finally`, nhưng không nên xem đó là thiết kế lifecycle hoàn chỉnh của service.
+A server should have a shutdown hook or proper channel-closing mechanism if the production application requires graceful shutdown. A simple test fixture can stop the process in `finally`, though that should not be mistaken for a complete service lifecycle design.
 
-Nếu test tạo thêm child process, hãy quản lý cả process tree theo chính sách của ứng dụng. Không để test kết thúc nhưng server JVM vẫn còn chạy nền.
+If the test spawns additional child processes, manage the entire process tree per application policy. Never leave the test finished with a server JVM still running in the background.
 
-## 11. Kiểm tra timeout và lỗi startup
+## 11. Checking Timeouts and Startup Errors
 
-Một integration test tốt cần phân biệt các trường hợp:
+A good integration test should distinguish these failure modes:
 
-- JVM con không khởi động được.
-- Server mở channel thất bại vì provider không hỗ trợ UDS.
-- Bind thất bại vì socket path hoặc quyền.
-- Server chết trước khi ghi readiness marker.
-- Client không connect được sau khi server báo ready.
-- Server nhận request nhưng không gửi response.
-- Server không thoát sau khi xử lý request.
+- Child JVM fails to start.
+- Server fails to open channel because provider does not support UDS.
+- Bind fails due to socket path or permissions.
+- Server dies before writing the readiness marker.
+- Client fails to connect after server reports ready.
+- Server receives request yet sends no response.
+- Server does not exit after processing the request.
 
-Readiness timeout giúp phát hiện server không sẵn sàng. `Process.waitFor(timeout, unit)` giúp giới hạn thời gian chờ process kết thúc. Với các thao tác client có thể bị treo, cần thiết kế timeout riêng cho giao thức hoặc dùng mô hình non-blocking có deadline.
+A readiness timeout catches a server that fails to become ready. `Process.waitFor(timeout, unit)` bounds waiting for process exit. For client operations that could hang, design protocol-level timeouts or use a non-blocking model with deadlines.
 
-Không nên dùng một timeout cực lớn để che lỗi đồng bộ. Chọn timeout dựa trên thời gian startup và phản hồi hợp lý trong CI, đồng thời in log server khi thất bại.
+Do not use a huge timeout to mask synchronization bugs. Choose timeouts based on reasonable startup and response times in CI, and print server logs on failure.
 
-## 12. Kiểm thử framing và dữ liệu UTF-8
+## 12. Testing Framing and UTF-8 Data
 
-Với giao thức dòng, cần kiểm tra ít nhất:
+For a line-based protocol, verify at least:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to assert |
 | --- | --- |
-| ASCII đơn giản | Server nhận đúng chuỗi cơ bản |
-| Tiếng Việt có dấu | UTF-8 được giải mã đúng |
-| Ký tự ngoài BMP như emoji | Không cắt chuỗi theo số ký tự UTF-16 sai cách |
-| Payload chia thành nhiều lần write | Server tích lũy byte đến delimiter |
-| Payload thiếu newline rồi client đóng | Server báo EOF/incomplete frame |
-| Payload vượt giới hạn | Server từ chối request quá lớn |
-| Nhiều frame trên một kết nối | Parser giữ lại byte sau delimiter nếu giao thức cho phép |
+| Simple ASCII | Server receives basic string accurately |
+| Diacritic Vietnamese text | UTF-8 is decoded properly |
+| Non-BMP characters like emoji | Does not split strings improperly by UTF-16 code unit count |
+| Payload split across multiple writes | Server accumulates bytes up to delimiter |
+| Payload missing newline before client closes | Server reports EOF/incomplete frame |
+| Payload exceeding limit | Server rejects oversized request |
+| Multiple frames on one connection | Parser preserves trailing bytes after delimiter if protocol permits |
 
-Ví dụ hiện tại chỉ xử lý một dòng trên mỗi kết nối. Nếu mở rộng giao thức thành nhiều frame, parser cần giữ lại byte còn dư sau newline thay vì bỏ phần còn lại trong buffer.
+The current example processes only one line per connection. If extended to multiple frames, the parser must retain leftover bytes after the newline instead of discarding the rest of the buffer.
 
-Khi chia payload UTF-8 thành nhiều write, ranh giới có thể nằm giữa các byte của một code point. Server phải tích lũy byte trước rồi giải mã hoàn chỉnh; không nên tạo `String` riêng từ từng chunk.
+When splitting a UTF-8 payload across multiple writes, the split boundary can fall between bytes of a single code point. The server must accumulate bytes first and decode only once complete; never build separate `String` instances from individual chunks.
 
-## 13. Kiểm thử nhiều client hoặc nhiều server instance
+## 13. Testing Multiple Clients or Multiple Server Instances
 
-Nếu server production chấp nhận nhiều client, cần bổ sung process integration test cho các trường hợp:
+If a production server accepts multiple clients, add process integration tests covering:
 
-- Hai client kết nối tuần tự và nhận response độc lập.
-- Nhiều client kết nối đồng thời theo giới hạn worker đã cấu hình.
-- Một client gửi dữ liệu không hoàn chỉnh nhưng không làm server ngừng nhận client khác nếu kiến trúc yêu cầu concurrency.
-- Client đóng sớm hoặc gửi request quá lớn.
-- Server shutdown trong lúc có client đang hoạt động.
-- Hai server instance dùng socket path riêng.
-- Hai server cùng bind một path: instance thứ hai phải nhận lỗi và không xóa endpoint của instance thứ nhất.
+- Two clients connecting sequentially and receiving independent responses.
+- Multiple clients connecting concurrently up to configured worker limits.
+- One client sending incomplete data without blocking the server from accepting other clients if concurrency is required by the architecture.
+- Client disconnecting early or sending an oversized request.
+- Server shutting down while clients are active.
+- Two server instances using distinct socket paths.
+- Two servers attempting to bind the same path: the second instance must fail and must not delete the first instance's endpoint.
 
-Không nên chạy nhiều server test dùng cùng một socket path cố định. Dùng `@TempDir` và path riêng cho từng test giúp test có thể chạy song song an toàn hơn.
+Do not run multiple server tests sharing a single fixed socket path. Using `@TempDir` and a distinct path per test makes parallel execution safe.
 
-## 14. Kiểm tra socket path và cleanup
+## 14. Checking Socket Path and Cleanup
 
-Sau khi server bind, socket path thường tồn tại trong filesystem. Khi server đóng, ứng dụng cần dọn path do chính instance sở hữu theo hành vi của nền tảng.
+After a server binds, the socket path typically exists in the filesystem. When the server closes, the application must clean up the path owned by that instance per platform behavior.
 
-Test nên kiểm tra:
+Tests should verify:
 
-- Path xuất hiện sau readiness marker.
-- Client connect được vào path đó.
-- Server đóng channel sau khi xử lý request.
-- Server xóa path do nó tạo.
-- Nếu bind thất bại vì path đã tồn tại, process không xóa path của server khác.
-- Nếu process bị kill cưỡng bức, stale path được xử lý bởi quy trình startup riêng.
+- The path exists after the readiness marker appears.
+- The client can connect to that path.
+- The server closes channels after handling the request.
+- The server deletes the path it created.
+- If bind fails because the path already exists, the process does not delete another server's path.
+- If the process is forcefully killed, stale paths are handled by a separate startup procedure.
 
-Không nên chỉ dùng `Files.deleteIfExists(socketPath)` trong `finally` mà không theo dõi bind thành công. Một process có thể xóa nhầm socket path do process khác sở hữu.
+Never unconditionally run `Files.deleteIfExists(socketPath)` in `finally` without tracking successful bind. A process could accidentally delete a socket path owned by another process.
 
-`@TempDir` giúp test dọn thư mục tạm khi hoàn tất, nhưng cleanup của test không thay thế cleanup đúng trong server. Test vẫn nên xác nhận server tự quản lý endpoint theo hợp đồng của nó.
+`@TempDir` cleans up the temporary directory when the test finishes, yet test cleanup does not replace proper cleanup inside the server. Tests should still verify the server manages its endpoint per its own contract.
 
-## 15. Chạy test trên các nền tảng mục tiêu
+## 15. Running Tests on Target Platforms
 
-Unix-domain socket được đưa vào NIO chuẩn từ Java 16, nhưng khả năng thực tế phụ thuộc JDK provider, OS và môi trường triển khai.
+Unix-domain sockets have been part of standard NIO since Java 16, yet actual capability depends on the JDK provider, OS, and deployment environment.
 
-Một CI matrix hữu ích có thể gồm:
+A useful CI matrix may include:
 
-| Môi trường | Mục tiêu |
+| Environment | Objective |
 | --- | --- |
-| Linux với JDK mục tiêu | Kiểm tra UDS end-to-end |
-| macOS với JDK mục tiêu | Kiểm tra provider và socket path |
-| Windows có AF_UNIX phù hợp | Kiểm tra đúng build OS và JDK |
-| Container giống production | Kiểm tra mount, quyền và namespace |
-| JDK vendor/version được hỗ trợ | Xác nhận runtime thực tế của sản phẩm |
+| Linux with target JDK | Verify UDS end-to-end |
+| macOS with target JDK | Verify provider and socket paths |
+| Windows with suitable AF_UNIX | Verify exact OS build and JDK |
+| Production-like container | Verify mounts, permissions, and namespaces |
+| Supported JDK vendor/version | Verify the product's actual runtime |
 
-Nếu UDS là tính năng bắt buộc trên một môi trường, integration test phải chạy và pass trên môi trường đó. Nếu UDS là tính năng tùy chọn, có thể đánh dấu test skip có lý do sau khi xác định runtime thực sự không hỗ trợ. Không skip chỉ vì tên OS hoặc một lỗi permission.
+If UDS is a mandatory feature on an environment, integration tests must run and pass on that environment. If UDS is optional, tests can be marked skipped with a clear reason once the runtime is confirmed unsupported. Never skip solely due to OS name or a permission error.
 
-Với ứng dụng modular, hãy khởi chạy JVM con bằng module path và tên module thay cho classpath. Cách lấy đường dẫn module phụ thuộc cấu hình build; không giả định `java.class.path` đại diện cho module path.
+For modular applications, launch the child JVM using module path and module name instead of classpath. How the module path is obtained depends on the build configuration; never assume `java.class.path` represents the module path.
 
-## 16. Các lỗi thường gặp khi kiểm thử process-to-process
+## 16. Common Mistakes in Process-to-Process Testing
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Connect ngay sau `ProcessBuilder.start()` | Server chưa bind nên client thất bại ngẫu nhiên | Dùng readiness marker sau bind |
-| Dùng `Thread.sleep` cố định dài | Test chậm và vẫn không ổn định trên CI chậm | Poll readiness với deadline |
-| Không kiểm tra process còn sống | Chờ marker đến timeout dù server đã crash | Kiểm tra `process.isAlive()` và log |
-| Không redirect output của child | Pipe đầy có thể chặn server | Redirect stdout/stderr vào file hoặc đọc liên tục |
-| Dùng socket path cố định | Test song song xung đột endpoint | Dùng `@TempDir` và path riêng |
-| Giả định một write tương ứng một read | Test phụ thuộc cách OS chia chunk | Kiểm thử framing trên byte stream |
-| Giải mã từng chunk UTF-8 riêng | Có thể làm hỏng code point bị chia giữa chunk | Tích lũy byte rồi giải mã frame hoàn chỉnh |
-| Không dừng process trong `finally` | Để lại JVM server chạy nền | Dùng destroy, wait và destroyForcibly có giới hạn |
-| Không kiểm tra exit code | Server có thể lỗi sau khi gửi response | Kiểm tra `waitFor` và `exitValue` |
-| Xóa path dù bind thất bại | Có thể xóa endpoint process khác | Chỉ cleanup khi instance đã bind thành công |
-| Chỉ chạy test cùng JVM | Bỏ sót startup, classpath và process lifecycle | Thêm process integration test |
+| Connecting right after `ProcessBuilder.start()` | Server has not bound yet, causing flaky failures | Use a readiness marker after bind |
+| Using a long fixed `Thread.sleep` | Tests are slow and still flaky on slow CI | Poll readiness with a deadline |
+| Not checking if process is alive | Waits until marker timeout even after server crashed | Check `process.isAlive()` and read logs |
+| Not redirecting child output | Full pipe can block the server | Redirect stdout/stderr to a file or drain continuously |
+| Using a fixed socket path | Parallel tests collide on the endpoint | Use `@TempDir` and distinct paths |
+| Assuming one write equals one read | Tests depend on OS chunking behavior | Test framing over byte streams |
+| Decoding each UTF-8 chunk separately | Can corrupt code points split across chunks | Accumulate bytes then decode complete frames |
+| Not stopping process in `finally` | Leaves server JVM running in background | Use destroy, wait, and bounded destroyForcibly |
+| Not checking exit code | Server may error after sending response | Verify `waitFor` and `exitValue` |
+| Deleting path even when bind failed | May delete another process's endpoint | Clean up only when this instance bound successfully |
+| Running only single-JVM tests | Misses startup, classpath, and process lifecycle bugs | Add process integration tests |
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài 1: Vì sao cần readiness marker?
+### Exercise 1: Why Use a Readiness Marker?
 
-Test gọi `ProcessBuilder.start()` rồi connect ngay đến socket path. Vì sao test có thể thất bại không ổn định?
+A test calls `ProcessBuilder.start()` and immediately connects to the socket path. Why might the test fail flakily?
 
-**Đáp án:** `start()` chỉ cho biết process con đã được tạo, không có nghĩa server đã mở channel và bind. Hãy để server ghi readiness marker sau bind và cho test chờ marker với deadline.
+**Answer:** `start()` only means the child process was spawned, not that the server has opened its channel and bound. Have the server write a readiness marker after bind and have the test wait for the marker with a deadline.
 
-### Bài 2: Chia thông điệp UTF-8
+### Exercise 2: Splitting a UTF-8 Message
 
-Client gửi một chuỗi tiếng Việt và chia byte thành hai lần write, trong đó ranh giới nằm giữa một code point. Server nên giải mã thế nào?
+A client sends a Vietnamese string and splits its bytes across two write calls, where the split boundary falls inside a code point. How should the server decode it?
 
-**Đáp án:** Server tích lũy byte đến khi nhận đủ frame, sau đó mới giải mã UTF-8. Không tạo `String` độc lập từ từng chunk.
+**Answer:** The server accumulates bytes until receiving the complete frame, and only then decodes UTF-8. Never create independent `String` objects from individual chunks.
 
-### Bài 3: Process con thoát trước readiness
+### Exercise 3: Child Process Exits Before Readiness
 
-Test đợi marker 10 giây nhưng server process đã thoát sau 100 ms. Nên làm gì?
+A test waits 10 seconds for a marker, yet the server process exited after 100 ms. What should be done?
 
-**Đáp án:** Kiểm tra `process.isAlive()` trong vòng chờ. Nếu process đã thoát, đọc log và báo lỗi ngay thay vì chờ hết timeout.
+**Answer:** Check `process.isAlive()` inside the wait loop. If the process has already exited, read the log and fail immediately instead of waiting for the full timeout.
 
-### Bài 4: Test chạy song song
+### Exercise 4: Tests Running in Parallel
 
-Nhiều test cùng bind vào `/tmp/service.sock`. Có thể xảy ra vấn đề gì?
+Multiple tests bind to `/tmp/service.sock` at the same time. What problem can occur?
 
-**Đáp án:** Các test tranh chấp cùng endpoint, dẫn đến bind thất bại hoặc xóa nhầm socket path. Dùng thư mục tạm và socket path riêng cho từng test.
+**Answer:** The tests contend for the same endpoint, leading to bind failures or accidentally deleting each other's socket paths. Use a separate temporary directory and socket path for each test.
 
-### Bài 5: Cleanup sau bind thất bại
+### Exercise 5: Cleanup After Failed Bind
 
-Server bind thất bại vì path thuộc process khác. Có nên xóa path trong `finally` không?
+A server fails to bind because the path belongs to another process. Should `finally` delete the path?
 
-**Đáp án:** Không. Chỉ xóa socket path nếu process hiện tại bind thành công và sở hữu endpoint. Nếu bind thất bại, path có thể thuộc server khác đang hoạt động.
+**Answer:** No. Only delete the socket path if the current process bound successfully and owns the endpoint. If bind failed, the path may belong to another active server.
 
-## Ghi nhớ
+## Key Takeaways
 
-Process integration test kiểm chứng toàn bộ đường đi giữa hai JVM: khởi chạy server, bind socket path, báo readiness, client connect, trao đổi thông điệp và cleanup. Dùng `ProcessBuilder` với đối số riêng, redirect log, chờ readiness bằng marker có deadline và kiểm tra process còn sống. Giao thức stream phải xử lý partial read/write, framing và UTF-8 theo byte. Luôn dừng process con trong `finally`, kiểm tra exit code và chỉ xóa socket path do server test sở hữu. Chạy test trên các JDK, OS và container thực sự nằm trong phạm vi hỗ trợ.
+Process integration tests verify the entire path across two JVMs: launching the server, binding the socket path, signaling readiness, client connect, message exchange, and cleanup. Use `ProcessBuilder` with separate arguments, redirect logs, wait for readiness via a deadline-bounded marker while checking process liveness. Stream protocols must handle partial reads/writes, framing, and byte-level UTF-8. Always stop child processes in `finally`, check exit codes, and delete only socket paths owned by the test server. Run tests on the JDKs, OSes, and containers actually within your supported scope.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380).
 - [Java API — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html).

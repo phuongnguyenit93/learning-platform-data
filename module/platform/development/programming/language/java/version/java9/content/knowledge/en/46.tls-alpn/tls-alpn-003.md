@@ -1,53 +1,53 @@
-# Đọc giao thức ALPN đã chọn trên SSLSocket hoặc SSLEngine (Java 9+)
+# Reading the Selected ALPN Protocol on SSLSocket or SSLEngine (Java 9+)
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Goal and context
 
-Khi client và server thiết lập kết nối TLS, chúng có thể dùng **ALPN (Application-Layer Protocol Negotiation)** để thống nhất giao thức ứng dụng sẽ chạy **bên trong kết nối TLS**, chẳng hạn `h2` (HTTP/2) hoặc `http/1.1` (HTTP/1.1). ALPN được thương lượng trong quá trình **TLS handshake**, trước khi ứng dụng trao đổi dữ liệu của giao thức đã chọn.
+When a client and server establish a TLS connection, they can use **ALPN (Application-Layer Protocol Negotiation)** to agree on the application protocol that will run **inside the TLS connection**, such as `h2` (HTTP/2) or `http/1.1` (HTTP/1.1). ALPN is negotiated during the **TLS handshake**, before the application exchanges data for the chosen protocol.
 
-Kể từ **Java 9**, hai API chuẩn `javax.net.ssl.SSLSocket` và `javax.net.ssl.SSLEngine` đều có:
+Since **Java 9**, both standard APIs `javax.net.ssl.SSLSocket` and `javax.net.ssl.SSLEngine` provide:
 
-- `getApplicationProtocol()`: đọc giao thức ứng dụng đã được thương lượng gần nhất cho kết nối.
-- `getHandshakeApplicationProtocol()`: đọc trạng thái giao thức ứng dụng khi **handshake đang diễn ra**.
+- `getApplicationProtocol()`: reads the most recently negotiated application protocol for the connection.
+- `getHandshakeApplicationProtocol()`: reads the application protocol state **while a handshake is in progress**.
 
-Hai phương thức vẫn được hỗ trợ trong Java SE hiện hành (kể cả Java 17, 21, 25 và API Java SE 26), không phải API legacy. Bài này tập trung vào **đọc và xử lý kết quả ALPN**; phần cấu hình danh sách giao thức chỉ nhằm tạo điều kiện để handshake có kết quả có thể đọc.
+Both methods remain supported in current Java SE (including Java 17, 21, 25, and the Java SE 26 API) and are not legacy APIs. This lesson focuses on **reading and handling the ALPN result**; configuring the protocol list is covered only to set up a handshake that produces a readable outcome.
 
-**Phân biệt quan trọng:** `getApplicationProtocol()` trả `"h2"`/`"http/1.1"` (giao thức ứng dụng), còn `getSession().getProtocol()` trên `SSLSocket` hoặc `getSession().getProtocol()` trên `SSLEngine` trả phiên bản giao thức **bảo mật TLS**, ví dụ `"TLSv1.3"`. Hai kết quả trả lời hai câu hỏi khác nhau.
+**Important distinction:** `getApplicationProtocol()` returns `"h2"`/`"http/1.1"` (the application protocol), whereas `getSession().getProtocol()` on `SSLSocket` or `getSession().getProtocol()` on `SSLEngine` returns the **TLS security protocol version**, such as `"TLSv1.3"`. The two results answer two different questions.
 
-## 2. Hiểu chính xác giá trị trả về
+## 2. Understanding the return value accurately
 
-Theo hợp đồng Java API, `getApplicationProtocol()` và `getHandshakeApplicationProtocol()` có **ba trạng thái**, không được coi tất cả là chuỗi thông thường:
+Per the Java API contract, `getApplicationProtocol()` and `getHandshakeApplicationProtocol()` have **three states** and must not all be treated as ordinary strings:
 
-| Giá trị | Nghĩa | Phản ứng nên làm |
+| Value | Meaning | Recommended response |
 | --- | --- | --- |
-| `null` | Chưa xác định được liệu ALPN có được dùng trong kết nối/handshake đang xét hay không. Thường gặp khi gọi quá sớm. | Chờ quá trình handshake tiến triển hoặc hoàn tất. Không suy ra `"http/1.1"`. |
-| `""` (chuỗi rỗng) | Đã xác định **không sử dụng giao thức ứng dụng qua ALPN**. | Chỉ fallback sang giao thức mặc định nếu ứng dụng **chủ động cho phép** và hai phía có contract tương thích; nếu bắt buộc ALPN thì từ chối. |
-| Chuỗi không rỗng, ví dụ `"h2"` | ALPN đã thống nhất giao thức ứng dụng. | Chỉ chuyển sang bộ xử lý hỗ trợ đúng giao thức đó; không giả định mọi chuỗi đều là HTTP. |
+| `null` | Not yet determined whether ALPN will be used for the connection/handshake in question. Common when called too early. | Wait for the handshake to progress or finish. Do not infer `"http/1.1"`. |
+| `""` (empty string) | Determined **not to use an application protocol via ALPN**. | Fall back to a default protocol only if the application **explicitly permits it** and both sides share a compatible contract; reject if ALPN is mandatory. |
+| Non-empty string, e.g. `"h2"` | ALPN agreed on an application protocol. | Dispatch only to a handler supporting that exact protocol; do not assume every string is HTTP. |
 
-Ví dụ xử lý kết quả cuối cùng sau khi handshake thành công:
+Example handling the final result after a successful handshake:
 
 ```java
 static String requireHttpAlpn(String protocol) {
     if (protocol == null) {
-        throw new IllegalStateException("ALPN chưa được xác định");
+        throw new IllegalStateException("ALPN has not been determined");
     }
     return switch (protocol) {
         case "h2", "http/1.1" -> protocol;
-        case "" -> throw new IllegalStateException("Không thương lượng được ALPN");
+        case "" -> throw new IllegalStateException("ALPN was not negotiated");
         default -> throw new IllegalStateException(
-                "Giao thức ứng dụng không được hỗ trợ: " + protocol);
+                "Unsupported application protocol: " + protocol);
     };
 }
 ```
 
-Đây là **phương thức minh họa**, được gọi với chuỗi trả về của `getApplicationProtocol()`; bản thân nó không thực hiện handshake. Nếu ứng dụng có quy tắc fallback riêng thì nhánh `""` có thể xử lý khác, nhưng cần quyết định rõ ràng.
+This is an **illustrative method**, called with the string returned by `getApplicationProtocol()`; it does not perform a handshake itself. If an application has its own fallback rule, the `""` branch can behave differently, but that decision must be explicit.
 
-**Một ngoại lệ khác cần biết:** cài đặt mặc định trong lớp trừu tượng `SSLSocket`/`SSLEngine` của các phương thức ALPN có thể ném `UnsupportedOperationException` nếu SSL provider không cài đặt tính năng. Provider TLS mặc định của các JDK hiện đại có hỗ trợ ALPN, nhưng với provider tùy biến cần kiểm thử. Không đánh đồng ngoại lệ thiếu hỗ trợ với trạng thái trả `""`.
+**Another exception to know:** default implementations in the abstract `SSLSocket`/`SSLEngine` classes may throw `UnsupportedOperationException` if an SSL provider does not implement the feature. Default TLS providers in modern JDKs support ALPN, though custom providers should be tested. Do not equate an unsupported-operation exception with returning `""`.
 
-## 3. Cấu hình ALPN trước handshake để có kết quả đọc được
+## 3. Configuring ALPN before the handshake so a result can be read
 
-Ở hai đầu kết nối, chuẩn Java dùng `SSLParameters.setApplicationProtocols(String[])`, sau đó áp dụng cấu hình qua `setSSLParameters(...)`.
+At both ends of a connection, standard Java uses `SSLParameters.setApplicationProtocols(String[])`, then applies the configuration via `setSSLParameters(...)`.
 
-**Client dùng SSLSocket:**
+**Client using SSLSocket:**
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -55,16 +55,16 @@ parameters.setApplicationProtocols(new String[] {"h2", "http/1.1"});
 parameters.setEndpointIdentificationAlgorithm("HTTPS");
 socket.setSSLParameters(parameters);
 
-// Gọi trước khi handshake:
+// Call before handshake:
 socket.startHandshake();
 
 String selected = socket.getApplicationProtocol();
 System.out.println("ALPN: " + selected);
 ```
 
-Đây là **đoạn mã tích hợp**, giả định `socket` là `SSLSocket` đã kết nối đến máy chủ mong muốn. `setEndpointIdentificationAlgorithm("HTTPS")` bật kiểm tra hostname của TLS certificate theo quy tắc HTTPS. Luôn dùng cấu hình trust/certificate thích hợp; ALPN **không thay thế việc xác thực máy chủ**.
+This is an **integration snippet**, assuming `socket` is an `SSLSocket` connected to the desired server. `setEndpointIdentificationAlgorithm("HTTPS")` enables TLS certificate hostname checking under HTTPS rules. Always configure proper trust/certificates; ALPN **does not replace server authentication**.
 
-**Server dùng SSLSocket:**
+**Server using SSLSocket:**
 
 ```java
 SSLParameters parameters = serverSideSocket.getSSLParameters();
@@ -75,9 +75,9 @@ serverSideSocket.startHandshake();
 String selected = serverSideSocket.getApplicationProtocol();
 ```
 
-Đoạn này giả định `serverSideSocket` là `SSLSocket` ở phía server. Có thể cấu hình `SSLServerSocket` để những socket được `accept()` kế thừa thiết lập; ví dụ chạy đầy đủ bên dưới làm theo cách này.
+This snippet assumes `serverSideSocket` is a server-side `SSLSocket`. You can also configure `SSLServerSocket` so sockets returned by `accept()` inherit the settings; the complete runnable example below uses that approach.
 
-**Cú pháp tương ứng với SSLEngine:**
+**Equivalent syntax with SSLEngine:**
 
 ```java
 SSLEngine engine = sslContext.createSSLEngine(host, port);
@@ -87,69 +87,69 @@ parameters.setApplicationProtocols(new String[] {"h2", "http/1.1"});
 parameters.setEndpointIdentificationAlgorithm("HTTPS");
 engine.setSSLParameters(parameters);
 
-// Tiếp theo ứng dụng phải điều khiển handshake qua wrap/unwrap.
+// Next, the application must drive the handshake via wrap/unwrap.
 engine.beginHandshake();
 ```
 
-Đây là **đoạn cấu hình**, chưa phải một chương trình hoàn chỉnh. `sslContext` phải được khởi tạo với trust managers/certificates phù hợp; `host` và `port` là địa chỉ mục tiêu; phần `SSLEngine` không tự mở socket hay truyền dữ liệu.
+This is a **configuration snippet**, not a complete program. `sslContext` must be initialized with suitable trust managers/certificates; `host` and `port` identify the target; `SSLEngine` itself neither opens sockets nor transmits data.
 
-**Lưu ý về danh sách giao thức:**
+**Notes on the protocol list:**
 
-- `SSLParameters.getApplicationProtocols()` chỉ cho biết **danh sách được cấu hình/đề xuất**, không phải giao thức đã được chọn.
-- Các mã `"h2"` và `"http/1.1"` là mã ALPN tiêu chuẩn; tên phải khớp chính xác, phân biệt chữ hoa/chữ thường.
-- Danh sách trong `setApplicationProtocols` có thứ tự ưu tiên. Khi phía server dùng cơ chế chọn mặc định của JSSE, ứng viên phù hợp đầu tiên theo danh sách ưu tiên của server có thể được chọn.
-- Khi **không có giao thức chung**, TLS handshake có thể thất bại vì `no_application_protocol`. Không mặc định rằng kết quả luôn là chuỗi rỗng.
-- Nếu server dùng `setHandshakeApplicationProtocolSelector(...)` thì callback chọn giao thức có thể thay thế cơ chế so khớp danh sách mặc định; cần xem chính sách của server.
+- `SSLParameters.getApplicationProtocols()` reports only the **configured/proposed list**, not the selected protocol.
+- `"h2"` and `"http/1.1"` are standard ALPN codes; names must match exactly and are case-sensitive.
+- The list in `setApplicationProtocols` is priority-ordered. When the server uses JSSE's default selection mechanism, the first matching candidate in the server's priority list may be selected.
+- When **there is no common protocol**, the TLS handshake may fail due to `no_application_protocol`. Do not assume the result will always be an empty string.
+- If the server uses `setHandshakeApplicationProtocolSelector(...)`, the selection callback can override the default list-matching mechanism; inspect the server policy.
 
-## 4. Với SSLSocket: đọc kết quả sau startHandshake()
+## 4. With SSLSocket: reading the result after startHandshake()
 
-`SSLSocket.startHandshake()` cho phép kích hoạt handshake tường minh. Với **handshake ban đầu**, phương thức đồng bộ và trả về khi quá trình thương lượng hoàn tất, hoặc ném `IOException`/`SSLException` nếu lỗi.
+`SSLSocket.startHandshake()` triggers a handshake explicitly. For the **initial handshake**, the method is synchronous and returns once negotiation finishes, or throws `IOException`/`SSLException` on error.
 
-Mẫu chuẩn:
+Standard pattern:
 
 ```java
-try (SSLSocket socket = /* tạo socket bằng SSLSocketFactory */) {
+try (SSLSocket socket = /* create socket via SSLSocketFactory */) {
     SSLParameters p = socket.getSSLParameters();
     p.setApplicationProtocols(new String[] {"h2", "http/1.1"});
     p.setEndpointIdentificationAlgorithm("HTTPS");
     socket.setSSLParameters(p);
 
-    socket.startHandshake();  // Handshake ban đầu hoàn tất hoặc ném lỗi.
+    socket.startHandshake();  // Initial handshake completes or throws.
     String protocol = socket.getApplicationProtocol();
 
     if ("h2".equals(protocol)) {
-        // Chỉ sau đây mới chuyển dữ liệu sang HTTP/2 handler.
+        // Only now dispatch data to the HTTP/2 handler.
     } else if ("http/1.1".equals(protocol)) {
-        // Dùng HTTP/1.1 handler.
+        // Use the HTTP/1.1 handler.
     } else {
-        // null, "" hoặc một giá trị khác: áp dụng chính sách rõ ràng.
+        // null, "", or another value: apply an explicit policy.
     }
 }
 ```
 
-Đây là mã **minh họa tích hợp**: dấu chú thích trong vị trí khởi tạo socket cần được thay bằng `SSLSocket` thực. Không đưa dữ liệu HTTP/2 vào đường truyền trước khi biết peer đã thống nhất `h2` và ứng dụng thực sự có bộ xử lý HTTP/2.
+This is **integration illustration code**: the comment placeholder for socket creation must be replaced with a real `SSLSocket`. Do not write HTTP/2 data onto the wire before verifying the peer agreed on `h2` and the application actually has an HTTP/2 handler.
 
-Có thể gọi `getApplicationProtocol()` **trước** `startHandshake()` để quan sát trạng thái, nhưng khi đó thường là `null`. Đừng dùng nó để quyết định giao thức trước khi có kết quả. Nếu cần thông tin **khi handshake đang chạy** (ví dụ trong callback hoặc điểm kiểm soát handshake), gọi `getHandshakeApplicationProtocol()`; giá trị này vẫn có thể là `null` khi chưa xác định và **không phải tín hiệu handshake đã thành công**.
+You can call `getApplicationProtocol()` **before** `startHandshake()` to observe state, though it will typically be `null`. Do not use it to decide the protocol before a result exists. If you need information **while the handshake is running** (for instance inside a callback or handshake checkpoint), call `getHandshakeApplicationProtocol()`; that value can still be `null` while undetermined and is **not a signal that the handshake succeeded**.
 
-## 5. Ví dụ đầy đủ: hai SSLSocket thương lượng ALPN trên máy cục bộ
+## 5. Complete example: two SSLSockets negotiating ALPN locally
 
-Ví dụ tạo **TLS server và client trên 127.0.0.1** trong cùng tiến trình. Hai bên đều hỗ trợ `h2`, `http/1.1`; sau khi hoàn tất handshake, cả hai gọi `getApplicationProtocol()` để đọc kết quả. Không cần Internet hoặc database.
+The example creates a **TLS server and client on 127.0.0.1** in the same process. Both sides support `h2` and `http/1.1`; once the handshake completes, both call `getApplicationProtocol()` to read the result. No Internet or database is needed.
 
-Để tránh tắt kiểm tra bảo mật, ví dụ dùng một certificate tự ký **chỉ dành cho máy local** và nạp certificate đó vào trust store của client. Certificate chứa SAN `127.0.0.1`; client vẫn bật hostname verification qua `HTTPS`.
+To avoid disabling security checks, the example uses a self-signed certificate **for localhost only** and loads it into the client's truststore. The certificate includes SAN `127.0.0.1`; the client still enables hostname verification via `HTTPS`.
 
-### 5.1. Tạo certificate thử nghiệm (JDK keytool)
+### 5.1. Creating a test certificate (JDK keytool)
 
-Chạy trong một thư mục rỗng, dùng **JDK 17+**:
+Run in an empty directory using **JDK 17+**:
 
 ```bash
 keytool -genkeypair -alias localhost -keyalg RSA -keysize 2048 -validity 7 -storetype PKCS12 -keystore demo.p12 -storepass changeit -keypass changeit -dname "CN=localhost" -ext "SAN=DNS:localhost,IP:127.0.0.1" -noprompt
 ```
 
-Mật khẩu `changeit` chỉ phục vụ demo local và tệp `demo.p12` phải được bảo vệ/xóa sau thực hành. **Không** sử dụng certificate tự ký và mật khẩu demo làm cấu hình production. Trong hệ thống thực, dùng TLS credentials và trust chain đã được quản lý đúng cách.
+The password `changeit` is only for local demonstration, and `demo.p12` should be protected/deleted after practice. Do **not** use self-signed certificates and demo passwords as production configuration. In real systems, use properly managed TLS credentials and trust chains.
 
-### 5.2. Chương trình Java hoàn chỉnh
+### 5.2. Complete Java program
 
-Lưu tệp **`AlpnSocketDemo.java`** cùng thư mục với `demo.p12`:
+Save file **`AlpnSocketDemo.java`** in the same directory as `demo.p12`:
 
 ```java
 import java.net.InetAddress;
@@ -218,16 +218,16 @@ public class AlpnSocketDemo {
 }
 ```
 
-Chương trình tạo hai `SSLContext` riêng: server dùng private key trong keystore; client dùng trust manager chứa certificate được tin cậy cho **demo local**. `listener` ràng buộc vào loopback và cổng tự chọn. Server thực hiện handshake trong một thread; client thực hiện handshake ở thread main. `Future` giúp main lấy kết quả của server sau khi server đã hoàn tất handshake.
+The program creates two separate `SSLContext` instances: the server uses the private key in the keystore; the client uses a trust manager holding the trusted certificate for the **local demo**. `listener` binds to loopback on an ephemeral port. The server runs its handshake on a worker thread; the client runs its handshake on the main thread. `Future` lets `main` retrieve the server's result once the server finishes the handshake.
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac -encoding UTF-8 --release 17 AlpnSocketDemo.java
 java AlpnSocketDemo demo.p12 changeit
 ```
 
-**Stdout đã kiểm thử với OpenJDK 24.0.2, biên dịch `--release 17`:**
+**Stdout verified on OpenJDK 24.0.2, compiled with `--release 17`:**
 
 ```text
 Truoc handshake: chua xac dinh
@@ -235,13 +235,13 @@ Client ALPN: h2
 Server ALPN: h2
 ```
 
-Đầu ra này đến từ môi trường demo mà cả hai đầu do cùng một JDK điều khiển. Trên kết nối thật, **server khác có thể chọn `http/1.1`, không dùng ALPN hoặc từ chối handshake**. Ở ví dụ này chỉ thương lượng tên `h2`; **không có HTTP/2 frame nào được truyền**. Muốn giao tiếp HTTP/2 thực tế cần thư viện/triển khai giao thức HTTP/2, không chỉ gọi API ALPN.
+This output comes from a demo environment where both ends are controlled by the same JDK. On real connections, **a different server might choose `http/1.1`, omit ALPN, or reject the handshake**. In this example only the name `h2` is negotiated; **no HTTP/2 frames are transmitted**. Real HTTP/2 communication requires an HTTP/2 library/implementation, not merely calling the ALPN APIs.
 
-## 6. Với SSLEngine: đọc kết quả sau khi vòng lặp handshake hoàn tất
+## 6. With SSLEngine: reading the result after the handshake loop completes
 
-`SSLEngine` là TLS engine **không tự đọc/ghi network socket**. Ứng dụng hoặc framework phải đưa dữ liệu TLS qua `wrap()` (mã hóa/đóng gói) và `unwrap()` (giải mã/mở gói), xử lý `SSLEngineResult`, chạy delegated tasks từ `getDelegatedTask()` và quản lý `ByteBuffer`. Đây là lựa chọn phổ biến trong NIO/reactive networking.
+`SSLEngine` is a TLS engine that **does not read/write network sockets itself**. The application or framework must pass TLS data through `wrap()` (encrypt/package) and `unwrap()` (decrypt/unpackage), inspect `SSLEngineResult`, run delegated tasks from `getDelegatedTask()`, and manage `ByteBuffer`s. This is a common choice in NIO/reactive networking.
 
-Một quy trình đơn giản hóa:
+A simplified flow:
 
 ```text
 createSSLEngine() + setUseClientMode(...) + setSSLParameters(...)
@@ -254,114 +254,114 @@ createSSLEngine() + setUseClientMode(...) + setSSLParameters(...)
                     |                |
                   wrap()           unwrap()
                     |                |
-                 gửi bytes       nhận bytes
+                 send bytes      receive bytes
                     +-------+--------+
                             |
-                   NEED_TASK nếu có
+                   NEED_TASK if present
                             |
-                 chạy getDelegatedTask()
+                 run getDelegatedTask()
                             |
-                  lặp theo handshake status
+                  loop per handshake status
                             |
                   FINISHED / NOT_HANDSHAKING
                             |
                  getApplicationProtocol()
                             |
-              xử lý "h2", "http/1.1", "", null
+              handle "h2", "http/1.1", "", null
 ```
 
-**Điểm dễ nhầm:** trạng thái `SSLEngineResult.HandshakeStatus.FINISHED` được trả trong kết quả **lần `wrap/unwrap` hoàn tất handshake**; gọi `engine.getHandshakeStatus()` sau đó thường thấy `NOT_HANDSHAKING`. Đừng chỉ đợi `getHandshakeStatus() == FINISHED` — đây không phải trạng thái engine thường được giữ lại. Khi driver vòng lặp của bạn xác nhận handshake đã thành công, đọc:
+**Common pitfall:** `SSLEngineResult.HandshakeStatus.FINISHED` is returned in the result of the **`wrap/unwrap` call that finishes the handshake**; calling `engine.getHandshakeStatus()` afterwards usually returns `NOT_HANDSHAKING`. Do not simply wait for `getHandshakeStatus() == FINISHED` — that is not a state the engine typically remains in. When your loop driver confirms the handshake has succeeded, read:
 
 ```java
 String selected = engine.getApplicationProtocol();
 if ("h2".equals(selected)) {
-    // Chuyển plaintext sang HTTP/2 parser/encoder.
+    // Route plaintext to HTTP/2 parser/encoder.
 } else if ("http/1.1".equals(selected)) {
-    // Chuyển plaintext sang HTTP/1.1 parser/encoder.
+    // Route plaintext to HTTP/1.1 parser/encoder.
 } else if (selected == null) {
-    throw new IllegalStateException("TLS/ALPN chưa xác định");
+    throw new IllegalStateException("TLS/ALPN undetermined");
 } else if (selected.isEmpty()) {
-    throw new IllegalStateException("Kết nối không sử dụng ALPN");
+    throw new IllegalStateException("Connection does not use ALPN");
 } else {
-    throw new IllegalStateException("ALPN không hỗ trợ: " + selected);
+    throw new IllegalStateException("Unsupported ALPN: " + selected);
 }
 ```
 
-Đây là **đoạn tích hợp vào vòng lặp handshake SSLEngine đã có**, không phải chương trình có `main` và không tự tạo cặp TLS endpoint. Nó phải được gọi **sau khi** `wrap/unwrap` báo handshake hoàn tất; nếu vòng lặp đang ở `NEED_UNWRAP`, `NEED_WRAP` hoặc `NEED_TASK` thì chưa đủ điều kiện.
+This is a **snippet for integrating into an existing SSLEngine handshake loop**, not a program with `main`, and it does not create a TLS endpoint pair itself. It must be called **after** `wrap/unwrap` reports handshake completion; if the loop is still in `NEED_UNWRAP`, `NEED_WRAP`, or `NEED_TASK`, it is too early.
 
-Trong những callback cần quan sát tiến trình, có thể đọc:
+In callbacks that observe progress, you can read:
 
 ```java
 String handshakeProtocol = engine.getHandshakeApplicationProtocol();
-// null: chưa xác định; "": không dùng ALPN; non-empty: đã có giá trị.
+// null: undetermined; "": ALPN not used; non-empty: value available.
 ```
 
-Không dùng `handshakeProtocol` làm bằng chứng xác thực kết nối. Giá trị ALPN có thể xuất hiện trước khi tất cả bước kiểm tra TLS hoàn tất; cần tiếp tục xử lý handshake, kết quả tin cậy chứng chỉ và ngoại lệ `SSLException`. Chỉ gửi dữ liệu ứng dụng sau khi chính sách TLS và handshake đã hoàn thành.
+Do not use `handshakeProtocol` as proof of connection authentication. The ALPN value may appear before all TLS checks finish; you must continue driving the handshake, certificate trust evaluation, and `SSLException` handling. Only send application data once TLS policy and the handshake have completed.
 
-### Cấu hình ở phía server SSLEngine
+### Server-side SSLEngine configuration
 
-Nếu server dùng `SSLEngine`, phải gọi `setUseClientMode(false)` **trước** handshake, cấu hình danh sách `SSLParameters.setApplicationProtocols(...)` hoặc selector tùy chỉnh và cung cấp key manager/certificate trong `SSLContext`. Sau handshake, server cũng gọi `engine.getApplicationProtocol()` giống client. Cả hai phía cần đồng ý về ALPN; riêng client đặt `h2` trong danh sách không đảm bảo server chọn nó.
+If the server uses `SSLEngine`, it must call `setUseClientMode(false)` **before** the handshake, configure `SSLParameters.setApplicationProtocols(...)` or a custom selector, and provide a key manager/certificate in `SSLContext`. After the handshake, the server also calls `engine.getApplicationProtocol()` just like the client. Both sides must agree on ALPN; the client putting `h2` in its list alone does not guarantee the server will pick it.
 
-## 7. Chọn đúng API theo giai đoạn
+## 7. Choosing the right API by stage
 
-| API | Gọi khi nào | Ý nghĩa |
+| API | When to call | Meaning |
 | --- | --- | --- |
-| `SSLParameters.setApplicationProtocols(...)` | **Trước** handshake | Khai báo các giao thức ALPN có thể thương lượng. |
-| `SSLParameters.getApplicationProtocols()` | Khi kiểm tra cấu hình | Danh sách đề xuất, **không** phải giá trị được chọn. |
-| `SSLSocket.getHandshakeApplicationProtocol()` | Trong handshake đang tiến hành | Giá trị ALPN tại thời điểm kiểm tra handshake; có thể chưa xác định. |
-| `SSLEngine.getHandshakeApplicationProtocol()` | Trong vòng lặp `wrap/unwrap` | Giá trị ALPN trong handshake engine đang tiến hành. |
-| `SSLSocket.getApplicationProtocol()` | Sau `startHandshake()` thành công | Giá trị ALPN cuối cho kết nối socket, hoặc `""` nếu không dùng. |
-| `SSLEngine.getApplicationProtocol()` | Sau vòng lặp handshake engine thành công | Giá trị ALPN cuối cho kết nối engine, hoặc `""` nếu không dùng. |
-| `SSLSession.getProtocol()` | Sau TLS handshake | **Phiên bản TLS**, không phải mã ALPN. |
+| `SSLParameters.setApplicationProtocols(...)` | **Before** handshake | Declares candidate ALPN protocols that may be negotiated. |
+| `SSLParameters.getApplicationProtocols()` | When inspecting configuration | Proposed list, **not** the selected value. |
+| `SSLSocket.getHandshakeApplicationProtocol()` | During an active handshake | ALPN value at the moment of inspection; may still be undetermined. |
+| `SSLEngine.getHandshakeApplicationProtocol()` | Inside the `wrap/unwrap` loop | ALPN value in the active engine handshake. |
+| `SSLSocket.getApplicationProtocol()` | After `startHandshake()` succeeds | Final ALPN value for the socket connection, or `""` if unused. |
+| `SSLEngine.getApplicationProtocol()` | After the engine handshake loop succeeds | Final ALPN value for the engine connection, or `""` if unused. |
+| `SSLSession.getProtocol()` | After the TLS handshake | **TLS version**, not the ALPN identifier. |
 
-Đối với cả `SSLSocket` và `SSLEngine`, phương thức ALPN có thể ném `UnsupportedOperationException` khi implementation/provider không hỗ trợ. Với endpoint trực tiếp có hỗ trợ JSSE ALPN, hãy dựa trên chuỗi kết quả nhưng **không** giả định luôn non-null hay non-empty.
+For both `SSLSocket` and `SSLEngine`, ALPN methods may throw `UnsupportedOperationException` when an implementation/provider lacks support. For direct endpoints supporting JSSE ALPN, rely on the returned string, but **never** assume it is always non-null or non-empty.
 
-## 8. Quy tắc xử lý giao thức sau khi chọn
+## 8. Rules for protocol handling after selection
 
-1. **Phân nhánh chính xác theo giá trị:** `"h2"` dùng HTTP/2 implementation, `"http/1.1"` dùng HTTP/1.1 implementation. Không gọi `getSession().getProtocol()` để phân nhánh HTTP.
-2. **Không tự downgrade khi không được phép:** `""` chỉ được fallback nếu yêu cầu kết nối và dịch vụ chấp nhận giao thức mặc định; với giao thức bắt buộc (ví dụ một RPC cần ALPN cụ thể), từ chối.
-3. **Không chuyển plaintext trước khi TLS xác thực thành công:** ALPN có thể được thương lượng sớm trong handshake, nhưng ứng dụng vẫn phải xử lý certificate validation, hostname verification và lỗi TLS.
-4. **Không coi ALPN là bộ định tuyến HTTP hoàn chỉnh:** Nó chỉ thương lượng identifier. Quản lý parser, framing, multiplexing, flow control, content negotiation là trách nhiệm tầng ứng dụng.
-5. **Không tự gắn `"h2"` với TLSv1.3:** HTTP/2 có thể hoạt động qua TLS phù hợp mà không đồng nghĩa phiên bản TLS cố định; TLS protocol và ALPN là hai phần thông tin riêng.
-6. **Giữ kiểm thử hiện đại:** Dùng TLSv1.2/1.3 theo chính sách JDK và hệ thống. Không mở lại SSLv3/TLSv1.0/TLSv1.1 để “sửa” sự cố ALPN.
+1. **Branch strictly by value:** `"h2"` uses the HTTP/2 implementation, `"http/1.1"` uses the HTTP/1.1 implementation. Do not call `getSession().getProtocol()` to branch HTTP handling.
+2. **Do not downgrade silently when disallowed:** `""` may fall back only if connection requirements and the service accept a default protocol; for mandatory protocols (such as an RPC requiring a specific ALPN), reject.
+3. **Do not pass plaintext before TLS authentication succeeds:** ALPN may be negotiated early in the handshake, yet the application must still enforce certificate validation, hostname verification, and TLS errors.
+4. **Do not treat ALPN as a complete HTTP router:** it only negotiates an identifier. Managing parsers, framing, multiplexing, flow control, and content negotiation belongs to the application layer.
+5. **Do not automatically equate `"h2"` with TLSv1.3:** HTTP/2 can run over suitable TLS without implying a fixed TLS version; TLS protocol and ALPN are two separate pieces of information.
+6. **Keep testing modern:** use TLSv1.2/1.3 per JDK and system policy. Do not re-enable SSLv3/TLSv1.0/TLSv1.1 to "fix" an ALPN issue.
 
-## 9. Lỗi thường gặp
+## 9. Common errors
 
-| Triệu chứng | Nguyên nhân / hướng xử lý |
+| Symptom | Cause / remediation |
 | --- | --- |
-| `getApplicationProtocol() == null` | Gọi trước handshake hoặc chưa xác định ALPN. Với `SSLEngine`, kiểm tra tiến trình `wrap/unwrap`/delegated tasks. |
-| `getApplicationProtocol().isEmpty()` | Handshake đã xác định không dùng ALPN; kiểm tra cấu hình danh sách ở **cả client và server** và chính sách fallback. |
-| Handshake báo `no_application_protocol` | Hai đầu không có lựa chọn ALPN chung hoặc selector server từ chối. Đồng bộ danh sách giao thức, không tự bỏ qua lỗi. |
-| `UnsupportedOperationException` | SSL provider không triển khai phương thức ALPN. Kiểm tra provider/JDK cấu hình thực tế, không xử lý như chuỗi rỗng. |
-| `SSLHandshakeException` | Có thể do certificate/trust/hostname/TLS protocol/cipher suite **hoặc** ALPN; xem cause, stack trace và log JSSE an toàn. |
-| Đọc `TLSv1.3` khi mong `h2` | Đã gọi `SSLSession.getProtocol()`; dùng `getApplicationProtocol()`. |
-| `SSLParameters.getApplicationProtocols()` cho `h2` nhưng kết quả khác | Đây chỉ là danh sách được cấu hình; peer có quyền chọn giá trị khác hợp lệ, không chọn hoặc thất bại handshake. |
-| `SSLEngine` kẹt ở `NEED_WRAP`/`NEED_UNWRAP` | Driver handshake thiếu vòng chuyển bytes, xử lý `BUFFER_UNDERFLOW`/`BUFFER_OVERFLOW` hoặc delegated tasks. Đây là lỗi orchestration TLS, không giải quyết chỉ bằng getter ALPN. |
-| Server/client chọn khác nhau | Kiểm tra thực sự đang đọc cùng một kết nối/handshake, cấu hình ALPN trên accepted `SSLSocket` hoặc engine đúng instance; dùng cùng phiên trao đổi để đối chiếu. |
+| `getApplicationProtocol() == null` | Called before handshake or ALPN not yet determined. For `SSLEngine`, check `wrap/unwrap`/delegated task progress. |
+| `getApplicationProtocol().isEmpty()` | Handshake determined ALPN is not used; check list configuration on **both client and server** and fallback policy. |
+| Handshake reports `no_application_protocol` | Both ends lack a common ALPN choice or server selector rejected. Align protocol lists; do not silently ignore the error. |
+| `UnsupportedOperationException` | SSL provider does not implement ALPN methods. Verify the actual configured provider/JDK; do not treat as empty string. |
+| `SSLHandshakeException` | May be caused by certificate/trust/hostname/TLS protocol/cipher suite **or** ALPN; inspect cause, stack trace, and safe JSSE logs. |
+| Reads `TLSv1.3` when expecting `h2` | Called `SSLSession.getProtocol()`; use `getApplicationProtocol()`. |
+| `SSLParameters.getApplicationProtocols()` returns `h2` but result differs | That is only the configured list; the peer may legitimately select another value, select none, or fail the handshake. |
+| `SSLEngine` stuck in `NEED_WRAP`/`NEED_UNWRAP` | Handshake driver lacks byte-transfer loop, `BUFFER_UNDERFLOW`/`BUFFER_OVERFLOW` handling, or delegated tasks. This is a TLS orchestration bug, not solved by ALPN getters alone. |
+| Server and client read different values | Verify both are reading the same connection/handshake, configuring ALPN on the accepted `SSLSocket` or right engine instance; correlate against the same session. |
 
-Khi debug JDK SunJSSE trong môi trường kiểm thử, có thể khởi chạy với `-Djavax.net.debug=ssl:handshake` để quan sát quá trình TLS. Log handshake có thể chứa metadata nhạy cảm; hạn chế truy cập và không dùng log chi tiết bừa bãi trên production.
+When debugging JDK SunJSSE in a test environment, you can launch with `-Djavax.net.debug=ssl:handshake` to observe the TLS process. Handshake logs can contain sensitive metadata; restrict access and do not leave verbose logging enabled indiscriminately in production.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Sau `socket.startHandshake()` thành công, gọi phương thức nào để biết ứng dụng đang dùng HTTP/2 hay HTTP/1.1?  
-   **Đáp án:** `socket.getApplicationProtocol()`, rồi kiểm tra `"h2"` hoặc `"http/1.1"`.
+1. After `socket.startHandshake()` succeeds, which method do you call to know whether the application is using HTTP/2 or HTTP/1.1?  
+   **Answer:** `socket.getApplicationProtocol()`, then check `"h2"` or `"http/1.1"`.
 
-2. `getApplicationProtocol()` trả `null` và `""` khác nhau thế nào?  
-   **Đáp án:** `null` là **chưa xác định liệu ALPN có được dùng**; `""` là **đã xác định không sử dụng ALPN**.
+2. How do `getApplicationProtocol()` returning `null` and returning `""` differ?  
+   **Answer:** `null` means **whether ALPN will be used is not yet determined**; `""` means **it has been determined that ALPN is not used**.
 
-3. `engine.beginHandshake()` đã trả về thì có đọc kết quả ALPN cuối ngay được không?  
-   **Đáp án:** Không. Với `SSLEngine`, `beginHandshake()` chỉ bắt đầu handshake; cần điều khiển `wrap/unwrap` và tasks cho tới khi handshake hoàn tất.
+3. Once `engine.beginHandshake()` returns, can you read the final ALPN result immediately?  
+   **Answer:** No. With `SSLEngine`, `beginHandshake()` only initiates the handshake; you must drive `wrap/unwrap` and tasks until the handshake finishes.
 
-4. `SSLParameters.getApplicationProtocols()` trả `["h2", "http/1.1"]` chứng minh server đã chọn `h2` chưa?  
-   **Đáp án:** Chưa. Đó chỉ là danh sách cấu hình. Đọc `getApplicationProtocol()` sau handshake để biết kết quả.
+4. Does `SSLParameters.getApplicationProtocols()` returning `["h2", "http/1.1"]` prove the server selected `h2`?  
+   **Answer:** No. That is only the configured list. Read `getApplicationProtocol()` after the handshake to know the outcome.
 
-5. Có thể dùng kết quả ALPN thay cho xác thực hostname/certificate không?  
-   **Đáp án:** Không. ALPN và xác thực TLS là hai bước có chức năng khác nhau.
+5. Can the ALPN result be used instead of hostname/certificate verification?  
+   **Answer:** No. ALPN and TLS authentication are two steps with distinct functions.
 
-## 11. Tài liệu chính thức đang được duy trì
+## 11. Maintained official documentation
 
-- [`SSLSocket` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): `getApplicationProtocol()`, `getHandshakeApplicationProtocol()` và `startHandshake()`.
-- [`SSLEngine` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngine.html): ALPN getter và cơ chế handshake `wrap/unwrap`.
-- [`SSLParameters` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): `setApplicationProtocols` và `getApplicationProtocols`.
+- [`SSLSocket` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): `getApplicationProtocol()`, `getHandshakeApplicationProtocol()`, and `startHandshake()`.
+- [`SSLEngine` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngine.html): ALPN getters and `wrap/unwrap` handshake mechanism.
+- [`SSLParameters` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): `setApplicationProtocols` and `getApplicationProtocols`.
 - [`SSLEngineResult.HandshakeStatus` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLEngineResult.HandshakeStatus.html): `NEED_WRAP`, `NEED_UNWRAP`, `NEED_TASK`, `FINISHED`, `NOT_HANDSHAKING`.
-- [RFC 7301 — TLS Application-Layer Protocol Negotiation](https://www.rfc-editor.org/rfc/rfc7301): tiêu chuẩn trao đổi tên giao thức ứng dụng trong TLS.
+- [RFC 7301 — TLS Application-Layer Protocol Negotiation](https://www.rfc-editor.org/rfc/rfc7301): standard for exchanging application protocol names in TLS.

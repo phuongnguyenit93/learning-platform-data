@@ -1,66 +1,66 @@
-# Hủy đăng ký và sự kiện đã được lên lịch trong Flow
+# Unsubscribing and Scheduled Events in Flow
 
-Java 9 bổ sung Flow API trong package **java.util.concurrent** để xây dựng các luồng dữ liệu bất đồng bộ có kiểm soát nhu cầu (backpressure). Một Subscriber có thể dừng nhận dữ liệu bằng cách gọi **Flow.Subscription.cancel()**. Tuy nhiên, việc hủy subscription và việc dừng một tác vụ đã được lên lịch là hai thao tác có vòng đời riêng.
+Java 9 adds the Flow API in the **java.util.concurrent** package to build asynchronous data streams with demand control (backpressure). A Subscriber can stop receiving data by calling **Flow.Subscription.cancel()**. However, canceling a subscription and stopping an already-scheduled task are two operations with separate lifecycles.
 
-Điểm cần nhớ là cancel() yêu cầu Publisher dần ngừng gửi tín hiệu đến Subscriber đó. Nó không đảm bảo mọi tín hiệu đang chờ biến mất ngay lập tức. Nếu Publisher tự dùng ScheduledExecutorService để phát sự kiện định kỳ, Subscriber hủy subscription cũng không tự dừng tác vụ định kỳ của Publisher.
+The key thing to remember is that `cancel()` asks the Publisher to eventually stop sending signals to that Subscriber. It does not guarantee that every pending signal disappears immediately. If a Publisher uses a `ScheduledExecutorService` to emit periodic events, a Subscriber canceling its subscription does not automatically stop the Publisher's periodic task.
 
-## 1. Các thành phần trong Flow API
+## 1. Components in the Flow API
 
-Flow API mô hình hóa một luồng dữ liệu qua bốn thành phần:
+The Flow API models a data stream via four components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Flow.Publisher<T> | Nguồn phát các phần tử T đến Subscriber |
-| Flow.Subscriber<T> | Thành phần nhận và xử lý phần tử |
-| Flow.Subscription | Liên kết một Publisher với một Subscriber, quản lý demand và cancellation |
-| Flow.Processor<T,R> | Vừa nhận dữ liệu như Subscriber, vừa phát dữ liệu như Publisher |
+| Flow.Publisher<T> | Source emitting items of type T to Subscribers |
+| Flow.Subscriber<T> | Component receiving and processing items |
+| Flow.Subscription | Link between one Publisher and one Subscriber, managing demand and cancellation |
+| Flow.Processor<T,R> | Both receives data as a Subscriber and emits data as a Publisher |
 
-Vòng đời thông thường:
+Typical lifecycle:
 
-1. Subscriber gọi publisher.subscribe(subscriber).
-2. Publisher gọi subscriber.onSubscribe(subscription).
-3. Subscriber gọi subscription.request(n) để báo số phần tử muốn nhận.
-4. Publisher phát các phần tử qua onNext(item) theo demand.
-5. Luồng có thể kết thúc bằng onComplete() hoặc lỗi bằng onError(error).
-6. Subscriber có thể gọi subscription.cancel() khi không còn muốn nhận dữ liệu.
+1. Subscriber calls `publisher.subscribe(subscriber)`.
+2. Publisher calls `subscriber.onSubscribe(subscription)`.
+3. Subscriber calls `subscription.request(n)` to indicate how many items it wants to receive.
+4. Publisher emits items via `onNext(item)` per demand.
+5. The stream may end with `onComplete()` or fail with `onError(error)`.
+6. Subscriber may call `subscription.cancel()` when it no longer wants to receive data.
 
-Các interface Flow tương ứng với mô hình Reactive Streams và có từ Java 9. request(n) là cơ chế backpressure: Subscriber kiểm soát lượng dữ liệu được yêu cầu, giúp Publisher tránh đẩy dữ liệu vô hạn vào một Subscriber xử lý chậm.
+Flow interfaces correspond to the Reactive Streams model and have been available since Java 9. `request(n)` is the backpressure mechanism: Subscriber controls the amount of requested data, helping Publisher avoid pushing unbounded data into a slow Subscriber.
 
-## 2. Subscription.cancel() làm gì?
+## 2. What Does Subscription.cancel() Do?
 
-Flow.Subscription.cancel() yêu cầu Publisher ngừng gửi thông điệp đến Subscriber tương ứng:
+`Flow.Subscription.cancel()` requests the Publisher to stop sending messages to the corresponding Subscriber:
 
 ~~~java
 subscription.cancel();
 ~~~
 
-Phương thức trả về void. Nó không tạo một subscription mới và cũng không đóng toàn bộ Publisher.
+The method returns void. It does not create a new subscription and does not close the entire Publisher.
 
-Một subscription đại diện cho quan hệ giữa một Subscriber cụ thể và Publisher. Vì vậy:
+A subscription represents the relationship between a specific Subscriber and Publisher. Therefore:
 
-- Hủy một subscription chỉ dừng việc phân phối đến Subscriber đó.
-- Những Subscriber khác của cùng Publisher vẫn có thể tiếp tục nhận dữ liệu.
-- Subscriber nên gọi cancel() trên subscription mà Publisher đã truyền vào onSubscribe().
-- Có thể gọi cancel() khi không còn cần dữ liệu, ví dụ sau khi đã nhận đủ số phần tử cần thiết hoặc khi người dùng yêu cầu dừng.
+- Canceling one subscription only stops delivery to that Subscriber.
+- Other Subscribers on the same Publisher can continue receiving data.
+- Subscriber should call `cancel()` on the subscription passed by Publisher into `onSubscribe()`.
+- `cancel()` can be called when data is no longer needed, such as after receiving enough items or when a user requests to stop.
 
-Không dùng request(0) để hủy. Theo Flow API, request với số lượng nhỏ hơn hoặc bằng 0 khiến Subscriber nhận onError() với IllegalArgumentException. Muốn dừng nhận dữ liệu, hãy gọi cancel().
+Do not use `request(0)` to cancel. Under the Flow API, requesting a count less than or equal to 0 causes the Subscriber to receive `onError()` with `IllegalArgumentException`. To stop receiving data, call `cancel()`.
 
-## 3. Hủy subscription không có nghĩa là dừng ngay mọi tín hiệu
+## 3. Canceling a Subscription Does Not Immediately Stop All Signals
 
-Đây là chi tiết quan trọng nhất của chủ đề.
+This is the most important detail of this topic.
 
-Theo Javadoc Java 9, cancel() có hiệu lực theo hướng eventual và best-effort. **Publisher có thể vẫn gửi thêm thông điệp sau khi Subscriber gọi cancel().** Một subscription đã hủy cũng không bắt buộc phải nhận onComplete() hoặc onError().
+According to the Java 9 Javadoc, `cancel()` takes effect in an eventual and best-effort manner. **Publisher may still send additional messages after Subscriber calls cancel().** A canceled subscription is also not guaranteed to receive `onComplete()` or `onError()`.
 
-Điều này xảy ra vì khi cancel() được gọi:
+This happens because when `cancel()` is called:
 
-- Một lần gọi onNext() có thể đang chạy.
-- Một tín hiệu có thể đã được xếp hàng trong buffer hoặc executor.
-- Publisher có thể chưa xử lý xong yêu cầu hủy.
-- Tác vụ phát dữ liệu có thể đã bắt đầu trước thời điểm hủy.
+- An `onNext()` call may already be running.
+- A signal may already be queued in a buffer or executor.
+- Publisher may not have finished processing the cancellation request yet.
+- A data-emission task may have started before the cancellation point.
 
-Vì vậy, không được giả định rằng sau dòng subscription.cancel() thì callback onNext() không thể chạy thêm lần nào. Subscriber cần xử lý an toàn các callback đang bay hoặc đã được lên lịch, nhất là khi chúng truy cập tài nguyên sắp được giải phóng.
+Therefore, do not assume that after the line `subscription.cancel()`, the `onNext()` callback cannot execute again. Subscribers must safely handle in-flight or already-scheduled callbacks, especially when they access resources about to be released.
 
-Ví dụ, nếu Subscriber hủy sau phần tử thứ ba:
+For example, if a Subscriber cancels after the third item:
 
 ~~~java
 public void onNext(Integer item) {
@@ -70,13 +70,13 @@ public void onNext(Integer item) {
 }
 ~~~
 
-Đoạn code yêu cầu Publisher ngừng gửi về sau. Tuy nhiên, một tín hiệu đã được phát hoặc đang chờ vẫn có thể đến. Nếu logic xử lý có trạng thái, hãy bảo vệ việc đóng tài nguyên và các thao tác dọn dẹp để không bị thực hiện lặp hoặc truy cập tài nguyên đã đóng.
+The code asks the Publisher to stop sending thereafter. However, an already-emitted or queued signal can still arrive. If processing logic is stateful, protect resource closing and cleanup operations so they are not executed repeatedly or access already-closed resources.
 
-Sau khi hủy, Subscriber không nên trông đợi onComplete() như một xác nhận hủy. Nếu ứng dụng cần xác nhận nội bộ rằng yêu cầu dừng đã được phát đi, hãy tự quản lý trạng thái hoặc dùng cơ chế đồng bộ riêng.
+After canceling, Subscriber should not expect `onComplete()` as a cancellation confirmation. If the application needs internal confirmation that a stop request was issued, manage state itself or use a separate synchronization mechanism.
 
-## 4. Hủy từ onSubscribe() hoặc onNext()
+## 4. Canceling from onSubscribe() or onNext()
 
-Subscriber nhận Flow.Subscription trong onSubscribe(). Có thể lưu subscription để dùng trong những callback tiếp theo:
+Subscriber receives `Flow.Subscription` in `onSubscribe()`. It can store the subscription for use in subsequent callbacks:
 
 ~~~java
 class LimitedSubscriber implements Flow.Subscriber<Integer> {
@@ -110,15 +110,15 @@ class LimitedSubscriber implements Flow.Subscriber<Integer> {
 }
 ~~~
 
-Trong ví dụ, Subscriber yêu cầu lượng dữ liệu không giới hạn thực tế bằng Long.MAX_VALUE, sau đó chủ động hủy khi nhận đủ ba phần tử.
+In the example, Subscriber requests effectively unbounded data via `Long.MAX_VALUE`, then actively cancels upon receiving three items.
 
-Một lựa chọn khác là yêu cầu theo từng đợt nhỏ. Ví dụ, Subscriber chỉ gọi request(1) trong onSubscribe() và yêu cầu thêm một phần tử sau khi xử lý xong mỗi onNext(). Cách này giúp kiểm soát lượng dữ liệu đang chờ và phù hợp khi xử lý mỗi phần tử tốn nhiều thời gian.
+Another option is requesting in small increments. For instance, Subscriber calls `request(1)` in `onSubscribe()` and requests one more item after finishing each `onNext()`. This controls pending data volume and fits when processing each item is time-consuming.
 
-Không nên gọi các phương thức của Subscriber trực tiếp từ Publisher để thay thế giao thức Flow. Publisher phải phát tín hiệu theo subscription và tuân thủ thứ tự callback của từng Subscriber.
+Do not invoke Subscriber methods directly from a Publisher to bypass the Flow protocol. Publisher must emit signals through the subscription and preserve per-Subscriber callback ordering.
 
-## 5. Sự kiện đã được lên lịch là một tác vụ riêng
+## 5. Scheduled Events Are a Separate Task
 
-Một Publisher có thể tự tạo sự kiện theo chu kỳ bằng ScheduledExecutorService, ví dụ phát trạng thái hệ thống mỗi giây:
+A Publisher can generate periodic events using `ScheduledExecutorService`, such as emitting system status every second:
 
 ~~~java
 ScheduledExecutorService scheduler =
@@ -133,43 +133,43 @@ ScheduledFuture<?> periodicTask =
         );
 ~~~
 
-ScheduledExecutorService trả về ScheduledFuture<?> khi lên lịch tác vụ. Đối tượng này quản lý vòng đời của chính tác vụ đã lên lịch.
+`ScheduledExecutorService` returns a `ScheduledFuture<?>` when scheduling a task. This object manages the lifecycle of the scheduled task itself.
 
-Muốn dừng tác vụ định kỳ, phải hủy ScheduledFuture:
+To stop the periodic task, you must cancel the `ScheduledFuture`:
 
 ~~~java
 periodicTask.cancel(false);
 scheduler.shutdown();
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- periodicTask.cancel(false) ngăn các lần chạy tiếp theo; nếu một lần chạy đã bắt đầu, lần đó được phép hoàn tất.
-- periodicTask.cancel(true) yêu cầu ngắt thread đang chạy nếu có thể. Đây chỉ là nỗ lực interrupt, không đảm bảo tác vụ dừng tức thì nếu code không phản hồi interruption.
-- scheduler.shutdown() ngừng nhận tác vụ mới và cho phép các tác vụ đang chạy hoàn tất.
-- Có thể dùng awaitTermination() nếu cần đợi scheduler kết thúc trước khi giải phóng tài nguyên liên quan.
+- `periodicTask.cancel(false)` prevents future runs; if a run has already started, it is allowed to finish.
+- `periodicTask.cancel(true)` attempts to interrupt the running thread if possible. This is only an interruption attempt, not a guarantee of immediate termination if the code does not respond to interruption.
+- `scheduler.shutdown()` stops accepting new tasks and allows currently running tasks to finish.
+- `awaitTermination()` can be used if waiting for the scheduler to finish before releasing related resources is required.
 
-**Hủy Flow.Subscription không hủy ScheduledFuture.** Nếu Subscriber ngừng nhận dữ liệu nhưng Publisher vẫn còn tác vụ định kỳ, tác vụ đó có thể tiếp tục chạy và gọi submit() dù Subscriber đã rời luồng.
+**Canceling a Flow.Subscription does not cancel a ScheduledFuture.** If the Subscriber stops receiving data while the Publisher still has a periodic task, that task can keep running and calling `submit()` even though the Subscriber has left the stream.
 
-Ngược lại, hủy ScheduledFuture chỉ dừng tác vụ phát sự kiện đã lên lịch. Nó không tự hủy các subscription khác hoặc gửi tín hiệu kết thúc cho toàn bộ Subscriber.
+Conversely, canceling `ScheduledFuture` only stops the scheduled event-emission task. It does not automatically cancel other subscriptions or send a terminal signal to all Subscribers.
 
-## 6. Dừng một Publisher định kỳ đúng thứ tự
+## 6. Stopping a Periodic Publisher in the Right Order
 
-SubmissionPublisher<T> là Publisher có sẵn trong Java 9, hỗ trợ phát dữ liệu bất đồng bộ qua Executor và buffer riêng cho từng Subscriber.
+`SubmissionPublisher<T>` is a built-in Publisher in Java 9, supporting asynchronous emission via an Executor and per-Subscriber buffering.
 
-Nếu một lớp Publisher sở hữu tác vụ định kỳ, nên quản lý cả ba tài nguyên:
+If a Publisher class owns a periodic task, it should manage all three resources:
 
-1. ScheduledFuture đại diện cho tác vụ phát sự kiện.
-2. ScheduledExecutorService thực thi tác vụ định kỳ.
-3. SubmissionPublisher phân phối sự kiện đến Subscriber.
+1. `ScheduledFuture` representing the event-emission task.
+2. `ScheduledExecutorService` executing the periodic task.
+3. `SubmissionPublisher` delivering events to Subscribers.
 
-Khi dừng toàn bộ Publisher định kỳ, thứ tự nên là:
+When stopping the entire periodic Publisher, the order should be:
 
-1. Hủy ScheduledFuture để ngăn các lần phát mới.
-2. Shutdown scheduler và đợi lần chạy đang hoạt động hoàn tất nếu cần.
-3. Gọi SubmissionPublisher.close() để không nhận thêm submission và gửi onComplete() đến các Subscriber còn đang hoạt động.
+1. Cancel `ScheduledFuture` to prevent new emissions.
+2. Shut down the scheduler and wait for any active execution to finish if needed.
+3. Call `SubmissionPublisher.close()` to stop accepting further submissions and send `onComplete()` to active Subscribers.
 
-Ví dụ lớp Publisher quản lý tác vụ định kỳ:
+Example of a Publisher class managing a periodic task:
 
 ~~~java
 class PeriodicPublisher<T> extends SubmissionPublisher<T> {
@@ -210,33 +210,33 @@ class PeriodicPublisher<T> extends SubmissionPublisher<T> {
 }
 ~~~
 
-Ví dụ này thể hiện hai cấp dừng khác nhau: cancel ScheduledFuture để ngừng nguồn phát định kỳ và close Publisher để kết thúc luồng phân phối. Trong ứng dụng thực tế, cần chọn thời gian chờ phù hợp và xử lý trường hợp scheduler chưa kết thúc trong thời hạn chờ.
+This example illustrates two levels of stopping: canceling `ScheduledFuture` to halt the periodic source and closing the Publisher to end the delivery stream. In real applications, pick an appropriate timeout and handle cases where the scheduler has not terminated within the wait period.
 
-Nếu chỉ một Subscriber rời luồng, không nên đóng Publisher dùng chung cho mọi Subscriber. Hãy chỉ hủy subscription của Subscriber đó; giữ tác vụ định kỳ nếu những Subscriber khác vẫn cần dữ liệu.
+If only one Subscriber leaves the stream, do not close a Publisher shared across all Subscribers. Cancel only that Subscriber's subscription; keep the periodic task if other Subscribers still need data.
 
-## 7. close(), closeExceptionally() và cancel() khác nhau
+## 7. Differences Between close(), closeExceptionally(), and cancel()
 
-Ba thao tác có phạm vi khác nhau:
+The three operations have different scopes:
 
-| Thao tác | Phạm vi | Kết quả |
+| Operation | Scope | Result |
 |---|---|---|
-| subscription.cancel() | Một quan hệ Subscriber–Publisher | Publisher dần ngừng gửi dữ liệu cho Subscriber đó; tín hiệu đang chờ vẫn có thể đến |
-| publisher.close() | Toàn bộ SubmissionPublisher | Ngừng nhận submission mới và gửi onComplete() đến Subscriber còn hoạt động |
-| publisher.closeExceptionally(error) | Toàn bộ SubmissionPublisher | Ngừng nhận submission mới và gửi onError(error) đến Subscriber còn hoạt động |
+| `subscription.cancel()` | One Subscriber–Publisher relationship | Publisher eventually stops sending data to that Subscriber; pending signals may still arrive |
+| `publisher.close()` | Entire `SubmissionPublisher` | Stops accepting new submissions and sends `onComplete()` to active Subscribers |
+| `publisher.closeExceptionally(error)` | Entire `SubmissionPublisher` | Stops accepting new submissions and sends `onError(error)` to active Subscribers |
 
-close() không thay thế việc hủy tác vụ định kỳ. Nếu một ScheduledFuture vẫn chạy và tiếp tục gọi submit() sau khi Publisher đóng, lần submit tiếp theo có thể ném IllegalStateException.
+`close()` does not replace canceling a periodic task. If a `ScheduledFuture` keeps running and calls `submit()` after the Publisher is closed, the next `submit` may throw `IllegalStateException`.
 
-Vì vậy, Publisher sở hữu lịch phát dữ liệu cần hủy tác vụ định kỳ trước khi gọi close(). Nếu Subscriber đã cancel(), không được trông đợi Subscriber đó nhận được onComplete() từ thao tác close sau này.
+Therefore, a Publisher that owns an emission schedule needs to cancel its periodic task before calling `close()`. If a Subscriber has already canceled, do not expect that Subscriber to receive `onComplete()` from a later `close()` call.
 
-## 8. Ví dụ hoàn chỉnh: Subscriber hủy nhưng Publisher vẫn phát theo lịch
+## 8. Complete Example: Subscriber Cancels While Publisher Continues Scheduled Emission
 
-Chương trình dưới đây cho thấy hai vòng đời độc lập:
+The program below shows two independent lifecycles:
 
-- Subscriber hủy subscription sau khi nhận ba phần tử.
-- Tác vụ định kỳ của Publisher vẫn tiếp tục phát thêm sự kiện.
-- Chỉ khi gọi close(), lớp Publisher mới hủy tác vụ định kỳ, shutdown scheduler và đóng SubmissionPublisher.
+- Subscriber cancels its subscription after receiving three items.
+- Publisher's periodic task continues emitting further events.
+- Only when `close()` is called does the Publisher class cancel the periodic task, shut down the scheduler, and close `SubmissionPublisher`.
 
-Lưu chương trình dưới tên **FlowCancellationDemo.java**.
+Save the program as **FlowCancellationDemo.java**.
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -360,14 +360,14 @@ public class FlowCancellationDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 9 trở lên:
+Compile and run on Java 9 or higher:
 
 ~~~bash
 javac --release 9 FlowCancellationDemo.java
 java FlowCancellationDemo
 ~~~
 
-Kết quả stdout:
+Stdout result:
 
 ~~~text
 subscription cancellation requested: true
@@ -376,36 +376,36 @@ scheduled task cancelled: true
 publisher closed: true
 ~~~
 
-Hai dòng đầu xác nhận việc hủy subscription không tự dừng bộ lập lịch của Publisher. Hai dòng cuối xác nhận close() đã hủy tác vụ định kỳ và đóng SubmissionPublisher.
+The first two lines confirm that canceling a subscription does not automatically stop the Publisher's scheduler. The last two lines confirm that `close()` canceled the periodic task and closed `SubmissionPublisher`.
 
-Chương trình không in từng phần tử vì callback có thể chạy bất đồng bộ và Flow cho phép một số tín hiệu đang bay đến sau khi cancel() được gọi. Ví dụ chỉ kiểm tra các trạng thái vòng đời để kết quả chạy ổn định.
+The program does not print individual items because callbacks can run asynchronously and Flow permits some in-flight signals to arrive after `cancel()` is called. The example checks lifecycle states only so execution results remain deterministic.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Pitfalls and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Solution |
 |---|---|---|
-| Nghĩ cancel() dừng mọi callback ngay lập tức | Bỏ qua tín hiệu đang bay hoặc đã xếp hàng | Chuẩn bị xử lý an toàn callback sau yêu cầu hủy |
-| Chờ onComplete() sau khi cancel() | Có thể chờ mãi vì subscription đã hủy không bắt buộc nhận tín hiệu kết thúc | Tự quản lý trạng thái hủy hoặc dùng latch/cơ chế xác nhận riêng |
-| Hủy subscription nhưng quên ScheduledFuture | Tác vụ định kỳ vẫn chạy và tiếp tục tạo sự kiện | Lưu ScheduledFuture và gọi cancel() khi dừng nguồn phát |
-| Đóng SubmissionPublisher trước khi dừng tác vụ định kỳ | Tác vụ có thể gọi submit() sau close() và gặp IllegalStateException | Hủy tác vụ, đợi lần chạy hiện tại hoàn tất, rồi close Publisher |
-| Gọi publisher.close() khi chỉ một Subscriber muốn rời luồng | Các Subscriber khác cũng bị kết thúc | Chỉ hủy subscription của Subscriber cần rời luồng |
-| Dùng request(0) để dừng nhận dữ liệu | Subscriber nhận onError với IllegalArgumentException | Dùng subscription.cancel() |
-| Giả định cancel(false) ngắt tác vụ đang chạy | Lần chạy hiện tại vẫn có thể tiếp tục | Chờ tác vụ hoàn tất hoặc dùng cancel(true) khi tác vụ hỗ trợ interrupt |
-| Giải phóng tài nguyên ngay sau cancel() | Callback đang bay có thể truy cập tài nguyên đã đóng | Đồng bộ quá trình dừng và làm thao tác dọn dẹp an toàn khi gọi lặp |
+| Thinking `cancel()` stops all callbacks immediately | Overlooks in-flight or already-queued signals | Prepare callbacks to handle post-cancel requests safely |
+| Waiting for `onComplete()` after `cancel()` | May wait forever since a canceled subscription is not required to receive terminal signals | Track cancellation state yourself or use a separate latch/confirmation mechanism |
+| Canceling subscription but forgetting `ScheduledFuture` | Periodic task keeps running and generating events | Keep `ScheduledFuture` and call `cancel()` when stopping the emission source |
+| Closing `SubmissionPublisher` before stopping periodic task | Task may call `submit()` after `close()` and hit `IllegalStateException` | Cancel task, await current run completion, then close Publisher |
+| Calling `publisher.close()` when only one Subscriber wants to leave | Other Subscribers are also terminated | Cancel only the subscription of the leaving Subscriber |
+| Using `request(0)` to stop receiving data | Subscriber receives `onError` with `IllegalArgumentException` | Use `subscription.cancel()` |
+| Assuming `cancel(false)` interrupts a running task | Current execution may still continue | Wait for task completion or use `cancel(true)` when task supports interruption |
+| Releasing resources immediately after `cancel()` | In-flight callback may access closed resources | Synchronize shutdown and make cleanup idempotent under repeated calls |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Flow API được bổ sung từ Java 9 và dùng Publisher, Subscriber, Subscription, Processor để trao đổi dữ liệu có backpressure.
-- Subscriber gọi request(n) để yêu cầu dữ liệu và cancel() để yêu cầu ngừng nhận.
-- cancel() có hiệu lực eventual, best-effort; tín hiệu đang chờ có thể vẫn đến sau khi gọi.
-- Subscription đã hủy không bắt buộc nhận onComplete() hoặc onError().
-- Hủy subscription chỉ ảnh hưởng một Subscriber; nó không tự dừng Publisher hoặc ScheduledFuture.
-- Muốn dừng tác vụ phát định kỳ, phải hủy ScheduledFuture và shutdown ScheduledExecutorService.
-- Với SubmissionPublisher, hãy dừng tác vụ tạo dữ liệu trước, rồi gọi close() để kết thúc Publisher.
-- Chỉ đóng Publisher dùng chung khi muốn kết thúc luồng cho tất cả Subscriber còn hoạt động.
-- Thiết kế callback và cleanup để chịu được trạng thái cạnh tranh giữa cancel(), tín hiệu đang bay và tác vụ đã được lên lịch.
+- The Flow API was added in Java 9 and uses Publisher, Subscriber, Subscription, and Processor to exchange data with backpressure.
+- Subscriber calls `request(n)` to demand data and `cancel()` to request stopping reception.
+- `cancel()` has eventual, best-effort effect; pending signals may still arrive after calling it.
+- A canceled Subscription is not guaranteed to receive `onComplete()` or `onError()`.
+- Canceling a subscription affects only one Subscriber; it does not automatically stop the Publisher or `ScheduledFuture`.
+- To stop a periodic emission task, cancel `ScheduledFuture` and shut down `ScheduledExecutorService`.
+- With `SubmissionPublisher`, stop the data-generation task first, then call `close()` to finish the Publisher.
+- Close a shared Publisher only when ending the stream for all active Subscribers.
+- Design callbacks and cleanup to tolerate races between `cancel()`, in-flight signals, and scheduled tasks.
 
-## Tài liệu tham khảo
+## References
 
 - [Flow.Subscription — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/util/concurrent/Flow.Subscription.html)
 - [Flow — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/util/concurrent/Flow.html)

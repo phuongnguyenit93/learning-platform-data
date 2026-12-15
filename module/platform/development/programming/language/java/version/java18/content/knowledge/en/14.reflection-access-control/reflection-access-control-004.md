@@ -1,25 +1,25 @@
-# trySetAccessible(): xử lý kết quả boolean khi xin quyền truy cập sâu
+# trySetAccessible(): Handling the Boolean Result When Requesting Deep Access
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Quyền reflection** của mô-đun Java 18, chúng ta kiểm chứng hợp đồng vẫn áp dụng trên JDK hiện đại của `java.lang.reflect.AccessibleObject.trySetAccessible()`. Phương thức này cho phép chương trình **thử bật chế độ bỏ qua kiểm tra truy cập ngôn ngữ Java** trên một đối tượng reflection và nhận kết quả `boolean` để quyết định bước tiếp theo.
+In the **Reflection Access Control** chapter of the Java 18 module, we verify the contract—still applicable on modern JDKs—of `java.lang.reflect.AccessibleObject.trySetAccessible()`. This method lets a program **attempt to enable suppression of Java language access checks** on a reflection object and receive a `boolean` result to decide the next step.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tìm thấy member** với **được quyền truy cập member**.
-- Giải thích `true` và `false` do `trySetAccessible()` trả về; xử lý nhánh từ chối một cách có chủ đích.
-- Hiểu vai trò của `exports` và `opens` trong Java Platform Module System (JPMS).
-- Dùng `canAccess(receiver)` để kiểm tra quyền hiện tại mà không thay đổi trạng thái truy cập.
-- Viết ví dụ thực tế cho hai module: package được `exports` nhưng không được `opens`, rồi cấp quyền mở đúng mục tiêu để kiểm chứng sự khác biệt.
-- Nhận diện giới hạn: bật access checks suppression không có nghĩa có thể sửa mọi trường `final`, vượt qua ranh giới module, hay bỏ qua lỗi khi gọi method.
+- Distinguish **finding a member** from **having permission to access the member**.
+- Explain `true` and `false` returned by `trySetAccessible()`; handle the denial branch intentionally.
+- Understand the role of `exports` and `opens` in the Java Platform Module System (JPMS).
+- Use `canAccess(receiver)` to check current permissions without changing access state.
+- Write a realistic two-module example: a package that is `exports`ed but not `opens`ed, then grant targeted `opens` permission to verify the difference.
+- Recognize limitations: enabling access-check suppression does not mean you can modify every `final` field, bypass module boundaries, or ignore errors when invoking methods.
 
-> **Phạm vi hiện hành:** `trySetAccessible()` được giới thiệu trước Java 18 và vẫn là API reflection tiêu chuẩn trên các JDK mới. Bài này tập trung vào cơ chế kiểm soát truy cập được hỗ trợ của Java, đặc biệt là strong encapsulation của named modules. Không sử dụng API nội bộ của JDK hoặc thủ thuật phá đóng gói.
+> **Current scope:** `trySetAccessible()` was introduced prior to Java 18 and remains the standard reflection API on newer JDKs. This lesson focuses on Java's supported access-control mechanisms, especially strong encapsulation of named modules. Do not use internal JDK APIs or tricks to break encapsulation.
 
-## 1. `trySetAccessible()` giải quyết vấn đề gì?
+## 1. What Problem Does `trySetAccessible()` Solve?
 
-Reflection cho phép xem thông tin lớp, method, constructor và field khi chạy. Tuy nhiên, **có được metadata không đồng nghĩa có quyền truy cập sâu**.
+Reflection lets you inspect information about classes, methods, constructors, and fields at runtime. However, **obtaining metadata does not mean having deep access permission**.
 
-Giả sử một lớp chứa phương thức private:
+Suppose a class contains a private method:
 
 ~~~java
 public final class Account {
@@ -29,95 +29,95 @@ public final class Account {
 }
 ~~~
 
-Mã ở nơi khác có thể lấy metadata bằng `Account.class.getDeclaredMethod("internalCode")` trong những điều kiện thông thường. Nhưng việc gọi `Method.invoke(...)` có thể bị từ chối bởi quy tắc kiểm tra quyền truy cập. `trySetAccessible()` cho bạn một cách **thử** nới kiểm tra quyền trên chính đối tượng `Method` đó.
+Code elsewhere can obtain metadata via `Account.class.getDeclaredMethod("internalCode")` under normal conditions. However, calling `Method.invoke(...)` may be rejected by access-control rules. `trySetAccessible()` gives you a way to **attempt** relaxing access checks on that specific `Method` object.
 
-Chữ ký:
+Signature:
 
 ~~~java
 public final boolean trySetAccessible()
 ~~~
 
-Phương thức được kế thừa bởi những kiểu reflection đại diện cho member, như `Method`, `Field` và `Constructor` thông qua `AccessibleObject`.
+The method is inherited by reflection types representing members, such as `Method`, `Field`, and `Constructor`, via `AccessibleObject`.
 
-Cách hiểu hai kết quả:
+How to interpret the two results:
 
-| Kết quả | Ý nghĩa | Quyết định trong ứng dụng |
+| Result | Meaning | Application Decision |
 | --- | --- | --- |
-| `true` | Đã bật được chế độ bỏ qua kiểm tra truy cập ngôn ngữ Java trên đối tượng reflection, hoặc chế độ đó đã được bật trước đó. | Có thể tiếp tục gọi/get/set theo hợp đồng của member, nhưng vẫn phải xử lý receiver, kiểu đối số và các giới hạn khác. |
-| `false` | Không thể bật chế độ đó cho đối tượng reflection trong ngữ cảnh hiện tại. | Chọn lối đi khác: API public, quyền `opens` phù hợp, hoặc báo tính năng không khả dụng; không cố gọi sâu như thể đã được cấp quyền. |
+| `true` | Suppression of Java language access checks was successfully enabled on the reflection object, or it was already enabled. | Can proceed to invoke/get/set according to the member's contract, while still handling receiver, argument types, and other restrictions. |
+| `false` | Cannot enable that mode for the reflection object in the current context. | Take an alternative path: public API, appropriate `opens` permission, or report the feature as unavailable; do not attempt deep invocation as if permission had been granted. |
 
-**Điểm cốt lõi:** `false` là **một kết quả hợp lệ của API**, đặc biệt khi truy cập member private thuộc package trong named module khác mà package đó không được mở cho module gọi. Đây là tình huống phải đưa vào nhánh xử lý rõ ràng.
+**Key point:** `false` is **a valid API result**, especially when accessing a private member belonging to a package in another named module where that package is not opened to the calling module. This situation must have an explicit handling branch.
 
-`trySetAccessible()` **không sửa khai báo `private` thành `public`**, không thay đổi `module-info.java`, và không cấp quyền truy cập cho mọi đoạn mã ở mọi module. Nó chỉ thay đổi trạng thái bỏ qua access checks gắn với **đối tượng `AccessibleObject` đang sử dụng** khi được JVM cho phép.
+`trySetAccessible()` **does not change a `private` declaration into `public`**, does not modify `module-info.java`, and does not grant access to all code across all modules. It only changes the access-check suppression state associated with **the `AccessibleObject` instance being used** when permitted by the JVM.
 
-## 2. Mẫu sử dụng đúng: kiểm tra boolean trước khi thao tác
+## 2. Proper Usage Pattern: Check the Boolean Before Acting
 
-Mẫu dùng với `Method`:
+Pattern for `Method`:
 
 ~~~java
 Method method = SomeType.class.getDeclaredMethod("hidden");
-Object receiver = /* instance phu hop cua SomeType */;
+Object receiver = /* suitable instance of SomeType */;
 
 if (method.trySetAccessible()) {
-    // Duoc phep bo qua access checks cua Java tren Method nay.
+    // Permitted to suppress Java access checks on this Method.
     Object value = method.invoke(receiver);
-    // Xu ly value...
+    // Process value...
 } else {
-    // Khong duoc cap quyen: chon public API hoac thong bao ro rang.
+    // Permission not granted: choose a public API or report clearly.
 }
 ~~~
 
-Đây là **mẫu minh họa**: `SomeType` và `receiver` cần được thay bằng lớp/instance thực tế. Khi phương thức đích là static, `invoke(null, ...)` là cách gọi rõ ràng; khi là instance, receiver phải khác `null` và có kiểu phù hợp.
+This is an **illustrative pattern**: `SomeType` and `receiver` should be replaced with an actual class and instance. When the target method is static, `invoke(null, ...)` is the clear way to call it; when it is an instance method, the receiver must be non-`null` and of a compatible type.
 
-Trình tự nên dùng:
+Recommended sequence:
 
-1. Tìm đúng member bằng `getDeclaredMethod(...)`, `getDeclaredField(...)` hoặc `getDeclaredConstructor(...)`.
-2. Kiểm tra xem có thể dùng API public trực tiếp hay không. Chỉ yêu cầu truy cập sâu khi thực sự cần.
-3. Nếu cần bỏ qua access checks, gọi `trySetAccessible()` **một lần cho đối tượng reflection đang sử dụng**.
-4. Nếu là `true`, thao tác trên member và xử lý ngoại lệ liên quan.
-5. Nếu là `false`, dùng phương án thay thế có kiểm soát; không bỏ qua nhánh từ chối.
+1. Locate the exact member with `getDeclaredMethod(...)`, `getDeclaredField(...)`, or `getDeclaredConstructor(...)`.
+2. Check whether a public API can be used directly. Only request deep access when genuinely needed.
+3. If access-check suppression is needed, call `trySetAccessible()` **once on the reflection object being used**.
+4. If `true`, operate on the member and handle relevant exceptions.
+5. If `false`, take a controlled fallback path; do not skip the denial branch.
 
-Dạng điều kiện phủ định cũng hữu ích nếu muốn thoát sớm:
+The negated condition form is also helpful for early exit:
 
 ~~~java
 if (!method.trySetAccessible()) {
     throw new IllegalStateException(
-            "Khong duoc phep reflection sau vao member nay");
+            "Deep reflection is not permitted on this member");
 }
 
-// Chi den day khi viec bat access suppression duoc chap thuan.
+// Reached only when enabling access suppression is approved.
 Object result = method.invoke(receiver);
 ~~~
 
-Ném `IllegalStateException` trong ví dụ là **quyết định của ứng dụng**, không phải ngoại lệ tự động do `trySetAccessible()` ném khi trả về `false`.
+Throwing `IllegalStateException` in the example is an **application decision**, not an exception automatically thrown by `trySetAccessible()` when it returns `false`.
 
-## 3. `exports` khác `opens` như thế nào?
+## 3. How Does `exports` Differ from `opens`?
 
-Trên JDK hiện đại, cơ chế module là yếu tố quyết định nhiều trường hợp `trySetAccessible()`.
+On modern JDKs, the module mechanism determines many `trySetAccessible()` outcomes.
 
-- `exports p;` cho phép những module đọc module hiện tại truy cập **API public** trong package `p` theo quy tắc Java. Nó **không** tự cấp quyền phản chiếu sâu vào member private/package-private.
-- `opens p;` cho phép **deep reflection** đối với package `p` từ các module khác, tùy các quy tắc còn lại của Java. Nó không có ý nghĩa giống `exports` cho việc biên dịch mã tham chiếu trực tiếp.
-- `opens p to m;` chỉ mở package `p` cho module `m` được nêu tên. Đây thường là lựa chọn hẹp hơn khi chỉ một framework hoặc module cụ thể cần reflection sâu.
-- `open module m { ... }` mở tất cả package của module đó cho reflection sâu. Cần cân nhắc phạm vi trước khi áp dụng.
+- `exports p;` allows modules that read the current module to access **public APIs** in package `p` under Java rules. It **does not** automatically grant deep reflection into private/package-private members.
+- `opens p;` allows **deep reflection** on package `p` from other modules, subject to the remaining Java rules. It does not carry the same meaning as `exports` for compiling code that references types directly.
+- `opens p to m;` opens package `p` only to the named module `m`. This is usually the narrower choice when only a specific framework or module needs deep reflection.
+- `open module m { ... }` opens all packages of that module for deep reflection. Consider the scope carefully before applying it.
 
-Nếu cả mã gọi và lớp khai báo member nằm **trong cùng một module**, việc bật access suppression được cho phép theo quy tắc JPMS ngay cả với private member (giả sử không có giới hạn đặc biệt khác). Ở **hai named modules khác nhau**, truy cập private member thông thường cần package đích được mở cho module của bên gọi.
+If both the calling code and the member's declaring class are **in the same module**, enabling access suppression is allowed under JPMS rules even for private members (assuming no other special restriction applies). Across **two different named modules**, accessing private members normally requires the target package to be opened to the caller's module.
 
-Bảng tình huống thực tế:
+Practical scenario table:
 
-| Quan hệ giữa bên gọi và member | Khả năng `trySetAccessible()` | Giải thích |
+| Relationship Between Caller and Member | Outcome of `trySetAccessible()` | Explanation |
 | --- | --- | --- |
-| Cùng module, member private | Thông thường `true` | Quy tắc module cho phép bật bỏ qua access checks trong cùng module. |
-| Khác module, lớp public và method public trong package được `exports` tới bên gọi | `true` | Truy cập public hợp lệ; thường không cần xin quyền sâu. |
-| Khác module, method private trong package chỉ được `exports` | `false` | `exports` không mở truy cập sâu. |
-| Khác module, method private trong package được `opens` tới bên gọi | `true` | Module chủ sở hữu đã cho phép reflection sâu. |
-| Khác module, package không export, không open | Thông thường `false` cho member cần truy cập sâu | Không có quyền nới access checks cho package đóng. |
-| Member vốn public và truy cập được theo Java | Có thể dùng trực tiếp | Nên tránh xin quyền sâu không cần thiết. |
+| Same module, private member | Typically `true` | Module rules permit enabling access-check suppression within the same module. |
+| Different module, public class and public method in a package `exports`ed to caller | `true` | Valid public access; usually no need to request deep access. |
+| Different module, private method in a package only `exports`ed | `false` | `exports` does not open deep access. |
+| Different module, private method in a package `opens`ed to caller | `true` | Owning module explicitly granted deep reflection. |
+| Different module, package neither exported nor opened | Typically `false` for members needing deep access | No permission to relax access checks for a closed package. |
+| Member is already public and accessible under Java rules | Can be used directly | Avoid requesting unnecessary deep access. |
 
-Bảng tập trung vào các trường hợp phổ biến của `Method`, `Field`, `Constructor`. Với protected static member, constructor của lớp đặc biệt, hoặc thành viên có giới hạn riêng, cần đọc hợp đồng cụ thể của `AccessibleObject` trên JDK đang chạy. Không nên quy mọi member về một quy tắc “cứ khác module là false”.
+This table focuses on common cases of `Method`, `Field`, and `Constructor`. For `protected static` members, constructors of special classes, or members with specific restrictions, consult the exact `AccessibleObject` contract on your running JDK. Do not reduce every member to a simplistic "different module always means false" rule.
 
-### Vì sao chỉ `exports` là chưa đủ?
+### Why Is `exports` Alone Insufficient?
 
-Xét:
+Consider:
 
 ~~~java
 module secret.library {
@@ -125,9 +125,9 @@ module secret.library {
 }
 ~~~
 
-Module `secret.client` có `requires secret.library;` sẽ dùng được `public` type và method công khai của `example.secret`, nhưng vẫn **không được phép** bỏ qua quyền private chỉ vì package đã export.
+Module `secret.client`, which has `requires secret.library;`, can use `public` types and public methods of `example.secret`, yet is still **not allowed** to bypass `private` access merely because the package is exported.
 
-Nếu thư viện muốn hỗ trợ reflection sâu có kiểm soát cho một framework/module cụ thể, có thể khai báo thêm:
+If the library wants to support controlled deep reflection for a specific framework/module, it can additionally declare:
 
 ~~~java
 module secret.library {
@@ -136,13 +136,13 @@ module secret.library {
 }
 ~~~
 
-Trong ứng dụng, hãy ưu tiên thiết kế public API phù hợp. Chỉ mở package thật sự cần thiết và hướng tới các module xác định.
+In applications, prefer designing an appropriate public API. Only open packages that are genuinely necessary and target specific modules.
 
-## 4. Ví dụ đầy đủ với hai named modules
+## 4. Complete Example with Two Named Modules
 
-Ví dụ này chứng minh trực tiếp nhánh `false` rồi `true` của cùng một lời gọi `trySetAccessible()`. Cách làm sử dụng hai module nguồn để ranh giới JPMS được thể hiện rõ, không phụ thuộc framework.
+This example directly demonstrates the `false` and then `true` branches of the same `trySetAccessible()` call. It uses two source modules so JPMS boundaries are clear without framework dependencies.
 
-### 4.1. Cấu trúc mã nguồn
+### 4.1. Source Structure
 
 ~~~text
 src/
@@ -218,18 +218,18 @@ public final class AccessProbe {
 }
 ~~~
 
-Ở đây, `getDeclaredMethod("reveal")` tìm được metadata của private method. `method.canAccess(box)` kiểm tra quyền truy cập **đang có**, còn `method.trySetAccessible()` yêu cầu bật chế độ bỏ qua access checks.
+Here, `getDeclaredMethod("reveal")` obtains the metadata of the private method. `method.canAccess(box)` checks the **current** access rights, while `method.trySetAccessible()` requests enabling access-check suppression.
 
-### 4.2. Biên dịch và chạy khi package chỉ được `exports`
+### 4.2. Compiling and Running When the Package Is Only `exports`ed
 
-Trong thư mục chứa `src`, chạy với JDK hiện đại:
+In the directory containing `src`, run with a modern JDK:
 
 ~~~sh
 javac --module-source-path src -d out -m secret.library,secret.client
 java --module-path out -m secret.client/example.client.AccessProbe
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 before=false
@@ -237,23 +237,23 @@ granted=false
 fallback=SecretBox
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `secret.client` đọc được `secret.library` và tham chiếu được lớp public `SecretBox` nhờ `exports`.
-- `reveal()` vẫn là private method. Package `example.secret` chưa được mở cho `secret.client`.
-- `trySetAccessible()` trả về `false`. Ứng dụng không gọi `invoke` trong nhánh này và chuyển sang API public `publicName()`.
+- `secret.client` reads `secret.library` and references the public class `SecretBox` thanks to `exports`.
+- `reveal()` remains a private method. Package `example.secret` has not been opened to `secret.client`.
+- `trySetAccessible()` returns `false`. The application does not call `invoke` in this branch and falls back to the public API `publicName()`.
 
-Đây là cách xử lý **đúng hợp đồng**. Không nên gọi `method.invoke(box)` ngay sau `granted=false` rồi chỉ hy vọng hệ thống bỏ qua kiểm tra truy cập.
+This is handling **according to the contract**. Do not call `method.invoke(box)` right after `granted=false` hoping the system will bypass access checks anyway.
 
-### 4.3. Chạy lại với quyền mở package có mục tiêu
+### 4.3. Re-running with Targeted Package Opening
 
-Giữ nguyên mã nguồn và module descriptor ban đầu, nhưng khi chạy, thêm tùy chọn mở đúng package cho module khách:
+Keep the original source code and module descriptors intact, but when running, add an option opening the exact package to the client module:
 
 ~~~sh
 java --module-path out --add-opens secret.library/example.secret=secret.client -m secret.client/example.client.AccessProbe
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 before=false
@@ -262,154 +262,154 @@ after=true
 value=demo-123
 ~~~
 
-`--add-opens` ở ví dụ trên là một cách **kiểm chứng cấu hình** khi bên vận hành kiểm soát tiến trình Java. Trong ứng dụng được đóng gói chủ động, có thể chọn khai báo `opens example.secret to secret.client;` trong `module-info.java` của `secret.library` rồi biên dịch lại. Không nên coi `--add-opens` rộng khắp là cấu hình mặc định cho mọi ứng dụng.
+`--add-opens` in the example above is a way to **verify configuration** when the operator controls the Java process. In an application you package yourself, you can choose to declare `opens example.secret to secret.client;` in `secret.library`'s `module-info.java` and recompile. Broad `--add-opens` usage should not be treated as a default configuration for every application.
 
-Quan sát quan trọng: `before=false` ngay cả khi package đã được mở vì `reveal()` vẫn là private method, nên kiểm tra truy cập thông thường chưa cho phép gọi. Sau `trySetAccessible()` trả về `true`, trạng thái suppression trên đối tượng `Method` mới được bật, dẫn tới `after=true`.
+Important observation: `before=false` even when the package is opened because `reveal()` is still a private method, so normal access checks do not permit invoking it yet. After `trySetAccessible()` returns `true`, suppression state on the `Method` object is enabled, leading to `after=true`.
 
-## 5. `trySetAccessible()` và `canAccess(obj)` là hai câu hỏi khác nhau
+## 5. `trySetAccessible()` and `canAccess(obj)` Are Two Different Questions
 
-Hai API thường đi cùng nhau nhưng không hoán đổi cho nhau:
+The two APIs often appear together, yet are not interchangeable:
 
-| API | Nó trả lời câu hỏi gì? | Có thay đổi trạng thái suppression? |
+| API | What Question Does It Answer? | Does It Change Suppression State? |
 | --- | --- | --- |
-| `method.canAccess(receiver)` | Trong trạng thái hiện tại, bên gọi có thể truy cập member thông qua đối tượng reflection này không? | **Không** |
-| `method.trySetAccessible()` | Bên gọi có được phép bật suppression trên đối tượng reflection này không? | **Có thể có**, khi trả về `true` |
-| `method.setAccessible(true)` | Yêu cầu bật suppression; nếu bị JPMS từ chối, báo lỗi bằng ngoại lệ. | Có nếu được phép |
-| `method.invoke(receiver, args...)` | Thực thi method với receiver/đối số đã cung cấp. | Không |
+| `method.canAccess(receiver)` | In the current state, can the caller access the member through this reflection object? | **No** |
+| `method.trySetAccessible()` | Is the caller permitted to enable suppression on this reflection object? | **Possibly yes**, when returning `true` |
+| `method.setAccessible(true)` | Requests enabling suppression; if denied by JPMS, signals failure with an exception. | Yes if permitted |
+| `method.invoke(receiver, args...)` | Executes the method with the supplied receiver/arguments. | No |
 
-### Cách truyền đối số cho `canAccess`
+### How to Pass the Argument to `canAccess`
 
-`AccessibleObject.canAccess(Object obj)` nhận đối số theo loại member:
+`AccessibleObject.canAccess(Object obj)` accepts an argument depending on the member kind:
 
-- Với `Method` instance hoặc `Field` instance: truyền một receiver **không null**, đúng kiểu khai báo.
-- Với `Method` static hoặc `Field` static: truyền `null`.
-- Với `Constructor`: truyền `null` (constructor chưa có receiver).
+- For an instance `Method` or instance `Field`: pass a **non-null** receiver of a compatible declaring type.
+- For a static `Method` or static `Field`: pass `null`.
+- For a `Constructor`: pass `null` (constructors have no receiver yet).
 
-Ví dụ:
+Example:
 
 ~~~java
 Method instanceMethod = SecretBox.class.getDeclaredMethod("reveal");
 boolean current = instanceMethod.canAccess(new SecretBox());
 
-// Kiem tra static method neu co:
+// Check a static method if present:
 Method staticMethod = Math.class.getMethod("abs", int.class);
 boolean staticAllowed = staticMethod.canAccess(null);
 ~~~
 
-**Không nhầm `canAccess(null)` với `trySetAccessible()` trả về `false`:** truyền receiver không hợp lệ cho `canAccess` có thể gây `IllegalArgumentException`; nó không có chức năng xin cấp quyền. Ngoài ra, `canAccess` là phép kiểm tra tại thời điểm gọi, không phải một cam kết rằng lời gọi `invoke` sau đó sẽ không thất bại bởi lý do khác.
+**Do not confuse `canAccess(null)` with `trySetAccessible()` returning `false`:** passing an invalid receiver to `canAccess` can cause `IllegalArgumentException`; it does not function to request access. Furthermore, `canAccess` is a check at the time of calling, not a guarantee that a subsequent `invoke` call will not fail for another reason.
 
-Tránh sử dụng `isAccessible()` làm cách kiểm tra quyền mới: trên JDK hiện đại, phương thức này đã bị đánh dấu deprecated và tên của nó dễ gây nhầm giữa cờ suppression với quyền truy cập thực tế. Khi cần kiểm tra khả năng truy cập, dùng `canAccess(...)`; khi cần xin phép bỏ qua access checks, dùng `trySetAccessible()`.
+Avoid using `isAccessible()` as a new way to check access: on modern JDKs, this method is marked deprecated and its name easily blurs the suppression flag with actual access permission. When checking accessibility, use `canAccess(...)`; when requesting suppression of access checks, use `trySetAccessible()`.
 
-## 6. So sánh với `setAccessible(true)`
+## 6. Comparison with `setAccessible(true)`
 
-Hai cách gọi đều nhằm bật suppression khi được JVM cho phép, nhưng **giao diện xử lý từ chối** khác nhau:
+Both calls aim to enable suppression when permitted by the JVM, but their **denial-handling interface** differs:
 
 ~~~java
-// Cach A: quyet dinh theo boolean
+// Approach A: branch on boolean
 if (method.trySetAccessible()) {
     Object result = method.invoke(receiver);
 } else {
-    // Duong xu ly du phong du kien truoc.
+    // Planned fallback handling path.
 }
 ~~~
 
 ~~~java
-// Cach B: yeu cau truy cap, tu choi duoc bao bang exception
-method.setAccessible(true); // Co the nem InaccessibleObjectException
+// Approach B: require access, denial reported via exception
+method.setAccessible(true); // May throw InaccessibleObjectException
 Object result = method.invoke(receiver);
 ~~~
 
-Khi sự thất bại của truy cập sâu là **một tình huống dự kiến**, `trySetAccessible()` thường dễ đọc và dễ kiểm soát hơn vì chương trình buộc phải xét kết quả `boolean`. Khi ứng dụng yêu cầu bắt buộc phải có quyền và muốn báo lỗi ngay, cách yêu cầu trực tiếp có thể phù hợp; mọi trường hợp vẫn cần tuân thủ JPMS.
+When failure of deep access is **an expected scenario**, `trySetAccessible()` is usually easier to read and control because the program is forced to inspect the `boolean` result. When an application strictly requires access and wants to fail fast, requesting it directly may fit; all cases still must obey JPMS.
 
-Không nên viết như sau:
+Do not write:
 
 ~~~java
-method.trySetAccessible();  // Bo qua boolean
+method.trySetAccessible();  // Ignoring the boolean
 Object value = method.invoke(receiver);
 ~~~
 
-Nếu lời xin quyền bị từ chối, lệnh `invoke` tiếp theo có thể gặp `IllegalAccessException`. Kiểu lỗi này làm nguyên nhân thực sự khó nhận diện hơn so với việc xử lý `false` ngay tại nơi xin quyền.
+If the access request is denied, the subsequent `invoke` statement may encounter `IllegalAccessException`. This kind of error makes the root cause harder to spot than handling `false` directly at the request site.
 
-## 7. `true` không đồng nghĩa mọi thao tác đều thành công
+## 7. `true` Does Not Mean Every Operation Succeeds
 
-Sau khi `trySetAccessible()` trả về `true`, JVM đã chấp thuận suppression cho đối tượng reflection, nhưng các quy tắc khác vẫn áp dụng:
+After `trySetAccessible()` returns `true`, the JVM has approved suppression for the reflection object, yet other rules still apply:
 
-### Receiver và đối số
+### Receiver and Arguments
 
-Một `Method` instance vẫn đòi hỏi receiver hợp lệ; phương thức static vẫn dùng receiver `null` theo cách gọi rõ ràng; tham số `invoke` phải tương thích chữ ký. Sai receiver/đối số có thể gây `NullPointerException` hoặc `IllegalArgumentException` ngay cả khi `trySetAccessible()` đã trả về `true`.
+An instance `Method` still requires a valid receiver; a static method still uses a `null` receiver for clarity; `invoke` arguments must match the signature. Wrong receiver/arguments can cause `NullPointerException` or `IllegalArgumentException` even when `trySetAccessible()` returned `true`.
 
-### Ngoại lệ của phương thức đích
+### Exceptions from the Target Method
 
-Nếu chính phần thân method ném ngoại lệ, `Method.invoke` bọc ngoại lệ đó vào `InvocationTargetException`. Việc suppression được chấp thuận không khiến logic nghiệp vụ trở nên an toàn hoặc ngăn lỗi bên trong method.
+If the method body itself throws an exception, `Method.invoke` wraps that exception inside `InvocationTargetException`. Approved suppression does not make business logic safe or prevent errors inside the method.
 
 ~~~java
 try {
     Object value = method.invoke(receiver);
-    // Xu ly ket qua.
+    // Process result.
 } catch (java.lang.reflect.InvocationTargetException ex) {
     Throwable rootCause = ex.getCause();
-    // Ghi log / xu ly loi cua chinh method dich.
+    // Log / handle the error from the target method itself.
 }
 ~~~
 
-Đây là đoạn minh họa quy tắc lỗi; phần mã bao quanh cần khai báo hoặc xử lý thêm các checked exceptions của API reflection.
+This snippet illustrates error rules; surrounding code needs to declare or handle the other checked exceptions of the reflection API.
 
-### Field `final` và giới hạn ghi
+### `final` Fields and Write Restrictions
 
-Bật suppression **không có nghĩa** có thể sửa tùy ý mọi field `final`. Trên JDK hiện đại, có những final field không cho phép ghi thông qua reflection, như static final field và final field của record. Các quy tắc bảo vệ/giới hạn mới của JDK liên quan đến biến final cũng có thể phụ thuộc phiên bản và cấu hình chạy.
+Enabling suppression **does not mean** arbitrary `final` fields can be modified. On modern JDKs, there are `final` fields that cannot be written via reflection, such as `static final` fields and `final` fields of records. Newer JDK protections/restrictions regarding `final` variables can also depend on version and runtime flags.
 
-Vì vậy, `trySetAccessible() == true` không phải phép thử cho kết luận “`Field.set(...)` chắc chắn thành công”. Nên ưu tiên API khởi tạo hoặc cập nhật đối tượng công khai thay vì thay trạng thái private/final sau khi tạo.
+Thus, `trySetAccessible() == true` is not a test for concluding "`Field.set(...)` is guaranteed to succeed". Prefer public initialization or update APIs rather than mutating private/final state after construction.
 
-### Tác động của đối tượng reflection được dùng chung
+### Effect of Shared Reflection Objects
 
-Trạng thái suppression được đặt trên **đối tượng `Method`/`Field`/`Constructor` cụ thể**. Nếu nhiều đoạn mã dùng chung chính đối tượng reflection đó, việc bật suppression ảnh hưởng đến những lời gọi thông qua đối tượng ấy. Đừng suy ra rằng việc gọi `trySetAccessible()` đã sửa toàn bộ trạng thái truy cập của lớp hay module; nếu lấy một đối tượng reflection khác, hãy kiểm tra quyền của đối tượng mới theo ngữ cảnh tương ứng.
+Suppression state is stored on the **specific `Method`/`Field`/`Constructor` object**. If multiple parts of code share that same reflection object, enabling suppression affects invocations made through that object. Do not infer that calling `trySetAccessible()` altered the access state of the whole class or module; if you obtain another reflection object, check the new object's access in its corresponding context.
 
-## 8. Các lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getDeclaredMethod(...)` tìm được private method nhưng `trySetAccessible()` trả `false` | Package thuộc named module khác, chưa `opens` cho bên gọi | Chọn public API hoặc cấp `opens ... to ...` từ module chủ sở hữu khi có cơ sở thiết kế |
-| `trySetAccessible()` trả `false` dù package đã `exports` | `exports` bảo đảm quyền đối với API public, không đồng nghĩa deep reflection | Phân biệt yêu cầu compile-time/public API và yêu cầu reflection sâu |
-| `canAccess(receiver)` ném `IllegalArgumentException` | Receiver sai kiểu hoặc truyền `null` cho member instance | Xác định static/instance; truyền receiver phù hợp hoặc `null` theo hợp đồng |
-| `trySetAccessible()` trả `true` nhưng `Method.invoke` thất bại | Sai receiver, sai đối số hoặc phần thân method ném lỗi | Đọc đúng loại ngoại lệ, kiểm tra chữ ký và `InvocationTargetException.getCause()` |
-| `trySetAccessible()` trả `true` nhưng `Field.set` không sửa được final field | Bị hạn chế ghi bởi hợp đồng `Field`/phiên bản JDK | Tránh mutation của final; dùng API tạo/cập nhật được hỗ trợ |
-| Cùng mã chạy được trên class path nhưng bị từ chối trong named module | Ranh giới JPMS khác nhau | Kiểm tra module của lớp gọi, package chứa member và `opens`/`exports` |
-| Không kiểm tra boolean, sau đó gặp `IllegalAccessException` | Đã bỏ qua nhánh `false` của `trySetAccessible()` | Xử lý kết quả ngay, báo rõ quyền cần thiết hoặc dùng fallback |
+| `getDeclaredMethod(...)` finds a private method but `trySetAccessible()` returns `false` | Package belongs to another named module without `opens` for the caller | Choose a public API or grant `opens ... to ...` from the owning module when justified by design |
+| `trySetAccessible()` returns `false` even though the package is `exports`ed | `exports` guarantees access to public APIs, not deep reflection | Separate compile-time/public API needs from deep reflection needs |
+| `canAccess(receiver)` throws `IllegalArgumentException` | Receiver has wrong type or `null` was passed for an instance member | Check static vs. instance; pass a compatible receiver or `null` per contract |
+| `trySetAccessible()` returns `true` but `Method.invoke` fails | Wrong receiver, wrong arguments, or method body threw an error | Read the exact exception type, verify signature and `InvocationTargetException.getCause()` |
+| `trySetAccessible()` returns `true` but `Field.set` cannot modify a `final` field | Writing restricted by `Field` contract / JDK version | Avoid mutating `final` fields; use supported creation/update APIs |
+| Same code works on classpath but is denied in a named module | Different JPMS boundaries | Check caller class's module, member's package, and `opens`/`exports` |
+| Ignored the boolean, later hit `IllegalAccessException` | Skipped the `false` branch of `trySetAccessible()` | Handle the result immediately, report the required permission clearly, or use a fallback |
 
-### Checklist khi điều tra
+### Investigation Checklist
 
-1. Xác định **member cụ thể**: `Method`, `Field` hay `Constructor`; tên, modifiers, lớp khai báo.
-2. Xác định module **chứa lớp khai báo** và module **chứa mã gọi `trySetAccessible()`**.
-3. Kiểm tra package có `exports` hoặc `opens` theo đúng module đích và đúng bên gọi hay không.
-4. Đọc kết quả `boolean` của `trySetAccessible()`; không gộp `false` với lỗi của method nghiệp vụ.
-5. Sau khi nhận `true`, kiểm tra receiver, chữ ký, khả năng ghi field và cách xử lý ngoại lệ.
-6. Nếu bắt buộc cần reflection sâu, yêu cầu chủ sở hữu module mở đúng package, đúng module; nếu không, thiết kế API công khai thay thế.
+1. Identify the **specific member**: `Method`, `Field`, or `Constructor`; name, modifiers, declaring class.
+2. Identify the module **containing the declaring class** and the module **containing the code calling `trySetAccessible()`**.
+3. Check whether the package has `exports` or `opens` matching the target module and the caller.
+4. Read the `boolean` result of `trySetAccessible()`; do not conflate `false` with business-method errors.
+5. After receiving `true`, check receiver, signature, field writability, and exception handling.
+6. If deep reflection is mandatory, ask the module owner to open the right package to the right module; otherwise, design an alternative public API.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Trong module A, một lớp public nằm trong package `p` được `exports` cho module B, nhưng method `hidden()` của lớp là private. Tại module B, `getDeclaredMethod("hidden")` trả về `Method`; `trySetAccessible()` thường cho kết quả nào?
+**Question 1.** In module A, a public class resides in package `p` which is `exports`ed to module B, but the class's `hidden()` method is private. In module B, `getDeclaredMethod("hidden")` returns a `Method`; what does `trySetAccessible()` usually return?
 
-**Trả lời:** `false`, nếu package `p` không được `opens` cho B. `exports` cho phép truy cập API public nhưng không cấp phép reflection sâu vào private method.
+**Answer:** `false`, if package `p` is not `opens`ed to B. `exports` allows access to public APIs, not deep reflection into private methods.
 
-**Câu 2.** `trySetAccessible()` trả `true`. Có được kết luận `method.invoke(null)` thành công không?
+**Question 2.** `trySetAccessible()` returns `true`. Can you conclude `method.invoke(null)` will succeed?
 
-**Trả lời:** Không. Instance method vẫn yêu cầu receiver đúng kiểu và khác `null`; còn phải xét đối số và ngoại lệ phát sinh trong method. `true` chỉ xác nhận JVM cho phép bật suppression trên đối tượng reflection.
+**Answer:** No. An instance method still requires a non-`null`, properly typed receiver; arguments and exceptions thrown inside the method must also be considered. `true` only confirms the JVM permitted enabling suppression on the reflection object.
 
-**Câu 3.** Vì sao `canAccess(receiver)` và `trySetAccessible()` không phải hai tên khác nhau cho cùng một thao tác?
+**Question 3.** Why are `canAccess(receiver)` and `trySetAccessible()` not two different names for the same operation?
 
-**Trả lời:** `canAccess` kiểm tra quyền hiện tại mà không thay đổi trạng thái; `trySetAccessible` thử bật suppression và trả về `boolean` cho biết có được phép hay không.
+**Answer:** `canAccess` checks current access without changing state; `trySetAccessible` attempts to enable suppression and returns a `boolean` indicating whether it was permitted.
 
-**Câu 4.** Cần mở private method cho một module framework cụ thể. Nên ưu tiên `opens p;` hay `opens p to framework.module;`?
+**Question 4.** A private method needs to be opened for a specific framework module. Should you prefer `opens p;` or `opens p to framework.module;`?
 
-**Trả lời:** Khi biết rõ module cần truy cập, nên ưu tiên mở đúng đối tượng bằng `opens p to framework.module;` để giảm phạm vi deep reflection.
+**Answer:** When the module needing access is known, prefer targeted opening with `opens p to framework.module;` to minimize the scope of deep reflection.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Luôn dùng kết quả `boolean`** của `trySetAccessible()` để quyết định có tiếp tục reflection sâu hay chuyển sang phương án khác.
-- `true` có nghĩa việc bật suppression được cho phép trên **đối tượng reflection**, không tự bảo đảm lời gọi hoặc phép ghi thành công.
-- `false` thường gặp khi member cần truy cập sâu nằm trong package của **named module khác** chưa được `opens` cho module gọi.
-- `exports` dành cho truy cập API public; `opens` quyết định khả năng deep reflection qua ranh giới module.
-- Dùng `canAccess(...)` khi muốn kiểm tra quyền hiện tại; dùng `trySetAccessible()` khi cần xin bật suppression.
-- Khi không thể truy cập sâu, ưu tiên API public hoặc cấu hình `opens` có phạm vi cụ thể và được chủ sở hữu module cho phép.
+- **Always use the `boolean` result** of `trySetAccessible()` to decide whether to continue deep reflection or take an alternative path.
+- `true` means enabling suppression was permitted on **the reflection object**, not an automatic guarantee that invocation or writing will succeed.
+- `false` commonly occurs when the member needing deep access is in a package of **another named module** not yet `opens`ed to the calling module.
+- `exports` is for public API access; `opens` governs deep reflection across module boundaries.
+- Use `canAccess(...)` when checking current permissions; use `trySetAccessible()` when requesting to enable suppression.
+- When deep access is not possible, prefer a public API or a specifically scoped `opens` configuration approved by the module owner.
 
-**Tài liệu tham khảo chính thức:** Javadoc `java.lang.reflect.AccessibleObject.trySetAccessible`, `AccessibleObject.canAccess`, `java.lang.reflect.Method`, `java.lang.reflect.Field`; Java Language Specification và mô tả Java Platform Module System về `exports`/`opens` trên phiên bản JDK đang triển khai.
+**Official Reference Documentation:** Javadoc for `java.lang.reflect.AccessibleObject.trySetAccessible`, `AccessibleObject.canAccess`, `java.lang.reflect.Method`, `java.lang.reflect.Field`; Java Language Specification and Java Platform Module System documentation on `exports`/`opens` for the deployed JDK version.

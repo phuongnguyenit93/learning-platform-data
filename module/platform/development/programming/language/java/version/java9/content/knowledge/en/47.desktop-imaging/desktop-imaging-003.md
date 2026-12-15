@@ -1,74 +1,74 @@
-# HiDPI và khác biệt giữa tọa độ logic với pixel vật lý trong Java Desktop (Java 9+)
+# HiDPI and the Difference Between Logical Coordinates and Physical Pixels in Java Desktop (Java 9+)
 
-## 1. Vì sao bài toán HiDPI quan trọng?
+## 1. Why Does the HiDPI Problem Matter?
 
-Khi lập trình Swing, AWT hoặc Java 2D, một nút rộng **100 đơn vị tọa độ** không nhất thiết chiếm đúng **100 pixel vật lý** trên màn hình. Hệ điều hành có thể đặt mức scale 125%, 150% hoặc 200% để giao diện hiển thị có kích thước dễ đọc trên màn hình mật độ điểm ảnh cao (**HiDPI**, High Dots Per Inch). JDK hiện đại phối hợp với hệ thống đồ họa để xử lý phần lớn phép scale khi vẽ giao diện.
+When programming Swing, AWT, or Java 2D, a button **100 coordinate units** wide does not necessarily occupy exactly **100 physical pixels** on the screen. The operating system may apply a 125%, 150%, or 200% scale factor so the UI renders at a readable size on high-pixel-density displays (**HiDPI**, High Dots Per Inch). Modern JDKs cooperate with the graphics subsystem to handle most scaling during UI rendering.
 
-Bài toán thường gặp: ứng dụng vẽ hình rõ ở 100% nhưng bị mờ ở 200%; vị trí nhấp chuột bị lệch; ảnh chụp màn hình có kích thước pixel khác `frame.getWidth()`; khi kéo cửa sổ sang monitor có độ scale khác, bản vẽ không còn khớp. Nguyên nhân nền tảng là nhầm lẫn giữa **không gian tọa độ logic** và **pixel của thiết bị**.
+Common problems: an application draws sharp shapes at 100% but looks blurry at 200%; mouse click coordinates appear offset; a screenshot has pixel dimensions different from `frame.getWidth()`; when dragging a window to a monitor with a different scale factor, custom drawings no longer align. The root cause is confusing **logical coordinate space** with **device pixels**.
 
-Các API cần biết trong Java 9+ vẫn có trong Java hiện hành: `GraphicsConfiguration.getDefaultTransform()`, `Graphics2D.getTransform()`, `AffineTransform`, `BufferedImage`, `MultiResolutionImage`, và `Robot.createMultiResolutionScreenCapture(...)` (API này có từ Java 9). Không cần dùng thư viện lỗi thời hoặc can thiệp vào pixel vật lý của hệ điều hành để dựng giao diện Swing thông thường.
+Essential APIs introduced or updated in Java 9+ remain available in current Java: `GraphicsConfiguration.getDefaultTransform()`, `Graphics2D.getTransform()`, `AffineTransform`, `BufferedImage`, `MultiResolutionImage`, and `Robot.createMultiResolutionScreenCapture(...)` (introduced in Java 9). You do not need legacy libraries or OS physical-pixel workarounds to build a standard Swing UI.
 
-## 2. Ba khái niệm phải tách bạch
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Đơn vị và ý nghĩa | Ví dụ |
+| Concept | Unit and meaning | Example |
 | --- | --- | --- |
-| **Tọa độ logic** (user space) | Đơn vị mà mã Java 2D/Swing thường dùng để bố trí, vẽ, nhận sự kiện chuột. | `g.drawRect(10, 10, 100, 50)`. |
-| **Tọa độ thiết bị** (device space) | Không gian đích mà hệ thống render ánh xạ tới; với màn hình HiDPI, mỗi đơn vị logic có thể phủ nhiều pixel. | Scale 2×: hình 100×50 đơn vị logic tương ứng vùng xấp xỉ 200×100 pixel thiết bị. |
-| **Pixel của bitmap** | Phần tử ảnh thật trong `BufferedImage`/PNG/JPEG; kích thước lấy bằng `getWidth()/getHeight()`. | `new BufferedImage(200, 100, ...)` tạo đúng 200×100 pixel dữ liệu, bất kể monitor. |
+| **Logical coordinates** (user space) | The units Java 2D/Swing code ordinarily uses for layout, drawing, and mouse events. | `g.drawRect(10, 10, 100, 50)`. |
+| **Device coordinates** (device space) | The target space mapped to by the rendering system; on HiDPI displays, one logical unit may cover multiple pixels. | 2× scale: a 100×50 logical rectangle corresponds to an area of roughly 200×100 device pixels. |
+| **Bitmap pixels** | Actual image elements inside a `BufferedImage`/PNG/JPEG; dimensions retrieved via `getWidth()/getHeight()`. | `new BufferedImage(200, 100, ...)` creates exactly 200×100 data pixels, regardless of monitor. |
 
-**Không nhầm DPI với scale:** DPI vật lý là mật độ pixel trên mỗi inch của màn hình; OS UI scale (125%, 150%, 200%) là hệ số hiển thị do hệ thống chọn, phụ thuộc chính sách DPI của nền tảng. Scale 2× **không khẳng định** màn hình có DPI vật lý chính xác gấp đôi. `Toolkit.getDefaultToolkit().getScreenResolution()` cũng không phải cách đáng tin để suy ra mọi màn hình có bao nhiêu pixel vật lý trên mỗi đơn vị logic.
+**Do not confuse DPI with scale:** Physical DPI is the pixel density per inch of a panel; OS UI scale (125%, 150%, 200%) is a display factor chosen by the system according to the platform's DPI policy. A 2× scale **does not prove** the monitor has exactly double the physical DPI. `Toolkit.getDefaultToolkit().getScreenResolution()` is also not a reliable way to deduce how many physical pixels each display maps per logical unit.
 
-### Ví dụ quy đổi dễ hình dung
+### Easy-to-visualize conversion example
 
-Giả sử đang xét một hình chữ nhật ở vị trí logic `(x=10, y=20)`, kích thước **160×80** đơn vị; transform chỉ có scale đồng nhất, không có xoay/shear/translation:
+Consider a rectangle at logical position `(x=10, y=20)`, size **160×80** units, where the transform is a uniform scale only, with no rotation, shear, or translation:
 
-| Mức UI scale | Hệ số | Kích thước vùng xấp xỉ trong pixel |
+| UI scale level | Factor | Approximate area size in pixels |
 | --- | ---: | ---: |
 | 100% | `1.00×` | 160×80 |
 | 125% | `1.25×` | 200×100 |
 | 150% | `1.50×` | 240×120 |
 | 200% | `2.00×` | 320×160 |
 
-Ở 150%, điểm logic `(10,20)` có thể ánh xạ thành `(15,30)` trong không gian pixel tương đối. Đây là **mô hình minh họa của phép scale thuần**; tọa độ màn hình tuyệt đối còn có vị trí cửa sổ, gốc của monitor và các phép transform khác.
+At 150%, the logical point `(10,20)` maps to `(15,30)` in relative pixel space. This is an **illustrative model of pure scaling**; absolute screen coordinates also involve window position, monitor origin, and other transforms.
 
-**Lưu ý:** Scale không bắt buộc là số nguyên. Với tỉ lệ 1.25, độ rộng logic 101 tương ứng 126.25 đơn vị thiết bị theo toán học; khi rasterize, pixel nguyên, anti-aliasing và quy tắc làm tròn sẽ quyết định vùng pixel thực sự được tô. Không thể bảo đảm phép `(int) (logical * scale)` chính xác cho mọi hình vẽ.
+**Note:** Scaling does not have to be an integer. At a 1.25 factor, a logical width of 101 corresponds mathematically to 126.25 device units; during rasterization, integer pixel boundaries, anti-aliasing, and rounding rules determine which physical pixels are actually filled. You cannot guarantee `(int) (logical * scale)` matches every rendered shape exactly.
 
-## 3. Java 2D chuyển từ logic sang thiết bị như thế nào?
+## 3. How Java 2D Maps from Logical Space to Device Space
 
-Hệ thống render dùng một `AffineTransform`:
+The rendering system uses an `AffineTransform`:
 
 ```text
-tọa độ của component / Java 2D user space
+component / Java 2D user space coordinates
                   |
-                  | default transform của GraphicsConfiguration
-                  | + transform do ứng dụng thêm nếu có
+                  | default transform from GraphicsConfiguration
+                  | + application-added transform if any
                   v
-tọa độ trong Java 2D device space
+Java 2D device space coordinates
                   |
                   | rasterizer + anti-aliasing + clipping
                   v
-các pixel của surface / màn hình
+surface / screen pixels
 ```
 
-`AffineTransform` là phép biến đổi affine 2D, có thể biểu diễn scale, translation, rotation và shear:
+`AffineTransform` is a 2D affine transformation capable of representing scaling, translation, rotation, and shear:
 
 ```text
 x_device = m00 * x_user + m01 * y_user + m02
 y_device = m10 * x_user + m11 * y_user + m12
 ```
 
-Với trường hợp phổ biến chỉ có scale theo hai trục và translation:
+In the common case involving only axis-aligned scaling and translation:
 
 ```text
 x_device = scaleX * x_user + translateX
 y_device = scaleY * y_user + translateY
 ```
 
-Không phải mọi transform đều có `scaleX == scaleY`. Nếu có xoay/shear, lấy `getScaleX()` và nhân trực tiếp với width cũng không đủ: phải biến đổi cả hình, hoặc biến đổi các góc để tìm bounding box phù hợp.
+Not every transform has `scaleX == scaleY`. If rotation or shear is present, calling `getScaleX()` and multiplying width directly is insufficient: you must transform the whole shape, or transform its corners to find an appropriate bounding box.
 
-### API nào trả scale thực tế?
+### Which API returns the actual scale?
 
-Đối với một cửa sổ đang hiển thị:
+For a visible window:
 
 ```java
 GraphicsConfiguration config = frame.getGraphicsConfiguration();
@@ -77,7 +77,7 @@ double scaleX = defaultTx.getScaleX();
 double scaleY = defaultTx.getScaleY();
 ```
 
-Đây là **đoạn mã tích hợp**: `frame` là `JFrame`/`Window` đang có `GraphicsConfiguration`. Với cấu hình màn hình HiDPI thông thường, `defaultTx` chứa scale từ user space sang device space. Nếu cần lấy transform của một `Graphics2D` cụ thể đang vẽ, dùng `g2.getTransform()`:
+This is an **integration snippet**: `frame` is a `JFrame`/`Window` that has a `GraphicsConfiguration`. Under typical HiDPI display configurations, `defaultTx` holds the scale from user space to device space. To inspect the transform of a specific `Graphics2D` currently painting, use `g2.getTransform()`:
 
 ```java
 @Override
@@ -86,29 +86,29 @@ protected void paintComponent(Graphics graphics) {
     Graphics2D g2 = (Graphics2D) graphics.create();
     try {
         AffineTransform current = g2.getTransform();
-        // current có thể gồm default transform và transform hiện hành.
-        g2.drawRect(10, 10, 100, 50); // Kích thước trong user space.
+        // current may include the default transform plus active transforms.
+        g2.drawRect(10, 10, 100, 50); // Dimensions in user space.
     } finally {
         g2.dispose();
     }
 }
 ```
 
-Mã trên là **thân phương thức của một lớp kế thừa `JPanel`**, không phải một file chạy riêng. `current` không nhất thiết chỉ gồm scale màn hình: Java 2D có thể đã áp dụng translation do Swing/component hoặc do code vẽ trước đó.
+The code above is a **method body inside a subclass of `JPanel`**, not a standalone runnable file. `current` does not necessarily contain only the screen scale: Java 2D may already have applied translations from Swing/components or prior drawing code.
 
-**Phân biệt hai transform thường bị nhầm:**
+**Distinguish these commonly confused transforms:**
 
-- `GraphicsConfiguration.getDefaultTransform()`: biến đổi mặc định cho thiết bị/đích vẽ. Trên màn hình HiDPI có thể là 1.25×, 1.5×, 2×... tùy OS/JDK/monitor; với `BufferedImage` độc lập thường là identity.
-- `GraphicsConfiguration.getNormalizingTransform()`: phục vụ quy đổi kích thước vật lý theo mô hình **72 user-space units = 1 inch**, dựa trên thông tin thiết bị. Đây **không phải** API chuẩn để hỏi hệ số UI scale của màn hình.
-- `Graphics2D.getTransform()`: phép biến đổi **hiện tại** của context vẽ, có thể đã gồm default scale và các biến đổi người lập trình thêm.
+- `GraphicsConfiguration.getDefaultTransform()`: the default transform for the device/render target. On HiDPI monitors it may be 1.25×, 1.5×, 2×, etc., depending on OS/JDK/monitor; for a standalone `BufferedImage` it is typically the identity transform.
+- `GraphicsConfiguration.getNormalizingTransform()`: serves physical dimension conversion under the **72 user-space units = 1 inch** model based on device metrics. This is **not** the standard API for querying the screen's UI scale factor.
+- `Graphics2D.getTransform()`: the **current** transform of the drawing context, which may combine the default scale and any transforms added by programmer code.
 
-**Đừng gọi `g2.setTransform(new AffineTransform())` trong `paintComponent` để “đặt scale lại 100%”**: điều đó có thể xóa transform HiDPI và translation mà Java/Swing cần. Muốn vẽ trong hệ tọa độ riêng, tạo một bản sao `Graphics2D` qua `graphics.create()` rồi `translate/scale/rotate` trên bản sao đó; `dispose()` xong không ảnh hưởng context của caller.
+**Do not call `g2.setTransform(new AffineTransform())` in `paintComponent` to "reset scale to 100%"**: doing so can wipe out the HiDPI transform and translations that Java/Swing requires. To draw in a custom coordinate system, create a copy of `Graphics2D` via `graphics.create()` and call `translate/scale/rotate` on that copy; once `dispose()` runs, the caller's context remains untouched.
 
-## 4. Ví dụ Java 17 tự chạy: đổi logic → pixel và tạo bitmap đúng độ phân giải
+## 4. Self-Contained Java 17 Example: Logical → Pixel Conversion and Resolution-Matched Bitmap
 
-Chương trình dưới đây dùng scale giả lập `scaleX=1.5`, `scaleY=2.0` để có stdout **tất định**, kể cả khi chạy headless, CI hoặc máy không có màn hình HiDPI. Nó minh họa phép `AffineTransform.transform(...)` và phép nghịch đảo `createInverse()`, sau đó tạo bitmap với số pixel tương ứng.
+The program below uses simulated scales `scaleX=1.5`, `scaleY=2.0` to produce **deterministic** stdout even when run headless, in CI, or on a machine without a HiDPI display. It demonstrates `AffineTransform.transform(...)` and its inverse `createInverse()`, then creates a bitmap with the corresponding pixel dimensions.
 
-**Lưu thành `HiDpiCoordinates.java`:**
+**Save as `HiDpiCoordinates.java`:**
 
 ```java
 import java.awt.Color;
@@ -161,14 +161,14 @@ public class HiDpiCoordinates {
 }
 ```
 
-**Biên dịch/chạy với JDK 17+** (không cần thư viện ngoài):
+**Compile/run with JDK 17+** (no external libraries required):
 
 ```bash
 javac -encoding UTF-8 --release 17 HiDpiCoordinates.java
 java HiDpiCoordinates
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Logical: (120.0, 40.0)
@@ -177,15 +177,15 @@ Round trip: (120.0, 40.0)
 Image pixels: 240 x 160
 ```
 
-Ngoài stdout, chương trình ghi `hidpi-demo.png` có kích thước **240×160 pixel**. Phần `g.scale(scaleX, scaleY)` làm cho lệnh vẽ `fillRect(10, 10, 50, 20)` được hiểu bằng **đơn vị logic** và chuyển sang bitmap độ phân giải lớn hơn. Phần tô nền trắng được thực hiện *trước* phép scale để phủ đủ toàn bộ buffer.
+In addition to stdout, the program writes `hidpi-demo.png` at **240×160 pixels**. Calling `g.scale(scaleX, scaleY)` causes `fillRect(10, 10, 50, 20)` to be interpreted in **logical units** and rendered onto the higher-resolution bitmap. Filling the white background occurs *before* the scale so that it covers the entire buffer.
 
-Ví dụ chỉ mô phỏng quy đổi bằng transform; **không tuyên bố máy đang dùng màn hình 150% theo X và 200% theo Y**. Trong ứng dụng thật, scale cần lấy từ cấu hình thiết bị/graphics context phù hợp. `Math.ceil` ở đây là lựa chọn cấp phát buffer đủ kích thước khi chỉ có scale dương; nó không mô tả đầy đủ pixel coverage của mọi hình quay, shear hoặc anti-aliasing.
+This example only simulates conversion via transforms; **it does not claim the machine has a 150% X and 200% Y display**. In a real application, the scale should come from the relevant device/graphics configuration. `Math.ceil` here is a choice for allocating a sufficiently large buffer under positive scaling; it does not fully model pixel coverage for rotated, sheared, or anti-aliased shapes.
 
-## 5. Ví dụ Swing: đo scale của màn hình đang hiển thị và vẽ đúng logic
+## 5. Swing Example: Measuring the Display Scale and Painting Logically
 
-Lớp sau tạo cửa sổ Swing, đo `GraphicsConfiguration.getDefaultTransform()` và vẽ hình chữ nhật **100×40 đơn vị logic**. Không chủ động “nhân đôi” `drawRect` vì Java 2D đã xử lý transform HiDPI của context.
+The following class creates a Swing window, inspects `GraphicsConfiguration.getDefaultTransform()`, and paints a **100×40 logical-unit** rectangle. It does not manually "double" `drawRect`, because Java 2D already handles the context's HiDPI transform.
 
-**Lưu thành `SwingHiDpiInspector.java`:**
+**Save as `SwingHiDpiInspector.java`:**
 
 ```java
 import java.awt.Color;
@@ -203,7 +203,7 @@ import javax.swing.SwingUtilities;
 public class SwingHiDpiInspector {
     public static void main(String[] args) {
         if (GraphicsEnvironment.isHeadless()) {
-            System.out.println("Không có môi trường desktop.");
+            System.out.println("No desktop environment.");
             return;
         }
         SwingUtilities.invokeLater(() -> {
@@ -241,53 +241,53 @@ public class SwingHiDpiInspector {
 }
 ```
 
-**Chạy:**
+**Run:**
 
 ```bash
 javac -encoding UTF-8 --release 17 SwingHiDpiInspector.java
 java SwingHiDpiInspector
 ```
 
-Trên máy có desktop, chương trình mở cửa sổ và in dòng `Screen scale X=... Y=...`. Ví dụ với thiết bị áp scale 1.5×, số có thể là `1.50`, nhưng **không thể ấn định stdout duy nhất** vì phụ thuộc OS, driver, JDK và cấu hình màn hình. Trong chế độ headless, chương trình in đúng:
+On a desktop machine, the program opens a window and prints `Screen scale X=... Y=...`. For instance, on a device configured at 1.5× scale, the number may be `1.50`, though **a single fixed stdout cannot be assumed** because it depends on OS, driver, JDK, and monitor settings. In headless mode, the program prints exactly:
 
 ```text
-Không có môi trường desktop.
+No desktop environment.
 ```
 
-Khi chạy trên máy có hai màn hình khác scale, hãy kéo cửa sổ qua từng màn hình và **đọc lại `frame.getGraphicsConfiguration().getDefaultTransform()`** thay vì lưu cố định số vừa in ở startup; một số môi trường chỉ cập nhật graphics configuration khi quá trình chuyển màn hình hoàn tất. Trong `paintComponent`, hãy tôn trọng `Graphics2D` mà Swing truyền vào. Thực tế môi trường GUI có thể cần gọi `repaint/revalidate` khi dữ liệu/layout phụ thuộc scale thay đổi.
+When running on a machine with two monitors at different scales, drag the window across monitors and **re-read `frame.getGraphicsConfiguration().getDefaultTransform()`** rather than caching the number printed at startup; some environments only update the graphics configuration once the monitor transition completes. Inside `paintComponent`, respect the `Graphics2D` passed by Swing. Real GUI applications may also need `repaint/revalidate` when scale-dependent data or layout changes.
 
-**Hai ví dụ trong bài đã được biên dịch với `javac --release 17` và kiểm thử phần không phụ thuộc GUI trên OpenJDK 24.0.2.** Ví dụ Swing đã kiểm tra nhánh headless; việc kéo cửa sổ qua monitor có DPI khác phải được xác minh trên hệ điều hành/monitor thật.
+**Both examples in this lesson were compiled with `javac --release 17`, and the non-GUI parts were tested on OpenJDK 24.0.2.** The Swing example's headless branch was verified; dragging a window across monitors with different DPIs must be verified on a real OS and monitors.
 
-## 6. Tọa độ chuột: component, window, desktop, bitmap là các hệ khác nhau
+## 6. Mouse Coordinates: Component, Window, Desktop, and Bitmap Are Different Spaces
 
-Khi xử lý sự kiện Swing:
+When handling Swing events:
 
 ```java
 @Override
 public void mouseClicked(java.awt.event.MouseEvent event) {
     java.awt.Point inComponent = event.getPoint();
-    System.out.println("Click trong component: " + inComponent);
+    System.out.println("Click in component: " + inComponent);
 }
 ```
 
-`MouseEvent.getPoint()` trả tọa độ **trong component sinh ra sự kiện**. Nó không có nghĩa là chỉ số pixel trong PNG và không nên nhân tay với 1.25 hoặc 2.0 để xác định nút nào được nhấn. Các phép hit-test và layout Swing thường dùng cùng hệ tọa độ logic của component.
+`MouseEvent.getPoint()` returns coordinates **within the component that generated the event**. It does not mean pixel indices in a PNG, and you should not manually multiply it by 1.25 or 2.0 to determine which button was clicked. Swing hit-testing and layout generally operate in the component's logical coordinate space.
 
-Nếu cần chuyển giữa hai component Swing, dùng API tọa độ của Swing:
+If you need to convert between two Swing components, use Swing's coordinate API:
 
 ```java
 Point pointInTarget = SwingUtilities.convertPoint(
         sourceComponent, event.getPoint(), targetComponent);
 ```
 
-Đây là mã **tích hợp**: `sourceComponent` là component nguồn, `targetComponent` là component đích trong hệ phân cấp Swing, `event` là `MouseEvent` nhận được từ nguồn. `SwingUtilities.convertPoint(...)` chuyển tọa độ giữa **hai hệ component**; đó không phải hàm biến tọa độ logic thành pixel màn hình vật lý.
+This is **integration code**: `sourceComponent` is the source component, `targetComponent` is the target component in the Swing hierarchy, and `event` is the `MouseEvent` received from the source. `SwingUtilities.convertPoint(...)` converts coordinates between **two component spaces**; it is not a function that converts logical coordinates to physical screen pixels.
 
-Với thông tin vị trí trên desktop, AWT cung cấp `Component.getLocationOnScreen()` và `GraphicsConfiguration.getBounds()` theo hệ tọa độ màn hình/thiết bị mà nền tảng và `GraphicsDevice` công bố. Trên desktop nhiều màn hình, gốc màn hình phụ có thể có tọa độ âm, hoặc các màn hình dùng coordinate system riêng. Không lấy origin monitor ở Java rồi coi như offset pixel vật lý tuyệt đối của toàn bộ OS trong mọi trường hợp.
+For desktop positioning, AWT provides `Component.getLocationOnScreen()` and `GraphicsConfiguration.getBounds()` in the screen/device coordinate space exposed by the platform and `GraphicsDevice`. On multi-monitor desktops, a secondary monitor's origin may have negative coordinates, or monitors may use distinct coordinate systems. Do not take a monitor origin in Java and assume it is an absolute physical pixel offset across the entire OS in all cases.
 
-**Quy tắc thực tế:** trước khi nhân scale, hãy ghi rõ *tọa độ đầu vào đang ở hệ nào* (local component? virtual desktop? Java 2D user space? pixels trong `BufferedImage`?) và *API tiếp nhận kỳ vọng hệ nào*. Chỉ transform khi thực sự đi qua ranh giới giữa các hệ.
+**Practical rule:** before multiplying by a scale factor, clearly identify *which coordinate space the input is in* (component-local? virtual desktop? Java 2D user space? pixels in a `BufferedImage`?) and *which space the receiving API expects*. Only transform when genuinely crossing a boundary between spaces.
 
-## 7. Vẽ đồ họa không bị nhân scale hai lần
+## 7. Drawing Graphics Without Scaling Twice
 
-Trong `paintComponent(Graphics)`, Java 2D thường đã có phép biến đổi từ user space sang thiết bị. Code đúng nên làm:
+Inside `paintComponent(Graphics)`, Java 2D normally already includes the transform from user space to device space. Proper code should do:
 
 ```java
 Graphics2D g2 = (Graphics2D) graphics.create();
@@ -299,26 +299,26 @@ try {
 }
 ```
 
-Đây là **đoạn mã tích hợp** với tham số `graphics` do Swing cung cấp. Không nhân tay `x`, `y`, `width`, `height` với `getDefaultTransform().getScaleX()` trong thao tác vẽ chuẩn, vì khi đó hình có thể bị scale **hai lần**. Nếu muốn zoom riêng cho nội dung, nhân thêm biến đổi có chủ đích:
+This is an **integration snippet** using the `graphics` parameter provided by Swing. Do not manually multiply `x`, `y`, `width`, `height` by `getDefaultTransform().getScaleX()` in standard drawing operations, as that can scale the shape **twice**. If you want intentional content zoom, compose an explicit transform:
 
 ```java
 Graphics2D g2 = (Graphics2D) graphics.create();
 try {
     g2.translate(20, 20);
-    g2.scale(1.25, 1.25); // Zoom nội dung 125%, bổ sung lên transform hiện có.
+    g2.scale(1.25, 1.25); // Zoom content 125%, layered onto the existing transform.
     g2.drawRect(0, 0, 100, 60);
 } finally {
     g2.dispose();
 }
 ```
 
-`g2.scale(...)` trong trường hợp này là **zoom do ứng dụng chọn**, độc lập với hệ số màn hình. `Graphics2D.setTransform(...)` nên dùng để **khôi phục transform đã lưu**, không dùng tùy tiện để xóa default transform của màn hình HiDPI. Mặc định Java 2D áp dụng anti-aliasing/hint theo cấu hình; để đường biên rõ trên scale phân số, cân nhắc `RenderingHints.KEY_ANTIALIASING`, độ dày `BasicStroke` và vị trí pixel, nhưng **không** nên sửa mọi tọa độ thành integer pixel rồi bỏ qua transform.
+`g2.scale(...)` in this case is an **application-chosen zoom**, independent of the display scale factor. `Graphics2D.setTransform(...)` should be used to **restore a previously saved transform**, not casually to erase the HiDPI default transform. By default Java 2D applies anti-aliasing/hints per configuration; for crisp strokes at fractional scales, consider `RenderingHints.KEY_ANTIALIASING`, `BasicStroke` thickness, and pixel alignment, rather than forcing all coordinates into integer pixels and bypassing the transform.
 
-## 8. Bitmap, icon và ảnh nhiều độ phân giải
+## 8. Bitmaps, Icons, and Multi-Resolution Images
 
-### 8.1. BufferedImage lưu đúng số pixel được khai báo
+### 8.1. BufferedImage stores the exact declared pixel count
 
-`BufferedImage` là dữ liệu raster có `width×height` pixel thật:
+`BufferedImage` holds raster data of `width×height` real pixels:
 
 ```java
 BufferedImage image = new BufferedImage(
@@ -326,11 +326,11 @@ BufferedImage image = new BufferedImage(
 System.out.println(image.getWidth() + "x" + image.getHeight());
 ```
 
-Đoạn này có stdout `400x200`, không thay đổi dù máy đang scale 125%, 150% hay 200%. Khi hiển thị vào component, Java 2D có thể vẽ bitmap với phép scale khác; nếu chỉ có bản 16×16 rồi phóng to lên 32×32, kết quả dễ bị mờ hoặc thiếu chi tiết.
+This snippet prints `400x200`, unchanged whether the display scale is 125%, 150%, or 200%. When drawn into a component, Java 2D may scale the bitmap; if you only provide a 16×16 version and scale it up to 32×32, the result can appear blurry or lack detail.
 
-### 8.2. MultiResolutionImage cho ảnh cần nhiều mức chi tiết
+### 8.2. MultiResolutionImage for graphics needing multiple detail levels
 
-`java.awt.image.MultiResolutionImage` và `java.awt.image.BaseMultiResolutionImage` là API chuẩn, vẫn được hỗ trợ. Khi chuẩn bị icon cho HiDPI, có thể cung cấp các biến thể 1×/2× thay vì chỉ có bản thấp rồi phóng to:
+`java.awt.image.MultiResolutionImage` and `java.awt.image.BaseMultiResolutionImage` are standard, supported APIs. When preparing icons for HiDPI, provide 1×/2× variants instead of only upscaling a low-res version:
 
 ```java
 BufferedImage image1x = ImageIO.read(Path.of("icon-16.png").toFile());
@@ -339,13 +339,13 @@ MultiResolutionImage icon = new BaseMultiResolutionImage(image1x, image2x);
 Image suitable = icon.getResolutionVariant(32, 32);
 ```
 
-**Đoạn minh họa tích hợp** trên cần imports `java.awt.Image`, `java.awt.image.BufferedImage`, `java.awt.image.MultiResolutionImage`, `java.awt.image.BaseMultiResolutionImage`, `java.nio.file.Path` và `javax.imageio.ImageIO`. Hai tệp icon cần tồn tại thật. `getResolutionVariant(32,32)` cho implementation chọn biến thể phù hợp theo kích thước yêu cầu; không giả định mọi monitor sẽ chỉ có scale 1×/2× hoặc Java luôn chọn một ảnh cố định.
+The **integration snippet** above requires importing `java.awt.Image`, `java.awt.image.BufferedImage`, `java.awt.image.MultiResolutionImage`, `java.awt.image.BaseMultiResolutionImage`, `java.nio.file.Path`, and `javax.imageio.ImageIO`. Both icon files must exist. `getResolutionVariant(32,32)` lets the implementation choose a variant suited to the requested size; do not assume every monitor uses only 1×/2× scales or that Java always picks one fixed image.
 
-Với hình vector hoặc `Graphics2D` vẽ trực tiếp, Java có thể rasterize ở độ phân giải của surface nên việc giữ vector thường sắc nét hơn việc kéo giãn bitmap nhỏ.
+For vector shapes or direct `Graphics2D` drawing, Java can rasterize at the surface's resolution, so keeping vector drawing is often sharper than stretching a small bitmap.
 
-### 8.3. Robot.createMultiResolutionScreenCapture — API có từ Java 9
+### 8.3. Robot.createMultiResolutionScreenCapture — available since Java 9
 
-`java.awt.Robot.createScreenCapture(Rectangle)` trả về `BufferedImage`; nếu ứng dụng cần ảnh chụp có **biến thể độ phân giải native** khi surface HiDPI có scale, hãy dùng:
+`java.awt.Robot.createScreenCapture(Rectangle)` returns a `BufferedImage`; if your application needs a capture containing **native-resolution variants** when a HiDPI surface is scaled, use:
 
 ```java
 Robot robot = new Robot(window.getGraphicsConfiguration().getDevice());
@@ -358,15 +358,15 @@ for (Image variant : capture.getResolutionVariants()) {
 }
 ```
 
-Đây là **mã tích hợp**, chạy trong môi trường desktop hỗ trợ screen capture, cần imports `java.awt.Robot`, `java.awt.Image`, `java.awt.Window` và `java.awt.image.MultiResolutionImage`; `window` là một cửa sổ nằm trong vùng tọa độ của `GraphicsDevice` mà `Robot` đang sử dụng. Cần xử lý `AWTException`/`SecurityException`/`IllegalArgumentException` theo môi trường. Các nền tảng hiện đại có thể yêu cầu người dùng cấp quyền ghi/chụp màn hình. Thực hiện capture **ngoài Event Dispatch Thread (EDT)** vì thao tác có thể chậm.
+This is **integration code** running in a desktop environment supporting screen capture, requiring imports `java.awt.Robot`, `java.awt.Image`, `java.awt.Window`, and `java.awt.image.MultiResolutionImage`; `window` must lie within the coordinate region of the `GraphicsDevice` used by `Robot`. Handle `AWTException`/`SecurityException`/`IllegalArgumentException` per environment. Modern platforms may require user-granted screen recording/capture permissions. Perform captures **off the Event Dispatch Thread (EDT)** since the operation can be slow.
 
-Theo contract của Java, trên màn hình không scale có thể chỉ có **một** biến thể ảnh bằng kích thước người dùng yêu cầu; trên màn hình HiDPI có thể có **hai** biến thể: ảnh cơ sở kích thước người dùng yêu cầu và ảnh ở độ phân giải pixel thiết bị. Đừng hardcode rằng `variants.get(1)` luôn có mặt; hãy duyệt và chọn theo kích thước thật. Với cửa sổ trải trên nhiều monitor có scale khác nhau, cần kiểm thử và có thể chụp riêng từng vùng monitor thay vì suy ra một scale duy nhất.
+Per Java's contract, on an unscaled monitor there may be only **one** variant matching the requested user-space size; on a HiDPI monitor there may be **two** variants: a base image at the requested size and an image at device pixel resolution. Do not hardcode that `variants.get(1)` is always present; iterate and select based on actual dimensions. For windows spanning multiple monitors with different scales, test explicitly and consider capturing per-monitor regions rather than inferring a single scale.
 
-Dù tên phương thức là “capture”, giá trị `window.getBounds()` vẫn là rectangle trong hệ tọa độ màn hình mà AWT/Robot làm việc. Không nên tự nhân tọa độ `Rectangle` với scale rồi truyền lại cho `Robot` — có thể khiến chụp sai vùng.
+Despite the method name "capture", `window.getBounds()` is still a rectangle in the screen coordinate space that AWT/Robot works with. Do not manually multiply the `Rectangle` coordinates by a scale factor before passing them to `Robot`—that can capture the wrong region.
 
-## 9. Nhiều màn hình và thay đổi scale lúc ứng dụng đang chạy
+## 9. Multiple Monitors and Runtime Scale Changes
 
-Trên hệ thống có nhiều `GraphicsDevice`:
+On a system with multiple `GraphicsDevice` instances:
 
 ```java
 GraphicsEnvironment ge =
@@ -380,82 +380,82 @@ for (GraphicsDevice device : ge.getScreenDevices()) {
 }
 ```
 
-Đây là **đoạn tích hợp** cần imports `java.awt.GraphicsEnvironment`, `java.awt.GraphicsDevice`, `java.awt.GraphicsConfiguration` và `java.awt.geom.AffineTransform`. Chỉ thực hiện khi môi trường có màn hình (`!GraphicsEnvironment.isHeadless()`). Nó lấy scale của **cấu hình mặc định trên từng màn hình**; scale thực đang dùng bởi một component/cửa sổ cần đọc từ `component.getGraphicsConfiguration()` hoặc graphics context đúng thời điểm.
+This is an **integration snippet** requiring imports `java.awt.GraphicsEnvironment`, `java.awt.GraphicsDevice`, `java.awt.GraphicsConfiguration`, and `java.awt.geom.AffineTransform`. Execute only when a display is present (`!GraphicsEnvironment.isHeadless()`). It reads the scale of **each monitor's default configuration**; the actual scale used by a component or window should be read from `component.getGraphicsConfiguration()` or the active graphics context at the right time.
 
-Hệ quả khi kéo cửa sổ từ màn hình A (100%) sang B (200%):
+Consequences when dragging a window from monitor A (100%) to B (200%):
 
-- Kích thước **logic** của component không nhất thiết đổi từ 200 thành 400.
-- Số **pixel thiết bị** dùng để hiển thị cùng diện tích logic có thể tăng.
-- Bitmap cache/screenshot cần chọn lại biến thể hoặc render lại khi môi trường đổi.
-- Các giá trị scale, monitor và bounds đã cache có thể trở nên cũ.
+- The component's **logical** size does not necessarily change from 200 to 400.
+- The number of **device pixels** used to display the same logical area can increase.
+- Cached bitmaps/screenshots may need to re-select variants or re-render when the environment changes.
+- Cached scale values, monitor references, and bounds can become stale.
 
-Giá trị scale thực tế phụ thuộc nền tảng: Windows, macOS và Linux/X11/Wayland có cách xử lý DPI và mức scale khác nhau, có thể có giới hạn với scale phân số hoặc từng monitor. Không đưa ra giả định “mọi hệ điều hành đều scale chính xác 150%” hoặc “mọi lần di chuyển cửa sổ đều có thông báo đổi DPI giống nhau”. Dùng API Java hiện hành và thử nghiệm trên nền tảng triển khai thật.
+Actual scale values depend on the platform: Windows, macOS, and Linux/X11/Wayland handle DPI and scale levels differently and may have limitations with fractional or per-monitor scaling. Never assume "every OS scales at an exact 150%" or "every window move fires identical DPI notifications." Use current Java APIs and test on your actual deployment platforms.
 
-## 10. Khi nào phải tự đổi đơn vị, khi nào không?
+## 10. When to Convert Units Yourself vs. When Not To
 
-| Tình huống | Cách xử lý |
+| Scenario | Approach |
 | --- | --- |
-| Bố trí/paint Swing (size, preferredSize, `drawRect`, `drawString`) | Dùng đơn vị logic và transform mà Swing đã cấp; **không tự nhân OS scale lần nữa**. |
-| Hit-test `MouseEvent` trong component | Dùng `event.getX()/getY()` và geometry cùng hệ component; chuyển component bằng `SwingUtilities.convertPoint` khi cần. |
-| Vẽ vào `BufferedImage` để xuất PNG 2× | Tự tạo buffer pixel lớn hơn và `g.scale(2,2)`, vì `BufferedImage.createGraphics()` không tự biến thành màn hình 2×. |
-| Chuyển tọa độ model sang surface có `AffineTransform` đã biết | Dùng `transform(point, ...)`; chiều ngược dùng `createInverse()`, xử lý `NoninvertibleTransformException`. |
-| Đọc hệ số HiDPI màn hình của cửa sổ | `window.getGraphicsConfiguration().getDefaultTransform()`, kiểm tra lại khi cửa sổ chuyển màn hình. |
-| Xem transform của thao tác paint hiện hành | `g2.getTransform()`; có thể gồm nhiều phép biến đổi chứ không chỉ scale. |
-| Chụp màn hình cần độ phân giải gốc | Cân nhắc `Robot.createMultiResolutionScreenCapture`, xử lý permission và từng monitor. |
-| Tạo icon dễ đọc ở nhiều scale | Dùng vector hoặc `MultiResolutionImage` với nhiều biến thể có chi tiết phù hợp. |
-| Muốn biết độ lớn vật lý chính xác của màn hình | Không suy luận chỉ từ `getScaleX()`; cần thông tin DPI vật lý đáng tin từ môi trường ngoài khi bài toán thực sự yêu cầu. |
+| Swing layout/painting (size, preferredSize, `drawRect`, `drawString`) | Use logical units and the transform Swing provides; **do not multiply by OS scale again**. |
+| Hit-testing a `MouseEvent` inside a component | Use `event.getX()/getY()` and geometry in the same component space; convert between components with `SwingUtilities.convertPoint` when needed. |
+| Drawing onto a `BufferedImage` to export a 2× PNG | Allocate a larger pixel buffer and call `g.scale(2,2)`, since `BufferedImage.createGraphics()` does not automatically turn into a 2× monitor. |
+| Mapping model coordinates to a surface with a known `AffineTransform` | Use `transform(point, ...)`; for the reverse direction use `createInverse()`, handling `NoninvertibleTransformException`. |
+| Reading the HiDPI factor of a window's screen | `window.getGraphicsConfiguration().getDefaultTransform()`, re-checking when the window moves between monitors. |
+| Inspecting the transform of the current paint pass | `g2.getTransform()`; may include multiple transforms beyond scale alone. |
+| Capturing a screenshot needing native resolution | Consider `Robot.createMultiResolutionScreenCapture`, handling permissions and individual monitors. |
+| Creating icons legible across multiple scales | Use vector rendering or `MultiResolutionImage` with appropriately detailed variants. |
+| Finding the exact physical dimensions of a monitor | Do not infer from `getScaleX()` alone; obtain reliable physical DPI metrics from the external environment when genuinely required. |
 
-## 11. Các lỗi điển hình
+## 11. Typical Mistakes
 
-| Triệu chứng | Nguyên nhân và cách khắc phục |
+| Symptom | Cause and fix |
 | --- | --- |
-| Nút/viền được vẽ quá lớn ở 200% | Đã **nhân scale hai lần** trong `paintComponent`. Trả về vẽ logic trong context Java 2D mặc định. |
-| Ảnh icon mờ ở 150%/200% | Bitmap nguồn có quá ít pixel và bị nội suy khi phóng. Cung cấp vector hoặc `MultiResolutionImage` nhiều biến thể. |
-| Vùng chọn bằng chuột lệch | Trộn tọa độ `MouseEvent`, tọa độ màn hình hoặc pixel bitmap. Đổi về cùng hệ trước hit-test. |
-| `g2.getTransform()` không chỉ là scale | Có translation/rotation do component hoặc code vẽ. Xem toàn bộ matrix, tránh chỉ nhân `getScaleX/Y()`. |
-| `getDefaultTransform()` trả identity trên CI | Chạy headless, surface offscreen hoặc desktop không bật scale. Không giả định luôn có màn hình. |
-| PNG xuất ra 160×80 khi kỳ vọng 320×160 | Tạo `BufferedImage(160,80)`; OS scale không tự tăng kích thước pixel trong file. Cấp phát buffer lớn hơn. |
-| Screenshot chỉ có độ phân giải logic | Đang dùng `createScreenCapture`/biến thể cơ sở. Xem `createMultiResolutionScreenCapture` và các variant, nếu nền tảng hỗ trợ. |
-| Screenshot sai vùng monitor | Trộn không gian tọa độ AWT/Robot, cộng offset màn hình sai hoặc dùng `Robot` của device khác. Lấy đúng graphics device và rectangle tương ứng. |
-| Đường kẻ 1 đơn vị nhìn nhòe | Tại scale phân số, một đường có thể phủ nhiều pixel và cần anti-aliasing. Đánh giá hints, stroke và vị trí theo thiết kế; không ép mọi nét vào một pixel vật lý. |
-| Cửa sổ đẹp ở 100% nhưng lệch sau khi chuyển monitor | Đã cache scale hoặc kích thước buffer; kiểm tra lại graphics configuration và render lại tài nguyên phụ thuộc scale. |
+| Buttons/borders appear oversized at 200% | **Scaled twice** in `paintComponent`. Return to logical drawing inside the default Java 2D context. |
+| Icon images look blurry at 150%/200% | Source bitmap has too few pixels and gets interpolated when upscaled. Supply vector drawing or a multi-variant `MultiResolutionImage`. |
+| Mouse selection area is offset | Mixing `MouseEvent` coordinates, screen coordinates, or bitmap pixels. Convert to the same coordinate space before hit-testing. |
+| `g2.getTransform()` is not pure scaling | Contains translations or rotations from components or drawing code. Inspect the full matrix instead of only multiplying `getScaleX/Y()`. |
+| `getDefaultTransform()` returns identity in CI | Running headless, offscreen surfaces, or unscaled desktop. Do not assume a physical monitor is always attached. |
+| Exported PNG is 160×80 when 320×160 was expected | Created `BufferedImage(160,80)`; OS scaling does not automatically enlarge file pixel dimensions. Allocate a larger buffer. |
+| Screenshot only has logical resolution | Using `createScreenCapture` or the base variant. Check `createMultiResolutionScreenCapture` and its variants if the platform supports them. |
+| Screenshot captures the wrong monitor region | Mixing AWT/Robot coordinate spaces, misapplying monitor offsets, or using a `Robot` for another device. Use the matching graphics device and rectangle. |
+| A 1-unit line looks blurry | At fractional scales, a line can span multiple pixels and needs anti-aliasing. Tune hints, stroke, and positioning per design rather than forcing all strokes onto single physical pixels. |
+| Window looks fine at 100% but misaligned after switching monitors | Cached scale or buffer dimensions; re-read graphics configuration and re-render scale-dependent assets. |
 
-## 12. Checklist kiểm thử giao diện HiDPI
+## 12. HiDPI UI Testing Checklist
 
-1. Kiểm thử thật trên **100%, 125%, 150%, 200%** nếu các mức đó được nền tảng hỗ trợ; lưu ý OS/JDK có thể áp dụng giá trị khác với con số hiển thị trong Settings.
-2. Kiểm tra cỡ chữ, vùng nhấp, icon, stroke 1 unit, đường ranh giữa component, cuộn, text caret và menu.
-3. Kéo cửa sổ giữa hai monitor có scale khác nhau, kiểm tra layout và sự sắc nét của icon sau khi chuyển màn hình.
-4. Với thao tác vẽ riêng, log `GraphicsConfiguration.getDefaultTransform()` và `Graphics2D.getTransform()` tại đúng chỗ; xác nhận chưa nhân scale hai lần.
-5. Với screenshot/ảnh xuất, kiểm tra **kích thước `BufferedImage` thật** và số biến thể `MultiResolutionImage`; không phỏng đoán theo pixel hiển thị.
-6. Chạy unit test phần biến đổi tọa độ ở chế độ headless; với render/Robot, thêm integration test trên desktop và xử lý quyền màn hình.
-7. Nếu cần debug môi trường, kiểm tra tài liệu Java 2D Properties/JDK hiện hành; các cờ `sun.java2d.*` là chi tiết triển khai/tùy nền tảng, **không nên xem như API chuẩn để sửa mọi vấn đề HiDPI trong mã ứng dụng**.
+1. Test directly at **100%, 125%, 150%, 200%** where supported by the platform; note that OS/JDK may apply values differing from the label shown in Settings.
+2. Check font sizes, click targets, icons, 1-unit strokes, component borders, scrolling, text carets, and menus.
+3. Drag windows between two monitors with different scales, verifying layout and icon sharpness after moving displays.
+4. For custom painting, log `GraphicsConfiguration.getDefaultTransform()` and `Graphics2D.getTransform()` at the draw site; confirm scaling is not applied twice.
+5. For screenshots/exported images, inspect the **actual `BufferedImage` dimensions** and number of `MultiResolutionImage` variants; do not guess from on-screen pixel appearance.
+6. Run coordinate-transform unit tests in headless mode; for rendering and `Robot`, add desktop integration tests and handle screen permissions.
+7. If debugging environment behavior, check current Java 2D Properties/JDK documentation; `sun.java2d.*` flags are implementation/platform details and **should not be treated as standard APIs to fix general HiDPI bugs in application code**.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-1. **Một JPanel rộng 200 đơn vị logic trên màn hình scale 200% sẽ báo `getWidth()` bằng 400 chứ?**  
-   Không nhất thiết. `getWidth()` phản ánh kích thước của component trong hệ tọa độ Swing; vùng thiết bị có thể dùng khoảng 400 pixel, còn kích thước logic của component vẫn 200.
+1. **Will a JPanel 200 logical units wide report `getWidth()` as 400 on a 200% scaled display?**  
+   Not necessarily. `getWidth()` reflects the component's size in Swing's coordinate space; the device surface may use roughly 400 pixels, while the component's logical width remains 200.
 
-2. **Có nên lấy `getDefaultTransform().getScaleX()` rồi nhân tất cả `drawRect` của Swing?**  
-   Không. `Graphics2D` đang vẽ thường đã chứa transform HiDPI; tự nhân thêm dễ gây scale hai lần.
+2. **Should you take `getDefaultTransform().getScaleX()` and multiply all Swing `drawRect` calls by it?**  
+   No. The painting `Graphics2D` normally already contains the HiDPI transform; multiplying again easily causes double scaling.
 
-3. **`BufferedImage(100,50)` ở monitor 2× chứa bao nhiêu pixel dữ liệu?**  
-   Vẫn 100×50 pixel. Muốn xuất ảnh 2×, phải tạo buffer 200×100 và vẽ với scale tương ứng hoặc dùng nguồn ảnh độ phân giải cao.
+3. **How many pixel elements does `BufferedImage(100,50)` contain on a 2× monitor?**  
+   Still 100×50 pixels. To export a 2× image, allocate a 200×100 buffer and paint with the corresponding scale or use high-resolution source images.
 
-4. **Chuyển từ tọa độ logic sang pixel rồi ngược lại bằng API nào?**  
-   `AffineTransform.transform(point, null)` và `createInverse().transform(point, null)`, với transform đúng hệ tọa độ và có khả năng nghịch đảo.
+4. **Which API converts from logical coordinates to pixels and back?**  
+   `AffineTransform.transform(point, null)` and `createInverse().transform(point, null)`, given a transform for the right coordinate space that is invertible.
 
-5. **`Robot.createMultiResolutionScreenCapture` hữu ích khi nào?**  
-   Khi cần ảnh chụp có các biến thể theo độ phân giải người dùng yêu cầu và độ phân giải thiết bị ở màn hình HiDPI, thay vì mặc định một `BufferedImage`.
+5. **When is `Robot.createMultiResolutionScreenCapture` useful?**  
+   When you need a capture containing both user-requested resolution and device-resolution variants on HiDPI screens, instead of a single default `BufferedImage`.
 
-6. **Màn hình 200% có luôn đồng nghĩa ảnh của ứng dụng xuất ra file sẽ là 2× không?**  
-   Không. Ảnh trong file có pixel theo kích thước buffer/encoder mà ứng dụng tạo, độc lập với scale hiển thị hiện tại.
+6. **Does a 200% display always mean images exported to files by the application are 2×?**  
+   No. Image pixels in an exported file follow the buffer/encoder dimensions created by the application, independent of the current display scale.
 
-## 14. Tài liệu chính thức còn hiệu lực
+## 14. Current Official References
 
 - [`GraphicsConfiguration` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/GraphicsConfiguration.html): `getDefaultTransform()`, `getNormalizingTransform()`, `getBounds()`.
-- [`Graphics2D` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Graphics2D.html): user space → device space, `getTransform()`, `scale()` và cảnh báo khi dùng `setTransform()`.
-- [`AffineTransform` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/geom/AffineTransform.html): ma trận tọa độ, `transform()` và `createInverse()`.
-- [`Robot` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Robot.html): `createMultiResolutionScreenCapture()` (since 9), coordinate system và quyền chụp màn hình.
-- [`MultiResolutionImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/MultiResolutionImage.html): ảnh có nhiều biến thể độ phân giải.
-- [`BufferedImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/BufferedImage.html): ảnh raster và kích thước pixel thật.
-- [Java SE 26 — Troubleshooting Guide, Java 2D Properties](https://docs.oracle.com/en/java/javase/26/troubleshoot/java-2d-properties.html): hành vi scale có khác biệt giữa Windows, macOS, Linux và các tùy chọn triển khai.
+- [`Graphics2D` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Graphics2D.html): user space → device space, `getTransform()`, `scale()`, and warnings on `setTransform()`.
+- [`AffineTransform` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/geom/AffineTransform.html): coordinate matrix, `transform()`, and `createInverse()`.
+- [`Robot` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/Robot.html): `createMultiResolutionScreenCapture()` (since 9), coordinate system, and screen capture permissions.
+- [`MultiResolutionImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/MultiResolutionImage.html): images with multiple resolution variants.
+- [`BufferedImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/BufferedImage.html): raster images and true pixel dimensions.
+- [Java SE 26 — Troubleshooting Guide, Java 2D Properties](https://docs.oracle.com/en/java/javase/26/troubleshoot/java-2d-properties.html): scaling differences across Windows, macOS, Linux, and deployment options.

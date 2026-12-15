@@ -1,33 +1,33 @@
-# JAR không có module descriptor trên module path trong Java
+# JARs Without a Module Descriptor on the Module Path in Java
 
-Một JAR không chứa `module-info.class` nhưng được đặt trên **module path** sẽ được JPMS xem là một **automatic module** (mô-đun tự động). JVM và các công cụ Java tạo một module descriptor ngầm từ tên JAR hoặc thuộc tính `Automatic-Module-Name` trong manifest. Nhờ đó, một ứng dụng dùng named module có thể khai báo `requires` tới thư viện cũ mà chưa cần sửa chính JAR đó.
+A JAR that does not contain `module-info.class` but is placed on the **module path** is treated by JPMS as an **automatic module**. The JVM and Java tools synthesize an implicit module descriptor from the JAR name or the `Automatic-Module-Name` attribute in the manifest. As a result, an application using named modules can declare `requires` on a legacy library without modifying the JAR itself.
 
-Điểm cần phân biệt ngay từ đầu: cùng một JAR nếu đặt trên **classpath** thì thuộc unnamed module, không phải automatic module. Vị trí nạp JAR quyết định cách JPMS nhìn nhận nó.
+An important distinction to make from the start: the same JAR placed on the **classpath** belongs to the unnamed module, not an automatic module. Where the JAR is loaded from determines how JPMS views it.
 
-## 1. JAR không có descriptor được xử lý thế nào?
+## 1. How is a JAR without a descriptor handled?
 
-JPMS có thể gặp ba dạng thư viện:
+JPMS can encounter three kinds of libraries:
 
-| Dạng JAR | Vị trí | Cách Java nhìn nhận |
+| JAR Kind | Location | How Java Views It |
 |---|---|---|
-| Explicit modular JAR | Module path | Có module descriptor thật, thường là `module-info.class`. |
-| JAR không có descriptor | Module path | Automatic module, descriptor được suy ra khi tìm module. |
-| JAR không có descriptor | Classpath | Các lớp thuộc unnamed module của class loader; không có tên automatic module để dùng trong `requires`. |
+| Explicit modular JAR | Module path | Has a real module descriptor, usually `module-info.class`. |
+| JAR without a descriptor | Module path | Automatic module; the descriptor is derived when finding modules. |
+| JAR without a descriptor | Classpath | Classes belong to the class loader's unnamed module; no automatic module name to use in `requires`. |
 
-Automatic module là cơ chế chuyển tiếp giúp thư viện chưa được modularize tham gia module graph. JAR vẫn giữ nguyên nội dung bytecode cũ; module descriptor được suy ra khi công cụ Java tìm JAR trên module path.
+An automatic module is a transitional mechanism that allows unmodularized libraries to participate in the module graph. The JAR retains its existing bytecode content; the module descriptor is derived when Java tools discover the JAR on the module path.
 
-`Automatic-Module-Name` trong manifest chỉ cung cấp tên module ổn định. Thuộc tính này không phải `module-info.class` và không biến JAR thành explicit module.
+`Automatic-Module-Name` in the manifest only provides a stable module name. This attribute is not `module-info.class` and does not turn the JAR into an explicit module.
 
-## 2. Tên của automatic module
+## 2. Name of an automatic module
 
-JPMS xác định tên theo thứ tự ưu tiên:
+JPMS determines the name in priority order:
 
-1. Nếu manifest có thuộc tính `Automatic-Module-Name`, dùng giá trị đó làm tên module.
-2. Nếu không có thuộc tính này, suy ra tên từ tên file JAR.
+1. If the manifest has the `Automatic-Module-Name` attribute, use that value as the module name.
+2. If this attribute is absent, derive the name from the JAR file name.
 
-### Dùng `Automatic-Module-Name`
+### Using `Automatic-Module-Name`
 
-Ví dụ manifest của thư viện:
+Example library manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -35,44 +35,44 @@ Automatic-Module-Name: com.acme.legacy
 
 ```
 
-Với JAR tên `legacy-greeting-2.4.1.jar`, tên module vẫn là `com.acme.legacy`, không phụ thuộc tên file. Nhà phát hành thư viện nên đặt tên này ổn định giữa các phiên bản để ứng dụng không phải thay `requires` khi JAR được đổi tên hoặc nâng version.
+With a JAR named `legacy-greeting-2.4.1.jar`, the module name remains `com.acme.legacy`, independent of the file name. Library publishers should keep this name stable across releases so applications do not have to change `requires` when the JAR is renamed or upgraded.
 
-Thuộc tính cần có giá trị là tên module hợp lệ, dùng các thành phần Java identifier phân cách bằng dấu chấm. Tránh tên chung chung dễ trùng với thư viện khác.
+The attribute value must be a valid module name using Java identifier components separated by dots. Avoid generic names that can easily collide with other libraries.
 
-### Suy ra tên từ tên file
+### Deriving the name from the file name
 
-Nếu manifest không có `Automatic-Module-Name`, công cụ Java suy ra tên từ tên JAR. Quy tắc chính:
+If the manifest does not have `Automatic-Module-Name`, Java tools derive the name from the JAR file name. Main rules:
 
-- Bỏ phần mở rộng `.jar`.
-- Nhận diện hậu tố phiên bản ở cuối tên, tách phiên bản khỏi tên module.
-- Thay các ký tự không phải chữ hoặc số bằng dấu chấm.
-- Gộp nhiều dấu chấm liên tiếp thành một và bỏ dấu chấm ở đầu/cuối.
+- Remove the `.jar` extension.
+- Identify a trailing version suffix and separate the version from the module name.
+- Replace non-alphanumeric characters with dots.
+- Collapse consecutive dots into a single dot and strip leading/trailing dots.
 
-Ví dụ:
+Examples:
 
-| Tên JAR | Tên automatic module suy ra |
+| JAR Name | Derived Automatic Module Name |
 |---|---|
 | `legacy-greeting-2.4.1.jar` | `legacy.greeting` |
 | `http-client-5.3.jar` | `http.client` |
 | `acme-json.jar` | `acme.json` |
 
-Không nên dựa lâu dài vào tên suy ra từ file. Đổi cách đặt tên artifact có thể làm đổi module name, khiến directive `requires` không còn khớp. Với thư viện do mình phát hành, nên công bố `Automatic-Module-Name` ngay cả trước khi bổ sung descriptor thật.
+You should not rely long-term on a file-derived name. Changing artifact naming conventions can change the module name, causing `requires` directives to stop matching. For libraries you publish, declare `Automatic-Module-Name` even before adding a real descriptor.
 
-## 3. Đặc điểm của automatic module
+## 3. Characteristics of an automatic module
 
-Automatic module giúp thư viện cũ tham gia module graph mà không phải sửa mã nguồn. Tuy nhiên, descriptor ngầm có các đặc điểm rộng hơn một explicit module:
+An automatic module allows a legacy library to participate in the module graph without modifying source code. However, the derived descriptor has broader characteristics than an explicit module:
 
-- **Các package của JAR được export.** Module khác có readability phù hợp có thể truy cập kiểu `public` trong các package của automatic module. JAR không có `module-info.class` để giới hạn package nào được export.
-- **Automatic module có thể đọc các module khác trong module universe.** Điều này giúp thư viện cũ tiếp tục hoạt động khi dependency của nó được đặt trên module path, dù JAR cũ không khai báo từng `requires`.
-- **Consumer là named module vẫn cần `requires`.** Để import và sử dụng kiểu trong automatic module, module tiêu thụ phải khai báo tên automatic module trong `module-info.java`.
-- **Không có ranh giới API chi tiết.** JAR chưa khai báo `exports`, `opens`, `uses`, `provides` hoặc các dependency rõ ràng bằng module descriptor của chính nó.
-- **Không tự động trở thành root chỉ vì nằm trên module path.** Module phải được kéo vào module graph qua dependency hoặc được chọn làm root, ví dụ bằng `--add-modules ALL-MODULE-PATH`.
+- **The JAR's packages are exported.** Other modules with appropriate readability can access `public` types in the automatic module's packages. The JAR lacks `module-info.class` to restrict which packages are exported.
+- **An automatic module can read other modules in the module universe.** This allows legacy libraries to continue working when their dependencies are placed on the module path, even though the legacy JAR does not declare individual `requires`.
+- **Named module consumers still need `requires`.** To import and use types in an automatic module, the consuming module must declare the automatic module's name in `module-info.java`.
+- **No fine-grained API boundaries.** The JAR does not yet declare `exports`, `opens`, `uses`, `provides`, or explicit dependencies via its own module descriptor.
+- **Does not automatically become a root just by being on the module path.** The module must be pulled into the module graph via dependencies or explicitly selected as a root, for example with `--add-modules ALL-MODULE-PATH`.
 
-Việc export mọi package giúp tương thích, nhưng làm giảm encapsulation. Khi có thể sửa thư viện, explicit module với các directive cụ thể là lựa chọn tốt hơn cho thiết kế dài hạn.
+Exporting every package helps compatibility, but reduces encapsulation. When the library can be modified, an explicit module with specific directives is the better long-term design choice.
 
-## 4. Dùng automatic module từ một named module
+## 4. Using an automatic module from a named module
 
-Giả sử có JAR cũ cung cấp lớp:
+Suppose a legacy JAR provides the class:
 
 ```java
 package com.acme.legacy;
@@ -87,7 +87,7 @@ public final class LegacyGreeting {
 }
 ```
 
-Thư viện được biên dịch và đóng gói thành `legacy-greeting-2.4.1.jar`, không có `module-info.class`, nhưng manifest chứa:
+The library is compiled and packaged as `legacy-greeting-2.4.1.jar`, without `module-info.class`, but with a manifest containing:
 
 ```text
 Manifest-Version: 1.0
@@ -95,7 +95,7 @@ Automatic-Module-Name: com.acme.legacy
 
 ```
 
-Đặt JAR vào thư mục module path:
+Place the JAR into the module path directory:
 
 ```text
 workspace/
@@ -107,7 +107,7 @@ workspace/
         └── com/acme/app/Main.java
 ```
 
-Module ứng dụng khai báo dependency bằng tên automatic module:
+The application module declares its dependency using the automatic module name:
 
 **`src/com.acme.app/module-info.java`:**
 
@@ -131,16 +131,16 @@ public class Main {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and running
 
-Giả sử JAR nằm trong `mods/` và chạy các lệnh từ thư mục `workspace/`:
+Assuming the JAR is in `mods/` and commands are run from `workspace/`:
 
 ```shell
 javac --module-path mods --module-source-path src -d mods -m com.acme.app
 java --module-path mods -m com.acme.app/com.acme.app.Main
 ```
 
-Ở lệnh biên dịch, `--module-path mods` giúp compiler tìm automatic module trong JAR. `--module-source-path src` chỉ source của named module ứng dụng. `-m com.acme.app` chọn module cần biên dịch; đầu ra được đặt vào `mods/` cùng module path để lệnh chạy tìm thấy cả ứng dụng và thư viện.
+In the compile command, `--module-path mods` lets the compiler find the automatic module in the JAR. `--module-source-path src` points to the source of the named application module. `-m com.acme.app` selects the module to compile; output is placed in `mods/` alongside the module path so the run command finds both the application and the library.
 
 Stdout:
 
@@ -148,13 +148,13 @@ Stdout:
 Hello from a plain JAR, Ada!
 ```
 
-Ví dụ đã được kiểm tra trên JDK 24.0.2. JAR thư viện không có descriptor, `jar --describe-module` nhận diện nó là automatic module tên `com.acme.legacy`, và named consumer biên dịch/chạy thành công.
+This example was verified on JDK 24.0.2. The library JAR has no descriptor, `jar --describe-module` recognizes it as an automatic module named `com.acme.legacy`, and the named consumer compiles and runs successfully.
 
-## 5. Nếu không có `Automatic-Module-Name`
+## 5. Without `Automatic-Module-Name`
 
-Giả sử cùng thư viện được đóng gói thành `legacy-greeting-2.4.1.jar` nhưng không có thuộc tính tên module trong manifest. Tên suy ra là `legacy.greeting`.
+Suppose the same library is packaged as `legacy-greeting-2.4.1.jar` without the module name attribute in the manifest. The derived name is `legacy.greeting`.
 
-Module consumer khi đó phải khai báo:
+The consumer module must then declare:
 
 ```java
 module com.acme.app {
@@ -162,15 +162,15 @@ module com.acme.app {
 }
 ```
 
-Tên trong `requires` phải khớp kết quả suy ra. Không được tự lấy `artifactId`, tên package hoặc tên class làm module name nếu chúng khác kết quả của quy tắc suy ra.
+The name in `requires` must match the derived result. Do not assume `artifactId`, a package name, or a class name is the module name if it differs from the derivation rules.
 
-Để xem chính xác tên mà JDK nhận diện, chạy:
+To see the exact name recognized by the JDK, run:
 
 ```shell
 jar --describe-module --file mods/legacy-greeting-2.4.1.jar
 ```
 
-Với JAR không có descriptor và không có `Automatic-Module-Name`, output mẫu:
+For a JAR without a descriptor and without `Automatic-Module-Name`, sample output:
 
 ```text
 No module descriptor found. Derived automatic module.
@@ -180,101 +180,101 @@ requires java.base mandated
 contains com.acme.legacy
 ```
 
-Output này xác nhận tên module là `legacy.greeting`; phiên bản được nhận diện riêng từ hậu tố file.
+This output confirms the module name is `legacy.greeting`; the version is parsed separately from the file suffix.
 
-## 6. Automatic module khác unnamed module
+## 6. Automatic module vs. unnamed module
 
-Đây là nhầm lẫn thường gặp khi chuyển ứng dụng từ classpath sang module path:
+This is a common point of confusion when moving applications from the classpath to the module path:
 
-| Nội dung | JAR trên classpath | JAR trên module path |
+| Aspect | JAR on the classpath | JAR on the module path |
 |---|---|---|
-| Module chứa lớp | Unnamed module | Automatic module nếu không có descriptor. |
-| Tên module | Không có tên module tường minh; `Module.getName()` trả `null`. | Có tên suy ra hoặc từ `Automatic-Module-Name`. |
-| Dùng `requires` | Named module không thể khai báo `requires` tới unnamed module. | Named module có thể khai báo `requires <automatic-module-name>`. |
-| Encapsulation | Không có ranh giới package theo explicit module descriptor. | Các package của automatic module được export rộng rãi. |
+| Module containing classes | Unnamed module | Automatic module if without a descriptor. |
+| Module name | No explicit module name; `Module.getName()` returns `null`. | Derived name or from `Automatic-Module-Name`. |
+| Using `requires` | A named module cannot declare `requires` on an unnamed module. | A named module can declare `requires <automatic-module-name>`. |
+| Encapsulation | No package boundaries per an explicit module descriptor. | Packages of an automatic module are broadly exported. |
 
-Ví dụ, nếu JAR chỉ được thêm vào classpath, directive `requires com.acme.legacy;` không thể dùng để truy cập nó. Để named module sử dụng dependency qua module graph, JAR phải được đặt trên module path và có thể tìm thấy như một module.
+For example, if the JAR is only added to the classpath, the directive `requires com.acme.legacy;` cannot be used to access it. For a named module to consume the dependency via the module graph, the JAR must be placed on the module path and discoverable as a module.
 
-Không nên đặt cùng một thư viện đồng thời trên classpath và module path trong một ứng dụng nếu không có lý do rõ ràng. Việc nạp cùng lớp qua các module/class loader khác nhau có thể gây nhầm lẫn về kiểu, identity và cấu hình runtime.
+Do not place the same library on both the classpath and the module path simultaneously in an application without a clear reason. Loading the same classes across different modules/class loaders can cause type, identity, and runtime configuration confusion.
 
-## 7. Khi nào automatic module được đưa vào module graph?
+## 7. When is an automatic module added to the module graph?
 
-Việc JAR có mặt trên module path chỉ làm module trở nên observable; điều đó không đồng nghĩa module luôn được resolve vào graph.
+Having a JAR on the module path only makes the module observable; that does not mean the module is always resolved into the graph.
 
-Automatic module được resolve khi:
+An automatic module is resolved when:
 
-- Một named module đã resolve khai báo `requires` tới nó.
-- Nó được chọn làm root bằng `--add-modules`.
-- Nó được đưa vào qua một cơ chế phân giải module phù hợp khác trong lần khởi chạy.
+- An already-resolved named module declares `requires` on it.
+- It is selected as a root with `--add-modules`.
+- It is pulled in via another applicable module resolution mechanism at launch.
 
-Nếu ứng dụng cần nạp các plugin automatic module không được nhắc trực tiếp trong `requires`, có thể thêm toàn bộ module trên module path làm root:
+If an application needs to load automatic module plugins not directly mentioned in `requires`, you can add all modules on the module path as roots:
 
 ```shell
 java --module-path mods --add-modules ALL-MODULE-PATH -m com.acme.app/com.acme.app.Main
 ```
 
-`ALL-MODULE-PATH` có thể đưa nhiều module không cần thiết vào graph. Khi biết tên module plugin, ưu tiên `--add-modules com.acme.plugin.one,com.acme.plugin.two` để kiểm soát root rõ ràng.
+`ALL-MODULE-PATH` may pull many unnecessary modules into the graph. When plugin module names are known, prefer `--add-modules com.acme.plugin.one,com.acme.plugin.two` to control roots explicitly.
 
-`--add-modules` chỉ yêu cầu resolve module. Nó không tự tạo một directive `requires` trong source và không thay thế readability cần thiết để mã ứng dụng import kiểu từ module đó.
+`--add-modules` only requests module resolution. It does not synthesize a `requires` directive in source code and does not replace the readability needed for application code to import types from that module.
 
-## 8. Hạn chế và lỗi thường gặp
+## 8. Limitations and common errors
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| `module not found` khi biên dịch. | JAR không nằm trên module path, đường dẫn sai hoặc tên trong `requires` không khớp. | Kiểm tra `--module-path` và dùng `jar --describe-module` để xác định module name. |
-| `package ... is not visible`. | Named consumer chưa có readability tới automatic module. | Thêm `requires` với đúng module name vào `module-info.java`. |
-| Đổi version JAR làm lỗi `requires`. | Tên module suy ra phụ thuộc vào tên file. | Công bố `Automatic-Module-Name` ổn định hoặc chuyển sang explicit descriptor. |
-| Hai JAR có cùng module name. | Manifest hoặc tên file tạo ra tên automatic module trùng nhau. | Đổi module name để duy nhất; kiểm tra tất cả JAR trên module path. |
-| Split package hoặc lỗi phân giải module. | Cùng package xuất hiện trong nhiều named/automatic modules. | Tổ chức lại package để mỗi package thuộc một module rõ ràng. |
-| Package nội bộ bị truy cập rộng. | Automatic module export tất cả package. | Tạo explicit module descriptor và chỉ export API cần thiết. |
-| Module không xuất hiện trong runtime graph. | JAR chỉ observable nhưng chưa được resolve. | Dùng `requires` hoặc `--add-modules` phù hợp. |
-| Không tạo được custom runtime image với JAR automatic. | `jlink` yêu cầu các module có descriptor tường minh. | Chuyển dependency thành explicit module trước khi đưa vào runtime image. |
+| `module not found` during compilation. | JAR is not on the module path, path is wrong, or the name in `requires` does not match. | Check `--module-path` and use `jar --describe-module` to determine the module name. |
+| `package ... is not visible`. | Named consumer lacks readability to the automatic module. | Add `requires` with the exact module name in `module-info.java`. |
+| Changing JAR version breaks `requires`. | Derived module name depends on the file name. | Publish a stable `Automatic-Module-Name` or move to an explicit descriptor. |
+| Two JARs have the same module name. | Manifest or file names produce colliding automatic module names. | Change module names to be unique; inspect all JARs on the module path. |
+| Split package or module resolution error. | Same package appears in multiple named/automatic modules. | Reorganize packages so each package belongs clearly to one module. |
+| Internal packages broadly accessible. | Automatic modules export all packages. | Create an explicit module descriptor and export only required APIs. |
+| Module missing from runtime graph. | JAR is only observable and has not been resolved. | Use `requires` or `--add-modules` as appropriate. |
+| Cannot create custom runtime image with automatic JARs. | `jlink` requires modules with explicit descriptors. | Convert dependencies into explicit modules before including them in a runtime image. |
 
-Automatic module là cầu nối migration, không phải cơ chế encapsulation hoàn chỉnh. Không nên dựa vào việc mọi package đều được export như một cam kết API lâu dài.
+Automatic modules are a migration bridge, not a complete encapsulation mechanism. Do not rely on all packages being exported as a long-term API contract.
 
-## 9. Kiểm tra JAR và lập kế hoạch chuyển đổi
+## 9. Inspecting JARs and planning migration
 
-### Kiểm tra module name và descriptor
+### Inspecting module name and descriptor
 
 ```shell
 jar --describe-module --file mods/legacy-greeting-2.4.1.jar
 ```
 
-Lệnh này cho biết JAR có descriptor thật hay là automatic module, tên module, phiên bản và các package mà công cụ nhận diện.
+This command tells you whether the JAR has a real descriptor or is an automatic module, along with the module name, version, and detected packages.
 
-### Kiểm tra dependency và gợi ý descriptor
+### Analyzing dependencies and generating a descriptor draft
 
-`jdeps` có thể phân tích dependency và hỗ trợ tạo module descriptor mẫu:
+`jdeps` can analyze dependencies and help generate a template module descriptor:
 
 ```shell
 jdeps --print-module-deps --module-path mods legacy-greeting-2.4.1.jar
 jdeps --generate-module-info generated-modules legacy-greeting-2.4.1.jar
 ```
 
-Kết quả của `jdeps` là đầu vào để phân tích, không phải cam kết rằng descriptor được tạo có thể dùng ngay. Cần kiểm tra package export, dependency, service `uses`/`provides`, reflection và các API nội bộ trước khi đóng gói lại JAR.
+Output from `jdeps` is input for analysis, not a guarantee that the generated descriptor can be used verbatim. Review exported packages, dependencies, `uses`/`provides` services, reflection, and internal APIs before repackaging the JAR.
 
-### Lộ trình chuyển từ automatic sang explicit module
+### Roadmap for migrating from automatic to explicit module
 
-1. Xác định module name ổn định bằng `Automatic-Module-Name`.
-2. Phân tích package và dependency bằng `jar --describe-module` và `jdeps`.
-3. Tạo `module-info.java` với các `requires`, `exports`, `opens`, `uses` và `provides` cần thiết.
-4. Giữ module name trùng với `Automatic-Module-Name` đã công bố để consumer không phải đổi `requires`.
-5. Biên dịch và chạy thử trên module path; kiểm tra cả API công khai lẫn framework cần reflection.
-6. Khi descriptor đã hoàn chỉnh, phát hành explicit modular JAR và kiểm tra các consumer thực tế.
+1. Establish a stable module name with `Automatic-Module-Name`.
+2. Analyze packages and dependencies with `jar --describe-module` and `jdeps`.
+3. Create `module-info.java` with the necessary `requires`, `exports`, `opens`, `uses`, and `provides`.
+4. Keep the module name identical to the published `Automatic-Module-Name` so consumers do not have to change `requires`.
+5. Compile and test on the module path; verify both public APIs and frameworks requiring reflection.
+6. Once the descriptor is complete, publish the explicit modular JAR and test real consumers.
 
-## 10. Checklist khi dùng JAR không có descriptor
+## 10. Checklist when using JARs without a descriptor
 
-- Xác định JAR đang nằm trên classpath hay module path.
-- Nếu nằm trên module path và không có descriptor, xác định đúng automatic module name.
-- Ưu tiên `Automatic-Module-Name` ổn định; không phụ thuộc tên file nếu có thể kiểm soát manifest.
-- Dùng `jar --describe-module` để xác minh tên mà JDK thực sự nhận diện.
-- Khai báo `requires` đúng tên automatic module trong named consumer.
-- Đảm bảo JAR và các dependency cần thiết có trên module path.
-- Kiểm tra xung đột module name, split package và các package được export rộng.
-- Dùng `--add-modules` chỉ khi cần thêm automatic module làm root ngoài dependency graph.
-- Nếu cần `jlink` hoặc encapsulation rõ ràng, lập kế hoạch chuyển JAR thành explicit module.
+- Determine whether the JAR is on the classpath or the module path.
+- If it is on the module path without a descriptor, determine the exact automatic module name.
+- Prefer a stable `Automatic-Module-Name`; do not rely on the file name if you control the manifest.
+- Use `jar --describe-module` to verify the name actually recognized by the JDK.
+- Declare `requires` with the exact automatic module name in named consumers.
+- Ensure the JAR and its required dependencies are on the module path.
+- Check for module name collisions, split packages, and broadly exported packages.
+- Use `--add-modules` only when an automatic module must be added as a root outside the dependency graph.
+- If `jlink` or strict encapsulation is needed, plan to convert the JAR into an explicit module.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Platform Module System — ModuleFinder API (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/ModuleFinder.html)
 - [Java Platform Module System — ModuleDescriptor API (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/ModuleDescriptor.html)

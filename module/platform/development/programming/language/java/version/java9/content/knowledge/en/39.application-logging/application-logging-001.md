@@ -1,57 +1,57 @@
-# Lấy bộ ghi qua System.getLogger trong Java
+# Obtaining a Logger via System.getLogger in Java
 
-Java 9 giới thiệu API logging chuẩn trong module java.base: System.getLogger(String) trả về một System.Logger để ghi log qua backend mà runtime hoặc ứng dụng lựa chọn. API này tạo một điểm gọi thống nhất cho thư viện và mã nền tảng, đồng thời cho phép ứng dụng định tuyến log sang hệ thống logging phù hợp.
+Java 9 introduced a standard logging API in the `java.base` module: `System.getLogger(String)` returns a `System.Logger` to log messages through a backend chosen by the runtime or application. This API provides a unified call site for libraries and platform code while allowing the application to route logs to an appropriate logging system.
 
-Điểm cần nhớ là System.getLogger là factory lấy logger, còn System.Logger là interface dùng để kiểm tra mức và ghi thông điệp. Logger nhận được không phải lúc nào cũng là một java.util.logging.Logger; nó là facade do System.LoggerFinder cung cấp.
+The key point to remember is that `System.getLogger` is the factory for obtaining a logger, whereas `System.Logger` is the interface used to check levels and log messages. The returned logger is not always a `java.util.logging.Logger`; it is a facade provided by `System.LoggerFinder`.
 
-## 1. System.getLogger và System.Logger
+## 1. System.getLogger and System.Logger
 
-Lấy logger theo tên:
+Obtain a logger by name:
 
 ~~~java
 private static final System.Logger LOG =
     System.getLogger(OrderService.class.getName());
 ~~~
 
-Hoặc dùng tên package/class rõ ràng:
+Or use an explicit package/class name:
 
 ~~~java
 System.Logger logger = System.getLogger("com.example.orders");
 ~~~
 
-Tên logger thường dựa trên tên class hoặc package để tạo namespace phân cấp dễ cấu hình. API không bắt buộc một quy tắc tên cụ thể; quan trọng là giữ tên ổn định và có ý nghĩa.
+Logger names are usually based on the class or package name to create a hierarchical namespace that is easy to configure. The API does not mandate a specific naming convention; what matters is keeping names stable and meaningful.
 
-System.getLogger(name) trả về logger cho caller hiện tại. Runtime truyền cả tên logger và module của caller tới System.LoggerFinder, vì vậy provider có thể định tuyến hoặc áp dụng chính sách theo module.
+`System.getLogger(name)` returns a logger for the current caller. The runtime passes both the logger name and the caller's module to `System.LoggerFinder`, so the provider can route or apply policies per module.
 
-Các thao tác thường dùng:
+Common operations:
 
-- getName() trả về tên logger.
-- isLoggable(level) kiểm tra mức hiện tại có được ghi hay không.
-- log(level, message) ghi một thông điệp.
-- log(level, format, params...) ghi thông điệp có tham số.
-- log(level, message, throwable) gắn exception với log record.
-- log(level, supplier) tạo thông điệp theo kiểu lazy.
-- log(level, bundle, message, throwable) và overload tương ứng hỗ trợ localization.
+- `getName()` returns the logger name.
+- `isLoggable(level)` checks whether the current level is loggable.
+- `log(level, message)` logs a message.
+- `log(level, format, params...)` logs a parameterized message.
+- `log(level, message, throwable)` attaches an exception to the log record.
+- `log(level, supplier)` lazily constructs a message.
+- `log(level, bundle, message, throwable)` and its corresponding overload support localization.
 
-Khác với java.util.logging.Logger, System.Logger không có các phương thức tiện ích riêng như info(), warning() hay severe(). Mọi thao tác dùng log() cùng một giá trị System.Logger.Level.
+Unlike `java.util.logging.Logger`, `System.Logger` does not have separate convenience methods such as `info()`, `warning()`, or `severe()`. All operations use `log()` with a `System.Logger.Level` value.
 
-## 2. Các mức log hiện hành
+## 2. Current Log Levels
 
-System.Logger.Level có bảy giá trị theo thứ tự severity tăng dần:
+`System.Logger.Level` has seven values in ascending order of severity:
 
-| Level | Mục đích thường dùng |
+| Level | Common purpose |
 |---|---|
-| ALL | Marker bật mọi mức |
-| TRACE | Thông tin chẩn đoán rất chi tiết |
-| DEBUG | Chi tiết phục vụ gỡ lỗi |
-| INFO | Sự kiện vận hành bình thường |
-| WARNING | Tình huống bất thường cần chú ý nhưng chưa nhất thiết thất bại |
-| ERROR | Lỗi cần được xử lý hoặc điều tra |
-| OFF | Marker tắt mọi mức |
+| ALL | Marker enabling all levels |
+| TRACE | Very detailed diagnostic information |
+| DEBUG | Details for debugging |
+| INFO | Normal operational events |
+| WARNING | Unusual situations requiring attention, though not necessarily failures |
+| ERROR | Errors that need handling or investigation |
+| OFF | Marker disabling all levels |
 
-ALL và OFF là marker ở hai đầu dải severity. Khi dùng logger, chọn mức theo ý nghĩa vận hành của sự kiện, không theo độ dài hoặc mức độ quan trọng chủ quan của câu chữ.
+`ALL` and `OFF` are markers at the two ends of the severity range. When using a logger, choose the level according to the operational meaning of the event, not the length or subjective importance of the wording.
 
-Khi backend mặc định là java.util.logging, System.Logger.Level được ánh xạ theo severity như sau:
+When the default backend is `java.util.logging`, `System.Logger.Level` is mapped by severity as follows:
 
 | System.Logger.Level | java.util.logging.Level |
 |---|---|
@@ -63,11 +63,11 @@ Khi backend mặc định là java.util.logging, System.Logger.Level được á
 | ERROR | SEVERE |
 | OFF | OFF |
 
-Bảng này mô tả mapping của LoggerFinder mặc định dùng JUL. Một LoggerFinder tùy chỉnh có thể ánh xạ các mức theo backend của chính nó.
+This table describes the mapping of the default `LoggerFinder` using JUL. A custom `LoggerFinder` can map levels according to its own backend.
 
-## 3. Ghi thông điệp cơ bản
+## 3. Logging Basic Messages
 
-Ví dụ:
+Example:
 
 ~~~java
 System.Logger logger = System.getLogger("com.example.orders");
@@ -76,7 +76,7 @@ logger.log(System.Logger.Level.INFO, "service started");
 logger.log(System.Logger.Level.WARNING, "retrying request");
 ~~~
 
-Ghi exception cùng thông điệp:
+Logging an exception together with a message:
 
 ~~~java
 try {
@@ -91,9 +91,9 @@ try {
 }
 ~~~
 
-Overload nhận Throwable lưu exception cùng log record để backend có thể hiển thị stack trace hoặc thông tin lỗi theo formatter. Không ghép ex.getMessage() vào chuỗi rồi bỏ mất chính đối tượng exception nếu cần điều tra stack trace.
+The overload taking a `Throwable` stores the exception with the log record so the backend can display the stack trace or error details according to its formatter. Do not concatenate `ex.getMessage()` into the string and discard the exception object itself if stack trace investigation is needed.
 
-### Thông điệp có tham số
+### Parameterized Messages
 
 ~~~java
 logger.log(
@@ -104,13 +104,13 @@ logger.log(
 );
 ~~~
 
-Chuỗi format dùng quy tắc MessageFormat, ví dụ {0} và {1}. Nó không dùng cú pháp printf như %s hoặc %d.
+The format string uses `MessageFormat` rules, such as `{0}` and `{1}`. It does not use `printf` syntax such as `%s` or `%d`.
 
-Nếu đã có chuỗi hoàn chỉnh thì dùng overload nhận String. Nếu cần đưa nhiều giá trị vào thông điệp, overload có tham số giúp backend thực hiện formatting phù hợp.
+If you already have a complete string, use the overload accepting `String`. If multiple values need to be inserted into the message, the parameterized overload lets the backend perform appropriate formatting.
 
-## 4. Dùng Supplier để tạo log theo kiểu lazy
+## 4. Using Supplier for Lazy Log Construction
 
-Một số thông điệp cần thu thập dữ liệu hoặc thực hiện phép tính tốn kém. Nếu nối chuỗi trước khi gọi logger, chi phí đó vẫn phát sinh kể cả khi mức log đang bị tắt:
+Some messages require gathering data or performing expensive computations. If strings are concatenated before calling the logger, that cost is still incurred even when the log level is disabled:
 
 ~~~java
 logger.log(
@@ -119,7 +119,7 @@ logger.log(
 );
 ~~~
 
-Dùng Supplier<String> để chỉ tạo nội dung khi mức log được bật:
+Use `Supplier<String>` to construct the content only when the log level is enabled:
 
 ~~~java
 logger.log(
@@ -128,9 +128,9 @@ logger.log(
 );
 ~~~
 
-Theo hợp đồng API, supplier chỉ được gọi khi logger hiện đang bật mức tương ứng. Nếu mức DEBUG bị tắt, hàm buildExpensiveDiagnosticSnapshot() không chạy.
+By API contract, the supplier is invoked only when the corresponding level is currently enabled on the logger. If `DEBUG` is disabled, `buildExpensiveDiagnosticSnapshot()` does not run.
 
-Có thể kiểm tra trước khi thực hiện nhiều phép tính độc lập:
+You can check beforehand when multiple independent computations are needed:
 
 ~~~java
 if (logger.isLoggable(System.Logger.Level.DEBUG)) {
@@ -141,11 +141,11 @@ if (logger.isLoggable(System.Logger.Level.DEBUG)) {
 }
 ~~~
 
-Nếu chỉ tạo một chuỗi, overload Supplier thường gọn hơn. Tránh gọi isLoggable() rồi mới gọi một overload không cần thiết; supplier đã hỗ trợ lazy evaluation.
+If only constructing a single string, the `Supplier` overload is usually more concise. Avoid calling `isLoggable()` and then calling an unnecessary overload; the supplier already supports lazy evaluation.
 
-## 5. Localization với ResourceBundle
+## 5. Localization with ResourceBundle
 
-Có thể lấy một logger gắn với ResourceBundle:
+You can obtain a logger associated with a `ResourceBundle`:
 
 ~~~java
 ResourceBundle bundle =
@@ -160,9 +160,9 @@ logger.log(
 );
 ~~~
 
-Nếu bundle có key order.accepted, logger localizable có thể chuyển key thành thông điệp theo locale phù hợp.
+If the bundle contains the key `order.accepted`, the localizable logger can resolve the key to a message in the appropriate locale.
 
-Cũng có thể truyền bundle trực tiếp vào overload log:
+You can also pass the bundle directly to the `log` overload:
 
 ~~~java
 logger.log(
@@ -173,38 +173,38 @@ logger.log(
 );
 ~~~
 
-Các overload nhận ResourceBundle cho phép backend xử lý localization. Theo hành vi mặc định của wrapper localizable, chuỗi do Supplier<String> tạo ra được xem là thông điệp đã hoàn chỉnh và không tự động được dịch như một key trong bundle.
+The overloads taking `ResourceBundle` allow the backend to handle localization. Under the default behavior of the localizable wrapper, a string produced by `Supplier<String>` is treated as an already-complete message and is not automatically translated as a bundle key.
 
-Overload System.getLogger(name, bundle) có thể kích hoạt việc nạp và khởi tạo LoggerFinder ngay. Tài liệu API khuyến nghị dùng overload này sau khi runtime đã khởi tạo đầy đủ. Với mã hệ thống cần ghi log rất sớm, có thể lấy logger bằng System.getLogger(name) rồi dùng overload log nhận bundle.
+The `System.getLogger(name, bundle)` overload may trigger immediate loading and initialization of `LoggerFinder`. The API documentation recommends using this overload after the runtime has fully initialized. For system code that needs to log very early, you can obtain the logger with `System.getLogger(name)` and then use the `log` overloads that accept a bundle.
 
-## 6. LoggerFinder và backend logging
+## 6. LoggerFinder and Logging Backends
 
-System.LoggerFinder là service chịu trách nhiệm tạo logger và định tuyến thông điệp tới backend. Một runtime duy trì một LoggerFinder cấp hệ thống.
+`System.LoggerFinder` is the service responsible for creating loggers and routing messages to a backend. A runtime maintains one system-wide `LoggerFinder`.
 
-Quá trình lựa chọn:
+The selection process:
 
-1. Runtime tìm provider System.LoggerFinder bằng ServiceLoader với system class loader.
-2. Nếu tìm thấy provider tùy chỉnh, provider đó được dùng.
-3. Nếu không tìm thấy, runtime dùng LoggerFinder mặc định.
+1. The runtime searches for a `System.LoggerFinder` provider using `ServiceLoader` with the system class loader.
+2. If a custom provider is found, that provider is used.
+3. If none is found, the runtime uses the default `LoggerFinder`.
 
-LoggerFinder mặc định có hành vi:
+Behavior of the default `LoggerFinder`:
 
-- Nếu module java.logging hiện diện, backend là java.util.logging (JUL); thông điệp được chuyển tới java.util.logging.Logger.
-- Nếu module java.logging không hiện diện, runtime dùng simple logger ghi các thông điệp từ INFO trở lên ra System.err.
+- If the `java.logging` module is present, the backend is `java.util.logging` (JUL); messages are forwarded to `java.util.logging.Logger`.
+- If the `java.logging` module is not present, the runtime uses a simple logger that writes messages of level `INFO` and above to `System.err`.
 
-Do đó, không nên giả định log luôn xuất hiện trên console, stdout hay một file cụ thể. Đích đến và format phụ thuộc backend và cấu hình của nó.
+Therefore, do not assume logs always appear on the console, `stdout`, or a specific file. Destination and format depend on the backend and its configuration.
 
-### Cấu hình ở backend
+### Configuring at the Backend
 
-Logger lấy qua System.getLogger() không cung cấp API để ứng dụng gọi setLevel() hoặc thêm handler trực tiếp. Việc cấu hình thuộc trách nhiệm của backend.
+A logger obtained via `System.getLogger()` does not expose APIs for the application to call `setLevel()` or add handlers directly. Configuration is the responsibility of the backend.
 
-Nếu runtime dùng JUL, cấu hình thông qua API hoặc cấu hình của java.util.logging. Nếu ứng dụng dùng một logging framework bên ngoài, ứng dụng có thể cung cấp LoggerFinder tương thích để định tuyến System.Logger tới framework đó.
+If the runtime uses JUL, configure it through the `java.util.logging` API or configuration. If the application uses an external logging framework, it can provide a compatible `LoggerFinder` to route `System.Logger` to that framework.
 
-Thư viện chỉ cần ghi log nên tránh tự cấu hình backend. Nếu thư viện thay đổi cấu hình toàn cục, nó có thể ảnh hưởng tới các thành phần khác trong cùng tiến trình.
+Libraries that only need to log should avoid configuring the backend themselves. If a library alters global configuration, it can affect other components in the same process.
 
-### Cung cấp LoggerFinder tùy chỉnh
+### Providing a Custom LoggerFinder
 
-Một ứng dụng/module có thể khai báo service provider trong module-info.java:
+An application or module can declare a service provider in `module-info.java`:
 
 ~~~java
 module com.example.logging.provider {
@@ -213,20 +213,20 @@ module com.example.logging.provider {
 }
 ~~~
 
-CustomLoggerFinder kế thừa System.LoggerFinder, có constructor không tham số và triển khai:
+`CustomLoggerFinder` extends `System.LoggerFinder`, has a no-arg constructor, and implements:
 
 ~~~java
 @Override
 public System.Logger getLogger(String name, Module module) {
-    // Trả về System.Logger adapter tới backend của ứng dụng.
+    // Return a System.Logger adapter to the application's backend.
 }
 ~~~
 
-Đây là điểm tích hợp cấp runtime. Ứng dụng thông thường chỉ cần dùng System.getLogger(); không cần tự triển khai LoggerFinder nếu backend đã cung cấp adapter phù hợp.
+This is a runtime-level integration point. Ordinary applications only need to use `System.getLogger()`; there is no need to implement `LoggerFinder` manually if the backend already provides a suitable adapter.
 
-## 7. Ví dụ Java chạy được
+## 7. Runnable Java Example
 
-Ví dụ sử dụng System.getLogger() để ghi INFO, WARNING và một thông điệp DEBUG lazy. Nó cấu hình JUL chỉ để kết quả minh họa có format cố định; logger trong mã ứng dụng vẫn được lấy qua System.getLogger().
+This example uses `System.getLogger()` to log `INFO`, `WARNING`, and a lazy `DEBUG` message. It configures JUL solely so the demonstration output has a fixed format; the logger in application code is still obtained via `System.getLogger()`.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -273,20 +273,20 @@ public class SystemGetLoggerExample {
 }
 ~~~
 
-Lưu trong SystemGetLoggerExample.java, biên dịch và chạy với Java 17 trở lên:
+Save as `SystemGetLoggerExample.java`, compile, and run with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all SystemGetLoggerExample.java
 java SystemGetLoggerExample
 ~~~
 
-Trong runtime mặc định có module java.logging, kết quả stdout chính xác:
+In a default runtime with the `java.logging` module, exact `stdout` output:
 
 ~~~text
 debug supplier invoked=false
 ~~~
 
-Kết quả stderr chính xác:
+Exact `stderr` output:
 
 ~~~text
 service started
@@ -294,47 +294,47 @@ order 42 accepted
 retrying operation
 ~~~
 
-DEBUG bị tắt bởi cấu hình mức INFO của backend, nên supplier không được gọi. Ví dụ cấu hình ConsoleHandler để format log tối giản; cấu hình này chỉ phục vụ minh họa và không phải yêu cầu bắt buộc khi dùng System.Logger.
+`DEBUG` is disabled by the backend's `INFO` level configuration, so the supplier is not invoked. The example configures `ConsoleHandler` for minimal log formatting; this configuration is for demonstration only and is not required when using `System.Logger`.
 
-## 8. Chọn tên logger và tổ chức log
+## 8. Choosing Logger Names and Organizing Logs
 
-Một logger theo class thường được khai báo một lần:
+A per-class logger is typically declared once:
 
 ~~~java
 private static final System.Logger LOG =
     System.getLogger(OrderService.class.getName());
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Tên ổn định, có thể lọc theo package hoặc class.
-- Dễ nhận diện thành phần phát ra thông điệp.
-- Không tạo một tên logger mới cho từng request hoặc từng object.
-- Có thể tái sử dụng logger trong mọi method của class.
+- Stable names that can be filtered by package or class.
+- Easy identification of the component emitting the message.
+- Avoids creating a new logger name per request or per object.
+- Allows reusing the logger across all methods in the class.
 
-Thông điệp log nên cung cấp ngữ cảnh hữu ích: thao tác nào thất bại, đối tượng nghiệp vụ nào liên quan, request hoặc correlation ID nào cần tra cứu. Không ghi mật khẩu, token, khóa bí mật hoặc dữ liệu cá nhân nhạy cảm.
+Log messages should provide useful context: which operation failed, which business entity is involved, and which request or correlation ID to look up. Do not log passwords, tokens, secret keys, or sensitive personal data.
 
-Không ghi cùng một exception nhiều lần ở mọi tầng nếu không bổ sung thông tin mới. Chọn tầng có đủ ngữ cảnh để ghi lỗi, rồi truyền exception lên hoặc xử lý theo hợp đồng của tầng đó.
+Do not log the same exception multiple times at every layer without adding new information. Choose the layer with sufficient context to log the error, then propagate or handle the exception according to that layer's contract.
 
-## 9. Các lỗi thường gặp
+## 9. Common Pitfalls
 
-- **Nhầm System.Logger với java.util.logging.Logger:** System.getLogger() trả về facade System.Logger; không gọi các phương thức cấu hình JUL trên đối tượng này.
-- **Giả định backend luôn là JUL:** LoggerFinder tùy chỉnh có thể định tuyến sang backend khác.
-- **Giả định log luôn ra stdout:** simple logger mặc định dùng System.err; backend khác có thể ghi vào file hoặc nơi khác.
-- **Dùng %s trong format:** overload có tham số dùng quy tắc MessageFormat, ví dụ {0}.
-- **Tạo chuỗi đắt tiền trước khi gọi log:** dùng Supplier để tránh tính toán khi level bị tắt.
-- **Ghi exception chỉ bằng getMessage():** dùng overload nhận Throwable nếu cần stack trace.
-- **Cấu hình logger từ thư viện:** cấu hình backend thuộc ứng dụng hoặc runtime; thư viện nên chỉ phát thông điệp.
-- **Dùng tên logger thay đổi theo request:** tên package/class ổn định giúp lọc và cấu hình dễ hơn.
-- **Giả định Supplier luôn được gọi:** supplier không được gọi khi level tương ứng không bật.
-- **Dùng logger localizable cho chuỗi Supplier như message key:** supplier mặc định được xem là tạo ra chuỗi hoàn chỉnh, không phải key cần localization.
-- **Gọi overload getLogger có ResourceBundle trong giai đoạn runtime khởi tạo sớm:** overload này có thể nạp LoggerFinder ngay; cân nhắc lấy logger cơ bản rồi truyền bundle khi log.
-- **Cố dùng System.Logger để cấu hình handler hoặc level:** cấu hình phải thực hiện qua API của backend.
+- **Confusing System.Logger with java.util.logging.Logger:** `System.getLogger()` returns a `System.Logger` facade; do not call JUL configuration methods on this object.
+- **Assuming the backend is always JUL:** A custom `LoggerFinder` can route to another backend.
+- **Assuming logs always go to stdout:** The default simple logger uses `System.err`; other backends may write to files or elsewhere.
+- **Using %s in format strings:** Parameterized overloads use `MessageFormat` rules, such as `{0}`.
+- **Constructing expensive strings before calling log:** Use `Supplier` to avoid computation when the level is disabled.
+- **Logging exceptions using only getMessage():** Use the overload taking `Throwable` if a stack trace is needed.
+- **Configuring loggers from a library:** Backend configuration belongs to the application or runtime; libraries should only emit messages.
+- **Using logger names that change per request:** Stable package/class names make filtering and configuration easier.
+- **Assuming Supplier is always invoked:** The supplier is not called when the corresponding level is disabled.
+- **Treating Supplier strings on a localizable logger as message keys:** By default, a supplier is treated as producing a complete string, not a key requiring localization.
+- **Calling the ResourceBundle getLogger overload during early runtime startup:** This overload may load `LoggerFinder` immediately; consider obtaining the basic logger first and passing the bundle when logging.
+- **Trying to use System.Logger to configure handlers or levels:** Configuration must be done through the backend's API.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [System.getLogger — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): lấy logger theo tên và theo ResourceBundle; logger gắn với module của caller.
-- [System.Logger — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.html): các overload log, Supplier lazy, Throwable, ResourceBundle và isLoggable.
-- [System.Logger.Level — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.Level.html): mức severity và mapping tới JUL.
-- [System.LoggerFinder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.LoggerFinder.html): ServiceLoader, backend mặc định, cấu hình và provider tùy chỉnh.
-- [java.util.logging — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/package-summary.html): backend JUL và cách cấu hình handler/level.
+- [System.getLogger — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): obtaining a logger by name and by `ResourceBundle`; loggers associated with the caller's module.
+- [System.Logger — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.html): `log` overloads, lazy `Supplier`, `Throwable`, `ResourceBundle`, and `isLoggable`.
+- [System.Logger.Level — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.Level.html): severity levels and mapping to JUL.
+- [System.LoggerFinder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.LoggerFinder.html): `ServiceLoader`, default backend, configuration, and custom providers.
+- [java.util.logging — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.logging/java/util/logging/package-summary.html): the JUL backend and configuring handlers/levels.

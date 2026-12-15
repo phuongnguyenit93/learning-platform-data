@@ -1,138 +1,138 @@
-# Quản lý nhiều phiên bản JDK trên máy phát triển
+# Managing Multiple JDK Versions on a Development Machine
 
-Một máy phát triển thường cần nhiều phiên bản Java cùng lúc. Dự án đang bảo trì có thể yêu cầu JDK 17 hoặc 21, dự án mới có thể dùng JDK 25 LTS, còn một nhánh thử nghiệm cần JDK 27 để kiểm tra tính năng mới. Cài đặt nhiều JDK không khó; phần cần quản lý cẩn thận là **chọn đúng JDK cho từng dự án và từng công cụ**, đồng thời bảo đảm nhóm phát triển và máy CI dùng cùng cấu hình.
+A development machine often needs multiple Java versions at the same time. A project under maintenance may require JDK 17 or 21, a new project may use JDK 25 LTS, while an experimental branch needs JDK 27 to test new features. Installing multiple JDKs is not difficult; the part that needs careful management is **selecting the right JDK for each project and each tool**, while ensuring the development team and CI machines use the same configuration.
 
-Trong bài này, JDK 25 được dùng làm ví dụ cho dòng LTS hiện hành và JDK 27 cho dòng feature release hiện hành tại thời điểm biên soạn (tháng 11/2026). JDK 27 đã phát hành chính thức nhưng không phải LTS; vòng đời hỗ trợ của các bản feature release ngắn hơn. Vì vậy, hãy dùng phiên bản mà dự án yêu cầu, và cân nhắc LTS cho hệ thống cần duy trì lâu dài. Lịch phát hành và thời gian hỗ trợ còn phụ thuộc nhà cung cấp JDK.
+In this article, JDK 25 is used as an example for the current LTS line and JDK 27 for the current feature release line at the time of writing (November 2026). JDK 27 has been officially released but is not an LTS release; feature releases have shorter support lifecycles. Therefore, use the version required by the project, and consider LTS for systems that require long-term maintenance. Release schedules and support windows also depend on the JDK vendor.
 
-## 1. Hiểu những thành phần đang được quản lý
+## 1. Understanding the Components Being Managed
 
-### JDK, JRE và JVM
+### JDK, JRE, and JVM
 
-- **JVM (Java Virtual Machine)** thực thi bytecode Java.
-- **JRE (Java Runtime Environment)** cung cấp môi trường chạy ứng dụng Java.
-- **JDK (Java Development Kit)** gồm môi trường chạy và các công cụ phát triển như `javac`, `jar`, `javadoc`, `jshell` và `jlink`.
+- **JVM (Java Virtual Machine)** executes Java bytecode.
+- **JRE (Java Runtime Environment)** provides the environment for running Java applications.
+- **JDK (Java Development Kit)** includes the runtime environment and development tools such as `javac`, `jar`, `javadoc`, `jshell`, and `jlink`.
 
-Khi phát triển ứng dụng, hãy cài **JDK**. Một bản JRE riêng có thể đủ để chạy ứng dụng, nhưng không có trình biên dịch `javac` và các công cụ phát triển cần thiết.
+When developing applications, install a **JDK**. A standalone JRE may be sufficient to run an application, but it lacks the `javac` compiler and required development tools.
 
-### Phiên bản, nhà cung cấp và bản phân phối
+### Version, Vendor, and Distribution
 
-Hai bộ cài cùng số phiên bản Java vẫn có thể đến từ các nhà cung cấp khác nhau. Một số bản phân phối JDK phổ biến hiện nay gồm:
+Two installers with the same Java version number can still come from different vendors. Some common JDK distributions today include:
 
-| Nhà cung cấp / bản phân phối | Khi nào nên cân nhắc |
+| Vendor / Distribution | When to Consider |
 | --- | --- |
-| Eclipse Temurin | Bản dựng OpenJDK phổ biến, miễn phí và có lịch cập nhật rõ ràng |
-| Oracle JDK | Khi tổ chức cần bản phân phối và điều khoản hỗ trợ của Oracle |
-| Amazon Corretto | Khi cần bản phân phối do AWS duy trì hoặc muốn đồng nhất với môi trường AWS |
-| Azul Zulu | Khi tổ chức đã chuẩn hóa theo Azul hoặc cần các lựa chọn nền tảng của nhà cung cấp này |
-| Microsoft Build of OpenJDK | Khi tổ chức muốn dùng bản dựng OpenJDK do Microsoft cung cấp |
+| Eclipse Temurin | Popular, free OpenJDK build with a clear update schedule |
+| Oracle JDK | When the organization needs Oracle's distribution and support terms |
+| Amazon Corretto | When needing an AWS-maintained distribution or consistency with AWS environments |
+| Azul Zulu | When the organization has standardized on Azul or needs this vendor's platform options |
+| Microsoft Build of OpenJDK | When the organization wants to use the OpenJDK build provided by Microsoft |
 
-Hãy chọn nhà cung cấp dựa trên chính sách hỗ trợ, nền tảng đích, yêu cầu chứng nhận, giấy phép và quy trình cập nhật bảo mật của tổ chức. Không nên đổi nhà cung cấp tùy tiện giữa các máy trong cùng một quy trình build nếu dự án phụ thuộc vào hành vi hoặc thành phần đặc thù của một bản phân phối.
+Choose a vendor based on your organization's support policy, target platforms, certification requirements, licensing, and security update process. Do not switch vendors arbitrarily across machines in the same build pipeline if the project depends on behavior or components specific to a distribution.
 
-### Phiên bản LTS và feature release
+### LTS Releases and Feature Releases
 
-Java phát hành theo chu kỳ sáu tháng. Bản LTS nhận thời gian hỗ trợ dài hơn theo chính sách của từng nhà cung cấp; các bản feature release nằm giữa những mốc LTS thường có thời gian hỗ trợ ngắn hơn.
+Java releases on a six-month cadence. LTS releases receive longer support according to each vendor's policy; feature releases between LTS milestones typically have shorter support periods.
 
-| Dòng Java | Vai trò tại thời điểm biên soạn | Cách sử dụng phù hợp |
+| Java Line | Role at Time of Writing | Appropriate Usage |
 | --- | --- | --- |
-| JDK 25 | LTS hiện hành | Nền tảng phù hợp cho dự án mới cần thời gian duy trì dài |
-| JDK 27 | Feature release mới nhất | Thử nghiệm, học tập, đánh giá tính năng và dự án chủ động theo nhịp phát hành mới |
-| JDK 21, 17 | Các mốc LTS trước đó | Duy trì và phát triển các hệ thống còn yêu cầu những phiên bản này |
+| JDK 25 | Current LTS | Suitable platform for new projects needing long-term maintenance |
+| JDK 27 | Latest feature release | Experimentation, learning, feature evaluation, and projects actively following the new release cadence |
+| JDK 21, 17 | Previous LTS milestones | Maintaining and developing systems that still require these versions |
 
-Không suy ra phiên bản Java mà một dự án cần chỉ từ phiên bản mới nhất đang có. Hãy kiểm tra yêu cầu của dự án, framework, thư viện, plugin build, môi trường triển khai và chính sách hỗ trợ trước khi nâng cấp.
+Do not infer the Java version a project needs solely from the latest available version. Check project, framework, library, build plugin, deployment environment, and support policy requirements before upgrading.
 
-## 2. Phân biệt các lớp chọn JDK
+## 2. Distinguishing JDK Selection Layers
 
-Máy tính có thể cài nhiều JDK nhưng mỗi tiến trình chỉ sử dụng một môi trường Java cụ thể tại thời điểm chạy. Có một số lớp cấu hình độc lập:
+A computer can have multiple JDKs installed, yet each process uses only one specific Java environment at runtime. There are several independent configuration layers:
 
-1. **Cấu hình hệ điều hành và terminal:** lệnh `java` được tìm theo thứ tự thư mục trong `PATH`. `JAVA_HOME` thường được các công cụ build và script đọc trực tiếp.
-2. **Trình quản lý phiên bản:** công cụ như mise hoặc SDKMAN có thể đổi JDK theo shell hoặc thư mục dự án.
-3. **IDE:** IntelliJ IDEA, Eclipse và VS Code có thể chọn JDK cho project, compiler hoặc tiến trình build riêng.
-4. **Build tool:** Gradle và Maven có cơ chế toolchain để chỉ định JDK biên dịch, chạy test và tạo tài liệu.
-5. **CI/container:** pipeline hoặc image build có thể chỉ định JDK độc lập với máy phát triển.
+1. **OS and terminal configuration:** the `java` command is searched according to directory order in `PATH`. `JAVA_HOME` is often read directly by build tools and scripts.
+2. **Version managers:** tools like mise or SDKMAN can switch JDKs per shell or project directory.
+3. **IDE:** IntelliJ IDEA, Eclipse, and VS Code can select JDKs separately for the project, compiler, or build process.
+4. **Build tool:** Gradle and Maven have toolchain mechanisms to specify the JDK for compilation, testing, and documentation generation.
+5. **CI/containers:** pipelines or build images can specify a JDK independently of the development machine.
 
-Các lớp này có thể không trùng nhau. Ví dụ, `java -version` trong terminal có thể hiển thị JDK 25, nhưng IntelliJ IDEA vẫn dùng JDK 21 cho Gradle; một task Gradle khác lại biên dịch bằng JDK 17 theo cấu hình toolchain. Vì thế, khi gặp lỗi khác biệt giữa terminal, IDE và CI, hãy kiểm tra từng lớp thay vì chỉ nhìn một kết quả `java -version`.
+These layers may not match. For example, `java -version` in the terminal might show JDK 25, while IntelliJ IDEA still uses JDK 21 for Gradle; another Gradle task might compile with JDK 17 according to its toolchain configuration. Therefore, when encountering discrepancies between terminal, IDE, and CI, check each layer rather than looking only at a single `java -version` output.
 
-`JAVA_HOME` cũng không tự làm cho lệnh `java` đổi phiên bản. Terminal chỉ chạy đúng JDK nếu thư mục `bin` của JDK đó được đưa vào `PATH` ở vị trí ưu tiên, hoặc nếu trình quản lý phiên bản đã cấu hình lệnh shim tương ứng.
+Nor does `JAVA_HOME` automatically make the `java` command switch versions. The terminal only runs the intended JDK if that JDK's `bin` directory is placed with priority in `PATH`, or if a version manager has configured corresponding shim commands.
 
-## 3. Cài đặt và quản lý nhiều JDK
+## 3. Installing and Managing Multiple JDKs
 
-Có hai cách chính: cài các JDK riêng rồi tự chọn đường dẫn, hoặc dùng trình quản lý phiên bản để cài đặt và chuyển đổi tự động. Với nhóm làm việc trên nhiều hệ điều hành, một công cụ quản lý phiên bản giúp giảm khác biệt cấu hình giữa các máy.
+There are two main approaches: installing separate JDKs and choosing paths manually, or using a version manager to install and switch automatically. For teams working across multiple operating systems, a version management tool helps reduce configuration drift across machines.
 
-### 3.1. Dùng mise để quản lý theo dự án
+### 3.1. Using mise for Per-Project Management
 
-[mise](https://mise.jdx.dev/) hỗ trợ Windows, macOS và Linux. Công cụ này có thể cài JDK từ nhiều nhà cung cấp, đặt `JAVA_HOME` theo phiên bản mà dự án chọn và lưu cấu hình trong file `mise.toml`.
+[mise](https://mise.jdx.dev/) supports Windows, macOS, and Linux. This tool can install JDKs from multiple vendors, set `JAVA_HOME` according to the version chosen by the project, and store configuration in a `mise.toml` file.
 
-Sau khi cài mise theo hướng dẫn chính thức cho hệ điều hành và kích hoạt shell tương ứng, mở terminal tại thư mục dự án rồi chạy:
+After installing mise according to the official instructions for your operating system and activating the corresponding shell, open a terminal in the project directory and run:
 
 ```bash
-# Cài và chọn bản Temurin mới nhất thuộc dòng Java 25 cho dự án.
+# Install and select the latest Temurin build in the Java 25 line for the project.
 mise use java@temurin-25
 
-# Kiểm tra Java và trình biên dịch đang được mise chọn.
+# Check Java and the compiler currently selected by mise.
 mise exec -- java -version
 mise exec -- javac -version
 
-# Xem các bản Java đã cài.
+# View installed Java versions.
 mise ls java
 ```
 
-Để chọn JDK 27 cho một dự án khác, chạy lệnh trong thư mục dự án đó:
+To select JDK 27 for another project, run the command inside that project's directory:
 
 ```bash
 mise use java@temurin-27
 ```
 
-Lệnh `mise use` cài phiên bản còn thiếu và ghi yêu cầu phiên bản vào cấu hình dự án. Có thể commit `mise.toml` vào Git để các thành viên dùng chung yêu cầu phiên bản. Việc ghi rõ nhà cung cấp, chẳng hạn `temurin`, giúp tránh trường hợp mỗi máy tự chọn một bản phân phối khác nhau.
+The `mise use` command installs any missing version and writes the version requirement to the project configuration. You can commit `mise.toml` to Git so team members share the version requirement. Specifying the vendor, such as `temurin`, helps avoid each machine picking a different distribution.
 
-Muốn đặt JDK mặc định cho tài khoản người dùng thay vì cho riêng dự án:
+To set a default JDK for your user account instead of per project:
 
 ```bash
 mise use --global java@temurin-25
 ```
 
-Một số lệnh hữu ích:
+Some useful commands:
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 | --- | --- |
-| `mise ls java` | Liệt kê các phiên bản Java đã cài |
-| `mise where java` | In đường dẫn cài đặt của JDK đang được chọn |
-| `mise current java` | Hiển thị phiên bản đang có hiệu lực trong thư mục hiện tại |
-| `mise doctor` | Kiểm tra cấu hình và tích hợp shell |
-| `mise exec -- java -version` | Chạy lệnh Java trong môi trường mise |
+| `mise ls java` | List installed Java versions |
+| `mise where java` | Print the installation path of the currently selected JDK |
+| `mise current java` | Display the active version in the current directory |
+| `mise doctor` | Check configuration and shell integration |
+| `mise exec -- java -version` | Run a Java command in the mise environment |
 
-Mise cần được kích hoạt trong shell để các lệnh Java thông thường và biến môi trường được cập nhật theo thư mục hiện tại. Nếu lệnh chạy qua `mise exec` đúng nhưng `java` trực tiếp vẫn ra phiên bản cũ, hãy kiểm tra shell activation, `PATH` và các dòng tự đặt `JAVA_HOME` trong file cấu hình shell. IDE đọc biến môi trường lúc khởi động có thể cần khởi động lại sau khi đổi JDK.
+Mise needs to be activated in the shell so that normal Java commands and environment variables update with the current directory. If running via `mise exec` gives the right version while direct `java` still outputs an older version, check shell activation, `PATH`, and any lines manually setting `JAVA_HOME` in your shell config file. IDEs that read environment variables on startup may need to be restarted after switching JDKs.
 
-### 3.2. Dùng SDKMAN trên Linux, macOS hoặc WSL
+### 3.2. Using SDKMAN on Linux, macOS, or WSL
 
-[SDKMAN!](https://sdkman.io/) phù hợp với Bash và Zsh trên Linux, macOS và Windows Subsystem for Linux (WSL). SDKMAN yêu cầu môi trường Bash; không cài trực tiếp trong PowerShell hoặc Command Prompt của Windows. Nếu dùng Windows, có thể cài SDKMAN bên trong một bản phân phối WSL.
+[SDKMAN!](https://sdkman.io/) works with Bash and Zsh on Linux, macOS, and Windows Subsystem for Linux (WSL). SDKMAN requires a Bash environment; it is not installed directly in Windows PowerShell or Command Prompt. On Windows, you can install SDKMAN inside a WSL distribution.
 
-Liệt kê các bản Java SDKMAN có thể cài:
+List Java versions installable by SDKMAN:
 
 ```bash
 sdk list java
 ```
 
-Chọn mã phiên bản cụ thể trong danh sách rồi cài đặt, ví dụ:
+Choose a specific version identifier from the list and install it, for example:
 
 ```bash
 sdk install java <version-identifier>
 ```
 
-Thay `<version-identifier>` bằng mã chính xác hiển thị từ `sdk list java`; mã thường chứa số phiên bản và hậu tố nhà cung cấp. Không nên sao chép một mã phiên bản cũ từ bài hướng dẫn khác vì danh sách bản dựng thay đổi theo thời gian.
+Replace `<version-identifier>` with the exact identifier shown by `sdk list java`; the identifier typically contains the version number and vendor suffix. Do not copy an old version identifier from another tutorial because the build list changes over time.
 
-Chuyển JDK trong terminal hiện tại:
+Switch the JDK in the current terminal:
 
 ```bash
 sdk use java <version-identifier>
 ```
 
-Đặt JDK mặc định cho các terminal mới:
+Set the default JDK for new terminals:
 
 ```bash
 sdk default java <version-identifier>
 ```
 
-Kiểm tra phiên bản đang dùng:
+Check the active version:
 
 ```bash
 sdk current java
@@ -140,42 +140,42 @@ java -version
 javac -version
 ```
 
-Để lưu yêu cầu JDK theo dự án, vào thư mục dự án và tạo file `.sdkmanrc`:
+To save the JDK requirement per project, navigate to the project directory and create a `.sdkmanrc` file:
 
 ```bash
 sdk env init
 ```
 
-File được tạo sẽ chứa phiên bản SDK đang sử dụng. Sau khi chỉnh giá trị `java` thành mã phiên bản mà dự án yêu cầu, nạp cấu hình bằng:
+The generated file will contain the currently active SDK version. After editing the `java` value to the version identifier required by the project, load the configuration with:
 
 ```bash
 sdk env install
 sdk env
 ```
 
-`sdk env install` cài các SDK còn thiếu được khai báo trong `.sdkmanrc`; `sdk env` chuyển shell hiện tại sang các phiên bản đó. Có thể bật `sdkman_auto_env=true` trong cấu hình SDKMAN để tự chuyển đổi khi đi vào hoặc rời thư mục dự án. Chỉ commit `.sdkmanrc` khi nhóm đã thống nhất cách quản lý và mã phiên bản.
+`sdk env install` installs missing SDKs declared in `.sdkmanrc`; `sdk env` switches the current shell to those versions. You can enable `sdkman_auto_env=true` in SDKMAN's configuration to switch automatically when entering or leaving a project directory. Only commit `.sdkmanrc` when the team has agreed on the management approach and version identifiers.
 
-JDK cài bên trong WSL thuộc môi trường Linux của WSL. Ứng dụng Windows như IntelliJ IDEA chạy bên ngoài WSL không tự động dùng được đường dẫn JDK Linux đó; hãy cấu hình IDE chạy trong WSL hoặc cài thêm một JDK dành cho Windows.
+JDKs installed inside WSL belong to WSL's Linux environment. Windows applications like IntelliJ IDEA running outside WSL cannot automatically use that Linux JDK path; configure the IDE to run in WSL or install an additional JDK for Windows.
 
-### 3.3. Cài JDK trực tiếp và chọn bằng biến môi trường
+### 3.3. Installing JDKs Directly and Selecting via Environment Variables
 
-Nếu máy chỉ cần một vài JDK hoặc tổ chức đã có quy trình cài đặt tập trung, có thể cài từng bản từ trang chính thức của nhà cung cấp. Đặt chúng trong các thư mục riêng, dễ nhận diện theo nhà cung cấp và phiên bản, ví dụ:
+If a machine only needs a few JDKs or the organization has a centralized installation process, you can install each release from the vendor's official site. Place them in separate directories that are easy to identify by vendor and version, for example:
 
 ```text
 C:\Java\temurin-25\
 C:\Java\temurin-27\
 ```
 
-Trên macOS hoặc Linux, đường dẫn có thể tương tự:
+On macOS or Linux, paths may look similar:
 
 ```text
 /opt/jdks/temurin-25/
 /opt/jdks/temurin-27/
 ```
 
-Các đường dẫn trên chỉ là ví dụ; hãy dùng đường dẫn thực tế của bộ cài trên máy.
+The paths above are examples only; use the actual paths of the installations on your machine.
 
-**Windows PowerShell — đổi JDK tạm thời trong cửa sổ terminal hiện tại:**
+**Windows PowerShell — temporarily switching JDK in the current terminal window:**
 
 ```powershell
 $env:JAVA_HOME = 'C:\Java\temurin-25'
@@ -185,7 +185,7 @@ java -version
 javac -version
 ```
 
-Để chuyển sang JDK 27 trong cùng cửa sổ:
+To switch to JDK 27 in the same window:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Java\temurin-27'
@@ -195,9 +195,9 @@ java -version
 javac -version
 ```
 
-Đây là cấu hình theo phiên terminal. Muốn đặt mặc định lâu dài trên Windows, mở **Edit the system environment variables → Environment Variables**, đặt `JAVA_HOME` trỏ đến thư mục gốc của JDK và đặt `%JAVA_HOME%\bin` trong `Path`. Mở terminal mới sau khi thay đổi để nhận cấu hình. Tránh dùng `setx PATH` để nối thêm đường dẫn một cách tùy tiện vì có thể tạo giá trị `Path` sai hoặc làm mất các mục đã có.
+This is a per-terminal-session configuration. To set a persistent default on Windows, open **Edit the system environment variables → Environment Variables**, point `JAVA_HOME` to the JDK root directory, and put `%JAVA_HOME%\bin` in `Path`. Open a new terminal after making changes to pick up the configuration. Avoid using `setx PATH` to arbitrarily append paths because it can create an invalid `Path` value or lose existing entries.
 
-**Linux hoặc macOS — đổi JDK tạm thời trong shell hiện tại:**
+**Linux or macOS — temporarily switching JDK in the current shell:**
 
 ```bash
 export JAVA_HOME=/opt/jdks/temurin-25
@@ -207,30 +207,30 @@ java -version
 javac -version
 ```
 
-Để dùng JDK 27, đổi đường dẫn trong `JAVA_HOME` sang thư mục JDK 27 rồi cập nhật `PATH`. Có thể đặt cấu hình mặc định trong file khởi tạo shell, nhưng không nên thêm nhiều đường dẫn JDK cố định vào `PATH` ở nhiều vị trí. Những mục cũ có thể đứng trước JDK vừa chọn và khiến terminal chạy nhầm phiên bản.
+To use JDK 27, change the path in `JAVA_HOME` to the JDK 27 directory and update `PATH`. You can set a default configuration in your shell startup file, but avoid adding multiple fixed JDK paths to `PATH` in multiple places. Older entries may appear before the newly chosen JDK and cause the terminal to run the wrong version.
 
-Trên macOS, có thể xem các JDK được hệ điều hành nhận diện bằng:
+On macOS, you can list JDKs recognized by the operating system with:
 
 ```bash
 /usr/libexec/java_home -V
 ```
 
-Chọn một JDK đã được đăng ký theo major version:
+Select a registered JDK by major version:
 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Không phải mọi bộ JDK do công cụ quản lý phiên bản cài đều tự động được đăng ký để mọi ứng dụng macOS tìm thấy qua `java_home`. Nếu IDE hoặc ứng dụng đồ họa không thấy JDK, hãy kiểm tra cách ứng dụng đó phát hiện JDK và hướng dẫn tích hợp của công cụ đang dùng.
+Not every JDK installed by a version manager is automatically registered for all macOS apps to find via `java_home`. If an IDE or GUI application does not see a JDK, check how that application detects JDKs and follow the integration guide for the tool in use.
 
-## 4. Chọn JDK riêng cho từng dự án
+## 4. Selecting a Separate JDK per Project
 
-Đổi `JAVA_HOME` toàn máy là cách đơn giản nhưng không đủ tin cậy khi nhiều dự án yêu cầu các JDK khác nhau. Hãy lưu yêu cầu phiên bản ở cấp dự án bằng trình quản lý phiên bản, sau đó cấu hình build tool để xác định JDK biên dịch và chạy test.
+Changing `JAVA_HOME` machine-wide is simple but not reliable enough when multiple projects require different JDKs. Store the version requirement at the project level using a version manager, then configure the build tool to specify the JDK for compilation and testing.
 
-### 4.1. Cấu hình Java toolchain trong Gradle
+### 4.1. Configuring Java Toolchains in Gradle
 
-Gradle Java Toolchains cho phép khai báo phiên bản JDK mà các task biên dịch, test và tạo Javadoc cần dùng. Ví dụ với Groovy DSL trong `build.gradle`:
+Gradle Java Toolchains allow declaring the JDK version that compilation, test, and Javadoc tasks must use. Example with Groovy DSL in `build.gradle`:
 
 ```groovy
 plugins {
@@ -244,7 +244,7 @@ java {
 }
 ```
 
-Với Kotlin DSL trong `build.gradle.kts`:
+With Kotlin DSL in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -258,27 +258,27 @@ java {
 }
 ```
 
-Đổi `25` thành `27` khi dự án thực sự yêu cầu JDK 27. Gradle sẽ tìm JDK phù hợp đã cài trên máy; nếu không tìm thấy, Gradle có thể tải JDK tự động khi dự án đã cấu hình toolchain download repository. Không nên giả định mọi dự án đều bật sẵn khả năng tải tự động.
+Change `25` to `27` when the project genuinely requires JDK 27. Gradle will look for a matching JDK installed on the machine; if none is found, Gradle can download the JDK automatically when the project has configured a toolchain download repository. Do not assume every project has automatic downloads enabled.
 
-Phiên bản JDK chạy Gradle và phiên bản JDK dùng để biên dịch là hai lựa chọn có liên quan nhưng không đồng nhất. Có thể xem phiên bản JVM mà Gradle đang chạy bằng:
+The JDK version running Gradle and the JDK version used for compilation are related but not identical choices. You can check which JVM version Gradle is running on with:
 
 ```bash
 ./gradlew --version
 ```
 
-Trên Windows dùng:
+On Windows, use:
 
 ```powershell
 .\gradlew.bat --version
 ```
 
-Nếu cần chạy Gradle bằng một JDK khác, kiểm tra cấu hình Gradle JVM, `org.gradle.java.home` hoặc Daemon JVM criteria. Daemon JVM criteria, khi đã cấu hình, được ưu tiên hơn `JAVA_HOME` và `org.gradle.java.home`. Luôn đối chiếu ma trận tương thích của phiên bản Gradle Wrapper đang dùng. Theo ma trận hiện hành tại thời điểm biên soạn, cần Gradle 9.8 trở lên để hỗ trợ JDK 27 làm toolchain; Gradle 9.8 trở lên cũng hỗ trợ chạy trên JVM 27.
+If you need to run Gradle with a different JDK, check the Gradle JVM setting, `org.gradle.java.home`, or Daemon JVM criteria. Daemon JVM criteria, when configured, take precedence over `JAVA_HOME` and `org.gradle.java.home`. Always verify the compatibility matrix of the Gradle Wrapper version in use. According to the current matrix at the time of writing, Gradle 9.8 or newer is required to support JDK 27 as a toolchain; Gradle 9.8 or newer also supports running on JVM 27.
 
-### 4.2. Phân biệt toolchain và `--release`
+### 4.2. Distinguishing Toolchain and `--release`
 
-Toolchain quyết định JDK thực sự được dùng để biên dịch. Còn tùy chọn `--release` giới hạn ngôn ngữ, bytecode và API Java mà mã nguồn được phép sử dụng. Khi cần biên dịch bằng JDK mới nhưng vẫn phát hành ứng dụng cho một phiên bản Java thấp hơn, có thể kết hợp cả hai.
+The toolchain determines the actual JDK used for compilation. Meanwhile, the `--release` option restricts the Java language features, bytecode, and APIs that source code is allowed to use. When you need to compile with a newer JDK while still releasing an application for a lower Java version, you can combine both.
 
-Ví dụ, dùng JDK 25 để biên dịch nhưng chỉ cho phép API và bytecode của Java 21:
+For example, using JDK 25 to compile while allowing only Java 21 APIs and bytecode:
 
 ```groovy
 java {
@@ -292,13 +292,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-`sourceCompatibility` và `targetCompatibility` chỉ đặt mức tương thích nguồn và bytecode; chúng không tự chọn JDK cài trên máy và không thay thế đầy đủ cho toolchain. Với build mới, ưu tiên toolchain và dùng `--release` khi cần khóa API mục tiêu.
+`sourceCompatibility` and `targetCompatibility` only set the source and bytecode compatibility levels; they do not select an installed JDK on the machine and do not fully replace toolchains. For new builds, prefer toolchains and use `--release` when you need to lock the target API.
 
-### 4.3. Cấu hình JDK toolchain trong Maven
+### 4.3. Configuring JDK Toolchains in Maven
 
-Maven Toolchains cho phép dự án chọn JDK để các plugin tương thích sử dụng, độc lập với JDK đang chạy Maven. Cách này cần hai phần: cấu hình `maven-toolchains-plugin` trong `pom.xml` và khai báo đường dẫn JDK trên máy build trong `toolchains.xml`.
+Maven Toolchains allow a project to choose a JDK for compatible plugins to use, independent of the JDK running Maven. This approach requires two parts: configuring `maven-toolchains-plugin` in `pom.xml` and declaring the JDK path on the build machine in `toolchains.xml`.
 
-Ví dụ phần cấu hình plugin trong `pom.xml` để yêu cầu Temurin 25:
+Example plugin configuration in `pom.xml` to require Temurin 25:
 
 ```xml
 <plugin>
@@ -328,7 +328,7 @@ Ví dụ phần cấu hình plugin trong `pom.xml` để yêu cầu Temurin 25:
 </plugin>
 ```
 
-Tạo file `toolchains.xml` trong thư mục `${user.home}/.m2/` trên từng máy phát triển hoặc máy CI:
+Create a `toolchains.xml` file in `${user.home}/.m2/` on each development or CI machine:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -346,40 +346,40 @@ Tạo file `toolchains.xml` trong thư mục `${user.home}/.m2/` trên từng m�
 </toolchains>
 ```
 
-Thay `/path/to/temurin-25` bằng đường dẫn thực tế của JDK trên máy. Trên Windows, dùng đường dẫn JDK Windows tương ứng. Không commit đường dẫn cá nhân vào kho mã nguồn vì mỗi máy có thể cài JDK ở vị trí khác nhau.
+Replace `/path/to/temurin-25` with the actual JDK path on the machine. On Windows, use the corresponding Windows JDK path. Do not commit personal machine paths to the source repository because each machine may install JDKs in different locations.
 
-Maven Toolchains Plugin từ phiên bản 3.2.0 còn có thể tự phát hiện JDK đã cài qua goal `toolchains:select-jdk-toolchain`. Nếu sử dụng cơ chế này, hãy cấu hình tiêu chí phiên bản và nhà cung cấp rõ ràng, sau đó kiểm tra JDK thực tế được chọn. Không giả định mọi Maven plugin đều hỗ trợ toolchain; hãy kiểm tra tài liệu của plugin đang dùng.
+Starting from version 3.2.0, Maven Toolchains Plugin can also auto-detect installed JDKs via the `toolchains:select-jdk-toolchain` goal. If using this mechanism, configure the version and vendor criteria clearly, then verify the actual JDK selected. Do not assume every Maven plugin supports toolchains; check the documentation for the plugins in use.
 
-`mvn -version` cho biết JVM chạy Maven. Kết quả này có thể khác JDK được toolchain chọn để biên dịch. Khi cần xác minh cấu hình Maven, hãy kiểm tra cả phiên bản Maven, toolchains plugin, `toolchains.xml` và output của build.
+`mvn -version` shows the JVM running Maven. This result may differ from the JDK selected by the toolchain for compilation. When verifying a Maven configuration, check the Maven version, toolchains plugin, `toolchains.xml`, and build output together.
 
-## 5. Cấu hình JDK trong IDE
+## 5. Configuring the JDK in IDEs
 
-IDE có thể duy trì nhiều JDK và gán chúng cho từng project. Đây là cấu hình riêng của IDE, vì vậy cần đồng bộ với build tool.
+IDEs can maintain multiple JDKs and assign them per project. This is an IDE-specific configuration, so it must stay synchronized with the build tool.
 
 ### IntelliJ IDEA
 
-1. Mở **File → Project Structure → Project** và chọn **Project SDK** phù hợp.
-2. Kiểm tra **Project language level** để bảo đảm mức cú pháp Java phù hợp với mã nguồn.
-3. Nếu dự án dùng Gradle, mở **Settings → Build, Execution, Deployment → Build Tools → Gradle** và chọn **Gradle JVM** phù hợp với phiên bản Gradle Wrapper.
-4. Giữ cấu hình Java toolchain trong build script để build từ terminal và CI cũng chọn đúng JDK.
+1. Open **File → Project Structure → Project** and choose the appropriate **Project SDK**.
+2. Check **Project language level** to ensure the Java syntax level matches the source code.
+3. If the project uses Gradle, open **Settings → Build, Execution, Deployment → Build Tools → Gradle** and select a **Gradle JVM** compatible with the Gradle Wrapper version.
+4. Keep the Java toolchain configuration in the build script so builds from the terminal and CI also pick the right JDK.
 
-Project SDK, language level và Gradle JVM giải quyết các mục đích khác nhau. Chọn Project SDK không tự bảo đảm Gradle dùng cùng JDK nếu Gradle JVM hoặc toolchain đã được cấu hình riêng.
+Project SDK, language level, and Gradle JVM serve different purposes. Selecting the Project SDK does not automatically guarantee Gradle uses the same JDK if Gradle JVM or toolchains are configured separately.
 
 ### Eclipse
 
-1. Mở **Window → Preferences → Java → Installed JREs** để thêm các JDK đã cài.
-2. Chọn JDK mặc định cho workspace nếu cần.
-3. Với từng project, mở **Properties → Java Build Path** để kiểm tra JRE System Library.
-4. Kiểm tra **Java Compiler** để đặt mức tuân thủ ngôn ngữ phù hợp.
-5. Nếu dự án dùng Maven hoặc Gradle, kiểm tra cấu hình JDK của build integration.
+1. Open **Window → Preferences → Java → Installed JREs** to add installed JDKs.
+2. Select the default JDK for the workspace if needed.
+3. For each project, open **Properties → Java Build Path** to check the JRE System Library.
+4. Check **Java Compiler** to set the appropriate language compliance level.
+5. If the project uses Maven or Gradle, check the JDK configuration of the build integration.
 
 ### Visual Studio Code
 
-Với Extension Pack for Java, VS Code có thể phát hiện các JDK đã cài và cho phép cấu hình runtime Java trong `settings.json`. Dùng lệnh **Java: Configure Java Runtime** để xem các runtime được phát hiện và chọn cấu hình cho project. Nếu terminal tích hợp hoặc Maven/Gradle chạy một JDK khác, hãy kiểm tra riêng `JAVA_HOME`, `PATH` và cấu hình toolchain của build.
+With Extension Pack for Java, VS Code can detect installed JDKs and allow configuring Java runtimes in `settings.json`. Use the **Java: Configure Java Runtime** command to view detected runtimes and choose the project configuration. If the integrated terminal or Maven/Gradle runs a different JDK, check `JAVA_HOME`, `PATH`, and the build toolchain configuration separately.
 
-## 6. Xác minh JDK đang thực sự được sử dụng
+## 6. Verifying the JDK Actually in Use
 
-Sau khi cài hoặc chuyển đổi phiên bản, hãy kiểm tra cả đường dẫn lẫn phiên bản. Một máy có thể có nhiều executable `java` trên `PATH`.
+After installing or switching versions, check both the path and the version. A machine may have multiple `java` executables on `PATH`.
 
 **Windows PowerShell:**
 
@@ -391,9 +391,9 @@ Get-Command java -All
 Get-Command javac -All
 ```
 
-`Get-Command ... -All` liệt kê các lệnh có thể được PowerShell tìm thấy, giúp nhận diện một JDK cũ đang đứng trước JDK mong muốn.
+`Get-Command ... -All` lists all commands PowerShell can find, helping identify an older JDK appearing before the desired JDK.
 
-**Linux và macOS:**
+**Linux and macOS:**
 
 ```bash
 echo "$JAVA_HOME"
@@ -404,68 +404,68 @@ command -v javac
 type -a java
 ```
 
-`command -v` cho biết executable được shell phân giải đầu tiên; `type -a` liệt kê các kết quả cùng tên trong môi trường shell.
+`command -v` shows the first executable resolved by the shell; `type -a` lists all matches of the same name in the shell environment.
 
-**Kiểm tra build tool:**
+**Checking build tools:**
 
 ```bash
 mvn -version
 ./gradlew --version
 ```
 
-Trên Windows, dùng `mvn -version` và `.\gradlew.bat --version` trong PowerShell. Nếu dùng Gradle toolchain, có thể chạy build với log chi tiết để xem Gradle phát hiện và chọn JDK nào. Nếu dùng Maven Toolchains, kiểm tra cấu hình plugin và `toolchains.xml`.
+On Windows, use `mvn -version` and `.\gradlew.bat --version` in PowerShell. If using Gradle toolchains, you can run the build with verbose logging to see which JDK Gradle detects and selects. If using Maven Toolchains, inspect the plugin configuration and `toolchains.xml`.
 
-## 7. Xử lý các lỗi thường gặp
+## 7. Troubleshooting Common Issues
 
-### Terminal vẫn chạy phiên bản Java cũ
+### Terminal Still Runs an Older Java Version
 
-Nguyên nhân thường là thư mục `bin` của JDK cũ đứng trước trong `PATH`, hoặc shell chưa nạp cấu hình mới. Hãy xem `Get-Command java -All` trên PowerShell hoặc `type -a java` trên Bash/Zsh; sau đó sửa thứ tự `PATH`, kiểm tra `JAVA_HOME` và mở terminal mới. Nếu dùng mise hoặc SDKMAN, xác nhận shell đã kích hoạt công cụ và dự án đang nằm trong đúng thư mục cấu hình.
+The cause is usually an older JDK's `bin` directory appearing earlier in `PATH`, or the shell not having loaded the new configuration. Check `Get-Command java -All` in PowerShell or `type -a java` in Bash/Zsh; then fix the `PATH` order, verify `JAVA_HOME`, and open a new terminal. If using mise or SDKMAN, confirm the shell has activated the tool and the project is in the properly configured directory.
 
-### `java -version` đúng nhưng `javac` không tồn tại
+### `java -version` Is Correct, but `javac` Does Not Exist
 
-Máy có thể đang trỏ đến runtime không chứa bộ công cụ biên dịch, hoặc `java` và `javac` đến từ hai đường dẫn khác nhau. Cài JDK đầy đủ, đặt `JAVA_HOME` vào thư mục gốc JDK và kiểm tra `PATH` trỏ đến `JAVA_HOME/bin`.
+The machine may be pointing to a runtime without the compiler toolkit, or `java` and `javac` come from two different paths. Install a full JDK, set `JAVA_HOME` to the JDK root directory, and verify `PATH` points to `JAVA_HOME/bin`.
 
-### IDE dùng JDK khác terminal
+### IDE Uses a Different JDK than the Terminal
 
-IDE có thể đã lưu Project SDK hoặc Gradle JVM riêng, hoặc được mở trước khi thay đổi biến môi trường. Kiểm tra cấu hình JDK trong IDE, sau đó khởi động lại IDE nếu ứng dụng đọc biến môi trường khi khởi động. Kiểm tra thêm toolchain trong build script.
+The IDE may have saved a separate Project SDK or Gradle JVM, or may have been opened before environment variables changed. Check the JDK configuration in the IDE, then restart the IDE if the application reads environment variables at startup. Also check the toolchain in the build script.
 
-### Gradle báo không hỗ trợ phiên bản Java
+### Gradle Reports Unsupported Java Version
 
-Gradle phải chạy trên một JVM được phiên bản Gradle đó hỗ trợ. JDK được dùng làm toolchain để biên dịch cũng cần nằm trong phạm vi hỗ trợ của Gradle Wrapper và plugin. Đối chiếu ma trận tương thích chính thức, cập nhật Gradle Wrapper và plugin theo kế hoạch nâng cấp của dự án. Không chỉ cài JDK mới rồi kỳ vọng một Gradle Wrapper cũ sẽ chạy được trên đó.
+Gradle must run on a JVM supported by that Gradle version. The JDK used as a toolchain for compilation must also fall within the support range of the Gradle Wrapper and plugins. Consult the official compatibility matrix and update the Gradle Wrapper and plugins according to the project's upgrade plan. Do not merely install a new JDK and expect an old Gradle Wrapper to run on it.
 
-### Maven biên dịch bằng JDK không mong muốn
+### Maven Compiles with an Unexpected JDK
 
-`JAVA_HOME` có thể chỉ điều khiển JVM chạy Maven, trong khi toolchain trong `pom.xml` chọn JDK khác cho compiler hoặc test plugin. Kiểm tra `mvn -version`, cấu hình `maven-toolchains-plugin`, các entry trong `toolchains.xml` và phiên bản plugin có hỗ trợ toolchain hay không.
+`JAVA_HOME` may only control the JVM running Maven, while the toolchain in `pom.xml` selects another JDK for the compiler or test plugin. Check `mvn -version`, the `maven-toolchains-plugin` configuration, the entries in `toolchains.xml`, and whether the plugins support toolchains.
 
-### Máy chạy được nhưng CI thất bại
+### Works Locally but Fails in CI
 
-Máy cá nhân có thể đang dùng JDK đã cài sẵn hoặc cấu hình IDE riêng mà pipeline không có. Hãy khai báo phiên bản JDK trong cấu hình build, cấu hình cài JDK rõ ràng trong CI/container và dùng cùng Gradle Wrapper hoặc Maven Wrapper. Không dựa vào phiên bản Java mặc định tình cờ có trên runner.
+A personal machine may be using a pre-installed JDK or local IDE configuration absent from the pipeline. Declare the JDK version in the build configuration, configure JDK installation explicitly in CI/containers, and use the same Gradle Wrapper or Maven Wrapper. Do not rely on whatever default Java version happens to be on the runner.
 
-## 8. Nguyên tắc quản lý lâu dài
+## 8. Long-Term Management Principles
 
-- **Chọn phiên bản theo yêu cầu dự án:** ghi rõ phiên bản Java mục tiêu, mức tương thích framework và thời hạn hỗ trợ.
-- **Ưu tiên LTS cho hệ thống duy trì dài hạn:** dùng feature release như JDK 27 khi có lý do kỹ thuật cụ thể và kế hoạch cập nhật phù hợp.
-- **Chuẩn hóa nhà cung cấp:** nhóm nên thống nhất một bản phân phối JDK, trừ khi đang kiểm thử tính tương thích giữa các nhà cung cấp.
-- **Khai báo JDK ở cấp dự án:** dùng `mise.toml`, `.sdkmanrc` hoặc cơ chế tương đương để mô tả môi trường phát triển; dùng Gradle/Maven toolchain để mô tả môi trường build.
-- **Không commit đường dẫn máy cá nhân:** các đường dẫn cài đặt như `C:\Java\...` hoặc `/opt/jdks/...` nên nằm trong cấu hình cục bộ.
-- **Cập nhật bản vá bảo mật:** theo dõi thông báo của nhà cung cấp, kiểm thử bản cập nhật trong CI rồi nâng cấp định kỳ. Pin major version không có nghĩa là giữ mãi một bản vá cũ.
-- **Kiểm tra cả IDE và CI:** chạy build bằng wrapper của dự án và bảo đảm kết quả không phụ thuộc JDK mặc định trên máy.
-- **Gỡ phiên bản hết nhu cầu một cách có kiểm soát:** trước khi xóa JDK, kiểm tra dự án, IDE, service và pipeline còn tham chiếu đến nó hay không.
+- **Choose versions based on project requirements:** clearly document the target Java version, framework compatibility level, and support horizon.
+- **Prefer LTS for long-lived systems:** use feature releases like JDK 27 when there is a specific technical reason and an appropriate update plan.
+- **Standardize the vendor:** the team should agree on one JDK distribution, unless actively testing cross-vendor compatibility.
+- **Declare the JDK at the project level:** use `mise.toml`, `.sdkmanrc`, or an equivalent mechanism to describe the development environment; use Gradle/Maven toolchains to describe the build environment.
+- **Do not commit personal machine paths:** installation paths such as `C:\Java\...` or `/opt/jdks/...` belong in local configuration.
+- **Apply security patches:** monitor vendor advisories, test updates in CI, and upgrade periodically. Pinning a major version does not mean staying on an outdated patch release forever.
+- **Verify both IDE and CI:** run builds using the project's wrapper and ensure results do not depend on the machine's default JDK.
+- **Remove unneeded versions in a controlled manner:** before deleting a JDK, check whether any project, IDE, service, or pipeline still references it.
 
-## 9. Quy trình mẫu cho một nhóm phát triển
+## 9. Sample Workflow for a Development Team
 
-Giả sử nhóm đang bảo trì một dịch vụ Java 21, phát triển dịch vụ mới trên Java 25 LTS và có một nhánh thử nghiệm Java 27. Có thể tổ chức môi trường như sau:
+Suppose a team maintains a Java 21 service, develops a new service on Java 25 LTS, and has a Java 27 experimental branch. The environment can be organized as follows:
 
-1. Cài JDK 21, 25 và 27 từ nhà cung cấp đã được nhóm thống nhất.
-2. Mỗi repository khai báo phiên bản và nhà cung cấp JDK trong file cấu hình trình quản lý phiên bản, chẳng hạn `mise.toml`.
-3. Gradle hoặc Maven khai báo toolchain tương ứng để compiler và test dùng đúng JDK.
-4. Thành viên chọn đúng Project SDK và Gradle JVM trong IDE.
-5. CI cài hoặc tải đúng JDK, sử dụng wrapper đã commit và chạy cùng bộ kiểm thử.
-6. Khi nâng cấp JDK, nhóm kiểm tra plugin build, framework, thư viện, test, image triển khai và thời hạn hỗ trợ trước khi thay đổi cấu hình chung.
+1. Install JDK 21, 25, and 27 from the vendor agreed upon by the team.
+2. Each repository declares its JDK version and vendor in the version manager config file, such as `mise.toml`.
+3. Gradle or Maven declares the corresponding toolchain so the compiler and tests use the right JDK.
+4. Team members select the matching Project SDK and Gradle JVM in their IDE.
+5. CI installs or downloads the right JDK, uses the committed wrapper, and runs the same test suite.
+6. When upgrading the JDK, the team checks build plugins, frameworks, libraries, tests, deployment images, and support horizons before changing shared configurations.
 
-Với cách tổ chức này, một máy có thể phục vụ nhiều dự án Java mà không cần liên tục thay đổi JDK mặc định toàn hệ thống. Mỗi dự án có yêu cầu rõ ràng, còn build tool và CI chịu trách nhiệm thực thi yêu cầu đó.
+With this organization, a single machine can serve multiple Java projects without continually changing the system-wide default JDK. Each project has explicit requirements, and the build tool and CI are responsible for enforcing them.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)

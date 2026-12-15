@@ -1,43 +1,43 @@
-# Làm việc với constant pool, descriptor và symbolic reference bằng Class-File API
+# Working with the Constant Pool, Descriptors, and Symbolic References Using the Class-File API
 
-## 1. Mục tiêu và phạm vi phiên bản
+## 1. Objectives and Version Scope
 
-Khi biên dịch Java, chương trình không chỉ được chuyển thành các lệnh bytecode. Tệp `.class` còn lưu **constant pool**: bảng các hằng số và tham chiếu có cấu trúc đến lớp, field, method cùng những thông tin cần thiết để JVM liên kết chúng khi thực thi. Hiểu bảng này giúp đọc, phân tích và tạo classfile đúng cách, nhất là khi xây dựng công cụ kiểm tra phụ thuộc, instrument bytecode hoặc chuyển đổi lớp.
+When Java code is compiled, the program is not turned solely into bytecode instructions. The `.class` file also stores the **constant pool**: a table of constants and structured references to classes, fields, and methods, together with the information the JVM needs to link them at execution time. Understanding this table enables reading, analyzing, and generating class files accurately—especially when building dependency checkers, bytecode instrumentation, or class-transformation tools.
 
-Bài học thuộc chương **Class-File API** của học phần `JAVA_VERSION_JAVA24`. Phạm vi tập trung vào ba khái niệm:
+This lesson belongs to the **Class-File API** chapter of module `JAVA_VERSION_JAVA24`. Its scope focuses on three concepts:
 
-1. **Constant pool:** các mục `PoolEntry`, chỉ số, loại mục và cách chúng tham chiếu lẫn nhau.
-2. **Descriptor:** chuỗi mô tả kiểu theo cú pháp JVM và biểu diễn có kiểu bằng `ClassDesc`, `MethodTypeDesc`.
-3. **Symbolic reference:** bộ thông tin *owner + tên + descriptor* để chỉ đến một field hoặc method mà không cần tải lớp chứa chúng.
+1. **Constant pool:** `PoolEntry` items, indices, entry kinds, and how they reference one another.
+2. **Descriptors:** type-description strings in JVM syntax and typed representations via `ClassDesc` and `MethodTypeDesc`.
+3. **Symbolic references:** the *owner + name + descriptor* tuple identifying a field or method without loading the class that declares it.
 
-**Trạng thái hiện hành:** Class-File API được **chuẩn hóa trong Java 24 theo JEP 484**, nằm trong `java.lang.classfile` cùng các package `java.lang.classfile.constantpool`, `.attribute` và `.instruction`. API này tiếp tục được hỗ trợ trong JDK 25–26, nên các nguyên tắc và ví dụ tiêu chuẩn dưới đây vẫn còn áp dụng. **Không cần `--enable-preview`** khi sử dụng API chính thức trên JDK 24 trở lên. Không nhầm nó với các phiên bản preview ở JDK 22–23.
+**Current status:** The Class-File API was **standardized in Java 24 under JEP 484**, residing in `java.lang.classfile` alongside `java.lang.classfile.constantpool`, `.attribute`, and `.instruction`. This API continues to be supported in JDK 25–26, so the standard principles and examples below remain applicable. **`--enable-preview` is not required** when using the official API on JDK 24 and later. Do not confuse it with the preview iterations in JDK 22–23.
 
-> **Lựa chọn JDK:** Java 24 không phải bản LTS. Khi cần tái hiện đúng API của bản phát hành này, dùng JDK 24; khi xây dựng ứng dụng mới, chọn bản JDK được bảo trì phù hợp như JDK 25 LTS. Tính năng được chuẩn hóa không có nghĩa rằng các chi tiết implementation hoặc thứ tự constant pool sẽ giống hệt nhau giữa các trình biên dịch và phiên bản JDK.
+> **Choosing a JDK:** Java 24 is not an LTS release. When reproducing the exact API of that release, use JDK 24; when building new applications, select an appropriately maintained JDK such as JDK 25 LTS. Standardization of the feature does not mean implementation details or constant pool ordering will be identical across compilers and JDK versions.
 
-Trong hệ sinh thái Java hiện đại, API này có giá trị cho công cụ phân tích classfile được sinh từ mã dùng Stream Gatherers, virtual threads, AOT hoặc các API mật mã mới; **việc nhìn thấy một symbolic reference không tự xác nhận tính tương thích lúc chạy**. Cần kết hợp kiểm thử trên JDK đích.
+In the modern Java ecosystem, this API is valuable for tools analyzing class files compiled from code using Stream Gatherers, virtual threads, AOT, or new cryptographic APIs; **observing a symbolic reference does not automatically guarantee runtime compatibility**. Combine it with testing on the target JDK.
 
-## 2. Mô hình constant pool trong tệp `.class`
+## 2. Constant Pool Model in a `.class` File
 
-### 2.1. Constant pool chứa những gì?
+### 2.1. What Does the Constant Pool Contain?
 
-Trong định dạng classfile của JVM, `constant_pool_count` quy định cận trên của bảng hằng số; **chỉ số hợp lệ bắt đầu từ 1**, không phải từ 0. Mỗi entry có một **tag** xác định loại dữ liệu.
+In the JVM class-file format, `constant_pool_count` specifies the upper bound of the constant table; **valid indices start at 1**, not 0. Each entry has a **tag** identifying its data kind.
 
-Các loại đáng quan tâm khi phân tích tham chiếu:
+Relevant entry kinds when analyzing references:
 
-| Loại mục trong JVM | Interface Class-File API | Ý nghĩa |
+| JVM Entry Kind | Class-File API Interface | Meaning |
 | --- | --- | --- |
-| `CONSTANT_Utf8` | `Utf8Entry` | Tên, mô tả kiểu và chuỗi dữ liệu ở dạng *Modified UTF-8* |
-| `CONSTANT_Class` | `ClassEntry` | Kiểu tham chiếu (class, interface hoặc array), thường gián tiếp trỏ tới `Utf8Entry` |
-| `CONSTANT_NameAndType` | `NameAndTypeEntry` | Cặp **tên thành viên + chuỗi descriptor**, chưa có owner |
-| `CONSTANT_Fieldref` | `FieldRefEntry` | Tham chiếu có owner tới field |
-| `CONSTANT_Methodref` | `MethodRefEntry` | Tham chiếu có owner tới method của class |
-| `CONSTANT_InterfaceMethodref` | `InterfaceMethodRefEntry` | Tham chiếu có owner tới method của interface |
-| `CONSTANT_MethodType` | `MethodTypeEntry` | Descriptor của method, không gắn với một method cụ thể |
-| `CONSTANT_MethodHandle` | `MethodHandleEntry` | Tham chiếu kiểu method handle có `reference kind` |
-| `CONSTANT_String` | `StringEntry` | Hằng chuỗi được tham chiếu qua một entry UTF-8 |
-| `CONSTANT_Dynamic`, `CONSTANT_InvokeDynamic` | `ConstantDynamicEntry`, `InvokeDynamicEntry` | Liên hệ bootstrap method, không tương đương tham chiếu method thông thường |
+| `CONSTANT_Utf8` | `Utf8Entry` | Names, type descriptors, and string data in *Modified UTF-8* |
+| `CONSTANT_Class` | `ClassEntry` | Reference type (class, interface, or array), typically pointing indirectly to a `Utf8Entry` |
+| `CONSTANT_NameAndType` | `NameAndTypeEntry` | Pair of **member name + descriptor string**, without an owner |
+| `CONSTANT_Fieldref` | `FieldRefEntry` | Owner-qualified reference to a field |
+| `CONSTANT_Methodref` | `MethodRefEntry` | Owner-qualified reference to a class method |
+| `CONSTANT_InterfaceMethodref` | `InterfaceMethodRefEntry` | Owner-qualified reference to an interface method |
+| `CONSTANT_MethodType` | `MethodTypeEntry` | Method descriptor not tied to a specific method |
+| `CONSTANT_MethodHandle` | `MethodHandleEntry` | Method handle reference carrying a `reference kind` |
+| `CONSTANT_String` | `StringEntry` | String constant referenced via a UTF-8 entry |
+| `CONSTANT_Dynamic`, `CONSTANT_InvokeDynamic` | `ConstantDynamicEntry`, `InvokeDynamicEntry` | Associated with a bootstrap method, not equivalent to a normal method reference |
 
-Ví dụ minh họa cấu trúc các mục mà một lời gọi constructor có thể sử dụng:
+Example illustrating the entry structure a constructor call might use:
 
 ```text
 #1  Utf8        java/lang/Object
@@ -54,39 +54,39 @@ Methodref #6
        └── type    → ()V
 ```
 
-Đây là **ví dụ cấu trúc**, không phải cam kết rằng `javac` sẽ gán các chỉ số chính xác như trên. Chỉ số và thứ tự mục trong constant pool phụ thuộc classfile cụ thể.
+This is a **structural example**, not a guarantee that `javac` will assign these exact indices. Constant pool indices and entry order depend on the specific class file.
 
-### 2.2. Chỉ số, tag và width
+### 2.2. Indices, Tags, and Width
 
-Các API được chuẩn hóa:
+Standardized APIs:
 
-- `ClassModel.constantPool()` trả về một `ConstantPool`.
-- `ConstantPool.size()` trả về **cận trên độc quyền** của chỉ số, không phải số phần tử thực tế.
-- `ConstantPool.entryByIndex(i)` truy cập mục theo chỉ số; `entryByIndex(i, Class<T>)` kiểm tra loại kỳ vọng.
-- `PoolEntry.index()` cho biết chỉ số, `tag()` cho biết loại mục và `width()` cho biết số slot bị chiếm.
-- `ConstantPool` triển khai `Iterable<PoolEntry>` nên có thể duyệt trực tiếp bằng `for-each`.
+- `ClassModel.constantPool()` returns a `ConstantPool`.
+- `ConstantPool.size()` returns the **exclusive upper bound** of indices, not the actual element count.
+- `ConstantPool.entryByIndex(i)` accesses an entry by index; `entryByIndex(i, Class<T>)` checks the expected type.
+- `PoolEntry.index()` gives the index, `tag()` gives the entry kind, and `width()` gives the number of occupied slots.
+- `ConstantPool` implements `Iterable<PoolEntry>`, so it can be iterated directly with `for-each`.
 
-Đặc biệt, `LongEntry` và `DoubleEntry` **chiếm hai slot**. Slot ngay sau chúng **không được dùng**; gọi `entryByIndex` vào slot trống này có thể gây `ConstantPoolException`. Vì vậy, khi chỉ cần liệt kê các mục có thật, **ưu tiên vòng lặp `for (PoolEntry entry : pool)`** thay vì tự giả định mọi số trong khoảng từ 1 đến `size()-1` đều hợp lệ.
+In particular, `LongEntry` and `DoubleEntry` **occupy two slots**. The slot immediately following them **is unusable**; calling `entryByIndex` on this empty slot can throw `ConstantPoolException`. Therefore, when you only need to list actual entries, **prefer `for (PoolEntry entry : pool)`** instead of assuming every integer from 1 to `size()-1` is valid.
 
-Ngoài constant pool, classfile còn có bảng **bootstrap methods** cho các cơ chế như `invokedynamic` và *dynamic constants*. API đọc bảng này bằng `bootstrapMethodCount()` và `bootstrapMethodEntry(i)`. Không nên quy mọi trường hợp `invokedynamic` về một `MethodRefEntry` thông thường.
+Besides the constant pool, a class file has a **bootstrap methods** table for mechanisms like `invokedynamic` and *dynamic constants*. The API reads this table via `bootstrapMethodCount()` and `bootstrapMethodEntry(i)`. Do not reduce every `invokedynamic` case to a regular `MethodRefEntry`.
 
-## 3. Descriptor: ngôn ngữ kiểu ở mức JVM
+## 3. Descriptors: The JVM-Level Type Language
 
-### 3.1. Phân biệt binary name, internal name và descriptor
+### 3.1. Distinguishing Binary Name, Internal Name, and Descriptor
 
-Ba biểu diễn sau phục vụ những mục đích khác nhau:
+These three representations serve different purposes:
 
-| Khái niệm | Ví dụ cho `java.lang.String` | Dùng ở đâu |
+| Concept | Example for `java.lang.String` | Where Used |
 | --- | --- | --- |
-| **Binary name** | `java.lang.String` | Tên class thường gặp trong Java, reflection |
-| **Internal name** | `java/lang/String` | Tên trong `CONSTANT_Class` cho một class/interface |
-| **Field descriptor** | `Ljava/lang/String;` | Biểu diễn kiểu ở trường, tham số và kết quả phương thức |
+| **Binary name** | `java.lang.String` | Ordinary class names in Java and reflection |
+| **Internal name** | `java/lang/String` | Name inside `CONSTANT_Class` for a class/interface |
+| **Field descriptor** | `Ljava/lang/String;` | Type representation in fields, method parameters, and return types |
 
-Với **array class**, `ClassEntry` có thể giữ ngay một *array descriptor* như `[I` hoặc `[Ljava/lang/String;` thay vì một internal name của class thông thường.
+For **array classes**, `ClassEntry` can hold an *array descriptor* directly such as `[I` or `[Ljava/lang/String;` rather than an ordinary class internal name.
 
-### 3.2. Ký hiệu descriptor thường gặp
+### 3.2. Common Descriptor Notations
 
-| Java type | Descriptor | Giải thích |
+| Java Type | Descriptor | Explanation |
 | --- | --- | --- |
 | `boolean` | `Z` | Boolean |
 | `byte` | `B` | Byte |
@@ -96,35 +96,35 @@ Với **array class**, `ClassEntry` có thể giữ ngay một *array descriptor
 | `long` | `J` | Long |
 | `float` | `F` | Float |
 | `double` | `D` | Double |
-| `void` | `V` | **Chỉ hợp lệ cho kiểu trả về của method** |
+| `void` | `V` | **Valid only for a method return type** |
 | `java.lang.String` | `Ljava/lang/String;` | `L` + internal name + `;` |
-| `int[]` | `[I` | Một chiều |
-| `java.lang.String[][]` | `[[Ljava/lang/String;` | Hai chiều |
+| `int[]` | `[I` | One-dimensional |
+| `java.lang.String[][]` | `[[Ljava/lang/String;` | Two-dimensional |
 
-**Method descriptor** có hình thức:
+A **method descriptor** has the form:
 
 ```text
-(<descriptor-tham-so-1><descriptor-tham-so-2>...)<descriptor-ket-qua>
+(<param-descriptor-1><param-descriptor-2>...)<return-descriptor>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 ()V
-    → không nhận tham số; trả về void
+    → takes no parameters; returns void
 
 (I)Ljava/lang/String;
-    → nhận int; trả về String
+    → takes int; returns String
 
 ([ILjava/lang/String;)Z
-    → nhận int[] và String; trả về boolean
+    → takes int[] and String; returns boolean
 ```
 
-**Không nhầm descriptor với generic signature.** Ví dụ `List<String>` thường có field descriptor `Ljava/util/List;`; thông tin kiểu tổng quát như tham số `String` có thể nằm trong thuộc tính `Signature` riêng. Descriptor theo JVM mô tả **erased type** cần thiết để liên kết field/method; nó không biểu diễn đầy đủ generic types của mã nguồn.
+**Do not confuse descriptors with generic signatures.** For instance, `List<String>` typically has the field descriptor `Ljava/util/List;`; generic type information such as the `String` type argument may reside in a separate `Signature` attribute. JVM descriptors describe the **erased type** needed to link fields/methods; they do not represent the full generic types of source code.
 
-### 3.3. Dùng `ClassDesc` và `MethodTypeDesc` thay vì tự ghép chuỗi
+### 3.3. Using `ClassDesc` and `MethodTypeDesc` Instead of Building Strings Manually
 
-Các kiểu **nominal descriptor** trong `java.lang.constant` đã là API ổn định từ trước Java 24. Chúng biểu diễn tên/kiểu ở mức biểu tượng và giúp tránh nhiều lỗi định dạng chuỗi.
+**Nominal descriptor** types in `java.lang.constant` have been stable API since before Java 24. They represent names/types symbolically and prevent many string-formatting bugs.
 
 ```java
 import java.lang.constant.ClassDesc;
@@ -146,7 +146,7 @@ public class DescribeTypes {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ljava/lang/String;
@@ -155,15 +155,15 @@ Ljava/lang/String;
 2
 ```
 
-`ClassDesc.of("java.lang.String")` nhận **binary name**, trong khi `ClassDesc.ofDescriptor(...)` và `MethodTypeDesc.ofDescriptor(...)` nhận **descriptor theo JVM**. Dùng nhầm `java.lang.String` và `Ljava/lang/String;` ở các API đó là một nguồn lỗi phổ biến.
+`ClassDesc.of("java.lang.String")` accepts a **binary name**, whereas `ClassDesc.ofDescriptor(...)` and `MethodTypeDesc.ofDescriptor(...)` accept a **JVM descriptor**. Mixing up `java.lang.String` and `Ljava/lang/String;` in these APIs is a common source of errors.
 
-**Giới hạn quan trọng:** tạo `ClassDesc` hoặc `MethodTypeDesc` **không tải class và không kiểm tra lớp thực sự có mặt trên classpath**. Chúng là mô tả biểu tượng; kiểm chứng sự tồn tại và khả năng liên kết thuộc giai đoạn riêng.
+**Important limitation:** creating a `ClassDesc` or `MethodTypeDesc` **does not load classes and does not verify that the class actually exists on the classpath**. They are symbolic descriptions; verifying existence and linkability belongs to a separate phase.
 
-## 4. Symbolic reference: owner + name + type
+## 4. Symbolic References: owner + name + type
 
-### 4.1. Tham chiếu đến field và method
+### 4.1. References to Fields and Methods
 
-Một `MemberRefEntry` chứa hai thành phần liên kết:
+A `MemberRefEntry` holds two linked components:
 
 ```text
 MemberRefEntry
@@ -173,15 +173,15 @@ MemberRefEntry
         └── type()  → Utf8Entry (descriptor)
 ```
 
-Trong API, `MemberRefEntry` là interface chung của:
+In the API, `MemberRefEntry` is the common superinterface of:
 
-- `FieldRefEntry`: `typeSymbol()` trả về `ClassDesc`.
-- `MethodRefEntry`: `typeSymbol()` trả về `MethodTypeDesc`.
-- `InterfaceMethodRefEntry`: cũng dùng `MethodTypeDesc` để mô tả method.
+- `FieldRefEntry`: `typeSymbol()` returns `ClassDesc`.
+- `MethodRefEntry`: `typeSymbol()` returns `MethodTypeDesc`.
+- `InterfaceMethodRefEntry`: also uses `MethodTypeDesc` to describe the method.
 
-Hai hàm tiện ích của `MemberRefEntry`, `name()` và `type()`, trả về `Utf8Entry`. Khi muốn chuỗi, gọi `stringValue()`; khi muốn biểu diễn kiểu phù hợp, dùng `typeSymbol()` trên interface chuyên biệt.
+Two convenience methods on `MemberRefEntry`, `name()` and `type()`, return `Utf8Entry`. When you want a string, call `stringValue()`; when you want the appropriate typed representation, use `typeSymbol()` on the specialized interface.
 
-Ví dụ về lời gọi `System.out.println("Hi")`:
+Example for the call `System.out.println("Hi")`:
 
 ```text
 FieldRefEntry:
@@ -195,33 +195,33 @@ MethodRefEntry:
   type  = (Ljava/lang/String;)V
 ```
 
-Một `NameAndTypeEntry` đơn lẻ **chưa nói được thành viên thuộc lớp nào**; owner mới hoàn thiện tham chiếu. Đồng thời, hai method cùng tên nhưng khác tham số là hai signature khác nhau, được phân biệt bởi descriptor. Fieldref và Methodref có các quy tắc phân giải khác nhau theo JVM.
+A `NameAndTypeEntry` by itself **does not tell you which class owns the member**; the owner completes the reference. Likewise, two methods with the same name but different parameters are two distinct signatures, distinguished by their descriptors. `Fieldref` and `Methodref` follow different resolution rules under the JVM.
 
-### 4.2. Định nghĩa thành viên và tham chiếu đến thành viên là hai thứ khác nhau
+### 4.2. Member Declarations and Member References Are Two Different Things
 
-Giả sử một class khai báo `String label;` nhưng cũng gọi `String.length()`:
+Suppose a class declares `String label;` and also calls `String.length()`:
 
-- `ClassModel.fields()` và `FieldModel.fieldName()/fieldType()` mô tả **field được khai báo trong chính class**.
-- `ClassModel.methods()` và `MethodModel.methodName()/methodType()` mô tả **method được khai báo**.
-- `FieldRefEntry` hoặc `MethodRefEntry` trong constant pool mô tả **tham chiếu biểu tượng** có thể được bytecode sử dụng.
+- `ClassModel.fields()` and `FieldModel.fieldName()/fieldType()` describe **fields declared in the class itself**.
+- `ClassModel.methods()` and `MethodModel.methodName()/methodType()` describe **declared methods**.
+- `FieldRefEntry` or `MethodRefEntry` in the constant pool describes **symbolic references** that bytecode may use.
 
-Một constant-pool reference **không bảo đảm** rằng method/field đích tồn tại, có thể truy cập, hay đã được JVM liên kết thành công. Nó cũng không nhất thiết xuất hiện dưới dạng lời gọi thực tế trong bytecode đang thực thi (một entry có thể không được dùng). Khi thực thi, JVM áp dụng các quy tắc **resolution, access checks và dynamic dispatch** tùy loại chỉ thị.
+A constant-pool reference **does not guarantee** that the target method/field exists, is accessible, or can be linked by the JVM. Nor does it necessarily appear as an active call in executable bytecode (an entry may be unused). At runtime, the JVM applies **resolution, access checks, and dynamic dispatch** rules depending on the instruction kind.
 
-### 4.3. Tại sao không dùng tên class như khóa định danh duy nhất?
+### 4.3. Why Not Use Only the Class Name as a Unique Key?
 
-`java/lang/String` chỉ định kiểu, chưa chỉ định method; `println` chỉ định tên, chưa chỉ định kiểu tham số; còn `(Ljava/lang/String;)V` chỉ định method descriptor, chưa chỉ định owner. Khi đối chiếu các tham chiếu giữa nhiều classfile, khóa phân tích hữu ích thường là:
+`java/lang/String` specifies a type, not a method; `println` specifies a name, not parameter types; and `(Ljava/lang/String;)V` specifies a method descriptor, not an owner. When matching references across class files, a useful analysis key is usually:
 
 ```text
 (member-kind, owner-internal-name, member-name, descriptor)
 ```
 
-Ví dụ `(METHOD, java/io/PrintStream, println, (Ljava/lang/String;)V)`. Ngoài bộ bốn đó, loại opcode và các quy tắc JVM liên quan đến interface, static/instance và dispatch vẫn có thể ảnh hưởng ý nghĩa của thao tác.
+For example `(METHOD, java/io/PrintStream, println, (Ljava/lang/String;)V)`. Beyond that 4-tuple, the opcode kind and JVM rules around interfaces, static/instance members, and dispatch can still affect the operation's meaning.
 
-## 5. Ví dụ thực hành: đọc constant pool của một tệp `.class`
+## 5. Hands-On Example: Reading the Constant Pool of a `.class` File
 
-### 5.1. Tạo lớp mẫu
+### 5.1. Creating a Sample Class
 
-Tạo tệp `Sample.java`:
+Create `Sample.java`:
 
 ```java
 public class Sample {
@@ -241,17 +241,17 @@ public class Sample {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac Sample.java
 ```
 
-Mã này tạo ra `Sample.class` để chương trình kế tiếp đọc. Không cần bật preview, không cần Maven/Gradle.
+This creates `Sample.class` for the next program to read. No preview flag, Maven, or Gradle is needed.
 
-### 5.2. Công cụ liệt kê mục có tham chiếu
+### 5.2. Tool to List Reference Entries
 
-Tạo tệp `InspectPool.java`:
+Create `InspectPool.java`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -269,7 +269,7 @@ public class InspectPool {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Cách dùng: java InspectPool.java <duong-dan-class>"
+                "Usage: java InspectPool.java <path-to-class>"
             );
         }
 
@@ -282,7 +282,7 @@ public class InspectPool {
 
         for (FieldModel field : model.fields()) {
             System.out.printf(
-                "Khai báo field: %s : %s%n",
+                "Declared field: %s : %s%n",
                 field.fieldName().stringValue(),
                 field.fieldType().stringValue()
             );
@@ -290,7 +290,7 @@ public class InspectPool {
 
         for (MethodModel method : model.methods()) {
             System.out.printf(
-                "Khai báo method: %s %s%n",
+                "Declared method: %s %s%n",
                 method.methodName().stringValue(),
                 method.methodType().stringValue()
             );
@@ -318,27 +318,27 @@ public class InspectPool {
 }
 ```
 
-Chạy với **JDK 24 trở lên**:
+Run with **JDK 24 or newer**:
 
 ```bash
 java InspectPool.java Sample.class
 ```
 
-Bạn sẽ thấy phần khai báo của `Sample` (như field `message : Ljava/lang/String;` và method `length ()I`) cùng các tham chiếu trong constant pool đến `java/lang/Object.<init>()V`, `java/lang/String.length()I`, `java/lang/System.out:Ljava/io/PrintStream;`, v.v.
+You will see `Sample`'s declarations (such as field `message : Ljava/lang/String;` and method `length ()I`) alongside constant pool references to `java/lang/Object.<init>()V`, `java/lang/String.length()I`, `java/lang/System.out:Ljava/io/PrintStream;`, etc.
 
-**Không so khớp toàn bộ output như một “snapshot” cố định**: `javac` có thể sinh các mục khác và sắp xếp khác theo phiên bản, tùy chọn biên dịch hoặc thay đổi mã. Chỉ nên kiểm tra các thuộc tính ngữ nghĩa mong đợi như owner, tên, descriptor và loại entry.
+**Do not match the entire output as a fixed "snapshot"**: `javac` may emit different entries and order them differently depending on version, compiler options, or code edits. Verify only expected semantic properties such as owner, name, descriptor, and entry kind.
 
-Các chi tiết đáng chú ý trong mã:
+Notable details in the code:
 
-- `ClassFile.of().parse(byte[])` xây dựng `ClassModel` mà **không tự load class để thực thi**.
-- `model.thisClass().asInternalName()` lấy tên nội bộ từ `ClassEntry`.
-- `field.fieldType()` và `method.methodType()` trả về descriptor dưới dạng `Utf8Entry`; có thể dùng `field.fieldTypeSymbol()` và `method.methodTypeSymbol()` nếu muốn biểu diễn có kiểu.
-- `for (PoolEntry entry : pool)` tránh truy cập nhầm slot trống sau `LongEntry`/`DoubleEntry`.
-- `MemberRefEntry.owner()/name()/type()` cho thông tin trực tiếp để xây công cụ kiểm kê phụ thuộc.
+- `ClassFile.of().parse(byte[])` constructs `ClassModel` **without loading the class for execution**.
+- `model.thisClass().asInternalName()` extracts the internal name from `ClassEntry`.
+- `field.fieldType()` and `method.methodType()` return descriptors as `Utf8Entry`; you can use `field.fieldTypeSymbol()` and `method.methodTypeSymbol()` when typed representations are desired.
+- `for (PoolEntry entry : pool)` avoids accessing unusable empty slots after `LongEntry`/`DoubleEntry`.
+- `MemberRefEntry.owner()/name()/type()` provide direct data for building dependency inventory tools.
 
-### 5.3. Khi cần xem đúng chỉ thị nào đang dùng reference
+### 5.3. Checking Exactly Which Instructions Use a Reference
 
-Việc một `MethodRefEntry` xuất hiện trong constant pool chưa đủ khẳng định nó được gọi. Để kiểm tra **bytecode thực tế**, dùng `CodeModel` và các instruction models. Thêm phương thức sau vào một chương trình đọc classfile (và gọi nó sau khi đã có `model`):
+Seeing a `MethodRefEntry` in the constant pool does not suffice to prove it is called. To inspect **actual bytecode**, use `CodeModel` and instruction models. Add the following method to a class-file reader program (and invoke it after obtaining `model`):
 
 ```java
 import java.lang.classfile.ClassModel;
@@ -374,13 +374,13 @@ static void showReferencedMembers(ClassModel model) {
 }
 ```
 
-**Đây là đoạn phương thức minh họa**, cần đặt bên trong một lớp Java và thêm các `import` ở đầu tệp; nó không phải chương trình độc lập. `InvokeInstruction` áp dụng cho các lệnh gọi method thông thường; `invokedynamic` có model riêng và không được liệt kê bởi nhánh `InvokeInstruction` này. Tùy nhu cầu, cần phân tích thêm các loại instruction khác.
+**This is an illustrative method snippet** that must be placed inside a Java class with the imports at the top of the file; it is not a standalone program. `InvokeInstruction` applies to normal method calls; `invokedynamic` has its own model and is not listed by this `InvokeInstruction` branch. Depending on your needs, analyze other instruction types as well.
 
-## 6. Dùng symbolic descriptor khi tạo tham chiếu mới
+## 6. Using Symbolic Descriptors When Creating New References
 
-Không nên tự tạo mảng byte hoặc nối chuỗi `CONSTANT_Utf8`, `CONSTANT_Class`, `NameAndType` và `Methodref` để mô tả một method. Class-File API có **`ConstantPoolBuilder`**, giúp tạo và tái sử dụng các entry tương ứng từ các descriptor có kiểu.
+Do not manually build byte arrays or concatenate `CONSTANT_Utf8`, `CONSTANT_Class`, `NameAndType`, and `Methodref` entries to describe a method. The Class-File API provides **`ConstantPoolBuilder`**, which creates and reuses the corresponding entries from typed descriptors.
 
-Ví dụ minh họa **cách mô tả tham chiếu**, chưa tạo một classfile hoàn chỉnh:
+Illustrative example showing **how to describe references**, before building a full class file:
 
 ```java
 import java.lang.classfile.constantpool.ConstantPoolBuilder;
@@ -419,77 +419,77 @@ public class BuildSymbols {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 java/lang/System.out : Ljava/io/PrintStream;
 java/io/PrintStream.println : (Ljava/lang/String;)V
 ```
 
-`ConstantPoolBuilder.of()` tạo builder độc lập. Các factory như `fieldRefEntry(ClassDesc, String, ClassDesc)` và `methodRefEntry(ClassDesc, String, MethodTypeDesc)` tạo/reuse các entry tương ứng. **Chỉ tạo `FieldRefEntry` và `MethodRefEntry` không sinh bytecode gọi method**: để tạo classfile chạy được, còn cần thiết lập class, methods, instructions, stack/locals và những thuộc tính bắt buộc khác.
+`ConstantPoolBuilder.of()` creates a standalone builder. Factories such as `fieldRefEntry(ClassDesc, String, ClassDesc)` and `methodRefEntry(ClassDesc, String, MethodTypeDesc)` create or reuse corresponding entries. **Creating `FieldRefEntry` and `MethodRefEntry` alone does not generate bytecode that calls the method**: producing a runnable class file also requires configuring the class, methods, instructions, stack/locals, and other required attributes.
 
-Khi dùng `ClassFile.build(...)` hoặc `ClassFile.transformClass(...)` để tạo/chuyển đổi class, builder của classfile có một `constantPool()` tương ứng; thông thường nên để nó **tự quản lý constant-pool entries** từ symbolic descriptors. Nếu cần tận dụng mục có sẵn khi biến đổi một `ClassModel`, API cung cấp `ConstantPoolBuilder.of(ClassModel)` và các tùy chọn chia sẻ pool. Tránh sao chép một **chỉ số `#n` từ classfile nguồn** rồi giả định nó vẫn trỏ cùng entry trong classfile đích.
+When using `ClassFile.build(...)` or `ClassFile.transformClass(...)` to create or transform a class, the class-file builder has a corresponding `constantPool()`; normally you should let it **automatically manage constant-pool entries** from symbolic descriptors. When reusing existing entries while transforming a `ClassModel`, the API provides `ConstantPoolBuilder.of(ClassModel)` and pool-sharing options. Avoid copying an **index `#n` from a source class file** and assuming it still points to the same entry in the target class file.
 
-## 7. Hiệu năng, an toàn và giới hạn phân tích
+## 7. Performance, Safety, and Analysis Limits
 
-### 7.1. Parsing theo nhu cầu
+### 7.1. On-Demand Parsing
 
-Class-File API thiết kế để mô hình các mục đọc từ classfile được **khởi tạo/phân tích lười (*lazy*)**. Nội dung của `PoolEntry` có thể chưa được giải mã hoặc kiểm tra đầy đủ ngay khi `parse(byte[])` trả về.
+The Class-File API is designed so that models of entries read from a class file are **lazily initialized/parsed (*lazy*)**. The contents of a `PoolEntry` may not be fully decoded or validated when `parse(byte[])` returns.
 
-Nếu tệp `.class` bị hỏng, `IllegalArgumentException` hoặc các ngoại lệ liên quan đến cấu trúc constant pool có thể chỉ xuất hiện **khi truy cập entry** hoặc khi gọi `asSymbol()`/`stringValue()`. Vì thế, một lần `parse` thành công **không đồng nghĩa toàn bộ tệp đã được xác minh**.
+If a `.class` file is corrupted, `IllegalArgumentException` or exceptions related to constant pool structure may only surface **when accessing an entry** or calling `asSymbol()`/`stringValue()`. Thus, a successful `parse` **does not mean the entire file has been validated**.
 
-Khi quét lượng lớn classfile:
+When scanning large numbers of class files:
 
-- Chỉ truy cập phần dữ liệu thực sự cần thiết; không giải mã mọi `Utf8Entry` chỉ để tìm một tên.
-- Khi lọc tên, `Utf8Entry.equalsString("target")` là lựa chọn tối ưu hơn việc giải mã chuỗi bằng `stringValue()` rồi so sánh, theo hướng dẫn API.
-- Xử lý lỗi theo **từng tệp** và ghi rõ đường dẫn/class gây lỗi để một classfile hỏng không làm dừng toàn bộ batch ngoài ý muốn.
-- Với dữ liệu bên ngoài không đáng tin cậy, đặt giới hạn kích thước, thời gian và phạm vi đọc; không tải hoặc thực thi mã của classfile chỉ để phân tích biểu tượng.
+- Access only the data actually needed; do not decode every `Utf8Entry` just to find one name.
+- When filtering by name, `Utf8Entry.equalsString("target")` is preferable to decoding a `String` via `stringValue()` and then comparing, per the API guidelines.
+- Handle errors **per file** and log the offending path/class so a single corrupted class file does not abort an entire batch unintentionally.
+- For untrusted external data, enforce size, time, and read-scope limits; never load or execute class-file code merely for symbolic analysis.
 
-### 7.2. Symbolic reference không tương đương runtime linkage
+### 7.2. Symbolic References Are Not Equivalent to Runtime Linkage
 
-Một `ClassDesc` hoặc `MemberRefEntry` có thể mô tả tên không tồn tại trong runtime hiện tại. Class-File API đọc/ghi cấu trúc; **JVM class loading, resolution, verification và access checks** là các bước khác. Không dùng sự tồn tại của entry để kết luận rằng chương trình chắc chắn khởi chạy trên JDK khác, có đủ module, hay vượt qua các ràng buộc truy cập.
+A `ClassDesc` or `MemberRefEntry` can describe a name that does not exist in the current runtime. The Class-File API reads/writes structure; **JVM class loading, resolution, verification, and access checks** are separate stages. Do not conclude from an entry's presence that a program will definitely launch on another JDK, has all required modules, or passes access controls.
 
-Những trường hợp làm phân tích phụ thuộc khó hơn:
+Cases that make dependency analysis harder:
 
-- **Reflection:** mã dùng tên lớp ở chuỗi ký tự có thể tải lớp trong runtime, nhưng không có `MethodRefEntry` tương ứng.
-- **Dynamic invocation:** `InvokeDynamicEntry` và bảng bootstrap methods mang thông tin về call site khác với method invocation thông thường.
-- **Generic signatures:** `Signature` attribute chứa thông tin generic vượt ngoài field/method descriptor đã bị xóa kiểu.
-- **Thay đổi ABI:** một method có cùng tên nhưng đổi tham số hoặc kiểu trả về tạo descriptor khác, dẫn đến khả năng lỗi liên kết khi chạy.
-- **Chuyển đổi classfile:** thêm/xóa constant pool entry có thể làm thay đổi các chỉ số; thao tác bytecode nên để API builder xử lý tham chiếu.
+- **Reflection:** code holding class names in string literals may load classes at runtime without any corresponding `MethodRefEntry`.
+- **Dynamic invocation:** `InvokeDynamicEntry` and the bootstrap methods table carry call-site information that differs from ordinary method invocations.
+- **Generic signatures:** the `Signature` attribute stores generic info beyond type-erased field/method descriptors.
+- **ABI changes:** a method keeping the same name but changing parameters or return type yields a different descriptor, leading to potential runtime linkage errors.
+- **Class-file transformation:** adding or removing constant pool entries can shift indices; bytecode manipulation should let builder APIs handle references.
 
-### 7.3. Khi nào dùng Class-File API, `javap` hay reflection?
+### 7.3. When to Use Class-File API, `javap`, or Reflection?
 
-| Mục đích | Công cụ phù hợp |
+| Purpose | Suitable Tool |
 | --- | --- |
-| Xem nhanh bytecode và constant pool để học hoặc debug | `javap -v Sample.class`, `javap -c Sample` |
-| Quét hàng loạt tệp `.class`, tìm descriptor, owner, opcode | Class-File API |
-| Sinh hoặc chuyển đổi classfile theo mô hình có kiểu | Class-File API với các builders và transforms |
-| Tìm các thành viên **đã load** và được runtime phản ánh | Reflection (`Class`, `Method`, `Field`) |
-| Đánh giá compatibility/linkage trên runtime đích | Biên dịch, kiểm thử, chạy trên JDK đích; kết hợp phân tích classfile khi cần |
+| Quickly inspect bytecode and constant pool for learning or debugging | `javap -v Sample.class`, `javap -c Sample` |
+| Scan many `.class` files in bulk for descriptors, owners, opcodes | Class-File API |
+| Generate or transform class files with a typed model | Class-File API with builders and transforms |
+| Inspect members **already loaded** and reflected by the runtime | Reflection (`Class`, `Method`, `Field`) |
+| Evaluate compatibility/linkage on the target runtime | Compile, test, and run on the target JDK; combine with class-file analysis when needed |
 
-Tránh phụ thuộc vào các class **nội bộ của JDK** (ví dụ thư viện ASM được đóng gói trong package `jdk.internal.*`) vì chúng không phải API công khai ổn định. Với công cụ dùng thư viện ngoài như ASM, vẫn có thể dùng phiên bản thư viện được bảo trì nếu có lý do phù hợp; Class-File API là lựa chọn chuẩn trong JDK 24+ cho nhiều tác vụ tương ứng.
+Avoid depending on **internal JDK classes** (such as the ASM library shaded in `jdk.internal.*`) as they are not stable public APIs. Tools already using external libraries such as ASM can keep using maintained versions where appropriate; the Class-File API is the standard choice in JDK 24+ for many corresponding tasks.
 
-## 8. Bài thực hành và kết quả kỳ vọng
+## 8. Hands-On Exercises and Expected Results
 
-1. **Đọc cấu trúc:** biên dịch `Sample.java`, dùng `javap -v Sample.class` rồi chạy `InspectPool.java`. Tìm `ClassEntry` của `java/lang/Object`, `MethodRefEntry` cho `String.length()I` và `FieldRefEntry` cho `System.out`. So sánh thông tin owner, name, descriptor mà không dựa vào chỉ số cụ thể.
-2. **Phân biệt descriptor:** viết `ClassDesc.of("java.util.List").descriptorString()` và `ClassDesc.ofDescriptor("[[I").descriptorString()`. Dự đoán lần lượt `Ljava/util/List;` và `[[I`.
-3. **Method descriptor:** dùng `MethodTypeDesc.ofDescriptor("(ILjava/lang/String;)V")`; kiểm tra `parameterCount() == 2` và kiểu trả về `void`.
-4. **Thử quá tải:** tạo hai overload `calculate(int)` và `calculate(long)` trong một lớp. Xác nhận method descriptors khác nhau (`(I)...` so với `(J)...`) và tên method giống nhau.
-5. **Phân tích instruction:** đặt `showReferencedMembers(model)` vào một lớp tiện ích rồi kiểm tra lệnh `invokevirtual` đối với `String.length` và `getstatic` đối với `System.out`.
-6. **Đánh giá lỗi:** thử đọc một file bất kỳ không đúng định dạng `.class`, bắt ngoại lệ ở tầng quét và trả thông báo có tên tệp; không gọi `defineClass` hoặc tải lớp chỉ để xem constant pool.
+1. **Read structure:** compile `Sample.java`, run `javap -v Sample.class`, then run `InspectPool.java`. Locate the `ClassEntry` for `java/lang/Object`, the `MethodRefEntry` for `String.length()I`, and the `FieldRefEntry` for `System.out`. Compare owner, name, and descriptor without relying on specific indices.
+2. **Distinguish descriptors:** write `ClassDesc.of("java.util.List").descriptorString()` and `ClassDesc.ofDescriptor("[[I").descriptorString()`. Predict `Ljava/util/List;` and `[[I` respectively.
+3. **Method descriptor:** use `MethodTypeDesc.ofDescriptor("(ILjava/lang/String;)V")`; verify `parameterCount() == 2` and `void` return type.
+4. **Test overloading:** create two overloads `calculate(int)` and `calculate(long)` in one class. Confirm different method descriptors (`(I)...` vs `(J)...`) and identical method names.
+5. **Analyze instructions:** place `showReferencedMembers(model)` in a utility class and inspect the `invokevirtual` instruction for `String.length` and `getstatic` for `System.out`.
+6. **Evaluate errors:** try reading an arbitrary non-`.class` file, catch exceptions at the scan layer, and output a message containing the filename; never call `defineClass` or load a class solely to inspect its constant pool.
 
-**Gợi ý tự kiểm tra:** kiểu `String` trong descriptor phải có dấu `L...;`; `int` có mã `I`; method descriptor phải có dấu ngoặc tham số. `NameAndTypeEntry` không chứa owner; `MemberRefEntry` mới ghép owner với name/type. `ConstantPool.size()` là cận trên chỉ số chứ không phải số mục thật. Kiểu kết quả của `FieldRefEntry.typeSymbol()` là `ClassDesc`, còn `MethodRefEntry.typeSymbol()` là `MethodTypeDesc`.
+**Self-check hints:** `String` in a descriptor must be enclosed in `L...;`; `int` has code `I`; method descriptors must have parameter parentheses. `NameAndTypeEntry` does not contain an owner; `MemberRefEntry` pairs an owner with name/type. `ConstantPool.size()` is the index upper bound rather than the true entry count. `FieldRefEntry.typeSymbol()` returns `ClassDesc`, whereas `MethodRefEntry.typeSymbol()` returns `MethodTypeDesc`.
 
-## 9. Tài liệu chính thức để đối chiếu
+## 9. Official References for Cross-Checking
 
-- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484): API được chuẩn hóa trong Java 24, mục tiêu và thiết kế.
-- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): cách parse, build, transform, symbolic information, lazy parsing.
-- [Oracle JDK 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): `PoolEntry`, cách đọc và tạo entries, `ConstantPoolBuilder`, lưu ý đối với chuỗi UTF-8 và ngoại lệ.
-- [Oracle JDK 24 — `ConstantPool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html): `size()`, `iterator()`, `entryByIndex()` và các chỉ số không sử dụng được.
-- [Oracle JDK 24 — `MemberRefEntry`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/MemberRefEntry.html), [`NameAndTypeEntry`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/NameAndTypeEntry.html): cấu trúc owner/name/descriptor.
-- [Oracle JDK 24 — `ClassDesc`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/constant/ClassDesc.html), [`MethodTypeDesc`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/constant/MethodTypeDesc.html): thao tác descriptor có kiểu.
-- [Oracle JDK 24 — `InvokeInstruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) và [`FieldInstruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html): liên kết chỉ thị bytecode với member references.
-- [Oracle JDK 26 — Class-File API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html): đối chiếu sự hiện diện và cách dùng trong JDK hiện đại.
-- [Java Virtual Machine Specification — Chapter 4, Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html): định dạng constant pool, internal names, field/method descriptors và symbolic references.
+- [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484): standardized API in Java 24, goals and design.
+- [Oracle JDK 24 — `java.lang.classfile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html): how to parse, build, transform, symbolic information, lazy parsing.
+- [Oracle JDK 24 — `java.lang.classfile.constantpool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html): `PoolEntry`, reading and creating entries, `ConstantPoolBuilder`, notes on UTF-8 strings and exceptions.
+- [Oracle JDK 24 — `ConstantPool`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/ConstantPool.html): `size()`, `iterator()`, `entryByIndex()`, and unusable indices.
+- [Oracle JDK 24 — `MemberRefEntry`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/MemberRefEntry.html), [`NameAndTypeEntry`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/NameAndTypeEntry.html): owner/name/descriptor structure.
+- [Oracle JDK 24 — `ClassDesc`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/constant/ClassDesc.html), [`MethodTypeDesc`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/constant/MethodTypeDesc.html): typed descriptor manipulation.
+- [Oracle JDK 24 — `InvokeInstruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/InvokeInstruction.html) and [`FieldInstruction`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/FieldInstruction.html): linking bytecode instructions to member references.
+- [Oracle JDK 26 — Class-File API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html): verifying presence and usage in modern JDKs.
+- [Java Virtual Machine Specification — Chapter 4, Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html): constant pool format, internal names, field/method descriptors, and symbolic references.
 
-**Ghi nhớ:** `PoolEntry` lưu cấu trúc classfile; `ClassDesc`/`MethodTypeDesc` cung cấp biểu diễn kiểu mang tính biểu tượng; `MemberRefEntry` gắn **owner + name + descriptor**. Phân tích chúng bằng Class-File API giúp đọc và biến đổi bytecode mà không phải tự giải mã mọi byte hoặc tải các lớp được tham chiếu.
+**Key takeaway:** `PoolEntry` stores class-file structure; `ClassDesc`/`MethodTypeDesc` provide symbolic type representations; `MemberRefEntry` binds **owner + name + descriptor**. Analyzing them with the Class-File API enables reading and transforming bytecode without manually decoding every byte or loading referenced classes.

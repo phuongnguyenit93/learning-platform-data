@@ -1,27 +1,27 @@
-# Kiểm thử buffer read-only, sai chỉ số, vùng rỗng và dữ liệu nhị phân
+# Testing Read-Only Buffers, Invalid Indices, Empty Regions, and Binary Data
 
-Khi làm việc với ByteBuffer, một test tốt cần xác nhận cả dữ liệu lẫn trạng thái của buffer. Các trường hợp dễ bị bỏ sót gồm buffer chỉ đọc, index vượt limit dù chưa vượt capacity, vùng sao chép có length bằng 0, byte có giá trị lớn hơn 127 và dữ liệu nhiều byte phụ thuộc byte order. Nếu chỉ kiểm tra một kết quả đọc thành công, lỗi ở ranh giới có thể xuất hiện muộn trong lúc parse packet hoặc xử lý dữ liệu nhị phân.
+When working with `ByteBuffer`, a thorough test must verify both data and buffer state. Frequently overlooked edge cases include read-only buffers, indices exceeding `limit` even while within `capacity`, copy regions with `length` equal to 0, bytes with values greater than 127, and multi-byte data dependent on byte order. If tests only check a single successful read, boundary bugs can surface late during packet parsing or binary data processing.
 
-ByteBuffer và các API absolute access hiện hành vẫn được dùng rộng rãi trên JDK hiện đại. Bài học này trình bày cách kiểm thử các trường hợp đó bằng JUnit Jupiter, phân biệt thao tác absolute với relative, và tạo dữ liệu nhị phân xác định mà không phụ thuộc vào backing array.
+`ByteBuffer` and current absolute-access APIs remain widely used on modern JDKs. This lesson shows how to test these cases using JUnit Jupiter, distinguish absolute from relative operations, and verify deterministic binary data without depending on backing arrays.
 
-## 1. Những trạng thái cần kiểm tra của ByteBuffer
+## 1. Buffer States to Verify
 
-Một buffer có bốn thuộc tính trạng thái thường ảnh hưởng đến thao tác:
+A buffer has four state properties that commonly affect operations:
 
-| Thuộc tính | Vai trò | Câu hỏi khi viết test |
+| Property | Role | Question when writing tests |
 |---|---|---|
-| capacity | Số phần tử tối đa mà buffer được tạo để chứa | Buffer có bao nhiêu byte được cấp phát? |
-| limit | Ranh giới hiện tại của vùng có thể đọc/ghi | Index có nằm trước limit không? |
-| position | Vị trí của thao tác relative tiếp theo | Thao tác có làm position thay đổi không? |
-| mark | Vị trí đã lưu để reset | Mark có còn hợp lệ sau thao tác không? |
+| capacity | Maximum number of elements the buffer was created to hold | How many bytes are allocated in the buffer? |
+| limit | Active boundary of the readable/writable region | Is the index before `limit`? |
+| position | Location of the next relative operation | Does the operation change `position`? |
+| mark | Saved position for `reset` | Is `mark` still valid after the operation? |
 
-Với absolute get/put, index được truyền trực tiếp và position không được dùng làm điểm bắt đầu. Với relative get/put, thao tác bắt đầu tại position và thường tăng position sau khi thành công.
+With absolute get/put, the index is passed directly and `position` is not used as the starting point. With relative get/put, the operation starts at `position` and typically advances `position` on success.
 
-Limit quan trọng hơn capacity khi xác minh chỉ số. Ví dụ buffer có capacity 16 nhưng limit bằng 5 thì index 5 không phải vị trí đọc hợp lệ, dù vùng nhớ vẫn được cấp phát.
+`limit` matters more than `capacity` when verifying indices. For instance, if a buffer has capacity 16 yet limit 5, index 5 is not a valid read position even though memory is allocated.
 
-## 2. Read-only buffer cho phép đọc nhưng cấm ghi qua view đó
+## 2. Read-Only Buffers Allow Reads While Forbidding Writes Through That View
 
-Có thể tạo read-only view bằng asReadOnlyBuffer():
+You can create a read-only view with `asReadOnlyBuffer()`:
 
 ~~~java
 ByteBuffer writable = ByteBuffer.wrap(
@@ -33,11 +33,11 @@ System.out.println(readOnly.get(1));       // 20
 readOnly.put(1, (byte) 99);                // ReadOnlyBufferException
 ~~~
 
-Read-only buffer vẫn hỗ trợ các thao tác đọc như get(), get(index), bulk get và đọc kiểu dữ liệu như getInt(). Các thao tác làm thay đổi nội dung qua chính read-only view sẽ ném ReadOnlyBufferException.
+A read-only buffer still supports read operations such as `get()`, `get(index)`, bulk `get`, and typed reads like `getInt()`. Operations that modify content through the read-only view itself throw `ReadOnlyBufferException`.
 
-Read-only là quyền truy cập của view, không phải bản sao bất biến của dữ liệu. Nếu buffer gốc vẫn có thể ghi và một phần khác của chương trình sửa nội dung qua buffer gốc, read-only view sẽ nhìn thấy thay đổi đó vì hai view chia sẻ vùng nhớ.
+Read-only is an access restriction of the view, not an immutable copy of the data. If the original buffer remains writable and another part of the program modifies content through the original buffer, the read-only view observes those changes because both views share memory.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuffer original = ByteBuffer.wrap(new byte[] {1, 2, 3});
@@ -48,11 +48,11 @@ original.put(0, (byte) 9);
 System.out.println(readOnly.get(0)); // 9
 ~~~
 
-Do đó, read-only buffer ngăn caller ghi thông qua reference đó, nhưng không bảo đảm dữ liệu nền không bao giờ thay đổi. Nếu cần snapshot độc lập, hãy sao chép dữ liệu sang buffer hoặc array riêng và kiểm soát quyền sở hữu bản sao.
+Therefore, a read-only buffer prevents callers from writing via that reference, yet does not guarantee the underlying data will never change. If an independent snapshot is required, copy the data to a separate buffer or array and control ownership of the copy.
 
-## 3. Kiểm thử đọc thành công và ghi bị từ chối
+## 3. Testing Successful Reads and Rejected Writes
 
-Test nên chứng minh read-only view vẫn đọc được dữ liệu và từ chối từng loại thao tác ghi quan trọng:
+Tests should prove that a read-only view can still read data and rejects each major write operation:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,9 +81,9 @@ class ReadOnlyBufferTest {
 }
 ~~~
 
-Trong test này, absolute put và relative put đều phải bị từ chối. Nên tách các assertion nếu muốn xác định rõ API ghi nào đã vô tình được gọi trong code production.
+In this test, both absolute `put` and relative `put` must be rejected. Separate assertions if you want to pinpoint which write API was accidentally called in production code.
 
-Một read-only buffer vẫn có thể làm nguồn cho một buffer đích có quyền ghi:
+A read-only buffer can still serve as the source for a writable destination buffer:
 
 ~~~java
 ByteBuffer source = ByteBuffer.wrap(new byte[] {4, 5, 6})
@@ -93,26 +93,26 @@ ByteBuffer target = ByteBuffer.allocate(3);
 target.put(source);
 ~~~
 
-Đây là thao tác hợp lệ vì chương trình chỉ đọc từ source và ghi vào target. Quyền read-only không ngăn buffer được dùng làm nguồn dữ liệu.
+This is valid because the program only reads from `source` and writes into `target`. Read-only status does not prevent a buffer from being used as a data source.
 
-## 4. Index hợp lệ được xác định theo limit
+## 4. Valid Indices Are Determined by limit
 
-Với absolute get(index), điều kiện cơ bản là:
+For absolute `get(index)`, the basic conditions are:
 
-- index không âm.
-- index nhỏ hơn limit.
+- `index` is non-negative.
+- `index` is less than `limit`.
 
-Nếu index âm hoặc index bằng/vượt limit, thao tác ném IndexOutOfBoundsException. Capacity không làm thay đổi quy tắc này.
+If `index` is negative or greater than or equal to `limit`, the operation throws `IndexOutOfBoundsException`. `capacity` does not alter this rule.
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(8);
 buffer.limit(3);
 
-buffer.get(2); // Hợp lệ
+buffer.get(2); // Valid
 buffer.get(3); // IndexOutOfBoundsException
 ~~~
 
-Có thể kiểm thử rõ trường hợp capacity còn lớn nhưng limit đã thu hẹp:
+You can explicitly test the case where `capacity` is still large yet `limit` has been narrowed:
 
 ~~~java
 @Test
@@ -129,22 +129,22 @@ void absoluteReadUsesLimitRatherThanCapacity() {
 }
 ~~~
 
-Đặt limit trước khi đọc giúp test mô phỏng đúng vùng dữ liệu hợp lệ đã được parse hoặc nhận từ bên ngoài.
+Setting `limit` before reading allows tests to accurately simulate a valid parsed or externally received data region.
 
-## 5. Phân biệt lỗi index và lỗi thiếu dữ liệu
+## 5. Distinguishing Index Errors from Insufficient Data Errors
 
-Hai loại thao tác có điều kiện lỗi khác nhau:
+The two kinds of operations have distinct failure conditions:
 
-| Thao tác | Trường hợp lỗi | Exception thường gặp |
+| Operation | Failure condition | Common exception |
 |---|---|---|
-| Absolute get(index) | index âm hoặc index >= limit | IndexOutOfBoundsException |
-| Absolute bulk get(index, dst, offset, length) | vùng nguồn hoặc vùng đích không hợp lệ | IndexOutOfBoundsException |
-| Relative get() | remaining bằng 0 | BufferUnderflowException |
-| Relative bulk get(dst, offset, length) | length lớn hơn remaining | BufferUnderflowException |
-| Relative put(byte) | remaining bằng 0 | BufferOverflowException |
-| Ghi vào read-only buffer | buffer không cho phép ghi | ReadOnlyBufferException |
+| Absolute `get(index)` | Negative index or `index >= limit` | `IndexOutOfBoundsException` |
+| Absolute bulk `get(index, dst, offset, length)` | Invalid source or destination region | `IndexOutOfBoundsException` |
+| Relative `get()` | `remaining` is 0 | `BufferUnderflowException` |
+| Relative bulk `get(dst, offset, length)` | `length` exceeds `remaining` | `BufferUnderflowException` |
+| Relative `put(byte)` | `remaining` is 0 | `BufferOverflowException` |
+| Writing to read-only buffer | Buffer does not allow writing | `ReadOnlyBufferException` |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -160,32 +160,32 @@ void distinguishesAbsoluteIndexFailureFromRelativeUnderflow() {
 }
 ~~~
 
-Không nên bắt tất cả các exception này rồi chuyển thành một kết quả rỗng. Index sai thường là lỗi lập trình hoặc dữ liệu không hợp lệ; underflow có thể có nghĩa là chưa nhận đủ dữ liệu để parse một cấu trúc hoàn chỉnh.
+Do not catch all these exceptions and convert them into an empty result. An invalid index typically indicates a programming bug or malformed input; underflow can mean insufficient bytes have arrived to parse a complete structure.
 
-## 6. Kiểm tra vùng absolute bulk get
+## 6. Checking Absolute Bulk Get Regions
 
-Từ Java 13, ByteBuffer có overload absolute bulk get cho phép đọc một vùng bắt đầu tại index vào một vùng trong byte array:
+Since Java 13, `ByteBuffer` has an absolute bulk get overload that reads a region starting at `index` into a slice of a byte array:
 
 ~~~java
 buffer.get(index, destinationArray, offset, length);
 ~~~
 
-Phương thức đọc length byte:
+The method reads `length` bytes:
 
-- Từ buffer bắt đầu tại index.
-- Ghi vào array bắt đầu tại offset.
-- Không thay đổi position của buffer.
+- From the buffer starting at `index`.
+- Writes into the array starting at `offset`.
+- Does not change the buffer's `position`.
 
-Phạm vi cần thỏa mãn:
+The ranges must satisfy:
 
 ~~~java
 length <= buffer.limit() - index
 length <= destinationArray.length - offset
 ~~~
 
-Sau khi đã xác nhận index và offset không âm, dạng kiểm tra dùng phép trừ giúp tránh tràn số khi cộng index + length.
+Once `index` and `offset` are confirmed non-negative, checking via subtraction avoids integer overflow when adding `index + length`.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.wrap(
@@ -197,11 +197,11 @@ byte[] output = new byte[3];
 buffer.get(1, output, 1, 2);
 ~~~
 
-Hai byte tại buffer index 1 và 2 được ghi vào output index 1 và 2. Position của buffer vẫn bằng 2; phần tử output index 0 không bị thay đổi.
+The two bytes at buffer indices 1 and 2 are written into `output` indices 1 and 2. The buffer's `position` remains 2; `output` index 0 is untouched.
 
-## 7. Kiểm thử sai index, offset và length
+## 7. Testing Invalid Index, Offset, and Length
 
-Test nên bao phủ cả hai phía của thao tác bulk: vùng đọc trong buffer và vùng ghi trong array.
+Tests should cover both sides of a bulk operation: the read region in the buffer and the write region in the array.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -238,20 +238,20 @@ class BufferRangeTest {
 }
 ~~~
 
-Nếu buffer có limit thấp hơn capacity, hãy bổ sung test vùng nguồn vượt limit nhưng chưa vượt capacity. Đây là trường hợp thường xuất hiện khi buffer chứa một packet lớn hơn phần dữ liệu hợp lệ hiện tại.
+If a buffer has a `limit` lower than `capacity`, add a test where the source region exceeds `limit` yet remains within `capacity`. This scenario often arises when a buffer holds a packet larger than the currently valid data portion.
 
-## 8. Vùng rỗng: length bằng 0
+## 8. Empty Regions: length Equal to 0
 
-Vùng rỗng là trường hợp hợp lệ trong nhiều API bulk. Nó có thể xuất hiện khi parser đọc một trường có độ dài 0, một payload tùy chọn không có dữ liệu hoặc một đoạn cần sao chép không chứa byte nào.
+An empty region is a valid case in many bulk APIs. It can appear when a parser reads a zero-length field, an optional payload with no data, or a slice to copy containing zero bytes.
 
-Với absolute bulk get, length bằng 0 không đọc byte nào và không thay đổi position. Các điểm bắt đầu vẫn phải nằm trong biên cho phép:
+For absolute bulk get, `length` equal to 0 reads no bytes and does not alter `position`. Starting positions must still lie within permitted bounds:
 
-- index có thể bằng limit khi length bằng 0.
-- offset có thể bằng destinationArray.length khi length bằng 0.
-- index hoặc offset âm vẫn không hợp lệ.
-- index lớn hơn limit hoặc offset lớn hơn độ dài array vẫn không hợp lệ.
+- `index` can equal `limit` when `length` is 0.
+- `offset` can equal `destinationArray.length` when `length` is 0.
+- Negative `index` or `offset` remains invalid.
+- `index` greater than `limit` or `offset` greater than array length remains invalid.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -276,11 +276,11 @@ void acceptsEmptyAbsoluteReadAtEndBoundaries() {
 }
 ~~~
 
-Không nhầm vùng rỗng với vùng không hợp lệ. Ví dụ length bằng 0 nhưng index âm vẫn phải bị từ chối. Một test vùng rỗng nên kiểm tra cả dữ liệu đích và position để chứng minh thao tác không gây tác dụng phụ.
+Do not confuse an empty region with an invalid region. For example, `length` 0 with a negative `index` must still be rejected. An empty-region test should check both destination data and `position` to confirm the operation has no side effects.
 
-### Vùng rỗng với relative bulk get
+### Empty Regions with Relative Bulk Get
 
-Relative bulk get với length bằng 0 không tiêu thụ dữ liệu và không tăng position:
+Relative bulk get with `length` equal to 0 consumes no data and does not advance `position`:
 
 ~~~java
 @Test
@@ -295,13 +295,13 @@ void emptyRelativeReadDoesNotAdvancePosition() {
 }
 ~~~
 
-Relative operation vẫn sử dụng position và remaining theo hợp đồng của nó. Khi kiểm thử vùng rỗng, không nên suy ra rằng mọi index/offset đều được chấp nhận chỉ vì length bằng 0.
+Relative operations still use `position` and `remaining` per their contract. When testing empty regions, do not assume arbitrary indices or offsets are accepted simply because `length` is 0.
 
-## 9. Byte trong Java là signed: kiểm tra dữ liệu nhị phân đúng cách
+## 9. Java byte Is Signed: Testing Binary Data Properly
 
-Kiểu byte trong Java có miền giá trị từ -128 đến 127. Một byte trong giao thức nhị phân thường được hiểu là giá trị unsigned từ 0 đến 255. Khi đọc byte có bit cao bằng 1, kết quả Java có thể là số âm.
+The `byte` type in Java has a value range from -128 to 127. A byte in a binary protocol is often interpreted as an unsigned value from 0 to 255. Reading a byte whose high bit is 1 yields a negative number in Java.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte value = (byte) 0xFF;
@@ -310,7 +310,7 @@ System.out.println(value);                    // -1
 System.out.println(Byte.toUnsignedInt(value)); // 255
 ~~~
 
-Khi test protocol field unsigned, dùng Byte.toUnsignedInt thay vì so sánh trực tiếp byte với một số nguyên dương:
+When testing unsigned protocol fields, use `Byte.toUnsignedInt` rather than comparing a `byte` directly against a positive integer:
 
 ~~~java
 ByteBuffer packet = ByteBuffer.wrap(
@@ -321,7 +321,7 @@ assertEquals(128, Byte.toUnsignedInt(packet.get(1)));
 assertEquals(255, Byte.toUnsignedInt(packet.get(2)));
 ~~~
 
-Nếu chỉ so sánh raw byte, hãy viết expected dưới dạng byte literal hoặc cast rõ ràng:
+If comparing raw bytes directly, write expected values as byte literals or explicit casts:
 
 ~~~java
 assertArrayEquals(
@@ -329,11 +329,11 @@ assertArrayEquals(
         actual);
 ~~~
 
-## 10. Kiểm thử byte order của dữ liệu nhiều byte
+## 10. Testing Byte Order of Multi-Byte Data
 
-ByteBuffer mặc định dùng BIG_ENDIAN: byte có trọng số cao nằm trước. Có thể chọn LITTLE_ENDIAN khi giao thức hoặc định dạng file quy định thứ tự byte ngược lại.
+`ByteBuffer` defaults to `BIG_ENDIAN`: the most significant byte comes first. You can select `LITTLE_ENDIAN` when a protocol or file format specifies the reverse byte order.
 
-Ví dụ cùng một dãy byte:
+Example with the same byte sequence:
 
 ~~~java
 byte[] bytes = {
@@ -351,19 +351,19 @@ System.out.printf("%08X%n", bigEndian);    // 01020304
 System.out.printf("%08X%n", littleEndian); // 04030201
 ~~~
 
-getInt(index) là absolute read, nên không thay đổi position. Khi test dữ liệu nhị phân, cần đặt byte order tường minh nếu format có quy định; không phụ thuộc vào default chỉ vì nó đang khớp với máy phát triển.
+`getInt(index)` is an absolute read, so it does not alter `position`. When testing binary data, set the byte order explicitly if the format specifies one; do not rely on a default merely because it happens to match the development machine.
 
-Byte order chỉ ảnh hưởng cách diễn giải nhóm byte thành kiểu nhiều byte như short, int, long, float hoặc double. Các thao tác get(byte) và get(byte[]) vẫn trả về đúng dãy byte theo thứ tự đã lưu.
+Byte order only affects how groups of bytes are interpreted into multi-byte types like `short`, `int`, `long`, `float`, or `double`. `get(byte)` and `get(byte[])` operations still return the exact byte sequence in stored order.
 
-## 11. Test binary payload bằng array, không phụ thuộc array() của buffer
+## 11. Testing Binary Payloads with Arrays Without Depending on buffer.array()
 
-Không phải ByteBuffer nào cũng cho phép gọi array():
+Not every `ByteBuffer` allows calling `array()`:
 
-- Direct buffer không có backing array Java có thể truy cập.
-- Read-only buffer không cho phép lấy array có thể ghi.
-- Code dùng array() có thể chạy với heap buffer nhưng thất bại khi đổi sang direct hoặc read-only buffer.
+- Direct buffers do not have an accessible Java backing array.
+- Read-only buffers do not expose a writable backing array.
+- Code calling `array()` may pass with heap buffers yet fail when switched to direct or read-only buffers.
 
-Để kiểm tra dữ liệu, hãy đọc ra một byte array riêng bằng bulk get:
+To inspect data, read it out into a separate byte array using bulk get:
 
 ~~~java
 @Test
@@ -383,11 +383,11 @@ void readsBinaryPayloadFromReadOnlyBuffer() {
 }
 ~~~
 
-Cách này hoạt động với heap buffer, direct buffer và read-only buffer miễn là vùng đọc hợp lệ. Nó cũng kiểm tra được rằng absolute bulk get giữ nguyên position.
+This works for heap buffers, direct buffers, and read-only buffers as long as the read region is valid. It also confirms that absolute bulk get preserves `position`.
 
-## 12. Kiểm thử direct buffer và read-only view
+## 12. Testing Direct Buffers and Read-Only Views
 
-Một số lỗi chỉ xuất hiện khi implementation không còn dựa vào backing array. Hãy có ít nhất một test sử dụng direct buffer nếu code production hỗ trợ direct memory:
+Some bugs only appear when implementations no longer rely on a backing array. Include at least one test using a direct buffer if production code supports direct memory:
 
 ~~~java
 @Test
@@ -408,13 +408,13 @@ void readsDirectReadOnlyBufferWithoutAccessingBackingArray() {
 }
 ~~~
 
-Test này không gọi array() và không giả định buffer có backing array. Direct buffer có chi phí cấp phát/quản lý khác heap buffer, nên không nên tạo direct buffer nhỏ cho mọi test đơn vị nếu code không dùng loại buffer đó; chọn test đại diện cho các đường chạy thật.
+This test does not call `array()` and does not assume the buffer has a backing array. Direct buffers carry different allocation and management costs than heap buffers, so avoid allocating small direct buffers in every unit test if the code does not use them; choose representative tests for real execution paths.
 
-## 13. ByteBuffer.equals không so sánh toàn bộ capacity
+## 13. ByteBuffer.equals Does Not Compare Entire Capacity
 
-ByteBuffer.equals so sánh các phần tử còn lại trong vùng từ position đến trước limit của hai buffer. Nó không so sánh toàn bộ capacity hoặc mọi byte đã từng được ghi.
+`ByteBuffer.equals` compares the remaining elements from `position` up to before `limit` of the two buffers. It does not compare full `capacity` or every byte ever written.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuffer first = ByteBuffer.wrap(new byte[] {1, 2, 3, 4});
@@ -428,16 +428,16 @@ second.limit(3);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai buffer bằng nhau theo phần remaining là [2, 3], dù byte ở ngoài vùng đó khác nhau. Vì vậy:
+Both buffers are equal across their remaining portion `[2, 3]`, even though bytes outside that region differ. Therefore:
 
-- Dùng assertArrayEquals khi cần kiểm tra toàn bộ payload byte.
-- Dùng equals khi mục tiêu thật sự là so sánh remaining sequence theo hợp đồng Buffer.
-- Đặt position/limit rõ ràng nếu muốn so sánh một đoạn.
-- Không dùng hashCode của buffer làm checksum cho toàn bộ backing memory nếu state buffer có thể thay đổi.
+- Use `assertArrayEquals` when verifying an entire byte payload.
+- Use `equals` when the goal is truly comparing remaining sequences per the `Buffer` contract.
+- Set `position`/`limit` explicitly if comparing a slice.
+- Do not use a buffer's `hashCode` as a checksum over full backing memory if buffer state can change.
 
-## 14. Kiểm thử trạng thái buffer sau absolute read
+## 14. Testing Buffer State After Absolute Reads
 
-Absolute get và absolute bulk get không di chuyển position. Mark hợp lệ cũng vẫn có thể reset nếu thao tác không thay đổi position:
+Absolute `get` and absolute bulk `get` do not move `position`. Any valid `mark` also remains resettable when the operation does not alter `position`:
 
 ~~~java
 @Test
@@ -460,64 +460,64 @@ void absoluteBulkReadPreservesPositionLimitAndMark() {
 }
 ~~~
 
-Đây là kiểm tra quan trọng khi buffer được chia sẻ giữa nhiều bước xử lý. Nếu một parser đọc một field theo index tuyệt đối, caller có thể tiếp tục relative read từ position trước đó.
+This is an important check when a buffer is shared across multiple processing stages. If a parser reads a field at an absolute index, the caller can resume relative reads from the previous position.
 
-## 15. Ma trận test nên có cho buffer
+## 15. Recommended Test Matrix for Buffers
 
-| Nhóm | Dữ liệu/điều kiện | Kết quả cần xác nhận |
+| Category | Data / Condition | Outcome to verify |
 |---|---|---|
-| Read-only | Đọc byte hợp lệ | Đọc được nội dung |
-| Read-only | Ghi absolute hoặc relative | ReadOnlyBufferException |
-| Read-only source | Sao chép sang writable destination | Thành công |
-| Index | index âm | IndexOutOfBoundsException |
-| Index | index bằng limit | IndexOutOfBoundsException với thao tác đọc một byte |
-| Limit | capacity lớn nhưng limit nhỏ | Không đọc vượt limit |
-| Bulk range | source range vượt limit | IndexOutOfBoundsException |
-| Bulk range | destination array range vượt length | IndexOutOfBoundsException |
-| Empty range | length bằng 0, điểm bắt đầu ở biên hợp lệ | Không đọc byte, position không đổi |
-| Empty range | length bằng 0 nhưng index/offset âm hoặc vượt biên | Bị từ chối |
-| Binary | byte 0x80 và 0xFF | Kiểm tra unsigned bằng Byte.toUnsignedInt |
-| Endianness | Dữ liệu nhiều byte | BIG_ENDIAN/LITTLE_ENDIAN đúng format |
-| Direct | Direct read-only buffer | Đọc được mà không gọi array() |
-| State | Absolute read sau khi đặt mark | Position, limit, mark giữ nguyên |
-| Equality | Hai buffer có remaining giống nhưng byte ngoài remaining khác | equals có thể true; array comparison kiểm tra toàn payload |
+| Read-only | Valid byte read | Content is readable |
+| Read-only | Absolute or relative write | `ReadOnlyBufferException` |
+| Read-only source | Copy to writable destination | Succeeds |
+| Index | Negative index | `IndexOutOfBoundsException` |
+| Index | Index equal to `limit` | `IndexOutOfBoundsException` for single-byte read |
+| Limit | Large `capacity` with smaller `limit` | Does not read past `limit` |
+| Bulk range | Source range exceeds `limit` | `IndexOutOfBoundsException` |
+| Bulk range | Destination array range exceeds length | `IndexOutOfBoundsException` |
+| Empty range | `length` 0, start at valid boundary | Reads no bytes, `position` unchanged |
+| Empty range | `length` 0, yet `index`/`offset` negative or out of bounds | Rejected |
+| Binary | Bytes `0x80` and `0xFF` | Unsigned check with `Byte.toUnsignedInt` |
+| Endianness | Multi-byte data | `BIG_ENDIAN`/`LITTLE_ENDIAN` matches format |
+| Direct | Direct read-only buffer | Readable without calling `array()` |
+| State | Absolute read after setting `mark` | `position`, `limit`, `mark` preserved |
+| Equality | Two buffers with same remaining yet different bytes outside remaining | `equals` can be true; array comparison checks full payload |
 
-## 16. Checklist review test
+## 16. Test Review Checklist
 
-- [ ] Test phân biệt read-only view với buffer có quyền ghi.
-- [ ] Test đọc thành công từ read-only buffer.
-- [ ] Test ghi vào read-only buffer và xác nhận ReadOnlyBufferException.
-- [ ] Test read-only source có thể được sao chép sang destination writable.
-- [ ] Test index âm, index bằng limit và vùng vượt limit.
-- [ ] Test riêng absolute index failure và relative underflow.
-- [ ] Test source range và destination array range của bulk get.
-- [ ] Test vùng rỗng với length bằng 0 ở biên hợp lệ.
-- [ ] Test vùng rỗng nhưng index/offset sai.
-- [ ] Test dữ liệu có byte unsigned lớn hơn 127.
-- [ ] Test byte order của các field nhiều byte.
-- [ ] Test direct buffer nếu ứng dụng dùng direct memory.
-- [ ] Không phụ thuộc array() khi test buffer tổng quát.
-- [ ] Test position, limit và mark sau absolute read.
-- [ ] Chọn assertArrayEquals hoặc ByteBuffer.equals đúng với mục tiêu.
+- [ ] Tests distinguish read-only views from writable buffers.
+- [ ] Tests verify successful reads from read-only buffers.
+- [ ] Tests write to read-only buffers and assert `ReadOnlyBufferException`.
+- [ ] Tests verify a read-only source can be copied to a writable destination.
+- [ ] Tests cover negative index, index equal to `limit`, and regions exceeding `limit`.
+- [ ] Tests separate absolute index failures from relative underflow.
+- [ ] Tests cover both source range and destination array range of bulk get.
+- [ ] Tests cover empty regions with `length` equal to 0 at valid boundaries.
+- [ ] Tests cover empty regions with invalid `index`/`offset`.
+- [ ] Tests include data with unsigned bytes greater than 127.
+- [ ] Tests verify byte order of multi-byte fields.
+- [ ] Tests include direct buffers if the application uses direct memory.
+- [ ] General buffer tests do not depend on `array()`.
+- [ ] Tests verify `position`, `limit`, and `mark` after absolute reads.
+- [ ] Tests choose `assertArrayEquals` or `ByteBuffer.equals` appropriately for the goal.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Read-only buffer vẫn đọc được; mọi thao tác ghi qua view đó bị từ chối.
-- Read-only view có thể chia sẻ nội dung với buffer gốc mutable, nên không phải snapshot bất biến.
-- Absolute index hợp lệ được xác định theo limit, không phải capacity.
-- Absolute get lỗi index bằng IndexOutOfBoundsException; relative get thiếu dữ liệu lỗi BufferUnderflowException.
-- Absolute bulk get có thể đọc vùng bắt đầu tại index vào array offset mà không đổi position.
-- Vùng length bằng 0 không đọc byte nào, nhưng index/offset vẫn phải nằm trong biên cho phép.
-- Byte là signed trong Java; dùng Byte.toUnsignedInt khi diễn giải byte của protocol là unsigned.
-- Đặt ByteOrder tường minh khi parse dữ liệu nhiều byte.
-- Direct và read-only buffer không nên bị ép dùng array(); bulk get ra array riêng là cách kiểm tra dễ dự đoán.
-- ByteBuffer.equals chỉ so sánh remaining sequence, không phải toàn bộ capacity.
+- Read-only buffers remain readable; all write operations through that view are rejected.
+- A read-only view can share content with a mutable original buffer, so it is not an immutable snapshot.
+- Valid absolute indices are determined by `limit`, not `capacity`.
+- Absolute `get` reports index errors via `IndexOutOfBoundsException`; relative `get` reports insufficient data via `BufferUnderflowException`.
+- Absolute bulk get reads a region starting at `index` into an array `offset` without changing `position`.
+- Regions with `length` equal to 0 read no bytes, yet `index` and `offset` must still lie within permitted boundaries.
+- `byte` is signed in Java; use `Byte.toUnsignedInt` when interpreting protocol bytes as unsigned.
+- Set `ByteOrder` explicitly when parsing multi-byte data.
+- Direct and read-only buffers should not be forced to use `array()`; bulk get into a separate array gives predictable verification.
+- `ByteBuffer.equals` compares only the remaining sequence, not the entire `capacity`.
 
-Kiểm thử buffer cần bao phủ quyền đọc/ghi, giới hạn chỉ số, vùng rỗng và nội dung nhị phân. Khi test cả dữ liệu lẫn position/limit/mark, đồng thời không phụ thuộc vào backing array, bộ kiểm thử sẽ đáng tin cậy hơn khi ứng dụng chuyển giữa heap, direct và read-only buffer trên các JDK hiện đại.
+Buffer tests should cover read/write permissions, index bounds, empty regions, and binary payloads. When tests validate both data and `position`/`limit`/`mark` without depending on a backing array, your test suite becomes more reliable as the application moves between heap, direct, and read-only buffers on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 16 ByteBuffer API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ByteBuffer.html) — absolute get, bulk get, read-only buffer và byte order.
-- [Java SE 26 ByteBuffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html) — hợp đồng API hiện hành và các overload absolute.
-- [Java SE 26 Buffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/Buffer.html) — capacity, limit, position và mark.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — assertion và exception testing với JUnit Jupiter.
+- [Java SE 16 ByteBuffer API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ByteBuffer.html) — absolute get, bulk get, read-only buffers, and byte order.
+- [Java SE 26 ByteBuffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html) — current API contract and absolute overloads.
+- [Java SE 26 Buffer API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/Buffer.html) — capacity, limit, position, and mark.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — assertions and exception testing with JUnit Jupiter.

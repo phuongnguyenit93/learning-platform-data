@@ -1,32 +1,32 @@
-# Tổ chức ví dụ theo classpath và module path
+# Organizing Examples by Classpath and Module Path
 
-> **Phạm vi bài học:** Tổ chức, biên dịch, đóng gói và chạy ví dụ Java trong môi trường JDK 24 trở lên. Các cơ chế **classpath** và **Java Platform Module System (JPMS)** vẫn được hỗ trợ trong JDK hiện hành. Ví dụ dùng `Stream Gatherers`, API đã trở thành **chính thức từ Java 24**; hướng dẫn thực thi ưu tiên **JDK 25 LTS** hoặc JDK mới hơn còn được hỗ trợ. Java 24 là bản không LTS và không nên được chọn làm runtime mới cho production chỉ để chạy các ví dụ này.
+> **Lesson scope:** Organizing, compiling, packaging, and running Java examples in JDK 24 and newer environments. Both the **classpath** and **Java Platform Module System (JPMS)** mechanisms remain supported in current JDKs. The examples use `Stream Gatherers`, an API that became **final in Java 24**; execution instructions prioritize **JDK 25 LTS** or a newer supported JDK. Java 24 is a non-LTS release and should not be selected as a new production runtime merely to run these examples.
 
-## 1. Mục tiêu và nguyên tắc tổ chức
+## 1. Objectives and Organization Principles
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn đúng `--class-path` (`-cp`) hoặc `--module-path` (`-p`) khi biên dịch/chạy một dự án.
-2. Đặt file `.java`, `module-info.java`, `.class` và `.jar` vào các thư mục rõ ràng, không trộn đầu ra build với mã nguồn.
-3. Biên dịch và chạy **cùng một logic** theo hai mô hình: ứng dụng không module và ứng dụng có named module.
-4. Nhận diện sai sót về đường dẫn, `requires`/`exports`, module resolution và mức phiên bản JDK.
+1. Choose `--class-path` (`-cp`) or `--module-path` (`-p`) appropriately when compiling and running a project.
+2. Place `.java`, `module-info.java`, `.class`, and `.jar` files in clear directories without mixing build outputs into source code.
+3. Compile and run **the exact same logic** under both models: a non-modular application and a named-module application.
+4. Identify mistakes involving paths, `requires`/`exports`, module resolution, and JDK version levels.
 
-Mô hình cần nắm:
+Core model to understand:
 
-| Nội dung | Classpath | Module path |
+| Aspect | Classpath | Module path |
 |---|---|---|
-| Khối tổ chức chính | Package và class | **Named module**, bên trong vẫn có package và class |
-| Cách khai báo phụ thuộc giữa những khối mã của ứng dụng | Không có `module-info.java`; runtime tìm class trên danh sách đường dẫn | Dùng `module-info.java`, `requires` và `exports` để mô tả quan hệ module |
-| Vị trí mã đã biên dịch | Thư mục gốc chứa cây package hoặc JAR thông thường | Thư mục module đã biên dịch (*exploded module*) hoặc modular JAR |
-| Tùy chọn biên dịch | `javac -d ...`, có thể thêm `-cp ...` | `javac --module-source-path ... -d ... --module ...`; hoặc biên dịch từng module với `-p` |
-| Tùy chọn chạy | `java -cp <đường-dẫn> package.Main` | `java -p <đường-dẫn> -m module/package.Main` |
-| Mức đóng gói và kiểm soát | Các class ứng dụng nằm trong **unnamed module** | Module có tên, các phụ thuộc được giải quyết và các package được xuất ra theo khai báo |
+| Primary unit of organization | Packages and classes | **Named modules**, which still contain packages and classes |
+| Declaring dependencies between application code units | No `module-info.java`; runtime searches classes along a list of paths | Uses `module-info.java`, `requires`, and `exports` to declare module relationships |
+| Compiled code location | Root directory of the package tree or standard JARs | Compiled module directory (*exploded module*) or modular JARs |
+| Compilation options | `javac -d ...`, optionally with `-cp ...` | `javac --module-source-path ... -d ... --module ...`; or compile module-by-module with `-p` |
+| Execution options | `java -cp <path> package.Main` | `java -p <path> -m module/package.Main` |
+| Encapsulation and control | Application classes live in the **unnamed module** | Named modules; dependencies are resolved and packages are exported per declarations |
 
-**Classpath không phải cơ chế lỗi thời:** nhiều ứng dụng, framework và thư viện hiện nay vẫn sử dụng nó hợp lệ. **Module path cũng không tự động tốt hơn trong mọi dự án:** nó hữu ích khi cần biểu diễn rõ phụ thuộc giữa các phần ứng dụng và kiểm soát API công khai. Chọn một mô hình nhất quán cho mỗi ví dụ để dễ học và chẩn đoán lỗi.
+**Classpath is not obsolete:** many modern applications, frameworks, and libraries still use it legitimately. **Module path is not automatically better for every project:** it is helpful when you need explicit dependencies between application parts and strong control over public APIs. Pick one consistent model per example to make learning and troubleshooting straightforward.
 
-## 2. Chuẩn bị JDK và thư mục làm việc
+## 2. Preparing the JDK and Working Directory
 
-Kiểm tra JDK dùng cho cả trình biên dịch và runtime:
+Verify the JDK used for both compiler and runtime:
 
 ```bash
 java -version
@@ -34,25 +34,25 @@ javac -version
 jar --version
 ```
 
-**Mốc phiên bản của ví dụ:** mọi lệnh `javac` bên dưới dùng `--release 25`, vì vậy cần **JDK 25 trở lên để biên dịch** và **runtime Java 25 trở lên để chạy**. Nếu cần kiểm thử khả năng chạy trên Java 24 trong môi trường được kiểm soát, có thể đổi thành `--release 24` và dùng JDK 24 trở lên; lựa chọn đó không thay thế yêu cầu cập nhật bảo mật cho production. API `Gatherers.windowFixed(...)` không cần `--enable-preview` trên JDK 24+.
+**Example version baseline:** all `javac` commands below use `--release 25`, so **JDK 25 or newer is required to compile** and a **Java 25 or newer runtime is required to run**. If you need to test Java 24 execution in a controlled environment, change it to `--release 24` and use JDK 24 or newer; that choice does not waive security update requirements for production. `Gatherers.windowFixed(...)` does not require `--enable-preview` on JDK 24+.
 
-Đặt hai ví dụ độc lập dưới một thư mục bài thực hành tùy chọn, chẳng hạn `java-path-examples/`:
+Place two independent examples under an optional practice directory, such as `java-path-examples/`:
 
 ```text
 java-path-examples/
 ├── classpath-demo/
-│   ├── src/                 # source của ví dụ không module
-│   └── out/                 # được tạo khi biên dịch
+│   ├── src/                 # source for the non-modular example
+│   └── out/                 # created during compilation
 └── module-demo/
-    ├── src/                 # source của các named module
-    └── out/                 # được tạo khi biên dịch
+    ├── src/                 # source for named modules
+    └── out/                 # created during compilation
 ```
 
-Tất cả đường dẫn trong phần `classpath-demo` được tính từ thư mục `classpath-demo/`; tương tự, phần `module-demo` bắt đầu từ `module-demo/`. Trên Windows, có thể dùng PowerShell; trên macOS/Linux, dùng Bash. Mã Java và hầu hết tham số `java`/`javac` giống nhau giữa các hệ điều hành; dấu **phân cách nhiều phần tử đường dẫn** thì khác.
+All paths in the `classpath-demo` section are relative to `classpath-demo/`; likewise, `module-demo` paths start from `module-demo/`. On Windows you can use PowerShell; on macOS/Linux use Bash. The Java code and almost all `java`/`javac` arguments are identical across OSes; the **separator between multiple path entries** differs.
 
-## 3. Ví dụ A — tổ chức theo classpath
+## 3. Example A — Classpath Organization
 
-### 3.1. Cây thư mục nguồn
+### 3.1. Source Directory Tree
 
 ```text
 classpath-demo/
@@ -61,10 +61,10 @@ classpath-demo/
 │       ├── shared/Batcher.java
 │       └── cli/Main.java
 └── out/
-    └── classes/              # tạo sau khi biên dịch
+    └── classes/              # created after compilation
 ```
 
-Tên thư mục trong `src` khớp tên package, giúp IDE, build tool và công cụ dòng lệnh cùng hiểu một cấu trúc. **Không** đặt file `.class` trở lại thư mục `src`.
+Directory names under `src` match package names, allowing IDEs, build tools, and CLI tools to agree on one layout. **Never** place `.class` files back inside `src`.
 
 File `src/com/example/shared/Batcher.java`:
 
@@ -100,15 +100,15 @@ public class Main {
 }
 ```
 
-`Batcher` sử dụng `Gatherers.windowFixed(2)` để gom các phần tử thành nhóm hai phần tử. Kết quả mong đợi trong cả hai mô hình là:
+`Batcher` uses `Gatherers.windowFixed(2)` to group elements into pairs. Expected output in both models:
 
 ```text
 [[A, B], [C]]
 ```
 
-### 3.2. Biên dịch và chạy
+### 3.2. Compiling and Running
 
-**PowerShell (Windows)** — chạy trong `classpath-demo/`:
+**PowerShell (Windows)** — run inside `classpath-demo/`:
 
 ```powershell
 New-Item -ItemType Directory -Force out/classes | Out-Null
@@ -116,7 +116,7 @@ javac --release 25 -d out/classes src/com/example/shared/Batcher.java src/com/ex
 java --class-path out/classes com.example.cli.Main
 ```
 
-**Bash (macOS/Linux)** — chạy trong `classpath-demo/`:
+**Bash (macOS/Linux)** — run inside `classpath-demo/`:
 
 ```bash
 mkdir -p out/classes
@@ -124,7 +124,7 @@ javac --release 25 -d out/classes src/com/example/shared/Batcher.java src/com/ex
 java --class-path out/classes com.example.cli.Main
 ```
 
-Sau khi biên dịch, cây đầu ra có dạng:
+After compiling, the output tree looks like:
 
 ```text
 out/classes/
@@ -133,11 +133,11 @@ out/classes/
     └── cli/Main.class
 ```
 
-`-d out/classes` xác định **thư mục gốc chứa cây package**. Với `-cp out/classes`, JVM có thể tìm `com.example.cli.Main` tại `out/classes/com/example/cli/Main.class`. Truyền nhầm `-cp out/classes/com/example/cli` làm mất thư mục gốc package và gây lỗi không tìm thấy main class.
+`-d out/classes` specifies the **root directory of the package tree**. With `-cp out/classes`, the JVM locates `com.example.cli.Main` at `out/classes/com/example/cli/Main.class`. Mistakenly passing `-cp out/classes/com/example/cli` loses the package root and causes a main class not found error.
 
-### 3.3. Classpath khi có thư viện JAR
+### 3.3. Classpath with JAR Libraries
 
-Giả sử kết quả đóng gói ứng dụng nằm ở `dist/app.jar` và các thư viện phụ thuộc trực tiếp nằm trong `libs/`:
+Suppose the packaged application lives at `dist/app.jar` and direct library dependencies are in `libs/`:
 
 ```text
 classpath-demo/
@@ -147,7 +147,7 @@ classpath-demo/
     └── beta.jar
 ```
 
-Có thể tạo JAR từ ví dụ này bằng các lệnh sau sau khi biên dịch:
+You can create the JAR from this example after compiling with these commands:
 
 ```powershell
 # PowerShell
@@ -163,17 +163,17 @@ jar --create --file dist/app.jar -C out/classes .
 java -cp 'dist/app.jar:libs/*' com.example.cli.Main
 ```
 
-Trong ví dụ thuần JDK này, `libs/` có thể **không tồn tại** và `app.jar` vẫn đủ để chạy; đoạn `libs/*` minh họa cách khai báo JAR phụ thuộc khi ứng dụng thực sự có chúng. Quy tắc quan trọng:
+In this pure-JDK example, `libs/` may **not exist** and `app.jar` still suffices to run; `libs/*` illustrates how to declare dependency JARs when an application actually has them. Key rules:
 
-- Windows phân cách các mục classpath bằng **`;`**, macOS/Linux bằng **`:`**; dấu `*` ở `libs/*` là wildcard chọn các JAR trực tiếp trong thư mục, không quét đệ quy thư mục con. Đặt chuỗi trong dấu nháy để tránh shell tự diễn giải ký tự đặc biệt.
-- Khi đã chỉ định `-cp`, thư mục hiện tại **không tự được thêm vào** trừ khi bạn liệt kê `.` rõ ràng. Đặt đường dẫn thư viện cần ở **cả compile và runtime**; nếu thiếu ở runtime, chương trình vẫn có thể biên dịch nhưng lỗi khi nạp class.
-- Nếu muốn chạy `java -jar dist/app.jar`, phải tạo `Main-Class` phù hợp trong manifest, đồng thời bố trí phụ thuộc theo cơ chế `java -jar`. Lệnh `java -cp ... package.Main` ở trên không yêu cầu `Main-Class`.
+- Windows separates classpath entries with **`;`**, macOS/Linux with **`:`**; the `*` in `libs/*` is a wildcard selecting JARs directly inside that directory, not recursing into subdirectories. Quote the string so the shell does not expand special characters itself.
+- Once `-cp` is specified, the current directory is **not automatically included** unless you explicitly list `.`. Provide required library paths at **both compile time and runtime**; if missing at runtime, the program may compile yet fail when loading classes.
+- If you want to run `java -jar dist/app.jar`, you must set an appropriate `Main-Class` in the manifest and arrange dependencies per `java -jar` rules. The `java -cp ... package.Main` command above does not require `Main-Class`.
 
-## 4. Ví dụ B — tổ chức theo module path
+## 4. Example B — Module Path Organization
 
-JPMS dùng các file `module-info.java` để đặt tên module và mô tả các ranh giới phụ thuộc. **Package vẫn cần có trong module**; `module-info.java` bổ sung quan hệ giữa các nhóm package, không thay thế cấu trúc package.
+JPMS uses `module-info.java` files to name modules and declare dependency boundaries. **Packages are still required inside a module**; `module-info.java` adds relationships between groups of packages rather than replacing package structure.
 
-### 4.1. Cây thư mục và khai báo module
+### 4.1. Directory Tree and Module Declarations
 
 ```text
 module-demo/
@@ -185,10 +185,10 @@ module-demo/
 │       ├── module-info.java
 │       └── com/example/cli/Main.java
 └── out/
-    └── mods/                 # mỗi module có thư mục con sau khi biên dịch
+    └── mods/                 # each module gets a subdirectory after compilation
 ```
 
-Hai file `Batcher.java` và `Main.java` có **nội dung giống hệt** phần classpath ở trên; đặt bản sao của chúng vào hai vị trí tương ứng trong cây `module-demo/src/`. Không cần sửa `package` hoặc `import`.
+`Batcher.java` and `Main.java` have the **exact same contents** as in the classpath section above; place copies of them at the corresponding locations under `module-demo/src/`. No changes to `package` or `import` are needed.
 
 File `src/com.example.shared/module-info.java`:
 
@@ -206,16 +206,16 @@ module com.example.cli {
 }
 ```
 
-Giải thích các dòng:
+Line-by-line explanation:
 
-- `module com.example.shared`: định danh module chia sẻ; tên module nằm ngoài tên package dù ở đây cùng dùng `com.example.shared` cho dễ nhớ.
-- `exports com.example.shared`: cho phép module khác truy cập các **kiểu public** trong package này (không tự công khai kiểu `private` hay package-private).
-- `requires com.example.shared`: khai báo module chạy CLI cần đọc module chia sẻ. Nếu bỏ `requires`, việc import `Batcher` từ module bên kia sẽ bị từ chối lúc biên dịch; nếu bỏ `exports`, package vẫn không thể truy cập từ module CLI.
-- Không cần `exports com.example.cli` chỉ để launcher gọi `Main` bằng `-m`.
+- `module com.example.shared`: declares the shared module identifier; module names are separate from package names, even though both use `com.example.shared` here for clarity.
+- `exports com.example.shared`: allows other modules to access **public types** in this package (it does not expose `private` or package-private types).
+- `requires com.example.shared`: declares that the CLI module needs to read the shared module. Omitting `requires` causes importing `Batcher` from the other module to fail at compile time; omitting `exports` keeps the package inaccessible from the CLI module.
+- You do not need `exports com.example.cli` solely for the launcher to invoke `Main` via `-m`.
 
-### 4.2. Biên dịch nhiều module và chạy
+### 4.2. Compiling Multiple Modules and Running
 
-**PowerShell (Windows)** — chạy trong `module-demo/`:
+**PowerShell (Windows)** — run inside `module-demo/`:
 
 ```powershell
 New-Item -ItemType Directory -Force out/mods | Out-Null
@@ -223,7 +223,7 @@ javac --release 25 --module-source-path src -d out/mods --module com.example.sha
 java --module-path out/mods --module com.example.cli/com.example.cli.Main
 ```
 
-**Bash (macOS/Linux)** — chạy trong `module-demo/`:
+**Bash (macOS/Linux)** — run inside `module-demo/`:
 
 ```bash
 mkdir -p out/mods
@@ -231,9 +231,9 @@ javac --release 25 --module-source-path src -d out/mods --module com.example.sha
 java --module-path out/mods --module com.example.cli/com.example.cli.Main
 ```
 
-`--module-source-path src` chỉ tới **thư mục cha của các module nguồn**. `--module` ở lệnh `javac` là danh sách module nguồn cần biên dịch; `-m`/`--module` ở lệnh `java` là module khởi chạy (và có thể kèm tên lớp main sau `/`).
+`--module-source-path src` points to the **parent directory containing the source modules**. `--module` on `javac` lists the source modules to compile; `-m`/`--module` on `java` specifies the entry module (and optionally the main class after `/`).
 
-Đầu ra của lệnh biên dịch:
+Compiler output:
 
 ```text
 out/mods/
@@ -245,14 +245,14 @@ out/mods/
     └── com/example/cli/Main.class
 ```
 
-Chú ý: với **exploded modules**, `--module-path out/mods` chỉ vào **thư mục chứa các thư mục module**, chứ không trỏ vào thư mục package `com/example/cli`. Kết quả chạy vẫn là `[[A, B], [C]]`.
+Note: for **exploded modules**, `--module-path out/mods` points to the **directory containing the module subdirectories**, not to the `com/example/cli` package directory. Execution output remains `[[A, B], [C]]`.
 
-### 4.3. Đóng gói modular JAR
+### 4.3. Packaging Modular JARs
 
-Sau khi tạo `out/mods`, có thể đóng gói mỗi module thành một JAR riêng:
+After generating `out/mods`, you can package each module into its own JAR:
 
 ```powershell
-# PowerShell; chạy trong module-demo/
+# PowerShell; run inside module-demo/
 New-Item -ItemType Directory -Force dist | Out-Null
 jar --create --file dist/shared.jar -C out/mods/com.example.shared .
 jar --create --file dist/cli.jar -C out/mods/com.example.cli .
@@ -261,7 +261,7 @@ jar --describe-module --file dist/shared.jar
 ```
 
 ```bash
-# Bash; chạy trong module-demo/
+# Bash; run inside module-demo/
 mkdir -p dist
 jar --create --file dist/shared.jar -C out/mods/com.example.shared .
 jar --create --file dist/cli.jar -C out/mods/com.example.cli .
@@ -269,82 +269,82 @@ java --module-path dist --module com.example.cli/com.example.cli.Main
 jar --describe-module --file dist/shared.jar
 ```
 
-`dist` chứa hai modular JAR; mỗi JAR có `module-info.class`. Tên **module** khi chạy là `com.example.cli`, lấy từ descriptor; tên file `cli.jar` không thay thế tên module.
+`dist` contains two modular JARs; each JAR contains `module-info.class`. The **module** name when launching is `com.example.cli`, read from the descriptor; the filename `cli.jar` does not replace the module name.
 
-## 5. Phối hợp dependency giữa classpath và module path
+## 5. Mixing Dependencies Between Classpath and Module Path
 
-Trong dự án lớn có thể có thư viện ở cả hai phía. Tuy nhiên, cần biết rõ mỗi thư viện đang được nạp vào đâu:
+Larger projects may have libraries on both sides. However, you must know clearly where each library is being loaded:
 
-| Thư viện/ứng dụng | Đặt ở đâu? | Điều cần kiểm tra |
+| Library / application | Where does it go? | What to check |
 |---|---|---|
-| Ứng dụng không có `module-info.java` | Classpath | Các JAR phụ thuộc phải được khai báo đủ lúc biên dịch và chạy. |
-| Module có `module-info.class` | Module path | Tên module, các `requires`, package `exports`, và kết quả module resolution. |
-| JAR thường chưa modular hóa nhưng được đưa lên module path | Trở thành **automatic module** nếu JAR phù hợp quy tắc module path | Tên module có thể lấy từ manifest `Automatic-Module-Name` hoặc suy từ tên JAR; cần kiểm tra để tránh thay đổi ngoài ý muốn. |
-| Thư viện cùng chứa package trùng tên | Cần xem lại bố cục | Các **split package** giữa named module có thể khiến module resolution thất bại. |
-| Framework dùng reflection vào thành phần nội bộ | Tùy mô hình, thường cần cấu hình rõ | Với named module, `exports` dành cho truy cập API bình thường; quyền reflective access có thể cần `opens` hoặc cấu hình module phù hợp. |
+| Application without `module-info.java` | Classpath | All dependent JARs must be declared at both compile time and runtime. |
+| Module with `module-info.class` | Module path | Module name, `requires`, package `exports`, and module resolution results. |
+| Non-modularized JAR placed on the module path | Becomes an **automatic module** if the JAR fits module path rules | Module name comes from manifest `Automatic-Module-Name` or is derived from the JAR filename; inspect it to avoid unexpected changes. |
+| Libraries containing identically named packages | Revisit layout | **Split packages** across named modules can cause module resolution to fail. |
+| Frameworks using reflection on internal members | Depends on model; usually needs explicit configuration | In named modules, `exports` governs normal API access; reflective access may require `opens` or matching module flags. |
 
-Một named module khai báo tường minh **không thể đơn giản viết `requires` để phụ thuộc vào unnamed module** chứa thư viện trên classpath. Automatic module có thể giúp chuyển tiếp thư viện JAR sang module path, nhưng không nên mặc định coi mọi JAR tự động thành module có tên ổn định. Với hệ thống cần chuyển đổi từng bước, hãy xác định thư viện đã hỗ trợ JPMS đến đâu và chọn cách đóng gói theo khả năng thực tế của dependency.
+An explicit named module **cannot simply write `requires` to depend on the unnamed module** containing libraries on the classpath. Automatic modules can help transition JAR libraries onto the module path, though you should not assume every JAR automatically gets a stable module name. For systems migrating incrementally, check how far each library supports JPMS and choose packaging based on actual dependency capabilities.
 
-Ví dụ kiểm tra JAR được xem là module nào:
+Example command to inspect how a JAR is treated as a module:
 
 ```bash
 jar --describe-module --file path/to/library.jar
 ```
 
-Nếu ứng dụng classpath muốn sử dụng một **named module ngoài tập module được tự động resolve**, việc chỉ thêm JAR vào `-p` có thể chưa đủ; cần khai báo root phù hợp với `--add-modules` và kiểm thử cấu hình thực tế. Đây là lý do nên lưu riêng danh sách dependency của từng ví dụ.
+If a classpath application needs to use a **named module outside the set of automatically resolved modules**, merely adding the JAR to `-p` may not suffice; you must declare appropriate roots with `--add-modules` and test the actual setup. This is why maintaining a separate dependency list per example is worthwhile.
 
-## 6. Những lệnh kiểm tra hữu ích và lỗi thường gặp
+## 6. Useful Diagnostic Commands and Common Errors
 
-Các lệnh dành cho ví dụ module, chạy trong `module-demo/` sau khi biên dịch:
+Commands for the module example, run inside `module-demo/` after compiling:
 
 ```bash
-# Xác thực các module có thể quan sát và phát hiện một số xung đột:
+# Validate observable modules and detect certain conflicts:
 java --module-path out/mods --validate-modules
 
-# Xem các module được chọn khi khởi chạy (thông tin chẩn đoán khá dài):
+# Inspect modules selected at launch (diagnostic output is fairly verbose):
 java --show-module-resolution --module-path out/mods --module com.example.cli/com.example.cli.Main
 
-# Xem descriptor của module đã biên dịch:
+# Inspect the descriptor of a compiled module:
 java --module-path out/mods --describe-module com.example.cli
 ```
 
-| Dấu hiệu | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical cause | Resolution |
 |---|---|---|
-| `Could not find or load main class` | `-cp` không chỉ tới **gốc package**, hoặc sai tên class đủ package | Kiểm tra `out/classes/com/example/cli/Main.class`; dùng `-cp out/classes com.example.cli.Main`. |
-| `NoClassDefFoundError` | Có dependency khi compile nhưng thiếu lúc chạy, hoặc các JAR không đúng phiên bản | So sánh compile classpath/runtime classpath và cây dependency. |
-| `Module ... not found` | Thiếu module trên module path, hoặc sai tên trong `requires`/lệnh `-m` | Kiểm tra các thư mục trong `out/mods`, descriptor và `jar --describe-module`. |
-| `package ... is not visible` | Module chưa `requires` đúng module hoặc package không được `exports` | Bổ sung quan hệ/module API được công khai, không dựa vào mở toàn bộ package để né lỗi. |
-| Lỗi `split package` hoặc trùng module | Các dependency có package/tên module xung đột | Loại bỏ bản JAR trùng, đổi cách chia module hay lựa chọn dependency phù hợp. |
-| `UnsupportedClassVersionError` | Bytecode biên dịch bằng JDK đích mới hơn runtime | Đồng bộ JDK build/runtime; đặt `--release` theo phiên bản runtime tối thiểu được hỗ trợ. |
-| Framework bị lỗi reflective access | Chưa khai báo quyền `opens` hoặc cấu hình module liên quan | Chỉ mở package cần thiết cho framework đã xác minh, tránh mở rộng không kiểm soát. |
+| `Could not find or load main class` | `-cp` does not point to the **package root**, or wrong fully qualified class name | Check `out/classes/com/example/cli/Main.class`; use `-cp out/classes com.example.cli.Main`. |
+| `NoClassDefFoundError` | Dependency present at compile time but missing at runtime, or mismatched JAR versions | Compare compile classpath, runtime classpath, and dependency tree. |
+| `Module ... not found` | Module missing from module path, or typo in `requires` / `-m` flag | Inspect directories in `out/mods`, descriptors, and `jar --describe-module`. |
+| `package ... is not visible` | Module lacks `requires` for the target module or the package is not `exports`-ed | Add the module relation or public API export rather than opening everything as a workaround. |
+| `split package` or duplicate module error | Dependencies have conflicting packages or module names | Remove duplicate JARs, reorganize module boundaries, or adjust dependencies. |
+| `UnsupportedClassVersionError` | Bytecode compiled targeting a newer JDK than the runtime | Align build and runtime JDKs; set `--release` to the minimum supported runtime version. |
+| Framework fails on reflective access | Missing `opens` declaration or module configuration | Open only the specific packages needed by verified frameworks instead of broad unguarded access. |
 
-**Chẩn đoán theo thứ tự:** xác minh `java -version`/`javac -version` → kiểm tra thư mục đầu ra → kiểm tra command line và tên class/module → kiểm tra toàn bộ dependency → kiểm tra `requires`, `exports`, `opens` → thử test tích hợp trên JDK triển khai. Không nên giải quyết mọi lỗi bằng các tùy chọn bỏ kiểm tra encapsulation của JPMS.
+**Diagnostic order:** verify `java -version`/`javac -version` → inspect output directories → check command line and class/module names → verify all dependencies → check `requires`, `exports`, `opens` → run integration tests on the target deployment JDK. Avoid resolving every issue with flags that bypass JPMS encapsulation checks.
 
-## 7. Đưa cách tổ chức vào dự án thực tế
+## 7. Bringing This Organization into Real Projects
 
-Khi dùng Maven hoặc Gradle, nên cho **build tool quản lý classpath/module path và thư mục `target/`/`build/`**; các lệnh `javac` thủ công trong bài chủ yếu phục vụ việc nhìn rõ cơ chế. Một module ứng dụng thường đặt `module-info.java` tại gốc `src/main/java/`, còn package ở các thư mục con. Với ứng dụng gồm nhiều module, hãy tách module thành các project/component riêng, mỗi module có descriptor của chính nó, rồi kiểm chứng thiết lập compile/test/runtime của build tool.
+When using Maven or Gradle, let the **build tool manage the classpath/module path and `target/`/`build/` directories**; manual `javac` commands in this lesson are mainly to make the underlying mechanics visible. An application module usually places `module-info.java` at the root of `src/main/java/`, with packages in subdirectories. For multi-module applications, separate modules into distinct projects/components, each with its own descriptor, and verify the build tool's compile/test/runtime configuration.
 
-Quy tắc đề xuất cho bài thực hành Java 24 và JDK mới hơn:
+Recommended rules for Java 24 and newer JDK exercises:
 
-1. **Mỗi ví dụ có thư mục riêng** và hướng dẫn chính xác phiên bản JDK, lệnh build/run, kết quả mong đợi.
-2. **Tách nguồn, thư viện và output:** `src/`, `libs/` (nếu cần), `out/` hoặc thư mục build do công cụ tạo; không đưa output đã biên dịch trở lại nguồn.
-3. **Giữ ranh giới phiên bản rõ ràng:** API đã chính thức như `Gatherers` (Java 24+) có thể dùng ở cả hai mô hình đường dẫn; API preview/incubator hoặc cờ JVM phụ thuộc bản JDK cần được kiểm tra theo JDK đích. Không thêm `--enable-preview` một cách mặc định.
-4. **Test trên JDK còn được hỗ trợ:** ví dụ này dùng `--release 25` và nên chạy trong CI với phiên bản tối thiểu Java 25 cùng một bản mới hơn nếu sản phẩm cần hỗ trợ đa phiên bản. Java 24 chỉ nên là mục tiêu kiểm thử tương thích khi có lý do cụ thể.
-5. **Chọn classpath hoặc module path theo nhu cầu module hóa thực tế:** ưu tiên tính tương thích với thư viện, khả năng kiểm thử, cấu trúc rõ và chính sách cập nhật JDK. Các khả năng như Class-File API, cải tiến virtual threads, AOT hay thuật toán mật mã hậu lượng tử phụ thuộc **API/runtime và cấu hình sử dụng**, không được bật chỉ bằng cách chuyển `-cp` thành `-p`.
+1. **Give each example its own directory** with exact instructions for JDK version, build/run commands, and expected output.
+2. **Separate source, libraries, and output:** `src/`, `libs/` (if needed), and `out/` or tool-managed build folders; never copy compiled output back into source folders.
+3. **Keep version boundaries clear:** finalized APIs like `Gatherers` (Java 24+) work under both path models; preview/incubator APIs or version-dependent JVM flags must be verified against the target JDK. Do not add `--enable-preview` by default.
+4. **Test on supported JDKs:** this example uses `--release 25` and should run in CI against the minimum Java 25 version plus a newer release if multi-version support is required. Java 24 should be a compatibility test target only when specifically justified.
+5. **Choose classpath or module path based on actual modularization needs:** prioritize library compatibility, testability, clear structure, and JDK update policies. Capabilities such as the Class-File API, virtual thread improvements, AOT, or post-quantum cryptographic algorithms depend on **APIs, the runtime, and configuration**—they are not enabled merely by switching `-cp` to `-p`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `java -cp out/classes/com/example/cli com.example.cli.Main` sai khi class được biên dịch vào `out/classes/com/example/cli/Main.class`?
-2. Khi ứng dụng module `com.example.cli` import `com.example.shared.Batcher`, cần khai báo gì ở **hai** file `module-info.java`?
-3. Nếu `library.jar` không có `module-info.class`, điều gì khác nhau giữa đặt nó trên classpath và module path? Vì sao nên kiểm tra tên automatic module?
-4. Nếu compile bằng `--release 25` rồi chạy trên JDK 24, lỗi tương thích nào có thể xuất hiện? Khi nào nên đặt `--release 24` và cần cân nhắc gì về vòng đời hỗ trợ?
+1. Why is `java -cp out/classes/com/example/cli com.example.cli.Main` wrong when the class was compiled to `out/classes/com/example/cli/Main.class`?
+2. When module `com.example.cli` imports `com.example.shared.Batcher`, what declarations are required in the **two** `module-info.java` files?
+3. If `library.jar` has no `module-info.class`, what differs between placing it on the classpath versus the module path? Why should you inspect its automatic module name?
+4. If you compile with `--release 25` and run on JDK 24, what compatibility error can occur? When should `--release 24` be used, and what support-lifecycle considerations apply?
 
-## 8. Nguồn chính thức để đối chiếu khi nâng JDK
+## 8. Official Sources for Cross-Checking When Upgrading JDKs
 
-- [Oracle JDK 27 — `javac` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `-cp`, `--module-source-path`, `--module-path`, `--module`, `--release` và quy tắc tìm file nguồn/module.
+- [Oracle JDK 27 — `javac` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `-cp`, `--module-source-path`, `--module-path`, `--module`, `--release`, and source/module lookup rules.
 - [Oracle JDK 27 — `java` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): classpath, module path, module launcher, `--validate-modules`, `--show-module-resolution`.
-- [Oracle JDK 25 — Class `Gatherers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html): API `Gatherers` có từ **Java 24**, ví dụ chính thức của `windowFixed`.
-- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): cấu trúc module, tính đọc được của module, API được export và cách tương tác với unnamed/automatic module.
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): kiểm tra hiện trạng hỗ trợ Java 24 không LTS, Java 25 LTS và các bản sau tại thời điểm quyết định triển khai.
+- [Oracle JDK 25 — Class `Gatherers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html): `Gatherers` API available since **Java 24**, official `windowFixed` example.
+- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): module structure, readability, exported APIs, and interaction with unnamed/automatic modules.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): verify current support status of non-LTS Java 24, Java 25 LTS, and later releases when making deployment decisions.
 
-**Ghi nhớ:** **classpath** nhóm class theo gốc package, còn **module path** nhóm mã theo named module và các descriptor. Cả hai đều là cơ chế đang có giá trị; cấu trúc thư mục, đường dẫn compile/run, phiên bản bytecode và dependency phải thống nhất để ví dụ hoạt động đáng tin cậy.
+**Key takeaway:** **classpath** organizes classes by package root, whereas **module path** organizes code by named modules and their descriptors. Both remain valid mechanisms; directory layout, compile/run paths, bytecode versions, and dependencies must stay consistent for examples to work reliably.

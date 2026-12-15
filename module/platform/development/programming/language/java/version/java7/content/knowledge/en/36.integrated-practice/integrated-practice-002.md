@@ -1,114 +1,114 @@
-# Rà soát generic, varargs và cảnh báo an toàn kiểu trong Java
+# Reviewing Generics, Varargs, and Type-Safety Warnings in Java
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objective
 
-Khi rà soát một chương trình Java, mục tiêu không chỉ là “biên dịch được” mà là đảm bảo **dữ liệu thực sự tuân thủ hợp đồng kiểu**. Một `List<String>` không được chứa Integer vì một cast thiếu kiểm tra; một phương thức nhận `List<T>...` không được âm thầm làm hỏng kiểu của mảng varargs; một cảnh báo `unchecked` không nên bị ẩn trước khi người viết hiểu nguyên nhân.
+When reviewing a Java program, the goal is not merely "making it compile", but ensuring that **data actually obeys its type contract**. A `List<String>` must not hold an Integer due to an unchecked cast; a method accepting `List<T>...` must not silently corrupt the type of the varargs array; and an `unchecked` warning should not be hidden before the author understands its root cause.
 
-Bài kết hợp ba nội dung hiện vẫn áp dụng với **Java 17+ và các JDK hiện đại**:
+This lesson combines three topics that still apply to **Java 17+ and modern JDKs**:
 
-1. **Generics** cho phép kiểm tra kiểu ở thời điểm biên dịch, nhưng Java dùng **type erasure** nên runtime thường không biết đầy đủ tham số kiểu `T`.
-2. **Varargs** cho phép nhận số lượng đối số thay đổi, nhưng thực chất sử dụng **mảng**. Mảng với phần tử non-reifiable là nơi có thể phát sinh **heap pollution**.
-3. **Cảnh báo an toàn kiểu** từ `javac`, đặc biệt `unchecked`, `varargs` và `rawtypes`, cần được điều tra, sửa từ nguồn và kiểm chứng.
+1. **Generics** enable compile-time type checking, but Java uses **type erasure**, so at runtime full knowledge of the type parameter `T` is usually unavailable.
+2. **Varargs** allow accepting a variable number of arguments, but are implemented using **arrays**. Arrays with non-reifiable element types are where **heap pollution** can occur.
+3. **Type-safety warnings** from `javac`, especially `unchecked`, `varargs`, and `rawtypes`, must be investigated, fixed at the source, and verified.
 
-Ví dụ sử dụng các API hiện hành: `List.of`, `List.copyOf`, `Class.cast`, `@SafeVarargs`, `@SuppressWarnings` và `-Xlint`. Không cần thư viện bên ngoài, không sử dụng API nội bộ hay kỹ thuật lỗi thời.
+Examples use current APIs: `List.of`, `List.copyOf`, `Class.cast`, `@SafeVarargs`, `@SuppressWarnings`, and `-Xlint`. No external libraries, internal APIs, or obsolete techniques are needed.
 
-Sau bài học, bạn có thể đọc warning, chọn generic/wildcard chính xác, xác định điểm mất bằng chứng kiểu, chứng minh một method varargs có an toàn để annotate, cô lập unchecked cast và chạy được ví dụ Java không có cảnh báo kiểu liên quan.
+After this lesson, you will be able to read warnings, choose the exact generic/wildcard type, pinpoint where type evidence is lost, prove whether a varargs method is safe to annotate, isolate unchecked casts, and run a Java example free of related type warnings.
 
-## 2. Generics và type erasure: hiểu điều compiler biết
+## 2. Generics and Type Erasure: Understanding What the Compiler Knows
 
-Với generic, compiler bảo vệ việc thêm/đọc đúng loại phần tử:
+With generics, the compiler guards adding and reading the right element type:
 
 ```java
-// Mảnh mã minh họa, import java.util.List và java.util.ArrayList.
+// Illustrative snippet; import java.util.List and java.util.ArrayList.
 List<String> names = new ArrayList<>();
 names.add("An");
 String first = names.get(0);
-// names.add(42); // Không biên dịch: Integer không phù hợp String.
+// names.add(42); // Does not compile: Integer is incompatible with String.
 ```
 
-Đây là kiểm tra **tĩnh**. Khi chạy, `ArrayList<String>` và `ArrayList<Integer>` cùng là đối tượng của lớp `ArrayList`; thông tin tham số `String`/`Integer` phần lớn bị xóa (*type erasure*).
+This is a **static** check. At runtime, `ArrayList<String>` and `ArrayList<Integer>` are both instances of class `ArrayList`; parameter info `String`/`Integer` is largely erased (*type erasure*).
 
-Từ đó:
+Consequently:
 
-- `value instanceof List<?>` hợp lệ: runtime nhận biết được đối tượng là một `List`.
-- `value instanceof List<String>` không hợp lệ vì runtime không thể xác minh tham số `String` của từng phần tử bằng phép đó.
-- `(List<String>) unknownObject` có thể bị cảnh báo **unchecked cast**. Runtime có thể chỉ kiểm tra lớp `List`, không kiểm tra từng phần tử; `ClassCastException` có thể xuất hiện **muộn hơn** ở lần đọc.
-- Một `List<?>` cho phép đọc các phần tử ở dạng `Object`, trong khi compiler không cho thêm một phần tử tùy ý vì kiểu phần tử thật chưa biết.
-- `List<?>` khác `List<Object>`: danh sách `List<String>` gán được cho `List<?>` nhưng không gán được cho `List<Object>`.
+- `value instanceof List<?>` is valid: runtime recognizes that the object is a `List`.
+- `value instanceof List<String>` is invalid because runtime cannot verify the `String` type argument of individual elements via that check.
+- `(List<String>) unknownObject` can trigger an **unchecked cast** warning. Runtime may only check class `List`, not each element; a `ClassCastException` may surface **later** on a read.
+- A `List<?>` allows reading elements as `Object`, while the compiler forbids adding arbitrary elements because the actual element type is unknown.
+- `List<?>` differs from `List<Object>`: a `List<String>` can be assigned to `List<?>`, but cannot be assigned to `List<Object>`.
 
-**Raw type** như `List values` làm mất ràng buộc kiểu mà generics cung cấp. Chúng vẫn có thể xuất hiện ở ranh giới tích hợp với code cũ hoặc API không khai báo kiểu, nhưng không nên để raw type lan qua nhiều tầng ứng dụng.
+A **raw type** such as `List values` loses the type constraints generics provide. Raw types can still appear at integration boundaries with legacy code or untyped APIs, but should not be allowed to propagate across application layers.
 
-Ví dụ cố ý sai:
+Intentionally broken example:
 
 ```java
 List raw = new ArrayList();
 raw.add(42);
 List<String> words = raw; // Unchecked conversion.
-String word = words.get(0); // ClassCastException lúc thực thi.
+String word = words.get(0); // ClassCastException at runtime.
 ```
 
-Đây là mảnh mã để nhận diện lỗi. Đừng chữa bằng `@SuppressWarnings("unchecked")` trên toàn lớp. Cần phát hiện ranh giới mất kiểu và xác minh dữ liệu trước khi biến nó thành `List<String>`.
+This snippet is for recognizing the bug. Do not patch it by putting `@SuppressWarnings("unchecked")` on the entire class. Find the boundary where type information is lost and validate the data before turning it into `List<String>`.
 
-## 3. Reifiable và non-reifiable: lý do mảng generic nguy hiểm
+## 3. Reifiable vs. Non-Reifiable: Why Generic Arrays Are Dangerous
 
-**Reifiable** là kiểu có thể được runtime biểu diễn/kiểm tra đủ theo quy tắc Java. `String`, `String[]`, raw `List` và `List<?>` là các ví dụ reifiable. `List<String>` và tham số generic `T` thông thường là **non-reifiable**.
+A **reifiable** type can be fully represented and checked at runtime according to Java rules. `String`, `String[]`, raw `List`, and `List<?>` are reifiable examples. `List<String>` and a regular generic type parameter `T` are **non-reifiable**.
 
-Một mảng Java kiểm tra kiểu phần tử bằng thông tin runtime; một collection generic lại không mang đầy đủ tham số kiểu để kiểm tra như vậy. Vì thế:
+A Java array checks element types using runtime information; a generic collection does not carry full type arguments for such checks. Therefore:
 
 ```java
-String[] names = new String[3];           // Hợp lệ.
-// List<String>[] groups = new List<String>[3]; // Lỗi generic array creation.
-List<?>[] unknownGroups = new List<?>[3]; // Hợp lệ về kiểu.
+String[] names = new String[3];           // Valid.
+// List<String>[] groups = new List<String>[3]; // Generic array creation error.
+List<?>[] unknownGroups = new List<?>[3]; // Type-valid.
 ```
 
-Đây là mảnh minh họa. `List<?>[]` chỉ xác định thành phần là một List với tham số chưa biết; nó **không** tự đảm bảo phần tử trong từng List là String.
+This is an illustrative snippet. `List<?>[]` only establishes that components are `List` instances with unknown type arguments; it does **not** automatically guarantee elements inside each List are `String`.
 
-Khi khai báo `List<String>... groups`, compiler xử lý tham số cuối như một array; khi cần truyền nhiều đối số, một mảng runtime kiểu `List[]` có thể được tạo. Mảng đó kiểm tra được đối tượng là `List`, nhưng **không kiểm tra được** tham số `String`. Điều này giải thích tại sao một varargs declaration/call có kiểu non-reifiable thường phát sinh warning.
+When declaring `List<String>... groups`, the compiler treats the final parameter as an array; when passing multiple arguments, a runtime array of type `List[]` can be created. That array can verify elements are `List`, but **cannot verify** the `String` type argument. This explains why a varargs declaration or call with a non-reifiable type typically produces warnings.
 
-## 4. Cảnh báo nào cần ưu tiên trong `javac`?
+## 4. Which `javac` Warnings to Prioritize?
 
-Bật cảnh báo compiler ngay khi review:
+Enable compiler warnings immediately during review:
 
 ```bash
 javac -encoding UTF-8 -Xlint:unchecked,varargs,rawtypes YourClass.java
 ```
 
-Thay `YourClass.java` bằng tên tệp thực. Đây là các tùy chọn hiện hành của `javac`, không phải thư viện kiểm tra bên ngoài.
+Replace `YourClass.java` with the actual filename. These are standard `javac` options, not an external analysis library.
 
-| Warning | Tình huống hay gặp | Điều cần tìm |
+| Warning | Common situation | What to look for |
 | --- | --- | --- |
-| `unchecked` | Cast `Object` sang `List<String>`; gán raw `List` cho typed list; gọi generic thiếu bằng chứng | Compiler không thể chứng minh dữ liệu phù hợp với tham số kiểu |
-| `varargs` | Body của method có non-reifiable varargs, đặc biệt xử lý array alias không an toàn | Khả năng heap pollution hoặc method varargs dùng sai hợp đồng |
-| `rawtypes` | Khai báo `List`, `Map`, `Class` mà không có tham số | Mất kiểm tra kiểu, thường dẫn đến unchecked operation |
-| `cast` | Cast không cần thiết | Khả năng đơn giản hóa, không đồng nghĩa là heap pollution |
-| `deprecation` | Dùng API deprecated | Chủ đề tương thích API, cần kiểm tra riêng với kiến thức hiện hành |
+| `unchecked` | Casting `Object` to `List<String>`; assigning raw `List` to typed list; generic call lacking type evidence | Compiler cannot prove data matches the type parameter |
+| `varargs` | Body of a method with non-reifiable varargs, especially unsafe array aliasing | Possible heap pollution or varargs method misusing its contract |
+| `rawtypes` | Declaring `List`, `Map`, `Class` without type arguments | Loss of type checking, often leading to unchecked operations |
+| `cast` | Redundant cast | Simplification opportunity, not synonymous with heap pollution |
+| `deprecation` | Using deprecated APIs | API compatibility concern, to check separately against current docs |
 
-`-Xlint:all` có thể bật tất cả warning compiler mà phiên bản `javac` hỗ trợ. `-Werror` có thể làm build thất bại khi còn warning; trước khi áp dụng vào CI, xử lý cảnh báo tồn tại và xác định chính sách ngoại lệ.
+`-Xlint:all` enables all compiler warnings supported by that `javac` version. `-Werror` fails the build when warnings remain; before enabling it in CI, resolve existing warnings and define an exception policy.
 
-**Cách đọc warning có trách nhiệm:** xác định file/dòng và kiểu bị suy luận, lần ngược chỗ dữ liệu được tạo, chỗ bị cast/gán và chỗ được đọc; sửa hợp đồng kiểu rồi biên dịch lại. Warning có thể xuất hiện ở **caller** trong khi lỗi thật nằm trong implementation `varargs`.
+**How to read warnings responsibly:** identify the file, line, and inferred type, trace backward to where data is created, cast/assigned, and read; fix the type contract and recompile. A warning can appear at the **caller** while the real defect lives inside the `varargs` implementation.
 
-## 5. Bounded wildcard: sửa lỗi generic invariance
+## 5. Bounded Wildcards: Fixing Generic Invariance Errors
 
-Dù `Integer extends Number`, `List<Integer>` **không phải subtype** của `List<Number>`:
+Even though `Integer extends Number`, `List<Integer>` is **not a subtype** of `List<Number>`:
 
 ```java
 List<Integer> ints = List.of(1, 2);
-// List<Number> nums = ints; // Không biên dịch.
+// List<Number> nums = ints; // Does not compile.
 ```
 
-Nếu được gán như trên, người dùng `nums` có thể thêm một Double vào danh sách vốn được tạo để chứa Integer. Java generic dùng nguyên tắc **invariance** để ngăn điều đó.
+If this assignment were allowed, a user of `nums` could insert a `Double` into a list originally created to hold `Integer`. Java generics use **invariance** to prevent that.
 
-Dùng **PECS — Producer Extends, Consumer Super** khi API có hướng dữ liệu rõ ràng:
+Apply **PECS — Producer Extends, Consumer Super** when an API has a clear data flow direction:
 
-- `List<? extends Number>` là **nguồn**: có thể đọc phần tử thành Number, nhưng không được thêm một Number bất kỳ vì phần tử thật có thể là subtype hẹp hơn.
-- `List<? super Integer>` là **đích**: có thể thêm Integer, nhưng khi đọc chỉ chắc chắn kiểu Object.
-- `List<?>` là danh sách phần tử chưa xác định, phù hợp để duyệt/kiểm tra trước khi chuyển đổi.
-- `<T>` và `List<T>` phù hợp khi cần ràng buộc **cùng một kiểu T** qua nhiều tham số hoặc kiểu trả về.
+- `List<? extends Number>` is a **source (producer)**: elements can be read as `Number`, but an arbitrary `Number` cannot be added because the actual element type may be a narrower subtype.
+- `List<? super Integer>` is a **sink (consumer)**: `Integer` values can be added, while reading only guarantees `Object`.
+- `List<?>` is a list of unknown elements, suited for inspecting/iterating before conversion.
+- `<T>` and `List<T>` fit when **the same type `T`** must be constrained across multiple parameters or the return type.
 
-Ví dụ:
+Example:
 
 ```java
-// Mảnh mã trong lớp có import java.util.List.
+// Snippet inside a class importing java.util.List.
 static void appendIntegers(
         List<? super Integer> target,
         List<? extends Integer> source) {
@@ -118,11 +118,11 @@ static void appendIntegers(
 }
 ```
 
-Source có thể là `List<Integer>`, target là `List<Number>` hoặc `List<Object>`. Không cần raw type, cast hay suppression. Nếu method vừa đọc vừa ghi với ràng buộc cùng kiểu, generic `<T>` có thể rõ ràng hơn wildcard; PECS là hướng dẫn thiết kế, không phải phép thay thế mọi tham số bằng wildcard.
+Source can be `List<Integer>`, target can be `List<Number>` or `List<Object>`. No raw types, casts, or suppressions are needed. If a method both reads and writes under the same type constraint, a generic `<T>` may be clearer than wildcards; PECS is a design guideline, not a rule to replace every parameter with a wildcard.
 
-## 6. Varargs là array: khi nào có heap pollution?
+## 6. Varargs Are Arrays: When Does Heap Pollution Occur?
 
-Ví dụ `int...` an toàn về mặt kiểu phần tử vì `int[]` có kiểm tra runtime phù hợp:
+For example, `int...` is element-type safe because `int[]` has appropriate runtime checks:
 
 ```java
 static int sum(int... numbers) {
@@ -130,13 +130,13 @@ static int sum(int... numbers) {
     for (int n : numbers) total += n;
     return total;
 }
-// sum(1, 2, 3) hoặc sum(new int[]{1, 2, 3}).
+// sum(1, 2, 3) or sum(new int[]{1, 2, 3}).
 ```
 
-Rủi ro nằm ở non-reifiable element type như `List<String>...`:
+The risk lies in non-reifiable element types such as `List<String>...`:
 
 ```java
-// Mảnh mã có thể tạo warning vì phần tử List<String> non-reifiable.
+// Snippet that can produce a warning because List<String> is non-reifiable.
 static void printGroups(List<String>... groups) {
     for (List<String> group : groups) {
         System.out.println(group);
@@ -144,9 +144,9 @@ static void printGroups(List<String>... groups) {
 }
 ```
 
-Không phải mỗi warning nghĩa là phương thức đã làm sai dữ liệu. Cần kiểm tra nó có **ghi vào mảng, làm lộ mảng hoặc dùng alias khiến code khác ghi sai kiểu** hay không.
+Not every warning means the method already corrupts data. Check whether it **writes into the array, exposes the array, or aliases it so other code writes the wrong type**.
 
-Ví dụ dưới đây **cố ý nguy hiểm** để thấy chính xác cơ chế:
+The example below is **intentionally unsafe** to reveal the exact mechanism:
 
 ```java
 import java.util.List;
@@ -165,35 +165,35 @@ class UnsafeVarargs {
 }
 ```
 
-Đây là ví dụ nhận diện anti-pattern, **không nên dùng trong ứng dụng**. Compiler có thể phát warning tại khai báo và lời gọi. Khi chạy, dòng đọc giá trị `strings[0].get(0)` gây `ClassCastException` vì:
+This is an anti-pattern example and **should not be used in applications**. The compiler may warn at both the declaration and the call site. At runtime, reading `strings[0].get(0)` throws `ClassCastException` because:
 
-1. Mảng runtime chứa các List có kiểu thành phần `List`, không kiểm tra được tham số `String`.
-2. `Object[] alias = strings` tạo một tên tham chiếu khác tới cùng mảng (tính covariance của array reference).
-3. `alias[0] = List.of(42)` vẫn hợp lệ với array store check runtime vì đối tượng là List.
-4. Static type của `strings[0]` vẫn được compiler coi là `List<String>`, nhưng thực tế bên trong có Integer. Đây là **heap pollution**.
+1. The runtime array holding the Lists has component type `List`, which cannot verify the `String` type argument.
+2. `Object[] alias = strings` creates another reference alias to the same array (via array reference covariance).
+3. `alias[0] = List.of(42)` passes the runtime array store check because the object is a `List`.
+4. The static type of `strings[0]` is still treated by the compiler as `List<String>`, yet at runtime it contains an `Integer`. This is **heap pollution**.
 
-Lỗi phát hiện ở bước 4 nhưng **nguồn lỗi nằm ở bước 3**. Một warning ở call site có thể phản ánh rủi ro do implementation method, không nên buộc người gọi tự chịu trách nhiệm sửa.
+The failure surfaces at step 4, but **the source of the defect is at step 3**. A warning at a call site may reflect risk inside the method implementation rather than something the caller should be forced to suppress.
 
-Khi audit, rà soát `Object[]` alias, raw collection, unchecked casts, mảng generic lưu vào field/static, array varargs bị trả về, và những phương thức đưa data mutable qua ranh giới mà caller vẫn có thể sửa.
+During an audit, check for `Object[]` aliases, raw collections, unchecked casts, generic arrays stored in fields/statics, returned varargs arrays, and methods passing mutable data across boundaries that callers can still mutate.
 
-## 7. `@SafeVarargs`: lời cam kết, không phải cơ chế kiểm tra runtime
+## 7. `@SafeVarargs`: A Promise, Not a Runtime Check
 
-`@SafeVarargs` được dùng khi người viết **đã chứng minh** implementation của method/constructor không xử lý tham số non-reifiable varargs theo cách gây mất an toàn kiểu. Annotation chặn một số unchecked warning ở cả khai báo và nơi gọi, nhưng **không làm method tự động an toàn**.
+`@SafeVarargs` is used when the author **has proven** that the method/constructor implementation does not handle its non-reifiable varargs parameter in a type-unsafe way. The annotation suppresses certain unchecked warnings at both declaration and call sites, but **does not make a method automatically safe**.
 
-Trong Java 17+ và các JDK hiện hành, `@SafeVarargs` chỉ hợp lệ trên constructor có varargs hoặc method varargs thuộc một trong các nhóm: `static`, `final`, hoặc `private`. Method instance có thể bị override theo cách thông thường không được annotate như vậy. Annotation trên method không phải varargs cũng là lỗi biên dịch.
+In Java 17+ and current JDKs, `@SafeVarargs` is only valid on constructors with varargs or varargs methods that are `static`, `final`, or `private`. Normally overridable instance methods cannot be annotated this way. Putting it on a non-varargs method is also a compile error.
 
-Để đánh giá có thể đặt `@SafeVarargs`:
+To judge whether `@SafeVarargs` is warranted:
 
-- Không gán phần tử sai kiểu vào array varargs (kể cả qua `Object[]` alias).
-- Không trả array varargs ra ngoài hay giữ lại để code khác thay đổi.
-- Không thực hiện unchecked cast thiếu bằng chứng đối với element hoặc nested collection.
-- Khi sao chép ra collection mới, giữ đúng generic `T` hoặc wildcard mà compiler đã ràng buộc.
-- Không nhầm **type safety** với **thread safety**; tham chiếu tới object mutable vẫn cần hợp đồng riêng.
+- Do not assign wrongly typed elements into the varargs array (even via an `Object[]` alias).
+- Do not return the varargs array or retain it where other code can mutate it.
+- Do not perform unproven unchecked casts on elements or nested collections.
+- When copying into a new collection, preserve the generic `T` or wildcard constrained by the compiler.
+- Do not confuse **type safety** with **thread safety**; references to mutable objects still need separate contracts.
 
-Ví dụ hợp lý:
+Reasonable example:
 
 ```java
-// Mảnh mã: cần import List, ArrayList và Objects.
+// Snippet: requires importing List, ArrayList, and Objects.
 @SafeVarargs
 static <T> List<T> snapshot(List<? extends T>... groups) {
     List<T> result = new ArrayList<>();
@@ -204,20 +204,20 @@ static <T> List<T> snapshot(List<? extends T>... groups) {
 }
 ```
 
-Method chỉ **đọc** danh sách và array nhận vào, trả một **List mới**; không ghi/không để lộ mảng varargs. `List.copyOf` (Java 10+) tạo collection không cho thay đổi cấu trúc và từ chối phần tử null. Nó **không deep-copy** những object mutable nằm bên trong.
+The method only **reads** the incoming lists and array, returning a **new List**; it neither writes to nor exposes the varargs array. `List.copyOf` (Java 10+) produces an unmodifiable collection and rejects null elements. It **does not deep-copy** mutable objects held inside.
 
-Không đặt `@SafeVarargs` vào `corrupt` ở ví dụ trên: nó sẽ che warning hữu ích nhưng hành vi nguy hiểm vẫn y nguyên. Compiler có thể cảnh báo thêm khi thân method annotated có thao tác không an toàn; phải sửa implementation. Với `String...`, kiểu phần tử reifiable nên annotation thường không cần thiết và có thể tạo warning dư thừa.
+Do not place `@SafeVarargs` on `corrupt` in the earlier example: it would hide a useful warning while the dangerous behavior remains unchanged. The compiler may emit additional warnings when an annotated method body contains unsafe operations; fix the implementation. With `String...`, the element type is reifiable, so the annotation is usually unnecessary and may produce a redundant warning.
 
-**Phân biệt:** `@SafeVarargs` là assertion về hành vi của method varargs và ảnh hưởng cả call site. `@SuppressWarnings("unchecked")` chỉ yêu cầu compiler bỏ một loại warning trong phạm vi annotate. Hai annotation không có ý nghĩa thay thế cho nhau.
+**Distinction:** `@SafeVarargs` is an assertion about the varargs method's behavior and affects call sites too. `@SuppressWarnings("unchecked")` merely tells the compiler to ignore a warning category within the annotated scope. The two annotations are not interchangeable.
 
-## 8. Khi nào cần `@SuppressWarnings("unchecked")`?
+## 8. When Is `@SuppressWarnings("unchecked")` Warranted?
 
-Ưu tiên **loại bỏ nguyên nhân warning**. Nếu một API reflection thực sự không thể biểu đạt quan hệ runtime với generic compile-time, có thể dùng suppression ở **phạm vi nhỏ nhất**, kèm lý do, hợp đồng kiểm tra và test.
+Prefer **eliminating the cause of the warning**. If a reflection API genuinely cannot express a runtime relationship in compile-time generics, suppression can be placed on the **narrowest possible scope**, accompanied by rationale, contract checks, and tests.
 
-Ví dụ minh họa có type token:
+Illustrative example with a type token:
 
 ```java
-// Mảnh mã trong một class Java.
+// Snippet inside a Java class.
 static <T> T[] newArray(Class<T> componentType, int length) {
     @SuppressWarnings("unchecked")
     T[] result = (T[]) java.lang.reflect.Array.newInstance(
@@ -226,24 +226,24 @@ static <T> T[] newArray(Class<T> componentType, int length) {
 }
 ```
 
-Phép cast sang `T[]` không thể được compiler chứng minh hoàn toàn do type erasure. Nhưng `Array.newInstance(componentType, length)` tạo mảng có đúng kiểu phần tử runtime mà type token đáng tin cậy chỉ định. Nếu caller tự vi phạm hợp đồng bằng raw/unchecked `Class`, điều kiện đảm bảo không còn.
+The cast to `T[]` cannot be fully proven by the compiler due to type erasure. However, `Array.newInstance(componentType, length)` constructs an array with the exact runtime element type specified by a trusted type token. If the caller violates the contract with a raw/unchecked `Class`, that guarantee no longer holds.
 
-Trước khi quyết định suppression, xem có thể:
+Before deciding to suppress, see if you can:
 
-1. Trả về `List<T>` thay cho `T[]` khi không cần mảng.
-2. Dùng array generator có type cụ thể, ví dụ `names.toArray(String[]::new)`.
-3. Đổi cast cả `List` thành **validate từng phần tử** bằng `Class<T>.cast`.
-4. Generic hóa API ở ranh giới thay vì đẩy raw type ra khắp dự án.
-5. Viết test cho dữ liệu sai kiểu để chứng minh **thực sự có kiểm tra**.
+1. Return `List<T>` instead of `T[]` when an array is not required.
+2. Use a concretely typed array generator, such as `names.toArray(String[]::new)`.
+3. Replace casting an entire `List` with **per-element validation** via `Class<T>.cast`.
+4. Parameterize APIs with generics at boundaries instead of letting raw types spread through the project.
+5. Write tests with wrongly typed data to prove **checking actually happens**.
 
-Nếu vẫn giữ suppression, đặt sát một phép cast, không trên cả class hoặc package. Không dùng `@SuppressWarnings({"unchecked", "varargs"})` diện rộng chỉ để có một build “xanh”.
+If suppression is retained, place it right on a single cast/declaration, never on an entire class or package. Do not use broad `@SuppressWarnings({"unchecked", "varargs"})` solely to achieve a "green" build.
 
-## 9. Kiểm tra `List<?>` ở ranh giới bằng `Class.cast`
+## 9. Checking `List<?>` at Boundaries with `Class.cast`
 
-Giả sử parser trả `List<?>` nhưng nghiệp vụ cần `List<String>`. Một cast trực tiếp `(List<String>) value` thường chỉ chứng minh đối tượng bên ngoài là List. Cách an toàn hơn:
+Suppose a parser returns `List<?>` while business logic needs `List<String>`. A direct cast `(List<String>) value` usually only verifies the outer object is a `List`. A safer approach:
 
 ```java
-// Mảnh mã: cần import java.util.List và ArrayList.
+// Snippet: requires importing java.util.List and ArrayList.
 static <T> List<T> checkedCopy(List<?> source, Class<T> type) {
     List<T> result = new ArrayList<>();
     for (Object element : source) {
@@ -253,22 +253,22 @@ static <T> List<T> checkedCopy(List<?> source, Class<T> type) {
 }
 ```
 
-`Class.cast` kiểm tra **từng phần tử** ở runtime. Nếu kỳ vọng String mà có Integer, lỗi được phát hiện ngay ở ranh giới adapter, thay vì để dữ liệu ô nhiễm đi sâu trong hệ thống.
+`Class.cast` checks **each element** at runtime. If a `String` is expected and an `Integer` is present, the error is caught right at the adapter boundary instead of allowing polluted data deep into the system.
 
-Một số giới hạn cần hiểu:
+Some limitations to understand:
 
-- `Class.cast(null)` trả null; nếu hợp đồng không cho null, dùng `Objects.requireNonNull` khi validate.
-- `String.class` kiểm tra String, còn `List.class` **không** thể chứng minh mọi phần tử trong nested `List<String>`. Cần kiểm tra từng cấp theo schema.
-- `Collections.checkedList(list, String.class)` là wrapper kiểm tra những lần thêm phần tử thông qua view. Nó **không tự quét** dữ liệu sai đã có trong backing list và không ngăn một alias khác sửa backing list trực tiếp.
-- `List.copyOf` giúp có collection mới không chỉnh sửa được, nhưng không kiểm tra generic nested và không deep-copy object mutable.
+- `Class.cast(null)` returns null; if the contract disallows null, use `Objects.requireNonNull` during validation.
+- `String.class` verifies Strings, whereas `List.class` **cannot** verify every element inside a nested `List<String>`. Each level must be checked according to the schema.
+- `Collections.checkedList(list, String.class)` is a wrapper checking additions performed through that view. It **does not retroactively scan** bad elements already in the backing list and does not prevent another alias from modifying the backing list directly.
+- `List.copyOf` yields a new unmodifiable collection, but does not verify nested generics and does not deep-copy mutable objects.
 
-Đối với dữ liệu biên không đáng tin, **validate + copy** thường tạo hợp đồng rõ ràng hơn một unchecked cast.
+For untrusted boundary data, **validate + copy** usually yields a clearer contract than an unchecked cast.
 
-## 10. Chương trình chạy được: GenericVarargsAudit.java
+## 10. Runnable Program: GenericVarargsAudit.java
 
-Ví dụ tổng hợp ba kỹ thuật: wildcard đúng chiều, `@SafeVarargs` có cơ sở và kiểm tra kiểu từng phần tử mà **không có unchecked cast**.
+This example combines all three techniques: directional wildcards, justified `@SafeVarargs`, and per-element type checking with **zero unchecked casts**.
 
-Lưu chính xác thành **`GenericVarargsAudit.java`**:
+Save exactly as **`GenericVarargsAudit.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -327,14 +327,14 @@ public final class GenericVarargsAudit {
 }
 ```
 
-Biên dịch và chạy trên **Java 17+**:
+Compile and run on **Java 17+**:
 
 ```bash
 javac -encoding UTF-8 -Xlint:unchecked,varargs,rawtypes GenericVarargsAudit.java
 java GenericVarargsAudit
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 numbers=[1, 2, 3]
@@ -343,90 +343,90 @@ checked=[x, y]
 rejected=ClassCastException
 ```
 
-Chương trình đã được kiểm tra thực thi bằng **JDK 24 trong JShell** với cùng các method và logic chính; output trên khớp giá trị dự kiến. Các API dùng trong mã đều có ở Java 17. Không có thread hoặc I/O bất định; thứ tự phần tử List là thứ tự được thêm.
+The program was verified under **JDK 24 in JShell** with the same methods and core logic; the output above matches the expected values. All APIs used in the code exist in Java 17. There are no threads or non-deterministic I/O; List element order matches insertion order.
 
-### Giải thích kết quả
+### Explaining the output
 
-- `appendIntegers` đọc từ `List<? extends Integer>` và thêm Integer vào `List<? super Integer>`. `List<Number>` đích có thể chứa các Integer mà không mất an toàn kiểu.
-- `snapshot` nhận các nhóm String, compiler suy luận `T`, chỉ đọc array varargs và tạo danh sách mới. Annotation `@SafeVarargs` phù hợp với implementation. `List.copyOf` tạo snapshot không chỉnh sửa được.
-- `checkedCopy` nhận nguồn `List<?>` và kiểm tra từng phần tử bằng `String.class.cast`. Khi gặp Integer, `ClassCastException` xảy ra đúng tại nơi kiểm tra và được bắt để in một thông báo dự kiến.
+- `appendIntegers` reads from `List<? extends Integer>` and adds `Integer` values to `List<? super Integer>`. The target `List<Number>` can hold `Integer` elements without losing type safety.
+- `snapshot` accepts `String` groups, the compiler infers `T`, reads only from the varargs array, and constructs a new list. The `@SafeVarargs` annotation fits the implementation. `List.copyOf` produces an unmodifiable snapshot.
+- `checkedCopy` receives a `List<?>` source and validates each element with `String.class.cast`. When encountering `Integer`, `ClassCastException` is thrown right at the check and caught to print the expected message.
 
-Nếu thay `List.of("x", 42)` bằng `List.of("x", "y")`, kiểm tra không ném ngoại lệ. Nếu muốn chấp nhận giá trị null, phải thiết kế hợp đồng riêng; `List.of` và `List.copyOf` không chấp nhận null.
+If `List.of("x", 42)` is replaced with `List.of("x", "y")`, the check throws no exception. To permit nulls, a dedicated contract must be designed; `List.of` and `List.copyOf` reject nulls.
 
-## 11. Quy trình rà soát một dự án thực tế
+## 11. Reviewing a Real-World Project
 
-Một lượt review có thể triển khai theo trình tự sau:
+A review pass can follow this sequence:
 
-**Bước 1 — Bật và thu thập warning.** Dùng `javac -Xlint:unchecked,varargs,rawtypes` hoặc đưa option tương ứng vào compiler task Gradle/Maven. Ghi file, dòng, warning key, kiểu suy luận và caller liên quan. Nếu dùng `-Xlint:all`, phân loại warning không liên quan mà vẫn giữ nguyên đầu ra gốc để review.
+**Step 1 — Enable and collect warnings.** Use `javac -Xlint:unchecked,varargs,rawtypes` or configure the corresponding options in Gradle/Maven compiler tasks. Record file, line, warning key, inferred types, and related callers. If using `-Xlint:all`, classify unrelated warnings while preserving original output for review.
 
-**Bước 2 — Tìm điểm mất type information.** Theo dõi raw `List`/`Map`, cast `Object` thành generic collection, khai báo varargs non-reifiable, array alias `Object[]`, mảng `T[]`, field giữ array và các lệnh suppression. Tìm nơi dữ liệu bị **ghi sai** trước khi chỉ sửa dòng ném `ClassCastException`.
+**Step 2 — Locate points where type information is lost.** Trace raw `List`/`Map`, casts from `Object` to generic collections, non-reifiable varargs declarations, `Object[]` array aliases, `T[]` arrays, fields retaining arrays, and suppressions. Find where data is **written improperly** rather than only patching the line throwing `ClassCastException`.
 
-**Bước 3 — Sửa thiết kế API.** Chọn `List<T>`, `List<?>`, `? extends T`, `? super T` đúng mục đích. Khi nhận dữ liệu từ ngoài, tạo adapter validate từng phần tử rồi trả typed collection. Nếu API cần nhiều nhóm dữ liệu mà varargs gây phức tạp, có thể đổi sang `Collection<? extends T>` hoặc overload có tên rõ ràng.
+**Step 3 — Fix API design.** Choose `List<T>`, `List<?>`, `? extends T`, or `? super T` as appropriate. When accepting external data, build an adapter that validates each element and returns a typed collection. If an API requires multiple groups and varargs adds complexity, consider switching to `Collection<? extends T>` or clearly named overloads.
 
-**Bước 4 — Xác minh từng `@SafeVarargs`.** Một method static/final/private/constructor hợp lệ về vị trí annotation **chưa đủ**: phải kiểm tra thân method không gây heap pollution, không giữ/để lộ array, không ghi sai kiểu qua alias. Chỉ annotate sau khi có lý do kỹ thuật.
+**Step 4 — Verify every `@SafeVarargs`.** Being a valid `static`/`final`/`private` method or constructor for the annotation is **not enough**: inspect the method body to confirm no heap pollution, no retaining/exposing the array, and no mis-typed writes via aliases. Only annotate once technically justified.
 
-**Bước 5 — Thu hẹp suppression thật sự cần.** Nếu còn cast reflection không thể xóa, dùng `@SuppressWarnings("unchecked")` trên đúng biến cục bộ hoặc method nhỏ, mô tả invariant. Test cả dữ liệu sai kiểu, null, empty, subtype và nhiều phần tử.
+**Step 5 — Narrow genuinely necessary suppressions.** If an unavoidable reflection cast remains, apply `@SuppressWarnings("unchecked")` on the exact local variable or small method, documenting the invariant. Test with invalid types, nulls, empty inputs, subtypes, and multiple elements.
 
-**Bước 6 — Biên dịch lại và chạy test.** Đối chiếu warning trước–sau, đảm bảo warning được loại bỏ vì nguyên nhân đã xử lý. Nếu đổi chữ ký method public, kiểm tra call sites, type inference, overload resolution, source/binary compatibility và tests.
+**Step 6 — Recompile and run tests.** Compare warnings before and after, ensuring warnings disappeared because the root causes were fixed. When changing public method signatures, check call sites, type inference, overload resolution, source/binary compatibility, and tests.
 
-Đừng coi **số lượng warning bằng 0** là chứng minh mọi object đã đúng kiểu nếu trong code vẫn có raw type, unchecked cast bị suppression hoặc dữ liệu đến từ nguồn không được validate.
+Do not treat **zero warnings** as proof that every object is properly typed if raw types, suppressed unchecked casts, or unvalidated external data still exist in the codebase.
 
-## 12. Tình huống rà soát điển hình
+## 12. Typical Review Scenarios
 
-### A. Parser trả danh sách chưa biết kiểu
+### A. Parser returns an untyped list
 
-API chỉ trả `Object` hoặc `List<?>`; service muốn String. Kiểm tra outer object bằng `instanceof List<?>`, sau đó kiểm tra từng phần tử qua `String.class.cast`, tạo `List<String>` mới. Không ép cả collection thành `List<String>` chỉ vì dữ liệu ví dụ đầu tiên có vẻ đúng.
+The API returns `Object` or `List<?>`; the service expects `String`. Check the outer object with `instanceof List<?>`, then check each element via `String.class.cast`, creating a new `List<String>`. Do not cast the whole collection to `List<String>` just because the first sample input looks right.
 
-### B. Method nhận nhiều `List<Report>...`
+### B. Method accepts multiple `List<Report>...`
 
-Đọc implementation xem có bao giờ lưu/return array, gán vào `Object[]` hoặc đưa vào vùng có thể ghi từ bên ngoài. Nếu chỉ duyệt và copy dữ liệu đúng kiểu, cân nhắc `@SafeVarargs` khi method đủ điều kiện. Nếu cần lưu các nhóm để xử lý sau, tạo snapshot typed rõ ràng thay vì cho array varargs escape.
+Read the implementation to see if it ever stores/returns the array, assigns it to `Object[]`, or passes it somewhere externally writable. If it only iterates and copies validly typed data, consider `@SafeVarargs` when the method qualifies. If groups must be retained for deferred processing, make an explicit typed snapshot instead of letting the varargs array escape.
 
-### C. Gộp `List<Integer>` và `List<Double>`
+### C. Merging `List<Integer>` and `List<Double>`
 
-Không gán trực tiếp vào `List<Number>`. Với luồng dữ liệu hướng đọc, dùng `List<? extends Number>`; với đích nhận Number, dùng `List<? super Number>`. Khi có nhiều nguồn, có thể định nghĩa một method `appendNumbers(List<? super Number> sink, List<? extends Number> source)` và gọi với từng nguồn.
+Do not assign directly to `List<Number>`. For read-oriented flows, use `List<? extends Number>`; for destinations receiving `Number`, use `List<? super Number>`. With multiple sources, you can define `appendNumbers(List<? super Number> sink, List<? extends Number> source)` and call it per source.
 
-### D. Dự án có hàng chục `@SuppressWarnings("unchecked")`
+### D. Project has dozens of `@SuppressWarnings("unchecked")`
 
-Lập danh sách từng điểm dùng, nguồn dữ liệu, bất biến dựa vào type token/schema, tác động khi sai. Thay raw cast bằng adapter typed hoặc chuyển từ mảng generic sang collection khi hợp lý. Nếu vẫn có chỗ cần suppression, đặt ở phạm vi nhỏ và bảo vệ bằng test.
+Inventory every usage, its data source, the invariant relying on a type token/schema, and the impact of failure. Replace raw casts with typed adapters or migrate generic arrays to collections where sensible. Where suppression remains necessary, scope it tightly and guard it with tests.
 
-### E. Cảnh báo ở call site nhưng method có annotation
+### E. Warning at call site even though the method is annotated
 
-Không khắc phục bằng cách annotate caller. Kiểm tra method khai báo tham số varargs non-reifiable, thân method có an toàn không, có public API nào cần đổi sang collection không. Một annotation sai có thể giấu cảnh báo ở nhiều nơi, khiến lỗi heap pollution xuất hiện ở code rất xa.
+Do not fix this by annotating the caller. Inspect the method declaring the non-reifiable varargs parameter: is the body actually safe, or should a public API switch to a collection? A misplaced annotation can mask warnings in many places, causing heap pollution bugs to surface far away.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách tốt hơn |
+| Mistake | Why it is wrong | Better approach |
 | --- | --- | --- |
-| Dùng `List` raw ở mọi tầng | Mất kiểm tra kiểu và phát sinh unchecked conversion | Dùng `List<T>` hoặc `List<?>` ở đúng ranh giới |
-| Ép `(List<String>) value` và tin mọi phần tử là String | Type erasure không xác minh phần tử | Validate từng phần tử, tạo typed copy |
-| Coi `List<Integer>` là `List<Number>` | Generic invariant | Dùng bounded wildcard phù hợp |
-| Tạo `new List<String>[n]` | Generic array creation bị cấm | Dùng collection hoặc array reifiable |
-| Cho varargs array escape ra ngoài | Caller có thể làm heap pollution qua alias | Chỉ đọc/copy, không giữ/return mảng |
-| Đặt `@SafeVarargs` khi method có unsafe write | Annotation chỉ che warning, không thay runtime behavior | Sửa code, chứng minh type safety |
-| Suppress `unchecked` ở toàn class | Che mất cảnh báo mới trong tương lai | Suppress cực hẹp, ghi invariant và test |
-| Dùng `Class<List>` để “xác thực” `List<String>` | Chỉ kiểm tra outer List | Validate nested element types |
-| Hiểu `Collections.checkedList` đã sửa mọi phần tử cũ | View không tự kiểm tra toàn bộ backing list | Validate/copy dữ liệu đầu vào |
-| Sửa chỗ ném `ClassCastException` bằng cast khác | Nguồn heap pollution vẫn tồn tại | Lần ngược điểm ghi sai kiểu |
-| Không chạy `-Xlint` sau refactor | Warning mới có thể phát sinh ở caller | Biên dịch lại với flags thống nhất |
+| Using raw `List` across all layers | Loses type checking and causes unchecked conversions | Use `List<T>` or `List<?>` at proper boundaries |
+| Casting `(List<String>) value` and trusting all elements are `String` | Type erasure does not verify elements | Validate each element and make a typed copy |
+| Treating `List<Integer>` as `List<Number>` | Generics are invariant | Use appropriate bounded wildcards |
+| Creating `new List<String>[n]` | Generic array creation is disallowed | Use collections or reifiable arrays |
+| Letting a varargs array escape | Callers can cause heap pollution via an alias | Only read/copy; never retain or return the array |
+| Adding `@SafeVarargs` to a method with unsafe writes | Annotation only hides warnings; does not alter runtime behavior | Fix the code and prove type safety |
+| Suppressing `unchecked` at class level | Hides future new warnings | Suppress narrowly, document invariant, and test |
+| Using `Class<List>` to "validate" `List<String>` | Only checks the outer `List` | Validate nested element types |
+| Assuming `Collections.checkedList` fixes pre-existing elements | Wrapper view does not scan the backing list | Validate/copy incoming data |
+| Patching the `ClassCastException` site with another cast | Source of heap pollution still remains | Trace back to the wrong-type write |
+| Skipping `-Xlint` after refactoring | New warnings may appear at callers | Recompile with consistent flags |
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-1. **Vì sao `List<Integer>` không gán được cho `List<Number>`?** Vì nếu cho phép, caller có thể thêm Double vào danh sách Integer.
-2. **`List<?>` và `List<Object>` khác nhau ở đâu?** `List<?>` diễn đạt kiểu phần tử chưa biết, nhận được nhiều `List<T>`; `List<Object>` chỉ nhận đúng tham số Object.
-3. **Tại sao `List<String>...` có thể cảnh báo?** Vì varargs sử dụng mảng, nhưng `List<String>` không thể xác minh đầy đủ tham số String ở runtime.
-4. **Lệnh `Object[] alias = lists; alias[0] = List.of(42)` có nguy cơ gì?** Nó có thể đặt List<Integer> vào mảng mà source tin là List<String>[], tạo heap pollution.
-5. **`@SafeVarargs` có tự kiểm tra tính an toàn không?** Không; nó là lời cam kết của người viết method, không thêm runtime checks.
-6. **Khi nào `@SuppressWarnings("unchecked")` hợp lý?** Khi có bằng chứng chắc chắn về kiểu runtime mà Java compiler không biểu đạt được, suppression nhỏ và có test.
-7. **`Class.cast` kiểm tra được toàn bộ `List<String>` không?** Không; `String.class.cast` chỉ kiểm tra một phần tử String, còn nested collection cần kiểm tra từng cấp.
-8. **Phản ứng đầu tiên khi thấy unchecked warning?** Mở vị trí, lần theo nguồn mất kiểm tra kiểu và sửa hợp đồng API; không vội che warning.
+1. **Why cannot `List<Integer>` be assigned to `List<Number>`?** Because if allowed, a caller could insert a `Double` into an `Integer` list.
+2. **How do `List<?>` and `List<Object>` differ?** `List<?>` expresses an unknown element type and accepts many `List<T>`; `List<Object>` only accepts the exact type argument `Object`.
+3. **Why can `List<String>...` produce warnings?** Because varargs uses an array, while `List<String>` cannot fully verify its `String` type argument at runtime.
+4. **What is the risk of `Object[] alias = lists; alias[0] = List.of(42)`?** It can store a `List<Integer>` into an array that the source assumes is `List<String>[]`, causing heap pollution.
+5. **Does `@SafeVarargs` automatically check safety?** No; it is a promise by the method author and adds no runtime checks.
+6. **When is `@SuppressWarnings("unchecked")` reasonable?** When there is solid evidence of the runtime type that the Java compiler cannot express, the suppression is narrowly scoped, and tests cover it.
+7. **Does `Class.cast` validate an entire `List<String>`?** No; `String.class.cast` validates a single `String` element, while nested collections require level-by-level validation.
+8. **What is the first reaction when seeing an unchecked warning?** Open the location, trace the source where type checking is lost, and fix the API contract; do not rush to hide the warning.
 
-## 15. Tài liệu chính thức đang áp dụng
+## 15. Current Official Documentation
 
-- [Java SE 25 — `javac`, `-Xlint:unchecked`, `varargs`, `rawtypes` và `-Werror`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
+- [Java SE 25 — `javac`, `-Xlint:unchecked`, `varargs`, `rawtypes` and `-Werror`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
 - [Java SE 25 — `@SafeVarargs`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html).
-- [Java Language Specification `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7).
-- [Java Language Specification `9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.7).
+- [Java Language Specification §4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7).
+- [Java Language Specification §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.7).
 - [Java SE 25 — `Class.cast`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#cast(java.lang.Object)).
 - [Java SE 25 — `List.copyOf`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 
-**Tiêu chí hoàn thành một lần audit:** API thể hiện quan hệ kiểu bằng generic/wildcard đúng, varargs không làm lộ hoặc làm hỏng array, dữ liệu ở ranh giới chưa rõ kiểu được validate thực tế, và các warning bị loại bỏ **vì nguồn rủi ro đã được xử lý**.
+**Completion criteria for an audit:** APIs express type relationships using proper generics/wildcards, varargs neither exposes nor corrupts arrays, data at untyped boundaries is genuinely validated, and warnings are eliminated **because the underlying risk has been resolved**.

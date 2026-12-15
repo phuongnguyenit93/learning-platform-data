@@ -1,75 +1,75 @@
-# Phân biệt thời gian dừng GC với độ trễ toàn yêu cầu (Java 11+)
+# Distinguishing GC Pause Time from End-to-End Request Latency (Java 11+)
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong ứng dụng Java, **GC pause** và **request latency** đều có thể được đo bằng mili giây, nhưng chúng **không cùng phạm vi, không cùng mẫu số và không thể thay thế nhau**.
+In Java applications, **GC pause** and **request latency** may both be measured in milliseconds, yet they **do not share the same scope, do not share the same denominator, and are not interchangeable**.
 
-Ví dụ, một dịch vụ có thể ghi nhận GC pause lớn nhất chỉ 12 ms trong một khoảng quan sát, trong khi p99 HTTP request latency là 400 ms. Điều này không mâu thuẫn: một request còn phải chờ queue, thread scheduling, database, network, downstream service, lock, retry, response transfer và nhiều bước khác.
+For instance, a service might record a maximum GC pause of just 12 ms during an observation window while p99 HTTP request latency hits 400 ms. There is no contradiction: a request also waits on queues, thread scheduling, databases, networks, downstream services, locks, retries, response transfers, and many other steps.
 
-Bài học này thuộc nhóm **GC độ trễ thấp**, tập trung vào câu hỏi: *Khi nào thời gian GC thực sự góp phần vào độ trễ mà người dùng trải nghiệm, và làm sao chứng minh điều đó?*
+This lesson belongs to the **Low-Latency GC** track and focuses on the question: *When does GC time actually contribute to user-experienced latency, and how do you prove it?*
 
-Sau bài, bạn cần:
-- Phân biệt stop-the-world (STW) pause, concurrent GC, GC cycle, safepoint và độ trễ end-to-end.
-- Biết GC pause histogram khác request latency histogram; p99 của hai tập không so bằng phép trừ hoặc cộng tùy tiện.
-- Dùng Java Flight Recorder (JFR) `jdk.GCPhasePause`, GC logs và request spans có time windows rõ ràng.
-- Tính **hợp các khoảng giao nhau** giữa pause và request, tránh đếm trùng các phase lồng nhau.
-- Hiểu **giao nhau về thời gian không tự chứng minh tác động nhân quả**.
-- Biết `-XX:MaxGCPauseMillis` của G1 là mục tiêu mềm, **không phải SLO request hoặc hard guarantee**.
-- Tạo và đọc một recording JFR thực bằng Java 11, kiểm thử được với `javac --release 11`.
+After this lesson, you should be able to:
+- Distinguish stop-the-world (STW) pauses, concurrent GC, GC cycles, safepoints, and end-to-end latency.
+- Know why GC pause histograms differ from request latency histograms; the p99s of two sets cannot be arbitrarily subtracted or added.
+- Use Java Flight Recorder (JFR) `jdk.GCPhasePause`, GC logs, and request spans with clear time windows.
+- Compute the **union of overlapping intervals** between pauses and requests, avoiding double-counting nested phases.
+- Understand that **temporal overlap alone does not prove causal impact**.
+- Know that G1's `-XX:MaxGCPauseMillis` is a soft goal, **not a request SLO or hard guarantee**.
+- Create and read a real JFR recording in Java 11, verifiable with `javac --release 11`.
 
-Các API và công cụ được giới thiệu vẫn còn áp dụng trong Java hiện đại. Không sử dụng cấu hình collector hoặc cơ chế kích hoạt thương mại đã lỗi thời.
+The APIs and tools presented remain applicable in modern Java. No deprecated collector settings or legacy commercial unlock flags are used.
 
-## 2. Ba thước đo dễ nhầm nhất
+## 2. Three Measurements Most Easily Confused
 
-### 2.1. GC stop-the-world pause
+### 2.1. GC Stop-The-World Pause
 
-Một **STW GC pause** là khoảng JVM tạm dừng các application threads bị ảnh hưởng để thực hiện một giai đoạn GC cần safepoint. JVM có thể ghi thời điểm bắt đầu/kết thúc hoặc duration trong event/log.
+An **STW GC pause** is an interval during which the JVM suspends affected application threads to perform a GC phase requiring a safepoint. The JVM may record start/end timestamps or durations in events and logs.
 
-Với G1, nhiều công việc thu gom diễn ra trong các pause thường tương đối ngắn; ngoài ra còn có giai đoạn làm việc đồng thời với ứng dụng. **G1 không phải bộ thu gom thời gian thực**: pause goal là mục tiêu, không phải cam kết tuyệt đối.
+With G1, much collection work occurs in pauses that are typically relatively brief; there are also phases running concurrently with the application. **G1 is not a real-time collector**: the pause goal is a target, not an absolute guarantee.
 
-### 2.2. End-to-end request latency
+### 2.2. End-to-End Request Latency
 
-Tùy điểm đo, request latency có thể là:
-- **Client-side:** từ khi client khởi tạo request đến khi nhận response đủ theo hợp đồng; có network, proxy, server, transfer.
-- **Gateway-side:** từ khi gateway nhận request đến khi gateway hoàn thành response; bao gồm một số hàng đợi/proxy.
-- **Server-side:** từ khi handler hoặc middleware ghi timestamp đến khi hoàn thành theo instrumentation; có thể **không** tính queue trước handler, DNS, TLS hoặc thời gian client nhận toàn bộ response.
+Depending on where it is measured, request latency can be:
+- **Client-side:** from when the client initiates the request until it receives the complete response per contract; includes network, proxies, server, and transfer.
+- **Gateway-side:** from when the gateway receives the request until it finishes sending the response; includes certain queues and proxies.
+- **Server-side:** from when a handler or middleware records a timestamp until completion per instrumentation; may **exclude** pre-handler queueing, DNS, TLS, or full client response transfer time.
 
-Khi báo cáo p99, phải nói rõ **đo ở đâu**. Một handler span 20 ms không phủ nhận client request 300 ms, vì còn nhiều thời gian ngoài span.
+When reporting p99, always state **where it was measured**. A 20 ms handler span does not contradict a 300 ms client request, because considerable time occurs outside the handler span.
 
-### 2.3. Elapsed time khác CPU time
+### 2.3. Elapsed Time Differs from CPU Time
 
-**Elapsed/wall-clock time** bao gồm cả thời gian thread bị block, sleep hoặc chờ scheduler. **Thread CPU time** chỉ phản ánh thời gian CPU của thread theo nguồn đo phù hợp.
+**Elapsed/wall-clock time** includes time a thread spends blocked, sleeping, or waiting on the scheduler. **Thread CPU time** reflects only the thread's CPU execution time from a suitable measurement source.
 
-Nếu một custom JFR `Event` có `begin()`, `Thread.sleep(40)` rồi `end()`, duration event có thể xấp xỉ 40 ms nhưng phần CPU thực của thread có thể rất nhỏ. GC pause cũng không thể được suy chỉ từ CPU samples.
+If a custom JFR `Event` calls `begin()`, `Thread.sleep(40)`, and `end()`, the event duration may be ~40 ms while actual thread CPU time is tiny. Nor can GC pauses be inferred solely from CPU samples.
 
-| Đại lượng | Mẫu số | Nó đo gì? |
+| Quantity | Denominator | What Does It Measure? |
 | --- | --- | --- |
-| GC pause duration | Một giai đoạn pause | Thời gian của pause đã instrument |
-| GC cycle duration | Một chu kỳ GC | Có thể gồm giai đoạn concurrent và STW |
-| Request latency | Một request theo scope cụ thể | Thời gian request trải qua ở điểm đo |
-| CPU time | Thread/process | Thời gian dùng CPU |
-| Safepoint sync time | Một hoạt động VM/safepoint | Thời gian đi tới safepoint, có semantics riêng |
-| p99 GC pause | Tập GC pauses quan sát | Phân vị của pause durations |
-| p99 request latency | Tập requests quan sát | Phân vị của request durations |
+| GC pause duration | A pause phase | Duration of the instrumented pause |
+| GC cycle duration | A GC cycle | May include both concurrent and STW phases |
+| Request latency | A request in a defined scope | Time experienced by the request at the measurement point |
+| CPU time | Thread/process | Time actively using CPU |
+| Safepoint sync time | A VM/safepoint operation | Time to reach the safepoint, with distinct semantics |
+| p99 GC pause | Observed set of GC pauses | Percentile of pause durations |
+| p99 request latency | Observed set of requests | Percentile of request durations |
 
-**Chốt:** GC pause được đo ở **JVM**, request end-to-end được đo ở **luồng nghiệp vụ/HTTP**. Chúng có thể liên quan nhưng không đồng nhất.
+**Bottom line:** GC pause is measured at the **JVM**, while end-to-end request latency is measured at the **business/HTTP flow**. They may be related, but they are not identical.
 
-## 3. GC cycle không đồng nghĩa thời gian mọi thread bị dừng
+## 3. A GC Cycle Does Not Mean All Threads Were Stopped
 
-G1 có thể thực hiện một số hoạt động **concurrent** trong khi application threads vẫn chạy. Một GC cycle kéo dài 250 ms **không có nghĩa JVM bị STW suốt 250 ms**.
+G1 can execute certain operations **concurrently** while application threads keep running. A 250 ms GC cycle **does not mean the JVM was STW for 250 ms**.
 
-Khi nhìn JFR hoặc log:
-- Chọn event pause thích hợp, chẳng hạn **`jdk.GCPhasePause`**.
-- Không thay thế bằng duration của `jdk.GarbageCollection` nếu event đó biểu diễn tổng chu kỳ GC có concurrent work.
-- Phân biệt những phase cấp con có thể nằm trong pause cha; cộng tất cả durations thường gây đếm trùng.
-- Nếu đang xem `safepoint` logs, hiểu thời gian để thread đạt safepoint khác với khoảng pause ở safepoint.
-- Ghi rõ collector/JDK build, bởi event definitions có thể thay đổi theo JDK và runtime.
+When inspecting JFR or logs:
+- Pick an appropriate pause event, such as **`jdk.GCPhasePause`**.
+- Do not substitute the duration of `jdk.GarbageCollection` if that event spans the entire GC cycle including concurrent work.
+- Distinguish subphases that may nest inside a parent pause; summing all durations typically double-counts.
+- When inspecting `safepoint` logs, understand that time spent bringing threads to a safepoint differs from the pause inside the safepoint.
+- Record the collector and JDK build, because event definitions can vary across JDKs and runtimes.
 
-**Cũng không nên kết luận GC concurrent “miễn phí”**. Các thread GC chạy đồng thời có thể cạnh tranh CPU, memory bandwidth với application, làm request chậm mà không có STW pause dài. Low-pause không tự động đồng nghĩa low-latency.
+**Nor should you conclude concurrent GC is “free”.** Concurrent GC threads can contend with the application for CPU and memory bandwidth, slowing requests even without long STW pauses. Low-pause does not automatically mean low-latency.
 
-## 4. Request latency có nhiều thành phần và phụ thuộc tải
+## 4. Request Latency Has Many Components and Depends on Load
 
-Một request giả định kéo dài 220 ms có thể có những giai đoạn:
+A hypothetical 220 ms request might contain these stages:
 
 ```text
 0 ms                                                   220 ms
@@ -78,185 +78,185 @@ Một request giả định kéo dài 220 ms có thể có những giai đoạn:
                      |-------- GC pause ------|
 ```
 
-Đây là **sơ đồ mô tả**, không đủ dữ liệu để cộng thời gian từng bước. Các hoạt động có thể chồng nhau hoặc chạy async trên nhiều thread/hops.
+This is a **conceptual diagram**, not enough data to simply add step times together. Operations can overlap or run asynchronously across multiple threads or hops.
 
-Một request đang chờ database trong lúc GC pause 10 ms **không nhất thiết bị cộng thêm đủ 10 ms**. Nếu database vẫn chưa phản hồi khi JVM resume, GC pause có thể không nằm trên critical path của request.
+A request waiting on a database during a 10 ms GC pause **does not necessarily get delayed by a full 10 ms**. If the database has not yet responded when the JVM resumes, the GC pause may not even lie on the request's critical path.
 
-Ngược lại, một pause 20 ms có thể khiến **nhiều request đồng thời** bị gián đoạn, làm queue dài thêm; khi load gần ngưỡng năng lực xử lý, ảnh hưởng tới p99 có thể lớn hơn độ dài pause đơn lẻ.
+Conversely, a 20 ms pause can interrupt **many concurrent requests at once**, lengthening queues; when load is near processing capacity, the p99 impact can exceed the single pause's duration.
 
-### 4.1. Vì sao queue quan trọng?
+### 4.1. Why Do Queues Matter?
 
-Khi arrival rate gần processing capacity:
-- Một gián đoạn nhỏ có thể đẩy nhiều request vào hàng đợi.
-- Sau pause, thread pool chưa chắc xử lý kịp backlog.
-- Timeout/retry có thể khuếch đại traffic.
-- GC concurrent work có thể làm giảm capacity trong lúc cần phục hồi.
+When arrival rate approaches processing capacity:
+- A small interruption can push many requests into a queue.
+- After the pause, the thread pool may struggle to drain the backlog.
+- Timeouts and retries can amplify traffic.
+- Concurrent GC work can reduce available capacity during recovery.
 
-Vì thế cần đo **RPS, concurrency, queue depth, thread pool saturation, CPU throttling** bên cạnh GC pause.
+Therefore, track **RPS, concurrency, queue depth, thread pool saturation, and CPU throttling** alongside GC pauses.
 
-### 4.2. Vì sao cần cả client và server timings?
+### 4.2. Why Are Both Client and Server Timings Needed?
 
-Server handler chỉ tính từ khi bắt đầu xử lý. Nếu request nằm chờ ở load balancer hoặc executor 100 ms trước khi handler chạy, handler duration thấp vẫn có thể đi cùng client p99 cao.
+A server handler only measures from when execution begins. If a request sits in a load balancer or executor queue for 100 ms before the handler starts, low handler duration can still coexist with high client p99.
 
-Nên instrument:
-- Client request total.
-- Gateway queue/upstream processing nếu có.
+Instrument:
+- Client total request.
+- Gateway queue/upstream processing if present.
 - Server request arrival → handler start.
 - Handler start → response commit/complete.
-- Outbound calls, DB pool acquisition, lock wait, retries.
+- Outbound calls, DB pool acquisition, lock waits, and retries.
 
-Những spans này hỗ trợ xác định **đoạn latency nào bị GC pause chặn**, thay vì chỉ xem một số p99 toàn cục.
+These spans help identify **which latency segment was blocked by a GC pause**, rather than staring at a single global p99.
 
-## 5. Giao nhau theo thời gian: phép tính đúng nhưng chưa đủ cho nhân quả
+## 5. Time Overlap: A Valid Calculation, Insufficient for Causality
 
-### 5.1. Định nghĩa interval
+### 5.1. Interval Definition
 
-Dùng các khoảng nửa mở:
+Use half-open intervals:
 - Request window: `[R_start, R_end)`.
 - GC pause window: `[P_start, P_end)`.
 
-Khoảng giao nhau:
+Intersection length:
 
 ```text
 overlap(R, P) =
     max(0, min(R_end, P_end) - max(R_start, P_start))
 ```
 
-Muốn tính tổng thời gian request **giao với các pause windows**, phải hợp các khoảng pause giao nhau trước khi cộng.
+To compute the total time a request **overlaps with pause windows**, merge overlapping pause intervals before summing.
 
-### 5.2. Ví dụ cụ thể
+### 5.2. Concrete Example
 
 ```text
 Request:          [100, 220)          120 ms
 GC pause A:       [160, 175)           15 ms
-GC pause A-child: [168, 172)            4 ms (nằm trong A)
+GC pause A-child: [168, 172)            4 ms (nested inside A)
 GC pause B:       [205, 215)           10 ms
 ```
 
-A-child đã nằm trong A, nên **không** cộng 15 + 4 + 10. Hợp các khoảng pause là:
+A-child lies completely inside A, so do **not** sum 15 + 4 + 10. The union of pause intervals is:
 
 ```text
 [160,175) UNION [168,172) = [160,175)
-[160,175) UNION [205,215) = 2 đoạn rời nhau
+[160,175) UNION [205,215) = 2 disjoint intervals
 
 Union overlap = 15 + 10 = 25 ms
 Request interval = 220 - 100 = 120 ms
 Outside specified pause windows = 120 - 25 = 95 ms
 ```
 
-**Kết luận hợp lệ:** 25 ms thuộc phần giao của request window và các pause windows **giả định** đã gộp.
+**Valid conclusion:** 25 ms is the overlap between the request window and the merged **hypothetical** pause windows.
 
-**Kết luận không hợp lệ:** “GC chắc chắn gây đúng 25 ms trong 120 ms”, hoặc “95 ms còn lại là thời gian CPU không liên quan GC”.
+**Invalid conclusion:** “GC definitely caused exactly 25 ms out of 120 ms,” or “the remaining 95 ms was CPU time unrelated to GC.”
 
-Lý do:
-- Request có thể đang chờ network, DB hoặc future trong phần giao.
-- Request có thể do một JVM khác xử lý.
-- GC có thể tạo ảnh hưởng gián tiếp qua queue hoặc concurrent CPU ngoài thời gian STW.
-- Chưa biết thread nào bị pause, ở phase nào của request.
-- Các timestamps có thể đến từ host có lệch đồng hồ.
+Reasons:
+- The request might have been waiting on network, DB, or a future during the overlap.
+- The request might have been processed by a different JVM.
+- GC might have exerted indirect impact via queueing or concurrent CPU outside STW intervals.
+- It is not yet known which thread was paused or at which stage of the request.
+- Timestamps might originate from hosts with clock skew.
 
-**Union overlap là một tín hiệu điều tra, không phải causal attribution.**
+**Union overlap is an investigative signal, not causal attribution.**
 
-### 5.3. Thuật toán merge interval
+### 5.3. Interval Merging Algorithm
 
-1. Lấy các pause intervals có timestamp trên **cùng timeline đáng tin**.
-2. Cắt vào request window.
-3. Loại khoảng rỗng.
-4. Sắp xếp theo start.
-5. Gộp các khoảng chồng nhau.
-6. Tính tổng độ dài các khoảng đã gộp.
+1. Collect pause intervals with timestamps on the **same reliable timeline**.
+2. Clip them to the request window.
+3. Discard empty intervals.
+4. Sort by start time.
+5. Merge overlapping intervals.
+6. Sum the lengths of the merged intervals.
 
-Không cộng riêng `jdk.GCPhasePause` với mọi `GCPhasePauseLevel*` nếu chúng biểu diễn các pha lồng nhau; có thể đếm một khoảng thời gian nhiều lần. Không trộn pauses từ các JVM khác nhau trong một phép tính local overlap.
+Do not blindly add `jdk.GCPhasePause` together with every `GCPhasePauseLevel*` event if they represent nested phases; that can count one interval multiple times. Do not mix pauses from different JVMs inside a single local overlap calculation.
 
-## 6. Percentile GC và percentile request không thể hoán đổi
+## 6. GC Percentiles and Request Percentiles Are Not Interchangeable
 
-Giả sử trong một phút có:
-- 10 GC pauses, thời gian 2–15 ms.
-- 15.000 requests, thời gian 5–600 ms.
+Suppose in one minute there are:
+- 10 GC pauses, lasting 2–15 ms.
+- 15,000 requests, lasting 5–600 ms.
 
-p99 của 10 pause events và p99 của 15.000 request events thuộc **hai phân phối khác nhau**. Dù đều có đơn vị ms, chúng **không cùng mẫu số**.
+The p99 of 10 pause events and the p99 of 15,000 request events belong to **two different distributions**. Even though both use ms, they **do not share the same denominator**.
 
-Những kết luận sai thường gặp:
-- “p99 pause 10 ms thì p99 request phải 10 ms.”
-- “p99 request 500 ms, max pause 10 ms nên GC không liên quan.”
+Common false conclusions:
+- “p99 pause is 10 ms, so p99 request should be 10 ms.”
+- “p99 request is 500 ms and max pause is 10 ms, so GC is unrelated.”
 - “p99 GC + p99 database + p99 network = p99 request.”
 
-Ngay cả với tổng thời gian của các thành phần A và B:
+Even for a sum of two components A and B:
 
 ```text
 Latency = A + B
 ```
 
-nói chung **p99(Latency) không bằng p99(A) + p99(B)**. Percentiles không cộng tuyến tính, đặc biệt khi distributions có tương quan và các thành phần chồng nhau.
+in general **p99(Latency) does not equal p99(A) + p99(B)**. Percentiles are not linearly additive, especially when distributions correlate and components overlap.
 
-Để quy kết:
-- Dùng **per-request spans**, không chỉ các percentile tổng hợp.
-- Chọn đúng incident time windows.
-- Đối chiếu request timelines với GC pause events trên đúng JVM/hop.
-- Xem các request **không overlap** GC có chậm tương tự không.
-- Xem traffic, CPU, queue và downstream metrics.
+To attribute causes:
+- Use **per-request spans**, not solely aggregate percentiles.
+- Select exact incident time windows.
+- Correlate request timelines with GC pause events on the right JVM/hop.
+- Check whether requests that did **not overlap** GC were similarly slow.
+- Inspect traffic, CPU, queues, and downstream metrics.
 
-## 7. G1 và MaxGCPauseMillis: mục tiêu mềm chứ không phải SLA
+## 7. G1 and MaxGCPauseMillis: A Soft Target, Not an SLA
 
-Trong Java 11, G1 là lựa chọn GC mặc định trên các cấu hình server-class phổ biến. G1 cố đạt mục tiêu thời gian pause bằng việc điều chỉnh lượng công việc trong mỗi đợt.
+In Java 11, G1 is the default GC choice on common server-class configurations. G1 tries to meet its pause-time goal by adjusting how much work it includes in each collection.
 
-Ví dụ về **cú pháp CLI hợp lệ**, không phải cấu hình áp dụng cho mọi ứng dụng:
+Example of **valid CLI syntax**, not a universal configuration for every application:
 
 ```bash
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=50 -jar app.jar
 ```
 
-`-XX:MaxGCPauseMillis=50` nghĩa G1 cố hướng đến **pause-time goal 50 ms**. Đây là một mục tiêu **mềm**, không có nghĩa:
-- Tất cả GC pause chắc chắn dưới 50 ms.
-- HTTP request p99 chắc chắn dưới 50 ms.
-- Giảm mục tiêu từ 50 xuống 10 luôn giúp p99 tốt hơn.
-- Hệ thống không bị chậm bởi concurrent GC hoặc queueing.
+`-XX:MaxGCPauseMillis=50` tells G1 to aim for a **50 ms pause-time goal**. This is a **soft** target; it does not mean:
+- Every GC pause is guaranteed under 50 ms.
+- HTTP request p99 is guaranteed under 50 ms.
+- Lowering the target from 50 to 10 always improves p99.
+- The system cannot be slowed by concurrent GC or queueing.
 
-Mục tiêu quá chặt có thể làm GC hoạt động thường xuyên hơn, tốn CPU hơn hoặc giảm throughput. Cần đo throughput, p95/p99, allocation, GC frequency và memory footprint.
+An overly tight target can make GC run more often, spend more CPU, or reduce throughput. Measure throughput, p95/p99, allocation, GC frequency, and memory footprint.
 
-### 7.1. Không tuning G1 bằng cách cố định young generation tùy ý
+### 7.1. Do Not Tune G1 by Arbitrarily Pinning the Young Generation
 
-G1 dùng cơ chế điều chỉnh young generation để cố đạt pause goal. Việc cố định kích thước young generation bằng `-Xmn` có thể làm mất khả năng thích nghi của G1, nên **không dùng như một tối ưu chung** cho low-latency.
+G1 dynamically resizes the young generation to pursue its pause goal. Pinning young-generation size with `-Xmn` can disable G1's adaptability, so **do not use it as a general optimization** for low latency.
 
-Bắt đầu bằng G1 defaults phù hợp, heap đủ headroom và dữ liệu thật. Thay đổi từng tham số có đối chứng, không sao chép nhiều cờ JVM từ tài liệu cũ hoặc môi trường khác.
+Start with sensible G1 defaults, sufficient heap headroom, and real data. Change one parameter at a time against a control baseline rather than copying multiple JVM flags from outdated guides or different environments.
 
-### 7.2. Collector khác có thể phù hợp tùy JDK, không có đáp án tuyệt đối
+### 7.2. Other Collectors May Fit Depending on the JDK—No Absolute Answer
 
-Các collector hướng latency khác có thể được cân nhắc khi **JDK/vendor/version cụ thể** hỗ trợ và đáp ứng production requirements. Tính sẵn có và độ trưởng thành của một collector ở Java 11 có thể khác đáng kể so với JDK hiện đại.
+Other latency-oriented collectors can be considered when a **specific JDK/vendor/version** supports them and satisfies production requirements. A collector's availability and maturity in Java 11 can differ markedly from modern JDKs.
 
-Không lấy kết quả benchmark trên một JDK khác rồi áp cấu hình nguyên xi. Luôn dùng request-level SLO và tổng tài nguyên để chọn collector, không chỉ histogram pause.
+Do not take benchmark numbers from a different JDK and apply the configuration verbatim. Always use request-level SLOs and total resource budgets to select a collector, not just a pause histogram.
 
-## 8. Dùng JFR để đo GC pause trên JVM thật
+## 8. Using JFR to Measure GC Pauses on a Real JVM
 
-### 8.1. Event jdk.GCPhasePause
+### 8.1. The `jdk.GCPhasePause` Event
 
-JFR có loại event **`jdk.GCPhasePause`** dùng để ghi các khoảng dừng GC tương ứng. Trên Java 11, có thể bật theo tên:
+JFR provides the **`jdk.GCPhasePause`** event type to record corresponding GC pause intervals. On Java 11, it can be enabled by name:
 
 ```java
 recording.enable("jdk.GCPhasePause")
          .withThreshold(Duration.ZERO);
 ```
 
-Đây là **mảnh mã minh họa** bên trong phương thức có `Recording recording` và import `Duration`. Xem file thực tế và metadata để biết event có được ghi và có trường gì.
+This is an **illustrative snippet** inside a method having `Recording recording` and importing `Duration`. Inspect the actual file and metadata to see whether the event was recorded and which fields it carries.
 
-Khi đọc:
+When reading events:
 
 ```java
 if ("jdk.GCPhasePause".equals(event.getEventType().getName())) {
     Instant begin = event.getStartTime();
     Instant end = event.getEndTime();
     Duration duration = event.getDuration();
-    // Xác định đúng GC pause và time window trước khi phân tích.
+    // Identify the exact GC pause and time window before analyzing.
 }
 ```
 
-Mảnh mã giả định đã có `RecordedEvent event`, imports `Instant`/`Duration`. Không dùng một event `jdk.GarbageCollection` về chu kỳ tổng thể như thể nó luôn là một STW pause. Kiểm tra schema thực trước khi đọc GC ID/name.
+The snippet assumes `RecordedEvent event` and imports `Instant`/`Duration`. Do not treat a whole-cycle `jdk.GarbageCollection` event as if it were always a single STW pause. Check the actual schema before reading GC ID/name fields.
 
-**Một recording 2 giây có 0 `GCPhasePause` events không chứng minh GC không bao giờ xảy ra.** Có thể đơn giản không có hoạt động GC phù hợp trong cửa sổ đó, event disabled, retention cắt dữ liệu hoặc dump sai thời điểm.
+**A 2-second recording with 0 `GCPhasePause` events does not prove GC never occurs.** There may simply have been no matching GC activity in that window, the event may be disabled, retention may have discarded data, or the dump may have occurred at the wrong time.
 
-### 8.2. Đo request spans cùng timeline
+### 8.2. Measuring Request Spans on the Same Timeline
 
-Nên instrument request ở scope rõ, ví dụ handler:
+Instrument requests at a well-defined scope, such as a handler:
 
 ```java
 RequestSpan event = new RequestSpan();
@@ -273,41 +273,41 @@ try {
 }
 ```
 
-Đây là **mảnh mã minh họa**, không độc lập: cần định nghĩa `RequestSpan`/`doWork()`. Trong sản phẩm thực phải xử lý status/error đúng theo kết quả công việc, không hardcode HTTP 200. Bài này chỉ minh họa vị trí begin/end.
+This is an **illustrative snippet**, not standalone: `RequestSpan` and `doWork()` must be defined. In real production code, status/error fields must reflect actual execution outcomes rather than hardcoding HTTP 200. This snippet only illustrates begin/end placement.
 
-Để đo **end-to-end client latency**, ghi thêm ở phía client/gateway. Không kỳ vọng server handler span bao phủ queue trước handler hoặc network truyền response tới client.
+To capture **end-to-end client latency**, instrument the client/gateway side as well. Do not expect a server handler span to include pre-handler queueing or network delivery of the response to the client.
 
-### 8.3. Các vấn đề về timestamp
+### 8.3. Timestamp Pitfalls
 
-- `System.nanoTime()` thích hợp đo **hiệu thời gian monotonic trong cùng JVM**; không phải epoch timestamp xuyên host.
-- `RecordedEvent.getStartTime()/getEndTime()` trả `Instant` để đối chiếu các event cùng recording.
-- Clock skew, time resolution và async boundaries làm việc ghép sự kiện từ nhiều host kém chính xác.
-- Cần trace/span context, request ID có phạm vi rõ và các local durations ở mỗi hop.
+- `System.nanoTime()` is suited for **monotonic elapsed durations within the same JVM**; it is not an epoch timestamp across hosts.
+- `RecordedEvent.getStartTime()/getEndTime()` returns an `Instant` for comparing events within the same recording.
+- Clock skew, timer resolution, and async boundaries make aligning events across multiple hosts imprecise.
+- Distributed trace/span context, properly scoped request IDs, and local per-hop durations are required.
 
-Không công bố con số pause overlap chính xác tới microsecond nếu dữ liệu chỉ có các timestamps không đồng bộ giữa nhiều máy.
+Do not report microsecond-accurate pause overlap numbers if the data relies on unsynchronized timestamps across multiple machines.
 
-## 9. GC logs và safepoint logs giúp đối chiếu
+## 9. GC Logs and Safepoint Logs Aid Correlation
 
-Trong Java 11, **unified logging `-Xlog`** cho phép lấy GC và safepoint diagnostics:
+In Java 11, **unified logging `-Xlog`** provides GC and safepoint diagnostics:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Cú pháp đã được kiểm tra với JVM hiện có. File `gc.log` chỉ là ví dụ đường dẫn, cần quyền truy cập và retention riêng. Không bật logging quá chi tiết trong production thiếu budget.
+The syntax has been verified on an available JVM. `gc.log` is just an example path, requiring appropriate permissions and retention. Do not enable overly verbose logging in production without budget.
 
-Cần phân biệt:
-- Thời gian GC STW phase.
-- Thời gian GC cycle (có thể concurrent).
-- Thời gian synchronization tới safepoint.
-- Thời gian JVM ở safepoint.
-- Các log lines mô tả phase con/phần việc đồng thời.
+Distinguish among:
+- GC STW phase duration.
+- GC cycle duration (which may include concurrent phases).
+- Synchronization time to reach a safepoint.
+- Time spent by the JVM inside the safepoint.
+- Log lines describing subphases or concurrent work.
 
-**Không cộng mọi duration GC + safepoint + phase** để suy ra “total request delay”, vì những intervals có thể chồng/lồng nhau hoặc đo các khái niệm khác.
+**Do not sum all GC + safepoint + phase durations** to report “total request delay”, since intervals can overlap/nest or measure distinct concepts.
 
-### 9.1. jcmd và jfr tool
+### 9.1. `jcmd` and the `jfr` Tool
 
-Ví dụ với JVM mà bạn có quyền quản trị:
+Examples for a JVM you are authorized to manage:
 
 ```bash
 jcmd -l
@@ -320,26 +320,26 @@ jfr summary /secure/jfr/gc-window.jfr
 jfr print --events jdk.GCPhasePause /secure/jfr/gc-window.jfr
 ```
 
-`<PID>` và `/secure/jfr` là placeholders. Chọn đúng tiến trình, xác minh options bằng `jcmd <PID> help JFR.start`, và dùng đường dẫn an toàn. Cấu hình `profile` có thể tăng chi phí; chỉ chạy trong giai đoạn thực sự cần.
+`<PID>` and `/secure/jfr` are placeholders. Target the right process, verify options with `jcmd <PID> help JFR.start`, and use secure paths. The `profile` configuration can add overhead; run it only when genuinely needed.
 
-File `.jfr` có thể chứa stack traces, class names, host/path và custom payload nhạy cảm. Có ACL, TTL, encryption và quy trình chia sẻ được phép; không đưa raw JFR lên ticket công khai.
+`.jfr` files can contain stack traces, class names, hosts/paths, and sensitive custom payloads. Enforce ACLs, TTLs, encryption, and approved sharing procedures; never attach raw JFR files to public tickets.
 
-## 10. Chương trình Java 11 hoàn chỉnh, đã biên dịch và chạy
+## 10. Complete, Compiled, and Verified Java 11 Program
 
-Chương trình tự chứa `GcPauseVsRequestDemo` kết hợp **JFR thực** và **mô phỏng toán học interval**:
+The self-contained program `GcPauseVsRequestDemo` combines **real JFR** with **mathematical interval simulation**:
 
-1. Tạo recording từ `Configuration.getConfiguration("default")`.
-2. Bật custom duration event `lesson.RequestSpan` và `jdk.GCPhasePause`.
-3. Dùng `setToDisk(true)`, repository limit 5 phút/32 MiB, tắt dump-on-exit.
-4. Tạo hai request spans bằng `Thread.sleep(40)` và `Thread.sleep(20)`. Duration dương đến từ elapsed time, **không chứng minh hai span dùng CPU liên tục**.
-5. Dump `.jfr`, đọc bằng `RecordingFile`, kiểm tra hai request spans và dữ liệu an toàn của custom schema.
-6. Đọc mọi `jdk.GCPhasePause` nếu có, kiểm tra start/end; **không bắt buộc xảy ra GC trong bài test ngắn**.
-7. Tính union overlap từ ba **pause windows giả định**, với một khoảng lồng nhau, kết quả 25 ms.
-8. Xóa file demo và in stdout đã kiểm chứng.
+1. Creates a recording from `Configuration.getConfiguration("default")`.
+2. Enables custom duration event `lesson.RequestSpan` and `jdk.GCPhasePause`.
+3. Uses `setToDisk(true)`, repository limits of 5 minutes / 32 MiB, and disables dump-on-exit.
+4. Produces two request spans via `Thread.sleep(40)` and `Thread.sleep(20)`. Positive duration reflects elapsed time, **not continuous CPU execution**.
+5. Dumps `.jfr`, reads it back with `RecordingFile`, and verifies the two request spans and safe custom schema fields.
+6. Reads any `jdk.GCPhasePause` events if present, validating start/end; **a GC is not required to occur during this brief test**.
+7. Computes union overlap across three **hypothetical pause windows**, including a nested interval, yielding 25 ms.
+8. Deletes the demo file and prints verified stdout.
 
-Lưu ý: Những số `100`, `160`, `220`... là dữ liệu toán học **giả định**, không phải measurement của JVM đang chạy. Chương trình không gọi `System.gc()` để cưỡng bức thu gom.
+Note: Numbers `100`, `160`, `220`, etc. are **hypothetical** mathematical data, not measurements of the running JVM. The program does not call `System.gc()` to force collection.
 
-### 10.1. Mã nguồn GcPauseVsRequestDemo.java
+### 10.1. Source Code `GcPauseVsRequestDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -381,7 +381,7 @@ public class GcPauseVsRequestDemo {
         }
     }
 
-    // Hợp các đoạn giao với request; không phải ước lượng nguyên nhân.
+    // Union of intervals overlapping the request; not a causal estimate.
     private static long unionOverlap(long requestStart, long requestEnd,
             long[][] pauses) {
         long[][] intervals = new long[pauses.length][2];
@@ -494,7 +494,7 @@ public class GcPauseVsRequestDemo {
                 || !gcPhasePauseEnabled || requestMs != 120 || overlapMs != 25) {
             throw new AssertionError("Demo validation failed");
         }
-        // Số pause trong một bản ghi ngắn là không xác định trước.
+        // Pause count in a short recording is non-deterministic.
         if (pauses < 0) {
             throw new AssertionError("Invalid count");
         }
@@ -502,16 +502,16 @@ public class GcPauseVsRequestDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
-Chạy trong thư mục thử nghiệm và dùng một file `sample.jfr` **mới**, không trùng file quan trọng, vì code xóa file ở đường dẫn này sau khi đọc:
+Run inside a test directory using a **new** `sample.jfr` path that does not collide with important files, since the code deletes the file at that path after reading it:
 
 ```bash
 javac -encoding UTF-8 --release 11 GcPauseVsRequestDemo.java
 java GcPauseVsRequestDemo sample.jfr
 ```
 
-**Stdout đã kiểm chứng khi biên dịch `--release 11` và chạy trên JDK 24:**
+**Verified stdout when compiled with `--release 11` and run on JDK 24:**
 
 ```text
 requestSpans=2
@@ -527,203 +527,203 @@ recordingFileCreated=true
 demoFileDeleted=true
 ```
 
-### 10.3. Diễn giải từng kết quả
+### 10.3. Interpreting Each Result
 
-- `requestSpans=2`: đúng hai custom duration events được phát và đọc lại.
-- `requestDurationsPositive=true`: các request spans có elapsed duration dương; code dùng sleep nên duration **không bằng CPU time**.
-- `requestPayloadSafe=true`: custom events dùng một group giả lập, status 200, và schema không có hai field nhạy cảm được kiểm tra. **Không chứng minh mọi built-in event trong file không có dữ liệu nhạy cảm**.
-- `requestStacksAbsent=true`: stack traces cho custom events đã bị tắt theo thiết kế.
-- `gcPhasePauseEnabled=true`: đã bật `jdk.GCPhasePause` trong recording; **không khẳng định có GC pause được ghi**. Nếu không có GC trong phiên rất ngắn, `pauses` có thể bằng 0.
-- `hypotheticalRequestMs=120`: request window toán học, không phải duration measured của hai custom events.
-- `hypotheticalPauseWindowOverlapMs=25`: hợp [160,175) và [205,215), bỏ phần lồng [168,172).
-- `hypotheticalOutsidePauseWindowsMs=95`: thời gian nằm ngoài các pause windows giả định, **không phải 95 ms “non-GC CPU”**.
-- `overlapIsCausalityProof=false`: phép đo giao nhau không tự xác định root cause.
-- `recordingFileCreated=true`: file .jfr có dữ liệu.
-- `demoFileDeleted=true`: file thử nghiệm được xóa bằng `Files.delete`; không phải cam kết secure erase trên ổ đĩa/backups.
+- `requestSpans=2`: exactly two custom duration events were emitted and read back.
+- `requestDurationsPositive=true`: the request spans have positive elapsed duration; since the code uses sleep, duration **does not equal CPU time**.
+- `requestPayloadSafe=true`: custom events use a synthetic group, status 200, and the schema lacks the two checked sensitive fields. **Does not prove every built-in event in the file contains no sensitive data.**
+- `requestStacksAbsent=true`: stack traces for custom events were disabled by design.
+- `gcPhasePauseEnabled=true`: `jdk.GCPhasePause` was enabled in the recording; **does not claim a GC pause was recorded**. If no GC occurs during the very short run, `pauses` can be 0.
+- `hypotheticalRequestMs=120`: mathematical request window, not the measured duration of the two custom events.
+- `hypotheticalPauseWindowOverlapMs=25`: union of `[160,175)` and `[205,215)`, absorbing nested `[168,172)`.
+- `hypotheticalOutsidePauseWindowsMs=95`: time outside the hypothetical pause windows, **not 95 ms of “non-GC CPU”**.
+- `overlapIsCausalityProof=false`: measuring overlap does not by itself establish root cause.
+- `recordingFileCreated=true`: the `.jfr` file contains data.
+- `demoFileDeleted=true`: the test file was removed via `Files.delete`; not a guarantee of secure disk/backup erasure.
 
-Chương trình thử nghiệm không đo end-to-end HTTP thật, không thực hiện load test và không tính pause overlap từ các GC events đo được. Nó **minh họa hai bước tách biệt**: đọc event JFR thật và kiểm chứng thuật toán union intervals bằng dữ liệu tổng hợp.
+This test program does not measure real end-to-end HTTP traffic, run a load test, or compute pause overlap from measured GC events. It **demonstrates two separate steps**: reading real JFR events and verifying the interval-union algorithm on synthetic data.
 
-## 11. Dùng thuật toán overlap trên dữ liệu production
+## 11. Applying the Overlap Algorithm to Production Data
 
-Để áp dụng cách tính vào request thật:
-1. Thu `jdk.GCPhasePause` start/end trên JVM đúng instance.
-2. Thu server request spans hoặc phase spans với timestamp trên cùng trục thời gian đáng tin.
-3. Nếu client request xuyên nhiều service, phải **tách theo từng hop/JVM**, không dùng pause ở host A để quy kết latency xảy ra ở host B.
-4. Loại các GC event levels lồng nhau hoặc dùng thuật toán union để không đếm trùng.
-5. Tính union overlap cho mỗi request.
-6. So sánh request/trace state trong phần overlap: đang chạy Java, blocked trên lock, đợi network, hay chưa có thread xử lý?
-7. Đối chiếu p99, queue, CPU quota, downstream, retries và GC concurrent work.
-8. Ghi rõ mức độ chắc chắn của nguyên nhân, không chỉ xuất một bảng “GC cost per request” thiếu điều kiện.
+To apply this calculation to real requests:
+1. Collect `jdk.GCPhasePause` start/end times on the right JVM instance.
+2. Collect server request spans or phase spans with timestamps on the same reliable timeline.
+3. If a client request spans multiple services, **separate per hop/JVM**; never use a pause on host A to attribute latency on host B.
+4. Exclude nested GC event levels or use the union algorithm to prevent double-counting.
+5. Compute union overlap for each request.
+6. Check request/trace state during the overlap: running Java code, blocked on a lock, waiting on network, or waiting for a thread?
+7. Correlate with p99, queues, CPU quota, downstream latency, retries, and concurrent GC work.
+8. State the confidence level of attribution rather than emitting an unqualified “GC cost per request” table.
 
-Đối với nhiều host, time synchronization là rủi ro đáng kể. `Instant` từ hai máy có thể lệch, nhất là khi NTP adjustment, virtualization và log collection có delay. Trace propagation và local durations đáng tin hơn việc tự ghép timestamps raw không có offset.
+Across multiple hosts, clock synchronization is a major hazard. `Instant` values from two machines can drift, especially with NTP adjustments, virtualization, and log collection delays. Trace propagation and per-hop local durations are far more reliable than aligning raw timestamps without offset compensation.
 
-### 11.1. Overlap bằng 0 có chứng minh GC không liên quan?
+### 11.1. Does Zero Overlap Prove GC Was Uninvolved?
 
-Không. GC concurrent work có thể cạnh tranh tài nguyên, hoặc STW pause trước request đã làm backlog tăng và request bị queue sau đó. Mô hình overlap chỉ trả lời câu hỏi “bao nhiêu thời gian giao với những pause windows này?”, **không** trả lời mọi tác động dây chuyền.
+No. Concurrent GC work can compete for resources, or an STW pause prior to the request could have built a backlog that queued the request afterward. The overlap model only answers “how much time overlapped these pause windows?”, **not** every cascading effect.
 
-### 11.2. Overlap dương có chứng minh GC gây delay?
+### 11.2. Does Positive Overlap Prove GC Caused the Delay?
 
-Không. Nếu request đang đợi DB, pause và DB latency có thể trùng nhau nhưng không nhất thiết kéo dài completion. Muốn quy kết mạnh hơn cần thread state, data path, queue state và can thiệp có đối chứng.
+No. If the request was waiting on a DB call, the pause and DB latency can overlap without necessarily extending completion. Stronger attribution requires thread state, data-path context, queue state, and controlled intervention.
 
-## 12. Bốn kịch bản điều tra
+## 12. Four Investigation Scenarios
 
-### 12.1. GC pause nhỏ, request p99 lớn
+### 12.1. Small GC Pauses, Large Request p99
 
-Thử kiểm tra:
+Check:
 - Network/gateway latency.
-- Queue trước handler, thread pool saturation.
-- DB/downstream latency, connection pool acquisition.
-- Lock contention và blocking.
-- CPU throttling hoặc retries.
-- GC concurrent overhead, dù STW pause nhỏ.
+- Pre-handler queueing and thread pool saturation.
+- DB/downstream latency and connection pool acquisition.
+- Lock contention and blocking.
+- CPU throttling or retries.
+- Concurrent GC overhead, even with small STW pauses.
 
-Không vội tăng heap hoặc đổi collector khi phần lớn latency nằm ở downstream.
+Do not rush to raise heap size or change collectors when most latency sits downstream.
 
-### 12.2. Có STW pause 100 ms trùng với request spike
+### 12.2. A 100 ms STW Pause Coincides with a Request Spike
 
-Đây là tín hiệu quan trọng, nhưng cần xác định request spans nào overlap và thread state. Một pause có thể chặn nhiều Java threads cùng lúc, ảnh hưởng tail latency hoặc queue. Tuy nhiên **không tự cộng đủ 100 ms vào tất cả request durations**.
+This is a strong signal, yet you still need to check which request spans overlapped and their thread states. One pause can block many Java threads simultaneously, hurting tail latency or queues. However, **do not automatically add the full 100 ms to all request durations**.
 
-### 12.3. Giảm MaxGCPauseMillis nhưng p99 vẫn tăng
+### 12.3. Lowering MaxGCPauseMillis Yet p99 Increases
 
-GC có thể chạy thường hơn, mất CPU/throughput hoặc cùng lúc có yếu tố khác. So pause histogram, pause frequency, total pause time, concurrent work, allocation rate, heap pressure và p99 ở workload tương đương. Pause thấp là một phần KPI, không phải KPI cuối.
+GC may be running more frequently, sacrificing CPU/throughput, or another factor may be acting concurrently. Compare pause histograms, pause frequency, total pause time, concurrent work, allocation rate, heap pressure, and p99 under equivalent workloads. Low pauses are one KPI, not the final KPI.
 
-### 12.4. Không có event GC trong JFR
+### 12.4. No GC Events in JFR
 
-Cần xác minh recording settings và phạm vi time window, không coi count=0 là khẳng định “GC vô can”. Có thể không có pause trong cửa sổ, event không được bật hoặc dữ liệu đã bị loại do retention. Có thể đối chiếu GC logs/metrics, nhưng tránh suy luận từ những khoảng không có dữ liệu.
+Verify recording settings and time-window coverage rather than treating count=0 as proof that “GC is blameless”. There may have been no pauses in the window, the event may not have been enabled, or data may have been dropped by retention. Cross-check GC logs/metrics, and avoid inferring conclusions from missing-data gaps.
 
-## 13. Quy trình chẩn đoán có đối chứng
+## 13. Controlled Diagnostic Process
 
-### Bước 1 — Định nghĩa SLO
+### Step 1 — Define the SLO
 
-Cho biết client p99, gateway p99 hay server handler p99. Chọn endpoint/request groups và cửa sổ tải.
+Clarify whether it is client p99, gateway p99, or server handler p99. Select target endpoints/request groups and load windows.
 
-### Bước 2 — Thu baseline đồng bộ
+### Step 2 — Collect Synchronized Baselines
 
-Thu GC pause events, GC/safepoint logs, request traces, CPU, heap, allocation, queue, network/downstream và traffic. Ghi JDK build, collector, GC options, JFR settings và recording duration.
+Collect GC pause events, GC/safepoint logs, request traces, CPU, heap, allocations, queues, network/downstream metrics, and traffic. Record JDK build, collector, GC flags, JFR settings, and recording duration.
 
-### Bước 3 — Lập giả thuyết cụ thể
+### Step 3 — Form a Specific Hypothesis
 
-Ví dụ: “Trong spike, request handler trên JVM X đang runnable khi GC pause bắt đầu, bị dừng, và sau đó backlog tăng”.
+Example: “During the spike, the request handler on JVM X was runnable when the GC pause began, was suspended, and backlog subsequently grew.”
 
-### Bước 4 — Tìm bằng chứng phủ định
+### Step 4 — Look for Counter-Evidence
 
-Có requests chậm mà không overlap GC không? Có requests overlap GC nhưng vẫn nhanh không? Downstream/CPU quota có tăng đồng thời không? Nếu có, cần sửa giả thuyết hoặc khoanh vùng.
+Are there slow requests that do not overlap GC? Are there requests overlapping GC that stay fast? Did downstream latency or CPU quota pressure spike at the same time? If so, refine the hypothesis or isolate the scope.
 
-### Bước 5 — Thử nghiệm một thay đổi
+### Step 5 — Test One Change
 
-Thay heap size hoặc mục tiêu GC pause **một yếu tố mỗi lượt** ở môi trường an toàn, giữ traffic mix, CPU quota, cache và downstream gần tương đương. Đo nhiều lần, có rollback/A-B/A khi phù hợp.
+Adjust heap size or GC pause goal **one variable at a time** in a safe environment while keeping traffic mix, CPU quota, caches, and downstream behavior comparable. Measure repeatedly, using rollback or A/B/A testing when appropriate.
 
-### Bước 6 — Kết luận theo mức độ chắc chắn
+### Step 6 — Conclude According to Confidence Level
 
-| Mức | Câu nên dùng |
+| Level | Statement to Use |
 | --- | --- |
-| Quan sát | “GC pause 18ms overlap với server request span 200ms trên cùng JVM.” |
-| Giả thuyết | “GC có thể góp một phần vào tail latency.” |
-| Bằng chứng cơ chế | “Request thread bị ảnh hưởng tại safepoint; queue tăng sau pause.” |
-| Đối chứng | “Thay đổi có kiểm soát giảm pause và cải thiện p99/throughput ở các lượt đo lặp.” |
-| Hạn chế | “Chưa kiểm tra network jitter/downstream của toàn bộ production traffic.” |
+| Observation | “An 18 ms GC pause overlapped a 200 ms server request span on the same JVM.” |
+| Hypothesis | “GC may be contributing partly to tail latency.” |
+| Mechanistic evidence | “Request threads were suspended at a safepoint; queues grew after the pause.” |
+| Controlled test | “A controlled change reduced pauses and improved p99/throughput across repeated trials.” |
+| Limitation | “Network jitter and downstream behavior across all production traffic were not checked.” |
 
-Chỉ nâng mức kết luận khi có bằng chứng tương ứng.
+Only escalate the strength of your conclusion when matching evidence exists.
 
-## 14. Những lỗi phổ biến
+## 14. Common Mistakes
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| GC pause và request end-to-end latency cùng một metric. | Đo hai phạm vi khác nhau. |
-| Pause p99 10 ms nghĩa request p99 tối đa 10 ms. | Request còn queue, I/O, network, lock, retries. |
-| MaxGCPauseMillis là hard SLA. | Với G1 nó là mục tiêu mềm. |
-| GC cycle 300 ms là STW 300 ms. | Cycle có thể có concurrent phases. |
-| Concurrent GC không ảnh hưởng request. | Có thể cạnh tranh CPU/memory bandwidth. |
-| Mọi event GCPhasePause cấp con đều cộng vào total. | Có thể lồng nhau; phải merge/loại trùng. |
-| Pause overlap 25 ms = GC gây delay 25 ms. | Overlap không phải causal attribution. |
-| Outside overlap 95 ms = 95 ms CPU. | Vẫn có thể bị blocked/waiting. |
-| Overlap bằng 0 nghĩa GC vô can. | Có ảnh hưởng gián tiếp qua concurrent work/queue. |
-| p99 GC + p99 DB + p99 network = request p99. | Percentiles không cộng tuyến tính. |
-| GC pause histogram và request histogram có cùng N. | Một bên đếm pauses, một bên requests. |
-| Handler duration bằng client latency. | Handler có thể không bao phủ network và queue. |
-| JFR không có GCPhasePause nghĩa JVM không có GC. | Recording coverage/settings/retention có giới hạn. |
-| Giảm mục tiêu pause luôn làm p99 tốt hơn. | Có tradeoff với throughput, CPU và GC frequency. |
-| Tăng mọi event để có đầy đủ bằng chứng. | Tăng overhead và rủi ro dữ liệu nhạy cảm. |
-| Timestamp từ hai hosts luôn tương đương. | Có clock skew và instrumentation delay. |
+| GC pause and end-to-end request latency are the same metric. | They measure two different scopes. |
+| A 10 ms p99 pause means request p99 is at most 10 ms. | Requests also include queues, I/O, network, locks, and retries. |
+| MaxGCPauseMillis is a hard SLA. | In G1 it is a soft goal. |
+| A 300 ms GC cycle means 300 ms STW. | A cycle can contain concurrent phases. |
+| Concurrent GC does not affect requests. | It can contend for CPU and memory bandwidth. |
+| Every child GCPhasePause event adds to the total. | They can nest; merge/deduplicate them. |
+| 25 ms pause overlap = GC caused 25 ms delay. | Overlap is not causal attribution. |
+| 95 ms outside overlap = 95 ms of CPU. | Threads may still be blocked or waiting. |
+| Zero overlap means GC had zero effect. | Indirect effects occur via concurrent work and queueing. |
+| p99 GC + p99 DB + p99 network = request p99. | Percentiles do not add linearly. |
+| GC pause histogram and request histogram have the same N. | One counts pauses; the other counts requests. |
+| Handler duration equals client latency. | Handlers may exclude network and queueing. |
+| Missing GCPhasePause in JFR means JVM has no GC. | Recording coverage, settings, and retention have limits. |
+| Lowering the pause goal always improves p99. | Trades off against throughput, CPU, and GC frequency. |
+| Enable every event to capture full evidence. | Increases overhead and sensitive-data exposure. |
+| Timestamps from two hosts are always comparable. | Clock skew and instrumentation delays exist. |
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-**Câu 1.** Request 200 ms giao với GC pause 10 ms; GC chắc chắn gây 10 ms latency không?
+**Q1.** A 200 ms request overlaps a 10 ms GC pause; did GC definitely add 10 ms of latency?
 
-**Đáp án:** Không. Cần biết thread/request state và critical path; overlap chỉ chứng minh cùng khoảng thời gian.
+**Answer:** No. You need thread/request state and the critical path; overlap only shows coincidence in time.
 
-**Câu 2.** GC pause 5 ms nhưng p99 request 400 ms, có mâu thuẫn không?
+**Q2.** GC pause is 5 ms while request p99 is 400 ms—is there a contradiction?
 
-**Đáp án:** Không. Request có queue, I/O, network, downstream và nhiều cơ chế khác.
+**Answer:** No. Requests involve queues, I/O, network, downstream calls, and many other mechanisms.
 
-**Câu 3.** `-XX:MaxGCPauseMillis=20` có bảo đảm mọi pause dưới 20 ms?
+**Q3.** Does `-XX:MaxGCPauseMillis=20` guarantee all pauses stay under 20 ms?
 
-**Đáp án:** Không. G1 pause target là mục tiêu mềm.
+**Answer:** No. The G1 pause target is a soft goal.
 
-**Câu 4.** Một GC cycle 300 ms có thể chỉ có STW pause 15 ms không?
+**Q4.** Can a 300 ms GC cycle have only a 15 ms STW pause?
 
-**Đáp án:** Có thể, vì cycle có concurrent phases; cần xem event/log cụ thể để xác định.
+**Answer:** Yes, because the cycle includes concurrent phases; inspect specific events/logs to verify.
 
-**Câu 5.** Tại sao không cộng 15 ms parent pause và 4 ms child pause?
+**Q5.** Why shouldn't you add a 15 ms parent pause and a 4 ms child pause?
 
-**Đáp án:** Child nằm trong parent, cộng sẽ đếm trùng. Cần hợp intervals.
+**Answer:** The child lies within the parent, so adding them double-counts. You must merge intervals.
 
-**Câu 6.** Request `[100,220)`, pauses `[160,175)`, `[168,172)`, `[205,215)`. Union overlap?
+**Q6.** Request `[100,220)`, pauses `[160,175)`, `[168,172)`, `[205,215)`. Union overlap?
 
-**Đáp án:** **25 ms**.
+**Answer:** **25 ms**.
 
-**Câu 7.** 95 ms ngoài pause windows có phải 95 ms CPU?
+**Q7.** Is the 95 ms outside the pause windows equal to 95 ms of CPU?
 
-**Đáp án:** Không. Có thể gồm sleep, lock, network và scheduling.
+**Answer:** No. It can include sleep, locks, network, and scheduling.
 
-**Câu 8.** Có thể cộng p99 GC + p99 DB để ra p99 HTTP không?
+**Q8.** Can you add p99 GC + p99 DB to get p99 HTTP?
 
-**Đáp án:** Không. Percentiles trên các distributions khác nhau không cộng như vậy.
+**Answer:** No. Percentiles across different distributions do not add that way.
 
-**Câu 9.** Vì sao client p99 và server handler p99 khác nhau?
+**Q9.** Why do client p99 and server handler p99 differ?
 
-**Đáp án:** Điểm đo và phạm vi khác; client gồm network/proxy/queue hoặc response transfer.
+**Answer:** Different measurement points and scopes; client latency includes network, proxies, queueing, and response transfer.
 
-**Câu 10.** GCPhasePause event không xuất hiện trong 1s recording, có chứng minh không có GC trong cả ngày không?
+**Q10.** No `GCPhasePause` event appeared in a 1s recording—does that prove no GC occurs all day?
 
-**Đáp án:** Không. Phạm vi recording quá ngắn và phụ thuộc event settings.
+**Answer:** No. The recording window is too short and depends on event settings.
 
-**Câu 11.** `RecordedEvent.getDuration()` có phải CPU time không?
+**Q11.** Is `RecordedEvent.getDuration()` CPU time?
 
-**Đáp án:** Không. Nó là elapsed duration của event được instrument.
+**Answer:** No. It is the elapsed duration of the instrumented event.
 
-**Câu 12.** GC concurrent có thể gây latency dù pause rất ngắn không?
+**Q12.** Can concurrent GC cause latency even with very short pauses?
 
-**Đáp án:** Có thể, vì dùng CPU và memory bandwidth.
+**Answer:** Yes, because it consumes CPU and memory bandwidth.
 
-**Câu 13.** Một pause 100 ms có chắc mỗi request bị thêm đủ 100 ms không?
+**Q13.** Does a 100 ms pause guarantee every request has a full 100 ms added?
 
-**Đáp án:** Không. Tác động phụ thuộc vị trí request trên critical path và thread đang làm gì.
+**Answer:** No. Impact depends on where the request sits on its critical path and what its thread is doing.
 
-**Câu 14.** Nên dùng `System.nanoTime()` làm gì?
+**Q14.** What is `System.nanoTime()` for?
 
-**Đáp án:** Đo duration monotonic **trong cùng JVM**; không dùng như epoch timestamp xuyên các host.
+**Answer:** Measuring monotonic durations **within the same JVM**; do not use it as an epoch timestamp across hosts.
 
-**Câu 15.** Ngoài GC pause phải đo gì khi thử tuning G1?
+**Q15.** Besides GC pauses, what must you measure when tuning G1?
 
-**Đáp án:** Request p95/p99, throughput, CPU, GC frequency, heap/allocation, queue và downstream.
+**Answer:** Request p95/p99, throughput, CPU, GC frequency, heap/allocation, queues, and downstream latency.
 
-**Câu 16.** Khi nào kết luận “GC là nguyên nhân” đáng tin hơn?
+**Q16.** When is the conclusion “GC is the root cause” more credible?
 
-**Đáp án:** Khi có timeline đúng JVM, cơ chế thread/queue rõ, dữ liệu độc lập đối chiếu và thí nghiệm có đối chứng lặp lại.
+**Answer:** When you have same-JVM timelines, clear thread/queue mechanisms, independent corroborating data, and repeatable controlled experiments.
 
-## 16. Tổng kết và tài liệu chính thức
+## 16. Summary and Official Documentation
 
-- **GC pause** là một khoảng dừng JVM, **request latency** là thời gian của yêu cầu theo một scope client/gateway/server. Chúng không phải một đại lượng.
-- **GC cycle** có thể có concurrent phases; **safepoint sync** không được cộng chồng bừa với pause.
-- **`jdk.GCPhasePause`**, JFR và unified GC/safepoint logs là công cụ Java 11 hữu ích để đo và đối chiếu.
-- **Union overlap** chỉ cho độ phủ thời gian giao nhau, không tự tính ảnh hưởng nhân quả của GC lên request.
-- **G1 MaxGCPauseMillis là mục tiêu mềm**, không phải cam kết p99 của application.
-- Nghiên cứu low-latency phải dùng request SLO, queue, CPU, throughput, downstream và GC metrics cùng nhau.
-- Ví dụ chạy Java 11 xác minh hai custom request spans và phép tính union pause giả định 25 ms trong request 120 ms.
-- Chỉ kết luận nguyên nhân với dữ liệu đủ coverage, cơ chế có căn cứ và kiểm thử có đối chứng.
+- **GC pause** is a JVM pause interval; **request latency** is a request's duration within a client/gateway/server scope. They are not the same quantity.
+- **GC cycles** can have concurrent phases; **safepoint sync** must not be carelessly added on top of pauses.
+- **`jdk.GCPhasePause`**, JFR, and unified GC/safepoint logs are useful Java 11 tools for measuring and correlating.
+- **Union overlap** only gives overlapping time coverage, not causal GC impact on a request.
+- **G1 `MaxGCPauseMillis` is a soft goal**, not an application p99 guarantee.
+- Low-latency investigation must combine request SLOs, queues, CPU, throughput, downstream calls, and GC metrics.
+- The Java 11 runnable example verifies two custom request spans and the 25 ms union-pause calculation over a hypothetical 120 ms request.
+- Only claim root cause with adequate data coverage, grounded mechanisms, and controlled testing.
 
-Tài liệu chính thức còn áp dụng:
+Applicable official documentation:
 
 - [Oracle Java SE 11 — G1 Garbage Collector](https://docs.oracle.com/en/java/javase/11/gctuning/garbage-first-g1-garbage-collector3.html).
 - [Oracle Java SE 11 — G1 Tuning](https://docs.oracle.com/en/java/javase/11/gctuning/garbage-first-garbage-collector-tuning1.html).

@@ -1,44 +1,44 @@
-# Thử pattern nguyên thủy và Vector bằng cấu hình Java 27 phù hợp
+# Testing Primitive Patterns and Vector with Appropriate Java 27 Configuration
 
-Bài thực hành này ghép hai cơ chế thử nghiệm trong Java 27 vào một luồng xử lý dữ liệu: dùng primitive patterns để kiểm tra và phân loại giá trị số, sau đó dùng Vector API để cộng một mảng `long` theo từng nhóm lane bằng SIMD. Mục tiêu là hiểu đúng cách biên dịch/chạy, xử lý phần tử không khớp và phần đuôi không đủ một vector, rồi so sánh kết quả với cách tính scalar.
+This lab combines two experimental mechanisms in Java 27 into a single data-processing pipeline: using primitive patterns to test and classify numeric values, and then using the Vector API to sum a `long` array across SIMD lanes. The goal is to understand how to compile and run them properly, handle non-matching elements and tails smaller than a vector, and compare the result against a scalar calculation.
 
-Hai tính năng có trạng thái khác nhau:
+The two features have different statuses:
 
-| Tính năng | Trạng thái trong JDK 27 | Cách bật |
+| Feature | Status in JDK 27 | How to enable |
 |---|---|---|
-| Primitive Types in Patterns, `instanceof`, and `switch` — JEP 532 | Preview language feature lần thứ năm. Cần `--enable-preview` khi biên dịch và chạy. | `--enable-preview` |
-| Vector API — JEP 537 | Incubator module lần thứ mười hai, module `jdk.incubator.vector`. | `--add-modules jdk.incubator.vector` |
+| Primitive Types in Patterns, `instanceof`, and `switch` — JEP 532 | Fifth preview language feature. Requires `--enable-preview` at compile and run time. | `--enable-preview` |
+| Vector API — JEP 537 | Twelfth incubator module, module `jdk.incubator.vector`. | `--add-modules jdk.incubator.vector` |
 
-Java 27 được phát hành ngày 15-09-2026. Tuy nhiên, đến ngày 11-11-2026, nhóm Amber thông báo ngừng phát triển primitive patterns: bản preview thứ sáu bị rút và tính năng sẽ bị loại khỏi JDK 28. Vì vậy, ví dụ primitive patterns dưới đây chỉ dành cho lab trên JDK 27; không dùng nó làm nền tảng cho code production mới hoặc binary dùng chung giữa các release. Vector API vẫn là incubator và cũng chưa phải API ổn định để cam kết lâu dài. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) · [JEP 532](https://openjdk.org/jeps/532) · [Thông báo rút primitive patterns](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) · [JEP 537](https://openjdk.org/jeps/537).
+Java 27 was released on 15-09-2026. However, on 11-11-2026, the Amber team announced that development of primitive patterns was halted: the sixth preview was withdrawn and the feature will be removed from JDK 28. Accordingly, the primitive patterns example below is strictly for lab use on JDK 27; do not use it as a foundation for new production code or binaries shared across releases. The Vector API remains an incubator and is also not yet a stable API to commit to long term. [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) · [JEP 532](https://openjdk.org/jeps/532) · [Primitive patterns withdrawal announcement](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) · [JEP 537](https://openjdk.org/jeps/537).
 
-## 1. Mục tiêu và dữ liệu của bài lab
+## 1. Lab Goals and Data
 
-Ta có một mảng `Object[]` nhận dữ liệu số từ nhiều nguồn. Một số phần tử là `Long`, một số là chuỗi hoặc `null`. Chương trình cần:
+We have an `Object[]` array receiving numeric data from multiple sources. Some elements are `Long`, while others are strings or `null`. The program must:
 
-1. Chỉ nhận các giá trị có thể khớp primitive pattern `long`.
-2. Phân loại giá trị thành âm, nhỏ hơn 100 hoặc từ 100 trở lên bằng primitive pattern trong `switch`.
-3. Đưa các giá trị hợp lệ vào `long[]`.
-4. Tính tổng bằng Vector API.
-5. Tính lại bằng vòng lặp scalar và xác nhận hai kết quả bằng nhau.
+1. Accept only values that can match the primitive pattern `long`.
+2. Classify each value as negative, less than 100, or 100 and above using a primitive pattern in `switch`.
+3. Store valid values in a contiguous `long[]`.
+4. Compute the sum using the Vector API.
+5. Recompute using a scalar loop and verify both results match.
 
 ```text
-Object[] từ nhiều nguồn
+Object[] from multiple sources
         |
         v
 primitive instanceof long
         |
-        +---- không khớp (String, null, ...)
+        +---- no match (String, null, ...)
         |          |
-        |          +---- bỏ qua theo quy tắc đầu vào
+        |          +---- skipped per input rules
         |
-        +---- khớp, lấy giá trị long
+        +---- matches, extract long value
                    |
                    v
              primitive switch
-             âm / nhỏ / lớn
+             negative / small / large
                    |
                    v
-             long[] liên tục
+             contiguous long[]
                    |
           +--------+--------+
           |                 |
@@ -48,16 +48,16 @@ primitive instanceof long
           +--------+--------+
                    |
                    v
-             so sánh kết quả
+             compare results
 ```
 
-Đây là bài lab về cú pháp và cách sử dụng API. Không thể kết luận Vector nhanh hơn chỉ từ việc chương trình chạy đúng; hiệu năng còn phụ thuộc CPU, JIT, kích thước dữ liệu, cách cấp phát bộ nhớ và warm-up.
+This is a lab on syntax and API usage. You cannot conclude that Vector is faster merely because the program runs correctly; performance also depends on CPU, JIT, data size, memory allocation, and warm-up.
 
-## 2. Primitive patterns trong Java 27
+## 2. Primitive Patterns in Java 27
 
-JEP 532 mở rộng pattern matching để primitive types xuất hiện trong các ngữ cảnh pattern. `instanceof` có thể kiểm tra chuyển đổi giữa primitive types và reference types; `switch` có thể nhận mọi primitive type làm selector; các `case` có thể dùng primitive type pattern cùng guard `when`.
+JEP 532 extends pattern matching so primitive types can appear in pattern contexts. `instanceof` can test conversions between primitive types and reference types; `switch` can accept any primitive type as its selector; `case` labels can use primitive type patterns with `when` guards.
 
-Ví dụ kiểm tra một giá trị `Object` có thể chuyển chính xác thành `long`:
+Example checking whether an `Object` value can convert exactly to `long`:
 
 ```java
 static boolean isLongValue(Object candidate) {
@@ -65,9 +65,9 @@ static boolean isLongValue(Object candidate) {
 }
 ```
 
-Khi pattern khớp, biến `value` đã có kiểu primitive `long`. Việc kiểm tra không tương đương với ép kiểu `(long) candidate`: phép ép kiểu có thể ném exception hoặc làm mất thông tin, còn testing conversion của primitive pattern chỉ khớp khi chuyển đổi là chính xác theo quy tắc của JLS.
+When the pattern matches, the variable `value` already has primitive type `long`. The check is not equivalent to a cast `(long) candidate`: a cast can throw an exception or lose information, whereas a primitive pattern testing conversion matches only when the conversion is exact according to JLS rules.
 
-Primitive patterns còn cho phép kiểm tra một phép thu hẹp có an toàn với giá trị cụ thể hay không:
+Primitive patterns also let you check whether a narrowing conversion is safe for a specific value:
 
 ```java
 static Integer toIntIfExact(long value) {
@@ -78,24 +78,24 @@ static Integer toIntIfExact(long value) {
 }
 ```
 
-`value instanceof int narrowed` chỉ khớp khi giá trị `long` có thể biểu diễn chính xác bằng `int`. Nếu vượt ngoài `Integer.MIN_VALUE..Integer.MAX_VALUE`, pattern không khớp. Cách này thể hiện ý định kiểm tra rõ ràng hơn việc ép kiểu rồi tự so sánh ngược.
+`value instanceof int narrowed` matches only when the `long` value can be represented exactly as an `int`. If it falls outside `Integer.MIN_VALUE..Integer.MAX_VALUE`, the pattern does not match. This expresses the checking intent more clearly than casting and comparing back.
 
-### Primitive pattern khác wrapper pattern
+### Primitive Patterns vs. Wrapper Patterns
 
-`candidate instanceof Long number` là reference type pattern: biến `number` có kiểu `Long`. `candidate instanceof long number` là primitive type pattern: biến `number` có kiểu `long`, tức đã unbox giá trị.
+`candidate instanceof Long number` is a reference type pattern: the variable `number` has type `Long`. `candidate instanceof long number` is a primitive type pattern: the variable `number` has type `long`, meaning the value has been unboxed.
 
-| Biểu thức | Kiểu biến pattern | Trạng thái |
+| Expression | Pattern variable type | Status |
 |---|---|---|
-| `value instanceof Long n` | `Long` | Stable từ Java 16. |
-| `value instanceof long n` | `long` | Preview trong Java 27, JEP 532. |
-| `switch (value) { case Long n -> ... }` | `Long` | Pattern switch stable từ Java 21. |
-| `switch (value) { case long n -> ... }` | `long` | Primitive pattern preview trong Java 27. |
+| `value instanceof Long n` | `Long` | Stable since Java 16. |
+| `value instanceof long n` | `long` | Preview in Java 27, JEP 532. |
+| `switch (value) { case Long n -> ... }` | `Long` | Pattern switch stable since Java 21. |
+| `switch (value) { case long n -> ... }` | `long` | Primitive pattern preview in Java 27. |
 
-Nếu chỉ cần kiểm tra một wrapper cụ thể và lấy giá trị, dùng reference pattern ổn định thường là lựa chọn phù hợp hơn. Primitive pattern hữu ích trong thử nghiệm khi cần diễn đạt trực tiếp phép unboxing hoặc chuyển đổi số có kiểm tra.
+If you only need to test for a specific wrapper and extract its value, using a stable reference pattern is usually the better choice. Primitive patterns are useful in experimentation when directly expressing unboxing or checked numeric conversions.
 
-## 3. Guard `when` trong primitive `switch`
+## 3. `when` Guards in Primitive `switch`
 
-Primitive selector có thể được phân loại bằng các pattern có guard:
+A primitive selector can be classified using guarded patterns:
 
 ```java
 static String classify(long value) {
@@ -107,19 +107,19 @@ static String classify(long value) {
 }
 ```
 
-Mỗi `case long n` tạo một pattern variable kiểu `long`. Guard `when` chỉ nhận giá trị khi pattern khớp và biểu thức guard trả về `true`. Nhãn cuối không có guard nên bao phủ các giá trị `long` còn lại, làm switch expression exhaustive.
+Each `case long n` introduces a pattern variable of type `long`. The `when` guard accepts a value only when the pattern matches and the guard expression evaluates to `true`. The final label has no guard and thus covers the remaining `long` values, making the switch expression exhaustive.
 
-Thứ tự nhãn có ý nghĩa. Hai nhãn có guard không tự động làm nhãn sau bị dominated vì guard trước có thể trả về `false`. Nếu đưa một pattern không guard lên trước, pattern sau có thể không bao giờ được xét và compiler sẽ báo lỗi dominance.
+Label order matters. Two guarded labels do not automatically cause the latter to be dominated because the earlier guard can evaluate to `false`. Placing an unguarded pattern first can prevent subsequent patterns from ever being reached, causing the compiler to report a dominance error.
 
-Primitive patterns cũng không làm `null` trở thành giá trị của primitive. Với `switch` có selector là primitive, giá trị không thể là `null`; với reference selector, cần xử lý `case null` hoặc kiểm tra null trước khi match.
+Primitive patterns also do not turn `null` into a primitive value. For a `switch` with a primitive selector, the value cannot be `null`; for a reference selector, handle `case null` or check for null before matching.
 
-Tài liệu Java 27 mô tả primitive patterns, safe casting, pattern trong record và primitive `switch` tại [Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html). JLS preview mô tả các testing conversion và quy tắc dominance tại [JLS 27 — Fifth Preview](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html).
+Java 27 documentation describes primitive patterns, safe casting, record patterns, and primitive `switch` at [Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html). The preview JLS describes testing conversions and dominance rules at [JLS 27 — Fifth Preview](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html).
 
-## 4. Vector API và mô hình SIMD
+## 4. The Vector API and the SIMD Model
 
-Vector API biểu diễn một dãy lane có cùng kiểu primitive. Một phép toán như `add` được áp dụng đồng thời trên các lane tương ứng. Cách thực thi này được gọi là SIMD — Single Instruction, Multiple Data.
+The Vector API represents a sequence of lanes of the same primitive type. An operation such as `add` is applied simultaneously across corresponding lanes. This execution model is called SIMD — Single Instruction, Multiple Data.
 
-Ví dụ, nếu một vector có bốn lane:
+For example, if a vector has four lanes:
 
 ```text
 a = [ 10, 20, 30, 40 ]
@@ -128,34 +128,34 @@ b = [  1,  2,  3,  4 ]
       = [ 11, 22, 33, 44 ]
 ```
 
-Một lệnh vector có thể thực hiện nhiều phép cộng lane-wise trên phần cứng hỗ trợ. Vector API không tự tạo nhiều Java thread; nó khai thác vector register và instruction SIMD của CPU. Trên nền tảng không có hỗ trợ SIMD chuyên biệt, chương trình vẫn phải cho kết quả đúng nhưng có thể không có lợi ích hiệu năng.
+A single vector instruction can perform multiple lane-wise additions on supporting hardware. The Vector API does not spawn multiple Java threads; it leverages CPU vector registers and SIMD instructions. On platforms without specialized SIMD support, the program must still produce correct results, though it may not see performance gains.
 
-Các khái niệm cần nắm:
+Key concepts to understand:
 
-- **Lane:** một phần tử primitive trong vector.
-- **Vector length:** số lane của vector.
-- **Vector shape:** kích thước vector theo bit.
-- **Species:** kết hợp element type và shape; quyết định vector có bao nhiêu lane.
-- **Mask:** chọn lane nào tham gia một phép toán hoặc thao tác nạp/lưu.
-- **Preferred species:** species phù hợp nhất mà runtime hiện tại đề xuất cho kiểu phần tử đó.
+- **Lane:** a single primitive element inside a vector.
+- **Vector length:** the number of lanes in a vector.
+- **Vector shape:** the size of the vector in bits.
+- **Species:** a combination of element type and shape; determines how many lanes a vector holds.
+- **Mask:** selects which lanes participate in an operation or load/store.
+- **Preferred species:** the best-suited species recommended by the current runtime for that element type.
 
-Không hard-code giả định rằng mọi CPU có cùng số lane. Hãy lấy `LongVector.SPECIES_PREFERRED` hoặc species phù hợp khác và dùng nhất quán trong vòng lặp.
+Do not hard-code assumptions that all CPUs have the same number of lanes. Obtain `LongVector.SPECIES_PREFERRED` or another appropriate species and use it consistently throughout the loop.
 
 ```java
 private static final VectorSpecies<Long> SPECIES =
         LongVector.SPECIES_PREFERRED;
 ```
 
-Javadoc của Vector API khuyến nghị truy vấn shape được hỗ trợ trên platform và giữ các phép toán shape-invariant. Các vector tham gia phép toán lane-wise thông thường phải có cùng species. [Java 27 `Vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) · [Java 27 `LongVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html).
+The Vector API Javadoc recommends querying the shape supported on the platform and keeping operations shape-invariant. Vectors participating in normal lane-wise operations must have the same species. [Java 27 `Vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) · [Java 27 `LongVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/LongVector.html).
 
-## 5. Tính tổng bằng vector và xử lý phần đuôi
+## 5. Vector Summation and Tail Handling
 
-Vector có số lane cố định. Nếu mảng không chia hết cho số lane, vòng lặp vector không được nạp vượt cuối mảng. Có hai cách phổ biến:
+Vectors have a fixed lane count. If the array length is not divisible by the lane count, the vector loop must not load past the end of the array. Two common approaches exist:
 
-1. Chạy vector trên phần mảng có đủ một vector, rồi xử lý phần còn lại bằng scalar loop.
-2. Dùng masked load để chỉ nạp các lane nằm trong phạm vi hợp lệ.
+1. Run the vector loop over the portion of the array with full vectors, then process the remainder with a scalar loop.
+2. Use a masked load to load only lanes within the valid range.
 
-Ví dụ dưới đây dùng cách đầu để dễ kiểm tra:
+The example below uses the first approach for clarity of inspection:
 
 ```java
 import jdk.incubator.vector.LongVector;
@@ -179,7 +179,7 @@ final class VectorSum {
 
         long total = accumulator.reduceLanes(VectorOperators.ADD);
 
-        // Xử lý các phần tử không đủ một vector.
+        // Process remaining elements that do not fill a full vector.
         for (; i < length; i++) {
             total += values[i];
         }
@@ -189,15 +189,15 @@ final class VectorSum {
 }
 ```
 
-`upperBound` là bội số lớn nhất của `SPECIES.length()` không vượt quá `length`. Vì vậy, mọi lần `LongVector.fromArray` đều có đủ lane hợp lệ. Sau vòng lặp vector, phần đuôi có ít hơn một vector được cộng bằng scalar.
+`upperBound` is the largest multiple of `SPECIES.length()` not exceeding `length`. Therefore, every `LongVector.fromArray` call has enough valid lanes. After the vector loop, the tail containing fewer than one vector's worth of elements is summed in scalar form.
 
-`reduceLanes(VectorOperators.ADD)` cộng các lane trong vector accumulator thành một giá trị `long`. Sau đó scalar tail được cộng vào tổng. Trong ví dụ này, dữ liệu phải nằm trong miền mà tổng không overflow `long`; phép cộng vector không tự phát hiện overflow số nguyên.
+`reduceLanes(VectorOperators.ADD)` sums the lanes in the accumulator vector into a single `long` value. Then the scalar tail is added to the total. In this example, the data must lie within a range whose sum does not overflow `long`; vector addition does not automatically detect integer overflow.
 
-Nếu dùng masked load, có thể tạo mask từ phạm vi mảng và nạp vector cuối cùng mà không đọc ngoài biên. Dù chọn cách nào, phải kiểm tra ranh giới mảng và xác nhận kết quả bằng một implementation scalar độc lập.
+If using masked loads, you can construct a mask from the array bounds and load the final vector without reading out of bounds. Regardless of the approach chosen, check array bounds and verify results against an independent scalar implementation.
 
-## 6. Bài lab tích hợp hoàn chỉnh
+## 6. Complete Integrated Lab
 
-Tạo file `PatternVectorLab.java`:
+Create `PatternVectorLab.java`:
 
 ```java
 import jdk.incubator.vector.LongVector;
@@ -288,33 +288,33 @@ public class PatternVectorLab {
 }
 ```
 
-Kết quả phân loại của các giá trị số:
+Classification results of the sample values:
 
-| Giá trị | Primitive `instanceof long` | Primitive `switch` |
+| Value | Primitive `instanceof long` | Primitive `switch` |
 |---:|---|---|
-| `12` | Khớp, lấy `long` | `small` |
-| `35` | Khớp, lấy `long` | `small` |
-| `-7` | Khớp, lấy `long` | `negative` |
-| `128` | Khớp, lấy `long` | `large` |
-| `"not a number"` | Không khớp | Không gọi `classify` |
-| `null` | Không khớp | Không gọi `classify` |
-| `9` | Khớp, lấy `long` | `small` |
+| `12` | Matches, extracts `long` | `small` |
+| `35` | Matches, extracts `long` | `small` |
+| `-7` | Matches, extracts `long` | `negative` |
+| `128` | Matches, extracts `long` | `large` |
+| `"not a number"` | Does not match | Does not call `classify` |
+| `null` | Does not match | Does not call `classify` |
+| `9` | Matches, extracts `long` | `small` |
 
-Tổng scalar và vector phải giống nhau. Dữ liệu ví dụ có ít phần tử nên thường không cho thấy lợi ích hiệu năng của SIMD; mục tiêu ở đây là kiểm tra luồng xử lý và phần đuôi.
+The scalar and vector sums must match. The example data has few elements so it usually does not show SIMD performance gains; the objective here is to verify the processing pipeline and tail handling.
 
-Với dữ liệu mẫu, chương trình nhận 5 giá trị và cả hai cách tính đều trả tổng `177`.
+With the sample data, the program accepts 5 values and both computation methods return a sum of `177`.
 
-## 7. Cấu hình compiler và runtime Java 27
+## 7. Java 27 Compiler and Runtime Configuration
 
-Hai flag có mục đích độc lập:
+The two flags serve independent purposes:
 
-- `--enable-preview` bật primitive patterns preview của Java 27.
-- `--add-modules jdk.incubator.vector` resolve module incubator chứa Vector API.
+- `--enable-preview` enables Java 27's primitive patterns preview.
+- `--add-modules jdk.incubator.vector` resolves the incubator module containing the Vector API.
 
-Khi một source dùng cả hai, cần cung cấp cả hai flag ở compile time và runtime. Dùng `javac` và `java` từ cùng JDK 27:
+When a source file uses both, both flags must be supplied at compile time and runtime. Use `javac` and `java` from the same JDK 27:
 
 ```bash
-# Kiểm tra đúng JDK trước.
+# Verify the right JDK first.
 java -version
 javac -version
 
@@ -325,20 +325,20 @@ javac --release 27 \
       -d out \
       PatternVectorLab.java
 
-# Run: bật preview và resolve Vector API module.
+# Run: enable preview and resolve the Vector API module.
 java --enable-preview \
      --add-modules jdk.incubator.vector \
      -cp out \
      PatternVectorLab
 ```
 
-`--release 27` yêu cầu compiler dùng quy tắc ngôn ngữ, class file target và API của Java 27. `--enable-preview` phải đi cùng `--release 27` khi biên dịch. Runtime cũng phải bật preview. `--add-modules` cần ở cả compile và run vì `jdk.incubator.vector` không được resolve mặc định.
+`--release 27` tells the compiler to use Java 27 language rules, class file target, and APIs. `--enable-preview` must accompany `--release 27` when compiling. The runtime must also enable preview. `--add-modules` is needed at both compile and run time because `jdk.incubator.vector` is not resolved by default.
 
-Do source dùng primitive patterns preview, class file được tạo có preview marker của Java 27 (major version `71`, minor version `65535`). Chỉ JVM Java 27 có bật preview mới tải được class file đó. JVM Java 26 hoặc Java 28 không thể dùng `--enable-preview` để mở khóa binary preview này. Vector API tự nó không tạo preview marker; marker xuất hiện vì source đang dùng primitive patterns.
+Because the source uses the primitive patterns preview, the generated class file carries the Java 27 preview marker (major version `71`, minor version `65535`). Only a Java 27 JVM with preview enabled can load that class file. A Java 26 or Java 28 JVM cannot use `--enable-preview` to unlock this preview binary. The Vector API alone does not produce a preview marker; the marker appears because the source uses primitive patterns.
 
-Nếu chỉ thử primitive patterns, bỏ `--add-modules jdk.incubator.vector`. Nếu chỉ thử Vector API, bỏ `--enable-preview` nhưng giữ `--add-modules jdk.incubator.vector`. Không nhầm incubator module với preview feature: bật một flag không tự bật loại tính năng còn lại.
+If testing only primitive patterns, omit `--add-modules jdk.incubator.vector`. If testing only the Vector API, omit `--enable-preview` while keeping `--add-modules jdk.incubator.vector`. Do not confuse an incubator module with a preview feature: enabling one flag does not enable the other feature category.
 
-Với project modular, khai báo module dependency trong `module-info.java`:
+For modular projects, declare the module dependency in `module-info.java`:
 
 ```java
 module com.example.vectorlab {
@@ -346,71 +346,71 @@ module com.example.vectorlab {
 }
 ```
 
-Khi compile/run module, module `jdk.incubator.vector` vẫn phải có trong module graph. Với project classpath không có `module-info.java`, dùng `--add-modules` như các lệnh ở trên.
+When compiling/running a module, `jdk.incubator.vector` must still be present in the module graph. For classpath projects without `module-info.java`, use `--add-modules` as shown above.
 
-## 8. Kiểm tra các flag và cảnh báo
+## 8. Checking Flags and Warnings
 
-Vector API là incubator nên compiler/runtime có thể phát cảnh báo rằng chương trình đang sử dụng incubating module. Đây là tín hiệu có chủ đích để người dùng biết dependency chưa ổn định. Không tắt cảnh báo rồi coi API đã trở thành stable.
+Because the Vector API is an incubator module, the compiler and runtime may emit warnings that the program uses an incubating module. This is an intentional signal informing users that the dependency is not yet stable. Do not suppress the warning and treat the API as stable.
 
-Các tình huống thường gặp:
+Common situations:
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compiler báo preview feature bị tắt | Thiếu `--enable-preview` hoặc không dùng `--release 27`. | Dùng JDK 27 và thêm cả hai option khi compile. |
-| Runtime báo preview feature chưa bật | Compile có preview nhưng lệnh `java` thiếu flag. | Thêm `--enable-preview` khi chạy bằng JDK 27. |
-| `package jdk.incubator.vector is not visible` hoặc module không được resolve | Thiếu `--add-modules jdk.incubator.vector`. | Thêm option khi compile và chạy, hoặc khai báo `requires` trong named module. |
-| `NoClassDefFoundError`/`ClassNotFoundException` liên quan Vector API | Runtime không resolve module hoặc chạy bằng JDK không có module phù hợp. | Xác minh `java -version`, module graph và cờ runtime. |
-| Preview class không chạy trên JDK khác | Preview class file gắn với release đã biên dịch. | Recompile từ source bằng JDK đích; không tái sử dụng preview binary khác release. |
-| Vector code chạy đúng nhưng không nhanh hơn | Mảng nhỏ, CPU không có SIMD phù hợp, JIT chưa warm-up hoặc overhead chiếm ưu thế. | Đo trên workload thực, CPU đích, có warm-up và baseline scalar. |
+| Compiler reports preview features are disabled | Missing `--enable-preview` or `--release 27` not used. | Use JDK 27 and pass both options when compiling. |
+| Runtime reports preview features are not enabled | Compiled with preview, but the `java` command lacks the flag. | Add `--enable-preview` when running with JDK 27. |
+| `package jdk.incubator.vector is not visible` or unresolved module | Missing `--add-modules jdk.incubator.vector`. | Pass the option at compile and run time, or declare `requires` in a named module. |
+| `NoClassDefFoundError`/`ClassNotFoundException` related to Vector API | Runtime did not resolve the module or ran on a JDK without the module. | Verify `java -version`, module graph, and runtime flags. |
+| Preview class does not run on another JDK | Preview class files are tied to the compiled release. | Recompile from source with the target JDK; do not reuse preview binaries across releases. |
+| Vector code runs correctly but is no faster | Small array, CPU lacks suitable SIMD, JIT not warmed up, or overhead dominates. | Measure on realistic workloads, target CPUs, with warm-up and a scalar baseline. |
 
-Có thể kiểm tra module tồn tại trong JDK:
+You can check that the module exists in the JDK:
 
 ```bash
 java --list-modules | findstr jdk.incubator.vector
 ```
 
-Trên Linux/macOS, dùng `grep` thay `findstr`. Việc module có mặt trong JDK chưa có nghĩa nó đã được resolve vào application module graph.
+On Linux/macOS, use `grep` instead of `findstr`. A module being present in the JDK does not mean it is automatically resolved into the application module graph.
 
-## 9. Đo hiệu năng đúng cách
+## 9. Measuring Performance Properly
 
-Không so sánh một lần chạy scalar với một lần chạy vector bằng `System.nanoTime()` rồi kết luận. JVM cần warm-up; JIT có thể biên dịch lại code; CPU frequency, cache và garbage collection làm kết quả dao động.
+Do not compare a single scalar run against a single vector run using `System.nanoTime()` and draw conclusions. The JVM needs warm-up; the JIT may recompile code; CPU frequency scaling, caches, and garbage collection cause variance.
 
-Một benchmark có ý nghĩa cần:
+A meaningful benchmark needs:
 
-1. Dùng dữ liệu đủ lớn và đại diện cho workload thật.
-2. Dùng cùng dữ liệu đầu vào cho scalar và vector.
-3. Warm-up cả hai implementation trước khi đo.
-4. Đo nhiều iteration và báo phân phối/khoảng dao động, không chỉ một con số.
-5. Xác nhận kết quả đầu ra giống nhau.
-6. Kiểm tra nhiều kích thước mảng, đặc biệt cả trường hợp nhỏ hơn một vector và trường hợp có phần đuôi.
-7. Chạy trên CPU và JDK triển khai thực tế; kiểm tra vector species và phần cứng SIMD được hỗ trợ.
-8. Dùng JMH hoặc benchmark harness phù hợp thay vì tự viết một vòng đo đơn giản.
+1. Sufficiently large data representative of real workloads.
+2. Identical input data for scalar and vector paths.
+3. Warm-up of both implementations prior to measurement.
+4. Multiple iterations, reporting distributions/ranges rather than a single number.
+5. Verification that outputs match.
+6. Testing multiple array sizes, especially sizes smaller than one vector and sizes with a tail.
+7. Running on the actual deployment CPU and JDK; checking supported vector species and SIMD hardware.
+8. Using JMH or an appropriate benchmark harness instead of writing a naive timing loop.
 
-Vector API không bảo đảm mọi phép toán đều được vector hóa thành một instruction duy nhất. Truy cập bộ nhớ, nhánh, chuyển đổi dữ liệu và reduction có thể ảnh hưởng kết quả. Nếu phần lớn thời gian nằm ở I/O hoặc object allocation, thay scalar loop bằng vector loop có thể không cải thiện throughput.
+The Vector API does not guarantee every operation will vectorize into a single instruction. Memory access, branching, data conversions, and reductions can affect results. If most time is spent in I/O or object allocation, replacing a scalar loop with a vector loop may not improve throughput.
 
-Javadoc Java 27 nêu rõ Vector API có thể chạy cả trên platform không có hỗ trợ SIMD chuyên biệt; khi đó không nhất thiết có lợi ích hiệu năng. Implementation hiện được tối ưu chủ yếu cho Intel x64 với AVX2 trở lên và ARM AArch64 với NEON. Kiểm tra giới hạn CPU của môi trường triển khai trước khi chọn API này.
+The Java 27 Javadoc explicitly notes that the Vector API can run even on platforms without dedicated SIMD support, where performance benefits are not guaranteed. Current implementations are optimized primarily for Intel x64 with AVX2 or higher and ARM AArch64 with NEON. Check the CPU constraints of your deployment environment before selecting this API.
 
-## 10. Phân biệt preview với incubator khi nâng cấp
+## 10. Distinguishing Preview and Incubator When Upgrading
 
-Hai cơ chế thử nghiệm có lifecycle khác nhau:
+The two experimental mechanisms have different lifecycles:
 
-| Thuộc tính | Primitive patterns — JEP 532 | Vector API — JEP 537 |
+| Attribute | Primitive patterns — JEP 532 | Vector API — JEP 537 |
 |---|---|---|
-| Loại | Preview language feature | Incubator module/API |
-| Module | Ngôn ngữ Java; không cần thêm module | `jdk.incubator.vector` |
-| Flag chính | `--enable-preview` | `--add-modules jdk.incubator.vector` |
+| Category | Preview language feature | Incubator module/API |
+| Module | Java language; no extra module needed | `jdk.incubator.vector` |
+| Primary flag | `--enable-preview` | `--add-modules jdk.incubator.vector` |
 | Compile | JDK 27 + `--release 27 --enable-preview` | JDK 27 + `--add-modules jdk.incubator.vector` |
-| Runtime | JDK 27 + `--enable-preview` | Resolve module bằng `--add-modules` |
-| Class file | Preview-dependent class file gắn với release | Dùng incubator API không tự nó biến class file thành preview class file |
-| Rủi ro | Cú pháp/ngữ nghĩa có thể thay đổi; binary preview không dùng qua release khác | API/module có thể thay đổi hoặc bị loại; cần compile/test lại theo JDK mới |
+| Runtime | JDK 27 + `--enable-preview` | Resolve module via `--add-modules` |
+| Class file | Preview-dependent class file tied to release | Using an incubator API does not by itself mark the class file as preview |
+| Risk | Syntax/semantics can change; preview binaries are non-portable across releases | API/module can change or be removed; must recompile/retest against new JDKs |
 
-Tại thời điểm 28-11-2026, primitive patterns vẫn có trong JDK 27 dưới dạng fifth preview. Tuy nhiên, thông báo ngày 11-11-2026 cho biết dự án đã ngừng phát triển, JEP sixth preview bị rút và feature sẽ bị loại khỏi JDK 28. Không dùng primitive patterns trong thư viện dùng chung hoặc sản phẩm cần nâng cấp qua Java 28.
+As of 28-11-2026, primitive patterns are still present in JDK 27 as a fifth preview. However, the 11-11-2026 announcement stated that development was halted, the sixth-preview JEP was withdrawn, and the feature will be removed from JDK 28. Do not use primitive patterns in shared libraries or products that must upgrade through Java 28.
 
-Vector API tiếp tục là incubator ở JDK 27. Việc dùng Vector API không yêu cầu `--enable-preview`; module được resolve bằng `--add-modules`. Cả preview và incubator đều không nên được coi là hợp đồng API ổn định cho dependency production dài hạn.
+The Vector API continues as an incubator in JDK 27. Using the Vector API does not require `--enable-preview`; the module is resolved via `--add-modules`. Neither preview nor incubator features should be treated as stable API contracts for long-term production dependencies.
 
-## 11. Lối viết ổn định thay cho primitive patterns
+## 11. Stable Alternatives to Primitive Patterns
 
-Nếu cần code có thể duy trì qua các JDK tiếp theo, dùng reference type patterns đã stable và kiểm tra chuyển đổi một cách tường minh:
+If you need code maintainable across future JDK releases, use stable reference type patterns and check conversions explicitly:
 
 ```java
 static String classifyStable(Object value) {
@@ -428,9 +428,9 @@ static String classifyStable(Object value) {
 }
 ```
 
-`instanceof Long number` là reference pattern stable; không cần `--enable-preview`. Nếu đầu vào có thể là `Integer`, `Short` hoặc `Byte`, xử lý từng wrapper theo hợp đồng dữ liệu hoặc chuẩn hóa tại biên nhận dữ liệu. Đừng dùng ép kiểu số không kiểm tra khi có khả năng mất thông tin.
+`instanceof Long number` is a stable reference pattern; `--enable-preview` is not required. If inputs can be `Integer`, `Short`, or `Byte`, handle each wrapper according to your data contract or normalize at the ingestion boundary. Avoid unchecked numeric casts where information loss is possible.
 
-Với phép cộng, scalar loop là fallback ổn định, không cần incubator module:
+For summation, a scalar loop is a stable fallback requiring no incubator module:
 
 ```java
 static long sumStable(long[] values) {
@@ -442,39 +442,39 @@ static long sumStable(long[] values) {
 }
 ```
 
-Nếu sản phẩm cần độ ổn định API, dùng code scalar và các language feature đã final. Chỉ chuyển sang Vector API khi tổ chức chấp nhận incubator dependency, có benchmark chứng minh lợi ích và có kế hoạch thay đổi khi module tiến triển.
+If a product requires API stability, use scalar code and finalized language features. Move to the Vector API only when the organization accepts the incubator dependency, benchmarks demonstrate real gains, and there is a plan to adapt as the module evolves.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Thay `Long` bằng `Integer` trong một phần tử đầu vào. Primitive pattern `instanceof long` có khớp theo kiểu tĩnh và testing conversion không? Viết một test riêng với biến có kiểu `Integer` để phân biệt với biến có kiểu `Object`.
-2. Thêm một `long` nằm ngoài miền `int`. Dùng `value instanceof int narrowed` để xác định có thể thu hẹp an toàn hay không.
-3. Thêm giá trị `Long.MIN_VALUE`, `Long.MAX_VALUE` và một số âm vào dữ liệu. Xác định miền tổng để tránh overflow.
-4. Tạo mảng có độ dài nhỏ hơn `SPECIES.length()`, bằng đúng `SPECIES.length()` và lớn hơn một lane. Xác nhận phần đuôi luôn được xử lý.
-5. Thay `LongVector.SPECIES_PREFERRED` bằng species cố định nếu platform hỗ trợ, rồi so sánh số lane và kết quả; không giả định shape cố định là portable.
-6. Bỏ `--enable-preview` nhưng giữ `--add-modules`, quan sát lỗi compile/run của primitive patterns.
-7. Giữ `--enable-preview` nhưng bỏ `--add-modules`, quan sát lỗi resolve Vector API.
-8. Biên dịch code stable ở mục 11 mà không bật preview và không thêm Vector module.
-9. Benchmark scalar và vector trên dữ liệu đủ lớn bằng JMH, kiểm tra kết quả và báo cáo CPU/JDK.
+1. Replace `Long` with `Integer` in one input element. Does the primitive pattern `instanceof long` match based on static type and testing conversion? Write a separate test with an `Integer`-typed variable to contrast with an `Object`-typed variable.
+2. Add a `long` outside the `int` range. Use `value instanceof int narrowed` to determine whether it can be safely narrowed.
+3. Add `Long.MIN_VALUE`, `Long.MAX_VALUE`, and a negative number to the data. Determine the sum range to avoid overflow.
+4. Create arrays shorter than `SPECIES.length()`, equal to `SPECIES.length()`, and longer by one lane. Verify the tail is always processed.
+5. Replace `LongVector.SPECIES_PREFERRED` with a fixed species if supported by your platform, then compare lane count and output; do not assume a fixed shape is portable.
+6. Remove `--enable-preview` while keeping `--add-modules`, and observe the compile/run errors from primitive patterns.
+7. Keep `--enable-preview` while removing `--add-modules`, and observe the Vector API resolution errors.
+8. Compile the stable code in Section 11 without enabling preview and without adding the Vector module.
+9. Benchmark scalar and vector sums on sufficiently large data using JMH, verify the results, and report the CPU/JDK.
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- [ ] Đã phân biệt primitive pattern với wrapper/reference pattern.
-- [ ] Đã hiểu testing conversion chỉ khớp khi phép chuyển đổi phù hợp và chính xác.
-- [ ] Đã dùng `when` guard và bảo đảm switch exhaustive, không bị dominance.
-- [ ] Đã biết JEP 532 là fifth preview trong JDK 27 và đã được thông báo rút khỏi JDK 28.
-- [ ] Đã dùng `--release 27 --enable-preview` khi biên dịch primitive patterns.
-- [ ] Đã dùng `--enable-preview` khi chạy class có preview feature bằng JDK 27.
-- [ ] Đã hiểu Vector API là incubator module, không phải preview feature.
-- [ ] Đã thêm `--add-modules jdk.incubator.vector` ở compile và runtime.
-- [ ] Đã dùng `SPECIES_PREFERRED` thay vì giả định lane count cố định.
-- [ ] Đã xử lý vector full chunks và scalar tail hoặc dùng masked load an toàn.
-- [ ] Đã so sánh kết quả vector với scalar reference.
-- [ ] Đã kiểm tra miền giá trị để tránh overflow.
-- [ ] Đã benchmark bằng harness phù hợp trên phần cứng mục tiêu.
-- [ ] Đã giữ stable fallback cho code cần chạy lâu dài.
-- [ ] Không phát hành dependency preview/incubator như một API production ổn định.
+- [ ] Distinguished primitive patterns from wrapper/reference patterns.
+- [ ] Understood that testing conversions match only when the conversion is valid and exact.
+- [ ] Used `when` guards and ensured `switch` is exhaustive without dominance errors.
+- [ ] Noted that JEP 532 is a fifth preview in JDK 27 and has been announced as withdrawn from JDK 28.
+- [ ] Used `--release 27 --enable-preview` when compiling primitive patterns.
+- [ ] Used `--enable-preview` when running preview classes on JDK 27.
+- [ ] Understood that the Vector API is an incubator module, not a preview feature.
+- [ ] Added `--add-modules jdk.incubator.vector` at compile and runtime.
+- [ ] Used `SPECIES_PREFERRED` rather than assuming a fixed lane count.
+- [ ] Handled full vector chunks and scalar tail or safe masked loads.
+- [ ] Compared vector results against a scalar reference.
+- [ ] Checked value ranges to avoid overflow.
+- [ ] Benchmarked with an appropriate harness on target hardware.
+- [ ] Maintained a stable fallback for long-lived code.
+- [ ] Avoided shipping preview/incubator dependencies as stable production APIs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [JEP 532 — Primitive Types in Patterns, `instanceof`, and `switch` (Fifth Preview)](https://openjdk.org/jeps/532)
@@ -488,4 +488,4 @@ Nếu sản phẩm cần độ ổn định API, dùng code scalar và các lang
 - [JDK 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
 - [JDK 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
 
-*Cập nhật nội dung: 28-11-2026. Primitive patterns chỉ dùng thử với JDK 27 và sẽ bị loại khỏi JDK 28 theo thông báo của dự án. Vector API vẫn là incubator module; luôn có stable scalar fallback và kiểm tra lại trạng thái API khi nâng cấp JDK.*
+*Content updated: 28-11-2026. Primitive patterns are for experimentation with JDK 27 only and will be removed from JDK 28 per project announcement. The Vector API remains an incubator module; always maintain a stable scalar fallback and re-verify API status when upgrading the JDK.*

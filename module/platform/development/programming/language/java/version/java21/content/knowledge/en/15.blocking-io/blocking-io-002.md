@@ -1,53 +1,53 @@
-# Phân biệt I/O có thể unmount với thao tác còn chiếm carrier trên JDK 21
+# Distinguishing unmountable I/O from operations that still occupy carriers on JDK 21
 
-Virtual thread giúp ứng dụng xử lý nhiều tác vụ đồng thời khi phần lớn thời gian của mỗi tác vụ là chờ I/O. Tuy nhiên, **không phải mọi thao tác blocking đều giải phóng carrier**. Trên JDK 21, nhiều thao tác socket trong `java.net` và `java.nio.channels` được tích hợp để virtual thread unmount khi chờ. Ngược lại, nhiều thao tác filesystem vẫn giữ platform thread trong lúc hệ điều hành xử lý I/O; một số thao tác khác còn giữ carrier vì virtual thread đang bị pin.
+Virtual threads help applications handle many concurrent tasks when most of each task's time is spent waiting on I/O. However, **not every blocking operation releases the carrier**. On JDK 21, many socket operations in `java.net` and `java.nio.channels` are integrated so that virtual threads unmount while waiting. Conversely, many filesystem operations still hold the platform thread while the OS handles I/O; other operations hold the carrier because the virtual thread is pinned.
 
-Ba tình huống này cần được phân biệt khi thiết kế ứng dụng:
+These three situations must be distinguished when designing applications:
 
-1. **Unmount được:** virtual thread tạm dừng và nhả carrier; scheduler có thể dùng carrier đó cho virtual thread khác.
-2. **Không unmount nhưng scheduler bù trừ:** thao tác vẫn chiếm carrier, nhưng một số thao tác được JDK nhận diện sẽ khiến scheduler tạm thời tăng số platform thread để bù phần carrier bị giữ.
-3. **Pinning:** virtual thread không thể unmount vì đang ở vùng thực thi bị pin; scheduler không tăng parallelism để bù carrier bị giữ.
+1. **Unmountable:** the virtual thread pauses and releases its carrier; the scheduler can use that carrier for another virtual thread.
+2. **Non-unmountable with scheduler compensation:** the operation still occupies the carrier, but certain operations recognized by the JDK cause the scheduler to temporarily increase the number of platform threads to compensate for the held carrier.
+3. **Pinning:** the virtual thread cannot unmount because it is in a pinned execution region; the scheduler does not increase parallelism to compensate for the held carrier.
 
-Bài viết tập trung vào hành vi của JDK 21, đồng thời đánh dấu các thay đổi ở JDK mới hơn khi chúng ảnh hưởng đến lời khuyên vận hành.
+This article focuses on JDK 21 behavior while noting changes in newer JDKs where they affect operational guidance.
 
-## 1. Carrier được giải phóng khi nào?
+## 1. When is a carrier released?
 
-Virtual thread được scheduler mount lên một platform thread gọi là carrier. Khi virtual thread đi vào một thao tác chờ mà JDK có thể tạm dừng độc lập với carrier, runtime lưu trạng thái thực thi, unmount virtual thread và trả carrier về scheduler.
+A virtual thread is mounted by the scheduler onto a platform thread called a carrier. When the virtual thread enters a waiting operation that the JDK can suspend independently of the carrier, the runtime saves its execution state, unmounts the virtual thread, and returns the carrier to the scheduler.
 
-Khi thao tác hoàn tất, virtual thread được đưa trở lại lịch chạy và mount lên một carrier khả dụng. Nó tiếp tục cùng call stack và danh tính `Thread` ban đầu; carrier được chọn có thể khác carrier trước đó.
+When the operation completes, the virtual thread is rescheduled and mounted onto an available carrier. It continues with the same call stack and original `Thread` identity; the chosen carrier may differ from the previous one.
 
 ```mermaid
 flowchart TD
-    A[Virtual thread đang chạy trên carrier] --> B{Thao tác blocking}
-    B -->|JDK hỗ trợ unmount| C[Unmount virtual thread]
-    C --> D[Carrier chạy virtual thread khác]
-    D --> E[I/O hoặc điều kiện chờ hoàn tất]
-    E --> F[Đưa virtual thread vào lịch chạy]
-    F --> G[Mount lên carrier khả dụng]
-    G --> H[Tiếp tục sau điểm chờ]
-    B -->|Không thể unmount| I[Carrier vẫn bị chiếm]
-    I --> J{Có cơ chế bù trừ?}
-    J -->|Có| K[Scheduler tạm tăng parallelism]
-    J -->|Không, do pinning| L[Không có carrier thay thế tự động]
+    A[Virtual thread running on carrier] --> B{Blocking operation}
+    B -->|JDK supports unmount| C[Unmount virtual thread]
+    C --> D[Carrier runs another virtual thread]
+    D --> E[I/O or wait condition completes]
+    E --> F[Schedule virtual thread for execution]
+    F --> G[Mount onto available carrier]
+    G --> H[Continue after waiting point]
+    B -->|Cannot unmount| I[Carrier remains occupied]
+    I --> J{Compensation mechanism exists?}
+    J -->|Yes| K[Scheduler temporarily increases parallelism]
+    J -->|No, due to pinning| L[No automatic replacement carrier]
 ```
 
-Việc một phương thức được mô tả là blocking chỉ cho biết lời gọi có thể chờ. Nó không tự chứng minh virtual thread sẽ unmount. Cần biết API và implementation cụ thể có tích hợp với cơ chế virtual thread của JDK hay không.
+Describing a method as blocking only indicates that the call may wait. It does not by itself prove that a virtual thread will unmount. You need to know whether the specific API and implementation integrate with the JDK's virtual thread mechanism.
 
-## 2. Nhóm I/O mạng thường có thể unmount
+## 2. Network I/O operations that typically unmount
 
-JDK 21 cập nhật các API mạng trong `java.net` và `java.nio.channels` để hoạt động tốt với virtual thread. Khi virtual thread thực hiện thao tác mạng blocking được hỗ trợ, chẳng hạn chờ kết nối socket hoặc chờ dữ liệu socket, runtime có thể unmount nó khỏi carrier.
+JDK 21 updated the networking APIs in `java.net` and `java.nio.channels` to work well with virtual threads. When a virtual thread performs a supported blocking network operation—such as waiting for a socket connection or socket data—the runtime can unmount it from the carrier.
 
-Các trường hợp tiêu biểu:
+Typical cases include:
 
-- `Socket.connect(...)`: chờ thiết lập kết nối TCP.
-- `Socket` input/output stream: chờ đọc hoặc ghi dữ liệu socket.
-- `ServerSocket.accept()`: chờ client kết nối đến server.
-- `DatagramSocket.receive(...)`: chờ datagram đến.
-- Các thao tác blocking tương ứng trên socket channel trong `java.nio.channels`.
+- `Socket.connect(...)`: waiting to establish a TCP connection.
+- `Socket` input/output streams: waiting to read or write socket data.
+- `ServerSocket.accept()`: waiting for a client to connect to the server.
+- `DatagramSocket.receive(...)`: waiting for an incoming datagram.
+- Corresponding blocking operations on socket channels in `java.nio.channels`.
 
-Trong lúc virtual thread chờ socket, carrier có thể thực thi request khác. Đây là lý do mô hình thread-per-request với virtual thread có thể tăng throughput cho server I/O-bound mà không cần chuyển toàn bộ code sang callback hoặc non-blocking style.
+While a virtual thread waits on a socket, the carrier can execute another request. This is why the thread-per-request model with virtual threads can increase throughput for I/O-bound servers without rewriting the entire codebase into callback or non-blocking style.
 
-### Ví dụ đọc socket bằng blocking API
+### Example of reading a socket using a blocking API
 
 ```java
 import java.io.BufferedReader;
@@ -71,7 +71,7 @@ static String readFirstLine(String host, int port) throws IOException {
 }
 ```
 
-Có thể gọi phương thức này từ virtual thread:
+This method can be called from a virtual thread:
 
 ```java
 Thread request = Thread.ofVirtual().start(() -> {
@@ -86,23 +86,23 @@ Thread request = Thread.ofVirtual().start(() -> {
 request.join();
 ```
 
-Khi `connect` hoặc `readLine` phải chờ mạng, virtual thread có thể unmount; carrier được giải phóng trong thời gian chờ. `setSoTimeout` giới hạn thời gian chờ đọc socket, còn timeout truyền vào `connect` giới hạn thời gian thiết lập kết nối. Timeout giúp task không chờ vô hạn; nó không thay đổi bản chất unmount của thao tác.
+When `connect` or `readLine` must wait on the network, the virtual thread can unmount; the carrier is released during the wait. `setSoTimeout` limits how long a socket read waits, while the timeout passed to `connect` limits connection establishment time. Timeouts keep a task from waiting forever; they do not change the unmounting nature of the operation.
 
-Trong Java 21, các phương thức blocking trên `Socket`, `ServerSocket` và `DatagramSocket` được quy định có thể interrupt khi được gọi từ virtual thread. Interrupt virtual thread đang chờ socket sẽ đánh thức thread và đóng socket tương ứng. Vì vậy, cần xử lý `IOException` và quản lý vòng đời socket đúng cách khi dùng interrupt để hủy request.
+In Java 21, blocking methods on `Socket`, `ServerSocket`, and `DatagramSocket` are specified to be interruptible when called from a virtual thread. Interrupting a virtual thread waiting on a socket wakes the thread and closes the corresponding socket. Therefore, handle `IOException` and manage socket lifecycles properly when using interrupts to cancel requests.
 
-## 3. I/O filesystem: có thể vẫn chiếm carrier trên JDK 21
+## 3. Filesystem I/O: may still occupy the carrier on JDK 21
 
-Nhiều thao tác filesystem không có cơ chế chờ readiness giống socket. Tùy hệ điều hành và filesystem provider, lời gọi đọc/ghi file có thể chặn platform thread cho đến khi thao tác hệ thống hoàn tất. Trong trường hợp này, virtual thread **không unmount** khỏi carrier trong lúc file I/O đang chặn.
+Many filesystem operations lack a readiness-waiting mechanism like sockets. Depending on the OS and filesystem provider, file read/write calls may block the platform thread until the system operation finishes. In this case, the virtual thread **does not unmount** from the carrier while file I/O is blocking.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Đọc hoặc ghi file bằng `FileInputStream` và `FileOutputStream`.
-- Đọc hoặc ghi file qua `Files.newInputStream`, `Files.newOutputStream` hoặc `Files.readString`.
-- Các thao tác đồng bộ trên `FileChannel` và những thao tác filesystem khác phụ thuộc hệ điều hành.
+- Reading or writing files using `FileInputStream` and `FileOutputStream`.
+- Reading or writing files via `Files.newInputStream`, `Files.newOutputStream`, or `Files.readString`.
+- Synchronous operations on `FileChannel` and other OS-dependent filesystem operations.
 
-Điều này không có nghĩa mọi lời gọi file đều luôn chặn lâu. Cache của hệ điều hành, loại thiết bị, filesystem, kích thước dữ liệu và trạng thái I/O đều ảnh hưởng thời gian thực tế. Điểm quan trọng là không được mặc định một file API blocking sẽ unmount virtual thread như socket API.
+This does not mean every file call always blocks for a long time. OS caching, device type, filesystem, data size, and I/O state all affect actual latency. The key point is never to assume a blocking file API will unmount a virtual thread the way a socket API does.
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.IOException;
@@ -114,41 +114,41 @@ static String readConfig(Path path) throws IOException {
 }
 ```
 
-Nếu gọi `readConfig` từ virtual thread, thao tác file vẫn có thể giữ carrier trong thời gian hệ điều hành thực hiện I/O. JDK 21 có cơ chế bù trừ cho một số thao tác blocking không thể unmount: scheduler tạm thời tăng parallelism để có thêm platform thread phục vụ virtual thread khác. Vì vậy, trường hợp file I/O này khác với pinning.
+If `readConfig` is called from a virtual thread, the file operation may still hold the carrier while the OS performs I/O. JDK 21 includes a compensation mechanism for certain blocking operations that cannot unmount: the scheduler temporarily increases parallelism to provide additional platform threads for other virtual threads. Thus, this file I/O case differs from pinning.
 
-### Cơ chế bù trừ trên JDK 21
+### Compensation mechanism on JDK 21
 
-JEP 444 mô tả rằng một số thao tác blocking do giới hạn hệ điều hành (ví dụ nhiều thao tác filesystem) hoặc giới hạn của JDK không thể unmount virtual thread. JDK bù trừ việc platform thread bị chiếm bằng cách tạm thời mở rộng parallelism của scheduler. Số platform thread trong `ForkJoinPool` của scheduler vì vậy có thể vượt số processor khả dụng. Ngoài I/O, JEP cũng nêu `Object.wait()` là một ví dụ về thao tác blocking do giới hạn của JDK; đây là trường hợp đồng bộ hóa riêng, không phải filesystem I/O.
+JEP 444 describes that certain blocking operations due to OS limitations (such as many filesystem operations) or JDK limitations cannot unmount virtual threads. The JDK compensates for the occupied platform thread by temporarily expanding the scheduler's parallelism. The number of platform threads in the scheduler's `ForkJoinPool` can therefore exceed the number of available processors. Besides I/O, the JEP also cites `Object.wait()` as an example of a blocking operation due to JDK limitations; this is a synchronization-specific case, not filesystem I/O.
 
-Giới hạn tối đa số platform thread scheduler có thể sử dụng được cấu hình qua system property:
+The maximum number of platform threads the scheduler can use is configured via the system property:
 
 ```text
 -Djdk.virtualThreadScheduler.maxPoolSize=<maximum>
 ```
 
-Đây là giới hạn kỹ thuật của scheduler, không phải cách biến file I/O thành thao tác unmount được. Không nên tăng giá trị này như biện pháp mặc định: nhiều carrier hơn cũng tiêu thụ thêm tài nguyên hệ điều hành. Trước hết hãy đo mức độ file I/O, thời gian chờ và tác động lên throughput.
+This is a technical limit of the scheduler, not a way to make file I/O unmountable. Do not raise this value by default: more carriers also consume more OS resources. First measure the extent of file I/O, wait times, and impact on throughput.
 
-## 4. Phân biệt carrier bị giữ do I/O với pinning
+## 4. Distinguishing carrier retention due to I/O from pinning
 
-Hai tình huống đều có thể khiến carrier không phục vụ virtual thread khác trong một khoảng thời gian, nhưng cơ chế và cách xử lý khác nhau.
+Both situations can prevent a carrier from serving other virtual threads for a period, but their mechanisms and mitigations differ.
 
-| Tình huống trên JDK 21 | Virtual thread unmount? | Scheduler tự bù bằng cách tăng parallelism? | Ví dụ |
+| Scenario on JDK 21 | Does the virtual thread unmount? | Does the scheduler compensate by increasing parallelism? | Examples |
 |---|---|---|---|
-| Blocking socket I/O được hỗ trợ | Có | Không cần | `Socket.read`, `ServerSocket.accept` |
-| Một số blocking operation không thể unmount do giới hạn OS/JDK | Không | Có, tạm thời | Nhiều filesystem operations |
-| Blocking khi virtual thread bị pin | Không | Không | I/O trong `synchronized`, blocking trong native/foreign call |
-| Tính toán CPU-bound | Không có thao tác chờ để unmount | Không | Vòng lặp tính toán dài |
+| Supported blocking socket I/O | Yes | Not needed | `Socket.read`, `ServerSocket.accept` |
+| Certain blocking operations unable to unmount due to OS/JDK limits | No | Yes, temporarily | Many filesystem operations |
+| Blocking while the virtual thread is pinned | No | No | I/O inside `synchronized`, blocking inside native/foreign calls |
+| CPU-bound computation | No waiting operation to unmount on | No | Long computation loops |
 
-**Carrier capture do thao tác blocking không unmount** là giới hạn của chính thao tác. JDK 21 nhận diện một số trường hợp và có cơ chế bù trừ.
+**Carrier capture due to non-unmountable blocking operations** is a limitation of the operation itself. JDK 21 recognizes several such cases and provides compensation.
 
-**Pinning** là trạng thái virtual thread không thể unmount vì đang ở vùng thực thi cần giữ nguyên carrier. Trong Java 21, hai nguyên nhân chính là:
+**Pinning** is a state where a virtual thread cannot unmount because it is in an execution region that requires keeping the same carrier. In Java 21, the two main causes are:
 
-1. Virtual thread đang thực thi bên trong `synchronized` block hoặc `synchronized` method.
-2. Virtual thread đang thực thi native method hoặc foreign function.
+1. The virtual thread is executing inside a `synchronized` block or `synchronized` method.
+2. The virtual thread is executing a native method or foreign function.
 
-Nếu một thao tác I/O blocking xảy ra trong lúc pinning, carrier bị giữ cho đến khi thao tác hoàn tất. Scheduler không bù cho pinning bằng cách tăng parallelism. Pinning ngắn hoặc không có thao tác chờ không nhất thiết gây vấn đề; pinning kéo dài và lặp lại thường xuyên mới làm giảm khả năng mở rộng đáng kể.
+If blocking I/O occurs while pinned, the carrier is held until the operation finishes. The scheduler does not compensate for pinning by increasing parallelism. Brief pinning or pinning without waiting operations does not necessarily cause problems; frequent, long-duration pinning significantly reduces scalability.
 
-Ví dụ pinning trong Java 21:
+Example of pinning in Java 21:
 
 ```java
 Object lock = new Object();
@@ -156,7 +156,7 @@ Object lock = new Object();
 Thread virtual = Thread.ofVirtual().start(() -> {
     synchronized (lock) {
         try {
-            // Trong Java 21, carrier bị giữ khi virtual thread ngủ tại đây.
+            // In Java 21, the carrier is held while the virtual thread sleeps here.
             Thread.sleep(1_000);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -167,55 +167,55 @@ Thread virtual = Thread.ofVirtual().start(() -> {
 virtual.join();
 ```
 
-`Thread.sleep` thông thường cho phép unmount. Nhưng trong Java 21, virtual thread đang giữ monitor nên bị pin; carrier không được giải phóng trong thời gian ngủ.
+`Thread.sleep` normally allows unmounting. However, in Java 21, the virtual thread holds a monitor and is therefore pinned; the carrier is not released during the sleep.
 
-## 5. Lưu ý riêng với java.io trong Java 21
+## 5. Specific notes on java.io in Java 21
 
-JDK 21 điều chỉnh một số lớp `java.io` để tránh pinning do chính các monitor nội bộ của lớp. Khi được dùng trực tiếp, `BufferedInputStream`, `BufferedOutputStream`, `BufferedReader`, `BufferedWriter`, `PrintStream` và `PrintWriter` sử dụng explicit lock thay vì monitor intrinsic.
+JDK 21 modified several `java.io` classes to avoid pinning caused by their internal monitors. When used directly, `BufferedInputStream`, `BufferedOutputStream`, `BufferedReader`, `BufferedWriter`, `PrintStream`, and `PrintWriter` use explicit locks instead of intrinsic monitors.
 
-Thay đổi này giúp tránh một nguồn pinning không cần thiết khi virtual thread dùng các wrapper stream. Tuy nhiên, nó **không đảm bảo thao tác file bên dưới có thể unmount**. Ví dụ, `BufferedReader` đọc từ socket có thể hưởng lợi từ cơ chế socket I/O hỗ trợ virtual thread; `BufferedReader` đọc từ file vẫn có thể gọi filesystem operation khiến carrier bị chiếm.
+This change eliminates a source of unnecessary pinning when virtual threads use wrapper streams. However, it **does not guarantee that the underlying file operation can unmount**. For instance, a `BufferedReader` reading from a socket can benefit from virtual-thread-friendly socket I/O; a `BufferedReader` reading from a file can still invoke filesystem operations that occupy the carrier.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- Lớp wrapper có dùng monitor khiến virtual thread bị pin hay không.
-- I/O thực tế bên dưới có được JDK hỗ trợ unmount hay vẫn chặn platform thread.
+- Whether the wrapper class uses a monitor that pins the virtual thread.
+- Whether the actual underlying I/O supports unmounting in the JDK or still blocks a platform thread.
 
-Không nên kết luận chỉ từ kiểu stream ở ngoài cùng. Cần xét nguồn dữ liệu và implementation của thao tác I/O cuối cùng.
+Do not draw conclusions solely from the outermost stream type. Consider the data source and the implementation of the final I/O operation.
 
-## 6. I/O qua thư viện và JDBC
+## 6. I/O through libraries and JDBC
 
-Một thư viện có API đồng bộ không tự động bảo đảm mọi thao tác bên trong đều unmount. Nếu thư viện dùng socket API tương thích với virtual thread, thao tác chờ mạng có thể unmount. Nhưng nếu nó gọi native code, thực hiện filesystem I/O, giữ monitor trong khi blocking hoặc dùng một cơ chế riêng không tích hợp với scheduler, carrier có thể vẫn bị chiếm.
+A library with a synchronous API does not automatically guarantee that every internal operation unmounts. If the library uses socket APIs compatible with virtual threads, network waits can unmount. However, if it calls native code, performs filesystem I/O, holds a monitor while blocking, or uses a custom mechanism not integrated with the scheduler, the carrier may still be held.
 
-Với JDBC, kết quả phụ thuộc driver và đường đi thực tế của lệnh. Một truy vấn thường chờ phản hồi qua socket có thể tận dụng socket I/O hỗ trợ virtual thread. Tuy nhiên, không nên mặc định toàn bộ thời gian `executeQuery()` đều unmount: driver có thể thực hiện xử lý CPU, file I/O, native call hoặc giữ lock trong quá trình đó.
+With JDBC, the outcome depends on the driver and the actual execution path of the command. A query waiting for a response over a socket can leverage virtual-thread-friendly socket I/O. However, do not assume the entire duration of `executeQuery()` unmounts: the driver may perform CPU processing, file I/O, native calls, or hold locks during that time.
 
-Khi kiểm tra thư viện:
+When evaluating a library:
 
-1. Xác định các API blocking mà thư viện gọi ở bên trong.
-2. Kiểm tra phiên bản driver và ghi chú tương thích virtual thread của nhà cung cấp.
-3. Dùng workload thực tế để đo throughput, latency và mức sử dụng carrier.
-4. Kiểm tra pinning và thread dump khi có dấu hiệu carrier bị giữ lâu.
+1. Identify the blocking APIs the library calls internally.
+2. Check the driver version and the vendor's virtual thread compatibility notes.
+3. Use realistic workloads to measure throughput, latency, and carrier utilization.
+4. Inspect pinning and thread dumps if there are signs of carriers being held for long periods.
 
-Đừng tạo một pool platform thread chỉ để che mọi thao tác blocking mà chưa xác định nguyên nhân. Nếu một thư viện cần giới hạn số tác vụ đồng thời, hãy dùng semaphore hoặc giới hạn tài nguyên chuyên biệt. Với database, connection pool vốn đã giới hạn số kết nối đồng thời; tránh thêm một tầng giới hạn trùng lặp nếu không có lý do rõ ràng.
+Do not create a platform thread pool just to wrap every blocking operation without identifying the cause. If a library requires bounding concurrent tasks, use a semaphore or a dedicated resource limit. For databases, a connection pool already limits concurrent connections; avoid adding a duplicate limiting layer without a clear reason.
 
-## 7. CPU-bound không phải blocking I/O
+## 7. CPU-bound work is not blocking I/O
 
-Một virtual thread đang chạy vòng lặp tính toán không chờ I/O và cũng không tự unmount chỉ vì đã dùng CPU một thời gian. Scheduler virtual thread của JDK 21 không time-slice cưỡng bức các virtual thread đang chạy. Vì vậy, một tác vụ CPU-bound dài có thể tiếp tục chiếm carrier cho đến khi kết thúc hoặc tự đi vào một điểm chờ phù hợp.
+A virtual thread running a computation loop is not waiting on I/O and will not unmount simply because it has used the CPU for a while. The JDK 21 virtual thread scheduler does not preemptively time-slice running virtual threads. Hence, a long CPU-bound task can continue occupying a carrier until it finishes or reaches an appropriate waiting point.
 
-Virtual thread hướng đến khả năng mở rộng khi có nhiều task đồng thời thường xuyên chờ I/O. Nó không làm phép tính chạy nhanh hơn và không thay thế việc quản lý số tác vụ CPU-bound theo số lõi khả dụng.
+Virtual threads target scalability when many concurrent tasks frequently wait on I/O. They do not make computations run faster and do not replace sizing CPU-bound concurrency to the number of available cores.
 
-## 8. Timeout, cancellation và giới hạn tài nguyên
+## 8. Timeouts, cancellation, and resource limits
 
-Unmount giải phóng carrier, nhưng virtual thread đang chờ vẫn tồn tại và có thể giữ socket, buffer, request context hoặc một connection database. Do đó, một ứng dụng có thể tạo rất nhiều virtual thread nhưng vẫn cạn tài nguyên bên ngoài nếu không giới hạn số request đồng thời.
+Unmounting releases the carrier, but the waiting virtual thread still exists and may hold sockets, buffers, request contexts, or a database connection. Consequently, an application can spawn vast numbers of virtual threads and still exhaust external resources if concurrent requests are not bounded.
 
-Nên kết hợp:
+Combine the following:
 
-- **Timeout:** giới hạn thời gian connect, read và tổng thời gian xử lý request.
-- **Cancellation:** interrupt virtual thread hoặc đóng tài nguyên phù hợp để hủy I/O đang chờ.
-- **Semaphore:** giới hạn số tác vụ đồng thời truy cập một dịch vụ có quota.
-- **Connection pool:** giới hạn số kết nối database hoặc dịch vụ có chi phí cao.
-- **Backpressure:** tránh nhận nhiều công việc hơn khả năng xử lý của hệ thống.
+- **Timeouts:** limit connection time, read time, and total request processing time.
+- **Cancellation:** interrupt the virtual thread or close appropriate resources to cancel pending I/O.
+- **Semaphore:** limit concurrent tasks accessing a service with a quota.
+- **Connection pool:** limit database connections or expensive service connections.
+- **Backpressure:** avoid accepting more work than the system can process.
 
-Ví dụ dùng semaphore để giới hạn số request đến một dịch vụ:
+Example using a semaphore to limit concurrent requests to a service:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -234,74 +234,74 @@ final class RemoteService {
 }
 ```
 
-Virtual thread chờ `acquire()` có thể unmount. Chỉ tối đa 20 task đi vào phần gọi dịch vụ cùng lúc; các task còn lại chờ permit mà không cần giữ một platform thread riêng. Cần bảo đảm `release()` nằm trong `finally` để không làm mất permit khi có exception.
+A virtual thread waiting on `acquire()` can unmount. At most 20 tasks enter the service call section concurrently; remaining tasks wait for a permit without holding a dedicated platform thread. Ensure `release()` is in a `finally` block so permits are not leaked when an exception occurs.
 
-## 9. Chẩn đoán trên JDK 21
+## 9. Diagnostics on JDK 21
 
-Không nên chỉ nhìn số lượng virtual thread để kết luận ứng dụng đang tận dụng I/O tốt. Hãy quan sát cả virtual thread, carrier và loại thao tác đang chặn.
+Do not look solely at the number of virtual threads to conclude that an application is utilizing I/O effectively. Observe virtual threads, carriers, and the types of blocking operations together.
 
 ### Java Flight Recorder
 
-JFR cung cấp các event liên quan đến virtual thread:
+JFR provides events related to virtual threads:
 
-- `jdk.VirtualThreadStart` và `jdk.VirtualThreadEnd`: vòng đời bắt đầu/kết thúc của virtual thread.
-- `jdk.VirtualThreadPinned`: virtual thread bị pin trong lúc blocking đủ lâu theo ngưỡng event; trên cấu hình mặc định JDK 21, ngưỡng là 20 ms.
-- `jdk.VirtualThreadSubmitFailed`: lỗi khi submit hoặc unpark virtual thread, có thể liên quan đến tài nguyên.
+- `jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd`: start/end lifecycle of virtual threads.
+- `jdk.VirtualThreadPinned`: a virtual thread was pinned while blocking long enough to exceed the event threshold; in the default JDK 21 configuration, the threshold is 20 ms.
+- `jdk.VirtualThreadSubmitFailed`: failure when submitting or unparking a virtual thread, potentially resource-related.
 
-`jdk.VirtualThreadPinned` tập trung vào pinning. Nó không phải bộ đếm tổng quát cho mọi filesystem operation làm carrier bị chiếm. Vì vậy, không có event pinning không đồng nghĩa mọi I/O đều đã unmount.
+`jdk.VirtualThreadPinned` focuses on pinning. It is not a general counter for every filesystem operation that occupies a carrier. Thus, the absence of pinning events does not mean all I/O unmounted.
 
-### Theo dõi thread dump và stack trace
+### Monitoring thread dumps and stack traces
 
-Có thể dùng `jcmd` để lấy thread dump khi ứng dụng đang chạy:
+You can use `jcmd` to capture a thread dump while the application is running:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=text threads.txt
 ```
 
-Quan sát các carrier đang thực thi virtual thread và stack trace của chúng. Nếu nhiều carrier cùng dừng trong file operation hoặc native call, hãy xác định API và thư viện tương ứng.
+Inspect carriers currently executing virtual threads and their stack traces. If many carriers are stopped inside file operations or native calls, identify the corresponding APIs and libraries.
 
-Trong Java 21, tùy chọn sau có thể in stack trace khi virtual thread block trong trạng thái pinned:
+In Java 21, the following option prints stack traces when a virtual thread blocks while pinned:
 
 ```bash
 -Djdk.tracePinnedThreads=full
 ```
 
-Tùy chọn này giúp tìm pinning, không phải công cụ tổng quát để phát hiện mọi blocking I/O không unmount. JFR và thread dump cần được đọc cùng nhau để phân biệt pinning với carrier capture do filesystem hoặc giới hạn khác.
+This option helps locate pinning, not as a general tool to detect all non-unmounting blocking I/O. JFR and thread dumps should be read together to distinguish pinning from carrier capture caused by filesystem or other limitations.
 
-## 10. Những thay đổi ở JDK mới hơn cần biết
+## 10. Changes in newer JDKs to be aware of
 
-Nội dung chính của bài áp dụng cho Java 21. Một số hành vi đã thay đổi trong các JDK mới hơn:
+The main content of this article applies to Java 21. Several behaviors have changed in newer JDKs:
 
-- **JDK 24 / JEP 491:** virtual thread có thể unmount khi blocking trong `synchronized` block hoặc method; monitor pinning kiểu Java 21 được loại bỏ. Native method và foreign function vẫn có thể gây pinning.
-- **Filesystem I/O:** khả năng unmount và cơ chế bù trừ phụ thuộc phiên bản JDK, hệ điều hành và loại operation. Không suy rộng mô tả JDK 21 cho mọi JDK mới hơn; kiểm tra tài liệu và đo trên đúng runtime triển khai.
-- **Chẩn đoán:** các tùy chọn và event JFR có thể thay đổi qua phiên bản. Dùng tài liệu của JDK đang chạy khi cấu hình production diagnostics.
+- **JDK 24 / JEP 491:** virtual threads can unmount when blocking inside a `synchronized` block or method; Java 21-style monitor pinning is eliminated. Native methods and foreign functions can still cause pinning.
+- **Filesystem I/O:** unmounting capabilities and compensation mechanisms depend on the JDK version, OS, and operation type. Do not extrapolate JDK 21 descriptions to all newer JDKs; check documentation and measure on the actual deployment runtime.
+- **Diagnostics:** options and JFR events may change across versions. Consult the documentation of the running JDK when configuring production diagnostics.
 
-Nếu ứng dụng biên dịch với `--release 21` nhưng chạy trên JDK mới hơn, hành vi runtime phụ thuộc JDK thực tế, không phụ thuộc riêng mức source/target. Khi điều tra carrier, luôn ghi nhận cả phiên bản runtime.
+If an application is compiled with `--release 21` but runs on a newer JDK, runtime behavior depends on the actual JDK, not solely the source/target level. When investigating carriers, always record the runtime version.
 
-## 11. Quy trình đánh giá một thao tác blocking
+## 11. Process for evaluating a blocking operation
 
-Khi gặp một API I/O trong virtual thread, có thể lần lượt trả lời các câu hỏi sau:
+When encountering an I/O API in a virtual thread, you can answer the following questions in order:
 
-1. API đó thuộc nhóm socket/network hay filesystem/native?
-2. JDK 21 có hỗ trợ unmount cho thao tác blocking cụ thể này không?
-3. Nếu không unmount, JDK có cơ chế bù trừ carrier cho operation đó không?
-4. Virtual thread có đang giữ monitor hoặc ở trong native/foreign call khiến nó bị pin không?
-5. Có timeout, cancellation và giới hạn số request phù hợp không?
-6. JFR, thread dump và benchmark có xác nhận carrier đang bị giữ lâu hoặc throughput bị ảnh hưởng không?
+1. Does the API belong to the socket/network group or the filesystem/native group?
+2. Does JDK 21 support unmounting for this specific blocking operation?
+3. If it does not unmount, does the JDK have a carrier compensation mechanism for that operation?
+4. Is the virtual thread holding a monitor or inside a native/foreign call that pins it?
+5. Are appropriate timeouts, cancellation, and request concurrency limits in place?
+6. Do JFR, thread dumps, and benchmarks confirm whether carriers are held for long periods or throughput is impacted?
 
-Không nên thay một API blocking bằng asynchronous API chỉ vì thấy từ “blocking”. Với socket I/O được JDK hỗ trợ, blocking style trong virtual thread thường đơn giản và có khả năng mở rộng tốt. Chỉ thay đổi kiến trúc khi số liệu đo hoặc yêu cầu tài nguyên cho thấy cần thiết.
+Do not replace a blocking API with an asynchronous API solely because you see the word "blocking". For JDK-supported socket I/O, blocking style in virtual threads is typically simple and scales well. Only change architecture when measurements or resource constraints show it is necessary.
 
-## 12. Tổng kết
+## 12. Summary
 
-Trên JDK 21, blocking socket I/O trong các API mạng được hỗ trợ thường cho phép virtual thread unmount và trả carrier về scheduler. Nhiều filesystem operation không unmount, nên carrier vẫn bị chiếm; JDK có thể tạm tăng parallelism để bù một số trường hợp này. Nếu virtual thread bị pin do `synchronized` hoặc native/foreign call, carrier cũng bị giữ và scheduler không bù bằng cách mở rộng parallelism.
+On JDK 21, blocking socket I/O in supported networking APIs generally allows virtual threads to unmount and return carriers to the scheduler. Many filesystem operations do not unmount, so carriers remain occupied; the JDK may temporarily increase parallelism to compensate for some of these cases. If a virtual thread is pinned due to `synchronized` or native/foreign calls, the carrier is also held and the scheduler does not compensate by expanding parallelism.
 
-Vì vậy, khi đánh giá một ứng dụng virtual thread, hãy phân biệt thao tác unmount được, thao tác không unmount có bù trừ và pinning. Kết hợp timeout, cancellation, giới hạn tài nguyên, JFR và thread dump để xác định đúng nguyên nhân. Luôn đối chiếu phiên bản runtime thực tế, vì hành vi pinning và một số cơ chế I/O đã thay đổi sau Java 21.
+Therefore, when evaluating a virtual-thread application, distinguish between unmountable operations, non-unmountable operations with compensation, and pinning. Combine timeouts, cancellation, resource limits, JFR, and thread dumps to identify root causes accurately. Always check against the actual runtime version, as pinning behavior and certain I/O mechanisms have changed after Java 21.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — scheduler, mount/unmount, blocking operations, filesystem limitations, compensation và pinning trong Java 21.
-- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — hướng dẫn sử dụng virtual thread, network I/O, pinning và chẩn đoán.
-- [Java SE 21 API — Socket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html), [ServerSocket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/ServerSocket.html) và [DatagramSocket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramSocket.html) — API socket blocking và interrupt behavior.
-- [JDK-8295817: Virtual Threads](https://bugs.java.com/bugdatabase/view_bug?bug_id=8295817) — chi tiết triển khai về các thao tác blocking không unmount, filesystem operations, scheduler compensation và networking APIs.
-- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi monitor pinning từ JDK 24.
-- [JDK Flight Recorder Runtime Events](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — event chẩn đoán runtime và virtual thread trên JDK 21.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — scheduler, mount/unmount, blocking operations, filesystem limitations, compensation, and pinning in Java 21.
+- [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — guide to using virtual threads, network I/O, pinning, and diagnostics.
+- [Java SE 21 API — Socket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html), [ServerSocket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/ServerSocket.html) and [DatagramSocket](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/DatagramSocket.html) — blocking socket APIs and interrupt behavior.
+- [JDK-8295817: Virtual Threads](https://bugs.java.com/bugdatabase/view_bug?bug_id=8295817) — implementation details on non-unmounting blocking operations, filesystem operations, scheduler compensation, and networking APIs.
+- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — monitor pinning changes starting in JDK 24.
+- [JDK Flight Recorder Runtime Events](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — runtime and virtual thread diagnostic events on JDK 21.

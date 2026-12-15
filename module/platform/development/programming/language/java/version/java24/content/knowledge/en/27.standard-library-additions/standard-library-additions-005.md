@@ -1,105 +1,105 @@
-# Đối chiếu API bổ sung, API deprecated và API bị xóa bằng Javadoc 24
+# Comparing Added, Deprecated, and Removed APIs Using Javadoc 24
 
-## 1. Vì sao phải kiểm tra ba trạng thái API riêng biệt?
+## 1. Why Must Three Distinct API States Be Checked Separately?
 
-Mỗi bản Java có thể **bổ sung API**, **đánh dấu API không còn nên dùng** (*deprecated*) và **loại bỏ API** (*removed*). Ba trạng thái này dẫn đến những hành động khác nhau: dùng API mới khi runtime đủ mới, lên kế hoạch chuyển khỏi API deprecated, hoặc sửa code ngay khi API bị xóa và không còn biên dịch/liên kết được.
+Each Java release can **add APIs**, **mark APIs as no longer recommended** (*deprecated*), and **eliminate APIs** (*removed*). These three states lead to different actions: adopt new APIs when the runtime is new enough, plan migrations off deprecated APIs, or fix code immediately when an API is removed and can no longer compile or link.
 
-Trong module `JAVA_VERSION_JAVA24`, người học cần đánh giá các khả năng có ích trên JDK mới (Stream Gatherers, Class-File API, virtual threads, AOT, mật mã hậu lượng tử), đồng thời phân biệt tính năng **chính thức, preview, incubator và phụ thuộc bản JDK**. Bài thuộc chương **Bổ sung thư viện chuẩn**, có đề bài trực tiếp: **“Đối chiếu API bổ sung, API deprecated và API bị xóa bằng Javadoc 24”**.
+In the `JAVA_VERSION_JAVA24` module, learners need to evaluate useful capabilities on newer JDKs (Stream Gatherers, Class-File API, virtual threads, AOT, post-quantum cryptography) while distinguishing **final, preview, incubator, and JDK-version-dependent** features. This lesson belongs to the **Standard Library Additions** chapter, directly addressing the topic: **"Comparing Added, Deprecated, and Removed APIs Using Javadoc 24"**.
 
-**Điểm quan trọng nhất:** **New API**, **Deprecated API** và **Removed API** không phải ba tab thay thế nhau của một bảng tổng quát. Chúng có ý nghĩa và phạm vi khác nhau:
+**Most important point:** **New API**, **Deprecated API**, and **Removed API** are not three interchangeable tabs of a single master table. They have distinct meanings and scopes:
 
-- **New API**: một phần tử xuất hiện trong API specification từ một phiên bản nhất định, có thể **final hoặc preview**.
-- **Deprecated API**: phần tử **vẫn có trong bản tài liệu đó** nhưng nhà phát triển được khuyến nghị tránh sử dụng; có thể `forRemoval=true`.
-- **Removed API**: phần tử **không còn nằm trong API của phiên bản đang xét**. Vì vậy nó thường **không xuất hiện trong Javadoc hiện tại dưới dạng một mục để tra trực tiếp**; cần dùng *Migration Guide*, release notes và đối chiếu với tài liệu phiên bản cũ.
+- **New API**: an element appearing in the API specification starting from a given release; it can be **final or preview**.
+- **Deprecated API**: an element **still present in that version's documentation** that developers are advised to avoid; it may carry `forRemoval=true`.
+- **Removed API**: an element **no longer in the API of the version under review**. Consequently, it typically **does not appear in the current Javadoc as an entry you can look up directly**; you must use the *Migration Guide*, release notes, and comparisons against earlier documentation.
 
-Cần kiểm tra thêm **“API còn tồn tại nhưng hành vi đã thay đổi”**, bởi đó là nhóm thứ tư đặc biệt dễ gây lỗi khi nâng cấp. Ví dụ Java 24 **vô hiệu hóa vĩnh viễn Security Manager (JEP 486)** nhưng các phương thức `System.setSecurityManager` và `getSecurityManager` vẫn được tài liệu hóa ở Java 24; chúng **không đồng nghĩa API đã bị xóa**.
+You should also check **"APIs that still exist but whose behavior changed"**, as that fourth group is especially prone to causing upgrade bugs. For example, Java 24 **permanently disables the Security Manager (JEP 486)**, yet `System.setSecurityManager` and `getSecurityManager` remain documented in Java 24; they are **not equivalent to removed APIs**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Điều hướng **Javadoc 24** để lọc các phần tử được thêm vào hoặc deprecate **đúng trong JDK 24**.
-2. Tìm **preview API**, đọc `Since`, `@Deprecated(since, forRemoval)`, module/package và chữ ký phương thức.
-3. Xác định **API thực sự bị xóa trong Java SE 24** bằng *Migration Guide Removed APIs*.
-4. Phân biệt **Java SE API**, **JDK-specific API**, thay đổi provider/VM và **công cụ CLI**.
-5. Biên dịch một ví dụ dùng các API final mới của Java 24; nhận ra lỗi khi ép xuống `--release 23`.
-6. Dùng `jdeprscan`, `jdeps`, compiler và integration tests để kiểm tra ứng dụng/third-party dependencies.
-7. Đọc lại **Javadoc 25–27** để biết cách ứng dụng kiến thức Java 24 mà không phụ thuộc preview hoặc cơ chế đã lỗi thời.
+1. Navigate **Javadoc 24** to filter elements added or deprecated **specifically in JDK 24**.
+2. Locate **preview APIs**, and read `Since`, `@Deprecated(since, forRemoval)`, module/package, and method signatures.
+3. Identify **APIs actually removed in Java SE 24** via *Migration Guide Removed APIs*.
+4. Distinguish **Java SE APIs**, **JDK-specific APIs**, provider/VM changes, and **CLI tools**.
+5. Compile an example using Java 24's new final APIs; observe the error when forcing down to `--release 23`.
+6. Use `jdeprscan`, `jdeps`, the compiler, and integration tests to audit an application and its third-party dependencies.
+7. Cross-reference **Javadoc 25–27** to apply Java 24 knowledge without depending on outdated preview signatures or obsolete mechanisms.
 
-## 2. Bộ nguồn chuẩn và cách mở đúng trang
+## 2. Official Sources and Opening the Right Pages
 
-Javadoc 24 chính thức tại:
+Official Javadoc 24 is located at:
 
 **https://docs.oracle.com/en/java/javase/24/docs/api/**
 
-Đây là **Java SE 24 & JDK 24 API Specification**, gồm hai phạm vi: API nền tảng Java SE (chẳng hạn các module bắt đầu bằng `java.`) và API **riêng của JDK** (các module bắt đầu bằng `jdk.`). Không phải mọi API có thể tìm thấy trong cùng một bản JDK đều là một API thuộc chuẩn Java SE.
+This is the **Java SE 24 & JDK 24 API Specification**, spanning two scopes: Java SE platform APIs (e.g., modules starting with `java.`) and **JDK-specific** APIs (modules starting with `jdk.`). Not every API discoverable inside a JDK distribution is part of the Java SE standard.
 
-| Nhu cầu | Trang phải mở | Cách sử dụng |
+| Need | Page to Open | How to Use |
 | --- | --- | --- |
-| Xem API mới | [New API](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) | Chọn/lọc **24** ở ô “Show API added in”; đọc cột **Added in**. |
-| Xem API deprecated | [Deprecated API](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html) | Chọn/lọc **24** ở “Show API deprecated in”; kiểm tra **forRemoval** trong chi tiết phần tử. |
-| Xem API preview | [Preview API](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) | Gắn preview với **JEP** tương ứng; không nhầm với final. |
-| Hiểu cách Javadoc phân loại | [API Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html) | Giải thích new/deprecated/preview/restricted và điều hướng. |
-| Xem **API bị xóa** | [JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) | Mục **“APIs Removed in Java SE 24”** liệt kê những thành phần không còn. |
-| Xem công cụ, tùy chọn, tính năng bị bỏ | [Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html) | Tách khỏi removed **Java SE API**. |
-| Kiểm tra thay đổi lớn và bug fixes | [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) | Kết hợp với Javadoc, tránh suy từ JEP title. |
+| View new APIs | [New API](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) | Select/filter **24** in "Show API added in"; read the **Added in** column. |
+| View deprecated APIs | [Deprecated API](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html) | Select/filter **24** in "Show API deprecated in"; check **forRemoval** in element details. |
+| View preview APIs | [Preview API](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) | Associate each preview with its **JEP**; do not confuse with final. |
+| Understand Javadoc classifications | [API Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html) | Explains new/deprecated/preview/restricted tags and navigation. |
+| View **removed APIs** | [JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) | The **"APIs Removed in Java SE 24"** section lists elements no longer present. |
+| View removed tools, options, features | [Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html) | Keep separate from removed **Java SE APIs**. |
+| Check major changes and bug fixes | [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) | Combine with Javadoc rather than guessing from JEP titles alone. |
 
-**Không có nghĩa cứ gõ một URL `removed-list.html` trong Javadoc 24 sẽ có một danh sách hoàn chỉnh.** Nguồn chắc chắn được Oracle cung cấp cho nhóm “removed” của Java SE 24 là **Migration Guide**. Trong Javadoc, một phần tử đã bị xóa không còn trang chi tiết như trước, nên **sự vắng mặt phải được xác minh bằng tài liệu phiên bản cũ/Guide**.
+**Do not assume typing a `removed-list.html` URL in Javadoc 24 will yield a complete list.** The authoritative source provided by Oracle for Java SE 24's "removed" group is the **Migration Guide**. In Javadoc, a removed element no longer has its detail page, so **absence must be verified against prior-release documentation and the Guide**.
 
-### 2.1. Trình tự rà soát một API
+### 2.1. Auditing Sequence for an API
 
 ```mermaid
 flowchart TD
-    A["Tên API / phương thức / module"] --> B["Javadoc 24: tìm phần tử"]
-    B --> C{"Có trong Javadoc 24?"}
-    C -->|"Có"| D["Đọc Since, module, chữ ký"]
+    A["API / method / module name"] --> B["Javadoc 24: search element"]
+    B --> C{"Present in Javadoc 24?"}
+    C -->|"Yes"| D["Read Since, module, signature"]
     D --> E{"Preview / Deprecated?"}
     E -->|"Preview"| F["Preview API + JEP + --enable-preview"]
     E -->|"Deprecated"| G["Deprecated list + forRemoval"]
-    E -->|"Không"| H["Final/public API, kiểm tra phạm vi Java SE/JDK"]
-    C -->|"Không"| I["So với Javadoc 23 + Removed APIs"]
-    I --> J{"Có chứng cứ đã xóa?"}
-    J -->|"Có"| K["Sửa code / thay API"]
-    J -->|"Không"| L["Có thể sai tên/module, JDK-specific, vendor-only"]
-    F --> M["Đối chiếu Javadoc 25–27"]
+    E -->|"No"| H["Final/public API, verify Java SE vs JDK scope"]
+    C -->|"No"| I["Compare Javadoc 23 + Removed APIs"]
+    I --> J{"Evidence of removal?"}
+    J -->|"Yes"| K["Update code / replace API"]
+    J -->|"No"| L["Possible wrong name/module, JDK-specific, vendor-only"]
+    F --> M["Cross-check Javadoc 25–27"]
     G --> M
     H --> M
     K --> M
 ```
 
-**Mẹo kiểm tra:** Đừng chỉ thấy một dòng `Since: 24` rồi tự động kết luận “API final”. **KDF** có `Since: 24` trong Javadoc 24 nhưng được đánh dấu **PREVIEW**; điều kiện biên dịch/chạy khác hẳn `Stream.gather` và `ClassFile` đã final.
+**Verification tip:** Do not see `Since: 24` and automatically conclude "final API." **KDF** has `Since: 24` in Javadoc 24 but is marked **PREVIEW**; its compile and runtime flags differ completely from `Stream.gather` and `ClassFile`, which are final.
 
-## 3. Đọc đúng “New API” của Java 24
+## 3. Reading Javadoc 24's "New API" Correctly
 
-Trang [New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) mặc định có thể hiển thị **nhiều phiên bản từ JDK 11 đến 24**. Hãy lọc **Added in: 24** trước khi kết luận một API mới của **riêng Java 24**.
+The [New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) page may by default display **multiple releases from JDK 11 to 24**. Filter by **Added in: 24** before concluding an API is new specifically in **Java 24**.
 
-Bảng ví dụ quan trọng:
+Key example table:
 
-| API / nơi xuất hiện | Mốc JDK 24 | Vai trò | Đến JDK 27 |
+| API / Location | JDK 24 Milestone | Role | As of JDK 27 |
 | --- | --- | --- | --- |
-| `java.lang.classfile` và các package `attribute`, `constantpool`, `instruction` | [JEP 484 — Class-File API](https://openjdk.org/jeps/484), **final** | Đọc, tạo, biến đổi `.class` qua API Java chuẩn. | Vẫn là API chuẩn; JDK mới có thể bổ sung phương thức riêng. |
-| `java.lang.classfile.ClassFile`, `ClassModel` | **Since 24**, final | `ClassFile.of().parse(...)` và mô hình class file. | Dùng được nếu runtime Java 24+ có API này. |
-| `java.util.stream.Gatherer`, `Gatherers` | [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485), **final** | Mở rộng intermediate operations của Stream, xử lý theo cửa sổ/scan/fold. | Vẫn chuẩn và hữu ích. |
-| `Stream.gather(Gatherer)` | **Since 24**, final | Chèn một gatherer vào stream pipeline. | Không cần preview từ JDK 24 trở đi. |
-| `javax.crypto.KDF`, `KDFParameters`, `KDFSpi`, `HKDFParameterSpec` | [JEP 478 — KDF API (Preview)](https://openjdk.org/jeps/478) | Dẫn xuất keying material, đặc biệt HKDF. | **Final từ JDK 25**, [JEP 510](https://openjdk.org/jeps/510). |
-| `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024` | [JEP 496](https://openjdk.org/jeps/496), final | Chọn tham số cho ML-KEM. | Vẫn hỗ trợ với provider phù hợp. |
-| `jdk.management.VirtualThreadSchedulerMXBean` | API **riêng JDK**, Since 24 | Quan sát scheduler virtual threads qua management/JMX. | Dùng với JDK hỗ trợ, không phải API bắt buộc của mọi Java SE implementation. |
+| `java.lang.classfile` and `attribute`, `constantpool`, `instruction` packages | [JEP 484 — Class-File API](https://openjdk.org/jeps/484), **final** | Read, generate, and transform `.class` files via a standard Java API. | Still a standard API; newer JDKs may add specific methods. |
+| `java.lang.classfile.ClassFile`, `ClassModel` | **Since 24**, final | `ClassFile.of().parse(...)` and the class-file model. | Usable wherever a Java 24+ runtime provides this API. |
+| `java.util.stream.Gatherer`, `Gatherers` | [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485), **final** | Custom intermediate Stream operations: windowing/scan/fold. | Still standard and useful. |
+| `Stream.gather(Gatherer)` | **Since 24**, final | Inserts a gatherer into a stream pipeline. | No preview flag needed from JDK 24 onward. |
+| `javax.crypto.KDF`, `KDFParameters`, `KDFSpi`, `HKDFParameterSpec` | [JEP 478 — KDF API (Preview)](https://openjdk.org/jeps/478) | Derives keying material, especially HKDF. | **Final since JDK 25**, [JEP 510](https://openjdk.org/jeps/510). |
+| `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024` | [JEP 496](https://openjdk.org/jeps/496), final | Selects parameters for ML-KEM. | Still supported with an appropriate provider. |
+| `jdk.management.VirtualThreadSchedulerMXBean` | **JDK-specific** API, Since 24 | Observes virtual thread scheduler metrics via management/JMX. | Usable on supporting JDKs; not required on every Java SE implementation. |
 
-**Không nhầm “algorithm mới” với “class mới”.** JEP 496 bổ sung implementation **ML-KEM** qua JCA; `javax.crypto.KEM` **đã tồn tại từ JDK 21**, nên nếu tìm `KEM` trong New API list sẽ thấy mốc **21**, còn các tham số `ML_KEM_*` là **24**. Dòng lịch sử của **API engine** khác với dòng lịch sử **algorithm/provider implementation**.
+**Do not confuse "new algorithm" with "new class."** JEP 496 adds the **ML-KEM** implementation via JCA; `javax.crypto.KEM` **already existed since JDK 21**, so looking up `KEM` in the New API list shows **21**, whereas the `ML_KEM_*` parameters show **24**. The history of an **engine API** differs from that of an **algorithm/provider implementation**.
 
-### 3.1. So sánh Java SE và JDK-specific
+### 3.1. Comparing Java SE vs. JDK-Specific
 
-- `java.util.stream.Gatherers` nằm trong `java.base`: **Java SE API**.
-- `java.lang.classfile.ClassFile` nằm trong `java.base`: **Java SE API**.
-- `javax.crypto.KDF` nằm trong `java.base`: Java SE API **preview trong 24, final từ 25**.
-- `jdk.management.VirtualThreadSchedulerMXBean` nằm trong `jdk.management`: **JDK-specific API**, có thể không tồn tại trong mọi Java SE runtime tùy biến; ứng dụng phải kiểm tra module có trong runtime image.
-- Các cờ `-XX:...` hoặc thuật toán của security provider **không tự trở thành Java SE API** chỉ vì có trong Oracle JDK.
+- `java.util.stream.Gatherers` resides in `java.base`: **Java SE API**.
+- `java.lang.classfile.ClassFile` resides in `java.base`: **Java SE API**.
+- `javax.crypto.KDF` resides in `java.base`: Java SE API, **preview in 24, final since 25**.
+- `jdk.management.VirtualThreadSchedulerMXBean` resides in `jdk.management`: **JDK-specific API**, which may not exist in every custom Java SE runtime; applications must verify the module is present in the runtime image.
+- `-XX:...` flags or security provider algorithms **do not become Java SE APIs** merely by shipping in Oracle JDK.
 
-**Kiểm tra module** tại đầu Javadoc chi tiết: module name, package, interface/class/method, `Since`, ghi chú `@Deprecated` và `Preview`. Khi dùng `jlink`, các module JDK-specific phải được đưa vào runtime image nếu cần.
+**Check the module** at the top of the Javadoc detail page: module name, package, interface/class/method, `Since`, `@Deprecated`, and `Preview` tags. When using `jlink`, needed JDK-specific modules must be included in the runtime image.
 
-## 4. Ví dụ API final được bổ sung ở JDK 24: Gatherers và Class-File API
+## 4. Example Final APIs Added in JDK 24: Gatherers and Class-File API
 
-Tạo file **`Javadoc24NewApiDemo.java`** trong thư mục thực hành (đây là ví dụ để người học tự chạy; worker không tạo thêm file Java ngoài Markdown/YAML được giao):
+Create the file **`Javadoc24NewApiDemo.java`** in your practice directory (this is an example for the learner to run manually; workers must not create extra Java files outside the assigned Markdown/YAML files):
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -111,14 +111,14 @@ import java.util.stream.Stream;
 
 public final class Javadoc24NewApiDemo {
     public static void main(String[] args) throws Exception {
-        // Gatherers.windowFixed có từ JDK 24.
+        // Gatherers.windowFixed has existed since JDK 24.
         List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5)
                 .gather(Gatherers.windowFixed(2))
                 .toList();
 
         System.out.println("Windows: " + windows);
 
-        // ClassFile.parse(Path) có từ JDK 24.
+        // ClassFile.parse(Path) has existed since JDK 24.
         Path self = Path.of("Javadoc24NewApiDemo.class");
         ClassModel model = ClassFile.of().parse(self);
         System.out.println("Class: "
@@ -127,7 +127,7 @@ public final class Javadoc24NewApiDemo {
 }
 ```
 
-Biên dịch bằng **JDK 24 trở lên**:
+Compile with **JDK 24 or newer**:
 
 ```bash
 java -version
@@ -136,126 +136,126 @@ javac --release 24 Javadoc24NewApiDemo.java
 java Javadoc24NewApiDemo
 ```
 
-Nếu chạy trong cùng thư mục chứa file `.class` vừa tạo, output mong đợi:
+When run from the same directory containing the newly generated `.class` file, expected output:
 
 ```text
 Windows: [[1, 2], [3, 4], [5]]
 Class: Javadoc24NewApiDemo
 ```
 
-Lý giải:
+Explanation:
 
-1. `Stream.gather` và `Gatherers.windowFixed` nằm trong **API final của JDK 24**, không cần `--enable-preview`.
-2. `windowFixed(2)` tạo các nhóm theo thứ tự encounter; nhóm cuối **có thể ngắn hơn kích thước cửa sổ**.
-3. `ClassFile.of().parse(Path)` đọc file class theo mô hình chuẩn, không dùng `sun.misc.Unsafe` hay thư viện đọc bytecode nội bộ.
-4. `ClassModel.thisClass().asInternalName()` đọc tên class kiểu JVM (dùng dấu `/` giữa các package); ví dụ ở default package nên chỉ in tên class.
-5. Nếu chạy từ working directory khác khiến không tìm thấy `Javadoc24NewApiDemo.class`, bạn sẽ gặp lỗi file; đây không phải lỗi Class-File API. Dùng đúng đường dẫn class file khi thực hành.
+1. `Stream.gather` and `Gatherers.windowFixed` belong to **JDK 24's final APIs**, needing no `--enable-preview`.
+2. `windowFixed(2)` groups elements in encounter order; the final group **may be shorter than the window size**.
+3. `ClassFile.of().parse(Path)` reads the class file via the standard model, avoiding `sun.misc.Unsafe` or internal bytecode libraries.
+4. `ClassModel.thisClass().asInternalName()` reads the JVM-format class name (using `/` between packages); since the example is in the default package, it prints just the class name.
+5. If run from a different working directory where `Javadoc24NewApiDemo.class` is not found, a file error occurs; that is not a Class-File API bug. Use the correct class-file path when practicing.
 
-**Thử chứng minh mốc Since:**
+**Proving the `Since` milestone:**
 
 ```bash
-# Chạy trên JDK 24+ nhưng target API của JDK 23.
+# Run on JDK 24+ while targeting JDK 23 APIs.
 javac --release 23 Javadoc24NewApiDemo.java
 ```
 
-**Kỳ vọng biên dịch thất bại** vì `java.lang.classfile`, `Gatherers` và `Stream.gather` **chưa có trong Java 23 API**. `--release` kiểm soát **mức API/bytecode được phép sử dụng**, không phải chỉ thay số version ghi trong class file.
+**Compilation is expected to fail** because `java.lang.classfile`, `Gatherers`, and `Stream.gather` **do not exist in the Java 23 API**. `--release` enforces **the permitted API/bytecode level**, rather than merely stamping a version number into the class file.
 
-### 4.1. Không đồng nhất `--release 24` với tính năng preview
+### 4.1. Do Not Equate `--release 24` with Preview Features
 
-Trong ví dụ chỉ dùng các API final, `javac --release 24` là phù hợp. Nếu dùng **preview APIs** của JDK 24, cần **`--enable-preview --release 24` khi biên dịch** và `--enable-preview` khi chạy bằng đúng JDK 24. Một chương trình có preview class file từ JDK 24 không được giả định chạy nguyên vẹn trên JDK 25/27.
+In the example using only final APIs, `javac --release 24` is appropriate. If using JDK 24 **preview APIs**, you need **`--enable-preview --release 24` at compile time** and `--enable-preview` when running on JDK 24 itself. A preview class file compiled under JDK 24 cannot be assumed to run unchanged on JDK 25/27.
 
-## 5. Preview API: vẫn xuất hiện trong “New API” nhưng chưa final
+## 5. Preview APIs: Still Listed Under "New API", Yet Not Final
 
-Bấm [Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) sẽ thấy các nhóm gắn với JEP:
+Opening the [Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) shows entries tied to JEPs:
 
 - **JEP 478 — Key Derivation Function API (Preview)**: `javax.crypto.KDF`, `KDFParameters`, `KDFSpi`, `HKDFParameterSpec`.
-- **JEP 487 — Scoped Values (Fourth Preview)**: `ScopedValue` và các phương thức tương ứng.
-- **JEP 499 — Structured Concurrency (Fourth Preview)**: `StructuredTaskScope` và các loại liên quan.
-- **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)**: `java.io.IO` (preview, được dùng trong ngữ cảnh chương trình nguồn đơn giản).
-- **JEP 494 — Module Import Declarations (Second Preview)**: chủ yếu là **cú pháp ngôn ngữ**; không suy ra mọi JEP preview đều thêm một class public mới.
+- **JEP 487 — Scoped Values (Fourth Preview)**: `ScopedValue` and related methods.
+- **JEP 499 — Structured Concurrency (Fourth Preview)**: `StructuredTaskScope` and related types.
+- **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)**: `java.io.IO` (preview, used in compact source program contexts).
+- **JEP 494 — Module Import Declarations (Second Preview)**: primarily **language syntax**; do not assume every preview JEP introduces a new public class.
 
-**Tại thời điểm 29/11/2026:**
+**As of 2026-11-29:**
 
-| API/chủ đề | Trong Java 24 | Trạng thái có giá trị trên JDK mới |
+| API / Topic | In Java 24 | Valid Status on Newer JDKs |
 | --- | --- | --- |
-| `javax.crypto.KDF` | **Preview (JEP 478)** | **Final ở JDK 25 (JEP 510)**, dùng API chuẩn trên JDK 25–27. |
-| `ScopedValue` | **Fourth Preview (JEP 487)** | **Final từ JDK 25 (JEP 506)**. Kiểm tra kiểu/chữ ký hiện hành trước khi port code preview. |
-| `StructuredTaskScope` | **Fourth Preview (JEP 499)** | Tiếp tục qua các preview và **API thay đổi giữa các JDK**; JDK 27 vẫn preview, cần tài liệu của chính bản đích. |
-| `java.io.IO`/simple source files | Gắn với preview ở JDK 24 | Cơ chế simple source files được chuẩn hóa trong **JDK 25 (JEP 512)**; đối chiếu API và launcher hiện hành, không copy thẳng hướng dẫn preview JDK 24. |
-| `java.lang.classfile`, `Gatherers` | **Final** | Vẫn final; không cần preview chỉ vì chúng có `Since 24`. |
+| `javax.crypto.KDF` | **Preview (JEP 478)** | **Final in JDK 25 (JEP 510)**; use the standard API on JDK 25–27. |
+| `ScopedValue` | **Fourth Preview (JEP 487)** | **Final since JDK 25 (JEP 506)**. Verify current types/signatures before porting preview code. |
+| `StructuredTaskScope` | **Fourth Preview (JEP 499)** | Continues through previews with **API changes across JDKs**; still preview in JDK 27, check target release docs. |
+| `java.io.IO`/simple source files | Tied to preview in JDK 24 | Simple source files standardized in **JDK 25 (JEP 512)**; check current API and launcher rather than copying JDK 24 preview snippets verbatim. |
+| `java.lang.classfile`, `Gatherers` | **Final** | Still final; no preview flag needed merely because they have `Since 24`. |
 
-Ví dụ cú pháp kiểm tra compile với **KDF preview trên JDK 24**:
+Example compile command check with **KDF preview on JDK 24**:
 
 ```bash
-# Chỉ dùng với JDK 24 khi source thực sự gọi preview API.
+# Only use with JDK 24 when source actually calls preview APIs.
 javac --enable-preview --release 24 HkdfPreviewDemo.java
 java --enable-preview HkdfPreviewDemo
 ```
 
-Trên **JDK 25–27**, sử dụng **KDF final**:
+On **JDK 25–27**, use **final KDF**:
 
 ```bash
 javac --release 25 HkdfPreviewDemo.java
 java HkdfPreviewDemo
 ```
 
-Tên file `HkdfPreviewDemo.java` ở đây chỉ là **ví dụ cho quy trình port**; bạn cần tự viết/điều chỉnh source theo JDK 25 final API. `--enable-preview` không phải tùy chọn “bật mọi API mới” và không cứu được chữ ký preview đã đổi trên bản JDK mới.
+The filename `HkdfPreviewDemo.java` here is just an **example for the porting workflow**; you need to write/adapt the source to match the JDK 25 final API. `--enable-preview` is not an "enable all new APIs" toggle and cannot rescue changed preview signatures on a newer JDK.
 
-**Phân biệt thứ tự thông tin:** `Since: 24` trả lời **API bắt đầu xuất hiện khi nào**; dấu **PREVIEW** trả lời **độ ổn định trong chính JDK 24**; tài liệu JDK 27 trả lời **có nên dùng cách đó hiện nay hay không**.
+**Keep information roles distinct:** `Since: 24` answers **when the API first appeared**; the **PREVIEW** badge answers **its stability in JDK 24 itself**; JDK 27 docs answer **whether to use that approach today**.
 
-## 6. Cách dùng Deprecated API List của Javadoc 24
+## 6. Using Javadoc 24's Deprecated API List
 
-Trang [Deprecated API List](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html) liệt kê những API **vẫn có mặt nhưng không nên dùng**. Trang có các mục **Terminally Deprecated Elements**, modules, interfaces, classes, fields, methods và constructors.
+The [Deprecated API List](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html) enumerates APIs that **remain present yet should not be used**. It includes **Terminally Deprecated Elements**, modules, interfaces, classes, fields, methods, and constructors.
 
-Lọc `Deprecated in: 24` để xem những phần tử **bắt đầu bị đánh dấu trong Java 24**, thay vì trộn với các API đã deprecate từ JDK 9/17/23.
+Filter by `Deprecated in: 24` to view elements **newly marked in Java 24**, rather than mixing them with APIs already deprecated in JDK 9/17/23.
 
-### 6.1. Ví dụ deprecated *mới trong 24*
+### 6.1. Examples Newly Deprecated *in 24*
 
-| Phần tử được Javadoc 24 liệt kê | Tình trạng trong 24 | Hướng xử lý |
+| Element listed by Javadoc 24 | Status in 24 | Action |
 | --- | --- | --- |
-| `java.awt.AWTPermission` | `@Deprecated(since="24", forRemoval=true)` | Chức năng cấp quyền kiểu Security Manager đã không còn được hỗ trợ; không tạo chính sách AWT dựa trên nó. |
-| `java.util.zip.ZipError` | `@Deprecated(since="24", forRemoval=true)` | API đã obsolete; khi xử lý lỗi ZIP thích hợp dùng `java.util.zip.ZipException`. |
-| `java.awt.Window.getWarningString()` | `Deprecated in 24`, terminally deprecated | Đã mất ý nghĩa Security Manager; không dựa vào warning text do Security Manager cung cấp. |
-| Module `jdk.jsobject` | Deprecated for removal từ **24** | Thành phần JavaScript bridge chuyển theo hệ sinh thái JavaFX; kiểm tra phiên bản JavaFX/chính sách hỗ trợ cụ thể. |
-| `netscape.javascript.JSObject` và `JSException` | Deprecated in 24 | Rà soát phụ thuộc vào `jdk.jsobject`, không coi module này còn là hướng phát triển lâu dài của JDK. |
-| Module `jdk.jstatd` | Deprecated in 24 | Rà soát công cụ monitoring; ưu tiên phương án quan sát được hỗ trợ theo JDK/vendor hiện hành. |
+| `java.awt.AWTPermission` | `@Deprecated(since="24", forRemoval=true)` | Security Manager–style permissions are no longer supported; do not build AWT security policies on it. |
+| `java.util.zip.ZipError` | `@Deprecated(since="24", forRemoval=true)` | Obsolete API; for ZIP error handling use `java.util.zip.ZipException` as appropriate. |
+| `java.awt.Window.getWarningString()` | `Deprecated in 24`, terminally deprecated | Lost Security Manager meaning; do not rely on warning text supplied by the Security Manager. |
+| Module `jdk.jsobject` | Deprecated for removal since **24** | JavaScript bridge component moving to the JavaFX ecosystem; check JavaFX version/support policy. |
+| `netscape.javascript.JSObject` and `JSException` | Deprecated in 24 | Audit dependencies on `jdk.jsobject`; do not treat this module as a long-term JDK direction. |
+| Module `jdk.jstatd` | Deprecated in 24 | Review monitoring tools; prefer supported observability solutions for your current JDK/vendor. |
 
-**Không khẳng định các phần tử trên đã bị xóa trong Java 24**: nếu chúng có mặt trong **Deprecated API List** của Java 24, bản tài liệu đó vẫn mô tả chúng. Nhiều phần tử tiếp tục có trong Javadoc 27, nên `forRemoval=true` **không hứa một ngày bị xóa cụ thể**.
+**Do not claim the elements above were removed in Java 24**: since they appear in Java 24's **Deprecated API List**, that documentation still describes them. Many continue to exist in Javadoc 27, so `forRemoval=true` **does not promise a specific removal version**.
 
-### 6.2. Ví dụ deprecated từ bản **cũ hơn** vẫn nằm trong Javadoc 24
+### 6.2. Examples Deprecated in **Older** Releases Still in Javadoc 24
 
-| API | Deprecated since | Tình trạng cần nhớ |
+| API | Deprecated since | Status to remember |
 | --- | --- | --- |
-| `java.lang.SecurityManager` | **17**, for removal | **JEP 486 đã vô hiệu hóa vĩnh viễn trong JDK 24** nhưng type vẫn còn trong Javadoc 24. |
-| `System.setSecurityManager(SecurityManager)` | **17**, for removal | Trong JDK 24, **luôn ném `UnsupportedOperationException`**. |
-| `System.getSecurityManager()` | **17**, for removal | Trong JDK 24, **luôn trả `null`**. |
-| `Thread.getId()` | **19** | Nên dùng `Thread.threadId()`; thay đổi này không phát sinh mới tại JDK 24. |
-| `Object.finalize()` | **9**, for removal | Không dùng finalization cho quản lý tài nguyên; ưu tiên `AutoCloseable`/try-with-resources, `Cleaner` khi phù hợp. |
+| `java.lang.SecurityManager` | **17**, for removal | **JEP 486 permanently disabled it in JDK 24**, yet the type remains in Javadoc 24. |
+| `System.setSecurityManager(SecurityManager)` | **17**, for removal | In JDK 24, **always throws `UnsupportedOperationException`**. |
+| `System.getSecurityManager()` | **17**, for removal | In JDK 24, **always returns `null`**. |
+| `Thread.getId()` | **19** | Prefer `Thread.threadId()`; this deprecation did not originate in JDK 24. |
+| `Object.finalize()` | **9**, for removal | Do not use finalization for resource management; prefer `AutoCloseable`/try-with-resources, or `Cleaner` when appropriate. |
 
-**Vì sao bảng này quan trọng?** Một trang `deprecated-list.html` của **JDK 24** **không có nghĩa mọi phần tử trong đó “mới deprecated ở 24”**. Phải đọc **cột Deprecated in** và chi tiết `@Deprecated(since, forRemoval)`.
+**Why does this table matter?** A **JDK 24** `deprecated-list.html` page **does not mean every entry on it was "newly deprecated in 24."** Read the **Deprecated in** column and `@Deprecated(since, forRemoval)` details.
 
-### 6.3. Ý nghĩa `forRemoval`
+### 6.3. Meaning of `forRemoval`
 
-| Trạng thái annotation | Ý nghĩa |
+| Annotation State | Meaning |
 | --- | --- |
-| `@Deprecated(since="24", forRemoval=false)` | API không còn khuyến nghị; chưa được đánh dấu chủ đích loại bỏ bởi annotation đó. |
-| `@Deprecated(since="24", forRemoval=true)` | API **đang nằm trong kế hoạch có thể bị xóa** ở bản tương lai; cần ưu tiên di trú. |
-| Không có `@Deprecated` | Không tự bảo đảm ổn định mãi hoặc bảo đảm runtime behavior không đổi. |
-| API bị xóa | Không còn symbol để compiler/JVM sử dụng theo hợp đồng release; không còn annotation để tra bằng reflection ở runtime mới. |
+| `@Deprecated(since="24", forRemoval=false)` | API is discouraged; not explicitly marked for removal by that annotation. |
+| `@Deprecated(since="24", forRemoval=true)` | API **is slated for potential removal** in a future release; prioritize migrating off it. |
+| No `@Deprecated` | Does not automatically guarantee eternal stability or unchanged runtime behavior. |
+| Removed API | Symbol no longer exists for compiler/JVM under that release's contract; no annotation remains to inspect via reflection on the new runtime. |
 
-**Không có công thức “forRemoval=true → chắc chắn bị xóa ở JDK tiếp theo”.** Muốn biết nó đã bị xóa hay chưa, phải kiểm tra **Javadoc/Migration Guide của bản đích**, không dựa riêng vào kế hoạch.
+**There is no rule "forRemoval=true → definitely removed in the very next JDK."** To know whether it has been removed, inspect the **Javadoc/Migration Guide of the target release**, not plans alone.
 
-## 7. Ví dụ đọc annotation và compiler warning của API deprecated
+## 7. Example Inspecting Annotations and Compiler Warnings of a Deprecated API
 
-Tạo **`Deprecated24Probe.java`** để xem trạng thái thực tế của một class:
+Create **`Deprecated24Probe.java`** to inspect the actual metadata of a class:
 
 ```java
 import java.util.zip.ZipError;
 
 public final class Deprecated24Probe {
     public static void main(String[] args) {
-        // Chỉ dùng để QUAN SÁT metadata; không thiết kế code mới
-        // phụ thuộc ZipError và không tự throw loại Error obsolete này.
+        // Used ONLY to OBSERVE metadata; do not design new code
+        // depending on ZipError or throw this obsolete Error type.
         Deprecated marker = ZipError.class.getAnnotation(Deprecated.class);
 
         System.out.println("Has Deprecated: " + (marker != null));
@@ -267,14 +267,14 @@ public final class Deprecated24Probe {
 }
 ```
 
-Biên dịch trên JDK 24:
+Compile on JDK 24:
 
 ```bash
 javac --release 24 -Xlint:deprecation -Xlint:removal Deprecated24Probe.java
 java Deprecated24Probe
 ```
 
-Kết quả nghiệp vụ kỳ vọng:
+Expected business output:
 
 ```text
 Has Deprecated: true
@@ -282,186 +282,186 @@ Since: 24
 For removal: true
 ```
 
-Compiler có thể ghi thêm **warning** khi tham chiếu trực tiếp tới `ZipError` vì đây là một class deprecated for removal. Điều này **không có nghĩa file không biên dịch được** ở JDK 24.
+The compiler may emit an additional **warning** because `ZipError` is directly referenced and marked deprecated for removal. That **does not mean the file fails to compile** on JDK 24.
 
-**Không dùng `@SuppressWarnings("removal")` như bước sửa đầu tiên**: suppression chỉ che cảnh báo, còn rủi ro compatibility. Với code sản phẩm, nên loại bỏ chỗ phụ thuộc `ZipError` và dùng exception/API thích hợp (thường `ZipException` khi xử lý lỗi định dạng ZIP).
+**Do not reach for `@SuppressWarnings("removal")` as a first fix**: suppression only hides the warning while leaving compatibility risk intact. In production code, remove dependencies on `ZipError` and use an appropriate exception/API (typically `ZipException` for ZIP format errors).
 
-### 7.1. Reflection không thay được bảng lịch sử
+### 7.1. Reflection Cannot Replace Historical Tables
 
-`ZipError.class.getAnnotation(Deprecated.class)` chỉ hoạt động **nếu class vẫn tồn tại trong runtime**. Với API đã xóa, code sẽ không link/compile nên không có đường đơn giản gọi reflection trên một `Class` không còn. Dùng bảng lịch sử của JDK/guide thay vì bắt runtime mới phải tự liệt kê thứ đã không còn.
+`ZipError.class.getAnnotation(Deprecated.class)` only works **if the class still exists at runtime**. For a removed API, code will fail to compile or link, so there is no simple reflection call on a missing `Class`. Consult JDK history tables/guides instead of expecting the new runtime to catalog what is gone.
 
-## 8. API thực sự **bị xóa** trong Java SE 24
+## 8. APIs Actually **Removed** in Java SE 24
 
-Theo [Oracle JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html), phần **“APIs Removed in Java SE 24”** liệt kê **hai trường (fields)**:
+According to [Oracle JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html), the **"APIs Removed in Java SE 24"** section lists **two fields**:
 
-| API đã bị xóa | Trước đây thuộc | Hệ quả trên JDK 24+ |
+| Removed API | Previously belonged to | Consequence on JDK 24+ |
 | --- | --- | --- |
-| **`java.awt.Window.warningString`** | `java.desktop`, class `Window` | Source tham chiếu trực tiếp field không còn hợp lệ; binary cũ có thể gây lỗi linking khi truy cập. |
-| **`javax.naming.Context.APPLET`** | `java.naming`, interface `Context` | Source gọi hằng `Context.APPLET` sẽ không biên dịch lại được trên Java 24. |
+| **`java.awt.Window.warningString`** | `java.desktop`, class `Window` | Source referencing the field directly no longer compiles; older binaries may hit linkage errors when accessing it. |
+| **`javax.naming.Context.APPLET`** | `java.naming`, interface `Context` | Source referencing constant `Context.APPLET` will fail to recompile on Java 24. |
 
-**Không suy rộng thành “toàn bộ AWT bị xóa” hay “JNDI bị xóa”.** Chỉ những **phần tử cụ thể** đã nêu bị loại bỏ ở Java SE 24. Các class `Window` và `Context` vẫn tồn tại và có các chức năng hữu ích khác. Đồng thời, một số **thành phần JDK/platform** khác đã bị loại bỏ trong JDK 24 nhưng **không thuộc danh sách removed Java SE API fields**.
+**Do not generalize this to "all of AWT was removed" or "JNDI was removed."** Only those **specific elements** were removed in Java SE 24. `Window` and `Context` still exist and provide their other capabilities. Meanwhile, several other **JDK/platform components** were removed in JDK 24 yet **do not belong to the list of removed Java SE API fields**.
 
-### 8.1. Ví dụ cố ý thất bại khi compile
+### 8.1. Example Intentionally Failing Compilation
 
-Tệp **`RemovedApi24Probe.java`** dưới đây là **test âm**, không phải chương trình có thể chạy trên JDK 24:
+The file **`RemovedApi24Probe.java`** below is a **negative test**, not a runnable JDK 24 program:
 
 ```java
 import javax.naming.Context;
 
 public final class RemovedApi24Probe {
-    // Context.APPLET đã bị loại bỏ khỏi Java SE 24.
+    // Context.APPLET has been removed from Java SE 24.
     static final String obsoleteKey = Context.APPLET;
 }
 ```
 
-Thử với JDK 24 trở lên:
+Test with JDK 24 or newer:
 
 ```bash
 javac --release 24 RemovedApi24Probe.java
 ```
 
-**Kỳ vọng** compiler báo không tìm thấy symbol `APPLET` trong `Context` (cách diễn đạt lỗi cụ thể tùy JDK). Điều này là **bằng chứng trực tiếp cho source incompatibility** đối với field đã bị xóa.
+**Expected result:** the compiler reports it cannot find symbol `APPLET` in `Context` (exact wording depends on JDK). This is **direct evidence of source incompatibility** for a removed field.
 
-**Không khuyến nghị** thay `Context.APPLET` bằng một chuỗi hardcode mang cùng nội dung để “cứu” API: hằng này thuộc cơ chế truyền Applet context cũ và đã không còn phù hợp. Hãy rà soát **toàn bộ code path** và loại bỏ phụ thuộc Applet/remote-loading cũ; nếu dự án cần JNDI, dùng các thuộc tính JNDI **còn được tài liệu hóa** cho use case hiện hành.
+**Do not** replace `Context.APPLET` with a hardcoded string holding the same value to "salvage" the API: that constant belonged to legacy Applet context passing and is obsolete. Audit the **entire code path** and eliminate old Applet/remote-loading dependencies; if JNDI is still needed, use **currently documented** JNDI properties for modern use cases.
 
-### 8.2. Thế nào là source và binary incompatibility?
+### 8.2. What Are Source and Binary Incompatibility?
 
-- **Source compatibility:** biên dịch lại file nguồn với `javac --release 24` có thành công không? Nếu không còn symbol, compiler báo lỗi.
-- **Binary compatibility:** một file `.class` **đã biên dịch trước đây** tham chiếu một field đã xóa có thể tải một số class bình thường, nhưng khi thực sự liên kết/truy cập symbol đã mất có thể gặp **`NoSuchFieldError`** hoặc lỗi linkage tương ứng.
-- **Behavior compatibility:** dù symbol còn, hành vi có thể đã thay đổi. `System.setSecurityManager` là ví dụ mạnh: type/method còn được Javadoc 24 liệt kê nhưng **việc bật Security Manager bị vô hiệu hóa**.
-- **Configuration/runtime compatibility:** những property, flag, GC mode, OS port bị xóa cũng làm deploy thất bại, dù **không phải removed Java SE API**.
+- **Source compatibility:** does recompiling source files with `javac --release 24` succeed? If a symbol is gone, the compiler fails.
+- **Binary compatibility:** a **previously compiled** `.class` file referencing a removed field might load other classes fine, but when actually linking/accessing the missing symbol it can throw **`NoSuchFieldError`** or an equivalent linkage error.
+- **Behavior compatibility:** even when a symbol remains, its behavior may have changed. `System.setSecurityManager` is a strong example: the type/method still appears in Javadoc 24, yet **enabling the Security Manager is disabled**.
+- **Configuration/runtime compatibility:** removed properties, flags, GC modes, or OS ports also break deployments, even though they are **not removed Java SE APIs**.
 
-Do đó **`jdeprscan` không đủ để phát hiện tất cả removed API**: công cụ chủ yếu tìm **deprecation trong các Java SE API sets**; một symbol đã bị loại bỏ cần **compile, linkage tests, release notes và kiểm tra dependency** để xác minh.
+Therefore **`jdeprscan` alone is insufficient to catch all removed APIs**: it primarily finds **deprecations in Java SE API sets**; a removed symbol requires **compilation, linkage tests, release notes, and dependency checks** to detect.
 
-## 9. Đừng gộp “Removed API” với “Removed feature/tool/option”
+## 9. Do Not Lump "Removed API" Together with "Removed Feature/Tool/Option"
 
-JDK 24 có nhiều thay đổi **ngoài surface Java SE API**. Ví dụ:
+JDK 24 includes many changes **outside the Java SE API surface**. Examples:
 
-| Loại thay đổi | Mốc JDK 24 | Vì sao không ghi vào danh sách hai removed fields? |
+| Change | JDK 24 Milestone | Why not listed under the two removed fields? |
 | --- | --- | --- |
-| **JEP 486** — permanently disable Security Manager | JDK 24 | **Thay đổi hành vi nền tảng**, không có nghĩa `SecurityManager` và mọi method liên quan đã bị xóa khỏi Javadoc. |
-| **JEP 490** — remove non-generational ZGC mode | JDK 24 | **Chế độ GC/VM runtime**, không phải public method Java SE. |
-| **JEP 479** — remove Windows 32-bit x86 port | JDK 24 | **Port build/OS architecture**, không phải `java.base` API. |
-| JNDI remote code downloading permanently disabled | JDK 24 | **Security behavior** và cấu hình runtime, không phải mọi JNDI API đều bị xóa. |
-| Một số tùy chọn launcher cũ bị bỏ | JDK 24 | **Cú pháp dòng lệnh**, kiểm tra *Removed Tools and Components*, không nằm trong Deprecated API Javadoc. |
-| `sun.misc.Unsafe` memory-access warnings (JEP 498) | JDK 24 | **Runtime warning** cho API nội bộ deprecated từ JDK 23, không phải toàn bộ `Unsafe` bị xóa trong 24. |
-| Restricted JNI/native-access warnings (JEP 472) | JDK 24 | Chính sách **permission/cảnh báo**; `System.loadLibrary` vẫn tồn tại nhưng được đánh dấu **Restricted**. |
+| **JEP 486** — permanently disable Security Manager | JDK 24 | **Platform behavior change**; does not mean `SecurityManager` and related methods were deleted from Javadoc. |
+| **JEP 490** — remove non-generational ZGC mode | JDK 24 | **GC/VM runtime mode**, not a public Java SE method. |
+| **JEP 479** — remove Windows 32-bit x86 port | JDK 24 | **Build/OS architecture port**, not a `java.base` API. |
+| JNDI remote code downloading permanently disabled | JDK 24 | **Security behavior** and runtime default, not removal of all JNDI APIs. |
+| Certain legacy launcher options removed | JDK 24 | **CLI syntax**; check *Removed Tools and Components*, not Deprecated API Javadoc. |
+| `sun.misc.Unsafe` memory-access warnings (JEP 498) | JDK 24 | **Runtime warnings** for internal APIs deprecated since JDK 23, not removal of all `Unsafe` in 24. |
+| Restricted JNI/native-access warnings (JEP 472) | JDK 24 | **Permission/warning policy**; `System.loadLibrary` still exists but is marked **Restricted**. |
 
-**Bài học rút ra:** “Removed trong release notes” có thể chỉ **API, module, CLI option, GC mode, platform port hoặc runtime feature**. Khi audit, bắt buộc ghi **loại đối tượng bị loại bỏ** trước khi đánh giá tác động tới code.
+**Key takeaway:** "Removed in release notes" may refer to an **API, module, CLI option, GC mode, platform port, or runtime feature**. When auditing, record **the category of removed item** before estimating code impact.
 
-### 9.1. “Restricted” cũng không giống deprecated
+### 9.1. "Restricted" Is Also Not Deprecated
 
-Trang Javadoc 24 có mục **Restricted Methods**. Ví dụ `System.loadLibrary` vẫn là API được tài liệu hóa, nhưng kể từ JDK 24, việc sử dụng native access có thể phát cảnh báo nếu chưa được cấp quyền theo JEP 472. Đừng nhìn chữ **Restricted** rồi ghi “Removed API”.
+Javadoc 24 features a **Restricted Methods** list. For example, `System.loadLibrary` remains a documented API, yet starting in JDK 24 native access can emit warnings unless permission is granted per JEP 472. Do not see **Restricted** and write down "Removed API."
 
-Một API có thể tồn tại hợp lệ nhưng cần **launcher permission**, không giống API preview cần `--enable-preview`, và không giống API deprecated cần migration.
+An API can be completely valid while requiring **launcher permission**, unlike a preview API needing `--enable-preview`, and unlike a deprecated API needing migration.
 
-## 10. Công cụ `jdeprscan`: phát hiện API Java SE deprecated trong binary
+## 10. The `jdeprscan` Tool: Detecting Deprecated Java SE APIs in Binaries
 
-**`jdeprscan`** là công cụ JDK để rà soát các class files/JAR **đã biên dịch** xem có dùng Java SE APIs deprecated hay không. Nó đặc biệt hữu ích khi ứng dụng dùng dependency JAR không biên dịch lại từ source ở mỗi release.
+**`jdeprscan`** is a JDK tool for scanning **compiled** class files/JARs for usage of deprecated Java SE APIs. It is especially useful when an application uses dependency JARs not recompiled from source on every release.
 
-### 10.1. Liệt kê API deprecated theo bộ phiên bản
+### 10.1. Listing Deprecated APIs by Release Set
 
 ```bash
-# Dùng JDK 24 để xem các API trong tập deprecated của Java SE 24.
+# Use JDK 24 to list APIs in Java SE 24's deprecated set.
 jdeprscan --release 24 --list
 
-# Chỉ xem những phần tử đánh dấu forRemoval=true.
+# Show only elements marked forRemoval=true.
 jdeprscan --release 24 --for-removal --list
 ```
 
-Dùng dạng ngắn `-l` thay cho `--list` cũng hợp lệ. **Với chế độ list, không truyền tên JAR**, vì công cụ chỉ in danh sách API đã đánh dấu, chưa quét project.
+Using short flag `-l` instead of `--list` is also valid. **In list mode, do not pass a JAR name**, because the tool only prints the flagged API list without scanning a project.
 
-### 10.2. Quét JAR và dependency classpath
+### 10.2. Scanning a JAR and Dependency Classpath
 
 ```bash
-# Chỉ quét app.jar (đặt mọi dependencies cần giải quyết trên classpath).
+# Scan only app.jar (place all dependencies needed for resolution on classpath).
 jdeprscan --release 24 --class-path 'lib/*' app.jar
 
-# Ưu tiên xử lý những API có nguy cơ removal.
+# Prioritize APIs at risk of removal.
 jdeprscan --release 24 --for-removal \
            --class-path 'lib/*' \
            app.jar
 ```
 
-Đây là ví dụ Linux/macOS shell; dấu nháy `'lib/*'` bảo toàn wildcard để công cụ xử lý classpath. Trên Windows PowerShell có thể dùng `"lib/*"`, và classpath separator cho nhiều path là `;` thay vì `:`.
+This is a Linux/macOS shell example; quotes around `'lib/*'` preserve the wildcard for the tool to expand the classpath. On Windows PowerShell, `"lib/*"` can be used, and the multi-path separator is `;` instead of `:`.
 
-**Kết quả phải được đọc cẩn thận:**
+**Results must be interpreted carefully:**
 
-- Nếu công cụ báo sử dụng `ZipError`, đó là **API deprecated for removal trong Java 24**, không phải removed.
-- Nếu gặp `error: cannot find class ...`, cần bổ sung missing dependencies vào classpath; **không coi scan đã đầy đủ**.
-- Công cụ phân tích những gì nó có thể thấy trong **compiled bytecode**, có thể bỏ sót reflection, generated classes hoặc code path tạo lúc runtime.
-- `jdeprscan` quan tâm **deprecated Java SE APIs**; không bao phủ toàn bộ JDK-specific internals, third-party deprecations hoặc VM flags.
-- Khi quét JAR đã biên dịch từ trước, một API **đã bị xóa khỏi target JDK** không nhất thiết tạo cảnh báo deprecation rõ ràng; phải kết hợp compile/integration/runtime linkage tests.
+- If the tool reports `ZipError`, that is a **deprecated-for-removal API in Java 24**, not a removed one.
+- If you see `error: cannot find class ...`, add the missing dependencies to the classpath; **do not treat the scan as complete**.
+- The tool analyzes what is visible in **compiled bytecode** and can miss reflection, generated classes, or runtime-synthesized code paths.
+- `jdeprscan` focuses on **deprecated Java SE APIs**; it does not cover all JDK-specific internals, third-party deprecations, or VM flags.
+- When scanning pre-built JARs, an API **already removed from the target JDK** may not produce a clear deprecation warning; combine with compile, integration, and runtime linkage tests.
 
-Đọc [Oracle — Running jdeprscan](https://docs.oracle.com/en/java/javase/24/core/running-jdeprscan.html) và [jdeprscan Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) để kiểm tra phiên bản tool/cú pháp.
+Read [Oracle — Running jdeprscan](https://docs.oracle.com/en/java/javase/24/core/running-jdeprscan.html) and [jdeprscan Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) to verify tool options and syntax.
 
-## 11. `jdeps` và `javac`: kiểm tra hai loại rủi ro khác nhau
+## 11. `jdeps` and `javac`: Checking Two Different Kinds of Risk
 
-**`jdeps` không phải tên khác của `jdeprscan`**:
+**`jdeps` is not another name for `jdeprscan`**:
 
-| Công cụ | Tìm gì? | Điểm hạn chế |
+| Tool | What does it find? | Limitations |
 | --- | --- | --- |
-| `javac --release 24` | Source dùng API trong tập Java 24 có compile được không, đồng thời sinh đúng class-file target. | Chỉ thấy source được biên dịch; không trực tiếp kiểm định JAR third-party chưa compile. |
-| `javac -Xlint:deprecation -Xlint:removal` | Cảnh báo source sử dụng API đã deprecated/for-removal trong target. | Warnings có thể bị suppress; không thay thế integration tests. |
-| **`jdeprscan`** | Tham chiếu tới **deprecated Java SE API** trong binary/JAR. | Không phải công cụ tìm mọi removed API hoặc JDK-internal usage. |
-| **`jdeps --jdk-internals`** | Phụ thuộc vào **API nội bộ của JDK** như `sun.misc.Unsafe`. | Không phải toàn bộ APIs deprecated, không đảm bảo phát hiện reflection. |
-| Javadoc 24 **New/Deprecated/Preview** | Độ ổn định, mốc Since, chữ ký và replacement. | Không tự phân tích application. |
-| **Migration Guide/Release Notes** | Những API/feature/tool đã xóa hoặc đổi hành vi. | Cần gắn với test và source/dependency thực. |
+| `javac --release 24` | Whether source compiles against Java 24's API surface and emits matching class-file target. | Only inspects compiled source; does not directly validate uncompiled third-party JARs. |
+| `javac -Xlint:deprecation -Xlint:removal` | Warns when source uses APIs deprecated/for-removal in target. | Warnings can be suppressed; does not replace integration tests. |
+| **`jdeprscan`** | References to **deprecated Java SE APIs** in binaries/JARs. | Not a tool for finding all removed APIs or JDK-internal usage. |
+| **`jdeps --jdk-internals`** | Dependencies on **JDK internal APIs** like `sun.misc.Unsafe`. | Does not cover all deprecated APIs and is not guaranteed to detect reflection. |
+| Javadoc 24 **New/Deprecated/Preview** | Stability, `Since` milestone, signatures, and replacements. | Does not analyze your application automatically. |
+| **Migration Guide/Release Notes** | APIs/features/tools removed or changed in behavior. | Must be paired with tests and actual source/dependency checks. |
 
-Ví dụ:
+Examples:
 
 ```bash
-# Tìm sử dụng JDK internals trong app.jar.
+# Find JDK internals usage in app.jar.
 jdeps --jdk-internals --recursive app.jar
 
-# Có thêm dependencies, cung cấp classpath tương ứng.
+# With extra dependencies, supply the matching classpath.
 jdeps --jdk-internals --recursive \
       --class-path 'lib/*' app.jar
 
-# Biên dịch source theo Java 24 final API.
+# Compile source against Java 24 final APIs.
 javac --release 24 -Xlint:deprecation -Xlint:removal MyApp.java
 ```
 
-**Không dùng `--enable-preview` cho toàn bộ dự án chỉ để làm biến mất compile error**. Nếu code phụ thuộc một preview API thật, hãy ghi rõ JEP/version; còn nếu code tham chiếu API **đã bị xóa**, `--enable-preview` không giúp phục hồi symbol đó.
+**Do not enable `--enable-preview` project-wide just to silence a compile error**. If code genuinely relies on a preview API, document the JEP/version; if code references a **removed API**, `--enable-preview` cannot restore that symbol.
 
-### 11.1. Dùng `--release` để kiểm tra minimum supported JDK
+### 11.1. Using `--release` to Enforce Minimum Supported JDK
 
-Giả sử thư viện có mục tiêu **chạy trên JDK 21 LTS trở lên**, bạn **không thể** đưa `Stream.gather` và `ClassFile` trực tiếp vào code baseline rồi biên dịch với `--release 21`. Các API đó có `Since 24`. Lựa chọn là:
+Suppose a library targets **JDK 21 LTS or newer**; you **cannot** put `Stream.gather` and `ClassFile` directly into baseline code and compile with `--release 21`. Those APIs have `Since 24`. Options are:
 
-1. Tăng **minimum supported JDK** lên 24/25, được công bố và kiểm thử.
-2. Viết một implementation thay thế dùng APIs có từ JDK 21 (khác về khả năng/chi phí).
-3. Tách modules/artifacts theo target JDK hoặc áp dụng multi-release JAR nếu thật sự có nhu cầu và đủ khả năng bảo trì.
+1. Raise the **minimum supported JDK** to 24/25, documented and tested.
+2. Write an alternative implementation using APIs available since JDK 21 (with different capabilities/cost).
+3. Split modules/artifacts by target JDK or adopt a multi-release JAR if truly warranted and maintainable.
 
-**Đừng gắn `-source 21 -target 21` rồi giả định Java APIs 24 bị chặn.** `--release 21` kiểm soát cả **mức API** chuẩn của release đích, là công cụ đúng cho bài toán binary/library compatibility.
+**Do not pass `-source 21 -target 21` and assume Java 24 APIs are blocked.** `--release 21` restricts the standard **API level** of the target release as well, making it the right flag for binary/library compatibility.
 
-## 12. Quy trình đối chiếu Javadoc 24 với Javadoc 25–27
+## 12. Workflow for Cross-Checking Javadoc 24 Against Javadoc 25–27
 
-**Javadoc 24 là snapshot tại một thời điểm**, không phải cẩm nang duy nhất để viết code mới trên JDK 27. Một API có thể:
+**Javadoc 24 is a point-in-time snapshot**, not the sole guide for writing new code on JDK 27. An API may be:
 
-- final từ 24 và vẫn tồn tại ở 27;
-- preview ở 24 nhưng final từ 25;
-- preview ở 24 và đổi API surface trong những bản tiếp theo;
-- deprecated ở 24 và vẫn deprecated ở 27;
-- bị xóa trong 24 nên không xuất hiện ở 25/27 nữa;
-- tồn tại nhưng có khác biệt trong **hành vi runtime**.
+- final in 24 and still present in 27;
+- preview in 24 but final since 25;
+- preview in 24 with API surface changes in subsequent releases;
+- deprecated in 24 and still deprecated in 27;
+- removed in 24 and absent in 25/27;
+- still present yet differing in **runtime behavior**.
 
-### 12.1. Bảng theo dõi ví dụ
+### 12.1. Example Tracking Table
 
-| Phần tử/chủ đề | Javadoc/JDK 24 | JDK 25–27 | Hành động hiện hành |
+| Element / Topic | Javadoc / JDK 24 | JDK 25–27 | Current Action |
 | --- | --- | --- | --- |
-| `java.lang.classfile.ClassFile` | **Final, Since 24** | Final, vẫn hiện diện; API tiếp tục phát triển | Dùng trực tiếp nếu minimum JDK ≥24; kiểm tra chữ ký mới trước khi gọi. |
-| `Stream.gather` / `Gatherers` | **Final, Since 24** | Final | Dùng ổn định với target JDK phù hợp, test semantics/performance. |
-| `javax.crypto.KDF` | **Preview** ở 24 | **Final từ 25** | Với hệ thống mới, ưu tiên API final trên JDK 25+. |
-| `ScopedValue` | **Preview** ở 24 | **Final từ 25** | Dùng API final, không copy nguyên ví dụ preview cũ. |
-| `StructuredTaskScope` | **Preview** ở 24 | API preview tiếp tục thay đổi qua các bản JDK | Dùng tài liệu đúng JDK target, bật preview theo bản đó hoặc dùng phương án ổn định. |
-| `ZipError` | **Deprecated for removal từ 24** | Vẫn nằm trong Javadoc 27 dưới trạng thái deprecated | Không dùng trong code mới; thay xử lý ZIP bằng `ZipException`/API hiện hành. |
-| `AWTPermission` | **Deprecated for removal từ 24** | Vẫn deprecated trong Javadoc 27 | Bỏ mô hình security permission cũ, thay bằng kiểm soát quyền OS/app. |
-| `Context.APPLET` | **Removed trong 24** | Không còn là Java SE API | Loại bỏ dependency, không hardcode constant cũ. |
-| `System.setSecurityManager` | **Deprecated từ 17** và **không còn chức năng** trong 24 | Không phải phương án bảo vệ ứng dụng hiện hành | Không dựa vào Security Manager để sandbox. |
+| `java.lang.classfile.ClassFile` | **Final, Since 24** | Final, still present; API continues to evolve | Use directly if minimum JDK ≥24; check new signatures before calling. |
+| `Stream.gather` / `Gatherers` | **Final, Since 24** | Final | Use reliably on compatible target JDKs; test semantics/performance. |
+| `javax.crypto.KDF` | **Preview** in 24 | **Final since 25** | For new systems, prefer the final API on JDK 25+. |
+| `ScopedValue` | **Preview** in 24 | **Final since 25** | Use the final API; do not copy old preview examples verbatim. |
+| `StructuredTaskScope` | **Preview** in 24 | Preview API continues evolving across releases | Follow docs for exact target JDK, enable preview for that version or pick a stable alternative. |
+| `ZipError` | **Deprecated for removal since 24** | Still in Javadoc 27 as deprecated | Avoid in new code; handle ZIP errors with `ZipException`/current APIs. |
+| `AWTPermission` | **Deprecated for removal since 24** | Still deprecated in Javadoc 27 | Drop old security permission model; replace with OS/app-level access controls. |
+| `Context.APPLET` | **Removed in 24** | No longer a Java SE API | Remove dependency; do not hardcode old constant. |
+| `System.setSecurityManager` | **Deprecated since 17** and **non-functional** in 24 | Not a current app protection mechanism | Do not rely on Security Manager for sandboxing. |
 
-**Thực hành khuyến nghị:** Chọn **JDK 25 LTS** hoặc một JDK được hỗ trợ trong môi trường làm việc, sau đó mở **API docs của bản runtime thực tế**. Chỉ dùng Javadoc 24 để **hiểu lịch sử ra đời/thay đổi**; không chép hướng dẫn `--enable-preview` của 24 sang code hiện đại nếu tính năng đã final ở 25.
+**Recommended practice:** Pick **JDK 25 LTS** or a supported JDK in your environment, then consult the **API docs of your actual runtime release**. Use Javadoc 24 only to **understand when an item appeared or changed**; do not copy `--enable-preview` instructions from 24 into modern code if the feature became final in 25.
 
-### 12.2. Đường dẫn so sánh cụ thể
+### 12.2. Direct Comparison Links
 
 - [Javadoc 24](https://docs.oracle.com/en/java/javase/24/docs/api/)
 - [Javadoc 25](https://docs.oracle.com/en/java/javase/25/docs/api/)
@@ -470,142 +470,141 @@ Giả sử thư viện có mục tiêu **chạy trên JDK 21 LTS trở lên**, b
 - [Deprecated API 27](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html)
 - [Migration Guide 27 — Removed APIs](https://docs.oracle.com/en/java/javase/27/migrate/removed-apis.html)
 
-**Đọc release notes có ngày phát hành** và căn cứ vào bản JDK sẽ triển khai thực tế. Các loại API của Java 24 có thể tiếp tục phát triển, nhưng việc hướng dẫn một preview cũ cho JDK 27 có thể dẫn đến compile error hoặc sai assumption.
+**Read dated release notes** and anchor decisions on the JDK you will actually deploy. Java 24 APIs may continue evolving, and applying outdated preview instructions to JDK 27 can cause compile errors or false assumptions.
 
-## 13. Tạo danh sách thay đổi có thể kiểm tra cho một dự án
+## 13. Creating a Verifiable Change Inventory for a Project
 
-Khi audit một dự án enterprise, đừng chỉ lưu một ảnh chụp trang Javadoc. Tạo một bảng bằng chứng:
+When auditing an enterprise project, do not just save a screenshot of a Javadoc page. Create an evidence table:
 
-| Trường kiểm kê | Ví dụ giá trị | Vì sao cần |
+| Inventory Field | Example Value | Why Needed |
 | --- | --- | --- |
-| `symbol` | `java.util.zip.ZipError` | Tên đầy đủ để tìm trực tiếp trong code/binary. |
-| `owner_module` | `java.base` | Xác định Java SE/JDK-specific/module path. |
-| `added_since` | `1.6` | Tuổi thật của API, khác thời điểm deprecate. |
-| `deprecated_since` | `24` | Phân biệt mới deprecate với cảnh báo đã có từ trước. |
-| `for_removal` | `true` | Đặt mức ưu tiên di trú. |
-| `removed_in` | Chưa bị xóa ở 27 | Không suy từ `forRemoval=true` ra số phiên bản. |
-| `current_replacement` | `java.util.zip.ZipException` | Hướng chuyển có cơ sở từ Javadoc mới. |
-| `used_by` | `app.jar / library X` | Xác định source/dependency owner. |
-| `evidence` | Javadoc24, Javadoc27, scanner output, compile test | Có thể tái kiểm chứng. |
-| `minimum_jdk` | `25` | Đảm bảo source/library API availability đúng. |
-| `risk` | Compile warning hoặc linkage failure | Ưu tiên regression tests. |
-| `status` | Planned / Migrated / Tested | Theo dõi tiến độ mà không đánh dấu sớm. |
+| `symbol` | `java.util.zip.ZipError` | Fully qualified name to search directly in code/binaries. |
+| `owner_module` | `java.base` | Identifies Java SE / JDK-specific / module path. |
+| `added_since` | `1.6` | True age of the API, distinct from deprecation date. |
+| `deprecated_since` | `24` | Separates newly deprecated items from older warnings. |
+| `for_removal` | `true` | Sets migration priority. |
+| `removed_in` | Not yet removed in 27 | Do not infer a version number from `forRemoval=true`. |
+| `current_replacement` | `java.util.zip.ZipException` | Replacement grounded in newer Javadoc. |
+| `used_by` | `app.jar / library X` | Identifies source/dependency owner. |
+| `evidence` | Javadoc24, Javadoc27, scanner output, compile test | Re-verifiable proof. |
+| `minimum_jdk` | `25` | Ensures source/library API availability is accurate. |
+| `risk` | Compile warning or linkage failure | Prioritizes regression tests. |
+| `status` | Planned / Migrated / Tested | Tracks progress without marking done prematurely. |
 
-Một quy trình có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Khóa baseline**: ghi JDK vendor/build, `java -version`, minimum JDK, build tool và dependencies.
-2. **Xác định API mới được sử dụng**: từ import/method call, tra **New API** và mốc `Since` để chắc target runtime hỗ trợ.
-3. **Xác định preview**: tra `Preview API` + JEP + compiler flags, tránh ứng dụng sản phẩm vô tình dựa vào preview cũ.
-4. **Quét deprecated**: dùng `javac -Xlint` và `jdeprscan`; đọc `Deprecated in`, `forRemoval` và replacement.
-5. **Kiểm tra removed**: so [Migration Guide Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) với source/dependency và chạy clean build `--release 24`.
-6. **Kiểm tra JDK internals**: `jdeps --jdk-internals`, xem API thay thế, không dùng `--add-exports` làm chiến lược lâu dài.
-7. **Kiểm tra thay đổi hành vi**: release notes/JEP, Security Manager, native access, GC/VM flags, security providers.
-8. **Đối chiếu JDK hiện hành**: dùng Javadoc 25–27 để cập nhật “preview → final” hoặc tình trạng removal mới.
-9. **Sửa source/dependency**: nâng library, thay cách gọi, loại bỏ tính năng không còn ý nghĩa.
-10. **Kiểm thử**: unit, integration, class-loading, compatibility, security, hiệu năng; không chỉ kiểm tra compiler exit code.
-11. **Công bố kết quả**: bảng symbol, release, risk, migration owner, test evidence.
-12. **Lặp lại mỗi lần nâng JDK**: deprecated list và replacement có thể thay đổi theo release.
+1. **Lock the baseline**: record JDK vendor/build, `java -version`, minimum JDK, build tool, and dependencies.
+2. **Identify new APIs in use**: from imports/calls, check **New API** and `Since` to confirm target runtime support.
+3. **Identify previews**: check `Preview API` + JEP + compiler flags so production code does not accidentally depend on stale previews.
+4. **Scan deprecations**: run `javac -Xlint` and `jdeprscan`; inspect `Deprecated in`, `forRemoval`, and replacements.
+5. **Check removals**: compare [Migration Guide Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html) against source/dependencies and run a clean build with `--release 24`.
+6. **Check JDK internals**: run `jdeps --jdk-internals`, find replacement APIs, and avoid `--add-exports` as a long-term strategy.
+7. **Check behavior changes**: review release notes/JEPs, Security Manager, native access, GC/VM flags, and security providers.
+8. **Cross-check current JDKs**: use Javadoc 25–27 to update "preview → final" or new removal statuses.
+9. **Update source/dependencies**: upgrade libraries, replace call sites, remove obsolete features.
+10. **Test thoroughly**: unit, integration, class-loading, compatibility, security, and performance tests; never rely solely on compiler exit code.
+11. **Publish results**: table of symbols, releases, risks, migration owners, and test evidence.
+12. **Repeat on every JDK upgrade**: deprecated lists and replacements can change with each release.
 
-### 13.1. Mức ưu tiên xử lý
+### 13.1. Remediation Priority Levels
 
-| Mức | Điều kiện | Hành động |
+| Priority | Condition | Action |
 | --- | --- | --- |
-| **P0** | API **removed**, source/binary hiện dùng; production không chạy | Sửa ngay hoặc giữ runtime còn hỗ trợ trong kế hoạch rollback ngắn hạn có kiểm soát. |
-| **P1** | API không hoạt động về semantics như Security Manager trên 24; có nguy cơ mất security control | Đánh giá kiến trúc/chính sách bảo mật và sửa trước rollout. |
-| **P1** | API **deprecated for removal** được gọi trên hot path hoặc dependency quan trọng | Đặt owner/deadline migration và kiểm thử replacement. |
-| **P2** | Preview API dùng khi chuyển sang JDK 25–27 | Port sang final/preview hiện hành, cập nhật flags, tests. |
-| **P2** | JDK-specific API không có trong custom runtime image | Bổ sung module khi được hỗ trợ hoặc chọn Java SE fallback. |
-| **P3** | API mới final, nhưng minimum target JDK thấp hơn `Since` | Không thêm vào code baseline; nâng minimum JDK hoặc viết alternative. |
+| **P0** | API is **removed**, currently used by source/binary; production fails | Fix immediately or stay on a supported runtime under a controlled short-term rollback plan. |
+| **P1** | API is semantically non-functional like Security Manager on 24; risks losing security controls | Reassess security architecture/policy and fix before rollout. |
+| **P1** | API **deprecated for removal** called on a hot path or critical dependency | Assign migration owner/deadline and test the replacement. |
+| **P2** | Preview API used when moving to JDK 25–27 | Port to current final/preview API, update flags and tests. |
+| **P2** | JDK-specific API missing from custom runtime image | Add the module where supported or pick a Java SE fallback. |
+| **P3** | New final API whose `Since` exceeds minimum target JDK | Keep out of baseline code; raise minimum JDK or write an alternative. |
 
-## 14. Những sai lầm phổ biến khi đọc Javadoc 24
+## 14. Common Misconceptions When Reading Javadoc 24
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “Mọi thứ ở New API List đều mới trong JDK 24.” | Trang mặc định có nhiều release; lọc **Added in: 24**. |
-| “`Since: 24` nghĩa là final.” | **Sai**. `KDF` ở JDK 24 có Since 24 **nhưng Preview**. |
-| “Chỉ cần mở deprecated-list của 24 thì mọi thứ bắt đầu bị deprecated ở 24.” | **Sai**. Trang chứa API deprecated từ nhiều bản; đọc **Deprecated in**. |
-| “`forRemoval=true` nghĩa là đã bị xóa.” | **Sai**. `ZipError` vẫn tồn tại trong Javadoc 27. |
-| “Bị xóa thì vẫn có trang API chi tiết và chữ deprecated trong Javadoc 24.” | Thường không; dùng **Migration Guide — Removed APIs** và Javadoc release trước. |
-| “JDK 24 đã xóa toàn bộ `java.naming` vì `Context.APPLET` bị xóa.” | Chỉ **field APPLET** bị xóa, không phải `Context` hay module JNDI. |
-| “`Window.warningString` bị xóa nên AWT/Swing không còn.” | Chỉ field cụ thể bị xóa. |
-| “Security Manager bị vô hiệu hóa nên class `SecurityManager` đã bị remove trong 24.” | Class vẫn còn trong Javadoc 24, nhưng chức năng bị vô hiệu hóa theo JEP 486. |
-| “`jdeprscan --for-removal` liệt kê được mọi API đã removed.” | Nó tập trung vào API **deprecated for removal**; phải đối chiếu Migration Guide/build/test. |
-| “`jdeps` và `jdeprscan` là cùng một công cụ.” | `jdeps` kiểm tra dependencies/JDK internals; `jdeprscan` tìm deprecated Java SE API uses. |
-| “`--release 23` dùng được `Gatherers` nếu compiler đang ở JDK 24.” | Không; API chưa tồn tại trong target release 23. |
-| “`--enable-preview` làm xuất hiện `Context.APPLET` đã xóa.” | Không. Preview không phục hồi removed symbols. |
-| “JEP 496 tạo mới `javax.crypto.KEM` ở 24.” | `KEM` có từ JDK 21; ML-KEM implementation/`ML_KEM_*` có từ 24. |
-| “`jdk.management` là API Java SE buộc mọi JVM có.” | `jdk.management` là **JDK-specific module**, cần kiểm tra runtime vendor/image. |
-| “Thư viện compile thành công thì tất cả JAR dependency chạy chắc chắn.” | Binary có thể tham chiếu removed symbol, gọi reflection, phụ thuộc JNI/GC/OS; cần integration tests. |
-| “Tài liệu 24 là hướng dẫn mới nhất cho JDK 27.” | Phải so với **Javadoc 27** và release notes; nhiều preview đã final hoặc thay chữ ký. |
-| “Dùng `--add-opens` là giải pháp cho removed API.” | `--add-opens` chỉ thay JPMS reflection access; không phục hồi class/field/method đã xóa. |
+| "Everything on New API List is new in JDK 24." | Default page spans multiple releases; filter **Added in: 24**. |
+| "`Since: 24` means final." | **False**. `KDF` in JDK 24 has `Since 24` **yet is Preview**. |
+| "Opening 24's deprecated-list shows only items newly deprecated in 24." | **False**. It includes APIs deprecated across many releases; read **Deprecated in**. |
+| "`forRemoval=true` means already removed." | **False**. `ZipError` still exists in Javadoc 27. |
+| "Removed APIs still have a detail page labeled removed in Javadoc 24." | Usually not; use **Migration Guide — Removed APIs** and prior-release Javadocs. |
+| "JDK 24 removed all of `java.naming` because `Context.APPLET` was removed." | Only the **`APPLET` field** was removed, not `Context` or the JNDI module. |
+| "`Window.warningString` was removed so AWT/Swing is gone." | Only that specific field was removed. |
+| "Security Manager was disabled, so `SecurityManager` was removed in 24." | The class remains in Javadoc 24, though its functionality is disabled per JEP 486. |
+| "`jdeprscan --for-removal` lists every removed API." | It focuses on APIs **deprecated for removal**; cross-check Migration Guide/build/tests. |
+| "`jdeps` and `jdeprscan` are the same tool." | `jdeps` inspects dependencies/JDK internals; `jdeprscan` scans for deprecated Java SE API usage. |
+| "`--release 23` can use `Gatherers` if the compiler is JDK 24." | No; the API did not exist in target release 23. |
+| "`--enable-preview` brings back removed `Context.APPLET`." | No. Preview does not resurrect removed symbols. |
+| "JEP 496 introduced `javax.crypto.KEM` in 24." | `KEM` arrived in JDK 21; ML-KEM implementation/`ML_KEM_*` arrived in 24. |
+| "`jdk.management` is a Java SE API required on every JVM." | `jdk.management` is a **JDK-specific module**; verify runtime vendor/image. |
+| "If the library compiles, all dependency JARs will certainly run." | Binaries may reference removed symbols, use reflection, or depend on JNI/GC/OS; integration tests are required. |
+| "24 docs are the latest guidance for JDK 27." | Cross-check **Javadoc 27** and release notes; many previews became final or changed signatures. |
+| "Using `--add-opens` solves removed APIs." | `--add-opens` only alters JPMS reflection access; it does not restore removed classes/fields/methods. |
 
-## 15. Bài tập và ma trận xác minh
+## 15. Exercises and Verification Matrix
 
-### 15.1. Bài tập thực hành
+### 15.1. Practice Exercises
 
-1. Mở Javadoc 24 **New API**, lọc **24**, xác nhận bốn package `java.lang.classfile*` và `Gatherer`/`Gatherers`.
-2. Tìm `javax.crypto.KDF` trong Javadoc 24: ghi **Since** và dấu **PREVIEW**. Mở Javadoc 25 cùng class để giải thích vì sao không cần preview từ 25.
-3. Tìm `Stream.gather` và `NamedParameterSpec.ML_KEM_768`: chúng cùng mới ở 24 nhưng giải quyết **hai vấn đề khác nhau** gì?
-4. Tìm `jdk.management.VirtualThreadSchedulerMXBean`; nêu khác biệt giữa module `jdk.` và `java.`; giải thích rủi ro khi build runtime image chỉ chứa `java.base`.
-5. Biên dịch/chạy `Javadoc24NewApiDemo` với `--release 24` rồi thử `--release 23`. Ghi lại những lỗi compile do API thiếu.
-6. Vào **Deprecated API**, lọc `24`. Ghi ba ví dụ `AWTPermission`, `ZipError`, `Window.getWarningString()` và nhãn forRemoval tương ứng.
-7. Chạy `Deprecated24Probe` và xác nhận `Since: 24`/`For removal: true`; giải thích vì sao class vẫn có trong JDK 27.
-8. Tìm `System.setSecurityManager`: Deprecated in **17**, nhưng Java 24 hành vi gì? Vì sao không xếp nó vào hai field **removed in 24**?
-9. Mở *Removed APIs* của JDK 24; liệt kê chính xác **hai fields**. Tại sao `Context` và `Window` vẫn nằm trong Javadoc?
-10. Thử biên dịch `RemovedApi24Probe` với JDK 24+. Lỗi missing symbol khác gì compiler warning của `ZipError`?
-11. Chạy `jdeprscan --release 24 --for-removal --list` và giải thích vì sao output **không chỉ** là API mới deprecate ở 24.
-12. Dùng `jdeprscan` quét một JAR test có tham chiếu deprecated; đối chiếu với kết quả `javac -Xlint:removal` khi biên dịch lại source.
-13. Dùng `jdeps --jdk-internals` trên một thư viện, phân biệt “JDK internal API” với “deprecated Java SE API”.
-14. Lập một bảng so sánh **JDK 24, 25, 27** cho `KDF`, `ScopedValue` và `StructuredTaskScope`: final/preview ra sao? Có cần thay chữ ký hay flags không?
-15. Lập danh sách 5 phần tử của một dự án: API symbol, `Since`, `Deprecated since`, `forRemoval`, removed version (nếu có), cách sửa và test đi kèm.
+1. Open Javadoc 24 **New API**, filter **24**, and verify the four `java.lang.classfile*` packages plus `Gatherer`/`Gatherers`.
+2. Look up `javax.crypto.KDF` in Javadoc 24: note **Since** and the **PREVIEW** badge. Open Javadoc 25 for the same class to explain why preview is no longer needed starting in 25.
+3. Look up `Stream.gather` and `NamedParameterSpec.ML_KEM_768`: both are new in 24, yet what **two distinct problems** do they solve?
+4. Look up `jdk.management.VirtualThreadSchedulerMXBean`; explain the difference between `jdk.` and `java.` modules, and the risk when building a runtime image containing only `java.base`.
+5. Compile and run `Javadoc24NewApiDemo` with `--release 24`, then try `--release 23`. Record the compile errors from missing APIs.
+6. Open **Deprecated API**, filter `24`. Record three examples — `AWTPermission`, `ZipError`, `Window.getWarningString()` — and their `forRemoval` flags.
+7. Run `Deprecated24Probe` and verify `Since: 24`/`For removal: true`; explain why the class still exists in JDK 27.
+8. Look up `System.setSecurityManager`: deprecated in **17**, yet what is its Java 24 behavior? Why is it not classified under the two fields **removed in 24**?
+9. Open *Removed APIs* for JDK 24; list the exact **two fields**. Why do `Context` and `Window` remain in Javadoc?
+10. Attempt to compile `RemovedApi24Probe` on JDK 24+. How does a missing-symbol error differ from `ZipError`'s compiler warning?
+11. Run `jdeprscan --release 24 --for-removal --list` and explain why the output is **not solely** APIs newly deprecated in 24.
+12. Use `jdeprscan` to scan a test JAR referencing deprecated APIs; compare with `javac -Xlint:removal` output when recompiling source.
+13. Run `jdeps --jdk-internals` on a library, distinguishing "JDK internal API" from "deprecated Java SE API."
+14. Create a comparison table across **JDK 24, 25, 27** for `KDF`, `ScopedValue`, and `StructuredTaskScope`: final vs. preview, and whether signatures or flags change.
+15. Inventory 5 symbols in a project: API symbol, `Since`, `Deprecated since`, `forRemoval`, removed version (if any), remediation, and accompanying test.
 
-### 15.2. Checklist trước khi chuyển sản phẩm sang JDK mới
+### 15.2. Pre-Migration Checklist for Moving Production to a Newer JDK
 
-- [ ] Ghi nhận chính xác **JDK version và vendor** của compile/test/runtime.
-- [ ] Phân biệt **Javadoc 24** với **Javadoc của runtime đích**.
-- [ ] Dùng New API list đã lọc **Added in 24**, không dựa trang mặc định.
-- [ ] Đọc dấu **PREVIEW**, xác định JEP và yêu cầu `--enable-preview` đúng phiên bản.
-- [ ] Đọc **Deprecated in**, `@Deprecated(since, forRemoval)` và replacement.
-- [ ] Lấy removed APIs từ **Migration Guide**, không lấy “bị xóa” từ một dòng warning.
-- [ ] Phân biệt `Context.APPLET`/`Window.warningString` bị xóa với các class/module còn tồn tại.
-- [ ] Rà soát thay đổi hành vi không xóa symbol, như **Security Manager trong JDK 24**.
-- [ ] Chạy `javac --release <minimum>`, `-Xlint:deprecation`, `-Xlint:removal`.
-- [ ] Chạy `jdeprscan` và `jdeps --jdk-internals` trên dependencies phù hợp.
-- [ ] Test classloading/linkage/runtime, không chỉ compile của module chính.
-- [ ] Không dùng `--add-opens`, `--enable-preview` để che lỗi API đã removed.
-- [ ] Đưa migration owner/deadline vào kế hoạch với API forRemoval hoặc JDK-specific behavior.
-- [ ] Đối chiếu tài liệu JDK 25–27 và cập nhật khi đổi bản release.
+- [ ] Record the exact **JDK version and vendor** for compile, test, and runtime.
+- [ ] Distinguish **Javadoc 24** from **the target runtime's Javadoc**.
+- [ ] Use the New API list filtered to **Added in 24**, not the unfiltered default page.
+- [ ] Read **PREVIEW** badges, identify JEPs, and use version-matched `--enable-preview`.
+- [ ] Read **Deprecated in**, `@Deprecated(since, forRemoval)`, and replacements.
+- [ ] Source removed APIs from the **Migration Guide**, not by guessing "removed" from a warning line.
+- [ ] Distinguish removed `Context.APPLET`/`Window.warningString` from still-existing classes/modules.
+- [ ] Audit behavior changes that do not remove symbols, such as **Security Manager in JDK 24**.
+- [ ] Run `javac --release <minimum>`, `-Xlint:deprecation`, and `-Xlint:removal`.
+- [ ] Run `jdeprscan` and `jdeps --jdk-internals` on relevant dependencies.
+- [ ] Test classloading/linkage/runtime, not just compilation of the main module.
+- [ ] Never use `--add-opens` or `--enable-preview` to mask removed-API errors.
+- [ ] Assign migration owners and deadlines for `forRemoval` APIs or JDK-specific behavior.
+- [ ] Cross-check JDK 25–27 docs and update when changing target releases.
 
-## 16. Nguồn tham khảo chính thức và kết luận
+## 16. Official References and Conclusion
 
-### 16.1. Tài liệu Java 24 để tái kiểm chứng
+### 16.1. Java 24 Documentation for Re-Verification
 
-- [Oracle Javadoc 24 — API Overview](https://docs.oracle.com/en/java/javase/24/docs/api/): phân biệt **Java SE** và **JDK-specific** modules.
-- [Oracle Javadoc 24 — New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html): lọc **Added in 24**, xem package/class/method mới.
-- [Oracle Javadoc 24 — Deprecated API List](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html): lọc **Deprecated in 24**, xem terminal deprecation và replacement.
-- [Oracle Javadoc 24 — Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html): các API gắn với JEP 478/487/494/495/499.
-- [Oracle Javadoc 24 — API Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html): giải thích các trang Javadoc và restricted methods.
-- [Oracle JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html): **`Window.warningString`** và **`Context.APPLET`**.
-- [Oracle JDK 24 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html): tính năng và CLI options không phải Java SE API fields.
-- [Oracle JDK 24 — jdeprscan](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html), [Running jdeprscan](https://docs.oracle.com/en/java/javase/24/core/running-jdeprscan.html): kiểm tra deprecated uses trong bytecode/JAR.
-- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): API đọc/ghi/biến đổi class files.
+- [Oracle Javadoc 24 — API Overview](https://docs.oracle.com/en/java/javase/24/docs/api/): distinguishes **Java SE** and **JDK-specific** modules.
+- [Oracle Javadoc 24 — New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html): filter **Added in 24** to inspect new packages/classes/methods.
+- [Oracle Javadoc 24 — Deprecated API List](https://docs.oracle.com/en/java/javase/24/docs/api/deprecated-list.html): filter **Deprecated in 24** to review terminal deprecations and replacements.
+- [Oracle Javadoc 24 — Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html): APIs associated with JEP 478/487/494/495/499.
+- [Oracle Javadoc 24 — API Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html): explains Javadoc views and restricted methods.
+- [Oracle JDK 24 Migration Guide — Removed APIs](https://docs.oracle.com/en/java/javase/24/migrate/removed-apis.html): **`Window.warningString`** and **`Context.APPLET`**.
+- [Oracle JDK 24 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html): features and CLI options outside Java SE API fields.
+- [Oracle JDK 24 — jdeprscan](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html), [Running jdeprscan](https://docs.oracle.com/en/java/javase/24/core/running-jdeprscan.html): checking deprecated uses in bytecode/JARs.
+- [Oracle JDK 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): API for reading/writing/transforming class files.
 - [Oracle JDK 24 — `Gatherers`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html): `windowFixed`/`windowSliding`/`scan`/`fold`.
 - [Oracle JDK 24 — `ZipError`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/zip/ZipError.html): `@Deprecated(since="24", forRemoval=true)`.
-- [Oracle JDK 24 — `AWTPermission`](https://docs.oracle.com/en/java/javase/24/docs/api/java.desktop/java/awt/AWTPermission.html): deprecation do Security Manager không còn hỗ trợ.
-- [Oracle JDK 24 — `System`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/System.html): `getSecurityManager` trả null, `setSecurityManager` ném `UnsupportedOperationException`.
+- [Oracle JDK 24 — `AWTPermission`](https://docs.oracle.com/en/java/javase/24/docs/api/java.desktop/java/awt/AWTPermission.html): deprecated due to Security Manager removal of support.
+- [Oracle JDK 24 — `System`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/System.html): `getSecurityManager` returns null, `setSecurityManager` throws `UnsupportedOperationException`.
 
-### 16.2. JEP và tài liệu còn áp dụng sau Java 24
+### 16.2. JEPs and Docs Still Applicable After Java 24
 
-- [JEP 484 — Class-File API](https://openjdk.org/jeps/484), [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): final trong JDK 24.
+- [JEP 484 — Class-File API](https://openjdk.org/jeps/484), [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): final in JDK 24.
 - [JEP 478 — Key Derivation Function API (Preview)](https://openjdk.org/jeps/478), [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510): preview 24, final 25.
 - [JEP 487 — Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487), [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): final JDK 25.
-- [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): preview 24, tiếp tục kiểm tra preview signatures trên JDK đích.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): hành vi Security Manager JDK 24.
-- [JEP 496 — Quantum-Resistant ML-KEM](https://openjdk.org/jeps/496): tham số ML-KEM mới; `KEM` engine đã có trước.
-- [JEP 277 — Enhanced Deprecation](https://openjdk.org/jeps/277): ý nghĩa `since` và `forRemoval`.
-- [Oracle Javadoc 27 — Deprecated API](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html), [Oracle Javadoc 27 — ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): đối chiếu trạng thái mới, không coi Javadoc 24 là điểm kết thúc.
+- [JEP 499 — Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): preview 24; continue checking preview signatures on target JDKs.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): JDK 24 Security Manager behavior.
+- [JEP 496 — Quantum-Resistant ML-KEM](https://openjdk.org/jeps/496): new ML-KEM parameters; `KEM` engine existed earlier.
+- [JEP 277 — Enhanced Deprecation](https://openjdk.org/jeps/277): meaning of `since` and `forRemoval`.
+- [Oracle Javadoc 27 — Deprecated API](https://docs.oracle.com/en/java/javase/27/docs/api/deprecated-list.html), [Oracle Javadoc 27 — ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): check current status rather than treating Javadoc 24 as the final word.
 
-### 16.3. Tóm tắt quyết định
+### 16.3. Decision Summary
 
-**Ghi nhớ:** Dùng **Javadoc 24/New API** để tìm phần tử **được thêm ở 24** (như `Gatherers` và `java.lang.classfile` **final**, hoặc `javax.crypto.KDF` **preview**); dùng **Deprecated API** để biết API **vẫn tồn tại nhưng nên thay** (ví dụ `ZipError`, `AWTPermission` bị đánh dấu `forRemoval=true` từ 24); dùng **Migration Guide Removed APIs** để xác định **đã bị xóa thật** (Java SE 24: `java.awt.Window.warningString` và `javax.naming.Context.APPLET`). **`forRemoval=true` không có nghĩa removed**, và **symbol còn tồn tại không bảo đảm hành vi vẫn hoạt động** (Security Manager bị vô hiệu hóa từ 24). Để nâng cấp hiện hành, kết hợp **`javac --release`, `jdeprscan`, `jdeps`, integration tests** và **Javadoc 25–27**. Ưu tiên API final đang được hỗ trợ, thay API deprecated đúng ngữ nghĩa, và không duy trì lối dùng preview/legacy không còn phù hợp.
-
+**Remember:** Use **Javadoc 24/New API** to find elements **added in 24** (such as final `Gatherers` and `java.lang.classfile`, or preview `javax.crypto.KDF`); use **Deprecated API** to learn which APIs **still exist yet should be replaced** (e.g., `ZipError`, `AWTPermission` marked `forRemoval=true` in 24); use **Migration Guide Removed APIs** to identify **what was actually removed** (Java SE 24: `java.awt.Window.warningString` and `javax.naming.Context.APPLET`). **`forRemoval=true` does not mean removed**, and **a symbol remaining present does not guarantee its behavior still works** (Security Manager disabled since 24). For modern upgrades, combine **`javac --release`, `jdeprscan`, `jdeps`, integration tests**, and **Javadoc 25–27**. Prefer supported final APIs, replace deprecated APIs semantically, and avoid carrying forward obsolete preview or legacy usage.

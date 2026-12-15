@@ -1,26 +1,26 @@
-# DateTimeException và dữ liệu không hợp lệ trong java.time
+# DateTimeException and Invalid Data in `java.time`
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi làm việc với ngày giờ trong ứng dụng Java, một chuỗi có dạng giống ngày tháng chưa chắc biểu diễn **ngày hợp lệ**. Người dùng có thể nhập `2023-02-29`, `2024-13-01`, `24:15`, hoặc một local date-time rơi đúng khoảng chuyển đổi giờ mùa hè tại một múi giờ cụ thể. Java cung cấp những công cụ xác thực các trường hợp này và báo lỗi qua nhóm **`DateTimeException`**.
+When working with dates and times in a Java application, a string that looks like a date does not necessarily represent a **valid date**. Users can enter `2023-02-29`, `2024-13-01`, `24:15`, or a local date-time falling right inside a daylight saving time transition in a particular time zone. Java provides tools to validate these cases and report errors through the **`DateTimeException`** family.
 
-`java.time.DateTimeException` kế thừa `RuntimeException`. Nó được dùng khi quá trình **tạo**, **truy vấn** hoặc **thao tác** các đối tượng ngày giờ gặp giá trị không hợp lệ hay thao tác không hỗ trợ. `DateTimeParseException`, `ZoneRulesException` và `UnsupportedTemporalTypeException` là những subclass quan trọng.
+`java.time.DateTimeException` extends `RuntimeException`. It is used when **creating**, **querying**, or **manipulating** date-time objects encounters invalid values or unsupported operations. `DateTimeParseException`, `ZoneRulesException`, and `UnsupportedTemporalTypeException` are key subclasses.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- Những đầu vào ngày/giờ nào gây `DateTimeException` hoặc `DateTimeParseException`.
-- Khác biệt giữa **chuỗi sai cú pháp**, **ngày không tồn tại** và **dữ liệu thiếu**.
-- Vai trò của `DateTimeFormatter` cùng `ResolverStyle.STRICT`, `SMART` và `LENIENT`.
-- Cạm bẫy từ `uuuu`, `yyyy`, pattern mặc định và việc “tự sửa” ngày sai.
-- Những trường hợp DST *gap/overlap* khiến local date-time hợp lệ về mặt số học nhưng không xác định một thời điểm duy nhất.
-- Những thao tác ngày giờ tự điều chỉnh có chủ đích như `plusMonths`, phân biệt với exception.
-- Thiết kế validation trả mã lỗi ổn định, kiểm thử biên, và bắt lỗi đúng phạm vi.
+- Which date/time inputs cause `DateTimeException` or `DateTimeParseException`.
+- Differences between **syntactically malformed strings**, **nonexistent dates**, and **missing data**.
+- The role of `DateTimeFormatter` together with `ResolverStyle.STRICT`, `SMART`, and `LENIENT`.
+- Pitfalls involving `uuuu`, `yyyy`, default patterns, and "auto-correcting" invalid dates.
+- DST *gap/overlap* cases where a local date-time is arithmetically valid yet fails to identify a single point in time.
+- Operations that intentionally adjust dates such as `plusMonths`, distinguished from exceptions.
+- Designing validation that returns stable error codes, boundary testing, and catching errors at the right scope.
 
-Đây là các kiến thức từ Java 8 **vẫn áp dụng trong Java hiện đại, không phải kỹ thuật legacy**. Những chương trình đầy đủ bên dưới chạy với **JDK 17+**; nơi dùng tính năng xuất hiện sau Java 8 sẽ được ghi chú.
+This knowledge from Java 8 **still applies in modern Java, not legacy techniques**. The complete programs below run on **JDK 17+**; places using post-Java 8 features will be noted.
 
-## 2. Phân loại DateTimeException và các lỗi liên quan
+## 2. Classification of DateTimeException and Related Errors
 
-Sơ đồ kế thừa rút gọn:
+Abbreviated inheritance diagram:
 
 ```text
 RuntimeException
@@ -32,56 +32,56 @@ RuntimeException
           +-- java.time.zone.ZoneRulesException
 ```
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 | --- | --- | --- |
-| `DateTimeException` | Giá trị/thao tác date-time không hợp lệ | `LocalDate.of(2023, 2, 29)` |
-| `DateTimeParseException` | Thất bại khi đọc/resolve chuỗi vào kiểu temporal | `LocalDate.parse("2023-02-29")` |
-| `UnsupportedTemporalTypeException` | Truy vấn field/unit không được kiểu temporal hỗ trợ | Hỏi `HOUR_OF_DAY` từ `LocalDate` |
-| `ZoneRulesException` | Thiếu hoặc không truy xuất được quy tắc timezone | `ZoneId.of("Mars/Phobos")` trên TZDB thông thường |
-| `NullPointerException` | Đưa `null` vào tham số bắt buộc non-null | `LocalDate.parse(null)` |
-| `IllegalArgumentException` | Tham số cấu hình API không hợp lệ | `DateTimeFormatter.ofPattern("QQQQQQ")` |
-| `ArithmeticException` | Một số phép cộng/trừ ngày giờ xảy ra tràn số học | Tùy overload và giá trị lượng tăng rất lớn |
+| `DateTimeException` | Invalid date-time value or operation | `LocalDate.of(2023, 2, 29)` |
+| `DateTimeParseException` | Failure while reading/resolving a string into a temporal type | `LocalDate.parse("2023-02-29")` |
+| `UnsupportedTemporalTypeException` | Querying a field/unit unsupported by the temporal type | Querying `HOUR_OF_DAY` from `LocalDate` |
+| `ZoneRulesException` | Missing or unresolvable time zone rules | `ZoneId.of("Mars/Phobos")` on standard TZDB |
+| `NullPointerException` | Passing `null` to a required non-null parameter | `LocalDate.parse(null)` |
+| `IllegalArgumentException` | Invalid API configuration argument | `DateTimeFormatter.ofPattern("QQQQQQ")` |
+| `ArithmeticException` | Arithmetic overflow in certain date-time addition/subtraction calls | Depends on overload and very large increment values |
 
-**Hai điểm phải phân biệt:**
+**Two points to distinguish:**
 
-1. `DateTimeException` là **unchecked exception**; nó không bắt buộc method khai báo `throws`.
-2. **Không phải mọi lỗi khi thao tác ngày giờ đều thuộc DateTimeException**. `null`, pattern cấu hình sai hoặc overflow toán học có thể mang loại exception khác. Đừng catch `DateTimeException` rồi kết luận tất cả đều là lỗi của người nhập.
+1. `DateTimeException` is an **unchecked exception**; methods are not required to declare `throws`.
+2. **Not every error during date-time operations is a `DateTimeException`**. `null`, malformed patterns, or arithmetic overflow can throw other exception types. Do not catch `DateTimeException` and assume every failure is bad user input.
 
-Nếu cùng một khối `try` xử lý cả lỗi parse và các lỗi date-time khác, thứ tự catch phải từ **subclass tới superclass**. `DateTimeParseException` kế thừa `DateTimeException`, nên phải đứng trước.
+If a single `try` block handles both parse errors and other date-time errors, catch order must run from **subclass to superclass**. `DateTimeParseException` extends `DateTimeException`, so it must come first.
 
-## 3. Dữ liệu không hợp lệ khi tạo ngày giờ
+## 3. Invalid Data When Creating Date-Times
 
-### 3.1. LocalDate.of kiểm tra tổ hợp ngày-tháng-năm
+### 3.1. LocalDate.of Validates the Day-Month-Year Combination
 
-`LocalDate.of(year, month, dayOfMonth)` không chỉ kiểm tra từng trường độc lập, mà còn xác thực liệu tổ hợp đó tồn tại trong lịch ISO:
+`LocalDate.of(year, month, dayOfMonth)` checks not only each field individually, but also whether the combination exists in the ISO calendar:
 
 ```java
-// Mã minh họa; cần import java.time.LocalDate.
-LocalDate leap = LocalDate.of(2024, 2, 29); // Hợp lệ.
+// Illustrative code; requires import java.time.LocalDate.
+LocalDate leap = LocalDate.of(2024, 2, 29); // Valid.
 LocalDate invalid = LocalDate.of(2023, 2, 29); // DateTimeException.
 ```
 
-Ví dụ sai thường gặp:
+Common invalid examples:
 
-| Đầu vào | Kết quả |
+| Input | Outcome |
 | --- | --- |
-| `LocalDate.of(2024, 2, 29)` | Hợp lệ: năm nhuận |
-| `LocalDate.of(2023, 2, 29)` | Lỗi: tháng 2/2023 có 28 ngày |
-| `LocalDate.of(2024, 4, 31)` | Lỗi: tháng 4 chỉ có 30 ngày |
-| `LocalDate.of(2024, 13, 1)` | Lỗi: tháng 13 không tồn tại |
-| `LocalDate.of(2024, 1, 0)` | Lỗi: ngày trong tháng phải bắt đầu từ 1 |
+| `LocalDate.of(2024, 2, 29)` | Valid: leap year |
+| `LocalDate.of(2023, 2, 29)` | Error: Feb 2023 has 28 days |
+| `LocalDate.of(2024, 4, 31)` | Error: April has only 30 days |
+| `LocalDate.of(2024, 13, 1)` | Error: month 13 does not exist |
+| `LocalDate.of(2024, 1, 0)` | Error: day of month must start at 1 |
 
-**Lưu ý về năm nhuận:** Việc chia hết cho 4 không phải quy tắc đầy đủ trong lịch Gregorian. Năm chia hết cho 100 không nhuận, trừ khi chia hết cho 400. Dùng `LocalDate` và `Year.isLeap(year)` thay vì tự viết điều kiện thiếu nhánh.
+**Leap-year note:** Divisibility by 4 is not the complete rule in the Gregorian calendar. Years divisible by 100 are not leap years unless divisible by 400. Use `LocalDate` and `Year.isLeap(year)` instead of writing incomplete custom conditions.
 
-### 3.2. LocalTime, ZoneOffset và giới hạn trường
+### 3.2. LocalTime, ZoneOffset, and Field Bounds
 
-`LocalTime.of(hour, minute)` chấp nhận giờ từ `0` đến `23`, phút từ `0` đến `59`. Vì vậy `LocalTime.of(24, 15)` ném `DateTimeException`.
+`LocalTime.of(hour, minute)` accepts hours from `0` to `23` and minutes from `0` to `59`. Thus `LocalTime.of(24, 15)` throws `DateTimeException`.
 
-`ZoneOffset` có phạm vi hợp lệ tối đa ±18 giờ. `ZoneOffset.ofHours(19)` ném `DateTimeException`. Không nên tự chấp nhận offset ngoài phạm vi rồi cố “ép” về một offset gần nhất.
+`ZoneOffset` has a maximum valid range of ±18 hours. `ZoneOffset.ofHours(19)` throws `DateTimeException`. Do not accept out-of-range offsets and try to "clamp" them to the nearest valid offset.
 
-### Ví dụ 1 — DateConstructDemo.java
+### Example 1 — DateConstructDemo.java
 
-Tạo file **DateConstructDemo.java**:
+Create the file **DateConstructDemo.java**:
 
 ```java
 import java.time.DateTimeException;
@@ -134,27 +134,27 @@ hour24=DateTimeException
 offset19=DateTimeException
 ```
 
-Hàm `test` chỉ là công cụ **minh họa và kiểm thử** các hành vi từ API. Code production không nên chỉ bắt mọi `DateTimeException` rồi bỏ qua nguyên nhân. Với từng field đầu vào, cần cung cấp phản hồi rõ ràng cho người dùng.
+The `test` helper is solely a tool for **illustrating and testing** API behaviors. Production code should not catch every `DateTimeException` and ignore the cause. For each input field, provide clear feedback to the user.
 
-## 4. DateTimeParseException: lỗi khi chuyển chuỗi sang ngày giờ
+## 4. DateTimeParseException: Errors When Converting Strings to Date-Times
 
-`DateTimeParseException` ở `java.time.format` được ném khi việc parse không thể hoàn tất. Hai trường hợp thường gặp:
+`DateTimeParseException` in `java.time.format` is thrown when parsing cannot complete. Two common cases:
 
-- **Sai cú pháp**: `"2024/02/29"` không khớp định dạng ISO `uuuu-MM-dd`.
-- **Sai ngữ nghĩa ngày**: `"2023-02-29"` trông đúng định dạng nhưng ngày không tồn tại.
+- **Syntax error**: `"2024/02/29"` does not match ISO format `uuuu-MM-dd`.
+- **Semantic date error**: `"2023-02-29"` looks syntactically well-formed, yet the date does not exist.
 
-`LocalDate.parse(text)` sử dụng `DateTimeFormatter.ISO_LOCAL_DATE`, một formatter với quy tắc resolve **STRICT**.
+`LocalDate.parse(text)` uses `DateTimeFormatter.ISO_LOCAL_DATE`, a formatter with **`STRICT`** resolution rules.
 
 ```java
-// Các dòng minh họa độc lập về ý nghĩa; dòng sai sẽ ném exception.
+// Standalone semantic illustration; invalid lines throw exceptions.
 LocalDate.parse("2024-02-29"); // 2024-02-29.
 LocalDate.parse("2023-02-29"); // DateTimeParseException.
 LocalDate.parse("2024/02/29"); // DateTimeParseException.
 ```
 
-### 4.1. Phân biệt parse với tạo ngày bằng số
+### 4.1. Distinguishing Parsing from Numeric Date Construction
 
-| Đầu vào | Method | Loại lỗi khi thất bại |
+| Input | Method | Error type on failure |
 | --- | --- | --- |
 | `2023, 2, 29` | `LocalDate.of` | `DateTimeException` |
 | `"2023-02-29"` | `LocalDate.parse` | `DateTimeParseException` |
@@ -162,65 +162,65 @@ LocalDate.parse("2024/02/29"); // DateTimeParseException.
 | `null` | `LocalDate.parse(null)` | `NullPointerException` |
 | `2023, 366` | `LocalDate.ofYearDay` | `DateTimeException` |
 
-**Không dựa vào tên method `parse` để cho rằng nó sẽ biến null thành một ngày rỗng.** Với `null`, caller phải xác thực input trước theo contract.
+**Do not assume from the name `parse` that it turns `null` into an empty date.** For `null`, callers must validate inputs beforehand according to contract.
 
-### 4.2. getParsedString và getErrorIndex
+### 4.2. getParsedString and getErrorIndex
 
-`DateTimeParseException` bổ sung các thông tin:
+`DateTimeParseException` exposes additional details:
 
 ```java
-// Chữ ký minh họa.
+// Illustrative signatures.
 String getParsedString();
 int getErrorIndex();
 ```
 
-- `getParsedString()` trả lại chuỗi đang được parse.
-- `getErrorIndex()` cho biết chỉ số nơi parser ghi nhận lỗi, tính từ `0`.
+- `getParsedString()` returns the string that was being parsed.
+- `getErrorIndex()` gives the `0`-based index where the parser detected the error.
 
-Ví dụ ký tự `/` đầu tiên trong `"2024/02/29"` nằm ở index `4`. Tuy nhiên khi lỗi xuất phát từ **resolve ngữ nghĩa ngày** (như năm không nhuận), error index không nhất thiết chỉ đúng field “ngày”. Đây là vị trí parser báo lỗi, không phải hệ thống xác định nguyên nhân nghiệp vụ hoàn chỉnh.
+For example, the first `/` in `"2024/02/29"` is at index `4`. However, when an error arises during **date semantic resolution** (such as a non-leap year), the error index does not necessarily point directly to the "day" field. It is where the parser reported failure, not a complete business root-cause classifier.
 
-Cần lưu ý **quyền riêng tư**: `getParsedString()` chứa nguyên input, có thể là ngày sinh hoặc thông tin cá nhân. Chỉ log dữ liệu phù hợp với chính sách bảo mật. Không dùng `ex.getMessage()` làm chuỗi API contract cố định; message dành cho chẩn đoán và có thể thay đổi theo JDK.
+Keep **privacy** in mind: `getParsedString()` contains the raw input, which may be a birth date or personal data. Only log data allowed under security policy. Do not treat `ex.getMessage()` as a fixed API contract string; messages are for diagnostics and can change across JDKs.
 
-## 5. ResolverStyle: STRICT, SMART và LENIENT
+## 5. ResolverStyle: STRICT, SMART, and LENIENT
 
-Parse với `DateTimeFormatter` có hai công đoạn chính:
+Parsing with `DateTimeFormatter` has two main phases:
 
-1. **Đọc văn bản** theo pattern/formatter thành các cặp field–value.
-2. **Resolve** các field thành ngày/giờ có ý nghĩa theo lịch, có thể xác thực hoặc điều chỉnh.
+1. **Reading text** per pattern/formatter into field–value pairs.
+2. **Resolving** those fields into meaningful calendar dates/times, potentially validating or adjusting them.
 
-`ResolverStyle` điều khiển công đoạn thứ **hai**.
+`ResolverStyle` controls the **second** phase.
 
-| Chế độ | Ý nghĩa | `2023-02-29` với pattern `uuuu-MM-dd` |
+| Mode | Meaning | `2023-02-29` with pattern `uuuu-MM-dd` |
 | --- | --- | --- |
-| `STRICT` | Yêu cầu ngày chính xác và tồn tại | Từ chối |
-| `SMART` | Có thể điều chỉnh theo quy tắc thông minh | `2023-02-28` |
-| `LENIENT` | Cho phép mang số ngày vượt sang tháng kế tiếp | `2023-03-01` |
+| `STRICT` | Requires the exact date to exist | Rejected |
+| `SMART` | Can adjust using smart rules | `2023-02-28` |
+| `LENIENT` | Allows excess days to overflow into the next month | `2023-03-01` |
 
-Điểm rất dễ bỏ sót:
+An easily overlooked detail:
 
-- `DateTimeFormatter.ofPattern("uuuu-MM-dd")` mặc định dùng **`ResolverStyle.SMART`**.
-- `DateTimeFormatter.ISO_LOCAL_DATE` dùng **`ResolverStyle.STRICT`**.
-- `LocalDate.parse(text)` mặc định dùng ISO formatter nghiêm ngặt.
+- `DateTimeFormatter.ofPattern("uuuu-MM-dd")` defaults to **`ResolverStyle.SMART`**.
+- `DateTimeFormatter.ISO_LOCAL_DATE` uses **`ResolverStyle.STRICT`**.
+- `LocalDate.parse(text)` uses the strict ISO formatter by default.
 
-Nếu ngày do người dùng nhập **phải tồn tại đúng như đã nhập**, đừng vô tình dùng `ofPattern(...)` mặc định rồi chấp nhận ngày đã được tự sửa.
+If user-entered dates **must exist exactly as entered**, do not accidentally use default `ofPattern(...)` and silently accept adjusted dates.
 
-### 5.1. uuuu và yyyy không phải lúc nào cũng tương đương
+### 5.1. uuuu and yyyy Are Not Always Equivalent
 
-Pattern trong `DateTimeFormatter` có các ký tự khác nhau:
+Patterns in `DateTimeFormatter` have distinct letters:
 
 - `u`: proleptic year.
-- `y`: year-of-era, tức năm trong kỷ nguyên.
-- `Y`: week-based-year, năm theo tuần.
-- `M`: tháng; `m`: phút.
-- `d`: ngày trong tháng; `D`: ngày trong năm.
+- `y`: year-of-era.
+- `Y`: week-based-year.
+- `M`: month; `m`: minute.
+- `d`: day of month; `D`: day of year.
 
-Khi cần parse một ngày ISO strict không kèm era, `"uuuu-MM-dd"` là lựa chọn rõ ràng. Với `"yyyy-MM-dd"` cùng `ResolverStyle.STRICT`, năm có thể chỉ được đọc thành `YEAR_OF_ERA`; nếu không có era để resolve, một chuỗi ngày tưởng hợp lệ như `"2024-02-29"` vẫn có thể bị từ chối. Ví dụ này đã được kiểm thử với JDK.
+When strict-parsing an ISO date without an era, `"uuuu-MM-dd"` is the clear choice. With `"yyyy-MM-dd"` and `ResolverStyle.STRICT`, the year may be parsed only as `YEAR_OF_ERA`; without an era to resolve it, a seemingly valid date string like `"2024-02-29"` can still be rejected. This behavior has been verified on the JDK.
 
-**Không tự chọn pattern theo thói quen từ các API formatting khác**, vì `DateTimeFormatter` có semantics riêng cho từng chữ.
+**Do not choose patterns out of habit from other formatting APIs**, since `DateTimeFormatter` assigns specific semantics to each letter.
 
-### Ví dụ 2 — ResolverStylesDemo.java
+### Example 2 — ResolverStylesDemo.java
 
-Tạo file **ResolverStylesDemo.java**:
+Create the file **ResolverStylesDemo.java**:
 
 ```java
 import java.time.LocalDate;
@@ -302,27 +302,27 @@ syntax=REJECTED
 index=4
 ```
 
-**Diễn giải:** cùng dữ liệu sai `2023-02-29`, STRICT từ chối, SMART sửa thành ngày cuối tháng và LENIENT chuyển sang tháng kế tiếp. Hành vi không tạo lỗi không nhất thiết đồng nghĩa đúng yêu cầu nghiệp vụ. Ngày sinh, ngày pháp lý, hạn thanh toán thường cần **không tự động sửa** dữ liệu nhập ngoài ý muốn.
+**Interpretation:** given the same invalid input `2023-02-29`, `STRICT` rejects it, `SMART` adjusts it to the end of the month, and `LENIENT` carries over into the next month. Not throwing an error does not automatically mean matching business requirements. Birth dates, legal dates, and payment deadlines usually require **no unintended auto-correction** of user input.
 
-`DateTimeFormatterBuilder.parseStrict()` là một lựa chọn khác liên quan tới **quy tắc đọc ký tự**; nó không thay thế `withResolverStyle(ResolverStyle.STRICT)` trong bước resolve lịch. Cần phân biệt hai cấp này khi xây formatter tùy biến.
+`DateTimeFormatterBuilder.parseStrict()` is a separate option governing **character parsing rules**; it does not replace `withResolverStyle(ResolverStyle.STRICT)` in the calendar resolution step. Distinguish these two levels when building custom formatters.
 
-## 6. Thiết kế xác thực dữ liệu từ người dùng
+## 6. Designing User Input Validation
 
-Dữ liệu nhập nên được chia thành các trường hợp có ý nghĩa:
+Input data should be categorized into meaningful outcomes:
 
-1. **MISSING:** chưa nhập, `null` hoặc chuỗi blank theo contract.
-2. **INVALID_DATE:** chuỗi không parse được theo định dạng quy định hoặc không tồn tại trong lịch.
-3. **VALID:** ngày có thể tạo thành `LocalDate`.
-4. **BUSINESS_INVALID:** ngày hợp lệ theo lịch nhưng không đáp ứng quy tắc ứng dụng, ví dụ ngày kết thúc trước ngày bắt đầu.
+1. **MISSING:** not entered, `null`, or blank string per contract.
+2. **INVALID_DATE:** string fails to parse in the specified format or does not exist in the calendar.
+3. **VALID:** date can be constructed into a `LocalDate`.
+4. **BUSINESS_INVALID:** valid calendar date that violates application rules, e.g., end date before start date.
 
-Ứng dụng có thể tách riêng `INVALID_FORMAT` và `INVALID_CALENDAR_DATE` nếu cần thông báo cụ thể. Tuy nhiên, không nên cố suy ra chính xác từng trường từ `DateTimeParseException.getErrorIndex()` trong mọi trường hợp.
+Applications can separate `INVALID_FORMAT` and `INVALID_CALENDAR_DATE` if distinct user messages are needed. However, avoid trying to deduce the exact field from `DateTimeParseException.getErrorIndex()` in all cases.
 
-### 6.1. Vì sao không trả LocalDate.now() khi parse sai?
+### 6.1. Why Not Return LocalDate.now() on Parse Failure?
 
-Mẫu sai:
+Bad pattern:
 
 ```java
-// KHÔNG NÊN: dữ liệu sai bị biến thành ngày hiện tại.
+// DO NOT DO THIS: invalid input turns into today's date.
 try {
     return LocalDate.parse(raw);
 } catch (DateTimeParseException ex) {
@@ -330,13 +330,13 @@ try {
 }
 ```
 
-Đây chỉ là đoạn minh họa nằm trong một method có biến `raw`. Nó làm mất dữ liệu gốc, tạo ngày hợp lệ giả, và có thể thay đổi ý nghĩa hóa đơn, ngày đặt chỗ, ngày đến hạn hoặc lịch hẹn.
+This is just an illustrative snippet inside a method with variable `raw`. It loses original input, fabricates a valid date, and can alter the meaning of invoices, bookings, due dates, or schedules.
 
-Thay vào đó, hãy trả một kiểu kết quả với **mã lỗi ổn định**, hoặc ném exception miền nghiệp vụ được giải thích rõ.
+Instead, return a result type with a **stable error code**, or throw a clearly explained domain exception.
 
-### Ví dụ 3 — InputParsingDemo.java
+### Example 3 — InputParsingDemo.java
 
-Tạo file **InputParsingDemo.java**:
+Create the file **InputParsingDemo.java**:
 
 ```java
 import java.time.LocalDate;
@@ -408,46 +408,46 @@ input=2023-02-29 -> INVALID_DATE
 input=2024/02/29 -> INVALID_DATE
 ```
 
-**Lưu ý phiên bản:** `record` là tính năng chính thức từ Java 16, và `String.isBlank()` có từ Java 11. Code trên dành cho JDK 17+. Trong code base phải biên dịch với Java 8, thay `record` bằng một class bất biến, và thay `isBlank()` bằng điều kiện tương ứng với yêu cầu blank (ví dụ `trim().isEmpty()`, nhưng không hoàn toàn tương đương với `isBlank()` cho mọi khoảng trắng Unicode). `LocalDate.parse` và `DateTimeFormatter.ISO_LOCAL_DATE` vẫn dùng được trong Java 8.
+**Version note:** `record` became an official feature in Java 16, and `String.isBlank()` arrived in Java 11. The code above targets JDK 17+. In codebases that must compile on Java 8, replace `record` with an immutable class, and replace `isBlank()` with an appropriate blank check matching requirements (e.g., `trim().isEmpty()`, noting it is not completely identical to `isBlank()` for all Unicode whitespace). `LocalDate.parse` and `DateTimeFormatter.ISO_LOCAL_DATE` work in Java 8.
 
-**Thiết kế input:** Ví dụ giữ nguyên `raw` thay vì trim trước parse. Nếu business cho phép khoảng trắng trước/sau, có thể chuẩn hóa có chủ đích rồi parse. Nhưng cần ghi rõ quy tắc đó, không âm thầm chấp nhận format không công bố.
+**Input design:** The example keeps `raw` as-is rather than trimming before parsing. If the business allows leading/trailing whitespace, normalize intentionally before parsing—just document that rule explicitly instead of silently accepting unannounced formats.
 
-**Bảo mật logging:** Ví dụ in dữ liệu giả an toàn. Với input thật, đặc biệt là ngày sinh và dữ liệu cá nhân, không tự động ghi nguyên chuỗi vào log. Ưu tiên mã lỗi và metadata được phép.
+**Logging security:** The example prints safe synthetic test data. For real inputs, especially birth dates and personal data, do not log raw strings automatically. Prefer error codes and permitted metadata.
 
-## 7. LocalDateTime hợp lệ chưa chắc hợp lệ trong timezone
+## 7. A Valid LocalDateTime May Still Be Invalid in a Time Zone
 
-`LocalDateTime` lưu **ngày và giờ địa phương** nhưng không chứa `ZoneId` hoặc UTC offset. Các trường `2024-03-31T02:30` hợp lệ về mặt số học, nhưng khi dùng `Europe/Paris`, thời điểm đó có thể nằm trong khoảng **DST gap** và không tồn tại.
+`LocalDateTime` stores **local date and time**, without `ZoneId` or UTC offset. The fields `2024-03-31T02:30` are arithmetically valid, yet in `Europe/Paris` that moment falls inside a **DST gap** and does not exist.
 
-### 7.1. Gap và overlap
+### 7.1. Gap and Overlap
 
-*Gap* là khoảng giờ địa phương bị nhảy qua khi offset tiến lên. Ví dụ vào ngày 31/03/2024 tại Paris, khoảng `02:30` không tồn tại do chuyển giờ mùa hè.
+A *gap* is a local time interval skipped when the offset springs forward. For example, on 31/03/2024 in Paris, `02:30` does not exist due to the daylight saving shift.
 
-*Overlap* là khoảng giờ địa phương xảy ra hai lần khi offset lùi lại. Ví dụ `2024-10-27T02:30` tại Paris có thể biểu diễn **hai Instant** khác nhau, một với `+02:00` và một với `+01:00`.
+An *overlap* is a local time interval occurring twice when the offset falls back. For example, `2024-10-27T02:30` in Paris can represent **two different `Instant`s**, one with `+02:00` and one with `+01:00`.
 
-Một `ZonedDateTime` kết hợp local date-time với quy tắc của `ZoneId`. Một số factory/conversion có chính sách giải quyết gap/overlap tự động, không nhất thiết ném exception:
+A `ZonedDateTime` combines a local date-time with `ZoneId` rules. Some factories/conversions apply automatic gap/overlap resolution policies rather than throwing an exception:
 
-- `local.atZone(zone)` trong gap thường **đẩy thời gian địa phương về sau** theo độ dài gap.
-- Trong overlap, nếu không có offset ưu tiên, thường chọn **offset sớm hơn** theo contract.
-- `withLaterOffsetAtOverlap()` chọn offset muộn hơn trong overlap khi khả dụng.
-- `ZonedDateTime.ofStrict(local, offset, zone)` yêu cầu offset hợp lệ cho local date-time và zone; nếu không hợp lệ, ném `DateTimeException`.
+- `local.atZone(zone)` in a gap generally **pushes local time forward** by the gap length.
+- In an overlap, without a preferred offset, it generally chooses the **earlier offset** per contract.
+- `withLaterOffsetAtOverlap()` selects the later offset in an overlap when available.
+- `ZonedDateTime.ofStrict(local, offset, zone)` requires the offset to be valid for that local date-time and zone; otherwise it throws `DateTimeException`.
 
-**Chính sách nghiệp vụ:** Với đặt lịch cần độ chính xác tuyệt đối, không được coi việc `atZone` chạy thành công là bằng chứng local time người dùng nhập tồn tại duy nhất.
+**Business policy:** For scheduling requiring strict accuracy, never treat `atZone` succeeding without error as proof that the user-entered local time uniquely exists.
 
-### 7.2. Kiểm tra ZoneRules.getValidOffsets
+### 7.2. Checking ZoneRules.getValidOffsets
 
-`zone.getRules().getValidOffsets(localDateTime)` cho biết các offset hợp lệ cho local time:
+`zone.getRules().getValidOffsets(localDateTime)` reports the valid offsets for a local time:
 
-| Số offset | Ý nghĩa thường gặp |
+| Offset count | Typical meaning |
 | --- | --- |
-| `0` | Gap: local time không tồn tại |
-| `1` | Thời điểm thông thường |
-| `2` | Overlap: local time mơ hồ, hai offset |
+| `0` | Gap: local time does not exist |
+| `1` | Normal point in time |
+| `2` | Overlap: ambiguous local time, two offsets |
 
-Khi ứng dụng cần validation nghiêm ngặt, hãy kiểm tra kết quả này rồi **chọn chính sách**: từ chối gap, chọn một offset trong overlap hoặc hỏi người dùng.
+When strict validation is required, inspect this result and **apply a policy**: reject gaps, choose an offset in overlaps, or prompt the user.
 
-### Ví dụ 4 — ZoneTransitionDemo.java
+### Example 4 — ZoneTransitionDemo.java
 
-Tạo file **ZoneTransitionDemo.java**:
+Create the file **ZoneTransitionDemo.java**:
 
 ```java
 import java.time.DateTimeException;
@@ -500,7 +500,7 @@ javac ZoneTransitionDemo.java
 java ZoneTransitionDemo
 ```
 
-Stdout đã kiểm tra với quy tắc timezone lịch sử hiện hành cho năm 2024:
+Stdout verified against current historical time zone rules for 2024:
 
 ```text
 gapOffsets=0
@@ -511,23 +511,23 @@ overlapEarlier=2024-10-27T02:30+02:00[Europe/Paris]
 overlapLater=2024-10-27T02:30+01:00[Europe/Paris]
 ```
 
-**Bốn bài học quan trọng:**
+**Four key lessons:**
 
-1. Gap có `0` valid offsets nhưng `atZone` vẫn có thể **điều chỉnh sang 03:30**, không ném exception. Đây là behavior đã được định nghĩa, không phải chứng cứ cho thấy `02:30` tồn tại.
-2. `ofStrict` có thể dùng khi cần từ chối offset không hợp lệ thay vì tự điều chỉnh.
-3. Overlap có hai offset nên phải phân định thời điểm mong muốn. Cùng `LocalDateTime` không đồng nghĩa cùng `Instant`.
-4. Lịch sử timezone phụ thuộc cơ sở dữ liệu quy tắc TZDB mà JDK cung cấp. Khi kiểm thử, dùng zone và ngày cố định, quản lý phiên bản timezone data phù hợp; không suy ra mọi zone luôn có quy tắc DST giống Paris.
+1. A gap has `0` valid offsets, yet `atZone` can still **adjust to `03:30`** without throwing an exception. That is defined behavior, not evidence that `02:30` existed.
+2. `ofStrict` can be used when invalid offsets must be rejected instead of auto-adjusted.
+3. An overlap has two offsets so the intended point in time must be disambiguated. Same `LocalDateTime` does not imply same `Instant`.
+4. Time zone history depends on the TZDB rules database supplied by the JDK. In testing, use fixed zones and dates, manage timezone data versions properly, and do not assume all zones share Paris's DST rules.
 
-`ZoneId.of("Europe/Paris")` định danh **vùng có quy tắc lịch sử**, khác `ZoneOffset.of("+02:00")` là một offset cố định. Không thay thế vùng địa lý bằng offset cố định nếu lịch hẹn cần tuân thủ DST trong tương lai.
+`ZoneId.of("Europe/Paris")` identifies a **region with historical rules**, unlike `ZoneOffset.of("+02:00")`, which is a fixed offset. Do not replace a geographic region with a fixed offset when appointments must follow future DST rules.
 
-## 8. Phép toán ngày giờ có thể điều chỉnh hợp lệ mà không báo lỗi
+## 8. Date-Time Arithmetic Can Adjust Validly Without Throwing Errors
 
-Một lỗi tư duy khác là cho rằng nếu phép tính không ném `DateTimeException` thì kết quả chính xác bằng những field gốc cộng số học thông thường.
+Another mental trap is assuming that if a calculation does not throw `DateTimeException`, the result equals simple arithmetic addition on the original fields.
 
-`LocalDate.plusMonths` và `plusYears` có **quy tắc điều chỉnh ngày trong tháng** để kết quả hợp lệ:
+`LocalDate.plusMonths` and `plusYears` follow a **day-of-month clamping rule** to produce a valid result:
 
 ```java
-// Mã minh họa.
+// Illustrative code.
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
 LocalDate feb = jan31.plusMonths(1);
 // feb = 2024-02-29
@@ -537,16 +537,16 @@ LocalDate nextYear = leap.plusYears(1);
 // nextYear = 2025-02-28
 ```
 
-`LocalDate.of(2024, 2, 31)` lại ném exception. Điều này không mâu thuẫn:
+`LocalDate.of(2024, 2, 31)` throws an exception. There is no contradiction:
 
-- `of` cố tạo **đúng ngày được yêu cầu**, nên từ chối ngày không tồn tại.
-- `plusMonths` và `plusYears` định nghĩa **cách tính** khi ngày ở tháng/năm đích ngắn hơn: chọn ngày hợp lệ cuối cùng.
+- `of` attempts to construct **the exact requested date**, so it rejects nonexistent dates.
+- `plusMonths` and `plusYears` define **how to compute** when the day in the target month/year is shorter: pick the last valid day.
 
-**Nếu nghiệp vụ nói “tăng đúng một tháng nhưng phải giữ số ngày trong tháng”, chính sách điều chỉnh này có thể không thỏa mãn.** Cần xác định bằng luật nghiệp vụ chứ không trông chờ exception.
+**If business rules say "advance one month while preserving the day of month," this adjustment policy may not satisfy the requirement.** Verify against business rules rather than expecting an exception.
 
-### Ví dụ 5 — DateManipulationDemo.java
+### Example 5 — DateManipulationDemo.java
 
-Tạo file **DateManipulationDemo.java**:
+Create the file **DateManipulationDemo.java**:
 
 ```java
 import java.time.DateTimeException;
@@ -596,34 +596,34 @@ yearDay=2024-02-29
 invalidYearDay=REJECTED
 ```
 
-`withDayOfMonth(31)` trên tháng 4 yêu cầu một ngày không tồn tại nên bị từ chối. Ngày thứ `60` của năm nhuận 2024 là `29/02`; ngày thứ `366` của năm 2023 không tồn tại.
+`withDayOfMonth(31)` on April requests a nonexistent day and is rejected. Day `60` of leap year 2024 is `29/02`; day `366` of 2023 does not exist.
 
-Đối với hóa đơn/lịch đặt định kỳ, hãy viết test rõ quy tắc cuối tháng, chu kỳ năm nhuận, giờ mùa hè và xử lý khi kết quả vượt phạm vi `LocalDate`.
+For recurring billing or scheduling, write explicit tests for month-end rules, leap-year cycles, daylight saving transitions, and handling results beyond `LocalDate` bounds.
 
-## 9. Bắt đúng exception: DateTimeParseException trước DateTimeException
+## 9. Catching Exceptions Properly: DateTimeParseException Before DateTimeException
 
-`DateTimeParseException` là subclass của `DateTimeException`. Nếu cùng một `try` có nhiều catch, phải bắt subclass trước:
+`DateTimeParseException` is a subclass of `DateTimeException`. If a single `try` has multiple catch clauses, catch the subclass first:
 
 ```java
-// Mã minh họa đặt trong method có String input.
+// Illustrative code inside a method taking String input.
 try {
     return LocalDate.parse(input);
 } catch (DateTimeParseException ex) {
-    // Chuỗi input không parse được.
+    // Input string failed to parse.
     throw new IllegalArgumentException("Invalid date", ex);
 } catch (DateTimeException ex) {
-    // Vấn đề date-time khác, tùy thao tác trong try.
+    // Other date-time problem, depending on operations inside try.
     throw ex;
 }
 ```
 
-Nếu đảo thứ tự để catch `DateTimeException` trước, catch subclass phía sau sẽ trở thành **unreachable** và code không biên dịch.
+Reversing the order to catch `DateTimeException` first makes the subclass catch block **unreachable**, and the code will not compile.
 
-Trong code nghiệp vụ, chọn phạm vi `try` **nhỏ**; catch ngoại lệ dự kiến và trả lỗi có ý nghĩa, để các lỗi cấu hình hoặc bug không bị coi nhầm là lỗi người dùng.
+In business code, keep `try` scopes **narrow**; catch expected exceptions and return meaningful errors so configuration mistakes or bugs are not misclassified as user input errors.
 
-### Ví dụ 6 — ExceptionHierarchyDemo.java
+### Example 6 — ExceptionHierarchyDemo.java
 
-Tạo file **ExceptionHierarchyDemo.java**:
+Create the file **ExceptionHierarchyDemo.java**:
 
 ```java
 import java.time.DateTimeException;
@@ -683,77 +683,77 @@ pattern=IllegalArgumentException
 nullInput=NullPointerException
 ```
 
-Các ví dụ này chứng minh rằng một method date-time có thể vấp **các loại lỗi khác nhau**. `ZoneRulesException` là một `DateTimeException` về cấu hình/rules của múi giờ; `IllegalArgumentException` trong ví dụ là lỗi pattern từ code; `NullPointerException` phản ánh caller truyền giá trị không hợp lệ theo contract.
+These examples prove that a date-time method can encounter **different categories of errors**. `ZoneRulesException` is a `DateTimeException` for time zone configuration/rules; `IllegalArgumentException` here is a code pattern error; `NullPointerException` reflects a caller passing an argument invalid under the contract.
 
-**Đừng biến lỗi cấu hình ứng dụng thành “ngày nhập sai”**. Cần dùng error code miền nghiệp vụ cho input, log/giám sát nội bộ cho lỗi chương trình và dữ liệu timezone. Hàm `type` chỉ dành cho demo.
+**Never turn application configuration errors into "invalid date entered"**. Use domain error codes for user input, and internal logs/monitoring for program bugs and time zone data errors. The `type` helper is only for demo purposes.
 
 ### 9.1. UnsupportedTemporalTypeException
 
-`LocalDate` chỉ chứa ngày, không có giờ. Vì vậy:
+`LocalDate` holds only a date, with no time of day. Therefore:
 
 ```java
-// Đoạn minh họa; import java.time.* và java.time.temporal.*.
+// Illustrative snippet; import java.time.* and java.time.temporal.*.
 LocalDate date = LocalDate.of(2024, 1, 1);
 
 date.get(ChronoField.HOUR_OF_DAY);
 // UnsupportedTemporalTypeException.
 ```
 
-Đây là lỗi **dùng sai kiểu dữ liệu/trường dữ liệu**, không phải lỗi parse chuỗi. Nếu cần giờ, hãy dùng `LocalTime`, `LocalDateTime` hoặc kiểu temporal có field phù hợp.
+This is an error of **using the wrong data type or field**, not a string parsing error. If you need hours, use `LocalTime`, `LocalDateTime`, or a temporal type supporting that field.
 
-### 9.2. Không chỉ có DateTimeException
+### 9.2. It Is Not Only DateTimeException
 
-`DateTimeFormatter.ofPattern("QQQQQQ")` ném `IllegalArgumentException` vì pattern không hợp lệ. `LocalDate.parse(null)` ném `NullPointerException`. Một số phép tính khi lượng rất lớn có thể ném `ArithmeticException` bên cạnh các lỗi phạm vi ngày giờ. Hãy đọc Javadoc method cụ thể; không áp dụng `catch (DateTimeException)` như một bộ lọc mọi sai sót thời gian.
+`DateTimeFormatter.ofPattern("QQQQQQ")` throws `IllegalArgumentException` because the pattern is invalid. `LocalDate.parse(null)` throws `NullPointerException`. Certain calculations with huge amounts can throw `ArithmeticException` alongside date-time range errors. Read the Javadoc of the specific method; never treat `catch (DateTimeException)` as a catch-all filter for every time-related mistake.
 
-## 10. Quy tắc chọn kiểu ngày giờ ngay từ đầu
+## 10. Rules for Choosing the Right Date-Time Type Up Front
 
-| Ý nghĩa dữ liệu | Kiểu gợi ý | Cạm bẫy |
+| Data semantics | Recommended type | Pitfall |
 | --- | --- | --- |
-| Một ngày theo lịch | `LocalDate` | Không chứa múi giờ hoặc thời điểm tuyệt đối |
-| Một giờ trong ngày | `LocalTime` | Không có thông tin ngày/zone |
-| Ngày và giờ địa phương | `LocalDateTime` | Có thể rơi trong DST gap/overlap khi gắn zone |
-| Thời điểm trên timeline | `Instant` | Hiển thị cho người dùng cần zone thích hợp |
-| Ngày giờ cùng offset | `OffsetDateTime` | Offset không tương đương zone địa lý qua DST |
-| Ngày giờ cùng vùng timezone | `ZonedDateTime` | Cần hiểu quy tắc offset, gap/overlap và TZDB |
+| A calendar date | `LocalDate` | Holds no time zone or absolute point in time |
+| A time of day | `LocalTime` | Lacks date/zone information |
+| Local date and time | `LocalDateTime` | Can fall in a DST gap/overlap when attaching a zone |
+| A point on the timeline | `Instant` | Displaying to users requires an appropriate zone |
+| Date-time with an offset | `OffsetDateTime` | Offset is not equivalent to a geographic zone across DST |
+| Date-time with a time zone region | `ZonedDateTime` | Requires understanding offset rules, gap/overlap, and TZDB |
 
-Đừng lấy một `LocalDateTime` rồi gán một offset tùy ý để gọi đó là “thời điểm UTC”. Phải xác định zone/offset đúng với dữ liệu. Cũng không dùng `ZoneId.systemDefault()` trong test đòi hỏi kết quả tái lập nếu zone cụ thể là phần của bài toán.
+Do not take a `LocalDateTime`, slap an arbitrary offset on it, and call it a "UTC timestamp". Determine the zone/offset matching the data. Also avoid `ZoneId.systemDefault()` in tests requiring reproducible outputs when a specific zone is part of the logic.
 
-Một ngày hợp lệ theo lịch vẫn có thể **không hợp lệ theo nghiệp vụ**: ngày sinh ở tương lai, ngày kết thúc trước ngày bắt đầu, ngày hẹn thuộc khoảng cấm, hoặc ngày thanh toán trước khi mở tài khoản. Kiểm tra business rules **sau** khi parse/validate cú pháp và lịch.
+A date valid on the calendar can still be **business-invalid**: a birth date in the future, an end date before a start date, a blocked appointment date, or a payment date before account creation. Check business rules **after** syntactic and calendar parsing/validation.
 
-## 11. Cách tổ chức validation đúng tầng
+## 11. Organizing Validation in Proper Layers
 
-Một thiết kế có thể chia:
+A design can separate:
 
-1. **Input boundary:** kiểm tra null/blank, format, độ dài, và mã lỗi cho người dùng.
-2. **Calendar validation:** dùng `LocalDate.parse`/`LocalDate.of`, formatter và resolver style đúng chính sách.
-3. **Timezone validation:** nếu cần `ZonedDateTime`, xác nhận zone, các offset hợp lệ, xử lý gap/overlap.
-4. **Business validation:** kiểm tra hạn, quan hệ ngày bắt đầu-kết thúc, ngày được phép...
-5. **Persistence/transport:** quyết định biểu diễn `Instant`/ngày địa phương và metadata zone theo contract.
+1. **Input boundary:** check null/blank, format, length, and return user-facing error codes.
+2. **Calendar validation:** use `LocalDate.parse`/`LocalDate.of`, formatter, and resolver style matching policy.
+3. **Timezone validation:** if `ZonedDateTime` is needed, validate the zone, valid offsets, and gap/overlap handling.
+4. **Business validation:** check deadlines, start–end date relationships, allowed dates, etc.
+5. **Persistence/transport:** decide `Instant`/local date representation and zone metadata per contract.
 
-Không nhất thiết phải dùng exception để kiểm tra mọi điều kiện, nhưng **parse ở boundary** với `try/catch DateTimeParseException` là hợp lý khi input đến từ nguồn không tin cậy.
+Exceptions are not required for checking every condition, yet **parsing at the boundary** with `try/catch DateTimeParseException` makes sense when input arrives from untrusted sources.
 
-### 11.1. Mã lỗi ổn định
+### 11.1. Stable Error Codes
 
-Thay vì trả `ex.getMessage()` nguyên văn, có thể dùng các mã như:
+Instead of returning `ex.getMessage()` verbatim, you can use codes such as:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 | --- | --- |
-| `MISSING_DATE` | Không có giá trị đầu vào |
-| `INVALID_FORMAT` | Không khớp format được công bố |
-| `INVALID_DATE` | Ngày không tồn tại hoặc parse không thể hoàn tất |
-| `INVALID_ZONE` | Zone không được phép hoặc không có rules |
-| `NONEXISTENT_LOCAL_TIME` | Giờ địa phương nằm trong DST gap |
-| `AMBIGUOUS_LOCAL_TIME` | Giờ địa phương có nhiều offset trong overlap |
-| `BUSINESS_RULE_FAILED` | Hợp lệ theo lịch nhưng không đạt điều kiện nghiệp vụ |
+| `MISSING_DATE` | No input value provided |
+| `INVALID_FORMAT` | Does not match the published format |
+| `INVALID_DATE` | Date does not exist or parsing could not complete |
+| `INVALID_ZONE` | Disallowed zone or no rules found |
+| `NONEXISTENT_LOCAL_TIME` | Local time falls inside a DST gap |
+| `AMBIGUOUS_LOCAL_TIME` | Local time has multiple offsets in an overlap |
+| `BUSINESS_RULE_FAILED` | Calendar-valid, yet fails business constraints |
 
-Đó là ví dụ các mã ứng dụng **tự thiết kế**, không phải enum có sẵn của `java.time`. Chọn độ chi tiết vừa đủ cho API và tránh để lộ chi tiết hạ tầng không cần thiết cho người dùng.
+These are examples of **application-defined** codes, not built-in `java.time` enums. Choose appropriate granularity for the API and avoid exposing unnecessary infrastructure details to users.
 
-### 11.2. Clock để test phụ thuộc “hôm nay”
+### 11.2. Clock for Testing Logic Dependent on "Today"
 
-Nếu validation quy định “ngày phải từ hôm nay trở đi”, hãy inject `Clock` hoặc truyền rõ ngày tham chiếu thay vì gọi `LocalDate.now()` ở nhiều chỗ không kiểm soát:
+If validation states "the date must be today or later," inject `Clock` or pass the reference date explicitly instead of calling `LocalDate.now()` in uncontrolled places:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh có import java.time.*.
+// Illustrative snippet in a context with import java.time.*.
 Clock clock = Clock.fixed(
     Instant.parse("2024-01-01T00:00:00Z"),
     ZoneId.of("UTC")
@@ -763,38 +763,38 @@ LocalDate today = LocalDate.now(clock);
 // 2024-01-01
 ```
 
-Sử dụng `Clock` cố định giúp test không phụ thuộc thời gian chạy, timezone CI hoặc thay đổi giờ hệ thống.
+Using a fixed `Clock` keeps tests independent of execution time, CI time zone, or system clock changes.
 
-## 12. Ma trận kiểm thử quan trọng
+## 12. Key Test Matrix
 
-| Trường hợp | Input | Kỳ vọng với định dạng ISO strict |
+| Case | Input | Expected with strict ISO format |
 | --- | --- | --- |
-| Ngày hợp lệ | `2024-03-15` | Chấp nhận |
-| Năm nhuận | `2024-02-29` | Chấp nhận |
-| Năm không nhuận | `2023-02-29` | Từ chối |
-| Tháng 13 | `2024-13-01` | Từ chối |
-| Ngày 31 tháng 4 | `2024-04-31` | Từ chối |
-| Ngày bằng 0 | `2024-01-00` | Từ chối |
-| Dấu phân cách sai | `2024/02/29` | Từ chối khi chỉ nhận ISO |
-| Chuỗi rỗng | `""` | MISSING theo contract |
-| Null | `null` | MISSING trước khi parse |
-| Khoảng trắng thừa | `" 2024-02-29 "` | Từ chối nếu không cho phép trim |
-| Giờ bằng 24 | `24:15` | Từ chối theo `LocalTime.of` |
-| Offset +19 giờ | `+19:00` | Từ chối |
-| Zone không tồn tại | `Mars/Phobos` | Báo lỗi vùng/rules |
-| Gap Paris | `2024-03-31T02:30` | `0` valid offsets |
-| Overlap Paris | `2024-10-27T02:30` | `2` valid offsets |
-| Tháng tiếp theo từ 31/01 | `2024-01-31 + 1 tháng` | `2024-02-29` |
-| Năm tiếp theo từ 29/02 | `2024-02-29 + 1 năm` | `2025-02-28` |
+| Valid date | `2024-03-15` | Accepted |
+| Leap year | `2024-02-29` | Accepted |
+| Non-leap year | `2023-02-29` | Rejected |
+| Month 13 | `2024-13-01` | Rejected |
+| April 31 | `2024-04-31` | Rejected |
+| Day 0 | `2024-01-00` | Rejected |
+| Wrong separator | `2024/02/29` | Rejected when only ISO is accepted |
+| Empty string | `""` | MISSING per contract |
+| Null | `null` | MISSING before parsing |
+| Extra whitespace | `" 2024-02-29 "` | Rejected if trimming is disallowed |
+| Hour 24 | `24:15` | Rejected per `LocalTime.of` |
+| Offset +19 hours | `+19:00` | Rejected |
+| Nonexistent zone | `Mars/Phobos` | Zone/rules error |
+| Paris gap | `2024-03-31T02:30` | `0` valid offsets |
+| Paris overlap | `2024-10-27T02:30` | `2` valid offsets |
+| Next month from Jan 31 | `2024-01-31 + 1 month` | `2024-02-29` |
+| Next year from Feb 29 | `2024-02-29 + 1 year` | `2025-02-28` |
 
-**Bẫy quan trọng:** Test cả trường hợp **không ném exception nhưng tự điều chỉnh**: `SMART` parsing, `plusMonths` và `atZone` trong DST gap. Một pipeline hoàn tất không có exception vẫn có thể mang kết quả không đúng chính sách nghiệp vụ.
+**Crucial trap:** Test cases that **throw no exception yet auto-adjust**: `SMART` parsing, `plusMonths`, and `atZone` inside a DST gap. A pipeline completing without exceptions can still yield a result violating business policy.
 
-### 12.1. Kiểm tra round-trip
+### 12.1. Round-Trip Verification
 
-Với giá trị hợp lệ và formatter đúng:
+With a valid value and proper formatter:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 LocalDate original = LocalDate.of(2024, 2, 29);
 String text = original.format(DateTimeFormatter.ISO_LOCAL_DATE);
 LocalDate parsed = LocalDate.parse(
@@ -805,166 +805,166 @@ LocalDate parsed = LocalDate.parse(
 boolean equal = original.equals(parsed); // true.
 ```
 
-Round-trip chỉ chứng minh một mẫu hợp lệ có thể được encode/decode. Nó không thay thế các test invalid input, DST, ngày nhuận hoặc business rules.
+A round-trip only proves a valid sample can be encoded and decoded. It does not replace tests for invalid inputs, DST, leap days, or business rules.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### Sai lầm 1 — chỉ kiểm tra ngày bằng regex
+### Mistake 1 — Validating dates with regex only
 
-Regex có thể xác nhận hình dạng chuỗi, không đủ để kiểm tra số ngày của tháng và năm nhuận.
+Regex can verify string shape, not days per month or leap years.
 
-**Khắc phục:** dùng `LocalDate.parse` với formatter và resolver style đúng.
+**Fix:** use `LocalDate.parse` with the right formatter and resolver style.
 
-### Sai lầm 2 — nghĩ ofPattern mặc định là STRICT
+### Mistake 2 — Thinking ofPattern defaults to STRICT
 
-Formatter dựng từ `ofPattern` thường mặc định `SMART` và có thể tự sửa ngày không tồn tại.
+Formatters built via `ofPattern` normally default to `SMART` and may silently adjust nonexistent dates.
 
-**Khắc phục:** `DateTimeFormatter.ISO_LOCAL_DATE` hoặc `withResolverStyle(ResolverStyle.STRICT)` khi input phải đúng chính xác.
+**Fix:** use `DateTimeFormatter.ISO_LOCAL_DATE` or `withResolverStyle(ResolverStyle.STRICT)` when inputs must match strictly.
 
-### Sai lầm 3 — nhầm yyyy, uuuu, Y hoặc MM, mm
+### Mistake 3 — Confusing yyyy, uuuu, Y or MM, mm
 
-`yyyy` là year-of-era, `uuuu` là proleptic year, `Y` là week-based-year, `MM` là tháng và `mm` là phút.
+`yyyy` is year-of-era, `uuuu` is proleptic year, `Y` is week-based-year, `MM` is month, and `mm` is minute.
 
-**Khắc phục:** thiết kế và test pattern với giá trị biên, nhất là đầu/cuối năm.
+**Fix:** design and test patterns with boundary values, especially at year start/end.
 
-### Sai lầm 4 — cho rằng parse thành công có nghĩa ngày được giữ nguyên
+### Mistake 4 — Assuming parse success means the entered date was preserved
 
-SMART/LENIENT có thể điều chỉnh ngày được nhập.
+`SMART`/`LENIENT` can alter the input date.
 
-**Khắc phục:** chọn resolver style có chủ đích; nếu cần bảo toàn input, dùng STRICT.
+**Fix:** select the resolver style intentionally; if input preservation is required, use `STRICT`.
 
-### Sai lầm 5 — coi null là lỗi parse
+### Mistake 5 — Treating null as a parse error
 
-`LocalDate.parse(null)` là lỗi tham số null, không phải `DateTimeParseException`.
+`LocalDate.parse(null)` is a null-argument error, not `DateTimeParseException`.
 
-**Khắc phục:** xác thực null/blank trước khi gọi parser.
+**Fix:** validate null/blank before calling the parser.
 
-### Sai lầm 6 — bắt DateTimeException rồi biến mọi lỗi thành INVALID_DATE
+### Mistake 6 — Catching DateTimeException and turning every error into INVALID_DATE
 
-Điều này có thể che `ZoneRulesException`, `UnsupportedTemporalTypeException` hoặc lỗi hạ tầng.
+This can mask `ZoneRulesException`, `UnsupportedTemporalTypeException`, or infrastructure bugs.
 
-**Khắc phục:** catch type cụ thể ở boundary, không che bug và configuration error.
+**Fix:** catch specific types at boundaries without hiding bugs or configuration errors.
 
-### Sai lầm 7 — dùng getErrorIndex như chỉ số field chắc chắn bị sai
+### Mistake 7 — Using getErrorIndex as a guaranteed pointer to the wrong field
 
-Index parser báo không nhất thiết cho biết đầy đủ nguyên nhân lỗi lịch.
+The index reported by the parser does not necessarily pinpoint the full calendar error cause.
 
-**Khắc phục:** dùng thông tin chẩn đoán có kiểm chứng và mã lỗi miền nghiệp vụ.
+**Fix:** use verified diagnostics and domain error codes.
 
-### Sai lầm 8 — log getParsedString một cách tùy tiện
+### Mistake 8 — Logging getParsedString indiscriminately
 
-Nó có thể chứa nguyên chuỗi ngày sinh hoặc dữ liệu cá nhân.
+It may contain raw birth dates or personal data.
 
-**Khắc phục:** hạn chế log, làm sạch dữ liệu và sử dụng error codes phù hợp.
+**Fix:** restrict logging, sanitize data, and use appropriate error codes.
 
-### Sai lầm 9 — nghĩ LocalDateTime có timezone
+### Mistake 9 — Thinking LocalDateTime has a time zone
 
-Nó không chứa zone/offset; khi gắn zone có thể xuất hiện gap hoặc overlap.
+It holds no zone/offset; attaching a zone can hit a gap or overlap.
 
-**Khắc phục:** xác định ZoneId và chính sách xử lý thời gian mơ hồ.
+**Fix:** specify a `ZoneId` and a policy for handling ambiguous times.
 
-### Sai lầm 10 — coi atZone luôn ném lỗi khi gặp DST gap
+### Mistake 10 — Assuming atZone always throws on a DST gap
 
-`atZone` thường điều chỉnh local time forward theo gap.
+`atZone` typically shifts local time forward across the gap.
 
-**Khắc phục:** kiểm tra `ZoneRules.getValidOffsets` hoặc dùng `ZonedDateTime.ofStrict` nếu muốn từ chối.
+**Fix:** check `ZoneRules.getValidOffsets` or use `ZonedDateTime.ofStrict` if you want to reject gaps.
 
-### Sai lầm 11 — dùng offset cố định như một timezone địa lý
+### Mistake 11 — Using a fixed offset as a geographic time zone
 
-`+02:00` không mô tả toàn bộ quy tắc DST của `Europe/Paris`.
+`+02:00` does not describe all DST rules of `Europe/Paris`.
 
-**Khắc phục:** dùng `ZoneId` vùng khi cần lịch địa phương qua thời gian.
+**Fix:** use a region `ZoneId` when local schedules span across time.
 
-### Sai lầm 12 — cho rằng phép cộng ngày sai luôn ném exception
+### Mistake 12 — Assuming invalid date arithmetic always throws an exception
 
-`plusMonths`/`plusYears` có thể tự điều chỉnh về ngày cuối tháng.
+`plusMonths`/`plusYears` can adjust to the last day of the month.
 
-**Khắc phục:** đọc contract của method, test cuối tháng/ngày nhuận.
+**Fix:** read the method contract and test month-end/leap-day cases.
 
-### Sai lầm 13 — fallback tự động về hôm nay
+### Mistake 13 — Automatically falling back to today
 
-Trả `LocalDate.now()` khi parse lỗi khiến input sai bị biến thành ngày hợp lệ giả.
+Returning `LocalDate.now()` on parse failure turns invalid input into a fake valid date.
 
-**Khắc phục:** trả validation error, yêu cầu nhập lại hoặc chỉ dùng fallback nếu nghiệp vụ công bố rõ ràng.
+**Fix:** return a validation error, prompt for re-entry, or use a fallback only when explicitly stated in business rules.
 
-### Sai lầm 14 — lẫn lỗi hệ thống với lỗi người dùng
+### Mistake 14 — Mixing up system errors with user errors
 
-Thiếu timezone rules hoặc pattern không hợp lệ có thể do cấu hình, không phải do input.
+Missing time zone rules or invalid patterns can stem from configuration, not user input.
 
-**Khắc phục:** phân loại error boundary và cơ chế giám sát.
+**Fix:** separate error boundaries and monitoring mechanisms.
 
-### Sai lầm 15 — phụ thuộc system default zone trong test
+### Mistake 15 — Depending on system default zone in tests
 
-CI, laptop và server có thể có timezone khác nhau.
+CI, laptops, and servers can have different time zones.
 
-**Khắc phục:** cố định `Clock` và `ZoneId` khi tính đúng đắn không nên phụ thuộc môi trường.
+**Fix:** fix `Clock` and `ZoneId` whenever correctness should not depend on environment.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**Câu 1.** `DateTimeException` có phải checked exception không?
+**Question 1.** Is `DateTimeException` a checked exception?
 
-**Đáp án:** Không. Nó là `RuntimeException`.
+**Answer:** No. It is a `RuntimeException`.
 
-**Câu 2.** `LocalDate.of(2023, 2, 29)` ném gì?
+**Question 2.** What does `LocalDate.of(2023, 2, 29)` throw?
 
-**Đáp án:** `DateTimeException` vì 2023 không nhuận.
+**Answer:** `DateTimeException`, because 2023 is not a leap year.
 
-**Câu 3.** `LocalDate.parse("2023-02-29")` ném gì?
+**Question 3.** What does `LocalDate.parse("2023-02-29")` throw?
 
-**Đáp án:** `DateTimeParseException` theo formatter ISO strict.
+**Answer:** `DateTimeParseException` under the strict ISO formatter.
 
-**Câu 4.** Vì sao `LocalDate.parse(null)` không được xử lý chỉ bằng catch `DateTimeParseException`?
+**Question 4.** Why is `LocalDate.parse(null)` not handled solely by catching `DateTimeParseException`?
 
-**Đáp án:** Nó ném `NullPointerException` khi input null, phải kiểm tra ở boundary.
+**Answer:** It throws `NullPointerException` on null input, which must be checked at the boundary.
 
-**Câu 5.** `DateTimeFormatter.ofPattern("uuuu-MM-dd")` mặc định dùng style gì?
+**Question 5.** What style does `DateTimeFormatter.ofPattern("uuuu-MM-dd")` use by default?
 
-**Đáp án:** `SMART`.
+**Answer:** `SMART`.
 
-**Câu 6.** `2023-02-29` được resolve thế nào với SMART?
+**Question 6.** How is `2023-02-29` resolved under `SMART`?
 
-**Đáp án:** `2023-02-28`.
+**Answer:** `2023-02-28`.
 
-**Câu 7.** Cùng input với LENIENT?
+**Question 7.** Same input under `LENIENT`?
 
-**Đáp án:** `2023-03-01`.
+**Answer:** `2023-03-01`.
 
-**Câu 8.** Khi phải từ chối mọi ngày không tồn tại thay vì sửa ngầm, chọn style gì?
+**Question 8.** When nonexistent dates must be rejected rather than silently adjusted, which style should be chosen?
 
-**Đáp án:** `STRICT`.
+**Answer:** `STRICT`.
 
-**Câu 9.** Tại sao `yyyy` và `uuuu` có thể cho kết quả khác khi parse strict?
+**Question 9.** Why can `yyyy` and `uuuu` produce different results under strict parsing?
 
-**Đáp án:** `yyyy` là year-of-era, `uuuu` là proleptic year; thiếu era có thể không resolve được năm-of-era.
+**Answer:** `yyyy` is year-of-era and `uuuu` is proleptic year; without an era, year-of-era may fail to resolve.
 
-**Câu 10.** `LocalDateTime` hợp lệ có bảo đảm local time tồn tại trong một zone không?
+**Question 10.** Does a valid `LocalDateTime` guarantee the local time exists in a zone?
 
-**Đáp án:** Không. DST gap/overlap cần được kiểm tra khi gắn zone.
+**Answer:** No. DST gaps/overlaps must be checked when attaching a zone.
 
-**Câu 11.** `getValidOffsets(local)` trả `0` phần tử nghĩa là gì?
+**Question 11.** What does `getValidOffsets(local)` returning `0` elements mean?
 
-**Đáp án:** Local time nằm trong gap; không có offset hợp lệ cho zone đó.
+**Answer:** The local time lies in a gap; there is no valid offset in that zone.
 
-**Câu 12.** Một overlap thông thường có mấy offset hợp lệ?
+**Question 12.** How many valid offsets does a typical overlap have?
 
-**Đáp án:** Hai; phải quyết định chọn offset nào.
+**Answer:** Two; you must decide which offset to pick.
 
-**Câu 13.** Vì sao `LocalDate.of(2024,1,31).plusMonths(1)` không ném lỗi?
+**Question 13.** Why does `LocalDate.of(2024,1,31).plusMonths(1)` not throw an error?
 
-**Đáp án:** `plusMonths` điều chỉnh về ngày cuối tháng đích, thành `2024-02-29`.
+**Answer:** `plusMonths` clamps to the last day of the target month, resulting in `2024-02-29`.
 
-**Câu 14.** Có nên bắt `DateTimeException` rồi trả “ngày nhập sai” cho mọi trường hợp không?
+**Question 14.** Should you catch `DateTimeException` and return "invalid date entered" in all cases?
 
-**Đáp án:** Không. Cần phân biệt parse input, cấu hình timezone, field unsupported và lỗi code.
+**Answer:** No. Distinguish input parsing, time zone configuration, unsupported fields, and code bugs.
 
-## 15. Tài liệu Java chính thức hiện hành
+## 15. Current Official Java Documentation
 
-- [Oracle Java SE 25 — DateTimeException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/DateTimeException.html): exception cơ sở khi tạo, truy vấn hoặc thao tác date-time.
-- [Oracle Java SE 25 — DateTimeParseException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeParseException.html): `getParsedString()`, `getErrorIndex()`, kế thừa `DateTimeException`.
-- [Oracle Java SE 25 — LocalDate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html): validation và quy tắc `plusMonths`/`plusYears`.
-- [Oracle Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern, parse/resolve và formatter ISO.
+- [Oracle Java SE 25 — DateTimeException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/DateTimeException.html): base exception when creating, querying, or manipulating date-times.
+- [Oracle Java SE 25 — DateTimeParseException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeParseException.html): `getParsedString()`, `getErrorIndex()`, extends `DateTimeException`.
+- [Oracle Java SE 25 — LocalDate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html): validation and `plusMonths`/`plusYears` rules.
+- [Oracle Java SE 25 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): patterns, parsing/resolution, and ISO formatters.
 - [Oracle Java SE 25 — ResolverStyle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/ResolverStyle.html): `STRICT`/`SMART`/`LENIENT`.
-- [Oracle Java SE 25 — ZonedDateTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html): gap, overlap và `ofStrict`.
-- [Oracle Java SE 25 — ZoneRules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html): kiểm tra valid offsets.
+- [Oracle Java SE 25 — ZonedDateTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html): gap, overlap, and `ofStrict`.
+- [Oracle Java SE 25 — ZoneRules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html): checking valid offsets.
 
-**Kết luận:** `DateTimeException` cho biết một thao tác ngày giờ không hợp lệ, còn `DateTimeParseException` chuyên cho lỗi parse. Hãy phân biệt **sai format**, **sai ngày lịch**, **thiếu dữ liệu**, **sai timezone** và **quy tắc nghiệp vụ**. Khi độ chính xác quan trọng, dùng formatter với `STRICT`, chủ động phát hiện DST gap/overlap, bắt exception đúng tầng, và nhớ rằng nhiều API hợp lệ vẫn **điều chỉnh giá trị mà không ném lỗi**.
+**Conclusion:** `DateTimeException` indicates an invalid date-time operation, whereas `DateTimeParseException` is dedicated to parse failures. Distinguish **format errors**, **calendar date errors**, **missing data**, **time zone errors**, and **business rules**. When accuracy matters, use formatters with `STRICT`, proactively detect DST gaps/overlaps, catch exceptions at the appropriate layer, and remember that many valid APIs **adjust values without throwing errors**.

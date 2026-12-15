@@ -1,151 +1,151 @@
-# Quyền truy cập và tính toàn vẹn của kho chia sẻ AppCDS
+# Access Permissions and Integrity of the AppCDS Shared Archive
 
-*Chủ đề cha: Vận hành AppCDS — Java 10. Bài này tập trung vào bảo vệ **shared archive (kho dữ liệu lớp, thường là tệp `.jsa`)** của Class Data Sharing (CDS) / Application Class-Data Sharing (AppCDS): ai được tạo, đọc, sửa hoặc thay thế kho; cơ chế kiểm tra tính toàn vẹn nào có sẵn; cách triển khai bất biến, xác minh và khôi phục khi archive không sử dụng được. Nội dung chỉ sử dụng kiến thức còn áp dụng trong Java hiện đại. Ví dụ chạy trên JDK 17 trở lên với HotSpot có hỗ trợ CDS.*
+*Parent topic: AppCDS Operations — Java 10. This lesson focuses on protecting the **shared archive (class data archive, typically a `.jsa` file)** of Class Data Sharing (CDS) / Application Class-Data Sharing (AppCDS): who may create, read, modify, or replace the archive; which integrity checks exist; and how to handle immutable deployment, verification, and recovery when the archive is unusable. Content uses only knowledge still applicable in modern Java. Examples run on JDK 17 or later on HotSpot with CDS support.*
 
-## 1. Tại sao archive cần được bảo vệ?
+## 1. Why Does an Archive Need Protection?
 
-AppCDS giúp JVM lưu những dữ liệu class đã được chuẩn bị vào **CDS archive** để các lần chạy tiếp theo có thể nạp nhanh hơn. Với những trang metadata ở chế độ chỉ đọc, nhiều JVM tương thích trên cùng host có thể memory-map cùng dữ liệu, giúp giảm trùng lặp bộ nhớ và thời gian xử lý class. Java 10 giới thiệu khả năng đưa application class vào archive qua JEP 310; các phiên bản JDK sau tiếp tục phát triển quy trình tạo và sử dụng archive.
+AppCDS lets the JVM store prepared class data in a **CDS archive** so subsequent launches can load faster. For read-only metadata pages, multiple compatible JVMs on the same host can memory-map the same data, reducing memory duplication and class-processing time. Java 10 introduced archiving application classes via JEP 310; later JDK releases continued refining archive creation and usage.
 
-Đổi lại, archive trở thành một **artifact đầu vào của JVM**. Mỗi tiến trình khởi động có thể đọc tệp này **rất sớm**, trước khi code `main` của ứng dụng thực hiện những bước kiểm tra tùy biến. Nếu đường dẫn archive bị kẻ không có quyền thay thế, archive hỏng trong lúc phân phối hoặc runtime không khớp phiên bản JDK/JAR, việc khởi động có thể thất bại hoặc JVM có thể bỏ qua tối ưu CDS tùy cấu hình.
+In return, the archive becomes a **JVM input artifact**. Each starting process may read this file **very early**, before application `main` code executes custom checks. If the archive path is replaced by an unauthorized actor, corrupted during distribution, or mismatched with the JDK/JAR version, startup may fail or the JVM may skip CDS optimization depending on configuration.
 
-Do đó, cần quản lý hai tính chất khác nhau:
+Therefore, two distinct properties must be managed:
 
-1. **Quyền truy cập (access control):** chỉ các chủ thể tin cậy được tạo, ghi đè, xóa hoặc thay thế archive và các thư mục chứa nó; JVM production được quyền đọc đúng artifact.
-2. **Tính toàn vẹn (integrity):** archive không thay đổi trái phép hoặc vô ý so với bản đã tạo/kiểm duyệt; nếu thay đổi hoặc không tương thích thì quy trình phải phát hiện và xử lý.
+1. **Access control:** only trusted principals may create, overwrite, delete, or replace the archive and its parent directories; production JVMs receive read-only access to the right artifact.
+2. **Integrity:** the archive has not been modified unauthorizedly or accidentally compared to the built/approved release; if altered or incompatible, the pipeline must detect and handle it.
 
-**Điểm tối quan trọng:** các trang **read-only** được JVM ánh xạ **không đồng nghĩa** tệp `.jsa` trên đĩa đã được bảo vệ khỏi ghi đè. Read-only memory mapping là cơ chế bảo vệ vùng nhớ của process; phân quyền file và thư mục là trách nhiệm của hệ điều hành, build/deployment và người vận hành.
+**Crucial point:** **read-only** pages memory-mapped by the JVM **do not mean** the `.jsa` file on disk is protected from overwriting. Read-only memory mapping protects process memory regions; file and directory permissions are the responsibility of the OS, build/deployment pipeline, and operators.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích chính xác archive `.jsa` là dữ liệu đã chuẩn bị cho JVM, không phải một Java heap chung.
-2. Phân biệt bảo vệ **trang nhớ đã map** với bảo vệ **tệp archive và đường dẫn đến tệp**.
-3. Thiết kế quyền cho ba vai trò: tài khoản build, tài khoản triển khai và tài khoản chạy ứng dụng.
-4. Hiểu vai trò của permission/ACL, quyền trên thư mục cha, symlink, đổi tên và TOCTOU.
-5. Sử dụng `-XX:+VerifySharedSpaces` để phát hiện một số lỗi hỏng archive bằng CRC32.
-6. Phân biệt CRC32 (kiểm tra hỏng ngẫu nhiên), SHA-256 (digest mật mã) và **xác thực nguồn** bằng chữ ký hoặc manifest từ kênh đáng tin.
-7. Tạo và sử dụng dynamic archive trên JDK 17+, xác nhận application class thật sự load từ `shared objects file`.
-8. Kiểm thử một archive chỉ đọc và hiểu vì sao archive nên bất biến ở production.
-9. Biết cách xử lý archive không tương thích do JDK/JAR/classpath thay đổi mà không mặc định kết luận đã có tấn công.
-10. Thiết kế phát hành theo phiên bản, stage–verify–publish, rollout/rollback và giám sát lỗi CDS.
-11. Chọn hành vi fail-open tối ưu hóa (chạy không có AppCDS) hay fail-fast theo hợp đồng sản phẩm; không dùng `-Xshare:on` làm mặc định production chỉ để thử archive.
-12. Tránh những bài kiểm thử gây mất dữ liệu bằng cách chỉ thử trên file tạm/bản sao archive.
+1. Explain accurately that a `.jsa` archive holds JVM-prepared class data, not a shared Java heap.
+2. Distinguish protecting **mapped memory pages** from protecting the **archive file and path to that file**.
+3. Design permissions across three roles: build account, deployer account, and runtime application account.
+4. Understand permissions/ACLs, parent directory rights, symlinks, renames, and TOCTOU.
+5. Use `-XX:+VerifySharedSpaces` to detect certain archive corruption via CRC32.
+6. Distinguish CRC32 (accidental corruption check), SHA-256 (cryptographic digest), and **source authentication** via signatures or manifests from trusted channels.
+7. Create and use a dynamic archive on JDK 17+, confirming application classes genuinely load from `shared objects file`.
+8. Test a read-only archive and understand why archives should be immutable in production.
+9. Handle archives incompatible due to JDK/JAR/classpath changes without jumping to conclusions about an attack.
+10. Design versioned releases, stage–verify–publish, rollout/rollback, and monitoring for CDS errors.
+11. Choose between fail-open optimization (running without AppCDS) or fail-fast per product contract; never use `-Xshare:on` as a production default just to probe archives.
+12. Avoid destructive tests by testing only on temporary files/copies of archives.
 
-## 3. “Kho chia sẻ” chính xác là gì?
+## 3. What Exactly Is the "Shared Archive"?
 
-Một file AppCDS `app.jsa` lưu một số thông tin về class mà HotSpot có thể tái sử dụng. Tệp này có dạng **nội bộ của JVM**, không phải định dạng dữ liệu nghiệp vụ chung, không phải JAR thông thường và không phải một kho object/JSON mà ứng dụng tự ý cập nhật.
+An AppCDS file `app.jsa` stores class information HotSpot can reuse. It uses an **internal JVM format**, not a general business data format, not a regular JAR, and not an object/JSON store updated by the application.
 
 ```text
-       Build / training process (được phép tạo archive)
+       Build / training process (authorized to create archive)
                          |
                          v
-              app.jar + JDK phù hợp
+              app.jar + matching JDK
                          |
                          v
-                 app.jsa đã kiểm tra
+                 verified app.jsa
                          |
                     [publish]
                          |
           +--------------+--------------+
           |                             |
-      JVM production A              JVM production B
-     đọc app.jsa (RO)              đọc app.jsa (RO)
-     dữ liệu lớp phù hợp           dữ liệu lớp phù hợp
-     heap/threads riêng            heap/threads riêng
+      Production JVM A              Production JVM B
+     reads app.jsa (RO)            reads app.jsa (RO)
+     eligible class data           eligible class data
+     private heap/threads          private heap/threads
 ```
 
-Sơ đồ chỉ thể hiện quan hệ tin cậy và cách sử dụng; các JVM cần tương thích với archive, classpath/JAR và điều kiện runtime. Tính năng chia sẻ chỉ đọc không biến `static` field, stack, Java heap hay đối tượng business thành dữ liệu chung.
+This diagram shows only trust relationships and usage; JVMs must still be compatible with the archive, classpath/JAR, and runtime conditions. Read-only sharing does not turn `static` fields, stacks, Java heaps, or business objects into shared data.
 
-### 3.1. Default archive và application archive
+### 3.1. Default Archive vs. Application Archive
 
-- **Default CDS archive:** nhiều bản phân phối JDK hiện đại đã kèm archive cho các core classes. Thường nằm trong thư mục cài JDK. Quản lý quyền của nó cùng runtime image/JDK, không tự chỉnh sửa nó từ account ứng dụng.
-- **Application archive:** archive bổ sung do build/CI/deployment tạo cho những class ứng dụng đủ điều kiện; có thể là **dynamic** hoặc **static** archive. Nó cũng cần bảo vệ như một artifact của release.
-- **Dynamic archive:** có thể được tạo bằng `-XX:ArchiveClassesAtExit=app.jsa` khi JVM kết thúc, dựa trên base archive phù hợp. Đây là workflow hữu ích trên JDK 17+.
-- **Static archive:** có thể được tạo bằng class list và `-Xshare:dump`; quyền lưu trữ và kiểm chứng cũng cần được thực hiện tương tự.
+- **Default CDS archive:** many modern JDK distributions bundle an archive for core classes, usually inside the JDK install directory. Manage its permissions alongside the runtime image/JDK; never modify it from an application account.
+- **Application archive:** supplementary archive built by build/CI/deployment for eligible application classes; may be **dynamic** or **static**. Protect it like any release artifact.
+- **Dynamic archive:** can be created with `-XX:ArchiveClassesAtExit=app.jsa` on JVM exit, layered over a suitable base archive. Useful workflow on JDK 17+.
+- **Static archive:** can be created with a class list and `-Xshare:dump`; apply the same storage permissions and verification.
 
-**Không đưa các hướng dẫn yêu cầu cờ `-XX:+UseAppCDS` của các bản thương mại/cơ chế lịch sử làm mặc định cho JDK 17+.** Các ví dụ dưới đây dùng tùy chọn đang được tài liệu Java SE 17 hỗ trợ.
+**Do not carry instructions requiring `-XX:+UseAppCDS` from legacy commercial/historical setups into JDK 17+ defaults.** The examples below use options supported in Java SE 17 documentation.
 
-## 4. Hai lớp bảo vệ phải được phân biệt
+## 4. Two Layers of Protection to Distinguish
 
-| Lớp bảo vệ | Ví dụ | Nó bảo vệ điều gì? | Nó không bảo vệ điều gì? |
+| Protection Layer | Example | What It Protects | What It Does Not Protect |
 | --- | --- | --- | --- |
-| OS memory mapping | Trang metadata archive ở chế độ read-only | Process không sửa trực tiếp các trang mapped read-only ấy | Không tự chặn người có quyền thay đổi tệp trên đĩa |
-| Quyền file/ACL | Runtime user chỉ có quyền đọc `app.jsa` | Hạn chế ghi/xóa từ chủ thể không được cấp quyền | Nếu thư mục cha cho thay tên tệp, bảo vệ file riêng lẻ có thể chưa đủ |
-| Quyền thư mục | Chỉ trusted deployer được tạo/xóa/đổi tên trong release dir | Ngăn thay file bằng một file khác tại cùng path | Không xác thực nội dung artifact nếu nguồn build đã bị xâm nhập |
-| Kiểm tra CRC của HotSpot | `-XX:+VerifySharedSpaces` | Phát hiện hỏng dữ liệu vô ý dựa trên CRC32 | Không phải chữ ký mật mã; không chứng minh publisher là ai |
-| SHA-256 từ trusted manifest | Hash archive khớp digest đã được phê duyệt | Phát hiện nội dung khác với bản đã định danh | Hash tự tính và tự tin không chứng minh nguồn phát hành |
-| Chữ ký số/nguồn artifacts tin cậy | Signed manifest, image digest, registry policy | Chứng minh artifact thuộc release đã được chấp nhận khi xác minh khóa/chính sách | Không tự giải quyết vấn đề quyền runtime, JDK/JAR tương thích và race |
-| Kiểm tra tính tương thích CDS | Log `cds`/`class+load` | Cho biết JVM có nạp archive và class hay không | Không phải cơ chế xác thực mật mã |
+| OS memory mapping | Archive metadata pages mapped read-only | Process cannot directly write to those read-only mapped pages | Does not stop users with disk permissions from modifying the file |
+| File permissions/ACLs | Runtime user has only read access to `app.jsa` | Limits writes/deletes by unauthorized principals | If parent directory allows renaming, file-only permissions may not suffice |
+| Directory permissions | Only trusted deployer can create/delete/rename in release dir | Prevents swapping the file at that path | Does not validate artifact contents if the build source itself was compromised |
+| HotSpot CRC check | `-XX:+VerifySharedSpaces` | Detects accidental corruption via CRC32 | Not a cryptographic signature; does not prove publisher identity |
+| SHA-256 from trusted manifest | Archive hash matches approved digest | Detects contents differing from approved build | Self-computed, self-trusted hashes do not prove release origin |
+| Digital signature / trusted provenance | Signed manifest, image digest, registry policy | Proves artifact belongs to approved release when verified against policy | Does not fix runtime permissions, JDK/JAR compatibility, or races by itself |
+| CDS compatibility checks | `cds`/`class+load` logs | Shows whether the JVM loaded the archive and classes | Not a cryptographic authentication mechanism |
 
-**Một hệ thống an toàn cần kết hợp**, không chỉ bật một JVM flag hoặc đánh dấu file là read-only.
+**A secure system requires defense in depth**, not merely enabling one JVM flag or setting a read-only file bit.
 
-## 5. Mô hình quyền theo vai trò
+## 5. Role-Based Permission Model
 
-Đặt ba vai trò rõ ràng:
+Define three distinct roles:
 
-| Vai trò | Cần quyền | Không cần hoặc không nên có |
+| Role | Needed Permissions | Should Not Have |
 | --- | --- | --- |
-| **Build/training job** | Đọc JDK, classpath/JAR được phép; tạo archive ở vùng build riêng | Sửa ngẫu nhiên archive đã phát hành của production |
-| **Trusted deployer/release job** | Đọc và kiểm chứng artifacts; đưa archive vào thư mục release; quản lý đổi phiên bản | Chạy business traffic với quyền build/administrator |
-| **Runtime process** | Đọc đúng JDK, JAR, archive và traverse các thư mục liên quan | Tự ghi đè, đổi tên, xóa `.jsa` hoặc sửa nội dung thư mục release |
+| **Build/training job** | Read authorized JDK, classpath/JAR; create archive in isolated build area | Arbitrary write access to released production archives |
+| **Trusted deployer/release job** | Read and verify artifacts; place archive into release directory; manage release switches | Serving live business traffic with build/admin privileges |
+| **Runtime process** | Read exact JDK, JAR, archive and traverse parent directories | Overwriting, renaming, deleting `.jsa`, or modifying release directory |
 
-Một mô hình thường gặp là:
+A common pattern:
 
-- CI tạo `app.jar` và `app.jsa` bằng runtime version đã chọn.
-- CI hoặc release pipeline lưu digest, provenance và thông tin JDK/JAR vào manifest của bản build.
-- Trusted deployer tải artifact từ nguồn đã xác minh, stage và kiểm tra toàn vẹn.
-- Deployer xuất bản vào một thư mục release bất biến.
-- User của service Java chỉ được **đọc** archive, JAR và runtime image; không có quyền sửa thư mục chứa chúng.
+- CI builds `app.jar` and `app.jsa` using the chosen runtime version.
+- CI or the release pipeline records digests, provenance, and JDK/JAR info in a build manifest.
+- A trusted deployer fetches artifacts from a verified source, stages them, and checks integrity.
+- The deployer publishes into an immutable release directory.
+- The Java service user can only **read** the archive, JAR, and runtime image; it lacks write permission on their containing directories.
 
-### 5.1. Quyền đọc khác quyền ghi
+### 5.1. Read Access Differs from Write Access
 
-JVM cần **đọc và ánh xạ** archive khi chạy. Trong môi trường bình thường, nó không cần quyền sửa `app.jsa` khi sử dụng qua `-XX:SharedArchiveFile`. Nếu application user vẫn có quyền ghi vào archive, một lỗ hổng trong business process có thể trở thành khả năng phá hỏng artifact mà các process Java khác cùng sử dụng.
+The JVM needs to **read and map** the archive at runtime. Normally it needs no write permission on `app.jsa` when using `-XX:SharedArchiveFile`. If the application user retains write access to the archive, a compromise in the business process could corrupt an artifact shared by other Java processes.
 
-Ngược lại, **tài khoản tạo archive** bằng `ArchiveClassesAtExit` cần quyền ghi trong thư mục output ở giai đoạn training. Vì vậy nên **tạo archive trước khi cấp quyền read-only cho runtime**. Không cố tạo archive mới ngay trong thư mục release bất biến bằng account chỉ có quyền đọc.
+Conversely, the **account creating the archive** with `ArchiveClassesAtExit` needs write access in the output directory during training. Therefore, **build the archive before applying read-only runtime permissions**. Never attempt to generate a new archive inside an immutable release directory using a read-only account.
 
-### 5.2. Đường dẫn cha quan trọng như quyền của file
+### 5.2. Parent Paths Matter as Much as File Permissions
 
-Trên POSIX, muốn đọc một file trong thư mục, process thường phải có quyền **traverse** (`x`) với các thư mục cha và quyền đọc (`r`) với file. Quyền tạo/xóa/đổi tên mục trong thư mục chủ yếu do **quyền thư mục** kiểm soát, không chỉ do bit read-only trên chính file.
+On POSIX, reading a file inside a directory typically requires **traverse** (`x`) permission on parent directories and read (`r`) permission on the file. Creating, deleting, or renaming directory entries is controlled primarily by **directory permissions**, not just the file's read-only bit.
 
-Ví dụ, chỉ `chmod 0444 app.jsa` trong thư mục mà user không tin cậy có thể đổi tên/xóa file thì chưa bảo vệ được việc thay thế nội dung nhìn qua path `app.jsa`. Windows cũng có các quyền trên thư mục và tệp thông qua ACL, không chỉ thuộc tính “Read-only” hiển thị trong Explorer.
+For instance, `chmod 0444 app.jsa` inside a directory where an untrusted user can rename or unlink entries does not prevent replacing the contents served at path `app.jsa`. Windows similarly controls folder and file rights via ACLs, not just the Explorer "Read-only" attribute.
 
-**Bảo vệ cả cây đường dẫn**, đặc biệt thư mục release, bản JDK, JAR và archive. Đừng chỉ sửa permission trên file cuối cùng rồi coi đã xong.
+**Protect the entire directory tree**, especially release directories, JDK installs, JARs, and archives. Never set permissions on the leaf file alone and stop there.
 
-## 6. Ví dụ quyền trên Linux: quyền tối thiểu thay vì một lệnh chmod đơn lẻ
+## 6. Linux Permission Example: Least Privilege Instead of a Single chmod
 
-Giả sử release pipeline đã tạo một thư mục `release-317` chứa `app.jar` và `app.jsa`, và có tài khoản/nhóm được thiết kế riêng.
+Suppose the release pipeline created `release-317` containing `app.jar` and `app.jsa`, with dedicated service accounts/groups.
 
-Một ví dụ quyền cơ bản trong thư mục thử nghiệm do bạn sở hữu:
+Basic permissions inside a test directory you own:
 
 ```bash
-# Chỉ thao tác trên release-317 do chính bạn tạo.
+# Run only on release-317 that you created yourself.
 chmod 0750 release-317
 chmod 0440 release-317/app.jsa
 chmod 0440 release-317/app.jar
 
-# Kiểm tra permission và owner/group hiện tại.
+# Check current permissions and owner/group.
 stat -c '%a %U %G %n' release-317
 stat -c '%a %U %G %n' release-317/app.jsa
 namei -l release-317/app.jsa
 ```
 
-Lệnh này **không tự chọn owner/group tin cậy**; trong production cần bộ phận vận hành đặt ownership/ACL phù hợp, thường tách identity deployer khỏi identity runtime. `0440` cho phép owner và group đọc, không cấp bit ghi cho file; `0750` cho phép owner quản lý thư mục và group traverse/read. Nếu runtime user không thuộc group phù hợp, nó sẽ không thể đọc file.
+These commands **do not set trusted ownership/group by themselves**; in production, operations must assign appropriate ownership/ACLs, typically separating the deployer identity from the runtime identity. `0440` lets owner and group read with no write bits; `0750` lets owner manage the directory and group traverse/read. If the runtime user is not in that group, it will fail to read the file.
 
-Các lưu ý:
+Cautions:
 
-- Không yêu cầu production runtime chạy bằng `root` chỉ để đọc archive.
-- Không đưa thư mục chứa archive vào một đường dẫn mà tất cả local users có quyền ghi.
-- Không dùng `chmod 777` để “chữa” lỗi permission của AppCDS.
-- Không đặt archive tại một thư mục upload do người dùng cuối quản lý.
-- Không giả định file mode phù hợp với Windows hoặc mọi hệ thống file mạng: dùng ACL tương ứng nền tảng.
-- Các công cụ trên là **ví dụ POSIX**; Windows PowerShell/ACL cần quy trình khác.
+- Do not require production runtimes to run as `root` just to read an archive.
+- Do not place archive directories inside paths writable by all local users.
+- Do not run `chmod 777` to "fix" AppCDS permission errors.
+- Do not place archives inside end-user upload directories.
+- Do not assume POSIX file modes apply to Windows or every network filesystem: use platform-native ACLs.
+- The commands above are **POSIX examples**; Windows PowerShell/ACLs require a different procedure.
 
-**Chú ý:** người sở hữu file hoặc quản trị viên có thể thay đổi quyền theo chính sách OS; read-only bit không phải rào cản tuyệt đối chống lại admin hay tài khoản đã bị xâm nhập.
+**Note:** file owners or administrators can alter permissions per OS policy; a read-only bit is no absolute barrier against admins or compromised accounts.
 
-## 7. Ví dụ quan sát quyền trên Windows
+## 7. Inspecting Permissions on Windows Example
 
-PowerShell cho phép đọc các thuộc tính bề mặt và ACL của archive:
+PowerShell lets you inspect surface attributes and ACLs of an archive:
 
 ```powershell
 Get-Item .\app.jsa | Select-Object Name, Length, IsReadOnly
@@ -153,119 +153,119 @@ Get-Acl .\app.jsa | Format-List Owner, Access
 Get-Acl . | Format-List Owner, Access
 ```
 
-Các lệnh là ví dụ đọc-only, chạy trong thư mục chứa archive. `IsReadOnly=True` có thể là thông tin hữu ích, nhưng **không tự chứng minh ACL thật đã từ chối mọi quyền sửa, xóa hoặc thay thế file**. Cần xem identity chạy service, quyền trên thư mục cha, inherited ACL, quyền delete/rename và group membership.
+These are read-only examples run in the archive directory. `IsReadOnly=True` can be informative, yet **does not prove real ACLs deny all modification, deletion, or replacement**. Inspect the service identity, parent directory ACLs, inherited ACLs, delete/rename rights, and group memberships.
 
-Trong một lần thử trên Windows/JDK hiện đại, archive được tạo đã mang thuộc tính read-only. Dù vậy, **không phụ thuộc mọi vendor/JDK/OS luôn tạo .jsa với thuộc tính ấy**. Hãy kiểm chứng ACL của môi trường thực tế. Ngay cả khi read-only attribute đã có, deployment vẫn cần chính sách owner/write permissions rõ.
+In a test on modern Windows/JDK, the generated archive carried the read-only attribute. Even so, **do not rely on every vendor/JDK/OS setting that attribute automatically**. Verify actual environment ACLs. Even with the read-only attribute set, deployments still require explicit owner/write ACL policies.
 
-Nếu doanh nghiệp dùng Windows service account hoặc NTFS ACL, hãy để hệ thống triển khai cấu hình ACL theo nguyên tắc least privilege, không dán một lệnh `icacls /grant Everyone:F` chỉ để hết báo access denied.
+When using Windows service accounts or NTFS ACLs, configure least-privilege ACLs via deployment automation rather than running `icacls /grant Everyone:F` to silence access-denied errors.
 
-## 8. Bảo vệ archive khỏi thay thế bằng đường dẫn khác
+## 8. Protecting the Archive Against Path Substitution
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Đội triển khai xác minh digest của `/srv/app/current/app.jsa`.
-2. Thư mục `current` hoặc một thư mục cha bị user không tin cậy đổi symlink/entry.
-3. JVM sau đó được khởi động với **cùng chuỗi path**, nhưng path đã trỏ sang artifact khác.
+1. Deployment verifies the digest of `/srv/app/current/app.jsa`.
+2. An untrusted user alters a symlink or entry in `current` or a parent folder.
+3. The JVM later launches with the **exact same path string**, now pointing to a different artifact.
 
-Đây là dạng **time-of-check to time-of-use (TOCTOU)**. Ngay cả khi một tệp từng đạt kiểm tra SHA-256, một thay đổi đường dẫn sau kiểm tra vẫn có thể khiến JVM mở tệp khác.
+This is a **time-of-check to time-of-use (TOCTOU)** flaw. Even after passing a SHA-256 check, a path swap afterward can cause the JVM to open a different file.
 
-Biện pháp phù hợp:
+Mitigations:
 
-- Không để account không tin cậy ghi/đổi symlink/đổi tên trong release root.
-- Ưu tiên **đường dẫn release theo phiên bản và bất biến** thay vì cập nhật cùng file tại chỗ.
-- Thực hiện xác minh, stage và publish trong vùng do trusted deployer quản lý.
-- Nếu dùng symlink `current`, chỉ deployer tin cậy được thay symlink và phải kiểm soát thao tác rollout.
-- Tránh đường dẫn lấy trực tiếp từ request hoặc cấu hình chưa được validate đưa vào `-XX:SharedArchiveFile`.
-- Đảm bảo runtime image, JAR, classpath và archive trong cùng một release có quan hệ tương thích.
+- Prevent untrusted accounts from writing, altering symlinks, or renaming inside the release root.
+- Prefer **versioned, immutable release paths** over in-place updates of the same file.
+- Verify, stage, and publish inside areas controlled exclusively by the trusted deployer.
+- If using a `current` symlink, restrict symlink updates to the trusted deployer and control rollout operations.
+- Never feed unvalidated request input or untrusted config directly into `-XX:SharedArchiveFile`.
+- Ensure runtime image, JAR, classpath, and archive within a release match compatibly.
 
-**Không dựa vào `Files.isReadable`, `Files.isWritable` hoặc một lần kiểm tra hash trong `main` làm bảo vệ đủ mạnh**, vì khi `main` chạy thì JVM có thể đã đọc archive. Xác minh artifact cần diễn ra **trước khi khởi động JVM** ở pipeline/wrapper đáng tin.
+**Do not rely on `Files.isReadable`, `Files.isWritable`, or a hash check inside `main` as adequate protection**, because by the time `main` runs the JVM may already have read the archive. Verify artifacts **before JVM startup** in a trusted pipeline/wrapper.
 
-## 9. Tính toàn vẹn: những câu hỏi khác nhau
+## 9. Integrity: Separate Questions
 
-Khi nói archive “nguyên vẹn”, cần phân biệt:
+When calling an archive "intact," distinguish:
 
-1. **Không hỏng vật lý/vô ý:** bytes không bị thay đổi trong lúc lưu trữ hoặc truyền tải.
-2. **Đúng bản đã phê duyệt:** bytes khớp artifact của release cụ thể.
-3. **Đúng nguồn tin cậy:** artifact do pipeline/nhà phát hành được phép sản xuất, không phải file attacker tự tạo và tự tính hash.
-4. **Tương thích với JVM/JAR:** runtime có thể hiểu archive và sử dụng class đã archived.
+1. **No physical/accidental corruption:** bytes did not flip in storage or transit.
+2. **Matches the approved release:** bytes match the specific release artifact.
+3. **Trusted origin:** artifact was produced by an authorized pipeline/publisher, not crafted and self-hashed by an attacker.
+4. **Compatible with JVM/JAR:** runtime can parse the archive and use archived classes.
 
-Một bài test chỉ kiểm tra CRC có thể giúp câu hỏi 1, nhưng **không tự trả lời 2, 3, 4**. Tương tự, kiểm tra SHA-256 từ một manifest có thể trả lời câu hỏi 2 nếu manifest đã được tin cậy, nhưng không thay thế câu hỏi 4.
+A CRC check helps with question 1, but **does not answer 2, 3, or 4**. Similarly, checking SHA-256 against a manifest answers question 2 if the manifest is trusted, without replacing question 4.
 
-### 9.1. CRC32: phát hiện hỏng không phải chữ ký
+### 9.1. CRC32: Corruption Detection, Not a Signature
 
-HotSpot cung cấp cờ:
+HotSpot provides:
 
 ```bash
 java -XX:+VerifySharedSpaces -XX:SharedArchiveFile=app.jsa -cp app.jar ArchiveSecurityDemo
 ```
 
-Theo tài liệu Oracle Java SE 17, `-XX:+VerifySharedSpaces` yêu cầu JVM xác minh archive bằng **CRC32 checksums** trước khi sử dụng. Mục tiêu của cờ là kiểm tra **hư hại vô ý trong truyền tải hoặc lưu trữ**.
+Per Oracle Java SE 17 docs, `-XX:+VerifySharedSpaces` instructs the JVM to verify the archive using **CRC32 checksums** before use, targeting **accidental corruption during transit or storage**.
 
-CRC32 là **checksum**, không phải thuật toán chống giả mạo có khóa. Một attacker có quyền tạo/sửa archive có thể tạo hoặc thay đổi dữ liệu cùng checksum phù hợp; vì vậy **CRC32 không chứng minh tính xác thực của publisher**. Oracle cũng nhấn mạnh cần bảo đảm archive không thể bị sửa khi chưa được cho phép.
+CRC32 is a **checksum**, not a keyed anti-tampering algorithm. An attacker who can create or edit an archive can recompute matching checksums; thus **CRC32 does not authenticate publisher identity**. Oracle also emphasizes preventing unauthorized archive modification.
 
-**Không quảng cáo `-XX:+VerifySharedSpaces` là “bật chữ ký số cho AppCDS”.** Nó là công cụ kiểm tra integrity có giới hạn rõ.
+**Do not market `-XX:+VerifySharedSpaces` as "enabling digital signatures for AppCDS."** It is a clearly bounded integrity check.
 
-### 9.2. SHA-256: kiểm tra bytes với digest tin cậy
+### 9.2. SHA-256: Checking Bytes Against a Trusted Digest
 
-SHA-256 là một hàm băm mật mã được dùng để định danh bytes:
+SHA-256 is a cryptographic hash function identifying bytes:
 
 ```text
-SHA-256(bytes của app.jsa) = digest 256 bit (64 ký tự hex)
+SHA-256(bytes of app.jsa) = 256-bit digest (64 hex chars)
 ```
 
-Nếu digest tính từ archive **khớp** digest được lấy từ **manifest/phần metadata đã xác thực ở một kênh tin cậy**, ta có bằng chứng mạnh hơn rằng bytes không khác bản được phê duyệt.
+If the archive's computed digest **matches** the digest from a **verified manifest/metadata retrieved over a trusted channel**, you have strong evidence the bytes match the approved build.
 
-Nhưng **nếu tự tính hash của file rồi ngay lập tức tin chính hash đó**, bạn chỉ biết hash đã tính được, chưa có bằng chứng file là bản đáng tin. Nếu attacker sửa được cả `app.jsa` lẫn file `app.jsa.sha256`, một phép so khớp đơn thuần có thể vẫn báo đúng.
+However, **if you hash a file and trust that self-computed hash**, you only know the file's hash—not that the file is trustworthy. If an attacker replaces both `app.jsa` and `app.jsa.sha256`, a naive check still passes.
 
-Để xác thực nguồn, dùng một hoặc nhiều lớp:
+To authenticate origin, layer one or more controls:
 
-- signed release manifest / chữ ký số với public key hoặc trust policy đáng tin;
-- artifact registry có identity/provenance và quyền publish chặt;
-- container image digest từ kênh triển khai đã xác minh;
-- kiểm tra artifact trước khi đưa vào thư mục release không thể sửa bởi runtime user.
+- signed release manifests / digital signatures verified against trusted public keys or policy;
+- artifact registries with identity/provenance and strict publish controls;
+- container image digests from verified deployment channels;
+- pre-verification before placing artifacts into release folders non-writable by runtime users.
 
-Không tự sáng tạo thuật toán mã hóa cho archive; dùng công cụ ký/xác minh artifact đã được tổ chức phê duyệt.
+Do not invent custom cryptography for archives; use organization-approved signing and verification tooling.
 
-## 10. Kiểm tra SHA-256 bằng công cụ hệ điều hành
+## 10. Checking SHA-256 with OS Tools
 
-Ví dụ trên Linux/macOS có công cụ tương ứng:
+On Linux/macOS with matching tools:
 
 ```bash
 sha256sum app.jsa
 
-# Nếu trusted release cung cấp file manifest kiểu sha256sum:
+# If a trusted release provides a sha256sum-style manifest:
 sha256sum --check app.jsa.sha256
 ```
 
-`sha256sum` là công cụ GNU điển hình trên Linux; macOS có thể dùng `shasum -a 256` hoặc công cụ phù hợp. Dòng `--check` chỉ có ý nghĩa **đảm bảo artifact khớp manifest** nếu file manifest đến từ nguồn tin cậy và có định dạng hợp lệ. Đừng download archive và checksum từ một nguồn không tin cậy rồi coi việc chúng khớp là xác thực nguồn.
+`sha256sum` is standard GNU tooling on Linux; macOS can use `shasum -a 256` or equivalent. `--check` only **verifies the artifact matches the manifest** if the manifest came from a trusted source in valid format. Never download both archive and checksum from an untrusted source and treat their match as authentication.
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 Get-FileHash -LiteralPath .\app.jsa -Algorithm SHA256
 ```
 
-Output có cột `Algorithm`, `Hash` và `Path`; **hash thật khác theo nội dung archive**, phiên bản JDK, tập class và cách dump. Không đóng đinh một digest cố định cho mọi máy.
+Output shows `Algorithm`, `Hash`, and `Path`; **actual hashes vary with archive contents**, JDK build, class set, and dump. Never pin a fixed digest across arbitrary machines.
 
-### 10.1. Kiểm tra digest cần diễn ra khi nào?
+### 10.1. When Should Digest Verification Happen?
 
-Một chuỗi hợp lý:
+A sound sequence:
 
-1. CI tạo archive từ runtime/JAR đã chốt và đưa vào kho artifact.
-2. CI xuất manifest digest và ký/chứng thực manifest theo chính sách.
-3. Deployer tải cả archive, JAR và manifest từ nguồn tin cậy.
-4. Deployer **xác thực manifest**, rồi đối chiếu digest bytes của archive.
-5. Deployer đưa bản đã xác minh vào release directory do account tin cậy quản lý.
-6. Service JVM đọc archive từ path cố định trong release đó.
-7. Khi cập nhật/rollback, chuyển sang một release khác đã kiểm chứng.
+1. CI builds the archive from pinned runtime/JARs and pushes to artifact storage.
+2. CI emits the digest manifest and signs/attests it per policy.
+3. Deployer pulls archive, JAR, and manifest from trusted storage.
+4. Deployer **verifies the manifest**, then compares archive byte digests.
+5. Deployer places verified files into a release directory managed solely by the trusted account.
+6. Service JVM reads the archive from that fixed path inside the release.
+7. On update or rollback, switch atomically/cleanly to another verified release.
 
-**Không bắt ứng dụng Java tự kiểm tra archive trong method `main` rồi coi đó là biện pháp bảo vệ trước khi JVM nạp archive**: thứ tự khởi động không bảo đảm như vậy.
+**Do not make the Java app check its own archive inside `main` and call that pre-load protection**: JVM startup ordering does not work that way.
 
-## 11. Chương trình Java 17+: kiểm tra SHA-256 bằng streaming
+## 11. Java 17+ Program: Streaming SHA-256 Verification
 
-Một công cụ Java nhỏ có thể tính digest mà không phải nạp toàn bộ `.jsa` vào heap. **Chạy công cụ này như bước preflight độc lập, trước khi chạy ứng dụng production**, không phải trong `main` của ứng dụng sẽ đọc archive.
+A small Java tool can compute digests without loading the whole `.jsa` into heap. **Run this tool as a standalone preflight step before starting the production app**, not inside `main` of the app that reads the archive.
 
-Tạo **`ArchiveSha256.java`**:
+Create **`ArchiveSha256.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -309,35 +309,35 @@ public class ArchiveSha256 {
 }
 ```
 
-Biên dịch và chạy từ **một JVM không phải ứng dụng đang chuẩn bị được bảo vệ**:
+Compile and run from **a JVM separate from the protected application**:
 
 ```bash
 javac --release 17 ArchiveSha256.java
 
-# In digest để so với manifest bên ngoài:
+# Print digest to compare against external manifest:
 java ArchiveSha256 app.jsa
 ```
 
-Stdout có dạng:
+Stdout looks like:
 
 ```text
-sha256=<64 chữ số hex của archive cụ thể>
+sha256=<64 hex digits of the specific archive>
 ```
 
-Đây là **mô tả hình thức**, không phải output literal cố định: giá trị phụ thuộc bytes `app.jsa`. Nếu truyền đối số thứ hai là 64 ký tự hex **lấy từ trusted manifest**:
+This is a **format illustration**, not fixed literal output: the value depends on `app.jsa` bytes. When passing a second argument of 64 hex characters **from a trusted manifest**:
 
-- Nếu khớp, chương trình in `matchesTrustedDigest=true` và thoát mã 0.
-- Nếu không khớp, in `matchesTrustedDigest=false` và thoát mã 3.
-- Nếu tên file sai hoặc không đọc được, có thể ném `IOException`.
-- Nếu digest hex sai cú pháp, `HexFormat.parseHex` ném `IllegalArgumentException`.
+- If matched, prints `matchesTrustedDigest=true` and exits 0.
+- If mismatched, prints `matchesTrustedDigest=false` and exits 3.
+- Missing or unreadable files throw `IOException`.
+- Malformed hex throws `IllegalArgumentException` from `HexFormat.parseHex`.
 
-Chương trình được kiểm thử với Java hiện đại, biên dịch ở mức Java 17: đối chiếu đúng digest thì trả mã 0, digest cố tình không khớp thì trả mã 3. `HexFormat` là API có từ Java 17, không phải tính năng bắt buộc của Java 10.
+Tested on modern Java, compiled at Java 17 level: matching digests exited 0, intentionally mismatched digests exited 3. `HexFormat` arrived in Java 17, not a required Java 10 API.
 
-**Giới hạn bảo mật:** đây là **kiểm tra digest**, không phải kiểm tra chữ ký số hoặc chứng thực người phát hành. Phải bảo vệ nơi lấy digest tin cậy và đường dẫn artifact để tránh TOCTOU.
+**Security limitation:** this is **digest verification**, not digital signature or publisher verification. You must protect the source of the trusted digest and the artifact path against TOCTOU.
 
-## 12. Ví dụ AppCDS chạy được trên Java 17+
+## 12. Runnable AppCDS Example on Java 17+
 
-Để kiểm tra archive ở tình huống thực, dùng ứng dụng nhỏ có hai class. Tạo **`ArchiveSecurityDemo.java`**:
+To test an archive realistically, use a tiny two-class app. Create **`ArchiveSecurityDemo.java`**:
 
 ```java
 public final class ArchiveSecurityDemo {
@@ -358,7 +358,7 @@ public final class ArchiveSecurityDemo {
 }
 ```
 
-Biên dịch, tạo JAR:
+Compile and create JAR:
 
 ```bash
 mkdir classes
@@ -366,9 +366,9 @@ javac --release 17 -d classes ArchiveSecurityDemo.java
 jar --create --file app.jar --main-class ArchiveSecurityDemo -C classes .
 ```
 
-Đây là các lệnh thao tác trong **thư mục demo riêng**; bảo đảm `app.jar`/`classes` chưa chứa dữ liệu khác cần giữ. Ứng dụng dùng class ở trong JAR để mô phỏng workflow AppCDS có thể archive application classes.
+Run these commands inside an **isolated demo directory**; make sure `app.jar`/`classes` do not overwrite other needed files. Using classes inside a JAR models the AppCDS workflow that can archive application classes.
 
-Chạy bình thường:
+Normal run:
 
 ```bash
 java -cp app.jar ArchiveSecurityDemo
@@ -381,118 +381,118 @@ processRuns=1
 message=class metadata ready
 ```
 
-### 12.1. Tạo dynamic archive ở giai đoạn build/training
+### 12.1. Creating a Dynamic Archive at Build/Training Time
 
 ```bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar ArchiveSecurityDemo
 ```
 
-Stdout ứng dụng vẫn là:
+Application stdout remains:
 
 ```text
 processRuns=1
 message=class metadata ready
 ```
 
-Khi chạy thành công trong môi trường HotSpot đủ điều kiện, JVM có thể tạo `app.jsa` lúc process kết thúc. **Bước này cần quyền ghi thư mục output**. Sau khi tạo, hãy đo digest và đưa archive vào gói release bất biến. Dynamic archive cần base CDS archive tương thích; **không dùng `-Xshare:off` trong bước dynamic dump**.
+On an eligible HotSpot runtime, the JVM creates `app.jsa` on process exit. **This step requires write permission to the output directory**. Afterward, record the digest and place the archive into an immutable release package. Dynamic archives require a compatible base CDS archive; **do not pass `-Xshare:off` during dynamic dumping**.
 
-### 12.2. Chạy với archive được phát hành
+### 12.2. Running with the Released Archive
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -XX:+VerifySharedSpaces -cp app.jar ArchiveSecurityDemo
 ```
 
-Ứng dụng vẫn in:
+The application still prints:
 
 ```text
 processRuns=1
 message=class metadata ready
 ```
 
-Tùy runtime/JVM flag, phần log chẩn đoán bổ sung có thể xuất hiện. Nếu archive hỏng, không tương thích hoặc bị từ chối, kết quả khởi động phụ thuộc cấu hình và implementation; đừng coi stdout trên là cam kết bất kể lỗi storage.
+Depending on runtime/JVM flags, extra diagnostics may appear. If the archive is corrupted, incompatible, or rejected, startup outcome depends on configuration and implementation; never treat the stdout above as guaranteed regardless of storage errors.
 
-### 12.3. Chứng minh class ứng dụng load từ archive
+### 12.3. Proving Application Classes Load from the Archive
 
 ```bash
 java -XX:SharedArchiveFile=app.jsa -XX:+VerifySharedSpaces -Xlog:class+load=info -cp app.jar ArchiveSecurityDemo
 ```
 
-Đọc các dòng log chứa `ArchiveSecurityDemo`. Trên HotSpot có dynamic archive phù hợp, log có thể ghi:
+Inspect log lines containing `ArchiveSecurityDemo`. On HotSpot with a matching dynamic archive, logs can show:
 
 ```text
 [...][info][class,load] ArchiveSecurityDemo source: shared objects file (top)
 [...][info][class,load] ArchiveSecurityDemo$Helper source: shared objects file (top)
 ```
 
-`[...]` được dùng để **rút gọn các trường timestamp/log** trong ví dụ, không phải stdout byte-for-byte. `(top)` cho biết class đến từ archive lớp trên/dynamic trong môi trường dùng hai tầng archive; các JDK hoặc loại archive khác có thể in `source: shared objects file` mà không có `(top)`.
+`[...]` **abbreviates timestamp/log fields** in the example, not byte-for-byte stdout. `(top)` indicates the class came from the upper/dynamic archive layer in a two-layer setup; other JDKs or archive types may print `source: shared objects file` without `(top)`.
 
-**Một tệp `app.jsa` tồn tại không phải bằng chứng JVM dùng lớp ứng dụng từ tệp đó.** Log `class+load` cho biết class có thật sự lấy từ shared archive hay không. Log này cũng không thay thế xác minh chữ ký/provenance của artifact.
+**An existing `app.jsa` file is not proof the JVM loaded application classes from it.** `class+load` logs show whether classes actually came from the shared archive. These logs also do not replace artifact signature/provenance checks.
 
-### 12.4. Archive được đánh dấu read-only vẫn dùng được
+### 12.4. An Archive Marked Read-Only Still Works
 
-Khi đã có `app.jsa` hợp lệ, có thể triển khai một bản sao đã được bảo vệ quyền chỉ đọc:
+Once a valid `app.jsa` exists, a copy protected with read-only permissions can be deployed:
 
-- Bước **build/training** cần tạo ra archive, có quyền ghi ở vùng build.
-- Bước **runtime** chỉ đọc archive. Nếu quyền OS cho phép đọc và mapping, JVM có thể dùng file read-only.
+- **Build/training** must create the archive and needs write access in the build area.
+- **Runtime** only reads the archive. If OS permissions allow reading and mapping, the JVM can use read-only files.
 
-Trong một thử nghiệm trên Windows/HotSpot mới, tệp `.jsa` được đánh dấu `IsReadOnly=True` vẫn chạy bình thường với `-XX:+VerifySharedSpaces`; lớp ứng dụng được log là load từ shared archive. **Đừng suy rằng chỉ thuộc tính read-only của file là đủ bảo vệ production.** ACL của thư mục và trust boundary vẫn phải đúng.
+In a test on modern Windows/HotSpot, a `.jsa` marked `IsReadOnly=True` ran cleanly with `-XX:+VerifySharedSpaces`; application classes logged as loaded from the shared archive. **Do not assume a file's read-only attribute alone secures production.** Directory ACLs and trust boundaries must still be sound.
 
-Mỗi lượt chạy in `processRuns=1` vì biến static được khởi tạo riêng trong từng process; archive không làm data nghiệp vụ trở thành vùng nhớ chung.
+Every run prints `processRuns=1` because static variables are initialized separately per process; archives never turn business data into shared memory.
 
-## 13. Thử nghiệm lỗi integrity: chỉ dùng bản sao trong môi trường cô lập
+## 13. Testing Integrity Errors: Use Only Copies in Isolated Environments
 
-Một bài kiểm tra diagnostic an toàn có thể tạo **bản sao thử nghiệm** của archive rồi thay một byte của bản sao để quan sát JVM từ chối archive hỏng. **Không bao giờ làm điều này với production archive** hoặc với file đang được nhiều JVM sử dụng.
+A safe diagnostic test can make a **test copy** of an archive and flip one byte in the copy to observe the JVM rejecting a corrupted archive. **Never do this to a production archive** or a file actively mapped by multiple JVMs.
 
-Trong môi trường thử nghiệm tách biệt, người học cần:
+In a separate test environment, learners should:
 
-1. Tạo `valid.jsa` bằng training JDK.
-2. Tạo `corrupted.jsa` dưới thư mục tạm riêng.
-3. Chỉ sửa bytes **của bản sao**; ghi nhận SHA-256 bản sao khác bản gốc.
-4. Chạy test với `-XX:+VerifySharedSpaces` và `-Xshare:on` để buộc tình huống lỗi hiện ra rõ.
-5. Đọc log và exit code, không phụ thuộc exact error string qua mọi JDK.
-6. Xóa file thử nghiệm sau khi hoàn tất; không publish bản sửa sang production.
+1. Create `valid.jsa` with the training JDK.
+2. Create `corrupted.jsa` inside a dedicated temp folder.
+3. Modify bytes **only on the copy**; note its SHA-256 differs from the original.
+4. Run the test with `-XX:+VerifySharedSpaces` and `-Xshare:on` so the failure surfaces clearly.
+5. Read logs and exit codes without depending on exact error strings across all JDKs.
+6. Delete test files when finished; never publish tampered copies to production.
 
-Lệnh test JVM trên archive **đã cố tình làm hỏng trong môi trường thử nghiệm**:
+Command testing the JVM on an archive **intentionally corrupted in a test environment**:
 
 ```bash
 java -XX:+VerifySharedSpaces -Xshare:on -XX:SharedArchiveFile=corrupted.jsa -cp app.jar ArchiveSecurityDemo
 ```
 
-Một lần test trên HotSpot hiện đại với archive dynamic bị thay một byte ở vùng được checksum đã báo các dòng:
+A test on modern HotSpot with a dynamic archive altered by one byte inside the checksummed region printed:
 
 ```text
 Checksum verification failed.
 Unable to use shared archive.
 ```
 
-Và process **thoát mã khác 0**. Thông báo cụ thể và vị trí kiểm tra phụ thuộc JDK/loại hỏng; test quan tâm việc không sử dụng archive sai.
+And the process **exited non-zero**. Exact wording and checked regions depend on JDK and corruption type; the test checks that the bad archive is rejected.
 
-**Rất quan trọng:** `-Xshare:on` ép thành công của CDS và theo tài liệu Oracle chủ yếu dành cho **thử nghiệm**, có thể khiến JVM không khởi động nếu archive không tương thích. **Không dùng `-Xshare:on` như cài đặt mặc định cho production** chỉ để buộc ứng dụng dùng archive. Ở môi trường production cần cân nhắc chính sách fail-open (vẫn chạy mà mất tối ưu) hoặc fail-fast ở tầng phân phối **trước khi JVM start**.
+**Crucial:** `-Xshare:on` enforces CDS success and per Oracle docs is intended primarily for **testing**, as it can prevent JVM startup if an archive is incompatible. **Do not use `-Xshare:on` as a production default** solely to force archive usage. In production, choose between fail-open (still runs without optimization) or fail-fast at the distribution layer **before JVM start**.
 
-### 13.1. Vì sao thử CRC không đủ để chống giả mạo?
+### 13.1. Why Is CRC Checking Insufficient Against Tampering?
 
-Một bit flip ngẫu nhiên có thể bị CRC phát hiện, nhưng attacker có quyền chuẩn bị một archive khác có thể không đơn thuần chỉ gây lỗi checksum. Không có khóa bí mật hoặc public-key trust verification trong `VerifySharedSpaces`.
+A random bit flip can be caught by CRC, yet an attacker capable of crafting a modified archive can easily compute a matching checksum too. There is no secret key or public-key trust verification in `VerifySharedSpaces`.
 
-Để có bảo đảm chống thay thế trái phép, phải đảm bảo:
+To guarantee protection against unauthorized replacement, ensure:
 
-- nguồn build/deploy đáng tin;
-- quản lý quyền các thư mục và artifact;
-- digest theo signed/trusted release manifest;
-- runtime dùng artifact đã xác minh;
-- khóa thay đổi trong quá trình sử dụng theo policy immutable release.
+- trusted build/deploy sources;
+- proper directory and artifact permissions;
+- digest matching a signed/trusted release manifest;
+- runtime uses only verified artifacts;
+- immutable release policies lock changes during use.
 
-Không lấy kết quả “CRC PASS” làm bằng chứng về danh tính người tạo archive.
+Never treat "CRC PASS" as proof of who built the archive.
 
-## 14. Quy trình publish bất biến
+## 14. Immutable Publishing Workflow
 
-Một mô hình thực tế:
+A practical model:
 
 ```text
-BUILD (tài khoản CI)
+BUILD (CI account)
   |
-  |-- app.jar đã build
-  |-- app.jsa được tạo từ JDK/JAR tương ứng
-  |-- manifest ghi JDK, app version, digest
+  |-- built app.jar
+  |-- app.jsa built from matching JDK/JAR
+  |-- manifest recording JDK, app version, digests
   |
   v
 TRUSTED ARTIFACT STORAGE
@@ -500,140 +500,140 @@ TRUSTED ARTIFACT STORAGE
   |-- signed / verified metadata
   |
   v
-STAGING AREA (chỉ deployer được ghi)
+STAGING AREA (writable only by deployer)
   |
-  |-- xác minh hash + provenance
-  |-- smoke test class load / compatibility
+  |-- verify hashes + provenance
+  |-- class load / compatibility smoke tests
   |
   v
-RELEASE DIRECTORY KHÔNG CHO RUNTIME GHI
+RELEASE DIRECTORY NON-WRITABLE BY RUNTIME
   |
   |-- r1/app.jar + r1/app.jsa
   |-- r2/app.jar + r2/app.jsa
   |
   v
-JVM RUNTIME: chỉ đọc đúng một release
+JVM RUNTIME: reads strictly one release
 ```
 
-### 14.1. Stage trước rồi publish, không sửa archive đang dùng
+### 14.1. Stage First, Then Publish—Never Edit an Active Archive
 
-Khi release mới đến:
+When a new release arrives:
 
-1. Dùng thư mục staging **khác** với release đang phục vụ request.
-2. Xác minh chữ ký/manifest và hash trên bản staging.
-3. Smoke test bằng JDK/JAR sẽ chạy production.
-4. Thiết lập ownership/ACL cho release mới.
-5. Công bố release ở đường dẫn chỉ trusted deployer quản lý.
-6. Chuyển service sang archive mới trong lần khởi động/rollout thích hợp.
-7. Giữ bản cũ đủ lâu theo chính sách rollback, rồi dọn khi không còn dùng.
+1. Use a staging folder **separate** from the live release serving traffic.
+2. Verify manifest signatures and hashes on staged files.
+3. Smoke test with the exact JDK/JAR that will run in production.
+4. Apply ownership/ACLs for the new release.
+5. Publish to a path controlled solely by the trusted deployer.
+6. Switch the service to the new archive during an orderly restart/rollout.
+7. Retain the prior release long enough per rollback policy, then clean up.
 
-Nếu muốn đổi tên/move atomically, chỉ dựa vào thao tác atomic khi filesystem/provider bảo đảm nó (ví dụ cùng filesystem và API hỗ trợ). **Không coi việc copy file qua volume hoặc đổi symlink là giao dịch atomic trong mọi môi trường.**
+If renaming/moving atomically, rely on atomic semantics only where the filesystem/provider guarantees them (e.g., same filesystem and supporting APIs). **Do not assume cross-volume copies or symlink flips are atomic transactions in every environment.**
 
-### 14.2. Vì sao không sửa `app.jsa` tại chỗ?
+### 14.2. Why Not Modify `app.jsa` In Place?
 
-Nhiều JVM có thể map các vùng của cùng archive file. Thay nội dung file đang được map có thể khiến các tiến trình đang chạy hoặc các tiến trình mới thấy trạng thái không mong muốn theo OS/JVM, dẫn tới lỗi CDS hoặc hành vi không được workflow hỗ trợ.
+Multiple JVMs can map regions of the same archive file. Overwriting a mapped file can expose running or starting processes to inconsistent OS/JVM states, causing CDS errors or undefined unsupported behavior.
 
-An toàn hơn là phát hành `app-v2.jsa` hoặc cả thư mục release mới, kiểm thử trước khi chuyển sang. AppCDS archive được xem là một **artifact bất biến** của build, không phải database để cập nhật trực tiếp bằng nhiều writer đồng thời.
+Safer practice is releasing `app-v2.jsa` or an entire new release directory and testing before switching. An AppCDS archive is an **immutable build artifact**, not a database updated concurrently by writers.
 
-### 14.3. Quy trình rollback
+### 14.3. Rollback Procedure
 
-Nếu release mới có archive lỗi, đưa ứng dụng quay lại **bộ JDK/JAR/archive đã kiểm chứng cùng nhau**. Không chỉ rollback `app.jar` mà giữ một archive được tạo từ phiên bản khác. Kiểm tra log load class và thời gian khởi động sau rollback.
+If a new release has a faulty archive, revert the application to the **tested bundle of JDK/JAR/archive together**. Never roll back `app.jar` alone while leaving an archive built from another version. Verify class-load logs and startup times after rollback.
 
-**Không dùng cùng một tên file bất biến giả** rồi âm thầm overwrite giữa các release. Bảo đảm path và artifact digest được ghi nhận trong deployment manifest.
+**Do not reuse a pseudo-immutable path** that gets silently overwritten across releases. Record exact paths and artifact digests in the deployment manifest.
 
-## 15. Archive compatibility và integrity là hai vấn đề riêng
+## 15. Archive Compatibility and Integrity Are Two Separate Issues
 
-| Tình trạng | CRC32 | SHA-256 so trusted digest | JVM có dùng được? |
+| Condition | CRC32 | SHA-256 vs. Trusted Digest | Usable by JVM? |
 | --- | --- | --- | --- |
-| Archive đúng bytes, đúng JDK/JAR | Thường pass | Pass | Có thể dùng nếu các điều kiện CDS khác phù hợp |
-| Archive hỏng một số bytes | Có thể fail khi vùng kiểm tra bị ảnh hưởng | Fail | Có thể không dùng, lỗi hoặc fallback |
-| Archive đúng bytes nhưng JDK build khác | Có thể pass | Pass | Vẫn có thể bị JVM từ chối vì không tương thích |
-| Archive đúng bytes nhưng JAR classpath thay đổi | Có thể pass | Pass | Có thể từ chối archive hoặc không load một số class từ archive |
-| Archive bị attacker thay cùng checksum mới | CRC không phải xác thực publisher | Fail nếu trusted digest không đổi | Không nên cho JVM dùng; giải quyết ở trust boundary |
-| Archive bị thay và manifest không tin cậy cũng bị thay | CRC có thể pass | Hash khớp manifest giả | Không được kết luận an toàn; cần xác thực manifest |
+| Right bytes, matching JDK/JAR | Usually passes | Passes | Usable if other CDS conditions match |
+| Some bytes corrupted | Can fail if checked region affected | Fails | May be skipped, error, or fall back |
+| Right bytes, different JDK build | Can pass | Passes | Still likely rejected as incompatible |
+| Right bytes, JAR classpath changed | Can pass | Passes | May reject archive or skip some classes |
+| Replaced by attacker with new checksum | CRC does not verify publisher | Fails if trusted digest unchanged | Must not be used by JVM; stop at trust boundary |
+| Archive and untrusted manifest both altered | CRC may pass | Hash matches fake manifest | Never treat as safe; authenticate manifest |
 
-**Lưu ý:** tính tương thích của archive phụ thuộc JVM implementation/build, runtime image, classpath, JAR, những class đủ điều kiện, loader/module setup và các cờ liên quan. Không có một tệp `.jsa` vạn năng cho mọi JDK/vendor/hệ điều hành.
+**Note:** archive compatibility depends on JVM implementation/build, runtime image, classpath, JARs, class eligibility, loader/module setup, and flags. There is no universal `.jsa` across all JDKs/vendors/OSes.
 
-### 15.1. Tạo archive cùng JDK dùng để chạy
+### 15.1. Build the Archive with the Same JDK Used at Runtime
 
-Trong pipeline, record ít nhất:
+In pipelines, record at least:
 
-- JDK vendor, build và runtime feature/update.
-- Kiến trúc CPU/hệ điều hành và runtime image.
-- Hash của application JAR và các JAR quan trọng trong classpath.
-- Các tùy chọn JVM tạo archive và chạy smoke test.
-- Hash/manifest provenance của `.jsa`.
-- Kết quả smoke test `-Xlog:class+load=info`.
-- Mã phiên bản deployment và thời điểm build.
+- JDK vendor, build, and runtime feature/update.
+- CPU architecture/OS and runtime image.
+- Hashes of application JAR and key classpath JARs.
+- JVM options used to build the archive and run smoke tests.
+- `.jsa` hash and provenance manifest.
+- Smoke test results from `-Xlog:class+load=info`.
+- Deployment version ID and build timestamp.
 
-Khi nâng JDK hoặc thay JAR, **xây lại archive** theo chính sách. Không lấy CRC pass làm lý do bỏ qua compatibility validation.
+When upgrading the JDK or changing JARs, **rebuild the archive** per policy. Never use a passing CRC as an excuse to skip compatibility checks.
 
-## 16. Chọn hành vi khi archive không có hoặc không đọc được
+## 16. Choosing Behavior When an Archive Is Missing or Unreadable
 
-Một số môi trường coi CDS/AppCDS là **tối ưu**, không phải điều kiện chức năng bắt buộc. Các tình huống có thể có:
+Many environments treat CDS/AppCDS as an **optimization**, not a mandatory functional requirement. Possible situations:
 
-- Không thấy file archive.
-- User chạy Java thiếu quyền đọc archive.
-- Archive hỏng bytes.
-- Archive không đúng JDK build.
-- JAR/classpath đã thay đổi.
-- Nền tảng không hỗ trợ một kiểu archive/tùy chọn cụ thể.
-- JVM đọc được archive nhưng một số application classes không được load từ đó.
+- Archive file missing.
+- Java service user lacks read permission.
+- Archive bytes corrupted.
+- Archive built by wrong JDK build.
+- JAR/classpath changed.
+- Platform does not support a specific archive mode/option.
+- JVM reads archive yet some application classes fail to load from it.
 
-### 16.1. `-Xshare:auto` so với `-Xshare:on`
+### 16.1. `-Xshare:auto` vs. `-Xshare:on`
 
-Theo Oracle:
+Per Oracle:
 
-- `-Xshare:auto`: thử bật CDS khi có thể, cho phép bỏ qua CDS khi không thể dùng.
-- `-Xshare:on`: yêu cầu CDS; nếu không bật được sẽ báo lỗi và JVM có thể thoát. Tài liệu khuyến cáo **không dùng làm cấu hình production mặc định**.
-- `-Xshare:off`: tắt CDS; hữu ích khi đo baseline/debug, không phải cách khai thác chia sẻ.
-  
-Trong vận hành production, có thể sử dụng cấu hình mềm dẻo kèm log/metric phát hiện mất tối ưu. Nếu tổ chức có yêu cầu “không chạy khi artifact chưa được xác thực”, hãy thực hiện **kiểm tra signed provenance/digest ở tầng triển khai hoặc pre-start trust policy**, thay vì nhầm `-Xshare:on` là cơ chế xác thực.
+- `-Xshare:auto`: tries enabling CDS when possible, skipping CDS if unusable.
+- `-Xshare:on`: requires CDS; reports an error and JVM can exit if unusable. Docs recommend **not using as a default production setting**.
+- `-Xshare:off`: disables CDS; useful for baselines/debugging, not for leveraging sharing.
 
-### 16.2. Không được “fallback” bằng cách lấy archive từ nguồn không tin cậy
+In production, flexible configuration can be paired with logs/metrics to detect lost optimizations. If organizational policy mandates "refuse to start on unverified artifacts," enforce **signed provenance/digest verification at the deployment layer or pre-start trust wrapper**, rather than mistaking `-Xshare:on` for an authentication mechanism.
 
-Khi archive không dùng được, một lựa chọn thường an toàn hơn là khởi động **không có app archive** theo thiết kế đã kiểm thử, chấp nhận startup chậm hơn. Không tự download một tệp `.jsa` từ nguồn bất kỳ chỉ vì nó có cùng tên JAR hoặc làm lỗi biến mất.
+### 16.2. Never "Fall Back" by Fetching Archives from Untrusted Sources
 
-Để tiếp tục dùng AppCDS, xây lại archive từ JDK/JAR tin cậy. Trong một pipeline có recovery, hãy giữ logging, audit và cảnh báo về tình huống archive bị từ chối.
+When an archive cannot be used, it is generally safer to start **without the app archive** as designed and tested, accepting slower startup. Never download an arbitrary `.jsa` file just because it shares a JAR name or silences an error.
 
-## 17. Container và artifact permissions
+To restore AppCDS, rebuild the archive from trusted JDK/JARs. In recovery workflows, maintain logging, audits, and alerts for archive rejections.
 
-Container có filesystem layers, mount, UID/GID và runtime security context riêng. Một image chứa `app.jsa` không tự bảo đảm process trong container không thể sửa nó nếu image/mount hoặc UID/GID cho phép ghi.
+## 17. Containers and Artifact Permissions
 
-Khi triển khai:
+Containers have their own filesystem layers, mounts, UIDs/GIDs, and runtime security contexts. An image bundling `app.jsa` does not automatically block container processes from editing it if image permissions, mounts, or UIDs/GIDs permit writes.
 
-- Bundle app JAR và archive đã xác minh vào image hoặc mount chỉ đọc.
-- Dùng non-root runtime user.
-- Giới hạn mount writable vào những đường dẫn ứng dụng thực sự cần (log, tmp, cache riêng).
-- Không dùng chung thư mục writable cho app uploads và archive.
-- Nếu có nhiều container cùng node, bảo vệ backing archive và provenance của từng image/release.
-- Nếu không cùng node, không nói chúng chia sẻ **cùng trang RAM vật lý** chỉ vì tên file giống nhau.
-- Kiểm tra image digest, JDK build và archive/JAR compatibility theo từng release.
-- Giám sát exit code, CDS warnings và fallback trong rolling update.
+When deploying:
 
-**Read-only root filesystem** của container là một lớp giảm rủi ro, nhưng không thay thế kiểm soát quyền trong image pipeline và nguồn base image. Nếu chính image đã bị thay đổi trước deploy, read-only chỉ giữ nguyên phiên bản giả mạo đó.
+- Bundle verified app JAR and archive into the image or mount them read-only.
+- Run with a non-root runtime user.
+- Restrict writable mounts solely to paths the app genuinely needs (logs, tmp, dedicated caches).
+- Never share a writable directory between app uploads and archives.
+- With multiple containers on one node, protect backing archives and provenance per image/release.
+- Across separate nodes, never claim they share **the same physical RAM pages** merely from identical filenames.
+- Check image digests, JDK builds, and archive/JAR compatibility per release.
+- Monitor exit codes, CDS warnings, and fallbacks during rolling updates.
 
-### 17.1. Không lưu bí mật vào archive với suy nghĩ nó được mã hóa
+A container **read-only root filesystem** reduces risk, though it does not replace access controls in the image pipeline or base image trust. If an image was tampered with before deploy, read-only merely freezes the forged version.
 
-`.jsa` là một artifact JVM, **không phải kho bí mật được mã hóa**. Không cố nhúng credential hoặc dữ liệu người dùng vào luồng training rồi coi shared archive là phương án bảo vệ bí mật. Quy tắc secret management của ứng dụng phải độc lập với CDS.
+### 17.1. Do Not Store Secrets in an Archive Thinking It Is Encrypted
 
-## 18. Quan sát và audit
+`.jsa` is a JVM artifact, **not an encrypted secrets vault**. Never inject credentials or user data during training assuming the shared archive protects secrets. Application secrets management must remain independent of CDS.
 
-Để phân biệt “quyền đúng nhưng archive không được dùng” với “archive bị sửa”, hãy thu thập dữ liệu có cấu trúc:
+## 18. Observability and Auditing
 
-| Dữ liệu | Tại sao hữu ích |
+To tell "permissions right, archive skipped" apart from "archive modified," collect structured telemetry:
+
+| Data | Why It Helps |
 | --- | --- |
-| JDK vendor/version/build | Archive có thể không tương thích khi runtime khác |
-| Đường dẫn/ID release của archive | Biết process được cấu hình dùng bản nào |
-| SHA-256 artifact từ trusted manifest | Xác minh đúng bytes của release |
-| Classpath/JAR digest | Phát hiện JAR thay đổi so với archive |
-| UID/GID/ACL của runtime và release dir | Debug permission denied và nguy cơ write access |
-| Log `-Xlog:cds=info` | Thông tin JVM nạp, map, hoặc từ chối archive |
-| Log `-Xlog:class+load=info` cho class ứng dụng | Xác nhận class có source là shared objects file |
-| Startup exit code và stderr | Phân biệt lỗi nạp archive với lỗi business |
-| Thay đổi release và audit event | Điều tra ai/when đã deploy hoặc thay artifact |
+| JDK vendor/version/build | Archives fail across different runtimes |
+| Archive path / release ID | Shows which build the process was configured to use |
+| Artifact SHA-256 from trusted manifest | Confirms exact release bytes |
+| Classpath/JAR digests | Detects JAR shifts relative to the archive |
+| Runtime & release dir UID/GID/ACLs | Debugs permission denied and unexpected write access |
+| `-Xlog:cds=info` logs | Shows JVM loading, mapping, or rejecting the archive |
+| `-Xlog:class+load=info` for app classes | Confirms classes show `shared objects file` source |
+| Startup exit code and stderr | Separates archive loading errors from business errors |
+| Release changes and audit events | Traces who/when deployed or replaced artifacts |
 
-Cờ hữu ích trong môi trường thử nghiệm:
+Useful flags in test environments:
 
 ```bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app.jsa -cp app.jar ArchiveSecurityDemo
@@ -643,241 +643,241 @@ java -Xlog:cds=info -XX:SharedArchiveFile=app.jsa -cp app.jar ArchiveSecurityDem
 java -Xlog:class+load=info -XX:SharedArchiveFile=app.jsa -cp app.jar ArchiveSecurityDemo
 ```
 
-Log đầy đủ có thể rất lớn và format thay đổi theo JDK. Bật có chọn lọc trong smoke test hoặc chẩn đoán, không bắt buộc log class loading chi tiết cho mọi request production.
+Full logs can be huge and format varies by JDK. Enable selectively in smoke tests or diagnostics, rather than logging every loaded class in production by default.
 
-### 18.1. Hạn chế tiết lộ thông tin
+### 18.1. Limit Information Exposure
 
-Đường dẫn build, tên user/service, Java home, danh sách JAR và classpath có thể chứa thông tin hạ tầng. Audit cần đủ dữ liệu để gỡ lỗi nhưng không tự động log secrets, biến môi trường nhạy cảm hoặc nội dung người dùng.
+Build paths, usernames/service names, Java home, JAR lists, and classpaths can leak infrastructure layout. Audits need enough detail for debugging without dumping secrets, sensitive environment variables, or user payloads.
 
-## 19. Xử lý sự cố theo loại lỗi
+## 19. Symptom-Based Troubleshooting
 
-### 19.1. Permission denied
+### 19.1. Permission Denied
 
-Triệu chứng: JVM không thể đọc/map archive hoặc không thể ghi archive ở bước tạo.
+Symptom: JVM cannot read/map the archive or cannot write it during creation.
 
-Kiểm tra:
+Check:
 
-1. Bước đang chạy là **dump** (cần quyền tạo/ghi) hay **runtime** (cần đọc)?
-2. Process chạy dưới identity nào?
-3. Tất cả thư mục cha có cho traverse không?
-4. File mode/ACL/ownership có đúng không?
-5. Có symlink hoặc mount path khác kỳ vọng không?
-6. SELinux/AppArmor/container policy có chặn thao tác không?
-7. File đã được publish dưới đúng release path chưa?
+1. Is the current step **dump** (needs create/write) or **runtime** (needs read)?
+2. Under which identity is the process running?
+3. Do all parent directories permit traversal?
+4. Are file modes/ACLs/ownership correct?
+5. Are symlinks or mount paths different from expected?
+6. Is SELinux/AppArmor/container policy blocking access?
+7. Was the file published under the expected release path?
 
-**Không chữa bằng cách cho runtime user Full Control cả thư mục JDK/release.** Hãy cấp đúng quyền tối thiểu cho role cần thao tác.
+**Do not fix by granting the runtime user Full Control over the JDK/release folder.** Grant exact least privilege needed for each role.
 
-### 19.2. Checksum verification failed
+### 19.2. Checksum Verification Failed
 
-Triệu chứng: log với `-XX:+VerifySharedSpaces` báo checksum không khớp.
+Symptom: logs with `-XX:+VerifySharedSpaces` report a checksum mismatch.
 
-Hướng xử lý:
+Resolution:
 
-1. Coi archive này **không còn tin cậy để tiếp tục dùng**.
-2. Không sửa byte thủ công hoặc tự bỏ qua log để tiếp tục coi nó là artifact được phê duyệt.
-3. Đối chiếu digest của bản đang dùng với manifest đáng tin.
-4. Kiểm tra truyền tải, storage, lỗi hệ thống, quyền sửa và deployment event.
-5. Thay bằng artifact đã kiểm chứng hoặc build lại từ JDK/JAR tin cậy.
-6. Chạy lại smoke test và xem log class load.
+1. Treat this archive as **untrusted for continued use**.
+2. Do not patch bytes manually or ignore logs to keep treating it as approved.
+3. Compare the file's digest against the trusted manifest.
+4. Check transit, storage, filesystem errors, write permissions, and deployment events.
+5. Replace with a verified artifact or rebuild from trusted JDK/JARs.
+6. Re-run smoke tests and inspect class-load logs.
 
-**Checksum fail có thể do hỏng vô ý, chưa đủ kết luận có tấn công.** Nếu có dấu hiệu sửa trái phép, mở quy trình xử lý sự cố bảo mật theo chính sách tổ chức.
+**A checksum failure may reflect accidental corruption, not automatically an attack.** If signs of unauthorized tampering appear, trigger security incident response per policy.
 
-### 19.3. Hash khớp nhưng archive không dùng được
+### 19.3. Hash Matches, Yet Archive Is Unusable
 
-Nếu SHA-256 khớp bản đã phê duyệt mà JVM vẫn từ chối, xem:
+If SHA-256 matches the approved release while the JVM still rejects it, check:
 
-- phiên bản JDK/vendor/kiến trúc khác khi dump;
-- classpath/module-path/JAR bị thay;
-- cờ VM không tương thích;
-- thiếu base archive cho dynamic archive;
-- custom classloader hoặc class không đủ điều kiện;
-- quyền đọc/mapping khác;
-- runtime CDS không được bật hoặc có cờ cấm.
+- different JDK version/vendor/architecture at dump time;
+- modified classpath/module path/JAR;
+- incompatible VM flags;
+- missing base archive for a dynamic archive;
+- custom classloader or ineligible classes;
+- different read/mapping permissions;
+- CDS disabled at runtime or blocked by flags.
 
-**Tính nguyên vẹn bytes không bảo đảm tính tương thích runtime.**
+**Byte integrity does not guarantee runtime compatibility.**
 
-### 19.4. JVM chạy được nhưng AppCDS không hoạt động
+### 19.4. JVM Runs, Yet AppCDS Is Inactive
 
-Một JVM có thể bỏ qua archive theo cấu hình mềm dẻo và vẫn chạy ứng dụng. Hãy kiểm tra `-Xlog:class+load=info`: application classes có lấy từ shared archive hay JAR không? Nếu chỉ có core classes được chia sẻ từ default archive, chưa chắc AppCDS của chính ứng dụng hoạt động.
+A JVM may skip the archive under flexible config and still run the app. Inspect `-Xlog:class+load=info`: do application classes come from the shared archive or JAR? If only core classes share via the default archive, your application's AppCDS may not be working.
 
-Đây là vấn đề **availability/performance**, chưa nhất thiết là vi phạm tính toàn vẹn; không tự đưa ra cảnh báo bảo mật chỉ vì startup chậm một lần.
+This is an **availability/performance** issue, not necessarily an integrity breach; do not fire security alerts over one slow startup alone.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Archive memory-map read-only nên file trên đĩa chắc chắn không sửa được.” | Memory protection và file/dir permissions là hai lớp khác nhau |
-| “`chmod 0444 app.jsa` đủ bảo vệ kho dù thư mục cha writable cho tất cả.” | Người có quyền thay thế entry trong thư mục có thể vẫn thay path |
-| “`IsReadOnly=True` trên Windows chứng minh ACL secure.” | Không: cần kiểm tra owner, directory ACL và quyền delete/rename |
-| “Runtime user phải có quyền ghi archive để đọc AppCDS.” | Bình thường runtime chỉ cần quyền đọc; writer là build/deployer |
-| “CRC32 là chữ ký số của archive.” | Không: chỉ kiểm tra hỏng vô ý, không xác thực nguồn |
-| “Hash vừa tính từ file là bằng chứng file đáng tin.” | Chỉ có ý nghĩa trust nếu so với digest/manifest đã xác thực |
-| “JAR được ký thì `app.jsa` tự động có chữ ký ấy.” | Không: JAR signature và archive artifact là hai đối tượng khác nhau |
-| “SHA-256 PASS nghĩa là JVM chắc chắn load AppCDS.” | Không: còn JDK/JAR/classpath/flags compatibility |
-| “`-Xshare:on` là bật chế độ bảo mật nghiêm ngặt của archive.” | Không: cờ yêu cầu CDS hoạt động, chủ yếu phục vụ test |
-| “Hai JVM đang dùng cùng .jsa thì chúng chia sẻ heap.” | Không: chỉ một số class metadata/pages phù hợp; heap riêng |
-| “Có file .jsa là AppCDS đang hoạt động.” | Phải kiểm tra log `shared objects file` cho class cần thiết |
-| “Không cần bảo vệ directory vì file read-only.” | Không: đổi tên, symlink, thay file có thể là rủi ro |
-| “Đổi JDK nhưng giữ archive cũ vì hash không đổi.” | Không bảo đảm tương thích |
-| “Có thể cập nhật file .jsa tại chỗ khi nhiều process dùng.” | Không phải workflow an toàn; phát hành immutable version mới |
-| “Một archive dùng được trên mọi host/JDK/vendor/CPU.” | Không: format và tính tương thích phụ thuộc JVM/environment |
-| “Archive bị từ chối chắc chắn do tấn công.” | Có thể là hỏng, mismatch, quyền, flags hoặc lỗi storage |
-| “Chỉ có app ở một container thì archive không cần kiểm tra.” | Vẫn là artifact đầu vào JVM, cần provenance/permissions |
-| “Có thể verify ở đầu `main` trước khi JVM nạp archive.” | Không: JVM có thể đọc archive trước khi `main` chạy |
-| “CRC32 và SHA-256 đều cho biết publisher là ai.” | Cả hai không chứng thực publisher nếu không có trust/signature |
-| “Cho thư mục release toàn quyền ghi giúp hệ thống dễ vận hành hơn.” | Làm rộng attack surface và rủi ro lỗi thao tác |
-| “Archive read-only là cơ chế giữ secrets an toàn.” | Không: archive không phải vault/bộ mã hóa bí mật |
+| "Archive memory maps read-only, so the disk file can't be modified." | Memory protection and file/dir permissions are two separate layers |
+| "`chmod 0444 app.jsa` secures the archive even in a world-writable dir." | Anyone able to modify directory entries can swap the path |
+| "`IsReadOnly=True` on Windows proves ACLs are secure." | No: inspect owner, directory ACLs, and delete/rename rights |
+| "Runtime user needs write permission on the archive to use AppCDS." | Runtime normally only reads; build/deployer handles writing |
+| "CRC32 is the archive's digital signature." | No: only catches accidental corruption, never authenticates origin |
+| "A hash just computed from the file proves the file is trustworthy." | Trust exists only when matched against an authenticated manifest/digest |
+| "A signed JAR gives `app.jsa` the same signature automatically." | No: JAR signatures and archive artifacts are separate objects |
+| "SHA-256 PASS means the JVM definitely loads AppCDS." | No: JDK/JAR/classpath/flag compatibility still applies |
+| "`-Xshare:on` enables strict archive security mode." | No: it enforces CDS usage, mainly for testing |
+| "Two JVMs using the same `.jsa` share a Java heap." | No: only eligible metadata/pages; heaps remain isolated |
+| "Having a `.jsa` file means AppCDS is active." | Must check `shared objects file` logs for target classes |
+| "Directory protection isn't needed if the file is read-only." | No: renaming, symlinks, and file swaps remain risks |
+| "Changing JDK while keeping the old archive is fine since the hash matches." | Compatibility is not guaranteed |
+| "`.jsa` can be updated in place while multiple processes read it." | Unsafe workflow; publish immutable new versions |
+| "One archive works across any host/JDK/vendor/CPU." | No: format and compatibility bind to JVM and environment |
+| "Archive rejection always means an attack." | Could be corruption, mismatch, permissions, flags, or storage failure |
+| "A single-container app needs no archive checks." | It remains a JVM input artifact requiring provenance/permissions |
+| "We can verify inside `main` before the JVM reads the archive." | No: the JVM may read the archive before `main` starts |
+| "Both CRC32 and SHA-256 prove who published the file." | Neither proves publisher identity without trust/signatures |
+| "Making the release dir globally writable makes ops easier." | Widens attack surface and operational error risks |
+| "A read-only archive keeps secrets safe." | No: archives are not encrypted secret vaults |
 
-## 21. Bài tập có lời giải
+## 21. Exercises with Solutions
 
-### Bài 1 — Runtime user có quyền gì?
+### Exercise 1 — What Permissions Does the Runtime User Need?
 
-Một service Java chỉ cần khởi động với `-XX:SharedArchiveFile=app.jsa`. Runtime user có cần được quyền ghi và xóa `app.jsa` không?
+A Java service just needs to start with `-XX:SharedArchiveFile=app.jsa`. Does the runtime user need write and delete rights on `app.jsa`?
 
-**Đáp án:** không. Thông thường chỉ cần quyền đọc và quyền traverse các thư mục cha, còn quyền viết/tạo do build/trusted deployer đảm nhiệm.
+**Answer:** No. Normally it only needs read permission and traverse rights on parent directories, while build/trusted deployer handles creating/writing.
 
-### Bài 2 — Chỉ chmod file
+### Exercise 2 — File chmod Alone
 
-`app.jsa` được đặt mode `0444` nhưng thư mục chứa file lại cho một user không tin cậy quyền tạo/xóa entry. Đã an toàn chưa?
+`app.jsa` has mode `0444`, yet its containing folder gives an untrusted user create/delete rights. Is this secure?
 
-**Đáp án:** chưa. Người đó có thể có khả năng thay thế entry của file theo quyền thư mục. Phải bảo vệ cả cây thư mục, owner, symlink và rollout path.
+**Answer:** No. That user can replace the directory entry via directory permissions. Protect the entire directory tree, owners, symlinks, and rollout paths.
 
-### Bài 3 — CRC32
+### Exercise 3 — CRC32
 
-Bật `-XX:+VerifySharedSpaces`. Điều này có chứng minh archive do nhà phát hành được ủy quyền tạo không?
+`-XX:+VerifySharedSpaces` is enabled. Does this prove an authorized publisher created the archive?
 
-**Đáp án:** không. CRC32 là checksum phát hiện hỏng dữ liệu vô ý. Xác thực nguồn cần artifact provenance, trusted/signed manifest và access control.
+**Answer:** No. CRC32 is a checksum for accidental corruption. Source authentication requires artifact provenance, trusted/signed manifests, and access control.
 
-### Bài 4 — Hash tự tính
+### Exercise 4 — Self-Hashed File
 
-Một script tải `app.jsa` và `app.jsa.sha256` từ cùng một nguồn không tin cậy, rồi `sha256sum -c` báo OK. Có thể coi archive đã được xác thực không?
+A script downloads `app.jsa` and `app.jsa.sha256` from the same untrusted URL, and `sha256sum -c` reports OK. Can the archive be considered authenticated?
 
-**Đáp án:** không. Attacker có thể thay cả archive và file checksum. Hash cần được so với manifest/chuỗi chứng thực từ nguồn tin cậy.
+**Answer:** No. An attacker could replace both the archive and checksum file. Compare the hash against a manifest/attestation chain from a trusted source.
 
-### Bài 5 — CRC pass nhưng archive không chạy
+### Exercise 5 — CRC Passes, Archive Fails
 
-SHA-256 cũng khớp. JVM vẫn báo archive không dùng được vì JDK đã nâng cấp. Có mâu thuẫn không?
+SHA-256 also matches, yet the JVM rejects the archive after a JDK upgrade. Is this a contradiction?
 
-**Đáp án:** không. Integrity bytes và runtime compatibility là hai điều kiện riêng biệt.
+**Answer:** No. Byte integrity and runtime compatibility are two separate requirements.
 
-### Bài 6 — Thời điểm verify
+### Exercise 6 — Verification Timing
 
-Bạn gọi code kiểm tra SHA-256 trong `public static void main` của ứng dụng. Việc này có bảo đảm JVM chưa đọc archive không?
+You put SHA-256 check logic inside `public static void main`. Does that guarantee the JVM has not read the archive yet?
 
-**Đáp án:** không. Archive có thể được đọc trong quá trình JVM startup trước `main`. Xác minh trước tại deploy pipeline/pre-start trusted wrapper.
+**Answer:** No. The archive may be read during JVM startup before `main`. Verify beforehand in a deploy pipeline or trusted pre-start wrapper.
 
-### Bài 7 — Đường dẫn bất biến
+### Exercise 7 — Immutable Paths
 
-Vì sao dùng `release-A/app.jsa` và `release-B/app.jsa` tốt hơn ghi đè cùng `release/app.jsa` khi có nhiều JVM?
+Why is `release-A/app.jsa` and `release-B/app.jsa` better than overwriting `release/app.jsa` when multiple JVMs run?
 
-**Đáp án:** có thể build và verify trước khi publish, không sửa tệp đang được nhiều JVM map, và rollback về một bộ JDK/JAR/archive đã được kiểm chứng.
+**Answer:** You can build and verify before publishing, avoid mutating a file actively mapped by JVMs, and roll back cleanly to a verified JDK/JAR/archive bundle.
 
-### Bài 8 — `-Xshare:on`
+### Exercise 8 — `-Xshare:on`
 
-Nếu archive bị hỏng mà JVM được chạy với `-Xshare:on` và `-XX:+VerifySharedSpaces`, điều gì có thể xảy ra?
+If an archive is corrupted and the JVM runs with `-Xshare:on` and `-XX:+VerifySharedSpaces`, what can happen?
 
-**Đáp án:** JVM có thể báo checksum/mapping error và thoát vì `on` yêu cầu CDS. Cờ này phù hợp test có kiểm soát, không là mặc định production.
+**Answer:** The JVM can report a checksum/mapping error and exit because `on` requires CDS. This flag fits controlled testing, not production defaults.
 
-### Bài 9 — Windows read-only
+### Exercise 9 — Windows Read-Only
 
-`Get-Item .\app.jsa` báo `IsReadOnly=True`. Có chắc user không thể xóa/thay file qua đường dẫn đó không?
+`Get-Item .\app.jsa` shows `IsReadOnly=True`. Is it guaranteed users cannot delete/replace the file at that path?
 
-**Đáp án:** không. Cần kiểm tra ACL của file, thư mục, quyền delete/rename và identity process. Read-only attribute không thay thế least-privilege ACL.
+**Answer:** No. Inspect file ACLs, folder ACLs, delete/rename permissions, and process identity. The read-only attribute does not replace least-privilege ACLs.
 
-### Bài 10 — Kiểm chứng class app
+### Exercise 10 — Verifying Application Classes
 
-Có `app.jsa` và JVM chạy tốt. Lệnh nào giúp chứng minh một class app load từ archive?
+`app.jsa` exists and the JVM runs cleanly. Which command proves an app class loaded from the archive?
 
-**Đáp án:** bật `-Xlog:class+load=info` và tìm tên class với `source: shared objects file`, đồng thời xem log CDS khi có lỗi.
+**Answer:** Enable `-Xlog:class+load=info` and look for the class name with `source: shared objects file`, alongside CDS logs if errors occur.
 
-### Bài 11 — Java heap
+### Exercise 11 — Java Heap
 
-Hai JVM cùng đọc một archive và một `static int counter` trong cả hai process đều tăng một lần. Counter có trở thành 2 chung toàn hệ thống không?
+Two JVMs share an archive and both increment a `static int counter` once. Does the counter become 2 system-wide?
 
-**Đáp án:** không. Mỗi process có state tĩnh riêng; AppCDS chỉ chia sẻ một số metadata/trang read-only, không chia sẻ dữ liệu heap.
+**Answer:** No. Each process keeps independent static state; AppCDS shares eligible read-only metadata/pages, never heap data.
 
-### Bài 12 — AppCDS trong container
+### Exercise 12 — AppCDS in Containers
 
-Hai container trên hai node có cùng `/app/app.jsa`. Chúng có cùng trang RAM vật lý không?
+Two containers on two nodes have identical `/app/app.jsa`. Do they share physical RAM pages?
 
-**Đáp án:** không. RAM vật lý thuộc từng host; AppCDS không cung cấp chia sẻ RAM xuyên node. Mỗi container vẫn cần artifact trust và compatibility của riêng runtime.
+**Answer:** No. Physical RAM belongs to each host; AppCDS does not share RAM across nodes. Each container still needs artifact trust and runtime compatibility.
 
-### Bài 13 — Chọn phương án xử lý checksum fail
+### Exercise 13 — Handling a Checksum Failure
 
-Bản `app.jsa` ở production không khớp digest của manifest tin cậy. Nên sửa checksum file để nó khớp archive hiện có?
+Production `app.jsa` mismatches the trusted manifest digest. Should you update the checksum file to match the existing archive?
 
-**Đáp án:** không. Coi archive là artifact không đạt kiểm tra, cách ly, tìm nguyên nhân, tải bản đã xác minh hoặc tạo lại archive từ nguồn tin cậy rồi deploy bằng release mới.
+**Answer:** No. Treat the archive as failing verification, quarantine it, find the root cause, and pull a verified copy or rebuild from trusted sources for a new release.
 
-### Bài 14 — Đổi JAR
+### Exercise 14 — Changing the JAR
 
-Tạo archive từ `app.jar` phiên bản A; triển khai `app.jar` phiên bản B nhưng giữ archive của A. Archive có thể không được dùng vì sao?
+An archive was created from `app.jar` vA; `app.jar` vB is deployed keeping A's archive. Why might the archive go unused?
 
-**Đáp án:** JVM kiểm tra tính tương thích nguồn class/classpath; khi JAR thay đổi có thể từ chối archive hoặc bỏ qua class tương ứng. Build lại archive cùng JAR, JDK và flags của release B.
+**Answer:** The JVM validates class source/classpath compatibility; when the JAR changes it can reject the archive or skip matching classes. Rebuild the archive with release B's JAR, JDK, and flags.
 
-### Bài 15 — Môi trường ít quyền
+### Exercise 15 — Minimal-Privilege Environment
 
-Runtime chỉ có quyền đọc file `app.jsa` nhưng không traverse được thư mục cha. Có thể đọc archive không?
+Runtime can read `app.jsa` yet cannot traverse its parent folder. Can it open the archive?
 
-**Đáp án:** trên POSIX thông thường không. Muốn mở file cần quyền phù hợp trên cả thành phần đường dẫn, không riêng permission của file.
+**Answer:** On standard POSIX, no. Opening a file requires appropriate traversal rights along all path components, not just file permissions.
 
-### Bài 16 — Test archive bị sửa
+### Exercise 16 — Testing Tampered Archives
 
-Tại sao chỉ làm thử trên bản sao tạm của archive?
+Why test byte corruption only on a temporary copy of an archive?
 
-**Đáp án:** archive là artifact đầu vào của JVM và có thể được nhiều tiến trình dùng. Sửa bản production có thể gây lỗi startup hoặc ảnh hưởng rollout; test hỏng bytes phải cách ly để không làm gián đoạn dịch vụ.
+**Answer:** Archives are JVM input artifacts potentially shared by multiple processes. Editing a live production file can crash startups or disrupt rollouts; corruption tests must be isolated to avoid service disruption.
 
-### Bài 17 — Vì sao không cấp `Full Control`?
+### Exercise 17 — Why Not Grant `Full Control`?
 
-Service Java gặp lỗi `Access denied` khi tải archive. Có nên cấp `Everyone:F` cho thư mục release?
+A Java service hits `Access denied` loading an archive. Should you grant `Everyone:F` on the release folder?
 
-**Đáp án:** không. Hãy xác định quyền đọc/traverse bị thiếu và cấp tối thiểu cho runtime user, giữ quyền ghi/xóa chỉ cho deployer tin cậy.
+**Answer:** No. Identify the missing read/traverse permission and grant least privilege to the runtime user, keeping write/delete restricted to the trusted deployer.
 
-### Bài 18 — Hash và source trust
+### Exercise 18 — Hash vs. Source Trust
 
-Một archive có SHA-256 đúng nhưng tải từ URL không được tổ chức phê duyệt. Đã đủ tin cậy chưa?
+An archive has a valid SHA-256, downloaded from an unapproved URL. Is it trustworthy enough?
 
-**Đáp án:** còn phụ thuộc digest đã được xác thực độc lập hay chưa. Nếu digest lấy từ một signed/trusted manifest của release thì việc khớp bytes có ý nghĩa; nếu chỉ so với dữ liệu từ nguồn không tin cậy thì chưa.
+**Answer:** Depends on whether the expected digest was independently authenticated. Matching bytes against a signed/trusted release manifest is meaningful; comparing against data from an untrusted source is not.
 
-## 22. Checklist trước khi đưa vào production
+## 22. Pre-Production Checklist
 
-1. **Archive xuất phát từ JDK/JAR/training environment đáng tin?**
-2. **Đã phân biệt user tạo archive với user chạy ứng dụng?**
-3. **Runtime user chỉ có quyền đọc thay vì ghi/sửa/xóa release?**
-4. **Các thư mục cha và symlink được bảo vệ khỏi đổi path trái phép?**
-5. **Đã rà soát ACL/ownership thực tế trên OS mục tiêu?**
-6. **Có ngăn thư mục upload/user-writable trở thành archive location?**
-7. **Default CDS archive của JDK nằm trong runtime image được quản lý?**
-8. **Application archive được version theo JDK, JAR, runtime image?**
-9. **Có trusted/signed manifest hoặc trusted artifact digest?**
-10. **Có kiểm tra SHA-256 với digest từ kênh tin cậy trước publish?**
-11. **Có hiểu CRC32 không xác thực publisher không?**
-12. **Nếu dùng `VerifySharedSpaces`, đã hiểu mục tiêu phát hiện hỏng vô ý?**
-13. **Có chạy smoke test với đúng JDK/JAR/classpath?**
-14. **Có xác nhận application class load từ `shared objects file`?**
-15. **Có tránh `-Xshare:on` trong cấu hình mặc định production?**
-16. **Có thiết kế fallback phù hợp khi chỉ mất tối ưu AppCDS?**
-17. **Có chính sách fail-fast ở bước trust verification nếu artifact không xác thực?**
-18. **Có stage trước khi publish, không sửa archive đang dùng?**
-19. **Có versioned release directories và quy trình rollback?**
-20. **Có bảo vệ archive trong image/container bằng non-root và file permissions?**
-21. **Có kiểm tra tình huống cùng tên file nhưng khác backing archive/host?**
-22. **Có phân biệt lỗi integrity, lỗi compatibility và lỗi permission?**
-23. **Có ghi nhận JDK vendor/build, digest và audit deploy event?**
-24. **Có tránh tiết lộ secret qua archive hoặc log environment không cần thiết?**
-25. **Có test archive bị hỏng chỉ trong môi trường thử nghiệm cô lập?**
-26. **Có dùng công cụ JDK/tool versions còn được hỗ trợ?**
-27. **Có hiểu code trong `main` không đủ sớm để bảo vệ pre-start archive?**
-28. **Có quy trình điều tra khi digest đổi hoặc archive bị thay ngoài kế hoạch?**
+1. **Did the archive originate from a trusted JDK/JAR/training environment?**
+2. **Are archive-creating accounts separated from app-running accounts?**
+3. **Does the runtime user have read-only access rather than write/edit/delete on releases?**
+4. **Are parent directories and symlinks protected against unauthorized path changes?**
+5. **Were actual OS ACLs/ownership reviewed on the target OS?**
+6. **Are user-writable/upload folders blocked from serving as archive locations?**
+7. **Is the JDK's default CDS archive managed inside the runtime image?**
+8. **Is the application archive versioned alongside JDK, JAR, and runtime image?**
+9. **Is there a trusted/signed manifest or trusted artifact digest?**
+10. **Is SHA-256 verified against the trusted digest before publishing?**
+11. **Is it understood that CRC32 does not authenticate the publisher?**
+12. **If using `VerifySharedSpaces`, is its accidental-corruption goal understood?**
+13. **Did smoke tests run with the exact JDK/JAR/classpath?**
+14. **Were application classes confirmed loading from `shared objects file`?**
+15. **Is `-Xshare:on` avoided as a default production configuration?**
+16. **Is a clean fallback policy designed when only AppCDS optimization is lost?**
+17. **Is fail-fast verification enforced at trust checks if an artifact fails authentication?**
+18. **Do updates stage before publishing, avoiding in-place edits of active archives?**
+19. **Are release directories versioned with a clear rollback plan?**
+20. **Are archives inside containers/images protected with non-root users and file permissions?**
+21. **Are same-named files checked against different backing archives/hosts?**
+22. **Are integrity errors, compatibility errors, and permission errors clearly distinguished?**
+23. **Are JDK vendor/build, digests, and deploy events audited?**
+24. **Are secrets kept out of archives and unnecessary environment logs?**
+25. **Are corrupted-archive tests confined strictly to isolated test environments?**
+26. **Are currently supported JDK/tool versions used?**
+27. **Is it clear code inside `main` runs too late to guard pre-start archive reads?**
+28. **Is an investigation runbook ready if digests change or archives alter unexpectedly?**
 
-## 23. Tổng kết
+## 23. Summary
 
-**Tính chia sẻ của AppCDS nằm ở các trang metadata lớp có thể memory-map read-only giữa nhiều JVM phù hợp; điều đó không tự bảo vệ tệp archive trên đĩa**. Muốn vận hành an toàn, hãy cấp quyền theo vai trò, bảo vệ thư mục cha và đường dẫn release, tạo archive từ JDK/JAR tin cậy, kiểm tra digest/provenance trước khi phát hành và không sửa archive đã publish.
+**AppCDS sharing relies on class metadata pages memory-mapped read-only across compatible JVMs; that alone does not protect the archive file on disk.** Safe operations require role-based permissions, locking down parent directories and release paths, building archives from trusted JDK/JARs, verifying digests/provenance prior to release, and never mutating published archives in place.
 
-Cờ `-XX:+VerifySharedSpaces` của HotSpot có thể phát hiện hỏng dữ liệu qua CRC32, nhưng **CRC32 không phải xác thực mật mã**. SHA-256 chỉ có giá trị chứng minh artifact khớp bản được phê duyệt khi expected digest đến từ một nguồn tin cậy; signed manifest/trusted distribution và quyền OS giải quyết thêm vấn đề nguồn gốc. Archive đạt kiểm tra integrity vẫn có thể không tương thích với JDK/JAR, nên phải smoke test và theo dõi log `cds`/`class+load`.
+HotSpot's `-XX:+VerifySharedSpaces` catches accidental corruption via CRC32, yet **CRC32 is not cryptographic authentication**. SHA-256 proves an artifact matches an approved build only when the expected digest comes from a trusted source; signed manifests/trusted distribution channels and OS permissions address origin security. Even an integrity-verified archive can mismatch JDK/JAR versions, so smoke test and watch `cds`/`class+load` logs.
 
-Với JDK hiện đại, có thể tạo dynamic archive bằng `-XX:ArchiveClassesAtExit`, sử dụng bằng `-XX:SharedArchiveFile` và kiểm chứng ứng dụng bằng `-Xlog:class+load=info`. Hãy coi `.jsa` là **artifact release bất biến**, cấp quyền đọc cho runtime, bảo vệ quyền ghi cho deployer và giữ rollback/fallback rõ ràng. Đây là cách khai thác lợi ích startup/memory của AppCDS mà không biến một công cụ tối ưu hóa thành rủi ro vận hành hoặc bảo mật.
+On modern JDKs, create dynamic archives with `-XX:ArchiveClassesAtExit`, load with `-XX:SharedArchiveFile`, and verify with `-Xlog:class+load=info`. Treat `.jsa` as an **immutable release artifact**, give runtime read access, restrict writes to the deployer, and keep rollback and fallback clear. This captures AppCDS startup and memory benefits without turning an optimization tool into an operational or security hazard.
 
-### Tài liệu kỹ thuật chính thức
+### Official Technical Documentation
 
 - [Oracle Java SE 17 — java command (VerifySharedSpaces, AppCDS, options)](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
 - [Oracle Java SE 17 — Class Data Sharing](https://docs.oracle.com/en/java/javase/17/vm/class-data-sharing.html)

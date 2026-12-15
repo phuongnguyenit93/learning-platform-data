@@ -1,69 +1,69 @@
-# Reduction bất biến và mutable reduction trong Java Stream
+# Immutable Reduction and Mutable Reduction in Java Stream
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Reduction (phép thu gọn/tổng hợp) kết hợp các phần tử của Stream để tạo một kết quả, ví dụ tổng số, giá trị lớn nhất, chuỗi ghép, danh sách hoặc bảng thống kê. Hai cách tiếp cận chính còn được dùng trong Java hiện đại là:
+Reduction combines Stream elements to produce a single result, such as a numeric sum, maximum value, concatenated string, list, or summary table. The two main approaches still used in modern Java are:
 
-- **Reduction theo giá trị (thường gọi là immutable reduction):** dùng `reduce(...)`. Mỗi lần kết hợp tạo ra giá trị tổng hợp mới về mặt logic; hàm tích lũy không sửa đối tượng tích lũy được chia sẻ.
-- **Mutable reduction:** dùng `collect(...)`. Kết quả trung gian là một **container** có thể thay đổi, chẳng hạn `ArrayList`, `StringBuilder` hoặc `Map`. Accumulator đưa dữ liệu vào container, còn combiner ghép các container trung gian khi cần.
+- **Value-based reduction (commonly called immutable reduction):** uses `reduce(...)`. Each combination logically produces a new aggregated value; the accumulation function does not mutate a shared accumulation object.
+- **Mutable reduction:** uses `collect(...)`. The intermediate result is a mutable **container**, such as `ArrayList`, `StringBuilder`, or `Map`. The accumulator inserts data into the container, and the combiner merges intermediate containers when needed.
 
-Sau bài học, bạn có thể đọc chính xác các overload `reduce`/`collect`, chọn đúng API, giải thích `identity`, `accumulator`, `combiner` và các quy tắc để xử lý song song an toàn. Đây là các API xuất hiện từ Java 8 và vẫn có trong JDK hiện hành. Các chương trình hoàn chỉnh bên dưới biên dịch bằng **Java 8 trở lên**, bao gồm JDK 17/21.
+After this lesson, you can read `reduce`/`collect` overloads accurately, choose the right API, explain `identity`, `accumulator`, `combiner`, and the rules for safe parallel processing. These APIs were introduced in Java 8 and remain present in current JDKs. All complete programs below compile on **Java 8 or later**, including JDK 17/21.
 
-## 2. Một ví dụ cho thấy hai kiểu reduction
+## 2. One Example Showing Both Types of Reduction
 
-Cho dãy số `[2, 3, 4]`.
+Given the number sequence `[2, 3, 4]`.
 
-**Thu gọn theo giá trị:** tính tổng có thể biểu diễn là:
+**Value-based reduction:** computing the sum can be represented as:
 
 ```text
 identity = 0
 0 + 2  → 2
 2 + 3  → 5
 5 + 4  → 9
-Kết quả: 9
+Result: 9
 ```
 
-Mỗi trạng thái trung gian biểu diễn một giá trị số; không cần biến `sum` dùng chung để từng thread tăng lên.
+Each intermediate state represents a numeric value; no shared `sum` variable is needed for threads to increment.
 
-**Thu gọn bằng container có thể thay đổi:** chuyển các số chẵn thành danh sách:
+**Reduction using a mutable container:** turning even numbers into a list:
 
 ```text
-supplier    → tạo ArrayList mới: []
-accumulator → thêm 2: [2]
-accumulator → xét 3 nhưng không thêm (nếu đã lọc trước)
-accumulator → thêm 4: [2, 4]
-Kết quả: [2, 4]
+supplier    → creates a new ArrayList: []
+accumulator → adds 2: [2]
+accumulator → inspects 3 but does not add (if pre-filtered)
+accumulator → adds 4: [2, 4]
+Result: [2, 4]
 ```
 
-Trong Stream thực tế, nên lọc trước bằng `filter` rồi `collect`. Khác biệt nằm ở **cách tích lũy**, không nhất thiết ở khả năng chỉnh sửa của **kết quả cuối**: một phép mutable reduction có thể có bước `finisher` tạo kết quả bất biến.
+In real Streams, filter first with `filter` and then `collect`. The difference lies in **how accumulation works**, not necessarily in the mutability of the **final result**: a mutable reduction can have a `finisher` step that yields an immutable result.
 
-Cả `reduce` lẫn `collect` đều là **terminal operations**. Chúng khởi chạy các thao tác trung gian lazy trước đó và tiêu thụ Stream; không tái sử dụng chính Stream đã chạy terminal operation.
+Both `reduce` and `collect` are **terminal operations**. They trigger preceding lazy intermediate operations and consume the Stream; never reuse a Stream that has already run a terminal operation.
 
-## 3. Immutable reduction với `Stream.reduce`
+## 3. Immutable Reduction with `Stream.reduce`
 
-Ba dạng tổng quát còn đang áp dụng:
+Three general forms still in use:
 
 ```java
-// 1. Không truyền identity; Stream có thể rỗng.
+// 1. No identity passed; Stream may be empty.
 Optional<T> reduce(BinaryOperator<T> accumulator);
 
-// 2. Có identity cùng kiểu với phần tử.
+// 2. With identity of the same type as elements.
 T reduce(T identity, BinaryOperator<T> accumulator);
 
-// 3. Kết quả tổng hợp kiểu U có thể khác kiểu phần tử T.
+// 3. Aggregated result type U may differ from element type T.
 <U> U reduce(
         U identity,
         BiFunction<U, ? super T, U> accumulator,
         BinaryOperator<U> combiner);
 ```
 
-Các khai báo trên là **chữ ký API minh họa** (dùng generic `T` và `U`), không phải chương trình Java độc lập.
+The declarations above are **illustrative API signatures** (using generics `T` and `U`), not standalone Java programs.
 
-`BinaryOperator<T>` nhận hai đối số `T` và trả về `T`; `BiFunction<U,T,U>` nhận trạng thái tổng hợp `U` và phần tử `T` rồi trả về trạng thái tổng hợp `U`. Lambda trong `reduce` nên **stateless**, **non-interfering** và không thay đổi đối tượng identity/partial result.
+`BinaryOperator<T>` takes two `T` arguments and returns `T`; `BiFunction<U,T,U>` takes an aggregated state `U` and an element `T` and returns an aggregated state `U`. Lambdas in `reduce` should be **stateless**, **non-interfering**, and must not mutate the identity or partial result objects.
 
-### 3.1. Hai dạng `reduce` cơ bản và Stream rỗng
+### 3.1. Two Basic `reduce` Forms and an Empty Stream
 
-Lưu tệp `ReduceBasicDemo.java`:
+Save as `ReduceBasicDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -92,14 +92,14 @@ public class ReduceBasicDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ReduceBasicDemo.java
 java ReduceBasicDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 sum = 14
@@ -109,13 +109,13 @@ emptySum = 0
 emptyMax = Optional.empty
 ```
 
-**Vì sao lại có `Optional`?** Nếu không cấp identity, một Stream rỗng không có phần tử nào để thu gọn. API trả về `Optional.empty()` thay vì giả định giá trị mặc định cho mọi loại phép toán. Hãy xử lý `Optional` bằng `orElse`, `orElseGet` hoặc logic khác phù hợp, không gọi `get()` khi chưa xác định có giá trị.
+**Why `Optional`?** Without an identity, an empty Stream has no elements to reduce. The API returns `Optional.empty()` rather than assuming a default value for every kind of operation. Handle `Optional` with `orElse`, `orElseGet`, or other appropriate logic; do not call `get()` without verifying a value is present.
 
-**Identity** là phần tử trung hòa của phép kết hợp: với cộng là `0`, với nhân là `1`. Không dùng `0` cho phép nhân vì nó sẽ làm mọi kết quả thành `0`. Với overload có identity, Stream rỗng trả về identity; với overload không identity, Stream rỗng trả `Optional.empty()`.
+**Identity** is the neutral element of the combining operation: `0` for addition, `1` for multiplication. Do not use `0` for multiplication because it forces every result to `0`. With the identity overload, an empty Stream returns `identity`; with the no-identity overload, an empty Stream returns `Optional.empty()`.
 
-### 3.2. Overload ba đối số: phần tử `T`, kết quả `U`
+### 3.2. Three-Argument Overload: Element `T`, Result `U`
 
-Ví dụ Stream chứa `String` nhưng muốn tính tổng độ dài dạng `Integer`. Lưu `ReduceTypesDemo.java`:
+Example: a Stream contains `String` elements, and we want to compute the total length as an `Integer`. Save `ReduceTypesDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -150,48 +150,48 @@ reduce = 13
 mapToInt = 13
 ```
 
-Ở đây `identity` = `0`, `accumulator` cộng độ dài của một `String` vào tổng kiểu `Integer`, còn `combiner` cộng hai tổng bộ phận. Trong parallel stream, Java có thể chia nguồn thành nhiều phần để tính tổng bộ phận và dùng `combiner` ghép lại. Đối với tổng độ dài như trên, `mapToInt(String::length).sum()` thường rõ ràng hơn và tránh boxing trung gian; dùng nó khi bài toán chỉ là tổng số nguyên.
+Here `identity` = `0`, `accumulator` adds the length of a `String` to the `Integer` sum, and `combiner` adds two partial sums. In a parallel stream, Java can split the source into multiple parts to compute partial sums and use `combiner` to merge them. For summing lengths like this, `mapToInt(String::length).sum()` is usually clearer and avoids intermediate boxing; use it when the task is simply summing integers.
 
-## 4. Ba hợp đồng phải đúng: identity, associativity, compatibility
+## 4. Three Contracts That Must Hold: identity, associativity, compatibility
 
-### 4.1. Associativity: kết hợp theo nhóm nào cũng đúng
+### 4.1. Associativity: Any Grouping Yields the Same Result
 
-Hàm kết hợp phải **có tính kết hợp** (associative):
+The combining function must be **associative**:
 
 ```text
 (a ⊕ b) ⊕ c  =  a ⊕ (b ⊕ c)
 ```
 
-Phép cộng số nguyên (trong ngữ nghĩa số nguyên Java, kể cả overflow theo phép toán `+`) có tính kết hợp; phép trừ thì không: `(10 - 5) - 2 = 3` nhưng `10 - (5 - 2) = 7`. Khi chạy parallel, Stream có quyền chia và ghép các phần theo nhóm khác nhau; dùng phép toán không associative sẽ làm kết quả không còn đáng tin. Với số thực `double`, phép cộng trong máy tính **không hoàn toàn associative** do làm tròn, vì vậy các thứ tự nhóm khác nhau có thể tạo sai số khác nhau.
+Integer addition (under Java integer semantics, including overflow for the `+` operator) is associative; subtraction is not: `(10 - 5) - 2 = 3`, whereas `10 - (5 - 2) = 7`. When running in parallel, a Stream is free to split and merge parts in different groupings; using a non-associative operation makes results unreliable. With `double` floating-point numbers, computer addition is **not strictly associative** due to rounding, so different grouping orders can produce different errors.
 
-### 4.2. Identity là phần tử trung hòa
+### 4.2. Identity Is the Neutral Element
 
-Với toán tử `op`, cần `op(identity, x) = x` (đồng thời identity phù hợp với cách ghép các phần). Ví dụ `reduce(0, Integer::sum)` hợp lệ; `reduce(10, Integer::sum)` không phải phép tính tổng thông thường, vì mỗi nhánh parallel có thể áp dụng identity riêng rồi kết hợp, làm `10` được cộng nhiều lần. Nếu nghiệp vụ muốn “tổng + 10”, hãy tính reduction với identity `0` rồi cộng `10` bên ngoài.
+For an operator `op`, we require `op(identity, x) = x` (while `identity` is also consistent with merging parts). For example, `reduce(0, Integer::sum)` is valid; `reduce(10, Integer::sum)` is not a normal sum, because each parallel branch can apply `identity` separately before merging, adding `10` multiple times. If the business requirement is "sum + 10", compute the reduction with identity `0` and add `10` outside.
 
-Đừng nhầm identity với “giá trị khởi tạo tùy ý”. Trong reduction song song, nó còn là giá trị trung hòa cho các kết quả con.
+Do not confuse identity with an "arbitrary initial value." In parallel reduction, it also serves as the neutral value for sub-results.
 
-### 4.3. Compatibility của overload ba đối số
+### 4.3. Compatibility of the Three-Argument Overload
 
-Với `reduce(U identity, accumulator, combiner)`, `combiner` phải kết hợp được các partial result do `accumulator` tạo. Về mặt hợp đồng API, với mọi `u` và phần tử `t`:
+With `reduce(U identity, accumulator, combiner)`, `combiner` must be able to merge partial results produced by `accumulator`. Under the API contract, for every `u` and element `t`:
 
 ```text
 combiner(u, accumulator(identity, t)) == accumulator(u, t)
 ```
 
-Dấu `==` ở dòng này biểu diễn **tương đương giá trị** (xét bằng `equals` theo hợp đồng), không yêu cầu hai object phải cùng tham chiếu Java. Ngoài ra `combiner(identity, u)` phải tương đương `u`; `combiner` cần associative. Ví dụ `(total, word) -> total + word.length()` hoàn toàn tương thích với `Integer::sum`.
+The `==` in this line denotes **value equivalence** (checked via `equals` per contract), not requiring the two objects to share the same Java reference. Additionally, `combiner(identity, u)` must be equivalent to `u`; `combiner` must be associative. For example, `(total, word) -> total + word.length()` is fully compatible with `Integer::sum`.
 
-### 4.4. Stateless và non-interfering
+### 4.4. Stateless and Non-Interfering
 
-- Lambda không nên đọc/ghi **trạng thái mutable bên ngoài** đang được nhiều lần gọi cập nhật.
-- Không thay đổi collection nguồn trong khi Stream tiêu thụ nó, trừ trường hợp API nguồn concurrency có quy định riêng.
-- Với `reduce`, không mutate partial result rồi trả về chính object đó để giả lập `collect`. Hợp đồng phù hợp là tạo ra giá trị tổng hợp, còn việc mutate container thuộc `collect`.
-- Không dựa vào thứ tự thực thi, thread xử lý từng phần tử hay số lần một lambda được gọi trong parallel stream.
+- Lambdas must not read or write **external mutable state** being updated across multiple invocations.
+- Do not modify the source collection while the Stream consumes it, unless a concurrent source API specifies otherwise.
+- With `reduce`, do not mutate a partial result and return that same object to imitate `collect`. The proper contract is to produce aggregated values, whereas mutating a container belongs to `collect`.
+- Do not rely on execution order, which thread processes each element, or how many times a lambda is invoked in a parallel stream.
 
-Các quy tắc này giữ cho phép giảm có cùng ý nghĩa dù triển khai chạy tuần tự hay song song.
+These rules keep the reduction semantically identical whether the implementation runs sequentially or in parallel.
 
-## 5. Mutable reduction với `Stream.collect`
+## 5. Mutable Reduction with `Stream.collect`
 
-Hai dạng thường dùng:
+Two commonly used forms:
 
 ```java
 <R> R collect(
@@ -202,17 +202,17 @@ Hai dạng thường dùng:
 <R, A> R collect(Collector<? super T, A, R> collector);
 ```
 
-Đây là **chữ ký API minh họa**. Trong dạng ba hàm:
+These are **illustrative API signatures**. In the three-function form:
 
-1. **Supplier:** tạo container kết quả **mới** khi được gọi, ví dụ `ArrayList::new`. Không trả cùng một instance dùng chung cho mọi nhánh.
-2. **Accumulator:** thêm một phần tử vào container, ví dụ `list.add(value)`; thường có side effect **lên container của chính phép collect**.
-3. **Combiner:** trộn dữ liệu của hai container kết quả trung gian, ví dụ `left.addAll(right)`. Hàm không được làm mất phần tử hoặc ghép sai ngữ nghĩa.
+1. **Supplier:** creates a **new** result container when invoked, e.g., `ArrayList::new`. Never return the same shared instance for all branches.
+2. **Accumulator:** adds an element into the container, e.g., `list.add(value)`; typically has a side effect **on the `collect` operation's own container**.
+3. **Combiner:** merges the data of two intermediate result containers, e.g., `left.addAll(right)`. It must not lose elements or merge with wrong semantics.
 
-Khác với `reduce`, accumulator của `collect` **được phép mutate container** mà nó nhận. Điều này không cho phép mutate tuỳ tiện dữ liệu nguồn hay biến chia sẻ bên ngoài.
+Unlike `reduce`, the accumulator of `collect` **is allowed to mutate the container** it receives. This does not permit arbitrarily mutating source data or external shared variables.
 
-### 5.1. Các collector có sẵn — ưu tiên trong ứng dụng
+### 5.1. Built-In Collectors — Preferred in Applications
 
-Lưu `CollectorsDemo.java`:
+Save `CollectorsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -258,15 +258,15 @@ joined = java / stream / reduce
 counts = {java=2, stream=1}
 ```
 
-- `toList()` tập hợp phần tử thành danh sách. Với nguồn có encounter order và collector có thứ tự, trình tự phần tử được giữ, kể cả dùng `parallelStream()`.
-- `joining(" / ")` ghép chuỗi hiệu quả hơn cách lặp lại `String` concatenation trong `reduce` ở bài toán nối nhiều chuỗi.
-- `groupingBy(Function.identity(), TreeMap::new, counting())` nhóm theo chính giá trị chuỗi và đếm số lần xuất hiện. `TreeMap` giúp thứ tự hiển thị theo key rõ ràng, nên ví dụ có stdout xác định.
+- `toList()` gathers elements into a list. With a source that has encounter order and an ordered collector, element order is preserved, even when using `parallelStream()`.
+- `joining(" / ")` joins strings more efficiently than repeated `String` concatenation in `reduce` for joining many strings.
+- `groupingBy(Function.identity(), TreeMap::new, counting())` groups by the string value itself and counts occurrences. `TreeMap` gives a deterministic key display order, so the example has deterministic stdout.
 
-**Lưu ý hợp đồng:** `Collectors.toList()` không cam kết lớp triển khai cụ thể, khả năng chỉnh sửa hay tính thread-safe của danh sách kết quả. Nếu chắc chắn cần `ArrayList` có thể chỉnh sửa, dùng `Collectors.toCollection(ArrayList::new)`. Nếu cần danh sách không thể sửa: `Collectors.toUnmodifiableList()` có từ Java 10 (không nhận phần tử null), còn `Stream.toList()` có từ Java 16 và trả danh sách không thể chỉnh sửa. Đây là các API hiện hành, nhưng **không** có trong Java 8; các ví dụ chạy được ở đây dùng API Java 8.
+**Contract note:** `Collectors.toList()` makes no guarantee about the concrete implementation class, mutability, or thread-safety of the returned list. If you definitely need a mutable `ArrayList`, use `Collectors.toCollection(ArrayList::new)`. If you need an unmodifiable list: `Collectors.toUnmodifiableList()` was added in Java 10 (does not accept null elements), while `Stream.toList()` was added in Java 16 and returns an unmodifiable list. These are current APIs, though **not** present in Java 8; the runnable examples here use Java 8 APIs.
 
-### 5.2. Tự định nghĩa supplier, accumulator và combiner
+### 5.2. Defining Custom Supplier, Accumulator, and Combiner
 
-Lưu `ManualCollectDemo.java`:
+Save `ManualCollectDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -296,9 +296,9 @@ java ManualCollectDemo
 letters = [A, B, C]
 ```
 
-Ví dụ có **ordered source** là `Stream.of("A", "B", "C")`. Dù thực thi song song, phép `collect` đúng hợp đồng duy trì encounter order cho kết quả này. `supplier` có thể được gọi nhiều lần tạo các danh sách con riêng. `accumulator` thêm phần tử vào từng danh sách. `combiner` ghép các danh sách con thành kết quả. `ArrayList` bản thân không thread-safe; ví dụ vẫn an toàn vì phép thu gom tổ chức các partial container thay vì cho tất cả thread gọi `add` trên cùng một danh sách chia sẻ.
+The example has an **ordered source** `Stream.of("A", "B", "C")`. Even when executed in parallel, a contract-compliant `collect` preserves encounter order for this result. `supplier` may be called multiple times to create separate sub-lists. `accumulator` adds elements into each list. `combiner` merges the sub-lists into the result. `ArrayList` itself is not thread-safe; the example remains safe because collection manages separate partial containers rather than having all threads call `add` on a single shared list.
 
-Trong ứng dụng, nếu chỉ cần danh sách, hãy ưu tiên:
+In applications, if you only need a list, prefer:
 
 ```java
 List<String> letters = Stream.of("A", "B", "C")
@@ -306,14 +306,14 @@ List<String> letters = Stream.of("A", "B", "C")
         .collect(java.util.stream.Collectors.toList());
 ```
 
-Dạng ba hàm hữu ích khi bạn thật sự cần cấu trúc kết quả và quy tắc ghép riêng.
+The three-function form is useful when you genuinely need a custom result structure and merging rule.
 
-## 6. Vì sao mutable reduction không nên dùng `reduce`?
+## 6. Why Should Mutable Reduction Not Use `reduce`?
 
-Đây là **mẫu sai để nhận diện, không chạy trong ứng dụng**:
+This is a **wrong pattern to recognize, not to run in applications**:
 
 ```java
-// SAI: mutate cùng một identity/partial result trong reduce.
+// WRONG: mutating the same identity/partial result inside reduce.
 StringBuilder broken = Stream.of("A", "B", "C")
         .parallel()
         .reduce(
@@ -322,9 +322,9 @@ StringBuilder broken = Stream.of("A", "B", "C")
                 (left, right) -> left.append(right));
 ```
 
-*Đoạn mã trên là snippet minh họa và cần import `java.util.stream.Stream` nếu đặt vào chương trình.* Sai ở chỗ `StringBuilder` là object có thể thay đổi: các nhánh reduction có thể dùng cùng identity, accumulator mutate object đó, rồi combiner tiếp tục mutate và ghép nội dung. Kết quả có thể nhân đôi, sai thứ tự hoặc xảy ra data race. Chạy tuần tự có thể tình cờ cho kết quả mong đợi nhưng vẫn không đáp ứng hợp đồng để chạy parallel đúng.
+*The code above is an illustrative snippet and requires importing `java.util.stream.Stream` if placed in a program.* It is wrong because `StringBuilder` is a mutable object: reduction branches can share the same identity, the accumulator mutates that object, and the combiner mutates and appends content further. Results can be duplicated, out of order, or suffer data races. Sequential execution may accidentally produce the expected result, yet it still fails the contract for correct parallel execution.
 
-Cách **đúng** với mutable container là `collect`. Lưu `StringBuilderCollectDemo.java`:
+The **correct** approach with a mutable container is `collect`. Save `StringBuilderCollectDemo.java`:
 
 ```java
 import java.util.stream.Stream;
@@ -353,25 +353,25 @@ java StringBuilderCollectDemo
 joined = ABC
 ```
 
-Mỗi phần kết quả tích lũy vào builder của chính nó và được ghép theo encounter order khi cần. Trong công việc ghép chuỗi đơn thuần, `Stream.of("A", "B", "C").collect(Collectors.joining())` còn ngắn gọn hơn.
+Each partial result accumulates into its own builder and is merged according to encounter order when needed. For simple string joining, `Stream.of("A", "B", "C").collect(Collectors.joining())` is even more concise.
 
-**Không giải quyết vấn đề bằng cách đổi từ `StringBuilder` sang `StringBuffer` hoặc `Collections.synchronizedList(...)` trong `reduce`.** Dù container có đồng bộ, việc mutate identity và kết hợp các partial result vẫn vi phạm mô hình reduction; đồng bộ cũng có thể gây tranh chấp và mất lợi thế song song.
+**Do not solve the problem by switching from `StringBuilder` to `StringBuffer` or `Collections.synchronizedList(...)` inside `reduce`.** Even if the container is synchronized, mutating the identity and combining partial results still violates the reduction model; synchronization can also cause contention and forfeit parallel benefits.
 
-## 7. Custom `Collector` và ba kiểu tham số `T`, `A`, `R`
+## 7. Custom `Collector` and the Three Type Parameters `T`, `A`, `R`
 
-Nếu collector có sẵn không diễn đạt được mục tiêu, Java cung cấp:
+When built-in collectors cannot express the goal, Java provides:
 
 ```java
 Collector<T, A, R>
 ```
 
-- `T`: kiểu phần tử trong Stream.
-- `A`: kiểu **container trung gian** có thể mutate.
-- `R`: kiểu **kết quả cuối cùng** sau bước `finisher`; có thể khác `A`.
+- `T`: type of elements in the Stream.
+- `A`: type of the mutable **intermediate container**.
+- `R`: type of the **final result** after the `finisher` step; may differ from `A`.
 
-Collector thông thường gồm `supplier`, `accumulator`, `combiner`, `finisher` và tập `characteristics`. Ví dụ `Collector.of(...)` dùng một `StringJoiner` mutable để tạo kết quả cuối là `String` immutable.
+A typical collector consists of `supplier`, `accumulator`, `combiner`, `finisher`, and a set of `characteristics`. For example, `Collector.of(...)` uses a mutable `StringJoiner` to produce an immutable `String` final result.
 
-Lưu `CustomCollectorDemo.java`:
+Save `CustomCollectorDemo.java`:
 
 ```java
 import java.util.StringJoiner;
@@ -405,90 +405,90 @@ java CustomCollectorDemo
 An, Binh, Chi
 ```
 
-Trong ví dụ, `StringJoiner` (kiểu `A`) được cập nhật khi tích lũy, sau cùng `toString` tạo `String` (kiểu `R`). Điều này làm rõ: **mutable reduction nói về cách xây dựng kết quả, không bắt buộc kết quả cuối phải mutable**. Với bài toán này, `Collectors.joining(", ")` vẫn là lựa chọn đơn giản và dễ bảo trì hơn custom collector.
+In the example, `StringJoiner` (type `A`) is updated during accumulation, and finally `toString` produces `String` (type `R`). This clarifies that **mutable reduction refers to how the result is constructed, without requiring the final result to be mutable**. For this task, `Collectors.joining(", ")` remains simpler and easier to maintain than a custom collector.
 
-Ba `Collector.Characteristics` thường thấy:
+Three common `Collector.Characteristics`:
 
-| Đặc tính | Ý nghĩa |
+| Characteristic | Meaning |
 | --- | --- |
-| `CONCURRENT` | Cho phép gọi accumulator đồng thời trên cùng result container khi điều kiện thực thi phù hợp |
-| `UNORDERED` | Collector không cam kết giữ encounter order |
-| `IDENTITY_FINISH` | Finisher là identity và có thể được bỏ qua |
+| `CONCURRENT` | Allows calling the accumulator concurrently on the same result container when execution conditions permit |
+| `UNORDERED` | Collector does not commit to preserving encounter order |
+| `IDENTITY_FINISH` | Finisher is the identity function and may be elided |
 
-Đừng tự gắn `CONCURRENT` chỉ vì kết quả chứa một `ConcurrentHashMap`: accumulator, combiner và hợp đồng Collector vẫn phải thực sự an toàn. Một phép **concurrent reduction** được Stream sử dụng khi Stream là parallel, Collector có `CONCURRENT` và Stream unordered hoặc Collector có `UNORDERED`. Nếu dữ liệu cần đúng encounter order, không được tự bỏ ràng buộc thứ tự để lấy hiệu năng.
+Do not blindly attach `CONCURRENT` just because the result holds a `ConcurrentHashMap`: the accumulator, combiner, and Collector contract must still be genuinely thread-safe. A **concurrent reduction** is used by Stream when the Stream is parallel, the Collector has `CONCURRENT`, and either the Stream is unordered or the Collector has `UNORDERED`. If data requires exact encounter order, do not discard the ordering constraint for performance.
 
-## 8. So sánh nhanh cách viết cho cùng bài toán
+## 8. Quick Comparison of Writing Styles for the Same Problem
 
-| Tiêu chí | `reduce` (theo giá trị) | `collect` (mutable reduction) |
+| Criterion | `reduce` (value-based) | `collect` (mutable reduction) |
 | --- | --- | --- |
-| Đầu ra tiêu biểu | `Integer`, `Long`, `Optional<T>`, giá trị tổng hợp mới | `List`, `Map`, builder, kết quả do `Collector` tạo |
-| Cách cập nhật | Hàm kết hợp **trả giá trị kết quả**, tránh mutate partial result | Accumulator **mutate container do supplier tạo** |
-| Identity / khởi tạo | Identity trung hòa phép kết hợp | Supplier tạo container mới theo nhu cầu |
-| Nối partial results | BinaryOperator trả về giá trị đã ghép | Combiner ghép nội dung container (dạng `collect` ba hàm trả `void`) |
-| Parallel | Cần associative, stateless, non-interfering và identity đúng | Cần supplier/accumulator/combiner đúng, độc lập kết quả con và tính tương đương khi ghép |
-| API thường nên chọn | `reduce`, `sum`, `max`, `min`, `count` | `collect(Collectors.toList())`, `toMap`, `groupingBy`, `joining` |
+| Typical output | `Integer`, `Long`, `Optional<T>`, new aggregated value | `List`, `Map`, builder, result created by `Collector` |
+| Update style | Combining function **returns a result value**, avoids mutating partial results | Accumulator **mutates the container created by supplier** |
+| Identity / initialization | Neutral identity for the combining operation | Supplier creates new containers on demand |
+| Merging partial results | BinaryOperator returns merged value | Combiner merges container contents (three-function `collect` returns `void`) |
+| Parallel | Requires associativity, statelessness, non-interference, and valid identity | Requires valid supplier/accumulator/combiner, independent sub-results, and equivalence when merging |
+| Preferred APIs | `reduce`, `sum`, `max`, `min`, `count` | `collect(Collectors.toList())`, `toMap`, `groupingBy`, `joining` |
 
-**Quy tắc chọn thực tế:**
+**Practical selection rules:**
 
-- Tính tổng số nguyên: `mapToInt(...).sum()` thường rõ hơn `reduce(0, Integer::sum)`.
-- Tìm min/max: ưu tiên `min`/`max` hoặc `reduce(BinaryOperator)` khi logic kết hợp riêng, nhớ xử lý `Optional`.
-- Thu phần tử thành danh sách: dùng `collect(Collectors.toList())` hoặc collector phù hợp, không dùng `forEach(list::add)` với danh sách chia sẻ.
-- Gom nhóm, đếm theo khóa, tạo map: dùng `groupingBy`, `counting`, `toMap` và collector tích hợp.
-- Ghép chuỗi: dùng `Collectors.joining`, không lặp lại `String` concatenation để tạo chuỗi dài trong `reduce`.
-- Gộp đối tượng nghiệp vụ **bất biến**: `reduce` phù hợp nếu phép kết hợp associative và có identity đúng; khi mỗi bước phải copy một tập dữ liệu rất lớn thì cân nhắc hiệu năng và có thể dùng `collect`.
+- Summing integers: `mapToInt(...).sum()` is usually clearer than `reduce(0, Integer::sum)`.
+- Finding min/max: prefer `min`/`max`, or `reduce(BinaryOperator)` when combining logic is custom, remembering to handle `Optional`.
+- Gathering elements into a list: use `collect(Collectors.toList())` or an appropriate collector, not `forEach(list::add)` on a shared list.
+- Grouping, counting by key, building a map: use `groupingBy`, `counting`, `toMap`, and built-in collectors.
+- Joining strings: use `Collectors.joining`, not repeated `String` concatenation for long strings in `reduce`.
+- Combining **immutable** domain objects: `reduce` works well if the combining operation is associative and has a valid identity; when copying a very large dataset at every step is costly, consider performance and potentially use `collect`.
 
-## 9. Parallel stream: tại sao phải thận trọng?
+## 9. Parallel Streams: Why Be Cautious?
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
-// SAI: ArrayList dùng chung bị nhiều thread mutate.
+// WRONG: shared ArrayList mutated by multiple threads.
 List<Integer> shared = new ArrayList<>();
 numbers.parallelStream().forEach(shared::add);
 ```
 
-*Đây là snippet lỗi (cần khai báo `numbers` và imports), không phải ví dụ nên chạy.* `ArrayList` không có cơ chế đồng bộ cho các lần `add` concurrent. Kết quả có thể mất phần tử hoặc gây lỗi. Phương án phù hợp là:
+*This is a faulty snippet (requires declaring `numbers` and imports), not an example to run.* `ArrayList` has no synchronization mechanism for concurrent `add` calls. Results can lose elements or throw errors. The proper approach is:
 
 ```java
 List<Integer> safe = numbers.parallelStream()
         .collect(java.util.stream.Collectors.toList());
 ```
 
-Lúc này thư viện quản lý phép gom và kết hợp các kết quả trung gian. Nếu cần cụ thể một danh sách mutable, dùng `Collectors.toCollection(ArrayList::new)`.
+Here the library manages gathering and merging intermediate results. If you specifically need a mutable list, use `Collectors.toCollection(ArrayList::new)`.
 
-Ngay cả với collector đúng, **parallel không mặc nhiên nhanh hơn**. Chi phí chia Stream, tạo container, ghép kết quả và đồng bộ (nếu có) có thể lớn hơn lợi ích. Với `groupingBy`, việc ghép nhiều Map có thể tốn kém; `groupingByConcurrent` có thể phù hợp khi yêu cầu thứ tự cho mỗi nhóm không quan trọng, nhưng cần cân nhắc hợp đồng thứ tự và hiệu năng thực tế. Kiểm tra correctness trước, benchmark theo dữ liệu và môi trường thật sau.
+Even with a valid collector, **parallel is not automatically faster**. The overhead of splitting the Stream, creating containers, merging results, and synchronization (if any) can exceed the gains. With `groupingBy`, merging many Maps can be expensive; `groupingByConcurrent` may be suitable when per-group ordering is unimportant, though ordering contracts and actual performance must be evaluated. Verify correctness first, then benchmark on realistic data and environments.
 
-Chú ý ba dạng rủi ro riêng biệt:
+Note three distinct categories of risk:
 
-1. **Shared mutable state:** ghi vào biến/object nằm ngoài pipeline khiến nhiều nhánh can thiệp lẫn nhau.
-2. **Sai đại số:** identity không trung hòa, combiner không associative hoặc không tương thích accumulator.
-3. **Đổi ngữ nghĩa thứ tự:** sử dụng collector unordered/concurrent khi nghiệp vụ thực sự yêu cầu thứ tự xuất hiện.
+1. **Shared mutable state:** writing to variables/objects outside the pipeline causes branches to interfere with each other.
+2. **Broken algebra:** non-neutral identity, non-associative combiner, or combiner incompatible with accumulator.
+3. **Altered ordering semantics:** using unordered/concurrent collectors when business logic genuinely requires encounter order.
 
-Các lỗi này có thể không lộ ra khi chỉ thử Stream tuần tự với vài phần tử.
+These bugs may stay hidden when testing only a sequential Stream with a few elements.
 
-## 10. Edge cases: dữ liệu rỗng, null, lỗi và tài nguyên
+## 10. Edge Cases: Empty Data, null, Errors, and Resources
 
-**Stream rỗng:** `reduce(identity, op)` trả identity; `reduce(op)` trả `Optional.empty()`. `collect(toList())` cho danh sách rỗng. Một custom collector cũng phải có hành vi hợp lệ khi supplier tạo container nhưng không có phần tử để tích lũy.
+**Empty Stream:** `reduce(identity, op)` returns `identity`; `reduce(op)` returns `Optional.empty()`. `collect(toList())` yields an empty list. A custom collector must also behave validly when `supplier` creates a container with no elements accumulated.
 
-**Giá trị `null`:** đừng giả định mọi collector đều nhận null. Ví dụ `Collectors.toUnmodifiableList()` từ Java 10 không cho null; `Stream.toList()` từ Java 16 cho phép null trong kết quả nhưng trả danh sách không thể sửa. Với `reduce(BinaryOperator)`, trả ra null có thể khiến API ném `NullPointerException`; thiết kế hàm kết hợp không tạo null khi điều đó vi phạm hợp đồng.
+**`null` values:** do not assume every collector accepts null. For example, `Collectors.toUnmodifiableList()` from Java 10 disallows null; `Stream.toList()` from Java 16 allows null in the result but returns an unmodifiable list. With `reduce(BinaryOperator)`, returning null can cause the API to throw `NullPointerException`; design combining functions not to produce null when that violates the contract.
 
-**Overflow và độ chính xác:** phép cộng `int` có thể tràn; sử dụng `long`, `BigInteger` hoặc phép toán kiểm tra overflow tùy bài toán. Tổng `double` song song có thể không bằng bit tuyệt đối với tổng tuần tự do thứ tự cộng thay đổi.
+**Overflow and precision:** `int` addition can overflow; use `long`, `BigInteger`, or overflow-checked operations depending on the problem. A parallel `double` sum may not be bitwise identical to a sequential sum because summation order changes.
 
-**Ngoại lệ:** nếu accumulator/combiner ném exception, phép tổng hợp có thể dừng và không trả kết quả đầy đủ. Không coi `collect` là transaction hay cơ chế rollback cho hành động ra ngoài (I/O, database). Không nuốt lỗi để tạo ra số liệu “thành công” giả.
+**Exceptions:** if an accumulator/combiner throws an exception, aggregation may abort without returning a partial or complete result. Do not treat `collect` as a transaction or rollback mechanism for external actions (I/O, database). Do not swallow errors to fabricate "successful" metrics.
 
-**Stream vô hạn:** `reduce` và `collect` thông thường cần thấy hết nguồn; nếu không có bước giới hạn thích hợp, phép tính có thể không kết thúc. Ví dụ `Stream.iterate(0, n -> n + 1).limit(100).reduce(0, Integer::sum)` có giới hạn rõ ràng.
+**Infinite Streams:** standard `reduce` and `collect` must see the entire source; without an appropriate limiting step, computation may never terminate. For example, `Stream.iterate(0, n -> n + 1).limit(100).reduce(0, Integer::sum)` has an explicit bound.
 
-**Tài nguyên:** nếu nguồn Stream giữ tài nguyên (như `Files.lines(...)`), hãy bọc `try-with-resources`. Terminal operation không tự thay thế trách nhiệm đóng tài nguyên của Stream.
+**Resources:** if the Stream source holds resources (such as `Files.lines(...)`), wrap it in `try-with-resources`. A terminal operation does not take over the responsibility of closing Stream resources.
 
-## 11. Bài tập thực hành kèm lời giải
+## 11. Practice Exercises with Solutions
 
-**Bài 1:** Tính tổng `[3, 4, 5, 6]` bằng `reduce`, sau đó tạo danh sách bình phương của các số chẵn bằng `collect`. Kết quả phải hoạt động khi chuyển sang `parallelStream()`.
+**Exercise 1:** Sum `[3, 4, 5, 6]` using `reduce`, then build a list of squares of the even numbers using `collect`. Both must work when switched to `parallelStream()`.
 
-**Bài 2:** Giải thích tại sao `reduce(10, Integer::sum)` không phải cách đúng để “tính tổng rồi cộng thêm 10” khi chạy parallel.
+**Exercise 2:** Explain why `reduce(10, Integer::sum)` is not a correct way to "sum and then add 10" when running in parallel.
 
-**Bài 3:** Với Stream các chuỗi `["cat", "blue", "sun"]`, tính tổng độ dài bằng overload `reduce(identity, accumulator, combiner)`. Chỉ rõ kiểu `T` và `U`.
+**Exercise 3:** Given a Stream of strings `["cat", "blue", "sun"]`, compute the total length using the `reduce(identity, accumulator, combiner)` overload. Identify types `T` and `U`.
 
-Chương trình đáp án hoàn chỉnh `ReductionExercise.java`:
+Complete solution program `ReductionExercise.java`:
 
 ```java
 import java.util.Arrays;
@@ -531,24 +531,24 @@ length = 10
 sumPlus10 = 28
 ```
 
-Lời giải bài 2: vì `10` không phải identity của phép cộng, nhiều partial result có thể bị khởi tạo thêm `10`. Cách đúng là `reduce(0, Integer::sum) + 10`. Lời giải bài 3: `T = String` và `U = Integer`; accumulator cộng độ dài của từng String, combiner `Integer::sum` ghép các tổng con.
+Solution to Exercise 2: because `10` is not the identity for addition, multiple partial results can be initialized with an extra `10`. The right way is `reduce(0, Integer::sum) + 10`. Solution to Exercise 3: `T = String` and `U = Integer`; the accumulator adds the length of each `String`, and combiner `Integer::sum` merges partial sums.
 
-## 12. Checklist khi review code
+## 12. Code Review Checklist
 
-- Bài toán đang tính **một giá trị** hay đang xây dựng **một container**? Tôi đã chọn `reduce` hay `collect` phù hợp chưa?
-- Identity có thật sự trung hòa? Accumulator/combiner có associative và tương thích không?
-- Tôi có mutate identity/partial result trong `reduce` hay vô tình chia sẻ container giữa các thread không?
-- Supplier của `collect` có tạo đối tượng mới mỗi lần được gọi không?
-- Collector có cần giữ encounter order? Có nên dùng `CONCURRENT`/`UNORDERED` không?
-- Có thể chọn collector chuẩn thay cho tự viết combiner không?
-- Tôi đã xử lý Stream rỗng, dữ liệu null, overflow, lỗi và tài nguyên cần đóng chưa?
-- Phần mềm có thực sự cần parallel và đã được kiểm thử/đo hiệu năng với dữ liệu đủ lớn chưa?
+- Is the task computing **a single value** or building **a container**? Have I chosen `reduce` or `collect` appropriately?
+- Is the identity truly neutral? Are the accumulator and combiner associative and compatible?
+- Am I mutating the identity/partial result in `reduce` or accidentally sharing a container across threads?
+- Does the `collect` supplier create a new object on every call?
+- Does the collector need to preserve encounter order? Should `CONCURRENT`/`UNORDERED` be used?
+- Can a standard collector be used instead of writing a custom combiner?
+- Have I handled empty Streams, null data, overflow, errors, and resource closing?
+- Does the software genuinely need parallelism, and has it been tested/benchmarked on sufficiently large data?
 
-## 13. Tài liệu API hiện hành
+## 13. Current API Documentation
 
-- Oracle Java SE 26, `Stream.reduce` và `Stream.collect`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
+- Oracle Java SE 26, `Stream.reduce` and `Stream.collect`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
 - Oracle Java SE 26, `java.util.stream` — Reduction operations, Mutable reduction, Associativity, Non-interference: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
 - Oracle Java SE 26, `Collectors`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html
 - Oracle Java SE 26, `Collector.Characteristics`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html
 
-**Ghi nhớ:** `reduce` diễn đạt phép kết hợp theo **giá trị** và đòi hỏi identity/associativity đúng; `collect` cho phép mutate **container trung gian** do chính cơ chế thu gom quản lý. Hai cơ chế đều đang được sử dụng; tính đúng đắn của parallel reduction dựa trên hợp đồng của hàm kết hợp, không dựa vào thứ tự chạy hoặc đồng bộ một biến dùng chung.
+**Remember:** `reduce` expresses **value-based** combination and requires a valid identity and associativity; `collect` permits mutating **intermediate containers** managed by the collection mechanism itself. Both mechanisms remain in active use; the correctness of parallel reduction rests on the contracts of the combining functions, not on execution order or synchronizing a shared variable.

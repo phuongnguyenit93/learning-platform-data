@@ -1,22 +1,22 @@
-# Ảnh hưởng khi thêm, xóa hoặc thay phần tử trong danh sách nguồn sau `List.copyOf`
+# Effects of Adding, Removing, or Replacing Elements in the Source List After `List.copyOf`
 
-**Mục tiêu:** Hiểu chính xác điều gì xảy ra với danh sách do `List.copyOf(source)` trả về khi lập trình viên tiếp tục gọi `add`, `remove`, `set`, đổi thứ tự hoặc thay đổi dữ liệu thông qua một tham chiếu khác đến **danh sách nguồn**.
+**Objective:** Precisely understand what happens to the list returned by `List.copyOf(source)` when a programmer continues calling `add`, `remove`, `set`, reordering, or changing data through another reference to **the source list**.
 
-Từ **Java 10**, `List.copyOf(Collection<? extends E>)` tạo một danh sách **không sửa được** (*unmodifiable list*) chứa các phần tử của collection nguồn theo **thứ tự duyệt tại thời điểm sao chép**. Sau đó, nếu nguồn thay đổi, danh sách kết quả **không phản ánh những thay đổi đó**. Quy tắc này vẫn áp dụng ở các phiên bản Java hiện đại.
+Since **Java 10**, `List.copyOf(Collection<? extends E>)` creates an **unmodifiable** list containing the elements of the source collection in **iteration order at copy time**. Afterward, if the source changes, the resulting list **does not reflect those changes**. This rule still applies in modern Java versions.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-1. **Thay đổi cấu trúc / tham chiếu phần tử của nguồn** — thêm, xóa, thay phần tử, sắp xếp lại: danh sách bản sao không thay đổi.
-2. **Thay đổi trạng thái bên trong một đối tượng phần tử được chia sẻ** — chẳng hạn `StringBuilder.append`: bản sao vẫn giữ tham chiếu tới chính đối tượng ấy, nên giá trị quan sát được có thể đổi.
-3. **Cố sửa trực tiếp danh sách bản sao** — ném `UnsupportedOperationException`. Đây là hành vi lúc chạy, không phải thông báo lỗi biên dịch.
+1. **Structural / element-reference changes to the source** — adding, removing, replacing elements, reordering: the copied list does not change.
+2. **Changing internal state of a shared element object** — such as `StringBuilder.append`: the copy still holds a reference to that same object, so the observed value can change.
+3. **Attempting to directly modify the copied list** — throws `UnsupportedOperationException`. This is runtime behavior, not a compile-time error.
 
-## 1. Mô hình snapshot: chụp một lần, không đồng bộ hai chiều
+## 1. The Snapshot Model: Taken Once, No Two-Way Sync
 
 ~~~java
 import java.util.ArrayList;
 import java.util.List;
 
-// Các lệnh sau được đặt trong một phương thức:
+// The following statements are placed inside a method:
 var source = new ArrayList<>(List.of("A", "B"));
 var snapshot = List.copyOf(source);
 
@@ -26,51 +26,51 @@ System.out.println(source);   // [A, B, C]
 System.out.println(snapshot); // [A, B]
 ~~~
 
-Tại thời điểm `List.copyOf(source)` chạy, `snapshot` ghi nhận **hai phần tử `"A"` và `"B"`**. Phép thêm `"C"` chỉ tác động đến `source`. Bản sao không tự quan sát thay đổi của nguồn.
+At the moment `List.copyOf(source)` runs, `snapshot` records **two elements `"A"` and `"B"`**. Adding `"C"` affects only `source`. The copy does not observe changes to the source.
 
-Có thể hình dung dòng thời gian:
+You can visualize the timeline:
 
-| Thời điểm | Hành động trên nguồn | Nguồn `source` | Bản sao `snapshot` |
+| Time | Action on source | Source `source` | Copy `snapshot` |
 | --- | --- | --- | --- |
-| T0 | Khởi tạo | `[A, B]` | Chưa có |
+| T0 | Initialization | `[A, B]` | Not yet created |
 | T1 | `List.copyOf(source)` | `[A, B]` | `[A, B]` |
 | T2 | `source.add("C")` | `[A, B, C]` | `[A, B]` |
 | T3 | `source.remove("A")` | `[B, C]` | `[A, B]` |
 | T4 | `source.set(0, "X")` | `[X, C]` | `[A, B]` |
 
-**T1 là mốc chụp dữ liệu**, không phải bắt đầu một mối liên kết để đồng bộ. Vì thế, kích thước, vị trí và danh sách tham chiếu phần tử trong snapshot không thay đổi do các phép sửa của nguồn.
+**T1 is the point at which data is captured**, not the start of a synchronized link. Therefore, the size, positions, and list of element references in the snapshot do not change due to edits on the source.
 
-Điều này không phụ thuộc vào việc khai báo kết quả bằng `var snapshot` hay `List<String> snapshot`. `var` chỉ suy luận kiểu tĩnh; cơ chế snapshot thuộc về `List.copyOf`.
+This does not depend on whether the result is declared with `var snapshot` or `List<String> snapshot`. `var` only performs static type inference; the snapshot mechanism belongs to `List.copyOf`.
 
-## 2. Thêm phần tử vào nguồn: bản sao không nhận phần tử mới
+## 2. Adding Elements to the Source: The Copy Does Not Receive New Elements
 
 ~~~java
 var source = new java.util.ArrayList<>(
-        java.util.List.of("An", "Bình"));
+        java.util.List.of("An", "Binh"));
 
 var snapshot = java.util.List.copyOf(source);
 source.add("Chi");
-source.add(0, "Đầu");
+source.add(0, "First");
 
-System.out.println(source);   // [Đầu, An, Bình, Chi]
-System.out.println(snapshot); // [An, Bình]
+System.out.println(source);   // [First, An, Binh, Chi]
+System.out.println(snapshot); // [An, Binh]
 System.out.println(snapshot.size()); // 2
 ~~~
 
-Cả hai cách thêm, `add(element)` ở cuối và `add(index, element)` ở vị trí xác định, đều chỉ làm danh sách nguồn thay đổi. `snapshot` không có `"Chi"` hay `"Đầu"`.
+Both ways of adding—`add(element)` at the end and `add(index, element)` at a specific index—change only the source list. `snapshot` does not contain `"Chi"` or `"First"`.
 
-Danh sách nguồn còn có thể thay đổi qua một tham chiếu khác, ví dụ `var alias = source; alias.add("Thêm");`. Điều đó vẫn không thêm phần tử vào snapshot, vì snapshot không dựa vào cùng cấu trúc danh sách mutable.
+The source list might also be modified through another reference, such as `var alias = source; alias.add("Extra");`. That still does not add elements to the snapshot, because the snapshot does not rely on the same mutable list structure.
 
-Đừng nhầm với:
+Do not confuse this with:
 
 ~~~java
-// KHÔNG thêm vào snapshot được:
-snapshot.add("Mới"); // Ném UnsupportedOperationException khi chạy
+// CANNOT add to snapshot:
+snapshot.add("New"); // Throws UnsupportedOperationException at runtime
 ~~~
 
-Dòng trên **biên dịch được** vì giao diện `List` khai báo `add`, nhưng đối tượng do `copyOf` trả về không cho thay đổi.
+The line above **compiles** because the `List` interface declares `add`, but the object returned by `copyOf` does not permit modification.
 
-## 3. Xóa phần tử khỏi nguồn: bản sao không mất phần tử
+## 3. Removing Elements from the Source: The Copy Does Not Lose Elements
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -78,16 +78,16 @@ var source = new java.util.ArrayList<>(
 
 var snapshot = java.util.List.copyOf(source);
 
-source.remove("A"); // Xóa lần xuất hiện đầu tiên của "A"
-source.remove(0);   // Xóa phần tử đầu tiên hiện tại của source
+source.remove("A"); // Removes the first occurrence of "A"
+source.remove(0);   // Removes the current first element of source
 
 System.out.println(source);   // [A, C]
 System.out.println(snapshot); // [A, B, A, C]
 ~~~
 
-`List.copyOf` **giữ nguyên phần tử trùng lặp và thứ tự của `List` nguồn** tại thời điểm sao chép. Trong ví dụ, bản sao vẫn có hai phần tử `"A"`. Một lệnh xóa trên nguồn về sau không tác động đến bản sao, dù lệnh đó xóa đúng đối tượng trước kia cũng có mặt trong bản sao.
+`List.copyOf` **preserves duplicate elements and order of the source `List`** at copy time. In the example, the copy still has two `"A"` elements. Later removals on the source do not affect the copy, even if those removals delete the exact object that was previously also present in the copy.
 
-Tương tự, các thao tác `source.clear()`, `removeAll(...)`, `removeIf(...)` hoặc thay đổi qua iterator của nguồn (khi collection đó hỗ trợ) không xóa phần tử đã được ghi nhận trong snapshot.
+Likewise, operations like `source.clear()`, `removeAll(...)`, `removeIf(...)`, or changes via the source's iterator (when the collection supports it) do not remove elements already recorded in the snapshot.
 
 ~~~java
 source.clear();
@@ -96,9 +96,9 @@ System.out.println(source.isEmpty());   // true
 System.out.println(snapshot.isEmpty()); // false
 ~~~
 
-Việc nguồn trở thành rỗng không khiến danh sách đã sao chép rỗng theo.
+The source becoming empty does not make the already-copied list empty.
 
-## 4. Thay phần tử bằng `set`: snapshot giữ tham chiếu cũ
+## 4. Replacing Elements with `set`: The Snapshot Keeps Old References
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -113,13 +113,13 @@ System.out.println(snapshot); // [A, B, C]
 System.out.println(snapshot.get(1)); // B
 ~~~
 
-`set(index, newValue)` thay thế **tham chiếu phần tử ở một vị trí trong danh sách nguồn**. Bản sao không cập nhật tham chiếu tại vị trí đó, nên vẫn giữ `"B"` ban đầu.
+`set(index, newValue)` replaces **the element reference at a position in the source list**. The copy does not update the reference at that position, so it keeps the original `"B"`.
 
-Điều này cũng đúng khi sử dụng các thao tác thay thế hàng loạt trên nguồn như `replaceAll(...)`: bản sao không tự nhận các tham chiếu phần tử mới được gán vào danh sách nguồn.
+This also holds when using bulk replacement operations on the source such as `replaceAll(...)`: the copy does not pick up new element references assigned into the source list.
 
-**Lưu ý về kiểu dữ liệu:** `String` là kiểu bất biến, nên ví dụ trên rất trực quan. Với các phần tử có thể sửa đổi, cần tách biệt **thay đối tượng ở vị trí trong list** và **sửa trạng thái của chính đối tượng đang được cả hai list tham chiếu**; phần 6 giải thích cụ thể.
+**Note on data types:** `String` is an immutable type, so the example above is straightforward. For mutable elements, you must separate **replacing the object at a list position** from **modifying the state of the object itself that both lists reference**; section 6 explains this in detail.
 
-## 5. Sắp xếp hoặc đảo thứ tự nguồn: bản sao giữ thứ tự ban đầu
+## 5. Sorting or Reversing the Source: The Copy Keeps Original Order
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -134,13 +134,13 @@ System.out.println(source);   // [C, B, A]
 System.out.println(snapshot); // [C, A, B]
 ~~~
 
-`List.copyOf` bảo toàn **thứ tự duyệt của nguồn tại thời điểm gọi**, không tiếp tục sắp xếp theo nguồn. Các thao tác `sort`, `reverse`, `swap` hoặc các thay đổi vị trí sau đó không đổi thứ tự của snapshot.
+`List.copyOf` preserves **the source's iteration order at call time** and does not continue sorting along with the source. Subsequent `sort`, `reverse`, `swap`, or positional changes do not alter the snapshot's order.
 
-Nếu nguồn là một `Set` hay loại `Collection` không cam kết thứ tự duyệt, `List.copyOf(collection)` vẫn ghi lại thứ tự mà iterator cung cấp lúc sao chép; **không tự suy ra thứ tự chèn hay thứ tự đã sắp xếp**. Trong bài này, với nguồn `ArrayList`, thứ tự là xác định.
+If the source is a `Set` or a kind of `Collection` that does not promise iteration order, `List.copyOf(collection)` still records the order supplied by the iterator during copying; **do not assume insertion order or sorted order**. In this lesson, with an `ArrayList` source, the order is deterministic.
 
-## 6. Giới hạn quan trọng: sao chép nông đối với phần tử mutable
+## 6. Important Limitation: Shallow Copy for Mutable Elements
 
-**Danh sách snapshot không phản ánh thay đổi cấu trúc nguồn, nhưng đối tượng phần tử vẫn có thể được chia sẻ.** `List.copyOf` không gọi `clone()` hoặc tạo bản sao sâu của từng phần tử.
+**The snapshot list does not reflect structural source changes, but element objects can still be shared.** `List.copyOf` does not call `clone()` or create deep copies of each element.
 
 ~~~java
 var item = new StringBuilder("old");
@@ -149,16 +149,16 @@ var source = new java.util.ArrayList<>(
 
 var snapshot = java.util.List.copyOf(source);
 
-// Sửa TRẠNG THÁI bên trong đối tượng item đã có:
+// Modify internal STATE of the existing item object:
 item.append("!");
 
 System.out.println(source.get(0));   // old!
 System.out.println(snapshot.get(0)); // old!
 ~~~
 
-Cả hai danh sách đều đang giữ tham chiếu đến **cùng một `StringBuilder`**. `append("!")` thay đổi đối tượng đó, nên cách hiển thị thông qua cả hai danh sách cùng thay đổi.
+Both lists hold references to **the same `StringBuilder`**. `append("!")` mutates that object, so the representation seen through both lists changes together.
 
-Bây giờ thay **phần tử tại vị trí 0 của nguồn**:
+Now replace **the element at position 0 of the source**:
 
 ~~~java
 source.set(0, new StringBuilder("new"));
@@ -167,33 +167,33 @@ System.out.println(source.get(0));   // new
 System.out.println(snapshot.get(0)); // old!
 ~~~
 
-Lần này `set` chỉ thay tham chiếu trong danh sách nguồn. Snapshot vẫn trỏ đến đối tượng `StringBuilder` cũ với nội dung `"old!"`.
+This time `set` only changes the reference inside the source list. The snapshot still points to the old `StringBuilder` object containing `"old!"`.
 
-Bảng so sánh:
+Comparison table:
 
-| Hành động | Có thay đổi phần tử/thứ tự của `snapshot`? | Có thể thay đổi giá trị đọc từ phần tử mutable? |
+| Action | Changes elements/order of `snapshot`? | Can change the value read from a mutable element? |
 | --- | --- | --- |
-| `source.add(x)` | Không | Không, nếu không sửa đối tượng đã chia sẻ |
-| `source.remove(x)` | Không | Không, nếu không sửa đối tượng đã chia sẻ |
-| `source.set(i, x)` | Không | Không do `set`; snapshot giữ tham chiếu cũ |
-| `source.sort(...)` | Không | Không do việc đổi vị trí |
-| `sharedItem.setSomething(...)` hoặc `append(...)` | Không | **Có**, nếu phần tử được chia sẻ và phương thức thay đổi trạng thái |
-| `snapshot.add(x)` / `snapshot.set(i, x)` | Không: thao tác bị từ chối | Không do thao tác bị từ chối |
+| `source.add(x)` | No | No, unless a shared object is mutated |
+| `source.remove(x)` | No | No, unless a shared object is mutated |
+| `source.set(i, x)` | No | Not due to `set`; snapshot keeps the old reference |
+| `source.sort(...)` | No | Not due to reordering |
+| `sharedItem.setSomething(...)` or `append(...)` | No | **Yes**, if the element is shared and the method mutates state |
+| `snapshot.add(x)` / `snapshot.set(i, x)` | No: operation rejected | No, because the operation is rejected |
 
-Vì vậy, khẳng định **“`List.copyOf` làm dữ liệu bất biến hoàn toàn” là sai** đối với các đối tượng phần tử mutable. Nếu cần tính bất biến sâu, hãy dùng phần tử bất biến hoặc tự sao chép phòng vệ từng đối tượng theo yêu cầu nghiệp vụ.
+Therefore, claiming **"`List.copyOf` makes data completely immutable" is false** for mutable element objects. If deep immutability is needed, use immutable elements or defensively copy each object according to business requirements.
 
-Đối với danh sách `String`, `Integer`, các record có toàn bộ trạng thái bất biến, kết quả thường có thể xem là bất biến hiệu quả ở mức nội dung được quan sát. Nhưng không được suy luận rằng mọi record tự động bất biến sâu: record vẫn có thể chứa tham chiếu tới đối tượng mutable.
+For lists of `String`, `Integer`, or records whose entire state is immutable, the result can generally be treated as effectively immutable at the observed content level. However, do not conclude that every record is automatically deeply immutable: a record can still hold references to mutable objects.
 
-## 7. So sánh với `Collections.unmodifiableList(source)`
+## 7. Comparison with `Collections.unmodifiableList(source)`
 
-Cả hai cách đều **không cho người nhận sửa trực tiếp**, nhưng phản ứng khác nhau khi **nguồn** thay đổi:
+Both approaches **prevent the receiver from modifying directly**, but react differently when **the source** changes:
 
 ~~~java
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-// Trong một phương thức:
+// Inside a method:
 var source = new ArrayList<>(List.of("A", "B"));
 
 var view = Collections.unmodifiableList(source);
@@ -207,16 +207,16 @@ System.out.println(view);     // [X, B, C]
 System.out.println(snapshot); // [A, B]
 ~~~
 
-- `Collections.unmodifiableList(source)` tạo **unmodifiable view** bọc nguồn. Gọi `view.add(...)` bị từ chối, nhưng các phép sửa thông qua `source` vẫn **hiển thị trên view**.
-- `List.copyOf(source)` tạo **snapshot không sửa được** của cấu trúc nguồn tại thời điểm gọi. Những sửa đổi về sau của `source` không xuất hiện trên snapshot.
+- `Collections.unmodifiableList(source)` creates an **unmodifiable view** wrapping the source. Calling `view.add(...)` is rejected, but edits made through `source` are still **visible through the view**.
+- `List.copyOf(source)` creates an **unmodifiable snapshot** of the source's structure at call time. Subsequent modifications to `source` do not appear in the snapshot.
 
-Không dùng `Collections.unmodifiableList` khi mục tiêu là tạo snapshot độc lập với nguồn mutable, và không kỳ vọng `List.copyOf` cập nhật liên tục như một view.
+Do not use `Collections.unmodifiableList` when the goal is a snapshot independent of a mutable source, and do not expect `List.copyOf` to update continuously like a view.
 
-**Chú ý khi nguồn đã là danh sách không sửa được:** `List.copyOf` được phép tái sử dụng instance thích hợp thay vì luôn cấp phát đối tượng mới. Vì vậy không nên kiểm tra `snapshot != source` để kết luận bản sao có đúng hay không. Hợp đồng cần kiểm tra là **nội dung và khả năng không sửa được**, không phải identity.
+**Note when the source is already an unmodifiable list:** `List.copyOf` is permitted to reuse a suitable instance instead of always allocating a new object. Thus you should not check `snapshot != source` to determine whether the copy is correct. The contract to verify is **content and unmodifiability**, not identity.
 
-## 8. Chương trình hoàn chỉnh kiểm chứng từng trường hợp
+## 8. Complete Program Verifying Each Case
 
-Lưu tệp **`ListSourceChangesDemo.java`**:
+Save the file **`ListSourceChangesDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -232,26 +232,26 @@ public class ListSourceChangesDemo {
 
         System.out.println("initial=" + snapshot);
 
-        // 1. Thêm vào source.
+        // 1. Add to source.
         source.add("C");
         System.out.println("afterAdd=" + source);
         System.out.println("snapshotAfterAdd=" + snapshot);
 
-        // 2. Xóa phần tử khỏi source.
+        // 2. Remove element from source.
         source.remove("B");
         System.out.println("afterRemove=" + source);
 
-        // 3. Thay phần tử tại một vị trí của source.
+        // 3. Replace element at a position in source.
         source.set(0, "X");
         System.out.println("afterSet=" + source);
 
-        // 4. Đổi thứ tự source.
+        // 4. Reorder source.
         Collections.swap(source, 0, 2);
         System.out.println("afterSwap=" + source);
         System.out.println("snapshotFinal=" + snapshot);
         System.out.println("viewFinal=" + view);
 
-        // 5. Không được chỉnh sửa trực tiếp snapshot.
+        // 5. Cannot modify snapshot directly.
         try {
             snapshot.add("Z");
         } catch (UnsupportedOperationException ex) {
@@ -263,8 +263,8 @@ public class ListSourceChangesDemo {
             System.out.println("snapshotSet=blocked");
         }
 
-        // 6. Bản sao nông: chia sẻ đối tượng mutable, không chia sẻ
-        // cấu trúc list.
+        // 6. Shallow copy: shares mutable object, does not share
+        // list structure.
         var item = new StringBuilder("old");
         var objectSource = new ArrayList<>(List.of(item));
         var shallow = List.copyOf(objectSource);
@@ -278,7 +278,7 @@ public class ListSourceChangesDemo {
         System.out.println(
                 "afterObjectReplaceSource=" + objectSource.get(0));
 
-        // 7. List.copyOf không chấp nhận phần tử null.
+        // 7. List.copyOf does not accept null elements.
         try {
             List.copyOf(Arrays.asList("ok", null));
         } catch (NullPointerException ex) {
@@ -288,14 +288,14 @@ public class ListSourceChangesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+** (các API và cú pháp trong mã tương thích Java 10 trở lên):
+Compile and run with **JDK 17+** (the APIs and syntax in the code are compatible with Java 10 and later):
 
 ~~~bash
 javac ListSourceChangesDemo.java
 java ListSourceChangesDemo
 ~~~
 
-**Kết quả `stdout` chính xác:**
+**Exact `stdout` output:**
 
 ~~~text
 initial=[A, B, A]
@@ -314,19 +314,19 @@ afterObjectReplaceSource=new
 null=blocked
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. `snapshot` luôn giữ ba phần tử `[A, B, A]` và **giữ cả phần tử trùng**, bất kể nguồn đã thêm, xóa, thay hay đổi vị trí.
-2. `view` phản ánh trạng thái cuối của nguồn `[C, A, X]` vì chỉ là unmodifiable view.
-3. Các lời gọi `add`/`set` trực tiếp trên snapshot ném `UnsupportedOperationException`; chương trình bắt ngoại lệ để tiếp tục.
-4. `StringBuilder` cũ được snapshot giữ tham chiếu, nên sau `append` nó hiển thị `old!`. Thay phần tử của `objectSource` bằng một đối tượng mới không làm snapshot đổi sang đối tượng mới.
-5. Việc nguồn chứa `null` tại thời điểm `List.copyOf` gây `NullPointerException`.
+1. `snapshot` always keeps the three elements `[A, B, A]` and **preserves duplicates**, regardless of additions, removals, replacements, or reordering on the source.
+2. `view` reflects the final state of the source `[C, A, X]` because it is only an unmodifiable view.
+3. Direct `add`/`set` calls on `snapshot` throw `UnsupportedOperationException`; the program catches the exceptions to continue.
+4. The old `StringBuilder` is referenced by `snapshot`, so after `append` it shows `old!`. Replacing the element in `objectSource` with a new object does not switch `snapshot` to the new object.
+5. Having `null` in the source at the time of `List.copyOf` causes `NullPointerException`.
 
-Kết quả không phụ thuộc thứ tự duyệt không xác định: nguồn chính là `ArrayList` với thứ tự đã biết.
+The output does not depend on unspecified iteration order: the main source is an `ArrayList` with a known order.
 
-## 9. Tạo bản sao mới sau khi nguồn thay đổi
+## 9. Creating a New Copy After the Source Changes
 
-`List.copyOf` **không tự làm mới snapshot cũ**. Nếu muốn lấy trạng thái mới, cần gọi lại:
+`List.copyOf` **does not automatically refresh an old snapshot**. If you want to capture the new state, call it again:
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -342,37 +342,37 @@ System.out.println(first);  // [A, B]
 System.out.println(second); // [A, B, C]
 ~~~
 
-`first` và `second` ghi nhận **hai thời điểm khác nhau**. Việc tạo snapshot thứ hai không làm snapshot thứ nhất thay đổi.
+`first` and `second` capture **two different points in time**. Creating the second snapshot does not change the first snapshot.
 
-Khi code cần xuất bản danh sách mới mỗi lần dữ liệu cập nhật, có thể giữ các bản snapshot khác nhau và chọn bản muốn dùng. Tránh gọi `copyOf` liên tục trong từng vòng lặp chỉ để đọc khi dữ liệu không cần snapshot mới, vì sao chép nguồn mutable lặp lại sẽ tạo chi phí không cần thiết.
+When code needs to publish a new list every time data updates, it can keep different snapshots and pick which one to use. Avoid calling `copyOf` repeatedly inside every loop merely to read when the data does not need a fresh snapshot, because repeatedly copying a mutable source introduces unnecessary overhead.
 
-## 10. Vấn đề thực tế: `null`, dữ liệu trùng, kiểu nguồn và tính nhất quán
+## 10. Practical Issues: `null`, Duplicates, Source Types, and Consistency
 
-### Nguồn hoặc phần tử `null`
+### `null` Source or `null` Element
 
 ~~~java
-// Các đoạn sau minh họa trường hợp không hợp lệ:
+// The following snippets illustrate invalid cases:
 // List.copyOf(null); // NullPointerException
 // List.copyOf(Arrays.asList("A", null)); // NullPointerException
 ~~~
 
-Hàm không chấp nhận **collection nguồn là `null`** hoặc có **bất kỳ phần tử `null`** tại lúc gọi. Nếu thêm `null` vào nguồn **sau khi** đã tạo snapshot hợp lệ, snapshot cũ không đột nhiên chứa `null`; nhưng lời gọi `List.copyOf(source)` mới sẽ thất bại nếu nguồn còn phần tử null.
+The method does not accept a **`null` source collection** or **any `null` element** at call time. If `null` is added to the source **after** a valid snapshot was already created, the old snapshot does not suddenly contain `null`; however, a new call to `List.copyOf(source)` will fail while the source still has a null element.
 
-### Phần tử trùng và thứ tự
+### Duplicate Elements and Order
 
-`List.copyOf` giữ nguyên tất cả phần tử (kể cả các phần tử bằng nhau), đúng theo thứ tự duyệt nguồn ở thời điểm sao chép. Không có bước loại trùng như `Set`. Do đó, thay đổi nguồn làm tăng/giảm số lần xuất hiện của phần tử về sau **không** làm số lần xuất hiện trong snapshot cũ thay đổi.
+`List.copyOf` keeps all elements (including equal elements), in the exact iteration order of the source at copy time. There is no deduplication step like `Set`. Therefore, later changes to the source that increase or decrease an element's occurrence count **do not** alter the occurrence counts in an older snapshot.
 
-Nếu đầu vào là `Collection` với thứ tự duyệt không ổn định, thứ tự snapshot phản ánh thứ tự lần sao chép thực tế. Đối với ứng dụng cần sắp xếp xác định, hãy chuyển thành nguồn có thứ tự rõ ràng trước khi gọi `copyOf`.
+If the input is a `Collection` with an unstable iteration order, the snapshot order reflects the actual order of that copy pass. For applications needing deterministic sorting, convert to a clearly ordered source before calling `copyOf`.
 
-### Thay đổi đồng thời khi đang sao chép
+### Concurrent Changes While Copying
 
-Cam kết snapshot ở đây áp dụng cho trường hợp nguồn được sao chép trong một trạng thái hợp lệ, ổn định. `List.copyOf` **không phải công cụ đồng bộ đa luồng**. Nếu một luồng khác sửa nguồn đồng thời trong lúc `copyOf` đang duyệt, không nên tự giả định nhận được một bản chụp nguyên tử/nhất quán; hành vi phụ thuộc vào collection và các quy tắc về truy cập đồng thời của nó.
+The snapshot commitment here applies when the source is copied in a valid, stable state. `List.copyOf` **is not a multithreaded synchronization tool**. If another thread concurrently edits the source while `copyOf` is iterating, do not assume you will get an atomic/consistent snapshot; behavior depends on the collection and its concurrent-access rules.
 
-Khi cần snapshot nhất quán trong môi trường đa luồng, hãy đồng bộ hóa truy cập nguồn theo giao thức dùng chung hoặc chọn cấu trúc dữ liệu/cơ chế snapshot phù hợp. Sau khi tạo xong, bản thân list không sửa được vẫn **không làm cho các đối tượng phần tử mutable trở nên an toàn đa luồng**.
+When a consistent snapshot is needed in a multithreaded environment, synchronize source access under a shared protocol or choose an appropriate data structure / snapshot mechanism. Once created, the unmodifiable list itself still **does not make mutable element objects thread-safe**.
 
-## 11. Áp dụng để bảo vệ dữ liệu trong API
+## 11. Applying It to Protect Data in APIs
 
-Nếu constructor nhận danh sách từ bên ngoài rồi giữ nguyên tham chiếu, người gọi có thể tiếp tục thay đổi danh sách đó và ảnh hưởng đến trạng thái bên trong lớp. `List.copyOf` là một lựa chọn **defensive copy** phù hợp khi chỉ cần chụp cấu trúc danh sách và các phần tử là bất biến.
+If a constructor accepts a list from outside and keeps the reference directly, the caller can continue mutating that list and affect the class's internal state. `List.copyOf` is an appropriate **defensive copy** choice when you only need to capture the list structure and the elements are immutable.
 
 ~~~java
 import java.util.List;
@@ -381,36 +381,36 @@ public final class CourseCatalog {
     private final List<String> courses;
 
     public CourseCatalog(List<String> input) {
-        // Chụp tại thời điểm xây dựng đối tượng.
+        // Capture at object construction time.
         this.courses = List.copyOf(input);
     }
 
     public List<String> courses() {
-        return courses; // Không cho người gọi sửa trực tiếp.
+        return courses; // Prevent callers from modifying directly.
     }
 }
 ~~~
 
-Đây là **lớp ví dụ độc lập không có phương thức `main`**. Giả sử truyền `ArrayList<String>` vào constructor, sau đó `input.add(...)`, `input.remove(...)` hoặc `input.set(...)`, trường `courses` không thay đổi do các thao tác ấy. Ngoài ra, người gọi nhận kết quả từ `courses()` cũng không thể thay đổi danh sách bằng `add`/`set`.
+This is a **standalone example class without a `main` method**. Suppose an `ArrayList<String>` is passed to the constructor, and afterward `input.add(...)`, `input.remove(...)`, or `input.set(...)` is called; the `courses` field does not change due to those operations. Furthermore, callers receiving the result from `courses()` cannot modify the list via `add`/`set`.
 
-Với `String`, tính bất biến của phần tử hỗ trợ mục tiêu bảo vệ dữ liệu. Nếu khóa học được lưu trong các đối tượng mutable như `Course` có setter, `List.copyOf` không ngăn các setter này làm thay đổi trạng thái được quan sát. Khi đó, cần cân nhắc thiết kế phần tử bất biến hoặc sao chép riêng từng đối tượng.
+With `String`, element immutability supports the data-protection goal. If courses are stored in mutable objects like a `Course` with setters, `List.copyOf` does not prevent those setters from changing observed state. In that case, consider designing immutable elements or copying each object individually.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Hiểu nhầm / lỗi | Thực tế | Cách xử lý |
+| Misconception / error | Reality | How to handle |
 | --- | --- | --- |
-| “Thêm vào source thì snapshot nhận luôn phần tử mới.” | Sai, snapshot giữ trạng thái lúc tạo. | Tạo snapshot mới khi cần trạng thái mới. |
-| “`source.remove` hoặc `source.clear` làm mất phần tử trong snapshot.” | Sai, cấu trúc snapshot độc lập. | Phân biệt nguồn và bản sao. |
-| “`source.set(i, x)` thay phần tử ở cùng vị trí trong snapshot.” | Sai, snapshot giữ tham chiếu cũ. | Xác định thời điểm chụp và tham chiếu được lưu. |
-| “Đã gọi `List.copyOf` thì mọi giá trị quan sát đều bất biến sâu.” | Sai với phần tử mutable. | Dùng phần tử bất biến hoặc defensive copy sâu. |
-| “`List.copyOf` giống hệt `Collections.unmodifiableList(source)`.” | Không: view bám nguồn, snapshot không bám sửa đổi nguồn. | Chọn API theo nhu cầu cập nhật hay snapshot. |
-| “`List.copyOf` luôn cấp phát một object mới.” | Không bảo đảm; có thể dùng lại instance phù hợp. | Không phụ thuộc `==`; kiểm tra hành vi. |
-| “Có thể thêm `null` vào snapshot.” | Không: tạo copy từ nguồn chứa null ném NPE, sửa snapshot bị chặn. | Kiểm tra/loại null trước khi sao chép, hoặc chọn mô hình dữ liệu thích hợp. |
-| “Snapshot có thể tạo nhất quán dù nhiều thread sửa source đồng thời.” | Không có bảo đảm chung như vậy. | Đồng bộ thao tác truy cập/sao chép nguồn. |
+| "Adding to source makes the snapshot get the new element." | False, the snapshot keeps its creation-time state. | Create a new snapshot when fresh state is needed. |
+| "`source.remove` or `source.clear` drops elements in the snapshot." | False, snapshot structure is independent. | Distinguish source and copy. |
+| "`source.set(i, x)` replaces the element at the same index in the snapshot." | False, snapshot keeps the old reference. | Identify capture time and stored references. |
+| "Once `List.copyOf` is called, every observed value is deeply immutable." | False for mutable elements. | Use immutable elements or deep defensive copies. |
+| "`List.copyOf` is identical to `Collections.unmodifiableList(source)`." | No: a view tracks the source, a snapshot does not track source edits. | Choose API based on needing live updates vs. a snapshot. |
+| "`List.copyOf` always allocates a new object." | Not guaranteed; a suitable instance may be reused. | Do not depend on `==`; verify behavior. |
+| "You can add `null` to a snapshot." | No: copying a source with null throws NPE, and modifying the snapshot is blocked. | Check/remove null before copying, or choose a suitable data model. |
+| "A snapshot can be created consistently even while multiple threads edit source concurrently." | No such general guarantee exists. | Synchronize source access/copying. |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Tính giá trị sau các thao tác
+### Exercise 1 — Determine Values After Operations
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -425,9 +425,9 @@ System.out.println(source);
 System.out.println(copy);
 ~~~
 
-**Đáp án:** Nguồn in `[black, blue, yellow]`; bản sao in `[red, green, blue]`. Việc xóa, thêm, thay thế ở nguồn không tác động đến bản sao.
+**Answer:** `source` prints `[black, blue, yellow]`; `copy` prints `[red, green, blue]`. Removing, adding, and replacing on the source do not affect the copy.
 
-### Bài 2 — Biến mutable và thay tham chiếu
+### Exercise 2 — Mutable State and Reference Replacement
 
 ~~~java
 var builder = new StringBuilder("A");
@@ -442,25 +442,25 @@ System.out.println(source.get(0));
 System.out.println(copy.get(0));
 ~~~
 
-**Đáp án:** Nguồn in `C`, bản sao in `AB`. Bản sao vẫn giữ đối tượng cũ, và đối tượng cũ đã được sửa nội dung trước đó.
+**Answer:** `source` prints `C`, and `copy` prints `AB`. The copy still holds the old object, and that old object's contents were modified beforehand.
 
-### Bài 3 — Chọn đúng công cụ
+### Exercise 3 — Choosing the Right Tool
 
-Một API cần trả về trạng thái tại thời điểm truy vấn, bất kể bên gọi vẫn giữ danh sách gốc và tiếp tục cập nhật. **Nên chọn `List.copyOf` hay `Collections.unmodifiableList(source)`?**
+An API needs to return the state as of query time, even if the caller retains the original list and continues updating it. **Should you choose `List.copyOf` or `Collections.unmodifiableList(source)`?**
 
-**Đáp án:** Chọn `List.copyOf(source)` (giả định nguồn phù hợp và việc sao chép diễn ra an toàn) để chụp snapshot. `Collections.unmodifiableList` là view phản ánh thay đổi từ nguồn, không đáp ứng yêu cầu “trạng thái tại thời điểm truy vấn”.
+**Answer:** Choose `List.copyOf(source)` (assuming the source is valid and copying occurs safely) to capture a snapshot. `Collections.unmodifiableList` is a view reflecting changes from the source, so it does not satisfy the requirement of "state as of query time."
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- `List.copyOf(source)` chụp các phần tử **theo thứ tự duyệt và đúng số lần xuất hiện ở thời điểm gọi**.
-- **`add`, `remove`, `set`, `sort`, `clear` hoặc thay đổi cấu trúc qua tham chiếu khác của nguồn sau đó không làm snapshot thay đổi**.
-- Muốn lấy dữ liệu mới của nguồn, **gọi `List.copyOf` lần nữa** để tạo snapshot tại thời điểm mới.
-- `List.copyOf` trả về danh sách **không cho sửa trực tiếp** (mutator gây `UnsupportedOperationException`).
-- **Snapshot cấu trúc không đồng nghĩa deep copy**: đối tượng phần tử mutable vẫn có thể đổi trạng thái.
-- **`Collections.unmodifiableList(source)` là view**, có thể phản ánh thay đổi nguồn; đừng nhầm với snapshot.
-- Tránh giả định identity, khả năng chấp nhận `null` hoặc an toàn đồng thời mà API không cam kết.
+- `List.copyOf(source)` captures elements **in iteration order and with exact occurrence counts at call time**.
+- **Subsequent `add`, `remove`, `set`, `sort`, `clear`, or structural edits via another reference to the source do not change the snapshot**.
+- To capture updated source data, **call `List.copyOf` again** to create a snapshot at the new point in time.
+- `List.copyOf` returns a list that **cannot be directly modified** (mutators throw `UnsupportedOperationException`).
+- **A structural snapshot does not mean a deep copy**: mutable element objects can still change state.
+- **`Collections.unmodifiableList(source)` is a view**, which can reflect source changes; do not confuse it with a snapshot.
+- Avoid assumptions about identity, `null` acceptance, or concurrency safety that the API does not promise.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Java SE 26 — `List.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): hợp đồng không phản ánh sửa đổi nguồn về sau; không nhận null; `Since: 10`.
-- [Oracle — Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html): phân biệt unmodifiable copies với unmodifiable views trong thiết kế API.
+- [Java SE 26 — `List.copyOf(Collection)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): contract of not reflecting subsequent source modifications; rejects null; `Since: 10`.
+- [Oracle — Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html): distinguishes unmodifiable copies from unmodifiable views in API design.

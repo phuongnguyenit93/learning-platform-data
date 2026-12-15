@@ -1,21 +1,21 @@
-# Tập hợp không sửa được và phần tử vẫn có thể thay đổi
+# Unmodifiable Collections vs. Mutable Elements
 
-## 1. Hai khái niệm cần tách biệt
+## 1. Two Concepts to Separate
 
-Trong Java, một collection có thể không cho phép thêm, xóa hoặc thay thế phần tử, nhưng các đối tượng đang được collection tham chiếu vẫn có thể thay đổi trạng thái bên trong.
+In Java, a collection may disallow adding, removing, or replacing elements, yet the objects referenced by the collection can still change their internal state.
 
-Ví dụ, một `List<Profile>` không cho phép gọi `add` hoặc `remove`, nhưng nếu `Profile` có phương thức `rename`, mã gọi vẫn có thể đổi tên một phần tử thông qua tham chiếu lấy từ list. Collection bảo vệ cấu trúc chứa phần tử; nó không tự động đóng băng các đối tượng phần tử.
+For example, a `List<Profile>` may disallow calling `add` or `remove`, but if `Profile` has a `rename` method, calling code can still rename an element through a reference obtained from the list. The collection protects the structure holding the elements; it does not automatically freeze the element objects.
 
-Đây là khác biệt giữa:
+This is the difference between:
 
-- **Không sửa được cấu trúc (unmodifiable collection):** không thể thay đổi quan hệ thành viên hoặc thứ tự phần tử thông qua API của collection đó.
-- **Bất biến sâu (deep immutability):** cả cấu trúc collection và trạng thái có thể quan sát của các đối tượng bên trong đều không thể thay đổi.
+- **Unmodifiable collection:** membership or element order cannot be changed through that collection's API.
+- **Deep immutability:** both the collection structure and the observable state of the objects inside cannot be changed.
 
-Nhiều API collection trong Java cung cấp tính không sửa được ở mức cấu trúc. Chúng không mặc nhiên tạo ra một đồ thị đối tượng bất biến sâu.
+Many collection APIs in Java provide structural unmodifiability. They do not by default create a deeply immutable object graph.
 
-## 2. Ví dụ: list không sửa được nhưng phần tử vẫn thay đổi
+## 2. Example: Unmodifiable List Whose Elements Still Change
 
-Ví dụ sau tạo một list bằng `List.of`. List không cho phép thêm phần tử, nhưng nó vẫn giữ tham chiếu đến đối tượng `Profile`. Khi đối tượng được đổi tên, đọc lại phần tử từ list sẽ thấy tên mới.
+The following example creates a list using `List.of`. The list disallows adding elements, yet it still holds a reference to the `Profile` object. When the object is renamed, reading the element from the list again shows the new name.
 
 ```java
 import java.util.List;
@@ -53,31 +53,31 @@ public class ShallowUnmodifiableDemo {
 }
 ```
 
-Lưu mã nguồn trong tệp `ShallowUnmodifiableDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `ShallowUnmodifiableDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all ShallowUnmodifiableDemo.java
 java ShallowUnmodifiableDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Alicia
 List structure is unmodifiable.
 ```
 
-Dòng đầu cho thấy phần tử đã đổi trạng thái dù list không cho phép thay đổi thành viên. Dòng thứ hai cho thấy thao tác thêm phần tử qua list không sửa được ném `UnsupportedOperationException`.
+The first line shows that the element changed state even though the list does not allow membership changes. The second line shows that attempting to add an element through the unmodifiable list throws `UnsupportedOperationException`.
 
-`List.of` được bổ sung từ Java 9. Nó tạo list không sửa được và từ chối phần tử `null`. Tính không sửa được của list không đồng nghĩa với việc các đối tượng mà list chứa cũng bất biến.
+`List.of` was added in Java 9. It creates an unmodifiable list and rejects `null` elements. The unmodifiability of the list does not mean the objects it contains are also immutable.
 
-## 3. Unmodifiable view và snapshot là hai cách khác nhau
+## 3. Unmodifiable View and Snapshot Are Two Different Approaches
 
-Java cung cấp các cách tạo collection không sửa được với hành vi khác nhau đối với collection nguồn.
+Java provides ways to create unmodifiable collections with different behaviors toward the source collection.
 
-### Collections.unmodifiableList: một view không sửa được
+### Collections.unmodifiableList: an unmodifiable view
 
-`Collections.unmodifiableList(source)` trả về một wrapper không cho phép thay đổi list thông qua wrapper đó. Wrapper vẫn nhìn vào list nguồn; nếu một tham chiếu khác sửa list nguồn, thay đổi đó được phản ánh khi đọc qua view.
+`Collections.unmodifiableList(source)` returns a wrapper that prevents modifying the list through that wrapper. The wrapper still looks into the source list; if another reference modifies the source list, those changes are reflected when reading through the view.
 
 ```java
 List<String> source = new ArrayList<>();
@@ -90,11 +90,11 @@ source.add("Collections");
 System.out.println(view); // [Java, Collections]
 ```
 
-View không phải bản sao. Nó bảo vệ đường truy cập qua wrapper, nhưng không kiểm soát các tham chiếu khác đang giữ list nguồn.
+A view is not a copy. It protects the access path through the wrapper, but it does not control other references holding the source list.
 
-### List.copyOf: snapshot không sửa được của các phần tử
+### List.copyOf: an unmodifiable snapshot of elements
 
-Từ Java 10, `List.copyOf(source)` tạo một list không sửa được chứa các phần tử của collection nguồn tại thời điểm gọi. Thay đổi thành viên của list nguồn sau đó không được phản ánh trong kết quả.
+Since Java 10, `List.copyOf(source)` creates an unmodifiable list containing the elements of the source collection at the time of the call. Subsequent membership changes to the source list are not reflected in the result.
 
 ```java
 List<String> source = new ArrayList<>();
@@ -106,11 +106,11 @@ source.add("Collections");
 System.out.println(snapshot); // [Java]
 ```
 
-`List.copyOf` từ chối collection nguồn có phần tử `null`. API bảo đảm kết quả không sửa được; không nên dựa vào việc nó luôn tạo một object list mới vì implementation có thể tái sử dụng một collection không sửa được phù hợp.
+`List.copyOf` rejects a source collection containing `null` elements. The API guarantees the result is unmodifiable; you should not rely on it always creating a new list object because the implementation may reuse an appropriate unmodifiable collection.
 
-### Tạo snapshot không sửa được trên Java 9
+### Creating an unmodifiable snapshot on Java 9
 
-Nếu cần giữ tương thích Java 9, có thể sao chép cấu trúc nguồn trước rồi bọc bản sao:
+If Java 9 compatibility is required, you can copy the source structure first and then wrap the copy:
 
 ```java
 List<String> snapshot = Collections.unmodifiableList(
@@ -118,13 +118,13 @@ List<String> snapshot = Collections.unmodifiableList(
 );
 ```
 
-Cách này tạo bản sao nông của các tham chiếu phần tử. Nó tách cấu trúc list mới khỏi list nguồn, nhưng không sao chép sâu từng phần tử.
+This creates a shallow copy of the element references. It decouples the new list structure from the source list, but it does not deep-copy each element.
 
-## 4. Snapshot của collection vẫn là bản sao nông
+## 4. A Collection Snapshot Is Still a Shallow Copy
 
-`List.copyOf` và `new ArrayList<>(source)` sao chép các tham chiếu phần tử, không tự nhân bản đối tượng được tham chiếu. Do đó, nếu một phần tử là mutable object, thay đổi object đó vẫn được nhìn thấy từ snapshot.
+`List.copyOf` and `new ArrayList<>(source)` copy element references; they do not clone the referenced objects. Therefore, if an element is a mutable object, changes to that object are still visible from the snapshot.
 
-Ví dụ:
+Example:
 
 ```java
 Profile profile = new Profile("Chi");
@@ -141,47 +141,47 @@ System.out.println(snapshot.size());          // 1
 System.out.println(snapshot.get(0).name());   // Chau
 ```
 
-Kết quả thể hiện hai điều:
+The output demonstrates two things:
 
-- Snapshot giữ số lượng và thứ tự tham chiếu có tại lúc tạo, nên phần tử mới thêm vào `source` không xuất hiện trong `snapshot`.
-- Snapshot vẫn giữ cùng tham chiếu đến `profile`, nên thay đổi trạng thái của object đó được nhìn thấy khi truy cập qua snapshot.
+- The snapshot retains the count and order of references present at creation time, so the new element added to `source` does not appear in `snapshot`.
+- The snapshot still holds the same reference to `profile`, so state changes to that object are visible when accessed through the snapshot.
 
-Đây là *shallow copy* (bản sao nông). Muốn có bất biến sâu, cần thiết kế các phần tử cũng bất biến hoặc tạo bản sao phù hợp cho từng phần tử và các object lồng bên trong.
+This is a *shallow copy*. To achieve deep immutability, elements must also be designed to be immutable, or appropriate copies must be created for each element and nested objects.
 
-## 5. Áp dụng cho List, Set và Map
+## 5. Applying to List, Set, and Map
 
-Nguyên tắc này áp dụng cho nhiều loại collection:
+This principle applies across multiple collection types:
 
-- Với `List<E>`, cấu trúc không sửa được vẫn có thể chứa các object `E` mutable.
-- Với `Set<E>`, object phần tử vẫn có thể đổi trạng thái. Đặc biệt, tránh thay đổi các trường tham gia vào `equals` hoặc `hashCode` sau khi object được thêm vào hash-based set.
-- Với `Map<K, V>`, map không sửa được vẫn có thể chứa value mutable. Tránh thay đổi trạng thái ảnh hưởng đến `equals` hoặc `hashCode` của key khi key đang được dùng trong hash-based map.
+- For `List<E>`, an unmodifiable structure can still contain mutable `E` objects.
+- For `Set<E>`, element objects can still change state. In particular, avoid mutating fields participating in `equals` or `hashCode` after an object has been added to a hash-based set.
+- For `Map<K, V>`, an unmodifiable map can still contain mutable values. Avoid mutating state that affects `equals` or `hashCode` of a key while that key is being used in a hash-based map.
 
-Nếu `hashCode` của một key hoặc set element thay đổi sau khi chèn, collection có thể không tìm thấy object bằng thao tác tra cứu hoặc xóa thông thường vì vị trí bucket được xác định dựa trên hash tại thời điểm chèn.
+If the `hashCode` of a key or set element changes after insertion, the collection may fail to find the object via normal lookup or removal operations because the bucket location was determined based on the hash at insertion time.
 
-Các factory method hiện hành như `List.of`, `Set.of`, `Map.of` (Java 9) và `List.copyOf`, `Set.copyOf`, `Map.copyOf` (Java 10 trở lên) tạo collection không sửa được. Chúng không biến các object phần tử hoặc value thành bất biến sâu.
+Modern factory methods such as `List.of`, `Set.of`, `Map.of` (Java 9) and `List.copyOf`, `Set.copyOf`, `Map.copyOf` (Java 10+) create unmodifiable collections. They do not turn element or value objects into deeply immutable objects.
 
-## 6. Cách thiết kế khi cần dữ liệu ổn định
+## 6. How to Design When Stable Data Is Needed
 
-Chọn cách bảo vệ theo yêu cầu thực tế:
+Choose the protection strategy according to actual requirements:
 
-1. **Chỉ cần ngăn người nhận sửa cấu trúc:** trả về unmodifiable view nếu muốn các thay đổi từ bên sở hữu nguồn tiếp tục hiển thị.
-2. **Cần cố định thành viên tại thời điểm công bố:** tạo snapshot bằng `List.copyOf` trên Java 10+ hoặc sao chép rồi bọc bằng `Collections.unmodifiableList` trên Java 9.
-3. **Cần phần tử không đổi:** dùng kiểu phần tử bất biến, chỉ cung cấp phương thức đọc, và tránh để lộ trạng thái mutable qua getter.
-4. **Cần bất biến sâu cho collection lồng nhau:** sao chép hoặc chuyển đổi từng collection lồng nhau một cách đệ quy; chỉ bọc collection ngoài cùng là chưa đủ.
-5. **Cần bảo vệ dữ liệu nhạy cảm hoặc trạng thái nội bộ:** không trả trực tiếp mảng, list hoặc object mutable nội bộ; trả về bản sao hoặc kiểu giá trị bất biến phù hợp.
+1. **Only need to prevent recipients from modifying the structure:** return an unmodifiable view if changes from the source owner should remain visible.
+2. **Need to fix membership at publication time:** create a snapshot with `List.copyOf` on Java 10+ or copy and wrap with `Collections.unmodifiableList` on Java 9.
+3. **Need unchanging elements:** use immutable element types, provide only read methods, and avoid exposing mutable state through getters.
+4. **Need deep immutability for nested collections:** copy or convert each nested collection recursively; wrapping only the outermost collection is not enough.
+5. **Need to protect sensitive data or internal state:** do not directly return internal arrays, lists, or mutable objects; return a copy or an appropriate immutable value type.
 
-Một `record` có các component khai báo bằng `final`, nhưng nếu component là một `List` mutable thì record vẫn có thể quan sát thấy nội dung list thay đổi. Muốn record có tính bất biến sâu ở mức mong muốn, constructor cần tạo bản sao không sửa được và các phần tử cũng phải đáp ứng yêu cầu bất biến.
+A `record` has components declared as `final`, but if a component is a mutable `List`, the record can still observe the list contents changing. For a record to have the desired level of deep immutability, its constructor must make an unmodifiable copy and the elements must also satisfy immutability requirements.
 
-Collection không sửa được cũng không tự bảo đảm an toàn luồng. Nếu collection nguồn của một unmodifiable view bị thay đổi đồng thời, ứng dụng vẫn cần cơ chế đồng bộ phù hợp. Wrapper chỉ giới hạn các thao tác thay đổi thông qua chính wrapper.
+An unmodifiable collection does not automatically guarantee thread safety either. If the source collection of an unmodifiable view is modified concurrently, the application still needs appropriate synchronization. The wrapper only restricts mutating operations through the wrapper itself.
 
-## 7. Checklist khi review
+## 7. Review Checklist
 
-- Collection được tạo bằng factory không sửa được, snapshot hay unmodifiable view?
-- Có tham chiếu nào khác có thể thay đổi collection nguồn không?
-- Các phần tử bên trong có mutable field hoặc phương thức thay đổi trạng thái không?
-- Collection lồng nhau có được sao chép/bảo vệ riêng không?
-- Key trong `HashMap` hoặc phần tử trong `HashSet` có thể đổi `equals`/`hashCode` sau khi chèn không?
-- API có cần snapshot thành viên, bất biến sâu hay chỉ cần chặn thao tác sửa qua một đường truy cập?
-- Nếu chia sẻ giữa nhiều luồng, việc đồng bộ truy cập vào nguồn dữ liệu đã được thiết kế chưa?
+- Was the collection created with an unmodifiable factory, a snapshot, or an unmodifiable view?
+- Is there any other reference that can modify the source collection?
+- Do the inner elements have mutable fields or state-mutating methods?
+- Are nested collections copied/protected individually?
+- Can keys in a `HashMap` or elements in a `HashSet` change their `equals`/`hashCode` after insertion?
+- Does the API need a membership snapshot, deep immutability, or only to block mutations through a single access path?
+- If shared across multiple threads, has synchronized access to the data source been designed?
 
-Hãy xác định rõ phạm vi của từ “không sửa được”. Collection có thể bảo vệ cấu trúc của nó trong khi các object bên trong vẫn thay đổi. Muốn dữ liệu ổn định sâu, phải thiết kế cả collection, phần tử và các tham chiếu mà ứng dụng cho phép truy cập.
+Define the scope of "unmodifiable" clearly. A collection can protect its own structure while the objects inside still change. For deeply stable data, you must design the collection, its elements, and the references the application exposes.

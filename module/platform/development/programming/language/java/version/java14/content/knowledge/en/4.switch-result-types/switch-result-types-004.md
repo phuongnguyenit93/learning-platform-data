@@ -1,40 +1,40 @@
-# Boxing, unboxing và kết quả tham chiếu của `switch expression`
+# Boxing, Unboxing, and Reference Results of `switch expression`
 
-## Mục tiêu
+## Objectives
 
-Khi một `switch` được dùng như **biểu thức trả về giá trị**, Java phải xác định **kiểu của toàn bộ biểu thức** và chuyển đổi kết quả của nhánh được chọn sang kiểu đó. Nếu các nhánh dùng `int`, `Integer`, `double`, `Double`, `String` hay `null`, kết quả có thể chịu ảnh hưởng của **boxing**, **unboxing**, **numeric promotion** và **target typing**.
+When a `switch` is used as a **value-returning expression**, Java must determine the **type of the entire expression** and convert the selected branch's result to that type. If branches use `int`, `Integer`, `double`, `Double`, `String`, or `null`, the outcome can be affected by **boxing**, **unboxing**, **numeric promotion**, and **target typing**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **kiểu của selector** (`switch (x)`) với **kiểu kết quả** (`switch (x) { ... }`).
-- Giải thích khi nào giá trị nguyên thủy được **boxing** thành wrapper và khi nào wrapper được **unboxing** về primitive.
-- Hiểu sự khác nhau giữa **poly switch expression** (có kiểu đích khi gán/truyền tham số) và **standalone switch expression** (Java suy ra kiểu từ các nhánh).
-- Xác định tác động của kết quả `null` đến các kiểu tham chiếu và nguy cơ `NullPointerException` khi unboxing.
-- Thiết kế API trả `Integer`, `Number`, `Object` hoặc kiểu domain cụ thể mà không tạo chuyển đổi khó hiểu.
-- Chạy ví dụ Java 17+ và kiểm tra chính xác kết quả.
+- Distinguish the **selector type** (`switch (x)`) from the **result type** (`switch (x) { ... }`).
+- Explain when a primitive value is **boxed** into a wrapper and when a wrapper is **unboxed** to a primitive.
+- Understand the difference between a **poly switch expression** (with a target type from assignment/argument passing) and a **standalone switch expression** (where Java infers the type from the branches).
+- Identify the impact of `null` results on reference types and the risk of `NullPointerException` during unboxing.
+- Design APIs returning `Integer`, `Number`, `Object`, or specific domain types without introducing confusing conversions.
+- Run Java 17+ examples and verify the exact output.
 
-**Phạm vi phiên bản:** `switch expression` là tính năng **chính thức từ Java 14** ([JEP 361](https://openjdk.org/jeps/361)). Các quy tắc typing, boxing, unboxing và kết quả tham chiếu trình bày dưới đây vẫn thuộc Java hiện đại. Mã chạy dùng cú pháp chuẩn trên **JDK 17 trở lên**, không cần `--enable-preview`.
+**Version scope:** `switch expression` has been a **standard feature since Java 14** ([JEP 361](https://openjdk.org/jeps/361)). The typing, boxing, unboxing, and reference result rules presented below remain part of modern Java. The runnable code uses standard syntax on **JDK 17 and newer**, without needing `--enable-preview`.
 
-## 1. Kiểu selector và kiểu kết quả là hai vấn đề khác nhau
+## 1. Selector type and result type are two separate concerns
 
-Trong biểu thức:
+In the expression:
 
 ~~~java
 String label = switch (code) {
-    case 1 -> "Mới";
-    case 2 -> "Đang xử lý";
-    default -> "Khác";
+    case 1 -> "New";
+    case 2 -> "Processing";
+    default -> "Other";
 };
 ~~~
 
-- `code` là **selector**: giá trị dùng để chọn nhánh.
-- `"Mới"`, `"Đang xử lý"` và `"Khác"` là các **result expressions**.
-- `String label` chỉ rõ **kiểu đích** của biểu thức `switch` khi gán.
-- Toàn bộ `switch (...) { ... }` sinh **một giá trị**; việc chọn nhánh không nhất thiết làm kiểu kết quả giống kiểu selector.
+- `code` is the **selector**: the value used to select a branch.
+- `"New"`, `"Processing"`, and `"Other"` are the **result expressions**.
+- `String label` specifies the **target type** of the `switch` expression in the assignment.
+- The entire `switch (...) { ... }` produces **one value**; branch selection does not require the result type to match the selector type.
 
-Ví dụ, selector kiểu `int` vẫn có thể dẫn đến kết quả kiểu `double`, `Integer`, `String` hoặc `Object`. Đừng suy ra kiểu kết quả chỉ từ `switch (code)`.
+For example, an `int` selector can still yield a result of type `double`, `Integer`, `String`, or `Object`. Do not infer the result type solely from `switch (code)`.
 
-Một nhánh dùng khối `{ ... }` thì biểu thức nằm trong câu lệnh `yield` chính là **result expression** của nhánh đó:
+When a branch uses a `{ ... }` block, the expression inside the `yield` statement is the **result expression** of that branch:
 
 ~~~java
 Number quantity = switch (code) {
@@ -46,13 +46,13 @@ Number quantity = switch (code) {
 };
 ~~~
 
-Đoạn trên là **mã minh họa** trong một phương thức, giả sử `code` kiểu `int`. Kiểu đích `Number` cho phép `10` được boxing thành `Integer` và `value` được boxing thành `Double`, sau đó cả hai có thể được tham chiếu qua `Number`.
+The snippet above is **illustrative code** inside a method, assuming `code` has type `int`. The target type `Number` allows `10` to be boxed to `Integer` and `value` to be boxed to `Double`, after which both can be referenced through `Number`.
 
-## 2. Boxing và unboxing trong kết quả `switch`
+## 2. Boxing and unboxing in `switch` results
 
 ### 2.1. Boxing: primitive → wrapper
 
-**Boxing** chuyển một giá trị nguyên thủy sang wrapper tương ứng, chẳng hạn:
+**Boxing** converts a primitive value to its corresponding wrapper:
 
 | Primitive | Wrapper |
 |---|---|
@@ -65,51 +65,51 @@ Number quantity = switch (code) {
 | `float` | `Float` |
 | `double` | `Double` |
 
-Ví dụ, khi kiểu đích là `Integer`, kết quả `int` trong nhánh có thể được boxing tự động:
+For example, when the target type is `Integer`, an `int` branch result can be boxed automatically:
 
 ~~~java
-// Mã minh họa trong phương thức; code có kiểu int.
+// Illustrative code inside a method; code has type int.
 Integer count = switch (code) {
     case 0 -> 10;                    // int -> Integer
-    case 1 -> Integer.valueOf(20);   // đã là Integer
-    default -> null;                 // hợp lệ với kiểu tham chiếu Integer
+    case 1 -> Integer.valueOf(20);   // already Integer
+    default -> null;                 // valid for reference type Integer
 };
 ~~~
 
-Ở đây `count` là **tham chiếu kiểu `Integer`**, có thể giữ giá trị wrapper hoặc `null`. Việc có thể trả `null` là thuộc tính của **kiểu tham chiếu**, không phải tính năng đặc biệt của `switch`.
+Here `count` is a **reference of type `Integer`**, which can hold a wrapper value or `null`. Being able to return `null` is a property of **reference types**, not a special feature of `switch`.
 
-Wrapper là đối tượng bất biến, nhưng **boxing không bảo đảm tạo một đối tượng mới cho mỗi lần chuyển đổi**. Không dùng `==` để suy ra hai wrapper có giá trị số bằng nhau; khi so sánh giá trị, ưu tiên `equals`/`Objects.equals` hoặc unbox sau khi chắc chắn khác `null`.
+Wrappers are immutable objects, yet **boxing does not guarantee creating a new object on every conversion**. Do not use `==` to check whether two wrappers have equal numeric values; when comparing values, prefer `equals`/`Objects.equals` or unbox after ensuring non-null.
 
 ### 2.2. Unboxing: wrapper → primitive
 
-**Unboxing** lấy giá trị primitive từ wrapper:
+**Unboxing** extracts the primitive value from a wrapper:
 
 ~~~java
-// Mã minh họa: code có kiểu int.
+// Illustrative code: code has type int.
 int count = switch (code) {
     case 0 -> Integer.valueOf(10);   // Integer -> int
-    default -> 20;                   // đã là int
+    default -> 20;                   // already int
 };
 ~~~
 
-Ở đây biến `count` yêu cầu `int`, nên nhánh `Integer.valueOf(10)` phải chuyển về `int`.
+Here the variable `count` requires `int`, so the `Integer.valueOf(10)` branch must convert to `int`.
 
-**Nguy cơ cốt lõi:** Nếu kết quả wrapper được unbox đang là `null`, Java ném `NullPointerException`.
+**Core hazard:** If the wrapper result being unboxed is `null`, Java throws `NullPointerException`.
 
 ~~~java
-// Mã minh họa: chạy vào default sẽ ném NullPointerException.
+// Illustrative code: entering default will throw NullPointerException.
 int count = switch (code) {
     case 0 -> 10;
-    default -> (Integer) null;       // null Integer phải unbox thành int
+    default -> (Integer) null;       // null Integer must unbox to int
 };
 ~~~
 
-`(Integer) null` là một biểu thức có kiểu `Integer` nhưng mang giá trị `null`. Nó **khác** với nhánh `default -> null` khi kiểu đích là `int`: bản thân `null` không tương thích với `int`, nên trường hợp sau là **lỗi biên dịch**, không phải một cách hợp lệ để trả số nguyên.
+`(Integer) null` is an expression of type `Integer` holding the value `null`. It is **different** from `default -> null` when the target type is `int`: `null` itself is incompatible with `int`, so the latter is a **compile error**, not a valid way to return an integer.
 
-### 2.3. Phân biệt biến primitive và reference sau `switch`
+### 2.3. Distinguishing primitive and reference variables after `switch`
 
 ~~~java
-// Mã minh họa: k có kiểu int.
+// Illustrative code: k has type int.
 Integer optional = switch (k) {
     case 0 -> null;
     default -> 100;
@@ -121,149 +121,149 @@ int required = switch (k) {
 };
 ~~~
 
-- `optional` là `Integer`, nên nhánh `null` hợp lệ; nhánh `100` được boxing.
-- `required` là `int`, nên nhánh `Integer.valueOf(100)` được unboxing.
-- Việc chọn `Integer` hay `int` là **hợp đồng dữ liệu**: `Integer` biểu đạt khả năng thiếu giá trị (`null`) nhưng đòi hỏi kiểm soát unboxing; `int` luôn chứa một số nguyên sau khi biểu thức hoàn tất bình thường.
+- `optional` is `Integer`, so the `null` branch is valid; branch `100` is boxed.
+- `required` is `int`, so the `Integer.valueOf(100)` branch is unboxed.
+- Choosing `Integer` versus `int` is a **data contract**: `Integer` expresses the possibility of a missing value (`null`) but requires guarding against unboxing; `int` always holds an integer once the expression completes normally.
 
-**Khuyến nghị:** Nếu `null` có ý nghĩa nghiệp vụ, đặt tên rõ ràng và kiểm tra trước khi tính toán. Nếu không cho phép thiếu dữ liệu, ưu tiên kết quả primitive hoặc ném ngoại lệ có thông điệp rõ thay vì âm thầm dùng `null`.
+**Recommendation:** If `null` carries domain meaning, name it clearly and check it before computing. If missing data is not allowed, prefer a primitive result or throw a descriptive exception instead of silently using `null`.
 
-## 3. Poly expression và standalone expression quyết định cách suy kiểu
+## 3. Poly expressions and standalone expressions govern type inference
 
-Đây là phần quan trọng nhất khi nhánh `switch` có nhiều kiểu kết quả.
+This is the most important part when `switch` branches have multiple result types.
 
-### 3.1. Poly `switch expression`: kiểu đích truyền xuống các nhánh
+### 3.1. Poly `switch expression`: target type propagates to branches
 
-Theo Java Language Specification, `switch expression` là **poly expression** khi xuất hiện trong **ngữ cảnh gán** (assignment context) hoặc **ngữ cảnh truyền tham số** (invocation context). Các result expressions phải tương thích với **cùng kiểu đích `T`**; kiểu của toàn bộ poly `switch` chính là `T`.
+According to the Java Language Specification, a `switch expression` is a **poly expression** when it appears in an **assignment context** or an **invocation context**. The result expressions must be compatible with **the same target type `T`**; the type of the entire poly `switch` is `T`.
 
-Ví dụ có kiểu đích tường minh:
+Example with an explicit target type:
 
 ~~~java
-// Mã minh họa: k có kiểu int.
+// Illustrative code: k has type int.
 Number value = switch (k) {
     case 0 -> 10;                    // boxing int -> Integer -> Number
     case 1 -> 2.5d;                  // boxing double -> Double -> Number
-    default -> Long.valueOf(99);    // Long là một Number
+    default -> Long.valueOf(99);    // Long is a Number
 };
 ~~~
 
-Với `Number` làm kiểu đích, mỗi nhánh được kiểm tra khả năng gán vào `Number`. Kết quả thực tế của nhánh `case 0` thường là một `Integer`, nhánh `case 1` là một `Double`, nhưng biến `value` có **kiểu tĩnh `Number`**.
+With `Number` as the target type, each branch is checked for assignability to `Number`. The actual runtime result of `case 0` is typically an `Integer`, and `case 1` is a `Double`, while the variable `value` has **static type `Number`**.
 
-Tương tự:
+Similarly:
 
 ~~~java
 Object payload = switch (k) {
-    case 0 -> 42;                    // boxing thành Integer
-    case 1 -> "ready";               // String là Object
-    default -> null;                 // null hợp lệ với Object
+    case 0 -> 42;                    // boxed to Integer
+    case 1 -> "ready";               // String is an Object
+    default -> null;                 // null is valid for Object
 };
 ~~~
 
-Kết quả có **kiểu tĩnh `Object`**; khi chạy, đối tượng tham chiếu thực tế phụ thuộc nhánh. Ví dụ `case 0` dẫn tới một `Integer`. Nếu cần dùng phương thức riêng của `Integer`, phải kiểm tra/ép kiểu phù hợp; không thể gọi phương thức chỉ có ở `Integer` trực tiếp trên biến `Object`.
+The result has **static type `Object`**; at runtime, the actual referenced object depends on the branch. For example, `case 0` yields an `Integer`. To call methods specific to `Integer`, you must check and cast appropriately; you cannot call `Integer`-only methods directly on an `Object` variable.
 
-### 3.2. Standalone `switch expression`: kiểu được suy ra từ các nhánh
+### 3.2. Standalone `switch expression`: type is inferred from the branches
 
-Nếu không có ngữ cảnh gán hoặc truyền tham số cung cấp kiểu đích cho chính `switch`, nó là **standalone expression**. Trường hợp dễ thấy là dùng `var`:
+If no assignment or invocation context supplies a target type to `switch` itself, it is a **standalone expression**. The most common case is using `var`:
 
 ~~~java
-// Mã minh họa: k có kiểu int.
+// Illustrative code: k has type int.
 var amount = switch (k) {
     case 0 -> 5;     // int
     default -> 8L;   // long
 };
 ~~~
 
-Ở đây kết quả có kiểu **`long`** theo quy tắc **numeric promotion**; `var` suy ra `long`, chứ không thể tùy chọn giữa `int` và `long` ở thời điểm chạy.
+Here the result has type **`long`** by **numeric promotion**; `var` infers `long`, rather than dynamically choosing between `int` and `long` at runtime.
 
-Quy tắc kiểu standalone `switch`, theo thứ tự:
+Standalone `switch` typing rules, in order:
 
-1. **Tất cả nhánh cùng kiểu:** kiểu của `switch` là kiểu chung đó.
-2. **Các nhánh chỉ gồm `boolean`/`Boolean` nhưng không cùng kiểu:** wrapper `Boolean` được unbox, và `switch` có kiểu `boolean`.
-3. **Các nhánh đều có kiểu chuyển đổi được sang số:** áp dụng **general numeric promotion** (có thể unbox wrapper), chẳng hạn `int` và `long` dẫn đến `long`.
-4. **Các trường hợp còn lại:** boxing những kết quả primitive, rồi tìm **least upper bound (LUB)** của các kiểu tham chiếu và áp dụng capture conversion theo quy tắc ngôn ngữ.
+1. **All branches have the same type:** the type of `switch` is that common type.
+2. **Branches consist solely of `boolean`/`Boolean` with differing types:** the `Boolean` wrapper is unboxed, and `switch` has type `boolean`.
+3. **All branches have types convertible to numeric:** **general numeric promotion** is applied (which may unbox wrappers); for instance, `int` and `long` yield `long`.
+4. **All other cases:** primitive results are boxed, then the **least upper bound (LUB)** of the reference types is computed and capture conversion is applied according to language rules.
 
-Điểm thứ tư cho phép các nhánh tạo những đối tượng khác lớp cùng xuất hiện trong một `switch`. **Đừng mặc định rằng `var` với các nhánh khác kiểu luôn suy ra `Object`**: LUB có thể là một kiểu chung hoặc kiểu giao phức tạp. Khi hợp đồng mong muốn là `Number`, `Object` hoặc một interface, khai báo kiểu đích đó tường minh thường giúp mã dễ đọc hơn.
+Point 4 allows branches producing objects of different classes to coexist in one `switch`. **Do not assume `var` with differing branch types always infers `Object`**: the LUB may be a shared interface or a complex intersection type. When the desired contract is `Number`, `Object`, or an interface, declaring that target type explicitly usually makes the code easier to read.
 
-> **Lưu ý về `return switch (...)`:** Ngữ cảnh `return` không phải một trong hai ngữ cảnh làm `switch` trở thành poly expression theo quy tắc ở trên. Java xác định kiểu standalone của `switch` trước, rồi kiểm tra việc trả về có tương thích kiểu khai báo của phương thức hay không. Để tác động rõ tới cách typing của từng nhánh, dùng biến có kiểu đích tường minh hoặc đưa biểu thức vào ngữ cảnh gán thích hợp.
+> **Note on `return switch (...)`:** A `return` context is not one of the two contexts that make `switch` a poly expression under the rule above. Java determines the standalone type of `switch` first, then checks whether the returned value is compatible with the method's declared return type. To explicitly influence per-branch typing, use a variable with an explicit target type or place the expression in a suitable assignment context.
 
-### 3.3. Khi nào numeric promotion sẽ tự unbox?
+### 3.3. When does numeric promotion automatically unbox?
 
 ~~~java
-// Mã minh họa: k có kiểu int.
+// Illustrative code: k has type int.
 var amount = switch (k) {
     case 0 -> Integer.valueOf(5);  // Integer
     default -> 8L;                 // long
 };
 ~~~
 
-Cả `Integer` và `long` là các kiểu kết quả có thể dùng trong ngữ cảnh số, nên `switch` standalone áp dụng **numeric promotion**. `Integer` được **unbox thành `int`** và mở rộng sang `long`; `amount` có kiểu `long`.
+Both `Integer` and `long` are result types usable in a numeric context, so the standalone `switch` applies **numeric promotion**. `Integer` is **unboxed to `int`** and widened to `long`; `amount` has type `long`.
 
-Vì có unboxing ở đường tính kiểu số, nhánh `Integer` mang giá trị `null` có thể gây `NullPointerException` ngay khi chọn nhánh, **dù lập trình viên không viết `.intValue()` một cách tường minh**.
+Because unboxing occurs on the numeric typing path, an `Integer` branch holding `null` can throw `NullPointerException` as soon as the branch is selected, **even without explicitly writing `.intValue()`**.
 
-### 3.4. Kiểu Boolean cũng có chuyển đổi đáng chú ý
+### 3.4. Boolean also has a notable conversion
 
 ~~~java
-// Mã minh họa: k có kiểu int.
+// Illustrative code: k has type int.
 var enabled = switch (k) {
     case 0 -> Boolean.TRUE;  // Boolean
     default -> false;        // boolean
 };
 ~~~
 
-Đây là standalone `switch` với nhánh `Boolean` và `boolean`; kiểu kết quả là **`boolean`**, nên nhánh `Boolean` được unbox. Nếu nhánh wrapper trả `null`, việc unbox sẽ ném `NullPointerException`.
+This is a standalone `switch` with `Boolean` and `boolean` branches; the result type is **`boolean`**, so the `Boolean` branch is unboxed. If the wrapper branch returns `null`, unboxing throws `NullPointerException`.
 
-Đừng suy ra “hễ thấy Boolean là luôn unbox”: nếu **mọi nhánh đều có cùng kiểu `Boolean`**, trường hợp cùng kiểu được xét trước, và `switch` standalone có kiểu `Boolean`. Kết quả `null` có thể được giữ nguyên cho tới khi nơi sử dụng yêu cầu primitive.
+Do not assume "seeing `Boolean` always means unboxing": if **every branch has the exact same type `Boolean`**, the same-type rule applies first, and the standalone `switch` has type `Boolean`. A `null` result can be preserved until a call site requires a primitive.
 
-## 4. Kết quả tham chiếu và `null`: lỗi hay hợp lệ phụ thuộc ngữ cảnh
+## 4. Reference results and `null`: valid or error depends on context
 
-### 4.1. `null` là một kết quả tham chiếu hợp lệ
+### 4.1. `null` is a valid reference result
 
 ~~~java
-// Mã minh họa: status là int.
+// Illustrative code: status is int.
 String description = switch (status) {
-    case 1 -> "Đang xử lý";
-    case 2 -> "Hoàn tất";
+    case 1 -> "Processing";
+    case 2 -> "Completed";
     default -> null;
 };
 ~~~
 
-`null` trong một **nhánh kết quả** hợp lệ khi kiểu đích là tham chiếu `String`. Tuy nhiên, việc dùng `description.length()` khi nhánh `default` được chọn sẽ ném `NullPointerException`. Bài toán nghiệp vụ có thể chọn giá trị như `"Không xác định"` hoặc dùng `Optional<String>` nếu muốn biểu đạt trường hợp không có dữ liệu; đó là quyết định thiết kế API, không phải yêu cầu của cú pháp `switch`.
+`null` in a **result branch** is valid when the target type is reference type `String`. However, calling `description.length()` when the `default` branch is selected will throw `NullPointerException`. Domain logic may choose a value like `"Unknown"` or use `Optional<String>` to represent missing data; that is an API design choice, not a requirement of `switch` syntax.
 
-### 4.2. Cùng các nhánh, khác ngữ cảnh có thể khác kết quả
+### 4.2. Same branches, different context can change the outcome
 
-Đây là ví dụ đặc biệt quan trọng:
+This example is especially important:
 
 ~~~java
-// Mã minh họa: k có kiểu int và missing là Integer có giá trị null.
+// Illustrative code: k has type int and missing is an Integer with value null.
 Integer missing = null;
 
 Number referenceResult = switch (k) {
-    case 0 -> missing;   // giữ kiểu tham chiếu Integer khi đích là Number
+    case 0 -> missing;   // preserves reference type Integer under target Number
     default -> 2.5d;     // boxing double -> Double -> Number
 };
 
 var numericResult = switch (k) {
-    case 0 -> missing;   // phải unbox nếu nhánh này được chọn
+    case 0 -> missing;   // must unbox if this branch is selected
     default -> 2.5d;     // double
 };
 ~~~
 
-Ở biểu thức thứ nhất, **`Number` là kiểu đích**. Nhánh `missing` có kiểu tham chiếu `Integer` tương thích với `Number`; nếu `k == 0` thì `referenceResult` nhận `null` **mà không bị unbox**.
+In the first expression, **`Number` is the target type**. The `missing` branch has reference type `Integer`, which is compatible with `Number`; if `k == 0`, `referenceResult` receives `null` **without unboxing**.
 
-Ở biểu thức thứ hai, `var` khiến Java tự suy kiểu của `switch` standalone. Hai nhánh có kiểu `Integer` và `double`, nên áp dụng numeric promotion và kết quả có kiểu **`double`**. Nếu `k == 0`, Java unbox `missing == null` và ném **`NullPointerException`**.
+In the second expression, `var` forces Java to infer the type of a standalone `switch`. The two branches have types `Integer` and `double`, so numeric promotion applies and the result has type **`double`**. If `k == 0`, Java unboxes `missing == null` and throws **`NullPointerException`**.
 
-Nói cách khác, **khác biệt không nằm ở nhãn `case`**, mà ở **kiểu đích và quy tắc chuyển đổi kết quả**.
+In other words, **the difference is not in the `case` labels**, but in **the target type and result conversion rules**.
 
-### 4.3. Đừng nhầm `null` ở selector với `null` ở result
+### 4.3. Do not confuse `null` in the selector with `null` in the result
 
-- **Selector `null`:** Java 17 `switch (nullableReference)` với giá trị selector `null` ném `NullPointerException`; nhánh `default` không tự giải quyết `null` selector.
-- **Result `null`:** một nhánh như `default -> null` có thể hợp lệ nếu kiểu đích chấp nhận tham chiếu null.
-- **Unboxing result `null`:** nếu kết quả cần primitive, hoặc standalone numeric/Boolean promotion yêu cầu unboxing, `null` lại gây `NullPointerException`.
+- **Selector `null`:** In Java 17, `switch (nullableReference)` with a `null` selector throws `NullPointerException`; the `default` branch does not catch a `null` selector.
+- **Result `null`:** a branch like `default -> null` can be valid if the target type accepts a null reference.
+- **Unboxing result `null`:** if the result requires a primitive, or standalone numeric/Boolean promotion requires unboxing, `null` again causes `NullPointerException`.
 
-Pattern matching cho `switch` đã trở thành tính năng chuẩn ở Java 21 và có thể xử lý `case null` cho selector trong ngữ cảnh hỗ trợ. **Không mang cú pháp `case null` của Java 21 vào ví dụ cần biên dịch ở Java 17.** Bài học hiện tại tập trung vào quy tắc kết quả vốn đã chuẩn từ Java 14.
+Pattern matching for `switch` became standard in Java 21 and can handle `case null` for selectors in supported contexts. **Do not bring Java 21's `case null` syntax into examples meant to compile on Java 17.** This lesson focuses on result typing rules that have been standard since Java 14.
 
-## 5. Ví dụ Java 17+ chạy hoàn chỉnh
+## 5. Complete runnable Java 17+ example
 
-Lưu mã sau vào **`SwitchResultTypes.java`**:
+Save the following code as **`SwitchResultTypes.java`**:
 
 ~~~java
 public final class SwitchResultTypes {
@@ -272,7 +272,7 @@ public final class SwitchResultTypes {
         PRIMITIVE, BOXED, ABSENT
     }
 
-    // Kiểu đích Integer: boxing int, giữ Integer và cho phép null.
+    // Target type Integer: boxes int, keeps Integer, and allows null.
     static Integer optionalCount(Mode mode) {
         Integer result = switch (mode) {
             case PRIMITIVE -> 12;
@@ -282,7 +282,7 @@ public final class SwitchResultTypes {
         return result;
     }
 
-    // Kiểu đích int: unboxing Integer.
+    // Target type int: unboxes Integer.
     static int requiredCount(int code) {
         int value = switch (code) {
             case 1 -> Integer.valueOf(7);
@@ -291,7 +291,7 @@ public final class SwitchResultTypes {
         return value;
     }
 
-    // Kiểu đích Number: mỗi nhánh trả một subtype phù hợp.
+    // Target type Number: each branch returns a compatible subtype.
     static Number magnitude(int code) {
         Number result = switch (code) {
             case 0 -> 7;
@@ -301,7 +301,7 @@ public final class SwitchResultTypes {
         return result;
     }
 
-    // Kiểu đích Object: boxing và tham chiếu cùng tồn tại.
+    // Target type Object: boxed and reference values coexist.
     static Object mixedResult(int code) {
         Object result = switch (code) {
             case 0 -> 100;
@@ -335,14 +335,14 @@ public final class SwitchResultTypes {
 
         Integer missing = null;
 
-        // Poly switch: kiểu đích Number cho phép giữ null reference.
+        // Poly switch: target type Number preserves the null reference.
         Number retained = switch (0) {
             case 0 -> missing;
             default -> 2.5d;
         };
         System.out.println("referenceNull=" + (retained == null));
 
-        // Standalone switch: Integer + double -> double, phải unbox.
+        // Standalone switch: Integer + double -> double, must unbox.
         try {
             var promoted = switch (0) {
                 case 0 -> missing;
@@ -356,14 +356,14 @@ public final class SwitchResultTypes {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac --release 17 SwitchResultTypes.java
 java SwitchResultTypes
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 nullable=true
@@ -376,36 +376,36 @@ referenceNull=true
 standaloneNull=NullPointerException
 ~~~
 
-Giải thích theo thứ tự:
+Step-by-step explanation:
 
-1. `Mode.ABSENT` chọn `null`; `optionalCount` trả `Integer` nên có thể mang `null`.
-2. `Mode.PRIMITIVE` trả `12` từ nhánh kiểu `int`, được boxing khi gán vào `Integer`.
-3. `requiredCount(1)` nhận `Integer.valueOf(7)`, unbox sang `int`.
-4. `magnitude(1)` trả `2.5d`, boxing thành `Double`; biến khai báo kiểu `Number` vẫn tham chiếu đối tượng `Double`.
-5. `mixedResult(0)` boxing `100` thành `Integer`, có thể gán cho biến `Object`.
-6. `promotedAmount(0)` suy ra `long` cho `Integer` và `long`; giá trị in ra là `5`.
-7. `retained` giữ `null` dưới kiểu đích `Number`.
-8. `promoted` trong `try` bị numeric promotion sang `double`; nhánh `Integer missing == null` phải unbox, gây `NullPointerException` và vào `catch`.
+1. `Mode.ABSENT` selects `null`; `optionalCount` returns `Integer`, so it can hold `null`.
+2. `Mode.PRIMITIVE` returns `12` from an `int` branch, which is boxed when assigned to `Integer`.
+3. `requiredCount(1)` receives `Integer.valueOf(7)`, unboxing it to `int`.
+4. `magnitude(1)` returns `2.5d`, boxed to `Double`; the variable declared as `Number` still references a `Double` object.
+5. `mixedResult(0)` boxes `100` to `Integer`, which is assignable to `Object`.
+6. `promotedAmount(0)` infers `long` for `Integer` and `long`; the printed value is `5`.
+7. `retained` preserves `null` under target type `Number`.
+8. `promoted` inside `try` undergoes numeric promotion to `double`; the `Integer missing == null` branch must unbox, throwing `NullPointerException` and entering `catch`.
 
-Chương trình không phụ thuộc vào trạng thái preview hay hành vi riêng của một JDK cũ. Các hành vi mà nó minh họa nằm trong đặc tả ngôn ngữ hiện hành.
+The program does not depend on preview flags or legacy JDK quirks. All behaviors it demonstrates are part of the current language specification.
 
-## 6. Những trường hợp dễ nhầm và cách sửa
+## 6. Common pitfalls and how to fix them
 
-### 6.1. Primitive không tự “biến thành mọi wrapper khác”
+### 6.1. Primitives do not automatically "turn into any other wrapper"
 
 ~~~java
-// HỢP LỆ: đích Number có thể nhận Integer qua boxing rồi widening reference.
+// VALID: target Number accepts Integer via boxing and reference widening.
 Number n = switch (k) {
     case 0 -> 1;        // int -> Integer -> Number
     default -> 2L;      // long -> Long -> Number
 };
 ~~~
 
-Đoạn là mã minh họa, giả định `k` có kiểu `int`.
+This snippet is illustrative, assuming `k` has type `int`.
 
-Đừng suy diễn rằng Java sẽ tự ghép bất kỳ chuỗi chuyển đổi nào. Ví dụ, **`Long boxed = 1;` không hợp lệ**: trình biên dịch không tự thực hiện “widening `int` → `long`, rồi boxing thành `Long`” trong ngữ cảnh gán này. Nếu muốn `Long`, dùng `1L` hoặc `Long.valueOf(1L)`. Khi thiết kế nhánh `switch` đích `Long`, các giá trị từng nhánh cũng phải tương thích với kiểu đích `Long`.
+Do not assume Java chains arbitrary conversions automatically. For example, **`Long boxed = 1;` is invalid**: the compiler does not perform "widening `int` → `long`, then boxing to `Long`" in this assignment context. If you want `Long`, use `1L` or `Long.valueOf(1L)`. When designing a `switch` targeting `Long`, each branch value must likewise be compatible with target `Long`.
 
-### 6.2. `var` không có nghĩa là “giữ nguyên kiểu của từng nhánh”
+### 6.2. `var` does not mean "keep each branch's own type"
 
 ~~~java
 var number = switch (k) {
@@ -414,9 +414,9 @@ var number = switch (k) {
 };
 ~~~
 
-Kiểu tĩnh của `number` là **`double`**, do numeric promotion, không phải kiểu thay đổi động theo nhánh. Khi cần giữ các wrapper khác nhau, khai báo **`Number`** hoặc một interface phù hợp làm kiểu đích.
+The static type of `number` is **`double`** due to numeric promotion, not a dynamic type changing per branch. When you need to preserve distinct wrappers, declare **`Number`** or an appropriate interface as the target type.
 
-### 6.3. Có thể trả `null` ở kết quả tham chiếu nhưng không thể coi `null` là số
+### 6.3. Reference results can return `null`, but `null` cannot be treated as a number
 
 ~~~java
 Integer a = switch (k) {
@@ -424,109 +424,109 @@ Integer a = switch (k) {
     default -> 10;
 };
 
-// Không hợp lệ nếu viết int b với case 0 -> null:
+// Invalid if writing int b with case 0 -> null:
 // int b = switch (k) { case 0 -> null; default -> 10; };
 ~~~
 
-Biến `a` có kiểu tham chiếu, được phép mang `null`. Nếu đổi thành kiểu primitive `int` mà vẫn có nhánh trả `null` trực tiếp, chương trình không biên dịch. Dùng `(Integer) null` để làm biểu thức hợp kiểu wrapper **không giải quyết lỗi logic**: khi unboxing sang `int`, nó sẽ ném `NullPointerException` ở runtime.
+Variable `a` has a reference type, which is allowed to hold `null`. Changing it to primitive `int` while keeping a branch returning `null` directly will not compile. Using `(Integer) null` to make the expression match the wrapper type **does not fix the logic bug**: unboxing to `int` will throw `NullPointerException` at runtime.
 
-### 6.4. Không nên dựa vào kiểu được suy ra quá phức tạp
+### 6.4. Avoid relying on overly complex inferred types
 
-Nếu các nhánh trả về các lớp tham chiếu khác nhau:
+If branches return different reference classes:
 
 ~~~java
-// Đoạn minh họa: k kiểu int.
+// Illustrative snippet: k has type int.
 Object result = switch (k) {
     case 0 -> "text";
-    case 1 -> 12;       // boxing thành Integer
+    case 1 -> 12;       // boxed to Integer
     default -> null;
 };
 ~~~
 
-Khai báo `Object` làm hợp đồng rõ ràng. Nếu thay bằng `var`, trình biên dịch sẽ suy kiểu theo quy tắc standalone và **least upper bound**, không nhất thiết đơn giản là `Object`. Tốt hơn nữa, nếu kết quả có một ý nghĩa nghiệp vụ thống nhất, thiết kế một kiểu/interface cụ thể thay vì dựa vào `Object` và ép kiểu ở mọi nơi sử dụng.
+Declaring `Object` makes the contract explicit. Replacing it with `var` causes the compiler to infer a type via standalone rules and **least upper bound**, which is not necessarily as simple as `Object`. Even better, if the results share a unified domain meaning, design a dedicated type or interface rather than relying on `Object` and casting at every usage site.
 
-### 6.5. Wrapper làm thay đổi hành vi khi dùng kết quả về sau
+### 6.5. Wrappers affect behavior when the result is used later
 
 ~~~java
-// Đoạn minh họa: optional có kiểu Integer.
+// Illustrative snippet: optional has type Integer.
 Integer optional = null;
 
-// Hợp lệ, so sánh tham chiếu với null.
+// Valid: reference comparison against null.
 boolean missing = (optional == null);
 
-// Có thể NPE vì phép cộng cần unbox Integer.
+// Can throw NPE because addition requires unboxing Integer.
 // int total = optional + 1;
 ~~~
 
-Khi `Integer`/`Boolean` được trả từ `switch`, không chỉ riêng dòng `switch` mới có khả năng unbox. Các phép toán số học, logic, điều kiện hoặc lời gọi cần primitive sau đó cũng có thể gây unboxing. Hãy kiểm tra `null` ở **ranh giới API**, đừng để ngoại lệ xuất hiện xa nơi tạo dữ liệu.
+When `Integer`/`Boolean` is returned from a `switch`, unboxing does not happen only on the `switch` line. Subsequent arithmetic, logical, conditional, or method-call operations requiring primitives can also trigger unboxing. Check for `null` at **API boundaries** so exceptions do not surface far from where the data originated.
 
-## 7. Cách chọn kiểu kết quả của `switch`
+## 7. How to choose the result type of `switch`
 
-| Nhu cầu nghiệp vụ | Kiểu đích đề xuất | Tác động chuyển đổi cần chú ý |
+| Business requirement | Recommended target type | Conversion effects to watch |
 |---|---|---|
-| Luôn có số nguyên hợp lệ | `int` | Wrapper ở nhánh sẽ unbox; wrapper null gây NPE. |
-| Có thể thiếu số nguyên | `Integer` | Primitive ở nhánh sẽ boxing; kiểm tra null khi dùng. |
-| Cùng một nghĩa số nhưng mỗi nhánh có kiểu wrapper khác nhau | `Number` | Primitive được boxing; giữ kiểu runtime `Integer`/`Double`/`Long` tùy nhánh. |
-| Chỉ muốn một nhãn văn bản | `String` | Mọi nhánh nên trả `String` hoặc null có chủ đích; tránh ép các kiểu không liên quan. |
-| Các nhánh trả cùng một interface/domain type | Interface hoặc kiểu domain cụ thể | Thể hiện hợp đồng nghiệp vụ rõ hơn `Object`. |
-| Kết quả không đồng nhất vì lý do kỹ thuật | `Object` (có cân nhắc) | Có thể cần kiểm tra kiểu tại nơi dùng; dễ làm API khó bảo trì. |
-| Muốn Java tự suy ra kiểu trong một khai báo cục bộ | `var` | Kiểm tra numeric/Boolean promotion, LUB và null unboxing trước khi dùng. |
+| Always has a valid integer | `int` | Branch wrappers will unbox; null wrappers throw NPE. |
+| Integer may be absent | `Integer` | Branch primitives will box; check for null on use. |
+| Same numeric meaning, different wrapper types per branch | `Number` | Primitives are boxed; preserves runtime `Integer`/`Double`/`Long` per branch. |
+| Just a text label | `String` | All branches should return `String` or intentional null; avoid forcing unrelated types. |
+| Branches return the same interface/domain type | Specific interface or domain type | Expresses the domain contract better than `Object`. |
+| Heterogeneous results for technical reasons | `Object` (with care) | May require type checks at usage sites; harder to maintain. |
+| Want Java to infer the type in a local declaration | `var` | Check numeric/Boolean promotion, LUB, and null unboxing before using. |
 
-**Nguyên tắc:** Hãy quyết định ý nghĩa và kiểu kết quả **trước** khi viết từng nhánh. Nếu nhiều nhánh trả các loại dữ liệu không liên quan, có thể phép phân loại đang cần một cấu trúc dữ liệu kết quả rõ ràng hơn (ví dụ một `record` hoặc interface chung) thay vì một `Object`.
+**Rule of thumb:** Decide the meaning and result type **before** writing individual branches. If multiple branches return unrelated kinds of data, the classification may actually need a clearer result structure (such as a `record` or shared interface) rather than `Object`.
 
-## 8. Bài tự kiểm tra
+## 8. Self-check exercises
 
-**Câu 1.** Kết quả của đoạn sau có kiểu tĩnh nào?
+**Question 1.** What static type does the result of the following snippet have?
 
 ~~~java
-// Mã minh họa: k là int.
+// Illustrative code: k is int.
 var x = switch (k) {
     case 0 -> Integer.valueOf(4);
     default -> 6L;
 };
 ~~~
 
-**Đáp án:** `long`; `Integer` được unbox rồi áp dụng numeric promotion với `long`. Nếu nhánh `Integer` thực tế là null, có nguy cơ NPE.
+**Answer:** `long`; `Integer` is unboxed and numeric promotion is applied with `long`. If the `Integer` branch is actually null, there is a risk of NPE.
 
-**Câu 2.** Đoạn sau có hợp lệ không, và `x` có thể là null không?
+**Question 2.** Is the following snippet valid, and can `x` be null?
 
 ~~~java
-// Mã minh họa: k là int.
+// Illustrative code: k is int.
 Number x = switch (k) {
     case 0 -> 3;
     default -> null;
 };
 ~~~
 
-**Đáp án:** Hợp lệ. Nhánh `3` boxing thành `Integer`, là `Number`; nhánh null có thể gán cho tham chiếu `Number`.
+**Answer:** Valid. Branch `3` boxes to `Integer`, which is a `Number`; the `null` branch is assignable to a `Number` reference.
 
-**Câu 3.** Vì sao hai phép gán dưới đây có thể khác nhau khi `maybe` là null?
+**Question 3.** Why can the two assignments below behave differently when `maybe` is null?
 
 ~~~java
-// Mã minh họa: k là int.
+// Illustrative code: k is int.
 Integer maybe = null;
 Number a = switch (k) { case 0 -> maybe; default -> 1.0d; };
 var b = switch (k) { case 0 -> maybe; default -> 1.0d; };
 ~~~
 
-**Đáp án:** `a` có kiểu đích tham chiếu `Number`, nên nhánh `maybe` có thể giữ null. `b` có kiểu `double` theo numeric promotion của standalone `switch`; khi `k == 0`, nó phải unbox `maybe` và ném NPE.
+**Answer:** `a` has reference target type `Number`, so the `maybe` branch can preserve `null`. `b` has type `double` via numeric promotion of the standalone `switch`; when `k == 0`, it must unbox `maybe` and throws NPE.
 
-**Câu 4.** Có thể dùng `Long total = switch (k) { case 0 -> 1; default -> 2L; };` không?
+**Question 4.** Can you write `Long total = switch (k) { case 0 -> 1; default -> 2L; };`?
 
-**Đáp án:** Không nên viết như vậy: `1` là literal `int`, không thể tự chuyển theo chuỗi `int → long → Long` qua assignment conversion. Hãy dùng `1L` cho nhánh đầu nếu đích yêu cầu `Long`.
+**Answer:** You cannot write it that way: `1` is an `int` literal and cannot automatically convert along `int → long → Long` via assignment conversion. Use `1L` in the first branch if the target requires `Long`.
 
-**Câu 5.** `default -> null` có bắt được selector `null` không?
+**Question 5.** Does `default -> null` catch a `null` selector?
 
-**Đáp án:** Không. `default -> null` mô tả **giá trị kết quả sau khi chọn nhánh**, còn selector null là một vấn đề khác. Với Java 17, phải xử lý selector null trước `switch`; với các dạng `switch` hỗ trợ `case null` ở Java 21+, có thể xử lý riêng theo cú pháp phù hợp.
+**Answer:** No. `default -> null` specifies the **result value after a branch is selected**, whereas a null selector is a separate concern. In Java 17, handle a null selector before the `switch`; in Java 21+ `switch` forms supporting `case null`, handle it explicitly using the appropriate syntax.
 
-## 9. Tài liệu đối chiếu
+## 9. Reference documentation
 
-- [JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): xác nhận `switch expression` trở thành tính năng chính thức ở Java 14.
-- [Java Language Specification SE 17 — `15.28: switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): phân biệt poly/standalone, thứ tự suy kiểu kết quả và quy tắc xử lý result expressions.
-- [JLS — `5.1.7 Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.1.7): primitive → wrapper.
-- [JLS — `5.1.8 Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.1.8): wrapper → primitive và trường hợp null.
-- [JLS — `5.2 Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): kiểu đích, tính tương thích và các phép chuyển đổi trong gán.
-- [JLS — `5.6 Numeric Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.6): numeric promotion.
-- [JLS — `4.10.4 Least Upper Bound](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.10.4): tính kiểu chung khi các nhánh trả kiểu tham chiếu khác nhau.
+- [JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): confirms `switch expression` became a standard feature in Java 14.
+- [Java Language Specification SE 17 — §15.28: switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): distinguishes poly/standalone, result type inference order, and result expression rules.
+- [JLS — §5.1.7 Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.1.7): primitive → wrapper.
+- [JLS — §5.1.8 Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.1.8): wrapper → primitive and null behavior.
+- [JLS — §5.2 Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): target type, compatibility, and assignment conversions.
+- [JLS — §5.6 Numeric Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.6): numeric promotion.
+- [JLS — §4.10.4 Least Upper Bound](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.10.4): computing a common type when branches return different reference types.
 
-**Ghi nhớ:** Một `switch expression` không chỉ “chọn một nhánh”; nó còn có **kiểu tĩnh**. Khi nhánh trả cả primitive, wrapper và tham chiếu, hãy quan sát **kiểu đích**, **quy tắc suy kiểu** và **đường unboxing có thể gặp null** để tránh lỗi biên dịch hoặc `NullPointerException` không mong muốn.
+**Remember:** A `switch expression` does not just "pick a branch"; it also has a **static type**. When branches return primitives, wrappers, and references together, inspect the **target type**, **inference rules**, and **unboxing paths that could encounter null** to avoid compile errors or unexpected `NullPointerException`s.

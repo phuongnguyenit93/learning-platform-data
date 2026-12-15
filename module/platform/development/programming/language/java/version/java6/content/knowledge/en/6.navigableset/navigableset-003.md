@@ -1,50 +1,50 @@
-# first, last, pollFirst và pollLast trong NavigableSet
+# first, last, pollFirst, and pollLast in NavigableSet
 
-## 1. Đọc đầu mút hay lấy ra khỏi tập hợp?
+## 1. Reading Endpoints or Removing Them from the Set?
 
-`NavigableSet<E>` là một tập hợp có thứ tự, hỗ trợ tìm kiếm theo quan hệ thứ tự và thao tác ở hai đầu. Bốn phương thức trong bài phục vụ một câu hỏi thực tế: **cần xem phần tử đầu/cuối, hay cần lấy nó ra để xử lý?**
+`NavigableSet<E>` is an ordered set that supports lookups by ordering relationship and operations at both ends. The four methods in this lesson serve a practical question: **do you need to inspect the first/last element, or retrieve and remove it for processing?**
 
-Ví dụ, một tập mã số đang có thứ tự `[10, 20, 30, 40]`:
+For example, a set of IDs currently ordered as `[10, 20, 30, 40]`:
 
-- Xem mã ở đầu mà vẫn giữ nguyên dữ liệu: dùng `first()`.
-- Xem mã ở cuối mà vẫn giữ nguyên dữ liệu: dùng `last()`.
-- Lấy mã ở đầu và đồng thời bỏ nó khỏi tập hợp: dùng `pollFirst()`.
-- Lấy mã ở cuối và đồng thời bỏ nó khỏi tập hợp: dùng `pollLast()`.
+- View the ID at the front while keeping data intact: use `first()`.
+- View the ID at the end while keeping data intact: use `last()`.
+- Retrieve the ID at the front and simultaneously remove it from the set: use `pollFirst()`.
+- Retrieve the ID at the end and simultaneously remove it from the set: use `pollLast()`.
 
-“Đầu” và “cuối” được xác định bởi **thứ tự của tập hợp hoặc khung nhìn đang dùng**, không phải thời điểm thêm phần tử.
+"First" and "last" are determined by the **ordering of the set or view in use**, not by when elements were added.
 
-`first()` và `last()` được kế thừa từ `SortedSet`; `pollFirst()` và `pollLast()` thuộc hợp đồng `NavigableSet`. Những phương thức này vẫn áp dụng trong Java hiện hành. Xem [SortedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) và [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+`first()` and `last()` are inherited from `SortedSet`; `pollFirst()` and `pollLast()` belong to the `NavigableSet` contract. These methods still apply in current Java. See [SortedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) and [NavigableSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-## 2. Bảng phân biệt cần nhớ
+## 2. Distinction Table to Remember
 
-| Phương thức | Có phần tử | Có xóa phần tử? | Khi rỗng |
+| Method | When elements exist | Removes element? | When empty |
 | --- | --- | --- | --- |
-| `first()` | Trả phần tử đầu theo thứ tự hiện tại | Không | Ném `NoSuchElementException` |
-| `last()` | Trả phần tử cuối theo thứ tự hiện tại | Không | Ném `NoSuchElementException` |
-| `pollFirst()` | Trả phần tử đầu theo thứ tự hiện tại | Có | Trả `null` |
-| `pollLast()` | Trả phần tử cuối theo thứ tự hiện tại | Có | Trả `null` |
+| `first()` | Returns first element in current order | No | Throws `NoSuchElementException` |
+| `last()` | Returns last element in current order | No | Throws `NoSuchElementException` |
+| `pollFirst()` | Returns first element in current order | Yes | Returns `null` |
+| `pollLast()` | Returns last element in current order | Yes | Returns `null` |
 
-Tất cả đều trả về kiểu `E`; khác biệt cốt lõi nằm ở tác động lên tập hợp và cách biểu diễn trạng thái rỗng. Bảng tuân theo hợp đồng tại [SortedSet.first/last](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) và [NavigableSet.pollFirst/pollLast](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+All return type `E`; the core differences lie in the side effect on the set and how the empty state is represented. The table follows the contracts at [SortedSet.first/last](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) and [NavigableSet.pollFirst/pollLast](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-Một cách chọn theo ý định:
+A way to choose by intent:
 
-- “Tập hợp phải có dữ liệu ở đây; tôi chỉ cần xem đầu mút”: `first` hoặc `last`.
-- “Có dữ liệu thì lấy ra; hết dữ liệu là tình huống bình thường”: `pollFirst` hoặc `pollLast`.
-- “Có thể rỗng nhưng chỉ muốn xem, không muốn xóa”: kiểm tra rỗng rồi đọc trong một ngữ cảnh truy cập được kiểm soát; không thay bằng `poll` vì sẽ làm thay đổi dữ liệu.
+- "The set must have data here; I only need to peek at an endpoint": `first` or `last`.
+- "If data exists, take it out; running out of data is normal": `pollFirst` or `pollLast`.
+- "It might be empty, but I only want to inspect without removing": check emptiness then read under controlled access; do not substitute `poll` because it mutates data.
 
-## 3. Thứ tự sắp xếp quyết định đầu và cuối
+## 3. Sort Order Determines First and Last
 
-Với `TreeSet<Integer>` dùng thứ tự tự nhiên, số nhỏ đứng trước số lớn. Nếu thêm `40, 10, 30, 20`, `first()` trả 10 và `last()` trả 40.
+With `TreeSet<Integer>` using natural order, smaller numbers precede larger ones. If you add `40, 10, 30, 20`, `first()` returns 10 and `last()` returns 40.
 
-Với `Comparator.reverseOrder()`, 40 đứng trước 30, rồi 20, 10. Lúc đó `first()` trả 40 và `last()` trả 10. Vì vậy không nên ghi nhớ “first luôn là số nhỏ nhất” mà thiếu điều kiện **theo thứ tự nào**.
+With `Comparator.reverseOrder()`, 40 comes before 30, then 20, 10. Then `first()` returns 40 and `last()` returns 10. Therefore, do not memorize "first is always the smallest number" without specifying **according to which order**.
 
-Với đối tượng nghiệp vụ, comparator có thể sắp theo ngày hạn, mức ưu tiên hoặc khóa khác. “Đầu” khi đó là đối tượng đứng đầu theo quy tắc ấy. Cần thiết kế quy tắc so sánh trước khi dùng các phương thức đầu mút để quyết định công việc nào được xử lý tiếp. Xem [vai trò của Comparator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html).
+For business objects, a comparator can sort by due date, priority level, or another key. "First" is then the object standing first under that rule. Design the comparison rule before using endpoint methods to decide which task is processed next. See [the role of Comparator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html).
 
-Đây cũng là một `Set`: không phải danh sách giữ tất cả bản sao hay hàng đợi theo thời gian đến. Khi hai giá trị được comparator xem là bằng nhau, `TreeSet` chỉ giữ một đại diện. Nếu các công việc khác nhau cùng mức ưu tiên đều phải được giữ, quy tắc so sánh cần phân biệt chúng thích hợp, đồng thời bảo đảm sự nhất quán với `equals`. Xem [quy tắc thứ tự và tính duy nhất của TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+This is also a `Set`: not a list keeping all duplicates or a queue ordered by arrival time. When two values are considered equal by the comparator, `TreeSet` keeps only one representative. If different tasks with the same priority must all be retained, the comparison rule needs to distinguish them appropriately while ensuring consistency with `equals`. See [TreeSet ordering and uniqueness rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-## 4. Ví dụ đầy đủ chạy trên Java 17+
+## 4. Complete Example Running on Java 17+
 
-Lưu tệp `NavigableSetEndsDemo.java`:
+Save file `NavigableSetEndsDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -113,14 +113,14 @@ public class NavigableSetEndsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 NavigableSetEndsDemo.java
 java NavigableSetEndsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 initial=[10, 20, 30, 40]
@@ -151,29 +151,29 @@ reverse comparator=[30, 20, 10]
 reverse first/last=30/10
 ```
 
-## 5. Đọc kết quả theo từng thay đổi trạng thái
+## 5. Reading the Output Across State Changes
 
-### first và last chỉ quan sát
+### first and last only observe
 
-Sau hai lần đọc `first()`, `last()`, tập hợp vẫn là `[10, 20, 30, 40]`. Không có phần tử nào bị tiêu thụ.
+After calling `first()` and `last()`, the set remains `[10, 20, 30, 40]`. No element is consumed.
 
-Điều này hữu ích khi cần hiển thị hai đầu khoảng dữ liệu hoặc kiểm tra giới hạn hiện có. Gọi nhiều lần trong một chương trình đơn luồng không sửa tập hợp sẽ trả lại cùng đầu mút.
+This is useful when displaying both ends of a data range or checking existing bounds. Calling them repeatedly in a single-threaded program that does not modify the set returns the same endpoints.
 
-### pollFirst và pollLast có tác động
+### pollFirst and pollLast mutate
 
-Sau `pollFirst()`, 10 được trả về và dữ liệu trở thành `[20, 30, 40]`. Tiếp tục `pollLast()` trả 40, dữ liệu còn `[20, 30]`.
+After `pollFirst()`, 10 is returned and the data becomes `[20, 30, 40]`. A subsequent `pollLast()` returns 40, leaving `[20, 30]`.
 
-Đừng gọi `pollFirst()` chỉ để in thử một giá trị nếu vẫn muốn giữ nguyên dữ liệu. Việc bỏ qua giá trị trả về không hủy tác động xóa.
+Do not call `pollFirst()` just to print a value for testing if you still want to preserve the data. Ignoring the return value does not cancel the removal effect.
 
-### Khi chỉ có một phần tử
+### When there is only one element
 
-Với `[7]`, cả `first()` lẫn `last()` đều trả 7; kích thước vẫn bằng 1. Đây là **cùng một phần tử**, không phải hai vị trí chứa hai bản sao.
+With `[7]`, both `first()` and `last()` return 7; size stays 1. This is the **same single element**, not two positions holding two copies.
 
-Sau `pollFirst()`, tập hợp rỗng; `pollLast()` tiếp theo trả `null`. Nếu đảo hai thao tác thì lần lấy cuối đầu tiên sẽ nhận 7, lần lấy đầu tiếp theo nhận `null`.
+After `pollFirst()`, the set is empty; the next `pollLast()` returns `null`. Reversing the two operations causes the first poll-last to receive 7 and the next poll-first to receive `null`.
 
-### Vòng lặp lấy đến khi rỗng
+### Draining loop until empty
 
-Chương trình dùng:
+The program uses:
 
 ```java
 Integer value;
@@ -182,93 +182,93 @@ while ((value = numbers.pollFirst()) != null) {
 }
 ```
 
-Mỗi lượt lấy một phần tử rồi xử lý chính phần tử nhận được. Với tập số không chứa `null`, vòng lặp dừng sau khi đã lấy hết; khi kết thúc, dữ liệu ban đầu đã bị tiêu thụ.
+Each iteration removes one element and processes the element just received. For a set of numbers containing no `null`, the loop stops once drained; when finished, the original data has been consumed.
 
-Nếu muốn chỉ duyệt mà giữ nguyên dữ liệu, dùng vòng lặp duyệt thông thường. Không dùng vòng lặp trên như một cách “đọc danh sách”.
+If you only want to iterate while preserving data, use a regular traversal loop. Do not use the loop above as a way to "read a list".
 
-## 6. descendingSet làm đảo nghĩa đầu/cuối và chia sẻ dữ liệu
+## 6. descendingSet Reverses First/Last Meaning and Shares Data
 
-`base.descendingSet()` tạo một khung nhìn thứ tự ngược, không tạo bản sao độc lập. Trong ví dụ, `base` nhìn thấy `[10, 20, 30]`, còn `descending` nhìn thấy `[30, 20, 10]`.
+`base.descendingSet()` creates a reverse-order view, not an independent copy. In the example, `base` sees `[10, 20, 30]`, while `descending` sees `[30, 20, 10]`.
 
-Bởi vậy:
+Therefore:
 
-- `descending.first()` là 30.
-- `descending.last()` là 10.
-- `descending.pollFirst()` lấy 30 ra; `base` cũng mất 30.
-- `descending.pollLast()` tiếp theo lấy 10 ra; `base` chỉ còn 20.
+- `descending.first()` is 30.
+- `descending.last()` is 10.
+- `descending.pollFirst()` removes 30; `base` also loses 30.
+- The next `descending.pollLast()` removes 10; `base` has only 20 left.
 
-Khung nhìn này là nơi thao tác thực sự được gọi; phải xét thứ tự của nó khi đọc “first” và “last”. Hợp đồng khung nhìn ngược được mô tả tại [NavigableSet.descendingSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+This view is where the operation is actually invoked; you must consider its order when reading "first" and "last". The reverse-view contract is described at [NavigableSet.descendingSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-Nếu cần thử lấy các đầu mút mà giữ nguyên tập gốc, hãy tạo bản sao có cùng thứ tự trước. Ví dụ minh họa, giả sử `source` là `NavigableSet<Integer>`:
+If you need to test polling endpoints while keeping the original set intact, create a copy with the same order first. Illustrative example, assuming `source` is `NavigableSet<Integer>`:
 
 ```java
 NavigableSet<Integer> copy = new TreeSet<>(source);
 Integer removedFromCopy = copy.pollFirst();
-// source khong bi thay doi boi thao tac tren copy.
+// source is not modified by operations on copy.
 ```
 
-Constructor nhận `SortedSet` của `TreeSet` giữ cùng thứ tự với nguồn. Đây là bản sao cấu trúc; các đối tượng phần tử có thể vẫn được dùng chung. Xem [các constructor TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+The `TreeSet` constructor accepting `SortedSet` preserves the same order as the source. This is a structural copy; element objects themselves may still be shared. See [TreeSet constructors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-## 7. Xử lý rỗng và null cho đúng
+## 7. Handling Empty Sets and null Correctly
 
-### Tránh tự động mở hộp trước khi kiểm tra
+### Avoid auto-unboxing before checking
 
-Đoạn sau có thể ném `NullPointerException` khi tập hợp rỗng:
+The following snippet can throw `NullPointerException` when the set is empty:
 
 ```java
-// numbers la NavigableSet<Integer>.
+// numbers is NavigableSet<Integer>.
 int value = numbers.pollFirst();
 ```
 
-Nguyên nhân là `pollFirst()` trả về `Integer` có giá trị `null`, sau đó Java cố tự động mở hộp thành `int`. Hãy giữ kiểu tham chiếu để kiểm tra:
+The cause is that `pollFirst()` returns an `Integer` whose value is `null`, and Java then attempts to auto-unbox it to `int`. Keep the reference type to check:
 
 ```java
 Integer value = numbers.pollFirst();
 if (value != null) {
     int actualNumber = value;
-    // Xu ly actualNumber.
+    // Process actualNumber.
 }
 ```
 
-Không gán một số giả như `-1` để biểu diễn rỗng nếu `-1` cũng có thể là dữ liệu hợp lệ.
+Do not assign a fake number like `-1` to represent empty if `-1` can also be valid data.
 
-### Không mặc định mọi NavigableSet đều cấm null
+### Do not assume every NavigableSet forbids null
 
-Ví dụ trong bài dùng `TreeSet<Integer>` theo thứ tự tự nhiên và dữ liệu không có `null`. Một `TreeSet` được cấu hình bằng comparator chấp nhận `null` có thể có hành vi khác. API `NavigableSet` lưu ý sự nhập nhằng của giá trị trả về khi triển khai cho phép phần tử `null`. Xem [lưu ý về null](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
+The example in this lesson uses `TreeSet<Integer>` in natural order with non-null data. A `TreeSet` configured with a comparator that accepts `null` can behave differently. The `NavigableSet` API notes the ambiguity of return values when an implementation permits `null` elements. See [notes on null](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableSet.html).
 
-Nếu tập hợp cho phép `null`, vòng lặp “poll đến khi trả null” có thể dừng sau khi vừa lấy chính phần tử null, trong khi vẫn còn phần tử khác. Với thiết kế dùng `null` làm tín hiệu rỗng, hãy đặt rõ quy tắc dữ liệu không chứa null.
+If a set permits `null`, a "poll until null is returned" loop can stop right after retrieving the `null` element itself, while other elements remain. In a design using `null` as the empty signal, enforce a clear rule that the data contains no nulls.
 
-## 8. Những lỗi thường gặp khi áp dụng
+## 8. Common Mistakes When Applying
 
-### Coi first là phần tử thêm đầu tiên
+### Treating first as the first element added
 
-`NavigableSet` dùng quy tắc sắp xếp. Muốn giữ thứ tự đến và phần tử trùng, cần cấu trúc phù hợp với yêu cầu ấy; đổi từ `first` sang `pollFirst` không thay đổi bản chất tập hợp.
+`NavigableSet` uses a sorting rule. To preserve arrival order and duplicate elements, use a structure suited to that requirement; switching from `first` to `pollFirst` does not change the nature of the set.
 
-### Tách “đọc rồi xóa” khi thực chất muốn lấy ra
+### Splitting "read then remove" when you actually want to poll
 
-Mã minh họa:
+Illustrative code:
 
 ```java
 Integer next = numbers.first();
 numbers.remove(next);
 ```
 
-Trong tình huống đơn luồng, dữ liệu không rỗng và không bị thay đổi xen giữa, đoạn này có thể đạt mục tiêu lấy đầu. Tuy nhiên nó diễn đạt ý định qua hai thao tác và phải xử lý rỗng riêng. Khi muốn lấy và xóa đầu mút với cách báo rỗng bằng null, `pollFirst()` trực tiếp hơn.
+In a single-threaded situation where data is non-empty and not modified in between, this achieves the goal of taking the first element. However, it expresses the intent across two operations and requires separate empty-handling. When you want to retrieve and remove an endpoint with `null` indicating empty, `pollFirst()` is more direct.
 
-Không suy ra từ tên `poll` rằng mọi triển khai đều an toàn đa luồng. `TreeSet` không tự đồng bộ; nếu các luồng dùng chung và có luồng sửa dữ liệu, cần cơ chế phối hợp phù hợp. Kiểm tra `isEmpty()` rồi gọi `first()` cũng không biến hai lời gọi thành một thao tác nguyên tử. Xem [quy tắc đồng bộ TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+Do not infer from the name `poll` that every implementation is thread-safe. `TreeSet` is not self-synchronized; if threads share it and any thread modifies data, an appropriate coordination mechanism is required. Checking `isEmpty()` then calling `first()` also does not turn two calls into an atomic operation. See [TreeSet synchronization rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
 
-### Lấy và xóa trong lúc vòng for-each đang duyệt
+### Polling and removing during a for-each loop
 
-Không gọi `pollFirst()` hoặc `pollLast()` để sửa chính `TreeSet` ngay trong vòng for-each trên nó rồi mong iterator vẫn hợp lệ. Nếu mục tiêu là lấy lần lượt đến hết, dùng vòng lặp lấy phần tử như ví dụ; nếu xóa theo điều kiện trong quá trình duyệt, cần cơ chế phù hợp với iterator hoặc API xóa theo điều kiện.
+Do not call `pollFirst()` or `pollLast()` to mutate the same `TreeSet` directly inside a for-each loop over it and expect the iterator to remain valid. If the goal is to consume elements one by one until empty, use a draining loop as in the example; if removing conditionally during traversal, use an approach compatible with the iterator or a conditional-removal API.
 
-### Quên quyền sửa dữ liệu
+### Forgetting mutation permissions
 
-`first` và `last` là thao tác đọc. `pollFirst` và `pollLast` là thao tác sửa; không mặc định một tập hợp hay khung nhìn chỉ đọc sẽ hỗ trợ chúng. Cần kiểm tra hợp đồng của đối tượng cụ thể trước khi dùng thao tác xóa.
+`first` and `last` are read operations. `pollFirst` and `pollLast` are mutating operations; do not assume a read-only set or view supports them. Check the contract of the concrete object before calling removal operations.
 
-## 9. Tự kiểm tra và thực hành
+## 9. Self-Check and Practice
 
-1. Với tập thứ tự tự nhiên `[2, 5, 9]`, gọi `first()`, `pollLast()`, `last()` theo thứ tự. Giá trị trả về lần lượt là 2, 9, 5; tập cuối cùng là `[2, 5]`.
-2. Với cùng dữ liệu nhưng dùng comparator đảo, tự dự đoán kết quả trước khi chạy. Hãy giải thích dựa trên vị trí trong thứ tự comparator, không chỉ dựa trên độ lớn của số.
-3. Tạo một `descendingSet`, lấy hết bằng `pollFirst()`, rồi kiểm tra tập gốc. Giải thích vì sao tập gốc cũng rỗng.
-4. Viết kiểm thử cho ba trường hợp: tập rỗng, tập một phần tử và tập nhiều phần tử. Với `first/last`, xác nhận dữ liệu không đổi; với `pollFirst/pollLast`, kiểm tra cả giá trị trả về lẫn nội dung còn lại.
-5. Sửa chương trình để chỉ in các phần tử theo thứ tự mà không xóa chúng. Xác nhận kích thước trước và sau không đổi.
+1. For the natural-order set `[2, 5, 9]`, call `first()`, `pollLast()`, and `last()` in sequence. The returned values are 2, 9, and 5 respectively; the final set is `[2, 5]`.
+2. With the same data but using a reverse comparator, predict the results before running. Explain based on position in the comparator order, not merely numeric magnitude.
+3. Create a `descendingSet`, drain all elements using `pollFirst()`, then inspect the backing set. Explain why the backing set is also empty.
+4. Write tests for three cases: empty set, single-element set, and multi-element set. For `first/last`, verify data stays unchanged; for `pollFirst/pollLast`, check both the return value and the remaining contents.
+5. Modify the program to print elements in order without removing them. Verify that size before and after does not change.

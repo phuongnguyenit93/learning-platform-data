@@ -1,68 +1,68 @@
-# Thông tin thay thế trong tài liệu @deprecated: hướng dẫn chuyển đổi API (Java 9+)
+# Replacement Information in `@deprecated` Documentation: API Migration Guidance (Java 9+)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi một API Java không còn là lựa chọn được khuyến nghị, tác giả thư viện cần giúp người dùng **biết chính xác nên dùng API nào thay thế, từ phiên bản nào, khác biệt hành vi là gì và khi nào cần chuyển đổi**. Java cung cấp hai cơ chế bổ trợ:
+When a Java API is no longer the recommended choice, library authors need to help users **know exactly which API to use instead, since which version, what behavioral differences exist, and when to migrate**. Java provides two complementary mechanisms:
 
-- Annotation `@Deprecated` để đánh dấu phần tử API cho công cụ biên dịch, IDE và công cụ phân tích.
-- **Javadoc block tag** `@deprecated` (chữ **d** thường) để đưa **lý do và hướng dẫn thay thế** vào tài liệu HTML sinh từ mã nguồn.
+- The `@Deprecated` annotation to mark the API element for compilers, IDEs, and analysis tools.
+- The **`@deprecated` Javadoc block tag** (lowercase **d**) to place **the reason and replacement instructions** into the HTML documentation generated from source code.
 
-Từ Java 9, annotation có hai thuộc tính `since` và `forRemoval`. Chúng vẫn là cách biểu đạt trạng thái deprecation trong Java hiện đại. Bài này sử dụng JDK 17+ để minh họa; các ví dụ đã được kiểm tra bằng JDK 24. Trọng tâm là **cách viết tài liệu chuyển đổi cho code hiện đang được bảo trì**, không đi sâu vào các kỹ thuật hoặc API lỗi thời.
+Since Java 9, the annotation has had two attributes, `since` and `forRemoval`. They remain the standard way to express deprecation status in modern Java. This lesson uses JDK 17+ for illustration; the examples have been verified with JDK 24. The focus is on **how to write migration documentation for actively maintained code**, rather than covering obsolete techniques or APIs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt annotation `@Deprecated`, Javadoc `@deprecated`, `@since` và liên kết `{@link}`.
-2. Viết một thông báo deprecation có **phiên bản, API thay thế và hành động cụ thể**.
-3. Dùng `@Deprecated(since = "…", forRemoval = …)` phù hợp với kế hoạch thư viện.
-4. Tạo liên kết trực tiếp từ phương thức cũ đến phương thức mới trong trang Javadoc.
-5. Kiểm tra cảnh báo của `javac` và trang `deprecated-list.html` của Standard Doclet.
-6. Hướng dẫn di chuyển khi API mới không tương đương hoàn toàn về tham số, kết quả hoặc hành vi.
-7. Đặt ra quy trình deprecation nhất quán mà không vô tình phá vỡ người dùng hiện tại.
+1. Distinguish the `@Deprecated` annotation, the Javadoc `@deprecated` tag, `@since`, and `{@link}` links.
+2. Write a deprecation notice containing **version, replacement API, and concrete action**.
+3. Use `@Deprecated(since = "…", forRemoval = …)` in alignment with the library's plan.
+4. Create direct links from an old method to a new method in Javadoc pages.
+5. Inspect `javac` warnings and the Standard Doclet's `deprecated-list.html` page.
+6. Guide migration when the new API is not fully equivalent in parameters, results, or behavior.
+7. Establish a consistent deprecation process without inadvertently breaking existing users.
 
-## 2. Khái niệm: deprecation không đồng nghĩa với xóa API
+## 2. Concept: Deprecation Is Not API Removal
 
-**Deprecated** có nghĩa phần tử API vẫn có thể tồn tại và hoạt động, nhưng **không còn được khuyến nghị cho mã mới**. Có thể vì một tên khó hiểu, một thiết kế được cải thiện, lỗi API không thể sửa mà vẫn giữ tương thích, hoặc yêu cầu thay đổi hành vi/bảo mật.
+**Deprecated** means an API element may still exist and function, yet is **no longer recommended for new code**. Reasons may include a confusing name, an improved design, an API flaw that cannot be fixed while preserving compatibility, or required behavioral/security changes.
 
-Một vòng đời thường gặp:
+A typical lifecycle:
 
 ```text
-API hiện hành
+Current API
     |
-    | xuất hiện API thay thế phù hợp
+    | a suitable replacement API appears
     v
-API cũ được đánh dấu @Deprecated + có hướng dẫn trong @deprecated
+Old API marked @Deprecated + guidance in @deprecated
     |
-    | người dùng sửa code, test và triển khai lại
+    | consumers update code, test, and redeploy
     v
-Người dùng chuyển sang API mới
+Consumers move to new API
     |
-    | nếu thư viện đã công bố kế hoạch loại bỏ
+    | if the library announced a removal plan
     v
-API cũ có thể bị xóa ở một phiên bản tương lai
+Old API may be removed in a future release
 ```
 
-Không phải API deprecated nào cũng được lên lịch xóa. Annotation `forRemoval=false` (mặc định) biểu đạt **không có ý định loại bỏ hiện tại**, còn `forRemoval=true` biểu đạt **API được dự kiến/đang xem xét loại bỏ ở phiên bản tương lai**. Cả hai vẫn cần hướng dẫn thay thế đầy đủ.
+Not every deprecated API is scheduled for removal. The annotation attribute `forRemoval=false` (default) expresses **no current intent to remove**, whereas `forRemoval=true` expresses that **the API is expected/considered for removal in a future release**. Both still require complete replacement guidance.
 
-**Đánh dấu deprecated không tự làm phương thức ngừng chạy**. Nếu source hoặc binary vẫn còn phương thức, lời gọi có thể tiếp tục chạy; công cụ phát cảnh báo và tài liệu thông báo nguy cơ. Không được tự suy ra “ngày xóa” chỉ từ `since`.
+**Marking an API deprecated does not make the method stop running.** As long as the source or binary still contains the method, calls can continue to execute; tools emit warnings and documentation communicates the risk. Do not infer a "removal date" from `since` alone.
 
-## 3. Annotation và Javadoc tag: hai nhiệm vụ khác nhau
+## 3. Annotation and Javadoc Tag: Two Distinct Responsibilities
 
-| Cú pháp | Đặt ở đâu? | Ý nghĩa |
+| Syntax | Where Placed? | Meaning |
 | --- | --- | --- |
-| `@Deprecated` | Trực tiếp trước khai báo Java | Metadata cho compiler/IDE/tooling biết không nên dùng phần tử |
-| `@Deprecated(since = "2.1", forRemoval = false)` | Trước khai báo | Biết phiên bản thư viện bắt đầu deprecate và trạng thái có kế hoạch loại bỏ |
-| `@deprecated Kể từ 2.1, dùng {@link #findByCode(String)}.` | Trong comment `/** ... */` ngay trước khai báo | Giải thích cho con người cách thay thế, có liên kết nhảy tới API mới |
-| `@since 1.0` | Trong comment Javadoc | Phiên bản API **được giới thiệu**, không phải thời điểm bị deprecated |
-| `{@link #findByCode(String)}` | Inline trong Javadoc | Liên kết đến phương thức thay thế cùng class |
-| `@see #findByCode(String)` | Trong comment Javadoc | Thêm tham chiếu liên quan ở mục See Also; có thể dùng bổ trợ |
+| `@Deprecated` | Directly before the Java declaration | Metadata telling compiler/IDE/tooling not to use the element |
+| `@Deprecated(since = "2.1", forRemoval = false)` | Before the declaration | Indicates the library version when deprecation started and whether removal is planned |
+| `@deprecated Since 2.1, use {@link #findByCode(String)}.` | Inside the `/** ... */` comment immediately before the declaration | Explains to humans how to migrate, with a clickable link to the new API |
+| `@since 1.0` | Inside the Javadoc comment | Version in which the API **was introduced**, not when it was deprecated |
+| `{@link #findByCode(String)}` | Inline in Javadoc | Link to the replacement method in the same class |
+| `@see #findByCode(String)` | Inside the Javadoc comment | Adds a related reference under See Also; can be used as a supplement |
 
-Trong Java hiện đại, **nên cung cấp cả annotation và Javadoc tag**: annotation đánh dấu trạng thái cho compiler, còn tag cung cấp giải pháp thực tế cho người dùng. Không chỉ đưa chữ “Deprecated” vào phần mô tả thông thường rồi mong IDE hiểu đây là API bị deprecated.
+In modern Java, **you should provide both the annotation and the Javadoc tag**: the annotation marks the status for the compiler, while the tag gives users a practical solution. Do not merely write the word "Deprecated" in ordinary prose and expect IDEs to recognize it as a deprecated API.
 
-Đừng nhầm **chữ hoa/chữ thường**:
+Do not confuse **uppercase vs. lowercase**:
 
 ```java
 /**
- * @deprecated Kể từ 2.1, dùng {@link #findByCode(String)}.
+ * @deprecated Since 2.1, use {@link #findByCode(String)}.
  */
 @Deprecated(since = "2.1", forRemoval = false)
 public static String lookup(String code) {
@@ -70,44 +70,44 @@ public static String lookup(String code) {
 }
 ```
 
-Đây là **đoạn minh họa**, giả định class đã có phương thức `findByCode(String)`. Mã hoàn chỉnh và có thể biên dịch nằm ở mục 6.
+This is an **illustrative snippet** assuming the class already has a `findByCode(String)` method. Complete, compilable code is in section 6.
 
-- `@deprecated`: block tag viết trong comment Javadoc, không phải annotation.
-- `@Deprecated`: annotation của Java, không phải tag trong comment.
-- `{@link #findByCode(String)}`: inline tag giải quyết liên kết đến phương thức thay thế thực sự.
+- `@deprecated`: a block tag written inside a Javadoc comment, not an annotation.
+- `@Deprecated`: a Java annotation, not a comment tag.
+- `{@link #findByCode(String)}`: an inline tag that resolves to a link to the actual replacement method.
 
-Một số trường hợp Javadoc comment theo cú pháp truyền thống từng được nhận diện deprecated khi chỉ có `@deprecated`, nhưng **không dùng cách đó làm quy tắc cho mã mới**. Cú pháp Markdown Javadoc hiện đại cũng yêu cầu annotation để đánh dấu phần tử bị deprecated. Vì vậy hãy luôn thống nhất cả hai nguồn thông tin.
+Some legacy traditional Javadoc comments were once recognized as deprecated with `@deprecated` alone, but **do not rely on that as a rule for new code**. Modern Markdown Javadoc syntax also requires the annotation to mark an element as deprecated. Always keep both sources of information aligned.
 
-## 4. Hiểu đúng `since`, `forRemoval` và `@since`
+## 4. Understanding `since`, `forRemoval`, and `@since` Properly
 
-### 4.1. `@Deprecated.since` — bắt đầu bị deprecated
+### 4.1. `@Deprecated.since` — When Deprecation Started
 
 ```java
 @Deprecated(since = "2.1", forRemoval = false)
 ```
 
-`since = "2.1"` là **chuỗi phiên bản mà thư viện công bố trạng thái deprecated**. Với thư viện tự phát triển, đó thường là version của **thư viện**, không mặc nhiên là phiên bản Java runtime. Nếu bạn bảo trì chính một API JDK, số này thường là version của JDK.
+`since = "2.1"` is **the version string in which the library announced the deprecated status**. For self-developed libraries, that is usually the **library's** version, not automatically the Java runtime version. If you maintain a JDK API itself, this number is typically the JDK version.
 
-Giá trị `since` chỉ mang tính **thông tin**: compiler không tự so sánh nó với dependency version để quyết định xóa hoặc chặn lời gọi. Có thể đặt chuỗi phiên bản theo chính sách phát hành, ví dụ `"2.1"`, `"3.0"`; nên dùng một quy ước thống nhất.
+The `since` value is purely **informational**: the compiler does not compare it against dependency versions to decide whether to delete or block calls. You can set version strings according to your release policy, such as `"2.1"` or `"3.0"`; follow a consistent convention.
 
-### 4.2. `@Deprecated.forRemoval` — có kế hoạch loại bỏ hay không
+### 4.2. `@Deprecated.forRemoval` — Whether Removal Is Planned
 
-| Giá trị | Diễn giải phù hợp | Hệ quả cần nghĩ tới |
+| Value | Appropriate Interpretation | Consequences to Consider |
 | --- | --- | --- |
-| `forRemoval = false` | Không nên sử dụng trong mã mới; hiện chưa có chủ trương loại bỏ | Người dùng nên chuyển đổi theo hướng dẫn; API cũ có thể được giữ để tương thích |
-| `forRemoval = true` | Phần tử được xác định là đối tượng **có thể bị xóa** ở phiên bản tương lai | Người dùng cần ưu tiên di chuyển hơn; build có thể xuất cảnh báo riêng về removal |
+| `forRemoval = false` | Should not be used in new code; currently no plan to remove | Users should migrate per instructions; the old API may remain for compatibility |
+| `forRemoval = true` | Element is identified as a candidate **likely to be removed** in a future release | Users need to prioritize migration; builds may emit separate removal warnings |
 
-**Không đặt `forRemoval = true` chỉ để tạo cảnh báo “mạnh” hơn** nếu thư viện không có kế hoạch loại bỏ tương ứng. Ngược lại, `false` không phải hợp đồng đảm bảo API được duy trì mãi mãi.
+**Do not set `forRemoval = true` just to emit a "stronger" warning** if the library has no corresponding removal plan. Conversely, `false` is not a contract guaranteeing the API will be maintained forever.
 
-Compiler cung cấp cảnh báo cho deprecation và deprecation-for-removal; `-Xlint:deprecation` và `-Xlint:removal` giúp kiểm tra hai nhóm cảnh báo khi biên dịch. Nếu dự án dùng `-Werror`, cần có quy trình di chuyển trước khi cảnh báo làm build thất bại.
+The compiler provides warnings for deprecation and deprecation-for-removal; `-Xlint:deprecation` and `-Xlint:removal` help inspect both warning categories during compilation. If the project uses `-Werror`, establish a migration process before warnings break the build.
 
-### 4.3. `@since` — thời điểm xuất hiện API
+### 4.3. `@since` — When the API Appeared
 
-`@since` trong Javadoc có ý nghĩa khác `@Deprecated.since`:
+`@since` in Javadoc has a different meaning from `@Deprecated.since`:
 
 ```java
 /**
- * Tra cứu theo mã sản phẩm.
+ * Looks up an item by product code.
  * @since 2.1
  */
 public static String findByCode(String code) {
@@ -115,33 +115,33 @@ public static String findByCode(String code) {
 }
 ```
 
-Đây là đoạn minh họa cần bổ sung `@param`/`@return` khi sinh tài liệu với quy tắc doclint cho method. `@since 2.1` ở đây nghĩa là **phương thức mới có từ version 2.1**; không phải nó bị deprecated. Ngược lại `@Deprecated(since="2.1")` ở phương thức cũ nghĩa là **phương thức cũ bị đánh dấu từ 2.1**.
+This illustrative snippet would need `@param`/`@return` added when generating docs with doclint rules enabled for methods. Here `@since 2.1` means **the new method has been available since version 2.1**; it does not mean it is deprecated. Conversely, `@Deprecated(since="2.1")` on the old method means **the old method has been marked deprecated since 2.1**.
 
-Khi viết hướng dẫn migration, cần cho người dùng biết **phiên bản thư viện tối thiểu cung cấp API thay thế**, đặc biệt nếu họ chưa nâng dependency.
+When writing a migration guide, tell users **the minimum library version that provides the replacement API**, especially if they have not upgraded the dependency yet.
 
-## 5. Viết nội dung `@deprecated` sao cho có thể hành động
+## 5. Writing Actionable `@deprecated` Content
 
-Theo hướng dẫn của Standard Doclet, **câu đầu tiên của đoạn `@deprecated` nên nêu từ khi bị deprecated và dùng gì thay thế**. Câu đầu thường được đưa vào phần tóm tắt và danh sách deprecated API. Các câu sau có thể nêu lý do và khác biệt hành vi.
+According to Standard Doclet guidelines, **the first sentence of a `@deprecated` section should state since when the element has been deprecated and what to use instead**. That first sentence is typically extracted into summaries and deprecated API lists. Subsequent sentences can state the reason and behavioral differences.
 
-Một thông báo có ích trả lời được các câu hỏi:
+A helpful notice answers these questions:
 
-- **Khi nào?** Ví dụ “Kể từ 2.1”.
-- **Thay bằng gì?** Nêu chính xác class/method/signature, ưu tiên `{@link}` để bấm được.
-- **Làm thế nào?** Nếu API cũ và mới khác tham số hoặc return type, kèm quy tắc chuyển đổi.
-- **Vì sao?** Giải thích ngắn gọn nếu giúp người dùng tránh lặp lại lỗi thiết kế.
-- **Có rủi ro gì?** Nếu semantics, exception, timezone, null handling, thread safety hay hợp đồng bảo mật thay đổi, phải nói rõ.
-- **Mốc loại bỏ?** Chỉ nêu khi có cam kết/kế hoạch phiên bản chính thức; không tự suy diễn từ `forRemoval`.
+- **When?** For example, "Since 2.1."
+- **With what?** Specify the exact class/method/signature, preferring a clickable `{@link}`.
+- **How?** If the old and new APIs differ in parameters or return types, include conversion rules.
+- **Why?** Briefly explain if it helps users avoid repeating design mistakes.
+- **What risks?** If semantics, exceptions, timezone, null handling, thread safety, or security contracts change, state them explicitly.
+- **Removal milestone?** Mention only when there is an official version commitment/plan; do not infer it from `forRemoval`.
 
-Ví dụ một thông báo hữu ích:
+Example of a helpful notice:
 
 ```java
 /**
- * Tra cứu bằng tên phương thức trước đây.
+ * Looks up using the previous method name.
  *
- * @param code mã mặt hàng
- * @return chuỗi kết quả thử nghiệm
- * @deprecated Kể từ 2.1, dùng {@link #findByCode(String)}.
- *             Phương thức này tạm thời chuyển tiếp sang API thay thế.
+ * @param code item code
+ * @return test result string
+ * @deprecated Since 2.1, use {@link #findByCode(String)}.
+ *             This method temporarily forwards to the replacement API.
  */
 @Deprecated(since = "2.1", forRemoval = false)
 public static String lookup(String code) {
@@ -149,41 +149,41 @@ public static String lookup(String code) {
 }
 ```
 
-Ở đây nội dung đầu tiên chỉ đúng **phiên bản và mục tiêu thay thế**. Đường dẫn `{@link #findByCode(String)}` trỏ đến phương thức cùng class với tham số kiểu `String`; Doclet giải quyết kiểu tham số ở thời điểm sinh HTML.
+Here, the opening text specifies both **the version and the replacement target**. The `{@link #findByCode(String)}` reference points to the method in the same class with a `String` parameter; the Doclet resolves parameter types when generating HTML.
 
-### 5.1. Liên kết tới API khác class
+### 5.1. Linking to an API in Another Class
 
-Nếu phương thức mới nằm ở class khác, dùng tên đủ rõ để Doclet giải quyết, ví dụ:
+If the new method resides in another class, use a sufficiently qualified name for the Doclet to resolve, for example:
 
 ```java
 /**
- * @deprecated Kể từ 3.0, xem
+ * @deprecated Since 3.0, see
  *             {@link com.example.api.ProductCatalog#findByCode(String)}.
  */
 ```
 
-Đây là **đoạn Javadoc minh họa**, cần gắn vào một khai báo Java hợp lệ. Nếu type nằm ở module khác, phải có dependency phù hợp để `javadoc` giải quyết liên kết; nếu tài liệu mục tiêu bên ngoài bộ doc hiện tại, có thể dùng cấu hình liên kết tài liệu API ngoài (`-link`) theo build của dự án. Đừng chỉ gõ tên phương thức như text nếu có thể tạo liên kết kiểm chứng được.
+This is an **illustrative Javadoc snippet** that must be attached to a valid Java declaration. If the type resides in another module, appropriate dependencies must be present for `javadoc` to resolve the link; if the target documentation lies outside the current doc set, configure external API documentation links (`-link`) in the project build. Do not merely write the method name as plain text when a verifiable link can be created.
 
-### 5.2. Khi không có replacement một-một
+### 5.2. When There Is No One-to-One Replacement
 
-Không bịa ra một phương thức thay thế nếu thật sự chưa có. Thay vì viết “Use new API” chung chung, hãy mô tả:
+Do not invent a replacement method if none actually exists. Instead of writing a vague "Use new API," describe:
 
-- Cách làm mới phù hợp với các nhu cầu còn được hỗ trợ.
-- Những trường hợp không còn được hỗ trợ, và lý do.
-- Nếu cần nhiều bước, thứ tự gọi, dữ liệu cần chuyển đổi và điều kiện về phiên bản thư viện.
-- Trang migration guide ổn định hoặc tài liệu kiến trúc giải thích chi tiết.
+- The new approach suitable for still-supported needs.
+- Cases that are no longer supported, and why.
+- If multiple steps are required, the call order, data conversions, and library version prerequisites.
+- A stable migration guide page or architecture document explaining the details.
 
-Ví dụ câu phù hợp trong `@deprecated` khi không có phương thức thay thế tương đương:
+Example phrasing suitable for `@deprecated` when there is no equivalent one-to-one replacement method:
 
-> Kể từ 3.0, API đồng bộ này không còn được khuyến nghị; dùng quy trình bất đồng bộ được mô tả trong hướng dẫn nâng cấp phiên bản 3.0. Không có phương thức thay thế tương đương một-một.
+> Since 3.0, this synchronous API is no longer recommended; use the asynchronous workflow described in the version 3.0 upgrade guide. There is no one-to-one equivalent replacement method.
 
-Câu trên là **mẫu diễn đạt**, không phải mô tả một API thật.
+The sentence above is a **phrasing template**, not a description of a real API.
 
-## 6. Ví dụ Java 17+ đầy đủ: phương thức cũ và phương thức thay thế
+## 6. Complete Java 17+ Example: Old Method and Replacement Method
 
-Ví dụ này có hai file Java, biên dịch và chạy được. Một API tra cứu có phương thức mới `findByCode`; phương thức `lookup` được giữ làm wrapper chuyển tiếp để người dùng có thời gian di chuyển. Đây là một mô hình thích hợp khi **hai phương thức thực sự có cùng hành vi**.
+This example contains two compilable, runnable Java files. A lookup API introduces a new method `findByCode`; the `lookup` method is kept as a forwarding wrapper to give users time to migrate. This pattern is appropriate when **both methods genuinely share the same behavior**.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 api-deprecation-demo/
@@ -202,7 +202,7 @@ api-deprecation-demo/
 package com.example.api;
 
 /**
- * API tra cứu hàng hóa theo mã.
+ * API for looking up products by code.
  *
  * @since 1.0
  */
@@ -210,10 +210,10 @@ public final class ProductCatalog {
     private ProductCatalog() {}
 
     /**
-     * Tra cứu mặt hàng bằng mã.
+     * Looks up an item by code.
      *
-     * @param code mã mặt hàng
-     * @return chuỗi kết quả thử nghiệm
+     * @param code item code
+     * @return test result string
      * @since 2.1
      */
     public static String findByCode(String code) {
@@ -221,12 +221,12 @@ public final class ProductCatalog {
     }
 
     /**
-     * Tra cứu bằng tên phương thức trước đây.
+     * Looks up using the previous method name.
      *
-     * @param code mã mặt hàng
-     * @return chuỗi kết quả thử nghiệm
-     * @deprecated Kể từ 2.1, dùng {@link #findByCode(String)}.
-     *             Phương thức này tạm thời chuyển tiếp sang API thay thế.
+     * @param code item code
+     * @return test result string
+     * @deprecated Since 2.1, use {@link #findByCode(String)}.
+     *             This method temporarily forwards to the replacement API.
      */
     @Deprecated(since = "2.1", forRemoval = false)
     public static String lookup(String code) {
@@ -235,14 +235,14 @@ public final class ProductCatalog {
 }
 ```
 
-Lưu ý về hai dòng version:
+Note the two version lines:
 
-- `@since 1.0` ở class nói class có từ bản 1.0.
-- `@since 2.1` ở `findByCode` nói API thay thế bắt đầu có ở 2.1.
-- `@Deprecated(since="2.1")` trên `lookup` nói phương thức đó bị deprecated từ 2.1.
-- `@deprecated Kể từ 2.1, dùng...` giải thích bằng ngôn ngữ người đọc và tạo liên kết thật.
+- `@since 1.0` on the class states the class has existed since 1.0.
+- `@since 2.1` on `findByCode` states the replacement API became available in 2.1.
+- `@Deprecated(since="2.1")` on `lookup` states that method has been deprecated since 2.1.
+- `@deprecated Since 2.1, use...` explains in human-readable language and creates a real link.
 
-Annotation đặt **giữa comment tài liệu và declaration**; compiler nhìn thấy metadata, Doclet nhìn thấy cả annotation và tag. Phần thân `lookup` gọi `findByCode` nên bảo đảm cùng kết quả trong ví dụ. Với API thật, chỉ dùng wrapper khi có thể duy trì hành vi cũ một cách an toàn.
+The annotation sits **between the doc comment and the declaration**; the compiler sees the metadata, and the Doclet sees both the annotation and the tag. The body of `lookup` calls `findByCode`, ensuring identical results in the example. In real APIs, use a wrapper only when the old behavior can be safely preserved.
 
 ### 6.3. `src/com/example/app/Demo.java`
 
@@ -262,11 +262,11 @@ public class Demo {
 }
 ```
 
-`Demo` gọi phương thức cũ **có chủ đích** để trình diễn compiler warning. Mã ứng dụng thực tế nên gọi `findByCode`; không nên giữ lời gọi `lookup` sau khi di chuyển xong.
+`Demo` calls the old method **intentionally** to demonstrate the compiler warning. Real application code should call `findByCode` and should not keep `lookup` calls after completing migration.
 
-### 6.4. Biên dịch, chạy và tạo Javadoc
+### 6.4. Compiling, Running, and Generating Javadoc
 
-Từ thư mục gốc `api-deprecation-demo`:
+From the `api-deprecation-demo` root directory:
 
 ```bash
 javac -encoding UTF-8 -Xlint:deprecation -d classes src/com/example/api/ProductCatalog.java src/com/example/app/Demo.java
@@ -274,14 +274,14 @@ java -cp classes com.example.app.Demo
 javadoc -quiet -Xdoclint:all -encoding UTF-8 -charset UTF-8 -d docs src/com/example/api/ProductCatalog.java
 ```
 
-Lệnh `javac` thành công và phát sinh **một warning** do `Demo` gọi API đã deprecated. Phần thông báo chính, không tính path và vị trí source (phụ thuộc máy):
+The `javac` command succeeds and emits **one warning** because `Demo` calls a deprecated API. Core message excerpt, excluding machine-dependent paths and source locations:
 
 ```text
 warning: [deprecation] lookup(String) in ProductCatalog has been deprecated
 1 warning
 ```
 
-**Stdout chính xác của `java`:**
+**Exact `java` stdout:**
 
 ```text
 current=item:A-12
@@ -289,7 +289,7 @@ previous=item:A-12
 equal=true
 ```
 
-Lệnh `javadoc` tạo HTML thành công, exit code 0 trên JDK 24 với `-Xdoclint:all`. Thư mục output bao gồm:
+The `javadoc` command generates HTML successfully with exit code 0 on JDK 24 under `-Xdoclint:all`. The output directory contains:
 
 ```text
 docs/
@@ -301,100 +301,100 @@ docs/
             └── ProductCatalog.html
 ```
 
-Trong `deprecated-list.html` có `ProductCatalog.lookup(String)` và phần hướng dẫn đi sang `findByCode(String)`; trang `ProductCatalog.html` đánh dấu phương thức `lookup` là Deprecated và chứa liên kết từ `{@link}` trỏ tới method hiện hành. Không cần và không nên sửa HTML đã sinh ra; nguồn sự thật là comment Javadoc và annotation.
+In `deprecated-list.html`, `ProductCatalog.lookup(String)` appears along with the guidance pointing to `findByCode(String)`; the `ProductCatalog.html` page marks `lookup` as Deprecated and contains the `{@link}` hyperlink pointing to the current method. You should not and do not need to edit the generated HTML; the source of truth is the Javadoc comments and annotations.
 
-**Giới hạn của kết quả thử nghiệm:** Warning có thể chứa tên file, số dòng và cách diễn đạt khác giữa các JDK/compiler; chỉ đoạn stdout của chương trình Java là dữ liệu cố định ở ví dụ này. Vị trí/tổ chức các tệp HTML chi tiết cũng có thể thay đổi theo phiên bản doclet.
+**Scope of test results:** Warnings may include file names, line numbers, and wording that vary across JDKs/compilers; only the Java program's stdout is fixed in this example. Detailed locations/organization of generated HTML files may also vary by doclet version.
 
-## 7. Javadoc hiển thị thông tin deprecation như thế nào?
+## 7. How Does Javadoc Display Deprecation Information?
 
-Với Standard Doclet hiện đại, khi một phần tử được đánh dấu `@Deprecated`:
+With the modern Standard Doclet, when an element is marked `@Deprecated`:
 
-1. Trang class chứa mục hoặc nhãn **Deprecated** cho phần tử tương ứng.
-2. Nội dung `@deprecated` được đưa tới phần giải thích deprecation nổi bật trước mô tả chính của phần tử.
-3. Câu đầu của nội dung deprecation có thể được hiển thị trong summary và danh sách.
-4. Trang **`deprecated-list.html`** liệt kê các API bị deprecated của bộ tài liệu đang sinh.
-5. `{@link}` được chuyển thành đường dẫn tới khai báo thay thế mà Doclet có thể phân giải.
+1. The class page displays a **Deprecated** section or label for the corresponding element.
+2. The `@deprecated` content is placed prominently before the main description of the element.
+3. The first sentence of the deprecation notice may appear in summaries and lists.
+4. The **`deprecated-list.html`** page lists all deprecated APIs in the generated documentation set.
+5. `{@link}` is rendered into a hyperlink to the replacement declaration if the Doclet can resolve it.
 
-Khi `forRemoval=true`, thông tin tài liệu có thể nêu trạng thái “for removal”, giúp phân biệt mức cảnh báo với trường hợp không có ý định loại bỏ ngay. Đây là metadata về ý định, **không** phải lịch tự động xóa.
+When `forRemoval=true`, documentation can display a "for removal" notice, distinguishing its warning level from cases with no immediate intent to remove. This is metadata about intent, **not** an automatic deletion schedule.
 
-### 7.1. Kiểm tra bằng tay
+### 7.1. Manual Verification
 
-Sau khi chạy lệnh ở mục 6:
+After running the commands in section 6:
 
-- Mở `docs/index.html` trong trình duyệt và tìm mục **Deprecated** ở thanh điều hướng.
-- Mở `docs/deprecated-list.html`, tìm `lookup(String)`.
-- Nhấp tên phần tử để đến trang `ProductCatalog` và phần deprecated tương ứng.
-- Nhấp liên kết `findByCode(String)` trong phần mô tả; xác nhận đến đúng phương thức mới.
-- Kiểm tra thông điệp cho biết **“kể từ 2.1”** và vì sao wrapper vẫn còn.
-- Đảm bảo phương thức `findByCode` **không** bị đánh dấu deprecated.
+- Open `docs/index.html` in a browser and locate the **Deprecated** item in the navigation bar.
+- Open `docs/deprecated-list.html` and locate `lookup(String)`.
+- Click the element name to jump to the `ProductCatalog` page and the corresponding deprecated section.
+- Click the `findByCode(String)` link in the description; verify it navigates to the exact new method.
+- Verify the message states **"Since 2.1"** and explains why the wrapper remains.
+- Verify `findByCode` is **not** marked deprecated.
 
-Đừng đánh giá tài liệu chỉ bằng việc trang `deprecated-list.html` có tồn tại. Một trang index vẫn có thể tồn tại nhưng **không chứa mục mong đợi** nếu phương thức không thuộc tập API được xuất ra hoặc annotation/comment đặt sai vị trí.
+Do not judge documentation quality merely by whether `deprecated-list.html` exists. An index page can still exist yet **omit the expected entry** if the method is outside the exported API set or if the annotation/comment is misplaced.
 
-### 7.2. Khi javadoc sinh tài liệu cho module
+### 7.2. When `javadoc` Generates Documentation for Modules
 
-Nếu thư viện dùng Java modules (`module-info.java`), quy trình tương tự: khai báo class và member bình thường trong module, rồi dùng `javadoc --module-source-path ... --module ...` để sinh tài liệu. Phần tử muốn deprecate vẫn phải có annotation và comment thích hợp. Tài liệu sinh chỉ bao gồm phần API mà build đã chọn, nên nhớ kiểm tra module/package đúng phạm vi.
+If a library uses Java modules (`module-info.java`), the workflow is similar: declare classes and members normally inside the module, then run `javadoc --module-source-path ... --module ...` to generate docs. Any element to deprecate still needs the appropriate annotation and comment. Generated docs include only the API scope selected by the build, so make sure the target modules/packages are included.
 
-Nội dung deprecation được đặt **tại khai báo cần chuyển đổi**; chỉ gắn ghi chú ở trang module tổng quan là chưa đủ để compiler báo warning khi người dùng gọi member cụ thể.
+Deprecation notices belong **on the declaration that needs migration**; placing a note solely on the module overview page is not enough for the compiler to emit warnings when consumers call a specific member.
 
-## 8. Migration khi API mới có hành vi khác
+## 8. Migration When the New API Has Different Behavior
 
-Trong ví dụ ở mục 6, hai phương thức trả cùng giá trị, nhưng nhiều dự án thực tế có sự thay đổi hợp đồng. Khi đó một lời khuyên “đổi tên phương thức” là thiếu.
+In section 6 both methods returned the same value, but many real projects involve contract changes. In those cases, advice like "rename the method" is insufficient.
 
-| Loại thay đổi | Thông tin cần viết vào `@deprecated`/migration guide | Kiểm thử người dùng cần chạy |
+| Type of Change | Information to Write in `@deprecated` / Migration Guide | Tests Consumers Need to Run |
 | --- | --- | --- |
-| Đổi tên, cùng tham số và hành vi | Chỉ ra `{@link}` tới phương thức mới, xác nhận tương đương | So sánh input/output, exception |
-| Đổi kiểu tham số | Nêu cách chuyển đổi dữ liệu và quy tắc null/default | Ca biên, null, validation |
-| Đổi return type | Chỉ ra cách lấy lại dữ liệu cần thiết, xử lý trạng thái lỗi | Kiểm thử conversion và xử lý lỗi |
-| Đổi checked exception | Nêu các exception mới hoặc không còn, thời điểm phát sinh | Ca thành công và ca lỗi |
-| Đổi thread model hoặc chuyển sang bất đồng bộ | Nêu cơ chế gọi, await/callback, lifecycle | Đồng thời, hủy tác vụ, timeout |
-| Đổi timezone/charset/đơn vị | Nêu chính xác đơn vị và cách chuyển đổi | Input Unicode, múi giờ, tính chính xác |
-| Thay đổi bảo mật | Lý do bỏ API cũ, cách cấu hình an toàn mới | Test bảo mật và tương thích |
-| Không có thay thế tương đương | Nêu hành vi không còn hỗ trợ và hướng triển khai thay thế | Test chức năng nghiệp vụ thay thế |
+| Rename, same parameters and behavior | Point `{@link}` to the new method, confirm equivalence | Input/output comparison, exceptions |
+| Parameter type change | State how to convert data and null/default rules | Boundary cases, null, validation |
+| Return type change | Explain how to extract needed data and handle error states | Conversion and error-handling tests |
+| Checked exception change | List new or removed exceptions and when they occur | Success cases and failure cases |
+| Threading model change or switch to async | Explain invocation mechanism, await/callback, lifecycle | Concurrency, task cancellation, timeouts |
+| Timezone/charset/unit change | State exact units and conversion rules | Unicode input, timezones, precision |
+| Security change | Reason for dropping old API, safe new configuration | Security and compatibility tests |
+| No equivalent replacement | State unsupported behavior and alternative implementation path | Replacement business-function tests |
 
-Một deprecation có giá trị là **một hướng dẫn hành động**, không chỉ là nhãn cảnh báo. Nếu quá nhiều thay đổi không thể giải thích ngay trong một tag, đặt một đoạn ngắn có `{@link}` đến API tiếp nhận và dẫn tới migration guide có phiên bản, rồi duy trì URL ổn định.
+A valuable deprecation is **an actionable guide**, not merely a warning label. If too many changes exist to explain in a single tag, write a concise paragraph with a `{@link}` to the successor API and point to a versioned migration guide with a stable URL.
 
-### 8.1. Ví dụ cách diễn đạt khi thay đổi semantics
+### 8.1. Example Phrasing When Semantics Change
 
-Tình huống giả định: phương thức cũ nhận khoảng thời gian bằng một `long` nhưng không nói rõ đơn vị; phương thức mới nhận `Duration`. Một hướng dẫn nên ghi:
+Hypothetical scenario: an old method took a duration as a `long` without specifying units; the new method takes `Duration`. Guidance should state:
 
-> Kể từ 3.0, dùng phương thức mới nhận `Duration`; chuyển giá trị cũ (mili giây) bằng `Duration.ofMillis(...)`. Giá trị âm bị từ chối ở API mới.
+> Since 3.0, use the new method accepting `Duration`; convert legacy values (milliseconds) with `Duration.ofMillis(...)`. Negative values are rejected by the new API.
 
-Đây là **ví dụ hướng dẫn viết tài liệu**, không phải mô tả API Java chuẩn. Nó cho người dùng thông tin quan trọng về đơn vị và hành vi, thay vì chỉ nêu tên phương thức.
+This is a **documentation phrasing example**, not a description of a standard Java API. It gives users vital details about units and behavior instead of merely naming the method.
 
-### 8.2. Đánh dấu trước khi xóa
+### 8.2. Marking Before Removal
 
-Một quy trình phát hành có thể áp dụng:
+An applicable release process:
 
-1. Cung cấp API thay thế đã ổn định, có test, tài liệu và khả năng dùng trên bản thư viện mục tiêu.
-2. Đánh dấu API cũ bằng cả `@Deprecated` và `@deprecated`, chỉ rõ version và mục tiêu chuyển đổi.
-3. Giữ wrapper/adapter khi cần và khi duy trì được an toàn, hoặc hướng dẫn trực tiếp nếu semantics đã khác.
-4. Chạy CI với `-Xlint:deprecation` để phát hiện nơi thư viện/app vẫn gọi API cũ.
-5. Truyền thông ý định loại bỏ thật sự trước khi đánh dấu `forRemoval=true`; nêu mốc phiên bản nếu đã có chính sách.
-6. Chỉ xóa API theo quy trình tương thích và versioning của dự án, kèm thông tin nâng cấp.
+1. Deliver a stable, tested, documented replacement API usable on the target library version.
+2. Mark the old API with both `@Deprecated` and `@deprecated`, specifying the version and migration target.
+3. Retain a wrapper/adapter when needed and safely maintainable, or document direct migration if semantics changed.
+4. Run CI with `-Xlint:deprecation` to detect places where the library/app still calls the old API.
+5. Communicate genuine intent to remove before setting `forRemoval=true`; state version milestones if policy exists.
+6. Remove the API only in accordance with the project's compatibility and versioning policy, accompanied by upgrade notes.
 
-Không tự suy ra một API deprecated có thể bị xóa an toàn chỉ vì unit test của thư viện đã pass. Cần xét cả thư viện bên thứ ba, người dùng chưa nâng cấp và ràng buộc binary/source compatibility.
+Do not assume a deprecated API can be safely deleted simply because the library's own unit tests pass. Consider third-party libraries, un-upgraded users, and binary/source compatibility constraints.
 
-## 9. Compiler warning: phát hiện và xử lý hợp lý
+## 9. Compiler Warnings: Detecting and Handling Sensibly
 
 ### 9.1. `-Xlint:deprecation`
 
-Dùng để hiển thị chi tiết cảnh báo khi mã gọi phần tử đã deprecated:
+Used to show detailed warnings when code calls deprecated elements:
 
 ```bash
 javac -Xlint:deprecation -encoding UTF-8 -d classes src/com/example/api/ProductCatalog.java src/com/example/app/Demo.java
 ```
 
-Trong ví dụ trên, warning nằm ở `Demo.java` vì class này **sử dụng** `lookup(String)` từ class khác. Compiler không tự đổi lời gọi sang `findByCode`; người phát triển phải cập nhật mã và chạy test.
+In the command above, the warning appears in `Demo.java` because that class **uses** `lookup(String)` from another class. The compiler does not rewrite calls to `findByCode`; developers must update the code and run tests.
 
 ### 9.2. `-Xlint:removal`
 
-Khi `@Deprecated(forRemoval = true)` được dùng có chủ đích, compiler có thể phát warning thuộc nhóm **removal**. Nhóm cảnh báo này cần được ưu tiên đánh giá sớm vì API có thể không còn tồn tại sau một lần nâng version.
+When `@Deprecated(forRemoval = true)` is intentionally used, the compiler emits warnings under the **removal** category. This category should be evaluated early because the API may cease to exist after a version upgrade.
 
-Tuy nhiên, ý định loại bỏ ở annotation **không cho biết cụ thể phiên bản nào sẽ xóa**. Muốn quản lý chính xác, cần release note hoặc migration guide riêng của thư viện.
+However, removal intent in the annotation **does not specify which exact version will remove it**. Precise tracking requires the library's own release notes or migration guide.
 
-### 9.3. Không lạm dụng `@SuppressWarnings`
+### 9.3. Do Not Abuse `@SuppressWarnings`
 
-Java cho phép ức chế cảnh báo deprecation ở đoạn code đã phân tích và chấp nhận rủi ro:
+Java lets you suppress deprecation warnings in code that has been analyzed with accepted risk:
 
 ```java
 @SuppressWarnings("deprecation")
@@ -403,76 +403,76 @@ static String temporaryAdapter(String code) {
 }
 ```
 
-Đây là **đoạn minh họa**, giả sử đã import `ProductCatalog` và method nằm trong một class hợp lệ. Cách này chỉ **ẩn cảnh báo**, không sửa vấn đề tương thích hoặc biến API cũ thành lựa chọn được khuyến nghị. Khi cần dùng tạm trong một adapter, ghi rõ lý do, ngày/phiên bản dự kiến bỏ và có test. Không đặt `@SuppressWarnings("deprecation")` trên cả project chỉ để build “xanh”.
+This is an **illustrative snippet**, assuming `ProductCatalog` is imported and the method sits inside a valid class. It only **hides the warning**; it does not fix compatibility issues or make the old API a recommended choice. When used temporarily inside an adapter, document the reason, planned removal date/version, and cover it with tests. Do not slap `@SuppressWarnings("deprecation")` across an entire project just to turn a build "green."
 
-Đối với cảnh báo loại bỏ, khóa suppress liên quan là `"removal"`; ẩn cảnh báo vẫn không bảo đảm API tồn tại trong bản runtime/libraries tương lai.
+For removal warnings, the relevant suppression key is `"removal"`; hiding the warning still does not guarantee the API exists in future runtimes or libraries.
 
-## 10. Kiểm thử tài liệu trong CI
+## 10. Testing Documentation in CI
 
-Để tránh deprecation chỉ đúng trên giấy, nên kiểm tra:
+To prevent deprecations from being correct only on paper, verify:
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Java source compile | API mới và API cũ (nếu còn được hỗ trợ) đều biên dịch, không lỗi |
-| `javac -Xlint:deprecation` cho client mô phỏng | Có warning khi gọi phương thức cũ; khi đổi sang mới warning biến mất |
-| `javadoc -Xdoclint:all` | HTML được sinh thành công, không báo lỗi liên kết/cú pháp |
-| Trang `deprecated-list.html` | Phương thức cũ xuất hiện đúng tên và signature |
-| Liên kết `{@link}` | Bấm được và đi đến API thay thế thực sự |
-| Ký hiệu `since` và trạng thái removal | Khớp release policy của thư viện |
-| API thay thế | Có `@param`, `@return`, `@throws` (nếu có) và giải thích đủ để triển khai |
-| API cũ được giữ tạm | Adapter đúng hành vi đã cam kết, có test chuyển đổi |
-| Client đã di chuyển | Không còn warning deprecation ngoài vùng adapter đã xét |
-| Tài liệu nhiều module | Module/package cần xuất có trong scope build Javadoc |
+| Java source compile | Both new and old APIs (if still supported) compile without errors |
+| `javac -Xlint:deprecation` on mock client | Warning appears when calling the old method; disappears when switched to the new one |
+| `javadoc -Xdoclint:all` | HTML generates successfully with no broken links or syntax errors |
+| `deprecated-list.html` page | Old method appears with exact name and signature |
+| `{@link}` hyperlinks | Clickable and resolve to the actual replacement API |
+| `since` and removal status | Match the library's release policy |
+| Replacement API | Has `@param`, `@return`, `@throws` (if applicable), and enough explanation to implement |
+| Temporarily retained old API | Adapter preserves promised behavior, covered by transition tests |
+| Migrated client | No remaining deprecation warnings outside reviewed adapters |
+| Multi-module documentation | Exported modules/packages are included in the Javadoc build scope |
 
-Đừng cố snapshot nguyên HTML giữa hai phiên bản JDK. Standard Doclet có thể thay đổi cấu trúc CSS/HTML mà nội dung vẫn chính xác. Kiểm tra phần tử có xuất hiện hay không, thông điệp đúng và liên kết dẫn đến đúng API là những tiêu chí có giá trị hơn.
+Do not try to snapshot raw HTML across two JDK versions. The Standard Doclet can change CSS/HTML structure while keeping content accurate. Checking that elements appear, messages are accurate, and links resolve to the right API are far more valuable criteria.
 
-Khi tài liệu có nhiều ngôn ngữ, nhớ dùng UTF-8 cho mã nguồn và output HTML. Chuỗi tiếng Việt trong `@deprecated` phải hiển thị đủ dấu, đồng thời link đến Java identifier phải giải quyết đúng tên type và signature.
+When documentation spans multiple languages, remember to use UTF-8 for source files and HTML output. Diacritics and non-ASCII text in `@deprecated` must render properly, while links to Java identifiers must resolve exact type names and signatures.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ thêm `@Deprecated`, không có `@deprecated` | Người dùng thấy warning nhưng không biết nên làm gì | Thêm câu đầu nêu phiên bản và `{@link}` tới replacement |
-| Chỉ thêm `@deprecated` và bỏ annotation | Metadata cho compiler/IDE không nhất quán; đặc biệt không phù hợp với Markdown Javadoc hiện đại | Dùng annotation và tag cùng nhau |
-| Nhầm `@since` với `@Deprecated.since` | Ghi sai lịch sử API | `@since` = xuất hiện; annotation since = bắt đầu deprecated |
-| Viết “Use new API” | Người đọc không biết method/signature cụ thể | Tạo `{@link #newMethod(String)}` hoặc hướng dẫn chuyển đổi chính xác |
-| Link tới method không tồn tại/không trong classpath Javadoc | Doclet báo lỗi hoặc link hỏng | Kiểm tra signature, module dependency và cấu hình javadoc |
-| Đặt `forRemoval=true` dù chưa có ý định xóa | Gây báo động sai và chi phí migration không cần thiết | Gắn trạng thái removal theo release policy |
-| Dùng `forRemoval=false` như lời hứa giữ vĩnh viễn | Người dùng hiểu sai kỳ vọng tương thích | Nêu rõ chính sách versioning/release ngoài annotation |
-| Di chuyển bằng cách đổi tên thuần túy khi semantics khác | Bug về null, thời gian, exception, đơn vị hoặc bảo mật | Viết mapping và test đầy đủ |
-| Chỉ sửa HTML đã sinh | Build sau ghi đè, thông tin không nằm trong source | Sửa comment và annotation trong source, chạy lại javadoc |
-| Đánh dấu API mới deprecated do copy/paste | Người dùng không còn đường migration rõ ràng | Xác minh annotation/tag được đặt đúng phần tử |
-| Dùng `@SuppressWarnings` trên diện rộng | Che các nơi cần chuyển đổi | Chỉ ức chế hẹp có lý do, tiếp tục triển khai migration |
-| Xóa API ngay trong bản phát hành sau mà không báo | Phá source/binary compatibility cho người dùng | Có quy trình deprecation, changelog, compatibility và release policy |
+| Adding only `@Deprecated`, without `@deprecated` | Users see a warning but do not know what to do | Add an opening sentence stating version and `{@link}` to replacement |
+| Adding only `@deprecated` and omitting the annotation | Metadata for compiler/IDE is inconsistent; particularly unsuitable for modern Markdown Javadoc | Use both annotation and tag together |
+| Confusing `@since` with `@Deprecated.since` | Incorrect API history | `@since` = introduced; annotation `since` = deprecation started |
+| Writing "Use new API" | Readers do not know the specific method/signature | Provide `{@link #newMethod(String)}` or exact migration instructions |
+| Linking to a nonexistent method or one not on Javadoc classpath | Doclet errors or broken links | Check signature, module dependencies, and `javadoc` configuration |
+| Setting `forRemoval=true` with no real intent to delete | Causes false alarms and unnecessary migration churn | Set removal status according to release policy |
+| Treating `forRemoval=false` as a permanent retention guarantee | Users develop wrong compatibility expectations | State versioning/release policy explicitly outside the annotation |
+| Migrating by simple rename when semantics differ | Bugs in null handling, timing, exceptions, units, or security | Document mapping and test thoroughly |
+| Editing generated HTML directly | Next build overwrites it; source lacks the info | Edit source comments and annotations, then rerun `javadoc` |
+| Marking the new API deprecated via copy/paste | Users lose a clear migration path | Verify annotations/tags are placed on the right elements |
+| Applying `@SuppressWarnings` broadly | Masks call sites needing migration | Suppress narrowly with justification, continue migration |
+| Deleting an API in the very next release unannounced | Breaks source/binary compatibility for users | Follow deprecation workflow, changelog, compatibility, and release policy |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Tạo hai file ở mục 6 và chạy lệnh `javac`, `java`, `javadoc`. Xác nhận warning của `lookup`, stdout của `Demo` và trang `deprecated-list.html`.
-2. Sửa `Demo` chỉ gọi `findByCode` rồi biên dịch lại. Warning deprecation của lời gọi cũ phải biến mất.
-3. Trên trang Javadoc, nhấp liên kết từ `lookup` đến `findByCode`. Nếu không đến đúng nơi, kiểm tra signature trong `{@link}`.
-4. Đổi thử chuỗi `@Deprecated(since = "2.2", forRemoval = false)` trong một bản thử nghiệm; cập nhật văn bản `@deprecated` tương ứng và giải thích tại sao hai nơi phải nhất quán.
-5. Đề xuất cách viết thông báo khi replacement nhận tham số khác hoặc có exception mới. Bổ sung một đoạn migration trước/sau phù hợp.
-6. Xây dựng checklist review để bảo đảm việc đánh dấu deprecated trong source, Javadoc, release notes và CI không mâu thuẫn.
+1. Create both files from section 6 and run `javac`, `java`, and `javadoc`. Verify the warning for `lookup`, `Demo` stdout, and `deprecated-list.html`.
+2. Update `Demo` to call only `findByCode`, then recompile. The deprecation warning for the old call should disappear.
+3. On the Javadoc page, click the link from `lookup` to `findByCode`. If it fails to land on the right place, inspect the signature in `{@link}`.
+4. Experiment with `@Deprecated(since = "2.2", forRemoval = false)` in a test copy; update the `@deprecated` text accordingly and explain why both places must stay consistent.
+5. Draft a notice for a case where the replacement accepts different parameters or throws a new exception. Include an appropriate before/after migration snippet.
+6. Build a review checklist ensuring deprecation markers across source, Javadoc, release notes, and CI do not contradict each other.
 
-Không áp dụng `forRemoval=true` trên API của dự án thật chỉ để thực hành; dùng bản thử nghiệm độc lập và tuân thủ chính sách phát hành khi quyết định trạng thái này.
+Do not apply `forRemoval=true` on a real project's API solely for practice; use an isolated sandbox and follow release policy when deciding that status.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-**1.** `@Deprecated(since = "2.1")` và `@since 2.1` có giống nhau không?
+**1.** Are `@Deprecated(since = "2.1")` and `@since 2.1` the same?
 
-**2.** Trong `@deprecated`, câu đầu tiên nên có tối thiểu thông tin gì?
+**2.** In `@deprecated`, what minimum information should the first sentence contain?
 
-**3.** Vì sao nên dùng `{@link #findByCode(String)}` thay cho việc chỉ viết tên method bằng chữ?
+**3.** Why should you use `{@link #findByCode(String)}` instead of writing the method name as plain text?
 
-**4.** `forRemoval=true` có nghĩa compiler tự xóa phương thức ở version 2.2 không?
+**4.** Does `forRemoval=true` mean the compiler automatically deletes the method in version 2.2?
 
-**5.** Nếu phương thức mới có thứ tự tham số khác, chỉ viết “use newMethod” đã đủ chưa?
+**5.** If the new method has a different parameter order, is writing "use newMethod" enough?
 
-**6.** Người dùng vẫn gọi được API cũ và chương trình chạy đúng. Tại sao vẫn cần migration?
+**6.** Users can still call the old API and the program works. Why migrate anyway?
 
-**Gợi ý đáp án:** (1) Không: `@Deprecated.since` cho thời điểm bắt đầu deprecation, `@since` cho thời điểm xuất hiện; (2) phiên bản deprecation và replacement; (3) liên kết được Doclet kiểm tra/nhảy tới khai báo cụ thể; (4) không, chỉ biểu thị API có thể bị loại bỏ ở bản tương lai; (5) chưa, phải mô tả mapping và khác biệt semantics; (6) tránh cảnh báo tích lũy, cải thiện thiết kế và giảm rủi ro tương thích hoặc loại bỏ về sau.
+**Suggested answers:** (1) No: `@Deprecated.since` gives when deprecation began, `@since` gives when it appeared; (2) deprecation version and replacement; (3) the link is checked by the Doclet and navigates directly to the target declaration; (4) no, it only signals the API may be removed in a future release; (5) no, you must describe parameter mapping and semantic differences; (6) to avoid accumulating warnings, improve design, and reduce compatibility or future removal risks.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
 - [Oracle JDK 25 — Documentation Comment Specification: @deprecated](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html)
 - [Oracle JDK 25 — How to Deprecate APIs (Core Libraries Developer Guide)](https://docs.oracle.com/en/java/javase/25/core/java-core-libraries-developer-guide.pdf)
@@ -480,4 +480,4 @@ Không áp dụng `forRemoval=true` trên API của dự án thật chỉ để 
 - [Oracle JDK 25 — javadoc command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html)
 - [Oracle JDK 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
 
-Một thông báo `@deprecated` tốt giúp người đọc **chuyển đổi được**, chứ không chỉ biết API cũ “không nên dùng”. Hãy duy trì annotation đúng trạng thái, câu đầu tiên nêu phiên bản và replacement, liên kết Javadoc kiểm chứng được, và một hợp đồng migration rõ ràng khi hành vi mới khác hành vi trước đây.
+A good `@deprecated` notice enables readers to **migrate**, rather than merely telling them the old API "should not be used." Maintain accurate annotation status, state the version and replacement in the first sentence, provide verifiable Javadoc links, and document a clear migration contract whenever new behavior differs from the old.

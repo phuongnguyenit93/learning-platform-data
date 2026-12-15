@@ -1,18 +1,18 @@
-# Executor và xử lý yêu cầu đồng thời
+# Executor and Concurrent Request Handling
 
-## 1. Tại sao HTTP server nhỏ vẫn cần chiến lược đồng thời?
+## 1. Why Does a Small HTTP Server Still Need a Concurrency Strategy?
 
-`com.sun.net.httpserver.HttpServer` là HTTP server gọn đi kèm JDK, thích hợp cho **embedded endpoints, công cụ nội bộ, phát triển, kiểm thử, health/metrics endpoints hoặc ứng dụng HTTP nhỏ** khi bạn kiểm soát đủ yêu cầu bảo mật/vận hành. API này xuất hiện từ **Java 6**, nằm trong module **`jdk.httpserver`** ở Java hiện đại và vẫn được tài liệu **Java SE 26** hỗ trợ.
+`com.sun.net.httpserver.HttpServer` is the lightweight HTTP server bundled with the JDK, suitable for **embedded endpoints, internal tools, development, testing, health/metrics endpoints, or small HTTP applications** when you control security and operational requirements. Introduced in **Java 6**, this API lives in the **`jdk.httpserver`** module in modern Java and remains supported in **Java SE 26** documentation.
 
-Khi một yêu cầu đến, `HttpServer` chọn một `HttpHandler` theo URL context và gọi `handle(HttpExchange)`. Nếu handler chờ database, file, network hoặc xử lý CPU lâu, các yêu cầu khác có thể bị ảnh hưởng **nếu việc dispatch/điều phối threads không phù hợp**.
+When a request arrives, `HttpServer` selects an `HttpHandler` by URL context and invokes `handle(HttpExchange)`. If a handler waits on a database, file, network, or heavy CPU work, other requests can be impacted **if thread dispatch and scheduling are misconfigured**.
 
-Khả năng xử lý nhiều yêu cầu đồng thời nằm ở sự phối hợp của:
+The ability to handle multiple concurrent requests relies on coordinating:
 
-1. **`HttpServer.setExecutor(Executor)`:** đối tượng nào thực thi các tác vụ HTTP handler.
-2. **`Executor` / `ThreadPoolExecutor`:** bao nhiêu task được chạy cùng lúc và bao nhiêu task có thể nằm đợi.
-3. **Giới hạn nghiệp vụ/backpressure:** ví dụ `Semaphore` chỉ cho tối đa hai thao tác đang sử dụng downstream resource.
-4. **Shared-state correctness:** các handler có thể chạy đồng thời; phải dùng `AtomicInteger`, thread-safe collections, locking hoặc thiết kế state riêng cho mỗi request.
-5. **Timeout, overload và shutdown:** yêu cầu phải kết thúc, resources phải được giải phóng, không để hệ thống tồn tại vô hạn khi client ngừng chờ.
+1. **`HttpServer.setExecutor(Executor)`:** which executor runs the HTTP handler tasks.
+2. **`Executor` / `ThreadPoolExecutor`:** how many tasks run concurrently and how many can wait in a queue.
+3. **Business limits / backpressure:** e.g., a `Semaphore` allowing at most two operations to access a downstream resource simultaneously.
+4. **Shared-state correctness:** handlers may run concurrently; use `AtomicInteger`, thread-safe collections, locking, or per-request state isolation.
+5. **Timeouts, overload, and shutdown:** requests must terminate, resources must be released, and the system must not hang indefinitely if a client stops waiting.
 
 ~~~text
 Client A ------\
@@ -36,50 +36,50 @@ Client C ------/                      |
                             HTTP response/close
 ~~~
 
-**Điểm mấu chốt:** tạo nhiều threads giúp **concurrency**, không tự bảo đảm **safety, throughput hoặc latency**. Thêm threads không làm CPU-bound computation nhanh hơn số CPU cores; threads không giới hạn còn làm quá tải connection pool, filesystem, database và memory.
+**Key takeaway:** creating more threads increases **concurrency**, not automatically **safety, throughput, or latency**. Adding threads does not make CPU-bound computation faster than the available CPU cores; unbounded threads also overwhelm connection pools, filesystems, databases, and memory.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Cấu hình `server.setExecutor(executor)` **trước** `server.start()` và hiểu mặc định nếu không cấu hình.
-- Phân biệt `Executor`, `ExecutorService` và `ThreadPoolExecutor`; tách **pool size**, **executor queue**, **TCP backlog** và **business concurrency limit**.
-- Sử dụng bounded `ArrayBlockingQueue` và `Semaphore.tryAcquire()`, trả **HTTP 503** có chủ đích khi downstream bận.
-- Thiết kế handler an toàn trước request đồng thời, không chia sẻ `HttpExchange` giữa threads tùy tiện và không dùng data race.
-- Đóng exchange đúng cách, gửi HTTP body theo **số byte UTF-8** và kiểm soát HTTP methods/path.
-- Kiểm thử bằng hai yêu cầu HTTP thực sự **đang overlap** với `CountDownLatch`, không đoán qua `Thread.sleep`.
-- Dừng server, shutdown executor và chờ worker kết thúc theo deadline.
-- Biết lựa chọn `Executors.newVirtualThreadPerTaskExecutor()` ở **Java 21+** và `Semaphore` giới hạn tài nguyên; không pool virtual threads.
-- Phân tích 404/405/503, rejection khi executor bão hòa, đo metrics và những giới hạn production.
-- Chạy hai ví dụ đã kiểm thử: **Java 17+ với bounded platform pool**, và **Java 21+ với virtual threads**.
+- Configure `server.setExecutor(executor)` **before** `server.start()` and understand the default when unconfigured.
+- Distinguish `Executor`, `ExecutorService`, and `ThreadPoolExecutor`; separate **pool size**, **executor queue**, **TCP backlog**, and **business concurrency limit**.
+- Use a bounded `ArrayBlockingQueue` and `Semaphore.tryAcquire()`, returning **HTTP 503** deliberately when downstream is busy.
+- Design handlers safely for concurrent requests without arbitrarily sharing `HttpExchange` across threads or introducing data races.
+- Close exchanges properly, send HTTP bodies using **UTF-8 byte counts**, and enforce HTTP methods/paths.
+- Test with two genuinely **overlapping** HTTP requests using `CountDownLatch`, instead of guessing with `Thread.sleep`.
+- Stop the server, shut down the executor, and await worker termination with a deadline.
+- Understand `Executors.newVirtualThreadPerTaskExecutor()` in **Java 21+** alongside a `Semaphore` for resource limits; do not pool virtual threads.
+- Analyze 404/405/503, executor saturation rejections, metrics collection, and production limitations.
+- Run two tested examples: **Java 17+ with a bounded platform pool**, and **Java 21+ with virtual threads**.
 
-## 2. API còn áp dụng và module jdk.httpserver
+## 2. Current Applicable APIs and the jdk.httpserver Module
 
-| API | Chức năng |
+| API | Role |
 | --- | --- |
-| `com.sun.net.httpserver.HttpServer` | Bind port, đăng ký contexts, set executor, start/stop |
-| `com.sun.net.httpserver.HttpContext` | Ánh xạ URI path prefix tới handler |
-| `com.sun.net.httpserver.HttpHandler` | Interface xử lý một yêu cầu bằng `handle(HttpExchange)` |
+| `com.sun.net.httpserver.HttpServer` | Bind port, register contexts, set executor, start/stop |
+| `com.sun.net.httpserver.HttpContext` | Map URI path prefix to a handler |
+| `com.sun.net.httpserver.HttpHandler` | Interface handling a request via `handle(HttpExchange)` |
 | `com.sun.net.httpserver.HttpExchange` | Request method/path/headers/body, response headers/body, close |
-| `com.sun.net.httpserver.Filter` | Pre-/post-processing request, tùy requirements |
-| `java.util.concurrent.Executor` | Contract `execute(Runnable)` |
-| `java.util.concurrent.ExecutorService` | Thêm lifecycle: `shutdown()`, `awaitTermination()`, futures |
-| `java.util.concurrent.ThreadPoolExecutor` | Pool có cấu hình số threads/queue/rejection |
-| `java.util.concurrent.ArrayBlockingQueue` | Hàng đợi tasks có capacity cố định |
-| `java.util.concurrent.Semaphore` | Giới hạn số thao tác cùng truy cập một resource |
-| `java.util.concurrent.atomic.AtomicInteger` | Counters an toàn giữa threads |
-| `java.util.concurrent.CountDownLatch` | Phối hợp test hai requests overlap mà không sleep ngẫu nhiên |
-| `java.net.http.HttpClient` | HTTP client hiện đại để viết integration test |
-| `Executors.newVirtualThreadPerTaskExecutor()` | Executor cho mỗi task một virtual thread, **từ Java 21** |
+| `com.sun.net.httpserver.Filter` | Pre-/post-processing requests, depending on requirements |
+| `java.util.concurrent.Executor` | `execute(Runnable)` contract |
+| `java.util.concurrent.ExecutorService` | Adds lifecycle: `shutdown()`, `awaitTermination()`, futures |
+| `java.util.concurrent.ThreadPoolExecutor` | Pool with configurable thread count, queue, and rejection policy |
+| `java.util.concurrent.ArrayBlockingQueue` | Fixed-capacity task queue |
+| `java.util.concurrent.Semaphore` | Limits concurrent operations accessing a resource |
+| `java.util.concurrent.atomic.AtomicInteger` | Thread-safe counters |
+| `java.util.concurrent.CountDownLatch` | Coordinates testing two overlapping requests without random sleep |
+| `java.net.http.HttpClient` | Modern HTTP client for writing integration tests |
+| `Executors.newVirtualThreadPerTaskExecutor()` | Executor creating one virtual thread per task, **since Java 21** |
 
-`jdk.httpserver` không phải module `java.base` hoặc `java.net.http`. Trong chương trình classpath/demo, dùng flag tường minh:
+`jdk.httpserver` is not part of `java.base` or `java.net.http`. In classpath/demo programs, pass the explicit flag:
 
 ~~~bash
 javac --release 17 --add-modules jdk.httpserver HttpServerExecutorDemo.java
 java --add-modules jdk.httpserver HttpServerExecutorDemo
 ~~~
 
-Nếu tạo **named Java module**, khai báo:
+If creating a **named Java module**, declare:
 
 ~~~java
 module demo.http {
@@ -88,22 +88,22 @@ module demo.http {
 }
 ~~~
 
-Đây là **module-info.java minh họa**, không phải file có thể chạy độc lập. `java.net.http` cần cho HTTP client trong fixture; khi chỉ viết server không dùng HttpClient thì không bắt buộc `requires java.net.http`.
+This is an **illustrative `module-info.java`**, not a standalone runnable file. `java.net.http` is needed for the HTTP client in the fixture; a server-only module not using `HttpClient` does not need `requires java.net.http`.
 
-### 2.1. API không phải đã lỗi thời vì có tên com.sun.*
+### 2.1. Not Legacy Just Because of `com.sun.*`
 
-Không đánh đồng mọi package bắt đầu bằng `com.sun` với API bị bỏ hoặc không công khai. `com.sun.net.httpserver` được **export công khai bởi module `jdk.httpserver`**, có Javadoc Java SE 26, hỗ trợ build embedded server nhỏ. Tuy vậy đây là **JDK-specific HTTP server API** thay vì một full-featured application server/framework. Nó không cung cấp toàn bộ routing, auth, TLS, observability, resource governance hoặc deployment features của các framework HTTP lớn.
+Do not equate every package starting with `com.sun` with deprecated or non-public APIs. `com.sun.net.httpserver` is **publicly exported by the `jdk.httpserver` module**, has Java SE 26 Javadoc, and supports building small embedded servers. Still, it is a **JDK-specific HTTP server API** rather than a full-featured application server/framework. It does not provide all the routing, auth, TLS, observability, resource governance, or deployment capabilities of major HTTP frameworks.
 
-### 2.2. Phân biệt jwebserver/SimpleFileServer
+### 2.2. Distinguishing `jwebserver` / `SimpleFileServer`
 
-`SimpleFileServer` / `jwebserver` là tiện ích HTTP-only dành chủ yếu cho **development, testing và debugging**, không phải một substitute cho server production public Internet. Bài này sử dụng **`HttpServer` tùy biến với `HttpHandler`**, không dùng jwebserver để phục vụ thư mục tùy ý.
+`SimpleFileServer` / `jwebserver` are HTTP-only utilities intended primarily for **development, testing, and debugging**, not a substitute for a public Internet production server. This lesson uses a custom **`HttpServer` with `HttpHandler`**, not `jwebserver` serving arbitrary directories.
 
-## 3. Vòng đời một request và vai trò Executor
+## 3. Request Lifecycle and Executor Role
 
 ~~~text
 server = HttpServer.create(...)
 server.createContext("/work", handler)
-server.setExecutor(executor)    <-- TRƯỚC start()
+server.setExecutor(executor)    <-- BEFORE start()
 server.start()
             |
             v
@@ -129,9 +129,9 @@ HttpHandler.handle(exchange)
 Worker ready for another task
 ~~~
 
-### 3.1. setExecutor trước start là hợp đồng bắt buộc
+### 3.1. Calling `setExecutor` Before `start` Is a Mandatory Contract
 
-`HttpServer.setExecutor(Executor)` phải được gọi **trước `HttpServer.start()`**. Nếu gọi sau start, Javadoc quy định **`IllegalStateException`**.
+`HttpServer.setExecutor(Executor)` must be called **before `HttpServer.start()`**. Calling it after start is specified in the Javadoc to throw **`IllegalStateException`**.
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -143,21 +143,21 @@ server.setExecutor(executor);
 server.start();
 ~~~
 
-Đây là **đoạn trích**, `executor` phải được khởi tạo và caller phải quản lý shutdown. Thứ tự nên là: **create/bind → createContext → setExecutor → start**.
+This is an **excerpt**; `executor` must be initialized and the caller must manage shutdown. The order should be: **create/bind → createContext → setExecutor → start**.
 
-### 3.2. Mặc định không có custom Executor là gì?
+### 3.2. What Is the Default Without a Custom Executor?
 
-Theo Javadoc `HttpServer.setExecutor`, nếu không đặt `Executor` hoặc đặt `null` trước start, default implementation sử dụng **thread được tạo bởi `start()`** để xử lý request tasks. Do đó **không được giả định** server mặc định đã có pool nhiều worker threads. Một handler blocking có thể khiến request khác chờ.
+Per the `HttpServer.setExecutor` Javadoc, if no `Executor` is set or `null` is passed before start, the default implementation uses the **thread created by `start()`** to process request tasks. Thus, **never assume** the default server already has a large worker thread pool. A blocking handler can stall other requests.
 
-Tuy vậy, kết luận chính xác phải từ **contract/provider đang triển khai**. Đây là lý do bài minh họa **luôn chủ động đặt executor** khi cần xử lý đồng thời.
+Exact behavior always comes from the **provider contract in use**. That is why these examples **explicitly set an executor** when concurrent handling is needed.
 
-### 3.3. getExecutor có phản ánh số worker không?
+### 3.3. Does `getExecutor` Report Worker Counts?
 
-`server.getExecutor()` trả custom executor được đặt hoặc `null` nếu không đặt. Nó không phải API lấy “số requests đang chạy” hoặc “tổng TCP connections”. Muốn metrics, nếu dùng `ThreadPoolExecutor` có thể đọc `getActiveCount()`, `getQueue().size()`, `getCompletedTaskCount()`; đây chỉ là snapshots/approximations, không thay request-level tracing.
+`server.getExecutor()` returns the configured custom executor or `null` if none was set. It is not an API to query "active requests" or "total TCP connections". For metrics, if using a `ThreadPoolExecutor`, you can inspect `getActiveCount()`, `getQueue().size()`, and `getCompletedTaskCount()`; these are approximate snapshots and do not replace request-level tracing.
 
-## 4. Ba loại hàng đợi và giới hạn rất dễ bị nhầm
+## 4. Three Queues and Limits That Are Often Confused
 
-Giả sử:
+Suppose:
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -168,40 +168,40 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
 Semaphore databasePermits = new Semaphore(2);
 ~~~
 
-Đây là **đoạn cấu hình minh họa**, chưa import/đóng resources. Các con số **64, 32, 4, 2** nói về **bốn lớp khác nhau**:
+This is an **illustrative configuration excerpt**, without imports or resource closing. The numbers **64, 32, 4, 2** govern **four distinct layers**:
 
-| Cấu hình | Giới hạn gì? | Không bảo đảm gì? |
+| Setting | What Does It Limit? | What Does It NOT Guarantee? |
 | --- | --- | --- |
-| `backlog=64` | Số **TCP connections chưa accept** có thể được OS xếp hàng khi đợi accept, phụ thuộc hệ thống | **Không** phải tối đa 64 HTTP requests, tasks, threads hoặc clients đang kết nối |
-| `pool core=max=4` | Tối đa bốn **platform worker threads** của executor này | Không bảo đảm chỉ bốn sockets hoặc hai database operations |
-| `ArrayBlockingQueue<>(32)` | Tối đa 32 **tasks chờ trong executor queue** | Không phải HTTP 503 tự động, không giới hạn tổng kết nối hoặc external work |
-| `new Semaphore(2)` | Tối đa hai **đơn vị công việc nằm trong vùng protected** đồng thời | Không giới hạn số request tasks mà HTTP server đã dispatch |
+| `backlog=64` | Number of **unaccepted TCP connections** the OS may queue while waiting for `accept`, system-dependent | **Not** max 64 HTTP requests, tasks, threads, or connected clients |
+| `pool core=max=4` | At most four **platform worker threads** in this executor | Does not ensure only four sockets or two database operations |
+| `ArrayBlockingQueue<>(32)` | At most 32 **tasks waiting in the executor queue** | Not an automatic HTTP 503; does not cap total connections or external work |
+| `new Semaphore(2)` | At most two **units of work inside the protected region** concurrently | Does not limit how many request tasks the HTTP server has dispatched |
 
-TCP backlog được kernel/tầng TCP quản lý. HTTP keep-alive có thể đưa **nhiều requests tuần tự** trên một connection. Executor queue chứa tasks được submit. Semaphore trong handler mới kiểm soát **downstream operation**, không kiểm soát số connections đã được accept.
+TCP backlog is managed by the kernel/TCP stack. HTTP keep-alive can send **multiple sequential requests** over one connection. The executor queue holds submitted tasks. Only the `Semaphore` inside the handler bounds the **downstream operation**, not accepted connections.
 
-### 4.1. Backlog không phải backpressure tầng nghiệp vụ
+### 4.1. Backlog Is Not Application-Layer Backpressure
 
-Nếu backlog đầy, TCP stack có thể từ chối/bỏ qua connections mới. Nó **không tạo HTTP 429 hoặc 503** theo ý muốn. Dùng backlog để điều chỉnh network accept pressure; để quyết định response API khi quá tải, phải có cơ chế admission control tại HTTP/application layer.
+If the backlog fills up, the TCP stack may reject or drop new connections. It **does not return HTTP 429 or 503** on demand. Use backlog to tune network accept pressure; to decide API responses under overload, implement admission control at the HTTP/application layer.
 
-### 4.2. Executor queue đầy sẽ ra sao?
+### 4.2. What Happens When the Executor Queue Is Full?
 
-`ThreadPoolExecutor` nhận một `RejectedExecutionHandler`. Với `AbortPolicy`, executor có thể ném `RejectedExecutionException` khi queue và worker đã đầy. Nhưng vì `HttpServer` sở hữu lời gọi `Executor.execute(...)`, **không được suy tự động rằng client sẽ nhận HTTP 503**. Ứng xử cụ thể phụ thuộc JDK/provider/đường xử lý lỗi; connection có thể lỗi hoặc bị đóng.
+`ThreadPoolExecutor` takes a `RejectedExecutionHandler`. With `AbortPolicy`, the executor throws `RejectedExecutionException` when both the queue and workers are full. Because `HttpServer` owns the `Executor.execute(...)` call, **never assume the client automatically receives HTTP 503**. Exact behavior depends on the JDK/provider/error path; the connection may fail or close.
 
-Muốn có **503 rõ ràng**, handler phải **được dispatch thành công** rồi chủ động trả 503 khi admission check thất bại, như `Semaphore.tryAcquire()` trong chương trình mục 8. Đồng thời cần giới hạn queue/connection ở tầng trước để tránh bão hòa trước khi handler có cơ hội trả lời.
+To return an **explicit 503**, the handler must **be dispatched successfully** and proactively respond with 503 when an admission check fails, such as `Semaphore.tryAcquire()` in section 8's program. At the same time, cap queues and connections upstream to avoid saturation before handlers even get a chance to reply.
 
-### 4.3. FixedThreadPool có một bẫy
+### 4.3. FixedThreadPool Has a Trap
 
-`Executors.newFixedThreadPool(n)` có **số worker threads cố định** nhưng sử dụng **unbounded work queue** của cấu hình mặc định. Nếu requests đến nhanh hơn xử lý, tasks có thể tích lũy và gây latency/heap growth, dù pool chỉ có `n` threads.
+`Executors.newFixedThreadPool(n)` has a **fixed number of worker threads** but uses an **unbounded work queue** by default. If requests arrive faster than they complete, tasks accumulate, causing latency spikes and heap growth even with only `n` threads.
 
-Nếu bài toán cần kiểm soát queue, dùng `ThreadPoolExecutor` với `ArrayBlockingQueue` hoặc hàng đợi có capacity rõ. Không chọn hàng đợi quá lớn chỉ để tránh rejection; độ trễ p95/p99 có thể tăng trước khi bị cảnh báo.
+When queue control is required, use `ThreadPoolExecutor` with `ArrayBlockingQueue` or another explicitly bounded queue. Do not pick an overly large queue just to avoid rejections; p95/p99 latency can degrade long before alerts fire.
 
-### 4.4. Không dùng CallerRunsPolicy tùy tiện
+### 4.4. Do Not Use CallerRunsPolicy Blindly
 
-`ThreadPoolExecutor.CallerRunsPolicy` khiến thread gọi `execute` chạy task bị từ chối (khi executor chưa shutdown). Khi caller là thread đang nhận/điều phối HTTP requests, nó có thể bị chặn bởi handler chậm. Điều đó có thể là một dạng backpressure, nhưng **không nên dùng nếu chưa phân tích dispatch model và đo latency**. Với server production, overload strategy phải xét từ socket đến application và downstream.
+`ThreadPoolExecutor.CallerRunsPolicy` makes the thread calling `execute` run the rejected task itself (while the executor is not shut down). When the caller is the thread accepting/dispatching HTTP requests, it can be blocked by a slow handler. While that can act as a form of backpressure, **never use it without analyzing the dispatch model and measuring latency**. For production servers, overload strategy must span from socket to application and downstream.
 
-## 5. Thiết kế ThreadPoolExecutor có giới hạn
+## 5. Designing a Bounded ThreadPoolExecutor
 
-Mẫu cấu hình:
+Configuration pattern:
 
 ~~~java
 AtomicInteger names = new AtomicInteger();
@@ -216,41 +216,41 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-Đây là **đoạn trích** với imports từ `java.util.concurrent.*` và `java.util.concurrent.atomic.AtomicInteger`. Một pool **4 threads + queue 32** là ví dụ minh họa, **không** phải cấu hình tối ưu cho mọi hệ thống. Nếu handler chờ I/O nhiều, có thể cần thêm concurrency, nhưng giới hạn connections của DB, memory per request, HTTP client pools và CPU vẫn quyết định.
+This is an **excerpt** with imports from `java.util.concurrent.*` and `java.util.concurrent.atomic.AtomicInteger`. A pool of **4 threads + queue 32** is an illustration, **not** an optimal configuration for every system. If handlers wait heavily on I/O, more concurrency may be needed, though DB connection limits, per-request memory, HTTP client pools, and CPU still govern capacity.
 
-### 5.1. Định cỡ pool phải theo workload
+### 5.1. Size the Pool to the Workload
 
-- **CPU-bound**: số workers quá cao có thể gây context switching; xác định song song thực tế theo CPU quota/cgroup và workload.
-- **I/O-bound**: có thể có nhiều tasks đang chờ, nhưng phải giới hạn downstream connections, request deadlines và memory.
-- **Mixed workload**: tách pool cho tác vụ nền/CPU dài khỏi HTTP dispatch để tránh starvation.
-- **Blocking DB calls**: nếu DB connection pool có 10 connections, HTTP pool 500 threads có thể chỉ tạo 490 threads đang chờ.
-- **Java 21+ virtual threads** giúp concurrency cho blocking I/O, **không làm SQL/query chạy nhanh hơn** và không loại giới hạn resource.
+- **CPU-bound**: too many workers cause context switching; base effective parallelism on CPU quotas/cgroups and workload.
+- **I/O-bound**: many tasks can wait concurrently, but downstream connections, request deadlines, and memory must be bounded.
+- **Mixed workload**: separate long background/CPU pools from HTTP dispatch to prevent starvation.
+- **Blocking DB calls**: if the DB connection pool has 10 connections, a 500-thread HTTP pool may simply leave 490 threads waiting.
+- **Java 21+ virtual threads** help concurrency for blocking I/O, **do not make SQL/queries run faster**, and do not remove resource limits.
 
-Không lấy một số threads “chuẩn” từ Internet rồi áp dụng cứng; đo real load.
+Never grab a "standard" thread count from the Internet and hardcode it; measure real load.
 
-### 5.2. ThreadFactory và names
+### 5.2. ThreadFactory and Thread Names
 
-Đặt tên như `http-worker-1` giúp trace/thread dumps. Production còn có thể đặt uncaught exception handler, theo dõi thread creation, nhưng **không đặt daemon tùy tiện** để né shutdown; hãy có lifecycle rõ. Đừng log raw request body hoặc token vào tên thread/MDC.
+Naming threads like `http-worker-1` helps with traces and thread dumps. Production code can also attach an uncaught exception handler and monitor thread creation, while **avoiding making them daemon threads arbitrarily** to dodge shutdown; maintain an explicit lifecycle. Never log raw request bodies or tokens in thread names or MDC.
 
-### 5.3. Bounded queue không thay bounded request body
+### 5.3. A Bounded Queue Does Not Bound Request Bodies
 
-Hàng đợi executor có 32 tasks vẫn có thể nhận mỗi request body vài GB nếu handler tự `readAllBytes()`. Cần giới hạn total body bytes, stream xử lý từng chunk, content type/length validation và timeout. Không biến queue limit thành cam kết memory limit.
+An executor queue of 32 tasks can still receive multi-GB request bodies if the handler blindly calls `readAllBytes()`. Enforce total body byte limits, stream in chunks, validate content type/length, and enforce timeouts. Never mistake a queue limit for a memory limit.
 
-## 6. HttpHandler chạy đồng thời: shared state phải đúng
+## 6. Concurrent HttpHandler Execution: Shared State Must Be Correct
 
-`HttpHandler.handle(HttpExchange)` có thể được gọi nhiều lần đồng thời với **cùng instance handler**. Đừng nghĩ vì một `HttpHandler` được đăng ký một lần thì mọi request được xử lý tuần tự.
+`HttpHandler.handle(HttpExchange)` can be invoked concurrently by multiple threads on **the same handler instance**. Never assume that because an `HttpHandler` is registered once, requests execute sequentially.
 
-### 6.1. Counter không an toàn
+### 6.1. Unsafe Counters
 
 ~~~java
-// Phản ví dụ: nhiều threads cùng tăng biến thường sẽ có lost updates.
+// Anti-pattern: concurrent increments by multiple threads lose updates.
 int requests;
 void onRequest() {
-    requests++; // read-modify-write không atomic
+    requests++; // non-atomic read-modify-write
 }
 ~~~
 
-Đây là đoạn minh họa, không phải file độc lập. Dùng:
+This is an illustrative snippet, not a standalone file. Use:
 
 ~~~java
 AtomicInteger requests = new AtomicInteger();
@@ -259,41 +259,41 @@ void onRequest() {
 }
 ~~~
 
-Khi tần suất counters rất cao, `LongAdder` có thể hữu ích cho metrics mang tính tổng hợp, nhưng nó **không phải** công cụ thay thế mọi atomic state transition.
+Under very high counter contention, `LongAdder` can help for aggregate metrics, though it is **not** a drop-in replacement for every atomic state transition.
 
-### 6.2. Per-request state khác shared state
+### 6.2. Per-Request State vs. Shared State
 
-| Dữ liệu | Nên để ở đâu? |
+| Data | Where Should It Live? |
 | --- | --- |
-| URI, method, request body, response body | Trong chính `HttpExchange`/local variables của request |
-| User identity/authorization result | Per-exchange context, không static mutable |
-| Count tổng requests | `AtomicLong`/`LongAdder` hoặc metrics service |
-| Mutable shared cache | `ConcurrentHashMap` hoặc cache đã kiểm thử |
+| URI, method, request body, response body | Inside the `HttpExchange` itself / request local variables |
+| User identity / authorization result | Per-exchange context, never static mutable fields |
+| Total request count | `AtomicLong`/`LongAdder` or a metrics service |
+| Mutable shared cache | `ConcurrentHashMap` or a vetted cache |
 | Downstream concurrency slots | `Semaphore` |
-| Database connection | Lấy/đóng theo request/transaction, không share JDBC Connection tùy tiện |
-| Request deadline/cancellation | Per-request state với policy rõ |
-| Test signaling | `CountDownLatch` (chỉ dành cho test ở ví dụ) |
+| Database connection | Acquire/close per request/transaction; never share a JDBC `Connection` arbitrarily |
+| Request deadline/cancellation | Per-request state with explicit policy |
+| Test signaling | `CountDownLatch` (for tests in the example only) |
 
-Đừng giữ `HttpExchange` trong static field hoặc gửi exchange sang background task rồi trả response trước khi task hoàn tất, trừ khi đã thiết kế/làm chủ lifecycle/concurrency của HttpExchange; API mặc định hướng tới handler nhận một exchange, xử lý rồi kết thúc response.
+Do not store `HttpExchange` in a static field or hand an exchange to a background task and respond before the task finishes, unless you fully control `HttpExchange` lifecycle and concurrency; the default API expects a handler to receive an exchange, process it, and finish the response.
 
-### 6.3. Exceptions không tự trở thành response hữu ích
+### 6.3. Exceptions Do Not Automatically Become Useful Responses
 
-Nếu handler ném unchecked exception mà không phát headers/đóng exchange đúng cách, client có thể thấy connection failure/timeout. Hãy bắt lỗi đúng phạm vi, mapping thành HTTP status khi **headers chưa gửi**, log đã lọc và đóng resources trong `finally`/try-with-resources. Nếu response đã bắt đầu streaming, không thể “đổi 200 thành 500” sau khi đã gửi headers; khi đó cần kết thúc/abort theo policy và ghi telemetry.
+If a handler throws an unchecked exception without sending headers/closing the exchange properly, the client may see a connection failure or timeout. Catch exceptions at the proper boundary, map to HTTP statuses when **headers have not been sent**, log redacted details, and close resources in `finally`/try-with-resources. Once streaming has begun, you cannot "change 200 to 500" after headers were sent; abort/close per policy and emit telemetry.
 
-### 6.4. Đừng đồng bộ khóa toàn handler nếu không cần
+### 6.4. Do Not Synchronize the Entire Handler Unnecessarily
 
 ~~~java
-// Phản ví dụ về giảm concurrency không cần thiết.
+// Anti-pattern that needlessly destroys concurrency.
 synchronized void processEntireRequest(HttpExchange exchange) {
-    // Chờ database + gửi network response trong lock chung...
+    // Waiting on database + sending network response under a shared lock...
 }
 ~~~
 
-Nếu mọi request dùng cùng monitor lock để chờ I/O, pool dù có 20 workers cũng có thể **chỉ xử lý thực tế một request một lúc**. Khóa phạm vi shared mutation tối thiểu, dùng thread-safe data structures, tránh giữ lock khi gửi response hoặc chờ external service.
+If every request acquires the same monitor lock while waiting on I/O, even a 20-worker pool may **effectively process only one request at a time**. Minimize locked critical sections around shared mutations, use thread-safe data structures, and avoid holding locks while writing responses or waiting on external services.
 
-## 7. Admission control: Semaphore và HTTP 503 chủ động
+## 7. Admission Control: Semaphore and Proactive HTTP 503
 
-Mục tiêu không chỉ là chạy nhiều threads. Ví dụ một downstream API chỉ chịu được **2 operations cùng lúc**; handler có thể gọi `Semaphore.tryAcquire()`:
+The goal is not just running many threads. Suppose a downstream API supports at most **2 concurrent operations**; the handler can call `Semaphore.tryAcquire()`:
 
 ~~~java
 if (!capacity.tryAcquire()) {
@@ -301,56 +301,56 @@ if (!capacity.tryAcquire()) {
     return;
 }
 try {
-    // Xử lý business operation trong vùng có tối đa 2 permits.
+    // Run business operation within the 2-permit limit.
 } finally {
     capacity.release();
 }
 ~~~
 
-Đây là **đoạn trích** của một handler, không chạy độc lập. Lưu ý:
+This is a handler **excerpt**, not standalone. Note:
 
-- `tryAcquire()` là non-blocking: khi hết permits, trả 503 **ngay trong handler**, không xếp request vào một hàng đợi thứ hai.
-- `release()` trong `finally` bảo đảm permit được trả khi thành công/thất bại sau acquire.
-- Không `release()` nếu acquire thất bại.
-- Nếu yêu cầu chờ thay vì reject, có thể dùng `tryAcquire(timeout, unit)`, nhưng phải tính **request deadline** và interruption.
-- `Semaphore` giới hạn **business operations**, không giới hạn số TCP connections hoặc số HTTP tasks đã vào executor.
-- Với HTTP 503 thường cân nhắc `Retry-After` khi có thời điểm quay lại thực sự phù hợp; tránh bảo khách retry ngay lập tức gây retry storm.
+- `tryAcquire()` is non-blocking: when permits are exhausted, it returns 503 **immediately in the handler** rather than placing the request in a second queue.
+- `release()` in `finally` guarantees the permit is returned on both success and failure after acquisition.
+- Never call `release()` if acquisition failed.
+- If waiting is preferred over immediate rejection, use `tryAcquire(timeout, unit)`, factoring in **request deadlines** and interruption.
+- `Semaphore` bounds **business operations**, not TCP connections or HTTP tasks already admitted to the executor.
+- With HTTP 503, consider `Retry-After` when an accurate retry time exists; avoid telling clients to retry immediately and trigger a retry storm.
 
-### 7.1. 503 khác 429
+### 7.1. 503 vs. 429
 
-- **503 Service Unavailable**: service tạm không có năng lực xử lý vì overload/maintenance.
-- **429 Too Many Requests**: client/tenant vượt **rate limit/quota** do policy đặt ra.
+- **503 Service Unavailable**: the service temporarily lacks capacity due to overload or maintenance.
+- **429 Too Many Requests**: a client/tenant exceeded a configured **rate limit/quota**.
 
-Trong chương trình, `Semaphore` thể hiện **server capacity**, nên trả 503. Một limiter theo tenant/key có thể trả 429 với chính sách cụ thể. Không dùng chúng thay thế cho nhau mà không định nghĩa contract.
+In this program, `Semaphore` represents **server capacity**, so it returns 503. A per-tenant/per-key limiter can return 429 under its specific policy. Do not use them interchangeably without defining the contract.
 
-### 7.2. Backpressure đa tầng
+### 7.2. Multi-Layer Backpressure
 
-Một chiến lược an toàn phối hợp:
+A safe strategy combines:
 
-1. Giới hạn **số active TCP connections**/timeouts ở server hoặc reverse proxy.
-2. Bounded executor queue, rejection policy có thể quan sát.
-3. Bounded in-flight work (Semaphore) trên DB, external services, CPU-heavy routines.
-4. Deadline/timeouts cho client và downstream.
-5. Request body/response body size limits.
-6. HTTP 503/429 rõ, có circuit breaker và load shedding khi hệ thống quá tải.
-7. Retry của clients có **bounded backoff + jitter**, đặc biệt với operations có side effects cần idempotency.
-8. Metrics đầy đủ: in-flight, queue depth, 503, 429, timeouts, request duration, active threads, saturation.
+1. Limiting **active TCP connections**/timeouts at the server or reverse proxy.
+2. Bounded executor queues with observable rejection policies.
+3. Bounded in-flight work (`Semaphore`) around DBs, external services, and CPU-heavy routines.
+4. Deadlines/timeouts for clients and downstream calls.
+5. Request and response body size limits.
+6. Explicit HTTP 503/429 responses, circuit breakers, and load shedding under overload.
+7. Client retries with **bounded backoff + jitter**, especially ensuring idempotency for operations with side effects.
+8. Comprehensive metrics: in-flight count, queue depth, 503s, 429s, timeouts, request duration, active threads, and saturation.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: server đồng thời và kiểm thử thật
+## 8. Complete Java 17+ Program: Concurrent Server and Real Test
 
-`HttpServerExecutorDemo.java` sử dụng **JDK built-in HttpServer** trên `127.0.0.1` và port ngẫu nhiên (`0`), không mở public interface:
+`HttpServerExecutorDemo.java` uses the **JDK built-in `HttpServer`** on `127.0.0.1` and an ephemeral port (`0`), opening no public interface:
 
 - Custom `ThreadPoolExecutor`: `core=4`, `max=4`, `ArrayBlockingQueue<>(32)`, `AbortPolicy`.
-- `server.setExecutor(executor)` trước `server.start()`.
-- Chỉ chấp nhận `GET /work`; `POST /work` trả 405 và header `Allow: GET`; không có context trả 404.
-- `Semaphore(2)` cho phép **hai requests thật** được xử lý cùng lúc.
-- `CountDownLatch` trong test giữ hai requests ở handler cho tới khi main thread quan sát chúng overlap.
-- Một request thứ ba khi hai permits đang bận được handler **chủ động** trả 503.
-- `AtomicInteger` ghi nhận active/peak và accepted/busy requests.
-- `HttpClient.sendAsync` gửi hai requests concurrently, không phụ thuộc `Thread.sleep`.
-- Sau test, `server.stop(1)`, `executor.shutdown()` và `awaitTermination`.
+- `server.setExecutor(executor)` before `server.start()`.
+- Accepts only `GET /work`; `POST /work` returns 405 with `Allow: GET`; unknown paths return 404.
+- `Semaphore(2)` permits **two real requests** to process simultaneously.
+- A `CountDownLatch` in the test holds two requests inside the handler until the main thread observes them overlapping.
+- A third request sent while both permits are occupied receives an **explicit** 503 from the handler.
+- `AtomicInteger` tracks active/peak and accepted/busy counts.
+- `HttpClient.sendAsync` dispatches two requests concurrently without relying on `Thread.sleep`.
+- After the test, `server.stop(1)`, `executor.shutdown()`, and `awaitTermination`.
 
-**Lưu ý:** fixture dùng latch để mô phỏng “xử lý đang chờ” và kiểm thử concurrency, không phải business handler production. Nó không tạo một service lâu dài; server dừng ngay sau main.
+**Note:** the fixture uses latches to simulate "in-flight processing" and verify concurrency, not as a production business handler. It does not run a long-lived service; the server stops right after `main`.
 
 ### 8.1. File HttpServerExecutorDemo.java (runnable)
 
@@ -518,14 +518,14 @@ public final class HttpServerExecutorDemo {
 }
 ~~~
 
-### 8.2. Biên dịch/chạy trên JDK 17+
+### 8.2. Compile and Run on JDK 17+
 
 ~~~bash
 javac -encoding UTF-8 --release 17 --add-modules jdk.httpserver HttpServerExecutorDemo.java
 java --add-modules jdk.httpserver HttpServerExecutorDemo
 ~~~
 
-Stdout **chính xác** đã kiểm thử trên **OpenJDK 24**, target Java 17:
+**Exact** stdout verified on **OpenJDK 24**, Java 17 target:
 
 ~~~text
 overlapping-requests=2
@@ -538,22 +538,22 @@ pool-upper-bound=4
 tests=PASS
 ~~~
 
-### 8.3. Tại sao test này chứng minh concurrency?
+### 8.3. Why Does This Test Prove Concurrency?
 
-- `handler.ready.await(5, SECONDS)` ở main chỉ hoàn tất khi **hai handler invocations đã cùng nhận permit và đang chờ `handler.release`**.
-- Vì request thứ nhất và thứ hai chưa được trả response, chúng **overlap về thời gian**. Đây là kiểm thử concurrency tốt hơn việc gửi hai requests thật nhanh rồi đoán.
-- Request thứ ba được gửi trong lúc **hai permits đều đang bị giữ**, nên nhánh `tryAcquire()==false` trả 503. HTTP 503 này đến từ **application logic**, không phải từ `AbortPolicy`.
-- `peak-active=2` xác nhận cùng thời điểm có hai công việc trong vùng protected; `pool-upper-bound=4` là **giới hạn cấu hình** (không phải số thread thực đã được tạo).
-- `successful-requests=2` là số request được admission/hoàn thành thành công trong fixture. Số request **bao gồm** overload/method/path ở server lớn hơn hai.
-- `method-not-allowed=405` xác nhận POST không đi vào business workflow.
-- `unknown-context=404` là 404 khi server không tìm được path context, không làm tăng business admission count.
-- `tests=PASS` là kết quả assertions, không có nghĩa server đã được load test thực tế cho hàng triệu requests.
+- `handler.ready.await(5, SECONDS)` in `main` completes only when **two handler invocations have both acquired a permit and are waiting on `handler.release`**.
+- Because neither the first nor second request has returned a response yet, they **overlap in time**. This is a far stronger concurrency check than firing two requests quickly and guessing.
+- The third request is sent while **both permits are held**, so `tryAcquire() == false` returns 503. This HTTP 503 comes from **application logic**, not `AbortPolicy`.
+- `peak-active=2` confirms two tasks were concurrently inside the protected region; `pool-upper-bound=4` is the **configured limit** (not the count of threads actually created).
+- `successful-requests=2` is the number of requests admitted and completed successfully in the fixture. Total requests arriving at the server **including** overload/method/path rejections exceed two.
+- `method-not-allowed=405` confirms POST does not enter the business workflow.
+- `unknown-context=404` is the 404 when no path context matches, without incrementing business admission counts.
+- `tests=PASS` reflects the assertions passing, not that the server has been load-tested for millions of requests.
 
-### 8.4. Vì sao dùng HttpExchange trong try-with-resources?
+### 8.4. Why Use HttpExchange in Try-with-Resources?
 
-`HttpExchange` implements `AutoCloseable`. `exchange.close()` kết thúc exchange và đóng input/output streams còn mở. Code dùng `try (exchange)`, và khi gửi response dùng thêm `try (OutputStream output=...)` để đảm bảo output stream được đóng sau khi viết.
+`HttpExchange` implements `AutoCloseable`. `exchange.close()` ends the exchange and closes any still-open input/output streams. The code uses `try (exchange)` and, when sending a response, also `try (OutputStream output = ...)` to ensure the output stream closes after writing.
 
-Javadoc yêu cầu **`sendResponseHeaders(status, length)` trước khi gọi `getResponseBody()`**; với body có độ dài biết trước, `length` phải bằng số **bytes** sẽ viết, nên ví dụ dùng:
+Javadoc requires calling **`sendResponseHeaders(status, length)` before `getResponseBody()`**; for fixed-length bodies, `length` must equal the number of **bytes** to write, so the example uses:
 
 ~~~java
 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
@@ -563,13 +563,13 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ~~~
 
-Đây là **đoạn trích**. Không dùng `String.length()` thay byte count cho tiếng Việt/emoji, vì mỗi Unicode character có thể mã hóa thành nhiều bytes.
+This is an **excerpt**. Never use `String.length()` in place of byte count for Vietnamese/emoji, because each Unicode character can encode to multiple bytes.
 
-Ở Java 17, `sendResponseHeaders(code, 0)` nghĩa **chunked response**, không phải “no body”. Dùng `-1` để báo no response body; Javadoc Java 26 có constants `HttpExchange.RSPBODY_CHUNKED` và `RSPBODY_EMPTY` nhưng chúng là additions Java 26, **không** dùng trong code biên dịch `--release 17`.
+In Java 17, `sendResponseHeaders(code, 0)` means a **chunked response**, not "no body". Use `-1` to signal no response body; Java 26 Javadoc adds constants `HttpExchange.RSPBODY_CHUNKED` and `RSPBODY_EMPTY`, which are Java 26 additions—**do not** use them in code compiled with `--release 17`.
 
-### 8.5. Method và path checks
+### 8.5. Method and Path Checks
 
-`HttpServer.createContext("/work", handler)` dùng **longest literal prefix**. Context `"/work"` có thể match cả `"/work-extra"`; vì vậy handler vẫn kiểm tra:
+`HttpServer.createContext("/work", handler)` uses **longest literal prefix**. Context `"/work"` can also match `"/work-extra"`; therefore the handler still checks:
 
 ~~~java
 if (!"/work".equals(exchange.getRequestURI().getPath())) {
@@ -578,26 +578,26 @@ if (!"/work".equals(exchange.getRequestURI().getPath())) {
 }
 ~~~
 
-Đây là đoạn trích. Không coi `createContext` là router hỗ trợ các patterns nâng cao hoặc tự phân tích authentication/URL normalization. Khi có tham số path, cần canonicalization/validation theo API contract riêng.
+This is an excerpt. Do not treat `createContext` as a router supporting advanced patterns or performing authentication/URL normalization. When paths have parameters, canonicalization and validation must follow an explicit API contract.
 
-### 8.6. Thêm request body một cách an toàn
+### 8.6. Adding Request Body Handling Safely
 
-Nếu mở rộng sang POST:
+If extending to POST:
 
-- Chỉ chấp nhận content type và HTTP methods mong muốn.
-- Giới hạn body ở cả proxy/server/app. Đừng gọi `getRequestBody().readAllBytes()` với input không biết độ dài.
-- Đọc stream có quota (ví dụ tối đa 1 MiB) và timeout/deadline; từ chối 413 khi vượt.
-- Với error path, đảm bảo input/response streams được đóng. Javadoc khuyến nghị consume request body trước khi close để tái sử dụng TCP connection; nếu body quá lớn, chủ động từ chối và **không** cố đọc vô hạn chỉ để keep-alive.
-- Không log credentials, cookies, tokens hay PII trong raw URL/body.
-- Một client ngừng gửi body có thể giữ worker nếu thiếu read timeouts; xử lý ở network/proxy policy và server implementation.
+- Accept only expected content types and HTTP methods.
+- Bound bodies at proxy, server, and app layers. Never call `getRequestBody().readAllBytes()` on unknown-length input.
+- Read streams with a quota (e.g., max 1 MiB) and timeout/deadline; reject with 413 when exceeded.
+- On error paths, ensure input/response streams close. Javadoc recommends consuming the request body before closing to reuse the TCP connection; if a body is oversized, reject promptly and **do not** read endlessly just for keep-alive.
+- Never log credentials, cookies, tokens, or PII from raw URLs/bodies.
+- A client that stalls while sending a body can tie up a worker if read timeouts are absent; address this in network/proxy policies and server configuration.
 
-## 9. Java 21+ runnable: virtual threads làm HTTP handler
+## 9. Java 21+ Runnable: Virtual Threads as HTTP Handlers
 
-Từ Java 21, `Executors.newVirtualThreadPerTaskExecutor()` tạo một **virtual thread mới cho mỗi task**, không phải một pool có số virtual threads cố định. Vì `HttpServer.setExecutor` nhận interface `Executor`, có thể gắn executor này vào `HttpServer`.
+Since Java 21, `Executors.newVirtualThreadPerTaskExecutor()` creates a **new virtual thread for each task**, rather than a fixed-size pool of virtual threads. Because `HttpServer.setExecutor` accepts `Executor`, this executor can be attached directly to `HttpServer`.
 
-Virtual threads phù hợp khi request handlers chủ yếu **chờ blocking I/O**; chúng có thể tăng throughput/concurrency ở workload thích hợp nhưng **không tự làm CPU computation nhanh hơn**, không tự tạo thêm DB connections và không loại memory/network/file limits.
+Virtual threads fit well when request handlers primarily **wait on blocking I/O**; they can raise throughput/concurrency for suitable workloads, yet they **do not make CPU computation faster**, do not create extra DB connections, and do not eliminate memory/network/file limits.
 
-**Dù dùng virtual threads, vẫn cần giới hạn downstream concurrency**. Ví dụ dùng `Semaphore(2)`. Lưu ý `Semaphore` trong demo là minh họa policy và chỉ có một request thực tế, chưa có stress test nhiều virtual requests.
+**Even with virtual threads, you still must bound downstream concurrency.** The example uses `Semaphore(2)`. Note that `Semaphore` in the demo illustrates the policy with a single request and is not a high-load stress test of many virtual requests.
 
 ### 9.1. File HttpServerVirtualThreadDemo.java
 
@@ -682,14 +682,14 @@ public final class HttpServerVirtualThreadDemo {
 }
 ~~~
 
-### 9.2. Biên dịch/chạy (yêu cầu JDK 21+)
+### 9.2. Compile and Run (Requires JDK 21+)
 
 ~~~bash
 javac -encoding UTF-8 --release 21 --add-modules jdk.httpserver HttpServerVirtualThreadDemo.java
 java --add-modules jdk.httpserver HttpServerVirtualThreadDemo
 ~~~
 
-Stdout **chính xác** đã kiểm thử trên OpenJDK 24 với `--release 21`:
+**Exact** stdout verified on OpenJDK 24 with `--release 21`:
 
 ~~~text
 status=200
@@ -698,30 +698,30 @@ downstream-limit=2
 tests=PASS
 ~~~
 
-### 9.3. Giải thích và những gì chưa được chứng minh
+### 9.3. Explanation and What Remains Unproven
 
-`Thread.currentThread().isVirtual()==true` là bằng chứng handler được thực thi bởi virtual thread trong môi trường test. `downstream-limit=2` chỉ in giá trị cấu hình `Semaphore`, **chưa phải** load test xác minh giới hạn dưới tải cao.
+`Thread.currentThread().isVirtual() == true` proves the handler executed on a virtual thread in the test environment. `downstream-limit=2` merely prints the `Semaphore` configuration and **is not** a load test verifying the cap under high load.
 
-`Executors.newVirtualThreadPerTaskExecutor()` có thể tạo **rất nhiều virtual threads** nếu có nhiều requests; đó không phải phương pháp tự giới hạn concurrency. Oracle khuyến nghị **không pool virtual threads**: gắn số threads với số tasks, dùng `Semaphore`/quotas cho downstream resources.
+`Executors.newVirtualThreadPerTaskExecutor()` can create **very many virtual threads** under heavy request volume; it is not an automatic concurrency limiter. Oracle recommends **never pooling virtual threads**: tie threads to tasks, and use `Semaphore`/quotas to protect downstream resources.
 
-Với workload CPU-bound hoặc synchronized/native I/O có đặc điểm đặc biệt, đo hiệu năng và thread pinning/monitoring theo JDK hiện tại. Đừng tin “virtual threads = miễn phí”, cũng đừng ép 10.000 virtual tasks gọi database có pool chỉ 10 connections mà không có admission control.
+For CPU-bound workloads or special synchronized/native I/O characteristics, measure performance and thread pinning/monitoring on your current JDK. Never believe "virtual threads = free", and never push 10,000 virtual tasks into a database with a 10-connection pool without admission control.
 
-### 9.4. Nên dùng platform pool hay virtual threads?
+### 9.4. Platform Pool or Virtual Threads?
 
-| Bối cảnh | Hướng lựa chọn |
+| Scenario | Choice Direction |
 | --- | --- |
-| Java 17 LTS, HTTP server nhỏ, workload có hạn | `ThreadPoolExecutor` có bounded queue |
-| Java 21+ và nhiều handler chờ blocking I/O | Cân nhắc virtual-thread-per-task executor + Semaphore/quotas |
-| Tác vụ CPU nặng | Pool theo CPU resources hoặc đẩy background work có kiểm soát |
-| External service có rate/concurrency limit | Semaphore/rate limiter/circuit breaker, bất kể loại thread |
-| Rất nhiều requests ngắn | Benchmark end-to-end; overhead có thể nằm ở network/serialization |
-| Cần full routing, auth, TLS, metrics, HTTP/2, resiliency | Đánh giá web server/framework chuyên dụng thay vì chỉ thay executor |
+| Java 17 LTS, small HTTP server, bounded workload | `ThreadPoolExecutor` with a bounded queue |
+| Java 21+ with many handlers waiting on blocking I/O | Consider virtual-thread-per-task executor + `Semaphore`/quotas |
+| CPU-heavy tasks | Pool sized to CPU resources or offload to controlled background workers |
+| External service with rate/concurrency limits | `Semaphore`/rate limiter/circuit breaker regardless of thread type |
+| Many very short requests | Benchmark end-to-end; overhead may lie in network/serialization |
+| Need full routing, auth, TLS, metrics, HTTP/2, resiliency | Evaluate a dedicated web server/framework rather than only swapping executors |
 
-## 10. Lifecycle: start, stop và shutdown phải đi cùng nhau
+## 10. Lifecycle: start, stop, and shutdown Must Go Together
 
-### 10.1. HttpServer.stop không tự quản lý custom pool
+### 10.1. `HttpServer.stop` Does Not Manage Custom Pools
 
-`server.stop(delaySeconds)` dừng nhận exchanges mới, chờ các handlers hiện tại hoàn thành tối đa xấp xỉ delay và đóng connections. **Server đã stop không thể start lại**. Một custom `ExecutorService` bạn cấp vào là tài nguyên **bạn sở hữu**, nên phải shutdown rõ ràng.
+`server.stop(delaySeconds)` stops accepting new exchanges, waits up to roughly `delay` for current handlers to finish, and closes connections. **A stopped server cannot be restarted**. A custom `ExecutorService` you supplied is a resource **you own**, so you must shut it down explicitly.
 
 ~~~java
 server.stop(1);
@@ -731,230 +731,230 @@ if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Đây là **đoạn trích**; caller cần tính interruption/cleanup riêng. Với production, deadline shutdown nên căn cứ trên request duration và deployment orchestration, không đơn giản hardcode 1s/5s. `shutdownNow()` gửi interruption tới workers theo khả năng; nó không bảo đảm tự rollback DB hay đóng remote connection đang kẹt.
+This is an **excerpt**; the caller must handle interruption and cleanup separately. In production, shutdown deadlines should match request latencies and deployment orchestration rather than hardcoded 1s/5s values. `shutdownNow()` attempts to interrupt workers; it does not guarantee automatic DB rollback or closing stuck remote connections.
 
-### 10.2. Graceful shutdown hợp lý
+### 10.2. Reasonable Graceful Shutdown
 
-1. Đánh dấu ứng dụng **not ready** để load balancer ngừng gửi traffic mới.
-2. Dừng nhận requests mới hoặc route mới theo orchestration.
-3. Chờ active requests trong deadline đã định.
+1. Mark the application **not ready** so the load balancer stops routing new traffic.
+2. Stop accepting new requests or routes per orchestration.
+3. Wait for active requests within a configured deadline.
 4. `server.stop(graceSeconds)`.
 5. `executor.shutdown()`, `awaitTermination()`.
-6. Nếu quá deadline, `shutdownNow()` và cleanup/telemetry; quản lý transaction/cancellation.
-7. Release downstream clients, DB pools, file descriptors, logging resources.
+6. If the deadline expires, `shutdownNow()` and cleanup/telemetry; manage transactions/cancellation.
+7. Release downstream clients, DB pools, file descriptors, and logging resources.
 
-Ở demo, server là loopback fixture ngắn hạn nên không có load balancer; đoạn `finally` vẫn giữ đúng lifetime.
+In the demo, the server is a short-lived loopback fixture with no load balancer; the `finally` block still preserves proper resource lifetimes.
 
-### 10.3. Không dùng sleep để “đợi request xong”
+### 10.3. Do Not Use sleep to "Wait for Requests to Finish"
 
-`Thread.sleep(2000)` trong main không chứng minh handler đã hoàn tất. Dùng `CompletableFuture.get(timeout)`, `CountDownLatch`, `Phaser` hoặc request-level completion signals. Với prod, dùng counters/in-flight tracking và deadlines. Một worker có thể bị treo do I/O; hãy có timeout và cancellation policy.
+`Thread.sleep(2000)` in `main` does not prove a handler finished. Use `CompletableFuture.get(timeout)`, `CountDownLatch`, `Phaser`, or request-level completion signals. In production, use counters/in-flight tracking and deadlines. A worker can hang on I/O; enforce timeouts and cancellation policies.
 
-### 10.4. Exception ở main vẫn phải dừng server
+### 10.4. Exceptions in main Must Still Stop the Server
 
-Test `try/finally` đảm bảo dù assertion fail, main vẫn `release.countDown()` trước để không giữ hai handlers chờ mãi, sau đó `server.stop` và shutdown pool. Nếu không, các non-daemon worker threads có thể giữ JVM không thoát.
+The test's `try/finally` ensures that even if an assertion fails, `main` calls `release.countDown()` first so the two handlers are not blocked forever, then stops the server and shuts down the pool. Otherwise, non-daemon worker threads can prevent the JVM from exiting.
 
-## 11. Observability và vận hành
+## 11. Observability and Operations
 
-### 11.1. Các metrics cần theo dõi
+### 11.1. Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Requests/sec, response status 2xx/4xx/5xx | Tải và error classes |
-| Active handler tasks | Công việc đang chạy |
-| Executor pool size / active count | Có gần max threads không |
-| Queue depth / remaining capacity | Có đang dồn request tasks không |
-| RejectedExecutionException count | Executor bị saturate/shutdown |
-| Semaphore available permits / rejected admissions | Downstream concurrency pressure |
-| Request p50/p95/p99 latency | Trải nghiệm client |
-| Body read/write timeouts | Slow clients/network |
+| Requests/sec, 2xx/4xx/5xx responses | Traffic and error classes |
+| Active handler tasks | Currently executing work |
+| Executor pool size / active count | Proximity to max threads |
+| Queue depth / remaining capacity | Whether request tasks are backing up |
+| `RejectedExecutionException` count | Executor saturated or shutting down |
+| `Semaphore` available permits / rejected admissions | Downstream concurrency pressure |
+| Request p50/p95/p99 latency | Client experience |
+| Body read/write timeouts | Slow clients / network issues |
 | CPU, heap, GC, thread dumps | Contention, leaks, starvation |
-| Downstream pool utilization | DB/HTTP client là bottleneck thật |
-| Shutdown duration/in-flight requests | Tắt dịch vụ có an toàn không |
+| Downstream pool utilization | Whether DB/HTTP client is the true bottleneck |
+| Shutdown duration / in-flight requests | Whether service drains safely |
 
-`ThreadPoolExecutor.getActiveCount()` và `getQueue().size()` là snapshots có race, dùng làm telemetry tương đối, không làm **business invariant**. Nếu cần chính xác số active nghiệp vụ trong critical section, dùng `Semaphore`/atomic state quản lý riêng.
+`ThreadPoolExecutor.getActiveCount()` and `getQueue().size()` are racy snapshots—useful as relative telemetry, never as **business invariants**. If exact active business counts inside a critical section are needed, track them with a `Semaphore` or dedicated atomic state.
 
-### 11.2. Logs không được lộ dữ liệu
+### 11.2. Logs Must Not Leak Sensitive Data
 
-Log request ID/correlation ID, method, route template, status, duration, overload reason, thread name và exception type đã lọc. Không log raw Authorization, cookies, passwords, tokens, bank/PII payload hoặc toàn bộ URL query nếu chứa secrets. Gắn correlation IDs per exchange; tránh giữ một static mutable “current user” chung cho mọi request.
+Log request ID/correlation ID, method, route template, status, duration, overload reason, thread name, and sanitized exception type. Never log raw `Authorization`, cookies, passwords, tokens, bank/PII payloads, or full query URLs that may contain secrets. Attach correlation IDs per exchange; never hold a shared static mutable "current user" across requests.
 
-### 11.3. Security của HTTP server nhỏ
+### 11.3. Security of a Small HTTP Server
 
-- Demo bind `127.0.0.1`, **không mở Internet**.
-- Nếu public endpoint, cần TLS (có thể `HttpsServer`/`HttpsConfigurator`) hoặc reverse proxy HTTPS đúng, client auth/authorization, quotas/rate limits, CORS/CSRF policy thích hợp.
-- Giới hạn header/body sizes, read/write/deadlines, connection counts, slow clients; kiểm tra version-specific `jdk.httpserver` system properties và reverse proxy protections.
-- Validate path và content type, không tin raw headers và forwarded IP không được kiểm soát.
-- Không để management/metrics endpoint chứa secrets hoặc cho phép hành động nguy hiểm.
-- JDK HttpServer không tự cung cấp full web framework behavior; cần đánh giá phù hợp với SLA và compliance thực tế.
+- The demo binds `127.0.0.1`, **not open to the Internet**.
+- For public endpoints, require TLS (via `HttpsServer`/`HttpsConfigurator` or a proper HTTPS reverse proxy), client auth/authorization, quotas/rate limits, and appropriate CORS/CSRF policies.
+- Limit header/body sizes, read/write deadlines, connection counts, and slow clients; review version-specific `jdk.httpserver` system properties and reverse proxy protections.
+- Validate paths and content types; do not trust raw headers or unverified forwarded IPs.
+- Never expose management/metrics endpoints with secrets or dangerous actions.
+- JDK `HttpServer` does not supply full web framework behavior by itself; evaluate fitness against real SLAs and compliance requirements.
 
-### 11.4. JDK 26 thay đổi HttpExchange attribute behavior
+### 11.4. JDK 26 Changes HttpExchange Attribute Behavior
 
-JDK 26 đã thay đổi default attribute storage trong HTTP server implementation: attributes của `HttpExchange` mặc định theo exchange thay vì chia sẻ với `HttpContext` như implementation trước đó. Vì vậy đừng viết code dựa vào “`exchange.setAttribute` luôn là global context state” rồi dùng nó làm một shared counter giữa requests. Thậm chí trước thay đổi đó, shared mutable state vẫn cần đồng bộ rõ ràng. Dùng explicit thread-safe shared objects như `AtomicInteger` hoặc dependency injection.
+JDK 26 changed default attribute storage in the HTTP server implementation: `HttpExchange` attributes are per-exchange by default instead of shared with `HttpContext` as in earlier implementations. Therefore, never write code assuming "`exchange.setAttribute` is always global context state" to act as a shared counter across requests. Even before that change, shared mutable state required explicit synchronization. Use explicit thread-safe shared objects such as `AtomicInteger` or dependency injection.
 
-## 12. Những lỗi thiết kế dễ gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| Không đặt executor | Default handler có thể chạy trên server thread, handler chậm cản các requests khác | Đặt executor tường minh trước start |
-| Gọi `setExecutor` sau `start` | `IllegalStateException` | Cấu hình trước start |
-| Coi `backlog=64` là 64 requests đang chạy | Hiểu sai tầng TCP | Tách backlog, pool, queue và admission |
-| Dùng `newCachedThreadPool` vô hạn | Threads tăng mạnh dưới burst | Đặt giới hạn theo workload/policy |
-| Dùng `newFixedThreadPool` nhưng tưởng queue bounded | Work queue không giới hạn theo mặc định | `ThreadPoolExecutor` + `ArrayBlockingQueue` |
-| Pool 4 threads nhưng DB 1 connection | Workers chờ DB, throughput kém | Semaphore/pool sizing theo downstream |
-| Bắt `RejectedExecutionException` ở handler để trả 503 | Rejection có thể xảy ra **trước khi handler chạy** | Overload control ở handler/proxy và policy đầy đủ |
-| `CallerRunsPolicy` không suy xét | Dispatch thread có thể bị blocking | Benchmark/đánh giá dispatch architecture |
-| Handler dùng `counter++` | Lost updates | AtomicInteger/LongAdder |
-| `synchronized` toàn handler | Mất concurrency | Thu nhỏ critical section |
-| Trả 503 nhưng quên release permit | Kẹt toàn hệ thống | `try/finally` đúng acquire/release |
-| Dùng `Thread.sleep` để test concurrency | Không chắc requests overlap | Latches/Futures/barriers |
-| Dùng `String.length()` cho body length | Sai UTF-8 Content-Length | `bytes.length` |
-| Không close `HttpExchange` | Leak connection/stream | try-with-resources hoặc finally |
-| Viết response body trước headers | Sai HttpExchange lifecycle | sendResponseHeaders trước |
-| Đọc raw body `readAllBytes` không quota | OOM/DoS | Stream bounded input |
-| Dùng context `"/api"` nghĩ chỉ match `"/api"` | Prefix có thể match `"/api-other"` | Kiểm tra exact path hoặc routing an toàn |
-| Đặt 405 nhưng thiếu Allow | Không hoàn chỉnh HTTP method contract | Thêm `Allow` |
-| Retry GET/POST vô hạn sau 503 | Retry storm/duplicate effects | Exponential backoff/jitter, idempotency |
-| Chỉ gọi `server.stop` | Custom executor còn threads sống | `executor.shutdown/awaitTermination` |
-| Tưởng virtual threads là bounded pool | Không giới hạn concurrent tasks | Semaphore/quota |
-| Tin HttpServer là full production gateway | Thiếu các features vận hành | Reverse proxy/framework nếu cần |
-| Log raw Authorization/PII | Lộ thông tin | Structured/redacted logging |
+| No executor configured | Default handler may run on server thread; slow handler blocks others | Set an explicit executor before `start` |
+| Calling `setExecutor` after `start` | `IllegalStateException` | Configure before starting |
+| Treating `backlog=64` as 64 concurrent requests | Misunderstands TCP layer | Separate backlog, pool, queue, and admission |
+| Using unbounded `newCachedThreadPool` | Threads explode under bursts | Bound based on workload/policy |
+| Using `newFixedThreadPool` assuming a bounded queue | Work queue is unbounded by default | `ThreadPoolExecutor` + `ArrayBlockingQueue` |
+| 4-thread pool with a 1-connection DB | Workers sit waiting on DB; poor throughput | Size `Semaphore`/pools to downstream capacity |
+| Catching `RejectedExecutionException` in handler to return 503 | Rejection occurs **before the handler runs** | Overload control in handler/proxy and full policy |
+| Unconsidered `CallerRunsPolicy` | Dispatch thread can get blocked | Benchmark/evaluate dispatch architecture |
+| Using `counter++` in handler | Lost updates | `AtomicInteger`/`LongAdder` |
+| `synchronized` on entire handler | Destroys concurrency | Minimize critical sections |
+| Returning 503 without releasing permit | System deadlocks | `try/finally` matching acquire/release |
+| Using `Thread.sleep` to test concurrency | Cannot guarantee overlap | Latches/Futures/barriers |
+| Using `String.length()` for body length | Wrong UTF-8 `Content-Length` | `bytes.length` |
+| Not closing `HttpExchange` | Connection/stream leaks | try-with-resources or `finally` |
+| Writing response body before headers | Violates `HttpExchange` lifecycle | `sendResponseHeaders` first |
+| Reading raw body with unbounded `readAllBytes` | OOM/DoS | Bounded input streams |
+| Using context `"/api"` thinking it matches only `"/api"` | Prefix can match `"/api-other"` | Check exact path or safe routing |
+| Returning 405 without `Allow` | Incomplete HTTP method contract | Add `Allow` |
+| Retrying GET/POST infinitely after 503 | Retry storm / duplicate side effects | Exponential backoff/jitter, idempotency |
+| Calling only `server.stop` | Custom executor retains live threads | `executor.shutdown/awaitTermination` |
+| Assuming virtual threads are a bounded pool | Does not cap concurrent tasks | `Semaphore`/quotas |
+| Treating `HttpServer` as a full production gateway | Lacks operational features | Reverse proxy/framework when needed |
+| Logging raw `Authorization`/PII | Data exposure | Structured/redacted logging |
 
-## 13. Checklist kiểm thử integration và load
+## 13. Integration and Load Testing Checklist
 
-Một chương trình chạy `tests=PASS` chưa đủ cho production. Nên kiểm thử:
+A program printing `tests=PASS` is not enough for production. Also test:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hai GET đồng thời | Hai handler thực sự overlap |
-| Request thứ ba khi chỉ hai permits | HTTP 503 có chủ đích, không giữ permit |
-| POST vào GET-only endpoint | HTTP 405 + Allow header |
+| Two concurrent GETs | Both handlers genuinely overlap |
+| Third request when only two permits exist | Deliberate HTTP 503 without leaking a permit |
+| POST to GET-only endpoint | HTTP 405 + `Allow` header |
 | Unknown context | HTTP 404 |
-| URL context prefix edge | Không vô tình xử lý `"/workevil"` |
-| Body UTF-8 có tiếng Việt/emoji | Content-Length bằng byte count, decode đúng |
-| Client ngắt giữa response | Exchange được close, không leak permit |
-| Handler ném IOException | Metrics/log và cleanup vẫn chạy |
-| ThreadPoolExecutor queue đầy | Rejection behavior biết rõ, không mặc định có HTTP 503 |
-| Burst 1K/10K requests | Latency, heap, queue, connection limits trong SLA |
-| Slow client/slow body | Server/proxy deadline đúng |
-| Downstream DB pool cạn | Bounded overload, không deadlock |
-| Request body quá lớn | 413/close theo policy, không OOM |
-| Task CPU-bound | Pool và CPU quota không saturation bất thường |
-| Per-request MDC/user data | Không lẫn dữ liệu giữa threads |
-| HTTP keep-alive reuse | Exchange lifecycle và body reading ổn |
-| Graceful shutdown giữa traffic | No new exchanges, active tasks xử lý deadline |
-| JDK version upgrade | setExecutor, attributes, properties, timeouts đã test |
-| Virtual thread mode | isVirtual true, downstream concurrency vẫn bounded |
-| Security/public exposure | TLS/auth/rate limits, headers và secrets phù hợp |
+| URL context prefix edge | Does not accidentally handle `"/workevil"` |
+| UTF-8 body with Vietnamese/emoji | `Content-Length` matches byte count, decodes cleanly |
+| Client disconnects mid-response | Exchange closes cleanly, no permit leak |
+| Handler throws `IOException` | Metrics/logs and cleanup still execute |
+| Full `ThreadPoolExecutor` queue | Rejection behavior known; do not assume automatic HTTP 503 |
+| 1K/10K request burst | Latency, heap, queue, and connection limits within SLA |
+| Slow client / slow body | Server/proxy deadlines trigger properly |
+| Downstream DB pool exhausted | Bounded overload, no deadlock |
+| Oversized request body | 413/close per policy, no OOM |
+| CPU-bound tasks | Pool and CPU quotas avoid abnormal saturation |
+| Per-request MDC / user data | No cross-thread data mixing |
+| HTTP keep-alive reuse | Stable exchange lifecycle and body reading |
+| Graceful shutdown under traffic | No new exchanges; active tasks finish within deadline |
+| JDK version upgrade | `setExecutor`, attributes, properties, timeouts tested |
+| Virtual thread mode | `isVirtual` true, downstream concurrency remains bounded |
+| Security / public exposure | Appropriate TLS/auth/rate limits, headers, and secrets |
 
-### 13.1. Cách đo concurrency không phụ thuộc timing
+### 13.1. Measuring Concurrency Without Timing Assumptions
 
-Đừng kết luận “server đồng thời vì hai requests đều trả 200”. Nếu không có đồng bộ, request A có thể hoàn tất **trước** request B mà ta không biết. `CountDownLatch` trong demo buộc hai handlers cùng vào vùng protected **trước khi được mở khóa tiếp tục**, từ đó kiểm chứng overlap thực tế.
+Never conclude "the server is concurrent because two requests both returned 200." Without synchronization, request A could finish **before** request B without anyone knowing. `CountDownLatch` in the demo forces both handlers into the protected region **before releasing them to proceed**, thereby proving real overlap.
 
-### 13.2. Đo queueing delay
+### 13.2. Measuring Queueing Delay
 
-Thông thường response latency gồm thời gian TCP/TLS, queue trong server/executor, xử lý handler, downstream latency, response I/O. Nếu chỉ đo handler duration, bạn có thể bỏ qua thời gian client đang đợi dispatch. Hãy đo end-to-end p95/p99, queue depth và admission rejections để tìm root cause.
+End-to-end response latency normally includes TCP/TLS time, server/executor queueing, handler execution, downstream latency, and response I/O. Measuring only handler duration misses how long clients waited to be dispatched. Measure end-to-end p95/p99, queue depth, and admission rejections to locate root causes.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-**1.** `HttpServer.setExecutor` phải gọi trước hay sau `start()`?
+**1.** Should `HttpServer.setExecutor` be called before or after `start()`?
 
-**Đáp án:** Trước `start()`; gọi sau có thể ném `IllegalStateException` theo Javadoc.
+**Answer:** Before `start()`; calling it afterward can throw `IllegalStateException` per Javadoc.
 
-**2.** Khi không đặt custom Executor, HttpServer đảm bảo nhiều worker threads không?
+**2.** Without a custom `Executor`, does `HttpServer` guarantee multiple worker threads?
 
-**Đáp án:** Không. Default implementation dùng thread được tạo bởi `start()`, theo Javadoc; không coi nó là thread pool.
+**Answer:** No. The default implementation uses the thread created by `start()`, per Javadoc; do not treat it as a thread pool.
 
-**3.** `backlog=64` có nghĩa tối đa 64 HTTP requests xử lý đồng thời?
+**3.** Does `backlog=64` mean at most 64 concurrent HTTP requests?
 
-**Đáp án:** Không. Backlog là hàng đợi TCP connections chờ accept, không phải HTTP task/worker/requests limit.
+**Answer:** No. Backlog is the pending TCP accept queue, not an HTTP task/worker/request limit.
 
-**4.** FixedThreadPool có fixed queue không?
+**4.** Does `FixedThreadPool` have a fixed queue?
 
-**Đáp án:** Không. `Executors.newFixedThreadPool` dùng unbounded queue theo factory contract; muốn bounded queue cần cấu hình `ThreadPoolExecutor`.
+**Answer:** No. `Executors.newFixedThreadPool` uses an unbounded queue by factory contract; configure `ThreadPoolExecutor` for a bounded queue.
 
-**5.** Bounded queue có tự khiến client nhận 503?
+**5.** Does a bounded queue automatically give clients 503?
 
-**Đáp án:** Không. Task rejection xảy ra tại executor dispatch. Handler không nhất thiết chạy, và JDK/provider không hứa HTTP 503 tự động.
+**Answer:** No. Task rejection occurs at executor dispatch. The handler may not run, and the JDK/provider does not promise an automatic HTTP 503.
 
-**6.** Vì sao dùng `Semaphore.tryAcquire()` trong handler?
+**6.** Why use `Semaphore.tryAcquire()` inside the handler?
 
-**Đáp án:** Nó kiểm soát số business operations đồng thời và cho phép response 503 nếu đã bận, không đợi vô hạn.
+**Answer:** It bounds concurrent business operations and returns 503 immediately when busy without waiting indefinitely.
 
-**7.** Vì sao phải `release()` trong `finally`?
+**7.** Why must `release()` be in `finally`?
 
-**Đáp án:** Để không rò permit khi handler lỗi, timeout hoặc bị interrupt sau acquire.
+**Answer:** To avoid leaking a permit if the handler throws, times out, or is interrupted after acquiring.
 
-**8.** `AtomicInteger` khác `int++` thế nào?
+**8.** How does `AtomicInteger` differ from `int++`?
 
-**Đáp án:** AtomicInteger có atomic read-modify-write đúng khi nhiều threads cùng tăng, `int++` không atomic.
+**Answer:** `AtomicInteger` provides atomic read-modify-write under multi-threaded increments; `int++` is non-atomic.
 
-**9.** `CountDownLatch` kiểm thử gì trong chương trình?
+**9.** What does `CountDownLatch` test in the program?
 
-**Đáp án:** Xác nhận **hai handlers đã cùng đang chạy/chờ** trước khi test gửi request thứ ba; không dựa vào sleep ngẫu nhiên.
+**Answer:** Confirms **two handlers are concurrently running/waiting** before sending the third request, avoiding flaky sleeps.
 
-**10.** Vì sao response length phải lấy từ `bytes.length`?
+**10.** Why must response length come from `bytes.length`?
 
-**Đáp án:** `sendResponseHeaders` cần độ dài body bằng bytes, còn Java String length là UTF-16 code units, không phải UTF-8 bytes.
+**Answer:** `sendResponseHeaders` expects body length in bytes, whereas Java `String.length()` counts UTF-16 code units, not UTF-8 bytes.
 
-**11.** `server.stop(1)` có shutdown ThreadPoolExecutor do bạn tạo không?
+**11.** Does `server.stop(1)` shut down a `ThreadPoolExecutor` you created?
 
-**Đáp án:** Không tự động quản lý lifecycle của custom executor; ứng dụng gọi shutdown/awaitTermination riêng.
+**Answer:** It does not automatically manage custom executor lifecycles; the application must call `shutdown`/`awaitTermination` separately.
 
-**12.** Virtual threads có pool size cố định không?
+**12.** Do virtual threads have a fixed pool size?
 
-**Đáp án:** `newVirtualThreadPerTaskExecutor` tạo virtual thread mỗi task, không có fixed-size virtual thread pool; giới hạn downstream bằng Semaphore/rate limits.
+**Answer:** `newVirtualThreadPerTaskExecutor` creates a virtual thread per task without a fixed-size pool; bound downstream work with `Semaphore`/rate limits.
 
-**13.** Virtual threads có tăng tốc CPU-heavy work không?
+**13.** Do virtual threads accelerate CPU-heavy work?
 
-**Đáp án:** Không tự làm một tác vụ CPU chạy nhanh; phù hợp khi nhiều tasks chờ blocking I/O và có đủ resources.
+**Answer:** They do not speed up CPU execution by themselves; they suit tasks waiting on blocking I/O given adequate resources.
 
-**14.** Có thể dùng HttpExchange attributes như một global mutable map giữa requests?
+**14.** Can `HttpExchange` attributes be used as a global mutable map across requests?
 
-**Đáp án:** Không nên. JDK 26 còn thay đổi semantics default attribute storage; dùng explicit shared thread-safe state.
+**Answer:** Do not do so. JDK 26 even changes default attribute storage semantics; use explicit shared thread-safe state.
 
-**15.** Khi nào nên dùng HttpsServer/reverse proxy?
+**15.** When should you use `HttpsServer` or a reverse proxy?
 
-**Đáp án:** Khi phục vụ network không tin cậy/cần TLS, auth, rate limiting, production load balancing và security controls; chọn theo yêu cầu, không chỉ vì demo chạy trên localhost.
+**Answer:** When serving untrusted networks or requiring TLS, auth, rate limiting, production load balancing, and security controls; choose based on requirements, not just because a demo runs on localhost.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Chạy `HttpServerExecutorDemo`, giải thích vì sao `overlapping-requests=2` chứng minh concurrency.
-2. Đổi `Semaphore(2)` thành `Semaphore(1)` và điều chỉnh latch/assertions để test một request bị reject.
-3. Đổi pool max từ 4 thành 2; giải thích vì sao request thứ ba có thể phải **chờ trong executor queue** thay vì nhận 503 ngay.
-4. Viết test queue saturation với `AbortPolicy` nhưng **không giả định client luôn thấy HTTP 503**.
-5. Bổ sung metrics `executor.getActiveCount()` và `getQueue().size()`, đo dưới burst.
-6. Thay `AtomicInteger` bằng biến `int` không đồng bộ trong một **test riêng**, quan sát lost updates.
-7. Gửi UTF-8 tiếng Việt trong body response, kiểm tra Content-Length khớp bytes.
-8. Thêm POST JSON có giới hạn 64 KiB và HTTP 413 cho body quá dài.
-9. Dùng `createContext("/api")` rồi request `/apiExtra`, giải thích prefix match.
-10. Đưa processing chậm sang background executor riêng, thiết kế lifecycle/cancellation.
-11. Chạy `HttpServerVirtualThreadDemo` trên JDK 21+, xác nhận `isVirtual()==true`.
-12. Thêm nhiều virtual requests tới một fake downstream có Semaphore=2 và assert peak in-flight <=2.
-13. Thêm endpoint `/health`, không đưa secrets vào response/log.
-14. Viết graceful shutdown test khi có một request đang bị block và deadline khác 0.
-15. Benchmark 1K HTTP requests với bounded platform pool và virtual threads, đo throughput/latency/heap/throttling trên máy thử.
-16. Dùng rate limiter theo client để phân biệt HTTP 429 với 503 do overload.
-17. Thử HTTP client timeout, stop() giữa request và xác minh không leak permit/resources.
+1. Run `HttpServerExecutorDemo` and explain why `overlapping-requests=2` proves concurrency.
+2. Change `Semaphore(2)` to `Semaphore(1)` and adjust latches/assertions to test one request being rejected.
+3. Change pool max from 4 to 2; explain why the third request may **wait in the executor queue** instead of getting 503 immediately.
+4. Write a queue-saturation test with `AbortPolicy` **without assuming the client always receives HTTP 503**.
+5. Add `executor.getActiveCount()` and `getQueue().size()` metrics and observe them under a burst.
+6. Replace `AtomicInteger` with an unsynchronized `int` in a **separate test** and observe lost updates.
+7. Return Vietnamese UTF-8 text in the response body and verify `Content-Length` matches bytes.
+8. Add a JSON POST endpoint with a 64 KiB cap and HTTP 413 for oversized bodies.
+9. Use `createContext("/api")` and request `/apiExtra`, explaining the prefix match.
+10. Offload slow processing to a separate background executor and design its lifecycle/cancellation.
+11. Run `HttpServerVirtualThreadDemo` on JDK 21+ and confirm `isVirtual() == true`.
+12. Send many virtual requests to a simulated downstream with `Semaphore(2)` and assert peak in-flight <= 2.
+13. Add a `/health` endpoint without exposing secrets in responses or logs.
+14. Write a graceful shutdown test with a blocked request and a non-zero delay.
+15. Benchmark 1K HTTP requests with a bounded platform pool vs. virtual threads, measuring throughput, latency, heap, and throttling on your test machine.
+16. Add a per-client rate limiter to distinguish HTTP 429 from 503 overload.
+17. Test HTTP client timeout and `stop()` mid-request, verifying no permit or resource leaks.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Current Official Documentation
 
-- [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `setExecutor` trước `start`, default executor, context prefix, backlog, stop.
-- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response lifecycle, sendResponseHeaders, close.
-- [Oracle Java SE 26 — HttpHandler](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): xử lý một HTTP exchange.
+- [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `setExecutor` before `start`, default executor, context prefix, backlog, stop.
+- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response lifecycle, `sendResponseHeaders`, `close`.
+- [Oracle Java SE 26 — HttpHandler](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): handling an HTTP exchange.
 - [Oracle Java SE 26 — HttpContext](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): context mapping.
 - [Oracle Java SE 26 — package com.sun.net.httpserver](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/package-summary.html): embedded server overview.
-- [Oracle Java SE 26 — jdk.httpserver module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): server API/module-level properties.
-- [Oracle Java SE 26 — HttpsServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): server HTTPS.
-- [Oracle Java SE 26 — Executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html): tác vụ `execute(Runnable)`.
-- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle/shutdown.
+- [Oracle Java SE 26 — jdk.httpserver module](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): server API and module-level properties.
+- [Oracle Java SE 26 — HttpsServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): HTTPS server.
+- [Oracle Java SE 26 — Executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html): `execute(Runnable)` task runner.
+- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle and shutdown.
 - [Oracle Java SE 26 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): pool sizing, queues, rejection handlers, metrics.
-- [Oracle Java SE 26 — Executors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): fixed pool và virtual-thread-per-task executor.
+- [Oracle Java SE 26 — Executors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): fixed pools and virtual-thread-per-task executor.
 - [Oracle Java SE 26 — Semaphore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html): permit-based concurrency bounds.
 - [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): test synchronization.
 - [Oracle Java SE 26 — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queues.
 - [Oracle Java SE 26 — AtomicInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic counters.
 - [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP test client.
-- [Oracle Java SE 26 — Virtual Threads guide](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): Java21+ model, don't pool virtual threads, use Semaphore for resource limits.
-- [Oracle Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): API đối chiếu bản `--release 17`.
-- [Oracle Java SE 21 — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor()` từ Java 21.
+- [Oracle Java SE 26 — Virtual Threads guide](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html): Java 21+ model, do not pool virtual threads, use `Semaphore` for resource limits.
+- [Oracle Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): API reference for `--release 17`.
+- [Oracle Java SE 21 — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): `newVirtualThreadPerTaskExecutor()` since Java 21.
 
-**Ghi nhớ:** Với `HttpServer`, hãy gọi **`setExecutor` trước `start`**, và thiết kế **ba tầng giới hạn độc lập**: TCP backlog, executor pool/queue, và downstream concurrency (ví dụ `Semaphore`). Test bằng yêu cầu HTTP thật có overlap, bảo vệ shared state bằng concurrency primitives, quản lý response/HttpExchange đúng lifecycle và dừng custom executor rõ ràng. Java 21+ virtual threads giúp scale các handlers chờ blocking I/O nhưng **không bỏ giới hạn business resource**. Không dùng một HTTP server gọn như thể nó tự cung cấp đầy đủ production security, routing hoặc overload control.
+**Takeaway:** With `HttpServer`, always call **`setExecutor` before `start`**, and design **three independent bounding layers**: TCP backlog, executor pool/queue, and downstream concurrency (e.g., `Semaphore`). Test using real overlapping HTTP requests, protect shared state with concurrency primitives, manage response/`HttpExchange` lifecycles properly, and shut down custom executors explicitly. Java 21+ virtual threads help scale handlers waiting on blocking I/O but **do not remove business resource limits**. Never treat a lightweight HTTP server as if it automatically provides production-grade security, routing, or overload control.

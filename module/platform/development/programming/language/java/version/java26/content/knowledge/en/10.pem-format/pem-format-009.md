@@ -1,58 +1,58 @@
-# Giới hạn provider và thuật toán được hỗ trợ
+# Provider Limitations and Supported Algorithms
 
-PEM là định dạng văn bản đóng gói dữ liệu nhị phân như chứng chỉ, khóa công khai và khóa riêng. Một PEM hợp lệ về cú pháp chưa chắc có thể được Java chuyển thành đối tượng khóa hoặc dùng trong thao tác mật mã. Việc đó còn phụ thuộc vào loại dữ liệu DER bên trong, thuật toán và key format, các dịch vụ mà provider cung cấp, tham số của khóa, chính sách bảo mật và cấu hình runtime.
+PEM is a text format that packages binary data such as certificates, public keys, and private keys. A syntactically valid PEM is not necessarily convertible by Java into a key object or usable in cryptographic operations. That also depends on the underlying DER data type, the algorithm and key format, the services provided by providers, key parameters, security policies, and runtime configuration.
 
-Java Cryptography Architecture (JCA) tách API mật mã khỏi phần triển khai. Ứng dụng yêu cầu một dịch vụ như KeyFactory, Signature, Cipher hoặc CertificateFactory; provider cung cấp implementation cụ thể. Vì vậy, khi xử lý PEM, cần kiểm tra lần lượt: provider nào đang được cài đặt, provider nào có dịch vụ cần dùng, thuật toán có được triển khai cho dịch vụ đó không, và thao tác thật với khóa/parameters có thành công trong môi trường triển khai không.
+Java Cryptography Architecture (JCA) separates the cryptographic API from the implementation. Applications request a service such as `KeyFactory`, `Signature`, `Cipher`, or `CertificateFactory`; a provider supplies the specific implementation. Therefore, when handling PEM, verify in sequence: which providers are installed, which provider offers the needed service, whether the algorithm is implemented for that service, and whether the actual operation with the key/parameters succeeds in the deployment environment.
 
-Bài này dùng Java 26 làm mốc thực hành. JCA và các engine class là API Java SE ổn định; riêng PEMDecoder và PEMEncoder trong JDK 26 vẫn là preview. JDK 27 tiếp tục preview với API đã thay đổi, còn JEP 542 hoàn tất thiết kế PEM cho nhánh JDK 28. Không nên xem API preview của JDK 26 là hợp đồng tương thích lâu dài.
+This lesson uses Java 26 as its practical baseline. JCA and engine classes are stable Java SE APIs; specifically, `PEMDecoder` and `PEMEncoder` in JDK 26 remain preview. JDK 27 continues the preview with changed APIs, while JEP 542 finalizes the PEM design for the JDK 28 branch. Do not treat JDK 26 preview APIs as a long-term compatibility contract.
 
-## 1. Phân biệt provider, service và algorithm
+## 1. Distinguishing Provider, Service, and Algorithm
 
-Ba khái niệm thường bị nhầm lẫn:
+Three concepts are often confused:
 
-- **Provider** là thành phần cung cấp một hoặc nhiều implementation bảo mật. Provider có tên, phiên bản và danh sách service.
-- **Service** là loại công việc mật mã mà provider thực hiện, ví dụ MessageDigest, Signature, Cipher, KeyFactory, KeyPairGenerator, KeyStore, CertificateFactory hoặc SSLContext.
-- **Algorithm** là thuật toán cụ thể được đăng ký cho một service, ví dụ SHA-256 cho MessageDigest, RSA cho KeyFactory, AES/GCM/NoPadding cho Cipher hoặc TLSv1.3 cho SSLContext.
+- **Provider** is a component supplying one or more security implementations. A provider has a name, version, and list of services.
+- **Service** is the type of cryptographic work a provider performs, such as `MessageDigest`, `Signature`, `Cipher`, `KeyFactory`, `KeyPairGenerator`, `KeyStore`, `CertificateFactory`, or `SSLContext`.
+- **Algorithm** is a specific algorithm registered for a service, such as `SHA-256` for `MessageDigest`, `RSA` for `KeyFactory`, `AES/GCM/NoPadding` for `Cipher`, or `TLSv1.3` for `SSLContext`.
 
-Một thuật toán chỉ có ý nghĩa khi đi cùng service. Ví dụ:
+An algorithm only has meaning when paired with a service. For example:
 
-| Service | Ví dụ algorithm | Mục đích |
+| Service | Example algorithm | Purpose |
 |---|---|---|
-| MessageDigest | SHA-256 | Tạo giá trị băm |
-| Signature | SHA256withRSA, Ed25519, RSASSA-PSS | Ký và xác minh chữ ký |
-| Cipher | AES/GCM/NoPadding | Mã hóa và giải mã dữ liệu |
-| KeyFactory | RSA, EC, Ed25519 | Chuyển đổi khóa giữa KeySpec và đối tượng Key |
-| KeyPairGenerator | RSA, EC, Ed25519 | Tạo cặp khóa |
-| CertificateFactory | X.509 | Đọc chứng chỉ và CRL |
-| CertPathValidator | PKIX | Kiểm tra chuỗi chứng chỉ |
-| KeyStore | PKCS12 | Đọc và lưu khóa, chứng chỉ |
-| SSLContext | TLS, TLSv1.3 | Tạo cấu hình kết nối TLS |
+| MessageDigest | SHA-256 | Compute hash values |
+| Signature | SHA256withRSA, Ed25519, RSASSA-PSS | Sign and verify signatures |
+| Cipher | AES/GCM/NoPadding | Encrypt and decrypt data |
+| KeyFactory | RSA, EC, Ed25519 | Convert keys between KeySpec and Key objects |
+| KeyPairGenerator | RSA, EC, Ed25519 | Generate key pairs |
+| CertificateFactory | X.509 | Read certificates and CRLs |
+| CertPathValidator | PKIX | Validate certificate chains |
+| KeyStore | PKCS12 | Read and store keys and certificates |
+| SSLContext | TLS, TLSv1.3 | Create TLS connection configurations |
 
-Không thể suy ra một provider hỗ trợ mọi service chỉ vì nó có tên trong danh sách provider. Cũng không thể suy ra thuật toán dùng được chỉ vì một service khác hỗ trợ cùng tên thuật toán. Ví dụ, KeyFactory hỗ trợ RSA không tự động chứng minh Cipher hoặc Signature của provider đó cũng hỗ trợ mọi biến thể RSA.
+You cannot infer that a provider supports every service just because its name appears in the provider list. Nor can you infer that an algorithm works merely because another service supports the same algorithm name. For instance, `KeyFactory` supporting `RSA` does not automatically prove that `Cipher` or `Signature` from that provider also supports every RSA variant.
 
-## 2. Provider mặc định thay đổi theo runtime
+## 2. Default Providers Vary by Runtime
 
-Oracle JDK 26 phân phối các implementation mật mã qua nhiều provider. Những tên thường gặp gồm SUN, SunRsaSign, SunJCE và SunJSSE. Các module riêng có thể cung cấp SunEC, SunPKCS11, SunMSCAPI; một số nền tảng có provider hệ điều hành riêng.
+Oracle JDK 26 distributes cryptographic implementations across multiple providers. Common names include `SUN`, `SunRsaSign`, `SunJCE`, and `SunJSSE`. Separate modules may provide `SunEC`, `SunPKCS11`, and `SunMSCAPI`; some platforms include OS-specific providers.
 
-| Provider thường gặp | Nhóm chức năng |
+| Common provider | Functional group |
 |---|---|
-| SUN | MessageDigest, CertificateFactory, CertPath, KeyStore và một số dịch vụ nền tảng |
-| SunRsaSign | RSA, RSASSA-PSS, chữ ký và quản lý khóa RSA |
-| SunJCE | Cipher, Mac, KeyAgreement, SecretKeyFactory và các dịch vụ JCE |
-| SunJSSE | SSLContext, KeyManagerFactory, TrustManagerFactory và TLS |
-| SunEC | Thuật toán elliptic curve và các dịch vụ khóa/chữ ký liên quan |
-| SunPKCS11 | Cầu nối JCA/JCE tới thư viện PKCS#11, smart card hoặc HSM |
-| SunMSCAPI | Tích hợp với kho mật mã của Windows khi module tương ứng có mặt |
+| SUN | `MessageDigest`, `CertificateFactory`, `CertPath`, `KeyStore`, and foundational services |
+| SunRsaSign | RSA, RSASSA-PSS, RSA signatures and key management |
+| SunJCE | `Cipher`, `Mac`, `KeyAgreement`, `SecretKeyFactory`, and JCE services |
+| SunJSSE | `SSLContext`, `KeyManagerFactory`, `TrustManagerFactory`, and TLS |
+| SunEC | Elliptic curve algorithms and related key/signature services |
+| SunPKCS11 | JCA/JCE bridge to PKCS#11 libraries, smart cards, or HSMs |
+| SunMSCAPI | Integration with the Windows cryptographic store when the module is present |
 
-Đây là định hướng để đọc tài liệu, không phải danh sách cứng mà ứng dụng được phép giả định. Provider có thể không có trong một runtime image rút gọn, module tùy chọn có thể không được đưa vào image, hệ điều hành có thể cung cấp implementation khác, và nhà cung cấp JDK khác có thể dùng tên provider khác.
+This is a guide for reading documentation, not a hardcoded list that applications are allowed to assume. A provider may be absent in a trimmed runtime image, optional modules may be excluded from the image, the operating system may supply different implementations, and other JDK vendors may use different provider names.
 
-SunPKCS11 cũng cần hiểu đúng: bản thân provider này không chứa toàn bộ thuật toán. Nó chuyển tiếp yêu cầu tới native PKCS#11 library và token được cấu hình. Vì vậy, việc thấy SunPKCS11 trong danh sách chưa chứng minh HSM đã kết nối, đã đăng nhập hoặc có mechanism phù hợp cho khóa cần dùng.
+`SunPKCS11` also needs to be understood accurately: the provider itself does not contain all algorithms. It forwards requests to a configured native PKCS#11 library and token. Therefore, seeing `SunPKCS11` in the list does not prove an HSM is connected, logged in, or has the appropriate mechanism for the needed key.
 
-## 3. Liệt kê provider và service ngay trong JVM
+## 3. Listing Providers and Services Directly in the JVM
 
-Đừng dựa vào một bảng thuật toán chép từ máy phát triển. Hãy truy vấn runtime thực tế đang chạy ứng dụng.
+Do not rely on an algorithm table copied from a development machine. Query the actual runtime running the application.
 
-Tạo file ProviderInventory.java:
+Create `ProviderInventory.java`:
 
 ~~~java
 import java.security.Provider;
@@ -84,16 +84,16 @@ public class ProviderInventory {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK mục tiêu:
+Compile and run with the target JDK:
 
 ~~~sh
 javac ProviderInventory.java
 java ProviderInventory
 ~~~
 
-Security.getProviders() trả về các provider đã đăng ký theo thứ tự ưu tiên. Provider.getServices() trả về tập service mà provider công bố. Mỗi Provider.Service cho biết service type, algorithm và implementation class.
+`Security.getProviders()` returns registered providers in priority order. `Provider.getServices()` returns the set of services published by the provider. Each `Provider.Service` reports the service type, algorithm, and implementation class.
 
-Để xem các tên thuật toán đã đăng ký cho một service, có thể dùng:
+To view registered algorithm names for a service, you can use:
 
 ~~~java
 import java.security.Security;
@@ -103,11 +103,11 @@ System.out.println(Security.getAlgorithms("MessageDigest"));
 System.out.println(Security.getAlgorithms("Cipher"));
 ~~~
 
-Security.getAlgorithms(serviceName) trả về tập tên algorithm/type mà các provider đang cài đặt cung cấp cho service đó. Tập này hữu ích để khám phá, nhưng chưa chứng minh một phép toán cụ thể sẽ khởi tạo thành công với key, parameters và chính sách bảo mật đang dùng.
+`Security.getAlgorithms(serviceName)` returns the set of algorithm/type names offered for that service by installed providers. This set is useful for discovery, though it does not yet prove a specific operation will initialize successfully with the key, parameters, and security policy in use.
 
-## 4. Kiểm tra provider nào cung cấp một dịch vụ cụ thể
+## 4. Checking Which Provider Supplies a Specific Service
 
-Provider.getService(type, algorithm) cho phép truy vấn một implementation cụ thể:
+`Provider.getService(type, algorithm)` lets you query a specific implementation:
 
 ~~~java
 import java.security.Provider;
@@ -135,20 +135,20 @@ public class FindService {
 }
 ~~~
 
-Tên algorithm không phân biệt chữ hoa/chữ thường trong API JCA. Tuy nhiên, nên dùng tên chuẩn trong Java Security Standard Algorithm Names thay vì dựa vào alias riêng của một provider. Không phải provider nào cũng đăng ký cùng một alias.
+Algorithm names are case-insensitive in the JCA API. However, use standard names from the Java Security Standard Algorithm Names rather than relying on a provider-specific alias. Not every provider registers the same aliases.
 
-Có thể kiểm tra theo bộ lọc của Security.getProviders:
+You can check using the filter of `Security.getProviders`:
 
 ~~~java
 Provider[] providers =
     Security.getProviders("Signature.SHA256withRSA");
 ~~~
 
-Bộ lọc này trả về các provider có service và algorithm phù hợp, theo thứ tự ưu tiên. Nếu kết quả null, không có provider đã đăng ký nào đáp ứng tiêu chí đó trong runtime hiện tại.
+This filter returns providers that have a matching service and algorithm, in priority order. If the result is `null`, no registered provider satisfies that criterion in the current runtime.
 
-## 5. Xác nhận bằng getInstance và provider thực tế được chọn
+## 5. Confirming with getInstance and the Actual Selected Provider
 
-Cách kiểm tra có ý nghĩa nhất là yêu cầu chính engine class mà ứng dụng sẽ sử dụng. Nếu không truyền provider, JCA tìm implementation theo thứ tự ưu tiên đã đăng ký.
+The most meaningful check is requesting the exact engine class the application will use. Without passing a provider, JCA searches for implementations in registered priority order.
 
 ~~~java
 import java.security.MessageDigest;
@@ -182,35 +182,35 @@ public class EngineCheck {
 }
 ~~~
 
-Một lần getInstance thành công xác nhận runtime đã tìm được implementation cho service/algorithm được yêu cầu. Provider được chọn có thể khác nhau giữa các engine. Ví dụ, KeyFactory có thể đến từ một provider, Signature đến từ provider khác và Cipher đến từ provider thứ ba.
+A successful `getInstance` confirms the runtime found an implementation for the requested service/algorithm. The selected provider may differ between engines. For example, `KeyFactory` may come from one provider, `Signature` from another, and `Cipher` from a third.
 
-Với Cipher, hãy ghi đầy đủ transformation theo dạng algorithm/mode/padding, ví dụ AES/GCM/NoPadding. Không dựa vào mode hoặc padding mặc định của provider vì các mặc định có thể khác nhau. Tránh ECB khi mã hóa nhiều block dữ liệu; với GCM, phải bảo đảm nonce không bị dùng lại dưới cùng một khóa và xác minh authentication tag khi giải mã.
+For `Cipher`, write the full transformation in the form `algorithm/mode/padding`, such as `AES/GCM/NoPadding`. Do not rely on provider-default modes or paddings because defaults can vary. Avoid ECB when encrypting multiple blocks of data; with GCM, ensure nonces are never reused under the same key and verify the authentication tag on decryption.
 
-Khi getInstance thất bại với NoSuchAlgorithmException, runtime không tìm thấy implementation phù hợp cho service/algorithm đó. Khi gọi getInstance với tên provider mà provider chưa được đăng ký, có thể gặp NoSuchProviderException. Khi provider tồn tại nhưng thiếu service cần thiết, thao tác cũng thất bại.
+When `getInstance` fails with `NoSuchAlgorithmException`, the runtime could not find a matching implementation for that service/algorithm. When calling `getInstance` with a provider name that is not registered, `NoSuchProviderException` may occur. When the provider exists but lacks the needed service, the operation also fails.
 
-Việc tạo engine object chưa chắc đã đủ để dùng thành công. Một số engine cần init với khóa, IV, AlgorithmParameterSpec, certificate chain, token login hoặc thiết bị phần cứng. Hãy kiểm tra bằng một thao tác thực tế có kiểm soát trong môi trường test.
+Creating the engine object is not always sufficient for successful use. Some engines must be initialized with keys, IVs, `AlgorithmParameterSpec`, certificate chains, token logins, or hardware devices. Verify with a controlled real operation in a test environment.
 
-## 6. Hỗ trợ thuật toán không đồng nghĩa được phép sử dụng
+## 6. Algorithm Support Does Not Equal Permission to Use
 
-Có ba lớp kiểm tra độc lập:
+There are three independent layers of verification:
 
-1. Provider có đăng ký service/algorithm không?
-2. Implementation có xử lý được key, key size, parameters và format đang dùng không?
-3. Chính sách bảo mật của runtime có cho phép dùng thuật toán đó trong ngữ cảnh cụ thể không?
+1. Does a provider register the service/algorithm?
+2. Can the implementation handle the key, key size, parameters, and format in use?
+3. Does the runtime's security policy allow using that algorithm in the specific context?
 
-Một thuật toán có thể xuất hiện trong Security.getAlgorithms nhưng vẫn bị chặn khi xác minh chứng chỉ hoặc thương lượng TLS. Ngược lại, Cipher có thể tạo được engine object nhưng init thất bại vì key length hoặc parameter không được provider hỗ trợ.
+An algorithm may appear in `Security.getAlgorithms` yet still be blocked during certificate verification or TLS negotiation. Conversely, `Cipher` may instantiate an engine object yet fail `init` because a key length or parameter is unsupported by the provider.
 
-Oracle JDK dùng các security property trong file java.security để giới hạn thuật toán trong các ngữ cảnh khác nhau:
+Oracle JDK uses security properties in the `java.security` file to restrict algorithms in different contexts:
 
-| Security property | Phạm vi chính |
+| Security property | Primary scope |
 |---|---|
-| jdk.crypto.disabledAlgorithms | Chặn service/algorithm ở tầng JCA/JCE theo tên service và algorithm |
-| jdk.tls.disabledAlgorithms | Hạn chế protocol, cipher suite, key size, signature scheme và thành phần trong TLS/DTLS |
-| jdk.certpath.disabledAlgorithms | Hạn chế thuật toán và kích thước khóa trong quá trình xây dựng/kiểm tra certification path |
-| jdk.jar.disabledAlgorithms | Hạn chế thuật toán dùng trong xác minh chữ ký JAR |
-| jdk.security.legacyAlgorithms | Đánh dấu thuật toán cũ theo các quy tắc của công cụ/chức năng bảo mật liên quan |
+| `jdk.crypto.disabledAlgorithms` | Blocks services/algorithms at the JCA/JCE layer by service and algorithm name |
+| `jdk.tls.disabledAlgorithms` | Restricts protocols, cipher suites, key sizes, signature schemes, and components in TLS/DTLS |
+| `jdk.certpath.disabledAlgorithms` | Restricts algorithms and key sizes during certification path building/validation |
+| `jdk.jar.disabledAlgorithms` | Restricts algorithms used in JAR signature verification |
+| `jdk.security.legacyAlgorithms` | Marks legacy algorithms per rules of related security tools/features |
 
-Có thể đọc giá trị hiện tại của một số property:
+You can read the current values of several properties:
 
 ~~~java
 import java.security.Security;
@@ -229,13 +229,13 @@ System.out.println(
 );
 ~~~
 
-Các property này là cấu hình của implementation. Tên, giá trị mặc định và cách áp dụng có thể khác giữa các nhà cung cấp JDK; không giả định mọi runtime đều xử lý chúng giống Oracle JDK. Với ứng dụng cần tuân thủ chính sách tổ chức, hãy kiểm tra tài liệu của đúng JDK và provider đang triển khai.
+These properties are implementation configuration. Names, default values, and enforcement behavior may differ across JDK vendors; do not assume every runtime handles them identically to Oracle JDK. For applications requiring organizational policy compliance, inspect the documentation of the exact JDK and provider deployed.
 
-Không gỡ thuật toán khỏi disabledAlgorithms chỉ để làm cho một PEM cũ hoặc một kết nối TLS cũ hoạt động. Nếu chứng chỉ hoặc khóa dùng thuật toán không còn được chấp nhận, cần thay chứng chỉ/khóa hoặc cập nhật đầu bên kia theo chuẩn bảo mật hiện hành.
+Do not remove an algorithm from `disabledAlgorithms` merely to make an old PEM or legacy TLS connection work. If a certificate or key uses an algorithm that is no longer acceptable, replace the certificate/key or update the peer to current security standards.
 
-## 7. Kiểm tra giới hạn key size và tham số
+## 7. Checking Key Size and Parameter Limits
 
-Cipher.getMaxAllowedKeyLength(algorithm) cho biết giới hạn độ dài khóa được phép theo jurisdiction policy hiện tại:
+`Cipher.getMaxAllowedKeyLength(algorithm)` reports the allowed key length limit under the current jurisdiction policy:
 
 ~~~java
 import javax.crypto.Cipher;
@@ -246,26 +246,26 @@ int maxAesBits =
 System.out.println("Maximum AES key length: " + maxAesBits);
 ~~~
 
-Trong Oracle JDK hiện đại, cấu hình mặc định cho phép các thuật toán có độ mạnh không bị giới hạn bởi bộ policy giới hạn cũ. Tuy nhiên, tổ chức hoặc môi trường triển khai có thể cấu hình jurisdiction policy khác theo yêu cầu pháp lý. Kết quả từ getMaxAllowedKeyLength chỉ nói về giới hạn policy của Cipher; nó không xác nhận provider, token hay thuật toán cụ thể có thể thực hiện mọi key size.
+In modern Oracle JDK, the default configuration allows unlimited strength algorithms without the old restricted policy limits. However, an organization or deployment environment may configure a different jurisdiction policy due to legal requirements. The result of `getMaxAllowedKeyLength` only speaks to the `Cipher` policy limit; it does not confirm that a provider, token, or specific algorithm supports every key size.
 
-Ngoài key size, cần kiểm tra:
+Beyond key size, check:
 
-- Loại khóa: RSA, EC, Ed25519, X25519 hoặc loại khác.
-- Key format: PKCS#8 cho private key, X.509 SubjectPublicKeyInfo cho public key, X.509 cho certificate.
-- Thuật toán và tham số: ví dụ RSASSA-PSS cần PSSParameterSpec phù hợp; AES-GCM cần GCMParameterSpec với nonce và tag length phù hợp.
-- Đường cong elliptic hoặc named group mà provider hỗ trợ.
-- Provider có thể thao tác với khóa phần cứng hay không.
-- Key có export được hay không; khóa trong HSM thường có thể là non-exportable.
+- Key type: RSA, EC, Ed25519, X25519, or another type.
+- Key format: PKCS#8 for private keys, X.509 SubjectPublicKeyInfo for public keys, X.509 for certificates.
+- Algorithm and parameters: e.g., RSASSA-PSS requires a suitable `PSSParameterSpec`; AES-GCM requires a `GCMParameterSpec` with appropriate nonce and tag length.
+- Elliptic curves or named groups supported by the provider.
+- Whether the provider can operate with hardware-backed keys.
+- Whether the key is exportable; keys in an HSM are often non-exportable.
 
-Đừng nhầm việc provider hỗ trợ RSA với việc nó chấp nhận mọi kích thước RSA hoặc mọi loại key encoding. Tương tự, hỗ trợ EC không có nghĩa mọi named curve đều được phép trong TLS hoặc được provider triển khai.
+Do not confuse a provider supporting RSA with it accepting every RSA key size or every key encoding. Similarly, supporting EC does not mean every named curve is permitted in TLS or implemented by the provider.
 
-## 8. Giới hạn provider khi giải mã PEM trong JDK 26
+## 8. Provider Limitations When Decoding PEM in JDK 26
 
-Trong JDK 26, PEMDecoder là preview API thuộc JEP 524 (Second Preview). PEMDecoder.of() có thể giải mã các loại PEM được hỗ trợ thành đối tượng như X509Certificate, X509CRL, PublicKey, PrivateKey hoặc EncryptedPrivateKeyInfo. Với khóa, lớp đối tượng được tạo còn phụ thuộc thuật toán và KeyFactory có sẵn.
+In JDK 26, `PEMDecoder` is a preview API under JEP 524 (Second Preview). `PEMDecoder.of()` can decode supported PEM types into objects such as `X509Certificate`, `X509CRL`, `PublicKey`, `PrivateKey`, or `EncryptedPrivateKeyInfo`. For keys, the constructed object class also depends on the algorithm and available `KeyFactory`.
 
-PEM header xác định loại cấu trúc được đóng gói, không tự xác định provider hay bảo đảm thuật toán có thể dùng được. Ví dụ, PRIVATE KEY thường mang private key theo PKCS#8; PUBLIC KEY mang public key theo SubjectPublicKeyInfo của X.509; CERTIFICATE chứa chứng chỉ X.509; ENCRYPTED PRIVATE KEY chứa cấu trúc EncryptedPrivateKeyInfo. Decoder có thể nhận diện cấu trúc, nhưng việc tạo PrivateKey/PublicKey vẫn cần KeyFactory phù hợp với thuật toán bên trong. Đọc được certificate cũng không đồng nghĩa chữ ký trên certificate chain được policy chấp nhận.
+The PEM header identifies the type of encapsulated structure; it does not by itself determine the provider or guarantee the algorithm is usable. For instance, `PRIVATE KEY` usually carries a PKCS#8 private key; `PUBLIC KEY` carries an X.509 SubjectPublicKeyInfo public key; `CERTIFICATE` contains an X.509 certificate; `ENCRYPTED PRIVATE KEY` contains an `EncryptedPrivateKeyInfo` structure. The decoder can recognize the structure, but constructing `PrivateKey`/`PublicKey` still requires a `KeyFactory` matching the inner algorithm. Reading a certificate also does not mean the signatures on the certificate chain are accepted by policy.
 
-Ví dụ giải mã private key PKCS#8:
+Example decoding a PKCS#8 private key:
 
 ~~~java
 import java.nio.file.Files;
@@ -288,18 +288,18 @@ public class DecodePrivateKey {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 26:
+Compile and run with JDK 26:
 
 ~~~sh
 javac --enable-preview --release 26 DecodePrivateKey.java
 java --enable-preview DecodePrivateKey
 ~~~
 
-PEMDecoder là preview, vì vậy phải bật preview ở cả compiler và JVM. Đây là API Java SE preview trong java.base, không cần thêm module provider riêng.
+`PEMDecoder` is preview, so preview must be enabled in both the compiler and the JVM. It is a Java SE preview API in `java.base`, requiring no separate provider module.
 
-### 8.1. Chọn provider cho KeyFactory và CertificateFactory
+### 8.1. Selecting a Provider for KeyFactory and CertificateFactory
 
-JDK 26 cung cấp withFactory(Provider) để cấu hình PEMDecoder dùng provider được chỉ định khi lấy KeyFactory và CertificateFactory:
+JDK 26 provides `withFactory(Provider)` to configure `PEMDecoder` to use the specified provider when obtaining `KeyFactory` and `CertificateFactory`:
 
 ~~~java
 import java.nio.file.Files;
@@ -335,13 +335,13 @@ public class DecodeWithProvider {
 }
 ~~~
 
-Thay MyCryptoProvider bằng tên provider thực tế được cấu hình trong môi trường. Ví dụ này chỉ có ý nghĩa khi provider đó có KeyFactory cho thuật toán của private key. Nếu cần giải mã certificate bằng cùng decoder, provider cũng phải cung cấp CertificateFactory X.509 phù hợp.
+Replace `MyCryptoProvider` with the actual provider name configured in the environment. This example is only meaningful when that provider has a `KeyFactory` for the private key's algorithm. If certificates also need to be decoded with the same decoder, the provider must also supply a matching X.509 `CertificateFactory`.
 
-Điểm cần nhớ: withFactory trong JDK 26 chỉ cấu hình KeyFactory và CertificateFactory mà PEMDecoder sử dụng để tạo đối tượng khóa/chứng chỉ. Không suy ra rằng mọi thao tác Signature, Cipher, Mac, KeyAgreement hoặc SSLContext về sau đều tự động dùng cùng provider. Hãy lấy engine object cho từng thao tác và kiểm tra provider được chọn riêng.
+Key point to remember: `withFactory` in JDK 26 only configures the `KeyFactory` and `CertificateFactory` that `PEMDecoder` uses to instantiate key/certificate objects. Do not infer that all subsequent `Signature`, `Cipher`, `Mac`, `KeyAgreement`, or `SSLContext` operations automatically use that same provider. Obtain the engine object for each operation and verify the chosen provider separately.
 
-### 8.2. Khóa PEM được mã hóa
+### 8.2. Encrypted PEM Keys
 
-Với PEM loại ENCRYPTED PRIVATE KEY, decoder chưa cấu hình giải mã trả về EncryptedPrivateKeyInfo. Khi cấu hình password bằng withDecryption(char[]), decoder có thể giải mã nội dung khóa theo cơ chế được hỗ trợ:
+For PEMs of type `ENCRYPTED PRIVATE KEY`, an unconfigured decoder returns `EncryptedPrivateKeyInfo`. When configured with a password via `withDecryption(char[])`, the decoder can decrypt the key contents using supported mechanisms:
 
 ~~~java
 import java.nio.file.Files;
@@ -362,55 +362,55 @@ PrivateKey key =
     decoder.decode(pem, PrivateKey.class);
 ~~~
 
-Đây là ví dụ về API preview của JDK 26. Không ghi password vào source code, command line, log hoặc file cấu hình được commit. Xóa nội dung mảng password sau khi dùng khi có thể; việc này giảm thời gian giữ bí mật trong heap nhưng không bảo đảm JVM đã xóa mọi bản sao nội bộ.
+This is an example of the JDK 26 preview API. Do not write passwords into source code, command lines, logs, or committed configuration files. Clear the password array's contents after use when possible; this reduces how long the secret remains in the heap, though it does not guarantee the JVM has cleared all internal copies.
 
-Cần phân biệt hai loại lỗi: lỗi giải mã PEM/DER và lỗi do provider không hỗ trợ thuật toán hoặc parameters của khóa. Nếu sai password, thuật toán mã hóa khóa không được hỗ trợ hoặc provider thiếu service, quá trình giải mã có thể thất bại. Không thử lần lượt nhiều provider hoặc thuật toán yếu hơn một cách tự động để né lỗi; hãy xác định đúng định dạng và chính sách mã hóa của nguồn PEM.
+Distinguish two kinds of errors: PEM/DER decoding errors and errors caused by a provider not supporting the key's algorithm or parameters. If the password is wrong, the key encryption algorithm is unsupported, or the provider lacks a service, decoding may fail. Do not automatically try multiple providers or weaker algorithms in sequence to work around errors; determine the exact format and encryption policy of the PEM source.
 
-## 9. PEM API thay đổi theo JDK: không dùng nhầm preview cũ
+## 9. The PEM API Changes Across JDKs: Do Not Use Old Previews by Mistake
 
-PEM API là phần mới của JDK, nhưng trạng thái và tên API đã thay đổi qua các bản phát hành:
+The PEM API is a new part of the JDK, and both its status and API names have changed across releases:
 
-| JDK | JEP | Trạng thái | Điểm cần chú ý |
+| JDK | JEP | Status | Points to note |
 |---|---|---|---|
-| JDK 25 | JEP 470 | Preview lần đầu | Thiết kế API PEM ban đầu |
-| JDK 26 | JEP 524 | Preview lần thứ hai | Dùng DEREncodable, withFactory(Provider) |
-| JDK 27 | JEP 538 | Preview lần thứ ba | Đổi DEREncodable thành BinaryEncodable; withFactory đổi thành withFactoriesOf |
-| JDK 28 development | JEP 542 | Final API đã hoàn tất trong nhánh phát triển | JDK 28 chưa GA tại ngày 27-11-2026 |
+| JDK 25 | JEP 470 | First preview | Initial PEM API design |
+| JDK 26 | JEP 524 | Second preview | Uses `DEREncodable`, `withFactory(Provider)` |
+| JDK 27 | JEP 538 | Third preview | Renames `DEREncodable` to `BinaryEncodable`; `withFactory` renamed to `withFactoriesOf` |
+| JDK 28 development | JEP 542 | Final API completed in development branch | JDK 28 is not yet GA as of 27-11-2026 |
 
-Các thay đổi này có ý nghĩa trực tiếp khi nâng cấp. Source code dùng withFactory của JDK 26 không thể được giả định là biên dịch nguyên trạng với API JDK 27. Class file đã biên dịch bằng preview của JDK 26 cũng không phải binary tương thích để mang sang JDK 27.
+These changes have direct consequences when upgrading. Source code using JDK 26's `withFactory` cannot be assumed to compile unchanged with the JDK 27 API. Class files compiled with JDK 26 preview are also not binary-compatible for carrying over to JDK 27.
 
-Với JDK 27, PEM API vẫn cần preview flag và dùng tên API mới theo JEP 538. Với JDK 28 đã phát hành, dùng API final theo JEP 542 và không bật preview cho PEM. Trước khi nâng cấp, hãy biên dịch lại bằng đúng JDK đích và kiểm tra Javadoc của phiên bản đó.
+With JDK 27, the PEM API still requires preview flags and uses the new API names per JEP 538. With a released JDK 28, use the final API per JEP 542 and do not enable preview for PEM. Before upgrading, recompile with the exact target JDK and check that version's Javadoc.
 
-## 10. Provider cho HSM, PKCS#11 và môi trường tuân thủ
+## 10. Providers for HSMs, PKCS#11, and Compliant Environments
 
-Khi khóa riêng nằm trong HSM hoặc smart card, ứng dụng thường không nên xuất private key ra file PEM. SunPKCS11 kết nối JCA với native PKCS#11 library; token có thể chỉ cho phép ký hoặc giải mã bằng handle của khóa, không cho phép lấy raw private key bytes.
+When a private key resides in an HSM or smart card, applications normally should not export the private key to a PEM file. `SunPKCS11` connects JCA to a native PKCS#11 library; the token may only permit signing or decrypting using a key handle, disallowing raw private key bytes extraction.
 
-Quy trình triển khai cần xác minh:
+The deployment process must verify:
 
-1. Module jdk.crypto.cryptoki có trong runtime image.
-2. Native PKCS#11 library và file cấu hình đúng với thiết bị.
-3. Provider được configure và đăng ký thành công.
-4. Token đã được nhận diện và đăng nhập theo cơ chế được phê duyệt.
-5. Provider cung cấp đúng service và algorithm cần dùng.
-6. Key object trên token có quyền sử dụng cho thao tác tương ứng.
-7. Ứng dụng gọi getInstance và init với khóa thật trong môi trường tích hợp.
+1. The `jdk.crypto.cryptoki` module is present in the runtime image.
+2. The native PKCS#11 library and configuration file match the device.
+3. The provider is configured and registered successfully.
+4. The token has been recognized and logged in via an approved mechanism.
+5. The provider offers the required service and algorithm.
+6. The key object on the token has usage permissions for the corresponding operation.
+7. The application calls `getInstance` and `init` with the real key in the integration environment.
 
-Không nhầm PEM import với HSM key reference. PEM thường chứa vật liệu khóa có thể xuất dưới dạng PKCS#8 hoặc public key X.509; HSM có thể chỉ cung cấp một đối tượng khóa không export được. Trong trường hợp đó, ứng dụng giữ tham chiếu PrivateKey do provider trả về và dùng Signature hoặc Cipher thông qua provider, thay vì cố encode private key thành PEM.
+Do not confuse a PEM import with an HSM key reference. PEM typically holds exportable key material in PKCS#8 or X.509 public key form; an HSM may only expose a non-exportable key object. In that case, the application holds the `PrivateKey` reference returned by the provider and uses `Signature` or `Cipher` through the provider, rather than attempting to encode the private key into PEM.
 
-Với yêu cầu FIPS hoặc chứng nhận tương tự, cần sử dụng đúng provider, phiên bản, cấu hình và môi trường đã được tổ chức chứng nhận. Chỉ truyền tên provider vào getInstance không tự biến runtime thành môi trường tuân thủ. Phải kiểm tra tài liệu chứng nhận, chế độ hoạt động, thứ tự provider và các service được phép dùng.
+For FIPS or similar certification requirements, you must use the exact certified provider, version, configuration, and environment. Passing a provider name to `getInstance` alone does not make the runtime a compliant environment. You must inspect certification documentation, operating mode, provider ordering, and permitted services.
 
-## 11. Vì sao không nên chỉ định provider cố định trong ứng dụng phổ thông?
+## 11. Why You Should Not Hardcode Providers in General Applications
 
-Mẫu sau thường không phù hợp với ứng dụng Java đa nền tảng:
+The following pattern is usually unsuitable for cross-platform Java applications:
 
 ~~~java
 Cipher cipher =
     Cipher.getInstance("AES/GCM/NoPadding", "SunJCE");
 ~~~
 
-Nó gắn code vào tên provider cụ thể. Provider đó có thể không tồn tại trên một JDK khác, hoặc runtime có provider phần cứng/OS được ưu tiên hơn. Oracle khuyến nghị ứng dụng thông thường gọi getInstance(algorithm) để JCA lựa chọn provider theo thứ tự ưu tiên.
+It ties the code to a specific provider name. That provider might not exist on another JDK, or the runtime might have a higher-priority hardware/OS provider. Oracle recommends that general applications call `getInstance(algorithm)` so JCA selects a provider according to priority order.
 
-Mẫu phổ thông:
+General pattern:
 
 ~~~java
 Cipher cipher =
@@ -421,15 +421,15 @@ System.out.println(
 );
 ~~~
 
-Chỉ yêu cầu provider cụ thể khi có lý do triển khai rõ ràng, chẳng hạn bắt buộc dùng HSM, provider được chứng nhận, hoặc cần một implementation có tính năng mà provider mặc định không cung cấp. Khi đó, hãy coi provider là dependency của môi trường, kiểm tra sự hiện diện lúc khởi động và kiểm thử tích hợp trên đúng hệ thống triển khai.
+Only require a specific provider when there is a clear deployment reason, such as mandatory HSM usage, a certified provider, or needing an implementation with capabilities the default provider lacks. When doing so, treat the provider as an environment dependency, check its presence at startup, and run integration tests on the exact deployment system.
 
-Không thay đổi thứ tự provider toàn JVM một cách tùy tiện bằng Security.insertProviderAt hoặc Security.removeProvider. Việc này có thể ảnh hưởng đến nhiều engine khác, TLS, xác minh chứng chỉ và thư viện phụ thuộc trong cùng tiến trình.
+Do not arbitrarily change JVM-wide provider order using `Security.insertProviderAt` or `Security.removeProvider`. Doing so can affect many other engines, TLS, certificate verification, and dependent libraries within the same process.
 
-## 12. Phân biệt hỗ trợ mật mã với khả năng thương lượng TLS
+## 12. Distinguishing Cryptographic Support from TLS Negotiation Capability
 
-Một provider có thể hỗ trợ Cipher AES/GCM/NoPadding nhưng điều đó không chứng minh một TLS connection sẽ thương lượng được cipher suite dùng AES-GCM. TLS còn phụ thuộc protocol version, cipher suite, key exchange group, signature scheme, chứng chỉ, peer và các security property.
+A provider may support `Cipher` `AES/GCM/NoPadding`, yet that does not prove a TLS connection will negotiate a cipher suite using AES-GCM. TLS also depends on protocol versions, cipher suites, key exchange groups, signature schemes, certificates, peers, and security properties.
 
-Ví dụ kiểm tra TLS implementation:
+Example checking the TLS implementation:
 
 ~~~java
 import javax.net.ssl.SSLContext;
@@ -454,61 +454,60 @@ for (String suite : supported.getCipherSuites()) {
 }
 ~~~
 
-Danh sách supported chỉ là những lựa chọn implementation có thể hỗ trợ. Default SSLParameters và chính sách disabledAlgorithms quyết định tập được bật hoặc được phép thương lượng. Server và client còn phải có giao điểm về protocol, cipher suite, key exchange và signature scheme.
+The supported list represents only the options the implementation can support. Default `SSLParameters` and `disabledAlgorithms` policies determine the set that is enabled or permitted for negotiation. The server and client must also have an intersection of protocols, cipher suites, key exchange, and signature schemes.
 
-Khi chẩn đoán lỗi TLS, kiểm tra riêng:
-- SSLContext provider và protocol.
-- Cipher suites được hỗ trợ và được bật.
-- jdk.tls.disabledAlgorithms.
-- Certificate chain và jdk.certpath.disabledAlgorithms.
-- Key type, key size, signature algorithm và named group.
-- Khả năng tương thích của peer và thiết bị trung gian.
+When diagnosing TLS failures, inspect separately:
+- `SSLContext` provider and protocol.
+- Supported and enabled cipher suites.
+- `jdk.tls.disabledAlgorithms`.
+- Certificate chain and `jdk.certpath.disabledAlgorithms`.
+- Key type, key size, signature algorithm, and named groups.
+- Compatibility of peers and intermediary appliances.
 
-Không khắc phục lỗi TLS bằng cách bật lại SSLv3, TLS 1.0, RC4 hoặc cipher suite yếu. Hãy nâng cấp chứng chỉ, key hoặc cấu hình peer để dùng giao thức và thuật toán được chấp nhận.
+Do not fix TLS failures by re-enabling SSLv3, TLS 1.0, RC4, or weak cipher suites. Upgrade certificates, keys, or peer configurations to use acceptable protocols and algorithms.
 
-## 13. Các lỗi thường gặp khi kiểm tra provider và algorithm
+## 13. Common Errors When Checking Providers and Algorithms
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| NoSuchAlgorithmException | Không provider nào đăng ký service/algorithm đó | Liệt kê Security.getProviders và Provider.getServices |
-| NoSuchProviderException | Tên provider được chỉ định chưa đăng ký hoặc không có | Kiểm tra Security.getProvider và cấu hình provider |
-| getInstance thành công nhưng init thất bại | Key size, format, parameter hoặc token không phù hợp | Kiểm tra loại khóa, spec, key size và thông tin provider |
-| PEM đọc được nhưng không tạo được PrivateKey | KeyFactory không hỗ trợ thuật toán hoặc key encoding không tương thích | Kiểm tra PEM type, KeyFactory algorithm và PKCS#8 |
-| Đọc được certificate nhưng TLS handshake thất bại | CertPath/TLS policy, key usage, signature scheme hoặc cipher suite bị từ chối | Kiểm tra disabledAlgorithms và log TLS |
-| Provider có Cipher nhưng không có KeyFactory | Provider chỉ triển khai một phần service | Kiểm tra riêng từng service cần cho luồng xử lý |
-| HSM xuất hiện nhưng ký thất bại | Token chưa login, key không có quyền ký hoặc mechanism không được hỗ trợ | Kiểm tra PKCS#11 token và ProviderException |
-| AES key length bị từ chối | Policy giới hạn hoặc provider không hỗ trợ key size đó | Kiểm tra getMaxAllowedKeyLength và tài liệu provider |
-| JDK 26 code PEM không biên dịch trên JDK 27 | API preview đã đổi tên hoặc kiểu | Đọc Javadoc đúng JDK, cập nhật withFactory/withFactoriesOf |
-| Nghĩ algorithm được liệt kê là an toàn | Provider có thể còn đăng ký thuật toán legacy | Kiểm tra policy và chuẩn bảo mật hiện hành, không chỉ danh sách service |
+| `NoSuchAlgorithmException` | No provider registers that service/algorithm | List `Security.getProviders` and `Provider.getServices` |
+| `NoSuchProviderException` | Specified provider name is not registered or absent | Check `Security.getProvider` and provider configuration |
+| `getInstance` succeeds but `init` fails | Key size, format, parameter, or token mismatch | Check key type, spec, key size, and provider info |
+| PEM reads but cannot create `PrivateKey` | `KeyFactory` does not support algorithm or key encoding is incompatible | Check PEM type, `KeyFactory` algorithm, and PKCS#8 |
+| Certificate reads but TLS handshake fails | CertPath/TLS policy, key usage, signature scheme, or cipher suite rejected | Check `disabledAlgorithms` and TLS logs |
+| Provider has `Cipher` but no `KeyFactory` | Provider implements only a subset of services | Verify each service needed by the flow individually |
+| HSM visible but signing fails | Token not logged in, key lacks sign permission, or mechanism unsupported | Inspect PKCS#11 token and `ProviderException` |
+| AES key length rejected | Policy limit or provider does not support that key size | Check `getMaxAllowedKeyLength` and provider documentation |
+| JDK 26 PEM code fails to compile on JDK 27 | Preview API renamed types or methods | Read exact JDK Javadoc, update `withFactory`/`withFactoriesOf` |
+| Assuming listed algorithm is safe | Provider may still register legacy algorithms | Check policy and current security standards, not just the service list |
 
-## 14. Checklist kiểm tra trước khi triển khai
+## 14. Pre-Deployment Verification Checklist
 
-- [ ] Ghi nhận chính xác vendor, version và build của JDK chạy ứng dụng.
-- [ ] Liệt kê provider đang cài và thứ tự ưu tiên trên môi trường triển khai.
-- [ ] Xác nhận module tùy chọn như SunEC, SunPKCS11 hoặc SunMSCAPI có trong runtime khi cần.
-- [ ] Dùng tên chuẩn của service và algorithm.
-- [ ] Kiểm tra Provider.Service cho từng service cần thiết, không suy luận chéo giữa các engine.
-- [ ] Gọi getInstance và ghi nhận provider thực tế được chọn.
-- [ ] Thử init với key, key size và parameters thực tế trong môi trường test.
-- [ ] Kiểm tra disabledAlgorithms và policy key size của đúng runtime.
-- [ ] Với PEM, xác định đúng PEM label và binary key format.
-- [ ] Với HSM, xác minh token, mechanism, quyền khóa và khả năng export.
-- [ ] Với TLS, kiểm tra protocol, cipher suite, signature scheme, named group và CertPath policy riêng.
-- [ ] Chỉ pin provider khi có yêu cầu HSM, chứng nhận hoặc hợp đồng triển khai cụ thể.
-- [ ] Kiểm tra trạng thái preview của PEM API theo JDK; không tái sử dụng class file preview từ bản phát hành khác.
-- [ ] Không nới lỏng policy để tiếp tục dùng thuật toán yếu hoặc đã bị hạn chế.
+- [ ] Record the exact vendor, version, and build of the JDK running the application.
+- [ ] List installed providers and priority order on the deployment environment.
+- [ ] Confirm optional modules like `SunEC`, `SunPKCS11`, or `SunMSCAPI` are present in the runtime when needed.
+- [ ] Use standard names for services and algorithms.
+- [ ] Check `Provider.Service` for each required service; do not cross-infer between engines.
+- [ ] Call `getInstance` and record the actual selected provider.
+- [ ] Test `init` with actual keys, key sizes, and parameters in the test environment.
+- [ ] Check `disabledAlgorithms` and key size policies of the exact runtime.
+- [ ] For PEM, verify the exact PEM label and binary key format.
+- [ ] For HSM, verify the token, mechanisms, key permissions, and exportability.
+- [ ] For TLS, inspect protocol, cipher suite, signature scheme, named group, and CertPath policy separately.
+- [ ] Pin a provider only when driven by an HSM, certification, or explicit deployment contract requirement.
+- [ ] Verify the preview status of the PEM API per JDK; do not reuse preview class files from another release.
+- [ ] Do not relax policies just to keep using weak or restricted algorithms.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/26/security/): tổng quan JCA, provider, thuật toán và bảo mật nền tảng.
-- [Java SE 26 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): provider tích hợp, service, thuật toán, key size và cấu hình theo nền tảng.
-- [Java SE 26 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): cách JCA tìm và chọn provider, đăng ký provider và sử dụng engine class.
-- [Java SE 26 — Security API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): getProviders, getAlgorithms, getProperty và quản lý provider.
-- [Java SE 26 — Provider API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Provider.html): Provider.Service, getServices và getService.
-- [Java SE 26 — PEMDecoder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/PEMDecoder.html): PEM decoding, withFactory và withDecryption trong preview lần hai.
-- [JEP 524 — PEM Encodings of Cryptographic Objects (Second Preview)](https://openjdk.org/jeps/524): trạng thái PEM API trong JDK 26.
-- [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538): thay đổi API trong JDK 27.
-- [JEP 542 — PEM Encodings of Cryptographic Objects](https://openjdk.org/jeps/542): API PEM được hoàn tất cho nhánh JDK 28.
-- [Java SE 26 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html): TLS provider, protocol, cipher suite và algorithm constraints.
-- [Disabling and Restricting Cryptographic Algorithms in the JDK](https://ops.java/security/articles/disabling-crypto-algorithms/): ý nghĩa của các security property dùng để giới hạn thuật toán.
-
+- [Java SE 26 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/26/security/): overview of JCA, providers, algorithms, and platform security.
+- [Java SE 26 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): built-in providers, services, algorithms, key sizes, and platform configuration.
+- [Java SE 26 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): how JCA locates and selects providers, provider registration, and using engine classes.
+- [Java SE 26 — Security API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Security.html): `getProviders`, `getAlgorithms`, `getProperty`, and provider management.
+- [Java SE 26 — Provider API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Provider.html): `Provider.Service`, `getServices`, and `getService`.
+- [Java SE 26 — PEMDecoder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/PEMDecoder.html): PEM decoding, `withFactory`, and `withDecryption` in the second preview.
+- [JEP 524 — PEM Encodings of Cryptographic Objects (Second Preview)](https://openjdk.org/jeps/524): status of the PEM API in JDK 26.
+- [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538): API changes in JDK 27.
+- [JEP 542 — PEM Encodings of Cryptographic Objects](https://openjdk.org/jeps/542): PEM API finalized for the JDK 28 branch.
+- [Java SE 26 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html): TLS providers, protocols, cipher suites, and algorithm constraints.
+- [Disabling and Restricting Cryptographic Algorithms in the JDK](https://ops.java/security/articles/disabling-crypto-algorithms/): meaning of security properties used to restrict algorithms.

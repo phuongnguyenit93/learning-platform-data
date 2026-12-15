@@ -1,68 +1,68 @@
-# Quan hệ giữa nhánh `throw` với suy luận kiểu kết quả của `switch expression` (Java 14+)
+# How `throw` Branches Interact with Result Type Inference in `switch` Expressions (Java 14+)
 
-## 1. Vấn đề cần hiểu
+## 1. The problem to understand
 
-Khi dùng `switch` như một **biểu thức tạo giá trị**, Java phải xác định kiểu của toàn bộ biểu thức để kiểm tra phép gán, giá trị trả về hoặc tham số của phương thức. Một số nhánh có thể không tạo giá trị vì chúng **ném ngoại lệ**:
+When using `switch` as a **value-producing expression**, Java must determine the type of the entire expression in order to check an assignment, return value, or method argument. Some branches may not produce a value because they **throw an exception**:
 
 ~~~java
 String label = switch (state) {
-    case READY -> "Sẵn sàng";
-    case RUNNING -> "Đang chạy";
-    case REJECTED -> throw new IllegalStateException("Bị từ chối");
+    case READY -> "Ready";
+    case RUNNING -> "Running";
+    case REJECTED -> throw new IllegalStateException("Rejected");
 };
 ~~~
 
-Dù `REJECTED` ném ra đối tượng `IllegalStateException`, Java **không cố ghép `String` với `IllegalStateException` để suy ra kiểu của `switch`**. `throw new ...` là một **câu lệnh `throw`**, làm luồng thực thi kết thúc đột ngột. Nó không sinh một giá trị `IllegalStateException` làm kết quả của `switch expression`.
+Even though `REJECTED` throws an `IllegalStateException` object, Java **does not try to unify `String` with `IllegalStateException` to infer the type of `switch`**. `throw new ...` is a **`throw` statement**, which causes execution to complete abruptly. It does not produce an `IllegalStateException` value as the result of the `switch expression`.
 
-Trong ví dụ, chỉ `"Sẵn sàng"` và `"Đang chạy"` là các **result expressions** (biểu thức kết quả). Nhánh `throw` vẫn là nhánh hợp lệ về điều khiển luồng, nhưng không góp kiểu vào tập biểu thức kết quả.
+In the example, only `"Ready"` and `"Running"` are **result expressions**. The `throw` branch is still a valid control-flow branch, but it contributes no type to the set of result expressions.
 
-Phân biệt ba câu hỏi độc lập:
+Distinguish three independent questions:
 
-1. **Bao phủ (`exhaustiveness`):** Các nhãn `case`/`default` đã xử lý hết khả năng của selector chưa?
-2. **Hoàn tất nhánh:** Đường đi trong nhánh đã trả giá trị bằng biểu thức/`yield` hoặc kết thúc đột ngột (chẳng hạn `throw`) chưa?
-3. **Kiểu kết quả:** Những **biểu thức thực sự tạo giá trị** có tương thích với kiểu yêu cầu hoặc có thể suy ra cùng một kiểu theo quy tắc ngôn ngữ chưa?
+1. **Coverage (`exhaustiveness`):** Do the `case`/`default` labels handle every possible selector value?
+2. **Branch completion:** Does each path in a branch yield a value via an expression/`yield` or complete abruptly (such as via `throw`)?
+3. **Result type:** Are the **expressions that actually produce values** compatible with the required type or capable of inferring a common type under language rules?
 
-Một `throw` có thể đáp ứng câu hỏi 2, nhưng không tự thay thế việc kiểm tra câu hỏi 1 và câu hỏi 3.
+A `throw` satisfies question 2, but does not by itself satisfy questions 1 and 3.
 
-## 2. Chính xác biểu thức nào được xét khi suy luận kiểu?
+## 2. Which expressions exactly are considered during type inference?
 
-Theo **Java Language Specification, §15.28.1**, các thành phần được tính là *result expressions* gồm:
+According to **Java Language Specification, §15.28.1**, the constructs counted as *result expressions* are:
 
-- Biểu thức ở bên phải quy tắc `case X -> expression;`, ví dụ `case READY -> "OK";`.
-- Biểu thức nằm trong `yield expression;` trỏ tới chính `switch expression` đang xét, ví dụ `case RUNNING -> { yield "Đang chạy"; }`.
+- The expression on the right-hand side of a rule `case X -> expression;`, e.g., `case READY -> "OK";`.
+- The expression inside `yield expression;` targeting the `switch expression` under consideration, e.g., `case RUNNING -> { yield "Running"; }`.
 
-Ngược lại:
+Conversely:
 
-- `case REJECTED -> throw new IllegalStateException(...);` **không** có result expression.
-- `case REJECTED -> { throw new IllegalStateException(...); }` cũng **không** có result expression.
-- `case RUNNING -> { if (invalid) throw ...; yield "OK"; }` **có** một result expression là `"OK"`, vì `yield` là đường đi tạo giá trị.
+- `case REJECTED -> throw new IllegalStateException(...);` has **no** result expression.
+- `case REJECTED -> { throw new IllegalStateException(...); }` also has **no** result expression.
+- `case RUNNING -> { if (invalid) throw ...; yield "OK"; }` **has** one result expression, `"OK"`, because `yield` is the value-producing path.
 
-Ví dụ minh họa trong một phương thức có biến `state` kiểu enum thích hợp:
+Illustrative example inside a method with variable `state` of an appropriate enum type:
 
 ~~~java
 String result = switch (state) {
     case READY -> "ready";
     case RUNNING -> {
         if (needsRetry) {
-            throw new IllegalStateException("Hãy thử lại");
+            throw new IllegalStateException("Please retry");
         }
         yield "running";
     }
-    case REJECTED -> throw new IllegalArgumentException("Đầu vào bị từ chối");
+    case REJECTED -> throw new IllegalArgumentException("Input rejected");
 };
 ~~~
 
-Ở đây tập result expressions là `"ready"` và `"running"`. Điều kiện `needsRetry` và các nhánh ném ngoại lệ chỉ quyết định **có tạo được giá trị ở runtime hay không**; chúng không thêm một kiểu kết quả mới.
+Here the set of result expressions is `"ready"` and `"running"`. The `needsRetry` condition and the exception-throwing paths only determine **whether a value is produced at runtime**; they do not introduce a new result type.
 
-**Lưu ý quan trọng:** Java còn yêu cầu `switch expression` phải có **ít nhất một** result expression. Nếu **mọi nhánh đều là `throw`**, dù các `case` đã exhaustive, chương trình vẫn gặp **lỗi biên dịch** vì không có biểu thức kết quả nào để xác định kiểu. Quy tắc này được phân tích ở mục 6.
+**Important note:** Java also requires a `switch expression` to have **at least one** result expression. If **every branch is a `throw`**, even if the `case` labels are exhaustive, the program still hits a **compile error** because there are no result expressions to type. This rule is analyzed in section 6.
 
-## 3. Hai cơ chế kiểu: có kiểu đích và tự xác định kiểu
+## 3. Two typing mechanisms: target-typed and self-typed
 
-### 3.1. Switch expression có kiểu đích (poly expression)
+### 3.1. Target-typed switch expression (poly expression)
 
-Khi `switch expression` đứng trong **ngữ cảnh phép gán** hoặc **ngữ cảnh gọi phương thức** (assignment/invocation context), nó là *poly expression* nếu ngữ cảnh đó cung cấp kiểu đích `T`. Java kiểm tra **từng result expression** có tương thích với `T` hay không. Kiểu của toàn bộ poly switch expression chính là `T`.
+When a `switch expression` appears in an **assignment context** or an **invocation context**, it is a *poly expression* if that context provides a target type `T`. Java checks whether **each result expression** is compatible with `T`. The type of the entire poly switch expression is `T`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = switch (state) {
@@ -72,11 +72,11 @@ String text = switch (state) {
 };
 ~~~
 
-Kiểu đích ở đây là `String`. Hai biểu thức chuỗi hợp lệ; nhánh ném ngoại lệ không có giá trị cần chuyển đổi sang `String`, nên không gây lỗi kiểu.
+The target type here is `String`. Both string expressions are valid; the throwing branch has no value that needs conversion to `String`, so it causes no type error.
 
-Tương tự, `return switch (...) { ... };` trong phương thức trả về `String` sử dụng kiểu trả về của phương thức làm kiểu đích; khi truyền switch expression cho một phương thức có tham số được xác định là `String`, tham số này cũng tạo ngữ cảnh kiểu đích thích hợp.
+Similarly, `return switch (...) { ... };` in a method returning `String` uses the method's return type as the target type; when passing a switch expression to a method whose parameter is resolved as `String`, that parameter also supplies an appropriate target-type context.
 
-Ví dụ mảnh mã minh họa:
+Illustrative snippet:
 
 ~~~java
 static String describe(State state) {
@@ -88,9 +88,9 @@ static String describe(State state) {
 }
 ~~~
 
-Đoạn trên giả định `State` là enum khai báo đủ ba hằng. Kiểu của phương thức là `String`; không có yêu cầu `IllegalStateException` phải tương thích với `String`.
+The snippet assumes `State` is an enum declaring all three constants. The method type is `String`; there is no requirement for `IllegalStateException` to be compatible with `String`.
 
-Kiểu đích còn hỗ trợ kiểm tra các **kiểu số hợp lệ theo phép gán**, kể cả một số phép thu hẹp hằng số:
+Target typing also supports checking **numeric types valid under assignment**, including certain constant narrowing conversions:
 
 ~~~java
 byte small = switch (state) {
@@ -100,13 +100,13 @@ byte small = switch (state) {
 };
 ~~~
 
-Hai số `10` và `20` là hằng `int` nằm trong miền `byte`, nên có thể dùng trong ngữ cảnh gán cho `byte`. Nhánh throw không có giá trị cần chuyển sang `byte`. Nếu đổi nhánh `RUNNING` thành `200`, nhánh này sẽ không còn tương thích với kiểu đích `byte`, dù vẫn có nhánh `throw`.
+The numbers `10` and `20` are `int` constants within the `byte` range, so they are allowed in an assignment context to `byte`. The `throw` branch has no value needing conversion to `byte`. Changing `RUNNING` to `200` makes that branch incompatible with target type `byte`, even though the `throw` branch is still present.
 
-### 3.2. Switch expression tự xác định kiểu (standalone expression)
+### 3.2. Self-typed switch expression (standalone expression)
 
-Khi không có ngữ cảnh kiểu đích như trên, `switch expression` là **standalone expression**. Java suy ra kiểu từ các result expressions bằng các quy tắc về cùng kiểu, `boolean`/`Boolean`, numeric promotion, boxing và least upper bound của các kiểu tham chiếu.
+When there is no target-type context as above, the `switch expression` is a **standalone expression**. Java infers the type from the result expressions using the rules for same type, `boolean`/`Boolean`, numeric promotion, boxing, and least upper bound of reference types.
 
-Một ví dụ điển hình là khởi tạo biến bằng `var`:
+A typical example is variable initialization with `var`:
 
 ~~~java
 var count = switch (state) {
@@ -116,27 +116,27 @@ var count = switch (state) {
 };
 ~~~
 
-Với `READY`, kết quả là biểu thức `int` (`1`); với `RUNNING`, kết quả là `long` (`2L`). Do các result expressions đều là kiểu số, numeric promotion xác định kiểu của switch là **`long`**, và `var count` suy ra **`long`**. Nhánh `throw` không làm `count` mang kiểu exception.
+For `READY`, the result is an `int` expression (`1`); for `RUNNING`, the result is `long` (`2L`). Because all result expressions are numeric, numeric promotion determines the switch type to be **`long`**, and `var count` infers **`long`**. The `throw` branch does not give `count` an exception type.
 
-Điểm cần nhớ: `var` không truyền kiểu đích cụ thể vào initializer như `String x = ...`; kiểu cục bộ được suy ra từ **kiểu của initializer**. Việc có `throw` không cho phép `var` bỏ qua các quy tắc suy luận kiểu của các nhánh tạo giá trị.
+Point to remember: `var` does not propagate a concrete target type into the initializer the way `String x = ...` does; the local type is inferred from **the initializer's type**. Having a `throw` branch does not let `var` bypass type inference rules on the value-producing branches.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison table
 
-| Cách viết | Nguồn quyết định kiểu | Vai trò của nhánh `throw` |
+| Form | Source determining the type | Role of the `throw` branch |
 | --- | --- | --- |
-| `String x = switch (...)` | Kiểu đích `String` | Không phải result expression |
-| `return switch (...)` trong phương thức trả `String` | Kiểu trả về `String` | Không phải result expression |
-| `acceptString(switch (...))` | Kiểu tham số `String` trong ngữ cảnh gọi | Không phải result expression |
-| `var x = switch (...)` | Các result expressions còn lại của switch | Không đóng góp kiểu |
-| `long x = switch (...)` | Kiểu đích `long` và phép chuyển đổi hợp lệ | Không đóng góp kiểu |
+| `String x = switch (...)` | Target type `String` | Not a result expression |
+| `return switch (...)` in a method returning `String` | Return type `String` | Not a result expression |
+| `acceptString(switch (...))` | Parameter type `String` in invocation context | Not a result expression |
+| `var x = switch (...)` | Remaining result expressions of the switch | Contributes no type |
+| `long x = switch (...)` | Target type `long` and valid conversions | Contributes no type |
 
-Đừng ghi nhớ rằng “Java luôn lấy kiểu của nhánh không throw đầu tiên”: Java **xét tất cả** result expressions theo cơ chế tương ứng với ngữ cảnh.
+Do not memorize that "Java simply picks the type of the first non-throw branch": Java **inspects all** result expressions according to the mechanism appropriate for the context.
 
-## 4. Chương trình hoàn chỉnh chạy trên Java 17+
+## 4. Complete runnable program on Java 17+
 
-Ví dụ này tách riêng suy luận kiểu từ `var`, kiểm tra kiểu đích khi `return`, và việc suy luận generic với `List<String>`.
+This example separates type inference with `var`, target-type checking in `return`, and generic inference with `List<String>`.
 
-Lưu dưới tên **`SwitchThrowTypingDemo.java`**, dùng UTF-8:
+Save as **`SwitchThrowTypingDemo.java`**, using UTF-8:
 
 ~~~java
 import java.util.List;
@@ -163,7 +163,7 @@ public class SwitchThrowTypingDemo {
             case NUMBER -> 2L;         // long
             case DENIED -> throw new IllegalArgumentException("mode denied");
         };
-        return value;                  // value được suy ra long
+        return value;                  // value is inferred as long
     }
 
     static List<String> tags(Mode mode) {
@@ -192,14 +192,14 @@ public class SwitchThrowTypingDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy trên JDK 17 trở lên:
+Compile and run commands on JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 SwitchThrowTypingDemo.java
 java SwitchThrowTypingDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 TEXT | text | units=1 | tags=[text]
@@ -207,36 +207,36 @@ NUMBER | number | units=2 | tags=[number]
 DENIED | ERROR: mode denied
 ~~~
 
-**Phân tích theo phương thức:**
+**Method-by-method breakdown:**
 
-1. `label`: `return switch` có kiểu đích `String`. `"text"` và giá trị từ `yield prefix + "ber"` đều là chuỗi. Nhánh `DENIED` ném ngoại lệ mà không tạo giá trị để xác định kiểu.
-2. `units`: `var value` nhận kiểu từ standalone switch. `1` (`int`) và `2L` (`long`) dẫn đến `long`. Việc `return value;` tương thích với kiểu trả về `long` là một kiểm tra bổ sung; nhánh throw không làm thay đổi `long`.
-3. `tags`: kiểu đích là `List<String>`. Các lệnh gọi generic `List.of("text")` và `List.of("number")` đều có thể được suy luận tương thích với kiểu đích này. Nhánh throw không góp một kiểu phần tử hay một kiểu `List` khác.
-4. Với `DENIED`, lời gọi `label(mode)` ném ngoại lệ trước khi phần còn lại của phép nối chuỗi trong `println` hoàn tất. Không có dòng kết quả thành công; chỉ dòng `catch` được in.
+1. `label`: `return switch` has target type `String`. `"text"` and the value from `yield prefix + "ber"` are both strings. The `DENIED` branch throws an exception without producing a value for typing.
+2. `units`: `var value` takes its type from the standalone switch. `1` (`int`) and `2L` (`long`) yield `long`. Checking that `return value;` is compatible with return type `long` is an additional check; the throw branch does not alter `long`.
+3. `tags`: the target type is `List<String>`. The generic calls `List.of("text")` and `List.of("number")` are both inferred compatibly with this target type. The throw branch contributes neither an element type nor another `List` type.
+4. For `DENIED`, calling `label(mode)` throws an exception before the rest of the string concatenation in `println` finishes. No success line is printed; only the `catch` line prints.
 
-Đây là chương trình độc lập, không cần thư viện ngoài. Nó kiểm tra đồng thời **cú pháp**, **kiểu biên dịch** và **luồng chạy khi ném ngoại lệ**.
+This is a standalone program requiring no external libraries. It verifies **syntax**, **compile-time typing**, and **runtime exception flow** together.
 
-## 5. Nhánh throw không hợp thức hóa các nhánh trả sai kiểu
+## 5. A throw branch does not legitimize mistyped branches
 
-Xét ví dụ **cố ý không biên dịch** sau (giả định enum `Mode` như mục 4):
+Consider the following example that **intentionally fails to compile** (assuming enum `Mode` from section 4):
 
 ~~~java
 String label = switch (mode) {
     case TEXT -> "text";
-    case NUMBER -> 42;  // int không tương thích với kiểu đích String
+    case NUMBER -> 42;  // int is incompatible with target type String
     case DENIED -> throw new IllegalArgumentException("denied");
 };
 ~~~
 
-Tuy `DENIED` hợp lệ về luồng điều khiển, `case NUMBER -> 42;` vẫn là một result expression không tương thích với `String`. Compiler báo lỗi kiểu; **nhánh throw không xóa hoặc sửa sai kiểu của nhánh khác**.
+Even though `DENIED` is valid for control flow, `case NUMBER -> 42;` is still a result expression incompatible with `String`. The compiler reports a type error; **a throw branch does not erase or repair a type error in another branch**.
 
-Giải pháp phải dựa trên hợp đồng dữ liệu:
+Fixes must follow the data contract:
 
-- Nếu mọi trường hợp thành công đều cần chuỗi: viết `case NUMBER -> "42";` hoặc chuyển đổi sang chuỗi một cách có chủ đích.
-- Nếu API muốn trả nhiều dạng dữ liệu: thiết kế kiểu kết quả chung thích hợp, chẳng hạn một kiểu miền nghiệp vụ rõ ràng; không dùng `Object` chỉ để né compiler nếu điều đó làm mất an toàn kiểu.
-- Nếu `NUMBER` đúng ra là tình huống lỗi: có thể thay bằng một nhánh `throw`, nhưng **chỉ khi** yêu cầu nghiệp vụ xác định nó là lỗi, không phải để “bịt” lỗi type mismatch.
+- If all success cases need a string: write `case NUMBER -> "42";` or convert to a string deliberately.
+- If the API wants to return multiple data shapes: design an appropriate common result type, such as a clear domain type; do not use `Object` solely to dodge the compiler if doing so sacrifices type safety.
+- If `NUMBER` is genuinely an error condition: replace it with a `throw` branch, but **only when** business requirements define it as an error, not to "paper over" a type mismatch.
 
-Ví dụ khác là kiểu số trong `var`:
+Another example is numeric types with `var`:
 
 ~~~java
 var number = switch (mode) {
@@ -246,15 +246,15 @@ var number = switch (mode) {
 };
 ~~~
 
-Kiểu suy ra là `double` vì hai result expressions là số và được numeric promotion. Nó **không** trở thành kiểu `Throwable`, cũng không nhất thiết giữ kiểu của nhánh đầu tiên.
+The inferred type is `double` because the two result expressions are numeric and undergo numeric promotion. It does **not** become `Throwable`, nor does it necessarily keep the type of the first branch.
 
-Nếu các nhánh thành công trả các kiểu tham chiếu khác nhau, Java có thể tính least upper bound sau các chuyển đổi thích hợp. Kết quả đôi khi là kiểu chung hoặc kiểu giao phức tạp; tránh khẳng định rằng `var` sẽ luôn suy ra `Object` cho mọi cặp kiểu khác nhau. Muốn API dễ hiểu, hãy chủ động thống nhất một kiểu kết quả.
+If successful branches return different reference types, Java may compute the least upper bound after applicable conversions. The result is sometimes a shared supertype or a complex intersection type; avoid claiming `var` will always infer `Object` for any pair of distinct types. To keep APIs understandable, proactively unify on one result type.
 
-## 6. Trường hợp **mọi nhánh đều throw**: vẫn lỗi biên dịch
+## 6. When **every branch throws**: still a compile error
 
-Một hiểu lầm phổ biến là “nếu không thể chạy bình thường thì không cần kiểu kết quả”. Quy tắc thực tế nghiêm hơn: một **switch expression bắt buộc có ít nhất một result expression**, dù các nhánh có thể ném ngoại lệ.
+A common misconception is "if it can never complete normally, no result type is needed." The actual rule is stricter: a **switch expression must have at least one result expression**, even if branches can throw exceptions.
 
-Ví dụ dưới đây **cố ý không biên dịch**:
+The example below **intentionally fails to compile**:
 
 ~~~java
 String result = switch (mode) {
@@ -264,9 +264,9 @@ String result = switch (mode) {
 };
 ~~~
 
-Mọi hằng enum đã được liệt kê (exhaustive), mọi nhánh đều kết thúc đột ngột, nhưng **không có bất kỳ biểu thức kết quả** nào. JLS §15.28.1 quy định đây là lỗi compile; thông báo chi tiết phụ thuộc JDK.
+All enum constants are listed (exhaustive) and every branch completes abruptly, yet **there is not a single result expression**. JLS §15.28.1 specifies this as a compile error; exact error messages depend on the JDK.
 
-Nếu mục tiêu là **luôn ném lỗi**, một cách đơn giản là dùng **switch statement** (không yêu cầu tạo giá trị):
+If the goal is to **always throw**, a simple option is a **switch statement** (which does not require producing a value):
 
 ~~~java
 switch (mode) {
@@ -276,9 +276,9 @@ switch (mode) {
 }
 ~~~
 
-Đoạn switch statement ở trên là mã minh họa đặt trong phương thức có biến `mode`; nó không phải biểu thức gán cho `String`. Chọn cấu trúc phản ánh đúng ý định: nếu không có kết quả hợp lệ nào có thể được trả ra, đừng cố ép chương trình dùng switch expression.
+The switch statement above is an illustrative snippet inside a method with `mode`; it is not an expression assigned to `String`. Pick the construct that reflects intent: if no valid result can ever be returned, do not force a switch expression.
 
-Một ví dụ **có ít nhất một biểu thức kết quả** là hợp lệ:
+An example **with at least one result expression** is valid:
 
 ~~~java
 String result = switch (mode) {
@@ -287,11 +287,11 @@ String result = switch (mode) {
 };
 ~~~
 
-Giờ `"text"` là result expression; các giá trị còn lại vẫn có đường xử lý qua throw. Kiểu đích `String` tương thích với biểu thức duy nhất này.
+Now `"text"` is a result expression; the remaining values still have a throw path. Target type `String` is compatible with this single expression.
 
-## 7. Phân biệt `throw` với *trả về đối tượng exception*
+## 7. Distinguishing `throw` from *returning an exception object*
 
-Cả hai dòng sau **khác nhau về kiểu và hành vi**:
+These two lines **differ in both type and behavior**:
 
 ~~~java
 case DENIED -> throw new IllegalStateException("denied");
@@ -301,37 +301,37 @@ case DENIED -> throw new IllegalStateException("denied");
 case DENIED -> new IllegalStateException("denied");
 ~~~
 
-Dòng đầu là **throw statement**, không đóng góp result expression; dòng sau là **expression tạo đối tượng** có kiểu `IllegalStateException`. Nếu dòng sau xuất hiện trong một switch gán cho `String`, compiler sẽ báo lỗi kiểu vì `IllegalStateException` không tương thích với `String`. Nó cũng **không tự động ném ngoại lệ** ở runtime.
+The first line is a **throw statement**, contributing no result expression; the second line is an **object creation expression** of type `IllegalStateException`. If the second line appears in a switch assigned to `String`, the compiler reports a type error because `IllegalStateException` is incompatible with `String`. It also **does not automatically throw an exception** at runtime.
 
-Một lỗi tư duy tương tự xuất hiện với lời gọi hàm vốn luôn ném ngoại lệ:
+A similar misconception arises with calling a helper method that always throws:
 
 ~~~java
 static String fail() {
     throw new IllegalStateException("denied");
 }
 
-// Đây vẫn là MỘT result expression có kiểu String:
+// This is still A result expression of type String:
 case DENIED -> fail();
 ~~~
 
-Từ góc nhìn kiểm tra kiểu, `fail()` là **biểu thức gọi phương thức**, mang kiểu trả về đã khai báo `String`, dù thực thi của hàm luôn ném ngoại lệ. Khác với `case DENIED -> throw ...;`, nhánh `case DENIED -> fail();` **vẫn đóng góp kiểu `String`**. Compiler dựa vào cú pháp và khai báo kiểu, không dự đoán mọi hành vi runtime để loại bỏ lời gọi hàm khỏi danh sách result expressions.
+From a type-checking standpoint, `fail()` is a **method invocation expression** carrying its declared return type `String`, even though executing the method always throws. Unlike `case DENIED -> throw ...;`, the branch `case DENIED -> fail();` **does contribute type `String`**. The compiler relies on syntax and declared types; it does not predict arbitrary runtime behavior to exclude a method call from the result expressions.
 
-Có thể viết một helper tạo exception rồi dùng `throw` tường minh:
+You can write a helper that builds an exception and then explicitly `throw` it:
 
 ~~~java
 static IllegalStateException denied() {
     return new IllegalStateException("denied");
 }
 
-// Nhánh này không tạo result expression:
+// This branch produces no result expression:
 case DENIED -> throw denied();
 ~~~
 
-Các mảnh mã trong mục 7 dùng để đối chiếu ngữ nghĩa; hãy đặt chúng vào class/switch đầy đủ khi chạy.
+The snippets in section 7 are for semantic comparison; place them inside a complete class and switch when running them.
 
-## 8. Kết hợp `throw` với `yield` trong khối
+## 8. Combining `throw` with `yield` in a block
 
-Một nhánh `case ... -> { ... }` có thể thực hiện nhiều thao tác. Nếu có đường đi thành công, dùng `yield` cho đường đó; nếu có lỗi, `throw` kết thúc đường lỗi:
+A `case ... -> { ... }` branch can run multiple statements. If there is a success path, use `yield` for that path; if there is an error, `throw` terminates the error path:
 
 ~~~java
 static String normalize(Mode mode, boolean available) {
@@ -348,22 +348,22 @@ static String normalize(Mode mode, boolean available) {
 }
 ~~~
 
-Đoạn này đặt trong class đã khai báo enum `Mode` ở mục 4. Cặp result expressions là `"text"` và `"number"`, nên tương thích với `String`.
+This snippet sits inside the class that already declared enum `Mode` in section 4. The pair of result expressions is `"text"` and `"number"`, which are compatible with `String`.
 
-Trong thân khối:
+Inside the block body:
 
-- `throw` **không** tạo kết quả và không cần `yield` sau nó trên cùng đường đi.
-- `yield "text";` cung cấp giá trị cho switch expression.
-- Nếu một đường đi có thể **thoát khỏi cuối khối** mà không `yield` hoặc kết thúc đột ngột, compiler báo lỗi vì khối của switch expression không được hoàn tất bình thường mà thiếu giá trị.
-- `yield throw new ...` không phải cú pháp hợp lệ; `throw` là câu lệnh, không phải một biểu thức kết quả để đặt sau `yield`.
+- `throw` **does not** produce a result and does not need `yield` after it on the same path.
+- `yield "text";` supplies the value to the switch expression.
+- If any path can **reach the end of the block** without `yield` or abrupt completion, the compiler reports an error because a switch expression block cannot complete normally without a value.
+- `yield throw new ...` is invalid syntax; `throw` is a statement, not a result expression that can follow `yield`.
 
-Nói cách khác, **bảo đảm kết thúc nhánh** và **suy luận kiểu từ biểu thức kết quả** phối hợp với nhau, nhưng là hai kiểm tra khác nhau của compiler.
+In short, **guaranteeing branch completion** and **inferring types from result expressions** work together, but they are two separate compiler checks.
 
-## 9. Checked exception ảnh hưởng lời gọi, không ảnh hưởng kiểu kết quả
+## 9. Checked exceptions affect callers, not the result type
 
-Một nhánh `throw` có thể ném **unchecked exception** (`RuntimeException` và các lớp con) hoặc **checked exception** như `IOException`. Quy tắc exception checking hoạt động độc lập với việc suy ra kiểu của switch expression.
+A `throw` branch may throw an **unchecked exception** (`RuntimeException` and its subclasses) or a **checked exception** such as `IOException`. Exception checking rules operate independently of switch expression type inference.
 
-Ví dụ sau là phương thức minh họa đầy đủ về mặt cú pháp (đặt trong class có `import java.io.IOException;`):
+The following example is a syntactically complete illustrative method (inside a class with `import java.io.IOException;`):
 
 ~~~java
 enum Source { MEMORY, REMOTE }
@@ -376,17 +376,17 @@ static int loadCount(Source source) throws IOException {
 }
 ~~~
 
-- Kiểu đích của `return switch` là `int`, do phương thức `loadCount` khai báo `int`. `case MEMORY -> 3;` tương thích; `throw new IOException(...)` không góp kiểu `IOException` vào kết quả.
-- Vì `IOException` là checked exception, phương thức cần khai báo `throws IOException` hoặc xử lý exception ở phạm vi phù hợp. Nếu bỏ `throws` mà không `catch`, mã không biên dịch.
-- Lệnh gọi `loadCount(Source.REMOTE)` không trả một `int`; nó ném exception. Caller phải tuân thủ quy tắc exception checking của Java.
+- The target type of `return switch` is `int`, because `loadCount` is declared to return `int`. `case MEMORY -> 3;` is compatible; `throw new IOException(...)` does not contribute `IOException` to the result type.
+- Because `IOException` is a checked exception, the method must declare `throws IOException` or handle the exception at an appropriate scope. Removing `throws` without a `catch` fails compilation.
+- Calling `loadCount(Source.REMOTE)` does not return an `int`; it throws an exception. Callers must obey Java's exception checking rules.
 
-Không nên suy từ việc “nhánh throw không ảnh hưởng kiểu kết quả” thành “nhánh throw không ảnh hưởng tính hợp lệ của chương trình”. **Các nghĩa vụ kiểm tra ngoại lệ vẫn áp dụng đầy đủ.**
+Do not infer from "a throw branch does not affect the result type" that "a throw branch does not affect program validity." **Exception checking obligations still apply in full.**
 
-## 10. Các tình huống biên: `null`, `var` và thay đổi enum
+## 10. Edge cases: `null`, `var`, and enum changes
 
-### 10.1. Chỉ có `null` là kết quả
+### 10.1. Only `null` as a result
 
-`null` là **biểu thức kết quả** khi được dùng trực tiếp ở nhánh `-> null;`, khác hoàn toàn với một nhánh `throw`:
+`null` is a **result expression** when used directly in `-> null;`, completely different from a `throw` branch:
 
 ~~~java
 String optional = switch (mode) {
@@ -395,9 +395,9 @@ String optional = switch (mode) {
 };
 ~~~
 
-Mã có kiểu đích `String` nên hợp lệ: `null` có thể gán vào kiểu tham chiếu, còn các nhánh throw không góp giá trị.
+The code has target type `String`, so it is valid: `null` is assignable to reference types, while the throw branches contribute no value.
 
-Tuy nhiên, nếu đổi sang:
+However, changing it to:
 
 ~~~java
 var optional = switch (mode) {
@@ -406,38 +406,38 @@ var optional = switch (mode) {
 };
 ~~~
 
-thì đây là **lỗi biên dịch** vì `var` không thể suy ra kiểu biến cục bộ hợp lệ khi kiểu standalone switch là *null type*. `throw` không cung cấp kiểu để bù vào. Giải pháp là khai báo kiểu đích cụ thể nếu hợp đồng dữ liệu thực sự cho phép `null`, hoặc thiết kế kết quả có nghĩa hơn.
+results in a **compile error** because `var` cannot infer a valid local variable type when the standalone switch type is the *null type*. `throw` provides no type to compensate. The fix is to declare an explicit target type if the data contract genuinely permits `null`, or design a more meaningful result.
 
-### 10.2. Selector bằng `null` là chuyện khác
+### 10.2. A `null` selector is a separate matter
 
-Nếu biến `mode` bằng `null`, các nhánh `case TEXT`, `case NUMBER` và `case DENIED` không tự tạo ra kết quả. Với switch enum thông thường trên Java 17, quá trình đánh giá sẽ ném `NullPointerException`. Đây là hành vi của **selector**, không liên quan đến việc một nhánh `throw` có đóng góp kiểu hay không.
+If variable `mode` is `null`, the labels `case TEXT`, `case NUMBER`, and `case DENIED` do not produce a result on their own. In a standard enum switch on Java 17, evaluation throws `NullPointerException`. This is **selector** behavior, unrelated to whether a `throw` branch contributes a type.
 
-Nếu null bị cấm, kiểm tra trước bằng `Objects.requireNonNull(mode)` hoặc kiểm tra tường minh. Từ Java 21, `case null -> ...` là cú pháp chính thức nếu bạn muốn xử lý null trong switch. Dùng cú pháp tương thích với phiên bản JDK mục tiêu.
+If null is disallowed, validate beforehand with `Objects.requireNonNull(mode)` or an explicit check. Starting in Java 21, `case null -> ...` is standard syntax if you want to handle null inside the switch. Use syntax compatible with your target JDK version.
 
-### 10.3. Enum có thêm hằng mới
+### 10.3. Adding a new constant to the enum
 
-Nếu enum `Mode` có thêm hằng `ARCHIVED`, mọi switch expression không có `default` và chưa xử lý `ARCHIVED` sẽ **không còn exhaustive khi biên dịch lại**. Có sẵn `case DENIED -> throw ...` không giúp xử lý giá trị `ARCHIVED`.
+If enum `Mode` gains a new constant `ARCHIVED`, any switch expression without `default` that does not handle `ARCHIVED` will **no longer be exhaustive upon recompilation**. Already having `case DENIED -> throw ...` does not cover `ARCHIVED`.
 
-Một `default -> throw ...;` có thể là chính sách chủ ý để từ chối mọi giá trị khác, nhưng cũng có nghĩa compiler sẽ không buộc bạn xử lý riêng hằng mới. Khi enum biểu diễn trạng thái nghiệp vụ đóng, thường nên liệt kê case tường minh và biên dịch lại các module phụ thuộc khi mở rộng enum.
+A `default -> throw ...;` can be an intentional policy to reject any other value, though it also means the compiler will not force you to handle new constants individually. When an enum represents a closed business state machine, listing explicit cases and recompiling dependent modules when extending the enum is often preferable.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to avoid
 
-| Hiểu nhầm | Quy tắc thực tế |
+| Misconception | Actual rule |
 | --- | --- |
-| “Nhánh throw làm switch có kiểu `Exception`.” | Throw statement không phải result expression; kiểu switch đến từ kiểu đích hoặc các result expressions khác. |
-| “Chỉ cần mọi nhánh có throw là switch expression hợp lệ.” | Cần exhaustive **và ít nhất một result expression**. |
-| “Có throw thì không cần kiểm tra kiểu các case khác.” | Mọi result expression vẫn phải hợp lệ theo ngữ cảnh kiểu. |
-| “Trong `var`, compiler lấy kiểu nhánh đầu tiên.” | Standalone switch áp dụng bộ quy tắc suy luận kiểu trên toàn bộ result expressions. |
-| “`case X -> new Exception(...)` tương đương throw.” | Đó là biểu thức tạo đối tượng exception, không ném ngoại lệ. |
-| “Gọi hàm chắc chắn throw cũng không tính là result expression.” | Nếu viết `case X -> fail();`, lời gọi hàm là result expression theo kiểu trả về được khai báo. |
-| “Throw checked exception không liên quan đến compile.” | Java vẫn yêu cầu bắt hoặc khai báo checked exception. |
-| “Nhánh throw bao phủ cả enum mới và selector null.” | Exhaustiveness và xử lý null là các kiểm tra độc lập. |
+| "A throw branch gives the switch type `Exception`." | A throw statement is not a result expression; the switch type comes from the target type or other result expressions. |
+| "As long as every branch throws, a switch expression is valid." | It must be exhaustive **and have at least one result expression**. |
+| "With throw present, other cases don't need type checks." | Every result expression must still be valid under the typing context. |
+| "With `var`, the compiler takes the first branch's type." | A standalone switch applies its type inference rules across all result expressions. |
+| "`case X -> new Exception(...)` is equivalent to throw." | That is an exception object creation expression; it does not throw. |
+| "Calling a method guaranteed to throw doesn't count as a result expression." | If written `case X -> fail();`, the call is a result expression with its declared return type. |
+| "Throwing a checked exception doesn't affect compilation." | Java still requires catching or declaring checked exceptions. |
+| "A throw branch covers new enum values and null selectors." | Exhaustiveness and null handling are independent checks. |
 
-Một quy trình review ngắn: xác định `switch` ở **ngữ cảnh poly hay standalone**, gạch chân tất cả **result expressions**, kiểm tra quy tắc kiểu trên các biểu thức đó, sau cùng kiểm tra exhaustive, đường đi `yield`/`throw`, và checked exceptions.
+A short review workflow: identify whether `switch` is in a **poly or standalone context**, underline all **result expressions**, check typing rules on those expressions, and finally verify exhaustiveness, `yield`/`throw` paths, and checked exceptions.
 
-## 12. Bài tập áp dụng
+## 12. Practice exercises
 
-**Bài 1 — Dự đoán kiểu `var`.** Với enum `Mode` ở mục 4, suy ra kiểu của biến bên dưới trước khi biên dịch:
+**Exercise 1 — Predict the `var` type.** Using enum `Mode` from section 4, deduce the variable's type before compiling:
 
 ~~~java
 var value = switch (mode) {
@@ -447,9 +447,9 @@ var value = switch (mode) {
 };
 ~~~
 
-Đáp án: `double` nhờ numeric promotion từ `int` và `double`. Nếu chương trình đi vào `DENIED`, ngoại lệ được ném và phép khởi tạo không hoàn tất.
+Answer: `double` due to numeric promotion from `int` and `double`. If execution enters `DENIED`, the exception is thrown and initialization does not complete.
 
-**Bài 2 — Vì sao lỗi compile?** Dự đoán tại sao mã sau không biên dịch, dù có kiểu đích rõ ràng:
+**Exercise 2 — Why is there a compile error?** Predict why the code below fails to compile despite having an explicit target type:
 
 ~~~java
 Object value = switch (mode) {
@@ -459,9 +459,9 @@ Object value = switch (mode) {
 };
 ~~~
 
-Đáp án: switch expression không có result expression nào. **Thêm kiểu đích `Object` không thay thế được** yêu cầu phải có ít nhất một biểu thức kết quả.
+Answer: the switch expression has no result expressions at all. **Adding target type `Object` does not replace** the requirement to have at least one result expression.
 
-**Bài 3 — Sửa hai vấn đề độc lập.** Ban đầu:
+**Exercise 3 — Fix two independent issues.** Starting code:
 
 ~~~java
 String result = switch (mode) {
@@ -471,13 +471,13 @@ String result = switch (mode) {
 };
 ~~~
 
-Đề bài: (a) giải thích lỗi kiểu ở nhánh `NUMBER`; (b) sửa `NUMBER` thành chuỗi; (c) thêm hằng `ARCHIVED` vào `Mode` rồi giải quyết lỗi exhaustive riêng, chọn trả về giá trị hay throw theo yêu cầu nghiệp vụ.
+Tasks: (a) explain the type error in the `NUMBER` branch; (b) fix `NUMBER` to be a string; (c) add constant `ARCHIVED` to `Mode` and resolve the exhaustiveness error separately, choosing to return a value or throw according to business requirements.
 
-**Bài 4 — Kiểu khai báo của helper.** Viết `static String fail() { throw new IllegalStateException("fail"); }`, rồi so sánh `case DENIED -> fail();` và `case DENIED -> throw new IllegalStateException("fail");`. Câu hỏi: cú pháp nào đóng góp một result expression? Vì sao cả hai vẫn có thể ném cùng ngoại lệ ở runtime?
+**Exercise 4 — Declared type of a helper.** Write `static String fail() { throw new IllegalStateException("fail"); }`, then compare `case DENIED -> fail();` and `case DENIED -> throw new IllegalStateException("fail");`. Question: which syntax contributes a result expression? Why can both still throw the same exception at runtime?
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java Language Specification, §15.28.1 — The Switch Block of a switch Expression (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28.1): quy tắc result expressions, yêu cầu ít nhất một result expression và sự khác nhau giữa poly và standalone switch.
-- [Java Language Specification, §15.28.2 — Run-Time Evaluation of switch Expressions (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28.2): hoàn tất bình thường, `yield` và hoàn tất đột ngột do `throw`.
-- [Oracle Java Language Updates — Switch Expressions](https://docs.oracle.com/en/java/javase/21/language/switch-expressions-and-statements.html): cách viết `case ->`, khối lệnh, `yield` và `throw`.
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): thiết kế switch expression được chuẩn hóa trong Java 14.
+- [Java Language Specification, §15.28.1 — The Switch Block of a switch Expression (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28.1): result expression rules, the requirement of at least one result expression, and differences between poly and standalone switches.
+- [Java Language Specification, §15.28.2 — Run-Time Evaluation of switch Expressions (Java 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28.2): normal completion, `yield`, and abrupt completion via `throw`.
+- [Oracle Java Language Updates — Switch Expressions](https://docs.oracle.com/en/java/javase/21/language/switch-expressions-and-statements.html): how to write `case ->`, blocks, `yield`, and `throw`.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): switch expression design standardized in Java 14.

@@ -1,86 +1,86 @@
-# Thiết kế thí nghiệm startup với AOT cache và runtime image liên kết bằng `jlink`
+# Designing a Startup Experiment with AOT Cache and a `jlink`-Linked Runtime Image
 
-> **Chương:** Thực hành tổng hợp Java 24  
-> **Module:** `JAVA_VERSION_JAVA24` — phát triển ứng dụng trên JDK mới, đánh giá khả năng chuẩn và cơ chế phụ thuộc phiên bản (Stream Gatherers, Class-File API, virtual threads, AOT, mật mã hậu lượng tử), lựa chọn cách kiểm thử và nâng cấp phù hợp.  
-> **Mốc đối chiếu:** 29/11/2026. Bài thực hành dựa trên **JDK 24 / JEP 483** và đối chiếu **JDK 25 / JEP 514, 515**, **JDK 26 / JEP 516**, tài liệu Java/JLink **JDK 27**. Chỉ khuyến nghị workflow AOT còn được hỗ trợ, không xem tùy chọn cũ là mặc định chung của mọi bản JDK. **Bài thuộc bước biên soạn STEP 4:** lệnh và source là tài liệu thực hành, chưa chạy benchmark trên máy thật.
+> **Chapter:** Java 24 Integrated Practice  
+> **Module:** `JAVA_VERSION_JAVA24` — developing applications on modern JDKs, evaluating standard capabilities and version-dependent mechanisms (Stream Gatherers, Class-File API, virtual threads, AOT, post-quantum cryptography), and choosing appropriate testing and upgrade strategies.  
+> **Reference date:** 29/11/2026. This exercise is based on **JDK 24 / JEP 483** and cross-references **JDK 25 / JEPs 514, 515**, **JDK 26 / JEP 516**, and **JDK 27** Java/JLink documentation. It recommends only supported AOT workflows rather than treating legacy options as universal defaults across all JDKs. **This lesson corresponds to STEP 4 authoring:** commands and sources are practice material and have not been benchmarked on live hardware here.
 
-## 1. Bài toán thực hành và câu hỏi nghiên cứu
+## 1. Practical Problem and Research Questions
 
-Một nhóm phát triển triển khai Java microservice có thời gian khởi động đáng kể vì khởi tạo framework, cấu hình, xử lý XML, regex, loggers và các nhà cung cấp mật mã. Nhóm muốn biết hai kỹ thuật có giúp giảm startup và chi phí triển khai hay không:
+A development team deploys a Java microservice with noticeable startup latency caused by framework initialization, configuration, XML parsing, regex compilation, loggers, and cryptographic providers. The team wants to know whether two techniques reduce startup time and deployment cost:
 
-- **AOT cache** của HotSpot, xuất hiện trong **JDK 24**: sử dụng một lần chạy **training** để lưu thông tin có thể tái sử dụng, giảm công việc khởi tạo/nạp và liên kết lớp khi process mới bắt đầu.
-- **`jlink` custom runtime image**: liên kết **những Java/JDK modules cần thiết và các dependencies** thành một thư mục runtime có `bin/java` của **OS/CPU cụ thể**, thay vì phân phối toàn bộ JDK.
+- **HotSpot AOT cache**, introduced in **JDK 24**: uses a **training** run to persist reusable metadata, reducing class loading, linking, and initialization work when new processes start.
+- **`jlink` custom runtime image**: links **only the required Java/JDK modules and dependencies** into a runtime directory containing a platform-specific `bin/java` for a **particular OS/CPU**, rather than shipping the entire JDK.
 
-**Đề bài trực tiếp:** *Thiết kế thí nghiệm startup với AOT cache và image liên kết bằng jlink*. Điều cần trả lời bằng số liệu không phải “AOT có nhanh hơn không?” một cách chung chung, mà là:
+**Direct task:** *Design a startup experiment using AOT cache and a `jlink`-linked image*. What needs quantitative answers is not a generic "Is AOT faster?", but specifically:
 
-1. Trong **cùng JDK vendor/build, OS/CPU, GC, app version**, AOT cache thay đổi thời gian khởi động bao nhiêu?
-2. `jlink` image, **khi tắt AOT**, có khác full JDK về startup/footprint không?
-3. Khi kết hợp `jlink + AOT`, lợi ích có cộng dồn không? Cache phải tạo thế nào để thực sự tương thích image?
-4. Thay đổi AOT cache có ảnh hưởng **CPU, peak RSS, startup variance, thời gian tới trạng thái sẵn sàng** và kích thước artifact không?
-5. Có bằng chứng **cache đã được load**, hay JVM âm thầm fallback về đường không AOT?
-6. Kết quả có đổi khi **training workload** ít/đủ đại diện, khi **filesystem cache** nóng/lạnh, đổi JDK/OS/CPU hoặc bản ứng dụng không?
+1. Holding **JDK vendor/build, OS/CPU, GC, and app version fixed**, how much does AOT cache change startup time?
+2. Does a `jlink` image, **with AOT disabled**, differ from the full JDK in startup or footprint?
+3. When combining `jlink + AOT`, are the gains additive? How must the cache be built to remain compatible with the image?
+4. Does changing AOT cache affect **CPU, peak RSS, startup variance, time to readiness**, and artifact size?
+5. Is there proof the **cache actually loaded**, or did the JVM silently fall back to a non-AOT path?
+6. Do results change with minimal vs. representative **training workloads**, warm vs. cold **filesystem cache**, or across JDK/OS/CPU/app versions?
 
-Thí nghiệm có **bốn nhóm chính** trên **một JDK release** và một nền tảng, cộng hai nhóm *default* để đối chiếu vận hành thực.
+The experiment defines **four core groups** on **one JDK release** and one platform, plus two *default* groups for operational comparison.
 
-### 1.1. Không nhầm ba khái niệm
+### 1.1. Do Not Confuse Three Distinct Concepts
 
-| Khái niệm | Là gì? | Điều nó **không** phải |
+| Concept | What is it? | What it is **not** |
 |---|---|---|
-| **AOT cache** | Artifact ứng dụng `.aot` tạo từ training, giúp HotSpot tái sử dụng kết quả chuẩn bị trước. | **Không** phải native executable biên dịch toàn bộ Java thành mã máy; không bảo đảm startup luôn nhanh hơn. |
-| **`jlink` image** | Thư mục runtime chứa JVM và các modules được chọn (thêm launcher nếu cấu hình). | **Không** phải GraalVM Native Image; không tự tạo AOT cache cho application nếu chỉ dùng `jlink`. |
-| **CDS / AppCDS** | Chia sẻ metadata/lớp từ archive, là cơ sở lịch sử cho tiến hóa AOT. | `jlink --generate-cds-archive` **không tương đương** training AOT cache theo JEP 483. |
+| **AOT cache** | Application `.aot` artifact built from training, helping HotSpot reuse ahead-of-time preparation. | **Not** a native executable compiling all Java to machine code; does not guarantee faster startup in every case. |
+| **`jlink` image** | A runtime directory containing the JVM and selected modules (plus optional launchers). | **Not** GraalVM Native Image; `jlink` alone does not automatically generate an application AOT cache. |
+| **CDS / AppCDS** | Sharing class/metadata archives, the historical foundation for AOT evolution. | `jlink --generate-cds-archive` is **not equivalent** to JEP 483 application AOT cache training. |
 
-**Lưu ý tính áp dụng:** `java.lang.foreign`, `Stream.gather(...)`, Class-File API và các API Java 24 khác có thể có mặt trong ứng dụng thật; nhưng thí nghiệm startup **không đòi dùng các tính năng đó**. Ta cố ý dùng một ứng dụng **modular Java chuẩn, không dependency bên ngoài** để đo riêng tác động của AOT và `jlink`, sau đó mở rộng cho framework/service thực tế.
+**Applicability note:** `java.lang.foreign`, `Stream.gather(...)`, the Class-File API, and other Java 24 APIs may appear in real applications, yet a startup experiment **does not require using those APIs**. We intentionally use a **standard modular Java app with zero external dependencies** to isolate the effects of AOT and `jlink` before scaling up to real frameworks/services.
 
-## 2. Mốc phiên bản: Java 24 khác Java 25–27 như thế nào?
+## 2. Version Milestones: How Java 24 Differs from Java 25–27
 
-| JDK | Cải tiến AOT chủ yếu | Cách tạo cache phù hợp |
+| JDK | Primary AOT advances | Appropriate cache creation workflow |
 |---|---|---|
-| **JDK 24** | **[JEP 483](https://openjdk.org/jeps/483): Ahead-of-Time Class Loading & Linking** — AOT cache có lớp và heap objects có thể chuẩn bị trước. | **Hai lệnh/phases:** `-XX:AOTMode=record -XX:AOTConfiguration=...`; sau đó `-XX:AOTMode=create -XX:AOTConfiguration=... -XX:AOTCache=...`. |
-| **JDK 25** | **[JEP 514](https://openjdk.org/jeps/514): AOT Command-Line Ergonomics**; **[JEP 515](https://openjdk.org/jeps/515): AOT Method Profiling** để hỗ trợ warmup/JIT. | Có thể dùng **`-XX:AOTCacheOutput=app.aot`** một lần gọi launcher (nội bộ vẫn có training/assembly). |
-| **JDK 26** | **[JEP 516](https://openjdk.org/jeps/516): AOT Object Caching with Any GC**, bao gồm ZGC. | Workflow JDK 25+ tiếp tục được hỗ trợ, thêm lợi ích heap-object cache trên nhiều GC. |
-| **JDK 27** | Tiếp tục các cơ chế AOT trước đó, trong JDK có thêm nhiều tối ưu JVM/GC; **`AOTMode=required`** là fail-fast mode được tài liệu ưu tiên hơn alias `on`. | `-XX:AOTCacheOutput=...` để train/create, `-XX:AOTCache=...` để chạy, `-XX:AOTMode=required` chỉ cho validation. |
+| **JDK 24** | **[JEP 483](https://openjdk.org/jeps/483): Ahead-of-Time Class Loading & Linking** — AOT cache storing pre-linked classes and heap objects. | **Two commands/phases:** `-XX:AOTMode=record -XX:AOTConfiguration=...`; then `-XX:AOTMode=create -XX:AOTConfiguration=... -XX:AOTCache=...`. |
+| **JDK 25** | **[JEP 514](https://openjdk.org/jeps/514): AOT Command-Line Ergonomics**; **[JEP 515](https://openjdk.org/jeps/515): AOT Method Profiling** to aid warmup/JIT. | Can use **`-XX:AOTCacheOutput=app.aot`** in a single launcher invocation (internally still runs training/assembly). |
+| **JDK 26** | **[JEP 516](https://openjdk.org/jeps/516): AOT Object Caching with Any GC**, including ZGC. | JDK 25+ workflow stays supported, adding heap-object caching across all GCs. |
+| **JDK 27** | Continues prior AOT mechanisms alongside JVM/GC optimizations; **`AOTMode=required`** is the documented fail-fast mode preferred over the `on` alias. | `-XX:AOTCacheOutput=...` to train/create, `-XX:AOTCache=...` to run, `-XX:AOTMode=required` for validation. |
 
-**Ranh giới quan trọng:**
+**Critical boundaries:**
 
-- **JDK 24 không có workflow một lệnh `-XX:AOTCacheOutput` của JEP 514.** Không copy hướng dẫn JDK 25 rồi khẳng định chạy trên JDK 24.
-- `-XX:AOTMode=on` là **fail-fast mode trong JDK 24**. **JDK 27** có tên **`required`** và mô tả `on` là alias **không được khuyến nghị dùng cho code mới**. Mẫu dưới đây dùng cách ghi phù hợp release.
-- **JDK 25/JEP 515** thêm *method profiling*, **không** đồng nghĩa JDK 24 đã lưu mã máy đã JIT compile của app trong cache.
-- **JDK 26/JEP 516** bổ sung khả năng dùng AOT heap-object optimizations với tất cả GCs; **không** suy ra cache sinh trên JDK 24 có thể chuyển nguyên vẹn sang JDK 26/27.
-- Các `-XX:` options là **HotSpot-specific**: không được mặc định hỗ trợ trong mọi JVM vendor/implementation hoặc bản tùy biến.
+- **JDK 24 lacks JEP 514's single-command `-XX:AOTCacheOutput`.** Never copy a JDK 25 guide and claim it works on JDK 24.
+- `-XX:AOTMode=on` is the **fail-fast mode in JDK 24**. **JDK 27** uses **`required`** and documents `on` as an alias **discouraged in new configurations**. The examples below match each release.
+- **JDK 25/JEP 515** adds *method profiling*, which does **not** mean JDK 24 stores ahead-of-time compiled JIT machine code for your app in the cache.
+- **JDK 26/JEP 516** extends AOT heap-object optimizations to all GCs; **do not** assume a cache generated on JDK 24 transfers unchanged to JDK 26/27.
+- `-XX:` flags are **HotSpot-specific**: they are not universally guaranteed across every JVM vendor, implementation, or custom build.
 
-Tài liệu gốc: [Oracle java command JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle java command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle JDK 26 significant changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
+Official sources: [Oracle java command JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle java command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), [Oracle JDK 26 significant changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
 
-## 3. Thiết kế thực nghiệm 2 × 2: runtime × AOT
+## 3. 2 × 2 Experimental Design: Runtime × AOT
 
-Giữ **một JDK build cụ thể** cho một lần chạy thí nghiệm (ví dụ JDK 24 update hoặc JDK 27 update). Biến độc lập:
+Keep **one specific JDK build** fixed for an experiment run (e.g., a specific JDK 24 update or JDK 27 update). Independent variables:
 
-- **Runtime:** full JDK `$JDK/bin/java` hoặc custom image `image-lab/bin/java` từ **cùng JDK** bằng `jlink`.
-- **Cache:** không dùng AOT (`-XX:AOTMode=off`) hoặc sử dụng AOT cache **riêng** đã training cho runtime này.
+- **Runtime:** full JDK `$JDK/bin/java` vs. custom `image-lab/bin/java` linked from **the exact same JDK** via `jlink`.
+- **Cache:** AOT disabled (`-XX:AOTMode=off`) vs. using a **dedicated** AOT cache trained for that runtime.
 
-| Mã nhóm | Runtime | App AOT | Ý nghĩa |
+| Group ID | Runtime | App AOT | Meaning |
 |---|---|---|---|
-| **F0 — Full / Off** | Full JDK | Tắt bằng `-XX:AOTMode=off` | Baseline tách riêng ảnh hưởng AOT/CDS. |
-| **F1 — Full / AOT** | Full JDK | `full.aot`, train bằng full JDK | Mức cải thiện từ app AOT trên full runtime. |
-| **L0 — Linked / Off** | `jlink` image | Tắt bằng `-XX:AOTMode=off` | Tác động riêng của runtime được liên kết. |
-| **L1 — Linked / AOT** | `jlink` image | `linked.aot`, train bằng đúng linked image | Hiệu quả kết hợp `jlink` + app AOT. |
-| **F-default** | Full JDK | Không truyền AOT flags | Baseline ứng dụng **thực tế**: JDK có thể dùng CDS/AOT archive mặc định. |
-| **L-default** | Linked image | Không truyền AOT flags | Xem những default archives sẵn có của image đã xây. |
+| **F0 — Full / Off** | Full JDK | Disabled with `-XX:AOTMode=off` | Baseline isolating out AOT/CDS effects. |
+| **F1 — Full / AOT** | Full JDK | `full.aot`, trained on full JDK | Improvement from app AOT on the full runtime. |
+| **L0 — Linked / Off** | `jlink` image | Disabled with `-XX:AOTMode=off` | Isolated impact of the linked runtime. |
+| **L1 — Linked / AOT** | `jlink` image | `linked.aot`, trained on the exact linked image | Combined impact of `jlink` + app AOT. |
+| **F-default** | Full JDK | No AOT flags passed | **Realistic** baseline: JDK may use its default CDS/AOT archive. |
+| **L-default** | Linked image | No AOT flags passed | Shows whatever default archives the built image already has. |
 
-**Vì sao cần thêm hai nhóm default?** `-XX:AOTMode=off` có thể làm cả AOT/CDS optimizations mặc định **không được sử dụng**. Nếu chỉ so F0 với F1, một phần lợi ích là do F0 đã tắt tối ưu vốn có ở cấu hình vận hành thông thường. Bốn nhóm F0/F1/L0/L1 để kiểm soát biến; hai nhóm *default* giúp trả lời “từ cách chạy hiện tại sang AOT thì có lợi gì?”.
+**Why include the two default groups?** `-XX:AOTMode=off` can disable default AOT/CDS optimizations too. Comparing only F0 against F1 attributes part of the gain to turning off optimizations that normal runs already get by default. F0/F1/L0/L1 control variables cleanly; the *default* groups answer "what do we gain over how we run today?".
 
-### 3.1. Mô hình pipeline
+### 3.1. Pipeline Diagram
 
 ```mermaid
 flowchart TD
-    A["Một bộ source và bản JDK chính xác"] --> B["javac -> modular JAR"]
+    A["Single source set and exact JDK build"] --> B["javac -> modular JAR"]
     A --> C["jlink -> custom runtime"]
     B --> D["F0: Full JDK, AOT off"]
     B --> E["F1: Full JDK + full.aot"]
     C --> F["L0: Linked runtime, AOT off"]
     C --> G["L1: Linked runtime + linked.aot"]
-    B --> H["Train/create full.aot trên Full JDK"]
-    C --> I["Train/create linked.aot trên Linked JVM"]
+    B --> H["Train/create full.aot on Full JDK"]
+    C --> I["Train/create linked.aot on Linked JVM"]
     H --> E
     I --> G
     D --> J["Benchmark: wall, CPU, RSS, ready, size"]
@@ -89,53 +89,53 @@ flowchart TD
     G --> J
 ```
 
-**Không lấy `full.aot` tạo trên full JDK rồi đổi đường dẫn java thành `image-lab/bin/java`** mà mặc nhiên kết luận cache sẽ được dùng. AOT cache gắn với **JDK build/runtime image, application launch configuration, OS và CPU**; thay đổi module graph/image/JVM options có thể làm cache không tương thích. Mỗi nhóm AOT cần **training + assembly + xác minh load** riêng.
+**Never take `full.aot` built on the full JDK, swap the binary to `image-lab/bin/java`,** and assume the cache gets used. An AOT cache is bound to **JDK build/runtime image, application launch configuration, OS, and CPU**; changing the module graph, image, or JVM options can invalidate the cache. Each AOT group requires its **own training + assembly + load verification**.
 
-## 4. Quy tắc giữ biến trước khi bắt đầu
+## 4. Variable Control Rules Before Starting
 
-Để số liệu đáng tin, cần khóa ít nhất các yếu tố:
+For credible measurements, lock down at least these factors:
 
-| Yếu tố | Cách kiểm soát | Vì sao |
+| Factor | How to control | Why |
 |---|---|---|
-| **JDK vendor/build** | Ghi output `java -version`, image digest, build patch. | Cải tiến JIT/GC/AOT giữa các releases có thể thay đổi kết quả. |
-| **OS/CPU** | Cùng host/CPU microarchitecture, kernel, architecture, CPU frequency policy. | Cache không portable giữa OS/CPU; hardware tác động startup. |
-| **JVM flags** | Cùng `-Xms/-Xmx`, collector, module options, logging flags (trừ biến được nghiên cứu). | Heap, GC, CDS/AOT và module graph ảnh hưởng khởi động. |
-| **App artifact** | Cùng SHA-256 của `mlib/lab.startup.jar`, cùng dữ liệu/config. | Sửa bytecode/resource có thể làm cache không còn tương thích. |
-| **Training workload** | Nạp cùng feature paths, giống môi trường chạy thật trong mỗi runtime. | Cache chỉ có ích cho code/class/object paths đã được warmup/record. |
-| **Filesystem cache** | Tách phép đo **warm page cache** và **cold-ish** nếu thiết kế được. | Đọc modules/archive thường chịu ảnh hưởng OS page cache. |
-| **Machine load** | Hạn chế container khác, cron, download/build đồng thời, CPU thermal throttling. | Số đo thấp hơn/cao hơn không do JDK. |
-| **Process lifetime** | Với lab dùng app **in READY và thoát ngay**; với service thật đo tới health readiness. | `/usr/bin/time` đo toàn process, không trực tiếp đo readiness. |
-| **Repetitions** | Ít nhất 20–30 lần đo mỗi nhóm, xen kẽ thứ tự. | Một lần chạy bị nhiễu không đủ kết luận p50/p95. |
+| **JDK vendor/build** | Record `java -version`, image digest, patch build. | JIT/GC/AOT changes across releases alter results. |
+| **OS/CPU** | Same host/CPU microarchitecture, kernel, architecture, CPU frequency policy. | Caches are not portable across OS/CPU; hardware dominates startup. |
+| **JVM flags** | Same `-Xms/-Xmx`, collector, module options, logging flags (except the tested variable). | Heap, GC, CDS/AOT, and module graph affect startup. |
+| **App artifact** | Same SHA-256 of `mlib/lab.startup.jar`, same data/config. | Changing bytecode/resources can invalidate the cache. |
+| **Training workload** | Exercise the same feature paths matching real execution in each runtime. | Cache helps only code/class/object paths reached during training. |
+| **Filesystem cache** | Separate **warm page cache** vs. **cold-ish** measurements if designed. | Reading modules/archives depends heavily on OS page cache. |
+| **Machine load** | Avoid competing containers, cron jobs, concurrent builds/downloads, thermal throttling. | Variance from noisy neighbors is not JDK behavior. |
+| **Process lifetime** | Lab app **prints READY and exits immediately**; real services measure until health readiness. | `/usr/bin/time` measures total process lifetime, not readiness directly. |
+| **Repetitions** | At least 20–30 runs per group, interleaved in order. | Single noisy runs cannot support p50/p95 conclusions. |
 
-**Không ghép số đo JDK 24 và JDK 27 vào cùng một nhóm F0/F1**. Làm **một bảng 2×2 cho từng JDK**; so sánh giữa hai bảng chỉ là đánh giá **toàn bộ thay đổi JVM**, không phải chỉ riêng AOT.
+**Never merge JDK 24 and JDK 27 numbers into one F0/F1 comparison.** Build **one 2×2 matrix per JDK**; comparing across the two matrices evaluates **all JVM differences**, not AOT alone.
 
-## 5. Chuẩn bị môi trường và cấu trúc dự án thực hành
+## 5. Preparing the Environment and Lab Project Layout
 
-Các lệnh bên dưới sử dụng **Bash trên Linux**; cần GNU `/usr/bin/time` cho phần đo chi tiết. Với macOS/Windows, cú pháp module path, utilities và cách lấy CPU/RSS khác; có ví dụ PowerShell riêng ở phần sau.
+The commands below use **Bash on Linux** and require GNU `/usr/bin/time` for detailed metrics. On macOS/Windows, module path separators, utilities, and CPU/RSS tools differ; a PowerShell example appears later.
 
-Yêu cầu:
+Requirements:
 
-- **JDK 24+ 64-bit** hỗ trợ HotSpot AOT, có đầy đủ công cụ `javac`, `jar` và `jlink`.
-- Biết chính xác `JAVA_HOME` trỏ tới JDK đang thử nghiệm; không trộn `jlink` của JDK 27 với `java` của JDK 24.
-- Một thư mục làm việc **mới** dành riêng lab, không có artifact cũ; tệp `.aot` không được reuse từ lần thử khác.
-- CPU, RAM, disk và quyền ghi để tạo `mlib`, `image-lab`, `build`, `results`.
-- Không cần internet, Maven, Gradle hay framework khác để chạy mã Java mẫu.
+- **64-bit JDK 24+** supporting HotSpot AOT, with `javac`, `jar`, and `jlink`.
+- Know the exact `JAVA_HOME` for the tested JDK; never mix JDK 27 `jlink` with JDK 24 `java`.
+- A **clean working directory** dedicated to the lab with no stale artifacts; never reuse `.aot` files from prior runs.
+- CPU, RAM, disk, and write permissions for `mlib`, `image-lab`, `build`, and `results`.
+- No internet, Maven, Gradle, or third-party frameworks needed for the sample Java code.
 
-Tạo cấu trúc trên **máy thực hành của người học**:
+Create the layout on **the learner's own practice machine**:
 
 ```bash
 mkdir -p startup-lab/src/lab.startup/lab/startup
 cd startup-lab
 mkdir -p mods mlib build results
 
-# Dùng một JDK cho toàn bộ lab, kiểm tra trước:
+# Use one JDK throughout the lab; verify first:
 export JDK="$JAVA_HOME"
 "$JDK/bin/java" -version
 "$JDK/bin/javac" -version
 "$JDK/bin/jlink" --version
 ```
 
-Kết quả cây file sau khi người học tạo sources và chạy các bước:
+Directory tree after the learner creates sources and runs the steps:
 
 ```text
 startup-lab/
@@ -143,22 +143,22 @@ startup-lab/
     lab.startup/
       module-info.java
       lab/startup/Main.java
-  mods/                       # classes đã biên dịch
-  mlib/lab.startup.jar        # modular JAR được dùng bởi Full JDK
-  image-lab/                  # runtime do jlink tạo
+  mods/                       # compiled classes
+  mlib/lab.startup.jar        # modular JAR used by Full JDK
+  image-lab/                  # jlink-created runtime
   build/
     full.aotconfig
     full.aot
     linked.aotconfig
     linked.aot
-  results/                    # log và CSV mẫu đo
+  results/                    # measurement logs and CSVs
 ```
 
-**Không ghi source mẫu vào module kiến thức này.** Các file `Main.java`, `module-info.java`, JAR, image và cache được liệt kê chỉ là **artifact do người học tự tạo** khi làm bài, không phải thay đổi workspace trong bước biên soạn Markdown.
+**Do not write these sample sources into this knowledge module.** The listed `Main.java`, `module-info.java`, JAR, image, and caches are **artifacts created by the learner** during the lab, not repository files to modify while authoring Markdown.
 
-## 6. Ứng dụng Java mẫu: modular startup workload có thể kiểm tra kết quả
+## 6. Sample Java App: Verifiable Modular Startup Workload
 
-Ta mô phỏng ba nhóm công việc startup thường gặp: đọc XML config, chuẩn hóa/bộ lọc chuỗi và tính checksum SHA-256. Các tác vụ buộc JVM nạp nhiều lớp thư viện, nhưng kết quả đầu ra **ổn định** để so tính đúng giữa bốn nhóm.
+We simulate three common startup tasks: parsing XML config, normalizing/matching strings, and computing a SHA-256 checksum. These force the JVM to load several library classes while producing **deterministic output** to verify correctness across all four groups.
 
 File `src/lab.startup/module-info.java`:
 
@@ -217,7 +217,7 @@ public final class Main {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ tính từ lúc vào main(), KHÔNG gồm thời gian JVM startup.
+        // Measures only from main() entry, EXCLUDING JVM startup time.
         long mainStart = System.nanoTime();
 
         int workers = configWorkers();
@@ -240,21 +240,21 @@ public final class Main {
 }
 ```
 
-**Tại sao thiết kế như vậy?**
+**Why design it this way?**
 
-- `module-info.java` khiến ứng dụng là **named module**, tương thích với `jlink --add-modules lab.startup`.
-- `java.xml`, `java.logging` là các dependencies tường minh; `java.base` luôn được đọc ngầm.
-- XML không dùng external entities/DTD, có `FEATURE_SECURE_PROCESSING`; tránh biến demo startup thành ví dụ xử lý XML không an toàn.
-- `SHA-256` tính theo dữ liệu cố định để chứng minh bốn đường chạy tạo **cùng checksum**; không dùng random network/files.
-- Chỉ in **một dòng READY** ở gần cuối process. Điều này cho phép GNU time đo **startup + xử lý + exit** gần với readiness, **nhưng không phải phép đo time-to-ready chính xác cho service sống lâu**.
-- `main_ms` chỉ là **thời gian trong main**: không bao gồm khởi động JVM, bootstrap, module resolution, phần lớn class loading trước main. **Không thay nó cho external wall-clock metric**.
+- `module-info.java` makes the app a **named module**, compatible with `jlink --add-modules lab.startup`.
+- `java.xml` and `java.logging` are explicit dependencies; `java.base` is always implicitly required.
+- XML avoids external entities/DTDs and enables `FEATURE_SECURE_PROCESSING`, preventing an insecure XML parsing example.
+- `SHA-256` hashes fixed data to prove all four execution variants yield the **same checksum**, avoiding random networks or files.
+- Only **one `READY` line** prints near process exit, letting GNU `time` capture **startup + work + exit** close to readiness, **though not an exact readiness probe for long-lived services**.
+- `main_ms` measures **only time inside `main`**: it excludes JVM boot, bootstrap, module resolution, and most pre-`main` class loading. **Never substitute it for an external wall-clock metric.**
 
-**Không kỳ vọng tốc độ tăng “khủng” từ chương trình nhỏ này.** Nó là **control example** để chạy đúng workflow AOT + `jlink`. Với service thật, startup thường gồm nhiều dependencies và I/O; sau khi kiểm chứng lab nhỏ, lặp lại thiết kế trên workload đại diện.
+**Do not expect dramatic speedups from this tiny program.** It is a **control workload** for practicing the AOT + `jlink` workflow. Real services have heavier frameworks and I/O; after validating the small lab, repeat the design on a representative workload.
 
-### 6.1. Biên dịch và đóng gói module
+### 6.1. Compiling and Packaging the Module
 
 ```bash
-# Lệnh dùng cho JDK 24+; mỗi lần đổi JDK hãy clean mods/mlib.
+# Command for JDK 24+; clean mods/mlib whenever switching JDKs.
 "$JDK/bin/javac" --release 24 \
   --module-source-path src -d mods -m lab.startup
 
@@ -263,77 +263,77 @@ public final class Main {
   --main-class lab.startup.Main \
   -C mods/lab.startup .
 
-# Xem module descriptor trong JAR:
+# Inspect module descriptor inside the JAR:
 "$JDK/bin/jar" --describe-module \
   --file mlib/lab.startup.jar
 
-# Chạy bằng Full JDK; chưa thêm AOT cache do app tự tạo:
+# Run with Full JDK; no user-built AOT cache yet:
 "$JDK/bin/java" --module-path mlib \
   --module lab.startup/lab.startup.Main
 ```
 
-Kiểm tra đầu ra bắt đầu bằng `READY checksum=`; hash phải **giữ nguyên** qua mọi biến thể (trừ khi thay source/dữ liệu). Giá trị `main_ms` phụ thuộc host, không dùng một con số cố định để assert.
+Verify output starts with `READY checksum=`; the hash must stay **identical** across all variants (unless source/data changes). `main_ms` depends on the host; never assert a hard-coded timing number.
 
-## 7. Liên kết custom runtime image bằng `jlink`
+## 7. Linking a Custom Runtime Image with `jlink`
 
-`jlink` là công cụ **chuẩn của JDK** để liên kết modules và dependencies của chúng thành một **custom runtime image**. Vì app có module descriptor, có thể đóng gói **chính app module** trong image, đồng thời tạo launcher `startup`.
+`jlink` is the **standard JDK tool** for linking modules and their dependencies into a **custom runtime image**. Because our app has a module descriptor, we can bundle the **app module itself** inside the image and create a `startup` launcher.
 
 ```bash
-# Đảm bảo image-lab chưa tồn tại khi gọi jlink.
+# Ensure image-lab does not already exist before calling jlink.
 "$JDK/bin/jlink" \
   --module-path "$JDK/jmods:mlib" \
   --add-modules lab.startup \
   --launcher startup=lab.startup/lab.startup.Main \
   --output image-lab
 
-# Xem image và chạy cùng app module:
+# Inspect the image and run the bundled app module:
 ./image-lab/bin/java --version
 ./image-lab/bin/java --list-modules
 ./image-lab/bin/java \
   --module lab.startup/lab.startup.Main
 
-# Launcher do jlink tạo:
+# Launcher created by jlink:
 ./image-lab/bin/startup
 ```
 
-**Lưu ý về đường dẫn:** `:` là dấu ngăn cách **module path Linux/macOS**; Windows dùng `;`. Thư mục `$JDK/jmods` yêu cầu bản **JDK**, không phải JRE tối giản. Khi `jlink` đã gom module vào image, **không phải truyền lại `--module-path mlib`** để chạy `lab.startup`.
+**Path separator note:** `:` separates **Linux/macOS module path** entries; Windows uses `;`. `$JDK/jmods` requires a full **JDK**, not a minimal JRE. Once `jlink` bundles `lab.startup` into the image, you **no longer pass `--module-path mlib`** to run it.
 
-**Không thêm tùy chọn nén/strip ngay ở thí nghiệm đầu tiên.** Trước hết so *full JDK vs jlink module subset*; sau đó có thể tạo một image khác với `--strip-debug --compress=zip-6 --no-header-files --no-man-pages` để đo trade-off giữa disk size và startup. Trộn nhiều tùy chọn ngay từ đầu làm thí nghiệm khó suy luận.
+**Do not add compression or stripping flags in your first experiment.** First compare *full JDK vs. jlink module subset*; afterward you can create a separate image with `--strip-debug --compress=zip-6 --no-header-files --no-man-pages` to measure the disk-size vs. startup trade-off. Mixing multiple flags upfront makes causal attribution harder.
 
-### 7.1. `jlink` giúp gì và có giới hạn gì?
+### 7.1. What `jlink` Helps With and Its Limits
 
-- Lợi ích chính của `jlink` thường là **giảm kích thước runtime được phân phối**, loại công cụ/modules không dùng và kiểm soát tập modules. Startup có thể được cải thiện hoặc không, tùy app và filesystem/OS.
-- Custom image chứa **JVM native binaries**, nên **không portable** giữa Windows/Linux hay x64/AArch64. Phải xây bằng JDK/artifacts cho OS/CPU mục tiêu và chạy integration tests.
-- Với app thật, `ServiceLoader`/crypto providers, locale, charsets, reflection, JNI/FFM, agents, logging, TLS và resources có thể đòi **modules không thấy qua chỉ `requires` trong source**. Cần `jdeps --print-module-deps`, `jlink --suggest-providers` hoặc `--bind-services` và integration tests theo nhu cầu.
-- `jlink` không giải quyết vấn đề **thư viện bên ngoài automatic module không link được** trong mọi hoàn cảnh. Một framework/classpath app có thể chọn **custom runtime chứa JDK modules + JAR/dependencies phân phối riêng**, không ép toàn bộ thành JPMS mà chưa kiểm thử.
-- Ưu tiên **cùng JDK build, OS/CPU và module set ổn định**. Đổi image hoặc cấu hình modules → xem AOT cache cũ là chưa được xác minh và nên train/create lại.
+- `jlink`'s primary benefit is typically **shrinking the distributed runtime footprint**, removing unused tools/modules, and tightening the module set. Startup may or may not improve depending on the app, OS, and filesystem.
+- A custom image embeds **native JVM binaries**, so it is **not portable** across Windows/Linux or x64/AArch64. Build with JDK/artifacts targeting the destination OS/CPU and run integration tests.
+- Real apps using `ServiceLoader`/crypto providers, locales, charsets, reflection, JNI/FFM, agents, logging, TLS, and resources may require **modules not visible from `requires` alone**. Use `jdeps --print-module-deps`, `jlink --suggest-providers`, or `--bind-services`, plus integration tests.
+- `jlink` cannot automatically link **every third-party non-modular library/automatic module**. Frameworks/classpath apps often distribute a **custom runtime of JDK modules + separate app JARs/dependencies** rather than forcing full JPMS conversion untested.
+- Keep **JDK build, OS/CPU, and module set consistent**. Changing the image or module list renders any old AOT cache unverified and requires retraining/recreating it.
 
-### 7.2. Kích thước image không đồng nghĩa kích thước deployment cuối
+### 7.2. Image Size Is Not Final Deployment Size
 
 ```bash
-# Linux/macOS, có thể so dung lượng JDK gốc và custom runtime:
+# On Linux/macOS, compare original JDK and custom runtime sizes:
 du -sh "$JDK" image-lab mlib
 
-# Sau khi tạo AOT caches ở phần sau:
+# After building AOT caches later:
 du -h build/*.aot
 ```
 
-Tính **đầy đủ** disk cost của **JAR + linked image + AOT cache + config/resources + native libs**. Nếu app module **đã nằm trong image-lab**, không cộng thêm JAR y hệt vào tổng image trừ khi chính deployment có copy duplicate. File `.aotconfig` phục vụ build/training; thường không cần ship vào production.
+Count the **total** disk cost of **JAR + linked image + AOT cache + configs/resources + native libs**. If the app module **already lives inside `image-lab`**, do not double-count an identical JAR unless your deployment ships a duplicate copy. `.aotconfig` files are build/training intermediates and usually need not ship to production.
 
-## 8. JDK 24: tạo hai AOT caches độc lập theo workflow JEP 483
+## 8. JDK 24: Building Two Independent AOT Caches per JEP 483
 
-**Đây là đoạn lệnh dành riêng JDK 24.** Trước khi chạy, xác minh:
+**These commands are specific to JDK 24.** Verify first:
 
 ```bash
 "$JDK/bin/java" -version
 ./image-lab/bin/java -version
 ```
 
-Cả hai phải thuộc **JDK 24 cùng build** (image được link từ đúng `$JDK`). Trên JDK 25–27 vẫn có thể giữ workflow ba pha, nhưng phần tiếp theo trình bày cách tạo ngắn hơn.
+Both must belong to the **exact same JDK 24 build** (`image-lab` linked from `$JDK`). On JDK 25–27 the three-phase workflow still works, though the next section shows the shorter command.
 
-### 8.1. F1 — Train + create bằng Full JDK
+### 8.1. F1 — Train + Create on Full JDK
 
-**Training (ứng dụng thật sự chạy):**
+**Training (application actually executes):**
 
 ```bash
 "$JDK/bin/java" \
@@ -343,7 +343,7 @@ Cả hai phải thuộc **JDK 24 cùng build** (image được link từ đúng 
   --module lab.startup/lab.startup.Main
 ```
 
-**Assembly (ứng dụng không thực thi logic startup một lần nữa):**
+**Assembly (application startup logic does not run again):**
 
 ```bash
 "$JDK/bin/java" \
@@ -354,7 +354,7 @@ Cả hai phải thuộc **JDK 24 cùng build** (image được link từ đúng 
   --module lab.startup/lab.startup.Main
 ```
 
-**Chạy app bằng cache:**
+**Run app using the cache:**
 
 ```bash
 "$JDK/bin/java" \
@@ -363,11 +363,11 @@ Cả hai phải thuộc **JDK 24 cùng build** (image được link từ đúng 
   --module lab.startup/lab.startup.Main
 ```
 
-Sau các lệnh này, kiểm tra `build/full.aotconfig` và `build/full.aot` tồn tại, không rỗng. Đừng nhầm **`record`** với kết quả benchmark: nó là **lần chạy training** có chi phí ghi cache/config, **không được đưa vào tập dữ liệu startup production**.
+Afterwards, confirm `build/full.aotconfig` and `build/full.aot` exist and are non-empty. Never confuse **`record`** with a benchmark sample: it is a **training run** incurring config/cache recording overhead and **must not enter production startup measurements**.
 
-### 8.2. L1 — Train + create bằng JVM bên trong jlink image
+### 8.2. L1 — Train + Create on the `jlink` Image JVM
 
-**Tất cả phases** phải chạy với **`./image-lab/bin/java`**, vì AOT cache này dành cho image liên kết.
+**All phases** must invoke **`./image-lab/bin/java`**, because this AOT cache targets the linked image.
 
 ```bash
 # Training:
@@ -389,20 +389,20 @@ Sau các lệnh này, kiểm tra `build/full.aotconfig` và `build/full.aot` t�
   --module lab.startup/lab.startup.Main
 ```
 
-**Tại sao không tạo chung một cache?** Full JDK và custom image có **bộ JDK modules/paths và cấu hình JVM khác**. Dù source Java giống nhau, AOT cache có ràng buộc với environment khi training/assembly. Tốt nhất là **có cache riêng** và **thử fail-fast** để khẳng định cache của từng runtime được load đúng.
+**Why not build one shared cache?** The full JDK and custom image have **different JDK module sets/paths and VM configurations**. Even with identical Java source, an AOT cache binds to its training/assembly environment. Build **separate caches** and **test fail-fast** to confirm each runtime loads its cache properly.
 
-### 8.3. Kiểm tra đã dùng cache thật trên JDK 24
+### 8.3. Verifying Cache Usage on JDK 24
 
 ```bash
-# Fail-fast: một cache không tương thích sẽ khiến JVM exit,
-# thay vì chạy âm thầm không có app AOT optimization.
+# Fail-fast: an incompatible cache causes the JVM to exit
+# instead of silently falling back without app AOT optimization.
 "$JDK/bin/java" \
   -XX:AOTMode=on \
   -XX:AOTCache=build/full.aot \
   --module-path mlib \
   --module lab.startup/lab.startup.Main
 
-# Đọc log về CDS/AOT:
+# Inspect CDS/AOT logs:
 "$JDK/bin/java" \
   -Xlog:cds=info \
   -XX:AOTCache=build/full.aot \
@@ -410,25 +410,25 @@ Sau các lệnh này, kiểm tra `build/full.aotconfig` và `build/full.aot` t�
   --module lab.startup/lab.startup.Main
 ```
 
-Trong **JDK 24**, `AOTMode=auto` có thể fallback khi cache không dùng được; `AOTMode=on` giúp **test fail-fast**, còn `-Xlog:cds` cung cấp chẩn đoán. Ở **JDK 27** hãy dùng `required` như phần sau. **Không dùng fail-fast mode một cách máy móc trong production** nếu môi trường có thể thêm JVMTI agents/options không tương thích; production thường nên dùng `auto` và theo dõi **cache hit/usage**, không chỉ startup success.
+In **JDK 24**, `AOTMode=auto` may fall back if a cache is unusable; `AOTMode=on` enables **fail-fast testing**, and `-Xlog:cds` provides diagnostics. On **JDK 27**, use `required` as shown next. **Do not blindly enable fail-fast mode in production** if environments may attach incompatible JVMTI agents/options; production commonly uses `auto` paired with monitoring of **actual cache hit/usage**, not merely startup success.
 
-## 9. JDK 25–27: AOTCacheOutput rút ngắn bước tạo cache
+## 9. JDK 25–27: `AOTCacheOutput` Streamlines Cache Creation
 
-Từ **JDK 25/JEP 514**, có thể yêu cầu JVM **training + assembly** trong một lệnh launcher:
+Starting in **JDK 25 / JEP 514**, you can run **training + assembly** in a single launcher invocation:
 
 ```bash
-# Phải dùng JDK 25+, không áp dụng lệnh này cho JDK 24.
+# Requires JDK 25+; do not run this command on JDK 24.
 "$JDK/bin/java" \
   -XX:AOTCacheOutput=build/full.aot \
   --module-path mlib \
   --module lab.startup/lab.startup.Main
 
-# Linked image, cũng sinh cache riêng:
+# Linked image, also generating its own cache:
 ./image-lab/bin/java \
   -XX:AOTCacheOutput=build/linked.aot \
   --module lab.startup/lab.startup.Main
 
-# Các lệnh chạy production về cơ bản không đổi:
+# Production run commands remain essentially unchanged:
 "$JDK/bin/java" -XX:AOTCache=build/full.aot \
   --module-path mlib -m lab.startup/lab.startup.Main
 
@@ -436,14 +436,14 @@ Từ **JDK 25/JEP 514**, có thể yêu cầu JVM **training + assembly** trong 
   -m lab.startup/lab.startup.Main
 ```
 
-**Một dòng lệnh không đồng nghĩa một JVM process.** JEP 514 thực hiện training và có **subprocess assembly** khi ứng dụng kết thúc; phải chừa **CPU/RAM/disk budget** cho quy trình tạo cache. Với môi trường RAM thấp, workflow `record → create` riêng ở **JDK 25–27 vẫn hợp lý** để tạo cache trong builder có tài nguyên phù hợp.
+**One command line does not mean one JVM process.** JEP 514 executes training and launches an **assembly subprocess** once the application exits; budget **CPU, RAM, and disk** for cache creation. In low-RAM environments, the explicit two-step `record → create` workflow on **JDK 25–27 remains useful** so assembly runs on an appropriately sized builder.
 
-**Giới hạn production:** `AOTCacheOutput` thuộc **build/training pipeline**, không đặt trong launcher production để tạo lại cache mỗi lần service khởi động. File `.aot` cần được tạo trước, đóng gói cùng app/runtime và giữ quyền truy cập file phù hợp.
+**Production boundary:** `AOTCacheOutput` belongs in the **build/training pipeline**, never in production startup scripts regenerating caches on every boot. Pre-build the `.aot` file, package it with the app/runtime, and enforce appropriate file permissions.
 
-### 9.1. JDK 27: fail-fast với tên mode hiện hành
+### 9.1. JDK 27: Fail-Fast with Current Mode Name
 
 ```bash
-# JDK 27: dùng 'required' khi kiểm tra tương thích cache.
+# JDK 27: use 'required' when verifying cache compatibility.
 "$JDK/bin/java" \
   -XX:AOTMode=required \
   -XX:AOTCache=build/full.aot \
@@ -454,58 +454,58 @@ Từ **JDK 25/JEP 514**, có thể yêu cầu JVM **training + assembly** trong 
   -XX:AOTCache=build/linked.aot \
   -m lab.startup/lab.startup.Main
 
-# Chẩn đoán cache bằng unified logging:
+# Diagnose cache via unified logging:
 "$JDK/bin/java" -Xlog:aot=info \
   -XX:AOTCache=build/full.aot \
   --module-path mlib -m lab.startup/lab.startup.Main
 ```
 
-Theo [Oracle java command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), `AOTMode=on` hiện là **alias** của `required` và **không khuyến nghị** dùng cho code/config mới vì có thể bị deprecated/removed về sau. `auto` là đường production có khả năng fallback nhưng **cần giám sát**; `required` là **công cụ xác minh/fail-fast** trong CI.
+Per [Oracle java command JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html), `AOTMode=on` is now an **alias** for `required` and is **discouraged** in new code/configs as it may be deprecated/removed later. `auto` is the fallback-capable production mode requiring **monitoring**; `required` is the **CI verification/fail-fast tool**.
 
-**Kiểm tra log tag theo release:** `-Xlog:cds` là ví dụ chuẩn trong tài liệu JDK 24, `-Xlog:aot` được ghi cho JDK hiện hành; nếu distro khác hỗ trợ tags khác, kiểm tra `java -Xlog:help` trước khi xây parser. Không suy ra **READY** nghĩa là cache đã được load.
+**Check log tags per release:** `-Xlog:cds` is documented for JDK 24, while `-Xlog:aot` is documented for current JDKs; if another distribution uses different tags, check `java -Xlog:help` before building log parsers. Never assume **READY** implies the cache loaded.
 
-## 10. Thử tương thích cache trước khi benchmark
+## 10. Testing Cache Compatibility Before Benchmarking
 
-### 10.1. Ràng buộc giữa training và production
+### 10.1. Constraints Between Training and Production
 
-Theo Java launcher specification, cache thường gắn với:
+Per the Java launcher specification, caches typically bind to:
 
-- **Ứng dụng:** classpath/JAR/module path, module graph, bytecode và tài nguyên nhất quán.
-- **JDK release và HotSpot implementation**: mỗi lần thay bản JDK/vendor/build phải **tái tạo cache rồi kiểm thử**, không ép reuse.
-- **Hệ điều hành và CPU architecture**: cache Linux x64 **không portable** sang Windows x64, Linux ARM64 hoặc image native khác.
-- **JVM options**: một số flags thay đổi class linking/module graph/JVMTI class-file hooks hoặc instrumentation có thể làm AOT class linking không phù hợp.
-- **AOTClassLinking**: được bật tự động khi dùng `-XX:AOTMode` theo tài liệu, tăng tối ưu nhưng cũng kéo theo giới hạn compatibility; cần đối chiếu JEP 483 nếu runtime có agents/patch-module/custom loaders.
+- **Application:** consistent classpath/JAR/module path, module graph, bytecode, and resources.
+- **JDK release and HotSpot build**: whenever JDK version/vendor/patch changes, **rebuild and retest the cache**, rather than forcing reuse.
+- **OS and CPU architecture**: a Linux x64 cache is **not portable** to Windows x64, Linux ARM64, or another native image.
+- **JVM options**: flags altering class linking, module graph, JVMTI class-file hooks, or instrumentation can prevent AOT class linking.
+- **AOTClassLinking**: automatically enabled with `-XX:AOTMode` per docs, boosting optimization while tightening compatibility constraints; consult JEP 483 if runtimes use agents, `--patch-module`, or custom class loaders.
 
-**Không dựa vào ngày build hoặc tên file `app.aot` để quyết định cache tương thích.** Đưa vào metadata: JDK version, vendor, OS/arch, module/application digest, launcher options, image digest và training scenario.
+**Never judge cache compatibility by build date or filename `app.aot`.** Track metadata: JDK version, vendor, OS/arch, module/app digest, launcher options, image digest, and training scenario.
 
-### 10.2. Các negative tests an toàn
+### 10.2. Safe Negative Tests
 
-| Case | Cách thử | Kết quả mong đợi |
+| Case | How to test | Expected result |
 |---|---|---|
-| **Cache không tồn tại** | Chạy `AOTMode=on` (JDK24) hoặc `required` (JDK27) với path không có file. | **Fail-fast** thay vì tạo kết quả benchmark AOT giả. |
-| **Cache khác image** | Thử `linked.aot` trên full JDK ở mode fail-fast (chỉ staging). | Có thể bị từ chối; **nếu được nhận cũng không được mặc định coi là thiết kế portable**. |
-| **Đổi JDK 24 → 27** | Mang cache của JDK24 sang JDK27 và thử fail-fast. | **Không được dùng lại**: rebuild cache. |
-| **Đổi module/JAR** | Sửa app hoặc module dependencies rồi thử cache cũ. | Treat cache as stale; rebuild cho bản mới. |
-| **Agent/JVMTI injection** | Thêm agent theo môi trường production thực tế. | Có thể không tương thích; xử lý theo JEP483, ghi nhận fallback/không fallback. |
-| **Cờ `auto`** | Truyền cache invalid cùng logging. | App có thể vẫn chạy **không dùng app AOT**, phải phát hiện từ logs. |
+| **Missing cache** | Run `AOTMode=on` (JDK 24) or `required` (JDK 27) pointing to a missing file. | **Fail-fast** instead of generating bogus AOT benchmark numbers. |
+| **Wrong image's cache** | Try `linked.aot` on the full JDK in fail-fast mode (staging only). | May be rejected; **even if accepted, never assume portability by design**. |
+| **JDK 24 → 27 upgrade** | Take a JDK 24 cache onto JDK 27 and test fail-fast. | **Do not reuse**: rebuild cache. |
+| **Changed module/JAR** | Edit app or module dependencies and test old cache. | Treat cache as stale; rebuild for the new artifact. |
+| **Agent/JVMTI injection** | Attach production-style agents. | May be incompatible; handle per JEP 483 and record fallback/non-fallback. |
+| **`auto` flag** | Supply an invalid cache with logging enabled. | App may still run **without app AOT**; detect via logs. |
 
-**Không bắt mọi AOT incompatibility thành "Bug HotSpot"**. AOT cache là một tối ưu có điều kiện, không phải hợp đồng buộc tất cả VM options/module layouts tương thích. Ngược lại, **không coi startup “đã READY” là bằng chứng cache có hiệu lực**.
+**Do not label every AOT incompatibility a "HotSpot bug".** An AOT cache is a conditional optimization, not a promise that arbitrary VM options or module layouts remain compatible. Conversely, **never treat "`READY` printed" as proof the cache took effect**.
 
-## 11. Chạy benchmark startup lặp lại: đo từ process launch
+## 11. Running Repeated Startup Benchmarks: Measuring from Process Launch
 
-Đối với chương trình lab **in READY rồi thoát**, ta dùng **GNU time** đo:
+For our lab app that **prints `READY` and exits**, we use **GNU `time`** to measure:
 
-- `elapsed_s`: wall-clock time **từ khi process bắt đầu tới khi kết thúc**, bao gồm JVM/bootstrap, app work và process shutdown.
-- `user_s`, `sys_s`: CPU time user/system của process, hữu ích khi kết hợp tải máy và CPU quotas.
-- `max_rss_kb`: peak resident set size theo GNU time trên **Linux**; không bằng Java heap `-Xmx` và không phải metric chuẩn hóa đồng nhất trên mọi OS.
-- `main_ms` in bởi ứng dụng: **thời gian bên trong main**, không tính JVM initialization; chỉ là chỉ số bổ trợ.
+- `elapsed_s`: wall-clock time **from process start to process exit**, covering JVM/bootstrap, app execution, and process teardown.
+- `user_s`, `sys_s`: user/system CPU time consumed, useful alongside host load and CPU quotas.
+- `max_rss_kb`: peak resident set size reported by GNU `time` on **Linux**; not equal to `-Xmx` Java heap and not uniformly defined across OSes.
+- `main_ms` printed by the app: **time inside `main`**, excluding JVM initialization; supplemental only.
 
-**Không dùng `time java ...` với app server chạy mãi** rồi gọi đó là startup latency. Với service thật, đo **từ khi launcher bắt đầu tới khi health/readiness endpoint trả trạng thái hợp lệ**, kết hợp logs/metrics của orchestrator. Nếu server không thoát, `/usr/bin/time` đo thời lượng sống của process chứ không phải thời gian sẵn sàng.
+**Never run `time java ...` on a long-lived server** and call it startup latency. For real services, measure **from launcher start until the health/readiness endpoint reports healthy**, combined with orchestrator logs/metrics. If the server never exits, `/usr/bin/time` measures process uptime, not readiness latency.
 
-### 11.1. Thử một lần để kiểm tra công cụ
+### 11.1. Single Sanity Run to Verify Tooling
 
 ```bash
-# Dành cho Linux có GNU /usr/bin/time, cùng thư mục startup-lab.
+# For Linux with GNU /usr/bin/time, run inside startup-lab.
 /usr/bin/time -f 'elapsed_s=%e user_s=%U sys_s=%S rss_kb=%M' \
   "$JDK/bin/java" -XX:AOTMode=off \
   --module-path mlib -m lab.startup/lab.startup.Main
@@ -515,18 +515,18 @@ Theo Java launcher specification, cache thường gắn với:
   -m lab.startup/lab.startup.Main
 ```
 
-**Lưu ý:** Trên **macOS**, lệnh `/usr/bin/time -f` theo cú pháp GNU có thể không khả dụng; trên Windows cũng không có tiện ích này mặc định. Không so trực tiếp peak RSS giữa Linux/macOS/Windows bằng các công cụ có định nghĩa khác nhau.
+**Note:** On **macOS**, GNU `/usr/bin/time -f` syntax may be unavailable; Windows lacks this utility by default as well. Never directly compare peak RSS across Linux/macOS/Windows from tools with different definitions.
 
-### 11.2. Bash runner cho bốn nhóm có đảo thứ tự
+### 11.2. Interleaved Bash Runner for All Four Groups
 
-Đoạn dưới là **mẫu script người học tạo trong lab**, không phải lệnh đã chạy khi soạn bài. File `run-benchmark.sh`:
+The script below is a **sample runner the learner creates in the lab**, not a script already executed during authoring. File `run-benchmark.sh`:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chạy từ startup-lab trên Linux/GNU time.
-# Cùng JDK build, app JAR, OS/CPU cho cả 4 nhóm.
+# Run from startup-lab on Linux with GNU time.
+# Same JDK build, app JAR, OS/CPU for all 4 groups.
 test -n "$JDK"
 test -x "$JDK/bin/java"
 test -x ./image-lab/bin/java
@@ -572,8 +572,8 @@ run_one() {
       ;;
   esac
 
-  # GNU time: append một dòng dữ liệu cho lượt measurement.
-  # Warmup rounds 1..5 được ghi riêng và KHÔNG đưa vào CSV đo chính.
+  # GNU time: append one row per measurement run.
+  # Warmup rounds 1..5 are logged separately and EXCLUDED from main CSVs.
   local file="results/$variant.csv"
   if (( round <= 5 )); then
     file="results/warmups.csv"
@@ -599,7 +599,7 @@ run_one() {
   fi
 }
 
-# 5 warmups + 30 samples mỗi nhóm. Đảo thứ tự giảm bias nhiệt/OS cache.
+# 5 warmups + 30 samples per group. Alternate order to reduce thermal/OS cache bias.
 for round in $(seq 1 35); do
   if (( round % 2 == 1 )); then
     variants=(F0 L0 F1 L1)
@@ -615,33 +615,33 @@ printf 'OK checksum=%s\n' "$expected_checksum"
 printf 'Results: results/F0.csv F1.csv L0.csv L1.csv\n'
 ```
 
-Thực thi trên máy thực hành:
+Execute on your practice machine:
 
 ```bash
 chmod +x run-benchmark.sh
 ./run-benchmark.sh
 ```
 
-**Cách script kiểm soát dữ liệu:**
+**How the script maintains data integrity:**
 
-1. **Fail ngay** nếu cache hoặc binary không có (tránh nhầm đường cache rỗng).
-2. Dùng **cùng một chương trình** ở cả bốn nhóm; so checksum để loại các phép đo có kết quả ứng dụng khác nhau.
-3. **Đảo thứ tự** F0/L0/F1/L1 giữa các vòng nhằm giảm bias theo thời gian. Muốn chặt hơn có thể random hóa thứ tự với seed đã ghi lại.
-4. **Không đưa warmup samples vào kết quả chính**; để đánh giá OS warm page cache, dùng các vòng đã ổn định. **Không** nhầm warmup runs của harness với **AOT training** đã được thực hiện trước.
-5. Ghi stdout/stderr cuối mỗi variant để điều tra, nhưng CSV chỉ chứa metrics đo. Với workload thật, bảo đảm log không có bí mật.
-6. **Không bật `-Xlog:aot`, JFR hoặc class-load verbose logging trong benchmark chính**: chúng có overhead. Chạy một lượt xác minh cache riêng trước/sau phép đo.
+1. **Fails immediately** if caches or binaries are missing (prevents bogus empty-cache measurements).
+2. Runs the **exact same program** across all four groups and compares checksums to reject mismatched runs.
+3. **Alternates order** across F0/L0/F1/L1 to reduce time-drift bias. For stricter randomization, shuffle order using a recorded seed.
+4. **Excludes warmup rounds** from primary results; to measure warm OS page cache, analyze stabilized rounds. **Never** confuse harness warmup runs with **AOT training** performed earlier.
+5. Saves each variant's latest stdout/stderr for inspection while keeping CSVs purely numeric. With real workloads, ensure logs never contain secrets.
+6. **Disables `-Xlog:aot`, JFR, and verbose class-loading during main benchmarks**: they add overhead. Run cache verification separately before or after measurement.
 
-**Độ dài đo quá ngắn:** Nếu app khởi động rất nhanh, thời gian phần trăm giây của GNU time có độ phân giải hạn chế. Cân nhắc công cụ có timestamp nanosecond/host monotonic clock, thêm nhiều repetitions và so với service startup có workload thực, thay vì kết luận từ chênh lệch một vài milliseconds.
+**Too-short measurement runs:** If the app boots very quickly, GNU `time`'s centisecond granularity becomes limiting. Consider nanosecond/monotonic external timers, more repetitions, and a service startup with realistic initialization work rather than drawing conclusions from a few milliseconds.
 
-### 11.3. Không biến warm-page-cache thành “cold startup”
+### 11.3. Do Not Pass Off Warm Page Cache as "Cold Startup"
 
-Sau khi khởi động một lần, OS có thể giữ nội dung `java`, JAR, modules và `.aot` trong **page cache**. Vì vậy các vòng lặp trên phản ánh trạng thái **filesystem cache tương đối ấm**, thường gần với repeated process starts trong host lâu sống.
+After launching once, the OS may keep `java`, JARs, modules, and `.aot` files in the **page cache**. Therefore, the loop above reflects a **relatively warm filesystem cache**, typical of repeated process launches on long-lived hosts.
 
-Muốn đo cold startup, cần **phác thảo protocol riêng**: máy/VM được kiểm soát, khởi động lại hoặc cô lập cache state, ghi IO/OS metrics; không dùng lệnh drop filesystem caches có quyền root trên production host dùng chung. **Không gộp số cold/warm**, hoặc bảo đảm mọi variant được đo với trạng thái cache tương tự.
+Measuring true cold startup requires a **separate protocol**: controlled VM/machine reboots or isolated cache states plus OS I/O metrics—never run root-level cache-drop commands on shared production hosts. **Never mix cold and warm samples**, and ensure every variant is measured under comparable cache state.
 
-## 12. Đọc CSV, thống kê p50/p95 và phân tích tác động
+## 12. Reading CSVs, Computing p50/p95, and Analyzing Effects
 
-Mỗi file `results/F0.csv`, `F1.csv`, `L0.csv`, `L1.csv` có format:
+Each file `results/F0.csv`, `F1.csv`, `L0.csv`, `L1.csv` has the format:
 
 ```csv
 round,elapsed_s,user_s,sys_s,max_rss_kb
@@ -649,11 +649,11 @@ round,elapsed_s,user_s,sys_s,max_rss_kb
 7,...
 ```
 
-Dấu `...` trong block này là **ký hiệu ví dụ**, **không phải một file kết quả hợp lệ**. Hãy dùng CSV do script thật tạo; **không chèn số đo tưởng tượng** vào báo cáo production.
+The `...` above is **illustrative notation**, **not a valid result file**. Use CSVs generated by running the real script; **never invent numbers** for production reports.
 
-### 12.1. Tính median và p95 từ sorted elapsed times
+### 12.1. Computing Median and p95 from Sorted Elapsed Times
 
-Lệnh Linux có thể dùng `awk`/`sort`, không cần Python:
+On Linux you can use `awk`/`sort` without Python:
 
 ```bash
 tail -n +2 results/F0.csv |
@@ -674,120 +674,120 @@ awk '
 ' results/F0.sorted
 ```
 
-Lặp lại cho `F1`, `L0`, `L1`. Với chỉ **30 lần đo**, p95 là ước lượng khá nhiễu; **p99 hầu như không đáng tin** nếu không tăng số samples nhiều hơn. Trình bày cả **n, trung vị, p95, range/interquartile range và noise của máy**, không công bố “x% nhanh hơn” từ một lần đo.
+Repeat for `F1`, `L0`, `L1`. With only **30 samples**, p95 is fairly noisy; **p99 is largely unreliable** without substantially larger sample counts. Report **n, median, p95, range/interquartile range, and host noise**, never announcing "X% faster" from one run.
 
-### 12.2. Bảng báo cáo cần điền bằng dữ liệu thật
+### 12.2. Report Table to Populate with Real Measurements
 
-| Nhóm | N | Median elapsed (ms) | p95 elapsed (ms) | Peak RSS median (MiB) | CPU user+sys (ms) | Ghi chú xác minh cache |
+| Group | N | Median elapsed (ms) | p95 elapsed (ms) | Peak RSS median (MiB) | CPU user+sys (ms) | Cache verification notes |
 |---|---:|---:|---:|---:|---:|---|
-| **F0 Full Off** | *điền* | *điền* | *điền* | *điền* | *điền* | AOT disabled |
-| **F1 Full AOT** | *điền* | *điền* | *điền* | *điền* | *điền* | AOT load PASS |
-| **L0 Linked Off** | *điền* | *điền* | *điền* | *điền* | *điền* | AOT disabled |
-| **L1 Linked AOT** | *điền* | *điền* | *điền* | *điền* | *điền* | AOT load PASS |
-| **F-default** | *điền* | *điền* | *điền* | *điền* | *điền* | Stock behavior |
-| **L-default** | *điền* | *điền* | *điền* | *điền* | *điền* | Stock linked image |
+| **F0 Full Off** | *fill* | *fill* | *fill* | *fill* | *fill* | AOT disabled |
+| **F1 Full AOT** | *fill* | *fill* | *fill* | *fill* | *fill* | AOT load PASS |
+| **L0 Linked Off** | *fill* | *fill* | *fill* | *fill* | *fill* | AOT disabled |
+| **L1 Linked AOT** | *fill* | *fill* | *fill* | *fill* | *fill* | AOT load PASS |
+| **F-default** | *fill* | *fill* | *fill* | *fill* | *fill* | Stock behavior |
+| **L-default** | *fill* | *fill* | *fill* | *fill* | *fill* | Stock linked image |
 
-**Đơn vị:** `elapsed_s × 1000` thành milliseconds; Linux `%M` trả **kilobytes** peak RSS, muốn trình bày MiB dùng `/1024` với điều kiện công cụ môi trường thực dùng cùng units. `user_s + sys_s` là **CPU-seconds**, có thể lớn/nhỏ hơn elapsed tùy mức song song. Đây là metrics khác nhau, không cộng CPU time vào elapsed rồi gọi là tổng latency.
+**Units:** `elapsed_s × 1000` gives milliseconds; Linux `%M` reports **kilobytes** of peak RSS, so divide by `1024` for MiB assuming your OS tool uses identical units. `user_s + sys_s` is **CPU-seconds**, which can exceed or fall below elapsed time depending on parallelism. These are distinct metrics—never add CPU time to elapsed time and call it total latency.
 
-### 12.3. Phân tích hiệu ứng tương đối
+### 12.3. Relative Effect Analysis
 
-Đặt `T(F0)` là **median elapsed** của nhóm F0, tương tự các nhóm khác. Các hiệu ứng cần tính:
+Let `T(F0)` denote the **median elapsed time** of group F0, and similarly for the other groups. Compute:
 
-**AOT trên full runtime:**
+**AOT on full runtime:**
 
 \[
 \mathrm{Gain}_{AOT,full}
 =\frac{T(F0)-T(F1)}{T(F0)}\times100\%.
 \]
 
-**jlink khi tắt AOT:**
+**`jlink` with AOT off:**
 
 \[
 \mathrm{Gain}_{jlink,off}
 =\frac{T(F0)-T(L0)}{T(F0)}\times100\%.
 \]
 
-**AOT trên linked runtime:**
+**AOT on linked runtime:**
 
 \[
 \mathrm{Gain}_{AOT,linked}
 =\frac{T(L0)-T(L1)}{T(L0)}\times100\%.
 \]
 
-**Kết hợp so với baseline full/off:**
+**Combined vs. full/off baseline:**
 
 \[
 \mathrm{Gain}_{combined}
 =\frac{T(F0)-T(L1)}{T(F0)}\times100\%.
 \]
 
-Nếu kết quả âm, cấu hình mới **chậm hơn**, không được biến thành “được lợi 0%”. Hiệu ứng **không nhất thiết cộng tuyến tính**: cache có thể loại bỏ một phần công việc mà image nhỏ cũng làm giảm, hoặc IO cache footprint có thể thay đổi.
+If a result is negative, the new setup was **slower**—do not rewrite it as "0% gain." Effects are **not necessarily linearly additive**: the cache may eliminate work that a smaller image also reduces, or I/O cache footprints may shift.
 
-**Đừng quên đường vận hành thực:** so thêm **F-default/L-default** với **F1/L1**. Có thể lợi ích AOT so với `AOTMode=off` lớn nhưng so với **CDS default có sẵn** nhỏ hơn — đây mới là thông tin quyết định sản phẩm.
+**Do not forget the operational baseline:** compare **F-default/L-default** against **F1/L1** as well. Gains relative to `AOTMode=off` may look larger than gains over **stock default CDS**—and the latter is what informs production decisions.
 
-## 13. Từ startup time tới sản phẩm: thước đo còn thiếu
+## 13. From Startup Time to Production: Missing Metrics
 
-Với microservice phục vụ request thật, cần đo nhiều tầng:
+For a microservice serving live traffic, measure across layers:
 
-| Metric | Định nghĩa vận hành | Dụng cụ |
+| Metric | Operational definition | Tooling |
 |---|---|---|
-| **Process launch → READY** | Từ khi spawn JVM đến khi ứng dụng nhận traffic được; **không** chỉ main entry. | Orchestrator events, health endpoint, high-resolution external probe. |
-| **First useful response** | Thời gian tới request đầu tiên trả đáp án hợp lệ. | HTTP client/probe và end-to-end traces. |
-| **Warmup throughput** | QPS và p95/p99 ngay sau READY so với trạng thái ổn định. | Load generator/APM; cần concurrency/traffic pattern cố định. |
-| **Peak RSS** | Bộ nhớ cư trú của JVM process, gồm heap, metaspace, native và AOT mappings. | OS/cgroup metrics, GNU time, container monitoring. |
-| **CPU-seconds tới readiness** | Số CPU resources cần cho một instance mới. | perf/OS metrics và process samples. |
-| **GC metrics** | Pause, allocation, footprint; collector/flags phải nhất quán. | `-Xlog:gc*`, JFR/GC analysis ở lượt riêng. |
-| **Artifact size** | Runtime image + app code/resources/native + app AOT cache. | `du`/OCI image layers theo cùng filesystem/content. |
-| **Train/build cost** | CPU/RAM/disk time tạo AOT, số bản build mỗi ngày. | CI metrics, artifact sizes và logs. |
+| **Process launch → READY** | From spawning the JVM until the app can serve traffic; **not** just `main` entry. | Orchestrator events, health endpoints, high-resolution external probes. |
+| **First useful response** | Time until the first business request returns a valid response. | HTTP client/probe and end-to-end traces. |
+| **Warmup throughput** | QPS and p95/p99 right after READY vs. steady state. | Load generator/APM with fixed concurrency/traffic pattern. |
+| **Peak RSS** | Resident memory of the JVM process, including heap, metaspace, native, and AOT mappings. | OS/cgroup metrics, GNU time, container monitoring. |
+| **CPU-seconds to readiness** | Total CPU resources consumed to boot one new instance. | `perf`/OS metrics and process samples. |
+| **GC metrics** | Pauses, allocation rate, footprint; keep collector/flags consistent. | `-Xlog:gc*`, JFR/GC analysis in separate runs. |
+| **Artifact size** | Runtime image + app code/resources/native + app AOT cache. | `du`/OCI image layers under identical filesystem/content. |
+| **Train/build cost** | CPU/RAM/disk time to build AOT caches and builds per day. | CI metrics, artifact sizes, and build logs. |
 
-**JEP 515** ở JDK 25 cải thiện **method profile availability** phục vụ JIT warmup. Một phép đo **process exit rất sớm** có thể không thấy đủ lợi ích của method profiling; với service thực hãy đo **đường load/throughput sau READY**.
+**JEP 515** in JDK 25 improves **method profile availability** for JIT warmup. A process that **exits immediately** may not reveal method profiling benefits; on real services, measure **load/throughput curves after READY**.
 
-### 13.1. Ví dụ time-to-ready với HTTP service (thiết kế, không phải lệnh chạy ngay)
+### 13.1. Example Time-to-Ready for an HTTP Service (Design Sketch, Not Immediate Commands)
 
 ```text
-T0: orchestrator bắt đầu tạo process
-T1: JVM thực thi main()
-T2: server bind port
-T3: /readyz trả HTTP 200 sau khi dependencies cần thiết đã sẵn sàng
-T4: request nghiệp vụ đầu tiên trả kết quả hợp lệ
+T0: orchestrator starts spawning the process
+T1: JVM enters main()
+T2: server binds port
+T3: /readyz returns HTTP 200 after essential dependencies are ready
+T4: first business request returns a valid response
 
 Startup-to-ready = T3 - T0
 Time-to-first-useful-response = T4 - T0
-In-main initialization = thời gian đo từ T1 theo instrumentation của app
+In-main initialization = elapsed time measured from T1 via app instrumentation
 ```
 
-Nếu app trả `/readyz=200` ngay khi bind port nhưng database migrations hoặc cache warming chưa xong, T3 chưa phản ánh readiness thật. Định nghĩa READY phải bao gồm điều kiện nghiệp vụ/cơ sở hạ tầng tối thiểu mà service cam kết.
+If an app returns `/readyz=200` as soon as the port binds while database migrations or cache warming are unfinished, `T3` does not reflect true readiness. READY must cover the minimum business and infrastructure preconditions the service promises.
 
-## 14. Ba bài mở rộng để phân tích độ nhạy
+## 14. Three Extensions for Sensitivity Analysis
 
-### 14.1. Training coverage: ít và nhiều workload
+### 14.1. Training Coverage: Minimal vs. Representative Workload
 
-Trong app mẫu, startup luôn chạy XML/regex/SHA. Ở service thật, training một request `/health` có thể bỏ sót: serializer cho payload lớn, DI lazy beans, TLS handshake, SQL driver, plugin loader, locale/resources hoặc class paths sử dụng sau khi READY.
+In our sample app, startup always runs XML/regex/SHA. In a real service, training only a `/health` request can miss large-payload serializers, lazy DI beans, TLS handshakes, SQL drivers, plugin loaders, locales/resources, or post-READY code paths.
 
-Thiết kế **hai AOT caches** từ cùng JVM/JAR:
+Build **two AOT caches** from the exact same JVM/JAR:
 
-- **T-small:** khởi động rồi gọi một health endpoint, tắt service sạch.
-- **T-representative:** khởi động, chạy tập API/jobs **đủ loại**, chuẩn hóa input và số request, tắt có kiểm soát.
+- **T-small:** start, hit one health endpoint, shut down cleanly.
+- **T-representative:** start, exercise a **broad mix** of APIs/jobs with normalized inputs and counts, shut down cleanly.
 
-Sau đó đo **cùng** production workload bằng cache tương ứng. **Không so hai caches nếu đổi JDK, data, OS hoặc các flags khác**; các đặc điểm đó phải được giữ cố định. Nhiều class được record **không mặc nhiên** nghĩa cache tốt hơn: cache lớn làm tăng IO/RSS và thời gian build.
+Then benchmark the **same** production workload against each cache. **Never compare two caches while changing JDK, data, OS, or flags**; keep those fixed. Recording more classes does **not automatically** mean faster startup: larger caches increase I/O, RSS, and build time.
 
-### 14.2. GC configuration trên JDK 24/25 và 26+
+### 14.2. GC Configuration on JDK 24/25 vs. 26+
 
-Trong bản JDK 24/25, một số heap-object AOT optimizations **không áp dụng đầy đủ với ZGC** do yêu cầu object layout; [JEP 516](https://openjdk.org/jeps/516) trong **JDK 26** giúp AOT object caching hoạt động với **mọi GC, bao gồm ZGC**.
+On JDK 24/25, certain heap-object AOT optimizations **do not fully apply with ZGC** due to object layout constraints; [JEP 516](https://openjdk.org/jeps/516) in **JDK 26** makes AOT object caching work with **any GC, including ZGC**.
 
-Thí nghiệm đúng:
+Proper experiment:
 
-1. Lấy hai nhóm cache-on/cache-off **trên cùng JDK 26/27** và **cùng GC**.
-2. Thử G1 riêng và ZGC riêng, với bộ cache tương ứng và workload đại diện.
-3. Nếu muốn so JDK 24 G1 với JDK 27 ZGC, ghi rõ **đây là nhiều biến thay đổi**, không thể quy lợi ích cho JEP 516.
-4. Không áp chính sách `-XX:+UseZGC` vào mọi service chỉ để kiểm tra AOT; GC cần chọn theo latency/throughput/heap và môi trường thật.
+1. Compare cache-on vs. cache-off **on the same JDK 26/27** and **same GC**.
+2. Test G1 separately and ZGC separately, each with its own matching cache and representative workload.
+3. If comparing JDK 24 G1 against JDK 27 ZGC, label clearly that **multiple variables changed**, rather than attributing everything to JEP 516.
+4. Never force `-XX:+UseZGC` onto every service just for AOT experiments; choose GC for latency/throughput/heap needs.
 
-### 14.3. `jlink --generate-cds-archive` là nhóm khác, không phải AOT của app
+### 14.3. `jlink --generate-cds-archive` Is a Different Variable, Not App AOT
 
-`jlink` có plugin **`--generate-cds-archive`** được Oracle tài liệu hóa để tạo CDS archive nếu runtime image hỗ trợ. Có thể làm **bài mở rộng thứ năm**:
+`jlink` documents the **`--generate-cds-archive`** plugin to generate a CDS archive if supported by the runtime image. You can add a **fifth variant**:
 
 ```bash
-# Cần hỗ trợ CDS cho image/JDK đang dùng; xây image KHÁC để so.
+# Requires CDS support for the target image/JDK; build a SEPARATE image to compare.
 "$JDK/bin/jlink" \
   --module-path "$JDK/jmods:mlib" \
   --add-modules lab.startup \
@@ -795,14 +795,14 @@ Thí nghiệm đúng:
   --output image-cds
 ```
 
-Image này **không đồng nghĩa** đã có AOT cache ứng dụng được training với `-XX:AOTMode=record`. Nó là **một biến mới**: phải đo riêng image-cds với cache off/default, không gộp vào L0 của ma trận 2×2 ban đầu. Kiểm tra plugin có tồn tại bằng `jlink --list-plugins` và output/logs; không khẳng định mọi vendor build đều sinh archive phù hợp.
+This image **is not equivalent** to an application AOT cache trained via `-XX:AOTMode=record`. It is a **new variable**: measure `image-cds` separately with cache off/default, never folding it into L0 of the original 2×2 matrix. Verify plugin availability via `jlink --list-plugins` and build logs; do not assume every vendor build produces a usable archive.
 
-## 15. Bổ sung Windows/PowerShell và định nghĩa benchmark tương đương
+## 15. Windows/PowerShell Supplement and Equivalent Benchmark Definition
 
-Trên **Windows**, module path phân tách bằng dấu **`;`**; các executables có phần mở rộng `.exe`. Ví dụ **cùng nguồn và mô hình** nhưng cần thay đúng đường dẫn JDK:
+On **Windows**, module paths use **`;`** as the separator and binaries end in `.exe`. Using the **same source and design**, adjust JDK paths accordingly:
 
 ```powershell
-# Chạy trong thư mục startup-lab, dùng JDK 25/27 Windows x64.
+# Run inside startup-lab, using JDK 25/27 Windows x64.
 $jdk = "C:\jdk\jdk-27"
 
 & "$jdk\bin\javac.exe" --release 24 --module-source-path src `
@@ -818,12 +818,12 @@ $jdk = "C:\jdk\jdk-27"
 
 & ".\image-lab\bin\java.exe" -m lab.startup/lab.startup.Main
 
-# Trên JDK 25+, lệnh train/create cache một lượt bằng launcher:
+# On JDK 25+, train/create cache in one launcher invocation:
 & ".\image-lab\bin\java.exe" `
   -XX:AOTCacheOutput=build\linked.aot `
   -m lab.startup/lab.startup.Main
 
-# Measure-Command đo toàn thời gian process đến exit của app lab:
+# Measure-Command measures total process time until lab app exit:
 $elapsed = (Measure-Command {
   & ".\image-lab\bin\java.exe" `
     -XX:AOTCache=build\linked.aot `
@@ -832,19 +832,19 @@ $elapsed = (Measure-Command {
 "Elapsed process ms = $elapsed"
 ```
 
-**Không xem `Measure-Command` của PowerShell là thay thế hoàn toàn GNU time**: nó đo tổng wall time của script block, có overhead PowerShell và không tự cấp các trường peak RSS/CPU time. Khi cần so đa hệ điều hành, dùng cùng framework benchmark và cùng định nghĩa đo, thu OS counters tương ứng, không gộp số khác đơn vị vào cùng biểu đồ.
+**Do not treat PowerShell's `Measure-Command` as a drop-in replacement for GNU `time`**: it measures total script-block wall time including PowerShell overhead and does not output peak RSS or user/sys CPU time. For cross-OS comparisons, use consistent harnesses and OS-native counters rather than mixing incompatible units on one chart.
 
-**Quan trọng:** Đoạn PowerShell dùng **`AOTCacheOutput` chỉ với JDK 25+**. Nếu muốn thực hành đúng Java 24 trên Windows x64, thay bằng ba pha `record/create/runtime` đã trình bày ở phần 8, với path phù hợp Windows.
+**Important:** The PowerShell snippet uses **`AOTCacheOutput`, which requires JDK 25+**. To practice Java 24 specifically on Windows x64, use the three-phase `record/create/runtime` commands from Section 8 with Windows paths.
 
-## 16. Bảo mật, tính tái lập và vòng đời artifact AOT
+## 16. Security, Reproducibility, and AOT Artifact Lifecycle
 
-AOT cache và custom runtime đều là **artifact cần được quản trị như một phần của release**, không phải tệp tạm tùy ý copy giữa hosts.
+Both AOT caches and custom runtimes are **governed release artifacts**, not temporary files to copy freely between hosts.
 
-### 16.1. Tập metadata tối thiểu
+### 16.1. Minimum Metadata Set
 
 ```yaml
-# VÍ DỤ metadata trong tài liệu release/build riêng của người học.
-# Không thêm file này vào repository module bài học.
+# EXAMPLE metadata in the learner's own release/build notes.
+# Do not add this file to the lesson module repository.
 experiment: startup-aot-jlink
 application: lab.startup
 jdk_version: "<exact version/build>"
@@ -861,23 +861,23 @@ measurement_n: 30
 measurement_state: "warm-page-cache"
 ```
 
-**Quan trọng:** Ghi JDK version ở mức **feature/update/build**, không chỉ “Java 27”; patch upgrades có thể sửa JVM/object layouts. Nếu image, app dependencies hoặc options thay đổi, **rebuild/revalidate cache**.
+**Important:** Record the JDK version down to **feature/update/build**, not merely "Java 27"; patch updates can alter JVM/object layouts. Whenever the image, app dependencies, or options change, **rebuild and revalidate the cache**.
 
-### 16.2. Không dùng dữ liệu/khóa thật trong training tùy tiện
+### 16.2. Never Use Real Production Secrets/Data Arbitrarily in Training
 
-Training có thể chạy **application initialization code thật**, tạo requests, truy cập database, đọc env/config và khởi tạo objects được JVM xem xét để archive. Không dùng môi trường production chứa secrets/PII nếu chưa có đánh giá chính sách và biện pháp bảo vệ. Cần:
+Training executes **real application initialization code**, may make requests, touch databases, read env/configs, and initialize objects considered for archiving. Never run training against production environments holding secrets/PII without a formal security review and safeguards. Ensure:
 
-- Dataset **giả lập hoặc đã ẩn danh**, không mang token/private key vào artifact công khai.
-- Quản lý quyền truy cập `.aot`/`.aotconfig`, logs và training workspace.
-- Giới hạn side effects: không gửi email, ghi DB production hay thực hiện giao dịch từ training.
-- Ghi training workload đủ đại diện nhưng **an toàn, có kiểm soát**.
-- Xác minh checksum/signature và provenance khi đưa cache vào deployment.
+- **Synthetic or anonymized datasets**, never baking tokens/private keys into shared artifacts.
+- Access controls on `.aot`/`.aotconfig` files, logs, and training workspaces.
+- Side-effect isolation: never send real emails, mutate production DBs, or execute live transactions during training.
+- Representative yet **safe and controlled** training workloads.
+- Checksum/signature and provenance verification before deploying caches.
 
-**Không giả định cache “chỉ chứa tên lớp nên chắc chắn không có thông tin nội bộ”.** Nó có thể chứa các loại artifact JDK tối ưu theo phiên bản; quản lý như build artifact nhạy cảm, không dùng làm kênh chia sẻ công khai.
+**Never assume a cache "only stores class names so it cannot leak internal data."** It can hold version-specific archived JDK/app artifacts; treat it as a sensitive build artifact rather than publishing it openly.
 
-### 16.3. Chi phí tạo cache và điểm hòa vốn
+### 16.3. Cache Build Cost and Break-Even Point
 
-Vì AOT yêu cầu **training + assembly trước deployment**, lợi ích startup nên được định lượng:
+Because AOT requires **training + assembly before deployment**, quantify the startup ROI:
 
 \[
 N_{\mathrm{break-even}} \approx
@@ -885,177 +885,177 @@ N_{\mathrm{break-even}} \approx
      {S_{\mathrm{startup\ saved\ per\ instance}}}.
 \]
 
-Ở đây **C** và **S** phải cùng đơn vị (ví dụ CPU-seconds hoặc chi phí tiền). Nếu `S ≤ 0`, không có điểm hòa vốn theo startup savings. Thêm chi phí storage/cache shipping, reproducibility, bảo mật và nguy cơ fallback.
+Here **C** and **S** must share units (such as CPU-seconds or dollar cost). If `S ≤ 0`, startup savings never break even. Also factor in storage/distribution costs, reproducibility, security governance, and fallback risks.
 
-**Với autoscaling/serverless**, thời gian tới READY và CPU-seconds có thể rất quan trọng. Với process sống hàng tháng, startup nhanh hơn vài milliseconds có thể ít giá trị hơn artifact size, correctness, p99 latency và chi phí duy trì build pipeline.
+**For autoscaling/serverless**, time-to-READY and startup CPU-seconds can matter greatly. For processes running for months, saving a few milliseconds at boot may matter far less than artifact size, correctness, p99 latency, and build-pipeline simplicity.
 
-## 17. Đưa thí nghiệm vào CI/CD
+## 17. Integrating the Experiment into CI/CD
 
-### 17.1. Từng job có nhiệm vụ rõ
+### 17.1. Clear Responsibilities per Job
 
-| CI job | Nhiệm vụ | Điều kiện PASS |
+| CI job | Responsibility | PASS condition |
 |---|---|---|
-| **Build** | Compile `--release 24`, tạo modular JAR và checksum. | App chạy được, checksum READY đúng. |
-| **Link image** | Dùng `jlink` cùng JDK build, kiểm tra modules/binary. | Image/bin/java chạy, module được resolve. |
-| **Train Full** | Tạo `full.aot` từ Full JDK, workload đại diện. | Cache không rỗng, không lỗi, quyền file hợp lệ. |
-| **Train Linked** | Tạo `linked.aot` từ custom runtime. | Cache không rỗng, đúng runtime/image. |
-| **Cache gate** | Chạy **fail-fast** với cache tương ứng (JDK24 `on`, JDK27 `required`). | Cache được chấp nhận; nếu fail, không công bố “AOT benchmark”. |
-| **Correctness** | So output READY và integration tests. | Các nhóm có hành vi nghiệp vụ giống nhau. |
-| **Benchmark** | Lặp 20–30+ lần, run order xen kẽ, ghi OS/JDK/CPU metrics. | Đủ samples, error-free, dữ liệu được bảo toàn. |
-| **Package** | Ship image/JAR/cache/metadata theo kiến trúc. | Checksum/signature, no secret leakage, platform support. |
-| **Canary** | Đo true readiness/throughput/RSS/p99 trên workload thật. | Không regress vượt ngưỡng SLO. |
+| **Build** | Compile `--release 24`, build modular JAR and checksum. | App runs; READY checksum matches. |
+| **Link image** | Run `jlink` with the same JDK build, check modules/binaries. | `image/bin/java` runs; modules resolve. |
+| **Train Full** | Build `full.aot` on Full JDK with representative workload. | Non-empty cache, zero errors, valid file permissions. |
+| **Train Linked** | Build `linked.aot` on custom runtime. | Non-empty cache tied to exact runtime/image. |
+| **Cache gate** | Run **fail-fast** with matching cache (JDK 24 `on`, JDK 27 `required`). | Cache accepted; if failed, never publish "AOT benchmark". |
+| **Correctness** | Compare READY output and integration tests. | All variants exhibit identical business behavior. |
+| **Benchmark** | 20–30+ interleaved runs recording OS/JDK/CPU metrics. | Full sample count, error-free, data preserved. |
+| **Package** | Ship image/JAR/cache/metadata per architecture. | Checksum/signature valid, zero secrets leaked, supported platform. |
+| **Canary** | Measure real readiness/throughput/RSS/p99 under live traffic. | No regressions beyond SLO thresholds. |
 
-### 17.2. Có nên đặt “AOT phải nhanh hơn 30%” trong CI?
+### 17.2. Should CI Enforce "AOT Must Be 30% Faster"?
 
-**Không dùng một ngưỡng phần trăm cứng từ microbenchmark** khi chưa có baseline nhiều lần đo. Máy CI có dao động nhiệt độ, clock, I/O, tải nền; nên dùng dedicated benchmark runner.
+**Do not enforce a rigid percentage threshold from microbenchmarks** without a multi-run baseline. Shared CI runners experience thermal throttling, clock scaling, I/O contention, and noisy neighbors; use dedicated benchmark runners.
 
-1. **Compatibility gate** và **correctness gate** phải PASS.
-2. **Size budget** không vượt threshold của sản phẩm.
-3. **Startup regression threshold** đặt từ **baseline statistical distribution** của dedicated benchmark runner.
-4. **Production canary** đo readiness, p95/p99, error rate và RSS trước khi bật AOT mặc định.
-5. Nếu `auto` fallback không dùng app AOT, phải ghi thành telemetry/test failure về cache usage, **không cho báo cáo hiệu năng sai**.
+1. **Compatibility gate** and **correctness gate** must PASS.
+2. **Size budget** stays within product thresholds.
+3. **Startup regression threshold** comes from the **statistical distribution** on a dedicated benchmark runner.
+4. **Production canary** validates readiness, p95/p99, error rate, and RSS before enabling AOT broadly.
+5. If `auto` silently falls back off app AOT, flag it as a telemetry/test failure on cache usage so **misleading performance numbers are never reported**.
 
-### 17.3. Cập nhật security patch và rollback
+### 17.3. Security Patching and Rollback
 
-Một bản cập nhật JDK/build image có thể làm cache cũ không còn phù hợp. Pipeline cần:
+A JDK/base-image patch can invalidate existing caches. Pipelines should:
 
-- Gắn cache với **JDK build + module graph + app/image digest**.
-- Rebuild cache ngay trong release pipeline sau khi thay JDK/source/dependencies/OS/CPU.
-- Test with production agents/JVMTI options, JVM flags và GC.
-- Khi cache incompatibility sau rollout, có **bản release đầy đủ để rollback**, không chỉ copy cache cũ về một runtime mới.
-- Với production, ưu tiên **`auto` + observability** khi không thể đảm bảo hoàn toàn JVM options; fail-fast `required` dành cho CI nếu sự thất bại app không phải mục tiêu vận hành.
+- Key caches by **JDK build + module graph + app/image digest**.
+- Rebuild caches automatically in the release pipeline whenever JDK, source, dependencies, or OS/CPU change.
+- Test alongside production agents/JVMTI options, JVM flags, and GC.
+- When cache incompatibility surfaces after rollout, **roll back the complete release bundle** rather than copying an old cache onto a newer runtime.
+- In production, prefer **`auto` + observability** when JVM options cannot be guaranteed 100%; reserve fail-fast `required` for CI unless crashing on cache mismatch is desired operationally.
 
-## 18. Troubleshooting: khi thí nghiệm không ra kết quả kỳ vọng
+## 18. Troubleshooting When Experiment Results Diverge
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| JDK 24 báo `AOTCacheOutput` không được nhận | JEP 514 chỉ có từ JDK 25. | Dùng `record → create` của JDK24. |
-| `AOTMode=required` không được JDK 24 chấp nhận | JDK24 dùng `on` làm fail-fast. | `on` trên JDK24; `required` trên JDK27. |
-| App READY nhưng cache không được load | `auto` fallback vì mismatch/path/JVM options. | Fail-fast và `-Xlog:cds` (JDK24)/`-Xlog:aot` (JDK27). |
-| Cache file không tồn tại | Training không exit sạch, assembly chưa hoàn tất, sai path. | Check exit code, logs và file; không đo file rỗng. |
-| `AOTMode=create` in rất ít app output | Assembly không chạy business logic. | Đúng expected; đo lúc chạy production. |
-| Cache full không dùng được trên linked runtime | JDK modules/path/image khác training. | Train/cache riêng bằng JVM của image. |
-| Cache JDK 24 không dùng được trên JDK27 | Cache phụ thuộc JDK release/implementation. | Tạo lại cache từ app/JDK mới. |
-| `jlink` báo module không tìm thấy | Module descriptor/module path/JMODs sai. | `jar --describe-module`, `jlink --module-path`, `--add-modules`. |
-| App chạy Full JDK nhưng fail trong image | Thiếu provider/module/service/resources. | `jdeps`, `--bind-services`, `--suggest-providers`, integration tests. |
-| Image lớn hơn mong đợi | JDK module graph hoặc resources kéo nhiều modules. | So `--list-modules` và footprint từng artifact. |
-| Cache lớn làm image tăng | Thêm `.aot` và heap-object artifacts. | Phân tích disk/RSS/IO, lựa chọn training paths. |
-| F1/L1 chậm hơn F0/L0 | Cache load overhead, workload lệch, I/O hoặc noise. | Xác minh cache hit, workload, warm/cold, CPU/RSS. |
-| AOT verify PASS nhưng thêm agent làm fail | JVMTI instrumentation/class-file hooks có thể không tương thích. | Test với agents production, xem JEP483. |
-| `-Xlog` làm số liệu benchmark lệch | Logging thêm overhead. | Chạy lượt chẩn đoán tách khỏi benchmark. |
-| Cache copy từ x64 sang ARM64 không dùng được | AOT cache không portable OS/CPU. | Cache per architecture/image digest. |
-| GNU time `-f` không chạy trên macOS | BSD time khác GNU time. | Dùng công cụ phù hợp OS, không gộp dữ liệu khác nghĩa. |
-| `time` đo nhiều phút với server | Nó đo lifetime tới exit. | Đo health readiness/timing bên ngoài. |
-| Lượt đầu rất chậm, sau nhanh | OS page cache/CPU frequency/thermal khác. | Tách warm/cold, đảo thứ tự, warmups. |
-| Output bốn nhóm khác nhau | App input, data/provider hoặc artifact không giống. | Dừng test, sửa tính đúng rồi đo lại. |
+| JDK 24 rejects `AOTCacheOutput` | JEP 514 starts in JDK 25. | Use JDK 24's `record → create` workflow. |
+| JDK 24 rejects `AOTMode=required` | JDK 24 uses `on` for fail-fast. | `on` on JDK 24; `required` on JDK 27. |
+| App prints READY yet cache was not loaded | `auto` fell back due to mismatch/path/JVM flags. | Test fail-fast and `-Xlog:cds` (JDK 24)/`-Xlog:aot` (JDK 27). |
+| Cache file missing | Training exited uncleanly, assembly didn't finish, wrong path. | Check exit codes, logs, and paths; never benchmark empty files. |
+| `AOTMode=create` prints little app output | Assembly does not execute business logic. | Expected; measure during actual runtime runs. |
+| Full cache fails on linked runtime | JDK modules/paths/image differ from training. | Train/create separate cache using the image's JVM. |
+| JDK 24 cache fails on JDK 27 | Caches bind to JDK release/implementation. | Rebuild cache on the target JDK/app. |
+| `jlink` reports module not found | Wrong module descriptor, module path, or JMODs. | Check `jar --describe-module`, `jlink --module-path`, `--add-modules`. |
+| App runs on Full JDK but fails in image | Missing provider/module/service/resource. | Use `jdeps`, `--bind-services`, `--suggest-providers`, integration tests. |
+| Image larger than expected | Module graph or resources pulled extra modules. | Compare `--list-modules` and per-artifact footprint. |
+| Cache inflates image size | Added `.aot` and heap-object artifacts. | Weigh disk/RSS/I/O vs. training coverage. |
+| F1/L1 slower than F0/L0 | Cache load overhead, workload mismatch, I/O, or noise. | Verify cache hit, workload, warm/cold state, CPU/RSS. |
+| AOT verify PASS yet attaching agent breaks it | JVMTI instrumentation/class-file hooks may be incompatible. | Test with production agents; consult JEP 483. |
+| `-Xlog` skews benchmark timings | Logging adds I/O overhead. | Run diagnostics separately from timing runs. |
+| Cache copied from x64 to ARM64 fails | AOT caches are not portable across OS/CPU. | Build per architecture/image digest. |
+| GNU time `-f` fails on macOS | BSD `time` differs from GNU `time`. | Use OS-appropriate tools; never mix incompatible metrics. |
+| `time` measures several minutes on a server | It times until process exit. | Measure external readiness probes/health latency. |
+| First run very slow, later runs fast | OS page cache, CPU frequency, or thermal state changed. | Separate warm/cold, interleave runs, discard warmups. |
+| Four groups produce different outputs | Inputs, data/providers, or artifacts differ. | Halt benchmarking, fix correctness, and re-measure. |
 
-## 19. Những kết luận sai cần tránh
+## 19. Misconceptions to Avoid
 
-1. **“`jlink` giống GraalVM Native Image.”** Sai: nó tạo custom **JVM runtime**, không biến app thành executable native AOT.
-2. **“`jlink` chắc chắn cải thiện startup.”** Sai: lợi ích rõ hơn là kiểm soát modules/footprint, startup phải đo.
-3. **“JDK24 có `AOTCacheOutput`.”** Sai: JEP514 có từ JDK25.
-4. **“AOT cache JDK24 dùng trên JDK27 cùng Linux x64.”** Sai: cần tạo lại cho JDK/application/environment đích.
-5. **“READY là cache đã được dùng.”** Sai: `auto` có thể fallback.
-6. **“AOT cache Java24 biên dịch toàn bộ bytecode thành mã máy.”** Sai: JEP483 class loading/linking; JEP515 bổ sung profiling từ JDK25.
-7. **“Một lần đo `time` là đủ.”** Sai: noise/scheduler/file cache làm kết quả dao động.
-8. **“`main_ms` đo JVM startup.”** Sai: chỉ từ đầu `main`.
-9. **“JDK26 AOT với ZGC giống JDK24.”** Sai: JEP516 cải thiện khả năng cached-object cho mọi GC.
-10. **“Cache trong build có thể publish công khai.”** Sai: cần provenance, quyền file, rà soát dữ liệu training.
-11. **“`jlink --generate-cds-archive` là training app AOT.”** Sai: đây là plugin tạo CDS archive, đo như nhóm khác.
-12. **“Image jlink portable với mọi OS vì Java portable.”** Sai: JVM/custom runtime và native binaries là OS/CPU-specific.
+1. **"`jlink` is like GraalVM Native Image."** False: it produces a custom **JVM runtime**, not an ahead-of-time native executable.
+2. **"`jlink` always speeds up startup."** False: its clearest win is module/footprint control; startup must be measured.
+3. **"JDK 24 supports `AOTCacheOutput`."** False: JEP 514 starts in JDK 25.
+4. **"A JDK 24 AOT cache works on JDK 27 on the same Linux x64 host."** False: rebuild for the target JDK, application, and environment.
+5. **"READY means the cache was used."** False: `auto` mode can fall back silently.
+6. **"Java 24 AOT cache compiles all bytecode to native machine code."** False: JEP 483 caches class loading/linking; JEP 515 adds method profiling in JDK 25.
+7. **"One `time` run is enough."** False: noise, scheduling, and file cache cause variance.
+8. **"`main_ms` measures JVM startup."** False: it starts only when `main` begins.
+9. **"JDK 26 AOT with ZGC behaves just like JDK 24."** False: JEP 516 extends object caching to all GCs.
+10. **"Build caches can be published openly."** False: enforce provenance, permissions, and training-data hygiene.
+11. **"`jlink --generate-cds-archive` is application AOT training."** False: it is a CDS archive plugin and must be measured separately.
+12. **"A `jlink` image is portable across OSes because Java is portable."** False: custom JVM runtimes and native binaries are OS/CPU-specific.
 
-## 20. Bộ bài tập tích hợp và yêu cầu nộp bài
+## 20. Integrated Exercises and Submission Requirements
 
-### Bài A — Dựng môi trường đúng
+### Exercise A — Proper Environment Setup
 
-Tạo `lab.startup`, biên dịch `--release 24`, đóng gói modular JAR và linked runtime từ **cùng JDK**. Nộp `java --version`, `jlink --version`, `jar --describe-module`, `image-lab/bin/java --list-modules`, checksum JAR và kích thước image. **Điểm đạt:** cùng checksum READY, không trộn toolchain.
+Build `lab.startup`, compile with `--release 24`, package the modular JAR, and link a runtime image from **the exact same JDK**. Submit `java --version`, `jlink --version`, `jar --describe-module`, `image-lab/bin/java --list-modules`, JAR checksum, and image size. **Pass:** identical READY checksum, no mixed toolchains.
 
-### Bài B — Cache đúng từng phiên bản
+### Exercise B — Version-Specific Caching
 
-Trên JDK24 dùng `record → create` tạo cache **riêng** Full/Linked; trên JDK27 dùng `AOTCacheOutput`. Nộp lệnh thật, exit codes, file sizes, fail-fast PASS và negative test cache missing. **Điểm đạt:** chứng minh cache được JVM chấp nhận, không chỉ tồn tại.
+On JDK 24, use `record → create` to build **separate** Full and Linked caches; on JDK 27, use `AOTCacheOutput`. Submit actual commands, exit codes, file sizes, fail-fast PASS logs, and the missing-cache negative test. **Pass:** prove the JVM actually accepted the cache, not merely that a file exists.
 
-### Bài C — Benchmark có kiểm soát
+### Exercise C — Controlled Benchmark
 
-Chạy F0/F1/L0/L1 cùng JDK và CPU, **5 warmups + 30 samples**, đảo thứ tự, thu median/p95 wall, CPU, peak RSS, artifact size, so thêm hai nhóm default. Nộp CSV và mô tả filesystem-cache state. **Điểm đạt:** output checksum nhất quán, không trộn training với đo.
+Run F0/F1/L0/L1 on the same JDK and CPU with **5 warmups + 30 samples**, interleaved order, recording median/p95 wall time, CPU, peak RSS, artifact size, plus both default groups. Submit CSVs and filesystem-cache state notes. **Pass:** consistent output checksums, training separated from measurement.
 
-### Bài D — Training coverage và warmup
+### Exercise D — Training Coverage and Warmup
 
-Mở rộng app có hai đường khởi tạo/feature paths khác nhau, tạo **T-small** và **T-representative** bằng cùng JVM/build. So startup p50/p95, cache size, throughput sau READY. Giải thích vì sao nhiều lớp được record không đồng nghĩa luôn nhanh hơn.
+Extend the app with two distinct initialization/feature paths, and generate **T-small** and **T-representative** caches on the same JVM/build. Compare startup p50/p95, cache size, and post-READY throughput. Explain why recording more classes does not automatically make startup faster.
 
-### Bài E — Security và release engineering
+### Exercise E — Security and Release Engineering
 
-Viết metadata release: JDK vendor/build, OS/CPU, JAR checksum, image digest, module graph và flags. Khi nào invalidate cache? Training secrets lưu thế nào? CI dùng `required` còn production dùng `auto` trong trường hợp nào? Khi cache mismatch sau update JDK/agent, rollback ra sao?
+Draft release metadata: JDK vendor/build, OS/CPU, JAR checksum, image digest, module graph, and flags. When should caches be invalidated? How are training secrets kept out? When should CI use `required` while production uses `auto`? How do you roll back on a cache mismatch after a JDK/agent update?
 
-### Bài F — Quyết định triển khai
+### Exercise F — Deployment Decision
 
-Giả sử service scale 0→50 instances. Phân biệt download OCI image, JVM startup, readiness, warmup throughput, RSS/CPU, cache build/ship cost. Đưa ra quyết định bật AOT/jlink theo **SLO + ROI**, không vì tính năng mới.
+Assume a service scales 0→50 instances. Distinguish OCI image pull time, JVM startup, readiness, warmup throughput, RSS/CPU, and cache build/distribution cost. Make a go/no-go decision on AOT/`jlink` grounded in **SLO + ROI**, not novelty.
 
-### 20.1. Rubric chấm điểm
+### 20.1. Grading Rubric
 
-| Tiêu chí | Tỷ trọng | Mức đạt |
+| Criterion | Weight | Pass standard |
 |---|---:|---|
-| **Phiên bản & commands** | 20% | Đúng JDK24/JDK25+, không dùng cờ khác release. |
-| **Runtime linked** | 15% | Module graph/launcher đúng, output đồng nhất. |
-| **AOT validity** | 20% | Cache riêng, fail-fast/logs có bằng chứng. |
-| **Phép đo công bằng** | 20% | Bốn nhóm + default, nhiều samples, metrics/đơn vị đúng. |
-| **Trade-off** | 15% | Readiness, RSS, CPU, disk và training overhead. |
-| **Bảo mật/vận hành** | 10% | Provenance, secrets, CI, canary/rollback. |
+| **Versions & commands** | 20% | Accurate JDK 24/JDK 25+ usage; no mismatched release flags. |
+| **Linked runtime** | 15% | Valid module graph/launcher, consistent output. |
+| **AOT validity** | 20% | Separate caches, fail-fast and log proof. |
+| **Fair measurement** | 20% | Four groups + defaults, sufficient samples, accurate metrics/units. |
+| **Trade-offs** | 15% | Readiness, RSS, CPU, disk, and training overhead analyzed. |
+| **Security/ops** | 10% | Provenance, secrets hygiene, CI gates, canary/rollback. |
 
-**Tổng: 100%.** Không tự thưởng điểm “nhanh hơn X%” khi chưa có số liệu thực.
+**Total: 100%.** Never award points for "X% faster" claims lacking real measured data.
 
-## 21. Checklist kết thúc thí nghiệm
+## 21. Experiment Completion Checklist
 
 ```text
-[ ] Đã ghi JDK vendor/version/build, OS/CPU và test host.
-[ ] App module-info requires java.xml, java.logging đúng source.
-[ ] Cùng modular JAR được sử dụng cho full và linked variants.
-[ ] jlink --module-path, --add-modules, --launcher tạo image đúng.
-[ ] Full JVM và linked image in cùng checksum READY.
-[ ] F0/L0 dùng AOTMode=off; F-default/L-default không truyền AOT flags.
-[ ] JDK24: record/create riêng full/linked; JDK25+: AOTCacheOutput.
-[ ] Không dùng tùy chọn JDK25 cho JDK24.
-[ ] Cache file không rỗng và tương thích đúng runtime.
-[ ] CI fail-fast: JDK24 on; JDK27 required.
-[ ] Logs xác nhận cache được sử dụng, không chỉ process READY.
-[ ] Benchmark chính không bật JFR/Xlog verbose.
-[ ] Có ≥5 warmups và ≥30 valid samples/variant.
-[ ] Đảo thứ tự và kiểm tra checksum, tách training khỏi measurement.
-[ ] Báo cáo median/p95, CPU, RSS và disk footprint.
-[ ] Phân biệt process exit của lab với readiness của service.
-[ ] So default CDS/AOT behavior để tránh baseline thiên lệch.
-[ ] Không reuse cache giữa JDK/image/OS/CPU khác.
-[ ] Không nhầm --generate-cds-archive với app-specific AOT training.
-[ ] Cache/JAR/linked image có checksum, provenance, versioning.
-[ ] Training không có secrets/PII hay side effects production.
-[ ] Có invalidation, CI gates, canary và rollback.
+[ ] Recorded JDK vendor/version/build, OS/CPU, and test host.
+[ ] App module-info requires java.xml and java.logging matching source.
+[ ] Same modular JAR used across full and linked variants.
+[ ] jlink --module-path, --add-modules, --launcher built the image cleanly.
+[ ] Full JVM and linked image print the exact same READY checksum.
+[ ] F0/L0 use AOTMode=off; F-default/L-default pass no AOT flags.
+[ ] JDK 24: separate record/create for full/linked; JDK 25+: AOTCacheOutput.
+[ ] No JDK 25-only options applied to JDK 24.
+[ ] Cache files are non-empty and compatible with their respective runtime.
+[ ] CI fail-fast: JDK 24 on; JDK 27 required.
+[ ] Logs confirm cache usage rather than merely READY output.
+[ ] Main benchmark runs omit verbose JFR/Xlog overhead.
+[ ] At least 5 warmups and 30 valid samples per variant.
+[ ] Interleaved run order, checksum verification, training kept out of measurements.
+[ ] Reported median/p95, CPU, RSS, and disk footprint.
+[ ] Distinguished lab process exit from production service readiness.
+[ ] Compared against default CDS/AOT behavior to avoid biased baselines.
+[ ] No cache reuse across differing JDKs, images, OSes, or CPUs.
+[ ] Did not confuse --generate-cds-archive with app-specific AOT training.
+[ ] Caches, JARs, and linked images tracked with checksums, provenance, versioning.
+[ ] Training kept free of secrets/PII and production side effects.
+[ ] Defined invalidation, CI gates, canary checks, and rollback.
 ```
 
-## 22. Kết luận
+## 22. Conclusion
 
-**JDK 24/JEP 483** đưa AOT cache vào HotSpot để chuẩn bị trước **class loading/linking** theo workflow **record → create → runtime**. **JDK 25/JEP 514** đơn giản hóa bằng `-XX:AOTCacheOutput` và **JEP 515** thêm method profiling cho warmup; **JDK 26/JEP 516** cho cached objects hoạt động với mọi GC; **JDK 27** dùng fail-fast mode **`required`** thay vì khuyến nghị alias `on`.
+**JDK 24 / JEP 483** brings HotSpot AOT caching for ahead-of-time **class loading and linking** via **record → create → runtime**. **JDK 25 / JEP 514** streamlines CLI usage with `-XX:AOTCacheOutput` and **JEP 515** adds method profiling for warmup; **JDK 26 / JEP 516** extends object caching to every GC; **JDK 27** recommends fail-fast **`required`** over the `on` alias.
 
-**`jlink`** tạo runtime theo modules và OS/CPU, giúp kiểm soát artifact footprint; **không phải native-image compilation** và không chứng minh startup luôn nhanh hơn. Một thí nghiệm đáng tin phải đo **full vs linked; cache off vs cache on**, tạo **cache riêng** cho mỗi runtime và xác minh cache đã được nạp. So kết quả với **default JVM behavior**, lặp nhiều lượt và phân biệt **process startup, READY và warmup**.
+**`jlink`** builds modular, OS/CPU-specific runtimes to control artifact footprint; it is **not native-image compilation** and does not guarantee faster startup by itself. Credible experiments measure **full vs. linked; cache off vs. cache on**, build **separate caches** per runtime, and verify cache loading. Compare against **default JVM behavior**, repeat runs, and separate **process startup, READY, and warmup**.
 
-Chỉ áp dụng AOT/jlink trong sản phẩm khi **số liệu và nhu cầu vận hành** chứng minh lợi ích về autoscaling, CPU startup, kích thước image hoặc SLO. Cache phải được version hóa cùng JDK build/app/image và tạo lại khi thay đổi không tương thích, không dùng dữ liệu training nhạy cảm ngoài kiểm soát.
+Adopt AOT/`jlink` in production only when **measurements and operational needs** prove real value for autoscaling, startup CPU, image size, or SLOs. Version caches tightly with JDK build/app/image and rebuild on incompatible changes, never running uncontrolled training on sensitive data.
 
-## 23. Nguồn chính thức và tài liệu tiếp tục
+## 23. Official Sources and Further Reading
 
-1. [OpenJDK — JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) — AOT cache ra đời từ JDK24, training, compatibility và class linking.
-2. [Oracle JDK 24 — The java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `AOTMode=record/create/auto/on/off`, `AOTConfiguration`, `AOTCache` và `-Xlog:cds`.
-3. [Oracle JDK 24 — The jlink Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html) — xây linked runtime image bằng modules.
-4. [OpenJDK — JEP 514: Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514) — từ JDK25 có `AOTCacheOutput`, một lệnh launcher cho training/assembly.
-5. [OpenJDK — JEP 515: Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515) — JDK25, cải thiện warmup/JIT profiles.
-6. [OpenJDK — JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516) — JDK26, object caching với mọi GC bao gồm ZGC.
-7. [Oracle JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html) — JEP516 trong JDK26.
-8. [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `AOTCacheOutput`, `required`, `auto` fallback và `-Xlog:aot`.
-9. [Oracle JDK 27 — The jlink Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html) — `--module-path`, `--add-modules`, `--launcher` và `--generate-cds-archive`.
-10. [Oracle JDK 27 — The jar Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — đóng gói modular JAR và main class.
-11. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--module-source-path` và `--release`.
-12. [Oracle JDK 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — `--print-module-deps` cho image ứng dụng thật.
-13. [Oracle JDK 27 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/27/jfapi/) — observability startup/JVM, đo ở run riêng.
-14. [Inside.java — Run into the New Year with Java's AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/) — workflow mới và chi phí training/assembly.
-15. [Oracle JDK 27 — The jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html) — đóng gói native installer.
-16. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — chọn JDK25 LTS/JDK27 và vendor lifecycle.
-17. [OpenJDK — Project Leyden](https://openjdk.org/projects/leyden/) — định hướng giảm startup/warmup/footprint bằng AOT.
+1. [OpenJDK — JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) — introduction of AOT cache in JDK 24, training, compatibility, and class linking.
+2. [Oracle JDK 24 — The java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `AOTMode=record/create/auto/on/off`, `AOTConfiguration`, `AOTCache`, and `-Xlog:cds`.
+3. [Oracle JDK 24 — The jlink Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html) — building linked runtime images from modules.
+4. [OpenJDK — JEP 514: Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514) — JDK 25 `AOTCacheOutput`, single-command launcher for training/assembly.
+5. [OpenJDK — JEP 515: Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515) — JDK 25 warmup/JIT profiling improvements.
+6. [OpenJDK — JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516) — JDK 26 object caching across all GCs including ZGC.
+7. [Oracle JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html) — JEP 516 in JDK 26.
+8. [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `AOTCacheOutput`, `required`, `auto` fallback, and `-Xlog:aot`.
+9. [Oracle JDK 27 — The jlink Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html) — `--module-path`, `--add-modules`, `--launcher`, and `--generate-cds-archive`.
+10. [Oracle JDK 27 — The jar Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — packaging modular JARs and main classes.
+11. [Oracle JDK 27 — The javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--module-source-path` and `--release`.
+12. [Oracle JDK 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — `--print-module-deps` for real application images.
+13. [Oracle JDK 27 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/27/jfapi/) — startup/JVM observability, captured in separate runs.
+14. [Inside.java — Run into the New Year with Java's AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/) — modern workflow and training/assembly costs.
+15. [Oracle JDK 27 — The jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html) — native installer packaging.
+16. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — choosing JDK 25 LTS / JDK 27 and vendor lifecycles.
+17. [OpenJDK — Project Leyden](https://openjdk.org/projects/leyden/) — long-term direction for reducing startup, warmup, and footprint via AOT.
 
-> **Giới hạn:** Mã và script là tài liệu người học chạy trong thư mục thực hành độc lập. Bước **STEP 4** chưa chạy benchmark/hệ thống thật; số liệu phải đo trên JDK/CPU đích và không bịa kết quả minh họa làm bằng chứng. Vòng **Content QA chuyên môn STEP 6** là bước khác.
+> **Scope note:** Code and scripts are practice materials for learners to execute in an isolated lab folder. **STEP 4** has not run live benchmarks; collect real metrics on your target JDK/CPU and never fabricate illustrative results as evidence. **STEP 6 technical QA** is a separate stage.

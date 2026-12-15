@@ -1,10 +1,10 @@
-# Quan hệ của mẫu `instanceof` với kế thừa, interface và phép ép kiểu (Java 17+)
+# Relationship of the `instanceof` Pattern with Inheritance, Interfaces, and Casting (Java 17+)
 
-## 1. Bức tranh tổng quan
+## 1. Big picture
 
-**Pattern matching for `instanceof`** cho phép một biểu thức vừa **kiểm tra kiểu thực tế của đối tượng** vừa **đặt tên biến đã có kiểu phù hợp**, thay vì kiểm tra xong rồi ép kiểu thủ công. Tính năng được giới thiệu dưới dạng preview ở Java 14, nhưng đã **chính thức từ Java 16 (JEP 394)** và tiếp tục được hỗ trợ trong Java hiện đại.
+**Pattern matching for `instanceof`** lets a single expression both **check an object's actual type** and **declare a variable of the matching type**, instead of testing first and casting manually afterward. The feature was introduced as a preview in Java 14, became **standard in Java 16 (JEP 394)**, and continues to be supported in modern Java.
 
-Cú pháp cốt lõi:
+Core syntax:
 
 ```java
 Object value = "Hello";
@@ -14,20 +14,20 @@ if (value instanceof String text) {
 }
 ```
 
-Trong `value instanceof String text`:
+In `value instanceof String text`:
 
-1. `value` là biểu thức chứa tham chiếu đối tượng đang kiểm tra.
-2. `String` là **kiểu đích** của *type pattern*.
-3. `text` là **pattern variable** kiểu `String`. Biến này chỉ được khởi tạo và dùng ở nơi trình biên dịch chứng minh phép khớp thành công.
-4. Với đối tượng không phải `String`, hoặc `value == null`, phép kiểm tra trả `false` và không có `text` hợp lệ để dùng ở nhánh thất bại.
+1. `value` is the expression holding the object reference being tested.
+2. `String` is the **target type** of the *type pattern*.
+3. `text` is a **pattern variable** of type `String`. It is initialized and usable only where the compiler proves the match succeeded.
+4. For any non-`String` object, or `value == null`, the check returns `false` and no valid `text` variable exists on the failing branch.
 
-Mẫu `instanceof` thường được dùng khi biến ban đầu có kiểu **lớp cha, interface hoặc `Object`**, còn một nhánh xử lý cần dùng API riêng của **lớp con hoặc lớp triển khai interface**.
+The `instanceof` pattern is commonly used when the original variable has type **superclass, interface, or `Object`**, while a handling branch needs APIs specific to a **subclass or implementing class**.
 
-**Phạm vi bài học:** type pattern ổn định trong `instanceof` và mối quan hệ với hệ thống kiểu Java, nhất là Java 17+. Bài dùng cú pháp đã chính thức, không dùng primitive patterns đang ở chế độ preview hay dựa vào cú pháp preview của Java 14.
+**Lesson scope:** stable type patterns in `instanceof` and their relationship with the Java type system, particularly Java 17+. The lesson uses standardized syntax, avoiding preview primitive patterns or legacy Java 14 preview flags.
 
-## 2. Kế thừa quyết định vì sao mẫu có thể khớp
+## 2. Inheritance determines why a pattern can match
 
-Giả sử có hệ phân cấp:
+Suppose we have this hierarchy:
 
 ```java
 interface Named {
@@ -67,30 +67,30 @@ final class Cat extends Animal {
 }
 ```
 
-Đoạn trên là **các khai báo kiểu minh họa**; để chạy độc lập, sử dụng chương trình hoàn chỉnh ở mục 9.
+The snippet above contains **illustrative type declarations**; to run standalone, use the complete program in section 9.
 
-Quan hệ:
+Relationships:
 
-- `Dog extends Animal` và `Cat extends Animal`: `Dog` và `Cat` là **subtype** của `Animal`.
-- `Animal implements Named`: mọi instance `Dog`/`Cat` cũng đáp ứng interface `Named` theo quan hệ kế thừa.
-- `Dog` có phương thức `breed()` mà kiểu cha `Animal` và interface `Named` **không khai báo**.
+- `Dog extends Animal` and `Cat extends Animal`: `Dog` and `Cat` are **subtypes** of `Animal`.
+- `Animal implements Named`: every `Dog`/`Cat` instance also satisfies the `Named` interface through inheritance.
+- `Dog` defines a `breed()` method that neither the superclass `Animal` nor the interface `Named` **declares**.
 
-Vì vậy, với một tham chiếu kiểu cha:
+Thus, given a reference of the superclass type:
 
 ```java
 Animal animal = new Dog("Milo", "Beagle");
 
-System.out.println(animal.name()); // Milo (method có trên Animal)
+System.out.println(animal.name()); // Milo (method present on Animal)
 if (animal instanceof Dog dog) {
-    System.out.println(dog.breed()); // Beagle (method của Dog)
+    System.out.println(dog.breed()); // Beagle (Dog's method)
 }
 ```
 
-**Điểm then chốt:** kiểu tĩnh của biến `animal` là `Animal`, nhưng đối tượng tại runtime là một `Dog`. Phép `instanceof Dog dog` kiểm tra **đối tượng thực tế**, không chỉ nhìn kiểu khai báo của biến. Nếu nhánh khớp, `dog` có kiểu tĩnh `Dog` để gọi `breed()`.
+**Key point:** the static type of `animal` is `Animal`, but the runtime object is a `Dog`. `instanceof Dog dog` tests the **actual runtime object**, not just the variable's declared type. When the branch matches, `dog` has static type `Dog`, allowing `breed()` to be called.
 
-Nếu `animal` là `new Cat("Nora")` thì `animal instanceof Dog dog` trả `false`. Không có chuyển đổi nào biến một `Cat` thành `Dog`.
+If `animal` is `new Cat("Nora")`, `animal instanceof Dog dog` returns `false`. No conversion turns a `Cat` into a `Dog`.
 
-### 2.1. Kiểm tra cả lớp cha và lớp con
+### 2.1. Testing both superclass and subclass
 
 ```java
 Object obj = new Dog("Milo", "Beagle");
@@ -101,11 +101,11 @@ System.out.println(obj instanceof Named);  // true
 System.out.println(obj instanceof Cat);    // false
 ```
 
-Đây là ví dụ trong cùng phạm vi có các khai báo lớp ở trên. Một object `Dog` thỏa nhiều kiểu **cùng lúc**: bản thân `Dog`, lớp cha `Animal`, interface `Named` và `Object`. `instanceof` kiểm tra tính tương thích với **kiểu đích** trên object đó.
+This example is in the same scope as the class declarations above. A `Dog` object satisfies multiple types **at once**: `Dog` itself, superclass `Animal`, interface `Named`, and `Object`. `instanceof` checks compatibility with the **target type** on that object.
 
-### 2.2. Vì sao thứ tự kiểm tra ảnh hưởng xử lý
+### 2.2. Why branch order affects behavior
 
-Với chuỗi:
+Given this chain:
 
 ```java
 if (obj instanceof Animal animal) {
@@ -115,7 +115,7 @@ if (obj instanceof Animal animal) {
 }
 ```
 
-Nhánh `Dog` **không bao giờ được thực thi** cho một object `Dog`, vì object đó đã khớp nhánh rộng `Animal` ở đầu. Với những nhánh yêu cầu hành vi đặc thù, kiểm tra **kiểu cụ thể trước** kiểu rộng hơn:
+The `Dog` branch **will never execute** for a `Dog` object, because that object already matched the broader `Animal` branch at the top. For branches requiring specialized behavior, check **more specific types before** broader ones:
 
 ```java
 if (obj instanceof Dog dog) {
@@ -125,11 +125,11 @@ if (obj instanceof Dog dog) {
 }
 ```
 
-Với cùng một object `Dog`, phiên bản sau đi vào nhánh `Dog`. Đây là hệ quả của `if/else if` chạy theo thứ tự, **không phải** một cơ chế tự chọn “mẫu cụ thể nhất”.
+For the same `Dog` object, the second version enters the `Dog` branch. This is a consequence of `if/else if` running sequentially, **not** an automatic “most-specific pattern” selection mechanism.
 
-## 3. `interface` và `record implements interface`
+## 3. `interface` and `record implements interface`
 
-Interface mô tả **hợp đồng**, còn object có thể thuộc bất kỳ lớp triển khai tương ứng. Nếu biến có kiểu `Named`:
+An interface defines a **contract**, while an object can belong to any implementing class. If a variable has type `Named`:
 
 ```java
 Named value = new Dog("Milo", "Beagle");
@@ -140,9 +140,9 @@ if (value instanceof Dog dog) {
 }
 ```
 
-Chương trình gọi `name()` qua interface bằng **đa hình**. Pattern cần thiết chỉ khi muốn truy cập chi tiết riêng của `Dog`, ví dụ `breed()`.
+The code calls `name()` through the interface using **polymorphism**. A pattern is needed only when accessing details specific to `Dog`, such as `breed()`.
 
-Một `record` cũng có thể **implements interface**:
+A `record` can also **implement an interface**:
 
 ```java
 interface Named {
@@ -152,7 +152,7 @@ interface Named {
 record Badge(String name, int level) implements Named {}
 ```
 
-Accessor `name()` do record sinh tự động là `public String name()`, nên đáp ứng `Named.name()`. Record là class ngầm định `final` và không thể `extends Animal`, nhưng **có thể triển khai interface**:
+The auto-generated `name()` accessor of the record is `public String name()`, satisfying `Named.name()`. A record is implicitly `final` and cannot `extends Animal`, yet **it can implement interfaces**:
 
 ```java
 Named item = new Badge("STAFF", 3);
@@ -164,71 +164,71 @@ if (item instanceof Badge badge) {
 }
 ```
 
-**Bảng lựa chọn theo kiểu tĩnh:**
+**Selection table by static type:**
 
-| Kiểu của tham chiếu | Đối tượng thực tế | Mẫu kiểm tra | Kết quả |
+| Reference type | Actual object | Pattern check | Result |
 | --- | --- | --- | --- |
-| `Object` | `new Dog(...)` | `instanceof Dog dog` | Khớp |
-| `Animal` | `new Dog(...)` | `instanceof Dog dog` | Khớp |
-| `Named` | `new Dog(...)` | `instanceof Animal animal` | Khớp |
-| `Named` | `new Badge(...)` | `instanceof Badge badge` | Khớp |
-| `Named` | `new Badge(...)` | `instanceof Dog dog` | Không khớp |
-| `Object` | `null` | `instanceof Named named` | Không khớp |
+| `Object` | `new Dog(...)` | `instanceof Dog dog` | Matches |
+| `Animal` | `new Dog(...)` | `instanceof Dog dog` | Matches |
+| `Named` | `new Dog(...)` | `instanceof Animal animal` | Matches |
+| `Named` | `new Badge(...)` | `instanceof Badge badge` | Matches |
+| `Named` | `new Badge(...)` | `instanceof Dog dog` | Does not match |
+| `Object` | `null` | `instanceof Named named` | Does not match |
 
-Nếu mã chỉ cần `name()`, hãy gọi **`item.name()` trên interface `Named`** thay vì liên tục phân loại `Dog`, `Cat` và `Badge`. Pattern matching phù hợp khi thực sự cần nhánh xử lý riêng hoặc kiểm tra dữ liệu từ nguồn không đồng nhất.
+If the code only needs `name()`, call **`item.name()` on the `Named` interface** rather than repeatedly branching on `Dog`, `Cat`, and `Badge`. Pattern matching is appropriate when you genuinely need specialized branches or when inspecting heterogeneous inputs.
 
-## 4. Mẫu `instanceof` và ép kiểu: giống và khác
+## 4. `instanceof` patterns and casting: similarities and differences
 
-### 4.1. Cách truyền thống: kiểm tra rồi ép kiểu tường minh
+### 4.1. Traditional approach: check then explicit cast
 
 ```java
 static String oldStyle(Object input) {
     if (input instanceof Dog) {
-        Dog dog = (Dog) input; // Cast tường minh sau kiểm tra
+        Dog dog = (Dog) input; // Explicit cast after check
         return dog.breed();
     }
     return "not dog";
 }
 ```
 
-Đây là **phương thức minh họa đặt trong class có kiểu `Dog`**. Đoạn mã vẫn hợp lệ trong Java hiện đại; nó chỉ dài hơn và dễ xảy ra lỗi khi kiểm tra một kiểu nhưng lại ép sang kiểu khác.
+This is an **illustrative method inside a class that has type `Dog`**. It remains valid in modern Java; it is simply longer and prone to bugs when checking one type and casting to another.
 
-### 4.2. Cách dùng pattern: kiểm tra và lấy biến một lần
+### 4.2. Pattern approach: check and bind in one step
 
 ```java
 static String withPattern(Object input) {
     if (input instanceof Dog dog) {
-        return dog.breed(); // dog đã có kiểu Dog
+        return dog.breed(); // dog already has type Dog
     }
     return "not dog";
 }
 ```
 
-Kết quả nghiệp vụ tương đương: `dog` là tham chiếu đến **chính object đã được kiểm tra**. Java không tạo thêm một instance `Dog` hoặc gọi constructor mới. Pattern giúp giảm việc lặp tên kiểu và hạn chế việc kiểm tra/cast thiếu nhất quán.
+The business result is equivalent: `dog` is a reference to **the same checked object**. Java does not create another `Dog` instance or invoke a constructor. The pattern reduces type-name repetition and lowers the chance of check/cast mismatches.
 
-### 4.3. Ép kiểu trực tiếp có thể ném `ClassCastException`
+### 4.3. Unchecked casting can throw `ClassCastException`
 
 ```java
 Object obj = new Dog("Milo", "Beagle");
 
-// Nếu bỏ kiểm tra và ép kiểu sai:
-String name = (String) obj; // ClassCastException tại runtime
+// If you skip checking and cast to the wrong type:
+String name = (String) obj; // ClassCastException at runtime
 ```
 
-Đoạn trên **cố ý gây lỗi khi chạy**, vì kiểu tĩnh `Object` cho phép cast sang `String`, nhưng đối tượng thực tế là `Dog`. Mẫu `if (obj instanceof String s)` sẽ trả `false` thay vì ép kiểu sai.
+This snippet **intentionally fails at runtime**, because the static type `Object` permits casting to `String`, yet the actual object is a `Dog`. `if (obj instanceof String s)` returns `false` instead of performing an invalid cast.
 
-Phân biệt:
+Distinctions:
 
-- **`instanceof` (type pattern):** kiểm tra quan hệ kiểu tại runtime; nếu không khớp, trả `false` và không cấp biến pattern.
-- **Cast `(T) expr`:** biểu thức chuyển đổi kiểu có thể thành công hoặc ném `ClassCastException` nếu runtime không tương thích.
-- **Upcast:** `Dog dog = ...; Animal a = dog;` hoặc `Named n = dog;` thường thực hiện ngầm định, không cần `instanceof` hay cast tường minh.
-- **Downcast:** từ `Animal`/`Named`/`Object` về `Dog` đòi hỏi kiểm tra khả năng tương thích; type pattern thường là cách rõ ràng khi cần dùng API riêng của `Dog`.
+- **`instanceof` (type pattern):** checks the type relationship at runtime; if unmatched, returns `false` and binds no pattern variable.
+- **Cast `(T) expr`:** a type conversion expression that either succeeds or throws `ClassCastException` if the runtime object is incompatible.
+- **Upcast:** `Dog dog = ...; Animal a = dog;` or `Named n = dog;` is usually implicit and needs neither `instanceof` nor an explicit cast.
+- **Downcast:** going from `Animal`/`Named`/`Object` to `Dog` requires compatibility checking; a type pattern is usually the clearest choice when `Dog`-specific methods are needed.
 
-**Không nên dùng `instanceof` chỉ để kiểm tra rồi cast sang cùng kiểu đó thêm một lần**; biến pattern đã mang kiểu đích.
+**Do not use `instanceof` only to check and then cast to the same type a second time**; the pattern variable already carries the target type.
 
-### 4.4. Đa hình làm giảm nhu cầu ép kiểu
+### 4.4. Polymorphism reduces the need for casting
 
-Nếu có:
+Given:
 
 ```java
 static String showName(Named value) {
@@ -236,13 +236,13 @@ static String showName(Named value) {
 }
 ```
 
-thì `showName(new Dog("Milo", "Beagle"))` và `showName(new Badge("STAFF", 3))` đều dùng được mà **không cần pattern**. Method được gọi theo hợp đồng của interface và triển khai của object. Khi thiết kế API, hãy ưu tiên các method chung của class cha/interface; dùng pattern khi luồng xử lý thật sự phụ thuộc vào subtype.
+both `showName(new Dog("Milo", "Beagle"))` and `showName(new Badge("STAFF", 3))` work **without any pattern**. The method is dispatched via the interface contract and the object's implementation. When designing APIs, prefer shared superclass/interface methods; use patterns when behavior truly depends on the subtype.
 
-## 5. Phạm vi biến mẫu (*flow scoping*)
+## 5. Pattern variable scope (*flow scoping*)
 
-Một pattern variable chỉ được sử dụng ở nơi compiler chứng minh mẫu **đã khớp**. Đây là **flow scoping**, khác với việc chỉ quan sát dấu ngoặc nhọn.
+A pattern variable can only be used where the compiler proves the pattern **matched**. This is **flow scoping**, rather than simply looking at curly braces.
 
-### 5.1. `if` và toán tử `&&`
+### 5.1. `if` and the `&&` operator
 
 ```java
 static boolean isLongText(Object value) {
@@ -253,9 +253,9 @@ static boolean isLongText(Object value) {
 }
 ```
 
-Ở phần bên phải của `&&`, `text` đã hợp lệ vì điều kiện bên trái phải `true` thì Java mới đánh giá phần bên phải (**short-circuit AND**). Mẫu `instanceof String text` vừa bảo đảm kiểu `String`, vừa tránh phải ép kiểu để gọi `length()`.
+On the right-hand side of `&&`, `text` is already valid because the left-hand condition must be `true` before Java evaluates the right-hand side (**short-circuit AND**). The `instanceof String text` pattern both ensures `String` type and avoids casting to call `length()`.
 
-### 5.2. Phủ định và return sớm
+### 5.2. Negation and early return
 
 ```java
 static String upperOrFallback(Object input) {
@@ -266,20 +266,20 @@ static String upperOrFallback(Object input) {
 }
 ```
 
-Dòng `return text...` phía sau `if` hợp lệ vì đường chạy còn tiếp tục chỉ khi phép kiểm tra `instanceof String` thành công. Biến `text` vẫn nằm trong phạm vi chắc chắn đã khớp.
+The `return text...` line after `if` is valid because execution continues only when `instanceof String` succeeded. `text` remains within the definitely-matched scope.
 
-Ví dụ này cũng cho thấy khi `input == null`, kết quả là `"not string"`; pattern không khớp `null`.
+This example also shows that when `input == null`, the result is `"not string"`; patterns do not match `null`.
 
-### 5.3. `||` không bảo đảm pattern đã khớp
+### 5.3. `||` does not guarantee the pattern matched
 
 ```java
-// CỐ Ý SAI — minh họa lỗi biên dịch:
+// INTENTIONALLY INVALID — illustrates compile error:
 static boolean invalid(Object value) {
     return value instanceof String text || text.isEmpty();
 }
 ```
 
-Nhánh bên phải `||` có thể chạy **khi bên trái false**, nên `text` không được bảo đảm đã gán. `javac` có thể báo `cannot find symbol: variable text`. Không sửa bằng cách ép kiểu vào vị trí đó; hãy viết điều kiện phù hợp, chẳng hạn:
+The right-hand side of `||` can execute **when the left-hand side is false**, so `text` is not guaranteed to be assigned. `javac` may report `cannot find symbol: variable text`. Do not fix this by casting there; write an appropriate condition instead, such as:
 
 ```java
 static boolean valid(Object value) {
@@ -287,37 +287,37 @@ static boolean valid(Object value) {
 }
 ```
 
-Công thức đúng phụ thuộc mục đích nghiệp vụ. `&&` ở ví dụ sau có ý nghĩa “đúng là String và không rỗng”, không phải phép thay thế máy móc cho mọi biểu thức `||`.
+The right formula depends on the business intent. `&&` in the second snippet means “is a String and not empty”, not a mechanical replacement for every `||` expression.
 
-### 5.4. Biến pattern không mặc định tồn tại trong `else`
+### 5.4. Pattern variables do not exist by default in `else`
 
 ```java
 if (obj instanceof Dog dog) {
-    System.out.println(dog.breed()); // dog hợp lệ
+    System.out.println(dog.breed()); // dog is valid
 } else {
     System.out.println("Not a dog");
-    // dog.breed(); // SAI: không có dog đã khớp trong nhánh else
+    // dog.breed(); // INVALID: no matched dog in else
 }
 ```
 
-Hai nhánh `if` khác nhau có thể khai báo pattern variables cùng tên ở những phạm vi không chồng lấn, nhưng nên dùng tên rõ nghĩa để tránh nhầm.
+Two separate `if` branches can declare pattern variables with the same name in non-overlapping scopes, though clear names are preferable to prevent confusion.
 
-## 6. Tương thích kiểu ở thời điểm biên dịch
+## 6. Type compatibility at compile time
 
-`instanceof` **không** phải phép thử tùy ý giữa mọi cặp kiểu. Compiler phải xác định phép kiểm tra/cast có thể hợp lệ theo quan hệ kiểu Java và những giới hạn của ngôn ngữ.
+`instanceof` is **not** an arbitrary check between any pair of types. The compiler must determine that the check/cast could be valid under Java's type relationships and language constraints.
 
-Ví dụ lớp final không liên quan:
+Example with unrelated final classes:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 static boolean impossible(String text) {
     return text instanceof Integer number;
 }
 ```
 
-`String` và `Integer` đều là final class không có quan hệ subtype phù hợp; compiler biết giá trị có kiểu tĩnh `String` không thể là `Integer`. Lỗi xảy ra **lúc biên dịch**, không phải trả `false` tại runtime.
+`String` and `Integer` are both `final` classes without a compatible subtype relationship; the compiler knows a value with static type `String` can never be an `Integer`. The error occurs **at compile time**, rather than returning `false` at runtime.
 
-Ngược lại, khi biểu thức có kiểu tĩnh `Object` hoặc interface đủ rộng, có thể có nhiều kiểu triển khai thực tế:
+Conversely, when the expression has static type `Object` or a sufficiently general interface, multiple runtime implementations are possible:
 
 ```java
 static boolean isInteger(Object value) {
@@ -325,31 +325,31 @@ static boolean isInteger(Object value) {
 }
 ```
 
-Điều này hợp lệ: một `Object` có thể tham chiếu đến instance `Integer`. Pattern variable `number` có kiểu `Integer`, nên `number > 0` có thể unbox để so sánh số học.
+This is valid: an `Object` can refer to an `Integer` instance. The pattern variable `number` has type `Integer`, so `number > 0` unboxes for numeric comparison.
 
-### 6.1. Cẩn thận với mẫu luôn khớp và phiên bản source
+### 6.1. Beware always-matching patterns and source release
 
-Quy tắc của kiểu mẫu có một điểm khác biệt theo phiên bản Java:
+Type pattern rules have one difference across Java releases:
 
 ```java
-// Ví dụ minh họa, không đặt vào chương trình Java 17 ở mục 9:
+// Illustrative example, do not put in the Java 17 program in section 9:
 String text = "hello";
 if (text instanceof String same) {
     System.out.println(same);
 }
 ```
 
-- Với **`javac --release 17`**, trường hợp kiểu tĩnh `String` đã là subtype của kiểu mẫu `String` bị compiler từ chối; nó xem đây là kiểm tra mẫu không cần thiết.
-- Với **`javac --release 21`** (và các phiên bản Java hiện đại hỗ trợ *unconditional type patterns*), đoạn này được chấp nhận và vẫn **không khớp nếu giá trị là `null`**.
-- Dù phiên bản có cho phép, khi đã có biến `text` kiểu `String`, thường **gọi trực tiếp** `text` hoặc kiểm tra `text != null` nếu đó mới là điều thực sự cần, thay vì pattern dư thừa.
+- With **`javac --release 17`**, the case where static type `String` is already a subtype of pattern type `String` is rejected by the compiler; it treats it as an unnecessary pattern check.
+- With **`javac --release 21`** (and modern Java releases supporting *unconditional type patterns*), this snippet is accepted and still **does not match if the value is `null`**.
+- Even if a release permits it, when you already have a `String` variable `text`, usually **use `text` directly** or check `text != null` if that is what you actually need, rather than writing a redundant pattern.
 
-Đây là một thay đổi về **quy tắc biên dịch theo mức `--release`**, nên khi dự án nhắm Java 17 cần kiểm tra với `--release 17`, không suy diễn từ các JDK mới hơn.
+This is a **compiler-rule change depending on `--release`**, so when a project targets Java 17 you must verify with `--release 17` rather than extrapolating from newer JDKs.
 
-## 7. Interface, generic và giới hạn kiểm tra tại runtime
+## 7. Interfaces, generics, and runtime checking limits
 
-Java generics dùng **type erasure**, vì vậy kiểu đối số như `String` trong `List<String>` không luôn có mặt ở runtime để kiểm tra qua `instanceof`.
+Java generics use **type erasure**, so type arguments like `String` in `List<String>` are not always present at runtime to test via `instanceof`.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 Object obj = java.util.List.of("one", "two");
@@ -359,25 +359,25 @@ if (obj instanceof java.util.List<?> list) {
 }
 ```
 
-`List<?>` là kiểu có thể dùng để kiểm tra một danh sách mà **chưa biết** loại phần tử. Accessor `list.get(0)` khi đó có thể được xem như `Object`; không thể mặc nhiên gán vào `String` nếu chưa kiểm tra.
+`List<?>` is a type that can check for a list whose element type is **unknown**. Accessing `list.get(0)` yields `Object`; it cannot automatically be assigned to `String` without further checking.
 
-Ví dụ **không biên dịch** từ một biến kiểu `Object`:
+Example that **does not compile** from an `Object` variable:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 Object obj = java.util.List.of("one", "two");
 if (obj instanceof java.util.List<String> words) {
     System.out.println(words.get(0));
 }
 ```
 
-Compiler không thể kiểm tra đối số `String` của `List<String>` từ một `Object` theo cách này; type argument không phải thông tin reifiable của object. Tránh cast `(List<String>)` mù quáng vì có thể tạo cảnh báo unchecked và dẫn đến lỗi khi lấy phần tử. Khi cần chắc chắn toàn bộ phần tử là `String`, kiểm tra từng phần tử/validate dữ liệu theo hợp đồng API.
+The compiler cannot verify the `String` argument of `List<String>` from an `Object` this way; the type argument is not reifiable runtime information of the object. Avoid blind `(List<String>)` casts, which trigger unchecked warnings and risk failures when reading elements. When you must guarantee every element is a `String`, check each element or validate data per the API contract.
 
-**Sắc thái quan trọng:** quy tắc cho `instanceof` với parameterized types còn phụ thuộc vào **kiểu tĩnh của biểu thức và tính hợp lệ của casting conversion**. Không kết luận máy móc rằng mọi trường hợp dùng type argument cụ thể sau `instanceof` đều bị cấm. Trường hợp `Object` → `List<String>` ở trên không hợp lệ; `List<?>` là lựa chọn tổng quát phù hợp nhất cho dữ liệu có kiểu phần tử chưa rõ.
+**Important nuance:** the rules for `instanceof` with parameterized types also depend on the **expression's static type and the validity of casting conversion**. Do not mechanically conclude that every concrete type argument after `instanceof` is forbidden. The `Object` → `List<String>` case above is invalid; `List<?>` is the most appropriate general option for data with unknown element types.
 
-### 7.1. Mảng có kiểu thành phần tại runtime
+### 7.1. Arrays carry component type information at runtime
 
-Khác với generic type arguments bị xóa, mảng Java lưu thông tin kiểu thành phần cho kiểm tra runtime:
+Unlike erased generic type arguments, Java arrays retain their component type for runtime checks:
 
 ```java
 Object data = new String[] {"a", "b"};
@@ -387,29 +387,29 @@ if (data instanceof String[] names) {
 }
 ```
 
-Điều này có thể hữu ích khi xử lý input hỗn hợp từ thư viện cũ. Dù vậy, hãy chọn interface/kiểu nhận đầu vào rõ ràng thay vì lặp các kiểm tra kiểu nếu có thể.
+This can be helpful when handling mixed inputs from legacy libraries. Still, prefer clear input interfaces/types instead of repeated type checks whenever possible.
 
-## 8. Khi nào dùng `instanceof`, khi nào dùng đa hình?
+## 8. When to use `instanceof`, when to use polymorphism?
 
-| Nhu cầu | Cách ưu tiên | Lý do |
+| Need | Preferred approach | Reason |
 | --- | --- | --- |
-| Gọi hành vi chung `name()` của mọi đối tượng `Named` | `value.name()` qua interface | Không cần biết subtype |
-| Cần method riêng `breed()` của `Dog` | `if (value instanceof Dog dog)` | Có guard, có biến `Dog` đúng kiểu |
-| Nhận `Object` từ biên API và phân loại dữ liệu | Pattern có nhánh fallback rõ ràng | Input động cần kiểm tra ở runtime |
-| Nhận nhiều loại xử lý cùng hành vi nhưng có thể thiết kế interface chung | Thiết kế interface/phương thức đa hình | Tránh các nhánh `instanceof` rải rác |
-| Chỉ cần chống `ClassCastException` khi chuyển từ kiểu cha sang subtype | Pattern trước khi dùng method subtype | Không cast mù |
-| Logic dựa vào các trường của record | Type pattern (Java 17+) hoặc record pattern nếu dự án dùng Java 21+ | Tách rõ feature và yêu cầu phiên bản |
-| Chỉ kiểm tra `null` trên biến đã có kiểu cần dùng | `value != null` | Pattern có thể dư thừa |
+| Invoke shared behavior `name()` on any `Named` object | `value.name()` via interface | No need to know the subtype |
+| Need `Dog`-specific method `breed()` | `if (value instanceof Dog dog)` | Guarded, gives a properly typed `Dog` variable |
+| Accept `Object` at an API boundary and classify data | Pattern with explicit fallback branches | Dynamic input needs runtime inspection |
+| Handle multiple types sharing behavior where a common interface is feasible | Design a common interface/polymorphic method | Avoids scattered `instanceof` branches |
+| Prevent `ClassCastException` when narrowing from supertype to subtype | Pattern before calling subtype methods | Avoids blind casts |
+| Logic based on record fields | Type pattern (Java 17+) or record pattern if the project uses Java 21+ | Keeps feature and version requirements distinct |
+| Only checking `null` on a variable that already has the needed type | `value != null` | A pattern may be redundant |
 
-**Record pattern** (deconstruction) là một cơ chế khác, đã chính thức từ Java 21, có thể kiểm tra kiểu record và trích xuất component ở một mẫu. Bài này tập trung vào **type pattern** như `obj instanceof Badge b`, vốn tương thích Java 17+. Khi nâng cấp sang record patterns, vẫn phải tuân thủ ràng buộc subtype/interface, kiểm tra `null` và phạm vi biến theo đặc tả của phiên bản đích.
+**Record patterns** (deconstruction) are a separate mechanism, standardized in Java 21, that can test a record type and extract its components in one pattern. This lesson focuses on **type patterns** like `obj instanceof Badge b`, which are Java 17+ compatible. When upgrading to record patterns, you must still respect subtype/interface constraints, `null` handling, and variable scoping per your target version's specification.
 
-### 8.1. Không dựa vào việc phân loại kiểu cho mọi thay đổi nghiệp vụ
+### 8.1. Do not rely on type switching for every business change
 
-Nếu mỗi lần thêm subclass phải sửa hàng chục khối `if (x instanceof SubType)`, thường nên xem lại thiết kế: chuyển hành vi chung vào interface hoặc abstract method của superclass. Pattern hữu ích ở các **ranh giới xử lý** (parser, adapter, event dispatch, đọc dữ liệu từ plugin, logging) hoặc khi subtype có khả năng thực sự khác biệt.
+If adding a new subclass forces updating dozens of `if (x instanceof SubType)` blocks, revisit the design: move shared behavior into an interface or abstract superclass method. Patterns shine at **processing boundaries** (parsers, adapters, event dispatch, plugin payloads, logging) or when subtypes have genuinely distinct capabilities.
 
-## 9. Chương trình Java 17+ độc lập, đã kiểm tra đầu ra
+## 9. Standalone Java 17+ program with verified output
 
-Lưu thành file chính xác **`PatternHierarchyDemo.java`**:
+Save to the exact file **`PatternHierarchyDemo.java`**:
 
 ```java
 import java.util.List;
@@ -505,14 +505,14 @@ public class PatternHierarchyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 17 PatternHierarchyDemo.java
 java PatternHierarchyDemo
 ```
 
-Kết quả **chính xác**:
+**Exact** output:
 
 ```text
 dog:Milo:Beagle
@@ -527,25 +527,25 @@ interface=TEAM
 bad cast -> ClassCastException
 ```
 
-### Giải thích kết quả
+### Output explanation
 
-1. **`dog:Milo:Beagle`**: biến có kiểu tĩnh `Object` nhưng đối tượng là `Dog`; pattern `Dog dog` khớp và điều kiện `dog.breed().startsWith("B")` đúng.
-2. **`named:Nora`**: `Cat` không khớp `Dog` hay `Badge`, nhưng kế thừa `Animal` triển khai `Named`; vì vậy khớp `Named named`.
-3. **`badge:STAFF#3`**: `Badge` là record triển khai interface `Named`, nhưng nhánh `Badge` đứng trước nhánh interface rộng hơn và được chọn.
-4. **`list-size:2`**: đối tượng `List` khớp `List<?> list`; có thể dùng `size()` mà không cần biết kiểu phần tử.
-5. **`other`**: `null` không khớp bất kỳ type pattern nào.
-6. **`JAVA`**: hàm `upperOrFallback` dùng phủ định pattern + return sớm; biến `text` hợp lệ sau guard.
-7. **`not string`**: `Integer` không khớp `String`, trả về fallback an toàn.
-8. **`legacy=Beagle`**: kiểm tra kiểu rồi cast thủ công vẫn hợp lệ nhưng dài hơn.
-9. **`interface=TEAM`**: method `name()` của `Badge` đáp ứng `Named`; gọi qua interface không cần pattern.
-10. **`bad cast -> ClassCastException`**: ép kiểu trực tiếp từ biến `Object` tham chiếu `Dog` sang `String` thất bại lúc chạy; exception được bắt có chủ đích.
+1. **`dog:Milo:Beagle`**: the variable has static type `Object`, while the object is a `Dog`; the `Dog dog` pattern matches and `dog.breed().startsWith("B")` is true.
+2. **`named:Nora`**: `Cat` matches neither `Dog` nor `Badge`, yet inherits `Animal` implementing `Named`; thus it matches `Named named`.
+3. **`badge:STAFF#3`**: `Badge` is a record implementing `Named`, and the `Badge` branch precedes the broader interface branch so it is selected.
+4. **`list-size:2`**: the `List` object matches `List<?> list`; `size()` can be called without knowing element types.
+5. **`other`**: `null` matches no type pattern.
+6. **`JAVA`**: `upperOrFallback` uses pattern negation plus early return; `text` is valid after the guard.
+7. **`not string`**: `Integer` does not match `String`, returning the safe fallback.
+8. **`legacy=Beagle`**: checking the type then casting manually still works, though it is more verbose.
+9. **`interface=TEAM`**: `Badge`'s `name()` satisfies `Named`; invoking through the interface requires no pattern.
+10. **`bad cast -> ClassCastException`**: directly casting an `Object` variable referencing a `Dog` to `String` fails at runtime; the exception is intentionally caught.
 
-## 10. Các lỗi biên dịch và lỗi runtime cần phân biệt
+## 10. Compile-time errors vs. runtime errors to distinguish
 
-### Lỗi A — Cố dùng biến pattern sau `||`
+### Error A — Trying to use a pattern variable after `||`
 
 ```java
-// WrongScope.java — CỐ Ý SAI:
+// WrongScope.java — INTENTIONALLY INVALID:
 class WrongScope {
     static boolean f(Object obj) {
         return obj instanceof String s || s.isEmpty();
@@ -553,12 +553,12 @@ class WrongScope {
 }
 ```
 
-Với `javac --release 17 WrongScope.java`, compiler không tìm thấy `s` ở vế phải `||`. Biến pattern không bảo đảm được gán nếu vế trái sai.
+With `javac --release 17 WrongScope.java`, the compiler cannot find `s` on the right-hand side of `||`. The pattern variable is not guaranteed to be bound if the left-hand side is false.
 
-### Lỗi B — Dùng tham số generic không kiểm tra được
+### Error B — Using an uncheckable generic type argument
 
 ```java
-// NonReifiable.java — CỐ Ý SAI:
+// NonReifiable.java — INTENTIONALLY INVALID:
 import java.util.List;
 
 class NonReifiable {
@@ -568,31 +568,31 @@ class NonReifiable {
 }
 ```
 
-Với `javac --release 17 NonReifiable.java`, compiler báo `Object cannot be safely cast to List<String>`. Có thể kiểm tra `List<?>`, sau đó kiểm tra nội dung nếu ứng dụng thật sự yêu cầu kiểu phần tử.
+With `javac --release 17 NonReifiable.java`, the compiler reports `Object cannot be safely cast to List<String>`. You can check `List<?>`, then inspect elements if the application truly requires element typing.
 
-### Lỗi C — Test/cast không có quan hệ kiểu phù hợp
+### Error C — Test/cast with no compatible type relationship
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 String text = "A";
-boolean match = text instanceof Integer; // String và Integer không tương thích
+boolean match = text instanceof Integer; // String and Integer are incompatible
 ```
 
-Đây là lỗi **compile time**; Java không cho phép biểu thức không thể chuyển kiểu như vậy. Nếu biến có kiểu `Object` thì `obj instanceof Integer` có thể biên dịch và cho `false` khi đối tượng không phải `Integer`.
+This is a **compile-time** error; Java forbids such an impossible conversion expression. If the variable has type `Object`, then `obj instanceof Integer` compiles and yields `false` when the object is not an `Integer`.
 
-### Lỗi D — Cast không guard
+### Error D — Unguarded cast
 
 ```java
 Object value = new Object();
-String text = (String) value; // COMPILE được, ClassCastException khi chạy
+String text = (String) value; // COMPILES, throws ClassCastException at runtime
 ```
 
-Đây là lỗi **runtime**, khác với lỗi C. Cách sửa là thiết kế API với kiểu đúng hoặc dùng `if (value instanceof String s)` rồi sử dụng `s`.
+This is a **runtime** error, unlike Error C. Fix it by designing APIs with proper types or using `if (value instanceof String s)` and then using `s`.
 
-### Lỗi E — Mẫu dư thừa và khác biệt Java 17/21
+### Error E — Redundant pattern and Java 17/21 difference
 
 ```java
-// AlwaysTrue.java — test không cần thiết:
+// AlwaysTrue.java — unnecessary test:
 class AlwaysTrue {
     static boolean f(String text) {
         return text instanceof String value;
@@ -600,54 +600,54 @@ class AlwaysTrue {
 }
 ```
 
-Với `--release 17`, compiler từ chối mẫu vô điều kiện; với `--release 21`, ví dụ trên biên dịch được. Không đánh đồng lỗi theo mức ngôn ngữ với quy tắc của mọi JDK hiện đại. Đối với mã hỗ trợ cả Java 17 và Java 21+, thay bằng `return text != null;` nếu mục đích thật sự là kiểm tra khác `null`.
+With `--release 17`, the compiler rejects the unconditional pattern; with `--release 21`, the example above compiles. Do not confuse language-level rules with rules across all modern JDKs. For code supporting both Java 17 and Java 21+, replace it with `return text != null;` if the actual goal is checking non-`null`.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-assessment exercises
 
-**Câu 1:** Với `Animal a = new Dog("Milo", "Beagle");`, vì sao `a.name()` hợp lệ nhưng `a.breed()` không biên dịch?
+**Question 1:** Given `Animal a = new Dog("Milo", "Beagle");`, why does `a.name()` compile while `a.breed()` fails to compile?
 
-**Đáp án:** Kiểu tĩnh `Animal` bảo đảm method `name()`, không khai báo `breed()`. Dùng `if (a instanceof Dog dog) { dog.breed(); }` khi cần hành vi riêng.
+**Answer:** Static type `Animal` guarantees `name()`, and does not declare `breed()`. Use `if (a instanceof Dog dog) { dog.breed(); }` when subtype-specific behavior is needed.
 
-**Câu 2:** Với `Named n = new Badge("STAFF", 3);`, vì sao `n.name()` hợp lệ nhưng `n.level()` không hợp lệ?
+**Question 2:** Given `Named n = new Badge("STAFF", 3);`, why is `n.name()` valid while `n.level()` is invalid?
 
-**Đáp án:** `Named` chỉ công bố `name()`. Mẫu `n instanceof Badge badge` cho phép gọi `badge.level()` nếu đối tượng runtime thật là `Badge`.
+**Answer:** `Named` only exposes `name()`. The pattern `n instanceof Badge badge` allows calling `badge.level()` if the runtime object is truly a `Badge`.
 
-**Câu 3:** `Object o = null; if (o instanceof Object x) { ... }` có vào nhánh `if` không?
+**Question 3:** Given `Object o = null; if (o instanceof Object x) { ... }`, does execution enter the `if` branch?
 
-**Đáp án:** Không. Type pattern qua `instanceof` không khớp `null`, kể cả kiểu đích là `Object`.
+**Answer:** No. Type patterns via `instanceof` do not match `null`, even when the target type is `Object`.
 
-**Câu 4:** Tại sao `if (o instanceof String s && s.length() > 3)` hợp lệ còn `if (o instanceof String s || s.length() > 3)` sai?
+**Question 4:** Why is `if (o instanceof String s && s.length() > 3)` valid while `if (o instanceof String s || s.length() > 3)` is invalid?
 
-**Đáp án:** Với `&&`, đánh giá vế phải chỉ khi mẫu đã khớp và `s` đã được khởi tạo; với `||`, vế phải có thể chạy khi mẫu sai.
+**Answer:** With `&&`, the right-hand side is evaluated only when the pattern matched and `s` is initialized; with `||`, the right-hand side may execute when the pattern is false.
 
-**Câu 5:** `Object o = List.of("A");` có thể kiểm tra `o instanceof List<String> words` không?
+**Question 5:** Given `Object o = List.of("A");`, can you check `o instanceof List<String> words`?
 
-**Đáp án:** Không theo cách viết đó vì generic element type không thể được kiểm tra an toàn từ `Object`. Dùng `List<?>` để kiểm tra kiểu danh sách rồi validate phần tử.
+**Answer:** Not written that way, because the generic element type cannot be safely checked from `Object`. Use `List<?>` to check the list type and validate elements separately.
 
-**Câu 6:** Để in tên của mọi `Named`, nên dùng `if (n instanceof Dog d) ... else if (n instanceof Badge b) ...` hay `n.name()`?
+**Question 6:** To print the name of every `Named`, should you use `if (n instanceof Dog d) ... else if (n instanceof Badge b) ...` or `n.name()`?
 
-**Đáp án:** `n.name()` là lựa chọn phù hợp hơn vì hành vi chung đã có trong interface. Pattern chỉ cần khi thật sự xử lý thuộc tính hoặc hành vi riêng của subtype.
+**Answer:** `n.name()` is the better choice because the shared behavior is already on the interface. Patterns are only needed when handling subtype-specific properties or behavior.
 
-**Câu 7:** Hai object thuộc các class khác nhau đều triển khai `Named` có thể cùng khớp `instanceof Named named` không?
+**Question 7:** Can two objects of different classes that both implement `Named` both match `instanceof Named named`?
 
-**Đáp án:** Có. Interface test dựa trên kiểu triển khai thực tế, không yêu cầu các object có cùng class cụ thể.
+**Answer:** Yes. Interface tests check the implemented runtime type, without requiring objects to share the same concrete class.
 
-## 12. Checklist khi viết mã thực tế
+## 12. Practical coding checklist
 
-- [ ] Xác định kiểu tĩnh của biểu thức (`Object`, superclass, interface) và kiểu runtime có thể xuất hiện.
-- [ ] Dùng `obj instanceof SubType value` khi cần API riêng của subtype, dùng biến `value` thay cho cast lần hai.
-- [ ] Ưu tiên method chung trên superclass/interface khi nhiệm vụ không phụ thuộc vào subtype.
-- [ ] Thứ tự nhánh cụ thể → rộng trong chuỗi `if/else if` khi một đối tượng có thể khớp nhiều kiểu.
-- [ ] Nhớ `null` luôn làm type pattern `instanceof` không khớp.
-- [ ] Tôn trọng flow scoping: `&&` và guard-return có thể giúp biến pattern còn hợp lệ; `||`/`else` không mặc nhiên làm được điều đó.
-- [ ] Không cast mù từ `Object`; phân biệt lỗi compiler vì không có quan hệ kiểu với `ClassCastException` lúc chạy.
-- [ ] Với generics, dùng `List<?>` khi kiểm tra một object không rõ phần tử; không suy ra `List<String>` từ runtime.
-- [ ] Kiểm tra mức `--release` thực tế, nhất là quy tắc của unconditional patterns có khác biệt giữa Java 17 và Java 21.
-- [ ] Tránh preview syntax nếu dự án chỉ dùng các tính năng chính thức; dùng type pattern ổn định Java 16+.
+- [ ] Identify the expression's static type (`Object`, superclass, interface) and the runtime types that may appear.
+- [ ] Use `obj instanceof SubType value` when subtype-specific APIs are needed, and use `value` instead of casting a second time.
+- [ ] Prefer shared methods on the superclass/interface when the task does not depend on the subtype.
+- [ ] Order `if/else if` branches from specific → broad when an object can match multiple types.
+- [ ] Remember that `null` never matches an `instanceof` type pattern.
+- [ ] Respect flow scoping: `&&` and guard-return can keep the pattern variable valid; `||`/`else` do not do so automatically.
+- [ ] Do not blindly cast from `Object`; distinguish compile-time unrelated-type errors from runtime `ClassCastException`.
+- [ ] For generics, use `List<?>` when checking an object with unknown elements; do not infer `List<String>` from runtime.
+- [ ] Check the actual `--release` level, especially unconditional pattern rule differences between Java 17 and Java 21.
+- [ ] Avoid preview syntax if the project only uses standard features; use stable Java 16+ type patterns.
 
-## Tài liệu chuẩn còn áp dụng
+## Authoritative references still applicable
 
-- [Oracle Java 17 — Pattern Matching for instanceof](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): ví dụ quan hệ subclass, phép ép kiểu và phạm vi biến pattern.
-- [Java Language Specification, Java SE 25 — `15.20.2 The instanceof Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): kiểm tra kiểu, tương thích ép kiểu, quy tắc runtime của `instanceof`.
-- [Java Language Specification, Java SE 25 — `6.3 Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): flow scoping của pattern variables với `&&`, `||`, `!` và `if`.
-- [Oracle Java 16 — Java Language Changes](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): mốc tính năng `instanceof` pattern matching trở thành chính thức.
+- [Oracle Java 17 — Pattern Matching for instanceof](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): examples of subclass relationships, casts, and pattern variable scope.
+- [Java Language Specification, Java SE 25 — §15.20.2 The instanceof Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): type checking, cast compatibility, and runtime rules of `instanceof`.
+- [Java Language Specification, Java SE 25 — §6.3 Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): flow scoping of pattern variables with `&&`, `||`, `!`, and `if`.
+- [Oracle Java 16 — Java Language Changes](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): milestone when `instanceof` pattern matching became standard.

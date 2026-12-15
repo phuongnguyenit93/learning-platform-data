@@ -1,57 +1,57 @@
-# Tag, tập tag và mức chi tiết
+# Tags, Tag Sets, and Verbosity Levels
 
-Unified JVM Logging gắn mỗi log message nội bộ của JVM với một **tag set** mô tả thành phần hoặc hoạt động phát sinh message. Khi cấu hình bằng `-Xlog`, ta chọn tag set cần quan sát và giới hạn mức chi tiết bằng một **log level**. Hai phần này quyết định message nào được phát ra; output và decorators là các phần cấu hình riêng.
+Unified JVM Logging attaches a **tag set** to every internal JVM log message describing the component or activity that emitted the message. When configuring with `-Xlog`, you select the tag sets to observe and limit verbosity using a **log level**. These two parts determine which messages are emitted; output and decorators are separate configuration parts.
 
-Điểm quan trọng nhất khi đọc tag selection là phân biệt ba toán tử: dấu `+` yêu cầu một tổ hợp tag, dấu phẩy `,` tách các selection độc lập, còn wildcard `*` cho phép match tag set có thêm tag ngoài những tag đã chỉ định. Nếu bỏ wildcard, JVM chỉ match đúng tag set được nêu. Mức log là ngưỡng tích lũy: chọn `info` sẽ nhận `error`, `warning` và `info`; chọn `debug` nhận thêm `debug`; chọn `trace` nhận cả các message chi tiết nhất.
+The most important point when reading a tag selection is distinguishing three operators: `+` requires a tag combination, `,` separates independent selections, and the `*` wildcard allows matching tag sets that have additional tags beyond those specified. Without a wildcard, the JVM matches only the exact tag set stated. Log levels act as cumulative thresholds: selecting `info` receives `error`, `warning`, and `info`; selecting `debug` additionally receives `debug`; selecting `trace` receives even the most detailed messages.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu tag và tag set trong Unified JVM Logging.
-- Phân biệt tag đơn với tổ hợp nhiều tag.
-- Đọc đúng ý nghĩa của `+`, `,`, `*` và `all`.
-- Hiểu matching chính xác khi không có wildcard.
-- Chọn log level theo ngưỡng chi tiết tích lũy.
-- Kết hợp nhiều selection với level riêng.
-- Dùng `off` để tắt một nhóm log cụ thể.
-- Chọn tag phù hợp cho GC, class loading, safepoint và các hoạt động JVM.
-- Kiểm tra tag/level có sẵn trên runtime thực tế.
-- Tránh bật log quá rộng hoặc quá chi tiết trong môi trường production.
+- Understand tags and tag sets in Unified JVM Logging.
+- Distinguish single tags from multi-tag combinations.
+- Correctly interpret `+`, `,`, `*`, and `all`.
+- Understand exact matching when no wildcard is present.
+- Choose log levels based on cumulative verbosity thresholds.
+- Combine multiple selections with separate levels.
+- Use `off` to disable a specific log group.
+- Choose appropriate tags for GC, class loading, safepoints, and other JVM activities.
+- Verify available tags and levels on the actual runtime.
+- Avoid enabling overly broad or overly verbose logs in production.
 
-## 1. Tag và tag set
+## 1. Tags and Tag Sets
 
-JVM phát sinh log message tại các điểm ghi log nội bộ. Mỗi message được gắn một hoặc nhiều tag. Tag là nhãn phân loại hoạt động, ví dụ `gc` cho garbage collection hoặc `class` cho hoạt động liên quan class.
+The JVM emits log messages at internal logging sites. Each message is tagged with one or more tags. A tag is a label classifying an activity, such as `gc` for garbage collection or `class` for class-related activity.
 
-Một message có thể mang một tag hoặc một tag set gồm nhiều tag. Ví dụ:
+A message can carry a single tag or a tag set consisting of multiple tags. Examples:
 
-| Tag set minh họa | Nhóm hoạt động |
+| Example tag set | Activity group |
 | --- | --- |
-| `gc` | Sự kiện garbage collection có tag `gc` |
-| `safepoint` | Hoạt động safepoint |
-| `class+load` | Hoạt động nạp class |
-| `class+init` | Khởi tạo class |
-| `gc+heap` | Thông tin GC liên quan heap |
-| `gc+ref` | Xử lý reference trong quá trình GC |
+| `gc` | Garbage collection events tagged `gc` |
+| `safepoint` | Safepoint activity |
+| `class+load` | Class loading activity |
+| `class+init` | Class initialization |
+| `gc+heap` | Heap-related GC information |
+| `gc+ref` | Reference processing during GC |
 
-Trong output, tag set thường được hiển thị trong phần decorators, ví dụ `[info][class,load]`. Cú pháp cấu hình dùng dấu `+` để viết tổ hợp tương ứng: `class+load`.
+In the output, tag sets are typically displayed in the decorators section, such as `[info][class,load]`. Configuration syntax uses `+` to write the corresponding combination: `class+load`.
 
-Tag không phải một cây phân cấp cố định. Không nên giả định tag `class` tự động bao gồm mọi message có `class` cùng tag khác. Việc một selection có match hay không phụ thuộc quy tắc exact/wildcard ở phần tiếp theo.
+Tags do not form a fixed hierarchical tree. Do not assume that the `class` tag automatically includes all messages carrying `class` alongside other tags. Whether a selection matches depends on the exact/wildcard rules in the following section.
 
-## 2. Cấu trúc một tag selection
+## 2. Structure of a Tag Selection
 
-Phần `what` của `-Xlog` dùng dạng tổng quát:
+The `what` portion of `-Xlog` uses the general form:
 
 ~~~text
 tag1[+tag2...][*][=level]
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `tag1`: tag bắt buộc trong selection.
-- `+tag2...`: yêu cầu thêm một hoặc nhiều tag để tạo tag set.
-- `*`: wildcard, cho phép tag set có thêm tag khác ngoài những tag được chỉ định.
-- `=level`: ngưỡng log level cho selection đó; nếu bỏ qua, mặc định là `info`.
+- `tag1`: required tag in the selection.
+- `+tag2...`: requires one or more additional tags to form a tag set.
+- `*`: wildcard, allowing the tag set to contain other tags beyond those specified.
+- `=level`: log level threshold for that selection; if omitted, defaults to `info`.
 
-Ví dụ:
+Examples:
 
 ~~~text
 -Xlog:gc=info
@@ -59,75 +59,75 @@ Ví dụ:
 -Xlog:class+load*=info
 ~~~
 
-Selection thứ nhất chọn tag set chính xác `gc` ở ngưỡng `info`. Selection thứ hai yêu cầu cả `gc` và `heap`, ở ngưỡng `debug`. Selection thứ ba yêu cầu tag set có `class` và `load`, đồng thời cho phép có thêm tag khác vì có `*`.
+The first selection targets the exact tag set `gc` at threshold `info`. The second requires both `gc` and `heap` at threshold `debug`. The third requires the tag set to contain `class` and `load`, while allowing other tags because of `*`.
 
-## 3. Exact matching khi không có wildcard
+## 3. Exact Matching Without a Wildcard
 
-Đây là quy tắc dễ gây nhầm lẫn nhất: **nếu không chỉ định `*`, chỉ những message có đúng tag set được chỉ định mới match**.
+This is the rule most easily misunderstood: **if `*` is not specified, only messages with the exact specified tag set match**.
 
-Ví dụ:
+Example:
 
 ~~~text
 -Xlog:gc=info
 ~~~
 
-Selection này match message có tag set chính xác là `gc`. Message có tag set `gc+heap` hoặc `gc+ref` không tự động match chỉ vì chúng có chứa tag `gc`.
+This selection matches messages whose tag set is strictly `gc`. Messages with tag set `gc+heap` or `gc+ref` do not automatically match simply because they contain the `gc` tag.
 
-Tương tự:
+Similarly:
 
 ~~~text
 -Xlog:class+load=info
 ~~~
 
-Selection này match đúng tag set `class+load`. Nếu một message có tag set `class+load+unload`, message đó không match selection exact này vì tag set còn có tag bổ sung.
+This selection matches strictly the `class+load` tag set. If a message has tag set `class+load+unload`, it does not match this exact selection because the tag set contains an extra tag.
 
-Quy tắc exact giúp cấu hình hẹp và có thể dự đoán được. Khi chỉ muốn một nhóm message cụ thể, hãy bắt đầu bằng selection không có wildcard.
+Exact matching keeps configurations narrow and predictable. When you only want a specific group of messages, start with a selection without a wildcard.
 
-## 4. Wildcard (*) và matching tag set mở rộng
+## 4. Wildcard (*) and Extended Tag Set Matching
 
-Wildcard cho phép match mọi tag set có chứa các tag đã nêu, kể cả khi message còn mang tag bổ sung.
+The wildcard allows matching any tag set containing the stated tags, even when the message carries additional tags.
 
 ~~~text
 -Xlog:gc*=info
 ~~~
 
-Selection này match tag set `gc`, `gc+heap`, `gc+ref` và các tổ hợp khác có chứa `gc` nếu runtime phát ra chúng.
+This selection matches tag sets `gc`, `gc+heap`, `gc+ref`, and other combinations containing `gc` if emitted by the runtime.
 
-Ví dụ:
+Examples:
 
 ~~~text
 -Xlog:class+load*=info
 -Xlog:gc+heap*=debug
 ~~~
 
-Selection đầu tiên match các tag set có cả `class` và `load`, kể cả khi có thêm tag khác. Selection thứ hai yêu cầu cả `gc` và `heap`, cho phép các tag bổ sung và chỉ nhận tới level `debug`.
+The first selection matches tag sets containing both `class` and `load`, even with extra tags. The second requires both `gc` and `heap`, allows additional tags, and captures up to level `debug`.
 
-Wildcard không có nghĩa là bật mọi tag của JVM. `gc*` vẫn giới hạn vào các tag set chứa `gc`; muốn chọn mọi tag set, dùng `all`.
+A wildcard does not mean enabling every tag in the JVM. `gc*` is still restricted to tag sets containing `gc`; to select all tag sets, use `all`.
 
-### 4.1. So sánh exact và wildcard
+### 4.1. Comparing exact and wildcard matching
 
-| Selection | Tag set được match |
+| Selection | Matched tag sets |
 | --- | --- |
-| `gc=info` | Chỉ `{gc}` |
-| `gc*=info` | Mọi tag set có chứa `gc` |
-| `gc+heap=debug` | Chỉ `{gc, heap}` |
-| `gc+heap*=debug` | Mọi tag set có cả `gc` và `heap`, có thể có tag khác |
-| `class+load=info` | Chỉ `{class, load}` |
-| `class+load*=info` | Mọi tag set có cả `class` và `load` |
+| `gc=info` | Only `{gc}` |
+| `gc*=info` | All tag sets containing `gc` |
+| `gc+heap=debug` | Only `{gc, heap}` |
+| `gc+heap*=debug` | All tag sets containing both `gc` and `heap`, optionally with other tags |
+| `class+load=info` | Only `{class, load}` |
+| `class+load*=info` | All tag sets containing both `class` and `load` |
 
-Chọn wildcard khi muốn theo dõi cả nhóm tag set liên quan. Wildcard thường tạo nhiều log hơn selection exact, vì vậy nên đánh giá lượng log trước khi bật trong production.
+Choose a wildcard when you want to observe an entire group of related tag sets. Wildcards usually produce more logs than exact selections, so evaluate log volume before enabling them in production.
 
-## 5. Dấu cộng (+): yêu cầu tag kết hợp
+## 5. Plus Sign (+): Requiring Combined Tags
 
-Dấu `+` biểu thị các tag phải cùng xuất hiện trong tag set của message.
+The `+` sign indicates that the tags must appear together in the message's tag set.
 
 ~~~text
 -Xlog:gc+ref=debug
 ~~~
 
-Selection này yêu cầu message có cả tag `gc` và `ref`. Nó không có nghĩa là chọn message mang `gc` hoặc message mang `ref`.
+This selection requires messages to have both `gc` and `ref`. It does not mean selecting messages with `gc` or messages with `ref`.
 
-Ví dụ khác:
+Other examples:
 
 ~~~text
 -Xlog:class+load=info
@@ -136,147 +136,147 @@ Ví dụ khác:
 -Xlog:gc+safepoint=info
 ~~~
 
-Tag combination có thể gồm nhiều hơn hai tag. Mỗi tag bổ sung làm selection cụ thể hơn nếu không có wildcard.
+A tag combination can include more than two tags. Each added tag makes the selection more specific when there is no wildcard.
 
-Không dùng `+` để thay cho dấu phẩy khi muốn chọn nhiều nhóm độc lập. `gc+ref` là yêu cầu cả hai tag; `gc,ref` là hai selection riêng.
+Do not use `+` instead of a comma when you want to select multiple independent groups. `gc+ref` requires both tags; `gc,ref` creates two separate selections.
 
-## 6. Dấu phẩy (,): nhiều selection độc lập
+## 6. Comma (,): Multiple Independent Selections
 
-Dấu phẩy phân tách nhiều tag selection. Một message được xét theo từng selection; các selection không được gộp thành một tag set mới.
+A comma separates multiple tag selections. A message is evaluated against each selection; selections are not merged into a new tag set.
 
 ~~~text
 -Xlog:gc=info,safepoint=info
 ~~~
 
-Cấu hình này chọn:
+This configuration selects:
 
-- Message có tag set chính xác `gc` ở level `info` trở xuống theo ngưỡng đã chọn.
-- Message có tag set chính xác `safepoint` ở cùng ngưỡng.
+- Messages with the exact tag set `gc` at level `info` or more severe according to the chosen threshold.
+- Messages with the exact tag set `safepoint` at the same threshold.
 
-Message có tag set `{gc, safepoint}` không match hai selection exact riêng lẻ trên. Nếu muốn chọn đúng tag set gồm cả hai tag, dùng:
+A message with tag set `{gc, safepoint}` does not match the two separate exact selections above. If you want to select the exact tag set containing both tags, use:
 
 ~~~text
 -Xlog:gc+safepoint=info
 ~~~
 
-Nếu muốn chọn cả các tag set có `gc` và tag set có `safepoint`, kể cả khi có tag bổ sung, dùng:
+If you want to select both tag sets containing `gc` and tag sets containing `safepoint`, including when additional tags are present, use:
 
 ~~~text
 -Xlog:gc*=info,safepoint*=info
 ~~~
 
-### 6.1. Mỗi selection có thể có level riêng
+### 6.1. Each selection can have its own level
 
 ~~~text
 -Xlog:gc=debug,safepoint=info,class+load=warning
 ~~~
 
-Ở đây mỗi nhóm có ngưỡng riêng:
+Here each group has its own threshold:
 
-- `gc=debug`: GC message tới `debug`.
-- `safepoint=info`: safepoint message tới `info`.
-- `class+load=warning`: class-load message chỉ ở `warning` và `error`.
+- `gc=debug`: GC messages up to `debug`.
+- `safepoint=info`: safepoint messages up to `info`.
+- `class+load=warning`: class-load messages only at `warning` and `error`.
 
-Đặt level ngay sau selection tương ứng để tránh hiểu nhầm level áp dụng cho toàn bộ chuỗi.
+Place the level immediately after its corresponding selection to avoid misunderstanding which selection the level applies to.
 
-## 7. Tag all và selection toàn bộ
+## 7. The all Tag and Full Selection
 
-`all` là từ khóa đặc biệt dùng để match mọi tag combination:
+`all` is a special keyword used to match every tag combination:
 
 ~~~text
 -Xlog:all=info
 ~~~
 
-Selection này bật mọi tag set ở ngưỡng `info` và các level nghiêm trọng hơn. Nó hữu ích khi cần khảo sát rộng trong môi trường thử nghiệm, nhưng có thể tạo lượng log lớn.
+This selection enables every tag set at threshold `info` and more severe levels. It is useful for broad exploration in test environments, but can generate massive log volume.
 
-Không đồng nghĩa với việc `all` là một tag thông thường có thể kết hợp như `gc+all`. Hãy dùng đúng vai trò đặc biệt của `all` trong tag selection.
+This does not mean `all` is an ordinary tag that can be combined like `gc+all`. Use `all` strictly in its special role in tag selection.
 
-Để tắt toàn bộ cấu hình logging đã có, có thể dùng `-Xlog:disable`; đây là tùy chọn điều khiển cấu hình tổng thể, không phải tag set. Sau đó có thể thêm selection cụ thể mà mình cần. Chỉ dùng khi muốn chủ động thay toàn bộ cấu hình, vì thao tác này cũng tắt các cấu hình mặc định.
+To disable all existing logging configurations, you can use `-Xlog:disable`; this is a global configuration control option, not a tag set. Afterward, you can add the specific selections you need. Use it only when intentionally replacing the entire configuration, as it also turns off default configurations.
 
-## 8. Log level và ngưỡng chi tiết
+## 8. Log Levels and Verbosity Thresholds
 
-Unified Logging có các level:
+Unified Logging has the following levels:
 
-| Level | Ý nghĩa |
+| Level | Meaning |
 | --- | --- |
-| `off` | Không ghi message của selection |
-| `error` | Lỗi |
-| `warning` | Cảnh báo |
-| `info` | Thông tin vận hành |
-| `debug` | Chi tiết phục vụ chẩn đoán |
-| `trace` | Chi tiết sâu nhất |
+| `off` | Do not log messages for this selection |
+| `error` | Errors |
+| `warning` | Warnings |
+| `info` | Operational information |
+| `debug` | Diagnostic details |
+| `trace` | Deepest level of detail |
 
-Thứ tự tăng dần về độ chi tiết là:
+Increasing order of verbosity:
 
 ~~~text
 off < error < warning < info < debug < trace
 ~~~
 
-Trong cấu hình, level được chọn là ngưỡng tối đa về độ chi tiết. JVM ghi message ở level đó và các level nghiêm trọng hơn.
+In configuration, the selected level acts as a maximum verbosity threshold. The JVM logs messages at that level and all more severe levels.
 
-| Selection | Message được nhận |
+| Selection | Messages received |
 | --- | --- |
 | `gc=error` | `error` |
 | `gc=warning` | `error`, `warning` |
 | `gc=info` | `error`, `warning`, `info` |
 | `gc=debug` | `error`, `warning`, `info`, `debug` |
-| `gc=trace` | Tất cả level, gồm `trace` |
-| `gc=off` | Không message nào từ selection |
+| `gc=trace` | All levels, including `trace` |
+| `gc=off` | No messages from this selection |
 
-Ví dụ:
+Example:
 
 ~~~text
 -Xlog:gc=warning
 ~~~
 
-Cấu hình này phù hợp khi chỉ cần cảnh báo và lỗi liên quan GC. Nếu đặt `gc=debug`, JVM ghi thêm thông tin chi tiết hơn; lượng log có thể tăng đáng kể.
+This configuration is suitable when only GC-related warnings and errors are needed. Setting `gc=debug` logs much more detailed information; log volume can grow substantially.
 
-### 8.1. Level mặc định
+### 8.1. Default level
 
-Nếu không ghi `=level`, mức mặc định là `info`:
+If `=level` is omitted, the default level is `info`:
 
 ~~~text
 -Xlog:gc
 ~~~
 
-Tương đương với:
+Equivalent to:
 
 ~~~text
 -Xlog:gc=info
 ~~~
 
-Không nên giả định mặc định của mọi framework logging là giống Unified Logging. Các mức `FINE`, `DEBUG`, `INFO` trong framework ứng dụng là hệ quy chiếu khác; ở đây ta đang nói riêng về level của JVM Unified Logging.
+Do not assume every logging framework shares the same defaults as Unified Logging. Levels like `FINE`, `DEBUG`, and `INFO` in application frameworks belong to different scales; here we are speaking specifically about JVM Unified Logging levels.
 
-### 8.2. Tắt một selection bằng off
+### 8.2. Disabling a selection with off
 
-Có thể tắt một nhóm trong cấu hình nhiều selection:
+You can disable a group within a multi-selection configuration:
 
 ~~~text
 -Xlog:gc*=info,safepoint*=off
 ~~~
 
-Ở ví dụ này, các tag set có `gc` được chọn ở mức `info`; các tag set có `safepoint` được đặt `off`. `off` hữu ích khi muốn loại một nhóm khỏi cấu hình rộng hơn. Hãy đọc toàn bộ selection để tránh bật một nhóm rồi vô tình tắt nhóm giao nhau.
+In this example, tag sets containing `gc` are selected at level `info`; tag sets containing `safepoint` are set to `off`. `off` is useful for excluding a group from a broader configuration. Read the entire selection carefully to avoid enabling one group and accidentally disabling an overlapping group.
 
-## 9. Các tag thường gặp trong chẩn đoán JVM
+## 9. Common Tags in JVM Diagnostics
 
-Danh sách tag cụ thể phụ thuộc phiên bản, build và implementation JVM. Một số tag thường gặp trên HotSpot:
+The exact tag list depends on the JVM version, build, and implementation. Common tags on HotSpot include:
 
-| Tag | Nhóm thông tin |
+| Tag | Information group |
 | --- | --- |
 | `gc` | Garbage collection |
-| `heap` | Heap và thông tin liên quan heap |
-| `ref` | Xử lý reference |
-| `safepoint` | Safepoint và các điểm dừng phối hợp |
-| `class` | Hoạt động liên quan class |
-| `load` | Nạp class hoặc thành phần |
-| `init` | Khởi tạo class hoặc thành phần |
-| `jit` | Biên dịch Just-In-Time |
-| `os` | Tương tác với hệ điều hành |
-| `container` | Nhận diện/quan sát container trên runtime hỗ trợ |
-| `metaspace` | Quản lý metaspace |
-| `exceptions` | Thông tin exception ở tầng JVM |
+| `heap` | Heap and heap-related information |
+| `ref` | Reference processing |
+| `safepoint` | Safepoints and coordinated stop points |
+| `class` | Class-related activity |
+| `load` | Loading a class or component |
+| `init` | Initializing a class or component |
+| `jit` | Just-In-Time compilation |
+| `os` | Operating system interactions |
+| `container` | Container detection/observation on supported runtimes |
+| `metaspace` | Metaspace management |
+| `exceptions` | JVM-level exception information |
 
-Ví dụ lựa chọn:
+Selection examples:
 
 ~~~text
 -Xlog:gc=info
@@ -288,61 +288,61 @@ Ví dụ lựa chọn:
 -Xlog:jit=debug
 ~~~
 
-Đây là ví dụ tag selection, không phải cam kết rằng mọi tag hoặc mọi tổ hợp có message ở mọi phiên bản. Nếu một selection không có message trên workload hiện tại, điều đó không chứng minh tag không tồn tại; có thể đơn giản là chưa có sự kiện phù hợp.
+These are example tag selections, not a guarantee that every tag or combination emits messages on every version. If a selection produces no messages under the current workload, that does not prove the tag does not exist; relevant events may simply not have occurred.
 
-## 10. Chọn tag và level theo câu hỏi chẩn đoán
+## 10. Choosing Tags and Levels by Diagnostic Question
 
-Không nên bắt đầu bằng cách bật tất cả log. Hãy xác định câu hỏi cần trả lời rồi chọn selection hẹp:
+Do not start by enabling all logs. Identify the question to answer and pick a narrow selection:
 
-| Câu hỏi | Selection khởi đầu |
+| Question | Starting selection |
 | --- | --- |
-| JVM đang thực hiện GC nào? | `gc=info` |
-| Cần thêm chi tiết heap trong GC? | `gc+heap=debug` |
-| Muốn xem hoạt động reference trong GC? | `gc+ref=debug` |
-| Cần điều tra safepoint? | `safepoint=info` |
-| Cần xem class được nạp? | `class+load=info` |
-| Cần xem class initialization? | `class+init=info` |
-| Cần thêm tag con liên quan một nhóm? | Dùng wildcard như `gc*=info` sau khi xác định phạm vi |
+| Which GC cycles is the JVM running? | `gc=info` |
+| Need more heap details during GC? | `gc+heap=debug` |
+| Want to see reference processing in GC? | `gc+ref=debug` |
+| Need to investigate safepoints? | `safepoint=info` |
+| Need to see loaded classes? | `class+load=info` |
+| Need to see class initialization? | `class+init=info` |
+| Need additional related sub-tags for a group? | Use a wildcard like `gc*=info` after scoping |
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Bật level thấp nhất đủ để quan sát vấn đề.
-2. Chạy workload tái hiện lỗi.
-3. Kiểm tra tag set xuất hiện trong output.
-4. Nếu thiếu chi tiết, tăng level hoặc mở rộng wildcard có kiểm soát.
-5. Khi có đủ dữ liệu, giảm level hoặc tắt selection chẩn đoán.
+1. Enable the lowest level sufficient to observe the issue.
+2. Run the workload that reproduces the problem.
+3. Inspect the tag sets appearing in the output.
+4. If detail is lacking, raise the level or widen with a controlled wildcard.
+5. Once enough data is gathered, lower the level or disable the diagnostic selection.
 
-## 11. Kiểm tra tag và level trên runtime
+## 11. Checking Tags and Levels on the Runtime
 
-Tag và tag set không nên được xem là danh sách bất biến cho mọi JDK. Kiểm tra trực tiếp:
+Tags and tag sets should not be treated as an immutable list across all JDKs. Check directly:
 
 ~~~text
 java -Xlog:help
 ~~~
 
-Lệnh này hiển thị:
+This command displays:
 
-- Cú pháp tag selection.
-- Các level được hỗ trợ.
-- Các decorators.
-- Danh sách tag có sẵn trên runtime đó.
-- Tag set được mô tả và ví dụ cấu hình.
+- Tag selection syntax.
+- Supported levels.
+- Decorators.
+- Available tags on that runtime.
+- Described tag sets and configuration examples.
 
-Trong môi trường triển khai, hãy chạy `java -Xlog:help` bằng đúng binary Java mà ứng dụng sử dụng. Không suy luận tag availability từ máy developer nếu production dùng một build/vendor khác.
+In deployment environments, run `java -Xlog:help` using the exact Java binary the application uses. Do not infer tag availability from a developer machine if production runs a different build or vendor.
 
-Để kiểm tra version:
+To check the version:
 
 ~~~text
 java -version
 ~~~
 
-`-Xlog` là cơ chế Unified Logging của HotSpot được đưa vào JDK 9. Khi dùng một JVM implementation khác, cần kiểm tra tùy chọn và tài liệu tương ứng.
+`-Xlog` is HotSpot's Unified Logging mechanism introduced in JDK 9. When using a different JVM implementation, check its corresponding options and documentation.
 
-## 12. Ví dụ Java 9 chạy được
+## 12. Runnable Java 9 Example
 
-Chương trình nhỏ dưới đây nạp một nested class và in một dòng ứng dụng. JVM class-loading log được cấu hình bằng `-Xlog`; log JVM và output ứng dụng cùng có thể xuất hiện trong stdout, nhưng được phân biệt bằng tag/decorator.
+The small program below loads a nested class and prints an application line. JVM class-loading logs are configured with `-Xlog`; JVM logs and application output can appear together in stdout, distinguished by tags/decorators.
 
-**Tệp:** `TagLevelDemo.java`
+**File:** `TagLevelDemo.java`
 
 ~~~java
 public class TagLevelDemo {
@@ -356,109 +356,109 @@ public class TagLevelDemo {
 }
 ~~~
 
-Biên dịch với API Java 9:
+Compile against the Java 9 API:
 
 ~~~text
 javac --release 9 TagLevelDemo.java
 ~~~
 
-Chạy với selection exact cho tag set `class+load`:
+Run with an exact selection for the `class+load` tag set:
 
 ~~~text
 java -Xlog:class+load=info:stdout:uptime,level,tags TagLevelDemo
 ~~~
 
-Ví dụ các dòng có thể thấy:
+Example lines you might see:
 
 ~~~text
 [0.031s][info][class,load] TagLevelDemo$LoadedType source: file:/.../
 application started
 ~~~
 
-Thời gian, đường dẫn và các dòng class khác phụ thuộc lần chạy. Dòng `application started` là output do chương trình in; dòng có `[class,load]` là JVM log.
+Timestamps, paths, and other class lines depend on the run. The `application started` line is output printed by the program; the line with `[class,load]` is a JVM log.
 
-Thử wildcard:
+Try a wildcard:
 
 ~~~text
 java -Xlog:class+load*=info:stdout:uptime,level,tags TagLevelDemo
 ~~~
 
-Wildcard cho phép match các tag set có cả `class` và `load` kể cả khi có thêm tag khác. Trên một workload cụ thể, output có thể trông giống selection exact nếu không có message bổ sung; semantics của wildcard vẫn rộng hơn.
+The wildcard matches tag sets containing both `class` and `load`, even with additional tags. On a specific workload, output may look similar to the exact selection if no extra messages occur; wildcard semantics remain broader.
 
-Thử giảm ngưỡng:
+Try lowering the threshold:
 
 ~~~text
 java -Xlog:class+load=warning:stdout:uptime,level,tags TagLevelDemo
 ~~~
 
-Ở ngưỡng `warning`, các message `info` như class-load thông thường không được ghi. Dòng `application started` vẫn xuất hiện vì đó là `System.out.println()` của ứng dụng, không chịu ảnh hưởng bởi level JVM logging.
+At threshold `warning`, `info` messages such as ordinary class loading are not logged. The `application started` line still appears because it comes from the application's `System.out.println()`, unaffected by JVM logging levels.
 
-## 13. Phân biệt tag selection với output và decorators
+## 13. Distinguishing Tag Selection from Output and Decorators
 
-Tag và level trả lời câu hỏi **message nào được chọn**. Output và decorators trả lời hai câu hỏi khác:
+Tags and levels answer **which messages are selected**. Output and decorators answer two different questions:
 
-| Phần cấu hình | Câu hỏi | Ví dụ |
+| Configuration part | Question | Example |
 | --- | --- | --- |
-| Tag selection | Message thuộc nhóm nào? | `gc+heap` |
-| Level | Cần mức chi tiết tới đâu? | `=debug` |
-| Output | Ghi message ở đâu? | `stdout`, `stderr`, `file=gc.log` |
-| Decorators | Hiển thị metadata nào? | `uptime,level,tags` |
+| Tag selection | Which group does the message belong to? | `gc+heap` |
+| Level | How much detail is needed? | `=debug` |
+| Output | Where should messages be written? | `stdout`, `stderr`, `file=gc.log` |
+| Decorators | Which metadata should be displayed? | `uptime,level,tags` |
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~text
 -Xlog:gc+heap=debug:file=logs/heap.log:uptime,pid,level,tags
 ~~~
 
-Ở đây `gc+heap=debug` là tag/level selection; `file=logs/heap.log` là output; phần cuối là decorators. Việc thay output không thay đổi message được chọn, và việc thêm decorator không làm selection rộng hơn.
+Here `gc+heap=debug` is the tag/level selection; `file=logs/heap.log` is the output; the final section specifies decorators. Changing the output does not change which messages are selected, and adding decorators does not broaden the selection.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Pitfall | Why it is wrong | Solution |
 | --- | --- | --- |
-| Nghĩ `gc` tự bao gồm `gc+heap` | Không có wildcard thì match exact tag set | Dùng `gc*` nếu muốn các tag set có thêm tag |
-| Dùng `gc+ref` để chọn `gc` hoặc `ref` | Dấu `+` yêu cầu cả hai tag | Dùng `gc,ref` cho hai selection độc lập |
-| Dùng `gc,heap` để chọn tag set `gc+heap` | Dấu phẩy tạo hai selection riêng | Dùng `gc+heap` |
-| Nghĩ `gc+heap*` và `gc+heap` giống nhau | Wildcard mở rộng matching tới tag set có tag bổ sung | Bỏ `*` nếu chỉ cần exact set |
-| Nghĩ `gc=info` chỉ ghi đúng level info | Level là ngưỡng tích lũy | `info` còn nhận `warning` và `error` |
-| Bật `trace` trong production mà không giới hạn | Log có thể rất lớn và tăng I/O | Chọn tag hẹp, tăng level có thời hạn |
-| Không ghi level và tưởng mặc định là debug | Mặc định của selection là info | Ghi rõ `=debug` khi cần chi tiết hơn |
-| Dùng tag không có trên runtime | Tag set thay đổi theo JDK/build | Kiểm tra `java -Xlog:help` trên máy đích |
-| Dùng wildcard quá rộng | Có thể thu thập nhiều message không cần thiết | Ưu tiên exact selection, mở rộng dần |
-| Nhầm tag JVM với logger ứng dụng | `-Xlog` điều khiển log nội bộ JVM | Dùng logging framework cho log nghiệp vụ |
-| Nhầm output với selection | Chọn stdout không làm thay đổi tag match | Xem riêng từng phần trong cú pháp `-Xlog` |
+| Thinking `gc` automatically includes `gc+heap` | Without a wildcard, exact tag set matching applies | Use `gc*` if you want tag sets with additional tags |
+| Using `gc+ref` to select `gc` or `ref` | `+` requires both tags | Use `gc,ref` for two independent selections |
+| Using `gc,heap` to select tag set `gc+heap` | A comma creates two separate selections | Use `gc+heap` |
+| Thinking `gc+heap*` and `gc+heap` are identical | The wildcard expands matching to tag sets with extra tags | Omit `*` if only the exact set is needed |
+| Thinking `gc=info` logs strictly level info | Level is a cumulative threshold | `info` also receives `warning` and `error` |
+| Enabling `trace` in production without bounds | Logs can grow huge and increase I/O | Choose narrow tags and enable higher levels temporarily |
+| Omitting level and assuming default is debug | The selection default is info | Explicitly write `=debug` when more detail is needed |
+| Using a tag unavailable on the runtime | Tag sets vary by JDK/build | Check `java -Xlog:help` on the target machine |
+| Using overly broad wildcards | Can collect many unnecessary messages | Prefer exact selections and widen gradually |
+| Confusing JVM tags with application loggers | `-Xlog` controls internal JVM logs | Use a logging framework for business logs |
+| Confusing output with selection | Choosing stdout does not alter tag matching | Inspect each part of `-Xlog` syntax separately |
 
-## 15. Quy tắc thực hành
+## 15. Best Practices
 
-1. Xác định câu hỏi chẩn đoán trước khi chọn tag.
-2. Dùng exact matching khi chỉ cần một tag set cụ thể.
-3. Dùng `*` khi cần tất cả tag set có chứa các tag đã chỉ định.
-4. Dùng `+` để yêu cầu nhiều tag cùng xuất hiện.
-5. Dùng dấu phẩy để tạo nhiều selection độc lập; đặt level riêng nếu cần.
-6. Nhớ level là ngưỡng tích lũy: level càng chi tiết thì càng nhận thêm message.
-7. Bắt đầu với `info` hoặc `warning`; chỉ tăng `debug`/`trace` khi có lý do.
-8. Dùng `off` để loại selection không cần thiết khỏi cấu hình.
-9. Dùng `all` chỉ khi thực sự cần mọi tag combination.
-10. Kiểm tra tag set và level bằng `java -Xlog:help` trên runtime đích.
-11. Quan sát lượng log và I/O trong workload thật.
-12. Tắt hoặc thu hẹp cấu hình chẩn đoán sau khi hoàn tất điều tra.
+1. Define the diagnostic question before selecting tags.
+2. Use exact matching when only one specific tag set is needed.
+3. Use `*` when all tag sets containing the specified tags are needed.
+4. Use `+` to require multiple tags to appear together.
+5. Use commas to create multiple independent selections; set individual levels as needed.
+6. Remember that level is a cumulative threshold: more verbose levels include all less verbose messages.
+7. Start with `info` or `warning`; raise to `debug`/`trace` only with justification.
+8. Use `off` to exclude unneeded selections from a configuration.
+9. Use `all` only when every tag combination is truly needed.
+10. Verify tag sets and levels with `java -Xlog:help` on the target runtime.
+11. Monitor log volume and I/O under real workloads.
+12. Disable or narrow diagnostic configurations once the investigation is complete.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-- Tag là gì? Nhãn phân loại log message nội bộ JVM.
-- Tag set là gì? Tập tag gắn với một message.
-- `gc+heap` có nghĩa gì? Message phải mang cả hai tag.
-- `gc,heap` có nghĩa gì? Hai selection độc lập cho tag set `gc` và `heap`.
-- Không có wildcard thì matching thế nào? Chỉ tag set chính xác được chỉ định.
-- `gc*` có nghĩa gì? Match các tag set chứa `gc`, kể cả khi có tag bổ sung.
-- `gc+heap*` khác `gc+heap` thế nào? Bản có wildcard chấp nhận tag set có thêm tag khác.
-- `all=info` làm gì? Chọn mọi tag combination ở ngưỡng info và các level nghiêm trọng hơn.
-- Các level là gì? `off`, `error`, `warning`, `info`, `debug`, `trace`.
-- `info` có nhận warning và error không? Có.
-- `warning` có nhận info không? Không.
-- Nếu bỏ level thì mặc định là gì? `info`.
-- `off` có ý nghĩa gì? Không ghi message của selection đó.
-- Kiểm tra tag có sẵn bằng cách nào? `java -Xlog:help` trên đúng runtime.
-- Tag selection có điều khiển logger nghiệp vụ không? Không; nó điều khiển log nội bộ JVM.
+- What is a tag? A label classifying internal JVM log messages.
+- What is a tag set? The set of tags attached to a message.
+- What does `gc+heap` mean? Messages must carry both tags.
+- What does `gc,heap` mean? Two independent selections for tag sets `gc` and `heap`.
+- How does matching work without a wildcard? Only the exact specified tag set matches.
+- What does `gc*` mean? Matches tag sets containing `gc`, even with additional tags.
+- How does `gc+heap*` differ from `gc+heap`? The wildcard version accepts tag sets with extra tags.
+- What does `all=info` do? Selects all tag combinations at threshold info and more severe levels.
+- What are the levels? `off`, `error`, `warning`, `info`, `debug`, `trace`.
+- Does `info` receive warning and error? Yes.
+- Does `warning` receive info? No.
+- What is the default if level is omitted? `info`.
+- What does `off` mean? Do not log messages for that selection.
+- How do you check available tags? Run `java -Xlog:help` on the exact runtime.
+- Does tag selection control business loggers? No; it controls internal JVM logging.
 
-Điểm cốt lõi: **`+` kết hợp tag, `,` tạo các selection độc lập, `*` mở rộng matching và level xác định ngưỡng chi tiết tích lũy.** Bắt đầu bằng selection exact và level vừa đủ, sau đó chỉ mở rộng khi câu hỏi chẩn đoán yêu cầu.
+Key takeaway: **`+` combines tags, `,` creates independent selections, `*` widens matching, and level sets a cumulative verbosity threshold.** Start with exact selections and minimal sufficient levels, expanding only as the diagnostic question requires.

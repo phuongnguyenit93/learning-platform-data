@@ -1,78 +1,78 @@
-# Tổ chức dừng máy chủ và thu hồi tài nguyên với kênh mạng bất đồng bộ trong Java
+# Organizing Server Shutdown and Resource Reclamation with Asynchronous Network Channels in Java
 
-## 1. Vì sao cần thiết kế shutdown đúng cách?
+## 1. Why Must Shutdown Be Designed Properly?
 
-Một máy chủ dùng `AsynchronousServerSocketChannel` nhận kết nối bằng `accept()`; mỗi kết nối đã accept là một `AsynchronousSocketChannel` riêng. Những `read()`/`write()` còn đang pending có thể hoàn tất sau một khoảng thời gian, còn `CompletionHandler` có thể chạy trên các threads của `AsynchronousChannelGroup`.
+A server using `AsynchronousServerSocketChannel` accepts connections via `accept()`; each accepted connection is its own `AsynchronousSocketChannel`. Pending `read()`/`write()` operations may complete after a delay, and `CompletionHandler`s may execute on threads belonging to an `AsynchronousChannelGroup`.
 
-Nếu ứng dụng chỉ gọi `System.exit(...)` hoặc đóng mọi socket ngay khi nhận yêu cầu dừng, nó có thể làm mất response chưa gửi hết, khiến buffer/I/O pending bị bỏ quên hoặc để thread pool và các session còn sót lại. Ngược lại, nếu cứ chờ mọi client chủ động đóng kết nối, một client idle có thể giữ máy chủ sống vô hạn.
+If the application simply calls `System.exit(...)` or closes all sockets immediately upon receiving a stop signal, it can drop partially written responses, leave pending buffers/I/O abandoned, or leak thread pools and sessions. Conversely, waiting forever for every client to close on its own lets a single idle client keep the server alive indefinitely.
 
-Vì vậy bài học **“Tổ chức dừng máy chủ và thu hồi tài nguyên”** thuộc nhóm **“Kênh mạng bất đồng bộ”** tập trung vào một quy trình có thể kiểm chứng:
+Therefore, this lesson **"Organizing Server Shutdown and Resource Reclamation"** in the **"Asynchronous Network Channels"** unit focuses on a verifiable sequence:
 
 ~~~text
-RUNNING: đang nhận và xử lý kết nối
+RUNNING: accepting and processing connections
      |
-     | nhận yêu cầu stop
+     | stop requested
      v
-STOPPING_ACCEPT: không nhận kết nối mới, close listener
-     |
-     v
-DRAINING: ngừng nhận request mới, chờ công việc đã nhận
-     |
-     +-- hoàn tất trong deadline --> đóng sessions bình thường
-     |
-     +-- quá deadline -----------> force-close các sessions còn lại
+STOPPING_ACCEPT: stop accepting new connections, close listener
      |
      v
-SHUTTING_DOWN_GROUP: shutdown group mình sở hữu
+DRAINING: stop accepting new requests, wait for in-flight work
+     |
+     +-- finished within deadline --> close sessions normally
+     |
+     +-- deadline exceeded ---------> force-close remaining sessions
      |
      v
-TERMINATED: awaitTermination, báo kết quả, thu hồi tài nguyên
+SHUTTING_DOWN_GROUP: shut down owned group
+     |
+     v
+TERMINATED: awaitTermination, report outcome, reclaim resources
 ~~~
 
-Đây là **state machine gợi ý ở tầng ứng dụng**, không phải những trạng thái có sẵn trong một enum của Java. Mục tiêu là **graceful shutdown** (ưu tiên hoàn tất công việc đang chạy) nhưng có **deadline và forced fallback** khi cần.
+This is a **suggested application-layer state machine**, not built-in constants in a Java enum. The goal is **graceful shutdown** (prioritizing completion of running work) backed by **deadlines and a forced fallback** when needed.
 
-**Phiên bản:** `AsynchronousServerSocketChannel`, `AsynchronousSocketChannel`, `AsynchronousChannelGroup`, `Future` và `CompletionHandler` là API Java NIO.2 có từ Java 7 và **vẫn được hỗ trợ trên Java 17, Java 21 và JDK hiện đại**. Ví dụ thực hành chạy trên **JDK 21**. Theo Special Note, bài chỉ dùng API/quy tắc hiện hành, không sử dụng kiến thức lỗi thời hoặc legacy.
+**Versions:** `AsynchronousServerSocketChannel`, `AsynchronousSocketChannel`, `AsynchronousChannelGroup`, `Future`, and `CompletionHandler` are Java NIO.2 APIs introduced in Java 7 and **remain supported on Java 17, Java 21, and modern JDKs**. Hands-on examples run on **JDK 21**. Per the scope guidelines, the lesson uses only current APIs/practices and no obsolete or legacy knowledge.
 
-Sau bài học, bạn phải biết:
+After this lesson, you should know how to:
 
-- Phân biệt **đóng listener** với **đóng những socket đã accept**.
-- Phân biệt `group.shutdown()`, `group.shutdownNow()` và `group.awaitTermination(...)`.
-- Hiểu `AsynchronousCloseException` khi đóng channel có operation pending.
-- Ngăn race giữa `accept` callback và stop flag.
-- Quản lý session registry, buffer ownership, in-flight request và callback.
-- Dừng cả nhóm channels/thread pool **đúng ownership**, không vô tình dừng group được service khác dùng.
-- Xử lý timeout/cancel/force-close mà không khẳng định dữ liệu đã rollback.
-- Chạy được một ví dụ có kết nối loopback, pending accept, graceful drain, EOF và group termination.
+- Distinguish **closing the listener** from **closing accepted sockets**.
+- Distinguish `group.shutdown()`, `group.shutdownNow()`, and `group.awaitTermination(...)`.
+- Understand `AsynchronousCloseException` when closing a channel with pending operations.
+- Prevent races between `accept` callbacks and the stop flag.
+- Manage a session registry, buffer ownership, in-flight requests, and callbacks.
+- Shut down a channel group/thread pool **with proper ownership**, without accidentally stopping a group shared by another service.
+- Handle timeouts/cancellation/force-close without assuming data was rolled back.
+- Run an example featuring loopback connections, pending accept, graceful drain, EOF, and group termination.
 
-## 2. Các loại tài nguyên cần thu hồi
+## 2. Types of Resources to Reclaim
 
-| Tài nguyên | Ví dụ | Ai chịu trách nhiệm cleanup? |
+| Resource | Example | Who Is Responsible for Cleanup? |
 | --- | --- | --- |
-| Listener | `AsynchronousServerSocketChannel` | Server; `close()` ngừng nhận kết nối |
-| Accepted peer | `AsynchronousSocketChannel` trả từ `accept()` | Session manager; phải đóng **riêng** |
-| Client socket | `AsynchronousSocketChannel` do client tạo | Client hoặc component sở hữu |
-| Operation pending | `Future` của `accept/read/write` hoặc handler | Request owner: ghi nhận completion, lỗi, hủy |
-| I/O buffer | `ByteBuffer` dùng trong async read/write | Operation owner; không tái dùng khi I/O chưa giải quyết |
-| Channel group riêng | `AsynchronousChannelGroup` | Component tạo group; shutdown và await termination |
-| Pool thuộc group | Pool tạo bởi `withFixedThreadPool` hoặc truyền vào group | **Group** quản lý shutdown pool lúc termination |
-| Executor xử lý nghiệp vụ | Executor độc lập, database worker, timer | Service tạo/sở hữu, có lifecycle riêng |
-| Registry và queue | Map sessions, outbound queue | Server/session; drain và clear theo chính sách |
-| Protocol resources | File, transaction, lock, stream, TLS state | Request/session component sở hữu |
+| Listener | `AsynchronousServerSocketChannel` | Server; `close()` stops accepting connections |
+| Accepted peer | `AsynchronousSocketChannel` returned by `accept()` | Session manager; must be closed **separately** |
+| Client socket | `AsynchronousSocketChannel` created by client | Client or owning component |
+| Pending operation | `Future` of `accept/read/write` or handler | Request owner: record completion, errors, cancellation |
+| I/O buffer | `ByteBuffer` used in async read/write | Operation owner; never reuse while I/O unresolved |
+| Custom channel group | `AsynchronousChannelGroup` | Component that created the group; shut down and await termination |
+| Group-owned pool | Pool created by `withFixedThreadPool` or passed to group | **Group** manages pool shutdown at termination |
+| Business executor | Independent executor, database worker, timer | Service that created/owns it, with its own lifecycle |
+| Registry and queues | Session map, outbound queues | Server/session; drain and clear per policy |
+| Protocol resources | Files, transactions, locks, streams, TLS state | Owning request/session component |
 
-**Ownership là nguyên tắc cốt lõi.** Một listener không sở hữu toàn bộ group mặc định của JVM. Đóng listener không tự đóng accepted peers. Và dừng `AsynchronousChannelGroup` không tự giải phóng mọi executor nghiệp vụ/DB pool ngoài group.
+**Ownership is the core principle.** One listener does not own the JVM's entire default group. Closing a listener does not automatically close accepted peers. And stopping `AsynchronousChannelGroup` does not automatically release external business executors or DB pools.
 
-### 2.1. Default group khác group tạo riêng
+### 2.1. Default Group Differs from a Custom Group
 
-Khi gọi:
+When calling:
 
 ~~~java
 AsynchronousServerSocketChannel listener =
         AsynchronousServerSocketChannel.open();
 ~~~
 
-listener gắn với default asynchronous channel group của JVM. Default group có thể được nhiều components dùng; **không cố shutdown nó để dừng riêng một server**. Chỉ đóng các kênh mà service sở hữu.
+the listener attaches to the JVM's default asynchronous channel group. The default group may be shared by multiple components; **never attempt to shut it down to stop a single server**. Close only the channels the service owns.
 
-Khi bạn tạo tường minh:
+When created explicitly:
 
 ~~~java
 AsynchronousChannelGroup group =
@@ -83,17 +83,17 @@ AsynchronousServerSocketChannel listener =
         AsynchronousServerSocketChannel.open(group);
 ~~~
 
-Đây là đoạn **minh họa**; production cần quản lý `close` listener và `shutdown/awaitTermination` group trong `finally`/lifecycle, kể cả khi bind hoặc start thất bại. Vì service tạo và sở hữu group riêng, nó có thể dừng group **sau khi các channels của mình đã đóng**. Group quản lý pool của chính nó.
+This is an **illustrative** snippet; production code must manage closing the listener and shutting down/awaiting termination of the group in `finally`/lifecycle hooks, even if `bind` or startup fails. Because the service created and owns its custom group, it can shut down the group **after its own channels close**. The group manages its own pool.
 
-## 3. Giai đoạn A — ngừng nhận kết nối mới
+## 3. Phase A — Stop Accepting New Connections
 
-Thông thường server có một `accept` outstanding:
+Normally a server has one `accept` outstanding:
 
 ~~~java
 Future<AsynchronousSocketChannel> pending = listener.accept();
 ~~~
 
-Hoặc callback:
+Or with a callback:
 
 ~~~java
 listener.accept(attachment,
@@ -101,29 +101,29 @@ listener.accept(attachment,
             @Override
             public void completed(AsynchronousSocketChannel peer,
                                   Context context) {
-                // Nhận một connected peer; quyết định đăng ký session.
+                // Received a connected peer; decide on session registration.
             }
 
             @Override
             public void failed(Throwable error, Context context) {
-                // Báo lỗi; khi stopping, đóng listener có thể là lỗi dự kiến.
+                // Report error; during stopping, listener closure may be expected.
             }
         });
 ~~~
 
-Đây là những **mẫu chữ ký**, `Context`/`attachment` là kiểu và biến do ứng dụng tạo; không phải chương trình độc lập. Server channel chỉ cho phép **một accept pending** tại một thời điểm. Gọi accept lần thứ hai trước khi lượt trước hoàn tất có thể ném `AcceptPendingException`.
+These are **signature templates** where `Context`/`attachment` are application-defined types/variables; not a standalone program. A server channel allows only **one pending accept** at a time. Calling accept a second time before the previous one finishes throws `AcceptPendingException`.
 
-Khi nhận tín hiệu dừng:
+Upon receiving a stop signal:
 
-1. Đặt `stopping=true` trong lifecycle state dùng chung.
-2. Ngừng việc phát accept mới (không re-arm).
-3. Gọi `listener.close()` để ngừng nhận kết nối.
-4. Xử lý kết quả `accept` đang pending: có thể thất bại khi bị đóng, **hoặc đã thành công trước khi stop thắng race**.
-5. Với peer đã accept thành công, hoặc đăng ký vào session registry để drain, hoặc đóng ngay nếu policy không chấp nhận mới.
+1. Set `stopping=true` in shared lifecycle state.
+2. Stop issuing new accepts (do not re-arm).
+3. Call `listener.close()` to stop accepting connections.
+4. Handle the pending `accept` outcome: it may fail due to closure, **or it may have succeeded before stop won the race**.
+5. For an already-accepted peer, either register it in the session registry to drain or close it immediately if policy forbids new sessions.
 
-### 3.1. Close listener khi accept còn pending
+### 3.1. Closing the Listener While accept Is Pending
 
-Theo Javadoc `AsynchronousChannel`, đóng channel khi một operation còn pending làm operation đó thất bại với `AsynchronousCloseException`. Với `Future`, lỗi nằm trong `ExecutionException.getCause()`; với `CompletionHandler`, callback nhận nó ở `failed(...)`.
+Per the `AsynchronousChannel` Javadoc, closing a channel while an operation is pending causes that operation to fail with `AsynchronousCloseException`. With a `Future`, the error is inside `ExecutionException.getCause()`; with a `CompletionHandler`, the callback receives it in `failed(...)`.
 
 ~~~java
 Future<AsynchronousSocketChannel> waiting = listener.accept();
@@ -131,133 +131,133 @@ listener.close();
 
 try {
     AsynchronousSocketChannel unexpected = waiting.get();
-    unexpected.close(); // Có thể accept thắng race: không bỏ quên peer.
+    unexpected.close(); // Accept might win the race: do not leak peer.
 } catch (ExecutionException ex) {
     if (ex.getCause() instanceof AsynchronousCloseException) {
-        // Expected nếu shutdown chủ động đóng listener.
+        // Expected when shutdown intentionally closes listener.
     } else {
         throw ex;
     }
 }
 ~~~
 
-Đây là **mẫu minh họa**; `listener` đã bind và không có `accept` khác pending. Trên server thực, `accept()` có thể đã hoàn tất với peer **trước** khi close, nên đừng khẳng định close “luôn” dẫn đến failure. Quan trọng là **xử lý cả nhánh thành công để không rò rỉ accepted socket**.
+This is an **illustrative pattern**; `listener` is bound and has no other pending `accept`. In a real server, `accept()` might already have completed with a peer **before** close, so never assert close "always" causes failure. The critical part is **handling the success branch too so accepted sockets never leak**.
 
-### 3.2. Vì sao stopping flag phải được đồng bộ?
+### 3.2. Why Must the stopping Flag Be Synchronized?
 
-Giả sử thread shutdown đặt `stopping`, còn callback accept đang chạy song song:
+Suppose the shutdown thread sets `stopping` while an accept callback runs concurrently:
 
 ~~~text
-Callback: hoàn tất accept một peer
+Callback: completes accepting a peer
 Shutdown: stopping=true
-Callback: kiểm tra stopping hoặc đăng ký peer
-Shutdown: duyệt session registry và close
+Callback: checks stopping or registers peer
+Shutdown: snapshots session registry and closes
 ~~~
 
-Nếu callback thêm peer vào registry **sau khi** shutdown đã quét registry mà không có đồng bộ, peer đó có thể bị bỏ sót và tồn tại ngoài vòng đời server. `AtomicBoolean stopping` có thể thông báo trạng thái, nhưng chỉ Boolean đơn lẻ không tự tạo một handoff nguyên tử giữa stop và registry insertion.
+If the callback adds a peer to the registry **after** shutdown has already scanned the registry without synchronization, that peer can be missed and outlive server shutdown. An `AtomicBoolean stopping` communicates state, yet a lone boolean does not create an atomic handoff between stopping and registry insertion.
 
-Một số chiến lược đúng: dùng lock bảo vệ lifecycle+registry, dùng single-threaded event loop xử lý start/accept/stop tuần tự, hoặc thiết kế registration theo generation/recheck. Quy tắc bất biến phải là **peer vừa accept chắc chắn được đăng ký để quản lý hoặc được đóng**.
+Valid strategies include: guarding lifecycle + registry under a lock, using a single-threaded event loop handling start/accept/stop sequentially, or using generation-checked registration/recheck. The invariant must be that **every newly accepted peer is deterministically either registered for management or closed**.
 
-## 4. Giai đoạn B — drain session và ngăn request mới trên kết nối cũ
+## 4. Phase B — Drain Sessions and Reject New Requests on Existing Connections
 
-Đóng listener **không chặn** một client đã connected tiếp tục gửi request trên socket giữ lâu (keep-alive). Server cần quy tắc tầng giao thức:
+Closing the listener **does not stop** an already-connected client from sending further requests over a long-lived (keep-alive) socket. The server needs protocol-level rules:
 
-- Không nhận request nghiệp vụ mới sau khi đã vào `QUIESCING`, hoặc trả thông báo từ chối/phục vụ chuyển vùng theo protocol.
-- Hoàn tất các requests đã **được chấp nhận** trước stop, trong giới hạn deadline.
-- Chờ các response/outbound buffers đang gửi đủ hoặc xử lý failure rõ ràng.
-- Với streaming dài hạn, thông báo kết thúc stream hay drain theo chính sách.
-- Đóng connection bình thường sau khi đã hoàn tất phiên.
-- Nếu client idle không chịu đóng, kết thúc khi đến deadline.
+- Refuse new business requests after entering `QUIESCING`, or return a rejection/redirect notice per protocol.
+- Finish requests already **accepted** before stop, bounded by a deadline.
+- Wait for in-flight outbound responses/buffers to flush, or handle failure cleanly.
+- For long-lived streams, signal end-of-stream or drain per policy.
+- Close connections cleanly once sessions complete.
+- If an idle client refuses to close, terminate it when the deadline expires.
 
-**Không chờ vô hạn chỉ vì muốn “graceful”.** Một stop operation tốt phải trả kết quả trong giới hạn vận hành có thể dự đoán, và ghi nhận số request buộc phải force-close.
+**Never wait indefinitely just to be "graceful."** A good stop operation must return within predictable operational bounds and record how many requests had to be force-closed.
 
-### 4.1. TCP là byte stream
+### 4.1. TCP Is a Byte Stream
 
-Một `write` hoàn tất với `count=100` chỉ cho biết thao tác I/O đã ghi 100 bytes theo API, **không chứng minh client đã đọc/xử lý response**. TCP không có ranh giới thông điệp logic mặc định; client có thể đọc dữ liệu qua nhiều lần read.
+A `write` completing with `count=100` only tells you the I/O operation wrote 100 bytes per the API; **it does not prove the client read/processed the response**. TCP has no default logical message boundaries; the client may read the response across multiple reads.
 
-Tầng protocol phải có **framing** (độ dài cố định, length-prefix, delimiter) và ACK/idempotency khi nghiệp vụ cần. Nếu server đã commit DB nhưng response bị cắt bởi shutdown, client không biết kết quả và có thể retry. Không tự coi `write` thành công là transaction đã được phía bên kia xác nhận.
+The protocol layer must define **framing** (fixed-length, length-prefix, delimiter) and ACKs/idempotency where business logic requires it. If the server committed a DB change yet the response was truncated by shutdown, the client does not know the outcome and may retry. Never equate a successful `write` with a confirmed transaction on the peer.
 
-### 4.2. Một read và một write pending
+### 4.2. One Pending Read and One Pending Write
 
-Với `AsynchronousSocketChannel`, có thể có một read pending và một write pending trên cùng socket; nhưng **không được có hai read outstanding**, hoặc hai write outstanding. Có thể gặp `ReadPendingException` và `WritePendingException` nếu vi phạm. Vì vậy mỗi session thường có inbound buffer và **outbound queue có giới hạn**, submit lượt write tiếp **sau completion** của lượt trước.
+On `AsynchronousSocketChannel`, one pending read and one pending write may coexist on the same socket; however, **never have two outstanding reads** or two outstanding writes. Violating this triggers `ReadPendingException` and `WritePendingException`. Thus each session typically maintains an inbound buffer and a **bounded outbound queue**, submitting the next write **after completion** of the prior write.
 
-ByteBuffer có mutable state: không chỉnh `position/limit`, `flip()`, `clear()` hoặc sửa bytes của một buffer khi I/O vẫn pending. Sau cancel/close, Javadoc cảnh báo underlying I/O và trạng thái buffer có thể không rõ ràng. Nếu không thể biết chắc, discard buffer theo policy thay vì gửi lại bừa bãi.
+`ByteBuffer` carries mutable state: never modify `position/limit`, `flip()`, `clear()`, or mutate bytes of a buffer while I/O is pending. After cancel/close, the Javadoc warns underlying I/O and buffer state may be unclear. If uncertain, discard the buffer per policy instead of blindly resending.
 
-### 4.3. Half-close khác full close
+### 4.3. Half-Close Differs from Full Close
 
 ~~~java
 peer.shutdownOutput();
 ~~~
 
-Lời gọi này ngừng hướng **gửi** của peer; client sau khi nhận hết bytes còn lại có thể đọc được `-1` (EOF). Hướng nhận của peer vẫn có thể hoạt động nếu chưa shutdown. Đây là *half-close*, khác `peer.close()`.
+This call closes the peer's **sending** direction; the client can read remaining bytes and then observe `-1` (EOF). The peer's receiving direction can stay active if not shut down. This is *half-close*, distinct from `peer.close()`.
 
-Chỉ dùng half-close khi đúng giao thức. Với keep-alive, TLS hoặc multiplexed streams, cần thủ tục đóng do protocol định nghĩa; không coi TCP EOF là ACK hoặc thông báo “đã xử lý giao dịch”.
+Use half-close only when it matches the protocol. With keep-alive, TLS, or multiplexed streams, follow protocol-defined closure procedures; never treat TCP EOF as a business ACK or "transaction committed" signal.
 
-## 5. Giai đoạn C — đóng channels và giải quyết pending operations
+## 5. Phase C — Close Channels and Resolve Pending Operations
 
-Một `AsynchronousSocketChannel.close()` sẽ đóng kết nối tương ứng; các asynchronous operations chưa hoàn tất trên channel đó thất bại với `AsynchronousCloseException`. Những operations mới khởi tạo sau close không thể chạy bình thường; xử lý `ClosedChannelException` hoặc lỗi provider tương ứng.
+Calling `AsynchronousSocketChannel.close()` closes the corresponding connection; uncompleted asynchronous operations on that channel fail with `AsynchronousCloseException`. New operations initiated after close cannot proceed normally; handle `ClosedChannelException` or the corresponding provider error.
 
-| Trường hợp | Trong đường shutdown | Điều phải làm |
+| Case | During Shutdown Path | Required Action |
 | --- | --- | --- |
-| `AsynchronousCloseException` | Thường là kết quả có chủ đích khi close kênh đang I/O | Báo kết thúc theo state, không log thành lỗi RUNNING vô điều kiện |
-| `ClosedChannelException` | Operation mới sau close | Chặn submit mới, sửa bug lifecycle nếu bất ngờ |
-| `AcceptPendingException` | Hai accept đồng thời | Chỉ re-arm khi lượt trước hoàn tất |
-| `ReadPendingException` / `WritePendingException` | Hai thao tác cùng chiều pending | Per-connection state machine và queue |
-| `ExecutionException` | Future hoàn tất lỗi | Xem cause thay vì nuốt exception |
-| `InterruptedException` | Thread đang đợi bị interrupt | Restore interrupt hoặc propagate, sau đó cleanup |
-| `TimeoutException` | `Future.get(timeout)` hết giờ | I/O có thể vẫn pending; có chính sách force-close |
-| `CancellationException` | Future bị cancel | Không suy ra bytes chưa được truyền |
-| `IOException` | Network/provider error | Hoàn tất outcome của request và đóng/cleanup |
+| `AsynchronousCloseException` | Often an intentional outcome when closing an active I/O channel | Transition state as terminated; do not unconditionally log as a `RUNNING` error |
+| `ClosedChannelException` | New operation after close | Prevent new submissions; fix lifecycle bug if unexpected |
+| `AcceptPendingException` | Two concurrent accepts | Re-arm only after previous completes |
+| `ReadPendingException` / `WritePendingException` | Two pending ops in same direction | Per-connection state machine and queue |
+| `ExecutionException` | Future completed with error | Inspect `getCause()` instead of swallowing |
+| `InterruptedException` | Waiting thread interrupted | Restore interrupt or propagate, then clean up |
+| `TimeoutException` | `Future.get(timeout)` expired | I/O may still be pending; apply force-close policy |
+| `CancellationException` | Future cancelled | Do not infer bytes were not transferred |
+| `IOException` | Network/provider error | Settle request outcome and close/clean up |
 
-**Giải quyết callback** rất quan trọng: nếu khi close pending read/write chuyển sang `failed`, handler phải báo lỗi cho promise/request và gỡ session khi thích hợp. Đừng chỉ log rồi để caller chờ vô hạn một `CompletableFuture` chưa được hoàn tất.
+**Settling callbacks** is essential: if closing turns a pending read/write into `failed`, the handler must report failure to the promise/request and remove the session when appropriate. Never merely log and leave a caller waiting forever on an unsettled `CompletableFuture`.
 
-### 5.1. `Future.cancel(true)` không phải rollback
+### 5.1. `Future.cancel(true)` Is Not a Rollback
 
-Javadoc `AsynchronousChannel` nói cancellation có thể không hủy được underlying I/O. `cancel(true)` có thể đóng channel theo implementation, khiến các operations khác thất bại; buffer đang dùng có thể đã được thay đổi một phần.
+The `AsynchronousChannel` Javadoc states cancellation may fail to abort underlying I/O. `cancel(true)` may close the channel depending on the implementation, failing other operations; buffers in use may already have been partially modified.
 
-Trong shutdown, tránh chiến lược “cancel mọi Future, sau đó dùng lại buffer và gửi lại tất cả”. Với giao thức quan trọng, dùng request IDs, deduplication, trạng thái transaction và client retries theo chính sách để tránh side effects lặp.
+During shutdown, avoid a strategy of "cancel all Futures, then reuse buffers and resend everything." For critical protocols, rely on request IDs, deduplication, transaction states, and policy-driven client retries to avoid duplicate side effects.
 
-### 5.2. Close idempotent và ownership accepted sockets
+### 5.2. Idempotent Close and Ownership of Accepted Sockets
 
-Một session phải có `close` idempotent về **state của ứng dụng** (không phát duplicate callback/outcome), và luôn gỡ khỏi registry kể cả khi I/O fail. Bản thân việc gọi `close` lặp trên channel đã đóng không tạo ra phiên I/O mới, nhưng cleanup code vẫn phải xử lý `IOException` có thể xảy ra.
+A session must implement an **application-state idempotent** `close` (no duplicate callback/outcome emission) and always remove itself from the registry even if I/O fails. Calling `close` repeatedly on an already-closed channel does not start a new I/O session, though cleanup code must still handle potential `IOException`s.
 
-Accepted peer **không tự đóng khi listener đóng**. Đảm bảo listener owner và session owner không trùng lẫn hoặc bỏ trống quyền sở hữu.
+Accepted peers **do not automatically close when the listener closes**. Ensure listener ownership and session ownership neither overlap destructively nor leave gaps.
 
-## 6. Giai đoạn D — `AsynchronousChannelGroup.shutdown()`, `shutdownNow()` và `awaitTermination()`
+## 6. Phase D — `AsynchronousChannelGroup.shutdown()`, `shutdownNow()`, and `awaitTermination()`
 
-`AsynchronousChannelGroup` có thread pool để xử lý asynchronous I/O completions và dispatch `CompletionHandler`. Java SE 21 phân biệt rõ:
+`AsynchronousChannelGroup` owns a thread pool to process asynchronous I/O completions and dispatch `CompletionHandler`s. Java SE 21 clearly distinguishes:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `group.shutdown()` | Bắt đầu orderly shutdown; không cho tạo channel **mới** gắn group |
-| `group.isShutdown()` | Group đã được đánh dấu shutdown hay chưa |
-| `group.isTerminated()` | Group đã giải phóng channels/handlers/resources và associated pool đã terminated |
-| `group.awaitTermination(timeout,unit)` | Đợi termination tối đa một khoảng thời gian; trả true/false |
-| `group.shutdownNow()` | Force-close mọi open channels thuộc group; **không** cố interrupt callback threads đang thực thi |
-| `withFixedThreadPool(n, factory)` | Group với fixed number of pool threads |
-| `withThreadPool(executor)` | Group dùng executor được cung cấp; group quản lý shutdown pool sau termination |
-| `withCachedThreadPool(executor, initialSize)` | Group dùng pool có thể tạo thêm threads theo nhu cầu |
+| `group.shutdown()` | Starts orderly shutdown; forbids creating **new** channels bound to the group |
+| `group.isShutdown()` | Whether the group has been marked shut down |
+| `group.isTerminated()` | Group has released channels/handlers/resources and its associated pool has terminated |
+| `group.awaitTermination(timeout,unit)` | Waits up to a duration for termination; returns true/false |
+| `group.shutdownNow()` | Force-closes all open channels in the group; **does not** attempt to interrupt currently executing callback threads |
+| `withFixedThreadPool(n, factory)` | Group with a fixed number of pool threads |
+| `withThreadPool(executor)` | Group using a supplied executor; group manages shutting down the pool on termination |
+| `withCachedThreadPool(executor, initialSize)` | Group using a pool that can spawn additional threads on demand |
 
-### 6.1. `shutdown()` không tự đóng các sessions
+### 6.1. `shutdown()` Does Not Automatically Close Sessions
 
-Khi group orderly shutdown, những channels **đã có** vẫn có thể tiếp tục xử lý request/response. Group chỉ terminated khi:
+During orderly group shutdown, **existing** channels can continue processing requests/responses. The group terminates only once:
 
-1. Mọi asynchronous channels bound vào group đã đóng.
-2. Các completion handlers đang chạy đã kết thúc.
-3. Những tài nguyên khác của group được giải phóng.
-4. Associated pool đã terminated.
+1. All asynchronous channels bound to the group have closed.
+2. All currently running completion handlers have finished.
+3. Other group resources have been released.
+4. The associated pool has terminated.
 
-Gọi `group.shutdown()` rồi mong `awaitTermination` trả true trong khi một listener hoặc một peer còn mở là sai. Bạn phải đóng các channels do server sở hữu. Ví dụ hoàn chỉnh bên dưới chứng minh **group.isShutdown()==true trong khi peer.isOpen()==true và TCP I/O vẫn thành công**.
+Calling `group.shutdown()` and expecting `awaitTermination` to return `true` while a listener or peer remains open is wrong. You must close server-owned channels. The complete example below proves **`group.isShutdown()==true` while `peer.isOpen()==true` and TCP I/O still succeeds**.
 
-### 6.2. `shutdownNow()` là forced close channels, không phải “giết mọi handler”
+### 6.2. `shutdownNow()` Force-Closes Channels, Not "Kills All Handlers"
 
-Theo Javadoc, `group.shutdownNow()` có hiệu lực force-close tất cả open channels trong group. Nhưng nó **không tìm cách interrupt** threads đang thực thi `CompletionHandler`. Vì vậy một handler xử lý đồng bộ quá lâu hoặc bị deadlock vẫn có thể cản trở termination.
+Per the Javadoc, `group.shutdownNow()` effectively force-closes all open channels in the group. However, it **makes no attempt to interrupt** threads actively executing `CompletionHandler`s. Therefore a long synchronous or deadlocked handler can still block termination.
 
-Đừng chặn lâu bằng `Future.get()` hoặc `awaitTermination()` bên trong chính pool callback; để thread coordinator riêng điều phối shutdown.
+Never block for long using `Future.get()` or `awaitTermination()` inside pool callbacks themselves; let a dedicated coordinator thread orchestrate shutdown.
 
-### 6.3. Không tự ý shutdown external executor của group
+### 6.3. Do Not Arbitrarily Shut Down a Group's External Executor
 
-Nếu code tạo:
+If code creates:
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -265,16 +265,16 @@ AsynchronousChannelGroup group =
         AsynchronousChannelGroup.withThreadPool(executor);
 ~~~
 
-Đây là đoạn minh họa, không phải full program. Javadoc chỉ rõ executor này **nên chỉ dành riêng cho group**; việc tự gọi `executor.shutdown()` hoặc `shutdownNow()` trong khi group còn dùng cho kết quả **không được đặc tả**. Group sẽ orderly shutdown executor khi group terminated. Nếu service khác cũng dùng executor đó, ownership đã sai từ đầu.
+This is an illustrative snippet, not a full program. The Javadoc specifies this executor **should be dedicated exclusively to the group**; calling `executor.shutdown()` or `shutdownNow()` externally while the group uses it yields **unspecified** results. The group orderly shuts down the executor upon group termination. If another service shares that executor, ownership was broken from the start.
 
-Không dừng default JVM group để dừng một listener; không dừng một group chia sẻ khi vẫn có service khác cần group đó.
+Never stop the JVM default group to stop one listener; never stop a shared group while another service still needs it.
 
-### 6.4. Trình tự dùng group do server sở hữu
+### 6.4. Sequence for a Server-Owned Group
 
 ~~~java
-// Minh họa, các biến và session registry được định nghĩa ở ngoài.
+// Illustrative; variables and session registry are defined externally.
 listener.close();
-// Ngừng nhận jobs mới; drain và đóng mọi accepted sockets.
+// Stop accepting new jobs; drain and close all accepted sockets.
 group.shutdown();
 
 boolean terminated = group.awaitTermination(5, TimeUnit.SECONDS);
@@ -282,35 +282,35 @@ if (!terminated) {
     group.shutdownNow();
     terminated = group.awaitTermination(5, TimeUnit.SECONDS);
 }
-// Báo outcome; không tự giả định true sau timeout.
+// Report outcome; never assume true after timeout.
 ~~~
 
-Không copy mù thời gian 5 giây vào mọi production server: deadline phải dựa theo yêu cầu vận hành, số sessions và giao thức. Khi `awaitTermination` trả false, server **chưa được chứng minh đã dừng hẳn**.
+Do not blindly copy 5 seconds into every production server: deadlines must reflect operational requirements, session counts, and protocol semantics. When `awaitTermination` returns `false`, the server **is not confirmed fully stopped**.
 
-### 6.5. Group đã shutdown nhưng listener còn mở?
+### 6.5. Group Shut Down While Listener Remains Open?
 
-Javadoc `AsynchronousServerSocketChannel` mô tả nếu group đã shutdown mà một accept hoàn tất với kết nối mới, kết nối đó bị đóng và operation có thể thất bại với `IOException` có cause `ShutdownChannelGroupException`. Điều này củng cố thứ tự **dừng và đóng listener trước, không để listener tiếp tục accept trong group đã shutdown**.
+The `AsynchronousServerSocketChannel` Javadoc states that if the group has shut down and an accept completes with a new connection, that connection is closed and the operation may fail with an `IOException` caused by `ShutdownChannelGroupException`. This reinforces the sequence **stop and close the listener first; do not keep accepting in a shut-down group**.
 
-## 7. Chương trình Java 21 chạy được: graceful shutdown trên loopback
+## 7. Runnable Java 21 Program: Graceful Shutdown Over Loopback
 
-Bài kiểm thử này tạo server và client **trong cùng một JVM**, dùng loopback address và port `0` (OS tự gán port), không gọi Internet.
+This test creates server and client **in the same JVM** using the loopback address and port `0` (OS assigns port), with no Internet calls.
 
-Nó thực hiện đúng thứ tự:
+It follows this exact sequence:
 
-1. Tạo **một `AsynchronousChannelGroup` riêng** với `withFixedThreadPool(4,...)`.
-2. Mở listener và client trong group; server khởi tạo một `accept`, client connect tới nó.
-3. Lấy accepted peer.
-4. Bắt đầu accept thứ hai, **không tạo client thứ hai**, rồi `listener.close()`.
-5. Xác minh Future của accept đang pending thất bại do `AsynchronousCloseException`.
-6. Gọi `group.shutdown()`, xác nhận peer vẫn mở.
-7. Chuyển request `ping` và response `ok` trong **group đã isShutdown**.
-8. Peer `shutdownOutput()`, client đọc `-1` EOF.
-9. Đóng peer/client/listener, đợi `group.awaitTermination` và xác nhận true.
-10. Trong `finally`, nếu group chưa terminated, dùng `shutdownNow()` để tránh leak và chờ có thời hạn.
+1. Create **a custom `AsynchronousChannelGroup`** with `withFixedThreadPool(4,...)`.
+2. Open listener and client in the group; server initiates an `accept`, client connects to it.
+3. Obtain the accepted peer.
+4. Start a second accept, **create no second client**, then call `listener.close()`.
+5. Verify the pending accept Future fails with `AsynchronousCloseException`.
+6. Call `group.shutdown()` and confirm the peer stays open.
+7. Exchange request `ping` and response `ok` inside the **already `isShutdown` group**.
+8. Peer calls `shutdownOutput()`, client reads `-1` EOF.
+9. Close peer/client/listener, call `group.awaitTermination`, and confirm `true`.
+10. In `finally`, if the group is not terminated, call `shutdownNow()` to prevent leaks and wait boundedly.
 
-Chương trình dùng hai helper đọc đủ N bytes/ghi đến khi hết `ByteBuffer` để **không giả định một TCP read/write sẽ xử lý trọn một logical message**. Timeout 5 giây trong demo chỉ dùng cho bài test có giới hạn thời gian, không phải SLA của ứng dụng.
+The program uses two helpers to read exact `N` bytes and write until `ByteBuffer` drains so it **never assumes one TCP read/write handles a whole logical message**. The 5-second timeout in the demo bounds test execution, not an application SLA.
 
-Tạo file `src/main/java/demo/GracefulAsyncShutdownExample.java`:
+Create the file `src/main/java/demo/GracefulAsyncShutdownExample.java`:
 
 ~~~java
 package demo;
@@ -433,14 +433,14 @@ public final class GracefulAsyncShutdownExample {
 }
 ~~~
 
-**Biên dịch và chạy với JDK 21** từ thư mục chứa `src/`:
+**Compile and run with JDK 21** from the directory containing `src/`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/GracefulAsyncShutdownExample.java
 java -cp out demo.GracefulAsyncShutdownExample
 ~~~
 
-**Stdout chính xác đã quan sát trên Windows loopback:**
+**Exact stdout observed on Windows loopback:**
 
 ~~~text
 client-connected=true
@@ -457,46 +457,46 @@ client-eof=-1
 group-terminated=true
 ~~~
 
-### 7.1. Phân tích từng mốc
+### 7.1. Milestone Analysis
 
-**`client-connected=true`:** `client.connect(...).get(...)` hoàn tất thành công. Kênh client đã kết nối; không gửi dữ liệu trước khi connect xong.
+**`client-connected=true`:** `client.connect(...).get(...)` completed successfully. The client channel is connected; no data is sent before connect finishes.
 
-**`accepted-peer-open=true`:** `server.accept()` hoàn tất và trả peer riêng, đang mở.
+**`accepted-peer-open=true`:** `server.accept()` completed and returned a separate, open peer.
 
-**`pending-accept-closed=true`:** chương trình không tạo client thứ hai nên accept pending bị `listener.close()` kết thúc; Future.get ném `ExecutionException` có cause `AsynchronousCloseException`. Nếu có client khác race vào lúc này, accepted socket có thể thành công; chương trình production phải có nhánh cleanup cho trường hợp đó.
+**`pending-accept-closed=true`:** no second client was created, so the pending accept was terminated by `listener.close()`; `Future.get` throws `ExecutionException` wrapping `AsynchronousCloseException`. If another client raced in just before close, the accepted socket could succeed; production programs need a cleanup branch for that case.
 
-**`listener-open=false`:** listener đã đóng; nó không còn nhận connections mới. Peer đã accept **không** tự bị đóng.
+**`listener-open=false`:** the listener is closed and no longer accepts new connections. Already-accepted peers were **not** closed automatically.
 
-**`group-is-shutdown=true`:** lời gọi `group.shutdown()` đánh dấu group orderly shutdown. Nó không giết handler threads hoặc đóng những peer đã gắn group.
+**`group-is-shutdown=true`:** `group.shutdown()` marked the group for orderly shutdown. It neither kills handler threads nor closes existing peers attached to the group.
 
-**`peer-still-open=true`:** peer vẫn mở sau group.shutdown, cho thấy cần quản lý vòng đời sockets riêng.
+**`peer-still-open=true`:** the peer remains open after `group.shutdown`, showing sockets require separate lifecycle management.
 
-**`client-written=4`, `peer-received=ping`:** gửi/đọc bốn bytes của `ping` trên connection đang tồn tại sau khi group.shutdown; helpers xử lý partial I/O.
+**`client-written=4`, `peer-received=ping`:** sending/reading four bytes of `ping` over the existing connection after `group.shutdown`; helpers handle partial I/O.
 
-**`peer-written=2`, `client-received=ok`:** chiều ngược lại vẫn hoạt động. Đóng listener không làm hỏng stream của peer cũ.
+**`peer-written=2`, `client-received=ok`:** the reverse direction still works. Closing the listener does not break the old peer's stream.
 
-**`client-eof=-1`:** sau khi peer gọi `shutdownOutput()` và dữ liệu đã được tiêu thụ, client read thêm thấy EOF. Đây là half-close TCP, không phải sự bảo đảm ứng dụng đã ACK giao dịch.
+**`client-eof=-1`:** after `peer.shutdownOutput()` and consuming data, an extra client read sees EOF. This is TCP half-close, not an application guarantee that a transaction was ACKed.
 
-**`group-terminated=true`:** khi mọi channel đều đã đóng, group dừng và trả true trước deadline test. Associated thread pool của group cũng kết thúc theo contract.
+**`group-terminated=true`:** once every channel closes, the group finishes and returns true before the test deadline. The group's associated thread pool also terminates per contract.
 
-### 7.2. Tại sao nhóm được shutdown trước khi gửi request?
+### 7.2. Why Is the Group Shut Down Before Sending the Request?
 
-Chương trình **cố ý làm như vậy để kiểm tra một tính chất quan trọng**: `group.shutdown()` không đóng những accepted peers. Trong production, thứ tự thường là **stop listener → drain requests → close peers → shutdown group**. Nhưng vẫn có thể đánh dấu group shutdown sớm nếu các existing channels không cần mở peer mới và lifecycle đã được kiểm soát. Đừng chuyển thứ tự thử nghiệm này thành lời khuyên luôn shutdown group trước mọi việc nếu server còn có protocol tạo channels mới.
+The program **deliberately does so to verify an important property**: `group.shutdown()` does not close accepted peers. In production, the usual order is **stop listener → drain requests → close peers → shut down group**. Still, marking the group shut down early is valid if existing channels need not open new peers and lifecycles are controlled. Never turn this test ordering into advice to always shut down the group first if the server's protocol still opens new channels.
 
-### 7.3. Ý nghĩa của `finally` và try-with-resources
+### 7.3. Role of `finally` and Try-With-Resources
 
-- Listener có `try/finally` vì cần `close()` **sớm** để dừng accept, trước khi method kết thúc.
-- Client và accepted peer có try-with-resources để tự đóng khi block kết thúc.
-- Group là resource được kết thúc qua `shutdown/awaitTermination`; nó không cần và không cung cấp quy trình try-with-resources giống channel trong ví dụ.
-- Trong lỗi bất ngờ, `finally` của group gọi `shutdownNow()` để force-close các channels còn sống, rồi chờ có thời hạn. Không tự coi forced close là response đã được client nhận.
+- The listener uses `try/finally` because it needs to `close()` **early** to stop accepting before the method ends.
+- Client and accepted peer use try-with-resources to close automatically when their blocks exit.
+- The group is finalized via `shutdown/awaitTermination`; it does not need or implement try-with-resources like channels in the example.
+- On unexpected errors, the group's `finally` calls `shutdownNow()` to force-close live channels and waits boundedly. Never assume a forced close means the response reached the client.
 
-Code đã được kiểm tra với `javac --release 21 -Xlint:all` để tránh cả warning khi gọi `close()` tường minh trên một resource đang đặt trực tiếp trong try-with-resources.
+The code was checked with `javac --release 21 -Xlint:all` to avoid even compiler warnings about calling explicit `close()` on a resource declared directly inside try-with-resources.
 
-## 8. Thiết kế cho máy chủ có nhiều sessions
+## 8. Designing for a Server With Many Sessions
 
-Bài test chỉ có một accepted peer. Server production cần một **session registry** và một lifecycle coordinator; không thể chỉ có một biến `peer`.
+The test has only one accepted peer. A production server needs a **session registry** and a lifecycle coordinator; it cannot hold just a single `peer` variable.
 
-Một state machine điển hình:
+A typical state machine:
 
 ~~~text
 RUNNING
@@ -525,191 +525,175 @@ TERMINATED
   no unowned sessions, no pending business tasks silently orphaned
 ~~~
 
-### 8.1. Session lifecycle ownership
+### 8.1. Session Lifecycle Ownership
 
-Một session có thể giữ:
+A session may hold:
 
 - `AsynchronousSocketChannel`.
-- Inbound/outbound buffer và frame parser.
+- Inbound/outbound buffers and frame parser.
 - Bounded outbound queue.
-- Thông tin request IDs, in-flight counters và promises.
-- Deadline/timeout và cờ `closing`.
-- Connection close once và callback cleanup.
-- Một phương thức `beginDrain()` và một `close()` idempotent ở tầng ứng dụng.
+- Request IDs, in-flight counters, and promises.
+- Deadline/timeout and `closing` flag.
+- Close-once connection handling and callback cleanup.
+- A `beginDrain()` method and an application-level idempotent `close()`.
 
-**Không giữ session registry chỉ bằng weak references** và mong garbage collector đóng socket kịp trước shutdown. Đã nhận peer thì phải có strong ownership, cleanup rõ ràng và xác minh kết quả.
+**Never keep the session registry using only weak references** expecting the garbage collector to close sockets before shutdown. Once a peer is accepted, maintain strong ownership, explicit cleanup, and outcome verification.
 
-### 8.2. Race với callback accept
+### 8.2. Race With the Accept Callback
 
-Ví dụ listener nhận peer mới đúng lúc stop:
+Example where the listener accepts a new peer right during stop:
 
 ~~~text
 Thread A: accept completed(peer)
 Thread B: stopping=true; snapshot(registry)
 Thread B: close all peers in snapshot
-Thread A: registry.add(peer) -> nếu không đồng bộ, peer bị bỏ sót
+Thread A: registry.add(peer) -> if unsynchronized, peer leaks
 ~~~
 
-Giải pháp là đồng bộ điểm **quyết định chấp nhận peer** cùng với snapshot/đổi state shutdown, hoặc serial hóa xử lý lifecycle. `AtomicBoolean stopping` hữu ích nhưng **không đủ một mình** để đảm bảo không bỏ sót accepted peer nếu registration không được đồng bộ.
+The fix is synchronizing the **peer-acceptance decision** with taking the shutdown snapshot/state transition, or serializing lifecycle operations. `AtomicBoolean stopping` is useful yet **insufficient on its own** to ensure no accepted peer is missed if registration is unsynchronized.
 
-### 8.3. Callback phải không bị block lâu
+### 8.3. Callbacks Must Not Block for Long
 
-Completion handlers được thực thi trong pool của group; nếu một callback gọi `awaitTermination` hoặc đợi Future khác trên cùng pool vô hạn, group có thể không thể hoàn tất những callback cần thiết. Hãy xử lý ngắn: ghi nhận bytes/result/error, tiếp tục một bước I/O hợp lệ, hoặc offload công việc nặng sang executor nghiệp vụ riêng có backpressure.
+Completion handlers run on the group's pool; if a callback calls `awaitTermination` or waits indefinitely on another Future on the same pool, the group may fail to complete needed callbacks. Keep handlers short: record bytes/results/errors, advance one valid I/O step, or offload heavy work to a separate business executor with backpressure.
 
-Không submit I/O mới khi session đã ở trạng thái closing, trừ hoạt động kết thúc protocol được cho phép. Không lập lại `listener.accept(...)` sau stopping/close.
+Never submit new I/O once a session enters `closing`, except allowed protocol-termination steps. Never re-arm `listener.accept(...)` after `stopping/close`.
 
-### 8.4. Xử lý kết quả nghiệp vụ chưa xác định
+### 8.4. Handling Indeterminate Business Outcomes
 
-Ví dụ server đã commit một giao dịch nhưng chưa gửi xong response khi shutdown cưỡng bức. Client không biết request đã thành công hay chưa. **Không thể suy ra kết quả nghiệp vụ** từ `AsynchronousCloseException` hoặc `Future.cancel(true)`.
+For example, the server committed a transaction yet had not finished sending the response when forceful shutdown occurred. The client does not know whether the request succeeded. **Business outcomes cannot be inferred** from `AsynchronousCloseException` or `Future.cancel(true)`.
 
-Nếu nghiệp vụ quan trọng, dùng request ID, idempotency/deduplication, transaction record, kiểm tra trạng thái và ACK ở tầng ứng dụng. Graceful shutdown giảm xác suất mất response nhưng không thay thế recovery sau crash/mất điện.
+Where business accuracy matters, use request IDs, idempotency/deduplication, transaction records, status-check endpoints, and application-layer ACKs. Graceful shutdown reduces dropped responses, yet does not replace crash/power-loss recovery.
 
-## 9. Timeout, interrupted shutdown và forced fallback
+## 9. Timeouts, Interrupted Shutdown, and Forced Fallback
 
-Một shutdown coordinator nên dùng **một deadline tổng**, ví dụ tính bằng `System.nanoTime()` cho các khoảng thời gian, thay vì gọi nhiều lần `awaitTermination(30s)` khiến tổng thời gian chờ vượt dự kiến.
+A shutdown coordinator should use **one overall deadline**, e.g., computed via `System.nanoTime()` for remaining intervals, rather than calling `awaitTermination(30s)` repeatedly and exceeding the intended total wait.
 
-Khi `awaitTermination(timeout,unit)`:
+When calling `awaitTermination(timeout,unit)`:
 
-- Trả `true`: group đã terminated.
-- Trả `false`: hết thời gian chờ, **không phải** group đã terminated.
-- Ném `InterruptedException`: thread điều phối bị interrupt; cần restore flag hoặc propagate và vẫn có cleanup an toàn.
+- Returns `true`: the group terminated.
+- Returns `false`: wait expired, **not** that the group terminated.
+- Throws `InterruptedException`: the coordinating thread was interrupted; restore the flag or propagate while still ensuring safe cleanup.
 
-Khi forced shutdown, log số active peers, requests chưa hoàn tất, thời gian chờ đã qua và lỗi close. Sau `shutdownNow()`, callback đang chạy có thể vẫn chưa xong; cần đợi lại có giới hạn rồi báo nếu termination chưa đạt được.
+On forced shutdown, log active peer counts, unfinished requests, elapsed wait time, and close errors. After `shutdownNow()`, running callbacks may still be executing; wait boundedly again and report if termination still did not complete.
 
-**Không coi `System.exit(0)` là một bước cleanup đáng tin để chạy khi pool vẫn còn việc.** Process kill hoặc mất điện có thể bỏ qua toàn bộ graceful shutdown; persistence/recovery phải được thiết kế riêng.
+**Never treat `System.exit(0)` as a reliable cleanup mechanism while pools still have work.** Process kills or power loss bypass graceful shutdown altogether; persistence/recovery must be designed independently.
 
-### 9.1. JVM shutdown hook có đủ không?
+### 9.1. Is a JVM Shutdown Hook Enough?
 
-`Runtime.addShutdownHook(Thread)` có thể yêu cầu app stop khi JVM shutdown thông thường, nhưng nó không chạy trong mọi tình huống (ví dụ process bị kill cưỡng bức hoặc hệ thống mất điện). Hook nên **báo stop rồi chờ có hạn**, tránh block vô tận, không tự giả định logger/network/DB vẫn luôn sẵn sàng. Đừng viết toàn bộ shutdown logic chồng chéo trong nhiều hooks không có ordering rõ ràng.
+`Runtime.addShutdownHook(Thread)` can ask the app to stop during normal JVM shutdown, yet it does not run in all situations (e.g., forceful process kill or power loss). A hook should **trigger stop and wait boundedly**, avoid hanging forever, and never assume loggers/networks/DBs remain healthy. Avoid scattering overlapping shutdown logic across multiple hooks without clear ordering.
 
-### 9.2. Khi nào dùng `shutdownInput()` / `shutdownOutput()`?
+### 9.2. When to Use `shutdownInput()` / `shutdownOutput()`?
 
-Half-close chỉ nên được dùng khi đã gửi/nhận đúng theo giao thức. Nếu server gửi “đã dừng” trên một TCP connection, đừng `shutdownOutput()` **trước** khi outbound queue đã flush thành công; nếu không response bị cắt. Ngược lại, không giữ connection mãi nếu client không đọc và deadline đã hết.
+Half-close should only be used when matching the protocol's send/receive sequence. If the server sends "shutting down" over a TCP connection, never call `shutdownOutput()` **before** the outbound queue flushes successfully; otherwise the response gets truncated. Conversely, never hold a connection forever if the client stops reading and the deadline expires.
 
-## 10. Những lỗi shutdown dễ gặp
+## 10. Common Shutdown Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gọi `group.shutdown()` | Existing channels vẫn mở, awaitTermination có thể timeout | Đóng listener/sessions riêng |
-| Gọi `shutdownNow()` ngay từ đầu | Cắt I/O trước khi response hoàn tất | Drain trước, force khi cần |
-| Close listener rồi coi mọi peer đã đóng | Rò rỉ accepted sockets | Session registry và close |
-| Không ngừng re-arm accept | Tiếp tục nhận kết nối khi stop | stopping flag + listener.close |
-| Bỏ qua nhánh accept thành công gần shutdown | Socket mới không ai sở hữu | Cleanup/registry trong mọi nhánh |
-| Chờ drain vô hạn | Deploy treo do client idle | Global deadline |
-| Gọi group shutdown trên group của service khác | Ảnh hưởng những channels khác | Sở hữu group rõ |
-| Tự shutdown pool truyền cho group khi đang hoạt động | Hành vi không được API bảo đảm | Cho group quản lý pool termination |
-| Coi `isShutdown()` là `isTerminated()` | Báo đã dừng dù tài nguyên còn | `awaitTermination()` và status |
-| Block trong completion callback | Nghẽn pool, shutdown không kết thúc | Coordinator riêng, handler nhanh |
-| Nuốt `failed(...)` | Request promise bị treo | Propagate outcome/cleanup |
-| Reuse ByteBuffer sau cancel/timeouts | Race/bytes không chắc chắn | Discard hay chỉ tái sử dụng khi an toàn |
-| Coi socket close là response đã nhận | Thiếu application ACK | Dùng protocol/transaction |
-| Hai accepts outstanding | `AcceptPendingException` | Một accept một lúc |
-| Hai writes pending trên một peer | `WritePendingException` | Outbound queue |
-| Không xử lý `InterruptedException` | Khó dừng thread coordinator | Restore/propagate và cleanup |
-| Không có path khi `awaitTermination` trả false | Leaking group/threads | Force fallback, báo đúng |
-| Chỉ chạy unit test với `Thread.sleep` | Không quyết định | Chờ futures/conditions cụ thể |
-| Nghĩ graceful shutdown luôn chạy khi process chết | Không đúng | Persistence/recovery riêng |
+| Calling only `group.shutdown()` | Existing channels stay open; `awaitTermination` may time out | Close listener/sessions separately |
+| Calling `shutdownNow()` right at the start | Cuts off I/O before responses finish | Drain first, force when needed |
+| Closing listener assuming all peers closed | Accepted sockets leak | Session registry and explicit close |
+| Not stopping `accept` re-arming | Continues accepting connections during stop | `stopping` flag + `listener.close` |
+| Ignoring successful accept branch near shutdown | New socket has no owner | Cleanup/registry in all branches |
+| Waiting for drain forever | Deploy hangs due to idle client | Global deadline |
+| Calling group shutdown on another service's group | Disrupts other channels | Clear group ownership |
+| Shutting down pool passed to group while active | Undefined API behavior | Let group manage pool termination |
+| Treating `isShutdown()` as `isTerminated()` | Reports stopped while resources remain | `awaitTermination()` and status checks |
+| Blocking inside completion callbacks | Starves pool, prevents shutdown completion | Separate coordinator, fast handlers |
+| Swallowing `failed(...)` | Request promise hangs | Propagate outcome/cleanup |
+| Reusing `ByteBuffer` after cancel/timeouts | Races / indeterminate bytes | Discard or reuse only when proven safe |
+| Treating socket close as response received | Missing application ACK | Use protocol/transaction |
+| Two outstanding accepts | `AcceptPendingException` | One accept at a time |
+| Two pending writes on one peer | `WritePendingException` | Outbound queue |
+| Not handling `InterruptedException` | Coordinator thread resists stopping | Restore/propagate and clean up |
+| No handling when `awaitTermination` returns `false` | Leaking group/threads | Force fallback, report accurately |
+| Testing solely with `Thread.sleep` | Non-deterministic | Await specific Futures/conditions |
+| Assuming graceful shutdown always runs on process death | False | Separate persistence/recovery |
 
-## 11. Bài tập có đáp án
+## 11. Exercises With Answers
 
-**Câu 1.** Đóng listener có đóng mọi `AsynchronousSocketChannel` đã accept xong không?
+**Question 1.** Does closing the listener close all already-accepted `AsynchronousSocketChannel`s?  
+**Answer:** No. Accepted peers are separate channels requiring a session manager to own and close them individually.
 
-**Đáp án:** Không. Accepted peers là các channels riêng, cần session manager sở hữu và close riêng.
+**Question 2.** When `accept()` is pending and the listener is closed, what can the Future produce?  
+**Answer:** If accept had not succeeded yet, the operation fails with `AsynchronousCloseException` (via `ExecutionException.getCause()`). If accept completed before close, the Future may return the peer; close or register that peer.
 
-**Câu 2.** Khi `accept()` đang pending và listener bị đóng, Future có thể cho kết quả gì?
+**Question 3.** Does `group.shutdown()` close all channels?  
+**Answer:** No. It prevents creating new channels bound to the group; existing channels can continue operating.
 
-**Đáp án:** Nếu chưa accept thành công, operation thất bại với `AsynchronousCloseException` (qua `ExecutionException.getCause()`). Nếu accept đã hoàn tất trước close, Future có thể trả peer; phải đóng hoặc đăng ký peer đó.
+**Question 4.** Does `group.shutdownNow()` interrupt running handlers?  
+**Answer:** No. The API closes channels; it makes no attempt to interrupt threads executing `CompletionHandler`s.
 
-**Câu 3.** `group.shutdown()` có đóng tất cả channels không?
+**Question 5.** When is a group truly terminated?  
+**Answer:** When all bound channels close, running handlers finish, and resources/pools are released; verify via `awaitTermination`/`isTerminated`.
 
-**Đáp án:** Không. Nó ngăn tạo channels mới gắn group; những channels đã có vẫn có thể hoạt động.
+**Question 6.** If an idle client holds a connection open with no requests, should the server wait forever to be graceful?  
+**Answer:** No. Define a shutdown deadline and close the connection per policy once expired.
 
-**Câu 4.** `group.shutdownNow()` có interrupt handler đang chạy không?
+**Question 7.** If `group.awaitTermination(5,SECONDS)` returns `false`, can you report "all threads stopped"?  
+**Answer:** No. The group has not terminated within the wait; use a fallback and report the true status.
 
-**Đáp án:** Không. API đóng channels; không cố interrupt threads đang thực thi CompletionHandler.
+**Question 8.** Why could the demo still write/read `ping`/`ok` after the group was shut down?  
+**Answer:** Existing channels can still perform I/O after orderly `shutdown()`; group shutdown does not close sockets.
 
-**Câu 5.** Khi nào group thực sự terminated?
+**Question 9.** When an accept callback arrives after stopping, what should you do with the peer?  
+**Answer:** Never abandon the peer; if new connections are rejected, close it immediately, or register it with synchronization to be drained.
 
-**Đáp án:** Khi các channels gắn group đóng, handlers đang chạy xong và tài nguyên/pool được giải phóng; kiểm tra bằng `awaitTermination`/`isTerminated`.
+**Question 10.** Does `AtomicBoolean stopping` alone guarantee no race with the session registry?  
+**Answer:** Not by itself. Synchronize the accept/register decision with the shutdown snapshot or serialize lifecycle transitions.
 
-**Câu 6.** Một client idle giữ connection không có request, server có nên chờ vô hạn để graceful không?
+**Question 11.** Why not call `awaitTermination` directly inside a `CompletionHandler`?  
+**Answer:** The handler occupies a completion pool thread; blocking there can prevent other handlers from running and delay termination.
 
-**Đáp án:** Không. Định nghĩa shutdown deadline, khi quá hạn close connection theo policy.
+**Question 12.** Is `peer.shutdownOutput()` a full close or a half-close?  
+**Answer:** A sending-direction half-close. The peer can read EOF after leftover bytes; the socket is not necessarily closed completely.
 
-**Câu 7.** Nếu `group.awaitTermination(5,SECONDS)` trả false, được báo “mọi thread đã dừng” không?
+**Question 13.** Does `Future.cancel(true)` guarantee sent bytes are rolled back?  
+**Answer:** No. I/O may already have had partial effects and cancellation is provider-dependent; rely on protocols/idempotency.
 
-**Đáp án:** Không. Group chưa terminated trong thời gian chờ; cần fallback và báo trạng thái thực.
+**Question 14.** After a group terminates, what happens to a dedicated executor passed via `withThreadPool`?  
+**Answer:** The group owns its lifecycle and orderly shuts down that executor upon termination. Closing the executor early while the group is active is unspecified.
 
-**Câu 8.** Vì sao nhóm trong demo shutdown nhưng vẫn ghi/đọc được `ping`/`ok`?
+**Question 15.** Why doesn't a successful response write prove the client processed the transaction?  
+**Answer:** Write only reflects local I/O outcome; transaction/application ACKs require an explicit protocol exchange.
 
-**Đáp án:** Existing channels vẫn có thể I/O sau orderly `shutdown()`; shutdown group không đồng nghĩa close sockets.
+**Question 16.** Why test closing a pending accept?  
+**Answer:** To ensure the server settles waiting operations and leaves no stranded handlers/Futures or leaked resources after shutdown.
 
-**Câu 9.** Khi accept callback đến sau stopping, làm gì với peer?
+## 12. Code Review Checklist
 
-**Đáp án:** Không bỏ rơi peer; nếu không được chấp nhận mới thì close ngay, hoặc đăng ký có đồng bộ để được drain.
+- [ ] Are `RUNNING`/`QUIESCING`/`DRAINING`/`FORCING`/`TERMINATED` states present, with idempotent stop?
+- [ ] Is the stop flag set before stopping accept, and is the listener closed by the right owner?
+- [ ] Does the accept callback cover both success and failure branches and resolve races with `stopping`?
+- [ ] Are accepted peers registered or closed, leaving zero orphan sockets?
+- [ ] Are new business requests rejected on existing connections?
+- [ ] Is there a deadline rather than waiting indefinitely on idle clients?
+- [ ] Are in-flight requests/outbound buffers drained or reported as forced failures?
+- [ ] Does session cleanup remove entries from the registry on both success and error?
+- [ ] Are long blocks avoided inside `CompletionHandler`s?
+- [ ] Are two pending accepts avoided, as well as two pending reads/writes in the same direction?
+- [ ] Is `ByteBuffer` left untouched while I/O is pending?
+- [ ] Are listener close, peer close, `shutdownOutput`, and group shutdown clearly distinguished?
+- [ ] For custom owned groups: orderly `shutdown`, `awaitTermination`, and forced fallback when needed?
+- [ ] Do you avoid stopping the default group or an external executor while in use by the group?
+- [ ] Is `isTerminated` checked before reporting the group released?
+- [ ] Are pending I/O outcomes settled when a channel closes without swallowing `failed`?
+- [ ] Do you avoid treating I/O cancellation as rollback, using idempotency/ACKs for business integrity?
+- [ ] Are loopback, callback races, slow clients, half-close, pending accept, and forced stop tested?
+- [ ] Do tests avoid relying on `Thread.sleep` to infer all tasks have finished?
+- [ ] Are only supported Java NIO.2 APIs used, avoiding obsolete/legacy knowledge?
 
-**Câu 10.** `AtomicBoolean stopping` có đảm bảo không race với session registry không?
+## 13. Official Documentation
 
-**Đáp án:** Không một mình. Cần đồng bộ quyết định accept/register với shutdown snapshot hoặc serialize lifecycle.
-
-**Câu 11.** Vì sao không gọi `awaitTermination` trực tiếp bên trong CompletionHandler?
-
-**Đáp án:** Handler giữ một thread pool completion; chờ lâu có thể ngăn các handlers khác chạy và trì hoãn termination.
-
-**Câu 12.** `peer.shutdownOutput()` là close hoàn toàn hay half-close?
-
-**Đáp án:** Half-close hướng gửi. Phía kia có thể đọc EOF sau bytes còn lại; socket chưa nhất thiết đóng hoàn toàn.
-
-**Câu 13.** `Future.cancel(true)` có chắc mọi byte đã gửi được rollback không?
-
-**Đáp án:** Không. I/O có thể đã tác động một phần, cancellation phụ thuộc provider; phải dựa vào protocol/idempotency.
-
-**Câu 14.** Sau khi group terminated, executor riêng truyền qua `withThreadPool` thế nào?
-
-**Đáp án:** Group sở hữu lifecycle và orderly-shutdown executor đó khi terminated. Tự đóng executor sớm khi group còn hoạt động là không được đặc tả.
-
-**Câu 15.** Vì sao một response write thành công không chứng minh client đã xử lý giao dịch?
-
-**Đáp án:** Write chỉ phản ánh I/O outcome; transaction/application ACK cần giao thức riêng.
-
-**Câu 16.** Tại sao cần test pending accept bị đóng?
-
-**Đáp án:** Để đảm bảo server giải quyết một operation còn chờ, không để handler/Future hoặc tài nguyên kẹt sau shutdown.
-
-## 12. Checklist code review
-
-- [ ] Có state RUNNING/QUIESCING/DRAINING/FORCING/TERMINATED, stop idempotent.
-- [ ] Đặt stop flag trước khi ngừng accept; close listener đúng ownership.
-- [ ] Callback accept có nhánh success/failure và giải quyết race với stopping.
-- [ ] Accepted peers được đăng ký hoặc đóng, không có orphan socket.
-- [ ] Ngừng business requests mới trên kết nối đang tồn tại.
-- [ ] Có deadline, không đợi client idle vô hạn.
-- [ ] Hoàn tất in-flight requests/outbound buffers hoặc báo forced failure.
-- [ ] Session cleanup gỡ registry cả khi success và error.
-- [ ] Không block lâu trong CompletionHandler.
-- [ ] Không tạo hai accepts pending; không tạo hai read/write cùng chiều pending.
-- [ ] Không chạm ByteBuffer khi I/O đang pending.
-- [ ] Phân biệt close listener, close peer, shutdownOutput và group shutdown.
-- [ ] Với group sở hữu riêng: shutdown orderly, awaitTermination và force fallback khi cần.
-- [ ] Không dừng default group hoặc external executor đang được group sử dụng.
-- [ ] Kiểm tra `isTerminated` trước khi báo đã giải phóng group.
-- [ ] Xử lý các pending I/O outcomes khi channel close, không nuốt `failed`.
-- [ ] Không coi I/O cancellation là rollback; cần idempotency/ACK cho nghiệp vụ.
-- [ ] Test loopback, callback race, slow clients, half-close, pending accept, forced stop.
-- [ ] Không phụ thuộc `Thread.sleep` để suy ra mọi task đã kết thúc.
-- [ ] Dùng đúng Java NIO.2 API còn được hỗ trợ, tránh kiến thức lỗi thời/legacy.
-
-## 13. Tài liệu chính thức
-
-- [Java SE 21 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group/pool ownership, `shutdown`, `shutdownNow` và `awaitTermination`.
+- [Java SE 21 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group/pool ownership, `shutdown`, `shutdownNow`, and `awaitTermination`.
 - [Java SE 21 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): `bind`, `accept`, pending accepts, close, group shutdown interactions.
 - [Java SE 21 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): connected channels, `read/write`, `shutdownOutput`, pending limits.
-- [Java SE 21 — AsynchronousChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): pending I/O khi close, cancellation và buffer.
-- [Java SE 21 — CompletionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed` callback.
-- [Java SE 21 — AsynchronousCloseException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): I/O bị ảnh hưởng bởi close.
-- [Java SE 21 — ShutdownChannelGroupException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/ShutdownChannelGroupException.html): tạo channel khi group đã shutdown.
-- [Java SE 21 — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle của executor do ứng dụng sở hữu.
-- [Java SE 21 — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `cancel` và các outcomes.
-- [Java SE 21 — ByteBuffer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `remaining`, `flip` và buffer state.
+- [Java SE 21 — AsynchronousChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): pending I/O on close, cancellation, and buffers.
+- [Java SE 21 — CompletionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed` callbacks.
+- [Java SE 21 — AsynchronousCloseException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): I/O affected by close.
+- [Java SE 21 — ShutdownChannelGroupException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/ShutdownChannelGroupException.html): creating channel when group is shut down.
+- [Java SE 21 — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): lifecycle of application-owned executors.
+- [Java SE 21 — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, `cancel`, and outcomes.
+- [Java SE 21 — ByteBuffer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `remaining`, `flip`, and buffer state.
 
-**Kết luận:** Shutdown của một asynchronous Java server cần được tổ chức theo thứ tự **ngừng accept → chặn request mới → drain/đóng accepted peers → shutdown nhóm sở hữu → đợi termination → force fallback khi quá hạn**. `listener.close()`, `group.shutdown()` và `group.shutdownNow()` có **hợp đồng khác nhau**, không thể hoán đổi tùy tiện. Có lifecycle state, deadline, registry và xử lý lỗi/callback giúp giảm rò rỉ tài nguyên và tránh tuyên bố sai rằng response đã đến nơi khi ứng dụng dừng.
+**Conclusion:** Shutdown of an asynchronous Java server must be organized in the order **stop accepting → block new requests → drain/close accepted peers → shut down owned group → await termination → force fallback on timeout**. `listener.close()`, `group.shutdown()`, and `group.shutdownNow()` have **different contracts** and are not interchangeable. Having lifecycle states, deadlines, a registry, and proper error/callback handling minimizes resource leaks and prevents falsely claiming responses were delivered when the application stops.

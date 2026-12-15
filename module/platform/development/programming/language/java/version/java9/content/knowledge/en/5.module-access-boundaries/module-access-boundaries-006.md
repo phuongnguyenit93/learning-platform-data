@@ -1,38 +1,38 @@
-# So sánh xuất API (exports) với mở phản chiếu (opens) trong JPMS
+# Comparing API Exporting (`exports`) with Opening for Reflection (`opens`) in JPMS
 
-Trong Java Platform Module System (JPMS), một module có thể giới hạn những package mà module khác được phép sử dụng. Hai directive thường bị nhầm lẫn là **exports** và **opens**. Cả hai đều được khai báo trong **module-info.java**, nhưng phục vụ hai kiểu truy cập khác nhau:
+In the Java Platform Module System (JPMS), a module can restrict which packages other modules are permitted to use. Two directives that are often confused are **exports** and **opens**. Both are declared in **module-info.java**, but they serve two different types of access:
 
-- **exports** công bố package để module khác sử dụng API Java thông thường, chẳng hạn import kiểu public và gọi các thành viên được phép truy cập.
-- **opens** cho phép truy cập sâu bằng reflection lúc chạy, bao gồm việc kiểm tra và truy cập các thành viên không public khi quyền truy cập được bật.
+- **exports** exposes a package so other modules can use regular Java APIs, such as importing public types and calling accessible members.
+- **opens** allows deep reflective access at runtime, including inspecting and accessing non-public members when access is enabled.
 
-Hiểu đúng hai directive giúp thiết kế API công khai rõ ràng, giữ phần triển khai nội bộ được đóng gói và vẫn tích hợp được với framework cần reflection.
+Understanding both directives properly helps design clean public APIs, keep internal implementations encapsulated, and still integrate with frameworks that require reflection.
 
-## 1. Khác biệt cốt lõi
+## 1. Core Differences
 
-| Tiêu chí | exports | opens |
+| Criterion | exports | opens |
 |---|---|---|
-| Mục đích | Công bố API của package cho module khác | Cho phép reflection truy cập sâu vào package lúc chạy |
-| Thời điểm có hiệu lực chính | Biên dịch và runtime | Runtime |
-| Cho phép import kiểu public từ package | Có, nếu module sử dụng cũng đọc module cung cấp | Không |
-| Cho phép truy cập thành viên public theo quy tắc Java | Có, trong phạm vi package được export và module được đọc | Không tự tạo quyền truy cập API thông thường |
-| Cho phép reflection truy cập thành viên private/package-private/protected sâu | Không chỉ nhờ exports | Có, khi package được mở cho module thực hiện reflection |
-| Có thể giới hạn module nhận quyền | Có, bằng qualified exports | Có, bằng qualified opens |
-| Có thể áp dụng cho toàn bộ package trong module | Có thể export từng package; không có directive “export mọi package” | Có thể dùng open module để mở tất cả package cho reflection |
+| Purpose | Expose a package's API to other modules | Allow reflection deep access into a package at runtime |
+| Primary effective phase | Compile time and runtime | Runtime |
+| Allows importing public types from the package | Yes, if the consuming module also reads the providing module | No |
+| Allows accessing public members under Java rules | Yes, within the exported package and readable module | Does not automatically grant regular API access |
+| Allows deep reflection into private/package-private/protected members | Not via `exports` alone | Yes, when the package is opened to the reflecting module |
+| Can restrict receiving modules | Yes, via qualified exports | Yes, via qualified opens |
+| Can apply to all packages in a module | Individual packages can be exported; there is no "export all packages" directive | Can use `open module` to open all packages for reflection |
 
-Hai điều kiện quan trọng:
+Two important conditions:
 
-1. Module sử dụng phải đọc module cung cấp. Với named module, quan hệ này thường được khai báo bằng requires.
-2. Quyền truy cập package và thành viên phải phù hợp với loại thao tác. requires chỉ tạo quan hệ đọc; nó không tự export hoặc open package.
+1. The consuming module must read the providing module. For named modules, this relationship is typically declared with `requires`.
+2. Package and member permissions must match the kind of operation. `requires` only establishes readability; it does not automatically export or open packages.
 
-exports và opens không thay thế nhau. Một package được export vẫn có thể từ chối deep reflection vào private member. Một package được open vẫn không thể được import như API Java thông thường từ module khác.
+`exports` and `opens` do not replace each other. An exported package can still deny deep reflection into private members. An opened package still cannot be imported as a regular Java API from another module.
 
-## 2. exports: công bố API cho module khác
+## 2. `exports`: Exposing an API to Other Modules
 
-Directive exports công bố một package của module. Các module đọc module cung cấp có thể dùng các kiểu public trong package đó theo quy tắc truy cập của Java.
+The `exports` directive publishes a module's package. Modules reading the providing module can use public types in that package according to Java access rules.
 
-### 2.1. Export không giới hạn người nhận
+### 2.1. Unrestricted Exports
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.domain {
@@ -40,7 +40,7 @@ module com.example.domain {
 }
 ~~~
 
-Package com.example.domain.api trở thành API công khai của module. Module khác muốn sử dụng package này cần đọc com.example.domain, thường thông qua:
+The package `com.example.domain.api` becomes the module's public API. Another module wanting to use this package must read `com.example.domain`, typically via:
 
 ~~~java
 module com.example.client {
@@ -48,7 +48,7 @@ module com.example.client {
 }
 ~~~
 
-Sau đó, mã trong module client có thể import kiểu public thuộc package API đã export:
+After that, code in the `client` module can import public types from the exported API package:
 
 ~~~java
 package com.example.client;
@@ -62,11 +62,11 @@ public class Client {
 }
 ~~~
 
-Việc export package không làm mọi thành viên trong package trở thành public. Quy tắc truy cập Java vẫn được áp dụng: kiểu và thành viên private, package-private hoặc protected vẫn chịu quy tắc truy cập tương ứng.
+Exporting a package does not make every member in the package public. Java access rules still apply: `private`, package-private, and `protected` types and members remain subject to their respective access rules.
 
-### 2.2. Qualified exports: chỉ công bố cho module được chỉ định
+### 2.2. Qualified Exports: Exposing Only to Specified Modules
 
-Nếu API chỉ dành cho một số module, có thể dùng qualified exports:
+If an API is intended only for specific modules, qualified exports can be used:
 
 ~~~java
 module com.example.domain {
@@ -74,23 +74,23 @@ module com.example.domain {
 }
 ~~~
 
-Chỉ các module com.example.client và com.example.admin được hưởng quyền truy cập package API này. Module khác dù có requires com.example.domain cũng không thể truy cập package đó như API thông thường.
+Only modules `com.example.client` and `com.example.admin` receive access to this API package. Other modules, even if they declare `requires com.example.domain`, cannot access that package as a regular API.
 
-Đây là cách thu hẹp bề mặt API khi một module có package dành riêng cho một nhóm module nội bộ.
+This is a way to narrow the API surface when a module has a package meant exclusively for a group of internal modules.
 
-### 2.3. exports có cho phép reflection không?
+### 2.3. Does `exports` Allow Reflection?
 
-exports cho phép truy cập thông thường tới các kiểu public trong package được export. Reflection cũng có thể sử dụng các public member được phép truy cập theo quy tắc Java.
+`exports` permits regular access to public types in an exported package. Reflection can also use public members permitted under Java access rules.
 
-Tuy nhiên, exports không cấp quyền deep reflection để bật truy cập vào private member. Ví dụ, một framework có thể lấy được Field đại diện cho thuộc tính private, nhưng việc gọi trySetAccessible() để vượt qua kiểm tra truy cập vẫn cần package được mở.
+However, `exports` does not grant deep reflection rights to enable access to private members. For example, a framework might obtain a `Field` representing a private attribute, but calling `trySetAccessible()` to bypass access checks still requires the package to be opened.
 
-## 3. opens: cho phép reflection truy cập sâu lúc chạy
+## 3. `opens`: Allowing Deep Reflective Access at Runtime
 
-Framework như dependency injection, object mapper, serializer hoặc công cụ binding có thể cần đọc hoặc gán field private, gọi constructor không public hay kiểm tra annotation của thành viên nội bộ.
+Frameworks such as dependency injection containers, object mappers, serializers, or binding tools may need to read or set private fields, invoke non-public constructors, or inspect annotations on internal members.
 
-Directive opens cấp quyền cần thiết cho deep reflection trong package được mở.
+The `opens` directive grants the permission required for deep reflection within the opened package.
 
-### 3.1. Open package cho mọi module
+### 3.1. Opening a Package to All Modules
 
 ~~~java
 module com.example.domain {
@@ -98,11 +98,11 @@ module com.example.domain {
 }
 ~~~
 
-Package com.example.domain.model được mở cho reflection từ các module khác. Package này vẫn không trở thành API có thể import khi biên dịch.
+The package `com.example.domain.model` is opened for reflection from other modules. This package still does not become an API importable at compile time.
 
-### 3.2. Qualified opens: chỉ mở cho framework cần quyền
+### 3.2. Qualified Opens: Opening Only to Frameworks That Need Permission
 
-Thực tế nên giới hạn module được phép reflection khi có thể:
+In practice, restrict the modules permitted to perform reflection whenever possible:
 
 ~~~java
 module com.example.domain {
@@ -111,17 +111,17 @@ module com.example.domain {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- com.example.domain.api là API công khai, có thể được module đọc com.example.domain sử dụng bình thường.
-- com.example.domain.model không được export, nên framework không thể import các kiểu trong package này như API.
-- com.example.domain.model được mở riêng cho com.example.framework, nên framework có thể thực hiện deep reflection lúc chạy.
+- `com.example.domain.api` is a public API that can be used normally by modules reading `com.example.domain`.
+- `com.example.domain.model` is not exported, so the framework cannot import types in this package as an API.
+- `com.example.domain.model` is opened specifically to `com.example.framework`, so the framework can perform deep reflection at runtime.
 
-Qualified opens giúp tích hợp framework mà không phải mở toàn bộ package cho mọi module.
+Qualified `opens` enables framework integration without opening an entire package to every module.
 
-### 3.3. open module: mở tất cả package cho reflection
+### 3.3. `open module`: Opening All Packages for Reflection
 
-Có thể khai báo:
+You can declare:
 
 ~~~java
 open module com.example.domain {
@@ -129,18 +129,18 @@ open module com.example.domain {
 }
 ~~~
 
-Module được khai báo với modifier open sẽ mở tất cả package của nó cho deep reflection lúc chạy. Directive exports vẫn cần thiết nếu muốn công bố API cho truy cập thông thường.
+A module declared with the `open` modifier opens all of its packages for deep reflection at runtime. The `exports` directive is still necessary if you want to publish an API for regular access.
 
-open module có phạm vi rộng hơn qualified opens. Chỉ nên dùng khi hầu hết package thực sự cần được framework hoặc thư viện truy cập sâu.
+`open module` has a broader scope than qualified `opens`. Use it only when most packages genuinely need deep access by frameworks or libraries.
 
-## 4. Ví dụ chạy được: export API và open package nội bộ cho reflection
+## 4. Runnable Example: Exporting an API and Opening an Internal Package for Reflection
 
-Ví dụ dưới đây có hai module:
+The following example has two modules:
 
-- com.example.domain cung cấp API CustomerView, đồng thời giữ implementation trong package nội bộ com.example.domain.model.
-- com.example.framework đọc API của domain và dùng reflection để đọc field private của implementation.
+- `com.example.domain` provides the `CustomerView` API while keeping its implementation in the internal package `com.example.domain.model`.
+- `com.example.framework` reads `domain`'s API and uses reflection to read a private field of the implementation.
 
-### 4.1. Cấu trúc dự án
+### 4.1. Project Structure
 
 ~~~text
 src/
@@ -158,9 +158,9 @@ src/
         └── Main.java
 ~~~
 
-### 4.2. Module descriptor của domain
+### 4.2. Domain Module Descriptor
 
-File src/com.example.domain/module-info.java:
+File `src/com.example.domain/module-info.java`:
 
 ~~~java
 module com.example.domain {
@@ -169,11 +169,11 @@ module com.example.domain {
 }
 ~~~
 
-Domain export package API và chỉ mở package model cho framework.
+`domain` exports its API package and opens only the `model` package to `framework`.
 
-### 4.3. API public
+### 4.3. Public API
 
-File src/com.example.domain/com/example/domain/api/CustomerView.java:
+File `src/com.example.domain/com/example/domain/api/CustomerView.java`:
 
 ~~~java
 package com.example.domain.api;
@@ -183,7 +183,7 @@ public interface CustomerView {
 }
 ~~~
 
-File src/com.example.domain/com/example/domain/api/Customers.java:
+File `src/com.example.domain/com/example/domain/api/Customers.java`:
 
 ~~~java
 package com.example.domain.api;
@@ -200,11 +200,11 @@ public final class Customers {
 }
 ~~~
 
-CustomerView và Customers thuộc package được export. Client có thể import và gọi chúng mà không cần biết implementation nằm ở đâu.
+`CustomerView` and `Customers` belong to the exported package. Clients can import and call them without knowing where the implementation lives.
 
-### 4.4. Implementation nội bộ
+### 4.4. Internal Implementation
 
-File src/com.example.domain/com/example/domain/model/CustomerRecord.java:
+File `src/com.example.domain/com/example/domain/model/CustomerRecord.java`:
 
 ~~~java
 package com.example.domain.model;
@@ -227,11 +227,11 @@ public final class CustomerRecord implements CustomerView {
 }
 ~~~
 
-Package com.example.domain.model không được export. Module framework không thể import CustomerRecord để sử dụng như API Java thông thường. Tuy nhiên, framework vẫn có thể nhận object qua interface CustomerView và lấy lớp runtime bằng getClass().
+The package `com.example.domain.model` is not exported. Module `framework` cannot import `CustomerRecord` to use as a regular Java API. However, `framework` can receive the object via the `CustomerView` interface and obtain its runtime class with `getClass()`.
 
-### 4.5. Module descriptor của framework
+### 4.5. Framework Module Descriptor
 
-File src/com.example.framework/module-info.java:
+File `src/com.example.framework/module-info.java`:
 
 ~~~java
 module com.example.framework {
@@ -239,11 +239,11 @@ module com.example.framework {
 }
 ~~~
 
-requires giúp framework đọc module domain. Quyền reflection đối với package model được cấp riêng bởi opens trong module domain.
+`requires` lets `framework` read module `domain`. Reflection permission for the `model` package is granted separately by `opens` in module `domain`.
 
-### 4.6. Dùng API và reflection
+### 4.6. Using the API and Reflection
 
-File src/com.example.framework/com/example/framework/app/Main.java:
+File `src/com.example.framework/com/example/framework/app/Main.java`:
 
 ~~~java
 package com.example.framework.app;
@@ -257,13 +257,13 @@ public class Main {
     public static void main(String[] args) throws ReflectiveOperationException {
         CustomerView customer = Customers.create("Ada", "ada@example.com");
 
-        // Truy cập API công khai thông qua interface đã export.
+        // Access the public API through the exported interface.
         System.out.println("API name: " + customer.name());
 
-        // Lấy field private từ implementation runtime.
+        // Obtain the private field from the runtime implementation.
         Field email = customer.getClass().getDeclaredField("email");
 
-        // Package model đã được mở cho module framework.
+        // The model package is opened to the framework module.
         boolean opened = email.trySetAccessible();
         System.out.println("Reflection open: " + opened);
 
@@ -274,11 +274,11 @@ public class Main {
 }
 ~~~
 
-trySetAccessible() trả về true khi quyền truy cập sâu được bật thành công. API này có từ Java 9 và phù hợp để kiểm tra khả năng truy cập reflection mà không phải dựa vào việc bắt ngoại lệ từ setAccessible(true).
+`trySetAccessible()` returns `true` when deep access is successfully enabled. This API has been available since Java 9 and is suitable for checking reflective accessibility without relying on catching exceptions from `setAccessible(true)`.
 
-### 4.7. Biên dịch và chạy
+### 4.7. Compiling and Running
 
-Từ thư mục chứa src, tạo thư mục đầu ra trước khi biên dịch:
+From the directory containing `src`, create the output directory before compiling:
 
 ~~~bash
 mkdir -p out
@@ -286,7 +286,7 @@ javac -d out --module-source-path src -m com.example.domain,com.example.framewor
 java --module-path out -m com.example.framework/com.example.framework.app.Main
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -294,7 +294,7 @@ javac -d out --module-source-path src -m com.example.domain,com.example.framewor
 java --module-path out -m com.example.framework/com.example.framework.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 API name: Ada
@@ -302,106 +302,106 @@ Reflection open: true
 Private email: ada@example.com
 ~~~
 
-Ví dụ dùng cú pháp JPMS và API reflection hiện hành, biên dịch/chạy trên Java 17 trở lên. Hai module được biên dịch cùng lúc để compiler phân giải được module framework được nêu trong qualified opens.
+This example uses current JPMS syntax and reflection APIs, compiling/running on Java 17 or later. Both modules are compiled together so the compiler can resolve the `framework` module named in the qualified `opens`.
 
-### 4.8. Thử đóng package lại
+### 4.8. Trying to Close the Package Again
 
-Nếu bỏ directive sau khỏi com.example.domain/module-info.java:
+If you remove the following directive from `com.example.domain/module-info.java`:
 
 ~~~java
 opens com.example.domain.model to com.example.framework;
 ~~~
 
-Sau khi biên dịch lại, API CustomerView vẫn dùng được vì package API vẫn được export. Tuy nhiên, trySetAccessible() với field private trong package model sẽ trả về false, bởi package này không còn được mở cho framework.
+After recompiling, the `CustomerView` API remains usable because the API package is still exported. However, `trySetAccessible()` on the private field in the `model` package will return `false`, because this package is no longer open to `framework`.
 
-Khi đó, hai dòng đầu của stdout vẫn là:
+In that case, the first two lines of stdout remain:
 
 ~~~text
 API name: Ada
 Reflection open: false
 ~~~
 
-Chương trình không đọc field private vì nhánh if (opened) không được thực hiện. Đây là cách quan sát rõ ràng rằng quyền sử dụng API và quyền deep reflection là hai quyền độc lập.
+The program does not read the private field because the `if (opened)` branch is not executed. This clearly demonstrates that API usage rights and deep reflection rights are two independent permissions.
 
-## 5. Bổ sung quyền lúc chạy bằng --add-opens
+## 5. Adding Runtime Permission with `--add-opens`
 
-Trong quá trình tích hợp một thư viện hoặc framework chưa thể thay đổi module descriptor, có thể cấp quyền mở package ở dòng lệnh JVM:
+When integrating a library or framework whose module descriptor cannot yet be modified, you can grant package opening permissions on the JVM command line:
 
 ~~~bash
 java --add-opens com.example.domain/com.example.domain.model=com.example.framework --module-path out -m com.example.framework/com.example.framework.app.Main
 ~~~
 
-Cú pháp:
+Syntax:
 
 ~~~text
 --add-opens source-module/package=target-module
 ~~~
 
-Trong đó:
+Where:
 
-- source-module là module sở hữu package cần mở.
-- package là package cần cho phép deep reflection.
-- target-module là module nhận quyền truy cập reflection.
+- `source-module` is the module owning the package to open.
+- `package` is the package for which deep reflection is permitted.
+- `target-module` is the module receiving reflective access.
 
-ALL-UNNAMED có thể được dùng làm target khi cần cấp quyền cho mã chạy trong unnamed module trên classpath:
+`ALL-UNNAMED` can be used as the target when granting permission to code running in the unnamed module on the classpath:
 
 ~~~bash
 java --add-opens com.example.domain/com.example.domain.model=ALL-UNNAMED --module-path out -cp tools.jar com.example.tools.Main
 ~~~
 
---add-opens chỉ thay đổi quyền reflection lúc chạy. Nó không làm package trở thành API có thể import khi biên dịch. Nếu framework cần truy cập API thông thường, hãy dùng exports và quan hệ đọc module phù hợp.
+`--add-opens` only changes reflective permissions at runtime. It does not make a package an importable API at compile time. If a framework needs regular API access, use `exports` and an appropriate module readability relationship.
 
-Nên giới hạn package và module nhận quyền. Việc mở package rộng trong cấu hình runtime làm giảm mức đóng gói mà JPMS cung cấp.
+Restrict the packages and receiving modules. Broadly opening packages in runtime configuration reduces the encapsulation JPMS provides.
 
-## 6. Khi nào dùng exports, opens hoặc cả hai?
+## 6. When to Use `exports`, `opens`, or Both?
 
-| Nhu cầu | Directive phù hợp | Ví dụ |
+| Need | Appropriate Directive | Example |
 |---|---|---|
-| Công bố interface, class hoặc API public | exports | API của thư viện cho ứng dụng sử dụng |
-| Chỉ công bố API cho một số module nội bộ | exports ... to ... | Package dành riêng cho module admin |
-| Cho framework đọc field private hoặc gọi constructor không public bằng reflection | opens | Package entity cho ORM hoặc serializer |
-| Chỉ cho một framework được reflection | opens ... to ... | Package model mở riêng cho module framework |
-| Framework cần API public và deep reflection vào package triển khai | Kết hợp exports và opens | Export package API, open package model |
-| Phần lớn package cần deep reflection | open module | Module tích hợp sâu với framework cần truy cập nhiều package |
+| Expose public interfaces, classes, or APIs | `exports` | A library API for applications to use |
+| Expose an API only to specific internal modules | `exports ... to ...` | A package dedicated to an admin module |
+| Allow frameworks to read private fields or invoke non-public constructors via reflection | `opens` | An entity package for an ORM or serializer |
+| Allow reflection for only one framework | `opens ... to ...` | A `model` package opened specifically to a framework module |
+| Framework needs both public API and deep reflection into implementation packages | Combine `exports` and `opens` | Export API package, open `model` package |
+| Most packages need deep reflection | `open module` | A module deeply integrated with a framework needing access to many packages |
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Xem package được export là một phần hợp đồng API; thay đổi hoặc loại bỏ nó có thể ảnh hưởng module phụ thuộc.
-- Giữ package triển khai ở trạng thái không export nếu module khác không cần sử dụng trực tiếp.
-- Chỉ mở package mà framework thực sự cần reflection.
-- Ưu tiên qualified exports và qualified opens để thu hẹp module nhận quyền.
-- Không dùng open module chỉ để xử lý một lỗi reflection trong một package.
-- Nếu một thư viện cần truy cập API, hãy export API; nếu cần truy cập thành viên private, hãy open package tương ứng.
+- Treat exported packages as part of the API contract; changing or removing them can break dependent modules.
+- Keep implementation packages unexported if other modules do not need to use them directly.
+- Open only packages that frameworks genuinely need to reflect upon.
+- Prefer qualified `exports` and qualified `opens` to narrow receiving modules.
+- Do not use `open module` just to fix a reflection error in a single package.
+- If a library needs API access, export the API; if it needs access to private members, open the corresponding package.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and How to Resolve Them
 
-| Lỗi hoặc triệu chứng | Nguyên nhân | Cách xử lý |
+| Error or Symptom | Cause | Resolution |
 |---|---|---|
-| package ... is not visible hoặc compiler báo package không được export | Module đích chưa export package hoặc module sử dụng chưa đọc module nguồn | Kiểm tra exports và requires |
-| IllegalAccessError khi chạy | Module descriptor hoặc ranh giới truy cập lúc runtime không khớp với những gì mã đã được biên dịch dựa vào | Kiểm tra descriptor thực tế của module đang chạy và package export |
-| trySetAccessible() trả về false | Package chứa thành viên không được open cho module gọi reflection | Dùng qualified opens hoặc --add-opens cho đúng module/package |
-| InaccessibleObjectException khi bật truy cập sâu | Framework gọi API bật truy cập nhưng package không mở cho module của framework | Mở package có giới hạn bằng opens ... to ... |
-| Framework đọc được kiểu public nhưng không đọc được field private | Package đã export nhưng chưa open | Giữ exports cho API và bổ sung opens cho package cần reflection |
-| Đã opens nhưng mã nguồn vẫn không import được class trong package | opens chỉ cấp quyền reflection lúc chạy, không export API khi biên dịch | Bổ sung exports nếu class cần trở thành API |
-| Đã khai báo requires nhưng vẫn bị từ chối truy cập package | requires chỉ thiết lập quan hệ đọc, không tự cấp quyền export/open | Kiểm tra directive trong module descriptor của module nguồn |
+| `package ... is not visible` or compiler reports package is not exported | Target module has not exported the package or consuming module does not read source module | Check `exports` and `requires` |
+| `IllegalAccessError` at runtime | Module descriptor or runtime access boundaries do not match what the code was compiled against | Check the actual descriptor of the running module and exported packages |
+| `trySetAccessible()` returns `false` | The package containing the member is not opened to the module invoking reflection | Use qualified `opens` or `--add-opens` for the exact module/package |
+| `InaccessibleObjectException` when enabling deep access | Framework calls an API to enable access, but the package is not opened to the framework's module | Open the package selectively with `opens ... to ...` |
+| Framework can read public types but not private fields | Package is exported but not opened | Keep `exports` for the API and add `opens` for the package needing reflection |
+| `opens` is declared, yet source code still cannot import classes in the package | `opens` only grants runtime reflection permission, not compile-time API export | Add `exports` if the class needs to become part of the API |
+| `requires` is declared, yet package access is still denied | `requires` only establishes readability, not export/open permissions | Check directives in the source module's descriptor |
 
-Khi xử lý lỗi, xác định trước thao tác đang thất bại là truy cập API Java thông thường hay deep reflection. Sau đó mới chọn directive tương ứng. Cách này tránh mở package rộng chỉ để làm mất thông báo lỗi.
+When troubleshooting errors, determine first whether the failing operation is regular Java API access or deep reflection. Only then choose the corresponding directive. This avoids opening packages broadly just to silence error messages.
 
-## 8. Checklist rà soát module descriptor
+## 8. Module Descriptor Review Checklist
 
-- [ ] Module sử dụng đã khai báo requires tới module cung cấp.
-- [ ] Package chứa API public đã được exports.
-- [ ] Qualified exports chỉ liệt kê đúng module cần sử dụng API.
-- [ ] Package triển khai nội bộ không bị export nếu không cần thiết.
-- [ ] Package cần deep reflection đã được opens.
-- [ ] Qualified opens chỉ cấp quyền cho framework cần thiết.
-- [ ] Không nhầm opens với exports.
-- [ ] Không dùng open module nếu chỉ cần mở một vài package.
-- [ ] Ví dụ hoặc cấu hình runtime đã được kiểm tra với JDK đang hỗ trợ.
+- [ ] Consuming module declares `requires` for the providing module.
+- [ ] Package containing the public API has `exports`.
+- [ ] Qualified exports list only the exact modules that need to use the API.
+- [ ] Internal implementation packages are not exported unnecessarily.
+- [ ] Packages requiring deep reflection have `opens`.
+- [ ] Qualified `opens` grant permission only to the necessary frameworks.
+- [ ] `opens` is not confused with `exports`.
+- [ ] `open module` is not used if only a few packages need to be opened.
+- [ ] Examples or runtime configurations are verified against the supported JDK.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Java Language Specification, Java SE 26 — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): cú pháp và ngữ nghĩa của exports, opens, open module và requires.
-- [Java SE 26 API — AccessibleObject.trySetAccessible()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html#trySetAccessible()): kiểm tra và bật quyền truy cập reflection.
-- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): tùy chọn runtime như --add-opens.
-- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): hướng dẫn thực hành JPMS và module descriptor.
+- [Java Language Specification, Java SE 26 — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): syntax and semantics of `exports`, `opens`, `open module`, and `requires`.
+- [Java SE 26 API — AccessibleObject.trySetAccessible()](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html#trySetAccessible()): checking and enabling reflective access.
+- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): runtime options such as `--add-opens`.
+- [Dev.java — Organizing Code into Modules](https://dev.java/learn/organizing/modules/): practical guide to JPMS and module descriptors.

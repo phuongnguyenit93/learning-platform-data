@@ -1,41 +1,41 @@
-# Tiêu chí chọn virtual thread cho một đường xử lý cụ thể
+# Criteria for choosing virtual threads for a specific execution path
 
-Virtual thread phù hợp nhất với đường xử lý có nhiều tác vụ đồng thời nhưng mỗi tác vụ thường dành phần lớn thời gian để chờ I/O hoặc chờ một thao tác có thể park thread. Chúng giúp ứng dụng duy trì mô hình lập trình đồng bộ, theo từng tác vụ, mà không cần giữ một platform thread riêng trong suốt thời gian chờ.
+Virtual threads are best suited for execution paths with many concurrent tasks where each task spends most of its time waiting on I/O or waiting on an operation that can park the thread. They help applications retain a synchronous, per-task programming model without holding a dedicated platform thread throughout the wait time.
 
-Virtual thread không làm CPU chạy nhanh hơn và không loại bỏ giới hạn của database, dịch vụ từ xa, connection pool hay bộ nhớ. Vì vậy, quyết định sử dụng phải dựa trên đặc điểm thực tế của đường xử lý, cách thư viện hoạt động và tài nguyên mà đường xử lý tiêu thụ.
+Virtual threads do not make the CPU run faster and do not eliminate limits of databases, remote services, connection pools, or memory. Therefore, the decision to use them must be based on the actual characteristics of the execution path, how libraries behave, and the resources the execution path consumes.
 
-## 1. Hiểu đúng lợi ích của virtual thread
+## 1. Understanding the benefits of virtual threads accurately
 
-Virtual thread là đối tượng Thread được JVM lập lịch trên một số lượng nhỏ hơn các platform thread, còn gọi là carrier thread. Khi virtual thread thực hiện một thao tác blocking được JDK hỗ trợ và có thể unmount, carrier thread được giải phóng để chạy virtual thread khác.
+A virtual thread is a `Thread` object scheduled by the JVM onto a smaller number of platform threads, called carrier threads. When a virtual thread performs a blocking operation supported by the JDK that can unmount, the carrier thread is freed to run another virtual thread.
 
-Điều này hữu ích cho mô hình một tác vụ trên một thread:
+This is beneficial for the one-task-per-thread model:
 
-- Mỗi request hoặc công việc có thể chạy trong một virtual thread riêng.
-- Mã có thể dùng lời gọi tuần tự, try/catch và stack trace thông thường.
-- Khi tác vụ chờ I/O, JVM có thể cho carrier thread xử lý tác vụ khác.
-- Ứng dụng có thể hỗ trợ nhiều tác vụ chờ đồng thời mà không cần tạo số lượng platform thread tương ứng.
+- Each request or unit of work can run in its own virtual thread.
+- Code can use sequential calls, try/catch, and normal stack traces.
+- When a task waits on I/O, the JVM can let the carrier thread process another task.
+- The application can support many concurrently waiting tasks without creating a corresponding number of platform threads.
 
-Virtual thread vẫn là thread thực thi mã Java. Khi nó chạy mã CPU-bound, nó vẫn cần thời gian CPU như mọi thread khác. Việc tạo thêm virtual thread không làm tăng số core hoặc năng lực tính toán của máy.
+A virtual thread is still a thread executing Java code. When it runs CPU-bound code, it still requires CPU time like any other thread. Creating more virtual threads does not increase the machine's core count or compute capacity.
 
-## 2. Đánh giá đường xử lý theo loại công việc
+## 2. Evaluating the execution path by work type
 
-Trước khi chuyển đổi, hãy phân tích từng giai đoạn trong đường xử lý: tính toán, I/O, chờ khóa, gọi thư viện và truy cập tài nguyên dùng chung.
+Before migrating, analyze every stage in the execution path: computation, I/O, lock waiting, library calls, and access to shared resources.
 
-| Đặc điểm đường xử lý | Virtual thread có phù hợp? | Lý do |
+| Execution path characteristic | Are virtual threads suitable? | Reason |
 |---|---|---|
-| Nhiều request đồng thời, mỗi request chờ HTTP hoặc socket I/O | Rất phù hợp | Thời gian chờ có thể giải phóng carrier thread |
-| Nhiều tác vụ gọi JDBC hoặc dịch vụ từ xa bằng API blocking | Thường phù hợp | Có thể giữ cách viết đồng bộ, nhưng phải kiểm tra driver và giới hạn kết nối |
-| Tác vụ chủ yếu tính toán CPU-bound | Ít lợi ích | Số lượng công việc chạy đồng thời vẫn bị giới hạn bởi CPU |
-| Tác vụ chờ semaphore, queue hoặc thao tác park được hỗ trợ | Có thể phù hợp | Virtual thread có thể nhường carrier trong thời gian chờ |
-| Tác vụ giữ khóa lâu trong khi thực hiện blocking | Cần kiểm tra | Trên Java 21, một số vùng mã có thể pin carrier thread |
-| Tác vụ phụ thuộc native library hoặc mã có thread affinity | Cần kiểm tra kỹ | Native call có thể giữ virtual thread gắn với carrier trong thời gian gọi |
-| Tác vụ dùng tài nguyên giới hạn như connection hoặc API quota | Phù hợp nếu có giới hạn tài nguyên | Virtual thread không tự giới hạn số request tới tài nguyên đó |
+| Many concurrent requests, each waiting on HTTP or socket I/O | Very suitable | Wait time can free carrier threads |
+| Many tasks calling JDBC or remote services via blocking APIs | Usually suitable | Can keep synchronous style, but must check driver and connection limits |
+| Tasks primarily doing CPU-bound computation | Little benefit | Concurrently executing work remains bounded by CPU |
+| Tasks waiting on supported semaphores, queues, or park operations | Potentially suitable | Virtual threads can yield the carrier while waiting |
+| Tasks holding locks for long periods while blocking | Needs inspection | On Java 21, some code regions can pin carrier threads |
+| Tasks depending on native libraries or code with thread affinity | Needs careful inspection | Native calls can keep the virtual thread bound to the carrier during the call |
+| Tasks using finite resources like connections or API quotas | Suitable if resources are bounded | Virtual threads do not automatically limit requests to those resources |
 
-Một đường xử lý có thể vừa CPU-bound vừa I/O-bound. Hãy phân tích giai đoạn chiếm thời gian lớn và điểm nghẽn thực tế thay vì gắn nhãn toàn bộ ứng dụng là I/O-bound hoặc CPU-bound.
+An execution path can be both CPU-bound and I/O-bound. Analyze which stage dominates time and where the real bottleneck lies rather than labeling the entire application as I/O-bound or CPU-bound.
 
-## 3. Trường hợp điển hình: nhiều tác vụ blocking I/O
+## 3. Typical case: many blocking I/O tasks
 
-Giả sử một dịch vụ cần gọi nhiều endpoint HTTP độc lập. Mỗi lần gọi có thể chờ mạng trong khi không thực hiện nhiều tính toán. Có thể tạo một virtual thread cho mỗi request bằng executor chuyên dụng:
+Suppose a service needs to call multiple independent HTTP endpoints. Each call may wait on the network without performing much computation. You can create one virtual thread per request using the dedicated executor:
 
 ~~~java
 import java.net.URI;
@@ -76,31 +76,31 @@ public class ParallelHttpCalls {
 }
 ~~~
 
-Ví dụ dùng send(), là API blocking của HttpClient. Các lời gọi có thể chờ mạng trong những virtual thread riêng, trong khi executor tạo một virtual thread cho mỗi tác vụ được submit. Executor được đóng bằng try-with-resources; thao tác close chờ các tác vụ đã submit hoàn tất.
+The example uses `send()`, which is `HttpClient`'s blocking API. Calls can wait on the network in separate virtual threads, while the executor creates one virtual thread per submitted task. The executor is closed via try-with-resources; closing waits for submitted tasks to complete.
 
-Đây là ví dụ về cấu trúc thực thi. Trong ứng dụng thực tế, cần thêm timeout, xử lý lỗi từng request, giới hạn số request đồng thời theo năng lực dịch vụ đích và chính sách retry phù hợp.
+This is an example of execution structure. In real applications, add timeouts, per-request error handling, concurrent request limits matching target service capacity, and appropriate retry policies.
 
-## 4. Không chọn virtual thread để tăng tốc công việc CPU-bound
+## 4. Do not choose virtual threads to speed up CPU-bound work
 
-Nếu mỗi tác vụ chủ yếu thực hiện tính toán như mã hóa, nén, xử lý ảnh hoặc tính toán số học, tác vụ không dành nhiều thời gian chờ để giải phóng carrier. Tạo rất nhiều virtual thread cho công việc này không làm tăng thông lượng CPU; nó có thể tăng chi phí lập lịch, bộ nhớ và chuyển đổi trạng thái.
+If each task primarily performs computation such as encryption, compression, image processing, or numerical calculation, the task does not spend much time waiting to release its carrier. Creating very many virtual threads for this work does not increase CPU throughput; it can increase scheduling, memory, and state-transition overhead.
 
-Với công việc CPU-bound, một executor platform thread có kích thước giới hạn thường phù hợp hơn:
+For CPU-bound work, a bounded platform-thread executor is usually more appropriate:
 
 ~~~java
 int parallelism = Runtime.getRuntime().availableProcessors();
 
 try (var executor = Executors.newFixedThreadPool(parallelism)) {
-    // Submit các tác vụ tính toán CPU-bound vào executor giới hạn này.
+    // Submit CPU-bound compute tasks to this bounded executor.
 }
 ~~~
 
-Kích thước thực tế cần đo và điều chỉnh theo đặc tính tác vụ, CPU quota của container, các công việc khác trong tiến trình và yêu cầu latency. availableProcessors() là điểm bắt đầu để đánh giá, không phải công thức bắt buộc cho mọi ứng dụng.
+Actual size needs to be measured and tuned based on task characteristics, container CPU quota, other work in the process, and latency requirements. `availableProcessors()` is a starting point for evaluation, not a mandatory formula for every application.
 
-## 5. Virtual thread không thay thế giới hạn tài nguyên
+## 5. Virtual threads do not replace resource limits
 
-Executors.newVirtualThreadPerTaskExecutor() tạo virtual thread mới cho mỗi tác vụ. Executor này không phải một pool có kích thước cố định để giới hạn số tác vụ đang chạy. Nếu ứng dụng nhận request nhanh hơn khả năng xử lý của database hoặc dịch vụ đích, số tác vụ chờ có thể tăng cao và tiêu thụ bộ nhớ.
+`Executors.newVirtualThreadPerTaskExecutor()` creates a new virtual thread for each task. This executor is not a fixed-size pool that limits how many tasks run simultaneously. If the application accepts requests faster than the database or target service can handle them, the number of waiting tasks can climb high and consume memory.
 
-Hãy giới hạn tài nguyên khan hiếm tại đúng ranh giới của chúng. Ví dụ, nếu một database chỉ nên nhận tối đa 20 truy vấn đồng thời từ đường xử lý này, có thể dùng Semaphore:
+Limit scarce resources right at their boundaries. For example, if a database should receive at most 20 concurrent queries from this execution path, a `Semaphore` can be used:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -124,95 +124,95 @@ final class DatabaseGate {
 }
 ~~~
 
-Repository và Result trong ví dụ đại diện cho kiểu của ứng dụng. Semaphore giới hạn số truy vấn đang đi qua vùng được bảo vệ. Nếu tác vụ phải chờ permit, virtual thread có thể park thay vì chiếm một carrier thread trong suốt thời gian chờ.
+`Repository` and `Result` in the example represent application types. The semaphore limits the number of queries passing through the protected region. If a task has to wait for a permit, the virtual thread can park instead of occupying a carrier thread for the entire wait time.
 
-Ngoài Semaphore, có thể cần:
+In addition to `Semaphore`, you may need:
 
-- Giới hạn số request được nhận hoặc số tác vụ được phép chờ.
-- Dùng connection pool có kích thước phù hợp với database.
-- Áp dụng timeout và deadline cho lời gọi ra ngoài.
-- Dùng rate limiter khi dịch vụ đích quy định quota theo thời gian.
-- Thiết kế backpressure để hệ thống từ chối hoặc làm chậm đầu vào khi quá tải.
+- Limiting accepted requests or tasks permitted to wait.
+- Using a connection pool sized appropriately for the database.
+- Applying timeouts and deadlines to outbound calls.
+- Using rate limiters when target services enforce time-based quotas.
+- Designing backpressure so the system rejects or slows intake when overloaded.
 
-Không tạo một virtual thread cho mọi phần tử trong một hàng đợi không giới hạn mà không có chính sách admission control. Virtual thread rẻ hơn platform thread nhưng không miễn phí về stack, object, context, bộ nhớ và tài nguyên ứng dụng.
+Do not create a virtual thread for every item in an unbounded queue without an admission control policy. Virtual threads are cheaper than platform threads, but they are not free in terms of stack, objects, context, memory, and application resources.
 
-## 6. Kiểm tra thư viện và mã blocking
+## 6. Inspecting libraries and blocking code
 
-Virtual thread chỉ giúp giải phóng carrier khi thao tác blocking có thể unmount virtual thread. Trước khi chuyển một đường xử lý sang virtual thread, hãy kiểm tra các thành phần bên trong:
+Virtual threads only help free carriers when blocking operations can unmount the virtual thread. Before switching an execution path to virtual threads, inspect the components inside:
 
-- **HTTP và socket client:** xác nhận API đang dùng có hỗ trợ blocking theo cách tương thích với virtual thread; kiểm tra timeout, retry và giới hạn kết nối.
-- **JDBC driver:** xác nhận phiên bản driver, pool và các lời gọi native hoặc vùng khóa bên trong. Số virtual thread không thể vượt qua giới hạn connection của database.
-- **Thư viện bên thứ ba:** tìm các thao tác native, khóa được giữ qua thời gian chờ, thread-local cache lớn hoặc giả định một tác vụ luôn chạy trên cùng platform thread.
-- **Đồng bộ hóa:** xác định các vùng synchronized có thể thực hiện I/O hoặc chờ lâu trên Java 21.
-- **Tài nguyên theo thread:** tránh tạo một tài nguyên nặng trong ThreadLocal cho mọi virtual thread nếu số tác vụ đồng thời có thể rất lớn.
+- **HTTP and socket clients:** confirm the APIs in use support blocking in a virtual-thread-compatible manner; verify timeouts, retries, and connection limits.
+- **JDBC drivers:** verify driver version, pool, and internal native calls or locking regions. Virtual thread count cannot bypass database connection limits.
+- **Third-party libraries:** look for native operations, locks held across waits, large thread-local caches, or assumptions that a task always runs on the same platform thread.
+- **Synchronization:** identify `synchronized` regions that might perform I/O or long waits on Java 21.
+- **Per-thread resources:** avoid creating heavy resources in `ThreadLocal` for every virtual thread if concurrent tasks can be very numerous.
 
-Virtual thread vẫn hỗ trợ ThreadLocal. Tuy nhiên, mô hình một thread cho mỗi tác vụ làm số thread có thể tăng đáng kể; một cache hoặc connection được giữ trong ThreadLocal có thể nhân lên theo số virtual thread. Hãy đặt giới hạn ở pool tài nguyên hoặc quản lý vòng đời tài nguyên rõ ràng thay vì dựa vào việc tái sử dụng thread.
+Virtual threads still support `ThreadLocal`. However, the one-thread-per-task model allows thread counts to rise substantially; a cache or connection kept in `ThreadLocal` can multiply by the number of virtual threads. Place limits at resource pools or manage resource lifecycles explicitly rather than relying on thread reuse.
 
-## 7. Pinning trên Java 21
+## 7. Pinning on Java 21
 
-Trên Java 21, virtual thread có thể bị pin vào carrier thread trong một số trường hợp. Khi virtual thread bị pin và thực hiện blocking, carrier thread cũng bị giữ lại, làm giảm khả năng tận dụng scheduler.
+On Java 21, a virtual thread can become pinned to its carrier thread in certain situations. When a virtual thread is pinned and blocks, the carrier thread is also held back, reducing scheduler utilization.
 
-Hai trường hợp cần chú ý trên Java 21:
+Two cases to watch for on Java 21:
 
-1. Virtual thread thực hiện thao tác blocking trong khi đang ở trong một synchronized block hoặc synchronized method.
-2. Virtual thread đang thực thi native method; virtual thread không thể unmount khỏi carrier trong thời gian chạy native method đó.
+1. The virtual thread performs a blocking operation while inside a `synchronized` block or `synchronized` method.
+2. The virtual thread is executing a native method; the virtual thread cannot unmount from the carrier while running that native method.
 
-Ví dụ cần xem xét khi mục tiêu runtime là Java 21:
+Example to review when targeting the Java 21 runtime:
 
 ~~~java
 synchronized (lock) {
-    // Tránh giữ intrinsic monitor trong lúc chờ I/O lâu.
+    // Avoid holding an intrinsic monitor while waiting long on I/O.
     remoteClient.callBlockingService();
 }
 ~~~
 
-Nếu vùng synchronized bao quanh lời gọi blocking kéo dài, carrier thread có thể bị pin. Hãy rút ngắn vùng giữ monitor, thực hiện I/O bên ngoài vùng khóa nếu bảo đảm được tính đúng đắn, hoặc đánh giá ReentrantLock cho trường hợp phù hợp. Không thay thế synchronized một cách máy móc: khóa vẫn cần bảo vệ invariant và tính nguyên tử của dữ liệu dùng chung.
+If the `synchronized` region wraps a prolonged blocking call, the carrier thread can be pinned. Shorten the monitor-held region, perform I/O outside the lock if correctness can be ensured, or evaluate `ReentrantLock` for appropriate cases. Do not replace `synchronized` mechanically: locks still need to protect invariants and atomicity of shared data.
 
-Lưu ý theo phiên bản: JDK 24 đã thay đổi cơ chế để virtual thread không còn bị pin chỉ vì blocking trong synchronized block hoặc method (JEP 491). Vì bài này nhắm đến Java 21, hành vi pinning của Java 21 vẫn cần được xét khi runtime triển khai là JDK 21; không nên áp dụng cảnh báo về monitor pinning như một quy tắc chung cho các JDK mới hơn. Native method vẫn là trường hợp cần kiểm tra riêng.
+Version note: JDK 24 changed the mechanism so virtual threads are no longer pinned solely by blocking inside a `synchronized` block or method (JEP 491). Because this lesson targets Java 21, Java 21's pinning behavior still needs to be considered when the deployed runtime is JDK 21; do not apply the monitor pinning warning as a blanket rule to newer JDKs. Native methods remain a case requiring separate inspection.
 
-Trên Java 21, có thể điều tra pinning bằng Java Flight Recorder với sự kiện jdk.VirtualThreadPinned hoặc bật tùy chọn chẩn đoán:
+On Java 21, pinning can be investigated using Java Flight Recorder with the `jdk.VirtualThreadPinned` event or by enabling the diagnostic option:
 
 ~~~shell
 java -Djdk.tracePinnedThreads=full -jar application.jar
 ~~~
 
-Chỉ dùng trace khi điều tra hoặc trong môi trường kiểm thử vì log có thể nhiều. Kết hợp quan sát với tải thực tế để xác định pinning có phải điểm nghẽn hay không.
+Only use tracing during investigation or in test environments because log volume can be high. Combine observations with realistic load to determine whether pinning is actually a bottleneck.
 
-## 8. Chia sẻ trạng thái và ThreadLocal
+## 8. Shared state and ThreadLocal
 
-Khi chuyển từ pool platform thread có kích thước nhỏ sang nhiều virtual thread, nhiều đoạn mã trước đây ít chạy đồng thời có thể bắt đầu truy cập trạng thái dùng chung song song. Cần rà soát:
+When moving from a small platform-thread pool to many virtual threads, many code sections that previously ran with low concurrency may begin accessing shared state simultaneously. Review:
 
-- Mutable singleton, cache và collection dùng chung có được đồng bộ hóa đúng cách không?
-- Một tác vụ có vô tình giữ monitor trong thời gian gọi dịch vụ bên ngoài không?
-- ThreadLocal có giữ object lớn, buffer hoặc tài nguyên cần đóng không?
-- Có giả định mã luôn chạy trên một thread cụ thể hoặc thread ID cụ thể không?
-- Có dùng ThreadLocal như một cách giới hạn số kết nối hoặc số phiên đồng thời không?
+- Are mutable singletons, caches, and shared collections properly synchronized?
+- Might a task inadvertently hold a monitor while calling an external service?
+- Does `ThreadLocal` hold large objects, buffers, or resources needing closure?
+- Is there any assumption that code always runs on a specific thread or specific thread ID?
+- Is `ThreadLocal` being used as a way to cap concurrent connections or sessions?
 
-Virtual thread không tự làm cho mã an toàn luồng. Mỗi tác vụ cần có quy tắc sở hữu dữ liệu rõ ràng, dùng immutable object khi thích hợp và bảo vệ trạng thái dùng chung bằng cơ chế đồng bộ hóa đúng.
+Virtual threads do not automatically make code thread-safe. Each task needs clear data ownership rules, immutable objects where appropriate, and shared state protected by proper synchronization mechanisms.
 
-## 9. Quy trình quyết định cho một đường xử lý
+## 9. Decision workflow for an execution path
 
-Có thể đánh giá theo thứ tự sau:
+You can evaluate in the following order:
 
-1. **Đo thời gian chờ và thời gian CPU.** Nếu tác vụ chủ yếu tính toán, virtual thread thường không mang lại lợi ích thông lượng.
-2. **Xác định loại blocking.** Kiểm tra I/O, lock, semaphore, native call và thư viện có thể unmount virtual thread hay không.
-3. **Liệt kê tài nguyên giới hạn.** Xác định số connection, quota, worker bên ngoài và dung lượng hàng đợi.
-4. **Kiểm tra pinning và trạng thái dùng chung.** Đặc biệt với synchronized và native code nếu runtime là Java 21.
-5. **Chạy thử với executor phù hợp.** Dùng một virtual thread cho mỗi tác vụ blocking; giữ executor giới hạn cho công việc CPU-bound.
-6. **So sánh bằng tải đại diện.** Đo latency, throughput, CPU, heap, số tác vụ đang chờ, thời gian chờ connection và lỗi downstream.
+1. **Measure wait time and CPU time.** If tasks are primarily computational, virtual threads usually do not bring throughput benefits.
+2. **Identify blocking types.** Check whether I/O, locks, semaphores, native calls, and libraries can unmount virtual threads.
+3. **List constrained resources.** Identify connections, quotas, external workers, and queue capacities.
+4. **Check pinning and shared state.** Especially `synchronized` and native code if the runtime is Java 21.
+5. **Run a trial with the appropriate executor.** Use one virtual thread per blocking task; keep bounded executors for CPU-bound work.
+6. **Compare under representative load.** Measure latency, throughput, CPU, heap, waiting tasks, connection wait times, and downstream errors.
 
-Không quyết định chỉ dựa trên benchmark tạo thread rỗng. Bài đo phải đại diện cho đường xử lý thật, gồm thư viện, network, database, giới hạn tài nguyên và mức tải dự kiến.
+Do not decide based solely on an empty thread-creation benchmark. Measurements must represent the real execution path, including libraries, network, database, resource limits, and expected load levels.
 
-## 10. Bảng lựa chọn nhanh
+## 10. Quick selection table
 
-| Câu hỏi | Nếu câu trả lời là có | Hướng xử lý |
+| Question | If yes | Action to take |
 |---|---|---|
-| Tác vụ đồng thời cao và phần lớn thời gian chờ I/O? | Có | Thử virtual thread |
-| Mỗi tác vụ có thể dùng mô hình blocking đơn giản? | Có | Executor tạo virtual thread cho từng tác vụ là lựa chọn phù hợp |
-| Tác vụ chủ yếu dùng CPU liên tục? | Có | Ưu tiên executor platform thread có giới hạn |
-| Database hoặc dịch vụ đích có quota/connection giới hạn? | Có | Bổ sung Semaphore, connection pool, rate limit hoặc backpressure |
-| Thư viện giữ khóa khi blocking hoặc gọi native code? | Có | Đo pinning và xác minh tương thích trên JDK triển khai |
-| ThreadLocal giữ tài nguyên nặng? | Có | Thay đổi vòng đời hoặc chuyển sang pool tài nguyên có giới hạn |
-| Chưa có số liệu tải thực tế? | Có | Đo baseline trước khi chuyển đổi diện rộng |
+| High concurrency and mostly waiting on I/O? | Yes | Try virtual threads |
+| Can each task use a simple blocking model? | Yes | An executor creating a virtual thread per task is a suitable choice |
+| Tasks mainly using CPU continuously? | Yes | Prefer a bounded platform-thread executor |
+| Database or target service has quota/connection limits? | Yes | Add `Semaphore`, connection pool, rate limit, or backpressure |
+| Library holds locks while blocking or calls native code? | Yes | Measure pinning and verify compatibility on the deployed JDK |
+| `ThreadLocal` holds heavy resources? | Yes | Change lifecycle or move to a bounded resource pool |
+| No realistic load metrics yet? | Yes | Measure a baseline before broad migration |
 
-Virtual thread là lựa chọn tốt khi đường xử lý có nhiều tác vụ chờ và có thể giải phóng carrier trong lúc chờ. Lợi ích chỉ bền vững khi ứng dụng đồng thời quản lý giới hạn tài nguyên, kiểm tra thư viện, xử lý trạng thái dùng chung và đo hiệu quả trên runtime triển khai thực tế.
+Virtual threads are a good choice when an execution path has many waiting tasks and can release carriers while waiting. The benefits are only sustainable when the application simultaneously manages resource limits, checks libraries, handles shared state, and measures effectiveness on the actual deployed runtime.

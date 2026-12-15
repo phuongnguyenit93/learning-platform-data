@@ -1,40 +1,40 @@
-# Phân biệt view, bản sao, snapshot và collection bất biến
+# Distinguishing Views, Copies, Snapshots, and Unmodifiable Collections
 
-Khi một API nhận hoặc trả về collection, cần xác định rõ dữ liệu được chia sẻ như thế nào. Một `List` trả về từ `subList()` có thể là view gắn với danh sách gốc; `new ArrayList<>(source)` tạo một cấu trúc danh sách riêng; `List.copyOf(source)` tạo một danh sách không thể sửa đổi; còn `Collections.unmodifiableList(source)` chỉ chặn thao tác sửa đổi qua wrapper trong khi vẫn quan sát thay đổi từ danh sách gốc.
+When an API accepts or returns a collection, it is important to specify clearly how data is shared. A `List` returned from `subList()` can be a view backed by the original list; `new ArrayList<>(source)` creates a separate list structure; `List.copyOf(source)` creates an unmodifiable list; while `Collections.unmodifiableList(source)` only blocks modification operations through the wrapper while still observing changes from the original list.
 
-Những đối tượng này có thể cùng triển khai `List`, nhưng có vòng đời, khả năng thay đổi và quan hệ với dữ liệu nguồn khác nhau. Nhầm lẫn giữa chúng dễ gây lỗi khi dữ liệu bị thay đổi ngoài dự kiến, khi trả collection qua ranh giới module hoặc khi cần lưu một trạng thái ổn định để xử lý sau.
+These objects may all implement `List`, yet they have different lifecycles, mutability, and relationships to the source data. Confusing them easily causes bugs when data is modified unexpectedly, when collections are returned across module boundaries, or when a stable state needs to be saved for later processing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt collection view với bản sao có cấu trúc độc lập.
-- Giải thích snapshot là gì và vì sao bản sao thông thường chỉ là shallow copy.
-- Phân biệt unmodifiable view với collection không thể sửa đổi được tạo bằng factory hoặc `copyOf`.
-- Chọn đúng API như `subList`, `Collections.unmodifiableList`, `List.copyOf` và constructor sao chép.
-- Nhận biết tác động của thay đổi nguồn, thay đổi phần tử và truy cập đồng thời.
-- Thiết kế API trả collection an toàn và có hợp đồng rõ ràng.
+- Distinguish a collection view from a copy with an independent structure.
+- Explain what a snapshot is and why an ordinary copy is only a shallow copy.
+- Distinguish an unmodifiable view from an unmodifiable collection created via factory methods or `copyOf`.
+- Choose the right APIs such as `subList`, `Collections.unmodifiableList`, `List.copyOf`, and copy constructors.
+- Recognize the impact of source mutations, element mutations, and concurrent access.
+- Design safe APIs that return collections with clear contracts.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four Concepts to Distinguish
 
 ### 1.1. View
 
-View là một đối tượng cung cấp góc nhìn hoặc tập thao tác trên dữ liệu do một đối tượng khác quản lý. View thường không sở hữu một bản sao độc lập của các phần tử. Thay đổi trên nguồn có thể xuất hiện trong view; nếu view cho phép sửa đổi, thay đổi qua view có thể được ghi ngược về nguồn.
+A view is an object that provides a perspective or set of operations over data managed by another object. A view typically does not own an independent copy of the elements. Changes on the source can appear in the view; if the view allows modifications, changes made through the view can be written back to the source.
 
-Ví dụ phổ biến:
+Common examples:
 
-- `List.subList(from, to)` trả về view của một đoạn list.
-- `Map.keySet()`, `Map.values()` và `Map.entrySet()` trả về các view gắn với map.
-- `Collections.unmodifiableList(list)` trả về một wrapper không cho sửa đổi qua wrapper, nhưng vẫn đọc từ list gốc.
-- `SequencedCollection.reversed()` trả về view có encounter order ngược với collection gốc.
+- `List.subList(from, to)` returns a view of a range of a list.
+- `Map.keySet()`, `Map.values()`, and `Map.entrySet()` return views backed by the map.
+- `Collections.unmodifiableList(list)` returns a wrapper that prevents modification through the wrapper, while still reading from the original list.
+- `SequencedCollection.reversed()` returns a view with an encounter order reversed relative to the original collection.
 
-Không phải view nào cũng cho phép thay đổi. Khả năng sửa đổi phụ thuộc hợp đồng của view và collection nền.
+Not every view allows modification. Modifiability depends on the contract of the view and the backing collection.
 
-### 1.2. Bản sao (copy)
+### 1.2. Copy
 
-Bản sao có cấu trúc riêng được tạo bằng cách lấy các phần tử từ collection nguồn và đưa chúng vào một collection khác. Thêm hoặc xóa phần tử ở một collection không tự động thay đổi cấu trúc của collection còn lại.
+A copy has its own structure created by taking the elements from the source collection and placing them into another collection. Adding or removing elements in one collection does not automatically change the structure of the other collection.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> source = new ArrayList<>(List.of("a", "b"));
@@ -45,56 +45,56 @@ System.out.println(source); // [a, b]
 System.out.println(copy);   // [a, b, c]
 ```
 
-Constructor sao chép tạo một collection mới, nhưng không nhất thiết sao chép sâu các đối tượng phần tử. Với `List<Customer>`, hai list có thể chứa cùng các tham chiếu `Customer`.
+A copy constructor creates a new collection, but does not necessarily deep-copy the element objects. With `List<Customer>`, both lists can contain the same `Customer` references.
 
 ### 1.3. Snapshot
 
-Snapshot là một bản ghi trạng thái collection tại một thời điểm hoặc trong một khoảng thời gian xác định. Trong mã Java, snapshot thường được tạo bằng cách sao chép các phần tử vào collection riêng. Snapshot có cấu trúc độc lập với nguồn, vì vậy các thao tác thêm hoặc xóa ở nguồn sau đó không làm thay đổi cấu trúc snapshot.
+A snapshot is a record of a collection's state at a specific point in time or within a defined time window. In Java code, a snapshot is usually created by copying elements into a separate collection. A snapshot has a structure independent of the source, so subsequent additions or removals on the source do not alter the snapshot's structure.
 
-Snapshot không phải một interface hoặc một từ khóa đặc biệt của Java Collections Framework. Đây là thuật ngữ mô tả mục đích và hợp đồng của dữ liệu được chụp lại. Một snapshot có thể mutable hoặc unmodifiable; điều đó phụ thuộc cách tạo.
+Snapshot is not a special interface or keyword of the Java Collections Framework. It is a term describing the purpose and contract of captured data. A snapshot can be mutable or unmodifiable; that depends on how it is created.
 
-### 1.4. Collection không thể sửa đổi (unmodifiable collection)
+### 1.4. Unmodifiable Collection
 
-Unmodifiable collection là collection mà các thao tác làm thay đổi cấu trúc hoặc nội dung thông qua API collection không được hỗ trợ. Các phương thức sửa đổi thường ném `UnsupportedOperationException`.
+An unmodifiable collection is a collection where operations that alter its structure or contents through the collection API are not supported. Mutator methods typically throw `UnsupportedOperationException`.
 
-Java cung cấp nhiều cách tạo collection không thể sửa đổi, chẳng hạn:
+Java provides several ways to create unmodifiable collections, such as:
 
 - `List.of(...)`, `Set.of(...)`, `Map.of(...)`.
 - `List.copyOf(...)`, `Set.copyOf(...)`, `Map.copyOf(...)`.
-- Các wrapper `Collections.unmodifiableList(...)`, `unmodifiableSet(...)`, `unmodifiableMap(...)`.
+- The wrappers `Collections.unmodifiableList(...)`, `unmodifiableSet(...)`, `unmodifiableMap(...)`.
 
-Ba nhóm này không có cùng ngữ nghĩa về nguồn dữ liệu. Factory `of` tạo collection không thể sửa đổi từ các phần tử được truyền vào; `copyOf` tạo collection không thể sửa đổi từ collection nguồn; còn `Collections.unmodifiable...` tạo view không thể sửa đổi trên một collection khác.
+These three groups do not share the same semantics regarding the data source. The `of` factories create an unmodifiable collection from the passed-in elements; `copyOf` creates an unmodifiable collection from a source collection; whereas `Collections.unmodifiable...` creates an unmodifiable view over another collection.
 
-Unmodifiable cũng không đồng nghĩa với deep immutable. Nếu phần tử là đối tượng mutable, trạng thái bên trong phần tử vẫn có thể thay đổi thông qua một tham chiếu khác.
+Unmodifiable also does not mean deep immutable. If an element is a mutable object, the element's internal state can still change through another reference.
 
-## 2. Quan hệ giữa nguồn, view và bản sao
+## 2. Relationship Between Source, View, and Copy
 
-Sơ đồ sau minh họa ba kiểu quan hệ thường gặp:
+The following diagram illustrates three common relationship types:
 
 ```mermaid
 flowchart TD
-    S[Collection nguồn]
-    S -->|subList / keySet / reversed| V[View có thể sửa đổi tùy hợp đồng]
+    S[Source collection]
+    S -->|subList / keySet / reversed| V[View modifiable depending on contract]
     S -->|Collections.unmodifiableList| U[Unmodifiable view]
-    S -->|new ArrayList / List.copyOf| C[Collection copy độc lập]
-    V <-->|Đọc và thay đổi được hỗ trợ| S
-    U -->|Đọc dữ liệu hiện tại| S
-    C -.->|Không còn liên kết cấu trúc| S
+    S -->|new ArrayList / List.copyOf| C[Independent collection copy]
+    V <-->|Reads and supported modifications| S
+    U -->|Reads current data| S
+    C -.->|No longer structurally linked| S
 ```
 
-| Đặc tính | View có thể sửa đổi | Unmodifiable view | Bản sao có cấu trúc riêng |
+| Characteristic | Modifiable view | Unmodifiable view | Copy with separate structure |
 |---|---|---|---|
-| Đọc thay đổi từ nguồn | Có, theo hợp đồng view | Có | Không |
-| Thay đổi qua đối tượng đang cầm | Có, nếu thao tác được hỗ trợ | Không | Tùy loại bản sao |
-| Thay đổi cấu trúc nguồn qua đối tượng đó | Có thể | Không | Không |
-| Chia sẻ tham chiếu đến phần tử | Có | Có | Thông thường có |
-| Ví dụ | `subList`, `keySet`, `reversed` | `Collections.unmodifiableList` | `new ArrayList`, `List.copyOf` |
+| Reads changes from source | Yes, per view contract | Yes | No |
+| Modifies via held reference | Yes, if operation is supported | No | Depends on copy type |
+| Modifies source structure via that reference | Possibly | No | No |
+| Shares element references | Yes | Yes | Typically yes |
+| Examples | `subList`, `keySet`, `reversed` | `Collections.unmodifiableList` | `new ArrayList`, `List.copyOf` |
 
-Một điểm quan trọng: view và bản sao đều có thể được gán vào cùng kiểu interface như `List<E>`. Chỉ nhìn kiểu khai báo không thể biết đối tượng có đang chia sẻ dữ liệu với nguồn hay không. Cần xem API tạo ra nó và hợp đồng của API đó.
+An important point: both views and copies can be assigned to the same interface type such as `List<E>`. Looking solely at the declared type cannot tell whether the object shares data with a source. You must check the API that produced it and that API's contract.
 
-## 3. View của List: `subList()`
+## 3. List View: `subList()`
 
-`subList(fromIndex, toIndex)` trả về một view của list gốc trong khoảng từ `fromIndex` (bao gồm) đến `toIndex` (không bao gồm). Nó không tạo một list độc lập.
+`subList(fromIndex, toIndex)` returns a view of the original list in the range from `fromIndex` (inclusive) to `toIndex` (exclusive). It does not create an independent list.
 
 ```java
 List<String> tasks = new ArrayList<>(
@@ -113,13 +113,13 @@ System.out.println(tasks);
 // [compile, integration-test, deploy]
 ```
 
-Các thay đổi được hỗ trợ qua `verification` tác động trực tiếp lên `tasks`. Thay đổi phần tử tại vị trí tương ứng trong list gốc cũng được phản ánh trong view.
+Supported changes through `verification` directly affect `tasks`. Changing an element at the corresponding position in the original list is also reflected in the view.
 
-### 3.1. Quy tắc khi sửa list gốc ngoài view
+### 3.1. Rules When Modifying the Original List Outside the View
 
-Theo hợp đồng `List.subList`, ngữ nghĩa của view trở nên không xác định nếu list nền bị thay đổi cấu trúc theo cách khác với việc thay đổi thông qua chính view đó. Vì vậy, không nên giữ `subList` rồi tùy ý thêm hoặc xóa phần tử trên list gốc trong khi vẫn tiếp tục sử dụng view.
+Under the `List.subList` contract, the semantics of the view become undefined if the backing list is structurally modified in any way other than through the returned view itself. Therefore, you should not keep a `subList` and arbitrarily add or remove elements on the original list while continuing to use the view.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 List<String> source = new ArrayList<>(List.of("a", "b", "c"));
@@ -127,26 +127,26 @@ List<String> part = source.subList(1, 3);
 
 source.add("d");
 
-// Không tiếp tục dựa vào trạng thái hoặc kết quả của part ở đây.
+// Do not continue relying on the state or results of part here.
 ```
 
-Nếu cần một đoạn dữ liệu độc lập, hãy tạo bản sao ngay khi lấy đoạn:
+If an independent slice of data is needed, create a copy immediately when taking the slice:
 
 ```java
 List<String> snapshot = new ArrayList<>(source.subList(1, 3));
 ```
 
-Khi đó `snapshot` có cấu trúc riêng và không phụ thuộc vòng đời của view `subList`.
+Then `snapshot` has its own structure and does not depend on the lifecycle of the `subList` view.
 
-## 4. Các view của Map
+## 4. Map Views
 
-Map cung cấp ba view quan trọng:
+Map provides three key views:
 
-- `keySet()` — view của các khóa.
-- `values()` — view của các giá trị.
-- `entrySet()` — view của các cặp khóa và giá trị.
+- `keySet()` — view of the keys.
+- `values()` — view of the values.
+- `entrySet()` — view of the key-value pairs.
 
-Các view này được gắn với map nguồn. Nếu map thay đổi, nội dung view thay đổi theo. Một số thao tác xóa qua view cũng xóa ánh xạ tương ứng khỏi map.
+These views are backed by the source map. If the map changes, the view contents change accordingly. Certain removal operations through a view also remove the corresponding mapping from the map.
 
 ```java
 Map<String, Integer> inventory = new HashMap<>();
@@ -157,17 +157,17 @@ Set<String> keys = inventory.keySet();
 Collection<Integer> quantities = inventory.values();
 
 inventory.put("notebook", 7);
-System.out.println(keys); // Có thêm notebook
+System.out.println(keys); // Includes notebook
 
 keys.remove("pen");
 System.out.println(inventory.containsKey("pen")); // false
 ```
 
-View `values()` có thể chứa các giá trị trùng nhau vì các khóa khác nhau có thể ánh xạ đến cùng một giá trị. `keySet()` và `entrySet()` có quy tắc phần tử riêng theo hợp đồng của Map.
+The `values()` view can contain duplicate values because different keys can map to the same value. `keySet()` and `entrySet()` have their own element rules according to the Map contract.
 
-### 4.1. Thao tác qua `entrySet()`
+### 4.1. Operating Through `entrySet()`
 
-Với map mutable như `HashMap`, các entry lấy từ `entrySet()` có thể hỗ trợ `setValue()` để thay giá trị ánh xạ tương ứng:
+With a mutable map like `HashMap`, entries obtained from `entrySet()` can support `setValue()` to replace the corresponding mapped value:
 
 ```java
 Map<String, Integer> scores = new HashMap<>();
@@ -183,11 +183,11 @@ for (Map.Entry<String, Integer> entry : scores.entrySet()) {
 System.out.println(scores.get("An")); // 10
 ```
 
-Không phải mọi map hoặc entry đều hỗ trợ mọi thao tác sửa đổi. Với unmodifiable map, các thao tác ghi qua map hoặc view của nó đều không được hỗ trợ.
+Not every map or entry supports every modification operation. With an unmodifiable map, write operations through the map or its views are all unsupported.
 
-## 5. View đảo chiều trong Sequenced Collections
+## 5. Reversed Views in Sequenced Collections
 
-Từ Java 21, `SequencedCollection`, `SequencedSet` và `SequencedMap` cung cấp `reversed()` để lấy view có encounter order ngược với nguồn.
+Since Java 21, `SequencedCollection`, `SequencedSet`, and `SequencedMap` provide `reversed()` to obtain a view with an encounter order reversed relative to the source.
 
 ```java
 List<String> steps = new ArrayList<>(List.of("start", "build", "finish"));
@@ -200,17 +200,17 @@ System.out.println(steps);
 // [start, build, finish, review]
 ```
 
-`reverse` là view được backing bởi `steps`, không phải bản sao. Thêm vào đầu view đảo chiều tương ứng với thêm vào cuối nguồn. Nếu collection gốc không hỗ trợ sửa đổi, view đảo chiều cũng không tự trở thành collection mutable.
+`reverse` is a view backed by `steps`, not a copy. Adding to the front of the reversed view corresponds to adding to the end of the source. If the original collection does not support modification, the reversed view does not automatically become a mutable collection.
 
-Khi chỉ cần duyệt ngược, `reversed()` tránh việc tạo một list mới chỉ để đảo thứ tự. Khi cần lưu một trạng thái độc lập, hãy sao chép view:
+When only reverse iteration is needed, `reversed()` avoids creating a new list solely to reverse the order. When a separate independent state needs to be saved, copy the view:
 
 ```java
 List<String> reverseSnapshot = new ArrayList<>(steps.reversed());
 ```
 
-## 6. Unmodifiable view với `Collections.unmodifiable...`
+## 6. Unmodifiable Views with `Collections.unmodifiable...`
 
-Các phương thức như `Collections.unmodifiableList`, `unmodifiableSet` và `unmodifiableMap` trả về wrapper chặn thao tác sửa đổi thông qua wrapper đó.
+Methods such as `Collections.unmodifiableList`, `unmodifiableSet`, and `unmodifiableMap` return a wrapper that blocks modification operations through that wrapper.
 
 ```java
 List<String> source = new ArrayList<>(List.of("red", "green"));
@@ -222,13 +222,13 @@ System.out.println(readOnly); // [red, green, blue]
 // readOnly.add("black"); // UnsupportedOperationException
 ```
 
-`readOnly` không phải snapshot. Nó vẫn đọc từ `source`, vì vậy người giữ tham chiếu đến nguồn có thể làm thay đổi nội dung mà người đọc view nhìn thấy.
+`readOnly` is not a snapshot. It still reads from `source`, so anyone holding a reference to the source can change the contents seen by readers of the view.
 
-Wrapper chặn các đường sửa đổi qua API collection được bọc, bao gồm các thao tác qua iterator hoặc view con theo hợp đồng của wrapper. Tuy nhiên, wrapper không thể ngăn một tham chiếu khác sửa đổi đối tượng nguồn.
+The wrapper blocks modification paths through the wrapped collection API, including operations via iterators or subviews according to the wrapper's contract. However, the wrapper cannot prevent another reference from modifying the source object.
 
-### 6.1. Khi nào dùng unmodifiable view?
+### 6.1. When to Use an Unmodifiable View?
 
-Dùng unmodifiable view khi muốn cung cấp quyền đọc qua một tham chiếu nhưng vẫn muốn nguồn phản ánh trạng thái mới nhất:
+Use an unmodifiable view when you want to grant read access via a reference while still wanting the source to reflect the latest state:
 
 ```java
 public final class Team {
@@ -244,13 +244,13 @@ public final class Team {
 }
 ```
 
-Người gọi không thể thêm hoặc xóa thành viên qua list trả về, nhưng lần gọi `members()` sau hoặc chính view đang giữ sẽ quan sát thành viên được thêm qua `Team.addMember`. Đây là API chỉ đọc theo quyền truy cập, nhưng dữ liệu không phải snapshot ổn định.
+Callers cannot add or remove members through the returned list, yet subsequent calls to `members()` or the previously held view itself will observe members added via `Team.addMember`. This is a read-only API in terms of access rights, but the data is not a stable snapshot.
 
-Nếu API cần trả trạng thái độc lập tại thời điểm gọi, unmodifiable view không đáp ứng yêu cầu đó.
+If the API needs to return an independent state at the time of the call, an unmodifiable view does not satisfy that requirement.
 
-## 7. Bản sao mutable và snapshot có thể sửa đổi
+## 7. Mutable Copies and Modifiable Snapshots
 
-Constructor collection thường tạo cấu trúc mới:
+Collection constructors typically create a new structure:
 
 ```java
 List<String> source = new ArrayList<>(List.of("a", "b"));
@@ -263,20 +263,20 @@ System.out.println(source);   // [a, b, c]
 System.out.println(snapshot); // [a, b, x]
 ```
 
-Thêm hoặc xóa phần tử ở một list không làm thay đổi cấu trúc list kia. Snapshot này vẫn mutable vì `ArrayList` hỗ trợ thao tác sửa đổi.
+Adding or removing elements in one list does not alter the structure of the other list. This snapshot remains mutable because `ArrayList` supports modification operations.
 
-Đối với các kiểu khác, có thể chọn constructor sao chép tương ứng:
+For other types, the corresponding copy constructor can be chosen:
 
 ```java
 Set<String> setSnapshot = new HashSet<>(source);
 Map<String, Integer> mapSnapshot = new HashMap<>(originalMap);
 ```
 
-Hãy chọn implementation theo hợp đồng cần giữ. `HashSet` không bảo đảm encounter order; `LinkedHashSet` duy trì encounter order theo thứ tự liên kết; `TreeSet` duy trì thứ tự comparator. Việc tạo snapshot không tự động giữ mọi đặc tính của kiểu nguồn nếu kiểu đích khác kiểu nguồn.
+Choose the implementation according to the contract you need to preserve. `HashSet` does not guarantee encounter order; `LinkedHashSet` maintains encounter order in linked order; `TreeSet` maintains comparator order. Creating a snapshot does not automatically preserve every characteristic of the source type if the target type differs from the source type.
 
-## 8. Unmodifiable copy với `copyOf` và factory methods
+## 8. Unmodifiable Copies with `copyOf` and Factory Methods
 
-Java cung cấp các factory tạo collection không thể sửa đổi:
+Java provides factories to create unmodifiable collections:
 
 ```java
 List<String> fixedList = List.of("a", "b", "c");
@@ -284,9 +284,9 @@ Set<String> fixedSet = Set.of("red", "green");
 Map<String, Integer> fixedMap = Map.of("An", 8, "Binh", 9);
 ```
 
-Các collection này không hỗ trợ thêm, xóa hoặc thay thế phần tử. Factory cũng từ chối `null`; `Set.of` và `Map.of` còn từ chối phần tử hoặc khóa trùng theo hợp đồng của chúng.
+These collections do not support adding, removing, or replacing elements. The factories also reject `null`; `Set.of` and `Map.of` additionally reject duplicate elements or keys according to their contracts.
 
-Khi đã có collection nguồn, có thể tạo unmodifiable copy:
+When you already have a source collection, you can create an unmodifiable copy:
 
 ```java
 List<String> source = new ArrayList<>(List.of("first", "second"));
@@ -299,13 +299,13 @@ System.out.println(frozen); // [first, second]
 // frozen.add("fourth"); // UnsupportedOperationException
 ```
 
-Các API tương ứng gồm `Set.copyOf` và `Map.copyOf`. Chúng tạo collection không thể sửa đổi chứa các phần tử hoặc ánh xạ lấy từ nguồn tại thời điểm tạo. `List.copyOf` giữ encounter order của nguồn; thứ tự lặp của kết quả `Set.copyOf` và `Map.copyOf` không được bảo đảm theo thứ tự nguồn.
+Corresponding APIs include `Set.copyOf` and `Map.copyOf`. They create unmodifiable collections containing the elements or mappings taken from the source at creation time. `List.copyOf` preserves the source's encounter order; the iteration order of the result of `Set.copyOf` and `Map.copyOf` is not guaranteed to match the source order.
 
-`List.copyOf`, `Set.copyOf` và `Map.copyOf` không chấp nhận `null` ở nơi tương ứng: list/set không chấp nhận phần tử null, map không chấp nhận khóa hoặc giá trị null. Nếu nguồn có null, lời gọi sẽ ném `NullPointerException`.
+`List.copyOf`, `Set.copyOf`, and `Map.copyOf` do not accept `null` in their respective positions: lists/sets do not accept null elements, and maps do not accept null keys or values. If the source contains null, the call throws `NullPointerException`.
 
-### 8.1. `copyOf` không phải deep copy
+### 8.1. `copyOf` Is Not a Deep Copy
 
-Các phương thức `copyOf` sao chép cấu trúc collection và giữ các tham chiếu phần tử. Chúng không tự nhân bản trạng thái bên trong từng object.
+The `copyOf` methods copy the collection structure and retain the element references. They do not automatically clone the internal state of each object.
 
 ```java
 final class Profile {
@@ -334,56 +334,56 @@ profile.rename("An Nguyen");
 System.out.println(frozen.getFirst().nickname()); // An Nguyen
 ```
 
-Không thể thêm hoặc xóa phần tử qua `frozen`, nhưng đối tượng `Profile` được chia sẻ vẫn thay đổi được. Muốn có snapshot sâu, ứng dụng phải định nghĩa cách sao chép từng phần tử, chẳng hạn tạo DTO bất biến hoặc gọi phương thức copy phù hợp trên từng đối tượng.
+Elements cannot be added or removed through `frozen`, yet the shared `Profile` object can still be modified. To obtain a deep snapshot, the application must define how to copy each element, such as creating immutable DTOs or calling an appropriate copy method on each object.
 
-## 9. Shallow copy, deep copy và tính ổn định của snapshot
+## 9. Shallow Copy, Deep Copy, and Snapshot Stability
 
-Shallow copy sao chép các tham chiếu phần tử vào một cấu trúc collection mới. Deep copy còn tạo các đối tượng phần tử độc lập theo quy tắc sao chép của domain. Java Collections Framework không cung cấp một thao tác deep copy tổng quát vì không thể biết cách sao chép đúng cho mọi kiểu phần tử.
+A shallow copy copies element references into a new collection structure. A deep copy also creates independent element objects according to the domain's copying rules. The Java Collections Framework does not provide a general-purpose deep copy operation because it cannot know how to properly copy every element type.
 
 ```mermaid
 flowchart TD
-    A[Collection nguồn] --> B[Shallow copy]
-    A --> C[Deep copy do ứng dụng định nghĩa]
-    B --> D[Cấu trúc mới]
-    D --> E[Cùng tham chiếu phần tử]
-    C --> F[Cấu trúc mới]
-    F --> G[Phần tử được sao chép theo quy tắc domain]
+    A[Source collection] --> B[Shallow copy]
+    A --> C[Application-defined deep copy]
+    B --> D[New structure]
+    D --> E[Same element references]
+    C --> F[New structure]
+    F --> G[Elements copied per domain rules]
 ```
 
-Một snapshot shallow vẫn ổn định về cấu trúc khi nguồn thêm hoặc xóa phần tử sau thời điểm sao chép. Tuy nhiên, trạng thái của các phần tử được chia sẻ vẫn có thể thay đổi. Vì vậy, cần xác định snapshot cần ổn định ở mức nào:
+A shallow snapshot remains structurally stable when the source adds or removes elements after the copy time. However, the state of shared elements can still change. Therefore, you must determine at what level the snapshot needs to be stable:
 
-- Chỉ cần cấu trúc phần tử không đổi: shallow copy thường đủ.
-- Cần cả trạng thái từng phần tử không đổi: dùng phần tử immutable hoặc deep copy có chủ đích.
-- Cần ảnh chụp nhất quán trong môi trường nhiều luồng: cần đồng bộ hóa hoặc một cơ chế snapshot có bảo đảm nhất quán từ cấu trúc dữ liệu nguồn.
+- Only need the element structure to remain unchanged: a shallow copy is usually sufficient.
+- Also need the state of individual elements to remain unchanged: use immutable elements or an intentional deep copy.
+- Need a consistent snapshot in a multithreaded environment: synchronization or a snapshot mechanism with consistency guarantees from the source data structure is required.
 
-Không nên giả định constructor sao chép một collection đang bị nhiều luồng cập nhật sẽ tạo ra snapshot nguyên tử. Kết quả phụ thuộc hợp đồng iterator và cơ chế đồng bộ của collection nguồn; một số collection có thể ném `ConcurrentModificationException`, một số collection đồng thời cung cấp iterator weakly consistent. Nếu cần snapshot nhất quán, hãy tạo bản sao trong cùng khóa đồng bộ mà mọi bên ghi đều tuân thủ, hoặc sử dụng mô hình dữ liệu bất biến/copy-on-write phù hợp.
+Do not assume that calling a copy constructor on a collection currently being updated by multiple threads will produce an atomic snapshot. The result depends on the iterator contract and synchronization mechanism of the source collection; some collections may throw `ConcurrentModificationException`, while some concurrent collections provide weakly consistent iterators. If a consistent snapshot is needed, create the copy under the same synchronization lock that all writers obey, or use an appropriate immutable/copy-on-write data model.
 
-## 10. Chọn loại collection theo yêu cầu API
+## 10. Choosing a Collection Type by API Requirement
 
-| Nhu cầu | API nên cân nhắc | Quan hệ với nguồn |
+| Requirement | API to consider | Relationship to source |
 |---|---|---|
-| Chỉ muốn xem một đoạn list | `subList()` | View được backing bởi list gốc |
-| Muốn đọc các key/value/entry của map | `keySet()`, `values()`, `entrySet()` | View được backing bởi map |
-| Muốn duyệt ngược collection có encounter order | `reversed()` | Reverse-ordered view |
-| Muốn chặn sửa đổi qua tham chiếu trả về nhưng vẫn thấy trạng thái mới | `Collections.unmodifiableList(...)` và các wrapper tương ứng | Unmodifiable view |
-| Muốn bản sao list có thể sửa đổi | `new ArrayList<>(source)` | Cấu trúc độc lập, shallow copy |
-| Muốn snapshot list không thể sửa đổi | `List.copyOf(source)` | Unmodifiable copy |
-| Muốn collection cố định từ các phần tử đã biết | `List.of`, `Set.of`, `Map.of` | Unmodifiable collection |
+| Only want to view a slice of a list | `subList()` | View backed by the original list |
+| Want to read keys/values/entries of a map | `keySet()`, `values()`, `entrySet()` | View backed by the map |
+| Want to iterate in reverse over a collection with encounter order | `reversed()` | Reverse-ordered view |
+| Want to block modifications via returned reference while still seeing new state | `Collections.unmodifiableList(...)` and corresponding wrappers | Unmodifiable view |
+| Want a mutable copy of a list | `new ArrayList<>(source)` | Independent structure, shallow copy |
+| Want an unmodifiable snapshot of a list | `List.copyOf(source)` | Unmodifiable copy |
+| Want a fixed collection from known elements | `List.of`, `Set.of`, `Map.of` | Unmodifiable collection |
 
-Một số câu hỏi giúp chọn đúng API:
+Several questions help choose the right API:
 
-1. Người nhận có cần nhìn thấy thay đổi mới nhất của nguồn không?
-2. Người nhận có được phép thêm, xóa hoặc thay thế phần tử không?
-3. Dữ liệu cần độc lập ở mức cấu trúc hay cả trạng thái của từng phần tử?
-4. Có yêu cầu giữ encounter order không?
-5. Nguồn có thể thay đổi đồng thời trong lúc tạo bản sao không?
-6. Collection có thể chứa `null` không?
+1. Does the recipient need to see the latest changes from the source?
+2. Is the recipient allowed to add, remove, or replace elements?
+3. Does the data need to be independent at the structural level or also at the individual element state level?
+4. Is preserving encounter order required?
+5. Can the source change concurrently while creating the copy?
+6. Can the collection contain `null`?
 
-Trả lời các câu hỏi này trước khi chọn view hoặc copy giúp API thể hiện đúng quyền sở hữu và vòng đời dữ liệu.
+Answering these questions before choosing a view or copy helps the API express data ownership and lifecycle accurately.
 
-## 11. Thiết kế API trả collection an toàn
+## 11. Designing Safe Collection-Returning APIs
 
-Giả sử một lớp quản lý các quyền đã cấp:
+Suppose a class manages granted permissions:
 
 ```java
 public final class AccessPolicy {
@@ -403,12 +403,12 @@ public final class AccessPolicy {
 }
 ```
 
-Hai phương thức trả về có hợp đồng khác nhau:
+The two return methods have different contracts:
 
-- `rolesView()` trả unmodifiable view. Người gọi không thể sửa set qua tham chiếu đó, nhưng vẫn nhìn thấy role được cấp thêm về sau.
-- `rolesSnapshot()` trả unmodifiable copy. Thêm role sau khi gọi không làm thay đổi tập hợp đã trả về.
+- `rolesView()` returns an unmodifiable view. Callers cannot modify the set through that reference, yet they still see roles granted later.
+- `rolesSnapshot()` returns an unmodifiable copy. Granting roles after the call does not change the returned set.
 
-Trong ví dụ này, `Set.copyOf` không bảo đảm giữ thứ tự encounter order của `LinkedHashSet`. Nếu thứ tự là một phần của API, hãy dùng một bản sao có thứ tự rồi bọc unmodifiable:
+In this example, `Set.copyOf` does not guarantee preserving the encounter order of `LinkedHashSet`. If order is part of the API, use an ordered copy and wrap it as unmodifiable:
 
 ```java
 public Set<String> rolesSnapshotInOrder() {
@@ -416,28 +416,28 @@ public Set<String> rolesSnapshotInOrder() {
 }
 ```
 
-Phương thức này tạo cấu trúc `LinkedHashSet` riêng và bọc nó bằng unmodifiable view. Vì bản sao nền không được chia sẻ ra ngoài, người gọi không có đường truy cập trực tiếp để sửa đổi cấu trúc đó.
+This method creates a separate `LinkedHashSet` structure and wraps it in an unmodifiable view. Because the backing copy is not shared externally, callers have no direct access path to modify that structure.
 
-Nếu phần tử là mutable object, cả `rolesView()` lẫn các bản sao set nêu trên vẫn chỉ bảo vệ cấu trúc tập hợp. Với dữ liệu domain nhạy cảm, hãy trả các value object bất biến hoặc DTO đã được sao chép phù hợp.
+If elements are mutable objects, both `rolesView()` and the set copies above still protect only the set structure. For sensitive domain data, return immutable value objects or properly copied DTOs.
 
-## 12. Nguyên tắc thiết kế
+## 12. Design Principles
 
-- Dùng view khi cần một góc nhìn trên dữ liệu nguồn và chấp nhận quan hệ backing rõ ràng.
-- Dùng unmodifiable view để giới hạn quyền sửa đổi qua một tham chiếu, không dùng nó như snapshot.
-- Dùng constructor sao chép khi cần cấu trúc độc lập và muốn người nhận có thể sửa đổi bản sao.
-- Dùng `copyOf` khi cần cấu trúc độc lập và không cho phép người nhận sửa đổi collection.
-- Phân biệt shallow copy với deep copy; collection copy không tự sao chép object phần tử.
-- Chỉ gọi dữ liệu là snapshot khi đã xác định thời điểm chụp và mức độ ổn định cần bảo đảm.
-- Không tạo snapshot từ nguồn đang thay đổi đồng thời nếu chưa xác định cơ chế nhất quán.
-- Ghi rõ trong tài liệu API liệu collection trả về là view live hay snapshot, có giữ encounter order và có hỗ trợ sửa đổi hay không.
+- Use a view when you need a perspective over source data and accept an explicit backing relationship.
+- Use an unmodifiable view to restrict modification rights through a reference; do not use it as a snapshot.
+- Use a copy constructor when an independent structure is needed and the recipient should be able to modify the copy.
+- Use `copyOf` when an independent structure is needed and the recipient should not be allowed to modify the collection.
+- Distinguish shallow copy from deep copy; copying a collection does not automatically copy element objects.
+- Only refer to data as a snapshot when the capture time and required level of stability have been defined.
+- Do not create a snapshot from a concurrently mutating source without a defined consistency mechanism.
+- Clearly document in the API whether the returned collection is a live view or a snapshot, whether it preserves encounter order, and whether it supports modification.
 
-View, copy, snapshot và unmodifiable collection giải quyết những nhu cầu khác nhau. Khi hiểu rõ dữ liệu nào được chia sẻ, ai có thể thay đổi cấu trúc và trạng thái phần tử có được sao chép hay không, ta có thể thiết kế API collection an toàn, dễ dự đoán và phù hợp với vòng đời dữ liệu.
+Views, copies, snapshots, and unmodifiable collections solve different problems. By understanding clearly what data is shared, who can mutate the structure, and whether element state is copied, you can design collection APIs that are safe, predictable, and aligned with data lifecycles.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `Collection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html): hợp đồng collection và các thao tác sửa đổi tùy chọn.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `subList`, `copyOf`, thứ tự và hợp đồng của list.
-- [Java SE 21 API — `Map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): các backed view `keySet`, `values` và `entrySet`, cùng `copyOf`.
-- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable wrappers và các collection utility hiện hành.
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): reverse-ordered view trong Java 21.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): thiết kế encounter order và view đảo chiều.
+- [Java SE 21 API — `Collection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html): collection contract and optional modification operations.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `subList`, `copyOf`, ordering, and list contract.
+- [Java SE 21 API — `Map`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): backed views `keySet`, `values`, and `entrySet`, as well as `copyOf`.
+- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable wrappers and current collection utilities.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): reverse-ordered view in Java 21.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design of encounter order and reverse views.

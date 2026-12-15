@@ -1,14 +1,14 @@
-# Quy tắc lựa chọn lớp theo phiên bản runtime trong Multi-Release JAR
+# Runtime Version Class Selection Rules in Multi-Release JARs
 
-Multi-Release JAR (MR-JAR) cho phép một JAR chứa nhiều phiên bản của cùng một class hoặc resource để chạy trên các phiên bản Java khác nhau. Runtime chọn bản phù hợp dựa trên **feature version** của chính JVM đang chạy. Ví dụ, nếu JAR có bản gốc, bản Java 17 và bản Java 21 thì JDK 24 chọn bản Java 21; JDK 17 chọn bản Java 17; runtime chưa có bản thay thế sẽ dùng bản gốc.
+A Multi-Release JAR (MR-JAR) allows a single JAR to contain multiple versions of the same class or resource to run on different Java versions. The runtime chooses the appropriate version based on the **feature version** of the running JVM itself. For example, if a JAR contains a base version, a Java 17 version, and a Java 21 version, JDK 24 selects the Java 21 version; JDK 17 selects the Java 17 version; runtimes without a matching alternative use the base version.
 
-MR-JAR là cơ chế chuẩn của JDK từ Java 9, hữu ích khi một thư viện cần giữ khả năng chạy trên baseline cũ nhưng muốn tận dụng API hoặc tối ưu riêng trên JDK mới. Một JAR duy nhất có thể phục vụ nhiều runtime mà không cần đổi tên artifact.
+MR-JAR is a standard JDK feature since Java 9, useful when a library needs to preserve compatibility on an older baseline while leveraging APIs or optimizations on newer JDKs. A single JAR can serve multiple runtimes without changing the artifact name.
 
-## 1. Cấu trúc của Multi-Release JAR
+## 1. Structure of a Multi-Release JAR
 
-Một MR-JAR giữ class/resource dùng làm baseline ở thư mục gốc của JAR. Các bản thay thế nằm dưới `META-INF/versions/<N>/`, trong đó `N` là feature version Java từ 9 trở lên.
+An MR-JAR keeps baseline classes and resources in the JAR root directory. Alternative versions reside under `META-INF/versions/<N>/`, where `N` is a Java feature version of 9 or higher.
 
-Ví dụ:
+Example:
 
 ```text
 version-choice.jar
@@ -26,13 +26,13 @@ version-choice.jar
             └── VersionChoice.class
 ```
 
-Đường dẫn logic của hai class `VersionChoice.class` giống nhau. Bản ở thư mục gốc là baseline; các bản trong `versions/17` và `versions/21` thay thế class đó khi runtime phù hợp.
+The logical path of the `VersionChoice.class` entries is identical. The copy in the root directory is the baseline; the copies in `versions/17` and `versions/21` override that class on matching runtimes.
 
-Không đặt số phiên bản theo dạng `1.7`, `17.0.1` hoặc tên thư mục tùy ý. Tên thư mục phải là feature version dạng số nguyên, ví dụ `9`, `11`, `17`, `21`.
+Do not use version numbers such as `1.7`, `17.0.1`, or arbitrary directory names. The directory name must be an integer feature version, such as `9`, `11`, `17`, or `21`.
 
-## 2. Bật chế độ Multi-Release trong manifest
+## 2. Enabling Multi-Release Mode in the Manifest
 
-Chỉ có thư mục `META-INF/versions` chưa đủ để tạo MR-JAR. Manifest phải khai báo thuộc tính `Multi-Release: true` trong main section:
+Merely having a `META-INF/versions` directory is not enough to create an MR-JAR. The manifest must declare the `Multi-Release: true` attribute in the main section:
 
 ```text
 Manifest-Version: 1.0
@@ -40,37 +40,37 @@ Multi-Release: true
 
 ```
 
-Thuộc tính này cho runtime biết archive có các entry thay thế theo phiên bản. Nếu thiếu hoặc mang giá trị khác `true`, các đường dẫn dưới `META-INF/versions` không được dùng để thay thế class/resource ở thư mục gốc.
+This attribute tells the runtime that the archive contains version-specific alternative entries. If it is missing or has any value other than `true`, paths under `META-INF/versions` are not used to override classes or resources at the root.
 
-Manifest cần có dòng trống kết thúc main section. Dùng đúng manifest của JAR khi đóng gói; kiểm tra lại bằng `jar --list` và `jar --validate`.
+The manifest must end its main section with a blank line. Use the proper JAR manifest when packaging; verify again with `jar --list` and `jar --validate`.
 
-## 3. Quy tắc runtime chọn class
+## 3. Runtime Class Selection Rules
 
-Khi class loader cần đọc một đường dẫn logic trong MR-JAR đã bật `Multi-Release: true`, runtime xét các thư mục version theo thứ tự từ cao xuống thấp:
+When a class loader needs to read a logical path in an MR-JAR with `Multi-Release: true` enabled, the runtime checks version directories in descending order:
 
-1. Lấy feature version của runtime, ví dụ JDK 24 có feature version là `24`.
-2. Tìm entry tương ứng trong `META-INF/versions/24/`, rồi giảm dần tới `META-INF/versions/9/`.
-3. Chọn entry đầu tiên tồn tại, tức entry có version cao nhất nhưng không vượt quá runtime version.
-4. Nếu không có entry versioned phù hợp, dùng entry ở thư mục gốc của JAR.
+1. Obtain the runtime's feature version; for example, JDK 24 has feature version `24`.
+2. Look for the corresponding entry in `META-INF/versions/24/`, then step down through `META-INF/versions/9/`.
+3. Select the first entry that exists—that is, the entry with the highest version not exceeding the runtime version.
+4. If no matching versioned entry exists, use the entry in the JAR root directory.
 
-Ví dụ với JAR chỉ có bản gốc, `versions/17` và `versions/21`:
+Example with a JAR that only contains a base version, `versions/17`, and `versions/21`:
 
-| Runtime | Entry được chọn | Lý do |
+| Runtime | Selected entry | Reason |
 |---|---|---|
-| Java 8 | Bản gốc | Runtime trước Java 9 không áp dụng cơ chế MR-JAR. |
-| Java 9 | Bản gốc | Chưa có entry versioned nào có version nhỏ hơn hoặc bằng 9. |
-| Java 17 | `META-INF/versions/17/...` | Có bản 17 và không có bản cao hơn phù hợp. |
-| Java 20 | `META-INF/versions/17/...` | Bản 21 cao hơn runtime nên bị bỏ qua. |
-| Java 21 | `META-INF/versions/21/...` | Bản 21 vừa khớp runtime. |
-| Java 24 | `META-INF/versions/21/...` | Bản 21 là bản cao nhất không vượt quá 24. |
+| Java 8 | Base version | Runtimes prior to Java 9 do not apply the MR-JAR mechanism. |
+| Java 9 | Base version | No versioned entry exists with a version less than or equal to 9. |
+| Java 17 | `META-INF/versions/17/...` | Version 17 exists and no higher matching version exists. |
+| Java 20 | `META-INF/versions/17/...` | Version 21 is higher than the runtime and is skipped. |
+| Java 21 | `META-INF/versions/21/...` | Version 21 matches the runtime. |
+| Java 24 | `META-INF/versions/21/...` | Version 21 is the highest version not exceeding 24. |
 
-Runtime không yêu cầu phải có thư mục cho mọi phiên bản Java. Chỉ tạo các bản thay thế khi thực sự cần thay đổi implementation hoặc sử dụng API mới.
+The runtime does not require directories for every Java version. Create alternatives only when you genuinely need a different implementation or want to use newer APIs.
 
-## 4. Baseline và các bản thay thế
+## 4. Baseline and Alternative Versions
 
-Baseline là class/resource ở thư mục gốc. Nó phải chạy được trên phiên bản Java thấp nhất mà thư viện cam kết hỗ trợ. Mọi class mà baseline tham chiếu cũng phải tương thích với phiên bản đó.
+The baseline consists of the classes and resources in the root directory. It must run on the lowest Java version that the library commits to supporting. Every class referenced by the baseline must also be compatible with that version.
 
-Ví dụ, thư viện hỗ trợ Java 9 trở lên có thể biên dịch baseline bằng `javac --release 9`. Bản thay thế trong `versions/17` có thể biên dịch bằng `--release 17` và dùng API được bổ sung trong Java 17. Bản `versions/21` có thể dùng API của Java 21.
+For example, a library supporting Java 9 and later can compile its baseline with `javac --release 9`. The alternative in `versions/17` can be compiled with `--release 17` and use APIs added in Java 17. The `versions/21` version can use Java 21 APIs.
 
 ```shell
 javac --release 9  -d base-classes  base-src/com/acme/version/*.java
@@ -78,29 +78,29 @@ javac --release 17 -d v17-classes   v17-src/com/acme/version/VersionChoice.java
 javac --release 21 -d v21-classes   v21-src/com/acme/version/VersionChoice.java
 ```
 
-`--release N` giới hạn cả class-file target và tập API Java mà source được phép sử dụng. Nhờ đó, bản baseline không vô tình gọi API chỉ tồn tại ở runtime mới hơn.
+`--release N` constrains both the class-file target and the set of Java APIs the source is allowed to use. As a result, the baseline cannot accidentally call APIs that exist only on newer runtimes.
 
-Không nhất thiết phải tạo bản cho Java 17 hoặc 21 chỉ vì các phiên bản đó tồn tại. Nếu baseline đã đáp ứng hiệu năng và hành vi, runtime mới có thể tiếp tục dùng baseline.
+You do not have to create versions for Java 17 or 21 just because those versions exist. If the baseline already meets performance and behavioral requirements, newer runtimes can continue using the baseline.
 
-## 5. Tính nhất quán của API giữa các phiên bản
+## 5. API Consistency Across Versions
 
-Các class thay thế phải giữ hợp đồng mà consumer nhìn thấy nhất quán giữa các runtime. Đặc biệt, không thiết kế một bản versioned có public API khác với baseline để consumer phải biên dịch theo một tập method khác tùy runtime.
+Alternative classes must keep the contract visible to consumers consistent across runtimes. In particular, do not design a versioned variant whose public API differs from the baseline such that consumers would need to compile against a different set of methods depending on the runtime.
 
-JAR tool cung cấp `jar --validate` để kiểm tra API được export bởi MR-JAR có nhất quán giữa các release hay không. Công cụ cũng phát hiện trường hợp một public class mới chỉ xuất hiện ở thư mục versioned mà không có entry tương ứng ở baseline.
+The JAR tool provides `jar --validate` to verify that the APIs exported by an MR-JAR are consistent across releases. It also detects cases where a new public class appears only in a versioned directory without a corresponding entry in the baseline.
 
 ```shell
 jar --validate --file version-choice.jar
 ```
 
-Với archive hợp lệ, lệnh kết thúc thành công. Hãy chạy kiểm tra trên artifact build trước khi phát hành. Kiểm tra này không thay thế test hành vi, kiểm thử tương thích nhị phân hoặc test trên từng runtime mục tiêu.
+For a valid archive, the command exits successfully. Run this check on the built artifact before release. This check does not replace behavioral tests, binary compatibility tests, or testing on each target runtime.
 
-Implementation bên trong có thể khác nhau theo version, miễn là hợp đồng API cần thiết được giữ ổn định. Nếu cần thêm một API công khai mới, hãy thiết kế chiến lược tương thích rõ ràng thay vì chỉ thêm class vào một thư mục versioned.
+Internal implementations may differ per version as long as the required API contract remains stable. If you need to add a new public API, design a clear compatibility strategy rather than merely adding a class to a versioned directory.
 
-## 6. Tạo Multi-Release JAR bằng `jar`
+## 6. Creating a Multi-Release JAR with `jar`
 
-Ví dụ dưới đây tạo một thư viện có baseline Java 9 và hai bản thay thế Java 17, Java 21.
+The example below creates a library with a Java 9 baseline and two alternatives for Java 17 and Java 21.
 
-Cấu trúc source:
+Source structure:
 
 ```text
 project/
@@ -147,7 +147,7 @@ public class Main {
 }
 ```
 
-**Bản Java 17 — `v17-src/com/acme/version/VersionChoice.java`:**
+**Java 17 version — `v17-src/com/acme/version/VersionChoice.java`:**
 
 ```java
 package com.acme.version;
@@ -163,9 +163,9 @@ public final class VersionChoice {
 }
 ```
 
-`String.strip()` có từ Java 11, nên source này được biên dịch với `--release 17` và chỉ được runtime 17 trở lên chọn.
+`String.strip()` has existed since Java 11, so this source is compiled with `--release 17` and is selected only by Java 17 and later runtimes.
 
-**Bản Java 21 — `v21-src/com/acme/version/VersionChoice.java`:**
+**Java 21 version — `v21-src/com/acme/version/VersionChoice.java`:**
 
 ```java
 package com.acme.version;
@@ -180,9 +180,9 @@ public final class VersionChoice {
 }
 ```
 
-### Biên dịch và đóng gói
+### Compiling and packaging
 
-Chạy các lệnh từ thư mục `project/` bằng JDK 17 trở lên:
+Run these commands from the `project/` directory using JDK 17 or later:
 
 ```shell
 javac --release 9  -d base-classes base-src/com/acme/version/*.java
@@ -194,52 +194,52 @@ jar --update --file version-choice.jar --release 17 -C v17-classes .
 jar --update --file version-choice.jar --release 21 -C v21-classes .
 ```
 
-`--release 17` và `--release 21` trong lệnh `jar --update` đặt các file theo sau vào `META-INF/versions/17` và `META-INF/versions/21`. Đây là tùy chọn của JAR tool, khác với `javac --release` dùng để biên dịch source.
+`--release 17` and `--release 21` in the `jar --update` commands place the following files into `META-INF/versions/17` and `META-INF/versions/21`. This is a `jar` tool option, distinct from `javac --release` used to compile sources.
 
-### Kiểm tra nội dung archive
+### Inspecting archive contents
 
 ```shell
 jar --list --file version-choice.jar
 jar --validate --file version-choice.jar
 ```
 
-Trong danh sách archive cần thấy baseline ở `com/acme/version/VersionChoice.class` và các bản thay thế ở `META-INF/versions/17/...` cùng `META-INF/versions/21/...`. `jar --validate` xác nhận tính nhất quán của API giữa các release.
+The archive listing should show the baseline at `com/acme/version/VersionChoice.class` and the alternatives at `META-INF/versions/17/...` and `META-INF/versions/21/...`. `jar --validate` verifies API consistency across releases.
 
-## 7. Chạy cùng một JAR trên runtime khác nhau
+## 7. Running the Same JAR on Different Runtimes
 
-Chạy ứng dụng trên JDK 24:
+Run the application on JDK 24:
 
 ```shell
 java -cp version-choice.jar com.acme.version.Main
 ```
 
-Stdout trên JDK 24.0.2:
+Stdout on JDK 24.0.2:
 
 ```text
 Java 21+ implementation
 ```
 
-JDK 24 chọn bản 21 vì đây là thư mục version cao nhất không vượt quá feature version 24.
+JDK 24 selects version 21 because it is the highest version directory not exceeding feature version 24.
 
-Để kiểm tra lựa chọn như runtime 17 trên một JDK mới, có thể dùng thuộc tính kiểm thử `jdk.util.jar.version`:
+To test selection as runtime 17 on a newer JDK, you can use the testing property `jdk.util.jar.version`:
 
 ```shell
 java -Djdk.util.jar.version=17 -cp version-choice.jar com.acme.version.Main
 ```
 
-Stdout trên JDK 24.0.2 với version override 17:
+Stdout on JDK 24.0.2 with version override 17:
 
 ```text
 Java 17+ implementation
 ```
 
-Đây là cách kiểm tra lựa chọn entry trên một JDK mới. Trước khi phát hành, vẫn nên chạy test trên các JDK thực tế mà thư viện cam kết hỗ trợ, vì version override không thay thế việc kiểm tra toàn bộ runtime, verifier và API availability của từng JDK.
+This is a way to check entry selection on a newer JDK. Before releasing, still run tests on the actual JDKs your library commits to supporting, because the version override does not replace verifying the full runtime, verifier, and API availability of each JDK.
 
-## 8. Kiểm tra entry được chọn bằng `JarFile`
+## 8. Inspecting the Selected Entry with `JarFile`
 
-Cần phân biệt class loader của ứng dụng với API đọc JAR trực tiếp. Các constructor cũ của `JarFile`, ví dụ `new JarFile(file)`, sử dụng base version để giữ hành vi đọc archive truyền thống. Vì vậy, gọi `getJarEntry()` trên đối tượng này không mặc nhiên trả bản theo runtime hiện tại.
+Distinguish the application's class loader from direct JAR-reading APIs. Older `JarFile` constructors, such as `new JarFile(file)`, use the base version to preserve traditional archive-reading behavior. Therefore, calling `getJarEntry()` on such an instance does not automatically return the entry for the current runtime.
 
-Nếu cần đọc view theo runtime, truyền `JarFile.runtimeVersion()` vào constructor có tham số `Runtime.Version`:
+To read the runtime-specific view, pass `JarFile.runtimeVersion()` to the constructor accepting `Runtime.Version`:
 
 ```java
 import java.io.File;
@@ -262,76 +262,76 @@ public class InspectMultiReleaseJar {
 }
 ```
 
-Trên JDK 24.0.2 với JAR ví dụ, output:
+On JDK 24.0.2 with the example JAR, output:
 
 ```text
 runtime version: 24
 selected entry: META-INF/versions/21/com/acme/version/VersionChoice.class
 ```
 
-Muốn xem một release cụ thể, truyền `Runtime.Version.parse("17")` thay cho `JarFile.runtimeVersion()`. Muốn đọc baseline, truyền `JarFile.baseVersion()`. `JarEntry.getRealName()` cho biết đường dẫn entry thực tế đã được chọn.
+To inspect a specific release, pass `Runtime.Version.parse("17")` instead of `JarFile.runtimeVersion()`. To read the baseline, pass `JarFile.baseVersion()`. `JarEntry.getRealName()` reports the actual physical entry path that was selected.
 
-Không nhầm `JarFile` với `ZipFile`: `JarFile` có API hiểu multi-release và có thể trả view theo version; `ZipFile` là API đọc ZIP thô, không tự áp dụng quy tắc chọn entry logic của MR-JAR.
+Do not confuse `JarFile` with `ZipFile`: `JarFile` has multi-release-aware APIs and can return a versioned view; `ZipFile` is a raw ZIP reader and does not automatically apply MR-JAR logical entry selection rules.
 
-## 9. Phân tích đúng phiên bản bằng `jdeps`
+## 9. Analyzing the Right Version with `jdeps`
 
-`jdeps` có tùy chọn `--multi-release N` để phân tích class variant tương ứng với release mục tiêu. Điều này quan trọng khi bản 17 và bản 21 có dependency khác nhau.
+`jdeps` has a `--multi-release N` option to analyze the class variant corresponding to a target release. This matters when the 17 and 21 versions have different dependencies.
 
 ```shell
 jdeps --multi-release 17 -verbose:class version-choice.jar
 jdeps --multi-release 21 -verbose:class version-choice.jar
 ```
 
-`--multi-release 17` yêu cầu `jdeps` phân tích view của release 17; `--multi-release 21` phân tích view của release 21. Đây là lựa chọn phiên bản cho phân tích tĩnh, không thay đổi runtime đang chạy.
+`--multi-release 17` tells `jdeps` to analyze the release 17 view; `--multi-release 21` analyzes the release 21 view. This is a version selection for static analysis and does not alter the running runtime.
 
-Đừng phân tích MR-JAR bằng một release mặc định rồi kết luận rằng mọi phiên bản của class đều có cùng dependency. Hãy phân tích các release mà dự án thực sự hỗ trợ.
+Do not analyze an MR-JAR using a single default release and conclude that every version of a class has the same dependencies. Analyze all releases that the project actually supports.
 
-## 10. Quy tắc áp dụng cho classpath và module path
+## 10. Rules Applying to Classpath and Module Path
 
-MR-JAR có thể được sử dụng khi JAR nằm trên classpath hoặc module path. Runtime áp dụng lựa chọn versioned entry trong archive khi nạp class/resource. Vị trí JAR vẫn quyết định cách module system nhìn nhận dependency; MR-JAR không tự biến một JAR không có module descriptor thành explicit named module.
+An MR-JAR can be used whether the JAR is on the classpath or on the module path. The runtime applies versioned entry selection within the archive when loading classes and resources. Where the JAR is placed still determines how the module system views dependencies; an MR-JAR does not automatically turn a JAR without a module descriptor into an explicit named module.
 
-Nếu cùng một class tồn tại trong nhiều JAR trên classpath, thứ tự classpath vẫn quyết định archive nào được tìm trước. Quy tắc chọn version chỉ được áp dụng bên trong JAR đã được chọn; MR-JAR không thay đổi thứ tự ưu tiên giữa các JAR.
+If the same class exists in multiple JARs on the classpath, classpath order still determines which archive is searched first. Version selection applies only inside the chosen JAR; MR-JAR does not change precedence between JARs.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Runtime luôn dùng baseline. | Manifest thiếu `Multi-Release: true`, sai vị trí manifest hoặc sai tên thư mục version. | Kiểm tra manifest và `jar --list --file`. |
-| JDK 24 không chọn bản 21. | Entry không nằm dưới `META-INF/versions/21/`, hoặc JAR không được đánh dấu multi-release. | Kiểm tra đúng đường dẫn archive và manifest. |
-| JDK 17 cố dùng class Java 21. | Cấu trúc version bị đặt sai hoặc đang đọc entry thô thay vì view MR-aware. | Kiểm tra class loader/JarFile API và version directory. |
-| Runtime mới hơn vẫn dùng bản 17. | Không có thư mục version cao hơn phù hợp, hoặc bản mới chưa được đóng gói vào JAR. | Kiểm tra `jar --list` và tạo lại artifact. |
-| `NoSuchMethodError` hoặc `LinkageError` trên một runtime. | Bản versioned có API/bytecode không tương thích với consumer hoặc dependency của runtime đó. | Giữ API ổn định, biên dịch đúng `--release` và test trên runtime mục tiêu. |
-| `jar --validate` báo API không nhất quán. | Versioned class làm thay đổi public API hoặc thêm public class không có ở baseline. | Đồng bộ hợp đồng API giữa các release rồi validate lại. |
-| `JarFile` đọc bản gốc trong khi class loader dùng bản mới. | Đang dùng constructor cũ của `JarFile`, vốn mở base version. | Dùng constructor có `JarFile.runtimeVersion()` khi cần view runtime. |
-| `jdeps` báo dependency khác với ứng dụng đang chạy. | Phân tích sai release hoặc chỉ phân tích một variant. | Dùng `jdeps --multi-release N` cho từng release mục tiêu. |
+| Runtime always uses the baseline. | Manifest lacks `Multi-Release: true`, manifest is in the wrong location, or version directory names are invalid. | Check the manifest and `jar --list --file`. |
+| JDK 24 does not pick version 21. | Entry is not under `META-INF/versions/21/`, or the JAR is not marked multi-release. | Check the exact archive path and manifest. |
+| JDK 17 tries to use a Java 21 class. | Version structure is misconfigured or raw entries are being read instead of an MR-aware view. | Check class loader / `JarFile` API usage and version directories. |
+| Newer runtime still uses version 17. | No higher matching version directory exists, or the newer version was not packaged into the JAR. | Check `jar --list` and rebuild the artifact. |
+| `NoSuchMethodError` or `LinkageError` on a runtime. | Versioned class has an API or bytecode incompatible with consumers or that runtime's dependencies. | Keep the API stable, compile with the proper `--release`, and test on target runtimes. |
+| `jar --validate` reports inconsistent API. | A versioned class alters the public API or adds a public class absent from the baseline. | Align the API contract across releases and revalidate. |
+| `JarFile` reads the base version while the class loader uses the newer one. | Using an older `JarFile` constructor, which opens the base version. | Use the constructor taking `JarFile.runtimeVersion()` when a runtime view is needed. |
+| `jdeps` reports dependencies different from the running application. | Analyzing the wrong release or only a single variant. | Use `jdeps --multi-release N` for each target release. |
 
-Runtime chọn bản versioned phù hợp trước khi định nghĩa class. Nếu bản được chọn bị lỗi xác minh, thiếu dependency hoặc không tương thích, JVM không tự động thử lại bản thấp hơn hay baseline. Phải sửa artifact và kiểm thử lại.
+The runtime selects the appropriate versioned entry before defining the class. If the selected version fails verification, lacks dependencies, or is incompatible, the JVM does not automatically fall back to a lower version or the baseline. You must fix the artifact and retest.
 
-## 12. Quy trình phát hành MR-JAR
+## 12. MR-JAR Release Process
 
-1. Xác định baseline Java thấp nhất cần hỗ trợ.
-2. Biên dịch source baseline bằng `javac --release <baseline>`.
-3. Chỉ tạo versioned implementation cho các release thực sự cần tối ưu hoặc dùng API mới.
-4. Biên dịch từng variant bằng `javac --release <N>` tương ứng.
-5. Tạo manifest có `Multi-Release: true` và đóng gói các variant dưới `META-INF/versions/<N>/`.
-6. Chạy `jar --list` để kiểm tra cấu trúc và `jar --validate` để kiểm tra API nhất quán.
-7. Chạy ứng dụng trên từng JDK được hỗ trợ; có thể dùng `jdk.util.jar.version` để kiểm tra nhanh selection khi phát triển.
-8. Chạy `jdeps --multi-release N` trên từng release cần hỗ trợ và xử lý dependency khác nhau.
-9. Kiểm tra checksum, nội dung artifact cuối và chạy integration test trước khi phát hành.
+1. Determine the lowest Java baseline that needs to be supported.
+2. Compile baseline sources with `javac --release <baseline>`.
+3. Create versioned implementations only for releases that genuinely need optimizations or new APIs.
+4. Compile each variant with its corresponding `javac --release <N>`.
+5. Create a manifest with `Multi-Release: true` and package variants under `META-INF/versions/<N>/`.
+6. Run `jar --list` to verify layout and `jar --validate` to check API consistency.
+7. Run the application on each supported JDK; `jdk.util.jar.version` can be used for quick selection checks during development.
+8. Run `jdeps --multi-release N` for each supported release and handle differing dependencies.
+9. Verify checksums, final artifact contents, and run integration tests before release.
 
 ## 13. Checklist
 
-- Manifest có `Multi-Release: true` trong main section.
-- Baseline nằm ở đường dẫn class/resource thông thường trong JAR.
-- Mỗi bản thay thế nằm đúng dưới `META-INF/versions/<N>/` với `N` là feature version từ 9 trở lên.
-- Runtime chọn bản version cao nhất không vượt quá feature version hiện tại; nếu không có thì dùng baseline.
-- Source baseline chỉ sử dụng API có trong baseline release.
-- Mỗi variant được biên dịch bằng `javac --release` phù hợp.
-- Public API giữa các release nhất quán và `jar --validate` thành công.
-- Test trên các runtime mục tiêu và phân tích từng variant bằng `jdeps --multi-release N`.
-- Khi đọc trực tiếp bằng `JarFile`, chọn rõ `runtimeVersion()`, version cụ thể hoặc `baseVersion()`.
+- Manifest has `Multi-Release: true` in the main section.
+- Baseline resides at normal class/resource paths inside the JAR.
+- Each alternative resides directly under `META-INF/versions/<N>/` with `N` as a feature version of 9 or higher.
+- Runtime selects the highest version not exceeding the current feature version; otherwise it uses the baseline.
+- Baseline sources use only APIs available in the baseline release.
+- Each variant is compiled with the appropriate `javac --release`.
+- Public APIs across releases are consistent and `jar --validate` succeeds.
+- Tested on target runtimes and each variant analyzed with `jdeps --multi-release N`.
+- When reading directly with `JarFile`, explicitly select `runtimeVersion()`, a specific version, or `baseVersion()`.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 238 — Multi-Release JAR Files](https://openjdk.org/jeps/238)
 - [Java API — `JarFile` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/jar/JarFile.html)

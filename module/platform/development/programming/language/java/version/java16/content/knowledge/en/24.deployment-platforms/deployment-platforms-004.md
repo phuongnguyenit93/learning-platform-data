@@ -1,69 +1,69 @@
-# Windows AArch64 port và ý nghĩa của chạy Java native trên ARM64
+# Windows AArch64 Port and What Running Native Java on ARM64 Means
 
-Java 16 đưa port Windows/AArch64 vào OpenJDK thông qua JEP 388. Thay đổi này giúp HotSpot chạy trực tiếp trên Windows dành cho bộ xử lý ARM64, thay vì chỉ có thể chạy một JDK x64 thông qua lớp giả lập. Nền tảng ARM64 vẫn được hỗ trợ trong các dòng JDK hiện đại, nhưng khi triển khai cần chọn đúng bản dựng JDK và đúng kiến trúc của các thư viện native đi kèm.
+Java 16 brought the Windows/AArch64 port into OpenJDK through JEP 388. This change allows HotSpot to run directly on Windows for ARM64 processors, instead of only being able to run an x64 JDK through an emulation layer. The ARM64 platform continues to be supported in modern JDK lines, though when deploying you must select the right JDK build and the right architecture for bundled native libraries.
 
-Trong ngữ cảnh này, “Java native trên ARM64” có nghĩa là tiến trình JVM được biên dịch cho kiến trúc ARM64. Nó không có nghĩa ứng dụng Java đã được biên dịch thành executable native bằng GraalVM Native Image. Bytecode Java vẫn giữ tính độc lập kiến trúc; JVM và mã native mà ứng dụng nạp mới phải phù hợp với kiến trúc tiến trình.
+In this context, "native Java on ARM64" means the JVM process itself is compiled for the ARM64 architecture. It does not mean the Java application has been compiled into a native executable using GraalVM Native Image. Java bytecode remains architecture-independent; it is the JVM and the native code loaded by the application that must match the process architecture.
 
-## 1. JEP 388 đã bổ sung điều gì?
+## 1. What did JEP 388 add?
 
-Trước port Windows/AArch64, Windows trên máy ARM64 có thể chạy một số ứng dụng x86 thông qua giả lập, nhưng OpenJDK chưa có port HotSpot chính thức cho Windows ARM64 trong dòng chính. JEP 388 tích hợp hỗ trợ Windows/AArch64 vào OpenJDK 16.
+Before the Windows/AArch64 port, Windows on ARM64 machines could run some x86 applications through emulation, but OpenJDK had no official HotSpot port for Windows ARM64 in the mainline. JEP 388 integrated Windows/AArch64 support into OpenJDK 16.
 
-Port này bao gồm phần triển khai nền tảng cần thiết để JVM hoạt động trên Windows ARM64, trong đó có HotSpot, bộ sinh mã JIT cho AArch64 và các phần tương tác với hệ điều hành. Đây là công việc ở tầng runtime/JVM, không yêu cầu thay đổi mã nguồn Java của ứng dụng chỉ vì chuyển từ CPU x64 sang ARM64.
+This port includes the foundational implementation needed for the JVM to operate on Windows ARM64, including HotSpot, the JIT code generator for AArch64, and OS interaction components. This is runtime/JVM-level work and does not require changes to an application's Java source code just because it moves from an x64 CPU to ARM64.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- JEP 388 được đưa vào OpenJDK 16.
-- Hỗ trợ Windows/AArch64 sau đó cũng được backport vào dòng OpenJDK 11; vì vậy đây không phải khả năng chỉ tồn tại ở Java 16.
-- Port này dành cho Windows 64-bit trên ARM64, không phải Windows ARM 32-bit.
-- Các bản phân phối JDK có thể khác nhau về phiên bản Windows, kiến trúc, công cụ đóng gói và thời gian hỗ trợ.
+- JEP 388 was integrated into OpenJDK 16.
+- Windows/AArch64 support was subsequently backported to the OpenJDK 11 line as well; thus it is not a capability limited to Java 16.
+- This port is for 64-bit Windows on ARM64, not 32-bit Windows ARM.
+- JDK distributions may differ in supported Windows versions, architectures, packaging tools, and support timelines.
 
-JEP 388 là một thay đổi nền tảng của JDK. Với ứng dụng mới, hãy dùng phiên bản LTS còn được nhà cung cấp hỗ trợ và kiểm tra ma trận Windows ARM64 của bản phân phối đó; không nên triển khai JDK 16 chỉ vì port được giới thiệu ở phiên bản này.
+JEP 388 is a JDK platform change. For new applications, use an LTS version still supported by the vendor and check that distribution's Windows ARM64 matrix; do not deploy JDK 16 simply because the port was introduced in this release.
 
-## 2. AArch64, ARM64 và x64 là gì?
+## 2. What are AArch64, ARM64, and x64?
 
-`AArch64` là tên kiến trúc tập lệnh ARM 64-bit; `ARM64` là tên thường dùng trong hệ sinh thái Windows và công cụ của Microsoft. Hai tên này cùng chỉ nền tảng ARM 64-bit trong bối cảnh chọn JDK Windows.
+`AArch64` is the name of the 64-bit ARM instruction set architecture; `ARM64` is the name commonly used in the Windows ecosystem and Microsoft tooling. Both names refer to the same 64-bit ARM platform in the context of choosing a Windows JDK.
 
-`x64` là kiến trúc 64-bit thuộc họ x86 của Intel/AMD. Đây là kiến trúc khác với ARM64, dù cả hai đều là hệ thống 64-bit.
+`x64` is the 64-bit architecture of the Intel/AMD x86 family. It is a different architecture from ARM64, even though both are 64-bit systems.
 
-| Thuộc tính | Windows x64 | Windows ARM64 |
+| Property | Windows x64 | Windows ARM64 |
 |---|---|---|
 | CPU instruction set | x86-64 | AArch64/ARM64 |
-| JDK native | Windows x64 JDK | Windows AArch64/ARM64 JDK |
-| JNI DLL | DLL x64 | DLL ARM64 |
-| Bytecode Java | Dùng được nếu JDK hỗ trợ class-file version | Dùng được nếu JDK hỗ trợ class-file version |
-| Mã JIT | JVM sinh mã máy x64 | JVM sinh mã máy ARM64 |
+| Native JDK | Windows x64 JDK | Windows AArch64/ARM64 JDK |
+| JNI DLL | x64 DLL | ARM64 DLL |
+| Java bytecode | Usable if the JDK supports the class-file version | Usable if the JDK supports the class-file version |
+| JIT code | JVM emits x64 machine code | JVM emits ARM64 machine code |
 
-Không nên nhầm `ARM64` với `ARM32`, `x86` hoặc `x64`. Một DLL có thể cùng định dạng PE nhưng vẫn không thể nạp vào tiến trình có kiến trúc khác.
+Do not confuse `ARM64` with `ARM32`, `x86`, or `x64`. Two DLLs may share the same PE format and still be unable to load into processes of different architectures.
 
-## 3. JVM native ARM64 khác gì với chạy JDK x64 qua giả lập?
+## 3. How does a native ARM64 JVM differ from running an x64 JDK under emulation?
 
-Trên Windows 11 ARM64, Windows có thể chạy ứng dụng x64 thông qua lớp giả lập. Khi chạy một JDK x64 theo cách này, chính tiến trình `java.exe` là tiến trình x64 được giả lập. JVM native ARM64 là tiến trình ARM64 thực thi trực tiếp trên CPU ARM64.
+On Windows 11 ARM64, Windows can run x64 applications through an emulation layer. When running an x64 JDK this way, the `java.exe` process itself is an emulated x64 process. A native ARM64 JVM is an ARM64 process executing directly on the ARM64 CPU.
 
-| Khía cạnh | JDK x64 chạy qua giả lập | JDK native ARM64 |
+| Aspect | x64 JDK running under emulation | Native ARM64 JDK |
 |---|---|---|
-| Kiến trúc tiến trình | x64 | ARM64 |
-| Thực thi lệnh | Windows dịch/giả lập lệnh x64 | CPU chạy lệnh ARM64 trực tiếp |
-| JNI DLL cần dùng | DLL x64 | DLL ARM64 |
-| Tương thích dependency cũ | Có thể thuận tiện nếu dependency chỉ có bản x64 | Cần dependency có bản ARM64 |
-| Hiệu năng và năng lượng | Có chi phí giả lập tùy workload | Tránh chi phí giả lập, thường có lợi về hiệu năng và pin |
-| Yêu cầu kiểm thử | Kiểm thử đúng tiến trình x64 và DLL x64 | Kiểm thử đúng tiến trình ARM64 và DLL ARM64 |
+| Process architecture | x64 | ARM64 |
+| Instruction execution | Windows translates/emulates x64 instructions | CPU executes ARM64 instructions directly |
+| Required JNI DLLs | x64 DLL | ARM64 DLL |
+| Legacy dependency compatibility | Convenient if dependencies only have x64 builds | Requires dependencies with ARM64 builds |
+| Performance and power | Emulation overhead depending on workload | Avoids emulation overhead; often benefits performance and battery |
+| Testing requirements | Test the exact x64 process and x64 DLLs | Test the exact ARM64 process and ARM64 DLLs |
 
-Giả lập giúp tận dụng phần mềm x64 chưa có bản ARM64. Tuy nhiên, nó không tự chuyển một DLL x64 thành DLL ARM64. Windows 11 trên ARM hỗ trợ giả lập ứng dụng x64; khả năng giả lập phụ thuộc phiên bản Windows và không nên suy ra từ việc thiết bị có CPU ARM64.
+Emulation helps leverage x64 software that does not yet have an ARM64 build. However, it does not automatically convert an x64 DLL into an ARM64 DLL. Windows 11 on ARM supports x64 application emulation; emulation capability depends on the Windows version and should not be assumed simply because a device has an ARM64 CPU.
 
-Chạy native thường giúp giảm chi phí giả lập, nhưng mức cải thiện thực tế phụ thuộc ứng dụng, JIT, I/O, thư viện native và cấu hình máy. Hãy benchmark workload đại diện trước khi quyết định thay đổi nền tảng.
+Running natively typically reduces emulation overhead, though actual improvements depend on the application, JIT, I/O, native libraries, and machine configuration. Benchmark representative workloads before deciding on platform changes.
 
-## 4. Bytecode Java có cần biên dịch lại cho ARM64 không?
+## 4. Does Java bytecode need to be recompiled for ARM64?
 
-Thông thường không. File `.class` và JAR chứa bytecode Java không mang lệnh máy x64 hay ARM64. Cùng một JAR có thể chạy trên Windows x64 và Windows ARM64 nếu:
+Usually not. `.class` files and JARs containing Java bytecode do not carry x64 or ARM64 machine instructions. The same JAR can run on Windows x64 and Windows ARM64 if:
 
-- JDK trên mỗi nền tảng hỗ trợ phiên bản bytecode của ứng dụng.
-- Ứng dụng chỉ dùng API có trên JDK đích.
-- Các dependency Java và tài nguyên tương thích với môi trường chạy.
-- Mọi thành phần native được chọn đúng theo kiến trúc tiến trình.
+- The JDK on each platform supports the application's bytecode version.
+- The application only uses APIs present in the target JDK.
+- Java dependencies and resources are compatible with the runtime environment.
+- All native components are selected to match the process architecture.
 
-HotSpot JIT biên dịch bytecode thành mã máy của kiến trúc đang chạy. Với JVM ARM64, mã được sinh ra là mã máy ARM64; ứng dụng không cần tự viết hai phiên bản Java source chỉ vì khác CPU.
+The HotSpot JIT compiles bytecode into machine code for the running architecture. On an ARM64 JVM, the generated code is ARM64 machine code; applications do not need two versions of Java source code just for different CPUs.
 
-Ví dụ, cùng một lớp Java:
+For example, the same Java class:
 
 ```java
 public class RuntimeArchitecture {
@@ -78,13 +78,13 @@ public class RuntimeArchitecture {
 }
 ```
 
-Khi chạy bằng JDK x64, `os.arch` thường cho biết kiến trúc x64 như `amd64`; khi chạy bằng JDK ARM64, giá trị thường là `aarch64`. Tên cụ thể là thuộc tính do JDK cung cấp, vì vậy không nên viết logic ứng dụng chỉ dựa trên một chuỗi duy nhất nếu cần hỗ trợ nhiều nhà cung cấp.
+When run with an x64 JDK, `os.arch` usually reports an x64 architecture such as `amd64`; when run with an ARM64 JDK, the value is usually `aarch64`. The exact name is a property provided by the JDK, so application logic should not rely on a single literal string if multiple vendors need to be supported.
 
-## 5. Kiểm tra kiến trúc Windows, tiến trình Java và JDK đang được chọn
+## 5. Checking Windows architecture, Java process, and selected JDK
 
-Trước khi điều tra lỗi native library, hãy xác định Windows là ARM64 hay x64 và `java.exe` nào đang được gọi.
+Before investigating native library errors, determine whether Windows is ARM64 or x64 and which `java.exe` is being invoked.
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-CimInstance Win32_Processor |
@@ -96,9 +96,9 @@ Get-Command java -All |
 where.exe java
 ```
 
-Trong thuộc tính `Win32_Processor.Architecture`, giá trị `12` đại diện ARM64 và `9` đại diện x64. Một máy ARM64 vẫn có thể đang gọi JDK x64 nếu `PATH` trỏ đến bản cài đặt x64 trước.
+In `Win32_Processor.Architecture`, the value `12` represents ARM64 and `9` represents x64. An ARM64 machine can still be invoking an x64 JDK if `PATH` points to an x64 installation first.
 
-Kiểm tra JDK thực tế:
+Check the actual JDK:
 
 ```powershell
 java -version
@@ -106,13 +106,13 @@ java -XshowSettings:properties -version 2>&1 |
     findstr /I "os.arch os.name sun.arch.data.model java.home"
 ```
 
-Đọc kết quả `os.arch`, `sun.arch.data.model` và `java.home` để xác nhận kiến trúc cùng thư mục JDK được sử dụng. Nếu máy có nhiều JDK, kiểm tra `JAVA_HOME`, thứ tự `PATH`, cấu hình IDE, Maven/Gradle daemon và cấu hình service; các tiến trình khác nhau có thể đang dùng các JDK khác nhau.
+Read `os.arch`, `sun.arch.data.model`, and `java.home` to confirm the architecture and JDK directory being used. If the machine has multiple JDKs, inspect `JAVA_HOME`, `PATH` order, IDE settings, Maven/Gradle daemons, and service configurations; different processes may be using different JDKs.
 
-## 6. Native dependency và JNI phải khớp kiến trúc tiến trình
+## 6. Native dependencies and JNI must match the process architecture
 
-Mã JNI là mã native được đóng gói trong DLL trên Windows. Khi JVM gọi `System.loadLibrary` hoặc `System.load`, Windows phải nạp được DLL có kiến trúc tương thích với tiến trình JVM.
+JNI code is native code packaged in DLLs on Windows. When the JVM calls `System.loadLibrary` or `System.load`, Windows must be able to load a DLL with an architecture compatible with the JVM process.
 
-Ví dụ:
+For example:
 
 ```java
 public class NativeCodec {
@@ -124,21 +124,21 @@ public class NativeCodec {
 }
 ```
 
-Nếu chạy bằng JDK ARM64, `codec.dll` phải là DLL ARM64 và các DLL phụ thuộc của nó cũng phải tương thích. Nếu chạy bằng JDK x64 qua giả lập, DLL cần là bản x64. Một DLL ARM64 không thể được nạp vào tiến trình x64 và một DLL x64 thông thường không thể được nạp vào tiến trình ARM64.
+If running on an ARM64 JDK, `codec.dll` must be an ARM64 DLL and its dependent DLLs must also be compatible. If running on an x64 JDK via emulation, the DLLs need to be x64 builds. An ARM64 DLL cannot be loaded into an x64 process, and a standard x64 DLL cannot be loaded into an ARM64 process.
 
-Các dependency cần rà soát gồm:
+Dependencies to review include:
 
-- JNI/JNA do ứng dụng tự xây dựng hoặc thư viện bên thứ ba cung cấp.
-- Java agent, profiler, APM agent và công cụ bảo mật có DLL native.
-- Driver database, thư viện xử lý ảnh, codec, nén, mật mã hoặc network transport có native component.
-- DLL được nạp gián tiếp bởi một DLL khác.
-- Executable phụ trợ mà ứng dụng gọi qua `ProcessBuilder`.
+- JNI/JNA built by the application or provided by third-party libraries.
+- Java agents, profilers, APM agents, and security tools with native DLLs.
+- Database drivers, image processing, codec, compression, cryptography, or network transport libraries with native components.
+- DLLs loaded indirectly by another DLL.
+- Helper executables invoked by the application via `ProcessBuilder`.
 
-Một dependency có JAR thuần Java vẫn có thể tải DLL từ resource theo `os.arch` hoặc giải nén DLL vào thư mục tạm khi chạy. Cần kiểm tra đúng phiên bản thư viện và đúng chức năng sử dụng, không chỉ nhìn vào phần mở rộng của artifact Maven/Gradle.
+A dependency with a pure Java JAR may still load DLLs from resources based on `os.arch` or extract DLLs to a temporary directory at runtime. Check the exact library version and the features used, not just the file extension of the Maven/Gradle artifact.
 
-## 7. Kiểm tra kiến trúc DLL trên Windows
+## 7. Checking DLL architecture on Windows
 
-Trên Windows, native binary thường dùng định dạng PE/COFF. Có thể dùng `dumpbin` từ Visual Studio hoặc Visual Studio Build Tools để kiểm tra machine type và dependency của DLL.
+On Windows, native binaries typically use the PE/COFF format. You can use `dumpbin` from Visual Studio or Visual Studio Build Tools to inspect a DLL's machine type and dependencies.
 
 ```powershell
 dumpbin /headers C:\app\native\codec.dll |
@@ -147,23 +147,23 @@ dumpbin /headers C:\app\native\codec.dll |
 dumpbin /dependents C:\app\native\codec.dll
 ```
 
-Các machine type thường gặp:
+Common machine types:
 
-| Giá trị PE machine | Kiến trúc |
+| PE machine value | Architecture |
 |---|---|
 | `AA64` | ARM64 |
 | `8664` | AMD64/x64 |
 | `14C` | x86 32-bit |
 
-`dumpbin /dependents` liệt kê các DLL mà file yêu cầu. Cần kiểm tra tiếp kiến trúc và khả năng tìm thấy của từng dependency. Có thể dùng `llvm-readobj --file-headers --coff-imports` hoặc công cụ Dependencies để kiểm tra PE/import table nếu không có Visual Studio.
+`dumpbin /dependents` lists the DLLs required by the file. You should further check the architecture and discoverability of each dependency. You can use `llvm-readobj --file-headers --coff-imports` or the Dependencies tool to inspect PE/import tables if Visual Studio is not installed.
 
-Một DLL chính là ARM64 nhưng một DLL phụ thuộc của nó lại là x64 vẫn không thể được nạp vào cùng tiến trình ARM64. Toàn bộ chuỗi native dependency phải tương thích với tiến trình và được tìm thấy theo cơ chế tìm kiếm DLL của Windows.
+A main DLL that is ARM64 but depends on an x64 DLL still cannot be loaded into the same ARM64 process. The entire native dependency chain must be compatible with the process and discoverable via Windows DLL search rules.
 
-## 8. Build JNI cho Windows ARM64
+## 8. Building JNI for Windows ARM64
 
-Nếu thư viện bên thứ ba chưa có DLL ARM64, nhóm phát triển có thể cần build từ source hoặc yêu cầu nhà cung cấp phát hành bản tương thích. Việc build phải dùng toolchain tạo ra ARM64 binary; chỉ đổi tên DLL x64 hoặc copy file sang thư mục `arm64` không làm thay đổi kiến trúc.
+If a third-party library does not yet provide an ARM64 DLL, the development team may need to build from source or request a compatible release from the vendor. Building must use a toolchain that produces ARM64 binaries; simply renaming an x64 DLL or copying the file to an `arm64` folder does not change its architecture.
 
-Ví dụ mã native JNI đơn giản:
+Simple JNI native code example:
 
 ```java
 public class NativeMath {
@@ -180,86 +180,86 @@ Java_NativeMath_add(JNIEnv *env, jclass type, jint left, jint right) {
 }
 ```
 
-Quy trình build ở mức tổng quát:
+High-level build workflow:
 
-1. Cài Visual Studio Build Tools và thành phần C++ hỗ trợ ARM64.
-2. Mở Developer Command Prompt/PowerShell có target ARM64 hoặc cấu hình cross-compile từ host x64 sang ARM64.
-3. Dùng `JAVA_HOME` trỏ đến JDK phù hợp và include JNI từ `$env:JAVA_HOME\include` cùng `$env:JAVA_HOME\include\win32`.
-4. Build DLL bằng compiler/linker target ARM64.
-5. Dùng `dumpbin /headers` xác nhận machine là `AA64`.
-6. Kiểm tra toàn bộ DLL phụ thuộc và chạy integration test bằng JDK ARM64.
+1. Install Visual Studio Build Tools and C++ ARM64 support components.
+2. Open a Developer Command Prompt/PowerShell targeting ARM64 or configure cross-compilation from an x64 host to ARM64.
+3. Point `JAVA_HOME` to the appropriate JDK and include JNI headers from `$env:JAVA_HOME\include` and `$env:JAVA_HOME\include\win32`.
+4. Build the DLL with the ARM64-targeting compiler/linker.
+5. Use `dumpbin /headers` to confirm the machine type is `AA64`.
+6. Check all dependent DLLs and run integration tests using an ARM64 JDK.
 
-Ví dụ lệnh build cần chạy trong môi trường Visual Studio đã cấu hình target ARM64:
+Example build command to run inside a Visual Studio environment configured for the ARM64 target:
 
 ```cmd
 cl /LD /I"%JAVA_HOME%\include" /I"%JAVA_HOME%\include\win32" NativeMath.c /link /OUT:NativeMath.dll
 ```
 
-Lệnh trên chỉ minh họa cách truyền JNI include và tạo DLL. Kiến trúc đầu ra do môi trường compiler/linker đã chọn quyết định; phải xác nhận bằng `dumpbin`, không suy luận từ tên Developer Prompt hoặc tên file.
+The command above only illustrates passing JNI includes and creating a DLL. The output architecture is determined by the selected compiler/linker environment; confirm it with `dumpbin`, rather than assuming based on the Developer Prompt name or filename.
 
-## 9. Chọn bản phân phối JDK cho Windows ARM64
+## 9. Choosing a JDK distribution for Windows ARM64
 
-Không phải mọi nhà cung cấp JDK đều phát hành mọi tổ hợp phiên bản Java, hệ điều hành và kiến trúc. Hãy kiểm tra bảng tải xuống của vendor và chọn rõ Windows AArch64/ARM64.
+Not every JDK vendor publishes every combination of Java version, OS, and architecture. Check the vendor's download matrix and explicitly select Windows AArch64/ARM64.
 
-Tại thời điểm cập nhật bài học (tháng 11/2026), trang tải Microsoft Build of OpenJDK liệt kê gói Windows AArch64 cho Java 25 LTS, gồm EXE, MSI và ZIP. Trang tải Azul Zulu cũng liệt kê JDK Java 25 LTS cho Windows ARM 64-bit. Đây là các ví dụ về lựa chọn hiện có; trước khi triển khai, vẫn cần xác nhận patch mới nhất, kiến trúc, checksum/chữ ký và chính sách hỗ trợ của nhà cung cấp.
+As of this lesson update (November 2026), the Microsoft Build of OpenJDK download page lists Windows AArch64 packages for Java 25 LTS, including EXE, MSI, and ZIP. The Azul Zulu download page also lists Java 25 LTS JDKs for Windows ARM 64-bit. These are examples of available options; before deployment, confirm the latest patch, architecture, checksums/signatures, and the vendor's support policy.
 
-| Nhà cung cấp | Điều cần kiểm tra |
+| Vendor | What to check |
 |---|---|
-| Microsoft Build of OpenJDK | Windows AArch64/ARM64 trong bảng tải xuống của đúng major version; gói cài đặt và checksum/chữ ký |
-| Azul Zulu | Chọn Windows, ARM 64-bit, JDK/JRE và phiên bản LTS cụ thể |
-| Các nhà cung cấp khác | Xác nhận có binary Windows AArch64 cho chính phiên bản Java cần dùng; không suy ra từ việc họ có Linux ARM64 hoặc macOS AArch64 |
+| Microsoft Build of OpenJDK | Windows AArch64/ARM64 in the download table for the exact major version; installer packages and checksums/signatures |
+| Azul Zulu | Select Windows, ARM 64-bit, JDK/JRE, and the specific LTS version |
+| Other vendors | Confirm Windows AArch64 binaries exist for the exact Java version needed; do not infer from the presence of Linux ARM64 or macOS AArch64 |
 
-Java 25 là LTS phù hợp cho hệ thống mới nếu framework và dependency đã tương thích. Java 21 cũng là LTS có thể chọn khi ứng dụng cần duy trì nền tảng 21. Java 16 là feature release đã qua thời gian hỗ trợ thông thường; không dùng nó làm runtime production mới chỉ vì JEP 388 được đưa vào phiên bản này.
+Java 25 is a suitable LTS for new systems if frameworks and dependencies are compatible. Java 21 is also an LTS option when an application needs to maintain a 21 baseline. Java 16 is a feature release past its regular support window; do not use it as a new production runtime just because JEP 388 was introduced in that version.
 
-## 10. Đóng gói và triển khai ứng dụng Java ARM64
+## 10. Packaging and deploying ARM64 Java applications
 
-JAR thuần Java thường có thể dùng chung giữa Windows x64 và Windows ARM64. Tuy nhiên, nếu ứng dụng đi kèm runtime image, DLL native hoặc executable phụ trợ, gói triển khai phải khớp kiến trúc đích.
+Pure Java JARs can usually be shared between Windows x64 and Windows ARM64. However, if an application ships with a runtime image, native DLLs, or helper executables, the deployment package must match the target architecture.
 
-Khi dùng `jlink` để tạo runtime riêng, hãy dùng JDK cho đúng hệ điều hành và kiến trúc target để tạo runtime image. Khi dùng `jpackage` trên Windows, tạo gói cài đặt trong môi trường Windows/JDK phù hợp với kiến trúc muốn phát hành và kiểm tra gói kết quả trên thiết bị ARM64 thật hoặc máy ảo ARM64.
+When using `jlink` to create a custom runtime, use a JDK matching the target OS and architecture to create the runtime image. When using `jpackage` on Windows, build the installer in a Windows/JDK environment matching the architecture you intend to distribute and verify the resulting package on a real ARM64 device or ARM64 virtual machine.
 
-Một chiến lược phân phối có thể là:
+A distribution strategy could be:
 
-- Phân phối JAR thuần Java dùng chung nếu không có thành phần native.
-- Phân phối runtime và installer riêng cho `x64` và `ARM64` nếu đóng gói JVM cùng ứng dụng.
-- Đóng gói DLL theo từng kiến trúc và chọn đúng artifact trong pipeline build/release.
-- Ghi rõ kiến trúc hỗ trợ trong tài liệu cài đặt và kiểm tra trước khi khởi chạy.
+- Distribute a shared pure Java JAR if there are no native components.
+- Distribute separate runtimes and installers for `x64` and `ARM64` if bundling the JVM with the application.
+- Package DLLs by architecture and select the correct artifact in the build/release pipeline.
+- Clearly document supported architectures in installation guides and verify before launch.
 
-Không đặt DLL x64 và ARM64 cùng tên vào một thư mục native chung rồi để hệ thống chọn ngẫu nhiên. Hãy phân tách artifact theo kiến trúc, ví dụ `native/windows-x64` và `native/windows-arm64`, sau đó chọn dựa trên runtime đã được xác minh.
+Do not place x64 and ARM64 DLLs with the same name into one shared native directory and let the system pick arbitrarily. Separate artifacts by architecture, such as `native/windows-x64` and `native/windows-arm64`, and select based on the verified runtime.
 
-## 11. Kiểm thử trên Windows ARM64
+## 11. Testing on Windows ARM64
 
-Kiểm thử bằng JDK x64 chạy giả lập không xác nhận được ứng dụng hoạt động với JDK ARM64. Để xác nhận native deployment, cần chạy test bằng chính JDK ARM64 và DLL ARM64 trên Windows ARM64.
+Testing with an x64 JDK under emulation does not confirm that an application works with an ARM64 JDK. To verify a native deployment, run tests using the actual ARM64 JDK and ARM64 DLLs on Windows ARM64.
 
-Checklist kiểm thử:
+Testing checklist:
 
-- `java -version` hiển thị đúng bản phân phối và phiên bản mong muốn.
-- `os.arch`, `sun.arch.data.model` và `java.home` cho thấy tiến trình Java đang chạy bằng JDK ARM64.
-- Ứng dụng khởi động, biên dịch/JIT và chạy các luồng nghiệp vụ chính.
-- JNI/JNA và toàn bộ DLL phụ thuộc được nạp thành công.
-- Java agent, profiler, APM agent và công cụ giám sát tương thích với ARM64.
-- Các executable gọi qua `ProcessBuilder` có bản ARM64 hoặc được hỗ trợ trên Windows 11 ARM.
-- Cài đặt, nâng cấp, gỡ cài đặt và service startup hoạt động trên thiết bị ARM64.
-- Đo thời gian khởi động, throughput, latency, CPU và mức tiêu thụ pin trên workload đại diện.
-- Chạy thêm test x64 emulated nếu sản phẩm cam kết hỗ trợ cả hai chế độ.
+- `java -version` displays the expected distribution and version.
+- `os.arch`, `sun.arch.data.model`, and `java.home` show the Java process is running on an ARM64 JDK.
+- The application starts, JIT-compiles, and runs primary business flows.
+- JNI/JNA and all dependent DLLs load successfully.
+- Java agents, profilers, APM agents, and monitoring tools are ARM64-compatible.
+- Executables invoked via `ProcessBuilder` have ARM64 builds or are supported on Windows 11 ARM.
+- Installation, upgrade, uninstallation, and service startup work on ARM64 devices.
+- Measure startup time, throughput, latency, CPU, and battery usage on representative workloads.
+- Run additional x64 emulated tests if the product commits to supporting both modes.
 
-Nên dùng Windows ARM64 vật lý hoặc máy ảo Windows 11 ARM64 để kiểm thử. Emulation có ích cho compatibility test, nhưng không thay thế test native vì process architecture và DLL được nạp khác nhau.
+Use physical Windows ARM64 hardware or a Windows 11 ARM64 virtual machine for testing. Emulation is useful for compatibility testing, but it does not replace native testing because the process architecture and loaded DLLs differ.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- JEP 388 đưa port Windows/AArch64 vào OpenJDK 16; hỗ trợ sau đó cũng được backport vào dòng JDK 11.
-- ARM64/AArch64 và x64 là hai kiến trúc khác nhau dù đều là 64-bit.
-- Bytecode Java thường dùng chung; JVM, runtime image và DLL native phải đúng kiến trúc.
-- Windows 11 ARM có thể chạy ứng dụng x64 qua giả lập, nhưng giả lập không chuyển DLL x64 thành DLL ARM64.
-- Dùng JDK ARM64 và DLL ARM64 cho tiến trình native ARM64.
-- Kiểm tra PE machine type bằng `dumpbin` hoặc `llvm-readobj` và kiểm tra toàn bộ DLL phụ thuộc.
-- Chọn JDK LTS còn được hỗ trợ, xác nhận rõ vendor có Windows ARM64 build và kiểm thử trên thiết bị ARM64.
-- Đánh giá `jlink`, `jpackage`, JNI và executable phụ trợ theo kiến trúc của gói triển khai.
+- JEP 388 brought the Windows/AArch64 port into OpenJDK 16; support was later backported to the JDK 11 line as well.
+- ARM64/AArch64 and x64 are different architectures even though both are 64-bit.
+- Java bytecode can generally be shared; the JVM, runtime image, and native DLLs must match the architecture.
+- Windows 11 ARM can run x64 apps via emulation, but emulation does not turn x64 DLLs into ARM64 DLLs.
+- Use an ARM64 JDK and ARM64 DLLs for a native ARM64 process.
+- Check PE machine types with `dumpbin` or `llvm-readobj` and inspect all dependent DLLs.
+- Choose a supported LTS JDK, explicitly verify vendor Windows ARM64 builds, and test on ARM64 devices.
+- Evaluate `jlink`, `jpackage`, JNI, and helper executables according to the architecture of the deployment package.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 388: Windows/AArch64 Port](https://openjdk.org/jeps/388) — port Windows ARM64 được tích hợp vào OpenJDK 16.
-- [Microsoft OpenJDK for Windows on ARM64](https://github.com/microsoft/openjdk-aarch64) — thông tin port, lịch sử backport và nền tảng Windows ARM64.
-- [Download the Microsoft Build of OpenJDK](https://learn.microsoft.com/en-us/java/openjdk/download) — gói JDK Windows AArch64 và checksum/chữ ký.
-- [Azul Zulu Downloads](https://www.azul.com/downloads/) — lựa chọn Windows ARM 64-bit cho các bản Java LTS.
-- [Microsoft: How emulation works on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) — giới hạn và cách hoạt động của giả lập x86/x64 trên Windows ARM.
-- [Microsoft: Add Arm support to your Windows app](https://learn.microsoft.com/en-us/windows/arm/add-arm-support) — native ARM64, dependency và kiểm thử ứng dụng trên Windows ARM.
+- [JEP 388: Windows/AArch64 Port](https://openjdk.org/jeps/388) — Windows ARM64 port integrated into OpenJDK 16.
+- [Microsoft OpenJDK for Windows on ARM64](https://github.com/microsoft/openjdk-aarch64) — port information, backport history, and Windows ARM64 platform details.
+- [Download the Microsoft Build of OpenJDK](https://learn.microsoft.com/en-us/java/openjdk/download) — Windows AArch64 JDK packages and checksums/signatures.
+- [Azul Zulu Downloads](https://www.azul.com/downloads/) — Windows ARM 64-bit options for Java LTS releases.
+- [Microsoft: How emulation works on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) — limits and behavior of x86/x64 emulation on Windows ARM.
+- [Microsoft: Add Arm support to your Windows app](https://learn.microsoft.com/en-us/windows/arm/add-arm-support) — native ARM64, dependencies, and testing apps on Windows ARM.

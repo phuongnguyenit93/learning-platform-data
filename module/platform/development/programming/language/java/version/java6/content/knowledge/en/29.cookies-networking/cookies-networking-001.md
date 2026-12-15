@@ -1,32 +1,32 @@
-# CookieManager và tách chính sách chấp nhận khỏi lưu trữ trong Java
+# CookieManager and Separating Acceptance Policy from Storage in Java
 
-## 1. Vì sao cần tách chính sách và lưu trữ cookie?
+## 1. Why Separate Policy from Cookie Storage?
 
-HTTP về nguyên tắc là một giao thức giao tiếp request/response. Để giữ session, ngôn ngữ, giỏ hàng, hoặc một trạng thái nhẹ giữa các lần gọi, server có thể gửi header **`Set-Cookie`**; client quyết định nhận cookie đó hay không, lưu nó nếu được chấp nhận và gửi lại header **`Cookie`** cho những request phù hợp.
+HTTP is fundamentally a request/response communication protocol. To maintain a session, language preference, shopping cart, or lightweight state across calls, a server can send a **`Set-Cookie`** header; the client decides whether to accept that cookie, stores it if accepted, and sends back a **`Cookie`** header on matching requests.
 
-Trong Java, `java.net.CookieManager` là implementation của `CookieHandler` giúp quản lý quy trình này. Thiết kế nổi bật của nó là **tách hai trách nhiệm độc lập**:
+In Java, `java.net.CookieManager` is a `CookieHandler` implementation that manages this workflow. Its standout design is **separating two independent responsibilities**:
 
-- **`CookiePolicy`** quyết định *cookie từ response có được chấp nhận để lưu không*.
-- **`CookieStore`** quyết định *lưu cookie đã chấp nhận ở đâu, tra cứu thế nào, khi nào hết hạn và xóa ra sao*.
+- **`CookiePolicy`** decides *whether a cookie from a response should be accepted for storage*.
+- **`CookieStore`** decides *where accepted cookies are stored, how they are looked up, when they expire, and how they are deleted*.
 
-CookieManager phối hợp hai trách nhiệm, còn `HttpCookie` mô hình hóa từng cookie.
+CookieManager coordinates these two responsibilities, while `HttpCookie` models each individual cookie.
 
-Bài **“CookieManager và tách chính sách chấp nhận khỏi lưu trữ”** thuộc **Cookie và mạng**. Sau khi học, bạn có thể:
+The lesson **“CookieManager and Separating Acceptance Policy from Storage”** belongs to **Cookies and Networking**. After studying it, you will be able to:
 
-1. Mô tả luồng `Set-Cookie` → `CookieManager.put` → `CookiePolicy.shouldAccept` → `CookieStore.add`.
-2. Mô tả luồng `CookieManager.get` → `CookieStore.get` → kiểm tra điều kiện gửi → `Cookie` request header.
-3. Hiểu ba chính sách `ACCEPT_ALL`, `ACCEPT_NONE` và `ACCEPT_ORIGINAL_SERVER`, bao gồm default thực tế.
-4. Viết custom CookiePolicy mà **không cần tự viết bộ lưu trữ**.
-5. Inject custom CookieStore cho quan sát/persistence/quota nếu thực sự cần, không biến store thành chỗ quyết định tất cả security rules.
-6. Giải thích tại sao thay `setCookiePolicy` **không xóa** những cookie đã được nhận trước đó.
-7. Chỉ ra rằng `CookieStore.add` được gọi trực tiếp **không đi qua** acceptance policy của CookieManager.
-8. Tổ chức **cookie jar riêng cho mỗi `HttpClient` / session / tenant**, tránh chia sẻ dữ liệu qua một global CookieHandler.
-9. Đọc đúng `Domain`, `Path`, `Secure`, `HttpOnly`, `Max-Age`, `Expires` và giới hạn hỗ trợ `SameSite` trong JDK.
-10. Thực hành với một chương trình Java 17+ và **46 phép kiểm tra chạy thật**, có cả server HTTP loopback và hai HTTP clients độc lập.
+1. Describe the flow `Set-Cookie` → `CookieManager.put` → `CookiePolicy.shouldAccept` → `CookieStore.add`.
+2. Describe the flow `CookieManager.get` → `CookieStore.get` → send-condition checks → `Cookie` request header.
+3. Understand the three policies `ACCEPT_ALL`, `ACCEPT_NONE`, and `ACCEPT_ORIGINAL_SERVER`, including the actual defaults.
+4. Write a custom CookiePolicy **without having to implement your own storage**.
+5. Inject a custom CookieStore for observability/persistence/quotas if truly needed, without turning the store into the place that decides all security rules.
+6. Explain why changing `setCookiePolicy` **does not delete** cookies that were previously accepted.
+7. Point out that calling `CookieStore.add` directly **bypasses** CookieManager's acceptance policy.
+8. Organize a **separate cookie jar per `HttpClient` / session / tenant**, avoiding sharing data through a global CookieHandler.
+9. Properly interpret `Domain`, `Path`, `Secure`, `HttpOnly`, `Max-Age`, `Expires`, and the limits of `SameSite` support in the JDK.
+10. Practice with a Java 17+ program and **46 runnable checks**, including both a loopback HTTP server and two independent HTTP clients.
 
-**Phạm vi kiến thức:** Các API `java.net.CookieManager`, `CookiePolicy`, `CookieStore` và `HttpCookie` vẫn được tài liệu hóa trong Java SE 26, module `java.base`. `java.net.http.HttpClient.Builder.cookieHandler` vẫn được hỗ trợ trong module `java.net.http`. Bài dùng code biên dịch `--release 17`, chạy thành công trên OpenJDK 24. Không giả định Java CookieManager là một trình duyệt hiện đại hoàn chỉnh, cũng không sử dụng API lỗi thời làm giải pháp mới.
+**Knowledge Scope:** The APIs `java.net.CookieManager`, `CookiePolicy`, `CookieStore`, and `HttpCookie` remain documented in Java SE 26, module `java.base`. `java.net.http.HttpClient.Builder.cookieHandler` remains supported in module `java.net.http`. This lesson uses code compiled with `--release 17`, running successfully on OpenJDK 24. It neither assumes Java CookieManager is a full-featured modern browser nor uses deprecated APIs as new solutions.
 
-## 2. Mô hình kiến trúc
+## 2. Architectural Model
 
 ```text
              HTTP response
@@ -66,54 +66,54 @@ Bài **“CookieManager và tách chính sách chấp nhận khỏi lưu trữ�
                   HTTP request
 ```
 
-Sơ đồ trên mô tả cách phân chia trách nhiệm, **không** cam kết CookieManager có đủ mọi quy tắc của các browser hiện đại.
+The diagram above describes the separation of responsibilities; it does **not** guarantee that CookieManager includes every rule of modern browsers.
 
-### 2.1. Bốn khối dữ liệu và interface
+### 2.1. Four Data Blocks and Interfaces
 
-| Thành phần | Vai trò chính | API thường dùng |
+| Component | Primary Role | Commonly Used APIs |
 | --- | --- | --- |
-| `CookieHandler` | Abstraction cho HTTP state-management callbacks | `get(URI,headers)`, `put(URI,headers)`, `getDefault()`, `setDefault()` |
-| `CookieManager` | Điều phối policy, store và tạo request headers | `CookieManager(...)`, `setCookiePolicy(...)`, `getCookieStore()` |
-| `CookiePolicy` | Quyết định accept/reject cookie đầu vào | `shouldAccept(URI,HttpCookie)` |
-| `CookieStore` | Lưu/tra, expiry, xóa cookie | `add`, `get`, `getCookies`, `getURIs`, `remove`, `removeAll` |
-| `HttpCookie` | Giá trị và thuộc tính của một cookie | `getName`, `getDomain`, `getPath`, `getSecure`, `isHttpOnly`, `getMaxAge` |
+| `CookieHandler` | Abstraction for HTTP state-management callbacks | `get(URI,headers)`, `put(URI,headers)`, `getDefault()`, `setDefault()` |
+| `CookieManager` | Coordinates policy, store, and creates request headers | `CookieManager(...)`, `setCookiePolicy(...)`, `getCookieStore()` |
+| `CookiePolicy` | Decides accept/reject for incoming cookies | `shouldAccept(URI,HttpCookie)` |
+| `CookieStore` | Stores/looks up, expires, and removes cookies | `add`, `get`, `getCookies`, `getURIs`, `remove`, `removeAll` |
+| `HttpCookie` | Value and attributes of a single cookie | `getName`, `getDomain`, `getPath`, `getSecure`, `isHttpOnly`, `getMaxAge` |
 
-**Một CookieManager có một policy hiện hành và một store được tham chiếu.** Tại thời điểm nhận cookie mới, `put` tham vấn policy, rồi chỉ lưu cookie được phép. Khi gửi request, `get` dùng store và các điều kiện thuộc tính cookie, **không gọi lại custom acceptance policy như một cổng phân quyền gửi cookie tổng quát**.
+**A CookieManager has one active policy and one referenced store.** At the time a new cookie is received, `put` consults the policy and then stores only permitted cookies. When sending a request, `get` uses the store and cookie attribute conditions, and **does not re-invoke the custom acceptance policy as a general outbound cookie authorization gate**.
 
-## 3. Chọn constructor và hiểu default
+## 3. Choosing a Constructor and Understanding Defaults
 
-### 3.1. Cách tối giản
+### 3.1. Minimal Approach
 
 ```java
 CookieManager manager = new CookieManager();
 ```
 
-Cách này tạo:
-- Cookie store **in-memory** nội bộ của JDK.
-- Cookie acceptance policy mặc định **`CookiePolicy.ACCEPT_ORIGINAL_SERVER`**.
+This creates:
+- The JDK's internal **in-memory** cookie store.
+- The default cookie acceptance policy **`CookiePolicy.ACCEPT_ORIGINAL_SERVER`**.
 
-Constructor `new CookieManager(null, null)` có ý nghĩa tương đương:
+The constructor `new CookieManager(null, null)` has the equivalent meaning:
 
 ```java
 CookieManager manager = new CookieManager(null, null);
 ```
 
-Hai tham số null **không có nghĩa không lưu cookie**, cũng **không có nghĩa nhận mọi cookie**:
-- `store == null` → tạo default in-memory CookieStore.
-- `policy == null` → dùng `ACCEPT_ORIGINAL_SERVER`.
+Two null arguments **do not mean cookies are not stored**, nor **do they mean every cookie is accepted**:
+- `store == null` → creates the default in-memory CookieStore.
+- `policy == null` → uses `ACCEPT_ORIGINAL_SERVER`.
 
-Các mặc định này được nêu trong Javadoc Java SE 26 và đã được kiểm chứng trong chương trình thực hành.
+These defaults are stated in the Java SE 26 Javadoc and have been verified in the hands-on program.
 
-### 3.2. Inject policy nhưng giữ store mặc định
+### 3.2. Injecting a Policy While Keeping the Default Store
 
 ```java
 CookieManager rejectNewCookies =
         new CookieManager(null, CookiePolicy.ACCEPT_NONE);
 ```
 
-Đoạn trên vẫn có store in-memory nhưng sẽ không chấp nhận cookie từ responses được xử lý qua `CookieManager.put`. Dùng nó khi một HTTP client không được phép lưu trạng thái HTTP cookie trong bối cảnh tương ứng.
+This snippet still has an in-memory store, but will not accept cookies from responses processed through `CookieManager.put`. Use it when an HTTP client must not store HTTP cookie state in the corresponding context.
 
-### 3.3. Inject store và policy riêng
+### 3.3. Injecting a Custom Store and Policy
 
 ```java
 CookieStore store = new CookieManager().getCookieStore();
@@ -129,29 +129,29 @@ CookiePolicy policy = (uri, cookie) -> {
 CookieManager manager = new CookieManager(store, policy);
 ```
 
-Đây là **snippet trong method**, cần các imports `java.net.CookieStore`, `CookiePolicy`, `CookieManager`. Nó minh họa trách nhiệm: policy kiểm tra origin/loại cookie, còn store giữ trạng thái. Sử dụng store của một CookieManager khác chỉ để tiện cho demo; production nên quản lý dependency/lifecycle rõ ràng.
+This is a **method-level snippet** requiring imports `java.net.CookieStore`, `CookiePolicy`, `CookieManager`. It illustrates responsibilities: the policy checks the origin/cookie type, while the store holds state. Reusing the store from another CookieManager is only for demo convenience; production code should manage dependencies/lifecycles explicitly.
 
-**Quan trọng:** Đây là một policy nghiệp vụ minh họa, **không phải một cookie security implementation toàn diện**; nó chưa kiểm soát public suffix, strict domain rules, SameSite, maximum cookie counts hay browser rules.
+**Important:** This is an illustrative business policy, **not a comprehensive cookie security implementation**; it does not yet enforce public suffix checks, strict domain rules, SameSite, maximum cookie counts, or browser rules.
 
-## 4. `CookiePolicy`: điều kiện nhận cookie đầu vào
+## 4. `CookiePolicy`: Conditions for Accepting Incoming Cookies
 
-Interface `java.net.CookiePolicy` chỉ có một abstract method:
+The `java.net.CookiePolicy` interface has only one abstract method:
 
 ```java
 boolean shouldAccept(URI uri, HttpCookie cookie);
 ```
 
-Tham số `uri` là nguồn response đang đặt cookie; `cookie` chứa parsed attributes. Callback quyết định có chấp nhận **cookie này** không.
+The `uri` parameter is the response source setting the cookie; `cookie` contains the parsed attributes. The callback decides whether to accept **this cookie**.
 
-### 4.1. Ba predefined policies
+### 4.1. Three Predefined Policies
 
-| Policy | Hành vi | Khi nào cân nhắc |
+| Policy | Behavior | When to Consider |
 | --- | --- | --- |
-| `CookiePolicy.ACCEPT_ALL` | Chấp nhận mọi cookie theo acceptance policy | Chỉ cho môi trường test/trust đã đánh giá; không là bảo đảm an toàn |
-| `CookiePolicy.ACCEPT_NONE` | Từ chối mọi cookie mới qua CookieManager | Stateless client, privacy/test scenario |
-| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` | Chấp nhận cookie thuộc original server | Default hợp lý để bắt đầu nhưng **không** là anti-CSRF/SameSite policy đầy đủ |
+| `CookiePolicy.ACCEPT_ALL` | Accepts all cookies per the acceptance policy | Only for evaluated test/trusted environments; not a security guarantee |
+| `CookiePolicy.ACCEPT_NONE` | Rejects all new cookies through CookieManager | Stateless client, privacy/test scenario |
+| `CookiePolicy.ACCEPT_ORIGINAL_SERVER` | Accepts cookies belonging to the original server | Sensible default to start with, but **not** a complete anti-CSRF/SameSite policy |
 
-Ví dụ một custom policy:
+Example of a custom policy:
 
 ```java
 CookiePolicy onlySecureSession = (uri, cookie) ->
@@ -163,11 +163,11 @@ CookieManager manager =
         new CookieManager(null, onlySecureSession);
 ```
 
-Nó chỉ đánh giá cookie đầu vào. Không nên giải thích rằng `shouldAccept` kiểm tra mọi request trước khi gửi, hoặc nó là một firewall chặn hết SSRF/XSS/CSRF. Nó không quyết định những request nào HTTP client được phép gửi, và không xác thực server identity/TLS certificate thay cho TLS stack.
+It only evaluates incoming cookies. Do not explain `shouldAccept` as checking every request before sending, or as a firewall blocking all SSRF/XSS/CSRF. It does not decide which requests an HTTP client is allowed to send, and does not validate server identity/TLS certificates on behalf of the TLS stack.
 
-### 4.2. Vì sao `ACCEPT_ORIGINAL_SERVER` trực tiếp có thể từ chối cookie mới chưa gắn Domain?
+### 4.2. Why Direct `ACCEPT_ORIGINAL_SERVER` Can Reject a New Cookie Without a Domain?
 
-Khi gọi trực tiếp:
+When called directly:
 
 ```java
 URI uri = URI.create("https://service.example/path");
@@ -177,54 +177,54 @@ boolean direct = CookiePolicy.ACCEPT_ORIGINAL_SERVER
         .shouldAccept(uri, c);
 ```
 
-Trong JDK đã kiểm thử, `direct` là `false` vì cookie vừa tạo **chưa có Domain**. Sau `c.setDomain("service.example")`, callback này trả `true`.
+In the tested JDK, `direct` is `false` because the newly constructed cookie **does not have a Domain set yet**. After `c.setDomain("service.example")`, this callback returns `true`.
 
-Trong luồng HTTP chuẩn của `CookieManager.put`, manager có URI nguồn và có thể gán domain nguồn cho cookie được parse từ `Set-Cookie` trước khi kiểm tra policy. Vì vậy demo cũng chứng minh `CookieManager(null,null)` nhận cookie host-only từ chính server.
+In the standard HTTP flow of `CookieManager.put`, the manager has the source URI and can assign the source domain to a cookie parsed from `Set-Cookie` before checking the policy. Therefore, the demo also proves that `CookieManager(null,null)` accepts host-only cookies from the same server.
 
-**Bài học:** Đừng viết một unit test so sánh trực tiếp `shouldAccept` với một `HttpCookie` tự tạo thiếu các thuộc tính mà CookieManager sẽ suy ra từ response source, rồi kết luận default manager không nhận cookie đúng origin. Kiểm thử cả **luồng thực tế `put`**.
+**Takeaway:** Do not write a unit test calling `shouldAccept` directly with a manually constructed `HttpCookie` missing attributes that CookieManager would infer from the response source, and conclude that the default manager rejects same-origin cookies. Test the **actual `put` flow** as well.
 
-### 4.3. Policy không retroactive
+### 4.3. Policy Is Not Retroactive
 
-Đây là điểm dễ làm sai:
+This is an easy mistake to make:
 
 ```java
 CookieManager manager =
         new CookieManager(null, CookiePolicy.ACCEPT_ALL);
 
-manager.put(uri, responseHeaders); // Cookie đã được lưu.
+manager.put(uri, responseHeaders); // Cookie has been stored.
 manager.setCookiePolicy(CookiePolicy.ACCEPT_NONE);
 
-// Cookie trước đó KHÔNG tự biến mất.
+// Previous cookies do NOT disappear automatically.
 ```
 
-`setCookiePolicy` thay đổi quyết định với **cookie mới**, chứ không gọi `getCookieStore().removeAll()`. Trên các request sau, cookie cũ vẫn có thể được gửi nếu URI và cookie attributes phù hợp. Đây là hành vi đã được xác minh bằng test thực.
+`setCookiePolicy` changes decisions for **new cookies**; it does not call `getCookieStore().removeAll()`. On subsequent requests, old cookies can still be sent if the URI and cookie attributes match. This behavior has been verified with an actual test.
 
-Nếu muốn **thu hồi session/cookie đã nhận**, phải chủ động xóa:
-- `manager.getCookieStore().remove(uri, cookie)`; hoặc
-- `manager.getCookieStore().removeAll()`; hoặc
-- Thay cả CookieManager bằng jar mới cô lập cho session mới.
+If you want to **revoke already-accepted sessions/cookies**, you must explicitly remove them:
+- `manager.getCookieStore().remove(uri, cookie)`; or
+- `manager.getCookieStore().removeAll()`; or
+- Replace the entire CookieManager with a new isolated jar for the new session.
 
-Không dùng `ACCEPT_NONE` như một “nút xóa cookies cũ”.
+Do not use `ACCEPT_NONE` as a “delete old cookies button”.
 
-### 4.4. Store có thể bị thay đổi từ ngoài manager
+### 4.4. The Store Can Be Mutated Outside the Manager
 
-`CookieManager.getCookieStore()` trả store hiện hành. Code có reference tới store có thể gọi:
+`CookieManager.getCookieStore()` returns the current store. Code holding a reference to the store can call:
 
 ```java
 store.add(origin, new HttpCookie("manual", "value"));
 ```
 
-Lệnh **không thông qua `CookieManager.put`**, nên **không kích hoạt `CookiePolicy.shouldAccept`**. Nếu application chia sẻ store cho các modules không tin cậy, chúng có thể inject cookie trực tiếp và làm vô hiệu hóa chính sách accept trên đường input mà bạn nghĩ đã bảo vệ.
+This call **does not go through `CookieManager.put`**, so it **does not trigger `CookiePolicy.shouldAccept`**. If an application shares the store with untrusted modules, they can inject cookies directly and bypass the acceptance policy on the input path you thought was protected.
 
-Để giữ trust boundary:
-- Không public mutable CookieStore ra các thành phần không được phép thay đổi state.
-- Nếu cần enforce invariants với mọi đường ghi, custom store phải tự áp giới hạn/quy tắc liên quan hoặc giới hạn quyền gọi `add`.
-- Không tin rằng injection of custom CookiePolicy kiểm soát tất cả access paths vào store.
-- Xóa/rotate jar khi session boundary thay đổi.
+To preserve trust boundaries:
+- Do not expose a mutable CookieStore to components that are not authorized to modify state.
+- If invariants must be enforced across all write paths, a custom store must enforce the relevant limits/rules itself or restrict callers of `add`.
+- Do not assume injecting a custom CookiePolicy controls all access paths into the store.
+- Clear/rotate the jar when the session boundary changes.
 
-## 5. `CookieStore`: kho và vòng đời
+## 5. `CookieStore`: Storage and Lifecycle
 
-Interface `java.net.CookieStore` có sáu method:
+The `java.net.CookieStore` interface has six methods:
 
 ```java
 void add(URI uri, HttpCookie cookie);
@@ -235,59 +235,59 @@ boolean remove(URI uri, HttpCookie cookie);
 boolean removeAll();
 ```
 
-Các hàm này không phải HTTP layer; một custom store có thể dùng RAM, database hay encrypted persistence tùy kiến trúc, nhưng **phải giữ đúng semantics**.
+These methods are not the HTTP layer; a custom store may use RAM, a database, or encrypted persistence depending on architecture, but **it must preserve the semantics**.
 
-### 5.1. `add` và `get`
+### 5.1. `add` and `get`
 
-`add(uri,cookie)` lưu cookie vào kho; `uri` có thể được dùng làm nguồn association nếu cookie chưa có Domain/Path. `get(uri)` lấy cookie có thể áp dụng cho URI hoặc domain, không trả cookies đã hết hạn. Java SE 26 `CookieStore` tài liệu hóa rằng `CookieManager` dùng `add` cho incoming responses và `get` cho outgoing requests.
+`add(uri,cookie)` saves a cookie to the store; `uri` can be used as the association source if the cookie has no Domain/Path. `get(uri)` retrieves cookies applicable to the URI or domain and must not return expired cookies. Java SE 26 `CookieStore` documents that `CookieManager` uses `add` for incoming responses and `get` for outgoing requests.
 
-Những hàm store khác:
-- `getCookies()`: danh sách cookies chưa hết hạn trong kho.
-- `getURIs()`: những URIs có cookie được liên kết.
-- `remove(uri,cookie)`: xóa một cookie.
-- `removeAll()`: xóa toàn bộ jar; trả `true` khi store thay đổi.
+Other store methods:
+- `getCookies()`: list of unexpired cookies in the store.
+- `getURIs()`: URIs that have associated cookies.
+- `remove(uri,cookie)`: removes one cookie.
+- `removeAll()`: clears the entire jar; returns `true` if the store changed.
 
-Khi tự viết CookieStore, phải xử lý:
-1. Cookies bị trùng danh tính theo semantics tên/domain/path.
-2. Expiration/Max-Age, không trả cookies đã hết hạn.
-3. URI association và domain matching đúng.
-4. Thread safety khi nhiều requests dùng chung client/jar.
-5. Quota số cookie, kích thước, TTL và eviction policy.
-6. Persistence/encryption/permissions khi thật sự muốn lưu giữa các lần chạy.
-7. Không log raw authentication cookies.
-8. `get`/`getCookies` phải trả dữ liệu không cho caller tùy tiện phá invariants; Javadoc nêu danh sách trả về là immutable.
+When writing your own CookieStore, you must handle:
+1. Duplicate cookie identity according to name/domain/path semantics.
+2. Expiration/Max-Age, never returning expired cookies.
+3. Proper URI association and domain matching.
+4. Thread safety when multiple requests share the client/jar.
+5. Cookie count, size, TTL quotas, and eviction policy.
+6. Persistence/encryption/permissions if you truly want to persist across runs.
+7. Never logging raw authentication cookies.
+8. `get`/`getCookies` must return data that does not let callers arbitrarily break invariants; the Javadoc states the returned lists are immutable.
 
-**Không đặt** một backing HashMap đồng thời được mutate bởi nhiều threads mà không có synchronization/concurrency-safe design.
+**Do not place** a backing HashMap mutated concurrently by multiple threads without synchronization or a concurrency-safe design.
 
-### 5.2. Cookie store mặc định là in-memory
+### 5.2. The Default Cookie Store Is In-Memory
 
-`new CookieManager()` dùng implementation nội bộ của JDK lưu trong RAM. **Nó không tự ghi cookie xuống disk để giữ qua lần restart process**. Nếu ứng dụng cần persistence (ví dụ một HTTP client ứng dụng desktop có lựa chọn “remember session”), bạn phải triển khai hoặc chọn một CookieStore có persistence đủ an toàn.
+`new CookieManager()` uses an internal JDK implementation stored in RAM. **It does not automatically write cookies to disk to survive process restarts.** If an application requires persistence (for example, a desktop HTTP client with a “remember session” option), you must implement or choose a CookieStore with sufficiently secure persistence.
 
-Ngược lại, với backend services hay isolated requests, RAM-only cookie jar có thể là ưu điểm: không vô tình lưu credentials qua deploy/restart. Vẫn cần xóa state đúng lúc và giới hạn lifetime.
+Conversely, for backend services or isolated requests, a RAM-only cookie jar can be an advantage: it avoids accidentally persisting credentials across deploys/restarts. You still need to clear state promptly and bound lifetimes.
 
-### 5.3. Expiration và cleanup
+### 5.3. Expiration and Cleanup
 
-`HttpCookie.setMaxAge` dùng **seconds**:
-- `>0`: tuổi thọ tính từ lúc cookie tạo/parse, không phải absolute timestamp.
-- `0`: cookie nên bị loại bỏ ngay.
-- `<0`: biểu thị session cookie theo cookie semantics; trong Java app không có browser shutdown event như trình duyệt.
+`HttpCookie.setMaxAge` uses **seconds**:
+- `>0`: lifetime measured from when the cookie is created/parsed, not an absolute timestamp.
+- `0`: the cookie should be discarded immediately.
+- `<0`: represents a session cookie under cookie semantics; in a Java app there is no browser shutdown event like in a web browser.
 
-`CookieStore` có trách nhiệm loại bỏ cookie đã hết hạn. Fixture dùng `new HttpCookie("expired","old"); expired.setMaxAge(0)`, thêm vào store rồi kiểm tra nó không còn trong danh sách cookies hợp lệ.
+`CookieStore` is responsible for removing expired cookies. The fixture uses `new HttpCookie("expired","old"); expired.setMaxAge(0)`, adds it to the store, and checks that it is no longer in the list of valid cookies.
 
-**Đừng** đoán giá trị `getMaxAge()` luôn giảm dần mỗi giây: Java class mô tả tuổi thọ được xác định lúc tạo/parse, khác “thời gian còn lại” động. Muốn kiểm tra hết hạn, dùng `hasExpired()` hoặc quy tắc store.
+**Do not** expect `getMaxAge()` to count down every second: the Java class models the lifetime defined at creation/parse time, unlike dynamic “remaining time”. To check expiration, use `hasExpired()` or store rules.
 
-### 5.4. Khi thay policy và muốn xóa sạch
+### 5.4. Changing Policy and Clearing Everything
 
 ```java
 manager.setCookiePolicy(CookiePolicy.ACCEPT_NONE);
 manager.getCookieStore().removeAll();
 ```
 
-Đây là cách minh bạch để ngừng nhận **mới** và xóa **đã lưu**. Trong hệ thống đa tenant, cần xóa đúng jar của tenant; không gọi `removeAll` trên một jar global dùng chung nếu muốn tránh ảnh hưởng sessions khác.
+This is the explicit way to stop accepting **new** cookies and remove **stored** ones. In a multi-tenant system, you must clear the specific tenant's jar; do not call `removeAll` on a shared global jar if you want to avoid affecting other sessions.
 
-## 6. `HttpCookie`: các thuộc tính ảnh hưởng việc gửi
+## 6. `HttpCookie`: Attributes Affecting Transmission
 
-`HttpCookie` là class chứa state của một cookie. Ví dụ parser:
+`HttpCookie` is the class holding a cookie's state. Parser example:
 
 ```java
 HttpCookie session = HttpCookie.parse(
@@ -296,55 +296,55 @@ HttpCookie session = HttpCookie.parse(
 ).get(0);
 ```
 
-| Thuộc tính/API | Ý nghĩa | Rủi ro nếu hiểu sai |
+| Attribute/API | Meaning | Risk if Misunderstood |
 | --- | --- | --- |
-| `getName()`, `getValue()` | Tên/giá trị cookie | Cookie có thể chứa session/token; không log tùy tiện |
-| `getDomain()` | Domain có thể gửi cookie | Không coi một Domain không hợp lệ là trusted; tránh cross-tenant leaks |
-| `getPath()` | Path scope được khai báo | Path **không** là authorization/security isolation boundary |
-| `getSecure()` | Chỉ gửi qua secure protocol như HTTPS | Không đồng nghĩa server đã kiểm soát mọi lỗ hổng TLS |
-| `isHttpOnly()` | Có thuộc tính HttpOnly | Java networking client **không phải browser JS sandbox** |
-| `getMaxAge()` | Tuổi thọ tính theo giây | Không nhầm giây với milliseconds |
-| `hasExpired()` | Cookie có hết hạn không | Không chỉ dựa vào kích thước danh sách cũ |
-| `getVersion()` | Version trong mô hình cookie của Java | Header versioned có thể được quote/đính `$Version` |
-| `getPortlist()` | Optional port-list constraint | Hành vi có thể khác browser hiện đại |
-| `getDiscard()` | Discard/session policy | Không thay lifecycle thủ công khi dùng custom store |
+| `getName()`, `getValue()` | Cookie name/value | Cookies can hold sessions/tokens; do not log carelessly |
+| `getDomain()` | Domain allowed to receive the cookie | Do not treat an invalid Domain as trusted; avoid cross-tenant leaks |
+| `getPath()` | Declared path scope | Path is **not** an authorization/security isolation boundary |
+| `getSecure()` | Send only over a secure protocol such as HTTPS | Does not mean the server has mitigated all TLS vulnerabilities |
+| `isHttpOnly()` | Has the HttpOnly attribute | A Java networking client is **not a browser JS sandbox** |
+| `getMaxAge()` | Lifetime in seconds | Do not confuse seconds with milliseconds |
+| `hasExpired()` | Whether the cookie has expired | Do not rely solely on stale list size |
+| `getVersion()` | Version in Java's cookie model | Versioned headers may be quoted or include `$Version` |
+| `getPortlist()` | Optional port-list constraint | Behavior may differ from modern browsers |
+| `getDiscard()` | Discard/session policy | Do not replace manual lifecycle handling when using a custom store |
 
-### 6.1. `Secure` không phải thay HTTPS requirement
+### 6.1. `Secure` Does Not Replace the HTTPS Requirement
 
-Với cookie `Secure`, CookieManager không nên gửi nó qua URI `http:` thường. Fixture kiểm tra:
-- `https://service.example/api/items`: nhận cookie secure đã lưu.
-- `http://service.example/api/items`: cookie secure **không** được đưa ra.
+With a `Secure` cookie, CookieManager should not send it over a plain `http:` URI. The fixture verifies:
+- `https://service.example/api/items`: receives the stored secure cookie.
+- `http://service.example/api/items`: the secure cookie is **not** sent.
 
-Tuy nhiên:
-- Nếu ứng dụng **chỉ dùng HTTP plaintext**, đừng dựa vào CookieManager để biến kết nối thành bảo mật.
-- Cookie mang secrets phải truyền qua HTTPS hợp lệ, không được tắt certificate verification.
-- Trên local loopback, fixture dùng một cookie **không có Secure** chỉ để chứng minh cơ chế lưu/gửi HTTP. Đừng copy config loopback này thành production login flow.
+However:
+- If an application **uses only plaintext HTTP**, do not rely on CookieManager to make the connection secure.
+- Cookies carrying secrets must be transmitted over valid HTTPS, and certificate verification must never be disabled.
+- On local loopback, the fixture uses a cookie **without Secure** solely to demonstrate HTTP storage/sending mechanics. Do not copy this loopback configuration into a production login flow.
 
-### 6.2. `HttpOnly` trong Java client khác browser
+### 6.2. `HttpOnly` in a Java Client Differs from a Browser
 
-Trong browser, `HttpOnly` được định nghĩa để hạn chế truy cập cookie từ JavaScript phía trang web. Nhưng `java.net.HttpCookie` là object do **Java code** sở hữu; chương trình Java vẫn có thể đọc `cookie.getValue()` hoặc `CookieStore.getCookies()`.
+In a browser, `HttpOnly` is defined to restrict cookie access from webpage JavaScript. However, `java.net.HttpCookie` is an object owned by **Java code**; a Java program can still read `cookie.getValue()` or `CookieStore.getCookies()`.
 
-Vì vậy **không coi `isHttpOnly()==true` là cơ chế giấu token khỏi tất cả code Java**. Nó chỉ biểu diễn thuộc tính cookie của HTTP protocol. Process ownership, secrets management, logging và code access vẫn phải được kiểm soát.
+Therefore, **do not treat `isHttpOnly()==true` as a mechanism to hide tokens from all Java code**. It only represents an HTTP protocol cookie attribute. Process ownership, secrets management, logging, and code access must still be controlled.
 
-### 6.3. `SameSite`: khác biệt quan trọng với browser hiện đại
+### 6.3. `SameSite`: An Important Difference from Modern Browsers
 
-**Java SE 26 `java.net.HttpCookie` không có getter/setter `SameSite` chuẩn** trong API public được tài liệu hóa. Class chỉ hỗ trợ **một phần RFC 6265** và vẫn mang nhiều thuộc tính từ những phiên bản cookie RFC cũ.
+**Java SE 26 `java.net.HttpCookie` has no standard `SameSite` getter/setter** in its documented public API. The class provides only **partial RFC 6265 support** and still carries many attributes from older cookie RFCs.
 
-Điều này có nghĩa:
-- Không thể mặc nhiên mong `CookieManager` có behavior browser-grade về `SameSite=Lax/Strict/None`.
-- Không coi `CookiePolicy.ACCEPT_ORIGINAL_SERVER` như một thay thế cho SameSite/CSRF protection.
-- Không tự phát minh `cookie.getSameSite()` rồi đưa vào code target Java17/26.
-- Nếu sản phẩm cần strict RFC 6265bis/modern browser semantics, đánh giá chuyên biệt thư viện/policy layer phù hợp và test thực tế trên đúng JDK/provider.
+This means:
+- You cannot assume `CookieManager` provides browser-grade behavior for `SameSite=Lax/Strict/None`.
+- Do not treat `CookiePolicy.ACCEPT_ORIGINAL_SERVER` as a substitute for SameSite/CSRF protection.
+- Do not invent `cookie.getSameSite()` in code targeting Java 17/26.
+- If a product requires strict RFC 6265bis/modern browser semantics, evaluate an appropriate specialized library/policy layer and test against the actual target JDK/provider.
 
-Tương tự, API JDK không phải cookie browser jar đầy đủ về public suffix list, cross-site partitioning hoặc mọi `__Host-` / `__Secure-` prefix rule. Đây là những yêu cầu nếu thiết kế HTTP client chạy với nội dung không tin cậy và nhiều origins/tenants.
+Similarly, the JDK API is not a full browser cookie jar with a public suffix list, cross-site partitioning, or all `__Host-` / `__Secure-` prefix rules. These are requirements to address if designing an HTTP client that interacts with untrusted content and multiple origins/tenants.
 
-### 6.4. `Path` không thay authorization
+### 6.4. `Path` Does Not Replace Authorization
 
-Cookie với `Path=/api` chỉ định khu vực gửi theo URI path. Nó **không** ngăn một handler khác trong cùng origin đọc state trong backend, và không bảo vệ dữ liệu nếu server có lỗ hổng XSS/CSRF. Hạn chế path giúp giảm phạm vi gửi cookie, không phải security boundary giữa microservices/tenants tự động.
+A cookie with `Path=/api` specifies a sending scope by URI path. It **does not** prevent another handler in the same origin from reading backend state, and does not protect data if the server has XSS/CSRF vulnerabilities. Path restriction helps reduce cookie exposure surface, not create an automatic security boundary between microservices/tenants.
 
-## 7. Hai method callback quan trọng: `put` và `get`
+## 7. Two Key Callback Methods: `put` and `get`
 
-### 7.1. Nhận `Set-Cookie` qua `put`
+### 7.1. Receiving `Set-Cookie` via `put`
 
 ```java
 CookieManager manager = new CookieManager();
@@ -360,15 +360,15 @@ Map<String, List<String>> responseHeaders = Map.of(
 manager.put(responseOrigin, responseHeaders);
 ```
 
-Ở đây:
-- URI phản ánh **server đã trả response**.
-- Map phản ánh **headers của response**.
-- Manager parse từng `Set-Cookie` và gọi policy.
-- Cookie được chấp nhận mới đi vào store.
+Here:
+- The URI reflects **the server that returned the response**.
+- The Map reflects **the response headers**.
+- The Manager parses each `Set-Cookie` and invokes the policy.
+- Only accepted cookies enter the store.
 
-Đây là **snippet**, cần imports `java.net.*` và `java.util.*`. Với HTTPS URI chỉ là đối tượng dữ liệu, code chưa tự thiết lập TLS connection; việc xác minh certificate thuộc tầng HTTP/TLS client đang gửi request thật.
+This is a **snippet**, requiring `java.net.*` and `java.util.*` imports. An HTTPS URI here is just a data object; this code does not establish a TLS connection itself—certificate verification belongs to the HTTP/TLS client layer sending real requests.
 
-### 7.2. Sinh `Cookie` request header qua `get`
+### 7.2. Generating the `Cookie` Request Header via `get`
 
 ```java
 Map<String, List<String>> nextHeaders = manager.get(
@@ -380,27 +380,27 @@ List<String> cookieValues =
         nextHeaders.getOrDefault("Cookie", List.of());
 ```
 
-Map header đầu ra có thể chứa `Cookie` và/hoặc `Cookie2` theo implementation/versions. Javadoc gọi nó là immutable result map. **Không** tự gửi `Set-Cookie` làm request header: `Set-Cookie` là response header, còn `Cookie` là request header.
+The output header map may contain `Cookie` and/or `Cookie2` depending on implementation/versions. The Javadoc describes it as an immutable result map. **Never** send `Set-Cookie` as a request header: `Set-Cookie` is a response header, while `Cookie` is a request header.
 
-Trong integration test dùng `HttpClient.Builder.cookieHandler(manager)`, HTTP client sẽ gọi handler ở các thời điểm thích hợp. Bạn **không cần** gọi `put/get` thủ công cho mỗi HTTP request.
+In an integration test using `HttpClient.Builder.cookieHandler(manager)`, the HTTP client invokes the handler at the appropriate times. You **do not need** to call `put/get` manually for every HTTP request.
 
-### 7.3. Header Cookie có thể khác format text đơn giản
+### 7.3. The Cookie Header Can Differ from Plain Text Format
 
-CookieManager mặc định có cơ chế biểu diễn cookie versioned. Với JDK đã kiểm thử, header có thể chứa:
+The default CookieManager has a mechanism for representing versioned cookies. With the tested JDK, the header can contain:
 
 ```http
 Cookie: $Version="1"; session="ok";$Path="/api";$Domain="service.example"
 ```
 
-Không nên hardcode rằng header **luôn** có chuỗi `session=ok` (không dấu ngoặc kép). Trong unit test, có thể kiểm tra tên/giá trị cookie ở model hoặc chấp nhận cả dạng quoted và unquoted. Một test sai vì format header không phải dấu hiệu cookie bị từ chối.
+Do not hardcode that the header **always** contains `session=ok` (unquoted). In unit tests, you can inspect the cookie name/value in the model or accept both quoted and unquoted forms. A test failure caused by header formatting is not a sign that the cookie was rejected.
 
-Cookie `Set-Cookie` có thể có các thuộc tính `Expires`, `Max-Age`, `Domain`, `Path`, `Secure`, `HttpOnly`; không có nghĩa tất cả các thuộc tính sẽ được gửi lại trong mỗi `Cookie` request header dưới cùng tên.
+A `Set-Cookie` cookie may carry `Expires`, `Max-Age`, `Domain`, `Path`, `Secure`, `HttpOnly` attributes; this does not mean all of those attributes are echoed back in every `Cookie` request header under the same names.
 
-## 8. `CookieHandler.setDefault` hay `HttpClient.Builder.cookieHandler`?
+## 8. `CookieHandler.setDefault` or `HttpClient.Builder.cookieHandler`?
 
-### 8.1. Global handler cho `HttpURLConnection`
+### 8.1. Global Handler for `HttpURLConnection`
 
-`CookieHandler.setDefault(...)` đăng ký system-wide cookie handler cho HTTP URL stream handler như `HttpURLConnection`.
+`CookieHandler.setDefault(...)` registers a system-wide cookie handler for HTTP URL stream handlers such as `HttpURLConnection`.
 
 ```java
 CookieHandler.setDefault(
@@ -408,17 +408,17 @@ CookieHandler.setDefault(
 );
 ```
 
-Đây là **global mutable state** trong JVM. Một thay đổi có thể ảnh hưởng nhiều chỗ cùng dùng URLConnection, gây:
+This is **global mutable state** in the JVM. A single change can affect many places sharing URLConnection, causing:
 - Cross-service/tenant cookie leakage.
-- Tests ảnh hưởng nhau.
-- Khó xác định ai có quyền xóa cookie hoặc thay policy.
-- Mất khả năng cô lập user sessions.
+- Tests interfering with each other.
+- Difficulty determining who is allowed to clear cookies or change policy.
+- Loss of user session isolation.
 
-Không nên đổi global handler trong từng request. Nếu ứng dụng bắt buộc dùng global handler, cấu hình một lần lúc startup với lifecycle được quản trị.
+Do not swap the global handler per request. If an application must use a global handler, configure it once at startup with a managed lifecycle.
 
-### 8.2. Per-client cookie manager cho Java 11+ `HttpClient`
+### 8.2. Per-Client Cookie Manager for Java 11+ `HttpClient`
 
-Cách rõ ràng hơn khi dùng modern HTTP client:
+A cleaner approach with the modern HTTP client:
 
 ```java
 CookieManager sessionCookies = new CookieManager(
@@ -430,11 +430,11 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-`HttpClient.Builder.cookieHandler(CookieHandler)` chọn handler **cho client được tạo ra**; không cần sửa `CookieHandler.getDefault()`. Mỗi tenant hoặc logical session có thể có CookieManager riêng để tránh chia sẻ state.
+`HttpClient.Builder.cookieHandler(CookieHandler)` selects a handler **for the constructed client**; there is no need to modify `CookieHandler.getDefault()`. Each tenant or logical session can have its own CookieManager to avoid sharing state.
 
-**Quan trọng:** Không phải HTTP client nào cũng tự dùng global `CookieHandler.setDefault`. Đối với `java.net.http.HttpClient`, hãy cấu hình qua builder nếu cần cookies; đừng giả định global setting của URLConnection sẽ được áp dụng tự động cho mọi client.
+**Important:** Not every HTTP client automatically uses the global `CookieHandler.setDefault`. For `java.net.http.HttpClient`, configure it via the builder if cookies are needed; do not assume a URLConnection global setting automatically applies to all clients.
 
-### 8.3. Hai clients cùng host nhưng khác cookie jars
+### 8.3. Two Clients Against the Same Host with Different Cookie Jars
 
 ```text
 HttpClient A --cookieHandler--> CookieManager A --> CookieStore A
@@ -446,19 +446,19 @@ HttpClient B --cookieHandler--> CookieManager B --> CookieStore B
        +------ GET /echo ------> same host
 ```
 
-Nếu server trả `Set-Cookie: sid=alpha` cho Client A, **Client B không có cookie đó** khi nó có CookieManager riêng. Bài thực hành kiểm tra điều này bằng loopback HTTP server và hai clients thật.
+If the server returns `Set-Cookie: sid=alpha` to Client A, **Client B does not have that cookie** when it has its own CookieManager. The hands-on demo verifies this using a loopback HTTP server and two real clients.
 
-### 8.4. Redirects, proxies và privacy
+### 8.4. Redirects, Proxies, and Privacy
 
-Cookie jar được gắn với client có thể nhận cookies từ nhiều hosts mà client truy cập (kể cả redirects theo followRedirects policy). Không để một jar làm nơi dùng chung credentials của nhiều khách hàng trên backend multi-tenant. Nếu client truy cập URL do user cung cấp, cần SSRF prevention, TLS hostname validation, redirect policy và origin allowlist **riêng** với cookie acceptance policy.
+A cookie jar attached to a client can receive cookies from multiple hosts that the client visits (including redirects under the `followRedirects` policy). Do not let one jar act as a shared credential store across multiple customers on a multi-tenant backend. If a client accesses user-supplied URLs, you need SSRF prevention, TLS hostname validation, a redirect policy, and an origin allowlist **separate** from the cookie acceptance policy.
 
-## 9. Tạo `CountingStore` để nhìn rõ boundary
+## 9. Building `CountingStore` to Clearly Observe the Boundary
 
-Một kỹ thuật học tập hiệu quả là **wrap** store mặc định trong lớp `CountingStore implements CookieStore` và đếm:
-- Số lần manager gọi `add`.
-- Số lần manager gọi `get`.
+An effective learning technique is to **wrap** the default store in a `CountingStore implements CookieStore` class and count:
+- How many times the manager calls `add`.
+- How many times the manager calls `get`.
 
-Ví dụ:
+Example:
 
 ```java
 final class CountingStore implements CookieStore {
@@ -472,47 +472,47 @@ final class CountingStore implements CookieStore {
         delegate.add(uri, cookie);
     }
 
-    // Các method get/getCookies/getURIs/remove/removeAll
-    // phải delegate đúng contract và xuất hiện đầy đủ trong
-    // chương trình runnable bên dưới.
+    // The get/getCookies/getURIs/remove/removeAll methods
+    // must properly delegate the contract and appear in full
+    // in the runnable program below.
 }
 ```
 
-Đoạn trên là **snippet rút gọn, không biên dịch độc lập** do chưa override hết các method của interface. Đầy đủ có trong file thực hành.
+The snippet above is **abbreviated and does not compile standalone** because it does not override all interface methods yet. The complete code is in the runnable demo file.
 
-Khi `CookieManager.put` nhận một cookie nhưng policy trả false, `CountingStore.add` không được gọi. Khi `CookieManager.get` lấy headers outgoing, `CountingStore.get` được gọi. Nhờ đó ta quan sát được **chiều điều khiển** thay vì đoán dựa vào số cookie sau cùng.
+When `CookieManager.put` receives a cookie and the policy returns false, `CountingStore.add` is not called. When `CookieManager.get` builds outgoing headers, `CountingStore.get` is called. This lets us observe the **direction of control** directly rather than guessing from the final cookie count.
 
-## 10. Demo Java 17+ có HTTP thực: 46 kiểm thử
+## 10. Java 17+ Demo with Real HTTP: 46 Checks
 
-Chương trình `CookiePolicyStoreDemo.java` thực hiện hai lớp kiểm thử:
+The `CookiePolicyStoreDemo.java` program executes two layers of checks:
 
-**Lớp A — chính sách và store thuần Java:**
-- Default `CookieManager(null,null)` có memory store và default original-server acceptance.
-- `ACCEPT_ALL`, `ACCEPT_NONE` và `ACCEPT_ORIGINAL_SERVER`.
-- Custom policy nhận **chỉ secure, HttpOnly, session cookie** từ một HTTPS host dự kiến.
-- CountingStore theo dõi `add`/`get`.
-- Cookie đã lưu được gửi đúng host/path/scheme; Secure không gửi qua HTTP.
-- Cookies bị từ chối không được `store.add`.
-- Đổi sang `ACCEPT_NONE` không xóa cookie cũ, không cấm gửi cookie cũ.
-- Thêm trực tiếp vào store có thể bỏ qua accept policy.
-- Xóa một cookie, xóa toàn bộ, cookie `Max-Age=0` bị loại bỏ.
-- Quan sát cookie header có thể quoted.
+**Layer A — Pure Java policy and store:**
+- Default `CookieManager(null,null)` has an in-memory store and default original-server acceptance.
+- `ACCEPT_ALL`, `ACCEPT_NONE`, and `ACCEPT_ORIGINAL_SERVER`.
+- Custom policy accepting **only secure, HttpOnly, session cookies** from an expected HTTPS host.
+- CountingStore tracking `add`/`get`.
+- Stored cookies sent only to matching host/path/scheme; Secure cookies not sent over HTTP.
+- Rejected cookies never reach `store.add`.
+- Switching to `ACCEPT_NONE` does not purge old cookies and does not stop sending old cookies.
+- Direct addition to the store can bypass the acceptance policy.
+- Removing one cookie, removing all, and discarding `Max-Age=0` cookies.
+- Observing that cookie headers may be quoted.
 
-**Lớp B — integration HTTP loopback:**
-- Java `HttpServer` mở listener trên loopback và port ngẫu nhiên.
-- Endpoint `/login` trả `Set-Cookie`.
-- Endpoint `/echo` trả nguyên `Cookie` request header hoặc `(none)`.
-- Hai `HttpClient` với hai `CookieManager` khác nhau.
-- A login, A tự gửi cookie trong request sau; B vẫn không có cookie.
-- Xóa jar A, request A sau đó không còn cookie.
-- `CookieHandler.getDefault()` vẫn giữ nguyên, không có mutation global.
-- Cuối cùng stop HTTP server và shutdown executor.
+**Layer B — Loopback HTTP integration:**
+- Java `HttpServer` opens a listener on loopback with an ephemeral port.
+- `/login` endpoint returns `Set-Cookie`.
+- `/echo` endpoint returns the raw `Cookie` request header or `(none)`.
+- Two `HttpClient` instances with two separate `CookieManager` instances.
+- A logs in, A automatically sends the cookie on the next request; B still has no cookie.
+- Clear jar A; A's subsequent request has no cookie.
+- `CookieHandler.getDefault()` remains unchanged with no global mutation.
+- Finally, stop the HTTP server and shut down the executor.
 
-**Bảo mật của fixture:** HTTP plaintext chỉ chạy **localhost** để kiểm tra trạng thái cookie. Không sử dụng mật khẩu thật, không kết nối external network, không lưu cookies vào disk. Các URIs `service.example/app.example/other.example` trong lớp test thuần Java **không được gọi HTTP thật**. Chúng chỉ làm đầu vào cho `CookieManager.put/get`.
+**Fixture Security:** Plaintext HTTP runs only on **localhost** to test cookie state. No real passwords are used, no external network connections are made, and no cookies are saved to disk. The URIs `service.example/app.example/other.example` in the pure Java test layer **do not trigger real HTTP calls**. They serve only as inputs to `CookieManager.put/get`.
 
 ### 10.1. File `CookiePolicyStoreDemo.java`
 
-Lưu toàn bộ mã sau thành file có đúng tên `CookiePolicyStoreDemo.java`.
+Save all of the following code to a file named exactly `CookiePolicyStoreDemo.java`.
 
 
 ```java
@@ -815,16 +815,16 @@ public final class CookiePolicyStoreDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
-Trong thư mục chứa `CookiePolicyStoreDemo.java`, dùng JDK 17+:
+In the directory containing `CookiePolicyStoreDemo.java`, using JDK 17+:
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver -encoding UTF-8 CookiePolicyStoreDemo.java
 java --add-modules jdk.httpserver CookiePolicyStoreDemo
 ```
 
-`jdk.httpserver` chỉ phục vụ **endpoint test loopback** trong phần integration; các class CookieManager/CookiePolicy/CookieStore/HttpCookie nằm trong `java.base`, còn `HttpClient` nằm trong `java.net.http`. Với project JPMS có named module và code dùng cả ba nhóm, `module-info.java` cần:
+`jdk.httpserver` serves only the **loopback test endpoints** in the integration section; the CookieManager/CookiePolicy/CookieStore/HttpCookie classes are in `java.base`, and `HttpClient` is in `java.net.http`. For a JPMS project with a named module and code using all three groups, `module-info.java` needs:
 
 ```java
 module example.cookies {
@@ -833,9 +833,9 @@ module example.cookies {
 }
 ```
 
-Đây là **snippet khai báo module**, không phải một chương trình khác. File example chính không khai báo package/module để chạy đơn giản bằng classpath; nếu chuyển sang named module, đặt class vào package và build theo module layout.
+This is a **module declaration snippet**, not another program. The main example file does not declare a package/module so it can run simply on the classpath; if moving to a named module, place the class in a package and build according to the module layout.
 
-### 10.3. Stdout đã xác minh trên OpenJDK 24
+### 10.3. Verified Stdout on OpenJDK 24
 
 ```text
 PASS default-memory-store-present
@@ -887,38 +887,38 @@ PASS real-http-loopback-only
 passed=46
 ```
 
-**Kết quả thực tế:** Biên dịch với `javac --release 17 --add-modules jdk.httpserver` trên OpenJDK 24: PASS. Thực thi với `java --add-modules jdk.httpserver`: **46/46 checks PASS**. Các test dùng những tên cố định, không in port ngẫu nhiên hay thời gian để output ổn định.
+**Actual Results:** Compiled with `javac --release 17 --add-modules jdk.httpserver` on OpenJDK 24: PASS. Executed with `java --add-modules jdk.httpserver`: **46/46 checks PASS**. The tests use fixed names and do not print random ports or timestamps so the output stays deterministic.
 
-### 10.4. Giải thích 46 kết quả theo nhóm
+### 10.4. Explaining the 46 Results by Group
 
-| Nhóm | Assertions tiêu biểu | Ý nghĩa |
+| Group | Representative Assertions | Meaning |
 | --- | --- | --- |
-| Mặc định | `default-memory-store-present`, `default-original-server-accepts` | CookieManager không cần custom store; policy mặc định chỉ nhận origin phù hợp |
-| Domain rejection | `default-original-server-rejects-foreign-domain` | Không lưu cookie có Domain từ host khác khi dùng original-server |
-| Built-ins | `builtin-accept-*` | Chính sách nhận và từ chối tách khỏi nơi lưu |
-| Custom policy | `custom-policy-invoked-for-put` | Callback được gọi khi xử lý `Set-Cookie` |
-| Store delegation | `accepted-cookie-reaches-store`, `store-get-used-by-manager` | Store chỉ lưu accepted cookies, tham gia outgoing lookup |
-| Cookie attributes | `parsed-secure-attribute`, `parsed-httponly-attribute`, `parsed-path-attribute` | Parser đưa thuộc tính vào HttpCookie |
-| Outbound | `allowed-request-sends-cookie`, `secure-cookie-not-on-http` | Gửi cookie tùy URI/protocol |
-| Scoping | `path-restricts-cookie`, `other-host-does-not-receive-cookie` | Không gửi cookie bừa mọi host/path |
-| Rejection | `custom-policy-rejects-*` | Cookie không đạt policy không đi vào store |
-| Policy change | `changed-policy-does-not-purge-old-store` | Thay policy không phải remove cookies |
-| Stored-cookie replay | `accepted-cookie-still-sent-after-policy-change` | Cookie cũ vẫn được gửi nếu còn hợp lệ |
-| Bypass trực tiếp store | `direct-store-add-bypasses-put-policy` | Store mutable phải có ownership/trust boundary |
-| Cleanup | `store-remove-one`, `remove-all-changes-store` | Xóa state rõ ràng |
-| Expiration | `expired-cookie-not-retained` | Max-Age=0 không được giữ trong danh sách active |
-| HTTP integration | `login-sets-cookie`, `client-a-sends-cookie` | CookieHandler được HttpClient gọi tự động |
-| Jar isolation | `client-b-still-isolated`, `client-b-store-remains-empty` | Hai clients không chia sẻ session |
-| Global scope | `per-client-builder-no-global-mutation` | Không phải thay process-wide CookieHandler |
-| Resource management | `real-http-loopback-only` | HTTP test không expose Internet; server stop trong finally |
+| Defaults | `default-memory-store-present`, `default-original-server-accepts` | CookieManager needs no custom store; default policy accepts only matching origin |
+| Domain rejection | `default-original-server-rejects-foreign-domain` | Does not store cookies with Domain from another host when using original-server |
+| Built-ins | `builtin-accept-*` | Acceptance/rejection policies are separate from storage |
+| Custom policy | `custom-policy-invoked-for-put` | Callback is invoked when processing `Set-Cookie` |
+| Store delegation | `accepted-cookie-reaches-store`, `store-get-used-by-manager` | Store saves only accepted cookies and participates in outgoing lookups |
+| Cookie attributes | `parsed-secure-attribute`, `parsed-httponly-attribute`, `parsed-path-attribute` | Parser populates attributes into HttpCookie |
+| Outbound | `allowed-request-sends-cookie`, `secure-cookie-not-on-http` | Cookie sending depends on URI/protocol |
+| Scoping | `path-restricts-cookie`, `other-host-does-not-receive-cookie` | Does not send cookies indiscriminately to any host/path |
+| Rejection | `custom-policy-rejects-*` | Cookies failing policy do not enter the store |
+| Policy change | `changed-policy-does-not-purge-old-store` | Changing policy does not remove existing cookies |
+| Stored-cookie replay | `accepted-cookie-still-sent-after-policy-change` | Old cookies continue to be sent if still valid |
+| Direct store bypass | `direct-store-add-bypasses-put-policy` | A mutable store must have ownership/trust boundaries |
+| Cleanup | `store-remove-one`, `remove-all-changes-store` | Clear state explicitly |
+| Expiration | `expired-cookie-not-retained` | Max-Age=0 is not kept in the active list |
+| HTTP integration | `login-sets-cookie`, `client-a-sends-cookie` | CookieHandler is invoked automatically by HttpClient |
+| Jar isolation | `client-b-still-isolated`, `client-b-store-remains-empty` | Two clients do not share sessions |
+| Global scope | `per-client-builder-no-global-mutation` | No need to mutate the process-wide CookieHandler |
+| Resource management | `real-http-loopback-only` | HTTP test is not exposed to the Internet; server stopped in `finally` |
 
-**Một sắc thái kiểm thử:** `CookiePolicy.ACCEPT_ORIGINAL_SERVER.shouldAccept(uri, cookie)` khi gọi trực tiếp với `HttpCookie` thiếu Domain có thể trả false; khi test luồng `CookieManager.put` với một `Set-Cookie` host-only đúng nguồn thì manager chấp nhận. Đây là lý do không đưa ra assertion sai về default policy từ một cookie object chưa hoàn chỉnh.
+**A testing nuance:** `CookiePolicy.ACCEPT_ORIGINAL_SERVER.shouldAccept(uri, cookie)` when called directly with an `HttpCookie` lacking a Domain can return false; when testing the `CookieManager.put` flow with a host-only `Set-Cookie` from the right source, the manager accepts it. This is why we do not draw false assertions about the default policy from an incomplete cookie object.
 
-## 11. Lựa chọn policy cho các trường hợp ứng dụng
+## 11. Choosing Policies for Application Use Cases
 
-### 11.1. Stateless API client
+### 11.1. Stateless API Client
 
-Nếu ứng dụng sử dụng token `Authorization: Bearer ...` hoặc xác thực rõ mỗi request và không cần cookies:
+If an application uses `Authorization: Bearer ...` tokens or explicit per-request authentication and does not need cookies:
 
 ```java
 CookieManager noCookieJar =
@@ -929,99 +929,99 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Hoặc không cấu hình cookie handler cho client khi protocol không cần cookie. `ACCEPT_NONE` làm rõ ý định không lưu cookies mới; nếu jar đã từng có dữ liệu, vẫn phải xóa state.
+Or omit configuring a cookie handler on the client when the protocol needs no cookies. `ACCEPT_NONE` makes clear the intent not to store new cookies; if the jar previously held data, you must still clear state.
 
-### 11.2. Client dành riêng cho một đối tác HTTPS
+### 11.2. Client Dedicated to One HTTPS Partner
 
-Custom `CookiePolicy` có thể giới hạn:
-- Scheme HTTPS.
-- Host exact/allowlist đã xác thực.
-- Cookie name cho phép.
-- Những attributes bắt buộc như `Secure`, `HttpOnly`.
-- Path phù hợp với ứng dụng.
+A custom `CookiePolicy` can restrict:
+- HTTPS scheme.
+- Validated exact/allowlisted host.
+- Allowed cookie names.
+- Required attributes such as `Secure`, `HttpOnly`.
+- Application-appropriate path.
 
-Nhưng phải **giữ policy và request routing riêng**: policy nhận cookie không phải cách chặn client gửi HTTP request đến host lạ. Dùng expected endpoint config, hostname validation, SSRF protection, redirect policy và TLS certificate validation ở HTTP layer.
+However, you must **keep policy and request routing separate**: a cookie acceptance policy is not a way to block a client from sending HTTP requests to an unknown host. Use expected endpoint configuration, hostname validation, SSRF protection, redirect policy, and TLS certificate validation at the HTTP layer.
 
-### 11.3. Multi-tenant backend
+### 11.3. Multi-Tenant Backend
 
-Không dùng **một** singleton CookieManager cho tất cả người dùng của một service nếu cookies chứa user sessions. Thay vào đó:
-- Một jar cho một logical session, tenant hoặc authenticated context, tùy mô hình.
-- Scope lifecycle rõ và xóa khi logout/session expiry.
-- Không log raw cookie values, kể cả trong HTTP client DEBUG logs.
-- Không để retry/replay request với cookies từ một người khác.
-- Đo số cookie/total bytes/expiry và có quota.
-- Tách staging/production và host allowlists.
+Do not use **one** singleton CookieManager for all users of a service if cookies hold user sessions. Instead:
+- One jar per logical session, tenant, or authenticated context, depending on the model.
+- Clear lifecycle scope and clean up on logout/session expiry.
+- Do not log raw cookie values, even in HTTP client DEBUG logs.
+- Do not retry/replay requests with cookies from another user.
+- Measure cookie counts/total bytes/expiry and enforce quotas.
+- Separate staging/production and host allowlists.
 
-### 11.4. Desktop client cần persistence
+### 11.4. Desktop Client Needing Persistence
 
-Bạn có thể cần custom CookieStore lưu vào disk, nhưng đừng tự viết persistence ngây thơ:
-- Encrypt at rest nếu cookies có bearer tokens, với secrets nằm ngoài file.
+You may need a custom CookieStore that persists to disk, but do not write naive persistence:
+- Encrypt at rest if cookies contain bearer tokens, keeping secrets outside the file.
 - Set restrictive file permissions.
-- Handle corruption và version migration.
-- Respect domain/path/secure/maxAge/expiry semantics khi reload.
-- Dùng bounded retention và user-initiated clear.
-- Đồng bộ truy cập khi app có nhiều HTTP requests đồng thời.
-- Không load cookie không có origin/trust context từ file không tin cậy.
+- Handle corruption and version migration.
+- Respect domain/path/secure/maxAge/expiry semantics when reloading.
+- Use bounded retention and user-initiated clear.
+- Synchronize access when the app runs multiple concurrent HTTP requests.
+- Do not load cookies without origin/trust context from untrusted files.
 
-Đặc biệt, một cookie lưu từ trước có thể không còn hợp lệ sau khi user logout hoặc rotate credentials. Persistence không đồng nghĩa quyền sử dụng session vĩnh viễn.
+In particular, a previously persisted cookie may no longer be valid after a user logs out or rotates credentials. Persistence does not mean permanent session validity.
 
-## 12. Các lưu ý bảo mật hiện hành
+## 12. Current Security Considerations
 
-### 12.1. Cookie session có thể bị lộ dù HttpOnly=true trong model
+### 12.1. Session Cookies Can Leak Even with HttpOnly=true in the Model
 
-`HttpOnly` giúp browser ngăn JavaScript truy xuất cookie, nhưng ở Java client code, bất kỳ thành phần nào giữ `CookieManager.getCookieStore()` vẫn có thể đọc value. Vì thế:
-- Quản lý access tới cookie jar.
-- Tránh logging HTTP `Cookie`/`Set-Cookie` raw.
-- Không đưa cookie value vào exception messages hoặc telemetry.
-- Dùng HTTPS và đúng endpoint trust.
-- Không dùng cookie làm bằng chứng duy nhất cho một request authorization nếu session server chưa xác minh.
+`HttpOnly` helps browsers prevent JavaScript from reading a cookie, but in Java client code, any component holding `CookieManager.getCookieStore()` can still read its value. Therefore:
+- Control access to the cookie jar.
+- Avoid logging raw HTTP `Cookie`/`Set-Cookie` headers.
+- Do not include cookie values in exception messages or telemetry.
+- Use HTTPS and proper endpoint trust.
+- Do not treat a cookie as sole proof for request authorization unless the server session verifies it.
 
-### 12.2. CookiePolicy không phải SameSite/CSRF engine
+### 12.2. CookiePolicy Is Not a SameSite/CSRF Engine
 
-Browser `SameSite` phục vụ ngữ cảnh cross-site navigation/requests. `CookiePolicy.shouldAccept` chỉ xét URI response và `HttpCookie`; đây không phải một browser-origin security model toàn diện.
+Browser `SameSite` serves cross-site navigation/request contexts. `CookiePolicy.shouldAccept` inspects only the response URI and `HttpCookie`; it is not a comprehensive browser-origin security model.
 
-Với web app cần chống CSRF, vẫn cần:
-- CSRF tokens/Origin validation hoặc cơ chế tương đương phù hợp.
-- SameSite cookie ở tầng server/browser theo policy.
-- XSS prevention và secure session handling.
-- Không tin CORS là thay thế CSRF protection trong mọi tình huống.
+For web apps needing CSRF protection, you still need:
+- CSRF tokens / Origin validation or an equivalent appropriate mechanism.
+- Server/browser-layer SameSite cookies according to policy.
+- XSS prevention and secure session handling.
+- Do not assume CORS replaces CSRF protection in all scenarios.
 
-Nếu Java HTTP client vận hành thay browser, bạn phải tự định nghĩa security policy cần thiết; đừng mặc định cookie jar Java xử lý mọi trường hợp như Chrome/Firefox.
+If a Java HTTP client acts in place of a browser, you must define the needed security policy yourself; do not assume the Java cookie jar handles every case like Chrome/Firefox.
 
-### 12.3. Domain và public suffix
+### 12.3. Domain and Public Suffixes
 
-Một client hiện đại cần tránh nhận cookie đặt cho public suffix hoặc domain không thuộc bên phát hành. `ACCEPT_ORIGINAL_SERVER` là kiểm tra gắn cookie với origin/domain ở mức Java API, nhưng không nên mặc định nó thực thi toàn bộ Public Suffix List và browser-grade RFC6265bis rules.
+A modern client must avoid accepting cookies set for a public suffix or a domain not owned by the issuer. `ACCEPT_ORIGINAL_SERVER` checks cookie-to-origin/domain association at the Java API level, but you should not assume it enforces the full Public Suffix List and browser-grade RFC 6265bis rules.
 
-Với một hệ thống nhiều tổ chức/hosts:
-- Chỉ connect host nằm trong allowed destinations.
-- Không nhận custom arbitrary Domain từ nguồn lạ.
-- Không lấy hostname từ untrusted input rồi dùng nó để mở quyền nhận cookies.
-- Kiểm tra DNS rebinding/redirect/URL parsing nếu client đi tới URLs do người dùng gửi.
-- Gắn cookie jars với tenant/request context; đừng dùng shared singleton.
+For a system with multiple organizations/hosts:
+- Connect only to hosts on allowed destinations.
+- Do not accept arbitrary custom Domains from untrusted sources.
+- Do not take a hostname from untrusted input and use it to broaden cookie acceptance permissions.
+- Check DNS rebinding/redirects/URL parsing if the client fetches user-submitted URLs.
+- Bind cookie jars to the tenant/request context; do not use a shared singleton.
 
-### 12.4. Các cookie prefix trong hệ sinh thái web
+### 12.4. Cookie Prefixes in the Web Ecosystem
 
-Web cookies có conventions như `__Host-` và `__Secure-`, kèm yêu cầu Secure/Path/Domain ở browser và server. `HttpCookie` của JDK không có API riêng bảo đảm mọi prefix rules, nên custom Java client cần test hoặc enforce rules đúng khi protocol dựa vào chúng.
+Web cookies have conventions such as `__Host-` and `__Secure-`, along with Secure/Path/Domain requirements in browsers and servers. JDK `HttpCookie` has no dedicated API enforcing all prefix rules, so custom Java clients must test or enforce the rules themselves when the protocol relies on them.
 
-Đừng giả định vì cookie tên `__Host-session` thì Java tự chứng minh nó do đúng HTTPS origin phát hành.
+Do not assume that because a cookie is named `__Host-session`, Java automatically proves it was issued by a valid HTTPS origin.
 
-### 12.5. Header injection và invalid cookies
+### 12.5. Header Injection and Invalid Cookies
 
-Không tự ghép `Cookie: ` + raw user input, không dùng `Set-Cookie` value như raw log field, không chấp nhận newline/header injection trong network boundaries. Dùng `HttpCookie.parse` và `CookieManager` nhưng vẫn kiểm thử input bất thường, số lượng headers, sizes và error handling. `HttpCookie.parse` có thể ném `IllegalArgumentException` với cookie sai cú pháp.
+Do not concatenate `Cookie: ` + raw user input, do not use `Set-Cookie` values as raw log fields, and do not permit newline/header injection across network boundaries. Use `HttpCookie.parse` and `CookieManager`, while still testing malformed inputs, header counts, sizes, and error handling. `HttpCookie.parse` can throw `IllegalArgumentException` on syntactically invalid cookies.
 
-### 12.6. Thay đổi policy và concurrent requests
+### 12.6. Changing Policy and Concurrent Requests
 
-`setCookiePolicy` không phải transaction có khả năng rollback mọi in-flight requests. Nếu ứng dụng đang gửi requests song song:
-- Một response có thể đã được `put` trước khi policy được thay đổi.
-- CookieStore có thể được truy cập/ghi bởi nhiều threads.
-- Việc xóa store có thể race với request đã được tạo headers.
-- Logout yêu cầu vô hiệu hóa **session phía server**, không chỉ xóa cookie client.
+`setCookiePolicy` is not a transaction capable of rolling back in-flight requests. If an application is sending requests concurrently:
+- A response may already have reached `put` before the policy was changed.
+- CookieStore may be read/written by multiple threads.
+- Clearing the store may race with a request whose headers were already constructed.
+- Logout requires invalidating the **server-side session**, not only clearing client cookies.
 
-Vì vậy thay đổi policy động cần lifecycle/synchronization phù hợp; tốt hơn là tạo **client mới với CookieManager mới** cho phiên/boundary mới.
+Therefore, dynamic policy changes need proper lifecycle/synchronization; it is better to create a **new client with a new CookieManager** for a new session/boundary.
 
-## 13. Thiết kế custom CookieStore đúng trách nhiệm
+## 13. Designing a Custom CookieStore with Proper Responsibilities
 
-Nếu cần implementation riêng, lưu ý interface:
+If you need a custom implementation, note the interface:
 
 ```java
 public interface CookieStore {
@@ -1034,218 +1034,218 @@ public interface CookieStore {
 }
 ```
 
-Đây là bản tóm tắt **chữ ký API**, không phải một class thực thi. Ngoài việc implement đủ method:
+This is a summary of the **API signature**, not an executable class. Beyond implementing every method:
 
-**Dữ liệu lưu trữ**
-- Cookie key cần thống nhất theo domain/path/name (theo rules của store dùng).
-- Lưu creation/expiry metadata chính xác.
-- Tránh lỗi serialization khiến cookie biến thành persistent trái ý định.
-- Không coi URI association là cách duy nhất để quyết định domain/host matching.
+**Stored Data**
+- Cookie keys must be consistent by domain/path/name (according to the store's rules).
+- Persist creation/expiry metadata accurately.
+- Avoid serialization bugs that unintentionally make session cookies persistent.
+- Do not treat URI association as the only way to determine domain/host matching.
 
-**Khả năng đồng thời**
-- Đảm bảo thread-safe giữa `add/get/remove/removeAll`.
-- Không trả mutable live list để caller sửa không qua API.
-- Nếu trả `HttpCookie` object mutable, cân nhắc defensive copies để tránh shared mutation làm thay đổi policy/data.
-- Có quota, cleanup và bảo vệ backend storage nếu có untrusted host gửi nhiều Set-Cookie headers.
+**Concurrency**
+- Ensure thread safety across `add/get/remove/removeAll`.
+- Do not return a mutable live list that lets callers modify state outside the API.
+- If returning mutable `HttpCookie` objects, consider defensive copies so shared mutation cannot alter policy/data.
+- Enforce quotas, cleanup, and backend storage protection in case an untrusted host sends many `Set-Cookie` headers.
 
-**Quan sát**
-- Đếm accepted/rejected cookie **names/count** thay vì log values.
-- Log policy version, tenant scope, callback duration.
-- Không log session IDs.
-- Test với path/host/secure/expiry và malformed attributes.
+**Observability**
+- Count accepted/rejected cookie **names/counts** rather than logging values.
+- Log policy version, tenant scope, and callback duration.
+- Do not log session IDs.
+- Test with path/host/secure/expiry and malformed attributes.
 
-**Quyền truy cập**
-- Chỉ các components tin cậy được lấy direct reference tới CookieStore mutable.
-- Policy là một lớp **trước khi lưu**; nếu store bị gọi trực tiếp, không có cơ chế tự động gọi policy trừ khi store tự implement.
+**Access Control**
+- Only trusted components should hold a direct reference to a mutable CookieStore.
+- Policy is a layer **before storage**; if the store is called directly, nothing automatically invokes the policy unless the store implements it itself.
 
-## 14. Lỗi phổ biến cần tránh
+## 14. Common Mistakes to Avoid
 
-**1. Cho rằng CookiePolicy quyết định mọi lần gửi cookie.**  
-Sai: `CookieManager.put` dùng policy để nhận cookie; `get` đọc store và áp cookie attributes.
+**1. Assuming CookiePolicy governs every outbound cookie send.**  
+False: `CookieManager.put` uses the policy to accept incoming cookies; `get` reads the store and applies cookie attributes.
 
-**2. Gọi `setCookiePolicy(ACCEPT_NONE)` để logout.**  
-Nó không tự xóa cookies cũ. Dùng `removeAll` và invalidate session phía server.
+**2. Calling `setCookiePolicy(ACCEPT_NONE)` to log out.**  
+It does not delete existing cookies. Use `removeAll` and invalidate the server-side session.
 
-**3. Dùng `ACCEPT_ALL` cho tất cả nguồn internet không phân biệt.**  
-Policy quá rộng; cần trust-boundary/domain/HTTPS rules và quotas.
+**3. Using `ACCEPT_ALL` indiscriminately across all internet sources.**  
+Overly permissive policy; requires trust-boundary/domain/HTTPS rules and quotas.
 
-**4. Hiểu `new CookieManager(null, null)` là không lưu gì.**  
-Nó dùng in-memory store và default original-server policy.
+**4. Thinking `new CookieManager(null, null)` stores nothing.**  
+It uses an in-memory store and the default original-server policy.
 
-**5. Tự thêm cookie bằng `getCookieStore().add` rồi trông đợi acceptance policy được gọi.**  
-Không. Direct store write bypasses `CookieManager.put`.
+**5. Adding a cookie directly via `getCookieStore().add` and expecting the acceptance policy to run.**  
+No. Direct store writes bypass `CookieManager.put`.
 
-**6. Chia sẻ một CookieManager global giữa các user sessions.**  
-Rủi ro cross-user cookie leakage.
+**6. Sharing one global CookieManager across user sessions.**  
+Risk of cross-user cookie leakage.
 
-**7. Tin `CookieHandler.setDefault` tự áp dụng mọi Java HTTP client.**  
-`HttpClient` có builder `cookieHandler` riêng; phải cấu hình tường minh khi cần.
+**7. Assuming `CookieHandler.setDefault` automatically applies to every Java HTTP client.**  
+`HttpClient` has its own `cookieHandler` builder option; configure it explicitly when needed.
 
-**8. Mặc định mỗi HttpClient đều có cookie jar persistent.**  
-Cookie handler không được cấu hình thì đừng giả định client sẽ giữ cookies như browser.
+**8. Assuming every HttpClient has a persistent cookie jar by default.**  
+Without a configured cookie handler, do not assume the client retains cookies like a browser.
 
-**9. Lấy cookie names/values từ `Set-Cookie` rồi gửi lại nguyên header đó.**  
-Response dùng `Set-Cookie`, request dùng `Cookie`; để handler làm đúng giao thức.
+**9. Copying cookie names/values from `Set-Cookie` and sending that header back verbatim.**  
+Responses use `Set-Cookie` and requests use `Cookie`; let the handler manage the protocol properly.
 
-**10. So khớp literal `session=abc` trong header versioned.**  
-Có thể được quote như `session="abc"` cùng `$Version`/`$Path`.
+**10. Matching literal `session=abc` in a versioned header.**  
+It may be quoted as `session="abc"` alongside `$Version`/`$Path`.
 
-**11. Cho rằng cookie có `Secure` sẽ tự chuyển HTTP sang HTTPS.**  
-Không. CookieSecure ảnh hưởng gửi cookie, TLS vẫn là trách nhiệm HTTP connection.
+**11. Thinking a `Secure` cookie automatically upgrades HTTP to HTTPS.**  
+No. The Secure flag governs cookie sending; TLS remains the HTTP connection's responsibility.
 
-**12. Cho rằng `HttpOnly` che giá trị khỏi code Java.**  
-Không. Java code giữ cookie jar vẫn đọc `HttpCookie.getValue()`.
+**12. Thinking `HttpOnly` hides the value from Java code.**  
+No. Java code holding the cookie jar can still call `HttpCookie.getValue()`.
 
-**13. Dùng `Path` như access-control boundary.**  
-Path scope không thay authorization trên server.
+**13. Using `Path` as an access-control boundary.**  
+Path scope does not replace server-side authorization.
 
-**14. Mong `HttpCookie.getSameSite()` tồn tại trong Java 17/26.**  
-Không có method public như vậy trong API hiện hành.
+**14. Expecting `HttpCookie.getSameSite()` to exist in Java 17/26.**  
+There is no such public method in the current API.
 
-**15. Coi CookieManager là browser-grade RFC6265bis SameSite/PSL/partitioned cookie engine.**  
-JDK docs nói `HttpCookie` hỗ trợ một phần RFC6265; cần policy bổ sung nếu có yêu cầu.
+**15. Treating CookieManager as a browser-grade RFC 6265bis SameSite/PSL/partitioned cookie engine.**  
+The JDK docs state `HttpCookie` supports RFC 6265 partially; add custom policy layers if required.
 
-**16. Không quản lý Max-Age/Expires/expiry.**  
-Expired cookies không nên được trả; custom store phải implement đúng.
+**16. Failing to manage Max-Age/Expires/expiry.**  
+Expired cookies must not be returned; custom stores must implement this properly.
 
-**17. Nhầm `Max-Age` giây với milliseconds.**  
-Làm sessions sống quá dài hoặc hết hạn sớm.
+**17. Confusing `Max-Age` seconds with milliseconds.**  
+Causes sessions to live far too long or expire prematurely.
 
-**18. Lưu cookie vào file plaintext.**  
-Session token có thể là bearer credential; encryption/permission/retention matters.
+**18. Saving cookies to a plaintext file.**  
+Session tokens can be bearer credentials; encryption/permissions/retention matter.
 
-**19. Return mutable backing List trực tiếp từ CookieStore.**  
-Vi phạm contract và gây data races/sửa state trái phép.
+**19. Returning a mutable backing List directly from CookieStore.**  
+Violates the contract and enables data races or unauthorized state mutation.
 
-**20. Dùng một HashMap không đồng bộ với HttpClient đa luồng.**  
-Có thể mất cookies, corrupt state hoặc leak.
+**20. Using an unsynchronized HashMap with a multi-threaded HttpClient.**  
+Can drop cookies, corrupt state, or leak data.
 
-**21. Đặt nhiều tenants chung jar nhưng chỉ cố phân tách bằng cookie Path.**  
-Path không phải tenant identity; dùng separate jars.
+**21. Putting multiple tenants in one jar and trying to separate them only by cookie Path.**  
+Path is not a tenant identity; use separate jars.
 
-**22. Cho phép redirects tới hosts không đáng tin rồi vẫn dùng cookies rộng.**  
-Cần HTTP redirect/origin policy riêng.
+**22. Allowing redirects to untrusted hosts while keeping broad cookies.**  
+Separate HTTP redirect/origin policies are required.
 
-**23. Không test host/path/scheme khi verify cookie.**  
-Chỉ nhìn store size không đủ xác minh cookie không bị gửi sai.
+**23. Not testing host/path/scheme when verifying cookies.**  
+Checking store size alone is not enough to prove cookies are not sent to the wrong target.
 
-**24. Không test việc đổi policy giữa hai requests.**  
-Có thể nhầm policy thay đổi làm cookies cũ biến mất.
+**24. Not testing policy changes between two requests.**  
+It is easy to mistakenly believe changing policy clears old cookies.
 
-**25. Không test logout/clear cookie store.**  
-Có thể tiếp tục gửi credential đã cũ.
+**25. Not testing logout/clearing the cookie store.**  
+Stale credentials may continue to be sent.
 
-**26. Chỉ mock CookieManager mà không test HTTP integration.**  
-Dễ bỏ sót tự động handling giữa Set-Cookie và Cookie.
+**26. Only mocking CookieManager without testing HTTP integration.**  
+Easy to miss automatic handling between `Set-Cookie` and `Cookie`.
 
-**27. Gọi `shouldAccept` trực tiếp với HttpCookie thiếu Domain rồi kết luận behavior của `put` tương đương.**  
-CookieManager có thêm ngữ cảnh URI và xử lý cookie header.
+**27. Calling `shouldAccept` directly with an HttpCookie missing Domain and concluding `put` behaves identically.**  
+CookieManager supplies URI context and parses the cookie header.
 
-**28. Kiểm tra cookie Java như thể đang chạy JavaScript trong browser.**  
-Khác security model và SameSite/HttpOnly boundaries.
+**28. Testing Java cookies as if running JavaScript in a browser.**  
+Different security model and SameSite/HttpOnly boundaries.
 
-**29. Log toàn bộ request headers khi có `Cookie`/`Authorization`.**  
-Dễ lộ session hoặc access tokens.
+**29. Logging all request headers when `Cookie`/`Authorization` are present.**  
+Easily leaks sessions or access tokens.
 
-**30. Cho rằng policy ACCEPT_ORIGINAL_SERVER tự làm CSRF/XSS protection.**  
-Không. Đây là acceptance rule, không phải browser security engine.
+**30. Assuming `ACCEPT_ORIGINAL_SERVER` alone provides CSRF/XSS protection.**  
+No. It is an acceptance rule, not a browser security engine.
 
-## 15. Checklist áp dụng cho dự án
+## 15. Project Adoption Checklist
 
-- [ ] Xác định cookie có cần thiết không; bỏ qua cookie handler nếu stateless.
-- [ ] Tạo CookieManager riêng theo authenticated session/tenant khi cần.
-- [ ] Chọn CookiePolicy rõ ràng, không dùng ACCEPT_ALL chỉ vì tiện.
-- [ ] Xem HTTPS/host/name/attributes trong custom acceptance policy.
-- [ ] Không coi policy là outbound firewall.
-- [ ] Lưu in-memory trừ khi thật sự có nhu cầu persistence.
-- [ ] Nếu custom store, implement expiration, matching, quotas, thread safety.
-- [ ] Không public direct mutable store cho code không tin cậy.
-- [ ] Dùng `HttpClient.Builder.cookieHandler(...)` để isolate clients.
-- [ ] Không thay `CookieHandler.setDefault` theo từng user/request.
-- [ ] Gắn request timeout/redirect/SSRF and TLS policies riêng.
-- [ ] Dùng `remove/removeAll` và invalidate server session khi logout.
-- [ ] Test cookie Secure không đi qua HTTP và Path/Domain restrictions.
-- [ ] Test `Set-Cookie` và `Cookie` end-to-end trên loopback.
-- [ ] Test cookie jar A không bị nhìn thấy bởi client B.
-- [ ] Test đổi policy sang ACCEPT_NONE không tự purge state cũ.
-- [ ] Hiểu Java `HttpCookie` không cung cấp đầy đủ browser SameSite policy.
-- [ ] Không log raw Cookie/Set-Cookie headers hoặc cookie values.
-- [ ] Khi nâng cấp JDK, chạy integration tests đúng production runtime/provider.
+- [ ] Determine whether cookies are needed; omit the cookie handler if stateless.
+- [ ] Create a separate CookieManager per authenticated session/tenant when needed.
+- [ ] Choose an explicit CookiePolicy; do not use `ACCEPT_ALL` merely for convenience.
+- [ ] Validate HTTPS/host/name/attributes in custom acceptance policies.
+- [ ] Do not treat policy as an outbound firewall.
+- [ ] Store in-memory unless persistence is genuinely required.
+- [ ] If using a custom store, implement expiration, matching, quotas, and thread safety.
+- [ ] Do not expose a direct mutable store to untrusted code.
+- [ ] Use `HttpClient.Builder.cookieHandler(...)` to isolate clients.
+- [ ] Do not change `CookieHandler.setDefault` per user/request.
+- [ ] Attach separate request timeout/redirect/SSRF and TLS policies.
+- [ ] Use `remove/removeAll` and invalidate the server session on logout.
+- [ ] Test that `Secure` cookies are not sent over HTTP and verify Path/Domain restrictions.
+- [ ] Test `Set-Cookie` and `Cookie` end-to-end on loopback.
+- [ ] Test that cookie jar A is not visible to client B.
+- [ ] Test that switching policy to `ACCEPT_NONE` does not purge existing state.
+- [ ] Understand that Java `HttpCookie` does not provide full browser `SameSite` policy.
+- [ ] Do not log raw `Cookie`/`Set-Cookie` headers or cookie values.
+- [ ] When upgrading the JDK, run integration tests against the actual production runtime/provider.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. `CookieManager` tách trách nhiệm nào?**  
-`CookiePolicy` quyết định nhận cookie, `CookieStore` lưu/tra/xóa cookie.
+**1. What responsibilities does `CookieManager` separate?**  
+`CookiePolicy` decides whether to accept cookies; `CookieStore` stores, looks up, and removes cookies.
 
-**2. CookiePolicy callback được gọi ở phía nào của giao tiếp?**  
-Thông thường khi `CookieManager.put` xử lý `Set-Cookie` nhận từ **response**.
+**2. On which side of communication is the CookiePolicy callback invoked?**  
+Typically when `CookieManager.put` processes `Set-Cookie` received from a **response**.
 
-**3. Nếu policy trả false thì chuyện gì xảy ra?**  
-Cookie đó không được `CookieManager` đưa vào `CookieStore.add` qua luồng put.
+**3. What happens if the policy returns false?**  
+The cookie is not passed by `CookieManager` to `CookieStore.add` during the `put` flow.
 
-**4. `CookieManager.get` làm gì?**  
-Tạo outgoing cookie-related request headers dựa trên store và URI phù hợp.
+**4. What does `CookieManager.get` do?**  
+Generates outgoing cookie-related request headers based on the store and matching URI.
 
-**5. Mặc định của `new CookieManager()` là gì?**  
-In-memory CookieStore và `ACCEPT_ORIGINAL_SERVER`.
+**5. What are the defaults of `new CookieManager()`?**  
+An in-memory CookieStore and `ACCEPT_ORIGINAL_SERVER`.
 
-**6. `new CookieManager(null,null)` có nghĩa “không lưu” không?**  
-Không; tương đương default manager.
+**6. Does `new CookieManager(null,null)` mean “store nothing”?**  
+No; it is equivalent to the default manager.
 
-**7. `setCookiePolicy(ACCEPT_NONE)` có xóa cookie cũ không?**  
-Không.
+**7. Does `setCookiePolicy(ACCEPT_NONE)` delete old cookies?**  
+No.
 
-**8. Muốn xóa mọi cookie cũ thì gọi gì?**  
-`manager.getCookieStore().removeAll()`; nếu là logout còn phải invalidate server session.
+**8. What should you call to delete all old cookies?**  
+`manager.getCookieStore().removeAll()`; for logout, you must also invalidate the server session.
 
-**9. Gọi `store.add` trực tiếp có kiểm tra CookiePolicy không?**  
-Không tự động.
+**9. Does calling `store.add` directly check CookiePolicy?**  
+Not automatically.
 
-**10. Tại sao không so raw Cookie header bằng một chuỗi duy nhất?**  
-Cookie versioned có thể có quotes hoặc metadata như `$Version`.
+**10. Why shouldn't you compare raw `Cookie` headers against a single fixed string?**  
+Versioned cookies can include quotes or metadata such as `$Version`.
 
-**11. Cookie Secure có được gửi qua URI http không?**  
-Theo policy secure transport phải không; fixture xác minh không gửi trong test.
+**11. Should a `Secure` cookie be sent over an `http` URI?**  
+Under secure-transport policy it must not; the fixture verifies it is not sent in tests.
 
-**12. `HttpOnly` có chặn Java code đọc cookie value không?**  
-Không.
+**12. Does `HttpOnly` prevent Java code from reading the cookie value?**  
+No.
 
-**13. `SameSite` có setter/getter public trên `java.net.HttpCookie` hiện hành không?**  
-Không.
+**13. Does `SameSite` have a public getter/setter on current `java.net.HttpCookie`?**  
+No.
 
-**14. Dùng gì để cấu hình cookies trên modern Java HttpClient?**  
+**14. What is used to configure cookies on the modern Java HttpClient?**  
 `HttpClient.newBuilder().cookieHandler(manager)`.
 
-**15. Có nên dùng một CookieManager cho mọi tenants không?**  
-Không nếu cookies mang session/identity; cần isolation.
+**15. Should one CookieManager be shared across all tenants?**  
+No, if cookies carry session/identity; isolation is required.
 
-**16. CookieStore.getCookies() có nên trả expired cookies không?**  
-Không. Contract nói danh sách cookies chưa hết hạn.
+**16. Should `CookieStore.getCookies()` return expired cookies?**  
+No. The contract specifies the list of unexpired cookies.
 
-**17. Một CookiePolicy strict có thay thế hostname verification của TLS không?**  
-Không; hai lớp bảo vệ hoàn toàn khác.
+**17. Does a strict CookiePolicy replace TLS hostname verification?**  
+No; they are two completely different layers of protection.
 
-**18. Một cookie Path có thay authorization không?**  
-Không.
+**18. Does a cookie `Path` replace authorization?**  
+No.
 
-**19. Nếu muốn persist cookies qua restart JVM, built-in memory store đã đủ chưa?**  
-Chưa. Cần store hỗ trợ persistence và security.
+**19. If you want cookies to persist across JVM restarts, is the built-in memory store enough?**  
+No. A store supporting persistence and security is required.
 
-**20. Vì sao test real HttpClient và HttpServer có giá trị?**  
-Nó xác minh tự động luồng `Set-Cookie` → jar A → `Cookie` request tiếp theo, cùng sự cô lập jar B.
+**20. Why is testing with a real `HttpClient` and `HttpServer` valuable?**  
+It verifies the automatic flow `Set-Cookie` → jar A → next request `Cookie`, along with jar B isolation.
 
-**21. 46/46 PASS chứng minh mọi browser cookie semantics không?**  
-Không; nó kiểm thử JDK 24 trên các input đã chọn. Application vẫn phải quản lý security/modern cookie rules riêng.
+**21. Does 46/46 PASS prove all browser cookie semantics?**  
+No; it tests JDK 24 on the selected inputs. Applications must still manage security and modern cookie rules separately.
 
-## 17. Tài liệu hiện hành Java SE 26
+## 17. Current Java SE 26 Documentation
 
-- [Java SE 26 — `CookieManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): tách CookiePolicy và CookieStore, constructors, `get`/`put`, policy mặc định.
+- [Java SE 26 — `CookieManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): separating CookiePolicy and CookieStore, constructors, `get`/`put`, default policy.
 - [Java SE 26 — `CookiePolicy`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookiePolicy.html): `shouldAccept`, `ACCEPT_ALL`, `ACCEPT_NONE`, `ACCEPT_ORIGINAL_SERVER`.
-- [Java SE 26 — `CookieStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): lưu/tra/xóa, expired cookie handling, contract cho custom store.
-- [Java SE 26 — `HttpCookie`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): domain/path/secure/HttpOnly/maxAge/version, partial RFC6265 support.
-- [Java SE 26 — `CookieHandler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieHandler.html): callback get/put và global default cho URL protocol handler.
-- [Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `cookieHandler(CookieHandler)` theo client.
+- [Java SE 26 — `CookieStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): storing/looking up/removing, expired cookie handling, contract for custom stores.
+- [Java SE 26 — `HttpCookie`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): domain/path/secure/HttpOnly/maxAge/version, partial RFC 6265 support.
+- [Java SE 26 — `CookieHandler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieHandler.html): get/put callbacks and global default for URL protocol handlers.
+- [Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): per-client `cookieHandler(CookieHandler)`.
 - [Java SE 26 — `HttpServer`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback integration test server.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): chuẩn cookie mà Java `HttpCookie` công bố chỉ hỗ trợ một phần.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): the cookie specification that Java `HttpCookie` documents as only partially supported.
 
-**Tổng kết:** Trong Java, **`CookieManager` kết nối hai khái niệm khác nhau**: `CookiePolicy` quyết định cookie **có được nhận lúc put hay không**, còn `CookieStore` lưu và cung cấp cookies cho các request tiếp theo. **Thay policy không xóa cookies cũ**, còn **ghi trực tiếp vào store không đi qua policy**. Dùng cookie jar riêng cho mỗi HTTP client/session, áp TLS và host policy riêng, quản lý cleanup/expiry và không nhầm Java networking cookie model với browser-grade SameSite/CSRF security.
+**Summary:** In Java, **`CookieManager` connects two distinct concepts**: `CookiePolicy` decides **whether a cookie is accepted during `put`**, while `CookieStore` stores and supplies cookies for subsequent requests. **Changing the policy does not delete old cookies**, and **writing directly to the store bypasses the policy**. Use a separate cookie jar for each HTTP client/session, apply separate TLS and host policies, manage cleanup/expiry, and do not confuse the Java networking cookie model with browser-grade SameSite/CSRF security.

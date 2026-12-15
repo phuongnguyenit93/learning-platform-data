@@ -1,34 +1,34 @@
-# Kiểm tra đầu ra trực tiếp, chuyển hướng ra tệp và truyền qua pipe trên Windows hoặc Linux
+# Verifying Direct Output, File Redirection, and Piping on Windows or Linux
 
-## 1. Mục tiêu: xác định byte thay đổi ở ranh giới nào
+## 1. Objective: Pinpointing Which Boundary Alters Bytes
 
-Trong module **JAVA_VERSION_JAVA18**, UTF-8 trở thành charset mặc định của nhiều API Java từ JDK 18 theo [JEP 400](https://openjdk.org/jeps/400). Điều này giúp hành vi mặc định nhất quán hơn, nhưng một chương trình Java vẫn phải giao tiếp với terminal, file, shell và tiến trình khác. Mỗi ranh giới có thể có quy tắc xử lý byte riêng.
+In the **JAVA_VERSION_JAVA18** module, UTF-8 becomes the default charset for many Java APIs starting in JDK 18 under [JEP 400](https://openjdk.org/jeps/400). This makes default behavior more consistent, yet a Java program still interacts with terminals, files, shells, and other processes. Each boundary can have its own byte-handling rules.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Ta sẽ kiểm tra cùng một chuỗi theo ba đường đi:
+This lesson belongs to the **Encoding Verification** chapter. We will trace the same string across three paths:
 
-1. **Đầu ra trực tiếp:** Java ghi ra terminal đang gắn với tiến trình. Terminal phải giải mã byte và font phải dựng glyph.
-2. **Chuyển hướng ra tệp:** shell lấy byte stdout của Java và ghi vào file. Có thể kiểm tra byte thật bằng hex viewer mà không cần tin vào cách hiển thị.
-3. **Truyền qua pipe:** stdout của tiến trình Java thứ nhất trở thành stdin của tiến trình thứ hai. Ta sẽ dùng một chương trình nhận chỉ đọc byte, in hex và thử giải mã UTF-8 nghiêm ngặt.
+1. **Direct output:** Java writes to the terminal attached to the process. The terminal must decode bytes and the font must render glyphs.
+2. **File redirection:** the shell captures Java's stdout bytes and writes them to a file. Actual bytes can be inspected with a hex viewer without trusting visual rendering.
+3. **Piping:** the stdout of the first Java process becomes the stdin of a second process. We will use a receiver program that reads raw bytes, prints hex, and attempts strict UTF-8 decoding.
 
-Ta sẽ so sánh hai cách phát dữ liệu:
+We will compare two ways of emitting data:
 
-- `System.out.print(String)` để `PrintStream` mã hóa String theo charset của chính stream.
-- `System.out.write(byte[])` với byte đã mã hóa tường minh bằng UTF-8, bỏ qua bước chuyển String thành byte của `PrintStream`.
+- `System.out.print(String)` so `PrintStream` encodes the String using the stream's own charset.
+- `System.out.write(byte[])` with bytes explicitly encoded as UTF-8, bypassing `PrintStream`'s String-to-byte conversion.
 
-**Nguyên tắc chẩn đoán:** `Charset.defaultCharset()` cho biết default charset của JVM; `System.out.charset()` cho biết charset mà `PrintStream` dùng để mã hóa ký tự; còn terminal, shell hoặc tiến trình nhận quyết định cách diễn giải byte tiếp theo. Không thể suy ra toàn bộ đường đi chỉ từ một trong các giá trị đó.
+**Diagnostic principle:** `Charset.defaultCharset()` reveals the JVM's default charset; `System.out.charset()` reveals the charset `PrintStream` uses to encode characters; and the terminal, shell, or receiving process decides how to interpret those bytes next. You cannot infer the entire path from just one of these values.
 
-## 2. Ba đường đi của stdout
+## 2. Three Paths of stdout
 
 ```text
                        +------------------------+
-                       | Java String trong JVM  |
+                       | Java String in JVM     |
                        +------------+-----------+
                                     |
                    +----------------+----------------+
                    |                                 |
           System.out.print(text)           getBytes(UTF_8)
                    |                                 |
-           PrintStream charset               byte UTF-8 tường minh
+           PrintStream charset             explicit UTF-8 bytes
                    |                                 |
                    +----------------+----------------+
                                     |
@@ -36,45 +36,45 @@ Ta sẽ so sánh hai cách phát dữ liệu:
                                     |
                 +-------------------+-------------------+
                 |                   |                   |
-             Terminal          Redirect file        Native pipe
+             Terminal          Redirect file       Native pipe
                 |                   |                   |
           decode + font          raw bytes          stdin bytes
                 |                   |                   |
-          hình ảnh hiển thị      hex viewer        consumer kiểm tra
+          visual display         hex viewer       consumer check
 ```
 
-Ba đường đi có thể cho kết quả khác nhau dù chương trình chỉ có một chuỗi nguồn:
+All three paths can produce different outcomes even from a single source string:
 
-- Terminal có thể hiển thị sai vì charset giải mã hoặc font.
-- File chuyển hướng có thể chứa byte khác UTF-8 nếu `PrintStream` phát theo charset khác.
-- Pipe giữa hai tiến trình native thường truyền byte trực tiếp, nhưng một shell có thể giải mã và mã hóa lại khi thực hiện pipeline theo mô hình đối tượng của nó.
+- The terminal may misrender because of its decoding charset or font.
+- A redirected file may hold non-UTF-8 bytes if `PrintStream` emits using a different charset.
+- A pipe between two native processes normally passes bytes directly, yet a shell may decode and re-encode when executing pipelines under its own object model.
 
-## 3. Những thông tin cần ghi nhận trước khi kiểm tra
+## 3. Information to Record Before Testing
 
-Trên JDK 18+, `PrintStream.charset()` là API công khai để xem charset mà một `PrintStream` sử dụng. Hãy kiểm tra riêng stdout và stderr vì đây là hai stream độc lập. Nếu JVM có `Console`, `Console.charset()` cho biết charset của console; `System.console()` có thể trả `null` khi chạy trong IDE, service hoặc pipe.
+On JDK 18+, `PrintStream.charset()` is a public API to inspect the charset used by a `PrintStream`. Check stdout and stderr separately because they are independent streams. If the JVM has a `Console`, `Console.charset()` reports the console's charset; `System.console()` may return `null` when running in an IDE, service, or pipe.
 
-| Thông tin | API/lệnh | Cho biết điều gì |
+| Information | API / command | What it tells you |
 | --- | --- | --- |
-| Default charset JVM | `Charset.defaultCharset()` | Charset của API dựa vào default charset. JDK 18+ mặc định UTF-8 theo JEP 400, trừ cấu hình tương thích được hỗ trợ. |
-| Charset stdout | `System.out.charset()` | Charset mà `PrintStream` dùng khi ghi ký tự ra stdout. |
-| Charset stderr | `System.err.charset()` | Charset mà `PrintStream` dùng khi ghi ký tự ra stderr. |
-| Charset console | `System.console().charset()` nếu Console tồn tại | Charset của console được JVM nhận diện. |
-| Windows console code page | `chcp` trong Command Prompt | Code page đang hoạt động trong console host. |
-| Linux locale charset | `locale charmap` | Charset của locale hiện tại trong môi trường tiến trình. |
+| JVM default charset | `Charset.defaultCharset()` | Charset used by default-reliant APIs. JDK 18+ defaults to UTF-8 per JEP 400, unless configured with a supported compatibility setting. |
+| stdout charset | `System.out.charset()` | Charset `PrintStream` uses when writing characters to stdout. |
+| stderr charset | `System.err.charset()` | Charset `PrintStream` uses when writing characters to stderr. |
+| Console charset | `System.console().charset()` if Console exists | Console charset detected by the JVM. |
+| Windows console code page | `chcp` in Command Prompt | Active code page in the console host. |
+| Linux locale charset | `locale charmap` | Charset of the current locale in the process environment. |
 
-Các thông tin này là bằng chứng về từng lớp. `System.out.charset()` không cho biết font có glyph hay không; `chcp` không chứng minh byte file đã được mã hóa đúng; `locale charmap` không xác nhận nội dung một file cụ thể.
+These details are per-layer evidence. `System.out.charset()` does not tell you whether a font has glyphs; `chcp` does not prove file bytes were encoded properly; `locale charmap` does not confirm the contents of a specific file.
 
-## 4. Chương trình kiểm tra stdout ở bốn chế độ
+## 4. Program Testing stdout in Four Modes
 
-Lưu mã dưới đây thành **StdoutTransportProbe.java** bằng UTF-8. Chương trình có năm chế độ:
+Save the code below as **StdoutTransportProbe.java** in UTF-8. The program has five modes:
 
-- `--info`: in thông tin charset bằng ASCII.
-- `--text`: ghi chuỗi qua `System.out.print`, dùng charset của `PrintStream`.
-- `--raw-utf8`: ghi byte UTF-8 được tạo tường minh.
-- `--stderr-text`: ghi chuỗi qua `System.err.print`, dùng charset của stderr.
-- `--capture`: đọc toàn bộ stdin dưới dạng byte, in độ dài, hex, so sánh với byte UTF-8 kỳ vọng và thử giải mã nghiêm ngặt.
+- `--info`: prints charset details in ASCII.
+- `--text`: writes the string via `System.out.print`, using `PrintStream`'s charset.
+- `--raw-utf8`: writes explicitly encoded UTF-8 bytes.
+- `--stderr-text`: writes the string via `System.err.print`, using stderr's charset.
+- `--capture`: reads all of stdin as bytes, prints length and hex, compares against expected UTF-8 bytes, and attempts strict decoding.
 
-Chế độ capture chỉ xuất báo cáo ASCII bằng `System.out.write`, để kết quả của consumer không bị ảnh hưởng bởi việc mã hóa một chuỗi tiếng Việt khác.
+Capture mode emits only an ASCII report using `System.out.write`, ensuring consumer output is not affected by encoding another Vietnamese string.
 
 ```java
 import java.io.Console;
@@ -123,26 +123,26 @@ public final class StdoutTransportProbe {
     }
 
     private static void writeText() {
-        // PrintStream chuyển String thành byte theo charset của stream.
+        // PrintStream converts String to bytes using the stream's charset.
         System.out.print(SAMPLE);
         System.out.flush();
     }
 
     private static void writeRawUtf8() throws IOException {
-        // Byte đã được mã hóa rõ ràng; write(byte[]) không encode String.
+        // Bytes already explicitly encoded; write(byte[]) does not encode a String.
         byte[] bytes = SAMPLE.getBytes(StandardCharsets.UTF_8);
         System.out.write(bytes);
         System.out.flush();
     }
 
     private static void writeStderrText() {
-        // Kiểm tra riêng charset của PrintStream stderr.
+        // Separately check the charset of stderr PrintStream.
         System.err.print(SAMPLE);
         System.err.flush();
     }
 
     private static void capture() throws IOException {
-        // Đọc raw bytes từ stdin, không dùng Reader hoặc default charset.
+        // Read raw bytes from stdin without using a Reader or default charset.
         byte[] received = System.in.readAllBytes();
         byte[] expected = SAMPLE.getBytes(StandardCharsets.UTF_8);
 
@@ -185,61 +185,61 @@ public final class StdoutTransportProbe {
 }
 ```
 
-Biên dịch trên JDK 18 hoặc mới hơn:
+Compile on JDK 18 or newer:
 
 ```bash
 javac -encoding UTF-8 StdoutTransportProbe.java
 ```
 
-`-encoding UTF-8` xác định charset của file mã nguồn khi biên dịch. Điều này tách vấn đề encoding source code khỏi vấn đề stdout lúc chương trình chạy.
+`-encoding UTF-8` specifies the source file's charset during compilation. This separates source encoding issues from runtime stdout issues.
 
-## 5. Kiểm tra đầu ra trực tiếp trên terminal
+## 5. Checking Direct Output on the Terminal
 
-Trước tiên, xem các charset mà JVM và stream đang sử dụng:
+First, inspect the charsets used by the JVM and streams:
 
 ```bash
 java StdoutTransportProbe --info
 ```
 
-Sau đó ghi chuỗi mẫu trực tiếp ra terminal:
+Next, write the sample string directly to the terminal:
 
 ```bash
 java StdoutTransportProbe --text
 ```
 
-So sánh với chế độ gửi byte UTF-8 trực tiếp:
+Compare with direct UTF-8 byte output mode:
 
 ```bash
 java StdoutTransportProbe --raw-utf8
 ```
 
-Quan sát:
+Observations:
 
-- Nếu `--text` và `--raw-utf8` hiển thị giống nhau, đó là dấu hiệu tốt nhưng chưa chứng minh font có thể dựng mọi ký tự.
-- Nếu hai chế độ hiển thị khác nhau, so sánh `STDOUT_CHARSET`, charset của console và code page/locale của terminal.
-- Nếu chữ có dấu hiển thị sai nhưng byte sau redirect đúng UTF-8, vấn đề có thể ở consumer hoặc font.
-- Nếu byte của `--text` không giống UTF-8 kỳ vọng nhưng `--raw-utf8` đúng, `PrintStream` đang mã hóa theo charset khác UTF-8 hoặc có lớp chuyển đổi ở giữa.
+- If `--text` and `--raw-utf8` render identically, that is a good sign, though it does not yet prove the font can draw every character.
+- If the two modes render differently, compare `STDOUT_CHARSET`, the console charset, and the terminal's code page/locale.
+- If accented characters render improperly while redirected bytes are valid UTF-8, the problem likely lies in the consumer or font.
+- If `--text` bytes do not match expected UTF-8 while `--raw-utf8` does, `PrintStream` is encoding in a non-UTF-8 charset or an intermediate layer is converting it.
 
-Trên Windows, có thể ghi nhận code page trong Command Prompt:
+On Windows, you can check the Command Prompt code page:
 
 ```cmd
 chcp
 ```
 
-Trên Linux, xem locale:
+On Linux, check the locale:
 
 ```bash
 locale
 locale charmap
 ```
 
-Không thay code page hoặc locale trước khi lưu lại kết quả ban đầu. Khi chẩn đoán, cần giữ được cấu hình và byte đã quan sát để so sánh.
+Do not change the code page or locale before recording initial results. When diagnosing, preserve the observed configuration and bytes for comparison.
 
-## 6. Chuyển hướng stdout ra tệp và kiểm tra byte thực tế
+## 6. Redirecting stdout to a File and Inspecting Actual Bytes
 
 ### 6.1. Linux
 
-Chuyển hướng chế độ `--text` và `--raw-utf8` thành hai file riêng:
+Redirect `--text` and `--raw-utf8` modes into two separate files:
 
 ```bash
 java StdoutTransportProbe --text > stdout-text.bin
@@ -249,73 +249,73 @@ xxd -g 1 stdout-text.bin
 xxd -g 1 stdout-raw-utf8.bin
 ```
 
-Hoặc dùng:
+Or use:
 
 ```bash
 od -An -tx1 -c stdout-text.bin
 od -An -tx1 -c stdout-raw-utf8.bin
 ```
 
-Byte UTF-8 kỳ vọng của phần chuỗi mẫu bắt đầu như sau:
+Expected UTF-8 bytes of the sample string begin as follows:
 
 ```text
 ASCII|Tiếng Việt|café|€|🚀
 41 53 43 49 49 7c 54 69 e1 ba bf 6e 67 20 56 69 e1 bb 87 74 ...
 ```
 
-Dùng `xxd` hoặc `od` để xem byte; không dựa vào cột ký tự bên phải của hex viewer nếu terminal cũng có thể hiển thị sai.
+Use `xxd` or `od` to inspect bytes; do not rely on the hex viewer's right-hand character column if the terminal itself may misrender.
 
 ### 6.2. Windows Command Prompt
 
-Trong `cmd.exe`, chuyển hướng stdout của native process trực tiếp ra file:
+In `cmd.exe`, redirect stdout of a native process directly to a file:
 
 ```cmd
 java StdoutTransportProbe --text > stdout-text.bin
 java StdoutTransportProbe --raw-utf8 > stdout-raw-utf8.bin
 ```
 
-`cmd.exe` chuyển byte stdout vào file. Để xác minh byte, dùng `Format-Hex` hoặc một hex viewer. Không dùng `type`, `Get-Content` hay mở bằng text editor làm bằng chứng byte nguyên gốc, vì các công cụ hiển thị văn bản phải giải mã byte theo một quy tắc nào đó.
+`cmd.exe` writes stdout bytes into the file. To inspect bytes, use `Format-Hex` or a hex viewer. Do not use `type`, `Get-Content`, or a text editor as proof of raw bytes, because text-display tools must decode bytes according to some rule.
 
-Chạy các lệnh sau trong PowerShell để xem byte của hai file:
+Run the following commands in PowerShell to inspect the bytes of both files:
 
 ```powershell
 Format-Hex -Path .\stdout-text.bin
 Format-Hex -Path .\stdout-raw-utf8.bin
 ```
 
-### 6.3. PowerShell và khác biệt phiên bản
+### 6.3. PowerShell and Version Differences
 
-PowerShell có mô hình xử lý native command khác với shell POSIX và `cmd.exe`:
+PowerShell models native command handling differently from POSIX shells and `cmd.exe`:
 
-- Windows PowerShell 5.1 xử lý nhiều thao tác redirect/pipeline theo mô hình văn bản; toán tử `>` không phải lựa chọn đáng tin cậy để lưu raw byte stdout của native process.
-- PowerShell 7.4 trở lên hỗ trợ giữ byte stream khi redirect output của native command ra file và khi nối native command với native command.
-- Nếu chưa xác định phiên bản PowerShell hoặc cần phép đo byte nhất quán, dùng `cmd.exe /d /c` cho redirect/pipeline native, hoặc chạy trong shell phù hợp.
+- Windows PowerShell 5.1 processes many redirection/pipeline operations using a text model; the `>` operator is not a reliable choice for saving raw stdout bytes of a native process.
+- PowerShell 7.4 and newer preserve byte streams when redirecting native command output to files and piping native commands to native commands.
+- If the PowerShell version is unknown or consistent byte measurement is needed, use `cmd.exe /d /c` for native redirection/pipelines, or run in an appropriate shell.
 
-Ví dụ gọi `cmd.exe` từ PowerShell:
+Example invoking `cmd.exe` from PowerShell:
 
 ```powershell
 cmd.exe /d /c "java StdoutTransportProbe --raw-utf8 > stdout-raw-utf8.bin"
 Format-Hex -Path .\stdout-raw-utf8.bin
 ```
 
-Đừng nhầm `Format-Hex` với `Get-Content`: `Format-Hex` đọc và trình bày byte; `Get-Content` đọc nội dung theo quy tắc văn bản.
+Do not confuse `Format-Hex` with `Get-Content`: `Format-Hex` reads and displays bytes; `Get-Content` reads content according to text rules.
 
-## 7. Kiểm tra pipe giữa hai tiến trình Java
+## 7. Testing Pipes Between Two Java Processes
 
-Pipe là cách xác minh byte tại ranh giới tiến trình. Tiến trình thứ nhất chỉ ghi payload; tiến trình thứ hai đọc `System.in` bằng `readAllBytes()` và in byte hex.
+Piping is a way to verify bytes across a process boundary. The first process writes only the payload; the second reads `System.in` using `readAllBytes()` and prints hex bytes.
 
-### 7.1. Linux hoặc macOS
+### 7.1. Linux or macOS
 
-Chạy hai chế độ:
+Run both modes:
 
 ```bash
 java StdoutTransportProbe --text | java StdoutTransportProbe --capture
 java StdoutTransportProbe --raw-utf8 | java StdoutTransportProbe --capture
 ```
 
-Dòng `MATCH_EXPECTED_UTF8=true` cho biết byte nhận được giống chính xác byte UTF-8 kỳ vọng của chuỗi mẫu. `UTF8_DECODE=PASS` chỉ xác nhận byte giải mã được theo UTF-8; byte vẫn có thể hợp lệ nhưng mang nội dung khác, vì vậy cần kiểm tra thêm `MATCH_EXPECTED_UTF8`.
+The line `MATCH_EXPECTED_UTF8=true` confirms that the received bytes match the sample string's expected UTF-8 bytes identically. `UTF8_DECODE=PASS` confirms only that the bytes decode as valid UTF-8; bytes could still be valid yet hold different content, so always verify `MATCH_EXPECTED_UTF8` as well.
 
-Nếu dùng Bash và muốn phát hiện cả lỗi ở producer hoặc consumer, bật `pipefail` trước khi chạy pipeline:
+When using Bash and wanting to catch failures in either producer or consumer, enable `pipefail` before running the pipeline:
 
 ```bash
 set -o pipefail
@@ -324,113 +324,113 @@ java StdoutTransportProbe --raw-utf8 | java StdoutTransportProbe --capture
 
 ### 7.2. Windows Command Prompt
 
-Dùng native pipe của `cmd.exe`:
+Use `cmd.exe`'s native pipe:
 
 ```cmd
 java StdoutTransportProbe --text | java StdoutTransportProbe --capture
 java StdoutTransportProbe --raw-utf8 | java StdoutTransportProbe --capture
 ```
 
-Nếu chạy từ PowerShell, gọi `cmd.exe` để toàn bộ pipe được xử lý bởi Command Prompt:
+When running from PowerShell, invoke `cmd.exe` so the entire pipe is handled by Command Prompt:
 
 ```powershell
 cmd.exe /d /c "java StdoutTransportProbe --raw-utf8 | java StdoutTransportProbe --capture"
 ```
 
-Với PowerShell 7.4+, native-to-native pipeline có thể giữ byte stream. Với phiên bản cũ, dữ liệu native có thể được giải mã thành chuỗi PowerShell rồi mã hóa lại khi chuyển cho lệnh kế tiếp. Điều đó có thể thay đổi byte và làm phép thử không còn đo riêng Java stdout.
+With PowerShell 7.4+, native-to-native pipelines preserve byte streams. In older versions, native output may be decoded into PowerShell strings and re-encoded when passed to the next command. That can alter bytes and stop the test from measuring Java stdout in isolation.
 
-### 7.3. Diễn giải kết quả của pipe
+### 7.3. Interpreting Pipe Results
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `MATCH_EXPECTED_UTF8=true`, `UTF8_DECODE=PASS` | Byte đến consumer đúng như payload UTF-8 mẫu. |
-| `MATCH_EXPECTED_UTF8=false`, `UTF8_DECODE=PASS` | Byte vẫn là UTF-8 hợp lệ nhưng nội dung/encoding khác kỳ vọng. |
-| `UTF8_DECODE=REJECTED` | Byte nhận được có chuỗi không hợp lệ theo UTF-8. |
-| `--raw-utf8` đúng, `--text` sai | Cần kiểm tra charset của `PrintStream` và cách shell truyền native bytes. |
-| Cả hai đều sai | Kiểm tra source, executable, shell trung gian hoặc consumer; không kết luận font là nguyên nhân từ phép thử pipe. |
+| `MATCH_EXPECTED_UTF8=true`, `UTF8_DECODE=PASS` | Bytes reached the consumer identically to the sample UTF-8 payload. |
+| `MATCH_EXPECTED_UTF8=false`, `UTF8_DECODE=PASS` | Bytes are still valid UTF-8, yet content/encoding differs from expected. |
+| `UTF8_DECODE=REJECTED` | Received bytes contain a sequence invalid under UTF-8. |
+| `--raw-utf8` passes, `--text` fails | Inspect `PrintStream`'s charset and how the shell forwards native bytes. |
+| Both fail | Inspect source, executable, intermediate shell, or consumer; do not blame the font based on a pipe test. |
 
-## 8. Phân biệt stdout, stderr và các lớp chuyển đổi
+## 8. Separating stdout, stderr, and Conversion Layers
 
-`System.out` và `System.err` là hai `PrintStream` riêng, có thể có charset riêng. Khi kiểm tra byte stdout, đừng gộp stderr vào stdout bằng `2>&1` vì thông báo lỗi hoặc cảnh báo có thể chen vào payload. Nếu cần kiểm tra stderr, chuyển hướng riêng:
+`System.out` and `System.err` are two separate `PrintStream` instances and may have separate charsets. When inspecting stdout bytes, do not merge stderr into stdout via `2>&1`, because error messages or warnings can interleave into the payload. If stderr needs testing, redirect it separately:
 
 ```bash
 java StdoutTransportProbe --stderr-text 2> stderr-text.bin
 ```
 
-Trong `cmd.exe`:
+In `cmd.exe`:
 
 ```cmd
 java StdoutTransportProbe --stderr-text 2> stderr-text.bin
 ```
 
-Trên PowerShell, có thể xem byte của file bằng `Format-Hex -Path .\stderr-text.bin`.
+In PowerShell, inspect the file's bytes with `Format-Hex -Path .\stderr-text.bin`.
 
-Một số lớp khác cũng có thể ảnh hưởng dữ liệu:
+Several other layers can also affect data:
 
-- **Terminal emulator:** giải mã byte và dựng ký tự.
-- **Shell:** có thể truyền byte nguyên vẹn hoặc giải mã rồi tạo lại chuỗi, tùy loại shell, phiên bản và loại pipeline.
-- **IDE/test runner:** có thể nhận stdout qua một lớp console riêng.
-- **SSH/container/log collector:** có thể có decoder, transport hoặc formatter riêng.
-- **Font và text shaping:** quyết định glyph có được vẽ đúng sau khi ký tự đã được giải mã.
+- **Terminal emulator:** decodes bytes and renders characters.
+- **Shell:** may forward bytes verbatim or decode and recreate strings, depending on shell type, version, and pipeline type.
+- **IDE/test runner:** may capture stdout through its own console layer.
+- **SSH/container/log collector:** may have its own decoder, transport, or formatter.
+- **Fonts and text shaping:** determine whether glyphs draw properly after characters are decoded.
 
-Nếu file redirect và pipe đều có byte đúng, nhưng terminal hiển thị sai, hãy kiểm tra terminal decoder và font. Nếu file đã chứa byte sai, hãy kiểm tra charset của `PrintStream` hoặc bước tạo payload trước khi sửa terminal.
+If both redirected files and pipes carry exact bytes while the terminal renders improperly, inspect the terminal decoder and font. If the file already holds wrong bytes, inspect `PrintStream`'s charset or payload creation before adjusting the terminal.
 
-## 9. Quy trình chẩn đoán theo bằng chứng
+## 9. Evidence-Based Diagnostic Procedure
 
-1. **Ghi lại charset của JVM và stream:** chạy `--info`, lưu `DEFAULT_CHARSET`, `STDOUT_CHARSET`, `STDERR_CHARSET`, `CONSOLE_CHARSET`.
-2. **Thử đầu ra trực tiếp:** so sánh `--text` và `--raw-utf8`; ghi nhận glyph nào sai.
-3. **Chuyển hướng ra file:** tạo hai file riêng, xem byte bằng `Format-Hex`, `xxd` hoặc `od`.
-4. **Truyền qua pipe:** dùng `--capture` để đọc byte tại đầu nhận, kiểm tra cả hex, strict UTF-8 decode và so sánh với payload chuẩn.
-5. **Xác định shell:** trên Windows kiểm tra đang dùng CMD, Windows PowerShell 5.1 hay PowerShell 7.4+; trên Linux kiểm tra shell và locale.
-6. **Tách stderr:** không gộp log lỗi vào payload khi cần xác minh byte chính xác.
-7. **Chỉ kiểm tra font sau cùng:** nếu code point và byte đều đúng nhưng glyph hiển thị sai, xem font fallback và khả năng dựng combining mark/emoji.
+1. **Record JVM and stream charsets:** run `--info` and save `DEFAULT_CHARSET`, `STDOUT_CHARSET`, `STDERR_CHARSET`, and `CONSOLE_CHARSET`.
+2. **Test direct output:** compare `--text` and `--raw-utf8`; note which glyphs are wrong.
+3. **Redirect to files:** create two separate files and inspect bytes with `Format-Hex`, `xxd`, or `od`.
+4. **Pipe across processes:** use `--capture` to read bytes at the receiver, verifying hex, strict UTF-8 decoding, and comparison with the canonical payload.
+5. **Identify the shell:** on Windows check whether you are using CMD, Windows PowerShell 5.1, or PowerShell 7.4+; on Linux check shell and locale.
+6. **Separate stderr:** do not mix error logs into payloads when exact byte verification is needed.
+7. **Check fonts last:** if code points and bytes are both right yet glyphs render wrong, inspect font fallback and combining mark/emoji shaping.
 
-Sơ đồ quyết định:
+Decision flowchart:
 
 ```text
-Terminal hiển thị sai?
+Does the terminal render improperly?
        |
        v
-File redirect có byte UTF-8 đúng?
-   |-- Không --> Kiểm tra PrintStream/source encoding.
+Does the redirected file have exact UTF-8 bytes?
+   |-- No --> Check PrintStream/source encoding.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Pipe capture có byte đúng?
-   |-- Không --> Kiểm tra shell hoặc lớp trung gian.
+Does the pipe capture have exact bytes?
+   |-- No --> Check shell or intermediate layer.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Code point sau decode có đúng?
-   |-- Không --> Kiểm tra decoder/charset của consumer.
+Are decoded code points right?
+   |-- No --> Check consumer's decoder/charset.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Glyph vẫn sai?
-   |-- Có --> Kiểm tra terminal, font và text shaping.
-   +-- Không --> Đường đi dữ liệu đã được xác minh.
+Is the glyph still wrong?
+   |-- Yes --> Check terminal, font, and text shaping.
+   +-- No --> Data path verified.
 ```
 
-## 10. Bài thực hành và tiêu chí hoàn thành
+## 10. Exercises and Completion Criteria
 
-1. Biên dịch `StdoutTransportProbe` với `javac -encoding UTF-8`.
-2. Chạy `--info` và ghi lại default charset, charset stdout/stderr và charset console nếu có.
-3. Chạy `--text` và `--raw-utf8` trực tiếp trên terminal; mô tả khác biệt nếu có.
-4. Chuyển hướng hai chế độ ra file riêng và kiểm tra byte bằng `Format-Hex` trên Windows hoặc `xxd`/`od` trên Linux.
-5. Pipe cả hai chế độ vào `--capture`. So sánh `MATCH_EXPECTED_UTF8`, `UTF8_DECODE` và `CODE_POINTS`.
-6. Trên Windows, thực hiện phép thử raw byte trong `cmd.exe`; nếu thử PowerShell, ghi rõ phiên bản và so sánh với CMD.
-7. Chạy `--stderr-text` với redirect `2>` và so byte file với charset `STDERR_CHARSET`; giải thích vì sao trộn stderr vào stdout làm hỏng phép so sánh payload.
-8. Nếu terminal hiển thị sai nhưng file và pipe đều có byte đúng, thử terminal/font khác và kiểm tra glyph fallback.
+1. Compile `StdoutTransportProbe` with `javac -encoding UTF-8`.
+2. Run `--info` and record the default charset, stdout/stderr charsets, and console charset if available.
+3. Run `--text` and `--raw-utf8` directly in the terminal; describe any differences.
+4. Redirect both modes to separate files and inspect bytes with `Format-Hex` on Windows or `xxd`/`od` on Linux.
+5. Pipe both modes into `--capture`. Compare `MATCH_EXPECTED_UTF8`, `UTF8_DECODE`, and `CODE_POINTS`.
+6. On Windows, run the raw-byte test in `cmd.exe`; if testing PowerShell, record the version and compare against CMD.
+7. Run `--stderr-text` with `2>` redirection and compare file bytes against `STDERR_CHARSET`; explain why merging stderr into stdout corrupts payload comparison.
+8. If the terminal renders improperly while both file and pipe contain exact bytes, try a different terminal/font and check glyph fallback.
 
-**Tiêu chí hoàn thành:** bạn có thể phân biệt charset của JVM với charset của `PrintStream`; xác minh byte stdout qua terminal, file redirect và native pipe; nhận biết khi shell PowerShell chuyển đổi native output; và xác định lỗi thuộc producer, shell/consumer hay tầng font. Đây là kỹ năng vẫn áp dụng trên JDK hiện đại, đặc biệt khi UTF-8 mặc định của Java 18 giao tiếp với công cụ và môi trường bên ngoài.
+**Completion criteria:** you can distinguish the JVM charset from `PrintStream`'s charset; verify stdout bytes across terminal, file redirection, and native pipes; recognize when a PowerShell shell transforms native output; and isolate bugs to producer, shell/consumer, or font layer. This skill continues to apply on modern JDKs, especially where Java 18's default UTF-8 interacts with external tools and environments.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset của Java 18+ và ngoại lệ liên quan console.
-- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): `charset()` và cách stream mã hóa ký tự.
-- [Java SE Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): charset của console.
-- [PowerShell 7.4 — native command byte stream redirection](https://learn.microsoft.com/en-us/powershell/scripting/whats-new/what's-new-in-powershell-74): thay đổi giữ byte stream khi redirect native output.
-- [Windows Format-Hex](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/format-hex): hiển thị byte của file dưới dạng hex.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): Java 18+ default charset and console-related caveats.
+- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): `charset()` and how streams encode characters.
+- [Java SE Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): console charset.
+- [PowerShell 7.4 — native command byte stream redirection](https://learn.microsoft.com/en-us/powershell/scripting/whats-new/what's-new-in-powershell-74): change preserving byte streams when redirecting native output.
+- [Windows Format-Hex](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/format-hex): displaying file bytes in hex.

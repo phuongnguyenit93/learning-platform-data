@@ -1,51 +1,51 @@
-# YieldTree cho câu lệnh tạo kết quả nhánh trong cây cú pháp Java
+# YieldTree for Branch Result Statements in the Java Syntax Tree
 
-## Mục tiêu
+## Objectives
 
-Khi viết công cụ phân tích mã nguồn Java (linter, code analyzer, plugin IDE, refactoring tool hoặc công cụ kiểm tra quy tắc dự án), bạn không nên chỉ tìm chuỗi `yield` trong source. Trình biên dịch Java biểu diễn mã nguồn thành **cây cú pháp trừu tượng** (Abstract Syntax Tree, AST), trong đó một câu lệnh **`yield expression;`** có nút riêng mang tên **`com.sun.source.tree.YieldTree`**.
+When writing Java source analysis tools (linters, code analyzers, IDE plugins, refactoring tools, or project rule checkers), you should not simply search for the text `yield` in source files. The Java compiler represents source code as an **Abstract Syntax Tree** (AST), in which a **`yield expression;`** statement has its own node named **`com.sun.source.tree.YieldTree`**.
 
-`YieldTree` biểu diễn **một câu lệnh chuyển giá trị về cho biểu thức `switch` bao quanh**, khác với:
+`YieldTree` represents **a statement that delivers a value back to the enclosing `switch` expression**, which differs from:
 
-- Nhánh `case X -> expression`, nơi expression trực tiếp là kết quả, **không có câu lệnh `yield` tường minh**.
-- `return expression;`, trả kết quả từ method/lambda phù hợp, **không phải** kết quả của switch expression.
-- `break;` trong switch statement, kết thúc luồng điều khiển của một statement.
-- Lời gọi `Thread.yield()`, nhường CPU cho scheduler, **không liên quan** tới switch expression và `YieldTree`.
+- A `case X -> expression` branch, where the expression itself is directly the result, with **no explicit `yield` statement**.
+- `return expression;`, which returns a result from a matching method or lambda, **not** the result of a switch expression.
+- `break;` in a switch statement, which exits the control flow of a statement.
+- A `Thread.yield()` call, which hints to the scheduler to yield the CPU and is **unrelated** to switch expressions and `YieldTree`.
 
-**Mốc Java 14:** Switch expressions trở thành tính năng chính thức trong **Java 14** theo **JEP 361**, và `yield` là câu lệnh trả giá trị từ switch expression. `YieldTree` và `Tree.Kind.YIELD` thuộc **Compiler Tree API** của JDK, dùng trong các công cụ phân tích cú pháp hiện hành. Không cần `--enable-preview` khi biên dịch code dùng switch expressions trên Java 17+.
+**Java 14 Milestone:** Switch expressions became a standard feature in **Java 14** under **JEP 361**, and `yield` is the statement that produces a value from a switch expression. `YieldTree` and `Tree.Kind.YIELD` belong to the JDK's **Compiler Tree API**, used in current syntax analysis tools. You do not need `--enable-preview` when compiling code using switch expressions on Java 17+.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết chính xác chỗ một câu lệnh `yield` xuất hiện trong code Java và trong AST.
-2. Hiểu `YieldTree extends StatementTree`, `getKind() == Tree.Kind.YIELD`, `getValue()` trả `ExpressionTree`.
-3. Phân biệt `YieldTree`, `SwitchExpressionTree`, `SwitchTree`, `CaseTree` và `BlockTree`.
-4. Dùng `TreePathScanner.visitYield(...)` để lấy từng node cùng đường dẫn các nút cha.
-5. Tìm **switch expression gần nhất** là đối tượng nhận giá trị của một `yield`, kể cả khi có switch expression lồng nhau.
-6. Xác định **dòng mã nguồn** của `yield` bằng `Trees.getSourcePositions()` và `CompilationUnitTree.getLineMap()`.
-7. Hiểu vì sao **đếm YieldTree không đồng nghĩa đếm số nhánh tạo giá trị** và vì sao `parse()` chưa đủ để xác nhận mọi lỗi ngữ nghĩa.
-8. Biên dịch và chạy một ví dụ **Java 17+** gồm chương trình `switch` thật và trình quét AST có stdout đã kiểm chứng.
+1. Identify accurately where a `yield` statement appears in Java code and in the AST.
+2. Understand `YieldTree extends StatementTree`, `getKind() == Tree.Kind.YIELD`, and `getValue()` returning `ExpressionTree`.
+3. Distinguish `YieldTree`, `SwitchExpressionTree`, `SwitchTree`, `CaseTree`, and `BlockTree`.
+4. Use `TreePathScanner.visitYield(...)` to retrieve each node along with its ancestor path.
+5. Find the **nearest enclosing switch expression** that receives the value of a `yield`, even with nested switch expressions.
+6. Determine the **source line** of a `yield` using `Trees.getSourcePositions()` and `CompilationUnitTree.getLineMap()`.
+7. Understand why **counting `YieldTree` nodes is not equivalent to counting value-producing branches** and why `parse()` alone is insufficient to validate all semantic errors.
+8. Compile and run a **Java 17+** example consisting of a real `switch` program and an AST scanner with verified stdout.
 
-Bài tập trung vào các API **vẫn được hỗ trợ trên JDK hiện đại**. Không dùng cú pháp preview cũ `break value`, không gọi các lớp cài đặt nội bộ như `com.sun.tools.javac.tree.JCTree` để làm công cụ portable, và không giả định mọi biểu thức trong switch đều là `YieldTree`.
+This lesson focuses on APIs **still supported on modern JDKs**. Do not use the legacy preview syntax `break value`, do not call internal implementation classes such as `com.sun.tools.javac.tree.JCTree` to build portable tools, and do not assume every value in a switch is represented by a `YieldTree`.
 
-## 1. Nhắc lại: switch expression tạo kết quả như thế nào?
+## 1. Recap: How Do Switch Expressions Produce Results?
 
-Một `switch` có thể là **statement** hoặc **expression**.
+A `switch` can be either a **statement** or an **expression**.
 
-### 1.1. Switch statement
+### 1.1. Switch Statement
 
 ~~~java
-// Đoạn minh họa nằm trong một method.
+// Illustrative snippet inside a method.
 switch (status) {
     case 0 -> System.out.println("new");
     default -> System.out.println("other");
 }
 ~~~
 
-`switch` trên thực thi hành động. Bản thân nó **không được dùng như biểu thức có giá trị**. Trong Compiler Tree API, loại cú pháp này được biểu diễn bằng **`SwitchTree`**; node kind là `Tree.Kind.SWITCH`.
+The `switch` above executes actions. By itself, it **is not used as a value-producing expression**. In the Compiler Tree API, this syntax is represented by **`SwitchTree`**; its node kind is `Tree.Kind.SWITCH`.
 
-### 1.2. Switch expression
+### 1.2. Switch Expression
 
 ~~~java
-// Đoạn minh họa nằm trong một method.
+// Illustrative snippet inside a method.
 int fee = switch (level) {
     case 0 -> 10;
     case 1 -> 20;
@@ -53,14 +53,14 @@ int fee = switch (level) {
 };
 ~~~
 
-Đây là **một biểu thức** tạo giá trị kiểu `int`. AST chứa **`SwitchExpressionTree`** với kind `Tree.Kind.SWITCH_EXPRESSION`.
+This is **an expression** producing a value of type `int`. The AST contains a **`SwitchExpressionTree`** with kind `Tree.Kind.SWITCH_EXPRESSION`.
 
-**Điểm cốt lõi:** Với `case 0 -> 10;`, biểu thức `10` ở ngay bên phải mũi tên đã là kết quả của nhánh. Trong source không có `yield`, vì vậy parser **không tạo `YieldTree` cho nhánh này**. Nếu công cụ chỉ quét `YieldTree` để tìm mọi kết quả switch, công cụ sẽ bỏ sót kiểu nhánh này.
+**Key point:** With `case 0 -> 10;`, the expression `10` immediately to the right of the arrow is already the branch result. There is no `yield` in the source, so the parser **does not create a `YieldTree` for this branch**. If a tool scans only `YieldTree` nodes to find all switch results, it will miss this kind of branch.
 
-### 1.3. Khi dùng block cần yield tường minh
+### 1.3. Blocks Require an Explicit `yield`
 
 ~~~java
-// Đoạn minh họa nằm trong một method.
+// Illustrative snippet inside a method.
 int fee = switch (level) {
     case 0 -> 10;
     case 1 -> {
@@ -71,14 +71,14 @@ int fee = switch (level) {
 };
 ~~~
 
-Nhánh `case 1` có nhiều statements. Trong block đó, `yield base + 1;` **trả giá trị của switch expression**. Đây chính là node **`YieldTree`** trong AST.
+The `case 1` branch has multiple statements. Inside that block, `yield base + 1;` **supplies the value of the switch expression**. That statement is represented by a **`YieldTree`** node in the AST.
 
-Nhánh `default -> throw ...` hoàn tất bằng ngoại lệ, **không yêu cầu thêm một câu lệnh `yield`**.
+The `default -> throw ...` branch completes by throwing an exception and **does not require an additional `yield` statement**.
 
-### 1.4. Cú pháp dấu hai chấm vẫn hợp lệ
+### 1.4. Colon Syntax Remains Valid
 
 ~~~java
-// Đoạn minh họa nằm trong một method.
+// Illustrative snippet inside a method.
 int fee = switch (level) {
     case 0:
         yield 10;
@@ -89,13 +89,13 @@ int fee = switch (level) {
 };
 ~~~
 
-Đây là **switch expression** dùng *switch-labeled statement groups*, không phải switch statement. Cú pháp dấu hai chấm **vẫn được Java hỗ trợ**, dù nhiều codebase hiện nay ưu tiên dạng `->` vì hạn chế nguy cơ fall-through và dễ đọc hơn.
+This is a **switch expression** using *switch-labeled statement groups*, not a switch statement. Colon syntax **is still supported in Java**, though many modern codebases prefer the `->` form because it avoids fall-through risks and is easier to read.
 
-**Không trộn** nhánh `case X -> ...` và `case Y: ...` **trong cùng một switch block**. Hai ví dụ trên là các biểu thức switch khác nhau và có quy tắc cấu trúc khác nhau.
+**Do not mix** `case X -> ...` and `case Y: ...` branches **within the same switch block**. The examples above are separate switch expressions and follow different structural rules.
 
-## 2. YieldTree là gì?
+## 2. What Is `YieldTree`?
 
-Theo `jdk.compiler/com.sun.source.tree.YieldTree`:
+According to `jdk.compiler/com.sun.source.tree.YieldTree`:
 
 ~~~java
 public interface YieldTree extends StatementTree {
@@ -103,28 +103,28 @@ public interface YieldTree extends StatementTree {
 }
 ~~~
 
-Đây là dạng **chữ ký API rút gọn** để học cấu trúc; source của JDK còn có inherited methods từ `Tree` như `getKind()` và `accept(...)`.
+This is an **abbreviated API signature** for learning the structure; the JDK source also includes inherited methods from `Tree` such as `getKind()` and `accept(...)`.
 
-| Thành phần | Kiểu/giá trị | Ý nghĩa |
+| Component | Type / Value | Meaning |
 |---|---|---|
-| `YieldTree` | Interface AST | Một node biểu diễn câu lệnh `yield expression;` |
-| `StatementTree` | Superinterface | `yield` là **statement**, dù nó cung cấp một giá trị |
-| `Tree.Kind.YIELD` | Kind của node | Nhận diện tường minh yield statement |
-| `getValue()` | `ExpressionTree` | Biểu thức được viết sau `yield` |
-| `TreeVisitor.visitYield(...)` | Phương thức visitor | Tiếp nhận node yield trong bộ duyệt AST |
-| `TreeScanner.visitYield(...)` | Hook đệ quy | Truy cập mọi yield node trong cây nguồn |
-| `TreePathScanner.visitYield(...)` | Hook có đường dẫn cha | Truy cập yield và tìm switch expression sở hữu |
-| `SourcePositions` | API vị trí nguồn | Xác định offset node trong file, không phải giá trị tính toán |
+| `YieldTree` | AST interface | A node representing the `yield expression;` statement |
+| `StatementTree` | Superinterface | `yield` is a **statement**, even though it supplies a value |
+| `Tree.Kind.YIELD` | Node kind | Explicitly identifies a yield statement |
+| `getValue()` | `ExpressionTree` | The expression written after `yield` |
+| `TreeVisitor.visitYield(...)` | Visitor method | Receives a yield node in an AST visitor |
+| `TreeScanner.visitYield(...)` | Recursive hook | Visits every yield node in the source tree |
+| `TreePathScanner.visitYield(...)` | Hook with parent path | Visits a yield and finds its owning switch expression |
+| `SourcePositions` | Source position API | Determines the node's offset in the file, not a computed runtime value |
 
-### 2.1. Kiểu trả về của getValue rất quan trọng
+### 2.1. The Return Type of `getValue` Matters
 
-Với đoạn:
+Given:
 
 ~~~java
 yield base + 1;
 ~~~
 
-Cấu trúc khái niệm của AST:
+Conceptual AST structure:
 
 ~~~text
 YieldTree                       (kind: YIELD)
@@ -133,81 +133,81 @@ YieldTree                       (kind: YIELD)
       LiteralTree               (1)
 ~~~
 
-`getValue()` **không trả về giá trị số đã được tính**. Nó trả về **cây cú pháp biểu thức**. Vì vậy bạn có thể đọc `getValue().getKind()` là `PLUS` và truy tiếp các node con, nhưng không thể suy ra `base + 1` bằng bao nhiêu nếu chưa có thông tin semantic và giá trị của `base`.
+`getValue()` **does not return a computed numeric value**. It returns the **expression syntax tree**. Therefore, you can read `getValue().getKind()` as `PLUS` and descend into child nodes, but you cannot deduce what `base + 1` evaluates to without semantic information and the value of `base`.
 
-Tương tự, với `yield calculate(n);`, `getValue()` là một `MethodInvocationTree`, **không phải kết quả trả về khi phương thức chạy**.
+Similarly, for `yield calculate(n);`, `getValue()` is a `MethodInvocationTree`, **not the return value when the method runs**.
 
-### 2.2. YieldTree không phải ExpressionTree
+### 2.2. `YieldTree` Is Not an `ExpressionTree`
 
-Dù `yield` có “trả giá trị” cho switch expression, cấu trúc ngữ pháp của nó vẫn là:
+Even though `yield` "returns a value" to a switch expression, its grammatical structure is still:
 
 ~~~text
 yield Expression ;
 ~~~
 
-Vì vậy:
+Therefore:
 
-- `YieldTree` **extends `StatementTree`**, không extends `ExpressionTree`.
-- Phần **`Expression` nằm bên trong** được lấy bằng `getValue()`.
-- Một switch expression hoàn chỉnh là **`SwitchExpressionTree extends ExpressionTree`**.
-- Một switch statement là **`SwitchTree extends StatementTree`**.
+- `YieldTree` **extends `StatementTree`**, not `ExpressionTree`.
+- The **inner `Expression`** is retrieved via `getValue()`.
+- A complete switch expression is **`SwitchExpressionTree extends ExpressionTree`**.
+- A switch statement is **`SwitchTree extends StatementTree`**.
 
-Nhầm `YieldTree` thành expression tree có thể khiến code visitor/transformer bỏ qua hoặc xử lý sai node con.
+Mistaking `YieldTree` for an expression tree can cause visitor or transformer code to skip or mishandle child nodes.
 
-### 2.3. yield không phải return hoặc break
+### 2.3. `yield` Is Neither `return` Nor `break`
 
-| Câu lệnh | Node AST | Mục tiêu điều khiển |
+| Statement | AST Node | Control Target |
 |---|---|---|
-| `yield expression;` | `YieldTree` | Switch expression gần nhất phù hợp |
+| `yield expression;` | `YieldTree` | Nearest appropriate enclosing switch expression |
 | `return expression;` | `ReturnTree` | Method/lambda return target |
-| `break;` | `BreakTree` | Loop hoặc switch statement phù hợp |
-| `throw expression;` | `ThrowTree` | Chuyển điều khiển bằng ngoại lệ |
-| `Thread.yield();` | `MethodInvocationTree` trong một expression statement | Gọi API scheduler, không liên quan switch |
+| `break;` | `BreakTree` | Matching enclosing loop or switch statement |
+| `throw expression;` | `ThrowTree` | Transfers control via an exception |
+| `Thread.yield();` | `MethodInvocationTree` inside an expression statement | Calls scheduler API; unrelated to switch |
 
-Câu lệnh `yield` **không thể** dùng để trở thành kết quả của một **switch statement đứng riêng**. Ngược lại, trong một switch expression, `break` không thay thế được `yield` để cung cấp kết quả.
+A `yield` statement **cannot** be used to produce a result from a **standalone switch statement**. Conversely, inside a switch expression, `break` cannot replace `yield` to supply a result.
 
-Có những giới hạn điều khiển khác theo Java Language Specification: `yield` không thể vượt qua ranh giới method/constructor/initializer/lambda để “trở về” switch expression nằm ở ngoài. Nó chuyển điều khiển đến **switch expression gần nhất theo quy tắc ngữ pháp**, không phải bất kỳ switch nào nhìn thấy trong file.
+There are other control-flow restrictions specified by the Java Language Specification: `yield` cannot cross a method, constructor, initializer, or lambda boundary to "return" to an outer switch expression. It transfers control to the **nearest switch expression according to grammatical rules**, not just any switch visible in the file.
 
-## 3. Những nút cây liên quan
+## 3. Related Tree Nodes
 
-| Node/API | Dùng để làm gì? | Điểm phân biệt |
+| Node / API | What is it for? | Key distinction |
 |---|---|---|
-| `CompilationUnitTree` | Đại diện một file đơn vị biên dịch Java | Gốc quét AST của file |
-| `MethodTree` | Method/constructor declaration | Có thể chứa nhiều switch |
-| `SwitchExpressionTree` | Một switch **tạo giá trị** | `getExpression()` là selector; `getCases()` trả các case |
-| `SwitchTree` | Một switch **statement** | Có cases nhưng không là expression có giá trị |
-| `CaseTree` | Một nhánh/cụm nhánh `case` hoặc `default` | `getCaseKind()` phân biệt RULE và STATEMENT |
-| `BlockTree` | Khối lệnh `{ ... }` | Có thể chứa local variable, if và YieldTree |
-| `YieldTree` | Câu lệnh `yield value;` | `getValue()` là AST biểu thức |
-| `ExpressionTree` | Biểu thức của nhánh hoặc của yield | Có thể là literal, binary, invocation, switch expression khác |
-| `TreePath` | Một chuỗi node từ root đến node hiện tại | Dùng để tìm các nút cha thực tế |
-| `LineMap` | Đổi offset sang dòng/cột source | Hữu ích báo vị trí lint |
+| `CompilationUnitTree` | Represents a Java compilation unit file | Root for AST traversal of a file |
+| `MethodTree` | Method or constructor declaration | Can contain multiple switches |
+| `SwitchExpressionTree` | A **value-producing** switch | `getExpression()` is the selector; `getCases()` returns cases |
+| `SwitchTree` | A switch **statement** | Has cases, but is not a value-producing expression |
+| `CaseTree` | A `case` or `default` branch/group | `getCaseKind()` distinguishes `RULE` and `STATEMENT` |
+| `BlockTree` | A `{ ... }` block | Can contain local variables, `if`, and `YieldTree` |
+| `YieldTree` | A `yield value;` statement | `getValue()` is an expression AST |
+| `ExpressionTree` | A branch expression or yielded expression | Can be a literal, binary op, invocation, or another switch expression |
+| `TreePath` | A chain of nodes from root to the current node | Used to find actual ancestor nodes |
+| `LineMap` | Maps offsets to source line/column | Useful for lint location reporting |
 
-### 3.1. Dùng CaseTree để không bỏ sót kết quả
+### 3.1. Use `CaseTree` So Results Are Not Missed
 
-Trong API Java 17+, `CaseTree.CaseKind` có hai giá trị cơ bản:
+In the Java 17+ API, `CaseTree.CaseKind` has two fundamental values:
 
-- `RULE`: dạng `case X -> body`; `caseTree.getBody()` trả node sau mũi tên, có thể là **ExpressionTree**, **BlockTree** hoặc **ThrowTree**.
-- `STATEMENT`: dạng `case X: statements`; `caseTree.getStatements()` trả các statements của cụm case.
+- `RULE`: form `case X -> body`; `caseTree.getBody()` returns the node after the arrow, which may be an **`ExpressionTree`**, **`BlockTree`**, or **`ThrowTree`**.
+- `STATEMENT`: form `case X: statements`; `caseTree.getStatements()` returns the statements of the case group.
 
-Nếu bạn viết một linter “mọi nhánh phải tạo giá trị”:
+If you are writing a linter rule "every branch must produce a value":
 
-- Với **RULE + expression body**: đó là một biểu thức kết quả **không đi qua YieldTree**.
-- Với **RULE + block body**: có thể có một hoặc nhiều câu lệnh `yield` trên các luồng điều khiển, hoặc có đường chỉ `throw`.
-- Với **STATEMENT group** trong switch expression: thường dùng `yield` hoặc `throw` để hoàn tất đúng.
-- Với **switch statement**: nó không có requirement “trả về giá trị” như switch expression.
+- For **RULE + expression body**: that is a result expression **without going through `YieldTree`**.
+- For **RULE + block body**: there may be one or more `yield` statements along control paths, or a path that only `throw`s.
+- For **STATEMENT group** in a switch expression: typically uses `yield` or `throw` to complete properly.
+- For a **switch statement**: it has no requirement to "return a value" like a switch expression does.
 
-Đừng chỉ đếm `YieldTree` để quyết định tính exhaustive hoặc control flow chính xác của cả switch expression. Một phân tích thực sự cần kiểm tra cấu trúc và **các đường đi điều khiển**; `javac` đã có những luật ngữ nghĩa tương ứng.
+Do not count `YieldTree` nodes alone to determine exhaustiveness or proper control flow of an entire switch expression. Real analysis must examine structure and **control-flow paths**; `javac` already enforces the corresponding semantic rules.
 
-### 3.2. Chú ý API theo phiên bản
+### 3.2. Version Notes for the API
 
-Từ Java 14, `CaseTree.getCaseKind()`, `getBody()` và `getExpressions()` là những API phù hợp để xử lý hai dạng case. `CaseTree.getExpression()` là một getter cũ đã được đánh dấu deprecated trong các JDK mới; không xây mới code dựa vào nó nếu có lựa chọn tốt hơn.
+Since Java 14, `CaseTree.getCaseKind()`, `getBody()`, and `getExpressions()` are the appropriate APIs for handling both case forms. `CaseTree.getExpression()` is an older getter marked deprecated in recent JDKs; do not build new code on it when better alternatives exist.
 
-Từ Java 21, `CaseTree.getLabels()` giúp mô hình hóa case labels hiện đại hơn, gồm patterns và default label. Nếu công cụ phải chạy trên Java 17, đừng dùng những API mới hơn baseline; nếu phân tích cú pháp Java 21+, hãy đọc Javadoc của **JDK đang chạy** để xử lý patterns và guards đúng.
+Since Java 21, `CaseTree.getLabels()` models modern case labels better, including patterns and default labels. If your tool must run on Java 17, do not use APIs newer than your baseline; if parsing Java 21+ syntax, check the Javadoc of the **running JDK** to handle patterns and guards correctly.
 
-## 4. Hình dung AST của một switch expression
+## 4. Visualizing the AST of a Switch Expression
 
-Với:
+Given:
 
 ~~~java
 int total = switch (kind) {
@@ -220,7 +220,7 @@ int total = switch (kind) {
 };
 ~~~
 
-Hình dung cấu trúc:
+Conceptual structure:
 
 ~~~text
 VariableTree: total
@@ -229,7 +229,7 @@ VariableTree: total
     cases:
       CaseTree (RULE, case 0)
         body -> LiteralTree: 10
-               [KHÔNG có YieldTree]
+               [NO YieldTree]
       CaseTree (RULE, case 1)
         body -> BlockTree
           VariableTree: base = 20
@@ -237,40 +237,40 @@ VariableTree: total
             getValue() -> BinaryTree (PLUS)
       CaseTree (RULE, default)
         body -> ThrowTree
-               [KHÔNG có YieldTree]
+               [NO YieldTree]
 ~~~
 
-Sơ đồ mang tính khái niệm, không phải output đã in của trình biên dịch. Nó minh họa vì sao một analyzer chỉ xử lý `YieldTree` sẽ **không thấy expression-only case** và **không coi throw là một giá trị**.
+This diagram is conceptual, not actual compiler-printed output. It illustrates why an analyzer that only handles `YieldTree` will **miss expression-only cases** and **not see `throw` branches**.
 
-Với switch expression **lồng nhau**, mỗi `yield` thuộc về **switch expression gần nhất hợp lệ**. Vì vậy khi báo lỗi hoặc liên kết một biểu thức tạo kết quả với switch, phải xét **đường dẫn node cha** chứ không lấy switch đầu tiên trong file.
+With **nested** switch expressions, each `yield` belongs to the **nearest valid enclosing switch expression**. Therefore, when reporting errors or associating a result-producing expression with a switch, inspect the **ancestor node path** rather than picking the first switch in the file.
 
-## 5. Cách sử dụng TreePathScanner.visitYield
+## 5. How to Use `TreePathScanner.visitYield`
 
-`TreePathScanner<R,P>` nằm trong `com.sun.source.util`, thuộc module `jdk.compiler`. Đây là một visitor quét các node đồng thời duy trì **TreePath** của node hiện tại.
+`TreePathScanner<R,P>` resides in `com.sun.source.util`, in the `jdk.compiler` module. It is a visitor that scans nodes while maintaining the **`TreePath`** of the current node.
 
-Để phát hiện một yield:
+To detect a yield:
 
 ~~~java
-// Đoạn nằm trong lớp visitor, không phải chương trình độc lập.
+// Snippet inside a visitor class, not a standalone program.
 @Override
 public Void visitYield(YieldTree node, Void ignored) {
     ExpressionTree value = node.getValue();
     System.out.println("kind=" + node.getKind());       // YIELD
-    System.out.println("valueKind=" + value.getKind()); // Tùy expression
+    System.out.println("valueKind=" + value.getKind()); // Depends on expression
     return super.visitYield(node, ignored);
 }
 ~~~
 
-**Vì sao gọi `super.visitYield`?** Để visitor tiếp tục duyệt biểu thức con `getValue()`. Nếu biểu thức kết quả chứa một switch expression **lồng nhau**, bỏ lời gọi `super` có thể khiến công cụ không thấy các `yield` sâu hơn.
+**Why call `super.visitYield`?** So the visitor continues traversing the child expression `getValue()`. If the yielded expression contains a **nested** switch expression, omitting the `super` call could cause the tool to miss deeper `yield` statements.
 
-Nếu bạn chủ động chỉ muốn phát hiện các `yield` cấp hiện tại và không quét children, có thể chọn chiến lược khác. Nhưng phải viết rõ phạm vi, không đếm thiếu mà tưởng kết quả đã bao phủ toàn cây.
+If you intentionally want to detect only `yield` statements at the current level and not scan children, you may choose a different strategy. However, document that scope clearly so you do not undercount while assuming full-tree coverage.
 
-### 5.1. Lấy switch expression sở hữu yield
+### 5.1. Finding the Switch Expression That Owns a `yield`
 
-Trong `visitYield`, `getCurrentPath()` là đường dẫn tới yield node hiện tại. Có thể đi ngược:
+Inside `visitYield`, `getCurrentPath()` is the path to the current yield node. You can walk upward:
 
 ~~~java
-// Đoạn minh họa trong visitYield.
+// Illustrative snippet inside visitYield.
 TreePath owner = getCurrentPath().getParentPath();
 
 while (owner != null
@@ -278,40 +278,40 @@ while (owner != null
     owner = owner.getParentPath();
 }
 
-// owner chứa switch expression gần nhất, nếu tồn tại.
+// owner holds the nearest switch expression, if one exists.
 ~~~
 
-Đây là thao tác tìm kiếm **đường dẫn AST gần nhất**, không phải tự xây lại control-flow graph. Với source hợp lệ có yield statement, JLS xác định mục tiêu switch expression của nó. Với source sai ngữ nghĩa, cây có thể vẫn được tạo ở pha parse; đừng khẳng định tìm thấy switch expression là code chắc chắn biên dịch.
+This is an operation that searches the **nearest AST path**, not a full control-flow graph reconstruction. For valid source code with a yield statement, the JLS defines its target switch expression. For semantically invalid source code, a tree may still be produced during the parse phase; do not claim that finding a switch expression proves the code will compile.
 
-### 5.2. Lấy vị trí nguồn
+### 5.2. Getting Source Positions
 
-`Trees.getSourcePositions()` cung cấp vị trí bắt đầu/kết thúc của các node; `CompilationUnitTree.getLineMap()` đổi offset thành số dòng/cột:
+`Trees.getSourcePositions()` provides start/end offsets of nodes; `CompilationUnitTree.getLineMap()` converts an offset to line/column numbers:
 
 ~~~java
-// Đoạn minh họa trong visitor, với trees/unit đã lấy từ JavacTask.
+// Illustrative snippet inside a visitor, with trees/unit obtained from JavacTask.
 SourcePositions positions = trees.getSourcePositions();
 
 long offset = positions.getStartPosition(unit, node);
 long line = unit.getLineMap().getLineNumber(offset);
 ~~~
 
-- `offset` là vị trí trong đơn vị biên dịch, không phải “số dòng” tự thân.
-- `line` là số dòng source, tính từ 1 khi có LineMap.
-- Với node tổng hợp hoặc không có vị trí, API có thể trả `Diagnostic.NOPOS`; công cụ production nên xử lý thiếu vị trí.
-- Nếu cần cắt **đúng nguyên văn source** để hiển thị, dùng start/end positions trên source text. `Tree.toString()` là biểu diễn do compiler tạo, **không bảo đảm giữ nguyên mọi whitespace/comment**.
+- `offset` is a character position within the compilation unit, not a "line number" by itself.
+- `line` is the source line number, 1-based when a `LineMap` is available.
+- For synthetic nodes or unpositioned constructs, the API may return `Diagnostic.NOPOS`; production tools should handle missing positions.
+- If you need to slice the **exact original source text** for display, use start/end positions on the source text. `Tree.toString()` is a compiler-generated representation and is **not guaranteed to preserve all whitespace or comments**.
 
-## 6. Chương trình ví dụ 1: switch expressions và switch statement
+## 6. Example Program 1: Switch Expressions and Switch Statement
 
-Để kiểm thử cả runtime và AST, tạo file **`SwitchFixture.java`** như sau. Chương trình có:
+To test both runtime behavior and the AST, create **`SwitchFixture.java`** as follows. The program includes:
 
-- Một arrow expression branch **không có yield**.
-- Một arrow **block** có `yield`.
-- Một switch expression **lồng bên trong** switch expression khác.
-- Các nhánh có `if` và nhiều đường `yield`.
-- Một switch expression dạng **colon statements**.
-- Một switch **statement** tách biệt, không tạo kết quả.
+- An arrow expression branch **without `yield`**.
+- An arrow **block** with `yield`.
+- A switch expression **nested inside** another switch expression.
+- Branches with `if` and multiple `yield` paths.
+- A switch expression using **colon statements**.
+- A separate switch **statement** that produces no value.
 
-### 6.1. Toàn bộ SwitchFixture.java
+### 6.1. Complete `SwitchFixture.java`
 
 ~~~java
 public final class SwitchFixture {
@@ -369,14 +369,14 @@ public final class SwitchFixture {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SwitchFixture.java
 java SwitchFixture
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 arrow(0)=10
@@ -387,29 +387,29 @@ colon(1)=101
 statement=zero
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `arrow(0)` lấy ngay giá trị `10` sau mũi tên, **không có yield statement**.
-2. `arrow(1)` đi vào block, tạo `base=20` rồi `yield base + 1`, được `21`.
-3. `arrow(3)` có inner switch expression: `3 % 2 = 1`, inner default `yield 201`; sau đó outer `yield inner + 3` tạo `204`. **Hai yield này có hai switch owners khác nhau**.
-4. `arrow(-2)` qua `if (n < 0)`, thực hiện `yield -1`; câu `yield n * 2` phía sau không được chạy trong đường đó.
-5. `colon(1)` thực hiện `yield 101` từ statement group; không cần `break` để tạo kết quả.
-6. `statement(0)` chỉ in thông báo bằng một **SwitchTree**, không phải SwitchExpressionTree.
+1. `arrow(0)` takes the value `10` directly after the arrow, **with no yield statement**.
+2. `arrow(1)` enters the block, creates `base=20`, then executes `yield base + 1`, resulting in `21`.
+3. `arrow(3)` has an inner switch expression: `3 % 2 = 1`, inner default executes `yield 201`; then outer `yield inner + 3` produces `204`. **These two yields have two different switch owners**.
+4. `arrow(-2)` enters `if (n < 0)` and executes `yield -1`; the `yield n * 2` afterward is not executed on that path.
+5. `colon(1)` executes `yield 101` from the statement group; no `break` is needed to produce a result.
+6. `statement(0)` simply prints a message using a **`SwitchTree`**, not a `SwitchExpressionTree`.
 
-**Mỗi lần chạy chỉ chọn một nhánh**, nhưng AST vẫn chứa tất cả yield statements tường minh trong source. Do đó **số YieldTree trên source không phải số lệnh yield thực thi trong một lần chạy**.
+**Each execution chooses only one branch**, yet the AST still contains all explicit yield statements present in the source. Therefore, **the number of `YieldTree` nodes in source is not the number of yield statements executed in a single run**.
 
-## 7. Chương trình ví dụ 2: duyệt AST bằng Java Compiler API
+## 7. Example Program 2: Traversing the AST with the Java Compiler API
 
-Tạo tệp thứ hai **`YieldTreeInspector.java`** cùng thư mục với `SwitchFixture.java`. Đây là một chương trình Java độc lập để đọc **mã nguồn**, không chạy class đang được phân tích. Nó dùng:
+Create a second file **`YieldTreeInspector.java`** in the same directory as `SwitchFixture.java`. This is a standalone Java program that reads **source code** without running the analyzed class. It uses:
 
-- `ToolProvider.getSystemJavaCompiler()` và `StandardJavaFileManager` để chuẩn bị source file.
-- `JavacTask.parse()` để nhận `CompilationUnitTree`.
-- `TreePathScanner` để đếm switch expressions, switch statements và yield statements.
-- `YieldTree.getValue()` để lấy loại AST của biểu thức kết quả.
-- `TreePath` để tìm switch expression gần nhất.
-- `SourcePositions` và `LineMap` để in dòng của yield và switch đích.
+- `ToolProvider.getSystemJavaCompiler()` and `StandardJavaFileManager` to prepare the source file.
+- `JavacTask.parse()` to obtain a `CompilationUnitTree`.
+- `TreePathScanner` to count switch expressions, switch statements, and yield statements.
+- `YieldTree.getValue()` to inspect the AST kind of the yielded expression.
+- `TreePath` to find the nearest enclosing switch expression.
+- `SourcePositions` and `LineMap` to print the line numbers of the yield and target switch.
 
-### 7.1. Toàn bộ YieldTreeInspector.java
+### 7.1. Complete `YieldTreeInspector.java`
 
 ~~~java
 import com.sun.source.tree.CompilationUnitTree;
@@ -497,22 +497,22 @@ public final class YieldTreeInspector {
 }
 ~~~
 
-### 7.2. Biên dịch và chạy inspector
+### 7.2. Compiling and Running the Inspector
 
-Có thể biên dịch cả hai source trong một lần:
+You can compile both source files at once:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 \
   SwitchFixture.java YieldTreeInspector.java
 ~~~
 
-Chạy inspector trên file nguồn:
+Run the inspector on the source file:
 
 ~~~bash
 java YieldTreeInspector SwitchFixture.java
 ~~~
 
-**Kết quả đã được kiểm chứng khi biên dịch bằng `--release 17` và chạy JDK 24:**
+**Verified output when compiled with `--release 17` and run on JDK 24:**
 
 ~~~text
 yield#1 line=7 valueKind=PLUS value=base + 1 switchLine=3
@@ -527,80 +527,80 @@ switchStatements=1
 explicitYields=7
 ~~~
 
-**Dấu hiệu quan trọng trong output:**
+**Important observations in the output:**
 
-- Có **ba** `SwitchExpressionTree`: biểu thức ngoài của `arrow`, biểu thức lồng `switch (n % 2)`, và biểu thức của `colon`.
-- Có **một** `SwitchTree`: method `statement` dùng switch để gọi `println`.
-- Có **bảy** `YieldTree` tường minh. Nhánh `case 0 -> 10` **không tạo YieldTree**.
-- `yield#2` ở dòng 13 thuộc **switch lồng nhau bắt đầu dòng 10**.
-- `yield#3` ở dòng 16 thuộc **switch ngoài bắt đầu dòng 3**.
-- Hai `yield` khác nhau có thể tạo những giá trị khác nhau tùy đường điều khiển, như nhánh `if` của default.
+- There are **three** `SwitchExpressionTree` nodes: the outer expression of `arrow`, the nested `switch (n % 2)`, and the expression in `colon`.
+- There is **one** `SwitchTree`: the `statement` method uses a switch to call `println`.
+- There are **seven** explicit `YieldTree` nodes. The `case 0 -> 10` branch **does not create a `YieldTree`**.
+- `yield#2` on line 13 belongs to the **nested switch starting on line 10**.
+- `yield#3` on line 16 belongs to the **outer switch starting on line 3**.
+- Two different `yield` statements can produce different values depending on the control path, such as in the `if` inside `default`.
 
-Trong output JDK dùng để test, `yield -1` được báo `valueKind=INT_LITERAL`. **Không suy từ cách in này rằng mọi literal số âm đều phải được biểu diễn bằng cùng một hình dạng nội bộ ở mọi compiler**, đặc biệt khi xét source được tạo tự động hoặc nhiều ngữ cảnh cú pháp; luôn kiểm tra AST thực tế.
+In the JDK output tested, `yield -1` was reported as `valueKind=INT_LITERAL`. **Do not infer from this output that every negative numeric literal must have the exact same internal shape in every compiler**, especially for generated source or varied syntactic contexts; always check the actual AST.
 
-Vị trí dòng và chuỗi `node.getValue().toString()` mang tính **biểu diễn từ source/compiler**. Nếu thay đổi số dòng, formatter hoặc bản JDK, cách in có thể thay đổi. Các thuộc tính quan trọng về mặt API là `Tree.Kind` và quan hệ node, không phải format của log.
+Line numbers and `node.getValue().toString()` strings are **source/compiler representations**. Changing line numbers, formatting, or JDK versions can change printed output. The API-stable properties are `Tree.Kind` and node relationships, not log formatting.
 
-### 7.3. Tại sao code này thực sự phát hiện yield đúng?
+### 7.3. Why Does This Code Accurately Detect Yields?
 
-Từ `task.parse()`, mỗi `CompilationUnitTree` chứa AST của file đã parse. `v.scan(unit,null)` duyệt đệ quy các node, và khi gặp `YieldTree` gọi `visitYield`. Trong callback:
+From `task.parse()`, each `CompilationUnitTree` contains the AST of the parsed file. `v.scan(unit, null)` recursively traverses nodes, and whenever it encounters a `YieldTree`, it invokes `visitYield`. In that callback:
 
-1. Tăng `yields`.
-2. Lấy `getCurrentPath().getParentPath()`.
-3. Đi lên cây đến `Tree.Kind.SWITCH_EXPRESSION` gần nhất.
-4. Đọc vị trí bắt đầu của `YieldTree` và switch owner bằng `SourcePositions`.
-5. Lấy loại cú pháp expression từ `node.getValue().getKind()`.
-6. Gọi `super.visitYield(...)` để duyệt các node con.
+1. Increment `yields`.
+2. Obtain `getCurrentPath().getParentPath()`.
+3. Walk up the tree to the nearest `Tree.Kind.SWITCH_EXPRESSION`.
+4. Read the start positions of the `YieldTree` and owning switch using `SourcePositions`.
+5. Retrieve the syntactic expression kind from `node.getValue().getKind()`.
+6. Call `super.visitYield(...)` to visit child nodes.
 
-**Không chỉ dùng switch đầu tiên của file** làm owner: source có thể có nhiều switch expressions, lồng sâu hoặc nằm ở các methods khác nhau.
+**Do not just take the first switch in the file** as the owner: source files can contain multiple switch expressions, deeply nested or located in different methods.
 
-### 7.4. Tại sao không “đánh giá” node.getValue?
+### 7.4. Why Not "Evaluate" `node.getValue`?
 
-Với `yield base + 1`, `getValue()` là cây toán tử `PLUS`. Inspector chỉ in syntax; nó **không chạy chương trình đang phân tích** và không biết biến `base` tại runtime.
+For `yield base + 1`, `getValue()` is a `PLUS` operator tree. The inspector only prints syntax; it **does not execute the analyzed program** and does not know the runtime value of `base`.
 
-Muốn suy luận kiểu biểu thức hoặc symbol, công cụ có thể yêu cầu pha **`analyze()`**, `Trees.getTypeMirror(TreePath)` và một ngữ cảnh compiler đầy đủ. Muốn suy luận control flow phức tạp hoặc constant propagation, cần phân tích thêm, không chỉ có `YieldTree.getValue()`.
+To infer expression types or resolve symbols, a tool may require the **`analyze()`** phase, `Trees.getTypeMirror(TreePath)`, and a full compiler context. To reason about complex control flow or constant propagation, additional analysis beyond `YieldTree.getValue()` is required.
 
-Sử dụng `parse()` để tìm node cú pháp là mục đích của demo; nó **không bảo đảm source code chắc chắn hợp lệ về type/control-flow**. Một chương trình phân tích chất lượng production cần tiếp nhận diagnostics, xử lý parse errors và sử dụng các pha thích hợp của compiler.
+Using `parse()` to locate syntax nodes is the purpose of the demo; it **does not guarantee the source code is valid with respect to types or control flow**. A production-quality analyzer must consume diagnostics, handle parse errors, and invoke appropriate compiler phases.
 
-## 8. Những tình huống YieldTree dễ gây hiểu nhầm
+## 8. Common Misconceptions Around `YieldTree`
 
-### 8.1. Arrow expression trực tiếp không có YieldTree
+### 8.1. Direct Arrow Expressions Have No `YieldTree`
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 int result = switch (x) {
     case 1 -> 100;
     default -> 200;
 };
 ~~~
 
-Có một `SwitchExpressionTree` và các `CaseTree` nhưng **không có `YieldTree`**. Đây vẫn là switch expression hợp lệ, tạo ra giá trị cho biến `result`.
+There is one `SwitchExpressionTree` and `CaseTree` nodes, yet **zero `YieldTree` nodes**. This is still a valid switch expression that produces a value for `result`.
 
-Nếu mục tiêu của linter là thu thập **mọi result expression** của switch, phải lấy:
+If your linter's goal is to collect **every result expression** of a switch, you must collect:
 
-- Expression body của `case ... -> expression`.
-- `YieldTree.getValue()` của những statements `yield` thực sự thuộc switch expression đó.
+- The expression body of `case ... -> expression`.
+- `YieldTree.getValue()` from `yield` statements that actually belong to that switch expression.
 
-Không suy tổng số kết quả chỉ bằng `YieldTree`.
+Do not infer the total number of results solely from `YieldTree`.
 
-### 8.2. Arrow block cần yield hoặc throw trên đường đi phù hợp
+### 8.2. Arrow Blocks Need `yield` or `throw` on Appropriate Paths
 
 ~~~java
-// CỐ Ý SAI: block có đường đi kết thúc bình thường mà không yield.
+// INTENTIONALLY INVALID: block has a path completing normally without yield.
 int result = switch (x) {
     case 1 -> {
         System.out.println("one");
-        // Thiếu yield hoặc throw.
+        // Missing yield or throw.
     }
     default -> 0;
 };
 ~~~
 
-`javac` từ chối vì switch expression phải có kết quả khi hoàn tất bình thường. Chỉ đặt `yield` trong một nhánh `if` mà vẫn còn đường chạy không trả giá trị cũng có thể không đạt yêu cầu.
+`javac` rejects this because a switch expression must produce a result when completing normally. Placing `yield` in only one `if` branch while leaving another execution path that fails to return a value can also be invalid.
 
-Phiên bản sửa:
+Fixed version:
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 int result = switch (x) {
     case 1 -> {
         System.out.println("one");
@@ -610,17 +610,17 @@ int result = switch (x) {
 };
 ~~~
 
-### 8.3. Không viết "case -> yield expression" trần
+### 8.3. Do Not Write Bare `case -> yield expression`
 
 ~~~java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 int result = switch (x) {
     case 1 -> yield 1;
     default -> 0;
 };
 ~~~
 
-Với arrow rule, `yield` là một **statement** chứ không phải expression được phép đặt trực tiếp sau mũi tên trong switch expression. Hãy dùng `case 1 -> 1;` hoặc block:
+In an arrow rule, `yield` is a **statement**, not an expression allowed directly after the arrow in a switch expression. Use `case 1 -> 1;` or a block:
 
 ~~~java
 int result = switch (x) {
@@ -631,12 +631,12 @@ int result = switch (x) {
 };
 ~~~
 
-Mẫu này giúp linter phân biệt **expression body** và **block chứa YieldTree**.
+This pattern helps a linter distinguish an **expression body** from a **block containing a `YieldTree`**.
 
-### 8.4. Yield trong if nằm trong switch expression
+### 8.4. `yield` Inside an `if` Within a Switch Expression
 
 ~~~java
-// Đoạn minh họa trong method.
+// Illustrative snippet inside a method.
 int result = switch (x) {
     default -> {
         if (x < 0) {
@@ -647,53 +647,53 @@ int result = switch (x) {
 };
 ~~~
 
-Có **hai YieldTree** trong source nhưng một lần thực thi **chỉ đi qua một**. Nếu công cụ báo “số lần yield khi chạy”, chỉ đếm AST là sai; AST cho biết **vị trí khai báo của câu lệnh**, không phải tần suất thực thi.
+There are **two `YieldTree` nodes** in the source, yet a single execution **passes through only one**. If a tool reports "number of yields executed at runtime," counting AST nodes alone is wrong; the AST shows **where statements are declared**, not execution frequency.
 
-### 8.5. Yield trong switch expression lồng nhau
+### 8.5. `yield` Inside Nested Switch Expressions
 
 ~~~java
-// Đoạn minh họa trong method.
+// Illustrative snippet inside a method.
 int result = switch (x) {
     default -> {
         int inner = switch (x % 2) {
             default -> {
-                yield 7;    // Thuộc inner switch expression.
+                yield 7;    // Belongs to the inner switch expression.
             }
         };
-        yield inner + 1;     // Thuộc outer switch expression.
+        yield inner + 1;     // Belongs to the outer switch expression.
     }
 };
 ~~~
 
-AST chứa hai `YieldTree` nhưng mỗi node gắn với **switch target khác nhau**. Đây là lý do dùng `TreePathScanner` đi lên đường dẫn parent thay vì gán mọi yield cho switch gần nhất về mặt **dòng văn bản**, vốn không đáng tin khi lồng nhau.
+The AST contains two `YieldTree` nodes, but each is bound to a **different switch target**. This is why you use `TreePathScanner` to walk up the parent path rather than assigning every yield to the closest switch by **source line proximity**, which is unreliable when nested.
 
-### 8.6. Thread.yield() không tạo YieldTree
+### 8.6. `Thread.yield()` Does Not Create a `YieldTree`
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 Thread.yield();
 ~~~
 
-Đây là lời gọi method `java.lang.Thread.yield()`. Compiler Tree API biểu diễn lời gọi dưới một `MethodInvocationTree` và một statement chứa invocation. **Không có `YieldTree`**.
+This is a call to `java.lang.Thread.yield()`. The Compiler Tree API represents this call as a `MethodInvocationTree` inside an expression statement. **There is no `YieldTree`**.
 
-Tên giống nhau không đủ để quyết định loại AST; phân biệt qua cú pháp và node kind.
+Sharing the same identifier name is not enough to determine AST node kind; distinguish via syntax and node kind.
 
-### 8.7. Tên yield là restricted identifier
+### 8.7. `yield` Is a Restricted Identifier
 
-`yield` là một **restricted identifier** trong cú pháp Java hiện đại, không nên dùng làm tên method không định danh theo cách làm code khó đọc. Việc gọi phương thức `Thread.yield()` có tên sau dấu chấm **khác** câu lệnh `yield expression;`.
+`yield` is a **restricted identifier** in modern Java syntax and should not be used as an unqualified method name in ways that obscure readability. A method call like `Thread.yield()` with a dot qualifier **differs** from the `yield expression;` statement.
 
-Đừng viết analyzer bằng regex `/yield/` rồi giả định mọi chỗ khớp chuỗi là yield statement. Comment, tên method, string literal và biểu thức có thể chứa chuỗi đó mà không liên quan AST `YieldTree`.
+Do not write an analyzer using a regex `/yield/` and assume every text match is a yield statement. Comments, method names, string literals, and expressions can contain that word without any relation to an AST `YieldTree`.
 
-## 9. Các quy tắc ngữ nghĩa cần nhớ khi phân tích YieldTree
+## 9. Semantic Rules to Remember When Analyzing `YieldTree`
 
-### 9.1. Yield cần một switch-expression target hợp lệ
+### 9.1. `yield` Requires a Valid Switch-Expression Target
 
-Java Language Specification xác định `yield` chuyển điều khiển tới **switch expression gần nhất** theo cấu trúc ngữ pháp. Nếu không có target hợp lệ, đó là compile-time error.
+The Java Language Specification states that `yield` transfers control to the **nearest enclosing switch expression** according to grammatical structure. If no valid target exists, it is a compile-time error.
 
-Ví dụ cố ý sai:
+Intentionally invalid example:
 
 ~~~java
-// CỐ Ý SAI: switch statement đứng riêng, không tạo kết quả.
+// INTENTIONALLY INVALID: standalone switch statement produces no result.
 switch (x) {
     case 1 -> {
         yield 1;
@@ -702,14 +702,14 @@ switch (x) {
 }
 ~~~
 
-`switch` ở đây là statement, không phải expression; bản thân statement không thể nhận giá trị `yield`.
+Here `switch` is a statement, not an expression; a statement itself cannot receive a `yield` value.
 
-**Chú ý:** Không nên phát biểu cực đoan rằng “bất kỳ YieldTree nào xuất hiện bên trong một SwitchTree đều sai”: trong một cấu trúc phức tạp, có thể có **switch statement lồng bên trong switch expression** và một yield có thể nhắm tới enclosing switch expression hợp lệ theo luật của JLS. Muốn hiểu target, xem ancestor path và kiểm tra ngữ nghĩa, không kiểm tra một ancestor bất kỳ rồi kết luận.
+**Note:** You should not make the sweeping claim that "any `YieldTree` appearing inside a `SwitchTree` is invalid": in complex nesting, there can be a **switch statement nested inside a switch expression**, and a `yield` might legitimately target the enclosing switch expression according to JLS rules. To understand the target, inspect the ancestor path and semantic checks rather than checking just one ancestor and jumping to conclusions.
 
-### 9.2. Không nhảy qua ranh giới lambda hoặc method
+### 9.2. Cannot Jump Across Lambda or Method Boundaries
 
 ~~~java
-// CỐ Ý SAI nếu yield muốn trả về outer switch expression.
+// INTENTIONALLY INVALID if yield tries to return to the outer switch expression.
 int result = switch (x) {
     default -> {
         java.util.function.IntSupplier s = () -> {
@@ -720,14 +720,14 @@ int result = switch (x) {
 };
 ~~~
 
-`yield` trong lambda không thể nhảy ra để trả giá trị cho switch expression ở bên ngoài lambda. Đây là **compile-time error**. Thay vào đó, lambda tự `return 1;`, rồi outer block `yield s.getAsInt();`.
+A `yield` inside a lambda cannot jump out to deliver a value to a switch expression outside the lambda. This is a **compile-time error**. Instead, the lambda uses `return 1;`, and the outer block executes `yield s.getAsInt();`.
 
-**Bài học cho analyzer:** đi lên ancestor để tìm switch gần nhất là bước định vị cú pháp, nhưng nếu phát hiện ranh giới lambda/method/constructor/initializer, phải hiểu các giới hạn luồng điều khiển theo JLS. Đừng coi một cây có `SWITCH_EXPRESSION` phía trên là đủ để source hợp lệ.
+**Takeaway for analyzers:** walking up ancestors to find the nearest switch is a syntactic step, but if you cross a lambda, method, constructor, or initializer boundary, you must respect JLS control-flow limits. Do not treat the presence of an ancestor `SWITCH_EXPRESSION` anywhere above as sufficient for valid source code.
 
-### 9.3. Yield expression không được là void
+### 9.3. A `yield` Expression Cannot Be `void`
 
 ~~~java
-// CỐ Ý SAI: println trả void.
+// INTENTIONALLY INVALID: println returns void.
 int result = switch (x) {
     default -> {
         yield System.out.println("hello");
@@ -735,174 +735,174 @@ int result = switch (x) {
 };
 ~~~
 
-Một `yield` phải cung cấp giá trị tương thích với switch expression đích; không thể yield một biểu thức kiểu `void`. AST vẫn có thể có `YieldTree` ở pha parse, nhưng **analyze/type checking** phải xử lý lỗi này.
+A `yield` must provide a value compatible with the target switch expression; you cannot yield a `void` expression. The AST may still contain a `YieldTree` after the parse phase, so **analyze/type checking** must catch this error.
 
-### 9.4. Exhaustiveness và kiểu kết quả không do YieldTree quyết định
+### 9.4. Exhaustiveness and Result Types Are Not Decided by `YieldTree`
 
-Một switch expression cần **exhaustive** (bao phủ các giá trị đầu vào theo quy tắc của Java). Những `yield` ở các nhánh phải cung cấp giá trị tương thích với kiểu của switch expression ở context.
+A switch expression must be **exhaustive** (covering input values according to Java rules). The `yield` statements across branches must supply values compatible with the switch expression's target type in its context.
 
-`YieldTree.getValue()` không cho bạn câu trả lời “mọi giá trị selector đều có nhánh” hoặc “type của switch expression chắc chắn là int” nếu thiếu phân tích `CaseTree`, selector và type attribution.
+`YieldTree.getValue()` cannot tell you "every selector value has a branch" or "the switch expression type is definitely `int`" without analyzing `CaseTree`, the selector, and type attribution.
 
-Ví dụ, `default -> throw new ...` có thể làm nhánh kết thúc bằng exception, **không cần yield**. Một linter đếm ít yield hơn số case không đồng nghĩa switch thiếu kết quả.
+For instance, `default -> throw new ...` allows a branch to terminate via an exception **without needing a yield**. A linter finding fewer yields than cases does not mean the switch lacks a result.
 
-## 10. Thực hành xây linter dựa trên YieldTree
+## 10. Practical Guide to Building a `YieldTree`-Based Linter
 
-### 10.1. Chọn câu hỏi phân tích trước
+### 10.1. Choose the Analysis Question First
 
-Các mục tiêu khác nhau đòi cách duyệt khác nhau:
+Different goals require different traversal approaches:
 
-| Câu hỏi | AST/API phù hợp |
+| Question | Appropriate AST / API |
 |---|---|
-| Có bao nhiêu `yield` tường minh? | `visitYield`, đếm `YieldTree` |
-| Giá trị cú pháp của mỗi yield là gì? | `YieldTree.getValue()` và cây biểu thức con |
-| Yield ở dòng nào? | `SourcePositions` + `LineMap` |
-| Yield thuộc switch expression nào? | `TreePathScanner`, tìm `SWITCH_EXPRESSION` gần nhất |
-| Có bao nhiêu switch expressions? | `visitSwitchExpression` |
-| Có bao nhiêu switch statements? | `visitSwitch` |
-| Case arrow trả expression trực tiếp? | `CaseTree.getCaseKind()` + `getBody()` |
-| Case dạng colon chứa statement nào? | `CaseTree.getStatements()` |
-| Kiểu giá trị yield là gì? | Pha phân tích semantic + `Trees.getTypeMirror(TreePath)` |
-| Mọi đường đi có tạo kết quả không? | Control-flow/semantic analysis, không chỉ đếm yields |
-| Chính xác snippet gốc của yield? | Start/end positions trên source text |
-| Bao nhiêu lần yield thực thi ở runtime? | Runtime instrumentation/profiling, không phải AST count |
+| How many explicit `yield` statements exist? | `visitYield`, count `YieldTree` |
+| What is the syntactic expression of each yield? | `YieldTree.getValue()` and expression subtrees |
+| Which line is the yield on? | `SourcePositions` + `LineMap` |
+| Which switch expression owns the yield? | `TreePathScanner`, find nearest valid `SWITCH_EXPRESSION` |
+| How many switch expressions exist? | `visitSwitchExpression` |
+| How many switch statements exist? | `visitSwitch` |
+| Does an arrow case return an expression directly? | `CaseTree.getCaseKind()` + `getBody()` |
+| Which statements are in a colon case? | `CaseTree.getStatements()` |
+| What is the type of the yielded value? | Semantic analysis phase + `Trees.getTypeMirror(TreePath)` |
+| Do all paths produce a result? | Control-flow/semantic analysis, not just counting yields |
+| What is the exact original source snippet of the yield? | Start/end positions on source text |
+| How many times does yield execute at runtime? | Runtime instrumentation/profiling, not AST count |
 
-### 10.2. Không ghi đè AST bằng cách tự cast nội bộ
+### 10.2. Do Not Mutate the AST via Internal Casts
 
-Compiler Tree API có các interface `com.sun.source.tree.*` được JDK cung cấp cho việc đọc cây cú pháp. Javadoc cảnh báo **các interface này có thể thay đổi khi ngôn ngữ phát triển**, nên công cụ cần version compatibility tests.
+The Compiler Tree API exposes `com.sun.source.tree.*` interfaces provided by the JDK for reading syntax trees. The Javadoc warns that **these interfaces may evolve as the language develops**, so tools need version compatibility tests.
 
-Đừng phụ thuộc không cần thiết vào `com.sun.tools.javac.tree.JCTree` hoặc internal compiler implementation classes để đọc một node `yield` đơn giản. Các API nội bộ có thể thay đổi hoặc không được export công khai; việc dùng `YieldTree`, `TreePathScanner` và `JavacTask` giúp code rõ ràng và phù hợp công cụ phân tích nguồn.
+Do not depend unnecessarily on `com.sun.tools.javac.tree.JCTree` or internal compiler implementation classes just to read a `yield` node. Internal APIs can change or remain unexported; using `YieldTree`, `TreePathScanner`, and `JavacTask` keeps code clean and suitable for source analysis tools.
 
-Cũng **không nên tự implement `Tree`** hoặc cố sửa các node hiện có để “rewrite” một switch expression. Compiler Tree API chủ yếu cung cấp **AST view**, không phải builder API bất biến/ổn định cho arbitrary AST mutation. Với code transformation, chọn hạ tầng hỗ trợ source rewrite và kiểm thử ngữ nghĩa.
+You should also **avoid implementing `Tree` yourself** or mutating existing nodes in place to "rewrite" a switch expression. The Compiler Tree API primarily provides an **AST view**, not a stable mutable builder API for arbitrary AST transformations. For code rewriting, choose infrastructure designed for source rewriting and semantic verification.
 
-### 10.3. Đừng trộn các pha parse, analyze và execute
+### 10.3. Do Not Conflate Parse, Analyze, and Execute Phases
 
-Có ba việc khác nhau:
+These are three distinct activities:
 
-1. **Parse**: xây cấu trúc AST từ source. `JavacTask.parse()` là trọng tâm của ví dụ.
-2. **Analyze**: kiểm tra types, symbol resolution, control flow và những lỗi compile-time. Có thể dùng `JavacTask.analyze()` cùng compiler diagnostics nếu tool cần.
-3. **Execute**: chạy bytecode trên JVM; **không diễn ra** chỉ vì bạn gọi `parse()` hoặc `analyze()`.
+1. **Parse**: builds the AST structure from source. `JavacTask.parse()` is the focus of the demo.
+2. **Analyze**: checks types, symbol resolution, control flow, and compile-time errors. You can use `JavacTask.analyze()` together with compiler diagnostics if the tool requires it.
+3. **Execute**: runs bytecode on the JVM; this **does not happen** merely because you call `parse()` or `analyze()`.
 
-**Không chạy source người dùng trong linter** chỉ để biết biểu thức yield sẽ trả bao nhiêu: code có thể có side effects, IO hoặc input không tin cậy.
+**Do not execute untrusted user source inside a linter** just to discover what a yield expression would return: the code could have side effects, I/O, or untrusted input.
 
-Khi phân tích source sinh từ tool khác hoặc source đang sửa dở trong IDE, nên xử lý lỗi cú pháp/thiếu symbol để tránh crash; AST có thể chứa `ErroneousTree` hoặc thiếu positions hợp lệ.
+When analyzing generated code or code being actively edited in an IDE, handle syntax errors and unresolved symbols gracefully to avoid crashes; the AST may contain `ErroneousTree` nodes or lack valid positions.
 
-## 11. Dự án modular và yêu cầu môi trường JDK
+## 11. Modular Projects and JDK Environment Requirements
 
-Ví dụ inspector dùng hai nhóm API:
+The inspector example uses two groups of APIs:
 
 - `javax.tools.JavaCompiler`, `JavaFileObject`, `ToolProvider`: module **`java.compiler`**.
 - `com.sun.source.tree.*`, `com.sun.source.util.JavacTask`/`Trees`: module **`jdk.compiler`**.
 
-Khi viết **module-info.java** cho một công cụ Java có module tường minh, có thể cần:
+When writing **`module-info.java`** for a modular Java tool, you may need:
 
 ~~~java
-// Đoạn minh họa cho module-info.java của công cụ, không dùng
-// cùng source classpath ví dụ ở trên nếu chưa modularize project.
+// Illustrative snippet for a tool's module-info.java; do not use
+// with the classpath example above unless modularizing the project.
 module example.yield.inspector {
     requires java.compiler;
     requires jdk.compiler;
 }
 ~~~
 
-`ToolProvider.getSystemJavaCompiler()` cần một **JDK/runtime có compiler**; trong một runtime image được tạo bằng `jlink` mà không có module/compiler tương ứng, nó có thể trả `null`. Ví dụ đã kiểm tra trường hợp này bằng một exception rõ ràng.
+`ToolProvider.getSystemJavaCompiler()` requires a **JDK/runtime with a compiler**; in a runtime image built with `jlink` without the corresponding compiler module, it may return `null`. The example explicitly checks this case with a clear exception.
 
-Khi đóng gói linter thành app, phải bảo đảm runtime chứa `jdk.compiler` và `java.compiler`, không chỉ `java.base`. Khi chạy trên bản JDK mới, có thể parse các cú pháp mới hơn; các AST nodes/CaseTree APIs cũng phát triển theo ngôn ngữ.
+When packaging a linter as an application, ensure the runtime includes `jdk.compiler` and `java.compiler`, not just `java.base`. Running on a newer JDK lets you parse newer syntax; AST nodes and `CaseTree` APIs also evolve alongside the language.
 
-**Khuyến nghị:** chọn **JDK toolchain** mà bạn muốn hỗ trợ, kiểm thử trên các phiên bản mục tiêu, và không giả định mọi cú pháp được JDK mới parse thành các node giống hệt JDK cũ. Ví dụ minh họa giới hạn cú pháp input với `--release 17` để có kết quả ổn định trên code Java 17.
+**Recommendation:** choose the **JDK toolchains** you want to support, test on target versions, and do not assume every syntax construct parses identically across old and new JDKs. The example restricts input syntax with `--release 17` for stable results on Java 17 code.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng/nhầm lẫn | Nguyên nhân | Cách xử lý |
+| Symptom / Misconception | Cause | Resolution |
 |---|---|---|
-| Đếm `yield` bằng regex | Gặp comment, string, method `Thread.yield` | Dùng `YieldTree` trong AST |
-| Không tìm thấy YieldTree của `case 0 -> 10` | Branch trả expression trực tiếp, không có `yield` | Đọc `CaseTree.getBody()` với RULE |
-| Coi YieldTree là ExpressionTree | `yield` là statement chứa một expression | Dùng `node.getValue()` |
-| `getValue()` được nghĩ là kết quả runtime | API trả ExpressionTree cú pháp | Chỉ dùng syntax, kết hợp type analysis nếu cần |
-| Đếm `YieldTree` bằng số nhánh tạo giá trị | Case arrow-expression/throw không có YieldTree | Phân tích cả CaseTree và flow |
-| Liên kết yield với switch gần nhất về số dòng | Nested switch expressions gây sai | Đi lên `TreePath` tới owner phù hợp |
-| Xem `SwitchTree` như `SwitchExpressionTree` | Statement không phải value-producing expression | Phân biệt `visitSwitch` và `visitSwitchExpression` |
-| Dùng `break 10` thay `yield 10` | Cú pháp preview cũ, không áp dụng Java hiện đại | Dùng `yield` hoặc arrow-expression |
-| Dùng `return` trong block để trả giá trị switch | Return rời method, không tương đương yield | Dùng `yield` trong switch expression |
-| Dùng `case -> yield x;` trần | Yield là statement, không phải expression body | Dùng `case -> x;` hoặc `case -> {yield x;}` |
-| Thiếu yield ở một đường của block | Switch expression không hoàn tất với giá trị | Bảo đảm yield hoặc throw trên mọi đường thích hợp |
-| Yield vượt lambda/method boundary | Không được nhảy xuyên ranh giới | Dùng return trong lambda, yield ngoài lambda |
-| Yield một biểu thức kiểu `void` | Switch expression cần value | Dùng expression trả giá trị |
-| `Task.parse()` thành công nên tưởng source hợp lệ hoàn toàn | Parse chưa phải full semantic analysis | Đọc diagnostics và dùng analyze khi cần |
-| `Tree.toString()` được coi là exact source | AST pretty-print có thể đổi spacing/comments | Dùng source positions trên text |
-| `LineMap` được nghĩ là luôn có vị trí hợp lệ | Generated/erroneous tree có thể thiếu position | Kiểm tra `Diagnostic.NOPOS` |
-| Inspector chạy trên JRE không có compiler | `ToolProvider.getSystemJavaCompiler() == null` | Chạy bằng JDK/runtime có `jdk.compiler` |
-| Sử dụng `CaseTree.getExpression()` trong code mới | API đã deprecated ở JDK hiện hành | Dùng getExpressions/getLabels theo baseline |
-| Tự implement hoặc mutate `Tree` | AST view không phải builder API được bảo đảm ổn định | Dùng tool source rewrite chuyên dụng |
-| Tính cả mã được parse như đã thực thi | AST chứa cả nhánh không đi qua trong runtime | Phân biệt syntax count và execution path |
+| Counting `yield` with regex | Matches comments, strings, `Thread.yield` | Use `YieldTree` in the AST |
+| Finding no `YieldTree` for `case 0 -> 10` | Branch returns an expression directly without `yield` | Read `CaseTree.getBody()` for `RULE` |
+| Treating `YieldTree` as `ExpressionTree` | `yield` is a statement wrapping an expression | Use `node.getValue()` |
+| Thinking `getValue()` is a runtime result | API returns a syntactic `ExpressionTree` | Use syntax only, or combine with type analysis if needed |
+| Equating `YieldTree` count to value-producing branches | Arrow-expression and `throw` branches have no `YieldTree` | Analyze both `CaseTree` and control flow |
+| Associating `yield` with the nearest switch by line number | Nested switch expressions break line-proximity heuristics | Walk up `TreePath` to the proper owner |
+| Treating `SwitchTree` like `SwitchExpressionTree` | A statement is not a value-producing expression | Distinguish `visitSwitch` and `visitSwitchExpression` |
+| Using `break 10` instead of `yield 10` | Old preview syntax, not applicable to modern Java | Use `yield` or an arrow expression |
+| Using `return` inside a block to return a switch value | `return` exits the method, not equivalent to `yield` | Use `yield` in switch expressions |
+| Writing bare `case -> yield x;` | `yield` is a statement, not an expression body | Use `case -> x;` or `case -> { yield x; }` |
+| Missing `yield` on one path of a block | Switch expression fails to complete with a value | Ensure `yield` or `throw` on all appropriate paths |
+| `yield` crossing a lambda or method boundary | Cannot jump across execution boundaries | Use `return` inside the lambda and `yield` outside |
+| Yielding a `void` expression | Switch expression requires a value | Use a value-producing expression |
+| Assuming `task.parse()` success means fully valid source | Parsing is not full semantic analysis | Inspect diagnostics and use `analyze()` when needed |
+| Treating `Tree.toString()` as exact source | AST pretty-printing may alter spacing/comments | Use source positions on original text |
+| Assuming `LineMap` always has valid positions | Generated/erroneous trees may lack positions | Check `Diagnostic.NOPOS` |
+| Running inspector on a JRE without a compiler | `ToolProvider.getSystemJavaCompiler() == null` | Run on a JDK or runtime containing `jdk.compiler` |
+| Using `CaseTree.getExpression()` in new code | Deprecated in current JDKs | Use `getExpressions()`/`getLabels()` per baseline |
+| Implementing or mutating `Tree` manually | AST view is not a guaranteed stable builder API | Use dedicated source rewriting tools |
+| Counting all parsed code as executed | AST contains branches not taken at runtime | Distinguish syntax counts from execution paths |
 
-## 13. Bài tập và lời giải
+## 13. Exercises and Solutions
 
-**Câu 1.** `YieldTree` đại diện cho node nào?
+**Question 1.** What node does `YieldTree` represent?
 
-**Đáp án:** Một **câu lệnh `yield expression;`**. Nó là `StatementTree`, có kind `Tree.Kind.YIELD`; `getValue()` trả cây `ExpressionTree` của biểu thức được yield.
+**Answer:** A **`yield expression;` statement**. It is a `StatementTree` with kind `Tree.Kind.YIELD`; `getValue()` returns the `ExpressionTree` of the yielded expression.
 
-**Câu 2.** Source `case 1 -> 100;` của switch expression có cần YieldTree không?
+**Question 2.** Does `case 1 -> 100;` in a switch expression require a `YieldTree`?
 
-**Đáp án:** Không. `100` trực tiếp là expression body của rule case; để thu thập nó phải dùng `CaseTree.getBody()`, không chỉ quét `YieldTree`.
+**Answer:** No. `100` is directly the expression body of the rule case; to collect it, use `CaseTree.getBody()`, not only `YieldTree` scanning.
 
-**Câu 3.** `case 1 -> { int n = 2; yield n * 3; }` có node gì?
+**Question 3.** What nodes are in `case 1 -> { int n = 2; yield n * 3; }`?
 
-**Đáp án:** CaseTree RULE có body BlockTree; trong block chứa VariableTree và **YieldTree**, với `getValue()` là một binary expression (nhân `n * 3`).
+**Answer:** A `RULE` `CaseTree` whose body is a `BlockTree`; inside the block are a `VariableTree` and a **`YieldTree`**, with `getValue()` being a binary expression (`n * 3`).
 
-**Câu 4.** Một file có ba switch expressions và bảy yield statements. Một lần chạy có thực hiện bảy yields không?
+**Question 4.** A file has three switch expressions and seven yield statements. Does one run execute seven yields?
 
-**Đáp án:** Không suy ra được. AST đếm các **declarations của statement**, còn runtime chỉ đi qua những nhánh được chọn. Có thể cùng một case có nhiều yields trên các nhánh `if` khác nhau.
+**Answer:** That cannot be inferred. The AST counts **statement declarations**, whereas runtime executes only the selected branches. A single case may even have multiple yields in different `if` branches.
 
-**Câu 5.** `Thread.yield()` có tạo `YieldTree` không?
+**Question 5.** Does `Thread.yield()` create a `YieldTree`?
 
-**Đáp án:** Không. Đó là method invocation và một expression statement; tên method giống chữ `yield` không quyết định AST kind.
+**Answer:** No. That is a method invocation inside an expression statement; having the identifier name `yield` does not determine the AST kind.
 
-**Câu 6.** Để tìm switch expression đích của yield trong nested switch, dùng gì?
+**Question 6.** What should you use to find the target switch expression of a `yield` in nested switches?
 
-**Đáp án:** Dùng `TreePathScanner.getCurrentPath()`, đi ngược `TreePath` đến `Tree.Kind.SWITCH_EXPRESSION` gần nhất rồi xét quy tắc ngữ nghĩa nếu cần.
+**Answer:** Use `TreePathScanner.getCurrentPath()`, walk up `TreePath` to the nearest `Tree.Kind.SWITCH_EXPRESSION`, and apply semantic rules if needed.
 
-**Câu 7.** `YieldTree.getValue()` có trả số `204` tại runtime khi expression là `inner + 3` không?
+**Question 7.** Does `YieldTree.getValue()` return the number `204` at runtime when the expression is `inner + 3`?
 
-**Đáp án:** Không. Nó trả ExpressionTree mô tả `inner + 3`; giá trị runtime chỉ xuất hiện khi chương trình chạy với dữ liệu cụ thể.
+**Answer:** No. It returns the `ExpressionTree` describing `inner + 3`; runtime values only exist when the program runs with concrete data.
 
-**Câu 8.** `switch statement` có là một yield target hợp lệ như switch expression không?
+**Question 8.** Is a `switch statement` a valid yield target like a switch expression?
 
-**Đáp án:** Không. Yield tạo kết quả của **switch expression**. Một switch statement đứng riêng không có kết quả để nhận yield.
+**Answer:** No. `yield` produces the result of a **switch expression**. A standalone switch statement has no result to receive a yield.
 
-**Câu 9.** Tại sao `JavacTask.parse()` chưa đủ để khẳng định có yield hợp lệ?
+**Question 9.** Why is `JavacTask.parse()` not enough to prove a `yield` is valid?
 
-**Đáp án:** Parse xây AST; tính hợp lệ về kiểu, control flow, exhaustiveness và các ranh giới điều khiển còn cần semantic analysis/compiler diagnostics.
+**Answer:** Parsing builds the AST; validity of types, control flow, exhaustiveness, and control boundaries still requires semantic analysis and compiler diagnostics.
 
-**Câu 10.** Muốn vị trí dòng của một YieldTree, gọi API nào?
+**Question 10.** Which APIs do you call to get the line number of a `YieldTree`?
 
-**Đáp án:** `Trees.getSourcePositions().getStartPosition(unit,node)` để có source offset, sau đó `unit.getLineMap().getLineNumber(offset)`. Cần xử lý vị trí không xác định trong tool production.
+**Answer:** `Trees.getSourcePositions().getStartPosition(unit, node)` to get the source offset, followed by `unit.getLineMap().getLineNumber(offset)`. Production tools must handle unknown positions.
 
-**Câu 11.** Dùng `return 1` thay cho `yield 1` trong một arrow-block của switch expression có tương đương không?
+**Question 11.** Is using `return 1` instead of `yield 1` inside an arrow block of a switch expression equivalent?
 
-**Đáp án:** Không. Return nhắm tới method/lambda return target, còn yield nhắm tới switch expression. Không dùng return như một cách trả nhánh.
+**Answer:** No. `return` targets the enclosing method or lambda, whereas `yield` targets the switch expression. Do not use `return` as a branch result mechanism.
 
-**Câu 12.** Có nên dùng trực tiếp `com.sun.tools.javac.tree.JCTree` để truy cập một yield node?
+**Question 12.** Should you directly use `com.sun.tools.javac.tree.JCTree` to access a yield node?
 
-**Đáp án:** Không cần thiết. Dùng `com.sun.source.tree.YieldTree` và visitor API đã được công khai trong `jdk.compiler`; vẫn cần kiểm thử tương thích vì Compiler Tree API có thể tiến hóa.
+**Answer:** That is unnecessary. Use `com.sun.source.tree.YieldTree` and the public visitor APIs in `jdk.compiler`; still run compatibility tests because the Compiler Tree API can evolve.
 
-**Câu 13.** Một linter “mọi nhánh của switch có kết quả” có thể được xây bằng việc kiểm tra có ít nhất một YieldTree trong mỗi CaseTree không?
+**Question 13.** Can a linter rule "every switch branch produces a result" be implemented by checking that every `CaseTree` contains at least one `YieldTree`?
 
-**Đáp án:** Không. Rule với expression body trả kết quả mà không cần yield, throw branch không trả giá trị, và một block có yield ở một đường nhưng thiếu ở đường khác vẫn có thể sai. Phải phân tích **từng dạng case và control flow**.
+**Answer:** No. Arrow rules with expression bodies return values without `yield`, `throw` branches return no value, and a block with `yield` on one path but missing on another can still be invalid. You must analyze **each case form and control flow**.
 
-## Tài liệu chính thức
+## Official References
 
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): switch expressions trở thành tính năng chính thức ở Java 14, với câu lệnh yield.
-- [Oracle Java 25 — YieldTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/YieldTree.html): `YieldTree extends StatementTree` và `getValue()`.
-- [Oracle Java 25 — Tree.Kind](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/Tree.Kind.html): kind `YIELD` và `SWITCH_EXPRESSION`.
-- [Oracle Java 25 — SwitchExpressionTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/SwitchExpressionTree.html): selector `getExpression()` và `getCases()`.
-- [Oracle Java 25 — CaseTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/CaseTree.html): `CaseKind.RULE`/`STATEMENT`, `getBody()`/`getStatements()`, các API hiện hành.
-- [Oracle Java 25 — TreeScanner](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/TreeScanner.html): `visitYield`, `visitSwitchExpression` và quy tắc scan children.
-- [Oracle Java 17 — TreePathScanner](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html): đường dẫn cha và `getCurrentPath()`.
-- [Oracle Java 17 — JavacTask](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html): `parse()`, `analyze()` và compiler task.
-- [Oracle Java 17 — Trees](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/Trees.html): `getSourcePositions()`, `getTypeMirror()` và tree utilities.
-- [Oracle Java 17 — SourcePositions](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): start/end position của syntax trees.
-- [Oracle Java 17 — JLS 14.21: The yield Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.21): yield target, điều kiện compile-time error và giới hạn control flow.
-- [Oracle Java 17 — JLS 15.28: Switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): quy tắc ngữ nghĩa của switch expressions.
-- [Oracle Java 26 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): hướng dẫn cú pháp còn được dùng trên JDK hiện đại.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): switch expressions standardized in Java 14, with the `yield` statement.
+- [Oracle Java 25 — YieldTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/YieldTree.html): `YieldTree extends StatementTree` and `getValue()`.
+- [Oracle Java 25 — Tree.Kind](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/Tree.Kind.html): `YIELD` and `SWITCH_EXPRESSION` kinds.
+- [Oracle Java 25 — SwitchExpressionTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/SwitchExpressionTree.html): selector `getExpression()` and `getCases()`.
+- [Oracle Java 25 — CaseTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/CaseTree.html): `CaseKind.RULE`/`STATEMENT`, `getBody()`/`getStatements()`, current APIs.
+- [Oracle Java 25 — TreeScanner](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/TreeScanner.html): `visitYield`, `visitSwitchExpression`, and child scanning rules.
+- [Oracle Java 17 — TreePathScanner](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/TreePathScanner.html): ancestor path tracking and `getCurrentPath()`.
+- [Oracle Java 17 — JavacTask](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html): `parse()`, `analyze()`, and compiler tasks.
+- [Oracle Java 17 — Trees](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/Trees.html): `getSourcePositions()`, `getTypeMirror()`, and tree utilities.
+- [Oracle Java 17 — SourcePositions](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): start/end positions of syntax trees.
+- [Oracle Java 17 — JLS 14.21: The yield Statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.21): yield target, compile-time error conditions, and control-flow restrictions.
+- [Oracle Java 17 — JLS 15.28: Switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): semantic rules for switch expressions.
+- [Oracle Java 26 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/26/language/switch-expressions-statements.html): syntax guidance still applicable on modern JDKs.
 
-**Ghi nhớ:** `YieldTree` đại diện **chính câu lệnh `yield expression;`**, không phải tất cả kết quả của mọi nhánh switch. Dùng `getValue()` để lấy **AST biểu thức được yield**, `visitYield` để tìm các vị trí yield, và `TreePathScanner` để ghép đúng yield với **switch expression gần nhất**. Nhánh `case -> expression` không có YieldTree, nhánh `throw` cũng không yield, và một switch statement riêng không phải value-producing target. Hãy kết hợp phân tích CaseTree, source positions và semantic diagnostics khi cần một linter chính xác.
+**Key takeaway:** `YieldTree` represents **the `yield expression;` statement itself**, not every result across all switch branches. Use `getValue()` to retrieve the **yielded expression AST**, `visitYield` to locate yield statements, and `TreePathScanner` to match each yield with its **nearest valid switch expression**. Branches written `case -> expression` have no `YieldTree`, `throw` branches do not yield, and a standalone switch statement is not a value-producing target. Combine `CaseTree` analysis, source positions, and semantic diagnostics whenever building an accurate linter.

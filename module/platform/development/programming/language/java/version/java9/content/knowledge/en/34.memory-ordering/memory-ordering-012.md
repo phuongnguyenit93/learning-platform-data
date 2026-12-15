@@ -1,47 +1,47 @@
-# Kiểm thử tranh chấp và tránh kết luận từ một lần chạy
+# Contention Testing and Avoiding Conclusions from a Single Run
 
-Kiểm thử đồng thời khó hơn kiểm thử tuần tự vì kết quả phụ thuộc vào cách các thread được lập lịch, thứ tự truy cập bộ nhớ và những quan hệ *happens-before* được thiết lập. Một lỗi race condition có thể chỉ xuất hiện khi hai thao tác chồng lấn đúng thời điểm; một bài test chạy thành công một lần không chứng minh rằng chương trình không có lỗi.
+Concurrency testing is harder than sequential testing because results depend on how threads are scheduled, memory access ordering, and which *happens-before* relationships are established. A race condition bug may surface only when two operations overlap at an exact moment; a test that passes once does not prove a program is bug-free.
 
-Muốn kiểm thử đáng tin cậy, cần kết hợp ba cách tiếp cận: điều khiển interleaving để tái hiện một tình huống cụ thể, stress test để tăng cơ hội gặp các lịch chạy khác nhau, và phân tích các outcome được Java Memory Model cho phép. Mỗi cách cung cấp một loại bằng chứng khác nhau; không cách nào thay thế hoàn toàn việc lập luận về tính đúng đắn.
+Reliable testing requires combining three approaches: controlling interleavings to reproduce a specific scenario, stress testing to increase the chance of hitting diverse execution schedules, and analyzing outcomes permitted by the Java Memory Model. Each approach provides a different kind of evidence; none completely replaces reasoning about correctness.
 
-## 1. Phân biệt race condition và data race
+## 1. Distinguishing Race Conditions and Data Races
 
-**Race condition** là lỗi logic mà kết quả phụ thuộc vào thứ tự hoặc thời điểm các thao tác đồng thời. Ví dụ, hai thread cùng kiểm tra số lượng chỗ trống rồi cùng đặt chỗ, khiến số lượng đặt vượt giới hạn.
+A **race condition** is a logic flaw where the outcome depends on the order or timing of concurrent operations. For example, two threads both check available capacity and both reserve slots, causing total reservations to exceed the limit.
 
-**Data race** là tình huống hai thao tác truy cập cùng một biến, ít nhất một thao tác là ghi, và các thao tác đó không được sắp thứ tự bằng quan hệ happens-before. Data race có thể làm một thread quan sát giá trị cũ hoặc tạo ra trạng thái mà chương trình không dự kiến.
+A **data race** occurs when two operations access the same variable, at least one is a write, and those operations are not ordered by a happens-before relationship. A data race can cause a thread to observe stale values or produce unexpected state.
 
-Hai khái niệm liên quan nhưng không đồng nghĩa. Một race condition có thể xuất hiện ngay cả khi từng biến được truy cập thread-safe, nếu một chuỗi thao tác nhiều bước không nguyên tử. Ngược lại, data race là dấu hiệu cần xem xét rất nghiêm túc theo Java Memory Model.
+The two concepts are related but not synonymous. A race condition can occur even when each variable is accessed in a thread-safe manner, if a multi-step sequence is non-atomic. Conversely, a data race is a serious concern under the Java Memory Model.
 
-Ví dụ `count++` gồm đọc, cộng và ghi. Dù biến `count` được khai báo `volatile`, cả biểu thức vẫn không phải một thao tác nguyên tử. Hai thread có thể cùng đọc một giá trị rồi ghi cùng kết quả, làm mất một lần tăng. Dùng `AtomicInteger.incrementAndGet()`, `VarHandle` CAS hoặc lock phù hợp với invariant.
+For example, `count++` consists of reading, adding, and writing. Even if `count` is declared `volatile`, the full expression is not an atomic operation. Two threads can read the same value and write the same result, losing an increment. Use `AtomicInteger.incrementAndGet()`, `VarHandle` CAS, or a lock appropriate for the invariant.
 
-## 2. Vì sao một lần chạy không đủ?
+## 2. Why Is One Run Not Enough?
 
-Thread scheduler có thể chọn thứ tự thực thi khác nhau giữa các lần chạy. Kết quả còn chịu ảnh hưởng của số lõi CPU, tải hệ thống, JIT compilation, garbage collection, runtime, kiến trúc CPU và những thao tác đồng bộ khác trong chương trình.
+The thread scheduler can pick different execution orders across runs. Outcomes are also influenced by CPU core count, system load, JIT compilation, garbage collection, the runtime, CPU architecture, and other synchronization operations in the program.
 
-Một test có thể chạy hàng nghìn lần mà không gặp interleaving gây lỗi. Điều đó chỉ cho thấy lỗi chưa xuất hiện trong những lịch chạy đã quan sát. Nó không chứng minh rằng lịch chạy đó không thể xảy ra.
+A test can run thousands of times without hitting a buggy interleaving. That only shows the bug did not appear in the observed schedules. It does not prove that schedule cannot happen.
 
-Ngược lại, thêm `System.out.println()`, debugger hoặc `Thread.sleep()` có thể làm thay đổi timing và khiến lỗi biến mất hoặc xuất hiện thường xuyên hơn. Việc thay đổi timing không tạo ra một hợp đồng đồng bộ đáng tin cậy.
+Conversely, adding `System.out.println()`, a debugger, or `Thread.sleep()` can alter timing and make a bug disappear or appear more frequently. Changing timing does not create a reliable synchronization contract.
 
-Vì vậy, không kết luận rằng code thread-safe chỉ vì:
+Therefore, do not conclude code is thread-safe simply because:
 
-- Chạy thử một lần và nhận kết quả đúng.
-- Chạy nhiều lần trên một máy x86 và không thấy lỗi.
-- Thêm `sleep()` giữa hai thao tác rồi lỗi không còn xuất hiện.
-- Chỉ kiểm thử với một thread hoặc một lượng dữ liệu nhỏ.
-- Một test stress không quan sát được outcome sai.
+- Running it once produced the expected result.
+- Running it many times on an x86 machine showed no errors.
+- Adding `sleep()` between two operations made the bug stop appearing.
+- It was tested only with one thread or a small dataset.
+- A stress test did not observe an invalid outcome.
 
-## 3. Dùng synchronization primitive để điều khiển interleaving
+## 3. Using Synchronization Primitives to Control Interleavings
 
-Thay vì hy vọng scheduler tạo ra đúng thứ tự cần kiểm tra, hãy chủ động điều phối thread bằng các công cụ đồng bộ:
+Instead of hoping the scheduler produces the exact order to test, actively coordinate threads with synchronization tools:
 
-- `CountDownLatch`: một hoặc nhiều thread chờ cho đến khi một số thao tác đã sẵn sàng hoặc một sự kiện xảy ra.
-- `CyclicBarrier`: nhiều thread cùng chờ tại một điểm rồi tiếp tục khi đủ số bên tham gia.
-- `Phaser`: điều phối nhiều phase khi số bên tham gia có thể thay đổi.
-- `Semaphore`: giới hạn số thread được đi qua một vùng hoặc sử dụng một tài nguyên cùng lúc.
-- `Exchanger`: trao đổi dữ liệu giữa hai thread tại một điểm đồng bộ.
-- `Future.get()` hoặc `Thread.join()`: chờ tác vụ kết thúc và tạo ranh giới quan sát kết quả.
+- `CountDownLatch`: one or more threads wait until a number of operations are ready or an event occurs.
+- `CyclicBarrier`: multiple threads wait together at a point and proceed once all participants arrive.
+- `Phaser`: coordinates multiple phases when the number of participants can change.
+- `Semaphore`: limits how many threads can enter a region or use a resource concurrently.
+- `Exchanger`: exchanges data between two threads at a synchronization point.
+- `Future.get()` or `Thread.join()`: waits for a task to finish and creates an observation boundary for results.
 
-Ví dụ, để tái hiện lost update, cho cả hai thread đọc giá trị ban đầu trước, rồi mới mở cổng cho cả hai ghi. `CountDownLatch` giúp buộc thứ tự đó mà không cần `sleep()`.
+For example, to reproduce a lost update, make both threads read the initial value first, and only then open a gate for both to write. `CountDownLatch` enforces that order without `sleep()`.
 
 ```text
 Thread A: read 0 ---- wait ---- write 1
@@ -49,16 +49,16 @@ Thread B: read 0 ---- wait ---- write 1
                          ^
               main opens write gate
 
-Kết quả plain counter: 1 thay vì 2
+Plain counter result: 1 instead of 2
 ```
 
-Đây là test có điều khiển cho một interleaving cụ thể. Nó không phụ thuộc vào việc scheduler có tình cờ chạy hai phép đọc cùng lúc hay không.
+This is a controlled test for a specific interleaving. It does not depend on whether the scheduler happens to run two reads simultaneously.
 
-## 4. Stress test: tăng số lần và mức tranh chấp
+## 4. Stress Testing: Increasing Iterations and Contention
 
-Stress test chạy nhiều thread cùng thực hiện thao tác trong một khoảng thời gian hoặc số vòng lặp lớn. Mục tiêu là tăng số interleaving được thử và làm lộ lỗi hiếm gặp.
+Stress tests run multiple threads performing operations concurrently over a period or large number of iterations. The goal is to increase the number of interleavings explored and expose rare bugs.
 
-Ví dụ với bộ đếm nguyên tử:
+Example with an atomic counter:
 
 ```java
 AtomicInteger counter = new AtomicInteger();
@@ -70,70 +70,70 @@ Runnable task = () -> {
 };
 ```
 
-Khi hai task hoàn tất, kết quả kỳ vọng là `200_000`. Nếu dùng `int` thường với `count++` mà không có đồng bộ, kết quả có thể thấp hơn. Tuy nhiên, stress test không nên dựa vào việc plain counter chắc chắn sai ở mọi lần chạy; một lần chạy có thể tình cờ không làm lộ lost update.
+When two tasks complete, the expected result is `200_000`. If an ordinary `int` with `count++` is used without synchronization, the result may be lower. However, stress tests should not rely on a plain counter definitely failing on every run; a single run might happen not to expose a lost update.
 
-Để stress test có ý nghĩa:
+To make stress tests meaningful:
 
-1. Dùng nhiều worker thay vì chỉ hai thread nếu workload thực tế có nhiều bên tranh chấp.
-2. Tăng số vòng lặp đủ lớn nhưng vẫn giữ thời gian test có giới hạn.
-3. Bắt đầu các worker gần nhau bằng barrier hoặc latch để tăng mức chồng lấn.
-4. Kiểm tra invariant cuối cùng, không chỉ kiểm tra một giá trị trung gian.
-5. Lặp test trong nhiều process hoặc nhiều lượt CI để khám phá thêm lịch chạy.
-6. Thử trên các JDK, hệ điều hành và kiến trúc CPU mà ứng dụng hỗ trợ.
-7. Thu thập lỗi từ mọi worker bằng `Future.get()` hoặc cơ chế tương đương; không để exception trong worker bị bỏ qua.
+1. Use many workers rather than just two threads if real workloads have multiple contenders.
+2. Make iteration counts large enough while keeping test duration bounded.
+3. Start workers close together with a barrier or latch to maximize overlap.
+4. Check final invariants, not just an intermediate value.
+5. Repeat the test across multiple processes or CI runs to explore more schedules.
+6. Test across the JDKs, operating systems, and CPU architectures the application supports.
+7. Collect errors from every worker via `Future.get()` or equivalent; do not let exceptions in workers go unnoticed.
 
-Stress test giúp tăng độ tin cậy thực nghiệm nhưng không chứng minh rằng mọi interleaving đều đúng. Với lỗi liên quan memory ordering, cần xem xét cả outcome mà Java Memory Model cho phép.
+Stress tests increase empirical confidence but do not prove all interleavings are correct. For memory-ordering bugs, also examine outcomes permitted by the Java Memory Model.
 
-## 5. Kiểm thử theo Java Memory Model
+## 5. Testing According to the Java Memory Model
 
-Java Memory Model (JMM) quy định khi nào một thao tác ghi được bảo đảm nhìn thấy bởi thread khác và những thứ tự nào được phép. Khi thiết kế test, hãy xác định các quan hệ happens-before thay vì suy luận chỉ từ thứ tự dòng code.
+The Java Memory Model (JMM) specifies when a write is guaranteed to be visible to another thread and which orderings are permitted. When designing tests, identify happens-before relationships rather than reasoning solely from source line order.
 
-Một số quan hệ quan trọng:
+Some key relationships:
 
-- Các thao tác trong cùng một thread được sắp theo program order.
-- Một thao tác ghi vào `volatile` synchronizes-with các lần đọc tiếp theo của cùng biến volatile đó.
-- Mở khóa monitor happens-before lần khóa monitor tiếp theo trên cùng monitor.
-- Gọi `Thread.start()` happens-before các thao tác trong thread được khởi chạy.
-- Các thao tác của thread hoàn tất happens-before thread khác phát hiện thread đó đã kết thúc qua `join()`.
-- Các hành động trước `CountDownLatch.countDown()` happens-before các hành động sau khi một thread khác `await()` thành công trên latch đó.
-- Các hành động trong tác vụ bất đồng bộ happens-before các hành động sau khi caller nhận kết quả qua `Future.get()` thành công theo memory consistency effect của Future.
+- Operations within a single thread are ordered by program order.
+- A write to a `volatile` variable synchronizes-with subsequent reads of that same volatile variable.
+- Unlocking a monitor happens-before the next lock of that same monitor.
+- Calling `Thread.start()` happens-before actions in the started thread.
+- Actions of a completing thread happen-before another thread detects termination via `join()`.
+- Actions before `CountDownLatch.countDown()` happen-before actions after another thread successfully returns from `await()` on that latch.
+- Actions inside an asynchronous task happen-before actions after the caller retrieves the result via a successful `Future.get()` under `Future`'s memory consistency effects.
 
-Với VarHandle, `setRelease()` và `getAcquire()` có thể tạo quan hệ công bố dữ liệu: thread ghi payload trước release, sau đó ghi cờ; thread đọc cờ bằng acquire và thấy giá trị release tương ứng thì các thao tác đọc sau acquire có thể quan sát payload đã được công bố.
+With `VarHandle`, `setRelease()` and `getAcquire()` can create a data publication relationship: the writing thread writes `payload` before the release, then sets the flag; if the reading thread reads the flag with acquire and sees the matching release value, reads after the acquire can observe the published `payload`.
 
-### Không kiểm tra một outcome vốn vẫn được phép
+### Do Not Assert Against an Outcome That Is Permitted
 
-Giả sử hai thread ghi hai biến độc lập mà không có synchronization. Nếu test yêu cầu một thread luôn nhìn thấy cả hai giá trị mới chỉ vì thread ghi đã chạy trước theo thời gian thực, test đang giả định một quan hệ happens-before không tồn tại.
+Suppose two threads write two independent variables without synchronization. If a test requires one thread to always see both new values solely because the writing thread ran earlier in wall-clock time, the test is assuming a happens-before relationship that does not exist.
 
-Trước khi viết assertion, hãy xác định:
+Before writing assertions, determine:
 
-1. Outcome nào bị cấm bởi JMM?
-2. Outcome nào vẫn được phép vì thiếu synchronization?
-3. Test đang thiết lập quan hệ happens-before nào?
-4. Assertion có phụ thuộc vào thứ tự thực thi không được bảo đảm hay không?
+1. Which outcomes are forbidden by the JMM?
+2. Which outcomes remain permitted due to lack of synchronization?
+3. Which happens-before relationships does the test establish?
+4. Does the assertion rely on an unguaranteed execution order?
 
-Nếu nhiều outcome đều hợp lệ, test phải chấp nhận tập outcome hợp lệ thay vì ép một kết quả duy nhất. Không quan sát thấy outcome hiếm trong một lần chạy không có nghĩa outcome đó bị JMM cấm.
+When multiple outcomes are valid, the test must accept the set of valid outcomes rather than forcing a single result. Not observing a rare outcome in a single run does not mean the JMM forbids that outcome.
 
-## 6. Kiểm tra visibility riêng với atomicity
+## 6. Testing Visibility Separately from Atomicity
 
-Visibility và atomicity là hai yêu cầu khác nhau:
+Visibility and atomicity are distinct requirements:
 
-- **Visibility:** thread đọc có nhìn thấy dữ liệu được thread khác công bố hay không.
-- **Atomicity:** thao tác có được thực hiện như một đơn vị không thể bị xen giữa hay không.
-- **Ordering:** các thao tác trước và sau có bị quan sát theo thứ tự mà hợp đồng memory model quy định hay không.
+- **Visibility:** whether the reading thread sees data published by another thread.
+- **Atomicity:** whether an operation executes as an indivisible unit that cannot be interleaved.
+- **Ordering:** whether preceding and subsequent operations are observed in the order required by the memory model contract.
 
-`volatile` hỗ trợ visibility và ordering cho các lần đọc/ghi volatile, nhưng không biến chuỗi `read → modify → write` thành một thao tác nguyên tử. `AtomicInteger.incrementAndGet()` cung cấp phép tăng nguyên tử. `VarHandle` cho phép chọn access mode như acquire/release hoặc compare-and-set phù hợp với thuật toán.
+`volatile` supports visibility and ordering for volatile reads/writes, but does not turn a `read → modify → write` sequence into an atomic operation. `AtomicInteger.incrementAndGet()` provides an atomic increment. `VarHandle` lets you pick access modes like acquire/release or compare-and-set to fit the algorithm.
 
-Test cần kiểm tra đúng thuộc tính. Một test thấy payload mới không tự chứng minh phép cập nhật compound là atomic; một test thấy counter cuối đúng cũng không tự chứng minh mọi trường dữ liệu liên quan được publish đúng thứ tự.
+Tests must verify the right property. A test seeing a new payload does not by itself prove compound updates are atomic; a test seeing the right final counter does not by itself prove all related data fields were published in proper order.
 
-## 7. Ví dụ Java hoàn chỉnh: điều khiển race, stress counter và release/acquire
+## 7. Complete Java Example: Controlled Race, Counter Stress, and Release/Acquire
 
-Chương trình dưới đây có ba phần:
+The program below has three parts:
 
-1. Dùng hai latch để buộc hai thread cùng đọc giá trị `0` trước khi được phép ghi, qua đó tái hiện lost update một cách xác định.
-2. Dùng hai thread tăng `AtomicInteger` tổng cộng 200.000 lần và kiểm tra kết quả sau khi cả hai task kết thúc.
-3. Dùng `VarHandle.setRelease()` và `getAcquire()` để công bố một payload trước khi thread đọc tiếp nhận cờ.
+1. Uses two latches to force two threads to read `0` before being allowed to write, deterministically reproducing a lost update.
+2. Uses two threads to increment an `AtomicInteger` 200,000 times in total and checks the result after both tasks finish.
+3. Uses `VarHandle.setRelease()` and `getAcquire()` to publish a payload before the reading thread receives the flag.
 
-Tạo tệp `ConcurrencyEvidenceDemo.java`:
+Create the file `ConcurrencyEvidenceDemo.java`:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -282,14 +282,14 @@ public class ConcurrencyEvidenceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 -Xlint:all ConcurrencyEvidenceDemo.java
 java ConcurrencyEvidenceDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Controlled plain increment result: 1
@@ -297,84 +297,84 @@ Atomic increment result: 200000
 Release/acquire payload: 42
 ```
 
-Ở phần đầu, cả hai worker phải đọc `plainValue` trước khi main thread mở `allowWrite`. Vì vậy cả hai cùng tính `0 + 1` và ghi `1`; một lần tăng bị mất. Đây là interleaving được điều khiển bằng latch, không phải kết quả tình cờ của scheduler.
+In the first part, both workers must read `plainValue` before the main thread opens `allowWrite`. Thus both compute `0 + 1` and write `1`; one increment is lost. This interleaving is controlled by latches, not an accidental scheduler outcome.
 
-Ở phần hai, hai worker bắt đầu sau khi cùng báo sẵn sàng. `AtomicInteger` bảo đảm từng lần tăng là nguyên tử nên tổng cuối là `200000`. `Future.get()` chờ hai task kết thúc và cho phép main thread kiểm tra kết quả.
+In the second part, both workers start after signaling readiness together. `AtomicInteger` ensures each increment is atomic, so the final sum is `200000`. `Future.get()` waits for both tasks to complete and lets the main thread inspect the result.
 
-Ở phần ba, writer ghi `payload` trước `setRelease(1)`. Reader lặp `getAcquire()` đến khi thấy `1`, rồi mới đọc payload. Khi acquire đọc giá trị đã được release công bố, payload ghi trước release được nhìn thấy theo memory semantics của cặp thao tác đó.
+In the third part, the writer writes `payload` before `setRelease(1)`. The reader loops on `getAcquire()` until it observes `1`, and only then reads `payload`. When acquire reads the value published by release, the payload written before release is visible under the memory semantics of that operation pair.
 
-Chương trình dùng timeout cho latch và Future để test thất bại rõ ràng nếu worker không tiến triển. Executor được shutdown trong `finally`. Timeout ở test là giới hạn bảo vệ test khỏi treo; nó không phải cách đồng bộ hóa dữ liệu.
+The program uses timeouts on latches and Futures so the test fails clearly if workers make no progress. The executor is shut down in `finally`. Timeouts in tests are safeguards against hangs; they are not a way to synchronize data.
 
-## 8. Những cách viết test dễ gây kết luận sai
+## 8. Test Patterns That Lead to False Conclusions
 
-### Dùng `Thread.sleep()` để ép thứ tự
+### Using `Thread.sleep()` to Force Ordering
 
-`sleep()` chỉ tạm dừng thread hiện tại. Nó không tạo quan hệ happens-before giữa các thao tác dữ liệu và không bảo đảm thread khác đã chạy đến một vị trí cụ thể. Dùng latch, barrier hoặc giao thức đồng bộ rõ ràng để điều khiển thứ tự.
+`sleep()` only pauses the current thread. It creates no happens-before relationship between data operations and does not guarantee another thread has reached a specific point. Use latches, barriers, or an explicit synchronization protocol to control order.
 
-### Dựa vào `println()` để kiểm tra visibility
+### Relying on `println()` to Test Visibility
 
-In log làm thay đổi timing và có thể tạo thêm đồng bộ trong implementation của stream. Không dùng thứ tự dòng log như bằng chứng duy nhất về visibility hoặc atomicity. Hãy thu thập kết quả vào biến/queue phù hợp rồi kiểm tra sau khi các task kết thúc.
+Printing logs changes timing and may introduce synchronization inside the stream implementation. Do not use log line order as sole evidence of visibility or atomicity. Collect results into appropriate variables or queues and inspect them after tasks finish.
 
-### Bỏ qua exception trong worker
+### Ignoring Exceptions in Workers
 
-Nếu tạo `Thread` thủ công rồi không chuyển exception về thread kiểm thử, test có thể vẫn báo thành công dù worker đã thất bại. Dùng `ExecutorService.submit()` và gọi `Future.get()`; hoặc dùng framework test có cơ chế thu thập lỗi từ mọi worker.
+If creating a `Thread` manually without forwarding exceptions to the test thread, a test may still report passing even though a worker failed. Use `ExecutorService.submit()` and call `Future.get()`, or use a test framework that collects failures from all workers.
 
-### Không giới hạn thời gian chờ
+### Unbounded Waits
 
-Một deadlock trong test có thể làm CI treo vô hạn. Dùng timeout cho latch, barrier, Future và chờ executor; khi thất bại, giải phóng cổng đang chờ, hủy task nếu phù hợp và shutdown executor.
+A deadlock in a test can hang CI indefinitely. Use timeouts for latches, barriers, Futures, and executor awaits; on failure, release waiting gates, cancel tasks if appropriate, and shut down the executor.
 
-### Assert một interleaving ngẫu nhiên
+### Asserting a Random Interleaving
 
-Không viết test yêu cầu scheduler phải tạo đúng một lịch chạy chỉ vì thứ tự dòng code có vẻ như vậy. Nếu cần một lịch chạy cụ thể, điều khiển nó bằng synchronization primitive. Nếu mục tiêu là khám phá nhiều lịch chạy, dùng stress test và chấp nhận rằng test có thể không tái hiện mọi lịch.
+Do not write tests requiring the scheduler to produce one specific schedule merely because the code lines look that way. If a specific schedule is needed, control it with synchronization primitives. If the goal is exploring many schedules, use stress tests and accept that a test may not reproduce every schedule.
 
-### Nhầm kiểm thử đúng đắn với benchmark
+### Confusing Correctness Tests with Benchmarks
 
-Thời gian chạy một test không phải phép đo hiệu năng đáng tin cậy. JIT, warm-up, GC, scheduler và tải máy ảnh hưởng lớn đến thời gian. Kiểm tra correctness bằng assertion và invariant; đo hiệu năng bằng benchmark harness như JMH với thiết kế benchmark phù hợp.
+Test execution time is not a reliable performance measurement. JIT, warm-up, GC, the scheduler, and machine load heavily affect timing. Verify correctness with assertions and invariants; measure performance with a benchmark harness like JMH using a proper benchmark design.
 
-## 9. Công cụ kiểm thử chuyên biệt
+## 9. Specialized Testing Tools
 
-Với thuật toán lock-free hoặc câu hỏi về outcome của Java Memory Model, có thể dùng OpenJDK **jcstress**. Đây là harness chuyên cho kiểm thử đồng thời ở mức thấp: khai báo actor, chạy nhiều lần trên JVM/hardware và phân loại các outcome quan sát được theo những trạng thái hợp lệ hoặc đáng ngờ.
+For lock-free algorithms or questions about Java Memory Model outcomes, you can use OpenJDK **jcstress**. It is a harness dedicated to low-level concurrency testing: declare actors, run many iterations across JVM/hardware, and classify observed outcomes into valid or suspect states.
 
-jcstress bổ sung bằng chứng thực nghiệm cho các litmus test; nó không thay thế việc hiểu JMM và không chứng minh một outcome là bất khả thi chỉ vì chưa quan sát thấy outcome đó. Hãy dùng phiên bản tương thích với JDK và cấu hình build của dự án.
+`jcstress` adds empirical evidence for litmus tests; it does not replace understanding the JMM and does not prove an outcome is impossible merely because it was not observed. Use a version compatible with the project's JDK and build setup.
 
-Với bài toán hiệu năng, dùng JMH thay vì tự đo bằng vòng lặp trong unit test. Một benchmark cần warm-up, fork, kiểm soát dead-code elimination và workload đại diện. Không dùng kết quả benchmark để kết luận tính đúng đắn của thuật toán.
+For performance problems, use JMH instead of timing loops in unit tests. A benchmark requires warm-up, forking, dead-code elimination control, and representative workloads. Do not use benchmark results to conclude algorithm correctness.
 
-## 10. Kiểm thử trên nhiều môi trường
+## 10. Testing Across Multiple Environments
 
-Kết quả đồng thời có thể khác nhau giữa các máy và runtime. Với thư viện hoặc ứng dụng hỗ trợ nhiều môi trường, nên kiểm tra trên:
+Concurrency outcomes can differ across machines and runtimes. For libraries or applications supporting multiple environments, test across:
 
-- Các phiên bản JDK mà dự án cam kết hỗ trợ.
-- Các hệ điều hành và kiến trúc CPU có trong môi trường triển khai, chẳng hạn x86-64 và AArch64.
-- Số lượng processor khác nhau và tải nền khác nhau.
-- Cấu hình executor, số worker và kích thước dữ liệu gần với production.
-- Chế độ chạy CI lặp lại để tăng cơ hội phát hiện lỗi hiếm.
+- The JDK versions the project commits to supporting.
+- Operating systems and CPU architectures present in deployment environments, such as x86-64 and AArch64.
+- Varying processor counts and varying background loads.
+- Executor configurations, worker counts, and data sizes close to production.
+- Repeated CI runs to increase the chance of catching rare bugs.
 
-Không cần mọi dự án phải có toàn bộ ma trận này. Chọn môi trường dựa trên phạm vi hỗ trợ và mức độ rủi ro của phần code đồng thời.
+Not every project needs this entire matrix. Choose environments based on support scope and the risk level of the concurrent code.
 
-## 11. Quy trình kiểm thử đề xuất
+## 11. Recommended Testing Workflow
 
-1. Viết rõ invariant: điều gì phải luôn đúng sau mọi interleaving?
-2. Xác định biến dùng chung, thao tác đọc/ghi và synchronization edge liên quan.
-3. Phân tích outcome được JMM cho phép; không giả định thứ tự chỉ dựa vào thời gian thực.
-4. Viết test có điều khiển bằng latch/barrier cho interleaving quan trọng.
-5. Viết stress test với nhiều worker và đủ số vòng lặp; kiểm tra invariant sau khi mọi task hoàn tất.
-6. Với memory-ordering hoặc lock-free code, bổ sung litmus test bằng jcstress khi phù hợp.
-7. Thu thập exception từ mọi worker, đặt timeout và luôn giải phóng executor/tài nguyên.
-8. Chạy trên các JDK/CPU mục tiêu và lặp trong CI.
-9. Dùng JMH riêng nếu cần đo hiệu năng; không trộn benchmark với assertion correctness.
-10. Ghi nhận giới hạn bằng chứng: test đã bao phủ những interleaving nào và outcome nào vẫn chưa được kiểm chứng.
+1. Explicitly state the invariant: what must always hold after every interleaving?
+2. Identify shared variables, read/write operations, and relevant synchronization edges.
+3. Analyze outcomes permitted by the JMM; do not assume ordering based solely on real time.
+4. Write controlled tests using latches/barriers for critical interleavings.
+5. Write stress tests with multiple workers and sufficient iterations; check invariants after all tasks finish.
+6. For memory-ordering or lock-free code, supplement with `jcstress` litmus tests where appropriate.
+7. Collect exceptions from every worker, set timeouts, and always clean up executors/resources.
+8. Run across target JDKs/CPUs and repeat in CI.
+9. Use JMH separately when performance measurement is needed; do not mix benchmarks with correctness assertions.
+10. Document evidence boundaries: which interleavings the tests covered and which outcomes remain unverified.
 
-## 12. Checklist trước khi tin một test đồng thời
+## 12. Checklist Before Trusting a Concurrency Test
 
-- [ ] Invariant cần bảo vệ được mô tả rõ.
-- [ ] Test không dùng `sleep()` làm cơ chế đồng bộ.
-- [ ] Interleaving quan trọng được điều khiển bằng latch, barrier hoặc công cụ tương đương.
-- [ ] Stress test có nhiều worker, có giới hạn thời gian và kiểm tra kết quả sau khi hoàn tất.
-- [ ] Exception từ mọi task đều được chuyển về thread kiểm thử.
-- [ ] Các latch, Future và executor đều có timeout/cleanup phù hợp.
-- [ ] Assertion chỉ yêu cầu những điều được synchronization và JMM bảo đảm.
-- [ ] Visibility, atomicity và ordering được kiểm tra riêng khi cần.
-- [ ] Không kết luận an toàn chỉ vì một outcome sai chưa xuất hiện.
-- [ ] Benchmark được tách khỏi correctness test.
+- [ ] Invariants to protect are clearly described.
+- [ ] Tests do not use `sleep()` as a synchronization mechanism.
+- [ ] Critical interleavings are controlled with latches, barriers, or equivalent tools.
+- [ ] Stress tests use multiple workers, are time-bounded, and verify results after completion.
+- [ ] Exceptions from all tasks are propagated back to the test thread.
+- [ ] Latches, Futures, and executors all have appropriate timeouts/cleanup.
+- [ ] Assertions require only what synchronization and the JMM guarantee.
+- [ ] Visibility, atomicity, and ordering are tested separately when needed.
+- [ ] Safety is not assumed simply because an invalid outcome has not appeared yet.
+- [ ] Benchmarks are separated from correctness tests.
 
-Kiểm thử đồng thời tốt cần kết hợp interleaving có điều khiển, stress test và lập luận theo Java Memory Model. Một lần chạy đúng chỉ là một quan sát; độ tin cậy đến từ invariant rõ ràng, synchronization đúng, kiểm tra nhiều lịch chạy và hiểu chính xác outcome nào được phép.
+Good concurrency testing requires combining controlled interleavings, stress testing, and reasoning under the Java Memory Model. A single passing run is just one observation; confidence comes from clear invariants, proper synchronization, testing many schedules, and knowing exactly which outcomes are permitted.

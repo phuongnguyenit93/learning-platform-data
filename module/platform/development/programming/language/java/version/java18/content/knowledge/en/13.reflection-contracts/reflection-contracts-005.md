@@ -1,32 +1,32 @@
-# Type erasure, bridge method và synthetic method khi nhận diện chữ ký thực thi
+# Type Erasure, Bridge Methods, and Synthetic Methods When Identifying Executable Signatures
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Khi dùng Java Reflection để quét method, bạn có thể thấy nhiều method hơn số method đã viết trong source. Một phương thức `accept(String)` có thể đi kèm `accept(Object)`; một phương thức `Integer value()` có thể đi kèm `Number value()`, dù trong class con bạn chỉ khai báo một phương thức. Các method bổ sung này thường xuất hiện để bảo toàn hợp đồng override khi Java compiler chuyển từ kiểu generic sang bytecode JVM.
+When using Java Reflection to scan methods, you may see more methods than you wrote in source code. A method `accept(String)` may be accompanied by `accept(Object)`; a method `Integer value()` may be accompanied by `Number value()`, even though you only declared one method in the subclass. These extra methods usually appear to preserve overriding contracts when the Java compiler translates generic types into JVM bytecode.
 
-Bài học thuộc chương **Hợp đồng reflection** của module `JAVA_VERSION_JAVA18`. Module tìm hiểu những kiến thức từ Java 18 còn hữu ích trên JDK hiện đại, bao gồm kiểm chứng hợp đồng Reflection và MethodHandle. Các khái niệm `type erasure`, `bridge method` và `synthetic method` là hợp đồng ngôn ngữ, JVM và Reflection vẫn áp dụng hiện nay; chúng không phải tính năng tạm thời hoặc cơ chế cũ cần loại bỏ.
+This lesson belongs to the **Reflection Contracts** chapter of the `JAVA_VERSION_JAVA18` module. The module explores Java 18 knowledge that remains useful on modern JDKs, including verifying Reflection and MethodHandle contracts. The concepts of `type erasure`, `bridge method`, and `synthetic method` are language, JVM, and Reflection contracts that still apply today; they are not temporary features or legacy mechanisms to remove.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt chữ ký phương thức trong Java source, kiểu đã erasure và method descriptor của JVM.
-- Dự đoán kiểu tham số, kiểu trả về tại runtime sau type erasure.
-- Giải thích tại sao compiler tạo bridge method để bảo đảm override và dynamic dispatch.
-- Đọc đúng `Method.isBridge()`, `Method.isSynthetic()`, `getParameterTypes()` và `getGenericParameterTypes()`.
-- Nhận diện method nguồn, method bridge và các synthetic method khác trong kết quả Reflection.
-- Thiết kế bộ quét API tránh đếm bridge hai lần, đồng thời không làm sai hợp đồng khi cần phân tích bytecode.
-- Kiểm chứng dự đoán bằng `javac`, `java` và `javap` trên JDK đang sử dụng.
+- Distinguish a method signature in Java source, erased types, and a JVM method descriptor.
+- Predict runtime parameter types and return types after type erasure.
+- Explain why the compiler generates bridge methods to preserve overriding and dynamic dispatch.
+- Properly read `Method.isBridge()`, `Method.isSynthetic()`, `getParameterTypes()`, and `getGenericParameterTypes()`.
+- Identify source methods, bridge methods, and other synthetic methods in Reflection results.
+- Design an API scanner that avoids counting bridges twice, without breaking contracts when bytecode analysis is needed.
+- Verify predictions with `javac`, `java`, and `javap` on your current JDK.
 
-## 2. Ba lớp thông tin dễ bị nhầm
+## 2. Three layers of information that are easy to confuse
 
-Khi nói đến “chữ ký phương thức”, cần xác định đang xét tầng nào:
+When speaking of a "method signature," identify which layer is under examination:
 
-| Tầng | Đối tượng quan sát | Đặc điểm |
+| Layer | Observed artifact | Characteristics |
 | --- | --- | --- |
-| Java source | Tên method và kiểu tham số của khai báo | Chữ ký Java **không** dùng kiểu trả về để phân biệt overload. |
-| Kiểu sau erasure | Kiểu đã xóa type argument và thay type variable bằng erasure của bound | Quyết định nhiều kiểu tham số/return thấy ở bytecode và Reflection. |
-| JVM method descriptor | Danh sách kiểu tham số **và kiểu trả về** ở bytecode | Cho phép JVM phân biệt những method cùng tên, cùng tham số nhưng khác return type. |
+| Java source | Method name and parameter types of declaration | Java signatures **do not** use return type to distinguish overloads. |
+| Types after erasure | Types with type arguments removed and type variables replaced by bound erasure | Determines many parameter/return types seen in bytecode and Reflection. |
+| JVM method descriptor | List of parameter types **and return type** in bytecode | Lets the JVM distinguish methods with the same name and parameters but different return types. |
 
-Ví dụ source:
+Source example:
 
 ~~~java
 interface Converter<T> {
@@ -34,35 +34,35 @@ interface Converter<T> {
 }
 ~~~
 
-Với type variable `T` không có bound tường minh, erasure của `T` là `Object`. Vì vậy method descriptor sau khi biên dịch tương ứng:
+With an unbounded type variable `T`, the erasure of `T` is `Object`. Hence the compiled method descriptor corresponds to:
 
 ~~~text
 convert(Ljava/lang/Object;)Ljava/lang/Object;
 ~~~
 
-Ký hiệu descriptor dùng:
+Descriptor notation uses:
 
-- `L...;` cho kiểu tham chiếu, ví dụ `Ljava/lang/Object;`.
-- `(...)` cho danh sách tham số theo thứ tự.
-- Phần sau `)` cho kiểu trả về.
-- `V` cho `void`, `I` cho `int`, và các ký hiệu JVM tương ứng.
+- `L...;` for reference types, e.g. `Ljava/lang/Object;`.
+- `(...)` for the ordered list of parameters.
+- The part after `)` for the return type.
+- `V` for `void`, `I` for `int`, and corresponding JVM symbols.
 
-Điểm mấu chốt: hai method có thể **không thể khai báo cùng nhau trong một class Java source** nếu chỉ khác kiểu trả về, nhưng **có thể cùng xuất hiện trong class file** khi compiler sinh bridge method.
+Key point: two methods may be **impossible to declare together in a Java source class** if they differ only in return type, yet **can coexist in a class file** when the compiler generates a bridge method.
 
-## 3. Type erasure thay đổi những gì?
+## 3. What does type erasure change?
 
-Type erasure là phép ánh xạ kiểu generic về kiểu có thể biểu diễn ở runtime. Một số quy tắc quan trọng theo JLS mục 4.6:
+Type erasure maps generic types to types representable at runtime. Key rules per JLS §4.6:
 
-| Khai báo trong Java | Erasure | Diễn giải |
+| Declaration in Java | Erasure | Interpretation |
 | --- | --- | --- |
-| `List<String>` | `List` | Type argument `String` không nằm trong runtime parameter Class. |
-| `Map<String, Integer>` | `Map` | Các type argument không phân biệt runtime class. |
-| `T` (không bound) | `Object` | Bound ngầm định là `Object`. |
-| `T extends Number` | `Number` | Erasure bằng bound đầu tiên. |
-| `T extends Number & Comparable<T>` | `Number` | Dùng erasure của **leftmost bound**. |
-| `T[]` với `T extends Number` | `Number[]` | Erasure áp dụng cho kiểu phần tử mảng. |
+| `List<String>` | `List` | Type argument `String` is not in the runtime parameter Class. |
+| `Map<String, Integer>` | `Map` | Type arguments do not distinguish runtime classes. |
+| `T` (unbounded) | `Object` | Implicit bound is `Object`. |
+| `T extends Number` | `Number` | Erasure uses the first bound. |
+| `T extends Number & Comparable<T>` | `Number` | Uses the erasure of the **leftmost bound**. |
+| `T[]` with `T extends Number` | `Number[]` | Erasure applies to the array element type. |
 
-Ví dụ:
+Example:
 
 ~~~java
 class NumberBox<T extends Number & Comparable<T>> {
@@ -72,7 +72,7 @@ class NumberBox<T extends Number & Comparable<T>> {
 }
 ~~~
 
-Method `normalize` có tham số đã erasure là `Number` và return type đã erasure cũng là `Number`. Trong Reflection:
+Method `normalize` has an erased parameter type of `Number` and an erased return type of `Number`. In Reflection:
 
 ~~~java
 Method method = NumberBox.class.getDeclaredMethod("normalize", Number.class);
@@ -82,11 +82,11 @@ System.out.println(method.getReturnType());               // class java.lang.Num
 System.out.println(method.getGenericParameterTypes()[0]); // T
 ~~~
 
-Nếu chỉ thử `getDeclaredMethod("normalize", Integer.class)`, kết quả là `NoSuchMethodException`: `Integer` là một giá trị có thể dùng với một phiên bản generic phù hợp, nhưng **không phải** kiểu tham số runtime của khai báo đã erasure.
+If you try `getDeclaredMethod("normalize", Integer.class)`, the result is `NoSuchMethodException`: `Integer` is a value usable with an appropriate generic instantiation, but **not** the runtime parameter type of the erased declaration.
 
-### Không thể overload chỉ khác type argument
+### Cannot overload differing only in type arguments
 
-Đoạn sau không hợp lệ:
+The following snippet is invalid:
 
 ~~~java
 class InvalidOverloads {
@@ -98,13 +98,13 @@ class InvalidOverloads {
 }
 ~~~
 
-Cả hai method đều có erasure của tham số là `List`, nên gây **name clash** khi biên dịch. Kiểu `List<String>` và `List<Integer>` không thể dùng để phân biệt hai overload này tại JVM.
+Both methods have parameter erasure `List`, causing a **name clash** at compile time. `List<String>` and `List<Integer>` cannot distinguish these two overloads in the JVM.
 
-Từ kết luận trên, khi Reflection tìm method bằng `Class.getDeclaredMethod(name, parameterTypes)`, hãy truyền các `Class<?>` thực tế sau erasure. Không có `List<String>.class` để dùng làm tham số tra cứu.
+Consequently, when Reflection looks up a method via `Class.getDeclaredMethod(name, parameterTypes)`, pass the actual erased `Class<?>` objects. There is no `List<String>.class` to pass as a lookup argument.
 
-## 4. Vì sao Java compiler tạo bridge method?
+## 4. Why does the Java compiler generate bridge methods?
 
-Xét interface generic:
+Consider a generic interface:
 
 ~~~java
 interface Receiver<T> {
@@ -112,7 +112,7 @@ interface Receiver<T> {
 }
 ~~~
 
-Và lớp triển khai:
+And an implementing class:
 
 ~~~java
 final class StringReceiver implements Receiver<String> {
@@ -123,36 +123,36 @@ final class StringReceiver implements Receiver<String> {
 }
 ~~~
 
-Ở mức Java source, `StringReceiver.echo(String)` triển khai `Receiver<String>.echo(String)` hợp lệ. Nhưng khi xét descriptor đã erasure:
+At the Java source level, `StringReceiver.echo(String)` validly implements `Receiver<String>.echo(String)`. But looking at erased descriptors:
 
 ~~~text
 Receiver.echo(Object) : Object
 StringReceiver.echo(String) : String
 ~~~
 
-Hai descriptor này khác nhau. Nếu bytecode chỉ chứa `StringReceiver.echo(String)`, lời gọi từ một biến có kiểu `Receiver<String>` sẽ không tìm được implementation với descriptor `echo(Object):Object` theo hợp đồng JVM.
+These two descriptors differ. If bytecode contained only `StringReceiver.echo(String)`, a call through a variable of type `Receiver<String>` would not find an implementation matching descriptor `echo(Object):Object` under JVM contracts.
 
-Compiler tạo một method trung gian (*bridge*) tương đương về mặt ý tưởng với:
+The compiler generates an intermediate (*bridge*) method conceptually equivalent to:
 
 ~~~java
-// Minh họa hành vi ở mức bytecode; không viết thủ công cùng class nguồn.
+// Illustrating bytecode-level behavior; do not write manually in the same source class.
 public Object echo(Object input) {
     return echo((String) input);
 }
 ~~~
 
-Bridge nhận `Object` theo descriptor của interface đã erasure, ép kiểu rồi gọi implementation `echo(String)`. Nhờ đó, dynamic dispatch vẫn hoạt động:
+The bridge accepts `Object` matching the erased interface descriptor, casts, and calls the `echo(String)` implementation. As a result, dynamic dispatch still works:
 
 ~~~java
 Receiver<String> receiver = new StringReceiver();
 System.out.println(receiver.echo("  hello  ")); // hello
 ~~~
 
-Method bridge là cách compiler bắc cầu giữa hợp đồng **ngôn ngữ Java với generic** và hợp đồng **method descriptor tại JVM**. Bạn không cần gọi nó trực tiếp trong mã ứng dụng bình thường, nhưng Reflection và công cụ bytecode có thể quan sát được nó.
+A bridge method is how the compiler bridges the contract between the **Java language with generics** and **JVM method descriptors**. You do not need to call it directly in normal application code, though Reflection and bytecode tools can observe it.
 
-### Bridge cũng có thể do covariant return
+### Bridges can also come from covariant returns
 
-Bridge không chỉ xuất hiện vì generic. Ví dụ:
+Bridges do not only occur because of generics. Example:
 
 ~~~java
 class BaseValue {
@@ -169,13 +169,13 @@ class IntegerValue extends BaseValue {
 }
 ~~~
 
-Java cho phép kiểu trả về `Integer` hẹp hơn `Number` khi override. JVM method descriptor có return type; compiler có thể tạo bridge `Number value()` để duy trì lời gọi đến method với return type gốc, song song với `Integer value()`.
+Java allows the return type `Integer` to be narrower than `Number` when overriding. A JVM method descriptor includes the return type; the compiler can generate a bridge `Number value()` to preserve calls expecting the original return type, alongside `Integer value()`.
 
-Vì vậy, **`isBridge()` không có nghĩa method nhất định bắt nguồn từ một khai báo generic**. Nó mô tả vai trò kết nối giữa hai chữ ký mà compiler cần duy trì.
+Therefore, **`isBridge()` does not mean the method necessarily came from a generic declaration**. It describes a bridging role between two signatures that the compiler must maintain.
 
-## 5. Chương trình Reflection kiểm chứng bridge
+## 5. Reflection program to verify bridges
 
-Tạo file `BridgeInspector.java`:
+Create file `BridgeInspector.java`:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -197,7 +197,7 @@ public class BridgeInspector {
     public static void main(String[] args) throws Exception {
         Method[] methods = StringReceiver.class.getDeclaredMethods();
 
-        // Không giả định thứ tự do getDeclaredMethods() trả về.
+        // Do not assume any order returned by getDeclaredMethods().
         Arrays.sort(methods, Comparator
                 .comparing(Method::getName)
                 .thenComparing(m -> Arrays.toString(m.getParameterTypes()))
@@ -235,19 +235,19 @@ public class BridgeInspector {
         System.out.println("Source method found: " + !implementation.isBridge());
 
         Receiver<String> receiver = new StringReceiver();
-        System.out.println(receiver.echo("  xin chào  "));
+        System.out.println(receiver.echo("  hello  "));
     }
 }
 ~~~
 
-Biên dịch và chạy trên JDK đang sử dụng:
+Compile and run on your JDK:
 
 ~~~sh
 javac BridgeInspector.java
 java BridgeInspector
 ~~~
 
-Một kết quả điển hình với `javac`:
+Typical output with `javac`:
 
 ~~~text
 Object echo([class java.lang.Object]) bridge=true synthetic=true
@@ -256,36 +256,36 @@ Interface raw parameter: java.lang.Object
 Interface generic parameter: T
 Bridge found: true
 Source method found: true
-xin chào
+hello
 ~~~
 
-Ở đây cần chú ý:
+Note here:
 
-1. Trong source `StringReceiver` chỉ có một khai báo `echo(String)`.
-2. `getDeclaredMethods()` vẫn thấy cả `echo(Object)` vì class file có bridge do compiler tạo.
-3. `Receiver.echo(T)` có raw parameter `Object` nhưng metadata generic mô tả nó bằng type variable `T`.
-4. `getDeclaredMethod("echo", Object.class)` trả về bridge; `getDeclaredMethod("echo", String.class)` trả về implementation.
-5. Thứ tự method do Reflection trả về **không được bảo đảm**; chương trình sắp xếp để kết quả dễ đọc.
+1. In source, `StringReceiver` only has one declaration `echo(String)`.
+2. `getDeclaredMethods()` still sees `echo(Object)` because the class file has the compiler-generated bridge.
+3. `Receiver.echo(T)` has raw parameter `Object`, while generic metadata describes it via type variable `T`.
+4. `getDeclaredMethod("echo", Object.class)` returns the bridge; `getDeclaredMethod("echo", String.class)` returns the implementation.
+5. Method order returned by Reflection **is not guaranteed**; the program sorts for readability.
 
-Đây là đầu ra minh họa từ `javac`; khi làm công cụ phân tích nhiều compiler hoặc nguồn bytecode khác Java, hãy kiểm tra flags thực tế thay vì giả định số lượng method sinh ra luôn giống nhau.
+This is illustrative output from `javac`; when building tools that analyze multiple compilers or non-Java bytecode sources, inspect actual flags rather than assuming the generated method count is always identical.
 
-## 6. Đọc đúng các API trên Method
+## 6. Reading `Method` APIs accurately
 
-Các API liên quan vẫn là nền tảng của Reflection trên JDK hiện đại:
+The relevant APIs remain fundamental to Reflection on modern JDKs:
 
-| API | Thông tin cung cấp | Cách hiểu đúng |
+| API | Information provided | Proper interpretation |
 | --- | --- | --- |
-| `getName()` | Tên method | Chưa đủ để xác định duy nhất một method. |
-| `getParameterTypes()` | `Class<?>[]` của tham số runtime | Dựa trên kiểu ở descriptor; generic type argument đã bị erasure. |
-| `getReturnType()` | `Class<?>` của return type runtime | Cần xét khi phân biệt các method cùng tên/tham số ở JVM. |
-| `getGenericParameterTypes()` | `Type[]` mô tả khai báo generic | Có thể trả `TypeVariable`, `ParameterizedType` hoặc `Class`. |
-| `getGenericReturnType()` | `Type` mô tả return type generic | Không đồng nghĩa kết quả đã thay thế theo kiểu cụ thể của receiver. |
-| `isBridge()` | Phương thức bridge hay không | Nhận diện method trung gian compiler tạo để bảo toàn override. |
-| `isSynthetic()` | Phương thức synthetic hay không | Nhận diện phần tử do compiler/công cụ tạo, không tương ứng trực tiếp với khai báo source theo định nghĩa metadata. |
-| `getDeclaringClass()` | Class/interface khai báo method | Quan trọng khi phân biệt phương thức khai báo và kế thừa. |
-| `toGenericString()` | Mô tả method gồm type parameter nếu có | Phù hợp chẩn đoán, không dùng như khóa nhị phân ổn định. |
+| `getName()` | Method name | Insufficient alone to uniquely identify a method. |
+| `getParameterTypes()` | `Class<?>[]` of runtime parameters | Based on descriptor types; generic type arguments are erased. |
+| `getReturnType()` | `Class<?>` of runtime return type | Needed when distinguishing methods with identical name/parameters in the JVM. |
+| `getGenericParameterTypes()` | `Type[]` describing generic declaration | May return `TypeVariable`, `ParameterizedType`, or `Class`. |
+| `getGenericReturnType()` | `Type` describing generic return type | Does not imply type variables are substituted for a specific receiver type. |
+| `isBridge()` | Whether it is a bridge method | Identifies intermediate compiler methods preserving overriding. |
+| `isSynthetic()` | Whether it is a synthetic method | Identifies compiler/tool-generated elements not directly corresponding to source declarations per metadata definition. |
+| `getDeclaringClass()` | Declaring class/interface | Important when distinguishing declared vs. inherited methods. |
+| `toGenericString()` | Method description including type parameters if any | Suitable for diagnostics, not as a stable binary key. |
 
-Ví dụ phân biệt `Class` và `Type` khi tham số là generic:
+Example distinguishing `Class` and `Type` when a parameter is generic:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -308,47 +308,47 @@ class ListApi {
 }
 ~~~
 
-Generic metadata có thể được lưu trong thuộc tính `Signature` của class file và được các API generic Reflection đọc lại. Điều đó **không có nghĩa JVM tạo một runtime class riêng cho `List<String>`**. Nếu metadata generic bị thiếu hoặc không đọc được, công cụ cần xử lý theo khả năng thực tế của class file thay vì suy đoán type argument.
+Generic metadata can be stored in the `Signature` attribute of a class file and read back by generic Reflection APIs. That **does not mean the JVM creates a distinct runtime class for `List<String>`**. If generic metadata is missing or unreadable, tools must handle what the class file actually provides rather than guessing type arguments.
 
-### Một bẫy khác: generic của lớp cha không tự biến thành method cụ thể
+### Another trap: superclass generics do not automatically specialize methods
 
-Nếu Reflection đọc trực tiếp method khai báo trong `Receiver`:
+If Reflection reads the method declared directly in `Receiver`:
 
 ~~~java
 Method method = Receiver.class.getDeclaredMethod("echo", Object.class);
 System.out.println(method.getGenericReturnType().getTypeName()); // T
 ~~~
 
-Bạn vẫn nhận `T`, không tự động nhận `String` chỉ vì đang dùng `StringReceiver`. Muốn suy ra type argument của một quan hệ kế thừa cụ thể, cần phân tích generic superclass/interface qua `getGenericSuperclass()`, `getGenericInterfaces()` và các đối tượng `Type` tương ứng. Đây là một bước **type-variable resolution** riêng, không nằm trong `Method.getReturnType()`.
+You still get `T`, not automatically `String` just because you use `StringReceiver`. To infer the type argument of a specific inheritance relationship, you must analyze generic superclasses/interfaces via `getGenericSuperclass()`, `getGenericInterfaces()`, and the corresponding `Type` objects. This is a separate **type-variable resolution** step, not part of `Method.getReturnType()`.
 
-## 7. Bridge và synthetic khác nhau thế nào?
+## 7. How do bridge and synthetic differ?
 
-Hai cờ này trả lời hai câu hỏi khác nhau:
+These two flags answer two different questions:
 
-- `isBridge()`: method có được đánh dấu là **bridge** ở JVM hay không?
-- `isSynthetic()`: method có được đánh dấu là **synthetic** hay không?
+- `isBridge()`: is the method marked as a **bridge** in the JVM?
+- `isSynthetic()`: is the method marked as **synthetic**?
 
-Với bridge do `javac` tạo trong ví dụ trên, cả hai thường là `true`. Tuy nhiên, một synthetic method không nhất thiết là bridge; compiler có thể tạo synthetic method cho những mục đích triển khai khác.
+For a `javac`-generated bridge in the example above, both are typically `true`. However, a synthetic method is not necessarily a bridge; the compiler can generate synthetic methods for other implementation purposes.
 
-| `isBridge()` | `isSynthetic()` | Cách diễn giải thực tế |
+| `isBridge()` | `isSynthetic()` | Practical interpretation |
 | --- | --- | --- |
-| `false` | `false` | Thường là method khai báo hoặc method được công cụ tạo mà không gắn synthetic flag. Không thể suy ra chắc chắn nó từng được viết trong source. |
-| `true` | `true` | Trường hợp thường gặp của bridge do compiler Java tạo. |
-| `false` | `true` | Synthetic method không phải bridge, ví dụ method hỗ trợ triển khai do compiler tạo. |
-| `true` | `false` | Không phải hình mẫu thông thường của bridge do `javac` tạo; công cụ phân tích bytecode nên đọc các flag thực tế thay vì tự suy diễn. |
+| `false` | `false` | Usually a declared method or a tool-generated method without the synthetic flag. Cannot prove with certainty it was hand-written in source. |
+| `true` | `true` | Common case for a bridge generated by the Java compiler. |
+| `false` | `true` | Synthetic method that is not a bridge, e.g., compiler-generated implementation helper. |
+| `true` | `false` | Not the usual pattern for a `javac`-generated bridge; bytecode analysis tools should read actual flags instead of guessing. |
 
-Một số chi tiết cần tránh hiểu sai:
+Details to avoid misunderstanding:
 
-- `isSynthetic() == false` **không chứng minh** chắc chắn method có một khai báo viết tay trong source. Ngôn ngữ và compiler có thể có các khai báo ngầm định khác.
-- `isBridge() == true` **không chứng minh** class đang dùng generic; covariant return cũng có thể dẫn tới bridge.
-- `isSynthetic() == true` không tự nói method có an toàn để bỏ qua khi gọi ở runtime hay không.
-- Một method synthetic có thể có tên do compiler quy định; không nên dựa vào tiền tố tên như `lambda$` làm bộ lọc duy nhất.
+- `isSynthetic() == false` **does not prove** a method had a hand-written source declaration. The language and compiler can have other implicit declarations.
+- `isBridge() == true` **does not prove** the class uses generics; covariant returns can also produce bridges.
+- `isSynthetic() == true` does not itself state whether a method is safe to skip when invoking at runtime.
+- A synthetic method may carry a compiler-chosen name; do not rely solely on name prefixes such as `lambda$` as a filter.
 
-Nếu mục tiêu là trình bày API mà lập trình viên chủ động khai báo, có thể lọc bridge và synthetic. Nếu mục tiêu là phản ánh chính xác class file, tìm đường dispatch hoặc chẩn đoán lỗi runtime, cần giữ chúng và hiển thị rõ các flag.
+If the goal is presenting APIs intentionally declared by developers, you can filter bridge and synthetic methods. If the goal is accurately reflecting the class file, tracing dispatch paths, or diagnosing runtime failures, keep them and display their flags clearly.
 
-## 8. Covariant return và getDeclaredMethod không có tham số return type
+## 8. Covariant return and `getDeclaredMethod` without a return type parameter
 
-Với ví dụ `IntegerValue` ở phần trước:
+In the `IntegerValue` example earlier:
 
 ~~~java
 Method[] all = IntegerValue.class.getDeclaredMethods();
@@ -364,40 +364,40 @@ for (Method method : all) {
 }
 ~~~
 
-Một bản build với `javac` thường chứa:
+A `javac` build typically contains:
 
 ~~~text
 Integer value() bridge=false synthetic=false
 Number value() bridge=true synthetic=true
 ~~~
 
-Cả hai method có tên `value` và không có tham số; khác nhau ở kiểu trả về. API `getDeclaredMethod("value")` **không cho truyền return type**. Theo hợp đồng `Class.getDeclaredMethod`, nếu có nhiều method cùng tên/tham số, nó chọn method có return type cụ thể hơn các method còn lại; nếu không xác định được lựa chọn duy nhất theo quy tắc đó, kết quả có thể được chọn tùy ý.
+Both methods are named `value` and take no parameters; they differ in return type. The `getDeclaredMethod("value")` API **does not let you pass a return type**. Under the `Class.getDeclaredMethod` contract, if multiple methods share the same name and parameter types, it chooses the one with a more specific return type than the others; if no unique choice can be made by that rule, an arbitrary one may be selected.
 
-Vì vậy, để kiểm kê đúng mọi method của class file hoặc tìm descriptor cụ thể:
+Therefore, to accurately inventory every method in a class file or locate a specific descriptor:
 
-1. Gọi `getDeclaredMethods()`.
-2. Lọc theo tên và danh sách tham số.
-3. Xét thêm `getReturnType()`, `isBridge()` và `isSynthetic()`.
-4. Không dùng thứ tự array hoặc chuỗi `toString()` làm định danh duy nhất.
+1. Call `getDeclaredMethods()`.
+2. Filter by name and parameter list.
+3. Also examine `getReturnType()`, `isBridge()`, and `isSynthetic()`.
+4. Do not use array order or `toString()` strings as unique identifiers.
 
-Lưu ý rằng `getDeclaredMethods()` chỉ liệt kê method **khai báo bởi class/interface đó**, không tự thêm method kế thừa. `getMethods()` là phép liệt kê public method rộng hơn, gồm thành viên kế thừa theo quy tắc Reflection; hai API không thể thay thế nhau khi xây danh sách contract.
+Note that `getDeclaredMethods()` only lists methods **declared by that class/interface**, without adding inherited methods. `getMethods()` is the broader public method listing including inherited members per Reflection rules; the two APIs are not interchangeable when building a contract inventory.
 
-## 9. Chữ ký Java khác khóa nhận diện method trong công cụ runtime
+## 9. Java signature vs. method identification key in runtime tools
 
-Một bộ quét API phục vụ tài liệu có thể muốn gom mỗi method theo ý nghĩa khai báo trong Java source. Nhưng công cụ bytecode, proxy hoặc instrumentation có thể cần phân biệt những entry JVM cùng tên và tham số nhưng khác return type.
+An API scanner for documentation may want to group methods according to their Java source declarations. Yet bytecode, proxy, or instrumentation tools may need to distinguish JVM entries with identical names and parameters but different return types.
 
-Ví dụ hai cách xây khóa:
+Two ways to build keys:
 
-| Bài toán | Thông tin nên xét |
+| Problem | Information to consider |
 | --- | --- |
-| Phân nhóm overload theo Java source | Tên và kiểu tham số; sau đó xử lý bridge/override riêng. |
-| Nhận diện duy nhất entry khai báo ở một class file | Declaring class, tên, danh sách tham số runtime và return type. |
-| Hiển thị API cho người sử dụng | Giữ method không bridge/synthetic theo chính sách rõ ràng, xử lý kế thừa và quyền truy cập. |
-| Điều tra lỗi dispatch hoặc binary compatibility | Giữ cả bridge, synthetic và thông tin descriptor. |
+| Grouping overloads by Java source | Name and parameter types; handle bridges/overrides separately. |
+| Uniquely identifying a declared entry in a class file | Declaring class, name, runtime parameter list, and return type. |
+| Presenting an API to users | Keep non-bridge/non-synthetic methods per explicit policy, handling inheritance and access permissions. |
+| Investigating dispatch bugs or binary compatibility | Keep bridges, synthetics, and descriptor info. |
 
-Vì JVM tính cả return type trong method descriptor, **không nên gộp hai method chỉ vì cùng tên và cùng parameter array** khi đang phân tích class file. Mặt khác, không nên hiển thị bridge như một overload độc lập do người viết API chủ động công bố.
+Because the JVM includes the return type in method descriptors, **do not merge two methods solely because they share a name and parameter array** when analyzing class files. On the other hand, do not display a bridge as an independent overload intentionally published by the API author.
 
-### Ví dụ bộ lọc cho danh sách method khai báo
+### Example filter for a declared method list
 
 ~~~java
 import java.lang.reflect.Method;
@@ -424,11 +424,11 @@ public final class ApiMethodScanner {
 }
 ~~~
 
-Bộ lọc này là **chính sách trình bày** nhằm bỏ các method compiler-generated thường thấy. Nó không tái dựng source tuyệt đối, không tự giải quyết override hoặc type-variable binding và không nên áp dụng cho mọi công cụ. Với framework cần gọi bridge theo descriptor đã erasure hoặc công cụ phân tích bytecode, hãy giữ bridge trong tập dữ liệu.
+This filter is a **presentation policy** aimed at omitting typical compiler-generated methods. It does not strictly reconstruct source code, does not resolve overrides or type-variable bindings, and should not be applied to every tool. For frameworks that need to invoke bridges by erased descriptors or bytecode analysis tools, keep bridges in the dataset.
 
-## 10. Tìm chính xác method khi generic đã erasure
+## 10. Finding the exact method once generics are erased
 
-Giả sử có:
+Suppose we have:
 
 ~~~java
 class UserListApi {
@@ -437,16 +437,16 @@ class UserListApi {
 }
 ~~~
 
-Tra cứu đúng:
+Correct lookup:
 
 ~~~java
 Method method = UserListApi.class.getDeclaredMethod(
         "process", java.util.List.class);
 ~~~
 
-Không thể viết kiểu như `List<String>.class`. Method lookup bằng Reflection yêu cầu `Class<?>...` của kiểu tham số runtime.
+You cannot write `List<String>.class`. Reflection method lookup requires `Class<?>...` of the runtime parameter types.
 
-Tương tự:
+Similarly:
 
 ~~~java
 class BoundedApi<T extends Number> {
@@ -456,34 +456,34 @@ class BoundedApi<T extends Number> {
 }
 ~~~
 
-Tra cứu đúng là:
+Correct lookup is:
 
 ~~~java
 Method method = BoundedApi.class.getDeclaredMethod("scale", Number.class);
 ~~~
 
-Đây là hậu quả trực tiếp của erasure: `T extends Number` biến thành `Number` ở tham số và return type runtime.
+This is a direct consequence of erasure: `T extends Number` becomes `Number` in the runtime parameter and return type.
 
-### Cần chú ý phương thức generic và overload
+### Mind generic methods and overloads
 
-Nếu quét nhiều method tên giống nhau, hãy so sánh toàn bộ danh sách `getParameterTypes()` theo thứ tự. Số lượng tham số, kiểu nguyên thủy/boxed, mảng và varargs đều ảnh hưởng đến nhận diện method. Varargs cũng là một dạng mảng ở descriptor; `Method.isVarArgs()` cho biết method được khai báo với cú pháp biến số đối số.
+When scanning multiple methods with the same name, compare the entire `getParameterTypes()` list in order. Parameter count, primitive/boxed types, arrays, and varargs all affect method identification. Varargs is also an array form in the descriptor; `Method.isVarArgs()` indicates the method was declared with variable-arity syntax.
 
-Đừng cố tìm overload theo tên rồi lấy “method đầu tiên” từ `getDeclaredMethods()`. API không hứa thứ tự của array, và bridge có thể khiến tên xuất hiện nhiều lần.
+Do not try to find an overload by name and take the "first method" from `getDeclaredMethods()`. The API makes no guarantee on array ordering, and a bridge can cause a name to appear multiple times.
 
-## 11. Xem trực tiếp descriptor và các JVM flags bằng javap
+## 11. Inspecting descriptors and JVM flags directly with `javap`
 
-Reflection là cách nhìn ở runtime; `javap` giúp đối chiếu class file sau biên dịch.
+Reflection provides the runtime view; `javap` lets you cross-check the compiled class file.
 
-Sau khi biên dịch `BridgeInspector.java`:
+After compiling `BridgeInspector.java`:
 
 ~~~sh
 javac BridgeInspector.java
 javap -p -v 'BridgeInspector$StringReceiver'
 ~~~
 
-Tên nhị phân của nested class có ký tự `$`; dấu nháy đơn trong lệnh giúp shell không coi ký tự này là phép mở rộng biến. Trên Windows PowerShell cũng có thể dùng chuỗi trong dấu nháy đơn.
+The binary name of a nested class contains `$`; single quotes in the command keep the shell from treating it as variable expansion. On Windows PowerShell, single-quoted strings work as well.
 
-Trong output `javap -v`, hãy tìm hai bản `echo`:
+In `javap -v` output, look for the two `echo` versions:
 
 ~~~text
 public java.lang.String echo(java.lang.String);
@@ -494,13 +494,13 @@ public java.lang.Object echo(java.lang.Object);
   flags: ... ACC_BRIDGE, ACC_SYNTHETIC ...
 ~~~
 
-Ngoài descriptor, `javap` còn có thể hiển thị thuộc tính `Signature` cho thông tin generic khai báo. Lưu ý `Signature` mô tả generic metadata; descriptor mới là mô tả kiểu đầu vào/đầu ra ở JVM.
+Besides descriptor, `javap` can display the `Signature` attribute for generic declaration info. Remember that `Signature` describes generic metadata; descriptor describes the JVM's input/output types.
 
-Không cần hard-code toàn bộ danh sách flags hoặc số dòng output của `javap`: những chi tiết trình bày có thể khác theo compiler/JDK. Hãy đối chiếu thông tin cốt lõi: descriptor, `ACC_BRIDGE`, `ACC_SYNTHETIC` và method thật được bridge gọi.
+Do not hard-code the full flag list or line numbers in `javap` output: formatting details can differ across compilers/JDKs. Cross-check the core facts: descriptor, `ACC_BRIDGE`, `ACC_SYNTHETIC`, and the actual target method invoked by the bridge.
 
-## 12. Ví dụ lỗi ClassCastException qua bridge
+## 12. Example of `ClassCastException` through a bridge
 
-Bridge có thể thực hiện cast để chuyển từ erased type sang kiểu cụ thể của implementation. Nếu caller dùng raw type và đưa giá trị sai, lỗi có thể nổ **trong bridge**:
+A bridge can perform a cast from the erased type to the implementation's specific type. If a caller uses a raw type and passes the wrong value, the error can blow up **inside the bridge**:
 
 ~~~java
 @SuppressWarnings({"rawtypes", "unchecked"})
@@ -508,17 +508,17 @@ static void demonstrateUnsafeRawCall() {
     BridgeInspector.Receiver raw =
             new BridgeInspector.StringReceiver();
 
-    raw.echo(42); // Có thể ném ClassCastException ở bridge.
+    raw.echo(42); // Can throw ClassCastException in the bridge.
 }
 ~~~
 
-Đây là ví dụ cố ý sử dụng raw type không an toàn để giải thích hành vi, **không phải cách viết nên áp dụng**. Với `Receiver<String>` bình thường, compiler Java kiểm tra kiểu đối số và không cho truyền `Integer`.
+This example intentionally uses an unsafe raw type to explain behavior, **not as a pattern to adopt**. With normal `Receiver<String>`, the Java compiler checks argument types and rejects passing `Integer`.
 
-Stack trace có thể nhắc tới method cùng tên mà bạn không tìm thấy trong source. Khi đó, kiểm tra `isBridge()` hoặc `javap` để xác định method trung gian thực tế. Việc bridge ném `ClassCastException` ở tình huống raw type không phải lỗi compiler: đó là hệ quả của lời gọi vi phạm hợp đồng kiểu.
+The stack trace may mention a method of the same name that you do not see in source. When that happens, check `isBridge()` or `javap` to identify the actual intermediate method. A bridge throwing `ClassCastException` in a raw-type scenario is not a compiler bug: it is the consequence of a call violating the type contract.
 
-## 13. Kiểm thử hợp đồng Reflection thay vì kiểm tra tên method
+## 13. Testing Reflection contracts instead of checking method names
 
-Một bài test Reflection cho ví dụ `BridgeInspector` có thể kiểm chứng:
+A Reflection test for the `BridgeInspector` example can verify:
 
 ~~~java
 Method raw = BridgeInspector.StringReceiver.class
@@ -546,50 +546,50 @@ if (!declaration.getGenericReturnType().getTypeName().equals("T")) {
 }
 ~~~
 
-Đây là test dành cho ví dụ biên dịch bằng `javac` như bài đã mô tả. Với framework xử lý class file từ nhiều ngôn ngữ/compiler, tiêu chí test cần được điều chỉnh theo mục tiêu: phân tích JVM descriptor/flags hay trình bày API ở mức Java source.
+This is a test tailored to the example compiled with `javac` as described above. For frameworks processing class files from multiple languages/compilers, test criteria must be adjusted to the goal: analyzing JVM descriptors/flags or presenting Java source-level APIs.
 
-Nên phân biệt ba nhóm kiểm thử:
+Distinguish three test categories:
 
-| Cần kiểm chứng | Phương pháp |
+| What to verify | Method |
 | --- | --- |
-| Generic source contract | Biên dịch Java source và kiểm tra compiler từ chối name clash không hợp lệ. |
-| Reflection contract | Gọi `getDeclaredMethods()`, kiểm tra raw/generic types và bridge/synthetic flags. |
-| Runtime dispatch | Gọi qua interface/parent type; xác nhận implementation phù hợp được chạy. |
+| Generic source contract | Compile Java source and verify the compiler rejects invalid name clashes. |
+| Reflection contract | Call `getDeclaredMethods()`, check raw/generic types and bridge/synthetic flags. |
+| Runtime dispatch | Invoke through interface/parent type; confirm the right implementation executes. |
 
-Nếu cần quan sát class file, dùng `javap -v -p` như một bước xác minh thủ công hoặc trong môi trường kiểm thử phù hợp.
+To inspect the class file, use `javap -v -p` manually or within an appropriate test environment.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and how to handle them
 
-| Triệu chứng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `getDeclaredMethods()` trả nhiều method cùng tên hơn source. | Có bridge/synthetic method được compiler tạo. | Đọc `isBridge()`, `isSynthetic()`, parameter và return types. |
-| Không tìm được `process(List<String>)`. | Reflection tra cứu theo raw/erased `Class`. | Dùng `List.class`. |
-| Không tìm được `echo(String)` trên interface `Receiver<T>`. | Khai báo interface đã erasure thành `echo(Object)`. | Tra cứu `Object.class` trên interface; tra cứu `String.class` trên implementation. |
-| Trình tạo API docs hiển thị hai overload gây hiểu nhầm. | Bridge bị liệt kê như method người dùng viết. | Lọc bridge trong lớp trình bày, giữ raw dữ liệu cho chẩn đoán. |
-| So sánh method chỉ theo tên và tham số bỏ sót một entry. | Có thể có cùng tên/tham số nhưng khác return ở JVM. | Xét `getReturnType()` khi cần định danh bytecode. |
-| `isSynthetic()` là true nhưng `isBridge()` false. | Synthetic phục vụ mục đích khác bridge. | Dùng đúng flag; không suy diễn mọi synthetic đều là bridge. |
-| `getGenericReturnType()` trả `T`, không trả `String`. | Method được đọc từ khai báo generic gốc. | Phân tích thêm generic supertype của concrete class nếu cần binding. |
-| Lấy method đầu tiên từ array để chọn overload. | Thứ tự của `getDeclaredMethods()` không xác định. | Lọc đầy đủ chữ ký và sắp xếp nếu cần hiển thị ổn định. |
-| Raw type gọi method rồi nhận `ClassCastException`. | Bridge thực hiện cast về kiểu implementation. | Dùng generic type an toàn, kiểm tra cast và stack trace. |
+| `getDeclaredMethods()` returns more same-named methods than source. | Compiler generated bridge/synthetic methods. | Read `isBridge()`, `isSynthetic()`, parameter and return types. |
+| Cannot find `process(List<String>)`. | Reflection looks up by raw/erased `Class`. | Use `List.class`. |
+| Cannot find `echo(String)` on interface `Receiver<T>`. | Interface declaration erased to `echo(Object)`. | Look up `Object.class` on interface; `String.class` on implementation. |
+| API doc generator displays two misleading overloads. | Bridge listed as a user-written method. | Filter bridges in presentation layer; keep raw data for diagnostics. |
+| Comparing methods only by name and parameters misses an entry. | Can have identical name/parameters but different return in JVM. | Include `getReturnType()` when bytecode identity is needed. |
+| `isSynthetic()` is true while `isBridge()` is false. | Synthetic serves a purpose other than a bridge. | Use the exact flag; do not assume all synthetics are bridges. |
+| `getGenericReturnType()` returns `T`, not `String`. | Method was read from original generic declaration. | Analyze generic supertypes of concrete class if binding is needed. |
+| Picking first method from array to select overload. | Order of `getDeclaredMethods()` is unspecified. | Filter full signature and sort if stable display is needed. |
+| Raw-type call throws `ClassCastException`. | Bridge casts to implementation type. | Use safe generic types; inspect casts and stack traces. |
 
-## 15. Quy trình nhận diện chữ ký thực thi trong dự án
+## 15. Workflow for identifying executable signatures in projects
 
-1. **Xác định phạm vi quét:** declared methods của một class hay toàn bộ public/inherited methods.
-2. **Đọc đủ các thuộc tính:** tên, kiểu tham số runtime, kiểu trả về, declaring class, bridge và synthetic flags.
-3. **Không giả định thứ tự Reflection:** sắp xếp khi tạo tài liệu hoặc snapshot test.
-4. **Tách raw và generic view:** dùng `getParameterTypes()` cho lookup runtime; dùng `getGenericParameterTypes()` để diễn giải generic metadata.
-5. **Giải thích type erasure:** type variable thay bằng bound đầu tiên, type argument bị xóa khỏi raw class.
-6. **Nhận diện bridge:** hiểu quan hệ với overriding generic hoặc covariant return; giữ bridge khi kiểm tra dispatch.
-7. **Áp dụng bộ lọc theo mục tiêu:** ẩn bridge/synthetic cho tài liệu API nếu thích hợp; giữ chúng trong phân tích class file.
-8. **Đối chiếu bytecode khi mơ hồ:** dùng `javap` để xem descriptor và JVM access flags.
-9. **Kiểm thử hành vi:** gọi method qua interface hoặc superclass để xác nhận dynamic dispatch đúng.
-10. **Ghi rõ hợp đồng:** chỉ công bố những thông tin Reflection mà công cụ thực sự bảo đảm, không suy đoán source từ tên hoặc số lượng method.
+1. **Define scan scope:** declared methods of one class or all public/inherited methods.
+2. **Read all properties:** name, runtime parameter types, return type, declaring class, bridge and synthetic flags.
+3. **Do not assume Reflection order:** sort when generating documentation or snapshot tests.
+4. **Separate raw and generic views:** use `getParameterTypes()` for runtime lookup; use `getGenericParameterTypes()` to interpret generic metadata.
+5. **Account for type erasure:** type variables become their first bound; type arguments are removed from raw classes.
+6. **Recognize bridges:** understand their relation to generic overriding or covariant returns; keep bridges when verifying dispatch.
+7. **Apply filters per goal:** hide bridge/synthetic for API docs if appropriate; keep them in class file analysis.
+8. **Cross-check bytecode when ambiguous:** use `javap` to inspect descriptors and JVM access flags.
+9. **Test behavior:** invoke through an interface or superclass to confirm dynamic dispatch works properly.
+10. **Document contracts clearly:** only publish Reflection facts the tool truly guarantees; do not guess source code from method names or counts.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1: Dự đoán erasure
+### Exercise 1: Predict erasure
 
-Với ba khai báo sau, hãy xác định `getParameterTypes()`, `getReturnType()`, rồi giải thích lý do:
+For the three declarations below, determine `getParameterTypes()`, `getReturnType()`, and explain why:
 
 ~~~java
 <T> T identity(T value) { return value; }
@@ -599,53 +599,52 @@ Với ba khai báo sau, hãy xác định `getParameterTypes()`, `getReturnType(
 <T extends Number & Comparable<T>> T bound(T value) { return value; }
 ~~~
 
-**Gợi ý:** kiểu `T` không bound thành `Object`; kiểu `T` có leftmost bound `Number` thành `Number`.
+**Hint:** unbounded `T` becomes `Object`; `T` with leftmost bound `Number` becomes `Number`.
 
-### Bài tập 2: Kiểm kê bridge
+### Exercise 2: Inventory bridges
 
-Biên dịch `BridgeInspector.java`, chạy chương trình và ghi lại từng method `echo`:
+Compile `BridgeInspector.java`, run the program, and record for each `echo` method:
 
-- Parameter types runtime.
-- Return type runtime.
-- `isBridge()` và `isSynthetic()`.
-- Generic return type ở khai báo interface.
+- Runtime parameter types.
+- Runtime return type.
+- `isBridge()` and `isSynthetic()`.
+- Generic return type on the interface declaration.
 
-Giải thích vì sao `StringReceiver` có hai method `echo` ở bytecode dù trong source chỉ viết một.
+Explain why `StringReceiver` has two `echo` methods in bytecode even though only one was written in source.
 
-### Bài tập 3: Covariant return
+### Exercise 3: Covariant return
 
-Biên dịch hai class `BaseValue` và `IntegerValue`. Dùng `getDeclaredMethods()` để tìm `value`; so sánh return type, bridge flag và synthetic flag. Giải thích vì sao trường hợp này có thể tạo bridge dù không khai báo generic.
+Compile `BaseValue` and `IntegerValue`. Use `getDeclaredMethods()` to find `value`; compare return type, bridge flag, and synthetic flag. Explain why this case can generate a bridge even without generics.
 
-### Bài tập 4: Thử name clash
+### Exercise 4: Test a name clash
 
-Thử khai báo hai method `save(List<String>)` và `save(List<Integer>)` cùng class. Dự đoán lỗi compiler và giải thích bằng erasure. Sau đó đổi tên một method hoặc thay đổi kiểu tham số runtime để chương trình hợp lệ.
+Try declaring `save(List<String>)` and `save(List<Integer>)` in the same class. Predict the compiler error and explain via erasure. Then rename one method or change runtime parameter types so the program is valid.
 
-### Bài tập 5: Viết bộ quét API
+### Exercise 5: Write an API scanner
 
-Viết chương trình liệt kê những method khai báo của một class, sắp xếp ổn định và có tùy chọn `includeGenerated`. Khi `includeGenerated=false`, lọc bridge và synthetic; khi true, in cả raw descriptor và flags. So sánh kết quả với `javap`.
+Write a program listing a class's declared methods, stably sorted, with an `includeGenerated` option. When `includeGenerated=false`, filter bridge and synthetic methods; when true, print raw descriptors and flags. Compare results with `javap`.
 
-### Bài tập 6: Chẩn đoán raw type
+### Exercise 6: Diagnose raw types
 
-Gọi `Receiver` qua raw type với đối số sai kiểu và quan sát stack trace. Xác định bridge có thực hiện cast hay không. Giải thích vì sao cách gọi bằng `Receiver<String>` giúp compiler ngăn lỗi này trước runtime.
+Call `Receiver` through a raw type with a wrong-type argument and observe the stack trace. Determine whether the bridge performs a cast. Explain why calling through `Receiver<String>` lets the compiler catch this error before runtime.
 
-**Tự kiểm:** phân biệt source signature/JVM descriptor; dự đoán đúng erasure; xác định đúng bridge/synthetic; không đếm bridge thành overload chủ động; không coi generic metadata là runtime class riêng; giữ method generated khi phân tích bytecode.
+**Self-check:** distinguish source signature/JVM descriptor; predict erasure accurately; identify bridge/synthetic properly; do not count bridges as explicit overloads; do not treat generic metadata as distinct runtime classes; preserve generated methods when analyzing bytecode.
 
-## 17. Ghi nhớ
+## 17. Remember
 
-- **Type erasure là quy tắc của Java generics:** `List<String>` có raw runtime class `List`, `T` không bound thành `Object`, `T` có bound thành leftmost bound.
-- **Bridge method bảo toàn overriding/dynamic dispatch** khi kiểu sau erasure hoặc covariant return khiến descriptor của implementation khác descriptor cần đáp ứng.
-- **`isBridge()` và `isSynthetic()` là hai thuộc tính khác nhau.** Bridge do `javac` tạo thường có cả hai flag; synthetic không nhất thiết là bridge.
-- **`getDeclaredMethods()` có thể trả method không có trong source** và không bảo đảm thứ tự.
-- **`getParameterTypes()`/`getReturnType()` mô tả kiểu runtime; `getGenericParameterTypes()`/`getGenericReturnType()` đọc thông tin khai báo generic.**
-- **Chữ ký Java không dùng return type để phân biệt overload, nhưng JVM descriptor có return type.** Công cụ phân tích class file cần xét thêm kiểu trả về.
-- **Không lọc bridge vô điều kiện.** Ẩn nó khi trình bày API nếu phù hợp, nhưng giữ nó khi cần phân tích bytecode, lời gọi runtime và binary compatibility.
-- **Kiểm chứng bằng source, Reflection và `javap`** giúp phân biệt chính xác hợp đồng ngôn ngữ, compiler và JVM trên JDK đang sử dụng.
+- **Type erasure is a Java generics rule:** `List<String>` has raw runtime class `List`, unbounded `T` becomes `Object`, bounded `T` becomes its leftmost bound.
+- **Bridge methods preserve overriding/dynamic dispatch** when erased types or covariant returns cause an implementation's descriptor to differ from the descriptor being satisfied.
+- **`isBridge()` and `isSynthetic()` are two distinct properties.** `javac`-generated bridges usually have both flags; synthetic does not necessarily mean bridge.
+- **`getDeclaredMethods()` can return methods not in source** and guarantees no ordering.
+- **`getParameterTypes()`/`getReturnType()` describe runtime types; `getGenericParameterTypes()`/`getGenericReturnType()` read generic declaration info.**
+- **Java signatures do not use return type to distinguish overloads, whereas JVM descriptors include return types.** Class file analysis tools must inspect return types too.
+- **Do not filter bridges unconditionally.** Hide them when presenting APIs if appropriate, but keep them when analyzing bytecode, runtime calls, and binary compatibility.
+- **Verifying with source, Reflection, and `javap`** accurately distinguishes language, compiler, and JVM contracts on your JDK.
 
-## Tài liệu chính thống
+## Official references
 
 - [Oracle Java SE 27 — Method API: isBridge, isSynthetic, generic parameter/return types](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html).
-- [Oracle Java SE 27 — Class API: getDeclaredMethods và getDeclaredMethod](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html).
-- [Java Language Specification 27 — mục 4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.6).
-- [Dev.java — Type Erasure và Bridge Methods](https://dev.java/learn/generics/type-erasure/).
-- [Java Virtual Machine Specification 27 — Method Descriptors (mục 4.3.3)](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.3.3).
-
+- [Oracle Java SE 27 — Class API: getDeclaredMethods and getDeclaredMethod](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Class.html).
+- [Java Language Specification 27 — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html#jls-4.6).
+- [Dev.java — Type Erasure and Bridge Methods](https://dev.java/learn/generics/type-erasure/).
+- [Java Virtual Machine Specification 27 — Method Descriptors (§4.3.3)](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.3.3).

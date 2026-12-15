@@ -1,62 +1,62 @@
-# Kiểm thử gọi song song, dữ liệu dùng chung và giới hạn thời gian đáp ứng của resolver
+# Testing Concurrent Calls, Shared State, and Response Deadlines of a Resolver
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Bài học thuộc chương **Kiểm chứng resolver** của mô-đun **JAVA_VERSION_JAVA18**. Java 18 giới thiệu cơ chế mở rộng phân giải địa chỉ Internet thông qua `java.net.spi.InetAddressResolverProvider` và `java.net.spi.InetAddressResolver`. Đây vẫn là những API có ý nghĩa khi kiểm chứng cách phân giải tên trên JDK hiện đại, cùng với `InetAddress`, reflection và các hợp đồng API khác được học trong mô-đun.
+This lesson belongs to the **Resolver Verification** chapter of the **JAVA_VERSION_JAVA18** module. Java 18 introduced an extension mechanism for Internet-address resolution via `java.net.spi.InetAddressResolverProvider` and `java.net.spi.InetAddressResolver`. These remain relevant APIs when verifying name resolution on modern JDKs, alongside `InetAddress`, reflection, and other API contracts covered in the module.
 
-Một resolver hoạt động đúng khi gọi đơn lẻ chưa chắc đã hoạt động đúng khi nhiều luồng sử dụng chung dữ liệu. Đồng thời, một phép đo nhanh hoặc chậm của `InetAddress.getAllByName` chưa chứng minh được đã có bao nhiêu truy vấn DNS, tầng cache nào đã trả lời hay lời gọi bị chặn ở đâu.
+A resolver that behaves properly on single calls is not guaranteed to behave properly when multiple threads share state. Likewise, a fast or slow timing measurement of `InetAddress.getAllByName` alone does not prove how many DNS queries occurred, which cache layer answered, or where a call blocked.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Kiểm thử nhiều lời gọi đồng thời với tín hiệu khởi chạy chung, đảm bảo bài kiểm thử thực sự có **các lời gọi chồng lấn**.
-- Xác minh trạng thái dùng chung (bộ đếm, cache, bảng yêu cầu đang xử lý) không bị mất cập nhật hoặc lẫn dữ liệu giữa các yêu cầu.
-- Kiểm tra cả nhánh trả về địa chỉ và nhánh `UnknownHostException` trong một đợt gọi song song.
-- Đặt giới hạn thời gian **cho phía chờ kết quả**, hiểu chính xác ý nghĩa của timeout và hủy `Future`.
-- Tách kiểm thử logic resolver khỏi kiểm thử tích hợp qua `InetAddress` và các tầng phân giải của hệ điều hành.
-- Diễn giải số liệu theo phạm vi có bằng chứng, tránh phụ thuộc vào hành vi đã lỗi thời hoặc chi tiết triển khai không được API cam kết.
+- Test multiple concurrent calls with a shared start signal, ensuring the test genuinely creates **overlapping calls**.
+- Verify that shared state (counters, caches, in-flight request tables) does not lose updates or mix data across requests.
+- Test both address-returning branches and `UnknownHostException` branches in a concurrent batch.
+- Set a **caller-side** wait limit, accurately understanding what timeouts and `Future` cancellation mean.
+- Separate resolver-logic testing from integration testing via `InetAddress` and operating-system resolution layers.
+- Interpret metrics within the scope of actual evidence, avoiding reliance on outdated behavior or implementation details not guaranteed by the API.
 
-## 1. Ranh giới nào cần kiểm chứng?
+## 1. Which Boundaries Need Verification?
 
-Khi ứng dụng gọi:
+When an application calls:
 
 ```java
 InetAddress[] addresses = InetAddress.getAllByName("service.example");
 ```
 
-lời gọi có thể lấy dữ liệu từ cache, cấu hình tên cục bộ, bộ phân giải hệ điều hành hoặc resolver do provider cung cấp. Không có bảo đảm rằng **mỗi lần gọi API tạo một truy vấn DNS trên mạng**. Với địa chỉ IP dạng số, quá trình phân giải tên trên mạng thậm chí có thể không cần thiết.
+the call may obtain data from a cache, local name configuration, the OS resolver, or a provider-supplied resolver. There is no guarantee that **every API call generates a DNS query on the network**. For numeric IP addresses, network name resolution may not even occur.
 
-SPI được bổ sung từ Java 18 cho phép đăng ký một `InetAddressResolverProvider` để cung cấp cách phân giải tên và địa chỉ. Giao diện `InetAddressResolver` có hai hướng trách nhiệm: tìm địa chỉ theo tên (`lookupByName`) và tìm tên theo địa chỉ (`lookupByAddress`). Đối với `lookupByName`, kết quả là luồng `Stream<InetAddress>` và lời gọi có tham số chính sách tra cứu (`LookupPolicy`). Kiểm thử trực tiếp một resolver tùy chỉnh cần xét cả quá trình **tiêu thụ stream**, chứ không chỉ việc tạo ra đối tượng stream.
+The SPI added in Java 18 allows registering an `InetAddressResolverProvider` to supply name and address resolution. The `InetAddressResolver` interface has two directional responsibilities: finding addresses by name (`lookupByName`) and finding a name by address (`lookupByAddress`). For `lookupByName`, the return type is `Stream<InetAddress>` and the call receives a `LookupPolicy` parameter. Directly testing a custom resolver requires checking **stream consumption**, not merely creation of the stream object.
 
-Phân biệt ba lớp kiểm chứng:
+Distinguish three verification layers:
 
-| Lớp kiểm chứng | Câu hỏi phù hợp | Điều không tự chứng minh được |
+| Verification Layer | Appropriate Question | What It Does Not Prove on Its Own |
 | --- | --- | --- |
-| Logic resolver với nguồn dữ liệu giả | Đáp án đúng không? Trạng thái dùng chung có an toàn dưới tải song song không? Có timeout ở phía gọi không? | Provider đã được JVM lựa chọn hoặc DNS đã được truy vấn |
-| Tích hợp với `InetAddress` trên một JVM được cấu hình cho provider | Provider có được nạp không? API công khai trả về kết quả/ngoại lệ mong đợi không? | Mỗi lời gọi API đã đi tới resolver đúng một lần |
-| Quan sát hệ thống mạng và DNS | Có gói tin/truy vấn thật không? Thời gian và mã phản hồi tại tầng mạng là gì? | Chỉ nhìn vào thời gian `getAllByName` là đủ để khẳng định nguồn kết quả |
+| Resolver logic with a fake data source | Are answers right? Is shared state safe under concurrent load? Is there a caller-side timeout? | That the JVM selected the provider or queried DNS |
+| Integration with `InetAddress` on a JVM configured for the provider | Was the provider loaded? Does the public API return expected results/exceptions? | That every API call reached the resolver exactly once |
+| Network and DNS observation | Are real packets/queries sent? What are network-layer latencies and response codes? | Looking only at `getAllByName` duration is enough to identify the result source |
 
-Một bài kiểm thử đáng tin cậy thường bắt đầu từ lớp logic với dữ liệu quyết định được, sau đó mới chạy tích hợp ở tiến trình riêng. Làm như vậy giúp phân biệt lỗi đồng bộ hóa của resolver với tác động của cache và cấu hình máy.
+A reliable test suite typically begins at the logic layer with deterministic data, then runs integration tests in separate processes. Doing so separates resolver synchronization bugs from machine configuration and caching effects.
 
-## 2. Các tình huống bắt buộc khi nhiều lời gọi cùng chạy
+## 2. Required Scenarios When Multiple Calls Run Concurrently
 
-Một bộ tình huống nhỏ nhưng hữu ích:
+A small yet useful scenario set:
 
-| Tình huống | Kỳ vọng có thể xác minh |
+| Scenario | Verifiable Expectation |
 | --- | --- |
-| Nhiều luồng cùng tra một tên có kết quả | Mỗi bên nhận kết quả đúng; trạng thái dùng chung không bị mất cập nhật |
-| Nhiều luồng tra các tên khác nhau | Không lẫn địa chỉ của tên A sang tên B |
-| Thành công và `UnknownHostException` cùng xuất hiện | Một yêu cầu lỗi không làm ô nhiễm kết quả yêu cầu khác |
-| Một thao tác chờ làm chậm | Có thể nhận biết thời hạn chờ bị vượt; không đánh đồng timeout của bên gọi với kết thúc tác vụ |
-| Dữ liệu dùng chung được cập nhật | Số lần thực thi do *test double* ghi lại khớp số lần đã gọi vào chính *test double* |
-| Hủy một phép thử sau timeout | Có dọn tài nguyên; cơ chế chặn giả lập có thể giải phóng hoặc phản hồi khi bị ngắt |
+| Multiple threads query the same resolving name | Each caller gets the right result; shared state suffers no lost updates |
+| Multiple threads query different names | Addresses for name A never leak into name B |
+| Successes and `UnknownHostException` occur together | A failing request does not corrupt another request's result |
+| One slow blocking operation | Caller-side deadline overrun is observable; caller timeout is not equated with task termination |
+| Shared data is updated | Execution counts recorded by the *test double* match the number of calls made to that *test double* |
+| Cancelling an operation after timeout | Resources are cleaned up; the simulated blocker can release or respond to interruption |
 
-**Lưu ý về bộ đếm:** Nếu đo trực tiếp số lần callback của provider trong một bài tích hợp `InetAddress.getAllByName`, không được kỳ vọng giá trị đó luôn bằng số lời gọi API. Cache, cách JVM điều phối phân giải và các cấu hình liên quan có thể làm hai số khác nhau. Chỉ khi kiểm thử **trực tiếp một đối tượng giả hoặc một resolver cụ thể**, với số lời gọi do chính bài kiểm thử kiểm soát, mới có cơ sở để yêu cầu bộ đếm khớp chính xác.
+**Note on counters:** When measuring provider callback counts in an `InetAddress.getAllByName` integration test, do not expect that count to always equal the API call count. Caching, JVM resolution coordination, and related configuration can cause the two numbers to differ. Only when testing **a test double or concrete resolver directly**, with call counts controlled by the test itself, can you demand exact counter parity.
 
-## 3. Mẫu kiểm thử song song bằng nguồn dữ liệu giả
+## 3. Concurrent Testing Pattern Using a Fake Data Source
 
-Ví dụ này dùng Java chuẩn, tương thích JDK 18 và các bản JDK hiện đại. Nó kiểm tra một ranh giới `NameLookup` nhỏ, có thể thay bằng bộ điều hợp gọi tới resolver thực tế. Tập dữ liệu giả dùng dải `192.0.2.0/24` dành cho tài liệu, tạo địa chỉ qua `InetAddress.getByAddress(byte[])`; bài thử **không phát sinh tra cứu DNS**.
+This example uses standard Java, compatible with JDK 18 and modern JDKs. It tests a small `NameLookup` boundary, which can be swapped for an adapter calling an actual resolver. The fake dataset uses the `192.0.2.0/24` documentation range and creates addresses via `InetAddress.getByAddress(byte[])`; the test **generates no DNS lookups**.
 
-Lưu tệp `ConcurrentResolverCheck.java`:
+Save `ConcurrentResolverCheck.java`:
 
 ```java
 import java.net.InetAddress;
@@ -93,11 +93,11 @@ public class ConcurrentResolverCheck {
 
         @Override
         public InetAddress[] resolve(String host) throws UnknownHostException {
-            // Giá trị AtomicInteger cũng cần an toàn khi cập nhật đồng thời.
+            // AtomicInteger updates must also remain safe under concurrent writes.
             calls.computeIfAbsent(host, key -> new AtomicInteger())
                     .incrementAndGet();
 
-            // Chỉ khi mọi luồng đã đi vào resolver mới cho phép trả kết quả.
+            // Allow returning results only after all threads have entered the resolver.
             allEntered.countDown();
             try {
                 if (!allEntered.await(5, TimeUnit.SECONDS)) {
@@ -174,7 +174,7 @@ public class ConcurrentResolverCheck {
                     "Workers did not become ready");
             start.countDown();
 
-            // Một deadline chung tránh cộng dồn timeout từng Future.
+            // A single shared deadline avoids stacking individual Future timeouts.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             for (int i = 0; i < inputs.size(); i++) {
                 long remaining = deadline - System.nanoTime();
@@ -204,7 +204,7 @@ public class ConcurrentResolverCheck {
                         seen.nanos() / 1_000_000.0);
             }
 
-            // Mỗi tên xuất hiện hai lần trong tập dữ liệu kiểm thử.
+            // Each name appears twice in the test input list.
             for (String host : List.of(
                     "node-1", "node-2", "node-3", "absent.test")) {
                 require(resolver.countFor(host) == 2,
@@ -212,7 +212,7 @@ public class ConcurrentResolverCheck {
             }
             System.out.println("PASS: concurrent calls and shared state");
         } finally {
-            // Tránh để luồng chờ start mãi nếu bước chuẩn bị thất bại.
+            // Prevent threads from waiting on start forever if setup fails.
             start.countDown();
             for (Future<Observation> future : futures) {
                 future.cancel(true);
@@ -223,32 +223,32 @@ public class ConcurrentResolverCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConcurrentResolverCheck.java
 java ConcurrentResolverCheck
 ```
 
-### Vì sao kiểm thử này có ý nghĩa?
+### Why Is This Test Meaningful?
 
-- `ready` đợi đủ tám tác vụ sẵn sàng trước khi phát tín hiệu `start`. Vì pool cũng có tám worker, đây là một đợt gọi có kiểm soát, thay vì tám lời gọi được thực thi lần lượt.
-- `allEntered` nằm **bên trong** resolver giả. Mỗi lời gọi chỉ tiếp tục khi tất cả lời gọi đã đi vào resolver, chứng minh các lời gọi thực sự chồng lấn tại ranh giới đang thử.
-- `ConcurrentHashMap` bảo vệ bảng đếm; `AtomicInteger.incrementAndGet()` bảo vệ thao tác tăng của từng giá trị. Chỉ dùng `ConcurrentHashMap<String, Integer>` rồi tính `get + 1` và `put` vẫn có thể mất cập nhật.
-- Mỗi kết quả được đối chiếu với hostname của chính tác vụ. Hai lời gọi cùng một tên, nhiều tên khác nhau và một tên thất bại cùng diễn ra trong một đợt.
-- `Future.get(remaining, NANOSECONDS)` sử dụng **một mốc hạn chung**. Nếu từng `Future` được chờ tối đa mười giây riêng lẻ, bài kiểm thử có thể kéo dài nhiều lần mức thời gian dự kiến.
-- Cơ chế đếm chỉ khẳng định **có đúng hai lần đi vào FakeResolver cho mỗi tên**. Nó không phải số truy vấn DNS hay số lần callback của resolver khi đi qua cache `InetAddress`.
-- Giá trị mili giây đo trong ví dụ bao gồm cả thời gian chờ hàng rào `allEntered`. Vì vậy chỉ dùng để quan sát thử nghiệm, **không dùng làm benchmark** độ trễ phân giải của một hệ thống thật.
+- `ready` waits for all eight tasks to be ready before firing `start`. Because the pool also has eight workers, this creates a coordinated burst rather than eight sequential calls.
+- `allEntered` sits **inside** the fake resolver. Every call proceeds only once all calls have entered the resolver, proving genuine overlap at the boundary under test.
+- `ConcurrentHashMap` protects the count table; `AtomicInteger.incrementAndGet()` protects incrementing each value. Simply using `ConcurrentHashMap<String, Integer>` with `get + 1` and `put` can still lose updates.
+- Each observation is matched against that task's own hostname. Two calls for the same name, different names, and a failing name all execute in one burst.
+- `Future.get(remaining, NANOSECONDS)` enforces **one shared deadline**. If each `Future` waited up to ten seconds individually, the test could take several times longer than intended.
+- The counting mechanism asserts **exactly two entries into `FakeResolver` per name**. It does not represent DNS query counts or resolver callback counts when going through `InetAddress`'s cache.
+- The millisecond timings printed in the example include waiting at the `allEntered` barrier. Treat them purely as test observations, **not as latency benchmarks** for real-system resolution.
 
-`CountDownLatch` chỉ được thiết kế dùng một lần. Khi cần lặp hàng trăm lượt kiểm tra, hãy tạo đối tượng giả và các latch mới cho mỗi lượt, đồng thời ghi lại seed và đầu vào để tái hiện lỗi. Với tải lớn hơn, đừng mở số luồng không giới hạn; chọn pool và mức song song phù hợp với môi trường thử nghiệm.
+`CountDownLatch` is single-use by design. When repeating hundreds of iterations, create a fresh test double and fresh latches per iteration, and record seeds and inputs to reproduce failures. For larger loads, do not spawn unbounded threads; pick a pool and concurrency level appropriate for the test environment.
 
-## 4. Kiểm tra giới hạn chờ mà không phụ thuộc DNS hoặc mạng
+## 4. Testing Wait Timeouts Without Depending on DNS or the Network
 
-Một resolver bị chặn có thể làm luồng gọi chờ lâu. `InetAddress.getAllByName(String)` không có tham số timeout cho từng lời gọi. Trong ứng dụng, `Future.get(timeout, unit)` có thể **giới hạn thời gian bên gọi chờ kết quả**, nhưng không tự bảo đảm thao tác phân giải nền đã dừng.
+A blocked resolver can stall calling threads indefinitely. `InetAddress.getAllByName(String)` has no per-call timeout parameter. In an application, `Future.get(timeout, unit)` can **cap how long the caller waits for a result**, but it does not automatically guarantee that the underlying resolution stopped.
 
-Ví dụ sau chủ động chặn một resolver giả bằng latch. Bài thử xác nhận rằng phía chờ nhận `TimeoutException` dù tác vụ vẫn đang chờ bên trong resolver.
+The following example intentionally blocks a fake resolver with a latch. The test confirms that the waiting side receives `TimeoutException` even while the task remains blocked inside the resolver.
 
-Lưu `ResolverDeadlineCheck.java`:
+Save `ResolverDeadlineCheck.java`:
 
 ```java
 import java.net.InetAddress;
@@ -276,7 +276,7 @@ public class ResolverDeadlineCheck {
                 release.await();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                // Ngoại lệ thử nghiệm; đừng ngụy trang nó thành lỗi DNS.
+                // Test exception; do not disguise it as a DNS error.
                 throw new IllegalStateException("Interrupted test resolver", e);
             }
             return new InetAddress[] {
@@ -311,106 +311,106 @@ public class ResolverDeadlineCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ResolverDeadlineCheck.java
 java ResolverDeadlineCheck
 ```
 
-Từ ví dụ này có thể rút ra ba kết luận được hỗ trợ:
+Three supported conclusions follow from this example:
 
-1. `TimeoutException` là kết quả của **`Future.get` hết thời gian chờ**; nó không phải `UnknownHostException` của bộ phân giải.
-2. Khi `get` trả về do timeout, tác vụ được gửi vào pool **có thể vẫn tiếp tục chạy**. Không kết luận rằng hệ điều hành, socket hoặc DNS đã bị ngắt.
-3. `cancel(true)` là **yêu cầu ngắt**, không phải bảo đảm cắt ngang mọi lời gọi chặn. Resolver giả ở trên hỗ trợ ngắt để việc dọn dẹp có thể dự đoán được; một thao tác I/O hoặc resolver thật có thể cần chính sách timeout, cơ chế hủy và tài nguyên riêng.
+1. `TimeoutException` is the outcome of **`Future.get` timing out**; it is not a resolver `UnknownHostException`.
+2. When `get` returns due to timeout, the task submitted to the pool **may still keep running**. Do not conclude that the OS, socket, or DNS operation was aborted.
+3. `cancel(true)` is an **interruption request**, not a guarantee of aborting every blocking call. The fake resolver above supports interruption for predictable cleanup; real I/O or resolvers may need dedicated timeout policies, cancellation hooks, and resource isolation.
 
-Trong sản phẩm thực tế, giới hạn thời gian cần được thiết kế ở **từng tầng có khả năng chặn**, gồm hàng đợi tác vụ, bộ phân giải, I/O và thao tác kết nối tiếp theo. Một timeout ở phía UI hay API không tự động là timeout của truy vấn DNS. Tránh tạo một luồng mới cho mọi yêu cầu rồi bỏ mặc luồng sau khi hết thời gian chờ; sử dụng pool giới hạn và quan sát số tác vụ đang chờ.
+In real production systems, timeouts must be designed at **every layer capable of blocking**, including task queues, resolvers, I/O, and subsequent connection operations. A UI or API timeout does not automatically become a DNS query timeout. Avoid spawning a new thread per request and abandoning it after timeout; use bounded pools and monitor in-flight tasks.
 
-## 5. Dữ liệu dùng chung: những lỗi dễ bị che khuất
+## 5. Shared Data: Bugs Easily Masked
 
-Resolver tùy chỉnh có thể duy trì cache, bộ đếm, chỉ số hoặc bảng yêu cầu đang phân giải. Khi nhiều luồng cùng gọi vào một instance, tất cả dữ liệu thay đổi được đều cần thiết kế rõ tính nhất quán.
+A custom resolver may maintain caches, counters, metrics, or tables of in-flight requests. When multiple threads call into one instance concurrently, all mutable state requires explicit consistency design.
 
-| Thiết kế | Nguy cơ hoặc lợi ích | Cách kiểm chứng |
+| Design | Risk or Benefit | How to Verify |
 | --- | --- | --- |
-| `HashMap` hoặc `ArrayList` thay đổi trực tiếp từ nhiều luồng | Trạng thái bị race, thiếu phần tử, sai kết quả, hành vi không xác định | Chạy nhiều lời gọi trùng khóa/khác khóa; đối chiếu trạng thái cuối |
-| `ConcurrentHashMap` với giá trị mutable không được bảo vệ | Bảng an toàn nhưng chính đối tượng chứa trong bảng vẫn có thể race | Dùng atomic/đồng bộ thích hợp cho từng thao tác |
-| Đọc số đếm rồi cộng một và ghi lại | Hai luồng có thể ghi đè cập nhật của nhau | So sánh với `AtomicInteger.incrementAndGet` hoặc `compute` nguyên tử |
-| Một bộ đệm kết quả dùng lại cho nhiều yêu cầu | Kết quả A có thể lẫn B nếu trả đối tượng mutable đang dùng chung | Kiểm tra tính độc lập của kết quả theo tên và ngữ cảnh |
-| Giữ khóa toàn cục trong khi gọi I/O chậm | Các tên không liên quan có thể chờ nhau | Đo thông lượng, số lời gọi đồng thời, độ trễ đuôi |
-| Cache thất bại không có chính sách hết hạn | Kết quả lỗi có thể sống lâu hơn mong muốn | Kiểm thử vòng đời cache với đồng hồ giả hoặc nguồn có thể kiểm soát |
-| Kết quả được tạo bằng stream có tác dụng phụ | Lỗi có thể chỉ xuất hiện khi stream được tiêu thụ | Tiêu thụ đầy đủ stream trong phép thử, kiểm tra ngoại lệ tại lúc tiêu thụ |
+| `HashMap` or `ArrayList` mutated directly from multiple threads | Data races, missing entries, corrupted results, undefined behavior | Run concurrent calls with matching and distinct keys; check final state |
+| `ConcurrentHashMap` holding unprotected mutable values | Map is safe, yet objects inside the map can still race | Use atomic or proper synchronization per operation |
+| Read counter, add one, write back | Two threads can overwrite each other's updates | Compare against `AtomicInteger.incrementAndGet` or atomic `compute` |
+| Shared buffer reused across requests | Result A can bleed into B if sharing mutable objects | Assert result isolation by name and context |
+| Holding a global lock across slow I/O | Unrelated names block behind one another | Measure throughput, concurrent in-flight counts, and tail latency |
+| Failure cache without expiration policy | Errors may live longer than intended | Test cache lifecycle with a fake clock or controllable source |
+| Results produced by a stream with side effects | Failures may surface only when the stream is consumed | Fully consume streams in tests and assert exceptions at consumption time |
 
-`volatile` có thể cung cấp quy tắc hiển thị giá trị giữa các luồng, nhưng **không biến biểu thức `counter++` thành thao tác nguyên tử**. Tương tự, tính chất thread-safe của map không mặc nhiên bảo vệ toàn bộ chuỗi thao tác “kiểm tra, tải dữ liệu, ghi cache”.
+`volatile` provides cross-thread visibility rules, yet **does not make `counter++` atomic**. Similarly, thread safety of a map does not automatically protect a compound "check, load data, populate cache" sequence.
 
-Nếu resolver thực hiện gộp nhiều yêu cầu cùng khóa (*single-flight*), cần xác định hợp đồng cụ thể: cùng một hostname có được chờ một thao tác phân giải chung không, lỗi có được lan tới tất cả bên chờ không, và việc hủy một bên chờ ảnh hưởng thế nào đến các bên khác. **Không lấy “số lần gọi provider bằng số lần gọi `InetAddress`” làm điều kiện bắt buộc** nếu hệ thống có cache hoặc gộp yêu cầu.
+If a resolver coalesces duplicate concurrent requests (*single-flight*), define the exact contract: do identical hostnames wait on one shared lookup, do errors propagate to all waiters, and how does cancelling one waiter affect others? **Do not make "provider invocation count equals `InetAddress` call count" a hard requirement** when caching or request coalescing exists.
 
-## 6. Đo giới hạn thời gian đáp ứng có ý nghĩa
+## 6. Measuring Response Deadlines Meaningfully
 
-Có ít nhất bốn khoảng thời gian khác nhau:
+There are at least four distinct time intervals:
 
 ```text
-Người gọi gửi công việc
-    |<-- chờ trong queue -->|
-Worker bắt đầu thực thi
-    |<-- thực thi resolver + cache/I/O có liên quan -->|
-Worker trả kết quả hoặc ngoại lệ
-    |<-- chuyển kết quả / xử lý ở caller -->|
-Người gọi nhận kết quả
+Caller submits work
+    |<-- queue wait -->|
+Worker begins execution
+    |<-- resolver execution + related cache/I/O -->|
+Worker returns result or exception
+    |<-- result handoff / caller processing -->|
+Caller receives result
 ```
 
-Khi đặt một thời hạn chung cho yêu cầu, nên đo toàn bộ thời gian từ lúc gửi đến khi bên gọi nhận kết quả. Khi cần phân tích nguyên nhân chậm, hãy ghi thêm thời gian xếp hàng, thời gian bên trong resolver và thời gian chờ tầng I/O nếu có thể thu thập độc lập.
+When setting an overall request deadline, measure the total elapsed time from submission to receipt by the caller. When diagnosing slowness, separately record queue time, time inside the resolver, and I/O wait time where observable independently.
 
-Dùng `System.nanoTime()` để tính khoảng thời gian bằng phép trừ; không dùng giá trị đó như mốc thời gian lịch. Với các báo cáo log cần đối chiếu nhiều dịch vụ, ghi thêm thời gian lịch bằng `Instant.now()` ở ngoài đoạn đo nhạy cảm. Không đưa việc định dạng, in log hoặc tra tên ngược vào cùng khoảng đo nếu mục tiêu là đo riêng `lookupByName` hay `getAllByName`.
+Use `System.nanoTime()` for elapsed intervals via subtraction; do not treat its value as wall-clock time. For log reports correlated across services, record wall-clock timestamps via `Instant.now()` outside latency-sensitive measurement brackets. Do not include formatting, logging, or reverse lookups inside the measured span when measuring `lookupByName` or `getAllByName` specifically.
 
-Một bảng kiểm thử độ trễ có thể gồm:
+A latency test table might include:
 
-| Loại số liệu | Ý nghĩa | Không nên suy ra |
+| Metric | Meaning | Do Not Infer |
 | --- | --- | --- |
-| Tổng số yêu cầu, số thành công, số ngoại lệ | Phân bố kết quả tại API | Tỉ lệ lỗi của DNS server chỉ từ `UnknownHostException` |
-| p50, p95, p99 của độ trễ | Độ trễ trung vị và đuôi trong tập quan sát | Cam kết cho mọi máy khi mẫu quá nhỏ |
-| Số lượng yêu cầu đang chạy và thời gian chờ queue | Mức cạnh tranh tài nguyên | Mỗi luồng đang chờ chắc chắn có một truy vấn DNS |
-| Số lần phía gọi hết hạn chờ | Tần suất vượt deadline ở ứng dụng | Resolver bên dưới đã bị hủy thành công |
-| Bộ đếm callback provider | Số lần provider thực sự nhận lời gọi trong thí nghiệm | Số lượng gói DNS trên mạng |
+| Total requests, successes, exceptions | Outcome distribution at the API | DNS server error rate solely from `UnknownHostException` |
+| Latency p50, p95, p99 | Median and tail latency in the observed sample | Guarantees across all machines when sample size is tiny |
+| In-flight requests and queue wait time | Resource contention level | That every waiting thread corresponds to a DNS query |
+| Caller timeout count | Frequency of exceeding application deadlines | That the underlying resolver was successfully cancelled |
+| Provider callback count | How often the provider actually received calls in the experiment | Number of DNS packets on the network |
 
-Giới hạn thời gian như **100 ms**, **1 s** hoặc **5 s** chỉ là tham số minh họa trong bài tập. Hãy chọn deadline dựa trên nhu cầu của ứng dụng, đặc điểm mạng và môi trường chạy; tách giới hạn phục vụ người dùng khỏi ngưỡng đánh giá độ ổn định của bài kiểm thử trên CI. Một phép đo đơn lẻ có thể chịu ảnh hưởng của JIT, bộ lập lịch, khởi tạo lớp, cache và tải CPU.
+Deadlines such as **100 ms**, **1 s**, or **5 s** are merely illustrative parameters in exercises. Choose deadlines based on application requirements, network characteristics, and runtime environment; separate user-facing SLA budgets from CI test-stability thresholds. A single measurement can be skewed by JIT compilation, OS scheduling, class initialization, caches, and CPU load.
 
-## 7. Khi chuyển từ fake resolver sang `InetAddressResolverProvider` thực tế
+## 7. Moving from a Fake Resolver to a Real `InetAddressResolverProvider`
 
-Để bài kiểm thử đi tới SPI chứ không dừng ở lớp giả, cần thêm bước tích hợp có kiểm soát:
+To take tests all the way to the SPI rather than stopping at a fake layer, add a controlled integration step:
 
-1. **Cô lập tiến trình JVM cho từng kịch bản.** Provider của `InetAddress` được lựa chọn theo cơ chế cấu hình/dịch vụ của JVM; không nên thử hoán đổi provider liên tục bên trong một tiến trình rồi giả định việc chuyển đổi sẽ có hiệu lực. Cache phân giải cũng có thể ảnh hưởng các lần gọi về sau.
-2. **Dùng dữ liệu và chính sách rõ ràng.** Với resolver cụ thể, kiểm tra đúng kết quả, `UnknownHostException`, chính sách tra cứu tên và tra cứu ngược nếu có. Nếu gọi trực tiếp `InetAddressResolver.lookupByName`, phải tiêu thụ toàn bộ `Stream<InetAddress>` để kiểm tra phần thực thi có thể bị hoãn.
-3. **Tách kiểm thử đồng thời tại lớp resolver khỏi kiểm thử tích hợp.** Bài kiểm thử `NameLookup` ở trên xác minh cơ chế song song của test double; khi thay bằng bộ điều hợp thật, kiểm tra trạng thái chia sẻ ngay trong resolver. Bài tích hợp qua `InetAddress.getAllByName` kiểm tra cách chương trình nhận kết quả, nhưng có thể không kích hoạt callback mỗi lần vì cache.
-4. **Xác nhận provider đã được lựa chọn.** Dùng log hoặc điểm đo có kiểm soát ngay trong provider; bảo đảm không lẫn với số lần gọi `InetAddress`. Với tên có thể phân giải bằng cơ chế cục bộ, càng cần bằng chứng trực tiếp về việc callback nào được gọi.
-5. **Quan sát DNS bằng nguồn độc lập nếu đó là câu hỏi.** Chỉ khi có bản ghi ở máy chủ DNS do nhóm kiểm thử kiểm soát hoặc phép đo lưu lượng mạng tương ứng mới có căn cứ về truy vấn trên mạng.
-6. **Dọn dẹp hoàn chỉnh.** Giải phóng latch, trả tài nguyên, đóng executor, hạn chế task bị bỏ quên sau timeout và chạy lại mỗi kịch bản trong bối cảnh có thể tái lập.
+1. **Isolate the JVM process per scenario.** `InetAddress`'s provider is chosen via JVM configuration/service loading; do not swap providers repeatedly inside one process assuming the switch will take effect. Resolution caching can also affect subsequent calls.
+2. **Use clear data and policies.** For a concrete resolver, verify right results, `UnknownHostException`, lookup policies, and reverse lookups if supported. When calling `InetAddressResolver.lookupByName` directly, fully consume the `Stream<InetAddress>` to exercise deferred execution.
+3. **Separate concurrency tests at the resolver layer from integration tests.** The `NameLookup` test above verifies concurrency on a test double; when swapped for a real adapter, verify shared state inside the resolver itself. Integration tests via `InetAddress.getAllByName` verify how the application receives results, though caching may keep callbacks from firing every time.
+4. **Confirm the provider was selected.** Use controlled logs or instrumentation inside the provider itself; make sure not to confuse them with `InetAddress` call counts. For names resolvable by local mechanisms, direct evidence of which callback fired is even more critical.
+5. **Observe DNS from an independent source if that is the question.** Only logs from a test-controlled DNS server or packet/network measurements provide evidence of network queries.
+6. **Clean up thoroughly.** Release latches, free resources, shut down executors, avoid abandoned tasks after timeouts, and run each scenario in a reproducible context.
 
-Đặc biệt, một provider tùy chỉnh cần thiết kế cách sử dụng bộ phân giải nền rõ ràng. Gọi lại `InetAddress.getAllByName` một cách vô điều kiện từ chính đường xử lý phân giải của provider có thể gây vòng lặp tái nhập hoặc lệ thuộc vào hành vi triển khai. Việc ủy quyền, nếu có, phải thông qua cơ chế được SPI cung cấp và được kiểm thử riêng.
+In particular, a custom provider must clearly design how it uses the built-in resolver. Unconditionally calling `InetAddress.getAllByName` back from inside the provider's own resolution path can cause re-entrant loops or implementation-dependent behavior. Delegation, when needed, must go through the mechanism provided by the SPI and be tested separately.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Tình huống A.** Tám tác vụ cùng gọi `getAllByName("example.test")` nhưng bộ đếm của provider chỉ tăng một lần. Có kết luận được bảy lời gọi còn lại đã lỗi không?
+**Scenario A.** Eight tasks simultaneously call `getAllByName("example.test")`, yet the provider's counter increments only once. Can you conclude the other seven calls failed?
 
-Không. Nếu tất cả lời gọi trả kết quả đúng, bộ đếm provider khác số lần gọi API có thể liên quan tới cache, hợp nhất yêu cầu hoặc đường đi được JVM chọn. Muốn xác định nguyên nhân, cần thêm dữ liệu tại các tầng tương ứng.
+No. If all calls returned valid results, a provider counter differing from the API call count may reflect caching, request coalescing, or the path chosen by the JVM. Determining the exact cause requires data from each corresponding layer.
 
-**Tình huống B.** `Future.get(100, MILLISECONDS)` ném `TimeoutException`. Có thể khẳng định việc phân giải đã bị dừng sau 100 ms không?
+**Scenario B.** `Future.get(100, MILLISECONDS)` throws `TimeoutException`. Can you assert that resolution stopped after 100 ms?
 
-Không. Chỉ khẳng định luồng đang chờ đã hết thời gian chờ. Cần kiểm tra tình trạng tác vụ bên dưới và khả năng hỗ trợ hủy thực sự.
+No. It establishes only that the waiting thread timed out. You must inspect the underlying task's state and actual cancellation support.
 
-**Tình huống C.** Sau 1.000 lần gọi song song, map lưu kết quả có đủ khóa, nhưng tổng bộ đếm ít hơn 1.000. Có thể kết luận `ConcurrentHashMap` hỏng không?
+**Scenario C.** After 1,000 concurrent calls, the result map contains all keys, yet the total counter sum is under 1,000. Can you conclude `ConcurrentHashMap` is broken?
 
-Chưa thể. Cần xem cách cập nhật **giá trị bên trong** map. Nếu tăng số nguyên bằng chuỗi `get + 1 + put`, cập nhật có thể bị mất dù map là concurrent; nếu dữ liệu đi qua `InetAddress`, cũng phải kiểm tra liệu 1.000 lời gọi có thực sự tới callback hay không.
+Not yet. Check how **values inside** the map are updated. If an integer is incremented via `get + 1 + put`, updates can be lost even though the map is concurrent; if calls went through `InetAddress`, also check whether all 1,000 calls actually reached the callback.
 
-**Tình huống D.** Một tên thất bại trả `UnknownHostException` rất nhanh trong các lần gọi sau. Có thể kết luận DNS server lập tức trả NXDOMAIN không?
+**Scenario D.** A failing name returns `UnknownHostException` very quickly on subsequent calls. Can you conclude the DNS server immediately returned NXDOMAIN?
 
-Không. Kết quả thất bại có thể xuất phát từ cache hoặc resolver cục bộ, cấu hình khác nhau hay một lỗi phân giải không tương đương NXDOMAIN.
+No. The failure may come from a cache, a local resolver, different configuration, or a resolution error unrelated to NXDOMAIN.
 
-## 8. Những nguyên tắc cần giữ
+## 8. Principles to Uphold
 
-- Kiểm thử song song phải **chứng minh có sự chồng lấn**, ví dụ bằng hai latch `ready/start` và một điểm đợi nằm bên trong resolver, chứ không chỉ nộp nhiều task vào executor.
-- Kiểm tra toàn bộ hợp đồng đầu ra theo từng yêu cầu: địa chỉ, ngoại lệ, chính sách tra cứu và trạng thái dùng chung. Không cho phép lỗi ở yêu cầu A làm sai kết quả yêu cầu B.
-- Sử dụng cấu trúc dữ liệu đồng thời và thao tác cập nhật nguyên tử phù hợp. Đặc tính thread-safe của container không tự bảo vệ dữ liệu mutable bên trong.
-- Phân biệt thời hạn chờ của người gọi với timeout thực sự của bộ phân giải hoặc I/O. `Future.cancel(true)` cũng không bảo đảm mọi thao tác nền đều bị cắt ngang.
-- Tách phép thử có dữ liệu giả ổn định khỏi phép thử tích hợp với hệ điều hành, cache và DNS. Chỉ kết luận về hành vi quan sát được, trên đúng JDK và cấu hình đã kiểm chứng.
+- Concurrency tests must **prove overlap**, for example using `ready/start` latches and a wait point inside the resolver, rather than merely submitting tasks to an executor.
+- Verify the full output contract per request: addresses, exceptions, lookup policies, and shared state. Never allow an error in request A to corrupt request B's outcome.
+- Use concurrent data structures and atomic updates appropriately. Thread safety of a container does not automatically protect mutable data inside it.
+- Distinguish caller-side wait deadlines from true resolver or I/O timeouts. `Future.cancel(true)` likewise does not guarantee every background operation terminates immediately.
+- Separate stable fake-data tests from integration tests involving the OS, caching, and DNS. State conclusions strictly about observed behavior, on the exact JDK and configuration tested.
 
-Nhờ giới hạn ranh giới kiểm thử rõ ràng, chúng ta có thể xác minh cách resolver hoạt động dưới tải song song và có deadline trên JDK hiện đại mà không dựa vào giả định rằng mỗi lời gọi Java luôn tương ứng một truy vấn DNS mới.
+By keeping verification boundaries sharp, we can verify how a resolver behaves under concurrent load and deadlines on modern JDKs without relying on the false assumption that every Java call maps one-to-one to a new DNS query.

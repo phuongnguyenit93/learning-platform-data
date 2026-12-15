@@ -1,18 +1,18 @@
-# Hàm cung cấp giá trị và luồng thực hiện khởi tạo
+# Value-Providing Function and Initialization Execution Flow
 
-*Tình trạng API được đối chiếu đến ngày 27/11/2026.*
+*API status verified as of 2026-11-27.*
 
-Java 26 giới thiệu `java.lang.LazyConstant<T>` qua **JEP 526 – Lazy Constants (Second Preview)**. Đây là một API preview cho phép trì hoãn việc tạo một giá trị cho đến lần đầu có mã gọi `get()`, sau đó giữ nguyên giá trị đó. Hàm cung cấp giá trị được truyền vào dưới dạng `Supplier<? extends T>`.
+Java 26 introduces `java.lang.LazyConstant<T>` via **JEP 526 – Lazy Constants (Second Preview)**. This is a preview API that defers creating a value until the first time code calls `get()`, and thereafter preserves that value. The value-providing function is passed as a `Supplier<? extends T>`.
 
-Điểm quan trọng của bài này là hiểu đúng thời điểm hàm được chạy và thread nào thực thi nó: tạo `LazyConstant` chưa chạy supplier; lần đầu gọi `get()` mới kích hoạt việc tính toán. Với nhiều thread cùng truy cập một lazy constant chưa khởi tạo, chỉ một thread được chọn chạy supplier; các thread còn lại đợi kết quả khởi tạo. Khi thành công, những lần `get()` sau trả lại cùng nội dung đã được lưu.
+The key takeaway of this lesson is understanding exactly when the function runs and which thread executes it: creating a `LazyConstant` does not run the supplier; calling `get()` for the first time triggers computation. When multiple threads concurrently access an uninitialized lazy constant, only one thread is selected to execute the supplier; the remaining threads wait for the initialization result. Upon success, subsequent `get()` calls return the same stored content.
 
-Tính năng vẫn là preview trên Java 26 và tiếp tục preview lần thứ ba trên Java 27 (JEP 531). Vì Java 27 đã thay đổi một số API và hành vi khi supplier thất bại, ví dụ phải được biên dịch, chạy và giải thích theo đúng phiên bản JDK.
+The feature remains in preview on Java 26 and continues into a third preview on Java 27 (JEP 531). Because Java 27 changed parts of the API and failure behavior, examples must be compiled, run, and explained according to the exact JDK version.
 
-## 1. Supplier là hàm cung cấp giá trị
+## 1. Supplier as a Value-Providing Function
 
-`Supplier<T>` là functional interface trong `java.util.function`. Nó mô tả một hàm không nhận tham số và trả về một giá trị kiểu `T` thông qua phương thức `get()`.
+`Supplier<T>` is a functional interface in `java.util.function`. It represents a function that takes no arguments and returns a value of type `T` via its `get()` method.
 
-Ví dụ supplier đơn giản:
+Simple supplier example:
 
 ```java
 import java.util.function.Supplier;
@@ -23,26 +23,26 @@ String message = messageSupplier.get();
 System.out.println(message);
 ```
 
-Khai báo supplier chưa tự chạy lambda. Hàm chỉ chạy khi chương trình gọi `messageSupplier.get()`. Có thể truyền method reference thay cho lambda nếu đã có hàm phù hợp:
+Declaring a supplier does not automatically run the lambda. The function executes only when the program calls `messageSupplier.get()`. You can pass a method reference instead of a lambda if a suitable method already exists:
 
 ```java
 Supplier<Settings> settingsSupplier = SettingsLoader::load;
 ```
 
-Với `LazyConstant`, supplier chính là hàm tính nội dung sẽ được lưu. `LazyConstant.of(supplier)` giữ hàm đó để gọi về sau; `lazy.get()` yêu cầu nội dung và kích hoạt tính toán nếu chưa có kết quả thành công.
+With `LazyConstant`, the supplier is the function that computes the content to be stored. `LazyConstant.of(supplier)` retains that function for later invocation; `lazy.get()` requests the content and triggers computation if a successful result is not yet available.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Supplier<T>` | Mô tả cách tạo ra giá trị kiểu `T` khi được gọi |
-| `LazyConstant.of(supplier)` | Tạo holder chưa có nội dung và giữ supplier để khởi tạo sau |
-| `LazyConstant.get()` | Lấy nội dung; nếu chưa khởi tạo thì chạy supplier |
-| Lần gọi `get()` tiếp theo | Trả lại nội dung đã khởi tạo, không tính lại sau khi thành công |
+| `Supplier<T>` | Describes how to produce a value of type `T` when invoked |
+| `LazyConstant.of(supplier)` | Creates an empty holder and retains the supplier for later initialization |
+| `LazyConstant.get()` | Retrieves the content; runs the supplier if not yet initialized |
+| Subsequent `get()` calls | Returns the initialized content without recomputing after success |
 
-Không nhầm `Supplier.get()` với `LazyConstant.get()`: lời gọi thứ hai là yêu cầu lấy giá trị từ holder; trong lần đầu, holder sẽ gọi supplier bên trong.
+Do not confuse `Supplier.get()` with `LazyConstant.get()`: the latter is a request to retrieve the value from the holder; on the first call, the holder invokes the underlying supplier.
 
-## 2. Tạo lazy constant chưa đồng nghĩa với khởi tạo nội dung
+## 2. Creating a Lazy Constant Does Not Initialize Its Content
 
-Ví dụ dưới đây mô tả một cấu hình chỉ được tải khi thành phần thật sự cần dùng:
+The example below shows a configuration that is loaded only when a component actually needs it:
 
 ```java
 import java.lang.LazyConstant;
@@ -83,7 +83,7 @@ public class SettingsExample {
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Application started
@@ -93,55 +93,55 @@ Same object: true
 Load count: 1
 ```
 
-Khi lớp `SettingsExample` được khởi tạo, biểu thức `LazyConstant.of(...)` tạo holder và lưu supplier. Dòng `"Loading settings..."` chưa được in vì supplier chưa chạy. Lần gọi `settings()` đầu tiên đi vào `SETTINGS.get()`, supplier được gọi, cấu hình được tạo và lưu. Lần gọi thứ hai nhận lại chính object đó.
+When class `SettingsExample` is initialized, the expression `LazyConstant.of(...)` creates the holder and stores the supplier. The line `"Loading settings..."` is not printed yet because the supplier has not executed. The first call to `settings()` enters `SETTINGS.get()`, the supplier is invoked, and the configuration is created and stored. The second call receives the exact same object.
 
-Đây là khác biệt với khởi tạo eager thông thường:
+This differs from standard eager initialization:
 
 ```java
 private static final Settings SETTINGS = SettingsLoader.load();
 ```
 
-Trong cách eager, `SettingsLoader.load()` chạy khi lớp được khởi tạo. Với lazy constant, việc tạo holder diễn ra sớm nhưng nội dung chỉ được tính khi có lần gọi `get()` đầu tiên.
+In the eager approach, `SettingsLoader.load()` executes when the class is initialized. With a lazy constant, holder creation occurs early, while content computation happens only upon the first `get()` call.
 
-## 3. Luồng thực hiện khi gọi get()
+## 3. Execution Flow When Calling get()
 
-Luồng khởi tạo có thể diễn tả như sau:
+The initialization flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A["Tạo LazyConstant bằng of(supplier)"] --> B["Holder chưa có nội dung"]
-    B --> C["Một thread gọi get()"]
-    C --> D{"Đã khởi tạo thành công?"}
-    D -- "Có" --> E["Trả lại nội dung đã lưu"]
-    D -- "Chưa" --> F["Chọn một thread chạy supplier"]
-    F --> G{"Supplier hoàn tất thành công?"}
-    G -- "Có, trả về giá trị khác null" --> H["Lưu nội dung một lần"]
-    H --> I["Trả nội dung cho thread gọi"]
-    G -- "Không" --> J["Xử lý thất bại theo phiên bản JDK"]
-    J --> K["Không có nội dung hợp lệ để trả về"]
-    H --> L["Các lần get() sau dùng cùng nội dung"]
+    A["Create LazyConstant via of(supplier)"] --> B["Holder has no content yet"]
+    B --> C["A thread calls get()"]
+    C --> D{"Already initialized successfully?"}
+    D -- "Yes" --> E["Return stored content"]
+    D -- "No" --> F["Select one thread to run supplier"]
+    F --> G{"Supplier completes successfully?"}
+    G -- "Yes, returns non-null value" --> H["Store content once"]
+    H --> I["Return content to calling thread"]
+    G -- "No" --> J["Handle failure per JDK version"]
+    J --> K["No valid content to return"]
+    H --> L["Subsequent get() calls use same content"]
 ```
 
-Các bước cần nhớ:
+Key steps to remember:
 
-1. `of(supplier)` tạo lazy constant nhưng chưa gọi supplier.
-2. Thread đầu tiên gọi `get()` khi holder chưa khởi tạo sẽ được chọn để thực hiện supplier trên chính thread gọi đó.
-3. Nếu supplier trả về một giá trị hợp lệ, holder lưu nội dung và `get()` trả về giá trị đó.
-4. Những thread đang chờ được tiếp tục và nhìn thấy nội dung đã khởi tạo.
-5. Những lần `get()` tiếp theo trả lại nội dung đã lưu; supplier không chạy lại sau khi khởi tạo thành công.
+1. `of(supplier)` creates the lazy constant without calling the supplier.
+2. The first thread to call `get()` while the holder is uninitialized is selected to run the supplier on that calling thread.
+3. If the supplier returns a valid value, the holder stores the content and `get()` returns that value.
+4. Waiting threads resume and observe the initialized content.
+5. Subsequent `get()` calls return the stored content; the supplier does not run again after successful initialization.
 
-Việc chạy supplier đồng bộ trên thread gọi `get()` là điểm quan trọng khi thiết kế. Lazy constant không tự gửi supplier sang executor, không tạo background thread và không biến một thao tác chậm thành bất đồng bộ. Nếu supplier tải cấu hình từ xa hoặc đọc file lớn, thread đầu tiên gọi `get()` sẽ phải chờ công việc đó.
+Running the supplier synchronously on the thread calling `get()` is an important design consideration. A lazy constant does not dispatch the supplier to an executor, create background threads, or make a slow operation asynchronous. If the supplier fetches remote configuration or reads a large file, the first thread calling `get()` will wait for that work.
 
-## 4. Nhiều thread cùng gọi get()
+## 4. Multiple Threads Calling get() Concurrently
 
-Java bảo đảm lazy constant được khởi tạo nguyên tử và tối đa một lần khi khởi tạo thành công. Nếu nhiều thread đồng thời gọi `get()` trên cùng một holder chưa khởi tạo:
+Java guarantees that a lazy constant is initialized atomically and at most once upon success. If multiple threads call `get()` concurrently on the same uninitialized holder:
 
-- Chỉ một thread được chọn chạy supplier.
-- Các thread còn lại bị chặn trong lúc chờ kết quả.
-- Sau khi khởi tạo thành công, các thread tiếp tục và nhận cùng nội dung.
-- Supplier không bị chạy đồng thời nhiều lần cho cùng một lần khởi tạo thành công.
+- Only one thread is selected to execute the supplier.
+- Remaining threads are blocked while waiting for the result.
+- After successful initialization, threads resume and receive the same content.
+- The supplier is never executed concurrently multiple times for the same successful initialization.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.LazyConstant;
@@ -189,27 +189,27 @@ public class ConcurrentLazyExample {
 }
 ```
 
-Sau khi tất cả thread cùng được giải phóng, chỉ một thread chạy supplier. Dòng `Compute count: 1` là kết quả mong đợi khi supplier hoàn tất thành công. Thứ tự các dòng `initialized` và tên thread phụ thuộc lịch lập lịch của JVM, nên không nên dựa vào thứ tự log để xác định thread nào thắng.
+Once all threads are released together, only one thread runs the supplier. The line `Compute count: 1` is the expected result when the supplier completes successfully. The order of `initialized` lines and thread names depends on JVM scheduling, so do not rely on log order to determine which thread won.
 
-Tính nguyên tử và quan hệ happens-before bảo đảm nội dung đã khởi tạo được công bố an toàn cho các thread khác. Nếu supplier tạo một object có các field `final`, các thread nhận object sau khi `get()` thành công sẽ nhìn thấy trạng thái đã được khởi tạo an toàn.
+Atomicity and the happens-before relationship guarantee that initialized content is safely published to other threads. If the supplier constructs an object with `final` fields, threads receiving the object after `get()` succeeds will observe its initialized state safely.
 
-## 5. Supplier chạy trên thread gọi và giới hạn khi chờ
+## 5. Supplier Runs on the Caller Thread and Waiting Limitations
 
-Thread thực hiện supplier chính là thread được chọn trong số các thread gọi `get()`. Các thread cạnh tranh khác chờ holder được khởi tạo hoặc thất bại.
+The thread executing the supplier is the chosen thread among those calling `get()`. Competing threads wait for the holder to be initialized or fail.
 
-Điều này dẫn đến một số giới hạn:
+This leads to several limitations:
 
-- Nếu supplier chạy lâu, lần gọi `get()` đầu tiên cũng chạy lâu.
-- Nếu supplier bị block vô thời hạn, các thread khác đang chờ cùng lazy constant có thể bị block vô thời hạn.
-- Ngắt thread tính toán không hủy quá trình khởi tạo. `LazyConstant.get()` không xóa interrupt status và không ném `InterruptedException` chỉ vì thread bị interrupt.
-- API không cung cấp timeout hoặc cancellation cho supplier.
-- Không gọi ngược vào chính lazy constant từ supplier theo cách tạo vòng đệ quy.
+- If the supplier takes a long time, the first `get()` call also takes a long time.
+- If the supplier blocks indefinitely, other threads waiting on the same lazy constant may also block indefinitely.
+- Interrupting the computing thread does not cancel initialization. `LazyConstant.get()` does not clear the interrupt status and does not throw `InterruptedException` solely because a thread was interrupted.
+- The API provides no timeout or cancellation for the supplier.
+- Do not call back into the same lazy constant from the supplier in a way that creates recursion.
 
-Do đó, supplier phù hợp với việc tạo object hoặc tải dữ liệu có chi phí xác định, có thể hoàn thành trong thời gian hợp lý. Với tác vụ cần timeout, hủy, retry theo chính sách nghiệp vụ hoặc điều phối bất đồng bộ, hãy thiết kế cơ chế đó ở lớp dịch vụ trước khi đưa kết quả vào holder. Đừng dùng lazy constant như một thay thế cho executor hoặc API async.
+Therefore, a supplier is suited for object creation or data loading with bounded cost that completes within a reasonable time. For tasks requiring timeouts, cancellation, business-policy retries, or asynchronous coordination, design that mechanism in the service layer before placing the result into the holder. Do not use a lazy constant as a substitute for an executor or async API.
 
-## 6. Giá trị trả về, null và lỗi khi khởi tạo
+## 6. Return Values, Null, and Initialization Failures
 
-Lazy constant không thể chứa `null`. Nếu supplier trả về `null`, Java 26 ném `NullPointerException`. Nếu ứng dụng cần biểu diễn kết quả có thể vắng mặt, hãy lưu một `Optional<T>` thay vì để supplier trả về null:
+A lazy constant cannot hold `null`. If the supplier returns `null`, Java 26 throws `NullPointerException`. If the application needs to represent a potentially absent result, store an `Optional<T>` instead of letting the supplier return null:
 
 ```java
 import java.lang.LazyConstant;
@@ -225,27 +225,27 @@ static final LazyConstant<Optional<User>> USER =
         LazyConstant.of(MyService::loadOptionalUser);
 ```
 
-Với Java 26 (JEP 526), nếu supplier ném exception, throwable được truyền lại cho thread gọi `get()` và lazy constant vẫn chưa được khởi tạo. Một lần gọi `get()` sau đó có thể thử chạy supplier lại. Vì vậy, supplier có side effect cần được thiết kế cẩn thận: lần chạy đầu có thể đã tạo một phần tài nguyên rồi thất bại, và lần thử tiếp theo có thể lặp lại side effect đó.
+In Java 26 (JEP 526), if the supplier throws an exception, the throwable is propagated back to the thread calling `get()` and the lazy constant remains uninitialized. A subsequent `get()` call can retry running the supplier. Consequently, suppliers with side effects must be designed carefully: the first run may have partially created resources before failing, and the next attempt may repeat those side effects.
 
-Nếu supplier gọi trực tiếp hoặc gián tiếp `get()` trên chính lazy constant đang được khởi tạo, Java 26 ném `IllegalStateException` và holder không được khởi tạo. Hãy tránh dependency cycle; nếu có nhiều lazy constant phụ thuộc lẫn nhau, vẽ rõ đồ thị phụ thuộc và bảo đảm không tạo chu trình.
+If the supplier directly or indirectly calls `get()` on the same lazy constant currently being initialized, Java 26 throws `IllegalStateException` and the holder remains uninitialized. Avoid dependency cycles; if multiple lazy constants depend on each other, map the dependency graph clearly and ensure there are no cycles.
 
-### Khác biệt quan trọng khi nâng cấp lên Java 27
+### Important Differences When Upgrading to Java 27
 
-Java 27 tiếp tục tính năng này dưới **JEP 531 – Lazy Constants (Third Preview)**. API vẫn là preview và có thay đổi so với JDK 26:
+Java 27 continues this feature under **JEP 531 – Lazy Constants (Third Preview)**. The API remains preview and has changed compared to JDK 26:
 
-| Hành vi | Java 26 – JEP 526 | Java 27 – JEP 531 |
+| Behavior | Java 26 – JEP 526 | Java 27 – JEP 531 |
 |---|---|---|
-| Supplier trả về giá trị hợp lệ | Lưu giá trị; lần gọi sau dùng lại | Lưu giá trị; lần gọi sau dùng lại |
-| Supplier trả về `null` | Ném `NullPointerException`; không có nội dung | Chuyển sang error state; `get()` ném `NoSuchElementException` với `NullPointerException` làm cause |
-| Supplier ném unchecked exception hoặc Error | Throwable được truyền lại; holder chưa khởi tạo và lần `get()` sau có thể thử lại | Holder chuyển sang error state; lần `get()` lỗi đầu ném `NoSuchElementException` có cause; lần sau tiếp tục ném `NoSuchElementException` và không chạy supplier lại |
-| Supplier tự gọi lại chính lazy constant | Ném `IllegalStateException`; holder chưa khởi tạo | Chuyển sang error state; `get()` ném `NoSuchElementException` với `IllegalStateException` làm cause |
-| API kiểm tra trạng thái | Có `isInitialized()` và `orElse(T)` | Hai phương thức này đã bị loại khỏi API preview |
+| Supplier returns a valid value | Stores value; later calls reuse it | Stores value; later calls reuse it |
+| Supplier returns `null` | Throws `NullPointerException`; no content | Transitions to error state; `get()` throws `NoSuchElementException` with `NullPointerException` as cause |
+| Supplier throws unchecked exception or Error | Throwable is propagated; holder stays uninitialized and a later `get()` may retry | Holder transitions to error state; first failing `get()` throws `NoSuchElementException` with cause; later calls continue throwing `NoSuchElementException` without rerunning supplier |
+| Supplier recursively calls the same lazy constant | Throws `IllegalStateException`; holder stays uninitialized | Transitions to error state; `get()` throws `NoSuchElementException` with `IllegalStateException` as cause |
+| State-inspection API | Has `isInitialized()` and `orElse(T)` | Both methods removed from the preview API |
 
-Vì vậy, không mang code xử lý exception hoặc kiểm tra trạng thái của Java 26 sang Java 27 mà không đọc lại API specification. Để ví dụ dễ nâng cấp, ưu tiên đường đi cốt lõi `of(Supplier)` và `get()`; tránh phụ thuộc vào `isInitialized()` và `orElse()` vì chúng không còn trong API Java 27.
+Therefore, do not port Java 26 exception-handling or state-checking code to Java 27 without re-reading the API specification. To keep examples easy to upgrade, favor the core path of `of(Supplier)` and `get()`; avoid relying on `isInitialized()` and `orElse()` since they no longer exist in the Java 27 API.
 
-## 7. Kết hợp các lazy constant theo quan hệ phụ thuộc
+## 7. Composing Lazy Constants by Dependency Relationship
 
-Một lazy constant có thể lấy dữ liệu từ lazy constant khác. Khi yêu cầu giá trị ở node phụ thuộc, các giá trị nền tảng sẽ được khởi tạo trước nếu chúng chưa có.
+One lazy constant can obtain data from another lazy constant. When a value is requested at a dependent node, foundational values are initialized first if they do not exist yet.
 
 ```java
 import java.lang.LazyConstant;
@@ -276,90 +276,90 @@ public class ComponentGraph {
 }
 ```
 
-Khi gọi `service()` lần đầu, chuỗi khởi tạo đi theo thứ tự:
+When `service()` is called for the first time, initialization proceeds in this order:
 
-1. `SERVICE.get()` gọi supplier tạo `Service`.
-2. Supplier của `Service` gọi `REPOSITORY.get()`.
-3. Supplier của `Repository` gọi `DATABASE.get()`.
-4. `DatabaseConfig` được tạo trước, sau đó đến `Repository` và cuối cùng là `Service`.
+1. `SERVICE.get()` invokes the supplier that creates `Service`.
+2. `Service`'s supplier calls `REPOSITORY.get()`.
+3. `Repository`'s supplier calls `DATABASE.get()`.
+4. `DatabaseConfig` is created first, followed by `Repository`, and finally `Service`.
 
-Những lần gọi tiếp theo dùng lại các giá trị đã lưu. Cấu trúc này giúp khởi tạo các thành phần theo nhu cầu, nhưng dependency graph phải không có chu trình. Chu trình phụ thuộc có thể gây lỗi khởi tạo hoặc lỗi khởi tạo lớp, nhất là khi các holder được khai báo trong static initializer.
+Subsequent calls reuse the stored values. This structure initializes components on demand, provided the dependency graph is acyclic. Dependency cycles can trigger initialization errors or class initialization failures, especially when holders are declared in static initializers.
 
-## 8. Tính bất biến và tối ưu hóa của JVM
+## 8. Immutability and JVM Optimizations
 
-Lazy constant cho phép JVM xem nội dung đã khởi tạo như một hằng số. Vì giá trị không thể thay đổi sau khi khởi tạo thành công, JVM có thể áp dụng constant folding và tối ưu hóa tương tự một số tối ưu dành cho field `final`.
+A lazy constant allows the JVM to treat initialized content as a constant. Because the value cannot change after successful initialization, the JVM can apply constant folding and optimizations similar to certain optimizations for `final` fields.
 
-Để JVM có thể áp dụng tối ưu này, tài liệu API mô tả một đường tham chiếu đáng tin cậy: từ một field `static final` trực tiếp đến lazy constant, hoặc từ field `static final` qua các trusted field (ví dụ field `static final`, field của record hoặc final instance field trong hidden class) đến lazy constant. Việc dùng API không đảm bảo mọi JVM hoặc mọi chương trình đều được constant-fold; đây là khả năng tối ưu của implementation.
+For the JVM to apply this optimization, the API documentation describes a trusted reference path: from a `static final` field directly to the lazy constant, or from a `static final` field through trusted fields (such as `static final` fields, record fields, or final instance fields in hidden classes) to the lazy constant. Using the API does not guarantee that every JVM or every program will be constant-folded; this is an implementation optimization capability.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Holder không đổi nội dung:** sau khi được khởi tạo, lazy constant không thể thay object đang giữ bằng object khác.
-- **Object được giữ có thể mutable:** nếu nội dung là `ArrayList`, `Map` hoặc object có setter, trạng thái bên trong object vẫn có thể thay đổi. Lazy constant không tự biến object đó thành immutable.
+- **Holder with immutable content binding:** once initialized, the lazy constant cannot replace the held object with another object.
+- **Held object may be mutable:** if the content is an `ArrayList`, `Map`, or an object with setters, internal object state can still change. The lazy constant does not make that object immutable.
 
-Nếu muốn chia sẻ giá trị an toàn giữa các thread và hưởng lợi từ tối ưu, nên lưu object immutable, chẳng hạn record chỉ chứa giá trị bất biến hoặc collection không thể sửa đổi. Không dùng lazy constant để che giấu một object mutable đang bị nhiều thread cập nhật.
+To share values safely across threads and benefit from optimizations, store immutable objects, such as records containing only immutable values or unmodifiable collections. Do not use a lazy constant to conceal a mutable object being updated by multiple threads.
 
-Không nên khẳng định lazy constant luôn nhanh hơn field `final` hoặc luôn làm startup nhanh hơn. Lợi ích phụ thuộc chi phí tạo giá trị, tỷ lệ thực sự được truy cập, đường tham chiếu và khả năng tối ưu của JVM. Hãy benchmark trên JDK, workload và kiến trúc triển khai thực tế.
+Do not claim that a lazy constant is always faster than a `final` field or always accelerates startup. Benefits depend on value creation cost, actual access frequency, reference path, and JVM optimization capability. Benchmark on your actual JDK, workload, and deployment architecture.
 
-## 9. Quản lý bộ nhớ và các giới hạn thiết kế
+## 9. Memory Management and Design Limitations
 
-Lazy constant giữ tham chiếu mạnh đến nội dung sau khi khởi tạo. Nội dung không thể bị xóa hoặc reset; nếu holder còn reachable thì object được giữ cũng còn reachable. Điều này có thể giữ lại bộ nhớ lớn lâu hơn dự kiến.
+A lazy constant holds a strong reference to its content after initialization. The content cannot be cleared or reset; as long as the holder remains reachable, the held object also remains reachable. This can retain large amounts of memory longer than expected.
 
-Ngoài ra:
+In addition:
 
-- Factory giữ tham chiếu đến supplier ít nhất cho đến khi khởi tạo thành công; nếu lambda capture một object lớn, object đó cũng có thể được giữ lại trong thời gian chờ khởi tạo.
-- Sau khi khởi tạo thành công, supplier không còn được giữ mạnh theo implementation note của Java 26 và có thể đủ điều kiện garbage collection.
-- `LazyConstant` không triển khai `Serializable`.
-- Không dùng lazy constant cho cache cần eviction, giá trị cần refresh, dữ liệu phụ thuộc user/request hoặc tài nguyên cần đóng/mở theo chu kỳ.
-- Sử dụng trong static initializer có thể tương tác với thứ tự khởi tạo lớp. Dependency cycle có thể gây lỗi khởi tạo.
-- Implementation được phép synchronize trên chính lazy constant; tránh tự khóa trực tiếp hoặc gián tiếp trên object holder.
+- The factory holds a reference to the supplier at least until initialization succeeds; if a lambda captures a large object, that object may also be retained while awaiting initialization.
+- After successful initialization, the supplier is no longer strongly held per Java 26 implementation notes and may become eligible for garbage collection.
+- `LazyConstant` does not implement `Serializable`.
+- Do not use lazy constants for caches requiring eviction, values needing refresh, user/request-scoped data, or resources that must be opened and closed periodically.
+- Usage in static initializers can interact with class initialization order. Dependency cycles can cause initialization failures.
+- Implementations are permitted to synchronize on the lazy constant itself; avoid locking directly or indirectly on the holder object.
 
-Lazy constant phù hợp với dữ liệu có vòng đời dài, chỉ tạo một lần và giữ đến khi holder không còn được sử dụng, chẳng hạn parser dùng chung, metadata, cấu hình immutable hoặc một thành phần dịch vụ dùng chung.
+A lazy constant suits long-lived data created once and retained until the holder is no longer used, such as shared parsers, metadata, immutable configuration, or a shared service component.
 
-## 10. Biên dịch và chạy đúng phiên bản JDK
+## 10. Compiling and Running on the Right JDK Version
 
-`LazyConstant` là preview API trong cả Java 26 và Java 27. Phải bật preview khi biên dịch và khi chạy. Không cần thêm module incubator vì API nằm trong module chuẩn `java.base`.
+`LazyConstant` is a preview API in both Java 26 and Java 27. Preview must be enabled at both compile time and runtime. No incubator module needs to be added because the API resides in the standard `java.base` module.
 
-Với JDK 26:
+With JDK 26:
 
 ```bash
 javac --enable-preview --release 26 -d out26 LazyConfigDemo.java
 java --enable-preview -cp out26 LazyConfigDemo
 ```
 
-Với JDK 27:
+With JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out27 LazyConfigDemo.java
 java --enable-preview -cp out27 LazyConfigDemo
 ```
 
-Hai lần biên dịch phải dùng JDK tương ứng. Class file được biên dịch với preview của Java 26 không thể chạy như một class file preview hợp lệ trên Java 27, hoặc ngược lại. Không dùng `--release 26` với mục tiêu bật preview của JDK 27; preview gắn với đúng release.
+Both compilations must use the matching JDK. Class files compiled with Java 26 preview cannot run as valid preview class files on Java 27, or vice versa. Do not pass `--release 26` expecting to enable Java 26 preview on JDK 27; preview features are tied to the exact release.
 
-Trước khi chẩn đoán lỗi, kiểm tra toolchain thực tế:
+Before diagnosing errors, check the actual toolchain:
 
 ```bash
 java -version
 javac -version
 ```
 
-Nếu một thư viện hoặc module khác sử dụng Lazy Constants preview, toàn bộ đường biên dịch và runtime của ứng dụng cần thống nhất phiên bản JDK và cờ preview. Với sản phẩm production, chỉ đưa API preview vào khi tổ chức chấp nhận rủi ro thay đổi source/binary behavior giữa các release và có kế hoạch nâng cấp.
+If another library or module uses Lazy Constants preview, the entire build and runtime pipeline of the application must align on JDK version and preview flags. For production software, introduce preview APIs only if the organization accepts the risk of source/binary behavior changes between releases and has an upgrade plan.
 
-## 11. Khi nào nên dùng LazyConstant?
+## 11. When Should You Use LazyConstant?
 
-Nên cân nhắc khi giá trị có chi phí tạo đáng kể, không cần thiết ở thời điểm khởi động, và sau khi tạo thì có thể giữ nguyên trong suốt vòng đời của holder. Ví dụ: parser cấu hình, metadata đọc từ file, bộ phân tích biểu thức hoặc một thành phần immutable được dùng chung.
+Consider it when a value has significant construction cost, is unnecessary at startup, and once created can remain unchanged throughout the holder's lifetime. Examples include configuration parsers, file-loaded metadata, regex matchers, or shared immutable components.
 
-Không phù hợp khi:
+Unsuitable when:
 
-- Giá trị phải được làm mới theo thời gian hoặc theo request.
-- Supplier cần timeout, cancellation hoặc chạy bất đồng bộ.
-- Kết quả có thể thay đổi sau khi khởi tạo.
-- Object cần giải phóng tài nguyên theo chu kỳ hoặc có lifecycle riêng như connection, stream, transaction.
-- Việc giữ object mạnh đến hết vòng đời holder có thể gây memory retention.
-- API preview chưa được chấp nhận trong chính sách tương thích của sản phẩm.
+- The value must be refreshed over time or per request.
+- The supplier requires timeout, cancellation, or asynchronous execution.
+- The result can change after initialization.
+- The object requires periodic resource cleanup or has its own lifecycle, such as connections, streams, or transactions.
+- Retaining the object strongly for the holder's full lifetime could cause excessive memory retention.
+- Preview APIs are not permitted under the product's compatibility policy.
 
-Khi chỉ cần khởi tạo một lần và không cần trì hoãn, field `final` thông thường đơn giản hơn. Khi cần trì hoãn nhưng phải hỗ trợ retry, timeout hoặc refresh, hãy thiết kế một abstraction phù hợp với semantics đó thay vì cố ép các yêu cầu này vào `LazyConstant`.
+When you only need single initialization without deferral, a regular `final` field is simpler. When deferral is needed alongside retry, timeout, or refresh support, design an abstraction tailored to those semantics rather than forcing those requirements onto `LazyConstant`.
 
-## Tài liệu tham chiếu
+## References
 
 1. [JEP 526 – Lazy Constants (Second Preview, Java 26)](https://openjdk.org/jeps/526)
 2. [Oracle Java SE 26 API – LazyConstant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html)
@@ -369,4 +369,3 @@ Khi chỉ cần khởi tạo một lần và không cần trì hoãn, field `fin
 6. [Oracle Java SE 27 API – LazyConstant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html)
 7. [Oracle Java SE 27 – Lazy Constants](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html)
 8. [Oracle – JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
-

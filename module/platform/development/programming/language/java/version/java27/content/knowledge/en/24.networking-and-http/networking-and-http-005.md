@@ -1,24 +1,24 @@
-# Timeout, redirect, proxy và quản lý kết nối HTTP
+# Timeouts, Redirects, Proxies, and HTTP Connection Management
 
-Trong Java 27, `java.net.http.HttpClient` là API HTTP chuẩn để gửi yêu cầu đồng bộ hoặc bất đồng bộ. Một chương trình gọi API bên ngoài không chỉ cần gửi được `GET` hoặc `POST` mà còn phải kiểm soát **thời gian chờ**, **chuyển hướng**, **proxy**, **tái sử dụng kết nối** và **vòng đời tài nguyên**.
+In Java 27, `java.net.http.HttpClient` is the standard HTTP API for sending synchronous or asynchronous requests. A program calling external APIs must not only send `GET` or `POST`, but also control **timeouts**, **redirects**, **proxies**, **connection reuse**, and **resource lifecycles**.
 
-Ví dụ một dịch vụ gọi API thanh toán: kết nối có thể không thiết lập được, server có thể phản hồi chậm, endpoint có thể trả `302` sang một URL khác, môi trường triển khai bắt buộc đi qua proxy, hoặc một response body dạng stream chưa được đóng làm request chưa hoàn tất. Nếu không thiết kế rõ, chương trình có thể treo lâu, rò tài nguyên, chuyển tiếp credential nhầm nơi hoặc tạo quá nhiều kết nối.
+Consider a service calling a payment API: the connection may fail to establish, the server may respond slowly, the endpoint may return `302` to another URL, the deployment environment may require going through a proxy, or an unclosed streaming response body may keep a request from completing. Without explicit design, the program can hang for a long time, leak resources, forward credentials to the wrong place, or open too many connections.
 
-Bài học thuộc chương **Mạng và HTTP**, dành cho Java 27 và các API còn hiện hành. `HttpClient` đã là API chuẩn từ Java 11; trong Java 27, nó hỗ trợ quản lý vòng đời qua `AutoCloseable` và có những khả năng giao thức mới hơn. Không cần API HTTP cũ để triển khai những tình huống chính trong bài, cũng không cần bật tính năng preview.
+This lesson belongs to the **Networking and HTTP** chapter, targeting Java 27 and current APIs. `HttpClient` has been a standard API since Java 11; in Java 27, it supports lifecycle management via `AutoCloseable` and newer protocol capabilities. Legacy HTTP APIs are not needed for the core scenarios in this lesson, nor are preview features.
 
-## 1. Phân biệt cấu hình client, request và response
+## 1. Distinguishing Client, Request, and Response Configuration
 
-Ba thành phần có trách nhiệm khác nhau:
+Three components have distinct responsibilities:
 
-| Thành phần | Cấu hình/trách nhiệm | Ví dụ |
+| Component | Configuration / Responsibility | Example |
 |---|---|---|
-| `HttpClient` | Chính sách dùng chung: timeout khi thiết lập kết nối, redirect, proxy, TLS, phiên bản HTTP ưu tiên, executor, vòng đời/connection pool | `HttpClient.newBuilder().connectTimeout(...).build()` |
-| `HttpRequest` | Một yêu cầu cụ thể: URI, method, headers, request body, timeout của request | `HttpRequest.newBuilder(uri).timeout(...).GET().build()` |
-| `HttpResponse<T>` | Kết quả: status code, headers, URI cuối, protocol version, response body theo `BodyHandler<T>` | `response.statusCode()`, `response.body()` |
+| `HttpClient` | Shared policies: connection-establishment timeout, redirects, proxy, TLS, preferred HTTP version, executor, lifecycle/connection pool | `HttpClient.newBuilder().connectTimeout(...).build()` |
+| `HttpRequest` | A specific request: URI, method, headers, request body, request timeout | `HttpRequest.newBuilder(uri).timeout(...).GET().build()` |
+| `HttpResponse<T>` | Result: status code, headers, final URI, protocol version, response body per `BodyHandler<T>` | `response.statusCode()`, `response.body()` |
 
-`HttpClient` và `HttpRequest` đã xây dựng là đối tượng có thể tái sử dụng theo hợp đồng; các builder dùng để **cấu hình trước khi build**, không được thiết kế cho nhiều thread cùng sửa mà thiếu đồng bộ hóa.
+Once built, `HttpClient` and `HttpRequest` are reusable objects per contract; their builders are for **configuring before build**, and are not designed for concurrent modification by multiple threads without synchronization.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import java.net.URI;
@@ -38,37 +38,37 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Đoạn này chỉ tạo client và request, **chưa gửi mạng**. `api.example.com` là hostname minh họa, không cần tồn tại hay truy cập được. Khi triển khai thực, hãy kiểm soát nguồn cấu hình host, scheme, proxy và credential.
+This snippet only constructs the client and request; it **does not send anything over the network**. `api.example.com` is an illustrative hostname and need not exist or be reachable. In real deployments, control the configuration sources for host, scheme, proxy, and credentials.
 
-## 2. Hai loại timeout quan trọng: kết nối và thực thi request
+## 2. Two Important Timeouts: Connection and Request Execution
 
-Một sai lầm phổ biến là chỉ cấu hình `connectTimeout` rồi cho rằng toàn bộ request có giới hạn thời gian.
+A common mistake is configuring only `connectTimeout` and assuming the entire request is time-bounded.
 
-| Thuộc tính | Đặt ở đâu | Đo phạm vi nào? | Khi hết hạn |
+| Property | Where Configured | What Scope Does It Measure? | When Expired |
 |---|---|---|---|
-| `HttpClient.Builder.connectTimeout(Duration)` | Client | Chỉ **pha thiết lập kết nối mới**; không có hiệu lực nếu tái sử dụng kết nối có sẵn | `HttpConnectTimeoutException` |
-| `HttpRequest.Builder.timeout(Duration)` | Request | Từ khi bắt đầu thực thi request đến **ít nhất** khi `HttpResponse` được tạo; bao gồm lấy kết nối và nhận response headers. Với JDK HTTP client, timer dừng khi body subscriber hoàn tất | `HttpTimeoutException` |
-| Deadline nghiệp vụ | Ứng dụng | Toàn bộ chuỗi nhiều request, retry, xử lý dữ liệu và ghi kết quả | Do ứng dụng tự quản lý |
+| `HttpClient.Builder.connectTimeout(Duration)` | Client | Only the **new connection establishment phase**; has no effect if reusing an existing connection | `HttpConnectTimeoutException` |
+| `HttpRequest.Builder.timeout(Duration)` | Request | From the start of request execution until **at least** `HttpResponse` is created; includes acquiring a connection and receiving response headers. In the JDK HTTP client, the timer stops when the body subscriber completes | `HttpTimeoutException` |
+| Business deadline | Application | Entire chain of multiple requests, retries, data processing, and writing results | Managed by application |
 
-`HttpConnectTimeoutException` là **subtype** của `HttpTimeoutException`, còn `HttpTimeoutException` là subtype của `IOException`.
+`HttpConnectTimeoutException` is a **subtype** of `HttpTimeoutException`, and `HttpTimeoutException` is a subtype of `IOException`.
 
-Chỉ cần một kết nối đã mở sẵn, `connectTimeout` có thể **không được sử dụng** trong lần gửi request tiếp theo. Nó không phải giới hạn thời gian chờ server trả dữ liệu.
+As long as an open connection already exists, `connectTimeout` may **not even be used** on the next request. It is not a limit on how long the server takes to return data.
 
-### Timeout của request không phải deadline cho cả workflow
+### Request Timeout Is Not a Workflow-Wide Deadline
 
-Theo đặc tả, `HttpRequest.timeout` bảo đảm đo tối thiểu đến lúc tạo `HttpResponse`. **JDK implementation** trong Java 27 áp dụng timer đến khi `BodySubscriber` hoàn thành. Tuy nhiên, với những `BodyHandler` streaming như `ofInputStream()`, response có thể được trả về sau khi có headers trong lúc phần body vẫn chưa đọc xong; việc **ứng dụng** đọc stream/giải mã/xử lý sau đó vẫn cần chính sách deadline riêng. Không thể suy rằng một con số `timeout` mặc nhiên bao toàn bộ hoạt động nghiệp vụ sau khi `send()` trả về.
+By specification, `HttpRequest.timeout` guarantees measuring at least until `HttpResponse` is constructed. The **JDK implementation** in Java 27 keeps the timer active until the `BodySubscriber` completes. However, with streaming `BodyHandler`s like `ofInputStream()`, the response can return once headers arrive while the body is still unread; subsequent **application** stream reading, decoding, and processing still require a separate deadline policy. You cannot infer that a single `timeout` number automatically covers all business activity after `send()` returns.
 
-Không cấu hình timeout thường có ý nghĩa **chờ vô thời hạn** đối với phạm vi timeout đó theo hợp đồng, vì vậy dịch vụ production nên có giới hạn phù hợp với SLA.
+Leaving a timeout unconfigured generally means **waiting indefinitely** for that scope under the contract, so production services should set limits aligned with SLAs.
 
-### Timeout phải là `Duration` dương
+### Timeouts Must Be a Positive `Duration`
 
-`connectTimeout(Duration.ZERO)` hoặc `request.timeout(Duration.ofMillis(-1))` không hợp lệ: builder ném `IllegalArgumentException` cho giá trị không dương. Đừng dùng `Duration.ZERO` để ám chỉ “không timeout”; hãy **không đặt timeout** nếu hợp đồng thật sự yêu cầu không giới hạn, và ghi rõ lý do vận hành.
+`connectTimeout(Duration.ZERO)` or `request.timeout(Duration.ofMillis(-1))` is invalid: the builder throws `IllegalArgumentException` for non-positive values. Do not pass `Duration.ZERO` to mean “no timeout”; simply **omit setting the timeout** if the contract genuinely calls for no limit, and document the operational reason.
 
-## 3. Ví dụ hoàn chỉnh trên localhost: timeout và redirect
+## 3. Complete Localhost Example: Timeouts and Redirects
 
-Để thực hành **không phụ thuộc Internet**, chương trình dưới đây tạo một HTTP server trên loopback rồi dùng `HttpClient` kết nối đến chính server đó.
+To practice **without depending on the Internet**, the program below starts an HTTP server on loopback and uses `HttpClient` to connect to that server.
 
-Ví dụ sử dụng `com.sun.net.httpserver.HttpServer` từ module `jdk.httpserver` của JDK để tạo server thử nghiệm; mã client vẫn dùng API HTTP chuẩn `java.net.http`. Lưu toàn bộ vào `HttpPolicyDemo.java`:
+The example uses `com.sun.net.httpserver.HttpServer` from the JDK's `jdk.httpserver` module to run the test server; client code uses the standard `java.net.http` HTTP API. Save the whole program to `HttpPolicyDemo.java`:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -179,14 +179,14 @@ public class HttpPolicyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 27; `--add-modules jdk.httpserver` giúp module dùng để dựng server được resolve tường minh:
+Compile and run with JDK 27; `--add-modules jdk.httpserver` ensures the module used to build the server is resolved explicitly:
 
 ```bash
 javac --release 27 --add-modules jdk.httpserver HttpPolicyDemo.java
 java --add-modules jdk.httpserver HttpPolicyDemo
 ```
 
-Kết quả kỳ vọng (thứ tự ba dòng chính):
+Expected output (order of the three main lines):
 
 ```text
 GET /ok: 200, body=OK
@@ -194,15 +194,15 @@ GET /redirect: 200, final path=/ok
 GET /slow: timeout as expected
 ```
 
-Server dùng cổng ngẫu nhiên (`0` khi bind) trên loopback, tránh cố định một cổng phổ biến. Chính sách `NO_PROXY` giúp bài thử không bị ảnh hưởng bởi cấu hình proxy mặc định của máy. `HTTP_1_1` được chọn để tương thích với server HTTP đơn giản trong ví dụ; ứng dụng thực tế có thể ưu tiên phiên bản giao thức khác.
+The server binds an ephemeral port (`0` on bind) on loopback, avoiding hardcoding a common port. `NO_PROXY` prevents the test from being affected by the machine's default proxy settings. `HTTP_1_1` is chosen for compatibility with the simple HTTP server in the example; real applications may prefer another protocol version.
 
-**Chú ý:** Đây là demo cho luồng thông thường và timeout. Khi một client đã timeout, server có thể đã bắt đầu xử lý `/slow`; không có bảo đảm rằng timeout làm server “quay ngược” thao tác. Hành vi hủy, retry và idempotency của nghiệp vụ phải được thiết kế riêng.
+**Note:** This demonstrates normal flow and timeouts. Once a client times out, the server may already have started processing `/slow`; there is no guarantee that timing out “rolls back” the server's work. Business cancellation, retry, and idempotency behavior must be designed separately.
 
-## 4. Bắt lỗi timeout đúng loại và giữ interrupted status
+## 4. Catching the Right Timeout Type and Preserving Interrupted Status
 
-Với `send()`, cần phân biệt lỗi thiết lập kết nối, lỗi timeout của request và interruption của thread gọi.
+With `send()`, distinguish connection establishment errors, request timeouts, and interruption of the calling thread.
 
-Ví dụ helper xử lý một request; đây là đoạn mã dùng bên trong một class phù hợp:
+Example helper processing a request; this snippet belongs inside an appropriate class:
 
 ```java
 import java.io.IOException;
@@ -219,29 +219,29 @@ static String fetchText(HttpClient client, HttpRequest request)
                 request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException(
-                    "HTTP status không thành công: "
+                    "Unsuccessful HTTP status: "
                             + response.statusCode());
         }
         return response.body();
     } catch (HttpConnectTimeoutException connectTimedOut) {
-        // Kết nối mới không được tạo trong giới hạn đã đặt.
-        throw new IOException("Không thiết lập được kết nối kịp thời",
+        // New connection could not be established within the configured limit.
+        throw new IOException("Failed to establish connection in time",
                 connectTimedOut);
     } catch (HttpTimeoutException requestTimedOut) {
-        // Request đã vượt timeout tương ứng.
-        throw new IOException("Request HTTP quá thời hạn",
+        // Request exceeded its timeout.
+        throw new IOException("HTTP request timed out",
                 requestTimedOut);
     }
 }
 ```
 
-`InterruptedException` **được truyền tiếp** để caller quyết định hủy hoặc thoát, thay vì bị bắt và bỏ qua. Nếu một phương thức không thể khai báo `throws InterruptedException`, thông thường cần `Thread.currentThread().interrupt()` để khôi phục cờ rồi thoát có kiểm soát.
+`InterruptedException` **is propagated** so the caller can decide to cancel or exit, rather than being caught and ignored. If a method cannot declare `throws InterruptedException`, it typically needs `Thread.currentThread().interrupt()` to restore the flag before exiting cleanly.
 
-Trong `sendAsync`, timeout thường xuất hiện dưới dạng **kết quả CompletableFuture hoàn thành ngoại lệ**, không phải exception được ném trực tiếp ngay tại lệnh gọi `sendAsync`.
+In `sendAsync`, timeouts usually appear as an **exceptionally completed CompletableFuture**, not as an exception thrown directly at the `sendAsync` call site.
 
-## 5. Redirect: `NEVER`, `NORMAL` và `ALWAYS`
+## 5. Redirects: `NEVER`, `NORMAL`, and `ALWAYS`
 
-Redirect là một phản hồi HTTP nhóm `3xx`, thường chứa header `Location` chỉ nơi tài nguyên được chuyển đến. Với `HttpClient`, chính sách tự theo redirect được cấu hình **ở cấp client**:
+A redirect is a `3xx`-group HTTP response, typically carrying a `Location` header pointing to where the resource moved. With `HttpClient`, automatic redirect policy is configured **at the client level**:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -249,17 +249,17 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Ba giá trị của `HttpClient.Redirect`:
+Three values of `HttpClient.Redirect`:
 
-| Chính sách | Hành vi | Khi nào cân nhắc |
+| Policy | Behavior | When to Consider |
 |---|---|---|
-| `NEVER` | Không tự theo redirect; trả phản hồi `3xx` để ứng dụng tự xử lý | Cần kiểm soát URL/host hoặc giao dịch nhạy cảm |
-| `NORMAL` | Tự theo redirect, **trừ redirect từ HTTPS sang HTTP** | Gọi endpoint đáng tin cậy có thể đổi vị trí, tránh downgrade |
-| `ALWAYS` | Cho phép tự theo redirect, kể cả HTTPS sang HTTP | Chỉ khi mô hình bảo mật đã chấp nhận điều này |
+| `NEVER` | Never follow redirects automatically; returns `3xx` response for the app to handle | Need strict URL/host control or sensitive transactions |
+| `NORMAL` | Follows redirects automatically, **except HTTPS to HTTP redirects** | Calling trusted endpoints that may relocate, preventing downgrades |
+| `ALWAYS` | Allows following redirects automatically, including HTTPS to HTTP | Only when the security model explicitly accepts this |
 
-**Mặc định của HttpClient là `NEVER`** nếu builder không cấu hình `followRedirects`. Đừng giả định Java tự theo mọi phản hồi `301` hoặc `302` giống trình duyệt.
+**HttpClient's default is `NEVER`** if the builder does not configure `followRedirects`. Do not assume Java follows every `301` or `302` response like a web browser.
 
-Với `NEVER`, mã có thể xem trực tiếp thông tin `Location`:
+With `NEVER`, code can inspect `Location` directly:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -268,23 +268,23 @@ HttpResponse<String> response = client.send(
 if (response.statusCode() >= 300 && response.statusCode() < 400) {
     response.headers().firstValue("Location")
             .ifPresent(location ->
-                    System.out.println("Đề xuất redirect: " + location));
+                    System.out.println("Suggested redirect: " + location));
 }
 ```
 
-Với `NORMAL` trong ví dụ localhost ở phần 3, client nhận `302` tại `/redirect`, theo `Location: /ok`, và trả về phản hồi cuối cùng `200` từ `/ok`. Khi cần audit, dùng `response.uri()` để biết **URI thực tế nhận response** và `response.previousResponse()` để truy xuất các phản hồi trung gian mà client lưu.
+With `NORMAL` in the localhost example in section 3, the client receives `302` at `/redirect`, follows `Location: /ok`, and returns the final `200` response from `/ok`. For auditing, use `response.uri()` to get the **actual URI that produced the response** and `response.previousResponse()` to inspect intermediate responses retained by the client.
 
-### Những chi tiết của redirect dễ gây sai nghiệp vụ
+### Redirect Details That Easily Cause Business Bugs
 
-- **Redirect có thể thay đổi phương thức HTTP.** Trong HTTP client JDK, `301` và `302` khiến request `POST` được chuyển thành `GET` khi tự redirect. Các trạng thái `307`/`308` có mục đích giữ method/body; phải kiểm tra khả năng phát lại request body và hợp đồng server.
-- **Request có side effect không nên retry/redirect mù quáng.** Ví dụ một POST tạo đơn hàng có thể đã được server xử lý dù client chưa nhận thành công. Cần idempotency key hoặc cơ chế xác nhận phù hợp.
-- `NORMAL` chỉ tự ngăn **HTTPS → HTTP**; nó không phải chính sách chỉ-cho-phép-cùng-host. Redirect sang một HTTPS origin khác vẫn có thể xảy ra, nên cần chính sách tin cậy riêng nếu request có thông tin nhạy cảm.
-- Đừng dựa vào số lượng bước redirect “vô hạn”. HTTP client có cơ chế giới hạn/phát hiện chuỗi redirect theo implementation; phía ứng dụng vẫn nên kiểm soát workflow và timeout tổng.
-- Với một endpoint yêu cầu không đổi origin, `NEVER` và kiểm tra `Location` thủ công thường đơn giản hơn tin rằng một redirect policy tổng quát giải quyết hết bảo mật.
+- **Redirects can change the HTTP method.** In the JDK HTTP client, `301` and `302` convert a `POST` request into `GET` when auto-redirecting. Statuses `307`/`308` are meant to preserve method/body; verify request body replayability and the server contract.
+- **Side-effecting requests must not be retried/redirected blindly.** For example, a POST creating an order may already have been processed by the server even if the client did not receive a success response. Use idempotency keys or proper status verification.
+- `NORMAL` only blocks **HTTPS → HTTP**; it is not a same-host-only policy. Redirects to another HTTPS origin can still occur, so enforce a separate trust policy when requests carry sensitive data.
+- Do not rely on “unlimited” redirect hops. The HTTP client limits/detects redirect chains per implementation; the application should still bound workflows and total timeouts.
+- For an endpoint that must never change origin, `NEVER` with manual `Location` validation is often simpler than trusting a generic redirect policy to cover all security concerns.
 
-## 6. Redirect thủ công khi cần kiểm soát domain và scheme
+## 6. Manual Redirects When Domain and Scheme Control Is Needed
 
-Nếu ứng dụng được phép theo redirect **chỉ trong một miền xác định**, có thể tắt tự động và kiểm tra URI mới:
+If the application is permitted to follow redirects **only within a specific domain**, disable auto-redirects and validate the new URI:
 
 ```java
 import java.net.URI;
@@ -296,34 +296,34 @@ static URI validateRedirect(URI current, String location) {
             || !"api.partner.example".equalsIgnoreCase(next.getHost())
             || next.getUserInfo() != null) {
         throw new SecurityException(
-                "Redirect không thuộc phạm vi được phép: " + next);
+                "Redirect outside allowed scope: " + next);
     }
     return next;
 }
 ```
 
-Đây là **một bước kiểm tra minh họa**, không phải trình xử lý redirect hoàn chỉnh. Trong ứng dụng thực tế cần giới hạn số bước, kiểm soát chuyển tiếp credential, xác thực danh sách origin hợp lệ (bao gồm port nếu cần), chính sách DNS/IP và ngăn truy cập dịch vụ nội bộ ngoài dự kiến. Nếu endpoint do người dùng nhập, đặc biệt lưu ý **Server-Side Request Forgery (SSRF)**: kiểm tra chuỗi hostname đơn thuần không giải quyết mọi trường hợp DNS rebinding hoặc proxy tùy biến.
+This is **an illustrative validation step**, not a complete redirect handler. Real applications must cap redirect hops, control credential forwarding, validate the allowed origin list (including ports if needed), enforce DNS/IP policies, and block unintended access to internal services. For user-supplied endpoints, pay special attention to **Server-Side Request Forgery (SSRF)**: checking only the hostname string does not cover all DNS rebinding or custom proxy cases.
 
-Một luồng kiểm soát thường là:
+A typical control flow is:
 
 ```mermaid
 flowchart TD
-    A["Gửi request với Redirect.NEVER"] --> B{"Nhận 3xx + Location?"}
-    B -- "Không" --> C["Xử lý HTTP response thông thường"]
-    B -- "Có" --> D["Resolve URI tương đối theo URI hiện tại"]
-    D --> E{"Scheme, origin, path, số bước hợp lệ?"}
-    E -- "Không" --> F["Từ chối và ghi nhận lỗi"]
-    E -- "Có" --> G["Quyết định method/body/header được phát lại"]
-    G --> H["Gửi request kế tiếp, trừ vào deadline chung"]
+    A["Send request with Redirect.NEVER"] --> B{"Received 3xx + Location?"}
+    B -- "No" --> C["Handle normal HTTP response"]
+    B -- "Yes" --> D["Resolve relative URI against current URI"]
+    D --> E{"Scheme, origin, path, hop count valid?"}
+    E -- "No" --> F["Reject and record error"]
+    E -- "Yes" --> G["Decide allowed method/body/headers to replay"]
+    G --> H["Send next request, deducting from overall deadline"]
 ```
 
-**Không tự động chuyển tiếp token/cookie/header `Authorization` sang một origin khác** chỉ vì nhận được `Location`. Việc đó phải là quyết định bảo mật rõ ràng; khi viết cơ chế redirect thủ công, đừng sao chép mọi header từ request trước một cách máy móc.
+**Never automatically forward tokens/cookies/`Authorization` headers to a different origin** simply because `Location` was returned. That must be an explicit security decision; when writing manual redirect logic, do not blindly copy all headers from the prior request.
 
-## 7. Proxy: mặc định hệ thống, proxy tường minh hoặc kết nối trực tiếp
+## 7. Proxies: System Default, Explicit Proxy, or Direct Connection
 
-**HTTP proxy** là một máy chủ trung gian được cấu hình để xử lý kết nối đến đích. Trong mạng doanh nghiệp, proxy có thể cần để đi ra Internet, kiểm soát truy cập, giám sát hoặc áp dụng chính sách mạng.
+An **HTTP proxy** is an intermediary server configured to handle connections to targets. In corporate networks, a proxy may be required to reach the Internet, enforce access control, monitor traffic, or apply network policy.
 
-`HttpClient.Builder.proxy(ProxySelector)` cho phép đặt proxy selector cho client:
+`HttpClient.Builder.proxy(ProxySelector)` sets the proxy selector for a client:
 
 ```java
 import java.net.InetSocketAddress;
@@ -336,22 +336,22 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn này **chỉ minh họa cấu hình**, không gọi một proxy thực. `ProxySelector.of` tạo selector dùng proxy đã chỉ định cho request HTTP/HTTPS. Cổng và hostname cần lấy từ cấu hình deployment đáng tin cậy, không ghi cố định credential vào source code.
+This snippet **only illustrates configuration** and does not contact an actual proxy. `ProxySelector.of` creates a selector using the given proxy for HTTP/HTTPS requests. Port and hostname should come from trusted deployment configuration; never hardcode credentials in source code.
 
-### Ba lựa chọn thường gặp
+### Three Common Options
 
-| Ý định | Cách cấu hình | Lưu ý |
+| Intent | How to Configure | Notes |
 |---|---|---|
-| Sử dụng chính sách proxy hệ thống | Không gọi `builder.proxy(...)` | JDK HTTP client sử dụng default proxy selector; không có nghĩa chắc chắn kết nối trực tiếp |
-| Dùng một HTTP proxy tường minh | `proxy(ProxySelector.of(address))` | Áp dụng selector này cho các request phù hợp; cần kiểm thử mạng/proxy thực |
-| Luôn kết nối trực tiếp, bỏ qua proxy mặc định | `proxy(HttpClient.Builder.NO_PROXY)` | Giá trị tiện ích hiện hành trong Java 27, phù hợp test localhost và trường hợp có chủ đích |
-| Quy tắc theo URI | `proxy(customProxySelector)` | Phải tự triển khai chọn proxy, xử lý URI và `connectFailed` |
+| Use system proxy policy | Omit `builder.proxy(...)` | JDK HTTP client uses the default proxy selector; does not guarantee direct connection |
+| Use an explicit HTTP proxy | `proxy(ProxySelector.of(address))` | Applies this selector to matching requests; test against real network/proxy |
+| Always connect directly, bypassing default proxy | `proxy(HttpClient.Builder.NO_PROXY)` | Current utility constant in Java 27, suited for localhost tests and intentional bypasses |
+| Per-URI rules | `proxy(customProxySelector)` | Must implement proxy selection, URI handling, and `connectFailed` |
 
-Một chi tiết dễ nhầm: `client.proxy()` trả `Optional<ProxySelector>` phản ánh selector **được cấu hình tường minh** trong builder. Optional rỗng **không** chứng minh client sẽ không dùng proxy; JDK implementation vẫn có thể sử dụng **default selector không công bố qua optional đó**.
+A subtle detail: `client.proxy()` returns `Optional<ProxySelector>` reflecting only the selector **explicitly configured** on the builder. An empty Optional **does not** prove the client uses no proxy; the JDK implementation may still use **a default selector not exposed through that Optional**.
 
-### System properties và thời điểm xây client
+### System Properties and Client Construction Time
 
-Default selector của JDK có thể đọc các system properties cho proxy, ví dụ:
+The JDK's default selector can read proxy system properties, such as:
 
 ```text
 -Dhttp.proxyHost=proxy.internal.example
@@ -360,13 +360,13 @@ Default selector của JDK có thể đọc các system properties cho proxy, v�
 -Dhttps.proxyPort=8080
 ```
 
-Các thuộc tính như `http.nonProxyHosts` có thể ảnh hưởng trường hợp bypass theo quy tắc Java. Chính sách proxy còn phụ thuộc việc triển khai `ProxySelector` và cấu hình môi trường; **không giả định biến môi trường kiểu `HTTP_PROXY`/`HTTPS_PROXY` luôn tự động được HttpClient Java hiểu giống mọi công cụ dòng lệnh khác**.
+Properties like `http.nonProxyHosts` can affect bypass behavior under Java rules. Proxy policy also depends on the `ProxySelector` implementation and environment configuration; **do not assume environment variables like `HTTP_PROXY`/`HTTPS_PROXY` are automatically understood by Java's HttpClient the same way as command-line tools**.
 
-Các giá trị mặc định toàn hệ thống được client tiếp nhận khi xây dựng. Đổi default proxy selector sau khi một client đã được tạo **không cập nhật tự động** cấu hình của client đó theo hợp đồng.
+System-wide defaults are captured when the client is built. Changing the default proxy selector after a client has already been created **does not automatically update** that client's configuration per contract.
 
-## 8. Proxy authentication, HTTPS và các lưu ý bảo mật
+## 8. Proxy Authentication, HTTPS, and Security Considerations
 
-Có thể cấu hình `Authenticator` cho HTTP client:
+An `Authenticator` can be configured on the HTTP client:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -377,37 +377,37 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn trên giả định `authenticator` là một `java.net.Authenticator` do ứng dụng cấu hình an toàn; không phải chương trình tự chạy.
+The snippet above assumes `authenticator` is a securely configured `java.net.Authenticator`; it is not a self-contained runnable program.
 
-Những nguyên tắc cần tuân thủ:
+Principles to follow:
 
-- **Không ghi mật khẩu/token vào URL, log hoặc source code.** Dùng kho bí mật và cơ chế xác thực được tổ chức cho phép; hạn chế vòng đời credential.
-- Proxy authentication và authentication tới **origin server** là hai vai trò khác nhau. Với `Authenticator` tự viết, kiểm tra `getRequestorType()` nếu cần quyết định credential tương ứng.
-- Với HTTPS qua HTTP proxy, kết nối thường dùng cơ chế tunnel (`CONNECT`) để thiết lập TLS đến origin; không phải lý do tắt kiểm tra chứng chỉ hoặc hostname.
-- API `HttpClient` không bảo đảm tự hỗ trợ mọi phương thức xác thực proxy của doanh nghiệp. JDK implementation hiện hành hỗ trợ giới hạn các cơ chế HTTP authentication; cần thử trong môi trường cụ thể.
-- Nếu ứng dụng tự đặt `Authorization` hoặc `Proxy-Authorization`, cách `Authenticator` được gọi có thể thay đổi. Đừng vô tình gửi token origin cho proxy hoặc ngược lại.
-- Trong ví dụ thử nghiệm, `HttpClient.Builder.NO_PROXY` chỉ là lựa chọn **không dùng proxy**, không phải một cách vượt kiểm soát egress của môi trường production.
+- **Never write passwords/tokens into URLs, logs, or source code.** Use a secrets store and organization-approved authentication mechanisms; minimize credential lifetimes.
+- Proxy authentication and authentication to the **origin server** are two distinct roles. In a custom `Authenticator`, check `getRequestorType()` if choosing credentials per role.
+- For HTTPS over an HTTP proxy, connections typically use tunneling (`CONNECT`) to establish TLS to the origin; that is no reason to disable certificate or hostname checks.
+- The `HttpClient` API does not guarantee built-in support for every enterprise proxy authentication scheme. The current JDK implementation supports a bounded set of HTTP authentication schemes; test in the target environment.
+- If the application sets `Authorization` or `Proxy-Authorization` manually, how `Authenticator` is invoked may change. Never accidentally send origin tokens to a proxy or vice versa.
+- In test examples, `HttpClient.Builder.NO_PROXY` simply opts **out of using a proxy**, not a way to bypass production egress controls.
 
-### Proxy selector tự viết cần xét cả lỗi kết nối
+### Custom Proxy Selectors Must Handle Connection Failures
 
-Một implementation `ProxySelector` tùy biến phải có `select(URI)` và `connectFailed(URI, SocketAddress, IOException)`. `select` có thể chọn các proxy tùy scheme/host hoặc `Proxy.NO_PROXY` cho địa chỉ nội bộ, nhưng phải chịu trách nhiệm ngăn bypass ngoài chính sách. Không giả định mọi client/protocol đi qua một selector theo cùng cách, và hãy kiểm thử khi proxy không khả dụng.
+A custom `ProxySelector` implementation must implement `select(URI)` and `connectFailed(URI, SocketAddress, IOException)`. `select` can return proxies by scheme/host or `Proxy.NO_PROXY` for internal addresses, while remaining responsible for preventing policy bypasses. Do not assume all clients/protocols use a selector identically, and test behavior when the proxy is unreachable.
 
-## 9. Quản lý kết nối: tái sử dụng `HttpClient` thay vì tạo liên tục
+## 9. Connection Management: Reuse `HttpClient` Instead of Recreating It
 
-Một `HttpClient` sau khi được xây dựng có thể gửi **nhiều request**, kể cả từ nhiều phần mã cùng sử dụng. JDK implementation thường có **connection pool gắn với từng client** để tái sử dụng những kết nối còn phù hợp.
+Once built, an `HttpClient` can send **many requests**, even across multiple parts of the codebase. The JDK implementation typically maintains a **per-client connection pool** to reuse eligible connections.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng dùng chung HttpClient"] --> R1["GET /items"]
+    A["Application shares HttpClient"] --> R1["GET /items"]
     A --> R2["GET /orders"]
     A --> R3["POST /events"]
-    R1 --> P["Pool kết nối do client quản lý"]
+    R1 --> P["Client-managed connection pool"]
     R2 --> P
     R3 --> P
-    P --> S["Origin HTTP/HTTPS"]
+    P --> S["HTTP/HTTPS Origin"]
 ```
 
-**Mẫu sử dụng tốt:** tạo client theo vòng đời ứng dụng/dịch vụ và dùng lại khi nhiều request có **cùng chính sách redirect, proxy, TLS và kết nối**.
+**Good usage pattern:** create the client scoped to the application/service lifecycle and reuse it when multiple requests share **the same redirect, proxy, TLS, and connection policies**.
 
 ```java
 import java.net.http.HttpClient;
@@ -430,28 +430,28 @@ public final class ApiTransport implements AutoCloseable {
 }
 ```
 
-Đây là ví dụ *quản lý tài nguyên*; lớp bao `ApiTransport` còn cần giới hạn phạm vi truy cập và chính sách lỗi nếu đưa vào ứng dụng thực tế. Có thể chia sẻ `HttpClient`, nhưng **không nên chia sẻ một `HttpRequest.Builder` mutable** rồi sửa đồng thời ở nhiều thread. Mỗi request nên có builder riêng.
+This is a *resource-management* example; an `ApiTransport` wrapper also needs access-scope limits and error policies in a production app. You can share `HttpClient`, but **never share a mutable `HttpRequest.Builder`** across concurrent threads. Each request should use its own builder.
 
-### Vì sao không tạo client mới ở mỗi lần gọi API?
+### Why Not Create a New Client on Every API Call?
 
 ```java
-// Không nên là cách mặc định trong hot path:
+// Should not be the default on a hot path:
 try (HttpClient client = HttpClient.newHttpClient()) {
     return client.send(request, HttpResponse.BodyHandlers.ofString());
 }
 ```
 
-Đoạn này hợp lệ trong chương trình nhỏ, nhưng nếu thực hiện mỗi request trong dịch vụ dài hạn có thể làm mất cơ hội tái sử dụng connection pool, lặp lại thiết lập TCP/TLS, tăng chi phí hệ thống và gây nhiều kết nối hơn cần thiết. Các connection pool **thường không dùng chung giữa các instance** `HttpClient` khác nhau.
+This snippet is fine in a tiny script, but doing it per request in a long-running service forfeits connection pool reuse, repeats TCP/TLS handshakes, raises system overhead, and opens more connections than necessary. Connection pools are **generally not shared across separate `HttpClient` instances**.
 
-Việc tái sử dụng vẫn phụ thuộc server, proxy, phiên bản HTTP, chính sách kết nối và lỗi mạng. Không có bảo đảm một request thứ hai chắc chắn sẽ sử dụng đúng socket của request trước.
+Reuse still depends on the server, proxy, HTTP version, connection policies, and network errors. There is no guarantee a second request will definitely reuse the exact socket from the previous request.
 
-### Connection pool không phải cache response
+### A Connection Pool Is Not a Response Cache
 
-Giữ `HttpClient` lâu hơn giúp chia sẻ **kết nối/tài nguyên truyền tải**, không có nghĩa client mặc nhiên cache response như một cache HTTP đầy đủ. `GET` lần sau vẫn là một request mới trừ khi có cơ chế cache riêng theo hợp đồng ứng dụng.
+Keeping `HttpClient` around shares **connections/transport resources**; it does not mean the client caches HTTP responses like a full HTTP cache. A subsequent `GET` is still a fresh request unless an application-level cache is added per contract.
 
-## 10. Phiên bản giao thức: HTTP/1.1, HTTP/2 và HTTP/3 trong Java 27
+## 10. Protocol Versions: HTTP/1.1, HTTP/2, and HTTP/3 in Java 27
 
-Java 27 hỗ trợ các giá trị `HttpClient.Version.HTTP_1_1`, `HTTP_2` và `HTTP_3`. JDK HTTP client mặc định **ưu tiên HTTP/2**, nhưng việc thực sự dùng phiên bản nào còn phụ thuộc server, khả năng thương lượng TLS/ALPN, proxy và các hạn chế cấu hình.
+Java 27 supports `HttpClient.Version.HTTP_1_1`, `HTTP_2`, and `HTTP_3`. The JDK HTTP client defaults to **preferring HTTP/2**, though the version actually used depends on the server, TLS/ALPN negotiation, proxies, and configuration constraints.
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -465,7 +465,7 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Khi đã có phản hồi, kiểm tra **giao thức thực tế**:
+Once a response arrives, inspect the **actual protocol**:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -474,33 +474,33 @@ HttpResponse<String> response = client.send(
 System.out.println("Used HTTP version: " + response.version());
 ```
 
-| Phiên bản | Ý nghĩa khi quản lý kết nối |
+| Version | Connection Management Implications |
 |---|---|
-| HTTP/1.1 | Có thể tái sử dụng các kết nối đủ điều kiện; nhiều request đồng thời có thể cần nhiều connection |
-| HTTP/2 | Có thể multiplex nhiều stream trên cùng kết nối khi giao thức và hệ thống hỗ trợ |
-| HTTP/3 | Giao thức mới trên QUIC, được JDK HTTP client của Java 27 hỗ trợ; khả năng sử dụng phụ thuộc thương lượng, môi trường mạng, TLS và tùy chọn tương ứng |
+| HTTP/1.1 | Can reuse eligible connections; concurrent requests may require multiple connections |
+| HTTP/2 | Can multiplex multiple streams over a single connection when supported by protocol and system |
+| HTTP/3 | Newer protocol over QUIC, supported by Java 27's JDK HTTP client; usability depends on negotiation, network environment, TLS, and relevant options |
 
-Đặt `version(HTTP_2)` hoặc `version(HTTP_3)` biểu thị **mức ưu tiên/yêu cầu cấu hình giao thức**, không có nghĩa mọi response đều chắc chắn dùng phiên bản đó. Khi không đáp ứng được lựa chọn phiên bản, API có thể dùng phiên bản khác theo khả năng thương lượng, hoặc lỗi với những cấu hình không hỗ trợ trường hợp cụ thể. Hãy dựa vào `response.version()` và tài liệu triển khai thay vì giả định.
+Setting `version(HTTP_2)` or `version(HTTP_3)` expresses a **protocol preference/configuration request**, not a guarantee that every response uses that version. When the chosen version cannot be satisfied, the API may fall back per negotiation or fail under configurations that do not support a given case. Rely on `response.version()` and implementation documentation rather than assumptions.
 
-**Không tự chỉnh sửa những header điều khiển truyền tải** như `Connection` hoặc `Content-Length` để “ép” pooling; một số header bị HTTP client hạn chế và các quyết định quản lý kết nối phụ thuộc implementation.
+**Do not manually tweak transport-control headers** such as `Connection` or `Content-Length` to “force” pooling; some headers are restricted by the HTTP client and connection-management decisions belong to the implementation.
 
-## 11. Response body quyết định request đã hoàn tất hay chưa
+## 11. The Response Body Determines Whether a Request Is Complete
 
-Một request không nhất thiết được coi là hoàn tất chỉ vì bạn đã nhận được `HttpResponse`. Điều đó phụ thuộc `BodyHandler<T>`:
+A request is not necessarily finished just because you received `HttpResponse`. That depends on `BodyHandler<T>`:
 
-| BodyHandler | Kết quả `T` | Vòng đời/chi phí cần nhớ |
+| BodyHandler | Result `T` | Lifecycle / Cost to Remember |
 |---|---|---|
-| `BodyHandlers.ofString()` | `String` | Tích lũy toàn bộ body thành chuỗi; không nên dùng cho nội dung quá lớn hoặc không tin cậy mà không giới hạn |
-| `BodyHandlers.ofByteArray()` | `byte[]` | Lưu toàn bộ body trong bộ nhớ |
-| `BodyHandlers.ofFile(path)` | `Path` | Ghi body xuống file; cần chính sách đích, dung lượng, lỗi và dọn dẹp |
-| `BodyHandlers.discarding()` | `Void` | Tiêu thụ và bỏ body, hữu ích khi không cần nội dung |
-| `BodyHandlers.ofInputStream()` | `InputStream` | Streaming; **caller phải đọc hết hoặc đóng** stream |
-| `BodyHandlers.ofLines()` | `Stream<String>` | Streaming; **caller phải đóng** stream |
-| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Caller phải subscribe/tiêu thụ hoặc cancel theo hợp đồng để request hoàn tất |
+| `BodyHandlers.ofString()` | `String` | Accumulates entire body into a string; avoid on huge or untrusted content without bounds |
+| `BodyHandlers.ofByteArray()` | `byte[]` | Stores entire body in memory |
+| `BodyHandlers.ofFile(path)` | `Path` | Writes body to disk; requires destination, size, error, and cleanup policies |
+| `BodyHandlers.discarding()` | `Void` | Consumes and discards body, useful when content isn't needed |
+| `BodyHandlers.ofInputStream()` | `InputStream` | Streaming; **caller must read to end or close** stream |
+| `BodyHandlers.ofLines()` | `Stream<String>` | Streaming; **caller must close** stream |
+| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Caller must subscribe/consume or cancel per contract for the request to complete |
 
-Các body handlers có sẵn **không tự ném lỗi chỉ vì HTTP status là `404` hoặc `500`**. Bạn phải kiểm tra `response.statusCode()` và quyết định cách xử lý body lỗi.
+Built-in body handlers **do not throw errors merely because HTTP status is `404` or `500`**. You must check `response.statusCode()` and decide how to handle error bodies.
 
-### Đọc streaming body đúng cách
+### Reading Streaming Bodies Properly
 
 ```java
 import java.io.IOException;
@@ -519,7 +519,7 @@ static byte[] readSmallResponse(
     try (InputStream body = response.body()) {
         if (response.statusCode() != 200) {
             throw new IOException(
-                    "HTTP status không mong đợi: "
+                    "Unexpected HTTP status: "
                             + response.statusCode());
         }
         return body.readNBytes(1_024);
@@ -527,19 +527,19 @@ static byte[] readSmallResponse(
 }
 ```
 
-Đây là đoạn **minh họa đọc tối đa 1 KiB**, không phải hàm tải file. Vì chỉ đọc một phần, việc đóng stream có thể khiến kết nối không còn tái sử dụng được; điều quan trọng là **giải phóng request/tài nguyên đúng cách**. Nếu muốn đọc hết response, dùng vòng lặp tiêu thụ có kiểm soát, hoặc body handler thích hợp.
+This snippet **illustrates reading at most 1 KiB**, not a file-download function. Because only a prefix is read, closing the stream early may prevent the connection from being reused; what matters is **releasing the request/resources properly**. To read the full response, use a bounded consumption loop or an appropriate body handler.
 
-Đặc biệt với response rất lớn, nên giới hạn tổng byte được chấp nhận để tránh cạn bộ nhớ/ổ đĩa. `Content-Length` có thể thiếu hoặc không đáng tin cậy đối với nguồn không tin cậy; chỉ dựa vào header này là không đủ.
+Especially with very large responses, cap accepted total bytes to avoid exhausting memory/disk. `Content-Length` may be absent or unreliable for untrusted sources; relying on this header alone is insufficient.
 
-### Vì sao body stream có thể làm `close()` bị chờ lâu?
+### Why Can a Body Stream Make `close()` Wait Long?
 
-Với `ofInputStream` hoặc `ofLines`, `send` có thể trả về khi **headers đã nhận đủ**, trước khi body được đọc hết. Nếu caller bỏ quên stream mà không đọc, đóng hoặc cancel, request có thể vẫn còn dang dở và cản trở việc giải phóng tài nguyên hoặc shutdown client. Đối với `ofPublisher`, subscription cần được tiêu thụ hoặc hủy phù hợp.
+With `ofInputStream` or `ofLines`, `send` may return once **headers are received**, before the body is fully read. If the caller abandons the stream without reading, closing, or cancelling, the request can remain unfinished and block resource release or client shutdown. For `ofPublisher`, the subscription must be consumed or cancelled properly.
 
-Nên có quy ước rõ: **ai nhận stream thì người đó chịu trách nhiệm đóng**, trừ khi một lớp khác đã nhận quyền sở hữu một cách tường minh. Không giấu `InputStream` trong một object rồi không có phương thức `close()` tương ứng.
+Adopt a clear convention: **whoever receives the stream owns closing it**, unless another layer explicitly takes ownership. Never hide an `InputStream` inside an object lacking a `close()` method.
 
-## 12. Vòng đời `HttpClient`: `close`, `shutdown` và `shutdownNow`
+## 12. `HttpClient` Lifecycle: `close`, `shutdown`, and `shutdownNow`
 
-Trong Java 27, `HttpClient` triển khai `AutoCloseable`, vì vậy có thể sử dụng `try`-with-resources trong chương trình ngắn:
+In Java 27, `HttpClient` implements `AutoCloseable`, allowing `try`-with-resources in short-lived programs:
 
 ```java
 try (HttpClient client = HttpClient.newBuilder().build()) {
@@ -549,39 +549,39 @@ try (HttpClient client = HttpClient.newBuilder().build()) {
 }
 ```
 
-Với ứng dụng server chạy dài hạn, nên **quản lý một client theo vòng đời service** rồi đóng khi ứng dụng dừng, thay vì `close()` sau mỗi request.
+For long-running server applications, **manage one client per service lifecycle** and close it when the application stops, rather than calling `close()` after every request.
 
-| API vòng đời | Tác dụng |
+| Lifecycle API | Effect |
 |---|---|
-| `client.shutdown()` | Bắt đầu shutdown có trật tự: ngừng nhận request mới, cho request đã gửi tiếp tục hoàn thành; không chờ |
-| `client.awaitTermination(duration)` | Chờ client kết thúc trong khoảng cho trước; có thể trả `false` khi timeout |
-| `client.isTerminated()` | Xác nhận đã kết thúc sau shutdown, theo hợp đồng implementation |
-| `client.close()` | Bắt đầu orderly shutdown rồi **chờ** các operation hoàn thành; có thể chặn lâu |
-| `client.shutdownNow()` | Cố gắng shutdown ngay, có thể hủy request đang chạy; **best effort**, không bảo đảm dừng tức thời |
+| `client.shutdown()` | Initiates orderly shutdown: stops accepting new requests, lets already-submitted requests finish; does not wait |
+| `client.awaitTermination(duration)` | Waits for the client to terminate within the given duration; may return `false` on timeout |
+| `client.isTerminated()` | Reports whether termination finished after shutdown, per implementation contract |
+| `client.close()` | Starts orderly shutdown and **waits** for operations to complete; can block for a long time |
+| `client.shutdownNow()` | Attempts immediate shutdown, potentially cancelling running requests; **best effort**, no instant-stop guarantee |
 
-Các phương thức quản lý vòng đời này được bổ sung cho `HttpClient` từ Java 21 và hiện còn được hỗ trợ trong Java 27.
+These lifecycle methods were added to `HttpClient` in Java 21 and remain supported in Java 27.
 
-### Shutdown có thời hạn
+### Bounded Shutdown
 
-Nếu một dịch vụ cần shutdown nhưng không thể chờ mãi:
+If a service must shut down without waiting forever:
 
 ```java
 client.shutdown();
 
 if (!client.awaitTermination(java.time.Duration.ofSeconds(5))) {
-    client.shutdownNow(); // yêu cầu cưỡng bức best effort
+    client.shutdownNow(); // best-effort forced shutdown request
 }
 ```
 
-Đặt đoạn này trong method có `throws InterruptedException` hoặc xử lý interruption đúng cách. `shutdownNow()` **không có hợp đồng bảo đảm** mọi hoạt động đã kết thúc ngay sau khi gọi. Nếu cần theo dõi hết tài nguyên, dùng thêm quan sát/điều phối vòng đời và tránh bỏ quên streaming bodies.
+Place this in a method declaring `throws InterruptedException` or handle interruption properly. `shutdownNow()` **has no contractual guarantee** that every activity terminates the instant it returns. If full resource tracking is required, add lifecycle monitoring/coordination and avoid abandoning streaming bodies.
 
-**Không để một body stream chưa tiêu thụ làm shutdown kẹt vô hạn.** `close()` không phải “đóng socket bất kể đang có request nào”; nó cố gắng kết thúc những operation trước đó một cách có trật tự.
+**Never let an unconsumed body stream stall shutdown indefinitely.** `close()` is not “close sockets regardless of active requests”; it attempts to finish prior operations in an orderly fashion.
 
-## 13. `sendAsync`, timeout và hủy HTTP exchange
+## 13. `sendAsync`, Timeouts, and Cancelling an HTTP Exchange
 
-`HttpClient.sendAsync(...)` trả về một `CompletableFuture<HttpResponse<T>>`. Thao tác này cho phép ứng dụng kết hợp các request bất đồng bộ, nhưng vẫn phải phân biệt **future hoàn thành** với **server chắc chắn không còn xử lý request**.
+`HttpClient.sendAsync(...)` returns a `CompletableFuture<HttpResponse<T>>`. This lets applications compose asynchronous requests, while still requiring you to distinguish **future completion** from **certainty that the server stopped processing the request**.
 
-Ví dụ gửi request bất đồng bộ:
+Asynchronous request example:
 
 ```java
 import java.net.http.HttpClient;
@@ -599,31 +599,31 @@ pending.thenAccept(response -> {
 });
 ```
 
-Đoạn mã này giả định `client` và `request` đã được tạo, và **phải có chiến lược quản lý vòng đời** của future/client trong ứng dụng thực tế. Chỉ viết `thenAccept` không bảo đảm main thread tự chờ cho callback hoàn tất trước khi thoát chương trình.
+This snippet assumes `client` and `request` are already created, and **requires a lifecycle strategy** for futures/clients in a real app. Writing `thenAccept` alone does not guarantee the main thread waits for the callback to finish before the program exits.
 
-### Hủy một future do HTTP client JDK trả về
+### Cancelling a Future Returned by the JDK HTTP Client
 
-Với JDK HTTP client, các `CompletableFuture` do `sendAsync` trả về **có khả năng hủy HTTP exchange theo best effort**:
+With the JDK HTTP client, the `CompletableFuture` returned by `sendAsync` **supports best-effort cancellation of the HTTP exchange**:
 
 ```java
 CompletableFuture<HttpResponse<String>> pending =
         client.sendAsync(
                 request, HttpResponse.BodyHandlers.ofString());
 
-// Khi caller thật sự muốn hủy:
+// When the caller genuinely wants to cancel:
 pending.cancel(true);
 ```
 
-Đặc biệt lưu ý:
+Note carefully:
 
-- JDK implementation **cố gắng hủy HTTP exchange** để giải phóng tài nguyên khi hủy một future chưa hoàn tất. Hủy **không được bảo đảm xảy ra ngay**; request có thể đã được server nhận và xử lý.
-- Với HTTP/1.1, việc hủy có thể khiến kết nối bị đóng đột ngột; với HTTP/2, có thể reset stream. Tính tái sử dụng kết nối sau đó không được giả định.
-- `CompletableFuture.cancel(true)` của **một CompletableFuture thông thường** không tự có cơ chế interrupt công việc nền. `sendAsync` của JDK HTTP client có cơ chế hủy **đặc thù** cho future mà client trả về; đừng đánh đồng hai trường hợp.
-- `future.orTimeout(...)` chỉ cấu hình một cách hoàn thành future khi quá thời gian, **không thay cho** một chính sách hủy HTTP exchange nếu caller muốn dừng. Ưu tiên `HttpRequest.timeout(...)` cho timeout của HTTP request và gọi `cancel(...)` có chủ đích khi cần hủy.
+- The JDK implementation **attempts to cancel the HTTP exchange** to release resources when an incomplete future is cancelled. Cancellation **is not guaranteed to happen immediately**; the request may already have been received and processed by the server.
+- With HTTP/1.1, cancellation may abruptly close the connection; with HTTP/2, it may reset the stream. Subsequent connection reuse should not be assumed.
+- `CompletableFuture.cancel(true)` on a **plain CompletableFuture** has no built-in mechanism to interrupt background work. The JDK HTTP client's `sendAsync` implements **special** cancellation behavior on the futures it returns; do not conflate the two cases.
+- `future.orTimeout(...)` only configures how the future completes on timeout, and **does not substitute** for an HTTP exchange cancellation policy when the caller wants to stop work. Prefer `HttpRequest.timeout(...)` for HTTP request timeouts and call `cancel(...)` intentionally when cancellation is desired.
 
-### Một timeout từ caller không tự hủy future
+### A Caller Timeout Does Not Automatically Cancel the Future
 
-Khi cần giới hạn **thời gian caller chờ**:
+When bounding **how long the caller waits**:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -643,59 +643,59 @@ static HttpResponse<String> awaitOrCancel(
 }
 ```
 
-Helper này minh họa việc chủ động yêu cầu hủy khi caller bị timeout hoặc interrupt. Khi đang dùng `HttpRequest.timeout`, cần tránh một “rừng timeout” mâu thuẫn giữa request, future và deadline nghiệp vụ: đặt trách nhiệm rõ cho từng lớp.
+This helper demonstrates explicitly requesting cancellation when the caller times out or is interrupted. When also using `HttpRequest.timeout`, avoid a conflicting “forest of timeouts” across request, future, and business deadline: assign clear responsibilities to each layer.
 
-### Request bị interrupt khi gọi `send` đồng bộ
+### Request Interruption During Synchronous `send`
 
-Nếu thread đang đợi `client.send(...)` bị interrupt, JDK HTTP client **cố gắng hủy exchange** và ném `InterruptedException`. Tuy vậy, server có thể đã xử lý request và việc giải phóng tài nguyên có thể hoàn tất bất đồng bộ. Khi chuyển exception cho tầng trên, không mặc định request chưa hề được gửi.
+If a thread waiting in `client.send(...)` is interrupted, the JDK HTTP client **attempts to cancel the exchange** and throws `InterruptedException`. Even so, the server may already have processed the request, and resource cleanup may finish asynchronously. When propagating the exception upward, never assume the request was never sent.
 
-## 14. Retry, timeout tổng và idempotency của nghiệp vụ
+## 14. Retries, Overall Timeouts, and Business Idempotency
 
-Một lần timeout hoặc lỗi mạng không cho biết chắc chắn **server đã xử lý request hay chưa**. Điều này đặc biệt nguy hiểm khi retry một `POST` chuyển tiền hoặc tạo giao dịch.
+A timeout or network error does not tell you for sure **whether the server already processed the request**. This is especially dangerous when retrying a `POST` that transfers money or creates a transaction.
 
-Ví dụ timeline:
+Example timeline:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: POST tạo giao dịch
-    S->>S: Đã ghi giao dịch
-    S--xC: Response bị mất / chậm
-    Note over C: Client hết timeout
-    C->>S: Retry cùng POST
-    Note over S: Có nguy cơ tạo giao dịch lần hai
+    C->>S: POST create transaction
+    S->>S: Transaction committed
+    S--xC: Response lost / delayed
+    Note over C: Client times out
+    C->>S: Retry same POST
+    Note over S: Risk of creating duplicate transaction
 ```
 
-Chọn chính sách retry theo **ý nghĩa nghiệp vụ và HTTP method**:
+Choose retry policy by **business semantics and HTTP method**:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Guidance |
 |---|---|
-| `GET` đọc dữ liệu, retry được theo hợp đồng | Có thể retry số lần giới hạn khi gặp lỗi tạm thời |
-| `POST` tạo giao dịch | Cần idempotency key/hợp đồng khử trùng và xác minh trạng thái, không retry mù |
-| HTTP `429` | Tôn trọng chính sách rate limit, cân nhắc `Retry-After` |
-| HTTP `503` | Cân nhắc retry có backoff nếu endpoint/idempotency cho phép |
-| HTTP `401`/`403` | Kiểm tra credential/permission; không mặc định retry nhiều lần |
-| Lỗi chứng chỉ TLS | Điều tra trust/hostname; **không tắt kiểm tra TLS** hoặc retry vô hạn |
-| Timeout kết nối | Có thể không tạo kết nối mới kịp; vẫn cần giới hạn retry và xem xét hiệu ứng nếu đã có lần gửi trước |
+| `GET` reading data, retryable per contract | May retry a bounded number of times on transient errors |
+| `POST` creating a transaction | Requires idempotency key/dedup contract and status verification; never retry blindly |
+| HTTP `429` | Respect rate-limit policy, consider `Retry-After` |
+| HTTP `503` | Consider retry with backoff if endpoint/idempotency permits |
+| HTTP `401`/`403` | Check credentials/permissions; do not retry repeatedly by default |
+| TLS certificate errors | Investigate trust/hostname; **never disable TLS checks** or retry infinitely |
+| Connect timeout | New connection may not have formed in time; still bound retries and review effects if prior sends occurred |
 
-Thay vì `retry` ngay và vô hạn, ưu tiên **bounded retries + backoff + jitter + deadline chung**, đồng thời phân biệt timeout của **mỗi request** và ngân sách thời gian của toàn bộ workflow.
+Instead of immediate, infinite `retry`, prefer **bounded retries + backoff + jitter + overall deadline**, distinguishing **per-request** timeout from the entire workflow's time budget.
 
-Giả sử quy trình có 8 giây để hoàn tất tất cả bước:
+Suppose a workflow has 8 seconds to complete all steps:
 
-1. Lấy thời điểm bắt đầu bằng `System.nanoTime()`, xây dựng deadline đơn điệu.
-2. Trước mỗi lần thử, tính lại thời gian **còn lại**.
-3. Đặt `HttpRequest.timeout` không dài hơn ngân sách còn lại.
-4. Khi lỗi có thể thử lại, chờ backoff hữu hạn, tránh vượt deadline.
-5. Hết deadline thì dừng retry và trả lỗi rõ ràng cho caller.
+1. Capture start time via `System.nanoTime()` to build a monotonic deadline.
+2. Before each attempt, recompute **remaining** time.
+3. Set `HttpRequest.timeout` no longer than the remaining budget.
+4. On a retryable error, wait a bounded backoff without exceeding the deadline.
+5. Once the deadline expires, stop retrying and return a clear error to the caller.
 
-Không dùng `System.currentTimeMillis()` đơn thuần để tính khoảng thời gian chờ khi đồng hồ hệ thống có thể bị điều chỉnh; `System.nanoTime()` phù hợp để đo khoảng thời gian trong tiến trình.
+Do not rely solely on `System.currentTimeMillis()` to measure wait intervals when the system clock may be adjusted; `System.nanoTime()` is suited for measuring elapsed time within a process.
 
-## 15. Giới hạn mức đồng thời: connection pool không phải backpressure
+## 15. Concurrency Limits: A Connection Pool Is Not Backpressure
 
-Tái sử dụng connection pool giúp giảm chi phí thiết lập kết nối, nhưng **không** giới hạn tự động số yêu cầu mà ứng dụng đẩy tới một dịch vụ bên ngoài theo đúng capacity nghiệp vụ.
+Reusing a connection pool lowers connection setup overhead, but **does not** automatically limit how many requests your application pushes onto an external service within its business capacity.
 
-Ví dụ bảo vệ một HTTP endpoint bằng `Semaphore`:
+Example protecting an HTTP endpoint with a `Semaphore`:
 
 ```java
 import java.io.IOException;
@@ -725,15 +725,15 @@ final class LimitedApiClient {
 }
 ```
 
-Ví dụ giới hạn tối đa **20 lời gọi `send` đang thực hiện đồng thời trong cùng instance `LimitedApiClient`**. Với `ofString`, `send` thường trả về sau khi body được tiêu thụ xong theo handler, nên thời gian giữ permit bao phủ phần tải body tương ứng.
+This limits concurrency to at most **20 simultaneous `send` calls on the same `LimitedApiClient` instance**. With `ofString`, `send` normally returns after the body has been consumed per handler, so holding the permit spans the corresponding body download.
 
-Nếu đổi thành `BodyHandlers.ofInputStream()`, `send` có thể trả trước khi body đọc hết; **không được nhả permit sớm** rồi tin rằng chỉ có 20 request thực sự đang chiếm tài nguyên mạng. Khi dùng streaming, permit cần gắn với **toàn bộ vòng đời body** và được nhả sau khi đọc/đóng đúng cách.
+If switched to `BodyHandlers.ofInputStream()`, `send` may return before the body is fully read; **do not release the permit early** and assume only 20 requests actually occupy network resources. With streaming, the permit must span the **entire body lifecycle** and be released only after reading/closing properly.
 
-Giới hạn đồng thời cũng nên xét những tài nguyên như connection pool ở server, quota API, memory buffer, socket và thread/executor. `Semaphore` không tự có timeout khi `acquire()`: nếu không muốn đợi vô hạn, dùng `tryAcquire(timeout, unit)` và trả lỗi/backpressure theo hợp đồng.
+Concurrency limits should also consider resources like server connection pools, API quotas, memory buffers, sockets, and threads/executors. `Semaphore.acquire()` has no built-in timeout: if you cannot wait forever, use `tryAcquire(timeout, unit)` and return an error/backpressure signal per contract.
 
-## 16. HTTP status, lỗi transport và thứ tự xử lý response
+## 16. HTTP Status, Transport Errors, and Response Handling Order
 
-Một phản hồi HTTP có status `404`, `429` hay `503` **vẫn có thể là một response được nhận thành công ở tầng truyền tải**. `HttpClient.send` không biến mọi mã `4xx`/`5xx` thành `IOException`. Vì vậy:
+An HTTP response with status `404`, `429`, or `503` **is still a response received successfully at the transport layer**. `HttpClient.send` does not turn `4xx`/`5xx` codes into `IOException`. Thus:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -749,11 +749,11 @@ if (status >= 200 && status < 300) {
 }
 ```
 
-Các method `handleSuccess`, `handleTemporaryFailure` và `handleHttpError` trong snippet đại diện hành vi ứng dụng, không phải API Java có sẵn. Với response body lớn hoặc nhạy cảm, không nên log toàn bộ nội dung lỗi.
+`handleSuccess`, `handleTemporaryFailure`, and `handleHttpError` in the snippet represent application behavior, not built-in Java APIs. For large or sensitive response bodies, avoid logging the entire error content.
 
-### Đọc status và headers mà không gây rò tài nguyên
+### Reading Status and Headers Without Leaking Resources
 
-Nếu không cần body, `BodyHandlers.discarding()` là lựa chọn phù hợp cho nhiều request:
+If the body is not needed, `BodyHandlers.discarding()` is suitable for many requests:
 
 ```java
 HttpResponse<Void> response = client.send(
@@ -762,64 +762,64 @@ HttpResponse<Void> response = client.send(
 System.out.println(response.statusCode());
 ```
 
-Tuy nhiên, nếu cần phân tích phản hồi lỗi có payload, `discarding` sẽ không giữ dữ liệu đó. Chọn `BodyHandler` theo dung lượng và mục đích từ trước; có thể viết custom `BodyHandler` nếu cần xử lý khác nhau tùy status code.
+However, if you need to inspect error payloads, `discarding` will not retain that data. Choose a `BodyHandler` up front based on size and purpose; a custom `BodyHandler` can handle bodies differently depending on status code.
 
-**Thứ tự đề xuất khi xử lý response:** xác nhận status → áp dụng chính sách retry/error → parse đúng định dạng body → kiểm tra schema/validation → chỉ sau đó cập nhật trạng thái nghiệp vụ.
+**Recommended response handling order:** verify status → apply retry/error policy → parse body in expected format → validate schema/fields → only then update business state.
 
-## 17. TLS, redirects và proxy là một chuỗi tin cậy
+## 17. TLS, Redirects, and Proxies Form a Trust Chain
 
-Với HTTPS, Java HTTP client dùng cấu hình TLS (`SSLContext`, `SSLParameters`) để xác minh kết nối theo chính sách của JDK và ứng dụng. Proxy có thể là trung gian kết nối nhưng **không thay** yêu cầu kiểm tra danh tính origin và certificate chain.
+With HTTPS, the Java HTTP client uses TLS configuration (`SSLContext`, `SSLParameters`) to verify connections per JDK and application policy. A proxy can intermediate connections, yet **does not replace** verifying origin identity and certificate chains.
 
-Những quy tắc an toàn còn hiện hành:
+Current safety rules:
 
-- Dùng `https://` cho dữ liệu bí mật; `http://` trong ví dụ phần 3 chỉ dùng với loopback để không cần chứng chỉ thử nghiệm.
-- Không tắt certificate hoặc hostname verification để “sửa nhanh” lỗi proxy/TLS. Cần cài đúng truststore, certificate chain hoặc cấu hình mTLS theo chính sách.
-- Với redirect tự động, `NORMAL` ngăn HTTPS → HTTP nhưng không kiểm soát mọi cross-origin redirect.
-- Không chuyển tiếp `Authorization`, cookie nhạy cảm hay header bí mật sang URL mới không được phê duyệt.
-- Không ghi credential, access token, query string chứa secret hoặc body bí mật vào logs/metrics.
-- Nếu URL đến từ người dùng, cần ngăn SSRF ở cả URL gốc **và các redirect**, kể cả DNS/IP và mạng nội bộ.
-- Tách cấu hình proxy, truststore và credential theo môi trường; một HTTP client được xây dựng bằng cấu hình cũ không phải lúc nào tự nhận thay đổi toàn hệ thống lúc runtime.
+- Use `https://` for sensitive data; `http://` in section 3's example is only for loopback to avoid needing test certificates.
+- Never disable certificate or hostname verification to “quick-fix” proxy/TLS errors. Install the proper truststore, certificate chain, or mTLS configuration per policy.
+- With automatic redirects, `NORMAL` blocks HTTPS → HTTP downgrades but does not restrict all cross-origin redirects.
+- Never forward `Authorization`, sensitive cookies, or secret headers to an unapproved new URL.
+- Never write credentials, access tokens, query strings containing secrets, or confidential bodies into logs/metrics.
+- If a URL comes from a user, prevent SSRF on both the initial URL **and redirects**, including DNS/IPs and internal networks.
+- Separate proxy, truststore, and credential configurations by environment; an already-built HTTP client does not always pick up system-wide runtime changes automatically.
 
-HTTPS giúp bảo vệ trên đường truyền khi cấu hình đúng, nhưng **không** thay cho xác thực và ủy quyền HTTP cũng như validation dữ liệu.
+HTTPS protects data in transit when configured properly, yet **does not** replace HTTP authentication/authorization or input validation.
 
-## 18. Chẩn đoán lỗi: phân biệt mạng, HTTP status và timeout
+## 18. Diagnosing Errors: Separating Network, HTTP Status, and Timeouts
 
-Khi một request thất bại, thông điệp “API không gọi được” là không đủ để quyết định retry hay đổi cấu hình. Hãy phân loại lỗi:
+When a request fails, a message like “API call failed” is not enough to decide on retries or config changes. Classify errors:
 
-| Dấu hiệu/exception | Ý nghĩa thường gặp | Hướng điều tra |
+| Symptom / Exception | Typical Meaning | Investigation Direction |
 |---|---|---|
-| `UnknownHostException` | Không phân giải được hostname | Kiểm tra DNS, tên host, môi trường mạng |
-| `ConnectException` | Không kết nối được tới điểm đích/proxy | Kiểm tra cổng, firewall, server/listener, proxy |
-| `HttpConnectTimeoutException` | Hết thời gian thiết lập **kết nối mới** | Kiểm tra mạng/TLS/proxy/connect timeout |
-| `HttpTimeoutException` | Hết thời hạn request đã cấu hình | Kiểm tra server latency, response body, request timeout |
-| `SSLHandshakeException` | Lỗi thương lượng hoặc xác thực TLS | Kiểm tra truststore, chứng chỉ, hostname, giao thức/cipher theo chính sách |
-| `InterruptedException` từ `send` | Thread caller bị interrupt khi đang đợi | Truyền tiếp/restore theo hợp đồng, xem quy trình hủy |
-| `CompletionException` / `ExecutionException` từ future | Bao bọc exception của thao tác bất đồng bộ | Kiểm tra `getCause()` và phân loại nguyên nhân thực |
-| HTTP `3xx` | Server yêu cầu chuyển hướng | Kiểm tra `Location` và policy redirect |
-| HTTP `401`/`403` | Authentication/authorization không thành công | Kiểm tra token, quyền và chính sách |
-| HTTP `429` | Server áp dụng giới hạn tốc độ | Đánh giá `Retry-After` và backoff |
-| HTTP `502`/`503`/`504` | Lỗi gateway/dịch vụ tạm thời theo ngữ nghĩa HTTP | Đánh giá retry có điều kiện, proxy/gateway và idempotency |
+| `UnknownHostException` | Hostname failed to resolve | Check DNS, hostname, network environment |
+| `ConnectException` | Cannot connect to target/proxy | Check port, firewall, server/listener, proxy |
+| `HttpConnectTimeoutException` | Timed out establishing a **new connection** | Check network/TLS/proxy/connect timeout |
+| `HttpTimeoutException` | Configured request timeout expired | Check server latency, response body, request timeout |
+| `SSLHandshakeException` | TLS negotiation or validation failure | Check truststore, certificates, hostname, protocol/ciphers per policy |
+| `InterruptedException` from `send` | Calling thread interrupted while waiting | Propagate/restore per contract; review cancellation flow |
+| `CompletionException` / `ExecutionException` from future | Wraps asynchronous operation exception | Inspect `getCause()` and classify root cause |
+| HTTP `3xx` | Server requests redirection | Check `Location` and redirect policy |
+| HTTP `401`/`403` | Authentication/authorization failed | Check token, permissions, and policy |
+| HTTP `429` | Server enforces rate limiting | Evaluate `Retry-After` and backoff |
+| HTTP `502`/`503`/`504` | Temporary gateway/service failure per HTTP semantics | Evaluate conditional retry, proxy/gateway, and idempotency |
 
-`HttpTimeoutException` là một loại `IOException`; nếu đặt `catch (IOException)` trước `catch (HttpTimeoutException)` thì nhánh timeout chuyên biệt không còn đến lượt xử lý. Tương tự, phải bắt `HttpConnectTimeoutException` **trước** `HttpTimeoutException` nếu muốn thông điệp riêng cho timeout kết nối.
+`HttpTimeoutException` is a kind of `IOException`; placing `catch (IOException)` before `catch (HttpTimeoutException)` prevents the specialized timeout branch from ever running. Similarly, catch `HttpConnectTimeoutException` **before** `HttpTimeoutException` if you want a distinct message for connection timeouts.
 
-### Không kết luận nguyên nhân chỉ từ một exception
+### Do Not Infer Root Cause from One Exception Alone
 
-Ví dụ HTTP `504` là **mã phản hồi server/gateway**, không phải `HttpTimeoutException` do Java HTTP client tự tạo. Hai trường hợp cần xử lý khác nhau, dù đều có chữ “timeout” trong tên/ý nghĩa.
+For example, HTTP `504` is a **server/gateway response code**, not an `HttpTimeoutException` generated by Java's HTTP client. The two cases require different handling even though both involve “timeout” in name/meaning.
 
-Một `IOException` khi đọc streaming body cũng có thể phát sinh **sau khi `HttpResponse` đã trả về**. Nếu hệ thống chỉ đếm lỗi ở lệnh `send`, bạn sẽ bỏ sót lỗi của giai đoạn đọc body.
+An `IOException` while reading a streaming body can also arise **after `HttpResponse` has already returned**. If a system only counts errors on `send`, body-reading failures will be missed.
 
-## 19. Quan sát hiệu năng và connection lifecycle
+## 19. Observing Performance and Connection Lifecycle
 
-Với mỗi request, telemetry nên giúp trả lời:
+For each request, telemetry should answer:
 
-1. Request được gửi tới **dịch vụ/route** nào (không ghi query chứa dữ liệu nhạy cảm)?
-2. Kết quả là status code nào, có redirect tới origin khác không?
-3. Thời gian đo được gồm bao nhiêu cho toàn bộ request/body/parse ở góc nhìn ứng dụng?
-4. Có timeout kết nối, timeout request, cancellation, TLS hay proxy error không?
-5. Có retry không, số lần bao nhiêu, retry có vượt deadline không?
-6. Có bao nhiêu request đang thực hiện và bao nhiêu streaming bodies chưa được đóng?
+1. Which **service/route** was called (without logging queries containing sensitive data)?
+2. What status code was returned, and did a redirect go to another origin?
+3. How much time was spent across the full request/body/parsing from the application's perspective?
+4. Were there connect timeouts, request timeouts, cancellations, TLS, or proxy errors?
+5. Were there retries, how many, and did retries exceed the deadline?
+6. How many requests are currently in flight and how many streaming bodies remain unclosed?
 
-Đo khoảng thời gian bằng đồng hồ đơn điệu:
+Measure elapsed time with a monotonic clock:
 
 ```java
 long started = System.nanoTime();
@@ -835,33 +835,33 @@ try {
 }
 ```
 
-Đoạn này đo thời gian bao quanh `send`, **không** bao gồm xử lý nghiệp vụ tiếp theo. Với `ofInputStream` hoặc `ofLines`, phải đo thêm thời gian đọc/đóng stream nếu muốn biết độ trễ toàn bộ.
+This snippet measures time around `send`, **excluding** downstream business processing. With `ofInputStream` or `ofLines`, also measure time spent reading/closing the stream to capture end-to-end latency.
 
-Có thể đọc `response.version()`, `response.uri()`, `response.previousResponse()` để chẩn đoán giao thức/redirect. Tuy nhiên, những chi tiết nội bộ connection pool không phải tất cả đều là chỉ số chuẩn có thể lấy qua API chung. Không suy từ việc cùng `HttpClient` rằng mọi request đều tái sử dụng cùng socket.
+You can inspect `response.version()`, `response.uri()`, and `response.previousResponse()` to diagnose protocol/redirects. However, internal connection-pool details are not all exposed as standard metrics via public APIs. Never deduce solely from sharing an `HttpClient` that every request reused the exact same socket.
 
-### Thời hạn kết thúc phải thuộc cả telemetry và shutdown
+### Termination Limits Must Belong to Both Telemetry and Shutdown
 
-Nếu client bị `close()` trong lúc request còn streaming body mà caller quên đóng, shutdown có thể chờ lâu. Cần phát hiện các request còn mở, thời gian đọc body và lỗi cleanup. Một chiến lược vận hành tốt gắn ownership của request, client và response stream với phạm vi sống rõ ràng (application, request hoặc job).
+If `close()` is called on a client while a streaming body request was forgotten unclosed by the caller, shutdown can hang. Detect open requests, body-reading duration, and cleanup errors. A sound operational strategy ties ownership of requests, clients, and response streams to explicit scopes (application, request, or job).
 
-## 20. Mẫu cấu hình cho một HTTP integration trong ứng dụng
+## 20. Configuration Template for an Application HTTP Integration
 
-Khi gọi một API bên ngoài theo hợp đồng cụ thể, có thể bắt đầu từ các quyết định sau:
+When calling an external API under a specific contract, start from these decisions:
 
-| Nhóm cấu hình | Gợi ý trách nhiệm |
+| Config Area | Suggested Responsibility |
 |---|---|
-| Client instance | Dùng chung cho một nhóm request có cùng proxy/TLS/redirect policy |
-| Connect timeout | Chỉ giới hạn thiết lập kết nối mới; chọn theo mạng và SLA |
-| Request timeout | Giới hạn thực thi mỗi request; không thay deadline của retry workflow |
-| Redirect | Ưu tiên `NEVER` cho API nhạy cảm; chọn `NORMAL` có chủ đích khi endpoint đáng tin |
-| Proxy | Chọn rõ dùng default selector, proxy tường minh hay `NO_PROXY` |
-| TLS | Giữ xác thực chứng chỉ/hostname; truststore và credential được quản lý |
-| BodyHandler | Chọn `ofString` cho payload nhỏ, streaming/file cho payload lớn |
-| Concurrency | Đặt giới hạn theo năng lực dịch vụ downstream, không chỉ theo số thread |
-| Retry | Giới hạn số lần; cân nhắc idempotency, backoff/jitter và deadline tổng |
-| Shutdown | Đóng client khi service ngừng, đóng mọi streaming body trước khi shutdown |
-| Observability | Đo status, thời gian, exception, redirect, retry và tài nguyên chưa giải phóng |
+| Client instance | Shared across requests with the same proxy/TLS/redirect policy |
+| Connect timeout | Bounds new connection establishment only; pick based on network and SLA |
+| Request timeout | Bounds execution of each request; does not replace retry workflow deadline |
+| Redirects | Prefer `NEVER` for sensitive APIs; use `NORMAL` intentionally for trusted endpoints |
+| Proxy | Explicitly choose default selector, explicit proxy, or `NO_PROXY` |
+| TLS | Keep certificate/hostname verification enabled; manage truststore and credentials |
+| BodyHandler | Choose `ofString` for small payloads, streaming/file for large payloads |
+| Concurrency | Cap according to downstream capacity, not just thread count |
+| Retries | Cap attempts; consider idempotency, backoff/jitter, and overall deadline |
+| Shutdown | Close client on service stop; close all streaming bodies before shutdown |
+| Observability | Measure status, duration, exceptions, redirects, retries, and unreleased resources |
 
-Một client gắn với dịch vụ cụ thể có thể có cấu hình rõ ràng:
+A client bound to a specific service can have explicit configuration:
 
 ```java
 HttpClient apiClient = HttpClient.newBuilder()
@@ -871,7 +871,7 @@ HttpClient apiClient = HttpClient.newBuilder()
         .build();
 ```
 
-Mỗi request mang giới hạn riêng:
+Each request carries its own limit:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -882,130 +882,130 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Nếu triển khai thực dùng các cấu hình này, đừng copy ví dụ rồi coi mọi timeout đều là giá trị tối ưu. Các con số `3s`/`8s` **chỉ minh họa**, cần chọn dựa trên phân phối độ trễ mạng, SLA, proxy và deadline chung của nghiệp vụ.
+In real deployments using these settings, do not copy example values and treat them as universally optimal. `3s`/`8s` are **illustrative only**, and should be chosen based on latency distributions, SLAs, proxies, and overall business deadlines.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-### 21.1. Chỉ đặt `connectTimeout` rồi gọi đó là “request timeout”
+### 21.1. Setting Only `connectTimeout` and Calling It “Request Timeout”
 
-Nếu server đã mở kết nối nhưng phản hồi chậm, `connectTimeout` không giới hạn toàn bộ request. Đặt `HttpRequest.timeout` và deadline nghiệp vụ thích hợp.
+If the server opens the connection but responds slowly, `connectTimeout` does not bound the full request. Set `HttpRequest.timeout` and an appropriate business deadline.
 
-### 21.2. Tưởng redirect tự bật
+### 21.2. Assuming Redirects Are Enabled Automatically
 
-Mặc định là `Redirect.NEVER`. Một `302` không tự động là lỗi transport; kiểm tra status/`Location` hoặc đặt `followRedirects` theo nhu cầu.
+The default is `Redirect.NEVER`. A `302` is not automatically a transport error; inspect status/`Location` or configure `followRedirects` as needed.
 
-### 21.3. Chọn `Redirect.ALWAYS` mà không kiểm tra bảo mật
+### 21.3. Choosing `Redirect.ALWAYS` Without Security Checks
 
-`ALWAYS` có thể cho phép HTTPS chuyển sang HTTP. `NORMAL` ngăn downgrade nhưng không phải danh sách host tin cậy. Với API bí mật hoặc URL không tin cậy, cần chính sách redirect phù hợp.
+`ALWAYS` can allow HTTPS to downgrade to HTTP. `NORMAL` prevents downgrades but is not a trusted-host allowlist. For confidential APIs or untrusted URLs, enforce an appropriate redirect policy.
 
-### 21.4. Gửi lại POST khi timeout mà không xác minh trạng thái
+### 21.4. Resending POST on Timeout Without Verifying State
 
-Server có thể đã xử lý yêu cầu dù client không nhận response. Dùng idempotency key hoặc giao thức khử trùng/tra cứu trạng thái phù hợp.
+The server may have processed the request even though the client received no response. Use an idempotency key or proper deduplication/status-lookup protocol.
 
-### 21.5. Tưởng không đặt proxy nghĩa là kết nối trực tiếp
+### 21.5. Assuming No Proxy Configuration Means Direct Connection
 
-JDK HTTP client có thể dùng default `ProxySelector`. Khi bắt buộc kết nối trực tiếp, cấu hình tường minh `HttpClient.Builder.NO_PROXY`.
+The JDK HTTP client may use the default `ProxySelector`. When a direct connection is mandatory, configure `HttpClient.Builder.NO_PROXY` explicitly.
 
-### 21.6. Tạo `HttpClient` mới ở mỗi request
+### 21.6. Creating a New `HttpClient` per Request
 
-Làm mất cơ hội tái sử dụng connection pool và gây thêm overhead. Nên quản lý client ở phạm vi dịch vụ/ứng dụng.
+Loses connection pool reuse and adds overhead. Manage the client at service/application scope.
 
-### 21.7. Không đọc/đóng streaming body
+### 21.7. Not Reading/Closing Streaming Bodies
 
-`ofInputStream`, `ofLines` và `ofPublisher` yêu cầu người tiêu dùng quản lý body; bỏ quên có thể giữ request mở và cản trở `close()`/pool reuse.
+`ofInputStream`, `ofLines`, and `ofPublisher` require the consumer to manage the body; forgetting can hold requests open and block `close()`/pool reuse.
 
-### 21.8. Nghĩ `close()` tức là dừng ngay mọi request
+### 21.8. Thinking `close()` Immediately Aborts Every Request
 
-`close()` thực hiện orderly shutdown và có thể **chờ**. Nếu cần chính sách shutdown có thời hạn, dùng `shutdown`, `awaitTermination`, `shutdownNow` theo hợp đồng.
+`close()` performs orderly shutdown and may **wait**. If a time-bounded shutdown policy is needed, use `shutdown`, `awaitTermination`, and `shutdownNow` per contract.
 
-### 21.9. Coi `orTimeout` là cách chắc chắn hủy HTTP ở server
+### 21.9. Treating `orTimeout` as Guaranteed Server-Side Cancellation
 
-Một future hết hạn không chứng minh server chưa xử lý. `HttpRequest.timeout` và cancellation của `sendAsync` là các cơ chế khác nhau; hủy vẫn best effort.
+A future expiring does not prove the server did not process the request. `HttpRequest.timeout` and `sendAsync` cancellation are distinct mechanisms; cancellation remains best effort.
 
-### 21.10. Không giới hạn body hoặc mức đồng thời
+### 21.10. Failing to Bound Body Size or Concurrency
 
-`ofString`/`ofByteArray` có thể giữ body lớn trong bộ nhớ; HTTP/2 multiplexing hoặc virtual threads không tự đặt giới hạn tải lên dịch vụ downstream.
+`ofString`/`ofByteArray` can buffer huge bodies in memory; HTTP/2 multiplexing or virtual threads do not automatically cap load on downstream services.
 
-### 21.11. Bỏ qua status `4xx`/`5xx`
+### 21.11. Ignoring `4xx`/`5xx` Statuses
 
-`send` vẫn có thể trả `HttpResponse` thông thường khi server phản hồi lỗi. Kiểm tra `statusCode()` trước khi coi payload là kết quả thành công.
+`send` can still return a normal `HttpResponse` when the server replies with an error. Check `statusCode()` before treating the payload as a successful result.
 
-### 21.12. Vô hiệu hóa TLS để giải quyết lỗi proxy
+### 21.12. Disabling TLS to Work Around Proxy Errors
 
-Đây là cách sửa không an toàn. Hãy xử lý chứng chỉ, truststore, proxy tunnel và hostname theo cấu hình được phép.
+That is an unsafe fix. Configure certificates, truststores, proxy tunneling, and hostnames properly under approved configuration.
 
-## 22. Ma trận kiểm thử trước khi triển khai
+## 22. Pre-Deployment Testing Matrix
 
-| Kịch bản | Cách tạo dữ liệu thử | Điều phải kiểm tra |
+| Scenario | How to Generate Test Data | What Must Be Verified |
 |---|---|---|
-| GET bình thường | `HttpServer` trả `200` | Status/body chính xác, request hoàn tất |
-| Redirect `302` với `NEVER` | Server trả `Location` | Client trả `302`, không tự theo |
-| Redirect `302` với `NORMAL` | `Location: /ok` | Client theo đến `/ok` và trả `200` |
-| Redirect HTTPS → HTTP | Môi trường HTTPS test có kiểm soát | `NORMAL` không tự downgrade |
-| Server trả headers/body chậm | Route `/slow` | `HttpRequest.timeout` gây `HttpTimeoutException` |
-| Connect timeout | Môi trường mạng kiểm soát có kết nối bị treo | Có thể có `HttpConnectTimeoutException`; không dùng “cổng đóng” để giả lập timeout chắc chắn |
-| Proxy sai hoặc ngắt kết nối | Proxy thử nghiệm | Lỗi cấu hình proxy được ghi nhận, không rò credential |
-| Proxy mặc định được bật | Cấu hình máy thử có proxy | So sánh với `HttpClient.Builder.NO_PROXY` |
-| `BodyHandlers.ofInputStream` | Server trả body nhiều phần | Caller đọc/đóng stream, tài nguyên giải phóng |
-| Client đóng sau request | `try`-with-resources | Không còn streaming body bỏ quên hoặc shutdown treo |
-| Request `POST` timeout sau khi server xử lý | Endpoint thử có lưu trạng thái | Không tự retry gây duplicate side effect |
-| Bùng nổ request đồng thời | Nhiều request tới test server | Giới hạn đồng thời, timeout và tài nguyên hoạt động đúng |
-| HTTP/2/HTTP/3 khi hỗ trợ | Endpoint phù hợp giao thức | Ghi lại `response.version()` thực tế, không suy theo version ưu tiên |
+| Normal GET | `HttpServer` returns `200` | Accurate status/body, request completes |
+| `302` redirect with `NEVER` | Server returns `Location` | Client returns `302`, does not auto-follow |
+| `302` redirect with `NORMAL` | `Location: /ok` | Client follows to `/ok` and returns `200` |
+| HTTPS → HTTP redirect | Controlled HTTPS test environment | `NORMAL` does not downgrade automatically |
+| Server returns headers/body slowly | `/slow` route | `HttpRequest.timeout` triggers `HttpTimeoutException` |
+| Connect timeout | Controlled network environment with hanging connection | May produce `HttpConnectTimeoutException`; do not use a “closed port” to reliably simulate timeout |
+| Broken or disconnected proxy | Test proxy | Proxy config error recorded, no credentials leaked |
+| Default proxy enabled | Test machine configured with proxy | Compare against `HttpClient.Builder.NO_PROXY` |
+| `BodyHandlers.ofInputStream` | Server sends chunked/multi-part body | Caller reads/closes stream, resources released |
+| Client closed after request | `try`-with-resources | No abandoned streaming bodies or hung shutdown |
+| `POST` request times out after server processes it | Stateful test endpoint | Does not auto-retry causing duplicate side effects |
+| Burst of concurrent requests | Many requests to test server | Concurrency limits, timeouts, and resources behave properly |
+| HTTP/2/HTTP/3 where supported | Protocol-capable endpoint | Record actual `response.version()`, do not infer from preferred version |
 
-Đối với **connect timeout**, mạng thật có thể từ chối kết nối ngay, lỗi DNS hoặc trả một exception khác trước khi hết timeout. Muốn kiểm thử chắc chắn cần mô phỏng ở tầng network có kiểm soát; không nên viết unit test phụ thuộc vào địa chỉ Internet bất kỳ rồi mong luôn ném đúng `HttpConnectTimeoutException`.
+For **connect timeout**, real networks may refuse immediately, fail DNS, or throw another exception before the timeout expires. Reliable testing requires controlled network simulation; do not write unit tests hitting arbitrary Internet addresses expecting `HttpConnectTimeoutException` deterministically.
 
-Có thể mở rộng `HttpPolicyDemo` từ phần 3 bằng cách tạo thêm client `Redirect.NEVER` và kiểm tra status `302`, hoặc thêm route `/error` trả `503` để xác minh code không ném `IOException` chỉ vì status lỗi.
+You can extend `HttpPolicyDemo` from section 3 by adding a `Redirect.NEVER` client to inspect `302`, or adding an `/error` route returning `503` to confirm the code does not throw `IOException` solely due to an error status.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Hai timeout.** Viết một `HttpClient` với connect timeout 2 giây và hai request lần lượt có timeout 1 giây/5 giây. Giải thích trong trường hợp nào connect timeout không có hiệu lực do pool tái sử dụng kết nối.
+**Exercise 1 — Two timeouts.** Write an `HttpClient` with a 2-second connect timeout and two sequential requests with 1-second and 5-second timeouts. Explain when connect timeout has no effect because the pool reuses a connection.
 
-**Bài 2 — Redirect policy.** Dùng server localhost tạo các route `/a`, `/b` với `302 Location`. Chạy bằng hai client `NEVER` và `NORMAL`; so sánh `statusCode()`, `uri()` và `previousResponse()`.
+**Exercise 2 — Redirect policy.** Using a localhost server, create `/a` and `/b` routes with `302 Location`. Run with both `NEVER` and `NORMAL` clients; compare `statusCode()`, `uri()`, and `previousResponse()`.
 
-**Bài 3 — Redirect an toàn.** Viết helper nhận `Location` và chỉ cho phép URI với scheme `https` và host trong allowlist. Đặt giới hạn 3 bước redirect và không chuyển tiếp `Authorization` khi origin thay đổi.
+**Exercise 3 — Safe redirects.** Write a helper accepting `Location` that allows only `https` scheme and hosts on an allowlist. Enforce a 3-hop redirect limit and do not forward `Authorization` when the origin changes.
 
-**Bài 4 — Proxy.** Tạo hai `HttpClient`: một dùng `ProxySelector.of(...)`, một dùng `HttpClient.Builder.NO_PROXY`. Giải thích tại sao `client.proxy().isEmpty()` không có nghĩa không có proxy mặc định.
+**Exercise 4 — Proxies.** Create two `HttpClient` instances: one using `ProxySelector.of(...)` and one using `HttpClient.Builder.NO_PROXY`. Explain why `client.proxy().isEmpty()` does not mean no default proxy exists.
 
-**Bài 5 — Body stream.** Dùng `BodyHandlers.ofInputStream()` để đọc một nội dung lớn từng đoạn và đóng stream trong `try`-with-resources. Giới hạn tổng byte; không đưa toàn bộ file vào `String`.
+**Exercise 5 — Body streams.** Use `BodyHandlers.ofInputStream()` to read a large response incrementally and close the stream in `try`-with-resources. Bound total bytes; do not load the whole file into a `String`.
 
-**Bài 6 — Timeout + cancellation.** Tạo một request bất đồng bộ tới route `/slow`, gọi `future.get(timeout, unit)` rồi `cancel(true)` nếu timeout. Giải thích vì sao server có thể vẫn hoàn thành xử lý.
+**Exercise 6 — Timeout + cancellation.** Issue an async request to `/slow`, call `future.get(timeout, unit)`, then `cancel(true)` on timeout. Explain why the server might still finish processing.
 
-**Bài 7 — Retry an toàn.** Thiết kế retry tối đa 3 lần cho một endpoint `GET` idempotent khi nhận `503`, với backoff và deadline tổng. Không áp dụng lại chính sách này một cách vô điều kiện cho `POST` tạo giao dịch.
+**Exercise 7 — Safe retries.** Design up to 3 retries for an idempotent `GET` endpoint returning `503`, with backoff and an overall deadline. Do not apply this same policy unconditionally to a transaction-creating `POST`.
 
-**Bài 8 — Connection management.** Viết service dùng một `HttpClient` chung, phát nhiều request nhỏ rồi shutdown có thời hạn. Kiểm tra vì sao tạo client mới trong từng lần gọi là lựa chọn kém hơn.
+**Exercise 8 — Connection management.** Write a service sharing one `HttpClient`, issuing many small requests, then performing a bounded shutdown. Verify why creating a new client per call is inferior.
 
-**Bài 9 — Load control.** Bọc `HttpClient` bằng `Semaphore` giới hạn 10 request cùng lúc. Chuyển `BodyHandler` sang streaming và điều chỉnh để chỉ nhả permit sau khi đã đóng/tiêu thụ body.
+**Exercise 9 — Load control.** Wrap `HttpClient` with a `Semaphore` capping 10 concurrent requests. Switch `BodyHandler` to streaming and ensure the permit is released only after the body has been closed/consumed.
 
-## 24. Checklist code review
+## 24. Code Review Checklist
 
-- [ ] Đã phân biệt `connectTimeout` và `HttpRequest.timeout` chưa?
-- [ ] Có deadline chung cho retry/workflow, thay vì chỉ timeout từng request?
-- [ ] Đã phân loại `HttpConnectTimeoutException` và `HttpTimeoutException` đúng thứ tự?
-- [ ] Redirect policy có rõ ràng, bao gồm trường hợp HTTPS → HTTP và cross-origin?
-- [ ] Có xử lý POST/credential/idempotency khi redirect hoặc retry?
-- [ ] Proxy mặc định, proxy tường minh hoặc `NO_PROXY` có được chọn có chủ đích?
-- [ ] Credential của proxy/origin có được phân vùng và không ghi vào log?
-- [ ] HTTP client có được tái sử dụng để hưởng connection pooling?
-- [ ] Giao thức thực tế có được quan sát qua `response.version()` khi quan trọng?
-- [ ] BodyHandler có phù hợp dung lượng dữ liệu và mọi streaming body có được đóng?
-- [ ] Có hiểu `close()` có thể chờ, `shutdownNow()` chỉ best effort?
-- [ ] Có kiểm soát số request đồng thời, retry và response size?
-- [ ] Có kiểm tra status HTTP và không nhầm `5xx` với exception của Java?
-- [ ] Có metric/trace cho thời gian, timeout, redirect, proxy và cancellation?
-- [ ] Có thử với localhost, môi trường proxy/TLS thật và lỗi mạng được kiểm soát?
+- [ ] Are `connectTimeout` and `HttpRequest.timeout` properly distinguished?
+- [ ] Is there an overall deadline for retry/workflow rather than only per-request timeouts?
+- [ ] Are `HttpConnectTimeoutException` and `HttpTimeoutException` caught in the right order?
+- [ ] Is the redirect policy explicit, including HTTPS → HTTP and cross-origin cases?
+- [ ] Are POST/credentials/idempotency handled across redirects and retries?
+- [ ] Is default proxy, explicit proxy, or `NO_PROXY` chosen intentionally?
+- [ ] Are proxy and origin credentials separated and omitted from logs?
+- [ ] Is the HTTP client reused to benefit from connection pooling?
+- [ ] Is the actual protocol observed via `response.version()` when it matters?
+- [ ] Does `BodyHandler` fit the payload size and are all streaming bodies closed?
+- [ ] Is it understood that `close()` can wait and `shutdownNow()` is best effort?
+- [ ] Are concurrent requests, retries, and response sizes bounded?
+- [ ] Are HTTP statuses checked without confusing `5xx` with Java exceptions?
+- [ ] Are metrics/traces collected for duration, timeouts, redirects, proxy, and cancellation?
+- [ ] Has the code been tested with localhost, real proxy/TLS environments, and controlled network failures?
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [Java SE 27 — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): thiết kế client, connection pooling, protocol versions, đồng bộ/bất đồng bộ, `close`/`shutdown`.
-- [Java SE 27 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `connectTimeout`, `followRedirects`, `proxy`, `NO_PROXY`, TLS và cấu hình client.
-- [Java SE 27 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `timeout`, method, URI và headers của request.
-- [Java SE 27 — `HttpClient.Redirect`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Redirect.html): `NEVER`, `NORMAL`, `ALWAYS` và biến đổi method khi tự redirect.
-- [Java SE 27 — `HttpClient.Version`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Version.html): các giá trị `HTTP_1_1`, `HTTP_2`, `HTTP_3`.
+- [Java SE 27 — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): client design, connection pooling, protocol versions, sync/async, `close`/`shutdown`.
+- [Java SE 27 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `connectTimeout`, `followRedirects`, `proxy`, `NO_PROXY`, TLS, and client configuration.
+- [Java SE 27 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): `timeout`, method, URI, and request headers.
+- [Java SE 27 — `HttpClient.Redirect`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Redirect.html): `NEVER`, `NORMAL`, `ALWAYS`, and method changes during auto-redirect.
+- [Java SE 27 — `HttpClient.Version`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.Version.html): `HTTP_1_1`, `HTTP_2`, `HTTP_3` values.
 - [Java SE 27 — `HttpResponse`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.html): status, headers, `uri`, `previousResponse`, `version`.
-- [Java SE 27 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): streaming, đọc theo file, tiêu thụ body và vòng đời.
-- [Java SE 27 — `ProxySelector`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ProxySelector.html): proxy mặc định, `of`, `select`, `connectFailed`.
-- [Java SE 27 — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpTimeoutException.html) và [`HttpConnectTimeoutException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html): phân biệt loại timeout.
-- [JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server dùng cho ví dụ localhost và kiểm thử tích hợp.
-- [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): lý do và kiến trúc API HTTP Client hiện đại, ổn định từ Java 11.
+- [Java SE 27 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): streaming, file downloads, discarding bodies, and lifecycles.
+- [Java SE 27 — `ProxySelector`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/ProxySelector.html): default proxy, `of`, `select`, `connectFailed`.
+- [Java SE 27 — `HttpTimeoutException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpTimeoutException.html) and [`HttpConnectTimeoutException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpConnectTimeoutException.html): distinguishing timeout types.
+- [JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server for localhost examples and integration tests.
+- [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321): rationale and architecture of the modern HTTP Client API, stable since Java 11.
 
-**Kết luận:** Một HTTP integration đáng tin cậy trong Java 27 cần **đúng timeout cho từng pha**, **redirect được phép theo chính sách bảo mật**, **proxy có cấu hình minh bạch**, **HttpClient được tái sử dụng**, và **response body/client được đóng đúng vòng đời**. `connectTimeout` không thay timeout của request; timeout hoặc cancellation không bảo đảm server chưa xử lý; HTTP client tự quản lý connection pool nhưng không tự giới hạn tải nghiệp vụ. Khi thêm deadline tổng, idempotency, giới hạn concurrency, TLS đúng cấu hình và kiểm thử lỗi mạng, ứng dụng mới có thể vận hành HTTP ổn định ngoài tình huống thành công đơn giản.
+**Conclusion:** A reliable HTTP integration in Java 27 requires **accurate timeouts per phase**, **security-validated redirects**, **transparent proxy configuration**, **reused `HttpClient` instances**, and **properly closed response bodies and clients**. `connectTimeout` does not replace request timeout; timeout or cancellation does not guarantee the server has not processed the request; the HTTP client manages its connection pool without automatically limiting business load. Adding an overall deadline, idempotency, concurrency bounds, proper TLS configuration, and failure testing enables stable HTTP operation beyond simple happy paths.

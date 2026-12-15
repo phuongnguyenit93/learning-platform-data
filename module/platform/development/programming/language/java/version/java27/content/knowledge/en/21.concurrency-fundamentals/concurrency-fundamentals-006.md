@@ -1,18 +1,18 @@
-# ConcurrentHashMap, concurrent collection và blocking queue
+# ConcurrentHashMap, Concurrent Collections, and Blocking Queues
 
-Trong Java 27, nhiều thread có thể cùng đọc và thay đổi trạng thái của ứng dụng. Khi các thread dùng chung một **Map**, **List**, **Set** hoặc hàng đợi, câu hỏi không chỉ là “cấu trúc nào chạy nhanh?” mà còn là **những thao tác nào an toàn, hành vi nào được bảo đảm và cách phối hợp tải giữa các thread**.
+In Java 27, multiple threads can concurrently read and mutate application state. When threads share a **Map**, **List**, **Set**, or queue, the question is not merely "which structure runs fast?" but also **which operations are safe, what behaviors are guaranteed, and how load is coordinated between threads**.
 
-Java cung cấp các cấu trúc dữ liệu đồng thời trong **java.util.concurrent**, nổi bật là:
+Java provides concurrent data structures in **java.util.concurrent**, notably:
 
-- **ConcurrentHashMap<K, V>**: map dành cho truy cập và cập nhật đồng thời, có những phép cập nhật nguyên tử theo khóa.
-- **Concurrent collection**: các tập hợp với hợp đồng đồng thời chuyên biệt, như **CopyOnWriteArrayList**, **ConcurrentLinkedQueue** và **ConcurrentSkipListMap**.
-- **BlockingQueue<E>**: hàng đợi có thể **chờ** khi chưa có phần tử hoặc không còn sức chứa, thường được dùng để nối producer và consumer.
+- **ConcurrentHashMap<K, V>**: a map designed for concurrent access and updates, featuring atomic per-key update operations.
+- **Concurrent collections**: collections with specialized concurrency contracts, such as **CopyOnWriteArrayList**, **ConcurrentLinkedQueue**, and **ConcurrentSkipListMap**.
+- **BlockingQueue<E>**: a queue capable of **waiting** when empty or out of capacity, commonly used to connect producers and consumers.
 
-Chọn đúng cấu trúc dữ liệu giúp giảm nhu cầu khóa thủ công, nhưng không tự động biến mọi chuỗi thao tác nghiệp vụ thành một giao dịch nguyên tử. Bài học trình bày các API ổn định, vẫn áp dụng trong Java 27; ví dụ sử dụng generics và các khả năng Java hiện đại, không dựa vào cơ chế legacy.
+Choosing the right data structure reduces the need for manual locking, yet does not automatically turn every sequence of business operations into an atomic transaction. This lesson covers stable APIs that continue to apply in Java 27; examples use generics and modern Java capabilities without relying on legacy mechanisms.
 
-## 1. Vấn đề: collection thông thường không tự bảo đảm an toàn đồng thời
+## 1. The problem: ordinary collections do not guarantee concurrency safety
 
-Ví dụ một bộ đếm dùng **HashMap**:
+Consider a counter using **HashMap**:
 
 ~~~java
 import java.util.HashMap;
@@ -25,52 +25,52 @@ void record(String category) {
 }
 ~~~
 
-Nếu nhiều thread cùng gọi **record("email")**, có thể xảy ra trình tự:
+If multiple threads call **record("email")** concurrently, the following sequence can happen:
 
 ~~~text
 Thread A                  Thread B
 --------                  --------
-đọc email = 5
-                          đọc email = 5
-tính 5 + 1
-                          tính 5 + 1
-ghi email = 6
-                          ghi email = 6
+read email = 5
+                          read email = 5
+compute 5 + 1
+                          compute 5 + 1
+write email = 6
+                          write email = 6
 
-Kết quả: 6 thay vì 7.
+Result: 6 instead of 7.
 ~~~
 
-Đây là **lost update**: một lần tăng bị mất vì thao tác đọc–tính–ghi không nguyên tử. Với **HashMap**, vấn đề còn rộng hơn: bản thân các thao tác thay đổi đồng thời không được hỗ trợ theo hợp đồng đồng bộ mà ứng dụng cần. Không thể chỉ đổi đoạn code thành nhiều lời gọi **get()** và **put()** rồi hy vọng chúng tự phối hợp đúng.
+This is a **lost update**: an increment is lost because the read–compute–write operation is not atomic. With **HashMap**, the problem runs even deeper: concurrent structural modifications themselves are not supported under the synchronization contract the application needs. You cannot simply split the code into multiple **get()** and **put()** calls and hope they coordinate properly on their own.
 
-**Thread-safe collection** thường bảo vệ được những thao tác mà hợp đồng của nó xác định, nhưng **chuỗi nhiều lời gọi** chưa chắc nguyên tử. Cần phân biệt:
+A **thread-safe collection** generally protects the operations defined by its contract, yet **sequences of multiple calls** are not necessarily atomic. Distinguish:
 
-- **Atomicity (tính nguyên tử):** một thao tác hoặc tổ hợp thao tác được coi là không bị can thiệp theo phạm vi bảo đảm.
-- **Visibility (khả năng nhìn thấy):** cập nhật của thread này được thread khác quan sát theo quan hệ đồng bộ phù hợp.
-- **Ordering (thứ tự):** những ràng buộc thứ tự xảy ra trước/sau giữa các hành động.
-- **Coordination (phối hợp):** khi nào producer chờ, khi nào consumer được đánh thức, khi nào dừng.
+- **Atomicity:** an operation or combination of operations is treated as uninterrupted within its guaranteed scope.
+- **Visibility:** updates by one thread are observed by another thread under appropriate synchronization relationships.
+- **Ordering:** happens-before/after ordering constraints between actions.
+- **Coordination:** when producers wait, when consumers are woken up, and when to stop.
 
-Các collection đồng thời giải quyết những nhu cầu khác nhau; không có một cấu trúc phù hợp cho mọi tình huống.
+Different concurrent collections address different needs; no single structure fits every situation.
 
-## 2. Các lựa chọn Map và collection phổ biến
+## 2. Common Map and collection choices
 
-| Nhu cầu | Lựa chọn đáng cân nhắc | Điểm cần nhớ |
+| Need | Option to Consider | Key Notes |
 |---|---|---|
-| Map đọc/ghi từ nhiều thread | **ConcurrentHashMap** | Có thao tác atomic theo key; iteration không phải ảnh chụp nhất quán toàn Map |
-| Map cần thứ tự theo key và truy cập đồng thời | **ConcurrentSkipListMap** | Sắp xếp theo thứ tự tự nhiên/comparator, chi phí khác HashMap |
-| Set concurrent không cần sắp xếp | **ConcurrentHashMap.newKeySet()** | Các thao tác tập hợp dựa trên cơ chế của ConcurrentHashMap |
-| Set concurrent cần thứ tự | **ConcurrentSkipListSet** | Có thứ tự và các thao tác điều hướng |
-| List có nhiều lượt đọc, rất ít lượt sửa | **CopyOnWriteArrayList** | Mỗi lần sửa thường sao chép cấu trúc mảng; iterator là snapshot |
-| Set có nhiều lượt đọc, rất ít lượt sửa | **CopyOnWriteArraySet** | Phù hợp tập dữ liệu tương đối nhỏ, ít cập nhật |
-| Queue concurrent không chặn khi rỗng | **ConcurrentLinkedQueue** | **poll()** trả null khi rỗng, không tự chờ |
-| Deque concurrent không chặn | **ConcurrentLinkedDeque** | Có thể thao tác hai đầu; không cung cấp chờ |
-| Hàng đợi producer–consumer cần chờ | **BlockingQueue** | **put()/take()** có thể chặn; chọn capacity có chủ đích |
-| List/Map thường được bọc một khóa chung | **Collections.synchronizedList/Map** | Iteration và tổ hợp thao tác có thể cần khóa ngoài |
+| Map read/written by multiple threads | **ConcurrentHashMap** | Has atomic per-key operations; iteration is not a consistent whole-Map snapshot |
+| Map needing key ordering and concurrent access | **ConcurrentSkipListMap** | Sorted by natural order/comparator; different cost profile from HashMap |
+| Unordered concurrent Set | **ConcurrentHashMap.newKeySet()** | Set operations backed by ConcurrentHashMap mechanics |
+| Ordered concurrent Set | **ConcurrentSkipListSet** | Ordered with navigational operations |
+| List with heavy reads, very rare writes | **CopyOnWriteArrayList** | Modifications typically copy the backing array; iterators are snapshots |
+| Set with heavy reads, very rare writes | **CopyOnWriteArraySet** | Fits relatively small datasets with infrequent updates |
+| Non-blocking concurrent queue when empty | **ConcurrentLinkedQueue** | **poll()** returns null when empty; does not wait |
+| Non-blocking concurrent deque | **ConcurrentLinkedDeque** | Supports double-ended operations; does not wait |
+| Producer–consumer queue needing waiting | **BlockingQueue** | **put()/take()** may block; choose capacity intentionally |
+| Standard List/Map wrapped in a single shared lock | **Collections.synchronizedList/Map** | Iteration and compound operations may require external locking |
 
-Những cấu trúc này phục vụ các hợp đồng khác nhau. Chọn **ConcurrentHashMap** không phải để “thay thế mọi Map”; chọn **BlockingQueue** không phải vì mọi ứng dụng dùng nhiều thread đều cần hàng đợi.
+These structures serve different contracts. Choosing **ConcurrentHashMap** does not mean "replace every Map"; choosing **BlockingQueue** does not mean every multi-threaded application needs a queue.
 
-## 3. ConcurrentHashMap: thao tác cơ bản
+## 3. ConcurrentHashMap: basic operations
 
-**ConcurrentHashMap<K, V>** triển khai **ConcurrentMap<K, V>** và hỗ trợ truy cập đồng thời mà không yêu cầu caller khóa cả Map cho mỗi lần gọi thông thường.
+**ConcurrentHashMap<K, V>** implements **ConcurrentMap<K, V>** and supports concurrent access without requiring callers to lock the entire Map for ordinary calls.
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -87,25 +87,25 @@ status.remove("order-2");
 System.out.println(status.containsKey("order-2")); // false
 ~~~
 
-Với chương trình một thread, thao tác trông giống Map thông thường. Lợi ích xuất hiện khi nhiều thread truy cập cùng đối tượng Map.
+In a single-threaded program, operations look like an ordinary Map. The benefit appears when multiple threads access the same Map instance.
 
-### Không cho phép null key hoặc null value
+### Null keys or null values are not allowed
 
-ConcurrentHashMap không chấp nhận **null** làm khóa hoặc giá trị. Điều này có ý nghĩa quan trọng trong xử lý đồng thời:
+ConcurrentHashMap does not accept **null** as a key or value. This has an important meaning in concurrent processing:
 
 ~~~java
 ConcurrentHashMap<String, Integer> values =
         new ConcurrentHashMap<>();
 
-// values.put(null, 1);    // Ném NullPointerException.
-// values.put("a", null);  // Ném NullPointerException.
+// values.put(null, 1);    // Throws NullPointerException.
+// values.put("a", null);  // Throws NullPointerException.
 ~~~
 
-**get(key)** trả null khi không có ánh xạ cho key đó. Vì null value bị cấm, kết quả null không nhập nhằng với trường hợp “key tồn tại nhưng value bằng null”.
+**get(key)** returns null when there is no mapping for that key. Because null values are forbidden, a null result is unambiguous and never confused with "the key exists with a null value."
 
-Nếu nghiệp vụ cần biểu diễn một giá trị vắng mặt, hãy xác định mô hình thay thế phù hợp: loại bỏ key, dùng kiểu dữ liệu có trạng thái rõ ràng hoặc tổ chức riêng trạng thái nghiệp vụ.
+If business logic needs to represent an absent value, choose an appropriate alternative model: remove the key, use a type with explicit state, or structure the business state separately.
 
-### Map an toàn không đồng nghĩa value cũng an toàn
+### A safe Map does not mean values are safe
 
 ~~~java
 ConcurrentHashMap<String, java.util.ArrayList<String>> groups =
@@ -113,37 +113,37 @@ ConcurrentHashMap<String, java.util.ArrayList<String>> groups =
 
 groups.put("team", new java.util.ArrayList<>());
 
-// Hai thread cùng groups.get("team").add(...)
-// vẫn có thể gặp vấn đề vì ArrayList không tự thread-safe.
+// Two threads concurrently calling groups.get("team").add(...)
+// can still run into issues because ArrayList is not thread-safe.
 ~~~
 
-ConcurrentHashMap bảo vệ **cấu trúc Map và các thao tác Map** theo hợp đồng của nó; nó không tự làm cho đối tượng value có thể thay đổi trạng thái trở nên thread-safe. Nên chọn value bất biến, atomic value hoặc cấu trúc concurrent phù hợp với nhu cầu của từng key.
+ConcurrentHashMap protects **the Map structure and Map operations** according to its contract; it does not automatically make mutable value objects thread-safe. Prefer immutable values, atomic values, or a concurrent structure matching each key's needs.
 
-## 4. Atomic update: tránh get() rồi put() khi cập nhật cùng key
+## 4. Atomic updates: avoid get() then put() on the same key
 
-Đoạn mã sau **không đủ an toàn** để tăng bộ đếm khi nhiều thread cùng cập nhật:
+The following snippet is **not safe enough** to increment a counter when multiple threads update concurrently:
 
 ~~~java
-// KHÔNG nguyên tử dù counts là ConcurrentHashMap:
+// NOT atomic even though counts is a ConcurrentHashMap:
 int current = counts.getOrDefault("email", 0);
 counts.put("email", current + 1);
 ~~~
 
-Hai lời gọi Map riêng lẻ không tạo thành một giao dịch đọc–sửa–ghi.
+Two separate Map calls do not form an atomic read–modify–write transaction.
 
-ConcurrentMap cung cấp những thao tác hợp thành có ngữ nghĩa rõ hơn:
+ConcurrentMap provides composite operations with clearer semantics:
 
-| Method | Mục tiêu |
+| Method | Purpose |
 |---|---|
-| **putIfAbsent(key, value)** | Chỉ thêm ánh xạ khi key chưa có value |
-| **replace(key, oldValue, newValue)** | Thay nếu value đang bằng giá trị kỳ vọng |
-| **remove(key, value)** | Xóa nếu value hiện tại khớp |
-| **computeIfAbsent(key, function)** | Tính value nếu chưa có |
-| **computeIfPresent(key, function)** | Tính lại khi đã có ánh xạ |
-| **compute(key, function)** | Tính lại dựa vào key và value hiện tại (có thể null nếu vắng mặt) |
-| **merge(key, value, function)** | Kết hợp value đã có với value được cung cấp |
+| **putIfAbsent(key, value)** | Adds mapping only if the key has no value yet |
+| **replace(key, oldValue, newValue)** | Replaces if the current value matches the expected value |
+| **remove(key, value)** | Removes if the current value matches |
+| **computeIfAbsent(key, function)** | Computes value if absent |
+| **computeIfPresent(key, function)** | Recomputes if a mapping already exists |
+| **compute(key, function)** | Recomputes based on key and current value (may be null if absent) |
+| **merge(key, value, function)** | Combines existing value with the provided value |
 
-### Dùng merge() để đếm
+### Using merge() to count
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -158,13 +158,13 @@ static void record(
 }
 ~~~
 
-**merge(category, 1, Integer::sum)** có nghĩa:
+**merge(category, 1, Integer::sum)** means:
 
-- Nếu chưa có key, dùng giá trị khởi đầu **1**.
-- Nếu đã có, kết hợp value cũ với **1** qua **Integer.sum(...)**.
-- Bản cập nhật của key được phối hợp nguyên tử theo hợp đồng của ConcurrentHashMap.
+- If the key is absent, use the initial value **1**.
+- If already present, combine the old value with **1** via **Integer.sum(...)**.
+- The per-key update is coordinated atomically per ConcurrentHashMap's contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 record(counts, "email");
@@ -175,11 +175,11 @@ System.out.println(counts.get("email")); // 2
 System.out.println(counts.get("audit")); // 1
 ~~~
 
-Nếu dùng nhiều thread, **merge** tránh lost update mà ví dụ **get() + put()** mắc phải.
+With multiple threads, **merge** avoids the lost updates seen in the **get() + put()** example.
 
-**Lưu ý:** **Integer** vẫn có giới hạn số nguyên và phép cộng có thể tràn nếu bộ đếm tăng quá lớn. Khi miền giá trị yêu cầu, cân nhắc **Long**, **AtomicLong** hoặc **LongAdder**.
+**Note:** **Integer** still has numeric limits and addition can overflow if counts grow too large. When required by the value domain, consider **Long**, **AtomicLong**, or **LongAdder**.
 
-### putIfAbsent() cho khởi tạo một lần theo key
+### putIfAbsent() for one-time initialization per key
 
 ~~~java
 ConcurrentHashMap<String, String> routes =
@@ -187,10 +187,10 @@ ConcurrentHashMap<String, String> routes =
 
 String previous = routes.putIfAbsent("health", "/health");
 
-System.out.println(previous); // null nếu thêm thành công lần đầu
+System.out.println(previous); // null if inserted successfully for the first time
 ~~~
 
-Điểm mạnh là việc kiểm tra và thêm được thực hiện như **một thao tác Map**, không phải **containsKey()** rồi **put()** rời rạc.
+Its strength is performing check-and-insert as **one Map operation**, rather than disjoint **containsKey()** then **put()** calls.
 
 ### replace(key, expected, updated)
 
@@ -204,11 +204,11 @@ System.out.println(changed);             // true
 System.out.println(routes.get("health")); // /healthz
 ~~~
 
-Đây là cách thể hiện cập nhật có điều kiện giống cơ chế *compare-and-set* ở phạm vi một ánh xạ Map, không phải giao dịch trên nhiều key.
+This expresses a conditional update similar to *compare-and-set* scoped to a single Map entry, not a multi-key transaction.
 
-## 5. computeIfAbsent() và cách tạo value dùng chung
+## 5. computeIfAbsent() and creating shared values
 
-Một nhu cầu phổ biến là tạo value lần đầu cho mỗi key rồi chia sẻ giữa các thread. Ví dụ tạo bộ đếm cho từng category:
+A common need is initializing a value once per key and sharing it among threads. Example creating a counter per category:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -225,36 +225,36 @@ void record(String category) {
 }
 ~~~
 
-**computeIfAbsent()** bảo đảm việc thiết lập ánh xạ mới cho key theo cơ chế nguyên tử của Map. **LongAdder.increment()** là thao tác đồng thời phù hợp để nhiều thread tăng bộ đếm mà không cần cập nhật lại chính ánh xạ Map cho mỗi lần tăng.
+**computeIfAbsent()** guarantees establishing the new key mapping using the Map's atomic mechanism. **LongAdder.increment()** is a concurrent operation suited for multiple threads incrementing the counter without updating the Map entry itself on every increment.
 
-Khi **computeIfAbsent()** thấy value đã tồn tại, nó trả về value đó mà không cần tạo value mới. Nếu hàm mapping trả **null**, Map không thiết lập ánh xạ cho key.
+When **computeIfAbsent()** sees a value already exists, it returns that value without creating a new one. If the mapping function returns **null**, the Map establishes no mapping for the key.
 
-### Không thực hiện việc chặn lâu trong mapping function
+### Do not perform long blocking work inside mapping functions
 
-Một lỗi thiết kế:
+A design flaw:
 
 ~~~java
-// Không nên dùng computeIfAbsent cho công việc mạng chặn lâu:
+// Do not use computeIfAbsent for long-blocking network work:
 cache.computeIfAbsent(
         key,
         ignored -> fetchFromRemoteService()
 );
 ~~~
 
-Nếu **fetchFromRemoteService()** chậm, việc thực thi mapping function có thể làm những cập nhật khác bị ảnh hưởng, tùy cấu trúc nội bộ và tình trạng tranh chấp. Với ConcurrentHashMap, hãy giữ hàm remapping **ngắn, rõ ràng và không có các tương tác nguy hiểm**.
+If **fetchFromRemoteService()** is slow, executing the mapping function can impact other updates depending on internal structure and contention. With ConcurrentHashMap, keep remapping functions **short, clear, and free of hazardous interactions**.
 
-Quan trọng:
+Important:
 
-- **Không tự cập nhật lại cùng Map bên trong mapping/remapping function.** Một số kiểu đệ quy có thể bị phát hiện và ném **IllegalStateException**; những kiểu phụ thuộc vòng cũng dễ gây khó hiểu hoặc bế tắc.
-- **Không đặt tác dụng phụ không thể lặp lại một cách an toàn** vào hàm remapping nếu không hiểu rõ hợp đồng được sử dụng.
-- **Không coi việc khởi tạo value là transaction cho mọi công việc bên ngoài** như gửi HTTP hoặc ghi database.
-- Nếu cần cache kết quả bất đồng bộ hoặc deduplicate tác vụ I/O nặng, hãy thiết kế riêng một lớp quản lý lifecycle và lỗi, thay vì dùng Map như khóa cho toàn bộ quá trình.
+- **Do not update the same Map recursively inside a mapping/remapping function.** Some forms of recursion may be detected and throw **IllegalStateException**; cyclic dependencies can also easily cause confusion or deadlocks.
+- **Do not place side effects that cannot safely repeat** inside a remapping function without fully understanding the contract in use.
+- **Do not treat value initialization as a transaction for external work** such as sending HTTP requests or writing to a database.
+- If you need to cache asynchronous results or deduplicate heavy I/O tasks, design a dedicated class managing lifecycle and errors rather than using the Map as a lock over the whole process.
 
-Các thao tác **compute/merge** là công cụ mạnh cho **một key**; để duy trì bất biến trải qua **nhiều key**, cần một thiết kế đồng bộ hoặc mô hình dữ liệu khác.
+**compute/merge** operations are powerful tools for **a single key**; maintaining invariants across **multiple keys** requires a different synchronization design or data model.
 
-## 6. LongAdder, AtomicLong và bộ đếm đồng thời
+## 6. LongAdder, AtomicLong, and concurrent counters
 
-**AtomicLong** và **LongAdder** đều là công cụ hữu ích, nhưng có sự khác biệt.
+**AtomicLong** and **LongAdder** are both useful tools, with key differences.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -270,17 +270,17 @@ System.out.println(exactCounter.get());      // 1
 System.out.println(highThroughputCounter.sum()); // 1
 ~~~
 
-| Tiêu chí | AtomicLong | LongAdder |
+| Criterion | AtomicLong | LongAdder |
 |---|---|---|
-| Mục tiêu | Giá trị nguyên tử đơn lẻ | Bộ đếm có nhiều cập nhật đồng thời |
-| Tăng | **incrementAndGet()**, **getAndIncrement()** | **increment()**, **add(long)** |
-| Đọc | **get()** đọc giá trị nguyên tử tại một thời điểm | **sum()** cộng các thành phần hiện tại |
-| Tính chất snapshot khi cập nhật đồng thời | Đọc một biến nguyên tử | **sum()** không phải snapshot nguyên tử trước các cập nhật đồng thời |
-| Dùng cho ID tăng tuần tự | Có thể phù hợp với **getAndIncrement()** | Không phù hợp khi cần ID/sequence duy nhất từ mỗi lần tăng |
+| Goal | Single atomic value | Counter with heavy concurrent updates |
+| Incrementing | **incrementAndGet()**, **getAndIncrement()** | **increment()**, **add(long)** |
+| Reading | **get()** reads an atomic value at a point in time | **sum()** sums current internal cells |
+| Snapshot behavior under concurrent updates | Reads one atomic variable | **sum()** is not an atomic snapshot across concurrent updates |
+| Sequential ID generation | Can work with **getAndIncrement()** | Unsuitable when unique IDs/sequences per increment are needed |
 
-**LongAdder.sum()** là lựa chọn tốt cho thống kê hoặc số liệu đo lường có thể chấp nhận rằng việc đọc trong lúc cập nhật không phải một thời điểm nguyên tử duy nhất. Khi các thread cập nhật đã hoàn tất và được **join()** đúng cách, đọc tổng sẽ phản ánh những cập nhật đó.
+**LongAdder.sum()** is a good choice for statistics or metrics where reading mid-update does not require a single atomic point-in-time snapshot. Once updating threads have finished and been properly **join()**-ed, reading the sum reflects those updates.
 
-Ví dụ bộ đếm theo khóa:
+Example per-key counter:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -296,11 +296,11 @@ totals.computeIfAbsent(
 ).increment();
 ~~~
 
-Không cần đồng bộ thêm chỉ để cùng lúc tăng **LongAdder** đang được chia sẻ hợp lệ.
+No extra synchronization is required merely to increment a properly shared **LongAdder** concurrently.
 
-## 7. Iterator và view của ConcurrentHashMap
+## 7. Iterators and views of ConcurrentHashMap
 
-Các collection view như **keySet()**, **values()**, **entrySet()** cho phép duyệt dữ liệu của ConcurrentHashMap.
+Collection views such as **keySet()**, **values()**, and **entrySet()** allow traversing ConcurrentHashMap data.
 
 ~~~java
 ConcurrentHashMap<String, Integer> scores =
@@ -315,35 +315,35 @@ for (var entry : scores.entrySet()) {
 }
 ~~~
 
-Khi những thread khác đồng thời sửa Map, iterator của ConcurrentHashMap có tính chất **weakly consistent**: nó có thể phản ánh một số cập nhật xảy ra trong lúc duyệt, không cung cấp snapshot nguyên tử toàn Map, và không dùng cơ chế fail-fast kiểu thông thường để báo **ConcurrentModificationException** chỉ vì có cập nhật đồng thời.
+When other threads modify the Map concurrently, ConcurrentHashMap iterators are **weakly consistent**: they may reflect some updates occurring during traversal, do not provide a whole-Map atomic snapshot, and do not fail-fast with **ConcurrentModificationException** solely due to concurrent updates.
 
-### Đừng dựa vào thứ tự duyệt
+### Do not rely on iteration order
 
-ConcurrentHashMap **không bảo đảm thứ tự theo insertion hoặc theo key**. Nếu cần thứ tự theo khóa, xem **ConcurrentSkipListMap**; nếu cần snapshot có thứ tự nhất quán tại một thời điểm nghiệp vụ, có thể phải tạo bản sao trong ranh giới đồng bộ phù hợp.
+ConcurrentHashMap **does not guarantee insertion order or key order**. If key ordering is required, consider **ConcurrentSkipListMap**; if a consistently ordered snapshot at a business point in time is needed, copy under an appropriate synchronization boundary.
 
-### size() không phải điều kiện phối hợp
+### size() is not a coordination condition
 
 ~~~java
 if (!scores.isEmpty()) {
-    // Không có nghĩa một key cụ thể chắc chắn còn ở đây.
+    // Does not guarantee a specific key is still present.
 }
 ~~~
 
-Khi Map đang thay đổi, **size()**, **isEmpty()** hoặc **containsValue()** có thể không đại diện cho một trạng thái ổn định phù hợp để ra quyết định cần tính nguyên tử trên nhiều bước.
+While a Map is changing, **size()**, **isEmpty()**, or **containsValue()** may not represent a stable state suitable for multi-step decisions requiring atomicity.
 
-Nếu cần một thống kê kích thước quy mô lớn, ConcurrentHashMap cung cấp **mappingCount()** trả về **long**, nhưng kết quả vẫn có thể là ước lượng khi cập nhật đồng thời. Không nên dùng nó như cơ chế khóa hoặc đồng bộ.
+For large-scale size estimates, ConcurrentHashMap provides **mappingCount()** returning a **long**, though the result may still be an estimate under concurrent updates. Do not use it as a locking or synchronization mechanism.
 
-### Có thể chụp snapshot không?
+### Can you take a snapshot?
 
 ~~~java
 Map<String, Integer> copy = Map.copyOf(scores);
 ~~~
 
-Kết quả là một Map không sửa được theo API của nó, nhưng việc sao chép từ một nguồn đang cập nhật đồng thời **không tự đảm bảo một snapshot nguyên tử tại cùng một thời điểm**. Nếu toàn bộ dữ liệu phải tương ứng một version nghiệp vụ, cần cơ chế phiên bản hóa hoặc đồng bộ ở cấp ứng dụng.
+The result is an unmodifiable Map per its API, yet copying from a concurrently updating source **does not automatically guarantee an atomic point-in-time snapshot**. If the entire dataset must correspond to one business version, use application-level versioning or synchronization.
 
-## 8. Tập hợp Set và thao tác bulk của ConcurrentHashMap
+## 8. Sets and bulk operations of ConcurrentHashMap
 
-### Tạo concurrent Set
+### Creating a concurrent Set
 
 ~~~java
 import java.util.Set;
@@ -359,29 +359,29 @@ boolean firstTime = processedIds.add("task-1");
 System.out.println(firstTime); // false
 ~~~
 
-**newKeySet()** cung cấp một Set concurrent, hữu ích để lưu các ID đã được đánh dấu. Phương thức **add()** trả true khi Set thay đổi do phần tử chưa có.
+**newKeySet()** provides a concurrent Set, useful for tracking marked IDs. **add()** returns true when the Set changed because the element was not already present.
 
-Nếu mục tiêu là **chỉ một thread giành quyền đánh dấu một key**, có thể dùng:
+If the goal is for **only one thread to claim the right to mark a key**, you can use:
 
 ~~~java
 if (processedIds.add(taskId)) {
-    // Thread này là thread đầu tiên thêm taskId thành công.
+    // This thread was the first to add taskId successfully.
 }
 ~~~
 
-Tuy vậy, **đánh dấu đã xử lý** và **thực sự hoàn tất tác vụ** là hai trạng thái khác nhau. Nếu công việc thất bại sau khi thêm key, cần thiết kế trạng thái retry hoặc hoàn tác phù hợp.
+However, **marking as processed** and **actually completing the task** are two different states. If work fails after adding the key, design appropriate retry or undo state handling.
 
 ### Bulk operations
 
-ConcurrentHashMap còn có các method như:
+ConcurrentHashMap also offers methods such as:
 
-- **forEach(...)** để áp dụng hành động lên các ánh xạ.
-- **search(...)** để tìm kết quả thích hợp.
-- **reduce(...)** để tổng hợp dữ liệu.
+- **forEach(...)** to apply an action across mappings.
+- **search(...)** to find a matching result.
+- **reduce(...)** to aggregate data.
 
-Một số overload chấp nhận **parallelismThreshold** để cho phép xử lý song song khi quy mô đạt ngưỡng.
+Several overloads accept a **parallelismThreshold** to enable parallel execution once size reaches the threshold.
 
-Ví dụ duyệt tuần tự theo cấu hình ngưỡng:
+Example traversing sequentially via threshold configuration:
 
 ~~~java
 ConcurrentHashMap<String, Integer> values =
@@ -396,15 +396,15 @@ values.forEach(
 );
 ~~~
 
-Ngưỡng lớn như **Long.MAX_VALUE** dùng khi không muốn chia công việc xử lý song song. Đây không phải là API snapshot hay transaction: nếu Map thay đổi đồng thời, kết quả quan sát vẫn tuân theo hợp đồng yếu nhất quán.
+A large threshold like **Long.MAX_VALUE** is used when you do not want parallel splitting. This is not a snapshot or transaction API: if the Map mutates concurrently, observed results follow the weakly consistent contract.
 
-Trong bulk operation song song, tránh phụ thuộc vào thứ tự, tránh side effect không an toàn và bảo đảm thao tác tổng hợp phù hợp với cách thực thi song song.
+In parallel bulk operations, avoid order dependencies, avoid unsafe side effects, and ensure aggregation operations suit parallel execution.
 
-## 9. Concurrent collection: những biến thể ngoài ConcurrentHashMap
+## 9. Concurrent collections: variants beyond ConcurrentHashMap
 
-**java.util.concurrent** có các collection và queue với mục tiêu khác nhau. Điều quan trọng là hiểu **chiến lược đồng thời**, không chỉ nhớ tên lớp.
+**java.util.concurrent** offers collections and queues with different goals. Understanding the **concurrency strategy** matters more than memorizing class names.
 
-### CopyOnWriteArrayList: tối ưu cho đọc nhiều, ghi ít
+### CopyOnWriteArrayList: optimized for heavy reads, rare writes
 
 ~~~java
 import java.util.Iterator;
@@ -425,31 +425,31 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 A
 B
 ~~~
 
-Iterator ở đây dựa trên snapshot của mảng tại thời điểm tạo iterator. Thao tác thêm **"C"** sau đó không xuất hiện trong lần duyệt này.
+The iterator here is backed by a snapshot of the array at the moment the iterator was created. Adding **"C"** afterward does not appear in this traversal.
 
-Đặc điểm:
+Characteristics:
 
-- Đọc và duyệt rất thuận tiện khi thay đổi xảy ra ít.
-- Các thao tác sửa cấu trúc thường phải sao chép mảng, nên chi phí tăng theo kích thước danh sách.
-- Iterator là snapshot và **không hỗ trợ thao tác remove() của iterator**.
-- Snapshot của mảng chỉ sao chép **tham chiếu**; đối tượng phần tử có thể thay đổi trạng thái vẫn cần hợp đồng an toàn riêng.
+- Reading and iterating are very convenient when changes are rare.
+- Structural modifications typically copy the underlying array, so cost grows with list size.
+- Iterators are snapshots and **do not support the iterator's remove() operation**.
+- The array snapshot copies only **references**; mutable element objects still require their own safety contract.
 
-**CopyOnWriteArraySet** có đặc tính tương tự cho Set, phù hợp với danh sách nhỏ các listener, callback hoặc registry ít thay đổi.
+**CopyOnWriteArraySet** shares similar properties for Sets, fitting small lists of listeners, callbacks, or rarely modified registries.
 
-### Khi nào không nên dùng CopyOnWriteArrayList?
+### When should you avoid CopyOnWriteArrayList?
 
-Nếu nhiều thread liên tục **add()**, **remove()** hoặc thay đổi danh sách lớn, chi phí sao chép trên các cập nhật có thể vượt xa lợi ích của việc duyệt snapshot. Hãy đo bằng workload thực tế.
+If multiple threads continually call **add()**, **remove()**, or modify a large list, array-copying overhead on updates can far outweigh snapshot-iteration benefits. Measure with realistic workloads.
 
-## 10. ConcurrentLinkedQueue và ConcurrentLinkedDeque
+## 10. ConcurrentLinkedQueue and ConcurrentLinkedDeque
 
-**ConcurrentLinkedQueue<E>** là queue concurrent kiểu FIFO không chặn, phù hợp với trường hợp caller muốn thêm hoặc lấy phần tử **mà không cần chờ**.
+**ConcurrentLinkedQueue<E>** is a non-blocking FIFO concurrent queue suited for callers that want to insert or retrieve elements **without waiting**.
 
 ~~~java
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -465,14 +465,14 @@ System.out.println(events.poll()); // modified
 System.out.println(events.poll()); // null
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **offer(e)** thêm phần tử nếu hợp lệ, không chờ còn sức chứa theo cơ chế bounded queue.
-- **poll()** trả về phần tử hoặc **null** khi không có phần tử tại thời điểm gọi.
-- Queue không chấp nhận phần tử **null**, nhờ đó null có thể biểu diễn “không có kết quả” khi poll.
-- Iterator có đặc tính weakly consistent, không phải snapshot cố định của toàn queue.
+- **offer(e)** adds a valid element without waiting for capacity like a bounded queue.
+- **poll()** returns an element or **null** if none is available at call time.
+- The queue rejects **null** elements so that null unambiguously represents "no element available" on poll.
+- Iterators are weakly consistent, not fixed snapshots of the whole queue.
 
-**ConcurrentLinkedDeque<E>** cho phép thao tác ở cả hai đầu, ví dụ **offerFirst()**, **offerLast()**, **pollFirst()**, **pollLast()**.
+**ConcurrentLinkedDeque<E>** allows operations at both ends, such as **offerFirst()**, **offerLast()**, **pollFirst()**, and **pollLast()**.
 
 ~~~java
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -487,11 +487,11 @@ System.out.println(deque.pollFirst()); // priority
 System.out.println(deque.pollLast());  // normal
 ~~~
 
-Một concurrent queue không chặn **không tự cung cấp cơ chế backpressure dựa trên sức chứa giới hạn**. Nếu producer nhanh hơn consumer trong thời gian dài, lượng dữ liệu tồn đọng có thể tăng và gây áp lực bộ nhớ. Khi cần chờ và giới hạn số phần tử, hãy xem BlockingQueue.
+A non-blocking concurrent queue **does not provide capacity-based backpressure on its own**. If producers outpace consumers over a sustained period, backlogged items can grow and create memory pressure. When waiting and bounded counts are needed, look at BlockingQueue.
 
-## 11. ConcurrentSkipListMap và ConcurrentSkipListSet
+## 11. ConcurrentSkipListMap and ConcurrentSkipListSet
 
-Nếu ứng dụng vừa cần truy cập đồng thời vừa cần **thứ tự đã xác định của key**, có thể dùng **ConcurrentSkipListMap**:
+When an application needs both concurrent access and **deterministic key ordering**, **ConcurrentSkipListMap** can be used:
 
 ~~~java
 import java.util.concurrent.ConcurrentSkipListMap;
@@ -510,7 +510,7 @@ tasks.forEach((priority, task) ->
         System.out.println(priority + ": " + task));
 ~~~
 
-Kết quả duyệt theo key:
+Traversal output by key:
 
 ~~~text
 10: high
@@ -518,15 +518,15 @@ Kết quả duyệt theo key:
 30: low
 ~~~
 
-**ConcurrentSkipListMap** là một **ConcurrentNavigableMap**, hỗ trợ các thao tác điều hướng như **firstEntry()**, **higherKey()**, **subMap()** theo hợp đồng tương ứng.
+**ConcurrentSkipListMap** is a **ConcurrentNavigableMap**, supporting navigational operations like **firstEntry()**, **higherKey()**, and **subMap()** per its contract.
 
-**ConcurrentSkipListSet** cung cấp Set có thứ tự dựa trên cùng hướng thiết kế.
+**ConcurrentSkipListSet** provides an ordered Set built on the same design.
 
-Lựa chọn này thường có chi phí khác ConcurrentHashMap vì phải duy trì quan hệ thứ tự. Đừng chọn chỉ vì muốn thấy thứ tự duyệt “đẹp hơn” nếu bài toán không cần truy cập có thứ tự.
+This choice typically has a different cost profile from ConcurrentHashMap because it maintains key ordering. Do not choose it just because traversal order looks "nicer" if the problem does not require ordered access.
 
-## 12. Collections.synchronizedMap/List khác concurrent collection chuyên biệt
+## 12. Collections.synchronizedMap/List vs. dedicated concurrent collections
 
-Java cũng có các wrapper như:
+Java also has wrappers such as:
 
 ~~~java
 import java.util.ArrayList;
@@ -542,9 +542,9 @@ Map<String, Integer> counts =
         Collections.synchronizedMap(new HashMap<>());
 ~~~
 
-Các wrapper này đồng bộ các lời gọi truy cập thích hợp theo khóa của wrapper. Tuy nhiên, **iteration hoặc tổ hợp nhiều lời gọi** vẫn có thể cần caller giữ cùng khóa trong suốt đoạn thao tác.
+These wrappers synchronize individual access calls on the wrapper's lock. However, **iteration or combining multiple calls** may still require the caller to hold the same lock across the entire operation block.
 
-Ví dụ duyệt một synchronized list:
+Example iterating over a synchronized list:
 
 ~~~java
 synchronized (names) {
@@ -554,30 +554,30 @@ synchronized (names) {
 }
 ~~~
 
-Nếu không đồng bộ đúng khi duyệt, cập nhật đồng thời có thể gây hành vi không mong muốn hoặc ngoại lệ ở iterator tùy trường hợp.
+Without proper synchronization during iteration, concurrent updates can cause unexpected behavior or iterator exceptions depending on the case.
 
-So sánh:
+Comparison:
 
-| Đặc điểm | synchronizedMap wrapper | ConcurrentHashMap |
+| Aspect | synchronizedMap wrapper | ConcurrentHashMap |
 |---|---|---|
-| Cơ chế truy cập | Thông thường đồng bộ trên một khóa của wrapper | Cơ chế concurrent chuyên biệt |
-| Duyệt khi có cập nhật đồng thời | Thường cần đồng bộ bên ngoài | Iterator weakly consistent |
-| null key/value | Tùy Map nền, ví dụ HashMap cho phép null | Không cho phép |
-| Atomic operation | Phụ thuộc hợp đồng wrapper và cách dùng khóa chung | Có những thao tác atomic theo key |
-| Tổ hợp nghiệp vụ nhiều bước | Có thể cần giữ khóa trong toàn bộ tổ hợp | Không tự trở thành transaction nhiều key |
+| Access mechanism | Typically synchronized on a single wrapper lock | Dedicated concurrent mechanism |
+| Traversal during concurrent updates | Usually needs external synchronization | Weakly consistent iterator |
+| null key/value | Depends on backing Map, e.g., HashMap allows null | Not allowed |
+| Atomic operations | Depends on wrapper contract and shared lock usage | Has atomic per-key operations |
+| Multi-step business sequences | Can hold the lock across the whole sequence | Does not automatically form a multi-key transaction |
 
-Một wrapper synchronized vẫn có giá trị khi ứng dụng cần một cơ chế khóa đơn giản và có thể giữ cùng khóa cho cả bất biến nghiệp vụ. Không nên tự suy diễn rằng thay nó bằng ConcurrentHashMap sẽ giữ nguyên mọi tính chất đồng bộ của một khối nhiều thao tác.
+A synchronized wrapper remains valuable when an application needs a simple lock mechanism and can hold the same lock for the business invariant. Do not assume replacing it with ConcurrentHashMap preserves the synchronization properties of an entire multi-operation block.
 
-## 13. BlockingQueue là gì?
+## 13. What is BlockingQueue?
 
-**BlockingQueue<E>** là interface thuộc **java.util.concurrent** mở rộng **Queue<E>**, bổ sung các thao tác có thể **chờ**:
+**BlockingQueue<E>** is an interface in **java.util.concurrent** extending **Queue<E>**, adding operations that can **wait**:
 
-- **put(e)**: chờ nếu queue chưa thể nhận thêm phần tử.
-- **take()**: chờ nếu queue chưa có phần tử.
-- **offer(e, timeout, unit)**: chờ tối đa khoảng thời gian chỉ định để thêm phần tử.
-- **poll(timeout, unit)**: chờ tối đa khoảng thời gian chỉ định để lấy phần tử.
+- **put(e)**: waits if the queue cannot yet accept another element.
+- **take()**: waits if the queue has no elements yet.
+- **offer(e, timeout, unit)**: waits up to the specified duration to insert an element.
+- **poll(timeout, unit)**: waits up to the specified duration to retrieve an element.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -588,40 +588,40 @@ BlockingQueue<String> queue = new ArrayBlockingQueue<>(2);
 queue.put("A");
 queue.put("B");
 
-// queue.put("C") sẽ chờ cho tới khi có chỗ trống,
-// nếu không bị gián đoạn.
+// queue.put("C") will wait until space opens up,
+// unless interrupted.
 
 System.out.println(queue.take()); // A
 System.out.println(queue.take()); // B
 ~~~
 
-Các lời gọi **put()** và **take()** có thể ném **InterruptedException**; đoạn mã cần nằm trong một method khai báo hoặc xử lý ngoại lệ đó.
+Calls to **put()** and **take()** can throw **InterruptedException**; the code must be inside a method declaring or handling that exception.
 
-### BlockingQueue không cho phép null
+### BlockingQueue does not allow null
 
-Không thêm **null** vào BlockingQueue. Giá trị **null** được dành cho kết quả của các phương thức như **poll()** khi không lấy được phần tử, thay vì biểu diễn một item hợp lệ.
+Do not insert **null** into a BlockingQueue. The **null** value is reserved as the return value of methods like **poll()** when no element can be retrieved, rather than representing a valid item.
 
-BlockingQueue cũng **không có method close() chuẩn**. Việc dừng các consumer phải được thiết kế ở cấp ứng dụng, ví dụ thông qua tín hiệu hủy, interruption hoặc một loại thông điệp kết thúc riêng.
+BlockingQueue also **has no standard close() method**. Stopping consumers must be designed at the application level, such as via a cancellation signal, interruption, or a dedicated termination message type.
 
-## 14. Bốn nhóm phương thức của BlockingQueue
+## 14. Four groups of BlockingQueue methods
 
-BlockingQueue có nhiều thao tác gần nhau về chức năng nhưng khác về **cách phản ứng khi queue đầy hoặc rỗng**:
+BlockingQueue provides closely related operations that differ in **how they react when the queue is full or empty**:
 
-| Mục tiêu | Ném exception ngay nếu không thể | Trả giá trị đặc biệt ngay | Chờ vô thời hạn | Chờ có giới hạn |
+| Goal | Throws exception immediately if impossible | Returns special value immediately | Waits indefinitely | Waits with timeout |
 |---|---|---|---|---|
-| Thêm phần tử | **add(e)** | **offer(e)** trả false | **put(e)** | **offer(e, time, unit)** |
-| Lấy và loại phần tử | **remove()** | **poll()** trả null | **take()** | **poll(time, unit)** |
-| Xem đầu queue | **element()** | **peek()** trả null | Không có | Không có |
+| Insert element | **add(e)** | **offer(e)** returns false | **put(e)** | **offer(e, time, unit)** |
+| Retrieve and remove element | **remove()** | **poll()** returns null | **take()** | **poll(time, unit)** |
+| Inspect head of queue | **element()** | **peek()** returns null | N/A | N/A |
 
-Lưu ý:
+Notes:
 
-- Cột “ném exception” biểu diễn tình huống không thể thực hiện do queue đầy/rỗng; những lỗi đối số khác vẫn có thể xảy ra ở các phương thức khác.
-- **put/take** là thao tác có thể chờ và nhận **InterruptedException**.
-- **offer(timeout)** trả false nếu hết thời gian mà chưa thêm được; **poll(timeout)** trả null nếu hết thời gian mà chưa lấy được.
-- **remove()** không tham số ném **NoSuchElementException** nếu queue rỗng; **add(e)** trên queue giới hạn có thể ném **IllegalStateException** nếu không còn khả năng chứa.
-- **peek()** xem đầu queue mà không loại bỏ phần tử.
+- The "throws exception" column represents inability due to a full/empty queue; other argument errors can still occur on other methods.
+- **put/take** are blocking operations that accept **InterruptedException**.
+- **offer(timeout)** returns false if time expires before inserting; **poll(timeout)** returns null if time expires before retrieving.
+- Zero-argument **remove()** throws **NoSuchElementException** if the queue is empty; **add(e)** on a bounded queue can throw **IllegalStateException** when out of capacity.
+- **peek()** inspects the head without removing the element.
 
-Ví dụ giới hạn chờ:
+Timed wait example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -634,34 +634,34 @@ queue.put("first");
 boolean accepted = queue.offer(
         "second", 100, TimeUnit.MILLISECONDS);
 
-System.out.println(accepted); // false nếu không có consumer lấy phần tử
+System.out.println(accepted); // false if no consumer takes an element
 ~~~
 
-Kết quả phụ thuộc vào có thread khác tiêu thụ phần tử trong khoảng chờ hay không. Ví dụ minh họa hành vi timeout của một queue không có consumer đồng thời.
+The outcome depends on whether another thread consumes an element during the wait window. This example illustrates timeout behavior when a queue has no concurrent consumer.
 
-## 15. Những triển khai BlockingQueue phổ biến
+## 15. Common BlockingQueue implementations
 
-| Triển khai | Sức chứa | Thứ tự/đặc tính | Phù hợp |
+| Implementation | Capacity | Ordering / Characteristics | Best Fit |
 |---|---|---|---|
-| **ArrayBlockingQueue** | Cố định, khai báo khi tạo | FIFO; có lựa chọn fairness khi tạo | Pipeline cần giới hạn backlog rõ ràng |
-| **LinkedBlockingQueue** | Có thể khai báo giới hạn; constructor mặc định có capacity rất lớn | FIFO | Hàng đợi đa producer/consumer cần linh hoạt |
-| **PriorityBlockingQueue** | Không có giới hạn sức chứa hữu hạn do constructor capacity đặt ra | Theo priority qua Comparable/Comparator | Lấy công việc theo độ ưu tiên, không phải FIFO |
-| **DelayQueue** | Không giới hạn thông thường | Phần tử chỉ được lấy khi độ trễ đã hết; cần **Delayed** | Công việc được phép chạy sau thời điểm trì hoãn |
-| **SynchronousQueue** | Không lưu phần tử, capacity bằng 0 | Producer giao trực tiếp cho consumer đang chờ | Chuyển giao trực tiếp, không có backlog |
-| **LinkedTransferQueue** | Không giới hạn thông thường | FIFO; hỗ trợ **transfer()** chờ consumer nhận | Giao tiếp cần chuyển giao trực tiếp trong một số thao tác |
-| **LinkedBlockingDeque** | Có thể giới hạn capacity | Hai đầu queue; triển khai **BlockingDeque** | Chèn/lấy ở đầu hoặc cuối có thể chờ |
+| **ArrayBlockingQueue** | Fixed, specified at creation | FIFO; optional fairness setting at creation | Pipelines needing a clear backlog limit |
+| **LinkedBlockingQueue** | Optionally bounded; default constructor has very large capacity | FIFO | Multi-producer/consumer queues needing flexibility |
+| **PriorityBlockingQueue** | No finite capacity limit set by constructor capacity | Priority order via Comparable/Comparator | Taking work by priority rather than FIFO |
+| **DelayQueue** | Typically unbounded | Elements can be taken only once delay expires; requires **Delayed** | Work eligible to run after a delay deadline |
+| **SynchronousQueue** | Stores no elements, capacity 0 | Producer hands directly off to waiting consumer | Direct handoff with zero backlog |
+| **LinkedTransferQueue** | Typically unbounded | FIFO; supports **transfer()** waiting for consumer receipt | Communication needing direct handoff on certain operations |
+| **LinkedBlockingDeque** | Optionally bounded capacity | Double-ended queue; implements **BlockingDeque** | Blocking inserts/removals at head or tail |
 
-### ArrayBlockingQueue: kiểm soát tải bằng capacity
+### ArrayBlockingQueue: controlling load via capacity
 
 ~~~java
 BlockingQueue<String> tasks = new ArrayBlockingQueue<>(100);
 ~~~
 
-Tối đa 100 phần tử có thể chờ trong queue theo capacity khai báo. Khi queue đầy, **put()** chờ cho tới khi có consumer lấy phần tử.
+At most 100 elements can wait in the queue per the declared capacity. When the queue is full, **put()** waits until a consumer removes an element.
 
-Constructor có tham số **fair** có thể điều chỉnh chính sách phục vụ các thread đang chờ; fairness có thể giảm throughput trong một số workload. Đừng bật chỉ vì nghĩ rằng “fair” tự bảo đảm thứ tự nghiệp vụ của tất cả tác vụ.
+A constructor with a **fair** parameter adjusts the servicing policy for waiting threads; fairness can reduce throughput on some workloads. Do not enable it thinking "fair" automatically guarantees business-level ordering across all tasks.
 
-### LinkedBlockingQueue: chú ý constructor không giới hạn tường minh
+### LinkedBlockingQueue: beware the unbounded default constructor
 
 ~~~java
 import java.util.concurrent.LinkedBlockingQueue;
@@ -670,15 +670,15 @@ BlockingQueue<String> bounded =
         new LinkedBlockingQueue<>(1000);
 ~~~
 
-Đối với **new LinkedBlockingQueue<>()** không chỉ định capacity, giới hạn mặc định là **Integer.MAX_VALUE**. Trong thực tế, queue có thể tăng backlog tới khi gây áp lực bộ nhớ trước khi chạm giới hạn lý thuyết. Với hệ thống có producer không kiểm soát, nên chọn capacity có chủ đích.
+For **new LinkedBlockingQueue<>()** without an explicit capacity, the default limit is **Integer.MAX_VALUE**. In practice, the queue can accumulate backlog until it causes memory pressure long before hitting the theoretical limit. With uncontrolled producers, specify capacity intentionally.
 
-### PriorityBlockingQueue và DelayQueue
+### PriorityBlockingQueue and DelayQueue
 
-Các queue này có cơ chế lấy phần tử đặc biệt. **PriorityBlockingQueue** không bảo đảm lấy theo thứ tự đưa vào khi mức ưu tiên giống nhau; **DelayQueue** chỉ trả các phần tử đã hết thời gian delay theo hợp đồng **Delayed**.
+These queues have special retrieval rules. **PriorityBlockingQueue** does not guarantee insertion-order retrieval when priorities are equal; **DelayQueue** only returns elements whose delay has expired under the **Delayed** contract.
 
-Một queue có ưu tiên **không tự giới hạn lượng công việc đang chờ**. Nếu cần cả priority và giới hạn tải, có thể phải thiết kế thêm cơ chế kiểm soát ở cấp ứng dụng.
+A priority queue **does not automatically bound pending work**. If you need both priority and load limits, design additional application-level admission controls.
 
-### SynchronousQueue: không phải queue lưu việc
+### SynchronousQueue: not a storage queue
 
 ~~~java
 import java.util.concurrent.SynchronousQueue;
@@ -686,33 +686,33 @@ import java.util.concurrent.SynchronousQueue;
 SynchronousQueue<String> handoff = new SynchronousQueue<>();
 ~~~
 
-Queue này không chứa phần tử tồn đọng: mỗi lần thêm thành công cần được ghép với một lần nhận tương ứng. **put()** có thể chờ consumer nhận; **take()** có thể chờ producer cung cấp.
+This queue holds no backlog: each successful insertion must pair with a matching removal. **put()** may wait for a consumer to receive; **take()** may wait for a producer to supply.
 
-SynchronousQueue đặc biệt hữu ích khi cần một điểm **handoff**, không phải một vùng đệm chứa các công việc đang chờ.
+SynchronousQueue is especially useful when you need a **handoff** point rather than a buffer storing pending work.
 
-## 16. Backpressure: producer nhanh hơn consumer
+## 16. Backpressure: producer faster than consumer
 
-Một tình huống quen thuộc:
+A familiar scenario:
 
 ~~~text
-Producer tạo 1.000 task/giây
+Producer creates 1,000 tasks/sec
              |
              v
-        Hàng đợi
+           Queue
              |
              v
-Consumer xử lý 100 task/giây
+Consumer processes 100 tasks/sec
 ~~~
 
-Nếu hàng đợi không có giới hạn hữu hiệu, số task tồn đọng có thể tăng theo thời gian. Nếu queue bị giới hạn capacity, producer phải **chờ, từ chối hoặc điều tiết** khi không còn chỗ.
+If the queue has no effective bound, backlogged tasks grow over time. If the queue has bounded capacity, producers must **wait, reject, or throttle** when space runs out.
 
-Đó là cách dùng queue để triển khai **backpressure**: tốc độ tạo công việc bị ràng buộc bởi năng lực tiếp nhận hoặc xử lý ở hạ nguồn.
+That is how queues implement **backpressure**: work creation rate is constrained by downstream ingestion or processing capacity.
 
-### Ba chiến lược phổ biến
+### Three common strategies
 
-1. **Chờ:** dùng **put()** khi producer được phép block, thích hợp cho một pipeline đã xác định rõ khả năng dừng.
-2. **Chờ có timeout:** dùng **offer(e, timeout, unit)**, sau đó trả lỗi hoặc retry theo chính sách có giới hạn.
-3. **Không chờ:** dùng **offer(e)** và xử lý false, ví dụ từ chối yêu cầu hoặc ghi nhận trạng thái cần xử lý lại.
+1. **Wait:** use **put()** when producers are allowed to block, suitable for pipelines with well-defined stall semantics.
+2. **Timed wait:** use **offer(e, timeout, unit)**, then return an error or retry under a bounded policy.
+3. **No wait:** use **offer(e)** and handle false, e.g., reject the request or record state for later reprocessing.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -721,26 +721,26 @@ boolean accepted = queue.offer(
         task, 250, TimeUnit.MILLISECONDS);
 
 if (!accepted) {
-    // Queue đang quá tải theo chính sách timeout;
-    // trả phản hồi hoặc đưa vào cơ chế retry có giới hạn.
+    // Queue is overloaded per timeout policy;
+    // return feedback or route to a bounded retry mechanism.
 }
 ~~~
 
-Không nên **lặng lẽ bỏ task** khi **offer()** trả false nếu ứng dụng có hợp đồng không được mất dữ liệu. Cần một cách giải quyết rõ ràng: retry có giới hạn, lưu bền vững, báo lỗi cho caller hoặc chuyển tải sang nơi khác.
+Do not **silently drop tasks** when **offer()** returns false if the application has a zero-data-loss contract. Establish an explicit resolution: bounded retry, durable persistence, caller error reporting, or load shedding elsewhere.
 
-### remainingCapacity() không khóa chỗ trống
+### remainingCapacity() does not reserve space
 
 ~~~java
 if (queue.remainingCapacity() > 0) {
-    // Không có bảo đảm thread khác sẽ không lấy chỗ trước khi put/offer.
+    // No guarantee another thread won't take the slot before put/offer.
 }
 ~~~
 
-Dùng **offer()** hoặc **put()** trực tiếp thay vì kiểm tra rồi hành động với giả định hai bước là nguyên tử.
+Call **offer()** or **put()** directly instead of checking then acting under the assumption that both steps are atomic.
 
-## 17. Mẫu producer–consumer với BlockingQueue
+## 17. Producer–consumer pattern with BlockingQueue
 
-Mỗi producer tạo công việc và đưa vào queue. Một hoặc nhiều consumer lấy công việc để xử lý:
+Each producer creates work and places it on the queue. One or more consumers take work to process:
 
 ~~~text
  Producer A ----\
@@ -752,26 +752,26 @@ Mỗi producer tạo công việc và đưa vào queue. Một hoặc nhiều con
                           Consumer 2
 ~~~
 
-Các lợi ích:
+Benefits:
 
-- Producer và consumer không phải gọi nhau trực tiếp.
-- Số lượng công việc đang chờ được kiểm soát nếu queue có capacity.
-- Consumer có thể **take()** để chờ mà không phải tự viết busy loop.
-- Nhiều thread có thể truy cập queue mà không cần khóa riêng cho thao tác queue thông thường.
+- Producers and consumers do not need to call each other directly.
+- Pending task count is controlled if the queue is bounded.
+- Consumers can call **take()** to wait without writing manual busy loops.
+- Multiple threads can access the queue without separate locks for normal queue operations.
 
-Tuy vậy, cần có **giao thức dừng** và **chính sách khi xử lý task thất bại**. Chỉ đặt task vào queue không bảo đảm task sẽ được xử lý thành công; nếu tiến trình bị dừng hoặc consumer ném lỗi, công việc có thể chưa hoàn thành.
+Still, you need a **shutdown protocol** and a **policy for failed task processing**. Putting a task on the queue does not guarantee successful completion; if the process terminates or a consumer throws an error, work may remain unfinished.
 
-## 18. Ví dụ hoàn chỉnh: hai consumer, queue giới hạn và ConcurrentHashMap
+## 18. Complete example: two consumers, bounded queue, and ConcurrentHashMap
 
-Ví dụ sau dùng API ổn định trên Java 27:
+The following example uses stable APIs on Java 27:
 
-- **ArrayBlockingQueue** có capacity 3 để giới hạn số task chờ.
-- Hai **virtual thread** thực thi vai trò consumer.
-- **ConcurrentHashMap<String, LongAdder>** đếm số task đã xử lý theo category.
-- Một thông điệp **Stop** riêng, không dùng null làm “poison pill”.
-- Sau khi consumer đã **join()**, chương trình in kết quả cuối cùng có thể xác định được.
+- **ArrayBlockingQueue** with capacity 3 to limit queued tasks.
+- Two **virtual threads** acting as consumers.
+- **ConcurrentHashMap<String, LongAdder>** counting processed tasks by category.
+- A dedicated **Stop** message, avoiding null as a "poison pill."
+- After consumers have **join()**-ed, the program prints deterministic final totals.
 
-Lưu vào **WorkQueueDemo.java**:
+Save as **WorkQueueDemo.java**:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -839,7 +839,7 @@ public final class WorkQueueDemo {
             queue.put(new Job(category));
         }
 
-        // Có hai consumer => gửi hai tín hiệu kết thúc.
+        // Two consumers => send two stop signals.
         queue.put(Stop.INSTANCE);
         queue.put(Stop.INSTANCE);
 
@@ -853,7 +853,7 @@ public final class WorkQueueDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 email=3
@@ -861,23 +861,23 @@ audit=2
 report=1
 ~~~
 
-**Giải thích cơ chế:**
+**Mechanism explanation:**
 
-1. Producer ở **main()** gọi **put()**. Nếu queue đầy, main chờ cho tới khi consumer lấy bớt task.
-2. Hai consumer gọi **take()** để nhận Message. Queue phân phối mỗi phần tử được lấy cho **một consumer**, không phát bản sao cho cả hai.
-3. **Job** và **Stop** là các biến thể riêng của một sealed interface, tránh dùng chuỗi đặc biệt có thể đụng với dữ liệu nghiệp vụ.
-4. Consumer gặp **Stop.INSTANCE** thì thoát vòng lặp. Có hai consumer nên producer gửi **hai phần tử Stop**.
-5. **computeIfAbsent()** bảo đảm mỗi category có một LongAdder dùng chung; **increment()** hỗ trợ tăng đồng thời.
-6. **join()** chờ cả hai consumer kết thúc. Chỉ sau đó **sum()** mới được dùng để in kết quả cuối mà không còn cập nhật song song từ các consumer.
-7. Virtual thread là cơ chế thread hiện hành của Java, phù hợp với nhiều tác vụ chờ I/O; **nó không thay đổi tính an toàn của collection**. Ví dụ này dùng virtual thread chỉ để thể hiện khả năng sử dụng với BlockingQueue.
+1. The producer in **main()** calls **put()**. If the queue fills up, main waits until consumers take tasks.
+2. Both consumers call **take()** to receive Messages. The queue delivers each taken element to **one consumer**, not broadcasting copies to both.
+3. **Job** and **Stop** are distinct variants of a sealed interface, avoiding special strings that could collide with business data.
+4. Upon seeing **Stop.INSTANCE**, a consumer exits its loop. With two consumers, the producer sends **two Stop items**.
+5. **computeIfAbsent()** ensures each category has one shared LongAdder; **increment()** supports concurrent increments.
+6. **join()** waits for both consumers to terminate. Only afterward is **sum()** called to print final results with no remaining concurrent consumer updates.
+7. Virtual threads are Java's modern threading mechanism suited for many I/O-waiting tasks; **they do not alter collection safety**. This example uses virtual threads simply to demonstrate compatibility with BlockingQueue.
 
-Ví dụ cố ý đơn giản: các task chỉ tăng bộ đếm, không có I/O thực hoặc lỗi nghiệp vụ. Nếu thread **main** bị interrupt giữa lúc gửi task và các tín hiệu Stop, ứng dụng thật cần cơ chế hủy/đóng có kiểm soát để tránh để consumer chờ mãi. Với task thực tế, cũng phải xác định retry, dead-letter, thứ tự xử lý và khả năng mất việc khi tiến trình dừng.
+The example is intentionally simple: tasks only increment counters without real I/O or business errors. If the **main** thread is interrupted between sending tasks and Stop signals, a real application needs controlled cancellation/shutdown to avoid leaving consumers waiting forever. With real tasks, you must also define retries, dead-lettering, processing order, and work-loss tolerance on shutdown.
 
-## 19. Dừng consumer: interruption, cờ dừng và poison pill
+## 19. Stopping consumers: interruption, stop flags, and poison pills
 
-**BlockingQueue không có close() chuẩn**. Một consumer đang **take()** có thể chờ vô thời hạn nếu không còn producer và không có cơ chế dừng.
+**BlockingQueue has no standard close().** A consumer blocked in **take()** can wait indefinitely if no producers remain and no stop mechanism exists.
 
-### Cách 1: dùng interruption
+### Approach 1: using interruption
 
 ~~~java
 Thread consumer = Thread.ofVirtual().start(() -> {
@@ -891,40 +891,40 @@ Thread consumer = Thread.ofVirtual().start(() -> {
     }
 });
 
-// Ở vị trí điều khiển dừng:
+// At the stop control site:
 consumer.interrupt();
 ~~~
 
-Lời gọi **take()** đang chờ có thể bị đánh thức bằng **InterruptedException**. Khi một method quyết định không ném tiếp ngoại lệ, thường nên khôi phục trạng thái interrupt bằng **Thread.currentThread().interrupt()**, sau đó kết thúc hoặc chuyển yêu cầu hủy lên tầng trên.
+A waiting **take()** call can be woken via **InterruptedException**. When a method decides not to propagate the exception, it should normally restore the interrupt status with **Thread.currentThread().interrupt()**, then exit or escalate cancellation upward.
 
-Không dùng vòng lặp:
+Avoid this loop:
 
 ~~~java
-// Sai về mặt thiết kế hủy:
+// Flawed cancellation design:
 // while (true) {
 //     try {
 //         process(queue.take());
 //     } catch (InterruptedException ignored) {
-//         // Bỏ qua hủy và tiếp tục chờ mãi.
+//         // Ignores cancellation and keeps waiting forever.
 //     }
 // }
 ~~~
 
-Nếu cố ý tiếp tục xử lý sau khi bị interrupt, cần có chính sách rõ ràng; việc nuốt tín hiệu hủy không chủ đích khiến chương trình khó dừng.
+If intentionally continuing after an interrupt, have an explicit policy; accidentally swallowing cancellation signals makes programs hard to shut down.
 
-### Cách 2: poison pill hoặc thông điệp kết thúc
+### Approach 2: poison pill or termination message
 
-Ví dụ **WorkQueueDemo** dùng **Stop.INSTANCE**. Với nhiều consumer, phải gửi đủ tín hiệu hoặc có giao thức kết thúc khác để từng consumer biết lúc nào dừng.
+**WorkQueueDemo** used **Stop.INSTANCE**. With multiple consumers, enough signals or an alternative termination protocol must ensure every consumer knows when to stop.
 
-Những điểm cần cân nhắc:
+Points to consider:
 
-- Gửi thông điệp kết thúc **sau** khi mọi producer liên quan đã hoàn tất gửi task cần xử lý.
-- Không được lẫn tín hiệu kết thúc với dữ liệu hợp lệ.
-- Nếu một consumer có thể chết vì lỗi không kiểm soát, việc gửi đủ poison pill không tự bảo đảm các consumer còn lại dừng.
-- Với queue giới hạn, việc gửi poison pill cũng có thể chờ nếu queue đầy; đường shutdown phải được thiết kế để tránh deadlock.
-- Nếu nhiều producer hoạt động, một producer gửi Stop quá sớm có thể khiến consumer thoát khi producer khác vẫn còn task.
+- Send termination messages **after** all relevant producers have finished submitting tasks to process.
+- Never confuse a termination signal with valid business data.
+- If a consumer can die from an unhandled error, sending N poison pills does not automatically guarantee all remaining consumers stop.
+- With bounded queues, sending a poison pill can itself block if the queue is full; shutdown paths must be designed to avoid deadlock.
+- With multiple active producers, one producer sending Stop prematurely can cause consumers to exit while other producers still have tasks.
 
-### Cách 3: poll(timeout) với tín hiệu dừng
+### Approach 3: poll(timeout) with a stop signal
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -941,17 +941,17 @@ while (running.get()) {
 }
 ~~~
 
-Mẫu này giả định **queue** và method **process(...)** đã tồn tại, đồng thời vòng lặp được đặt trong một method xử lý hoặc khai báo **InterruptedException**. Khi một thread khác đặt **running.set(false)**, consumer có thể nhận ra trong một lần thức dậy sau đó.
+This pattern assumes **queue** and **process(...)** already exist, and the loop sits inside a method that handles or declares **InterruptedException**. When another thread sets **running.set(false)**, the consumer notices on a subsequent wakeup.
 
-**AtomicBoolean** giúp chia sẻ tín hiệu dừng an toàn giữa các thread, nhưng vòng lặp này không bảo đảm tự động xử lý hết các task còn trong queue trước khi thoát. Phải xác định mục tiêu: dừng ngay hay drain hết backlog.
+**AtomicBoolean** safely shares the stop flag across threads, though this loop does not automatically guarantee draining remaining queued tasks before exiting. Define the goal: stop immediately or drain backlog.
 
-## 20. Memory consistency và nguyên tắc nhìn thấy dữ liệu
+## 20. Memory consistency and data visibility rules
 
-Hợp đồng của các cấu trúc đồng thời không chỉ nói về việc tránh ngoại lệ mà còn liên quan tới **Java Memory Model**.
+The contracts of concurrent structures cover not only avoiding exceptions, but also the **Java Memory Model**.
 
-Ví dụ, **BlockingQueue** cung cấp quan hệ memory consistency quan trọng: những hành động trong thread producer xảy ra **trước khi đưa một đối tượng vào BlockingQueue** được bảo đảm xảy ra-trước (*happens-before*) những hành động sau khi thread khác **truy cập hoặc loại bỏ đối tượng đó** từ queue, theo hợp đồng API.
+For example, **BlockingQueue** provides important memory consistency guarantees: actions in a producer thread occurring **before placing an object into a BlockingQueue** are guaranteed to *happen-before* actions subsequent to **accessing or removing that object** from the queue in another thread, per the API contract.
 
-Nhờ vậy, cách giao việc sau là một mô hình trao đổi an toàn khi dùng đúng:
+Consequently, the following task handoff is a safe exchange pattern when used properly:
 
 ~~~java
 record Task(String text) {}
@@ -966,32 +966,32 @@ Task task = queue.take();
 System.out.println(task.text());
 ~~~
 
-Nhưng quy tắc đó **không biến một Task có field mutable không được đồng bộ trở thành an toàn cho mọi lần sửa sau khi đã đưa vào queue**. Cách thiết kế đơn giản là tạo một đối tượng bất biến và không tiếp tục thay đổi trạng thái của nó sau khi công bố.
+Yet that rule **does not make a Task with unsynchronized mutable fields safe for arbitrary mutations after queueing**. The straightforward design is creating an immutable object and not mutating its state after publication.
 
-Với **ConcurrentHashMap**, các quy tắc đồng bộ của nó đảm bảo rằng khi một thread đọc được một giá trị được đưa vào Map theo đường đi phù hợp, trạng thái công bố của value có quan hệ happens-before cần thiết với việc đọc đó. Tuy nhiên, việc cập nhật các field mutable bên trong value sau đó vẫn phải được bảo vệ theo hợp đồng của chính value.
+For **ConcurrentHashMap**, its synchronization rules guarantee that when a thread reads a value placed into the Map via an appropriate path, the value's published state has the required happens-before relationship with that read. Still, subsequent updates to mutable fields inside the value must be protected under the value's own contract.
 
-### Thread.join() để chờ hoàn thành
+### Thread.join() to await completion
 
 ~~~java
 Thread worker = Thread.ofVirtual().start(() -> {
-    // Ghi dữ liệu cần công bố.
+    // Write data to be published.
 });
 
 worker.join();
 
-// Sau khi join thành công, hành động của worker
-// xảy ra-trước những hành động tiếp theo của thread này.
+// After join succeeds, actions of the worker
+// happen-before subsequent actions of this thread.
 ~~~
 
-Khi cần đọc kết quả cuối cùng của tác vụ, **join()** hoặc cơ chế đồng bộ hoàn tất tương ứng giúp thiết lập thứ tự và khả năng nhìn thấy cần thiết.
+When reading final task results, **join()** or an equivalent completion synchronization mechanism establishes the necessary ordering and visibility.
 
-Không dùng **Thread.sleep(...)** như một cách “đợi cho chắc” thay thế đồng bộ: một khoảng ngủ cố định không chứng minh thread khác đã hoàn thành.
+Do not use **Thread.sleep(...)** as a "wait just to be sure" substitute for synchronization: a fixed sleep does not prove another thread finished.
 
-## 21. Kiểm thử collection đồng thời
+## 21. Testing concurrent collections
 
-Lỗi race condition thường không lộ ra khi chỉ chạy một thread hoặc thêm một vài lần **sleep()**. Có thể dùng **CountDownLatch** để phối hợp các thread bắt đầu công việc và kiểm tra kết quả.
+Race conditions rarely show up when running single-threaded or adding a few **sleep()** calls. Use **CountDownLatch** to coordinate threads starting work and verify outcomes.
 
-Ví dụ độc lập **ConcurrentCounterTest.java**:
+Standalone example **ConcurrentCounterTest.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -1048,77 +1048,77 @@ public class ConcurrentCounterTest {
 }
 ~~~
 
-Kết quả nếu không có interrupt ngoài ý muốn:
+Output without unintended interrupts:
 
 ~~~text
 expected=4000
 actual=4000
 ~~~
 
-**CountDownLatch** làm các worker chờ cùng một tín hiệu bắt đầu, giúp tăng khả năng cạnh tranh đồng thời; nó không bảo đảm tất cả thread thực hiện từng bước chính xác cùng một thời điểm.
+**CountDownLatch** holds workers at a shared starting gate, increasing concurrent contention; it does not guarantee all threads execute each step at the exact same instant.
 
-Ở đây, **merge()** cập nhật nguyên tử theo key. Sau khi **join()** hoàn tất, giá trị được kiểm tra đã nhận các cập nhật của các worker không bị gián đoạn. Nếu viết cùng thử nghiệm bằng **get() + put()**, có thể quan sát lost update, nhưng race có xuất hiện trong một lần chạy cụ thể hay không vẫn phụ thuộc lịch thực thi.
+Here, **merge()** updates atomically per key. After **join()** completes, the checked value reflects all uninterrupted worker increments. Writing the same test with **get() + put()** can expose lost updates, though whether a race manifests in any single run still depends on execution scheduling.
 
-### Điều gì cần kiểm thử thêm?
+### What else should be tested?
 
-- Cùng key bị nhiều thread cập nhật.
-- Nhiều key được cập nhật đồng thời.
-- Producer nhanh hơn consumer và queue đầy.
-- Consumer chờ trên queue rỗng.
-- Timeout khi dùng **offer/poll**.
-- Interrupt khi thread đang chờ.
-- Dừng hệ thống khi còn task tồn đọng.
-- Lỗi trong task, retry và khả năng xử lý trùng.
-- Không giả định thứ tự ngoài những bảo đảm thực tế của cấu trúc.
+- Multiple threads updating the same key.
+- Multiple keys updated concurrently.
+- Producer faster than consumer and a full queue.
+- Consumer waiting on an empty queue.
+- Timeouts with **offer/poll**.
+- Interrupts while threads are waiting.
+- System shutdown while tasks remain queued.
+- Task failures, retries, and duplicate handling.
+- Not assuming ordering guarantees beyond what the structure actually provides.
 
-Kiểm thử đồng thời nên hướng vào **bất biến và hợp đồng**, không phải đúng thứ tự dòng log của các thread.
+Concurrency tests should focus on **invariants and contracts**, not exact log-line ordering across threads.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common design mistakes
 
-| Lỗi | Vấn đề | Cách cải thiện |
+| Mistake | Problem | Improvement |
 |---|---|---|
-| Dùng **HashMap** để nhiều thread cùng ghi | Không có hợp đồng cập nhật concurrent phù hợp | Chọn ConcurrentHashMap hoặc đồng bộ trên ranh giới phù hợp |
-| Dùng **get() + put()** để tăng counter | Lost update vì hai lời gọi không nguyên tử | Dùng **merge/compute** hoặc **LongAdder** |
-| Cho rằng value trong ConcurrentHashMap tự thread-safe | Chỉ Map được bảo đảm theo hợp đồng Map | Dùng value bất biến/atomic/concurrent |
-| Đưa **null** vào ConcurrentHashMap hoặc BlockingQueue | Cả hai không chấp nhận null | Thiết kế trạng thái vắng mặt rõ ràng |
-| Dùng **size()** làm cơ chế phối hợp chính xác | Kích thước có thể thay đổi ngay hoặc là ước lượng | Dùng atomic operation, latch hoặc giao thức nghiệp vụ |
-| Cho rằng iterator của ConcurrentHashMap là snapshot | Iterator weakly consistent | Nếu cần ảnh chụp nhất quán, thiết kế cơ chế riêng |
-| Dùng CopyOnWriteArrayList khi ghi liên tục | Chi phí copy khi sửa | Chọn cấu trúc hợp workload |
-| Dùng ConcurrentLinkedQueue nhưng mong **take()** | Queue không chặn không có take | Dùng BlockingQueue nếu cần chờ |
-| Dùng queue không giới hạn với producer nhanh | Backlog có thể lớn dẫn tới thiếu bộ nhớ | Chọn bounded queue và backpressure |
-| Bỏ qua kết quả false của **offer()** | Task có thể bị mất không thông báo | Xử lý từ chối, retry hoặc lưu bền vững |
-| Kiểm tra **remainingCapacity()** rồi thêm | Race giữa kiểm tra và hành động | Gọi **offer/put** trực tiếp |
-| Bắt **InterruptedException** rồi bỏ qua | Hệ thống khó shutdown | Tôn trọng hủy; restore interrupt hoặc propagate |
-| Cho rằng BlockingQueue có **close()** | API không có close chuẩn | Thiết kế shutdown protocol |
-| Gửi một poison pill cho nhiều consumer | Một số consumer vẫn chờ | Gửi đủ tín hiệu hoặc dùng cơ chế dừng khác |
-| Gửi Stop khi producer khác vẫn làm việc | Consumer có thể thoát sớm | Xác định rõ điều kiện kết thúc của mọi producer |
-| Dùng **Thread.sleep()** để chờ kết quả | Không chứng minh task đã xong | Dùng **join()**, Future hoặc đồng bộ hoàn tất |
-| Dùng virtual threads để “sửa” race condition | Loại thread không thay đổi hợp đồng của dữ liệu dùng chung | Dùng đúng cấu trúc và giao thức đồng bộ |
-| Dùng remapping function cho I/O chặn lâu | Có thể ảnh hưởng throughput và gây phụ thuộc vòng | Tách tính toán nhanh khỏi I/O, thiết kế cache async riêng |
+| Using **HashMap** for concurrent writes by multiple threads | No suitable concurrent update contract | Choose ConcurrentHashMap or synchronize at an appropriate boundary |
+| Using **get() + put()** to increment counters | Lost updates because two calls are non-atomic | Use **merge/compute** or **LongAdder** |
+| Assuming values inside ConcurrentHashMap are automatically thread-safe | Only the Map is protected per Map contract | Use immutable/atomic/concurrent values |
+| Inserting **null** into ConcurrentHashMap or BlockingQueue | Neither accepts null | Model absent states explicitly |
+| Using **size()** as an exact coordination condition | Size may change immediately or be an estimate | Use atomic operations, latches, or business protocols |
+| Treating ConcurrentHashMap's iterator as a snapshot | Iterator is weakly consistent | Design a dedicated mechanism if consistent snapshots are needed |
+| Using CopyOnWriteArrayList under continuous writes | Array-copy cost on modifications | Choose a structure suited to the workload |
+| Using ConcurrentLinkedQueue while expecting **take()** | Non-blocking queues lack take | Use BlockingQueue when waiting is required |
+| Using unbounded queues with fast producers | Backlog can grow and exhaust memory | Choose bounded queues and backpressure |
+| Ignoring a false return from **offer()** | Tasks can be silently lost | Handle rejection, retry, or persist durably |
+| Checking **remainingCapacity()** then inserting | Race between check and action | Call **offer/put** directly |
+| Catching **InterruptedException** and ignoring it | Hard to shut down the system | Respect cancellation; restore interrupt or propagate |
+| Assuming BlockingQueue has **close()** | API lacks a standard close | Design a shutdown protocol |
+| Sending one poison pill for multiple consumers | Some consumers keep waiting | Send enough signals or use another stop mechanism |
+| Sending Stop while other producers are still active | Consumers may exit prematurely | Define clear termination criteria across all producers |
+| Using **Thread.sleep()** to await results | Does not prove task completion | Use **join()**, Futures, or completion synchronization |
+| Using virtual threads to "fix" race conditions | Thread type does not alter shared-data contracts | Use proper concurrent structures and synchronization protocols |
+| Doing long-blocking I/O in remapping functions | Can hurt throughput and create cyclic dependencies | Separate fast computation from I/O; design async caching separately |
 
-## 23. Checklist chọn cấu trúc dữ liệu
+## 23. Data structure selection checklist
 
-Trước khi đưa collection vào mã đồng thời, hãy trả lời:
+Before introducing a collection into concurrent code, answer:
 
-1. Có **bao nhiêu thread** cùng truy cập và chúng chủ yếu đọc hay ghi?
-2. Có cần **Map theo key**, **Set**, **List có thứ tự**, **Deque** hay **hàng đợi giao việc**?
-3. Những thao tác phải nguyên tử là **từng lời gọi**, **một key**, hay **nhiều bước trên nhiều key**?
-4. Value có thể thay đổi trạng thái không? Nếu có, cơ chế bảo vệ bên trong value là gì?
-5. Có cần **snapshot nhất quán**, hay iterator weakly consistent đã đủ?
-6. Có yêu cầu **thứ tự theo key**, **thứ tự ưu tiên** hoặc **FIFO** không?
-7. Producer có thể tạo dữ liệu nhanh hơn consumer trong thời gian dài không?
-8. Nếu queue đầy, cần **block**, **timeout**, **reject** hay **retry**?
-9. Nếu consumer chờ mãi hoặc thread bị interrupt, ứng dụng dừng bằng cách nào?
-10. Nếu có nhiều consumer, cơ chế gửi tín hiệu kết thúc có đủ và đúng thời điểm không?
-11. Công việc trong queue có thể thất bại hoặc cần retry không? Xử lý trùng và mất việc thế nào?
-12. Có đang dùng **size()/isEmpty()/remainingCapacity()** làm điều kiện phối hợp không an toàn không?
-13. Có cần dữ liệu sống sót sau khi tiến trình dừng không? Nếu có, collection trong bộ nhớ không thay thế cơ chế lưu bền vững.
-14. Có kiểm thử race, timeout, interrupt, shutdown và overloading/backpressure theo workload thật không?
+1. How many **threads** access it concurrently, and are they mostly reading or writing?
+2. Do you need a **key-based Map**, **Set**, **ordered List**, **Deque**, or **work handoff queue**?
+3. Must atomicity cover **individual calls**, **a single key**, or **multiple steps across multiple keys**?
+4. Are values mutable? If so, what internal mechanism protects them?
+5. Do you need a **consistent snapshot**, or is a weakly consistent iterator sufficient?
+6. Is **key ordering**, **priority ordering**, or **FIFO** required?
+7. Can producers generate data faster than consumers over sustained periods?
+8. When a queue is full, should producers **block**, **time out**, **reject**, or **retry**?
+9. If consumers wait indefinitely or threads are interrupted, how does the application stop?
+10. With multiple consumers, are stop signals sufficient and timed properly?
+11. Can queued work fail or require retries? How are duplicates and task losses handled?
+12. Are **size()/isEmpty()/remainingCapacity()** being used unsafely as coordination conditions?
+13. Must data survive process termination? If so, in-memory collections do not replace durable storage.
+14. Have races, timeouts, interrupts, shutdown, and overload/backpressure been tested under realistic workloads?
 
-## Kết luận
+## Conclusion
 
-**ConcurrentHashMap** phù hợp cho Map được nhiều thread truy cập và cập nhật, đặc biệt khi các thao tác **putIfAbsent**, **compute** hoặc **merge** thể hiện đúng tính nguyên tử cần thiết theo key. **LongAdder** là lựa chọn thường gặp cho bộ đếm có nhiều lượt cập nhật; **CopyOnWriteArrayList**, **ConcurrentLinkedQueue** và **ConcurrentSkipListMap** phục vụ những kiểu truy cập khác nhau.
+**ConcurrentHashMap** fits Maps accessed and updated by many threads, especially when **putIfAbsent**, **compute**, or **merge** express the exact per-key atomicity required. **LongAdder** is a common choice for heavily updated counters; **CopyOnWriteArrayList**, **ConcurrentLinkedQueue**, and **ConcurrentSkipListMap** serve distinct access patterns.
 
-**BlockingQueue** giải quyết một vấn đề khác: phối hợp producer–consumer bằng thao tác chờ, timeout và có thể cả giới hạn capacity để tạo backpressure. Queue tự bảo vệ thao tác truy cập theo hợp đồng của nó, nhưng không tự xử lý việc shutdown, retry, mất task hay đảm bảo giao dịch nghiệp vụ.
+**BlockingQueue** solves a different problem: producer–consumer coordination via blocking operations, timeouts, and optional capacity bounds for backpressure. The queue protects its own access operations per its contract, but does not automatically handle shutdown, retries, task loss, or business-level transactions.
 
-Khi viết Java 27, hãy lựa chọn theo **mức nguyên tử cần thiết, quy tắc visibility, tần suất đọc/ghi, sức chứa và giao thức vòng đời công việc**. Dùng một collection concurrent đúng chỗ thường đơn giản hơn khóa thủ công, nhưng độ đúng đắn cuối cùng luôn phụ thuộc vào hợp đồng **của toàn bộ thao tác nghiệp vụ**, không chỉ tên lớp dữ liệu.
+In Java 27, choose based on **required atomicity granularity, visibility rules, read/write frequency, capacity, and task lifecycle protocols**. Using the right concurrent collection is often simpler than manual locking, yet ultimate correctness always depends on the contract **of the entire business operation**, not merely the collection's class name.

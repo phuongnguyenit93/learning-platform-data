@@ -1,17 +1,17 @@
-# `jdk.jfr` cùng `jdk.jfr.consumer` trong ứng dụng mô-đun Java
+# `jdk.jfr` and `jdk.jfr.consumer` in Modular Java Applications
 
-## 1. Hai package, một mô-đun Java
+## 1. Two Packages, One Java Module
 
-**Java Flight Recorder (JFR)** là cơ chế ghi nhận sự kiện về hoạt động JVM và ứng dụng. Thay vì chỉ in log theo từng dòng, JFR lưu các sự kiện có kiểu và metadata: tên sự kiện, thời gian, thời lượng, thread, trường dữ liệu và thông tin liên quan nếu được bật. Có thể dùng nó để nghiên cứu hiệu năng, độ trễ, lỗi vận hành và hành vi runtime.
+**Java Flight Recorder (JFR)** is a mechanism for recording events about JVM and application activity. Instead of merely printing line-by-line logs, JFR stores typed events with metadata: event name, timestamp, duration, thread, data fields, and related information when enabled. It can be used to study performance, latency, operational failures, and runtime behavior.
 
-Java cung cấp hai package quan trọng:
+Java provides two key packages:
 
-| Package | Vai trò | API thường gặp |
+| Package | Role | Common APIs |
 | --- | --- | --- |
-| `jdk.jfr` | **Tạo sự kiện và điều khiển quá trình ghi** | `Event`, `Recording`, `FlightRecorder`, `EventType`, `Name`, `Label`, `Configuration` |
-| `jdk.jfr.consumer` | **Đọc/phân tích sự kiện đã ghi hoặc nhận luồng sự kiện** | `RecordingFile`, `RecordedEvent`, `RecordingStream`, `EventStream` |
+| `jdk.jfr` | **Creating events and controlling recording** | `Event`, `Recording`, `FlightRecorder`, `EventType`, `Name`, `Label`, `Configuration` |
+| `jdk.jfr.consumer` | **Reading/analyzing recorded events or consuming event streams** | `RecordingFile`, `RecordedEvent`, `RecordingStream`, `EventStream` |
 
-**Cốt lõi của bài:** `jdk.jfr` và `jdk.jfr.consumer` là **hai package thuộc cùng một JPMS module tên `jdk.jfr`**. Trong một ứng dụng Java có `module-info.java`, chỉ cần khai báo:
+**Core point of this lesson:** `jdk.jfr` and `jdk.jfr.consumer` are **two packages belonging to the same JPMS module named `jdk.jfr`**. In a Java application with `module-info.java`, you only need to declare:
 
 ```java
 module com.example.jfrapp {
@@ -19,23 +19,23 @@ module com.example.jfrapp {
 }
 ```
 
-Không viết `requires jdk.jfr.consumer;`: đây **không phải tên mô-đun**. `requires` khai báo phụ thuộc **module**, không phải từng package.
+Do not write `requires jdk.jfr.consumer;`: that is **not a module name**. `requires` declares **module** dependencies, not individual packages.
 
-**Tính hiện hành:** JFR và module `jdk.jfr` đã là API của JDK từ Java 9; các API consumer tiếp tục được duy trì trong Java 17, 21 và các JDK mới. Bài này dùng **Java 17+**, không dựa vào API preview, thư viện JFR thương mại cũ hoặc cờ thử nghiệm không còn cần thiết.
+**Currency:** JFR and the `jdk.jfr` module have been JDK APIs since Java 9; the consumer APIs continue to be maintained in Java 17, 21, and newer JDKs. This lesson uses **Java 17+**, without relying on preview APIs, legacy commercial JFR libraries, or obsolete experimental flags.
 
-## 2. Mối quan hệ giữa JPMS và JFR
+## 2. Relationship Between JPMS and JFR
 
-**JPMS (Java Platform Module System)** quản lý module, quyền đọc module và package được xuất ra ngoài.
+**JPMS (Java Platform Module System)** manages modules, module readability, and exported packages.
 
-Một ứng dụng mô-đun cần phân biệt ba yếu tố:
+A modular application needs to distinguish three elements:
 
-1. **Module `jdk.jfr`:** cung cấp API tạo/điều khiển sự kiện và consumer.
-2. **Module ứng dụng**, ví dụ `com.example.jfrapp`: khai báo `requires jdk.jfr;` để trình biên dịch và runtime biết phụ thuộc.
-3. **Package trong source của ứng dụng**, ví dụ `com.example.jfrapp`: chứa lớp thực thi và lớp sự kiện tùy biến.
+1. **The `jdk.jfr` module:** provides APIs for creating/controlling events and consumers.
+2. **The application module**, e.g., `com.example.jfrapp`: declares `requires jdk.jfr;` so the compiler and runtime know the dependency.
+3. **Packages in the application source**, e.g., `com.example.jfrapp`: contain the executable classes and custom event classes.
 
-JPMS gọi cơ chế này là **readability**: module ứng dụng đọc được module `jdk.jfr` khi có `requires jdk.jfr;`. Module `jdk.jfr` công khai cả hai package API `jdk.jfr` và `jdk.jfr.consumer`, nên mã ứng dụng có thể `import` các lớp ở cả hai.
+JPMS calls this mechanism **readability**: the application module reads module `jdk.jfr` when `requires jdk.jfr;` is present. Module `jdk.jfr` exports both API packages `jdk.jfr` and `jdk.jfr.consumer`, so application code can `import` classes from both.
 
-Ví dụ các câu import đều hợp lệ khi có `requires jdk.jfr;`:
+Examples of imports that are all valid with `requires jdk.jfr;`:
 
 ```java
 import jdk.jfr.Event;
@@ -45,23 +45,23 @@ import jdk.jfr.consumer.RecordingFile;
 import jdk.jfr.consumer.RecordedEvent;
 ```
 
-**Không cần `requires java.base;`** vì mọi module Java tự đọc `java.base`. Cũng **không cần `exports com.example.jfrapp;`** nếu module này chỉ là ứng dụng tự chạy và không có module khác cần biên dịch gọi công khai các lớp của nó.
+**`requires java.base;` is unnecessary** because every Java module implicitly reads `java.base`. **`exports com.example.jfrapp;` is also unnecessary** if this module is only a self-contained runnable application and no other module needs to compile against its classes publicly.
 
-Ngược lại, nếu bạn xây dựng **thư viện** có API công khai trong package riêng để module khác dùng, hãy cân nhắc `exports` chính package công khai ấy. Nếu một thư viện tích hợp reflection như framework serialization cần truy cập sâu vào một package, việc dùng `opens` có thể liên quan đến **framework đó**; bản thân việc tạo sự kiện JFR và đọc dữ liệu qua API công khai trong ví dụ dưới đây **không yêu cầu `opens`**.
+Conversely, if you are building a **library** with a public API in its own package for other modules to use, consider exporting that public package with `exports`. If a reflection-based library such as a serialization framework needs deep access to a package, using `opens` relates to **that framework**; creating JFR events and reading data via the public API in the example below **does not require `opens`**.
 
-### Xem mô-đun do JDK cung cấp
+### Inspecting the JDK-provided module
 
 ```bash
 java --describe-module jdk.jfr
 ```
 
-Một JDK phù hợp sẽ liệt kê module `jdk.jfr` và các package được xuất, trong đó có `jdk.jfr` và `jdk.jfr.consumer`. Danh sách còn có thể có package nội bộ hoặc export có điều kiện; **không phụ thuộc vào package nội bộ `jdk.jfr.internal`** trong mã ứng dụng.
+A suitable JDK will list the `jdk.jfr` module and its exported packages, including `jdk.jfr` and `jdk.jfr.consumer`. The list may also include internal packages or qualified exports; **do not depend on the internal package `jdk.jfr.internal`** in application code.
 
-Nếu dùng **custom runtime image** tạo bởi `jlink`, phải đảm bảo ảnh runtime có module `jdk.jfr`. Khai báo `requires jdk.jfr;` của ứng dụng là một cách để công cụ phân giải module biết phụ thuộc khi đưa ứng dụng vào ảnh.
+If using a **custom runtime image** created by `jlink`, ensure the runtime image includes module `jdk.jfr`. Declaring `requires jdk.jfr;` in your application allows the module resolver to know this dependency when assembling the image.
 
-## 3. Phía ghi: `jdk.jfr.Event` và `Recording`
+## 3. Writer Side: `jdk.jfr.Event` and `Recording`
 
-Một sự kiện JFR tùy biến thường được định nghĩa bằng cách **kế thừa `jdk.jfr.Event`**:
+A custom JFR event is typically defined by **extending `jdk.jfr.Event`**:
 
 ```java
 import jdk.jfr.Event;
@@ -79,14 +79,14 @@ class OrderProcessed extends Event {
 }
 ```
 
-Đây là **đoạn mã minh họa** cho một lớp sự kiện, chưa phải chương trình chạy độc lập. Ý nghĩa:
+This is an **illustrative snippet** for an event class, not a standalone runnable program. Meaning:
 
-- `@Name("demo.OrderProcessed")` đặt tên sự kiện ổn định để lọc ở phía consumer. Nên chọn tên có namespace rõ ràng, tránh trùng với loại sự kiện khác.
-- `@Label` cung cấp nhãn hiển thị dễ hiểu cho công cụ phân tích.
-- Hai trường `orderId` và `amount` là **payload** sẽ xuất hiện trong recording nếu event được ghi.
-- Kiểu trường `String` và `long` được JFR hỗ trợ. Không giả định mọi kiểu Java đều thành field JFR: các mảng, collection hoặc object tùy ý không tự được ghi thành cấu trúc tùy biến.
+- `@Name("demo.OrderProcessed")` sets a stable event name for filtering on the consumer side. Choose a clear namespaced name to avoid colliding with other event types.
+- `@Label` provides a human-readable display label for analysis tools.
+- The two fields `orderId` and `amount` are the **payload** that will appear in the recording if the event is recorded.
+- Field types `String` and `long` are supported by JFR. Do not assume every Java type becomes a JFR field: arrays, collections, or arbitrary objects are not automatically recorded as custom structures.
 
-Tạo event và gọi `commit()`:
+Creating an event and calling `commit()`:
 
 ```java
 OrderProcessed event = new OrderProcessed();
@@ -95,34 +95,34 @@ event.amount = 250L;
 event.commit();
 ```
 
-`commit()` gửi sự kiện tới hệ thống JFR **khi event được bật và thỏa cài đặt ghi**. Nó không mặc nhiên tạo một tệp `.jfr` riêng, và không đảm bảo sự kiện được giữ lại khi không có recording đang chạy hoặc event đã bị tắt/bị lọc.
+`commit()` submits the event to the JFR system **when the event is enabled and satisfies recording settings**. It does not implicitly create a standalone `.jfr` file, and it does not guarantee the event is retained if no recording is running or if the event is disabled/filtered.
 
-### Vòng đời `Recording`
+### `Recording` lifecycle
 
-`Recording` trong package `jdk.jfr` điều khiển một session ghi:
+`Recording` in package `jdk.jfr` controls a recording session:
 
-1. Tạo `Recording`.
-2. Cấu hình loại event, ngưỡng thời gian, kích thước hoặc thời hạn lưu dữ liệu khi cần.
-3. Gọi `start()`.
-4. Chạy mã tạo event.
-5. Gọi `stop()`.
-6. Gọi `dump(Path)` để ghi tệp `.jfr`, sau đó `close()` để giải phóng tài nguyên.
+1. Create a `Recording`.
+2. Configure event types, duration thresholds, max size, or max age as needed.
+3. Call `start()`.
+4. Execute the code that generates events.
+5. Call `stop()`.
+6. Call `dump(Path)` to write a `.jfr` file, then `close()` to release resources.
 
-`Recording` triển khai `AutoCloseable` nên nên được đặt trong **try-with-resources**. Có thể tạo từ `Configuration.getConfiguration("default")` hoặc `"profile"` để dùng cấu hình phổ biến của JDK; với ví dụ đơn giản, có thể bắt đầu từ `new Recording()` và **bật rõ loại event tùy biến**.
+`Recording` implements `AutoCloseable` and should be placed in **try-with-resources**. It can be constructed from `Configuration.getConfiguration("default")` or `"profile"` to use standard JDK configurations; for simple examples, you can start with `new Recording()` and **explicitly enable your custom event type**.
 
-**Thời gian sự kiện:** `Event.begin()` và `Event.end()` đo khoảng thời gian thao tác, nếu cần; gọi `commit()` cũng có thể kết thúc event đã `begin()` nhưng chưa `end()`. `shouldCommit()` giúp tránh tính toán payload tốn kém khi cấu hình hiện tại sẽ không ghi event. Không phải sự kiện nào cũng cần đo thời lượng.
+**Event timing:** `Event.begin()` and `Event.end()` measure operation duration if needed; calling `commit()` can also end an event that was `begin()`-ed but not yet `end()`-ed. `shouldCommit()` helps avoid computing expensive payloads when the current configuration will not record the event. Not every event needs to measure duration.
 
-## 4. Phía đọc: `jdk.jfr.consumer`
+## 4. Reader Side: `jdk.jfr.consumer`
 
-Khi có tệp recording, mã phân tích **không cần tạo event mới**. Nó có thể dùng:
+Once a recording file exists, analysis code **does not need to create new events**. It can use:
 
-- `RecordingFile`: đọc tuần tự từng sự kiện từ một tệp `.jfr`.
-- `RecordedEvent`: biểu diễn một sự kiện đã được ghi, cung cấp metadata và API lấy trường theo tên.
-- `RecordedEvent.getEventType().getName()`: lấy tên loại sự kiện để lọc, ví dụ `demo.OrderProcessed`.
-- `RecordedEvent.getString("orderId")` và `getLong("amount")`: đọc payload theo **tên trường và kiểu phù hợp**.
-- `RecordingFile.readAllEvents(path)`: tiện cho tệp nhỏ khi muốn có `List<RecordedEvent>`, nhưng có thể tiêu tốn nhiều bộ nhớ với tệp lớn.
+- `RecordingFile`: sequentially reads events one by one from a `.jfr` file.
+- `RecordedEvent`: represents a recorded event, providing metadata and APIs to retrieve fields by name.
+- `RecordedEvent.getEventType().getName()`: retrieves the event type name for filtering, e.g., `demo.OrderProcessed`.
+- `RecordedEvent.getString("orderId")` and `getLong("amount")`: read payload fields by **field name and matching type**.
+- `RecordingFile.readAllEvents(path)`: convenient for small files when you want a `List<RecordedEvent>`, but can consume significant memory on large files.
 
-Cách đọc tuần tự, tiết kiệm bộ nhớ hơn:
+Sequential, memory-efficient reading:
 
 ```java
 try (RecordingFile file = new RecordingFile(path)) {
@@ -135,15 +135,15 @@ try (RecordingFile file = new RecordingFile(path)) {
 }
 ```
 
-Đây là **đoạn mã minh họa**, giả định `path` là `java.nio.file.Path` trỏ tới recording hợp lệ. Trong thực tế tệp có thể chứa **nhiều loại sự kiện JVM và ứng dụng**. Hãy lọc chính xác loại quan tâm, không giả định sự kiện đầu tiên luôn là event của mình.
+This is an **illustrative snippet**, assuming `path` is a `java.nio.file.Path` pointing to a valid recording. In practice, a file can contain **many JVM and application event types**. Filter accurately for the type of interest, and never assume the first event is always your own event.
 
-JFR recording là dữ liệu có cấu trúc, **không phải log text** để tách chuỗi bằng regex. Dùng những phương thức của `RecordedEvent` và các đối tượng consumer liên quan. Một số trường có thể bị thiếu hoặc khác kiểu giữa event types; nếu xử lý tệp ngoại lai, hãy kiểm tra schema/metadata thay vì gọi `getString` vô điều kiện.
+A JFR recording is structured data, **not a text log** to parse with regex. Use the methods on `RecordedEvent` and related consumer objects. Some fields may be absent or have different types across event types; when processing unfamiliar files, inspect the schema/metadata rather than calling `getString` unconditionally.
 
-## 5. Ví dụ ứng dụng JPMS hoàn chỉnh trên Java 17+
+## 5. Complete JPMS Application Example on Java 17+
 
-Ví dụ sau sử dụng **cả package `jdk.jfr` và `jdk.jfr.consumer` trong cùng một module có tên**. Ứng dụng tạo một sự kiện, ghi recording ra tệp tạm, đọc lại event và xóa tệp tạm.
+The following example uses **both `jdk.jfr` and `jdk.jfr.consumer` packages within the same named module**. The application emits an event, writes a recording to a temporary file, reads the event back, and deletes the temporary file.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory layout
 
 ```text
 src/
@@ -155,9 +155,9 @@ src/
                 └── Main.java
 ```
 
-Đây là cấu trúc **module source path**: thư mục ngay dưới `src` mang đúng tên module `com.example.jfrapp`. Package được ánh xạ thành đường dẫn `com/example/jfrapp`.
+This is the **module source path** layout: the directory directly under `src` carries the exact module name `com.example.jfrapp`. The package maps to the path `com/example/jfrapp`.
 
-### 5.2. Tệp `src/com.example.jfrapp/module-info.java`
+### 5.2. File `src/com.example.jfrapp/module-info.java`
 
 ```java
 module com.example.jfrapp {
@@ -165,9 +165,9 @@ module com.example.jfrapp {
 }
 ```
 
-Chỉ một `requires jdk.jfr;` để dùng cả hai package. Không khai báo `requires jdk.jfr.consumer`.
+Only one `requires jdk.jfr;` is needed to use both packages. Do not declare `requires jdk.jfr.consumer`.
 
-### 5.3. Tệp `src/com.example.jfrapp/com/example/jfrapp/Main.java`
+### 5.3. File `src/com.example.jfrapp/com/example/jfrapp/Main.java`
 
 ```java
 package com.example.jfrapp;
@@ -241,37 +241,37 @@ public class Main {
 }
 ```
 
-**Cách chương trình hoạt động:**
+**How the program works:**
 
-1. `FlightRecorder.isAvailable()` kiểm tra JVM có hỗ trợ JFR. Nếu không, chương trình thông báo và kết thúc; ví dụ không cố tự khởi tạo recording trên runtime không hỗ trợ.
-2. `Files.createTempFile(...)` tạo đường dẫn tệp tạm với đuôi `.jfr`; `finally` bảo đảm xóa khi thao tác hoàn tất hoặc gặp lỗi.
-3. `recording.enable(OrderProcessed.class)` bật loại event riêng, `withThreshold(Duration.ZERO)` cho phép event dù thời lượng rất ngắn, `withoutStackTrace()` bỏ stack trace để giữ ví dụ nhẹ.
-4. `recording.start()` bắt đầu ghi, sau đó event có dữ liệu cố định được `commit()` một lần.
-5. `recording.stop()` kết thúc thu thập; `recording.dump(output)` lưu nội dung recording vào tệp.
-6. `RecordingFile` đọc tệp tuần tự, **lọc theo tên sự kiện** và dùng `getString`, `getLong` để lấy dữ liệu.
-7. `try-with-resources` đóng `Recording` và `RecordingFile`; ứng dụng không để file JFR tạm lại sau khi chạy.
+1. `FlightRecorder.isAvailable()` checks whether the JVM supports JFR. If not, the program prints a message and exits; the example does not try to force a recording on an unsupported runtime.
+2. `Files.createTempFile(...)` creates a temporary file path with the `.jfr` extension; `finally` ensures deletion upon completion or error.
+3. `recording.enable(OrderProcessed.class)` enables the custom event type, `withThreshold(Duration.ZERO)` allows events even with very short duration, and `withoutStackTrace()` omits stack traces to keep the example lightweight.
+4. `recording.start()` begins recording, then an event with fixed values is `commit()`-ed once.
+5. `recording.stop()` ends collection; `recording.dump(output)` saves the recording contents to the file.
+6. `RecordingFile` reads the file sequentially, **filters by event name**, and uses `getString` and `getLong` to extract fields.
+7. `try-with-resources` closes `Recording` and `RecordingFile`; the application leaves no temporary JFR file behind after execution.
 
-**Vì sao dùng `@Name`?** Consumer thường phân tích file ở một tiến trình khác, không tham chiếu trực tiếp tới lớp Java `OrderProcessed` đã tạo event. Tên loại sự kiện là điểm nhận diện ổn định ở định dạng recording.
+**Why use `@Name`?** Consumers often analyze files in a different process without direct references to the Java class `OrderProcessed` that created the event. The event type name is the stable identifier in the recording format.
 
-### 5.4. Biên dịch và chạy
+### 5.4. Compiling and running
 
-Đặt terminal tại **thư mục cha của `src`** và dùng JDK 17 hoặc mới hơn:
+Position the terminal in the **parent directory of `src`** and use JDK 17 or newer:
 
 ```bash
 javac --release 17 -d out --module-source-path src -m com.example.jfrapp
 java --module-path out --module com.example.jfrapp/com.example.jfrapp.Main
 ```
 
-Giải thích tham số:
+Parameter explanation:
 
-- `--release 17`: biên dịch theo mức API/ngôn ngữ Java 17.
-- `-d out`: ghi class file ra `out`.
-- `--module-source-path src`: tìm module trong `src/<tên-module>/...`.
-- `-m com.example.jfrapp`: chọn module cần biên dịch.
-- `--module-path out`: cho launcher tìm module đã biên dịch.
-- `--module com.example.jfrapp/com.example.jfrapp.Main`: chạy `Main` của module đã chọn.
+- `--release 17`: compiles targeting Java 17 language and API level.
+- `-d out`: writes class files to `out`.
+- `--module-source-path src`: locates modules under `src/<module-name>/...`.
+- `-m com.example.jfrapp`: selects the module to compile.
+- `--module-path out`: tells the launcher where to find compiled modules.
+- `--module com.example.jfrapp/com.example.jfrapp.Main`: runs `Main` in the selected module.
 
-**Đầu ra đã kiểm chứng trên OpenJDK với JFR khả dụng:**
+**Verified output on OpenJDK with JFR available:**
 
 ```text
 event=demo.OrderProcessed
@@ -280,19 +280,19 @@ amount=250
 matchingEvents=1
 ```
 
-Nếu JVM không hỗ trợ JFR hoặc runtime image thiếu thành phần cần thiết, chương trình có thể không chạy được như ví dụ hoặc sẽ in `JFR unavailable` khi bước kiểm tra có thể thực hiện. Tệp tạm có tên ngẫu nhiên nhưng không được in, nên khi môi trường hoạt động bình thường **bốn dòng trên là đầu ra ổn định**.
+If the JVM does not support JFR or the runtime image lacks required components, the program may fail to run as shown or print `JFR unavailable` if that check can execute. The temporary file has a random name that is not printed, so under normal conditions **the four lines above are deterministic output**.
 
-**Đã kiểm chứng:** mã được biên dịch với `javac --release 17`, chạy bằng `java --module-path ... --module ...` và trả đúng bốn dòng trên. Không cần thêm `--add-exports`, `--add-opens` hay classpath cho các package JFR công khai.
+**Verified:** the code was compiled with `javac --release 17`, executed with `java --module-path ... --module ...`, and produced those exact four lines. No `--add-exports`, `--add-opens`, or classpath flags were needed for the public JFR packages.
 
-## 6. Dùng consumer theo thời gian thực thay vì đọc tệp
+## 6. Using Real-Time Streaming Consumers Instead of Reading Files
 
-`jdk.jfr.consumer` không chỉ có `RecordingFile`. Trong Java hiện đại, package còn cung cấp các API *streaming*:
+`jdk.jfr.consumer` is not limited to `RecordingFile`. In modern Java, the package also provides *streaming* APIs:
 
-- `RecordingStream`: nhận sự kiện từ **JVM hiện tại**.
-- `EventStream`: interface cho luồng sự kiện JFR, với khả năng gắn callback và quản lý vòng đời.
-- `RecordedEvent` vẫn là đối tượng biểu diễn event nhận được.
+- `RecordingStream`: receives events from the **current JVM**.
+- `EventStream`: interface for a JFR event stream, supporting callback attachment and lifecycle management.
+- `RecordedEvent` remains the object representing each received event.
 
-Một ví dụ minh họa về việc đăng ký callback:
+An illustrative example registering a callback:
 
 ```java
 import jdk.jfr.consumer.RecordingStream;
@@ -301,120 +301,120 @@ try (RecordingStream stream = new RecordingStream()) {
     stream.enable("jdk.GarbageCollection");
     stream.onEvent("jdk.GarbageCollection", event ->
             System.out.println(event.getEventType().getName()));
-    stream.start(); // Chặn thread gọi cho tới khi stream kết thúc.
+    stream.start(); // Blocks the calling thread until the stream ends.
 }
 ```
 
-Đoạn trên là **mã minh họa**, phải đặt trong lớp và ngữ cảnh phù hợp. `start()` chạy đồng bộ và **có thể chặn lâu dài** cho đến khi stream đóng. Với ứng dụng phục vụ request, thường dùng `startAsync()`, thêm quản lý thread, thời gian sống và `close()` phù hợp; không đặt việc start chặn vào luồng xử lý request.
+This is an **illustrative snippet** that must be placed in an appropriate class and context. `start()` executes synchronously and **can block indefinitely** until the stream closes. In request-serving applications, `startAsync()` is typically used with proper thread management, lifetime control, and `close()`; do not place a blocking `start()` on a request-handling thread.
 
-Ngoài ra, sự kiện JVM phụ thuộc hoạt động thực tế và cấu hình ghi nên **không thể hứa rằng mỗi lần chạy sẽ nhận đúng một sự kiện GarbageCollection**. Không dùng lượng event GC làm điều kiện kiểm thử có đầu ra cố định.
+Additionally, JVM events depend on actual runtime activity and recording configuration, so **you cannot promise that every run will receive exactly one GarbageCollection event**. Do not use GC event counts as fixed-output test assertions.
 
-**Chọn API nào?**
+**Which API to choose?**
 
-| Nhu cầu | API thường phù hợp |
+| Need | Typically appropriate API |
 | --- | --- |
-| Ghi event ứng dụng, tạo recording, cấu hình recording | `jdk.jfr.Event`, `jdk.jfr.Recording` |
-| Phân tích tệp `.jfr` đã tạo (offline) | `jdk.jfr.consumer.RecordingFile` |
-| Đọc nhanh toàn bộ sự kiện từ **tệp nhỏ** | `RecordingFile.readAllEvents(path)` |
-| Nhận event từ JVM hiện tại trong lúc chạy | `jdk.jfr.consumer.RecordingStream` |
-| Kết hợp logic giám sát liên tục | `EventStream` hoặc `RecordingStream` với callback/lifecycle rõ ràng |
+| Emitting application events, creating/configuring recordings | `jdk.jfr.Event`, `jdk.jfr.Recording` |
+| Analyzing an already created `.jfr` file (offline) | `jdk.jfr.consumer.RecordingFile` |
+| Quickly reading all events from a **small file** | `RecordingFile.readAllEvents(path)` |
+| Receiving events from the current JVM while running | `jdk.jfr.consumer.RecordingStream` |
+| Integrating continuous monitoring logic | `EventStream` or `RecordingStream` with explicit callbacks/lifecycle |
 
-Dù chọn offline hay streaming, hãy quản lý đóng tài nguyên, giới hạn lưu trữ và **tính nhạy cảm của dữ liệu event**.
+Whether choosing offline or streaming, manage resource closing, storage limits, and **event data sensitivity**.
 
-## 7. Cấu hình, chi phí và vận hành
+## 7. Configuration, Overhead, and Operations
 
-### Chỉ bật dữ liệu cần thiết
+### Enable only the data you need
 
-Recording có thể thu nhiều sự kiện JVM. Một số sự kiện tạo nhiều dữ liệu hoặc cần thu thập tốn kém; với event tùy biến, cần chọn payload thật sự hữu ích. Tránh đưa vào JFR **mật khẩu, token, dữ liệu định danh không cần thiết hoặc nội dung request nhạy cảm**.
+Recordings can capture many JVM events. Some events generate high volume or incur expensive collection; for custom events, choose genuinely useful payloads. Avoid putting **passwords, tokens, unnecessary identifiers, or sensitive request contents** into JFR.
 
-Có thể điều chỉnh ngưỡng thời gian bằng `withThreshold(Duration...)`, tần suất và stack trace theo cấu hình event. Trong ví dụ phần 5, ta chủ ý dùng ngưỡng `Duration.ZERO` để event ngắn vẫn được ghi; không nhất thiết cấu hình như vậy cho mọi hệ thống sản xuất.
+You can adjust duration thresholds with `withThreshold(Duration...)`, frequencies, and stack traces in event settings. In Section 5's example, we intentionally used `Duration.ZERO` so short events would be recorded; that setting is not necessarily appropriate for every production system.
 
-### Giới hạn dung lượng recording
+### Bound recording size
 
-`Recording` có các API như `setMaxAge(Duration)` và `setMaxSize(long)` để giới hạn lượng dữ liệu ghi. Khi giữ recording trong thời gian dài, cần cấu hình chính sách giữ dữ liệu; nếu không, recording lưu trên đĩa có thể tiêu tốn đáng kể tài nguyên.
+`Recording` provides APIs such as `setMaxAge(Duration)` and `setMaxSize(long)` to limit recorded data volume. When keeping a recording running over a long period, configure a retention policy; otherwise, disk-backed recordings can consume substantial resources.
 
-Đừng mở `Recording` mới cho **mỗi request HTTP** chỉ để ghi một event nhỏ. Thường nên dùng một recording phục vụ bài toán giám sát, để các event trong ứng dụng cùng ghi vào đó. Có thể dùng công cụ `jcmd` hoặc công cụ quan sát phù hợp để điều khiển JFR mà không nhất thiết nhúng toàn bộ vòng đời recording vào từng nghiệp vụ.
+Do not open a new `Recording` for **every HTTP request** just to emit one small event. Typically, a single monitoring recording serves the application so events across the app write into it. Tools like `jcmd` or dedicated observability agents can manage JFR without embedding the entire recording lifecycle into every business operation.
 
-### Xử lý file JFR an toàn
+### Handle JFR files safely
 
-`RecordingFile` có thể ném `IOException` khi file không tồn tại, bị hỏng hoặc không phải JFR file hợp lệ. **Chỉ dùng file JFR từ nguồn đáng tin**, kiểm tra quyền đọc/ghi và tránh tải toàn bộ file rất lớn vào bộ nhớ.
+`RecordingFile` can throw `IOException` if a file does not exist, is corrupted, or is not a valid JFR file. **Only open JFR files from trusted sources**, verify read/write permissions, and avoid loading very large files entirely into memory.
 
-Nếu ứng dụng ghi file để các công cụ ngoài tiến trình phân tích, đừng xóa file ngay như trong **demo**. Demo dùng file tạm và xóa để tránh rác; ứng dụng thực tế nên lưu tới vị trí có quyền truy cập phù hợp và chính sách retention.
+If an application writes files for out-of-process tools to analyze, do not delete the file immediately as in the **demo**. The demo uses and deletes a temp file to avoid clutter; real applications should write to a location with proper access controls and retention policies.
 
-### Runtime image mô-đun
+### Modular runtime images
 
-Trong một runtime image tối giản, **không nên mặc định giả định mọi module JDK đều còn đó**. Khi xây dựng ứng dụng JPMS, cần có `jdk.jfr` trong graph được phân giải. Nếu một môi trường Java thiếu module, launcher có thể báo `Module jdk.jfr not found, required by com.example.jfrapp` trước khi chạy `main`; khi ấy kiểm tra `FlightRecorder.isAvailable()` trong chương trình **không có cơ hội thực thi**.
+In a minimal runtime image, **do not assume all JDK modules are present**. When building a JPMS application, `jdk.jfr` must be present in the resolved module graph. If a Java environment lacks the module, the launcher may report `Module jdk.jfr not found, required by com.example.jfrapp` before `main` runs; in that case, calling `FlightRecorder.isAvailable()` inside the program **never even executes**.
 
-Vì thế, hãy kiểm tra cả:
+Therefore, verify both:
 
-1. **Phân giải module trước khi chạy**: runtime có module `jdk.jfr` hay không?
-2. **Khả năng JFR trong JVM khi đã chạy**: `FlightRecorder.isAvailable()` có trả `true` hay không?
+1. **Module resolution before launch**: does the runtime include module `jdk.jfr`?
+2. **JFR availability in the running JVM**: does `FlightRecorder.isAvailable()` return `true`?
 
-Hai điều kiện này không đồng nhất.
+These two checks are not the same.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Fix Them
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| Viết `requires jdk.jfr.consumer;` | Nhầm package thành module | Chỉ dùng `requires jdk.jfr;` |
-| Import được `jdk.jfr.Event` nhưng không có `RecordingFile` | Bỏ sót import hoặc nhầm đường dẫn lớp | Import `jdk.jfr.consumer.RecordingFile`, không thêm module khác |
-| Module application không đọc được `jdk.jfr` | Thiếu `requires jdk.jfr;` trong `module-info.java` | Thêm đúng directive và biên dịch lại |
-| `Module jdk.jfr not found` khi chạy | Runtime image không có module JFR | Dùng runtime/JDK có module hoặc sửa cấu hình custom image |
-| Event tùy biến không có trong file | Chưa bật event, chưa start, bị threshold lọc hoặc chưa commit | `enable(...).withThreshold(Duration.ZERO)`, start trước commit, stop/dump đúng thứ tự |
-| Giả định `commit()` tạo ngay một tệp `.jfr` | Commit event không đồng nghĩa dump recording | Dùng `Recording.dump(Path)` hoặc cấu hình destination |
-| Consumer đọc dòng đầu là event của mình | File chứa nhiều loại event | Lọc bằng `getEventType().getName()` |
-| Gọi `getString("amount")` cho trường `long` | Sai kiểu dữ liệu | Dùng `getLong("amount")` theo schema |
-| Dùng `RecordingFile.readAllEvents` với file lớn | Có thể chiếm nhiều bộ nhớ | Đọc tuần tự với `hasMoreEvents()/readEvent()` |
-| Không đóng `Recording`/`RecordingFile` | Giữ tài nguyên không cần thiết | Dùng try-with-resources |
-| Gọi `RecordingStream.start()` trong request thread | Lệnh đồng bộ có thể chặn lâu dài | Dùng `startAsync()` và quản lý vòng đời phù hợp |
-| Đưa thông tin bí mật vào event payload | Recording có thể được chia sẻ/thu thập tập trung | Giảm dữ liệu nhạy cảm, kiểm soát quyền và lưu trữ |
-| Dùng API nội bộ `jdk.jfr.internal.*` | Không phải API công khai ổn định | Dùng package `jdk.jfr` và `jdk.jfr.consumer` được export |
+| Writing `requires jdk.jfr.consumer;` | Confusing a package with a module | Use only `requires jdk.jfr;` |
+| Importing `jdk.jfr.Event` works, but `RecordingFile` is missing | Missing import or wrong class path | Import `jdk.jfr.consumer.RecordingFile`; do not add another module |
+| Application module cannot read `jdk.jfr` | Missing `requires jdk.jfr;` in `module-info.java` | Add the proper directive and recompile |
+| `Module jdk.jfr not found` at runtime | Runtime image lacks the JFR module | Use a runtime/JDK with the module or fix the custom image build |
+| Custom event missing from file | Event not enabled, recording not started, filtered by threshold, or not committed | `enable(...).withThreshold(Duration.ZERO)`, start before commit, stop/dump in order |
+| Assuming `commit()` immediately creates a `.jfr` file | Committing an event is not dumping a recording | Use `Recording.dump(Path)` or configure a destination |
+| Consumer reads the first event assuming it is the custom event | File contains multiple event types | Filter using `getEventType().getName()` |
+| Calling `getString("amount")` on a `long` field | Mismatched data type | Use `getLong("amount")` matching the schema |
+| Using `RecordingFile.readAllEvents` on large files | Can consume excessive memory | Read sequentially with `hasMoreEvents()/readEvent()` |
+| Failing to close `Recording`/`RecordingFile` | Holds onto resources unnecessarily | Use try-with-resources |
+| Calling `RecordingStream.start()` on a request thread | Synchronous call may block long term | Use `startAsync()` and manage lifecycle properly |
+| Putting secrets into event payloads | Recordings may be shared/collected centrally | Minimize sensitive data; enforce permissions and retention |
+| Using internal API `jdk.jfr.internal.*` | Not a stable public API | Use the exported `jdk.jfr` and `jdk.jfr.consumer` packages |
 
-## 9. Câu hỏi thực hành có đáp án
+## 9. Practice Questions with Answers
 
-**Câu 1.** Trong ứng dụng có `module-info.java`, muốn dùng `Recording` và `RecordingFile` thì khai báo bao nhiêu `requires`?  
-**Đáp án:** Một, `requires jdk.jfr;`. Hai lớp nằm trong hai package của cùng module `jdk.jfr`.
+**Question 1.** In an application with `module-info.java` that needs both `Recording` and `RecordingFile`, how many `requires` directives are declared?  
+**Answer:** One, `requires jdk.jfr;`. Both classes live in two packages of the same `jdk.jfr` module.
 
-**Câu 2.** `jdk.jfr.consumer` là tên một module riêng?  
-**Đáp án:** Không. Nó là **package** trong module `jdk.jfr`.
+**Question 2.** Is `jdk.jfr.consumer` the name of a separate module?  
+**Answer:** No. It is a **package** inside the `jdk.jfr` module.
 
-**Câu 3.** Vì sao demo cần `recording.enable(OrderProcessed.class)` trước khi `start()`?  
-**Đáp án:** Để event tùy biến được ghi rõ ràng theo cấu hình, tránh phụ thuộc vào cấu hình mặc định; `withThreshold(Duration.ZERO)` loại bỏ ngưỡng thời lượng cho demo.
+**Question 3.** Why does the demo need `recording.enable(OrderProcessed.class)` before `start()`?  
+**Answer:** So the custom event is explicitly enabled by configuration rather than relying on defaults; `withThreshold(Duration.ZERO)` removes the duration threshold for the demo.
 
-**Câu 4.** `commit()` có đảm bảo tạo file ngay không?  
-**Đáp án:** Không. Nó ghi sự kiện vào hệ thống JFR khi được bật; cần quản lý recording và `dump(Path)` hoặc destination để tạo file.
+**Question 4.** Does `commit()` guarantee a file is created immediately?  
+**Answer:** No. It writes the event into the JFR system when enabled; you must manage the recording and call `dump(Path)` or set a destination to create a file.
 
-**Câu 5.** Khi file `.jfr` chứa event JVM khác, làm sao lấy event `demo.OrderProcessed`?  
-**Đáp án:** Lặp qua `RecordedEvent` và lọc `event.getEventType().getName().equals("demo.OrderProcessed")`.
+**Question 5.** When a `.jfr` file contains other JVM events, how do you retrieve `demo.OrderProcessed` events?  
+**Answer:** Iterate over `RecordedEvent` instances and filter with `event.getEventType().getName().equals("demo.OrderProcessed")`.
 
-**Câu 6.** Vì sao `RecordedEvent.getString("orderId")` phù hợp nhưng `getString("amount")` không?  
-**Đáp án:** Kiểu `orderId` là `String` còn `amount` là `long`; dùng accessor đúng kiểu, ví dụ `getLong("amount")`.
+**Question 6.** Why is `RecordedEvent.getString("orderId")` valid while `getString("amount")` is not?  
+**Answer:** `orderId` has type `String` while `amount` has type `long`; use the matching typed accessor, e.g., `getLong("amount")`.
 
-**Câu 7.** Dùng `RecordingFile.readAllEvents` cho file JFR nhiều gigabyte có thích hợp không?  
-**Đáp án:** Không. Nó tải toàn bộ danh sách event; đọc tuần tự bằng `RecordingFile` hoặc giải pháp streaming để hạn chế bộ nhớ.
+**Question 7.** Is `RecordingFile.readAllEvents` appropriate for multi-gigabyte JFR files?  
+**Answer:** No. It loads the full list of events into memory; iterate sequentially with `RecordingFile` or use streaming to bound memory usage.
 
-**Câu 8.** Trong runtime JPMS tự tạo, `FlightRecorder.isAvailable()` có thay được kiểm tra module `jdk.jfr` tồn tại không?  
-**Đáp án:** Không. Nếu module không được tìm thấy khi phân giải module, ứng dụng không khởi động được để gọi phương thức đó.
+**Question 8.** In a custom JPMS runtime image, can `FlightRecorder.isAvailable()` replace checking that the `jdk.jfr` module exists?  
+**Answer:** No. If the module is missing during module resolution, the application fails to launch and cannot execute that method.
 
-**Câu 9.** Nếu muốn quan sát event khi JVM còn chạy, dùng API consumer nào?  
-**Đáp án:** `RecordingStream` và callback `onEvent(...)`, kết hợp start/close có vòng đời rõ ràng.
+**Question 9.** If you want to observe events while the JVM is still running, which consumer API should you use?  
+**Answer:** `RecordingStream` and `onEvent(...)` callbacks, combined with clear start/close lifecycle management.
 
-## 10. Ghi nhớ và tài liệu chính thức
+## 10. Takeaways and Official Documentation
 
-**Dấu hiệu của ứng dụng mô-đun dùng JFR đúng cách** là có `requires jdk.jfr;` trong `module-info.java`, dùng `jdk.jfr` để **tạo/ghi event**, dùng `jdk.jfr.consumer` để **đọc event**, đồng thời kiểm soát tài nguyên và dữ liệu nhạy cảm.
+**The hallmark of a modular application using JFR properly** is having `requires jdk.jfr;` in `module-info.java`, using `jdk.jfr` to **define/record events**, using `jdk.jfr.consumer` to **read events**, and controlling resources and sensitive data.
 
-- `jdk.jfr` và `jdk.jfr.consumer` **không phải hai module**.
-- `Event.commit()`, `Recording.start()/stop()/dump()` và `RecordingFile.readEvent()` đảm nhiệm **các giai đoạn khác nhau**.
-- Ví dụ đơn giản nên có event tùy biến với tên ổn định, ngưỡng rõ ràng và vòng đời resource được đóng.
-- Khi triển khai JPMS hay runtime image tối giản, cần **có module `jdk.jfr`** ở runtime.
-- Nên xử lý file recording như dữ liệu quan sát có thể nhạy cảm, không như text log vô hại.
+- `jdk.jfr` and `jdk.jfr.consumer` are **not two separate modules**.
+- `Event.commit()`, `Recording.start()/stop()/dump()`, and `RecordingFile.readEvent()` handle **different stages**.
+- Simple examples should use custom events with stable names, clear thresholds, and properly closed resource lifecycles.
+- When deploying JPMS apps or minimal runtime images, ensure **module `jdk.jfr` is present** at runtime.
+- Treat recording files as potentially sensitive observational data, not harmless text logs.
 
-Tài liệu chính thức (API hiện vẫn áp dụng cho Java 17+):
+Official documentation (APIs remain applicable to Java 17+):
 
-- [Oracle Java SE 21 — Module `jdk.jfr`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/module-summary.html): mô tả module chứa cả hai package.
-- [Oracle Java SE 21 — Package `jdk.jfr`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/package-summary.html): sự kiện, metadata, recording và cấu hình.
-- [Oracle Java SE 21 — Package `jdk.jfr.consumer`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): các API đọc dữ liệu JFR.
-- [Oracle Java SE 21 — `Recording`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump` và giới hạn lưu trữ.
-- [Oracle Java SE 21 — `RecordingFile`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc tuần tự hoặc đọc toàn bộ sự kiện.
-- [Oracle Java SE 21 — `Event`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Event.html): sự kiện tự định nghĩa và `commit`.
-- [Oracle Java SE 21 — `RecordingStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): consumer streaming trong JVM hiện tại.
+- [Oracle Java SE 21 — Module `jdk.jfr`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/module-summary.html): module summary containing both packages.
+- [Oracle Java SE 21 — Package `jdk.jfr`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/package-summary.html): events, metadata, recordings, and configuration.
+- [Oracle Java SE 21 — Package `jdk.jfr.consumer`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): APIs for reading JFR data.
+- [Oracle Java SE 21 — `Recording`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump`, and retention limits.
+- [Oracle Java SE 21 — `RecordingFile`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): sequential or full-file event reading.
+- [Oracle Java SE 21 — `Event`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events and `commit`.
+- [Oracle Java SE 21 — `RecordingStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): streaming consumer within the current JVM.

@@ -1,55 +1,55 @@
-# Thực hành tổng hợp: đọc tài nguyên trong named module và kiểm thử quyền phản chiếu (JPMS)
+# Integrated Practice: Reading Resources in Named Modules and Testing Reflective Access (JPMS)
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objectives
 
-Java Platform Module System (JPMS) xuất hiện từ Java 9, giúp đóng gói các thành phần Java thành **named modules** có quan hệ phụ thuộc và quyền truy cập được khai báo trong `module-info.java`. Quy tắc module **vẫn có hiệu lực trên Java 17+ và các JDK hiện đại**.
+The Java Platform Module System (JPMS), introduced in Java 9, packages Java components into **named modules** whose dependencies and access boundaries are declared in `module-info.java`. These module rules **remain in effect on Java 17+ and modern JDKs**.
 
-Bài thực hành này tập trung vào một tình huống rất thực tế: thư viện đặt một file cấu hình trong package nội bộ, ứng dụng bên ngoài muốn đọc file đó; đồng thời ứng dụng dùng reflection để thử gọi một phương thức private. Hai thao tác tưởng như không liên quan nhưng đều phụ thuộc chính sách đóng/mở package của JPMS.
+This practice focuses on a realistic scenario: a library stores a configuration file inside an internal package, an external application attempts to read that file, and the application also uses reflection to try invoking a private method. Though seemingly unrelated, both operations depend on JPMS package export and open policies.
 
-Sau bài này, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Tạo hai named module, biên dịch và chạy trên module path, không cần thư viện bên thứ ba.
-2. Đọc tài nguyên qua `Module.getResourceAsStream`, phân biệt quyền đọc từ **bên trong module** và từ **module khác**.
-3. Nhận biết vì sao `ClassLoader.getResourceAsStream` có quy tắc hiển thị nghiêm hơn đối với tài nguyên trong package của named module.
-4. Phân biệt `requires`, `exports`, `opens ... to ...` và `opens` không điều kiện; kiểm chứng từng trường hợp bằng kết quả chạy thật.
-5. Kiểm tra quyền deep reflection bằng `Method.trySetAccessible()` và `Module.isOpen(packageName, otherModule)`, không giả định rằng gọi được `Class.forName` là có quyền đọc thành viên private.
-6. Chẩn đoán `null` từ resource API, `InaccessibleObjectException` và lỗi đóng gói tài nguyên; chọn cấu hình tối thiểu đủ dùng, không mở quyền đại trà.
+1. Create two named modules, compile them, and run them on the module path without third-party libraries.
+2. Read resources via `Module.getResourceAsStream`, distinguishing access **from inside the module** versus **from another module**.
+3. Recognize why `ClassLoader.getResourceAsStream` enforces stricter visibility rules for resources located in packages of named modules.
+4. Distinguish `requires`, `exports`, `opens ... to ...`, and unconditional `opens`, verifying each case with actual runtime output.
+5. Test deep-reflection permission with `Method.trySetAccessible()` and `Module.isOpen(packageName, otherModule)`, rather than assuming a successful `Class.forName` grants access to private members.
+6. Diagnose `null` returns from resource APIs, `InaccessibleObjectException`, and resource-packaging mistakes; choose the minimal required configuration instead of opening packages broadly.
 
-**Định hướng bảo mật:** Không dùng `--add-opens` rộng rãi để che lỗi thiết kế. Khi code bên ngoài cần dữ liệu, giải pháp tốt thường là **API công khai do module sở hữu tài nguyên cung cấp**; chỉ dùng `opens` cho framework hoặc use case thực sự cần truy cập package ở runtime.
+**Security guidance:** Do not use `--add-opens` broadly to paper over design issues. When external code needs data, the cleaner solution is usually a **public API exposed by the resource-owning module**; reserve `opens` for frameworks or runtime reflection use cases that genuinely require package access.
 
-## 2. Các tầng quyền JPMS không giống nhau
+## 2. JPMS Access Layers Are Not Identical
 
-### 2.1. Hai named module trong bài
+### 2.1. Two named modules in this lab
 
 ~~~text
 demo.client  -- requires -->  demo.lib
      |                           |
-     | gọi API được exports      | package demo.lib.api
+     | calls exported API        | package demo.lib.api
      |                           |
-     | thử đọc resource          | package demo.lib.internal
-     | thử reflection private    |   - Secret.class
+     | tries reading resource    | package demo.lib.internal
+     | tries private reflection  |   - Secret.class
      |                           |   - secret.txt
 ~~~
 
-- `demo.lib` sở hữu code và tài nguyên trong package `demo.lib.internal`, và cung cấp API hợp lệ trong `demo.lib.api`.
-- `demo.client` yêu cầu đọc `demo.lib` bằng chỉ thị `requires demo.lib;`, nhưng quyền **readability** không đồng nghĩa được truy cập mọi package.
-- Một package **được export** cho phép code của module khác truy cập các public types và public members theo quy tắc Java. `exports` **không** cho phép deep reflection tới private members.
-- Một package **được open** cho phép code của module được cấp quyền dùng cơ chế reflection vượt qua Java language access checks. Với `Module.getResourceAsStream`, `opens` cũng có ý nghĩa đối với tài nguyên không phải `.class` nằm trong package ấy.
-- `opens p to demo.client;` chỉ mở cho module `demo.client`; `opens p;` mở không điều kiện cho mọi module. `open module ...` còn mở toàn bộ package ở runtime, thường quá rộng cho một thư viện đóng gói tốt.
+- `demo.lib` owns code and resources in package `demo.lib.internal`, and exposes a supported API in `demo.lib.api`.
+- `demo.client` declares `requires demo.lib;` to read `demo.lib`, but **readability** does not grant access to every package.
+- An **exported** package lets code in other modules access its public types and public members under standard Java rules. `exports` does **not** grant deep reflection into private members.
+- An **open** package lets code in authorized modules use reflection to bypass Java language access checks. For `Module.getResourceAsStream`, `opens` also governs access to non-`.class` resources located inside that package.
+- `opens p to demo.client;` opens the package solely to `demo.client`; `opens p;` opens it unconditionally to every module. `open module ...` opens every package at runtime, which is usually far too broad for a well-encapsulated library.
 
-### 2.2. Ba API đọc tài nguyên cần phân biệt
+### 2.2. Three resource-reading APIs to distinguish
 
-| API | Đường dẫn | Đặc điểm cần nhớ |
+| API | Path Format | Key Characteristics |
 | --- | --- | --- |
-| `Module.getResourceAsStream("a/b/file.txt")` | Đường dẫn resource theo gốc module; dấu `/` đầu nếu có được bỏ qua | Khi file ở package của named module, caller bên ngoài chỉ thấy nếu package **open tới caller module**. Caller trong chính module có thể đọc resource của module mình. |
-| `SomeClass.class.getResourceAsStream("file.txt")` | Không bắt đầu bằng `/` thì tương đối với package của `SomeClass`; có `/` đầu thì tuyệt đối theo gốc module/classpath | Trong named module vẫn chịu đóng gói như `Module.getResourceAsStream`; không dùng để vượt `opens`. |
-| `ClassLoader.getResourceAsStream("a/b/file.txt")` | Tên tài nguyên tuyệt đối, phân tách bằng `/`; **không** bắt đầu bằng `/` | Với resource không phải `.class` trong package của named module, ClassLoader lookup thông thường đòi package **open không điều kiện** (kể cả khi caller thuộc module sở hữu). `opens ... to ...` chưa đủ. |
+| `Module.getResourceAsStream("a/b/file.txt")` | Resource path relative to module root; a leading `/` if present is stripped | When the file resides in a named module's package, external callers see it only if the package is **open to the caller module**. Callers inside the owning module can read their own module's resources. |
+| `SomeClass.class.getResourceAsStream("file.txt")` | Without leading `/`, relative to `SomeClass`'s package; with leading `/`, absolute from module/classpath root | Inside a named module, still obeys encapsulation like `Module.getResourceAsStream`; cannot bypass `opens`. |
+| `ClassLoader.getResourceAsStream("a/b/file.txt")` | Absolute resource name separated by `/`; **no** leading `/` | For non-`.class` resources inside a named module's package, general `ClassLoader` lookup requires the package to be **opened unconditionally** (even when called from the owning module). `opens ... to ...` is not enough. |
 
-Lời gọi có thể trả `null` khi file thiếu, sai đường dẫn, module chưa resolve, class loader không tìm được, hoặc resource bị đóng gói. **Không được suy ra chỉ từ `null` rằng file không tồn tại**, và cũng không suy ra riêng `null` là bị từ chối quyền.
+A call may return `null` when the file is missing, the path is wrong, the module is unresolved, the class loader cannot see it, or the resource is encapsulated. **Never infer solely from `null` that a file does not exist**, nor infer solely from `null` that access was denied.
 
-Đặc biệt, API `Module.getResourceAsStream` có ngoại lệ quy tắc đóng gói với tên kết thúc bằng `.class`; đây là quy tắc tra cứu class/resource của JPMS, **không** phải lời mời dùng suffix `.class` để né bảo vệ cho dữ liệu riêng tư.
+Note that `Module.getResourceAsStream` makes an encapsulation exception for names ending in `.class`; that exists for JPMS class/resource lookup semantics, **not** as an invitation to slap a `.class` suffix onto private data files to bypass encapsulation.
 
-### 2.3. Kiểm tra phản chiếu có điều kiện
+### 2.3. Conditional reflection check
 
 ~~~java
 Class<?> type = Class.forName("demo.lib.internal.Secret");
@@ -57,13 +57,13 @@ java.lang.reflect.Method method = type.getDeclaredMethod("token");
 boolean canDeepReflect = method.trySetAccessible();
 ~~~
 
-Đây là **đoạn mã minh họa**, được đưa vào chương trình đầy đủ ở mục 4. Dù `Class.forName(...)` lấy được đối tượng `Class<?>` và `getDeclaredMethod(...)` tìm được metadata của phương thức private, **việc invoke** vẫn bị kiểm soát. Từ module khác, `trySetAccessible()` trả `false` nếu package không được mở phù hợp. Với `setAccessible(true)`, trường hợp bị từ chối thường ném `java.lang.reflect.InaccessibleObjectException`. `exports` đơn thuần không cấp quyền vượt qua private access.
+This is an **illustrative snippet**, incorporated into the full program in Section 4. Even though `Class.forName(...)` obtains the `Class<?>` object and `getDeclaredMethod(...)` inspects metadata for the private method, **invoking it** remains guarded. From another module, `trySetAccessible()` returns `false` unless the package is appropriately open. With `setAccessible(true)`, a denied call typically throws `java.lang.reflect.InaccessibleObjectException`. Plain `exports` does not permit bypassing private access checks.
 
-Không nên nuốt tất cả exception rồi gọi tiếp `invoke`. Hãy kiểm tra rõ kết quả và lựa chọn một đường API công khai khi không được phép reflection.
+Do not swallow exceptions and blindly proceed to `invoke`. Check the boolean result explicitly and fall back to a public API when reflection is not allowed.
 
-## 3. Dựng cấu trúc dự án: hai module và hai resource
+## 3. Project Layout: Two Modules and Two Resources
 
-Tạo các thư mục/tệp sau. Tất cả mã dùng Java 17+ và vẫn phù hợp Java hiện nay.
+Create the following directories and files. All code uses Java 17+ and applies to modern Java as well.
 
 ~~~text
 jpms-resource-lab/
@@ -85,16 +85,16 @@ jpms-resource-lab/
                 └── Main.java
 ~~~
 
-**Quy ước:** `src/demo.lib` và `src/demo.client` là thư mục source root của mỗi named module. `global.txt` nằm **ở gốc module `demo.lib`**, còn `secret.txt` nằm **trong package `demo.lib.internal`**, là package thực sự tồn tại vì chứa `Secret.java`. Nhờ đó ta kiểm tra chính xác ranh giới đóng gói.
+**Convention:** `src/demo.lib` and `src/demo.client` are the source roots for each named module. `global.txt` sits **at the root of module `demo.lib`**, whereas `secret.txt` sits **inside package `demo.lib.internal`**, which is a real package because it contains `Secret.java`. This setup lets us verify encapsulation boundaries accurately.
 
-Tạo tệp văn bản với UTF-8 (không cần BOM):
+Create the text files in UTF-8 (no BOM needed):
 
-- `src/demo.lib/global.txt` chỉ chứa: `public-resource`
-- `src/demo.lib/demo/lib/internal/secret.txt` chỉ chứa: `private-resource`
+- `src/demo.lib/global.txt` containing only: `public-resource`
+- `src/demo.lib/demo/lib/internal/secret.txt` containing only: `private-resource`
 
-Không đưa mật khẩu, token thật hay bí mật vận hành vào tài nguyên của một artifact được phân phối. Tên `secret.txt` trong bài chỉ để mô tả kiểm tra quyền truy cập; **JPMS encapsulation không phải cơ chế mã hóa hoặc bảo vệ nội dung khi người khác sở hữu file JAR**.
+Never place real passwords, tokens, or operational secrets into resources inside a distributed artifact. The filename `secret.txt` in this lab merely demonstrates access rules; **JPMS encapsulation is not encryption and does not protect contents from someone who possesses the JAR file**.
 
-### 3.1. `src/demo.lib/module-info.java` — cấu hình ban đầu đóng package nội bộ
+### 3.1. `src/demo.lib/module-info.java` — initial setup keeping internal package closed
 
 ~~~java
 module demo.lib {
@@ -102,9 +102,9 @@ module demo.lib {
 }
 ~~~
 
-Không có `opens demo.lib.internal`, và cũng không `exports demo.lib.internal`. Client chỉ được compile-time access tới `demo.lib.api`.
+Neither `opens demo.lib.internal` nor `exports demo.lib.internal` is declared. The client only receives compile-time access to `demo.lib.api`.
 
-### 3.2. `src/demo.lib/demo/lib/api/Assets.java` — API đọc từ chính module
+### 3.2. `src/demo.lib/demo/lib/api/Assets.java` — API reading from inside its own module
 
 ~~~java
 package demo.lib.api;
@@ -128,13 +128,13 @@ public final class Assets {
 }
 ~~~
 
-Lớp `Assets` được `exports` qua package `demo.lib.api`. Khi `Assets` gọi `getResourceAsStream`, **caller thuộc chính `demo.lib`**, vì thế có thể đọc file trong package nội bộ mà **không cần mở package ấy ra bên ngoài**.
+`Assets` is exported via package `demo.lib.api`. When `Assets` invokes `getResourceAsStream`, **the caller belongs to `demo.lib` itself**, so it can read files in its internal package **without opening that package externally**.
 
-Đây là mô hình nên ưu tiên trong ứng dụng thật: module có quyền và trách nhiệm kiểm soát dữ liệu của mình, rồi trả kết quả đã được kiểm tra/biến đổi qua public API. Không cần để client trực tiếp truy cập resource nội bộ.
+This is the preferred pattern in real applications: the owning module reads and validates its own data and returns sanitized results through a public API, rather than letting clients reach directly into internal resources.
 
-`try (InputStream in = ...)` giúp đóng tài nguyên kể cả khi có exception. `readAllBytes()` phù hợp file nhỏ; với file lớn, dùng streaming, giới hạn kích thước và encoding rõ ràng.
+`try (InputStream in = ...)` ensures the stream closes even on error. `readAllBytes()` suits small files; for large files, stream in chunks with explicit size limits and encoding.
 
-### 3.3. `src/demo.lib/demo/lib/internal/Secret.java` — lớp cho bài test reflection
+### 3.3. `src/demo.lib/demo/lib/internal/Secret.java` — class for the reflection test
 
 ~~~java
 package demo.lib.internal;
@@ -146,9 +146,9 @@ public final class Secret {
 }
 ~~~
 
-Class được khai báo `public` nhưng package không export, nên client không thể `import demo.lib.internal.Secret;` như một public API bình thường. Phương thức `token()` còn là `private static`; ngay cả khi export package, nó cũng không tự trở thành phương thức có thể gọi công khai.
+The class is declared `public`, yet its package is unexported, so clients cannot `import demo.lib.internal.Secret;` as a normal public API. Moreover, `token()` is `private static`; even exporting the package would not make it publicly callable.
 
-### 3.4. `src/demo.client/module-info.java` — client khai báo dependency
+### 3.4. `src/demo.client/module-info.java` — client declaring its dependency
 
 ~~~java
 module demo.client {
@@ -156,9 +156,9 @@ module demo.client {
 }
 ~~~
 
-Chỉ thị `requires demo.lib` làm cho module `demo.client` đọc được module `demo.lib`, phục vụ việc import `demo.lib.api.Assets`. Nó **không** cấp phép deep reflection và không làm tài nguyên trong package đóng tự xuất hiện.
+`requires demo.lib` lets `demo.client` read `demo.lib` so it can import `demo.lib.api.Assets`. It does **not** grant deep reflection rights and does not make resources inside closed packages visible.
 
-### 3.5. `src/demo.client/demo/client/Main.java` — chương trình kiểm thử quyền
+### 3.5. `src/demo.client/demo/client/Main.java` — access verification program
 
 ~~~java
 package demo.client;
@@ -202,31 +202,31 @@ public final class Main {
 }
 ~~~
 
-**Giải thích từng phép thử:**
+**Explanation of each check:**
 
-- `ModuleLayer.boot().findModule("demo.lib")` lấy runtime `Module` của thư viện trong boot layer. Client `requires demo.lib` nên module đích được resolve. Với custom module layer cần lấy từ layer thích hợp thay vì mặc định boot.
-- `Assets.readFromInside()` chứng minh việc module **tự đọc** resource của mình là một use case khác với việc client truy cập từ ngoài.
-- `library.getResourceAsStream(resource)` thực sự được gọi **từ code của `demo.client`**, nên quyền mở package phải xét theo caller module này.
-- `library.getResourceAsStream("global.txt")` lấy resource ở **gốc module**, không thuộc package `demo.lib.internal`; nó vẫn đọc được dù package nội bộ đóng.
-- `ClassLoader.getSystemResourceAsStream(resource)` cho thấy lookup chung **không** thay thế hoàn toàn lookup có nhận diện module.
-- `Class.forName` và `getDeclaredMethod` tìm được lớp/method để kiểm tra metadata, nhưng `trySetAccessible` mới kiểm tra có được bỏ qua language access checks hay không.
-- `method.invoke(null)` hợp lệ khi `token()` là `static`. Chỉ invoke nếu quyền đã được chấp nhận; tránh ném lỗi không cần thiết.
+- `ModuleLayer.boot().findModule("demo.lib")` retrieves the runtime `Module` for the library from the boot layer. Because the client `requires demo.lib`, the target module is resolved. With custom module layers, query the appropriate layer instead of assuming boot.
+- `Assets.readFromInside()` demonstrates that a module **reading its own resource** differs from an external client reading it.
+- `library.getResourceAsStream(resource)` is invoked **from `demo.client` code**, so package open permissions are checked against `demo.client` as the caller module.
+- `library.getResourceAsStream("global.txt")` reads a resource at the **module root**, outside package `demo.lib.internal`; it remains readable even while the internal package stays closed.
+- `ClassLoader.getSystemResourceAsStream(resource)` shows that general class-loader lookup does **not** behave identically to module-aware lookup.
+- `Class.forName` and `getDeclaredMethod` locate the class and method metadata, whereas `trySetAccessible` tests whether language access checks may be suppressed.
+- `method.invoke(null)` is valid because `token()` is `static`. Invoke only after access is granted to avoid unnecessary exceptions.
 
-Chuỗi `DENIED_OR_MISSING` cố tình mang hai khả năng để không đánh đồng “không được phép” với “đóng gói thiếu file”. Ở môi trường thực tế, cần kiểm tra cả quyền module, đường dẫn và nội dung artifact (mục 7).
+The string `DENIED_OR_MISSING` deliberately captures both possibilities so "denied" is not confused with "missing from packaging". In real environments, verify module permissions, paths, and artifact contents together (Section 7).
 
-## 4. Biên dịch và chạy bài kiểm thử đầu tiên
+## 4. Compiling and Running the First Test
 
-Đảm bảo JDK (không chỉ runtime rút gọn) đã cài, các lệnh `java -version` và `javac -version` hoạt động. Chạy từ thư mục gốc `jpms-resource-lab`.
+Ensure a full JDK (not a stripped-down runtime) is installed and `java -version` / `javac -version` succeed. Run commands from the `jpms-resource-lab` root directory.
 
-### 4.1. Biên dịch source thành exploded modules
+### 4.1. Compiling sources into exploded modules
 
-Lệnh sau có thể chạy trong terminal thông thường và trong PowerShell, vì liệt kê cụ thể các tệp Java trên **một dòng**:
+The following command runs cleanly in standard terminals as well as PowerShell because all Java source files are listed on **a single line**:
 
 ~~~bash
 javac -encoding UTF-8 --module-source-path src -d mods src/demo.lib/module-info.java src/demo.lib/demo/lib/api/Assets.java src/demo.lib/demo/lib/internal/Secret.java src/demo.client/module-info.java src/demo.client/demo/client/Main.java
 ~~~
 
-`--module-source-path src` báo rằng các thư mục con của `src` được đặt theo tên module; `-d mods` tạo:
+`--module-source-path src` indicates that subdirectories under `src` are named after modules; `-d mods` creates:
 
 ~~~text
 mods/
@@ -240,38 +240,38 @@ mods/
     └── demo/client/Main.class
 ~~~
 
-**Quan trọng:** `javac` biên dịch tệp Java nhưng **không tự copy** `.txt`. Trước khi chạy, phải đặt cả hai resource vào output đúng vị trí.
+**Important:** `javac` compiles `.java` files but **does not copy `.txt` files**. Before running, copy both resources into their matching locations in the output directory.
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ~~~powershell
 Copy-Item src/demo.lib/demo/lib/internal/secret.txt mods/demo.lib/demo/lib/internal/secret.txt
 Copy-Item src/demo.lib/global.txt mods/demo.lib/global.txt
 ~~~
 
-Trên **Linux/macOS**:
+On **Linux/macOS**:
 
 ~~~bash
 cp src/demo.lib/demo/lib/internal/secret.txt mods/demo.lib/demo/lib/internal/secret.txt
 cp src/demo.lib/global.txt mods/demo.lib/global.txt
 ~~~
 
-Dùng file manager để kiểm tra các tệp sau đã tồn tại:
+Confirm with your file manager or listing command that these files exist:
 
 ~~~text
 mods/demo.lib/demo/lib/internal/secret.txt
 mods/demo.lib/global.txt
 ~~~
 
-Không dùng đường dẫn tuyệt đối của máy phát triển hoặc `new File("src/...")` trong code production: đường dẫn source không tồn tại khi đóng gói chương trình thành modular JAR. Resource phải được bundle vào artifact, sau đó được mở bằng class/module resource API.
+Never rely on absolute development machine paths or `new File("src/...")` in production code: `src/...` paths do not exist once packaged into modular JARs. Resources must be bundled into the artifact and loaded via class or module resource APIs.
 
-### 4.2. Chạy ở trạng thái package đóng
+### 4.2. Running with the internal package closed
 
 ~~~bash
 java --module-path mods -m demo.client/demo.client.Main
 ~~~
 
-**Stdout chính xác** với JDK 21 và cấu hình ban đầu:
+**Exact stdout** verified on JDK 21 with the initial configuration:
 
 ~~~text
 Inside module: private-resource
@@ -282,20 +282,20 @@ Open to client: false
 Private reflection: DENIED
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `demo.lib.api.Assets` chạy bên trong module sở hữu resource, nên đọc thành công `private-resource`.
-2. Code `demo.client.Main` gọi `library.getResourceAsStream(...)` từ **ngoài** package đóng; phương thức trả `null` và helper hiển thị `DENIED_OR_MISSING`.
-3. `global.txt` ở gốc module vẫn đọc được, chứng tỏ resource đã được copy và Module API hoạt động.
-4. Generic ClassLoader lookup không nhìn thấy resource nằm trong package chưa mở không điều kiện.
-5. `library.isOpen("demo.lib.internal", Main.class.getModule())` trả `false`.
-6. `Method.trySetAccessible()` trả `false` nên chương trình không được gọi method private `token`.
+1. `demo.lib.api.Assets` executes inside the resource-owning module, so it reads `private-resource` successfully.
+2. `demo.client.Main` calls `library.getResourceAsStream(...)` from **outside** the closed package; the call returns `null` and our helper prints `DENIED_OR_MISSING`.
+3. `global.txt` at the module root is still readable, proving the resources were copied and the Module API works.
+4. Generic `ClassLoader` lookup cannot see a resource in a package that is not opened unconditionally.
+5. `library.isOpen("demo.lib.internal", Main.class.getModule())` returns `false`.
+6. `Method.trySetAccessible()` returns `false`, so the program cannot invoke private method `token`.
 
-Lúc này **không có exception bất thường**: việc thiếu quyền đối với package là kết quả chủ đích của descriptor.
+At this stage there are **no unexpected exceptions**: blocked package access is the intentional behavior of the module descriptor.
 
-## 5. Kiểm thử lần hai: mở package **có điều kiện** cho client
+## 5. Second Test: Opening the Package **Conditionally** to the Client
 
-Sửa duy nhất `src/demo.lib/module-info.java` trong **dự án thử nghiệm** thành:
+Update only `src/demo.lib/module-info.java` in the **test project** to:
 
 ~~~java
 module demo.lib {
@@ -304,16 +304,16 @@ module demo.lib {
 }
 ~~~
 
-Câu lệnh `opens ... to ...` cho phép chính `demo.client` truy cập package nội bộ bằng reflection và Module-aware resource lookup. Nó không biến package này thành public API cho các module khác.
+The `opens ... to ...` directive allows `demo.client` specifically to access the internal package via reflection and module-aware resource lookup. It does not expose the package as a public API to other modules.
 
-Biên dịch lại từ thư mục gốc sau khi **xóa riêng thư mục output `mods` của bài thực hành** hoặc dùng output mới, rồi copy lại hai tệp resource theo đúng hướng dẫn mục 4.1:
+Recompile from the root directory after **clearing only the lab's `mods` output directory** (or writing to a fresh output directory), and copy both resource files again as in Section 4.1:
 
 ~~~bash
 javac -encoding UTF-8 --module-source-path src -d mods src/demo.lib/module-info.java src/demo.lib/demo/lib/api/Assets.java src/demo.lib/demo/lib/internal/Secret.java src/demo.client/module-info.java src/demo.client/demo/client/Main.java
 java --module-path mods -m demo.client/demo.client.Main
 ~~~
 
-**Stdout chính xác** sau khi resource đã được copy lại:
+**Exact stdout** after copying the resources back:
 
 ~~~text
 Inside module: private-resource
@@ -324,18 +324,18 @@ Open to client: true
 Private reflection: secret-method
 ~~~
 
-Hai thay đổi quan trọng:
+Two key changes:
 
-- `Module.getResourceAsStream` từ code client bắt đầu thấy resource: package hiện đã **open tới demo.client**.
-- `trySetAccessible` thành công nên `method.invoke(null)` trả `secret-method`.
+- `Module.getResourceAsStream` from client code now reads the resource because the package is **open to `demo.client`**.
+- `trySetAccessible` succeeds, so `method.invoke(null)` returns `secret-method`.
 
-Nhưng `ClassLoader.getSystemResourceAsStream(...)` **vẫn trả `null`** dù mở package có điều kiện! Đây không phải lỗi JDK. API ClassLoader tìm kiếm chung chỉ hiện resource không phải `.class` từ named-module packages khi chúng **opened unconditionally**.
+Yet `ClassLoader.getSystemResourceAsStream(...)` **still returns `null`** despite the qualified `opens`! This is not a JDK bug. Generic `ClassLoader` lookup only reveals non-`.class` resources in named-module packages when those packages are **opened unconditionally**.
 
-Nếu chỉ cần quyền cho một framework/client cụ thể, nên giữ `opens ... to ...` và dùng API Module-aware hoặc API được module sở hữu công khai, thay vì đổi thành `opens` vô điều kiện chỉ để chiều theo `ClassLoader`.
+If access is only meant for one specific framework or client, keep `opens ... to ...` and use a module-aware API or a public API exposed by the owning module—rather than switching to unconditional `opens` just to accommodate `ClassLoader`.
 
-## 6. Kiểm thử lần ba: mở package không điều kiện
+## 6. Third Test: Opening the Package Unconditionally
 
-Để hiểu khác biệt, trong **fixture thử nghiệm** thay `module-info.java` thành:
+To observe the difference, change `module-info.java` in the **test fixture** to:
 
 ~~~java
 module demo.lib {
@@ -344,7 +344,7 @@ module demo.lib {
 }
 ~~~
 
-Xóa output `mods` cũ, biên dịch lại và copy resource giống các bước trước. Chạy lệnh `java --module-path mods -m demo.client/demo.client.Main`. Kết quả:
+Clear the old `mods` output, recompile, and copy the resources as before. Run `java --module-path mods -m demo.client/demo.client.Main`. Output:
 
 ~~~text
 Inside module: private-resource
@@ -355,67 +355,67 @@ Open to client: true
 Private reflection: secret-method
 ~~~
 
-Giờ đây ClassLoader có thể thấy `private-resource` vì package mở không điều kiện. Đổi lại, các module khác cũng có thể dùng reflection với các thành viên nội bộ của package này nếu có tham chiếu phù hợp.
+Now `ClassLoader` can see `private-resource` because the package is opened unconditionally. In exchange, any other module with an appropriate reference can also reflect into private members of that package.
 
-**Bài học kiến trúc:** Kết quả “chạy được” chưa chắc là cấu hình đúng. Với code nội bộ, ưu tiên `exports` một facade API nhỏ hoặc `opens p to m` cho đúng consumer; không mở package cho mọi module chỉ để thuận tiện. Chỉ dùng `opens p;` hoặc `open module` nếu có lý do rõ ràng, phạm vi thích hợp và kiểm thử tương ứng.
+**Architectural takeaway:** "It works" does not mean the configuration is right. For internal code, prefer `exports` on a narrow facade API or `opens p to m` for the intended consumer; do not open a package to every module out of convenience. Use `opens p;` or `open module` only with clear justification, appropriate scope, and matching tests.
 
-## 7. Bảng so sánh đã thực nghiệm
+## 7. Experimentally Verified Comparison Table
 
-Kết quả ba lần chạy với **hai named module** và hai tài nguyên được copy đúng vào output:
+Results across all three runs with **two named modules** and both resources properly copied into the output:
 
-| Phép thử | Không `opens` | `opens demo.lib.internal to demo.client` | `opens demo.lib.internal` |
+| Check | Without `opens` | `opens demo.lib.internal to demo.client` | `opens demo.lib.internal` |
 | --- | --- | --- | --- |
 | `Assets.readFromInside()` | `private-resource` | `private-resource` | `private-resource` |
-| Client dùng `Module.getResourceAsStream` trong package nội bộ | `DENIED_OR_MISSING` | `private-resource` | `private-resource` |
-| Client dùng `Module.getResourceAsStream("global.txt")` | `public-resource` | `public-resource` | `public-resource` |
-| Client dùng `ClassLoader.getSystemResourceAsStream` trong package nội bộ | `DENIED_OR_MISSING` | `DENIED_OR_MISSING` | `private-resource` |
+| Client calling `Module.getResourceAsStream` in internal package | `DENIED_OR_MISSING` | `private-resource` | `private-resource` |
+| Client calling `Module.getResourceAsStream("global.txt")` | `public-resource` | `public-resource` | `public-resource` |
+| Client calling `ClassLoader.getSystemResourceAsStream` in internal package | `DENIED_OR_MISSING` | `DENIED_OR_MISSING` | `private-resource` |
 | `library.isOpen("demo.lib.internal", clientModule)` | `false` | `true` | `true` |
-| `Method.trySetAccessible()` và `invoke(null)` | `DENIED` | `secret-method` | `secret-method` |
+| `Method.trySetAccessible()` and `invoke(null)` | `DENIED` | `secret-method` | `secret-method` |
 
-Bảng thể hiện quy tắc hiển thị của `Module` và `ClassLoader` đối với **resource không có đuôi `.class`**. Kết quả được kiểm chứng trên JDK 21; từng API cũng được tài liệu Java SE hiện đại mô tả tương tự.
+This table reflects the visibility rules of `Module` and `ClassLoader` for **non-`.class` resources**. Verified on JDK 21; the current Java SE specifications document the same per-API rules.
 
-Muốn tự động hóa, có thể cho CI chạy cả ba biến thể trên module path, so sánh stdout hoặc chuyển từng dòng thành assert. Không nên viết một bài test “mở package” bằng cách lén đưa mọi class lên classpath, vì ở **unnamed module**, quy tắc đóng gói thay đổi và không kiểm tra được JPMS như dự định.
+To automate this, have CI execute all three variants on the module path and assert stdout line by line. Never write a "package open" test by placing all classes on the classpath, because code in the **unnamed module** follows different encapsulation rules and fails to test JPMS boundaries.
 
-## 8. `exports` và `opens` giải quyết các vấn đề khác nhau
+## 8. `exports` and `opens` Solve Different Problems
 
-| Chỉ thị trong `module-info.java` | Compile-time public API | Deep reflection vào private member từ client | Resource trong package qua `Module.getResourceAsStream` từ client |
+| Directive in `module-info.java` | Compile-time Public API | Deep Reflection into Private Members from Client | Resource in Package via `Module.getResourceAsStream` from Client |
 | --- | --- | --- | --- |
-| Không `exports`, không `opens` | Không | Không | Không |
-| `exports demo.lib.internal;` | Có (public types/members) | Không | Không |
-| `exports demo.lib.internal to demo.client;` | Có cho `demo.client` | Không | Không |
-| `opens demo.lib.internal to demo.client;` | Không mở public API theo nghĩa `exports` | Có cho `demo.client` | Có cho `demo.client` |
-| `opens demo.lib.internal;` | Không thay việc export public API ở compile time | Có cho mọi module | Có cho mọi module |
+| Neither `exports` nor `opens` | No | No | No |
+| `exports demo.lib.internal;` | Yes (public types/members) | No | No |
+| `exports demo.lib.internal to demo.client;` | Yes for `demo.client` | No | No |
+| `opens demo.lib.internal to demo.client;` | Does not export public API in the `exports` sense | Yes for `demo.client` | Yes for `demo.client` |
+| `opens demo.lib.internal;` | Does not replace compile-time API export | Yes for all modules | Yes for all modules |
 
-Cần nhớ:
+Remember:
 
-- `requires demo.lib;` tạo *readability*: client có thể đọc module nhưng không tự có quyền đến package không export.
-- `exports p;` cho phép dùng public surface của package ở biên giới module; không làm private field/method khả dụng cho deep reflection.
-- `opens p to target;` cấp quyền reflective access/runtime resource cho package p với một module đích, không khiến source code client được `import` class chưa export.
-- `opens p;` rộng hơn `opens p to target;`. Trên module descriptor, lựa chọn này ảnh hưởng cả **người được thực hiện deep reflection** lẫn một số phương thức lookup resource.
-- Nếu đã có public API ổn định, hãy cho client gọi method API thay vì điều chỉnh descriptor để truy cập thẳng implementation.
+- `requires demo.lib;` establishes *readability*: the client can read the module, without automatically gaining access to unexported packages.
+- `exports p;` exposes a package's public surface across module boundaries; it does not expose private fields/methods to deep reflection.
+- `opens p to target;` grants reflective access and runtime resource visibility for package `p` to a specific target module, without allowing client source code to `import` unexported classes.
+- `opens p;` is broader than `opens p to target;`. In a module descriptor, this choice governs both **who may perform deep reflection** and certain resource-lookup methods.
+- If a stable public API already exists, have clients call API methods rather than altering descriptors to access internals directly.
 
-**Tình huống hay gặp:** Framework JSON/DI/ORM dùng reflection để truy cập constructor và field private. Khi thư viện/framework ở một named module riêng, việc khai báo `opens model.package to framework.module;` có thể đúng hơn `exports model.package;`. Tên module thật phải dựa trên artifact/framework đang dùng; không tự đoán hoặc thêm `ALL-UNNAMED` khi caller đã có tên module.
+**Common scenario:** JSON/DI/ORM frameworks use reflection to access private constructors and fields. When the framework resides in its own named module, declaring `opens model.package to framework.module;` is often more accurate than `exports model.package;`. Base the target module name on the actual framework artifact in use; do not guess names or add `ALL-UNNAMED` when the caller is already a named module.
 
-## 9. Kiểm thử phản chiếu an toàn: `trySetAccessible` và `setAccessible`
+## 9. Safe Reflection Checks: `trySetAccessible` vs. `setAccessible`
 
-### 9.1. Sự khác nhau
+### 9.1. Differences
 
-Hai phương thức của `AccessibleObject` có thể dùng để yêu cầu bỏ qua Java language access checks:
+Two methods on `AccessibleObject` request bypassing Java language access checks:
 
 ~~~java
-// Đoạn minh họa nằm trong code có Method method.
+// Illustrative snippet inside code holding a Method variable.
 if (method.trySetAccessible()) {
-    Object value = method.invoke(null); // Private static method của bài thực hành.
+    Object value = method.invoke(null); // Private static method from the lab.
     System.out.println(value);
 } else {
     System.out.println("No access to private method");
 }
 ~~~
 
-`trySetAccessible()` trả `false` nếu không bật được quyền, giúp code nhánh hóa rõ ràng thay vì dựa vào exception để điều khiển logic. Với `setAccessible(true)`:
+`trySetAccessible()` returns `false` if access cannot be granted, allowing clean branching rather than exception-driven control flow. With `setAccessible(true)`:
 
 ~~~java
-// Đoạn minh họa chẩn đoán trên một Method chưa được cấp quyền.
+// Diagnostic snippet on an unauthorized Method.
 try {
     method.setAccessible(true);
     System.out.println(method.invoke(null));
@@ -424,91 +424,91 @@ try {
 }
 ~~~
 
-Ở biến thể đóng package của bài thực hành, lệnh `setAccessible(true)` gặp `InaccessibleObjectException`. Không nên bắt mọi `RuntimeException` rồi giả vờ như phép reflection đã thành công.
+In the closed-package variant of this lab, `setAccessible(true)` throws `InaccessibleObjectException`. Do not catch `RuntimeException` indiscriminately and pretend reflection succeeded.
 
-**Lưu ý:** `getDeclaredMethod` có thể ném `NoSuchMethodException` khi nhầm tên/chữ ký; `Class.forName` có thể ném `ClassNotFoundException` nếu class chưa có trong module/path; `Method.invoke` có thể ném `InvocationTargetException` khi chính method được gọi phát sinh lỗi. Những lỗi này **khác** với việc package không `opens`. Chương trình mẫu dùng `trySetAccessible` để tách rõ case “không có quyền” trước khi gọi.
+**Note:** `getDeclaredMethod` can throw `NoSuchMethodException` on a wrong name/signature; `Class.forName` can throw `ClassNotFoundException` if the class is missing from the module/path; `Method.invoke` can throw `InvocationTargetException` if the invoked method itself throws. These errors are **distinct** from a package not being `opens`-ed. Our sample uses `trySetAccessible` to cleanly isolate the "unauthorized" case before invocation.
 
-### 9.2. Dùng `Module.isOpen` và `isExported` để hỗ trợ chẩn đoán
+### 9.2. Using `Module.isOpen` and `isExported` for diagnostics
 
 ~~~java
-// Đoạn minh họa: library là Module demo.lib; client là Module demo.client.
+// Illustrative snippet: library is Module demo.lib; client is Module demo.client.
 boolean openToClient = library.isOpen("demo.lib.internal", client);
 boolean exportedToClient = library.isExported("demo.lib.internal", client);
 ~~~
 
-`isOpen` trả mức mở package theo thông tin runtime; `isExported` phản ánh quyền export thích hợp. Không suy ra một kết luận dựa vào **chỉ một** boolean: Java có thể chạy với module path khác, dynamic layer khác hoặc các command-line options điều chỉnh quyền.
+`isOpen` reports runtime package openness; `isExported` reflects export access. Do not draw conclusions from **a single boolean alone**: Java might be running with a different module path, a custom dynamic layer, or command-line flags altering module access.
 
-Chúng cũng **không** chứng minh file `secret.txt` đã tồn tại hay method có đúng tên. Vì vậy hãy kết hợp quyền, file layout, resource lookup và reflection call thật.
+Nor do these booleans prove that `secret.txt` exists or that a method name is spelled right. Always check permissions, file layout, resource lookup, and the actual reflection call together.
 
-### 9.3. Command-line `--add-opens` chỉ là đường chẩn đoán/thích nghi có kiểm soát
+### 9.3. Command-line `--add-opens` is only a controlled diagnostic/adaptation escape hatch
 
-Trên cấu hình đóng package của bài thực hành, có thể **thử tạm**:
+Against the closed-package configuration of this lab, you can **test temporarily**:
 
 ~~~bash
 java --add-opens demo.lib/demo.lib.internal=demo.client --module-path mods -m demo.client/demo.client.Main
 ~~~
 
-Lệnh này mở package của `demo.lib` cho riêng `demo.client` ở lần chạy đó, mà không đổi `module-info.java`. Kết quả mong đợi đối với Module lookup và reflection tương tự bản `opens ... to demo.client;`; nhưng generic ClassLoader lookup vẫn cần unconditional opens theo contract.
+This opens `demo.lib`'s package exclusively to `demo.client` for that run without editing `module-info.java`. Behavior for `Module` lookup and reflection matches `opens ... to demo.client;`, while generic `ClassLoader` lookup still requires unconditional opens per contract.
 
-**Không xem `--add-opens` là giải pháp mặc định cho production.** Nếu thuộc sở hữu code, sửa descriptor/API cho đúng. Với thư viện ngoài không kiểm soát được, chỉ cấp quyền tối thiểu, lưu lại lý do và kiểm thử khi nâng phiên bản. Không dùng `--add-opens ...=ALL-UNNAMED` nếu caller thực tế là named module và không có lý do rõ ràng.
+**Do not treat `--add-opens` as a default production solution.** If you own the code, fix the descriptor or API properly. For third-party libraries outside your control, grant the narrowest scope possible, document why, and re-test on upgrades. Avoid `--add-opens ...=ALL-UNNAMED` when the actual caller is a named module unless specifically justified.
 
-## 10. `Class.getResourceAsStream` và lỗi đường dẫn
+## 10. `Class.getResourceAsStream` and Path Pitfalls
 
-### 10.1. Relative path khác absolute path
+### 10.1. Relative paths vs. absolute paths
 
-Giả sử resource `secret.txt` nằm cạnh `Secret.class` trong package `demo.lib.internal`:
+Suppose `secret.txt` sits next to `Secret.class` in package `demo.lib.internal`:
 
 ~~~java
-// Đoạn minh họa bên trong code thuộc demo.lib, nơi có Secret.class.
+// Illustrative snippet inside demo.lib code where Secret.class lives.
 Secret.class.getResourceAsStream("secret.txt");
 Secret.class.getResourceAsStream("/demo/lib/internal/secret.txt");
 ~~~
 
-Hai lời gọi đều có thể trỏ về resource đó vì:
+Both calls can resolve that resource because:
 
-- `"secret.txt"` được hiểu là đường dẫn tương đối so với package chứa `Secret`.
-- `"/demo/lib/internal/secret.txt"` được hiểu là tên tuyệt đối, bỏ dấu `/` đầu trước khi tìm resource trong module.
+- `"secret.txt"` is resolved relative to `Secret`'s package.
+- `"/demo/lib/internal/secret.txt"` is treated as an absolute name, stripping the leading `/` before searching the module.
 
-Còn `Module.getResourceAsStream("demo/lib/internal/secret.txt")` dùng tên từ gốc module, không tự thêm package. `ClassLoader.getResourceAsStream("demo/lib/internal/secret.txt")` cũng dùng đường dẫn tuyệt đối nhưng có quy tắc encapsulation chung chặt hơn.
+Meanwhile, `Module.getResourceAsStream("demo/lib/internal/secret.txt")` resolves from the module root without prepending a package. `ClassLoader.getResourceAsStream("demo/lib/internal/secret.txt")` also takes an absolute path, yet enforces stricter general encapsulation rules.
 
-**Đừng thay hết các API bằng nhau chỉ vì cú pháp giống nhau**: cái gì đang đại diện caller module, resource package có mở không, và tên đường dẫn được chuẩn hóa thế nào đều có ý nghĩa.
+**Never treat these APIs as interchangeable just because their call sites look similar**: which module represents the caller, whether the resource's package is open, and how paths are normalized all matter.
 
-### 10.2. Resource nằm trong package vs resource ở gốc module
+### 10.2. Resource inside a package vs. resource at the module root
 
-Kết quả `global.txt` của bài thực hành là minh họa một file **ở gốc module**, không nằm trong một Java package. Ngược lại, `demo/lib/internal/secret.txt` được xem là tài nguyên thuộc `demo.lib.internal` vì module thực sự có package ấy. Đây là khác biệt quan trọng khi dự đoán `Module.getResourceAsStream` có chịu kiểm tra `opens` hay không.
+The `global.txt` result in this lab illustrates a file **at the module root**, outside any Java package. Conversely, `demo/lib/internal/secret.txt` belongs to `demo.lib.internal` because that package actually exists in the module. This distinction determines whether `Module.getResourceAsStream` enforces `opens`.
 
-Không nên đưa file cấu hình mật mã hoặc dữ liệu cần giữ kín ra gốc module chỉ để “đọc được”; người sở hữu artifact vẫn có thể trích xuất file từ package/JAR. Nếu cần bảo vệ bí mật, dùng secret manager/kho lưu trữ an toàn và chính sách phân quyền ở tầng hệ thống.
+Never move sensitive configuration files or secrets to the module root just to "make them readable"; anyone holding the artifact can still extract files from any package or JAR entry. To protect secrets, use a secret manager or secure store backed by OS/system access controls.
 
-### 10.3. Không dựa vào đường dẫn thư mục của IDE
+### 10.3. Do not rely on IDE source directory paths
 
-Code sau có thể “chạy tốt trong IDE” nhưng không dùng đúng cơ chế resource đóng gói:
+The following code may "work in the IDE" while failing proper resource packaging:
 
 ~~~java
-// SAI khi giả định mọi môi trường production đều có thư mục source:
+// WRONG when assuming every production environment has a source tree:
 java.nio.file.Files.readString(
         java.nio.file.Path.of("src/demo.lib/demo/lib/internal/secret.txt"));
 ~~~
 
-Khi đưa vào modular JAR, đường dẫn `src/...` biến mất. Hãy để build tool đặt resource đúng vào output/JAR và dùng `Module`/`Class` resource API. Đối với file bên ngoài cần người vận hành thay đổi ở runtime, cố ý dùng một đường dẫn cấu hình ngoài artifact; đó là **use case khác** với bundled resource.
+Once packaged into a modular JAR, `src/...` vanishes. Let your build tool place resources into the compiled output and JAR, and read them with `Module`/`Class` resource APIs. For external files meant to be edited by operators at runtime, intentionally configure an external filesystem path—that is a **different use case** from bundled resources.
 
-## 11. Đóng gói modular JAR và kiểm thử sau build
+## 11. Packaging a Modular JAR and Post-Build Verification
 
-Hai resource cần xuất hiện trong artifact của `demo.lib`. Trong ví dụ build thủ công, sau bước biên dịch và copy, có thể tạo modular JAR:
+Both resources must be present in `demo.lib`'s artifact. In our manual build, after compiling and copying resources, create the modular JAR:
 
 ~~~bash
 jar --create --file demo.lib.jar -C mods/demo.lib .
 jar --describe-module --file demo.lib.jar
 ~~~
 
-`jar --describe-module` cho phép kiểm tra descriptor được đóng gói. Việc xác thực resource nên được thực hiện bằng cách liệt kê entry trong JAR hoặc chạy test tích hợp, vì descriptor một mình không thể chứng minh file `secret.txt` đã vào artifact.
+`jar --describe-module` verifies the packaged module descriptor. You must still verify resources by listing JAR entries or running an integration test, because the module descriptor alone cannot prove `secret.txt` was packaged into the artifact.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 jar --list --file demo.lib.jar
 ~~~
 
-Trên Windows PowerShell dùng cùng lệnh `jar --list --file demo.lib.jar`. Danh sách kết quả cần chứa ít nhất các mục:
+On Windows PowerShell, use the exact same command `jar --list --file demo.lib.jar`. The entry listing must include at least:
 
 ~~~text
 module-info.class
@@ -518,13 +518,13 @@ demo/lib/internal/Secret.class
 demo/lib/internal/secret.txt
 ~~~
 
-Thứ tự entry không quan trọng. Sau khi đổi descriptor `opens`, phải đóng gói lại JAR và chạy với module path mới; đừng chỉ thay source `module-info.java` mà quên compile.
+Entry order does not matter. Whenever you edit an `opens` directive, recompile and repackage the JAR before running on the updated module path; do not edit `module-info.java` and forget to rebuild.
 
-Trong Maven/Gradle, thông thường `src/main/resources` được copy vào artifact theo cấu hình plugin/build; vị trí đường dẫn **bên trong JAR** mới là yếu tố để `getResourceAsStream` hoạt động. Kiểm tra bản build thật thay vì giả định đường dẫn source trở thành đường dẫn runtime.
+In Maven or Gradle, `src/main/resources` is typically copied into the artifact per build configuration; the path **inside the JAR** is what governs `getResourceAsStream`. Inspect the actual built artifact rather than assuming source paths map identically at runtime.
 
-## 12. Hướng tiếp cận tốt hơn khi module cần kiểm soát dữ liệu
+## 12. Better Approach When a Module Must Control Data Access
 
-Thay vì buộc mọi client biết đường dẫn resource nội bộ và mở package, module thư viện có thể cung cấp một facade hẹp:
+Rather than forcing clients to know internal resource paths and opening packages, a library module can expose a narrow facade:
 
 ~~~java
 package demo.lib.api;
@@ -535,138 +535,138 @@ public final class PublicSettings {
     private PublicSettings() {}
 
     public static String publicLabel() throws IOException {
-        // Chỉ xuất bản dữ liệu đã qua kiểm tra, không trả toàn bộ raw config.
+        // Expose only validated data, never the entire raw config.
         return Assets.readFromInside();
     }
 }
 ~~~
 
-Đây là **đoạn mở rộng minh họa**, không thuộc năm tệp `.java` tối thiểu của bài test. Nếu muốn biên dịch, lưu trong `src/demo.lib/demo/lib/api/PublicSettings.java` và thêm vào build. Không dùng nguyên xi API này để tiết lộ bí mật; ví dụ chỉ cho thấy public facade có thể kiểm soát thứ được trả.
+This is an **illustrative extension snippet**, not part of the five minimal `.java` files in the test lab. To compile it, save it at `src/demo.lib/demo/lib/api/PublicSettings.java` and include it in the build. Never use an API like this verbatim to leak secrets; it simply illustrates how a public facade controls what gets returned.
 
-Các nguyên tắc thiết kế có thể tái sử dụng:
+Reusable design principles:
 
-1. Module sở hữu tài nguyên có thể tự đọc, xác thực và trả dữ liệu đã lọc qua API được `exports`.
-2. Khi client cần service động, cân nhắc dùng `ServiceLoader` và khai báo `uses/provides` đúng cách, thay vì tự phản chiếu vào implementation private.
-3. Chỉ `opens` package khi framework/runtime thực sự cần deep reflection; dùng qualified opens khi module đích có tên.
-4. Không đưa credential hoặc secret lâu dài vào resource được phân phối trong JAR. Encapsulation là ranh giới API, không phải cơ chế chống người đọc trực tiếp file artifact.
-5. Viết integration test chạy **trên module path thật** để phát hiện sự khác biệt giữa IDE/classpath và môi trường triển khai.
-6. Đừng sửa `module-info.java` chỉ để cho một lookup method tiện dụng hơn; trước tiên cân nhắc dùng `Module.getResourceAsStream` đúng caller hoặc API do module quản lý.
+1. A resource-owning module can read, validate, and return filtered data through an `exports`-ed API.
+2. When clients need dynamic implementations, prefer `ServiceLoader` with proper `uses`/`provides` declarations over reflecting into private implementations.
+3. Only `opens` a package when a framework or runtime genuinely requires deep reflection; use qualified `opens` when the target module is known.
+4. Never store credentials or long-lived secrets in resources shipped inside JARs. Encapsulation defines an API boundary, not protection against reading the artifact file directly.
+5. Write integration tests that run **on the real module path** to catch differences between IDE/classpath runs and production deployment.
+6. Avoid editing `module-info.java` merely to satisfy a more convenient lookup call; first consider `Module.getResourceAsStream` from the proper caller or a module-managed API.
 
-## 13. Chẩn đoán khi kiểm thử thất bại
+## 13. Diagnosing Test Failures
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `getResourceAsStream` trả `null` ở cả trong `Assets` | File chưa copy vào output, sai tên hoặc chữ hoa/thường | Kiểm tra file `mods/demo.lib/demo/lib/internal/secret.txt` và tên chính xác trong JAR. |
-| `Assets` đọc được nhưng client không đọc được | Package không mở cho module client | Kiểm tra `module-info.java` và `Module.isOpen(package, clientModule)`. |
-| `Module` lookup được, ClassLoader lookup vẫn `null` | Package chỉ `opens ... to demo.client` | Đó là hành vi đúng: ClassLoader cần unconditional opens để tìm resource nằm trong named-module package. |
-| `trySetAccessible() == false` | Package không mở tới caller module, hoặc điều kiện Java access khác không đạt | Kiểm tra `Module.isOpen`, caller module thực tế và method được phản chiếu. |
-| `setAccessible(true)` ném `InaccessibleObjectException` | JPMS không cho phép suppress access checks | Dùng API công khai hoặc qualified `opens` khi hợp lý; tránh bỏ kiểm soát. |
-| `Class.forName` ném `ClassNotFoundException` | Module chưa resolve, sai tên class, thiếu class trong output | Kiểm tra module path, dependency, tên package và entry class trong JAR. |
-| `NoSuchMethodException` | Sai method name/parameter types | Dùng đúng chữ ký trong `getDeclaredMethod(name, types...)`. |
-| `IllegalAccessException` khi gọi `invoke` | Chưa có quyền truy cập method phù hợp | Kiểm tra kết quả `trySetAccessible` trước khi invoke. |
-| `InvocationTargetException` | Method được gọi thực sự ném exception | Kiểm tra `getCause()`, không chẩn đoán nhầm thành module không mở. |
-| `java.lang.module.FindException`/`ResolutionException` | Lỗi tìm hoặc giải module trên module path | Kiểm tra tên, artifact, version, split packages và quan hệ `requires`. |
-| Test pass trên classpath nhưng fail trên module path | Classpath code ở unnamed module có quy tắc khác | Chạy đúng dạng `java --module-path ... -m ...`, không trộn scope. |
-| Output đổi descriptor nhưng kết quả cũ | Build output/JAR chưa cập nhật, command chạy nhầm artifact | Xóa riêng thư mục output test và build lại; kiểm tra `jar --describe-module`. |
+| `getResourceAsStream` returns `null` even inside `Assets` | File wasn't copied to output, misspelled name, or wrong letter case | Verify `mods/demo.lib/demo/lib/internal/secret.txt` and exact entry names in the JAR. |
+| `Assets` succeeds, client fails to read | Package is not open to client module | Check `module-info.java` and `Module.isOpen(package, clientModule)`. |
+| `Module` lookup works, `ClassLoader` lookup still `null` | Package only has `opens ... to demo.client` | Expected behavior: `ClassLoader` requires unconditional `opens` for resources in named-module packages. |
+| `trySetAccessible() == false` | Package is not open to caller module, or other Java access rules failed | Check `Module.isOpen`, actual caller module, and target method. |
+| `setAccessible(true)` throws `InaccessibleObjectException` | JPMS refuses to suppress access checks | Use a public API or qualified `opens` if justified; avoid bypassing controls. |
+| `Class.forName` throws `ClassNotFoundException` | Module unresolved, wrong class name, class missing from output | Check module path, dependencies, package name, and JAR entries. |
+| `NoSuchMethodException` | Wrong method name or parameter types | Pass exact signature to `getDeclaredMethod(name, types...)`. |
+| `IllegalAccessException` on `invoke` | Insufficient access rights on the method | Check `trySetAccessible` result before calling `invoke`. |
+| `InvocationTargetException` | Invoked method threw an exception itself | Inspect `getCause()`; do not misdiagnose as an unopened module. |
+| `java.lang.module.FindException` / `ResolutionException` | Module missing or unresolvable on module path | Check module names, artifacts, versions, split packages, and `requires` edges. |
+| Passes on classpath, fails on module path | Classpath code runs in the unnamed module with different rules | Run explicitly via `java --module-path ... -m ...`; do not mix scopes. |
+| Descriptor edited, output unchanged | Build output/JAR stale, or command runs old artifact | Clean the test output directory and rebuild; inspect with `jar --describe-module`. |
 
-**Quy trình điều tra đúng thứ tự:**
+**Ordered troubleshooting workflow:**
 
-1. Xác nhận đang chạy named module: `Main.class.getModule().isNamed() == true`.
-2. In `module.getName()` và `ModuleLayer` thích hợp; chắc chắn `demo.lib` đã được resolve.
-3. Kiểm tra tệp thực sự có trong output hoặc JAR theo **đường dẫn tương đối chuẩn**.
-4. Nếu code bên trong module đọc được nhưng module khác không đọc được, so sánh `isOpen(package, callerModule)` và vị trí resource.
-5. Nếu reflection không thành công, phân biệt `ClassNotFoundException`, `NoSuchMethodException`, `trySetAccessible()==false`, `InaccessibleObjectException` và lỗi phát ra bên trong method.
-6. Chỉ sau khi phân định nguyên nhân mới quyết định thay descriptor hay thay API đọc resource.
+1. Confirm code runs in a named module: `Main.class.getModule().isNamed() == true`.
+2. Print `module.getName()` and inspect the active `ModuleLayer`; confirm `demo.lib` resolved.
+3. Verify the resource actually exists inside the output directory or JAR under the **canonical relative path**.
+4. If internal module code reads it while external code cannot, check `isOpen(package, callerModule)` and resource location.
+5. If reflection fails, distinguish `ClassNotFoundException`, `NoSuchMethodException`, `trySetAccessible()==false`, `InaccessibleObjectException`, and exceptions thrown inside the target method.
+6. Only after isolating the root cause decide whether to adjust descriptors or resource APIs.
 
-Không xử lý thiếu quyền bằng cách bắt chung `Throwable`/`Exception` rồi trả giá trị cấu hình mặc định có thể nguy hiểm. Khi file bắt buộc đối với tính đúng đắn/bảo mật, báo lỗi rõ ràng và fail-fast.
+Never handle missing permissions by catching broad `Throwable`/`Exception` and returning a potentially unsafe default configuration. When a file is required for correctness or security, fail clearly and fail fast.
 
-## 14. Kiểm thử âm và dương nên có trong CI
+## 14. Positive and Negative Tests to Include in CI
 
-Một bài kiểm thử quyền truy cập tốt cần ít nhất:
+A solid access-control test suite should cover at least:
 
-- **Negative – đóng package:** resource bên trong được module thư viện đọc; caller bên ngoài nhận `null`; `trySetAccessible() == false`.
-- **Positive – qualified opens:** client được đọc bằng `Module.getResourceAsStream` và dùng private reflection khi được mở; generic ClassLoader lookup vẫn không thấy resource trong package.
-- **Positive – unconditional opens:** generic ClassLoader lookup thấy resource; điều này đồng thời cảnh báo scope mở quá rộng.
-- **Resource ở gốc module:** `global.txt` vẫn có thể đọc được trong cả ba biến thể.
-- **Negative – thiếu đóng gói resource:** cố ý bỏ `secret.txt` khỏi output/JAR để bảo đảm test phát hiện thiếu file thay vì nhầm với quyền.
-- **Negative – sai đường dẫn/case:** đặc biệt kiểm tra trên hệ thống file phân biệt hoa thường, vì path trong JAR phân biệt chính xác.
-- **Negative – reflection sai tên:** phân biệt `NoSuchMethodException` với thiếu quyền.
-- **Build thực tế:** chạy sau khi build modular JAR bằng công cụ dự án, không chỉ trong IDE.
+- **Negative – closed package:** internal resource is readable by the library module; external caller receives `null`; `trySetAccessible() == false`.
+- **Positive – qualified opens:** client can read via `Module.getResourceAsStream` and perform private reflection when opened to it; generic `ClassLoader` lookup still cannot see the packaged resource.
+- **Positive – unconditional opens:** generic `ClassLoader` lookup finds the resource; this test also highlights the broader exposure scope.
+- **Module-root resource:** `global.txt` remains readable across all three variants.
+- **Negative – missing resource packaging:** intentionally omit `secret.txt` from output/JAR to ensure tests catch missing files rather than confusing them with access denial.
+- **Negative – wrong path/case:** verify especially on case-sensitive filesystems, as JAR paths are strictly case-sensitive.
+- **Negative – wrong reflective method name:** distinguish `NoSuchMethodException` from missing module access.
+- **Real build artifact:** run against the project's built modular JARs, not only inside the IDE.
 
-Một test tốt **không nên mở quyền bằng `--add-opens` trong toàn bộ pipeline** nếu mục tiêu là xác minh descriptor; tùy chọn ấy có thể khiến test negative pass nhầm. Hãy giữ config module/path của test sát môi trường production.
+A good test suite **must not pass `--add-opens` across the entire pipeline** if its goal is to verify module descriptors; that flag can cause negative tests to pass erroneously. Keep test module/path configurations close to production.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Có `requires demo.lib;` rồi, tại sao `demo.client` vẫn không đọc được `secret.txt` nằm trong `demo.lib.internal`?
+**Question 1.** With `requires demo.lib;` already declared, why can `demo.client` still not read `secret.txt` inside `demo.lib.internal`?
 
-Vì `requires` chỉ thiết lập module readability. Resource thuộc package đóng của một named module còn chịu JPMS resource encapsulation; caller bên ngoài cần quyền `opens` phù hợp hoặc phải dùng API do thư viện cung cấp.
+Because `requires` only establishes module readability. Resources inside a closed package of a named module remain subject to JPMS resource encapsulation; external callers need appropriate `opens` access or must use an API exposed by the library.
 
-**Câu 2.** Vì sao `Assets.readFromInside()` đọc được `secret.txt` ngay cả khi `demo.lib.internal` chưa `opens`?
+**Question 2.** Why can `Assets.readFromInside()` read `secret.txt` even when `demo.lib.internal` is not `opens`-ed?
 
-Vì lời gọi từ `Assets` thuộc chính module sở hữu resource. Quy tắc mở package áp dụng khi caller nằm trong module khác; package private không ngăn module sở hữu tự đọc.
+Because `Assets` belongs to the same module that owns the resource. Package openness governs callers in other modules; keeping a package private does not prevent the owning module from reading its own resources.
 
-**Câu 3.** Vì sao `opens demo.lib.internal to demo.client;` làm `Module.getResourceAsStream` thành công nhưng `ClassLoader.getSystemResourceAsStream` vẫn trả `null`?
+**Question 3.** Why does `opens demo.lib.internal to demo.client;` let `Module.getResourceAsStream` succeed while `ClassLoader.getSystemResourceAsStream` still returns `null`?
 
-Vì ClassLoader lookup với resource không phải `.class` trong named-module package đòi package **open không điều kiện**; qualified opens chỉ cho phép những module đích đã khai báo.
+Because generic `ClassLoader` lookup for non-`.class` resources inside a named-module package requires the package to be **opened unconditionally**; qualified `opens` only authorizes the explicitly named target modules.
 
-**Câu 4.** Tại sao `Class.forName("demo.lib.internal.Secret")` chạy được nhưng `trySetAccessible()` lại trả `false`?
+**Question 4.** Why does `Class.forName("demo.lib.internal.Secret")` succeed while `trySetAccessible()` returns `false`?
 
-Vì việc tìm được metadata của một class không tương đương quyền suppress Java language access checks hay invoke private method qua ranh giới module.
+Because resolving a class's metadata does not grant permission to suppress Java language access checks or invoke private methods across module boundaries.
 
-**Câu 5.** Câu lệnh `exports demo.lib.internal;` có làm `Method.trySetAccessible()` cho `private static token()` thành công không?
+**Question 5.** Does `exports demo.lib.internal;` cause `Method.trySetAccessible()` on `private static token()` to succeed?
 
-Không chỉ nhờ `exports`. Export chủ yếu phục vụ public API; muốn private deep reflection từ module khác cần `opens` thích hợp hoặc điều kiện truy cập khác được API cho phép.
+Not by itself. `exports` exposes the public API surface; private deep reflection from another module requires appropriate `opens` or another API-permitted mechanism.
 
-**Câu 6.** Mỗi lần sửa `module-info.java`, vì sao phải build lại và copy resource vào đúng output?
+**Question 6.** Why must you rebuild and recopy resources after every edit to `module-info.java`?
 
-Vì JVM đọc compiled module descriptor, còn `javac` không tự đặt mọi tệp resource vào `-d`. Chạy lại binary cũ sẽ khiến kết quả không phản ánh source mới.
+Because the JVM reads compiled module descriptors, and `javac` does not automatically copy non-Java resource files into `-d`. Running stale binaries produces results that do not reflect updated sources.
 
-**Câu 7.** Có nên đặt API key của production vào `secret.txt` rồi dựa vào package không `opens` để bảo mật không?
+**Question 7.** Should you place a production API key in `secret.txt` and rely on omitting `opens` for security?
 
-Không. JPMS encapsulation không ngăn người sở hữu JAR trích xuất nội dung; phải dùng cơ chế quản lý bí mật và bảo vệ artifact/hệ thống riêng.
+No. JPMS encapsulation does not prevent anyone holding the JAR from extracting its contents; use dedicated secrets management and artifact/system-level access controls.
 
-**Câu 8.** Nếu thật sự chỉ muốn client đọc một giá trị cấu hình đã được duyệt, nên chọn cách nào?
+**Question 8.** If you genuinely want clients to read one vetted configuration value, which approach is best?
 
-Ưu tiên một exported public facade trong module thư viện, thực hiện đọc và lọc nội bộ. Chỉ cấp `opens` trực tiếp nếu đó là contract có chủ đích, ví dụ framework reflection cần truy cập package.
+Prefer an exported public facade in the library module that reads and filters data internally. Grant direct `opens` only when intentionally part of the contract, such as frameworks needing reflective package access.
 
-## 16. Tóm tắt quyết định
+## 16. Decision Summary
 
 ~~~text
-Bạn cần đọc resource của named module?
+Need to read a named module's resource?
     |
-    +-- Code ở cùng module?
-    |      +-- Dùng Class/Module resource API và đóng stream.
+    +-- Code in the same module?
+    |      +-- Use Class/Module resource API and close the stream.
     |
-    +-- Code ở module khác?
+    +-- Code in another module?
            |
-           +-- Có API công khai do module sở hữu cung cấp?
-           |      +-- Có: dùng API, không mở package vô cớ.
+           +-- Public API provided by the owning module?
+           |      +-- Yes: use the API; don't open packages needlessly.
            |
-           +-- Cần trực tiếp đọc resource trong package?
-                  +-- Dùng Module.getResourceAsStream.
-                  +-- Kiểm tra package mở tới caller module.
-                  +-- Nếu không có quyền: fail-fast / sửa descriptor đúng scope.
+           +-- Must read package resource directly?
+                  +-- Use Module.getResourceAsStream.
+                  +-- Verify package is open to caller module.
+                  +-- If unauthorized: fail-fast / narrow descriptor scope.
 
-Bạn cần reflection vào member private?
+Need reflection on a private member?
     |
-    +-- Có API public được export thay thế?
-    |      +-- Có: ưu tiên API public.
+    +-- Exported public API alternative exists?
+    |      +-- Yes: prefer the public API.
     |
-    +-- Bắt buộc deep reflection qua module boundary?
-           +-- Kiểm tra isOpen / trySetAccessible.
-           +-- Mở package có điều kiện cho đúng module nếu hợp lý.
-           +-- Không dùng Class.forName như phép thử cấp quyền.
+    +-- Deep reflection across module boundary unavoidable?
+           +-- Check isOpen / trySetAccessible.
+           +-- Conditionally open package to the specific module if justified.
+           +-- Never use Class.forName as an access check.
 ~~~
 
-**Kết luận:** Quy tắc cốt lõi của JPMS là tách biệt rõ **đọc module**, **truy cập public API**, **đọc resource ở runtime** và **deep reflection**. Một tài nguyên có thể tồn tại nhưng không thể nhìn thấy từ module khác; một class có thể được tìm thấy nhưng method private của nó không thể invoke. Bài test hai module và ba biến thể `opens` giúp phát hiện đúng ranh giới trước khi triển khai vào hệ thống thật.
+**Conclusion:** JPMS cleanly separates **reading a module**, **accessing its public API**, **reading runtime resources**, and **deep reflection**. A resource can exist yet be invisible from another module; a class can be resolved yet its private methods remain uninvocable. This two-module lab with three `opens` variants exposes those exact boundaries before deploying to real systems.
 
-## 17. Tài liệu chuẩn hiện hành
+## 17. Current Standard References
 
-- [Oracle Java SE 26 — `Module.getResourceAsStream`, `isOpen` và `isExported`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html)
-- [Oracle Java SE 26 — `Class.getResourceAsStream` và quy tắc path](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html)
-- [Oracle Java SE 26 — `ClassLoader.getResourceAsStream` trong named modules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html)
-- [Oracle Java SE 26 — `AccessibleObject.trySetAccessible` và `setAccessible`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html)
+- [Oracle Java SE 26 — `Module.getResourceAsStream`, `isOpen`, and `isExported`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html)
+- [Oracle Java SE 26 — `Class.getResourceAsStream` and path rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html)
+- [Oracle Java SE 26 — `ClassLoader.getResourceAsStream` in named modules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html)
+- [Oracle Java SE 26 — `AccessibleObject.trySetAccessible` and `setAccessible`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html)
 - [Oracle Java SE 26 — `InaccessibleObjectException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InaccessibleObjectException.html)
-- [Oracle Java SE 26 — `Method.invoke` và `getDeclaredMethod`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html)
+- [Oracle Java SE 26 — `Method.invoke` and `getDeclaredMethod`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html)
 - [Oracle Java SE 26 — Java launcher `--module-path`, `--add-opens`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
 - [Java Language Specification — `7.7 Module Declarations`](https://docs.oracle.com/javase/specs/jls/se26/html/jls-7.html#jls-7.7)

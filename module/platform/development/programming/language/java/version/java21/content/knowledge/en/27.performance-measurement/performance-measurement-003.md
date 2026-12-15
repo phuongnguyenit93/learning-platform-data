@@ -1,119 +1,119 @@
-# Đo throughput cùng percentile latency và tỷ lệ lỗi
+# Measuring Throughput Together with Percentile Latency and Error Rate
 
-Một phép đo hiệu năng có ý nghĩa cần trả lời đồng thời ba câu hỏi: hệ thống hoàn thành được bao nhiêu công việc trong một đơn vị thời gian, người dùng phải chờ bao lâu và có bao nhiêu yêu cầu thất bại. Throughput cao nhưng p99 latency tăng mạnh có thể cho thấy hệ thống đang tiến gần giới hạn; latency thấp nhưng error rate tăng cũng không phải kết quả tốt.
+A meaningful performance measurement needs to answer three questions simultaneously: how much work does the system complete per unit of time, how long do users have to wait, and how many requests fail. High throughput accompanied by sharply rising p99 latency can indicate the system is approaching its limit; low latency with rising error rate is not a good result either.
 
-Trong ứng dụng Java 21, các chỉ số này cần được đo ở đúng ranh giới nghiệp vụ và đối chiếu với tải thực tế, JVM, GC, CPU, connection pool và dịch vụ phụ thuộc. JMH phù hợp để đo một đoạn code nhỏ trong JVM; load test end-to-end mới cho biết hệ thống hoàn chỉnh xử lý được bao nhiêu request với latency và error rate ra sao.
+In Java 21 applications, these metrics must be measured at the right business boundaries and cross-checked against real load, the JVM, GC, CPU, connection pools, and dependent services. JMH is suitable for measuring a small code snippet inside the JVM; only an end-to-end load test shows how many requests the complete system processes along with its latency and error rate.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt offered load, throughput và goodput.
-- Đọc p50, p95, p99 và hiểu vì sao average latency có thể che khuất tail latency.
-- Định nghĩa error rate với mẫu số và phạm vi lỗi rõ ràng.
-- Chọn open workload hoặc closed workload phù hợp với mục tiêu đo.
-- Tránh coordinated omission và lỗi tổng hợp percentile giữa nhiều instance.
-- Đo latency bằng timer/histogram và tạo metric có cardinality hợp lý.
-- Thiết kế load test có warm-up, steady-state, ramp-up và dữ liệu đại diện.
-- Kết hợp JMH, Micrometer/Prometheus và JFR để phân tích hiệu năng Java 21.
+- Distinguish offered load, throughput, and goodput.
+- Read p50, p95, and p99, and understand why average latency can obscure tail latency.
+- Define error rate with a clear denominator and failure scope.
+- Choose an open workload or closed workload appropriate for the measurement goal.
+- Avoid coordinated omission and mistakes when aggregating percentiles across multiple instances.
+- Measure latency with timers/histograms and design metrics with reasonable cardinality.
+- Design a load test with warm-up, steady-state, ramp-up, and representative data.
+- Combine JMH, Micrometer/Prometheus, and JFR to analyze Java 21 performance.
 
-## 1. Ba nhóm chỉ số phải đọc cùng nhau
+## 1. Three Metric Groups That Must Be Read Together
 
 ### 1.1. Throughput
 
-Throughput là số thao tác hoàn tất trong một đơn vị thời gian. Với HTTP service, thường biểu diễn bằng requests per second (RPS); với hệ thống xử lý message, có thể dùng messages per second; với batch, dùng records per second.
+Throughput is the number of operations completed per unit of time. For HTTP services, it is usually expressed as requests per second (RPS); for message-processing systems, messages per second; for batch jobs, records per second.
 
-Trong một cửa sổ đo dài T giây:
-
-\[
-\text{Throughput} = \frac{\text{Số thao tác hoàn tất trong cửa sổ}}{T}
-\]
-
-Ví dụ, 120.000 request hoàn tất trong 60 giây tương ứng 2.000 request/giây. Cần nêu rõ đang tính mọi request hoàn tất hay chỉ request thành công.
-
-### 1.2. Percentile latency
-
-Latency là thời gian từ điểm bắt đầu đến điểm kết thúc đã chọn của một thao tác. Percentile mô tả phân bố thời gian đó:
-
-- **p50:** 50% thao tác có latency nhỏ hơn hoặc bằng giá trị này; gần với median.
-- **p95:** 95% thao tác hoàn tất trong hoặc dưới giá trị này.
-- **p99:** 99% thao tác hoàn tất trong hoặc dưới giá trị này; thể hiện phần đuôi chậm hơn.
-- **p99.9:** hữu ích với hệ thống có yêu cầu tail latency nghiêm ngặt, nhưng cần số mẫu đủ lớn.
-
-Ví dụ: p50 = 35 ms, p95 = 180 ms, p99 = 750 ms. Phần lớn request phản hồi nhanh, nhưng một nhóm nhỏ phải chờ lâu. Chỉ nhìn average hoặc p50 sẽ không cho thấy rõ vấn đề này.
-
-Percentile luôn phụ thuộc vào ranh giới đo. Có thể đo từ lúc client gửi request đến lúc nhận response, từ lúc server nhận request đến lúc trả response, hoặc thời gian của một method. Không so sánh hai percentile nếu chúng đo hai khoảng khác nhau.
-
-### 1.3. Error rate
-
-Error rate là tỷ lệ thao tác thất bại trong tập thao tác được xác định:
+Over a measurement window of T seconds:
 
 \[
-\text{Error rate} = \frac{\text{Số thao tác được tính là lỗi}}{\text{Tổng số thao tác trong phạm vi đo}} \times 100\%
+\text{Throughput} = \frac{\text{Completed operations in window}}{T}
 \]
 
-Phải định nghĩa rõ lỗi bao gồm những gì. Với một HTTP API, có thể tính timeout, lỗi kết nối, request bị từ chối do quá tải và phản hồi server error; một số hệ thống còn tính lỗi nghiệp vụ dù HTTP status là 2xx. Không mặc định mọi 4xx đều là lỗi server: request sai đầu vào có thể là kết quả nghiệp vụ được dự kiến.
+For example, 120,000 requests completed in 60 seconds corresponds to 2,000 requests/second. State clearly whether all completed requests or only successful requests are counted.
 
-Ví dụ, trong 100.000 request được gửi, 1.200 request timeout hoặc thất bại theo hợp đồng SLI: error rate = 1,2%. Nếu chỉ đếm 5xx mà bỏ timeout ở client, tỷ lệ có thể thấp giả tạo.
+### 1.2. Percentile Latency
 
-## 2. Phân biệt offered load, throughput và goodput
+Latency is the time from a chosen start point to a chosen end point of an operation. Percentiles describe the distribution of that duration:
 
-Ba đại lượng này có liên quan nhưng không đồng nghĩa:
+- **p50:** 50% of operations have latency less than or equal to this value; close to the median.
+- **p95:** 95% of operations complete at or below this value.
+- **p99:** 99% of operations complete at or below this value; reflects the slower tail.
+- **p99.9:** useful for systems with strict tail latency requirements, though it requires a sufficiently large sample size.
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+For example: p50 = 35 ms, p95 = 180 ms, p99 = 750 ms. Most requests respond quickly, yet a small group has to wait much longer. Looking only at average or p50 will not make this issue clear.
+
+Percentiles always depend on the measurement boundary. You can measure from when the client sends the request until receiving the response, from when the server receives the request until returning the response, or the duration of a method. Do not compare two percentiles if they measure two different intervals.
+
+### 1.3. Error Rate
+
+Error rate is the proportion of failed operations out of a defined set of operations:
+
+\[
+\text{Error rate} = \frac{\text{Operations counted as errors}}{\text{Total operations in measurement scope}} \times 100\%
+\]
+
+Clearly define what counts as an error. For an HTTP API, this may include timeouts, connection errors, requests rejected due to overload, and server error responses; some systems also count business errors even when the HTTP status is 2xx. Do not assume every 4xx is a server error: invalid-input requests can be expected business outcomes.
+
+For example, out of 100,000 sent requests, 1,200 timed out or failed under the SLI contract: error rate = 1.2%. If you only count 5xx responses and ignore client-side timeouts, the rate can appear artificially low.
+
+## 2. Distinguishing Offered Load, Throughput, and Goodput
+
+These three quantities are related but not synonymous:
+
+| Quantity | Meaning | Example |
 |---|---|---|
-| Offered load / arrival rate | Số thao tác client cố gắng đưa vào hệ thống mỗi giây | Generator phát 3.000 request/s |
-| Throughput | Số thao tác hệ thống hoàn tất mỗi giây | Server hoàn tất 2.700 request/s |
-| Successful throughput | Số thao tác kết thúc thành công mỗi giây | 2.650 response thành công/s |
-| Goodput | Lượng công việc hữu ích được hoàn tất theo định nghĩa nghiệp vụ | 2.500 đơn hợp lệ được xử lý/s |
+| Offered load / arrival rate | Operations clients attempt to send into the system per second | Generator emits 3,000 requests/s |
+| Throughput | Operations the system completes per second | Server completes 2,700 requests/s |
+| Successful throughput | Operations ending successfully per second | 2,650 successful responses/s |
+| Goodput | Useful work completed according to business definition | 2,500 valid orders processed/s |
 
-Khi hệ thống chưa bão hòa, throughput thường tăng theo offered load. Khi chạm giới hạn CPU, database, pool hoặc queue, throughput có thể đi ngang trong khi latency và error rate tăng. Nếu tiếp tục tăng offered load, hàng đợi có thể dài hơn mà không tạo thêm công việc hữu ích.
+When the system is not yet saturated, throughput typically rises with offered load. Once CPU, database, pool, or queue limits are reached, throughput may plateau while latency and error rate climb. Continuing to increase offered load can lengthen queues without producing additional useful work.
 
 ```mermaid
 flowchart LR
-    A[Offered load tăng] --> B{Còn capacity?}
-    B -- Có --> C[Throughput tăng gần tương ứng]
-    B -- Không --> D[Queue và latency tăng]
-    D --> E[Timeout / rejection / error tăng]
-    E --> F[Goodput có thể giảm]
+    A[Offered load increases] --> B{Capacity remaining?}
+    B -- Yes --> C[Throughput rises roughly proportionally]
+    B -- No --> D[Queues and latency increase]
+    D --> E[Timeouts / rejections / errors increase]
+    E --> F[Goodput may drop]
 ```
 
-Mục tiêu không phải đẩy RPS cao nhất bằng mọi giá. Hãy tìm vùng tải mà throughput/goodput đáp ứng nhu cầu, latency percentile còn trong SLO và error rate nằm trong ngưỡng chấp nhận.
+The goal is not to push RPS as high as possible at any cost. Find the load region where throughput/goodput meets demand, latency percentiles remain within SLO, and error rate stays within acceptable thresholds.
 
-## 3. Vì sao cần percentile thay vì chỉ average?
+## 3. Why Use Percentiles Instead of Only the Average?
 
-Giả sử 99 request mất 20 ms và một request mất 2.000 ms. Average là 39,8 ms, trong khi p100 là 2.000 ms. Giá trị p99 của tập nhỏ này phụ thuộc quy tắc tính quantile của công cụ; với chỉ 100 quan sát, p99 chịu ảnh hưởng rất mạnh từ một vài quan sát cuối và chưa phải ước lượng tail latency ổn định. Nếu một nhóm nhỏ request rất chậm xuất hiện thường xuyên hơn khi tải cao, average có thể che khuất trải nghiệm của nhóm người dùng đó.
+Suppose 99 requests take 20 ms and one request takes 2,000 ms. The average is 39.8 ms, while p100 is 2,000 ms. The p99 value for this small set depends on the tool's quantile calculation rule; with only 100 observations, p99 is heavily influenced by the last one or two observations and is not yet a stable tail-latency estimate. If a small group of very slow requests appears more frequently under higher load, the average can hide that user group's experience.
 
-Percentile giúp nhìn phần đuôi phân bố. Tuy nhiên, p99 không có nghĩa “mọi request đều hoàn tất trong p99”; khoảng 1% quan sát nằm trên ngưỡng p99 theo cách định nghĩa quantile và quy tắc nội suy của công cụ.
+Percentiles reveal the tail of the distribution. However, p99 does not mean "every request finishes within p99"; roughly 1% of observations lie above the p99 threshold depending on the quantile definition and interpolation rule of the tool.
 
-Nên theo dõi ít nhất:
+At a minimum, track:
 
-- p50 để biết trải nghiệm điển hình.
-- p95 để nhìn phần đuôi có ảnh hưởng tới nhiều người dùng hơn.
-- p99 hoặc p99.9 nếu SLO và số lượng mẫu đủ hỗ trợ.
-- Maximum như một tín hiệu bổ sung, không dùng một giá trị max duy nhất làm kết luận ổn định.
-- Count và throughput để biết percentile được tính trên bao nhiêu quan sát.
+- p50 for the typical experience.
+- p95 to see the tail affecting a larger group of users.
+- p99 or p99.9 if SLOs and sample counts support them.
+- Maximum as a supplementary signal, not relying on a single max value for a stable conclusion.
+- Count and throughput to know how many observations the percentiles were computed over.
 
-Percentile ở một cửa sổ có ít request có độ bất định lớn. Với 100 quan sát, p99 gần như bị quyết định bởi một hoặc hai quan sát cuối, tùy quy tắc quantile; một vài outlier có thể làm giá trị thay đổi mạnh. Khi cần đánh giá tail latency, thu thập đủ mẫu và chạy nhiều lần trong điều kiện tương đương.
+Percentiles in a window with few requests carry high uncertainty. With 100 observations, p99 is nearly dictated by one or two tail points depending on the quantile rule; a few outliers can shift the number dramatically. When evaluating tail latency, collect enough samples and run multiple times under equivalent conditions.
 
-## 4. Định nghĩa ranh giới latency trước khi đo
+## 4. Define Latency Boundaries Before Measuring
 
-Latency phải bắt đầu và kết thúc ở hai điểm được xác định. Một request end-to-end có thể bao gồm:
+Latency must start and end at two defined points. An end-to-end request may include:
 
-1. Client chuẩn bị và gửi request.
-2. Network và load balancer chuyển request.
-3. Server parse, xác thực và xử lý middleware.
-4. Ứng dụng thực hiện nghiệp vụ và gọi database/service khác.
-5. Server serialize response và gửi về.
-6. Client nhận đủ response theo tiêu chí đo.
+1. Client preparing and sending the request.
+2. Network and load balancer forwarding the request.
+3. Server parsing, authenticating, and running middleware.
+4. Application executing business logic and calling databases/other services.
+5. Server serializing the response and sending it back.
+6. Client receiving the full response according to the measurement criteria.
 
-Client-side latency thường phản ánh trải nghiệm người dùng tốt hơn vì bao gồm network và các tầng trung gian. Server-side latency hữu ích để tách thời gian xử lý trong service. Đo method-level latency giúp tìm bottleneck trong code. Nên đặt tên metric theo ranh giới rõ ràng, ví dụ `http.server.request.duration` và `order.persistence.duration`.
+Client-side latency usually reflects user experience better because it includes the network and intermediate hops. Server-side latency is useful to isolate processing time inside the service. Measuring method-level latency helps locate bottlenecks in code. Name metrics according to clear boundaries, such as `http.server.request.duration` and `order.persistence.duration`.
 
-Không trộn latency của request thành công với thời gian timeout mà không ghi rõ chính sách. Một request timeout sau 2 giây có thể không có response server để đo; nhưng từ góc nhìn client, đó vẫn là một lần thất bại đã tiêu tốn 2 giây. Theo dõi riêng latency thành công, latency lỗi và timeout để không che khuất trải nghiệm thất bại.
+Do not mix latency of successful requests with timeout durations without stating a clear policy. A request timing out after 2 seconds may have no server response to measure; yet from the client's perspective, it is still a failure that consumed 2 seconds. Track success latency, error latency, and timeouts separately so failed experiences are not obscured.
 
-## 5. Đo thời gian đúng trong Java
+## 5. Measuring Time Correctly in Java
 
-Khi đo khoảng thời gian trong code Java, dùng `System.nanoTime()` vì đây là nguồn thời gian đơn điệu phù hợp để tính elapsed time. Không dùng `System.currentTimeMillis()` để đo duration vì đồng hồ hệ thống có thể được điều chỉnh.
+When measuring elapsed intervals in Java code, use `System.nanoTime()` because it is a monotonic time source suited for elapsed time. Do not use `System.currentTimeMillis()` to measure duration since the system wall clock can be adjusted.
 
 ```java
 long started = System.nanoTime();
@@ -126,13 +126,13 @@ try {
 }
 ```
 
-Đo thủ công phù hợp cho chẩn đoán đơn giản, nhưng không nên chỉ log từng request để xây phân bố latency ở tải cao. Logging mỗi thao tác có thể làm thay đổi chính workload đang đo, tạo I/O và lock contention. Dùng metrics histogram hoặc tracing sampling để thu thập dữ liệu tổng hợp.
+Manual timing works for simple diagnostics, but you should not simply log every request to build a latency distribution under high load. Logging every operation can alter the very workload being measured, causing I/O and lock contention. Use metrics histograms or tracing sampling to collect aggregated data.
 
-Độ phân giải `nanoTime()` không có nghĩa phép đo có độ chính xác nanosecond. Kết quả vẫn chịu ảnh hưởng scheduler, JIT, GC, hệ điều hành, clock implementation và overhead của chính phép đo.
+The resolution of `nanoTime()` does not mean the measurement has nanosecond accuracy. Results are still affected by the scheduler, JIT, GC, operating system, clock implementation, and measurement overhead itself.
 
-## 6. Instrument latency bằng Micrometer Timer
+## 6. Instrumenting Latency with Micrometer Timer
 
-Micrometer `Timer` ghi nhận số lần thực hiện và thời gian của thao tác. Có thể cấu hình percentile và histogram tùy backend:
+Micrometer `Timer` records the count and duration of operations. Percentiles and histograms can be configured depending on the backend:
 
 ```java
 Timer successTimer = Timer.builder("order.process")
@@ -157,39 +157,39 @@ void processMeasured(Order order) {
 }
 ```
 
-Ví dụ tách timer theo outcome để có thể xem count và latency của request thành công/lỗi. Trong ứng dụng thực tế, cần xử lý đầy đủ các loại exception theo hợp đồng nghiệp vụ và tránh phân loại mọi exception thành cùng một nhóm nếu điều đó làm mất thông tin cần thiết.
+This example separates timers by outcome so counts and latency of successful/failed requests can be viewed independently. In real applications, handle all relevant exception types according to the business contract and avoid lumping every exception into the same group if doing so loses necessary information.
 
-Micrometer có thể xuất percentile được tính trong process hoặc histogram bucket để backend tổng hợp. Percentile tính riêng ở từng instance không thể cộng hoặc lấy trung bình để tạo percentile toàn cụm. Khi cần quantile tổng hợp qua nhiều instance, xuất histogram bucket và tính quantile từ bucket đã được cộng gộp.
+Micrometer can publish percentiles computed in-process or histogram buckets for backend aggregation. Percentiles computed individually per instance cannot be summed or averaged to produce a cluster-wide percentile. When aggregated quantiles across multiple instances are needed, export histogram buckets and compute quantiles from the summed buckets.
 
-### 6.1. Đếm lỗi và tính error rate
+### 6.1. Counting Errors and Calculating Error Rate
 
-Có thể dùng counter riêng cho lỗi, hoặc phân loại Timer bằng tag `outcome`. Nếu dùng metric riêng, mẫu số phải đếm cùng tập request và cùng cửa sổ thời gian:
+You can use a separate counter for errors, or classify a `Timer` with an `outcome` tag. If using separate metrics, the denominator must count the exact same set of requests over the same time window:
 
 ```java
 Counter failedOperations = Counter.builder("order.process.failures")
     .register(registry);
 
-failedOperations.increment(); // Gọi tại nhánh đã phân loại là lỗi.
+failedOperations.increment(); // Call on the branch classified as an error.
 ```
 
-Tăng counter khi thao tác được phân loại là lỗi. Khi tính error rate, chia tốc độ tăng counter lỗi cho tốc độ tăng tổng số thao tác. Không chia số lỗi trong 5 phút cho tổng request tích lũy từ lúc process khởi động.
+Increment the counter when an operation is classified as an error. When calculating error rate, divide the rate of increase of the error counter by the rate of increase of total operations. Do not divide errors in the last 5 minutes by cumulative total requests since process startup.
 
-### 6.2. Cardinality của metric
+### 6.2. Metric Cardinality
 
-Chỉ dùng tag có số lượng giá trị hữu hạn và được kiểm soát, ví dụ:
+Use only tags with a finite, controlled set of values, for example:
 
 - `outcome=success|error|timeout`
 - `method=GET|POST|PUT|DELETE`
-- `route=/orders/{id}` thay vì URL chứa ID thật
-- `status=2xx|4xx|5xx` nếu cách phân nhóm này đủ cho mục tiêu
+- `route=/orders/{id}` rather than URLs containing real IDs
+- `status=2xx|4xx|5xx` if that grouping suffices for the goal
 
-Không đưa `userId`, `requestId`, email, session ID hoặc URL động vào label/tag. Mỗi giá trị mới có thể tạo một time series mới, làm tăng bộ nhớ và tải của metrics backend. Request ID nên nằm trong log hoặc trace, không phải label của metric.
+Do not put `userId`, `requestId`, email, session ID, or dynamic URLs into labels/tags. Each new value can create a new time series, increasing memory usage and load on the metrics backend. Request IDs belong in logs or traces, not metric labels.
 
-## 7. Histogram và tổng hợp percentile qua nhiều instance
+## 7. Histograms and Aggregating Percentiles Across Multiple Instances
 
-Histogram chia latency thành các bucket. Với classic Prometheus histogram, mỗi bucket lưu số quan sát có giá trị nhỏ hơn hoặc bằng ranh giới `le`; bucket là cumulative. Có thể cộng bucket count từ nhiều instance rồi tính quantile ở cấp service.
+Histograms divide latency into buckets. With classic Prometheus histograms, each bucket stores the number of observations less than or equal to the `le` boundary; buckets are cumulative. Bucket counts from multiple instances can be summed and then used to compute service-level quantiles.
 
-Ví dụ PromQL cho p95 theo route:
+Example PromQL for p95 by route:
 
 ```promql
 histogram_quantile(
@@ -200,156 +200,156 @@ histogram_quantile(
 )
 ```
 
-Metric name trong ví dụ là tên minh họa; tên thực tế phụ thuộc instrumentation và exporter. Với native histogram hoặc backend khác, cú pháp truy vấn có thể khác.
+The metric name in the example is illustrative; actual names depend on instrumentation and exporter. With native histograms or other backends, query syntax may differ.
 
-Không làm như sau:
+Do not do the following:
 
 ```text
 (p95_instance_A + p95_instance_B + p95_instance_C) / 3
 ```
 
-Trung bình các p95 riêng lẻ không phải p95 toàn cụm. Tương tự, không lấy trung bình p99 của các pod để báo p99 service. Hãy tổng hợp histogram bucket hoặc dữ liệu quan sát gốc theo cách backend hỗ trợ.
+Averaging individual p95 values is not the cluster-wide p95. Similarly, do not average pod p99 values to report service p99. Aggregate histogram buckets or raw observations as supported by your backend.
 
-### 7.1. Percentile summary và histogram khác nhau
+### 7.1. Differences Between Percentile Summaries and Histograms
 
-| Loại dữ liệu | Có thể tổng hợp giữa instance? | Ghi chú |
+| Data type | Aggregatable across instances? | Notes |
 |---|---|---|
-| Percentile đã tính tại từng instance | Không theo cách cộng/trung bình đơn giản | Mỗi instance có phân bố và số mẫu khác nhau |
-| Histogram bucket count | Có | Cộng bucket tương ứng trước khi tính quantile |
-| Raw observations | Có, nếu backend giữ và xử lý được toàn bộ dữ liệu | Tốn lưu trữ và băng thông hơn |
-| Average/total count/total time | Có thể tổng hợp | Không đủ để khôi phục p95/p99 |
+| Pre-computed percentiles per instance | Not by simple addition/averaging | Each instance has different distributions and sample counts |
+| Histogram bucket counts | Yes | Sum corresponding buckets before calculating quantiles |
+| Raw observations | Yes, if the backend can store and process all data | Higher storage and bandwidth cost |
+| Average/total count/total time | Aggregatable | Insufficient to reconstruct p95/p99 |
 
-Histogram bucket boundaries nên phản ánh ngưỡng SLO và đặc tính latency của hệ thống. Nếu tất cả bucket quá rộng ở vùng quan tâm, percentile ước lượng sẽ kém chính xác. Nếu quá nhiều bucket, cardinality và chi phí lưu trữ tăng.
+Histogram bucket boundaries should reflect SLO thresholds and the system's latency characteristics. If buckets are all too wide in the region of interest, estimated percentiles will be inaccurate. If there are too many buckets, cardinality and storage costs increase.
 
-## 8. Định nghĩa error rate đúng với nghiệp vụ
+## 8. Defining Error Rate According to Business Semantics
 
-Trước khi viết dashboard hoặc SLI, xác định:
+Before building dashboards or SLIs, determine:
 
-- **Đơn vị tính:** HTTP request, RPC, message, transaction hay business operation.
-- **Mẫu số:** request được gửi, request server nhận, hay thao tác đã hoàn tất.
-- **Quy tắc loại trừ khỏi mẫu số:** health check, synthetic check, request bị client hủy, request bị từ chối trước khi vào service?
-- **Tiêu chí xác định lỗi:** timeout, network error, server error, validation error, business rejection hay kết quả không đúng?
-- **Retry:** đếm mỗi attempt hay mỗi logical request? Cần theo dõi cả hai nếu retry ảnh hưởng tải.
+- **Unit of measurement:** HTTP request, RPC, message, transaction, or business operation.
+- **Denominator:** requests sent, requests received by the server, or completed operations.
+- **Exclusion rules from denominator:** health checks, synthetic checks, client-canceled requests, or requests rejected before entering the service?
+- **Error criteria:** timeouts, network errors, server errors, validation errors, business rejections, or incorrect results?
+- **Retries:** count per attempt or per logical request? Track both if retries affect load.
 
-Nếu đo từ client, mẫu số có thể là mọi thao tác đã được schedule hoặc gửi, kể cả thao tác timeout trước khi server ghi nhận. Nếu đo ở server, mẫu số thường chỉ gồm request đã tới điểm instrumentation. Hãy ghi rõ góc nhìn này để hai dashboard không đưa ra error rate khác nhau mà không có lời giải thích.
+If measured from the client, the denominator may include every scheduled or sent operation, including operations that time out before the server records them. If measured on the server, the denominator typically includes only requests reaching the instrumentation point. Document this perspective so two dashboards do not report unexplained differing error rates.
 
-Ví dụ với một API tạo đơn:
+Example for an order-creation API:
 
-| Kết quả | Có thể phân loại | Lý do |
+| Outcome | Possible classification | Reason |
 |---|---|---|
-| Tạo đơn thành công | Success | Hoàn tất nghiệp vụ |
-| Request sai dữ liệu và trả 400 | Client/business error | Có thể là kết quả hợp lệ của validation; tùy SLI |
-| Không đủ tồn kho và trả 409 | Business rejection | Không nhất thiết là lỗi hệ thống |
-| Server trả 500 | Error | Thao tác không hoàn tất như cam kết |
-| Client timeout | Error từ góc nhìn client | Người dùng không nhận kết quả đúng hạn |
-| Connection reset | Error | Không hoàn tất giao dịch |
-| Request bị rate limit | Rejected | Cần theo dõi riêng; tùy SLO có thể tính vào lỗi |
+| Order created successfully | Success | Business operation completed |
+| Invalid input returning 400 | Client/business error | May be a valid validation outcome; depends on SLI |
+| Insufficient inventory returning 409 | Business rejection | Not necessarily a system failure |
+| Server returning 500 | Error | Operation failed to complete as promised |
+| Client timeout | Error from client perspective | User did not receive a result in time |
+| Connection reset | Error | Transaction did not complete |
+| Rate-limited request | Rejected | Track separately; may count as error depending on SLO |
 
-Nếu server đã xử lý xong nhưng client timeout trước khi nhận response, client và server có thể phân loại khác nhau. Với SLO trải nghiệm người dùng, nên đo từ client hoặc gateway và tính timeout vào kết quả thất bại.
+If the server finishes processing but the client times out before receiving the response, client and server may classify the outcome differently. For user-experience SLOs, measure from the client or gateway and count timeouts as failures.
 
-### 8.1. Retry có thể che error rate
+### 8.1. Retries Can Mask Error Rates
 
-Giả sử 1.000 logical request, mỗi request trung bình cần 1,2 attempt do retry. Nếu 100 attempt đầu thất bại nhưng lần retry thành công, attempt-level error rate có thể cao trong khi logical-operation success rate vẫn tốt. Ngược lại, retry có thể làm tăng tải lên dependency và khiến hệ thống bão hòa.
+Suppose there are 1,000 logical requests, each averaging 1.2 attempts due to retries. If 100 initial attempts fail but retries succeed, attempt-level error rate can be high while logical-operation success rate stays good. Conversely, retries can increase load on dependencies and push the system into saturation.
 
-Theo dõi riêng:
+Track separately:
 
 - Logical request success/error rate.
-- Attempt count và retry rate.
+- Attempt count and retry rate.
 - Timeout/rejection rate.
 - Successful throughput/goodput.
 
-Không chỉ báo cáo tỷ lệ attempt thành công nếu người dùng quan tâm kết quả cuối cùng của một thao tác nghiệp vụ.
+Do not report only attempt success rate if users care about the final outcome of a business operation.
 
-## 9. Chọn mô hình tải: open workload và closed workload
+## 9. Choosing a Load Model: Open Workload and Closed Workload
 
-### 9.1. Closed workload
+### 9.1. Closed Workload
 
-Trong mô hình closed, một số lượng client cố định gửi request rồi chờ response trước khi gửi request tiếp theo. Khi server chậm, client cũng tự động gửi ít request hơn.
+In a closed model, a fixed number of clients send a request and wait for the response before sending the next request. When the server slows down, clients automatically send fewer requests.
 
-Mô hình này hữu ích khi muốn mô phỏng một tập người dùng có hành vi chờ phản hồi, nhưng có thể che khuất độ trễ khi hệ thống bắt đầu quá tải.
+This model is useful for simulating a pool of users who wait for responses, but it can mask latency when the system begins to overload.
 
-### 9.2. Open workload
+### 9.2. Open Workload
 
-Trong mô hình open, generator tạo request theo arrival rate đã định, không đợi request trước hoàn tất mới phát request tiếp theo. Mô hình này phù hợp khi cần mô phỏng lượng request đến hệ thống độc lập với tốc độ xử lý của server.
+In an open model, the generator creates requests according to a defined arrival rate, without waiting for previous requests to finish before issuing the next one. This model is suitable when simulating incoming request volume independent of server processing speed.
 
-Khi server chậm, số request đang chờ tăng. Điều này giúp quan sát queueing và saturation rõ hơn, nhưng load generator phải đủ năng lực và phải ghi nhận request bị bỏ lỡ hoặc phát muộn.
+When the server slows down, the number of waiting requests rises. This reveals queueing and saturation more clearly, but the load generator must have sufficient capacity and must record missed or delayed requests.
 
-| Đặc điểm | Closed workload | Open workload |
+| Characteristic | Closed workload | Open workload |
 |---|---|---|
-| Tạo request tiếp theo | Sau khi request trước hoàn tất | Theo arrival schedule |
-| Khi server chậm | Offered load tự giảm | Offered load giữ theo lịch nếu generator đủ sức |
-| Hữu ích cho | Mô hình người dùng có think time | API nhận traffic theo arrival rate |
-| Rủi ro đo | Có thể đánh giá thấp tail latency khi tải tự giảm | Generator có thể quá tải hoặc tạo queue quá lớn |
+| Next request trigger | After the previous request finishes | According to arrival schedule |
+| When server slows down | Offered load drops automatically | Offered load stays on schedule if generator has capacity |
+| Useful for | User models with think time | APIs receiving traffic by arrival rate |
+| Measurement risk | Can underestimate tail latency as load drops | Generator can overload or create huge queues |
 
-Chọn mô hình dựa trên traffic production. Có thể cần cả hai để trả lời các câu hỏi khác nhau.
+Choose the model based on production traffic. Both may be needed to answer different questions.
 
-## 10. Coordinated omission
+## 10. Coordinated Omission
 
-Coordinated omission xảy ra khi load generator chỉ đo thời gian của request thực sự được gửi và bỏ qua khoảng thời gian mà request đáng lẽ phải được gửi nhưng bị trì hoãn do generator đang chờ response trước đó.
+Coordinated omission occurs when a load generator only measures the duration of requests actually sent and omits the time during which requests should have been sent but were delayed because the generator was waiting on an earlier response.
 
-Ví dụ: generator muốn gửi 100 request/s nhưng dùng một client đồng bộ. Khi server mất 2 giây mới phản hồi, client không gửi request mới trong 2 giây đó. Báo cáo chỉ chứa các request đã gửi có thể bỏ sót thời gian chờ và không phản ánh đúng trải nghiệm dưới arrival rate dự kiến.
+For example: the generator intends to send 100 requests/s using a synchronous client. When the server takes 2 seconds to respond, the client sends no new requests during those 2 seconds. A report containing only the sent requests can miss that waiting period and fail to reflect the experience under the intended arrival rate.
 
-Để giảm sai lệch:
+To reduce bias:
 
-- Dùng load generator hỗ trợ open model hoặc arrival-rate schedule khi đó là mục tiêu.
-- Chọn công cụ có cách xử lý coordinated omission được tài liệu hóa.
-- Ghi nhận scheduled time và actual send time nếu cần đánh giá độ trễ so với lịch gửi.
-- Theo dõi generator CPU, network, connection limit và dropped iteration để biết chính generator có bị nghẽn không.
-- Không tăng concurrency vô hạn để bù cho generator thiếu năng lực; kiểm tra nguyên nhân trước.
+- Use a load generator supporting an open model or arrival-rate schedule when that is the goal.
+- Choose tools with documented handling of coordinated omission.
+- Record scheduled time and actual send time when evaluating delays relative to the schedule.
+- Monitor generator CPU, network, connection limits, and dropped iterations to see if the generator itself is bottlenecked.
+- Do not raise concurrency indefinitely to compensate for an underpowered generator; investigate the cause first.
 
-Coordinated omission không có nghĩa mọi closed workload đều sai. Nó có nghĩa kết quả phải được diễn giải theo mô hình tải đã dùng. Nếu mục tiêu là dự đoán hành vi khi traffic đến độc lập với latency, hãy dùng open workload và ghi rõ arrival rate.
+Coordinated omission does not mean every closed workload is wrong. It means results must be interpreted according to the load model used. If the goal is to predict behavior when incoming traffic is independent of latency, use an open workload and state the arrival rate clearly.
 
-## 11. Little's Law và quan hệ giữa concurrency, throughput, latency
+## 11. Little's Law and the Relationship Between Concurrency, Throughput, and Latency
 
-Trong hệ thống ổn định, Little's Law mô tả:
+In a stable system, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- L: số thao tác trung bình đang ở trong hệ thống (in-flight/concurrency).
-- lambda: throughput trung bình, thao tác/giây.
-- W: latency trung bình, giây.
+- L: average number of operations inside the system (in-flight/concurrency).
+- lambda: average throughput, operations/second.
+- W: average latency, seconds.
 
-Ví dụ, service hoàn tất trung bình 500 request/s và thời gian trung bình một request là 0,2 giây. Số request trung bình trong hệ thống xấp xỉ 100.
+For example, a service completes an average of 500 requests/s with an average request duration of 0.2 seconds. The average number of requests in the system is approximately 100.
 
-Không thay W bằng p95 hoặc p99 trong công thức này; định luật sử dụng giá trị trung bình trong một hệ thống ổn định. Nếu hệ thống chưa ổn định, queue tăng liên tục hoặc workload bị giới hạn bởi generator, cần thận trọng khi áp dụng.
+Do not substitute p95 or p99 for W in this formula; the law uses averages in a stable system. If the system is unstable, queues are growing continuously, or the workload is throttled by the generator, apply it with caution.
 
-Little's Law giúp kiểm tra tính hợp lý của concurrency và throughput, nhưng không tự cho biết capacity tối đa. Cần load test để xác định điểm throughput bắt đầu đi ngang và latency/error tăng nhanh.
+Little's Law helps sanity-check concurrency and throughput, but does not by itself reveal maximum capacity. Load tests are needed to locate the point where throughput plateaus and latency/errors climb rapidly.
 
-## 12. Thiết kế một bài load test có thể tin cậy
+## 12. Designing a Reliable Load Test
 
-Một bài đo nên có các giai đoạn rõ ràng:
+A test run should have distinct phases:
 
-1. **Environment check:** cố định JDK 21 vendor/build, heap, container CPU/memory limit, cấu hình GC, dependency và dữ liệu.
-2. **Warm-up:** gửi tải đủ để JVM nạp class, JIT compile và cache ổn định; không lấy giai đoạn này làm steady-state result.
-3. **Ramp-up:** tăng dần arrival rate hoặc concurrency để tránh một cú spike không đại diện.
-4. **Steady-state:** giữ tải mục tiêu đủ lâu để thu thập count, throughput, histogram và error rate.
-5. **Stress/capacity:** tăng tải có kiểm soát để tìm saturation point và hành vi khi vượt capacity.
-6. **Soak:** giữ tải trong thời gian dài để phát hiện memory retention, queue growth, connection leak hoặc degradation.
-7. **Cool-down:** giảm tải và kiểm tra hệ thống có phục hồi, backlog có được xử lý hết hay không.
+1. **Environment check:** lock down JDK 21 vendor/build, heap, container CPU/memory limits, GC settings, dependencies, and data.
+2. **Warm-up:** send enough load for the JVM to load classes, JIT-compile, and stabilize caches; exclude this phase from steady-state results.
+3. **Ramp-up:** gradually increase arrival rate or concurrency to avoid an unrepresentative spike.
+4. **Steady-state:** hold the target load long enough to collect counts, throughput, histograms, and error rates.
+5. **Stress/capacity:** increase load in a controlled manner to find the saturation point and behavior beyond capacity.
+6. **Soak:** sustain load over a long period to uncover memory retention, queue growth, connection leaks, or degradation.
+7. **Cool-down:** reduce load and check whether the system recovers and drains its backlog.
 
-Giữ cùng dữ liệu, mix endpoint, payload size, auth, TLS, cache state và dependency configuration khi so sánh hai bản build. Nếu một biến thay đổi, ghi lại để tránh gán nhầm nguyên nhân cho code.
+Keep data, endpoint mix, payload sizes, auth, TLS, cache state, and dependency configuration identical when comparing two builds. If any variable changes, record it to avoid misattributing the cause to code.
 
-### 12.1. Không để load generator trở thành bottleneck
+### 12.1. Do Not Let the Load Generator Become the Bottleneck
 
-Kiểm tra load generator có đủ CPU, memory, socket/ephemeral port, file descriptor và network bandwidth. Nếu generator bị CPU throttling hoặc không tạo đủ arrival rate, server có thể trông nhanh hơn thực tế.
+Verify the load generator has enough CPU, memory, sockets/ephemeral ports, file descriptors, and network bandwidth. If the generator hits CPU throttling or fails to maintain the target arrival rate, the server may appear faster than it actually is.
 
-Ghi nhận:
+Record:
 
-- Target arrival rate và actual arrival rate.
-- Số iteration/request được schedule, gửi, hoàn tất và dropped.
-- CPU và memory của generator.
-- Connection reuse và giới hạn socket.
-- Latency từ client, không chỉ timer ở server.
+- Target arrival rate and actual arrival rate.
+- Iterations/requests scheduled, sent, completed, and dropped.
+- Generator CPU and memory.
+- Connection reuse and socket limits.
+- Client-side latency, not just server-side timers.
 
-## 13. JMH và end-to-end load test trả lời hai câu hỏi khác nhau
+## 13. JMH and End-to-End Load Tests Answer Different Questions
 
-JMH là harness dành cho microbenchmark trên JVM. Nó xử lý nhiều vấn đề như warm-up, measurement iteration, fork và dead-code elimination. Dùng JMH để đo một method hoặc một cấu trúc dữ liệu trong điều kiện có kiểm soát.
+JMH is a harness for JVM microbenchmarks. It handles many issues such as warm-up, measurement iterations, forks, and dead-code elimination. Use JMH to measure a method or data structure under controlled conditions.
 
-Ví dụ benchmark tối giản:
+Minimal benchmark example:
 
 ```java
 import org.openjdk.jmh.annotations.Benchmark;
@@ -372,48 +372,48 @@ public class PricingBenchmark {
 }
 ```
 
-Benchmark thực tế cần cấu hình warm-up, measurement, fork, input và tiêu thụ kết quả đúng cách. Không dùng một vòng lặp `System.nanoTime()` tự viết để thay thế JMH cho phép đo microbenchmark cần độ tin cậy.
+Real benchmarks need proper configuration for warm-up, measurement, forks, inputs, and result consumption. Do not use a hand-written `System.nanoTime()` loop to replace JMH when reliable microbenchmarking is required.
 
-JMH không đo end-to-end HTTP throughput, network latency, database pool, load balancer hoặc hành vi nhiều service. Dùng load testing tool phù hợp để đo hệ thống hoàn chỉnh. Sau đó dùng JMH để kiểm tra một method đã được profiling xác định là nóng.
+JMH does not measure end-to-end HTTP throughput, network latency, database pools, load balancers, or multi-service behavior. Use an appropriate load testing tool to measure the complete system. Then use JMH to inspect a method identified as hot by profiling.
 
-| Câu hỏi | Công cụ phù hợp |
+| Question | Appropriate tool |
 |---|---|
-| Một method xử lý bao nhiêu operation/s trong JVM? | JMH |
-| API hoàn tất bao nhiêu request/s ở p95/p99 nào? | End-to-end load test và metrics |
-| CPU đang chạy method nào? | JFR/Profiler |
-| Object được cấp phát ở đâu? | JFR allocation events và profiler |
-| Database/pool làm tăng latency ở đâu? | Tracing, pool metrics và database telemetry |
+| How many operations/s does a method handle inside the JVM? | JMH |
+| How many requests/s does the API complete at what p95/p99? | End-to-end load test and metrics |
+| Which methods is the CPU running? | JFR/Profiler |
+| Where are objects being allocated? | JFR allocation events and profiler |
+| Where do databases/pools increase latency? | Tracing, pool metrics, and database telemetry |
 
-## 14. Java 21 Virtual Threads và cách đọc kết quả tải
+## 14. Java 21 Virtual Threads and Interpreting Load Results
 
-Virtual thread giúp tổ chức nhiều tác vụ blocking với chi phí thread thấp hơn trong nhiều workload I/O-bound. Nhưng việc dùng virtual thread không tự làm tăng capacity của database, remote API, CPU hoặc connection pool.
+Virtual threads help organize many blocking tasks with lower thread cost across many I/O-bound workloads. However, using virtual threads does not automatically increase the capacity of databases, remote APIs, CPU, or connection pools.
 
-Khi so sánh platform thread và virtual thread:
+When comparing platform threads and virtual threads:
 
-- Dùng cùng workload, dữ liệu, arrival rate và timeout.
-- Giữ nguyên giới hạn connection pool và tài nguyên downstream.
-- Theo dõi số virtual thread, carrier/platform thread, queue và concurrency thực tế.
-- Đo throughput, p50/p95/p99 và error rate cùng lúc.
-- Theo dõi CPU, allocation, GC, pinning và thời gian chờ pool.
-- Không tạo một pool nhỏ virtual thread chỉ để tái sử dụng chúng; dùng mô hình virtual-thread-per-task và giới hạn tài nguyên khan hiếm ở đúng tầng.
+- Use the same workload, data, arrival rate, and timeouts.
+- Keep connection pool limits and downstream resource caps unchanged.
+- Track virtual thread count, carrier/platform threads, queues, and actual concurrency.
+- Measure throughput, p50/p95/p99, and error rate simultaneously.
+- Track CPU, allocation, GC, pinning, and pool wait time.
+- Do not create a small pool of virtual threads just to reuse them; use the virtual-thread-per-task model and limit scarce resources at the proper layer.
 
-Nếu throughput không tăng nhưng số tác vụ chờ connection tăng, bottleneck có thể nằm ở pool/database. Nếu CPU cao và p99 tăng, cần profile code và GC. Nếu latency cao nhưng CPU thấp, điều tra I/O, lock, queue và downstream dependency.
+If throughput does not rise while tasks waiting for connections increase, the bottleneck may lie in the pool/database. If CPU is high and p99 rises, profile code and GC. If latency is high while CPU is low, investigate I/O, locks, queues, and downstream dependencies.
 
-## 15. Dashboard và ví dụ PromQL
+## 15. Dashboards and PromQL Examples
 
-Một dashboard hiệu năng nên đặt các chỉ số trên cùng timeline:
+A performance dashboard should place these metrics on the same timeline:
 
 - Offered request rate.
 - Completed request throughput.
 - Successful throughput/goodput.
-- p50, p95 và p99 latency.
-- Error rate, timeout rate, rejection rate và retry rate.
-- In-flight request và queue depth.
-- CPU, memory, GC, thread và pool utilization.
+- p50, p95, and p99 latency.
+- Error rate, timeout rate, rejection rate, and retry rate.
+- In-flight requests and queue depth.
+- CPU, memory, GC, thread, and pool utilization.
 
-Ví dụ PromQL với classic histogram và metric name minh họa:
+PromQL examples using classic histograms and illustrative metric names:
 
-Throughput theo route:
+Throughput by route:
 
 ```promql
 sum by (route) (
@@ -421,7 +421,7 @@ sum by (route) (
 )
 ```
 
-p99 theo route:
+p99 by route:
 
 ```promql
 histogram_quantile(
@@ -432,7 +432,7 @@ histogram_quantile(
 )
 ```
 
-Error rate nếu metric có label `outcome="error"`:
+Error rate if the metric has label `outcome="error"`:
 
 ```promql
 sum(rate(http_server_request_duration_seconds_count{outcome="error"}[5m]))
@@ -440,87 +440,87 @@ sum(rate(http_server_request_duration_seconds_count{outcome="error"}[5m]))
 sum(rate(http_server_request_duration_seconds_count[5m]))
 ```
 
-Tên metric và label phải khớp với exporter thực tế. Nếu metric chỉ có status code, hãy định nghĩa nhóm status được tính lỗi theo SLI của ứng dụng. Tránh chia cho 0 ở dashboard hoặc trong thời điểm chưa có request; có thể hiển thị “no data” thay vì diễn giải thành error rate bằng 0.
+Metric names and labels must match the actual exporter. If metrics only include status codes, define the status groups counted as errors according to the application's SLI. Avoid dividing by zero on dashboards or during zero-traffic periods; display "no data" rather than interpreting it as a 0 error rate.
 
-## 16. Cách đọc một kết quả load test
+## 16. How to Read a Load Test Result
 
-Giả sử một bài test 10 phút cho kết quả:
+Suppose a 10-minute test produces:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---:|
-| Offered load | 2.500 request/s |
-| Completed throughput | 2.350 request/s |
-| Successful throughput | 2.310 request/s |
+| Offered load | 2,500 requests/s |
+| Completed throughput | 2,350 requests/s |
+| Successful throughput | 2,310 requests/s |
 | p50 | 42 ms |
 | p95 | 210 ms |
 | p99 | 920 ms |
-| Error rate | 1,7% |
-| Timeout rate | 0,9% |
+| Error rate | 1.7% |
+| Timeout rate | 0.9% |
 
-Các số liệu chỉ là ví dụ minh họa. Có thể rút ra các câu hỏi điều tra:
+These numbers are illustrative examples only. Investigation questions you can derive include:
 
-- Throughput thấp hơn offered load: có queue, dropped request hoặc request chưa hoàn tất không?
-- p99 cao hơn nhiều p50: nhóm request nào tạo tail latency? Có dependency chậm, lock hoặc GC event trùng thời điểm không?
-- Error rate 1,7%: phần lỗi là timeout, server error, rejection hay business rejection?
-- Successful throughput thấp hơn completed throughput: bao nhiêu thao tác hoàn tất nhưng thất bại?
-- Timeout rate chiếm 0,9%: timeout phát sinh ở client, gateway, server hay downstream?
+- Throughput lower than offered load: are there queues, dropped requests, or incomplete requests?
+- p99 much higher than p50: which request group causes the tail latency? Are there slow dependencies, locks, or GC events coinciding at those timestamps?
+- 1.7% error rate: is the failure portion timeouts, server errors, rejections, or business rejections?
+- Successful throughput lower than completed throughput: how many operations finished yet failed?
+- 0.9% timeout rate: did timeouts occur at the client, gateway, server, or downstream?
 
-Không thể kết luận nguyên nhân chỉ từ bảng tổng hợp. Cần phân rã theo route, dependency, instance, status class và trace; đồng thời kiểm tra load generator có đạt arrival rate mục tiêu không.
+Causes cannot be concluded from the summary table alone. Break down by route, dependency, instance, status class, and traces; also check whether the load generator achieved the target arrival rate.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao gây hiểu nhầm | Cách làm tốt hơn |
+| Mistake | Why it misleads | Better practice |
 |---|---|---|
-| Chỉ báo cáo average latency | Che khuất tail latency | Báo p50/p95/p99 cùng count |
-| Lấy trung bình p95 của từng pod | Percentile không cộng/trung bình được | Tổng hợp histogram bucket rồi tính quantile |
-| Chỉ đếm HTTP 5xx | Bỏ timeout, network failure hoặc rejection | Định nghĩa error theo SLI và đo từ client khi cần |
-| Không tính retry | Che số lần attempt thất bại và tải phát sinh | Theo dõi logical operation và attempt riêng |
-| Dùng closed loop cho mọi mục tiêu | Offered load giảm khi server chậm | Chọn open/closed model theo traffic thực |
-| Bỏ qua coordinated omission | Đánh giá thấp latency dưới tải cao | Dùng arrival schedule và load generator có hỗ trợ |
-| Đo trong warm-up | JIT/class loading làm kết quả không ổn định | Tách warm-up khỏi measurement window |
-| Load generator không đủ capacity | Server không nhận được tải mục tiêu | Đo actual arrival rate và tài nguyên generator |
-| Dùng JMH để kết luận API capacity | Microbenchmark không bao gồm network/dependency | Dùng load test end-to-end |
-| Gắn request ID làm metric label | Cardinality tăng không giới hạn | Dùng log/trace cho ID, metric dùng tag bounded |
+| Reporting only average latency | Hides tail latency | Report p50/p95/p99 along with count |
+| Averaging per-pod p95 values | Percentiles cannot be summed or averaged | Aggregate histogram buckets then compute quantiles |
+| Counting only HTTP 5xx | Misses timeouts, network failures, or rejections | Define errors per SLI and measure from client when needed |
+| Ignoring retries | Masks failed attempts and generated load | Track logical operations and attempts separately |
+| Using closed-loop for every goal | Offered load drops when server slows down | Choose open/closed model based on real traffic |
+| Ignoring coordinated omission | Underestimates latency under high load | Use arrival schedules and load generators with support |
+| Measuring during warm-up | JIT/class loading makes results unstable | Separate warm-up from the measurement window |
+| Underpowered load generator | Server never receives target load | Measure actual arrival rate and generator resources |
+| Using JMH to conclude API capacity | Microbenchmarks exclude network/dependencies | Use end-to-end load tests |
+| Attaching request ID as a metric label | Unbounded cardinality growth | Use logs/traces for IDs, bounded tags for metrics |
 
-## 18. Checklist đo throughput, latency và error rate
+## 18. Checklist for Measuring Throughput, Latency, and Error Rate
 
-- Xác định operation và ranh giới đo end-to-end.
-- Định nghĩa offered load, completed throughput và successful throughput.
-- Định nghĩa mẫu số/mẫu số lỗi cho error rate; bao gồm timeout theo góc nhìn cần đo.
-- Thu thập p50/p95/p99 và số mẫu trong cùng measurement window.
-- Dùng histogram nếu cần tổng hợp percentile giữa nhiều instance.
-- Không lấy trung bình percentile đã tính riêng ở từng instance.
-- Chọn open hoặc closed workload phù hợp và ghi rõ mô hình.
-- Kiểm soát coordinated omission và theo dõi dropped/scheduled request.
-- Tách warm-up, ramp-up, steady-state, stress và soak.
-- Xác minh load generator không phải bottleneck.
-- Dùng JMH cho microbenchmark, load test cho hệ thống hoàn chỉnh.
-- Đo trên đúng JDK 21, cấu hình JVM, container, dữ liệu và dependency gần production.
-- Với virtual thread, theo dõi pool và downstream capacity thay vì chỉ tăng concurrency.
-- Kết hợp metrics với JFR, GC log, tracing và log để xác định nguyên nhân.
+- Define the operation and end-to-end measurement boundaries.
+- Define offered load, completed throughput, and successful throughput.
+- Define numerator/denominator for error rate; include timeouts according to the measurement perspective.
+- Collect p50/p95/p99 and sample counts within the same measurement window.
+- Use histograms if percentiles must be aggregated across multiple instances.
+- Do not average percentiles computed separately on individual instances.
+- Choose an appropriate open or closed workload and document the model.
+- Control coordinated omission and track dropped/scheduled requests.
+- Separate warm-up, ramp-up, steady-state, stress, and soak phases.
+- Verify the load generator is not the bottleneck.
+- Use JMH for microbenchmarks, load tests for complete systems.
+- Measure on exact JDK 21, JVM configuration, containers, data, and production-like dependencies.
+- With virtual threads, monitor pools and downstream capacity rather than just raising concurrency.
+- Correlate metrics with JFR, GC logs, tracing, and logs to identify root causes.
 
-## 19. Nguyên tắc thiết kế
+## 19. Design Principles
 
-- Đánh giá hiệu năng bằng throughput, percentile latency và error rate cùng lúc.
-- Luôn phân biệt offered load với throughput và goodput.
-- Đo latency theo ranh giới được công bố và dùng `System.nanoTime()` cho elapsed time trong code Java.
-- Theo dõi tail latency bằng histogram và đủ số lượng mẫu.
-- Tổng hợp histogram bucket trước khi tính percentile toàn cụm.
-- Định nghĩa lỗi theo trải nghiệm và cam kết nghiệp vụ, không chỉ theo HTTP status.
-- Chọn workload model phù hợp; hiểu tác động của coordinated omission.
-- Dùng JMH và end-to-end load test cho hai mục tiêu đo khác nhau.
-- Không coi virtual thread là cách tăng capacity vô hạn cho dependency.
-- Đối chiếu metric với JFR, GC, CPU, queue và dependency telemetry trước khi tối ưu.
+- Evaluate performance using throughput, percentile latency, and error rate together.
+- Always distinguish offered load from throughput and goodput.
+- Measure latency along declared boundaries and use `System.nanoTime()` for elapsed time in Java code.
+- Track tail latency using histograms and sufficient sample sizes.
+- Aggregate histogram buckets before computing cluster-wide percentiles.
+- Define errors according to user experience and business commitments, not solely HTTP status.
+- Choose the appropriate workload model; understand the impact of coordinated omission.
+- Use JMH and end-to-end load tests for two distinct measurement goals.
+- Do not treat virtual threads as a way to infinitely scale dependency capacity.
+- Cross-check metrics with JFR, GC, CPU, queues, and dependency telemetry before optimizing.
 
-Throughput cho biết hệ thống hoàn thành được bao nhiêu việc, percentile latency cho biết người dùng phải chờ bao lâu và error rate cho biết bao nhiêu thao tác không đạt kết quả mong muốn. Khi đo ba nhóm chỉ số trong cùng một mô hình tải có kiểm soát và tổng hợp histogram đúng cách, kết quả sẽ phản ánh capacity và trải nghiệm thực tế đáng tin cậy hơn.
+Throughput tells you how much work the system completes, percentile latency tells you how long users wait, and error rate tells you how many operations fail to meet the expected outcome. Measuring these three metric groups together within a controlled load model and aggregating histograms properly produces results that reliably reflect real capacity and user experience.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenJDK JMH](https://github.com/openjdk/jmh): harness hiện hành cho JVM microbenchmark, gồm warm-up, measurement và fork.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo thời gian, count, percentile và histogram.
-- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): tổng hợp histogram và tính quantile; giới hạn của summary percentile.
-- [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate()` và `histogram_quantile()`.
-- [OpenTelemetry — Metrics data model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): histogram, aggregation và metric temporality.
-- [Gil Tene — How NOT to Measure Latency](https://www.youtube.com/watch?v=lJ8ydIuPFeU): coordinated omission và sai lệch trong đo latency.
-- [Java SE 21 API — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): đo thời gian trôi qua bằng đồng hồ đơn điệu.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread trong Java 21 và tác động tới tổ chức tác vụ blocking.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): current harness for JVM microbenchmarks, including warm-up, measurement, and forks.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, counts, percentiles, and histograms.
+- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): aggregating histograms and calculating quantiles; limitations of summary percentiles.
+- [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate()` and `histogram_quantile()`.
+- [OpenTelemetry — Metrics data model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): histograms, aggregation, and metric temporality.
+- [Gil Tene — How NOT to Measure Latency](https://www.youtube.com/watch?v=lJ8ydIuPFeU): coordinated omission and pitfalls in latency measurement.
+- [Java SE 21 API — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time with a monotonic clock.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual thread model in Java 21 and its impact on organizing blocking tasks.

@@ -1,12 +1,12 @@
-# Thay đổi qua reversed view và tác động đến collection gốc
+# Modifications Through a Reversed View and Impact on the Original Collection
 
-Trong Java 21, `reversed()` của `SequencedCollection`, `SequencedSet`, `SequencedMap` và `List` trả về một view có encounter order ngược với đối tượng ban đầu. View này được backing bởi collection hoặc map gốc. Vì vậy, nếu implementation hỗ trợ thao tác sửa đổi, thay đổi thực hiện qua reverse view sẽ được ghi vào dữ liệu gốc; thay đổi thực hiện trên dữ liệu gốc cũng được nhìn thấy qua view.
+In Java 21, `reversed()` on `SequencedCollection`, `SequencedSet`, `SequencedMap`, and `List` returns a view with an encounter order reversed relative to the original object. This view is backed by the original collection or map. Therefore, if the implementation supports modification operations, changes made through the reverse view are written to the original data; changes made on the original data are also visible through the view.
 
-Điểm cần nhớ khi làm việc với reverse view là **đảo hướng truy cập không tạo ra một bản sao độc lập**. Điều này ảnh hưởng đến thao tác thêm, xóa, cập nhật, iterator, stream, các view con và khả năng sửa đổi của collection. API Sequenced Collections được chuẩn hóa trong Java 21 qua [JEP 431](https://openjdk.org/jeps/431).
+The key point to remember when working with a reverse view is that **reversing the access direction does not create an independent copy**. This affects add, remove, update, iterator, stream, subview operations, and collection mutability. The Sequenced Collections API was standardized in Java 21 via [JEP 431](https://openjdk.org/jeps/431).
 
-## 1. Reverse view là một góc nhìn được backing bởi collection gốc
+## 1. A Reverse View Is a Perspective Backed by the Original Collection
 
-Ví dụ với `List`:
+Example with `List`:
 
 ```java
 import java.util.ArrayList;
@@ -19,9 +19,9 @@ System.out.println(original); // [A, B, C]
 System.out.println(reversed); // [C, B, A]
 ```
 
-Hai biến tham chiếu đến hai góc nhìn của cùng dữ liệu. `original` có encounter order `[A, B, C]`; `reversed` quan sát cùng các phần tử theo thứ tự `[C, B, A]`.
+Both variables refer to two perspectives of the same data. `original` has encounter order `[A, B, C]`; `reversed` observes the same elements in the order `[C, B, A]`.
 
-Thay đổi qua reverse view được phản ánh vào collection gốc:
+Changes through the reverse view are reflected in the original collection:
 
 ```java
 reversed.set(0, "X");
@@ -29,9 +29,9 @@ System.out.println(original); // [A, B, X]
 System.out.println(reversed); // [X, B, A]
 ```
 
-`set(0, "X")` cập nhật phần tử đầu của view, tức phần tử cuối của danh sách gốc. Không tạo một phần tử mới; cùng một vị trí dữ liệu được quan sát từ hai hướng khác nhau.
+`set(0, "X")` updates the first element of the view, which is the last element of the original list. No new element is created; the same data position is observed from two opposite directions.
 
-Chiều ngược lại cũng đúng:
+The reverse direction is also true:
 
 ```java
 original.set(0, "Y");
@@ -39,29 +39,29 @@ System.out.println(original); // [Y, B, X]
 System.out.println(reversed); // [X, B, Y]
 ```
 
-Nếu thêm hoặc xóa phần tử qua `original`, kích thước và nội dung quan sát qua `reversed` cũng thay đổi tương ứng. Gọi `reversed()` trên reverse view tạo góc nhìn theo thứ tự ban đầu; không nên dựa vào việc hai lời gọi trả về cùng một object, mà hãy dựa vào hợp đồng về encounter order và backing relationship.
+If elements are added or removed through `original`, the size and contents observed through `reversed` change accordingly. Calling `reversed()` on a reverse view produces a view in the original order; do not rely on two calls returning the exact same object, and instead rely on the contract regarding encounter order and the backing relationship.
 
-## 2. Thao tác hai đầu qua view tác động đến đầu đối diện của gốc
+## 2. Two-Ended Operations Through the View Affect the Opposite End of the Original
 
-Trên reverse view, đầu và cuối bị đảo so với collection gốc. Vì thế, thao tác ở đầu view tương ứng với thao tác ở cuối gốc, và ngược lại.
+On a reverse view, the front and back are swapped relative to the original collection. Therefore, operations at the front of the view correspond to operations at the back of the original, and vice versa.
 
-Giả sử trạng thái ban đầu:
+Assume the initial state:
 
 ```text
 original: [A, B, C]
 reversed: [C, B, A]
 ```
 
-| Thao tác trên `reversed` | Tác động lên `original` | Kết quả trên `original` |
+| Operation on `reversed` | Effect on `original` | Result on `original` |
 | --- | --- | --- |
-| `getFirst()` | Lấy phần tử cuối | `C` |
-| `getLast()` | Lấy phần tử đầu | `A` |
-| `addFirst("X")` | Thêm vào cuối | `[A, B, C, X]` |
-| `addLast("Y")` | Thêm vào đầu | `[Y, A, B, C]` |
-| `removeFirst()` | Xóa phần tử cuối | `[A, B]` |
-| `removeLast()` | Xóa phần tử đầu | `[B, C]` |
+| `getFirst()` | Gets last element | `C` |
+| `getLast()` | Gets first element | `A` |
+| `addFirst("X")` | Adds to end | `[A, B, C, X]` |
+| `addLast("Y")` | Adds to front | `[Y, A, B, C]` |
+| `removeFirst()` | Removes last element | `[A, B]` |
+| `removeLast()` | Removes first element | `[B, C]` |
 
-Ví dụ đầy đủ:
+Full example:
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C"));
@@ -78,18 +78,18 @@ System.out.println(removed);  // X
 System.out.println(original); // [Y, A, B, C]
 ```
 
-Các thao tác `getFirst()`, `getLast()`, `removeFirst()` và `removeLast()` ném `NoSuchElementException` nếu collection rỗng. `addFirst()` và `addLast()` là thao tác sửa đổi; chúng có thể ném `UnsupportedOperationException` nếu collection hoặc implementation không hỗ trợ thêm tại vị trí đó.
+`getFirst()`, `getLast()`, `removeFirst()`, and `removeLast()` throw `NoSuchElementException` if the collection is empty. `addFirst()` and `addLast()` are modification operations; they may throw `UnsupportedOperationException` if the collection or implementation does not support insertion at that position.
 
-## 3. Thao tác theo index của `List.reversed()`
+## 3. Index-Based Operations on `List.reversed()`
 
-Vì `List.reversed()` trả về một `List`, có thể dùng `get(index)`, `set(index, element)`, `add(index, element)`, `remove(index)` và `subList()` trên reverse view. Index được tính theo thứ tự của view, không phải theo collection gốc.
+Because `List.reversed()` returns a `List`, you can use `get(index)`, `set(index, element)`, `add(index, element)`, `remove(index)`, and `subList()` on the reverse view. Indices are calculated according to the view's order, not the original collection's order.
 
-Với danh sách gốc có `n` phần tử và chỉ số hợp lệ `i`:
+For an original list with `n` elements and valid index `i`:
 
-- `get(i)`, `set(i, x)` và `remove(i)` trên view tương ứng với vị trí `n - 1 - i` trong danh sách gốc.
-- `add(i, x)` trên view chèn trước phần tử đang ở vị trí `i` của view; vị trí chèn tương ứng trong danh sách gốc là `n - i`.
+- `get(i)`, `set(i, x)`, and `remove(i)` on the view correspond to position `n - 1 - i` in the original list.
+- `add(i, x)` on the view inserts before the element currently at position `i` of the view; the corresponding insertion position in the original list is `n - i`.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C", "D"));
@@ -108,13 +108,13 @@ reversed.remove(0);
 System.out.println(original); // [A, B, X, Y]
 ```
 
-Quy tắc index này giúp hiểu vì sao `add(i, x)` không dùng công thức `n - 1 - i`: thao tác thêm chèn vào một vị trí giữa các phần tử, còn `get`, `set` và `remove` làm việc với phần tử đã tồn tại.
+This indexing rule explains why `add(i, x)` does not use the `n - 1 - i` formula: adding inserts at a position between elements, whereas `get`, `set`, and `remove` operate on an existing element.
 
-`subList(fromIndex, toIndex)` trên reverse view cũng là một view. Nếu sửa đổi qua sublist và thao tác đó được hỗ trợ, thay đổi sẽ tác động đến reverse view và collection gốc. Cần tuân thủ quy tắc của `List.subList`: tránh sửa cấu trúc danh sách gốc qua một đường truy cập khác trong khi đang sử dụng sublist.
+`subList(fromIndex, toIndex)` on a reverse view is also a view. If modifications are made through the sublist and that operation is supported, changes affect the reverse view and the original collection. Follow the `List.subList` rule: avoid structurally modifying the original list through another access path while using the sublist.
 
-## 4. Các thao tác sửa đổi khác cũng ghi vào dữ liệu gốc
+## 4. Other Modification Operations Also Write to the Original Data
 
-Reverse view không chỉ phản ánh các thao tác hai đầu. Mọi thao tác sửa đổi được view hỗ trợ đều tác động lên backing collection theo encounter order của view:
+A reverse view does not only reflect two-ended operations. Every modification operation supported by the view affects the backing collection according to the view's encounter order:
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C", "D"));
@@ -131,13 +131,13 @@ System.out.println(reversed); // [a, b, d]
 System.out.println(original); // [d, b, a]
 ```
 
-Trong ví dụ, `remove` xóa phần tử khỏi gốc, `replaceAll` cập nhật từng phần tử của gốc, còn `sort` sắp xếp theo thứ tự của reverse view và do đó làm thay đổi encounter order nhìn thấy từ danh sách gốc.
+In the example, `remove` removes the element from the original, `replaceAll` updates each element of the original, and `sort` sorts according to the reverse view's order and thereby alters the encounter order seen from the original list.
 
-Các phương thức như `clear()`, `removeIf()`, `removeAll()` và `retainAll()` cũng thay đổi backing collection nếu implementation hỗ trợ thao tác đó. Luôn xem thao tác đang gọi theo thứ tự của view; kết quả cuối cùng ở collection gốc có thể nhìn khác vì hướng quan sát đã đảo.
+Methods such as `clear()`, `removeIf()`, `removeAll()`, and `retainAll()` also modify the backing collection if the implementation supports those operations. Always interpret the called operation according to the view's order; the final result in the original collection may look different because the observation direction is reversed.
 
-## 5. Tác động qua iterator và stream
+## 5. Impact Through Iterators and Streams
 
-Iterator của reverse view duyệt phần tử theo encounter order ngược. Nếu iterator hỗ trợ `remove()`, thao tác này xóa phần tử tương ứng khỏi collection gốc:
+The iterator of a reverse view traverses elements in the reversed encounter order. If the iterator supports `remove()`, that operation removes the corresponding element from the original collection:
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C"));
@@ -152,9 +152,9 @@ while (iterator.hasNext()) {
 System.out.println(original); // [A, C]
 ```
 
-Không nên thay đổi cấu trúc collection gốc qua một đường truy cập khác trong lúc iterator của reverse view đang hoạt động. Với implementation fail-fast, một số thay đổi ngoài iterator có thể làm iterator ném `ConcurrentModificationException`; fail-fast chỉ là cơ chế phát hiện best-effort, không phải bảo đảm đồng bộ hoặc bảo đảm mọi thay đổi đều bị phát hiện.
+Avoid structurally modifying the original collection through another access path while a reverse view's iterator is active. With fail-fast implementations, some modifications outside the iterator can cause the iterator to throw `ConcurrentModificationException`; fail-fast is only a best-effort detection mechanism, not a synchronization guarantee or a guarantee that every modification will be detected.
 
-Stream được tạo từ reverse view có encounter order của view. Vì vậy, các thao tác phụ thuộc thứ tự như `findFirst()`, `limit()` và `skip()` tính từ phần tử cuối của collection gốc. `toList()` tạo một danh sách kết quả độc lập và không sửa đổi được; sửa danh sách kết quả không tác động ngược lại nguồn.
+A stream created from a reverse view has the view's encounter order. Therefore, order-dependent operations such as `findFirst()`, `limit()`, and `skip()` start from the last element of the original collection. `toList()` creates an independent, unmodifiable result list; modifying the result list has no effect back on the source.
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C"));
@@ -166,11 +166,11 @@ System.out.println(last);     // C
 System.out.println(snapshot); // [C, B, A]
 ```
 
-`stream()` không tạo snapshot ngay tại thời điểm gọi. Không sửa nguồn hoặc reverse view trong khi stream pipeline đang thực thi, trừ khi có hợp đồng rõ ràng cho việc đó. Với parallel stream, `forEach()` không đảm bảo hành động theo encounter order; dùng `forEachOrdered()` khi thứ tự ngược là yêu cầu của chương trình.
+`stream()` does not create a snapshot at invocation time. Do not modify the source or reverse view while the stream pipeline is executing, unless there is an explicit contract for doing so. With parallel streams, `forEach()` does not guarantee acting in encounter order; use `forEachOrdered()` when reverse order is required by the program.
 
-## 6. Ảnh hưởng với `SequencedSet`
+## 6. Impact with `SequencedSet`
 
-`SequencedSet.reversed()` trả về một `SequencedSet` view có thứ tự ngược và vẫn giữ tính duy nhất của phần tử. Thêm hoặc xóa qua view được phản ánh vào set gốc nếu implementation hỗ trợ thao tác đó.
+`SequencedSet.reversed()` returns a `SequencedSet` view with reversed order while preserving element uniqueness. Adding or removing through the view is reflected in the original set if the implementation supports that operation.
 
 ```java
 import java.util.LinkedHashSet;
@@ -188,11 +188,11 @@ System.out.println(reversed); // [deploy, package, test, compile]
 System.out.println(original); // [compile, test, package, deploy]
 ```
 
-`addFirst(e)` và `addLast(e)` của sequenced set tuân theo tính duy nhất của `Set`: nếu `e` đã có, nó được chuyển đến đầu hoặc cuối encounter order thay vì tạo phần tử trùng. Trên reverse view, chuyển phần tử đến đầu view tương đương chuyển đến cuối set gốc. Không phải mọi implementation đều hỗ trợ định vị tùy ý; `LinkedHashSet` hỗ trợ `addFirst`/`addLast`, còn `TreeSet` sắp xếp theo comparator và ném `UnsupportedOperationException` cho các thao tác định vị đầu/cuối tùy ý.
+`addFirst(e)` and `addLast(e)` on a sequenced set obey `Set` uniqueness: if `e` is already present, it is moved to the front or back of the encounter order instead of creating a duplicate element. On a reverse view, moving an element to the front of the view corresponds to moving it to the back of the original set. Not all implementations support arbitrary positioning; `LinkedHashSet` supports `addFirst`/`addLast`, whereas `TreeSet` sorts by comparator and throws `UnsupportedOperationException` for arbitrary front/back positioning operations.
 
-## 7. Ảnh hưởng với `SequencedMap`
+## 7. Impact with `SequencedMap`
 
-`SequencedMap.reversed()` trả về reverse-ordered view được backing bởi map gốc. Thay đổi giá trị hoặc thứ tự qua view tác động đến map ban đầu. Các view có thứ tự `sequencedKeySet()`, `sequencedValues()` và `sequencedEntrySet()` cũng quan sát encounter order ngược.
+`SequencedMap.reversed()` returns a reverse-ordered view backed by the original map. Changing values or order through the view affects the original map. The ordered views `sequencedKeySet()`, `sequencedValues()`, and `sequencedEntrySet()` also observe the reversed encounter order.
 
 ```java
 import java.util.LinkedHashMap;
@@ -211,15 +211,15 @@ System.out.println(reversed.sequencedKeySet()); // [Dung, Chi, Binh, An]
 System.out.println(original); // {An=11, Binh=9, Chi=10, Dung=7}
 ```
 
-`putFirst` trên reverse view định vị entry ở đầu view, tức cuối map gốc. Cập nhật giá trị cho khóa `An` qua view cũng cập nhật mapping của khóa đó trong map gốc. Các thao tác `firstEntry`, `lastEntry`, `pollFirstEntry` và `pollLastEntry` cũng được hiểu theo encounter order của view; các thao tác poll làm xóa mapping tương ứng khỏi map gốc.
+`putFirst` on the reverse view positions the entry at the front of the view, which is the end of the original map. Updating the value for key `An` through the view also updates that key's mapping in the original map. Operations `firstEntry`, `lastEntry`, `pollFirstEntry`, and `pollLastEntry` are also interpreted in the view's encounter order; poll operations remove the corresponding mapping from the original map.
 
-Map view cũng được backing bởi map. Chẳng hạn, xóa một khóa qua `reversed.sequencedKeySet()` sẽ xóa mapping tương ứng khỏi map gốc nếu thao tác được hỗ trợ. Không gọi `stream()` trực tiếp trên `SequencedMap`; hãy stream một trong các sequenced views của nó.
+Map views are also backed by the map. For example, removing a key through `reversed.sequencedKeySet()` removes the corresponding mapping from the original map if the operation is supported. Do not call `stream()` directly on a `SequencedMap`; stream one of its sequenced views instead.
 
-## 8. Khả năng sửa đổi, unmodifiable view và snapshot
+## 8. Mutability, Unmodifiable Views, and Snapshots
 
-`reversed()` không thay đổi khả năng sửa đổi của collection. Nếu collection gốc hỗ trợ thao tác sửa đổi, reverse view có thể hỗ trợ cùng thao tác; nếu collection gốc không sửa đổi được, thao tác sửa qua reverse view sẽ không thành công.
+`reversed()` does not change the mutability of a collection. If the original collection supports modification operations, the reverse view can support the same operations; if the original collection is unmodifiable, modification operations through the reverse view will fail.
 
-Ví dụ với collection không sửa đổi được:
+Example with an unmodifiable collection:
 
 ```java
 import java.util.List;
@@ -231,7 +231,7 @@ System.out.println(reversed); // [C, B, A]
 reversed.addFirst("X");       // UnsupportedOperationException
 ```
 
-Nếu dùng một unmodifiable wrapper quanh collection mutable, wrapper và reverse view của nó không cho sửa đổi qua view, nhưng vẫn có thể phản ánh thay đổi thực hiện trên collection backing thông qua một tham chiếu khác:
+If an unmodifiable wrapper is placed around a mutable collection, the wrapper and its reverse view disallow modifications through the view, yet can still reflect changes made on the backing collection through another reference:
 
 ```java
 import java.util.ArrayList;
@@ -246,48 +246,48 @@ System.out.println(protectedView); // [D, C, B, A]
 // protectedView.add("X"); // UnsupportedOperationException
 ```
 
-`protectedView` ngăn người gọi sửa qua chính view đó, nhưng không phải snapshot độc lập. Muốn có bản sao không sửa đổi và không liên kết với nguồn, dùng `List.copyOf()`:
+`protectedView` prevents callers from modifying through that view itself, but it is not an independent snapshot. To obtain an unmodifiable copy detached from the source, use `List.copyOf()`:
 
 ```java
 List<String> snapshot = List.copyOf(backing.reversed());
 ```
 
-`List.copyOf()` tạo danh sách không sửa đổi theo encounter order tại thời điểm gọi và ném `NullPointerException` nếu nguồn chứa phần tử `null`. Nếu cần bản sao mutable hoặc cần giữ `null`, dùng `new ArrayList<>(backing.reversed())`.
+`List.copyOf()` creates an unmodifiable list in the encounter order at call time and throws `NullPointerException` if the source contains a `null` element. If a mutable copy is needed or `null` must be preserved, use `new ArrayList<>(backing.reversed())`.
 
-| Cách tạo | Có phản ánh thay đổi từ backing collection? | Có sửa được qua kết quả? |
+| Creation approach | Reflects changes from backing collection? | Modifiable through result? |
 | --- | --- | --- |
-| `original.reversed()` | Có | Có, nếu backing collection hỗ trợ thao tác tương ứng. |
-| `Collections.unmodifiableList(original.reversed())` | Có | Không qua wrapper. |
-| `List.copyOf(original.reversed())` | Không | Không. |
-| `new ArrayList<>(original.reversed())` | Không | Có. |
+| `original.reversed()` | Yes | Yes, if the backing collection supports the corresponding operation. |
+| `Collections.unmodifiableList(original.reversed())` | Yes | Not through the wrapper. |
+| `List.copyOf(original.reversed())` | No | No. |
+| `new ArrayList<>(original.reversed())` | No | Yes. |
 
-## 9. Đồng bộ và an toàn khi dùng chung
+## 9. Synchronization and Safety When Sharing
 
-Reverse view không tự bổ sung cơ chế đồng bộ cho collection. Nếu nhiều luồng cùng truy cập backing collection, hãy tuân thủ chính sách đồng bộ của implementation gốc. Không coi việc tạo reverse view là cách tạo một collection thread-safe.
+A reverse view does not automatically add synchronization to a collection. If multiple threads access the backing collection concurrently, follow the synchronization policy of the original implementation. Do not treat creating a reverse view as a way to make a collection thread-safe.
 
-Khi đang duyệt view, tránh sửa cấu trúc backing collection từ một tham chiếu khác. Nếu cần xóa phần tử trong lúc duyệt, dùng `Iterator.remove()` khi iterator hỗ trợ. Nếu cần thêm hoặc thay đổi cấu trúc, hãy kết thúc lượt duyệt rồi thực hiện thay đổi, hoặc chọn một collection có hợp đồng đồng thời phù hợp với nhu cầu.
+While iterating a view, avoid structurally modifying the backing collection from another reference. If elements need to be removed during iteration, use `Iterator.remove()` when supported by the iterator. If additions or structural changes are needed, finish the traversal before making changes, or choose a collection with an appropriate concurrency contract.
 
-Đối với `Collections.synchronizedList`, tài liệu API yêu cầu đồng bộ trên list wrapper khi duyệt qua iterator, spliterator hoặc stream. Khi sử dụng reverse view của wrapper này, cần giữ đúng cơ chế đồng bộ được tài liệu của wrapper quy định và không giả định reverse view tự tạo một khóa đồng bộ mới an toàn cho mọi truy cập.
+For `Collections.synchronizedList`, the API documentation requires synchronizing on the list wrapper when iterating via iterator, spliterator, or stream. When using the reverse view of this wrapper, maintain the synchronization mechanism specified by the wrapper's documentation and do not assume the reverse view creates a new lock that is safe for all accesses.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Nghĩ rằng `reversed()` tạo bản sao | API trả về view được backing bởi collection gốc. | Dùng `new ArrayList<>(view)` hoặc `List.copyOf(view)` nếu cần snapshot. |
-| Sửa view nhưng thấy collection gốc đổi | Hai góc nhìn chia sẻ dữ liệu. | Đây là hành vi đúng; dùng bản sao nếu cần độc lập. |
-| Gọi `addFirst()` trên view nhưng phần tử xuất hiện cuối danh sách gốc | Đầu view tương ứng cuối gốc. | Quy đổi đầu/cuối theo hướng của view. |
-| Index trên reverse list cho kết quả khác mong đợi | Index được tính từ đầu view. | Dùng `n - 1 - i` cho truy cập phần tử và `n - i` cho vị trí chèn. |
-| Reverse view không cho thêm hoặc xóa | Collection gốc hoặc thao tác cụ thể không hỗ trợ sửa đổi. | Kiểm tra mutability và hợp đồng của implementation. |
-| Unmodifiable wrapper vẫn thay đổi khi nguồn đổi | Wrapper cấm sửa qua wrapper nhưng vẫn là view sống của backing collection. | Tạo snapshot bằng `List.copyOf()` nếu cần độc lập. |
-| Iterator ném `ConcurrentModificationException` | Collection bị sửa cấu trúc ngoài iterator trong lúc duyệt. | Dùng `iterator.remove()` nếu phù hợp hoặc thay đổi sau khi duyệt xong. |
-| Nghĩ reverse view làm collection thread-safe | View không thay đổi chính sách đồng bộ của backing collection. | Dùng đúng cơ chế đồng bộ hoặc collection đồng thời phù hợp. |
+| Thinking `reversed()` creates a copy | The API returns a view backed by the original collection. | Use `new ArrayList<>(view)` or `List.copyOf(view)` if a snapshot is needed. |
+| Modifying the view and seeing the original collection change | Both perspectives share data. | This is expected behavior; use a copy if independence is needed. |
+| Calling `addFirst()` on the view and seeing the element appear at the end of the original list | Front of the view corresponds to back of the original. | Translate front/back according to the view's direction. |
+| Indices on the reverse list give unexpected results | Indices are computed from the start of the view. | Use `n - 1 - i` for element access and `n - i` for insertion position. |
+| Reverse view does not allow adding or removing | The original collection or specific operation does not support modification. | Check mutability and the implementation's contract. |
+| Unmodifiable wrapper still changes when source changes | The wrapper forbids modification through the wrapper, yet remains a live view of the backing collection. | Create a snapshot with `List.copyOf()` if independence is needed. |
+| Iterator throws `ConcurrentModificationException` | The collection was structurally modified outside the iterator during traversal. | Use `iterator.remove()` if appropriate, or modify after traversal completes. |
+| Thinking a reverse view makes a collection thread-safe | Views do not alter the synchronization policy of the backing collection. | Use proper synchronization or an appropriate concurrent collection. |
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): hợp đồng reverse-ordered view, backing relationship và các thao tác hai đầu.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): hành vi `List.reversed()`, index và các thao tác list.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): thứ tự, tính duy nhất và các thao tác định vị phần tử.
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): reverse view, map views và thao tác hai đầu.
-- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable wrappers và synchronized wrappers.
-- [Java SE 21 API — `Stream`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): encounter order, `findFirst`, `forEachOrdered` và `toList()`.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): mục tiêu thiết kế và API Sequenced Collections trong Java 21.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): reverse-ordered view contract, backing relationship, and two-ended operations.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `List.reversed()` behavior, indexing, and list operations.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): ordering, uniqueness, and element positioning operations.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): reverse view, map views, and two-ended operations.
+- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable wrappers and synchronized wrappers.
+- [Java SE 21 API — `Stream`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): encounter order, `findFirst`, `forEachOrdered`, and `toList()`.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design goals and Sequenced Collections API in Java 21.

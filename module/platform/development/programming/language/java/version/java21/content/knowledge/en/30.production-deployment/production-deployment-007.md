@@ -1,64 +1,64 @@
-# Thiết lập health check và cảnh báo lỗi tài nguyên
+# Configuring Health Checks and Resource Failure Alerts
 
-## Mục tiêu
+## Objectives
 
-Một dịch vụ Java 21 chạy production cần cho hệ thống điều phối biết khi nào tiến trình đã khởi động, khi nào có thể nhận traffic và khi nào cần được khởi động lại. Đồng thời, đội vận hành cần phát hiện sớm tình trạng cạn heap, vượt giới hạn bộ nhớ container, CPU throttling, GC pressure, thread/task tăng bất thường hoặc connection pool bị bão hòa.
+A Java 21 service running in production must tell the orchestration platform when the process has finished starting, when it can receive traffic, and when it needs to be restarted. At the same time, operations teams must detect heap exhaustion, container memory limit breaches, CPU throttling, GC pressure, abnormal thread/task growth, or connection pool saturation early.
 
-Health check và resource alert có mục đích khác nhau. Health check trả lời câu hỏi một instance có thể tiếp tục chạy hoặc nhận traffic hay không. Metrics và alert giúp phát hiện xu hướng suy giảm, xác định nguyên nhân và yêu cầu hành động vận hành. Bài học này trình bày mô hình liveness/readiness/startup, ví dụ với Spring Boot Actuator, cấu hình Kubernetes probe và cách thiết kế cảnh báo có thể hành động được cho ứng dụng Java 21.
+Health checks and resource alerts serve different purposes. A health check answers whether an instance can keep running or receive traffic. Metrics and alerts detect degradation trends, identify root causes, and trigger operational actions. This lesson covers the liveness/readiness/startup model, examples with Spring Boot Actuator, Kubernetes probe configuration, and how to design actionable alerts for Java 21 applications.
 
-## 1. Phân biệt health check với monitoring và alert
+## 1. Distinguishing Health Checks from Monitoring and Alerts
 
-Các cơ chế này bổ sung cho nhau:
+These mechanisms complement one another:
 
-| Cơ chế | Câu hỏi | Hành động thường gặp |
+| Mechanism | Question answered | Common action |
 |---|---|---|
-| Startup probe | Ứng dụng đã hoàn tất khởi tạo chưa? | Tạm hoãn liveness/readiness cho đến khi startup thành công |
-| Liveness check | Process còn sống và có thể tiếp tục hoạt động không? | Restart instance nếu thất bại liên tục |
-| Readiness check | Instance hiện có thể nhận request mới không? | Tạm ngừng gửi traffic đến instance |
-| Metrics | Tài nguyên và hiệu năng đang thay đổi thế nào? | Dashboard, phân tích xu hướng và điều tra |
-| Alert | Có điều kiện cần người hoặc hệ thống phản ứng không? | Gửi thông báo, tạo incident hoặc kích hoạt runbook |
+| Startup probe | Has the application finished initializing? | Delay liveness/readiness checks until startup succeeds |
+| Liveness check | Is the process alive and able to make progress? | Restart the instance on repeated failures |
+| Readiness check | Can the instance accept new requests right now? | Temporarily stop routing traffic to the instance |
+| Metrics | How are resources and performance changing? | Dashboards, trend analysis, and investigation |
+| Alert | Is there a condition requiring human or automated response? | Send notifications, open incidents, or trigger runbooks |
 
-Java SE không định nghĩa sẵn một HTTP health endpoint cho mọi ứng dụng. Framework hoặc nền tảng triển khai thường cung cấp endpoint và cơ chế probe. Metrics có thể được xuất bằng Micrometer/Prometheus, JMX hoặc hệ thống telemetry mà tổ chức đang sử dụng.
+Java SE does not define a built-in HTTP health endpoint for all applications. Frameworks or deployment platforms typically provide endpoints and probe mechanisms. Metrics can be exported via Micrometer/Prometheus, JMX, or whichever telemetry system the organization uses.
 
-Không nên dùng một endpoint `/health` duy nhất cho tất cả mục đích nếu hệ thống điều phối cần phân biệt restart với ngừng nhận traffic. Một dependency tạm thời lỗi có thể khiến instance không sẵn sàng nhận request, nhưng restart liên tục mọi instance vì dependency chung đang lỗi có thể làm sự cố nghiêm trọng hơn.
+Do not use a single `/health` endpoint for every purpose if the orchestrator needs to separate restarting from pausing traffic. A transient dependency outage may make an instance unready to serve requests, yet restarting every instance repeatedly because a shared dependency is down can worsen the incident.
 
-## 2. Liveness: process có còn tiến triển được không?
+## 2. Liveness: Can the Process Still Make Progress?
 
-Liveness kiểm tra ứng dụng có ở trạng thái cần restart hay không. Một liveness check nên tập trung vào trạng thái nội bộ của process, ví dụ:
+Liveness checks whether the application is in a state that requires a restart. A liveness check should focus on internal process health, such as:
 
-- Application context đã được khởi tạo và main service loop còn hoạt động.
-- Thành phần cốt lõi không ở trạng thái deadlock hoặc không thể phục hồi.
-- Ứng dụng chưa đi vào trạng thái shutdown.
+- The application context is initialized and the main service loop is still running.
+- Core components are not deadlocked or in an unrecoverable state.
+- The application has not entered shutdown.
 
-Không nên đưa database, message broker hoặc API bên ngoài vào liveness check một cách mặc định. Nếu database dùng chung tạm thời mất kết nối, tất cả instance có thể cùng fail liveness và bị restart đồng loạt. Việc này không khôi phục database, đồng thời tạo thêm áp lực lên dependency khi nó vừa phục hồi.
+Do not include databases, message brokers, or external APIs in liveness checks by default. If a shared database temporarily loses connectivity, every instance could fail liveness simultaneously and undergo mass restarts. This does not restore the database and creates extra load spikes on the dependency right as it recovers.
 
-Liveness nên rẻ, nhanh, có timeout ngắn và không thực hiện truy vấn sâu. Nếu endpoint liveness không trả lời vì process bị treo hoặc không thể xử lý request, nền tảng có thể restart instance sau số lần thất bại đã cấu hình.
+Liveness should be cheap, fast, use a short timeout, and avoid deep queries. If the liveness endpoint stops responding because the process hung or cannot handle requests, the platform can restart the instance after the configured failure threshold.
 
-## 3. Readiness: instance có thể nhận traffic không?
+## 3. Readiness: Can the Instance Accept Traffic?
 
-Readiness phản ánh khả năng phục vụ request tại thời điểm hiện tại. Một instance có thể còn sống nhưng chưa sẵn sàng nhận traffic, ví dụ:
+Readiness reflects the current ability to serve requests. An instance can be alive yet not ready for traffic, for example when:
 
-- Ứng dụng đang nạp cache hoặc hoàn tất warm-up cần thiết.
-- Connection pool chưa sẵn sàng.
-- Một dependency bắt buộc để xử lý request đang không khả dụng.
-- Instance đang drain traffic để shutdown có trật tự.
-- Hệ thống đã đạt giới hạn admission và cần tạm ngừng nhận thêm công việc.
+- The application is loading caches or finishing required warm-up.
+- Connection pools are not ready.
+- A mandatory dependency required to process requests is unavailable.
+- The instance is draining traffic for an orderly shutdown.
+- The system has reached its admission limit and must temporarily stop accepting additional work.
 
-Khi readiness fail, orchestrator hoặc load balancer nên ngừng gửi request mới đến instance. Readiness fail không đồng nghĩa cần restart process.
+When readiness fails, the orchestrator or load balancer should stop sending new requests to that instance. Failing readiness does not mean the process should be restarted.
 
-Chỉ đưa dependency thực sự cần cho request vào readiness. Nếu một tính năng tùy chọn hoặc một integration không liên quan đến phần lớn traffic bị lỗi, không nhất thiết phải đánh dấu toàn bộ instance unready. Có thể theo dõi dependency đó bằng metric và alert riêng, hoặc dùng readiness theo nhóm endpoint nếu kiến trúc cho phép.
+Include only dependencies strictly required to handle requests in readiness. If an optional feature or an integration unrelated to the majority of traffic fails, you do not necessarily need to mark the entire instance unready. Track that dependency with separate metrics and alerts, or use per-endpoint readiness if the architecture supports it.
 
-## 4. Startup probe: phân biệt khởi động chậm với process bị treo
+## 4. Startup Probe: Distinguishing Slow Startup from a Hung Process
 
-Một số ứng dụng Java cần thời gian để khởi động JVM, nạp Spring context, thực hiện migration hoặc warm-up. Nếu liveness bắt đầu quá sớm, orchestrator có thể restart process trước khi ứng dụng có cơ hội hoàn tất startup.
+Some Java applications take time to boot the JVM, load the Spring context, run migrations, or warm up. If liveness starts running too early, the orchestrator might restart the process before the application has a chance to finish starting.
 
-Startup probe dành cho giai đoạn này. Khi startup probe chưa thành công, Kubernetes chưa chạy liveness và readiness probe. Khi startup probe thành công, các probe còn lại bắt đầu hoạt động theo cấu hình.
+The startup probe exists for this phase. While the startup probe has not yet succeeded, Kubernetes does not run liveness or readiness probes. Once the startup probe succeeds, the remaining probes take over as configured.
 
-Startup probe cần có ngân sách thời gian phù hợp với startup p99 hoặc thời gian khởi động đã quan sát trong production. Không nên đặt giá trị quá dài chỉ để che giấu startup bị treo; hãy theo dõi startup duration và đặt ngưỡng theo SLO triển khai.
+The startup probe needs a time budget matching p99 startup time or observed production startup duration. Do not set it overly long just to mask hung startups; monitor startup duration and base thresholds on deployment SLOs.
 
-## 5. Ví dụ với Spring Boot Actuator
+## 5. Example with Spring Boot Actuator
 
-Spring Boot Actuator cung cấp health endpoint và các health indicator. Trong ứng dụng Java 21, dùng release Spring Boot còn được hỗ trợ và tương thích với Java 21; Java 21 được hỗ trợ từ Spring Boot 3.2 trong dòng 3.x. Khi tạo hệ thống mới, chọn release còn được bảo trì thay vì ghim một bản cũ chỉ vì ví dụ này dùng cùng API. Cần có Actuator dependency; nếu muốn expose Prometheus scrape endpoint, thêm Micrometer Prometheus Registry:
+Spring Boot Actuator provides health endpoints and health indicators. In Java 21 applications, use a still-supported Spring Boot release compatible with Java 21; Java 21 is supported starting from Spring Boot 3.2 in the 3.x line. When building new systems, select a maintained release rather than pinning an older one merely because an example uses the same API. Add the Actuator dependency; to expose a Prometheus scrape endpoint, also include the Micrometer Prometheus Registry:
 
 ```kotlin
 dependencies {
@@ -67,7 +67,7 @@ dependencies {
 }
 ```
 
-Phiên bản dependency nên được quản lý bằng Spring Boot dependency management/BOM của dự án. Sau đó, có thể bật health probes và tách nhóm liveness/readiness trong `application.yml`:
+Dependency versions should be managed via the project's Spring Boot dependency management/BOM. You can then enable health probes and separate liveness/readiness groups in `application.yml`:
 
 ```yaml
 management:
@@ -87,23 +87,23 @@ management:
           include: readinessState,db,partner
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `/actuator/health/liveness` phục vụ liveness group.
-- `/actuator/health/readiness` phục vụ readiness group.
-- `readiness` bao gồm trạng thái ứng dụng, database health indicator và health indicator `partner` nếu ứng dụng đã đăng ký.
-- `show-details: never` tránh công khai thông tin chi tiết về dependency và cấu hình nội bộ qua endpoint health.
-- `prometheus` chỉ nên expose nếu ứng dụng có dependency Micrometer Prometheus Registry và endpoint được bảo vệ phù hợp.
+- `/actuator/health/liveness` serves the liveness group.
+- `/actuator/health/readiness` serves the readiness group.
+- `readiness` includes application readiness state, the database health indicator, and the `partner` health indicator if registered by the application.
+- `show-details: never` avoids leaking internal dependency details and configuration via the health endpoint.
+- `prometheus` should only be exposed if the Micrometer Prometheus Registry dependency is present and the endpoint is properly secured.
 
-Mặc định, Spring Boot ánh xạ trạng thái `DOWN` và `OUT_OF_SERVICE` thành HTTP 503; `UP` và `UNKNOWN` thường thành HTTP 200. Nếu tùy chỉnh status mapping, xác minh lại hành vi mà Kubernetes probe sẽ nhận được.
+By default, Spring Boot maps `DOWN` and `OUT_OF_SERVICE` to HTTP 503; `UP` and `UNKNOWN` typically map to HTTP 200. If you customize status mappings, verify the behavior the Kubernetes probe will observe.
 
-Tên health indicator `db` thường được Spring Boot auto-configure khi có datasource phù hợp. `partner` là indicator tùy chỉnh trong ví dụ; nếu chưa đăng ký indicator này, hãy bỏ nó khỏi group hoặc triển khai indicator tương ứng. Không copy nguyên cấu hình mà không kiểm tra các indicator thực sự có trong ứng dụng.
+The `db` health indicator is usually auto-configured by Spring Boot when a suitable datasource exists. `partner` is a custom indicator in this example; if not registered yet, remove it from the group or implement the corresponding indicator. Never copy configuration blindly without verifying which indicators exist in the application.
 
-Với Kubernetes, có thể bật thêm đường dẫn probe trên main application port bằng cấu hình Actuator phù hợp với phiên bản Spring Boot đang dùng, chẳng hạn `management.endpoint.health.probes.add-additional-paths=true`. Khi bật, Spring Boot cung cấp các đường dẫn `/livez` và `/readyz` trên server port chính, giúp probe kiểm tra cả web server phục vụ ứng dụng. Hãy xác minh endpoint thực tế trong phiên bản framework đã ghim.
+With Kubernetes, you can also expose probe paths on the main application port using the appropriate Actuator setting for your Spring Boot version, such as `management.endpoint.health.probes.add-additional-paths=true`. When enabled, Spring Boot exposes `/livez` and `/readyz` on the main server port, allowing probes to test the web server serving application traffic as well. Verify the exact endpoints in your pinned framework version.
 
-## 6. Viết health indicator có timeout và giới hạn phạm vi
+## 6. Writing Scoped Health Indicators with Timeouts
 
-Health indicator tùy chỉnh nên thực hiện một thao tác nhỏ, có timeout và không trả dữ liệu nhạy cảm. Ví dụ sau minh họa kiểm tra khả năng gọi một dependency bắt buộc:
+Custom health indicators should perform a small operation, enforce a timeout, and return no sensitive data. The following example checks reachability of a mandatory dependency:
 
 ```java
 import java.time.Duration;
@@ -129,22 +129,22 @@ class PartnerHealthIndicator implements HealthIndicator {
             }
             return Health.down().withDetail("dependency", "partner").build();
         } catch (Exception e) {
-            // Không đưa exception message, URL, credential hoặc payload vào health response.
+            // Do not include exception messages, URLs, credentials, or payloads in health responses.
             return Health.down().withDetail("dependency", "partner").build();
         }
     }
 }
 ```
 
-`PartnerClient` là abstraction do ứng dụng định nghĩa; method `ping(Duration)` phải thực sự áp dụng timeout ở HTTP client hoặc SDK bên dưới. Chỉ đặt timeout ở phía caller mà không hủy hoặc giới hạn I/O thực tế có thể khiến probe vẫn giữ thread và connection trong thời gian dài.
+`PartnerClient` is an application-defined abstraction; `ping(Duration)` must enforce the timeout in the underlying HTTP client or SDK. Applying a timeout solely on the caller side without cancelling or bounding actual I/O can still leave probes holding threads and connections for a long time.
 
-Không nên gọi một API nghiệp vụ có side effect trong health check. Tránh kiểm tra bằng thao tác tạo đơn hàng, gửi message hoặc cập nhật dữ liệu. Health check nên dùng endpoint health/read-only hoặc một thao tác kiểm tra nhẹ đã được dependency hỗ trợ.
+Never invoke a business API with side effects inside a health check. Avoid checks that create orders, send messages, or mutate data. Health checks should call a dedicated health/read-only endpoint or lightweight check supported by the dependency.
 
-Nếu dependency chậm, có thể cache kết quả health trong một khoảng ngắn và cập nhật bằng background check, nhưng phải giới hạn tuổi dữ liệu và thể hiện rõ stale status. Không tạo một thread mới cho mỗi lần probe và không để nhiều probe đồng thời gây thêm tải lên dependency đang gặp sự cố.
+If a dependency is slow, you can cache health results briefly and refresh via a background check, provided you bound data staleness and represent stale status clearly. Do not spawn a new thread per probe, and avoid letting concurrent probes amplify load on a struggling dependency.
 
-## 7. Cấu hình Kubernetes probes
+## 7. Configuring Kubernetes Probes
 
-Ví dụ Deployment sau dùng ba probe riêng. Thay port và image bằng cấu hình của ứng dụng:
+The following Deployment example uses three separate probes. Replace ports and image with your application's values:
 
 ```yaml
 apiVersion: apps/v1
@@ -190,40 +190,40 @@ spec:
             failureThreshold: 3
 ```
 
-Các giá trị là ví dụ ban đầu, không phải ngưỡng phù hợp cho mọi service. `failureThreshold` kết hợp `periodSeconds` quyết định khoảng thời gian lỗi liên tục trước khi probe được xem là thất bại. Hãy đặt timeout lớn hơn thời gian phản hồi bình thường nhưng đủ ngắn để phát hiện instance không còn tiến triển.
+These values are starting examples, not universal thresholds for every service. `failureThreshold` combined with `periodSeconds` determines how long consecutive failures persist before a probe fails. Set timeouts longer than normal response times yet short enough to detect a stalled instance.
 
-Với startup probe ở ví dụ, liveness/readiness chưa được thực thi cho đến khi startup thành công. Điều này cho phép startup kéo dài trong một khoảng phù hợp với cấu hình probe mà không bị liveness restart sớm.
+With the startup probe above, liveness and readiness do not run until startup succeeds. This allows startup to take a duration aligned with the probe settings without premature liveness restarts.
 
-Nếu dùng management port riêng, cân nhắc probe trên main server port hoặc cấu hình thêm đường dẫn probe trên port chính. Một management server riêng có thể vẫn trả health response trong khi web server chính không phục vụ được traffic; probe cần kiểm tra đúng đường đi mà client sử dụng.
+If using a separate management port, consider probing the main server port or exposing additional probe paths on the main port. A separate management server may still answer health checks even when the primary web server cannot serve traffic; probes must exercise the path clients actually use.
 
-## 8. Giám sát heap và bộ nhớ process/container
+## 8. Monitoring Heap and Process/Container Memory
 
-Không nên chỉ theo dõi heap usage. Container memory còn gồm nhiều vùng ngoài Java heap:
+Do not monitor heap usage alone. Container memory includes many regions beyond the Java heap:
 
-- Metaspace và compressed class space.
+- Metaspace and compressed class space.
 - JIT code cache.
-- Direct buffers và native allocation.
-- Thread stack và bộ nhớ native của JVM.
-- Thư viện JNI/JNA và các tiến trình phụ trong cùng container nếu có.
+- Direct buffers and native allocations.
+- Thread stacks and JVM native memory.
+- JNI/JNA libraries and any auxiliary processes inside the same container.
 
-Một JVM có heap còn thấp vẫn có thể bị container OOM kill nếu tổng memory vượt limit. Ngược lại, heap usage cao trong thời gian ngắn chưa chắc là sự cố nếu GC hoạt động bình thường và không ảnh hưởng SLO.
+A JVM with low heap usage can still be OOM killed by the container if total memory exceeds the limit. Conversely, high heap usage briefly is not necessarily an incident if GC functions normally and SLOs hold.
 
-Nên theo dõi đồng thời:
+Monitor all of these together:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Heap used/max | Mức sử dụng Java heap so với giới hạn heap |
-| Non-heap used | Metaspace, code cache và các vùng non-heap được JVM báo cáo |
-| Process/container working set | Bộ nhớ thực tế container đang sử dụng |
-| Container memory limit | Giới hạn bộ nhớ do nền tảng áp dụng |
-| OOMKilled/restart count | Dấu hiệu container đã bị hệ thống dừng do memory pressure |
-| Direct buffer usage | Mức sử dụng direct buffer nếu ứng dụng dùng NIO/Netty |
+| Heap used/max | Java heap usage relative to the heap limit |
+| Non-heap used | Metaspace, code cache, and non-heap regions reported by the JVM |
+| Process/container working set | Actual memory actively used by the container |
+| Container memory limit | Memory ceiling enforced by the platform |
+| OOMKilled/restart count | Indicators that the container was terminated due to memory pressure |
+| Direct buffer usage | Direct buffer consumption if the app uses NIO/Netty |
 
-Với Micrometer/JVM metrics, metric heap thường có dạng `jvm_memory_used_bytes` và `jvm_memory_max_bytes`, có nhãn `area="heap"`. Tên metric container phụ thuộc exporter và nền tảng, ví dụ cAdvisor hoặc Kubernetes metrics pipeline.
+With Micrometer/JVM metrics, heap metrics typically take the form `jvm_memory_used_bytes` and `jvm_memory_max_bytes` with label `area="heap"`. Container metric names depend on the exporter and platform, such as cAdvisor or the Kubernetes metrics pipeline.
 
-## 9. Cảnh báo heap và container memory
+## 9. Alerting on Heap and Container Memory
 
-Ví dụ PromQL dưới đây minh họa cách tính tỷ lệ heap đang dùng và container working set. Tên metric/label có thể khác tùy phiên bản Micrometer, Prometheus exporter và cAdvisor; cần kiểm tra metric thực tế trước khi đưa rule vào production.
+The PromQL examples below illustrate calculating heap utilization ratio and container working set ratio. Exact metric and label names vary across Micrometer versions, Prometheus exporters, and cAdvisor; verify actual metrics before deploying rules to production.
 
 ```promql
 sum by (application, instance) (
@@ -235,9 +235,9 @@ sum by (application, instance) (
 ) > 0.85
 ```
 
-Đây là cảnh báo tham khảo khi heap usage duy trì trên 85%. Nên thêm điều kiện thời gian như `for: 10m`, kết hợp xu hướng sau GC và allocation rate. Một spike ngắn trước GC không nhất thiết cần page người trực.
+This is a reference alert when heap usage stays above 85%. Add a duration clause such as `for: 10m` and correlate with post-GC trends and allocation rates. A brief spike before a GC cycle does not necessarily warrant paging on-call.
 
-Với container, ví dụ metric cAdvisor:
+For containers, an example using cAdvisor metrics:
 
 ```promql
 container_memory_working_set_bytes{container!="", image!=""}
@@ -245,22 +245,22 @@ container_memory_working_set_bytes{container!="", image!=""}
 container_spec_memory_limit_bytes{container!="", image!=""} > 0.90
 ```
 
-Nếu nền tảng không xuất `container_spec_memory_limit_bytes` hoặc dùng tên metric khác, thay bằng metric limit tương ứng. Loại bỏ series không có memory limit hợp lệ để tránh phép chia sai hoặc cảnh báo nhiễu.
+If the platform does not export `container_spec_memory_limit_bytes` or uses different metric names, substitute the corresponding limit metric. Filter out series lacking a valid memory limit to avoid division errors or noisy alerts.
 
-Nên tạo cảnh báo riêng cho:
+Create dedicated alerts for:
 
-- Heap usage cao kéo dài sau nhiều chu kỳ GC.
-- Container memory tiến sát limit.
-- OOMKilled hoặc restart do memory pressure.
-- Direct memory hoặc native memory tăng bất thường nếu ứng dụng có sử dụng.
+- Sustained high heap usage across multiple GC cycles.
+- Container memory approaching its limit.
+- `OOMKilled` events or restarts caused by memory pressure.
+- Abnormal growth in direct or native memory if used by the application.
 
-Heap và container memory cần hai ngưỡng riêng. Không cộng heap và non-heap một cách máy móc rồi so với container limit; hãy dùng metric process/container thực tế để phát hiện native memory và overhead khác.
+Heap and container memory need separate thresholds. Do not mechanically sum heap and non-heap and compare to the container limit; use actual process/container metrics to catch native memory and other overhead.
 
-## 10. Cảnh báo CPU và CPU throttling
+## 10. Alerting on CPU and CPU Throttling
 
-CPU cao có thể do business workload, GC concurrent work, serialization, logging, retry storm hoặc busy loop. Chỉ số CPU utilization đơn lẻ không cho biết nguyên nhân.
+High CPU can stem from business workloads, concurrent GC work, serialization, logging, retry storms, or busy loops. A CPU utilization metric alone does not reveal the cause.
 
-Trong container, CPU throttling có thể khiến JVM không nhận đủ thời gian CPU dù host còn nhiều core. Với cAdvisor, có thể quan sát tỷ lệ chu kỳ CPU bị throttle:
+In containers, CPU throttling can starve the JVM of CPU time even when the host has idle cores. With cAdvisor, you can observe the ratio of throttled CPU periods:
 
 ```promql
 rate(container_cpu_cfs_throttled_periods_total[5m])
@@ -268,59 +268,59 @@ rate(container_cpu_cfs_throttled_periods_total[5m])
 rate(container_cpu_cfs_periods_total[5m]) > 0.20
 ```
 
-Tên metric có thể thay đổi theo runtime/cAdvisor và cgroup version. Một tỷ lệ trên 20% trong vài phút là ví dụ để bắt đầu điều tra, không phải ngưỡng production chung. Đối chiếu với CPU usage, request latency, throughput và CPU quota.
+Metric names may vary by runtime/cAdvisor and cgroup version. A ratio above 20% over several minutes is an example threshold to start investigation, not a universal production threshold. Correlate with CPU usage, request latency, throughput, and CPU quota.
 
-Nếu CPU cao nhưng throughput không tăng, hãy điều tra CPU profile, GC activity, lock contention và dependency wait. Nếu CPU throttling tăng đồng thời với latency, xem lại CPU limit/request hoặc tải đang nhận. Đừng tăng concurrency vô hạn khi CPU đã bão hòa.
+If CPU is high without throughput increasing, inspect CPU profiles, GC activity, lock contention, and dependency waits. If CPU throttling rises alongside latency, review CPU limits/requests or incoming load. Never increase concurrency unboundedly when CPU is already saturated.
 
-## 11. Cảnh báo GC và allocation pressure
+## 11. Alerting on GC and Allocation Pressure
 
-GC metrics giúp phát hiện khi ứng dụng dành nhiều thời gian hoặc CPU cho quản lý bộ nhớ. Có thể theo dõi:
+GC metrics reveal when the application spends excessive time or CPU on memory management. Monitor:
 
-- GC pause duration và tần suất pause.
-- GC CPU/time nếu runtime hoặc exporter cung cấp.
-- Allocation rate và heap occupancy.
-- Allocation stall hoặc các sự kiện GC đặc thù trong log/JFR khi dùng ZGC.
-- Thay đổi latency p95/p99 cùng thời điểm GC pressure tăng.
+- GC pause duration and pause frequency.
+- GC CPU/time if exposed by the runtime or exporter.
+- Allocation rate and heap occupancy.
+- Allocation stalls or collector-specific events in logs/JFR when using ZGC.
+- Shifts in p95/p99 latency coinciding with heightened GC pressure.
 
-Không phải mọi collector đều xuất cùng metric hoặc event. Nếu chạy Generational ZGC trên Java 21, dùng GC log và JFR để điều tra allocation stall, concurrent cycle và pause; đừng giả định một metric generic của Micrometer thể hiện đầy đủ mọi hiện tượng ZGC.
+Not every collector emits identical metrics or events. When running Generational ZGC on Java 21, use GC logs and JFR to investigate allocation stalls, concurrent cycles, and pauses; do not assume a generic Micrometer metric captures every ZGC behavior.
 
-Alert nên dựa trên tác động: GC pause vượt SLO, allocation stall xuất hiện kéo dài, heap không có headroom hoặc throughput giảm. Một chu kỳ GC diễn ra thường xuyên không tự nó là lỗi; GC là hoạt động bình thường của JVM.
+Alerts should be impact-based: GC pauses breaching SLOs, persistent allocation stalls, exhausted heap headroom, or falling throughput. Frequent GC cycles alone are not inherently a fault; GC is normal JVM operation.
 
-## 12. Cảnh báo thread, virtual task và scheduler
+## 12. Alerting on Threads, Virtual Tasks, and Schedulers
 
-Với ứng dụng Java 21 dùng virtual threads, số platform thread không đại diện cho số virtual thread hoặc task đang sống. `ThreadMXBean` đo platform thread; task metrics cần được instrument ở tầng ứng dụng hoặc quan sát bằng JFR.
+In Java 21 applications using virtual threads, platform thread counts do not represent live virtual threads or tasks. `ThreadMXBean` measures platform threads; task metrics must be instrumented at the application layer or observed via JFR.
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Platform thread live/peak để phát hiện thread pool hoặc thread leak.
-- Application task active, started, completed và failed nếu ứng dụng tạo virtual thread task.
-- Task duration, queue/wait time và số task đang chờ semaphore/dependency.
-- JFR `jdk.VirtualThreadPinned` để điều tra pinning trên Java 21.
-- CPU, scheduler pressure và lỗi submit task nếu runtime ghi nhận.
+- Live/peak platform threads to catch thread pool or thread leaks.
+- Application tasks active, started, completed, and failed when spawning virtual-thread tasks.
+- Task duration, queue/wait times, and tasks waiting on semaphores/dependencies.
+- JFR `jdk.VirtualThreadPinned` events to investigate pinning on Java 21.
+- CPU, scheduler pressure, and task submission errors if recorded by the runtime.
 
-Không đặt alert chỉ vì số virtual thread cao. Một workload I/O-bound có thể có nhiều virtual thread đang chờ là bình thường. Cần kết hợp active task với task duration, request latency, dependency saturation, heap và CPU.
+Do not alert solely because virtual thread counts are high. An I/O-bound workload legitimately has many waiting virtual threads. Combine active task counts with task duration, request latency, dependency saturation, heap, and CPU.
 
-## 13. Cảnh báo connection pool và queue
+## 13. Alerting on Connection Pools and Queues
 
-Connection pool và queue thường là nơi thể hiện sớm tình trạng dependency bão hòa:
+Connection pools and queues are often the first places dependency saturation surfaces:
 
-| Metric | Dấu hiệu cần theo dõi |
+| Metric | Signal to monitor |
 |---|---|
-| Connections active/max | Pool thường xuyên đạt gần maximum |
-| Pending/waiting borrowers | Task phải chờ connection tăng kéo dài |
-| Connection acquisition timeout | Request không lấy được connection trong deadline |
-| Queue depth | Công việc tích tụ nhanh hơn tốc độ xử lý |
-| Queue wait time | Task chờ quá lâu trước khi được xử lý |
-| Rejected task/request | Admission control đang từ chối công việc |
-| Retry count | Retry có thể khuếch đại tải lên dependency |
+| Active/max connections | Pool repeatedly hovering near maximum |
+| Pending/waiting borrowers | Sustained climb in tasks waiting for a connection |
+| Connection acquisition timeouts | Requests failing to obtain a connection before deadline |
+| Queue depth | Work accumulating faster than it is drained |
+| Queue wait time | Tasks waiting too long before execution |
+| Rejected tasks/requests | Admission control shedding incoming work |
+| Retry count | Retries potentially amplifying load on a dependency |
 
-Khi pool đạt maximum, không nhất thiết phải tăng pool size. Database có giới hạn connection và năng lực xử lý riêng; tăng pool có thể làm database quá tải hơn. Hãy kiểm tra query latency, transaction duration, số connection tổng từ mọi instance và cấu hình database.
+When a pool hits maximum, increasing the pool size is not always the right fix. Databases have their own connection limits and processing ceilings; enlarging the pool can overload the database further. Inspect query latency, transaction duration, total connections across all instances, and database configuration.
 
-Queue không giới hạn có thể che giấu quá tải bằng cách chuyển lỗi thành thời gian chờ và tiêu thụ bộ nhớ. Ưu tiên queue hữu hạn, timeout, backpressure và từ chối sớm theo hợp đồng service.
+Unbounded queues can disguise overload by turning failures into wait time and memory consumption. Prefer bounded queues, timeouts, backpressure, and early rejection per the service contract.
 
-## 14. Ví dụ Prometheus alert rule
+## 14. Example Prometheus Alert Rules
 
-Một nhóm rule minh họa cho heap, container memory, CPU throttling và HTTP error ratio:
+An illustrative rule group for heap, container memory, CPU throttling, and HTTP error ratio:
 
 ```yaml
 groups:
@@ -363,9 +363,9 @@ groups:
           description: "Correlate throttling with latency, throughput and CPU quota."
 ```
 
-Các biểu thức là ví dụ; phải xác minh metric name, label và cách aggregate trên hệ thống thực tế. Với container không có memory limit, rule cần lọc series tương ứng. Nên thêm `job`, namespace, cluster hoặc workload labels theo mô hình giám sát của tổ chức để tránh gộp các instance không liên quan.
+These expressions are examples; verify exact metric names, labels, and aggregation logic in your actual system. For containers without a memory limit, filter out those series accordingly. Add `job`, namespace, cluster, or workload labels matching your organization's monitoring model to avoid aggregating unrelated instances.
 
-Alert HTTP error ratio nên dùng metric request count do instrumentation của ứng dụng cung cấp. Ví dụ với metric Micrometer phổ biến:
+HTTP error-ratio alerts should use request-count metrics produced by application instrumentation. Example using common Micrometer metrics:
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -373,73 +373,73 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m])) > 0.02
 ```
 
-Ngưỡng 2% chỉ là ví dụ. Service ít traffic có thể cần điều kiện minimum request count hoặc multi-window burn-rate alert để tránh cảnh báo do một request lỗi. Với service có SLO, ưu tiên alert theo error budget burn rate thay vì một tỷ lệ cố định không xét lưu lượng.
+The 2% threshold is illustrative only. Low-traffic services may need a minimum request count guard or multi-window burn-rate alerts so a single failed request does not page on-call. For services with SLOs, prefer error-budget burn-rate alerts over a fixed traffic-blind percentage.
 
-## 15. Thiết kế alert có thể hành động được
+## 15. Designing Actionable Alerts
 
-Một alert tốt nên cho biết:
+A good alert should communicate:
 
-- Tài nguyên hoặc SLO nào đang bị ảnh hưởng.
-- Phạm vi instance/service/cluster.
-- Mức độ nghiêm trọng và thời gian duy trì.
-- Metric và dashboard liên quan.
-- Hành động đầu tiên hoặc runbook cần mở.
+- Which resource or SLO is affected.
+- The instance/service/cluster scope.
+- Severity and sustained duration.
+- Relevant metrics and dashboards.
+- The first action to take or the runbook to open.
 
-Phân cấp gợi ý:
+Suggested severity tiers:
 
-| Mức | Ví dụ | Hành động |
+| Tier | Example | Action |
 |---|---|---|
-| Info | Heap tăng theo burst nhưng hồi phục sau GC | Theo dõi dashboard, không page |
-| Warning | CPU throttling hoặc pool wait tăng kéo dài | Điều tra trong giờ làm việc, kiểm tra capacity |
-| Critical | Container memory sát limit, OOMKilled tăng hoặc SLO burn nhanh | Gọi người trực và thực hiện runbook |
+| Info | Heap climbs during bursts but recovers after GC | Observe dashboard; do not page |
+| Warning | Sustained rise in CPU throttling or pool waits | Investigate during business hours; review capacity |
+| Critical | Container memory near limit, rising `OOMKilled`, or rapid SLO burn | Page on-call and execute the runbook |
 
-Không alert theo một sample đơn lẻ. Dùng `for`, moving window hoặc burn-rate logic để loại nhiễu, nhưng không đặt thời gian chờ dài đến mức bỏ lỡ sự cố thật. Alert phải có owner và hành động tiếp theo; nếu không ai cần làm gì khi nó bật, có thể chỉ cần metric/dashboard.
+Never alert on a single sample. Use `for` clauses, moving windows, or burn-rate logic to filter noise, without making wait durations so long that real incidents go unnoticed. Every alert must have an owner and a clear follow-up action; if nobody needs to act when it fires, a metric/dashboard may suffice.
 
-## 16. Bảo vệ health endpoint và metrics endpoint
+## 16. Securing Health and Metrics Endpoints
 
-Health và metrics có thể tiết lộ tên dependency, trạng thái database, phiên bản, cấu hình nội bộ hoặc thông tin hạ tầng. Trong production:
+Health and metrics endpoints can expose dependency names, database status, versions, internal configuration, or infrastructure details. In production:
 
-- Chỉ expose các endpoint thực sự cần thiết.
-- Không trả exception message, connection string, hostname nội bộ hoặc credential trong health details.
-- Giới hạn truy cập management endpoint bằng network policy, private interface, authentication hoặc gateway phù hợp.
-- Không public Prometheus scrape endpoint ra Internet nếu không có yêu cầu và biện pháp bảo vệ tương ứng.
-- Tách quyền đọc metrics khỏi quyền truy cập API nghiệp vụ nếu nền tảng hỗ trợ.
-- Giữ health response nhỏ và nhanh để probe không trở thành nguồn tải bổ sung.
+- Expose only strictly necessary endpoints.
+- Never return exception messages, connection strings, internal hostnames, or credentials in health details.
+- Restrict management endpoint access with network policies, private interfaces, authentication, or appropriate gateways.
+- Never expose Prometheus scrape endpoints to the public Internet without an explicit requirement and proper protections.
+- Separate permissions for reading metrics from permissions for accessing business APIs if the platform supports it.
+- Keep health responses small and fast so probes do not become an additional load source.
 
-Nếu dùng management port riêng, cần xác nhận probe vẫn kiểm tra đúng trạng thái server chính. Một management endpoint khỏe không nhất thiết chứng minh listener phục vụ người dùng còn hoạt động.
+If using a dedicated management port, ensure probes still verify the primary server's health. A healthy management endpoint does not prove the user-facing listener is still operational.
 
-## 17. Kiểm thử health check và alert trước khi triển khai
+## 17. Testing Health Checks and Alerts Before Deployment
 
-Không chỉ kiểm tra endpoint trả HTTP 200 khi ứng dụng bình thường. Cần xác minh các trạng thái chuyển đổi:
+Do not merely verify that endpoints return HTTP 200 during normal operation. Verify state transitions:
 
-1. Startup chưa xong: startup probe chưa thành công và liveness/readiness chưa restart instance sớm.
-2. Startup hoàn tất: liveness và readiness trả trạng thái UP.
-3. Dependency bắt buộc bị ngắt: readiness chuyển DOWN, liveness vẫn UP nếu process còn khỏe.
-4. Dependency tùy chọn bị ngắt: readiness không nhất thiết fail toàn instance; alert dependency riêng vẫn hoạt động.
-5. Ứng dụng bắt đầu shutdown: readiness chuyển DOWN để ngừng nhận traffic trước khi process kết thúc.
-6. Heap/container memory tăng: metric và alert kích hoạt theo ngưỡng/thời gian đã định.
-7. CPU throttling hoặc pool saturation: dashboard cho thấy metric liên quan và alert chỉ rõ phạm vi.
-8. Health endpoint bị treo: probe timeout và hành vi restart/readiness phù hợp với cấu hình.
+1. Startup incomplete: startup probe has not succeeded yet, and liveness/readiness do not restart the instance prematurely.
+2. Startup complete: liveness and readiness report `UP`.
+3. Mandatory dependency disconnected: readiness transitions to `DOWN`, while liveness stays `UP` if the process remains healthy.
+4. Optional dependency disconnected: readiness does not necessarily fail the whole instance; dependency-specific alerts still fire.
+5. Application begins shutdown: readiness switches to `DOWN` to stop receiving traffic before the process exits.
+6. Heap/container memory rises: metrics and alerts fire according to configured thresholds and durations.
+7. CPU throttling or pool saturation: dashboards display the relevant metrics and alerts clearly identify scope.
+8. Health endpoint hangs: probe timeout and restart/readiness behavior match configuration.
 
-Test alert bằng dữ liệu mô phỏng hoặc rule test trong pipeline monitoring. Kiểm tra cả firing và resolution để tránh alert bị kẹt sau khi hệ thống phục hồi.
+Test alert rules with synthetic data or rule tests in your monitoring CI pipeline. Test both firing and resolution so alerts do not stay stuck after recovery.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-Trước khi phát hành, hãy xác nhận:
+Before releasing, confirm:
 
-1. Startup, liveness và readiness có mục đích riêng và endpoint riêng chưa?
-2. Liveness có tránh phụ thuộc vào database hoặc service bên ngoài không?
-3. Readiness chỉ bao gồm dependency bắt buộc để nhận traffic không?
-4. Health indicator có timeout, không có side effect và không làm tăng tải dependency không?
-5. Probe timeout/failure threshold có dựa trên thời gian khởi động và latency thực tế không?
-6. Health/metrics endpoint có được bảo vệ và không lộ dữ liệu nhạy cảm không?
-7. Heap và container memory có được giám sát riêng không?
-8. CPU usage, throttling, GC pressure và request latency có được đối chiếu không?
-9. Virtual task metrics có scope rõ ràng và không bị nhầm với platform thread count không?
-10. Connection pool, queue depth, wait time và rejection có alert phù hợp không?
-11. Alert có owner, severity, thời gian duy trì và runbook không?
-12. Các trạng thái lỗi và phục hồi đã được kiểm thử trên môi trường gần production chưa?
+1. Startup, liveness, and readiness have distinct purposes and separate endpoints.
+2. Liveness avoids depending on databases or external services.
+3. Readiness includes only dependencies mandatory for accepting traffic.
+4. Health indicators enforce timeouts, have no side effects, and do not overload dependencies.
+5. Probe timeouts and failure thresholds are grounded in real startup times and latencies.
+6. Health and metrics endpoints are secured and expose no sensitive data.
+7. Heap and container memory are monitored independently.
+8. CPU usage, throttling, GC pressure, and request latency are correlated.
+9. Virtual task metrics have a clear scope and are not confused with platform thread counts.
+10. Connection pools, queue depth, wait times, and rejections have appropriate alerts.
+11. Alerts specify owners, severity, sustained duration, and runbooks.
+12. Failure and recovery transitions have been tested in a production-like environment.
 
-## Kết luận
+## Conclusion
 
-Health check phải phân biệt startup, liveness và readiness để nền tảng biết khi nào chờ khởi động, khi nào restart và khi nào chỉ cần ngừng gửi traffic. Liveness nên tập trung vào khả năng tiến triển của process; readiness mới đánh giá dependency bắt buộc và khả năng nhận request. Metrics và alert cần theo dõi heap cùng container memory, CPU throttling, GC, thread/task, connection pool và queue. Đặt timeout, ngưỡng và thời gian duy trì dựa trên SLO và dữ liệu thực tế; bảo vệ endpoint quản trị, kiểm thử cả trạng thái lỗi lẫn phục hồi và gắn mỗi alert với hành động vận hành cụ thể.
+Health checks must separate startup, liveness, and readiness so the platform knows when to wait for initialization, when to restart, and when merely to stop routing traffic. Liveness should focus on process progress; readiness evaluates mandatory dependencies and capacity to accept requests. Metrics and alerts must track heap alongside container memory, CPU throttling, GC, threads/tasks, connection pools, and queues. Set timeouts, thresholds, and durations from SLOs and empirical data; secure management endpoints, test both failure and recovery states, and tie every alert to a concrete operational action.

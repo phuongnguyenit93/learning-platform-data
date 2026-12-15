@@ -1,119 +1,119 @@
-# Phân biệt tính năng ngôn ngữ, API chuẩn và cơ chế của JVM
+# Distinguishing Language Features, Standard APIs, and JVM Mechanisms
 
-> **Phạm vi:** Java 15 và kiến thức vẫn áp dụng trên các JDK hiện đại. Bài học tập trung vào những đặc tính đã được chuẩn hóa và các cơ chế còn được sử dụng; ví dụ không cần bật tính năng preview hay gọi API nội bộ.
+> **Scope:** Java 15 and knowledge that still applies to modern JDKs. This lesson focuses on standardized features and mechanisms still in use; examples do not require enabling preview features or calling internal APIs.
 
-## 1. Vì sao cần phân biệt ba lớp?
+## 1. Why Distinguish Between These Three Layers?
 
-Khi nói “Java hỗ trợ tính năng X”, cần xác định **X thuộc lớp nào**. Một cú pháp mới, một phương thức thư viện mới và một cải tiến của máy ảo có vòng đời, cách sử dụng và mức độ tương thích khác nhau. Nhầm lẫn ba lớp dễ dẫn đến các kết luận sai như “thêm một phương thức vào `String` tức là đổi cú pháp Java” hoặc “đổi garbage collector sẽ thay đổi ý nghĩa của chương trình”.
+When someone says "Java supports feature X", you need to identify **which layer X belongs to**. New syntax, a new library method, and a virtual machine improvement have different lifecycles, usage patterns, and compatibility characteristics. Confusing the three layers leads to incorrect conclusions such as "adding a method to `String` means changing Java syntax" or "switching the garbage collector changes the semantics of the program".
 
-| Lớp | Câu hỏi nhận diện | Hợp đồng chính | Ví dụ |
+| Layer | Identifying Question | Primary Contract | Examples |
 | --- | --- | --- | --- |
-| **Ngôn ngữ Java** | Lập trình viên được *viết* cấu trúc mã nguồn nào, cấu trúc đó có nghĩa gì? | **Java Language Specification (JLS)** | `class`, `interface`, lambda `->`, biểu thức `switch`, text block `"""..."""` |
-| **API chuẩn Java SE** | Chương trình được *gọi* lớp, interface, phương thức hay dịch vụ nào? | **Java SE API Specification** và hợp đồng của từng API | `List.of`, `String.lines`, `Files.readString`, `HttpClient`, `Signature` |
-| **JVM / cơ chế thực thi** | Mã đã biên dịch được *nạp, kiểm tra, liên kết và chạy* như thế nào? | **Java Virtual Machine Specification (JVMS)**; chi tiết triển khai phụ thuộc JVM | Bytecode, class loading, bytecode verification, heap/stack, thực thi, garbage collection |
+| **Java Language** | What source-code constructs may a developer *write*, and what do they mean? | **Java Language Specification (JLS)** | `class`, `interface`, lambda `->`, `switch` expressions, text block `"""..."""` |
+| **Java SE Standard API** | Which classes, interfaces, methods, or services may a program *call*? | **Java SE API Specification** and each API's contract | `List.of`, `String.lines`, `Files.readString`, `HttpClient`, `Signature` |
+| **JVM / Execution Mechanism** | How is compiled code *loaded, verified, linked, and executed*? | **Java Virtual Machine Specification (JVMS)**; implementation details depend on the JVM | Bytecode, class loading, bytecode verification, heap/stack, execution, garbage collection |
 
-Sơ đồ liên hệ:
+Relationship diagram:
 
 ~~~text
-Mã nguồn .java
-    |  cú pháp, kiểu và ngữ nghĩa: JLS
+Source code .java
+    |  syntax, types, and semantics: JLS
     v
-javac (công cụ trong JDK)
+javac (tool in the JDK)
     |
     v
-File .class / bytecode
-    |  định dạng class, lệnh VM, nạp và kiểm tra: JVMS
+.class file / bytecode
+    |  class format, VM instructions, loading, and verification: JVMS
     v
-JVM thực thi chương trình
+JVM executes the program
     |\
-    | \-- JIT, bộ thu gom rác, chiến lược tối ưu: chi tiết triển khai JVM
+    | \-- JIT, garbage collector, optimization strategies: JVM implementation details
     |
-    +---- Chương trình gọi thư viện Java SE (API)
+    +---- Program calls Java SE libraries (APIs)
                |
-               +-- Thư viện có thể tương tác với JVM và hệ điều hành
+               +-- Libraries may interact with the JVM and the operating system
 ~~~
 
-**Một dòng mã có thể đi qua cả ba lớp**, nhưng mỗi lớp trả lời một câu hỏi khác nhau. JDK là bộ công cụ và thư viện để phát triển/chạy Java, còn JVM là môi trường thực thi bytecode; `javac` là trình biên dịch của JDK, không phải một thành phần bắt buộc bên trong JVM.
+**A single line of code can pass through all three layers**, yet each layer answers a different question. The JDK is the toolkit and library set for developing and running Java, whereas the JVM is the execution environment for bytecode; `javac` is the JDK's compiler, not a mandatory component inside the JVM.
 
-## 2. Lớp ngôn ngữ: cú pháp và ngữ nghĩa của mã nguồn
+## 2. Language Layer: Source-Code Syntax and Semantics
 
-Một tính năng ngôn ngữ ảnh hưởng đến cách parser/compiler hiểu chương trình, quy tắc kiểu, phạm vi biến, biểu thức hoặc cấu trúc điều khiển. Để xác nhận, đọc **JLS**, không chỉ tìm một lớp có tên gần giống trong tài liệu API.
+A language feature affects how the parser/compiler interprets a program, type rules, variable scope, expressions, or control structures. To verify it, consult the **JLS**, rather than simply searching for a similarly named class in the API documentation.
 
-Ví dụ:
+Examples:
 
-- `if`, `for`, `try/catch`, `new`, generic type arguments và lambda là các cấu trúc/cơ chế được định nghĩa ở cấp ngôn ngữ.
-- `"a" + "b"` dùng toán tử cộng chuỗi theo ngữ nghĩa Java; compiler/JVM có thể chọn các cách triển khai khác nhau miễn giữ kết quả được đặc tả.
-- **Text block** là cách viết literal chuỗi nhiều dòng, được chuẩn hóa từ Java 15 (JEP 378). Nó tạo ra một `String` thông thường; đây là **cú pháp ngôn ngữ**, không phải một lớp “TextBlock” trong thư viện.
+- `if`, `for`, `try/catch`, `new`, generic type arguments, and lambdas are constructs/mechanisms defined at the language level.
+- `"a" + "b"` uses the string concatenation operator according to Java language semantics; the compiler/JVM may choose different implementations as long as the specified result is preserved.
+- A **Text block** is a way of writing multi-line string literals, standardized in Java 15 (JEP 378). It produces a normal `String`; this is **language syntax**, not a "TextBlock" class in a library.
 
-Ví dụ về text block:
+Example of a text block:
 
 ~~~java
 String message = """
-        Xin chào
+        Hello
         Java
         """;
 System.out.print(message);
 ~~~
 
-Đây là **đoạn minh họa đặt bên trong một phương thức**, không phải chương trình độc lập. Nội dung chuỗi có hai dòng và ký tự xuống dòng ở cuối, nên khi in sẽ được:
+This is an **illustrative snippet placed inside a method**, not a standalone program. The string contains two lines and a trailing newline character, so printing it produces:
 
 ~~~text
-Xin chào
+Hello
 Java
 ~~~
 
-Dấu `"""` mở/đóng, quy tắc loại bỏ thụt đầu dòng phụ và cách xử lý newline là quy tắc của *ngôn ngữ*. Còn các lời gọi như `message.strip()`, `message.lines()` là *API* của `java.lang.String`. Khi text block là dữ liệu JSON/SQL, hãy kiểm tra newline, khoảng trắng và cơ chế escape thay vì cho rằng nó giữ nguyên từng dấu cách trong source.
+The opening/closing `"""`, incidental indentation removal rules, and newline handling are *language* rules. Meanwhile, calls such as `message.strip()` and `message.lines()` are *APIs* of `java.lang.String`. When a text block holds JSON or SQL data, inspect newlines, whitespace, and escape handling rather than assuming it preserves every space literally from the source file.
 
-Một số tính năng hiện **ổn định** nhưng cần ghi đúng mốc phiên bản: pattern matching cho `instanceof` chính thức từ Java 16; `record` chính thức từ Java 16; `sealed` class/interface chính thức từ Java 17. Chúng từng xuất hiện ở trạng thái preview quanh Java 15, vì vậy **không được gọi chúng là tính năng hoàn thiện của Java 15**. Với dự án mới trên JDK đủ mới, dùng cú pháp đã hoàn thiện và không cần `--enable-preview`.
+Several features that are now **stable** still require noting the right version milestones: pattern matching for `instanceof` became final in Java 16; `record` became final in Java 16; `sealed` classes/interfaces became final in Java 17. They appeared in preview around Java 15, so **do not call them finalized features of Java 15**. For new projects on a sufficiently recent JDK, use the finalized syntax without `--enable-preview`.
 
-## 3. Lớp API chuẩn: những khả năng chương trình có thể gọi
+## 3. Standard API Layer: Capabilities a Program Can Call
 
-API gồm các **kiểu, hàm, hằng và hợp đồng hành vi** công khai. Một API có thể được mở rộng mà không sửa ngữ pháp Java; chương trình chỉ cần biên dịch với phiên bản thư viện phù hợp.
+An API consists of public **types, methods, constants, and behavioral contracts**. An API can be extended without changing Java grammar; a program simply needs to compile against the appropriate library version.
 
-Các ví dụ còn dùng rộng rãi:
+Widely used examples:
 
-| API | Hợp đồng dành cho ứng dụng | Lưu ý phân lớp |
+| API | Contract for Applications | Layering Note |
 | --- | --- | --- |
-| `java.util.List` / `List.of` | Tạo và thao tác danh sách; danh sách từ `List.of` không hỗ trợ thao tác thay đổi phần tử/cấu trúc | API tập hợp; cú pháp khai báo biến/generic là ngôn ngữ |
-| `java.lang.String.lines` | Tạo luồng các dòng từ chuỗi | API xử lý chuỗi; bản thân text block là cú pháp |
-| `java.nio.file.Files.readString` | Đọc nội dung tệp thành chuỗi, có thể phát sinh lỗi I/O | API thao tác tệp; việc truy cập tệp liên quan hệ điều hành |
-| `java.net.http.HttpClient` | Gửi HTTP request/nhận response theo hợp đồng API | API mạng; socket/TLS và lịch chạy là công việc của thư viện/runtime/hệ điều hành |
-| `java.security.Signature` | Tạo hoặc kiểm tra chữ ký số thông qua tên thuật toán và security provider | API bảo mật; thuật toán/provider thực thi việc ký |
+| `java.util.List` / `List.of` | Create and work with lists; lists from `List.of` do not support element or structural modification | Collection API; variable declaration and generics syntax belong to the language |
+| `java.lang.String.lines` | Returns a stream of lines from a string | String-processing API; text block itself is syntax |
+| `java.nio.file.Files.readString` | Reads file contents into a string, may throw I/O errors | File API; file access involves the operating system |
+| `java.net.http.HttpClient` | Sends HTTP requests/receives responses per the API contract | Networking API; sockets/TLS and scheduling are handled by libraries/runtime/OS |
+| `java.security.Signature` | Creates or verifies digital signatures via algorithm names and security providers | Security API; the algorithm/provider performs the signing |
 
-Trong bối cảnh Java 15, **EdDSA (JEP 339)** là một ví dụ quan trọng về **bổ sung khả năng bảo mật thông qua API/provider chuẩn**, không phải cú pháp ngôn ngữ. Chẳng hạn:
+In the context of Java 15, **EdDSA (JEP 339)** is an important example of **adding security capabilities through standard APIs/providers**, not language syntax. For instance:
 
 ~~~java
 java.security.Signature verifier =
         java.security.Signature.getInstance("Ed25519");
 ~~~
 
-Đây là **đoạn minh họa bên trong phương thức**; việc dùng thuật toán còn phụ thuộc security provider có hỗ trợ. `getInstance` là API public; `Ed25519` là tên thuật toán; quá trình tính toán chữ ký do provider thực hiện. Không suy ra rằng Java có từ khóa `Ed25519` hoặc JVM có một lệnh bytecode riêng dành cho thuật toán này.
+This is an **illustrative snippet inside a method**; using the algorithm also depends on whether a security provider supports it. `getInstance` is a public API; `Ed25519` is an algorithm name; the signature computation is performed by the provider. Do not infer that Java has an `Ed25519` keyword or that the JVM has a dedicated bytecode instruction for this algorithm.
 
-**Cách nhận diện API “chuẩn”:** tra đặc tả và module tương ứng. Nhiều API Java SE ở các module `java.*` và package `java.*`; cũng có API chuẩn với package `javax.*`, chẳng hạn `javax.crypto`. Ngược lại, package `jdk.*` thường là API/công cụ riêng của JDK, không tự động trở thành hợp đồng chung của mọi triển khai Java SE; `sun.*` và các gói nội bộ càng không nên được coi là API ứng dụng ổn định. Thư viện bên thứ ba như Spring không biến thành Java SE API dù được dùng phổ biến.
+**How to recognize a "standard" API:** check the specification and the corresponding module. Many Java SE APIs live in `java.*` modules and `java.*` packages; there are also standard APIs under `javax.*`, such as `javax.crypto`. By contrast, `jdk.*` packages are typically JDK-specific APIs or tools and do not automatically form a universal contract across all Java SE implementations; `sun.*` and internal packages should never be treated as stable application APIs. Third-party libraries like Spring do not become Java SE APIs just because they are widely used.
 
-## 4. Lớp JVM: thực thi bytecode và quản lý tài nguyên
+## 4. JVM Layer: Executing Bytecode and Managing Resources
 
-JVM nhận các class file hợp lệ theo đặc tả và thực thi những chỉ dẫn cùng quy tắc runtime. Các phần quan trọng:
+The JVM accepts valid class files conforming to the specification and executes their instructions and runtime rules. Key parts include:
 
-1. **Nạp lớp (loading):** bộ nạp lớp đưa định nghĩa class vào môi trường runtime. Tên class, class loader và module có thể ảnh hưởng khả năng tìm thấy lớp.
-2. **Liên kết (linking):** gồm kiểm tra bytecode (verification), chuẩn bị (preparation) và có thể phân giải tham chiếu ký hiệu (resolution) vào thời điểm phù hợp. Không nên coi toàn bộ liên kết luôn hoàn tất ngay khi vừa load class.
-3. **Khởi tạo (initialization):** chạy logic khởi tạo class theo quy tắc JLS/JVMS khi class được sử dụng lần đầu theo các điều kiện đặc tả.
-4. **Thực thi:** JVM thực hiện bytecode, quản lý frame/operand stack và các vùng dữ liệu runtime. JVM cụ thể có thể thông dịch hoặc biên dịch máy bằng **JIT**; ứng dụng không được dựa vào việc có JIT hay một ngưỡng tối ưu cố định.
-5. **Quản lý bộ nhớ:** JVM quản lý cấp phát/thu hồi bộ nhớ heap và garbage collection. Các collector như G1, ZGC, Shenandoah là lựa chọn **triển khai/runtime**, có thể khác nhau giữa nhà cung cấp, phiên bản và cấu hình; chúng không làm thay đổi ý nghĩa của `new` trong ngôn ngữ.
+1. **Loading:** the class loader brings the class definition into the runtime environment. Class name, class loader, and modules can affect whether a class can be found.
+2. **Linking:** includes bytecode verification, preparation, and potentially symbolic reference resolution at the appropriate time. Do not assume all linking always completes immediately upon class loading.
+3. **Initialization:** runs class initialization logic according to JLS/JVMS rules when the class is first actively used under specified conditions.
+4. **Execution:** the JVM executes bytecode, managing frames, operand stacks, and runtime data areas. A specific JVM may interpret or compile to machine code via **JIT**; applications must not rely on the presence of a JIT or a fixed optimization threshold.
+5. **Memory management:** the JVM manages heap allocation/reclamation and garbage collection. Collectors such as G1, ZGC, and Shenandoah are **implementation/runtime** choices that can differ across vendors, versions, and configurations; they do not change the language meaning of `new`.
 
-Một số quy tắc dễ nhầm:
+Commonly confused rules:
 
-- `new ArrayList<>()`: `new` và cú pháp diamond `<>` là **ngôn ngữ**; `ArrayList` là **API**; cấp phát object, tracking heap và GC thuộc **runtime**.
-- `Thread.start()` là **API**; việc thread nào được chạy trước là kết quả của JVM và bộ lập lịch hệ điều hành, trừ các bảo đảm cụ thể của Java Memory Model/happens-before. Đừng dựa vào thứ tự in giữa hai thread không được đồng bộ.
-- `System.gc()` là **API** đưa ra yêu cầu/gợi ý cho runtime; không bảo đảm garbage collection sẽ diễn ra ngay hay một lượng bộ nhớ cụ thể sẽ được thu hồi.
-- `Class.forName(...)` và reflection là **API** tương tác với quá trình nạp class, kiểm tra kiểu và runtime; vì liên quan JVM nên chúng không tự trở thành “cú pháp Java”.
-- **Hidden classes** (JEP 371, có trong Java 15) phục vụ nhu cầu tạo class runtime của framework/công cụ. Đây là năng lực runtime được tiếp cận thông qua API công khai thích hợp như `MethodHandles.Lookup`, không phải từ khóa mới cho lập trình ứng dụng thông thường.
+- `new ArrayList<>()`: `new` and the diamond syntax `<>` belong to the **language**; `ArrayList` is an **API**; object allocation, heap tracking, and GC belong to the **runtime**.
+- `Thread.start()` is an **API**; which thread runs first is determined by the JVM and OS scheduler, except for specific guarantees from the Java Memory Model/happens-before. Never rely on print ordering between two unsynchronized threads.
+- `System.gc()` is an **API** issuing a request/hint to the runtime; it does not guarantee garbage collection will happen immediately or that a specific amount of memory will be reclaimed.
+- `Class.forName(...)` and reflection are **APIs** interacting with class loading, type checking, and the runtime; being JVM-related does not turn them into "Java syntax".
+- **Hidden classes** (JEP 371, introduced in Java 15) serve runtime class-generation needs of frameworks and tools. This is a runtime capability accessed via appropriate public APIs such as `MethodHandles.Lookup`, not a new keyword for ordinary application programming.
 
-**Chú ý:** JVMS đặc tả các nghĩa vụ của JVM, nhưng không bắt buộc mọi máy ảo sử dụng cùng bộ thu gom rác, cùng JIT, cùng chiến lược phân bổ heap hay có cùng tùy chọn dòng lệnh `-XX`. Cần phân biệt **hành vi được Java bảo đảm** với **chi tiết của một bản JVM cụ thể**.
+**Note:** The JVMS specifies the JVM's obligations, but does not require every virtual machine to use the same garbage collector, JIT, heap allocation strategy, or `-XX` command-line flags. Distinguish between **behavior guaranteed by Java** and **details of a specific JVM build**.
 
-## 5. Một chương trình đi qua đủ ba lớp
+## 5. One Program Passing Through All Three Layers
 
-Lưu toàn bộ chương trình sau trong tệp **`LayersDemo.java`**:
+Save the following complete program in **`LayersDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -136,92 +136,92 @@ public class LayersDemo {
 }
 ~~~
 
-Chạy trên JDK 17+ (các API và cú pháp được dùng trong ví dụ cũng có sẵn từ Java 15):
+Run on JDK 17+ (the APIs and syntax used in the example are also available since Java 15):
 
 ~~~bash
 javac LayersDemo.java
 java LayersDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [JAVA, API, JVM]
 ~~~
 
-Đọc mã theo từng lớp:
+Reading the code layer by layer:
 
-| Biểu thức/thành phần | Phân loại chính | Giải thích |
+| Expression / Construct | Primary Classification | Explanation |
 | --- | --- | --- |
-| `public class`, `static`, khai báo biến và generic `List<String>` | Ngôn ngữ | Cú pháp/kiểu được compiler kiểm tra |
-| `"""..."""` | Ngôn ngữ | Text block đã chính thức trong Java 15 |
-| `input.lines()` | API chuẩn | Phương thức `String.lines` |
-| `.map(...)`, `.collect(...)`, `Collectors.toList()` | API chuẩn | Phương thức Stream/Collector |
-| `String::toUpperCase` | **Cả hai:** `::` là cú pháp tham chiếu phương thức; `toUpperCase` là API | Một biểu thức phối hợp cú pháp với phương thức thư viện |
-| `System.out.println(upper)` | API chuẩn | API xuất dữ liệu; I/O được thư viện/runtime hiện thực |
-| Bytecode được sinh, xác minh, chạy, đối tượng được cấp phát | JVM/runtime | Cách thực thi mã đã biên dịch |
+| `public class`, `static`, variable declarations, and generic `List<String>` | Language | Syntax/types checked by the compiler |
+| `"""..."""` | Language | Text block finalized in Java 15 |
+| `input.lines()` | Standard API | `String.lines` method |
+| `.map(...)`, `.collect(...)`, `Collectors.toList()` | Standard API | Stream/Collector methods |
+| `String::toUpperCase` | **Both:** `::` is method reference syntax; `toUpperCase` is an API | One expression combining language syntax with a library method |
+| `System.out.println(upper)` | Standard API | Output API; I/O is implemented by libraries/runtime |
+| Bytecode generated, verified, executed; objects allocated | JVM/runtime | How compiled code is executed |
 
-Kiểm tra mã bytecode bằng công cụ JDK:
+Inspect the bytecode with the JDK tool:
 
 ~~~bash
 javap -c LayersDemo
 ~~~
 
-`javap` cho thấy các bytecode của phương thức. Cấu trúc hiển thị và cách compiler mã hóa một số biểu thức có thể khác theo bản JDK; **bytecode là mức trung gian**, không đồng nghĩa toàn bộ máy ảo sẽ chỉ thông dịch từng lệnh mà không tối ưu.
+`javap` displays the method bytecodes. The exact display structure and how the compiler encodes certain expressions can differ by JDK version; **bytecode is an intermediate level**, meaning the virtual machine will not necessarily just interpret every instruction without optimizing.
 
-Để xác minh API nào sẵn có trong một phiên bản Java mục tiêu khi đang dùng JDK mới, có thể biên dịch bằng `javac --release N` với `N` là phiên bản mà compiler hỗ trợ. Tùy chọn này ràng buộc mức ngôn ngữ, định dạng class file và API chuẩn được công cụ biết cho bản đích; nó **không mô phỏng toàn bộ JVM hay hành vi của hệ điều hành**. Ví dụ kiểm tra rằng chương trình trên không dùng API mới hơn Java 15:
+To verify which APIs are available in a target Java version while using a newer JDK, you can compile with `javac --release N` where `N` is a version supported by the compiler. This option constrains the language level, class file format, and standard APIs known to the tool for that target; it **does not emulate the entire JVM or OS behavior**. For example, to verify that the program above uses no APIs newer than Java 15:
 
 ~~~bash
 javac --release 15 LayersDemo.java
 ~~~
 
-Đây là **kiểm tra tương thích nguồn/API**; khi triển khai thực tế vẫn cần chạy thử trên runtime mục tiêu được hỗ trợ và cập nhật bảo mật.
+This is a **source/API compatibility check**; for real deployment, you still need to test on a supported target runtime with security updates.
 
-## 6. Đọc đúng các thay đổi được nhắc đến quanh Java 15
+## 6. Reading Changes Mentioned Around Java 15 Correctly
 
-Khi gặp một bài viết về “Java 15 features”, trước tiên xác định thay đổi thuộc JLS, thư viện hay JVM; tiếp theo xác định liệu nó đã **final** trong bản đó hay mới ở trạng thái **preview**. Những ví dụ dưới đây vẫn có ý nghĩa trong Java hiện đại:
+When encountering an article about "Java 15 features", first determine whether each change belongs to the JLS, libraries, or JVM; next, determine whether it was **final** in that release or still in **preview**. The examples below remain relevant in modern Java:
 
-| Nội dung | Lớp chính | Mốc chính thức / cách hiểu đúng |
+| Item | Primary Layer | Final Milestone / Accurate Interpretation |
 | --- | --- | --- |
-| **Text Blocks (JEP 378)** | Ngôn ngữ | Hoàn thiện trong **Java 15**; cú pháp nhiều dòng vẫn dùng bình thường |
-| **EdDSA (JEP 339)** | API + security provider | Được bổ sung trong **JDK 15**; lập trình viên dùng API crypto, provider cung cấp triển khai |
-| **Hidden Classes (JEP 371)** | Runtime/JVM + API hỗ trợ | Có từ **Java 15**; phù hợp công cụ/framework sinh class động |
-| **Pattern matching cho `instanceof`** | Ngôn ngữ | Là preview trong Java 15, **hoàn thiện từ Java 16** |
-| **Records** | Ngôn ngữ (có hỗ trợ ở class file/runtime) | Là preview trong Java 15, **hoàn thiện từ Java 16** |
-| **Sealed Classes/Interfaces** | Ngôn ngữ (có quy tắc kiểm tra ở runtime) | Là preview trong Java 15, **hoàn thiện từ Java 17** |
-| **Lựa chọn garbage collector** | JVM triển khai | G1/ZGC/Shenandoah là cơ chế runtime; tính sẵn có và cấu hình phụ thuộc JDK đang chạy |
+| **Text Blocks (JEP 378)** | Language | Finalized in **Java 15**; multi-line syntax remains in standard use |
+| **EdDSA (JEP 339)** | API + security provider | Added in **JDK 15**; developers call crypto APIs, providers supply implementations |
+| **Hidden Classes (JEP 371)** | Runtime/JVM + supporting API | Available since **Java 15**; suited for tools/frameworks generating classes dynamically |
+| **Pattern matching for `instanceof`** | Language | Preview in Java 15, **finalized in Java 16** |
+| **Records** | Language (with class file/runtime support) | Preview in Java 15, **finalized in Java 16** |
+| **Sealed Classes/Interfaces** | Language (with runtime checking rules) | Preview in Java 15, **finalized in Java 17** |
+| **Garbage collector choice** | JVM implementation | G1/ZGC/Shenandoah are runtime mechanisms; availability and configuration depend on the running JDK |
 
-Vì bài học ưu tiên kiến thức còn áp dụng hiện nay, **không sử dụng cú pháp preview cũ, công cụ đã ngừng hỗ trợ hay API nội bộ như một hướng dẫn thực hành**. Các mốc preview chỉ xuất hiện để tránh gọi nhầm thứ tự “giới thiệu” và “chuẩn hóa”.
+Because this lesson prioritizes knowledge that still applies today, **do not use old preview syntax, discontinued tools, or internal APIs as practical guidance**. Preview milestones are included only to avoid confusing "introduced" with "standardized".
 
-## 7. Cách tự phân loại một tính năng mới
+## 7. How to Classify a New Feature Yourself
 
-Áp dụng chuỗi câu hỏi này mỗi khi đọc release notes, tài liệu hoặc một dòng mã khó hiểu:
+Apply this sequence of questions whenever reading release notes, documentation, or an unfamiliar line of code:
 
-1. **Có cú pháp/từ khóa/quy tắc kiểu mới không?** Kiểm tra JLS, mục “language feature” và trạng thái final/preview.
-2. **Có lớp, interface, phương thức, module hoặc hợp đồng công khai mới không?** Kiểm tra Java SE API Specification và trường `Since` trên Javadoc. Đừng đoán chỉ từ tên package.
-3. **Có thay đổi class file, bytecode, class loading, memory model, runtime data area không?** Kiểm tra JVMS hoặc JEP về VM.
-4. **Có nhắc GC, JIT, tùy chọn `-XX`, tối ưu hiệu năng hoặc provider riêng không?** Xác định đó là chi tiết một bản triển khai; tra tài liệu nhà cung cấp, không khái quát thành bảo đảm chung của Java.
-5. **Thay đổi có tác động đồng thời nhiều lớp không?** Nêu từng lớp cụ thể. Ví dụ `record` là cú pháp ngôn ngữ nhưng có metadata class file và runtime support; API reflection có thể đọc thông tin record.
-6. **Phiên bản nào hỗ trợ?** Phân biệt thời điểm JEP được đề xuất/preview, phiên bản hoàn thiện, mức `--release` của compiler và runtime mà ứng dụng thực sự chạy.
+1. **Is there new syntax, a new keyword, or a new type rule?** Check the JLS, the "language feature" section, and final/preview status.
+2. **Is there a new public class, interface, method, module, or behavioral contract?** Check the Java SE API Specification and the `Since` tag in Javadoc. Do not guess from package names alone.
+3. **Are there changes to class files, bytecode, class loading, the memory model, or runtime data areas?** Check the JVMS or VM-related JEPs.
+4. **Does it mention GC, JIT, `-XX` options, performance optimizations, or specific providers?** Identify that as an implementation detail; consult vendor documentation rather than generalizing it into a universal Java guarantee.
+5. **Does the change affect multiple layers at once?** List each specific layer. For example, `record` is language syntax, yet it also has class file metadata and runtime support; reflection APIs can inspect record information.
+6. **Which versions support it?** Distinguish when the JEP was proposed/previewed, the finalized version, the compiler's `--release` level, and the runtime the application actually executes on.
 
-Ba loại tài liệu chính thức có vai trò khác nhau: **JLS** trả lời “mã Java hợp lệ và có nghĩa gì?”, **Java SE API Specification** trả lời “được phép gọi gì và hợp đồng ra sao?”, còn **JVMS** trả lời “class file và VM phải thực thi như thế nào?”. Release notes/JEP giải thích vì sao và khi nào một thay đổi xuất hiện, nhưng không thay cho đặc tả cuối cùng.
+The three official specifications serve distinct roles: the **JLS** answers "what Java code is valid and what does it mean?", the **Java SE API Specification** answers "what may be called and what is the contract?", and the **JVMS** answers "how must class files and the VM execute?". Release notes and JEPs explain why and when a change appeared, but do not replace the final specifications.
 
-## 8. Lỗi phổ biến và cách sửa
+## 8. Common Mistakes and Corrections
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Có `String.lines()` nên Java có cú pháp `lines`.” | `lines` là phương thức **API**; `.` và cú pháp gọi phương thức thuộc **ngôn ngữ**. |
-| “Text block là API Java 15.” | Text block là **cú pháp literal** Java 15; giá trị được tạo là đối tượng `String`. |
-| “JDK 15 có record nên record đã final trong Java 15.” | Record khi đó ở trạng thái **preview**; cú pháp chính thức từ **Java 16**. |
-| “`new`/GC là cùng một tính năng.” | `new` có ngữ nghĩa trong JLS; GC là chiến lược quản lý bộ nhớ của runtime. |
-| “Java API bảo đảm thứ tự các thread.” | Chỉ những quy tắc đồng bộ và Java Memory Model mới tạo bảo đảm liên quan; lịch chạy thực tế có thể khác nhau. |
-| “Chạy tốt trên HotSpot nghĩa là mọi JVM phải có cùng cờ `-XX`.” | Các cờ `-XX` thường là **tùy chọn của triển khai**, không phải hợp đồng Java SE. |
-| “Compiler và JIT là một.” | `javac` tạo bytecode từ mã nguồn; **JIT** là một chiến lược của JVM để tối ưu mã khi chạy. |
-| “Mọi package `jdk.*` đều là API Java SE chuẩn.” | Phải kiểm tra module và đặc tả; API của JDK có thể chỉ được bảo đảm trong sản phẩm JDK cụ thể. |
+| "Since `String.lines()` exists, Java has `lines` syntax." | `lines` is an **API** method; `.` and method-call syntax belong to the **language**. |
+| "Text block is a Java 15 API." | Text block is Java 15 **literal syntax**; the produced value is a `String` object. |
+| "JDK 15 has records, so records were final in Java 15." | Records were in **preview** then; finalized syntax arrived in **Java 16**. |
+| "`new` and GC are the same feature." | `new` has semantics in the JLS; GC is a runtime memory-management strategy. |
+| "Java APIs guarantee thread execution order." | Only synchronization rules and the Java Memory Model provide ordering guarantees; actual scheduling can vary. |
+| "Running well on HotSpot means every JVM must have the same `-XX` flags." | `-XX` flags are typically **implementation options**, not part of the Java SE contract. |
+| "The compiler and JIT are the same thing." | `javac` generates bytecode from source code; **JIT** is a JVM strategy for optimizing code at runtime. |
+| "Every `jdk.*` package is a standard Java SE API." | Check the module and specification; JDK-specific APIs may only be guaranteed in a particular JDK product. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1.** Phân loại các mảnh sau và giải thích một câu cho mỗi mảnh:
+**Exercise 1.** Classify the following parts and explain each in one sentence:
 
 ~~~java
 String text = """
@@ -232,20 +232,20 @@ long count = text.lines().count();
 System.out.println(count);
 ~~~
 
-**Đáp án:** text block và cú pháp khai báo là **ngôn ngữ**; `String.lines`, `Stream.count`, `System.out.println` là **API**; việc bytecode thực thi và thu hồi các đối tượng trung gian là **runtime**. Vì chuỗi chứa hai dòng có nội dung, giá trị in là **`2`**.
+**Answer:** The text block and declaration syntax belong to the **language**; `String.lines`, `Stream.count`, and `System.out.println` are **APIs**; bytecode execution and reclaiming intermediate objects belong to the **runtime**. Because the string contains two non-empty lines, the printed value is **`2`**.
 
-**Bài 2.** “Thay GC của một ứng dụng từ collector A sang collector B đồng nghĩa với cập nhật ngôn ngữ Java”. Đúng hay sai? **Sai.** Đây là thay đổi cấu hình/cơ chế của bản JVM cụ thể; vẫn cần benchmark, kiểm tra độ trễ, throughput, RAM và khả năng hỗ trợ của runtime, nhưng không viết lại cú pháp Java chỉ vì đổi collector.
+**Exercise 2.** "Switching an application's GC from collector A to collector B means updating the Java language." True or false? **False.** This is a configuration/mechanism change of a specific JVM build; you still need to benchmark and check latency, throughput, RAM, and runtime support, but you do not rewrite Java syntax just to change collectors.
 
-**Bài 3.** “Lời gọi `Signature.getInstance("Ed25519")` là tính năng ngôn ngữ mới của Java 15”. Đúng hay sai? **Sai.** Đây là API bảo mật sử dụng một tên thuật toán; JDK/provider cung cấp khả năng EdDSA, còn cú pháp gọi phương thức của Java không thay đổi.
+**Exercise 3.** "The call `Signature.getInstance("Ed25519")` is a new Java 15 language feature." True or false? **False.** This is a security API taking an algorithm name; the JDK/provider supplies EdDSA capability, while Java's method-call syntax did not change.
 
-**Bài 4.** Khi một tính năng vừa thêm cú pháp mới vừa thay đổi metadata class file, chỉ được chọn một nhãn hay không? **Không.** Xác định **lớp chủ đạo và những lớp liên quan**; trường hợp record là một ví dụ.
+**Exercise 4.** When a feature adds both new syntax and class file metadata changes, should you pick only one label? **No.** Identify **the primary layer and the related layers**; `record` is an example of this.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- **Java Language Specification và Java Virtual Machine Specification:** https://docs.oracle.com/javase/specs/
+- **Java Language Specification and Java Virtual Machine Specification:** https://docs.oracle.com/javase/specs/
 - **Java SE 15 & JDK 15 API Specification:** https://docs.oracle.com/en/java/javase/15/docs/api/
 - **JEP 378 — Text Blocks:** https://openjdk.org/jeps/378
 - **JEP 339 — Edwards-Curve Digital Signature Algorithm:** https://openjdk.org/jeps/339
 - **JEP 371 — Hidden Classes:** https://openjdk.org/jeps/371
 
-**Nguyên tắc sử dụng lâu dài:** khi gặp một “tính năng Java”, hãy chỉ rõ **cú pháp được JLS định nghĩa**, **API công khai được đặc tả** và/hoặc **hành vi runtime được JVMS yêu cầu hay JVM triển khai riêng**. Việc gọi tên đúng lớp giúp chọn đúng tài liệu, đánh giá tương thích phiên bản và tránh phụ thuộc vào chi tiết không được bảo đảm.
+**Long-term guiding principle:** Whenever encountering a "Java feature", explicitly separate **syntax defined by the JLS**, **public APIs specified in Java SE**, and/or **runtime behavior required by the JVMS or specific to a JVM implementation**. Naming the right layer helps you consult the right documentation, evaluate version compatibility, and avoid depending on unguaranteed details.

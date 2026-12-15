@@ -1,32 +1,32 @@
-# Thực hành Java 17+: Máy chủ kiểm thử HTTP và quản lý cookie theo phiên
+# Java 17+ Hands-On Practice: HTTP Test Server and Session Cookie Management
 
-## 1. Giới thiệu và mục tiêu
+## 1. Introduction and Objectives
 
-HTTP là giao thức **không lưu trạng thái giữa các request**; máy chủ không tự nhớ một request `GET /me` sau `POST /login` thuộc cùng client. Trong ứng dụng thực tế, **session cookie** thường mang một **session ID vô nghĩa, khó đoán**. Client giữ ID trong cookie và tự gửi lại qua header `Cookie`; server dùng ID để tra một **bản ghi phiên ở phía máy chủ**, kiểm tra hạn sử dụng và trạng thái hiệu lực. Chính bản ghi server mới quyết định request có được chấp nhận hay không.
+HTTP is **stateless across requests**; a server does not automatically remember that `GET /me` following `POST /login` came from the same client. In real applications, a **session cookie** typically carries an **opaque, unpredictable session ID**. The client stores that ID in a cookie and sends it back via the `Cookie` header; the server uses the ID to look up a **server-side session record**, verifying expiration and validity. Ultimately, the server-side record decides whether the request is accepted.
 
-Bài thực hành thuộc chủ đề **Thực hành**, đề mục **“Máy chủ kiểm thử HTTP và quản lý cookie theo phiên”**. Ta tự dựng một **HTTP server nhỏ, chạy cục bộ trên `127.0.0.1` và cổng ngẫu nhiên**, dùng `com.sun.net.httpserver.HttpServer` có sẵn trong JDK; tạo các `java.net.http.HttpClient` dùng `CookieManager` riêng biệt để kiểm tra vòng đời phiên.
+This exercise belongs to the **Hands-on Practice** topic under **"HTTP test server and session cookie management"**. We build a small **local HTTP server bound to `127.0.0.1` on an ephemeral port** using the JDK's `com.sun.net.httpserver.HttpServer`, alongside separate `java.net.http.HttpClient` instances with isolated `CookieManager`s to test the full session lifecycle.
 
-Kết quả đạt được:
+Outcomes achieved:
 
-1. Tạo **máy chủ HTTP loopback-only** bằng `HttpServer.create(new InetSocketAddress(..., 0), backlog)` và đóng nó qua `stop(0)`.
-2. Định nghĩa bốn endpoint: `GET /health`, `POST /login`, `GET /me`, `POST /logout`; nhận diện `200`, `401`, `404` và `405`.
-3. Tạo token phiên bằng `SecureRandom` 32 bytes (256-bit random input), encode Base64URL không padding, dài **43 ký tự**; chỉ trả token trong `Set-Cookie`, không đưa nó vào response body hoặc logs.
-4. Đặt cookie `DEMO_SESSION` với `Path=/`, `HttpOnly`, `SameSite=Lax`, `Max-Age=120`. Giải thích vì sao ví dụ HTTP loopback **không** đặt `Secure`, nhưng HTTPS production **phải** đặt `Secure`.
-5. Dùng `HttpClient.Builder.cookieHandler(CookieManager)`, `CookiePolicy.ACCEPT_ORIGINAL_SERVER` và `CookieStore` để mô phỏng hai cookie jars độc lập.
-6. Kiểm chứng request kế tiếp mang cookie trở lại, và client chưa đăng nhập vẫn nhận `401`.
-7. **Xoay session ID khi đăng nhập lại** và thu hồi ID cũ ở phía server; không chấp nhận ID do client tự bịa ra.
-8. `POST /logout` **thu hồi bản ghi server** và trả cookie xóa với `Max-Age=0`; chỉ xóa cookie phía client là **chưa đủ**.
-9. Phân biệt **thời hạn cookie trong client** với **thời gian hiệu lực session ở server**; dùng đồng hồ giả để kiểm thử `120s` mà không ngủ hai phút.
-10. Hiểu cách Java `CookieManager` có thể gửi cookie dạng `DEMO_SESSION="..."` kèm metadata `$Version`/`$Path`; parser kiểm thử nhận cả dạng quoted/unquoted, vẫn xác nhận ID nghiêm ngặt.
-11. Có chế độ chạy **automated test** và chế độ **`serve` thủ công** để thử bằng `curl`; chế độ serve dùng đồng hồ thực, automated test dùng đồng hồ giả có thể advance.
-12. Biết giới hạn bảo mật: đây **không phải** hệ thống xác thực thật; không có password validation/CSRF protection/TLS/rate limiting/distributed session store. Chỉ sử dụng trong phòng thí nghiệm.
+1. Create a **loopback-only HTTP server** via `HttpServer.create(new InetSocketAddress(..., 0), backlog)` and stop it with `stop(0)`.
+2. Define four endpoints: `GET /health`, `POST /login`, `GET /me`, and `POST /logout`, exercising `200`, `401`, `404`, and `405`.
+3. Generate session tokens via `SecureRandom` using 32 bytes (256 bits of random input), Base64URL-encoded without padding to **43 characters**; return the token only in `Set-Cookie`, never in response bodies or logs.
+4. Issue cookie `DEMO_SESSION` with `Path=/`, `HttpOnly`, `SameSite=Lax`, and `Max-Age=120`. Explain why this local HTTP demo **omits** `Secure`, whereas production HTTPS **must** set `Secure`.
+5. Use `HttpClient.Builder.cookieHandler(CookieManager)`, `CookiePolicy.ACCEPT_ORIGINAL_SERVER`, and `CookieStore` to simulate two independent cookie jars.
+6. Verify subsequent requests send the cookie back, while an unauthenticated client still receives `401`.
+7. **Rotate the session ID upon re-login** and revoke the old ID server-side; reject any client-invented ID.
+8. Have `POST /logout` **revoke the server record** and return a deletion cookie with `Max-Age=0`; deleting the client cookie alone is **insufficient**.
+9. Distinguish **client cookie lifetime** from **server-side session validity**; use a controllable clock to test `120s` expiration without sleeping two minutes.
+10. Understand how Java's `CookieManager` may transmit cookies as `DEMO_SESSION="..."` with `$Version`/`$Path` metadata; our test parser handles both quoted and unquoted forms while validating IDs strictly.
+11. Support both an **automated test** mode and a manual **`serve`** mode for testing with `curl`; `serve` uses real wall time, while automated mode uses an advanceable test clock.
+12. Understand security boundaries: this is **not** a production authentication system; it lacks password verification, CSRF protection, TLS, rate limiting, and distributed session storage. Use strictly in a lab environment.
 
-**Special Note áp dụng nguyên văn:** “Note : Hãy chỉ lấy các kiến thức vẫn còn áp dụng đến hiện giờ, không lấy các kiến thức lỗi thời hoặc đã legacy hiện nay”. Các APIs `HttpServer` (`jdk.httpserver`), `HttpClient` (`java.net.http`), `CookieManager`, `CookieStore`, `HttpCookie`, `SecureRandom`, Java records và `ConcurrentHashMap` đều là APIs hiện hành, đối chiếu Javadoc **Java SE/JDK 26**. Toàn bộ chương trình biên dịch với **`javac --release 17`** và đã chạy thành công trên Windows OpenJDK 24. Không dùng `sun.net.httpserver.*`, `HttpSession` của một servlet container không tồn tại trong bài hoặc API lỗi thời.
+**Verbatim Special Note:** "Note: Take only knowledge still applicable today, do not use outdated or legacy knowledge." `HttpServer` (`jdk.httpserver`), `HttpClient` (`java.net.http`), `CookieManager`, `CookieStore`, `HttpCookie`, `SecureRandom`, Java records, and `ConcurrentHashMap` are all current APIs verified against **Java SE/JDK 26** Javadocs. The program compiles with **`javac --release 17`** and ran cleanly on Windows OpenJDK 24. It avoids `sun.net.httpserver.*`, nonexistent servlet `HttpSession`, and obsolete APIs.
 
-## 2. Kiến trúc bài thực hành
+## 2. Exercise Architecture
 
 ```text
-+-----------------------------+     HTTP trên 127.0.0.1:<port>
++-----------------------------+     HTTP on 127.0.0.1:<port>
 | Client A                    | -------------------------------+
 | HttpClient + CookieManager A|                                |
 | CookieStore A               |                                v
@@ -44,37 +44,37 @@ Kết quả đạt được:
                                         SecureRandom + server-time
 ```
 
-Điểm phân vai:
+Role separation:
 
-- **Server** quyết định ID nào hợp lệ, quyền truy cập và hạn sử dụng, không tin dữ liệu user do client tự ghi vào cookie.
-- **Client** giữ ID và tự gắn header `Cookie` khi gửi request tiếp theo, theo cookie policy/path/host.
-- **`CookieManager`** quản lý cookie cho Java HTTP client; **nó không thay thế** session store hoặc logic xác thực phía server.
-- Hai `CookieManager` riêng biệt không chia sẻ cookie jars. Không gọi `CookieHandler.setDefault(...)` toàn JVM trong ví dụ vì điều đó dễ vô tình chia sẻ cookie state.
-- **Chỉ bind 127.0.0.1**: không lắng nghe `0.0.0.0` hay public interface. Port `0` yêu cầu OS gán một cổng còn rảnh; sau `HttpServer.create` đọc số cổng thật từ `server.getAddress().getPort()`.
+- **Server** decides which IDs are valid, access rights, and expiration, never trusting user claims written into cookies by a client.
+- **Client** holds the ID and attaches the `Cookie` header on follow-up requests per cookie policy, path, and host.
+- **`CookieManager`** manages cookies for a Java HTTP client; **it does not replace** server-side session storage or authentication.
+- Two separate `CookieManager` instances do not share cookie jars. Never call global `CookieHandler.setDefault(...)` in this exercise, as that risks leaking cookie state across clients.
+- **Bind only `127.0.0.1`**: never bind `0.0.0.0` or public interfaces. Port `0` asks the OS for an ephemeral free port; after `HttpServer.create`, read the assigned port via `server.getAddress().getPort()`.
 
-### 2.1. Mọi HTTP request có ngữ cảnh riêng
+### 2.1. Every HTTP Request Has Its Own Exchange
 
-`HttpExchange` đại diện cho một request/response. Handler gọi `getRequestMethod()`, `getRequestURI()`, `getRequestHeaders()`; đặt `Set-Cookie`/`Content-Type` trong `getResponseHeaders()`, sau đó gọi `sendResponseHeaders(status, bodyLength)` và ghi bytes qua `getResponseBody()`. Phải đóng response body stream; ví dụ dùng `try (OutputStream out = ...)`.
+`HttpExchange` represents one request/response pair. The handler reads `getRequestMethod()`, `getRequestURI()`, and `getRequestHeaders()`; writes `Set-Cookie`/`Content-Type` into `getResponseHeaders()`; calls `sendResponseHeaders(status, bodyLength)`; and writes bytes to `getResponseBody()`. Always close the response body stream, e.g., via `try (OutputStream out = ...)`.
 
-**Không** giữ một `HttpExchange` để dùng lại cho request tiếp theo; nó thuộc về đúng một exchange. Session store nằm ngoài các exchanges.
+**Never** retain an `HttpExchange` across requests; it belongs strictly to one exchange. The session store lives outside individual exchanges.
 
-### 2.2. Vì sao chỉ tạo một HttpContext("/")?
+### 2.2. Why Register Only `HttpContext("/")`?
 
-`HttpServer` chọn context theo longest matching path prefix. Nếu chỉ có context `"/"` mà handler không kiểm tra path đầy đủ, một đường dẫn không dự định có thể bị xử lý nhầm. Ví dụ dùng `server.createContext("/", this::handle)` và trong handler **so sánh exact** `"/health"`, `"/login"`, `"/me"`, `"/logout"`; mọi path khác trả `404`. Khi phát triển ứng dụng lớn, nên tách handlers/context/middleware rõ ràng và có test router.
+`HttpServer` matches contexts by longest path prefix. If a single `"/"` context handles requests without checking the full path, unintended paths could be dispatched mistakenly. The example registers `server.createContext("/", this::handle)` and performs **exact comparisons** against `"/health"`, `"/login"`, `"/me"`, and `"/logout"`, returning `404` for everything else. Larger applications should separate handlers, contexts, and middleware cleanly with dedicated router tests.
 
-## 3. HTTP contract của server
+## 3. Server HTTP Contract
 
-| Endpoint | Method | Có cần phiên? | Trả về khi thành công | Lỗi/đặc biệt |
+| Endpoint | Method | Session Required? | Success Response | Error / Special Behavior |
 | --- | --- | --- | --- | --- |
-| `/health` | `GET` | Không | `200` và body `ok` | Method khác → `405` |
-| `/login` | `POST` | Không | `200`, body `logged-in`, header `Set-Cookie` | Luôn cấp phiên demo, **không kiểm tra credentials** |
-| `/me` | `GET` | Có | `200`, body `user=student` | Không có, giả, bị thu hồi hoặc hết hạn → `401` |
-| `/logout` | `POST` | Không bắt buộc | `200`, body `logged-out`, header xóa cookie | Xóa bản ghi server nếu có; lặp lại vẫn `200` |
-| Mọi path khác | Bất kỳ | — | — | `404` body `not-found` |
+| `/health` | `GET` | No | `200`, body `ok` | Other methods → `405` |
+| `/login` | `POST` | No | `200`, body `logged-in`, `Set-Cookie` header | Always issues demo session; **does not verify credentials** |
+| `/me` | `GET` | Yes | `200`, body `user=student` | Missing, forged, revoked, or expired → `401` |
+| `/logout` | `POST` | Optional | `200`, body `logged-out`, cookie-clearing header | Deletes server record if present; repeated calls still `200` |
+| Any other path | Any | — | — | `404` body `not-found` |
 
-Sai HTTP method trên endpoint có khai báo nhận `405 Method Not Allowed`, header `Allow` tương ứng. Request path được kiểm tra **chính xác**, không dựa vào prefix tùy tiện. Server luôn trả `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` trong fixture.
+Using the wrong HTTP method on a known endpoint returns `405 Method Not Allowed` with the corresponding `Allow` header. Request paths are matched **exactly**, not by arbitrary prefixes. The server consistently emits `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff` in the fixture.
 
-### 3.1. Luồng khởi tạo phiên
+### 3.1. Session Creation Flow
 
 ```http
 POST /login HTTP/1.1
@@ -88,18 +88,18 @@ Set-Cookie: DEMO_SESSION=<random-token>; Path=/; HttpOnly; SameSite=Lax; Max-Age
 logged-in
 ```
 
-Ví dụ trên **minh họa protocol**; `<port>` và `<random-token>` là ký hiệu phải thay bằng giá trị thực, không phải output cố định. Token thực được random và **không nên in trong báo cáo/logs**.
+This **illustrates the protocol**; `<port>` and `<random-token>` are placeholders replaced at runtime, not fixed outputs. Real tokens are random and **must not be printed in reports or logs**.
 
-Khi `POST /login` tới:
-1. Đọc cookie phiên cũ **nếu có**, thu hồi token đó ở server store. Đây là rotation khi chuyển sang một phiên đăng nhập mới; không tái sử dụng token do client đưa.
-2. Sinh **32 bytes** với `SecureRandom.nextBytes`; Base64URL without padding cho chuỗi token 43 chars.
-3. Lưu `token -> Session("student", expiresAt = now + 120s)` trong `ConcurrentHashMap`.
-4. Trả `Set-Cookie` trên HTTP response; body chỉ là `logged-in`, không có token.
-5. `CookieManager` của client, nếu policy chấp nhận, lưu cookie theo URI/Path và gửi lại trên request sau.
+When `POST /login` arrives:
+1. Check for an old session cookie **if present** and revoke it in the server store. This rotates the ID upon entering a new login session rather than reusing a client-supplied token.
+2. Generate **32 bytes** with `SecureRandom.nextBytes`; Base64URL-encode without padding to a 43-character token.
+3. Store `token -> Session("student", expiresAt = now + 120s)` in `ConcurrentHashMap`.
+4. Return `Set-Cookie` in the HTTP response; body is only `logged-in`, omitting the token.
+5. Client's `CookieManager`, if permitted by policy, stores the cookie by URI/Path and resends it on subsequent requests.
 
-`POST /login` trong bài **không thực hiện authentication**, mục tiêu là test cookie/session lifecycle. Trên server thực, chỉ cấp phiên **sau khi** xác minh credentials/identity, có rate limiting, chống credential stuffing và step-up auth khi cần.
+`POST /login` here **performs no real authentication**; the exercise focuses on cookie/session lifecycles. Production servers must issue sessions **only after** verifying credentials/identity, with rate limiting, credential-stuffing defenses, and step-up auth where needed.
 
-### 3.2. Luồng request được xác thực bằng phiên
+### 3.2. Session-Authenticated Request Flow
 
 ```http
 GET /me HTTP/1.1
@@ -113,15 +113,15 @@ Cache-Control: no-store
 user=student
 ```
 
-Server:
-- Trích token từ header `Cookie`, không lấy từ URL query, fragment hay response body.
-- Từ chối token thiếu, trùng tên, format không hợp lệ hoặc không tồn tại trong store.
-- Từ chối token có `currentTime >= expiresAt` và xóa bản ghi khi phát hiện.
-- Chỉ trả user nếu bản ghi server tồn tại và chưa hết hạn.
+The server:
+- Extracts the token from the `Cookie` header — never from URL query strings, fragments, or bodies.
+- Rejects missing, duplicate-named, malformed, or nonexistent tokens.
+- Rejects tokens where `currentTime >= expiresAt` and evicts the expired record when detected.
+- Returns the user only when a valid, unexpired server record exists.
 
-Không được tin một cookie chứa trực tiếp `user=admin` hay `role=owner` khi dữ liệu đó chưa được ký/xác minh phù hợp. Bài dùng **opaque session ID**; vai trò/người dùng nằm trong `Session` phía server.
+Never trust a cookie containing raw `user=admin` or `role=owner` without proper cryptographic verification/signing. This lesson uses **opaque session IDs**; user identity and roles stay inside the server-side `Session`.
 
-### 3.3. Luồng logout
+### 3.3. Logout Flow
 
 ```http
 POST /logout HTTP/1.1
@@ -134,61 +134,61 @@ Set-Cookie: DEMO_SESSION=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
 logged-out
 ```
 
-`Max-Age=0` yêu cầu client **xóa cookie**, còn `sessions.remove(token)` **thu hồi quyền** ngay từ phía server (trong giới hạn concurrent requests của fixture). Nếu chỉ yêu cầu trình duyệt xóa cookie mà không thu hồi server record, bản sao ID bị đánh cắp vẫn có thể sử dụng. Test có bước tái phát lại token cũ và khẳng định `401`.
+`Max-Age=0` tells the client to **delete the cookie**, while `sessions.remove(token)` **revokes access immediately server-side** (within the concurrency scope of the fixture). Asking a browser to clear its cookie without revoking the server record allows a stolen copy of the ID to keep working. Our tests replay the old token after logout and assert `401`.
 
-## 4. Cookie không đồng nghĩa với bản ghi phiên
+## 4. A Cookie Is Not the Session Record
 
-| Thành phần | Lưu ở đâu? | Ai chịu trách nhiệm? | Điều kiện hết hiệu lực |
+| Component | Stored Where? | Owned By? | Expiration / Invalidation |
 | --- | --- | --- | --- |
-| Header `Set-Cookie` | Response của server | Server tạo cookie instruction | Browser/client áp dụng nếu chấp nhận |
-| Header `Cookie` | Request từ client | Client gửi theo cookie store/policy | Phụ thuộc client |
-| `HttpCookie` | `CookieStore` của Java client | `CookieManager` | `Max-Age`/`Expires`/policy theo client clock |
-| `Session` | `ConcurrentHashMap` của server thử nghiệm | Server | `expiresAt`, logout, rotation, process shutdown |
-| Session ID | Trong cookie và key của server session map | Sinh phía server; client chỉ giữ và gửi | Thu hồi/xóa/expire, không được suy đoán từ username |
+| `Set-Cookie` header | Server response | Server constructs instruction | Client applies if policy accepts |
+| `Cookie` header | Client request | Client sends per store/policy | Depends on client |
+| `HttpCookie` | Java client `CookieStore` | `CookieManager` | `Max-Age`/`Expires`/policy via client clock |
+| `Session` | Lab server `ConcurrentHashMap` | Server | `expiresAt`, logout, rotation, process shutdown |
+| Session ID | In cookie and server map key | Server-generated; client holds and returns | Revoked/removed/expired; never predictable from username |
 
-**Hai bộ đếm giờ độc lập:** Trong automated test, `now` của server có thể nhảy từ `2026-01-01T00:00:00Z` sang `00:02:01Z` ngay lập tức; `HttpCookie` của client vẫn dùng **đồng hồ thật của JVM** và có thể chưa đánh dấu cookie hết hạn. Dù client vẫn gửi ID đó, server **phải trả `401`** vì server-side TTL đã hết.
+**Two independent clocks:** In automated tests, server `now` jumps from `2026-01-01T00:00:00Z` to `00:02:01Z` instantaneously; the client's `HttpCookie` still uses **real JVM wall time** and has not expired the cookie yet. Even though the client keeps sending the ID, the server **must return `401`** because the server-side TTL has expired.
 
-**Không đợi 120 giây trong unit/integration test:** dùng đồng hồ giả điều khiển được để test nhanh và ổn định. Ngược lại, chế độ `serve` thủ công của ví dụ dùng `Instant.now()` thật, do đó TTL của server cũng trôi theo thời gian thực. Không để một server thử tay dùng đồng hồ cố định — điều đó sẽ khiến session không bao giờ hết hạn ở phía server.
+**Do not sleep 120 seconds in unit/integration tests:** use an injectable controllable clock for fast, deterministic tests. Conversely, manual `serve` mode uses real `Instant.now()`, so server TTL advances in real time. Never run a manual-test server on a frozen clock, or sessions would never expire server-side.
 
-### 4.1. Cookie trình duyệt theo phiên và session ID là hai khái niệm
+### 4.1. Browser Session Cookies vs Session IDs
 
-- **Session cookie của browser** thường nghĩa là cookie **không có `Max-Age`/`Expires`**; browser giữ theo lifecycle phiên của nó (có thể được khôi phục bằng session restore, không phải ranh giới bảo mật đáng tin).
-- **Cookie chứa session ID** chỉ nói nó mang ID tham chiếu đến phiên server; nó **có thể** có `Max-Age`.
-- Ví dụ dùng `Max-Age=120` để kiểm chứng client expiry header, nên đó là một cookie có **hạn lưu trữ 120 giây**, nhưng nội dung vẫn là session ID.
-- Server phải có TTL độc lập. Không ủy quyền xác định session validity hoàn toàn cho browser cookie deletion.
+- A **browser session cookie** usually means a cookie **omitting `Max-Age`/`Expires`**; the browser retains it for its session lifetime (which may still survive browser restarts via session restore, so it is not a reliable security boundary).
+- A **cookie carrying a session ID** simply means its value references a server session; it **may** carry `Max-Age`.
+- The example sets `Max-Age=120` to test client-expiry headers, giving the cookie a **120-second storage lifetime** while still holding an opaque session ID.
+- The server must enforce an independent TTL. Never delegate session validity solely to browser cookie deletion.
 
-Nếu muốn browser-session cookie, có thể **bỏ `Max-Age`/`Expires` khỏi Set-Cookie**, nhưng vẫn phải áp server-side expiration/revocation. Chỉ xóa browser cookie không thay thế logout server.
+If you want a browser-session cookie, **omit `Max-Age`/`Expires`** from `Set-Cookie`, while still enforcing server-side expiration and revocation. Deleting the browser cookie never replaces server logout.
 
-### 4.2. Cookie host và path
+### 4.2. Cookie Host and Path
 
-Bài **không ghi `Domain`** vào `Set-Cookie`, vì muốn host-only cookie. Cookie scope theo host/path; **port không tạo một ranh giới cách ly cookie như origin**, nên dùng chung host với hai service ở ports khác nhau có thể gây va chạm tên cookie. Trong test chỉ có một server loopback, cần mỗi client có CookieManager riêng.
+The lesson **omits `Domain`** from `Set-Cookie` to issue a host-only cookie. Cookies are scoped by host and path; **ports do not isolate cookies like origins do**, so running two services on different ports of the same host can cause cookie name collisions. Our test runs one loopback server and gives each simulated client its own `CookieManager`.
 
-`Path=/` giúp cookie được gửi tới cả `/me` và `/logout`. Đây là routing scope **không phải** authorization mechanism: không dùng Path để ngăn JavaScript ở các đường dẫn khác đánh cắp cookie. Trong production, dùng `Domain` và `Path` càng hẹp càng tốt mà không phá luồng ứng dụng; ưu tiên cookie name prefix `__Host-` trên HTTPS khi phù hợp.
+`Path=/` ensures the cookie is sent to both `/me` and `/logout`. Path is a routing scope, **not** an authorization boundary: never rely on `Path` to block JavaScript on other paths from accessing cookies. In production, scope `Domain` and `Path` as narrowly as workflows permit, and prefer the `__Host-` prefix over HTTPS when applicable.
 
-### 4.3. HttpOnly, SameSite, Secure
+### 4.3. `HttpOnly`, `SameSite`, `Secure`
 
-| Thuộc tính | Tác dụng chính | Giới hạn cần nhớ |
+| Attribute | Primary Effect | Key Limitation |
 | --- | --- | --- |
-| `HttpOnly` | Browser không cho script đọc giá trị qua `document.cookie` | Không ngăn XSS gửi các request kèm cookie |
-| `SameSite=Lax` | Browser hạn chế gửi cookie trong một số cross-site requests | Chỉ phòng thủ bổ trợ chống CSRF; không thay CSRF token/Origin validation |
-| `Secure` | Chỉ gửi cookie qua HTTPS (có ngoại lệ đặc biệt của browser cho localhost) | Không bảo vệ khi server không dùng TLS hoặc token bị đánh cắp từ nơi khác |
-| `Path=/` | Client gửi cookie tới các paths phù hợp | Không phải cơ chế access control |
-| Không có `Domain` | Host-only cookie | Cookie còn có thể áp dụng giữa các ports cùng host |
-| `Max-Age=120` | Client được yêu cầu hết hạn sau 120 giây | Không thay thế server TTL |
-| `Max-Age=0` | Client được yêu cầu xóa cookie | Không hủy session server nếu server không revoke |
+| `HttpOnly` | Browser blocks script access via `document.cookie` | Does not stop XSS from sending authenticated requests |
+| `SameSite=Lax` | Browser restricts cookie sending on certain cross-site requests | Defense-in-depth only; does not replace CSRF tokens or Origin checks |
+| `Secure` | Sent only over HTTPS (with browser exceptions for localhost) | Does not protect if server skips TLS or tokens leak elsewhere |
+| `Path=/` | Client sends cookie to matching paths | Not an access-control mechanism |
+| No `Domain` | Host-only cookie | Still shared across ports on the same host |
+| `Max-Age=120` | Instructs client to expire after 120 seconds | Does not replace server TTL |
+| `Max-Age=0` | Instructs client to delete cookie | Does not end server session unless server revokes |
 
-**Quan trọng:** Ví dụ chỉ chạy HTTP trên loopback nên **không** đặt `Secure`, để Java HttpClient gửi cookie được khi dùng `http://127.0.0.1`. **Tuyệt đối không sao chép cấu hình không có Secure sang production**: triển khai HTTPS và dùng `Secure; HttpOnly; SameSite=Strict/Lax` theo yêu cầu ứng dụng. Có thể dùng cookie `__Host-SESSION` trên HTTPS với `Secure; Path=/` và không có Domain. Không dùng tên `__Host-` cho cookie HTTP không có Secure — không đáp ứng ràng buộc tên prefix ở browser.
+**Important:** Because the lab runs plain HTTP on loopback, it **omits** `Secure` so Java `HttpClient` attaches the cookie to `http://127.0.0.1`. **Never copy a `Secure`-less configuration to production**: deploy end-to-end HTTPS with `Secure; HttpOnly; SameSite=Strict/Lax` per requirements. On HTTPS, consider `__Host-SESSION` with `Secure; Path=/` and no `Domain`. Never name a non-`Secure` HTTP cookie `__Host-` — browsers reject it per prefix rules.
 
-### 4.4. Java HttpCookie không phải trình duyệt web
+### 4.4. Java `HttpCookie` Is Not a Web Browser
 
-`java.net.HttpCookie` trong JDK cung cấp hỗ trợ **một phần** cho RFC 6265 và các cookie specs cũ; `CookieManager` quản lý `CookieStore`/policy, **không** triển khai đầy đủ các chính sách browser hiện đại như SameSite theo top-level-site context. Trong fixture:
-- Header `Set-Cookie` **chứa** `SameSite=Lax` (được test bằng text trên response).
-- `HttpCookie.isHttpOnly()`, `getPath()` và `getMaxAge()` được kiểm chứng trong Java CookieStore.
-- **Không** dùng `CookieManager` test làm bằng chứng browser thực sẽ áp dụng SameSite/CSRF như thế nào. Muốn xác minh behavior browser, chạy browser integration tests riêng.
+`java.net.HttpCookie` provides **partial** support for RFC 6265 and older cookie specs; `CookieManager` manages `CookieStore`/policy and **does not** enforce modern browser rules like top-level-site `SameSite` semantics. In our fixture:
+- The `Set-Cookie` header **contains** `SameSite=Lax` (verified as response text).
+- `HttpCookie.isHttpOnly()`, `getPath()`, and `getMaxAge()` are verified in Java's `CookieStore`.
+- **Never** treat `CookieManager` test passes as proof of how real web browsers enforce `SameSite` or CSRF defenses. Run real browser integration tests when browser behavior matters.
 
-## 5. Java CookieManager và tình huống Cookie header có dấu ngoặc kép
+## 5. Java `CookieManager` and Quoted `Cookie` Headers
 
-### 5.1. Cấu hình client đúng cách
+### 5.1. Proper Client Setup
 
 ```java
 CookieManager manager = new CookieManager(
@@ -199,43 +199,43 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **snippet**, đầy đủ import/context ở file mã mục 8. `CookieManager(null, ...)` tạo in-memory CookieStore; `CookiePolicy.ACCEPT_ORIGINAL_SERVER` chỉ nhận cookie theo policy origin server. Không bắt buộc phải gọi global `CookieHandler.setDefault`. Khi cần hai người dùng tách biệt, tạo **hai CookieManagers và hai HttpClients** khác nhau.
+This is a **snippet**; full imports and context appear in Section 8. `CookieManager(null, ...)` uses an in-memory `CookieStore`; `CookiePolicy.ACCEPT_ORIGINAL_SERVER` accepts cookies only matching the origin server policy. Never call global `CookieHandler.setDefault`. To simulate two separate users, instantiate **two separate `CookieManager`s and `HttpClient`s**.
 
-Các loại:
-- `java.net.CookieHandler`: abstraction cho cookie request/response handling.
-- `java.net.CookieManager`: implementation phối hợp policy và store.
-- `java.net.CookieStore`: lưu, liệt kê, xóa cookies; `getCookies()` không phải “toàn bộ session server”.
-- `java.net.HttpCookie`: object mô tả name/value/domain/path/max-age/HttpOnly/Secure/version.
-- `java.net.http.HttpClient`: JDK client hiện đại, gắn CookieHandler thông qua builder.
-- `CookiePolicy.ACCEPT_NONE`: chủ động từ chối tất cả cookies nhận được; login response có thể `200` nhưng request sau không giữ được session.
+Key types:
+- `java.net.CookieHandler`: cookie request/response hook abstraction.
+- `java.net.CookieManager`: default implementation pairing policy and store.
+- `java.net.CookieStore`: stores, lists, and deletes cookies; `getCookies()` is not "all server sessions."
+- `java.net.HttpCookie`: models name/value/domain/path/max-age/`HttpOnly`/`Secure`/version.
+- `java.net.http.HttpClient`: modern JDK HTTP client accepting a `CookieHandler` via its builder.
+- `CookiePolicy.ACCEPT_NONE`: rejects all received cookies; login may return `200`, yet subsequent requests carry no session.
 
-### 5.2. Khác biệt thực đã gặp trong kiểm thử
+### 5.2. Real Quirk Encountered During Testing
 
-Lúc đầu server chỉ kiểm tra regex trên cookie value raw và bị `401` sau khi client đã nhận cookie. Nguyên nhân: trên JVM thử nghiệm, Java `CookieManager` gửi dạng **versioned/quoted**:
+Initially, the server validated a regex directly on the raw cookie value and returned `401` right after the client received a cookie. The reason: on the tested JVM, Java's `CookieManager` sent cookies in **versioned/quoted** form:
 
 ```text
 Cookie: $Version="1"
 Cookie: DEMO_SESSION="<base64url-value>";$Path="/";$Domain="127.0.0.1"
 ```
 
-Đây là **minh họa cú pháp**, Java HTTP API có thể kết hợp/sắp xếp các Cookie headers khác nhau, không cam kết byte-for-byte như hai dòng trên. `<base64url-value>` là token placeholder, không phải secret thật. `$Version`, `$Path` và `$Domain` trong output này là metadata theo cách Java cookie client biểu diễn; **không nên coi chúng là session cookie mới**.
+This **illustrates syntax**; Java's HTTP stack may combine or order `Cookie` headers differently without guaranteeing exact byte formatting. `<base64url-value>` is a placeholder, not a real secret. `$Version`, `$Path`, and `$Domain` are versioned-cookie metadata emitted by Java's client; **do not treat them as separate session cookies**.
 
-Server lab:
-1. Đọc **tất cả** Cookie header values.
-2. Tách các pairs theo `;`, chỉ tìm tên `DEMO_SESSION` chính xác.
-3. Cho phép giá trị unquoted hoặc có **một cặp dấu `"..."` ở hai đầu**.
-4. Bỏ dấu `"` nếu hợp lệ, rồi **yêu cầu chính xác 43 ký tự Base64URL**.
-5. Nếu có **hai cookies cùng tên** hoặc token không hợp lệ, trả unauthenticated, không đoán cái nào ưu tiên.
+The lab server:
+1. Reads **all** `Cookie` header values.
+2. Splits pairs on `;`, looking strictly for `DEMO_SESSION`.
+3. Accepts either unquoted values or values wrapped in **one pair of `"..."` quotes**.
+4. Strips valid surrounding quotes, then **requires exactly 43 Base64URL characters**.
+5. If **duplicate cookies with the same name** appear or the token is invalid, returns unauthenticated without guessing precedence.
 
-Parser này được viết **giới hạn cho ID format của bài lab**, không phải một RFC 6265 parser tổng quát. Trong production, nên dùng HTTP framework/cookie library có parser được kiểm thử toàn diện, bảo vệ khỏi duplicate cookie names, malformed quoting/attributes và header injection.
+This parser is **intentionally scoped to the lab's ID format**, not a general RFC 6265 parser. Production systems should rely on well-tested HTTP framework/cookie parsers hardened against duplicate cookie names, malformed quoting/attributes, and header injection.
 
-### 5.3. Không tin Cookie header là các thuộc tính của Set-Cookie
+### 5.3. Never Trust Request `Cookie` Headers as `Set-Cookie` Attributes
 
-Request header `Cookie` thường chỉ chứa `name=value`. `HttpOnly`, `Secure`, `SameSite`, `Path` và `Max-Age` là **thuộc tính hướng dẫn client khi nhận `Set-Cookie`**, không phải flags do server đọc được từ request để quyết định ủy quyền. Nếu client tự gửi một token hợp lệ từ nơi khác, các flags không chứng minh nó là request an toàn. Server phải xác thực session record và origin/CSRF requirements riêng.
+Request `Cookie` headers normally carry only `name=value`. `HttpOnly`, `Secure`, `SameSite`, `Path`, and `Max-Age` are **client instructions in `Set-Cookie`**, not authorization flags echoed by the client. Even if a client sends a valid token from elsewhere, those attributes prove nothing about request origin. Validate session records and origin/CSRF rules server-side.
 
-## 6. Thiết kế server session: phát hành, giữ, xoay và thu hồi
+## 6. Server Session Design: Issue, Store, Rotate, Revoke
 
-### 6.1. Random session identifier
+### 6.1. Random Session Identifier
 
 ```java
 byte[] bytes = new byte[32];
@@ -244,74 +244,74 @@ String token = Base64.getUrlEncoder()
         .withoutPadding().encodeToString(bytes);
 ```
 
-Đây là snippet độc lập về token. Mỗi token có **32 random bytes** (nếu CSPRNG nguồn entropy tốt) và Base64URL without padding dài **43 ký tự**; không cần cho token chứa username, role, password hay một chuỗi đếm tăng dần. Không dùng `Random` hoặc `Math.random()` làm nguồn ID phiên bảo mật.
+Standalone token snippet. Each token contains **32 random bytes** (given a healthy CSPRNG entropy source), encoding to **43 Base64URL characters** without padding; never embed usernames, roles, passwords, or incrementing counters in tokens. Never use `Random` or `Math.random()` for security-sensitive session IDs.
 
-JDK `SecureRandom` cung cấp CSPRNG được thiết kế cho trường hợp này, nhưng production còn cần key/storage lifecycle/availability, không chỉ RNG.
+JDK's `SecureRandom` supplies a CSPRNG suited for this, though production also requires key/storage lifecycle management and availability planning beyond RNG alone.
 
-### 6.2. Server-side store
+### 6.2. Server-Side Store
 
-Mỗi bản ghi `Session` là một Java record bất biến:
+Each `Session` record is an immutable Java record:
 
 ```java
 private record Session(String user, Instant expiresAt) {}
 private final Map<String, Session> sessions = new ConcurrentHashMap<>();
 ```
 
-Đây là snippet trong `TestServer`. Token là **key** của map; user + expiresAt nằm ở server. `ConcurrentHashMap` hỗ trợ truy cập từ các HTTP worker threads khác nhau, nhưng đây chỉ là **in-memory store của một process**, mất hết khi JVM dừng; không có persistence/distributed coordination, quotas, background purge hoặc authentication middleware. Dùng Redis/DB/session module của framework đã được kiểm chứng cho production.
+Snippet inside `TestServer`. The token is the **map key**; `user` and `expiresAt` remain server-side. `ConcurrentHashMap` supports concurrent HTTP worker threads, yet remains an **in-memory single-process store** lost upon JVM exit, lacking persistence, distributed coordination, quotas, background sweeping, and auth middleware. Use Redis, a database, or your framework's vetted session module in production.
 
-**Lưu ý race:** `ConcurrentHashMap` không tự khiến tổ hợp `get -> check expiry -> respond` thành transaction với logout. Một request có thể đã đọc session trước lúc concurrent logout thu hồi. Bài kiểm thử tuần tự cho correctness cơ bản, **không** chứng minh strong revocation semantics trong mọi race. Production cần thiết kế chính sách concurrency và authorization recheck phù hợp.
+**Concurrency note:** `ConcurrentHashMap` does not make `get -> check expiry -> respond` transactional with respect to concurrent logout. An in-flight request can read a session moments before a concurrent logout removes it. The test suite runs sequentially to verify baseline correctness, **not** linearizable revocation across arbitrary thread races. Production sensitive endpoints need explicit concurrency and re-authorization designs.
 
-### 6.3. Rotation và session fixation
+### 6.3. Rotation and Session Fixation
 
-Ở `POST /login`:
-- Nếu client có **token cũ đã phát hành**, server remove record đó.
-- Server **luôn sinh token mới** bằng CSPRNG rồi lưu record.
-- Không dùng token do client tự bịa để “tạo session tương ứng”.
-- Token cũ không còn hợp lệ, ngay cả khi một client khác cố gửi lại.
+On `POST /login`:
+- If the client sent an **existing issued token**, the server removes that old record.
+- The server **always generates a fresh token** via CSPRNG and stores the new record.
+- Never accept a client-invented token to "activate a matching session."
+- Old tokens cease working immediately, even if another client replays them.
 
-Điều này thực hành phần quan trọng của phòng chống **session fixation**. Trong production phải rotate session **sau một lần xác thực hoặc thay đổi quyền thực tế**, không chỉ mỗi request login giả lập.
+This practices a key part of **session fixation** defense. Production must rotate sessions **after real authentication or privilege escalation**, not on an unauthenticated demo endpoint.
 
-### 6.4. Logout là server revocation, không chỉ cookie deletion
+### 6.4. Logout Means Server Revocation, Not Just Cookie Deletion
 
-Khi logout, thu hồi key ở `sessions` và gửi `Set-Cookie` xóa; trong test, client có token cũ nhưng server không còn session record nên `GET /me` trả `401`. Không để dữ liệu người dùng nhạy cảm được cache bởi intermediary; ví dụ đặt `Cache-Control: no-store`. Session tokens không nên nằm trong URL, request logs hoặc analytics tags.
+On logout, remove the key from `sessions` and send a clearing `Set-Cookie`; in our test, a client replaying the old token receives `401` because the server record is gone. Never let intermediaries cache user-specific data: set `Cache-Control: no-store`. Keep session tokens out of URLs, request logs, and analytics tags.
 
-### 6.5. Expiry: check server ở mỗi protected request
+### 6.5. Expiration: Check Server-Side on Every Protected Request
 
-`Session` chứa `expiresAt`. Khi protected request đến:
-- Chỉ cho phép khi `currentTime().isBefore(session.expiresAt())`.
-- `now == expiresAt` đã là **hết hạn**, không dùng `<=` sai biên.
-- Dùng `sessions.remove(token, session)` để tránh xóa bản ghi khác bị thay thế đồng thời khi phát hiện expiry.
-- Trong fixture, record hết hạn chỉ được dọn khi bị truy cập, không có background job. Vì vậy với nhiều phiên không bao giờ được truy cập lại, map có thể lớn lên. Production cần TTL store và cơ chế eviction/cleanup có giới hạn.
+`Session` carries `expiresAt`. When a protected request arrives:
+- Allow only if `currentTime().isBefore(session.expiresAt())`.
+- `now == expiresAt` is **expired**; avoid off-by-one `<=` errors.
+- Call `sessions.remove(token, session)` so an expired cleanup never deletes a newer session concurrently inserted under the same key.
+- In this fixture, expired entries are evicted lazily on access with no background reaper. Unaccessed sessions would stay in memory indefinitely; production needs bounded TTL stores and active eviction.
 
-**Server test clock** là `AtomicReference<Instant>` giả lập; **serve clock** dùng `Instant.now()` thật. Đây là cách tách **test determinism** và **đúng semantics khi thử thủ công**.
+**Test server clock** uses a mocked `AtomicReference<Instant>`; **serve clock** uses real `Instant.now()`. This cleanly separates **test determinism** from **real-time manual testing**.
 
-## 7. Chạy chương trình và chuẩn bị môi trường
+## 7. Running the Program and Environment Setup
 
-### 7.1. Yêu cầu
+### 7.1. Requirements
 
-- **JDK 17+** có module `jdk.httpserver` (có trên các OpenJDK/JDK builds thông thường, nhưng có thể không có trong custom `jlink` runtime image).
-- Terminal PowerShell/cmd/POSIX shell và quyền bind loopback port.
-- Không cần Gradle/Maven/Spring, cơ sở dữ liệu, Internet, proxy, chứng chỉ TLS hay dependencies bên thứ ba.
-- Chạy từ một **thư mục thử nghiệm riêng**. Không bind public interface hoặc dùng sample này làm service xác thực.
+- **JDK 17+** including module `jdk.httpserver` (present in standard OpenJDK/JDK distributions, though possibly omitted from custom `jlink` images).
+- PowerShell/cmd/POSIX shell and permission to bind a loopback port.
+- No Gradle, Maven, Spring, database, Internet, proxy, TLS certificates, or third-party dependencies needed.
+- Run from an **isolated lab directory**. Never bind public interfaces or deploy this sample as a real authentication service.
 
-Các Java packages được dùng:
-- `com.sun.net.httpserver.HttpServer`/`HttpExchange` trong **module `jdk.httpserver`** (đây là *supported documented JDK-specific API*, khác các internal `sun.*` packages).
-- `java.net.http.HttpClient`/`HttpRequest`/`HttpResponse` trong `java.net.http`.
-- `java.net.CookieManager`/`CookiePolicy`/`HttpCookie` trong `java.base`.
-- `java.security.SecureRandom`, `java.time.Instant`, `java.util.concurrent.*` trong các standard JDK modules.
+Java packages used:
+- `com.sun.net.httpserver.HttpServer`/`HttpExchange` in **module `jdk.httpserver`** (a *supported documented JDK-specific API*, distinct from unsupported internal `sun.*` packages).
+- `java.net.http.HttpClient`/`HttpRequest`/`HttpResponse` in `java.net.http`.
+- `java.net.CookieManager`/`CookiePolicy`/`HttpCookie` in `java.base`.
+- `java.security.SecureRandom`, `java.time.Instant`, and `java.util.concurrent.*` in standard JDK modules.
 
-### 7.2. Tên source file và lệnh biên dịch
+### 7.2. Source Filename and Compile Commands
 
-Lưu toàn bộ mã mục 8 vào file tên **`SessionHttpDemo.java`**. Từ terminal ở đúng thư mục:
+Save Section 8's source into **`SessionHttpDemo.java`**. From a terminal in that directory:
 
 ```bash
 javac --release 17 --add-modules jdk.httpserver SessionHttpDemo.java
 java --add-modules jdk.httpserver SessionHttpDemo
 ```
 
-Lệnh trên đã **biên dịch và chạy thành công trên OpenJDK 24 Windows**; `--release 17` yêu cầu Java source/API compatibility với Java 17. Nếu toolchain thực sự là JDK 17, lệnh tương tự vẫn hợp lệ.
+Verified **compiling and running cleanly on Windows OpenJDK 24**; `--release 17` targets Java 17 source/API compatibility. The same commands apply directly on JDK 17.
 
-Với một project named module, module descriptor cần `requires jdk.httpserver;` và `requires java.net.http;` khi code gọi trực tiếp các APIs đó:
+In a named-module project, `module-info.java` needs `requires jdk.httpserver;` and `requires java.net.http;`:
 
 ```java
 module demo.httpsessions {
@@ -320,32 +320,32 @@ module demo.httpsessions {
 }
 ```
 
-`module-info.java` ở đây là **snippet dành cho project modular**, không đặt cùng file source đơn của bài và không phải điều kiện cần cho classpath example.
+This `module-info.java` is a **snippet for modular projects** — do not place it in the single-file demo directory, and it is unnecessary for classpath execution.
 
-### 7.3. Chế độ tự kiểm thử và chế độ serve
+### 7.3. Automated Self-Test Mode vs `serve` Mode
 
-Không truyền arguments: chương trình mở server trên cổng tự gán, thực hiện tất cả checks, in kết quả rồi **stop server** tự động.
+With no arguments: the program binds an ephemeral port, runs all assertions, prints results, and **stops the server** automatically.
 
-Truyền `serve`:
- 
+Passing `serve`:
+
 ```bash
 java --add-modules jdk.httpserver SessionHttpDemo serve
 ```
 
-Stdout có dạng:
+Stdout looks like:
 
 ```text
 server=http://127.0.0.1:<ephemeral-port>
 stop=press-enter
 ```
 
-Số cổng thật khác mỗi lần chạy. Giữ terminal server đang mở, dùng **một terminal thứ hai** để gửi HTTP requests. Bấm Enter vào terminal server để dừng (`System.in.read()`); trong môi trường stdin đã đóng, serve mode sẽ kết thúc ngay, vì vậy nên dùng terminal tương tác.
+The actual port varies per run. Keep the server terminal open and send HTTP requests from a **second terminal**. Press Enter in the server terminal to exit (`System.in.read()`); when stdin is closed, `serve` mode exits immediately, so run it in an interactive terminal.
 
-**Serve mode dùng đồng hồ thật** nên session server hết hạn sau khoảng 120 giây thực kể từ khi phát hành, còn automated test không phải chờ. Nếu máy đổi giờ đột ngột, `Instant.now()` cũng thay đổi; production có thể cần chính sách time synchronization và monotonic elapsed time cho idle timeout.
+**`serve` mode uses the real wall clock**, so sessions expire ~120 real seconds after creation, whereas automated tests advance instantly. Because wall-clock `Instant.now()` can jump on system clock changes, production idle timeouts often pair wall clocks with monotonic elapsed time.
 
-## 8. Source hoàn chỉnh `SessionHttpDemo.java` — đã QA
+## 8. Complete QA-Verified Source `SessionHttpDemo.java`
 
-Chương trình tự chứa một class public, một Java record private, một HTTP test server, một HttpClient test wrapper và toàn bộ assertions. Các tên `alice` và `bob` chỉ là hai **cookie jars giả lập**, không đại diện người dùng được xác thực thật.
+Self-contained single public class, private Java record, HTTP test server, `HttpClient` wrapper, and full assertions. Names `alice` and `bob` merely represent two **simulated cookie jars**, not real authenticated users.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -702,36 +702,36 @@ public final class SessionHttpDemo {
 }
 ```
 
-### 8.1. Điểm cần đọc trong mã
+### 8.1. Key Parts to Inspect in the Code
 
-- **TestServer** khởi tạo `HttpServer` trên `127.0.0.1` port `0`, dùng `Executors.newFixedThreadPool(4)` và dọn bằng `server.stop(0)` + `workers.shutdownNow()` khi đóng.
-- **findSessionCookie** đọc header thực; trim quotes nếu cả hai đầu có dấu kép, từ chối duplicate/malformed token, không lấy tên metadata `$Path` làm session.
-- **handle** dispatch exact methods/paths, trả HTTP statuses, không dùng business framework.
-- **Session** là record immutable `(user, expiresAt)`; `ConcurrentHashMap` là session store trong process.
-- **SecureRandom** tạo token mới cho mỗi lần login; `sessions.remove(previous)` thực hiện rotation.
-- **currentTime()** dùng đồng hồ giả khi automated test, đồng hồ `Instant.now()` thật khi `serve`. Đây là một khác biệt chủ động.
-- **TestClient** tạo CookieManager riêng gắn với một HttpClient; không phụ thuộc global default.
-- **replayClient** được dùng **chỉ trong test** để mô phỏng việc một client giữ một ID được cung cấp (bịa, cũ hoặc hết hạn). Đây không phải hướng dẫn thu thập session IDs của người khác.
-- **check** ném `AssertionError` nếu sai và tăng bộ đếm nếu đúng. Vì vậy `name=true` chỉ được in khi check đó PASS.
-- **main** với không arguments chạy 54 assertions; có `serve` mở HTTP server tương tác để thử thủ công rồi thoát khi Enter.
+- **`TestServer`** binds `HttpServer` on `127.0.0.1` port `0`, uses `Executors.newFixedThreadPool(4)`, and cleans up with `server.stop(0)` + `workers.shutdownNow()` on close.
+- **`findSessionCookie`** parses real headers, strips surrounding quotes if both ends are double-quoted, rejects duplicates/malformed tokens, and ignores `$Path` metadata.
+- **`handle`** dispatches exact methods/paths and returns HTTP statuses without any business framework.
+- **`Session`** is an immutable `(user, expiresAt)` record; `ConcurrentHashMap` serves as the in-process store.
+- **`SecureRandom`** generates a fresh token per login; `sessions.remove(previous)` handles rotation.
+- **`currentTime()`** uses a mocked clock in automated tests and real `Instant.now()` in `serve` mode — an intentional separation.
+- **`TestClient`** pairs a dedicated `CookieManager` with an `HttpClient`, avoiding global defaults.
+- **`replayClient`** is used **only in tests** to simulate a client holding a given ID (forged, rotated-out, or expired). This is not a guide for harvesting other users' session IDs.
+- **`check`** throws `AssertionError` on failure and increments the counter on success. Thus `name=true` prints only when the check genuinely passes.
+- **`main`** with zero arguments runs 54 assertions; with `serve`, starts an interactive HTTP server until Enter is pressed.
 
-### 8.2. Bản đồ trách nhiệm
+### 8.2. Responsibility Map
 
-| Class/method | Trách nhiệm | Sai lầm cần tránh |
+| Class/Method | Responsibility | Mistake to Avoid |
 | --- | --- | --- |
-| `TestServer.newToken()` | Sinh random opaque ID | Dùng username/time như token |
-| `TestServer.findSessionCookie()` | Parse đúng tên cookie và validate shape | Tin Cookie header luôn unquoted |
-| `TestServer.handle()` | Định tuyến/HTTP response | Dùng GET cho logout và thay đổi state |
-| `TestServer.currentTime()` | Tách server TTL test và real time | Dùng đồng hồ cố định trong server phục vụ thủ công |
-| `TestServer.close()` | Đóng socket, executor, store | Để server process leak |
-| `TestClient` | Giữ cookies theo từng client | Share một CookieManager cho các “user” |
-| `CookieStore.getCookies()` | Xem cookie client | Nhầm với session data đã lưu server |
-| `replayClient` | Test ID chưa từng sinh hoặc đã thu hồi | Chấp nhận arbitrary ID làm session mới |
-| `check(...)` | Fail test tức thì và in chứng cứ PASS | Dựa vào log “thành công” không có assertion |
+| `TestServer.newToken()` | Generate random opaque ID | Using username/time as token |
+| `TestServer.findSessionCookie()` | Parse exact cookie name and validate shape | Assuming `Cookie` headers are always unquoted |
+| `TestServer.handle()` | Routing and HTTP responses | Using `GET` for state-changing logout |
+| `TestServer.currentTime()` | Separate test server TTL from real time | Using a frozen clock in manual serve mode |
+| `TestServer.close()` | Close socket, executor, and store | Leaking server processes |
+| `TestClient` | Maintain per-client cookies | Sharing one `CookieManager` across "users" |
+| `CookieStore.getCookies()` | Inspect client cookies | Confusing with server-stored session data |
+| `replayClient` | Test unissued or revoked IDs | Accepting arbitrary IDs as new sessions |
+| `check(...)` | Fail immediately and log PASS evidence | Relying on "success" logs without assertions |
 
-## 9. Kết quả thực tế: 54/54 assertions
+## 9. Actual Results: 54/54 Assertions
 
-Khi chạy không arguments, stdout **chính xác** trên Windows OpenJDK 24 sau `javac --release 17` như sau (không in token hoặc cổng ngẫu nhiên):
+With no arguments, **exact stdout** on Windows OpenJDK 24 after `javac --release 17` (omitting random tokens and ports):
 
 ```text
 loopbackBound=true
@@ -792,37 +792,37 @@ scenario=isolation,rotation,logout,expiry
 checksPassed=54
 ```
 
-**54/54 assertions PASS**, chương trình thoát mã `0`, server và executor được đóng. Ngoài ra, `java --add-modules jdk.httpserver SessionHttpDemo serve` đã được smoke-tested: in URI loopback/cổng thực và dòng `stop=press-enter`, rồi kết thúc sạch sau khi stdin được đóng trong thử nghiệm. Lượt QA chỉ tạo files `.java/.class` trong một thư mục TEMP riêng và dọn sạch; không chỉnh sửa project.
+**54/54 PASS assertions**, exit code `0`, server and executor cleanly shut down. Additionally, `java --add-modules jdk.httpserver SessionHttpDemo serve` was smoke-tested: printed the real loopback URI/port and `stop=press-enter`, exiting cleanly upon EOF. QA created temporary `.java/.class` files in a separate TEMP directory and cleaned them up without modifying the project.
 
-### 9.1. Nhóm kiểm thử
+### 9.1. Test Groups
 
-| Nhóm | Checks đại diện | Ý nghĩa |
+| Group | Representative Checks | Meaning |
 | --- | --- | --- |
-| Server | `loopbackBound`, `ephemeralPortAssigned` | Không mở public interface, OS gán port |
-| Routes | `healthOk`, `unknownRoute404`, `loginRequiresPost` | HTTP method/path/status |
-| Unauthorized | `anonymousUnauthorized`, `bobInitiallyUnauthorized` | Không mặc định có phiên |
-| Set-Cookie | `cookiePathRoot`, `cookieHttpOnly`, `cookieSameSiteLax`, `cookieMaxAge` | Server phát đủ attributes cho lab |
-| Token | `secureRandomTokenLength`, `tokenBase64Url` | 32 random bytes → 43-char base64url |
-| Client | `cookieManagerStoredExactlyOne`, `cookieManagerHttpOnly` | HttpClient CookieManager tự lưu cookie |
-| Isolation | `bobStillUnauthenticated`, `clientsHaveDifferentTokens` | Hai cookie stores riêng |
-| Strict session | `inventedSessionDenied` | Server không chấp nhận token tự nghĩ |
-| Rotation | `sessionRotated`, `oldSessionRevoked`, `replayedOldTokenDenied` | Login mới không tái sử dụng ID cũ |
-| Logout | `logoutRevokesServerRecord`, `revokedTokenReplayDenied` | Xóa phía server, không chỉ phía client |
-| Policy | `acceptNoneStoresNothing`, `acceptNoneCannotAuthenticate` | Client không nhận cookie thì không giữ phiên |
-| Time | `expiredTokenRejectedByServer`, `clientClockNotAdvanced` | Server TTL tách biệt cookie TTL |
-| Cleanup | `logoutIdempotent` | Logout lặp lại không cần giữ phiên |
+| Server | `loopbackBound`, `ephemeralPortAssigned` | Loopback only, OS assigns port |
+| Routes | `healthOk`, `unknownRoute404`, `loginRequiresPost` | HTTP method/path/status enforcement |
+| Unauthorized | `anonymousUnauthorized`, `bobInitiallyUnauthorized` | No session by default |
+| `Set-Cookie` | `cookiePathRoot`, `cookieHttpOnly`, `cookieSameSiteLax`, `cookieMaxAge` | Server emits expected lab attributes |
+| Token | `secureRandomTokenLength`, `tokenBase64Url` | 32 random bytes → 43-char Base64URL |
+| Client | `cookieManagerStoredExactlyOne`, `cookieManagerHttpOnly` | `HttpClient` `CookieManager` stores cookie |
+| Isolation | `bobStillUnauthenticated`, `clientsHaveDifferentTokens` | Separate cookie stores |
+| Strict session | `inventedSessionDenied` | Server rejects client-invented tokens |
+| Rotation | `sessionRotated`, `oldSessionRevoked`, `replayedOldTokenDenied` | Re-login never reuses old IDs |
+| Logout | `logoutRevokesServerRecord`, `revokedTokenReplayDenied` | Server-side deletion, not client-only |
+| Policy | `acceptNoneStoresNothing`, `acceptNoneCannotAuthenticate` | Client refusing cookies holds no session |
+| Time | `expiredTokenRejectedByServer`, `clientClockNotAdvanced` | Server TTL independent of cookie TTL |
+| Cleanup | `logoutIdempotent` | Repeated logout needs no active session |
 
-### 9.2. Tại sao stdout cố định không chứa session ID thật?
+### 9.2. Why Does Fixed Stdout Omit Real Session IDs?
 
-Session token và port được tạo mới mỗi lần chạy. In token thật vào stdout/screenshot/CI logs có thể lộ một bearer credential trong khi phiên còn hiệu lực, dù đây chỉ là lab. Vì vậy ví dụ kiểm tra **độ dài, charset, trạng thái trong store và kết quả HTTP**, không công bố token. Port cũng chỉ kiểm tra `> 0` trong automated test; manual serve mới in local endpoint để người học kết nối.
+Session tokens and ports are generated fresh on every run. Printing real tokens to stdout, screenshots, or CI logs would expose live bearer credentials while a session is valid, even in a lab. Instead, checks assert **length, character set, store presence, and HTTP status** without printing tokens. Automated tests also assert `port > 0`, while only manual `serve` prints the local endpoint so learners can connect.
 
-### 9.3. Nhiều client cùng user nhưng phiên riêng
+### 9.3. Multiple Clients Same User, Distinct Sessions
 
-Hai clients trong test đều nhận `user=student` vì login không có credentials; nhưng **session ID khác nhau** và logout A không thu hồi session B. Đây là demo **isolation theo cookie/session**, không phải phân quyền user. Một hệ thống sản phẩm cần định nghĩa rõ logout một thiết bị hay tất cả thiết bị, chính sách session per-user và revocation scope.
+Both clients receive `user=student` because login has no credentials, yet **their session IDs differ** and logging out Alice does not revoke Bob's session. This demonstrates **cookie/session isolation**, not user authorization. Production systems must define single-device vs all-device logout, per-user session policies, and revocation scopes explicitly.
 
-## 10. Chạy thử thủ công với curl
+## 10. Manual Testing with `curl`
 
-### 10.1. Mở máy chủ
+### 10.1. Start the Server
 
 Terminal 1:
 
@@ -830,9 +830,9 @@ Terminal 1:
 java --add-modules jdk.httpserver SessionHttpDemo serve
 ```
 
-Chương trình in `server=http://127.0.0.1:<port>` với số cổng thật. Giả sử **chỉ để minh họa** nó là **`49152`**. Trong các lệnh bên dưới, hãy **thay `49152` bằng số cổng từ terminal 1**, không giả định mọi lần cùng cổng.
+The program prints `server=http://127.0.0.1:<port>` with the real port. Suppose **for illustration only** it prints **`49152`**. In the commands below, **replace `49152` with the port printed in Terminal 1**, rather than assuming the same port every run.
 
-### 10.2. Kiểm tra chưa đăng nhập
+### 10.2. Check Unauthenticated Access
 
 Terminal 2:
 
@@ -841,248 +841,248 @@ curl -i http://127.0.0.1:49152/health
 curl -i http://127.0.0.1:49152/me
 ```
 
-Kỳ vọng `/health` trả `200` body `ok`, `/me` trả `401` body `unauthorized`. Lệnh `curl -i` in headers nên status là từ server thực; exact thứ tự headers có thể khác.
+Expect `/health` to return `200` body `ok`, and `/me` to return `401` body `unauthorized`. `curl -i` prints raw response headers from the live server; exact header order may vary.
 
-### 10.3. Đăng nhập thử và lưu cookie jar
+### 10.3. Log In and Save a Cookie Jar
 
 ```bash
 curl -i -c session.cookies -X POST http://127.0.0.1:49152/login
 curl -i -b session.cookies http://127.0.0.1:49152/me
 ```
 
-- `-c session.cookies` yêu cầu curl **ghi cookie jar ra file local** sau response.
-- `-b session.cookies` yêu cầu curl **gửi lại cookies** từ file khi request `/me`.
-- Nếu chưa quá 120 giây, `/me` trả `200` body `user=student`.
-- File `session.cookies` chứa **session token nhạy cảm** khi phiên còn hiệu lực, dù đây là lab. Chạy trong thư mục thử nghiệm cá nhân, không commit file, không chia sẻ logs/cookie jar, xóa khi xong. Trên Windows PowerShell dùng `curl.exe` thay `curl` nếu `curl` là alias của `Invoke-WebRequest`.
+- `-c session.cookies` tells `curl` to **write the cookie jar to a local file** after the response.
+- `-b session.cookies` tells `curl` to **send cookies** from that file when requesting `/me`.
+- Within 120 seconds, `/me` returns `200` body `user=student`.
+- `session.cookies` holds a **sensitive session token** while active, even in a lab. Run in a private test directory, never commit the file, never share logs or cookie jars, and delete it when done. On Windows PowerShell, use `curl.exe` if `curl` is aliased to `Invoke-WebRequest`.
 
-### 10.4. Logout và kiểm tra thu hồi
+### 10.4. Log Out and Verify Revocation
 
 ```bash
 curl -i -b session.cookies -c session.cookies -X POST http://127.0.0.1:49152/logout
 curl -i -b session.cookies http://127.0.0.1:49152/me
 ```
 
-Kỳ vọng logout trả `200`, `Set-Cookie` với `Max-Age=0`; request `/me` sau đó trả `401`. Trong lệnh logout, thêm `-c session.cookies` để curl cập nhật cookie jar theo response; nếu không ghi lại jar thì file cũ còn lưu token, **server vẫn phải từ chối** vì đã revoke record.
+Expect logout to return `200` and `Set-Cookie` with `Max-Age=0`; the subsequent `/me` returns `401`. Passing `-c session.cookies` on logout updates the jar from the response; even if you omit `-c` so the file keeps the old token, **the server still rejects it** because the server record was revoked.
 
-Bấm Enter vào Terminal 1 để dừng máy chủ. Xóa `session.cookies` theo file-management policy của môi trường thử nghiệm; không lưu token lâu hoặc đẩy lên Git.
+Press Enter in Terminal 1 to stop the server. Delete `session.cookies` per your test hygiene; never retain tokens long-term or push them to Git.
 
-### 10.5. Test rotation bằng curl
+### 10.5. Testing Rotation with `curl`
 
-Với cùng `session.cookies`, gửi `POST /login` lần hai và ghi lại jar. Cả hai responses đều có token mới; token trước phải bị thu hồi. Để kiểm chứng token cũ không còn hiệu lực, dùng **bản sao cookie jar chỉ trong môi trường test** và thử `GET /me` bằng bản cũ; server phải trả `401`, trong khi jar mới trả `200`. Không ghi các token raw ra bug reports.
+With the same `session.cookies`, send a second `POST /login` updating the jar. Both responses issue fresh tokens and the prior token is revoked. To verify the old token fails, copy the cookie jar **only in your local test directory** before the second login and send `GET /me` with the old copy; the server returns `401` while the updated jar returns `200`. Never paste raw tokens into bug reports.
 
-### 10.6. Test hai trình duyệt/clients riêng biệt
+### 10.6. Testing Two Separate Browsers/Clients
 
-Tạo hai files riêng `alice.cookies` và `bob.cookies` nếu muốn dùng curl minh họa isolation. Đăng nhập mỗi file, xác minh `/me` của từng file, rồi logout chỉ một file. **Không dùng chung `session.cookies`** khi đang muốn test hai clients độc lập. Với Java HttpClient, điều tương ứng là hai `CookieManager` khác nhau.
+Create two separate files `alice.cookies` and `bob.cookies` if testing isolation with `curl`. Log in each file, verify `/me` for each, then log out only one file. **Never share `session.cookies`** when simulating two independent clients. With Java `HttpClient`, the equivalent is two separate `CookieManager` instances.
 
-## 11. Phân tích chi tiết các trường hợp an toàn
+## 11. Detailed Security Scenarios Analysis
 
-### 11.1. Session ID do attacker tự chọn
+### 11.1. Attacker-Chosen Session ID
 
-Server chỉ chấp nhận ID **nó đã sinh và lưu**. Nếu client tự gửi `DEMO_SESSION=ZZZ...` đúng 43 ký tự nhưng không có record, `/me` trả `401`. **Regex đúng không biến token thành hợp lệ**; nó chỉ lọc shape trước khi lookup.
+The server accepts only IDs **it generated and stored**. If a client invents `DEMO_SESSION=ZZZ...` with 43 valid characters but no server record, `/me` returns `401`. **Matching a regex does not make a token valid**; it only filters shape prior to lookup.
 
-### 11.2. Session fixation và rotation
+### 11.2. Session Fixation and Rotation
 
-Nếu server chấp nhận ID tùy ý từ browser rồi “gắn quyền” vào nó khi login, attacker có thể cố định trước ID mà nạn nhân sẽ dùng. Lab thay thế ID cũ bằng token mới và thu hồi record cũ khi login. Production còn cần rotate sau privilege change, reauthentication và logout-all policy.
+If a server accepts an arbitrary browser-supplied ID and "attaches privileges" to it on login, an attacker can fix the ID in advance before the victim logs in. The lab replaces any prior ID with a new token and revokes the old record upon login. Production must also rotate upon privilege changes, re-authentication, and logout-all events.
 
-### 11.3. Replay token sau logout
+### 11.3. Token Replay After Logout
 
-Thậm chí nếu client giữ một bản sao cookie cũ, `sessions.remove(token)` khiến server không nhận ID đó nữa. Trong test, `replayClient(..., secondToken)` sau logout nhận `401`. **Đừng giới hạn logic logout ở việc gửi `Max-Age=0`**.
+Even if a client keeps a copy of an old cookie, `sessions.remove(token)` ensures the server rejects that ID. In tests, `replayClient(..., secondToken)` receives `401` after logout. **Never stop logout logic at sending `Max-Age=0` alone.**
 
-### 11.4. Không nhận cookie bằng CookiePolicy.ACCEPT_NONE
+### 11.4. Rejecting Cookies with `CookiePolicy.ACCEPT_NONE`
 
-`POST /login` vẫn trả `200` và `Set-Cookie`, nhưng Java CookieManager cấu hình `ACCEPT_NONE` không lưu nó. Request tiếp theo thiếu ID và `/me` trả `401`. Đây là khác biệt giữa “server đã phát cookie” và “client đã chấp nhận cookie”.
+`POST /login` still returns `200` and `Set-Cookie`, yet a Java `CookieManager` with `ACCEPT_NONE` stores nothing. The next request lacks an ID and `/me` returns `401`. This separates "server issued cookie" from "client accepted cookie."
 
-### 11.5. Hết hạn tại server dù client còn cookie
+### 11.5. Server Expiration While Client Still Holds Cookie
 
-Lab đặt server `expiresAt` và kiểm tra khi `GET /me`. Sau khi test clock nhảy `121` giây, bản ghi bị coi hết hạn và bị xóa khi truy cập. CookieStore của Bob vẫn dùng thời gian thật nên có thể vẫn lưu ID đó; **server vẫn trả `401`**. Điều này quan trọng trong các trường hợp clock skew, bị mất/không nhận Set-Cookie xóa, browser session restore hoặc client cố tình giữ ID.
+The lab records `expiresAt` server-side and checks it on `GET /me`. After advancing the test clock `121` seconds, the record is expired and deleted on access. Bob's `CookieStore` runs on real time so it still retains the ID; **the server still returns `401`**. This matters under clock skew, dropped clearing cookies, browser session restore, or clients intentionally retaining IDs.
 
-### 11.6. Duplicate cookies cùng tên
+### 11.6. Duplicate Cookies with the Same Name
 
-Cookie có thể bị duplicate bởi Domain/Path variants; server không nên tùy tiện chọn “đầu” hoặc “cuối”. Parser của bài đếm tên `DEMO_SESSION` và trả null nếu thấy hơn một, thay vì vô tình chấp nhận ID không mong muốn. Đây là một quy tắc lab đơn giản; production parser và session-cookie policy cần xử lý đầy đủ cookie standards.
+Cookies can collide across Domain/Path scopes; a server should never arbitrarily pick "first" or "last." Our lab parser counts `DEMO_SESSION` occurrences and returns `null` if more than one appears, rejecting ambiguity. That is a minimal lab rule; production parsers and cookie policies must follow full cookie standards.
 
-### 11.7. Không gửi session ID qua URL
+### 11.7. Never Send Session IDs in URLs
 
-Không thiết kế endpoint `/me?sessionId=...` hoặc `/login?token=...`. URL có thể đi vào logs, browser history, Referer, analytics và bị chia sẻ. Dùng cookie có thuộc tính an toàn và server-side validation. Với APIs, cân nhắc token-based schemes có bảo mật tương đương khi không dùng browser cookies, nhưng đó là một thiết kế khác.
+Never design endpoints like `/me?sessionId=...` or `/login?token=...`. URLs leak into server logs, browser history, `Referer` headers, and analytics, and get shared accidentally. Use properly flagged cookies with server-side validation. APIs not using browser cookies should adopt secure token schemes designed for that context.
 
-## 12. Giới hạn bảo mật — vì sao không deploy server này lên Internet
+## 12. Security Limitations — Why Never Deploy This Server to the Internet
 
-**Đây là một laboratory HTTP server để học và test. Không sử dụng nó làm production authentication backend.** Cụ thể:
+**This is a laboratory HTTP server for learning and testing. Never deploy it as a production authentication backend.** Specifically:
 
-1. **Không xác thực người dùng:** `POST /login` cấp `student` cho bất kỳ caller nào. Hoàn toàn không có passwords, identity provider, MFA hay authorization logic.
-2. **Không có TLS:** cookie không có `Secure` để hoạt động trên HTTP loopback. Trên production **phải dùng HTTPS end-to-end** và `Secure`, có thể HSTS và `__Host-` prefix.
-3. **Không có bảo vệ CSRF hoàn chỉnh:** `SameSite=Lax` chỉ hỗ trợ defense-in-depth. Cần anti-CSRF token/Origin/Fetch Metadata validation phù hợp cho các state-changing requests như login/logout.
-4. **Không có chống XSS:** `HttpOnly` giảm nguy cơ JS đọc ID, nhưng XSS vẫn có thể gửi request bằng phiên victim; cần output encoding/CSP/input validation khi dùng UI web thật.
-5. **In-memory map không tự dọn mọi session hết hạn:** lazy removal chỉ xảy ra khi truy cập. Production cần TTL eviction/capacity quotas/abuse protection.
-6. **Không có distributed session store:** restart làm mất sessions, multi-instance không share state. Production cân nhắc Redis/DB/framework session management và consistent revocation.
-7. **Không có idle timeout/absolute+renewal policies đầy đủ:** chỉ một absolute expiration `120s`; không xử lý sliding idle expiration, refresh hoặc forced reauthentication.
-8. **Không có quota/rate limiting:** caller có thể gọi `/login` nhiều lần tạo nhiều records cho đến hết bộ nhớ; chỉ bind loopback để giới hạn exposure, nhưng không thay resource limits.
-9. **Không có giao dịch thu hồi tức thì xuyên requests đồng thời:** `ConcurrentHashMap` thread-safe không tạo linearizable policy “logout ngay lập tức hủy mọi request đã tiến vào handler”. Với nghiệp vụ nhạy cảm cần authorization revalidation và state coordination.
-10. **Parser Cookie thủ công chỉ nhận một subset:** không đầy đủ RFC 6265, không xử lý mọi encoding, escaping, duplicate-header edge case của clients khác. Production dùng framework/library được duy trì.
-11. **Không có cấu hình reverse proxy/Host/Origin trust:** đừng bind `0.0.0.0`, copy handler ra Internet hay tin `X-Forwarded-Proto` từ client không được xác thực.
-12. **Không có audit/observability cho security events:** production cần log có redaction, metrics, alerting, anomaly detection và incident response.
-13. **Session key lưu raw trong process memory:** production cân nhắc chỉ lưu verifier hashes trong data store, mã hóa backups và giới hạn quyền đọc dumps.
-14. **Không có kiểm soát secret trên command line/logs:** demo tránh in random token, nhưng `curl -i`/cookie files có thể chứa ID; phải xóa và không gửi chúng lên ticket/CI.
-15. **Không có kiểm thử browser cross-site thực:** Java `HttpClient` không mô phỏng hoàn hảo browser cookie policies; cần browser automation tests cho SameSite, Secure, CORS, CSRF.
-16. **Không có size limits đầy đủ cho request bodies, concurrency/backpressure:** handler đơn giản cho request body rỗng; production phải kiểm soát body size/content type/timeouts/sockets/queues và graceful shutdown.
+1. **No user authentication:** `POST /login` issues `student` to any caller. There are no passwords, identity providers, MFA, or authorization checks.
+2. **No TLS:** cookies omit `Secure` to work over local HTTP loopback. Production **must use end-to-end HTTPS** with `Secure`, plus HSTS and `__Host-` prefixes where appropriate.
+3. **No complete CSRF protection:** `SameSite=Lax` provides defense-in-depth only. State-changing routes like login/logout require anti-CSRF tokens or Origin/Fetch Metadata checks.
+4. **No XSS protection:** `HttpOnly` blocks JS from reading the ID, yet XSS can still issue authenticated requests as the victim; real web UIs need output encoding, CSP, and input validation.
+5. **In-memory map lacks active expiry sweeping:** lazy removal triggers only on lookup. Production needs TTL eviction, capacity quotas, and abuse protection.
+6. **No distributed session store:** restarts wipe sessions and multiple instances share no state. Production needs Redis, a DB, or framework session clustering with consistent revocation.
+7. **No idle timeout / full renewal policies:** only a fixed `120s` absolute TTL; no sliding idle expiration, refresh, or forced re-authentication.
+8. **No quotas or rate limiting:** callers could hit `/login` repeatedly until memory runs out; binding loopback reduces exposure without replacing resource limits.
+9. **No cross-request atomic revocation:** thread-safe `ConcurrentHashMap` does not make logout abort handlers already mid-flight. Sensitive operations need authorization rechecks and state coordination.
+10. **Minimal hand-rolled cookie parser:** covers only a small subset, not full RFC 6265 encoding, escaping, or multi-header edge cases. Production should use a maintained framework/library.
+11. **No reverse-proxy / Host / Origin trust config:** never bind `0.0.0.0`, expose this handler publicly, or trust `X-Forwarded-Proto` from untrusted clients.
+12. **No security event auditing/observability:** production requires redacted security logs, metrics, alerts, anomaly detection, and incident response.
+13. **Raw session keys held in process memory:** production should consider storing only verifier hashes in data stores, encrypting backups, and restricting dump access.
+14. **No secret hygiene around CLI/logs:** the demo avoids printing tokens, yet `curl -i` and cookie files expose IDs; clean them up and never attach them to tickets or CI.
+15. **No real cross-site browser testing:** Java `HttpClient` does not faithfully emulate browser cookie engines; run browser automation tests for `SameSite`, `Secure`, CORS, and CSRF.
+16. **No full body-size limits, concurrency bounds, or backpressure:** this minimal handler expects empty bodies; production must enforce request size limits, content types, socket timeouts, bounded queues, and graceful shutdown.
 
-Nếu cần tính năng phiên đăng nhập production, ưu tiên framework/service đã được bảo trì và kiểm thử như Spring Security, Servlet container session management, hoặc session middleware tương ứng với stack của bạn. `HttpServer` trong `jdk.httpserver` được tài liệu hóa nhưng chủ yếu thích hợp cho các use cases gọn, ví dụ local testing, demos hoặc tooling được kiểm soát, không mặc định là authentication server sản xuất.
+For production sessions, prefer maintained, audited frameworks/services such as Spring Security, Servlet container session management, or your stack's session middleware. `HttpServer` in `jdk.httpserver` is a documented API suited primarily for lightweight local testing, demos, and controlled tooling, not public-facing auth servers.
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Likely Cause | Check / Fix |
 | --- | --- | --- |
-| `module not found: jdk.httpserver` | Custom JDK image thiếu module | Kiểm tra `java --list-modules`, sử dụng JDK có `jdk.httpserver` |
-| `Could not find or load main class` | Sai tên file, directory hoặc classpath | File `SessionHttpDemo.java`, compile từ đúng thư mục |
-| `BindException` | Port cố định bị chiếm | Dùng port `0` để OS chọn; không đoán số cổng |
-| Không truy cập được server | `serve` đã tự thoát vì stdin đóng | Dùng terminal tương tác, giữ server mở |
-| HTTP 404 | URL path không đúng | Dùng đúng `/health`, `/login`, `/me`, `/logout` |
-| HTTP 405 | Sai method | `POST` cho login/logout; `GET` cho health/me |
-| Login 200 nhưng /me 401 | Cookie không được lưu/gửi | Kiểm tra CookieManager và cookie policy |
-| Java client nhận cookie nhưng server vẫn 401 | Header Cookie được quote hoặc chứa version metadata | Parser lab xử lý quotes có kiểm soát, validate ID |
-| `CookieManager.getCookieStore()` rỗng | `ACCEPT_NONE` hoặc cookie không được chấp nhận | Dùng `ACCEPT_ORIGINAL_SERVER`, kiểm tra domain/path/expiry |
-| Có cookie nhưng vẫn 401 | ID sai, hết hạn, đã thu hồi hoặc không có record | Kiểm tra server session lifecycle, không chỉ header |
-| Logout rồi cookie jar vẫn có ID | Client không ghi lại Set-Cookie xóa | Dùng `curl -c`; server vẫn phải revoke |
-| Bob bị logout khi Alice logout | Shared CookieManager hoặc session store logic lỗi | Tạo CookieManager riêng cho mỗi client |
-| Token chứa dấu `=` cuối | Base64 encoder có padding | Dùng `withoutPadding()` nếu muốn đúng 43 chars |
-| Token dài không đúng 43 | Sinh không phải 32 bytes hoặc encoder khác | Kiểm tra `new byte[32]` + Base64URL |
-| Hết hạn ngay sau test advance | Expected | Server test clock đã nhảy 121 giây |
-| Cookie vẫn trong store sau server expiry | Expected: client real clock độc lập | Server phải từ chối expired token dù client còn giữ |
-| `HttpOnly` cookie vẫn xuất hiện trong Java CookieStore | Expected | HttpOnly hạn chế browser script, không ẩn khỏi Java code có quyền |
-| `SameSite=Lax` không được test bởi HttpCookie | Java cookie support không đầy đủ browser | Dùng browser security tests |
-| `Secure` làm HTTP lab không mang cookie | Secure cookie thường chỉ qua HTTPS | Giữ lab HTTP loopback riêng; production dùng HTTPS+Secure |
-| Cookie gửi qua port khác cùng host | Cookie scope không isolate theo port | Đặt host/name/context cô lập cho tests |
-| CORS error khi dùng web frontend | Cross-origin browser policy | Không bật `Access-Control-Allow-Origin:*` cho credentialed session; thiết kế CORS/CSRF riêng |
-| Timer test lúc đúng boundary thất bại | So sánh thời gian sai | Hết hạn khi `!now.isBefore(expiresAt)` |
-| Test đôi lúc fail vì sleep/timing | Dựa vào `Thread.sleep(120000)` | Dùng injectable clock/AtomicReference như fixture |
-| HTTP handler leaks threads | Không đóng server/executor | `try(TestServer ...)` và `close()` |
-| Response bị treo | Không đóng response body hoặc length sai | Dùng `sendResponseHeaders` + try-with-resources |
-| Server mất phiên sau restart | Store chỉ trong RAM | Expected của lab; production cần storage/session policy |
-| Quá nhiều sessions trong map | Không có sweep/quota | Production có eviction, limits, rate limiting |
-| Duplicate Cookie header | Nhiều scope trùng tên | Từ chối ambiguity; framework parser đúng chuẩn |
-| Cấu hình HTTP server thành public | Bind sai interface | Giữ `127.0.0.1`, đừng expose qua port forwarding |
-| `curl` trong PowerShell không hoạt động như mong đợi | Alias Windows PowerShell | Dùng `curl.exe` |
-| Token xuất hiện trong log | `curl -i`/proxy/debug | Redact, không commit cookie jars/logs |
+| `module not found: jdk.httpserver` | Custom JDK image lacks module | Check `java --list-modules`; use JDK containing `jdk.httpserver` |
+| `Could not find or load main class` | Wrong filename, directory, or classpath | Save `SessionHttpDemo.java`; compile from right folder |
+| `BindException` | Hardcoded port already in use | Pass port `0` for OS assignment; never guess ports |
+| Server unreachable | `serve` exited because stdin closed | Run in an interactive terminal keeping stdin open |
+| HTTP `404` | Wrong URL path | Use exact `/health`, `/login`, `/me`, `/logout` |
+| HTTP `405` | Wrong HTTP method | `POST` for login/logout; `GET` for health/me |
+| Login `200` yet `/me` `401` | Cookie not saved/sent | Inspect `CookieManager` and `CookiePolicy` |
+| Java client saved cookie yet server returns `401` | Quoted `Cookie` value or `$Version` metadata | Lab parser strips quotes safely and validates ID |
+| `CookieManager.getCookieStore()` empty | `ACCEPT_NONE` or rejected cookie | Use `ACCEPT_ORIGINAL_SERVER`; inspect domain/path/expiry |
+| Cookie present yet `401` | Forged, expired, revoked, or missing ID | Inspect server session lifecycle, not just header |
+| Cookie jar still has ID after logout | Client didn't overwrite jar on clearing `Set-Cookie` | Pass `curl -c`; server still revokes properly |
+| Bob logged out when Alice logged out | Shared `CookieManager` or buggy store | Give each client its own `CookieManager` |
+| Token ends with `=` | Base64 encoder padding enabled | Use `withoutPadding()` for exact 43 chars |
+| Token length not 43 | Not 32 bytes or wrong encoder | Verify `new byte[32]` + Base64URL |
+| Immediate expiry after test clock advance | Expected | Test server clock jumped 121 seconds |
+| Cookie remains in client store after server expiry | Expected: client clock is independent | Server must reject expired tokens even if client sends them |
+| `HttpOnly` cookie visible in Java `CookieStore` | Expected | `HttpOnly` restricts browser JS, not privileged Java client code |
+| `SameSite=Lax` untested by `HttpCookie` | Partial Java cookie support | Use real browser security tests |
+| `Secure` stops local HTTP lab from sending cookies | `Secure` requires HTTPS | Keep local HTTP lab separate; use HTTPS + `Secure` in prod |
+| Cookie sent to another port on same host | Cookies do not isolate by port | Isolate host/name/context in tests |
+| CORS error from web frontend | Cross-origin browser policy | Never enable `Access-Control-Allow-Origin:*` with credentials; design CORS/CSRF explicitly |
+| Boundary timer test fails | Wrong time comparison | Expire whenever `!now.isBefore(expiresAt)` |
+| Flaky timing test using sleep | Relied on `Thread.sleep(120000)` | Inject controllable `AtomicReference` clock |
+| HTTP handler leaks threads | Server/executor unclosed | Use `try(TestServer ...)` and `close()` |
+| Response hangs | Response body unclosed or wrong length | Call `sendResponseHeaders` + try-with-resources |
+| Server loses sessions on restart | In-memory store only | Expected for lab; prod requires persistent/clustered store |
+| Unbounded sessions in map | No sweeper/quota | Add eviction, caps, and rate limiting in prod |
+| Duplicate `Cookie` header | Multiple scopes with same name | Reject ambiguity; use standards-compliant framework parser |
+| Lab server exposed publicly | Bound wrong interface | Keep `127.0.0.1`; never port-forward publicly |
+| `curl` behaves oddly in PowerShell | PowerShell alias | Run `curl.exe` |
+| Token appears in logs | `curl -i`/proxy/debug output | Redact; never commit cookie jars or logs |
 
-## 14. Các bài tập mở rộng
+## 14. Extension Exercises
 
-**Bài 1 — Thêm request header:** Lấy `User-Agent` từ `exchange.getRequestHeaders()` và log **không kèm session ID**. Phân biệt diagnostic info và credential.
+**Exercise 1 — Inspect request headers:** Read `User-Agent` from `exchange.getRequestHeaders()` and log it **without any session ID**. Separate diagnostics from credentials.
 
-**Bài 2 — Kiểm tra expiration boundary:** Advance exactly 119 seconds rồi GET `/me` phải 200; advance thêm 1 second thì 401. Viết assertion rõ về boundary `now == expiresAt`.
+**Exercise 2 — Test the exact expiration boundary:** Advance exactly 119 seconds and verify `GET /me` returns `200`; advance 1 more second and verify `401`. Assert the exact `now == expiresAt` boundary.
 
-**Bài 3 — Kiểm thử logout idempotency:** Gọi `POST /logout` hai lần cùng CookieManager. Vì sao cả hai trả 200 nhưng session record đã mất từ lần đầu?
+**Exercise 3 — Verify logout idempotency:** Call `POST /logout` twice with the same `CookieManager`. Explain why both return `200` even though the session record disappeared on the first call.
 
-**Bài 4 — Two client jars:** Dùng CookieManager riêng, đăng nhập cả hai, logout A, xác nhận B còn authorized. Sau đó tạo client C `ACCEPT_NONE` để quan sát failure.
+**Exercise 4 — Two client jars:** Using separate `CookieManager`s, log in both, log out A, and confirm B stays authorized. Then create client C with `ACCEPT_NONE` and observe it fail `/me`.
 
-**Bài 5 — Cookie policy:** Thay `CookiePolicy.ACCEPT_ORIGINAL_SERVER` bằng `ACCEPT_NONE` rồi thử `POST /login`. Giải thích vì sao response thành công nhưng session không được duy trì.
+**Exercise 5 — Cookie policy:** Switch `CookiePolicy.ACCEPT_ORIGINAL_SERVER` to `ACCEPT_NONE` and call `POST /login`. Explain why login returns `200` while no session persists.
 
-**Bài 6 — Cookie rotation:** Đăng nhập lại từ Alice, lưu cả hai ID chỉ trong code test và xác nhận ID cũ bị thu hồi. Không log các raw tokens.
+**Exercise 6 — Cookie rotation:** Log Alice in twice, record both IDs only inside test code, and assert the first ID is revoked. Never log raw tokens.
 
-**Bài 7 — Tạo token giả:** Với client giả lập có token đúng 43 characters nhưng chưa được server tạo, xác minh `401`. Vì sao regex check là cần nhưng chưa đủ?
+**Exercise 7 — Forged token:** Send a 43-character token never issued by the server and assert `401`. Explain why regex matching is necessary yet insufficient.
 
-**Bài 8 — Malformed/duplicate cookie:** Gửi hai cookies cùng tên `DEMO_SESSION` trong request test; server phải từ chối ambiguity. Nếu cần parse phức tạp hơn, tích hợp thư viện được duy trì thay vì tự thêm ad hoc branches.
+**Exercise 8 — Malformed/duplicate cookies:** Send two `DEMO_SESSION` cookies in one test request; verify the server rejects ambiguity. For complex parsing, adopt a maintained library instead of ad hoc branches.
 
-**Bài 9 — Browser behavior:** Dựng HTTPS test environment riêng, kiểm tra `Secure`/`__Host-` và SameSite với browser automation. Không dùng kết quả Java CookieManager thay thế.
+**Exercise 9 — Browser behavior:** Set up a separate HTTPS test environment and verify `Secure`/`__Host-` and `SameSite` using real browser automation rather than Java `CookieManager`.
 
-**Bài 10 — Server-side idle timeout:** Lưu `lastSeenAt` và absolute `expiresAt` riêng, giới hạn race và không kéo dài phiên vĩnh viễn chỉ vì request đều đặn.
+**Exercise 10 — Server-side idle timeout:** Track `lastSeenAt` alongside absolute `expiresAt`, guard races, and prevent endless session extension solely from periodic polling.
 
-**Bài 11 — Session quota:** Giới hạn số phiên per-user hoặc per-test-instance; bổ sung eviction/sweeper có cleanup khi server đóng.
+**Exercise 11 — Session quotas:** Cap active sessions per user or test instance, adding a bounded sweeper that shuts down cleanly on server close.
 
-**Bài 12 — CSRF defense:** Thêm CSRF token hoặc Origin/Fetch Metadata validation cho POST endpoints trong môi trường giả lập browser. Đừng coi SameSite là giải pháp duy nhất.
+**Exercise 12 — CSRF defense:** Add CSRF tokens or Origin/Fetch Metadata validation to `POST` endpoints in a browser simulation rather than relying on `SameSite` alone.
 
-**Bài 13 — HTTPS:** Đổi sang `HttpsServer` hoặc đặt server sau reverse proxy TLS được tin cậy; sử dụng `Secure`. Test client SSLContext/hostname verification đúng, không vô hiệu hóa TLS verification để qua test.
+**Exercise 13 — HTTPS:** Switch to `HttpsServer` or terminate TLS via a trusted reverse proxy and enable `Secure`. Test proper `SSLContext`/hostname verification without disabling TLS checks.
 
-**Bài 14 — Async HttpClient:** Chuyển một số requests sang `HttpClient.sendAsync`; dùng `CompletableFuture` hoàn thành và assert cookies gửi đúng theo thời điểm. Đảm bảo không share CookieManager giữa users.
+**Exercise 14 — Async `HttpClient`:** Convert requests to `HttpClient.sendAsync`, compose `CompletableFuture`s, and verify cookies propagate in sequence without sharing `CookieManager` across users.
 
-**Bài 15 — Graceful shutdown:** Dùng executor quản lý rõ, chờ in-flight tasks hợp lý và đảm bảo clients kết thúc trước khi server stop.
+**Exercise 15 — Graceful shutdown:** Drain in-flight tasks cleanly on a managed executor and close clients before stopping the server.
 
-**Bài 16 — Tách application code khỏi test harness:** Tạo class `LocalSessionServer` dùng `Clock` injectable và test JUnit 5 ở project thực, tránh port cố định và phụ thuộc Internet. Test vẫn chạy loopback.
+**Exercise 16 — Separate app code from test harness:** Extract `LocalSessionServer` accepting an injectable `Clock` and write JUnit 5 tests in a real project, keeping ephemeral ports and loopback isolation.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. HTTP có tự nhớ user giữa hai requests không?** Không; phải mang thông tin trạng thái và xác minh phía server.
+**1. Does HTTP remember a user automatically across two requests?** No; state must be carried and verified server-side.
 
-**2. Cookie `DEMO_SESSION` nên chứa gì?** Một ID vô nghĩa, khó đoán, không phải username/password/role.
+**2. What should the `DEMO_SESSION` cookie hold?** An opaque, unpredictable ID — not username, password, or role.
 
-**3. Trong lab, ai lưu `Session("student", expiresAt)`?** Server, trong `ConcurrentHashMap`.
+**3. In the lab, who stores `Session("student", expiresAt)`?** The server, in `ConcurrentHashMap`.
 
-**4. Port `0` nghĩa gì?** OS chọn một ephemeral TCP port còn rảnh.
+**4. What does port `0` mean?** Ask the OS to assign an available ephemeral TCP port.
 
-**5. Server bind địa chỉ nào?** `127.0.0.1`, không mở public interface.
+**5. Which address does the server bind?** `127.0.0.1`, never a public interface.
 
-**6. API nào tạo HTTP server?** `com.sun.net.httpserver.HttpServer` trong `jdk.httpserver`.
+**6. Which API creates the HTTP server?** `com.sun.net.httpserver.HttpServer` in `jdk.httpserver`.
 
-**7. API nào gắn cookie handler vào HTTP client?** `HttpClient.Builder.cookieHandler(...)`.
+**7. Which API attaches a cookie handler to the HTTP client?** `HttpClient.Builder.cookieHandler(...)`.
 
-**8. CookieManager có phải session store server không?** Không, nó nằm ở client.
+**8. Is `CookieManager` a server session store?** No, it lives on the client.
 
-**9. Mỗi client có nên chung CookieManager khi giả lập người dùng độc lập?** Không.
+**9. Should independent simulated clients share one `CookieManager`?** No.
 
-**10. Login response có header nào đặt cookie?** `Set-Cookie`.
+**10. Which header sets a cookie in a login response?** `Set-Cookie`.
 
-**11. Request gửi lại cookie qua header nào?** `Cookie`.
+**11. Which header sends cookies back on requests?** `Cookie`.
 
-**12. Trong lab, login dùng method gì?** `POST`.
+**12. In the lab, which HTTP method logs in?** `POST`.
 
-**13. `/me` không có phiên trả gì?** `401 unauthorized`.
+**13. What does `/me` return without a valid session?** `401 unauthorized`.
 
-**14. Endpoint không tồn tại trả gì?** `404 not-found`.
+**14. What does a nonexistent endpoint return?** `404 not-found`.
 
-**15. Sai method trên endpoint trả gì?** `405 method-not-allowed`.
+**15. What does a wrong HTTP method on a valid route return?** `405 method-not-allowed`.
 
-**16. Session token sinh từ nguồn nào?** `SecureRandom.nextBytes` với 32 bytes.
+**16. How are session tokens generated?** `SecureRandom.nextBytes` with 32 bytes.
 
-**17. Vì sao token 43 ký tự?** 32 bytes Base64URL without padding.
+**17. Why is the token 43 characters long?** 32 bytes Base64URL-encoded without padding.
 
-**18. Có thể chấp nhận cookie do client tự bịa nhưng đúng format không?** Không, còn phải có record server hợp lệ.
+**18. Can a client-invented cookie matching the regex be accepted?** No; a valid server-side record must also exist.
 
-**19. Vì sao rotate token lúc đăng nhập lại?** Giảm nguy cơ session fixation, không tiếp tục ID cũ.
+**19. Why rotate tokens on re-login?** Mitigates session fixation by retiring the old ID.
 
-**20. Logout chỉ xóa browser cookie là đủ?** Không; phải revoke session server.
+**20. Is clearing the browser cookie enough for logout?** No; the server session record must be revoked too.
 
-**21. Server TTL và cookie Max-Age có tự đồng bộ không?** Không, hai bên tự quản lý thời gian.
+**21. Do server TTL and cookie `Max-Age` stay synchronized automatically?** No; each side tracks time independently.
 
-**22. Client còn cookie sau server expiry thì được truy cập không?** Không; server phải trả 401.
+**22. Can a client holding an unexpired cookie access `/me` after server expiry?** No; the server must return `401`.
 
-**23. `HttpOnly` có ngăn mọi kiểu XSS không?** Không; chỉ giúp chặn script browser đọc cookie trực tiếp.
+**23. Does `HttpOnly` prevent all XSS attacks?** No; it only stops browser scripts from reading the cookie value directly.
 
-**24. `SameSite=Lax` có thay CSRF defense không?** Không.
+**24. Does `SameSite=Lax` replace CSRF defenses?** No.
 
-**25. Production session cookie có cần `Secure` không?** Có, với HTTPS.
+**25. Does a production session cookie need `Secure`?** Yes, over HTTPS.
 
-**26. Vì sao lab không đặt `Secure`?** Nó chạy `http://127.0.0.1`, tập trung vào transport cookie trên local HTTP; không áp dụng ngoài lab.
+**26. Why does the lab omit `Secure`?** Because it runs locally over `http://127.0.0.1` to focus on cookie transport; never copy this to production.
 
-**27. Cookie có scope theo port không?** Không dùng port làm ranh giới cookie giữa services cùng host.
+**27. Are cookies isolated by port?** Never rely on port as a cookie isolation boundary between services on the same host.
 
-**28. `HttpCookie` có bảo đảm mô phỏng toàn bộ browser SameSite không?** Không, hỗ trợ RFC 6265 một phần.
+**28. Does `HttpCookie` emulate full browser `SameSite` rules?** No; it supports RFC 6265 partially.
 
-**29. Vì sao server parser có thể thấy value có dấu kép?** Java CookieManager/legacy cookie versioned representation.
+**29. Why might the server parser see a quoted cookie value?** Java `CookieManager` / legacy versioned cookie formatting.
 
-**30. Test 54/54 có chứng minh production-ready không?** Không; chỉ kiểm tra các tình huống session/cookie của fixture.
+**30. Does passing 54/54 checks prove production readiness?** No; it verifies only the session/cookie scenarios in this fixture.
 
-## 16. Tài liệu hiện hành và tiêu chuẩn tham khảo
+## 16. Current Documentation and Standards
 
 - [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): bind, context matching, executor, start/stop, port.
-- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response headers và response body.
-- [Oracle Java SE 26 — Headers](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): HTTP header getFirst/set/add.
+- [Oracle Java SE 26 — HttpExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response headers and response body.
+- [Oracle Java SE 26 — Headers](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): HTTP header `getFirst`/`set`/`add`.
 - [Oracle Java SE 26 — module jdk.httpserver](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/module-summary.html): lightweight HTTP server API.
 - [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): JDK HTTP client, sync/async calls.
-- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): cookieHandler, connectTimeout.
-- [Oracle Java SE 26 — HttpRequest](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.html): build GET/POST, timeouts.
-- [Oracle Java SE 26 — HttpResponse](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): statusCode, headers, body.
-- [Oracle Java SE 26 — CookieManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): CookieHandler implementation, CookiePolicy.
-- [Oracle Java SE 26 — CookiePolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookiePolicy.html): ACCEPT_ORIGINAL_SERVER / ACCEPT_NONE.
-- [Oracle Java SE 26 — CookieStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): lưu và tra cookies phía client.
-- [Oracle Java SE 26 — HttpCookie](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): HttpOnly, Secure, Path, Max-Age, partial RFC6265.
+- [Oracle Java SE 26 — HttpClient.Builder](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `cookieHandler`, `connectTimeout`.
+- [Oracle Java SE 26 — HttpRequest](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.html): building GET/POST requests, timeouts.
+- [Oracle Java SE 26 — HttpResponse](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): `statusCode`, `headers`, `body`.
+- [Oracle Java SE 26 — CookieManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieManager.html): `CookieHandler` implementation, `CookiePolicy`.
+- [Oracle Java SE 26 — CookiePolicy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookiePolicy.html): `ACCEPT_ORIGINAL_SERVER` / `ACCEPT_NONE`.
+- [Oracle Java SE 26 — CookieStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/CookieStore.html): client-side cookie storage and lookup.
+- [Oracle Java SE 26 — HttpCookie](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/HttpCookie.html): `HttpOnly`, `Secure`, `Path`, `Max-Age`, partial RFC 6265.
 - [Oracle Java SE 26 — SecureRandom](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/SecureRandom.html): cryptographic random bytes.
 - [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent store.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Secure, HttpOnly, SameSite, Path, Domain, Max-Age và host-only cookies.
-- [MDN — Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cookie): request cookie headers và duplicate cookie names.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`, and host-only cookies.
+- [MDN — Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cookie): request `Cookie` headers and duplicate cookie names.
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet): entropy, secure cookie flags, session fixation, revocation, absolute timeout.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF protections ngoài SameSite.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): HTTPS/TLS settings khi vận hành sản phẩm.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF defenses beyond `SameSite`.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): HTTPS/TLS settings for production.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Một cookie không phải là một phiên đăng nhập được chứng minh hợp lệ.** Nó chỉ mang một ID và các client-side attributes. Server cần sinh ID không dự đoán được, giữ record phía server, validate mọi request, thay ID sau login/privilege changes, thu hồi ở logout, kiểm tra TTL và ngăn client tự “cấp” ID chưa tồn tại. `HttpClient` cộng `CookieManager` là công cụ kiểm thử tốt cho cookie jars của Java, nhưng không thay thế việc kiểm thử chính sách cookie bằng browser thật.
+**A cookie is not an authenticated session by itself.** It simply carries an ID and client-side attributes. The server must issue unpredictable IDs, retain server-side records, validate every request, rotate IDs on login/privilege changes, revoke on logout, enforce TTLs, and reject client-invented IDs. `HttpClient` paired with `CookieManager` tests Java client cookie jars well, without replacing real browser security testing.
 
-Bài cung cấp **`SessionHttpDemo.java` hoàn chỉnh tương thích Java 17+**, chạy HTTP server chỉ trên `127.0.0.1`, cổng `0`, bốn endpoints và hai clients có CookieManager riêng. **54/54 checks thực đã PASS** trên OpenJDK 24, bao gồm login, format/attributes của Set-Cookie, isolation, rotation, ID giả, replay sau logout, ACCEPT_NONE và expiration server dù client còn giữ ID. Chế độ `serve` cho phép thử thủ công bằng curl và dùng đồng hồ thật; chế độ automated test dùng đồng hồ giả để chạy nhanh. **Đây chỉ là môi trường thực hành** — không bỏ qua HTTPS, Secure cookie, CSRF protection và hệ thống xác thực/authorization trước khi xây production service.
+This lesson delivers a complete **Java 17+-compatible `SessionHttpDemo.java`** running an HTTP server bound strictly to `127.0.0.1` on port `0`, four routes, and two clients with separate `CookieManager`s. **54/54 checks passed** on OpenJDK 24, covering login, `Set-Cookie` formatting/attributes, isolation, rotation, forged IDs, post-logout replay, `ACCEPT_NONE`, and server expiration even while clients keep cookies. `serve` mode supports manual `curl` testing on a real clock, while automated mode uses an injectable test clock for speed. **This is strictly a practice environment** — always add HTTPS, `Secure` cookies, CSRF protection, and real authentication/authorization before building a production service.

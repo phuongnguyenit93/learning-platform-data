@@ -1,56 +1,56 @@
-# Thực hành: Hệ mở rộng nhiều provider bằng ServiceLoader
+# Hands-On Practice: Multi-Provider Extension System Using ServiceLoader
 
-## Mục tiêu của bài
+## Lesson Objectives
 
-Trong một ứng dụng Java, bạn có thể muốn thêm thuật toán xử lý dữ liệu, bộ mã hóa, nguồn cấu hình, bộ gửi thông báo, bộ chuyển đổi tài liệu hoặc một chiến lược thanh toán **mà không sửa trực tiếp mã nguồn của ứng dụng chính**. Cách tiếp cận phổ biến là định nghĩa **hợp đồng dịch vụ (Service Provider Interface, SPI)**; các thành phần độc lập triển khai hợp đồng đó; ứng dụng tìm và chọn implementation khi chạy.
+In a Java application, you may want to add data-processing algorithms, encoders, configuration sources, notification senders, document converters, or payment strategies **without modifying the main application's source code**. A common approach is to define a **Service Provider Interface (SPI) contract**; independent components implement that contract; and the application discovers and selects implementations at runtime.
 
-**`java.util.ServiceLoader`** là cơ chế SPI tiêu chuẩn của Java, xuất hiện từ Java 6 và vẫn được hỗ trợ trong Java 17/Java SE 26. Nó nhận một service type (thường là interface), tìm **0, 1 hoặc nhiều providers** trong môi trường classpath/module path và cung cấp API để duyệt chúng. Host không phải import trực tiếp các implementation classes.
+**`java.util.ServiceLoader`** is Java's standard SPI mechanism, introduced in Java 6 and still supported in Java 17 and Java SE 26. It takes a service type (typically an interface), locates **0, 1, or more providers** on the classpath or module path, and provides an API to iterate over them. The host never has to import implementation classes directly.
 
-Bài thực hành **“Hệ mở rộng nhiều provider bằng ServiceLoader”** hướng dẫn bạn xây dựng một hệ thống thật với:
+The hands-on exercise **"Multi-Provider Extension System Using ServiceLoader"** guides you through building a real system with:
 
-- **Một SPI JAR** chỉ chứa interface `demo.spi.TextPlugin`.
-- **Một host JAR** chỉ phụ thuộc SPI, dùng `ServiceLoader` để khám phá và lựa chọn provider.
-- **Hai provider JARs độc lập**: `UppercasePlugin` chuyển chữ in hoa và `BracketPlugin` bọc chuỗi bằng ngoặc vuông.
-- **Hai file khai báo provider** `META-INF/services/demo.spi.TextPlugin` được đóng trong từng provider JAR, định dạng UTF-8.
-- **Ba tình huống chạy**: không provider, một provider, hai providers.
-- **Lựa chọn ổn định** dựa trên `id()` và `priority()`, không phụ thuộc thứ tự classpath/khám phá.
-- **`ServiceLoader.stream()`**, `Provider.type()`, `Provider.get()`, **`reload()`** và các giới hạn lazy loading/cache.
-- **Hai negative tests**: hai providers có cùng ID nghiệp vụ, và descriptor trỏ tới provider class không tồn tại.
-- **Phương án JPMS** với `module-info.java`, `uses`/`provides`, được kiểm thử riêng.
-- Thiết kế lifecycle, error isolation, bảo mật plugin, tương thích API, test và checklist triển khai.
+- **One SPI JAR** containing only the `demo.spi.TextPlugin` interface.
+- **One host JAR** depending solely on the SPI, using `ServiceLoader` to discover and select providers.
+- **Two independent provider JARs**: `UppercasePlugin` converts text to uppercase and `BracketPlugin` wraps strings in square brackets.
+- **Two provider configuration files** `META-INF/services/demo.spi.TextPlugin` packaged inside each provider JAR in UTF-8.
+- **Three runtime scenarios**: zero providers, one provider, and two providers.
+- **Deterministic selection** based on `id()` and `priority()`, independent of classpath/discovery order.
+- **`ServiceLoader.stream()`**, `Provider.type()`, `Provider.get()`, **`reload()`**, and the limits of lazy loading and caching.
+- **Two negative tests**: two providers sharing the same business ID, and a descriptor pointing to a nonexistent provider class.
+- **A JPMS alternative** with `module-info.java`, `uses`/`provides`, tested separately.
+- Lifecycle design, error isolation, plugin security, API compatibility, testing, and deployment checklists.
 
-Sau bài, bạn có thể giải thích cách mở rộng hệ thống chỉ bằng **thêm/bớt provider artifacts**, vì sao **SPI class phải thống nhất** giữa host/providers, tại sao **`reload()` không tự tìm JAR mới mà class loader không thấy**, và cách xử lý **`ServiceConfigurationError`** đúng thay vì im lặng bỏ qua một cấu hình lỗi.
+After this lesson, you will be able to explain how to extend a system simply by **adding or removing provider artifacts**, why the **SPI class identity must match** between host and providers, why **`reload()` does not automatically discover a new JAR invisible to the class loader**, and how to handle **`ServiceConfigurationError`** properly instead of silently ignoring broken configurations.
 
-**Tính hiện hành:** Source dùng Java **17+**, `String.isBlank()`, `Stream.toList()`, `java.util.ServiceLoader`, chuẩn classpath `META-INF/services` và module JPMS. Các bước biên dịch/đóng JAR đã được chạy thật trên **OpenJDK 24.0.2 với `javac --release 17`**. Đường dẫn Javadoc tham khảo là bản **Java SE 17 và Java SE 26**. Không đưa API legacy đã lỗi thời vào thiết kế.
+**Currency:** Source targets Java **17+** using `String.isBlank()`, `Stream.toList()`, `java.util.ServiceLoader`, standard classpath `META-INF/services`, and JPMS modules. Compilation and JAR packaging steps were executed on **OpenJDK 24.0.2 with `javac --release 17`**. Official Javadoc links reference **Java SE 17 and Java SE 26**. No obsolete legacy APIs are used in the design.
 
 ---
 
-## 1. Bài toán: tại sao không viết `new` cho tất cả provider?
+## 1. The Problem: Why Not Just `new` Every Provider?
 
-Giả sử ứng dụng xử lý văn bản và hỗ trợ hai cách biến đổi:
+Suppose a text-processing application supports two transformations:
 
 ~~~java
-// PHẢN VÍ DỤ: host bị gắn chặt với implementation classes.
+// ANTI-PATTERN: the host is tightly coupled to implementation classes.
 TextPlugin upper = new UppercasePlugin();
 TextPlugin brackets = new BracketPlugin();
 ~~~
 
-Ban đầu cách viết này có vẻ đơn giản. Nhưng khi có thêm nhà cung cấp thứ ba, một plugin từ đối tác hoặc một implementation theo tenant, bạn thường phải:
+Initially this looks simple. However, once a third provider, a partner plugin, or a per-tenant implementation is added, you typically have to:
 
-1. Sửa import trong host.
-2. Sửa logic khởi tạo và lựa chọn.
-3. Biên dịch/deploy lại host chỉ để thêm một implementation.
-4. Kéo mọi provider dependencies vào một classpath/build.
-5. Xử lý trực tiếp khác biệt cấu hình, lỗi và thứ tự giữa providers.
+1. Edit imports in the host.
+2. Edit instantiation and selection logic.
+3. Recompile and redeploy the host just to add an implementation.
+4. Pull all provider dependencies into a single classpath/build.
+5. Handle configuration, error, and ordering differences across providers directly.
 
-Một hệ mở rộng tốt cần **dependency hướng từ implementation về hợp đồng**:
+A clean extension architecture keeps **dependencies pointing from implementations toward the contract**:
 
 ~~~text
-                   Ứng dụng Host
-               chỉ biết TextPlugin SPI
+                   Host Application
+              knows only TextPlugin SPI
                          │
                          ▼
-                 ServiceLoader
+                   ServiceLoader
                          │
            ┌─────────────┴─────────────┐
            │                           │
@@ -61,20 +61,20 @@ Một hệ mở rộng tốt cần **dependency hướng từ implementation v�
            │                           │
            └─────────────┬─────────────┘
                          ▼
-                 API chung: TextPlugin
+                  Shared API: TextPlugin
 ~~~
 
-**Host biết interface; provider biết interface; host không cần biết provider class names ở compile time.** Hệ thống vẫn có thể thêm hoặc bỏ JAR trong **quá trình build/deploy rồi khởi động lại**, mà không phải sửa source host.
+**The host knows the interface; providers know the interface; the host does not need provider class names at compile time.** The system can add or remove JARs during **build/deployment and restart** without modifying host source code.
 
-Cần phân biệt: **thêm JAR trước khi launch** khác với **hot-load một JAR mới vào JVM đang chạy**. `ServiceLoader` hỗ trợ khám phá theo class-loader/module environment, nhưng **không phải trình quản lý plugin hot-reload hoàn chỉnh**.
+Distinguish clearly: **adding JARs before launch** is different from **hot-loading a new JAR into a running JVM**. `ServiceLoader` discovers providers within its class-loader/module environment, but it is **not a complete plugin hot-reload manager**.
 
 ---
 
-## 2. Những thành phần của Java SPI
+## 2. Components of Java SPI
 
-### 2.1. Service type
+### 2.1. Service Type
 
-**Service** là một interface hoặc class đóng vai trò hợp đồng thống nhất. Ví dụ:
+A **service** is an interface or class serving as the shared contract. Example:
 
 ~~~java
 package demo.spi;
@@ -86,17 +86,17 @@ public interface TextPlugin {
 }
 ~~~
 
-Contract quy định:
+Contract rules:
 
-- `id()` là mã định danh **logic** duy nhất của một plugin trong registry của host.
-- `priority()` là độ ưu tiên do ứng dụng tự định nghĩa; ví dụ **số nhỏ hơn được ưu tiên trước**.
-- `apply(input)` tạo văn bản đã chuyển đổi.
+- `id()` is a unique **logical** identifier for a plugin in the host's registry.
+- `priority()` is an application-defined priority; for example, **lower numbers take precedence**.
+- `apply(input)` produces the transformed text.
 
-`ServiceLoader` không tự hiểu `id` và `priority`: đây là các methods **do chúng ta thiết kế**, phục vụ selection policy.
+`ServiceLoader` has no built-in knowledge of `id` and `priority`: these are methods **we designed** to implement a selection policy.
 
 ### 2.2. Provider
 
-Provider là implementation của service:
+A provider implements the service:
 
 ~~~java
 package demo.providers.upper;
@@ -114,44 +114,44 @@ public final class UppercasePlugin implements TextPlugin {
 }
 ~~~
 
-Ở dạng **classpath-based SPI**, provider được khai báo trong file `META-INF/services/...` phải là **public concrete class**, implement service interface và có **public no-argument constructor** theo contract. `ServiceLoader` tự khởi tạo khi cần.
+For **classpath-based SPI**, a provider listed in `META-INF/services/...` must be a **public concrete class** implementing the service interface with a **public no-argument constructor** per the contract. `ServiceLoader` instantiates it when needed.
 
-### 2.3. Provider configuration file
+### 2.3. Provider Configuration File
 
-Với service binary name `demo.spi.TextPlugin`, resource path phải chính xác:
+For the service binary name `demo.spi.TextPlugin`, the resource path must be exact:
 
 ~~~text
 META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Nội dung trong `upper.jar`:
+Content in `upper.jar`:
 
 ~~~text
 demo.providers.upper.UppercasePlugin
 ~~~
 
-Nội dung trong `brackets.jar`:
+Content in `brackets.jar`:
 
 ~~~text
 demo.providers.brackets.BracketPlugin
 ~~~
 
-Đây là **resource nằm trong JAR**, không phải Java source và cũng không phải một path do host tự đọc bằng `Files.readString`. Java ServiceLoader tìm bằng class loader resource mechanism.
+This is a **resource inside the JAR**, not Java source code and not a file path read directly by the host with `Files.readString`. `ServiceLoader` locates it through the class loader's resource lookup mechanism.
 
 ### 2.4. Host
 
-Host gọi:
+The host calls:
 
 ~~~java
 ServiceLoader<TextPlugin> loader =
         ServiceLoader.load(TextPlugin.class);
 ~~~
 
-Không có `new UppercasePlugin()` hay `new BracketPlugin()` trong host. Nó chỉ dùng những methods của `TextPlugin`.
+There is no `new UppercasePlugin()` or `new BracketPlugin()` anywhere in the host. It only invokes methods on `TextPlugin`.
 
-### 2.5. Provider count là dữ liệu động
+### 2.5. Provider Count Is Dynamic
 
-Cùng một host:
+With the exact same host:
 
 ~~~text
 Classpath: api.jar + host.jar
@@ -164,15 +164,15 @@ Classpath: api.jar + host.jar + upper.jar + brackets.jar
   → 2 providers
 ~~~
 
-Ứng dụng phải có behavior hợp lệ trong cả ba trường hợp. **Không bao giờ mặc định có ít nhất một provider**, trừ khi deployment có validation bắt buộc và fail fast khi không thỏa.
+The application must behave validly in all three cases. **Never assume at least one provider exists**, unless deployment validation requires it and fails fast when missing.
 
 ---
 
-## 3. Thiết kế SPI tốt trước khi viết implementation
+## 3. Designing a Good SPI Before Writing Implementations
 
-### 3.1. Interface càng nhỏ càng dễ tương thích
+### 3.1. Smaller Interfaces Are Easier to Keep Compatible
 
-Contract mẫu:
+Sample contract:
 
 ~~~java
 public interface TextPlugin {
@@ -182,61 +182,61 @@ public interface TextPlugin {
 }
 ~~~
 
-**Định nghĩa nghiệp vụ phải rõ:**
+**Business definitions must be explicit:**
 
-- Input có cho phép null không? Bài demo giả định input khác null.
-- `id()` có chuẩn hóa case hay không? Bài demo phân biệt nguyên trạng, không tự đổi case.
-- `priority()` số nhỏ hơn được chọn trước hay ngược lại? Bài demo số nhỏ hơn trước.
-- `apply()` có side effects, network calls, logging, I/O không? Bài demo thuần tính toán.
-- Một instance có thread-safe không? Không được suy đoán từ interface; cần contract riêng.
-- Có thể tạo nhiều instances không? Bài demo cho phép.
-- Lỗi chuyển đổi trả exception hay error value? Cần quy định.
+- Is `null` input allowed? This demo assumes non-null input.
+- Is `id()` case-normalized? This demo compares verbatim without changing case.
+- Does lower `priority()` win or higher? This demo favors lower numbers first.
+- May `apply()` perform side effects, network calls, logging, or I/O? This demo is purely computational.
+- Is an instance thread-safe? Never guess from the interface; specify it in the contract.
+- Can multiple instances be created? This demo permits it.
+- Should transformation errors throw exceptions or return error values? Define it explicitly.
 
-Một SPI không có contract rõ sẽ buộc mỗi plugin tự diễn giải, tạo khó khăn khi host có nhiều implementations từ nhiều tác giả.
+An SPI with an ambiguous contract forces each plugin author to guess, causing friction when multiple authors contribute implementations.
 
-### 3.2. Ổn định binary compatibility
+### 3.2. Preserving Binary Compatibility
 
-Các providers có thể được biên dịch ở một thời điểm khác host. Nếu thay:
+Providers may be compiled at a different time from the host. If you change:
 
 ~~~java
-// Thay chữ ký method: KHÔNG còn tương thích binary.
+// Changing method signature: NO LONGER binary compatible.
 String apply(String input, boolean strict);
 ~~~
 
-trong khi JAR cũ chỉ có `apply(String)`, ứng dụng có thể gặp lỗi linking/`AbstractMethodError` khi gọi. Không xem việc JVM load provider thành công là chứng minh mọi methods còn tương thích.
+while an older JAR still only defines `apply(String)`, the application can fail with linking/`AbstractMethodError` at invocation time. Never treat successful class loading of a provider as proof that all methods remain compatible.
 
-Nên:
+Best practices:
 
-1. Dùng semantic version cho SPI artifact.
-2. Giữ method signatures public ổn định khi có thể.
-3. Test provider JAR cũ với host mới.
-4. Chỉ thêm default methods nếu semantics thực sự tương thích; đừng coi đó là phép màu bảo đảm an toàn.
-5. Nếu cần breaking change, công bố SPI v2 và migration/adapter policy.
-6. Không để provider tự bundle một bản API class không tương thích.
+1. Use semantic versioning for the SPI artifact.
+2. Keep public method signatures stable whenever possible.
+3. Test old provider JARs against new hosts.
+4. Add `default` methods only when semantics are genuinely compatible; do not treat them as a guaranteed silver bullet.
+5. When a breaking change is unavoidable, publish SPI v2 alongside a migration/adapter policy.
+6. Never let a provider bundle its own incompatible copy of SPI classes.
 
-### 3.3. Đừng biến SPI thành toàn bộ domain model
+### 3.3. Do Not Turn the SPI into the Entire Domain Model
 
-Một provider chỉ cần biết input/output hợp đồng của chức năng nó cung cấp. Không nên expose toàn bộ database repositories, runtime internals, credentials hay user sessions nếu không cần. Tăng surface area cũng làm tăng coupling và rủi ro bảo mật.
+A provider only needs the input/output contract of the capability it supplies. Avoid exposing database repositories, runtime internals, credentials, or user sessions unnecessarily. Larger surface areas increase coupling and security risk.
 
-### 3.4. Factory SPI nếu plugin có khởi tạo đắt đỏ
+### 3.4. Factory SPI When Plugin Initialization Is Expensive
 
-Với một provider cần tạo kết nối, codec hoặc engine nặng, có thể định nghĩa SPI dưới dạng **factory**:
+If a provider creates heavy connections, codecs, or engines, define the SPI as a **factory**:
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE SNIPPET.
 public interface EngineFactory {
     String id();
     Engine create(Config config);
 }
 ~~~
 
-Khi đó ServiceLoader tạo **factory provider**, còn ứng dụng chỉ tạo engine theo nhu cầu. Cách này giúp trì hoãn khởi tạo tài nguyên đến lúc thực sự cần và có lifecycle rõ hơn.
+`ServiceLoader` then instantiates the **factory provider**, while the application constructs engines only on demand. This defers resource allocation until actually needed and clarifies lifecycle ownership.
 
 ---
 
-## 4. Cấu trúc dự án thực hành: hai provider JARs độc lập
+## 4. Hands-On Project Layout: Two Independent Provider JARs
 
-Các đường dẫn ở đây là **relative path trong thư mục thực hành**, không phải repository của bất kỳ dự án nào khác.
+Paths shown here are **relative paths inside the practice directory**, not part of any external repository.
 
 ~~~text
 service-loader-demo/
@@ -262,9 +262,9 @@ service-loader-demo/
 └── brackets.jar
 ~~~
 
-**Tối thiểu có bốn JARs** để chứng minh tính độc lập thực sự: API, host, hai implementations. Host compile với **api.jar/build/api בלבד**, không compile với source hoặc JAR của provider.
+**At least four JARs** demonstrate true independence: API, host, and two implementations. The host compiles against **api.jar/build/api only**, never against provider sources or JARs.
 
-Hai provider JARs đều chứa descriptor cùng tên `META-INF/services/demo.spi.TextPlugin` nhưng nội dung mỗi file trỏ đến **class của plugin riêng**. Java ServiceLoader sẽ tìm các resources ở các JARs khác nhau qua class loader.
+Both provider JARs contain a descriptor with the exact same path `META-INF/services/demo.spi.TextPlugin`, but each file points to **its own plugin class**. `ServiceLoader` finds the resources across separate JARs through the class loader.
 
 ### 4.1. File `src/api/demo/spi/TextPlugin.java`
 
@@ -278,7 +278,7 @@ public interface TextPlugin {
 }
 ~~~
 
-Đây là toàn bộ SPI. Không import implementation class.
+This is the entire SPI. It imports no implementation classes.
 
 ### 4.2. File `src/upper/demo/providers/upper/UppercasePlugin.java`
 
@@ -305,13 +305,13 @@ public final class UppercasePlugin implements TextPlugin {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `id()` trả `"uppercase"`, là key chọn provider.
-- `priority()` trả 10, có độ ưu tiên cao hơn 20 theo policy demo.
-- `Locale.ROOT` giúp chuyển hoa theo ngữ nghĩa ngôn ngữ-neutral, tránh phụ thuộc vào default locale của máy.
-- Public zero-arg constructor làm class hợp lệ cho **classpath provider loading**.
-- Không có init I/O hoặc secrets trong constructor.
+- `id()` returns `"uppercase"`, the selection key for the provider.
+- `priority()` returns 10, taking precedence over 20 under the demo policy.
+- `Locale.ROOT` performs language-neutral uppercasing, avoiding dependence on the host's default locale.
+- The public zero-arg constructor makes the class valid for **classpath provider loading**.
+- No I/O initialization or secrets inside the constructor.
 
 ### 4.3. File `src/brackets/demo/providers/brackets/BracketPlugin.java`
 
@@ -337,54 +337,54 @@ public final class BracketPlugin implements TextPlugin {
 }
 ~~~
 
-Provider này không biết UppercasePlugin. Nó có thể được phát hành, cập nhật hoặc gỡ riêng, miễn giữ contract của TextPlugin và classpath/module resolution hợp lệ.
+This provider knows nothing about `UppercasePlugin`. It can be released, updated, or removed independently as long as it preserves the `TextPlugin` contract and valid classpath/module resolution.
 
-### 4.4. Hai file dịch vụ trong build resource trees
+### 4.4. Two Service Files in the Build Resource Trees
 
-**File thứ nhất:**
+**First file:**
 
 ~~~text
 build/upper/META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Nội dung chính xác:
+Exact contents:
 
 ~~~text
 demo.providers.upper.UppercasePlugin
 ~~~
 
-**File thứ hai:**
+**Second file:**
 
 ~~~text
 build/brackets/META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Nội dung chính xác:
+Exact contents:
 
 ~~~text
 demo.providers.brackets.BracketPlugin
 ~~~
 
-Đặt đúng **binary name của service** vào tên file và **binary name của provider** vào nội dung. Không viết `.class`, `.java`, `new`, Maven coordinate hay `demo.spi.TextPlugin=...` trong nội dung.
+Put the **service binary name** in the filename and the **provider binary name** inside the file. Never put `.class`, `.java`, `new`, Maven coordinates, or `demo.spi.TextPlugin=...` in the file contents.
 
-### 4.5. Tên file, encoding và whitespace
+### 4.5. Filename, Encoding, and Whitespace
 
-Theo Java SE 26 `ServiceLoader` Javadoc:
+Per the Java SE 26 `ServiceLoader` Javadoc:
 
-- Service descriptor phải được mã hóa **UTF-8**.
-- Mỗi provider class name trên một dòng.
-- Dòng trống và khoảng trắng/tab bao quanh tên được bỏ qua.
-- Dấu `#` bắt đầu comment; phần sau trong cùng dòng bị bỏ qua.
-- Các bản ghi trùng **cùng class name** có thể được bỏ qua khi discovery.
-- File có thể chứa nhiều provider class names; nhưng trong bài mỗi plugin JAR khai báo một class.
+- Service descriptors must be **UTF-8** encoded.
+- One provider class name per line.
+- Blank lines and spaces/tabs surrounding names are ignored.
+- `#` begins a comment; the remainder of the line is ignored.
+- Duplicate entries for the **same class name** may be deduplicated during discovery.
+- A file can list multiple provider class names; here each plugin JAR declares one class.
 
-**Nhớ:** Java ServiceLoader loại bỏ trùng lặp **cùng tên lớp provider** theo quy tắc discovery, nhưng **không biết hai class khác nhau cùng trả `id() = "uppercase"` là trùng ID nghiệp vụ**. Host phải tự chặn semantic duplicate.
+**Remember:** `ServiceLoader` deduplicates **identical provider class names** during discovery, yet **it cannot tell that two different classes both returning `id() = "uppercase"` are a duplicate business ID**. The host must reject semantic duplicates itself.
 
 ---
 
-## 5. File host: discovery, lựa chọn, validation và reload
+## 5. Host File: Discovery, Selection, Validation, and Reload
 
-### 5.1. File `src/host/demo/app/PluginHost.java` hoàn chỉnh
+### 5.1. Complete `src/host/demo/app/PluginHost.java`
 
 ~~~java
 package demo.app;
@@ -440,9 +440,9 @@ public final class PluginHost {
 }
 ~~~
 
-**Mã này là file runnable**, không phải pseudocode. Nó chỉ import `demo.spi.TextPlugin` và JDK classes; **không import** `UppercasePlugin`, `BracketPlugin` hoặc bất kỳ provider implementation package nào.
+**This code is a runnable file**, not pseudocode. It imports only `demo.spi.TextPlugin` and JDK classes; it **does not import** `UppercasePlugin`, `BracketPlugin`, or any provider implementation package.
 
-### 5.2. Luồng xử lý của host
+### 5.2. Host Execution Flow
 
 ~~~text
 ServiceLoader.load(TextPlugin.class)
@@ -452,14 +452,14 @@ ServiceLoader.load(TextPlugin.class)
                  │
                  ▼
          Sort by provider type
-         (để in/test ổn định)
+       (for stable printing/testing)
                  │
                  ▼
           descriptor.get()
-        instantiate từng provider
+        instantiate each provider
                  │
                  ▼
-        Validate id() nonblank
+        Validate nonblank id()
                  │
                  ▼
         Duplicate ID? → fail fast
@@ -480,14 +480,14 @@ ServiceLoader.load(TextPlugin.class)
         loader.reload() + recount
 ~~~
 
-### 5.3. Vì sao tách `Provider.type()` và `Provider.get()`?
+### 5.3. Why Separate `Provider.type()` and `Provider.get()`?
 
-`ServiceLoader.stream()` trả **`Stream<ServiceLoader.Provider<TextPlugin>>`**. Một `Provider` có:
+`ServiceLoader.stream()` returns **`Stream<ServiceLoader.Provider<TextPlugin>>`**. A `Provider` exposes:
 
-- `type()`: trả type provider được công bố, giúp inspect/filter theo class hoặc annotation **trước khi instantiate**.
-- `get()`: tạo hoặc cung cấp một instance provider theo API contract.
+- `type()`: returns the declared provider type, allowing inspection/filtering by class or annotation **before instantiation**.
+- `get()`: instantiates or supplies a provider instance per the API contract.
 
-Dòng:
+The lines:
 
 ~~~java
 List<Provider<TextPlugin>> descriptors = loader.stream()
@@ -495,31 +495,31 @@ List<Provider<TextPlugin>> descriptors = loader.stream()
         .toList();
 ~~~
 
-thu thập các provider descriptors và sắp xếp theo tên class. **Nó không gọi `descriptor.get()` nên chưa chủ động instantiate providers để chạy `apply`.** Việc class loading/introspection vẫn có thể có chi phí hoặc lỗi; “không instantiate” không đồng nghĩa “không load metadata/class”.
+collect provider descriptors and sort them by class name. **They do not call `descriptor.get()`, so providers are not eagerly instantiated yet to run `apply`.** Class loading/introspection still carries cost and potential errors; "not instantiating" does not mean "not loading metadata/classes."
 
-Trong vòng lặp, `descriptor.get()` mới lấy instance. Nếu constructor/provider factory lỗi, `ServiceConfigurationError` có thể xuất hiện.
+Inside the loop, `descriptor.get()` obtains each instance. If a constructor or provider factory fails, `ServiceConfigurationError` can be thrown.
 
-### 5.4. Vì sao không dùng thứ tự khám phá để chọn provider?
+### 5.4. Why Not Use Discovery Order to Pick a Provider?
 
-Theo JDK specification, thứ tự từ nhiều JAR/class loaders/modules phụ thuộc lookup/module layers; không có một priority policy thống nhất mà bạn có thể dùng làm luật nghiệp vụ cho mọi deployment.
+Per the JDK specification, discovery order across multiple JARs, class loaders, and modules depends on lookup and module layers; there is no built-in priority rule you can rely on as business logic across deployments.
 
-**Hãy định nghĩa policy riêng.** Demo đặt:
+**Define your own policy.** The demo assigns:
 
 ~~~text
 UppercasePlugin → priority=10, id=uppercase
 BracketPlugin   → priority=20, id=brackets
 ~~~
 
-Sau khi nạp, host sắp xếp bằng:
+After loading, the host sorts with:
 
 ~~~java
 ordered.sort(Comparator.comparingInt(TextPlugin::priority)
         .thenComparing(TextPlugin::id));
 ~~~
 
-Đây là **thứ tự business** do host chọn, không phải ServiceLoader guarantee. Nếu priority bằng nhau, `id` là tie-breaker. Nếu hai providers cùng id, host ném exception thay vì chọn tình cờ một provider nào đó.
+This is a **business ordering** enforced by the host, not a `ServiceLoader` guarantee. When priorities tie, `id` breaks the tie. When two providers share the same `id`, the host throws rather than picking one arbitrarily.
 
-### 5.5. Vì sao chọn provider theo ID?
+### 5.5. Why Select a Provider by ID?
 
 ~~~java
 TextPlugin selected = byId.get("uppercase");
@@ -527,19 +527,19 @@ System.out.println("selectedUppercase="
         + (selected == null ? "NOT_FOUND" : selected.apply("java spi")));
 ~~~
 
-Ứng dụng không phải lúc nào cũng muốn chạy mọi providers. Trong thực tế có thể chọn theo:
+An application does not always want to execute every discovered provider. In practice, selection may depend on:
 
-- Cấu hình admin đã được validate.
-- Format, encoding, region hoặc loại input.
-- Capabilities/methods do SPI công bố.
-- Priority và fallback policy đã dokument hóa.
-- Tenant, license hoặc workload routing nếu policy cho phép.
+- Validated admin configuration.
+- Format, encoding, region, or input type.
+- Capabilities/methods advertised by the SPI.
+- Documented priority and fallback policy.
+- Tenant, license, or workload routing if permitted by policy.
 
-**Không tự chọn `findFirst()` làm provider “tốt nhất”** khi chưa xác định một ordering contract phù hợp.
+**Never call `findFirst()` and assume it returns the "best" provider** without an established ordering contract.
 
-### 5.6. Host xử lý zero-provider
+### 5.6. Host Handling of Zero Providers
 
-Nếu không có plugin JAR, `stream().toList()` rỗng, chương trình vẫn chạy:
+If no plugin JAR is present, `stream().toList()` is empty and the program still runs:
 
 ~~~text
 discovered=0
@@ -548,29 +548,29 @@ loadedIds=
 afterReloadDescriptors=0
 ~~~
 
-Đó là một behavior hợp lệ nếu plugins là optional. Nếu hệ thống yêu cầu ít nhất một provider để phục vụ requests, hãy **fail fast ở startup** với thông báo thiếu capability, không để lỗi xảy ra muộn khi nhận traffic.
+This is valid when plugins are optional. If the system requires at least one provider to serve traffic, **fail fast at startup** reporting the missing capability rather than failing later on live requests.
 
 ---
 
-## 6. Biên dịch và đóng JAR trên Linux/macOS
+## 6. Compiling and Packaging JARs on Linux/macOS
 
-Ở thư mục `service-loader-demo`, tạo các files nguồn như mục 4 và 5. Lệnh dưới đây tạo các thư mục output, biên dịch độc lập và đóng resources:
+In `service-loader-demo`, create the source files from Sections 4 and 5. These commands create output directories, compile independently, and package resources:
 
 ~~~bash
 mkdir -p build/api build/host build/upper build/brackets
 mkdir -p build/upper/META-INF/services
 mkdir -p build/brackets/META-INF/services
 
-# 1. Biên dịch SPI độc lập.
+# 1. Compile the SPI independently.
 javac -encoding UTF-8 --release 17 \
       -d build/api src/api/demo/spi/TextPlugin.java
 
-# 2. Biên dịch host chỉ cần SPI, KHÔNG cần providers.
+# 2. Compile the host needing ONLY the SPI, NOT providers.
 javac -encoding UTF-8 --release 17 \
       -cp build/api -d build/host \
       src/host/demo/app/PluginHost.java
 
-# 3. Biên dịch từng provider độc lập với nhau.
+# 3. Compile each provider independently of the others.
 javac -encoding UTF-8 --release 17 \
       -cp build/api -d build/upper \
       src/upper/demo/providers/upper/UppercasePlugin.java
@@ -579,38 +579,38 @@ javac -encoding UTF-8 --release 17 \
       -cp build/api -d build/brackets \
       src/brackets/demo/providers/brackets/BracketPlugin.java
 
-# 4. Tạo file service descriptors đúng UTF-8.
+# 4. Create UTF-8 service descriptor files.
 printf '%s\n' 'demo.providers.upper.UppercasePlugin' \
       > build/upper/META-INF/services/demo.spi.TextPlugin
 
 printf '%s\n' 'demo.providers.brackets.BracketPlugin' \
       > build/brackets/META-INF/services/demo.spi.TextPlugin
 
-# 5. Đóng 4 JARs độc lập.
+# 5. Package 4 independent JARs.
 jar cf api.jar -C build/api .
 jar cf host.jar -C build/host .
 jar cf upper.jar -C build/upper .
 jar cf brackets.jar -C build/brackets .
 
-# 6. Kiểm tra resources thực sự được đóng trong JAR.
+# 6. Verify resources are actually packaged inside the JARs.
 jar tf upper.jar
 jar tf brackets.jar
 ~~~
 
-`jar tf` của mỗi provider JAR phải thấy entry:
+`jar tf` on each provider JAR must display:
 
 ~~~text
 META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Nếu provider `.class` có trong JAR nhưng file resource thiếu, ServiceLoader **có thể tìm 0 provider** trên classpath, vì Java không tự scan tất cả classes để tìm implementation.
+If the provider `.class` is inside the JAR but the resource file is missing, `ServiceLoader` **will find 0 providers** on the classpath, because Java does not scan all classes for implementations automatically.
 
-### 6.1. Chạy ba biến thể trên Linux/macOS
+### 6.1. Running All Three Variants on Linux/macOS
 
-Dấu tách các entries classpath ở Linux/macOS là `:`:
+The classpath separator on Linux/macOS is `:`:
 
 ~~~bash
-# 0 provider JAR:
+# 0 provider JARs:
 java -cp "api.jar:host.jar" demo.app.PluginHost
 
 # 1 provider:
@@ -621,13 +621,13 @@ java -cp "api.jar:host.jar:upper.jar:brackets.jar" \
      demo.app.PluginHost
 ~~~
 
-**Classpath chỉ thay những JAR được nhìn thấy; không phải đổi source của host.** Đây chính là khả năng mở rộng cơ bản mà SPI/ServiceLoader mang lại.
+**The classpath alone determines which JARs are visible; no host source edits are required.** This is the core extensibility benefit provided by SPI/`ServiceLoader`.
 
 ---
 
-## 7. Biên dịch và chạy trên Windows PowerShell
+## 7. Compiling and Running on Windows PowerShell
 
-PowerShell 5.1 có thể dùng cùng `javac`, `jar`, `java`. Khác biệt chính là path và dấu tách classpath `;`.
+PowerShell 5.1 uses the same `javac`, `jar`, and `java` tools. The main differences are paths and the `;` classpath separator.
 
 ~~~powershell
 New-Item -ItemType Directory -Force `
@@ -649,8 +649,8 @@ javac -encoding UTF-8 --release 17 -cp build\api -d build\upper `
 javac -encoding UTF-8 --release 17 -cp build\api -d build\brackets `
   src\brackets\demo\providers\brackets\BracketPlugin.java
 
-# Dùng .NET để ghi UTF-8 không BOM, tránh phụ thuộc encoding
-# mặc định của một số phiên bản PowerShell.
+# Use .NET to write UTF-8 without BOM, avoiding dependence on
+# default encodings of certain PowerShell versions.
 $enc = New-Object System.Text.UTF8Encoding($false)
 
 [System.IO.File]::WriteAllText(
@@ -676,35 +676,35 @@ java -cp "api.jar;host.jar;brackets.jar" demo.app.PluginHost
 java -cp "api.jar;host.jar;upper.jar;brackets.jar" demo.app.PluginHost
 ~~~
 
-Đây là PowerShell, không phải `cmd.exe`: ký tự xuống dòng `` ` `` chỉ hoạt động khi nằm cuối dòng, **không có dấu cách theo sau**. Bạn có thể đặt lệnh `javac` trên một dòng nếu muốn đơn giản hơn.
+This is PowerShell, not `cmd.exe`: the line-continuation backtick `` ` `` only works at the very end of a line with **no trailing spaces**. You can put `javac` commands on a single line if you prefer simpler syntax.
 
-### 7.1. Kiểm tra cấu trúc JAR là một phần của QA
+### 7.1. Checking JAR Structure Is Part of QA
 
-Khi `javac` chạy thành công chưa có nghĩa provider đã được deploy đúng. **Kiểm tra file service descriptor thực sự có trong JAR cuối** và tên provider trong nội dung khớp class bytecode.
+A passing `javac` run does not mean the provider is properly packaged for deployment. **Verify the service descriptor is actually inside the final JAR** and that its class name matches the compiled class bytecode.
 
-Trong Maven/Gradle, đặt file vào:
+In Maven/Gradle, place the file at:
 
 ~~~text
 src/main/resources/META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Đối với từng provider project, hệ thống build thông thường đưa resource này vào JAR. Nếu dùng fat/shaded/uber JAR, phải **merge** các files `META-INF/services` của tất cả providers; không để provider cuối ghi đè descriptor của provider trước.
+For an individual provider project, standard build tools package this resource into the JAR. When building a fat/shaded/uber JAR, you must **merge** `META-INF/services` files from all providers; never let the last provider overwrite earlier descriptors.
 
 ---
 
-## 8. Stdout đã kiểm chứng: 0, 1 và 2 providers
+## 8. Verified Stdout: 0, 1, and 2 Providers
 
-Các kết quả dưới đây không phải output ước đoán. Hệ thống đã được biên dịch và chạy trong thư mục tạm trên **OpenJDK 24.0.2**, với từng Java file compile bằng `javac --release 17`, từng provider đóng thành JAR riêng, và so khớp chính xác từng dòng.
+The outputs below are not estimates. The system was compiled and run in a temporary directory on **OpenJDK 24.0.2**, with each Java file compiled via `javac --release 17`, each provider packaged into its own JAR, and stdout matched line by line.
 
-### 8.1. Không provider
+### 8.1. Zero Providers
 
-Lệnh:
+Command:
 
 ~~~bash
 java -cp "api.jar:host.jar" demo.app.PluginHost
 ~~~
 
-Trên Windows, dùng `;` thay `:`. Stdout:
+On Windows, use `;` instead of `:`. Stdout:
 
 ~~~text
 discovered=0
@@ -713,11 +713,11 @@ loadedIds=
 afterReloadDescriptors=0
 ~~~
 
-**Giải thích:** Interface và host JAR không tự sinh implementation. Host không crash khi service collection rỗng; selection theo ID trả NOT_FOUND. `reload()` không tự tải một JAR chưa có trong classpath.
+**Explanation:** The interface and host JAR do not invent implementations. The host does not crash on an empty service collection; ID selection returns `NOT_FOUND`. `reload()` does not magically load a JAR absent from the classpath.
 
-### 8.2. Một provider: brackets
+### 8.2. One Provider: brackets
 
-Lệnh:
+Command:
 
 ~~~bash
 java -cp "api.jar:host.jar:brackets.jar" demo.app.PluginHost
@@ -733,11 +733,11 @@ loadedIds=brackets
 afterReloadDescriptors=1
 ~~~
 
-**Giải thích:** Chỉ BracketPlugin hiện diện. `id=uppercase` không tồn tại, nên host **không tự dùng provider khác thay thế** cho một ID cụ thể nếu chưa có fallback policy.
+**Explanation:** Only `BracketPlugin` is present. `id=uppercase` does not exist, so the host **does not substitute another provider** for a specific ID unless a fallback policy is configured.
 
-### 8.3. Hai providers đồng thời
+### 8.3. Two Providers Simultaneously
 
-Lệnh:
+Command:
 
 ~~~bash
 java -cp "api.jar:host.jar:upper.jar:brackets.jar" demo.app.PluginHost
@@ -754,32 +754,32 @@ loadedIds=uppercase,brackets
 afterReloadDescriptors=2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. ServiceLoader tìm được cả hai resource descriptors.
-2. `Provider.get()` tạo các implementation instances.
-3. Host validate mỗi id khác blank và không trùng.
-4. Host sắp xếp **priority thấp trước**: uppercase 10, brackets 20.
-5. `apply("java spi")` của uppercase dùng Locale.ROOT cho `"JAVA SPI"`.
-6. Brackets bọc thành `"[java spi]"`.
-7. Lựa chọn ID `uppercase` dùng đúng UppercasePlugin.
-8. `reload()` clear cache của ServiceLoader, sau đó tìm lại **hai descriptors vẫn trong cùng classpath**.
+1. `ServiceLoader` finds both resource descriptors.
+2. `Provider.get()` instantiates the implementations.
+3. The host validates each `id` is non-blank and unique.
+4. The host sorts **lowest priority first**: uppercase 10, brackets 20.
+5. `apply("java spi")` on uppercase uses `Locale.ROOT` producing `"JAVA SPI"`.
+6. Brackets wraps it into `"[java spi]"`.
+7. Selecting ID `uppercase` invokes `UppercasePlugin`.
+8. `reload()` clears `ServiceLoader`'s cache, then rediscovers **the same two descriptors on the classpath**.
 
-### 8.4. Một tính chất quan trọng từ kết quả
+### 8.4. A Key Property Demonstrated by These Results
 
-**Không hề có dòng `new UppercasePlugin()` trong `PluginHost` và host đã compile thành công chỉ với `build/api`.** Điều đó chứng minh tách code bằng SPI, thay vì hardcode danh sách providers.
+**There is no `new UppercasePlugin()` anywhere in `PluginHost`, and the host compiled solely against `build/api`.** This proves decoupling via SPI rather than hardcoding provider lists.
 
-Nếu muốn thêm provider `MarkdownPlugin`, một nhóm khác có thể tạo JAR mới triển khai cùng SPI và resource descriptor. Sau đó deployment đặt JAR đó lên classpath hoặc module path tương thích, host có thể tìm provider mà không sửa code import provider.
+To add a `MarkdownPlugin`, another team can build a separate JAR implementing the same SPI and descriptor. Deployment places that JAR on a compatible classpath or module path, and the host discovers it without editing imports.
 
 ---
 
-## 9. Lỗi cấu hình: semantic duplicate và ServiceConfigurationError
+## 9. Configuration Errors: Semantic Duplicates and ServiceConfigurationError
 
-Một kiến trúc nhiều provider cần **negative tests** chứ không chỉ case hai plugins hoạt động tốt.
+A multi-provider architecture needs **negative tests**, not only happy-path dual-plugin runs.
 
-### 9.1. Hai classes cùng trả `id="uppercase"`
+### 9.1. Two Classes Both Returning `id="uppercase"`
 
-Tạo thêm provider class trong dự án thử nghiệm:
+Add another provider class in the test project:
 
 **File `src/duplicate/demo/providers/duplicate/DuplicateUppercasePlugin.java`:**
 
@@ -799,13 +799,13 @@ public final class DuplicateUppercasePlugin implements TextPlugin {
 }
 ~~~
 
-Descriptor trong `build/duplicate/META-INF/services/demo.spi.TextPlugin`:
+Descriptor in `build/duplicate/META-INF/services/demo.spi.TextPlugin`:
 
 ~~~text
 demo.providers.duplicate.DuplicateUppercasePlugin
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 mkdir -p build/duplicate/META-INF/services
@@ -822,78 +822,78 @@ java -cp "api.jar:host.jar:upper.jar:duplicate.jar" \
      demo.app.PluginHost
 ~~~
 
-Lệnh Java ở trên **được kỳ vọng thất bại**. Host sẽ in discovery count, sau đó `putIfAbsent` phát hiện semantic duplicate và ném:
+The Java command above **is expected to fail**. The host prints the discovery count, then `putIfAbsent` catches the semantic duplicate and throws:
 
 ~~~text
 java.lang.IllegalStateException: Duplicate plugin id: uppercase
 ~~~
 
-Trên OpenJDK 24.0.2, negative test đã xác nhận **exit code khác 0** và thông điệp chứa `"Duplicate plugin id: uppercase"`. Không cố định nguyên stack trace vì line numbers và wrapper launch details có thể đổi theo môi trường.
+On OpenJDK 24.0.2, the negative test confirmed a **non-zero exit code** and a message containing `"Duplicate plugin id: uppercase"`. Do not pin exact stack traces since line numbers and launcher wrappers vary across environments.
 
-**Quan trọng:** ServiceLoader có thể loại bỏ duplicate class names trong descriptors. Nhưng `UppercasePlugin` và `DuplicateUppercasePlugin` là **hai classes khác nhau**; chúng vẫn đều được phát hiện và khởi tạo. Việc trùng `id()` là chuyện **business registry**, chỉ host mới biết.
+**Important:** `ServiceLoader` deduplicates duplicate class names across descriptors. However, `UppercasePlugin` and `DuplicateUppercasePlugin` are **two different classes**; both are discovered and instantiated. Detecting duplicate `id()` values is a **business registry** concern known only to the host.
 
-### 9.2. Descriptor trỏ đến lớp không tồn tại
+### 9.2. Descriptor Pointing to a Nonexistent Class
 
-Tạo một JAR lỗi, chứa resource:
+Create a broken JAR containing the resource:
 
 ~~~text
 META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Với nội dung:
+with contents:
 
 ~~~text
 demo.providers.nonexistent.MissingPlugin
 ~~~
 
-Nếu JAR được đưa vào classpath nhưng class không tồn tại/không load được, ServiceLoader có thể ném **`java.util.ServiceConfigurationError`** trong lúc discover/iterate/instantiate providers.
+When this JAR is on the classpath and the class cannot be found/loaded, `ServiceLoader` can throw **`java.util.ServiceConfigurationError`** while discovering, iterating, or instantiating providers.
 
-Đây là một **`Error`**, không phải `Exception` thông thường. Vì vậy:
+This is an **`Error`**, not a regular `Exception`. Therefore:
 
 ~~~java
-// MẢNH MINH HỌA.
+// ILLUSTRATIVE SNIPPET.
 try {
     for (TextPlugin plugin : ServiceLoader.load(TextPlugin.class)) {
         // ...
     }
 } catch (java.util.ServiceConfigurationError error) {
-    // Báo lỗi cấu hình plugin và dừng startup, hoặc xử lý theo policy.
+    // Report plugin configuration failure and abort startup, or handle per policy.
 }
 ~~~
 
-**Không khuyên catch(Error) chung rồi im lặng tiếp tục**, vì có thể che lỗi cấu hình nghiêm trọng. Theo Javadoc, nếu một provider có lỗi trong quá trình iterator, JVM có thể nỗ lực khám phá tiếp nhưng **không bảo đảm có thể recover**. Hệ thống production cần policy fail fast hoặc cô lập plugin artifact từ trước khi đưa vào JVM.
+**Never catch `Error` broadly and silently continue**, as that masks severe misconfigurations. Per the Javadoc, if a provider fails during iteration, the JVM may attempt to continue discovery, yet **recovery is not guaranteed**. Production systems should fail fast or validate/isolate plugin artifacts before loading them into the JVM.
 
-Negative test với `bad.jar` đã xác nhận **exit code khác 0** và lỗi chứa **ServiceConfigurationError**.
+The negative test with `bad.jar` confirmed a **non-zero exit code** and an error containing **`ServiceConfigurationError`**.
 
-### 9.3. Các nguyên nhân ServiceConfigurationError khác
+### 9.3. Other Causes of `ServiceConfigurationError`
 
-- Resource file có nội dung sai format.
-- Tên provider class sai package/binary name.
-- Provider implementation không nằm trong class loader visibility.
-- Public no-argument constructor thiếu hoặc không đúng yêu cầu với classpath provider.
-- Provider abstract/nonpublic hoặc không implement đúng SPI.
-- Constructor throw exception.
-- Lỗi linkage, dependency của provider không tìm thấy.
-- Module `provides` chỉ tới class/factory không tuân thủ rules.
-- Service type không accessible hoặc named module caller thiếu `uses` directive.
-- JAR shading làm mất/ghi đè service descriptors.
+- Malformed service descriptor file contents.
+- Wrong package or binary class name for the provider.
+- Provider implementation not visible to the class loader.
+- Missing public no-argument constructor for a classpath provider.
+- Abstract/non-public provider class, or does not implement the SPI.
+- Constructor throws an exception.
+- Linkage error, missing transitive dependency of the provider.
+- Module `provides` points to a class/factory violating module rules.
+- Service type inaccessible or named-module caller missing a `uses` directive.
+- JAR shading dropped or overwrote service descriptors.
 
-**Đừng chuyển tất cả những lỗi đó thành “không tìm thấy plugin”**: zero providers hợp lệ khác với broken provider configuration.
+**Never collapse all those failures into "plugin not found"**: valid zero-provider setups differ fundamentally from broken provider configurations.
 
 ---
 
-## 10. Lazy loading, cache và reload() chính xác
+## 10. Lazy Loading, Caching, and Exact `reload()` Behavior
 
-### 10.1. ServiceLoader không luôn tạo tất cả providers ngay
+### 10.1. `ServiceLoader` Does Not Always Eagerly Create Every Provider
 
-Theo Java SE 26 Javadoc, provider discovery và instantiation là **lazy/on-demand**. Ví dụ:
+Per the Java SE 26 Javadoc, provider discovery and instantiation are **lazy/on-demand**. For example:
 
 ~~~java
 ServiceLoader<TextPlugin> loader =
         ServiceLoader.load(TextPlugin.class);
 ~~~
 
-Dòng này tạo loader object; chưa nhất thiết khởi tạo mọi provider.
+This creates the loader object without necessarily instantiating all providers.
 
 ~~~java
 for (TextPlugin plugin : loader) {
@@ -901,9 +901,9 @@ for (TextPlugin plugin : loader) {
 }
 ~~~
 
-Iterator lần đầu tìm classes và instantiate từng provider khi cần. **ServiceLoader duy trì cache** cho các providers đã nạp; iteration sau có thể dùng lại cached instances theo contract của iterator.
+The first iterator locates classes and instantiates providers on demand. **`ServiceLoader` maintains a cache** of loaded providers; subsequent iterations reuse cached instances per the iterator contract.
 
-### 10.2. `stream()` và Provider descriptor
+### 10.2. `stream()` and Provider Descriptors
 
 ~~~java
 ServiceLoader<TextPlugin> loader =
@@ -914,9 +914,9 @@ var types = loader.stream()
         .toList();
 ~~~
 
-`Provider.type()` có thể dùng để xem type/annotations trước khi gọi `Provider.get()`. Đây là API từ Java 9, vẫn đang được hỗ trợ.
+`Provider.type()` lets you inspect types/annotations before calling `Provider.get()`. Introduced in Java 9, this API remains supported.
 
-**Phân biệt:** `stream()` không phải stream trực tiếp của `TextPlugin` instances; nó là stream của **Provider descriptors**. Muốn instance:
+**Distinction:** `stream()` is not a direct stream of `TextPlugin` instances; it is a stream of **Provider descriptors**. To obtain instances:
 
 ~~~java
 var providers = loader.stream()
@@ -924,105 +924,105 @@ var providers = loader.stream()
         .toList();
 ~~~
 
-Trong named modules có provider factory method, `Provider.type()` có thể biểu thị **return type của factory** thay vì provider implementation class; đừng dựa trên `type()` luôn phản ánh class cụ thể.
+In named modules using provider factory methods, `Provider.type()` can represent the **factory's return type** rather than the concrete implementation class; do not rely on `type()` always naming the concrete class.
 
-### 10.3. Cache của iterator khác assumptions về Provider.get()
+### 10.3. Iterator Caching vs `Provider.get()` Assumptions
 
-Với đường `loader.iterator()`, Javadoc mô tả caching các provider instances đã loaded, dùng lại trong iteration sau.
+For `loader.iterator()`, the Javadoc describes caching loaded provider instances and reusing them across subsequent iterations.
 
-Với đường `loader.stream()`, Javadoc mô tả caching các **provider metadata/descriptors** đã phát hiện. Đừng xây logic lifecycle dựa trên giả định `Provider.get()` luôn trả cùng một instance mỗi lần; nếu hệ thống cần singleton, hãy **materialize registry và sở hữu lifecycle của instance** rõ ràng.
+For `loader.stream()`, the Javadoc describes caching discovered **provider metadata/descriptors**. Do not build lifecycle logic assuming `Provider.get()` always returns the exact same instance every time; if you need singletons, **materialize a registry and own instance lifecycles** explicitly.
 
-Ví dụ host tạo:
+For example, the host builds:
 
 ~~~java
 Map<String,TextPlugin> byId = new HashMap<>();
 ~~~
 
-và giữ một instance cho mỗi ID trong suốt lượt xử lý. Một ứng dụng server có thể nâng nó thành immutable registry sau startup, nếu providers thread-safe hoặc được quản lý bằng factory/cơ chế khác.
+and keeps one instance per ID throughout the run. A server application can promote this to an immutable registry after startup if providers are thread-safe or managed via factories/other policies.
 
-### 10.4. `reload()` thật sự làm gì?
+### 10.4. What Does `reload()` Actually Do?
 
 ~~~java
 loader.reload();
 ~~~
 
-Theo Javadoc:
+Per the Javadoc:
 
-- **Xóa cache của ServiceLoader**.
-- Những lần iterator/stream tiếp theo sẽ **khám phá lại** trong class-loader/module environment đang thấy.
-- Sau reload, các iterators/streams cũ có thể fail fast với **ConcurrentModificationException**; phải bỏ chúng và lấy iterator/stream mới.
-- `reload()` **không tự thêm file JAR mới vào classpath**.
-- `reload()` **không thay class definitions đã load**, không tự unload classes, không đóng provider resources.
-- `reload()` không phải một transaction thay toàn bộ active plugin registry.
+- **Clears `ServiceLoader`'s cache**.
+- Subsequent `iterator()`/`stream()` calls **rediscover** within the currently visible class-loader/module environment.
+- After `reload()`, previously created iterators/streams may fail fast with **`ConcurrentModificationException`**; discard them and obtain new ones.
+- `reload()` **does not add new JAR files to the classpath**.
+- `reload()` **does not replace already-loaded class definitions**, unload classes, or close provider resources.
+- `reload()` is not an atomic swap of an active plugin registry.
 
-Trong demo, `afterReloadDescriptors` bằng 0, 1 hoặc 2 như trước, vì classpath không đổi.
+In the demo, `afterReloadDescriptors` remains 0, 1, or 2 just like before, because the classpath did not change.
 
-### 10.5. Khi nào dùng reload trong hệ plugin thực?
+### 10.5. When Is `reload()` Useful in Real Plugin Systems?
 
-Nếu host đang dùng một **class loader được quản lý riêng** hoặc một **ModuleLayer** có tập providers thay đổi theo cách được hỗ trợ, bạn có thể cần tạo ServiceLoader mới hoặc reload cache sau khi class loader nhìn thấy providers bổ sung.
+If the host uses a **custom managed class loader** or a **`ModuleLayer`** whose visible providers change in a supported way, you may create a new `ServiceLoader` or reload its cache once the loader sees the updated providers.
 
-Nhưng với **classpath system class loader bình thường**, không được giả định copy JAR mới vào một folder là loader tự nhìn thấy JAR đó. Muốn dynamic installation thực sự phải thiết kế:
+With the **standard application classpath class loader**, however, copying a new JAR into a folder does not make the loader see it. Real dynamic installation requires designing:
 
-- Class loader mới có JAR URLs phù hợp hoặc module layer mới.
-- Dependency/class identity rules.
-- Tạo registry mới và validate trước khi publish.
-- Chuyển in-flight requests sang registry mới theo policy.
-- Đóng plugin resources/threads.
-- Giải phóng references và class loader cũ khi không còn dùng.
-- Chạy security/compatibility checks.
+- A new class loader with updated JAR URLs or a new module layer.
+- Dependency and class-identity rules.
+- Building and validating a new registry before publishing.
+- Shifting in-flight requests to the new registry per policy.
+- Closing old plugin resources and threads.
+- Releasing old references and class loaders when unused.
+- Running security and compatibility checks.
 
-**Hot loading là một bài toán kiến trúc riêng**, không phải một flag của ServiceLoader.
+**Hot loading is a separate architectural design**, not a flag on `ServiceLoader`.
 
-### 10.6. Thread safety
+### 10.6. Thread Safety
 
-`ServiceLoader` **không thread-safe**. Không chia sẻ một ServiceLoader mutable cho nhiều request threads rồi gọi `iterator()`/`stream()`/`reload()` đồng thời.
+`ServiceLoader` is **not thread-safe**. Never share a mutable `ServiceLoader` across request threads calling `iterator()`/`stream()`/`reload()` concurrently.
 
-Cách dễ kiểm soát hơn:
+A safer pattern:
 
-1. Khám phá providers ở startup trên một thread.
+1. Discover providers at startup on one thread.
 2. Validate IDs/capabilities.
-3. Tạo immutable map/list registry.
-4. Đưa registry vào service qua constructor/atomic publication.
-5. Chỉ thay registry theo một lifecycle được đồng bộ.
-6. Không reload trong khi còn giữ iterators/streams cũ.
+3. Build an immutable map/list registry.
+4. Inject the registry via constructor or atomic publication.
+5. Swap registries only under a synchronized lifecycle.
+6. Never call `reload()` while old iterators/streams remain in use.
 
-Nếu providers cũng không thread-safe, cần giới hạn concurrency hoặc tạo instances theo request/factory phù hợp; ServiceLoader không tự biến provider thành thread-safe.
+If providers themselves are not thread-safe, restrict concurrency or instantiate per request via a factory; `ServiceLoader` does not make providers thread-safe.
 
 ---
 
-## 11. Java 9+ module system: `uses` và `provides`
+## 11. Java 9+ Module System: `uses` and `provides`
 
-Java hiện đại có **JPMS (Java Platform Module System)**, cho phép đăng ký providers bằng **module-info.java**, thay vì phụ thuộc hoàn toàn vào classpath resource files.
+Modern Java includes **JPMS (Java Platform Module System)**, enabling provider registration in **`module-info.java`** rather than relying exclusively on classpath resource files.
 
-### 11.1. Service module
+### 11.1. Service Module
 
 ~~~java
-// module-info.java của module demo.api
+// module-info.java for module demo.api
 module demo.api {
     exports demo.spi;
 }
 ~~~
 
-Service interface `demo.spi.TextPlugin` nằm trong module `demo.api`. Những modules cần compile với interface phải `requires demo.api`.
+The service interface `demo.spi.TextPlugin` lives in `demo.api`. Modules compiling against it must `requires demo.api`.
 
-### 11.2. Host module
+### 11.2. Host Module
 
 ~~~java
-// module-info.java của module demo.host
+// module-info.java for module demo.host
 module demo.host {
     requires demo.api;
     uses demo.spi.TextPlugin;
 }
 ~~~
 
-**`uses` là thiết yếu cho named module gọi ServiceLoader** đối với service type này. Nếu thiếu, chương trình có thể gặp ServiceConfigurationError khi ServiceLoader được gọi từ named module.
+**`uses` is mandatory for a named module calling `ServiceLoader`** on that service type. Without it, calling `ServiceLoader` from a named module can fail with `ServiceConfigurationError`.
 
-**Host không cần `requires demo.upper` hoặc `requires demo.brackets`**. Việc phụ thuộc trực tiếp vào provider modules sẽ làm mất lợi ích SPI.
+**The host must not `requires demo.upper` or `requires demo.brackets`.** Direct dependency on provider modules defeats SPI decoupling.
 
-### 11.3. Upper provider module
+### 11.3. Upper Provider Module
 
 ~~~java
-// module-info.java của module demo.upper
+// module-info.java for module demo.upper
 module demo.upper {
     requires demo.api;
     provides demo.spi.TextPlugin
@@ -1030,12 +1030,12 @@ module demo.upper {
 }
 ~~~
 
-Provider class là public, implement TextPlugin và có public no-arg constructor; package implementation **không cần export** chỉ để ServiceLoader có thể khởi tạo provider qua module service binding.
+The provider class is public, implements `TextPlugin`, and has a public no-arg constructor; the implementation package **does not need to be exported** for `ServiceLoader` to instantiate it via module service binding.
 
-### 11.4. Brackets provider module
+### 11.4. Brackets Provider Module
 
 ~~~java
-// module-info.java của module demo.brackets
+// module-info.java for module demo.brackets
 module demo.brackets {
     requires demo.api;
     provides demo.spi.TextPlugin
@@ -1043,11 +1043,11 @@ module demo.brackets {
 }
 ~~~
 
-`provides ... with ...` mô tả provider nào implement service. Có thể khai báo nhiều classes sau `with` theo syntax module system. Ở đây giữ mỗi module một provider để phù hợp bài thực hành.
+`provides ... with ...` declares which provider implements the service. Multiple classes can follow `with` per module syntax. Here each module holds one provider to match the exercise.
 
-### 11.5. Lệnh compile/run modular
+### 11.5. Modular Compile/Run Commands
 
-Nếu chuyển các source từ phần classpath sang layout module-aware:
+If adapting the classpath sources into a module-aware layout:
 
 ~~~text
 modular-src/
@@ -1065,7 +1065,7 @@ modular-src/
     └── demo/providers/brackets/BracketPlugin.java
 ~~~
 
-Build theo từng module (các sources hiện có được đặt vào đúng module source tree):
+Build each module (placing the existing sources in the corresponding module tree):
 
 ~~~bash
 mkdir -p mods/demo.api mods/demo.host mods/demo.upper mods/demo.brackets
@@ -1090,15 +1090,15 @@ javac -encoding UTF-8 --release 17 --module-path mods \
   modular-src/demo.brackets/module-info.java \
   modular-src/demo.brackets/demo/providers/brackets/BracketPlugin.java
 
-# Module launch, không dùng -cp.
+# Module launch, without -cp.
 java --module-path mods --module demo.host/demo.app.PluginHost
 ~~~
 
-Đây là **cách chuyển các source đã có sang module-aware structure**, không phải lệnh chạy ngay khi chưa tạo source layout. Khi dùng named modules, `uses`/`provides` trong module-info là nguồn đăng ký chính. Không cần tạo `META-INF/services` cho từng provider module như cách classpath.
+This shows **how to adapt existing sources to a module-aware layout**, not commands you can run before creating that directory tree. With named modules, `uses`/`provides` in `module-info.java` is the primary registration mechanism; you do not need `META-INF/services` inside each provider module.
 
-### 11.6. Kiểm thử modular thực tế
+### 11.6. Actual Modular Test Results
 
-Một bộ JPMS thu gọn với cùng ý tưởng và hợp đồng service đã được kiểm thử riêng trên **OpenJDK 24.0.2, `--release 17`**:
+A compact JPMS test using the same service contract was verified separately on **OpenJDK 24.0.2, `--release 17`**:
 
 ~~~text
 MODULAR_BOTH:
@@ -1110,46 +1110,46 @@ providers=1
 ids=uppercase
 ~~~
 
-Các dòng trên là output **của bộ kiểm thử JPMS thu gọn**, không phải stdout của `PluginHost` đầy đủ ở mục 8. Bộ test đặt cả `demo.upper` và `demo.brackets` trên module path rồi bỏ module `demo.brackets`; discovery nhận đúng số providers. Việc named module **`uses`** và provider modules **`provides`** hoạt động đã được xác nhận thực tế.
+These lines come from the **compact JPMS verification run**, not stdout of the full `PluginHost` in Section 8. Both `demo.upper` and `demo.brackets` were placed on the module path, then `demo.brackets` was removed; discovery reported the exact provider counts. Named-module **`uses`** and provider-module **`provides`** were confirmed working.
 
-### 11.7. Khác biệt quan trọng giữa classpath và JPMS
+### 11.7. Key Differences Between Classpath and JPMS
 
-| Khía cạnh | Classpath SPI | Named-module SPI |
+| Aspect | Classpath SPI | Named-Module SPI |
 | --- | --- | --- |
-| Nơi đăng ký provider | `META-INF/services/<service name>` | `module-info.java` `provides ... with ...` |
-| Host khai báo usage | Không cần module-info | `uses service` |
+| Provider registration | `META-INF/services/<service name>` | `module-info.java` `provides ... with ...` |
+| Host usage declaration | No `module-info` needed | `uses service` |
 | API module dependency | `-cp api.jar` | `requires demo.api` |
-| Plugin dependency | Provider compile với SPI JAR/classes | `requires demo.api` |
-| Provider package | Public class theo classpath rule | Có thể encapsulated, không export package |
-| Discovery | Theo class loader resources | Theo resolved modules/module layers |
-| Ordering | Phụ thuộc class loader resource lookup | Theo module service discovery rules; không dùng làm business priority |
-| Runtime install | Cần class-loader strategy | Có thể thiết kế custom ModuleLayer |
-| Provider factory method | Không dùng trong classpath config model | Có thể dùng trong explicit named module theo Javadoc |
+| Plugin dependency | Provider compiles against SPI JAR/classes | `requires demo.api` |
+| Provider package | Public class per classpath rule | Can be encapsulated (unexported package) |
+| Discovery | Class loader resources | Resolved modules / module layers |
+| Ordering | Class loader resource lookup order | Module service discovery rules; never use as business priority |
+| Runtime installation | Custom class-loader strategy | Custom `ModuleLayer` possible |
+| Provider factory method | Not used in classpath config model | Supported in explicit named modules per Javadoc |
 
-**Không dùng `ServiceLoader.loadInstalled()`** để tìm application plugin JAR bình thường: method đó dùng platform class loader và bỏ qua providers trên application classpath/module path theo contract được công bố.
+**Never use `ServiceLoader.loadInstalled()`** to discover normal application plugin JARs: that method uses the platform class loader and ignores providers on the application classpath or module path per its specification.
 
-### 11.8. ModuleLayer động
+### 11.8. Dynamic `ModuleLayer`
 
-Java cung cấp `ServiceLoader.load(ModuleLayer layer, Class<S> service)` để tìm providers trong một module layer và các ancestor layers phù hợp. Nó **không** tìm providers trong unnamed modules.
+Java offers `ServiceLoader.load(ModuleLayer layer, Class<S> service)` to discover providers within a module layer and its ancestor layers. It does **not** discover providers in unnamed modules.
 
-Dùng khi ứng dụng có kiến trúc plugin modules/layers riêng. Việc tạo layer đúng nghĩa đòi giải quyết module dependencies, class loaders, readability, service binding và lifecycle. Không cần ModuleLayer custom chỉ để dùng hai providers cố định khi startup.
+Use it when your application has a modular plugin-layer architecture. Building a proper layer requires resolving module dependencies, class loaders, readability, service binding, and lifecycle. Do not introduce custom `ModuleLayer`s just to load two fixed startup providers.
 
 ---
 
-## 12. ClassLoader và identity: lỗi triển khai phổ biến nhất
+## 12. ClassLoader and Identity: The Most Common Deployment Pitfall
 
-### 12.1. ServiceLoader.load dùng context class loader
+### 12.1. `ServiceLoader.load` Uses the Context Class Loader
 
 ~~~java
 ServiceLoader<TextPlugin> loader =
         ServiceLoader.load(TextPlugin.class);
 ~~~
 
-Overload một tham số sử dụng **thread context class loader**. Trong nhiều ứng dụng console đơn giản, đó là application class loader và nhìn thấy JARs trên classpath.
+The single-argument overload uses the **thread context class loader (TCCL)**. In many simple console apps, that is the application class loader and sees all classpath JARs.
 
-Trong application servers, test runners, frameworks hoặc nhiều module layers, **thread context class loader có thể khác** loader dùng để định nghĩa TextPlugin, vì thế kết quả discovery cũng khác.
+In application servers, test runners, frameworks, or multi-layer module setups, the **TCCL can differ** from the loader that defined `TextPlugin`, altering discovery results.
 
-Có thể chọn explicit class loader:
+You can pass an explicit class loader:
 
 ~~~java
 ServiceLoader<TextPlugin> loader =
@@ -1158,70 +1158,70 @@ ServiceLoader<TextPlugin> loader =
                 TextPlugin.class.getClassLoader());
 ~~~
 
-Điều này chỉ phù hợp nếu class loader được chọn có thể thấy các provider JARs/module context bạn muốn. Nếu plugins nằm trong child loader riêng, dùng loader/layer do plugin manager sở hữu thay vì mặc định dùng SPI class loader.
+Only do this if that class loader can actually see the desired provider JARs/module context. If plugins live in dedicated child loaders, pass the loader/layer managed by your plugin manager rather than defaulting blindly to the SPI class loader.
 
-### 12.2. Cùng binary name không đồng nghĩa cùng class identity
+### 12.2. Same Binary Name Does Not Mean Same Class Identity
 
-Trong Java, class identity phụ thuộc:
+In Java, class identity is determined by:
 
 ~~~text
 (binary name, defining ClassLoader)
 ~~~
 
-Nếu `demo.spi.TextPlugin` có hai bản class được định nghĩa bởi hai class loaders khác nhau, chúng **không phải cùng một Java Class object**, dù tên bytecode giống hệt. Một provider implement “TextPlugin của loader B” có thể **không assignable** tới “TextPlugin của loader A”.
+If two copies of `demo.spi.TextPlugin` are defined by two different class loaders, they are **not the same `Class` object**, even with identical bytecode. A provider implementing "loader B's `TextPlugin`" is **not assignable** to "loader A's `TextPlugin`."
 
-Điều này dễ xảy ra nếu mỗi plugin JAR đóng gói **một bản riêng của SPI class** và hệ thống dùng child-first loaders không được thiết kế đúng.
+This often occurs when each plugin JAR bundles **its own copy of the SPI class** alongside a poorly designed child-first loader.
 
-**Cách tốt:** Giữ SPI API trong module/JAR do host và plugin loaders cùng nhìn thấy theo parent delegation hoặc explicit module readability. Không tùy tiện shade/relocate service interface bên trong từng provider artifact.
+**Best practice:** Keep the SPI API in a module/JAR shared by host and plugin loaders via parent delegation or explicit module readability. Never shade/relocate the service interface inside individual provider artifacts.
 
-### 12.3. ClassLoader leak
+### 12.3. ClassLoader Leaks
 
-Nếu một plugin được tải bằng URLClassLoader riêng, những references sau có thể giữ loader cũ sống:
+If a plugin is loaded in its own `URLClassLoader`, the following references can keep the old loader alive:
 
-- Threads do plugin tạo.
-- ThreadLocal values.
-- Static fields trong thư viện chung trỏ đến objects plugin.
-- ScheduledExecutor, event bus handlers, JMX registrations.
-- Callback/listeners và registries.
-- ServiceLoader cache/Provider references còn được giữ.
-- Files/network connections/GC roots không được dọn.
+- Threads spawned by the plugin.
+- `ThreadLocal` values.
+- Static fields in shared libraries referencing plugin objects.
+- `ScheduledExecutor`s, event-bus handlers, JMX registrations.
+- Callbacks, listeners, and registries.
+- Retained `ServiceLoader` caches or `Provider` references.
+- Open files/network connections/GC roots.
 
-Gọi **reload() không đảm bảo unload classes**. Nếu có hot plugin replacement, cần dừng plugin, close resources, unregister callbacks, loại references và quản lý class-loader lifecycle.
+Calling **`reload()` does not guarantee class unloading**. Hot plugin replacement requires stopping the plugin, closing resources, unregistering callbacks, dropping references, and managing class-loader lifecycles.
 
-### 12.4. Không sử dụng remote classpath URLs không đáng tin
+### 12.4. Never Use Untrusted Remote Classpath URLs
 
-Javadoc ServiceLoader lưu ý nếu class loader có remote network URLs, việc tìm resource config có thể truy cập các URLs đó. Không tải provider jars/classes từ nguồn bên ngoài chưa kiểm chứng. Một class load/constructor đã là thực thi mã bên trong JVM với quyền của process.
+The `ServiceLoader` Javadoc warns that if a class loader includes remote network URLs, searching for configuration resources may connect to those URLs. Never load provider JARs or classes from unverified external sources. Loading a class or running its constructor already executes arbitrary code with the JVM process's privileges.
 
 ---
 
-## 13. Lựa chọn provider khi có nhiều implementations
+## 13. Selecting Among Multiple Implementations
 
-### 13.1. Chính sách selection phải deterministic
+### 13.1. Selection Policy Must Be Deterministic
 
-Một hệ thống nhiều providers thường cần **khác biệt giữa discovery và selection**:
+A multi-provider system should **separate discovery from selection**:
 
 ~~~text
 Discovery:
-  ServiceLoader tìm tất cả candidates hợp lệ trong environment.
+  ServiceLoader finds all valid candidates in the environment.
 
 Validation:
-  Kiểm tra id/capability/version/compatibility.
+  Check id/capability/version/compatibility.
 
 Selection:
-  Chọn provider theo config, priority, region hoặc feature policy.
+  Pick provider by config, priority, region, or feature policy.
 
 Execution:
-  Gọi operation của selected provider.
+  Invoke the selected provider's operation.
 
 Lifecycle:
-  Close/shutdown và report metrics.
+  Close/shutdown and report metrics.
 ~~~
 
-**Không nên đặt toàn bộ selection vào thứ tự `iterator().next()`** khi không có contract rằng cái đầu tiên là tốt nhất.
+**Never hinge selection on `iterator().next()` order** without a contract guaranteeing the first returned candidate is best.
 
-### 13.2. Khi priority bằng nhau
+### 13.2. Breaking Priority Ties
 
-Một comparator có tie-breaker:
+A comparator with a deterministic tie-breaker:
 
 ~~~java
 Comparator<TextPlugin> comparator =
@@ -1229,14 +1229,14 @@ Comparator<TextPlugin> comparator =
                 .thenComparing(TextPlugin::id);
 ~~~
 
-Nếu hai providers khác ID cùng priority, thứ tự theo id giúp deterministic. Nếu hai providers cùng id, host dùng `putIfAbsent` để **fail fast**. Trong production, có thể thêm validator cho version, capabilities và duplicated feature coverage.
+When two providers with distinct IDs share the same priority, sorting by `id` keeps ordering deterministic. When two providers share the same `id`, the host uses `putIfAbsent` to **fail fast**. Production code can add validators for versions, capabilities, and overlapping feature coverage.
 
-### 13.3. Không phải mọi plugin đều cần chạy
+### 13.3. Not Every Plugin Needs to Run
 
-Host demo gọi `apply` trên cả hai để chứng minh discovery. Nhưng trong hệ thống thật, nếu input cần một định dạng, chỉ nên gọi provider phù hợp:
+The host demo calls `apply` on both plugins to prove discovery. In a real system, if an input requires one specific format, invoke only the matching provider:
 
 ~~~java
-// MẢNH MINH HỌA nếu byId đã được tạo.
+// ILLUSTRATIVE SNIPPET assuming byId is populated.
 TextPlugin chosen = byId.get(requestedId);
 if (chosen == null) {
     throw new IllegalArgumentException(
@@ -1245,180 +1245,180 @@ if (chosen == null) {
 String result = chosen.apply(input);
 ~~~
 
-Nếu `requestedId` đến từ untrusted input, phải validate/allowlist theo policy; không cho người ngoài chọn một provider có đặc quyền khác chỉ bằng chuỗi ID.
+If `requestedId` comes from untrusted input, validate and allowlist it per policy; never let external input select a privileged provider by arbitrary ID string.
 
-### 13.4. Provider fallback và lỗi
+### 13.4. Provider Fallbacks and Error Categories
 
-Hãy phân biệt:
+Distinguish clearly between:
 
-- **No providers:** hệ thống không có capability; có thể fail fast hoặc disabled feature.
-- **Requested ID missing:** trả NOT_FOUND/validation error.
-- **Provider configuration broken:** ServiceConfigurationError; thường là deployment defect.
-- **Provider init fails:** cần biết provider artifact/version/cause; có thể fail startup.
-- **Provider execution fails:** là runtime failure của plugin; nên bao bằng policy/time budget, không tự động retry gây side effect.
-- **Duplicate ID:** host configuration invalid, không nên chọn ngẫu nhiên.
-- **Provider slow/unresponsive:** áp timeout/circuit breaker nếu thao tác có network/IO, không block host vô hạn.
+- **No providers:** capability missing; fail fast or disable the feature.
+- **Requested ID missing:** return `NOT_FOUND`/validation error.
+- **Broken provider configuration:** `ServiceConfigurationError`; typically a deployment defect.
+- **Provider initialization failure:** identify artifact/version/cause; typically abort startup.
+- **Provider execution failure:** runtime plugin failure; wrap with policy/time budgets, avoid blind retries that repeat side effects.
+- **Duplicate ID:** invalid host configuration; never pick arbitrarily.
+- **Slow/unresponsive provider:** enforce timeouts/circuit breakers around network/IO so the host does not block indefinitely.
 
-Đừng gom cả sáu trường hợp vào một exception `"Plugin not available"` rồi làm mất nguyên nhân để điều tra.
+Never lump all six cases into one generic `"Plugin not available"` exception that hides root causes during incident investigation.
 
-### 13.5. Provider ưu tiên thấp có thể làm hỏng discovery?
+### 13.5. Can a Low-Priority Broken Provider Break Discovery?
 
-Có. Dù host định chọn một provider khác, khi host cố tải toàn bộ provider list, một descriptor lỗi hoặc constructor throw có thể ném ServiceConfigurationError **trước khi selection hoàn tất**.
+Yes. Even if the host intends to choose another provider, iterating all descriptors/instantiating every candidate can throw `ServiceConfigurationError` **before selection finishes**.
 
-Các ứng dụng cần lỗi không lan rộng nên thực hiện plugin artifact validation từ deployment/startup, cô lập nguồn provider không đáng tin và quyết định rõ fail-fast/disable-plugin. **Không hứa ServiceLoader sẽ luôn bỏ qua provider hỏng và tiếp tục**; tài liệu không bảo đảm recovery trọn vẹn.
+Applications requiring fault isolation should validate plugin artifacts during deployment/startup, isolate untrusted providers, and define clear fail-fast vs disable-plugin policies. **Never promise `ServiceLoader` will skip a broken provider and continue**; the documentation does not guarantee full recovery.
 
 ---
 
-## 14. Phát hành bằng Maven/Gradle và lưu ý fat JAR
+## 14. Publishing with Maven/Gradle and Fat JAR Pitfalls
 
-### 14.1. Các module build độc lập
+### 14.1. Independent Build Modules
 
-Một dự án thực tế có thể có:
+A real project typically has:
 
 ~~~text
 text-spi/
-text-host/          depends on text-spi
-text-upper-plugin/  depends on text-spi
-text-bracket-plugin/depends on text-spi
+text-host/           depends on text-spi
+text-upper-plugin/   depends on text-spi
+text-bracket-plugin/ depends on text-spi
 ~~~
 
-Host không phụ thuộc **compile-time** vào từng provider. Với deployment, provider JARs được gắn vào runtime classpath/module path của ứng dụng.
+The host has **no compile-time dependency** on individual providers. At deployment time, provider JARs are attached to the runtime classpath or module path.
 
-**Phân biệt** `compileOnly`/`implementation`/`runtimeOnly` của các build tools theo workflow cụ thể, nhưng nguyên tắc vẫn là **host compile với SPI**, còn deployment chọn providers.
+**Distinguish** `compileOnly`/`implementation`/`runtimeOnly` per your build tool's workflow, keeping the core rule: **host compiles against SPI**, deployment supplies providers.
 
-### 14.2. Resources theo convention
+### 14.2. Standard Resource Locations
 
-Mỗi plugin project có:
+Each plugin project contains:
 
 ~~~text
 src/main/java/demo/providers/upper/UppercasePlugin.java
 src/main/resources/META-INF/services/demo.spi.TextPlugin
 ~~~
 
-Khi build đúng, file service descriptor được copy vào JAR tại path từ root archive. Nếu resource nằm dưới `src/main/java` mà build tool không copy, provider có thể biến mất khỏi discovery.
+When built properly, the service descriptor is copied into the JAR at the archive root path. Putting the resource under `src/main/java` where the build tool ignores resources causes discovery to miss the provider.
 
-### 14.3. Fat JAR/shading và descriptor merging
+### 14.3. Fat JAR/Shading and Merging Descriptors
 
-Khi đóng nhiều provider JARs vào một uber JAR, hai files:
+When bundling multiple provider JARs into one uber JAR, both archives contain:
 
 ~~~text
 META-INF/services/demo.spi.TextPlugin
 ~~~
 
-có thể **trùng đường dẫn archive entry**. Nếu build tool chỉ lấy một file, ServiceLoader sẽ chỉ thấy một provider và “mất” provider còn lại.
+creating an **archive entry collision**. If the bundler keeps only one file, `ServiceLoader` sees only one provider and silently "loses" the rest.
 
-Giải pháp: cấu hình **service descriptor merge/aggregation** của plugin build tương ứng (ví dụ Maven Shade ServicesResourceTransformer hoặc Gradle Shadow mergeServiceFiles, tùy phiên bản plugin), rồi kiểm tra **nội dung cuối** có cả hai FQCNs.
+Solution: configure **service descriptor merging/aggregation** in your build plugin (such as Maven Shade `ServicesResourceTransformer` or Gradle Shadow `mergeServiceFiles`, depending on plugin version), and inspect the **final descriptor contents** to verify both FQCNs are present.
 
-Không chỉ kiểm tra `.class` tồn tại; descriptor cuối phải liệt kê tất cả providers mong muốn.
+Do not check only that `.class` files exist; check that the merged descriptor lists every intended provider.
 
-### 14.4. Descriptor có nhiều entries
+### 14.4. Multiple Entries in One Descriptor
 
-Cùng một JAR vẫn có thể khai báo nhiều providers:
+A single JAR can declare multiple providers:
 
 ~~~text
 demo.providers.upper.UppercasePlugin
 demo.providers.brackets.BracketPlugin
 ~~~
 
-Nhưng khi đã tách ra hai JARs độc lập, cách tiện là mỗi JAR có descriptor riêng. ServiceLoader sẽ tìm các resources thích hợp qua class loader.
+However, when split into independent JARs, keeping one descriptor per JAR is cleanest; `ServiceLoader` aggregates all matching resources via the class loader.
 
-### 14.5. Resource encoding cần kiểm tra
+### 14.5. Verifying Resource Encoding
 
-Trên các shell/CI, cấu hình encoding khác nhau có thể tạo UTF-8 BOM hoặc nội dung sai. **Sử dụng UTF-8 không BOM cho service descriptor**, một provider name mỗi dòng, và test `jar tf`/resource contents. Không dùng Unicode invisible characters trong tên class.
+Across shells and CI systems, encoding defaults can introduce a UTF-8 BOM or corrupt text. **Use UTF-8 without BOM for service descriptors**, one provider name per line, and verify with `jar tf` and resource inspection. Avoid invisible Unicode characters inside class names.
 
 ---
 
-## 15. Kiểm thử hệ thống plugin đa provider
+## 15. Testing a Multi-Provider Plugin System
 
-### 15.1. Ma trận kiểm thử cơ bản
+### 15.1. Basic Test Matrix
 
-| Test | Runtime artifacts | Expected |
+| Test | Runtime Artifacts | Expected |
 | --- | --- | --- |
-| Không provider | api.jar + host.jar | discovered=0 |
-| Một provider | api + host + brackets | discovered=1, brackets hoạt động |
-| Hai providers | api + host + upper + brackets | discovered=2, cả hai chạy |
-| Selection theo ID | upper hiện diện | selectedUppercase=JAVA SPI |
-| ID không tồn tại | chỉ brackets | selectedUppercase=NOT_FOUND |
-| Priority ordering | 10 và 20 | uppercase trước brackets |
-| Reload cùng classpath | không đổi JAR set | afterReloadDescriptors giữ nguyên |
-| Duplicate semantic ID | upper + duplicate | IllegalStateException |
-| Descriptor class không tồn tại | bad.jar | ServiceConfigurationError |
-| Descriptor thiếu | class có nhưng không config | Provider không được discover |
-| Wrong class loader | loader không thấy provider | Không discover provider |
-| Broken constructor | ctor throw | ServiceConfigurationError |
-| Provider incompatible API | old/wrong SPI version | Linkage/instantiation/runtime failure |
-| Fat JAR merge lỗi | descriptor bị ghi đè | Thiếu providers |
-| JPMS two providers | uses + hai provides | Cả hai được phát hiện |
-| JPMS one provider | uses + một provides | Chỉ provider được thấy |
+| Zero providers | `api.jar` + `host.jar` | `discovered=0` |
+| One provider | `api` + `host` + `brackets` | `discovered=1`, brackets works |
+| Two providers | `api` + `host` + `upper` + `brackets` | `discovered=2`, both run |
+| Selection by ID | `upper` present | `selectedUppercase=JAVA SPI` |
+| Missing ID | `brackets` only | `selectedUppercase=NOT_FOUND` |
+| Priority ordering | 10 and 20 | `uppercase` before `brackets` |
+| Reload same classpath | Unchanged JAR set | `afterReloadDescriptors` unchanged |
+| Duplicate semantic ID | `upper` + `duplicate` | `IllegalStateException` |
+| Nonexistent class in descriptor | `bad.jar` | `ServiceConfigurationError` |
+| Missing descriptor | Class present without config | Provider not discovered |
+| Wrong class loader | Loader cannot see provider | Provider not discovered |
+| Broken constructor | Constructor throws | `ServiceConfigurationError` |
+| Incompatible provider API | Old/mismatched SPI version | Linkage/instantiation/runtime failure |
+| Fat JAR merge bug | Descriptor overwritten | Missing providers |
+| JPMS two providers | `uses` + two `provides` | Both discovered |
+| JPMS one provider | `uses` + one `provides` | Only present provider seen |
 
-**Những trường hợp đã chạy và PASS:** 0, 1, 2 providers; ID selection; priority; reload count; semantic duplicate; bad descriptor; JPMS two và one. Các trường hợp khác là **kế hoạch test mở rộng**, không được mô tả là đã chạy.
+**Cases verified and PASS:** 0, 1, 2 providers; ID selection; priority; reload count; semantic duplicate; bad descriptor; JPMS two and one. Remaining rows form an **extended test plan**, not claimed as executed here.
 
-### 15.2. Contract tests dùng chung cho mọi provider
+### 15.2. Shared Contract Tests for Every Provider
 
-Mỗi provider nên vượt qua một bộ tests chuẩn:
+Every provider should pass a standard compliance suite:
 
-- `id()` khác null/blank.
-- `id()` ổn định giữa những lần gọi.
-- `priority()` phù hợp range/semantics.
-- `apply(input)` trả output không null nếu contract cấm null.
-- Không tự thay đổi input data/shared state trái contract.
-- Nếu output có encoding/locale rules, test Unicode/Locale.ROOT.
-- Constructor không có side effect nặng hoặc nguy hiểm.
-- Có test cho invalid input và error mapping.
-- Có test concurrency nếu host gọi đồng thời.
-- Có test resource closure nếu provider là AutoCloseable hoặc expose close.
-- Không leak threads/class loaders qua lifecycle.
+- `id()` is non-null and non-blank.
+- `id()` is stable across repeated calls.
+- `priority()` falls within documented range/semantics.
+- `apply(input)` returns non-null if contract forbids null.
+- Does not mutate input data or shared state against contract.
+- Tests Unicode and `Locale.ROOT` if output has encoding/locale rules.
+- Constructor causes no heavy or risky side effects.
+- Tests invalid inputs and error mapping.
+- Tests concurrency if the host invokes providers concurrently.
+- Tests resource cleanup if the provider implements `AutoCloseable` or exposes `close`.
+- Leaks no threads or class loaders across its lifecycle.
 
-### 15.3. Packaging tests trước khi deploy
+### 15.3. Packaging Tests Before Deployment
 
-Với provider JAR:
+For each provider JAR:
 
-1. Dùng `jar tf` kiểm tra `META-INF/services/...`.
-2. Đọc file descriptor, xác nhận FQCN đúng.
-3. Xác nhận classfile trong JAR có binary name và version đúng.
-4. Chạy một host test với chỉ provider JAR đó.
-5. Chạy host với hai/more providers.
-6. Xác nhận runtime classpath và module path đúng.
-7. Kiểm tra không duplicate SPI package/classes.
-8. Nếu shading, test merged descriptor.
-9. Nếu JPMS, kiểm tra `module-info` provides/uses.
-10. Chạy Java17+ và JDK deployed runtime.
-11. Nếu plugin từ đối tác, kiểm tra provenance/checksum/signature.
-12. Chặn plugin không compatible version.
+1. Check `META-INF/services/...` with `jar tf`.
+2. Read the descriptor and verify the exact FQCN.
+3. Verify `.class` files inside the JAR have expected binary names and bytecode versions.
+4. Run a host test with only that provider JAR.
+5. Run the host with two or more providers.
+6. Verify both runtime classpath and module path configurations.
+7. Verify no duplicate SPI packages/classes are bundled.
+8. If shaded, verify merged descriptors.
+9. If JPMS, verify `module-info` `provides`/`uses`.
+10. Test on Java 17+ and the target deployment JDK.
+11. For third-party plugins, verify provenance/checksums/signatures.
+12. Reject incompatible SPI versions.
 
-### 15.4. Regression tests trên classpath order
+### 15.4. Classpath-Order Regression Tests
 
-Trên classpath, thứ tự resource lookup có thể ảnh hưởng thứ tự discover; đừng test bằng cách assert provider đầu tiên cố định nếu không có rule. Test nên assert:
+On the classpath, resource lookup order affects discovery order; never assert a fixed first-discovered element unless required by contract. Tests should assert:
 
 ~~~text
 Set discovered IDs = {"uppercase", "brackets"}
 Ordered business priority = ["uppercase", "brackets"]
 ~~~
 
-Khi đảo thứ tự upper.jar và brackets.jar trên classpath, host vẫn phải chọn theo priority/id. Điều này giảm lỗi “chạy máy này đúng, máy kia sai” do tình cờ classpath ordering.
+Reversing `upper.jar` and `brackets.jar` on the classpath must produce the exact same business-sorted order. This prevents "works on my machine, breaks in CI" bugs caused by incidental classpath ordering.
 
-### 15.5. Security tests
+### 15.5. Security Tests
 
-Với plugin JAR không do team core phát triển:
+For plugin JARs not authored by the core team:
 
-- Kiểm tra artifact source/provenance.
-- Quét dependency vulnerabilities và malicious behavior.
-- Kiểm tra API/permissions mà host cung cấp.
-- Kiểm tra network/file/thread access theo threat model.
-- Rate-limit plugin operations và có timeout.
-- Xác minh không ghi logs chứa secrets/PII.
-- Nếu code không đáng tin, **chạy trong process/container cách ly phù hợp**, không chỉ dựa vào interface.
-- Test provider failure/interrupt/shutdown không làm treo host.
+- Verify artifact source and provenance.
+- Scan dependencies for vulnerabilities and malicious behavior.
+- Audit APIs and permissions exposed by the host.
+- Restrict network/file/thread access per threat model.
+- Rate-limit plugin invocations and enforce timeouts.
+- Ensure logs never leak secrets or PII.
+- For untrusted code, **run inside an isolated process/container**, never relying on an interface boundary alone.
+- Test that plugin failures, interrupts, or shutdowns never hang the host.
 
-`ServiceLoader` là **discovery mechanism**, không phải security boundary. Plugin chạy trong JVM thường có quyền gần với ứng dụng chủ; đừng dùng SPI để chạy code hoàn toàn không đáng tin trong cùng process.
+`ServiceLoader` is a **discovery mechanism**, not a security boundary. Plugins loaded into the same JVM generally share the host process's privileges; never load fully untrusted code in-process via SPI.
 
 ---
 
-## 16. Logging, observability và lifecycle của plugin system
+## 16. Logging, Observability, and Plugin System Lifecycle
 
-### 16.1. Metrics hữu ích
+### 16.1. Useful Metrics
 
-Khi production có nhiều providers, có thể theo dõi:
+In multi-provider production systems, track:
 
 ~~~text
 plugin.discovery.count = 2
@@ -1429,11 +1429,11 @@ plugin.invocation.errors{pluginId="brackets"} = ...
 plugin.invocation.durationMs = ...
 ~~~
 
-Các dòng là **ví dụ schema**, không phải stdout chương trình. Chỉ dùng labels có cardinality bị giới hạn như known plugin IDs; không gắn user IDs/request IDs không giới hạn.
+These lines are **illustrative metric schemas**, not program stdout. Keep label cardinality bounded to known plugin IDs; never attach unbounded user IDs or request IDs.
 
-### 16.2. Startup validation
+### 16.2. Startup Validation
 
-Một startup process tốt:
+A clean startup sequence:
 
 ~~~text
 1. Load API and allowed provider artifacts
@@ -1446,43 +1446,43 @@ Một startup process tốt:
 8. Begin accepting requests
 ~~~
 
-Nếu một bước thất bại, fail fast hoặc degrade theo policy được công bố. Không để ứng dụng báo READY khi một required plugin không có khả năng chạy.
+If any step fails, fail fast or degrade per documented policy. Never report `READY` while a required plugin is non-functional.
 
 ### 16.3. Shutdown
 
-Nếu provider giữ ExecutorService, sockets, files hoặc scheduled jobs, SPI nên có lifecycle contract (ví dụ một `close()` method rõ hoặc `AutoCloseable` và ownership rules). Khi host ngừng hoạt động:
+If providers own `ExecutorService`s, sockets, files, or scheduled jobs, the SPI should specify a lifecycle contract (such as an explicit `close()` method or `AutoCloseable` with ownership rules). When the host shuts down:
 
-1. Ngừng nhận công việc mới.
-2. Hoàn thành/huỷ in-flight tasks theo policy.
-3. Close các provider resources.
-4. Unregister listeners/management beans.
-5. Giải phóng class loader references nếu có dynamic plugin loaders.
-6. Đảm bảo không leak threads.
-7. Ghi audit/log outcome không chứa secrets.
+1. Stop accepting new work.
+2. Complete or cancel in-flight tasks per policy.
+3. Close provider resources.
+4. Unregister listeners and management beans.
+5. Release class loader references if using dynamic plugin loaders.
+6. Verify zero leaked threads.
+7. Emit audit/log outcomes without secrets.
 
-`ServiceLoader.reload()` **không gọi `close()` cho các provider instances trước đó**. Nếu bạn thiết kế hot-reload, host phải tự quản lý cleanup.
+`ServiceLoader.reload()` **never calls `close()` on prior provider instances**. If implementing hot-reload, the host must manage cleanup itself.
 
-### 16.4. Nguyên tắc một registry cho một lifecycle
+### 16.4. One Registry per Lifecycle Rule
 
-Không truyền `ServiceLoader` mutable tới mọi request. Khám phá và validate ở startup rồi dùng một registry đã được tạo. Nếu cần đổi runtime provider set:
+Never pass a mutable `ServiceLoader` into request handlers. Discover and validate at startup, then serve from an immutable registry. If runtime provider sets must change:
 
-- Xây registry mới trong background/isolation.
-- Validate tất cả providers mới.
-- Publish registry bằng atomic reference sau khi sẵn sàng.
-- Drain/close registry cũ.
-- Không dùng iterator/stream từ loader cũ sau reload.
-- Có rollback nếu provider mới thất bại.
+- Build the new registry in isolation in the background.
+- Validate all new providers.
+- Publish the registry via an atomic reference once ready.
+- Drain and close the old registry.
+- Never use iterators/streams from the previous loader after reload.
+- Keep a rollback plan if a new provider fails.
 
-Đó là kiến trúc bổ sung, không phải built-in feature của ServiceLoader.
+That is surrounding architecture, not a built-in `ServiceLoader` feature.
 
 ---
 
-## 17. So sánh với cách viết plugin không sử dụng ServiceLoader
+## 17. Comparing with Non-ServiceLoader Plugin Patterns
 
-### 17.1. Hardcoded switch
+### 17.1. Hardcoded Switch
 
 ~~~java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 switch (id) {
     case "uppercase": return new UppercasePlugin();
     case "brackets": return new BracketPlugin();
@@ -1490,189 +1490,189 @@ switch (id) {
 }
 ~~~
 
-Nhược điểm: host phải biết và compile với mọi implementation. Thêm provider có thể cần sửa/rebuild host.
+Drawback: the host must know and compile against every implementation. Adding a provider requires editing and rebuilding the host.
 
-### 17.2. Reflection với class name từ config
+### 17.2. Reflection with Class Names from Config
 
 ~~~java
-// PHẢN VÍ DỤ: không có type-safe/validation/allowlist.
+// ANTI-PATTERN: lacks type safety, validation, and allowlisting.
 Class<?> clazz = Class.forName(userProvidedClassName);
 Object plugin = clazz.getDeclaredConstructor().newInstance();
 ~~~
 
-Cách này có thể tạo rủi ro security nếu class name đến từ untrusted input, còn compatibility và constructor rules phải tự viết. **ServiceLoader không biến plugin code thành an toàn**, nhưng tạo một contract discovery chuẩn và packaging rõ hơn so với nạp tên class ngẫu nhiên.
+This introduces security risks if class names originate from untrusted input, and leaves compatibility and constructor rules to custom boilerplate. **`ServiceLoader` does not make plugin code safe**, yet it provides a standard discovery contract and cleaner packaging than instantiating arbitrary class names.
 
-### 17.3. Dependency Injection container
+### 17.3. Dependency Injection Containers
 
-Spring/CDI hoặc framework DI khác có thể tìm beans/implementations trong application context. Nếu ứng dụng đã có DI và mọi provider nằm trong cùng build/deploy, DI có thể phù hợp hơn.
+Spring, CDI, or another DI framework can discover beans/implementations within an application context. If the application already uses DI and all providers ship inside one build/deployment, DI may fit better.
 
-ServiceLoader đặc biệt hữu ích cho **SPI JDK-style, thư viện tự mở rộng, công cụ command-line, pluggable codecs, drivers, modules**. Hai cách không loại trừ nhau; framework có thể bridge ServiceLoader providers vào DI registry.
+`ServiceLoader` shines for **JDK-style SPIs, extensible libraries, CLI tools, pluggable codecs, drivers, and modular systems**. The two approaches are not mutually exclusive; a framework can bridge `ServiceLoader` providers into a DI registry.
 
-### 17.4. ServiceLoader không giải quyết mọi bài toán plugin
+### 17.4. What `ServiceLoader` Does Not Solve on Its Own
 
-| Vấn đề | ServiceLoader hỗ trợ | Cần tự xây/thêm |
+| Problem | Covered by `ServiceLoader` | Must Build/Add |
 | --- | --- | --- |
-| Khám phá classes triển khai SPI | Có | Packaging đúng |
-| Classpath service descriptors | Có | Tạo/merge resources |
-| JPMS uses/provides | Có | Module configuration |
-| Lazy loading và cache | Có | Lifecycle policy |
-| `reload()` cache | Có | Hot JAR install/unload |
-| Business priority | Không | `priority()` và sort |
-| Semantic ID collision | Không | Registry validation |
-| API version negotiation | Không | Compatibility policy |
-| Sandboxing untrusted code | Không | Isolation/security architecture |
-| Timeout/circuit breaker | Không | Execution boundary |
-| Dependency injection | Không trực tiếp | DI/factory integration |
-| Resource cleanup | Không | close/shutdown lifecycle |
-| Monitoring/audit | Không | Metrics/logging layer |
+| Discovering SPI-implementing classes | Yes | Proper packaging |
+| Classpath service descriptors | Yes | Creating/merging resources |
+| JPMS `uses`/`provides` | Yes | Module configuration |
+| Lazy loading and caching | Yes | Lifecycle policy |
+| `reload()` cache clear | Yes | Hot JAR install/unload |
+| Business priority | No | `priority()` and sorting |
+| Semantic ID collisions | No | Registry validation |
+| API version negotiation | No | Compatibility policy |
+| Sandboxing untrusted code | No | Isolation/security architecture |
+| Timeouts/circuit breakers | No | Execution boundary |
+| Dependency injection | Not directly | DI/factory integration |
+| Resource cleanup | No | `close`/shutdown lifecycle |
+| Monitoring/auditing | No | Metrics/logging layer |
 
 ---
 
-## 18. Các lỗi phổ biến và cách khắc phục
+## 18. Common Errors and Fixes
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `discovered=0` dù có JAR | Thiếu `META-INF/services` | Kiểm tra `jar tf` |
-| Descriptor có nhưng provider không thấy | FQCN sai | So khớp package/class |
-| Provider class nằm trong wrong JAR | Class loader không thấy class | Kiểm tra runtime classpath |
-| ServiceConfigurationError khi construct | Không có public no-args ctor | Sửa provider classpath SPI |
-| ServiceConfigurationError is not caught | Code chỉ catch Exception | Bắt precise Error khi boundary cần |
-| `ClassCastException`/not a subtype | API class bị định nghĩa ở loader khác | Shared SPI identity |
-| `NoClassDefFoundError` | Thiếu provider dependencies | Package/deploy đầy đủ |
-| `AbstractMethodError` | SPI mới không tương thích provider cũ | Semantic version/contract tests |
-| Provider thứ hai không chạy | Fat JAR ghi đè descriptor | Merge service resources |
-| Duplicate plugin id | Hai classes trả cùng id | Fail fast/rename/reconfigure |
-| Chạy provider sai | Chọn theo discovery order | Policy priority/ID |
-| `findFirst()` trả provider bất ngờ | Ordering không phải business contract | Explicit selection |
-| `reload()` vẫn thấy số cũ | Class loader không thấy JAR mới | Correct loader/layer lifecycle |
-| `reload()` rồi iterator lỗi | Iterator cũ bị invalidated | Tạo iterator/stream mới |
-| ConcurrentModificationException | Reload trong khi đang duyệt | Đồng bộ lifecycle |
-| Memory leak sau reload | Providers giữ threads/references | Close/clear registries |
-| Named module không tìm provider | Thiếu `uses`/`provides` | Sửa module-info |
-| Provider module không được resolve | Module path/service binding sai | Kiểm tra module resolution |
-| Dùng loadInstalled cho app jars | Platform loader không thấy app jars | Dùng load phù hợp |
-| ServiceProvider.get ném lỗi | Constructor/provider factory fail | Validate packaging, log cause |
-| Catch(Error) rồi continue mù quáng | Che lỗi môi trường | Fail fast/isolation policy |
-| Plugin tự log API keys | Secret leak | Restrict capabilities/log redaction |
-| Hot-update JAR đang chạy gây hành vi lạ | Classloader/classes chưa được reload đúng | Restart hoặc managed loader |
-| Provider quá chậm | Không có timeout | Budget/circuit breaker |
-| Provider state race | Provider không thread-safe | Contract/instance strategy |
-| Java code build pass nhưng module fail | Thiếu requires/uses | Kiểm thử JPMS riêng |
+| `discovered=0` despite JAR present | Missing `META-INF/services` | Inspect with `jar tf` |
+| Descriptor exists, provider missing | Typo in FQCN | Match package/class name |
+| Provider class in wrong JAR | Class loader cannot see class | Verify runtime classpath |
+| `ServiceConfigurationError` on construct | Missing public no-arg constructor | Fix classpath SPI provider |
+| `ServiceConfigurationError` uncaught | Code only catches `Exception` | Catch exact `Error` at boundary if needed |
+| `ClassCastException` / not a subtype | API class loaded by different loader | Share single SPI identity |
+| `NoClassDefFoundError` | Missing provider dependencies | Package/deploy all dependencies |
+| `AbstractMethodError` | New SPI incompatible with old provider | Semantic versioning / contract tests |
+| Second provider missing | Fat JAR overwrote descriptor | Merge service resources |
+| Duplicate plugin ID | Two classes return same ID | Fail fast / rename / reconfigure |
+| Wrong provider invoked | Relied on discovery order | Enforce priority/ID policy |
+| `findFirst()` returns unexpected provider | Ordering is not a business contract | Explicit selection |
+| `reload()` still reports old count | Class loader cannot see new JAR | Proper loader/layer lifecycle |
+| Iterator fails after `reload()` | Old iterator invalidated | Create new iterator/stream |
+| `ConcurrentModificationException` | `reload()` called during traversal | Synchronize lifecycle |
+| Memory leak after reload | Providers retain threads/references | Close/clear registries |
+| Named module finds no providers | Missing `uses`/`provides` | Fix `module-info.java` |
+| Provider module unresolved | Wrong module path / service binding | Check module resolution |
+| Using `loadInstalled` for app JARs | Platform loader skips app JARs | Use `ServiceLoader.load` |
+| `ServiceLoader.Provider.get` throws | Constructor/factory failed | Validate packaging, log cause |
+| Catching `Error` and blindly continuing | Hides broken environment | Fail fast / isolation policy |
+| Plugin logs API keys | Secret leak | Restrict capabilities / redact logs |
+| Hot-swapping running JAR causes glitches | Classes/loader not properly reloaded | Restart or managed loader |
+| Provider too slow | No timeout | Time budgets / circuit breakers |
+| Provider state race | Non-thread-safe provider | Contract / per-call instances |
+| Code compiles, module run fails | Missing `requires`/`uses` | Test JPMS separately |
 
-### 18.1. Cách debug theo thứ tự hiệu quả
+### 18.1. Effective Debugging Order
 
-Nếu providers không xuất hiện:
+When providers fail to appear:
 
-1. In runtime classpath/module path có kiểm soát.
-2. Xác minh JAR thực sự có trong process/class loader đang dùng.
-3. Kiểm tra `jar tf provider.jar`.
-4. Kiểm tra entry `META-INF/services/<SPI binary name>`.
-5. Kiểm tra nội dung FQCN hợp lệ và UTF-8.
-6. Kiểm tra provider public concrete class + constructor hoặc named-module provider rules.
-7. Kiểm tra provider implements **cùng Class object** của SPI.
-8. Kiểm tra TCCL (`Thread.currentThread().getContextClassLoader()`).
-9. Kiểm tra `module-info` uses/provides nếu JPMS.
-10. Bắt và báo root cause của ServiceConfigurationError.
-11. Test với một provider đơn trước rồi thêm provider thứ hai.
-12. Test ID uniqueness và priority policy.
+1. Print the actual runtime classpath or module path safely.
+2. Verify the JAR is genuinely included in the active process/class loader.
+3. Inspect `jar tf provider.jar`.
+4. Verify `META-INF/services/<SPI binary name>`.
+5. Verify valid FQCN and UTF-8 encoding (no BOM).
+6. Verify public concrete class + public no-arg constructor (or named-module provider rules).
+7. Verify provider implements the **exact same `Class` object** of the SPI.
+8. Inspect the TCCL (`Thread.currentThread().getContextClassLoader()`).
+9. Inspect `module-info` `uses`/`provides` under JPMS.
+10. Catch and log the root cause of `ServiceConfigurationError`.
+11. Test with one provider first, then add the second.
+12. Verify ID uniqueness and priority sorting.
 
-**Không khuyên reflection scan tất cả classpath packages** như một cách sửa nhanh. Nó có thể tốn kém, sai module semantics và tăng security surface.
-
----
-
-## 19. Bài tập thực hành
-
-1. Chạy đầy đủ ba case zero/one/two và đối chiếu stdout với bài.
-2. Xóa `brackets.jar` khỏi classpath, không sửa host, kiểm tra chỉ còn uppercase.
-3. Đảo thứ tự hai provider JARs trên classpath và kiểm tra business sort vẫn đúng.
-4. Thêm một provider mới `PrefixPlugin` có id prefix, priority=15; đóng JAR riêng và descriptor.
-5. Gắn PrefixPlugin vào runtime classpath, xác nhận discovered=3.
-6. Thêm provider priority=10 với ID khác, kiểm tra tie-breaker theo id.
-7. Tạo provider `id()` trả blank, kiểm tra host fail fast.
-8. Tạo hai classes khác nhau cùng trả id uppercase, xác nhận duplicate semantic ID.
-9. Liệt kê JAR entries bằng `jar tf`, xác minh descriptor có trong provider JAR.
-10. Xóa descriptor nhưng giữ `.class`, kiểm tra ServiceLoader không tự scan class.
-11. Đổi một ký tự trong FQCN của descriptor và quan sát ServiceConfigurationError.
-12. Tạo provider có private no-arg constructor trên classpath và test failure.
-13. Tạo provider constructor ném RuntimeException và test ServiceConfigurationError/cause.
-14. Tạo host không import provider classes, kiểm tra `javac` compile chỉ với API.
-15. Refactor host chọn ID qua command-line args thay vì hardcode uppercase.
-16. Thêm whitelist provider IDs được phép theo config.
-17. Thêm `supportedFormats()` vào SPI qua một default method tương thích và chạy contract tests.
-18. Thử một thay đổi SPI breaking rồi xác nhận provider cũ không compatible.
-19. Thêm provider factory SPI để khởi tạo object tốn kém theo nhu cầu.
-20. Dùng ServiceLoader.iterator thay stream, giải thích lazy/caching khác nhau.
-21. Thử Provider.type() để inspect annotation trước Provider.get().
-22. Gọi loader.reload() và tạo iterator mới; không dùng iterator cũ.
-23. Viết test chứng minh `reload()` không tự add JAR ngoài classpath.
-24. Gói cả hai plugins thành fat JAR, merge descriptors và kiểm tra đủ hai entries.
-25. Tạo bốn module-info.java với uses/provides, biên dịch/running JPMS.
-26. Bỏ `uses` ở host module và xem lỗi.
-27. Bỏ module provider khỏi module path và xem provider count thay đổi.
-28. Thử `ServiceLoader.load(ModuleLayer, TextPlugin.class)` trong một custom layer được quản lý.
-29. Thiết kế interface lifecycle close() và cleanup khi shutdown.
-30. Thử một provider không thread-safe với concurrent requests, xác định cần synchronization.
-31. Đặt time budget khi plugin thực hiện I/O và đo failure response.
-32. Xây plugin artifact validation trước deploy.
-33. Test class loader copy riêng SPI gây class identity mismatch trong sandbox.
-34. Kiểm tra không log secrets/PII trong plugin errors.
-35. Thiết kế registry immutable và hot-swap bằng atomic publication, có drain state.
-36. So sánh ServiceLoader với DI container trong một ứng dụng của bạn.
-37. Viết test cho `findFirst()` không dùng làm business priority.
-38. Kiểm tra đường dẫn `src/main/resources/META-INF/services/...` trong Maven/Gradle.
-39. Thiết kế ma trận compatibility Java 17/21/26 và SPI v1/v2.
-40. Viết runbook khi plugin được phát hành nhưng host không discover.
+**Do not resort to reflection-scanning every classpath package** as a quick fix. It is expensive, violates module boundaries, and widens the security surface.
 
 ---
 
-## 20. Checklist trước khi đưa vào môi trường thật
+## 19. Practice Exercises
 
-- [ ] Service interface nằm trong API artifact nhỏ, ổn định.
-- [ ] Host compile chỉ phụ thuộc SPI, không import implementation classes.
-- [ ] Provider compile theo cùng public SPI contract và version.
-- [ ] Với classpath, provider là public concrete class có public no-arg constructor.
-- [ ] Resource `META-INF/services/<full binary service name>` có trong từng provider JAR.
-- [ ] Descriptor được ghi UTF-8 và chứa full binary names chính xác.
-- [ ] Maven/Gradle resource copying được kiểm tra trong JAR cuối.
-- [ ] Fat JAR/shading merge service descriptors, không ghi đè.
-- [ ] Đã chạy zero-provider case hoặc có mandatory-provider fail-fast policy.
-- [ ] Đã chạy one-provider và multiple-provider cases.
-- [ ] Host validate id nonblank và semantic uniqueness.
-- [ ] Host chọn provider bằng config/priority/ID, không dựa discovery order.
-- [ ] Có tie-breaker deterministic khi priority bằng nhau.
-- [ ] Không tự assume `findFirst()` là provider ưu tiên.
-- [ ] Có cause logging cho ServiceConfigurationError với dữ liệu đã redacted.
-- [ ] Không swallow provider configuration failures.
-- [ ] Provider runtime errors có isolation/timeout/retry policy.
-- [ ] `ServiceLoader.stream()` và Provider.get() được hiểu đúng.
-- [ ] Provider initialization không tạo side effects nguy hiểm.
-- [ ] Không chia sẻ ServiceLoader mutable giữa threads không đồng bộ.
-- [ ] `reload()` không được coi là hot-install hoặc automatic close.
-- [ ] Có lifecycle close/unregister để tránh classloader/thread leaks.
-- [ ] TCCL/classloader visibility được kiểm thử trong môi trường triển khai.
-- [ ] Tránh bundle nhiều copies khác identity của SPI class.
-- [ ] Nếu dùng JPMS: `requires`, `uses`, `provides` khai báo đúng.
-- [ ] Provider packages có thể encapsulated trong named modules.
-- [ ] Không phụ thuộc `loadInstalled` để tìm application plugins.
-- [ ] API binary compatibility và Java runtime versions được kiểm thử.
-- [ ] Plugin JAR từ nguồn tin cậy; supply-chain controls phù hợp.
-- [ ] Plugin code không đáng tin không chạy cùng JVM nếu thiếu isolation.
-- [ ] Không expose secrets/credentials tới mọi provider.
-- [ ] Logs và metrics có cardinality giới hạn, không lộ user IDs.
-- [ ] Deployment có canary/rollback/health checks cho plugin artifacts.
-- [ ] Các tests xấu: duplicate ID, missing class, missing descriptor, missing dependency.
-- [ ] Trước khi báo READY, required providers đã pass validation/health checks.
-- [ ] Có runbook khi ServiceLoader tìm không đủ providers.
+1. Run all three cases (zero/one/two) and verify stdout against the lesson.
+2. Remove `brackets.jar` from the classpath without editing the host, confirming only `uppercase` remains.
+3. Swap the order of the two provider JARs on the classpath and verify business sorting stays identical.
+4. Add a new provider `PrefixPlugin` with `id="prefix"`, `priority=15`; package its own JAR and descriptor.
+5. Attach `PrefixPlugin` to the runtime classpath and verify `discovered=3`.
+6. Add a provider with `priority=10` and a different ID; verify tie-breaking by `id`.
+7. Create a provider whose `id()` returns blank; verify the host fails fast.
+8. Create two distinct classes returning `id="uppercase"`; verify duplicate semantic ID detection.
+9. List JAR entries with `jar tf` to confirm the descriptor sits inside the provider JAR.
+10. Delete the descriptor while keeping `.class`; confirm `ServiceLoader` does not auto-scan classes.
+11. Change one character in the descriptor's FQCN and observe `ServiceConfigurationError`.
+12. Create a classpath provider with a private no-arg constructor and test the failure.
+13. Have a provider constructor throw `RuntimeException` and inspect `ServiceConfigurationError` and its cause.
+14. Verify the host imports no provider classes and compiles with `javac` against the API alone.
+15. Refactor the host to accept the target plugin ID via CLI arguments instead of hardcoding `"uppercase"`.
+16. Add a config-driven allowlist of permitted provider IDs.
+17. Add `supportedFormats()` to the SPI via a compatible `default` method and run contract tests.
+18. Introduce a breaking SPI change and observe an old provider failing compatibility.
+19. Add a factory SPI to instantiate expensive objects lazily on demand.
+20. Switch from `stream()` to `ServiceLoader.iterator()` and explain lazy/caching differences.
+21. Use `Provider.type()` to inspect an annotation before calling `Provider.get()`.
+22. Call `loader.reload()` and obtain a fresh iterator; never reuse the old iterator.
+23. Write a test demonstrating `reload()` does not pick up a JAR outside the classpath.
+24. Bundle both plugins into a fat JAR, merge descriptors, and verify both entries survive.
+25. Write four `module-info.java` descriptors with `uses`/`provides` and compile/run under JPMS.
+26. Omit `uses` from the host module and inspect the failure.
+27. Remove a provider module from `--module-path` and observe the provider count change.
+28. Experiment with `ServiceLoader.load(ModuleLayer, TextPlugin.class)` inside a managed custom layer.
+29. Design a `close()` lifecycle interface and clean up during shutdown.
+30. Stress a non-thread-safe provider with concurrent requests to identify synchronization needs.
+31. Enforce a time budget on a provider performing I/O and verify timeout handling.
+32. Build pre-deployment packaging validation for plugin artifacts.
+33. Reproduce a class-identity mismatch in a sandbox by bundling duplicate copies of the SPI class.
+34. Verify plugin errors never log secrets or PII.
+35. Design an immutable registry with atomic hot-swapping and drain tracking.
+36. Compare `ServiceLoader` against a DI container in one of your applications.
+37. Write a test showing why `findFirst()` must not act as business priority.
+38. Verify `src/main/resources/META-INF/services/...` paths in Maven/Gradle builds.
+39. Design a Java 17/21/26 and SPI v1/v2 compatibility matrix.
+40. Write an operational runbook for when a released plugin is not discovered by the host.
 
-## Kết luận
+---
 
-**ServiceLoader là cách hiện hành, tiêu chuẩn và type-safe ở mức SPI để tạo hệ mở rộng nhiều provider trong Java.** Chỉ cần một **API chung**, các provider JARs hoặc named modules độc lập, cùng metadata cấu hình đúng, host có thể khám phá 0/1/n implementations **mà không import cụ thể implementation classes**.
+## 20. Production Readiness Checklist
 
-Để chuyển từ demo thành production system, quan trọng nhất là: **contract và version ổn định**, resource/module packaging chính xác, selection deterministic theo ID/priority, fail-fast với semantic duplicate/broken descriptors, hiểu lazy/cache/reload, kiểm soát class loaders và provider lifecycle, bảo mật nguồn plugin, và kiểm thử môi trường thực.
+- [ ] Service interface lives in a small, stable API artifact.
+- [ ] Host compiles against SPI only, importing zero implementation classes.
+- [ ] Providers compile against the matching public SPI contract and version.
+- [ ] On the classpath, providers are public concrete classes with public no-arg constructors.
+- [ ] Resource `META-INF/services/<full binary service name>` exists inside each provider JAR.
+- [ ] Descriptors are UTF-8 (no BOM) containing exact full binary names.
+- [ ] Maven/Gradle resource packaging is verified in the final JAR.
+- [ ] Fat JAR/shading merges service descriptors instead of overwriting.
+- [ ] Zero-provider case tested, or mandatory-provider fail-fast policy enforced.
+- [ ] One-provider and multi-provider cases tested.
+- [ ] Host validates non-blank IDs and semantic uniqueness.
+- [ ] Host selects providers by config/priority/ID, never discovery order.
+- [ ] Deterministic tie-breaker defined when priorities match.
+- [ ] Never assume `findFirst()` picks the preferred provider.
+- [ ] `ServiceConfigurationError` causes logged with redacted sensitive data.
+- [ ] Provider configuration failures are never swallowed.
+- [ ] Provider runtime errors have isolation/timeout/retry policies.
+- [ ] `ServiceLoader.stream()` and `Provider.get()` semantics properly applied.
+- [ ] Provider initialization performs no dangerous side effects.
+- [ ] Mutable `ServiceLoader` is never shared unsynchronized across threads.
+- [ ] `reload()` is never treated as hot-install or automatic resource closure.
+- [ ] Explicit `close`/unregister lifecycle prevents class-loader and thread leaks.
+- [ ] TCCL and class-loader visibility tested in the deployment environment.
+- [ ] Avoid bundling multiple class-identity copies of the SPI class.
+- [ ] Under JPMS: `requires`, `uses`, and `provides` declared accurately.
+- [ ] Provider packages encapsulated in named modules where appropriate.
+- [ ] Never rely on `loadInstalled` for application plugins.
+- [ ] Binary API compatibility and Java runtime versions tested.
+- [ ] Plugin JARs sourced from trusted origins with supply-chain controls.
+- [ ] Untrusted plugin code never runs in-process without proper isolation.
+- [ ] Secrets/credentials are never exposed indiscriminately to all providers.
+- [ ] Logs and metrics keep bounded cardinality without leaking user IDs.
+- [ ] Deployments include canary/rollback/health checks for plugin artifacts.
+- [ ] Negative tests cover duplicate IDs, missing classes, missing descriptors, and missing dependencies.
+- [ ] Required providers pass validation/health checks before marking `READY`.
+- [ ] Runbook exists for missing `ServiceLoader` discoveries.
 
-Bộ thực hành đã được kiểm chứng trên OpenJDK 24.0.2 với `--release 17`: zero/one/two provider JARs cho kết quả chính xác, duplicate ID và bad descriptor bị chặn, và **JPMS uses/provides với hai module providers** cũng hoạt động. Điều này minh họa rõ ràng lợi ích mở rộng của Java SPI: **thêm/bớt implementation thông qua deployment artifacts, không sửa mã host**.
+## Conclusion
 
-**Tài liệu chính thức còn được hỗ trợ:**
+**`ServiceLoader` is the current, standard, SPI-type-safe way to build a multi-provider extension system in Java.** Given one **shared API**, independent provider JARs or named modules, and valid configuration metadata, a host can discover 0, 1, or N implementations **without importing concrete implementation classes**.
+
+Moving from demo to production requires **stable contracts and versioning**, accurate resource/module packaging, deterministic selection by ID/priority, fail-fast checks for semantic duplicates and broken descriptors, clear understanding of lazy/cache/`reload` semantics, class-loader and provider lifecycle management, plugin supply-chain security, and testing in realistic environments.
+
+The hands-on suite was verified on OpenJDK 24.0.2 with `--release 17`: zero/one/two provider JARs produced exact expected outputs, duplicate IDs and bad descriptors were blocked, and **JPMS `uses`/`provides` with two module providers** succeeded as well. This clearly illustrates the extensibility of Java SPI: **add or remove implementations via deployment artifacts without changing host code**.
+
+**Current Official Documentation:**
 
 - [ServiceLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html)
 - [ServiceLoader — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html)

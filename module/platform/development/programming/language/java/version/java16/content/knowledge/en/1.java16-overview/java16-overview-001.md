@@ -1,54 +1,54 @@
-# Các tính năng ổn định từ Java 16 còn hữu ích trong Java hiện đại
+# Stable Java 16 Features That Remain Useful in Modern Java
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Những cải tiến được đưa vào hoặc trở thành tính năng chính thức ở Java 16, vẫn có giá trị khi viết ứng dụng trên các JDK hiện đại. Bài học ưu tiên API và cách sử dụng ổn định; những tính năng chỉ ở giai đoạn thử nghiệm trong Java 16 được phân biệt rõ.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Improvements introduced or finalized in Java 16 that remain valuable when writing applications on modern JDKs. This lesson prioritizes stable APIs and usage patterns; features that were only experimental in Java 16 are clearly distinguished.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vì sao `record` và pattern matching cho `instanceof` giúp mã Java rõ ràng hơn.
-2. Chọn đúng giữa `Stream.toList()`, các collector và `Stream.mapMulti()` theo yêu cầu đầu ra.
-3. Hiểu vai trò của `jpackage` khi phát hành ứng dụng và mối liên hệ với `jlink`.
-4. Nhận biết tác động của việc đóng gói mạnh các API nội bộ JDK, cùng một số cải tiến JVM đáng chú ý.
-5. Phân biệt các tính năng đã ổn định ở Java 16 với những tính năng khi ấy chỉ là *preview* hoặc *incubator*.
+1. Explain why `record` and pattern matching for `instanceof` make Java code clearer.
+2. Choose appropriately among `Stream.toList()`, collectors, and `Stream.mapMulti()` based on output requirements.
+3. Understand the role of `jpackage` in application distribution and how it relates to `jlink`.
+4. Recognize the impact of strong encapsulation of JDK internals, along with several notable JVM improvements.
+5. Distinguish features that became stable in Java 16 from features that were only *preview* or *incubator* at that time.
 
-## 1. Vị trí của Java 16 trong hệ sinh thái Java hiện đại
+## 1. Java 16's Place in the Modern Java Ecosystem
 
-Java 16 được phát hành vào tháng 3/2021 và **không phải phiên bản hỗ trợ dài hạn (LTS)**. Khi bắt đầu dự án mới, nên chọn một JDK còn được nhà cung cấp hỗ trợ theo chính sách của tổ chức, chẳng hạn Java 21 hoặc Java 25, rồi tận dụng các tính năng ổn định đã xuất hiện từ Java 16. Không cần chạy ứng dụng trên Java 16 chỉ để dùng các tính năng trong bài.
+Java 16 was released in March 2021 and is **not a Long-Term Support (LTS) release**. When starting a new project, you should choose a JDK still supported by a vendor under your organization's policy, such as Java 21 or Java 25, and take advantage of the stable features that have been available since Java 16. You do not need to run your application on Java 16 just to use the features covered in this lesson.
 
-Các thay đổi có ích nhất có thể chia thành ba nhóm:
+The most useful changes can be grouped into three areas (spanning six entries in the summary table below):
 
-| Nhóm | Cải tiến | Ý nghĩa thực tế |
+| Group | Improvement | Practical Significance |
 | --- | --- | --- |
-| Mô hình dữ liệu | **Records** — JEP 395 | Khai báo các đối tượng dữ liệu ngắn gọn, có ngữ nghĩa giá trị |
-| Cú pháp kiểm tra kiểu | **Pattern Matching for `instanceof`** — JEP 394 | Kết hợp kiểm tra kiểu với khai báo biến đã ép kiểu |
-| Xử lý dữ liệu | **`Stream.toList()` và `Stream.mapMulti()`** | Thu kết quả và biến đổi luồng theo cách rõ ràng hơn |
-| Phát hành phần mềm | **`jpackage`** — JEP 392 | Tạo gói ứng dụng có thể phân phối trên từng hệ điều hành |
-| Tích hợp hệ thống | **Unix-Domain Socket Channels** — JEP 380 | Giao tiếp tiến trình trên cùng máy qua socket cục bộ, khi nền tảng hỗ trợ |
-| Nền tảng JDK/JVM | **Đóng gói mạnh nội bộ JDK** — JEP 396; **Elastic Metaspace** — JEP 387; cải tiến **ZGC** — JEP 376 | Tăng tính bền vững của phụ thuộc, cải thiện việc quản lý bộ nhớ và tạm dừng GC trong một số tải |
+| Data modeling | **Records** — JEP 395 | Concisely declare data-carrier objects with value semantics |
+| Type-checking syntax | **Pattern Matching for `instanceof`** — JEP 394 | Combine a type check with the declaration of a cast variable |
+| Data processing | **`Stream.toList()` and `Stream.mapMulti()`** | Collect results and transform streams more clearly |
+| Software distribution | **`jpackage`** — JEP 392 | Create distributable application packages for each operating system |
+| System integration | **Unix-Domain Socket Channels** — JEP 380 | Communicate between processes on the same machine via local sockets, where supported by the platform |
+| JDK/JVM platform | **Strong encapsulation of JDK internals** — JEP 396; **Elastic Metaspace** — JEP 387; **ZGC** improvements — JEP 376 | Improve dependency resilience, memory management, and GC pauses under certain workloads |
 
-Các tính năng ở trên có mức độ ứng dụng khác nhau. Với ứng dụng nghiệp vụ thông thường, hãy học `record`, `instanceof`, `Stream` và nguyên tắc tránh API nội bộ JDK trước.
+The features above vary in how broadly they apply. For typical business applications, learn `record`, `instanceof`, `Stream`, and the principle of avoiding JDK internal APIs first.
 
-## 2. `record`: mô hình hóa dữ liệu bằng ít mã hơn
+## 2. `record`: Modeling Data with Less Code
 
-### 2.1. Vấn đề mà `record` giải quyết
+### 2.1. The Problem `record` Solves
 
-Một lớp chỉ dùng để mang dữ liệu thường cần constructor, các trường `private final`, accessor, `equals()`, `hashCode()` và `toString()`. Viết tay nhiều mã lặp lại vừa tốn công vừa dễ bỏ sót một thành phần khi thay đổi mô hình.
+A class whose sole purpose is to carry data typically needs a constructor, `private final` fields, accessors, `equals()`, `hashCode()`, and `toString()`. Writing all of that boilerplate by hand is both tedious and error-prone—it is easy to miss a component when updating the model.
 
-Java 16 hoàn thiện **records** (JEP 395). Khai báo:
+Java 16 finalized **records** (JEP 395). With the declaration:
 
 ```java
 record CustomerId(String value) {}
 ```
 
-trình biên dịch tự tạo constructor chuẩn, các trường tương ứng với thành phần khai báo, accessor `value()`, `equals()`, `hashCode()` và `toString()`. Hai record cùng kiểu có các thành phần bằng nhau sẽ bằng nhau theo `equals()`.
+the compiler automatically generates a canonical constructor, fields corresponding to the declared components, a `value()` accessor, `equals()`, `hashCode()`, and `toString()`. Two records of the same type with equal components are equal according to `equals()`.
 
-> `record` phù hợp với **dữ liệu có cấu trúc và ngữ nghĩa giá trị**: DTO, kết quả truy vấn, lệnh, sự kiện, đối tượng truyền giữa các tầng. Nó không mặc nhiên phù hợp với mọi entity có vòng đời, danh tính hoặc yêu cầu proxy của framework.
+> `record` is well suited for **structured data with value semantics**: DTOs, query results, commands, events, and objects passed between layers. It is not automatically suitable for every entity that has a lifecycle, mutable identity, or framework proxy requirements.
 
-### 2.2. Constructor gọn, kiểm tra dữ liệu và phương thức tính toán
+### 2.2. Compact Constructors, Validation, and Derived Methods
 
-Ví dụ sau là một chương trình đầy đủ, có thể lưu thành `Demo.java` và chạy bằng JDK 16 trở lên:
+The following example is a complete program that can be saved as `Demo.java` and run on JDK 16 or later:
 
 ```java
 import java.math.BigDecimal;
@@ -79,14 +79,14 @@ public class Demo {
 }
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `OrderLine { ... }` là **compact canonical constructor**: chỗ phù hợp để kiểm tra hoặc chuẩn hóa tham số; trình biên dịch thực hiện việc gán các tham số thành phần vào trường sau phần thân constructor.
-- Accessor của record có dạng `line.sku()`, **không phải** `line.getSku()`.
-- Có thể khai báo phương thức nghiệp vụ, phương thức static, triển khai interface và thêm xác thực. Record không thể kế thừa một lớp tùy ý hoặc có thêm trường instance ngoài các thành phần record.
-- Các trường thành phần là `final`, nhưng **record chỉ bất biến ở mức nông** (*shallowly immutable*). Nếu một thành phần trỏ đến `List` hoặc đối tượng có thể thay đổi, dữ liệu bên trong vẫn có thể bị sửa.
+- `OrderLine { ... }` is a **compact canonical constructor**: the right place to validate or normalize parameters; the compiler assigns the component parameters to the fields after the constructor body runs.
+- Record accessors follow the form `line.sku()`, **not** `line.getSku()`.
+- You can declare business methods, static methods, implement interfaces, and add validation. A record cannot extend an arbitrary class or declare additional instance fields beyond its record components.
+- Component fields are `final`, but **a record is only shallowly immutable**. If a component references a `List` or a mutable object, the underlying data can still be modified.
 
-Khi cần bảo vệ thành phần dạng tập hợp, tạo bản sao phòng vệ:
+When you need to protect a collection component, make a defensive copy:
 
 ```java
 import java.util.List;
@@ -100,19 +100,19 @@ record Invoice(String id, List<String> items) {
 }
 ```
 
-`List.copyOf()` tạo danh sách không cho phép sửa qua API của danh sách; nếu phần tử là đối tượng có thể thay đổi thì vẫn phải xem xét tính bất biến của từng phần tử. Không nên hiểu `record` là giải pháp tự động bảo đảm an toàn đa luồng.
+`List.copyOf()` creates a list that cannot be modified through the list API; if the elements themselves are mutable objects, you still need to consider element-level immutability. Do not treat `record` as an automatic guarantee of thread safety.
 
-### 2.3. Khi nào nên và không nên dùng record?
+### 2.3. When Should You Use—or Avoid—a Record?
 
-| Dùng tốt | Cần cân nhắc lớp thông thường |
+| Good Fit | Consider a Regular Class Instead |
 | --- | --- |
-| DTO từ REST API, dữ liệu báo cáo, cấu hình bất biến | Đối tượng cần thay đổi trạng thái qua nhiều bước |
-| Kết quả của một thao tác: `Result(code, message)` | Entity ORM cần constructor không tham số, proxy hoặc cơ chế quản lý riêng |
-| Khóa tổng hợp, sự kiện, dữ liệu truyền giữa các tầng | Kiểu dữ liệu cần kế thừa từ một lớp cụ thể |
+| REST API DTOs, report data, immutable configuration | Objects that need to mutate state across multiple steps |
+| The result of an operation: `Result(code, message)` | ORM entities requiring a no-arg constructor, proxies, or custom lifecycle management |
+| Composite keys, events, data transferred between layers | Types that must extend a specific superclass |
 
-## 3. Pattern matching cho `instanceof`: kiểm tra kiểu và dùng biến an toàn
+## 3. Pattern Matching for `instanceof`: Safe Type Checking and Variable Binding
 
-Trước đây, sau khi kiểm tra bằng `instanceof`, lập trình viên thường phải ép kiểu lại:
+Previously, after checking a type with `instanceof`, developers usually had to cast explicitly:
 
 ```java
 if (value instanceof String) {
@@ -121,7 +121,7 @@ if (value instanceof String) {
 }
 ```
 
-Từ Java 16, **pattern matching for `instanceof`** là tính năng chính thức (JEP 394):
+Starting in Java 16, **pattern matching for `instanceof`** is a finalized feature (JEP 394):
 
 ```java
 if (value instanceof String text) {
@@ -129,9 +129,9 @@ if (value instanceof String text) {
 }
 ```
 
-Biến `text` chỉ tồn tại trong phạm vi mà trình biên dịch xác định phép kiểm tra đã thành công (*flow scoping*). Điều này giúp hạn chế ép kiểu lặp lại và tránh dùng biến khi chưa biết kiểu.
+The variable `text` exists only within the scope where the compiler determines the type check has succeeded (*flow scoping*). This reduces repetitive casts and prevents using the variable when its type has not been established.
 
-### 3.1. Kết hợp với điều kiện và trả về sớm
+### 3.1. Combining with Conditions and Early Returns
 
 ```java
 public class PatternDemo {
@@ -141,7 +141,7 @@ public class PatternDemo {
             return;
         }
 
-        // code chắc chắn là String ở đây.
+        // code is guaranteed to be a String here.
         if (!code.isBlank()) {
             System.out.println(code.strip());
         }
@@ -153,22 +153,22 @@ public class PatternDemo {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Khi `value == null`, phép `instanceof String name` trả về `false`.
-- Với toán tử `&&`, điều kiện bên phải được xét khi điều kiện kiểm tra kiểu đã thành công, nên có thể dùng biến pattern.
-- Không giả định biến pattern tồn tại ở mọi nhánh, đặc biệt khi kết hợp `||` hoặc khi luồng điều khiển không bảo đảm phép kiểm tra thành công.
-- Tính năng đang nói đến là pattern matching cho **`instanceof`**. Pattern matching cho `switch` có lộ trình chuẩn hóa riêng ở các bản Java về sau; không gọi đó là tính năng ổn định của Java 16.
+- When `value == null`, `instanceof String name` evaluates to `false`.
+- With the `&&` operator, the right-hand condition is evaluated only when the type check has succeeded, so the pattern variable can be used there.
+- Do not assume a pattern variable is in scope in every branch, especially when combining with `||` or when control flow does not guarantee the check succeeded.
+- The feature discussed here is pattern matching for **`instanceof`**. Pattern matching for `switch` followed its own standardization path in later Java releases; do not describe it as a stable Java 16 feature.
 
-### 3.2. Tình huống phù hợp
+### 3.2. Suitable Use Cases
 
-Chọn `instanceof` pattern khi cần xử lý đầu vào từ API kiểu `Object`, hệ thống plugin, dữ liệu hỗn hợp hoặc phân nhánh theo một vài kiểu rõ ràng. Nếu phải xếp nhiều kiểm tra kiểu dài và liên tục, hãy xem lại thiết kế: đôi khi đa hình qua interface hay một mô hình dữ liệu phân loại tốt hơn.
+Choose `instanceof` pattern matching when handling input from `Object`-typed APIs, plugin systems, heterogeneous data, or branching over a few explicit types. If you find yourself chaining many long type checks in sequence, revisit the design: sometimes polymorphism via an interface or a categorized data model is cleaner.
 
-## 4. Hai bổ sung thực tế cho Stream API
+## 4. Two Practical Additions to the Stream API
 
-### 4.1. `Stream.toList()`: tạo danh sách kết quả dễ đọc
+### 4.1. `Stream.toList()`: Producing Readable Result Lists
 
-Java 16 bổ sung phương thức kết thúc `Stream.toList()`:
+Java 16 added the terminal operation `Stream.toList()`:
 
 ```java
 import java.util.List;
@@ -190,20 +190,20 @@ public class StreamToListDemo {
 }
 ```
 
-**Quy tắc quan trọng:** danh sách do `Stream.toList()` trả về là **không thể sửa thông qua các thao tác thêm/xóa/thay thế**. Đừng viết mã dựa trên một kiểu triển khai `List` cụ thể hoặc giả định danh sách đó có thể sửa được.
+**Important rule:** the list returned by `Stream.toList()` is **unmodifiable with respect to add, remove, and replace operations**. Do not write code that relies on a specific `List` implementation class or assumes the returned list is mutable.
 
-| Cách tạo danh sách | Bảo đảm về khả năng sửa | Ghi chú |
+| Ways to Create a List | Mutability Guarantee | Notes |
 | --- | --- | --- |
-| `stream.toList()` (Java 16+) | **Không thể sửa** | Ngắn gọn khi chỉ cần kết quả để đọc |
-| `stream.collect(Collectors.toList())` | **Không có bảo đảm** về khả năng sửa hay kiểu cụ thể | Không nên dựa vào hiện tượng triển khai thường trả về `ArrayList` |
-| `stream.collect(Collectors.toUnmodifiableList())` | **Không thể sửa** | Từ chối phần tử `null` |
-| `new ArrayList<>(stream.toList())` | **Có thể sửa** | Nêu rõ ý định cần một bản sao để cập nhật |
+| `stream.toList()` (Java 16+) | **Unmodifiable** | Concise when you only need a read-only result |
+| `stream.collect(Collectors.toList())` | **No guarantee** on mutability or concrete type | Do not rely on the implementation commonly returning an `ArrayList` |
+| `stream.collect(Collectors.toUnmodifiableList())` | **Unmodifiable** | Rejects `null` elements |
+| `new ArrayList<>(stream.toList())` | **Mutable** | Clearly expresses intent to create a copy for updates |
 
-Không nhầm `toList()` với `List.of(...)` hoặc `List.copyOf(...)`: các API có hợp đồng riêng về việc xử lý `null` và sao chép dữ liệu. Khi thiết kế luồng, tốt nhất nên xác định rõ đầu vào có thể chứa `null` hay không.
+Do not confuse `toList()` with `List.of(...)` or `List.copyOf(...)`: each API has its own contract regarding `null` handling and data copying. When designing a stream pipeline, it is best to be explicit about whether the input can contain `null`.
 
-### 4.2. `Stream.mapMulti()`: ánh xạ mỗi phần tử thành 0, 1 hoặc nhiều phần tử
+### 4.2. `Stream.mapMulti()`: Mapping Each Element to 0, 1, or Many Elements
 
-`mapMulti()` cũng có từ Java 16. Nó hữu ích khi với mỗi đầu vào, ta muốn phát ra một số lượng phần tử đầu ra không cố định mà không cần tạo một `Stream` trung gian cho từng đầu vào.
+`mapMulti()` has also been available since Java 16. It is useful when you want to emit a variable number of output elements for each input without creating an intermediate `Stream` per input element.
 
 ```java
 import java.util.List;
@@ -232,73 +232,73 @@ public class MapMultiDemo {
 }
 ```
 
-Ở đây, mỗi `Order` có thể tạo ra nhiều ID hợp lệ; `downstream.accept(...)` phát từng ID vào luồng kết quả. Cú pháp `<Integer>mapMulti` giúp trình biên dịch suy luận kiểu đầu ra rõ ràng trong trường hợp cần thiết.
+Here, each `Order` can produce multiple valid IDs; `downstream.accept(...)` emits each ID into the resulting stream. The `<Integer>mapMulti` type witness helps the compiler infer the output type explicitly when needed.
 
-So sánh cách chọn:
+How to choose:
 
-- Dùng `map(...)` khi **một** đầu vào luôn tạo **một** đầu ra.
-- Dùng `filter(...)` khi chỉ muốn giữ/bỏ từng phần tử.
-- Dùng `flatMap(...)` khi đã có hoặc muốn biểu diễn kết quả từng đầu vào dưới dạng `Stream`.
-- Dùng `mapMulti(...)` khi logic tạo **0 đến nhiều** phần tử thông qua callback; có thể tránh tạo nhiều stream nhỏ, nhưng đừng mặc định nó luôn nhanh hơn `flatMap` trong mọi trường hợp.
+- Use `map(...)` when **one** input always produces **one** output.
+- Use `filter(...)` when you only want to keep or discard individual elements.
+- Use `flatMap(...)` when you already have or naturally express the output for each input as a `Stream`.
+- Use `mapMulti(...)` when the logic emits **zero to many** elements via a callback; it can avoid allocating many small streams, though you should not assume it is always faster than `flatMap` in every case.
 
-## 5. `jpackage`: đóng gói ứng dụng để bàn để phát hành
+## 5. `jpackage`: Packaging Desktop Applications for Distribution
 
-`jpackage` được chuẩn hóa ở Java 16 (JEP 392). Công cụ này giúp đóng gói ứng dụng Java thành **application image** hoặc gói cài đặt phù hợp hệ điều hành, kèm runtime cần thiết để người dùng không phải tự cấu hình một JDK riêng.
+`jpackage` was standardized in Java 16 (JEP 392). This tool packages a Java application into an **application image** or an OS-specific installer package, bundled with the required runtime so end users do not need to configure a separate JDK themselves.
 
-Giả sử bạn đã xây dựng `dist/salesdesk.jar` chứa lớp chạy chính `com.example.Main`. Từ máy có JDK hỗ trợ `jpackage`, dùng:
+Suppose you have built `dist/salesdesk.jar` containing the main class `com.example.Main`. From a machine with a JDK that supports `jpackage`, run:
 
 ```bash
 jpackage --type app-image --name SalesDesk --input dist --main-jar salesdesk.jar --main-class com.example.Main --dest build
 ```
 
-Lệnh này tạo một thư mục ứng dụng cho **hệ điều hành đang chạy**. Khi cần trình cài đặt, chọn định dạng được nền tảng và công cụ đóng gói trên máy build hỗ trợ, chẳng hạn `msi` trên Windows, `dmg`/`pkg` trên macOS hoặc `deb`/`rpm` trên Linux. Một số định dạng yêu cầu công cụ hệ điều hành, thiết lập ký mã hoặc thành phần build bổ sung.
+This command creates an application directory for the **operating system currently running the command**. When you need an installer, choose a format supported by the platform and the packaging tools available on the build machine, such as `msi` on Windows, `dmg`/`pkg` on macOS, or `deb`/`rpm` on Linux. Some formats require OS-level tools, code-signing setup, or additional build components.
 
-**Không xem `jpackage` là công cụ build đa nền tảng từ một máy duy nhất.** Để phát hành cho Windows, macOS và Linux, thường cần quy trình build/test trên từng nền tảng đích.
+**Do not treat `jpackage` as a cross-platform build tool from a single machine.** To distribute for Windows, macOS, and Linux, you typically need build and test pipelines on each target platform.
 
-### `jlink` hỗ trợ `jpackage` như thế nào?
+### How Does `jlink` Support `jpackage`?
 
-`jlink` đã có **từ Java 9**, không phải tính năng mới của Java 16. Công cụ này tạo runtime tùy biến từ các module JDK. `jpackage` có thể đóng gói ứng dụng cùng runtime; khi cần chủ động xây dựng runtime, có thể kết hợp cả hai:
+`jlink` has been available **since Java 9**—it is not a new Java 16 feature. It creates a custom runtime image from JDK modules. `jpackage` can package an application together with a runtime; when you need to build the runtime explicitly, you can combine both tools:
 
 ```bash
 jlink --add-modules java.base,java.logging --output build/runtime --strip-debug --no-header-files --no-man-pages
 ```
 
-Danh sách module trên **chỉ là ví dụ**, không tự động đủ cho mọi ứng dụng. Hãy phân tích phụ thuộc với `jdeps`, kiểm tra phần dùng reflection, provider, native library và chạy thử ứng dụng bằng runtime tùy biến. Thiếu module có thể chỉ bộc lộ lỗi khi chạy một chức năng ít dùng.
+The module list above is **only an example** and is not automatically sufficient for every application. Analyze dependencies with `jdeps`, check reflection usage, service providers, and native libraries, and test the application using the custom runtime. A missing module may only surface as an error when a rarely used feature runs.
 
-**Ứng dụng phù hợp:** công cụ nội bộ có giao diện đồ họa, trình cài đặt cho nhân viên, phần mềm desktop cần trải nghiệm cài đặt nhất quán. Đối với dịch vụ chạy trong container hay trên server, `jpackage` thường không phải bước đóng gói chính; cơ chế build ảnh/container và quản lý runtime phù hợp hơn.
+**Suitable use cases:** internal GUI tools, installers for staff, and desktop software that needs a consistent installation experience. For services running in containers or on servers, `jpackage` is usually not the primary packaging step; container image builds and runtime management are a better fit.
 
-## 6. JDK ngày càng đóng gói chặt API nội bộ
+## 6. The JDK Increasingly Encapsulates Internal APIs
 
-JEP 396 thay đổi mặc định của Java 16 theo hướng **đóng gói mạnh các thành phần nội bộ của JDK**, qua đó hạn chế việc thư viện hoặc ứng dụng tự truy cập vào lớp và thành viên không nằm trong API công khai. Java 17 tiếp tục siết chặt theo JEP 403.
+JEP 396 changed Java 16's default to **strongly encapsulate internal JDK components**, restricting libraries and applications from accessing classes and members outside the public API. Java 17 tightened this further under JEP 403.
 
-Ví dụ lỗi thường gặp khi nâng JDK là một thư viện cũ cố dùng reflection để mở thành viên không được công khai trong `java.base`; chương trình có thể gặp `InaccessibleObjectException`. Đây thường là dấu hiệu **phụ thuộc vào cơ chế nội bộ** chứ không phải lỗi cú pháp `record` hay `Stream`.
+A common error when upgrading JDKs is an older library attempting to use reflection to open non-public members in `java.base`; the program can fail with `InaccessibleObjectException`. This is usually a sign of **depending on internal mechanisms**, not a syntax error in `record` or `Stream`.
 
-Cách xử lý bền vững:
+Sustainable remediation:
 
-1. Nâng thư viện lên bản tương thích với JDK mục tiêu; ưu tiên API chuẩn của Java.
-2. Quét phần phụ thuộc tĩnh bằng `jdeps --jdk-internals <file-jar>` để phát hiện một số tham chiếu vào API nội bộ JDK.
-3. Chạy bài kiểm tra tích hợp vì phân tích tĩnh không phát hiện được mọi truy cập bằng reflection.
-4. Chỉ khi đang chuyển đổi tạm thời mới cân nhắc tùy chọn mở gói có phạm vi hẹp như `--add-opens`, với kế hoạch loại bỏ phụ thuộc đó.
+1. Upgrade libraries to versions compatible with the target JDK; prefer standard Java APIs.
+2. Scan static dependencies with `jdeps --jdk-internals <jar-file>` to detect references to JDK internal APIs.
+3. Run integration tests because static analysis cannot detect all reflection-based access.
+4. Only during a temporary transition should you consider narrowly scoped package-opening flags such as `--add-opens`, paired with a plan to remove that dependency.
 
-Không dựa vào `--illegal-access` để xử lý lâu dài: đây là cơ chế chuyển tiếp cũ và không còn là giải pháp hữu hiệu trên các JDK hiện đại.
+Do not rely on `--illegal-access` as a long-term fix: it was a transitional mechanism and is no longer an effective solution on modern JDKs.
 
-## 7. Những cải tiến nền tảng còn đáng biết
+## 7. Other Notable Platform Improvements
 
 ### 7.1. Elastic Metaspace (JEP 387)
 
-Metaspace lưu metadata của các lớp được JVM nạp. Từ Java 16, việc cấp phát và hoàn trả bộ nhớ của Metaspace được cải tiến theo hướng **hoàn trả bộ nhớ đã cam kết hiệu quả hơn khi phù hợp**, hữu ích cho dịch vụ thường xuyên tải/gỡ lớp, ứng dụng dùng nhiều class loader hoặc môi trường cần kiểm soát bộ nhớ.
+Metaspace stores metadata for classes loaded by the JVM. Starting in Java 16, Metaspace memory allocation and reclamation were improved to **return committed memory more effectively when appropriate**, which is helpful for services that frequently load and unload classes, applications using many class loaders, or memory-constrained environments.
 
-Đây là cải tiến **ở cấp JVM**: ứng dụng thường không phải đổi mã để sử dụng. Lượng bộ nhớ thực tế còn phụ thuộc khối lượng tải lớp, cấu hình và khả năng thu hồi class loader; không nên hứa hẹn mức giảm bộ nhớ cố định.
+This is a **JVM-level** improvement: applications usually do not need code changes to benefit from it. Actual memory savings depend on class-loading workload, configuration, and whether class loaders can be reclaimed; do not promise a fixed memory reduction.
 
-### 7.2. ZGC xử lý ngăn xếp luồng đồng thời (JEP 376)
+### 7.2. ZGC Concurrent Thread-Stack Processing (JEP 376)
 
-Java 16 tiếp tục cải thiện ZGC bằng cách chuyển thêm công việc xử lý ngăn xếp luồng sang pha đồng thời, giúp giảm phần việc phải làm trong một số điểm dừng của ứng dụng. Đây là **một bước trong quá trình phát triển ZGC**, không đồng nghĩa mọi dịch vụ phải chuyển sang ZGC hoặc mọi lần GC đều không có độ trễ.
+Java 16 continued improving ZGC by moving more thread-stack processing work into concurrent phases, reducing the work done during certain application pauses. This is **one step in ZGC's evolution**; it does not mean every service should switch to ZGC or that every GC cycle has zero latency.
 
-Khi chọn collector trên JDK hiện đại, đo thời gian tạm dừng, thông lượng và mức sử dụng bộ nhớ theo tải thực. Không sao chép nguyên các cờ tuning hoặc giả định hiệu năng của Java 16 sang JDK mới mà không kiểm tra lại.
+When choosing a collector on a modern JDK, measure pause times, throughput, and memory usage under realistic workloads. Do not blindly copy Java 16 tuning flags or performance assumptions to a newer JDK without re-verifying them.
 
-### 7.3. Unix-domain sockets (JEP 380)
+### 7.3. Unix-Domain Sockets (JEP 380)
 
-Java 16 cung cấp API chuẩn cho kênh socket trên cùng máy qua `StandardProtocolFamily.UNIX` và `UnixDomainSocketAddress`. Nó phù hợp với giao tiếp giữa các tiến trình cục bộ khi môi trường chạy hỗ trợ kiểu socket này.
+Java 16 provides a standard API for same-host socket channels via `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress`. It is suitable for local inter-process communication when the runtime environment supports this socket family.
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -310,32 +310,32 @@ public class LocalSocketClient {
     public static void main(String[] args) throws Exception {
         var address = UnixDomainSocketAddress.of(Path.of("/tmp/app.sock"));
         try (var channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(address); // Cần có server đang lắng nghe tại địa chỉ.
-            // Đọc/ghi dữ liệu qua channel.
+            channel.connect(address); // Requires a server listening at this address.
+            // Read/write data through the channel.
         }
     }
 }
 ```
 
-Đường dẫn, quyền truy cập và mức hỗ trợ phụ thuộc hệ điều hành; ví dụ `/tmp/app.sock` phù hợp với môi trường Unix-like và chỉ chạy thành công khi server tồn tại. API này không phải lựa chọn thay thế mặc định cho HTTP hoặc TCP giữa các máy khác nhau.
+Paths, permissions, and support levels depend on the operating system; for example, `/tmp/app.sock` fits Unix-like environments and succeeds only when a server is listening there. This API is not a default replacement for HTTP or TCP across different hosts.
 
-## 8. Đừng nhầm tính năng chính thức với tính năng thử nghiệm của Java 16
+## 8. Do Not Confuse Official Features with Experimental Features in Java 16
 
-Java 16 cũng chứa một số công nghệ khi đó **chưa phải API hoặc cú pháp ổn định**. Chúng có thể đã thay đổi, được chuẩn hóa ở phiên bản khác hoặc bị thay thế; vì vậy không học cú pháp thử nghiệm của Java 16 như cách viết nên áp dụng hiện nay.
+Java 16 also included several technologies that were **not yet stable APIs or syntax** at the time. They may have changed, been standardized in another version, or been replaced; therefore, do not learn Java 16 experimental syntax as current recommended practice.
 
-| Chủ đề từng xuất hiện ở Java 16 | Trạng thái khi ở Java 16 | Cách học thực tế |
+| Topic Seen in Java 16 | Status in Java 16 | Practical Way to Learn |
 | --- | --- | --- |
-| `record` | **Chính thức** | Học và dùng ngay với JDK hiện đại |
-| Pattern matching cho `instanceof` | **Chính thức** | Học và dùng ngay |
-| Sealed classes | **Preview lần 2** | Nếu cần, học cú pháp **chính thức từ Java 17** trở đi |
-| Vector API | **Incubator** | Tra API và trạng thái của **JDK đích**, không bê nguyên ví dụ incubator từ Java 16 |
-| Foreign-Memory Access / Foreign Linker API | **Incubator** | Học Foreign Function & Memory API chính thức ở **Java 22+** khi có nhu cầu truy cập native |
+| `record` | **Final** | Learn and use immediately on modern JDKs |
+| Pattern matching for `instanceof` | **Final** | Learn and use immediately |
+| Sealed classes | **Second preview** | If needed, learn the **final syntax from Java 17** onward |
+| Vector API | **Incubator** | Check the API and status in your **target JDK**; do not copy Java 16 incubator examples verbatim |
+| Foreign-Memory Access / Foreign Linker API | **Incubator** | Learn the finalized Foreign Function & Memory API in **Java 22+** when native access is needed |
 
-Thêm một điểm dễ nhầm: **pattern matching cho `switch` không phải tính năng chính thức của Java 16**. Nếu bài toán cần `switch` nâng cao, hãy học phiên bản chuẩn hóa ở các JDK mới hơn theo đúng mức tương thích mục tiêu.
+Another common point of confusion: **pattern matching for `switch` is not an official Java 16 feature**. If your problem calls for enhanced `switch`, learn the standardized version in newer JDKs matching your target compatibility level.
 
-## 9. Ví dụ kết hợp: nhận dữ liệu, lọc và tạo kết quả chỉ đọc
+## 9. Combined Example: Receiving, Filtering, and Producing a Read-Only Result
 
-Đoạn mã sau phối hợp ba cải tiến chính trong một tác vụ: nhận danh sách có nhiều kiểu dữ liệu, giữ các dòng hàng hợp lệ và tạo một danh sách kết quả:
+The following snippet combines three key improvements in one task: accepting a list with mixed data types, keeping valid order lines, and producing a result list:
 
 ```java
 import java.util.List;
@@ -366,44 +366,44 @@ public class ModernJava16Features {
 }
 ```
 
-**Phân tích:** `Line` biểu diễn dữ liệu có cấu trúc; `instanceof Line line` kiểm tra kiểu và gán biến; `mapMulti` chỉ phát ra phần tử thỏa điều kiện; `toList()` trả danh sách kết quả không thể sửa. Trong ứng dụng thực tế, dữ liệu đầu vào có kiểu rõ ràng thường tốt hơn `List<?>`; ở đây kiểu hỗn hợp chỉ nhằm minh họa pattern matching.
+**Analysis:** `Line` represents structured data; `instanceof Line line` checks the type and binds the variable; `mapMulti` emits only elements meeting the condition; and `toList()` returns an unmodifiable result list. In real applications, strongly typed input data is usually better than `List<?>`; here the mixed type is used only to illustrate pattern matching.
 
-## 10. Quy tắc chọn công cụ khi làm dự án
+## 10. Rules for Choosing Tools in a Project
 
-| Nhu cầu | Công cụ nên xem xét | Điều cần nhớ |
+| Need | Tool to Consider | What to Remember |
 | --- | --- | --- |
-| Biểu diễn bản ghi dữ liệu nhỏ, ít thay đổi | `record` | Bất biến nông; sao chép phòng vệ với thành phần mutable |
-| Kiểm tra và dùng một giá trị theo kiểu runtime | `instanceof` pattern | Chú ý phạm vi biến và xử lý `null` |
-| Thu kết quả stream để đọc | `Stream.toList()` | Không sửa danh sách kết quả |
-| Một đầu vào sinh nhiều đầu ra | `mapMulti()` hoặc `flatMap()` | Chọn cách diễn đạt rõ ràng; đo hiệu năng khi cần |
-| Phát hành ứng dụng desktop | `jpackage` | Build đúng hệ điều hành đích, test runtime đi kèm |
-| Chuyển ứng dụng cũ sang JDK mới | API chuẩn + nâng thư viện + `jdeps` | Loại dần phụ thuộc vào API nội bộ |
-| Tối ưu bộ nhớ hoặc GC | Theo dõi bằng công cụ đo | Không kết luận chỉ từ tên JEP hoặc tham số cũ |
+| Represent small, mostly immutable data records | `record` | Shallowly immutable; defensively copy mutable components |
+| Check and use a value by its runtime type | `instanceof` pattern | Watch variable scope and `null` handling |
+| Collect stream results for reading | `Stream.toList()` | Do not mutate the resulting list |
+| Emit multiple outputs per input | `mapMulti()` or `flatMap()` | Prefer clear expression; benchmark when needed |
+| Distribute a desktop application | `jpackage` | Build on each target OS and test the bundled runtime |
+| Migrate an older app to a newer JDK | Standard APIs + library upgrades + `jdeps` | Gradually eliminate dependencies on internal APIs |
+| Tune memory or GC | Monitor with measurement tools | Do not draw conclusions solely from JEP names or legacy flags |
 
-### Bài tập tự luyện
+### Self-Practice Exercises
 
-1. **Record:** Tạo `record Product(String code, int stock)`. Dùng compact constructor để từ chối `code` rỗng và `stock < 0`. Thử so sánh hai instance có cùng giá trị bằng `equals()`.
-2. **Pattern matching:** Viết hàm `describe(Object input)`: với `String` không rỗng thì trả độ dài; với `Integer` không âm thì trả giá trị; trường hợp khác trả thông báo dữ liệu không hợp lệ. Không dùng ép kiểu thủ công.
-3. **Stream:** Từ `List<List<Integer>>`, tạo danh sách các số dương bằng `mapMulti` và `toList()`. Thử gọi `add` trên kết quả và giải thích lỗi; sau đó tạo một `ArrayList` có thể sửa.
-4. **Vận hành:** Chọn một ứng dụng cũ, kiểm tra thư viện có tham chiếu API nội bộ JDK không, rồi nêu phương án nâng thư viện hoặc thay API. Nếu là ứng dụng desktop, mô tả lệnh `jpackage` cho hệ điều hành triển khai.
+1. **Record:** Create `record Product(String code, int stock)`. Use a compact constructor to reject blank `code` and `stock < 0`. Test comparing two instances with identical values using `equals()`.
+2. **Pattern matching:** Write `describe(Object input)`: for non-blank `String`, return its length; for non-negative `Integer`, return its value; otherwise return an invalid-data message. Do not use manual casting.
+3. **Stream:** From `List<List<Integer>>`, produce a list of positive integers using `mapMulti` and `toList()`. Try calling `add` on the result and explain the error; then create a mutable `ArrayList`.
+4. **Operations:** Pick an older application, check whether its libraries reference JDK internal APIs, and outline a plan to upgrade the libraries or replace the APIs. If it is a desktop application, describe the `jpackage` command for the deployment OS.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `record` có trường `final` mà vẫn chưa chắc bất biến sâu?
-- Vì sao `stream.collect(Collectors.toList())` không phải lựa chọn đáng tin nếu mã yêu cầu chắc chắn một danh sách có thể sửa?
-- Trong ví dụ `value instanceof String s && !s.isBlank()`, điều gì đảm bảo `s` dùng được ở vế phải?
-- `jlink` và `jpackage` khác nhau ở bước nào của quá trình phân phối ứng dụng?
-- Khi một thư viện phản chiếu vào thành viên nội bộ JDK và lỗi trên JDK mới, hướng xử lý dài hạn là gì?
+- Why does a `record` have `final` fields yet still not guarantee deep immutability?
+- Why is `stream.collect(Collectors.toList())` unreliable if code strictly requires a mutable list?
+- In `value instanceof String s && !s.isBlank()`, what guarantees `s` can be used on the right-hand side?
+- At which stage of application distribution do `jlink` and `jpackage` differ?
+- When a library uses reflection on an internal JDK member and fails on a newer JDK, what is the long-term solution?
 
-## Tài liệu đối chiếu chính thức
+## Official References
 
 - [JEP 395 — Records](https://openjdk.org/jeps/395)
 - [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394)
-- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) (các phương thức `toList()` và `mapMulti()`)
+- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) (`toList()` and `mapMulti()` methods)
 - [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392)
 - [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380)
-- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) và [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403)
-- [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387) và [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376)
-- [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) và [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454), để đối chiếu các chủ đề đã được chuẩn hóa sau Java 16.
+- [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396) and [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403)
+- [JEP 387 — Elastic Metaspace](https://openjdk.org/jeps/387) and [JEP 376 — ZGC: Concurrent Thread-Stack Processing](https://openjdk.org/jeps/376)
+- [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) and [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454), to compare topics standardized after Java 16.
 
-**Ghi nhớ:** Giá trị lâu dài của Java 16 nằm ở mô hình dữ liệu bằng `record`, mã kiểm tra kiểu dễ đọc, các tiện ích Stream, công cụ đóng gói ứng dụng và hướng chuyển sang API JDK công khai. Hãy sử dụng chúng trên **JDK hiện đại được hỗ trợ**, thay vì phụ thuộc vào những tính năng thử nghiệm hoặc cách mở quyền nội bộ đã lỗi thời.
+**Key takeaway:** Java 16's lasting value lies in data modeling with `record`, readable type checks, Stream utilities, application packaging tooling, and the shift toward public JDK APIs. Use them on a **modern supported JDK**, rather than relying on experimental features or deprecated internal-access workarounds.

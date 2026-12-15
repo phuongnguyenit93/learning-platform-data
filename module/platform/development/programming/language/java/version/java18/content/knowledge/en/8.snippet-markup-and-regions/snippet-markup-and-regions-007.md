@@ -1,23 +1,23 @@
-# Tham chiếu method overload trong `target` của `@link` và kiểm tra liên kết được phân giải
+# Referencing Overloaded Methods in `@link`'s `target` and Verifying Resolved Links
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một snippet Javadoc, markup comment `@link` có thể biến tên method trong mã ví dụ thành liên kết tới tài liệu API. Khi một class có nhiều method cùng tên, chỉ ghi tên method thường không đủ để xác định chính xác đích. Cần thêm **danh sách kiểu tham số** vào thuộc tính `target`.
+In a Javadoc snippet, the `@link` markup comment can turn a method name inside an example into a link to its API documentation. When a class has multiple methods with the same name, writing just the method name is usually insufficient to identify the exact destination. You must include the **parameter type list** in the `target` attribute.
 
-Cú pháp này được giới thiệu cùng `{@snippet}` trong Java 18 và vẫn được hỗ trợ trong các JDK hiện đại. Bài học thuộc chương **Markup và region** của module `JAVA_VERSION_JAVA18`.
+This syntax was introduced alongside `{@snippet}` in Java 18 and remains supported in modern JDKs. This lesson belongs to the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`.
 
-Sau khi học, bạn có thể:
+After studying it, you will be able to:
 
-- Phân biệt các overload có cùng tên bằng parameter list trong `target`.
-- Viết reference đến method có tham số primitive, reference type, array và generic type.
-- Hiểu vì sao tên tham số và kiểu trả về không được đặt trong reference.
-- Phân biệt việc Javadoc tham chiếu một declaration với việc trình biên dịch chọn overload cho một lời gọi.
-- Xác định nguyên nhân một target không được phân giải.
-- Dùng `javadoc` và DocLint để kiểm tra reference, sau đó xem anchor trong HTML được sinh ra.
+- Disambiguate overloads sharing the same name using the parameter list in `target`.
+- Write references to methods with primitive, reference, array, and generic parameter types.
+- Understand why parameter names and return types are not placed in the reference.
+- Distinguish Javadoc resolving a declaration reference from the Java compiler choosing an overload at a call site.
+- Identify why a target fails to resolve.
+- Use `javadoc` and DocLint to validate references, then inspect the anchor in the generated HTML.
 
-## 1. Vì sao method overload cần parameter list?
+## 1. Why Do Overloaded Methods Need a Parameter List?
 
-Java cho phép một class khai báo nhiều method cùng tên nếu signature của chúng khác nhau. Ví dụ:
+Java allows a class to declare multiple methods with the same name as long as their signatures differ. For example:
 
 ~~~java
 public String format(String text) { ... }
@@ -27,80 +27,80 @@ public String format(String text, int width) { ... }
 public String format(int value) { ... }
 ~~~
 
-Cả ba method đều có tên `format`, nhưng chúng là ba declaration riêng. Trong snippet, nếu chỉ viết:
+All three methods are named `format`, yet they are three distinct declarations. In a snippet, if you write only:
 
 ~~~java
 api.format("hello"); // @link substring="format" target="demo.FormatterApi#format"
 ~~~
 
-thì target chưa mô tả rõ overload cần liên kết. Theo đặc tả reference của Javadoc, tên method hoặc constructor **thông thường phải đi kèm danh sách kiểu tham số**; có thể bỏ danh sách này khi method không overloaded và tên không trùng field hoặc enum member trong cùng class.
+the target does not unambiguously specify the overload to link to. Under the Javadoc reference specification, a method or constructor name **normally must be accompanied by a parameter type list**; the list may be omitted only when the method is not overloaded and its name does not collide with a field or enum member in the same class.
 
-Hãy viết rõ signature:
+Write the signature explicitly:
 
 ~~~java
 api.format("hello"); // @link substring="format" target="demo.FormatterApi#format(java.lang.String)"
 ~~~
 
-Kết quả là chữ `format` trong snippet trỏ đến overload `format(String)`.
+As a result, the text `format` in the snippet links to the `format(String)` overload.
 
-Một target khác:
+Another target:
 
 ~~~java
 api.format("hello", 20); // @link substring="format" target="demo.FormatterApi#format(java.lang.String, int)"
 ~~~
 
-trỏ đến overload nhận hai tham số `String` và `int`.
+links to the overload taking two parameters, `String` and `int`.
 
-**Nguyên tắc:** selector `substring` hoặc `regex` chọn chữ được gắn liên kết trong snippet; parameter list của `target` chọn declaration API đích. Hai phần này giải quyết hai câu hỏi khác nhau.
+**Principle:** the `substring` or `regex` selector chooses the text inside the snippet to attach the link to; the parameter list in `target` chooses the destination API declaration. Those two parts answer two different questions.
 
-## 2. Cấu trúc reference dùng trong `target`
+## 2. Structure of a Reference Used in `target`
 
-`target` dùng cùng cú pháp reference như inline tag `{@link ...}` trong Javadoc. Dạng tổng quát:
+`target` uses the same reference syntax as the inline Javadoc `{@link ...}` tag. General form:
 
 ~~~text
 module/package.Class#member(parameterType1, parameterType2)
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `module/` | Tên module, có thể bỏ nếu không cần phân biệt. |
-| `package.Class` | Class hoặc interface chứa member. Có thể dùng tên đầy đủ hoặc tên được suy ra từ ngữ cảnh/import. |
-| `#` | Phân cách class với member. |
-| `member` | Tên method, constructor, field hoặc enum member. |
-| `(parameter types)` | Danh sách kiểu tham số, theo đúng thứ tự khai báo. Cần ghi khi method overloaded. |
+| `module/` | Module name; may be omitted if not needed for disambiguation. |
+| `package.Class` | Class or interface containing the member. Can be fully qualified or inferred from context/imports. |
+| `#` | Separates the class from the member. |
+| `member` | Name of the method, constructor, field, or enum member. |
+| `(parameter types)` | Parameter type list in declaration order. Required when the method is overloaded. |
 
-Ví dụ:
+Examples:
 
 ~~~java
-// Method không tham số:
+// Zero-parameter method:
 api.reset(); // @link substring="reset" target="demo.FormatterApi#reset()"
 
-// Method có một tham số:
+// Single-parameter method:
 api.format("hello"); // @link substring="format" target="demo.FormatterApi#format(java.lang.String)"
 
-// Method có hai tham số:
+// Two-parameter method:
 api.format("hello", 20); // @link substring="format" target="demo.FormatterApi#format(java.lang.String, int)"
 ~~~
 
-### 2.1. Tên kiểu tham số phải đúng
+### 2.1. Parameter Type Names Must Be Accurate
 
-Danh sách tham số mô tả **kiểu của các tham số trong declaration**, không phải tên tham số và cũng không phải giá trị truyền vào lời gọi.
+The parameter list describes the **types of the parameters in the declaration**, not parameter variable names and not argument values passed at the call site.
 
-Giả sử method được khai báo:
+Suppose a method is declared as:
 
 ~~~java
 public String format(String text, int width)
 ~~~
 
-Reference đúng:
+Valid reference:
 
 ~~~text
 demo.FormatterApi#format(java.lang.String, int)
 ~~~
 
-Reference sai:
+Invalid references:
 
 ~~~text
 demo.FormatterApi#format(text, width)
@@ -108,46 +108,46 @@ demo.FormatterApi#format(String text, int width)
 demo.FormatterApi#format(String, int)
 ~~~
 
-Hai dòng đầu dùng tên tham số hoặc cú pháp khai báo tham số. Dòng cuối chỉ có thể đúng nếu `String` được phân giải trong ngữ cảnh; để reference ổn định và dễ đọc, ví dụ trong bài dùng tên kiểu đầy đủ `java.lang.String`.
+The first two use parameter names or parameter declaration syntax. The last line works only if `String` can be resolved in context; to keep references stable and readable, examples in this lesson use the fully qualified type `java.lang.String`.
 
-### 2.2. Có thể dùng tên ngắn nếu ngữ cảnh phân giải được
+### 2.2. Short Names Can Be Used When Resolvable in Context
 
-Javadoc đánh giá reference trong scope của documentation comment. Import của compilation unit được tính đến khi phân giải tên class và interface.
+Javadoc evaluates references within the scope of the documentation comment. Imports of the compilation unit are taken into account when resolving class and interface names.
 
-Ví dụ, nếu file có:
+For example, if the file has:
 
 ~~~java
 import java.util.List;
 import java.lang.String;
 ~~~
 
-thì reference có thể dùng `List<String>` hoặc `String`. Tuy nhiên, tên đầy đủ thường rõ ràng hơn trong tài liệu dùng để minh họa overload:
+then the reference can use `List<String>` or `String`. However, fully qualified names are usually clearer in documentation illustrating overloads:
 
 ~~~text
 demo.FormatterApi#format(java.util.List<java.lang.String>)
 ~~~
 
-Tên đầy đủ giúp tránh nhầm lẫn khi có các class cùng tên ở nhiều package hoặc khi source được chuyển sang package khác.
+Fully qualified names prevent confusion when classes share names across packages or when source is moved to another package.
 
-Các thành phần đầu của reference có thể bỏ nếu Javadoc suy ra được từ ngữ cảnh. Nếu method nằm trong chính class đang được ghi tài liệu, có thể dùng dạng `#format(java.lang.String)`.
+Leading components of the reference can be omitted if Javadoc can infer them from context. If the method lives in the exact class currently being documented, you can write `#format(java.lang.String)`.
 
-### 2.3. Khoảng trắng trong reference
+### 2.3. Whitespace in References
 
-Đặc tả cho phép khoảng trắng giữa các token trong parameter list. Không đặt khoảng trắng tùy ý ở những phần khác của reference.
+The specification allows whitespace between tokens inside the parameter list. Do not insert arbitrary whitespace in other parts of the reference.
 
-Nên giữ một phong cách nhất quán, ví dụ:
+Maintain a consistent style, for example:
 
 ~~~text
 demo.FormatterApi#format(java.lang.String, int)
 ~~~
 
-Dấu phẩy phân cách các kiểu tham số. Không đưa dấu phẩy sau tham số cuối cùng.
+Commas separate parameter types. Do not place a trailing comma after the last parameter.
 
-## 3. Xác định đúng overload bằng kiểu tham số
+## 3. Identifying the Right Overload by Parameter Types
 
-### 3.1. Primitive type và wrapper type là hai kiểu khác nhau
+### 3.1. Primitive Types and Wrapper Types Are Distinct Types
 
-Class có hai overload:
+A class has two overloads:
 
 ~~~java
 public String format(int value) { ... }
@@ -155,7 +155,7 @@ public String format(int value) { ... }
 public String format(Integer value) { ... }
 ~~~
 
-Hai target khác nhau:
+Two distinct targets:
 
 ~~~java
 // primitive int
@@ -165,11 +165,11 @@ api.format(42); // @link substring="format" target="demo.FormatterApi#format(int
 api.format(Integer.valueOf(42)); // @link substring="format" target="demo.FormatterApi#format(java.lang.Integer)"
 ~~~
 
-Không được dùng `int` để tham chiếu overload nhận `Integer` hoặc ngược lại. Java có boxing và unboxing khi phân giải lời gọi method, nhưng reference trong Javadoc chỉ đến declaration được chỉ rõ bằng kiểu tham số.
+Do not use `int` to reference the `Integer` overload or vice versa. Java performs boxing and unboxing when resolving method calls, whereas a Javadoc reference points solely to the declaration identified by its parameter types.
 
-### 3.2. Thứ tự tham số có ý nghĩa
+### 3.2. Parameter Order Matters
 
-Giả sử có:
+Suppose you have:
 
 ~~~java
 public String combine(String prefix, int count) { ... }
@@ -177,18 +177,18 @@ public String combine(String prefix, int count) { ... }
 public String combine(int count, String prefix) { ... }
 ~~~
 
-Hai method có cùng tập kiểu nhưng khác thứ tự. Reference phải phản ánh đúng thứ tự trong declaration:
+Both methods have the same set of types in a different order. The reference must reflect the exact order in the declaration:
 
 ~~~java
 api.combine("item", 3); // @link substring="combine" target="demo.FormatterApi#combine(java.lang.String, int)"
 api.combine(3, "item"); // @link substring="combine" target="demo.FormatterApi#combine(int, java.lang.String)"
 ~~~
 
-Nếu đảo thứ tự kiểu trong `target`, Javadoc không trỏ đến overload mong muốn.
+If you swap the type order in `target`, Javadoc will not point to the intended overload.
 
-### 3.3. Array type là một phần của parameter type
+### 3.3. Array Types Are Part of the Parameter Type
 
-Một class có thể có:
+A class might declare:
 
 ~~~java
 public String format(String text) { ... }
@@ -196,90 +196,90 @@ public String format(String text) { ... }
 public String format(String[] parts) { ... }
 ~~~
 
-Hai target:
+Two targets:
 
 ~~~java
 api.format("hello"); // @link substring="format" target="demo.FormatterApi#format(java.lang.String)"
 api.format(new String[] {"a", "b"}); // @link substring="format" target="demo.FormatterApi#format(java.lang.String[])"
 ~~~
 
-Dấu `[]` thuộc kiểu tham số. Không bỏ dấu ngoặc vuông khi muốn tham chiếu overload nhận mảng.
+The `[]` brackets belong to the parameter type. Do not omit the square brackets when referencing an array-taking overload.
 
-### 3.4. Parameterized type trong target
+### 3.4. Parameterized Types in `target`
 
-Đặc tả reference cho phép dùng parameterized type trong class và member reference. Ví dụ, nếu API có method:
+The reference specification allows parameterized types in class and member references. For instance, if the API has:
 
 ~~~java
 public String format(List<String> parts) { ... }
 ~~~
 
-có thể tham chiếu bằng:
+it can be referenced as:
 
 ~~~java
 api.format(List.of("a", "b")); // @link substring="format" target="demo.FormatterApi#format(java.util.List<java.lang.String>)"
 ~~~
 
-Không thể tạo hai overload chỉ khác type argument như `format(List<String>)` và `format(List<Integer>)`, bởi type erasure khiến chúng có signature tương đương ở cấp khai báo. Hãy dùng các kiểu tham số thực sự khác nhau để tạo overload hợp lệ.
+You cannot create two overloads that differ only in type arguments, such as `format(List<String>)` and `format(List<Integer>)`, because type erasure gives them identical signatures at the declaration level. Use genuinely distinct parameter types to form valid overloads.
 
-## 4. Parameter list không chứa kiểu trả về
+## 4. Parameter Lists Do Not Contain Return Types
 
-Reference đến method chỉ cần tên method và danh sách kiểu tham số:
+A method reference requires only the method name and parameter type list:
 
 ~~~text
 demo.FormatterApi#format(java.lang.String)
 ~~~
 
-Không ghi kiểu trả về trước tên method:
+Do not write the return type before the method name:
 
 ~~~text
 java.lang.String demo.FormatterApi#format(java.lang.String)
 ~~~
 
-Java không cho phép tạo overload chỉ bằng cách thay đổi kiểu trả về. Theo quy tắc method signature của Java Language Specification, signature được xác định bởi tên method, type parameters và formal parameter types; return type không phải yếu tố phân biệt overload.
+Java does not permit overloading solely by changing the return type. Under the Java Language Specification's method signature rules, a signature is determined by the method name, type parameters, and formal parameter types; the return type is not an overload discriminator.
 
-Vì vậy:
+Therefore:
 
-- `format(String)` và `format(int)` là hai overload khác nhau.
-- Hai method cùng tên và cùng kiểu tham số nhưng khác kiểu trả về không tạo thành hai overload hợp lệ.
-- `target` không cần và không nhận kiểu trả về như một phần của reference.
+- `format(String)` and `format(int)` are two distinct overloads.
+- Two methods with the same name and parameter types but different return types do not form valid overloads.
+- `target` neither needs nor accepts the return type as part of the reference.
 
-Đây cũng là lý do không nên cố phân biệt overload bằng kiểu kết quả của biểu thức ở phía gọi.
+That is also why you should not try to disambiguate overloads by the result type of an expression at the call site.
 
-## 5. Reference đến method không phải là overload resolution của lời gọi
+## 5. Method References Are Not Call-Site Overload Resolution
 
-Có hai hoạt động cần phân biệt:
+Distinguish two separate activities:
 
-1. **Java compiler chọn method cho lời gọi:** xem số lượng đối số, compile-time type của từng đối số, boxing, widening, varargs và các quy tắc overload resolution.
-2. **Javadoc phân giải target:** tìm declaration được nêu trong reference, sử dụng tên class/member và danh sách kiểu tham số.
+1. **Java compiler choosing a method for a call:** considers argument count, compile-time type of each argument, boxing, widening, varargs, and overload resolution rules.
+2. **Javadoc resolving a target:** locates the declaration named in the reference using class/member names and the parameter type list.
 
-Ví dụ:
+Example:
 
 ~~~java
 Object input = "hello";
 String result = api.format((String) input);
 ~~~
 
-Lời gọi Java được compiler phân giải theo kiểu đối số tại vị trí gọi. Trong markup comment, target vẫn chỉ rõ declaration:
+The Java call is resolved by the compiler using the argument type at the call site. In the markup comment, `target` still specifies the declaration explicitly:
 
 ~~~java
 api.format((String) input); // @link substring="format" target="demo.FormatterApi#format(java.lang.String)"
 ~~~
 
-Không nên suy ra target chỉ từ cách viết lời gọi hoặc giá trị truyền vào. Hãy xem declaration của class API và ghi đúng kiểu tham số.
+Do not deduce `target` purely from how the call is written or the values passed in. Inspect the API class declaration and write the exact parameter types.
 
-### Bảng phân biệt nhanh
+### Quick Comparison Table
 
-| Nội dung | Java compiler | Javadoc `target` |
+| Aspect | Java Compiler | Javadoc `target` |
 | --- | --- | --- |
-| Mục đích | Chọn method được gọi trong chương trình. | Chọn declaration mà hyperlink trỏ đến. |
-| Đầu vào chính | Compile-time type của đối số, số lượng đối số và ngữ cảnh lời gọi. | Tên class/member và parameter type list trong reference. |
-| Boxing/widening | Có thể tham gia overload resolution. | Không dùng để tự suy ra một overload khác. |
-| Tên tham số | Không dùng để chọn overload. | Không viết trong parameter list của reference. |
-| Kiểu trả về | Không dùng để phân biệt overload. | Không nằm trong reference. |
+| Purpose | Selects the method invoked by the program. | Selects the declaration the hyperlink points to. |
+| Primary input | Compile-time types of arguments, argument count, and call context. | Class/member name and parameter type list in the reference. |
+| Boxing/widening | Can participate in overload resolution. | Not used to infer a different overload. |
+| Parameter names | Not used to select an overload. | Not written in the reference's parameter list. |
+| Return type | Not used to distinguish overloads. | Not included in the reference. |
 
-## 6. Ví dụ hoàn chỉnh với nhiều overload
+## 6. Complete Example with Multiple Overloads
 
-Ta tạo hai file trong package `demo` để kiểm tra các trường hợp phổ biến.
+Let's create two files in package `demo` to test common cases.
 
 ### 6.1. File `FormatterApi.java`
 
@@ -289,80 +289,80 @@ package demo;
 import java.util.List;
 
 /**
- * API minh họa nhiều overload của cùng một method.
+ * API demonstrating multiple overloads of the same method.
  */
 public final class FormatterApi {
 
     /**
-     * Định dạng chuỗi.
-     * @param text chuỗi cần định dạng
-     * @return chuỗi sau khi định dạng
+     * Formats a string.
+     * @param text string to format
+     * @return formatted string
      */
     public String format(String text) {
         return text;
     }
 
     /**
-     * Định dạng chuỗi với độ rộng.
-     * @param text chuỗi cần định dạng
-     * @param width số lần lặp tối thiểu
-     * @return chuỗi sau khi định dạng
+     * Formats a string with a width.
+     * @param text string to format
+     * @param width minimum repetition count
+     * @return formatted string
      */
     public String format(String text, int width) {
         return text.repeat(Math.max(1, width));
     }
 
     /**
-     * Định dạng giá trị nguyên thủy.
-     * @param value giá trị số nguyên
-     * @return biểu diễn dạng chuỗi
+     * Formats a primitive integer value.
+     * @param value integer value
+     * @return string representation
      */
     public String format(int value) {
         return Integer.toString(value);
     }
 
     /**
-     * Định dạng giá trị nguyên dạng wrapper.
-     * @param value giá trị số nguyên dạng wrapper
-     * @return biểu diễn dạng chuỗi
+     * Formats a boxed integer value.
+     * @param value boxed integer value
+     * @return string representation
      */
     public String format(Integer value) {
         return String.valueOf(value);
     }
 
     /**
-     * Ghép các phần tử trong mảng chuỗi.
-     * @param parts các phần tử chuỗi
-     * @return chuỗi đã ghép
+     * Joins elements in a string array.
+     * @param parts string elements
+     * @return joined string
      */
     public String format(String[] parts) {
         return String.join(", ", parts);
     }
 
     /**
-     * Ghép các phần tử trong danh sách chuỗi.
-     * @param parts danh sách phần tử chuỗi
-     * @return chuỗi đã ghép
+     * Joins elements in a list of strings.
+     * @param parts list of string elements
+     * @return joined string
      */
     public String format(List<String> parts) {
         return String.join(", ", parts);
     }
 
     /**
-     * Kết hợp chuỗi với số lần lặp.
-     * @param prefix tiền tố cần lặp
-     * @param count số lần lặp tối thiểu
-     * @return chuỗi sau khi kết hợp
+     * Combines a string with a repetition count.
+     * @param prefix prefix to repeat
+     * @param count minimum repetition count
+     * @return combined string
      */
     public String combine(String prefix, int count) {
         return prefix.repeat(Math.max(1, count));
     }
 
     /**
-     * Kết hợp số lần lặp với chuỗi.
-     * @param count số lần lặp tối thiểu
-     * @param prefix tiền tố cần lặp
-     * @return chuỗi sau khi kết hợp
+     * Combines a repetition count with a string.
+     * @param count minimum repetition count
+     * @param prefix prefix to repeat
+     * @return combined string
      */
     public String combine(int count, String prefix) {
         return prefix.repeat(Math.max(1, count));
@@ -378,7 +378,7 @@ package demo;
 import java.util.List;
 
 /**
- * Minh họa cách tham chiếu từng overload trong snippet:
+ * Demonstrates how to reference each overload in a snippet:
  *
  * {@snippet :
  *     FormatterApi api = new FormatterApi();
@@ -396,49 +396,49 @@ public final class FormatterDoc {
 }
 ~~~
 
-Mỗi dòng có một markup comment `@link` riêng. Selector `substring="format"` chọn tên trong snippet; target chỉ ra overload cụ thể. Các chữ `format` giống nhau nhưng liên kết đến những declaration khác nhau.
+Each line has its own `@link` markup comment. The `substring="format"` selector chooses the name in the snippet; the target points to the specific overload. Identical `format` text spans link to different declarations.
 
-## 7. Kiểm tra target đã được phân giải
+## 7. Verifying Resolved Targets
 
-Đừng chỉ kiểm tra rằng tên method trong snippet có màu liên kết. Một anchor có thể trông giống hyperlink nhưng dẫn đến sai overload hoặc không có đích mong muốn. Cần kiểm tra cả quá trình sinh tài liệu và URL trong HTML.
+Do not check merely that the method name in the snippet has link styling. An anchor can look like a hyperlink yet point to the wrong overload or lack its intended destination. Verify both the build process and the URLs in HTML.
 
-### 7.1. Sinh tài liệu với DocLint
+### 7.1. Generating Documentation with DocLint
 
-Từ thư mục gốc của ví dụ, nơi có thư mục `src/demo` chứa hai file trên, chạy:
+From the example root directory containing `src/demo` with those two files, run:
 
 ~~~bash
 javadoc -d docs -sourcepath src -Xdoclint:reference -Werror demo
 ~~~
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `-d docs`: ghi tài liệu HTML vào thư mục `docs`.
-- `-sourcepath src`: chỉ định nơi tìm source của package `demo`.
-- `-Xdoclint:reference`: bật nhóm kiểm tra reference trong documentation comment.
-- `-Werror`: biến warning thành lỗi để build tài liệu thất bại nếu còn warning.
+- `-d docs`: writes HTML documentation into `docs`.
+- `-sourcepath src`: specifies where to find source for package `demo`.
+- `-Xdoclint:reference`: enables reference checking inside documentation comments.
+- `-Werror`: treats warnings as errors so the doc build fails if any warning remains.
 
-`-Xdoclint` được bật mặc định trong `javadoc` hiện đại. Khi muốn kiểm tra riêng reference, chỉ định nhóm `reference` giúp tập trung vào tên class, method và các phần tử API được tham chiếu.
+`-Xdoclint` is enabled by default in modern `javadoc`. Explicitly specifying the `reference` group focuses checks on referenced class, method, and API element names.
 
-Nếu một target không tìm thấy method hoặc tên kiểu không phân giải được, DocLint có thể báo lỗi hoặc warning tương ứng. Đọc thông báo và vị trí dòng được chỉ ra để xác định reference cần sửa.
+If a target cannot find a method or a type name fails to resolve, DocLint reports a corresponding error or warning. Read the message and indicated line position to identify the reference to fix.
 
-### 7.2. Mở HTML và kiểm tra hyperlink
+### 7.2. Opening HTML and Checking Hyperlinks
 
-Sau khi sinh thành công, mở:
+After generation succeeds, open:
 
 ~~~text
 docs/demo/FormatterDoc.html
 ~~~
 
-Tìm snippet và kiểm tra:
+Locate the snippet and verify:
 
-1. Tên `format` ở dòng đầu dẫn đến declaration `format(String)`.
-2. Tên `format` ở dòng thứ hai dẫn đến `format(String, int)`.
-3. Hai lời gọi với `int` và `Integer` dẫn đến hai overload tương ứng.
-4. Dòng dùng `String[]` dẫn đến overload nhận mảng.
-5. Dòng dùng `List<String>` dẫn đến overload nhận parameterized type.
-6. Hai lời gọi `combine` dẫn đến hai overload có thứ tự tham số khác nhau.
+1. `format` on the first line links to declaration `format(String)`.
+2. `format` on the second line links to `format(String, int)`.
+3. The calls with `int` and `Integer` link to their respective overloads.
+4. The line using `String[]` links to the array overload.
+5. The line using `List<String>` links to the parameterized-type overload.
+6. The two `combine` calls link to the two overloads with opposite parameter orders.
 
-Dùng Inspect của trình duyệt hoặc mở HTML dưới dạng văn bản để xem thuộc tính `href` của anchor. Với standard doclet, phần detail của method có `id` được tạo từ tên method và danh sách kiểu tham số đầy đủ, phân cách bằng dấu phẩy. Ví dụ dạng anchor là:
+Use the browser's Inspect tool or view the raw HTML to check each anchor's `href` attribute. In the standard doclet, method detail sections carry an `id` built from the method name and comma-separated fully qualified parameter types. Example anchor fragments are:
 
 ~~~text
 format(java.lang.String)
@@ -448,123 +448,123 @@ format(java.lang.Integer)
 format(java.lang.String[])
 ~~~
 
-Đối chiếu fragment trong `href` với `id` của phần method detail trong trang `FormatterApi.html`. Đây là cách xác nhận hyperlink đang trỏ đến đúng overload, không chỉ đúng trang class.
+Match the fragment in `href` against the `id` of the method detail section in `FormatterApi.html`. This confirms the hyperlink points to the exact overload, not merely the right class page.
 
-### 7.3. Phân biệt lỗi reference và lỗi external link
+### 7.3. Distinguishing Reference Errors from External Link Errors
 
-Có hai nhóm lỗi khác nhau:
+There are two distinct error categories:
 
-- **Reference không phân giải:** tên class, member hoặc parameter type không khớp declaration. Hãy kiểm tra spelling, package, import, số lượng và thứ tự kiểu tham số.
-- **Reference đến API bên ngoài nhưng thiếu vị trí tài liệu:** declaration có thể tồn tại nhưng bộ tài liệu hiện tại không biết URL đích. Với API bên ngoài, cấu hình `-link` hoặc `-linkoffline` cho bộ tài liệu đó.
+- **Unresolved reference:** the class, member, or parameter type does not match a declaration. Check spelling, package, imports, parameter count, and parameter type order.
+- **Reference to an external API missing doc location:** the declaration exists, but the current doc build does not know the destination URL. For external APIs, configure `-link` or `-linkoffline` for that documentation set.
 
-Ví dụ khi cần link đến Java SE API bên ngoài:
+Example when linking to external Java SE APIs:
 
 ~~~bash
 javadoc -d docs -link https://docs.oracle.com/en/java/javase/27/docs/api/ -sourcepath src demo
 ~~~
 
-Với tài liệu API bên ngoài, hãy dùng URL đúng phiên bản được phát hành và kiểm tra link trong HTML sau khi sinh. Đối với các API platform của JDK, standard doclet hiện đại tạo platform links theo cấu hình mặc định; tùy chọn `--no-platform-links` có thể tắt chúng.
+For external API documentation, use the URL matching the published version and inspect the generated HTML links. For JDK platform APIs, the modern standard doclet generates platform links by default; `--no-platform-links` disables them.
 
-## 8. Các lỗi thường gặp khi tham chiếu overload
+## 8. Common Mistakes When Referencing Overloads
 
-| Lỗi | Vì sao không đúng | Cách sửa |
+| Mistake | Why It Is Incorrect | How to Fix |
 | --- | --- | --- |
-| Chỉ ghi `target="demo.FormatterApi#format"` trong khi có nhiều overload. | Reference không xác định rõ parameter list. | Ghi đầy đủ kiểu tham số, ví dụ `#format(java.lang.String)`. |
-| Đưa tên tham số vào target. | Reference cần kiểu tham số, không cần tên biến. | Dùng `#format(java.lang.String, int)`. |
-| Ghi cả kiểu trả về trong target. | Return type không thuộc reference member syntax và không phân biệt overload. | Bỏ kiểu trả về, chỉ giữ class/member và parameter list. |
-| Đảo thứ tự kiểu tham số. | `format(String, int)` khác `format(int, String)`. | So sánh với thứ tự trong declaration. |
-| Nhầm `int` với `Integer`. | Primitive và wrapper là hai kiểu khác nhau. | Dùng đúng `int` hoặc `java.lang.Integer`. |
-| Bỏ `[]` khỏi array parameter. | `String` khác `String[]`. | Ghi `java.lang.String[]`. |
-| Dùng tên class ngắn không có import hoặc không suy ra được. | Reference được phân giải theo scope của comment. | Dùng fully qualified class name hoặc thêm import phù hợp. |
-| Ghi kiểu tham số bằng tên của đối số ở call site. | Target tham chiếu declaration, không dùng kiểu biểu thức để tự chọn overload. | Đọc chữ ký method trong source và ghi đúng parameter types. |
-| Dùng hai overload chỉ khác generic type argument. | Các kiểu generic có thể có cùng erasure, khiến khai báo không hợp lệ. | Thiết kế overload với parameter types hợp lệ và khác nhau theo quy tắc Java. |
-| Method có ở thư viện ngoài nhưng link không mở được. | Thiếu cấu hình URL tài liệu ngoài. | Dùng `-link` hoặc `-linkoffline` và kiểm tra URL đích. |
-| Chỉ kiểm tra tên được tô liên kết. | Có thể liên kết đến sai overload trong cùng class. | Kiểm tra `href` và `id` trong HTML. |
+| Writing only `target="demo.FormatterApi#format"` when multiple overloads exist. | The reference does not specify the parameter list clearly. | Provide full parameter types, e.g. `#format(java.lang.String)`. |
+| Including parameter names in `target`. | References require parameter types, not variable names. | Use `#format(java.lang.String, int)`. |
+| Including the return type in `target`. | Return types are not part of member reference syntax and do not disambiguate overloads. | Omit the return type; keep only class/member and parameter list. |
+| Swapping parameter type order. | `format(String, int)` differs from `format(int, String)`. | Match the declaration's parameter order. |
+| Confusing `int` with `Integer`. | Primitive and wrapper are two different types. | Use `int` or `java.lang.Integer` accurately. |
+| Omitting `[]` on an array parameter. | `String` differs from `String[]`. | Write `java.lang.String[]`. |
+| Using an unimported or uninferable short class name. | References resolve within comment scope. | Use a fully qualified class name or add an appropriate import. |
+| Writing parameter types using call-site argument names. | `target` references a declaration rather than resolving call expressions. | Read the method signature in source and write exact parameter types. |
+| Declaring two overloads differing only in generic type arguments. | Generic types can share the same erasure, making the declarations invalid. | Design overloads with valid, distinct parameter types per Java rules. |
+| External library method fails to open a link. | Missing external doc URL configuration. | Use `-link` or `-linkoffline` and verify the destination URL. |
+| Checking only that text looks styled as a link. | It might point to the wrong overload in the same class. | Check `href` and `id` in HTML. |
 
-## 9. Quy trình xử lý một target không phân giải
+## 9. Workflow for Fixing an Unresolved Target
 
-Khi `javadoc` báo một reference không hợp lệ, làm theo trình tự:
+When `javadoc` reports an invalid reference, proceed in order:
 
-1. **Xác định class đích.** Kiểm tra package, tên class và nested class nếu có.
-2. **Xác định member.** Đúng tên method và đúng chữ hoa/thường.
-3. **Đối chiếu parameter list.** Đếm tham số, kiểm tra kiểu và thứ tự.
-4. **Kiểm tra tên kiểu.** Dùng primitive name hoặc tên class được import/phân giải; khi chưa chắc, viết fully qualified name.
-5. **Kiểm tra kiểu mảng/generic.** Không bỏ dấu `[]`; parameterized type phải phản ánh đúng declaration.
-6. **Kiểm tra scope.** Reference được đánh giá trong scope của documentation comment, với import của compilation unit.
-7. **Kiểm tra external documentation.** Nếu target không thuộc bộ source đang sinh, cung cấp link đến tài liệu ngoài.
-8. **Sinh lại Javadoc.** Dùng DocLint reference check, rồi kiểm tra `href` và fragment trong HTML.
+1. **Verify the target class.** Check package, class name, and nested class if any.
+2. **Verify the member.** Confirm exact method name and casing.
+3. **Compare the parameter list.** Count parameters, check types, and check order.
+4. **Check type names.** Use primitive names or imported/resolvable class names; when unsure, write fully qualified names.
+5. **Check array/generic types.** Do not drop `[]`; parameterized types must match the declaration.
+6. **Check scope.** References are evaluated in the documentation comment's scope with compilation unit imports.
+7. **Check external documentation.** If the target lies outside the current source set, supply external documentation links.
+8. **Regenerate Javadoc.** Run the DocLint reference check, then inspect `href` and fragment in HTML.
 
-Một target chỉ được xem là đã kiểm chứng khi cả hai điều kiện đều đạt: DocLint không báo reference sai và hyperlink trong HTML dẫn đến đúng phần method detail.
+A target is considered verified only when both checks pass: DocLint reports no invalid reference and the HTML hyperlink lands on the right method detail section.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Check Exercises
 
-### Bài 1 — Chọn overload theo primitive type
+### Exercise 1 — Selecting an Overload by Primitive Type
 
-Class có:
+A class has:
 
 ~~~java
 public String convert(int value) { ... }
 public String convert(long value) { ... }
 ~~~
 
-Viết hai target cho hai overload.
+Write two targets for the two overloads.
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 demo.Converter#convert(int)
 demo.Converter#convert(long)
 ~~~
 
-### Bài 2 — Phân biệt primitive và wrapper
+### Exercise 2 — Distinguishing Primitive and Wrapper
 
-Class có:
+A class has:
 
 ~~~java
 public String find(int id) { ... }
 public String find(Integer id) { ... }
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 demo.UserFinder#find(int)
 demo.UserFinder#find(java.lang.Integer)
 ~~~
 
-### Bài 3 — Phân biệt mảng và phần tử đơn
+### Exercise 3 — Distinguishing Array and Single Element
 
-Class có:
+A class has:
 
 ~~~java
 public String join(String value) { ... }
 public String join(String[] values) { ... }
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 demo.Joiner#join(java.lang.String)
 demo.Joiner#join(java.lang.String[])
 ~~~
 
-### Bài 4 — Thứ tự tham số
+### Exercise 4 — Parameter Order
 
-Class có hai overload:
+A class has two overloads:
 
 ~~~java
 public String pair(String name, int count) { ... }
 public String pair(int count, String name) { ... }
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 demo.PairFormatter#pair(java.lang.String, int)
 demo.PairFormatter#pair(int, java.lang.String)
 ~~~
 
-### Bài 5 — Kiểu trả về có cần ghi không?
+### Exercise 5 — Should Return Type Be Included?
 
 Method declaration:
 
@@ -572,35 +572,35 @@ Method declaration:
 public String parse(String input) { ... }
 ~~~
 
-Có cần viết `String` trước tên method trong target không?
+Do you need to write `String` before the method name in `target`?
 
-**Đáp án:** Không. Target là `demo.Parser#parse(java.lang.String)`. Reference dùng class, member và parameter types; return type không phải thành phần của target.
+**Answer:** No. The target is `demo.Parser#parse(java.lang.String)`. References use class, member, and parameter types; the return type is not part of `target`.
 
-### Bài 6 — Link nào đã thực sự đúng?
+### Exercise 6 — Which Link Is Actually Correct?
 
-Một snippet có `api.format("hello", 10)`. Hai target được cân nhắc:
+A snippet contains `api.format("hello", 10)`. Two targets are considered:
 
 ~~~text
 demo.FormatterApi#format(java.lang.String, int)
 demo.FormatterApi#format(java.lang.String)
 ~~~
 
-**Đáp án:** Target đầu đúng vì method được gọi có hai tham số `String` và `int`. Target thứ hai trỏ đến overload một tham số và do đó là sai mục tiêu.
+**Answer:** The first target is correct because the invoked method takes two parameters, `String` and `int`. The second target points to the one-parameter overload and is therefore the wrong target.
 
-## Tổng kết
+## Summary
 
-- `@link` trong snippet dùng reference syntax giống `{@link}`; `target` phải xác định đúng class, member và overload.
-- Khi method overloaded, ghi parameter type list trong ngoặc, theo đúng số lượng, kiểu và thứ tự khai báo.
-- Không ghi tên tham số hoặc kiểu trả về trong reference.
-- Primitive, wrapper, array và parameterized type là các kiểu cần phân biệt khi chọn overload.
-- Javadoc reference resolution dựa trên declaration và scope của documentation comment; nó không chạy overload resolution của lời gọi Java.
-- Dùng `-Xdoclint:reference` để kiểm tra reference, `-Werror` nếu muốn warning làm build thất bại, rồi mở HTML kiểm tra `href` và `id` của method detail.
-- Nếu target ở API ngoài, cung cấp cấu hình link tài liệu phù hợp.
+- `@link` in snippets uses the same reference syntax as `{@link}`; `target` must accurately identify the class, member, and overload.
+- For overloaded methods, include the parameter type list in parentheses, matching the declaration's count, types, and order.
+- Do not include parameter names or return types in references.
+- Primitive, wrapper, array, and parameterized types must be distinguished when choosing an overload.
+- Javadoc reference resolution is based on declarations and doc comment scope; it does not run Java call-site overload resolution.
+- Use `-Xdoclint:reference` to check references, `-Werror` to fail builds on warnings, and inspect `href` and method detail `id`s in HTML.
+- If the target belongs to an external API, configure appropriate external documentation links.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, mục References](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html#references): cú pháp reference, parameter list, import scope, parameterized types và member references.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, mục Snippet / Linking text](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html#snippet): thuộc tính `@link`, `target`, selector, region và quy tắc liên kết.
-3. [Oracle — JavaDoc Output Generated by the Standard Doclet, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/std-doclet-output.html): cách standard doclet tạo method detail ID từ tên method và kiểu tham số đầy đủ.
-4. [Oracle — The javadoc Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): DocLint, nhóm kiểm tra `reference`, `-Werror` và tùy chọn liên kết tài liệu ngoài.
-5. [Oracle — Java Language Specification, Java SE 27, `8.4.2 Method Signature` và `8.4.9 Overloading`](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): quy tắc signature và overload của method.
+1. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, section References](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html#references): reference syntax, parameter lists, import scope, parameterized types, and member references.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 27, section Snippet / Linking text](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html#snippet): `@link` attributes, `target`, selectors, regions, and linking rules.
+3. [Oracle — JavaDoc Output Generated by the Standard Doclet, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/std-doclet-output.html): how the standard doclet builds method detail IDs from method names and fully qualified parameter types.
+4. [Oracle — The javadoc Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): DocLint, the `reference` check group, `-Werror`, and external documentation linking options.
+5. [Oracle — Java Language Specification, Java SE 27, `8.4.2 Method Signature` and `8.4.9 Overloading`](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html): method signature and overloading rules.

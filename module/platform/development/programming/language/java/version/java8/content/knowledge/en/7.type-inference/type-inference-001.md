@@ -1,10 +1,10 @@
-# Kiểu đích của lambda và method reference trong Java 8
+# Target Types of Lambdas and Method References in Java 8
 
-## 1. Tổng quan: vì sao cùng một lambda có thể mang nhiều kiểu?
+## 1. Overview: Why Can the Same Lambda Have Multiple Types?
 
-Trong Java, lambda expression và method reference không phải là những giá trị "hàm độc lập" với một kiểu cố định được suy ra chỉ từ nội dung biểu thức. Chúng được **kiểm tra theo kiểu đích** (*target type*): compiler cần biết biểu thức dự kiến được dùng như **functional interface** nào, từ đó biết chữ ký phương thức trừu tượng cần đáp ứng. Cơ chế này được gọi là **target typing** và là một phần quan trọng của **suy luận kiểu** (*type inference*) trong Java 8.
+In Java, lambda expressions and method references are not standalone "function values" with a fixed type inferred solely from the body of the expression. They are **checked against a target type** (*target type*): the compiler needs to know which **functional interface** the expression is expected to be used as, and from that it knows the abstract method signature that must be satisfied. This mechanism is called **target typing** and is an important part of **type inference** in Java 8.
 
-Ví dụ:
+Example:
 
 ```java
 java.util.function.Function<String, Integer> length =
@@ -14,29 +14,29 @@ java.util.function.ToIntFunction<String> primitiveLength =
         text -> text.length();
 ```
 
-Hai lambda có cùng phần thân nhưng được kiểm tra theo hai **target type** khác nhau:
+The two lambdas have the same body but are checked against two different **target types**:
 
-- `Function<String,Integer>` yêu cầu SAM `Integer apply(String)`. Giá trị `int` của `length()` được boxing thành `Integer`.
-- `ToIntFunction<String>` yêu cầu SAM `int applyAsInt(String)`. Kết quả `int` đi thẳng, không phải boxing để đáp ứng kiểu trả về.
+- `Function<String,Integer>` requires the SAM `Integer apply(String)`. The `int` value from `length()` is boxed into `Integer`.
+- `ToIntFunction<String>` requires the SAM `int applyAsInt(String)`. The `int` result passes directly without needing to be boxed to satisfy the return type.
 
-Đây là đoạn **minh họa trong method**, với tên class được viết đủ nên không cần import. Lambda có thể biểu diễn cùng một phép tính dưới các hợp đồng functional interface khác nhau, nếu chữ ký tương thích.
+This is an **in-method illustration snippet**, with class names written fully qualified so no imports are needed. A lambda can represent the same computation under different functional interface contracts, provided the signatures are compatible.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Xác định target type của lambda/method reference trong phép gán, đối số method, return và cast.
-2. Hiểu **functional interface**, **SAM descriptor**, parameter type và return compatibility.
-3. Phân biệt target typing với kiểu của biểu thức Java thông thường.
-4. Hiểu compiler suy luận tham số lambda kiểu ngầm định hay khai báo tường minh.
-5. Sử dụng đúng các method reference `Type::staticMethod`, `object::instanceMethod`, `Type::instanceMethod`, `Type::new` và `Type[]::new`.
-6. Xử lý overload ambiguity, generic method inference, wildcard và những trường hợp cần làm rõ kiểu đích.
-7. Nhận ra các sai lầm như `var x = s -> s`, chọn nhầm reference overload hoặc hiểu sai bản chất compile-time/run-time.
-8. Áp dụng các quy tắc **vẫn hiện hành trong Java hiện đại**, không dùng API bị loại bỏ hay kiến thức legacy.
+1. Identify the target type of a lambda/method reference in assignments, method arguments, returns, and casts.
+2. Understand **functional interfaces**, **SAM descriptors**, parameter types, and return compatibility.
+3. Distinguish target typing from the typing of ordinary Java expressions.
+4. Understand how the compiler infers implicitly typed lambda parameters versus explicitly declared ones.
+5. Correctly use method references `Type::staticMethod`, `object::instanceMethod`, `Type::instanceMethod`, `Type::new`, and `Type[]::new`.
+6. Handle overload ambiguity, generic method inference, wildcards, and cases where the target type needs disambiguation.
+7. Recognize pitfalls such as `var x = s -> s`, choosing the wrong reference overload, or misunderstanding compile-time vs. runtime nature.
+8. Apply rules that are **still current in modern Java**, without using removed APIs or legacy knowledge.
 
-## 2. Functional interface và chữ ký SAM
+## 2. Functional Interfaces and SAM Signatures
 
-Target của lambda/method reference thường là một **functional interface**. Functional interface có một phương thức trừu tượng theo quy tắc của Java (*single abstract method*, SAM), dù nó có thể có thêm default method, static method hoặc các abstract declaration tương ứng với public method của `Object` theo quy tắc JLS.
+The target of a lambda/method reference is usually a **functional interface**. A functional interface has a single abstract method according to Java rules (*single abstract method*, SAM), even though it may also have default methods, static methods, or abstract declarations corresponding to public methods of `Object` under JLS rules.
 
-Ví dụ:
+Example:
 
 ```java
 @FunctionalInterface
@@ -50,38 +50,38 @@ interface Converter<T, R> {
 }
 ```
 
-Interface này vẫn là functional interface: `convert(T)` là SAM; `requireResult(T)` có phần thân nên không tạo abstract operation thứ hai.
+This interface is still a functional interface: `convert(T)` is the SAM; `requireResult(T)` has a body so it does not create a second abstract operation.
 
-Khi khai báo:
+When declaring:
 
 ```java
 Converter<String, Integer> parse = Integer::parseInt;
 ```
 
-compiler biết target descriptor là **`Integer convert(String)`**. Nó kiểm tra `Integer::parseInt` có thể cung cấp một callable nhận `String` và trả kết quả chuyển được thành `Integer`. Phương thức `Integer.parseInt(String)` trả `int`; boxing giúp kết quả tương thích.
+the compiler knows the target descriptor is **`Integer convert(String)`**. It checks that `Integer::parseInt` can provide a callable that accepts a `String` and returns a result convertible to `Integer`. The method `Integer.parseInt(String)` returns `int`; boxing makes the result compatible.
 
-**Lưu ý:** đoạn code trong mục này là **mảnh khai báo hợp lệ**, không phải chương trình độc lập có `main`. Ví dụ đầy đủ ở mục 7 có thể biên dịch/chạy riêng.
+**Note:** the code snippet in this section is a **valid declaration fragment**, not a standalone program with `main`. The complete example in section 7 can be compiled/run separately.
 
-`@FunctionalInterface` giúp compiler báo lỗi khi interface vô tình không còn là functional interface. Annotation **không bắt buộc** để lambda sử dụng một interface có SAM hợp lệ; khi thiết kế API, nên dùng để thể hiện ý định.
+`@FunctionalInterface` helps the compiler report an error if an interface accidentally ceases to be a functional interface. The annotation is **not required** for a lambda to use an interface with a valid SAM; when designing APIs, it should be used to express intent.
 
-## 3. Kiểu đích xuất hiện ở đâu?
+## 3. Where Do Target Types Appear?
 
-Compiler lấy target type từ **ngữ cảnh biểu thức**. Những vị trí thường gặp:
+The compiler obtains the target type from the **expression context**. Common locations:
 
-| Ngữ cảnh | Ví dụ | Target type |
+| Context | Example | Target type |
 | --- | --- | --- |
-| Gán cho biến | `Predicate<String> p = s -> s.isEmpty();` | `Predicate<String>` |
-| Truyền cho method | `names.forEach(s -> print(s));` | Kiểu tham số `Consumer<? super String>` (và inference liên quan) |
-| Trả về từ method | `return text -> text.trim();` trong method trả `UnaryOperator<String>` | `UnaryOperator<String>` |
-| Ép kiểu tường minh | `(Runnable) () -> doWork()` | `Runnable` |
-| Conditional expression ở poly context | `flag ? (x -> x.trim()) : (x -> x.toUpperCase())` khi gán `UnaryOperator<String>` | `UnaryOperator<String>` cho từng nhánh |
-| Khởi tạo phần tử mảng functional interface | `new Runnable[] { () -> task() }` | `Runnable` cho phần tử |
+| Variable assignment | `Predicate<String> p = s -> s.isEmpty();` | `Predicate<String>` |
+| Passing to a method | `names.forEach(s -> print(s));` | Parameter type `Consumer<? super String>` (and related inference) |
+| Returning from a method | `return text -> text.trim();` in a method returning `UnaryOperator<String>` | `UnaryOperator<String>` |
+| Explicit cast | `(Runnable) () -> doWork()` | `Runnable` |
+| Conditional expression in poly context | `flag ? (x -> x.trim()) : (x -> x.toUpperCase())` when assigned to `UnaryOperator<String>` | `UnaryOperator<String>` for each branch |
+| Functional interface array element initializer | `new Runnable[] { () -> task() }` | `Runnable` for each element |
 
-Các ví dụ `print`, `doWork`, `task` là tên method **giả định do ứng dụng tự định nghĩa**; mục đích là minh họa target context chứ không phải chương trình độc lập.
+The examples `print`, `doWork`, and `task` are **hypothetical application-defined** method names; the purpose is to illustrate target contexts rather than provide a standalone program.
 
-Điểm quan trọng: một target type có thể được hình thành qua **suy luận generic của method chứa nó**, chứ không phải luôn xuất hiện nguyên văn ở ngay bên trái lambda.
+Key point: a target type can be formed through **generic inference of the enclosing method**, rather than always appearing verbatim directly to the left of the lambda.
 
-### Gán là trường hợp đơn giản nhất
+### Assignment Is the Simplest Case
 
 ```java
 java.util.function.Supplier<String> greeting = () -> "hello";
@@ -89,55 +89,55 @@ java.util.function.Predicate<String> blank = String::isEmpty;
 java.util.function.Function<String, Integer> count = String::length;
 ```
 
-- `Supplier<String>`: SAM không có tham số, trả `String`.
-- `Predicate<String>`: SAM nhận `String`, trả `boolean`.
-- `Function<String,Integer>`: SAM nhận `String`, trả `Integer`.
+- `Supplier<String>`: SAM has no parameters, returns `String`.
+- `Predicate<String>`: SAM accepts `String`, returns `boolean`.
+- `Function<String,Integer>`: SAM accepts `String`, returns `Integer`.
 
-Nếu viết `var f = x -> x;` trên Java hiện đại, compiler **không thể suy luận target functional interface từ lambda trần**: không có kiểu đích để xác định `x`. `var` được giới thiệu sau Java 8, nhưng quy tắc này vẫn đúng; dùng khai báo kiểu rõ ràng, ví dụ `UnaryOperator<String> f = x -> x;`.
+If you write `var f = x -> x;` in modern Java, the compiler **cannot infer a target functional interface from a bare lambda**: there is no target type to determine `x`. `var` was introduced after Java 8, but this rule still holds; use an explicit type declaration, for example `UnaryOperator<String> f = x -> x;`.
 
-## 4. Lambda: suy luận parameter type và return type
+## 4. Lambdas: Inferring Parameter Types and Return Types
 
-### 4.1. Parameter kiểu ngầm định
+### 4.1. Implicitly Typed Parameters
 
 ```java
 java.util.function.Function<String, Integer> f = s -> s.length();
 ```
 
-Vì target SAM nhận `String`, `s` có kiểu `String`. Compiler xác minh `s.length()` hợp lệ và kết quả có thể chuyển thành `Integer`. Người viết không cần lặp lại tên kiểu parameter.
+Because the target SAM accepts `String`, `s` has type `String`. The compiler verifies that `s.length()` is valid and the result can be converted to `Integer`. The author does not need to repeat the parameter type name.
 
-Với nhiều tham số:
+With multiple parameters:
 
 ```java
 java.util.function.BiFunction<Integer, Integer, Integer> sum =
         (a, b) -> a + b;
 ```
 
-`a` và `b` được suy luận là `Integer`; phép cộng dùng unboxing rồi boxing kết quả thành `Integer`.
+`a` and `b` are inferred as `Integer`; addition uses unboxing and then boxes the result into `Integer`.
 
-### 4.2. Parameter kiểu tường minh
+### 4.2. Explicitly Typed Parameters
 
 ```java
 java.util.function.Function<String, Integer> f =
         (String s) -> s.length();
 ```
 
-Khai báo tường minh có thể làm ý nghĩa rõ ràng hoặc hỗ trợ lựa chọn overload trong một số trường hợp. Nhưng kiểu đó phải **phù hợp descriptor**. Không thể thay `String` bằng `Object` tùy ý khi target là `Function<String,Integer>` chỉ vì `String` là subtype của `Object`.
+Explicit declarations can clarify intent or assist overload selection in some cases. However, that type must **match the descriptor**. You cannot arbitrarily replace `String` with `Object` when the target is `Function<String,Integer>` just because `String` is a subtype of `Object`.
 
-Không trộn tham số có kiểu tường minh và ngầm định trong cùng lambda, ví dụ `(String a, b) -> ...` là sai cú pháp. Dùng `(String a, String b)` hoặc `(a, b)`.
+Do not mix explicitly typed and implicitly typed parameters in the same lambda; for example, `(String a, b) -> ...` is a syntax error. Use `(String a, String b)` or `(a, b)`.
 
-### 4.3. Body expression và block
+### 4.3. Expression Bodies and Block Bodies
 
-Target SAM quyết định liệu lambda cần tạo giá trị:
+The target SAM determines whether the lambda needs to produce a value:
 
 ```java
 java.util.function.Function<Integer, Integer> square = n -> n * n;
 java.util.function.Consumer<Integer> show = n -> System.out.println(n);
 ```
 
-- `Function` cần kết quả, nên `n * n` có thể dùng như expression body trả về giá trị.
-- `Consumer` có SAM trả `void`, nên `System.out.println(n)` là statement expression hợp lệ cho void-compatible lambda.
+- `Function` requires a result, so `n * n` can be used as a value-returning expression body.
+- `Consumer` has a SAM returning `void`, so `System.out.println(n)` is a valid statement expression for a void-compatible lambda.
 
-Với block body cần `return` tương thích kiểu đích nếu SAM trả giá trị:
+With a block body, a `return` compatible with the target type is required if the SAM returns a value:
 
 ```java
 java.util.function.Function<Integer, Integer> squared = n -> {
@@ -146,37 +146,37 @@ java.util.function.Function<Integer, Integer> squared = n -> {
 };
 ```
 
-Đừng hiểu sai rằng mọi biểu thức có giá trị đều dùng được cho mọi target `void`. Quy tắc **void-compatible** của Java áp dụng với **statement expressions** thích hợp, không phải mọi expression. Lambda `() -> 42` không phù hợp với `Runnable.run()` trả `void`, vì literal `42` không phải statement expression.
+Do not mistakenly assume that every expression with a value can be used for every `void` target. Java's **void-compatible** rule applies to appropriate **statement expressions**, not arbitrary expressions. The lambda `() -> 42` does not match `Runnable.run()` returning `void`, because the literal `42` is not a statement expression.
 
-Tương tự, lambda dùng block có một `return value` không thể gán cho `Consumer` có descriptor `void`.
+Similarly, a lambda using a block with a `return value` cannot be assigned to a `Consumer` with a `void` descriptor.
 
-### 4.4. Exception và descriptor
+### 4.4. Exceptions and Descriptors
 
-Một lambda/method reference có thể ném checked exception chỉ khi điều đó tương thích với **throws clause của SAM**. Ví dụ `Runnable.run()` không khai báo checked exception, nên code trong `Runnable` không thể trực tiếp ném `IOException` mà không xử lý.
+A lambda/method reference can throw a checked exception only when doing so is compatible with the **SAM's throws clause**. For example, `Runnable.run()` declares no checked exceptions, so code inside `Runnable` cannot directly throw `IOException` without handling it.
 
-Đây là giới hạn của **target descriptor**, không phải cú pháp đặc biệt của lambda. Khi cần callback có checked exception, định nghĩa một functional interface với `throws` rõ ràng hoặc xử lý lỗi ở adapter thích hợp; không dùng cast để "né" luật exception.
+This is a constraint of the **target descriptor**, not a special syntax rule of lambdas. When you need a callback with checked exceptions, define a functional interface with an explicit `throws` clause or handle the error in an appropriate adapter; do not use a cast to "bypass" exception rules.
 
-## 5. Method reference cũng cần target type
+## 5. Method References Also Need a Target Type
 
-Method reference dùng cú pháp `::` và trông như chỉ rõ method đã tồn tại. Tuy nhiên, compiler vẫn cần target functional interface để xác định **đầu vào**, **đầu ra**, overload và binding receiver.
+Method references use the `::` syntax and look as though they directly specify an existing method. However, the compiler still needs a target functional interface to determine **inputs**, **outputs**, overloads, and receiver binding.
 
-### Bốn dạng chính
+### Four Main Forms
 
-| Dạng | Ví dụ | Ví dụ target type | SAM có nghĩa gì? |
+| Form | Example | Example target type | What does the SAM mean? |
 | --- | --- | --- | --- |
-| Static method | `Integer::parseInt` | `Function<String,Integer>` | `apply(s)` gọi `Integer.parseInt(s)`. |
-| Bound instance method | `"hello"::length` | `Supplier<Integer>` | `get()` gọi `length()` trên receiver đã ràng buộc. |
-| Unbound instance method | `String::length` | `Function<String,Integer>` | `apply(s)` gọi `s.length()`. |
-| Constructor | `User::new` | `Function<String,User>` | `apply(s)` tạo `new User(s)`. |
-| Array constructor | `String[]::new` | `IntFunction<String[]>` | `apply(n)` tạo `new String[n]`. |
+| Static method | `Integer::parseInt` | `Function<String,Integer>` | `apply(s)` calls `Integer.parseInt(s)`. |
+| Bound instance method | `"hello"::length` | `Supplier<Integer>` | `get()` calls `length()` on the bound receiver. |
+| Unbound instance method | `String::length` | `Function<String,Integer>` | `apply(s)` calls `s.length()`. |
+| Constructor | `User::new` | `Function<String,User>` | `apply(s)` creates `new User(s)`. |
+| Array constructor | `String[]::new` | `IntFunction<String[]>` | `apply(n)` creates `new String[n]`. |
 
-Với bound reference `"hello"::length`, receiver được xác định khi expression được đánh giá; lời gọi method diễn ra khi SAM thực thi. Với unbound reference `String::length`, receiver chính là một đối số SAM. Không được tự gán `String::length` cho `Supplier<Integer>` vì không có `String` instance nào được cung cấp làm receiver.
+With the bound reference `"hello"::length`, the receiver is evaluated when the expression is evaluated; the method invocation occurs when the SAM executes. With the unbound reference `String::length`, the receiver itself is a SAM argument. You cannot assign `String::length` to `Supplier<Integer>` because no `String` instance is supplied as the receiver.
 
-### `Type::instanceMethod` không phải static method
+### `Type::instanceMethod` Is Not a Static Method
 
-Cú pháp `String::length` nhìn giống `Type::staticMethod` nhưng không có nghĩa `length` là static. Compiler kiểm tra các dạng lookup cho phép theo ngữ cảnh và target descriptor: `Function<String,Integer>` diễn đạt rằng **đối số đầu tiên trở thành receiver** của method instance.
+The syntax `String::length` looks like `Type::staticMethod`, but that does not mean `length` is static. The compiler checks allowed lookup forms according to context and target descriptor: `Function<String,Integer>` expresses that **the first argument becomes the receiver** of the instance method.
 
-Ví dụ:
+Example:
 
 ```java
 java.util.function.Function<String, Integer> unbound = String::length;
@@ -186,28 +186,28 @@ System.out.println(unbound.apply("abc")); // 3
 System.out.println(bound.get());          // 4
 ```
 
-Đây là đoạn code runnable **bên trong một method**. Đừng gọi `unbound.apply(null)` mà mong mặc định trả 0: receiver null gây `NullPointerException` khi thực thi.
+This is a runnable code snippet **inside a method**. Do not call `unbound.apply(null)` expecting it to return 0 by default: a null receiver causes a `NullPointerException` at execution time.
 
-### Constructor reference và overload
+### Constructor References and Overloading
 
-`User::new` không tự chỉ một constructor cố định. `Supplier<User>`, `Function<String,User>` hoặc `BiFunction<String,Integer,User>` có thể chọn các constructor tương ứng khi class có overload phù hợp và được phép truy cập. Tương tự `ArrayList::new` dưới `Supplier<ArrayList<String>>` chọn constructor không tham số, còn dưới `IntFunction<ArrayList<String>>` có thể chọn constructor nhận `int initialCapacity`. **Capacity không phải size.**
+`User::new` does not denote a fixed constructor by itself. `Supplier<User>`, `Function<String,User>`, or `BiFunction<String,Integer,User>` can select the corresponding constructor when the class has a matching and accessible overload. Similarly, `ArrayList::new` under `Supplier<ArrayList<String>>` selects the no-arg constructor, while under `IntFunction<ArrayList<String>>` it can select the constructor taking `int initialCapacity`. **Capacity is not size.**
 
-### Method reference có thể tường minh hoặc cần disambiguation
+### Method References Can Be Unambiguous or Need Disambiguation
 
-Nếu một class có nhiều method cùng tên, target descriptor được dùng để chọn overload phù hợp. Khi nhiều ứng viên thích hợp không có một lựa chọn duy nhất theo luật Java, compiler báo ambiguous. Lúc đó bạn có thể:
+If a class has multiple methods with the same name, the target descriptor is used to select the matching overload. When multiple applicable candidates do not yield a single winner under Java's rules, the compiler reports an ambiguity error. In that case you can:
 
-- Gán trước vào biến có functional interface cụ thể.
-- Dùng kiểu parameter tường minh trong lambda: `(String s) -> ...`.
-- Chuyển sang lambda gọi overload một cách rõ ràng: `s -> Type.method((String) s)` khi thật cần.
-- Định nghĩa method có tên nghiệp vụ riêng thay vì overload quá dày.
+- Assign first to a variable with a specific functional interface type.
+- Use explicit parameter types in a lambda: `(String s) -> ...`.
+- Switch to a lambda calling the overload explicitly: `s -> Type.method((String) s)` when truly necessary.
+- Define methods with distinct domain names instead of overloading too heavily.
 
-Không nên sửa bằng unchecked cast hoặc raw type vì làm mất type safety.
+You should not fix this with an unchecked cast or raw type because that sacrifices type safety.
 
-## 6. Generic method inference và target typing phối hợp
+## 6. Generic Method Inference and Target Typing Working Together
 
-Với một method generic nhận callback, compiler phải **suy luận cả type parameters của method lẫn target descriptor của lambda/method reference**.
+For a generic method accepting a callback, the compiler must **infer both the method's type parameters and the target descriptor of the lambda/method reference**.
 
-Ví dụ:
+Example:
 
 ```java
 static <T, R> java.util.List<R> convert(
@@ -218,7 +218,7 @@ static <T, R> java.util.List<R> convert(
 }
 ```
 
-Đây là method minh họa **phải đặt trong một class**. Khi gọi:
+This is an illustrative method **that must be placed inside a class**. When calling:
 
 ```java
 java.util.List<Integer> lengths =
@@ -226,22 +226,22 @@ java.util.List<Integer> lengths =
                 String::length);
 ```
 
-Compiler ràng buộc `T` với `String`, chọn method reference `String::length` theo target function nhận String, rồi xác định kết quả tương thích với `R = Integer`. Nhờ đó `lengths` có kiểu `List<Integer>` mà không cần cast.
+The compiler constrains `T` to `String`, selects the method reference `String::length` according to the target function accepting `String`, and determines the result is compatible with `R = Integer`. As a result, `lengths` has type `List<Integer>` without needing a cast.
 
-### Vì sao wildcard trong callback giúp suy luận kiểu linh hoạt?
+### Why Do Wildcards in Callbacks Make Type Inference Flexible?
 
-`Function<? super T, ? extends R>` cho phép callback **nhận một kiểu rộng hơn T** và **trả một kiểu hẹp hơn R**. Dòng dữ liệu là:
+`Function<? super T, ? extends R>` allows the callback to **accept a type broader than T** and **return a type narrower than R**. The data flow is:
 
-- Input đi **vào** callback: `? super T`.
-- Output đi **ra khỏi** callback: `? extends R`.
+- Input going **into** the callback: `? super T`.
+- Output coming **out of** the callback: `? extends R`.
 
-Đó là quy tắc PECS áp dụng vào hợp đồng nhận hàm. Nhưng Java generic vẫn **invariant**: `Function<Number,String>` không tự động là subtype của `Function<Integer,String>`. Wildcard ở **vị trí sử dụng** mới cho phép sự tương thích có kiểm soát.
+That is the PECS rule applied to a function-accepting contract. However, Java generics remain **invariant**: `Function<Number,String>` is not automatically a subtype of `Function<Integer,String>`. Wildcards at the **use site** are what enable controlled compatibility.
 
-Với một lời gọi generic phức tạp, đôi khi compiler cần thêm ngữ cảnh: một biến nhận kết quả có kiểu cụ thể, type witness như `ClassName.<T,R>method(...)`, hoặc tách pipeline thành các bước đặt tên. Hãy ưu tiên mã rõ hơn thay vì cast không an toàn.
+With a complex generic call, the compiler sometimes needs extra context: a result-receiving variable with a concrete type, a type witness such as `ClassName.<T,R>method(...)`, or splitting the pipeline into named steps. Prefer clearer code over unsafe casts.
 
-## 7. Chương trình độc lập: kiểm tra target typing trong Java
+## 7. Standalone Program: Testing Target Typing in Java
 
-Tạo tệp **`TargetTypingDemo.java`**. Ví dụ có lambda, static/bound/unbound method reference, constructor/array reference, generic inference và overload disambiguation.
+Create the file **`TargetTypingDemo.java`**. The example includes a lambda, static/bound/unbound method references, constructor/array references, generic inference, and overload disambiguation.
 
 ```java
 import java.util.Arrays;
@@ -301,14 +301,14 @@ public class TargetTypingDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ (các tính năng trong ví dụ đã khả dụng từ Java 8):
+Compile and run with JDK 17+ (the features in the example have been available since Java 8):
 
 ```bash
 javac TargetTypingDemo.java
 java TargetTypingDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 lambda=4
@@ -320,61 +320,61 @@ arrayLength=3
 supplier=done
 ```
 
-### Giải thích theo từng dòng output
+### Line-by-Line Output Explanation
 
-1. `length` nhận `String` và trả `Integer`; `"Java"` có bốn ký tự nên in `lambda=4`.
-2. `unbound` nhận `"abc"` làm receiver để gọi `length()` (3); `bound` có receiver `"hello"` cố định (5); `parsed` gọi static method `Integer.parseInt("42")` (42).
-3. `User::new` được chọn theo `Function<String,User>` và gọi constructor `User(String)` khi `apply` thực thi, trả object có tên `Mai`.
-4. `convert` nhận `List<String>` và `String::length`, compiler suy luận kiểu đầu ra `Integer`; kết quả `[1,2,3]`.
-5. Có **hai overload `select`** nhận `Function<String,Integer>` hoặc `ToIntFunction<String>`. Cast `(ToIntFunction<String>) String::length` dùng **target type cụ thể** để chọn overload trả chuỗi bắt đầu `primitive:`. Đây là cast lên functional interface có kiểu đã biết, **không phải unchecked cast**.
-6. `String[]::new` được kiểm tra theo `IntFunction<String[]>`, nhận `int` 3 và tạo mảng có length 3.
-7. `Supplier<String>` có SAM `get()` không nhận tham số; lambda trả `"done"`.
+1. `length` accepts `String` and returns `Integer`; `"Java"` has four characters, so it prints `lambda=4`.
+2. `unbound` takes `"abc"` as the receiver to call `length()` (3); `bound` has a fixed receiver `"hello"` (5); `parsed` calls the static method `Integer.parseInt("42")` (42).
+3. `User::new` is selected according to `Function<String,User>` and invokes constructor `User(String)` when `apply` executes, returning an object named `Mai`.
+4. `convert` receives `List<String>` and `String::length`, and the compiler infers the output type `Integer`; the result is `[1,2,3]`.
+5. There are **two `select` overloads** taking `Function<String,Integer>` or `ToIntFunction<String>`. The cast `(ToIntFunction<String>) String::length` uses a **concrete target type** to select the overload returning a string starting with `primitive:`. This is a cast to a known functional interface type, **not an unchecked cast**.
+6. `String[]::new` is checked against `IntFunction<String[]>`, takes `int` 3, and creates an array of length 3.
+7. `Supplier<String>` has SAM `get()` taking no parameters; the lambda returns `"done"`.
 
-Chương trình chỉ dùng API tiêu chuẩn còn được duy trì. Nó cho thấy **target type là một phần của ý nghĩa biểu thức**, không chỉ là thông tin trang trí ở bên trái dấu `=`.
+The program uses only standard, actively maintained APIs. It shows that **the target type is part of the expression's meaning**, not merely decorative information on the left side of `=`.
 
-## 8. Overload resolution: khi có nhiều target type phù hợp
+## 8. Overload Resolution: When Multiple Target Types Match
 
-Giả sử có hai overload:
+Suppose there are two overloads:
 
 ```java
 static String select(Function<String, Integer> fn) { /* ... */ }
 static String select(ToIntFunction<String> fn) { /* ... */ }
 ```
 
-Đây chỉ là **minh họa chữ ký**; hai thân `/* ... */` thiếu `return` nên không phải code biên dịch độc lập. Chương trình ở mục 7 có định nghĩa chạy được của chúng.
+This is only a **signature illustration**; the two `/* ... */` bodies lack `return` and are not independently compilable code. The program in section 7 has runnable definitions for them.
 
-Với lời gọi `select(String::length)`, có khả năng cả hai functional interface đều nhận một String và tạo giá trị length tương ứng (boxed/primitive). Trường hợp có nhiều overload thích hợp có thể dẫn đến **ambiguity** nếu không có overload cụ thể nhất theo luật Java. Để làm ý định rõ ràng:
+With the call `select(String::length)`, both functional interfaces can potentially accept a `String` and produce the corresponding length value (boxed/primitive). When multiple overloads are applicable, this can lead to **ambiguity** if there is no most specific overload under Java's rules. To make the intent explicit:
 
 ```java
 select((ToIntFunction<String>) String::length);
 ```
 
-Một lựa chọn khác:
+Another option:
 
 ```java
 ToIntFunction<String> length = String::length;
 select(length);
 ```
 
-Đây là đoạn minh họa ở trong class có hai overload `select` như chương trình chính.
+This is an illustration snippet inside a class that has the two `select` overloads like the main program.
 
-### Lambda implicit và explicit có thể ảnh hưởng việc chọn overload
+### Implicit and Explicit Lambdas Can Affect Overload Selection
 
-Với lambda viết tham số không có kiểu `x -> ...`, compiler cần target type để suy luận `x`. Khi overload có nhiều target type, compiler sẽ xem những phần có thể xác định trong quá trình overload resolution; đôi khi cần loại thông tin bổ sung. Viết parameter type tường minh như `(String x) -> ...` có thể giải quyết một số tình huống, nhưng **không bảo đảm** mọi overload trở nên không nhập nhằng nếu các descriptor vẫn tương tự. Khi đó khai báo biến functional interface cụ thể là cách rõ nhất.
+For a lambda written with untyped parameters `x -> ...`, the compiler needs the target type to infer `x`. When overloads have multiple target types, the compiler inspects the parts it can determine during overload resolution; sometimes additional type information is needed. Writing explicit parameter types such as `(String x) -> ...` can resolve some situations, but **does not guarantee** every overload becomes unambiguous if the descriptors remain similar. In that case, declaring a concrete functional interface variable is the clearest approach.
 
-Đừng dựa vào kết quả chọn overload như một chi tiết ngẫu nhiên để triển khai nghiệp vụ. Nếu API có nhiều overload chỉ khác chức năng callback, thiết kế tên method chuyên biệt đôi khi dễ dùng và ít mơ hồ hơn.
+Do not rely on overload selection as an incidental detail for implementing business logic. If an API has multiple overloads differing only in callback capability, designing dedicated method names is often easier to use and less ambiguous.
 
-### Return type của lambda cũng tham gia kiểm tra tương thích
+### The Lambda Return Type Also Participates in Compatibility Checking
 
-Một lambda trả giá trị có thể thích hợp với functional interface trả `void` nếu phần thân là **statement expression** hợp lệ, trong khi những biểu thức khác chỉ phù hợp với kiểu trả về không void. Java có những quy tắc chi tiết để phân biệt **void-compatible**, **value-compatible** và trường hợp body block vừa phù hợp cả hai. Vì vậy overload resolution liên quan lambda không chỉ là đếm số tham số.
+A value-returning lambda can fit a `void`-returning functional interface if its body is a valid **statement expression**, whereas other expressions only fit non-void return types. Java has detailed rules distinguishing **void-compatible**, **value-compatible**, and block bodies that satisfy both. Thus overload resolution involving lambdas is not just counting parameters.
 
-Nếu gặp lỗi khó hiểu, hãy xem **SAM return type**, kiểu của body expression và dạng block; đổi thành một biến được khai báo với target type mong muốn thường giúp compiler lẫn người đọc.
+If you run into a confusing error, inspect the **SAM return type**, the body expression's type, and block form; switching to a variable declared with the desired target type often helps both the compiler and human readers.
 
-## 9. Method reference: bound, unbound, static và constructor khác nhau thế nào?
+## 9. Method References: How Do Bound, Unbound, Static, and Constructor Differ?
 
-Bảng so sánh cách target type **phân bổ đối số SAM**:
+Comparison table of how the target type **distributes SAM arguments**:
 
-| Cách viết | Functional interface | Lời gọi tương đương về ý tưởng |
+| Syntax | Functional interface | Conceptually equivalent invocation |
 | --- | --- | --- |
 | `Integer::parseInt` | `Function<String,Integer>` | `s -> Integer.parseInt(s)` |
 | `String::length` | `Function<String,Integer>` | `s -> s.length()` |
@@ -382,11 +382,11 @@ Bảng so sánh cách target type **phân bổ đối số SAM**:
 | `User::new` | `Function<String,User>` | `s -> new User(s)` |
 | `String[]::new` | `IntFunction<String[]>` | `n -> new String[n]` |
 
-Đối với `Type::instanceMethod`, một target descriptor có thể cung cấp receiver như đối số đầu tiên. Với `someObject::method`, receiver đã được xác định trong expression; SAM chỉ cần các tham số còn lại của method. Sự khác biệt này ảnh hưởng số tham số của functional interface.
+For `Type::instanceMethod`, a target descriptor can supply the receiver as the first argument. For `someObject::method`, the receiver is already determined in the expression; the SAM only needs the method's remaining parameters. This difference affects the parameter count of the functional interface.
 
-**Đặc biệt:** bound method reference có bước **đánh giá receiver expression ngay khi reference được tạo**. Nếu receiver expression là `null`, Java có thể ném `NullPointerException` ngay tại thời điểm tạo bound reference, trước khi gọi SAM. Khi receiver không null, method thực thi khi SAM được gọi. Vì vậy `obj::method` không phải lúc nào cũng hoàn toàn giống `() -> obj.method()` về thời điểm đánh giá tham chiếu `obj`, nhất là khi expression có side effect hoặc có thể null.
+**Special note:** a bound method reference has a step that **evaluates the receiver expression as soon as the reference is created**. If the receiver expression is `null`, Java can throw `NullPointerException` at the time the bound reference is created, before the SAM is called. When the receiver is non-null, the method executes when the SAM is called. Therefore, `obj::method` is not always completely identical to `() -> obj.method()` in terms of when the `obj` reference is evaluated, especially if the expression has side effects or can be null.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 String text = "Hi";
@@ -394,11 +394,11 @@ Supplier<Integer> lengthNow = text::length;
 Supplier<Integer> lengthLater = () -> text.length();
 ```
 
-Trong tình huống `text` không bị gán lại, cả hai trả 2. Nhưng với receiver expression phức tạp, bound method reference **đánh giá expression receiver khi tạo**, còn lambda `() -> receiverExpression.method()` có thể đánh giá nó lúc thực thi `get()`. Đừng coi mọi phép thay thế là semantics-preserving nếu receiver expression có I/O, mutation hoặc exception.
+In the case where `text` is not reassigned, both return 2. However, with a complex receiver expression, a bound method reference **evaluates the receiver expression at creation time**, whereas the lambda `() -> receiverExpression.method()` evaluates it when `get()` executes. Do not treat every substitution as semantics-preserving if the receiver expression involves I/O, mutation, or exceptions.
 
-## 10. Target typing trong conditional expression và return statement
+## 10. Target Typing in Conditional Expressions and Return Statements
 
-Một lambda có thể được truyền qua những biểu thức lớn hơn mà target type nằm ở ngoài:
+A lambda can be passed through larger expressions where the target type lies outside:
 
 ```java
 static java.util.function.UnaryOperator<String> strategy(boolean upper) {
@@ -406,9 +406,9 @@ static java.util.function.UnaryOperator<String> strategy(boolean upper) {
 }
 ```
 
-Đây là method **hợp lệ trong class**. Return type `UnaryOperator<String>` là target context của conditional expression, từ đó compiler kiểm tra cả hai nhánh lambda.
+This is a **valid method inside a class**. The return type `UnaryOperator<String>` is the target context of the conditional expression, from which the compiler checks both lambda branches.
 
-Tương tự, phương thức:
+Similarly, the method:
 
 ```java
 static java.util.function.Predicate<String> nonEmpty() {
@@ -416,102 +416,102 @@ static java.util.function.Predicate<String> nonEmpty() {
 }
 ```
 
-dùng kiểu trả về của method làm target type.
+uses the method's return type as the target type.
 
-Khi callback được truyền vào generic method, target có thể dựa trên sự kết hợp giữa tham số method, kiểu của đối số khác và kiểu nhận kết quả. Không nên cho rằng compiler luôn suy luận từ trái sang phải theo một bước đơn giản; thuật toán suy luận kiểu trong JLS giải các ràng buộc tùy ngữ cảnh.
+When a callback is passed into a generic method, the target can be based on a combination of method parameters, types of other arguments, and the result-receiving type. You should not assume the compiler always infers from left to right in one simple step; the type inference algorithm in the JLS solves constraints depending on context.
 
-## 11. Cast tới functional interface và intersection target type
+## 11. Casting to a Functional Interface and Intersection Target Types
 
-Một cast tường minh đôi khi có ích khi bạn muốn một lambda thuộc một functional interface nhất định:
+An explicit cast is sometimes useful when you want a lambda to belong to a specific functional interface:
 
 ```java
 Runnable task = (Runnable) () -> System.out.println("run");
 ```
 
-Đoạn trên là code minh họa trong method. Cast `Runnable` cung cấp target type, không biến lambda thành "function object" có kiểu không kiểm tra.
+The snippet above is illustrative in-method code. The cast `Runnable` supplies the target type; it does not turn the lambda into an unchecked "function object".
 
-Java cũng cho phép những **intersection type** trong ngữ cảnh cast được quy định, ví dụ:
+Java also allows **intersection types** in specified cast contexts, for example:
 
 ```java
 Runnable serializableTask =
         (Runnable & java.io.Serializable) () -> System.out.println("ok");
 ```
 
-Ý tưởng: kết quả phải đáp ứng cả `Runnable` và `Serializable`, và intersection đó phải có functional descriptor hợp lệ. Tuy nhiên **không nên dùng serialization của lambda để lưu logic nghiệp vụ dài hạn**: identity/implementation class và dạng serialized representation của lambda không phải hợp đồng bền vững cho việc lưu trữ qua các phiên bản ứng dụng. Khi cần dữ liệu bền, lưu **dữ liệu**, rồi dựng lại hành vi qua API ổn định.
+The idea: the result must satisfy both `Runnable` and `Serializable`, and that intersection must have a valid functional descriptor. However, **you should not use lambda serialization for long-term persistence of business logic**: the identity/implementation class and serialized representation of a lambda are not a durable contract for storage across application versions. When durable data is needed, store **data**, and reconstruct behavior via stable APIs.
 
-Intersection cast là trường hợp nâng cao; phần lớn code dùng `Function`, `Predicate`, `Consumer`, `Supplier` khai báo rõ đã đủ.
+Intersection casts are an advanced case; most code using clearly declared `Function`, `Predicate`, `Consumer`, and `Supplier` is sufficient.
 
-## 12. Những lỗi biên dịch và hiểu nhầm phổ biến
+## 12. Common Compile Errors and Misconceptions
 
-### 12.1. Thiếu target type
+### 12.1. Missing Target Type
 
 ```java
-// Không biên dịch nếu dùng Java 10+:
+// Does not compile on Java 10+:
 // var identity = x -> x;
 ```
 
-`var` không tự phát minh một functional interface cho lambda. Cách đúng là:
+`var` does not invent a functional interface for a lambda on its own. The right way is:
 
 ```java
 java.util.function.UnaryOperator<String> identity = x -> x;
 ```
 
-### 12.2. Dùng sai arity của descriptor
+### 12.2. Wrong Descriptor Arity
 
 ```java
-// Lỗi nếu mở comment: Runnable.run() không có tham số.
+// Error if uncommented: Runnable.run() has no parameters.
 // Runnable invalid = name -> System.out.println(name);
 Runnable ok = () -> System.out.println("hello");
 ```
 
-Các đoạn ví dụ trong method. Một lambda có một parameter không thể thỏa SAM không có parameter.
+These are example snippets inside a method. A one-parameter lambda cannot satisfy a zero-parameter SAM.
 
-### 12.3. Sai kiểu trả về
+### 12.3. Wrong Return Type
 
 ```java
-// Lỗi nếu mở comment: Supplier<Integer> phải tạo Integer.
+// Error if uncommented: Supplier<Integer> must produce an Integer.
 // Supplier<Integer> invalid = () -> "abc";
 java.util.function.Supplier<Integer> good = () -> 3;
 ```
 
-Đừng mong compiler tự đổi `String` sang `Integer`; boxing/unboxing và những conversion hợp lệ **không phải** phép chuyển đổi mọi kiểu.
+Do not expect the compiler to automatically convert `String` to `Integer`; boxing/unboxing and valid conversions are **not** arbitrary conversions between all types.
 
-### 12.4. Nhầm receiver của unbound reference
+### 12.4. Confusing the Receiver of an Unbound Reference
 
 ```java
 java.util.function.Function<String, Integer> f = String::length;
 // java.util.function.Supplier<Integer> wrong = String::length;
 ```
 
-Dòng `wrong` sẽ lỗi vì không có String receiver cho instance method; hãy dùng `"literal"::length` hoặc `() -> someString.length()` với instance phù hợp.
+The `wrong` line fails because there is no `String` receiver for the instance method; use `"literal"::length` or `() -> someString.length()` with an appropriate instance.
 
-### 12.5. Mất target qua raw type hoặc cast không an toàn
+### 12.5. Losing the Target Through Raw Types or Unsafe Casts
 
-Dùng `Function` không type arguments làm mất thông tin generic. Với callback API, hãy giữ type arguments và dùng wildcard theo hướng vào/ra thay vì ép kiểu unchecked. Raw type có thể khiến lỗi xuất hiện muộn ở runtime và làm code khó bảo trì.
+Using `Function` without type arguments loses generic information. For callback APIs, preserve type arguments and use wildcards according to input/output direction instead of unchecked casts. Raw types can cause errors to surface late at runtime and make code harder to maintain.
 
-### 12.6. Nghĩ `String::length` được gọi khi khai báo
+### 12.6. Thinking `String::length` Is Called at Declaration Time
 
-Method reference chỉ chuẩn bị hành vi; method instance thực thi khi SAM được gọi. Với `String[]::new`, mảng được cấp phát khi `IntFunction.apply(n)` chạy. Với constructor reference, object được khởi tạo khi functional method thực thi. Ngoại lệ quan trọng về thời điểm **đánh giá bound receiver expression** đã nêu ở mục 9.
+A method reference only prepares the behavior; the instance method executes when the SAM is invoked. With `String[]::new`, the array is allocated when `IntFunction.apply(n)` runs. With a constructor reference, the object is instantiated when the functional method executes. The important exception regarding when **a bound receiver expression is evaluated** was noted in section 9.
 
-### 12.7. Đoán overload bằng số tham số mà bỏ qua loại
+### 12.7. Guessing Overloads by Parameter Count While Ignoring Types
 
-Hai functional interface có cùng arity vẫn có thể khác input/output, boxing, primitive specialization, throws, generic bounds. Xem **toàn bộ functional descriptor** và luật overload resolution thay vì chỉ xem biểu thức lambda nhìn ngắn.
+Two functional interfaces with the same arity can still differ in input/output types, boxing, primitive specializations, throws clauses, and generic bounds. Inspect **the entire functional descriptor** and overload resolution rules rather than just looking at a short lambda expression.
 
-### 12.8. Nhầm captured variable với type inference
+### 12.8. Confusing Captured Variables with Type Inference
 
-Biến local/parameter được lambda dùng từ scope ngoài phải `final` hoặc **effectively final** theo luật Java. Đây là quy tắc **capture**, khác với **target typing**. Dù compiler biết kiểu tham số của lambda, một local variable bị gán lại vẫn không được capture hợp lệ.
+Local variables/parameters used by a lambda from an enclosing scope must be `final` or **effectively final** under Java's rules. This is a **capture** rule, distinct from **target typing**. Even if the compiler knows the lambda's parameter types, a reassigned local variable cannot be validly captured.
 
 ```java
 String prefix = "ID:";
 java.util.function.Function<Integer, String> label =
-        n -> prefix + n; // prefix effectively final.
+        n -> prefix + n; // prefix is effectively final.
 ```
 
-Nếu gán lại `prefix` trong cùng scope sau đó, đoạn lambda sẽ không còn hợp lệ. Trạng thái mutable của object do một biến effectively final tham chiếu vẫn là vấn đề khác: type inference không làm object immutable hay thread-safe.
+If `prefix` is reassigned in the same scope afterward, the lambda becomes invalid. Mutable state of an object referenced by an effectively final variable is a separate matter: type inference does not make an object immutable or thread-safe.
 
-## 13. Cách thiết kế API dễ dùng với lambda/method reference
+## 13. How to Design APIs Easy to Use with Lambdas and Method References
 
-Một API thuận tiện cho caller nên có **functional interface đích rõ ràng**:
+A caller-friendly API should have a **clear target functional interface**:
 
 ```java
 static <T, R> java.util.List<R> transform(
@@ -522,57 +522,57 @@ static <T, R> java.util.List<R> transform(
 }
 ```
 
-Đây là method độc lập về mặt khai báo nhưng **phải nằm trong một class**. Kiểu `Function<? super T, ? extends R>` cho caller dùng callback nhận kiểu rộng hơn hoặc trả kiểu hẹp hơn. Ví dụ `transform(names, String::trim)` hoặc `transform(names, String::length)` làm lộ rõ ý nghĩa của target từ dữ liệu nguồn.
+This is a standalone method in terms of declaration, but **must reside inside a class**. The type `Function<? super T, ? extends R>` lets callers use callbacks taking a broader type or returning a narrower type. For example, `transform(names, String::trim)` or `transform(names, String::length)` makes the meaning of the target clear from the source data.
 
-Khuyến nghị:
+Recommendations:
 
-1. Chọn tên method và type parameters thể hiện rõ input/output. `Function<T,R>` thích hợp khi có kết quả; `Consumer<T>` cho hành động `void`.
-2. Tránh overload cùng tên chỉ khác functional interface có cùng arity/loại kết quả gần nhau nếu dễ làm lambda nhập nhằng.
-3. Dùng primitive specialization (`ToIntFunction<T>`, `IntPredicate`, `IntUnaryOperator`...) nếu hợp đồng thực sự hướng tới primitive và có lợi ích rõ ràng; các API này vẫn được dùng trong Java hiện đại.
-4. Cho phép callback nhận supertype hoặc trả subtype bằng wildcard ở vị trí appropriate; giữ dữ liệu trả về kiểu cụ thể khi có thể.
-5. Khi inference khó đọc, khai báo biến callback có kiểu rõ ràng hoặc tách generic call thành bước nhỏ. Điều này giúp cả compiler lẫn người bảo trì.
-6. Đừng phụ thuộc identity hoặc class runtime của lambda để xử lý nghiệp vụ. Đây là mô hình callable theo functional interface, không phải tên lớp triển khai bền vững.
-7. Tài liệu hóa exception, null, side effects, thread safety và lifecycle của callback **ngoài** những gì generic descriptor bảo đảm.
-8. Chạy compile tests với những cách gọi tiêu biểu, đặc biệt khi sửa API hoặc thêm overload; cùng một lambda có thể được phân giải khác do thay đổi tập overload.
+1. Choose method names and type parameters that clearly express input/output. `Function<T,R>` fits when there is a result; `Consumer<T>` fits `void` actions.
+2. Avoid overloading the same name differing only by functional interfaces with similar arity/result kinds if it easily makes lambdas ambiguous.
+3. Use primitive specializations (`ToIntFunction<T>`, `IntPredicate`, `IntUnaryOperator`, etc.) if the contract genuinely targets primitives and provides clear benefit; these APIs remain used in modern Java.
+4. Allow callbacks to accept supertypes or return subtypes via wildcards at appropriate positions; keep returned data concrete when possible.
+5. When inference is hard to read, declare an explicitly typed callback variable or split generic calls into smaller steps. This helps both the compiler and maintainers.
+6. Do not rely on the identity or runtime class of a lambda for business logic. This is a callable model via functional interface, not a stable implementation class name.
+7. Document exceptions, nulls, side effects, thread safety, and callback lifecycle **beyond** what the generic descriptor guarantees.
+8. Run compile tests with representative call patterns, especially when modifying APIs or adding overloads; the same lambda can resolve differently due to changes in the overload set.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** `Function<String,Integer> f = String::length` hợp lệ không? **Có.** Đầu vào String trở thành receiver, kết quả `int` được boxing thành Integer.
+**Question 1.** Is `Function<String,Integer> f = String::length` valid? **Yes.** The `String` input becomes the receiver, and the `int` result is boxed into `Integer`.
 
-**Câu 2.** `Supplier<Integer> f = String::length` hợp lệ không? **Không.** `String::length` ở dạng unbound cần một receiver String nhưng `Supplier.get()` không nhận tham số.
+**Question 2.** Is `Supplier<Integer> f = String::length` valid? **No.** `String::length` in unbound form needs a `String` receiver, but `Supplier.get()` takes no parameters.
 
-**Câu 3.** `Supplier<Integer> f = "Java"::length` trả bao nhiêu khi gọi `get()`? **4.** Receiver "Java" đã ràng buộc trong reference.
+**Question 3.** What does `Supplier<Integer> f = "Java"::length` return when `get()` is called? **4.** The receiver `"Java"` is already bound in the reference.
 
-**Câu 4.** `var f = x -> x` có tự suy ra `Function<Object,Object>` không? **Không.** Lambda cần target functional interface; compiler không chọn một interface tùy ý chỉ từ biểu thức đó.
+**Question 4.** Does `var f = x -> x` automatically infer `Function<Object,Object>`? **No.** A lambda requires a target functional interface; the compiler does not pick an arbitrary interface from that expression alone.
 
-**Câu 5.** Một method trả `Predicate<String>` có thể `return s -> !s.isEmpty();` không? **Có.** Kiểu trả về method tạo target type.
+**Question 5.** Can a method returning `Predicate<String>` do `return s -> !s.isEmpty();`? **Yes.** The method return type provides the target type.
 
-**Câu 6.** `Function<String,User> f = User::new` gọi constructor ở lúc khai báo không? **Không.** Constructor chạy khi `f.apply(s)` được gọi.
+**Question 6.** Does `Function<String,User> f = User::new` invoke the constructor at declaration time? **No.** The constructor runs when `f.apply(s)` is called.
 
-**Câu 7.** Vì sao `select((ToIntFunction<String>) String::length)` giải quyết overload? **Vì cast chỉ rõ functional interface đích**, compiler chọn overload nhận `ToIntFunction<String>`.
+**Question 7.** Why does `select((ToIntFunction<String>) String::length)` resolve the overload? **Because the cast specifies the target functional interface**, so the compiler picks the overload taking `ToIntFunction<String>`.
 
-**Câu 8.** `String[]::new` có phải gọi constructor của `String` không? **Không.** Nó tạo mảng String[] theo độ dài được cung cấp bởi `IntFunction`.
+**Question 8.** Does `String[]::new` call a constructor of `String`? **No.** It creates a `String[]` array of the length provided by `IntFunction`.
 
-**Câu 9.** Nếu callback generic nhận `Function<? super T, ? extends R>`, một `Function<Number,String>` dùng được khi `T=Integer`, `R=CharSequence`? **Có.** Nó nhận được Integer như Number và trả String như CharSequence.
+**Question 9.** If a generic callback takes `Function<? super T, ? extends R>`, can a `Function<Number,String>` be used when `T=Integer`, `R=CharSequence`? **Yes.** It can accept `Integer` as `Number` and return `String` as `CharSequence`.
 
-**Câu 10.** Vì sao `objectExpression::method` đôi khi khác `() -> objectExpression.method()`? **Vì bound receiver expression được đánh giá khi tạo reference**, còn lambda có thể đánh giá expression đó khi SAM thực thi.
+**Question 10.** Why does `objectExpression::method` sometimes differ from `() -> objectExpression.method()`? **Because the bound receiver expression is evaluated when creating the reference**, whereas the lambda may evaluate that expression when the SAM executes.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-**Kiểu đích quyết định cách compiler hiểu lambda và method reference**: SAM descriptor xác định số, kiểu tham số, kiểu trả về và giới hạn exception; generic inference, overload resolution và wildcard có thể tham gia để xác định descriptor phù hợp. Với method reference, target type còn quyết định sự khác nhau giữa static, bound/unbound instance và constructor reference.
+**The target type determines how the compiler interprets lambdas and method references**: the SAM descriptor defines parameter count and types, return type, and exception limits; generic inference, overload resolution, and wildcards may participate to determine the matching descriptor. For method references, the target type also determines the difference between static, bound/unbound instance, and constructor references.
 
-Một quy trình debug đơn giản:
+A simple debugging workflow:
 
-1. Xác định biểu thức đang xuất hiện trong **ngữ cảnh nào** (gán, truyền đối số, return, cast, conditional).
-2. Viết rõ target functional interface và **chữ ký SAM**.
-3. So sánh parameter count/types, return conversion và checked exceptions.
-4. Với method reference, xác định receiver lấy từ đâu, có overload không.
-5. Nếu generic inference hoặc overload mơ hồ, thử khai báo biến functional interface cụ thể hay viết lambda tường minh để làm rõ.
-6. Biên dịch ví dụ nhỏ để kiểm chứng thay vì dùng raw type/cast không an toàn.
+1. Identify **which context** the expression appears in (assignment, argument passing, return, cast, conditional).
+2. Write out the target functional interface and **SAM signature**.
+3. Compare parameter counts/types, return conversions, and checked exceptions.
+4. For method references, determine where the receiver comes from and whether there are overloads.
+5. If generic inference or overloading is ambiguous, try declaring a concrete functional interface variable or writing an explicit lambda to clarify.
+6. Compile a small example to verify instead of using raw types/unsafe casts.
 
-Những quy tắc trên **vẫn còn áp dụng trên Java hiện đại**, đặc biệt trong Stream, callback API, method reference và generic library code.
+The rules above **still apply in modern Java**, especially in Streams, callback APIs, method references, and generic library code.
 
-Nguồn chính thức để tra cứu khi cần kiểm tra trường hợp nâng cao:
+Official sources to consult when checking advanced cases:
 
 - [Java Language Specification §15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27).
 - [JLS §15.13 — Method Reference Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.13).

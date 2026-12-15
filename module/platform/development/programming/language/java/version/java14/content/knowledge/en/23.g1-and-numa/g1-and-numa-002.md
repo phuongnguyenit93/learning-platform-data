@@ -1,23 +1,23 @@
-# Nút NUMA và chi phí truy cập bộ nhớ gần hoặc xa trong G1 GC
+# NUMA Nodes and Local vs. Remote Memory Access Costs in G1 GC
 
-## 1. Vì sao cùng một lệnh đọc RAM lại có thể tốn thời gian khác nhau?
+## 1. Why Can the Same RAM Read Take Different Amounts of Time?
 
-Trên máy có **Non-Uniform Memory Access (NUMA)**, thời gian CPU truy cập RAM phụ thuộc vào **CPU nào thực hiện truy cập** và **trang bộ nhớ vật lý đang nằm ở NUMA node nào**. Không phải toàn bộ bộ nhớ chính đều cách mọi CPU một khoảng tương đương.
+On a machine with **Non-Uniform Memory Access (NUMA)**, the time a CPU takes to access RAM depends on **which CPU performs the access** and **which NUMA node holds the physical memory page**. Not all main memory is equidistant from every CPU.
 
-Một **NUMA node** thường là nhóm tài nguyên xử lý và bộ nhớ có quan hệ gần về phần cứng. Máy nhiều socket CPU là ví dụ dễ hiểu, nhưng **không nên đồng nhất tuyệt đối một NUMA node với một CPU socket**: cách firmware, hệ điều hành và phần cứng chia topology có thể tạo nhiều node trong một socket hoặc các node với đặc tính khác nhau.
+A **NUMA node** is typically a group of processing and memory resources that are hardware-close to one another. A multi-socket CPU machine is an intuitive example, though **you should not strictly equate one NUMA node with one CPU socket**: how firmware, the operating system, and hardware partition topology can create multiple nodes within a single socket or nodes with differing characteristics.
 
-- **Local memory access (truy cập bộ nhớ gần):** luồng đang chạy trên CPU thuộc một node và đọc/ghi trang RAM nằm tại node gần CPU đó.
-- **Remote memory access (truy cập bộ nhớ xa):** CPU của node này đọc/ghi RAM được đặt tại một node khác, phải đi qua đường kết nối/cache-coherency và các tài nguyên hệ thống tương ứng.
-- **NUMA locality:** mức độ công việc có thể truy cập dữ liệu trên node gần CPU đang chạy.
-- **NUMA distance:** chỉ số thể hiện quan hệ khoảng cách/chi phí tương đối giữa các node, chẳng hạn hệ điều hành Linux công bố qua `/sys/devices/system/node/nodeX/distance`. Đây **không phải số nanosecond tuyệt đối**.
+- **Local memory access:** a thread running on a CPU belonging to one node reads/writes a RAM page located on the node near that CPU.
+- **Remote memory access:** a CPU on one node reads/writes RAM placed on another node, having to traverse interconnects/cache-coherency paths and corresponding system resources.
+- **NUMA locality:** the degree to which work can access data on the node near the running CPU.
+- **NUMA distance:** a metric expressing relative distance/cost between nodes, such as what Linux exposes via `/sys/devices/system/node/nodeX/distance`. This is **not an absolute number of nanoseconds**.
 
-Thông thường, việc truy cập RAM *remote* có độ trễ lớn hơn và có thể bị giới hạn băng thông hơn so với *local*. Tuy nhiên khác biệt thực tế còn phụ thuộc kiến trúc máy, cache hit/miss, bộ điều khiển nhớ, liên kết giữa các node, cạnh tranh tải và chính sách hệ điều hành. Không có một tỷ lệ “remote luôn chậm hơn đúng 2 lần” áp dụng cho mọi máy.
+Typically, *remote* RAM access has higher latency and may have tighter bandwidth limits than *local* access. However, the actual difference depends on machine architecture, cache hits/misses, memory controllers, inter-node links, load contention, and operating system policies. There is no universal "remote is always exactly 2x slower" ratio applicable to every machine.
 
-**Liên hệ Java:** G1 Garbage Collector đã có tối ưu cấp phát bộ nhớ nhận biết NUMA từ JDK 14 (JEP 345). Các bản JDK hiện đại vẫn có option HotSpot `-XX:+UseNUMA`, nhưng **có NUMA-aware allocator không đồng nghĩa JVM bảo đảm mọi object luôn nằm gần thread truy cập**.
+**Java connection:** The G1 Garbage Collector gained NUMA-aware memory allocation optimization in JDK 14 (JEP 345). Modern JDKs still provide the HotSpot option `-XX:+UseNUMA`, but **having a NUMA-aware allocator does not mean the JVM guarantees every object always stays near the accessing thread**.
 
-## 2. Mô hình hai NUMA node: “gần” và “xa” là khái niệm tương đối
+## 2. Two-NUMA-Node Model: "Local" and "Remote" Are Relative Concepts
 
-Hình dung một hệ thống có hai node:
+Imagine a system with two nodes:
 
 ~~~text
         NUMA NODE 0                      NUMA NODE 1
@@ -31,127 +31,127 @@ Hình dung một hệ thống có hai node:
                  cross-node traffic
 ~~~
 
-Giả sử thread đang chạy trên **CPU thuộc node 0**:
+Suppose a thread is running on a **CPU belonging to node 0**:
 
-- Đọc trang bộ nhớ ở **node 0** là truy cập **local**.
-- Đọc trang bộ nhớ ở **node 1** là truy cập **remote**.
+- Reading a memory page on **node 0** is a **local** access.
+- Reading a memory page on **node 1** is a **remote** access.
 
-Nếu hệ điều hành sau đó chuyển thread sang **CPU thuộc node 1**, trong khi dữ liệu vẫn ở node 0, **cùng vùng dữ liệu** trước đó là local giờ có thể trở thành remote. Vậy “gần” không phải nhãn bất biến của một Java object; nó phụ thuộc **cặp CPU thực thi ↔ trang bộ nhớ** tại thời điểm truy cập.
+If the operating system later moves the thread to a **CPU belonging to node 1**, while the data remains on node 0, **the same data region** that was previously local can now become remote. Thus, "local" is not an immutable label of a Java object; it depends on the **executing CPU ↔ memory page** pair at the moment of access.
 
-Ví dụ một ma trận khoảng cách **giả định để minh họa**, không phải số đo phần cứng:
+Example of a **hypothetical distance matrix for illustration**, not hardware measurements:
 
-| CPU đang ở node | RAM node 0 | RAM node 1 |
+| CPU on node | RAM node 0 | RAM node 1 |
 | --- | ---: | ---: |
 | **Node 0** | 10 (local) | 20 (remote) |
 | **Node 1** | 20 (remote) | 10 (local) |
 
-Trong bảng này, `10` và `20` là **đơn vị khoảng cách tương đối**. Không được kết luận 10 ns và 20 ns hoặc kết luận máy thực tế có đúng tỷ lệ độ trễ 1:2. Trên Linux, bảng `distance` có thể giống dạng này, nhưng các giá trị phụ thuộc topology.
+In this table, `10` and `20` are **relative distance units**. You must not conclude 10 ns and 20 ns, or conclude that an actual machine has an exact 1:2 latency ratio. On Linux, the `distance` table may resemble this format, but the values depend on topology.
 
-### Tại sao remote thường đắt hơn?
+### Why Is Remote Usually More Expensive?
 
-Một lần truy cập DRAM có thể đi qua bộ nhớ đệm CPU, bộ điều khiển bộ nhớ và mạng kết nối giữa các node. Nếu dữ liệu ở node khác, đường đi có thể dài hơn, tạo thêm chi phí truyền và đồng bộ cache. Trong trường hợp nhiều thread đồng thời dùng remote memory, **băng thông liên kết** còn có thể trở thành nút thắt, kể cả khi độ trễ một lần đọc không đổi nhiều.
+A DRAM access may pass through CPU caches, memory controllers, and the interconnect network between nodes. If the data is on another node, the path may be longer, incurring extra transfer and cache-synchronization overhead. When multiple threads concurrently use remote memory, **interconnect bandwidth** can also become a bottleneck, even if single-read latency does not change much.
 
-Phải phân biệt:
+Distinguish between:
 
-1. **Cache hit:** đọc dữ liệu đã có trong cache gần CPU; phép đọc có thể chưa cần tới RAM nên rất khó dùng nó để ước lượng NUMA DRAM latency.
-2. **DRAM local:** không tìm thấy dữ liệu trong cache và phải tới RAM gần CPU.
-3. **DRAM remote:** cần truy cập RAM nằm ở node khác; liên kết liên node có thể tăng độ trễ và giảm throughput.
-4. **Tác động của tải:** cùng một topology nhưng số thread chạy, hoạt động memory controller, cấu hình bộ nhớ và áp lực hệ thống khác sẽ cho số liệu khác.
+1. **Cache hit:** reading data already present in a cache near the CPU; the read may not reach RAM at all, making it very hard to use for estimating NUMA DRAM latency.
+2. **Local DRAM:** data is not found in cache and must be fetched from RAM near the CPU.
+3. **Remote DRAM:** must access RAM located on another node; inter-node links can increase latency and reduce throughput.
+4. **Load effects:** even on the same topology, different running thread counts, memory controller activity, memory configuration, and system pressure will yield different numbers.
 
-Vì vậy một benchmark Java đọc mảng vài KB có thể chỉ phản ánh **CPU cache**, không phải chi phí local/remote DRAM.
+Therefore, a Java benchmark reading an array of a few KB may only reflect **CPU cache**, not local/remote DRAM costs.
 
-## 3. Cơ chế NUMA ảnh hưởng đến ứng dụng Java thế nào?
+## 3. How Does NUMA Affect Java Applications?
 
-Một ứng dụng có thể tạo object trên một thread nhưng object đó lại được nhiều thread khác đọc. Đường đi thường gồm:
-
-~~~text
-Java thread chạy trên CPU node A
-        |
-        v
-Yêu cầu JVM cấp phát object
-        |
-        v
-JVM / collector quyết định vùng heap phù hợp
-        |
-        v
-Hệ điều hành ánh xạ các trang bộ nhớ vật lý
-        |
-        v
-Thread truy cập object (có thể đang ở node A hoặc B)
-        |
-        v
-Local hoặc remote theo CPU node và RAM node thực tế
-~~~
-
-Có ít nhất **ba quyết định độc lập**:
-
-- **Đặt thread chạy ở CPU nào:** Linux scheduler, CPU affinity, cpuset/cgroup hoặc cấu hình container có thể làm thread thay đổi vị trí.
-- **Đặt trang bộ nhớ vào NUMA node nào:** chính sách memory allocation, lần first-touch, OS page placement/migration và các yêu cầu phân bố bộ nhớ của JVM.
-- **Object tồn tại ở đâu trong Java heap:** collector quản lý heap regions, có thể cấp phát và sao chép object qua các đợt garbage collection.
-
-Lưu ý **Java object không trực tiếp tự chứa một “NUMA node ID” trong API Java SE**. Dữ liệu vật lý nằm theo **memory pages** của hệ điều hành, trong khi G1 quản lý **heap regions** ở mức JVM. Một region có thể gồm nhiều trang OS; số lượng và kích thước từng lớp không nhất thiết trùng nhau.
-
-Hệ quả: một thread từng cấp phát object ở node gần **không bảo đảm** object luôn gần thread đó. Thread có thể di chuyển, object có thể được GC di chuyển, một vùng có thể được nhiều thread khác nhau truy cập, hoặc OS không thực hiện chính xác mọi yêu cầu ưu tiên placement.
-
-## 4. G1 GC và NUMA: JEP 345 giải quyết việc gì?
-
-**Garbage-First (G1)** là một collector được thiết kế cho môi trường nhiều CPU, heap lớn và mục tiêu cân bằng throughput với GC pause time. G1 chia heap thành nhiều **regions** có kích thước tương đương, chứa các vùng eden, survivor, old và những vùng dành cho humongous objects.
-
-Trong bối cảnh NUMA, vấn đề là:
-
-- Một thread ở node A có thể thường xuyên cấp phát object mới.
-- Nếu bộ nhớ của object được cấp phát chủ yếu trên RAM node B, luồng làm việc sẽ phải đọc/ghi **remote memory** khi heap data không còn nằm trong cache.
-- Khi young GC sao chép các object sống sót, nếu bản copy bị đặt sang node khác, locality vốn có thể lại giảm.
-- Tăng remote traffic có thể ảnh hưởng throughput và độ trễ, đặc biệt ở máy nhiều node và workload cần nhiều RAM.
-
-**JEP 345: NUMA-Aware Memory Allocation for G1** (được đưa vào **JDK 14**) cải thiện việc cấp phát nhận biết NUMA của G1. Oracle JDK 14 Release Notes mô tả G1 cố **cấp phát và giữ các object ở cùng NUMA node trong young generation qua các lần GC** khi tính năng phù hợp được bật.
-
-Một cách hiểu mức cao của chiến lược này:
-
-1. JVM/collector nhận biết những NUMA nodes sẵn có với tiến trình.
-2. G1 cố ưu tiên sử dụng heap regions thuộc node gần thread cấp phát.
-3. Khi sao chép object còn sống trong **young collection**, GC cố giữ locality hữu ích thay vì phân phối hoàn toàn mù với node.
-4. Hệ thống vẫn cần chia bộ nhớ và đáp ứng nhu cầu của các object có tuổi thọ dài, humongous objects, các thread khác nhau và áp lực heap.
-
-**Phân biệt kiến thức khái niệm hiện hành với chi tiết lịch sử:** tài liệu JDK 14 mô tả bản đầu của JEP 345 cố phân bố **Old/Humongous regions** giữa các node bằng interleaving, còn placement từ young sang old chưa bảo đảm locality tương đương. Đây là **phạm vi của cơ chế khi JEP ra đời**, không phải một cam kết bất biến rằng mọi bản G1 mới về sau chỉ có chính xác các heuristic đó. Với bản JDK đang vận hành, hãy dựa vào release notes và logging của chính bản đó.
-
-Tối ưu của G1 mang tính **best effort**. Nó không phải một hệ thống cam kết “100% object đọc trên local RAM”, và không loại bỏ nhu cầu xem xét thread scheduling, container placement, OS memory policy hoặc hành vi ứng dụng.
-
-## 5. Chi phí NUMA được biểu diễn và hiểu như thế nào?
-
-Có hai cách mô tả **khác nhau**:
-
-### 5.1. Khoảng cách NUMA tương đối
-
-Linux có thể cung cấp `/sys/devices/system/node/node0/distance` và dữ liệu topology qua `numactl --hardware`. Các số như `10 20` thường là **distance/relative cost**.
-
-Chúng cho biết điều gì đó về mối quan hệ gần/xa trong topology **theo cách OS công bố**, nhưng **không phải** thời gian đọc DRAM bằng nanosecond. Đọc distance không tự đo bandwidth, cache misses, mức tải hoặc throughput của Java.
-
-### 5.2. Độ trễ và băng thông thực sự
-
-Nếu muốn biết truy cập remote tốn bao nhiêu thời gian, cần **benchmark trên phần cứng mục tiêu** với workload được thiết kế để truy cập DRAM, kiểm soát CPU affinity, memory placement và giảm nhiễu từ cache hoặc cạnh tranh tải.
-
-Ví dụ mô hình lý thuyết:
+An application may create an object on one thread while that object is read by many other threads. The path typically involves:
 
 ~~~text
-T_trung_bình ≈ p_local * T_local + (1 - p_local) * T_remote
+Java thread running on CPU node A
+        |
+        v
+Requests JVM to allocate an object
+        |
+        v
+JVM / collector chooses a suitable heap region
+        |
+        v
+Operating system maps physical memory pages
+        |
+        v
+Thread accesses object (may be on node A or B)
+        |
+        v
+Local or remote depending on actual CPU node and RAM node
 ~~~
 
-Trong đó:
+There are at least **three independent decisions**:
 
-- `p_local`: tỷ lệ truy cập DRAM thực sự tới node gần.
-- `T_local`: độ trễ trung bình của truy cập local.
-- `T_remote`: độ trễ trung bình của truy cập remote.
+- **Which CPU the thread runs on:** the Linux scheduler, CPU affinity, cpuset/cgroup, or container configuration can cause a thread to change location.
+- **Which NUMA node memory pages are placed on:** memory allocation policy, first-touch, OS page placement/migration, and JVM memory distribution requests.
+- **Where the object lives in the Java heap:** the collector manages heap regions and can allocate and copy objects across garbage collection cycles.
 
-Đây chỉ là **mô hình tuyến tính đơn giản để giải thích trực giác**. Chương trình thật có prefetch, cache/coherence, nhiều yêu cầu nhớ song song, queueing và bandwidth bottleneck nên tổng latency/throughput không nhất thiết tuân theo công thức một cách trực tiếp.
+Note that **a Java object does not directly carry a "NUMA node ID" in the Java SE API**. Physical data resides in operating system **memory pages**, while G1 manages **heap regions** at the JVM level. One region may span multiple OS pages; the count and size at each layer do not necessarily align one-to-one.
 
-Nếu `T_remote > T_local`, giảm tỷ lệ remote access **có thể** giúp cải thiện độ trễ trung bình. Nhưng phải đo trong điều kiện thật để biết **bao nhiêu** và liệu lợi ích có bù chi phí scheduler/pinning/migration hay không.
+Consequence: a thread that originally allocated an object on a local node **is not guaranteed** to keep that object near the thread forever. The thread can migrate, GC can relocate the object, a region can be accessed by multiple different threads, or the OS may not fulfill every placement preference exactly.
 
-## 6. Chương trình Java 17+ số 1: minh họa local/remote bằng ma trận tương đối
+## 4. G1 GC and NUMA: What Does JEP 345 Solve?
 
-Mục đích chương trình này là **chứng minh logic quan hệ CPU node ↔ memory node**, không phải đo tốc độ RAM của máy đang chạy.
+**Garbage-First (G1)** is a collector designed for multi-CPU environments, large heaps, and balancing throughput with GC pause times. G1 divides the heap into many **regions** of equal size, containing eden, survivor, old regions, and regions dedicated to humongous objects.
 
-Tạo file **`NumaLocalityModelDemo.java`**:
+In a NUMA context, the issue is:
+
+- A thread on node A may frequently allocate new objects.
+- If the object's memory is mostly allocated on RAM node B, the workflow will have to read/write **remote memory** once heap data is no longer in cache.
+- When young GC copies surviving objects, if the copy is placed on another node, existing locality can degrade again.
+- Increased remote traffic can hurt throughput and latency, especially on multi-node machines and memory-intensive workloads.
+
+**JEP 345: NUMA-Aware Memory Allocation for G1** (introduced in **JDK 14**) improved G1's NUMA-aware allocation. The Oracle JDK 14 Release Notes state that G1 attempts to **allocate and keep objects on the same NUMA node in the young generation across GCs** when the appropriate feature is enabled.
+
+A high-level view of this strategy:
+
+1. The JVM/collector detects the NUMA nodes available to the process.
+2. G1 tries to prefer heap regions belonging to the node near the allocating thread.
+3. When copying surviving objects during a **young collection**, GC tries to preserve useful locality instead of distributing completely node-blindly.
+4. The system still needs to share memory and accommodate long-lived objects, humongous objects, different threads, and heap pressure.
+
+**Distinguish current conceptual knowledge from historical details:** JDK 14 documentation describes the initial JEP 345 implementation as attempting to distribute **Old/Humongous regions** across nodes via interleaving, while young-to-old placement did not guarantee equivalent locality. This was the **scope of the mechanism when the JEP was introduced**, not an immutable guarantee that all future G1 releases have those exact heuristics. For your running JDK version, rely on its own release notes and logging.
+
+G1's optimization is **best effort**. It is not a system that guarantees "100% of objects are read from local RAM," and it does not eliminate the need to consider thread scheduling, container placement, OS memory policy, or application behavior.
+
+## 5. How Is NUMA Cost Represented and Understood?
+
+There are two **different** ways to describe it:
+
+### 5.1. Relative NUMA Distance
+
+Linux can provide `/sys/devices/system/node/node0/distance` and topology data via `numactl --hardware`. Numbers such as `10 20` are typically **distance/relative cost**.
+
+They indicate something about near/far relationships in the topology **as reported by the OS**, but they are **not** DRAM read times in nanoseconds. Reading distance does not measure bandwidth, cache misses, load levels, or Java throughput.
+
+### 5.2. Actual Latency and Bandwidth
+
+If you want to know how much time remote access costs, you need to **benchmark on target hardware** with a workload designed to access DRAM, controlling CPU affinity, memory placement, and minimizing interference from caches or load contention.
+
+Theoretical model example:
+
+~~~text
+T_average ≈ p_local * T_local + (1 - p_local) * T_remote
+~~~
+
+Where:
+
+- `p_local`: fraction of actual DRAM accesses going to the local node.
+- `T_local`: average latency of a local access.
+- `T_remote`: average latency of a remote access.
+
+This is only a **simple linear model to explain intuition**. Real programs involve prefetching, caches/coherence, multiple concurrent memory requests, queueing, and bandwidth bottlenecks, so total latency/throughput does not necessarily follow the formula directly.
+
+If `T_remote > T_local`, reducing the remote access ratio **can** help improve average latency. However, you must measure under real conditions to know **by how much** and whether the gain outweighs scheduler/pinning/migration costs.
+
+## 6. Java 17+ Program #1: Illustrating Local/Remote with a Relative Matrix
+
+The purpose of this program is to **demonstrate the logic of the CPU node ↔ memory node relationship**, not to measure the RAM speed of the machine running it.
+
+Create file **`NumaLocalityModelDemo.java`**:
 
 ~~~java
 public class NumaLocalityModelDemo {
@@ -180,14 +180,14 @@ public class NumaLocalityModelDemo {
 }
 ~~~
 
-Biên dịch và chạy (JDK 17+):
+Compile and run (JDK 17+):
 
 ~~~bash
 javac --release 17 -encoding UTF-8 NumaLocalityModelDemo.java
 java NumaLocalityModelDemo
 ~~~
 
-**Stdout đã được kiểm thử:**
+**Verified stdout:**
 
 ~~~text
 cpu0-memory0=local(distance=10)
@@ -199,72 +199,72 @@ twoLocal=20
 illustrationOnly=true
 ~~~
 
-Đọc kết quả:
+Reading the output:
 
-- `cpu0-memory0` và `cpu1-memory1` là **local** vì CPU và RAM có cùng node trong mô hình.
-- `cpu0-memory1` và `cpu1-memory0` là **remote** vì truy cập đi qua node khác.
-- Hai giá trị `localPlusRemote=30` và `twoLocal=20` chỉ là phép cộng **score giả định** để thấy truy cập remote có thể làm tổng chi phí lớn hơn.
-- Dòng `illustrationOnly=true` nhắc rằng chương trình **không dùng Linux NUMA API**, không đọc physical page location, không đo latency, không chứng minh `20/10` là tỷ lệ thời gian thực.
+- `cpu0-memory0` and `cpu1-memory1` are **local** because CPU and RAM share the same node in the model.
+- `cpu0-memory1` and `cpu1-memory0` are **remote** because the access crosses to another node.
+- The two values `localPlusRemote=30` and `twoLocal=20` are just sums of **hypothetical scores** showing that remote accesses can make the total cost higher.
+- The line `illustrationOnly=true` serves as a reminder that the program **does not use Linux NUMA APIs**, does not read physical page locations, does not measure latency, and does not prove `20/10` is a real timing ratio.
 
-Để đo máy thật, phải lấy topology của OS và thiết kế benchmark kiểm soát vị trí thread và trang nhớ; phần 8 và 9 hướng dẫn cách tiếp cận đó.
+To measure a real machine, you must inspect OS topology and design a benchmark controlling thread and memory page placement; sections 8 and 9 outline that approach.
 
-## 7. Khởi động G1 và tìm hiểu option `UseNUMA` hiện hành
+## 7. Launching G1 and Understanding the Current `UseNUMA` Option
 
-Các cờ HotSpot liên quan:
+Relevant HotSpot flags:
 
-| Option | Ý nghĩa | Điểm cần lưu ý |
+| Option | Meaning | Points to Note |
 | --- | --- | --- |
-| `-XX:+UseG1GC` | Chọn G1 collector | G1 thường là collector mặc định trên HotSpot server hiện đại |
-| `-XX:+UseNUMA` | Yêu cầu các tối ưu cho kiến trúc NUMA | Hiệu lực thực sự phụ thuộc JVM, GC, OS và topology |
-| `-XX:-UseNUMA` | Tắt các tối ưu NUMA tương ứng khi được hỗ trợ | Có thể dùng làm cấu hình đối chứng có kiểm soát |
-| `-XX:+PrintFlagsFinal` | In giá trị cờ JVM cuối cùng | Có thể xem `UseG1GC`, `UseNUMA` là true hay false |
-| `-Xlog:numa*=debug` | Đăng ký unified logging cho tag liên quan NUMA của HotSpot | Mức log và thông tin thực tế phụ thuộc JDK/hardware; không hứa luôn có dòng NUMA |
-| `-Xlog:gc*=info` | Log các hoạt động GC bằng unified logging | Bổ trợ quan sát G1, **không** tự biến thành phép đo độ trễ NUMA |
+| `-XX:+UseG1GC` | Selects the G1 collector | G1 is often the default collector on modern HotSpot servers |
+| `-XX:+UseNUMA` | Requests optimizations for NUMA architectures | Actual effectiveness depends on JVM, GC, OS, and topology |
+| `-XX:-UseNUMA` | Disables corresponding NUMA optimizations when supported | Can be used as a controlled baseline configuration |
+| `-XX:+PrintFlagsFinal` | Prints final JVM flag values | Shows whether `UseG1GC` and `UseNUMA` are true or false |
+| `-Xlog:numa*=debug` | Enables unified logging for HotSpot NUMA-related tags | Log level and actual details depend on JDK/hardware; does not guarantee NUMA lines always appear |
+| `-Xlog:gc*=info` | Logs GC activities using unified logging | Supplements G1 observation; does **not** become a NUMA latency measurement |
 
-Oracle JDK 25/27 vẫn tài liệu hóa `-XX:+UseNUMA`, đồng thời nêu **giá trị mặc định phụ thuộc garbage collector**. Vì thế không được tuyên bố cờ luôn mặc định bật hoặc mặc định tắt trên mọi Java/GC.
+Oracle JDK 25/27 still documents `-XX:+UseNUMA`, while stating that **the default value depends on the garbage collector**. Therefore, do not claim the flag is always enabled or disabled by default across every Java/GC version.
 
-Lệnh gợi ý trên máy **Linux đa NUMA node** có JVM hỗ trợ:
+Suggested command on a **multi-NUMA-node Linux** machine with a supporting JVM:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xlog:numa*=debug -Xms2g -Xmx2g -jar app.jar
 ~~~
 
-Đây là **ví dụ thao tác vận hành**, không phải một phép benchmark đã chạy trong bài và không phải cấu hình tối ưu cho mọi ứng dụng. Cần thay `app.jar` bằng chương trình của bạn, chọn kích thước heap phù hợp, xác nhận chính cờ/log tag đã được JVM hỗ trợ và đọc kết quả thật.
+This is an **operational example**, not a benchmark run in this lesson and not an optimal configuration for every application. Replace `app.jar` with your program, choose an appropriate heap size, confirm the flags/log tags are supported by your JVM, and inspect actual results.
 
-Kiểm tra cờ thực tế:
+Check effective flags:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+UseNUMA -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseG1GC|UseNUMA'
 ~~~
 
-Nếu JVM in `UseNUMA = false` dù bạn đã truyền `-XX:+UseNUMA`, hệ thống có thể không hỗ trợ chế độ NUMA đó trong điều kiện hiện tại. Đừng dựa vào việc câu lệnh được parse thành công để khẳng định allocator đang phân bổ page theo NUMA.
+If the JVM prints `UseNUMA = false` even though you passed `-XX:+UseNUMA`, the system may not support that NUMA mode under current conditions. Do not rely on the command line parsing successfully to claim the allocator is placing pages by NUMA.
 
-**Kết quả kiểm tra có giới hạn trên Windows JDK 24.0.2:** khi chạy với `-XX:+UseG1GC -XX:+UseNUMA -XX:+PrintFlagsFinal`, máy thử trả `UseG1GC=true` nhưng `UseNUMA=false`. Đây là minh họa rằng **cờ được yêu cầu chưa chắc có hiệu lực** trên mọi OS/JVM, không phải kết luận mọi bản JDK trên Windows đều có hành vi giống nhau.
+**Limited verification result on Windows JDK 24.0.2:** when run with `-XX:+UseG1GC -XX:+UseNUMA -XX:+PrintFlagsFinal`, the test machine returned `UseG1GC=true` but `UseNUMA=false`. This illustrates that **a requested flag may not take effect** on every OS/JVM, not a conclusion that every JDK build on Windows behaves identically.
 
-**Đừng áp dụng cứng cho production:** chỉ cân nhắc bật/tắt NUMA trên host thật có nhiều node và có bằng chứng performance. Nhiều JVM nhỏ trên máy đơn node hoặc container bị giới hạn CPU/memory có thể không hưởng lợi đáng kể.
+**Do not apply blindly to production:** only consider toggling NUMA on real hosts with multiple nodes and performance evidence. Many small JVMs on a single-node machine or CPU/memory-constrained containers may see no meaningful benefit.
 
-## 8. Kiểm tra topology NUMA thực tế trên Linux
+## 8. Checking Actual NUMA Topology on Linux
 
-Các lệnh sau dành cho **Linux**, cần có quyền truy cập sysfs và tiện ích `numactl`/`numastat`. Chúng **chưa được chạy trên máy Linux đa NUMA node trong bài**, vì môi trường kiểm thử hiện tại là Windows. Đây là các lệnh đọc thông tin hệ thống được tài liệu Linux hỗ trợ.
+The following commands are for **Linux** and require sysfs access and `numactl`/`numastat` utilities. They **were not run on a multi-NUMA-node Linux machine in this lesson**, because the test environment was Windows. These are standard system-inspection commands supported by Linux documentation.
 
 ~~~bash
-# Kiểm tra node, CPU lists, RAM và khoảng cách tương đối.
+# Check nodes, CPU lists, RAM, and relative distances.
 numactl --hardware
 
-# Chỉ số node đang online.
+# Online node indices.
 cat /sys/devices/system/node/online
 
-# Khoảng cách từ node0 tới các node khác (nếu node0 tồn tại).
+# Distances from node0 to other nodes (if node0 exists).
 cat /sys/devices/system/node/node0/distance
 
-# CPU thuộc node0.
+# CPUs belonging to node0.
 cat /sys/devices/system/node/node0/cpulist
 
-# Xem chính sách NUMA của tiến trình hiện tại.
+# Show NUMA policy of the current process.
 numactl --show
 ~~~
 
-Mẫu minh họa **giả định**, không phải output đã đo:
+**Hypothetical illustrative** sample, not measured output:
 
 ~~~text
 node 0 cpus: 0 1 2 3
@@ -275,62 +275,62 @@ node   0   1
   1:  20  10
 ~~~
 
-Khi đọc:
+When reading:
 
-- `node 0 cpus` là các CPU logic gắn với node0 ở mức hệ điều hành; nó **không phải toàn bộ số Java threads**.
-- `node distances` là ma trận **chi phí tương đối do OS công bố**; không thể biến `20` thành “20 ns latency” chỉ bằng cách đọc file này.
-- Một host báo **một NUMA node** không có kiểu truy cập “remote node khác” trong topology nhìn thấy của tiến trình; chạy G1 với NUMA flag không tự tạo node thứ hai.
-- Container/cpuset có thể làm **vùng CPU và memory nodes được phép** của tiến trình hẹp hơn topology toàn host; cần kiểm tra tài nguyên thực sự có thể dùng.
-- Node topology và memory placement là dữ liệu của OS/hardware, không phải property có sẵn qua `System.getProperty("numa.node")` trong Java SE.
+- `node 0 cpus` are the logical CPUs attached to node0 at the OS level; it is **not the total number of Java threads**.
+- `node distances` is a matrix of **relative costs reported by the OS**; you cannot turn `20` into "20 ns latency" just by reading this file.
+- A host reporting **one NUMA node** has no "other remote node" access in the process-visible topology; running G1 with a NUMA flag does not create a second node.
+- Containers/cpusets can make a process's **permitted CPUs and memory nodes** narrower than the full host topology; check what resources are actually usable.
+- Node topology and memory placement are OS/hardware data, not properties available via `System.getProperty("numa.node")` in Java SE.
 
-### Quan sát bộ nhớ của một tiến trình
+### Observing a Process's Memory
 
-Trên Linux có `numastat`:
+On Linux with `numastat`:
 
 ~~~bash
 numastat -p <PID>
 ~~~
 
-Ký hiệu `<PID>` là chỗ thay bằng ID tiến trình Java thật. Tùy version `numastat`, kết quả thống kê cách memory được phân bố theo node. Cần phân biệt **số trang đang nằm ở node nào** với **latency của từng lần truy cập**: lượng memory tại node A chưa chứng minh mọi CPU đọc nó đều ở node A.
+The `<PID>` placeholder should be replaced with the actual Java process ID. Depending on the `numastat` version, the output summarizes how memory is distributed across nodes. Distinguish **how many pages currently reside on which node** from **the latency of each access**: memory on node A does not prove every CPU reading it is on node A.
 
-Có thể phối hợp thông tin này với GC logs và số đo ứng dụng, nhưng đừng xem một dòng log `numa` là phép đo throughput độc lập.
+You can combine this information with GC logs and application metrics, but do not treat a single `numa` log line as a standalone throughput measurement.
 
-## 9. Cách làm thí nghiệm local và remote đúng mục tiêu
+## 9. How to Design Targeted Local and Remote Experiments
 
-Khi có máy **Linux thật sự nhiều NUMA node**, có thể dùng `numactl` để kiểm soát điều kiện thử nghiệm. Một phương pháp đơn giản là giữ CPU affinity của process ở node0, rồi thay chính sách memory node cho hai lần chạy.
+When you have a **real multi-NUMA-node Linux** machine, you can use `numactl` to control experimental conditions. A simple method is keeping the process's CPU affinity on node0 while changing the memory node policy across two runs.
 
-Ví dụ minh họa, **chỉ dùng trên máy đã xác minh node0 và node1 hợp lệ**, có đủ RAM, quyền cài đặt và hiệu ứng policy được chấp nhận:
+Illustrative example, **use only on machines where node0 and node1 are verified valid**, with sufficient RAM, permissions, and acceptable policy effects:
 
 ~~~bash
-# Ưu tiên CPU node0 và cấp bộ nhớ node0: điều kiện local giả định.
+# Prefer node0 CPUs and allocate memory on node0: hypothetical local condition.
 numactl --cpunodebind=0 --membind=0 \
   java -XX:+UseG1GC -Xms2g -Xmx2g -jar workload.jar
 
-# Vẫn CPU node0 nhưng buộc memory node1: điều kiện remote giả định.
+# Still node0 CPUs but force node1 memory: hypothetical remote condition.
 numactl --cpunodebind=0 --membind=1 \
   java -XX:+UseG1GC -Xms2g -Xmx2g -jar workload.jar
 ~~~
 
-**Không dùng hai lệnh này như cấu hình production chung.** `--membind` là một chính sách ràng buộc chặt; nếu node bị ràng buộc không đủ memory hoặc nằm ngoài cpuset được phép, việc cấp phát có thể thất bại. Với workload thực tế, process còn có JVM/GC threads, native memory, I/O và hoạt động OS; gọi một lần chạy là “local 100%” chỉ vì flag là **quá đơn giản hóa**.
+**Do not use these two commands as general production configurations.** `--membind` is a strict binding policy; if the bound node lacks memory or is outside the allowed cpuset, allocation can fail. In real workloads, a process also has JVM/GC threads, native memory, I/O, and OS activity; calling a run "100% local" just because of a flag is **oversimplifying**.
 
-Muốn kết luận đáng tin cần:
+For reliable conclusions, you need to:
 
-1. Xác nhận topology, RAM mỗi node, CPU affinity và vùng node process được phép dùng trước khi chạy.
-2. Giữ **cùng JDK/collector, heap, input, số worker threads, warmup và điều kiện tải** giữa các lần.
-3. Chạy đủ lâu để hết giai đoạn JVM warmup/JIT, đo nhiều lần, xem median, percentiles, biến thiên và tài nguyên.
-4. Đo **chỉ số quan trọng với ứng dụng**: throughput, p95/p99 latency, GC pause time, CPU utilization, page faults và memory bandwidth nếu công cụ cho phép.
-5. Quan sát `numastat -p PID` hoặc hệ thống giám sát tương đương, để kiểm tra thực sự có khác biệt memory placement.
-6. Tránh cache benchmark quá nhỏ; dữ liệu phải có mô hình truy cập phù hợp với DRAM hoặc ứng dụng thật.
-7. Sau khi xác định khác biệt local/remote phần cứng, mới so sánh thêm **G1 với `UseNUMA` bật/tắt** trong điều kiện được kiểm soát.
-8. Ghi nhận các yếu tố ngoài JVM: Linux NUMA balancing, process migration, cgroup/cpuset, shared host contention, huge pages và kernel version.
+1. Verify topology, RAM per node, CPU affinity, and the node set the process is permitted to use before running.
+2. Keep the **same JDK/collector, heap, input, worker thread count, warmup, and load conditions** across runs.
+3. Run long enough to get past JVM warmup/JIT, measure multiple times, and examine medians, percentiles, variance, and resources.
+4. Measure **metrics that matter to the application**: throughput, p95/p99 latency, GC pause time, CPU utilization, page faults, and memory bandwidth if tools allow.
+5. Observe `numastat -p PID` or equivalent monitoring to verify there is actually a difference in memory placement.
+6. Avoid benchmarks whose data fits entirely in cache; data must have access patterns representative of DRAM or real applications.
+7. Only after establishing the hardware local/remote difference should you additionally compare **G1 with `UseNUMA` on/off** under controlled conditions.
+8. Record factors outside the JVM: Linux NUMA balancing, process migration, cgroup/cpuset, shared host contention, huge pages, and kernel version.
 
-**Quan trọng:** so sánh local/remote bằng `numactl` là một loại thí nghiệm; so sánh `-XX:+UseNUMA` với `-XX:-UseNUMA` là một loại khác. Không trộn hai kết quả để tuyên bố G1 “giảm X% remote latency” nếu chưa phân biệt chi phí phần cứng và tác dụng của collector.
+**Important:** comparing local/remote using `numactl` is one type of experiment; comparing `-XX:+UseNUMA` against `-XX:-UseNUMA` is another. Do not mix the two results to claim G1 "reduces remote latency by X%" without distinguishing hardware cost from collector behavior.
 
-## 10. Chương trình Java 17+ số 2: xác nhận đang chạy G1, không tự nhận mình đo NUMA
+## 10. Java 17+ Program #2: Confirming G1 Is Active Without Claiming to Measure NUMA
 
-Java SE có API chuẩn để quan sát **GC beans, heap và CPU count**, nhưng không có API portable được bảo đảm có thể trả **NUMA node của mọi Java object**. Chương trình sau chỉ xác nhận môi trường G1 và nói rõ giới hạn đó.
+Java SE has standard APIs to observe **GC beans, heap, and CPU count**, but no guaranteed portable API that returns the **NUMA node of every Java object**. The following program only verifies the G1 environment and explicitly states that limitation.
 
-Tạo file **`G1EnvironmentDemo.java`**:
+Create file **`G1EnvironmentDemo.java`**:
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -361,14 +361,14 @@ public class G1EnvironmentDemo {
 }
 ~~~
 
-Biên dịch và chạy trên HotSpot/OpenJDK JDK 17+:
+Compile and run on HotSpot/OpenJDK JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 G1EnvironmentDemo.java
 java -XX:+UseG1GC -Xmx256m G1EnvironmentDemo
 ~~~
 
-**Stdout đã kiểm tra trên HotSpot/OpenJDK:**
+**Verified stdout on HotSpot/OpenJDK:**
 
 ~~~text
 g1Selected=true
@@ -377,136 +377,136 @@ processorsPositive=true
 numaNodeFromStandardJavaAPI=not-exposed
 ~~~
 
-Giải thích:
+Explanation:
 
-- `ManagementFactory.getGarbageCollectorMXBeans()` cho metadata GC của JVM; trong HotSpot với G1, GC beans có tên bắt đầu `"G1 "`.
-- `heapMaxPositive=true` xác nhận `-Xmx256m` cho giới hạn heap dương; nó **không** xác định page memory thuộc node nào.
-- `processorsPositive=true` chỉ xác nhận JVM thấy số processors lớn hơn 0; nó **không** nói có bao nhiêu NUMA nodes, vì CPU count không đồng nghĩa node count.
-- Dòng `numaNodeFromStandardJavaAPI=not-exposed` là thông báo có chủ đích để phân biệt thông tin quản lý JVM với topology/physical placement. Nó không phải kết quả của một truy vấn API nào tự tìm node của object.
-- Tên GC beans là thông tin triển khai có thể khác với JVM khác. Ví dụ này nhắm HotSpot/OpenJDK; điều kiện `startsWith("G1 ")` **không phải chuẩn nhận dạng mọi GC trên mọi máy ảo Java**.
+- `ManagementFactory.getGarbageCollectorMXBeans()` provides JVM GC metadata; in HotSpot with G1, GC bean names start with `"G1 "`.
+- `heapMaxPositive=true` confirms `-Xmx256m` yields a positive heap limit; it does **not** determine which node memory pages belong to.
+- `processorsPositive=true` only confirms the JVM sees more than 0 processors; it does **not** tell how many NUMA nodes exist, because CPU count does not equal node count.
+- The line `numaNodeFromStandardJavaAPI=not-exposed` is an intentional message distinguishing JVM management info from topology/physical placement. It is not the result of an API query that finds an object's node.
+- GC bean names are implementation details that may differ on other JVMs. This example targets HotSpot/OpenJDK; the `startsWith("G1 ")` check **is not a universal standard for identifying every GC across all Java virtual machines**.
 
-Nói cách khác: chương trình có thể xác nhận **G1 được chọn**, nhưng không thể dùng `ManagementFactory` đơn độc để tuyên bố các object đang nằm ở node0 hoặc tỷ lệ local/remote access.
+In other words: the program can confirm **G1 is selected**, but `ManagementFactory` alone cannot be used to claim objects reside on node0 or to measure the local/remote access ratio.
 
-## 11. Khi nào NUMA locality giúp và khi nào không rõ lợi ích?
+## 11. When Does NUMA Locality Help and When Is the Benefit Unclear?
 
-NUMA locality có khả năng đáng quan tâm khi:
+NUMA locality is likely worth considering when:
 
-- Máy có nhiều NUMA nodes vật lý/logic **thực sự được process sử dụng**, chứ không chỉ nhiều core trong cùng node.
-- Heap/object working set lớn và có nhiều truy cập DRAM, khiến cost của remote memory dễ thể hiện.
-- Nhiều thread phân bổ và tiêu thụ phần lớn dữ liệu gần nơi chúng chạy; locality có thể tối ưu theo những nhóm đó.
-- Remote link hoặc bandwidth đang bị tải, và profiler/OS counters cho thấy remote accesses đáng kể.
-- Có thể kiểm soát placement hoặc ít nhất đo xác thực ảnh hưởng của điều chỉnh NUMA.
+- The machine has multiple physical/logical NUMA nodes **actually used by the process**, not merely many cores within one node.
+- The heap/object working set is large with heavy DRAM access, making remote memory costs visible.
+- Many threads allocate and consume most data near where they run; locality can optimize along those groupings.
+- Remote links or bandwidth are under load, and profilers/OS counters show significant remote accesses.
+- Placement can be controlled or at least the impact of NUMA tuning can be measured and verified.
 
-Có thể **ít cải thiện hoặc khó chứng minh** khi:
+It may offer **little improvement or be hard to prove** when:
 
-- Chỉ có một node khả dụng, hoặc container/cpuset giới hạn chỉ một node.
-- Working set chủ yếu nằm trong CPU caches, ít truy cập RAM.
-- Object được chia sẻ rộng khắp giữa threads của nhiều node; không có một vị trí “local cho tất cả”.
-- Scheduler thường chuyển thread, OS tự cân bằng memory pages hoặc GC di chuyển object.
-- Tắc nghẽn thật nằm ở lock contention, IO, database, network hoặc algorithm, không phải NUMA.
-- Chi phí ép affinity, migration và mất khả năng cân bằng tải lớn hơn lợi ích local memory.
-- Tải/hệ điều hành không hỗ trợ hoặc bỏ qua `UseNUMA`, dù option được truyền.
+- Only one node is available, or a container/cpuset restricts to one node.
+- The working set mostly fits in CPU caches with little RAM access.
+- Objects are widely shared across threads on multiple nodes; there is no single "local for all" location.
+- The scheduler frequently migrates threads, the OS auto-balances memory pages, or GC relocates objects.
+- The real bottleneck is lock contention, I/O, database, network, or algorithms, not NUMA.
+- The overhead of enforcing affinity, migration, and lost load-balancing outweighs local memory gains.
+- The workload/OS does not support or ignores `UseNUMA`, even when the option is passed.
 
-Không nên đưa ra một số phần trăm cải thiện cố định cho mọi ứng dụng. JEP 345 và các benchmark lịch sử giúp giải thích **tiềm năng** của NUMA-aware allocation, nhưng **không thay thế phép đo riêng cho ứng dụng đang vận hành trên JDK/OS/hardware hiện tại**.
+Do not cite a fixed improvement percentage for all applications. JEP 345 and historical benchmarks help explain the **potential** of NUMA-aware allocation, but **do not replace dedicated measurements for your running application on your current JDK/OS/hardware**.
 
-## 12. Các lỗi hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-**Lỗi 1 — “NUMA node là một core.”**  
-Sai. Node thường bao gồm nhiều CPUs/cpu threads và một vùng bộ nhớ; không thể đếm core rồi suy ra số NUMA nodes.
+**Mistake 1 — "A NUMA node is one core."**  
+False. A node typically includes multiple CPUs/CPU threads and a memory region; you cannot count cores to deduce the number of NUMA nodes.
 
-**Lỗi 2 — “NUMA node luôn bằng một CPU socket.”**  
-Không nhất thiết. Cấu hình phần cứng, BIOS/firmware và OS có thể chia node khác ranh giới socket.
+**Mistake 2 — "A NUMA node always equals one CPU socket."**  
+Not necessarily. Hardware configuration, BIOS/firmware, and the OS can partition nodes differently from socket boundaries.
 
-**Lỗi 3 — “Node0 luôn có RAM gần mọi CPU.”**  
-Sai. Local/remote là quan hệ theo CPU đang thực thi. Node0 local với CPU của node0, nhưng remote với CPU ở node khác.
+**Mistake 3 — "Node0 always has RAM close to every CPU."**  
+False. Local/remote is relative to the executing CPU. Node0 is local to CPUs on node0, but remote to CPUs on other nodes.
 
-**Lỗi 4 — “NUMA distance=20 nghĩa là 20 ns.”**  
-Sai. Dữ liệu `distance` của Linux là **chỉ số khoảng cách tương đối**, không trực tiếp là phép đo latency.
+**Mistake 4 — "NUMA distance=20 means 20 ns."**  
+False. Linux `distance` data is a **relative distance metric**, not a direct latency measurement.
 
-**Lỗi 5 — “Thread tạo object rồi thì object luôn gần thread.”**  
-Sai. Thread có thể chuyển node, GC có thể di chuyển object, OS có thể đặt/migrate pages và data có thể chia sẻ giữa nhiều nodes.
+**Mistake 5 — "Once a thread creates an object, the object always stays near the thread."**  
+False. The thread can migrate nodes, GC can move the object, the OS can place/migrate pages, and data can be shared across multiple nodes.
 
-**Lỗi 6 — “JEP 345 làm mọi old object trong G1 luôn local.”**  
-Sai. Cải tiến ban đầu tập trung vào locality của young generation; không có bảo đảm tổng quát như vậy. Các heuristic cụ thể có thể thay đổi theo JDK.
+**Mistake 6 — "JEP 345 makes all old objects in G1 always local."**  
+False. The initial enhancement focuses on young generation locality; there is no such universal guarantee. Specific heuristics can evolve across JDK versions.
 
-**Lỗi 7 — “Bật `UseNUMA` tức chắc chắn đang có NUMA optimization.”**  
-Sai. Cần xác nhận cờ hiệu lực và topology hỗ trợ. Một JVM có thể báo `UseNUMA=false` trong thực tế mặc dù dòng lệnh có yêu cầu bật.
+**Mistake 7 — "Enabling `UseNUMA` means NUMA optimization is definitely active."**  
+False. You must verify the effective flag and supporting topology. A JVM may report `UseNUMA=false` in practice even though the command line requested it.
 
-**Lỗi 8 — “Nếu heap có nhiều regions thì chắc chắn mỗi region là một NUMA node.”**  
-Sai. Heap regions là đơn vị quản lý của G1; NUMA nodes là topology của OS/hardware. Một node chứa nhiều regions và mỗi region có nhiều OS pages.
+**Mistake 8 — "If the heap has many regions, each region must be a NUMA node."**  
+False. Heap regions are G1's management unit; NUMA nodes are OS/hardware topology. One node contains many regions, and each region spans multiple OS pages.
 
-**Lỗi 9 — “Càng ép mọi thread về một node càng tốt.”**  
-Không hẳn. Nếu node quá tải hoặc thiếu RAM, ép affinity/membind có thể làm giảm throughput hoặc lỗi allocation.
+**Mistake 9 — "Forcing all threads onto one node is always better."**  
+Not necessarily. If the node becomes overloaded or runs low on RAM, forcing affinity/membind can reduce throughput or cause allocation failures.
 
-**Lỗi 10 — “Chạy microbenchmark mảng nhỏ là đo được NUMA DRAM.”**  
-Không đáng tin. Mảng có thể chủ yếu nằm trong CPU cache; JVM JIT, warmup, prefetch và concurrent load dễ chi phối số đo.
+**Mistake 10 — "Running a small-array microbenchmark measures NUMA DRAM."**  
+Unreliable. The array may reside mainly in CPU cache; JVM JIT, warmup, prefetching, and concurrent load easily dominate the measurement.
 
-**Lỗi 11 — “`-XX:+UseG1GC` tự bật mọi tối ưu NUMA.”**  
-Không được suy ra vậy. Giá trị và hiệu lực của `UseNUMA` phụ thuộc GC/JVM/OS, cần kiểm tra riêng.
+**Mistake 11 — "`-XX:+UseG1GC` automatically enables all NUMA optimizations."**  
+Do not infer that. The value and effectiveness of `UseNUMA` depend on GC/JVM/OS and must be checked separately.
 
-**Lỗi 12 — “`numastat -p` cho ta latency của từng Java object.”**  
-Không. Nó cho thống kê phân bố bộ nhớ của process, không trả độ trễ của từng phép truy cập hoặc nút của một object Java tùy ý.
+**Mistake 12 — "`numastat -p` gives us per-Java-object latency."**  
+No. It gives process memory distribution statistics, not per-access latency or the node of an arbitrary Java object.
 
-**Lỗi 13 — “Remote RAM lúc nào cũng chậm đúng một hệ số.”**  
-Sai. CPU caches, interconnect, memory bandwidth, topology và tải quyết định hiệu năng thực tế.
+**Mistake 13 — "Remote RAM is always slower by an exact fixed factor."**  
+False. CPU caches, interconnects, memory bandwidth, topology, and load determine real performance.
 
-**Lỗi 14 — “Thấy benchmark cải thiện là do G1 NUMA.”**  
-Chưa chắc. Phải so sánh cùng JDK/heap/workload và phân biệt thay đổi NUMA policy, GC, topology/CPU affinity và nguồn nhiễu.
+**Mistake 14 — "Seeing a benchmark improve means it was caused by G1 NUMA."**  
+Not necessarily. You must compare the same JDK/heap/workload and separate changes in NUMA policy, GC, topology/CPU affinity, and noise sources.
 
-## 13. Checklist thực tế khi xử lý hiệu năng G1 + NUMA
+## 13. Practical Checklist When Handling G1 + NUMA Performance
 
-1. **Xác định topology**: ít nhất bao nhiêu NUMA nodes, CPUs thuộc node nào, RAM khả dụng của từng node?
-2. **Xác định workload**: heap lớn hay nhỏ, object locality theo thread có rõ không, hay data chia sẻ rộng?
-3. **Kiểm tra G1**: xác minh `UseG1GC` và phiên bản JVM thay vì giả định chỉ từ lệnh `java`.
-4. **Kiểm tra `UseNUMA` thực tế**: xem `PrintFlagsFinal` và log, không dựa riêng vào option đầu vào.
-5. **Xem OS policy**: affinity, cpuset/container, NUMA balancing, page placement và quyền tài nguyên.
-6. **Đo trước khi thay**: throughput, tail latency, GC pauses, CPU utilization, memory bandwidth và phân bố memory per node.
-7. **Đặt giả thuyết có thể kiểm chứng**: ví dụ “remote traffic cao khi các worker của node1 liên tục đọc data ở node0”.
-8. **Thay một yếu tố mỗi lần**: mặc định, `UseNUMA` bật, `UseNUMA` tắt hoặc policy node trong những đợt riêng; không trộn thay đổi heap và số threads tùy tiện.
-9. **Lặp lại phép thử**: warmup đủ, lấy nhiều samples, đo độ biến thiên và loại các lần có nhiễu tải.
-10. **Xem trade-off**: locality có thể tốt hơn nhưng fairness, throughput, GC pause hoặc resource utilization có thể xấu đi.
-11. **Tránh tối ưu máy đơn node**: nếu không có remote node hữu dụng, việc ép NUMA không có mục đích rõ.
-12. **Ghi nhận JDK/OS/hardware**: các con số benchmark phải kèm môi trường; không hứa kết quả giống trên máy khác.
+1. **Identify topology**: at least how many NUMA nodes, which CPUs belong to which node, and available RAM per node?
+2. **Identify workload**: is the heap large or small, is per-thread object locality clear, or is data widely shared?
+3. **Check G1**: verify `UseG1GC` and JVM version instead of assuming from the `java` command alone.
+4. **Check actual `UseNUMA`**: inspect `PrintFlagsFinal` and logs, do not rely solely on the input option.
+5. **Inspect OS policy**: affinity, cpuset/container, NUMA balancing, page placement, and resource limits.
+6. **Measure before changing**: throughput, tail latency, GC pauses, CPU utilization, memory bandwidth, and per-node memory distribution.
+7. **Form a testable hypothesis**: e.g., "remote traffic is high when node1 workers continuously read data on node0."
+8. **Change one factor at a time**: default, `UseNUMA` on, `UseNUMA` off, or node policy in separate runs; do not arbitrarily mix heap and thread count changes.
+9. **Repeat trials**: warm up sufficiently, collect multiple samples, measure variance, and discard noisy runs with external load.
+10. **Assess trade-offs**: locality may improve while fairness, throughput, GC pauses, or resource utilization degrade.
+11. **Avoid optimizing single-node machines**: if there is no useful remote node, forcing NUMA has no clear purpose.
+12. **Document JDK/OS/hardware**: benchmark numbers must include the environment; do not promise identical results on another machine.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** CPU thuộc node0 đọc RAM node1 là local hay remote?  
-**Đáp án:** **Remote**, vì CPU và bộ nhớ thuộc hai node khác nhau.
+**Question 1.** A CPU on node0 reads RAM on node1—is this local or remote?  
+**Answer:** **Remote**, because the CPU and memory belong to two different nodes.
 
-**Câu 2.** Nếu thread chuyển từ CPU node0 sang CPU node1 nhưng dữ liệu vẫn nằm ở RAM node0, locality có thể đổi không?  
-**Đáp án:** **Có**. Dữ liệu vốn local với CPU node0 có thể trở thành remote với CPU node1.
+**Question 2.** If a thread moves from CPU node0 to CPU node1 while the data remains on RAM node0, can locality change?  
+**Answer:** **Yes**. Data that was local to CPU node0 can become remote to CPU node1.
 
-**Câu 3.** `numactl --hardware` cho hai node với distances 10 và 20 có nghĩa remote latency là 20 ns không?  
-**Đáp án:** **Không**. Đây là giá trị khoảng cách tương đối do hệ điều hành cung cấp, không phải nanosecond.
+**Question 3.** `numactl --hardware` shows two nodes with distances 10 and 20; does this mean remote latency is 20 ns?  
+**Answer:** **No**. These are relative distance values provided by the operating system, not nanoseconds.
 
-**Câu 4.** JEP 345 được đưa vào JDK nào và nhằm cải thiện gì?  
-**Đáp án:** JDK 14. Nó làm G1 hiểu NUMA tốt hơn khi cấp phát/giữ object trẻ để tăng khả năng local memory access.
+**Question 4.** Which JDK introduced JEP 345, and what does it aim to improve?  
+**Answer:** JDK 14. It makes G1 more NUMA-aware when allocating/retaining young objects to increase the chance of local memory access.
 
-**Câu 5.** Chạy `-XX:+UseNUMA` đã chứng minh mọi object local chưa?  
-**Đáp án:** **Chưa**. Cần kiểm tra cờ có hiệu lực, topology, OS placement và workload; cơ chế chỉ cố tối ưu.
+**Question 5.** Does running `-XX:+UseNUMA` prove every object is local?  
+**Answer:** **No**. You must check whether the flag is effective, topology, OS placement, and workload; the mechanism only attempts to optimize.
 
-**Câu 6.** Java `GarbageCollectorMXBean` có trả NUMA node của một object bất kỳ không?  
-**Đáp án:** **Không**. Nó dùng để quan sát thông tin GC, không phải API portable để truy vấn physical page mapping.
+**Question 6.** Does Java's `GarbageCollectorMXBean` return the NUMA node of an arbitrary object?  
+**Answer:** **No**. It is used to observe GC information, not as a portable API to query physical page mapping.
 
-**Câu 7.** Nhiều core trên một NUMA node có nghĩa là nhiều NUMA nodes không?  
-**Đáp án:** **Không**. Số core và số NUMA nodes là hai thông số khác nhau.
+**Question 7.** Do many cores on one NUMA node mean multiple NUMA nodes?  
+**Answer:** **No**. Core count and NUMA node count are two distinct metrics.
 
-**Câu 8.** Vì sao benchmark object array nhỏ không đủ kết luận remote DRAM chậm bao nhiêu?  
-**Đáp án:** Dữ liệu có thể nằm trong CPU cache; cần phương pháp đo phù hợp và kiểm soát CPU/memory placement.
+**Question 8.** Why is a small object array benchmark insufficient to conclude how much slower remote DRAM is?  
+**Answer:** The data may sit in CPU cache; proper measurement methodology and control over CPU/memory placement are required.
 
-**Câu 9.** `numastat -p PID` báo pages ở node0. Có chắc mọi truy cập đều local không?  
-**Đáp án:** **Không**. Thread có thể chạy ở các node khác nhau; thống kê placement không đo riêng từng access.
+**Question 9.** `numastat -p PID` reports pages on node0. Are all accesses guaranteed to be local?  
+**Answer:** **No**. Threads may run on different nodes; placement statistics do not measure each individual access.
 
-**Câu 10.** Khi nào không nên chủ động ép `numactl --membind`?  
-**Đáp án:** Khi chưa xác minh nodes/đủ RAM/quyền, khi workload chưa được đo, hoặc trong production nơi ràng buộc có thể gây thiếu RAM và giảm khả năng cân bằng tải.
+**Question 10.** When should you avoid actively forcing `numactl --membind`?  
+**Answer:** When nodes/sufficient RAM/permissions have not been verified, when the workload has not been measured, or in production where strict binding can cause out-of-memory failures and reduce load-balancing capability.
 
-## Tài liệu chính thức và đọc thêm
+## Official Documentation and Further Reading
 
-- **OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1** (bổ sung trong JDK 14): https://openjdk.org/jeps/345
-- **Oracle JDK 14 Release Notes — JEP 345**: mô tả mục tiêu G1 young NUMA locality, sự khác biệt Old/Humongous và cờ `-XX:+UseNUMA`: https://www.oracle.com/java/technologies/javase/14-relnote-issues.html
-- **Oracle JDK 25 — Java Command**: `-XX:+UseNUMA` còn được hỗ trợ, default phụ thuộc collector; `-XX:+UseG1GC` và unified logging: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- **Oracle JDK 25 — Garbage-First (G1) Garbage Collector**: heap regions, young/old, evacuation và pause/throughput trade-off: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
-- **Oracle Java SE 17 — G1 GC Tuning**: khuyến nghị bắt đầu từ mặc định, đo workload thật trước khi tuning: https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html
-- **Linux manual — numactl(8)**: `--hardware`, `--cpunodebind`, `--membind`, `--localalloc` và `--show`: https://man7.org/linux/man-pages/man8/numactl.8.html
+- **OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1** (added in JDK 14): https://openjdk.org/jeps/345
+- **Oracle JDK 14 Release Notes — JEP 345**: describes G1 young NUMA locality goals, Old/Humongous differences, and the `-XX:+UseNUMA` flag: https://www.oracle.com/java/technologies/javase/14-relnote-issues.html
+- **Oracle JDK 25 — Java Command**: `-XX:+UseNUMA` remains supported, default depends on collector; `-XX:+UseG1GC` and unified logging: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- **Oracle JDK 25 — Garbage-First (G1) Garbage Collector**: heap regions, young/old, evacuation, and pause/throughput trade-offs: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
+- **Oracle Java SE 17 — G1 GC Tuning**: recommends starting with defaults and measuring real workloads before tuning: https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html
+- **Linux manual — numactl(8)**: `--hardware`, `--cpunodebind`, `--membind`, `--localalloc`, and `--show`: https://man7.org/linux/man-pages/man8/numactl.8.html
 - **Linux kernel sysfs ABI — node distance/cpulist/meminfo**: https://www.kernel.org/doc/html/latest/admin-guide/abi-stable-files.html
-- **Linux manual — numa(3)**: NUMA node, memory policies và first-touch/page fault: https://man7.org/linux/man-pages/man3/numa.3.html
+- **Linux manual — numa(3)**: NUMA nodes, memory policies, and first-touch/page faults: https://man7.org/linux/man-pages/man3/numa.3.html

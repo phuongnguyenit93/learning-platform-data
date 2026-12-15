@@ -1,60 +1,60 @@
-# Chọn JDK còn được hỗ trợ để học cú pháp Java chính thức (bối cảnh Java 14)
+# Choosing a Still-Supported JDK to Learn Standard Java Syntax (Java 14 Context)
 
-> **Phạm vi:** Java 14 là mốc lịch sử của ngôn ngữ, không phải phiên bản JDK nên cài đặt cho việc học mới. Bài này hướng dẫn chọn JDK đang nhận bản cập nhật, nhận diện cú pháp đã trở thành tính năng chính thức và kiểm tra mã bằng trình biên dịch hiện đại. Thông tin hỗ trợ phiên bản được đối chiếu tại **tháng 11/2026**.
+> **Scope:** Java 14 is a historical milestone of the language, not a JDK version you should install for new learning. This lesson guides you through choosing a JDK that still receives updates, identifying syntax that became a permanent feature, and verifying code with a modern compiler. Version support information is verified as of **November 2026**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phiên bản ngôn ngữ Java**, **JDK dùng để phát triển** và **phiên bản Java mà chương trình nhắm tới**.
-2. Chọn JDK có chính sách cập nhật phù hợp, thay vì cài JDK 14 đã hết vòng đời hỗ trợ thông thường.
-3. Nhận biết cú pháp nào **đã chính thức** tại Java 14, cú pháp nào chỉ ở giai đoạn **preview** khi đó nhưng đã chính thức ở phiên bản sau.
-4. Dùng `java`, `javac` và `javac --release` để kiểm chứng ví dụ mà không cần bật tính năng thử nghiệm.
+1. Distinguish the **Java language version**, the **JDK used for development**, and the **Java version a program targets**.
+2. Choose a JDK with an appropriate update policy, instead of installing JDK 14 whose regular support lifecycle has ended.
+3. Identify which syntax was **already permanent** in Java 14, and which syntax was only in **preview** at the time but became permanent in later releases.
+4. Use `java`, `javac`, and `javac --release` to verify examples without enabling experimental features.
 
-## 2. Ba khái niệm cần tách bạch
+## 2. Three concepts to keep separate
 
-- **Java SE / phiên bản ngôn ngữ:** tập cú pháp và API được đặc tả cho một mốc phát hành, chẳng hạn Java 14, 17, 21 hay 25. Cú pháp đã được chuẩn hóa ở Java 14 thường vẫn là một phần của Java hiện đại.
-- **JDK (Java Development Kit):** bộ công cụ gồm `javac` để biên dịch, `java` để chạy và các công cụ phát triển khác. Một JDK mới có thể biên dịch mã dùng cú pháp cũ khi phiên bản đích còn được trình biên dịch hỗ trợ.
-- **Phiên bản đích (target/release):** quy định mã nguồn, API và định dạng bytecode được phép sử dụng khi biên dịch. Phiên bản JDK đang cài có thể **mới hơn** phiên bản đích của bài thực hành.
+- **Java SE / language version:** the set of syntax and APIs specified for a release milestone, such as Java 14, 17, 21, or 25. Syntax standardized in Java 14 generally remains part of modern Java.
+- **JDK (Java Development Kit):** the toolset including `javac` for compiling, `java` for running, and other development tools. A newer JDK can compile code using older syntax as long as the target version is still supported by the compiler.
+- **Target/release version:** specifies the source code, APIs, and bytecode format permitted during compilation. The installed JDK version can be **newer** than the target version of your exercise.
 
-Ví dụ: cài **JDK 25** rồi biên dịch ví dụ `switch` với `--release 14`. Bạn đang dùng trình biên dịch được cập nhật để kiểm tra quy tắc của Java 14; bạn **không cần** cài hoặc chạy JDK 14.
+For example: install **JDK 25**, then compile a `switch` example with `--release 14`. You are using an up-to-date compiler to enforce Java 14 rules; you **do not need** to install or run JDK 14.
 
-**LTS (Long-Term Support)** là chính sách duy trì bản cập nhật của nhà cung cấp bản phân phối JDK, không phải một loại cú pháp Java. Hai bản phân phối cùng mang số phiên bản 21 có thể có thời hạn cập nhật, giấy phép và kênh hỗ trợ khác nhau.
+**LTS (Long-Term Support)** is an update-maintenance policy offered by a JDK distribution vendor, not a kind of Java syntax. Two distributions carrying the same version number 21 can have different update windows, licenses, and support channels.
 
-## 3. Nên chọn JDK nào ở thời điểm hiện tại?
+## 3. Which JDK should you choose right now?
 
-| Trường hợp | Lựa chọn | Lý do |
+| Scenario | Choice | Reason |
 | --- | --- | --- |
-| Bắt đầu học mới, muốn một JDK dùng lâu dài | **JDK 25 LTS**, lấy bản vá mới nhất từ nhà cung cấp uy tín | Là nhánh LTS mới nhất tại tháng 11/2026; hỗ trợ cú pháp chính thức của các phiên bản cũ và hiện đại. |
-| Giáo trình, IDE hoặc dự án đang chuẩn hóa ở Java 21 | **JDK 21 LTS** còn được nhà cung cấp cập nhật | Đủ để học `switch` Java 14 và các cú pháp chính thức đến Java 21; tránh thay đổi phiên bản dự án tùy tiện. |
-| Dự án đang bắt buộc tương thích Java 17 | **JDK 17 LTS** có cập nhật hợp lệ | Phù hợp yêu cầu dự án; không cần nâng phiên bản chỉ để học `switch` Java 14. |
-| Muốn khám phá phát hành tính năng mới nhất | JDK 27 hiện là nhánh phát hành ngắn hạn | Có thể dùng riêng để thử tính năng mới, nhưng không phải lựa chọn mặc định cho môi trường học dài hạn. |
-| Định cài JDK 14 vì tên module là “Java 14” | **Không chọn làm JDK chính** | Java 14 là phát hành non-LTS năm 2020, đã bị các bản phát hành tiếp theo thay thế trong lịch hỗ trợ thông thường. |
+| Starting fresh, wanting a JDK for long-term use | **JDK 25 LTS**, using the latest patch from a reputable vendor | The latest LTS branch as of November 2026; supports permanent syntax from older and modern releases. |
+| Curriculum, IDE, or project standardized on Java 21 | **JDK 21 LTS** still updated by the vendor | Sufficient to learn Java 14 `switch` and permanent syntax up through Java 21; avoids changing project versions arbitrarily. |
+| Project requiring Java 17 compatibility | **JDK 17 LTS** with active updates | Matches project requirements; no need to upgrade just to learn Java 14 `switch`. |
+| Wanting to explore the newest feature release | JDK 27 is currently the short-term feature release | Can be used separately to try new features, but not the default choice for a long-term learning environment. |
+| Planning to install JDK 14 because the module is named "Java 14" | **Do not choose as primary JDK** | Java 14 was a 2020 non-LTS release, superseded by subsequent releases in the standard support schedule. |
 
-**Quy tắc chọn nhanh:** nếu không bị ràng buộc bởi giáo trình/dự án, chọn **JDK 25 LTS**; nếu môi trường yêu cầu Java 21 thì chọn **JDK 21 LTS**. Luôn kiểm tra **chính sách cập nhật của đúng bản phân phối** trước khi cài. Với Oracle JDK, điều khoản cấp phép các bản cập nhật cũng phụ thuộc dòng phiên bản; chẳng hạn các bản cập nhật Oracle JDK 21 từ tháng 10/2026 chuyển sang điều khoản OTN. Đây là lý do cần đọc điều khoản của nhà cung cấp, không suy luận quyền sử dụng chỉ từ nhãn “LTS”.
+**Quick selection rule:** if unconstrained by a syllabus or project, choose **JDK 25 LTS**; if your environment requires Java 21, choose **JDK 21 LTS**. Always check the **update policy of the exact distribution** before installing. With Oracle JDK, update licensing terms also depend on the version line; for instance, Oracle JDK 21 updates starting in October 2026 transition to OTN terms. This is why you should read the vendor's terms rather than inferring usage rights solely from the "LTS" label.
 
-Có thể tham khảo **Eclipse Temurin** (Adoptium) hoặc JDK do nhà cung cấp dự án/đơn vị đào tạo chỉ định. Chọn đúng hệ điều hành và kiến trúc máy (`x64` hoặc `ARM64`), đúng dòng LTS và **bản cập nhật bảo mật mới nhất** của dòng đó. Tải từ trang chính thức; tránh các bộ cài JDK 14 không còn được bảo trì chỉ để chạy ví dụ cũ.
+Consider **Eclipse Temurin** (Adoptium) or a JDK designated by your project or training provider. Choose the right operating system and machine architecture (`x64` or `ARM64`), the right LTS line, and the **latest security update** of that line. Download from official sites; avoid unmaintained JDK 14 installers just to run old examples.
 
-## 4. Java 14 đã chính thức hóa cú pháp nào?
+## 4. Which syntax did Java 14 make permanent?
 
-Một tính năng **preview** có thể thay đổi cú pháp hoặc bị rút lại ở các bản kế tiếp. Vì vậy, hãy dạy và sử dụng **hình thức đã chính thức** ở bản Java hiện đại, đồng thời ghi đúng mốc mà nó trở thành chính thức.
+A **preview** feature may change syntax or be withdrawn in subsequent releases. Therefore, teach and use the **permanent form** in modern Java while noting the exact milestone when it became permanent.
 
-| Cú pháp / tính năng | Trạng thái ở Java 14 | Chính thức từ | Cách hiểu khi học hôm nay |
+| Syntax / feature | Status in Java 14 | Permanent since | How to understand it when learning today |
 | --- | --- | --- | --- |
-| `switch` expression, nhánh `case ... ->`, `yield` | **Chính thức** | **Java 14** (JEP 361) | Trọng tâm cú pháp mới chính thức ở Java 14; dùng được với JDK 17/21/25. |
-| Text block `"""..."""` | Preview lần hai | **Java 15** (JEP 378) | Học theo ngữ nghĩa chính thức từ Java 15, không sao chép hướng dẫn preview của Java 14. |
-| `record` | Preview | **Java 16** (JEP 395) | Cú pháp `record` ngày nay là chính thức, nhưng không được khẳng định là chính thức từ Java 14. |
-| Pattern matching cho `instanceof` | Preview | **Java 16** (JEP 394) | Dùng cú pháp chính thức khi phiên bản đích từ Java 16 trở lên. |
-| `sealed` class/interface | Chưa chính thức ở Java 14 | **Java 17** (JEP 409) | Cú pháp hiện hành; không gán nhầm vào các tính năng đã chính thức ở Java 14. |
-| Record patterns và pattern matching cho `switch` | Chưa chính thức ở Java 14 | **Java 21** (JEP 440, 441) | Phân biệt với `switch` expression Java 14: cùng từ khóa nhưng là khả năng ngôn ngữ khác. |
+| `switch` expression, `case ... ->` branches, `yield` | **Permanent** | **Java 14** (JEP 361) | Core permanent new syntax in Java 14; works with JDK 17/21/25. |
+| Text block `"""..."""` | Second preview | **Java 15** (JEP 378) | Learn the permanent Java 15+ semantics, rather than copying Java 14 preview guides. |
+| `record` | Preview | **Java 16** (JEP 395) | `record` syntax is permanent today, though it must not be claimed as permanent in Java 14. |
+| Pattern matching for `instanceof` | Preview | **Java 16** (JEP 394) | Use the permanent syntax when the target version is Java 16 or later. |
+| `sealed` class/interface | Not permanent in Java 14 | **Java 17** (JEP 409) | Current syntax; do not misattribute it to features finalized in Java 14. |
+| Record patterns and pattern matching for `switch` | Not permanent in Java 14 | **Java 21** (JEP 440, 441) | Distinguish from Java 14 `switch` expressions: same keyword, different language capability. |
 
-**Kết luận kỹ thuật:** trong các thay đổi cú pháp nổi bật của Java 14, **`switch` expressions là tính năng đã chính thức hóa ở chính mốc 14**. Các nội dung khác trong bảng vẫn hữu ích ngày nay ở **dạng chính thức sau này**, nhưng không nên dạy cú pháp preview cũ hoặc yêu cầu bật `--enable-preview` cho một bài chỉ học cú pháp chính thức.
+**Technical conclusion:** among the notable syntax changes in Java 14, **`switch` expressions is the feature finalized at milestone 14 itself**. The other items in the table remain useful today in their **later permanent forms**, but you should not teach outdated preview syntax or require `--enable-preview` for a lesson focused purely on permanent syntax.
 
-Các cấu trúc quen thuộc có trước Java 14 như `var` cho biến cục bộ (chính thức từ Java 10), lambda và `try-with-resources` vẫn hữu ích, nhưng không phải điểm mới được Java 14 chính thức hóa.
+Familiar constructs predating Java 14—such as `var` for local variables (permanent since Java 10), lambdas, and `try-with-resources`—remain useful, though they were not newly finalized by Java 14.
 
-## 5. Kiểm tra JDK đã cài
+## 5. Checking your installed JDK
 
-Mở terminal hoặc cửa sổ lệnh tại máy phát triển, chạy:
+Open a terminal or command prompt on your development machine and run:
 
 ~~~bash
 java --version
@@ -62,18 +62,18 @@ javac --version
 javac --help
 ~~~
 
-Đọc kết quả theo nguyên tắc:
+Interpret the output using these principles:
 
-- `java --version` cho biết runtime mà lệnh `java` hiện tại sử dụng; `javac --version` cho biết trình biên dịch đã được tìm thấy trên `PATH`. Hai lệnh nên thuộc cùng dòng JDK mà bạn chủ ý dùng.
-- Nếu có `java` nhưng không có `javac`, hoặc phiên bản của hai lệnh lệch nhau ngoài ý muốn, kiểm tra `JAVA_HOME`, `PATH` và cấu hình JDK của IDE.
-- `javac --help` hiển thị các giá trị `--release` mà trình biên dịch đang cài hỗ trợ. Không mặc định mọi JDK tương lai đều hỗ trợ biên dịch cho vô hạn phiên bản cũ.
-- Với IntelliJ IDEA, VS Code hoặc công cụ build, kiểm tra cả **Project SDK / Java Toolchain** và **language level / release target**; cài JDK trong hệ điều hành không tự động đổi phiên bản biên dịch của mọi dự án.
+- `java --version` shows the runtime used by the current `java` command; `javac --version` shows the compiler found on `PATH`. Both commands should belong to the same JDK line you intend to use.
+- If `java` exists without `javac`, or the two commands report unexpectedly different versions, check `JAVA_HOME`, `PATH`, and your IDE's JDK configuration.
+- `javac --help` lists the `--release` values supported by the installed compiler. Do not assume every future JDK will support compiling for arbitrarily old releases.
+- In IntelliJ IDEA, VS Code, or build tools, check both the **Project SDK / Java Toolchain** and the **language level / release target**; installing a JDK in the OS does not automatically change the compilation target of existing projects.
 
-Dấu hiệu đã sẵn sàng: bạn xác định rõ **JDK đang dùng**, **phiên bản đích**, và **cách chạy chương trình**. Số phiên bản hiển thị có thể có nhiều thành phần bản vá như `25.0.x`; không cần trùng chính xác giữa các máy nếu cùng dòng được hỗ trợ và đáp ứng yêu cầu bài học.
+Readiness sign: you clearly know the **JDK in use**, the **target version**, and **how the program is run**. Displayed version numbers may include multiple patch components such as `25.0.x`; they do not have to match identically across machines as long as they belong to a supported line and meet lesson requirements.
 
-## 6. Ví dụ chạy được: `switch` expression chính thức từ Java 14
+## 6. Runnable example: `switch` expression permanent since Java 14
 
-Tạo tệp **`Switch14Demo.java`** với nội dung:
+Create the file **`Switch14Demo.java`** with the following content:
 
 ~~~java
 public class Switch14Demo {
@@ -96,14 +96,14 @@ public class Switch14Demo {
 }
 ~~~
 
-Dùng JDK đang được hỗ trợ (ví dụ 21 hoặc 25) và biên dịch theo quy tắc Java 14:
+Use a supported JDK (for example, 21 or 25) and compile under Java 14 rules:
 
 ~~~bash
 javac --release 14 Switch14Demo.java
 java Switch14Demo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 free
@@ -111,19 +111,19 @@ part-time
 full-time
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `return switch (hours) { ... };` sử dụng toàn bộ `switch` như **một biểu thức trả về giá trị**; khác với `switch` statement cổ điển chỉ điều khiển luồng.
-2. `case 1, 2, 3, 4 ->` gộp nhiều nhãn; nhánh mũi tên không rơi qua nhánh kế tiếp (không có fall-through mặc định).
-3. Nhánh `default -> { ... yield label; }` tính giá trị trong một khối lệnh; `yield` trả giá trị **cho biểu thức `switch`**, không phải trả khỏi phương thức. Đừng thay `yield` bằng `return` trong trường hợp này.
-4. Mọi đầu vào của `switch` expression cần được bao phủ bởi nhánh phù hợp. `default` ở đây xử lý các giá trị còn lại.
-5. Tùy chọn `--release 14` kiểm tra cú pháp, API được phép dùng và class file phù hợp Java 14. Máy vẫn dùng **JDK hiện tại** để biên dịch và chạy; tùy chọn này **không đổi JDK đang chạy thành JDK 14**.
+1. `return switch (hours) { ... };` uses the entire `switch` as **an expression that returns a value**, unlike the classic `switch` statement which only controls flow.
+2. `case 1, 2, 3, 4 ->` groups multiple labels; arrow branches do not fall through to the next branch (no default fall-through).
+3. The `default -> { ... yield label; }` branch computes a value inside a block; `yield` returns a value **for the `switch` expression**, not from the method. Do not replace `yield` with `return` in this case.
+4. Every input to a `switch` expression must be covered by a matching branch. Here `default` handles the remaining values.
+5. The `--release 14` option checks syntax, permitted APIs, and class file format for Java 14. The machine still uses the **current JDK** to compile and run; this option **does not turn the running JDK into JDK 14**.
 
-Đối với bài thực hành Java 14, mẫu trên dùng cú pháp **đã chính thức**, không cần `--enable-preview`. Nếu `javac` báo không hỗ trợ `--release 14`, xem lại `javac --help` và dùng một JDK được hỗ trợ có cung cấp mức đích cần thiết; không tự động chuyển sang cài JDK 14 hết vòng đời.
+For Java 14 exercises, the pattern above uses **permanent** syntax and does not need `--enable-preview`. If `javac` reports that `--release 14` is unsupported, inspect `javac --help` and use a supported JDK that provides the needed target level; do not default to installing end-of-life JDK 14.
 
-## 7. Ví dụ phân biệt: cú pháp chính thức hôm nay nhưng chưa chính thức ở Java 14
+## 7. Contrasting example: syntax permanent today, not permanent in Java 14
 
-Tạo tệp **`ModernSyntaxDemo.java`**:
+Create the file **`ModernSyntaxDemo.java`**:
 
 ~~~java
 record Course(String name, int level) {}
@@ -139,77 +139,77 @@ public class ModernSyntaxDemo {
 }
 ~~~
 
-Với JDK 21 hoặc 25, biên dịch và chạy:
+With JDK 21 or 25, compile and run:
 
 ~~~bash
 javac --release 21 ModernSyntaxDemo.java
 java ModernSyntaxDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 Java / 14
 ~~~
 
-Tại sao có thể học đoạn mã này, nhưng không nên giới thiệu nó là “cú pháp chính thức của Java 14”?
+Why can we learn this snippet yet should not present it as "permanent Java 14 syntax"?
 
-- `record Course(...)` mô tả một lớp mang dữ liệu, có constructor, các accessor `name()` và `level()`; `record` trở thành tính năng chính thức ở **Java 16**.
-- `item instanceof Course course` vừa kiểm tra kiểu vừa tạo biến pattern `course`; tính năng này cũng chính thức ở **Java 16**.
-- `--release 21` chấp nhận cả hai vì Java 21 đã bao gồm dạng chính thức. Nếu đổi sang `--release 14`, mã bị từ chối vì các cú pháp đó **chưa là cú pháp chính thức có sẵn của Java 14**. Đây là kết quả mong đợi, không phải lỗi cài JDK.
+- `record Course(...)` describes a data-carrying class with a constructor and `name()` and `level()` accessors; `record` became a permanent feature in **Java 16**.
+- `item instanceof Course course` both tests the type and binds the pattern variable `course`; this feature also became permanent in **Java 16**.
+- `--release 21` accepts both because Java 21 already includes their permanent forms. Changing to `--release 14` rejects the code because those constructs **were not yet available as permanent Java 14 syntax**. That is expected behavior, not a JDK installation error.
 
-**Lưu ý về ý nghĩa:** thành phần của `record` là `final` ở mức tham chiếu, nhưng nếu một thành phần chứa đối tượng có thể thay đổi thì `record` không tự động biến toàn bộ đồ thị đối tượng thành bất biến sâu. Đây là cách hiểu vẫn đúng ở Java hiện đại.
+**Semantic note:** `record` components are `final` at the reference level, but if a component holds a mutable object, `record` does not automatically make the entire object graph deeply immutable. This remains true in modern Java.
 
-## 8. `--release` dùng để làm gì, và không làm gì?
+## 8. What does `--release` do, and what does it not do?
 
-Với `javac`, `--release N` là lựa chọn phù hợp khi muốn giới hạn mã theo **nền tảng Java N** mà trình biên dịch còn hỗ trợ. Nó phối hợp kiểm tra:
+With `javac`, `--release N` is the right choice when restricting code to a **Java N platform** still supported by the compiler. It checks in coordination:
 
-- Cú pháp ngôn ngữ có ở phiên bản đích.
-- Các API Java SE/JDK được hỗ trợ và xuất ra ở phiên bản đích.
-- Định dạng bytecode tương thích với phiên bản đích.
+- Language syntax available in the target version.
+- Java SE/JDK APIs supported and exported in the target version.
+- Bytecode format compatible with the target version.
 
-Điều đó hữu ích hơn chỉ đặt `-source N` và `-target N` mà bỏ qua API đích: mã có thể vẫn vô tình gọi API chỉ xuất hiện ở JDK mới hơn. Không kết hợp `--release` với `--source`/`--target` trong cùng lệnh.
+This is more effective than setting only `-source N` and `-target N` while ignoring target APIs: code could still accidentally call APIs introduced only in newer JDKs. Do not combine `--release` with `--source`/`--target` in the same command.
 
-Dù class file được biên dịch cho Java 14, **không nên triển khai hoặc học trên runtime Java 14 đã hết cập nhật**. Hãy chạy ví dụ trên JDK LTS hiện hành. Nếu một ứng dụng thật bắt buộc chạy trên phiên bản cũ, đó là ràng buộc triển khai cần được đánh giá riêng về bảo mật và kế hoạch nâng cấp.
+Even when class files are compiled for Java 14, **do not deploy or learn on an unpatched Java 14 runtime**. Run examples on a current LTS JDK. If a real-world application is forced to run on an old release, that is a deployment constraint requiring separate evaluation for security and upgrade planning.
 
-## 9. Cách quyết định phiên bản theo từng tình huống
+## 9. How to choose a version by scenario
 
-**Tình huống A — học riêng nội dung Java 14:** cài JDK 25 LTS có cập nhật; làm bài `switch` expression ở mục 6; biên dịch với `--release 14` để bảo đảm không vô tình dùng cú pháp/API xuất hiện sau Java 14.
+**Scenario A — studying Java 14 topics specifically:** install an actively updated JDK 25 LTS; do the `switch` expression exercise in Section 6; compile with `--release 14` to ensure you do not accidentally use syntax or APIs introduced after Java 14.
 
-**Tình huống B — khóa học nhắm Java 21:** dùng JDK 21 LTS theo cấu hình lớp hoặc JDK 25 theo chính sách khóa học; đặt target Java 21. Bạn có thể học `switch` Java 14 cùng `record`/pattern matching đã chính thức sau đó.
+**Scenario B — course targeting Java 21:** use JDK 21 LTS per class setup or JDK 25 per course policy; set target Java 21. You can learn Java 14 `switch` alongside `record` and pattern matching finalized later.
 
-**Tình huống C — dự án cố định ở Java 17:** dùng JDK 17 được nhà cung cấp tiếp tục cập nhật; đặt toolchain/`--release 17`. Không đưa pattern matching cho `switch` (chính thức từ Java 21) vào nguồn Java 17.
+**Scenario C — project pinned to Java 17:** use a JDK 17 actively updated by its vendor; set toolchain/`--release 17`. Do not introduce pattern matching for `switch` (permanent since Java 21) into Java 17 source code.
 
-**Tình huống D — đọc bài viết Java 14 cũ có lệnh `--enable-preview`:** xác định JEP và mốc chính thức trước. Thay hướng dẫn cũ bằng dạng chính thức phù hợp phiên bản đích; không sao chép cú pháp thử nghiệm chỉ vì ví dụ từng chạy được năm 2020.
+**Scenario D — reading an old Java 14 article with `--enable-preview`:** verify the JEP and permanent milestone first. Replace the old instructions with the permanent form matching your target version; do not copy experimental syntax just because an example ran in 2020.
 
-Đối với mọi tình huống, thứ tự ra quyết định là: **yêu cầu tương thích → trạng thái chính thức của cú pháp → JDK/vendor còn cập nhật → cấu hình compiler và IDE → biên dịch, chạy thực tế**.
+For every scenario, the decision order is: **compatibility requirements → permanent status of syntax → actively updated JDK/vendor → compiler and IDE configuration → compile and run**.
 
-## 10. Lỗi thường gặp và cách tự kiểm tra
+## 10. Common issues and self-checks
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `javac` không tồn tại dù `java` chạy được | `PATH` trỏ nhầm runtime hoặc JDK chưa được cấu hình | Cài/chọn đầy đủ JDK, kiểm tra `JAVA_HOME` và `PATH`. |
-| `switch` expression báo lỗi cú pháp | Compiler target thấp hơn Java 14 hoặc IDE dùng compiler khác | Chọn JDK hiện hành và `--release` từ 14 trở lên; kiểm tra language level. |
-| `record` không được chấp nhận với `--release 14` | `record` chưa chính thức ở Java 14 | Dùng target từ 16 trở lên nếu bài yêu cầu `record` chính thức. |
-| Bài cũ yêu cầu `--enable-preview` | Hướng dẫn được viết ở giai đoạn thử nghiệm | Tra mốc chính thức và dùng cú pháp đã chốt, không bật preview cho bài này. |
-| Mã chạy trên máy mình nhưng không biên dịch trên môi trường dự án | IDE/compiler và toolchain đang đặt khác phiên bản đích | Đồng bộ cấu hình JDK, target, build tool; kiểm tra lại bằng lệnh `javac --release` phù hợp. |
-| Thấy “LTS” nên mặc định được cập nhật và miễn phí trong mọi hoàn cảnh | LTS, bảo trì và giấy phép là các cam kết khác nhau | Đọc trang hỗ trợ, ngày kết thúc cập nhật và giấy phép của đúng nhà cung cấp. |
+| `javac` does not exist even though `java` runs | `PATH` points to a runtime only or JDK is not configured | Install/select a full JDK, verify `JAVA_HOME` and `PATH`. |
+| `switch` expression reports syntax error | Compiler target is below Java 14 or IDE uses a different compiler | Select a current JDK and `--release` 14 or higher; check language level. |
+| `record` rejected under `--release 14` | `record` was not permanent in Java 14 | Use target 16 or higher when the exercise requires permanent `record`. |
+| Old guide requires `--enable-preview` | Guide was written during the experimental stage | Look up the permanent milestone and use finalized syntax without preview flags. |
+| Code runs locally but fails to compile in the project environment | IDE/compiler and toolchain use different target versions | Align JDK, target, and build tool settings; verify with the appropriate `javac --release` command. |
+| Seeing "LTS" and assuming updates are free in all cases | LTS, maintenance, and licensing are separate commitments | Read the support page, end-of-updates date, and license of your exact vendor. |
 
-## 11. Tự luyện và tiêu chí hoàn thành
+## 11. Self-practice and completion criteria
 
-1. Tự viết một `switch` expression nhận số ngày trong tuần và trả về chuỗi `"weekday"` hoặc `"weekend"`. Dùng nhánh mũi tên và một `default` hợp lệ. Biên dịch với `--release 14`. Xác minh đầu vào `6` cho `"weekend"` và `2` cho `"weekday"`.
-2. Tạo một `record` có hai thành phần và đọc dữ liệu qua accessor. Biên dịch với `--release 21`; giải thích vì sao ví dụ này không thuộc nhóm cú pháp **đã chính thức ở Java 14**.
-3. Kiểm tra JDK thực tế bằng `java --version`, `javac --version` và `javac --help`. Ghi lại **phiên bản JDK**, **phiên bản đích** và **nguồn hỗ trợ của bản phân phối** mà bạn sử dụng.
+1. Write a `switch` expression that takes a day-of-week number and returns `"weekday"` or `"weekend"`. Use arrow branches and a valid `default`. Compile with `--release 14`. Verify input `6` returns `"weekend"` and `2` returns `"weekday"`.
+2. Create a `record` with two components and read values through its accessors. Compile with `--release 21`; explain why this example does not belong to syntax **already permanent in Java 14**.
+3. Inspect your actual JDK with `java --version`, `javac --version`, and `javac --help`. Record the **JDK version**, **target version**, and **support source of the distribution** you use.
 
-Bạn đạt mục tiêu khi trả lời được ba câu: **(a)** Java 14 chính thức hóa cú pháp nổi bật nào? **(b)** vì sao vẫn học được cú pháp ấy trên JDK 21/25? **(c)** làm sao biết một tính năng từng preview đã trở thành chính thức trước khi đưa vào mã dự án?
+You meet the objective when you can answer three questions: **(a)** which prominent syntax did Java 14 finalize? **(b)** why can you still learn that syntax on JDK 21/25? **(c)** how do you verify whether a previously previewed feature has become permanent before putting it into project code?
 
-## 12. Tài liệu chuẩn để đối chiếu khi phiên bản thay đổi
+## 12. Authoritative references when versions change
 
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): danh sách LTS, quy tắc hỗ trợ và mốc thời gian.
-- [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): lịch phát hành, bản vá và cam kết cập nhật theo nhánh.
-- [Oracle — Java SE Language Changes by Release](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): mốc chính thức/preview của `switch`, text blocks, `record`, `instanceof` pattern và những cú pháp về sau.
-- [Oracle — `javac` (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): ý nghĩa và giới hạn của `--release`.
-- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): xác nhận nhánh JDK hiện hành và nhánh LTS mới nhất.
-- [Oracle — JDK 21 licensing update (2026)](https://blogs.oracle.com/java/jdk-21-approaches-end-of-permissive-license): bối cảnh giấy phép cần xét khi chọn riêng **Oracle JDK 21**.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): LTS list, support rules, and timelines.
+- [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): release schedule, patches, and update commitments per line.
+- [Oracle — Java SE Language Changes by Release](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): permanent/preview milestones of `switch`, text blocks, `record`, `instanceof` patterns, and later syntax.
+- [Oracle — `javac` (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): purpose and limits of `--release`.
+- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): confirming current JDK lines and the latest LTS branch.
+- [Oracle — JDK 21 licensing update (2026)](https://blogs.oracle.com/java/jdk-21-approaches-end-of-permissive-license): licensing context to consider when choosing **Oracle JDK 21** specifically.
 
-**Nguyên tắc giữ cho bài học có giá trị lâu dài:** cập nhật JDK theo bản vá và chính sách nhà cung cấp; biên dịch theo **phiên bản đích thực sự cần**; học **cú pháp chính thức** từ tài liệu đặc tả hiện hành, thay vì giữ lại cú pháp preview hoặc chỉ dẫn cài đặt đã hết hạn.
+**Principle to keep this lesson valuable long-term:** keep your JDK updated according to patches and vendor policy; compile for the **target version you actually need**; learn **permanent syntax** from current specifications rather than holding onto preview syntax or expired installation guides.

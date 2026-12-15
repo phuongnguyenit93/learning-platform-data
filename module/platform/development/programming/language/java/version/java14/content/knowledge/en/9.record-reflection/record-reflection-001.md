@@ -1,18 +1,18 @@
-# Nhận diện record qua Class.isRecord trong Java Reflection
+# Identifying a Record via `Class.isRecord` in Java Reflection
 
-## 1. Mục tiêu: biết một kiểu có thực sự là record không
+## 1. Goal: Knowing Whether a Type Is Truly a Record
 
-Trong ứng dụng cần kiểm tra cấu trúc kiểu dữ liệu lúc chạy (serialization, mapping, schema generation, kiểm thử hợp đồng, công cụ phát triển), ta có thể nhận được một đối tượng `Class<?>` mà chưa biết kiểu đó được khai báo bằng `record` hay `class` thông thường.
+In applications that inspect data type structure at runtime (serialization, mapping, schema generation, contract testing, developer tools), you may receive a `Class<?>` object without knowing whether that type was declared with `record` or with a regular `class`.
 
-Từ **Java 16**, `record` là tính năng ngôn ngữ chính thức. Java cung cấp phương thức Reflection:
+Since **Java 16**, `record` has been an official language feature. Java provides the Reflection method:
 
 ~~~java
 boolean isRecord = SomeType.class.isRecord();
 ~~~
 
-**`Class.isRecord()` trả về `true` khi và chỉ khi đối tượng `Class` biểu diễn một record class.** Với các class khác, interface, enum, kiểu nguyên thủy và kiểu mảng, nó trả `false`. Đây là câu trả lời trực tiếp cho câu hỏi *“kiểu này có phải một record class hay không?”*.
+**`Class.isRecord()` returns `true` if and only if the `Class` object represents a record class.** For other classes, interfaces, enums, primitive types, and array types, it returns `false`. This is the direct answer to the question *"is this type a record class?"*.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Point(int x, int y) {}
@@ -25,19 +25,19 @@ System.out.println(Point.class.isRecord());      // true
 System.out.println(PointClass.class.isRecord()); // false
 ~~~
 
-Hai khai báo có thể cùng mang dữ liệu `x, y`, nhưng chỉ khai báo đầu có bản chất **record class**. Cách xác định dựa trên metadata kiểu, **không dựa trên việc class có bao nhiêu trường, có getter/setter hay có `equals/hashCode` hay không**.
+Both declarations can carry the same `x, y` data, but only the first declaration has the nature of a **record class**. Detection is based on type metadata, **not on how many fields the class has, or whether it has getters/setters or `equals/hashCode`**.
 
-Các ví dụ chính trong bài sử dụng **Java 17+** và API đã ổn định, không dựa vào cú pháp record preview của những bản phát hành cũ.
+The main examples in this lesson use **Java 17+** and stabilized APIs, without relying on the preview record syntax of older releases.
 
-## 2. `isRecord()` là phương thức của `Class`, không phải của từng record instance
+## 2. `isRecord()` Is a Method on `Class`, Not on Each Record Instance
 
-Cú pháp đầy đủ:
+Full signature:
 
 ~~~java
 public boolean isRecord()
 ~~~
 
-Phương thức thuộc `java.lang.Class`. Vì vậy nó kiểm tra **một kiểu**, không phải giá trị các thành phần trong một đối tượng record:
+The method belongs to `java.lang.Class`. Therefore, it checks **a type**, not the values of components inside a record object:
 
 ~~~java
 record User(long id, String name) {}
@@ -46,14 +46,14 @@ Class<?> type = User.class;
 boolean yes = type.isRecord(); // true
 ~~~
 
-Với một đối tượng đã có ở runtime:
+With an existing object at runtime:
 
 ~~~java
 Object value = new User(7L, "Lan");
 boolean yes = value.getClass().isRecord(); // true
 ~~~
 
-**Cẩn thận với `null`:** gọi `null.getClass()` sẽ gây `NullPointerException`. Nếu API cần chấp nhận `null`, kiểm tra trước:
+**Be careful with `null`:** calling `null.getClass()` throws a `NullPointerException`. If an API needs to accept `null`, check first:
 
 ~~~java
 static boolean isRecordInstance(Object value) {
@@ -61,26 +61,26 @@ static boolean isRecordInstance(Object value) {
 }
 ~~~
 
-Đây là phương thức hỗ trợ có thể đặt trong một class bất kỳ. Nó có nghĩa: *đối tượng khác null này được tạo từ một record class?*
+This is a helper method that can be placed in any class. It means: *was this non-null object created from a record class?*
 
-Với đối tượng cụ thể, biểu thức `value instanceof java.lang.Record` cũng có thể nhận diện record instance, vì record class trực tiếp kế thừa `java.lang.Record`. Tuy nhiên, khi bạn đang xử lý **`Class<?>` metadata** và muốn truy vấn thành phần bằng Reflection, `Class.isRecord()` là API thích hợp và diễn đạt mục đích rõ nhất.
+For a concrete object, the expression `value instanceof java.lang.Record` can also identify a record instance, because record classes directly extend `java.lang.Record`. However, when you are working with **`Class<?>` metadata** and want to query components via Reflection, `Class.isRecord()` is the appropriate API and expresses the intent most clearly.
 
-## 3. Các trường hợp dễ nhầm
+## 3. Easily Confused Cases
 
-| Đối tượng `Class<?>` | `isRecord()` | Lý do |
+| `Class<?>` object | `isRecord()` | Reason |
 | --- | --- | --- |
-| `Person.class` với `record Person(...)` | `true` | Đúng là record class |
-| `Empty.class` với `record Empty()` | `true` | Record có thể có **0 thành phần** |
-| `GenericBox.class` với `record GenericBox<T>(T value)` | `true` | Record vẫn là record khi có type parameter |
-| `Regular.class` với `class Regular {...}` | `false` | Class thông thường, dù cũng bất biến và có getter |
-| `State.class` với `enum State {...}` | `false` | Enum là loại khai báo khác |
-| `Runnable.class` | `false` | Interface không phải record class |
-| `Person[].class` | `false` | Đây là **class biểu diễn mảng**, các phần tử có thể là record |
-| `int.class` | `false` | Kiểu nguyên thủy |
-| `void.class` | `false` | Không phải record |
-| `java.lang.Record.class` | `false` | Đây là **lớp cơ sở trừu tượng**, bản thân nó không phải record class |
+| `Person.class` with `record Person(...)` | `true` | Truly a record class |
+| `Empty.class` with `record Empty()` | `true` | A record can have **0 components** |
+| `GenericBox.class` with `record GenericBox<T>(T value)` | `true` | A record is still a record when it has type parameters |
+| `Regular.class` with `class Regular {...}` | `false` | Regular class, even if immutable and having getters |
+| `State.class` with `enum State {...}` | `false` | Enum is a different declaration kind |
+| `Runnable.class` | `false` | Interface is not a record class |
+| `Person[].class` | `false` | This is an **array-representing class**, whose elements can be records |
+| `int.class` | `false` | Primitive type |
+| `void.class` | `false` | Not a record |
+| `java.lang.Record.class` | `false` | This is the **abstract base class**, not itself a record class |
 
-Một trường hợp quan trọng: **`Person[].class.isRecord()` là `false`**, nhưng `Person.class.isRecord()` là `true`. Nếu đang có kiểu mảng và mục tiêu là nhận diện **kiểu phần tử**, bạn cần `getComponentType()`:
+An important case: **`Person[].class.isRecord()` is `false`**, whereas `Person.class.isRecord()` is `true`. If you have an array type and the goal is to identify the **element type**, you need `getComponentType()`:
 
 ~~~java
 Class<?> arrayType = Person[].class;
@@ -88,26 +88,26 @@ System.out.println(arrayType.isRecord());                   // false
 System.out.println(arrayType.getComponentType().isRecord()); // true
 ~~~
 
-`getComponentType()` chỉ có ý nghĩa khi `Class.isArray()` là `true`; với kiểu không phải mảng, nó trả `null`. Chỉ gọi tiếp `isRecord()` sau khi đã kiểm tra phù hợp.
+`getComponentType()` is only meaningful when `Class.isArray()` is `true`; for non-array types, it returns `null`. Only call `isRecord()` afterward once you have checked appropriately.
 
-Một record **lồng trong class**, **record cục bộ trong phương thức**, hoặc **record generic** vẫn là record class. Vị trí khai báo và tên kiểu không thay đổi kết quả `isRecord()`.
+A record **nested inside a class**, a **local record inside a method**, or a **generic record** is still a record class. Declaration location and type name do not change the result of `isRecord()`.
 
-## 4. Sau khi nhận diện: dùng `getRecordComponents()`
+## 4. After Identification: Using `getRecordComponents()`
 
-`Class.isRecord()` trả lời câu hỏi **có phải record không**. Nếu muốn đọc cấu trúc của record, gọi:
+`Class.isRecord()` answers whether it **is a record**. If you want to read the structure of a record, call:
 
 ~~~java
 java.lang.reflect.RecordComponent[] parts =
         Person.class.getRecordComponents();
 ~~~
 
-Hành vi được Java SE quy định:
+The behavior specified by Java SE is:
 
-- Nếu `Class` là record: trả **mảng không null** của các `RecordComponent`, theo **đúng thứ tự khai báo trong header**.
-- Nếu record không có thành phần, ví dụ `record Empty() {}`: trả **mảng độ dài 0**, không phải `null`.
-- Nếu kiểu **không phải record**: trả **`null`** (không phải mảng rỗng).
+- If `Class` is a record: returns a **non-null array** of `RecordComponent` instances, in **exact declaration order in the header**.
+- If the record has no components, for example `record Empty() {}`: returns a **0-length array**, not `null`.
+- If the type **is not a record**: returns **`null`** (not an empty array).
 
-Vì vậy cách dùng an toàn là:
+Therefore, the safe usage pattern is:
 
 ~~~java
 static void showComponentCount(Class<?> type) {
@@ -119,43 +119,43 @@ static void showComponentCount(Class<?> type) {
 }
 ~~~
 
-Đoạn trên là **mảnh phương thức** cần đặt trong class thích hợp. Không viết `type.getRecordComponents().length` trước khi chắc chắn `type` biểu diễn record class; với class thường, điều đó gây `NullPointerException`.
+The snippet above is a **method fragment** to place in an appropriate class. Do not write `type.getRecordComponents().length` before being certain `type` represents a record class; for a regular class, that causes a `NullPointerException`.
 
-Phân biệt **không phải record** và **record rỗng** hữu ích khi viết thư viện: hai trường hợp này có hợp đồng khác nhau, dù “số thành phần dữ liệu” nhìn qua đều có thể là 0.
+Distinguishing **not a record** from an **empty record** is useful when writing libraries: these two cases have different contracts, even though the "number of data components" at a glance may both be 0.
 
-## 5. Thông tin bạn nhận được từ `RecordComponent`
+## 5. Information You Receive from `RecordComponent`
 
-Mỗi `java.lang.reflect.RecordComponent` mô tả **một thành phần ghi trong header** của record. Những API thường dùng:
+Each `java.lang.reflect.RecordComponent` describes **one component written in the record header**. Commonly used APIs:
 
-| API | Kết quả | Ví dụ / lưu ý |
+| API | Result | Example / note |
 | --- | --- | --- |
-| `getName()` | Tên component | `id`, `name` |
-| `getType()` | `Class<?>` của kiểu component sau khi xét erasure | `long.class` hoặc `String.class` |
-| `getGenericType()` | `java.lang.reflect.Type` của kiểu khai báo, có thông tin generic | Với `T value` có thể là `TypeVariable<T>` |
-| `getAccessor()` | `java.lang.reflect.Method` đại diện accessor | Record `User(long id)` có accessor `id()` |
-| `getDeclaringRecord()` | `Class<?>` của record sở hữu component | Nhằm xác định component thuộc record nào |
-| `getAnnotations()`, `getAnnotation(...)` | Annotation áp dụng cho **record component** | Cần khai báo target phù hợp và kiểm tra chính sách framework |
-| `getAnnotatedType()` | Thông tin annotated type | Khác với annotation trên declaration khi dùng TYPE_USE |
+| `getName()` | Component name | `id`, `name` |
+| `getType()` | `Class<?>` of the component type after erasure | `long.class` or `String.class` |
+| `getGenericType()` | `java.lang.reflect.Type` of the declared type, with generic info | For `T value`, may be `TypeVariable<T>` |
+| `getAccessor()` | `java.lang.reflect.Method` representing the accessor | Record `User(long id)` has accessor `id()` |
+| `getDeclaringRecord()` | `Class<?>` of the record owning the component | Used to identify which record owns the component |
+| `getAnnotations()`, `getAnnotation(...)` | Annotations applied to the **record component** | Requires appropriate target declaration and framework policy check |
+| `getAnnotatedType()` | Annotated type information | Differs from declaration annotations when using `TYPE_USE` |
 
-**Đọc metadata không đồng nghĩa đọc dữ liệu từ một instance.** `getAccessor()` trả về mô tả `Method`, không tự gọi accessor hoặc lấy giá trị `id` của một đối tượng.
+**Reading metadata is not the same as reading data from an instance.** `getAccessor()` returns a `Method` descriptor; it does not invoke the accessor or retrieve the `id` value of an object by itself.
 
-Nếu muốn thực sự gọi phương thức qua Reflection, có thể dùng `Method.invoke(instance)`, nhưng khi đó phải xử lý kiểm tra truy cập, exception từ accessor và giới hạn của hệ thống module. Không mặc định bật `setAccessible(true)` cho mọi kiểu: đó là một thao tác vượt mức chỉ kiểm tra cấu trúc và có thể bị Java module access rules từ chối.
+If you actually want to invoke the method via Reflection, you can use `Method.invoke(instance)`, in which case you must handle access checks, exceptions from the accessor, and module system restrictions. Do not enable `setAccessible(true)` by default for all types: that goes beyond inspecting structure and can be rejected by Java module access rules.
 
-### Kiểu generic: `getType()` khác `getGenericType()`
+### Generic Types: `getType()` Differs from `getGenericType()`
 
-Với:
+With:
 
 ~~~java
 record Box<T>(T value) {}
 ~~~
 
-`getType()` của thành phần `value` là `Object.class` vì `T` không có bound cụ thể và bị xóa kiểu khi chạy (type erasure). `getGenericType()` giữ thông tin rằng kiểu khai báo là **type variable `T`**.
+`getType()` of the `value` component is `Object.class` because `T` has no explicit bound and undergoes type erasure at runtime. `getGenericType()` preserves the information that the declared type is **type variable `T`**.
 
-Ví dụ `record Tags(java.util.List<String> values) {}` có `getType() == List.class`, trong khi `getGenericType()` có thể cho thấy `List<String>` tại mức kiểu khai báo. **Không** giả định Reflection luôn biết type argument thực tế của từng instance `Box<String>`: type erasure vẫn áp dụng.
+For example, `record Tags(java.util.List<String> values) {}` has `getType() == List.class`, whereas `getGenericType()` can show `List<String>` at the declared type level. Do **not** assume Reflection always knows the actual type argument of each `Box<String>` instance: type erasure still applies.
 
-## 6. Chương trình Java 17+ đầy đủ, chạy độc lập
+## 6. Complete, Standalone Java 17+ Program
 
-Tệp **`RecordInspectionDemo.java`** trình bày việc nhận diện nhiều loại `Class<?>`, phân biệt record rỗng với class thường, và dùng Reflection để in thông tin component.
+The file **`RecordInspectionDemo.java`** demonstrates identifying several kinds of `Class<?>`, distinguishing an empty record from a regular class, and using Reflection to print component details.
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -225,14 +225,14 @@ public class RecordInspectionDemo {
 }
 ~~~
 
-**Biên dịch và chạy** (lưu file UTF-8, sử dụng JDK 17 trở lên):
+**Compile and run** (save the file as UTF-8, using JDK 17 or later):
 
 ~~~bash
 javac -encoding UTF-8 RecordInspectionDemo.java
 java RecordInspectionDemo
 ~~~
 
-**Kết quả dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 Person: true
@@ -254,20 +254,20 @@ instance null=false
 generic instance=true
 ~~~
 
-### Phân tích kết quả
+### Result Analysis
 
-1. `Person` là record có hai thành phần, in theo đúng thứ tự header `id` rồi `name`. Accessor có tên `id()`, `name()`, không phải getter kiểu JavaBeans như `getId()`.
-2. `Empty` là record hợp lệ dù không có component, nên `isRecord() == true` và `getRecordComponents().length == 0`.
-3. `Box<T>` vẫn là record. Reflection hiển thị `raw=Object` cho `T` không bound và `generic=T` cho thông tin kiểu tổng quát còn giữ trong khai báo.
-4. `Regular` có trường `final` và phương thức `name()`, nhưng là class thường. Có cấu trúc trông giống record **không khiến** `isRecord()` chuyển thành `true`.
-5. `State` là enum, `Person[]` là lớp mảng, `java.lang.Record` là lớp cơ sở, `int` là primitive. Tất cả không phải record class.
-6. `isRecordInstance` kiểm tra giá trị runtime một cách null-safe; generic record instance vẫn là một instance của record class.
+1. `Person` is a record with two components, printed in exact header order: `id` then `name`. The accessors are named `id()`, `name()`, not JavaBeans-style getters like `getId()`.
+2. `Empty` is a valid record even with no components, so `isRecord() == true` and `getRecordComponents().length == 0`.
+3. `Box<T>` is still a record. Reflection shows `raw=Object` for the unbounded `T` and `generic=T` for the generic type information retained in the declaration.
+4. `Regular` has a `final` field and a `name()` method, yet is a regular class. Having a record-like structure **does not make** `isRecord()` return `true`.
+5. `State` is an enum, `Person[]` is an array class, `java.lang.Record` is the base class, and `int` is a primitive. None of them is a record class.
+6. `isRecordInstance` checks runtime values null-safely; a generic record instance is still an instance of a record class.
 
-**Lưu ý về output:** chương trình chỉ in các chuỗi, boolean và tên kiểu Reflection được quy định rõ, không in giá trị hash hay identity của object nên kết quả không phụ thuộc địa chỉ bộ nhớ.
+**Note on output:** the program prints only strings, booleans, and well-defined Reflection type names, without printing object hash values or identities, so the output does not depend on memory addresses.
 
-## 7. Ứng dụng: một helper kiểm tra Class cho công cụ mapping
+## 7. Application: A Class-Checking Helper for Mapping Tools
 
-Khi viết serializer hoặc mapper có cơ chế riêng dành cho record, nên có một điểm phân nhánh rõ:
+When writing a serializer or mapper with dedicated record handling, you should have a clear branching point:
 
 ~~~java
 import java.lang.reflect.RecordComponent;
@@ -285,15 +285,15 @@ static String describeShape(Class<?> type) {
 }
 ~~~
 
-Đây là **mảnh phương thức**, có thể đưa vào class chứa code mapping. Nhánh `isRecord()` bảo đảm `getRecordComponents()` khác null.
+This is a **method fragment**, which can be placed in a class containing mapping code. The `isRecord()` branch guarantees `getRecordComponents()` is non-null.
 
-Nếu công cụ cần mô tả record thành một dạng schema, có thể lặp các component, đọc tên và kiểu, rồi xây dựng schema theo thứ tự header. Nếu công cụ cần tạo một đối tượng record từ dữ liệu, cần **một bước thiết kế khác**: tìm canonical constructor, kiểm tra kiểu từng giá trị đầu vào, xác thực dữ liệu và gọi constructor theo thứ tự components. Bản thân `Class.isRecord()` chỉ là **bước phân loại**, không tự khởi tạo đối tượng hay ánh xạ JSON/SQL.
+If a tool needs to describe a record as a schema, it can iterate over the components, read their names and types, and build the schema in header order. If the tool needs to construct a record object from data, **another design step** is needed: finding the canonical constructor, type-checking each input value, validating the data, and invoking the constructor in component order. `Class.isRecord()` itself is only a **classification step**; it does not instantiate objects or perform JSON/SQL mapping on its own.
 
-Đối với thư viện xử lý **mọi** kiểu Java, tránh lạm dụng một nhánh record để thay thế logic cho class, enum, collection, array hoặc sealed type. Chúng có các hợp đồng và API phản chiếu khác nhau.
+For libraries handling **all** Java types, avoid misusing a record branch to replace logic for classes, enums, collections, arrays, or sealed types. They have different contracts and reflection APIs.
 
-### Nhận diện kiểu phần tử của mảng một chiều
+### Identifying the Element Type of a One-Dimensional Array
 
-Nếu ứng dụng nhận `Person[].class` và muốn xác định mảng chứa record, helper nên nói rõ mục tiêu:
+If an application receives `Person[].class` and wants to determine whether the array holds records, the helper should state its intent clearly:
 
 ~~~java
 static boolean isArrayOfRecords(Class<?> type) {
@@ -303,7 +303,7 @@ static boolean isArrayOfRecords(Class<?> type) {
 }
 ~~~
 
-Hàm này chỉ kiểm tra **mảng có kiểu phần tử trực tiếp là record**. Với `Person[][].class`, kiểu phần tử trực tiếp là `Person[].class` (vẫn là array class) nên hàm trả `false`. Nếu muốn nhận diện nhiều chiều, phải đi qua nhiều lần `getComponentType()` cho tới kiểu phần tử cuối cùng:
+This function only checks **an array whose direct element type is a record**. For `Person[][].class`, the direct element type is `Person[].class` (still an array class), so the function returns `false`. To identify multi-dimensional arrays, you must traverse `getComponentType()` repeatedly down to the innermost element type:
 
 ~~~java
 static boolean isNestedArrayOfRecords(Class<?> type) {
@@ -317,57 +317,57 @@ static boolean isNestedArrayOfRecords(Class<?> type) {
 }
 ~~~
 
-Đây là hai helper minh họa độc lập. Chúng kiểm tra **khai báo kiểu phần tử**; không suy luận từ nội dung thực tế của một mảng `Object[]` có thể chứa nhiều instance record khác loại.
+These are two standalone illustrative helpers. They inspect the **element type declaration**; they do not infer from the actual contents of an `Object[]` array that might contain mixed record instances of different types.
 
-## 8. Nhận diện record không đồng nghĩa record được hỗ trợ tự động
+## 8. Identifying a Record Does Not Mean Records Are Automatically Supported
 
-Thấy `type.isRecord() == true` **không có nghĩa**:
+Seeing `type.isRecord() == true` **does not mean**:
 
-- Một framework tự động biết constructor, tên field hoặc cú pháp JSON/SQL cần dùng.
-- Record có constructor không tham số hoặc setter; record thường được tạo qua canonical constructor.
-- Record luôn bất biến sâu. Component kiểu `List`, mảng hoặc object mutable vẫn cần chính sách snapshot/copy.
-- Record chỉ có đúng các phương thức được sinh: record có thể khai báo thêm phương thức và ghi đè `equals`, `hashCode`, `toString` hoặc accessor theo hợp đồng Java.
-- Record không bao giờ có annotation hoặc logic kiểm tra hợp lệ. Compact canonical constructor có thể chuẩn hóa/thẩm định dữ liệu.
-- Bất kỳ class có cùng tên component hay khai báo `final` đều tự trở thành record.
+- A framework automatically knows which constructor, field names, or JSON/SQL syntax to use.
+- A record has a no-arg constructor or setters; records are typically constructed via the canonical constructor.
+- A record is always deeply immutable. Components of type `List`, arrays, or mutable objects still need a snapshot/copy policy.
+- A record only has generated methods: a record can declare additional methods and override `equals`, `hashCode`, `toString`, or accessors per the Java contract.
+- A record never has annotations or validation logic. A compact canonical constructor can normalize/validate data.
+- Any class with the same component names or `final` fields automatically becomes a record.
 
-Nếu tự viết mapper, phải xét dữ liệu nullable, primitive vs boxed, parameterized type, constructor visibility, module boundaries, annotation target và thông báo lỗi. `RecordComponent.getType()` hỗ trợ xác định kiểu ở runtime; `getGenericType()` hỗ trợ đọc kiểu khai báo nhưng không loại bỏ type erasure.
+If you write your own mapper, you must consider nullable data, primitive vs. boxed types, parameterized types, constructor visibility, module boundaries, annotation targets, and error messages. `RecordComponent.getType()` helps determine the runtime type; `getGenericType()` helps read the declared type, though it does not eliminate type erasure.
 
-Với Spring/Jackson và các thư viện hiện đại, hãy kiểm tra **hỗ trợ record của phiên bản đang sử dụng**, cách áp dụng annotations và constructor binding theo tài liệu chính thức của chính framework. Không suy đoán khả năng tương thích chỉ dựa trên `isRecord()`.
+With Spring/Jackson and modern libraries, check **record support for the exact version in use**, how annotations apply, and constructor binding in the framework's own official documentation. Do not assume compatibility based solely on `isRecord()`.
 
-## 9. Khác biệt với cách kiểm tra dễ gây lỗi
+## 9. Differences from Error-Prone Checks
 
-### 9.1. Không xác định bằng tên class
+### 9.1. Do Not Identify by Class Name
 
 ~~~java
 boolean guess = type.getSimpleName().endsWith("Record");
 ~~~
 
-Cách này sai vì tên kiểu tùy ý. Record có thể tên `Person`; class thường có thể tên `AuditRecord`. Chỉ `Class.isRecord()` kiểm tra bản chất kiểu.
+This is wrong because type names are arbitrary. A record can be named `Person`; a regular class can be named `AuditRecord`. Only `Class.isRecord()` checks the nature of the type.
 
-### 9.2. Không chỉ kiểm tra có field final, constructor hoặc accessor
+### 9.2. Do Not Merely Check for `final` Fields, Constructors, or Accessors
 
-Một class thường có thể bất biến, có các trường `final`, constructor đủ tham số và phương thức `id()`; nó vẫn không phải record. `isRecord()` dựa trên thông tin kiểu mà Java runtime cung cấp.
+A regular class can be immutable, have `final` fields, an all-args constructor, and an `id()` method; it is still not a record. `isRecord()` relies on type information provided by the Java runtime.
 
-### 9.3. Không tự thay thế bằng kiểm tra superclass theo thói quen
+### 9.3. Do Not Replace with a Habitual Superclass Check
 
-Mọi record class đều trực tiếp kế thừa `java.lang.Record`, nhưng nếu mục tiêu đơn giản là hỏi “có phải record class không?”, viết:
+Every record class directly extends `java.lang.Record`, but if the goal is simply to ask "is this a record class?", writing:
 
 ~~~java
 boolean correct = type.isRecord();
 ~~~
 
-rõ ràng và được API hỗ trợ trực tiếp hơn việc tự suy luận gián tiếp từ `getSuperclass()`. Đặc biệt, `Record.class.isRecord()` vẫn là `false`.
+is clearer and more directly supported by the API than inferring indirectly from `getSuperclass()`. In particular, `Record.class.isRecord()` is still `false`.
 
-### 9.4. Không nhầm `getRecordComponents()` với `getDeclaredFields()`
+### 9.4. Do Not Confuse `getRecordComponents()` with `getDeclaredFields()`
 
-Hai API khác mục đích:
+The two APIs have different purposes:
 
-- `getRecordComponents()` diễn đạt **hợp đồng dữ liệu trong record header**, có thứ tự khai báo, kiểu và accessor tương ứng.
-- `getDeclaredFields()` phản chiếu **fields** được khai báo trong class và không đảm bảo danh sách theo thứ tự khai báo. Nó không phải cách tổng quát để tái tạo hợp đồng component của record.
+- `getRecordComponents()` expresses the **data contract in the record header**, with declaration order, types, and corresponding accessors.
+- `getDeclaredFields()` reflects the **fields** declared in the class and does not guarantee declaration order. It is not a general way to reconstruct a record's component contract.
 
-Nếu tạo schema từ header record, nên bắt đầu từ `RecordComponent[]`. Nếu kiểm tra fields cho mục đích kỹ thuật đặc thù, áp dụng quy tắc `Field` riêng; đừng đồng nhất field với record component.
+If generating a schema from a record header, start from `RecordComponent[]`. If inspecting fields for a specific technical purpose, apply separate `Field` rules; do not equate fields with record components.
 
-### 9.5. Không nhầm “record rỗng” với “không phải record”
+### 9.5. Do Not Confuse "Empty Record" with "Not a Record"
 
 ~~~java
 record Marker() {}
@@ -377,56 +377,56 @@ System.out.println(Marker.class.getRecordComponents().length); // 0
 System.out.println(String.class.getRecordComponents() == null); // true
 ~~~
 
-Record rỗng có metadata hợp lệ dạng mảng độ dài 0; class thông thường trả `null`. Đây là điểm phân biệt quan trọng khi xây công cụ kiểm tra kiểu.
+An empty record has valid metadata as a 0-length array; a regular class returns `null`. This is an important distinction when building type-inspection tools.
 
-## 10. Exception, quyền truy cập và chi phí phản chiếu
+## 10. Exceptions, Access Rights, and Reflection Cost
 
-`isRecord()` chỉ kiểm tra metadata class và không tạo instance. `getRecordComponents()` cũng không gọi constructor hoặc accessor. Tuy nhiên, nếu tiếp tục dùng Reflection để **gọi** các phương thức hay constructor, các bước đó có thêm điều kiện:
+`isRecord()` only inspects class metadata and creates no instances. `getRecordComponents()` also does not invoke constructors or accessors. However, if you proceed to use Reflection to **invoke** methods or constructors, those steps come with additional conditions:
 
-1. `Method.invoke(...)` có thể thất bại vì quyền truy cập hoặc mã trong accessor ném exception (được bọc theo quy tắc Reflection).
-2. Gọi constructor qua Reflection phải cung cấp đối số hợp lệ; compact constructor của record có thể ném `IllegalArgumentException` nếu dữ liệu không đạt yêu cầu.
-3. Java module system có thể hạn chế reflective access tới các member không được công bố/mở cho module gọi. Không lấy việc đọc được tên component làm bằng chứng rằng gọi accessor/constructor tùy ý đều được phép.
-4. Kiểm tra metadata trong vòng lặp rất lớn có thể được tối ưu bằng cache theo `Class<?>` nếu đo được lợi ích; tránh giữ tham chiếu class loader lâu hơn cần thiết trong hệ thống plugin/hot reload.
-5. Khi dữ liệu đầu vào là tên class tùy ý, việc tải class với `Class.forName(...)` có hành vi class loading/initialization khác với chỉ dùng đối tượng `Class` sẵn có. Không nên tải class tùy ý do người dùng cung cấp nếu không có chính sách cho phép rõ ràng.
+1. `Method.invoke(...)` can fail due to access permissions, or code inside the accessor can throw an exception (wrapped according to Reflection rules).
+2. Invoking a constructor via Reflection must supply valid arguments; a record's compact constructor can throw `IllegalArgumentException` if the data does not meet requirements.
+3. The Java module system can restrict reflective access to members not exported/opened to the calling module. Do not treat being able to read component names as proof that calling arbitrary accessors/constructors is permitted.
+4. Checking metadata inside very large loops can be optimized by caching per `Class<?>` if a measurable benefit exists; avoid holding class loader references longer than necessary in plugin/hot-reload systems.
+5. When input is an arbitrary class name, loading a class via `Class.forName(...)` has different class loading/initialization behavior than using an already available `Class` object. Do not load arbitrary user-supplied classes without an explicit allowlist policy.
 
-Đối với bài kiểm tra `isRecord()` thuần túy, không cần dùng `setAccessible(true)`, đọc fields riêng tư, gọi constructor hoặc duyệt toàn bộ method của class.
+For a pure `isRecord()` check, there is no need to call `setAccessible(true)`, read private fields, invoke constructors, or iterate through all methods of the class.
 
-## 11. Kiểm thử thiết kế: trường hợp nào phải có?
+## 11. Test Design: Which Cases Must Be Covered?
 
-Khi viết công cụ dùng `Class.isRecord()`, nên kiểm thử ít nhất:
+When writing a tool that uses `Class.isRecord()`, you should test at least:
 
-| Input | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| Record có nhiều component | `isRecord() == true`, đúng số lượng và thứ tự components |
-| `record Empty()` | `true` và mảng components rỗng, **không null** |
-| Generic record `Box<T>` | `true`; `getType` có thể là erased type, `getGenericType` giữ type variable |
-| Class bất biến thông thường | `false` dù có `final` và accessor |
-| Enum hoặc interface | `false` |
+| Record with multiple components | `isRecord() == true`, exact component count and order |
+| `record Empty()` | `true` and an empty components array, **non-null** |
+| Generic record `Box<T>` | `true`; `getType` may be erased type, `getGenericType` preserves type variable |
+| Regular immutable class | `false` despite `final` fields and accessors |
+| Enum or interface | `false` |
 | `Record.class` | `false` |
-| `Person[].class` | `false`; phần tử trực tiếp là record |
-| `int.class` và `void.class` | `false` |
-| Đối tượng `null` truyền cho helper an toàn | Trả `false`, không NPE |
-| Class thường gọi `getRecordComponents()` | Trả `null` |
-| Record override accessor / `equals` | Vẫn là record vì bản chất khai báo không thay đổi |
+| `Person[].class` | `false`; direct element type is a record |
+| `int.class` and `void.class` | `false` |
+| `null` object passed to safe helper | Returns `false`, no NPE |
+| Calling `getRecordComponents()` on a regular class | Returns `null` |
+| Record overriding accessor / `equals` | Still a record because the declaration kind has not changed |
 
-Nếu thư viện làm việc qua nhiều class loader hoặc module, hãy bổ sung test sử dụng các class thực sự trong môi trường đó để xác nhận **quyền truy cập khi invoke**. Các test đó khác với việc xác định class có là record.
+If a library operates across multiple class loaders or modules, add tests using actual classes in that environment to confirm **invocation access permissions**. Those tests are distinct from determining whether a class is a record.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Thay class bằng record.** Khai báo `class ProductView` với `id`, `name` bất biến, rồi khai báo `record ProductViewRecord(long id, String name) {}`. Chạy `isRecord` trên cả hai và giải thích vì sao class có API tương tự vẫn trả `false`.
+**Exercise 1 — Replacing a class with a record.** Declare `class ProductView` with immutable `id`, `name`, then declare `record ProductViewRecord(long id, String name) {}`. Run `isRecord` on both and explain why a class with a similar API still returns `false`.
 
-**Bài 2 — Record rỗng.** Viết `record Empty() {}`. Dự đoán `Empty.class.isRecord()`, `Empty.class.getRecordComponents().length`, `String.class.getRecordComponents()`. Phân biệt ba kết quả `true`, `0` và `null`.
+**Exercise 2 — Empty record.** Write `record Empty() {}`. Predict `Empty.class.isRecord()`, `Empty.class.getRecordComponents().length`, and `String.class.getRecordComponents()`. Distinguish the three results `true`, `0`, and `null`.
 
-**Bài 3 — Mảng record hai chiều.** Dùng `Person.class`, `Person[].class`, `Person[][].class`. Thử `isRecord()` trực tiếp và helper `isNestedArrayOfRecords`; giải thích tại sao hai phép thử có mục đích khác nhau.
+**Exercise 3 — Two-dimensional record array.** Use `Person.class`, `Person[].class`, and `Person[][].class`. Try `isRecord()` directly and the `isNestedArrayOfRecords` helper; explain why the two checks have different purposes.
 
-**Bài 4 — Generic component.** Tạo `record Pair<T>(T left, T right) {}`. In `getType()` và `getGenericType()` của từng component; giải thích type erasure, và vì sao `isRecord()` không phụ thuộc type parameter.
+**Exercise 4 — Generic component.** Create `record Pair<T>(T left, T right) {}`. Print `getType()` and `getGenericType()` for each component; explain type erasure, and why `isRecord()` does not depend on type parameters.
 
-**Bài 5 — Tạo schema.** Viết helper nhận `Class<?>`, từ chối kiểu không phải record, rồi tạo chuỗi `name:type` theo đúng thứ tự component. Thử với `record Customer(long id, String email) {}` và `record Empty() {}`; không gọi constructor và không đọc instance.
+**Exercise 5 — Schema generation.** Write a helper that accepts `Class<?>`, rejects non-record types, and then produces `name:type` strings in exact component order. Test with `record Customer(long id, String email) {}` and `record Empty() {}`; do not invoke constructors or read instances.
 
-## Tài liệu chính thức còn áp dụng
+## Still-Applicable Official Documentation
 
-- [Java SE 25 API — Class.isRecord và Class.getRecordComponents](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#isRecord()): định nghĩa record class, cách nhận diện và cấu trúc kết quả.
-- [Java SE 25 API — RecordComponent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): tên, kiểu, generic type, accessor và metadata của component.
-- [Oracle — Record Classes, Java 25](https://docs.oracle.com/en/java/javase/25/language/records.html): tính năng record và Reflection liên quan.
-- [Java SE 25 API — java.lang.Record](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): lớp cơ sở chung của record classes.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): thiết kế được chuẩn hóa trong Java 16.
+- [Java SE 25 API — Class.isRecord and Class.getRecordComponents](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#isRecord()): definition of a record class, how to identify it, and result structure.
+- [Java SE 25 API — RecordComponent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): component name, type, generic type, accessor, and metadata.
+- [Oracle — Record Classes, Java 25](https://docs.oracle.com/en/java/javase/25/language/records.html): the record feature and related Reflection.
+- [Java SE 25 API — java.lang.Record](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): common base class of record classes.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): design standardized in Java 16.

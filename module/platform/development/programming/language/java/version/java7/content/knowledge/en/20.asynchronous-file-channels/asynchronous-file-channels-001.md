@@ -1,209 +1,209 @@
-# Java 7 — Kênh tệp bất đồng bộ: Phân biệt I/O chặn, không chặn và bất đồng bộ
+# Java 7 — Asynchronous File Channels: Distinguishing Blocking, Non-Blocking, and Asynchronous I/O
 
-## 1. Mục tiêu và vấn đề thực tế
+## 1. Objectives and Real-World Problem
 
-Trong Java hiện đại, một lời gọi đọc file, đọc socket hoặc chờ dữ liệu có thể được tổ chức theo ba mô hình: **blocking I/O**, **non-blocking I/O** và **asynchronous I/O**. Ba tên gọi có liên quan nhưng không thể dùng thay nhau.
+In modern Java, a call to read a file, read a socket, or wait for data can be organized according to three models: **blocking I/O**, **non-blocking I/O**, and **asynchronous I/O**. These three terms are related but cannot be used interchangeably.
 
-- **Blocking (chặn):** thread gọi một phương thức có thể phải **đợi** tới khi phương thức đọc/ghi trả kết quả hoặc lỗi.
-- **Non-blocking (không chặn):** lời gọi đọc/ghi trên channel đã được cấu hình đúng **không đợi dữ liệu sẵn sàng**; nếu chưa đọc/ghi được gì, nó có thể trả **0**, để ứng dụng quay lại khi có readiness.
-- **Asynchronous (bất đồng bộ):** ứng dụng **khởi tạo một yêu cầu I/O** rồi nhận **kết quả hoàn thành** về sau, thường qua `Future` hoặc `CompletionHandler`.
+- **Blocking:** the calling thread may have to **wait** until the read/write method returns a result or an error.
+- **Non-blocking:** a read/write call on a properly configured channel **does not wait for data to become ready**; if nothing can be read/written yet, it may return **0**, letting the application come back when readiness occurs.
+- **Asynchronous:** the application **initiates an I/O request** and receives the **completion result** later, typically via `Future` or `CompletionHandler`.
 
-Đề bài thuộc chủ đề **Kênh tệp bất đồng bộ** (*Asynchronous File Channels*) trong NIO.2. Tập trung vào sự khác biệt giữa `FileChannel`, non-blocking `SelectableChannel` + `Selector`, và `AsynchronousFileChannel`. Các khái niệm còn áp dụng trên **Java 17+**; không dựa vào cơ chế lỗi thời.
+This topic belongs to **Asynchronous File Channels** in NIO.2. It focuses on the differences between `FileChannel`, non-blocking `SelectableChannel` + `Selector`, and `AsynchronousFileChannel`. The concepts still apply on **Java 17+**; they do not rely on deprecated mechanisms.
 
-Khi học xong, bạn cần phân biệt được: lời gọi nào giữ thread chờ, API nào chỉ báo sẵn sàng (*readiness*) và API nào báo hoàn thành (*completion*); tại sao `Future.get()` vẫn chặn; lý do `FileChannel` không có `configureBlocking(false)`; vì sao `AsynchronousFileChannel` có thể dùng thread pool; và cách quản lý `ByteBuffer`, timeout, callback, số byte đọc/ghi thực tế.
+After studying this lesson, you should be able to distinguish: which calls hold the thread waiting, which APIs only report *readiness* and which report *completion*; why `Future.get()` still blocks; why `FileChannel` does not have `configureBlocking(false)`; why `AsynchronousFileChannel` may use a thread pool; and how to manage `ByteBuffer`, timeouts, callbacks, and actual bytes read/written.
 
-## 2. Blocking và asynchronous không phải hai đầu của một thang duy nhất
+## 2. Blocking and Asynchronous Are Not Opposite Ends of a Single Scale
 
-Có **hai câu hỏi** cần đặt ra:
+There are **two questions** to ask:
 
-1. **Thread gọi hàm phải chờ không?** Đây là trục *blocking/non-blocking*.
-2. **Khi nào và bằng cách nào nhận kết quả hoàn tất?** Đây là trục *synchronous/asynchronous completion*.
+1. **Does the calling thread have to wait?** This is the *blocking/non-blocking* axis.
+2. **When and how is the completion result received?** This is the *synchronous/asynchronous completion* axis.
 
-Một API bất đồng bộ như `AsynchronousFileChannel.read(...)` cho Future; lời gọi khởi tạo không cần đợi xong file read. Nhưng nếu lập tức gọi `future.get()`, thread caller lại **đang chờ kết quả**. Ngược lại, một `SocketChannel.read(buffer)` với `configureBlocking(false)` có thể trả ngay 0 byte; đó là **kết quả đồng bộ cho chính lần gọi read đó**, không phải callback cho một request đang chạy trong nền.
+An asynchronous API such as `AsynchronousFileChannel.read(...)` returns a Future; the initiating call does not need to wait for the file read to finish. However, if you immediately call `future.get()`, the caller thread is again **waiting for the result**. Conversely, a `SocketChannel.read(buffer)` with `configureBlocking(false)` can immediately return 0 bytes; that is a **synchronous result for that specific read call**, not a callback for a request running in the background.
 
-| Mô hình | Lời gọi read/write | Cách caller nhận kết quả | Ví dụ Java |
+| Model | Read/Write Call | How the Caller Receives the Result | Java Examples |
 | --- | --- | --- | --- |
-| Blocking synchronous | Có thể giữ thread đợi I/O | Trả số byte/dữ liệu khi lời gọi kết thúc | `Files.readString`, `FileChannel.read` |
-| Non-blocking synchronous | Không chờ dữ liệu xuất hiện, có thể trả 0 hoặc partial | Nhận số byte của từng lần gọi, tự kiểm tra readiness và gọi lại | `SocketChannel.configureBlocking(false)`, `Pipe.SourceChannel` |
-| Asynchronous completion | Gửi yêu cầu và nhận một handle/callback | Nhận kết quả về sau qua Future/CompletionHandler | `AsynchronousFileChannel.read/write` |
+| Blocking synchronous | May hold the thread waiting for I/O | Returns byte count/data when the call finishes | `Files.readString`, `FileChannel.read` |
+| Non-blocking synchronous | Does not wait for data to appear; may return 0 or partial | Receives the byte count of each call; checks readiness itself and calls again | `SocketChannel.configureBlocking(false)`, `Pipe.SourceChannel` |
+| Asynchronous completion | Submits a request and receives a handle/callback | Receives the result later via Future/CompletionHandler | `AsynchronousFileChannel.read/write` |
 
-**Không suy rằng mọi async I/O đều được triển khai trực tiếp bằng tính năng kernel-native không chiếm worker threads.** Java SE 17 quy định `AsynchronousFileChannel` liên kết với một thread pool; kỹ thuật I/O bên dưới tùy provider.
+**Do not assume that all async I/O is implemented directly using kernel-native features that do not consume worker threads.** Java SE 17 specifies that `AsynchronousFileChannel` is associated with a thread pool; the underlying I/O technique depends on the provider.
 
-## 3. Ba luồng thời gian: giữ thread, hỏi readiness, nhận completion
+## 3. Three Timelines: Holding the Thread, Polling Readiness, Receiving Completion
 
-### 3.1. Blocking: lời gọi đợi tại chỗ
+### 3.1. Blocking: the call waits in place
 
 ```text
 Thread:
-    gọi read() ────────── đợi I/O ──────────► nhận n byte
-        │                                        │
-        └───────── không đi tiếp ────────────────┘
+    call read() ────────── wait for I/O ──────────► receive n bytes
+        │                                                 │
+        └───────── does not proceed ──────────────────────┘
 ```
 
-Ví dụ:
+Example:
 
 ```java
 try (FileChannel channel =
         FileChannel.open(path, StandardOpenOption.READ)) {
     ByteBuffer dst = ByteBuffer.allocate(4096);
     int count = channel.read(dst);
-    // Dòng này chỉ thực thi sau khi read đã trả kết quả.
+    // This line executes only after read has returned a result.
 }
 ```
 
-Đây là **snippet trong phương thức**, với `Path path`, imports `FileChannel`, `StandardOpenOption`, `ByteBuffer` và xử lý `IOException`. `read` là synchronous file I/O. Không khẳng định nó sẽ luôn chậm: dữ liệu có thể đã nằm trong cache OS.
+This is an **in-method snippet**, with `Path path`, imports `FileChannel`, `StandardOpenOption`, `ByteBuffer`, and `IOException` handling. `read` is synchronous file I/O. Do not claim it will always be slow: data may already be in the OS cache.
 
-### 3.2. Non-blocking: chưa sẵn sàng thì trả 0
+### 3.2. Non-blocking: returns 0 if not ready
 
 ```text
 Thread:
-    read() -> 0 byte ──► làm việc khác / chờ readiness
+    read() -> 0 bytes ──► do other work / wait for readiness
                                │
                                ▼
-                         read() -> n byte
+                         read() -> n bytes
 ```
 
-Với `SelectableChannel` cấu hình non-blocking, thao tác `read` không đợi dữ liệu xuất hiện. Điều này phù hợp khi ứng dụng phải quản lý nhiều socket/pipe channels cùng lúc. Nó đòi hỏi lưu giữ trạng thái còn thiếu, partial I/O và tránh vòng lặp nóng liên tục đọc 0 byte.
+With a `SelectableChannel` configured as non-blocking, the `read` operation does not wait for data to appear. This is suitable when an application must manage many socket/pipe channels simultaneously. It requires maintaining remaining state, handling partial I/O, and avoiding tight hot loops continuously reading 0 bytes.
 
-### 3.3. Asynchronous: yêu cầu hoàn thành ở thời điểm khác
+### 3.3. Asynchronous: the request completes at a later time
 
 ```text
-Thread caller:
-    channel.read(buffer, offset) ──► Future/đăng ký callback
+Caller thread:
+    channel.read(buffer, offset) ──► Future / register callback
            │
-           ├──────── caller tiếp tục công việc khác
+           ├──────── caller continues other work
            │
-           └──────── provider xử lý I/O ──► completion
-                                             │
-                                             ├─ Future có kết quả
-                                             └─ handler.completed(...)
+           └──────── provider processes I/O ──► completion
+                                                │
+                                                ├─ Future has result
+                                                └─ handler.completed(...)
 ```
 
-Điểm khác biệt cốt lõi: **Selector báo có thể thực hiện I/O; AsynchronousFileChannel báo thao tác I/O đã kết thúc**. Readiness không thay read, còn completion không đảm bảo kết quả được xử lý ở chính thread khởi tạo.
+The core difference: **Selector reports that I/O can be performed; AsynchronousFileChannel reports that the I/O operation has finished**. Readiness does not replace read, and completion does not guarantee that the result is processed on the initiating thread.
 
-## 4. I/O chặn và FileChannel
+## 4. Blocking I/O and FileChannel
 
-`java.nio.channels.FileChannel` là channel file **đồng bộ** được sử dụng phổ biến trong ứng dụng Java. Nó hỗ trợ:
+`java.nio.channels.FileChannel` is a **synchronous** file channel commonly used in Java applications. It supports:
 
-- `read(ByteBuffer)` và `write(ByteBuffer)`.
-- `read(ByteBuffer, long position)` và `write(ByteBuffer, long position)`.
+- `read(ByteBuffer)` and `write(ByteBuffer)`.
+- `read(ByteBuffer, long position)` and `write(ByteBuffer, long position)`.
 - `position()`, `size()`, `truncate()`, `force()`.
-- `transferTo/transferFrom`, mapping và file locking.
+- `transferTo/transferFrom`, mapping, and file locking.
 
-Một positional read như:
+A positional read such as:
 
 ```java
 int count = fileChannel.read(buffer, 8192L);
 ```
 
-vẫn **synchronous**, dù có offset 8192. Caller nhận kết quả của chính lời gọi đó. Nó không trả Future và không chấp nhận CompletionHandler.
+is still **synchronous**, even with offset 8192. The caller receives the result of that exact call. It does not return a Future and does not accept a CompletionHandler.
 
-### 4.1. FileChannel không phải SelectableChannel
+### 4.1. FileChannel is not a SelectableChannel
 
-`FileChannel` kế thừa `SeekableByteChannel`, **không** phải `SelectableChannel`. Vì vậy không có `configureBlocking(false)` và không đăng ký với `Selector` như `SocketChannel`. Không cố biến regular file thành non-blocking bằng một lời gọi trên `FileChannel`.
+`FileChannel` implements `SeekableByteChannel`, **not** `SelectableChannel`. Therefore, it has no `configureBlocking(false)` and cannot be registered with a `Selector` like `SocketChannel`. Do not try to turn a regular file into non-blocking with a call on `FileChannel`.
 
-**Tác động trong thiết kế:** muốn đọc file theo completion-style, dùng `AsynchronousFileChannel`; muốn multiplex readiness trên các channel có thể chọn, dùng `SocketChannel`, `Pipe.SourceChannel` hoặc những kiểu `SelectableChannel` phù hợp.
+**Design impact:** to read files in completion-style, use `AsynchronousFileChannel`; to multiplex readiness across selectable channels, use `SocketChannel`, `Pipe.SourceChannel`, or other appropriate `SelectableChannel` types.
 
-### 4.2. FileChannel có phù hợp code mới không?
+### 4.2. Is FileChannel appropriate for new code?
 
-**Có.** Synchronous I/O không phải công nghệ lỗi thời. Khi chương trình chỉ đọc một số ít file, flow trực tiếp dễ hiểu và hiệu suất đáp ứng yêu cầu, `FileChannel` hoặc `Files.readString` hoàn toàn hợp lý. Đừng đổi code sang callback chỉ vì tưởng async luôn nhanh hơn.
+**Yes.** Synchronous I/O is not obsolete technology. When a program only reads a small number of files, a direct flow is easy to understand, and performance meets requirements, `FileChannel` or `Files.readString` is completely reasonable. Do not rewrite code into callbacks just because you assume async is always faster.
 
-## 5. I/O không chặn và SelectableChannel
+## 5. Non-Blocking I/O and SelectableChannel
 
-Các kiểu `SelectableChannel` thường dùng trên Java 17+:
+Commonly used `SelectableChannel` types on Java 17+:
 
-| Channel | Mục đích |
+| Channel | Purpose |
 | --- | --- |
-| `SocketChannel` | Kết nối TCP, đọc/ghi dữ liệu |
-| `ServerSocketChannel` | Chấp nhận TCP connections |
-| `DatagramChannel` | Nhận/gửi datagrams |
-| `Pipe.SourceChannel` | Đọc dữ liệu từ một pipe |
-| `Pipe.SinkChannel` | Ghi dữ liệu vào pipe |
+| `SocketChannel` | TCP connections, reading/writing data |
+| `ServerSocketChannel` | Accepting TCP connections |
+| `DatagramChannel` | Receiving/sending datagrams |
+| `Pipe.SourceChannel` | Reading data from a pipe |
+| `Pipe.SinkChannel` | Writing data to a pipe |
 
-Một channel mới tạo thường ở blocking mode. Chuyển sang non-blocking:
+A newly created channel is typically in blocking mode. Switching to non-blocking:
 
 ```java
 source.configureBlocking(false);
 System.out.println(source.isBlocking()); // false
 ```
 
-Đây là snippet trong phương thức có `Pipe.SourceChannel source` hợp lệ, xử lý `IOException`.
+This is an in-method snippet with a valid `Pipe.SourceChannel source`, handling `IOException`.
 
-### 5.1. Trả 0 không có nghĩa EOF
+### 5.1. Returning 0 does not mean EOF
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(1024);
 int n = source.read(dst);
 
 if (n == 0) {
-    // Chưa có byte được chuyển, không coi là kết thúc stream.
+    // No bytes transferred yet; do not treat as end of stream.
 } else if (n < 0) {
     // EOF.
 } else {
-    // Có n byte vừa được chuyển.
+    // n bytes were just transferred.
 }
 ```
 
-Đây là snippet với `source` đã cấu hình non-blocking. Trong những read APIs như Pipe/SocketChannel, **0** thường là không có byte sẵn sàng, còn **-1** báo EOF. Nhầm 0 với -1 làm mất dữ liệu trên các kết nối còn hoạt động.
+This is a snippet with `source` already configured as non-blocking. In read APIs such as Pipe/SocketChannel, **0** typically means no bytes are ready, while **-1** indicates EOF. Confusing 0 with -1 causes data loss on still-active connections.
 
-### 5.2. Partial write và pending output
+### 5.2. Partial write and pending output
 
 ```java
 int written = socket.write(buffer);
 if (buffer.hasRemaining()) {
-    // Giữ phần bytes chưa ghi; đợi OP_WRITE khi có điều kiện.
+    // Keep remaining unwritten bytes; wait for OP_WRITE when appropriate.
 }
 ```
 
-Đây là snippet có `SocketChannel socket` non-blocking và `ByteBuffer buffer` ở chế độ đọc. Một lần write có thể chuyển 0 hoặc một phần bytes; không được bỏ phần còn lại. Tầng application phải quản lý queue, offset và connection state.
+This is a snippet with a non-blocking `SocketChannel socket` and a `ByteBuffer buffer` in read mode. A single write may transfer 0 or a portion of the bytes; the remainder must not be discarded. The application layer must manage queues, offsets, and connection state.
 
-### 5.3. Non-blocking không đồng nghĩa không bao giờ có thread chờ
+### 5.3. Non-blocking does not mean no thread ever waits
 
-Một ứng dụng non-blocking thực tế thường dùng `Selector.select()` để **đợi readiness một cách hiệu quả**, thay vì bận rộn thử đọc 0 byte. `Selector.select()` có thể chặn thread; chỉ việc **I/O operation trên channel nonblocking** không phải đợi dữ liệu. Hai tầng này khác nhau.
+A practical non-blocking application typically uses `Selector.select()` to **wait for readiness efficiently**, instead of busy-spinning on 0-byte read attempts. `Selector.select()` may block the thread; only the **I/O operation on the non-blocking channel** itself does not wait for data. These are two different layers.
 
-## 6. Selector: quan sát readiness, không tự thực hiện read
+## 6. Selector: Observing Readiness, Not Performing the Read Itself
 
-`Selector` cho phép một thread điều phối nhiều `SelectableChannel`:
+`Selector` allows a single thread to coordinate multiple `SelectableChannel`s:
 
 1. `Selector.open()`.
 2. `channel.configureBlocking(false)`.
 3. `channel.register(selector, SelectionKey.OP_READ)`.
-4. `selector.select()` hoặc `select(timeout)`.
-5. Duyệt `selectedKeys()`.
-6. Gọi `read/write/accept/connect` đúng loại channel.
-7. Quản lý `SelectionKey`, buffer state và đóng resources.
+4. `selector.select()` or `select(timeout)`.
+5. Iterate over `selectedKeys()`.
+6. Call `read/write/accept/connect` on the appropriate channel type.
+7. Manage `SelectionKey`, buffer state, and close resources.
 
-`SelectionKey.isReadable()` nghĩa là channel **được phát hiện có readiness cho READ**. Nó không hứa một record hoàn chỉnh, số byte cố định hoặc đảm bảo read luôn chuyển toàn bộ buffer. Kết quả readiness có thể stale do thao tác khác hoặc thay đổi đồng thời.
+`SelectionKey.isReadable()` means the channel **was detected as having readiness for READ**. It does not promise a complete record, a fixed number of bytes, or guarantee that read will always transfer the entire buffer. Readiness results may become stale due to other operations or concurrent changes.
 
-### 6.1. Chỉ chờ OP_WRITE khi có dữ liệu
+### 6.1. Only wait for OP_WRITE when there is data
 
-Một lỗi hiệu năng là đăng ký `OP_WRITE` suốt thời gian sống của socket, kể cả khi không cần gửi. Nhiều socket thường ready để ghi, khiến selector loop bị đánh thức liên tục. Chỉ quan tâm OP_WRITE khi có pending output, rồi loại khỏi interest set sau khi đã gửi hết.
+A common performance bug is keeping `OP_WRITE` registered for the entire lifetime of a socket, even when nothing needs to be sent. Many sockets are usually ready to write, causing the selector loop to wake up continuously. Only express interest in OP_WRITE when there is pending output, then remove it from the interest set after everything has been sent.
 
-### 6.2. Readiness của Selector không phải completion callback
+### 6.2. Selector readiness is not a completion callback
 
-`Selector.select(2000)` đợi **tối đa 2000 mili giây** để phát hiện readiness, trong khi `AsynchronousFileChannel.read(...)` thực hiện yêu cầu đọc và báo completion. Timeout của Selector **không phải timeout cho một yêu cầu file read**; đây là các khái niệm khác nhau.
+`Selector.select(2000)` waits **at most 2000 milliseconds** to detect readiness, whereas `AsynchronousFileChannel.read(...)` executes a read request and reports completion. A Selector's timeout **is not a timeout for a file read request**; these are different concepts.
 
-## 7. AsynchronousFileChannel và completion-based I/O
+## 7. AsynchronousFileChannel and Completion-Based I/O
 
-`AsynchronousFileChannel` là API NIO.2 hiện hành để làm việc bất đồng bộ với file. Một channel có thể được mở bằng:
+`AsynchronousFileChannel` is the current NIO.2 API for working asynchronously with files. A channel can be opened via:
 
 ```java
 AsynchronousFileChannel async =
         AsynchronousFileChannel.open(path, StandardOpenOption.READ);
 ```
 
-Đây là snippet có `Path path`, imports liên quan và xử lý `IOException`. Khi dùng thực tế phải đóng channel bằng try-with-resources.
+This is a snippet with `Path path`, relevant imports, and `IOException` handling. In real usage, the channel must be closed with try-with-resources.
 
-Những điểm quan trọng:
+Key points:
 
-- Không có **shared current file position**; mọi read/write cung cấp `long position`.
-- Có thể có nhiều operation pending.
-- Hai operation submit theo thứ tự A rồi B **không chắc hoàn thành theo thứ tự A rồi B**.
-- Không dùng cùng `ByteBuffer` cho nhiều operation đang pending cùng lúc.
-- Channel gắn với **thread pool** để thực thi/dispatch completion.
-- `AsynchronousFileChannel` không phải `SelectableChannel`; không dùng `Selector.register` hoặc `configureBlocking(false)` trên nó.
+- There is no **shared current file position**; every read/write supplies a `long position`.
+- Multiple operations can be pending.
+- Two operations submitted in order A then B **are not guaranteed to complete in order A then B**.
+- Do not use the same `ByteBuffer` for multiple concurrently pending operations.
+- The channel is associated with a **thread pool** to execute/dispatch completions.
+- `AsynchronousFileChannel` is not a `SelectableChannel`; do not use `Selector.register` or `configureBlocking(false)` on it.
 
-### 7.1. Overload trả Future
+### 7.1. Overload returning Future
 
 ```java
 try (AsynchronousFileChannel ch =
@@ -211,18 +211,18 @@ try (AsynchronousFileChannel ch =
     ByteBuffer dst = ByteBuffer.allocate(4096);
     Future<Integer> pending = ch.read(dst, 0L);
 
-    // Có thể thực hiện việc khác trong khi I/O pending.
-    int n = pending.get(); // Có thể block.
+    // Other work can be performed while I/O is pending.
+    int n = pending.get(); // May block.
     dst.flip();
     System.out.println("Read bytes: " + n);
 }
 ```
 
-Đây là snippet trong phương thức, cần xử lý `IOException`, `InterruptedException` và `ExecutionException`.
+This is an in-method snippet requiring handling of `IOException`, `InterruptedException`, and `ExecutionException`.
 
-`Future.get()` có thể đợi đến khi file read hoàn tất: API read là **async**, nhưng **call site gọi get lập tức** đã dùng nó theo cách chặn. Do đó không gọi `get()` dài trên UI thread hay event loop.
+`Future.get()` may wait until the file read finishes: the read API is **async**, but **a call site that immediately calls get** uses it in a blocking way. Therefore, do not call a long `get()` on a UI thread or event loop.
 
-### 7.2. Overload nhận CompletionHandler
+### 7.2. Overload accepting CompletionHandler
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(4096);
@@ -240,25 +240,25 @@ ch.read(dst, 0L, "request-01",
 });
 ```
 
-Đây là snippet trong phương thức với biến `AsynchronousFileChannel ch` hợp lệ; không phải class đầy đủ. Handler được gọi **khi completion**, không có guarantee chạy trên thread khởi tạo. Theo Java SE 17, callback chạy trên một thread của pool gắn với channel, và có trường hợp completed ngay khi thread khởi tạo là thread của pool thì callback có thể được gọi trực tiếp.
+This is an in-method snippet with a valid `AsynchronousFileChannel ch` variable; not a complete class. The handler is invoked **upon completion**, with no guarantee of running on the initiating thread. According to Java SE 17, callbacks run on a thread from the pool associated with the channel, and in cases where completion occurs immediately and the initiating thread is already a thread in that pool, the callback may be invoked directly.
 
-### 7.3. Future và CompletionHandler không có kết quả đồng nhất “ngay lập tức”
+### 7.3. Future and CompletionHandler do not produce results uniformly "immediately"
 
-- Future chứa **trạng thái của một thao tác đang được theo dõi**; `isDone()` cho biết hoàn thành/hủy, không chứng minh success.
-- `get()` có thể block; nếu lỗi sẽ có `ExecutionException`.
-- CompletionHandler nhận kết quả qua `completed(result, attachment)` hoặc lỗi qua `failed(exc, attachment)`.
-- Attachment giúp gắn ID/offset/metadata của request với callback.
-- Không giả định callback A chạy trước callback B chỉ vì A submit trước.
+- Future holds the **status of a tracked operation**; `isDone()` indicates completion/cancellation, not proof of success.
+- `get()` may block; if an error occurred, `ExecutionException` is thrown.
+- CompletionHandler receives the result via `completed(result, attachment)` or the error via `failed(exc, attachment)`.
+- Attachment helps associate request ID/offset/metadata with the callback.
+- Do not assume callback A runs before callback B just because A was submitted first.
 
-### 7.4. AsynchronousFileChannel có phải native kernel AIO trên mọi OS không?
+### 7.4. Is AsynchronousFileChannel native kernel AIO on every OS?
 
-**Không có bảo đảm như vậy.** Javadoc mô tả thread pool liên quan đến async channel, còn hoạt động thực thi I/O bên trong là implementation-specific. Có thể provider dùng workers thực hiện file I/O; không suy ra “không tiêu tốn thread” hoặc “async luôn tối ưu hơn blocking” từ tên class.
+**There is no such guarantee.** Javadoc describes the thread pool associated with the async channel, while the internal I/O execution is implementation-specific. A provider may use workers to perform file I/O; do not infer "consumes no threads" or "async is always faster than blocking" from the class name.
 
-## 8. Ví dụ hoàn chỉnh: ba mô hình trong một chương trình
+## 8. Complete Example: Three Models in One Program
 
-Chương trình dưới đây không cần máy chủ mạng; nó dùng **file tạm** cho synchronous/async file I/O và **Pipe** cho nonblocking I/O. Kết quả dễ kiểm chứng với ASCII.
+The program below requires no network server; it uses a **temporary file** for synchronous/async file I/O and a **Pipe** for non-blocking I/O. Results are easy to verify with ASCII.
 
-**Tệp: `IOModelDemo.java`**
+**File: `IOModelDemo.java`**
 
 ```java
 import java.io.IOException;
@@ -356,14 +356,14 @@ public class IOModelDemo {
 }
 ```
 
-Lệnh chạy:
+Run commands:
 
 ```bash
 javac --release 17 IOModelDemo.java
 java IOModelDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 sync bytes = 3
@@ -377,19 +377,19 @@ async future data = cdef
 async callback data = ab
 ```
 
-**Phân tích đầu ra:**
+**Output analysis:**
 
-- `FileChannel.read(buffer, 0)` là synchronous positional read: nhận 3 byte `abc`.
-- `Pipe.SourceChannel` ở nonblocking mode, trước khi writer ghi dữ liệu thì read trả **0**.
-- Sau khi sink gửi `ping`, source nhận 4 byte.
-- `AsynchronousFileChannel.read(buffer, 2)` đọc từ byte offset 2, có 4 byte `cdef`; `Future.get` lấy kết quả completion.
-- Callback đọc 2 byte tại offset 0 thành `ab`. Main dùng `CountDownLatch` để đợi callback **chỉ nhằm tạo stdout xác định cho demo**; trong thiết kế async thực, callback có thể chuyển kết quả tới hàng đợi sự kiện hoặc pipeline khác.
+- `FileChannel.read(buffer, 0)` is a synchronous positional read: receives 3 bytes `abc`.
+- `Pipe.SourceChannel` is in non-blocking mode; before the writer writes data, read returns **0**.
+- After the sink sends `ping`, the source receives 4 bytes.
+- `AsynchronousFileChannel.read(buffer, 2)` reads from byte offset 2, yielding 4 bytes `cdef`; `Future.get` retrieves the completion result.
+- The callback reads 2 bytes at offset 0 as `ab`. `main` uses `CountDownLatch` to wait for the callback **only to produce deterministic stdout for the demo**; in a real async design, the callback can forward the result to an event queue or another pipeline.
 
-Ví dụ sử dụng `try-with-resources`/`finally` để đóng tài nguyên và xóa file tạm do chính chương trình tạo. Nếu filesystem/provider không hỗ trợ API hoặc bị thiếu quyền, có thể nhận ngoại lệ. Thời gian completion không được bảo đảm trong mọi tình huống; timeout năm giây là giới hạn ví dụ.
+The example uses `try-with-resources`/`finally` to close resources and delete the temporary file created by the program itself. If the filesystem/provider does not support the API or lacks permissions, exceptions may occur. Completion timing is not guaranteed in all situations; the five-second timeout is an example limit.
 
-## 9. Ví dụ hoàn chỉnh: readiness của Selector
+## 9. Complete Example: Selector Readiness
 
-**Tệp: `SelectorReadinessDemo.java`**
+**File: `SelectorReadinessDemo.java`**
 
 ```java
 import java.nio.ByteBuffer;
@@ -424,14 +424,14 @@ public class SelectorReadinessDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 SelectorReadinessDemo.java
 java SelectorReadinessDemo
 ```
 
-**Stdout thực nghiệm với JDK 24 trên local Pipe:**
+**Observed stdout with JDK 24 on local Pipe:**
 
 ```text
 ready before write = 0
@@ -439,22 +439,22 @@ ready after write = true
 read after readiness = 2
 ```
 
-`selectNow()` đầu tiên không thấy dữ liệu; sau khi sink ghi hai byte, `selector.select(2000)` nhận một readiness indication. **Selector không tự đọc hai byte**; code gọi `source.read(buffer)` mới lấy được chúng.
+The first `selectNow()` sees no data; after the sink writes two bytes, `selector.select(2000)` receives a readiness indication. **Selector does not read the two bytes itself**; the code calling `source.read(buffer)` retrieves them.
 
-Kết quả cụ thể có thể phụ thuộc timing/provider, đặc biệt khi có lỗi hoặc channel bị đóng. Đừng lấy một lần thử làm cam kết mọi `select(timeout)` chắc chắn sẽ báo trong đúng thời gian đó. Ý nghĩa quan trọng là **readiness rồi mới gọi read**, không phải **completion của read đã submit**.
+Exact results may depend on timing/provider, especially when errors occur or a channel is closed. Do not treat a single trial as a promise that every `select(timeout)` will always notify within that exact timeframe. The key takeaway is **readiness first and then calling read**, not **completion of an already-submitted read**.
 
-## 10. ByteBuffer: kết quả I/O là bytes, không phải String
+## 10. ByteBuffer: I/O Results Are Bytes, Not Strings
 
-Cả FileChannel và AsynchronousFileChannel dùng `ByteBuffer`:
+Both FileChannel and AsynchronousFileChannel use `ByteBuffer`:
 
-- `capacity`: sức chứa buffer.
-- `position`: vị trí đang đọc/ghi.
-- `limit`: giới hạn được phép đọc/ghi.
-- `remaining()`: số byte còn có thể đi qua giữa position và limit.
-- `flip()`: chuyển từ nhận dữ liệu vào buffer sang đọc dữ liệu đã nhận.
-- `clear()`: reset các vị trí để buffer có thể nhận dữ liệu mới; **không xóa bytes vật lý**, không gọi trong lúc I/O còn pending.
+- `capacity`: buffer capacity.
+- `position`: current position being read/written.
+- `limit`: limit allowed for reading/writing.
+- `remaining()`: number of bytes remaining to traverse between position and limit.
+- `flip()`: switches from receiving data into the buffer to reading the received data.
+- `clear()`: resets positions so the buffer can receive new data; **does not erase physical bytes**, and must not be called while I/O is still pending.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(8);
@@ -466,105 +466,105 @@ if (n > 0) {
 }
 ```
 
-Đây là snippet trong phương thức có `AsynchronousFileChannel channel` đang mở; cần xử lý checked exceptions. Không `flip` trước khi operation hoàn thành. Không giả định kết quả read luôn điền đầy buffer.
+This is an in-method snippet with an open `AsynchronousFileChannel channel`; checked exceptions must be handled. Do not `flip` before the operation completes. Do not assume a read result always fills the buffer.
 
-### 10.1. Một buffer không dùng chung cho nhiều operation pending
+### 10.1. One buffer must not be shared across multiple pending operations
 
-Javadoc `AsynchronousFileChannel` cảnh báo buffers không an toàn cho nhiều concurrent I/O operations. Nếu submit:
+`AsynchronousFileChannel` Javadoc warns that buffers are not safe for multiple concurrent I/O operations. Submitting:
 
 ```java
 channel.read(sameBuffer, 0L);
 channel.read(sameBuffer, 4096L);
 ```
 
-đây là **anti-pattern**: hai operation có thể cùng thay đổi buffer position/data. Sử dụng buffer riêng, hoặc tuần tự hóa operations, rồi chỉ đưa buffer về pool sau khi completion rõ ràng.
+is an **anti-pattern**: both operations can concurrently modify the buffer's position/data. Use separate buffers, or serialize operations, and only return a buffer to a pool after explicit completion.
 
-### 10.2. Partial read/write và EOF
+### 10.2. Partial read/write and EOF
 
-Một read có thể trả ít byte hơn `remaining()`. Với asynchronous file read, Future/handler trả số byte đọc hoặc **-1** khi offset tại hoặc vượt EOF theo hợp đồng. Với nonblocking selectable read, kết quả **0** khi chưa có byte chuyển được không là EOF. Việc đọc một record đủ 4096 byte có thể phải tiến hành nhiều lần.
+A read may return fewer bytes than `remaining()`. For asynchronous file reads, Future/handler returns the byte count read or **-1** when offset is at or past EOF per contract. For non-blocking selectable reads, a result of **0** when no bytes can be transferred yet is not EOF. Reading a full 4096-byte record may require multiple attempts.
 
-Với asynchronous write cũng phải kiểm tra số byte đã ghi; nếu `buffer.hasRemaining()` còn true, cần viết tiếp từ **fileOffset + sốByteĐãGhi**. Không thực hiện hai write dùng cùng source buffer mà chưa đợi completion của thao tác đầu.
+For asynchronous writes, you must also check the byte count written; if `buffer.hasRemaining()` is still true, continue writing from **fileOffset + bytesWritten**. Do not issue two writes using the same source buffer without waiting for the first operation's completion.
 
-### 10.3. Unicode và ranh giới các mẩu byte
+### 10.3. Unicode and chunk byte boundaries
 
-Khi đọc file UTF-8 theo chunks, một ký tự tiếng Việt hoặc emoji có thể bị chia qua hai chunks. Không decode mỗi chunk độc lập rồi nối String nếu cắt giữa mã Unicode. Với dữ liệu lớn, dùng `CharsetDecoder` có trạng thái hoặc buffer tích lũy byte hợp lệ trước khi decode.
+When reading a UTF-8 file in chunks, a Vietnamese character or emoji can be split across two chunks. Do not decode each chunk independently and concatenate Strings if split mid-Unicode code point. For large data, use a stateful `CharsetDecoder` or a buffer accumulating valid bytes before decoding.
 
-## 11. Future: lấy kết quả, chờ, timeout và lỗi
+## 11. Future: Retrieving Results, Waiting, Timeouts, and Errors
 
-Overload:
+The overload:
 
 ```java
 Future<Integer> pending = channel.read(dst, position);
 ```
 
-trả handle của operation. Các phương thức:
+returns a handle to the operation. Methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `isDone()` | Đã hoàn thành, lỗi hoặc hủy; không chứng minh thành công |
-| `get()` | Đợi cho tới completion; **có thể block** |
-| `get(timeout, unit)` | Đợi có giới hạn; có thể ném `TimeoutException` |
-| `cancel(mayInterruptIfRunning)` | Yêu cầu hủy Future; không đồng nghĩa mọi I/O cấp OS đã dừng tức thì |
-| `isCancelled()` | Future có trạng thái canceled |
+| `isDone()` | Completed, failed, or cancelled; does not prove success |
+| `get()` | Waits until completion; **may block** |
+| `get(timeout, unit)` | Waits with a limit; may throw `TimeoutException` |
+| `cancel(mayInterruptIfRunning)` | Requests cancellation of the Future; does not mean all OS-level I/O stops immediately |
+| `isCancelled()` | Whether the Future is in a cancelled state |
 
-Khi `get()` không thành công:
+When `get()` does not succeed:
 
-- `ExecutionException`: nguyên nhân thực ở `getCause()`.
-- `InterruptedException`: thread chờ bị interrupt; xử lý theo interrupt policy.
-- `TimeoutException` (overload timeout): thời gian chờ hết, **không tự động hủy operation**.
-- `CancellationException`: Future đã bị hủy.
+- `ExecutionException`: the actual cause is in `getCause()`.
+- `InterruptedException`: the waiting thread was interrupted; handle according to interrupt policy.
+- `TimeoutException` (timeout overload): wait time expired; **does not automatically cancel the operation**.
+- `CancellationException`: the Future was cancelled.
 
-Không bắt mọi exception rồi mặc định trả 0 byte; sẽ làm lẫn EOF, timeout, lỗi quyền và thiết bị I/O.
+Do not catch all exceptions and default to returning 0 bytes; this conflates EOF, timeouts, permission errors, and I/O device errors.
 
-### 11.1. Timeout không phải transactional rollback
+### 11.1. Timeout is not transactional rollback
 
-`future.get(5, SECONDS)` báo timeout có nghĩa **caller chưa nhận completion trong thời gian giới hạn**. I/O vẫn có thể tiếp tục. Nếu cần cancel, đóng resource hoặc retry, phải có quy tắc tránh data duplication/overlapping writes và bảo vệ buffer ownership.
+`future.get(5, SECONDS)` timing out means **the caller has not received completion within the time limit**. The I/O may still continue. If cancellation, resource closing, or retry is needed, you must have rules to avoid data duplication/overlapping writes and protect buffer ownership.
 
-### 11.2. Không gọi get trong event loop
+### 11.2. Do not call get in an event loop
 
-Một pipeline event-driven bị đánh mất lợi ích nếu mỗi callback lại gọi Future.get để đợi file/network. Nếu việc xử lý phải đợi, dùng worker threads hoặc kết hợp callbacks/Futures mà không block thread có trách nhiệm xử lý các sự kiện khác.
+An event-driven pipeline loses its benefit if every callback calls `Future.get` to wait for file/network I/O. If processing must wait, use worker threads or compose callbacks/Futures without blocking the thread responsible for handling other events.
 
-## 12. CompletionHandler: callback thực thi ở đâu?
+## 12. CompletionHandler: Where Does the Callback Execute?
 
-Callback có hai nhánh:
+The callback has two branches:
 
 ```java
 new CompletionHandler<Integer, String>() {
     @Override
     public void completed(Integer bytes, String requestId) {
-        // Thao tác hoàn thành; xử lý số byte thực tế.
+        // Operation completed; process actual byte count.
     }
     @Override
     public void failed(Throwable error, String requestId) {
-        // Thao tác thất bại; giải phóng request/báo lỗi.
+        // Operation failed; release request / report error.
     }
 };
 ```
 
-Đây là mẫu khai báo **handler object minh họa**, không phải toàn bộ chương trình. Attachment giúp nhận diện request, offset hoặc business context.
+This is an **illustrative handler object declaration**, not a complete program. Attachment helps identify the request, offset, or business context.
 
-Theo Javadoc Java SE 17, handler của AsynchronousFileChannel được chạy bởi thread thuộc **thread pool gắn với channel**. Nó không có guarantee chạy trên caller/UI thread. Nếu operation hoàn tất tức thì và caller đã là một thread thuộc pool, handler có thể được gọi trực tiếp bởi caller.
+Per Java SE 17 Javadoc, an AsynchronousFileChannel handler is executed by a thread from the **thread pool associated with the channel**. It is not guaranteed to run on the caller/UI thread. If the operation completes immediately and the caller is already a thread in that pool, the handler may be invoked directly by the caller.
 
-**Thực hành đúng:** callback phải ngắn gọn, truyền kết quả sang tầng xử lý phù hợp, không truy cập UI không thread-safe, không chặn cả thread pool xử lý completions bằng database/network calls kéo dài, và không bỏ qua `failed(Throwable, A)`.
+**Best practice:** callbacks should be brief, pass results to the appropriate processing layer, avoid accessing non-thread-safe UI components, avoid blocking the entire completion-handling thread pool with long database/network calls, and never ignore `failed(Throwable, A)`.
 
-### 12.1. Thứ tự callback không bảo đảm như thứ tự submit
+### 12.1. Callback order is not guaranteed to match submission order
 
-Hai reads ở offset khác nhau:
+Two reads at different offsets:
 
 ```java
 channel.read(bufferA, 0L, "A", handler);
 channel.read(bufferB, 8192L, "B", handler);
 ```
 
-được submit A rồi B nhưng **B có thể hoàn thành trước A**. Sắp xếp kết quả theo **offset hoặc sequence number**, không theo thứ tự callback.
+are submitted A then B, but **B may complete before A**. Order results by **offset or sequence number**, not by callback order.
 
-### 12.2. Thread-safety của kết quả
+### 12.2. Thread-safety of results
 
-Callback có thể chạy trên thread khác. Nếu cập nhật dữ liệu chung, dùng structures/concurrency controls phù hợp như `ConcurrentHashMap`, `AtomicReference`, queue hoặc lock, và thiết kế ownership rõ ràng. Không dùng một `StringBuilder` chia sẻ không đồng bộ giữa nhiều handlers rồi giả định mọi completion tuần tự.
+Callbacks can run on different threads. When updating shared data, use appropriate concurrency structures/controls such as `ConcurrentHashMap`, `AtomicReference`, queues, or locks, and design clear ownership. Do not share an unsynchronized `StringBuilder` across multiple handlers assuming all completions are sequential.
 
-## 13. AsynchronousFileChannel và thread pool
+## 13. AsynchronousFileChannel and Thread Pools
 
-Channel có default pool theo hệ thống hoặc pool do ứng dụng cung cấp.
+A channel has a system default pool or an application-provided pool.
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -580,23 +580,23 @@ try {
 }
 ```
 
-Đây là snippet trong phương thức Java 17+ với imports `ExecutorService`, `Executors`, `Set`, `StandardOpenOption`, `AsynchronousFileChannel`, `ByteBuffer`, `Future` và xử lý checked exceptions. Channel đóng **trước** khi owner shutdown pool.
+This is a Java 17+ in-method snippet with imports `ExecutorService`, `Executors`, `Set`, `StandardOpenOption`, `AsynchronousFileChannel`, `ByteBuffer`, `Future`, and checked exception handling. The channel is closed **before** the owner shuts down the pool.
 
-**Cảnh báo:** nhiệm vụ mà provider submit tới pool là implementation-specific. Javadoc khuyến nghị executor hỗ trợ hàng đợi unbounded và không chạy task trực tiếp trên caller thread trong `execute()`. Shutdown pool khi channel còn mở dẫn tới hành vi **không được đặc tả**. Dù executor có queue unbounded, ứng dụng vẫn cần **backpressure** để không submit số lượng pending operations/buffers vô hạn.
+**Warning:** the tasks submitted by the provider to the pool are implementation-specific. Javadoc recommends an executor supporting an unbounded queue and not running tasks directly on the caller thread inside `execute()`. Shutting down the pool while the channel is still open leads to **unspecified behavior**. Even if the executor has an unbounded queue, the application still needs **backpressure** so it does not submit an unlimited number of pending operations/buffers.
 
-Pool càng lớn không chắc throughput cao hơn; storage device, OS cache, queue depth, GC, bộ nhớ và scheduling quyết định kết quả.
+A larger pool does not guarantee higher throughput; storage device, OS cache, queue depth, GC, memory, and scheduling determine the outcome.
 
-## 14. Asynchronous file API khác với “chạy blocking task trong CompletableFuture”
+## 14. Asynchronous File API vs "Running a Blocking Task in CompletableFuture"
 
-Hai đoạn có thể đều trả Future-like result nhưng semantics khác nhau.
+Two snippets may both return a Future-like result yet have different semantics.
 
-**A. API async file của NIO.2:**
+**A. NIO.2 async file API:**
 
 ```java
 Future<Integer> pending = asyncChannel.read(dst, offset);
 ```
 
-**B. Lập lịch blocking file read sang executor:**
+**B. Scheduling a blocking file read onto an executor:**
 
 ```java
 CompletableFuture<String> pending = CompletableFuture.supplyAsync(
@@ -609,56 +609,56 @@ CompletableFuture<String> pending = CompletableFuture.supplyAsync(
         }, executor);
 ```
 
-Đây là snippets trong phương thức. Ở B, người gọi nhận một CompletableFuture bất đồng bộ, nhưng **worker vẫn chạy blocking Files.readString**. Nó không biến `FileChannel` thành nonblocking hoặc đảm bảo có native AIO. Cách B vẫn hữu ích khi cần làm việc ngoài UI/event thread, chỉ phải tính đến số threads bị giữ trong lúc đợi file.
+These are in-method snippets. In B, the caller receives an asynchronous CompletableFuture, but **the worker still runs blocking `Files.readString`**. It does not turn `FileChannel` into non-blocking or guarantee native AIO. Approach B is still useful when work must run off the UI/event thread, as long as you account for threads held while waiting on files.
 
-### 14.1. Java 21+ và virtual threads
+### 14.1. Java 21+ and virtual threads
 
-Virtual threads là tính năng hiện hành từ **Java 21**, không có trong Java 17. Với runtime Java 21+, chúng là lựa chọn để giữ code theo phong cách blocking tuần tự với chi phí scheduling thấp hơn trong nhiều workload. Virtual threads **không biến FileChannel thành SelectableChannel**, không thay đổi ý nghĩa Future/get, và không bảo đảm mọi filesystem call được native nonblocking.
+Virtual threads are a current feature as of **Java 21**, not present in Java 17. On Java 21+ runtimes, they are an option for keeping code in a sequential blocking style with lower scheduling cost across many workloads. Virtual threads **do not turn FileChannel into SelectableChannel**, do not change Future/get semantics, and do not guarantee every filesystem call is natively non-blocking.
 
-Vì demo nhắm **Java 17+**, không dùng `Thread.ofVirtual()` hoặc API Java 21 trong mã cần biên dịch bằng `--release 17`.
+Because the demos target **Java 17+**, do not use `Thread.ofVirtual()` or Java 21 APIs in code that must compile with `--release 17`.
 
-## 15. Vòng đời channel, đóng sớm và hủy operation
+## 15. Channel Lifecycle, Early Closing, and Operation Cancellation
 
-Dùng try-with-resources cho `FileChannel`, `AsynchronousFileChannel`, `Pipe.SourceChannel`, `Pipe.SinkChannel` và `Selector`. Với async, cần đặc biệt tránh đóng channel khi request bắt buộc phải hoàn thành vẫn còn pending.
+Use try-with-resources for `FileChannel`, `AsynchronousFileChannel`, `Pipe.SourceChannel`, `Pipe.SinkChannel`, and `Selector`. With async, take special care not to close the channel while requests that must complete are still pending.
 
-Theo Javadoc `AsynchronousFileChannel`, khi `close()`, các operations outstanding sẽ hoàn tất với lỗi `AsynchronousCloseException`. Không coi `read(...)` đã return là dữ liệu chắc chắn đọc xong. Caller phải đồng bộ vòng đời cho đến khi callback/Future resolved.
+Per `AsynchronousFileChannel` Javadoc, when `close()` is called, outstanding operations complete with `AsynchronousCloseException`. Do not treat `read(...)` returning as proof that data has definitely been read. The caller must coordinate lifecycle until callbacks/Futures are resolved.
 
-Nếu nhiều request dùng chung channel:
+If multiple requests share a channel:
 
-- Xác định **owner** chịu trách nhiệm close.
-- Borrowers không được tự đóng gây lỗi cho requests khác.
-- Giao thức shutdown cần đợi requests hoàn thành hoặc hủy với trạng thái rõ ràng.
-- Không tái sử dụng ByteBuffer sau cancel quá sớm.
-- Không nhầm `channel.isOpen()` là bảo đảm nó vẫn mở sau khi kiểm tra (thread khác có thể close ngay).
+- Designate an **owner** responsible for closing.
+- Borrowers must not unilaterally close it and break other requests.
+- Shutdown protocol must wait for requests to complete or cancel with clear state.
+- Do not reuse a ByteBuffer too early after cancellation.
+- Do not mistake `channel.isOpen()` for a guarantee it will remain open after the check (another thread could close it immediately).
 
-### 15.1. Methods không phải tất cả bất đồng bộ
+### 15.1. Not all methods are asynchronous
 
-`AsynchronousFileChannel` cung cấp async read/write/lock variants, nhưng các thao tác như `size()`, `truncate()` và `force(boolean)` không vì tên class mà thành nonblocking Future APIs. Đọc Javadoc từng phương thức; không gán chung một đặc tính timing cho mọi method của class.
+`AsynchronousFileChannel` provides async read/write/lock variants, but operations like `size()`, `truncate()`, and `force(boolean)` do not become non-blocking Future APIs just because of the class name. Read the Javadoc for each method; do not assign a single timing characteristic to every method of the class.
 
-### 15.2. File I/O có tính nhất quán và durability riêng
+### 15.2. File I/O has its own consistency and durability semantics
 
-Async không có nghĩa write operations là transaction. Nếu hai writes vào cùng vùng file xảy ra đồng thời, thứ tự kết quả có thể không biết trước. Nếu cần durability, dùng cơ chế force/sync và publish protocol thích hợp; đừng coi callback completed đồng nghĩa toàn bộ giao dịch nghiệp vụ hoặc file đã durable qua mất điện trên mọi hệ thống.
+Async does not mean write operations are transactional. If two writes to the same file region occur concurrently, the resulting order may be unpredictable. If durability is needed, use appropriate force/sync mechanisms and publish protocols; do not treat a completed callback as meaning the entire business transaction or file is durable across power loss on all systems.
 
-## 16. Error handling theo từng mô hình
+## 16. Error Handling by Model
 
-| Tình huống | Biểu hiện | Cách xử lý |
+| Situation | Symptom | Handling |
 | --- | --- | --- |
-| Nonblocking source chưa có byte | `read() == 0` | Chờ readiness, không coi EOF |
-| EOF ở read API | `read() == -1` | Đóng/xử lý kết thúc hợp đồng input |
-| Selector timeout | `select(timeout) == 0` | Không có readiness được báo; không suy toàn hệ thống bất động |
-| Future vẫn pending | `isDone() == false` | Không đụng buffer, tiếp tục việc khác hoặc đợi |
-| Future I/O lỗi | `ExecutionException` | Xem cause, report/cancel/retry hợp lý |
-| Thread chờ bị interrupt | `InterruptedException` | Xử lý interrupt policy, không nuốt lỗi |
-| Future chờ quá lâu | `TimeoutException` | Timeout không tự hủy I/O |
-| Callback async I/O thất bại | `CompletionHandler.failed` | Hoàn tất request lỗi, cleanup |
-| Đóng channel khi pending | `AsynchronousCloseException` | Phân biệt shutdown chủ động với hỏng storage |
-| Read với position âm | `IllegalArgumentException` | Validate offset |
-| Đọc vào buffer read-only | `IllegalArgumentException`/lỗi API | Dùng buffer writable |
-| Channel mở sai options | `NonReadableChannelException` / `NonWritableChannelException` | Mở READ/WRITE chính xác |
-| Register channel đang blocking | `IllegalBlockingModeException` | Cấu hình nonblocking trước register |
-| Provider không hỗ trợ operation | `UnsupportedOperationException` hoặc IOException | Fallback thiết kế trước, không giả định mọi FileSystem tương đương |
+| Non-blocking source has no bytes yet | `read() == 0` | Wait for readiness, do not treat as EOF |
+| EOF in read API | `read() == -1` | Close / handle end-of-input contract |
+| Selector timeout | `select(timeout) == 0` | No readiness reported; do not assume whole system is dead |
+| Future still pending | `isDone() == false` | Do not touch buffer, continue other work or wait |
+| Future I/O error | `ExecutionException` | Inspect cause, report/cancel/retry appropriately |
+| Waiting thread interrupted | `InterruptedException` | Follow interrupt policy, do not swallow error |
+| Future waited too long | `TimeoutException` | Timeout does not auto-cancel I/O |
+| Async callback failed | `CompletionHandler.failed` | Fail the request, cleanup |
+| Channel closed while pending | `AsynchronousCloseException` | Distinguish intentional shutdown from storage failure |
+| Read with negative position | `IllegalArgumentException` | Validate offset |
+| Reading into read-only buffer | `IllegalArgumentException` / API error | Use a writable buffer |
+| Channel opened with wrong options | `NonReadableChannelException` / `NonWritableChannelException` | Open with correct READ/WRITE options |
+| Registering blocking channel | `IllegalBlockingModeException` | Configure non-blocking before registering |
+| Provider does not support operation | `UnsupportedOperationException` or IOException | Design fallback upfront, do not assume all FileSystems are equivalent |
 
-Khi xử lý `InterruptedException` trong worker thread, thường cần khôi phục interrupt flag nếu không chuyển checked exception lên tầng trên:
+When handling `InterruptedException` in a worker thread, it is usually necessary to restore the interrupt flag if not propagating the checked exception upward:
 
 ```java
 try {
@@ -669,168 +669,168 @@ try {
 }
 ```
 
-Đây là snippet đặt trong phương thức cho phép `return` và có xử lý các checked exceptions khác như `ExecutionException`. Tránh bắt Exception chung rồi trả chuỗi rỗng, vì sẽ che lỗi provider/permission/lifecycle.
+This is a snippet placed in a method where `return` is valid and other checked exceptions such as `ExecutionException` are handled. Avoid catching generic `Exception` and returning an empty string, as that hides provider/permission/lifecycle errors.
 
-## 17. Hiệu năng: nonblocking và async không đồng nghĩa “nhanh hơn”
+## 17. Performance: Non-Blocking and Async Do Not Mean "Faster"
 
-Khi chọn API, phải biết mình đang tối ưu **latency mỗi request**, **throughput**, **số lượng concurrent operations**, **RAM**, hay **CPU usage**.
+When choosing an API, you must know whether you are optimizing **per-request latency**, **throughput**, **number of concurrent operations**, **RAM**, or **CPU usage**.
 
-**Blocking:** đơn giản, rất phù hợp ít file, request latency thấp/có cache; với nhiều concurrent operations có thể cần nhiều threads hoặc virtual threads (Java 21+).
+**Blocking:** simple, very suitable for few files, low-latency/cached requests; with many concurrent operations, may need many threads or virtual threads (Java 21+).
 
-**Selector nonblocking:** cho phép multiplex nhiều socket/pipe channels trên ít event-loop threads; phù hợp nhiều kết nối idle, nhưng yêu cầu state machine, partial reads/writes và flow control.
+**Selector non-blocking:** allows multiplexing many socket/pipe channels across few event-loop threads; suitable for many idle connections, but requires a state machine, partial reads/writes, and flow control.
 
-**AsynchronousFileChannel:** thích hợp đọc/ghi file theo offsets với completion semantics, nhiều thao tác độc lập; cần giới hạn inflight, executor/buffers và hiểu provider-specific implementation. Không thể đánh giá bằng một bảng “async luôn nhanh hơn”.
+**AsynchronousFileChannel:** suited for reading/writing files by offset with completion semantics and many independent operations; requires bounding inflight work, executors/buffers, and understanding provider-specific implementation. It cannot be evaluated by a blanket table saying "async is always faster".
 
-### 17.1. Benchmark công bằng
+### 17.1. Fair benchmarking
 
-- Cùng số byte thật và loại storage (local SSD, remote share, ZIP provider...).
-- Cùng concurrency, buffer size, read chunk size và mức warm-up.
-- Không so `Files.readString` cả file với một async read 4 KiB.
-- Đo throughput, p95/p99 latency, CPU, GC, số pending buffers và queue length.
-- Xét OS page cache — lần đọc thứ hai có thể nhanh hơn không do API.
-- Có xử lý I/O errors/timeout như nhau.
-- Benchmark trên OS/filesystem mà hệ thống thực sự triển khai.
+- Same actual byte count and storage type (local SSD, remote share, ZIP provider...).
+- Same concurrency, buffer size, read chunk size, and warm-up level.
+- Do not compare whole-file `Files.readString` against a 4 KiB async read.
+- Measure throughput, p95/p99 latency, CPU, GC, pending buffer count, and queue length.
+- Account for OS page cache — a second read may be faster regardless of API.
+- Handle I/O errors/timeouts identically.
+- Benchmark on the actual OS/filesystem where the system will be deployed.
 
-Dễ mắc sai lầm khi thấy một AsynchronousFileChannel Future hoàn thành nhanh trong demo vài byte rồi suy nó có ưu thế tuyệt đối ở production.
+It is easy to make the mistake of seeing an AsynchronousFileChannel Future complete quickly in a few-byte demo and inferring it holds an absolute advantage in production.
 
-## 18. Tình huống chọn công cụ
+## 18. Tool Selection Scenarios
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do |
+| Scenario | Usually Reasonable Choice | Reason |
 | --- | --- | --- |
-| CLI đọc một vài file cấu hình | `Files.readString` | Đơn giản, ít overhead |
-| Đọc block file theo offset | `FileChannel` hoặc `AsynchronousFileChannel` | Tùy concurrency và API result mong muốn |
-| Nhiều TCP connections idle | `SocketChannel` + `Selector` | Multiplex readiness |
-| Đọc nhiều vùng file độc lập | `AsynchronousFileChannel` + Future/handler | Completion theo offset, có thể pending đồng thời |
-| Tác vụ file nhỏ cần chạy ngoài UI thread | Worker executor/CompletableFuture | Không làm đứng UI, dù worker dùng blocking I/O |
-| Runtime Java 21+ cần code blocking dễ đọc ở nhiều tasks | Virtual threads có thể cân nhắc | Scheduling model khác, benchmark thực tế |
-| Cần một transaction file có rollback | Không dựa riêng NIO async | Thiết kế storage/commit/backup protocol riêng |
+| CLI reading a few config files | `Files.readString` | Simple, low overhead |
+| Reading file blocks by offset | `FileChannel` or `AsynchronousFileChannel` | Depends on concurrency and desired result API |
+| Many idle TCP connections | `SocketChannel` + `Selector` | Multiplexes readiness |
+| Reading multiple independent file regions | `AsynchronousFileChannel` + Future/handler | Offset-based completion, can be concurrently pending |
+| Small file task needing to run off UI thread | Worker executor / CompletableFuture | Avoids freezing UI, even if worker uses blocking I/O |
+| Java 21+ runtime needing readable blocking code across many tasks | Virtual threads can be considered | Different scheduling model, benchmark in practice |
+| Needing a file transaction with rollback | Do not rely solely on NIO async | Design dedicated storage/commit/backup protocol |
 
-**Tiêu chí cuối:** tính đúng của chương trình, tải thực, quyền truy cập, provider và yêu cầu latency. Đừng dùng thuật ngữ “async” như một lời hứa vô điều kiện.
+**Final criteria:** program correctness, actual load, access permissions, provider, and latency requirements. Do not use the term "async" as an unconditional promise.
 
-## 19. Lỗi phổ biến
+## 19. Common Mistakes
 
-1. **“NIO luôn nonblocking.”** Sai; `FileChannel` là synchronous và có thể block.
-2. **“AsynchronousFileChannel có configureBlocking(false).”** Sai; nó không phải SelectableChannel.
-3. **“FileChannel.read(buffer, offset) là async.”** Sai; positional read vẫn đồng bộ.
-4. **“Nonblocking read trả 0 tức là EOF.”** Sai; EOF thường là -1.
-5. **“Selector.select() không chặn.”** Sai; bản thân select có thể đợi readiness.
-6. **“Selector đã đọc dữ liệu từ socket.”** Sai; caller vẫn phải gọi read/write.
-7. **“Một readiness event nghĩa là đủ bytes của một message.”** Sai; cần framing và partial handling.
-8. **“Một write nonblocking luôn ghi hết buffer.”** Sai; có thể trả 0/partial.
-9. **“Future.get() là không chặn.”** Sai; có thể block.
-10. **“Future timeout đồng nghĩa I/O đã dừng.”** Sai; operation có thể vẫn pending.
-11. **“CompletionHandler chạy trên thread caller.”** Không đảm bảo; pool xử lý completion.
-12. **“Submit A trước B thì callback A đến trước B.”** Không đảm bảo.
-13. **“Có thể dùng một ByteBuffer cho hai async reads cùng lúc.”** Sai; race buffer.
-14. **“Một async read luôn điền đầy buffer.”** Sai; kiểm tra byte count.
-15. **“Đóng async channel không ảnh hưởng pending operations.”** Sai; có thể có AsynchronousCloseException.
-16. **“supplyAsync(Files.readString) biến OS file thành nonblocking.”** Sai; worker gọi blocking read.
-17. **“Async nghĩa là không cần thread pool.”** Sai; AsynchronousFileChannel gắn với pool.
-18. **“Thread pool càng lớn càng nhanh.”** Không chắc, cần benchmark và backpressure.
-19. **“OP_WRITE luôn nên được đăng ký.”** Có thể gây busy loop khi socket thường ready.
-20. **“Không cần xử lý callback failed.”** Sai; không report lỗi khiến logical requests treo.
-21. **“File offsets được chia sẻ như FileChannel.position().”** AsynchronousFileChannel không có current position chung.
-22. **“Cancellation chắc chắn rollback file write.”** Sai; không có transaction mặc định.
-23. **“Async always native kernel AIO.”** Không có cam kết portable.
-24. **“Virtual threads là API Java 17.”** Sai; virtual threads là tính năng từ Java 21.
+1. **"NIO is always non-blocking."** False; `FileChannel` is synchronous and can block.
+2. **"AsynchronousFileChannel has configureBlocking(false)."** False; it is not a SelectableChannel.
+3. **"FileChannel.read(buffer, offset) is async."** False; positional read is still synchronous.
+4. **"Non-blocking read returning 0 means EOF."** False; EOF is usually -1.
+5. **"Selector.select() does not block."** False; select itself can wait for readiness.
+6. **"Selector already read the data from the socket."** False; the caller must still call read/write.
+7. **"One readiness event means enough bytes for a full message."** False; framing and partial handling are needed.
+8. **"A non-blocking write always writes the entire buffer."** False; it may return 0/partial.
+9. **"Future.get() is non-blocking."** False; it can block.
+10. **"Future timeout means I/O has stopped."** False; the operation may still be pending.
+11. **"CompletionHandler runs on the caller thread."** Not guaranteed; the pool handles completions.
+12. **"Submit A before B means callback A arrives before B."** Not guaranteed.
+13. **"One ByteBuffer can be used for two concurrent async reads."** False; buffer race.
+14. **"An async read always fills the buffer."** False; check byte count.
+15. **"Closing an async channel does not affect pending operations."** False; `AsynchronousCloseException` may occur.
+16. **"supplyAsync(Files.readString) makes OS file I/O non-blocking."** False; the worker calls blocking read.
+17. **"Async means no thread pool is needed."** False; AsynchronousFileChannel is bound to a pool.
+18. **"A bigger thread pool is always faster."** Uncertain; requires benchmarking and backpressure.
+19. **"OP_WRITE should always be registered."** Can cause a busy loop when the socket is routinely ready.
+20. **"No need to handle callback failed."** False; failing to report errors leaves logical requests hanging.
+21. **"File offsets are shared like FileChannel.position()."** AsynchronousFileChannel has no shared current position.
+22. **"Cancellation definitely rolls back file writes."** False; there is no default transaction.
+23. **"Async is always native kernel AIO."** No portable guarantee.
+24. **"Virtual threads are a Java 17 API."** False; virtual threads are a feature starting in Java 21.
 
-## 20. Checklist code review
+## 20. Code Review Checklist
 
-- [ ] Phân biệt rõ blocking vs nonblocking vs async completion trong API đang dùng?
-- [ ] Không gọi FileChannel là SelectableChannel?
-- [ ] Có tránh `configureBlocking(false)` trên FileChannel?
-- [ ] Nonblocking read xử lý 0 riêng với -1?
-- [ ] Partial read/write có giữ bytes/offset còn lại?
-- [ ] Có dùng Selector hoặc cơ chế readiness phù hợp thay vì busy-spin?
-- [ ] Có đặt selectable channel nonblocking trước register?
-- [ ] Có tránh interest OP_WRITE thường trực?
-- [ ] Có xử lý và xóa selected keys sau mỗi lượt?
-- [ ] Future.get có được đặt tránh UI/event-loop thread khi I/O có thể chậm?
-- [ ] Đã phân biệt Future timeout và cancellation?
-- [ ] Callback failed có report lỗi và hoàn tất request?
-- [ ] Có biết callback chạy trên pool, không giả định thread caller?
-- [ ] Có buffer ownership riêng khi multiple asynchronous operations pending?
-- [ ] Có đợi completion rồi mới flip/clear/reuse ByteBuffer?
-- [ ] Offset file có được quản lý qua từng read/write?
-- [ ] Callback completion order có được xử lý độc lập submit order?
-- [ ] Có giới hạn in-flight requests, RAM và thread pool queue?
-- [ ] Có tránh ghi chồng vùng file khi không có coordination?
-- [ ] Có close channel/selector/pipe đúng vòng đời?
-- [ ] Nếu dùng executor custom, có close channel trước shutdown executor?
-- [ ] Có xử lý InterruptedException, ExecutionException, TimeoutException, AsynchronousCloseException?
-- [ ] Có xử lý charset/UTF-8 split giữa các chunks?
-- [ ] Có benchmark với provider, loại file và tải thực?
-- [ ] Có kiểm tra tương thích Java 17 nếu sử dụng API Java 21+ trong runtime khác?
+- [ ] Clearly distinguish blocking vs non-blocking vs async completion in the API being used?
+- [ ] Not calling FileChannel a SelectableChannel?
+- [ ] Avoided `configureBlocking(false)` on FileChannel?
+- [ ] Non-blocking read handles 0 separately from -1?
+- [ ] Partial read/write preserves remaining bytes/offset?
+- [ ] Using Selector or an appropriate readiness mechanism instead of busy-spinning?
+- [ ] Set selectable channel to non-blocking before registering?
+- [ ] Avoided permanent OP_WRITE interest?
+- [ ] Processing and clearing selected keys after each pass?
+- [ ] Placed `Future.get` off UI/event-loop threads when I/O can be slow?
+- [ ] Distinguished Future timeout from cancellation?
+- [ ] Callback `failed` reports errors and completes the request?
+- [ ] Aware callbacks run on a pool, not assuming caller thread?
+- [ ] Separate buffer ownership when multiple asynchronous operations are pending?
+- [ ] Waiting for completion before flipping/clearing/reusing ByteBuffer?
+- [ ] File offset managed across each read/write?
+- [ ] Callback completion order handled independently of submission order?
+- [ ] Bounded in-flight requests, RAM, and thread pool queue?
+- [ ] Avoided overlapping file-region writes without coordination?
+- [ ] Closing channel/selector/pipe per lifecycle?
+- [ ] If using a custom executor, closing channel before shutting down executor?
+- [ ] Handled InterruptedException, ExecutionException, TimeoutException, AsynchronousCloseException?
+- [ ] Handled charset/UTF-8 splits across chunks?
+- [ ] Benchmarked with target provider, file type, and real workload?
+- [ ] Checked Java 17 compatibility if using Java 21+ APIs on another runtime?
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-**1.** I/O chặn là gì? — Lời gọi có thể giữ thread đợi đến lúc thao tác có kết quả.
+**1.** What is blocking I/O? — A call that may hold the thread waiting until the operation produces a result.
 
-**2.** I/O không chặn là gì? — Một lời gọi trên channel nonblocking không đợi dữ liệu sẵn sàng; có thể trả 0.
+**2.** What is non-blocking I/O? — A call on a non-blocking channel that does not wait for data readiness; it may return 0.
 
-**3.** I/O bất đồng bộ là gì? — Submit thao tác, nhận completion sau qua Future/handler.
+**3.** What is asynchronous I/O? — Submitting an operation and receiving completion later via Future/handler.
 
-**4.** Asynchronous và nonblocking có giống nhau không? — Không; completion khác readiness.
+**4.** Are asynchronous and non-blocking the same? — No; completion differs from readiness.
 
-**5.** FileChannel có `configureBlocking(false)` không? — Không.
+**5.** Does FileChannel have `configureBlocking(false)`? — No.
 
-**6.** SocketChannel có nonblocking mode không? — Có.
+**6.** Does SocketChannel have non-blocking mode? — Yes.
 
-**7.** Nonblocking read trả 0 có phải EOF không? — Không.
+**7.** Is a non-blocking read returning 0 EOF? — No.
 
-**8.** Selector thông báo gì? — Readiness của những channel có đăng ký phù hợp.
+**8.** What does Selector notify? — Readiness of properly registered channels.
 
-**9.** Selector có đọc byte giùm ứng dụng không? — Không.
+**9.** Does Selector read bytes on the application's behalf? — No.
 
-**10.** `Selector.select()` có thể block không? — Có.
+**10.** Can `Selector.select()` block? — Yes.
 
-**11.** AsynchronousFileChannel đọc file ở vị trí nào? — Offset được truyền trong từng read/write.
+**11.** At what position does AsynchronousFileChannel read a file? — The offset passed in each read/write.
 
-**12.** AsynchronousFileChannel có current file position chung không? — Không.
+**12.** Does AsynchronousFileChannel have a shared current file position? — No.
 
-**13.** Future.get có thể block không? — Có.
+**13.** Can `Future.get` block? — Yes.
 
-**14.** Future.get(timeout) timeout có hủy read không? — Không tự động.
+**14.** Does `Future.get(timeout)` timing out cancel the read? — Not automatically.
 
-**15.** CompletionHandler chạy trên UI thread không? — Không bảo đảm; pool của channel theo hợp đồng.
+**15.** Does CompletionHandler run on the UI thread? — Not guaranteed; the channel's pool by contract.
 
-**16.** Callback completion order có bảo đảm submit order không? — Không.
+**16.** Is callback completion order guaranteed to match submission order? — No.
 
-**17.** Có thể share một ByteBuffer cho hai async reads đang pending không? — Không an toàn.
+**17.** Can one ByteBuffer be shared across two pending async reads? — Unsafe.
 
-**18.** Một read có bắt buộc điền đầy buffer không? — Không.
+**18.** Must a read always fill the buffer? — No.
 
-**19.** Vì sao gọi flip sau read? — Để đọc phần bytes vừa đưa vào buffer.
+**19.** Why call flip after read? — To read the bytes just placed into the buffer.
 
-**20.** Khi close async channel, pending requests có thể bị gì? — AsynchronousCloseException.
+**20.** When closing an async channel, what can happen to pending requests? — AsynchronousCloseException.
 
-**21.** supplyAsync(Files.readString) có dùng blocking I/O trong worker không? — Có.
+**21.** Does `supplyAsync(Files.readString)` use blocking I/O inside the worker? — Yes.
 
-**22.** Async file I/O có bắt buộc sử dụng native kernel AIO không? — Không có cam kết portable như vậy.
+**22.** Must async file I/O use native kernel AIO? — No such portable guarantee.
 
-**23.** Bài nào phù hợp nhiều TCP sockets idle? — Nonblocking SocketChannel + Selector.
+**23.** Which scenario fits many idle TCP sockets? — Non-blocking SocketChannel + Selector.
 
-**24.** Bài nào phù hợp đọc block file theo offset có callback? — AsynchronousFileChannel.
+**24.** Which scenario fits reading file blocks by offset with callbacks? — AsynchronousFileChannel.
 
-**25.** Có phải async luôn nhanh hơn blocking không? — Không; phụ thuộc workload, provider và benchmark.
+**25.** Is async always faster than blocking? — No; depends on workload, provider, and benchmarks.
 
-**26.** Virtual threads có sẵn trong Java 17 không? — Không, từ Java 21.
+**26.** Are virtual threads available in Java 17? — No, starting in Java 21.
 
-**27.** Vì sao phải giới hạn pending buffers? — Tránh memory pressure và queue overload.
+**27.** Why limit pending buffers? — To avoid memory pressure and queue overload.
 
-**28.** Khi nào blocking I/O phù hợp? — Workload đơn giản, concurrency vừa, performance đo được đủ.
+**28.** When is blocking I/O appropriate? — Simple workloads, moderate concurrency, measured performance sufficient.
 
-## Tài liệu chính thức — Java SE 17
+## Official Documentation — Java SE 17
 
-- [AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): positional async read/write, Future, CompletionHandler, pool, close và buffer lifecycle.
-- [FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): synchronous file I/O, positional read/write và file operations.
-- [SelectableChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectableChannel.html): blocking/nonblocking mode và Selector registration.
+- [AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): positional async read/write, Future, CompletionHandler, pool, close, and buffer lifecycle.
+- [FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): synchronous file I/O, positional read/write, and file operations.
+- [SelectableChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectableChannel.html): blocking/non-blocking mode and Selector registration.
 - [Selector](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Selector.html): readiness, select/selectNow, selected keys.
-- [SelectionKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectionKey.html): interest/ready ops và readiness hint.
+- [SelectionKey](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectionKey.html): interest/ready ops and readiness hint.
 - [Pipe](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Pipe.html): source/sink channels.
 - [CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed.
 - [Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, cancel.
-- [ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, flip và remaining.
-- [java.nio.channels package](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/package-summary.html): tổng quan channel I/O trên Java 17.
+- [ByteBuffer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): position, limit, flip, and remaining.
+- [java.nio.channels package](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/package-summary.html): overview of channel I/O on Java 17.
 
-**Ghi nhớ:** **Blocking** có thể giữ thread đợi; **nonblocking** trả kết quả tạm ngay, có thể là **0 byte** rồi caller dựa vào readiness; **asynchronous** báo **completion** của một yêu cầu đã được khởi tạo. `Selector` không thực hiện read thay cho caller. `AsynchronousFileChannel` dùng Future/CompletionHandler nhưng `Future.get()` vẫn có thể chặn. Phải quản lý buffer, offsets, partial results, pool, timeout và resource lifetime, rồi mới đánh giá hiệu năng trên hệ thống thực tế.
+**Key takeaway:** **Blocking** may hold the thread waiting; **non-blocking** returns an immediate interim result, possibly **0 bytes**, and the caller relies on readiness; **asynchronous** reports **completion** of an initiated request. `Selector` does not perform reads on the caller's behalf. `AsynchronousFileChannel` uses Future/CompletionHandler, yet `Future.get()` can still block. You must manage buffers, offsets, partial results, pools, timeouts, and resource lifetimes before evaluating performance on a real system.

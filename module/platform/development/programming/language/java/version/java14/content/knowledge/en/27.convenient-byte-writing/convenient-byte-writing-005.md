@@ -1,30 +1,30 @@
-# Cờ lỗi và kiểm tra bằng checkError() khi ghi byte với PrintStream
+# Error Flag and Checking via `checkError()` When Writing Bytes with `PrintStream`
 
-## 1. Vấn đề: ghi byte không ném IOException thì biết lỗi bằng cách nào?
+## 1. Problem: If Writing Bytes Doesn't Throw `IOException`, How Do You Detect Errors?
 
-`java.io.PrintStream` là lớp bọc `OutputStream` để **ghi byte và in biểu diễn các giá trị** tiện dụng. Bạn thường gặp nó ở `System.out`, `System.err` hoặc khi tạo một luồng ghi ra file/thiết bị khác. Từ **Java 14**, `PrintStream` có phương thức `writeBytes(byte[])` giúp ghi toàn bộ mảng byte **mà không cần khai báo hoặc bắt checked `IOException` ở call site**.
+`java.io.PrintStream` is a wrapper over `OutputStream` for conveniently **writing bytes and printing value representations**. You commonly encounter it in `System.out`, `System.err`, or when creating an output stream to a file/another device. Starting in **Java 14**, `PrintStream` provides the `writeBytes(byte[])` method for writing an entire byte array **without needing to declare or catch checked `IOException` at the call site**.
 
-Sự tiện lợi này **không đồng nghĩa ghi chắc chắn thành công**. Theo thiết kế của `PrintStream`, lỗi I/O được nó phát hiện thường **không được đẩy ra bằng `IOException`** từ các thao tác ghi/flush. Thay vào đó, đối tượng ghi nhận trạng thái lỗi bên trong, và người gọi phải hỏi:
+This convenience **does not guarantee writes will succeed**. By `PrintStream`'s design, I/O errors it detects are typically **not propagated via `IOException`** from write/flush operations. Instead, the object records an internal error state, and the caller must ask:
 
 ~~~java
 boolean failed = printStream.checkError();
 ~~~
 
-Đây chính là mục tiêu của bài **“Cờ lỗi và kiểm tra bằng checkError”** thuộc nhóm **“Ghi byte tiện dụng”**:
+This is the objective of **"Error Flag and Checking via `checkError()`"** in the **"Convenient Byte Writing"** group:
 
-- Hiểu `PrintStream` dùng cờ lỗi (*error flag/trouble flag*) như thế nào.
-- Biết `checkError()` trả về `true`/`false` có ý nghĩa gì.
-- Hiểu vì sao `checkError()` có thể **gọi flush**, chứ không chỉ đọc một biến boolean.
-- Biết cờ lỗi có tính **ghi nhớ** (*sticky*), không tự chuyển về `false` sau lần ghi thành công.
-- Phân biệt `writeBytes(byte[])`, `write(byte[], int, int)`, `write(byte[])` và `print/println`.
-- Biết khi nào nên dùng `OutputStream`/`Files.write` để nhận trực tiếp nguyên nhân `IOException` thay vì chỉ kiểm tra cờ.
-- Thực hành bằng ví dụ **Java 17+ hoàn chỉnh**, chủ động mô phỏng lỗi ghi và lỗi flush để kết quả tái lập được.
+- Understand how `PrintStream` uses its error flag (*error flag/trouble flag*).
+- Know what `checkError()` returning `true`/`false` means.
+- Understand why `checkError()` may **invoke flush**, rather than merely reading a boolean variable.
+- Know that the error flag is **sticky**, not automatically resetting to `false` after a subsequent successful write.
+- Distinguish `writeBytes(byte[])`, `write(byte[], int, int)`, `write(byte[])`, and `print`/`println`.
+- Know when to use `OutputStream`/`Files.write` to receive the `IOException` cause directly instead of only checking a flag.
+- Practice with a **complete Java 17+ example**, proactively simulating write and flush failures so results are reproducible.
 
-**Giới hạn phiên bản:** `checkError()` là cơ chế đã tồn tại từ trước Java 14; điểm mới gắn với chủ đề Java 14 là `PrintStream.writeBytes(byte[])` được giới thiệu ở **Java 14**. Cả hai tiếp tục được hỗ trợ trong JDK hiện đại. Bài chỉ mô tả hành vi và API hiện còn áp dụng, không sử dụng kỹ thuật legacy hoặc cờ JVM đã lỗi thời.
+**Version scope:** `checkError()` is a mechanism that predates Java 14; the new addition tied to Java 14 is `PrintStream.writeBytes(byte[])` introduced in **Java 14**. Both continue to be supported in modern JDKs. This lesson describes only currently applicable behavior and APIs, without using legacy techniques or obsolete JVM flags.
 
-## 2. Hai đặc điểm quan trọng của PrintStream
+## 2. Two Important Characteristics of `PrintStream`
 
-### 2.1. PrintStream bao lấy OutputStream
+### 2.1. `PrintStream` Wraps an `OutputStream`
 
 ~~~java
 import java.io.PrintStream;
@@ -35,191 +35,191 @@ PrintStream ps = new PrintStream(
         someOutputStream, false, StandardCharsets.UTF_8);
 ~~~
 
-Đây là **đoạn minh họa trong phương thức**; `someOutputStream` là một đối tượng `OutputStream` do ứng dụng cung cấp.
+This is an **illustrative snippet inside a method**; `someOutputStream` is an `OutputStream` object supplied by the application.
 
-`PrintStream` có thể chuyển giá trị từ Java sang text bằng `print`, `println`, `printf`, `format`, hoặc ghi **byte đã có sẵn** bằng `writeBytes`/`write`. Constructor có `Charset` giúp tránh phụ thuộc mặc định vào charset của môi trường **khi in ký tự**, nhưng `writeBytes` **không thực hiện mã hóa chuỗi**: nó chuyển những byte trong mảng trực tiếp đến luồng nền.
+`PrintStream` can convert Java values to text via `print`, `println`, `printf`, `format`, or write **pre-existing bytes** via `writeBytes`/`write`. Constructors taking a `Charset` avoid relying on the environment's default charset **when printing characters**, yet `writeBytes` **performs no string encoding**: it passes the bytes in the array directly to the underlying stream.
 
-### 2.2. Lỗi I/O được phản ánh thành trạng thái
+### 2.2. I/O Errors Are Reflected as State
 
-Với một `OutputStream` thông thường, lời gọi:
+With an ordinary `OutputStream`, the call:
 
 ~~~java
 output.write(bytes);
 ~~~
 
-có thể khai báo và ném `IOException`, cho phép caller biết lỗi và có thể xem cause/message. Ngược lại:
+can declare and throw `IOException`, letting the caller know an error occurred and inspect its cause/message. Conversely:
 
 ~~~java
 printStream.writeBytes(bytes);
 boolean failed = printStream.checkError();
 ~~~
 
-`PrintStream` sẽ bắt các lỗi I/O theo hợp đồng của lớp và cập nhật cờ lỗi. Sau một thao tác ghi, **không có exception** từ `writeBytes` không chứng minh byte đã được ghi thành công.
+`PrintStream` catches I/O errors per the class contract and updates its error flag. After a write operation, **no exception** from `writeBytes` does not prove the bytes were written successfully.
 
-Đặc biệt, vì `checkError()` trả về một **boolean trạng thái tổng hợp**, nó không cho biết cụ thể thao tác nào hỏng, bao nhiêu byte đã đến đích hoặc nguyên nhân từ hệ thống tệp/mạng.
+In particular, because `checkError()` returns a **summary boolean state**, it does not tell you which specific operation failed, how many bytes reached the destination, or the underlying filesystem/network cause.
 
-## 3. API chính: checkError()
+## 3. Core API: `checkError()`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public boolean checkError()
 ~~~
 
-Theo Javadoc `PrintStream`, phương thức này:
+Per the `PrintStream` Javadoc, this method:
 
-1. **Flush luồng nếu chưa đóng**. Flush có thể thực hiện I/O và bản thân nó cũng có thể thất bại.
-2. **Kiểm tra trạng thái lỗi** mà `PrintStream` đã lưu.
-3. Trả về **`true`** khi luồng đã ghi nhận `IOException` theo hợp đồng hoặc `setError()` đã được gọi; trả về **`false`** khi không có trạng thái lỗi đã ghi nhận.
+1. **Flushes the stream if it is not closed**. Flushing may perform I/O and can itself fail.
+2. **Checks the error state** recorded by `PrintStream`.
+3. Returns **`true`** if the stream encountered an `IOException` per contract or `setError()` was called; returns **`false`** if no error state has been recorded.
 
-Bảng hiểu nhanh:
+Quick reference table:
 
-| Giá trị | Ý nghĩa thực tế | Không được kết luận |
+| Value | Practical Meaning | Must Not Conclude |
 |---|---|---|
-| `false` | Chưa có lỗi I/O tương ứng được `PrintStream` ghi nhận tại thời điểm kiểm tra | Mọi byte chắc chắn đã được đồng bộ xuống đĩa hoặc được hệ thống bên kia xác nhận |
-| `true` | Luồng đã có trạng thái lỗi, do I/O hoặc `setError()` | Tất cả byte đều mất, hoặc biết chính xác lần nào/loại lỗi nào xảy ra |
+| `false` | No corresponding I/O error has been recorded by `PrintStream` at the time of inspection | All bytes are guaranteed synced to disk or acknowledged by the remote system |
+| `true` | The stream is in an error state, due to I/O or `setError()` | All bytes were lost, or know exactly which call/error type occurred |
 
-**`checkError()` không có tác dụng xóa lỗi.** Nó không phải “đọc rồi reset” hay “đặt lại cho lần tiếp theo”. Cũng không có cơ chế tự reset lỗi sau một lần ghi thành công; cờ có thể giữ `true` cho tới khi `clearError()` được gọi trong lớp kế thừa.
+**`checkError()` does not clear the error.** It is not "read and reset" or "clear for next time." Nor is there an automatic reset after a successful write; the flag can remain `true` until `clearError()` is called in a subclass.
 
-### Cờ lỗi được hình thành như thế nào?
+### How Is the Error Flag Formed?
 
 ~~~text
-Ứng dụng
+Application
    |
    +--- ps.writeBytes(data)
    |        |
    |        v
-   |   OutputStream phía dưới
+   |   Underlying OutputStream
    |        |
    |   +----+-----------+
    |   |                |
-   |  Ghi được       IOException
+   |  Write succeeds  IOException
    |   |                |
    |   |                v
-   |   |         PrintStream lưu lỗi
+   |   |         PrintStream saves error
    |   |                |
    +---+----------------+
    |
    v
 ps.checkError()
    |
-   +-- flush nếu chưa đóng
+   +-- flush if not closed
    |         |
-   |         +-- lỗi flush? => cập nhật cờ
+   |         +-- flush error? => update flag
    |
    v
-true hoặc false
+true or false
 ~~~
 
-Sơ đồ mô tả luồng khái niệm. Trong Java 17, `InterruptedIOException` có xử lý đặc biệt được nói ở phần sau; không nên đồng nhất mọi kiểu ngắt với một `IOException` thông thường.
+The diagram illustrates the conceptual flow. In Java 17, `InterruptedIOException` has special handling discussed later; do not equate all kinds of interruption with an ordinary `IOException`.
 
-## 4. Cờ lỗi “sticky”: một lần lỗi, những lần kiểm tra sau vẫn thấy lỗi
+## 4. The "Sticky" Error Flag: Once Failed, Later Checks Still See the Error
 
-Giả sử `OutputStream` phía dưới chỉ thất bại ở **lần ghi đầu tiên**, nhưng thành công ở lần tiếp theo. Với một `PrintStream` cùng vòng đời:
+Suppose the underlying `OutputStream` fails only on **the first write**, then succeeds on the next. On a `PrintStream` with the same lifecycle:
 
 ~~~java
-ps.writeBytes(firstBatch);   // Lần đầu làm OutputStream ném IOException.
+ps.writeBytes(firstBatch);   // First attempt makes OutputStream throw IOException.
 boolean a = ps.checkError(); // true
 
-ps.writeBytes(secondBatch);  // Lần sau thành công.
-boolean b = ps.checkError(); // vẫn true
+ps.writeBytes(secondBatch);  // Next attempt succeeds.
+boolean b = ps.checkError(); // still true
 ~~~
 
-Đây là **mảnh code minh họa**, với `ps` và hai mảng byte được khởi tạo ở nơi khác. `b` vẫn `true` vì `checkError()` phản ánh **lịch sử lỗi chưa được xóa**, không phải chỉ trạng thái của lời gọi `writeBytes` ngay trước nó.
+This is an **illustrative code fragment**, with `ps` and both byte arrays initialized elsewhere. `b` remains `true` because `checkError()` reflects **uncleared error history**, not just the status of the immediately preceding `writeBytes` call.
 
-**Hệ quả:**
+**Consequences:**
 
-- Nếu xử lý nhiều bản ghi bằng cùng `PrintStream`, không thể hỏi `checkError()` sau mỗi bản ghi rồi coi `true/false` là **kết quả riêng biệt của mỗi bản ghi** khi cờ đã từng `true`.
-- Khi có lỗi, ứng dụng cần phân loại xử lý: ngừng ghi, báo lỗi, tái tạo output stream, retry có kiểm soát hoặc chuyển sang API có exception/cause.
-- **Không tự “chữa” tình trạng I/O bằng cách xóa flag**. Cờ báo lỗi là thông tin quan sát, không sửa ổ đĩa đầy, quyền truy cập hoặc kết nối mạng bị đứt.
+- If processing multiple records with the same `PrintStream`, you cannot call `checkError()` after each record and treat `true`/`false` as **an isolated result per record** once the flag has turned `true`.
+- When an error occurs, the application must decide how to handle it: stop writing, report the error, recreate the output stream, perform controlled retries, or switch to an API with exceptions/causes.
+- **Do not try to "fix" an I/O condition by clearing the flag.** The error flag is observational data; it does not fix a full disk, permissions, or a broken network connection.
 
-### setError() và clearError() là protected
+### `setError()` and `clearError()` Are `protected`
 
-`PrintStream` có:
+`PrintStream` has:
 
 ~~~java
 protected void setError()
 protected void clearError()
 ~~~
 
-Chúng **không phải public API** để mọi client tùy ý thay đổi cờ lỗi của `System.out` hay một `PrintStream` đang sử dụng. Một **subclass** có thể gọi `setError()` để ghi nhận lỗi và `clearError()` để xóa flag.
+They **are not public APIs** for arbitrary clients to alter the error flag of `System.out` or an active `PrintStream`. A **subclass** can call `setError()` to record an error and `clearError()` to clear the flag.
 
-`clearError()` làm lần `checkError()` sau có thể trả `false` **nếu không phát sinh lỗi mới**. Nhưng nếu underlying `OutputStream` vẫn hỏng hoặc `flush()` thất bại, `checkError()` có thể lại trả `true` ngay. Vì vậy không dùng `clearError()` như thủ thuật giả vờ đã sửa xong lỗi.
+`clearError()` allows a subsequent `checkError()` call to return `false` **if no new error arises**. However, if the underlying `OutputStream` is still broken or `flush()` fails, `checkError()` can immediately return `true` again. Therefore, do not use `clearError()` as a trick to pretend an error was resolved.
 
-## 5. checkError() có thể flush: tại sao quan trọng?
+## 5. `checkError()` Can Flush: Why Does This Matter?
 
-Giả sử `PrintStream` được tạo với `autoFlush=false`. Trong trường hợp đó:
+Suppose `PrintStream` was created with `autoFlush=false`. In that case:
 
 ~~~java
 ps.writeBytes(new byte[] { 1, 2, 3 });
 boolean failed = ps.checkError();
 ~~~
 
-Dù chưa gọi `ps.flush()` trực tiếp, `checkError()` **gọi flush khi luồng chưa đóng**. Nếu tầng bên dưới chỉ phát hiện lỗi khi flush, cờ lỗi có thể chuyển `true` **ngay trong lời gọi kiểm tra**.
+Even without calling `ps.flush()` directly, `checkError()` **invokes flush when the stream is not closed**. If the underlying layer only detects failure during flush, the error flag can become `true` **right inside the check call**.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. **`checkError()` không phải một boolean getter thuần túy.** Nó có thể đi qua I/O (và có thể tốn thời gian, block, hoặc gặp lỗi).
-2. Nếu chỉ hỏi sau khi write mà chưa xét flush, kết quả sẽ khác so với cách một `OutputStream` thẳng ném exception trong `flush()`.
+1. **`checkError()` is not a pure boolean getter.** It may perform I/O (and may take time, block, or encounter errors).
+2. Checking only after write without considering flush behaves differently from a direct `OutputStream` throwing an exception inside `flush()`.
 
-### autoFlush=true không có nghĩa mọi byte đã xuống đĩa
+### `autoFlush=true` Does Not Mean All Bytes Are on Disk
 
-Với `new PrintStream(out, true, charset)`, theo Javadoc, PrintStream có thể tự flush sau **một lần ghi mảng byte**, sau `println` hoặc sau khi ghi newline character/byte `'\n'` theo overload phù hợp. Điều đó khác với **đồng bộ bền vững xuống thiết bị lưu trữ**.
+With `new PrintStream(out, true, charset)`, per Javadoc, `PrintStream` may auto-flush after **a byte array write**, after `println`, or after writing a newline character/byte `'\n'` depending on the overload. That differs from **durable synchronization to storage devices**.
 
-**Không nhầm `flush()` với `fsync`, `FileChannel.force(...)`, xác nhận từ server hoặc atomic commit.** `flush()` xử lý bộ đệm theo hợp đồng của stream, không bảo đảm giao dịch của ứng dụng đã thành công bền vững.
+**Do not confuse `flush()` with `fsync`, `FileChannel.force(...)`, server acknowledgment, or atomic commit.** `flush()` handles buffering per the stream contract; it does not guarantee an application transaction succeeded durably.
 
-### close() và checkError()
+### `close()` and `checkError()`
 
-`close()` của `PrintStream` có thể cố flush/close tầng phía dưới. Nếu tầng dưới ném `IOException` và PrintStream ghi nhận, trạng thái lỗi có thể trở thành `true`. `checkError()` khi stream đã đóng **không cố tiếp tục flush một stream đã đóng**, nhưng vẫn có thể đọc trạng thái lỗi đã ghi nhận.
+`PrintStream.close()` may attempt to flush/close the underlying layer. If the underlying layer throws `IOException` and `PrintStream` captures it, the error state can become `true`. Calling `checkError()` when the stream is closed **does not keep attempting to flush an already-closed stream**, yet can still read the recorded error state.
 
-Một lời gọi `writeBytes` **sau khi đóng `PrintStream`** không phải thao tác ghi hợp lệ; PrintStream có thể đánh dấu lỗi và `checkError()` báo `true`, như ví dụ chạy thử trong bài.
+Calling `writeBytes` **after closing `PrintStream`** is not a valid write operation; `PrintStream` may set the error flag and `checkError()` reports `true`, as demonstrated in the runnable example.
 
-**Lưu ý:** đóng `PrintStream` bọc `System.out` hoặc `System.err` có thể làm đóng luồng console của toàn bộ tiến trình. Không dùng `try-with-resources` để tự đóng các stream toàn cục này trong ứng dụng thông thường.
+**Note:** closing a `PrintStream` wrapping `System.out` or `System.err` can close the console stream for the entire process. Do not use `try-with-resources` to close these global streams in ordinary applications.
 
-## 6. Ghi byte với writeBytes từ Java 14
+## 6. Writing Bytes with `writeBytes` Since Java 14
 
-### 6.1. Ba overload dễ nhầm
+### 6.1. Three Easily Confused Overloads
 
-| API | Tính năng | Checked IOException ở chữ ký | Nên dùng khi |
+| API | Capability | Checked `IOException` in Signature | Use When |
 |---|---|---|---|
-| `PrintStream.writeBytes(byte[])` | Ghi toàn bộ mảng byte | **Không** | Muốn ghi byte gọn với cơ chế cờ lỗi của PrintStream |
-| `PrintStream.write(byte[],int,int)` | Ghi một đoạn mảng theo offset/length | **Không** | Muốn chọn một vùng byte, không cần `catch IOException` |
-| `PrintStream.write(byte[])` | Ghi toàn bộ byte, nhưng kế thừa chữ ký khai báo `throws IOException` | **Có** ở chữ ký; implementation `PrintStream` không ném IOException I/O đó | Cần tương thích API/overload, nhưng call site vẫn phải xử lý checked exception |
-| `OutputStream.write(byte[])` | Ghi toàn bộ byte vào stream thường | **Có** | Cần exception và nguyên nhân lỗi I/O trực tiếp |
+| `PrintStream.writeBytes(byte[])` | Writes entire byte array | **No** | You want concise byte writing with `PrintStream`'s error flag mechanism |
+| `PrintStream.write(byte[],int,int)` | Writes an array slice by offset/length | **No** | You want a subrange of bytes without `catch IOException` |
+| `PrintStream.write(byte[])` | Writes all bytes, but inherits signature declaring `throws IOException` | **Yes** in signature; `PrintStream` implementation does not throw that I/O `IOException` | API/overload compatibility is required, though call site must still handle checked exception |
+| `OutputStream.write(byte[])` | Writes all bytes to a regular stream | **Yes** | Direct I/O exceptions and failure causes are needed |
 
-`PrintStream.writeBytes(byte[])` (từ Java 14) có **ngữ nghĩa tương đương**:
+`PrintStream.writeBytes(byte[])` (since Java 14) has **equivalent semantics** to:
 
 ~~~java
 ps.write(buf, 0, buf.length);
 ~~~
 
-Với `PrintStream`, hai cách không yêu cầu `catch IOException`. Dùng `writeBytes` giúp rõ ý định “ghi toàn bộ mảng”, tránh việc `write(byte[])` có chữ ký `throws IOException` làm call site cần xử lý checked exception dù implementation `PrintStream` bắt I/O.
+On `PrintStream`, neither requires `catch IOException`. Using `writeBytes` makes the intent "write the whole array" clear, avoiding `write(byte[])`'s `throws IOException` signature forcing call sites to handle a checked exception even though `PrintStream`'s implementation catches I/O errors.
 
-### 6.2. Ghi raw bytes không phải in text
+### 6.2. Writing Raw Bytes Is Not Printing Text
 
 ~~~java
 byte[] payload = { 0x41, 0x00, (byte) 0xff };
 ps.writeBytes(payload);
 ~~~
 
-Byte trong mảng được truyền như dữ liệu thô. Khi dùng `print("A")` hoặc `println("Xin chào")`, ký tự được chuyển sang byte bằng charset được cấu hình. Tách rõ hai mục đích:
+Bytes in the array are passed as raw data. When using `print("A")` or `println("Xin chào")`, characters are converted to bytes using the configured charset. Keep both purposes separate:
 
-- **Dữ liệu nhị phân:** `writeBytes` hoặc `OutputStream.write`.
-- **Văn bản:** `print/println` với charset rõ ràng, hoặc `Writer`/`PrintWriter` nếu mục tiêu chủ yếu là ký tự.
+- **Binary data:** `writeBytes` or `OutputStream.write`.
+- **Text:** `print`/`println` with an explicit charset, or `Writer`/`PrintWriter` when primarily handling characters.
 
-`writeBytes` không tự thêm newline, không tự mã hóa UTF-8, không gắn thông tin độ dài bản ghi và không tự checksum payload.
+`writeBytes` does not append newlines, encode UTF-8 automatically, attach record lengths, or checksum payloads.
 
-### 6.3. Cẩn thận với lỗi đối số không phải I/O
+### 6.3. Watch Out for Non-I/O Argument Errors
 
-Một `byte[]` null có thể gây `NullPointerException` khi tính `buf.length`. Một vùng byte không hợp lệ với `write(buf,off,len)` có thể gây `IndexOutOfBoundsException`. Đây là **unchecked exceptions** do lời gọi sai, **không phải trạng thái lỗi I/O chỉ cần quan sát bằng `checkError()`**.
+A null `byte[]` can trigger `NullPointerException` when evaluating `buf.length`. An invalid byte range in `write(buf,off,len)` can trigger `IndexOutOfBoundsException`. These are **unchecked exceptions** caused by invalid calls, **not I/O error states to observe solely via `checkError()`**.
 
-**Không viết code giả định mọi lỗi, kể cả lập trình sai, đều chuyển thành `checkError()==true`**. PrintStream chủ yếu che giấu lỗi **I/O** của output; bug argument/call site vẫn cần xử lý đúng.
+**Do not write code assuming all errors, including programming bugs, turn into `checkError()==true`.** `PrintStream` primarily hides output **I/O** errors; argument/call-site bugs must still be handled properly.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: thành công, lỗi ghi, lỗi flush và cờ sticky
+## 7. Complete Java 17+ Program: Success, Write Failure, Flush Failure, and Sticky Flag
 
-Bài thực hành dưới đây **không cần quyền truy cập file thật hoặc mạng thật**. Chúng ta tạo các `OutputStream` giả lập để kiểm soát lỗi một cách xác định, rồi bọc bằng `PrintStream`. Điều này tránh phụ thuộc vào hệ điều hành, đường dẫn, dung lượng đĩa hay kết nối mạng.
+The hands-on example below **requires no real file permissions or real network access**. We construct mock `OutputStream` implementations to control failures deterministically, then wrap them with `PrintStream`. This avoids dependencies on OS, file paths, disk space, or network connectivity.
 
-Lưu file **`PrintStreamCheckErrorDemo.java`**:
+Save as **`PrintStreamCheckErrorDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -309,14 +309,14 @@ public final class PrintStreamCheckErrorDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac --release 17 PrintStreamCheckErrorDemo.java
 java PrintStreamCheckErrorDemo
 ~~~
 
-**Standard output đã biên dịch và chạy thực tế:**
+**Compiled and actually executed standard output:**
 
 ~~~text
 ok.error=false
@@ -331,9 +331,9 @@ cleared.error=false
 closedWrite.error=true
 ~~~
 
-`HexFormat` là API chuẩn Java 17; `HexFormat.of().formatHex(...)` cho phép kiểm tra byte bằng hex thay vì chuyển byte nhị phân sang `String` với charset không xác định.
+`HexFormat` is a standard Java 17 API; `HexFormat.of().formatHex(...)` lets us inspect bytes in hex instead of converting binary bytes into a `String` with an unspecified charset.
 
-### Phân tích phần thành công
+### Analyzing the Success Part
 
 ~~~java
 ByteArrayOutputStream sink = new ByteArrayOutputStream();
@@ -344,9 +344,9 @@ try (PrintStream ps =
 }
 ~~~
 
-`ByteArrayOutputStream` giữ byte trong bộ nhớ, không tự ném lỗi I/O trong trường hợp bình thường; `checkError()==false`. Byte gốc gồm `0x41`, `0x00`, `0xFF`, nên hex là `4100ff`. Byte `0xFF` không được tự động thay hoặc biến thành ký tự khác, vì `writeBytes` không làm text encoding.
+`ByteArrayOutputStream` holds bytes in memory and does not throw I/O errors under normal circumstances; `checkError()==false`. The original bytes are `0x41`, `0x00`, `0xFF`, so hex is `4100ff`. The byte `0xFF` is not replaced or turned into another character because `writeBytes` does not perform text encoding.
 
-### Phân tích lỗi write
+### Analyzing the Write Error
 
 ~~~java
 @Override
@@ -357,66 +357,66 @@ public void write(int b) throws IOException {
 }
 ~~~
 
-`FailOnce` cố tình thất bại **lần write đầu**, thành công lần hai. `PrintStream.writeBytes` không đẩy IOException ra caller mà ghi cờ lỗi. Lần sau ghi được nhưng `write.sticky=true` — đây là bằng chứng trực tiếp về tính **sticky**. `attempts=2` cho thấy underlying stream nhận cả hai lần thử ghi.
+`FailOnce` intentionally fails on **the first write**, then succeeds on the second. `PrintStream.writeBytes` does not surface `IOException` to the caller and sets the error flag. The next write succeeds, yet `write.sticky=true` — direct evidence of **sticky** behavior. `attempts=2` shows the underlying stream received both write attempts.
 
-**Không được suy ra “lần ghi thứ hai cũng hỏng” chỉ vì cờ vẫn true.** Nó có thể chỉ phản ánh lỗi trước đó. Nếu cần phân biệt kết quả từng record một cách mạnh mẽ, chọn thiết kế khác thay vì dùng một cờ lỗi tồn tại suốt đời stream.
+**Do not conclude "the second write also failed" just because the flag stays true.** It may simply reflect the earlier error. If you need to distinguish per-record outcomes reliably, choose a different design rather than a single error flag spanning the stream's lifetime.
 
-### Phân tích lỗi flush
+### Analyzing the Flush Error
 
-`FailsOnFlush` chấp nhận `write(int)` nhưng ném `IOException` tại `flush()`. Vì chúng ta dùng `autoFlush=false`, `writeBytes(new byte[]{7})` không tự flush, và `checkError()` kích hoạt flush. Do đó:
+`FailsOnFlush` accepts `write(int)` but throws `IOException` in `flush()`. Because we used `autoFlush=false`, `writeBytes(new byte[]{7})` does not auto-flush, and `checkError()` triggers the flush. Hence:
 
 ~~~text
 flush.error=true
 flush.calls=1
 ~~~
 
-`flush.calls=1` được in **trước khi khối try đóng stream**; đóng stream có thể thêm thao tác flush/close sau đó, nhưng không làm thay đổi dòng output đã in. Đoạn này kiểm chứng `checkError()` là **thao tác có thể gây I/O**, không phải getter không tác dụng phụ.
+`flush.calls=1` is printed **before the try block closes the stream**; closing the stream may add a subsequent flush/close operation afterward, without changing the already printed output line. This confirms `checkError()` is **an operation capable of causing I/O**, not a side-effect-free getter.
 
-### Phân tích setError / clearError
+### Analyzing `setError` / `clearError`
 
-`Controllable` là subclass chỉ dành cho thử nghiệm. Nó gọi được hai phương thức `protected`:
+`Controllable` is a subclass intended strictly for testing. It can invoke both `protected` methods:
 
 ~~~java
 void mark() { setError(); }
 void resetFlag() { clearError(); }
 ~~~
 
-Sau `mark()`, `checkError()` trả `true`; sau `resetFlag()`, với `ByteArrayOutputStream` khỏe mạnh, `checkError()` trả `false`. **Điều đó không đồng nghĩa bạn nên xóa flag để cho qua lỗi I/O thật**. Trong ví dụ, lỗi được đặt nhân tạo để minh họa quyền truy cập `protected`.
+After `mark()`, `checkError()` returns `true`; after `resetFlag()`, with a healthy `ByteArrayOutputStream`, `checkError()` returns `false`. **That does not mean you should clear the flag to ignore real I/O errors.** In the example, the error was set artificially to demonstrate `protected` access.
 
-### Phân tích ghi sau close
+### Analyzing Writing After Close
 
-Sau khi `closed.close()`, lời gọi `closed.writeBytes(...)` bị PrintStream xử lý như thao tác trên luồng đã đóng, và ví dụ nhận `closedWrite.error=true`. Luồng đã đóng không được sử dụng để gửi payload mới. Hãy dùng vòng đời `try-with-resources` đối với stream mà chính ứng dụng sở hữu.
+After `closed.close()`, calling `closed.writeBytes(...)` is handled by `PrintStream` as an operation on a closed stream, and the example produces `closedWrite.error=true`. Closed streams must not be used to send new payloads. Use `try-with-resources` lifecycles for streams your application owns.
 
-## 8. checkError() không phải cam kết giao byte thành công tuyệt đối
+## 8. `checkError()` Is Not an Absolute Byte-Delivery Guarantee
 
-Một số giới hạn cần hiểu khi làm việc với file, socket hoặc hệ thống bất đồng bộ:
+Several limitations must be understood when working with files, sockets, or asynchronous systems:
 
-1. **Không có cause chi tiết:** `checkError()` trả boolean, không cho lại `IOException` gốc để phân tích đường dẫn, mã lỗi OS hoặc kết nối.
-2. **Không có số byte thành công:** đặc biệt với các stream có thể ghi một phần, cờ lỗi không trả về số lượng byte đã đến đích.
-3. **Không đảm bảo bền vững:** tầng dưới có thể đang buffer; flush có thể chuyển dữ liệu xuống lớp thấp hơn nhưng không tương đương durable commit hay remote acknowledgment.
-4. **Không giải quyết được lỗi phát sinh về sau:** một hệ thống nhận dữ liệu bất đồng bộ có thể báo thất bại sau khi lần `checkError` hiện tại đã trả `false`.
-5. **Không phát hiện được lỗi mà tầng dưới tự che giấu:** nếu một `OutputStream` wrapper khác tự nuốt lỗi và không báo lại, PrintStream không thể tự biết điều nó không nhận được.
-6. **Cờ có tính tích lũy:** `true` có thể phản ánh thao tác ghi trước đó, không gắn cố định với batch đang được kiểm tra.
-7. **Flush có thể block:** đừng gọi `checkError()` trong vòng hot loop tần suất cực cao nếu không cân nhắc chi phí I/O.
-8. **Không thay kiểm tra toàn vẹn dữ liệu:** muốn chắc chắn payload đúng ở đích, cần protocol, hash, checksum, transaction hoặc acknowledgment phù hợp với ứng dụng.
+1. **No detailed cause:** `checkError()` returns a boolean, without returning the original `IOException` to inspect file paths, OS error codes, or connection failures.
+2. **No count of succeeded bytes:** especially with streams capable of partial writes, the error flag does not report how many bytes reached the destination.
+3. **No durability guarantee:** underlying layers may still be buffering; flushing can move data down to lower layers without equaling a durable commit or remote acknowledgment.
+4. **Cannot catch failures occurring later:** an asynchronous receiving system can fail after the current `checkError` call has returned `false`.
+5. **Cannot detect errors hidden by lower layers:** if another `OutputStream` wrapper swallows errors silently without reporting them, `PrintStream` cannot know what it never received.
+6. **Cumulative flag:** `true` may reflect an earlier write, not necessarily the batch currently being checked.
+7. **Flushing can block:** avoid calling `checkError()` inside ultra-high-frequency hot loops without considering I/O cost.
+8. **Does not replace data integrity checks:** to ensure a payload is intact at the destination, use an appropriate protocol, hash, checksum, transaction, or acknowledgment for your application.
 
-**Kết luận thực dụng:** `PrintStream.checkError` hữu ích cho ghi log, console và output đơn giản. Với giao dịch hoặc bản ghi không được phép mất, nên ưu tiên API cho phép xử lý `IOException` trực tiếp và thiết kế xác nhận bền vững.
+**Practical conclusion:** `PrintStream.checkError` is useful for logging, console, and simple output. For transactions or records that must not be lost, prefer APIs that allow handling `IOException` directly alongside proper durability verification.
 
-## 9. Khi nào nên dùng OutputStream hoặc Files thay vì PrintStream?
+## 9. When Should You Use `OutputStream` or `Files` Instead of `PrintStream`?
 
-So sánh:
+Comparison:
 
-| Nhu cầu | API phù hợp | Lý do |
+| Need | Suitable API | Reason |
 |---|---|---|
-| In text ra console | `System.out.println(...)` và tùy trường hợp `System.out.checkError()` | Tiện dụng, mặc định có sẵn |
-| Ghi mảng byte ra console | `System.out.writeBytes(bytes)`, sau đó `checkError()` nếu cần | Không cần checked IOException, dữ liệu raw byte |
-| Ghi vài byte vào `ByteArrayOutputStream` | `writeBytes` hoặc `write` | Tác vụ đơn giản trong bộ nhớ |
-| Ghi file có yêu cầu phát hiện I/O failure chi tiết | `Files.write(...)` hoặc `Files.newOutputStream(...)` | Có `IOException` gốc và stack trace/cause |
-| Gửi qua socket hoặc giao thức cần acknowledgment | `OutputStream` phù hợp, cộng giao thức xác nhận | Không được dùng `checkError()==false` làm ACK |
-| Định dạng văn bản | `Writer` hoặc `PrintWriter` với Charset rõ ràng | Là API hướng ký tự; `PrintWriter` có cơ chế lỗi riêng |
-| Cần durability của file | `FileChannel.force(...)` hoặc cơ chế lưu trữ tương ứng | `flush()` không thay thế flush xuống storage như `force` |
+| Printing text to console | `System.out.println(...)` and optionally `System.out.checkError()` | Convenient, available by default |
+| Writing a byte array to console | `System.out.writeBytes(bytes)`, then `checkError()` if needed | No checked `IOException` needed, raw byte data |
+| Writing a few bytes into `ByteArrayOutputStream` | `writeBytes` or `write` | Simple in-memory task |
+| Writing files requiring detailed I/O failure detection | `Files.write(...)` or `Files.newOutputStream(...)` | Provides original `IOException` and stack trace/cause |
+| Sending over socket or protocol needing acknowledgment | Appropriate `OutputStream`, plus ACK protocol | Must not treat `checkError()==false` as an ACK |
+| Formatting text | `Writer` or `PrintWriter` with explicit `Charset` | Character-oriented API; `PrintWriter` has its own error mechanism |
+| Needing file durability | `FileChannel.force(...)` or equivalent storage mechanism | `flush()` does not replace flushing to storage like `force` |
 
-### Ví dụ OutputStream báo lỗi trực tiếp
+### Direct Error-Reporting `OutputStream` Example
 
 ~~~java
 import java.io.IOException;
@@ -432,15 +432,15 @@ try (OutputStream output = Files.newOutputStream(path)) {
     output.flush();
 } catch (IOException ex) {
     System.err.println("Không ghi được output.bin: " + ex.getMessage());
-    // Ứng dụng quyết định retry, rollback hoặc dừng công việc.
+    // Application decides to retry, rollback, or stop work.
 }
 ~~~
 
-Đây là **đoạn Java minh họa**, chạy trong một phương thức. `Files.newOutputStream` có thể ném `IOException` khi mở; `write`, `flush` và `close` cũng có thể ném `IOException`, nên `try-with-resources` giúp báo lỗi I/O liên quan đến vòng đời stream. Nó không tự cam kết `fsync`, atomic replace hay dữ liệu đã được bên nhận xác nhận.
+This is an **illustrative Java snippet**, run inside a method. `Files.newOutputStream` may throw `IOException` on open; `write`, `flush`, and `close` may also throw `IOException`, so `try-with-resources` surfaces I/O errors across the stream lifecycle. It does not automatically guarantee `fsync`, atomic replace, or peer receipt.
 
-**Lợi thế:** exception mang nguyên nhân cụ thể, tiện cho logging, phân tích và điều phối retry. **Không phải `OutputStream` nào cũng luôn thành công hoặc có cùng semantics**, nhưng caller có con đường xử lý lỗi rõ ràng.
+**Advantage:** exceptions carry specific causes, useful for logging, diagnostics, and retry coordination. **Not every `OutputStream` always succeeds or shares identical semantics**, yet the caller has a clear error-handling path.
 
-### Ví dụ vẫn dùng PrintStream nhưng buộc kiểm tra cờ
+### Example Still Using `PrintStream` While Enforcing Flag Checks
 
 ~~~java
 import java.io.IOException;
@@ -457,11 +457,11 @@ try (PrintStream ps = new PrintStream(
 }
 ~~~
 
-Đây là **đoạn minh họa**, với `targetOutputStream` và `payload` đã được tạo. Nó có thể báo khi `write` hoặc `flush` hỏng **trước khi close**, nhưng chưa kiểm tra lỗi chỉ phát sinh **trong close** vì khối try sẽ đóng sau khi ra khỏi body. Với yêu cầu nghiêm ngặt, phải thiết kế cách kiểm tra thêm sau close và cân nhắc dùng `OutputStream` trực tiếp.
+This is an **illustrative snippet**, with `targetOutputStream` and `payload` already created. It reports when `write` or `flush` fails **before close**, though it does not check errors occurring solely **during close** because the try block closes after exiting its body. For strict requirements, design post-close checking and consider using `OutputStream` directly.
 
-### Lưu ý việc kiểm tra sau close
+### Note on Checking After Close
 
-Nếu stream do ứng dụng sở hữu, có thể lưu tham chiếu và kiểm tra trạng thái sau khi đã đóng:
+If the application owns the stream, you can keep a reference and inspect status after closing:
 
 ~~~java
 PrintStream ps = new PrintStream(
@@ -476,135 +476,135 @@ if (ps.checkError()) {
 }
 ~~~
 
-`targetOutputStream` và `payload` là biến minh họa; constructor nhận `OutputStream` và `Charset` phù hợp. Trường hợp này giúp kiểm tra cờ sau vòng đời close, nhưng **vẫn chỉ có boolean**, không thay thế được exception gốc như `OutputStream.close()`. Và với stream bao nhiều lớp có luồng xử lý bên dưới không báo lỗi trực tiếp, kết quả vẫn theo khả năng quan sát của `PrintStream`.
+`targetOutputStream` and `payload` are illustrative variables; the constructor takes an `OutputStream` and appropriate `Charset`. This pattern enables checking the flag after the close lifecycle, though **it still yields only a boolean**, not replacing the original exception like `OutputStream.close()`. And for streams wrapping multiple layers whose underlying logic hides errors, results still depend on what `PrintStream` can observe.
 
-## 10. System.out, System.err và một số lỗi vận hành
+## 10. `System.out`, `System.err`, and Operational Pitfalls
 
-`System.out` và `System.err` là `PrintStream`. Bạn có thể viết:
+`System.out` and `System.err` are `PrintStream`s. You can write:
 
 ~~~java
 System.out.println("Hello");
 if (System.out.checkError()) {
-    // Có vấn đề I/O được PrintStream ghi nhận ở console output.
+    // PrintStream recorded an I/O issue on console output.
 }
 ~~~
 
-**Đây không phải cách ép console phản hồi người dùng.** Nó chỉ hỏi trạng thái của output stream theo cơ chế Java. Nếu stdout được pipe sang lệnh khác và phía nhận đóng sớm, ghi console có thể thất bại mà không ném checked `IOException`; kiểm tra `checkError` giúp phát hiện lỗi đã ghi nhận.
+**This does not force the console to respond to the user.** It merely queries the output stream's state via Java's mechanism. If stdout is piped to another command and the reader closes early, console writes may fail without throwing checked `IOException`; checking `checkError` helps detect recorded failures.
 
-Tuy nhiên, có vài giới hạn vận hành:
+However, there are operational limits:
 
-- **Không tự đóng `System.out`/`System.err`** trong một method thư viện; chúng là tài nguyên dùng chung của tiến trình.
-- Nếu `System.out.checkError()==true`, in thông báo lỗi tiếp bằng **chính `System.out`** có thể lại thất bại. Cân nhắc `System.err` hoặc một kênh diagnostic độc lập, nhưng cũng phải xử lý trường hợp kênh ấy hỏng.
-- Một ứng dụng CLI quan trọng có thể cần đặt **exit status không bằng 0** khi phát hiện output error; `PrintStream` tự nó không thay đổi exit code giúp bạn.
-- Nếu stream được thay bằng `System.setOut(...)`, hành vi bên dưới phụ thuộc stream mới; tránh giả định nó luôn là console vật lý.
-- Đừng gọi `System.out.checkError()` thay cho việc kiểm tra kết quả công việc không liên quan I/O.
+- **Do not close `System.out`/`System.err`** inside a library method; they are shared process resources.
+- If `System.out.checkError()==true`, printing follow-up error messages to **`System.out` itself** may also fail. Consider `System.err` or an independent diagnostic channel, while still handling cases where that channel fails.
+- A critical CLI application may need to set a **non-zero exit status** when output errors are detected; `PrintStream` alone does not change the exit code for you.
+- If the stream is replaced via `System.setOut(...)`, underlying behavior depends on the new stream; avoid assuming it is always a physical console.
+- Do not call `System.out.checkError()` as a substitute for checking outcomes unrelated to I/O.
 
-### PrintWriter khác PrintStream ra sao?
+### How Does `PrintWriter` Differ from `PrintStream`?
 
-`java.io.PrintWriter` cũng có `checkError()` và cơ chế ghi nhận lỗi, nhưng là API **ghi ký tự**. Nó **không cung cấp `writeBytes(byte[])`**, và quy tắc autoFlush của `PrintWriter` khác: thường flush khi gọi `println`, `printf` hoặc `format` theo thiết lập, không phải tự động flush khi chỉ ghi một ký tự newline bình thường.
+`java.io.PrintWriter` also has `checkError()` and error-recording mechanics, but it is a **character-writing** API. It **does not provide `writeBytes(byte[])`**, and `PrintWriter`'s autoFlush rules differ: it typically flushes when calling `println`, `printf`, or `format` as configured, not automatically upon writing a regular newline character.
 
-**Chọn theo dữ liệu:** byte thô → `PrintStream`/`OutputStream`; text → `Writer`/`PrintWriter`. Nếu cần exception trực tiếp, sử dụng writer/stream có phương thức ghi khai báo `IOException` phù hợp, thay vì cho rằng PrintWriter sẽ ném lỗi I/O từ mọi `print`.
+**Choose by data type:** raw bytes → `PrintStream`/`OutputStream`; text → `Writer`/`PrintWriter`. If direct exceptions are required, use a writer/stream whose write methods declare `IOException`, rather than assuming `PrintWriter` throws I/O errors from every `print`.
 
-## 11. Ngoại lệ và trường hợp biên
+## 11. Exceptions and Edge Cases
 
-### 11.1. Lỗi I/O so với lỗi lập trình
+### 11.1. I/O Errors vs. Programming Errors
 
-`checkError()` là kênh phát hiện **lỗi I/O mà PrintStream ghi nhận**. Nó không phải cách thay tất cả exception:
+`checkError()` is a channel for detecting **I/O errors recorded by `PrintStream`**. It does not replace all exceptions:
 
-- `writeBytes(null)` có thể ném `NullPointerException`.
-- `write(buf, off, len)` với `off/len` ngoài biên có thể ném `IndexOutOfBoundsException`.
-- `String.format`/`printf` với format string sai có thể ném `IllegalFormatException`.
-- Những lỗi runtime nghiêm trọng ngoài phạm vi xử lý I/O vẫn có thể xảy ra; đừng bắt `Throwable` rồi xem như chỉ có flag.
+- `writeBytes(null)` can throw `NullPointerException`.
+- `write(buf, off, len)` with out-of-bounds `off/len` can throw `IndexOutOfBoundsException`.
+- `String.format`/`printf` with a malformed format string can throw `IllegalFormatException`.
+- Serious runtime errors outside I/O handling can still happen; do not catch `Throwable` and assume everything reduces to the flag.
 
-### 11.2. InterruptedIOException có lưu ý theo JDK
+### 11.2. `InterruptedIOException` Has JDK-Specific Notes
 
-Javadoc `PrintStream` của **Java 17** mô tả rằng `InterruptedIOException` được xử lý bằng cách **đặt interrupt status của thread** (hoặc tương đương), khác cách đánh dấu trouble của `IOException` thông thường. Javadoc Java 26 mô tả phạm vi `IOException` ngắn gọn hơn. Do đó, khi xử lý cancellation/interruption, **đừng chỉ nhìn `checkError()` rồi coi nó là tín hiệu đầy đủ cho interrupt**; phải giữ đúng hợp đồng interrupt của API/JDK đang chạy.
+**Java 17** `PrintStream` Javadoc describes that `InterruptedIOException` is handled by **setting the thread's interrupt status** (or equivalent), distinct from marking trouble for ordinary `IOException`s. Java 26 Javadoc describes the `IOException` scope more concisely. Consequently, when handling cancellation/interruption, **do not look only at `checkError()` and treat it as a complete signal for interrupts**; follow the interrupt contract of your running API/JDK.
 
-Ví dụ xử lý ở một công việc có thể bị interrupt phải kiểm tra `Thread.currentThread().isInterrupted()` tại ranh giới thích hợp, và không xóa trạng thái interrupt một cách tùy tiện. Không dựa vào một tình huống giả lập `InterruptedIOException` duy nhất để kết luận tất cả vendor/JDK đều có behavior y hệt.
+For instance, handling an interruptible task must check `Thread.currentThread().isInterrupted()` at appropriate boundaries, and avoid clearing the interrupt status arbitrarily. Do not rely on a single simulated `InterruptedIOException` scenario to assume all vendors/JDKs behave identically.
 
-### 11.3. Trạng thái từ nhiều tầng output
+### 11.3. State Across Multiple Output Layers
 
-Khi một `PrintStream` bọc nhiều tầng `OutputStream`/buffer, việc `checkError` phát hiện gì phụ thuộc các lỗi mà tầng dưới **thực sự báo lên trên**. Nếu tầng bên dưới tự nuốt exception, ghi bất đồng bộ hoặc chỉ xác nhận đã đưa vào queue, `PrintStream` không có thông tin để chứng minh byte đã được tiêu thụ bền vững.
+When a `PrintStream` wraps multiple `OutputStream`/buffer layers, what `checkError` detects depends on errors the lower layers **actually propagate upward**. If an underlying layer swallows exceptions, writes asynchronously, or merely confirms enqueuing, `PrintStream` lacks information to prove bytes were durably consumed.
 
-Nếu API/kiến trúc có yêu cầu tin cậy cao, chọn **acknowledgment protocol**, write + fsync/atomic replacement hoặc transaction theo miền nghiệp vụ. Một boolean cờ lỗi không thay thế những điều kiện đó.
+If the API/architecture requires high reliability, choose an **acknowledgment protocol**, write + fsync/atomic replacement, or domain-level transactions. A boolean error flag does not substitute for those guarantees.
 
-## 12. Checklist ứng dụng checkError()
+## 12. Checklist for Applying `checkError()`
 
-- [ ] Đang dùng `PrintStream` thực sự hay `OutputStream`/`PrintWriter`?
-- [ ] Muốn ghi byte raw bằng `writeBytes` hay text bằng `print/println`?
-- [ ] Nếu dùng `writeBytes(byte[])`, đã biết đây là API Java 14+?
-- [ ] Mảng byte không null và phần offset/length (nếu có) hợp lệ?
-- [ ] Có cấu hình charset rõ ràng cho những phần in ký tự?
-- [ ] Hiểu `checkError()` **có thể flush**, vì vậy có thể chặn hoặc phát sinh lỗi mới?
-- [ ] Có kiểm tra lỗi tại ranh giới phù hợp thay vì mỗi byte?
-- [ ] Không coi `false` là bằng chứng fsync/remote acknowledgment?
-- [ ] Không coi `true` là thất bại của **riêng** lần ghi vừa xảy ra?
-- [ ] Biết cờ lỗi sticky và `clearError()` là protected, không nên dùng để che lỗi?
-- [ ] Có xét lỗi chỉ phát sinh ở `close()`?
-- [ ] Nếu phát hiện lỗi, có dừng/ghi log/đặt exit status/retry theo chính sách?
-- [ ] Không đóng `System.out`/`System.err` từ helper dùng chung?
-- [ ] Nếu cần nguyên nhân I/O, đã cân nhắc `OutputStream` hoặc `Files.write`?
-- [ ] Nếu chạy trên nhiều JDK, đã xét hợp đồng xử lý interruption?
-- [ ] Với file/remote output quan trọng, đã có kiểm tra toàn vẹn hoặc durability riêng?
+- [ ] Are you genuinely using `PrintStream`, or `OutputStream`/`PrintWriter`?
+- [ ] Do you want to write raw bytes with `writeBytes` or text with `print`/`println`?
+- [ ] If using `writeBytes(byte[])`, are you aware it is a Java 14+ API?
+- [ ] Is the byte array non-null and are offset/length (if any) valid?
+- [ ] Is an explicit charset configured for character-printing portions?
+- [ ] Do you understand `checkError()` **can flush**, and thus may block or trigger new errors?
+- [ ] Are you checking errors at appropriate boundaries rather than after every byte?
+- [ ] Are you avoiding treating `false` as proof of fsync/remote acknowledgment?
+- [ ] Are you avoiding treating `true` as failure of **solely** the most recent write?
+- [ ] Do you know the flag is sticky and `clearError()` is protected, not to be used to hide errors?
+- [ ] Have you accounted for errors occurring only at `close()`?
+- [ ] When errors are detected, do you halt/log/set exit status/retry per policy?
+- [ ] Are you avoiding closing `System.out`/`System.err` from shared helpers?
+- [ ] If the I/O cause is needed, have you considered `OutputStream` or `Files.write`?
+- [ ] If running across multiple JDKs, have you considered interruption handling contracts?
+- [ ] For critical file/remote output, do you have separate integrity or durability checks?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** `PrintStream.writeBytes(byte[])` bắt đầu được hỗ trợ từ Java bao nhiêu?
+**Q1.** Starting in which Java version was `PrintStream.writeBytes(byte[])` supported?
 
-**Đáp án:** Java 14. Cơ chế `PrintStream.checkError()` đã tồn tại trước đó và vẫn được dùng để kiểm tra cờ lỗi I/O.
+**Answer:** Java 14. The `PrintStream.checkError()` mechanism existed prior to that and continues to be used to inspect the I/O error flag.
 
-**Câu 2.** Gọi `ps.writeBytes(data)` không ném `IOException`, vậy có chắc dữ liệu đã ghi hết không?
+**Q2.** Calling `ps.writeBytes(data)` did not throw `IOException`, so is it certain all data was written?
 
-**Đáp án:** Không. PrintStream có thể bắt lỗi I/O và đặt cờ; cần kiểm tra `checkError()`, nhưng kết quả false vẫn không bảo đảm fsync hoặc remote acknowledgment.
+**Answer:** No. `PrintStream` may catch I/O errors and set the flag; inspect `checkError()`, though a `false` result still does not guarantee fsync or remote acknowledgment.
 
-**Câu 3.** `checkError()` chỉ đọc boolean hay còn làm gì?
+**Q3.** Does `checkError()` only read a boolean or does it do anything else?
 
-**Đáp án:** Nếu stream chưa đóng, nó **flush** rồi kiểm tra trạng thái lỗi. Do đó chính lần kiểm tra có thể gặp lỗi flush.
+**Answer:** If the stream is not closed, it **flushes** and then checks the error state. Thus the check itself can encounter a flush error.
 
-**Câu 4.** Sau một lần lỗi, lần write sau thành công. `checkError()` có tự trở về false không?
+**Q4.** After an error, a subsequent write succeeds. Does `checkError()` automatically return to `false`?
 
-**Đáp án:** Không. Cờ sticky, giữ true cho tới khi bị clear bởi subclass hoặc tình trạng phù hợp được quản lý theo API; một lần ghi thành công không reset.
+**Answer:** No. The flag is sticky, staying `true` until cleared by a subclass or managed per API; a successful write does not reset it.
 
-**Câu 5.** Vì sao `writeBytes(data)` tiện hơn `write(data)` khi biến có kiểu `PrintStream`?
+**Q5.** Why is `writeBytes(data)` more convenient than `write(data)` when a variable has type `PrintStream`?
 
-**Đáp án:** `write(byte[])` có chữ ký kế thừa khai báo `throws IOException` nên call site phải xử lý checked exception. `writeBytes(byte[])` và `write(byte[],0,len)` không khai báo checked IOException trong `PrintStream`, trong khi vẫn ghi thông qua cơ chế cờ lỗi.
+**Answer:** `write(byte[])` inherits a signature declaring `throws IOException`, forcing call sites to handle a checked exception. `writeBytes(byte[])` and `write(byte[],0,len)` do not declare checked `IOException` on `PrintStream`, while still reporting writes via the error-flag mechanism.
 
-**Câu 6.** `writeBytes` có dùng charset constructor để chuyển byte không?
+**Q6.** Does `writeBytes` use the constructor's charset to convert bytes?
 
-**Đáp án:** Không. Nó ghi đúng những byte từ mảng. Charset dùng khi PrintStream chuyển **ký tự** thành byte qua `print/println`.
+**Answer:** No. It writes the exact bytes from the array. The charset is used when `PrintStream` converts **characters** to bytes via `print`/`println`.
 
-**Câu 7.** `setError()` và `clearError()` có public không?
+**Q7.** Are `setError()` and `clearError()` public?
 
-**Đáp án:** Không, chúng là **protected**. Chỉ những ngữ cảnh Java có quyền phù hợp (ví dụ subclass) mới gọi được. `clearError` không tự sửa luồng hỏng.
+**Answer:** No, they are **`protected`**. Only Java contexts with appropriate access (such as subclasses) can call them. `clearError` does not automatically repair a broken stream.
 
-**Câu 8.** Nếu `System.out.checkError()==true`, liệu in thêm lỗi ra System.out có đáng tin không?
+**Q8.** If `System.out.checkError()==true`, is printing additional errors to `System.out` reliable?
 
-**Đáp án:** Không. Cùng kênh output có thể vẫn hỏng. Cần một kênh diagnostics khác hoặc cơ chế báo lỗi/exit status phù hợp.
+**Answer:** No. The same output channel may still be broken. Another diagnostic channel or appropriate error-reporting/exit-status mechanism is needed.
 
-**Câu 9.** Vì sao `HexFormat` phù hợp để xem byte `0xFF` trong demo?
+**Q9.** Why is `HexFormat` suitable for viewing the `0xFF` byte in the demo?
 
-**Đáp án:** Nó hiển thị dữ liệu byte dưới dạng hex xác định, tránh giả định byte nhị phân bất kỳ là text hợp lệ theo charset nào đó.
+**Answer:** It displays byte data deterministically as hex, avoiding assuming arbitrary binary bytes are valid text in some charset.
 
-**Câu 10.** Khi ghi file phải biết chính xác nguyên nhân thất bại, nên chọn gì?
+**Q10.** When writing files and needing to know the exact failure cause, what should you choose?
 
-**Đáp án:** `OutputStream`/`Files.newOutputStream` hoặc `Files.write` với xử lý `IOException`, vì `checkError` chỉ trả boolean.
+**Answer:** `OutputStream`/`Files.newOutputStream` or `Files.write` with `IOException` handling, because `checkError` returns only a boolean.
 
-**Câu 11.** `checkError()==false` sau flush có nghĩa file đã an toàn trước mất điện không?
+**Q11.** Does `checkError()==false` after flush mean the file is safe against power loss?
 
-**Đáp án:** Không. Flush của stream không đồng nghĩa flush bền vững xuống thiết bị lưu trữ. Cần kỹ thuật durability riêng theo yêu cầu.
+**Answer:** No. Stream flushing does not mean durable flushing to storage devices. Separate durability techniques are needed per requirements.
 
-**Câu 12.** Trong demo, vì sao `flush.calls=1` dù không gọi `ps.flush()` thủ công?
+**Q12.** In the demo, why is `flush.calls=1` even though `ps.flush()` was not called manually?
 
-**Đáp án:** `ps.checkError()` gọi flush cho stream còn mở. Test in số lần flush **trước khi try-with-resources đóng stream**, nên quan sát được đúng một lời gọi tại thời điểm in.
+**Answer:** `ps.checkError()` invokes flush on an open stream. The test prints the flush count **before `try-with-resources` closes the stream**, observing exactly one call at the time of printing.
 
-## 14. Tài liệu tham khảo còn áp dụng
+## 14. Applicable References
 
-- [Oracle Java SE 17 — PrintStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html): `writeBytes(byte[])` (Since 14), `checkError()`, `setError()`, `clearError()`, `write(...)`, autoFlush và xử lý lỗi I/O.
-- [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): đối chiếu API hiện đại; ghi nhận khác biệt diễn đạt Javadoc về `checkError` và interruption.
-- [Oracle Java SE 17 — OutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStream.html): cách ghi byte và hợp đồng `IOException` của output stream.
-- [Oracle Java SE 17 — PrintWriter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintWriter.html): phương thức `checkError` khi ghi ký tự và khác biệt autoFlush.
-- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): ghi file, mở output stream và exception khi thất bại.
-- [Oracle Java SE 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html): hiển thị byte dưới dạng hex chuẩn, dùng trong chương trình Java 17+.
-- [Oracle Java SE 17 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ByteArrayOutputStream.html): stream lưu byte trong bộ nhớ để kiểm thử.
+- [Oracle Java SE 17 — PrintStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html): `writeBytes(byte[])` (Since 14), `checkError()`, `setError()`, `clearError()`, `write(...)`, autoFlush, and I/O error handling.
+- [Oracle Java SE 26 — PrintStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html): comparison with modern API; notes Javadoc wording differences on `checkError` and interruption.
+- [Oracle Java SE 17 — OutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStream.html): byte writing and `IOException` contract of output streams.
+- [Oracle Java SE 17 — PrintWriter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintWriter.html): `checkError` method when writing characters and autoFlush differences.
+- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): writing files, opening output streams, and exceptions on failure.
+- [Oracle Java SE 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html): standard hex byte formatting, used in Java 17+ programs.
+- [Oracle Java SE 17 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ByteArrayOutputStream.html): in-memory byte stream for testing.
 
-**Ghi nhớ:** `PrintStream.writeBytes(byte[])` là tiện ích ghi raw bytes từ Java 14, nhưng **không ném `IOException` khi underlying output gặp lỗi I/O theo cơ chế của PrintStream**. Muốn quan sát lỗi, dùng `checkError()`, biết rằng nó **có thể flush** và trả **trạng thái lỗi sticky**, không phải xác nhận bền vững hay kết quả riêng của một lần ghi. Với dữ liệu quan trọng cần nguyên nhân lỗi và xử lý tin cậy, ưu tiên `OutputStream`/`Files` và cơ chế kiểm tra toàn vẹn, durability thích hợp.
+**Takeaway:** `PrintStream.writeBytes(byte[])` is a convenient raw-byte writing utility since Java 14, yet it **does not throw `IOException` when underlying output encounters I/O errors per `PrintStream`'s design**. To observe errors, use `checkError()`, knowing it **can flush** and returns a **sticky error state**, not a durability confirmation or an isolated per-write result. For critical data needing error causes and reliable handling, prefer `OutputStream`/`Files` along with appropriate integrity and durability checks.

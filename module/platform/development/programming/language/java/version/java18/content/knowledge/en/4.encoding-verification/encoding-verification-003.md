@@ -1,71 +1,71 @@
-# Kiểm tra round-trip bằng cả chuỗi và byte để phát hiện mất dữ liệu
+# Round-Trip Testing with Both Strings and Bytes to Detect Data Loss
 
-## 1. Mục tiêu: chứng minh dữ liệu đi qua ranh giới mà không bị mất
+## 1. Objective: Proving Data Crosses a Boundary Without Loss
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 chuẩn hóa UTF-8 thành charset mặc định của các API chịu ảnh hưởng bởi [JEP 400](https://openjdk.org/jeps/400). Thay đổi này vẫn hữu ích trên các JDK hiện đại, nhưng **UTF-8 mặc định không bảo đảm rằng byte từ tệp, tài nguyên classpath, tiến trình con hoặc HTTP đã được tạo bằng UTF-8**. Vì vậy, khi kiểm tra một luồng xử lý văn bản, ta cần xác minh **hợp đồng mã hóa** và những phép chuyển đổi thực tế.
+In the **JAVA_VERSION_JAVA18** module, Java 18 standardizes UTF-8 as the default charset for APIs affected by [JEP 400](https://openjdk.org/jeps/400). This change remains useful on modern JDKs, yet **UTF-8 by default does not guarantee that bytes from a file, classpath resource, child process, or HTTP were produced as UTF-8**. Therefore, when testing a text-processing pipeline, you must verify both the **encoding contract** and any actual transformations.
 
-Bài thuộc chương **Kiểm chứng mã hóa** và tập trung vào kỹ thuật **round-trip (đi rồi quay về)**:
+This lesson belongs to the **Encoding Verification** chapter and focuses on **round-trip** testing:
 
-- **Kiểm tra chuỗi:** văn bản sau khi mã hóa, truyền/lưu và giải mã có bằng chính xác văn bản đầu vào không?
-- **Kiểm tra byte:** dãy byte được lưu/truyền có bằng dãy byte kỳ vọng không, và khi giải mã rồi mã hóa lại có giữ nguyên từng byte không?
-- **Kiểm tra tính hợp lệ:** byte đầu vào có giải mã được theo charset đã thỏa thuận không? Chuỗi đầu vào có mã hóa được mà không thay thế ký tự lỗi không?
-- **Kiểm tra độc lập:** so sánh với chuỗi chuẩn hoặc các vector byte chuẩn đã biết, tránh hai bước sai nhưng triệt tiêu lỗi của nhau.
+- **String check:** does the text after encoding, transmitting/storing, and decoding equal the exact input text?
+- **Byte check:** does the stored/transmitted byte sequence equal the expected byte sequence, and does decoding followed by re-encoding preserve every byte?
+- **Validity check:** do the input bytes decode cleanly under the agreed charset? Does the input string encode without replacing invalid characters?
+- **Independent check:** compare against canonical strings or known reference byte vectors to avoid two bugs canceling each other out.
 
-Ở đây, “bảo toàn” được định nghĩa theo yêu cầu: **bảo toàn văn bản** đòi hỏi cùng dãy đơn vị mã Unicode trong Java `String`; **bảo toàn byte** đòi hỏi mọi byte giống hệt, kể cả BOM và dấu xuống dòng. Có hệ thống chỉ yêu cầu tương đương ngữ nghĩa, nhưng khi mục tiêu là phát hiện mất dữ liệu, phải bắt đầu từ so sánh nghiêm ngặt, rồi mới cân nhắc những chuyển đổi được hợp đồng cho phép.
+Here, "preservation" is defined strictly as required: **text preservation** requires the exact same sequence of Unicode code units in a Java `String`; **byte preservation** requires every byte to match identically, including BOM and line endings. Some systems require only semantic equivalence, but when the goal is detecting data loss, start with strict equality before allowing contract-approved transformations.
 
-## 2. Hai loại round-trip và bốn kết quả có thể quan sát
+## 2. Two Kinds of Round-Trips and Four Observable Outcomes
 
-### 2.1. Round-trip bắt đầu bằng chuỗi
+### 2.1. String-Initiated Round-Trip
 
 ```text
-String gốc S
+Original String S
    │
-   ├── encode bằng charset C ───> byte[] B
+   ├── encode with charset C ──> byte[] B
    │                               │
-   │                               ├── ghi vào tệp / HTTP / pipe / tài nguyên
+   │                               ├── write to file / HTTP / pipe / resource
    │                               │
-   │                               └── byte[] B' đọc từ đích
+   │                               └── byte[] B' read from destination
    │                                       │
-   │                               decode bằng charset C
+   │                               decode with charset C
    │                                       │
    └────────────────────────────> String S'
 ```
 
-Điều kiện cần kiểm tra:
+Conditions to check:
 
-- `S.equals(S')`: **chuỗi** giữ nguyên, bao gồm dấu tiếng Việt, emoji, ký tự tổ hợp và khoảng trắng.
-- `Arrays.equals(B, B')`: byte ở đích giống byte tạo ra từ chuỗi gốc.
-- `Arrays.equals(B', encode(S', C))`: giải mã và mã hóa lại không làm thay đổi byte đã nhận.
+- `S.equals(S')`: the **string** remains intact, including Vietnamese diacritics, emoji, combining marks, and whitespace.
+- `Arrays.equals(B, B')`: bytes at the destination match the bytes produced from the original string.
+- `Arrays.equals(B', encode(S', C))`: decoding and re-encoding does not alter the received bytes.
 
-Nên kiểm tra cả ba điều kiện, vì một bước xử lý trung gian có thể đổi định dạng byte nhưng khi parse lại vẫn cho kết quả nhìn “đúng”.
+Check all three conditions, because an intermediate step might alter the byte format while still parsing back into a string that looks "right."
 
-### 2.2. Round-trip bắt đầu bằng byte
+### 2.2. Byte-Initiated Round-Trip
 
 ```text
-byte[] gốc B ── decode nghiêm ngặt (C) ──> String S
-    ^                                          │
-    └──────────────── encode nghiêm ngặt (C) ──┘
-                       byte[] B'
+Original byte[] B ── strict decode (C) ──> String S
+    ^                                         │
+    └──────────────── strict encode (C) ──────┘
+                        byte[] B'
 ```
 
-Điều kiện `Arrays.equals(B, B')` chứng minh những byte **hợp lệ theo charset C** được bảo toàn qua việc giải mã rồi mã hóa lại. Tuy nhiên, phép thử này **không xác nhận charset C đúng với ý nghĩa của dữ liệu** nếu bạn tự chọn nhầm C. Cần thêm văn bản chuẩn hoặc hợp đồng bên phát.
+The condition `Arrays.equals(B, B')` proves that bytes **valid under charset C** are preserved across decoding and re-encoding. However, this test **does not confirm that charset C matches the intended meaning of the data** if you chose C mistakenly. You also need reference text or the sender's contract.
 
-Ví dụ byte UTF-8 `c3 a9` biểu diễn ký tự `é`. Nếu nhầm giải mã bằng ISO-8859-1 thì được chuỗi `Ã©`; mã hóa chuỗi sai đó trở lại ISO-8859-1 vẫn cho đúng hai byte `c3 a9`. **Round-trip byte có thể đạt trong khi văn bản sai.**
+For example, the UTF-8 bytes `c3 a9` represent the character `é`. If mistakenly decoded as ISO-8859-1, you get the string `Ã©`; encoding that wrong string back to ISO-8859-1 still yields the exact two bytes `c3 a9`. **A byte round-trip can pass while the text is wrong.**
 
-### 2.3. Ma trận chẩn đoán
+### 2.3. Diagnostic Matrix
 
-| So chuỗi với `S` chuẩn | So byte với `B` chuẩn | Cách diễn giải |
+| String vs. canonical `S` | Bytes vs. canonical `B` | Interpretation |
 | --- | --- | --- |
-| Bằng | Bằng | Đạt cả hai hợp đồng đang kiểm tra. |
-| Bằng | Khác | Văn bản vẫn được hiểu đúng nhưng định dạng byte thay đổi, ví dụ chuyển UTF-8 sang charset khác, thay newline hoặc thêm/xóa BOM ở lớp xử lý trước khi so chuỗi. |
-| Khác | Bằng | Cùng byte nhưng cách giải mã/diễn giải khác nhau; kiểm tra charset, decoder và tầng parse. |
-| Khác | Khác | Có thay đổi cả văn bản và dữ liệu byte; khoanh vùng theo từng ranh giới. |
+| Equal | Equal | Passes both contracts under test. |
+| Equal | Different | Text is still interpreted properly, but byte representation changed—e.g., UTF-8 converted to another charset, newline changed, or BOM added/stripped in a preprocessing layer before string comparison. |
+| Different | Equal | Same bytes, different decoding/interpretation; inspect charset, decoder, and parsing layer. |
+| Different | Different | Both text and bytes were altered; isolate boundary by boundary. |
 
-Ma trận chỉ có ý nghĩa khi `S` chuẩn, `B` chuẩn và đường giải mã được xác định rõ. Nếu tạo “giá trị kỳ vọng” từ chính dữ liệu đã bị xử lý sai thì hai phép so sánh có thể cùng báo đạt.
+The matrix is meaningful only when canonical `S`, canonical `B`, and the decoding path are well defined. If you derive "expected values" from already corrupted data, both checks can falsely report a pass.
 
-## 3. Dữ liệu chuẩn có thể bắt các lỗi khó thấy
+## 3. Canonical Data That Catches Subtle Bugs
 
-Dùng một fixture mang đủ loại ký tự và cấu trúc dòng:
+Use a fixture covering diverse character types and line structures:
 
 ```java
 import java.util.List;
@@ -76,36 +76,36 @@ String original = String.join("\n", List.of(
         "NFC|é",
         "NFD|e\u0301",
         "EMOJI|🚀",
-        "",             // Dòng thực sự rỗng
-        " ",            // Dòng chứa một dấu cách
+        "",             // Genuinely empty line
+        " ",            // Line containing a single space
         "END|OK"
-)) + "\n";             // LF cuối tệp, bất kể hệ điều hành
+)) + "\n";             // Trailing LF regardless of OS
 ```
 
-Quy tắc của fixture:
+Fixture rules:
 
-1. Charset là **`StandardCharsets.UTF_8`**; không có BOM.
-2. Tám dòng theo thứ tự ghi trong mã; dòng thứ sáu (`index 5`) rỗng, dòng tiếp theo (`index 6`) chứa một dấu cách.
-3. Tất cả dấu kết thúc dòng là LF `\n` (byte `0a`); có một LF sau `END|OK`.
-4. `"NFC|é"` dùng U+00E9 và `"NFD|e\u0301"` dùng U+0065 kết hợp U+0301. Hai biểu diễn Unicode **không có cùng byte**, dù phần chữ sau tiền tố có thể nhìn giống nhau.
-5. Mọi phép chuẩn hóa hoặc chuyển đổi dòng phải được ghi nhận riêng; không tự động `strip()`, `trim()` hoặc `Normalizer.normalize()` trước khi so sánh.
+1. Charset is **`StandardCharsets.UTF_8`**; no BOM.
+2. Eight lines in the exact order shown in code; the sixth line (`index 5`) is empty, and the next (`index 6`) contains one space.
+3. All line terminators are LF `\n` (byte `0a`); there is one LF after `END|OK`.
+4. `"NFC|é"` uses U+00E9 and `"NFD|e\u0301"` uses U+0065 combined with U+0301. These two Unicode representations **do not share the same bytes**, even though the glyphs after the prefix may look identical.
+5. Any normalization or line-ending conversion must be tracked explicitly; do not automatically call `strip()`, `trim()`, or `Normalizer.normalize()` before comparison.
 
-Một vài **vector byte độc lập** để phát hiện hợp đồng charset bị dùng sai:
+A few **independent byte vectors** to catch misapplied charset contracts:
 
-| Đầu vào | UTF-8 dạng hex | Ý nghĩa |
+| Input | UTF-8 hex | Meaning |
 | --- | --- | --- |
-| `A` | `41` | ASCII đơn giản. |
-| `é` (U+00E9) | `c3 a9` | Ký tự dựng sẵn. |
-| `e\u0301` (U+0065, U+0301) | `65 cc 81` | Chữ và dấu kết hợp. |
-| `🚀` (U+1F680) | `f0 9f 9a 80` | Code point ngoài BMP, hai đơn vị mã UTF-16. |
-| `\n` | `0a` | Một dòng kết thúc bằng LF. |
-| `\r\n` | `0d 0a` | Hai byte CRLF, khác LF. |
+| `A` | `41` | Plain ASCII. |
+| `é` (U+00E9) | `c3 a9` | Precomposed character. |
+| `e\u0301` (U+0065, U+0301) | `65 cc 81` | Base letter plus combining mark. |
+| `🚀` (U+1F680) | `f0 9f 9a 80` | Non-BMP code point, two UTF-16 code units. |
+| `\n` | `0a` | Line ending with LF. |
+| `\r\n` | `0d 0a` | Two-byte CRLF, distinct from LF. |
 
-Với nội dung `"🚀"`, `String.length()` trả **2**, `codePointCount(0, length())` trả **1** còn số byte UTF-8 là **4**. Không dùng độ dài `String` thay số byte của giao thức hoặc file.
+For `"🚀"`, `String.length()` returns **2**, `codePointCount(0, length())` returns **1**, and the UTF-8 byte count is **4**. Never use `String` length in place of protocol or file byte counts.
 
-## 4. Bộ kiểm chứng hoàn chỉnh trên Java 18+
+## 4. Complete Verification Suite on Java 18+
 
-Đoạn sau là một lớp độc lập, sử dụng API còn phù hợp trên các JDK hiện đại. Chương trình vừa tạo một tệp UTF-8/LF, vừa thử chuỗi → byte → chuỗi và byte → chuỗi → byte; kiểm tra thêm các lỗi không được bỏ qua. Lưu mã thành `RoundTripAudit.java` bằng UTF-8.
+The following is a standalone class using APIs that remain relevant on modern JDKs. It creates a UTF-8/LF file, runs both string → byte → string and byte → string → byte checks, and verifies errors that must not be ignored. Save the code as `RoundTripAudit.java` in UTF-8.
 
 ```java
 import java.nio.ByteBuffer;
@@ -135,67 +135,67 @@ public final class RoundTripAudit {
                 "END|OK"
         )) + "\n";
 
-        // Golden bytes: hợp đồng đầu ra là UTF-8, không BOM và dùng LF.
+        // Golden bytes: output contract is UTF-8, no BOM, LF line endings.
         byte[] expected = encodeUtf8Strict(original);
         Files.write(FILE, expected);
 
-        // Ranh giới tệp: đối chiếu BYTE đọc từ đích với BYTE kỳ vọng.
+        // File boundary: compare BYTES read from destination with expected BYTES.
         byte[] actual = Files.readAllBytes(FILE);
         requireSameBytes("File", expected, actual);
 
-        // Chiều 1: String -> UTF-8 -> String; so sánh toàn bộ String.
+        // Direction 1: String -> UTF-8 -> String; compare full String.
         String restored = decodeUtf8Strict(actual);
         require(original.equals(restored),
-                "Mất hoặc đổi ký tự qua ranh giới tệp");
+                "Characters lost or altered across file boundary");
 
-        // Chiều 2: UTF-8 bytes -> String -> UTF-8 bytes.
+        // Direction 2: UTF-8 bytes -> String -> UTF-8 bytes.
         byte[] encodedAgain = encodeUtf8Strict(restored);
         requireSameBytes("Decode/encode", actual, encodedAgain);
 
-        // Các vector byte đã biết, độc lập với file mới tạo.
+        // Known byte vectors independent of the newly written file.
         requireHex("A", "41");
         requireHex("é", "c3a9");
         requireHex("e\u0301", "65cc81");
         requireHex("🚀", "f09f9a80");
 
-        // Cấu trúc dòng và dấu cách cũng là dữ liệu.
+        // Line structure and whitespace are also data.
         List<String> lines = Files.readAllLines(FILE, StandardCharsets.UTF_8);
-        require(lines.size() == 8, "Phải có đúng 8 dòng");
-        require(lines.get(5).isEmpty(), "Mất dòng rỗng");
-        require(lines.get(6).equals(" "), "Mất dòng một dấu cách");
+        require(lines.size() == 8, "Must have exactly 8 lines");
+        require(lines.get(5).isEmpty(), "Empty line lost");
+        require(lines.get(6).equals(" "), "Single-space line lost");
         int lfCount = 0;
         for (byte b : actual) {
             if (b == 0x0A) lfCount++;
-            require(b != 0x0D, "Phát hiện CR thay vì LF");
+            require(b != 0x0D, "CR detected instead of LF");
         }
         require(lfCount == 8 && actual[actual.length - 1] == 0x0A,
-                "Sai số lượng LF hoặc mất LF cuối tệp");
-        require(!startsWithUtf8Bom(actual), "Tệp có BOM ngoài hợp đồng");
+                "Wrong LF count or missing trailing LF");
+        require(!startsWithUtf8Bom(actual), "File contains unexpected BOM");
 
-        // Chuẩn hóa Unicode và CRLF là thay đổi byte có thể đo được.
+        // Unicode normalization and CRLF are measurable byte changes.
         String normalized = Normalizer.normalize(
                 original, Normalizer.Form.NFC);
         require(!Arrays.equals(expected, encodeUtf8Strict(normalized)),
-                "Bất ngờ không phát hiện thay đổi NFC");
+                "Unexpectedly failed to detect NFC change");
         require(!Arrays.equals(expected,
                         encodeUtf8Strict(original.replace("\n", "\r\n"))),
-                "Bất ngờ không phát hiện thay đổi LF/CRLF");
+                "Unexpectedly failed to detect LF/CRLF change");
 
-        // Hai lỗi đầu vào phải bị từ chối, không âm thầm thay ký tự.
+        // Both invalid input cases must be rejected rather than silently replaced.
         expectInvalidUtf8();
         expectInvalidUtf16();
 
-        // Round-trip byte đạt nhưng charset sai: cần chuỗi chuẩn.
+        // Byte round-trip passes with wrong charset: canonical string is required.
         byte[] utf8EAcute = HexFormat.of().parseHex("c3a9");
         String wrong = new String(utf8EAcute, StandardCharsets.ISO_8859_1);
         require(Arrays.equals(utf8EAcute,
                 wrong.getBytes(StandardCharsets.ISO_8859_1)),
-                "Ví dụ cần bảo toàn byte theo charset sai");
+                "Example should preserve bytes under the wrong charset");
         require(!wrong.equals("é"),
-                "Ví dụ cần cho thấy văn bản sai dù byte giống");
+                "Example should show text is wrong despite identical bytes");
 
-        System.out.println("PASS: bảo toàn chuỗi và "
-                + actual.length + " byte UTF-8 qua " + FILE);
+        System.out.println("PASS: preserved string and "
+                + actual.length + " UTF-8 bytes via " + FILE);
     }
 
     private static String decodeUtf8Strict(byte[] bytes)
@@ -222,7 +222,7 @@ public final class RoundTripAudit {
             throws CharacterCodingException {
         String actualHex = HexFormat.of().formatHex(encodeUtf8Strict(text));
         require(actualHex.equals(expectedHex),
-                "Sai UTF-8 của " + text + ": " + actualHex);
+                "Wrong UTF-8 for " + text + ": " + actualHex);
     }
 
     private static boolean startsWithUtf8Bom(byte[] bytes) {
@@ -236,7 +236,7 @@ public final class RoundTripAudit {
             String where, byte[] expected, byte[] actual) {
         int i = Arrays.mismatch(expected, actual);
         if (i >= 0) {
-            throw new AssertionError(where + " khác ở byte offset " + i
+            throw new AssertionError(where + " differs at byte offset " + i
                     + " (expected=" + byteAt(expected, i)
                     + ", actual=" + byteAt(actual, i) + ")"
                     + "; lengths=" + expected.length + "/" + actual.length);
@@ -252,20 +252,20 @@ public final class RoundTripAudit {
         byte[] broken = {(byte) 0xC3, 0x28};
         try {
             decodeUtf8Strict(broken);
-            throw new AssertionError("Đã chấp nhận UTF-8 lỗi");
+            throw new AssertionError("Accepted malformed UTF-8");
         } catch (CharacterCodingException expected) {
-            // PASS: c3 28 là chuỗi byte UTF-8 không hợp lệ.
+            // PASS: c3 28 is an invalid UTF-8 byte sequence.
         }
     }
 
     private static void expectInvalidUtf16() throws Exception {
-        // U+D800 đứng một mình: high surrogate không có low surrogate.
+        // Lone U+D800: high surrogate without a low surrogate.
         String broken = String.valueOf((char) 0xD800);
         try {
             encodeUtf8Strict(broken);
-            throw new AssertionError("Đã mã hóa surrogate lẻ");
+            throw new AssertionError("Encoded lone surrogate");
         } catch (CharacterCodingException expected) {
-            // PASS: tránh thay dấu ? hoặc byte thay thế một cách im lặng.
+            // PASS: avoid silently substituting '?' or replacement bytes.
         }
     }
 
@@ -275,47 +275,47 @@ public final class RoundTripAudit {
 }
 ```
 
-Biên dịch và chạy tại thư mục chứa mã nguồn:
+Compile and run in the directory containing the source file:
 
 ```bash
 javac -encoding UTF-8 RoundTripAudit.java
 java RoundTripAudit
 ```
 
-Khi đạt, chương trình in `PASS`, số byte thực tế và đường dẫn tương đối của fixture đã ghi. Nếu sai, `AssertionError` hoặc `CharacterCodingException` xuất hiện ngay tại phép kiểm tra. Với `requireSameBytes`, thông báo có **offset byte đầu tiên khác** và giá trị ở hai phía, giúp xác định sai lệch ở đâu trong luồng xử lý. Đây là một ví dụ học tập; khi tích hợp vào dự án, nên dùng framework test và quản lý tệp tạm theo cơ chế của dự án.
+When passing, the program prints `PASS`, the actual byte count, and the relative path of the written fixture. If anything fails, an `AssertionError` or `CharacterCodingException` is thrown immediately at the check. With `requireSameBytes`, the error message reports the **first differing byte offset** and the values on both sides, helping pinpoint where in the pipeline the divergence occurred. This is a learning example; when integrating into a project, use your project's test framework and temporary file management.
 
-### 4.1. Vì sao dùng `CharsetDecoder` và `CharsetEncoder` nghiêm ngặt?
+### 4.1. Why Use Strict `CharsetDecoder` and `CharsetEncoder`?
 
-Các lời gọi thuận tiện:
+The convenient calls:
 
 ```java
 String text = new String(bytes, StandardCharsets.UTF_8);
 byte[] output = text.getBytes(StandardCharsets.UTF_8);
 ```
 
-có thể **thay thế dữ liệu không biểu diễn hợp lệ** thay vì ném lỗi:
+can **replace unrepresentable data** instead of throwing an error:
 
-- Trong chiều byte → chuỗi, `new String(bytes, UTF_8)` thay các chuỗi UTF-8 hỏng bằng U+FFFD (`�`). Ví dụ `c3 28` có thể trở thành `�(`; mã hóa lại không thể khôi phục hai byte gốc.
-- Trong chiều chuỗi → byte, một `String` chứa **surrogate lẻ** (ví dụ U+D800 không có low surrogate theo sau) không biểu diễn một code point Unicode hợp lệ. `getBytes(UTF_8)` thường thay dữ liệu lỗi khi mã hóa.
+- In the byte → string direction, `new String(bytes, UTF_8)` replaces malformed UTF-8 sequences with U+FFFD (`�`). For example, `c3 28` can become `�(`; re-encoding cannot recover the original two bytes.
+- In the string → byte direction, a `String` containing a **lone surrogate** (such as U+D800 without a following low surrogate) does not represent a valid Unicode code point. `getBytes(UTF_8)` typically replaces the invalid data when encoding.
 
-Bởi vậy, trong bài kiểm chứng **mất dữ liệu**, đặt `CodingErrorAction.REPORT` cho cả decoder và encoder. Nếu luồng xử lý cho phép thay ký tự lỗi theo một chính sách xác định, cần kiểm thử chính sách thay thế đó như một kết quả **có chủ đích**, đồng thời lưu byte gốc để điều tra.
+Therefore, in **data-loss** verification tests, set `CodingErrorAction.REPORT` on both the decoder and encoder. If a pipeline is allowed to replace invalid characters under a defined policy, test that replacement policy as an **intentional** outcome while retaining the original bytes for investigation.
 
-### 4.2. Vì sao cần byte chuẩn bên ngoài round-trip?
+### 4.2. Why Are External Reference Bytes Needed Alongside Round-Trips?
 
-`expected = encodeUtf8Strict(original)` và `encodedAgain = encodeUtf8Strict(restored)` đều dựa vào encoder đang chạy. Chỉ cần hai bên dùng nhất quán một charset sai, phép byte → chuỗi → byte có thể vẫn đạt.
+`expected = encodeUtf8Strict(original)` and `encodedAgain = encodeUtf8Strict(restored)` both rely on the running encoder. As long as both sides consistently use the same wrong charset, byte → string → byte can still pass.
 
-Các vector `é → c3 a9`, `e\u0301 → 65 cc 81` và `🚀 → f0 9f 9a 80` là các giá trị UTF-8 **đã biết trước**. Chúng cung cấp điểm kiểm tra độc lập; còn khi tích hợp hệ thống thật, cần có **golden file/byte mẫu** do hợp đồng định dạng quy định. Nếu API đối tác chỉ giao byte đầu vào mà không có văn bản chuẩn, bạn chỉ có thể xác nhận byte là UTF-8 hợp lệ và round-trip không mất byte; **không thể tự chứng minh nội dung được phía phát hiểu đúng**.
+The vectors `é → c3 a9`, `e\u0301 → 65 cc 81`, and `🚀 → f0 9f 9a 80` are **pre-known** UTF-8 values. They provide an independent checkpoint; when integrating real systems, you need a **golden file/sample bytes** specified by the format contract. If a peer API delivers only input bytes without reference text, you can verify only that the bytes are valid UTF-8 and that round-tripping does not drop bytes; **you cannot prove by yourself that the sender understood the content properly**.
 
-## 5. Các phản ví dụ: round-trip đạt vẫn có thể mất dữ liệu
+## 5. Counterexamples: Passing Round-Trips Can Still Lose Data
 
-### 5.1. Byte giữ nguyên nhưng chuỗi hỏng
+### 5.1. Bytes Preserved, String Corrupted
 
 ```java
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
 
-byte[] utf8Bytes = HexFormat.of().parseHex("c3a9"); // "é" trong UTF-8
+byte[] utf8Bytes = HexFormat.of().parseHex("c3a9"); // "é" in UTF-8
 String wrongText = new String(
         utf8Bytes, StandardCharsets.ISO_8859_1);    // "Ã©"
 byte[] roundTrip = wrongText.getBytes(StandardCharsets.ISO_8859_1);
@@ -324,9 +324,9 @@ System.out.println(Arrays.equals(utf8Bytes, roundTrip)); // true
 System.out.println(wrongText.equals("é"));                // false
 ```
 
-Do đó phải so chuỗi với **nguồn tin cậy** và biết charset đầu phát. Đừng dùng kết quả `Arrays.equals` để kết luận văn bản đã được giải mã đúng.
+Hence you must compare the string against a **trusted source** and know the sender's charset. Do not use `Arrays.equals` alone to conclude that text was decoded properly.
 
-### 5.2. Chuỗi có thể “giống về mặt nhìn thấy” nhưng byte khác
+### 5.2. Strings Look Visually Identical Yet Have Different Bytes
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -344,9 +344,9 @@ System.out.println(Normalizer.normalize(
         decomposed, Normalizer.Form.NFC).equals(composed)); // true
 ```
 
-Chuẩn hóa NFC/NFD hữu ích trong xử lý văn bản nhưng **là một phép chuyển đổi**. Nếu định dạng yêu cầu bảo toàn byte, phải báo việc thay đổi; nếu hợp đồng yêu cầu chuẩn hóa NFC, hãy **chuẩn hóa ở bước được chỉ định** và so với bộ dữ liệu kỳ vọng sau bước đó.
+NFC/NFD normalization is useful in text processing, yet **it is a transformation**. If a format requires byte preservation, mutations must be flagged; if the contract requires NFC normalization, **normalize at the designated step** and compare against expected post-normalization data.
 
-### 5.3. Dữ liệu rỗng hoặc khoảng trắng bị loại bỏ
+### 5.3. Empty Data or Whitespace Stripped
 
 ```java
 "".isEmpty();  // true
@@ -354,48 +354,48 @@ Chuẩn hóa NFC/NFD hữu ích trong xử lý văn bản nhưng **là một ph�
 " ".isBlank(); // true
 ```
 
-Các thao tác `trim()`, `strip()`, `filter(String::isBlank)` có thể khiến dữ liệu không được giữ nguyên. Sự khác biệt giữa `""` và `" "` dễ bị che giấu khi log. Với nội dung theo dòng, hãy kiểm tra **số dòng, vị trí dòng rỗng và byte newline**; `Files.readAllLines` không cho biết newline ban đầu là LF hay CRLF vì ký tự kết thúc dòng đã bị bỏ.
+Operations like `trim()`, `strip()`, and `filter(String::isBlank)` can prevent data from being preserved. The difference between `""` and `" "` is easily hidden in logs. For line-oriented content, verify **line count, empty line positions, and newline bytes**; `Files.readAllLines` does not reveal whether original newlines were LF or CRLF because line terminators are removed.
 
-### 5.4. Văn bản đọc lại giống nhau, byte xuống dòng không giống nhau
+### 5.4. Re-read Text Matches, Line-Ending Bytes Differ
 
-Hai tệp chứa:
+Two files containing:
 
 ```text
-41 0a 42 0a       # "A\nB\n" dùng LF
-41 0d 0a 42 0d 0a # "A\r\nB\r\n" dùng CRLF
+41 0a 42 0a       # "A\nB\n" using LF
+41 0d 0a 42 0d 0a # "A\r\nB\r\n" using CRLF
 ```
 
-đều có thể cho danh sách dòng `["A", "B"]` qua `Files.readAllLines`, nhưng byte khác nhau. Nếu hợp đồng yêu cầu LF, phải so byte thô. Trường hợp khác tương tự là BOM UTF-8 `ef bb bf` ở đầu tệp: một lớp đọc có thể loại bỏ BOM trước khi chuyển cho ứng dụng và làm mất thông tin về tệp nguồn.
+can both yield the line list `["A", "B"]` via `Files.readAllLines`, yet their bytes differ. If the contract requires LF, compare raw bytes. A similar case is a leading UTF-8 BOM `ef bb bf`: a reader layer may strip the BOM before handing text to the application, erasing information about the source file.
 
-### 5.5. Round-trip văn bản đạt nhưng sai định dạng truyền
+### 5.5. Text Round-Trip Passes, Wire Format Is Wrong
 
-Giả sử phía gửi và nhận đều dùng UTF-16 cho một chuỗi tiếng Việt, `S.equals(S')` có thể đúng, song giao thức lại yêu cầu UTF-8. Khi đó byte truyền khác byte theo hợp đồng. Cần kiểm tra `B` ở chính **ranh giới vận chuyển**, không chỉ chuỗi sau giải mã.
+Suppose both sender and receiver use UTF-16 for a Vietnamese string: `S.equals(S')` may hold, yet the protocol requires UTF-8. In that case, the transmitted bytes violate the contract. Check `B` right at the **transport boundary**, not only the decoded string.
 
-## 6. Áp dụng cùng nguyên lý ở bốn ranh giới
+## 6. Applying the Same Principle Across All Four Boundaries
 
-| Ranh giới | Lấy byte thô ở đâu? | Lấy chuỗi so sánh ở đâu? | Sai lệch cần chú ý |
+| Boundary | Where to capture raw bytes? | Where to get the string for comparison? | Discrepancies to watch for |
 | --- | --- | --- | --- |
-| **Tệp** | `Files.readAllBytes(path)` | `decodeUtf8Strict(bytes)` hoặc reader đã cam kết charset | BOM, CRLF, tệp cũ không phải UTF-8, cắt dữ liệu. |
-| **Classpath/JAR** | `getResourceAsStream(...).readAllBytes()` | Giải mã bằng charset tài nguyên quy định | Công cụ build đổi mã hóa, nhầm đường dẫn tài nguyên, tự xử lý `.properties` khác quy tắc. |
-| **Tiến trình con** | `Process.getInputStream()` và `getErrorStream()` | Giải mã mỗi pipe theo hợp đồng của chương trình con | Locale/charset riêng, `stderr` bị bỏ quên gây treo, đầu ra có cả byte nhị phân. |
-| **HTTP** | `HttpResponse.BodyHandlers.ofByteArray()` | Giải mã sau các lớp vận chuyển theo `Content-Type`/định dạng | Sai `charset`, byte body bị biến đổi, nén `Content-Encoding`, độ dài byte khác số ký tự. |
+| **File** | `Files.readAllBytes(path)` | `decodeUtf8Strict(bytes)` or a charset-bound reader | BOM, CRLF, non-UTF-8 legacy files, truncated data. |
+| **Classpath/JAR** | `getResourceAsStream(...).readAllBytes()` | Decode using the resource's specified charset | Build tool altering encoding, wrong resource path, `.properties` rules differing from plain text. |
+| **Child process** | `Process.getInputStream()` and `getErrorStream()` | Decode each pipe per the child program's contract | Custom locale/charset, neglected `stderr` causing deadlock, mixed binary output. |
+| **HTTP** | `HttpResponse.BodyHandlers.ofByteArray()` | Decode after transport layers per `Content-Type`/format | Wrong `charset`, altered body bytes, `Content-Encoding` compression, byte length differing from char count. |
 
-Khi kiểm tra qua HTTP có nén, phải xác định liệu đang so **byte của body đã giải nén** hay **byte truyền có nén**, bởi hai tầng có hợp đồng khác nhau. Với JSON, parser có thể chuyển escape (`"\u00e9"`) thành ký tự `é`; hai payload JSON có thể tương đương về dữ liệu nhưng khác byte. Bài kiểm tra phải chỉ rõ đang so **ngữ nghĩa JSON** hay **byte payload**.
+When testing compressed HTTP, clarify whether you are comparing **decompressed body bytes** or **compressed wire bytes**, because the two layers have different contracts. For JSON, a parser may turn escapes (`"\u00e9"`) into `é`; two JSON payloads may be semantically equivalent while differing in bytes. Your test must specify whether it checks **JSON semantics** or **payload bytes**.
 
-Tương tự, `Charset.defaultCharset()` từ Java 18 thông thường là UTF-8, nhưng không quyết định charset của mọi tệp có sẵn, chương trình ngoài hoặc giao thức. Viết `StandardCharsets.UTF_8` tại điểm ranh giới nếu định dạng thật sự là UTF-8. Với định dạng khác, dùng đúng charset được hợp đồng chỉ định.
+Similarly, `Charset.defaultCharset()` from Java 18 onward is typically UTF-8, but it does not dictate the charset of existing files, external programs, or protocols. Write `StandardCharsets.UTF_8` at boundary points when the format truly is UTF-8. For other formats, use the exact charset specified by the contract.
 
-## 7. Quy trình xác định vị trí mất dữ liệu
+## 7. Procedure for Pinpointing Where Data Loss Occurs
 
-Khi phép kiểm tra thất bại, đừng chỉ in cả chuỗi dài ra console, vì terminal có thể hiển thị không đúng. Hãy chẩn đoán theo thứ tự:
+When a check fails, do not merely print a long string to the console, because the terminal might misrender it. Diagnose in order:
 
-1. **Chốt nguồn chuẩn:** ghi nhận chuỗi chuẩn, charset, yêu cầu BOM, quy tắc LF/CRLF, chuẩn hóa Unicode và byte mẫu tin cậy.
-2. **Chụp byte trước và sau từng ranh giới:** bằng `Files.readAllBytes`, input stream của process, HTTP byte body hoặc resource stream. Dùng `HexFormat` hay digest để đối chiếu; digest giúp nhận biết khác biệt nhưng không cho vị trí byte sai.
-3. **Đọc bằng decoder nghiêm ngặt:** nếu gặp `CharacterCodingException`, báo lỗi tại chính ranh giới chứa byte không hợp lệ; không tiếp tục dựa vào chuỗi đã được thay `�`.
-4. **So chuỗi nguyên vẹn:** `String.equals` và khi cần thì liệt kê các code point bằng `String.codePoints()` để phân biệt dấu tổ hợp, ký tự ngoài BMP hoặc ký tự vô hình.
-5. **So byte và offset sai đầu tiên:** `Arrays.mismatch` chỉ ra vị trí khác; kiểm tra BOM đầu tệp, `0d 0a` thay `0a`, byte bị cắt, hoặc charset khác.
-6. **Xác minh phép chuyển đổi được phép:** nếu chuẩn hóa hoặc canonicalization là yêu cầu, so hai phiên bản theo **đúng từng giai đoạn**, không che giấu việc đổi byte bằng cách chỉ kiểm tra văn bản cuối cùng.
+1. **Lock down the canonical source:** record the reference string, charset, BOM policy, LF/CRLF rules, Unicode normalization, and trusted sample bytes.
+2. **Capture bytes before and after each boundary:** using `Files.readAllBytes`, process input streams, HTTP byte bodies, or resource streams. Use `HexFormat` or a digest to compare; digests detect differences but do not pinpoint the differing byte offset.
+3. **Read with a strict decoder:** if a `CharacterCodingException` occurs, report the failure right at the boundary containing the invalid bytes; do not continue relying on a string patched with `�`.
+4. **Compare strings verbatim:** use `String.equals` and, when needed, list code points via `String.codePoints()` to distinguish combining marks, non-BMP characters, or invisible characters.
+5. **Compare bytes and find the first differing offset:** `Arrays.mismatch` identifies the differing position; check for a leading BOM, `0d 0a` instead of `0a`, truncated bytes, or another charset.
+6. **Verify allowed transformations:** if normalization or canonicalization is required, compare both versions **at each specific stage**, without hiding byte mutations by checking only the final text.
 
-Ví dụ log gọn cho byte và code point mà không lệ thuộc vào font terminal:
+Compact logging example for bytes and code points that does not depend on terminal fonts:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -414,20 +414,20 @@ System.out.println("codePoints=" + codePoints);
 // codePoints=U+0065 U+0301 U+1F680
 ```
 
-## 8. Bài thực hành và tiêu chí đánh giá
+## 8. Exercises and Evaluation Criteria
 
-1. **Mất dữ liệu ở chiều decode:** lấy byte `c3 28`, thử `new String(bytes, UTF_8)` và `decodeUtf8Strict(bytes)`. Đối chiếu chuỗi nhận được, byte sau mã hóa lại và ngoại lệ. Kết quả mong đợi: decoder nghiêm ngặt từ chối byte lỗi.
-2. **Mất dữ liệu ở chiều encode:** tạo `String.valueOf((char) 0xD800)`, thử `getBytes(UTF_8)` và `encodeUtf8Strict`. Kết quả mong đợi: encoder nghiêm ngặt từ chối surrogate lẻ.
-3. **Chuẩn hóa không chủ ý:** thay `e\u0301` thành `é` trong fixture. Phép so byte nguyên vẹn phải báo khác; kiểm tra chuẩn hóa NFC có thể cho cùng dạng sau chuẩn hóa, nếu đó là điều hợp đồng cho phép.
-4. **Thay newline:** đổi LF thành CRLF. `Files.readAllLines` có thể còn trả cùng danh sách dòng, nhưng so byte và kiểm tra LF/CR phải báo lỗi.
-5. **Sai charset nhưng byte round-trip đạt:** đưa byte `c3 a9` qua decoder và encoder ISO-8859-1. Xác nhận byte giữ nguyên nhưng chuỗi khác `é`, rồi sửa decoder sang UTF-8.
-6. **Đổi kênh vận chuyển:** dùng tệp chuẩn làm resource classpath, nội dung `stdout` của một tiến trình con hoặc HTTP body. Kiểm tra cả byte và chuỗi ở mỗi điểm; ghi rõ charset do ai quyết định.
+1. **Data loss on decode:** take bytes `c3 28`, try `new String(bytes, UTF_8)` and `decodeUtf8Strict(bytes)`. Compare the resulting string, re-encoded bytes, and exception. Expected result: the strict decoder rejects the malformed bytes.
+2. **Data loss on encode:** create `String.valueOf((char) 0xD800)`, try `getBytes(UTF_8)` and `encodeUtf8Strict`. Expected result: the strict encoder rejects the lone surrogate.
+3. **Unintended normalization:** replace `e\u0301` with `é` in the fixture. Exact byte comparison must report a mismatch; an NFC normalization check may match after normalization if the contract permits it.
+4. **Newline alteration:** change LF to CRLF. `Files.readAllLines` may still return the same list of lines, yet byte comparison and LF/CR validation must fail.
+5. **Wrong charset passing byte round-trip:** pass bytes `c3 a9` through an ISO-8859-1 decoder and encoder. Confirm that the bytes remain unchanged while the string differs from `é`, then fix the decoder to UTF-8.
+6. **Switching transport channels:** use the canonical file as a classpath resource, a child process's `stdout`, or an HTTP body. Check both bytes and strings at every point; state clearly which party determines the charset.
 
-**Tiêu chí hoàn thành:** bạn phát hiện được ít nhất ba dạng sai lệch khác nhau (byte lỗi, Unicode bị chuẩn hóa và newline bị thay đổi), giải thích được một trường hợp **byte round-trip đạt nhưng chuỗi sai**, và chỉ ra bằng chứng byte lẫn chuỗi tại mỗi ranh giới. Đây là cách kiểm chứng **bảo toàn dữ liệu thực tế** khi sử dụng thay đổi UTF-8 mặc định của Java 18 trên các JDK hiện đại.
+**Completion criteria:** you detect at least three distinct kinds of discrepancies (malformed bytes, normalized Unicode, and altered newlines), explain a case where **byte round-trip passes yet the string is wrong**, and produce both byte and string evidence at every boundary. This is how to verify **real-world data preservation** when applying Java 18's default UTF-8 change on modern JDKs.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): phạm vi và tác động của UTF-8 mặc định từ Java 18.
-- [Java SE `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html) và [`CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): giải mã/mã hóa với chính sách báo lỗi.
-- [Java SE `Arrays.mismatch`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html): xác định offset đầu tiên khác nhau.
-- [Unicode Standard Annex #15 — Normalization Forms](https://www.unicode.org/reports/tr15/): ý nghĩa NFC, NFD và các dạng chuẩn hóa.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): scope and impact of default UTF-8 since Java 18.
+- [Java SE `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html) and [`CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): decoding/encoding with error-reporting actions.
+- [Java SE `Arrays.mismatch`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html): finding the first differing offset.
+- [Unicode Standard Annex #15 — Normalization Forms](https://www.unicode.org/reports/tr15/): semantics of NFC, NFD, and normalization forms.

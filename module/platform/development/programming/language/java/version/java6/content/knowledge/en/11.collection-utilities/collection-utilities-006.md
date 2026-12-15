@@ -1,38 +1,38 @@
-# Quan hệ thay đổi giữa queue view và Deque gốc
+# Mutation Relationship Between a Queue View and the Underlying Deque
 
-## 1. Hai cách thao tác trên cùng một Deque
+## 1. Two Ways to Operate on the Same Deque
 
-Trong Java, `Deque<E>` là hàng đợi hai đầu: có thể thêm, đọc và xóa phần tử ở đầu (head) hoặc cuối (tail). Khi một API chỉ nhận `Queue<E>` nhưng ta cần thứ tự LIFO (*Last In, First Out*: vào sau, ra trước), có thể dùng `Collections.asLifoQueue(Deque)`:
+In Java, `Deque<E>` is a double-ended queue: you can insert, read, and remove elements at the head or tail. When an API accepts only `Queue<E>` but you need LIFO (*Last In, First Out*) ordering, you can use `Collections.asLifoQueue(Deque)`:
 
 ~~~java
 Deque<String> deque = new ArrayDeque<>();
 Queue<String> lifoView = Collections.asLifoQueue(deque);
 ~~~
 
-`lifoView` là **queue view được chống lưng bởi chính `deque`** (backed view). Phương thức này **không sao chép các phần tử**, không tạo kho dữ liệu riêng và không yêu cầu làm mới view. Hai tham chiếu dùng chung một trạng thái của cùng deque:
+`lifoView` is a **queue view backed by `deque` itself** (a backed view). This method **does not copy elements**, creates no separate storage, and requires no view refresh. Both references share the single state of the same deque:
 
-- **Sửa qua queue view → Deque gốc đổi:** `lifoView.add(x)` chèn `x` ở **đầu deque**; `lifoView.poll()` lấy và xóa phần tử ở đầu; `lifoView.clear()` làm rỗng deque gốc.
-- **Sửa trực tiếp Deque gốc → view quan sát được:** `deque.addFirst(x)` làm `lifoView.peek()` trả về `x`; `deque.removeLast()` làm giảm kích thước mà `lifoView.size()` nhìn thấy.
-- **Thứ tự duyệt không tự đảo:** iterator của queue view vẫn đi từ đầu đến cuối deque. Tính LIFO đến từ vị trí **thêm/lấy** phần tử, không đến từ việc đảo iterator.
+- **Mutate via queue view → underlying Deque changes:** `lifoView.add(x)` inserts `x` at the **head of the deque**; `lifoView.poll()` retrieves and removes the head element; `lifoView.clear()` empties the underlying deque.
+- **Mutate underlying Deque directly → view observes it:** `deque.addFirst(x)` makes `lifoView.peek()` return `x`; `deque.removeLast()` reduces the size seen by `lifoView.size()`.
+- **Iteration order does not automatically reverse:** the queue view's iterator still walks from head to tail of the deque. LIFO behavior comes from **where elements are added/removed**, not from reversing the iterator.
 
-Ví dụ, ký hiệu `[A, B]` mô tả các phần tử từ **head → tail**:
+For example, the notation `[A, B]` describes elements from **head → tail**:
 
 ~~~text
-deque ban đầu          [A, B]
-view.add(C)            [C, A, B]       // chèn ở đầu
-deque.addFirst(D)      [D, C, A, B]    // sửa trực tiếp Deque
+initial deque          [A, B]
+view.add(C)            [C, A, B]       // inserted at head
+deque.addFirst(D)      [D, C, A, B]    // direct Deque mutation
 view.peek()            D
-view.poll()            D               // lấy và xóa đầu
-deque còn lại          [C, A, B]
+view.poll()            D               // retrieves and removes head
+remaining deque        [C, A, B]
 ~~~
 
-Không tồn tại bước `refresh()` hay `sync()` giữa view và deque: mỗi thao tác đọc trạng thái của deque gốc tại thời điểm thực hiện (với các ràng buộc đồng bộ luồng thông thường).
+There is no `refresh()` or `sync()` step between the view and the deque: each operation reads the underlying deque's state at execution time (subject to normal thread-synchronization constraints).
 
-## 2. Không nhầm Queue trực tiếp trên Deque với queue view LIFO
+## 2. Do Not Confuse a Direct Queue on Deque with a LIFO Queue View
 
-`Deque` kế thừa `Queue`. Tuy nhiên, khi gọi các phương thức `Queue` **trực tiếp trên một deque**, `deque.add(e)` thêm vào **cuối**, còn `deque.remove()` lấy phần tử **đầu** (cách dùng FIFO). View LIFO thay đổi ý nghĩa thao tác thêm: `lifoView.add(e)` thêm vào **đầu**. Vì vậy, cùng tên phương thức `add` nhưng thực thi trên hai tham chiếu cho kết quả khác nhau.
+`Deque` extends `Queue`. However, when calling `Queue` methods **directly on a deque**, `deque.add(e)` appends at the **tail**, and `deque.remove()` retrieves from the **head** (FIFO usage). The LIFO view changes the insertion behavior: `lifoView.add(e)` inserts at the **head**. Thus, the same method name `add` invoked on the two references yields different outcomes.
 
-| Gọi trên `lifoView` | Tác động tương ứng lên `deque` |
+| Call on `lifoView` | Corresponding effect on `deque` |
 | --- | --- |
 | `add(e)` | `push(e)` = `addFirst(e)` |
 | `offer(e)` | `offerFirst(e)` |
@@ -40,18 +40,18 @@ Không tồn tại bước `refresh()` hay `sync()` giữa view và deque: mỗi
 | `poll()` | `pollFirst()` |
 | `element()` | `getFirst()` |
 | `peek()` | `peekFirst()` |
-| `addAll(items)` | Lần lượt `addFirst(e)` cho từng phần tử theo thứ tự duyệt `items` |
-| `size()`, `isEmpty()`, `contains(o)` | Quan sát chính deque nền |
-| `remove(o)`, `clear()` | Xóa trên chính deque nền |
-| `iterator()` | Duyệt từ head đến tail, **không đảo thứ tự** |
+| `addAll(items)` | Calls `addFirst(e)` sequentially for each element in `items`'s iteration order |
+| `size()`, `isEmpty()`, `contains(o)` | Observes the backing deque itself |
+| `remove(o)`, `clear()` | Deletes from the backing deque itself |
+| `iterator()` | Iterates from head to tail, **without reversing order** |
 
-**Lưu ý về khả năng thêm:** `ArrayDeque` thường không giới hạn sức chứa nên thao tác thêm thường thành công. Nếu deque nền có giới hạn sức chứa, `offer(e)` có thể trả `false`, còn `add(e)` có thể ném ngoại lệ khi không thể chèn. View không làm mất các ràng buộc của deque nền.
+**Note on insertion capacity:** `ArrayDeque` is normally unbounded, so insertions usually succeed. If the backing deque is capacity-bounded, `offer(e)` can return `false`, and `add(e)` can throw an exception when insertion fails. The view does not remove constraints of the backing deque.
 
-**Quy tắc để giữ đúng LIFO:** khi đưa công việc mới vào cùng luồng xử lý, thống nhất dùng `lifoView.add/offer` hoặc `deque.push/addFirst`; khi lấy dùng `lifoView.poll/remove` hoặc `deque.pop/removeFirst`. Nếu đồng thời có lời gọi `deque.addLast(e)`, công việc mới thêm ở cuối **không nhất thiết được lấy trước** bằng `lifoView.poll()`.
+**Rule to preserve LIFO:** when adding new work into the same processing flow, consistently use `lifoView.add/offer` or `deque.push/addFirst`; when consuming, use `lifoView.poll/remove` or `deque.pop/removeFirst`. If `deque.addLast(e)` is also called concurrently/alongside, new work appended at the tail **will not necessarily be retrieved first** by `lifoView.poll()`.
 
-## 3. Chương trình Java hoàn chỉnh: thay đổi theo hai chiều
+## 3. Complete Java Program: Bidirectional Mutations
 
-Đoạn mã dưới đây dùng các API còn được hỗ trợ trên JDK hiện hành, biên dịch/chạy được với **Java 17+**. Lưu thành tệp `LifoQueueViewDemo.java`:
+The code below uses APIs supported on current JDKs and compiles/runs with **Java 17+**. Save it as `LifoQueueViewDemo.java`:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -91,14 +91,14 @@ public class LifoQueueViewDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa tệp:
+Run inside the directory containing the file:
 
 ~~~text
 javac LifoQueueViewDemo.java
 java LifoQueueViewDemo
 ~~~
 
-Kết quả (đã đối chiếu bằng cách biên dịch và thực thi trên JDK):
+Output (verified by compiling and executing on the JDK):
 
 ~~~text
 Ban dau deque: [A, B]
@@ -113,63 +113,63 @@ Sau view.addAll(X,Y,Z), deque: [Z, Y, X]
 Lan luot poll: Z, Y, X
 ~~~
 
-**Diễn giải từng bước:**
+**Step-by-step interpretation:**
 
-1. Sau khi tạo view, hai đối tượng in ra cùng `[A, B]` vì các phần tử nằm trong cùng deque.
-2. `lifo.add("C")` ghi vào đầu deque: biến `deque` quan sát ngay `[C, A, B]`.
-3. `deque.addFirst("D")` sửa từ phía deque gốc: `lifo.peek()` thấy `D`; `lifo.poll()` trả `D` và xóa nó khỏi deque.
-4. `deque.removeLast()` xóa `B`; view giờ chỉ có `[C, A]`. `lifo.clear()` tiếp tục làm deque gốc rỗng.
-5. `lifo.addAll([X, Y, Z])` chèn `X`, sau đó `Y`, rồi `Z` vào **đầu**. Bởi vậy deque có `[Z, Y, X]` và các lần `poll()` trả `Z`, `Y`, `X`.
+1. After creating the view, both objects print `[A, B]` because the elements reside in the same deque.
+2. `lifo.add("C")` writes to the head of the deque: `deque` immediately observes `[C, A, B]`.
+3. `deque.addFirst("D")` mutates from the underlying deque side: `lifo.peek()` sees `D`; `lifo.poll()` returns `D` and removes it from the deque.
+4. `deque.removeLast()` removes `B`; the view now has `[C, A]`. `lifo.clear()` empties the underlying deque.
+5. `lifo.addAll([X, Y, Z])` inserts `X`, then `Y`, then `Z` at the **head**. Thus the deque holds `[Z, Y, X]` and consecutive `poll()` calls return `Z`, `Y`, `X`.
 
-`addAll` là chuỗi các lần thêm đầu, **không phải** thao tác nối toàn bộ danh sách vào cuối như queue FIFO. Không giả định `addAll` là giao dịch nguyên tử: nếu việc chèn một phần tử thất bại sau vài lần chèn thành công, deque có thể đã bị thay đổi một phần.
+`addAll` is a sequence of head insertions, **not** an operation appending the entire list to the tail like a FIFO queue. Do not assume `addAll` is an atomic transaction: if inserting an element fails after several successful insertions, the deque may already be partially modified.
 
-## 4. Các kiểu thay đổi mà view cùng quan sát
+## 4. Types of Mutations Observed Jointly by the View
 
-### Thêm/xóa và kích thước
+### Additions/Removals and Size
 
-Sau `deque.addFirst("Q")`, `lifoView.peek()` cho `Q`. Sau `lifoView.remove("Q")`, phần tử `Q` bị xóa khỏi deque nền. `size()` và `isEmpty()` của view phản ánh trạng thái hiện có của deque; chúng không dùng bộ đếm riêng.
+After `deque.addFirst("Q")`, `lifoView.peek()` yields `Q`. After `lifoView.remove("Q")`, element `Q` is removed from the backing deque. `size()` and `isEmpty()` on the view reflect the current state of the deque; they do not maintain a separate counter.
 
-`lifoView.clear()` tác động lên toàn deque; `lifoView.remove(o)` xóa phần tử phù hợp trong deque (nếu có). Nếu dùng `Iterator.remove()` đúng hợp đồng của iterator, phần tử bị xóa cũng biến mất khỏi deque nền.
+`lifoView.clear()` affects the entire deque; `lifoView.remove(o)` removes the matching element from the deque (if present). If `Iterator.remove()` is used per the iterator contract, the removed element also disappears from the backing deque.
 
-### Đọc trên queue rỗng
+### Reading on an Empty Queue
 
-Khi view rỗng, `poll()` và `peek()` trả `null`; `remove()` và `element()` ném `NoSuchElementException`. `ArrayDeque` không cho phép lưu `null`, vì vậy `null` từ `peek/poll` trong ví dụ này là dấu hiệu rỗng. View không thay đổi quy định về phần tử hợp lệ của deque gốc.
+When the view is empty, `poll()` and `peek()` return `null`; `remove()` and `element()` throw `NoSuchElementException`. `ArrayDeque` forbids storing `null`, so `null` from `peek/poll` in this example signals emptiness. The view does not alter the underlying deque's rules for valid elements.
 
-### LIFO không đồng nghĩa đảo thứ tự duyệt
+### LIFO Does Not Mean Reversed Iteration Order
 
-Nếu deque đang chứa `[A, B, C]` (head → tail), vòng lặp qua `lifoView` vẫn đọc `A` rồi `B` rồi `C`, giống `deque.iterator()`. Việc thêm phần tử qua view tạo LIFO là do nó chèn vào head. Đây là khác biệt giữa **thứ tự thao tác queue** và **thứ tự encounter/iteration**. Nếu cần một view đảo thứ tự duyệt, `Deque.reversed()` là API khác (có từ Java 21), không phải ý nghĩa của `Collections.asLifoQueue`.
+If the deque currently contains `[A, B, C]` (head → tail), looping over `lifoView` still reads `A`, then `B`, then `C`, just like `deque.iterator()`. Adding elements through the view creates LIFO because it inserts at the head. This is the distinction between **queue operation order** and **encounter/iteration order**. If you need a view with reversed iteration order, `Deque.reversed()` is a different API (since Java 21), not the meaning of `Collections.asLifoQueue`.
 
-### Thay đổi lúc đang duyệt hoặc giữa nhiều luồng
+### Mutating During Iteration or Across Multiple Threads
 
-Với `ArrayDeque`, tránh sửa deque từ một lối gọi khác trong khi iterator của view đang duyệt rồi trông đợi kết quả ổn định. Iterator có thể phát hiện sửa đổi và ném `ConcurrentModificationException` ở mức best effort; không nên dùng đặc tính này làm cơ chế đồng bộ.
+With `ArrayDeque`, avoid mutating the deque from another call path while the view's iterator is traversing and expecting stable results. The iterator may detect modifications and throw `ConcurrentModificationException` on a best-effort basis; do not rely on this behavior as a synchronization mechanism.
 
-`Collections.asLifoQueue` **không bổ sung tính thread-safe**. `ArrayDeque` không tự an toàn cho nhiều luồng ghi/đọc đồng thời. Khi thực sự cần chia sẻ giữa nhiều luồng, phải lựa chọn cấu trúc deque có đặc tính đồng thời phù hợp và thiết kế đồng bộ cho các chuỗi thao tác; view không khiến nhiều lời gọi riêng lẻ thành một thao tác nguyên tử.
+`Collections.asLifoQueue` **adds no thread safety**. `ArrayDeque` is not inherently safe for concurrent writes/reads across multiple threads. When multi-threaded sharing is genuinely needed, choose a deque implementation with suitable concurrent guarantees and design synchronization for multi-step operations; the view does not turn multiple individual calls into an atomic operation.
 
-## 5. Backed view khác bản sao độc lập
+## 5. Backed View vs. Independent Copy
 
-Giả sử deque hiện chứa `[A, B]`:
+Suppose the deque currently holds `[A, B]`:
 
-- `Queue<String> view = Collections.asLifoQueue(deque);` tạo **view dùng chung dữ liệu**. `view.add("C")` khiến deque thành `[C, A, B]`; `deque.clear()` khiến view rỗng.
-- `Deque<String> copy = new ArrayDeque<>(deque);` tạo **Deque có cấu trúc lưu phần tử riêng** tại thời điểm sao chép. Việc thêm/xóa phần tử trong `copy` không tự thêm/xóa ở deque gốc và ngược lại. Đây vẫn là sao chép nông: bản thân đối tượng phần tử có thể được tham chiếu chung nếu là kiểu có thể sửa.
+- `Queue<String> view = Collections.asLifoQueue(deque);` creates a **view sharing the same data**. `view.add("C")` turns the deque into `[C, A, B]`; `deque.clear()` makes the view empty.
+- `Deque<String> copy = new ArrayDeque<>(deque);` creates a **Deque with its own element storage structure** at copy time. Adding/removing elements in `copy` does not automatically add/remove them in the original deque and vice versa. This is still a shallow copy: the element objects themselves may be shared by reference if they are mutable types.
 
-View gắn với **đối tượng deque đã truyền vào hàm**, chứ không gắn với tên biến. Gán biến `deque` trỏ sang một deque mới sau đó không khiến view chuyển sang deque mới.
+The view is bound to **the deque object passed to the method**, not to the variable name. Reassigning the `deque` variable to point to a new deque later does not switch the view to the new deque.
 
-## 6. Khi nào dùng và những lỗi dễ mắc
+## 6. When to Use and Pitfalls to Avoid
 
-**Nên dùng `asLifoQueue`** khi một API/thư viện nhận `Queue<E>` nhưng ta cần xử lý phần tử vừa đưa vào trước, đồng thời muốn các thao tác qua queue cùng thay đổi deque mà phần khác của chương trình đang giữ. Nếu API của chính bạn đã nhận `Deque<E>`, có thể gọi `push()/pop()` trực tiếp mà không cần adapter.
+**Use `asLifoQueue`** when an API or library accepts `Queue<E>` but you need to process the most recently inserted element first, while wanting queue operations to mutate the same deque held elsewhere in the program. If your own API already accepts `Deque<E>`, you can call `push()/pop()` directly without an adapter.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-1. **Tưởng view là bản copy:** thực tế mọi thay đổi qua view được ghi vào deque gốc và ngược lại.
-2. **Tưởng `deque.add(e)` giống `view.add(e)`:** deque trực tiếp thêm ở tail (FIFO), view thêm ở head (LIFO).
-3. **Tưởng iterator của view tự đảo:** iterator vẫn theo head → tail; LIFO là quy ước thêm/lấy từ head.
-4. **Trộn `deque.addLast(e)` vào luồng LIFO:** thêm ở cuối có thể làm thứ tự lấy không còn “mới nhất trước” trên toàn bộ sự kiện thêm.
-5. **Tưởng wrapper bảo vệ đồng thời:** không có đồng bộ mới; nhiều thao tác liên tiếp cũng không tự bảo đảm nguyên tử.
-6. **Tưởng `Queue<E>` có mọi phương thức của `Deque<E>`:** kiểu trả về của `asLifoQueue` là `Queue<E>`. Muốn gọi `addFirst`, `addLast` hay `descendingIterator` thì dùng tham chiếu `Deque` gốc.
+1. **Thinking the view is a copy:** in reality, every change through the view writes to the underlying deque and vice versa.
+2. **Thinking `deque.add(e)` behaves like `view.add(e)`:** direct deque appends at the tail (FIFO), while the view inserts at the head (LIFO).
+3. **Thinking the view's iterator reverses automatically:** the iterator still goes head → tail; LIFO is the convention of inserting/removing at the head.
+4. **Mixing `deque.addLast(e)` into a LIFO workflow:** appending at the tail can break “newest first” ordering across all insertion events.
+5. **Thinking the wrapper adds concurrency protection:** no new synchronization is added; consecutive operations are not automatically atomic either.
+6. **Thinking `Queue<E>` has every method of `Deque<E>`:** the return type of `asLifoQueue` is `Queue<E>`. To call `addFirst`, `addLast`, or `descendingIterator`, use the original `Deque` reference.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-Khởi tạo deque `[A, B]`, tạo `view = Collections.asLifoQueue(deque)`, sau đó lần lượt gọi:
+Initialize a deque `[A, B]`, create `view = Collections.asLifoQueue(deque)`, and sequentially call:
 
 ~~~java
 view.add("C");
@@ -177,13 +177,13 @@ deque.addLast("D");
 String result = view.poll();
 ~~~
 
-**Hỏi:** `result` là gì và deque còn gì?
+**Question:** What is `result` and what remains in `deque`?
 
-**Đáp:** `result` bằng `"C"` và deque còn `[A, B, D]`. `C` được thêm vào đầu nên bị lấy trước; `D` thêm ở cuối nên không đứng ở đầu queue view. Nếu gọi tiếp `view.clear()`, deque gốc sẽ rỗng.
+**Answer:** `result` is `"C"` and `deque` contains `[A, B, D]`. `C` was added at the head so it is polled first; `D` was added at the tail so it is not at the front of the queue view. Calling `view.clear()` afterward will empty the underlying deque.
 
-**Kết luận cần nhớ:** `Collections.asLifoQueue(deque)` cho một **LIFO Queue view sống trên đúng deque ấy**. Sửa qua view ảnh hưởng deque; sửa deque ảnh hưởng view. Hiểu chính xác phép thêm/xóa ở **đầu hay cuối** là chìa khóa để dự đoán kết quả và giữ đúng thứ tự xử lý.
+**Key takeaway to remember:** `Collections.asLifoQueue(deque)` gives a **live LIFO Queue view over that exact deque**. Mutating through the view affects the deque; mutating the deque affects the view. Knowing precisely whether an add/remove operates at the **head or tail** is the key to predicting outcomes and preserving the intended processing order.
 
-### Tài liệu tham khảo (API vẫn được hỗ trợ)
+### References (APIs Still Supported)
 
 - [Java SE API: `Collections.asLifoQueue(Deque)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#asLifoQueue(java.util.Deque)).
-- [Java SE API: `Deque` và quan hệ với `Queue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).
+- [Java SE API: `Deque` and its relationship to `Queue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html).

@@ -1,18 +1,18 @@
-# Dùng nhiều region trong một tệp ví dụ mà vẫn giữ từng đoạn có ngữ cảnh đầy đủ
+# Using Multiple Regions in One Example File While Keeping Full Context in Each Segment
 
-## 1. Mục tiêu: một tệp nguồn, nhiều ví dụ có thể tái sử dụng
+## 1. Goal: One Source File, Multiple Reusable Examples
 
-Từ **Java 18**, Javadoc hỗ trợ thẻ `{@snippet ...}` theo JEP 413. Tính năng này cho phép tài liệu API hiển thị mã nguồn từ nội dung inline hoặc từ tệp bên ngoài. Cơ chế này vẫn được hỗ trợ trong JDK hiện đại, bao gồm JDK 27.
+Since **Java 18**, Javadoc supports the `{@snippet ...}` tag under JEP 413. This feature allows API documentation to display source code from inline content or from external files. The mechanism remains supported in modern JDKs, including JDK 27.
 
-Khi một tài liệu cần minh họa nhiều phần của cùng một chủ đề, bạn có thể đặt các đoạn ví dụ trong **một tệp external snippet**, đánh dấu từng đoạn bằng tên region, rồi tham chiếu từng region tại vị trí phù hợp trong Javadoc.
+When documentation illustrates multiple aspects of the same topic, you can place the example segments inside **one external snippet file**, mark each segment with a region name, and reference each region at the appropriate place in Javadoc.
 
-Ví dụ một tệp có thể chứa:
+For example, a single file can contain:
 
-- Region `normalize`: ví dụ chuẩn hóa chuỗi Unicode.
-- Region `group`: ví dụ gom nhóm và đếm phần tử.
-- Region `sort`: ví dụ sắp xếp dữ liệu.
+- Region `normalize`: example of Unicode string normalization.
+- Region `group`: example of grouping and counting elements.
+- Region `sort`: example of sorting data.
 
-Trong tài liệu, mỗi region được gọi bằng một thẻ riêng:
+In documentation, each region is invoked by a separate tag:
 
 ```java
 {@snippet file="TextExamples.java" region="normalize"}
@@ -20,29 +20,29 @@ Trong tài liệu, mỗi region được gọi bằng một thẻ riêng:
 {@snippet file="TextExamples.java" region="sort"}
 ```
 
-Mỗi thẻ chỉ hiển thị phần mã thuộc region được chọn. Cách tổ chức này giúp nhiều trang hoặc nhiều phần của cùng một trang dùng chung một nguồn ví dụ.
+Each tag displays only the code belonging to the selected region. This organization lets multiple pages or multiple sections on the same page share a single example source.
 
-Điều cần thiết là mỗi region phải có đủ ngữ cảnh để người đọc hiểu đoạn mã được trích xuất: kiểu dữ liệu, biến đầu vào, lời gọi API, khai báo phương thức và các helper cần thiết. Nếu muốn ví dụ có thể sao chép và biên dịch riêng, hãy thiết kế từng region như một compilation unit hoặc một đoạn mã có hướng dẫn rõ ràng về vị trí cần đặt.
+Crucially, each region must retain enough context for readers to understand the extracted code: data types, input variables, API calls, method declarations, and required helpers. If you want examples to be copyable and compilable on their own, design each region as a compilation unit or a code block with clear guidance on placement.
 
-## 2. Region là gì?
+## 2. What Is a Region?
 
-Region là một khoảng dòng trong nội dung snippet. Region có thể được đặt tên hoặc để ẩn danh.
+A region is a line range within snippet content. Regions can be named or anonymous.
 
-Trong tệp Java bên ngoài, dùng markup comment:
+In an external Java file, use markup comments:
 
 ```java
 // @start region=normalize
-// Các dòng mã thuộc region normalize
+// Code lines belonging to region normalize
 // @end region=normalize
 ```
 
-- `@start region=normalize` đánh dấu điểm bắt đầu region có tên `normalize`.
-- `@end region=normalize` kết thúc đúng region đó.
-- Thuộc tính `region="normalize"` trong thẻ `{@snippet}` yêu cầu Javadoc chọn vùng có tên tương ứng.
+- `@start region=normalize` marks the start of the region named `normalize`.
+- `@end region=normalize` closes that exact region.
+- The `region="normalize"` attribute on `{@snippet}` instructs Javadoc to select the matching named region.
 
-Các markup comment được Javadoc xử lý và không xuất hiện trong mã hiển thị cuối cùng. Nội dung mã ở giữa hai marker được đưa vào snippet.
+Markup comments are processed by Javadoc and do not appear in the final displayed code. Code lines between the two markers are included in the snippet.
 
-Tên region là định danh do người viết tài liệu chọn. Nên dùng tên ngắn, có ý nghĩa theo mục đích của ví dụ, chẳng hạn:
+Region names are identifiers chosen by the documentation author. Use short, meaningful names reflecting each example's purpose, such as:
 
 - `normalize`
 - `group`
@@ -50,11 +50,11 @@ Tên region là định danh do người viết tài liệu chọn. Nên dùng t
 - `read-file`
 - `validate-input`
 
-Đặt tên nhất quán giúp người đọc và người bảo trì nhận ra quan hệ giữa nơi khai báo region và nơi tham chiếu nó.
+Consistent naming helps readers and maintainers see the relationship between where a region is declared and where it is referenced.
 
-## 3. Chọn external snippet khi có nhiều phần của cùng một ví dụ
+## 3. Choosing External Snippets for Multiple Parts of One Example
 
-Snippet inline đặt trực tiếp trong comment:
+Inline snippets sit directly inside comments:
 
 ```java
 /**
@@ -65,24 +65,24 @@ Snippet inline đặt trực tiếp trong comment:
  */
 ```
 
-Inline snippet phù hợp với ví dụ ngắn, chỉ dùng tại một vị trí. Khi nội dung dài hoặc cần tái sử dụng, external snippet dễ bảo trì hơn:
+Inline snippets fit short examples used in a single place. When content is long or reusable, external snippets are easier to maintain:
 
-- Source code nằm trong tệp riêng, có thể mở bằng IDE.
-- Nhiều region được tổ chức trong cùng một tệp.
-- Có thể biên dịch và kiểm thử tệp nguồn bằng công cụ Java thông thường.
-- Có thể chứa comment Java nhiều dòng như `/* ... */`, vốn khó đặt trực tiếp trong traditional Javadoc comment.
-- Một region có thể được tham chiếu ở nhiều vị trí trong tài liệu.
+- Source code resides in its own file, openable in an IDE.
+- Multiple regions can be organized in the same file.
+- The source file can be compiled and tested with standard Java tools.
+- It can contain multi-line Java comments like `/* ... */`, which are hard to place directly inside traditional Javadoc comments.
+- One region can be referenced in multiple places in the documentation.
 
-Javadoc hỗ trợ hai cách chỉ định nguồn external snippet:
+Javadoc supports two ways to specify an external snippet source:
 
-1. Thuộc tính `class` để tham chiếu một lớp Java.
-2. Thuộc tính `file` để tham chiếu đường dẫn tệp tương đối.
+1. The `class` attribute to reference a Java class.
+2. The `file` attribute to reference a relative file path.
 
-Bài này dùng `file` để thể hiện rõ việc nhiều region cùng nằm trong một tệp.
+This lesson uses `file` to highlight placing multiple regions inside a single file.
 
-## 4. Bố trí thư mục snippet-files
+## 4. Laying Out the `snippet-files` Directory
 
-Giả sử source code của API được đặt trong:
+Suppose the API source code sits in:
 
 ```text
 src/
@@ -93,31 +93,31 @@ src/
             └── TextExamples.java
 ```
 
-Thư mục `snippet-files` nằm cạnh source file chứa thẻ `{@snippet}`, bên trong thư mục package tương ứng.
+The `snippet-files` directory sits beside the source file containing the `{@snippet}` tag, inside the corresponding package directory.
 
-Trong `TextApi.java`, có thể tham chiếu tệp external snippet bằng tên tương đối:
+In `TextApi.java`, you can reference the external snippet file by relative filename:
 
 ```java
 package com.example;
 
 /**
- * Các ví dụ xử lý văn bản.
+ * Text processing examples.
  *
- * Chuẩn hóa chuỗi:
+ * String normalization:
  * {@snippet file="TextExamples.java" region="normalize"}
  *
- * Đếm số lần xuất hiện:
+ * Counting occurrences:
  * {@snippet file="TextExamples.java" region="group"}
  */
 public class TextApi {
 }
 ```
 
-Với cách bố trí này, Standard Doclet có thể tìm tệp trong thư mục `snippet-files` tương ứng mà không cần khai báo thêm `--snippet-path`.
+With this layout, the Standard Doclet locates the file inside the corresponding `snippet-files` directory without requiring `--snippet-path`.
 
-Nếu đặt external snippets trong một thư mục độc lập, hãy truyền thư mục gốc đó bằng tùy chọn `--snippet-path` khi chạy Javadoc. Khi đó, giá trị `file` được giải quyết tương đối với đường dẫn snippet đã cấu hình.
+If you place external snippets in a standalone directory, pass that root directory via `--snippet-path` when running Javadoc. Then `file` values resolve relative to the configured snippet path.
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -127,17 +127,17 @@ project/
     └── TextExamples.java
 ```
 
-Lệnh tạo Javadoc:
+Javadoc command:
 
 ```sh
 javadoc --snippet-path docs-snippets -d build/docs -sourcepath src src/com/example/TextApi.java
 ```
 
-Với dự án có Maven hoặc Gradle, cần kiểm tra cách build tool xử lý thư mục `snippet-files`. Một số cấu hình build có thể xem nhầm thư mục này như một phần của package source. Nếu điều đó xảy ra, đặt snippet trong thư mục riêng và dùng `--snippet-path` là lựa chọn phù hợp.
+In projects using Maven or Gradle, check how the build tool handles `snippet-files`. Some build configurations may mistake this folder for part of package sources. If that happens, place snippets in a separate directory and pass `--snippet-path`.
 
-## 5. Tạo một tệp có nhiều region và mỗi region tự đủ ngữ cảnh
+## 5. Creating One File with Multiple Self-Contained Regions
 
-Tệp `src/com/example/snippet-files/TextExamples.java` dưới đây chứa hai ví dụ độc lập.
+The `src/com/example/snippet-files/TextExamples.java` file below contains two independent examples.
 
 ```java
 // @start region=normalize
@@ -181,66 +181,66 @@ final class GroupingExample {
 // @end region=group
 ```
 
-Tệp này có hai lớp top-level không khai báo `public`. Vì vậy, chúng có thể cùng tồn tại trong một source file mà không vi phạm quy tắc tên tệp của public top-level class.
+This file defines two top-level classes without `public`. Thus they can coexist in one source file without violating the filename rule for public top-level classes.
 
-Mỗi region bao gồm toàn bộ lớp ví dụ:
+Each region includes a complete example class:
 
-- `normalize` có khai báo lớp, phương thức chuẩn hóa, đầu vào và điểm gọi.
-- `group` có khai báo lớp, danh sách đầu vào, pipeline Stream, collector và điểm in kết quả.
+- `normalize` has the class declaration, normalization method, input, and call site.
+- `group` has the class declaration, input list, Stream pipeline, collector, and output print.
 
-Các tên API được viết đầy đủ bằng package name, ví dụ `java.text.Normalizer` và `java.util.stream.Collectors`. Cách viết này tránh phụ thuộc vào import nằm bên ngoài region. Khi Javadoc chỉ trích xuất một region, đoạn mã vẫn giữ đủ tên kiểu cần thiết để người đọc hiểu và có thể biên dịch độc lập.
+API names are fully qualified with package names, such as `java.text.Normalizer` and `java.util.stream.Collectors`. This avoids relying on imports placed outside the region. When Javadoc extracts a single region, the fragment still retains all type names needed for readers to understand and compile independently.
 
-Trong dự án thực tế, nếu muốn dùng import ngắn gọn, hãy đặt các import cần thiết bên trong phạm vi region hoặc thiết kế mỗi region chứa toàn bộ source context cần thiết. Không đặt import duy nhất ở đầu tệp rồi giả định snippet được trích xuất riêng sẽ tự nhận được các import đó.
+In real projects, if you prefer short imports, place required imports inside the region scope or design each region to contain its full source context. Do not put imports only at the top of the file and assume an individually extracted snippet will inherit them automatically.
 
-## 6. Tham chiếu nhiều region trong cùng một comment Javadoc
+## 6. Referencing Multiple Regions in One Javadoc Comment
 
-Một tệp external snippet có thể được dùng nhiều lần trong cùng một documentation comment:
+An external snippet file can be used multiple times within the same documentation comment:
 
 ```java
 package com.example;
 
 /**
- * Các ví dụ xử lý văn bản.
+ * Text processing examples.
  *
- * <h2>Chuẩn hóa Unicode</h2>
+ * <h2>Unicode Normalization</h2>
  * {@snippet file="TextExamples.java" region="normalize"}
  *
- * <h2>Đếm tần suất từ</h2>
+ * <h2>Word Frequency Count</h2>
  * {@snippet file="TextExamples.java" region="group"}
  */
 public class TextApi {
 }
 ```
 
-Hai thẻ có cùng giá trị `file`, nhưng mỗi thẻ chọn một giá trị `region` khác nhau.
+Both tags share the same `file` value, yet each selects a different `region` value.
 
-Javadoc sẽ hiển thị hai code block ở hai vị trí tương ứng. Các marker `@start` và `@end` không xuất hiện trong output.
+Javadoc renders two code blocks at the corresponding positions. `@start` and `@end` markers do not appear in the output.
 
-Bạn cũng có thể tham chiếu cùng một region ở nhiều comment khác nhau:
+You can also reference the same region across different comments:
 
 ```java
 /**
- * Ví dụ chuẩn hóa:
+ * Normalization example:
  * {@snippet file="TextExamples.java" region="normalize"}
  */
 public void normalizeText() {
 }
 
 /**
- * Cùng ví dụ chuẩn hóa, được dùng trong ngữ cảnh API khác:
+ * Same normalization example, used in another API context:
  * {@snippet file="TextExamples.java" region="normalize"}
  */
 public void compareNormalizedText() {
 }
 ```
 
-Cách tái sử dụng này hữu ích khi cùng một thao tác được mô tả trong overview, method detail và tutorial. Khi source example thay đổi, các vị trí tham chiếu cùng region sẽ nhận nội dung cập nhật khi tạo lại tài liệu.
+This reuse helps when the same operation is described in an overview, method details, and tutorials. When the example source changes, every reference to that region receives updated content upon rebuilding docs.
 
-## 7. Ngữ cảnh đầy đủ trong mỗi region
+## 7. Full Context Inside Each Region
 
-Đây là phần quan trọng nhất khi thiết kế một tệp có nhiều region. Javadoc chỉ trích xuất phần được chọn. Nó không tự thêm các import, biến, helper hay khai báo nằm bên ngoài region.
+This is the most important aspect when designing a multi-region file. Javadoc extracts only the selected section. It does not automatically inject imports, variables, helpers, or declarations lying outside the region.
 
-Một region quá nhỏ có thể hiển thị mã mà người đọc không hiểu được:
+A region that is too small can display code readers cannot understand:
 
 ```java
 // @start region=too-small
@@ -248,13 +248,13 @@ var result = normalize(input);
 // @end region=too-small
 ```
 
-Đoạn trên thiếu ít nhất:
+That fragment is missing at least:
 
-- Kiểu hoặc nguồn khai báo `input`.
-- Định nghĩa phương thức `normalize`.
-- Ngữ cảnh cho biết kết quả được dùng như thế nào.
+- The type or declaration source of `input`.
+- The definition of the `normalize` method.
+- Context showing how `result` is used.
 
-Nếu mục đích là giải thích riêng một lời gọi API, có thể chấp nhận snippet ngắn, nhưng phần văn bản xung quanh phải nói rõ các giả định và ngữ cảnh còn thiếu. Nếu muốn đoạn mã có thể sao chép và biên dịch riêng, hãy mở rộng region:
+If the goal is explaining a single API call in isolation, a short snippet may be acceptable provided surrounding prose states assumptions and missing context clearly. If readers should be able to copy and compile the snippet on its own, widen the region:
 
 ```java
 // @start region=complete-normalize
@@ -274,50 +274,50 @@ final class CompleteNormalizeExample {
 // @end region=complete-normalize
 ```
 
-Một region có ngữ cảnh đầy đủ nên cân nhắc các thành phần sau:
+For a self-contained region, consider the following elements:
 
-| Thành phần | Khi nào cần đưa vào region? |
+| Element | When to Include in the Region? |
 | --- | --- |
-| Import hoặc tên kiểu đầy đủ | Khi mã dùng kiểu bên ngoài package `java.lang`. |
-| Khai báo lớp/interface/record | Khi muốn đoạn trích là một ví dụ hoàn chỉnh có thể sao chép. |
-| Method signature | Khi phần thân phương thức không thể hiểu nếu thiếu tham số hoặc kiểu trả về. |
-| Biến đầu vào | Khi lời gọi API phụ thuộc vào dữ liệu được chuẩn bị trước đó. |
-| Helper method | Khi ví dụ gọi hàm tự định nghĩa. |
-| Khởi tạo tài nguyên | Khi cần stream, file, connection hoặc object trước khi thực hiện thao tác. |
-| Xử lý ngoại lệ | Khi đoạn mã gọi API có checked exception hoặc cần giải thích lỗi. |
-| Đóng tài nguyên | Khi ví dụ dùng tài nguyên cần giải phóng. |
-| Điểm gọi hoặc output | Khi người đọc cần biết cách chạy và quan sát kết quả. |
+| Imports or fully qualified type names | When the code uses types outside `java.lang`. |
+| Class/interface/record declaration | When the extract should be a complete copyable example. |
+| Method signature | When the method body cannot be understood without parameters or return type. |
+| Input variables | When API calls depend on previously prepared data. |
+| Helper methods | When the example calls custom helper functions. |
+| Resource initialization | When streams, files, connections, or objects are needed before an operation. |
+| Exception handling | When calling APIs with checked exceptions or illustrating error handling. |
+| Resource closing | When the example acquires resources that must be released. |
+| Entry point or output | When readers need to see how to run and observe the result. |
 
-Không phải region nào cũng cần chứa một lớp hoàn chỉnh. Nếu chỉ minh họa một biểu thức hoặc một câu lệnh, hãy mô tả rõ đoạn mã được đặt ở đâu, biến nào đã tồn tại và các giả định cần có.
+Not every region needs an entire class. If demonstrating a single expression or statement, clearly describe where the code sits, which variables exist, and any prerequisites.
 
-## 8. Chọn ranh giới region theo mục đích đọc
+## 8. Choosing Region Boundaries by Reading Purpose
 
-Không nên chọn ranh giới chỉ vì muốn giảm số dòng. Hãy chọn sao cho đoạn được trích xuất trả lời được một câu hỏi cụ thể.
+Do not pick boundaries merely to reduce line counts. Choose boundaries so the extracted segment answers one specific question.
 
-Ví dụ, một tệp hướng dẫn xử lý tệp có thể chứa:
+For example, a file-handling guide might contain:
 
-| Region | Nội dung nên bao gồm | Mục đích |
+| Region | Content to Include | Purpose |
 | --- | --- | --- |
-| `create-path` | Khởi tạo Path, kiểm tra tên và in kết quả. | Giải thích cách tạo đường dẫn. |
-| `read-utf8` | Đọc tệp bằng charset rõ ràng, xử lý IOException. | Giải thích cách đọc văn bản. |
-| `write-utf8` | Tạo nội dung, ghi bằng UTF-8 và xử lý lỗi. | Giải thích cách ghi văn bản. |
-| `walk-tree` | Khởi tạo root, duyệt cây và xử lý từng entry. | Giải thích duyệt thư mục. |
+| `create-path` | Constructing a `Path`, checking names, printing output. | Explain how paths are created. |
+| `read-utf8` | Reading a file with explicit charset, handling `IOException`. | Explain how text is read. |
+| `write-utf8` | Preparing content, writing UTF-8, handling errors. | Explain how text is written. |
+| `walk-tree` | Setting root, walking the tree, processing each entry. | Explain directory traversal. |
 
-Mỗi vùng nên có ranh giới phản ánh một nhiệm vụ, không phải một số dòng tùy ý.
+Each region's boundaries should reflect a coherent task rather than an arbitrary number of lines.
 
-Nếu hai đoạn mã phụ thuộc cùng một helper, có ba lựa chọn:
+If two code segments depend on the same helper, you have three options:
 
-1. Lặp lại helper cần thiết trong từng region để mỗi đoạn tự chứa.
-2. Đưa helper vào mỗi ví dụ hoàn chỉnh, nhưng chấp nhận một ít mã lặp.
-3. Tạo một region riêng cho helper và giải thích rằng người đọc cần kết hợp helper với region chính.
+1. Repeat the needed helper inside each region so each slice is self-contained.
+2. Put the helper into each complete example, accepting a little duplication.
+3. Create a separate region for the helper and explain that readers must combine it with the main region.
 
-Với tài liệu nhập môn hoặc ví dụ có mục đích sao chép, lựa chọn thứ nhất thường dễ hiểu nhất. Với tài liệu nâng cao, lựa chọn thứ ba có thể giảm trùng lặp nếu mối quan hệ giữa các đoạn được giải thích rõ.
+For introductory docs or copy-paste examples, the first option is usually clearest. For advanced documentation, the third reduces duplication when the relationship between segments is clearly explained.
 
-Không nên đặt helper duy nhất ngoài tất cả region rồi trích xuất từng method mà không chỉ ra phần phụ thuộc. Kết quả Javadoc khi đó có thể đẹp nhưng không đủ ngữ cảnh để người đọc sử dụng.
+Avoid placing a single shared helper outside all regions and extracting individual methods without noting the dependency. The Javadoc output may look tidy yet lack enough context for readers to use.
 
-## 9. Marker region và quy tắc kết thúc
+## 9. Region Markers and Closing Rules
 
-Cặp marker cơ bản:
+Basic marker pair:
 
 ```java
 // @start region=read
@@ -326,9 +326,9 @@ System.out.println(content);
 // @end region=read
 ```
 
-Tên ở `@end region=read` kết thúc region có tên `read`.
+The name in `@end region=read` closes the region named `read`.
 
-Có thể dùng `@end` không kèm tên để kết thúc region được mở gần nhất mà chưa có marker kết thúc tương ứng:
+You can use an unnamed `@end` to close the most recently opened region without a closing marker:
 
 ```java
 // @start region=read
@@ -336,22 +336,22 @@ var content = java.nio.file.Files.readString(path);
 // @end
 ```
 
-Với tệp có nhiều vùng, nên dùng tên đầy đủ ở cả start và end. Điều này giúp người đọc nhận ra cặp marker và giảm nguy cơ đóng nhầm region khi chỉnh sửa.
+In files with multiple regions, use full names on both start and end. This helps readers identify marker pairs and lowers the risk of closing the wrong region during edits.
 
-Một số quy tắc thực hành:
+Practical guidelines:
 
-- Viết đúng tên ở cả `@start` và `@end`.
-- Không tái sử dụng một tên cho những vùng có ý nghĩa khác nhau.
-- Đặt marker gần phần mã được chọn.
-- Giữ marker trong comment hợp lệ của ngôn ngữ chứa snippet.
-- Không chèn văn bản giải thích vào giữa marker nếu văn bản đó không thuộc ví dụ.
-- Sau khi đổi tên region, tìm và cập nhật mọi thẻ `{@snippet}` tham chiếu tới nó.
+- Spell names identically at both `@start` and `@end`.
+- Never reuse one name for regions with different meanings.
+- Place markers close to the selected code.
+- Keep markers inside valid comments for the snippet's language.
+- Do not insert explanatory prose inside marker regions if it does not belong to the example.
+- After renaming a region, find and update every `{@snippet}` tag referencing it.
 
-Markup comments không xuất hiện trong tài liệu được tạo. Nếu marker được đặt cùng dòng với mã nguồn, phần mã vẫn thuộc nội dung dòng đó; phần markup comment được loại bỏ khi hiển thị.
+Markup comments do not appear in generated documentation. If a marker sits on the same line as source code, the code remains on that line while the markup comment is stripped during rendering.
 
-## 10. Nhiều region không nhất thiết phải lồng nhau
+## 10. Multiple Regions Do Not Have to Nest
 
-Các region độc lập thường là cách tổ chức dễ bảo trì nhất:
+Independent sequential regions are usually easiest to maintain:
 
 ```java
 // @start region=first
@@ -371,11 +371,11 @@ class SecondExample {
 // @end region=second
 ```
 
-Mỗi cặp marker có phạm vi riêng và có thể được tham chiếu độc lập.
+Each marker pair has its own span and can be referenced independently.
 
-Javadoc cũng hỗ trợ region lồng nhau và region chồng lấn. Tuy nhiên, chồng lấn thường khó đọc hơn vì ranh giới của các vùng không còn đơn giản theo thứ tự mở/đóng. Nếu thật sự cần region chồng lấn, hãy đặt tên rõ ràng cho từng vùng và dùng marker kết thúc có tên để xác định chính xác cặp tương ứng.
+Javadoc also supports nested and overlapping regions. However, overlapping regions are harder to read because boundaries no longer follow simple open/close nesting. If overlapping regions are truly needed, assign clear names to each region and use named end markers to identify exact pairs.
 
-Ví dụ minh họa region lồng:
+Example illustrating nested regions:
 
 ```java
 // @start region=whole
@@ -389,16 +389,16 @@ class Example {
 // @end region=whole
 ```
 
-- Tham chiếu region `whole` để hiển thị toàn bộ lớp.
-- Tham chiếu region `method` để hiển thị riêng phần phương thức.
+- Reference `whole` to display the entire class.
+- Reference `method` to display just the method.
 
-Nếu chọn region `method`, phần khai báo lớp bên ngoài không được tự động thêm vào. Vì vậy, hãy quyết định xem một đoạn method riêng có đủ ngữ cảnh cho mục đích học hay không.
+When selecting `method`, the enclosing class declaration is not automatically added. Decide whether an isolated method slice provides enough context for the learning goal.
 
-## 11. Kết hợp region với markup như highlight hoặc replace
+## 11. Combining Regions with Markup Such as Highlight or Replace
 
-Region có thể được dùng để chọn đoạn mã, đồng thời các markup tag khác điều chỉnh cách hiển thị.
+Regions can select code segments while other markup tags adjust presentation.
 
-Ví dụ:
+Example:
 
 ```java
 // @start region=normalize-highlight
@@ -416,152 +416,152 @@ final class NormalizeHighlightExample {
 // @end region=normalize-highlight
 ```
 
-Thẻ `@highlight` đánh dấu lời gọi API cần chú ý. Marker region xác định phạm vi được đưa vào tài liệu; highlight xác định phần cần nhấn mạnh trong phạm vi đó.
+The `@highlight` tag marks the API call to notice. Region markers define the span included in documentation; highlight determines what is emphasized inside that span.
 
-Có thể dùng `@replace` để thay một phần nội dung trong output, chẳng hạn ẩn một giá trị dài hoặc thay một placeholder. Tuy nhiên, nếu mục tiêu là ví dụ có thể sao chép và biên dịch, hãy giữ source code hợp lệ và chỉ thay nội dung khi đã hiểu tác động đến ví dụ hiển thị.
+You can use `@replace` to substitute part of the output, such as shortening a long value or swapping a placeholder. However, if the goal is a copyable, compilable example, keep source code valid and apply replacements only when their effect on the displayed example is clear.
 
-Không dùng highlight hoặc replace để che đi một dependency thiết yếu mà người đọc cần biết. Presentation markup chỉ cải thiện cách đọc; nó không bổ sung logic bị thiếu cho region.
+Never use highlight or replace to obscure an essential dependency readers need to know. Presentation markup improves readability; it does not supply missing logic to a region.
 
-## 12. Tạo Javadoc và xác minh các region được trích xuất
+## 12. Generating Javadoc and Verifying Extracted Regions
 
-Với cấu trúc thư mục ở phần 4, chạy từ thư mục dự án:
+With the directory layout from Section 4, run from the project root:
 
 ```sh
 javadoc -d build/docs -sourcepath src src/com/example/TextApi.java
 ```
 
-Sau khi lệnh hoàn tất:
+Once the command finishes:
 
-1. Mở `build/docs/com/example/TextApi.html`.
-2. Tìm phần mô tả của `TextApi`.
-3. Kiểm tra code block đầu hiển thị lớp `NormalizeExample`.
-4. Kiểm tra code block thứ hai hiển thị lớp `GroupingExample`.
-5. Xác nhận marker `@start` và `@end` không xuất hiện trong code block.
-6. Xác nhận hai đoạn không bị trộn nội dung hoặc lấy nhầm region.
+1. Open `build/docs/com/example/TextApi.html`.
+2. Locate `TextApi`'s description.
+3. Verify the first code block displays class `NormalizeExample`.
+4. Verify the second code block displays class `GroupingExample`.
+5. Confirm `@start` and `@end` markers do not appear in the code blocks.
+6. Confirm the two segments do not bleed into each other or pull the wrong region.
 
-Nếu Javadoc không tìm thấy tệp hoặc region, kiểm tra lại:
+If Javadoc cannot locate the file or region, re-check:
 
-- Tên file trong thuộc tính `file`.
-- Đường dẫn `snippet-files` tương ứng với package.
-- Giá trị region trong thẻ Javadoc.
-- Cặp marker trong tệp external snippet.
-- Tùy chọn `--snippet-path` nếu dùng thư mục snippet riêng.
+- Filename in the `file` attribute.
+- `snippet-files` path under the matching package.
+- Region value in the Javadoc tag.
+- Marker pair in the external snippet file.
+- `--snippet-path` option if using a custom snippet directory.
 
-Javadoc Standard Doclet xử lý và hiển thị snippet; nó **không biên dịch hoặc chạy thử mã snippet**. Vì vậy, việc tạo tài liệu thành công chưa chứng minh ví dụ Java biên dịch được.
+Javadoc's Standard Doclet processes and renders snippets; it **does not compile or execute snippet code**. Therefore, a successful doc build does not prove Java examples compile.
 
-## 13. Biên dịch và kiểm tra mã nguồn snippet độc lập
+## 13. Compiling and Verifying Snippet Source Independently
 
-Tệp ví dụ ở phần 5 có hai lớp package-private. Có thể biên dịch toàn bộ tệp:
+The example file in Section 5 contains two package-private classes. You can compile the entire file:
 
 ```sh
 mkdir -p build/snippet-classes
 javac -d build/snippet-classes src/com/example/snippet-files/TextExamples.java
 ```
 
-Nếu lệnh hoàn tất không có lỗi, source file có cú pháp và kiểu dữ liệu hợp lệ trên JDK đang dùng.
+If the command completes without errors, the source file has valid syntax and types on your current JDK.
 
-Để xác minh từng region sau khi trích xuất, sao chép nội dung hiển thị của từng code block vào một tệp riêng:
+To verify each extracted region separately, copy each rendered code block into its own file:
 
 ```text
 NormalizeExample.java
 GroupingExample.java
 ```
 
-Sau đó biên dịch:
+Then compile:
 
 ```sh
 javac NormalizeExample.java GroupingExample.java
 ```
 
-Vì mỗi đoạn chứa một lớp hoàn chỉnh và dùng tên kiểu đầy đủ, không cần ghép import từ đoạn khác.
+Because each segment holds a complete class and uses fully qualified type names, no imports need to be copied from another segment.
 
-Trong dự án lớn, có thể đưa external snippet vào quy trình kiểm thử tự động. Các bước thường gồm:
+In larger projects, external snippets can be integrated into automated testing. Steps typically include:
 
-1. Xác định tệp snippet và region.
-2. Trích xuất nội dung region.
-3. Chuẩn hóa indentation nếu cần.
-4. Biên dịch bằng `javac` hoặc build tool.
-5. Chạy ví dụ nếu cần xác minh hành vi.
-6. Tạo lại Javadoc và xem output cuối.
+1. Locating the snippet file and region.
+2. Extracting region contents.
+3. Normalizing indentation if needed.
+4. Compiling with `javac` or a build tool.
+5. Running the example if runtime behavior needs verification.
+6. Regenerating Javadoc and inspecting final output.
 
-Đặc tả Javadoc có hướng dẫn kiểm thử snippet bằng công cụ ngoài; việc biên dịch và chạy không phải nhiệm vụ của Standard Doclet.
+The Javadoc specification notes testing snippets with external tools; compiling and running code is not the Standard Doclet's responsibility.
 
-## 14. Khi nào dùng file attribute và khi nào dùng class attribute?
+## 14. When to Use `file` Attribute vs. `class` Attribute?
 
-Hai cách tham chiếu external Java snippet:
+Two ways to reference external Java snippets:
 
-| Cách tham chiếu | Ví dụ | Khi phù hợp |
+| Reference Style | Example | When Appropriate |
 | --- | --- | --- |
-| `file` | `{@snippet file="TextExamples.java" region="normalize"}` | Muốn trỏ trực tiếp tới một tệp snippet trong `snippet-files` hoặc `--snippet-path`. |
-| `class` | `{@snippet class=ExternalExamples region=normalize}` | Muốn tham chiếu external Java source theo tên lớp `ExternalExamples`. |
+| `file` | `{@snippet file="TextExamples.java" region="normalize"}` | Pointing directly to a snippet file in `snippet-files` or `--snippet-path`. |
+| `class` | `{@snippet class=ExternalExamples region=normalize}` | Referencing external Java source by class name `ExternalExamples`. |
 
-Cả hai cách đều có thể dùng với region. Chọn một kiểu nhất quán trong cùng tài liệu để người bảo trì dễ tìm nguồn.
+Both work with regions. Choose one consistent style across a document so maintainers can locate sources easily.
 
-Với ví dụ có nhiều region, thuộc tính `file` thể hiện rõ rằng nhiều thẻ đang dùng cùng một tệp. Nếu dùng `class`, bảo đảm external source thực sự khai báo lớp có tên tương ứng (ví dụ `ExternalExamples`) và file nguồn có thể được Javadoc định vị theo quy tắc source path. Không dùng `class=TextExamples` cho tệp minh họa ở phần 5 vì tệp đó chứa `NormalizeExample` và `GroupingExample`, không khai báo lớp `TextExamples`.
+For multi-region examples, `file` makes it clear that several tags share one file. If using `class`, ensure the external source actually declares a class with that name (e.g., `ExternalExamples`) and Javadoc can locate the source file along the source path. Do not use `class=TextExamples` for Section 5's illustration file because that file declares `NormalizeExample` and `GroupingExample`, not a `TextExamples` class.
 
-## 15. Các lỗi tổ chức region thường gặp
+## 15. Common Region-Organization Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Javadoc không hiển thị nội dung mong đợi | Thẻ chọn sai tên region. | So sánh chính xác thuộc tính `region` với marker. |
-| Snippet chứa quá ít dòng | Region chỉ bao quanh lời gọi API. | Mở rộng region để chứa khai báo, đầu vào và helper cần thiết. |
-| Snippet có tên biến không được khai báo | Biến nằm ngoài vùng được trích xuất. | Đưa phần khởi tạo vào region hoặc giải thích rõ ngữ cảnh bên ngoài. |
-| Snippet dùng kiểu không tìm thấy | Import nằm ngoài region. | Dùng fully qualified name hoặc đưa import vào phạm vi ví dụ. |
-| Marker xuất hiện trong code block | Comment không được nhận diện là markup hợp lệ. | Kiểm tra cú pháp comment và tên tag. |
-| Một region lấy nhầm phần mã | Marker kết thúc không khớp tên hoặc đặt sai vị trí. | Dùng cặp `@start region=name` và `@end region=name`. |
-| Đổi tên region làm một số snippet hỏng | Thẻ Javadoc vẫn tham chiếu tên cũ. | Cập nhật mọi vị trí tham chiếu và tạo lại Javadoc. |
-| Hai snippet bị lẫn nội dung | Ranh giới region chồng lấn hoặc đặt sai. | Dùng region độc lập, có tên riêng; chỉ chồng lấn khi thật sự cần. |
-| Javadoc thành công nhưng code không biên dịch | Standard Doclet không biên dịch snippet. | Biên dịch source snippet riêng bằng `javac` hoặc build tool. |
-| Build tool xử lý sai thư mục snippet-files | Công cụ build xem nhầm thư mục này như package source. | Đặt snippets trong thư mục riêng và truyền `--snippet-path`. |
-| Snippet hiển thị nhưng thiếu helper | Helper nằm ngoài region. | Lặp lại helper, gộp helper vào ví dụ hoặc giải thích dependency rõ ràng. |
-| Snippet quá dài, khó đọc | Một region chứa nhiều mục đích khác nhau. | Tách thành nhiều region theo từng nhiệm vụ. |
+| Javadoc fails to show expected content | Tag selects wrong region name. | Compare `region` attribute carefully with markers. |
+| Snippet contains too few lines | Region wraps only the API call. | Widen the region to include declarations, inputs, and needed helpers. |
+| Snippet references undeclared variables | Variables lie outside the extracted region. | Move initialization inside the region or explain outer context clearly. |
+| Snippet uses unresolved types | Imports sit outside the region. | Use fully qualified names or place imports inside the example's scope. |
+| Markers appear inside the code block | Comment is not recognized as valid markup. | Check comment syntax and tag spelling. |
+| A region grabs the wrong code | Closing marker has mismatched name or wrong position. | Use `@start region=name` and `@end region=name` pairs. |
+| Renaming a region breaks snippets | Javadoc tags still reference the old name. | Update every reference site and regenerate Javadoc. |
+| Two snippets mix contents | Region boundaries overlap or sit in the wrong place. | Use independent, uniquely named regions; overlap only when genuinely needed. |
+| Javadoc succeeds yet code fails to compile | Standard Doclet does not compile snippets. | Compile snippet sources separately with `javac` or a build tool. |
+| Build tool mishandles `snippet-files` | Build tool mistakes the directory for package source. | Place snippets in a separate directory and pass `--snippet-path`. |
+| Snippet renders yet lacks helpers | Helpers lie outside the region. | Duplicate helpers, inline them into examples, or document dependencies clearly. |
+| Snippet is too long and hard to read | One region serves multiple unrelated goals. | Split into separate regions by task. |
 
-## 16. Quy trình thiết kế một tệp nhiều region dễ bảo trì
+## 16. Workflow for Designing a Maintainable Multi-Region File
 
-Khi bắt đầu một bộ ví dụ cho API:
+When starting a set of API examples:
 
-1. Liệt kê các thao tác người đọc cần hiểu.
-2. Chọn một region cho mỗi thao tác hoặc một nhóm thao tác có liên quan chặt chẽ.
-3. Viết từng region với đầu vào, kiểu dữ liệu, lời gọi API và kết quả cần thiết.
-4. Kiểm tra region có thể đọc độc lập khi không thấy các dòng bên ngoài.
-5. Đặt tên region theo mục đích, tránh tên chung chung như `part1` hoặc `sample2`.
-6. Tham chiếu cùng file bằng nhiều thẻ `{@snippet}`.
-7. Tạo Javadoc và xem từng code block được trích xuất.
-8. Biên dịch các ví dụ bằng `javac` hoặc build tool.
-9. Cập nhật đồng thời source snippet và các thẻ tham chiếu khi thay đổi tên region.
-10. Chạy lại kiểm tra Javadoc và compile sau mỗi thay đổi có ảnh hưởng tới ranh giới.
+1. List the operations readers need to understand.
+2. Assign one region per operation or tightly coupled group of operations.
+3. Write each region with inputs, data types, API calls, and needed output.
+4. Check that the region reads independently without seeing outside lines.
+5. Name regions by purpose, avoiding generic names like `part1` or `sample2`.
+6. Reference the same file via multiple `{@snippet}` tags.
+7. Build Javadoc and inspect every extracted code block.
+8. Compile examples with `javac` or a build tool.
+9. Update both snippet source and referencing tags together when renaming regions.
+10. Re-run Javadoc and compilation checks after any change affecting boundaries.
 
-Có thể dùng một checklist ngắn khi review:
+You can use a short review checklist:
 
-- [ ] Mỗi region có tên dễ hiểu.
-- [ ] Mỗi marker start có marker end tương ứng.
-- [ ] Không có region nào vô tình bao gồm ví dụ kế tiếp.
-- [ ] Mỗi đoạn có đủ context theo mục tiêu học.
-- [ ] Các import hoặc kiểu phụ thuộc đã được cung cấp.
-- [ ] Mọi thẻ Javadoc tham chiếu đúng tên file và region.
-- [ ] Output Javadoc đã được xem lại.
-- [ ] Source snippet đã được biên dịch hoặc kiểm thử độc lập.
+- [ ] Every region has a clear, descriptive name.
+- [ ] Every start marker has a matching end marker.
+- [ ] No region accidentally pulls in the next example.
+- [ ] Each slice carries enough context for the learning objective.
+- [ ] Required imports or dependent types are provided.
+- [ ] Every Javadoc tag references the right filename and region.
+- [ ] Javadoc output has been visually inspected.
+- [ ] Snippet source has been compiled or tested independently.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Tạo một external snippet file có hai region tên `first` và `second`.
-2. Viết hai thẻ `{@snippet file="..." region="..."}` để hiển thị từng region trong cùng một documentation comment.
-3. Đưa một lớp hoàn chỉnh vào từng region và xác nhận mỗi đoạn có thể được sao chép riêng.
-4. Thử đặt một helper bên ngoài region. Quan sát snippet bị thiếu ngữ cảnh như thế nào.
-5. Di chuyển helper vào region và tạo lại Javadoc.
-6. Thử dùng fully qualified class name để loại bỏ phụ thuộc vào import bên ngoài.
-7. Tạo một region lồng trong region khác và so sánh output khi tham chiếu region ngoài với region trong.
-8. Đổi tên một region nhưng giữ nguyên thẻ tham chiếu cũ. Quan sát chẩn đoán khi tạo Javadoc.
-9. Biên dịch tệp external snippet bằng `javac`. Sau đó thử biên dịch riêng từng đoạn đã trích xuất.
-10. Chuyển tệp snippet sang thư mục riêng và tạo Javadoc với `--snippet-path`.
-11. Kết hợp `@highlight` trong một region và kiểm tra phần mã được nhấn mạnh trong HTML.
-12. Giải thích vì sao tạo Javadoc thành công không đồng nghĩa tất cả snippet đều biên dịch hoặc chạy được.
+1. Create an external snippet file with two regions named `first` and `second`.
+2. Write two `{@snippet file="..." region="..."}` tags to display each region in the same documentation comment.
+3. Put a complete class inside each region and verify each segment can be copied independently.
+4. Try placing a helper outside the region. Observe how the snippet loses context.
+5. Move the helper inside the region and rebuild Javadoc.
+6. Try using fully qualified class names to remove reliance on external imports.
+7. Nest one region inside another and compare output when referencing the outer vs. inner region.
+8. Rename a region while leaving the old referencing tag unchanged. Observe the diagnostic when building Javadoc.
+9. Compile the external snippet file with `javac`. Then try compiling each extracted slice individually.
+10. Move the snippet file to a separate directory and build Javadoc with `--snippet-path`.
+11. Combine `@highlight` inside a region and check the highlighted code in HTML.
+12. Explain why a successful Javadoc build does not imply all snippets compile or run.
 
-**Tiêu chí hoàn thành:** bạn tổ chức được nhiều named region trong một external snippet file, tham chiếu từng vùng từ Javadoc, thiết kế ranh giới giữ đủ ngữ cảnh, phân biệt việc trích xuất với việc biên dịch snippet, và biết xác minh output bằng Javadoc cùng `javac`.
+**Completion criteria:** you can organize multiple named regions in one external snippet file, reference each from Javadoc, design boundaries that preserve context, distinguish snippet extraction from snippet compilation, and verify output with Javadoc and `javac`.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Oracle Java SE 26 — Documentation Comment Specification, snippet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): cú pháp `{@snippet}`, external snippet, `file`/`class`, vị trí `snippet-files`, `--snippet-path`, markup comments và region.
-- [Oracle — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): hướng dẫn inline/external snippets, named region, nhiều region trong một tệp, nested/overlapping region và kiểm thử snippet.
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): giới thiệu tính năng snippet trong Javadoc từ JDK 18.
-- [Oracle Java SE 26 — The javadoc Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): tùy chọn của công cụ Javadoc, bao gồm đường dẫn tìm snippet.
+- [Oracle Java SE 26 — Documentation Comment Specification, snippet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): `{@snippet}` syntax, external snippets, `file`/`class`, `snippet-files` placement, `--snippet-path`, markup comments, and regions.
+- [Oracle — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): guide to inline/external snippets, named regions, multiple regions per file, nested/overlapping regions, and testing snippets.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): introduces the snippet feature in Javadoc starting in JDK 18.
+- [Oracle Java SE 26 — The javadoc Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html): Javadoc tool options, including snippet search paths.

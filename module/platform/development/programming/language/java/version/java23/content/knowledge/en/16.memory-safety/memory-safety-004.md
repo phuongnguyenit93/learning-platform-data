@@ -1,16 +1,16 @@
-# Truy cập thông thường, volatile, acquire và release
+# Plain, Volatile, Acquire, and Release Access
 
-Java Memory Model (JMM) quy định khi nào một thread được phép nhìn thấy dữ liệu do thread khác ghi và những thao tác nào phải được quan sát theo một thứ tự nhất định. Khi nhiều thread cùng truy cập một biến, kết quả phụ thuộc vào loại truy cập và quan hệ đồng bộ giữa chúng.
+The Java Memory Model (JMM) specifies when one thread is permitted to observe data written by another thread and which operations must be observed in a specific order. When multiple threads access the same variable, the outcome depends on the access type and the synchronization relationships between them.
 
-Java cung cấp nhiều mức memory ordering. Truy cập thông thường (*plain*) có ràng buộc yếu nhất; truy cập volatile cung cấp thứ tự và khả năng hiển thị mạnh hơn; acquire và release cho phép thiết lập quan hệ công bố dữ liệu theo một chiều. Các chế độ này được thể hiện rõ qua **VarHandle**, API ổn định từ Java 9 và vẫn được hỗ trợ trong JDK 27. Bài này đối chiếu Java Language Specification (JLS) và VarHandle API Java SE 27.
+Java provides several levels of memory ordering. Plain access (*plain*) has the weakest constraints; volatile access provides stronger ordering and visibility; acquire and release allow establishing a one-way data publication relationship. These modes are explicitly expressed through **VarHandle**, a stable API since Java 9 and still supported in JDK 27. This article references the Java Language Specification (JLS) and the Java SE 27 VarHandle API.
 
-## 1. Vì sao cần quan tâm đến memory ordering?
+## 1. Why Care About Memory Ordering?
 
-Trong một thread, các câu lệnh Java được viết theo một thứ tự. Tuy nhiên, compiler JIT và CPU có thể tối ưu hóa, lưu giá trị tạm trong register hoặc thay đổi cách thực thi các thao tác bộ nhớ, miễn kết quả vẫn tuân thủ Java Memory Model.
+Within a single thread, Java statements are written in a specific order. However, the JIT compiler and CPU can optimize, cache values temporarily in registers, or reorder the execution of memory operations, as long as the result still conforms to the Java Memory Model.
 
-Nếu hai thread cùng truy cập một biến và ít nhất một truy cập là ghi, các truy cập đó xung đột. Khi không có quan hệ happens-before giữa chúng, chương trình có data race. Khi đó, thread đọc có thể quan sát giá trị cũ hoặc một thứ tự cập nhật khác với điều người viết mã mong đợi.
+If two threads access the same variable and at least one access is a write, those accesses conflict. When there is no happens-before relationship between them, the program has a data race. In that case, the reading thread can observe stale values or an update order different from what the code author expected.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 final class UnsafeSignal {
@@ -24,45 +24,45 @@ final class UnsafeSignal {
 
     int read() {
         while (!ready) {
-            // Đợi thread khác công bố dữ liệu
+            // Wait for another thread to publish data
         }
         return data;
     }
 }
 ~~~
 
-Nếu một thread gọi publish() và thread khác gọi read(), cả ready và data đều được truy cập từ nhiều thread mà không có đồng bộ. JIT có thể tối ưu vòng lặp theo cách khiến thread đọc không nhận ra thay đổi của ready; việc đọc data cũng không có bảo đảm nhìn thấy giá trị mới.
+If one thread calls publish() and another calls read(), both ready and data are accessed from multiple threads without synchronization. The JIT can optimize the loop in a way that prevents the reading thread from seeing changes to ready; reading data also has no guarantee of seeing the new value.
 
-Thêm Thread.sleep(), Thread.yield() hoặc một vòng lặp chờ không tạo quan hệ đồng bộ. Muốn công bố dữ liệu giữa các thread, cần một cơ chế được JMM công nhận như monitor, volatile, các thao tác VarHandle phù hợp hoặc các API concurrency có hợp đồng memory consistency rõ ràng.
+Adding Thread.sleep(), Thread.yield(), or a busy-wait loop does not create a synchronization relationship. Publishing data between threads requires a mechanism recognized by the JMM such as monitors, volatile, appropriate VarHandle operations, or concurrency APIs with explicit memory consistency contracts.
 
-### Happens-before
+### Happens-Before
 
-Một thao tác x happens-before một thao tác y nếu JMM bảo đảm x được nhìn thấy và được sắp thứ tự trước y. Quan hệ này được tạo từ:
+An operation x happens-before an operation y if the JMM guarantees x is visible to and ordered before y. This relationship is formed from:
 
-- **Program order:** các thao tác trước trong cùng thread happens-before các thao tác sau.
-- **Synchronizes-with:** ví dụ unlock monitor happens-before lock tiếp theo trên cùng monitor; ghi volatile happens-before lần đọc volatile tiếp theo của cùng biến; gọi Thread.start() happens-before các thao tác trong thread mới.
-- **Transitivity:** nếu x happens-before y, và y happens-before z, thì x happens-before z.
+- **Program order:** earlier operations in the same thread happen-before later operations.
+- **Synchronizes-with:** for example, unlocking a monitor happens-before a subsequent lock on the same monitor; a volatile write happens-before a subsequent volatile read of the same variable; calling Thread.start() happens-before operations in the new thread.
+- **Transitivity:** if x happens-before y, and y happens-before z, then x happens-before z.
 
 ~~~mermaid
 flowchart LR
-    A["Thread ghi: data = 42"] --> B["Ghi cờ công bố"]
-    B --> C["Thread đọc: đọc cờ"]
-    C --> D["Đọc data"]
+    A["Writing thread: data = 42"] --> B["Write publication flag"]
+    B --> C["Reading thread: read flag"]
+    C --> D["Read data"]
     B -. "Release / volatile" .-> C
 ~~~
 
-Hình dung đơn giản: thread ghi chuẩn bị dữ liệu trước, sau đó phát tín hiệu công bố; thread đọc nhận tín hiệu bằng một thao tác tương ứng, rồi mới đọc dữ liệu. Chất lượng của tín hiệu đồng bộ quyết định liệu các thao tác dữ liệu trước đó có được bảo đảm hiển thị hay không.
+A simple mental model: the writing thread prepares the data first, then emits a publication signal; the reading thread receives the signal via a matching operation, and only then reads the data. The strength of the synchronization signal determines whether preceding data operations are guaranteed to be visible.
 
-## 2. Truy cập thông thường (plain access)
+## 2. Plain Access
 
-Truy cập plain là cách đọc/ghi field hoặc array element thông thường, không dùng volatile, khóa hay memory ordering đặc biệt.
+Plain access is ordinary reading/writing of a field or array element without volatile, locks, or special memory ordering.
 
-Với VarHandle, hai access mode tương ứng là:
+With VarHandle, the two corresponding access modes are:
 
-- get(...): đọc theo semantics như biến được khai báo non-volatile.
-- set(...): ghi theo semantics như biến được khai báo non-volatile và non-final.
+- get(...): reads with the semantics of a variable declared non-volatile.
+- set(...): writes with the semantics of a variable declared non-volatile and non-final.
 
-Plain access vẫn tuân thủ program order trong cùng thread, nhưng không tạo ordering hoặc visibility guarantee giữa các thread. Việc thread A ghi một biến plain không tự động bảo đảm thread B nhìn thấy giá trị mới.
+Plain access still obeys program order within the same thread, but provides no ordering or visibility guarantees across threads. Thread A writing a plain variable does not automatically guarantee that thread B will see the new value.
 
 ~~~java
 final class PlainCounter {
@@ -78,25 +78,25 @@ final class PlainCounter {
 }
 ~~~
 
-Nếu nhiều thread gọi increment() cùng lúc, có thể mất cập nhật. Phép value++ gồm đọc, cộng và ghi; nó không phải một thao tác nguyên tử. Ngay cả khi một lần đọc hoặc ghi đơn lẻ là atomic, toàn bộ chuỗi read-modify-write vẫn có thể bị xen kẽ với thread khác.
+If multiple threads call increment() concurrently, updates can be lost. The expression value++ consists of a read, an addition, and a write; it is not an atomic operation. Even if a single read or write is atomic, the overall read-modify-write sequence can still interleave with another thread.
 
-### Tính nguyên tử của plain access
+### Atomicity of Plain Access
 
-Theo VarHandle API, plain get và set chỉ được bảo đảm bitwise atomic đối với reference và primitive có kích thước tối đa 32 bit. Với long và double trên nền tảng 32-bit, không nên dựa vào atomicity của plain access.
+According to the VarHandle API, plain get and set are guaranteed to be bitwise atomic only for references and primitives of up to 32 bits. For long and double on 32-bit platforms, do not rely on the atomicity of plain access.
 
-Các access mode đọc/ghi mạnh hơn của VarHandle (ngoại trừ get và set) cung cấp atomic access cho reference và các primitive type khi access mode đó được hỗ trợ. Dù vậy, atomicity của một lần đọc/ghi không tự biến một chuỗi nhiều thao tác thành một transaction.
+Stronger VarHandle read/write access modes (excluding get and set) provide atomic access for references and all primitive types when that access mode is supported. Even so, the atomicity of a single read/write does not automatically turn a multi-operation sequence into a transaction.
 
-Plain access phù hợp khi:
+Plain access is appropriate when:
 
-- Biến chỉ được một thread sử dụng.
-- Có một cơ chế đồng bộ khác bao quanh mọi truy cập xung đột.
-- Chỉ cần thao tác dữ liệu nội bộ và không dùng biến đó làm tín hiệu truyền trạng thái giữa các thread.
+- The variable is used by only one thread.
+- Another synchronization mechanism wraps all conflicting accesses.
+- Only internal data manipulation is needed and the variable is not used as a signal to pass state between threads.
 
-Không dùng plain access làm cờ báo hoàn tất, cờ dừng thread hoặc tín hiệu công bố object nếu không có một quan hệ đồng bộ khác bảo vệ.
+Do not use plain access as a completion flag, thread-stop flag, or object-publication signal without another synchronization relationship protecting it.
 
-## 3. Truy cập volatile
+## 3. Volatile Access
 
-Một field khai báo volatile có semantics đồng bộ do JMM quy định. Ghi vào một volatile field synchronizes-with các lần đọc volatile tiếp theo của chính field đó theo synchronization order. Vì thế, các thao tác trước lần ghi volatile có thể được công bố cho thread thực hiện lần đọc volatile tương ứng.
+A field declared volatile has synchronization semantics defined by the JMM. Writing to a volatile field synchronizes-with subsequent volatile reads of that same field in synchronization order. Therefore, operations prior to a volatile write can be published to threads performing the corresponding volatile read.
 
 ~~~java
 final class VolatileSignal {
@@ -117,32 +117,32 @@ final class VolatileSignal {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Thread ghi cập nhật data.
-2. Thread ghi đặt ready = true.
-3. Thread đọc quan sát ready == true.
-4. Lần ghi volatile vào ready happens-before các thao tác sau lần đọc volatile tương ứng, do đó thread đọc nhìn thấy data = 42.
+1. The writing thread updates data.
+2. The writing thread sets ready = true.
+3. The reading thread observes ready == true.
+4. The volatile write to ready happens-before operations following the corresponding volatile read, so the reading thread sees data = 42.
 
-Đây là mẫu công bố một lần (*one-shot publication*). Nếu cần reset và tái sử dụng tín hiệu nhiều vòng, phải thiết kế giao thức trạng thái rõ ràng để tránh thread đọc nhầm tín hiệu của vòng trước hoặc vòng sau.
+This is a *one-shot publication* pattern. If the signal needs to be reset and reused across multiple rounds, an explicit state protocol must be designed to avoid a thread reading a signal from the previous or next round by mistake.
 
-### volatile bảo đảm điều gì?
+### What Does volatile Guarantee?
 
-- **Visibility:** ghi volatile được công bố cho các lần đọc volatile tương ứng.
-- **Ordering:** các thao tác trước volatile write không bị quan sát như thể diễn ra sau điểm công bố; các thao tác sau volatile read không bị quan sát như thể diễn ra trước điểm nhận tín hiệu.
-- **Atomicity của access:** đọc và ghi volatile là thao tác nguyên tử, bao gồm cả long và double.
-- **Total order:** các volatile actions có một synchronization order toàn cục nhất quán với program order của từng thread.
+- **Visibility:** volatile writes are published to corresponding volatile reads.
+- **Ordering:** operations before a volatile write are not observed as occurring after the publication point; operations after a volatile read are not observed as occurring before the signal reception point.
+- **Access atomicity:** volatile reads and writes are atomic operations, including for long and double.
+- **Total order:** volatile actions have a global synchronization order consistent with the program order of each thread.
 
-### volatile không bảo đảm điều gì?
+### What Does volatile Not Guarantee?
 
-volatile không cung cấp mutual exclusion và không làm các biểu thức gồm nhiều thao tác trở thành nguyên tử.
+volatile does not provide mutual exclusion and does not make multi-operation expressions atomic.
 
 ~~~java
 final class VolatileCounter {
     private volatile int count;
 
     void increment() {
-        count++; // Không nguyên tử
+        count++; // Not atomic
     }
 
     int get() {
@@ -151,24 +151,24 @@ final class VolatileCounter {
 }
 ~~~
 
-Hai thread có thể cùng đọc một giá trị count, cùng tăng lên một đơn vị và cùng ghi lại kết quả, khiến một lần tăng bị mất. Nếu cần bộ đếm đồng thời, hãy dùng AtomicInteger, LongAdder hoặc VarHandle atomic update như getAndAdd/compareAndSet tùy yêu cầu.
+Two threads can read the same count value, both increment by one, and both write back the result, causing one increment to be lost. If a concurrent counter is needed, use AtomicInteger, LongAdder, or VarHandle atomic updates such as getAndAdd/compareAndSet depending on requirements.
 
-## 4. VarHandle: chọn memory semantics cho từng lần truy cập
+## 4. VarHandle: Choosing Memory Semantics Per Access
 
-VarHandle là một tham chiếu có kiểu mạnh tới một biến hoặc nhóm biến được xác định theo coordinate, chẳng hạn instance field, static field, array element hoặc một số vùng dữ liệu ngoài heap. API được chuẩn hóa từ Java 9 theo JEP 193.
+VarHandle is a strongly typed reference to a variable or group of variables identified by coordinates, such as an instance field, static field, array element, or certain off-heap data regions. The API was standardized in Java 9 under JEP 193.
 
-VarHandle cung cấp các access mode khác nhau cho cùng một biến:
+VarHandle provides different access modes for the same variable:
 
-| Mức truy cập | Đọc | Ghi | Đặc tính chính |
+| Access Level | Read | Write | Key Properties |
 |---|---|---|---|
-| Plain | get | set | Không có ordering guarantee giữa các thread |
-| Opaque | getOpaque | setOpaque | Có tính coherent theo cùng biến, nhưng không tạo ordering cho dữ liệu khác |
-| Acquire / Release | getAcquire | setRelease | Đọc acquire và ghi release tạo ordering theo một chiều khi ghép đúng cặp |
-| Volatile | getVolatile | setVolatile | Semantics như truy cập volatile; volatile actions có total order |
+| Plain | get | set | No ordering guarantee across threads |
+| Opaque | getOpaque | setOpaque | Coherent for the same variable, but creates no ordering for other data |
+| Acquire / Release | getAcquire | setRelease | Acquire read and release write create one-way ordering when paired properly |
+| Volatile | getVolatile | setVolatile | Same semantics as volatile access; volatile actions have a total order |
 
-opaque là mức trung gian hữu ích trong một số giao thức trạng thái, nhưng không thay thế acquire/release khi cần công bố dữ liệu liên quan.
+opaque is a useful intermediate level in certain state protocols, but does not replace acquire/release when related data needs to be published.
 
-### Tạo VarHandle cho một field
+### Creating a VarHandle for a Field
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -191,21 +191,21 @@ final class SharedState {
 }
 ~~~
 
-findVarHandle(...) tạo handle cho instance field; coordinate đầu tiên khi gọi access mode sẽ là object chứa field. Với static field, dùng findStaticVarHandle(...). Các access mode được gọi theo kiểu signature-polymorphic, nên kiểu tham số và kiểu trả về tại call site phải khớp với kiểu mà handle mô tả.
+findVarHandle(...) creates a handle for an instance field; the first coordinate when calling an access mode will be the object containing the field. For static fields, use findStaticVarHandle(...). Access modes are invoked using signature-polymorphic calls, so argument types and return types at the call site must match the types described by the handle.
 
-VarHandle kiểm tra quyền truy cập khi được tạo. Nếu handle trỏ tới field không public, không nên chuyển nó cho code không tin cậy nếu khả năng truy cập field đó không được phép.
+VarHandle checks access permissions when created. If a handle points to a non-public field, it should not be passed to untrusted code if access to that field is not permitted.
 
-## 5. Acquire và release: công bố dữ liệu theo một chiều
+## 5. Acquire and Release: One-Way Data Publication
 
-Acquire và release cho phép đồng bộ hóa mà không cần tạo total order mạnh như volatile trên mọi thao tác.
+Acquire and release allow synchronization without imposing a strong total order like volatile across all operations.
 
-- **Release write (setRelease):** bảo đảm các load và store xảy ra trước nó không bị sắp lại sau lần ghi này.
-- **Acquire read (getAcquire):** bảo đảm các load và store xảy ra sau nó không bị sắp lại trước lần đọc này.
-- Khi acquire read đọc giá trị được ghi bởi release write tương ứng trên cùng biến, các thao tác trước release được công bố cho các thao tác sau acquire.
+- **Release write (setRelease):** ensures loads and stores preceding it are not reordered after this write.
+- **Acquire read (getAcquire):** ensures loads and stores following it are not reordered before this read.
+- When an acquire read observes a value written by a matching release write on the same variable, operations before the release are published to operations after the acquire.
 
-Có thể hình dung release là điểm công bố dữ liệu và acquire là điểm tiếp nhận dữ liệu. Release chỉ đặt ranh giới ở phía trước lần ghi; acquire đặt ranh giới ở phía sau lần đọc.
+You can think of release as the data publication point and acquire as the data reception point. Release places a boundary before the write; acquire places a boundary after the read.
 
-### Ví dụ: producer công bố payload cho consumer
+### Example: Producer Publishing a Payload to a Consumer
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -240,28 +240,28 @@ final class Message {
 }
 ~~~
 
-Đây là giao thức công bố một lần:
+This is a one-shot publication protocol:
 
-1. Producer ghi payload.
-2. Producer gọi setRelease trên field ready.
-3. Consumer lặp lại getAcquire cho tới khi quan sát được trạng thái đã công bố.
-4. Sau khi acquire đọc được giá trị 1 từ release write, consumer đọc payload và nhận được giá trị producer đã ghi trước release.
+1. The producer writes payload.
+2. The producer calls setRelease on the ready field.
+3. The consumer loops with getAcquire until it observes the published state.
+4. After the acquire read reads the value 1 from the release write, the consumer reads payload and receives the value the producer wrote before the release.
 
-Trong giao thức này, payload là plain field vì việc công bố nó được bảo vệ bởi cặp release/acquire trên ready. Điều kiện quan trọng là producer phải ghi payload trước release, consumer chỉ đọc payload sau acquire thành công, và không có writer khác thay đổi payload trong lúc consumer đọc.
+In this protocol, payload is a plain field because its publication is protected by the release/acquire pair on ready. Crucial conditions are that the producer writes payload before the release, the consumer reads payload only after the acquire succeeds, and no other writer modifies payload while the consumer reads it.
 
-Thread.onSpinWait() chỉ là hint cho runtime/CPU trong vòng lặp chờ; nó không tạo memory ordering. Bảo đảm hiển thị dữ liệu đến từ cặp setRelease/getAcquire.
+Thread.onSpinWait() is merely a hint to the runtime/CPU inside a spin loop; it creates no memory ordering. The data visibility guarantee comes from the setRelease/getAcquire pair.
 
-### So sánh với volatile
+### Comparison with volatile
 
-Có thể thay ready bằng volatile int rồi dùng phép gán và đọc field thông thường. Cách đó dễ hiểu và có semantics mạnh hơn. Dùng release/acquire khi giao thức chỉ cần công bố theo một chiều và người viết mã hiểu rõ các giới hạn của nó.
+You could replace ready with a volatile int and use normal field assignment and reads. That approach is easy to understand and has stronger semantics. Use release/acquire when the protocol needs only one-way publication and the author clearly understands its limitations.
 
-Acquire/release không tạo total order giữa mọi volatile-like operation trên toàn bộ chương trình. Chúng cũng không cung cấp mutual exclusion. Nếu nhiều thread cần cập nhật đồng thời một giá trị, cần một thao tác read-modify-write nguyên tử như compare-and-set hoặc một lock.
+Acquire/release does not create a total order across all volatile-like operations throughout the entire program. Nor does it provide mutual exclusion. If multiple threads need to update a value concurrently, an atomic read-modify-write operation such as compare-and-set or a lock is required.
 
-## 6. Trộn các access mode cần đặc biệt cẩn trọng
+## 6. Mixing Access Modes Requires Extra Caution
 
-Một điểm dễ gây lỗi: **VarHandle access mode quyết định memory semantics của lần truy cập và ghi đè semantics được khai báo ở field**.
+An easy-to-miss point: **the VarHandle access mode determines the memory semantics of the access and overrides the semantics declared on the field**.
 
-Ví dụ, nếu field được khai báo volatile, nhưng một VarHandle đọc nó bằng get(), lần đọc đó vẫn dùng plain semantics. Ngược lại, một field bình thường có thể được truy cập bằng getVolatile() để dùng volatile semantics.
+For example, if a field is declared volatile, but a VarHandle reads it using get(), that read still uses plain semantics. Conversely, an ordinary field can be accessed with getVolatile() to use volatile semantics.
 
 ~~~java
 final class MixedAccess {
@@ -288,34 +288,34 @@ final class MixedAccess {
 }
 ~~~
 
-Trong ví dụ này, plainRead() không được hưởng volatile ordering chỉ vì field khai báo volatile. Nếu cùng một biến được truy cập bằng nhiều mode khác nhau, phải phân tích toàn bộ giao thức theo từng access mode và JMM; không suy luận rằng modifier volatile tự động làm mọi lời gọi VarHandle trở thành volatile.
+In this example, plainRead() does not receive volatile ordering just because the field is declared volatile. If the same variable is accessed with multiple different modes, the entire protocol must be analyzed per access mode under the JMM; do not assume the volatile modifier automatically makes every VarHandle call volatile.
 
-Quy tắc thực hành tốt là chọn một giao thức nhất quán cho mỗi biến chia sẻ. Nếu cần chuyển đổi giữa plain, acquire/release và volatile, hãy ghi rõ bên ghi, bên đọc, biến đồng bộ và quan hệ happens-before cần có.
+Good practice is to choose one consistent protocol for each shared variable. If switching between plain, acquire/release, and volatile is necessary, clearly document the writers, readers, synchronization variable, and required happens-before relationships.
 
-## 7. Khi nào chọn từng mức?
+## 7. When to Choose Each Level?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 |---|---|
-| Truy cập nội bộ một thread hoặc đã được lock bảo vệ | Plain access |
-| Công bố trạng thái đơn giản giữa thread, cần semantics dễ hiểu | volatile hoặc getVolatile/setVolatile |
-| Công bố payload một chiều, producer ghi rồi consumer đọc | setRelease + getAcquire |
-| Theo dõi cùng một biến theo thứ tự coherent nhưng không cần ordering với dữ liệu khác | Opaque access, nếu giao thức chứng minh được tính đúng |
-| Cập nhật bộ đếm hoặc trạng thái theo kiểu read-modify-write | AtomicInteger, AtomicLong, LongAdder hoặc VarHandle atomic update |
-| Bảo vệ invariant gồm nhiều biến hoặc nhiều bước | synchronized, Lock hoặc cấu trúc concurrency cấp cao |
+| Single-threaded internal access or already lock-protected | Plain access |
+| Publishing simple state between threads, needing easy-to-understand semantics | volatile or getVolatile/setVolatile |
+| One-way payload publication, producer writes then consumer reads | setRelease + getAcquire |
+| Tracking the same variable in coherent order without needing ordering with other data | Opaque access, if the protocol can be proven correct |
+| Updating counters or state in read-modify-write style | AtomicInteger, AtomicLong, LongAdder, or VarHandle atomic update |
+| Protecting invariants spanning multiple variables or multiple steps | synchronized, Lock, or high-level concurrency structures |
 
-Đừng chọn acquire/release chỉ vì nghĩ nó nhanh hơn volatile. Mức đồng bộ yếu hơn làm tăng trách nhiệm chứng minh tính đúng của giao thức. Nếu không có lý do rõ ràng để giảm ordering, volatile hoặc lock thường dễ bảo trì hơn.
+Do not choose acquire/release just because you think it is faster than volatile. Weaker synchronization increases the burden of proving protocol correctness. Without a clear reason to relax ordering, volatile or locks are usually easier to maintain.
 
-## 8. Các access mode nguyên tử không giống plain read/write
+## 8. Atomic Access Modes Are Different from Plain Read/Write
 
-VarHandle còn có các thao tác nguyên tử cập nhật giá trị:
+VarHandle also has atomic value-updating operations:
 
-- compareAndSet(expected, newValue): cập nhật nếu giá trị hiện tại bằng giá trị mong đợi.
-- compareAndExchange(...): tương tự CAS nhưng trả về giá trị quan sát được.
-- getAndSet(...): thay thế giá trị và trả về giá trị cũ.
-- getAndAdd(...): cộng vào giá trị một cách nguyên tử.
-- Các biến thể Acquire, Release và Plain áp dụng memory semantics tương ứng cho thao tác cập nhật.
+- compareAndSet(expected, newValue): updates if the current value equals the expected value.
+- compareAndExchange(...): similar to CAS but returns the observed witness value.
+- getAndSet(...): replaces the value and returns the old value.
+- getAndAdd(...): adds to the value atomically.
+- Acquire, Release, and Plain variants apply corresponding memory semantics to the update operation.
 
-Ví dụ CAS dưới đây là một method của lớp `MixedAccess`, sử dụng handle `STATE` đã khai báo ở phần trên:
+The CAS example below is a method of the `MixedAccess` class, using the `STATE` handle declared above:
 
 ~~~java
 int incrementAtomically() {
@@ -330,41 +330,40 @@ int incrementAtomically() {
 }
 ~~~
 
-Đây là một vòng lặp cập nhật nguyên tử. Nếu có thread khác thay đổi state trước khi CAS thành công, vòng lặp đọc lại giá trị mới và thử lại. Với kiểu dữ liệu số, nếu chỉ cần cộng nguyên tử, getAndAdd thường ngắn gọn hơn.
+This is an atomic update loop. If another thread modifies state before CAS succeeds, the loop reads the new value again and retries. For numeric data types, if only atomic addition is needed, getAndAdd is usually more concise.
 
-Không nhầm getAcquire với compareAndSet: acquire chỉ là một lần đọc có ordering; nó không tự cập nhật hoặc khóa biến. Tương tự, setRelease là một lần ghi có ordering; nó không bảo đảm không có writer khác ghi đè giá trị.
+Do not confuse getAcquire with compareAndSet: acquire is only an ordered read; it does not update or lock the variable itself. Similarly, setRelease is an ordered write; it does not prevent other writers from overwriting the value.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-- **Dùng plain field làm cờ giữa hai thread:** không có visibility hoặc ordering guarantee. Dùng volatile, acquire/release hoặc cơ chế đồng bộ khác.
-- **Nghĩ rằng volatile làm count++ nguyên tử:** volatile chỉ đồng bộ từng access, không làm toàn bộ read-modify-write trở thành một thao tác.
-- **Dùng acquire mà không có release tương ứng:** acquire một mình không công bố dữ liệu từ thread khác.
-- **Dùng release nhưng reader chỉ đọc plain:** plain read không tạo cặp acquire để nhận ordering từ release.
-- **Dùng acquire/release trên hai biến khác nhau:** cặp đồng bộ cần cùng biến giao tiếp và đúng quan hệ đọc giá trị được công bố.
-- **Cho rằng sleep() hoặc yield() tạo visibility:** các method này không có synchronization semantics.
-- **Trộn VarHandle plain với volatile trên cùng field:** access mode ghi đè modifier của field; mixed access có thể tạo kết quả bất ngờ.
-- **Cho rằng atomic read/write làm phép toán ghép trở nên atomic:** x = x + 1 vẫn gồm nhiều bước; dùng atomic update hoặc lock.
-- **Dùng release/acquire để bảo vệ invariant nhiều field:** cặp này không cung cấp mutual exclusion. Cần một giao thức đồng bộ phù hợp hoặc lock.
-- **Tự suy diễn hiệu năng từ tên mode:** chi phí thực tế phụ thuộc JVM, CPU và workload; đo bằng benchmark đúng cách nếu hiệu năng là yêu cầu.
+- **Using a plain field as a flag between two threads:** provides no visibility or ordering guarantees. Use volatile, acquire/release, or another synchronization mechanism.
+- **Thinking volatile makes count++ atomic:** volatile synchronizes only individual accesses, not making an entire read-modify-write a single operation.
+- **Using acquire without a matching release:** acquire alone does not publish data from another thread.
+- **Using release while the reader performs only a plain read:** plain read does not form an acquire pair to receive ordering from release.
+- **Using acquire/release on two different variables:** the synchronization pair needs the same communicating variable and the proper reading of the published value.
+- **Assuming sleep() or yield() creates visibility:** these methods have no synchronization semantics.
+- **Mixing plain VarHandle access with volatile on the same field:** the access mode overrides the field's modifier; mixed access can produce unexpected results.
+- **Assuming atomic read/write makes compound expressions atomic:** x = x + 1 still consists of multiple steps; use atomic updates or locks.
+- **Using release/acquire to protect multi-field invariants:** this pair provides no mutual exclusion. An appropriate synchronization protocol or lock is needed.
+- **Inferring performance purely from mode names:** actual cost depends on JVM, CPU, and workload; measure with proper benchmarks if performance is a requirement.
 
-## 10. Checklist thiết kế memory ordering
+## 10. Memory Ordering Design Checklist
 
-- [ ] Xác định biến nào được chia sẻ và thread nào đọc/ghi.
-- [ ] Xác định thao tác nào là tín hiệu công bố dữ liệu.
-- [ ] Vẽ quan hệ happens-before cần có giữa producer và consumer.
-- [ ] Dùng plain access khi có lý do rõ ràng và không cần đồng bộ liên thread.
-- [ ] Dùng volatile khi cần visibility và ordering đơn giản trên cùng biến.
-- [ ] Dùng release/acquire khi giao thức một chiều đã được chứng minh và cùng biến đồng bộ được dùng ở hai phía.
-- [ ] Dùng CAS hoặc atomic update cho thao tác read-modify-write.
-- [ ] Không giả định volatile bảo vệ nhiều biến hoặc nhiều thao tác như một transaction.
-- [ ] Không trộn access mode nếu chưa phân tích semantics của từng lần truy cập.
-- [ ] Kiểm thử giao thức với nhiều thread; không dùng test chạy ổn định trên một máy làm bằng chứng duy nhất về tính đúng.
+- [ ] Identify which variables are shared and which threads read/write them.
+- [ ] Identify which operation serves as the data publication signal.
+- [ ] Map out the required happens-before relationships between producer and consumer.
+- [ ] Use plain access when there is a clear reason and no inter-thread synchronization is needed.
+- [ ] Use volatile when simple visibility and ordering on the same variable are needed.
+- [ ] Use release/acquire when a one-way protocol has been verified and the same synchronization variable is used on both sides.
+- [ ] Use CAS or atomic updates for read-modify-write operations.
+- [ ] Do not assume volatile protects multiple variables or multiple operations as a transaction.
+- [ ] Do not mix access modes without analyzing the semantics of each access.
+- [ ] Test the protocol with multiple threads; do not use a test that passes reliably on one machine as sole proof of correctness.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — Chapter 17: Threads and Locks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-17.html)
 - [VarHandle — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html)
 - [MethodHandles.Lookup — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
 - [JEP 193 — Variable Handles](https://openjdk.org/jeps/193)
 - [java.util.concurrent package — Java SE 27 API, Memory Consistency Properties](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html)
-

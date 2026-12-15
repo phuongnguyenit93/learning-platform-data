@@ -1,12 +1,12 @@
-# AppCDS: Phân biệt siêu dữ liệu lớp với trạng thái đối tượng nghiệp vụ (Java 10+)
+# AppCDS: Distinguishing Class Metadata From Business Object State (Java 10+)
 
-## 1. Kết luận cốt lõi
+## 1. Core Conclusion
 
-**Application Class-Data Sharing (AppCDS)**, xuất hiện ở **Java 10 qua JEP 310**, giúp JVM **tái sử dụng dữ liệu về lớp** đã được xử lý và lưu trong một archive. Điều đó có thể giảm công việc nạp lớp lúc khởi động và tiết kiệm bộ nhớ khi nhiều tiến trình Java dùng chung những trang archive tương thích.
+**Application Class-Data Sharing (AppCDS)**, introduced in **Java 10 via JEP 310**, helps the JVM **reuse class-related data** that has been processed and stored in an archive. That can reduce class loading work at startup and save memory when multiple Java processes share compatible archive pages.
 
-AppCDS **không phải** một cơ chế **persist/restore dữ liệu nghiệp vụ**. Nó không tự lưu giỏ hàng, đơn hàng, trạng thái đăng nhập, số dư tài khoản, session hay bộ đếm request của lần chạy trước để nạp lại vào lần chạy sau.
+AppCDS **is not** a mechanism to **persist/restore business data**. It does not automatically save shopping carts, orders, login states, account balances, sessions, or request counters from a previous run to reload in a subsequent run.
 
-**Phân biệt ngay từ ví dụ nhỏ:**
+**Distinguish immediately with a small example:**
 
 ~~~java
 final class Order {
@@ -18,40 +18,40 @@ final class Order {
 }
 ~~~
 
-- **Siêu dữ liệu lớp (*class metadata*)**: tên lớp `Order`, cấu trúc trường `status`, chữ ký phương thức `pay()`, thông tin bytecode và các dữ liệu giúp JVM nạp/liên kết/thực thi lớp.
-- **Trạng thái đối tượng (*instance state*)**: giá trị `status` của **một `new Order()` cụ thể**. Trước khi gọi `pay()`, nó là `NEW`; sau khi gọi, nó là `PAID`.
-- **Dữ liệu bền vững (*persistent business data*)**: trạng thái đơn hàng được ứng dụng **chủ động ghi vào database hoặc một kho dữ liệu tin cậy**, rồi có thể khôi phục khi tiến trình kết thúc.
+- **Class metadata**: the class name `Order`, structure of field `status`, method signature `pay()`, bytecode information, and data helping the JVM load/link/execute the class.
+- **Instance state**: the `status` value of **one specific `new Order()`**. Before calling `pay()`, it is `NEW`; after calling it, it is `PAID`.
+- **Persistent business data**: order state **actively written by the application to a database or trusted data store**, which can then be recovered when the process terminates.
 
-Một lớp `Order` có thể được lấy từ archive AppCDS mà nhiều instance `Order` vẫn được ứng dụng tạo và thay đổi **mới** ở mỗi lần chạy.
+An `Order` class can be loaded from an AppCDS archive while many `Order` instances are still created and mutated **freshly** in each run.
 
-## 2. CDS, AppCDS và AOT cache đang được dùng hiện nay
+## 2. CDS, AppCDS, and AOT Cache Used Today
 
-| Tên | Vai trò | Giới hạn cần nhớ |
+| Name | Role | Limit to Remember |
 | --- | --- | --- |
-| **CDS** (*Class Data Sharing*) | Lưu các dữ liệu lớp nền tảng và những lớp đủ điều kiện trong archive, tái sử dụng ở các lần khởi động tương thích | Không phải database |
-| **AppCDS** (*Application CDS*) | Mở rộng cơ chế CDS để bao gồm dữ liệu lớp của ứng dụng/thư viện | Không tự lưu toàn bộ instance runtime |
-| **AOT Cache** (JDK 24+) | Cache artifact tối ưu hóa được chuẩn bị trước, bao gồm dữ liệu lớp đã nạp/liên kết; ở JDK mới có thể chứa cả **những heap object được chọn** | Không phải heap snapshot nghiệp vụ chung cho mọi JVM |
+| **CDS** (*Class Data Sharing*) | Stores core class data and eligible classes in an archive, reused across compatible startups | Not a database |
+| **AppCDS** (*Application CDS*) | Extends the CDS mechanism to include application/library class data | Does not automatically save all runtime instances |
+| **AOT Cache** (JDK 24+) | Pre-prepared optimization artifact cache, including loaded/linked class data; in newer JDKs may also hold **selected heap objects** | Not a general business heap snapshot for all JVMs |
 
-**Lịch sử vừa đủ để áp dụng đúng hiện nay:**
+**Just enough history to apply correctly today:**
 
-- Java 10: JEP 310 đưa **AppCDS** vào OpenJDK/HotSpot.
-- Các JDK sau đó mở rộng khả năng tạo và sử dụng archives; **dynamic CDS archive** là cơ chế hiện còn hỗ trợ.
-- JDK 24: JEP 483 đưa **Ahead-of-Time Class Loading & Linking** và AOT cache; hướng AOT tiếp tục phát triển trên JDK mới.
-- Tài liệu launcher **Java SE 26** vẫn mô tả CDS/AppCDS, `-XX:SharedArchiveFile` và `-XX:ArchiveClassesAtExit`, bên cạnh AOT cache.
+- Java 10: JEP 310 introduced **AppCDS** into OpenJDK/HotSpot.
+- Subsequent JDKs expanded archive creation and usage capabilities; **dynamic CDS archive** remains a supported mechanism.
+- JDK 24: JEP 483 introduced **Ahead-of-Time Class Loading & Linking** and AOT cache; the AOT direction continues evolving in newer JDKs.
+- **Java SE 26** launcher documentation still describes CDS/AppCDS, `-XX:SharedArchiveFile`, and `-XX:ArchiveClassesAtExit`, alongside AOT cache.
 
-**Ngoại lệ quan trọng:** không nên nói “mọi cơ chế CDS/AOT tuyệt đối không thể chứa heap object”. AOT cache ở HotSpot hiện đại **có thể chứa những heap object được JVM chọn để tối ưu hóa**. Nhưng không có nghĩa mọi `Order`, `Cart`, `UserSession` đang bị sửa ở ứng dụng sẽ tự động trở thành dữ liệu nghiệp vụ bền vững. **Bài học này phân biệt ranh giới mục đích và hợp đồng**: class/AOT artifact là tài sản tối ưu JVM; trạng thái nghiệp vụ phải được quản lý theo kiến trúc dữ liệu ứng dụng.
+**Important exception:** one should not claim "no CDS/AOT mechanism can ever contain heap objects." The AOT cache in modern HotSpot **can contain heap objects selected by the JVM for optimization**. That does not mean any `Order`, `Cart`, or `UserSession` being mutated by the application automatically becomes persistent business data. **This lesson draws the boundary of purpose and contract**: class/AOT artifacts are JVM optimization assets; business state must be managed by the application's data architecture.
 
-## 3. Class metadata là gì?
+## 3. What Is Class Metadata?
 
-Khi một class file được nạp, JVM phải hiểu một loạt thông tin về kiểu:
+When a class file is loaded, the JVM must understand a suite of type information:
 
-- Tên lớp, gói, superclass, interface.
-- Mô tả trường: tên, kiểu, đặc tính truy cập và cấu trúc liên quan.
-- Mô tả constructor, phương thức, chữ ký và bytecode.
-- Constant pool, các tham chiếu biểu tượng và dữ liệu để liên kết.
-- Thông tin nội bộ của HotSpot phục vụ nạp, kiểm tra, liên kết và thực thi lớp.
+- Class name, package, superclass, interfaces.
+- Field descriptors: name, type, access flags, and related structures.
+- Constructor and method descriptors, signatures, and bytecode.
+- Constant pool, symbolic references, and linking data.
+- HotSpot internal information serving loading, verification, linking, and execution of the class.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class Product {
@@ -69,31 +69,31 @@ final class Product {
 }
 ~~~
 
-Dù ứng dụng tạo một, một nghìn hay một triệu `Product`, **định nghĩa lớp** vẫn mô tả các trường `code`, `stock` và các phương thức như trên. AppCDS có thể lưu **dạng biểu diễn lớp đã chuẩn bị** phù hợp với phiên bản HotSpot để tránh lặp một phần công việc nạp lớp trong những JVM sau.
+Whether the application creates one, one thousand, or one million `Product` instances, the **class definition** still describes the `code`, `stock` fields and methods above. AppCDS can store a **pre-prepared class representation** tailored to the HotSpot version to avoid repeating part of class loading work in subsequent JVMs.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Product a = new Product("SKU-A", 10);
 Product b = new Product("SKU-B", 50);
 ~~~
 
-Các giá trị `SKU-A`, `10`, `SKU-B` và `50` là **dữ liệu của instance**, không phải dữ liệu metadata chung của định nghĩa lớp `Product`. Việc `a.stock()` trả `10` và `b.stock()` trả `50` không cần hai định nghĩa lớp khác nhau.
+The values `SKU-A`, `10`, `SKU-B`, and `50` are **instance data**, not shared metadata of the `Product` class definition. `a.stock()` returning `10` and `b.stock()` returning `50` does not require two different class definitions.
 
-### Có phải `Product.class` chính là toàn bộ metadata?
+### Is `Product.class` itself the entirety of metadata?
 
-Không. `Product.class` cho một đối tượng `java.lang.Class<?>` dùng với reflection:
+No. `Product.class` yields a `java.lang.Class<?>` object used with reflection:
 
 ~~~java
 Class<Product> type = Product.class;
 System.out.println(type.getSimpleName()); // Product
 ~~~
 
-Đối tượng `Class<?>` **đại diện cho một loại**, không phải một `Product` instance và không đồng nghĩa toàn bộ dữ liệu VM lưu cho loại đó. Trong HotSpot, metadata nội bộ có thể liên quan metaspace/CDS và các cấu trúc khác. Bố trí cụ thể có thể thay đổi giữa JDK; không dùng một sơ đồ bộ nhớ nội bộ cứng để suy ra tính bền vững của object state.
+A `Class<?>` object **represents a type**, not a `Product` instance and not synonymous with all VM data stored for that type. In HotSpot, internal metadata may involve metaspace/CDS and other structures. Exact layout can change across JDKs; do not use a rigid internal memory diagram to infer object state persistence.
 
-## 4. Business object state là gì?
+## 4. What Is Business Object State?
 
-**Trạng thái nghiệp vụ** là các giá trị phát sinh hoặc thay đổi trong quá trình ứng dụng chạy:
+**Business state** comprises values generated or modified while the application runs:
 
 ~~~java
 final class Order {
@@ -125,26 +125,26 @@ System.out.println(first.status());  // PAID
 System.out.println(second.status()); // NEW
 ~~~
 
-Đây là **hai đối tượng riêng**, dù chúng có cùng class metadata. Một instance có thể thay đổi, instance còn lại không bị ảnh hưởng.
+These are **two separate objects**, even though they share the same class metadata. One instance can change while the other remains unaffected.
 
-Ví dụ khác:
+Other examples:
 
-- `Map<String, Order> orders` chứa đơn hàng trong bộ nhớ của ứng dụng.
-- `List<CartItem> cart` biểu diễn giỏ hàng đang được xử lý.
-- `UserSession session` chứa thời điểm đăng nhập, quyền hiện tại, hạn session.
-- `AtomicInteger activeConnections` lưu số kết nối của một JVM cụ thể.
-- `ConcurrentHashMap<Key, Value> cache` chứa dữ liệu ứng dụng đã tính ở runtime.
-- Một biến `static int requestCount` được tăng theo request trong tiến trình.
+- `Map<String, Order> orders` holding orders in application memory.
+- `List<CartItem> cart` representing a shopping cart being processed.
+- `UserSession session` holding login timestamp, current permissions, session expiration.
+- `AtomicInteger activeConnections` storing connection count for a specific JVM.
+- `ConcurrentHashMap<Key, Value> cache` holding application data computed at runtime.
+- A `static int requestCount` variable incremented per request in a process.
 
-Không cái nào **tự** được AppCDS coi là “trạng thái cần phục hồi sau restart” chỉ vì các lớp chứa nó được archive.
+None of these are **automatically** treated by AppCDS as "state to restore after restart" merely because their enclosing classes are archived.
 
-## 5. Sơ đồ phân biệt hai JVM dùng chung archive
+## 5. Diagram Distinguishing Two JVMs Sharing an Archive
 
 ~~~text
              app.jsa (CDS archive)
          +-----------------------------+
-         | Dữ liệu lớp đã được xử lý   |
-         | Thông tin kiểu / metadata  |
+         | Processed class data        |
+         | Type information / metadata |
          +-----------------------------+
                     |         |
          memory-map |         | memory-map
@@ -162,20 +162,20 @@ Không cái nào **tự** được AppCDS coi là “trạng thái cần phục 
                     |         |
                     v         v
          Database / external storage
-         (chỉ có nếu app tự kết nối)
+         (only if app explicitly connects)
 ~~~
 
-**Điều được chia sẻ:** các trang chứa **dữ liệu class/archive thích hợp** có thể được ánh xạ vào nhiều JVM, giúp hệ điều hành tiết kiệm bộ nhớ vật lý cho phần dữ liệu giống nhau.
+**What is shared:** pages containing **eligible class/archive data** can be mapped into multiple JVMs, helping the OS save physical memory for identical data.
 
-**Điều không tự chia sẻ:** heap mutable của JVM A với heap mutable của JVM B. Hai JVM không tự có cùng đối tượng `Order` chỉ vì chạy cùng bytecode và cùng tệp archive. Các trạng thái mutable `static` cũng **không trở thành một vùng nhớ ứng dụng toàn máy**.
+**What is not automatically shared:** JVM A's mutable heap with JVM B's mutable heap. Two JVMs do not automatically share the same `Order` object just by running the same bytecode and the same archive file. Mutable `static` states also **do not become a machine-wide application memory region**.
 
-Những gì ứng dụng muốn chia sẻ **thật sự** giữa các process phải được thiết kế: database, shared cache, queue, external service, IPC hoặc giao thức đồng bộ phù hợp.
+Whatever an application genuinely needs to share across processes must be explicitly designed: database, shared cache, queue, external service, IPC, or an appropriate synchronization protocol.
 
-## 6. Trường `static` thuộc lớp nhưng không phải dữ liệu bền vững của AppCDS
+## 6. `static` Fields Belong to a Class but Are Not Persistent AppCDS Data
 
-Một nhầm lẫn thường gặp: “`static` là thuộc tính của lớp, AppCDS lưu dữ liệu lớp, vậy AppCDS phải lưu cả giá trị `static`”.
+A common misconception: "`static` is a property of the class, AppCDS stores class data, therefore AppCDS must save `static` values too."
 
-Không đúng với **trạng thái static mutable thông thường**.
+Not true for **ordinary mutable static state**.
 
 ~~~java
 final class RequestMetrics {
@@ -187,16 +187,16 @@ final class RequestMetrics {
 }
 ~~~
 
-Trong **cùng một JVM**:
+Within **the same JVM**:
 
 ~~~java
 System.out.println(RequestMetrics.record()); // 1
 System.out.println(RequestMetrics.record()); // 2
 ~~~
 
-Nếu JVM dừng và ứng dụng chạy lại mà không có cơ chế đọc dữ liệu từ kho lưu trữ, trường `processed` của tiến trình mới bắt đầu từ giá trị khởi tạo logic của chương trình. Lần `record()` đầu sẽ cho `1`, **không phải `3` nhờ archive**.
+If the JVM stops and the application restarts without a mechanism reading data from storage, the new process's `processed` field starts from the program's logical initial value. The first `record()` call will return `1`, **not `3` thanks to the archive**.
 
-### `static final` có khác?
+### Is `static final` different?
 
 ~~~java
 static final String STATUS_NEW = "NEW";
@@ -204,67 +204,67 @@ static final java.util.Map<String, Order> ORDERS =
         new java.util.concurrent.ConcurrentHashMap<>();
 ~~~
 
-`STATUS_NEW` là một hằng. JVM có thể tối ưu các biểu diễn hằng, và một số cơ chế AOT hiện đại có thể cache đối tượng đủ điều kiện. Nhưng:
+`STATUS_NEW` is a constant. The JVM can optimize constant representations, and certain modern AOT mechanisms can cache eligible objects. However:
 
-- `final` ở `ORDERS` chỉ ngăn thay **tham chiếu trường**.
-- `ORDERS.put(...)` vẫn cập nhật nội dung của map mutable.
-- Các bản ghi thêm vào map ở runtime không tự được lưu thành **cơ sở dữ liệu đơn hàng** trong AppCDS.
+- `final` on `ORDERS` only prevents changing the **field reference**.
+- `ORDERS.put(...)` still updates the contents of the mutable map.
+- Entries added to the map at runtime are not automatically saved as an **order database** inside AppCDS.
 
-**Lưu ý concurrency:** `static` cũng không tự đảm bảo thread safety bên trong cùng JVM. `processed++` có thể có race nếu nhiều thread cập nhật đồng thời. Dùng atomic/locking khi cần; AppCDS không thay thế Java Memory Model hay các primitive đồng bộ.
+**Concurrency note:** `static` also does not automatically guarantee thread safety within the same JVM. `processed++` can race if multiple threads update concurrently. Use atomics/locking when needed; AppCDS does not replace the Java Memory Model or synchronization primitives.
 
-## 7. Những dữ liệu nào thực sự cần database hoặc state store?
+## 7. Which Data Actually Needs a Database or State Store?
 
-| Nhu cầu | AppCDS | Cách thiết kế đúng |
+| Requirement | AppCDS | Proper Design Approach |
 | --- | --- | --- |
-| Nạp nhanh metadata lớp ứng dụng | Có thể hỗ trợ | AppCDS/AOT cache |
-| Tái sử dụng dữ liệu lớp giữa nhiều JVM | Có thể hỗ trợ | CDS archive + cấu hình tương thích |
-| Lưu đơn hàng đã thanh toán qua restart | Không tự làm | Database + transaction/persistence |
-| Giữ session người dùng qua thay thế pod/JVM | Không | Session store hoặc kiến trúc token/session phù hợp |
-| Đồng bộ cache nhiều service instance | Không | Distributed cache hoặc kho dữ liệu dùng chung |
-| Khôi phục số dư tài khoản | Không | Hệ thống giao dịch/sổ cái có tính nhất quán |
-| Đồng bộ hai writer cập nhật đơn hàng | Không | Transaction, khóa, optimistic versioning |
-| Bảo vệ dữ liệu khi tiến trình bị kill | Không | Durable storage, recovery, idempotency |
-| Cải thiện thời gian khởi động ứng dụng | Là mục tiêu của CDS/AOT | Đo và so sánh trên workload thật |
+| Fast loading of application class metadata | Can assist | AppCDS/AOT cache |
+| Reusing class data across multiple JVMs | Can assist | CDS archive + compatible configuration |
+| Saving paid orders across restarts | Does not do this automatically | Database + transactions/persistence |
+| Keeping user sessions across pod/JVM replacements | No | Session store or suitable token/session architecture |
+| Synchronizing cache across multiple service instances | No | Distributed cache or shared data store |
+| Restoring account balances | No | Transactional/ledger system with consistency guarantees |
+| Coordinating two writers updating an order | No | Transactions, locks, optimistic versioning |
+| Protecting data when a process is killed | No | Durable storage, recovery, idempotency |
+| Improving application startup time | Goal of CDS/AOT | Measure and compare on real workloads |
 
-Ví dụ minh họa tầng nghiệp vụ:
+Business-layer illustration:
 
 ~~~java
-// Pseudocode: repository và orderId là thành phần ứng dụng.
+// Pseudocode: repository and orderId are application components.
 Order order = repository.findById(orderId);
 order.markPaid();
 repository.save(order);
 ~~~
 
-`repository.save(order)` ở đây **không phải API tiêu chuẩn có sẵn**: ứng dụng cần một triển khai thực sự, có cơ chế commit và xử lý lỗi. AppCDS không thay nó, dù lớp `Order` hoặc `Repository` được lấy từ archive.
+`repository.save(order)` here **is not a built-in standard API**: the application needs an actual implementation with commit and error handling. AppCDS does not replace it, even if classes `Order` or `Repository` are loaded from the archive.
 
-**Quy tắc kiến trúc:** AppCDS giải quyết **chi phí chuẩn bị code/class ở runtime**; persistence giải quyết **vòng đời dữ liệu**.
+**Architectural rule:** AppCDS solves **runtime code/class preparation cost**; persistence solves **data lifecycle**.
 
-## 8. Cơ chế AppCDS ở mức khái niệm
+## 8. Conceptual AppCDS Mechanism
 
-Một quy trình tiêu biểu:
+A typical workflow:
 
-1. **Chạy ứng dụng đại diện:** JVM nạp những lớp thực sự được sử dụng trong giai đoạn quan sát/training.
-2. **Chuẩn bị archive:** các thông tin lớp đủ điều kiện được lưu vào `.jsa` hoặc các artifact AOT tương ứng.
-3. **Khởi chạy JVM mới:** nếu tương thích, JVM dùng dữ liệu đã được chuẩn bị để tránh lặp một phần các bước nạp/xử lý lớp.
-4. **Thực thi ứng dụng bình thường:** `main` và nghiệp vụ làm việc với những đối tượng và dữ liệu của phiên chạy mới.
-5. **Ứng dụng tự khôi phục state nếu cần:** truy vấn database, load cấu hình, dựng cache, khởi tạo session... theo code của chính nó.
+1. **Representative application run:** the JVM loads classes actually used during the observation/training phase.
+2. **Archive preparation:** eligible class info is saved into `.jsa` or corresponding AOT artifacts.
+3. **New JVM launch:** if compatible, the JVM uses pre-prepared data to avoid repeating part of class loading/processing steps.
+4. **Normal application execution:** `main` and business logic operate on the new session's objects and data.
+5. **Application restores state if needed:** queries databases, loads config, builds caches, initializes sessions... according to its own code.
 
-Archive **không phải một ảnh chụp toàn bộ heap** ở điểm kết thúc training run. Việc training run đã chuyển một đơn hàng thành `PAID` không khiến mỗi phiên chạy tiếp theo tự nhìn thấy đơn hàng đó trong heap.
+An archive **is not a full-heap snapshot** at the end of a training run. That a training run transitioned an order to `PAID` does not cause every subsequent run to automatically see that order in its heap.
 
-### Vì sao startup có thể nhanh hơn?
+### Why can startup be faster?
 
-Lớp ứng dụng thường có nhiều thông tin bytecode/cấu trúc cần JVM chuẩn bị. Với archive hợp lệ, HotSpot có thể nạp một phần dữ liệu dạng đã xử lý, giảm việc lặp công việc và giảm phần metadata trùng lặp. Những trang dữ liệu chỉ đọc phù hợp còn có thể được hệ điều hành **chia sẻ vật lý** giữa các JVM.
+Application classes often carry substantial bytecode/structural information for the JVM to prepare. With a valid archive, HotSpot can load part of the data in processed form, reducing repeated work and reducing duplicated metadata. Eligible read-only data pages can also be **physically shared** by the OS across JVMs.
 
-Tuy nhiên, JVM vẫn cần thực hiện những công việc runtime khác như cấp phát heap nghiệp vụ, khởi động thread, cấu hình service hoặc kết nối database. Hiệu quả phụ thuộc application, JDK và trạng thái cache hệ điều hành.
+However, the JVM still needs to execute other runtime work such as allocating business heap, starting threads, configuring services, or connecting to databases. Effectiveness depends on the application, JDK, and OS cache state.
 
-## 9. Chương trình Java runnable: cùng lớp, trạng thái mới ở mỗi JVM
+## 9. Runnable Java Program: Same Class, Fresh State in Each JVM
 
-Lưu tệp **`AppCdsBoundaryDemo.java`**:
+Save the file **`AppCdsBoundaryDemo.java`**:
 
 ~~~java
 public final class AppCdsBoundaryDemo {
 
-    // Biến static mutable của JVM đang chạy.
+    // Mutable static variable of the running JVM.
     private static int processRequestCount = 0;
 
     static final class Order {
@@ -284,15 +284,15 @@ public final class AppCdsBoundaryDemo {
     }
 
     public static void main(String[] args) {
-        // Thông tin lớp; không phải trạng thái đơn hàng.
+        // Class information; not order state.
         System.out.println("class="
                 + Order.class.getSimpleName());
 
-        // Trạng thái process hiện tại.
+        // Current process state.
         System.out.println("requestCount="
                 + ++processRequestCount);
 
-        // Instance nghiệp vụ mới.
+        // Fresh business instance.
         Order order = new Order("NEW");
 
         System.out.println("orderBefore="
@@ -303,21 +303,21 @@ public final class AppCdsBoundaryDemo {
         System.out.println("orderAfter="
                 + order.status());
 
-        // Hai cách xác định cùng kiểu trong JVM này.
+        // Two ways of checking the same type within this JVM.
         System.out.println("orderClassSame="
                 + (order.getClass() == Order.class));
     }
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac AppCdsBoundaryDemo.java
 java AppCdsBoundaryDemo
 ~~~
 
-**`stdout` của chương trình:**
+**Program `stdout`:**
 
 ~~~text
 class=Order
@@ -327,46 +327,46 @@ orderAfter=PAID
 orderClassSame=true
 ~~~
 
-Nếu gọi lệnh `java AppCdsBoundaryDemo` **lần thứ hai**, output vẫn là năm dòng như trên. Đó là một **JVM mới**: `processRequestCount` không tiếp tục từ 1 sang 2 và `Order` mới bắt đầu ở `NEW`.
+If you invoke `java AppCdsBoundaryDemo` a **second time**, the output is still those exact five lines. That is a **new JVM**: `processRequestCount` does not continue from 1 to 2 and a new `Order` starts at `NEW`.
 
-### Vì sao kết quả `orderClassSame=true`?
+### Why is `orderClassSame=true`?
 
-`order.getClass() == Order.class` đúng trong cùng JVM vì hai biểu thức chỉ cùng một định nghĩa lớp. Kết quả này **không** nói rằng hai JVM có cùng object, hoặc chứng minh lớp `Order` đã được lấy từ archive. Phải xem log class loading khi muốn kiểm tra archive.
+`order.getClass() == Order.class` is true within the same JVM because both expressions refer to the same class definition. This result **does not** mean two JVMs share the same object, or prove that class `Order` was loaded from the archive. You must inspect class loading logs when checking archive usage.
 
-### Có phải thứ tự tạo object quan trọng?
+### Does object creation order matter?
 
-Trong `main`, lệnh `new Order("NEW")` chạy **mỗi lần**. Phương thức `markPaid()` chỉ cập nhật object vừa tạo. Thông tin metadata của `Order` có thể tái sử dụng từ archive, nhưng thao tác khởi tạo instance vẫn mang ngữ nghĩa Java thông thường.
+In `main`, `new Order("NEW")` executes **every time**. The `markPaid()` method only updates the newly created object. Metadata of `Order` can be reused from the archive, while instance instantiation retains normal Java semantics.
 
-## 10. Tạo archive `.jsa` bằng những tùy chọn còn hỗ trợ
+## 10. Creating a `.jsa` Archive With Still-Supported Options
 
-**Dynamic CDS archive** là cách thuận tiện trên JDK hiện hành. Các lệnh ở đây nhằm minh họa với **JDK 17+**; không khẳng định mọi bước dynamic archive có sẵn theo cùng cách ở bản Java 10 đầu tiên.
+**Dynamic CDS archive** is a convenient method on current JDKs. The commands here illustrate using **JDK 17+**; do not claim every dynamic archive step was available identically in the original Java 10 release.
 
-### Bước A: đóng gói các class vào JAR
+### Step A: package classes into a JAR
 
-Từ thư mục có source:
+From the directory containing the source:
 
 ~~~bash
 javac AppCdsBoundaryDemo.java
 jar --create --file app.jar AppCdsBoundaryDemo.class 'AppCdsBoundaryDemo$Order.class'
 ~~~
 
-Lớp lồng `Order` tạo file `AppCdsBoundaryDemo$Order.class`. Dấu nháy đơn ở lệnh trên phù hợp cho **bash, zsh và PowerShell**, tránh shell xử lý `$`. Với **Windows cmd.exe**, dùng dấu nháy kép:
+The nested class `Order` produces `AppCdsBoundaryDemo$Order.class`. Single quotes in the command above suit **bash, zsh, and PowerShell**, preventing the shell from expanding `$`. For **Windows cmd.exe**, use double quotes:
 
 ~~~text
 jar --create --file app.jar AppCdsBoundaryDemo.class "AppCdsBoundaryDemo$Order.class"
 ~~~
 
-**Vì sao JAR?** Tài liệu launcher Java hiện hành đặt những yêu cầu nhất định cho classpath/module path của CDS; ví dụ các **thư mục không rỗng** trong classpath có thể làm một archive AppCDS không đủ điều kiện. Đóng gói thành JAR giúp ví dụ bám sát quy trình thực tế.
+**Why a JAR?** Current Java launcher documentation imposes specific requirements on CDS classpath/module path; for instance, **non-empty directories** in the classpath can make an AppCDS archive ineligible. Packaging into a JAR keeps the example aligned with real-world workflows.
 
-### Bước B: training run và tạo dynamic archive
+### Step B: training run and create dynamic archive
 
 ~~~bash
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar AppCdsBoundaryDemo
 ~~~
 
-Trong lần chạy này, JVM thực thi chương trình và tạo archive `app.jsa` khi thoát thành công, nếu cấu hình cho phép.
+During this run, the JVM executes the program and creates archive `app.jsa` on clean exit, if configuration permits.
 
-**`stdout` phần ứng dụng:**
+**Application `stdout`:**
 
 ~~~text
 class=Order
@@ -376,15 +376,15 @@ orderAfter=PAID
 orderClassSame=true
 ~~~
 
-Sau đó kiểm tra tệp `app.jsa` tồn tại. Tuy nhiên, **file tồn tại không tự chứng minh mọi lớp ứng dụng đều được lấy từ archive trong mỗi lần chạy về sau**.
+Then verify the `app.jsa` file exists. However, **the file existing does not automatically prove every application class is loaded from the archive in every subsequent run**.
 
-### Bước C: JVM mới chạy với archive
+### Step C: new JVM running with the archive
 
 ~~~bash
 java -XX:SharedArchiveFile=app.jsa -cp app.jar AppCdsBoundaryDemo
 ~~~
 
-**`stdout` phần ứng dụng:**
+**Application `stdout`:**
 
 ~~~text
 class=Order
@@ -394,15 +394,15 @@ orderAfter=PAID
 orderClassSame=true
 ~~~
 
-Dù JVM có thể dùng lớp đã archive, **trạng thái runtime vẫn được khởi tạo theo code**. Mỗi lần chạy tạo `Order("NEW")`, rồi chuyển thành `PAID` trong chính tiến trình ấy.
+Even though the JVM may use archived classes, **runtime state is still initialized per code**. Each run creates `Order("NEW")`, then transitions it to `PAID` within that same process.
 
-### Bước D: tắt CDS để đối chiếu hành vi
+### Step D: disable CDS to compare behavior
 
 ~~~bash
 java -Xshare:off -cp app.jar AppCdsBoundaryDemo
 ~~~
 
-**`stdout` phần ứng dụng:**
+**Application `stdout`:**
 
 ~~~text
 class=Order
@@ -412,237 +412,237 @@ orderAfter=PAID
 orderClassSame=true
 ~~~
 
-**Kiểm chứng thực tế:** các bước trên đã chạy trên **JDK 24**; archive `app.jsa` được tạo, và cả ba cách chạy đều cho output chính xác như trên.
+**Actual verification:** these steps were run on **JDK 24**; archive `app.jsa` was created, and all three ways of running produced the exact output above.
 
-**Không suy từ cùng output rằng CDS vô dụng.** AppCDS tối ưu **thời gian nạp dữ liệu lớp và footprint**, không được thiết kế để thay đổi logic nghiệp vụ. Kiểm chứng hiệu năng và archive dùng những cách khác.
+**Do not infer from identical output that CDS is useless.** AppCDS optimizes **class data loading time and footprint**; it is not designed to alter business logic. Performance and archive verification use different methods.
 
-## 11. Xác minh archive bằng log JVM
+## 11. Verifying the Archive Using JVM Logs
 
-Để biết JVM có thực sự sử dụng archive:
+To find out whether the JVM actually uses the archive:
 
 ~~~bash
 java -Xlog:cds=info -XX:SharedArchiveFile=app.jsa -cp app.jar AppCdsBoundaryDemo
 ~~~
 
-Hoặc xem nguồn nạp từng lớp:
+Or view the loading source of each class:
 
 ~~~bash
 java -Xlog:class+load=info -XX:SharedArchiveFile=app.jsa -cp app.jar AppCdsBoundaryDemo
 ~~~
 
-Một dòng dạng:
+A line like:
 
 ~~~text
 [info][class,load] java.lang.Object source: shared objects file
 ~~~
 
-cho thấy lớp đó được tải từ phần shared archive. Có thể xuất hiện dòng tương tự cho **lớp ứng dụng** đã được archive, phụ thuộc JDK và điều kiện chạy.
+shows that class was loaded from the shared archive. Similar lines can appear for archived **application classes**, depending on the JDK and run conditions.
 
-**Đó là dạng log minh họa**, không phải stdout cố định: thời điểm log, tên lớp, nguồn class và mức độ dùng archive có thể khác nhau. Nếu cần kiểm thử tự động, hãy lọc theo tên lớp và cụm `shared objects file` trong log thực tế, đồng thời chấp nhận các dòng chẩn đoán khác nhau ở mỗi JDK.
+**That is an illustrative log format**, not fixed stdout: timestamps, class names, class sources, and archive usage degree can vary. If automated testing is needed, filter by class name and the phrase `shared objects file` in actual logs, while accommodating different diagnostic lines across JDKs.
 
-### Ba loại bằng chứng không giống nhau
+### Three distinct kinds of evidence
 
-| Kiểm tra | Chứng minh được gì? |
+| Check | What Does It Prove? |
 | --- | --- |
-| File `app.jsa` được tạo | Một archive đã được tạo |
-| Log ghi class source từ shared archive | Class data của lớp ấy được sử dụng từ archive |
-| Output đơn hàng vẫn `NEW → PAID` | Trạng thái nghiệp vụ chạy theo code bình thường |
-| Startup đo được nhanh hơn | Tối ưu đem lại lợi ích trên workload được đo |
-| JVM B không thấy state của JVM A | Hai process không tự chia sẻ mutable business state nhờ CDS |
+| File `app.jsa` created | An archive was created |
+| Log records class source from shared archive | Class data of that class was used from the archive |
+| Order output still `NEW → PAID` | Business state runs according to normal code |
+| Measured startup is faster | Optimization yields a benefit on the measured workload |
+| JVM B does not see JVM A's state | Two processes do not automatically share mutable business state via CDS |
 
-Đừng dùng `orderClassSame=true` hoặc việc một file `.jsa` tồn tại để thay cho kiểm tra log archive.
+Do not use `orderClassSame=true` or the mere existence of a `.jsa` file as a substitute for checking archive logs.
 
-## 12. Sự thật về heap objects trong AOT hiện đại
+## 12. The Truth About Heap Objects in Modern AOT
 
-Đây là phần quan trọng để tránh học kiến thức đã lỗi thời.
+This is an important section to avoid learning outdated information.
 
-Tài liệu **Java SE 26** mô tả **AOT cache**, được đưa vào từ JDK 24, có thể chứa **Java classes và heap objects**. Một số cơ chế HotSpot trước đây cũng đã sử dụng dữ liệu heap được archive có chọn lọc.
+**Java SE 26** documentation describes the **AOT cache**, introduced in JDK 24, as capable of containing **Java classes and heap objects**. Some earlier HotSpot mechanisms also utilized selectively archived heap data.
 
-Vì thế:
+Therefore:
 
-- **Đúng:** AppCDS cổ điển chủ yếu nhằm **chia sẻ siêu dữ liệu và cấu trúc liên quan lớp**.
-- **Đúng:** các tối ưu AOT hiện hành có thể cache **những heap objects đủ điều kiện**, theo quy tắc của JVM.
-- **Sai:** “Mọi object `new` của ứng dụng sẽ tự được lưu vào archive”.
-- **Sai:** “Một phiên chạy của JVM có thể sửa trạng thái nghiệp vụ của JVM khác qua AppCDS”.
-- **Sai:** “AOT cache đồng nghĩa snapshot database hoặc một serialization của toàn bộ heap”.
-- **Quá tuyệt đối:** “HotSpot không bao giờ có bất kỳ archived heap object nào”.
+- **True:** classic AppCDS primarily aims to **share class-related metadata and structures**.
+- **True:** current AOT optimizations can cache **eligible heap objects**, per JVM rules.
+- **False:** "Every `new` application object will automatically be saved in the archive."
+- **False:** "One JVM run can modify another JVM's business state via AppCDS."
+- **False:** "AOT cache means a database snapshot or serialization of the entire heap."
+- **Too absolute:** "HotSpot never has any archived heap objects."
 
-Hãy xét mục đích: JVM có thể giữ dữ liệu bất biến/chọn lọc để giảm công việc startup; còn số dư, đơn hàng, session và giao dịch cần **vòng đời dữ liệu, quy tắc cập nhật, commit và phục hồi** do ứng dụng thiết kế.
+Consider purpose: the JVM can keep immutable/selective data to reduce startup work; meanwhile balances, orders, sessions, and transactions require **data lifecycles, update rules, commits, and recovery** designed by the application.
 
-**Nếu trong một bản HotSpot mới cơ chế AOT lưu được thêm loại object**, điều đó không mặc nhiên thay đổi hợp đồng nghiệp vụ. Ứng dụng vẫn không được dựa vào archive như nguồn sự thật cho dữ liệu mutable.
+**If in a newer HotSpot release the AOT mechanism stores additional object kinds**, that does not implicitly alter the business contract. The application still must not rely on the archive as the source of truth for mutable data.
 
-## 13. Bảo đảm đúng đắn, bảo mật và vòng đời archive
+## 13. Ensuring Correctness, Security, and Archive Lifecycle
 
-### Kiểm soát tương thích
+### Compatibility controls
 
-Archive CDS/AOT gắn với môi trường tạo ra nó. Những thay đổi có thể khiến cache không được sử dụng:
+A CDS/AOT archive is tied to the environment that created it. Changes that can prevent the cache from being used:
 
-- Bản JDK/runtime không tương thích.
-- Classpath hoặc một JAR dùng lúc archive tạo đã thay đổi.
-- Module path, JVM options hoặc các điều kiện nạp lớp khác không phù hợp.
-- Nền tảng/kiến trúc khác đối với AOT cache mới.
+- Incompatible JDK/runtime build.
+- Classpath or a JAR used at archive creation time changed.
+- Module path, JVM options, or other class-loading conditions do not match.
+- Different platform/architecture for newer AOT caches.
 
-Đối với CDS archive, **`-XX:SharedArchiveFile`** chỉ định tệp. Một tùy chọn có thể tạo archive động là **`-XX:ArchiveClassesAtExit`**. Với AOT cache JDK 24+, tài liệu launcher có các tùy chọn như **`-XX:AOTCache`** và **`-XX:AOTMode`**. Không trộn tùy tiện hai quy trình; chọn theo JDK, ứng dụng và hướng dẫn hiện hành.
+For CDS archives, **`-XX:SharedArchiveFile`** specifies the file. An option that can create a dynamic archive is **`-XX:ArchiveClassesAtExit`**. For JDK 24+ AOT cache, launcher docs provide options such as **`-XX:AOTCache`** and **`-XX:AOTMode`**. Do not mix the two workflows arbitrarily; choose based on JDK, application, and current documentation.
 
-### Chế độ `-Xshare`
+### `-Xshare` modes
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| `-Xshare:auto` | Sử dụng shared archive khi có thể; cho phép fallback |
-| `-Xshare:off` | Tắt CDS, hữu ích khi đo/điều tra |
-| `-Xshare:on` | Bắt buộc phải dùng CDS; có thể lỗi khởi động nếu archive không dùng được |
+| `-Xshare:auto` | Uses shared archive when possible; allows fallback |
+| `-Xshare:off` | Disables CDS, useful for measurement/investigation |
+| `-Xshare:on` | Requires using CDS; can fail startup if archive is unusable |
 
-Tài liệu Oracle nói **`-Xshare:on` dành cho kiểm thử**, không nên ép dùng bừa bãi trong production. Ứng dụng vẫn cần khởi động an toàn khi tối ưu hóa không khả dụng.
+Oracle documentation states **`-Xshare:on` is for testing**, and should not be forced indiscriminately in production. Applications must still start safely when the optimization is unavailable.
 
-### Bảo vệ tệp archive
+### Protecting archive files
 
-Tệp `.jsa`/AOT cache là **artifact thực thi liên quan JVM**, không nên để người không có quyền chỉnh sửa. Kiểm soát nguồn tạo, quyền ghi và quy trình deploy, nhất là khi nhiều tiến trình cùng dùng một archive.
+`.jsa`/AOT cache files are **JVM-related execution artifacts**, and should not be left editable by unauthorized parties. Control build origin, write permissions, and deployment workflow, especially when multiple processes share an archive.
 
-**Không đưa dữ liệu cá nhân hoặc bí mật nghiệp vụ vào archive vì nhầm nó là nơi lưu cấu hình an toàn.** Một archive cũng không thay thế mã hóa dữ liệu hay quyền truy cập của database.
+**Do not place personal data or business secrets in an archive under the mistaken belief it is a secure config store.** Nor does an archive replace data encryption or database access controls.
 
-## 14. Performance: lợi ích và giới hạn
+## 14. Performance: Benefits and Limits
 
-AppCDS có thể có lợi khi ứng dụng nạp nhiều lớp và nhiều JVM cùng dùng archive. Tuy nhiên, không hứa một con số tăng tốc cố định:
+AppCDS can help when an application loads many classes and multiple JVMs share the archive. However, do not promise a fixed speedup figure:
 
-- Số lớp thực sự được archive có thể nhỏ hơn tổng số lớp trong ứng dụng.
-- HotSpot vẫn cấp phát đối tượng, thực hiện GC, kết nối mạng/database, khởi tạo service.
-- Một số trang nhớ của archive được map chia sẻ nhưng bộ nhớ heap của mỗi JVM vẫn riêng.
-- Khi đo RSS của từng process, các trang map chung có thể khiến việc diễn giải tổng RAM khó hơn; trên hệ thống hỗ trợ, PSS hoặc phép đo tổng tiến trình có thể hữu ích hơn.
-- Archive không tương thích có thể bị bỏ qua hoặc khiến ứng dụng fail theo chế độ cấu hình.
+- The number of classes actually archived may be smaller than total classes in the application.
+- HotSpot still allocates objects, performs GC, connects to networks/databases, and initializes services.
+- Some archive memory pages are mapped shared, yet each JVM's heap remains private.
+- When measuring per-process RSS, shared mapped pages can make interpreting total RAM harder; on supported systems, PSS or multi-process totals may be more useful.
+- An incompatible archive may be skipped or cause application failure depending on configured mode.
 
-**Đề xuất quy trình đo đúng:**
+**Recommended measurement process:**
 
-1. Giữ nguyên JDK, máy, classpath, bộ tham số và workload.
-2. So sánh lần khởi động có CDS phù hợp với cấu hình `-Xshare:off`.
-3. Đo startup từ lúc launch đến **mốc sẵn sàng phục vụ request**, không chỉ thời gian load một class.
-4. Xem log CDS/class loading để biết archive thật sự được dùng.
-5. Đo footprint có tính đến shared pages và nhiều JVM.
-6. Đưa kết quả thử nghiệm vào quyết định deploy; không giả định “bật CDS là mọi hiệu năng đều cải thiện”.
+1. Keep JDK, machine, classpath, parameter set, and workload identical.
+2. Compare startup with matching CDS against `-Xshare:off` configuration.
+3. Measure startup from launch to the **ready-to-serve-requests milestone**, not just loading a single class.
+4. Check CDS/class loading logs to confirm the archive was genuinely used.
+5. Measure footprint accounting for shared pages and multiple JVMs.
+6. Feed experimental results into deployment decisions; do not assume "enabling CDS improves all performance."
 
-**Hai điều có thể cùng đúng:** AppCDS giúp startup nhanh hơn, **và** trạng thái đơn hàng vẫn được tạo lại từ `NEW`. Điều đầu là tối ưu JVM, điều sau là ngữ nghĩa nghiệp vụ.
+**Two things can both be true:** AppCDS makes startup faster, **and** order state is still created fresh from `NEW`. The first is a JVM optimization; the second is business semantics.
 
-## 15. Tình huống thiết kế ứng dụng
+## 15. Application Design Scenarios
 
-### A. Microservice đơn hàng chạy nhiều replica
+### A. Order microservice running multiple replicas
 
-Các replica cùng chạy một bản JAR có thể dùng archive CDS/AOT tương thích để giảm chi phí class loading. Nhưng `Order` instance, map cache, số lượng request của từng replica vẫn độc lập.
+Replicas running the same JAR build can use a compatible CDS/AOT archive to reduce class loading overhead. Yet each replica's `Order` instances, map caches, and request counts remain independent.
 
-Muốn tất cả replica thấy trạng thái `PAID` của đơn hàng, phải ghi trạng thái vào **database dùng chung** và xác định cơ chế đọc nhất quán.
+To let all replicas see an order's `PAID` status, you must write the state to a **shared database** and define consistent read mechanics.
 
-### B. Cache dữ liệu giá trong RAM
+### B. Price data cache in RAM
 
-Một `ConcurrentHashMap<String, Price>` chứa dữ liệu sau khi truy vấn. Khi restart JVM, cache cần **được xây lại** hoặc có cơ chế persistence cache riêng. AppCDS không tự nhớ giá vừa truy cập.
+A `ConcurrentHashMap<String, Price>` holds data after queries. On JVM restart, the cache needs to be **rebuilt** or have a separate cache persistence mechanism. AppCDS does not automatically remember recently accessed prices.
 
-Nếu hệ thống dùng distributed cache, dữ liệu có thể được chia sẻ vì **distributed cache**, không phải vì archive lớp.
+If the system uses a distributed cache, data can be shared because of the **distributed cache**, not because of a class archive.
 
-### C. Bộ đếm request
+### C. Request counter
 
-`static int requestCount` chỉ biểu diễn một biến runtime trong tiến trình. Muốn đếm toàn bộ request trên nhiều replica, hãy dùng monitoring/metrics service, storage hoặc một giao thức tổng hợp.
+`static int requestCount` only represents a runtime variable within a process. To count total requests across multiple replicas, use a monitoring/metrics service, storage, or an aggregation protocol.
 
-Ngay trong một JVM, nếu nhiều thread cùng tăng biến, dùng primitive thread-safe như `AtomicLong` hoặc các công cụ metrics phù hợp. CDS không giải quyết race.
+Even within one JVM, if multiple threads increment the variable concurrently, use thread-safe primitives like `AtomicLong` or proper metrics tools. CDS does not solve race conditions.
 
-### D. Khôi phục session
+### D. Session recovery
 
-Phiên đăng nhập cần thiết kế token/session lifecycle, timeouts, khóa và xác thực. Không được coi “cùng ứng dụng, cùng archive” là lý do người dùng đăng nhập ở replica A sẽ tự được nhận diện ở replica B.
+Login sessions require designing token/session lifecycles, timeouts, locking, and authentication. Never treat "same application, same archive" as a reason a user logged into replica A will automatically be recognized on replica B.
 
-### E. Khởi động Spring hoặc framework lớn
+### E. Starting Spring or large frameworks
 
-Framework có thể nạp rất nhiều lớp; tối ưu CDS/AOT có thể hữu ích. Tuy nhiên, dựng dependency injection graph, đọc secrets, kết nối DB, load config, tạo bean state và kiểm tra schema vẫn là **các bước runtime** với hợp đồng riêng. Một framework có thể cung cấp AOT processing của riêng nó, nhưng không tự thay thế persistence nghiệp vụ.
+Frameworks can load very many classes; CDS/AOT optimizations can be helpful. However, building the dependency injection graph, reading secrets, connecting to DB, loading configs, creating bean state, and checking schemas remain **runtime steps** with their own contracts. A framework may provide its own AOT processing, yet that does not replace business persistence.
 
-## 16. Những hiểu nhầm hay gặp
+## 16. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Archive class nghĩa là archive tất cả instance.” | Siêu dữ liệu lớp và trạng thái từng object là hai thứ khác nhau. |
-| “Static thuộc lớp nên được ghi lại qua restart.” | `static` mutable không tự thành dữ liệu bền vững. |
-| “Hai JVM dùng `app.jsa` thì chung một `HashMap`.” | Heap riêng, không có shared mutable map do CDS tạo ra. |
-| “`Order.class` là đơn hàng thực.” | Đó là biểu diễn kiểu; `new Order()` mới tạo instance. |
-| “Training run đã trả tiền, lần sau đơn hàng phải ở `PAID`.” | Archive không ghi trạng thái giao dịch. |
-| “Có archive file thì tất cả lớp chắc chắn lấy từ đó.” | Cần log và kiểm tra điều kiện tương thích. |
-| “CDS thay thế database/serialization.” | CDS tối ưu class loading, không có giao dịch hay bền vững nghiệp vụ. |
-| “CDS chia sẻ toàn bộ heap mutable giữa các JVM.” | Chia sẻ metadata/selected artifacts không đồng nghĩa chia sẻ trạng thái nghiệp vụ. |
-| “CDS/AOT không bao giờ có heap object.” | AOT cache hiện đại có thể chứa heap object được chọn. |
-| “`-Xshare:on` phù hợp mọi production.” | Tùy chọn này có thể làm JVM fail startup; Oracle khuyến cáo chỉ dùng kiểm thử. |
-| “Output chạy với CDS phải khác output chạy không CDS.” | Đúng ngữ nghĩa nghiệp vụ phải giữ nguyên; hiệu năng có thể khác. |
-| “Bật CDS tự sửa lỗi race.” | Đồng bộ giữa thread là bài toán riêng. |
-| “Thay JDK/JAR không ảnh hưởng archive.” | Archive có ràng buộc tương thích, có thể phải tạo lại. |
-| “CDS giúp mọi chương trình nhanh gấp hai.” | Lợi ích tùy ứng dụng, JDK và môi trường; phải đo. |
+| "Archiving a class means archiving all instances." | Class metadata and individual object state are two different things. |
+| "`static` belongs to the class so it gets saved across restarts." | Mutable `static` does not automatically become persistent data. |
+| "Two JVMs using `app.jsa` share a single `HashMap`." | Heaps are separate; CDS creates no shared mutable map. |
+| "`Order.class` is an actual order." | It is the type representation; `new Order()` creates an instance. |
+| "The training run paid an order, so next time the order must be `PAID`." | Archives do not record transaction state. |
+| "Having an archive file guarantees all classes come from it." | Logs and compatibility checks are required. |
+| "CDS replaces databases/serialization." | CDS optimizes class loading; it has no transactions or business persistence. |
+| "CDS shares the entire mutable heap across JVMs." | Sharing metadata/selected artifacts does not mean sharing business state. |
+| "CDS/AOT never contains heap objects." | Modern AOT caches can contain selected heap objects. |
+| "`-Xshare:on` fits every production setup." | This option can cause JVM startup failure; Oracle recommends testing only. |
+| "Output running with CDS must differ from without CDS." | Correct business semantics must stay identical; performance may differ. |
+| "Enabling CDS automatically fixes race conditions." | Synchronization across threads is a separate concern. |
+| "Changing JDK/JAR does not affect the archive." | Archives have compatibility constraints and may need regeneration. |
+| "CDS makes every program twice as fast." | Benefits depend on application, JDK, and environment; must measure. |
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-Check Knowledge
 
-**Câu 1.** Lớp `Product` có trường `int stock`. Metadata nào có thể được chia sẻ?
+**Question 1.** Class `Product` has field `int stock`. What metadata can be shared?
 
-**Đáp án:** Cấu trúc lớp `Product`, mô tả trường `stock`, phương thức/bytecode... là class-related data. Giá trị `stock=20` của một instance là dữ liệu runtime.
+**Answer:** `Product` class structure, `stock` field descriptor, methods/bytecode... are class-related data. The value `stock=20` of an instance is runtime data.
 
-**Câu 2.** Training run tạo `Order("NEW")`, gọi `markPaid()` rồi sinh `app.jsa`. Lần sau tạo lại `new Order("NEW")`; giá trị trước `markPaid()` là gì?
+**Question 2.** Training run creates `Order("NEW")`, calls `markPaid()`, and produces `app.jsa`. Next run creates `new Order("NEW")` again; what is the value before `markPaid()`?
 
-**Đáp án:** `NEW`. Đối tượng mới nhận trạng thái theo constructor, không khôi phục đơn hàng mutable từ archive.
+**Answer:** `NEW`. A new object receives state from its constructor, without restoring mutable orders from the archive.
 
-**Câu 3.** Một JVM tăng `static int count` lên 100 rồi dừng. JVM mới chạy cùng JAR và cùng archive có bắt đầu count=100 không?
+**Question 3.** One JVM increments `static int count` to 100 and stops. Does a new JVM running the same JAR and archive start with count=100?
 
-**Đáp án:** Không tự động. Nếu code chỉ khởi tạo `count=0` và không nạp từ persistence, giá trị runtime mới bắt đầu ở 0.
+**Answer:** Not automatically. If code initializes `count=0` and does not load from persistence, the new runtime value starts at 0.
 
-**Câu 4.** Hai JVM chia sẻ AppCDS archive. JVM A sửa một `Map` trong heap. JVM B có tự thấy thay đổi không?
+**Question 4.** Two JVMs share an AppCDS archive. JVM A modifies a `Map` in heap. Does JVM B automatically see the change?
 
-**Đáp án:** Không nhờ AppCDS. Phải dùng một cơ chế giao tiếp/khôi phục/chia sẻ dữ liệu ứng dụng.
+**Answer:** Not via AppCDS. An application data communication/recovery/sharing mechanism must be used.
 
-**Câu 5.** Nếu archive chứa các class thì chắc chắn chứa không một heap object nào?
+**Question 5.** If an archive contains classes, is it guaranteed to contain zero heap objects?
 
-**Đáp án:** Không thể khẳng định tuyệt đối cho AOT/CDS hiện đại; JDK mới có selected archived heap objects. Nhưng archive **không** tự chứa toàn bộ trạng thái nghiệp vụ tùy ý.
+**Answer:** Cannot be stated absolutely for modern AOT/CDS; newer JDKs have selected archived heap objects. However, the archive **does not** automatically contain arbitrary mutable business state.
 
-**Câu 6.** Làm sao xác nhận một lớp được load từ archive?
+**Question 6.** How do you confirm a class was loaded from the archive?
 
-**Đáp án:** Xem log `-Xlog:class+load=info` hoặc chẩn đoán CDS. Dòng `source: shared objects file` của lớp tương ứng là bằng chứng class data được tải từ archive.
+**Answer:** Inspect `-Xlog:class+load=info` or CDS diagnostics. A line `source: shared objects file` for the corresponding class is evidence class data was loaded from the archive.
 
-**Câu 7.** AppCDS giải quyết mất đơn hàng khi JVM bị kill không?
+**Question 7.** Does AppCDS prevent losing orders when a JVM is killed?
 
-**Đáp án:** Không. Cần persistence với xử lý transaction/commit, khôi phục và các biện pháp tính nhất quán.
+**Answer:** No. Persistence with transaction/commit handling, recovery, and consistency measures are needed.
 
-**Câu 8.** Chạy với/không CDS có cùng `stdout` là lỗi thử nghiệm không?
+**Question 8.** Is getting identical `stdout` with and without CDS a test error?
 
-**Đáp án:** Không. Đây là kỳ vọng đúng về logic nghiệp vụ; hiệu quả CDS cần đo startup/memory riêng.
+**Answer:** No. That is the right expectation for business logic; CDS effectiveness must be measured separately for startup/memory.
 
-**Câu 9.** Static mutable state trong một JVM có cần thread safety không?
+**Question 9.** Does mutable static state inside a single JVM require thread safety?
 
-**Đáp án:** Có nếu nhiều thread truy cập theo mô hình có khả năng xảy ra race. AppCDS không tự khóa hay đồng bộ biến.
+**Answer:** Yes, if multiple threads access it in a pattern where races can occur. AppCDS does not automatically lock or synchronize variables.
 
-**Câu 10.** Tệp `.jsa` có thể mang sang JDK bản khác rồi dùng vô điều kiện không?
+**Question 10.** Can a `.jsa` file be carried over to a different JDK version and used unconditionally?
 
-**Đáp án:** Không. Tương thích archive phụ thuộc JDK/build và nhiều tùy chọn/classpath; phải kiểm chứng hoặc tạo lại theo hướng dẫn runtime đang triển khai.
+**Answer:** No. Archive compatibility depends on JDK/build and various options/classpath; it must be verified or regenerated per deployed runtime documentation.
 
-## 18. Checklist thiết kế đúng
+## 18. Design Checklist for Doing It Right
 
-**Phần tối ưu JVM:**
+**JVM optimization part:**
 
-- Xác định phiên bản JDK, lựa chọn CDS/AppCDS hoặc AOT cache hiện hành.
-- Xây archive/cache với app/JDK/config tương thích.
-- Xác minh class data được dùng từ archive khi khởi động.
-- Đo startup và footprint trên workload thật.
-- Cho phép fallback khi archive không dùng được, trừ các bài kiểm thử có chủ đích.
+- Identify JDK version, current CDS/AppCDS or AOT cache choice.
+- Build archive/cache with compatible app/JDK/config.
+- Verify class data is used from the archive at startup.
+- Measure startup and footprint on real workloads.
+- Allow fallback when the archive cannot be used, except in intentional test suites.
 
-**Phần nghiệp vụ:**
+**Business part:**
 
-- Xác định nguồn dữ liệu bền vững: database/event store/object storage phù hợp.
-- Phân biệt trạng thái in-memory với dữ liệu đã commit.
-- Lập cơ chế khôi phục khi khởi động lại JVM.
-- Thiết kế giao tiếp giữa nhiều replica/process.
-- Kiểm tra concurrent writes, transaction, idempotency, retry và bảo mật.
-- Không đưa trạng thái giao dịch vào kỳ vọng của AppCDS.
+- Identify durable data sources: appropriate database/event store/object storage.
+- Distinguish in-memory state from committed data.
+- Design recovery mechanisms when the JVM restarts.
+- Design communication across multiple replicas/processes.
+- Verify concurrent writes, transactions, idempotency, retries, and security.
+- Do not place transaction state inside AppCDS expectations.
 
-## 19. Kết luận và nguồn chính thức
+## 19. Conclusions and Official Sources
 
-- **AppCDS từ Java 10 (JEP 310)** mở rộng tối ưu **Class Data Sharing** cho lớp của ứng dụng; mục tiêu là startup và class-data footprint.
-- **Class metadata** mô tả kiểu, phương thức, trường, bytecode và các dữ liệu VM liên quan; nó khác với **trạng thái của từng instance**.
-- `static` mutable **không tự thành dữ liệu bền vững qua restart**. Hai JVM dùng cùng archive **không tự chia sẻ mutable business state**.
-- **Selected archived heap objects** tồn tại trong một số cơ chế AOT/CDS mới; điều đó **không biến archive thành database hay snapshot nghiệp vụ**.
-- Demo tạo `app.jsa`, chạy với `-XX:SharedArchiveFile` và `-Xshare:off` đã xác nhận cùng behavior ứng dụng trên JDK 24.
-- Khi cần khôi phục đơn hàng, giỏ hàng, session hoặc bộ đếm, phải có **persistence và đồng bộ ứng dụng riêng**.
+- **AppCDS since Java 10 (JEP 310)** extends **Class Data Sharing** optimizations to application classes; the targets are startup and class-data footprint.
+- **Class metadata** describes type, methods, fields, bytecode, and related VM data; it differs from **the state of each instance**.
+- Mutable `static` **does not automatically become persistent data across restarts**. Two JVMs using the same archive **do not automatically share mutable business state**.
+- **Selected archived heap objects** exist in some newer AOT/CDS mechanisms; that **does not turn the archive into a database or business snapshot**.
+- Demos creating `app.jsa`, running with `-XX:SharedArchiveFile` and `-Xshare:off` confirmed identical application behavior on JDK 24.
+- When needing to recover orders, carts, sessions, or counters, **separate application persistence and synchronization** are required.
 
-**Tài liệu chính thức còn hiệu lực:**
+**Valid official documentation:**
 
-1. [Oracle Java SE 26 — java launcher: Application Class Data Sharing](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html#application-class-data-sharing) — CDS archive, lệnh tạo/đọc, giới hạn classpath, log.
-2. [Oracle Java SE 26 — java launcher: Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html#ahead-of-time-cache) — AOT cache từ JDK 24 và artifact chứa lớp/heap object được chọn.
-3. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html) — chia sẻ metadata và memory mapping giữa JVM.
-4. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310) — nguồn gốc AppCDS trong Java 10.
-5. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) — AOT class loading/linking và JDK 24.
-6. [dev.java — CDS and AppCDS](https://dev.java/learn/jvm/cps-appcds/) — hướng dẫn chính thức dành cho người học Java.
+1. [Oracle Java SE 26 — java launcher: Application Class Data Sharing](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html#application-class-data-sharing) — CDS archive, create/read commands, classpath restrictions, logs.
+2. [Oracle Java SE 26 — java launcher: Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html#ahead-of-time-cache) — AOT cache from JDK 24 and artifacts containing selected classes/heap objects.
+3. [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html) — metadata sharing and memory mapping across JVMs.
+4. [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310) — origin of AppCDS in Java 10.
+5. [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483) — AOT class loading/linking and JDK 24.
+6. [dev.java — CDS and AppCDS](https://dev.java/learn/jvm/cps-appcds/) — official guide for Java learners.

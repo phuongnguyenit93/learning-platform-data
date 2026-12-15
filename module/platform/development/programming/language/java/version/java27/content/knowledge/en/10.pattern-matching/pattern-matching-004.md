@@ -1,40 +1,40 @@
-# Guard với `when` và thứ tự ưu tiên các nhánh mẫu
+# Guards with `when` and Pattern Branch Precedence
 
-Trong Java 27, **pattern matching for `switch`** cho phép lựa chọn nhánh theo kiểu và cấu trúc dữ liệu của một giá trị. Từ khóa `when` bổ sung điều kiện **guard** để một mẫu chỉ được chọn khi vừa khớp cấu trúc, vừa thỏa một quy tắc nghiệp vụ. Khi nhiều mẫu có thể khớp cùng một giá trị, **thứ tự nhánh** quyết định kết quả; trình biên dịch còn kiểm tra các trường hợp một nhánh bị nhánh trước bao phủ (*dominance*).
+In Java 27, **pattern matching for `switch`** allows choosing branches by a value's type and data structure. The `when` keyword adds a **guard** condition so that a pattern is selected only when it both matches the structure and satisfies a business rule. When multiple patterns can match the same value, **branch ordering** determines the outcome; the compiler also checks for cases where one branch is completely covered by a preceding branch (*dominance*).
 
-Bài học thuộc chương **Pattern matching** của module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Phần cốt lõi sử dụng **pattern matching for switch** (hoàn tất trong Java 21, JEP 441) và **record patterns** (hoàn tất trong Java 21, JEP 440), đều còn áp dụng trong Java 27. Các ví dụ dưới đây không cần `--enable-preview`. Không sử dụng các phần mở rộng pattern matching cho kiểu nguyên thủy vẫn ở trạng thái preview của Java 27.
+This lesson belongs to the **Pattern matching** chapter of module **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge**. The core material uses **pattern matching for switch** (finalized in Java 21, JEP 441) and **record patterns** (finalized in Java 21, JEP 440), both of which still apply in Java 27. The examples below do not require `--enable-preview`. Primitive pattern matching extensions that remain in preview in Java 27 are not used.
 
-## 1. Từ kiểm tra kiểu đến nhánh có điều kiện
+## 1. From Type Checks to Conditional Branches
 
-Giả sử một hàm nhận `Object` và cần phân biệt chuỗi trống, chuỗi ngắn, chuỗi dài, số nguyên hoặc giá trị khác. Một biểu thức `switch` có thể giải quyết theo thứ tự:
+Suppose a function receives an `Object` and needs to distinguish blank strings, short strings, long strings, integers, or other values. A `switch` expression can resolve this in order:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Thiếu dữ liệu";
-        case String s when s.isBlank() -> "Chuỗi trống";
-        case String s when s.length() <= 5 -> "Chuỗi ngắn: " + s;
-        case String s -> "Chuỗi dài: " + s;
-        case Integer n when n < 0 -> "Số âm";
-        case Integer n -> "Số nguyên: " + n;
-        default -> "Loại dữ liệu khác";
+        case null -> "Missing data";
+        case String s when s.isBlank() -> "Blank string";
+        case String s when s.length() <= 5 -> "Short string: " + s;
+        case String s -> "Long string: " + s;
+        case Integer n when n < 0 -> "Negative number";
+        case Integer n -> "Integer: " + n;
+        default -> "Other data type";
     };
 }
 ```
 
-Đầu vào là `"   "` sẽ vào nhánh “Chuỗi trống”. Đầu vào `"Java"` vào nhánh “Chuỗi ngắn”. `"Java 27"` sẽ vào nhánh “Chuỗi dài”. Với `Integer.valueOf(-2)`, kết quả là “Số âm”. Các nhánh `String s` và `Integer n` không có guard đóng vai trò **trường hợp còn lại** của từng kiểu.
+An input of `"   "` enters the "Blank string" branch. `"Java"` enters "Short string". `"Java 27"` enters "Long string". With `Integer.valueOf(-2)`, the result is "Negative number". The unguarded `String s` and `Integer n` branches act as the **catch-all remaining cases** for each type.
 
-Cần phân biệt:
+It is important to distinguish:
 
-- **Pattern** (mẫu) `String s` kiểm tra giá trị là một `String` không `null` và gán giá trị đó vào biến `s`.
-- **Guard** `when s.isBlank()` là điều kiện bổ sung, được xét **sau khi** mẫu `String s` khớp.
-- **Switch rule** `-> ...` là phần kết quả/hành động được chọn khi cả mẫu và guard cùng thành công.
+- **Pattern** `String s` tests whether the value is a non-`null` `String` and binds that value to variable `s`.
+- **Guard** `when s.isBlank()` is an additional condition evaluated **after** the pattern `String s` matches.
+- **Switch rule** `-> ...` is the result/action selected when both the pattern and the guard succeed.
 
-`when` gắn với một nhãn `case` chứa **pattern**. Nó không phải cách viết thay thế cho `if` ở mọi vị trí và không đặt sau `case` chỉ chứa một hằng đơn lẻ.
+`when` attaches to a `case` label containing a **pattern**. It is not a replacement for `if` in arbitrary places and is not placed after a `case` containing only a single constant.
 
-## 2. Cú pháp `when` và điều kiện guard
+## 2. `when` Syntax and Guard Conditions
 
-Cú pháp thường gặp:
+Common syntax:
 
 ```java
 return switch (value) {
@@ -44,219 +44,219 @@ return switch (value) {
 };
 ```
 
-Ở đây, `someBooleanExpression(item)` phải trả về `boolean` hoặc `Boolean`. Nếu là `Boolean` và bằng `null`, phép unboxing sẽ ném `NullPointerException`. Vì vậy, nên thiết kế guard trả về `boolean` rõ ràng và xử lý dữ liệu có thể `null` ngay trong điều kiện.
+Here, `someBooleanExpression(item)` must return `boolean` or `Boolean`. If it is `Boolean` and equals `null`, unboxing throws `NullPointerException`. Therefore, design guards to return `boolean` explicitly and handle potentially `null` data directly inside the condition.
 
-Quy trình đối với mỗi `case` có guard:
+Flow for each guarded `case`:
 
-1. Thử khớp **pattern** với giá trị selector.
-2. Nếu pattern không khớp, **không đánh giá guard**; xét nhãn kế tiếp.
-3. Nếu pattern khớp, khởi tạo các biến pattern, rồi đánh giá guard.
-4. Nếu guard là `true`, chọn nhánh; nếu là `false`, tiếp tục tìm nhánh khác.
-5. Nếu việc khớp pattern hoặc đánh giá guard ném ngoại lệ, `switch` kết thúc bất thường bằng ngoại lệ đó; Java **không** xem ngoại lệ như `false` để tự chuyển sang nhánh sau.
+1. Attempt to match the **pattern** against the selector value.
+2. If the pattern does not match, **do not evaluate the guard**; check the next label.
+3. If the pattern matches, initialize the pattern variables, then evaluate the guard.
+4. If the guard is `true`, select the branch; if `false`, continue searching other branches.
+5. If pattern matching or guard evaluation throws an exception, the `switch` completes abruptly with that exception; Java does **not** treat an exception as `false` to fall back to the next branch.
 
 ```mermaid
 flowchart TD
-    A["Giá trị đầu vào"] --> B{"Pattern của case khớp?"}
-    B -->|Không| E["Xét case tiếp theo"]
-    B -->|Có| C{"Có guard when?"}
-    C -->|Không| F["Chọn nhánh"]
-    C -->|Có| D{"Guard trả về true?"}
-    D -->|Có| F
-    D -->|Không| E
-    E --> G["Tiếp tục theo thứ tự các case"]
+    A["Input value"] --> B{"Does case pattern match?"}
+    B -->|No| E["Check next case"]
+    B -->|Yes| C{"Has when guard?"}
+    C -->|No| F["Select branch"]
+    C -->|Yes| D{"Guard returns true?"}
+    D -->|Yes| F
+    D -->|No| E
+    E --> G["Continue in case order"]
 ```
 
-Ví dụ guard chứa nhiều điều kiện:
+Example guard with multiple conditions:
 
 ```java
 static String check(Object value) {
     return switch (value) {
         case String s when !s.isBlank() && s.length() <= 20 ->
-            "Nhãn hợp lệ: " + s.strip();
-        case String s -> "Nhãn trống hoặc quá dài";
-        case null -> "Chưa có nhãn";
-        default -> "Không phải chuỗi";
+            "Valid label: " + s.strip();
+        case String s -> "Label is blank or too long";
+        case null -> "No label";
+        default -> "Not a string";
     };
 }
 ```
 
-Toán tử `&&` thực hiện short-circuit; vế phải chỉ được đánh giá khi vế trái đúng. Biến `s` đã được kiểm tra là `String` không `null` trước khi guard chạy. Đối với đầu vào có thể chứa khoảng trắng ở hai đầu, cần quyết định rõ yêu cầu nghiệp vụ: ví dụ này đo độ dài **trước** khi `strip()`, vì thế khoảng trắng vẫn tính vào giới hạn 20 ký tự.
+The `&&` operator performs short-circuit evaluation; the right-hand side is evaluated only when the left-hand side is true. Variable `s` has already been verified as a non-`null` `String` before the guard runs. For inputs that may contain leading/trailing whitespace, decide the business requirement clearly: this example measures length **before** `strip()`, so whitespace still counts toward the 20-character limit.
 
-## 3. Thứ tự `case` là thứ tự ưu tiên thực thi
+## 3. `case` Order Is Execution Priority Order
 
-Đối với giá trị không `null`, Java tìm **nhãn `case` đầu tiên áp dụng được** trong khối `switch`. Khi một nhánh được chọn, các nhánh sau không tiếp tục được xét để chọn kết quả khác. Do đó thứ tự các guard chồng lấn nhau là một phần của quy tắc nghiệp vụ.
+For non-`null` values, Java finds **the first applicable `case` label** in the `switch` block. Once a branch is selected, subsequent branches are not evaluated to choose another result. Thus, the order of overlapping guards is part of the business rules.
 
 ```java
 static String discount(int amount) {
     return switch (Integer.valueOf(amount)) {
-        case Integer n when n >= 2_000_000 -> "Giảm 15%";
-        case Integer n when n >= 500_000 -> "Giảm 5%";
-        case Integer n when n >= 0 -> "Không giảm";
-        case Integer n -> "Số tiền không hợp lệ";
+        case Integer n when n >= 2_000_000 -> "15% discount";
+        case Integer n when n >= 500_000 -> "5% discount";
+        case Integer n when n >= 0 -> "No discount";
+        case Integer n -> "Invalid amount";
     };
 }
 ```
 
-Với `amount = 2_500_000`, cả hai guard đầu đều có thể đúng, nhưng Java chọn **nhánh đầu tiên**, kết quả “Giảm 15%”. Nếu đổi thứ tự và đặt ngưỡng 500.000 trước, kết quả trở thành “Giảm 5%”. Trình biên dịch thường không phát hiện ý nghĩa sai này: cả hai guard đều hợp lệ về kiểu và thứ tự.
+With `amount = 2_500_000`, both of the first two guards could evaluate to true, but Java picks the **first branch**, yielding "15% discount". If you swap the order and put the 500,000 threshold first, the result becomes "5% discount". The compiler usually cannot detect this semantic bug: both guards are valid in type and order.
 
-Khi sắp xếp guard cho các mức độ ưu tiên, hãy:
+When ordering guards for priority levels:
 
-- Xử lý **trường hợp đặc biệt hoặc ưu tiên cao** trước.
-- Đặt điều kiện **hẹp** (như ngưỡng cao) trước điều kiện **rộng** (như ngưỡng thấp).
-- Đặt mẫu **không có guard** làm phương án dự phòng cho cùng một kiểu ở phía sau các mẫu có guard.
-- Dùng một nhánh `default` phù hợp khi cần xử lý các kiểu chưa liệt kê, nhưng nhớ rằng `default` đơn lẻ không xử lý `null`.
+- Handle **special or high-priority cases** first.
+- Place **narrow** conditions (such as higher thresholds) before **broad** conditions (such as lower thresholds).
+- Place the **unguarded** pattern as the fallback for the same type after the guarded patterns.
+- Use an appropriate `default` branch when unlisted types need handling, remembering that a standalone `default` does not handle `null`.
 
-## 4. Dominance: nhánh bị bao phủ bị từ chối khi biên dịch
+## 4. Dominance: Covered Branches Are Rejected at Compile Time
 
-**Dominance** là quy tắc tĩnh xác định một nhãn `case` có bị nhãn đứng trước bao phủ toàn bộ những giá trị nó có thể nhận hay không. Nếu có, nhãn sau là *dominated case label* và trình biên dịch báo lỗi.
+**Dominance** is the static rule determining whether a `case` label is covered for all values it could accept by an earlier label. If so, the later label is a *dominated case label* and the compiler reports an error.
 
-### 4.1. Mẫu kiểu rộng không được đặt trước mẫu kiểu hẹp
+### 4.1. A Broad Type Pattern Must Not Precede a Narrow Type Pattern
 
-Đoạn mã sau **không hợp lệ**:
+The following code is **invalid**:
 
 ```java
-// Ví dụ có chủ ý gây lỗi biên dịch:
+// Deliberate compile-error example:
 // static String bad(Object input) {
 //     return switch (input) {
-//         case CharSequence cs -> "Chuỗi ký tự";
-//         case String s -> "String"; // Bị CharSequence bao phủ.
-//         default -> "Khác";
+//         case CharSequence cs -> "Character sequence";
+//         case String s -> "String"; // Dominated by CharSequence.
+//         default -> "Other";
 //     };
 // }
 ```
 
-Vì `String` triển khai `CharSequence`, mọi `String` đều đã khớp `case CharSequence cs`. Nhánh `case String s` không bao giờ được chọn. Sửa bằng cách đưa kiểu cụ thể trước:
+Because `String` implements `CharSequence`, every `String` already matches `case CharSequence cs`. The `case String s` branch can never be selected. Fix it by placing the specific type first:
 
 ```java
 static String textKind(Object input) {
     return switch (input) {
-        case String s -> "String dài " + s.length();
-        case CharSequence cs -> "CharSequence dài " + cs.length();
-        case null -> "Thiếu dữ liệu";
-        default -> "Kiểu khác";
+        case String s -> "String of length " + s.length();
+        case CharSequence cs -> "CharSequence of length " + cs.length();
+        case null -> "Missing data";
+        default -> "Other type";
     };
 }
 ```
 
-Đây là lý do nên dùng **mẫu con trước, mẫu cha sau** khi những mẫu kiểu có quan hệ kế thừa và không bị guard giới hạn.
+This is why you should place **subtype patterns before supertype patterns** when type patterns have an inheritance relationship and are not restricted by guards.
 
-### 4.2. Nhánh không guard phải nằm sau nhánh cùng mẫu có guard
+### 4.2. An Unguarded Branch Must Come After Guarded Branches of the Same Pattern
 
-Trình biên dịch cũng từ chối đoạn mã sau:
+The compiler also rejects the following code:
 
 ```java
-// Không hợp lệ:
+// Invalid:
 // static String bad(Object input) {
 //     return switch (input) {
-//         case String s -> "Chuỗi";
-//         case String s when s.isBlank() -> "Chuỗi trống"; // Dominated.
-//         default -> "Khác";
+//         case String s -> "String";
+//         case String s when s.isBlank() -> "Blank string"; // Dominated.
+//         default -> "Other";
 //     };
 // }
 ```
 
-`case String s` không có guard nhận mọi chuỗi, nên nhánh kiểm tra chuỗi trống sau nó bị bao phủ hoàn toàn. Cách đúng:
+An unguarded `case String s` accepts every string, so the blank-string branch after it is completely covered. The correct form:
 
 ```java
 static String label(Object input) {
     return switch (input) {
-        case String s when s.isBlank() -> "Chuỗi trống";
-        case String s -> "Chuỗi có nội dung";
-        case null -> "Thiếu";
-        default -> "Giá trị khác";
+        case String s when s.isBlank() -> "Blank string";
+        case String s -> "Non-blank string";
+        case null -> "Missing";
+        default -> "Other value";
     };
 }
 ```
 
-**Ngoại lệ cần biết:** `case String s when true` có guard là hằng `true`, được xem như **không có guard** khi xét dominance. Nó có thể bao phủ các nhãn sau giống như `case String s`. Ngược lại, một guard thông thường như `s.isBlank()` **không** được trình biên dịch coi là bao phủ mọi giá trị của mẫu.
+**Exception to know:** `case String s when true`, whose guard is the constant `true`, is treated as **unguarded** for dominance checking. It can dominate subsequent labels just like `case String s`. By contrast, an ordinary guard like `s.isBlank()` is **not** considered by the compiler to cover every value of the pattern.
 
-### 4.3. Guard trước không đảm bảo compiler sẽ nhận ra mọi quan hệ logic
+### 4.3. An Earlier Guard Does Not Guarantee the Compiler Will Recognize Every Logical Relationship
 
-Ví dụ:
+Example:
 
 ```java
 static String classifyNumber(Integer value) {
     return switch (value) {
-        case null -> "Không có số";
-        case Integer n when n > 0 -> "Số dương";
-        case Integer n when n > 10 -> "Lớn hơn mười";
-        case Integer n -> "Không dương";
+        case null -> "No number";
+        case Integer n when n > 0 -> "Positive number";
+        case Integer n when n > 10 -> "Greater than ten";
+        case Integer n -> "Non-positive";
     };
 }
 ```
 
-Chương trình có thể **biên dịch**, nhưng nhánh “Lớn hơn mười” không bao giờ được chọn: mọi giá trị lớn hơn 10 đã đi vào nhánh `n > 0`. Java không chứng minh mọi quan hệ kéo theo giữa các biểu thức guard tùy ý. Phân tích dominance theo kiểu và mẫu khác với chứng minh tất cả quy tắc nghiệp vụ.
+The program **compiles**, yet the "Greater than ten" branch is never selected: every value greater than 10 already enters the `n > 0` branch. Java does not prove arbitrary logical implications between guard expressions. Dominance analysis based on types and patterns differs from proving all business rules.
 
-Thứ tự đúng nếu cần tách giá trị lớn hơn 10:
+Correct order if values greater than 10 need separation:
 
 ```java
 static String classifyNumberBetter(Integer value) {
     return switch (value) {
-        case null -> "Không có số";
-        case Integer n when n > 10 -> "Lớn hơn mười";
-        case Integer n when n > 0 -> "Số dương từ 1 đến 10";
-        case Integer n -> "Không dương";
+        case null -> "No number";
+        case Integer n when n > 10 -> "Greater than ten";
+        case Integer n when n > 0 -> "Positive from 1 to 10";
+        case Integer n -> "Non-positive";
     };
 }
 ```
 
-## 5. Hằng số, guard và mẫu bao quát
+## 5. Constants, Guards, and Catch-All Patterns
 
-Khi selector có kiểu hỗ trợ các nhãn hằng số, nên đặt **hằng số cụ thể trước, guard tiếp theo, mẫu không guard sau cùng**. Ví dụ với `Integer`:
+When the selector's type supports constant labels, place **specific constants first, guards next, and unguarded patterns last**. Example with `Integer`:
 
 ```java
 static String priority(Integer value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case 42 -> "Giá trị đặc biệt";
-        case 0 -> "Bằng không";
-        case Integer n when n > 0 -> "Số dương khác 42";
-        case Integer n -> "Số âm";
+        case null -> "No value";
+        case 42 -> "Special value";
+        case 0 -> "Zero";
+        case Integer n when n > 0 -> "Positive other than 42";
+        case Integer n -> "Negative number";
     };
 }
 ```
 
-Nếu chuyển `case Integer n when n > 0` lên trước `case 42`, nhãn hằng `42` vẫn có thể hợp lệ theo quy tắc dominance đối với guarded pattern, nhưng khi chạy giá trị 42 sẽ bị nhánh “Số dương khác 42” bắt trước. Mã hợp lệ về cú pháp **không đồng nghĩa** với ưu tiên nghiệp vụ đúng.
+If you move `case Integer n when n > 0` ahead of `case 42`, the constant label `42` may still satisfy the dominance rules with respect to guarded patterns, but at runtime the value 42 will be caught earlier by "Positive other than 42". Syntactically valid code **does not equal** correct business priority.
 
-Ngược lại, nếu đặt `case Integer n` không guard **trước** `case 42`, nhãn hằng phía sau bị bao phủ và dẫn đến lỗi biên dịch.
+Conversely, placing an unguarded `case Integer n` **before** `case 42` causes the constant label below to be covered and results in a compilation error.
 
-Lưu ý phạm vi: với selector `Object`, không tùy tiện thêm `case 42` như cách dành cho selector `Integer`. Tính hợp lệ của nhãn hằng số phụ thuộc kiểu selector và các quy tắc tương thích của `switch`. Ví dụ `priority` chủ ý nhận `Integer`.
+Scope note: with an `Object` selector, do not arbitrarily add `case 42` as you would for an `Integer` selector. Constant label validity depends on the selector type and `switch` compatibility rules. The `priority` example intentionally takes `Integer`.
 
-## 6. `case null`, `default` và tính đầy đủ
+## 6. `case null`, `default`, and Exhaustiveness
 
-Với pattern matching `switch`, xử lý `null` cần được quyết định rõ. `case null` bắt giá trị `null`. **`default` không tự động bắt `null`**: nếu selector có giá trị `null` và khối không có nhãn `case null`, chương trình ném `NullPointerException`.
+With pattern matching `switch`, `null` handling must be decided explicitly. `case null` catches `null`. **`default` does not automatically catch `null`**: if the selector is `null` and the block has no `case null` label, the program throws `NullPointerException`.
 
 ```java
 static String render(Object input) {
     return switch (input) {
-        case null -> "Chưa có dữ liệu";
-        case String s when s.isBlank() -> "Chuỗi rỗng";
+        case null -> "No data yet";
+        case String s when s.isBlank() -> "Blank string";
         case String s -> s;
-        default -> "Đối tượng khác";
+        default -> "Other object";
     };
 }
 ```
 
-Ví dụ trên cho kết quả “Chưa có dữ liệu” khi `input == null`. Nhãn `case String s` không khớp `null`, kể cả khi `String` là kiểu được kiểm tra.
+The example above returns "No data yet" when `input == null`. The `case String s` label does not match `null`, even though `String` is the checked type.
 
-Khi muốn gộp hành vi cho `null` và các giá trị còn lại, có thể dùng cú pháp:
+When you want to combine behavior for `null` and remaining values, you can use:
 
 ```java
 static String renderTogether(Object input) {
     return switch (input) {
-        case String s when !s.isBlank() -> "Chuỗi: " + s;
-        case null, default -> "Không có chuỗi hợp lệ";
+        case String s when !s.isBlank() -> "String: " + s;
+        case null, default -> "No valid string";
     };
 }
 ```
 
-`case null, default` là cách kết hợp hợp lệ; không dùng `case null, String s`. Nếu chọn gộp `null` với nhánh còn lại, hãy chắc rằng nghiệp vụ thật sự xem hai tình huống này tương đương.
+`case null, default` is a valid combination; do not use `case null, String s`. If you choose to combine `null` with the fallback branch, make sure business logic truly treats those two situations as equivalent.
 
-### 6.1. Switch expression phải bao phủ mọi giá trị hợp lệ
+### 6.1. Switch Expressions Must Cover All Valid Values
 
-`switch` **expression** phải có nhãn bảo đảm tính đầy đủ (*exhaustiveness*) theo kiểm tra tĩnh của Java. Thông thường, với selector `Object` và một số mẫu kiểu cụ thể, dùng `default` để xử lý các kiểu khác.
+A `switch` **expression** must have labels ensuring *exhaustiveness* under Java's static checks. Typically, with an `Object` selector and a few specific type patterns, use `default` to handle other types.
 
-Đối với selector thuộc **sealed hierarchy**, các mẫu có thể bao phủ toàn bộ những kiểu con được cho phép, vì vậy không nhất thiết cần `default`:
+For a selector belonging to a **sealed hierarchy**, patterns can cover all permitted subtypes, so `default` is not necessarily required:
 
 ```java
 sealed interface Decision permits Approved, Rejected {}
@@ -265,17 +265,17 @@ record Rejected(String reason) implements Decision {}
 
 static String summary(Decision decision) {
     return switch (decision) {
-        case Approved a -> "Đã duyệt " + a.id();
-        case Rejected r -> "Từ chối: " + r.reason();
+        case Approved a -> "Approved " + a.id();
+        case Rejected r -> "Rejected: " + r.reason();
     };
 }
 ```
 
-Với `decision == null`, ví dụ trên vẫn ném `NullPointerException`. Tính đầy đủ theo các lớp con **khác** với việc xử lý `null`. Nếu thêm một subtype vào sealed hierarchy và biên dịch lại mã nguồn, trình biên dịch có thể yêu cầu cập nhật switch expression; vì vậy không nên dùng `default` chỉ để che đi những trường hợp nghiệp vụ lẽ ra phải được xử lý tường minh.
+With `decision == null`, the example above still throws `NullPointerException`. Exhaustiveness over subclasses is **distinct** from `null` handling. If a new subtype is added to the sealed hierarchy and the source code is recompiled, the compiler can require updating the switch expression; therefore, do not use `default` merely to hide business cases that should be handled explicitly.
 
-## 7. Guard với record pattern
+## 7. Guards with Record Patterns
 
-**Record pattern** cho phép giải cấu trúc một record ngay trong nhãn `case`. Các biến thành phần được dùng trong `when` để diễn đạt ràng buộc chi tiết hơn.
+A **record pattern** allows deconstructing a record directly in a `case` label. Component variables can be used in `when` to express finer-grained constraints.
 
 ```java
 record Point(int x, int y) {}
@@ -283,26 +283,26 @@ record Point(int x, int y) {}
 static String position(Object value) {
     return switch (value) {
         case Point(int x, int y) when x == 0 && y == 0 ->
-            "Gốc tọa độ";
+            "Origin";
         case Point(int x, int y) when x == 0 ->
-            "Nằm trên trục tung";
+            "On the Y-axis";
         case Point(int x, int y) when y == 0 ->
-            "Nằm trên trục hoành";
+            "On the X-axis";
         case Point(int x, int y) ->
-            "Điểm ở vị trí khác";
-        case null -> "Không có điểm";
-        default -> "Không phải Point";
+            "Point elsewhere";
+        case null -> "No point";
+        default -> "Not a Point";
     };
 }
 ```
 
-`Point(0, 0)` khớp cả điều kiện “trục tung” lẫn “trục hoành”, nhưng nhánh **gốc tọa độ** đứng đầu nên được chọn. Với `Point(0, 7)`, nhánh đầu tiên sai và nhánh “trục tung” đúng. Với `Point(3, 0)`, nhánh “trục hoành” được chọn.
+`Point(0, 0)` satisfies both the "Y-axis" and "X-axis" conditions, but the **Origin** branch comes first and is selected. With `Point(0, 7)`, the first branch is false and "On the Y-axis" is true. With `Point(3, 0)`, "On the X-axis" is selected.
 
-Các mẫu `Point(int x, int y)` trong từng nhãn độc lập: biến `x` và `y` tồn tại trong phạm vi guard và thân nhánh tương ứng. Nếu một record pattern không khớp, guard của nhánh đó không chạy. Trong trường hợp mẫu lồng nhau, cần phân biệt việc không khớp với lỗi phát sinh khi thực hiện deconstruction; một exception khi khớp pattern không làm Java tự thử nhánh tiếp theo.
+The `Point(int x, int y)` patterns in each label are independent: variables `x` and `y` exist within the scope of their respective guard and branch body. If a record pattern does not match, that branch's guard does not run. With nested patterns, distinguish a non-match from an error raised during deconstruction; an exception during pattern matching does not make Java try the next branch.
 
-## 8. Ví dụ chạy hoàn chỉnh trên Java 27
+## 8. Complete Runnable Example on Java 27
 
-Tạo một tệp tên `GuardPriorityDemo.java`:
+Create a file named `GuardPriorityDemo.java`:
 
 ```java
 public class GuardPriorityDemo {
@@ -310,22 +310,22 @@ public class GuardPriorityDemo {
 
     static String describe(Object value) {
         return switch (value) {
-            case null -> "Thiếu dữ liệu";
+            case null -> "Missing data";
             case Point(int x, int y) when x == 0 && y == 0 ->
-                "Gốc tọa độ";
+                "Origin";
             case Point(int x, int y) when x == 0 ->
-                "Trục tung";
+                "Y-axis";
             case Point(int x, int y) when y == 0 ->
-                "Trục hoành";
+                "X-axis";
             case Point(int x, int y) ->
-                "Điểm khác";
+                "Other point";
             case String s when s.isBlank() ->
-                "Chuỗi trống";
+                "Blank string";
             case String s when s.length() <= 5 ->
-                "Chuỗi ngắn";
+                "Short string";
             case String s ->
-                "Chuỗi dài";
-            default -> "Không hỗ trợ";
+                "Long string";
+            default -> "Unsupported";
         };
     }
 
@@ -349,32 +349,32 @@ public class GuardPriorityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --version
 java GuardPriorityDemo.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Gốc tọa độ
-Trục tung
-Trục hoành
-Điểm khác
-Chuỗi trống
-Chuỗi ngắn
-Chuỗi dài
-Thiếu dữ liệu
-Không hỗ trợ
+Origin
+Y-axis
+X-axis
+Other point
+Blank string
+Short string
+Long string
+Missing data
+Unsupported
 ```
 
-Ví dụ chỉ dùng record pattern, `when` và switch expression đã chính thức trong Java 27. Người học có thể hoán đổi hai guard `Point` để quan sát sự thay đổi thứ tự ưu tiên trong những trường hợp điều kiện giao nhau.
+The example uses only record patterns, `when`, and switch expressions that are official in Java 27. You can swap two `Point` guards to observe how priority changes when conditions overlap.
 
-## 9. Phân biệt `when` với `instanceof` và `if`
+## 9. Distinguishing `when` from `instanceof` and `if`
 
-Guard `when` dành cho nhãn `case` có pattern. Khi chỉ cần kiểm tra một đối tượng, pattern matching với `instanceof` kết hợp `&&` thường đơn giản hơn:
+The `when` guard is for `case` labels with patterns. When only testing a single object, pattern matching with `instanceof` combined with `&&` is often simpler:
 
 ```java
 static boolean validName(Object value) {
@@ -382,62 +382,62 @@ static boolean validName(Object value) {
 }
 ```
 
-Không viết `value instanceof String s when !s.isBlank()`: cú pháp `when` đó không hợp lệ sau `instanceof`. Khi có nhiều kiểu hoặc nhiều quy tắc kết quả khác nhau, `switch` với guarded cases giúp thể hiện cả thứ tự lẫn các trường hợp dự phòng trên cùng một cấu trúc.
+Do not write `value instanceof String s when !s.isBlank()`: that `when` syntax is invalid after `instanceof`. When there are multiple types or multiple distinct outcome rules, `switch` with guarded cases expresses both priority order and fallback cases in one structure.
 
-Với `if / else if`, bạn có thể biểu diễn những điều kiện tương tự, nhưng phải lặp lại kiểm tra kiểu và chú ý phạm vi biến. Chọn `switch` khi các nhánh cùng phân loại **một selector**, cần danh sách kết quả rõ ràng và muốn trình biên dịch kiểm tra dominance/exhaustiveness theo quy tắc `switch`.
+With `if / else if`, you can express similar conditions, but you must repeat type checks and watch variable scoping. Choose `switch` when branches classify **one selector**, need a clear list of outcomes, and want the compiler to check dominance/exhaustiveness under `switch` rules.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Tình huống | Hậu quả | Cách xử lý |
+| Situation | Consequence | How to Handle |
 |---|---|---|
-| Đặt `case String s` trước `case String s when ...` | Lỗi dominance: nhánh guard bị bao phủ | Đặt guarded case trước unguarded fallback |
-| Đặt `CharSequence` trước `String` không guard | Lỗi dominance: kiểu rộng che kiểu hẹp | Sắp xếp kiểu cụ thể trước |
-| Đặt guard rộng `n > 0` trước guard hẹp `n > 10` | Mã có thể biên dịch nhưng nhánh hẹp không bao giờ chạy | Xếp điều kiện có ưu tiên cao trước |
-| Đặt hằng `42` sau guard `n > 0` | Có thể vào nhánh dương trước nhánh đặc biệt | Ưu tiên hằng cụ thể trước |
-| Trông đợi `default` bắt `null` | Có thể ném `NullPointerException` | Thêm `case null` hoặc `case null, default` |
-| Dùng `when` sau `instanceof` | Không hợp lệ về cú pháp | Dùng `instanceof Type x && condition(x)` |
-| Guard trả về `Boolean` bằng `null` | Unboxing gây `NullPointerException` | Trả về `boolean` hoặc xử lý `null` an toàn |
-| Guard có tác dụng phụ như ghi dữ liệu, thay đổi trạng thái | Kết quả phụ thuộc thứ tự thử nhánh và khó kiểm thử | Giữ guard thuần kiểm tra, đặt tác vụ trong nhánh được chọn |
-| Dùng pattern dành cho primitive selector chưa ổn định | Cần bật preview; API/cú pháp có thể thay đổi | Dùng các kiểu selector và pattern đã chính thức trong Java 27 |
-| Tưởng rằng `switch` expression bao phủ subtype là đã xử lý `null` | Nhầm exhaustiveness với null handling | Quy định `null` riêng theo hợp đồng của phương thức |
+| Placing `case String s` before `case String s when ...` | Dominance error: guarded branch is covered | Place guarded cases before unguarded fallback |
+| Placing unguarded `CharSequence` before `String` | Dominance error: broad type shadows narrow type | Order specific types first |
+| Placing broad guard `n > 0` before narrow guard `n > 10` | Code may compile, but narrow branch never runs | Order higher-priority conditions first |
+| Placing constant `42` after guard `n > 0` | Can enter the positive branch before the special case | Prioritize specific constants first |
+| Expecting `default` to catch `null` | Can throw `NullPointerException` | Add `case null` or `case null, default` |
+| Using `when` after `instanceof` | Syntactically invalid | Use `instanceof Type x && condition(x)` |
+| Guard returns `Boolean` equal to `null` | Unboxing causes `NullPointerException` | Return `boolean` or handle `null` safely |
+| Guard has side effects like writing data or mutating state | Outcome depends on branch evaluation order and is hard to test | Keep guards pure checks; put actions in the selected branch |
+| Using patterns for unstable primitive selectors | Requires enabling preview; API/syntax may change | Use selector types and patterns that are official in Java 27 |
+| Assuming a `switch` expression covering subtypes handles `null` | Confuses exhaustiveness with null handling | Define `null` separately per the method contract |
 
-## 11. Kiểm thử thứ tự nhánh và giá trị biên
+## 11. Testing Branch Order and Boundary Values
 
-Khi kiểm thử hàm có guard, hãy chọn cả giá trị khớp **nhiều guard** và giá trị không khớp guard nào của một kiểu.
+When testing a function with guards, choose both values matching **multiple guards** and values matching no guard for a given type.
 
-| Đầu vào | Kết quả dự kiến trong `GuardPriorityDemo.describe` | Quy tắc được kiểm tra |
+| Input | Expected Result in `GuardPriorityDemo.describe` | Rule Tested |
 |---|---|---|
-| `new Point(0, 0)` | `Gốc tọa độ` | Giao nhau giữa guard trục tung và trục hoành |
-| `new Point(0, 1)` | `Trục tung` | Guard đầu sai, guard thứ hai đúng |
-| `new Point(1, 0)` | `Trục hoành` | Guard thứ ba đúng |
-| `new Point(1, 1)` | `Điểm khác` | Fallback unguarded cùng kiểu |
-| `"  "` | `Chuỗi trống` | Chuỗi trắng được bắt trước kiểm tra độ dài |
-| `""` | `Chuỗi trống` | Chuỗi rỗng |
-| `"Java"` | `Chuỗi ngắn` | Độ dài dưới hoặc bằng 5 |
-| `"Java 27"` | `Chuỗi dài` | Độ dài lớn hơn 5 |
-| `null` | `Thiếu dữ liệu` | Nhãn null tường minh |
-| `Integer.valueOf(10)` | `Không hỗ trợ` | Kiểu không có mẫu riêng |
+| `new Point(0, 0)` | `Origin` | Intersection of Y-axis and X-axis guards |
+| `new Point(0, 1)` | `Y-axis` | First guard false, second guard true |
+| `new Point(1, 0)` | `X-axis` | Third guard true |
+| `new Point(1, 1)` | `Other point` | Unguarded fallback for the same type |
+| `"  "` | `Blank string` | Whitespace string caught before length check |
+| `""` | `Blank string` | Empty string |
+| `"Java"` | `Short string` | Length less than or equal to 5 |
+| `"Java 27"` | `Long string` | Length greater than 5 |
+| `null` | `Missing data` | Explicit null label |
+| `Integer.valueOf(10)` | `Unsupported` | Type without a dedicated pattern |
 
-Một bài kiểm tra hữu ích khác là hoán đổi thứ tự các nhánh guarded cùng kiểu rồi xác nhận kết quả thay đổi đúng như dự đoán. Các kiểm thử giá trị biên như độ dài 5/6 hoặc ngưỡng 10/11 cũng giúp phát hiện lỗi dùng `<` thay vì `<=`.
+Another useful test is swapping the order of guarded branches for the same type and verifying that results change as expected. Boundary-value tests such as lengths 5/6 or thresholds 10/11 also catch `<` vs. `<=` bugs.
 
-## 12. Checklist thiết kế nhánh `when` rõ ràng
+## 12. Checklist for Designing Clear `when` Branches
 
-1. Xác định rõ **selector** thuộc kiểu nào và có thể là `null` không.
-2. Liệt kê các trường hợp đặc biệt, mức ưu tiên và những điều kiện có thể chồng lấn.
-3. Đặt **hằng cụ thể và mẫu con** trước các mẫu tổng quát.
-4. Với một kiểu, đặt **guarded cases** trước **unguarded fallback**.
-5. Bảo đảm guard chỉ đọc và kiểm tra dữ liệu; không dựa vào tác dụng phụ giữa những nhánh.
-6. Xem xét `case null` và `default` theo đúng hợp đồng, không đồng nhất chúng.
-7. Kiểm tra tình huống bị trình biên dịch báo **dominance**, đồng thời tự kiểm thử những ưu tiên logic mà compiler không thể chứng minh.
-8. Với switch expression, bảo đảm các kiểu/giá trị hợp lệ được xử lý đầy đủ; cân nhắc sealed hierarchy để phát hiện thiếu nhánh khi mô hình dữ liệu thay đổi.
+1. Clearly identify the **selector**'s type and whether it can be `null`.
+2. List special cases, priority levels, and potentially overlapping conditions.
+3. Place **specific constants and subtype patterns** before general patterns.
+4. For a single type, place **guarded cases** before the **unguarded fallback**.
+5. Ensure guards only read and inspect data; do not rely on side effects across branches.
+6. Treat `case null` and `default` according to contract without conflating them.
+7. Watch for compiler-reported **dominance** errors while independently testing logical priorities the compiler cannot prove.
+8. For switch expressions, ensure valid types/values are exhaustively handled; consider sealed hierarchies to catch missing branches when the data model evolves.
 
-Quy tắc thực hành có thể ghi nhớ: **mẫu cụ thể → guard ưu tiên cao → guard rộng hơn → mẫu không guard → trường hợp còn lại**, với nhánh `null` được xử lý rõ ràng nếu đầu vào có thể thiếu. Thứ tự thực tế phải phản ánh ý nghĩa nghiệp vụ; bộ kiểm tra dominance của Java chỉ hỗ trợ phát hiện một phần lỗi thứ tự.
+A practical rule of thumb to remember: **specific patterns → high-priority guards → broader guards → unguarded pattern → remaining cases**, with `null` handled explicitly if input may be absent. Actual ordering must reflect business intent; Java's dominance checker only catches part of ordering errors.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Java SE 27 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html): hướng dẫn `when`, dominance, phạm vi biến mẫu và `case null`.
-- [Java Language Specification, Java SE 27 — §14.11: The switch Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.11): khối switch, tính đầy đủ và chọn nhãn tại runtime.
-- [Java Language Specification, Java SE 27 — §14.30: Patterns](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): cách khớp mẫu, tính áp dụng và quan hệ dominance.
-- [Java Language Specification, Java SE 27 — §6.3.3: Scope for Pattern Variables in case Labels](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3.3): phạm vi của biến pattern trong guard và thân case.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): tính năng chính thức từ JDK 21.
-- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): record deconstruction patterns, chính thức từ JDK 21.
+- [Java SE 27 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html): guide to `when`, dominance, pattern variable scope, and `case null`.
+- [Java Language Specification, Java SE 27 — §14.11: The switch Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.11): switch blocks, exhaustiveness, and runtime label selection.
+- [Java Language Specification, Java SE 27 — §14.30: Patterns](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): pattern matching, applicability, and dominance relationships.
+- [Java Language Specification, Java SE 27 — §6.3.3: Scope for Pattern Variables in case Labels](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3.3): scope of pattern variables in guards and case bodies.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): official feature since JDK 21.
+- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): record deconstruction patterns, official since JDK 21.

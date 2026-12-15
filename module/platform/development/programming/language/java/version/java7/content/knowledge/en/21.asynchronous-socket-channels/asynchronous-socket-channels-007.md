@@ -1,45 +1,45 @@
-# Java 7 — Kênh mạng bất đồng bộ: AsynchronousChannelGroup và luồng xử lý callback
+# Java 7 — Asynchronous Network Channels: AsynchronousChannelGroup and Callback Execution Threads
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-`AsynchronousChannelGroup` là thành phần NIO.2 dùng để **gom các asynchronous network channels nhằm chia sẻ tài nguyên xử lý I/O và các completion handlers**. Nó không chỉ là tên đặt cho một nhóm socket; group có **thread pool** liên quan, quy tắc dispatch callback và vòng đời shutdown/termination riêng.
+`AsynchronousChannelGroup` is the NIO.2 component used to **group asynchronous network channels so they share I/O processing resources and completion handlers**. It is not merely a label for a set of sockets; a group owns an associated **thread pool**, callback dispatch rules, and its own shutdown/termination lifecycle.
 
-Khi viết server với `AsynchronousServerSocketChannel` và `AsynchronousSocketChannel`, người lập trình thường bối rối:
+When writing servers with `AsynchronousServerSocketChannel` and `AsynchronousSocketChannel`, developers often get confused:
 
-- Callback `CompletionHandler.completed(...)` được thực thi trên **thread nào**? Có phải thread đã gọi `read` hoặc `accept`?
-- Đặt group có **2 threads** thì có đúng 2 connections tối đa không?
-- Tại sao callback có thể hoàn thành “ngay lập tức”, và trường hợp nào có **inline execution**?
-- Khi dùng `withFixedThreadPool`, `withCachedThreadPool` hoặc `withThreadPool` thì quyền sở hữu executor và chính sách shutdown khác nhau thế nào?
-- `group.shutdown()` có **đóng các socket ngay** không? Phân biệt `isShutdown()` với `isTerminated()`.
-- Vì sao không nên `Future.get()`, `Thread.sleep()` hoặc gọi DB chậm trực tiếp trong handler?
-- Một socket được `accept` từ listener thuộc group nào?
-- Mặc định khi mở channel mà không chỉ rõ group sẽ thế nào?
+- On **which thread** does `CompletionHandler.completed(...)` run? Is it the thread that called `read` or `accept`?
+- If a group is configured with **2 threads**, does that limit the server to 2 connections maximum?
+- Why can a callback complete "immediately," and when does **inline execution** happen?
+- How do executor ownership and shutdown policies differ across `withFixedThreadPool`, `withCachedThreadPool`, and `withThreadPool`?
+- Does `group.shutdown()` **close sockets immediately**? How do `isShutdown()` and `isTerminated()` differ?
+- Why shouldn't you call `Future.get()`, `Thread.sleep()`, or slow DB queries directly inside a handler?
+- Which group does a socket accepted from a listener belong to?
+- What happens by default when opening a channel without specifying a group?
 
-Bài học đi từ hợp đồng chính thức của Java NIO.2, qua ví dụ chạy được trên **Java 17+**, rồi đến cách thiết kế thread pool và shutdown cho ứng dụng thực tế. API có từ **Java 7**, vẫn được dùng trong Java SE 17+; không dùng lớp nội bộ hoặc kiến thức lỗi thời.
+This lesson moves from the official Java NIO.2 contract, through runnable examples on **Java 17+**, to thread-pool and shutdown design for real applications. The API has existed since **Java 7** and remains in use in Java SE 17+; no internal classes or obsolete knowledge are used.
 
-## 2. AsynchronousChannelGroup là gì — và không phải là gì?
+## 2. What AsynchronousChannelGroup Is — and Is Not
 
-Theo Java SE 17, `AsynchronousChannelGroup` là một **nhóm asynchronous channels để chia sẻ tài nguyên**. Group bao gói cơ chế:
+According to Java SE 17, `AsynchronousChannelGroup` is a **grouping of asynchronous channels for the purpose of resource sharing**. A group encapsulates the mechanisms to:
 
-1. Xử lý các **I/O events** từ các channels được bind vào group.
-2. Dispatch kết quả tới `CompletionHandler` của những asynchronous operations.
-3. Chạy các tác vụ phụ trợ cần thiết để triển khai asynchronous I/O.
-4. Quản lý **thread pool** và vòng đời của pool đó thông qua group.
+1. Process **I/O events** from channels bound to the group.
+2. Dispatch results to the `CompletionHandler`s of asynchronous operations.
+3. Run auxiliary tasks needed to implement asynchronous I/O.
+4. Manage a **thread pool** and that pool's lifecycle via the group.
 
-Sơ đồ logic:
+Logical diagram:
 
 ```text
 AsynchronousChannelGroup
 ├── Thread pool: aio-worker-1, aio-worker-2, ...
-│   ├── xử lý I/O events của provider
-│   ├── dispatch CompletionHandler.completed/failed
-│   └── tác vụ hỗ trợ asynchronous I/O
+│   ├── processes provider I/O events
+│   ├── dispatches CompletionHandler.completed/failed
+│   └── runs supporting asynchronous I/O tasks
 │
 ├── AsynchronousServerSocketChannel (listener)
-│   └── accept() ─► callback nhận connected child
+│   └── accept() ─► callback receives connected child
 │                      │
 │                      ▼
-│                AsynchronousSocketChannel (accepted child, cùng group)
+│                AsynchronousSocketChannel (accepted child, same group)
 │                    ├── read()  ─► callback
 │                    └── write() ─► callback
 │
@@ -47,34 +47,34 @@ AsynchronousChannelGroup
     └── connect() ─► callback
 ```
 
-**Không phải**:
+**It is NOT**:
 
-- Một danh sách socket có API “lấy tất cả thành viên”: `AsynchronousChannelGroup` không cung cấp collection public để iterate mọi channel.
-- Một thread-per-connection executor: một group có thể quản lý **nhiều channels hơn số pooled threads**.
-- Một đơn vị đảm bảo mỗi connection luôn được xử lý bởi **cùng một thread cố định** (*thread affinity*); Java chỉ bảo đảm callback chạy trên **một thread thuộc pool của group**.
-- Một HTTP/TCP request scheduler cấp nghiệp vụ: group quản lý I/O/callback, còn parsing, rate limit, database và business requests cần tầng điều phối riêng.
-- Một đối tượng `AutoCloseable`: group có `shutdown()`, `shutdownNow()`, `awaitTermination()`, **không** có `close()` theo API Java SE 17.
+- A list of sockets with a "get all members" API: `AsynchronousChannelGroup` exposes no public collection to iterate over every channel.
+- A thread-per-connection executor: one group can manage **far more channels than pooled threads**.
+- A unit guaranteeing each connection is always handled by **the same fixed thread** (*thread affinity*); Java only guarantees the callback runs on **a thread from the group's pool**.
+- A business-level HTTP/TCP request scheduler: the group manages I/O/callbacks, while parsing, rate limiting, databases, and business requests require a separate orchestration layer.
+- An `AutoCloseable` object: a group has `shutdown()`, `shutdownNow()`, and `awaitTermination()`, **not** `close()` in the Java SE 17 API.
 
-## 3. Những lớp và mối quan hệ cần nhớ
+## 3. Classes and Relationships to Remember
 
-| API | Vai trò | Cần nhớ |
+| API | Role | Key Point |
 | --- | --- | --- |
-| `AsynchronousChannelGroup` | Chia sẻ cơ chế I/O và thread pool; quản lý shutdown | Có group mặc định và group tạo riêng |
-| `AsynchronousServerSocketChannel.open(group)` | Tạo listener gắn với group | Cần `bind(...)` trước `accept` |
-| `AsynchronousSocketChannel.open(group)` | Tạo socket client gắn với group | Socket mới chưa connected |
-| `AsynchronousServerSocketChannel.accept(...)` | Nhận connection theo Future/handler | Accepted channel **cùng group** với listener |
-| `AsynchronousSocketChannel.connect/read/write(...)` | I/O bất đồng bộ của socket | Completion qua Future/handler |
-| `CompletionHandler<V,A>` | Tiêu thụ success/failure của operation | Callback chạy trên group pool |
-| `AsynchronousChannelProvider` | Provider tạo group và channel | Phải tương thích với group |
-| `ThreadFactory` | Tạo pooled threads; tên/daemon/exception policy | Không dùng tên thread làm định danh request |
-| `ExecutorService` | Executor có thể được giao cho group | Không shutdown riêng khi group còn sống |
-| `ShutdownChannelGroupException` | Không thể bind channel mới vào group đã shutdown | Khác lỗi đóng một channel hiện có |
+| `AsynchronousChannelGroup` | Shares I/O mechanisms and thread pool; manages shutdown | There is a default group and custom-created groups |
+| `AsynchronousServerSocketChannel.open(group)` | Creates a listener bound to the group | Must call `bind(...)` before `accept` |
+| `AsynchronousSocketChannel.open(group)` | Creates a client socket bound to the group | New socket is not yet connected |
+| `AsynchronousServerSocketChannel.accept(...)` | Accepts a connection via Future/handler | Accepted channel belongs to the **same group** as the listener |
+| `AsynchronousSocketChannel.connect/read/write(...)` | Socket asynchronous I/O | Completion via Future/handler |
+| `CompletionHandler<V,A>` | Consumes operation success/failure | Callback runs on the group pool |
+| `AsynchronousChannelProvider` | Provider creating groups and channels | Must match the group |
+| `ThreadFactory` | Creates pooled threads; name/daemon/exception policy | Do not use thread names as request IDs |
+| `ExecutorService` | Executor that may be handed to a group | Do not shut down separately while group is alive |
+| `ShutdownChannelGroupException` | Cannot bind new channel to a shut-down group | Distinct from closing an existing channel |
 
-**Phạm vi của group trong bài:** network asynchronous channels, đặc biệt TCP. `AsynchronousFileChannel` có overload `open(Path, Set, ExecutorService, FileAttribute...)` riêng; không truyền một `AsynchronousChannelGroup` vào `AsynchronousFileChannel.open` như đối với socket. Đừng gom lẫn hai kiểu API vì chúng đều có tiền tố “Asynchronous”.
+**Scope of groups in this lesson:** asynchronous network channels, specifically TCP. `AsynchronousFileChannel` has its own `open(Path, Set, ExecutorService, FileAttribute...)` overload; never pass an `AsynchronousChannelGroup` to `AsynchronousFileChannel.open` as with sockets. Do not conflate the two APIs just because both share the `"Asynchronous"` prefix.
 
-## 4. Cách tạo group: cố định, co giãn và dùng pool có sẵn
+## 4. Creating a Group: Fixed, Elastic, and Custom Pools
 
-Java SE 17 cung cấp ba factory methods quan trọng:
+Java SE 17 provides three important factory methods:
 
 ```java
 AsynchronousChannelGroup.withFixedThreadPool(
@@ -87,9 +87,9 @@ AsynchronousChannelGroup.withThreadPool(
     ExecutorService executor);
 ```
 
-Đây là **chữ ký rút gọn để đọc API**, không phải code gọi độc lập. Cả ba có thể ném `IOException` khi không khởi tạo được group; một số tham số không hợp lệ có thể ném ngoại lệ như `IllegalArgumentException`.
+These are **simplified signatures for reading the API**, not standalone runnable calls. All three can throw `IOException` if group creation fails; invalid arguments can throw exceptions like `IllegalArgumentException`.
 
-### 4.1. withFixedThreadPool: giới hạn pooled threads xử lý việc của group
+### 4.1. withFixedThreadPool: Bounded Pooled Threads for Group Work
 
 ```java
 ThreadFactory threads = Executors.defaultThreadFactory();
@@ -97,13 +97,13 @@ AsynchronousChannelGroup group =
         AsynchronousChannelGroup.withFixedThreadPool(2, threads);
 ```
 
-Đây là snippet Java 17+ **trong phương thức**, cần imports NIO/concurrent và xử lý `IOException`. `2` là số **threads active tối đa để xử lý tác vụ của group tại một thời điểm** theo hợp đồng factory, **không phải** giới hạn 2 sockets và cũng không phải “mỗi socket một thread”.
+This is an **in-method** Java 17+ snippet requiring NIO/concurrent imports and `IOException` handling. `2` is the maximum number of **active threads processing group tasks at a time** per factory contract, **not** a limit of 2 sockets and not "one thread per socket."
 
-Với group cố định, hãy chọn kích thước dựa trên tải I/O, callback duration, khả năng mở rộng và benchmark. Callback bị chặn lâu trên cả hai threads có thể trì hoãn handling của nhiều channels khác.
+With a fixed group, choose the size based on I/O load, callback duration, scalability, and benchmarks. Long-blocking callbacks occupying both threads can delay handling for many other channels.
 
-`withFixedThreadPool(0, factory)` không hợp lệ và ném `IllegalArgumentException`.
+`withFixedThreadPool(0, factory)` is invalid and throws `IllegalArgumentException`.
 
-### 4.2. withCachedThreadPool: executor có thể tạo threads khi cần
+### 4.2. withCachedThreadPool: Executor That Can Create Threads as Needed
 
 ```java
 ExecutorService executor = Executors.newCachedThreadPool();
@@ -111,11 +111,11 @@ AsynchronousChannelGroup group =
         AsynchronousChannelGroup.withCachedThreadPool(executor, 0);
 ```
 
-Đây là snippet trong phương thức. `initialSize` có thể được provider dùng như **hint** về số tác vụ ban đầu, không phải giới hạn threads hay số channels. Giá trị âm có nghĩa provider chọn mặc định theo implementation; `0` là hint hợp lệ.
+This is an in-method snippet. `initialSize` may be used by the provider as a **hint** for the initial number of tasks, not a cap on threads or channels. A negative value lets the provider pick an implementation default; `0` is a valid hint.
 
-**Điều rất quan trọng:** executor truyền vào đây được thiết kế để group sử dụng **độc quyền**. Khi group termination, group sẽ shutdown executor theo hợp đồng. Tự `executor.shutdown()` khi group còn sống dẫn đến **hành vi không được đặc tả**. Nếu cần chia sẻ executor với business workers, đừng giao nó cho group mà vẫn mong các subsystem khác tự quản lý shutdown.
+**Critical point:** the executor passed here is intended for the group's **exclusive** use. When the group terminates, the group shuts down the executor per contract. Calling `executor.shutdown()` externally while the group is still alive leads to **unspecified behavior**. If you need to share an executor with business workers, do not hand it to a group while expecting other subsystems to manage its shutdown.
 
-### 4.3. withThreadPool: executor người dùng cung cấp
+### 4.3. withThreadPool: User-Supplied Executor
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -123,26 +123,26 @@ AsynchronousChannelGroup group =
         AsynchronousChannelGroup.withThreadPool(executor);
 ```
 
-Đây là snippet trong phương thức; nó không làm `executor` trở thành pool “độc lập” mà caller được shutdown tùy ý. Group được phép dùng executor để dispatch completion events và quản lý shutdown của executor khi group termination.
+This is an in-method snippet; it does not leave `executor` as an "independent" pool that the caller can shut down arbitrarily. The group is permitted to use the executor to dispatch completion events and manage shutting down the executor when the group terminates.
 
-Javadoc Java SE 17 yêu cầu thận trọng khi cấu hình: executor **nên hỗ trợ direct handoff hoặc hàng đợi không giới hạn**; thread gọi `execute` **không được tự chạy task inline ngay tại lời gọi** (*caller-runs executor* là thiết kế không phù hợp ở đây). Provider có thể áp thêm ràng buộc.
+The Java SE 17 Javadoc urges caution when configuring this: the executor **should support direct handoff or unbounded queuing**; the thread calling `execute` **must not run the task inline directly at the call site** (*a caller-runs executor* is an inappropriate design here). Providers may impose additional constraints.
 
-**Không tự áp dụng bounded ThreadPoolExecutor với chính sách CallerRunsPolicy** cho group mà không nghiên cứu hợp đồng/provider. Nếu cần backpressure ở tầng business, giới hạn **số requests/bytes đang chờ** ở ứng dụng; đừng làm group pool từ chối những task cần để xử lý I/O completion.
+**Do not blindly supply a bounded `ThreadPoolExecutor` with `CallerRunsPolicy`** to a group without checking the contract/provider. If business-layer backpressure is needed, bound **pending requests/bytes** at the application layer; never make the group pool reject tasks needed to dispatch I/O completions.
 
-### 4.4. Chọn factory nào?
+### 4.4. Which Factory Should You Choose?
 
-| Cách tạo | Sở hữu pool | Đặc tính chính | Điều cần tránh |
+| Creation Method | Pool Ownership | Key Characteristics | What to Avoid |
 | --- | --- | --- | --- |
-| `withFixedThreadPool(n, factory)` | Group tạo/quản lý pool qua ThreadFactory | Có giới hạn số threads xử lý group tasks | Callback chậm làm nghẽn pool |
-| `withCachedThreadPool(executor, initialSize)` | Executor cung cấp ngoài nhưng **dành riêng cho group**, group shutdown | Có thể tạo threads khi cần; initialSize là hint | Shutdown executor từ ngoài |
-| `withThreadPool(executor)` | Executor dành riêng cho group, group shutdown | Tùy chỉnh executor phù hợp hợp đồng | CallerRunsPolicy, queue không tương thích, chia sẻ ownership |
-| Mặc định, không truyền group | JVM quản lý default group | Không cần tự chọn pool | Coi default group là pool riêng của một service |
+| `withFixedThreadPool(n, factory)` | Group creates/manages pool via `ThreadFactory` | Caps threads processing group tasks | Slow callbacks stalling the pool |
+| `withCachedThreadPool(executor, initialSize)` | Externally supplied executor, yet **dedicated to group**; group shuts it down | Can spawn threads on demand; `initialSize` is a hint | Shutting down executor externally |
+| `withThreadPool(executor)` | Executor dedicated to group; group shuts it down | Custom executor matching contract | `CallerRunsPolicy`, incompatible queues, shared ownership |
+| Default, no group passed | JVM manages default group | No need to choose a pool manually | Treating default group as one service's private pool |
 
-Không có lựa chọn duy nhất tối ưu cho mọi ứng dụng. Chọn theo latency, workload, số sockets, callback duration, memory, shutdown semantics và thử nghiệm thực tế.
+There is no single optimal choice for every application. Choose based on latency, workload, socket count, callback duration, memory, shutdown semantics, and real testing.
 
-## 5. Group mặc định (system-wide default group)
+## 5. The Default Group (System-Wide Default Group)
 
-Các lời gọi sau dùng **default group**:
+The following calls use the **default group**:
 
 ```java
 AsynchronousSocketChannel client =
@@ -152,43 +152,43 @@ AsynchronousServerSocketChannel listener =
         AsynchronousServerSocketChannel.open();
 ```
 
-Tương đương với gọi overload có group bằng `null`, theo Javadoc:
+Equivalent to calling the overload with `null` group per Javadoc:
 
 ```java
 AsynchronousSocketChannel.open((AsynchronousChannelGroup) null);
 AsynchronousServerSocketChannel.open((AsynchronousChannelGroup) null);
 ```
 
-Đây đều là snippets trong phương thức, phải đóng channel đúng vòng đời. JVM giữ **default group** cho những asynchronous channels không được bind group cụ thể.
+These are in-method snippets; channels must be closed properly according to lifecycle. The JVM maintains the **default group** for asynchronous channels not bound to a specific group.
 
-### 5.1. Có nên luôn tạo group riêng?
+### 5.1. Should You Always Create a Custom Group?
 
-Không bắt buộc. Với chương trình nhỏ, default group đơn giản. Với service cần:
+Not required. For small programs, the default group is simple. For services needing to:
 
-- Chủ động chọn thread factory/đặt tên để dễ quan sát.
-- Cô lập khối I/O của một subsystem khác.
-- Điều phối shutdown và chờ termination của riêng subsystem.
-- Theo dõi số lượng pool threads và callback latency.
-- Điều chỉnh số threads theo workload.
+- Explicitly pick a thread factory / thread naming for observability.
+- Isolate one subsystem's I/O load from another.
+- Coordinate shutdown and await termination for a specific subsystem.
+- Track pool thread count and callback latency.
+- Tune thread count to a workload.
 
-... một **group do ứng dụng sở hữu** có thể phù hợp hơn.
+... an **application-owned group** may be a better fit.
 
-Không tạo một group riêng cho **mỗi request**: thread pool và resource setup/teardown tốn chi phí, và lifecycle trở nên khó kiểm soát. Thường tạo group tại ứng dụng/server component rồi bind nhiều channels vào đó.
+Never create a separate group **per request**: thread pool and resource setup/teardown are expensive, and lifecycles become hard to control. Typically create a group per application/server component and bind many channels to it.
 
-### 5.2. Các system properties của default group
+### 5.2. System Properties of the Default Group
 
-Java SE 17 nêu các property chuẩn:
+Java SE 17 documents two standard properties:
 
-- `java.nio.channels.DefaultThreadPool.threadFactory`: tên đầy đủ của class `ThreadFactory` được dùng cho default group; class phải load/khởi tạo được theo quy định của JVM.
-- `java.nio.channels.DefaultThreadPool.initialSize`: số nguyên được dùng làm hint `initialSize` cho default group, dựa theo semantics `withCachedThreadPool`.
+- `java.nio.channels.DefaultThreadPool.threadFactory`: fully qualified class name of the `ThreadFactory` used for the default group; the class must be loadable/instantiable per JVM rules.
+- `java.nio.channels.DefaultThreadPool.initialSize`: integer used as the `initialSize` hint for the default group, following `withCachedThreadPool` semantics.
 
-Nếu thread factory của default group không được cấu hình, các pooled threads của default group là **daemon threads** theo Java SE 17. Đây là kiến thức cấu hình hiện hành, nhưng **không** có nghĩa default pool được bảo đảm đúng N threads hoặc daemon threads là lý do để bỏ qua việc đóng sockets.
+If the default group's thread factory is not configured, the default group's pooled threads are **daemon threads** per Java SE 17. This is current configuration knowledge, yet it **does not** guarantee the default pool has exactly `N` threads, nor are daemon threads an excuse to skip closing sockets.
 
-Không phụ thuộc property/internal implementation không được chuẩn hóa để tự đoán chính xác callback scheduling. Hai property trên không biến default group thành group custom có thể gọi `shutdown()` thông qua một reference API công khai.
+Do not depend on undocumented properties or internal implementation details to guess exact callback scheduling. Neither property turns the default group into a custom group on which you can call `shutdown()` via a public API reference.
 
-## 6. Bind channel vào group như thế nào?
+## 6. How to Bind Channels to a Group
 
-Để tạo network async channels trong một group:
+To create network async channels in a group:
 
 ```java
 AsynchronousChannelGroup group =
@@ -206,13 +206,13 @@ try (AsynchronousServerSocketChannel server =
 }
 ```
 
-Đây là snippet **trong một phương thức** cần xử lý `IOException` và `InterruptedException`, và có thể phát sinh lỗi I/O/shutdown. Trong code thực, server phải bind, client phải connect trước read/write; nếu `awaitTermination` trả false, cần có chính sách xử lý. Một demo đầy đủ, có callback và kết quả xác định, nằm ở phần 11.
+This is an **in-method** snippet needing `IOException` and `InterruptedException` handling, and I/O/shutdown errors can arise. In real code, `server` must `bind` and `client` must `connect` before read/write; if `awaitTermination` returns false, a fallback policy is needed. A complete demo with callbacks and deterministic output appears in Section 11.
 
-`AsynchronousSocketChannel.open(group)` nhờ **provider đã tạo group** mở channel mới. Nếu group đã shutdown, lời gọi ném `ShutdownChannelGroupException`.
+`AsynchronousSocketChannel.open(group)` asks the **provider that created the group** to open a new channel. If the group has already shut down, the call throws `ShutdownChannelGroupException`.
 
-### 6.1. Socket được accept thuộc group nào?
+### 6.1. Which Group Does an Accepted Socket Belong To?
 
-Điểm quan trọng của Javadoc `AsynchronousServerSocketChannel.accept(...)`: một `AsynchronousSocketChannel` do **accept** trả về được bind vào **cùng AsynchronousChannelGroup của listener**.
+An important rule in the `AsynchronousServerSocketChannel.accept(...)` Javadoc: an `AsynchronousSocketChannel` returned by **accept** is bound to the **same `AsynchronousChannelGroup` as the listener**.
 
 ```text
 Group G
@@ -222,53 +222,53 @@ Group G
   │       └── accept completes
   │                 │
   │                 └── acceptedSocket ∈ G
-  │                        └── read/write completion trên pool G
+  │                        └── read/write completions on pool G
   │
   └── client = AsynchronousSocketChannel.open(G)
-          └── connect completion trên pool G
+          └── connect completion on pool G
 ```
 
-Do vậy callback read/write của accepted socket được dispatch theo group của listener. Đừng giả định phải gọi `AsynchronousSocketChannel.open(G)` thủ công sau khi accept; `accept` đã tạo channel kết nối.
+Consequently, read/write callbacks for the accepted socket are dispatched via the listener's group. Do not assume you need to manually call `AsynchronousSocketChannel.open(G)` after accepting; `accept` already created the connected channel.
 
-### 6.2. Group không là “client session ID”
+### 6.2. A Group Is Not a "Client Session ID"
 
-Group chỉ quản lý cơ chế shared resources. Nếu cần biết callback thuộc request/session nào, hãy dùng:
+A group only manages shared resource mechanics. To identify which request/session a callback belongs to, use:
 
-- `CompletionHandler` attachment.
-- Session object giữ socket, buffers, decoder, outbound queue.
-- Connection/request ID ở tầng ứng dụng.
-- Log structured fields, tracing context truyền tường minh.
+- The `CompletionHandler` attachment.
+- A session object holding the socket, buffers, decoder, and outbound queue.
+- An application-layer connection/request ID.
+- Structured log fields and explicitly propagated tracing context.
 
-Không dùng `Thread.currentThread().getName()` như ID của một connection. Cùng một pooled thread có thể xử lý callbacks cho **nhiều sockets**, và một socket có thể được callbacks bởi **nhiều pooled threads khác nhau** theo thời gian.
+Never use `Thread.currentThread().getName()` as a connection ID. The same pooled thread can execute callbacks for **multiple sockets**, and a single socket can receive callbacks across **different pooled threads** over time.
 
-## 7. Bảo đảm chính thức: callback chạy ở thread nào?
+## 7. Official Guarantee: Which Thread Runs Callbacks?
 
-Javadoc `AsynchronousChannelGroup` phần **Threading** nêu:
+The `AsynchronousChannelGroup` Javadoc under **Threading** states:
 
-**CompletionHandler của một I/O operation trên channel thuộc group được bảo đảm thực thi bởi một trong các pooled threads của group đó.**
+**The completion handler for an I/O operation on a channel in a group is guaranteed to be executed by one of the pooled threads of that group.**
 
-Điều này có nghĩa:
+This implies:
 
-1. Callback **không bắt buộc** chạy trên thread đã gọi `read/accept/connect/write`.
-2. Callback có thể chạy trên bất kỳ thread phù hợp nào thuộc group pool.
-3. Không có **thread affinity cố định** giữa một connection và một worker.
-4. Caller có thể chủ động đặt tên ThreadFactory để nhận diện worker khi log/metrics.
-5. Provider có thể sử dụng pooled threads cho việc khác ngoài callback, ví dụ I/O event handling.
-6. Java không hứa mọi callback sẽ được chạy đồng thời nếu thread pool đang nghẽn.
+1. A callback **does not have to** run on the thread that called `read/accept/connect/write`.
+2. A callback may run on any eligible thread in the group's pool.
+3. There is no **fixed thread affinity** between a connection and a worker.
+4. The caller can set thread names via `ThreadFactory` to identify workers in logs/metrics.
+5. The provider may use pooled threads for work other than callbacks, such as I/O event handling.
+6. Java does not promise all callbacks execute simultaneously if the thread pool is saturated.
 
-### 7.1. Ngoại lệ quan trọng: inline callback trong group pool
+### 7.1. Important Exception: Inline Callbacks Inside the Group Pool
 
-Nếu **operation hoàn thành ngay lập tức** và **thread khởi tạo operation vốn đang là một pooled thread của cùng group**, handler **có thể** được gọi trực tiếp ngay trên initiating thread. Điều này vẫn tuân thủ bảo đảm group pool, nhưng có thể làm call stack sâu hơn hoặc gây re-entrancy.
+If **an operation completes immediately** and **the initiating thread is already a pooled thread of the same group**, the handler **may** be invoked directly on the initiating thread. This still satisfies the group pool guarantee, though it can deepen the call stack or cause re-entrancy.
 
-Một provider có thể áp giới hạn số lần handler được kích hoạt inline trên cùng stack nhằm tránh stack overflow. Không dựa vào việc callback luôn async-deferred để giữ giả định “code sau read(...) chạy trước callback”.
+A provider may cap how many times a handler can be invoked inline on the same stack to prevent stack overflow. Never rely on callbacks always being async-deferred to assume "code after `read(...)` executes before the callback."
 
-### 7.2. Ngoại lệ cho accept hoàn thành ngay
+### 7.2. Exception for Immediately Completing Accept
 
-Javadoc `AsynchronousServerSocketChannel.accept(...)` ghi rõ: để cho phép xử lý các kết nối đồng thời, **accept handler không được gọi trực tiếp bởi initiating thread khi accept hoàn thành ngay**. Đây là đặc tả riêng cho accept. Không suy từ quy tắc inline tổng quát rằng mọi operation, kể cả accept, đều có thể inline trên initiating thread.
+The `AsynchronousServerSocketChannel.accept(...)` Javadoc explicitly notes: to enable concurrent connection handling, **the accept handler is not invoked directly by the initiating thread when accept completes immediately**. This is a special specification for `accept`. Never infer from the general inline rule that every operation, including `accept`, can inline on the initiating thread.
 
-### 7.3. Tác động của inline execution lên thiết kế
+### 7.3. Impact of Inline Execution on Design
 
-Ví dụ handler read submit read kế tiếp:
+Example of a read handler submitting the next read:
 
 ```java
 @Override
@@ -282,59 +282,59 @@ public void completed(Integer n, Session session) {
 }
 ```
 
-Đây là **snippet minh họa**, `Session`, `handleBytes`, `closeSession` thuộc ứng dụng. Với read có thể hoàn tất tức thì và handler inline trên pooled thread, đoạn submit-next-read có thể dẫn tới **tái nhập handler lồng nhau**. JDK có thể giới hạn số tầng, nhưng code tốt vẫn nên tránh tăng stack không kiểm soát, giữ callback ngắn, có state machine và cơ chế điều phối/handoff khi cần.
+This is an **illustrative snippet**, where `Session`, `handleBytes`, and `closeSession` belong to the application. When reads can complete immediately and handlers inline on a pooled thread, this submit-next-read pattern can lead to **nested handler re-entrancy**. The JDK may limit nesting depth, yet good code should still avoid unbounded stack growth, keep callbacks brief, use a state machine, and hand off work when needed.
 
-Không dùng lock không thể tái nhập hoặc assumptions về thứ tự callback không được chứng minh; đặc biệt chú ý việc callback có thể được invoke khi bạn chưa ra khỏi phương thức submit nếu caller là group thread.
+Never use non-reentrant locks or unverified assumptions about callback ordering; pay particular attention to the fact that the callback may be invoked before you even return from the submit method if the caller is a group thread.
 
-## 8. Callback cần làm những gì — và không nên làm những gì?
+## 8. What Callbacks Should — and Should Not — Do
 
-Một `CompletionHandler` có hai nhánh:
+A `CompletionHandler` has two branches:
 
 ```java
 new CompletionHandler<Integer, RequestState>() {
     @Override
     public void completed(Integer bytes, RequestState state) {
-        // I/O đã hoàn tất; cập nhật state và chuyển bước tiếp theo.
+        // I/O completed; update state and transition to next step.
     }
 
     @Override
     public void failed(Throwable error, RequestState state) {
-        // Báo lỗi, dọn resource và hoàn tất request.
+        // Report error, clean up resources, and complete request.
     }
 };
 ```
 
-Đây là mẫu **trong một phương thức**, `RequestState` do ứng dụng định nghĩa, không phải một program compile độc lập.
+This is an **in-method** template, where `RequestState` is application-defined, not a standalone compilable program.
 
-Callback nên:
+A callback should:
 
-- Ghi nhận số byte đọc/ghi, EOF, lỗi và latency.
-- Chuyển trạng thái session theo nguyên tắc thread-safe.
-- Xử lý dữ liệu nhẹ, có giới hạn.
-- Gửi tiếp read/write đúng vòng đời trên socket khi phù hợp.
-- Bàn giao công việc CPU nặng, blocking database, HTTP calls hoặc xử lý ảnh sang **executor/tầng business khác**.
-- Đảm bảo request có tín hiệu success/failure rõ ràng, không bị treo.
-- Giải phóng buffers/leases sau completion và đúng ownership.
+- Record read/written byte counts, EOF, errors, and latency.
+- Transition session state in a thread-safe manner.
+- Perform lightweight, bounded data processing.
+- Issue the next lifecycle-appropriate read/write on the socket when warranted.
+- Hand off heavy CPU work, blocking database queries, HTTP calls, or image processing to a **separate executor/business layer**.
+- Ensure requests receive an explicit success/failure signal rather than hanging.
+- Release buffers/leases after completion with clear ownership.
 
-Callback không nên:
+A callback should NOT:
 
-- `Thread.sleep(...)` để “đợi client gửi tiếp”.
-- Gọi `Future.get()` để đợi một operation khác trên cùng pool nếu gây nguy cơ **thread starvation**.
-- Chạy một vòng parse/gzip/crypto dài bất tận trên pooled threads.
-- Chặn DB/network không giới hạn trong handler.
-- Cập nhật UI từ worker thread mà không dispatch.
-- Sử dụng mutable collection/session state từ nhiều callbacks không synchronized.
-- Giữ lock thời gian dài qua I/O hoặc callback dispatch.
-- Nuốt `failed(Throwable, attachment)`, làm logic cho rằng request đã thành công.
+- Call `Thread.sleep(...)` to "wait for the client to send more."
+- Call `Future.get()` to wait on another operation on the same pool if doing so risks **thread starvation**.
+- Run an unbounded parse/gzip/crypto loop on pooled threads.
+- Block on unbounded DB/network calls inside the handler.
+- Update UI from a worker thread without dispatching.
+- Access mutable collections/session state across callbacks without synchronization.
+- Hold locks for long durations across I/O or callback dispatch.
+- Swallow `failed(Throwable, attachment)`, letting logic assume the request succeeded.
 
-### 8.1. Vì sao callback chặn có thể gây tắc nghẽn?
+### 8.1. Why Can Blocking Callbacks Cause Stalls?
 
-Giả sử group fixed pool có 2 threads, cả hai callbacks đều gọi một HTTP API chậm 30 giây. Trong lúc đó những I/O events/completions của nhiều sockets khác cần worker để dispatch có thể bị trì hoãn. Một group 2 threads **không có nghĩa giới hạn 2 connections**, nhưng nếu **2 threads đều đang bị chặn**, khả năng phục vụ completions mới giảm mạnh.
+Suppose a fixed group pool has 2 threads and both callbacks call a slow 30-second HTTP API. Meanwhile, I/O events/completions for many other sockets needing workers to dispatch may be delayed. A 2-thread group **does not mean a limit of 2 connections**, yet if **both threads are blocked**, capacity to dispatch new completions drops drastically.
 
-Thiết kế tốt tách:
+A good design separates:
 
 ```text
-Async group threads (I/O/short callbacks)
+Async group threads (I/O / short callbacks)
                     │
           enqueue bounded job
                     │
@@ -347,86 +347,86 @@ Business executor (parse/DB/CPU)
 Session outbound queue ─► async write
 ```
 
-Nếu business queue đầy, phải có **backpressure** như tạm dừng đọc hoặc báo quá tải theo protocol. Không biến group pool thành hàng đợi không giới hạn của mọi công việc nghiệp vụ.
+If the business queue fills up, apply **backpressure** such as pausing reads or signaling overload per protocol. Never turn the group pool into an unbounded queue for all business work.
 
-### 8.2. Không phải CompletionHandler có “một thread riêng”
+### 8.2. A CompletionHandler Does Not Own a "Dedicated Thread"
 
-Một completion callback chỉ là **lời gọi mã** được dispatch trên pooled thread. Không tạo riêng một thread cho mỗi completion; không dùng `ThreadLocal` để lưu session mà tin lần callback sau cùng session sẽ chạy cùng worker. Dùng attachment/session object và concurrency controls.
+A completion callback is just a **code invocation** dispatched on a pooled thread. It does not spawn a dedicated thread per completion; never use `ThreadLocal` to store session state assuming the next callback for that session will run on the same worker. Use attachments/session objects and concurrency controls.
 
-## 9. Future với group pool: đợi ở đâu?
+## 9. Future With a Group Pool: Where to Wait?
 
-Asynchronous APIs thường có hai dạng:
+Asynchronous APIs generally offer two forms:
 
 ```java
 Future<Integer> pending = socket.read(buffer);
 ```
 
-hoặc:
+or:
 
 ```java
 socket.read(buffer, attachment, handler);
 ```
 
-Với `Future`:
+With `Future`:
 
-- `isDone()` cho biết thao tác đã hoàn thành/hủy, **không** chứng minh success.
-- `get()` có thể **chặn caller** cho tới completion.
-- `get(timeout, TimeUnit.SECONDS)` giới hạn thời gian chờ caller, **không** tự hủy read.
-- Nếu operation lỗi, `get()` ném `ExecutionException` với root cause bên trong.
-- Caller bị interrupt khi chờ thì nhận `InterruptedException`.
-- `cancel(...)` có semantics hủy Future nhưng không làm TCP bytes trở thành transaction có rollback.
+- `isDone()` tells whether the operation completed/cancelled; it does **not** prove success.
+- `get()` can **block** the caller until completion.
+- `get(timeout, TimeUnit.SECONDS)` bounds how long the caller waits; it does **not** cancel the read.
+- If the operation errors, `get()` throws `ExecutionException` wrapping the root cause.
+- If the waiting caller is interrupted, it receives `InterruptedException`.
+- `cancel(...)` follows Future cancellation semantics without turning TCP bytes into a rollbackable transaction.
 
-**Đặc biệt:** tránh gọi `Future.get()` từ chính các completion handlers trên group pool nếu nó có thể chờ một operation mà việc dispatch/completion lại cần các worker đó. Dù provider có thể khác nhau, đây là **mẫu rủi ro starvation/deadlock**, nhất là fixed pool nhỏ.
+**Specifically:** avoid calling `Future.get()` from completion handlers running on the group pool if it could wait on an operation whose dispatch/completion requires those very workers. Although providers may vary, this is a **starvation/deadlock risk pattern**, especially in small fixed pools.
 
-### 9.1. Đợi từ main thread trong chương trình demo có hợp lý không?
+### 9.1. Is Waiting from the Main Thread Reasonable in Demo Programs?
 
-Có. Ở phần 11, main thread không phải pooled worker, nên dùng `client.connect(...).get(timeout)` và `client.write(...).get(timeout)` làm các bước đồng bộ cho bài thử. Các callback vẫn được chạy trong group pool. Trong ứng dụng server hiệu năng cao, code có thể dùng handler/async chain và không block thread nhận request.
+Yes. In Section 11, the `main` thread is not a pooled worker, so using `client.connect(...).get(timeout)` and `client.write(...).get(timeout)` sequences the test cleanly. Callbacks still run in the group pool. In high-performance servers, code can use handlers/async chains without blocking request-receiving threads.
 
-## 10. Group có thread pool; còn Java Memory Model?
+## 10. A Group Has a Thread Pool; What About the Java Memory Model?
 
-Bảo đảm callback trên group pool **không đồng nghĩa** mọi biến mutable của session tự động an toàn.
+Guaranteeing callbacks run on the group pool **does not mean** mutable session variables are automatically safe.
 
-Ví dụ hai callbacks có thể cập nhật cùng một `HashMap` hoặc `StringBuilder` từ hai worker. Nếu không có synchronization, đó là data race. Nên dùng:
+For example, two callbacks might update the same `HashMap` or `StringBuilder` from two workers. Without synchronization, that is a data race. Use:
 
-- `AtomicReference`, `AtomicInteger` cho trạng thái riêng đơn giản.
-- `ConcurrentHashMap` hoặc queue thread-safe cho chia sẻ dữ liệu thích hợp.
-- `CountDownLatch`, `CompletableFuture` hoặc `BlockingQueue` để handoff kết quả.
-- Lock/actor/event-loop để serialize state transitions khi ordering quan trọng.
-- Một owner cho inbound buffer và một owner cho outbound queue.
+- `AtomicReference` or `AtomicInteger` for simple individual state.
+- `ConcurrentHashMap` or thread-safe queues for appropriate shared data.
+- `CountDownLatch`, `CompletableFuture`, or `BlockingQueue` to hand off results.
+- Locks/actors/event loops to serialize state transitions when ordering matters.
+- Single ownership for the inbound buffer and single ownership for the outbound queue.
 
-**Sự thật cần nhớ:** completion xảy ra **sau** I/O operation, nên buffer của operation mới có thể được đọc/flip/clear theo hợp đồng. Nhưng nếu một callback chuyển buffer sang thread business khác, phải dùng **safe publication/handoff** phù hợp Java Memory Model. Không dùng boolean thường không volatile rồi busy-loop từ main để chờ callback.
+**Fact to remember:** completion happens-before observation of the result, so the operation's buffer can be read/flipped/cleared per contract. However, if a callback passes a buffer to another business thread, use **safe publication/handoff** per the Java Memory Model. Never use a plain non-volatile boolean and busy-spin from `main` waiting for a callback.
 
-### 10.1. Một socket chỉ một outstanding read/write; group có thể nhiều callbacks
+### 10.1. One Outstanding Read/Write Per Socket; Many Callbacks Across the Group
 
-`AsynchronousSocketChannel` cho phép **một read đang chờ và một write đang chờ** trên socket, hai chiều được phép hoạt động đồng thời. Điều này không hứa hai callbacks phải chạy nối tiếp trên cùng thread. Vì vậy một `SessionState` cần phối hợp read/write state, outbound queue, close state đúng concurrency.
+`AsynchronousSocketChannel` permits **one pending read and one pending write** on a socket, with both directions allowed concurrently. This does not guarantee their two callbacks run sequentially on the same thread. Thus a `SessionState` must coordinate read/write state, outbound queue, and close state with proper concurrency.
 
-### 10.2. ByteBuffer gắn với operation, không gắn vĩnh viễn với worker
+### 10.2. ByteBuffer Belongs to the Operation, Not Permanently to a Worker
 
-Không truy cập hay thay đổi `ByteBuffer` đã đưa vào một asynchronous read/write **trước khi operation hoàn thành**. Kể cả `position()` hoặc `flip()` cũng không được đụng từ thread khác trong lúc provider còn dùng buffer. Sau completed callback, handler có thể xử lý buffer rồi bàn giao cho worker khác có đồng bộ.
+Never access or mutate a `ByteBuffer` submitted to an asynchronous read/write **before the operation completes**. Even `position()` or `flip()` must not be touched from another thread while the provider uses the buffer. After the `completed` callback runs, the handler can process the buffer and hand it off to another worker with synchronization.
 
-`duplicate()` và `slice()` tạo view chia sẻ backing memory; không phải snapshot độc lập của một buffer đang pending.
+`duplicate()` and `slice()` create views sharing backing memory; they are not independent snapshots of a pending buffer.
 
-### 10.3. Attachment là cách mang request identity
+### 10.3. Attachment Is How You Carry Request Identity
 
 ```java
 socket.read(destination, sessionId,
     new CompletionHandler<Integer, String>() {
         public void completed(Integer n, String id) {
-            // id cho biết request/session nào; n là bytes của operation.
+            // id tells which request/session; n is operation byte count.
         }
         public void failed(Throwable error, String id) {
-            // id giúp report lỗi đúng session.
+            // id helps report errors for the right session.
         }
     });
 ```
 
-Đây là snippet trong phương thức, `sessionId` là String, `destination` là ByteBuffer đã chuẩn bị; socket đã kết nối. Không phụ thuộc `Thread.currentThread().getId()` để suy request identity.
+This is an in-method snippet where `sessionId` is a `String`, `destination` is a prepared `ByteBuffer`, and the socket is connected. Never rely on `Thread.currentThread().getId()` to infer request identity.
 
-## 11. Chương trình Java 17+ hoàn chỉnh: chứng minh callback chạy trên group pool
+## 11. Complete Java 17+ Program: Proving Callbacks Run on the Group Pool
 
-Chương trình tạo một custom group với **2 threads được đặt tên** `aio-worker-1`, `aio-worker-2`. Nó tạo listener và client **đều bind vào group**, kết nối qua loopback, submit accept/read bằng CompletionHandler, client gửi một byte ASCII và main đợi kết quả bằng `CountDownLatch`. Khi kết thúc, đóng listener/client/accepted child trước rồi shutdown group.
+This program creates a custom group with **2 named threads** `aio-worker-1` and `aio-worker-2`. It opens both listener and client **bound to the group**, connects via loopback, submits accept/read via `CompletionHandler`, has the client send an ASCII byte, and waits in `main` using `CountDownLatch`. At the end, it closes listener/client/accepted child first and then shuts down the group.
 
-**Tệp: `GroupCallbackDemo.java`**
+**File: `GroupCallbackDemo.java`**
 
 ```java
 import java.io.IOException;
@@ -547,14 +547,14 @@ public class GroupCallbackDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac --release 17 GroupCallbackDemo.java
 java GroupCallbackDemo
 ```
 
-**Stdout thực nghiệm được kiểm thử trên Windows/JDK 24, TCP loopback:**
+**Observed stdout verified on Windows/JDK 24, TCP loopback:**
 
 ```text
 accept callback on group worker = true
@@ -565,71 +565,71 @@ group shutdown = true
 group terminated = true
 ```
 
-**Giải thích đầu ra:**
+**Output explanation:**
 
-1. Hai callbacks ghi lại tên thread đã chạy `completed()`. `startsWith("aio-worker-")` đúng, vì thread factory đặt tên cho pooled threads. Chương trình **không khẳng định** cùng một thread xử lý cả hai callbacks.
-2. `received = A` cho biết accepted socket hoàn tất một read byte ASCII và callback mới đọc buffer sau completion.
-3. `listener open before close = true` được in **trước khi thoát try-with-resources**. Đây là điều kiện ở vị trí được đo, không phải “listener sẽ luôn mở”.
-4. Khi thoát, TWR đóng server/client; khối finally đóng accepted child.
-5. Gọi `group.shutdown()`, đợi `awaitTermination` rồi in trạng thái group. Như vậy test không để lại group đang hoạt động.
-6. `CountDownLatch` và `AtomicReference` giúp main quan sát dữ liệu các callback mà không dựa vào thứ tự in console của nhiều threads.
+1. Both callbacks record the name of the thread running `completed()`. `startsWith("aio-worker-")` is true because the thread factory names pooled threads. The program **does not assert** that the same thread handles both callbacks.
+2. `received = A` confirms the accepted socket completed a 1-byte ASCII read and the callback read the buffer only after completion.
+3. `listener open before close = true` is printed **before exiting try-with-resources**. It reflects the condition at the measurement point, not that "the listener will stay open forever."
+4. Upon exiting, TWR closes `server`/`client`; the `finally` block closes the accepted child.
+5. `group.shutdown()` is called, `awaitTermination` is awaited, and the group's status is printed. Thus the test leaves no dangling active group.
+6. `CountDownLatch` and `AtomicReference` let `main` observe callback data without depending on console print ordering across threads.
 
-**Giới hạn/portability:** chương trình yêu cầu hệ thống cho phép mở TCP loopback và async channel provider tương ứng. Timeouts 5 giây là giới hạn của demo; khi test trên máy rất chậm hoặc chính sách firewall hạn chế, có thể phát sinh ngoại lệ thay vì stdout trên. Group pool bảo đảm callback chạy trên pooled thread; **tên thread và thứ tự scheduling chỉ do chương trình demo tự quy định**, không phải mặc định của Java.
+**Limitations/portability:** the program requires OS permission to open TCP loopback sockets and an async channel provider. The 5-second timeouts are demo bounds; on heavily loaded machines or under restrictive firewall policies, exceptions may occur instead of the stdout above. The group pool guarantees callbacks run on a pooled thread; **thread names and scheduling order are defined by the demo program itself**, not by Java defaults.
 
-### 11.1. Vì sao không in ngay bên trong callbacks?
+### 11.1. Why Not Print Directly Inside Callbacks?
 
-Nếu nhiều callbacks in trực tiếp, thứ tự các dòng có thể thay đổi theo scheduling. Ví dụ lưu tên thread/payload vào `AtomicReference` rồi đợi `CountDownLatch` làm đầu ra dễ đọc hơn và kiểm chứng chính xác các điều Java API thật sự bảo đảm.
+If multiple callbacks print directly, line order can vary with scheduling. Storing thread names/payloads in `AtomicReference` and awaiting `CountDownLatch` makes output deterministic and cleanly verifies what the Java API actually guarantees.
 
-### 11.2. Vì sao accepted child được đóng riêng?
+### 11.2. Why Is the Accepted Child Closed Separately?
 
-Accepted child là channel **mới được tạo sau khi accept**, không nằm trong danh sách TWR của `server` và `client`. Phải đóng child đó theo ownership của session khi không còn dùng; đóng listener không phải một lệnh “đóng mọi kết nối đã accept”. Ở demo, `peerHolder` giữ reference cho finally cleanup.
+The accepted child is a **new channel created after accept**, not part of the TWR declaration of `server` and `client`. That child must be closed by session ownership when no longer needed; closing the listener is not a command to "close all accepted connections." In the demo, `peerHolder` retains the reference for `finally` cleanup.
 
-### 11.3. Vì sao dùng callback và Future cùng lúc?
+### 11.3. Why Mix Callbacks and Futures Together?
 
-Hai API này bổ sung cho nhau. Main thread gọi `client.connect(...).get(...)` / `write(...).get(...)` để test có thứ tự rõ. Accepted socket đọc bằng CompletionHandler để minh họa callback thật sự chạy trên pooled thread. Không có yêu cầu tất cả operations của cùng một chương trình phải dùng duy nhất một kiểu Future hoặc handler.
+The two APIs complement each other. The main thread calls `client.connect(...).get(...)` / `write(...).get(...)` to sequence test steps clearly. The accepted socket reads via `CompletionHandler` to demonstrate callbacks genuinely running on a pooled thread. There is no rule forcing every operation in a program to use exclusively Futures or exclusively handlers.
 
-## 12. Vòng đời của group: ACTIVE, SHUTDOWN, TERMINATED
+## 12. Group Lifecycle: ACTIVE, SHUTDOWN, TERMINATED
 
-Group có ba trạng thái cần phân biệt:
+A group has three states to distinguish:
 
 ```text
 ACTIVE
-  ├── channels mới có thể bind vào group
-  ├── callbacks/I/O events hoạt động
+  ├── new channels can bind to the group
+  ├── callbacks / I/O events operate
   └── shutdown() ───────────────────────────► SHUTDOWN
-                                              ├── từ chối bind channel mới
-                                              ├── channels hiện có có thể vẫn mở
-                                              ├── không hủy/interrupt handlers đang chạy
-                                              └── khi đóng hết channels, handlers xong,
-                                                  giải phóng resource ─► TERMINATED
+                                              ├── rejects binding new channels
+                                              ├── existing channels may remain open
+                                              ├── does not cancel/interrupt running handlers
+                                              └── when all channels close, handlers finish,
+                                                  and resources release ─► TERMINATED
 
-ACTIVE hoặc SHUTDOWN ── shutdownNow() ─────► SHUTDOWN
-                                              └── đóng tất cả open channels,
-                                                  đợi handlers đang chạy kết thúc,
-                                                  giải phóng resource ─► TERMINATED
+ACTIVE or SHUTDOWN ── shutdownNow() ────────► SHUTDOWN
+                                              └── closes all open channels,
+                                                  waits for running handlers to finish,
+                                                  releases resources ─► TERMINATED
 ```
 
-**Quan trọng:** `isShutdown()` cho biết group đã được đánh dấu shutdown; `isTerminated()` cho biết group **đã kết thúc hoàn toàn**. Hai giá trị này không đồng nghĩa.
+**Important:** `isShutdown()` indicates the group has been marked shut down; `isTerminated()` indicates the group has **completely terminated**. These two values are not synonymous.
 
-### 12.1. shutdown() — dừng nhận channel mới, không tự đóng channel cũ
+### 12.1. shutdown() — Stops New Channels, Does Not Close Old Channels
 
-`group.shutdown()` yêu cầu shutdown **có trật tự** (*orderly*). Nó đánh dấu group đã shutdown, khiến những lần `AsynchronousSocketChannel.open(group)` hoặc `AsynchronousServerSocketChannel.open(group)` sau đó ném `ShutdownChannelGroupException`.
+`group.shutdown()` requests an **orderly** shutdown. It marks the group as shut down, causing subsequent `AsynchronousSocketChannel.open(group)` or `AsynchronousServerSocketChannel.open(group)` calls to throw `ShutdownChannelGroupException`.
 
-Tuy nhiên, nó **không đóng các channels hiện đã bind**. Group chỉ termination sau khi:
+However, it **does not close already-bound channels**. The group terminates only after:
 
-- Mọi asynchronous channels gắn với group đã đóng.
-- Mọi completion handlers đang thực thi đã chạy xong.
-- Các resource của group đã được giải phóng.
+- All asynchronous channels attached to the group have closed.
+- All currently executing completion handlers have finished.
+- All group resources have been released.
 
-Group cũng **không cố dừng/interrupt** thread đang chạy handler. Nếu handler block vô hạn, group có thể không termination trong thời gian bạn muốn.
+The group also **does not attempt to stop/interrupt** threads currently running handlers. If a handler blocks indefinitely, the group may fail to terminate when expected.
 
-### 12.2. shutdownNow() — đóng channels, nhưng không cưỡng bức dừng handler đang chạy
+### 12.2. shutdownNow() — Closes Channels, Yet Does Not Forcibly Stop Running Handlers
 
-`group.shutdownNow()` thực hiện hành vi shutdown và **gọi close cho tất cả open channels** trong group. Pending I/O có thể thất bại do đóng kênh; ứng dụng cần xử lý lỗi. Nhưng `shutdownNow()` **không** có nghĩa thread handlers đang chạy sẽ bị stop/interrupt ngay.
+`group.shutdownNow()` performs shutdown behavior and **invokes close on all open channels** in the group. Pending I/O may fail due to channel closure; the application must handle those errors. Yet `shutdownNow()` does **not** mean threads running handlers are immediately stopped/interrupted.
 
-Nó có thể ném `IOException` khi đóng channels. Sau khi gọi, vẫn cần `awaitTermination(timeout, unit)` nếu muốn chắc đã termination.
+It can throw `IOException` when closing channels. After calling it, you still need `awaitTermination(timeout, unit)` to be sure termination completed.
 
-### 12.3. awaitTermination() — lời gọi có thể chặn caller
+### 12.3. awaitTermination() — A Call That Can Block the Caller
 
 ```java
 group.shutdown();
@@ -639,28 +639,28 @@ if (!done) {
 }
 ```
 
-Đây là snippet trong phương thức với imports `TimeUnit`, xử lý `InterruptedException` và `IOException`. `awaitTermination` **đợi** cho tới khi termination, timeout hoặc interruption. Nó không tự kích hoạt shutdown và không tự đóng channels. Nếu chờ hết hạn, trả `false`.
+This is an in-method snippet with `TimeUnit` imports and `InterruptedException`/`IOException` handling. `awaitTermination` **waits** until termination, timeout, or interruption. It neither triggers shutdown nor closes channels itself. If the wait expires, it returns `false`.
 
-Tham số timeout **0 hoặc âm** của `awaitTermination` có nghĩa **không chờ**, theo Java SE 17. Đừng nhầm với các timeout APIs khác có semantics riêng.
+A timeout parameter of **0 or negative** in `awaitTermination` means **do not wait**, per Java SE 17. Do not confuse this with other timeout APIs that have different semantics.
 
-### 12.4. isShutdown() không có nghĩa mọi callback đã kết thúc
+### 12.4. isShutdown() Does Not Mean All Callbacks Finished
 
-Ngay sau `group.shutdown()`:
+Right after `group.shutdown()`:
 
 ```java
 System.out.println(group.isShutdown());   // true
-System.out.println(group.isTerminated()); // Có thể false
+System.out.println(group.isTerminated()); // May be false
 ```
 
-Đây là snippet trong phương thức. Các callbacks có thể còn đang chạy, channels còn mở, hoặc pool chưa termination. Chỉ khi `isTerminated()` trả true mới xác nhận group đã hoàn thành quá trình giải phóng theo hợp đồng.
+This is an in-method snippet. Callbacks may still be running, channels may still be open, or the pool may not have terminated yet. Only `isTerminated()` returning true confirms the group has finished releasing per contract.
 
-### 12.5. shutdownNow() có phải interrupt tất cả worker không?
+### 12.5. Does shutdownNow() Interrupt All Workers?
 
-**Không.** Java SE 17 ghi `shutdownNow()` không cố stop/interrupt threads đang chạy CompletionHandler. Điều này khác với một số kỳ vọng của người quen `ExecutorService.shutdownNow()`; hai APIs không có semantics giống hệt nhau. Code handler phải hợp tác dừng và timeout ở tầng ứng dụng.
+**No.** Java SE 17 documents that `shutdownNow()` makes no attempt to stop/interrupt threads actively executing `CompletionHandler`s. This differs from assumptions carried over from `ExecutorService.shutdownNow()`; the two APIs do not have identical semantics. Handler code must cooperate with stopping and application-level timeouts.
 
-## 13. Chương trình Java 17+ hoàn chỉnh: so sánh shutdown và shutdownNow
+## 13. Complete Java 17+ Program: Comparing shutdown and shutdownNow
 
-**Tệp: `GroupShutdownDemo.java`**
+**File: `GroupShutdownDemo.java`**
 
 ```java
 import java.nio.channels.AsynchronousChannelGroup;
@@ -684,7 +684,7 @@ public class GroupShutdownDemo {
             boolean rejected = false;
             try (AsynchronousSocketChannel ignored =
                          AsynchronousSocketChannel.open(graceful)) {
-                // Không tới đây vì group đã shutdown.
+                // Never reaches here because group is shut down.
             } catch (ShutdownChannelGroupException expected) {
                 rejected = true;
             }
@@ -715,14 +715,14 @@ public class GroupShutdownDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 GroupShutdownDemo.java
 java GroupShutdownDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24:**
+**Verified stdout on Windows/JDK 24:**
 
 ```text
 graceful isShutdown = true
@@ -733,25 +733,25 @@ force closes socket = true
 forced terminated = true
 ```
 
-**Đọc đúng kết quả:**
+**Reading the results accurately:**
 
-- `graceful isShutdown = true`: group nhận lệnh graceful shutdown.
-- `socket stays open = true`: sau `shutdown()`, channel **vẫn mở**; đây là ví dụ phản chứng “shutdown đóng hết sockets”.
-- `new channel rejected = true`: không được bind channel mới vào group sau shutdown; nhận `ShutdownChannelGroupException`.
-- Khi `socket` đóng qua TWR, `awaitTermination(...)` cho group graceful trả true trong thử nghiệm.
-- Với group khác, `shutdownNow()` tự đóng `another` và group eventually terminates.
+- `graceful isShutdown = true`: the group accepted the graceful shutdown command.
+- `socket stays open = true`: after `shutdown()`, the channel **remains open**; this disproves "shutdown closes all sockets."
+- `new channel rejected = true`: cannot bind a new channel to the group after shutdown; throws `ShutdownChannelGroupException`.
+- Once `socket` closes via TWR, `awaitTermination(...)` for the graceful group returns true in the test.
+- On the second group, `shutdownNow()` closes `another` itself and the group eventually terminates.
 
-**Giới hạn:** đây là test không có I/O đang pending hoặc handler đang block. Khi có handlers chạy lâu, `awaitTermination(5, SECONDS)` có thể trả false. Đừng kết luận mọi group trong mọi workload chắc kết thúc trong 5 giây từ kết quả demo.
+**Limitation:** this test has no pending I/O or blocking handlers. When long-running handlers exist, `awaitTermination(5, SECONDS)` may return false. Never conclude from this demo that every group under every workload finishes within 5 seconds.
 
-## 14. Ai sở hữu group và pool? Quy tắc tránh resource leak
+## 14. Who Owns the Group and Pool? Rules to Avoid Resource Leaks
 
-Một kiến trúc vận hành cần chỉ rõ ba lớp owner:
+An operational architecture must clearly assign three owner layers:
 
-1. **Group owner**: tạo group, giữ reference, gọi shutdown/awaitTermination khi server dừng.
-2. **Channel/session owner**: tạo hoặc accept channel, đóng session khi hoàn tất/lỗi.
-3. **Application/business executor owner**: quản lý công việc ngoài I/O callback pool.
+1. **Group owner**: creates the group, holds the reference, calls `shutdown`/`awaitTermination` when the server stops.
+2. **Channel/session owner**: creates or accepts channels, closes sessions on completion/error.
+3. **Application/business executor owner**: manages work outside the I/O callback pool.
 
-Ví dụ tổ chức:
+Example structure:
 
 ```text
 Application
@@ -763,27 +763,27 @@ Application
       └── parse / validation / database / compute
 ```
 
-### 14.1. Khi group do service tạo
+### 14.1. When a Service Creates Its Own Group
 
-Một service có group riêng nên:
+A service with its own group should:
 
-- Khởi tạo group một lần tại startup.
-- Tạo listener/client sử dụng group này.
-- Theo dõi accepted channels và pending requests ở tầng app.
-- Khi shutdown: ngừng nhận request mới, đóng listener, điều phối đóng sessions, sau đó `group.shutdown()` và `awaitTermination()`.
-- Nếu cần forced shutdown, gọi `group.shutdownNow()` và ghi nhận lỗi/unfinished work.
+- Initialize the group once at startup.
+- Create listeners/clients using this group.
+- Track accepted channels and pending requests at the app layer.
+- On shutdown: stop accepting new requests, close the listener, coordinate closing sessions, then call `group.shutdown()` and `awaitTermination()`.
+- If forceful shutdown is needed, call `group.shutdownNow()` and record errors/unfinished work.
 
-**Không** coi GC sẽ tự shutdown group. Group có threads/resources, cần lifecycle rõ ràng.
+**Do not** expect GC to shut down a group automatically. Groups hold threads/resources and require an explicit lifecycle.
 
-### 14.2. Khi truyền ExecutorService vào group
+### 14.2. When Passing an ExecutorService to a Group
 
-Với `withThreadPool(executor)` hoặc `withCachedThreadPool(executor, initialSize)`, executor đó **dành riêng** cho group. Javadoc nói shutdown group sẽ dẫn tới shutdown executor; tự shutdown executor từ bên ngoài dẫn tới **hành vi không được đặc tả**.
+With `withThreadPool(executor)` or `withCachedThreadPool(executor, initialSize)`, that executor is **dedicated exclusively** to the group. The Javadoc states shutting down the group causes the executor to shut down; externally shutting down the executor leads to **unspecified behavior**.
 
-Vì vậy đừng tái dùng chính executor đó để chạy tất cả business jobs rồi gọi `shutdown()` theo yêu cầu của một subsystem khác. Tách pool giữa I/O completion và blocking business để tránh cả ownership conflict lẫn starvation.
+Therefore, never reuse that same executor for all business jobs and then call `shutdown()` from a different subsystem. Separate pools between I/O completion and blocking business work to prevent both ownership conflicts and starvation.
 
-### 14.3. Mở group trong try-with-resources được không?
+### 14.3. Can a Group Be Opened in Try-With-Resources?
 
-`AsynchronousChannelGroup` không implements `AutoCloseable` như `AsynchronousSocketChannel`. Mẫu:
+`AsynchronousChannelGroup` does not implement `AutoCloseable` like `AsynchronousSocketChannel`. This pattern:
 
 ```java
 try (AsynchronousChannelGroup group = ...) {
@@ -791,70 +791,70 @@ try (AsynchronousChannelGroup group = ...) {
 }
 ```
 
-**không biên dịch** theo Java SE 17. Đây là anti-pattern. Cần `try/finally` với `shutdown/awaitTermination`, còn từng channel có thể dùng TWR vì chúng là Closeable.
+**does not compile** in Java SE 17. This is an anti-pattern. Use `try/finally` with `shutdown/awaitTermination`, while individual channels can use TWR because they implement `Closeable`.
 
-### 14.4. Đóng listener có tự đóng accepted clients?
+### 14.4. Does Closing the Listener Automatically Close Accepted Clients?
 
-Không. Listener và accepted connections là **các channels khác nhau**, dù cùng group. Đóng listener không tự động đóng mọi accepted child. Bạn cần quản lý sessions; `shutdownNow()` ở cấp group mới đóng tất cả open channels theo hợp đồng.
+No. The listener and accepted connections are **distinct channels**, even within the same group. Closing the listener does not automatically close accepted children. You must manage sessions; only `shutdownNow()` at the group level closes all open channels per contract.
 
-## 15. Shutdown server: trình tự khuyến nghị
+## 15. Server Shutdown: Recommended Sequence
 
-Đối với một TCP server có group riêng:
+For a TCP server with a custom group:
 
-1. Đánh dấu **stopping** trong application state, ngừng nhận logical business requests mới.
-2. Đóng listener hoặc không submit accept kế tiếp. Với accept đang chờ, đóng listener giúp operation thất bại được báo qua handler.
-3. Phối hợp session owners xử lý các requests đã được chấp nhận: hoàn tất hoặc fail theo deadline.
-4. Không để callback submit thêm công việc vô hạn khi shutdown đã bắt đầu.
-5. Đóng accepted sockets/outbound sockets sau khi yêu cầu/ACK theo protocol đã kết thúc hoặc vượt deadline.
-6. Gọi `group.shutdown()` sau khi phù hợp, ngăn bind channels mới vào group.
-7. Gọi `group.awaitTermination(timeout, unit)` từ **một thread quản lý shutdown**, không block completion handler của chính group.
-8. Nếu timeout và ứng dụng cần buộc dừng, gọi `group.shutdownNow()`; nó đóng open channels nhưng **không bảo đảm interrupt handler đang chạy**.
-9. Kiểm tra `group.isTerminated()`, ghi metric/log, giải phóng business resources theo dependency order.
+1. Mark **stopping** in application state and stop accepting new logical business requests.
+2. Close the listener or stop submitting the next accept. For a waiting accept, closing the listener reports failure via its handler.
+3. Coordinate session owners to handle already-accepted requests: complete or fail within a deadline.
+4. Prevent callbacks from submitting unbounded new work once shutdown starts.
+5. Close accepted sockets/outbound sockets once protocol requests/ACKs finish or the deadline expires.
+6. Call `group.shutdown()` when appropriate, preventing new channels from binding to the group.
+7. Call `group.awaitTermination(timeout, unit)` from **a shutdown-management thread**, without blocking the group's own completion handlers.
+8. If timed out and the app must force-stop, call `group.shutdownNow()`; it closes open channels yet **does not guarantee interrupting running handlers**.
+9. Check `group.isTerminated()`, log/emit metrics, and release business resources in dependency order.
 
-Đây là một chính sách tham khảo; thứ tự giữa bước đóng listener và group.shutdown có thể điều chỉnh theo protocol, nhưng phải tránh tạo channels mới sau shutdown và không chặn các pooled threads đang cần hoàn tất callbacks.
+This is a reference policy; the ordering between closing the listener and `group.shutdown()` can adapt to the protocol, yet you must prevent creating new channels after shutdown and avoid blocking pooled threads needed to finish callbacks.
 
-### 15.1. Vì sao không gọi awaitTermination bên trong CompletionHandler?
+### 15.1. Why Not Call awaitTermination Inside a CompletionHandler?
 
-Nếu group có một pooled thread và handler đó gọi `awaitTermination(60, SECONDS)`, chính handler đang chạy là một điều kiện khiến group **chưa thể termination**. Nó có thể chờ tới timeout của chính nó, gây stall. Hãy điều phối shutdown từ management thread hoặc tầng lifecycle riêng.
+If a group has one pooled thread and that handler calls `awaitTermination(60, SECONDS)`, the running handler itself prevents the group from **terminating**. It will wait for its own timeout, stalling. Coordinate shutdown from a management thread or separate lifecycle layer.
 
-### 15.2. Nếu shutdown gây lỗi của I/O đang pending
+### 15.2. What If Shutdown Causes Pending I/O to Error?
 
-Khi channel bị đóng trong lúc có outstanding read/write, Future/callback có thể nhận lỗi như `AsynchronousCloseException`. Đây có thể là **kết quả mong đợi của shutdown chủ động**, không nên log thành lỗi hỏng storage nghiêm trọng nếu đã có trạng thái stopping. Tuy nhiên vẫn cần hoàn tất/fail request nghiệp vụ, giải phóng buffers và không bỏ qua mọi exception.
+When a channel closes while read/write is outstanding, Futures/callbacks may receive errors like `AsynchronousCloseException`. This may be an **expected outcome of intentional shutdown** rather than a critical storage failure if already in stopping state. Still, you must complete/fail the business request, release buffers, and avoid blindly ignoring all exceptions.
 
-### 15.3. Không thể dùng nhóm như một durable request queue
+### 15.3. A Group Cannot Serve as a Durable Request Queue
 
-`AsynchronousChannelGroup` không lưu lại requests qua tiến trình crash, không đảm bảo exactly-once business processing, không thay database/queue và không cho rollback TCP writes. Nếu cần giao nhận tin cậy, tầng application phải có message IDs, ACK, retry/idempotency, persistence và recovery riêng.
+`AsynchronousChannelGroup` does not persist requests across process crashes, does not guarantee exactly-once business processing, does not replace a database/queue, and does not roll back TCP writes. When reliable delivery is required, the application layer needs message IDs, ACKs, retries/idempotency, persistence, and recovery.
 
-## 16. Khi nào CompletionHandler được gọi trực tiếp?
+## 16. When Is CompletionHandler Invoked Directly?
 
-Tình huống cụ thể:
+Specific scenario:
 
 ```text
-Pool worker W đang chạy callback của connection X
+Pool worker W is running a callback for connection X
            │
-           └── W gọi socket.read(..., nextHandler)
+           └── W calls socket.read(..., nextHandler)
                          │
-                   I/O hoàn thành ngay
+                   I/O completes immediately
                          │
-               provider có thể gọi nextHandler
-               trực tiếp ngay trên W trước khi read() trả về
+               provider may invoke nextHandler
+               directly on W before read() returns
 ```
 
-Đây là **khả năng được API cho phép**, không phải cam kết mọi read sẽ inline. Nếu initiating thread **không thuộc group pool**, hợp đồng bảo đảm handler chạy trên pooled thread; provider không được tùy tiện dispatch callback trên một thread ngoài pool.
+This is a **possibility permitted by the API**, not a guarantee every read will inline. If the initiating thread **does not belong to the group pool**, the contract guarantees the handler runs on a pooled thread; the provider cannot arbitrarily dispatch callbacks on a non-pool thread.
 
-### 16.1. Re-entrancy làm hỏng những assumption nào?
+### 16.1. Which Assumptions Does Re-Entrancy Break?
 
-- “Callback không thể chạy khi tôi còn giữ lock quanh submit.”
-- “Tôi có thời gian cập nhật shared state sau khi gọi read.”
-- “Thread id của callback khác thread gọi read.”
-- “Handler chỉ gọi sau khi method submit đã return.”
-- “Callback recursion luôn được triển khai bằng queue, không bao giờ inline.”
+- "The callback cannot run while I still hold the lock around submit."
+- "I have time to update shared state after calling `read`."
+- "The callback's thread ID differs from the thread calling `read`."
+- "The handler is invoked only after the submit method returns."
+- "Callback recursion is always queued, never inline."
 
-Vì vậy state machine phải cập nhật **trạng thái pending/buffer ownership trước khi submit** (theo synchronization phù hợp) và có logic rollback khi submit ném synchronous exception.
+Therefore, the state machine must update **pending state/buffer ownership before submitting** (with proper synchronization) and include rollback logic if submitting throws a synchronous exception.
 
-### 16.2. Khi handler submit handler kế tiếp
+### 16.2. When a Handler Submits the Next Handler
 
-Một reader nhiều messages thường dùng:
+A multi-message reader often uses:
 
 ```java
 @Override
@@ -871,53 +871,53 @@ public void completed(Integer n, Session session) {
 }
 ```
 
-Đây là snippet minh họa trong CompletionHandler của ứng dụng. Nếu operation mới hoàn thành tức thì và callback được inline, call stack có thể nối nhiều handler calls. Provider có thể giới hạn số tầng, nhưng code không nên dựa vào giới hạn ẩn để quản lý re-entrancy hoặc stack depth.
+This is an illustrative snippet inside an application `CompletionHandler`. If the new operation completes immediately and the callback runs inline, the call stack can chain multiple handler calls. Providers may bound stack depth, yet code should not rely on hidden limits to manage re-entrancy or stack depth.
 
-Trong hệ thống phức tạp, cân nhắc phân việc parser/next-read theo event queue/serial executor, giữ callback ngắn và tránh recursion nghiệp vụ không giới hạn.
+In complex systems, consider dispatching parsing/next-read via an event queue/serial executor, keeping callbacks short, and avoiding unbounded business recursion.
 
-## 17. Tối ưu thread pool mà không phá hợp đồng
+## 17. Tuning the Thread Pool Without Breaking the Contract
 
-### 17.1. Đừng chọn số threads bằng số connections
+### 17.1. Never Set Thread Count Equal to Connection Count
 
-Một group có 2 threads có thể phục vụ nhiều hơn 2 sockets đang chờ network events; sockets **không chiếm riêng** một worker khi idle. Nhưng nếu mọi callback dài, số pooled threads trở thành điểm nghẽn. Benchmark theo loại traffic:
+A 2-thread group can serve far more than 2 sockets waiting on network events; sockets **do not occupy** a worker while idle. Yet if every callback is long, the pooled thread count becomes a bottleneck. Benchmark by traffic shape:
 
-- Connections chủ yếu idle.
-- Rất nhiều short completions.
-- Large payload và parsing lâu.
+- Mostly idle connections.
+- Many short completions.
+- Large payloads and slow parsing.
 - Slow clients, bursts, file/DB calls.
-- TLS/user-space crypto (nếu sử dụng tầng trên NIO.2).
-- Shutdown latency, callback queue wait.
+- TLS/user-space crypto (if layered over NIO.2).
+- Shutdown latency, callback queue wait time.
 
-### 17.2. Quan sát điều gì?
+### 17.2. What Should You Observe?
 
-- Callback latency: thời gian từ lúc operation có thể hoàn tất đến khi business xử lý (không nên coi đây là thước đo tuyệt đối ở cấp kernel).
-- Request end-to-end latency và p95/p99.
-- Active connections, pending read/write, error/timeout counts.
-- Thời gian handler chạy, số handler đang xử lý.
-- Số jobs/bytes trong business queue.
-- Group threads CPU usage và throughput.
-- Thời gian từ shutdown tới termination.
+- Callback latency: time from when an operation becomes ready to complete until business processing starts (do not treat this as an absolute kernel metric).
+- End-to-end request latency and p95/p99.
+- Active connections, pending reads/writes, error/timeout counts.
+- Handler execution duration and number of active handlers.
+- Jobs/bytes queued in the business executor.
+- Group threads CPU usage and throughput.
+- Time from shutdown initiation to termination.
 
-Không dùng chỉ tên thread để suy đúng một request hoặc số connections.
+Never rely solely on thread names to identify a specific request or connection count.
 
-### 17.3. Deadlock/starvation thường gặp
+### 17.3. Common Deadlock/Starvation Scenarios
 
-Ví dụ group fixed pool có 1 thread:
+Example with a 1-thread fixed pool group:
 
 ```text
 pool worker:
-   handler A chạy
-      └── chờ Future B.get()
+   handler A runs
+      └── waits on Future B.get()
                  │
-                 └── completion B cần pool worker để dispatch
-                                (không còn thread rảnh)
+                 └── completion B needs pool worker to dispatch
+                                (no free threads left)
 ```
 
-Đây là **một khả năng starvation/deadlock** tùy provider và design, không phải lịch trình cố định của mọi OS. Giải pháp: không chờ operation khác ở group callback; dùng composition, callbacks, hoặc chuyển blocking wait sang executor riêng.
+This is a **possible starvation/deadlock** depending on provider and design, not a fixed schedule across all OSes. Solution: never wait on another operation inside a group callback; use composition, callbacks, or move blocking waits to a separate executor.
 
-### 17.4. ThreadFactory đặt tên và daemon policy
+### 17.4. ThreadFactory Naming and Daemon Policy
 
-ThreadFactory có thể đặt tên, daemon flag và `UncaughtExceptionHandler`:
+A `ThreadFactory` can configure thread names, daemon flags, and `UncaughtExceptionHandler`:
 
 ```java
 AtomicInteger index = new AtomicInteger();
@@ -928,15 +928,15 @@ ThreadFactory factory = task -> {
 };
 ```
 
-Đây là snippet Java 17+ với imports `AtomicInteger` và `ThreadFactory`. Trong production, cân nhắc lifecycle và observability. Daemon threads không thay thế clean shutdown; process exit đột ngột có thể làm requests dở dang.
+This is a Java 17+ snippet requiring `AtomicInteger` and `ThreadFactory` imports. In production, consider lifecycle and observability. Daemon threads do not replace clean shutdown; abrupt process exit can leave requests incomplete.
 
-### 17.5. Security/permissions và provider constraints
+### 17.5. Security/Permissions and Provider Constraints
 
-Group được tạo bởi system-wide default `AsynchronousChannelProvider` trong các factory chuẩn. Các socket channels bind vào group được tạo qua **provider của group**. Không giả định một custom provider hoặc môi trường runtime đặc thù hỗ trợ chính xác same thread scheduling/performance như JDK default trên Windows/Linux. Javadoc là hợp đồng portability; tune theo môi trường deploy.
+Groups are created by the system-wide default `AsynchronousChannelProvider` in standard factories. Socket channels bound to a group are created via **the group's provider**. Do not assume a custom provider or specialized runtime environment yields identical thread scheduling/performance to the default JDK on Windows/Linux. The Javadoc is the portability contract; tune on the target deployment environment.
 
-## 18. Sự khác nhau giữa nhóm mạng async và executor file async
+## 18. Differences Between Async Network Groups and Async File Executors
 
-Dễ nhầm khi thấy hai API cùng dùng thread pool:
+Easy to confuse since both use thread pools:
 
 **Network async:**
 
@@ -954,33 +954,33 @@ AsynchronousFileChannel file = AsynchronousFileChannel.open(
         path, Set.of(StandardOpenOption.READ), filePool);
 ```
 
-Đây là **hai snippets trong phương thức**, cần owner đóng channel và shutdown group/executor đúng lifecycle. `AsynchronousFileChannel` gắn với ExecutorService để xử lý I/O events/completions theo API riêng, **không có overload nhận AsynchronousChannelGroup**.
+These are **two in-method snippets**, requiring owners to close channels and shut down the group/executor per lifecycle. `AsynchronousFileChannel` attaches to an `ExecutorService` to process I/O events/completions per its own API and **has no overload accepting `AsynchronousChannelGroup`**.
 
-Đừng truyền nhầm `AsynchronousChannelGroup` cho file API hoặc cho rằng `shutdownNow` của network group đóng `AsynchronousFileChannel` được mở độc lập bằng file executor. Mỗi subsystem cần owner và dependency graph riêng.
+Never pass an `AsynchronousChannelGroup` to the file API or expect `shutdownNow` on a network group to close an `AsynchronousFileChannel` opened independently with a file executor. Each subsystem needs its own owner and dependency graph.
 
-## 19. Những ngoại lệ quan trọng
+## 19. Key Exceptions
 
-| Ngữ cảnh | Ngoại lệ/trạng thái | Ý nghĩa |
+| Context | Exception / State | Meaning |
 | --- | --- | --- |
-| `withFixedThreadPool(0, ...)` | `IllegalArgumentException` | nThreads phải dương |
-| Group factory có lỗi I/O | `IOException` | Không tạo được group |
-| `AsynchronousSocketChannel.open(group)` sau shutdown | `ShutdownChannelGroupException` | Group đã từ chối bind channel mới |
-| `AsynchronousServerSocketChannel.open(group)` sau shutdown | `ShutdownChannelGroupException` | Tương tự cho listener |
-| Socket chưa connected mà read/write | `NotYetConnectedException` | Cần connect completion |
-| Accept mới khi accept cũ pending | `AcceptPendingException` | Một outstanding accept trên listener |
-| Read thứ hai khi read cũ pending | `ReadPendingException` | Một outstanding read trên socket |
-| Write thứ hai khi write cũ pending | `WritePendingException` | Một outstanding write trên socket |
-| Operation async thất bại | `CompletionHandler.failed(Throwable, attachment)` | Trả lỗi tới session/request owner |
-| `Future.get()` khi operation lỗi | `ExecutionException` | Lỗi thật nằm trong cause |
-| `Future.get(timeout)` | `TimeoutException` | Caller hết thời gian chờ, operation có thể pending |
-| Thread chờ bị interrupt | `InterruptedException` | Theo interrupt policy |
-| `shutdownNow()` không đóng được một resource | `IOException` | Không tự giả định mọi channels đã clean |
-| Group chưa termination khi await timeout | `awaitTermination() == false` | Cần shutdown policy/metrics |
-| Đóng channel khi I/O đang pending | `AsynchronousCloseException`/lỗi liên quan | Fail pending I/O có thể là shutdown bình thường |
+| `withFixedThreadPool(0, ...)` | `IllegalArgumentException` | `nThreads` must be positive |
+| Group factory I/O failure | `IOException` | Could not create group |
+| `AsynchronousSocketChannel.open(group)` after shutdown | `ShutdownChannelGroupException` | Group rejected binding new channel |
+| `AsynchronousServerSocketChannel.open(group)` after shutdown | `ShutdownChannelGroupException` | Same for listener |
+| Read/write on unconnected socket | `NotYetConnectedException` | Needs connect completion |
+| New accept while old accept pending | `AcceptPendingException` | One outstanding accept per listener |
+| Second read while first read pending | `ReadPendingException` | One outstanding read per socket |
+| Second write while first write pending | `WritePendingException` | One outstanding write per socket |
+| Async operation failed | `CompletionHandler.failed(Throwable, attachment)` | Delivers error to session/request owner |
+| `Future.get()` on failed operation | `ExecutionException` | Real error is in `getCause()` |
+| `Future.get(timeout)` | `TimeoutException` | Caller wait expired; operation may still be pending |
+| Waiting thread interrupted | `InterruptedException` | Handle per interrupt policy |
+| `shutdownNow()` fails to close a resource | `IOException` | Do not assume all channels cleaned up |
+| Group not terminated before await timeout | `awaitTermination() == false` | Needs shutdown policy/metrics |
+| Closing channel while I/O pending | `AsynchronousCloseException`/related close error | Failing pending I/O may be normal during shutdown |
 
-**Không** bắt tất cả ngoại lệ rồi coi lỗi do một socket trùng với lỗi group shutdown. `ShutdownChannelGroupException` là điều kiện **vòng đời group**; `ReadPendingException` là điều kiện **điều phối read** của một channel; `ExecutionException` là wrapper của lỗi **asynchronous operation**.
+**Never** catch all exceptions and equate a single-socket error with a group-shutdown error. `ShutdownChannelGroupException` is a **group lifecycle** condition; `ReadPendingException` is a **read coordination** condition on one channel; `ExecutionException` is a wrapper for an **asynchronous operation** error.
 
-### 19.1. Xử lý InterruptedException khi chờ termination
+### 19.1. Handling InterruptedException While Awaiting Termination
 
 ```java
 try {
@@ -990,240 +990,240 @@ try {
     }
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Bàn giao shutdown policy cho tầng quản lý.
+    // Hand shutdown policy off to management layer.
 }
 ```
 
-Đây là snippet có `AsynchronousChannelGroup group`, có thể ném IOException từ shutdownNow; cần xử lý ở method signature hoặc catch. Thread đang đợi termination bị interrupt không có nghĩa group tự kết thúc, và không nên nuốt interrupt rồi báo success.
+This is a snippet with `AsynchronousChannelGroup group`, where `shutdownNow` can throw `IOException`; handle it in the method signature or catch block. Being interrupted while awaiting termination does not mean the group finished on its own, and you should never swallow the interrupt and report success.
 
-## 20. Các điều kiện cạnh tranh khi start/stop
+## 20. Race Conditions During Start/Stop
 
-### 20.1. Một request đang chuẩn bị tạo socket khi group.shutdown
+### 20.1. Request Opening a Socket During group.shutdown
 
-Thread A chuẩn bị:
+Thread A is about to run:
 
 ```java
 AsynchronousSocketChannel.open(group);
 ```
 
-cùng lúc Thread B gọi `group.shutdown()`. Tùy thứ tự thực tế, việc mở channel có thể thành công trước shutdown hoặc bị từ chối. Ứng dụng cần bắt `ShutdownChannelGroupException` và trả lỗi rõ ràng cho request mới, thay vì retry tạo sockets liên tục trên group đã shutdown.
+at the same time Thread B calls `group.shutdown()`. Depending on actual execution order, opening the channel may succeed before shutdown or be rejected. The application must catch `ShutdownChannelGroupException` and return a clear error to the new request rather than retrying socket creation infinitely on a shut-down group.
 
-### 20.2. Callback nhận accepted connection khi shutdown vừa bắt đầu
+### 20.2. Callback Receiving an Accepted Connection Just as Shutdown Starts
 
-Một accept callback có thể tới khi app đang stopping. Nếu `sessionManager.isStopping()` đã true, nên đóng child socket mới và không bắt đầu business request dài. Đừng nhầm “listener.accept callback thành công” với “server nhất định phải phục vụ request mới dù hệ thống đang shutdown”.
+An accept callback may arrive while the app is stopping. If `sessionManager.isStopping()` is already true, close the newly accepted child socket and do not start long business requests. Never equate "listener.accept callback succeeded" with "the server must serve the new request even while shutting down."
 
-### 20.3. Callback submit async operation khi socket vừa đóng
+### 20.3. Callback Submitting an Async Operation Just as Socket Closes
 
-`socket.isOpen()` có thể true tại thời điểm kiểm tra nhưng channel bị đóng trước lệnh `read/write`. Đây là TOCTOU race; bắt ngoại lệ đồng bộ và xử lý lỗi completion bất đồng bộ theo session state. Không dựa vào một boolean không khóa để bảo đảm I/O luôn thành công.
+`socket.isOpen()` may be true when checked, yet the channel closes before `read/write` runs. This is a TOCTOU race; catch synchronous exceptions and handle asynchronous completion errors according to session state. Never rely on an unlocked boolean to guarantee I/O will always succeed.
 
-### 20.4. Pool executor bị shutdown từ bên ngoài
+### 20.4. Pool Executor Shut Down Externally
 
-Với `withThreadPool` hoặc `withCachedThreadPool`, gọi `executor.shutdown()` độc lập khi group vẫn mở là **hành vi không được định nghĩa**. Đừng “sửa” bằng cách bắt `RejectedExecutionException` rồi tiếp tục submit read; ownership của group phải được giải quyết.
+With `withThreadPool` or `withCachedThreadPool`, calling `executor.shutdown()` independently while the group is still open produces **undefined behavior**. Never "fix" this by catching `RejectedExecutionException` and continuing to submit reads; resolve group ownership properly.
 
-## 21. Kiểm thử đúng các guarantees của callback threading
+## 21. Properly Testing Callback Threading Guarantees
 
-Một bộ test chất lượng nên tách:
+A high-quality test suite should separate:
 
-**A. Hợp đồng API có thể xác minh:**
+**A. Verifiable API contracts:**
 
-- Group do factory tạo có thể bind socket/listener.
-- Accepted child cùng group theo Javadoc.
-- Handler của I/O được chạy trên **pooled group thread**, không cần cùng thread qua các callbacks.
-- Group shutdown từ chối bind channels mới.
-- Graceful shutdown **không tự đóng** channel đang mở.
-- Group termination chỉ sau khi channels đóng và handlers đang chạy hoàn thành.
-- shutdownNow đóng các open channels, không bảo đảm interrupt handlers.
-- Thread count của fixed pool là giới hạn active tasks, **không phải max connections**.
-- Future và callback đều là cách nhận completion hợp lệ.
+- Factory-created groups can bind sockets/listeners.
+- Accepted children share the listener's group per Javadoc.
+- I/O handlers run on a **pooled group thread**, not necessarily the same thread across callbacks.
+- Group shutdown rejects binding new channels.
+- Graceful shutdown **does not automatically close** open channels.
+- Group termination happens only after channels close and running handlers complete.
+- `shutdownNow` closes open channels without guaranteeing handler interruption.
+- Fixed pool thread count caps active tasks, **not max connections**.
+- Both Futures and callbacks are valid ways to observe completion.
 
-**B. Điều không nên hard-code trong portable tests:**
+**B. Things you should NEVER hardcode in portable tests:**
 
-- Callback A luôn chạy trên thread số 1.
-- Callback A luôn chạy trước callback B trên các connections khác.
-- Callback luôn chạy trên thread khác initiating thread.
-- Handler luôn được dispatch về sau, không inline.
-- Một accepted socket always dùng cùng worker cho cả read/write.
-- Khi `shutdown()` được gọi thì group termination ngay.
-- Mọi callbacks nhất thiết chạy trong 10 ms.
-- Thread pool mặc định có đúng một số threads cố định trên mọi JDK/provider.
-- Kiểu scheduling trên Windows bằng với mọi Linux/macOS/custom provider.
+- Callback A always runs on thread #1.
+- Callback A always runs before callback B on different connections.
+- Callbacks always run on a different thread from the initiating thread.
+- Handlers are always deferred, never inline.
+- One accepted socket always uses the same worker for both reads and writes.
+- Calling `shutdown()` terminates the group immediately.
+- Every callback definitely runs within 10 ms.
+- The default thread pool has an identical fixed thread count on all JDKs/providers.
+- Scheduling on Windows matches every Linux/macOS/custom provider.
 
-**C. Các tình huống lỗi nên mô phỏng:**
+**C. Failure scenarios worth simulating:**
 
-- Handler block và group termination vượt timeout.
-- Callback throws exception, làm request thiếu error handoff.
-- Business queue quá tải.
-- Accepted child chưa được close.
-- Group bị shutdown giữa lúc tạo client mới.
-- Callback được gọi trong lúc đang bắt đầu stopping.
-- Thread interrupted trong awaitTermination.
-- Pending read bị lỗi vì socket closed.
-- Executor custom bị shutdown sai owner.
-- ThreadFactory có lỗi tạo worker hoặc đặt tên trùng/không hữu ích.
-- Nguy cơ recursion/re-entrancy do inline completion.
+- Handler blocks and group termination exceeds timeout.
+- Callback throws an exception, causing a request to miss error handoff.
+- Business queue overflows.
+- Accepted child is left unclosed.
+- Group is shut down mid-creation of a new client.
+- Callback arrives just as stopping begins.
+- Thread is interrupted during `awaitTermination`.
+- Pending read fails because socket closed.
+- Custom executor is shut down by the wrong owner.
+- `ThreadFactory` fails to create workers or uses duplicate/unhelpful names.
+- Recursion/re-entrancy risk from inline completions.
 
-## 22. Những lỗi phổ biến và cách sửa
+## 22. Common Mistakes and Fixes
 
-**1. “Mỗi connection được cấp một thread riêng trong group.”** Sai. Nhiều sockets chia sẻ pooled threads để xử lý I/O/completions.
+**1. "Each connection gets its own dedicated thread in the group."** False. Many sockets share pooled threads to process I/O and completions.
 
-**2. “Group fixed pool 2 threads chỉ cho phép 2 sockets.”** Sai. Số channels không được định nghĩa bằng nThreads.
+**2. "A 2-thread fixed pool group allows only 2 sockets."** False. Channel count is not bounded by `nThreads`.
 
-**3. “Callback luôn chạy trên thread gọi read.”** Sai; handler được chạy trên **thread thuộc group pool**.
+**3. "Callbacks always run on the thread that called read."** False; handlers run on **a thread in the group's pool**.
 
-**4. “Mỗi socket luôn có một worker thread cố định.”** Không có thread-affinity guarantee.
+**4. "Each socket always sticks to one fixed worker thread."** There is no thread-affinity guarantee.
 
-**5. “Callback luôn chạy trên một thread khác.”** Sai; nếu initiating thread là pooled worker và operation hoàn thành ngay, callback có thể inline, trừ operation có quy tắc riêng.
+**5. "Callbacks always run on a different thread."** False; if the initiating thread is a pooled worker and the operation finishes immediately, the callback may inline, unless the operation has a specific rule.
 
-**6. “Accept completion callback cũng có thể inline trên initiating thread ngay tức thì.”** Javadoc `accept` đặc biệt **ngăn điều này** khi accept completed immediately.
+**6. "Accept completion callbacks can also inline directly on the initiating thread immediately."** The `accept` Javadoc specifically **prevents this** when accept completes immediately.
 
-**7. “ThreadFactory chỉ thay đổi tên thread, không liên quan runtime.”** Nó có thể ảnh hưởng daemon/priority/exception handling; cần thiết kế có ý thức.
+**7. "`ThreadFactory` only changes thread names and has no runtime impact."** It affects daemon status, priority, and exception handling; design it intentionally.
 
-**8. “withCachedThreadPool initialSize là số threads tối đa.”** Sai; initialSize chỉ là hint ban đầu.
+**8. "`withCachedThreadPool` `initialSize` is the max thread count."** False; `initialSize` is just an initial hint.
 
-**9. “withThreadPool có thể dùng chung executor với business code rồi bên nào cũng shutdown.”** Sai, executor được dành riêng cho group và group quản lý shutdown.
+**9. "`withThreadPool` lets you share an executor with business code and have either side shut it down."** False; the executor is dedicated exclusively to the group and the group owns shutdown.
 
-**10. “CallerRunsPolicy luôn tương thích với group.”** Không; Javadoc khuyến cáo không để thread gọi execute trực tiếp chạy task.
+**10. "`CallerRunsPolicy` is always compatible with groups."** No; the Javadoc advises against having the thread calling `execute` run the task directly.
 
-**11. “AsynchronousChannelGroup có close(), dùng try-with-resources là được.”** Sai theo Java SE 17; dùng `shutdown/awaitTermination`.
+**11. "`AsynchronousChannelGroup` has `close()`, so try-with-resources works."** False in Java SE 17; use `shutdown/awaitTermination`.
 
-**12. “group.shutdown() đóng hết sockets.”** Sai, đây là orderly shutdown, vẫn giữ channels hiện có.
+**12. "`group.shutdown()` closes all sockets."** False; it is an orderly shutdown that keeps existing channels open.
 
-**13. “group.isShutdown() == true là đã giải phóng hết threads.”** Sai; cần `isTerminated()`.
+**13. "`group.isShutdown() == true` means all threads are released."** False; check `isTerminated()`.
 
-**14. “shutdownNow chắc chắn interrupt CompletionHandler đang chạy.”** Sai; docs nói không cố interrupt handlers.
+**14. "`shutdownNow` definitely interrupts running `CompletionHandler`s."** False; the docs state it makes no attempt to interrupt handlers.
 
-**15. “awaitTermination tự shutdown group.”** Sai; cần gọi shutdown trước.
+**15. "`awaitTermination` shuts down the group itself."** False; call `shutdown` first.
 
-**16. “awaitTermination timeout nghĩa tất cả channels đã đóng.”** Sai; timeout trả false, cần policy tiếp.
+**16. "`awaitTermination` timeout means all channels closed."** False; timeout returns `false`, requiring a fallback policy.
 
-**17. “Đóng listener là đã đóng tất cả accepted sockets.”** Sai; child là channels riêng.
+**17. "Closing the listener closes all accepted sockets."** False; children are separate channels.
 
-**18. “Có thể gọi Future.get() dài trong mọi handler mà không ảnh hưởng server.”** Nguy cơ chặn pooled threads, starvation.
+**18. "You can call long `Future.get()` in any handler without hurting the server."** Risks blocking pooled threads and causing starvation.
 
-**19. “Một callback lỗi bị nuốt không sao, I/O thread tiếp tục.”** Request có thể bị treo, mất resource, khó debug; phải propagate lỗi.
+**19. "Swallowing an exception in a callback is harmless; the I/O thread moves on."** Requests can hang, resources leak, and debugging fails; propagate errors.
 
-**20. “ThreadLocal là nơi tốt để lưu session qua nhiều callbacks.”** Sai; callback cùng socket có thể tới pooled threads khác nhau.
+**20. "`ThreadLocal` is a good place to store session data across callbacks."** False; callbacks on the same socket can hit different pooled threads.
 
-**21. “ByteBuffer an toàn để sửa ngay sau khi gọi read vì API là asynchronous.”** Sai; phải đợi completion.
+**21. "`ByteBuffer` is safe to edit right after calling `read` because the API is asynchronous."** False; wait for completion.
 
-**22. “CompletionHandler.completed nghĩa đã xử lý xong message TCP.”** Sai, nó chỉ báo I/O operation hoàn tất một số bytes; protocol cần framing.
+**22. "`CompletionHandler.completed` means an entire TCP message was processed."** False; it only signals one I/O operation completed some bytes; protocols require framing.
 
-**23. “AsynchronousFileChannel cũng bind vào AsynchronousChannelGroup.”** Sai; file API nhận ExecutorService riêng.
+**23. "`AsynchronousFileChannel` also binds to `AsynchronousChannelGroup`."** False; the file API takes its own `ExecutorService`.
 
-**24. “Group mặc định có thể tùy ý shutdown bằng một reference từ API.”** API không cấp công cụ public trực tiếp tương đương custom group factory cho default group.
+**24. "The default group can be arbitrarily shut down via a public API reference."** The API provides no public factory-style handle to shut down the default group.
 
-**25. “Tạo một group cho mỗi HTTP request là mô hình scale tốt.”** Thường sai; group là tài nguyên chia sẻ để phục vụ nhiều channels.
+**25. "Creating one group per HTTP request scales well."** Usually wrong; a group is a shared resource meant to serve many channels.
 
-**26. “Không cần quản lý lifecycle vì pooled daemon threads tự hết.”** Sai; cần đóng sockets, shutdown và xử lý pending work.
+**26. "No lifecycle management is needed because pooled daemon threads exit automatically."** False; close sockets, shut down, and handle pending work.
 
-**27. “shutdownNow làm business request idempotent.”** Không; close socket không thay durable ACK/protocol.
+**27. "`shutdownNow` makes business requests idempotent."** No; closing sockets does not replace durable ACKs/protocol semantics.
 
-**28. “Có thể so sánh log thread name để biết đúng request đã hoàn thành.”** Không; cần request/session ID trong attachment.
+**28. "You can compare logged thread names to know which request finished."** No; use request/session IDs in attachments.
 
-## 23. Checklist review ứng dụng dùng AsynchronousChannelGroup
+## 23. Review Checklist for Applications Using AsynchronousChannelGroup
 
-- [ ] Có xác định **group owner** và session/channel owners?
-- [ ] Channel mở bằng `open(group)` và group có tồn tại/chưa shutdown?
-- [ ] Listener được bind, accepted child được đóng riêng khi hoàn tất?
-- [ ] Không trộn default group với custom group nếu đang kỳ vọng một pool duy nhất?
-- [ ] Đã xác định thread factory, kích thước pool và policy daemon khi cần?
-- [ ] Đã hiểu `nThreads` không phải số connections tối đa?
-- [ ] Callback có chạy ngắn, không sleep/block DB/Future.get trong group pool?
-- [ ] Có executor riêng cho CPU-intensive/business blocking tasks?
-- [ ] Có backpressure và bounded business queue để tránh overload?
-- [ ] Có dùng attachment/session ID thay vì ThreadLocal hoặc thread name làm request identity?
-- [ ] Có biết callback có thể inline nếu initiating thread là pooled thread?
-- [ ] Không giữ lock gây re-entrancy/deadlock khi submit async operations?
-- [ ] Có xử lý `completed`, `failed` và exception ném đồng bộ khi submit?
-- [ ] Đã đồng bộ shared mutable state giữa callbacks và worker threads?
-- [ ] ByteBuffer không bị caller sửa khi I/O pending?
-- [ ] Không để nhiều reads/writes pending vượt giới hạn mỗi socket?
-- [ ] Nếu dùng custom executor, nó có dành riêng cho group?
-- [ ] Có tránh gọi `executor.shutdown()` bên ngoài group?
-- [ ] Với `withThreadPool`, executor có chính sách queue/handoff tương thích?
-- [ ] Có xử lý `ShutdownChannelGroupException` khi nhóm dừng nhận channels?
-- [ ] Có phân biệt `shutdown()`, `shutdownNow()` và `awaitTermination()`?
-- [ ] Có bảo đảm graceful shutdown vẫn đóng từng socket trước khi đợi group termination?
-- [ ] Có deadline và fallback khi `awaitTermination()` trả false?
-- [ ] Có biết `shutdownNow()` không interrupt handlers đang chạy?
-- [ ] Có đưa logic chờ termination ra khỏi callback threads?
-- [ ] Có metrics group lifecycle, callback latency, worker pool và active connections?
-- [ ] Có test trong môi trường Java 17+ và provider/OS cần deploy?
-- [ ] Có báo lỗi/cancel/retry ở tầng protocol thay vì tin rằng close socket = durable rollback?
+- [ ] Are **group owner** and session/channel owners identified?
+- [ ] Are channels opened via `open(group)` while the group exists and is not shut down?
+- [ ] Is the listener bound, and are accepted children closed individually upon completion?
+- [ ] Do you avoid mixing the default group with a custom group when expecting a single pool?
+- [ ] Are thread factory, pool size, and daemon policy defined as needed?
+- [ ] Does the team understand `nThreads` is not the maximum connection count?
+- [ ] Are callbacks short, avoiding `sleep`/blocking DB queries/`Future.get` on the group pool?
+- [ ] Is there a separate executor for CPU-intensive or blocking business tasks?
+- [ ] Are backpressure and bounded business queues present to avoid overload?
+- [ ] Are attachments/session IDs used instead of `ThreadLocal` or thread names for request identity?
+- [ ] Is the team aware callbacks may inline when the initiating thread is a pooled thread?
+- [ ] Do you avoid holding locks that risk re-entrancy/deadlock when submitting async operations?
+- [ ] Are `completed`, `failed`, and synchronous submit exceptions all handled?
+- [ ] Is shared mutable state synchronized between callbacks and worker threads?
+- [ ] Are `ByteBuffer`s left untouched by the caller while I/O is pending?
+- [ ] Do you respect per-socket limits on pending reads/writes?
+- [ ] If using a custom executor, is it dedicated exclusively to the group?
+- [ ] Do you avoid calling `executor.shutdown()` outside the group?
+- [ ] With `withThreadPool`, does the executor have a compatible queuing/handoff policy?
+- [ ] Is `ShutdownChannelGroupException` handled when the group stops accepting channels?
+- [ ] Are `shutdown()`, `shutdownNow()`, and `awaitTermination()` properly distinguished?
+- [ ] Does graceful shutdown close individual sockets before awaiting group termination?
+- [ ] Are there deadlines and fallbacks when `awaitTermination()` returns `false`?
+- [ ] Is the team aware `shutdownNow()` does not interrupt running handlers?
+- [ ] Is waiting for termination kept outside callback threads?
+- [ ] Are metrics collected for group lifecycle, callback latency, worker pools, and active connections?
+- [ ] Is the application tested on Java 17+ and the target deployment provider/OS?
+- [ ] Are errors/cancellations/retries handled at the protocol level rather than assuming socket close = durable rollback?
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1.** `AsynchronousChannelGroup` dùng để làm gì? — Gom các asynchronous network channels để **chia sẻ I/O handling và completion thread pool**, có vòng đời shutdown.
+**1.** What is `AsynchronousChannelGroup` used for? — Grouping asynchronous network channels to **share I/O handling and a completion thread pool**, with a shutdown lifecycle.
 
-**2.** Nó có nhất thiết lưu danh sách public mọi socket không? — Không, đây không phải API collection quản lý sessions.
+**2.** Does it maintain a public list of every socket? — No, it is not a session-management collection API.
 
-**3.** Một group fixed pool 2 threads có bị giới hạn 2 TCP sockets không? — Không.
+**3.** Is a 2-thread fixed pool group limited to 2 TCP sockets? — No.
 
-**4.** Handler completion được chạy ở đâu? — Trên **một thread thuộc pooled threads của group**.
+**4.** Where are completion handlers executed? — On **a thread belonging to the group's pooled threads**.
 
-**5.** Callback có bắt buộc chạy trên initiating thread không? — Không.
+**5.** Must a callback run on the initiating thread? — No.
 
-**6.** Một socket có bảo đảm mọi callback cùng thread không? — Không.
+**6.** Is one socket guaranteed to receive all callbacks on the same thread? — No.
 
-**7.** Callback có thể inline khi nào? — Khi I/O hoàn tất ngay và initiating thread vốn thuộc group pool, ngoại trừ operation có quy tắc riêng.
+**7.** When can a callback run inline? — When I/O completes immediately and the initiating thread belongs to the group pool, except for operations with special rules.
 
-**8.** Accept callback có thể được gọi trực tiếp từ initiating thread khi accept ngay không? — Không theo quy tắc riêng của AsynchronousServerSocketChannel.accept.
+**8.** Can an accept callback be invoked directly by the initiating thread when accept completes immediately? — No, per the specific rule of `AsynchronousServerSocketChannel.accept`.
 
-**9.** Accepted child thuộc group nào? — Cùng group với listener.
+**9.** Which group does an accepted child belong to? — The same group as the listener.
 
-**10.** `AsynchronousSocketChannel.open()` không truyền group dùng group nào? — System-wide default group.
+**10.** Which group does `AsynchronousSocketChannel.open()` without a group argument use? — The system-wide default group.
 
-**11.** Default group có hệ thống thread pool không? — Có, cấu hình được một số property theo Java SE 17.
+**11.** Does the default group have a thread pool? — Yes, configurable via specific properties per Java SE 17.
 
-**12.** Pooled threads mặc định của default group có daemon khi không cấu hình ThreadFactory không? — Có.
+**12.** Are the default group's default pooled threads daemon threads when no `ThreadFactory` is configured? — Yes.
 
-**13.** `withFixedThreadPool(n, factory)` có yêu cầu n > 0 không? — Có.
+**13.** Does `withFixedThreadPool(n, factory)` require `n > 0`? — Yes.
 
-**14.** `withCachedThreadPool(executor, initialSize)` có coi initialSize là max threads không? — Không; là hint.
+**14.** Does `withCachedThreadPool(executor, initialSize)` treat `initialSize` as max threads? — No; it is a hint.
 
-**15.** Executor truyền vào `withThreadPool` có dùng chung/shutdown tùy ý được không? — Không; dành riêng cho group, group owns shutdown.
+**15.** Can an executor passed to `withThreadPool` be shared and shut down arbitrarily? — No; it is dedicated to the group, and the group owns shutdown.
 
-**16.** `AsynchronousChannelGroup` có implement AutoCloseable không? — Không theo Java SE 17.
+**16.** Does `AsynchronousChannelGroup` implement `AutoCloseable`? — No, in Java SE 17.
 
-**17.** `shutdown()` có tự đóng active channels không? — Không.
+**17.** Does `shutdown()` automatically close active channels? — No.
 
-**18.** `shutdown()` có từ chối bind channels mới không? — Có, gây ShutdownChannelGroupException.
+**18.** Does `shutdown()` reject binding new channels? — Yes, throwing `ShutdownChannelGroupException`.
 
-**19.** Khi nào `isTerminated()` true? — Khi mọi channels đã đóng, handlers đang chạy đã kết thúc và resources được giải phóng.
+**19.** When is `isTerminated()` true? — When all channels have closed, running handlers have finished, and resources have been released.
 
-**20.** `shutdownNow()` làm gì thêm? — Đóng tất cả open channels trong group.
+**20.** What extra step does `shutdownNow()` perform? — Closes all open channels in the group.
 
-**21.** `shutdownNow()` có cố interrupt CompletionHandler đang chạy không? — Không.
+**21.** Does `shutdownNow()` attempt to interrupt running `CompletionHandler`s? — No.
 
-**22.** `awaitTermination()` có thể block không? — Có.
+**22.** Can `awaitTermination()` block? — Yes.
 
-**23.** `awaitTermination(timeout)==false` nghĩa là gì? — Chưa termination trước timeout, cần policy xử lý.
+**23.** What does `awaitTermination(timeout)==false` mean? — Group did not terminate before timeout; a fallback policy is needed.
 
-**24.** Gọi `Future.get()` ngay trong handler có rủi ro gì? — Chặn pooled thread, có thể gây starvation khi pool nhỏ.
+**24.** What is the risk of calling `Future.get()` inside a handler? — Blocks a pooled thread, risking starvation on small pools.
 
-**25.** Đọc/ghi file qua `AsynchronousFileChannel` có bind AsynchronousChannelGroup không? — Không; file API có executor riêng.
+**25.** Does reading/writing files via `AsynchronousFileChannel` bind to `AsynchronousChannelGroup`? — No; the file API uses its own executor.
 
-**26.** Dùng ThreadLocal làm session data qua callbacks có an toàn không? — Không bảo đảm cùng worker; dùng session/attachment.
+**26.** Is using `ThreadLocal` for session data across callbacks safe? — No guarantee of running on the same worker; use session/attachment objects.
 
-**27.** Khi shutdown server, có phải đóng accepted child không? — Có, quản lý session riêng.
+**27.** When shutting down the server, must accepted children be closed? — Yes, via separate session management.
 
-**28.** Group callback pool thay cho mọi business tasks được không? — Không nên cho workload blocking/CPU nặng; tách pool và backpressure.
+**28.** Can the group callback pool handle all business tasks? — Not recommended for blocking/CPU-heavy workloads; separate pools and apply backpressure.
 
-**29.** Biết callback thread name có đủ xác định request không? — Không; cần request ID/attachment.
+**29.** Is knowing the callback thread name enough to identify a request? — No; use a request ID/attachment.
 
-**30.** Vì sao mã demo dùng CountDownLatch/AtomicReference? — Chờ callback hoàn tất và truyền kết quả từ pooled threads về main một cách thread-safe.
+**30.** Why does the demo code use `CountDownLatch`/`AtomicReference`? — To wait for callbacks to finish and pass results from pooled threads back to `main` in a thread-safe way.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group factories, thread pool, default group, threading/inline callback, graceful/forced shutdown, awaitTermination.
-- [Java SE 17 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): open(group), connect/read/write, I/O completion và error handling.
-- [Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): open(group), accepted child same group, accept callback threading, single pending accept.
-- [Java SE 17 — CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed và attachment.
-- [Java SE 17 — AsynchronousChannelProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/spi/AsynchronousChannelProvider.html): provider tạo group/channels.
-- [Java SE 17 — ShutdownChannelGroupException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ShutdownChannelGroupException.html): không bind channel mới sau group shutdown.
-- [Java SE 17 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): khác biệt executor file so với group network.
-- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): get, timeout, cancel, completion.
-- [Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown/termination semantics ở tầng executor.
-- [Java SE 17 — ThreadFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadFactory.html): tạo/naming threads.
+- [Java SE 17 — AsynchronousChannelGroup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): group factories, thread pools, default group, threading/inline callbacks, graceful/forced shutdown, `awaitTermination`.
+- [Java SE 17 — AsynchronousSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): `open(group)`, connect/read/write, I/O completion, and error handling.
+- [Java SE 17 — AsynchronousServerSocketChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): `open(group)`, accepted child in same group, accept callback threading, single pending accept.
+- [Java SE 17 — CompletionHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed`/`failed` and attachment.
+- [Java SE 17 — AsynchronousChannelProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/spi/AsynchronousChannelProvider.html): provider creating groups/channels.
+- [Java SE 17 — ShutdownChannelGroupException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/ShutdownChannelGroupException.html): cannot bind new channel after group shutdown.
+- [Java SE 17 — AsynchronousFileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): difference between file executors and network groups.
+- [Java SE 17 — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeout, cancel, completion.
+- [Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown/termination semantics at the executor layer.
+- [Java SE 17 — ThreadFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadFactory.html): thread creation/naming.
 
-**Tóm tắt cốt lõi:** `AsynchronousChannelGroup` chia sẻ I/O event handling và **pooled callback threads** cho nhiều asynchronous network channels. Callback được bảo đảm chạy trong **pool của group**, nhưng **không có thread affinity**; nếu initiating thread là group worker và operation xong ngay thì callback có thể **inline** (với quy tắc riêng cho accept). `shutdown()` chỉ từ chối bind channel mới; nó **không tự đóng** channels hiện có. `shutdownNow()` đóng open channels nhưng **không cố interrupt handlers**. Muốn sạch tài nguyên, ứng dụng phải **đóng session channels, shutdown group, đợi termination**, quản lý executor ownership và giữ handlers ngắn gọn, thread-safe.
+**Core summary:** `AsynchronousChannelGroup` shares I/O event handling and **pooled callback threads** across multiple asynchronous network channels. Callbacks are guaranteed to run in **the group's pool**, yet **with no thread affinity**; if the initiating thread is a group worker and the operation finishes immediately, the callback may **inline** (with a special rule for accept). `shutdown()` only rejects binding new channels; it **does not close** existing channels. `shutdownNow()` closes open channels yet **makes no attempt to interrupt handlers**. To clean up resources reliably, the application must **close session channels, shut down the group, await termination**, manage executor ownership, and keep handlers brief and thread-safe.

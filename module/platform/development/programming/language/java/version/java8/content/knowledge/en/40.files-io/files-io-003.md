@@ -1,10 +1,10 @@
-# Files.list và danh sách con trực tiếp trong Java
+# Files.list and Direct Children in Java
 
-**Chủ đề:** Java 8 → Tệp và I/O → Files.list và danh sách con trực tiếp.
+**Topic:** Java 8 → Files and I/O → Files.list and direct children.
 
-Trong Java, khi muốn xem **những tệp và thư mục nằm ngay bên trong một thư mục**, API phù hợp là **`java.nio.file.Files.list(Path dir)`**. Phương thức này trả một **`Stream<Path>`** để xử lý bằng Stream API (`filter`, `map`, `sorted`, `count`, `forEach`, `collect`...). Đây là API được giới thiệu từ **Java 8**, và vẫn được hỗ trợ trong Java hiện hành.
+In Java, when you want to inspect **the files and directories located directly inside a directory**, the appropriate API is **`java.nio.file.Files.list(Path dir)`**. This method returns a **`Stream<Path>`** to process with the Stream API (`filter`, `map`, `sorted`, `count`, `forEach`, `collect`...). It was introduced in **Java 8** and remains supported in current Java.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 workspace/
@@ -16,82 +16,82 @@ workspace/
     └── logo.png
 ~~~
 
-Khi gọi `Files.list(workspace)`, stream gồm **ba? Không: bốn** phần tử con trực tiếp: `a.txt`, `b.log`, `config` và `images`. Các file `config/app.properties`, `images/logo.png` **không xuất hiện** trong stream ấy. Bản thân `workspace` cũng **không** là một phần tử trả về.
+When calling `Files.list(workspace)`, the stream consists of **three? No: four** direct child elements: `a.txt`, `b.log`, `config`, and `images`. The files `config/app.properties` and `images/logo.png` **do not appear** in that stream. `workspace` itself is also **not** a returned element.
 
-**Điểm quan trọng nhất cần nhớ:**
+**Most important thing to remember:**
 
-> `Files.list(dir)` chỉ liệt kê **một cấp trực tiếp**, không duyệt đệ quy. Nó trả một stream có tài nguyên hệ thống gắn với thư mục, nên **phải đóng stream bằng try-with-resources** ngay cả khi đã gọi toán tử terminal.
+> `Files.list(dir)` lists **only one direct level**, without recursing. It returns a stream backed by a system resource tied to the directory, so **you must close the stream using try-with-resources** even after calling a terminal operation.
 
-**Chỉ đọc danh sách không đồng nghĩa đã đọc nội dung file.** Stream trả **đường dẫn (`Path`)**, không phải chuỗi nội dung file.
+**Listing entries does not mean reading file contents.** The stream returns **paths (`Path`)**, not file content strings.
 
-Các chương trình độc lập trong bài dùng **Java 17+**, có thể biên dịch và chạy bằng `javac`/`java`. Bản thân `Files.list`, `Path`, `Stream` và `try-with-resources` đều có thể dùng trong Java 8. Một số tiện ích như `Files.writeString`, `Path.of` và `Stream.toList` ra đời **sau Java 8**, sẽ được nêu rõ.
+The standalone programs in this lesson use **Java 17+** and can be compiled and run with `javac`/`java`. `Files.list`, `Path`, `Stream`, and `try-with-resources` themselves can all be used in Java 8. Conveniences like `Files.writeString`, `Path.of`, and `Stream.toList` were introduced **after Java 8** and will be noted clearly.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chữ ký `Files.list(Path)` và kết quả `Stream<Path>`.
-2. Phân biệt **con trực tiếp** với **hậu duệ ở nhiều cấp**.
-3. Viết đúng `try (Stream<Path> entries = Files.list(dir)) { ... }`.
-4. Biết vì sao `count()`, `forEach()`, `collect()` **không tự thay cho `close()`**.
-5. Dùng `Path.getFileName`, `filter`, `map`, `sorted`, `findFirst`, `count`, `toList`.
-6. Hiểu **thứ tự liệt kê không được bảo đảm**, và tạo output ổn định bằng sort khi cần.
-7. Lọc file thường, thư mục con, phần mở rộng, xử lý symlink theo `LinkOption.NOFOLLOW_LINKS`.
-8. Phân biệt `IOException` khi mở danh sách với `UncheckedIOException` khi duyệt.
-9. Nắm đặc tính **lazy** và **weakly consistent** khi thư mục thay đổi đồng thời.
-10. So sánh đúng `Files.list`, `Files.walk`, `Files.find`, `Files.newDirectoryStream`.
-11. Tránh giữ file descriptor quá lâu, không trả ra stream đã đóng hoặc bị rò rỉ.
-12. Thiết kế test dùng thư mục tạm, kết quả xác định và dọn tài nguyên đúng thứ tự.
+1. Explain the `Files.list(Path)` signature and its `Stream<Path>` result.
+2. Distinguish **direct children** from **multi-level descendants**.
+3. Correctly write `try (Stream<Path> entries = Files.list(dir)) { ... }`.
+4. Know why `count()`, `forEach()`, and `collect()` **do not automatically substitute for `close()`**.
+5. Use `Path.getFileName`, `filter`, `map`, `sorted`, `findFirst`, `count`, and `toList`.
+6. Understand that **listing order is not guaranteed**, and produce deterministic output by sorting when needed.
+7. Filter regular files, subdirectories, and extensions, and handle symlinks using `LinkOption.NOFOLLOW_LINKS`.
+8. Distinguish `IOException` when opening the listing from `UncheckedIOException` during traversal.
+9. Understand **lazy** and **weakly consistent** semantics when a directory changes concurrently.
+10. Properly compare `Files.list`, `Files.walk`, `Files.find`, and `Files.newDirectoryStream`.
+11. Avoid holding file descriptors open too long, and avoid returning closed or leaked streams.
+12. Design tests using temporary directories, deterministic results, and properly ordered cleanup.
 
-## 2. Chữ ký và hợp đồng của Files.list
+## 2. Signature and Contract of Files.list
 
-Chữ ký:
+Signature:
 
 ~~~java
 public static Stream<Path> list(Path dir) throws IOException
 ~~~
 
-Đây là chữ ký API rút gọn để giải thích, không phải một chương trình độc lập.
+This is an abbreviated API signature for explanation, not a standalone program.
 
-**Tham số `dir`** là `Path` trỏ đến thư mục cần liệt kê. **Giá trị trả về** là `Stream<Path>` được tạo với nội dung được điền **lười (lazily populated)**.
+**The `dir` parameter** is a `Path` pointing to the directory to list. **The return value** is a `Stream<Path>` whose elements are **lazily populated**.
 
-Mỗi phần tử có kiểu `Path` biểu diễn một mục con trực tiếp được lấy tương đương với thao tác `dir.resolve(entryName)`. Ví dụ:
+Each element of type `Path` represents a direct child entry obtained as if by `dir.resolve(entryName)`. Example:
 
 ~~~java
 Path dir = Path.of("workspace");
 Path child = dir.resolve("a.txt");
 
-// child là Path tương ứng workspace/a.txt
-// (dấu phân cách thực tế phụ thuộc hệ điều hành).
+// child is the Path corresponding to workspace/a.txt
+// (actual separator depends on the operating system).
 ~~~
 
-Đây là đoạn minh họa Java 17+, cần import `java.nio.file.Path`.
+This is a Java 17+ snippet requiring `import java.nio.file.Path`.
 
-### 2.1. Những mục nào xuất hiện?
+### 2.1. Which Entries Appear?
 
-Với một thư mục thông thường, kết quả có thể gồm:
+For a typical directory, results may include:
 
-- File thường (`report.csv`, `notes.txt`).
-- Thư mục con (`archive`, `images`).
-- Symbolic link nếu hệ thống file hỗ trợ.
-- Các loại entry khác mà file system provider biểu diễn bằng `Path`.
-- File/thư mục được coi là ẩn, **nếu không có bộ lọc riêng**.
+- Regular files (`report.csv`, `notes.txt`).
+- Subdirectories (`archive`, `images`).
+- Symbolic links if the filesystem supports them.
+- Other entry types represented by `Path` by the filesystem provider.
+- Hidden files/directories, **unless you add a dedicated filter**.
 
-**Không mặc định loại các file bắt đầu bằng dấu chấm.** Việc coi một mục là hidden phụ thuộc file system; một mục `.env` trên Unix và cơ chế hidden attributes trên Windows không hoàn toàn cùng quy tắc. `Files.list` **không lọc hidden entries theo mặc định**.
+**Dot-prefixed files are not excluded by default.** Whether an entry counts as hidden depends on the filesystem; a `.env` entry on Unix and hidden attributes on Windows do not follow the exact same rules. `Files.list` **does not filter hidden entries by default**.
 
-**Không có các entry đại diện dấu `.` và `..`** cho chính thư mục hiện tại và thư mục cha; tài liệu API nêu những liên kết đặc biệt kiểu này không được đưa vào kết quả.
+**There are no `.` or `..` entries** representing the current directory or parent directory; the API documentation notes that such special links are not included in the result.
 
-### 2.2. Những gì không xuất hiện?
+### 2.2. What Does Not Appear?
 
-- **Không** có `dir` làm phần tử đầu tiên.
-- **Không** tự truy cập các file ở bên trong thư mục con sâu hơn một cấp.
-- **Không** cung cấp nội dung byte/string của file.
-- **Không** sắp xếp theo tên, thời gian, kích cỡ hay loại entry theo một quy tắc được bảo đảm.
-- **Không** tạo một snapshot nguyên tử nếu thư mục bị thay đổi trong lúc liệt kê.
+- **Does not** include `dir` as the first element.
+- **Does not** automatically enter files inside subdirectories deeper than one level.
+- **Does not** provide byte/string contents of files.
+- **Does not** sort by name, timestamp, size, or entry type in any guaranteed order.
+- **Does not** create an atomic snapshot if the directory is modified during listing.
 
-### 2.3. Files.list không dùng Path.getFileName() thay cho toàn Path
+### 2.3. Files.list Does Not Replace the Full Path with Path.getFileName()
 
-Một phần tử `Path p` dùng được cho:
+A `Path p` element can be used for:
 
 ~~~java
 Path nameOnly = p.getFileName();
@@ -99,13 +99,13 @@ Path absolute = p.toAbsolutePath();
 boolean isDir = Files.isDirectory(p);
 ~~~
 
-Đây là đoạn minh họa, cần import `java.nio.file.Files` và `java.nio.file.Path`.
+This is an illustrative snippet requiring `import java.nio.file.Files` and `import java.nio.file.Path`.
 
-`getFileName()` lấy tên entry cuối của đường dẫn. Nếu chỉ muốn in tên, dùng `p.getFileName().toString()`. Nếu muốn mở/xử lý entry, giữ `Path p` đầy đủ; không tự nối chuỗi `"dir/" + name` vì dấu phân cách phụ thuộc hệ thống.
+`getFileName()` retrieves the final name component of the path. If you only want to print the name, use `p.getFileName().toString()`. If you want to open or process the entry, keep the full `Path p`; do not manually concatenate `"dir/" + name` because separators are OS-dependent.
 
-## 3. Sơ đồ một cấp: so sánh trực quan
+## 3. One-Level Diagram: Visual Comparison
 
-Cấu trúc:
+Structure:
 
 ~~~text
 root/
@@ -117,7 +117,7 @@ root/
     └── icon.svg
 ~~~
 
-`Files.list(root)` trả:
+`Files.list(root)` returns:
 
 ~~~text
 a.txt
@@ -126,9 +126,9 @@ sub
 assets
 ~~~
 
-(Khi trình bày ở đây các dòng được liệt kê cho dễ đọc; **thứ tự thực tế không được bảo đảm**.)
+(Listed here in order for readability; **actual order is not guaranteed**.)
 
-`Files.list(root)` **không** trả:
+`Files.list(root)` **does not** return:
 
 ~~~text
 root
@@ -138,15 +138,15 @@ assets/icon.svg
 ..
 ~~~
 
-**Vì sao?** Phương thức đang liệt kê **directory entries của chính `root`**, không thực hiện tree traversal.
+**Why?** The method lists **directory entries of `root` itself**, without performing tree traversal.
 
-Nếu yêu cầu là **toàn bộ cây thư mục**, cân nhắc `Files.walk(root)` hoặc `Files.find(...)`, chứ không cố coi `Files.list` như một recursive API.
+If the requirement is the **entire directory tree**, consider `Files.walk(root)` or `Files.find(...)`, rather than trying to treat `Files.list` as a recursive API.
 
-## 4. Ví dụ đầy đủ đầu tiên: liệt kê trực tiếp và tự dọn thư mục tạm
+## 4. First Complete Example: Direct Listing and Temp Directory Cleanup
 
-Ví dụ tạo một thư mục tạm độc lập với đường dẫn trên máy người học, tạo hai file và một thư mục con có file sâu hơn, rồi gọi `Files.list`. Sau đó xóa những thứ vừa tạo theo thứ tự **file sâu → thư mục con → các file ngoài → thư mục gốc**.
+The example creates a temporary directory independent of the learner's machine paths, creates two files and a subdirectory with a deeper file, then calls `Files.list`. Afterward, it deletes what was created in order: **deep file → subdirectory → outer files → root directory**.
 
-Lưu thành **`DirectChildrenDemo.java`**:
+Save as **`DirectChildrenDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -189,7 +189,7 @@ public class DirectChildrenDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 DirectChildrenDemo.java
@@ -205,22 +205,22 @@ sub
 nestedListed=false
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `Files.createTempDirectory` tạo nơi thử nghiệm riêng, không phụ thuộc đường dẫn tuyệt đối cứng.
-2. `Files.createDirectory(sub)` tạo thư mục con.
-3. `Files.writeString(...)` tạo file và ghi nội dung. **`Files.writeString` có từ Java 11+**, phù hợp khi chạy Java 17+.
-4. `Files.list(root)` mở stream liệt kê **chỉ ba entry con trực tiếp**.
-5. `map(p -> p.getFileName().toString())` biến `Path` thành tên dễ đọc.
-6. `sorted()` bảo đảm các dòng trong stdout có thứ tự tên được chọn, thay vì phụ thuộc thứ tự của hệ thống file.
-7. `deep.txt` ở `sub/deep.txt`, không phải `root/deep.txt`, nên dòng `nestedListed=false` nhấn mạnh không đi sâu.
-8. Stream được đóng **trước khi xóa** nhờ try-with-resources; phần cleanup ở `finally` chạy ngay cả khi một phần ví dụ bị lỗi.
+1. `Files.createTempDirectory` creates an isolated test space without hardcoded absolute paths.
+2. `Files.createDirectory(sub)` creates the subdirectory.
+3. `Files.writeString(...)` creates a file and writes content. **`Files.writeString` is available from Java 11+**, appropriate when running Java 17+.
+4. `Files.list(root)` opens a stream listing **only the three direct child entries**.
+5. `map(p -> p.getFileName().toString())` turns `Path` into a readable name.
+6. `sorted()` ensures stdout lines follow a chosen name order instead of relying on filesystem ordering.
+7. `deep.txt` is at `sub/deep.txt`, not `root/deep.txt`, so `nestedListed=false` reinforces that it did not descend.
+8. The stream is closed **before deletion** thanks to try-with-resources; the `finally` cleanup runs even if part of the example throws an error.
 
-**Lưu ý:** `Files.exists(root.resolve("deep.txt"))` chỉ kiểm tra đường dẫn sai cấp, không phải lệnh khẳng định file `sub/deep.txt` không tồn tại. File sâu vẫn tồn tại trước khi cleanup. Chính phần liệt kê `a.txt,b.log,sub` chứng minh phạm vi một cấp.
+**Note:** `Files.exists(root.resolve("deep.txt"))` only checks a path at the wrong level, not asserting that `sub/deep.txt` doesn't exist. The deeper file still exists before cleanup. It is the listing `a.txt`, `b.log`, `sub` that demonstrates the single-level scope.
 
-### 4.1. Không nên dự đoán thứ tự tự nhiên
+### 4.1. Do Not Predict Natural Order
 
-Nếu bỏ `sorted()`, có thể thấy:
+If you remove `sorted()`, you might see:
 
 ~~~text
 sub
@@ -228,13 +228,13 @@ b.log
 a.txt
 ~~~
 
-hoặc một thứ tự khác. Không được tự coi kết quả là theo thứ tự tạo file, alphabet hoặc inode.
+or another order. Never assume results follow creation order, alphabetical order, or inode order.
 
-**Nếu muốn output xác định:** sắp xếp tường minh trước khi in hoặc trước khi đưa vào báo cáo. Với tên file nhạy cảm hoa-thường, phải xác định rõ cách so sánh thay vì mặc định `sorted()` đáp ứng quy tắc kinh doanh.
+**If you want deterministic output:** sort explicitly before printing or feeding into a report. For case-sensitive filenames, define the comparison rule explicitly instead of assuming `sorted()` satisfies business rules.
 
-## 5. Try-with-resources là phần bắt buộc của cách dùng đúng
+## 5. Try-with-Resources Is Mandatory for Proper Usage
 
-Ví dụ chuẩn:
+Standard example:
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -242,11 +242,11 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là đoạn minh họa với `Path dir` đã có giá trị.
+This is an illustrative snippet with an already-assigned `Path dir`.
 
-**Tại sao phải đóng?** Stream được `Files.list` trả ra giữ một tham chiếu tới **thư mục đang mở**. Theo hợp đồng Java, thư mục được đóng khi **đóng stream**.
+**Why must you close it?** The stream returned by `Files.list` holds a reference to the **open directory**. By Java's contract, the directory is closed when **the stream is closed**.
 
-Các terminal operations như:
+Terminal operations such as:
 
 - `forEach`
 - `collect`
@@ -256,9 +256,9 @@ Các terminal operations như:
 - `reduce`
 - `toList`
 
-**không mặc nhiên gọi `close()`** trên stream. Chúng chỉ kết thúc việc tiêu thụ pipeline tương ứng.
+**do not automatically call `close()`** on the stream. They only finish consuming the pipeline.
 
-### 5.1. Mẫu sai: quên close
+### 5.1. Wrong Pattern: Forgetting to Close
 
 ~~~java
 // Anti-pattern:
@@ -267,9 +267,9 @@ Files.list(dir)
         .forEach(System.out::println);
 ~~~
 
-Kết quả có thể vẫn đúng ở lần chạy nhỏ, nhưng stream gắn với tài nguyên thư mục không được đóng một cách chắc chắn. Nếu làm thế trong request loop hoặc trên nhiều thư mục, có nguy cơ rò file handles và gây lỗi tài nguyên.
+Results may look fine in small runs, but the directory-backed stream is not reliably closed. Doing this inside a request loop or across many directories risks leaking file handles and causing resource exhaustion errors.
 
-### 5.2. Mẫu đúng: đóng cả khi xử lý thất bại
+### 5.2. Correct Pattern: Closed Even When Processing Fails
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -279,9 +279,9 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Nếu `forEach` hoặc phép lọc ném exception, try-with-resources vẫn chạy cơ chế đóng stream. Trong ứng dụng thật, kết hợp với xử lý `IOException` và `UncheckedIOException` theo hợp đồng.
+If `forEach` or the filter throws an exception, try-with-resources still closes the stream. In real applications, combine this with handling `IOException` and `UncheckedIOException` per contract.
 
-### 5.3. Dù chỉ lấy một phần tử vẫn phải close
+### 5.3. Even When Taking Only One Element, You Must Close
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -289,17 +289,17 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là **đoạn minh họa của một phương thức trả `Optional<Path>`**, không phải toàn bộ chương trình.
+This is an **illustrative snippet of a method returning `Optional<Path>`**, not a complete program.
 
-`findFirst()` là một **short-circuit terminal operation**. Nó có thể kết thúc trước khi đọc hết thư mục. Vì stream có directory handle, vẫn phải đóng nó khi kết thúc sớm.
+`findFirst()` is a **short-circuit terminal operation**. It can finish before reading the entire directory. Because the stream holds a directory handle, it must still be closed upon early exit.
 
-**Đừng dựa vào garbage collector hoặc finalization để đóng handle kịp thời.** Dùng `try-with-resources`.
+**Do not rely on the garbage collector or finalization to close handles promptly.** Use `try-with-resources`.
 
-## 6. Stream lười (lazy) nhưng không phải một danh sách bất biến
+## 6. Lazy Stream, Not an Immutable List
 
-`Files.list` trả `Stream<Path>` được điền khi tiêu thụ. Từ "lười" có nghĩa API không yêu cầu gom mọi entry thành một `List<Path>` ngay trong lúc tạo stream.
+`Files.list` returns a `Stream<Path>` populated as consumed. "Lazy" means the API does not require collecting every entry into a `List<Path>` at stream creation time.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -308,23 +308,23 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là đoạn minh họa. Count phải duyệt những entries cần thiết, không tự được bảo đảm là O(1).
+This is an illustrative snippet. `count` must traverse the necessary entries and is not guaranteed to be O(1).
 
-### 6.1. Một stream chỉ tiêu thụ một lần
+### 6.1. A Stream Is Consumed Only Once
 
 ~~~java
 // Anti-pattern:
 try (Stream<Path> entries = Files.list(dir)) {
     long count = entries.count();
-    entries.forEach(System.out::println); // Không hợp lệ.
+    entries.forEach(System.out::println); // Invalid.
 }
 ~~~
 
-Sau khi terminal operation tiêu thụ stream, không được tái sử dụng pipeline. Lần hai có thể ném `IllegalStateException`.
+Once a terminal operation consumes the stream, the pipeline cannot be reused. The second call can throw `IllegalStateException`.
 
-**Giải pháp A:** mở stream mới cho thao tác mới (và đóng từng stream).
+**Solution A:** open a new stream for the new operation (and close each stream).
 
-**Giải pháp B:** nếu thư mục nhỏ/vừa và thực sự cần dùng nhiều lần, materialize danh sách trước khi đóng:
+**Solution B:** if the directory is small/medium and you genuinely need multiple passes, materialize the list before closing:
 
 ~~~java
 List<Path> children;
@@ -337,23 +337,23 @@ System.out.println(children.size());
 children.forEach(System.out::println);
 ~~~
 
-Đây là đoạn minh họa Java 17+. `Stream.toList()` có từ **Java 16** và trả `List` không sửa được. Nếu cần compile Java 8, dùng `entries.collect(Collectors.toList())`.
+This is a Java 17+ illustrative snippet. `Stream.toList()` was added in **Java 16** and returns an unmodifiable `List`. To compile on Java 8, use `entries.collect(Collectors.toList())`.
 
-### 6.2. List<Path> chỉ là snapshot các tên Path đã quan sát
+### 6.2. List<Path> Is Only a Snapshot of Observed Path Names
 
-Materialize một danh sách giúp **đóng directory handle và dùng lại các Path**. Nó không khiến hệ thống file đứng yên. Sau đó file có thể bị xóa, đổi tên hoặc thay nội dung.
+Materializing a list helps **close the directory handle and reuse the `Path` objects**. It does not freeze the filesystem. Afterward, files can still be deleted, renamed, or have their contents modified.
 
-**Không nhầm:**
-- *Snapshot Java List của các Path đã thu thập*.
-- *Snapshot nguyên tử của trạng thái toàn bộ thư mục/hệ thống file*.
+**Do not confuse:**
+- *A Java `List` snapshot of collected `Path` instances*.
+- *An atomic snapshot of the entire directory/filesystem state*.
 
-`Files.list` có semantics **weakly consistent** khi thư mục đổi trong lúc duyệt, nên nó không được bảo đảm là một snapshot nguyên tử của mọi entry tại một thời điểm.
+`Files.list` has **weakly consistent** semantics when the directory changes during traversal, so it is not guaranteed to be an atomic point-in-time snapshot of all entries.
 
-## 7. Lọc chỉ file thường, chỉ thư mục con và theo phần mở rộng
+## 7. Filtering Regular Files Only, Subdirectories Only, and by Extension
 
-`Files.list` tự trả cả file lẫn thư mục; dùng `filter` để chọn loại.
+`Files.list` returns both files and directories; use `filter` to select the kind you want.
 
-### 7.1. Chỉ file thường
+### 7.1. Regular Files Only
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -363,18 +363,18 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là đoạn minh họa Java 17+. `Files.isRegularFile(p)` **mặc định có thể theo symbolic link** để kiểm tra đối tượng đích. Nếu chỉ muốn nhận những entry bản thân chúng là file thường, không theo symlink, dùng:
+This is a Java 17+ illustrative snippet. `Files.isRegularFile(p)` **may follow symbolic links by default** to inspect the target. If you only want entries that are regular files themselves, without following symlinks, use:
 
 ~~~java
 .filter(p -> Files.isRegularFile(
         p, LinkOption.NOFOLLOW_LINKS))
 ~~~
 
-Đây là đoạn rút gọn cần import `java.nio.file.LinkOption`.
+This is an abbreviated snippet requiring `import java.nio.file.LinkOption`.
 
-**Cảnh báo:** `Files.isRegularFile` trả false khi không xác định được trạng thái vì lỗi I/O; nếu muốn phân biệt “không phải file thường” và “không đọc được thuộc tính”, dùng `Files.readAttributes` với `BasicFileAttributes` và xử lý `IOException`.
+**Warning:** `Files.isRegularFile` returns `false` when status cannot be determined due to an I/O error; if you need to distinguish "not a regular file" from "cannot read attributes", use `Files.readAttributes` with `BasicFileAttributes` and handle `IOException`.
 
-### 7.2. Chỉ thư mục con
+### 7.2. Subdirectories Only
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -384,11 +384,11 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-**Không có đệ quy:** lệnh này chỉ đưa vào những entry **thư mục trực tiếp của dir**, không mở chúng để tìm cấp sâu hơn.
+**No recursion:** this only includes **direct directory entries of `dir`**, without opening them to search deeper levels.
 
-Dùng `Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)` nếu cần phân loại entry là thư mục thực mà không coi symlink tới thư mục là directory.
+Use `Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)` if you need to classify entries that are actual directories without treating a symlink to a directory as a directory.
 
-### 7.3. Lọc phần mở rộng
+### 7.3. Filtering by Extension
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -401,13 +401,13 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là phép so sánh hậu tố **phân biệt hoa-thường**. File `REPORT.TXT` không khớp với `.txt` nếu dùng trực tiếp.
+This suffix check is **case-sensitive**. A file named `REPORT.TXT` will not match `.txt` directly.
 
-Muốn bỏ qua hoa-thường cho một quy tắc ứng dụng có chủ đích, có thể chuyển tên với `toLowerCase(Locale.ROOT)` rồi kiểm tra hậu tố. **Không suy ra hệ thống file của máy cũng phân biệt hoa-thường giống như cách so sánh Java String.**
+To ignore case as an intentional application rule, convert the name with `toLowerCase(Locale.ROOT)` before checking the suffix. **Do not infer that the host filesystem has the same case-sensitivity behavior as Java `String` comparison.**
 
-## 8. Ví dụ đầy đủ: lọc .txt, phân loại và đếm con trực tiếp
+## 8. Complete Example: Filtering `.txt`, Classifying, and Counting Direct Children
 
-Lưu thành **DirectFilterDemo.java**:
+Save as **DirectFilterDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -494,32 +494,32 @@ directCount=4
 categories=DIR:docs.txt|FILE:b.log|FILE:x.txt|FILE:z.txt
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Thư mục gốc chứa ba file và một thư mục có đuôi `.txt`.
-2. Bộ lọc `isRegularFile(..., NOFOLLOW_LINKS)` loại thư mục `docs.txt` dù tên giống file text.
-3. `endsWith(".txt")` nhận `x.txt`, `z.txt`.
-4. `count()` đếm **các entry trực tiếp** nên bằng 4, không phải 3.
-5. Nhờ `.sorted()` trên chuỗi đã ánh xạ, stdout có thứ tự ổn định.
-6. Mỗi toán tử terminal dùng **một stream mới và mỗi stream đều được đóng**.
+1. The root directory contains three files and one directory ending with `.txt`.
+2. Filtering with `isRegularFile(..., NOFOLLOW_LINKS)` excludes the `docs.txt` directory even though its name looks like a text file.
+3. `endsWith(".txt")` matches `x.txt` and `z.txt`.
+4. `count()` counts **direct entries**, yielding 4 rather than 3.
+5. With `.sorted()` on the mapped strings, stdout order is deterministic.
+6. Each terminal operation uses **a fresh stream, and every stream is closed**.
 
-**Không gom cả ba terminal operations vào cùng một stream.** Stream đã tiêu thụ thì không thể `count()` lần hai hoặc `forEach()` thêm.
+**Do not combine all three terminal operations on the same stream.** Once consumed, a stream cannot have `count()` called a second time or `forEach()` run on it.
 
-## 9. Files.list so với Files.walk, Files.find và DirectoryStream
+## 9. Files.list vs. Files.walk, Files.find, and DirectoryStream
 
-Bốn API đều hữu ích, nhưng giải quyết các yêu cầu khác nhau.
+All four APIs are useful, but they solve different requirements.
 
-| API | Phạm vi | Kiểu kết quả | Có resource cần đóng? |
+| API | Scope | Result type | Resource to close? |
 |---|---|---|---|
-| **Files.list(dir)** | Con trực tiếp của dir | `Stream<Path>` | **Có** |
-| **Files.walk(start)** | Cả cây, đệ quy theo độ sâu | `Stream<Path>` | **Có** |
-| **Files.walk(start, maxDepth)** | Root và con tới mức sâu cho phép | `Stream<Path>` | **Có** |
-| **Files.find(start, depth, matcher)** | Đi trong cây và chọn theo `Path` + attributes | `Stream<Path>` | **Có** |
-| **Files.newDirectoryStream(dir)** | Con trực tiếp, dùng `DirectoryStream<Path>` | `DirectoryStream<Path>` | **Có** |
+| **Files.list(dir)** | Direct children of `dir` | `Stream<Path>` | **Yes** |
+| **Files.walk(start)** | Entire tree, depth-first recursion | `Stream<Path>` | **Yes** |
+| **Files.walk(start, maxDepth)** | Root and descendants up to allowed depth | `Stream<Path>` | **Yes** |
+| **Files.find(start, depth, matcher)** | Tree traversal matching on `Path` + attributes | `Stream<Path>` | **Yes** |
+| **Files.newDirectoryStream(dir)** | Direct children using `DirectoryStream<Path>` | `DirectoryStream<Path>` | **Yes** |
 
-### 9.1. Điểm dễ nhầm: walk(root, 1) gồm cả root
+### 9.1. Common Pitfall: walk(root, 1) Includes root
 
-Với:
+Given:
 
 ~~~text
 root/
@@ -528,14 +528,14 @@ root/
     └── deep.txt
 ~~~
 
-**Files.list(root)** có các phần tử:
+**Files.list(root)** contains elements:
 
 ~~~text
 a.txt
 sub
 ~~~
 
-**Files.walk(root, 1)** có:
+**Files.walk(root, 1)** contains:
 
 ~~~text
 root
@@ -543,31 +543,31 @@ a.txt
 sub
 ~~~
 
-**Files.walk(root)** hoặc `Files.walk(root, Integer.MAX_VALUE)` có thể đi xuống `sub/deep.txt` theo cơ chế duyệt cây.
+**Files.walk(root)** or `Files.walk(root, Integer.MAX_VALUE)` descends into `sub/deep.txt` via tree traversal.
 
-**Không coi `Files.walk(root, 1)` hoàn toàn bằng `Files.list(root)`**: walk có phần tử chính root và có chính sách đọc metadata/traversal khác.
+**Do not treat `Files.walk(root, 1)` as completely identical to `Files.list(root)`**: `walk` includes `root` itself and has different metadata-reading/traversal policies.
 
 ### 9.2. Files.find
 
-`Files.find(start, maxDepth, (path, attrs) -> ...)` duyệt cây với bộ lọc theo `BasicFileAttributes`. Dùng khi cần tìm file theo type, kích thước hoặc điều kiện dựa trên attributes, thay vì liệt kê một cấp.
+`Files.find(start, maxDepth, (path, attrs) -> ...)` traverses the tree with a filter using `BasicFileAttributes`. Use it when searching for files by type, size, or attribute-based conditions rather than listing a single level.
 
-**Không cần Files.find nếu bài toán chỉ là hiện tên các mục con trực tiếp**. Files.list là lựa chọn đơn giản hơn.
+**No need for `Files.find` if the task is simply showing direct child names**. `Files.list` is the simpler choice.
 
 ### 9.3. Files.newDirectoryStream
 
-`Files.newDirectoryStream(dir)` trả `DirectoryStream<Path>`. Nó phù hợp với cách duyệt từng entry, kể cả khi làm việc với thư mục rất lớn. Có overload nhận glob như `newDirectoryStream(dir, "*.java")`.
+`Files.newDirectoryStream(dir)` returns a `DirectoryStream<Path>`. It is well suited for iterating entry by entry, even with very large directories. There is an overload accepting a glob such as `newDirectoryStream(dir, "*.java")`.
 
-Như Files.list, DirectoryStream phải đóng bằng try-with-resources. Nếu cần thao tác race-resistant trên directory entries trong môi trường an ninh cao, xem thêm `SecureDirectoryStream` khi file system provider hỗ trợ.
+Like `Files.list`, `DirectoryStream` must be closed with try-with-resources. If you need race-resistant operations on directory entries in high-security environments, also look into `SecureDirectoryStream` when supported by the filesystem provider.
 
-### 9.4. java.io.File.listFiles() vẫn tồn tại nhưng là một mô hình khác
+### 9.4. java.io.File.listFiles() Still Exists, but Uses a Different Model
 
-`java.io.File.listFiles()` trả mảng `File[]`, không phải `Stream<Path>` lười, và có semantics lỗi khác (ví dụ có thể trả null). Nó **không phải API bị xóa**, nhưng khi viết mới với NIO Path/Stream, Files.list hoặc DirectoryStream thường phù hợp hơn.
+`java.io.File.listFiles()` returns a `File[]` array rather than a lazy `Stream<Path>`, and has different error semantics (for example, it can return `null`). It is **not a removed API**, but when writing new code with NIO `Path`/`Stream`, `Files.list` or `DirectoryStream` is generally more appropriate.
 
-**Không đưa kiến thức từ File.listFiles() sang suy luận sai về Files.list**: Files.list ném IOException khi không thể mở thư mục, không trả `File[]` hoặc `null` cho trường hợp tương ứng.
+**Do not carry assumptions from `File.listFiles()` over to `Files.list`**: `Files.list` throws `IOException` when the directory cannot be opened, rather than returning `File[]` or `null`.
 
-## 10. Ví dụ đầy đủ: quan sát khác biệt giữa list và walk
+## 10. Complete Example: Observing Differences Between list and walk
 
-Lưu thành **ListVersusWalkDemo.java**:
+Save as **ListVersusWalkDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -635,19 +635,19 @@ walkDepth1=ROOT,a.txt,sub
 walkAllCount=4
 ~~~
 
-**Giải thích:** Với bốn Path `root`, `root/a.txt`, `root/sub`, `root/sub/deep.txt`:
+**Explanation:** Given four Paths `root`, `root/a.txt`, `root/sub`, `root/sub/deep.txt`:
 
-- `list` nhận 2 con trực tiếp.
-- `walk(root, 1)` nhận `root` và 2 con.
-- `walk(root)` nhận tất cả 4 Path.
+- `list` receives the 2 direct children.
+- `walk(root, 1)` receives `root` and the 2 children.
+- `walk(root)` receives all 4 Paths.
 
-**Lưu ý:** `Files.walk` mặc định không đi theo symbolic links ở các mức sâu hơn trừ khi dùng `FileVisitOption.FOLLOW_LINKS`. Với Files.list, bản thân phép liệt kê chỉ có một cấp nên không có bước recursion vào bất kỳ mục nào.
+**Note:** `Files.walk` by default does not follow symbolic links into deeper levels unless `FileVisitOption.FOLLOW_LINKS` is used. With `Files.list`, the listing itself is only one level, so there is no recursion into any entry.
 
-## 11. Xử lý thứ tự liệt kê
+## 11. Handling Listing Order
 
-**Không có thứ tự liệt kê thống nhất do Files.list bảo đảm.** Những yếu tố như file system provider, kiểu hệ thống file, thay đổi thư mục và hệ điều hành có thể ảnh hưởng thứ tự.
+**No uniform listing order is guaranteed by `Files.list`.** Factors such as the filesystem provider, filesystem type, directory changes, and operating system can affect order.
 
-### 11.1. Sắp xếp tên khi cần output xác định
+### 11.1. Sorting Names When Deterministic Output Is Needed
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -658,9 +658,9 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là sắp xếp `String` theo natural order, không tự là thứ tự ngôn ngữ địa phương.
+This sorts `String` values by natural order, not automatically by locale-specific collation order.
 
-Nếu có tên `A.txt`, `a.txt`, ký tự có dấu hoặc cần thứ tự người dùng mong đợi, cân nhắc comparator cụ thể:
+If you have names like `A.txt`, `a.txt`, accented characters, or need a user-expected order, consider a specific comparator:
 
 ~~~java
 Comparator<Path> byName =
@@ -672,37 +672,37 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đoạn minh họa cần import `java.util.Comparator`.
+This snippet requires `import java.util.Comparator`.
 
-### 11.2. Limit trước/sau sort có ý nghĩa khác nhau
+### 11.2. Limit Before vs. After Sort Means Different Things
 
 ~~~java
 entries.limit(10);
 ~~~
 
-Lấy tối đa 10 entry theo encounter order của stream; **không hứa đó là mười tên đầu alphabet**.
+Takes at most 10 entries in the stream's encounter order; **does not promise those are the first ten alphabetically**.
 
 ~~~java
 entries.sorted(byName).limit(10);
 ~~~
 
-Cần xem xét toàn bộ danh sách trước để xác định mười phần tử đầu theo comparator, nên có thể tốn bộ nhớ/thời gian hơn trên thư mục lớn.
+Must inspect the entire list first to determine the first ten elements according to the comparator, which can take more memory/time on large directories.
 
-**Không vừa yêu cầu “top 10 theo alphabet” vừa bỏ sort**, và không khẳng định `limit(10)` tự động nhanh khi đã đặt một toán tử stateful `sorted()` phía trước.
+**Do not simultaneously demand "top 10 alphabetically" and drop the sort**, and do not claim `limit(10)` is automatically fast when a stateful `sorted()` operation sits ahead of it.
 
-## 12. File ẩn và symbolic link
+## 12. Hidden Files and Symbolic Links
 
-`Files.list` không có mặc định “chỉ hiện file thường không ẩn”. Nó liệt kê các **directory entries**, còn chương trình tự quyết định lọc.
+`Files.list` does not default to "show only non-hidden regular files". It lists **directory entries**, and the program decides how to filter.
 
-### 12.1. File ẩn
+### 12.1. Hidden Files
 
-`Files.isHidden(path)` trả `boolean` nhưng **có thể ném IOException** theo file system provider. Khái niệm hidden khác nhau giữa các nền tảng:
+`Files.isHidden(path)` returns `boolean` but **can throw `IOException`** depending on the filesystem provider. The concept of hidden differs across platforms:
 
-- Trên nhiều hệ Unix, dấu chấm đầu tên thường được coi là hidden.
-- Trên Windows, thuộc tính hidden là quy tắc hệ thống riêng.
-- Provider khác có thể có semantics khác.
+- On many Unix systems, a leading dot in the filename is commonly considered hidden.
+- On Windows, the hidden attribute follows its own system rules.
+- Other providers may have different semantics.
 
-Nếu chỉ muốn loại **tên bắt đầu bằng dấu chấm** theo quy tắc ứng dụng, dùng:
+If you only want to exclude **names starting with a dot** as an application rule, use:
 
 ~~~java
 .filter(p -> !p.getFileName()
@@ -710,13 +710,13 @@ Nếu chỉ muốn loại **tên bắt đầu bằng dấu chấm** theo quy t�
         .startsWith("."))
 ~~~
 
-Đây là **lọc tên**, không phải cách định nghĩa hidden trên mọi hệ thống. Nếu yêu cầu đúng theo file system, dùng `Files.isHidden` và xử lý `IOException` phù hợp.
+This is **name filtering**, not the definition of hidden on all systems. If true filesystem semantics are required, use `Files.isHidden` and handle `IOException` appropriately.
 
-### 12.2. Symbolic link
+### 12.2. Symbolic Links
 
-Một symbolic link có thể nằm trong danh sách con trực tiếp, nhưng `Files.list(root)` **không tự mở thư mục đích của link để đệ quy**.
+A symbolic link can appear in the direct children list, but `Files.list(root)` **does not automatically open the link's target directory to recurse**.
 
-Khi phân loại:
+When classifying:
 
 ~~~java
 Files.isSymbolicLink(path);
@@ -724,34 +724,34 @@ Files.isDirectory(path);
 Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-- `isSymbolicLink` kiểm tra entry là link.
-- `isDirectory(path)` mặc định có thể theo link để kiểm tra đích.
-- `isDirectory(path, NOFOLLOW_LINKS)` kiểm tra bản thân entry, giúp phân biệt một link trỏ tới thư mục với một thư mục thật.
+- `isSymbolicLink` checks whether the entry itself is a link.
+- `isDirectory(path)` by default may follow the link to inspect its target.
+- `isDirectory(path, NOFOLLOW_LINKS)` inspects the entry itself, helping distinguish a link pointing to a directory from an actual directory.
 
-Tương tự áp dụng cho `isRegularFile`.
+The same applies to `isRegularFile`.
 
-**Đừng xây test bắt buộc tạo symlink mà giả định nó luôn được phép trên Windows hoặc mọi file system.** Một số môi trường hạn chế quyền tạo symbolic link. Những ví dụ runnable chính trong bài chủ động không phụ thuộc quyền symlink.
+**Do not write tests requiring symlink creation assuming it is always allowed on Windows or every filesystem.** Some environments restrict privileges for creating symbolic links. The primary runnable examples in this lesson intentionally do not depend on symlink privileges.
 
-### 12.3. Link và vấn đề an toàn đường dẫn
+### 12.3. Links and Path Safety
 
-`Path.normalize()` chỉ loại các đoạn tên dư thừa về mặt cú pháp, **không tự kiểm tra filesystem hoặc bảo vệ khỏi link traversal**. Nếu đường dẫn thư mục là đầu vào của người dùng, cần quy tắc sandbox/authorization rõ ràng, có thể dùng real path resolution, policy về link và các thao tác an toàn theo provider.
+`Path.normalize()` only removes syntactically redundant path segments; **it does not check the filesystem or protect against link traversal**. If a directory path comes from user input, enforce clear sandbox/authorization rules, potentially using real-path resolution, link policies, and provider-safe operations.
 
-Đừng cho phép người dùng truy cập mọi đường dẫn trên server chỉ vì code gọi Files.list và có thêm một phép kiểm tra tên sơ sài.
+Do not let users access arbitrary paths on a server simply because the code calls `Files.list` with a superficial name check.
 
-## 13. Xử lý IOException và UncheckedIOException
+## 13. Handling IOException and UncheckedIOException
 
-`Files.list(Path)` khai báo `throws IOException` khi **mở thư mục**. Có thể gặp:
+`Files.list(Path)` declares `throws IOException` when **opening the directory**. You may encounter:
 
-- Đường dẫn không tồn tại (`NoSuchFileException` trên những provider phù hợp).
-- Đường dẫn trỏ file thường thay vì thư mục (`NotDirectoryException` là một exception chuyên biệt tùy provider).
-- Lỗi quyền truy cập hoặc I/O khác.
-- Vấn đề tạm thời ở filesystem/network filesystem.
+- Path does not exist (`NoSuchFileException` on supporting providers).
+- Path points to a regular file rather than a directory (`NotDirectoryException` is an optional specialized exception depending on provider).
+- Access permission errors or other I/O failures.
+- Transient issues on the filesystem/network filesystem.
 
-**Đừng giả định mọi provider đều ném cùng một lớp IOException chuyên biệt**; tài liệu ghi `NotDirectoryException` là tùy chọn cụ thể.
+**Do not assume every provider throws the exact same specialized `IOException` subclass**; the documentation notes `NotDirectoryException` is provider-optional.
 
-### 13.1. Lỗi sau khi stream đã mở
+### 13.1. Errors After the Stream Has Opened
 
-Vì stream lazy, I/O có thể thất bại **khi tiêu thụ** sau khi `Files.list` đã trả về. Trong trường hợp này, tài liệu Java mô tả checked `IOException` được bọc trong **`UncheckedIOException`**, rồi ném từ thao tác stream gây truy cập.
+Because the stream is lazy, I/O can fail **during consumption** after `Files.list` has returned. In this case, the Java documentation states that the checked `IOException` is wrapped in **`UncheckedIOException`**, then thrown by the stream operation that triggered access.
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -765,15 +765,15 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là đoạn minh họa trong method có `Path dir` hợp lệ và các import phù hợp.
+This is an illustrative snippet inside a method with a valid `Path dir` and appropriate imports.
 
-**Không chỉ catch IOException rồi cho rằng mọi lỗi traversal đã được xử lý.** `UncheckedIOException` là `RuntimeException`, cần chính sách riêng khi pipeline lazy gặp I/O.
+**Do not catch only `IOException` and assume all traversal errors are handled.** `UncheckedIOException` is a `RuntimeException` and requires its own policy when a lazy pipeline hits I/O failures.
 
-Nếu trong lambda tự đọc `Files.size(p)` hoặc `Files.readAttributes(p, ...)` (các API có checked IOException), phải xử lý/lan truyền lỗi ấy theo semantics riêng. `Stream.filter` không cho phép ném checked IOException trực tiếp nếu không có wrapper thích hợp.
+If inside a lambda you call `Files.size(p)` or `Files.readAttributes(p, ...)` (APIs with checked `IOException`), you must handle/propagate those errors according to their semantics. `Stream.filter` does not allow throwing checked `IOException` directly without a suitable wrapper.
 
-### 13.2. Không che mọi lỗi bằng giá trị mặc định
+### 13.2. Do Not Mask Every Error with a Default Value
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 // Anti-pattern:
@@ -784,13 +784,13 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Trả 0 khiến caller không phân biệt **thư mục trống thật** với **không được quyền liệt kê** hoặc lỗi I/O.
+Returning 0 prevents the caller from distinguishing a **truly empty directory** from **missing list permissions** or an I/O failure.
 
-Nếu nghiệp vụ muốn bỏ qua lỗi, phải có lý do và phản hồi rõ. Trong API quan trọng, có thể trả lỗi domain, log có ngữ cảnh, hoặc đưa kết quả lỗi ra caller.
+If business logic intends to ignore errors, there must be a clear reason and feedback. In critical APIs, return a domain error, log with context, or surface the failure to the caller.
 
-### 13.3. Một ví dụ lỗi file không phải directory
+### 13.3. Error Example When Path Is a File, Not a Directory
 
-Lưu thành **ListErrorDemo.java**:
+Save as **ListErrorDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -821,17 +821,17 @@ javac -encoding UTF-8 ListErrorDemo.java
 java ListErrorDemo
 ~~~
 
-**Stdout với file system provider thông thường của JDK:**
+**Stdout with a standard JDK filesystem provider:**
 
 ~~~text
 rejected=true
 ~~~
 
-**Giải thích:** Files.list đòi đường dẫn thư mục. Một regular file không đáp ứng, nên việc mở directory stream thất bại với IOException hoặc subtype phù hợp. Chương trình chỉ in một boolean không phụ thuộc tên exception chuyên biệt. Trên provider bất thường, ứng dụng vẫn cần dựa vào hợp đồng chính thức và kiểm tra lỗi phù hợp.
+**Explanation:** `Files.list` requires a directory path. A regular file does not qualify, so opening the directory stream fails with `IOException` or an appropriate subclass. The program prints only a boolean without depending on a specialized exception class name. On unusual providers, the application still needs to rely on the official contract and check errors properly.
 
-## 14. Empty directory: stream rỗng, không phải null
+## 14. Empty Directory: Empty Stream, Not null
 
-Một thư mục tồn tại nhưng rỗng có zero entries:
+An existing but empty directory has zero entries:
 
 ~~~java
 try (Stream<Path> entries = Files.list(emptyDir)) {
@@ -839,24 +839,24 @@ try (Stream<Path> entries = Files.list(emptyDir)) {
 }
 ~~~
 
-**Files.list không trả `null`** như một tín hiệu của thư mục rỗng. Giá trị trả về là một stream, và terminal operation có thể cho kết quả 0 hoặc `Optional.empty()` nếu không có phần tử.
+**`Files.list` does not return `null`** to signal an empty directory. The return value is a stream, and terminal operations can yield 0 or `Optional.empty()` if there are no elements.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Stream<Path> entries = Files.list(emptyDir)) {
     Optional<Path> first = entries.findFirst();
-    // first.isEmpty() là true trên Java 11+.
+    // first.isEmpty() is true on Java 11+.
 }
 ~~~
 
-Đây là đoạn minh họa Java 17+. `Optional.isEmpty()` có từ Java 11; nếu compile Java 8, dùng `!first.isPresent()`.
+This is a Java 17+ illustrative snippet. `Optional.isEmpty()` was added in Java 11; when compiling on Java 8, use `!first.isPresent()`.
 
-**Không dùng sự tồn tại của thư mục dựa trên count lớn hơn 0.** Một thư mục rỗng vẫn tồn tại và có thể hoàn toàn hợp lệ.
+**Do not infer directory existence from count being greater than 0.** An empty directory still exists and can be completely valid.
 
-## 15. Biến Stream<Path> thành dữ liệu trả về an toàn từ service
+## 15. Turning Stream<Path> into Safe Return Data from a Service
 
-Một method có thể muốn cung cấp **danh sách tên** cho caller:
+A method may want to supply a **list of names** to a caller:
 
 ~~~java
 import java.io.IOException;
@@ -879,24 +879,24 @@ public class DirectoryNames {
 }
 ~~~
 
-Đây là class Java 17+ (không có main). `Stream.toList()` ra đời từ Java 16; với Java 8 thay bằng `.collect(Collectors.toList())`.
+This is a Java 17+ class (without `main`). `Stream.toList()` was introduced in Java 16; for Java 8 replace it with `.collect(Collectors.toList())`.
 
-**Vì sao trả `List<String>` tốt hơn trả Stream đã đóng?** Caller nhận dữ liệu đã materialize, stream đã close và directory handle đã được giải phóng.
+**Why is returning `List<String>` better than returning a closed Stream?** The caller receives materialized data, the stream is already closed, and the directory handle has been released.
 
-### 15.1. Anti-pattern: trả stream nằm trong try
+### 15.1. Anti-pattern: Returning a Stream Inside a try Block
 
 ~~~java
 // Anti-pattern:
 Stream<Path> directChildren(Path dir) throws IOException {
     try (Stream<Path> entries = Files.list(dir)) {
-        return entries;  // Đã đóng trước khi caller dùng!
+        return entries;  // Closed before the caller uses it!
     }
 }
 ~~~
 
-Khi return ra khỏi scope, try-with-resources đóng stream. Caller không thể coi nó là một nguồn còn mở để duyệt.
+When returning from the scope, try-with-resources closes the stream. The caller cannot treat it as an open source to traverse.
 
-### 15.2. Trả raw Stream mà không nói ownership cũng rủi ro
+### 15.2. Returning a Raw Stream Without Specifying Ownership Is Also Risky
 
 ~~~java
 Stream<Path> directChildren(Path dir) throws IOException {
@@ -904,24 +904,24 @@ Stream<Path> directChildren(Path dir) throws IOException {
 }
 ~~~
 
-Đoạn này có thể có chủ đích nếu hợp đồng API nói **caller bắt buộc close stream**. Nhưng nếu caller quên, handle có thể bị rò.
+This can be intentional if the API contract states that **the caller must close the stream**. However, if the caller forgets, handles can leak.
 
-Với API public đơn giản, cân nhắc trả một danh sách đã materialize nếu kích thước vừa phải, hoặc cung cấp callback/iterator API với lifecycle được quản lý rõ.
+For simple public APIs, consider returning a materialized list when size is moderate, or provide a callback/iterator API with clearly managed lifecycle.
 
-**Một `Path` object được collect ra List không giữ directory stream mở**; nhưng nội dung thực tế mà Path trỏ tới có thể thay đổi sau đó.
+**A `Path` object collected into a `List` does not keep the directory stream open**; however, the actual content that the `Path` points to can still change afterward.
 
-## 16. Files.list và thư mục rất lớn
+## 16. Files.list and Very Large Directories
 
-Với hàng trăm nghìn hoặc hàng triệu entries, cần phân biệt:
+With hundreds of thousands or millions of entries, distinguish between:
 
-1. **Duyệt tuần tự và xử lý từng Path:** có thể giữ lượng bộ nhớ bổ sung thấp.
-2. **`.toList()` / `collect(toList())`:** materialize mọi phần tử, có chi phí bộ nhớ tỷ lệ số entries.
-3. **`.sorted()`** trước terminal operation: thường cần nắm nhiều phần tử để sắp xếp, tốn bộ nhớ và thời gian.
-4. **`.count()`**: vẫn có thể phải duyệt nhiều entries, không nên coi là một metadata lookup O(1).
-5. **`.limit(10)`** khi chưa sort: có thể giúp dừng sớm, nhưng không bảo đảm “10 entry theo thứ tự alphabet”.
-6. **`newDirectoryStream`**: hữu ích khi muốn quản lý iteration trực tiếp và có thể dùng glob filter theo filename.
+1. **Iterating sequentially and processing each `Path`:** keeps extra memory low.
+2. **`.toList()` / `collect(toList())`:** materializes every element, costing memory proportional to entry count.
+3. **`.sorted()`** before a terminal operation: generally needs to hold many elements to sort, consuming memory and time.
+4. **`.count()`**: may still have to traverse many entries; do not treat it as an O(1) metadata lookup.
+5. **`.limit(10)`** without sorting: can stop early, but does not guarantee "the first 10 entries alphabetically".
+6. **`newDirectoryStream`**: useful when you want direct iteration management and can use a filename glob filter.
 
-### 16.1. Duyệt mà không giữ toàn bộ danh sách
+### 16.1. Traversing Without Retaining the Entire List
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -931,76 +931,76 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Đây là đoạn minh họa trong một instance method có `processFile(Path)`.
+This is an illustrative snippet in an instance method that has `processFile(Path)`.
 
-**Cảnh báo:** `forEach` chạy xử lý theo pipeline, có thể ném exception. Nếu `processFile` giữ Path để dùng bất đồng bộ sau này, file có thể thay đổi hoặc bị xóa. Nếu xử lý lâu, directory stream có thể giữ handle mở lâu; cần cân nhắc materialize một batch và đóng sớm.
+**Warning:** `forEach` runs processing inline in the pipeline and can throw exceptions. If `processFile` retains the `Path` for asynchronous use later, the file may change or be deleted. If processing takes long, the directory stream can hold the handle open for a long time; consider materializing a batch and closing early.
 
-### 16.2. Đừng mặc định parallel() sẽ tốt hơn
+### 16.2. Do Not Assume `parallel()` Is Better
 
 ~~~java
-// Không mặc định đây là cách tối ưu:
+// Do not assume this is optimal:
 Files.list(dir).parallel().forEach(...);
 ~~~
 
-Ngoài việc **chưa close stream**, duyệt file system thường bị giới hạn bởi I/O/provider và không được đảm bảo cải thiện throughput bằng parallel stream. Nếu cần xử lý đồng thời, thiết kế executor/concurrency limit, tài nguyên và chính sách lỗi theo workload thay vì tự đặt `.parallel()`.
+Besides **not closing the stream**, filesystem traversal is often bounded by I/O/provider limits and is not guaranteed to improve throughput with a parallel stream. If concurrency is needed, design an executor/concurrency limit, resource management, and error policy tailored to the workload rather than tacking on `.parallel()`.
 
-### 16.3. DirectoryStream cho nhu cầu kiểm soát vòng đời
+### 16.3. DirectoryStream for Lifecycle Control
 
 ~~~java
 try (DirectoryStream<Path> entries =
              Files.newDirectoryStream(dir)) {
 
     for (Path p : entries) {
-        // Xử lý từng entry.
+        // Process each entry.
     }
 }
 ~~~
 
-Cần import `java.nio.file.DirectoryStream`. `Files.newDirectoryStream(dir, "*.txt")` có thể lọc theo glob của filename, nhưng vẫn không tự duyệt thư mục con.
+Requires `import java.nio.file.DirectoryStream`. `Files.newDirectoryStream(dir, "*.txt")` can filter by filename glob, yet still does not recurse into subdirectories.
 
-## 17. Weak consistency khi thư mục đang thay đổi
+## 17. Weak Consistency When a Directory Is Changing
 
-Oracle mô tả stream từ Files.list là **weakly consistent**. Có nghĩa:
+Oracle describes the stream from `Files.list` as **weakly consistent**. That means:
 
-- Stream không đóng băng thư mục.
-- Một entry được tạo sau lúc mở stream **có thể xuất hiện hoặc không xuất hiện**.
-- Một entry bị xóa/đổi tên trong lúc duyệt **có thể tạo quan sát khác nhau**.
-- Không có cam kết rằng toàn bộ các phần tử đại diện cho một filesystem snapshot nguyên tử.
-- Việc traversal “thread-safe” theo mô tả API **không** có nghĩa ứng dụng có transaction filesystem.
+- The stream does not freeze the directory.
+- An entry created after the stream is opened **may or may not appear**.
+- An entry deleted or renamed during traversal **may produce different observations**.
+- There is no guarantee that the full set of elements represents an atomic filesystem snapshot.
+- Traversal being "thread-safe" per API description does **not** mean the application gets filesystem transactions.
 
-### 17.1. TOCTOU — kiểm tra rồi dùng có khoảng cách
+### 17.1. TOCTOU — Time of Check to Time of Use Gap
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Stream<Path> entries = Files.list(dir)) {
     entries
             .filter(Files::isRegularFile)
             .forEach(path -> {
-                // Tệp có thể đã bị xóa giữa filter và xử lý!
+                // File may have been deleted between filter and processing!
                 process(path);
             });
 }
 ~~~
 
-Đây là đoạn minh họa với process(Path). Nếu một tiến trình khác sửa thư mục, trạng thái entry có thể đổi sau khi `isRegularFile` trả true.
+This is an illustrative snippet with `process(Path)`. If another process modifies the directory, an entry's state can change after `isRegularFile` returns `true`.
 
-Nếu mở file, đọc nội dung hay thao tác an ninh, **bước thực hiện thật phải tự xử lý IOException, race và kiểm tra quyền truy cập theo hợp đồng**. `Files.list` không khóa các entries hay bảo đảm chúng vẫn tồn tại.
+When opening files, reading contents, or performing security-sensitive actions, **the actual operation step must handle `IOException`, races, and permission checks per contract**. `Files.list` does not lock entries or guarantee they still exist.
 
-### 17.2. Cần snapshot thật sự thì sao?
+### 17.2. What If You Truly Need a Snapshot?
 
-Một danh sách Path thu thập từ Files.list vẫn chưa phải snapshot transaction. Nếu yêu cầu nhất quán mạnh, có thể cần:
+A `List` of `Path`s collected from `Files.list` is still not a transactional snapshot. If strong consistency is required, you may need to:
 
-- Kiểm soát writer bằng khóa/giao thức trong chính ứng dụng.
-- Duyệt từ một filesystem snapshot có khả năng hỗ trợ.
-- Sử dụng database hoặc transaction store cho danh sách authoritative.
-- Dùng `SecureDirectoryStream` khi provider hỗ trợ cho một số thao tác race-resistant (không phải giải pháp transaction toàn cây).
+- Coordinate writers using locks/protocols within your own application.
+- Traverse from a supported filesystem snapshot.
+- Use a database or transactional store as the authoritative listing.
+- Use `SecureDirectoryStream` when supported by the provider for certain race-resistant operations (not a whole-tree transaction solution).
 
-**Không suy ra `Files.list` tạo snapshot chỉ vì bạn gọi `collect(toList())`.**
+**Do not conclude `Files.list` creates a snapshot just because you called `collect(toList())`.**
 
-## 18. Một số tình huống ứng dụng
+## 18. Practical Application Scenarios
 
-### 18.1. Hiển thị danh sách file tải lên của một thư mục
+### 18.1. Displaying Uploaded Files in a Directory
 
 ~~~java
 List<String> names;
@@ -1014,9 +1014,9 @@ try (Stream<Path> entries = Files.list(uploadDir)) {
 }
 ~~~
 
-**Điểm cần bổ sung trong production:** xác thực quyền xem, không cho caller tự chọn đường dẫn bất kỳ, giới hạn số lượng kết quả và phân trang nếu thư mục lớn.
+**Production additions needed:** verify view permissions, never let callers pick arbitrary paths, cap result counts, and paginate if directories grow large.
 
-### 18.2. Tìm những thư mục con trực tiếp
+### 18.2. Finding Direct Subdirectories
 
 ~~~java
 try (Stream<Path> entries = Files.list(projectDir)) {
@@ -1029,9 +1029,9 @@ try (Stream<Path> entries = Files.list(projectDir)) {
 }
 ~~~
 
-`NOFOLLOW_LINKS` giúp không coi một symlink trỏ đến directory là một thư mục thực, nếu đó là policy bạn muốn.
+`NOFOLLOW_LINKS` avoids treating a symlink pointing to a directory as an actual directory, if that matches your policy.
 
-### 18.3. Đếm số file cấu hình ở cấp gốc
+### 18.3. Counting Config Files at the Root Level
 
 ~~~java
 try (Stream<Path> entries = Files.list(configDir)) {
@@ -1044,9 +1044,9 @@ try (Stream<Path> entries = Files.list(configDir)) {
 }
 ~~~
 
-Đoạn này **chỉ đếm các file config ở cấp gốc**, không đếm file `.properties` bên trong thư mục con.
+This snippet **counts only config files at the root level**, not `.properties` files inside subdirectories.
 
-### 18.4. Tìm tên file đầu tiên theo thứ tự
+### 18.4. Finding the First Filename in Order
 
 ~~~java
 Optional<String> name;
@@ -1059,89 +1059,89 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ~~~
 
-Ở đây `sorted().findFirst()` lấy tên nhỏ nhất theo natural String order, **khác** với chỉ `.findFirst()` trên stream chưa có thứ tự liệt kê được bảo đảm.
+Here `sorted().findFirst()` gets the smallest name in natural `String` order, **unlike** `.findFirst()` alone on a stream with no guaranteed listing order.
 
-### 18.5. Giao diện lọc glob
+### 18.5. Glob Filtering Interface
 
-Nếu người dùng muốn chỉ các entry `*.json`, có thể dùng `Files.newDirectoryStream(dir, "*.json")` hoặc `Files.list(dir).filter(...)` với matcher riêng. Khi dùng glob, cần biết nó so trên tên/Path theo API cụ thể và file system provider; đừng tự coi mọi pattern glob là regex của Java.
+If users want only `*.json` entries, you can use `Files.newDirectoryStream(dir, "*.json")` or `Files.list(dir).filter(...)` with a dedicated matcher. When using globs, know that they match against names/`Path` per the specific API and filesystem provider; do not assume every glob pattern is Java regex.
 
-## 19. Hệ thống file, quyền truy cập và bảo mật
+## 19. Filesystems, Permissions, and Security
 
-Khi đường dẫn đến từ HTTP parameter hoặc input của người dùng, Files.list có thể tiết lộ tên file hệ thống. Cần:
+When a path originates from an HTTP parameter or user input, `Files.list` can leak system filenames. You must:
 
-- **Xác thực và phân quyền** trước khi duyệt.
-- Giới hạn root directory được phép truy cập.
-- Validate/ràng buộc các đường dẫn do người dùng chỉ định.
-- Định nghĩa policy đối với symbolic links.
-- Không chỉ dùng `String.startsWith` để kiểm tra một đường dẫn nằm trong root; dùng Path-aware checks và hiểu symlink/TOCTOU.
-- Giới hạn số entries trả về, đặc biệt với thư mục rất lớn.
-- Không log hoặc trả về đường dẫn tuyệt đối, tên file nhạy cảm khi không cần thiết.
-- Xử lý file biến mất hoặc permission thay đổi giữa lúc list và đọc.
+- **Authenticate and authorize** before listing.
+- Restrict the allowed root directory.
+- Validate/constrain user-specified paths.
+- Define a policy for symbolic links.
+- Do not rely solely on `String.startsWith` to verify a path lies within a root; use Path-aware checks and account for symlinks/TOCTOU.
+- Limit the number of returned entries, especially for huge directories.
+- Do not log or return absolute paths or sensitive filenames unnecessarily.
+- Handle files disappearing or permissions changing between listing and reading.
 
-**`Path.normalize()` là phép biến đổi cú pháp, không đảm bảo an ninh**: một symlink có thể trỏ ra ngoài root dù tên Path đã normalize. Với thao tác đòi hỏi tính an toàn cao, thiết kế authorization và filesystem operations dựa trên giải pháp provider/OS phù hợp.
+**`Path.normalize()` is a syntactic transformation, not a security guarantee**: a symlink can point outside the root even if the `Path` name is normalized. For high-assurance operations, design authorization and filesystem operations around appropriate provider/OS mechanisms.
 
-### 19.1. Files.isReadable không phải bằng chứng thao tác tiếp theo luôn thành công
+### 19.1. Files.isReadable Does Not Prove the Next Operation Will Succeed
 
-Tương tự `Files.exists`, các phép check trạng thái có thể lỗi thời ngay lập tức. Đừng kiểm tra rồi giả định file vẫn không thay đổi; xử lý lỗi ở thao tác I/O thật.
+Like `Files.exists`, status checks can go stale immediately. Do not check and then assume the file remains unchanged; handle errors on the real I/O operation.
 
-## 20. Những lỗi phổ biến cần tránh
+## 20. Common Mistakes to Avoid
 
-1. **Nhầm Files.list là duyệt đệ quy.** Nó chỉ liệt kê một cấp.
-2. **Tưởng stream gồm chính thư mục gốc.** Files.list chỉ gồm entries bên trong; Files.walk mới gồm start.
-3. **Quên try-with-resources.** Directory handle có thể bị rò.
-4. **Tin terminal operation tự đóng.** `forEach`, `count`, `collect`, `findFirst` không tự bảo đảm close.
-5. **Trả một stream đã đóng từ bên trong try-with-resources.** Caller không thể dùng pipeline còn mở.
-6. **Trả raw stream mà không quy định caller phải close.** Dễ rò tài nguyên.
-7. **Tiêu thụ một Stream hai lần.** Phải mở stream mới hoặc materialize rồi dùng lại.
-8. **Giả định thứ tự alphabet.** Dùng `.sorted()` theo policy rõ ràng.
-9. **Dùng `.limit(10)` rồi quảng bá “10 file đầu theo alphabet”.** Nếu chưa sort, không có đảm bảo.
-10. **Dùng `sorted().limit(10)` nhưng tưởng chỉ đọc 10 entries.** Sort có thể phải đọc rất nhiều.
-11. **Dùng `.toList()` cho thư mục khổng lồ mà không xét bộ nhớ.** Có thể tốn nhiều RAM.
-12. **Gọi Files.list rồi nghĩ đã đọc nội dung file.** Stream chỉ chứa Path.
-13. **Dùng `getFileName()` rồi mất thông tin thư mục khi cần mở file.** Giữ Path gốc nếu cần thao tác.
-14. **Đếm số file bằng `.count()` mà không lọc directory.** Count đang đếm mọi entry trực tiếp.
-15. **Chỉ lọc hậu tố `.txt` mà quên kiểm tra loại file.** Một directory cũng có thể tên `docs.txt`.
-16. **Giả định file ẩn luôn bị loại.** Files.list không có bộ lọc hidden mặc định.
-17. **Giả định symbolic links luôn được loại.** Chúng có thể là entry trả về; phân loại cần policy rõ.
-18. **Dùng `Files.isRegularFile` nhưng tưởng lỗi I/O luôn ném IOException.** Phương thức có thể trả false khi không xác định được.
-19. **Catch IOException khi mở nhưng quên UncheckedIOException trong lúc duyệt lazy.**
-20. **Bỏ qua lỗi I/O bằng cách trả danh sách rỗng.** Caller không phân biệt lỗi và thư mục trống.
-21. **Giả định danh sách là snapshot nguyên tử khi có writer.** Stream là weakly consistent.
-22. **Kiểm tra `exists`/`isRegularFile` rồi không xử lý lỗi ở thao tác dùng tiếp theo.** Có TOCTOU.
-23. **Dùng `Files.walk(root, 1)` thay list mà không xử lý root.** Walk gồm cả root.
-24. **Sao chép cú pháp API mới vào project bắt buộc Java 8.** `Files.writeString` Java 11+, `Stream.toList` Java 16+, `Path.of` Java 11+.
-25. **Đổi sang parallel stream mà không quản lý lifecycle và I/O.** Không được đảm bảo cải thiện hiệu năng.
-26. **Xóa thư mục tạm trước khi đóng stream.** Có thể gây vấn đề handle tùy hệ điều hành, đặc biệt trên Windows.
-27. **Tạo fixture kiểm thử trong thư mục thật của người dùng.** Dùng `Files.createTempDirectory`, cleanup đúng các entry tự tạo.
-28. **Dùng path String để kiểm soát quyền truy cập.** Cần Path-aware/real-path policy và chống symlink traversal.
-29. **Tưởng `newDirectoryStream(dir)` đệ quy.** Nó cũng chỉ liệt kê directory entries một cấp.
-30. **Dùng `Files.list` trong một vòng request nóng rồi quên giới hạn số kết quả.** Có thể chiếm file handles, I/O và memory.
+1. **Mistaking `Files.list` for recursive traversal.** It lists only one level.
+2. **Thinking the stream includes the root directory itself.** `Files.list` contains only entries inside; `Files.walk` includes `start`.
+3. **Forgetting try-with-resources.** Directory handles can leak.
+4. **Believing terminal operations auto-close.** `forEach`, `count`, `collect`, and `findFirst` do not guarantee closing.
+5. **Returning a closed stream from inside try-with-resources.** The caller cannot use an open pipeline.
+6. **Returning a raw stream without specifying that the caller must close it.** Easy resource leak.
+7. **Consuming a `Stream` twice.** Open a new stream or materialize and reuse.
+8. **Assuming alphabetical order.** Use `.sorted()` with an explicit policy.
+9. **Using `.limit(10)` and advertising "first 10 files alphabetically".** Without sorting, there is no guarantee.
+10. **Using `sorted().limit(10)` thinking only 10 entries are read.** Sorting may have to read many entries.
+11. **Using `.toList()` on massive directories without checking memory.** Can consume excessive RAM.
+12. **Calling `Files.list` and thinking file contents were read.** The stream holds only `Path` objects.
+13. **Using `getFileName()` and losing directory context when opening files.** Keep the original `Path` for file operations.
+14. **Counting files with `.count()` without filtering out directories.** `count` counts every direct entry.
+15. **Filtering only by `.txt` suffix without checking file type.** A directory can also be named `docs.txt`.
+16. **Assuming hidden files are always excluded.** `Files.list` has no default hidden filter.
+17. **Assuming symbolic links are always excluded.** They can be returned as entries; classification needs an explicit policy.
+18. **Using `Files.isRegularFile` thinking I/O errors always throw `IOException`.** The method can return `false` when undetermined.
+19. **Catching `IOException` on open while forgetting `UncheckedIOException` during lazy traversal.**
+20. **Masking I/O errors by returning an empty list.** Callers cannot distinguish errors from an empty directory.
+21. **Assuming the list is an atomic snapshot while a writer is active.** The stream is weakly consistent.
+22. **Checking `exists`/`isRegularFile` and failing to handle errors in subsequent usage.** Subject to TOCTOU.
+23. **Using `Files.walk(root, 1)` instead of `list` without handling `root`.** `walk` includes `root`.
+24. **Copying newer API syntax into a project targeting Java 8.** `Files.writeString` is Java 11+, `Stream.toList` is Java 16+, `Path.of` is Java 11+.
+25. **Switching to a parallel stream without managing lifecycle and I/O.** Not guaranteed to improve performance.
+26. **Deleting a temporary directory before closing the stream.** Can cause handle issues depending on OS, especially on Windows.
+27. **Creating test fixtures inside real user directories.** Use `Files.createTempDirectory` and clean up only created entries.
+28. **Using `String` paths for access control.** Use Path-aware/real-path policies and prevent symlink traversal.
+29. **Thinking `newDirectoryStream(dir)` is recursive.** It also lists direct directory entries only.
+30. **Calling `Files.list` in a hot request loop and forgetting to bound result counts.** Can exhaust file handles, I/O, and memory.
 
-## 21. Checklist khi viết code production
+## 21. Production Code Checklist
 
-- [ ] Đầu vào là **directory Path** hợp lệ và đã được cho phép truy cập.
-- [ ] Chỉ muốn **mục con trực tiếp**, không cần recursive traversal.
-- [ ] Dùng `try (Stream<Path> stream = Files.list(dir))`.
-- [ ] Có xử lý `IOException` mở directory và `UncheckedIOException` khi tiêu thụ nếu cần.
-- [ ] Không dùng stream sau khi terminal operation hoặc sau close.
-- [ ] Nếu trả kết quả cho caller, xác định ownership và materialization hợp lý.
-- [ ] Nếu cần tên ổn định để hiển thị/test, sắp xếp tường minh.
-- [ ] Lọc đúng file thường/thư mục/link, cân nhắc NOFOLLOW_LINKS.
-- [ ] Đã phân biệt directory có hậu tố `.txt` với regular file `.txt`.
-- [ ] Đã xác định có/không bao gồm hidden entries.
-- [ ] Cân nhắc thư mục lớn trước khi `.sorted()` hoặc `.toList()`.
-- [ ] Không coi danh sách Path là snapshot nguyên tử khi filesystem thay đổi.
-- [ ] Khi xử lý entry sau liệt kê, xử lý file bị xóa/đổi tên/permission thay đổi.
-- [ ] Với đường dẫn user-provided, có authorization và chính sách symlink phù hợp.
-- [ ] Tests dùng temp directory và đóng stream trước cleanup.
-- [ ] Các snippets đúng JDK của dự án: Java 8 core, Java 11+ writeString, Java 16+ toList.
-- [ ] Không có assumption về thứ tự native directory listing.
+- [ ] Input is a valid **directory `Path`** and authorized for access.
+- [ ] Only **direct children** are desired, not recursive traversal.
+- [ ] Uses `try (Stream<Path> stream = Files.list(dir))`.
+- [ ] Handles `IOException` when opening the directory and `UncheckedIOException` during consumption if needed.
+- [ ] Stream is not used after a terminal operation or after close.
+- [ ] When returning results to a caller, ownership and materialization are cleanly defined.
+- [ ] If stable names are needed for display/tests, explicitly sorted.
+- [ ] Filters regular files/directories/links properly, considering `NOFOLLOW_LINKS`.
+- [ ] Distinguishes a directory ending in `.txt` from a `.txt` regular file.
+- [ ] Explicitly decides whether to include or exclude hidden entries.
+- [ ] Evaluates large directories before calling `.sorted()` or `.toList()`.
+- [ ] Does not treat the `Path` list as an atomic snapshot while the filesystem changes.
+- [ ] When processing entries after listing, handles deleted/renamed files and permission changes.
+- [ ] For user-provided paths, enforces authorization and an appropriate symlink policy.
+- [ ] Tests use temporary directories and close streams before cleanup.
+- [ ] Snippets match the project's JDK: Java 8 core, Java 11+ `writeString`, Java 16+ `toList`.
+- [ ] No assumptions about native directory listing order.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1 — Con trực tiếp
+### Exercise 1 — Direct Children
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 sandbox/
@@ -1151,139 +1151,139 @@ sandbox/
     └── hidden-inside.txt
 ~~~
 
-Hãy viết một lần `Files.list(sandbox)` rồi in tên theo alphabet. Dự đoán số phần tử, giải thích vì sao `nested/hidden-inside.txt` không có trong kết quả.
+Write a single `Files.list(sandbox)` call and print names alphabetically. Predict the element count and explain why `nested/hidden-inside.txt` is absent from the output.
 
-### Bài 2 — Chỉ file thường
+### Exercise 2 — Regular Files Only
 
-Tạo file `report.txt` và directory `backup.txt` cùng nằm trực tiếp trong một root. Hãy dùng `Files.isRegularFile(..., LinkOption.NOFOLLOW_LINKS)` để chỉ nhận `report.txt`.
+Create file `report.txt` and directory `backup.txt` directly inside a root directory. Use `Files.isRegularFile(..., LinkOption.NOFOLLOW_LINKS)` so only `report.txt` is accepted.
 
-### Bài 3 — Đóng stream
+### Exercise 3 — Closing the Stream
 
-Viết một method `List<String> directFileNames(Path dir)`; dùng try-with-resources và `.toList()` khi compile Java 17+. Hãy giải thích vì sao không nên return một Stream đã đóng.
+Write a method `List<String> directFileNames(Path dir)` using try-with-resources and `.toList()` compiling on Java 17+. Explain why returning a closed `Stream` is bad practice.
 
-### Bài 4 — Đếm mục con
+### Exercise 4 — Counting Direct Entries
 
-Một thư mục có 3 files và 2 subdirectories. `Files.list(dir).count()` cho số gì? Muốn đếm chỉ file thường thì cần thay pipeline như thế nào?
+A directory has 3 files and 2 subdirectories. What number does `Files.list(dir).count()` yield? How must the pipeline change to count only regular files?
 
-### Bài 5 — Files.list và Files.walk
+### Exercise 5 — Files.list vs. Files.walk
 
-So sánh các phần tử của `Files.list(root)`, `Files.walk(root, 1)` và `Files.walk(root)` với một cây sâu 3 cấp. API nào bao gồm bản thân root?
+Compare the elements of `Files.list(root)`, `Files.walk(root, 1)`, and `Files.walk(root)` on a 3-level-deep tree. Which API includes `root` itself?
 
-### Bài 6 — Thứ tự
+### Exercise 6 — Ordering
 
-Một thư mục có `z.txt`, `a.txt`, `m.txt`. Có được assert Files.list trả đúng thứ tự alphabet không? Cách sửa test?
+A directory has `z.txt`, `a.txt`, and `m.txt`. Is it valid to assert `Files.list` returns them in alphabetical order? How should the test be fixed?
 
-### Bài 7 — Lazy error
+### Exercise 7 — Lazy Errors
 
-Một filesystem provider gặp I/O error giữa lúc stream đã trả về và đang duyệt. Cần xử lý exception nào ở lúc tạo stream và exception nào khi tiêu thụ?
+A filesystem provider hits an I/O error after the stream has been returned and while iterating. Which exception should be handled at stream creation and which during consumption?
 
-### Bài 8 — Weak consistency
+### Exercise 8 — Weak Consistency
 
-Một producer tạo file mới khi reader đang duyệt `Files.list`. Có được bảo đảm file mới sẽ xuất hiện không? Vì sao không?
+A producer creates a new file while a reader is traversing `Files.list`. Is the new file guaranteed to appear? Why not?
 
-### Bài 9 — Symlink
+### Exercise 9 — Symlinks
 
-Nếu `link-to-directory` là một symbolic link trong thư mục, hãy giải thích sự khác nhau giữa `Files.isDirectory(path)` và `Files.isDirectory(path, NOFOLLOW_LINKS)`.
+If `link-to-directory` is a symbolic link inside a directory, explain the difference between `Files.isDirectory(path)` and `Files.isDirectory(path, NOFOLLOW_LINKS)`.
 
-### Bài 10 — Danh sách lớn
+### Exercise 10 — Large Listings
 
-So sánh bộ nhớ của `.forEach(...)` và `.sorted().toList()` trên một thư mục nhiều triệu entries. Điều gì xảy ra nếu `.limit(10)` được đặt sau `.sorted()`?
+Compare memory usage of `.forEach(...)` and `.sorted().toList()` on a directory with millions of entries. What happens if `.limit(10)` is placed after `.sorted()`?
 
-### Bài 11 — Đường dẫn an toàn
+### Exercise 11 — Safe Paths
 
-Giải thích vì sao `Path.normalize()` và `Files.exists()` không tự ngăn symlink traversal hoặc TOCTOU khi user chỉ định thư mục để liệt kê.
+Explain why `Path.normalize()` and `Files.exists()` do not by themselves prevent symlink traversal or TOCTOU when a user specifies a directory to list.
 
-### Bài 12 — Xử lý file thay đổi
+### Exercise 12 — Handling Changing Files
 
-Một API lấy danh sách file xong mới lần lượt đọc nội dung. File thứ hai bị xóa giữa hai bước. Hãy viết chiến lược bắt IOException, báo tình trạng không còn và không làm rò stream.
+An API obtains a file list and then reads their contents one by one. The second file is deleted between the two steps. Write a strategy to catch `IOException`, report that it is gone, and avoid leaking streams.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. `Files.list(dir)` trả kiểu gì?** — `Stream<Path>`.
+**1. What type does `Files.list(dir)` return?** — `Stream<Path>`.
 
-**2. Nó đệ quy không?** — Không, chỉ một cấp.
+**2. Is it recursive?** — No, only one level.
 
-**3. Có trả chính `dir` không?** — Không.
+**3. Does it return `dir` itself?** — No.
 
-**4. Có trả thư mục con trực tiếp không?** — Có, như một entry Path; không đi sâu vào nội dung của nó.
+**4. Does it return direct subdirectories?** — Yes, as `Path` entries; it does not descend into their contents.
 
-**5. Có mặc định loại hidden files không?** — Không.
+**5. Does it exclude hidden files by default?** — No.
 
-**6. Có mặc định sắp xếp theo tên không?** — Không có bảo đảm.
+**6. Does it sort by name by default?** — No guarantee.
 
-**7. Vì sao dùng try-with-resources?** — Để đóng stream và directory handle.
+**7. Why use try-with-resources?** — To close the stream and the directory handle.
 
-**8. `count()` có tự đóng stream không?** — Không có bảo đảm tự close resource.
+**8. Does `count()` close the stream automatically?** — There is no guarantee of automatic resource closure.
 
-**9. `findFirst()` có thể trả gì với thư mục rỗng?** — `Optional.empty()`.
+**9. What can `findFirst()` return for an empty directory?** — `Optional.empty()`.
 
-**10. Có dùng lại stream sau `count()` không?** — Không.
+**10. Can you reuse a stream after `count()`?** — No.
 
-**11. Dùng `.toList()` cho Java 8 được không?** — Không; Stream.toList từ Java 16. Dùng Collectors.toList trong Java 8.
+**11. Can `.toList()` be used for Java 8?** — No; `Stream.toList` is from Java 16. Use `Collectors.toList` in Java 8.
 
-**12. `Files.writeString` có từ Java 8 không?** — Không, từ Java 11.
+**12. Has `Files.writeString` existed since Java 8?** — No, since Java 11.
 
-**13. `Path.of` có từ Java 8 không?** — Không, từ Java 11; Java 8 có `Paths.get(...)`.
+**13. Has `Path.of` existed since Java 8?** — No, since Java 11; Java 8 has `Paths.get(...)`.
 
-**14. Files.list và Files.walk(root,1) khác ở đâu?** — `walk` gồm cả `root`, list chỉ gồm con trực tiếp.
+**14. How do `Files.list` and `Files.walk(root,1)` differ?** — `walk` includes `root`, whereas `list` includes only direct children.
 
-**15. Files.walk mặc định đi sâu không?** — Có, nếu không giới hạn độ sâu và truy cập được.
+**15. Does `Files.walk` descend deeply by default?** — Yes, if depth is unlimited and accessible.
 
-**16. Files.list có trả nội dung file không?** — Không, trả Path.
+**16. Does `Files.list` return file contents?** — No, it returns `Path`s.
 
-**17. `p.getFileName()` trả gì?** — Thành phần tên cuối của Path.
+**17. What does `p.getFileName()` return?** — The final name component of the `Path`.
 
-**18. `Files.isRegularFile` mặc định có thể theo symlink không?** — Có; NOFOLLOW_LINKS đổi hành vi.
+**18. Can `Files.isRegularFile` follow symlinks by default?** — Yes; `NOFOLLOW_LINKS` changes this behavior.
 
-**19. `Files.isHidden` có nghĩa giống hệt trên Windows và Unix không?** — Không; tùy file system/provider.
+**19. Does `Files.isHidden` have the exact same meaning on Windows and Unix?** — No; it depends on the filesystem/provider.
 
-**20. Một directory tên `docs.txt` có qua bộ lọc `endsWith(".txt")` không?** — Có nếu chỉ lọc tên; cần lọc isRegularFile để loại.
+**20. Does a directory named `docs.txt` pass an `endsWith(".txt")` filter?** — Yes if filtering only by name; you need `isRegularFile` to exclude it.
 
-**21. `Files.list` ném gì nếu không thể mở directory?** — IOException hoặc subtype thích hợp.
+**21. What does `Files.list` throw if it cannot open the directory?** — `IOException` or an appropriate subclass.
 
-**22. Nếu I/O lỗi lúc tiêu thụ stream thì sao?** — Có thể ném UncheckedIOException.
+**22. What happens if I/O fails while consuming the stream?** — It can throw `UncheckedIOException`.
 
-**23. Weakly consistent nghĩa gì?** — Stream không đóng băng directory; các thay đổi concurrent có thể được phản ánh hoặc không.
+**23. What does weakly consistent mean?** — The stream does not freeze the directory; concurrent changes may or may not be reflected.
 
-**24. `Files.list` có tạo filesystem snapshot nguyên tử không?** — Không.
+**24. Does `Files.list` create an atomic filesystem snapshot?** — No.
 
-**25. `Files.newDirectoryStream` có đệ quy không?** — Không, cũng là con trực tiếp.
+**25. Is `Files.newDirectoryStream` recursive?** — No, also direct children only.
 
-**26. `sorted().limit(10)` có thể tốn bộ nhớ hơn `limit(10)` không?** — Có, do sorting cần xem nhiều phần tử.
+**26. Can `sorted().limit(10)` use more memory than `limit(10)`?** — Yes, because sorting needs to inspect many elements.
 
-**27. Nếu Files.list trả danh sách tên rồi file bị xóa, Path còn hợp lệ để đọc không?** — Không được bảo đảm; thao tác đọc sau có thể lỗi.
+**27. If `Files.list` returns a list of names and a file is then deleted, is the `Path` still guaranteed valid to read?** — Not guaranteed; subsequent read operations can fail.
 
-**28. Dùng File.listFiles và Files.list giống nhau hoàn toàn không?** — Không; khác API, kết quả và error/lifecycle semantics.
+**28. Are `File.listFiles` and `Files.list` completely identical?** — No; they differ in API, return values, and error/lifecycle semantics.
 
-**29. Khi thư mục lớn, nên cân nhắc gì?** — Không materialize/sort vô hạn, xử lý tuần tự/batch, đóng handle sớm.
+**29. What should you consider when directories are large?** — Avoid unbounded materializing/sorting, process sequentially/in batches, and close handles early.
 
-**30. Có thể duyệt folder người dùng nhập mà không kiểm tra quyền không?** — Không; cần authorization và path validation.
+**30. Can you list a user-entered folder without permission checks?** — No; authorization and path validation are required.
 
-## 24. Tổng kết
+## 24. Summary
 
-**`Files.list(Path)` là API hiện hành để liệt kê các directory entries nằm ngay một cấp bên dưới thư mục.** Nó đơn giản, kết hợp tốt với Stream API, nhưng có ba đặc tính cần nhớ song song:
+**`Files.list(Path)` is the current API for listing directory entries located one level directly below a directory.** It is simple and integrates well with the Stream API, with three key characteristics to keep in mind together:
 
-- **Không đệ quy:** chỉ lấy con trực tiếp; không bao gồm root hoặc con ở cấp sâu.
-- **Có tài nguyên cần đóng:** luôn dùng try-with-resources cho `Stream<Path>`, kể cả khi đã gọi `count`, `collect`, `findFirst`.
-- **Không snapshot nguyên tử:** kết quả lazy và weakly consistent, không có thứ tự native được bảo đảm khi directory đổi.
+- **Non-recursive:** retrieves only direct children; excludes root and deeper levels.
+- **Resource-backed:** always use try-with-resources for `Stream<Path>`, even when calling `count`, `collect`, or `findFirst`.
+- **Not an atomic snapshot:** results are lazy and weakly consistent, with no guaranteed native ordering when the directory changes.
 
-Các thói quen tốt:
+Good habits:
 
-1. Dùng `Path.getFileName()` khi cần tên, giữ Path đầy đủ khi cần thao tác file.
-2. Sắp xếp tường minh để output/test ổn định.
-3. Lọc loại entry bằng `Files.isRegularFile/isDirectory`; quy định symlink với `NOFOLLOW_LINKS`.
-4. Xử lý `IOException` lúc mở và `UncheckedIOException` khi duyệt.
-5. Không dùng stream nhiều lần; materialize nếu cần dùng kết quả sau khi đóng.
-6. Chọn `Files.walk` khi cần recursive traversal, `newDirectoryStream` khi cần iteration trực tiếp/glob.
-7. Với đường dẫn do người dùng cung cấp, phải thiết kế authorization, bảo vệ symlink traversal và TOCTOU.
-8. Với thư mục lớn, kiểm soát memory/handles và không dùng `.sorted().toList()` một cách vô hạn.
+1. Use `Path.getFileName()` when you need the name; keep the full `Path` when operating on files.
+2. Sort explicitly for deterministic output/tests.
+3. Filter entry types with `Files.isRegularFile`/`isDirectory`; specify symlink behavior with `NOFOLLOW_LINKS`.
+4. Handle `IOException` on open and `UncheckedIOException` during traversal.
+5. Do not reuse streams; materialize if you need results after closing.
+6. Choose `Files.walk` for recursive traversal, and `newDirectoryStream` for direct iteration/globs.
+7. For user-supplied paths, design authorization, symlink-traversal protection, and TOCTOU handling.
+8. For large directories, control memory/handles and avoid unbounded `.sorted().toList()`.
 
-### Tài liệu chính thức Oracle
+### Official Oracle Documentation
 
 - [Files — Java SE 26: list(Path), walk, find, isDirectory, isRegularFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
 - [Path — Java SE 26: resolve, getFileName, relativize, toRealPath](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html)
-- [Stream — Java SE 26: terminal operations và close](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [DirectoryStream — Java SE 26: iterate entries, glob và resource lifecycle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html)
+- [Stream — Java SE 26: terminal operations and close](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [DirectoryStream — Java SE 26: iterate entries, glob, and resource lifecycle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html)
 - [LinkOption — Java SE 26: NOFOLLOW_LINKS](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html)
 - [UncheckedIOException — Java SE 26: wrapping I/O errors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html)
-- [BasicFileAttributes — Java SE 26: loại entry và metadata](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html)
+- [BasicFileAttributes — Java SE 26: entry types and metadata](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html)

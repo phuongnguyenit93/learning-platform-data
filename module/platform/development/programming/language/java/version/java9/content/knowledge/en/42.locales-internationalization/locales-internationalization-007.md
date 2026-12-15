@@ -1,19 +1,19 @@
-# ResourceBundle trong mô-đun có tên và quyền truy cập tài nguyên (JPMS)
+# ResourceBundle in Named Modules and Resource Access Control (JPMS)
 
-## 1. Vấn đề cần hiểu
+## 1. Problem to Understand
 
-Từ Java 9 và vẫn áp dụng trong các phiên bản Java hiện đại, **named module** (mô-đun có tên, khai báo bằng `module-info.java`) có ranh giới đóng gói tài nguyên. Một tệp `.properties` nằm trên module path không mặc nhiên được nhìn thấy bởi tất cả mã trong ứng dụng, dù các mô-đun dùng cùng class loader.
+Starting in Java 9 and still applying in modern Java versions, a **named module** (declared with `module-info.java`) enforces resource encapsulation boundaries. A `.properties` file placed on the module path is not automatically visible to all code in the application, even when modules share the same class loader.
 
-`ResourceBundle` giải quyết việc lấy thông điệp theo `Locale`; JPMS quyết định mã nào có thể tìm thấy bundle nằm trong một mô-đun. Hai câu hỏi khác nhau phải được trả lời:
+`ResourceBundle` solves retrieving messages by `Locale`; JPMS decides which code can locate a bundle residing inside a module. Two separate questions must be answered:
 
-1. **Ai thực hiện lời gọi?** Mã trong chính mô-đun chứa bundle hay mã của mô-đun khác?
-2. **Đường truy cập nào được dùng?** `ResourceBundle.getBundle(...)` theo mô-đun gọi, `getBundle(..., Module)` theo mô-đun được chỉ định, `Module.getResourceAsStream(...)` hay cơ chế dịch vụ `ResourceBundleProvider`?
+1. **Who is making the call?** Code inside the same module that contains the bundle, or code in another module?
+2. **Which access path is used?** `ResourceBundle.getBundle(...)` from the calling module, `getBundle(..., Module)` targeting a specified module, `Module.getResourceAsStream(...)`, or the `ResourceBundleProvider` service mechanism?
 
-Mục tiêu: đóng gói bundle cùng mã tiêu thụ khi thích hợp; chỉ công bố đúng API hoặc tài nguyên cần chia sẻ; hiểu vì sao bundle có trên đĩa mà lookup vẫn báo không tìm thấy.
+Goal: encapsulate bundles alongside their consuming code when appropriate; expose only the APIs or resources that truly need sharing; understand why a bundle can exist on disk yet lookup still reports it missing.
 
-## 2. Bundle, base name và đường dẫn thực tế
+## 2. Bundles, Base Names, and Physical Paths
 
-Một họ bundle có thể gồm:
+A bundle family may consist of:
 
 ~~~text
 demo/catalog/i18n/Labels.properties
@@ -22,19 +22,19 @@ demo/catalog/i18n/Labels_en.properties
 demo/catalog/i18n/Labels_en_US.properties
 ~~~
 
-- **Base name** dùng trong Java là `demo.catalog.i18n.Labels`, không kèm `.properties` hay hậu tố ngôn ngữ.
-- `Locale.forLanguageTag("vi")` tìm ứng viên phù hợp như `Labels_vi.properties`; `Locale.forLanguageTag("en-US")` ưu tiên mức cụ thể trước các mức tổng quát.
-- `Labels.properties` là bundle gốc. Khóa thiếu trong bundle con có thể được tra ở chuỗi bundle cha. Nếu không có khóa ở chuỗi tìm kiếm, `getString` ném `MissingResourceException`.
-- Nếu không thấy bản dịch cho locale yêu cầu, `getBundle` có thể thử locale mặc định của tiến trình trước khi dùng bundle gốc; vì vậy không được suy từ tham số `Locale` rằng bản dịch trả về nhất định đúng locale đó. Dùng `bundle.getLocale()` để kiểm tra bản thực sự được chọn.
-- Trong Java hiện đại, `PropertyResourceBundle` đọc `.properties` bằng **UTF-8 mặc định** (có cơ chế thử lại ISO-8859-1 khi đầu vào không hợp lệ). Nên lưu tệp UTF-8 nhất quán, đặc biệt cho tiếng Việt.
+- The **base name** used in Java is `demo.catalog.i18n.Labels`, without `.properties` or language suffixes.
+- `Locale.forLanguageTag("vi")` searches for matching candidates such as `Labels_vi.properties`; `Locale.forLanguageTag("en-US")` prioritizes specific variants before more general ones.
+- `Labels.properties` is the root bundle. Keys missing in a child bundle can be looked up along the parent bundle chain. If the key is absent across the search chain, `getString` throws `MissingResourceException`.
+- If no translation is found for the requested locale, `getBundle` may try the process's default locale before falling back to the root bundle; therefore, do not infer from the `Locale` argument that the returned translation necessarily matches that locale. Use `bundle.getLocale()` to check which bundle was actually selected.
+- In modern Java, `PropertyResourceBundle` reads `.properties` files using **UTF-8 by default** (with an ISO-8859-1 retry mechanism on invalid input). Save files consistently in UTF-8, especially for Vietnamese.
 
-Tên có dấu chấm trong `getBundle` được ánh xạ đến đường dẫn dùng dấu `/`. Tên mô-đun (`demo.catalog`) và package chứa bundle (`demo.catalog.i18n`) là hai khái niệm độc lập: không lấy tên mô-đun để tự ghép vào base name.
+Dot-separated names in `getBundle` map to `/`-separated paths. The module name (`demo.catalog`) and the package containing the bundle (`demo.catalog.i18n`) are two independent concepts: do not prepend the module name onto the base name yourself.
 
-## 3. Ví dụ chạy được: bundle được dùng trong chính named module
+## 3. Runnable Example: Bundle Used Within Its Own Named Module
 
-Đây là phương án nên ưu tiên khi mô-đun sở hữu bản dịch đồng thời sở hữu API trả về thông điệp. Mô-đun khác gọi API công khai, không cần truy cập trực tiếp tệp nội bộ.
+This is the preferred approach when a module owns both its translations and the API returning messages. Other modules call the public API and do not need direct access to internal resource files.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 src/
@@ -76,7 +76,7 @@ public final class Texts {
 }
 ~~~
 
-Ba tệp `.properties` (UTF-8):
+Three `.properties` files (UTF-8):
 
 ~~~properties
 # Labels.properties
@@ -117,7 +117,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch (chạy từ thư mục chứa `src`; mỗi lệnh `javac` dưới đây là một dòng):
+Compile (run from the directory containing `src`; each `javac` command below is a single line):
 
 ~~~bash
 javac -encoding UTF-8 --module-source-path src -d mods src/demo.catalog/module-info.java src/demo.catalog/demo/catalog/api/Texts.java src/demo.app/module-info.java src/demo.app/demo/app/Main.java
@@ -126,48 +126,48 @@ cp src/demo.catalog/demo/catalog/i18n/*.properties mods/demo.catalog/demo/catalo
 java --module-path mods -m demo.app/demo.app.Main
 ~~~
 
-Nếu dùng Windows PowerShell, thay riêng hai lệnh `mkdir` và `cp` bằng:
+If using Windows PowerShell, replace just the `mkdir` and `cp` commands with:
 
 ~~~powershell
 New-Item -ItemType Directory -Force mods/demo.catalog/demo/catalog/i18n | Out-Null
 Copy-Item src/demo.catalog/demo/catalog/i18n/*.properties mods/demo.catalog/demo/catalog/i18n/
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào!
 Hello!
 ~~~
 
-**Vì sao chạy được?** Lệnh `ResourceBundle.getBundle(String, Locale)` được gọi từ `Texts` thuộc `demo.catalog` nên nó tìm bundle theo ngữ cảnh của chính mô-đun đó. `exports demo.catalog.api` chỉ cho phép `demo.app` dùng kiểu `Texts`. Không cần `exports` hay `opens` package chứa bản dịch chỉ để `Texts` đọc bundle thuộc cùng mô-đun.
+**Why does this work?** `ResourceBundle.getBundle(String, Locale)` is called from `Texts`, which belongs to `demo.catalog`, so it looks up the bundle in the context of that module itself. `exports demo.catalog.api` only lets `demo.app` use the `Texts` type. There is no need to `exports` or `opens` the package containing translations just so `Texts` can read a bundle inside the same module.
 
-Lưu ý đóng gói: `javac` chỉ biên dịch mã Java; tệp `.properties` phải được sao chép/đóng gói vào thư mục output hoặc JAR của **đúng mô-đun**, giữ nguyên đường dẫn package. Trong Gradle/Maven, cấu hình resources của build thay cho thao tác sao chép thủ công.
+Packaging note: `javac` only compiles Java code; `.properties` files must be copied/packaged into the output directory or JAR of the **right module**, preserving the package path. In Gradle/Maven, the build's resources configuration replaces manual copying.
 
-## 4. `exports`, `opens` và quyền đọc tài nguyên là ba việc khác nhau
+## 4. `exports`, `opens`, and Resource Read Access Are Three Different Things
 
-| Tình huống | Cách truy cập phù hợp | Quy tắc cần nhớ |
+| Scenario | Appropriate access approach | Rule to remember |
 | --- | --- | --- |
-| Mã tự dùng bundle của mô-đun mình | `ResourceBundle.getBundle(baseName, locale)` | Tra theo caller module; thường không cần mở package bundle ra ngoài. |
-| Mô-đun khác chỉ cần thông điệp | API Java được `exports`, ví dụ `Texts.greeting` | Bản dịch vẫn là chi tiết nội bộ; bên dùng khai báo `requires` mô-đun API. |
-| Mô-đun khác cần lấy trực tiếp bundle của mô-đun cụ thể | `ResourceBundle.getBundle(baseName, locale, module)` | Mô-đun đích phải được resolve; việc truy cập chịu quy tắc đóng gói tài nguyên. |
-| Mô-đun khác cần đọc một tệp bất kỳ | `Module.getResourceAsStream("a/b/file.txt")` | Kiểm tra package chứa tài nguyên có mở cho mô-đun gọi hay không. |
-| Nhiều mô-đun cung cấp bản dịch như plugin | `ResourceBundleProvider` + `uses`/`provides` | Cơ chế dịch vụ là đường chia sẻ phù hợp cho bundle phân phối trong provider modules. |
+| Code uses its own module's bundle | `ResourceBundle.getBundle(baseName, locale)` | Looks up by caller module; usually no need to open the bundle package externally. |
+| Another module only needs the messages | An exported Java API (`exports`), e.g., `Texts.greeting` | Translations remain an internal detail; consumers declare `requires` on the API module. |
+| Another module needs to fetch a specific module's bundle directly | `ResourceBundle.getBundle(baseName, locale, module)` | Target module must be resolved; access is subject to resource encapsulation rules. |
+| Another module needs to read an arbitrary file | `Module.getResourceAsStream("a/b/file.txt")` | Checks whether the package containing the resource is open to the calling module. |
+| Multiple modules supply translations like plugins | `ResourceBundleProvider` + `uses`/`provides` | The service mechanism is the right sharing path for bundles distributed in provider modules. |
 
-Phân biệt các chỉ thị trong `module-info.java`:
+Distinguishing directives in `module-info.java`:
 
-- `exports p;` cho các mô-đun đọc mô-đun này sử dụng **kiểu public** thuộc `p` ở thời điểm biên dịch và chạy. Nó **không tự mở** `p` cho việc tra cứu tài nguyên bị đóng gói.
-- `opens p;` mở `p` một cách không điều kiện cho truy cập sâu lúc chạy, đồng thời cho phép truy cập các tài nguyên của package theo quy tắc `Module.getResourceAsStream`.
-- `opens p to demo.consumer;` chỉ mở cho mô-đun được chỉ định; phù hợp khi cần cấp quyền truy cập hẹp.
-- `requires other.module;` tạo quan hệ đọc mô-đun, **không thay thế** `opens` của mô-đun chứa tài nguyên.
+- `exports p;` allows modules reading this module to use **public types** in `p` at compile time and runtime. It **does not automatically open** `p` for encapsulated resource lookup.
+- `opens p;` unconditionally opens `p` for deep runtime reflection and also grants access to resources in the package under `Module.getResourceAsStream` rules.
+- `opens p to demo.consumer;` opens only to the specified module; appropriate when granting narrow access.
+- `requires other.module;` establishes module readability; it **does not replace** `opens` on the module containing the resources.
 
-Quy tắc kỹ thuật của `Module.getResourceAsStream`: nếu đường dẫn tài nguyên nằm trong **một package thực sự thuộc named module**, caller ở mô-đun khác chỉ tìm thấy nó khi package mở ít nhất cho caller. Tệp `.class` được loại trừ khỏi sự đóng gói tài nguyên này; tài nguyên ở đường dẫn không tương ứng package thuộc mô-đun cũng không bị đóng gói theo điều kiện đó. Vì vậy, đừng coi việc đặt `.properties` vào một thư mục tùy ý là biện pháp kiểm soát quyền; muốn kiểm tra đóng gói phải xác định package của mô-đun thực tế.
+Technical rule for `Module.getResourceAsStream`: if the resource path lies in **an actual package belonging to a named module**, a caller in another module can locate it only if the package is open at least to the caller. `.class` files are excluded from this resource encapsulation; resources at paths that do not correspond to a package in the module are likewise not encapsulated under that condition. Therefore, do not treat placing `.properties` in an arbitrary folder as an access-control boundary; to verify encapsulation, identify the module's actual packages.
 
-**Điểm dễ nhầm:** `ClassLoader.getResourceAsStream`/`getResource` chỉ tìm tài nguyên không phải `.class` trong package của named module khi package đó được mở **không điều kiện**, kể cả trong trường hợp lời gọi xuất phát từ chính mô-đun. Muốn đọc tài nguyên theo mô-đun, hãy ưu tiên API nhận `Module` hoặc `Module.getResourceAsStream` thay vì phụ thuộc vào ClassLoader search.
+**Common pitfall:** `ClassLoader.getResourceAsStream`/`getResource` only finds non-`.class` resources inside a named module's package when that package is **unconditionally** open, even when the call originates from the module itself. To read module resources, prefer APIs taking a `Module` or `Module.getResourceAsStream` instead of relying on `ClassLoader` search.
 
-## 5. Ví dụ trực tiếp giữa hai mô-đun: cần mở package cho caller
+## 5. Direct Cross-Module Example: Opening the Package to the Caller
 
-Giả sử `demo.messages` chứa `sample/pack/Labels_vi.properties` và một lớp `Marker` cùng package (để `sample.pack` thật sự là package của mô-đun).
+Suppose `demo.messages` contains `sample/pack/Labels_vi.properties` and a `Marker` class in the same package (so `sample.pack` is truly a package of the module).
 
 `src/demo.messages/module-info.java`:
 
@@ -229,7 +229,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch hai mô-đun cùng lượt, sao chép tài nguyên, rồi chạy:
+Compile both modules together, copy the resources, then run:
 
 ~~~bash
 javac -encoding UTF-8 --module-source-path src -d mods src/demo.messages/module-info.java src/demo.messages/sample/pack/Marker.java src/demo.consumer/module-info.java src/demo.consumer/consumer/Main.java
@@ -238,45 +238,45 @@ cp src/demo.messages/sample/pack/*.properties mods/demo.messages/sample/pack/
 java --module-path mods -m demo.consumer/consumer.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chao
 ~~~
 
-Nếu bỏ `opens sample.pack to demo.consumer;` trong ví dụ này, lời gọi từ `demo.consumer` không nhìn thấy bundle và có thể ném `MissingResourceException`. Thêm `exports sample.pack;` **không giải quyết** quyền đọc tài nguyên đó. Nếu mã ở mô-đun khác thật sự cần gọi `getBundle(..., Module)` trực tiếp, mở đúng package cho đúng mô-đun; đừng mở toàn bộ mô-đun theo thói quen.
+If you remove `opens sample.pack to demo.consumer;` in this example, the call from `demo.consumer` cannot see the bundle and may throw `MissingResourceException`. Adding `exports sample.pack;` **does not grant** that resource read access. If code in another module genuinely needs to call `getBundle(..., Module)` directly, open only the exact package to that specific module; do not open the entire module out of habit.
 
-`ModuleLayer.boot().findModule(...)` chỉ tìm mô-đun **đã được resolve** trong boot layer. Trong ví dụ, `requires demo.messages` bảo đảm mô-đun đích có mặt; tên mô-đun chỉ xuất hiện trên module path mà chưa được resolve thì `findModule` không tự nạp nó.
+`ModuleLayer.boot().findModule(...)` only finds modules **already resolved** in the boot layer. In the example, `requires demo.messages` ensures the target module is present; a module name merely sitting on the module path without being resolved will not be loaded automatically by `findModule`.
 
-Với tệp thô không dùng `ResourceBundle`, cú pháp tương ứng là:
+For raw files not using `ResourceBundle`, the corresponding syntax is:
 
 ~~~java
-// Đoạn minh họa đặt trong mã của mô-đun được cấp quyền đọc.
+// Illustrative snippet placed in code of a module granted read access.
 Module source = ModuleLayer.boot().findModule("demo.messages").orElseThrow();
 try (var in = source.getResourceAsStream("sample/pack/Labels_vi.properties")) {
     if (in == null) {
         throw new IllegalStateException("Resource khong duoc tim thay/truy cap");
     }
-    // Đọc InputStream ở đây; try-with-resources sẽ đóng luồng.
+    // Read InputStream here; try-with-resources will close the stream.
 }
 ~~~
 
-`Module.getResourceAsStream` nhận **đường dẫn** dùng `/`; `ResourceBundle.getBundle` nhận **base name** dùng dấu `.`. Hai API phục vụ nhu cầu khác nhau: một bên lấy byte, một bên chọn bản dịch/locale và tra key.
+`Module.getResourceAsStream` takes a **path** using `/`; `ResourceBundle.getBundle` takes a **base name** using `.`. The two APIs serve different needs: one fetches bytes, while the other selects translations/locales and looks up keys.
 
-## 6. Bundle nằm ở provider module khác: `ResourceBundleProvider`
+## 6. Bundle Located in Another Provider Module: `ResourceBundleProvider`
 
-Khi sản phẩm tách bản dịch ra nhiều mô-đun (ví dụ một nhà cung cấp cho mỗi ngôn ngữ), đường mở rộng chuẩn hiện nay là `java.util.spi.ResourceBundleProvider` và `java.util.spi.AbstractResourceBundleProvider`. Tên interface dịch vụ phải tuân theo quy tắc:
+When a product splits translations across multiple modules (e.g., one provider per language), the current standard extension mechanism is `java.util.spi.ResourceBundleProvider` and `java.util.spi.AbstractResourceBundleProvider`. The service interface name must follow this convention:
 
 ~~~text
 baseName:       demo.i18n.Labels
 service type:   demo.i18n.spi.LabelsProvider
-                └─ package của baseName + ".spi."
-                   + tên đơn giản "Labels" + "Provider"
+                └─ package of baseName + ".spi."
+                   + simple name "Labels" + "Provider"
 ~~~
 
-Một ví dụ tối thiểu gồm ba mô-đun:
+A minimal example consists of three modules:
 
-**Mô-đun API `demo.api`:**
+**API module `demo.api`:**
 
 ~~~java
 // module-info.java
@@ -294,7 +294,7 @@ import java.util.spi.ResourceBundleProvider;
 public interface LabelsProvider extends ResourceBundleProvider {}
 ~~~
 
-**Mô-đun bản dịch `demo.vi`:**
+**Translation module `demo.vi`:**
 
 ~~~java
 // module-info.java
@@ -325,20 +325,20 @@ public final class VietnameseLabels
     @Override
     public ResourceBundle getBundle(String baseName, Locale locale) {
         if (!"vi".equals(locale.getLanguage())) {
-            return null; // Provider này không hỗ trợ locale khác.
+            return null; // This provider does not support other locales.
         }
         return super.getBundle(baseName, locale);
     }
 }
 ~~~
 
-Tệp `demo.vi/demo/i18n/Labels_vi.properties`:
+File `demo.vi/demo/i18n/Labels_vi.properties`:
 
 ~~~properties
 hello=Xin chào từ nhà cung cấp!
 ~~~
 
-**Mô-đun dùng bản dịch `demo.client`:**
+**Consumer module `demo.client`:**
 
 ~~~java
 // module-info.java
@@ -364,57 +364,57 @@ public class Main {
 }
 ~~~
 
-Sắp xếp file nguồn dưới `src/<module-name>/...` đúng như các path ghi trên; biên dịch các `module-info.java` và `.java` tương ứng bằng `javac --module-source-path src -d mods ...`, rồi sao chép `Labels_vi.properties` vào `mods/demo.vi/demo/i18n/`. Chạy:
+Organize the source files under `src/<module-name>/...` matching the paths listed above; compile the corresponding `module-info.java` and `.java` files using `javac --module-source-path src -d mods ...`, then copy `Labels_vi.properties` into `mods/demo.vi/demo/i18n/`. Run:
 
 ~~~bash
 java --module-path mods -m demo.client/demo.client.Main
 ~~~
 
-Kết quả khi provider module đã được resolve và đăng ký dịch vụ:
+Output when the provider module is resolved and registered as a service:
 
 ~~~text
 Xin chào từ nhà cung cấp!
 ~~~
 
-Luồng xử lý: `demo.client` khai báo `uses`, `demo.vi` khai báo `provides`; `ResourceBundle` tìm dịch vụ dựa trên đúng tên `LabelsProvider` rồi gọi `getBundle` của provider. `AbstractResourceBundleProvider` đọc bundle nằm trong **mô-đun của provider**. Một provider không phục vụ locale được yêu cầu có thể trả `null` để hệ thống thử provider khác hoặc lối tìm kiếm phù hợp.
+Execution flow: `demo.client` declares `uses`, `demo.vi` declares `provides`; `ResourceBundle` locates the service by the exact name `LabelsProvider` and invokes the provider's `getBundle`. `AbstractResourceBundleProvider` reads the bundle residing inside **the provider's own module**. A provider that does not serve the requested locale can return `null` so the system tries another provider or an appropriate search path.
 
-Không cần `exports` package triển khai `demo.vi` cho client. Chọn cơ chế provider khi bản dịch là thành phần mở rộng được nạp theo dịch vụ; với các thông điệp nội bộ đơn giản, cách ở mục 3 ít cấu hình hơn.
+There is no need to `exports` the implementation package of `demo.vi` to the client. Choose the provider mechanism when translations are extension components loaded as services; for simple internal messages, the approach in section 3 requires less configuration.
 
-## 7. Quy trình quyết định và lỗi thực tế
+## 7. Decision Flow and Practical Pitfalls
 
-1. **Bundle thuộc cùng mô-đun với code gọi?** Dùng `ResourceBundle.getBundle(baseName, locale)`. Xác minh base name và nơi build đã chép `.properties`.
-2. **Bên ngoài chỉ cần kết quả đã dịch?** Expose một API public hẹp qua `exports`; giữ bundle nội bộ như `Texts` trong mục 3.
-3. **Bên ngoài bắt buộc phải đọc bundle/tệp trực tiếp?** Có thể dùng `getBundle(..., Module)` hoặc `Module.getResourceAsStream`; xác minh target module được resolve và package được mở cho caller nếu tài nguyên bị đóng gói. Tránh `opens` rộng nếu chỉ một consumer cần quyền.
-4. **Các gói bản dịch đến từ module nhà cung cấp độc lập?** Thiết kế service interface theo quy tắc `<base-package>.spi.<BaseName>Provider`; thêm `uses` ở consumer, `provides` ở provider và kiểm tra service resolution khi chạy.
+1. **Does the bundle belong to the same module as the calling code?** Use `ResourceBundle.getBundle(baseName, locale)`. Verify the base name and where the build copied `.properties`.
+2. **Do external callers only need the translated result?** Expose a narrow public API via `exports`; keep the bundle internal like `Texts` in section 3.
+3. **Must external callers read the bundle/file directly?** You can use `getBundle(..., Module)` or `Module.getResourceAsStream`; verify the target module is resolved and the package is open to the caller if resources are encapsulated. Avoid broad `opens` if only one consumer needs access.
+4. **Do translation packs come from independent provider modules?** Design the service interface following `<base-package>.spi.<BaseName>Provider`; add `uses` in the consumer, `provides` in the provider, and verify service resolution at runtime.
 
-Một số lỗi thường gặp:
+Common pitfalls:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| `MissingResourceException` dù có tệp nguồn | Build không copy `.properties`, sai base name, sai module, package bị đóng gói | Kiểm tra JAR/mods, tên và đường dẫn chính xác; kiểm tra `opens` nếu đọc từ ngoài. |
-| `getString("x")` báo thiếu khóa | Không có `x` ở bundle được chọn và chuỗi cha | Giữ bộ key tương thích giữa ngôn ngữ; thêm key vào bundle gốc. |
-| Hiển thị nhầm ngôn ngữ | Có fallback sang locale mặc định | Ghi log `bundle.getLocale()` và bổ sung bản dịch cần thiết. |
-| `ClassLoader.getResourceAsStream(...)` trả `null` | Tài nguyên thuộc package named module chưa mở không điều kiện | Dùng `Module.getResourceAsStream`/`ResourceBundle` đúng ngữ cảnh; không tự mở package rộng chỉ để chiều ClassLoader. |
-| Có `requires`/`exports` nhưng vẫn không thấy tài nguyên | Đọc module khác không đồng nghĩa được quyền mở package | Phân biệt `requires`, `exports`, `opens`; thêm `opens p to consumer` khi cần. |
-| Provider không được gọi | Sai tên interface theo baseName, thiếu `uses`/`provides` hoặc provider chưa được resolve | Kiểm tra module descriptor và module path; thử một test khởi chạy thật. |
-| Có ý định dùng `ResourceBundle.Control` bên trong named module | Các overload `getBundle(..., Control)` không hỗ trợ từ named module, ném `UnsupportedOperationException` | Dùng các overload nhận `Module` hoặc mô hình `ResourceBundleProvider` phù hợp. |
+| `MissingResourceException` despite source file existing | Build failed to copy `.properties`, wrong base name, wrong module, encapsulated package | Check JAR/`mods`, exact name and path; check `opens` if reading externally. |
+| `getString("x")` reports missing key | `x` is absent from the selected bundle and parent chain | Keep compatible key sets across languages; add the key to the root bundle. |
+| Wrong language displayed | Fallback to the default locale occurred | Log `bundle.getLocale()` and add the needed translation. |
+| `ClassLoader.getResourceAsStream(...)` returns `null` | Resource belongs to a named module package not unconditionally open | Use `Module.getResourceAsStream`/`ResourceBundle` with the right context; do not open packages broadly just to satisfy `ClassLoader`. |
+| Has `requires`/`exports` yet resource is still invisible | Reading another module does not grant package-open access | Distinguish `requires`, `exports`, and `opens`; add `opens p to consumer` when needed. |
+| Provider is never invoked | Interface name does not match `baseName`, missing `uses`/`provides`, or provider not resolved | Check module descriptors and module path; test with an actual launch. |
+| Trying to use `ResourceBundle.Control` inside a named module | `getBundle(..., Control)` overloads are unsupported from named modules and throw `UnsupportedOperationException` | Use `Module`-accepting overloads or the `ResourceBundleProvider` model as appropriate. |
 
-**Về quyền truy cập:** bundle thông báo UI không nên chứa bí mật. `opens` là quyết định về khả năng nhìn thấy package/tài nguyên lúc chạy, không phải cơ chế mã hóa hoặc kiểm soát danh tính người dùng. Không sử dụng `--add-opens` như cấu hình cố định thay cho việc thiết kế API/package đúng; đó là công cụ điều chỉnh môi trường chạy, không sửa mô hình sở hữu tài nguyên.
+**On access control:** UI message bundles should not contain secrets. `opens` is a decision about runtime visibility of packages/resources, not an encryption or user identity control mechanism. Do not use `--add-opens` as a permanent configuration substitute for proper API/package design; it is a runtime environment override tool, not a fix for resource ownership modeling.
 
-**Về cache:** `ResourceBundle` có cache. Thay tệp `.properties` trên đĩa trong tiến trình đang chạy không đồng nghĩa lời gọi kế tiếp sẽ nạp nội dung mới; nên kiểm thử bằng một lần khởi chạy mới khi kiểm chứng bản dịch đã đóng gói, hoặc xây cơ chế cập nhật có kiểm soát nếu thực sự cần thay đổi tại runtime.
+**On caching:** `ResourceBundle` caches bundles. Replacing a `.properties` file on disk inside a running process does not mean the next lookup will load the new content; test with a fresh launch when verifying packaged translations, or build a controlled reload mechanism if runtime updates are truly required.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-Check Questions
 
-- Nếu `demo.app` gọi `Texts.greeting(...)` thành công, liệu `demo.app` có đọc được `demo.catalog.i18n.Labels` trực tiếp? **Không suy ra được**: quyền dùng API public không cấp quyền mở package tài nguyên.
-- Nếu `ResourceBundle.getBundle(..., Module)` trả `MissingResourceException`, có chắc file không tồn tại? **Không**: file có thể bị đóng gói, mô-đun chưa được resolve, tên base sai hoặc resource chưa được build đóng gói.
-- Khi cần hỗ trợ một ngôn ngữ độc lập ở module khác, chọn `exports` package bundle hay `ResourceBundleProvider`? **Ưu tiên provider** khi đó thực sự là kiến trúc plugin bản dịch; `exports` không thay thế cấu hình dịch vụ.
-- Khi cần in tiếng Việt, có phải chuyển mọi ký tự thành `\uXXXX`? **Không**: nguồn `.properties` UTF-8 là cách dùng hiện hành.
+- If `demo.app` calls `Texts.greeting(...)` successfully, can `demo.app` read `demo.catalog.i18n.Labels` directly? **No, that does not follow**: permission to use a public API does not grant open access to a resource package.
+- If `ResourceBundle.getBundle(..., Module)` throws `MissingResourceException`, does that guarantee the file does not exist? **No**: the file may be encapsulated, the module may be unresolved, the base name may be wrong, or the resource may not have been packaged by the build.
+- When supporting an independent language in another module, should you `exports` the bundle package or use `ResourceBundleProvider`? **Prefer a provider** when it is genuinely a translation plugin architecture; `exports` does not replace service configuration.
+- When printing Vietnamese text, must every character be converted to `\uXXXX`? **No**: UTF-8 `.properties` sources are the current standard practice.
 
-## Tài liệu API chính thức
+## Official API Documentation
 
 - [`ResourceBundle` — Resource Bundles and Named Modules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html)
-- [`Module.getResourceAsStream` — quy tắc đóng gói tài nguyên](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String))
-- [`ClassLoader` — điều kiện mở package cho resource lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html)
-- [`ResourceBundleProvider` — SPI cho bundle trong provider modules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ResourceBundleProvider.html)
-- [`AbstractResourceBundleProvider` — hỗ trợ nạp bundle nội bộ provider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html)
-- [`PropertyResourceBundle` — quy tắc mã hóa tệp properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PropertyResourceBundle.html)
+- [`Module.getResourceAsStream` — resource encapsulation rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html#getResourceAsStream(java.lang.String))
+- [`ClassLoader` — package opening conditions for resource lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html)
+- [`ResourceBundleProvider` — SPI for bundles in provider modules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ResourceBundleProvider.html)
+- [`AbstractResourceBundleProvider` — helper for loading provider-internal bundles](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html)
+- [`PropertyResourceBundle` — properties file encoding rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PropertyResourceBundle.html)

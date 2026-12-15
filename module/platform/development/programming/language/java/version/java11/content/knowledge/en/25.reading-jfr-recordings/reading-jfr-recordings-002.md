@@ -1,23 +1,23 @@
-# RecordedEvent và thông tin thời điểm, thời lượng trong JFR (Java 11+)
+# RecordedEvent and Timestamp/Duration Information in JFR (Java 11+)
 
-**Chủ đề cha: Đọc bản ghi JFR.** Khi đọc file Java Flight Recorder (JFR), điều hữu ích không chỉ là biết “có bao nhiêu sự kiện”, mà còn phải hiểu **sự kiện xảy ra lúc nào, kết thúc lúc nào, kéo dài bao lâu**. API `jdk.jfr.consumer.RecordedEvent` hỗ trợ trực tiếp ba thao tác này:
+**Parent topic: Reading JFR Recordings.** When reading a Java Flight Recorder (JFR) file, it is useful not only to know "how many events there are", but also to understand **when an event started, when it ended, and how long it lasted**. The `jdk.jfr.consumer.RecordedEvent` API directly supports these three operations:
 
-- `getStartTime()` trả `java.time.Instant` biểu diễn thời điểm bắt đầu.
-- `getEndTime()` trả `java.time.Instant` biểu diễn thời điểm kết thúc.
-- `getDuration()` trả `java.time.Duration` biểu diễn khoảng thời gian tồn tại của sự kiện.
+- `getStartTime()` returns a `java.time.Instant` representing the start time.
+- `getEndTime()` returns a `java.time.Instant` representing the end time.
+- `getDuration()` returns a `java.time.Duration` representing how long the event lasted.
 
-Các API trên có từ JFR được cung cấp trong JDK và **vẫn được hỗ trợ trong Java hiện đại**, bao gồm Java 11 trở lên. Bài này dùng ví dụ chạy được trên **JDK 11+**, không dùng phương pháp chẩn đoán thuộc các phiên bản JDK lỗi thời. Ta sẽ phân biệt sự kiện tức thời và sự kiện có thời lượng, đọc `.jfr` bằng `RecordingFile`, tính số liệu thời gian đúng đơn vị, định dạng theo múi giờ, kiểm tra event fields có annotation thời gian riêng, và tránh kết luận sai khi phân tích hiệu năng production.
+These APIs have been part of JFR shipped in the JDK and **remain supported in modern Java**, including Java 11 and later. This lesson uses examples that run on **JDK 11+**, without using diagnostic methods from obsolete JDK versions. We will distinguish instant events from duration events, read `.jfr` files with `RecordingFile`, compute time metrics with proper units, format by time zone, inspect event fields carrying their own time annotations, and avoid wrong conclusions when analyzing production performance.
 
-## 1. Một RecordedEvent đại diện cho điều gì?
+## 1. What Does a RecordedEvent Represent?
 
-JFR ghi một tập **events có cấu trúc**. Mỗi sự kiện mô tả một lần xuất hiện của một hiện tượng, chẳng hạn:
+JFR records a collection of **structured events**. Each event describes one occurrence of a phenomenon, such as:
 
-- Một GC pause hoặc một pha xử lý có thời lượng.
-- Một lần thread bị block/park hoặc chờ monitor.
-- Một thời điểm lấy mẫu CPU, trạng thái heap, compiler event.
-- Một custom event do ứng dụng khai báo bằng `jdk.jfr.Event`.
+- A GC pause or a processing phase with duration.
+- A thread blocking/parking or waiting on a monitor.
+- A CPU sample point, heap status, or compiler event.
+- A custom event declared by the application using `jdk.jfr.Event`.
 
-Khi đọc file `.jfr`, mỗi event được biểu diễn bởi một object `RecordedEvent`. Nó kế thừa `RecordedObject` để hỗ trợ truy cập các trường đã ghi.
+When reading a `.jfr` file, each event is represented by a `RecordedEvent` object. It extends `RecordedObject` to support accessing recorded fields.
 
 ```text
 File .jfr
@@ -35,24 +35,24 @@ RecordedEvent
    +-- getStartTime() ---------> Instant
    +-- getEndTime() -----------> Instant
    +-- getDuration() ----------> Duration
-   +-- getThread() ------------> RecordedThread hoặc null
-   +-- getStackTrace() --------> RecordedStackTrace hoặc null
-   +-- getValue("field") ------> dữ liệu riêng từng loại event
+   +-- getThread() ------------> RecordedThread or null
+   +-- getStackTrace() --------> RecordedStackTrace or null
+   +-- getValue("field") ------> type-specific event data
 ```
 
-**Quan trọng:** `RecordedEvent` chỉ là **dữ liệu đã thu**, không phải một đối tượng còn sống có thể gọi `begin()`/`end()` để thay đổi thời gian. `begin()`, `end()` và `commit()` thuộc lớp `jdk.jfr.Event` ở phía **tạo sự kiện**. `RecordedEvent` dùng ở phía **đọc bản ghi**.
+**Important:** `RecordedEvent` is only **collected data**, not a live object on which you can call `begin()`/`end()` to alter timing. `begin()`, `end()`, and `commit()` belong to `jdk.jfr.Event` on the **event production** side. `RecordedEvent` is used on the **recording reading** side.
 
-## 2. Ba phương thức thời gian và kiểu trả về
+## 2. Three Timing Methods and Return Types
 
-| Phương thức | Kiểu Java | Ý nghĩa | Có thể `null` không? |
+| Method | Java Type | Meaning | Can It Be `null`? |
 | --- | --- | --- | --- |
-| `getStartTime()` | `Instant` | Thời điểm bắt đầu event | Không, theo Javadoc |
-| `getEndTime()` | `Instant` | Thời điểm kết thúc event | Không, theo Javadoc |
-| `getDuration()` | `Duration` | Thời lượng event, độ phân giải biểu diễn theo nanosecond | Không, theo Javadoc |
+| `getStartTime()` | `Instant` | Event start timestamp | No, per Javadoc |
+| `getEndTime()` | `Instant` | Event end timestamp | No, per Javadoc |
+| `getDuration()` | `Duration` | Event duration, expressed at nanosecond resolution | No, per Javadoc |
 
-Ba đối tượng thời gian thuộc **`java.time`**, không phải `java.util.Date`. Không cần chuyển về `Date`, `Calendar` hay `System.currentTimeMillis()` để thao tác thông thường.
+All three time objects belong to **`java.time`**, not `java.util.Date`. There is no need to convert to `Date`, `Calendar`, or `System.currentTimeMillis()` for normal operations.
 
-Đoạn code đọc một `RecordedEvent event` đã có:
+Snippet reading an existing `RecordedEvent event`:
 
 ```java
 Instant start = event.getStartTime();
@@ -64,64 +64,64 @@ System.out.println("end   (UTC): " + end);
 System.out.println("duration ms: " + elapsed.toMillis());
 ```
 
-**Đây là đoạn minh họa**, chưa phải chương trình độc lập. Cần `import java.time.Instant;`, `import java.time.Duration;` và biến `event` từ `RecordingFile`.
+**This is an illustrative snippet**, not a standalone program. It requires `import java.time.Instant;`, `import java.time.Duration;`, and an `event` variable from `RecordingFile`.
 
-### Instant và Duration khác nhau
+### Instant and Duration Are Different
 
-- **`Instant`** là một **điểm trên dòng thời gian**, ví dụ `2026-11-07T08:15:30Z`. Nó không tự mang múi giờ địa phương của người đọc.
-- **`Duration`** là một **lượng thời gian**, ví dụ 15 ms, 2.5 giây, 1 phút. Nó không phải timestamp.
-- **`LocalDateTime`** không có offset/time zone, nên không thích hợp thay thế `Instant` khi lưu thời điểm thực của event.
-- **`Period`** biểu diễn lịch tháng/ngày, không phải loại cần dùng cho latency sự kiện.
+- **`Instant`** is a **point on the timeline**, such as `2026-11-07T08:15:30Z`. It does not carry the reader's local time zone on its own.
+- **`Duration`** is an **amount of time**, such as 15 ms, 2.5 seconds, or 1 minute. It is not a timestamp.
+- **`LocalDateTime`** has no offset/time zone, so it is unsuitable as a replacement for `Instant` when storing an event's actual point in time.
+- **`Period`** represents calendar months/days, not the type to use for event latency.
 
-Ví dụ:
+Example:
 
 ```text
-Bắt đầu 2026-11-07T08:15:30.000Z
-Kết thúc 2026-11-07T08:15:30.250Z
-Thời lượng = PT0.25S = 250 ms
+Start 2026-11-07T08:15:30.000Z
+End   2026-11-07T08:15:30.250Z
+Duration = PT0.25S = 250 ms
 ```
 
-Trong phân tích, nên giữ `Instant`/`Duration` đến lúc hiển thị. Chỉ định dạng thành chuỗi theo timezone khi người dùng thực sự cần đọc.
+During analysis, keep `Instant`/`Duration` until display time. Only format into a time-zoned string when a human actually needs to read it.
 
-## 3. Event tức thời và event có thời lượng
+## 3. Instant Events vs. Duration Events
 
-Javadoc Java 11 quy định: nếu một event là **instant event**, `getStartTime()` và `getEndTime()` trả cùng thời điểm.
+Java 11 Javadoc specifies: if an event is an **instant event**, `getStartTime()` and `getEndTime()` return the same timestamp.
 
-| Loại | Cách hiểu | Quan hệ start/end | Duration thường gặp |
+| Type | Interpretation | Start/End Relationship | Typical Duration |
 | --- | --- | --- | --- |
-| **Instant event** | Đánh dấu một thời điểm, ví dụ một sự kiện trạng thái/sampling | `start.equals(end)` | `Duration.ZERO` |
-| **Duration event** | Theo dõi một hoạt động có khoảng bắt đầu–kết thúc | `end` không trước `start` | Thường dương; có thể rất nhỏ hoặc 0 |
-| **Event bị threshold lọc** | Không được ghi vào file | Không có `RecordedEvent` để đọc | Không kết luận được từ dữ liệu vắng mặt |
-| **Event không được bật** | Không ghi | Không có bản ghi | Không chứng minh hoạt động không xảy ra |
+| **Instant event** | Marks a single point in time, e.g., a status/sampling event | `start.equals(end)` | `Duration.ZERO` |
+| **Duration event** | Tracks an activity with a start–end interval | `end` is not before `start` | Usually positive; can be very small or 0 |
+| **Threshold-filtered event** | Not written to the file | No `RecordedEvent` to read | Cannot draw conclusions from absent data |
+| **Disabled event** | Not recorded | No record | Does not prove the activity didn't happen |
 
-Với custom event của ứng dụng:
+For an application custom event:
 
 ```java
 WorkEvent e = new WorkEvent();
 e.begin();
-// Xử lý công việc.
+// Perform work.
 e.end();
 e.commit();
 ```
 
-thường tạo một **duration event**. Ngược lại:
+usually creates a **duration event**. Conversely:
 
 ```java
 MarkerEvent e = new MarkerEvent();
 e.commit();
 ```
 
-tạo một **instant event**. Hai đoạn này minh họa phần phát event, cần khai báo các class `WorkEvent`/`MarkerEvent` kế thừa `jdk.jfr.Event`.
+creates an **instant event**. These two snippets illustrate event emission and require declaring `WorkEvent`/`MarkerEvent` classes extending `jdk.jfr.Event`.
 
-Theo Javadoc `Event`, nếu đã gọi `begin()` nhưng chưa gọi `end()` thì `commit()` tự kết thúc thời gian. Tuy nhiên, dùng `begin() → try/finally → end() → commit()` thường dễ đọc hơn khi đo một tác vụ có ranh giới rõ ràng.
+Per the `Event` Javadoc, if `begin()` was called without `end()`, `commit()` automatically ends the timing. However, using `begin() → try/finally → end() → commit()` is usually easier to read when measuring a task with clear boundaries.
 
-### Duration.ZERO không đồng nghĩa “không có tác vụ”
+### Duration.ZERO Does Not Mean "No Work Occurred"
 
-Nếu `getDuration().isZero()` thì có thể là instant event, hoặc một duration event quá ngắn so với độ phân giải thực tế được ghi. Không chỉ dựa vào duration=0 để kết luận tác vụ “không chạy”. Cần xem **event type** và semantics của chính loại sự kiện.
+If `getDuration().isZero()`, it may be an instant event, or a duration event shorter than the actual recorded resolution. Do not conclude a task "did not run" based solely on duration=0. Check the **event type** and the semantics of that specific event type.
 
-## 4. Phép tính thời gian nào là đúng?
+## 4. Which Time Calculations Are Correct?
 
-Giả sử đã có:
+Suppose you already have:
 
 ```java
 Instant start = event.getStartTime();
@@ -129,7 +129,7 @@ Instant end = event.getEndTime();
 Duration duration = event.getDuration();
 ```
 
-Những thao tác hữu ích:
+Useful operations:
 
 ```java
 boolean validOrder = !end.isBefore(start);
@@ -139,32 +139,32 @@ double milliseconds =
         duration.getSeconds() * 1_000.0 + duration.getNano() / 1_000_000.0;
 ```
 
-Đây là **đoạn minh họa**, cần import `java.time.Duration`/`Instant`.
+This is an **illustrative snippet** requiring `import java.time.Duration`/`Instant`.
 
-**Những điểm cần nhớ:**
+**Key points to remember:**
 
-1. `Duration.toMillis()` trả **số mili-giây nguyên**, bỏ phần lẻ. Duration 1.9 ms sẽ cho `1`, không phải `1.9`.
-2. `Duration.toNanos()` có thể **overflow** nếu duration rất lớn; không giả định nó luôn nằm trong `long` ở mọi dữ liệu.
-3. `getDuration()` trả một `Duration` biểu diễn đơn vị ở độ phân giải nanosecond, **không bảo đảm đồng hồ thực đo chính xác từng nanosecond**.
-4. So sánh threshold nên dùng `Duration.compareTo(...)`, không chuyển sớm sang `toMillis()` khiến thông tin dưới 1 ms biến mất.
-5. Khi chỉ cần thời lượng của event, ưu tiên **`event.getDuration()`**. Không tự lấy `System.currentTimeMillis()` lúc đọc file rồi trừ timestamp của event; phép trừ đó là “tuổi của event”, không phải thời lượng xử lý.
+1. `Duration.toMillis()` returns **whole milliseconds**, discarding the fractional part. A duration of 1.9 ms yields `1`, not `1.9`.
+2. `Duration.toNanos()` can **overflow** if the duration is very large; do not assume it always fits in a `long` across all data.
+3. `getDuration()` returns a `Duration` representing units at nanosecond resolution; it **does not guarantee the hardware clock actually measured with single-nanosecond precision**.
+4. Threshold comparisons should use `Duration.compareTo(...)`, without converting prematurely with `toMillis()`, which discards sub-millisecond information.
+5. When only the event's duration is needed, prefer **`event.getDuration()`**. Do not grab `System.currentTimeMillis()` while reading the file and subtract the event's timestamp; that subtraction gives the "age of the event", not its processing duration.
 
-### Có phải Duration.between(start, end) luôn trùng từng nano?
+### Is Duration.between(start, end) Always Identical to the Nanosecond?
 
-Với một event thông thường, `getDuration()` liên quan đến khoảng `start → end`. Nhưng dữ liệu từ hệ thống ghi hiệu năng có thể trải qua phép chuyển đổi clock/tick/timestamp. Đối với các phân tích cần độ chính xác nhỏ nhất, **không nên bắt buộc hai biểu thức dưới đây bằng nhau từng nanosecond** trên mọi JDK/provider/JFR recording:
+For a typical event, `getDuration()` relates to the `start → end` interval. However, data from a performance recording system may undergo clock/tick/timestamp conversions. For analyses requiring the finest precision, **do not require the two expressions below to be equal down to every nanosecond** across every JDK/provider/JFR recording:
 
 ```java
 event.getDuration();
 Duration.between(event.getStartTime(), event.getEndTime());
 ```
 
-Chúng có thể rất gần nhau. Nếu muốn đánh giá duration theo sự kiện đã ghi, **dùng chính `getDuration()`**. Nếu muốn vẽ timeline bằng các điểm thời gian, dùng `getStartTime()`/`getEndTime()`. Không biến sai khác do phép quy đổi thời gian thành kết luận sai về hiệu năng.
+They may be very close. If you want to evaluate duration as recorded by the event, **use `getDuration()` itself**. If you want to plot a timeline using points in time, use `getStartTime()`/`getEndTime()`. Do not turn minor conversion differences into false performance conclusions.
 
-## 5. Ví dụ độc lập: ghi và đọc chính hai loại event
+## 5. Standalone Example: Recording and Reading Both Event Types
 
-Chương trình sau chạy trong **một JVM**: ghi một timed event, ghi một instant event, dừng recording, dump ra file, rồi dùng `RecordingFile` đọc lại và kiểm tra hợp đồng các phương thức thời gian.
+The following program runs in a **single JVM**: it records a timed event, records an instant event, stops the recording, dumps it to a file, and then reads it back using `RecordingFile` to verify the timing method contracts.
 
-### Tệp `JfrRecordedEventTimesDemo.java`
+### File `JfrRecordedEventTimesDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -261,14 +261,14 @@ public class JfrRecordedEventTimesDemo {
 }
 ```
 
-Chạy trên JDK 11+ có module `jdk.jfr`:
+Run on JDK 11+ with the `jdk.jfr` module:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrRecordedEventTimesDemo.java
 java JfrRecordedEventTimesDemo
 ```
 
-Stdout mong đợi khi JFR và filesystem hoạt động bình thường:
+Expected stdout when JFR and the filesystem are working normally:
 
 ```text
 timed events: 1
@@ -279,28 +279,28 @@ instant same start/end: true
 instant zero duration: true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `Thread.sleep(30)` tạo một khoảng thời gian có thể quan sát, nhưng **không cam kết chính xác 30 ms** do scheduling, GC và môi trường. Vì thế chương trình không assertion duration bằng 30 ms.
-- `recording.enable(...).withThreshold(Duration.ZERO)` bật riêng hai custom event types và bỏ ngưỡng lọc duration cho bài test.
-- `recording.stop()` rồi `recording.dump(file)` tạo một file ở **thư mục tạm** được cấp bởi OS; đường dẫn thay đổi nên không in ra stdout cố định.
-- `RecordedEvent.getEventType().getName()` giúp lọc đúng event; có thể file còn chứa JVM events khác.
-- `try-with-resources` đóng `Recording` và `RecordingFile`. File thực hành có thể được xóa theo chính sách sau khi kiểm tra.
-- Đây là test trên JDK thông thường; môi trường bị vô hiệu hóa JFR, thiếu module hoặc hạn chế ghi tệp cần được cấu hình lại có quyền, không sửa API để “cho qua”.
+- `Thread.sleep(30)` creates an observable interval, but **does not guarantee exactly 30 ms** due to scheduling, GC, and the environment. Therefore, the program does not assert that duration equals 30 ms.
+- `recording.enable(...).withThreshold(Duration.ZERO)` specifically enables the two custom event types and removes duration threshold filtering for the test.
+- `recording.stop()` followed by `recording.dump(file)` creates a file in an OS-allocated **temporary directory**; the path varies, so it is not printed to fixed stdout.
+- `RecordedEvent.getEventType().getName()` filters for the right events; the file may also contain other JVM events.
+- `try-with-resources` closes `Recording` and `RecordingFile`. The practice file can be deleted according to policy after inspection.
+- This is a test on a standard JDK; environments with JFR disabled, missing modules, or restricted file writing need proper permission configuration rather than altering APIs to "bypass".
 
-**Nhớ:** `Event.begin()/end()/commit()` dùng khi **phát sự kiện**, còn `RecordedEvent.getStartTime()/getEndTime()/getDuration()` dùng khi **đọc**.
+**Remember:** `Event.begin()/end()/commit()` are used when **emitting events**, while `RecordedEvent.getStartTime()/getEndTime()/getDuration()` are used when **reading**.
 
-## 6. Đọc tệp JFR bất kỳ bằng RecordingFile
+## 6. Reading Any JFR File with RecordingFile
 
-Với bản ghi đã được thu, ví dụ:
+With a previously captured recording, for example:
 
 ```bash
 jcmd 12345 JFR.start name=incident settings=profile duration=60s filename=/var/tmp/incident.jfr
 ```
 
-Sau khi recording hoàn tất, dùng `jdk.jfr.consumer.RecordingFile` đọc lần lượt các events.
+Once the recording completes, use `jdk.jfr.consumer.RecordingFile` to read events sequentially.
 
-### Tệp `JfrTimelineReader.java`
+### File `JfrTimelineReader.java`
 
 ```java
 import java.nio.file.Files;
@@ -381,30 +381,30 @@ javac --release 11 -encoding UTF-8 JfrTimelineReader.java
 java JfrTimelineReader /var/tmp/incident.jfr jdk.GarbageCollection
 ```
 
-Output phụ thuộc bản ghi, JVM, timezone và loại event; **không có số liệu cố định**. Nếu muốn dùng custom type trong ví dụ mục trước, trỏ đúng file ở thư mục tạm hoặc sửa demo lưu về đường dẫn dễ chỉ định.
+Output depends on the recording, JVM, time zone, and event type; **there are no fixed numbers**. If you want to use the custom type from the previous section's example, point to the file in the temp directory or modify the demo to save to a readily specifiable path.
 
-**Tại sao `count < 5` không phải “5 events đầu tiên theo thời điểm”?** Đây là **5 events đầu tiên theo thứ tự reader cung cấp**, không hứa đã được sắp theo `getStartTime()` ở mọi tình huống hoặc phiên bản. Cần biểu đồ timeline được sắp chính xác, hãy thu thập/ngoại sắp các mốc có kiểm soát rồi sort theo `Instant`, hoặc dùng công cụ phân tích chuyên dụng.
+**Why is `count < 5` not "the first 5 events chronologically"?** These are the **first 5 events in the order provided by the reader**, which is not guaranteed to be sorted by `getStartTime()` across all situations or versions. If you need a strictly sorted timeline chart, collect/externally sort timestamps in a bounded way and sort by `Instant`, or use a dedicated analysis tool.
 
-**Tại sao giữ min/max?** `earliest` và `latest` cho biết khoảng phủ của **những events khớp bộ lọc**, không phải thời điểm bắt đầu/kết thúc toàn recording. Nếu loại event đó chỉ xuất hiện vài lần, khoảng này có thể rất hẹp dù recording kéo dài hàng phút.
+**Why track min/max?** `earliest` and `latest` show the span covered by **events matching the filter**, not the start/end time of the entire recording. If that event type only occurred a few times, this span may be very narrow even if the recording lasted minutes.
 
-### Không gom toàn bộ file vào heap khi không cần
+### Avoid Loading the Entire File into the Heap Unnecessarily
 
-`RecordingFile.readAllEvents(path)` tồn tại và tiện cho file nhỏ, nhưng Oracle ghi rõ không dành cho file lớn. Với file hàng trăm MB hoặc nhiều triệu events, nên dùng:
+`RecordingFile.readAllEvents(path)` exists and is convenient for small files, but Oracle explicitly notes it is not for large files. For files of hundreds of MBs or millions of events, use:
 
 ```java
 try (RecordingFile reader = new RecordingFile(path)) {
     while (reader.hasMoreEvents()) {
         RecordedEvent event = reader.readEvent();
-        // Xử lý từng event rồi bỏ tham chiếu.
+        // Process each event then drop the reference.
     }
 }
 ```
 
-Đây là **đoạn minh họa**, biến `path` phải là `Path` hợp lệ. Cách đọc tuần tự giúp tránh tạo một `List<RecordedEvent>` lớn trong ứng dụng của người phân tích.
+This is an **illustrative snippet**; variable `path` must be a valid `Path`. Sequential reading avoids building a huge `List<RecordedEvent>` in the analyzer application.
 
-## 7. Múi giờ: Instant của JFR không phải LocalDateTime
+## 7. Time Zones: JFR's Instant Is Not LocalDateTime
 
-Thời điểm event được cung cấp dưới dạng `Instant`. Khi in bằng `toString()`, thường xuất hiện dạng ISO 8601 có ký hiệu `Z`, tức là mốc UTC. Người vận hành ở Việt Nam có thể muốn hiển thị giờ địa phương **UTC+07:00**:
+Event timestamps are provided as `Instant`. When printed with `toString()`, they usually appear in ISO 8601 format ending in `Z`, meaning UTC. Operators in Vietnam may want to display local time **UTC+07:00**:
 
 ```java
 Instant instant = event.getStartTime();
@@ -414,19 +414,19 @@ String text = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         .format(instant.atZone(zone));
 ```
 
-Đây là đoạn minh họa với import `java.time.Instant`, `ZoneId` và `DateTimeFormatter`.
+This is an illustrative snippet importing `java.time.Instant`, `ZoneId`, and `DateTimeFormatter`.
 
-**Phân biệt:**
+**Distinctions:**
 
-| Kiểu/giá trị | Có thông tin múi giờ? | Dùng cho |
+| Type/Value | Has Time Zone Info? | Used For |
 | --- | --- | --- |
-| `Instant` | Mốc tuyệt đối, không mang địa điểm cụ thể | Lưu và so sánh thời điểm event |
-| `ZonedDateTime` | Có `ZoneId` và quy tắc offset | Hiển thị theo múi giờ yêu cầu |
-| `OffsetDateTime` | Có offset cụ thể | Trao đổi timestamp có offset |
-| `LocalDateTime` | Không có offset/zone | Lịch địa phương, không đủ để định danh mốc tuyệt đối |
-| `Duration` | Không phải timestamp | Đo thời lượng |
+| `Instant` | Absolute point in time, no specific location | Storing and comparing event timestamps |
+| `ZonedDateTime` | Has `ZoneId` and offset rules | Displaying in a requested time zone |
+| `OffsetDateTime` | Has a fixed offset | Exchanging timestamps with an offset |
+| `LocalDateTime` | No offset/zone | Local calendar time, insufficient to identify an absolute point in time |
+| `Duration` | Not a timestamp | Measuring elapsed time |
 
-Ví dụ cố định, độc lập với timezone mặc định của máy:
+Fixed example, independent of the machine's default time zone:
 
 ```java
 import java.time.Instant;
@@ -453,13 +453,13 @@ java JfrZoneExample
 15:30
 ```
 
-Nội dung hiển thị sẽ đổi nếu dùng `ZoneId` khác, nhưng **Instant gốc vẫn cùng một mốc**. Không cộng tay 7 giờ vào một chuỗi để “đổi timestamp”, cũng không lấy timezone mặc định của máy phân tích làm bằng chứng máy ghi JFR dùng cùng timezone.
+Displayed text changes if another `ZoneId` is used, but the **underlying `Instant` remains the exact same point in time**. Do not manually add 7 hours to a string to "convert a timestamp", and do not take the analysis machine's default time zone as proof that the JFR recording machine used the same time zone.
 
-## 8. Thời gian event và những trường thời gian trong payload là hai việc khác nhau
+## 8. Event Timing and Time Fields in the Payload Are Two Different Things
 
-`RecordedEvent.getDuration()` trả **thời lượng chính event**. Nhưng một event còn có thể mang **các field nghiệp vụ** như deadline, thời điểm gửi yêu cầu hoặc timeout do ứng dụng tự ghi.
+`RecordedEvent.getDuration()` returns the **duration of the event itself**. However, an event can also carry **business fields** such as a deadline, request submission time, or timeout recorded by the application.
 
-Ví dụ một custom event có:
+For example, a custom event has:
 
 ```text
 Event timing: start=... end=... duration=35 ms
@@ -467,30 +467,30 @@ Payload field: requestBudgetMillis=750
 Payload field: submittedAtEpochMillis=1700000000000
 ```
 
-Trong trường hợp này:
+In this case:
 
-- `getDuration()` là thời gian **event diễn ra**.
-- `getDuration("requestBudgetMillis")` có thể chuyển một field được đánh dấu `@Timespan` thành `Duration`.
-- `getInstant("submittedAtEpochMillis")` có thể chuyển một field được đánh dấu `@Timestamp` thành `Instant`.
-- **750 ms là ngân sách/timeout nghiệp vụ**, không phải duration thực tế. Không được nhầm hai con số.
+- `getDuration()` is how long **the event took**.
+- `getDuration("requestBudgetMillis")` can convert a field annotated with `@Timespan` into a `Duration`.
+- `getInstant("submittedAtEpochMillis")` can convert a field annotated with `@Timestamp` into an `Instant`.
+- **750 ms is the business budget/timeout**, not the actual duration. Do not confuse the two numbers.
 
-Lớp cơ sở `RecordedObject` cung cấp `getInstant(String)` và `getDuration(String)`. Chúng **khác** với hai phương thức không tham số trên `RecordedEvent`.
+The base class `RecordedObject` provides `getInstant(String)` and `getDuration(String)`. They are **different** from the two zero-argument methods on `RecordedEvent`.
 
-### Các annotation thời gian được Java 11 hỗ trợ
+### Time Annotations Supported in Java 11
 
-- `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)`: giá trị field kiểu số biểu diễn mili-giây từ Unix epoch.
-- `@Timestamp(Timestamp.TICKS)`: số ticks theo cơ chế thời gian nội bộ của JFR; không tự đổi nó thành epoch millis.
-- `@Timespan(Timespan.MILLISECONDS)`: giá trị field biểu diễn một khoảng thời gian bằng mili-giây.
-- `@Timespan(Timespan.NANOSECONDS)`, `MICROSECONDS`, `SECONDS`: các đơn vị khác cho field dạng timespan.
-- Với field thời gian có annotation, dùng getter có kiểu phù hợp để JFR chuyển về `Instant`/`Duration`.
+- `@Timestamp(Timestamp.MILLISECONDS_SINCE_EPOCH)`: numeric field value representing milliseconds since the Unix epoch.
+- `@Timestamp(Timestamp.TICKS)`: tick count according to JFR's internal clock mechanism; do not manually convert it to epoch millis.
+- `@Timespan(Timespan.MILLISECONDS)`: field value representing a time span in milliseconds.
+- `@Timespan(Timespan.NANOSECONDS)`, `MICROSECONDS`, `SECONDS`: other units for timespan fields.
+- For annotated time fields, use the properly typed getter so JFR converts to `Instant`/`Duration`.
 
-**Không gắn annotation và getter một cách tùy tiện:** `getInstant("field")` yêu cầu trường có thông tin timestamp phù hợp; `getDuration("field")` yêu cầu field timespan phù hợp. Các field tên giống nhau ở hai loại event khác nhau có thể có kiểu/annotation/đơn vị khác nhau.
+**Do not pair annotations and getters arbitrarily:** `getInstant("field")` requires the field to have appropriate timestamp metadata; `getDuration("field")` requires appropriate timespan metadata. Fields with the same name across two different event types may have different types/annotations/units.
 
-## 9. Ví dụ độc lập: @Timestamp và @Timespan trong payload
+## 9. Standalone Example: `@Timestamp` and `@Timespan` in the Payload
 
-Chương trình sau tạo một **instant event** mang thêm hai trường: thời điểm nghiệp vụ cố định và timeout 750 ms. Ta đọc lại chính xác bằng getters có tên field để thấy rõ chúng **không phải** `getStartTime()/getDuration()` của event.
+The following program creates an **instant event** carrying two additional fields: a fixed business timestamp and a 750 ms timeout. We read them back accurately using named field getters to show clearly that they are **not** the event's `getStartTime()/getDuration()`.
 
-### Tệp `JfrAnnotatedTimeFields.java`
+### File `JfrAnnotatedTimeFields.java`
 
 ```java
 import java.nio.file.Files;
@@ -569,7 +569,7 @@ javac --release 11 -encoding UTF-8 JfrAnnotatedTimeFields.java
 java JfrAnnotatedTimeFields
 ```
 
-Stdout mong đợi trên JDK 11+ có JFR:
+Expected stdout on JDK 11+ with JFR:
 
 ```text
 business instant: 2023-11-14T22:13:20Z
@@ -578,20 +578,20 @@ JFR event itself instantaneous: true
 matched events: 1
 ```
 
-**Lý do output cố định:** con số `1_700_000_000_000L` được cố tình đặt thành một **mốc giả định phục vụ kiểm thử**, không phải thời điểm event được JFR thực sự ghi. `event.getStartTime()` vẫn là thời gian chạy chương trình tại máy; ở đây ta **không in** mốc đó để stdout ổn định. `budgetMillis = 750` là mức timeout do code gán, không phải thời lượng xử lý.
+**Why the output is fixed:** the number `1_700_000_000_000L` was deliberately set to a **hypothetical timestamp for testing**, not the time JFR actually recorded the event. `event.getStartTime()` is still the machine's execution time; here we **do not print** that timestamp so stdout stays deterministic. `budgetMillis = 750` is a code-assigned timeout level, not processing duration.
 
-**Vì sao dùng hai getter có cùng tên “Duration”?**
+**Why use two getters with the same name "Duration"?**
 
 ```java
-event.getDuration();                 // Thời lượng của chính JFR event.
-event.getDuration("budgetMillis");   // Field @Timespan trong payload.
+event.getDuration();                 // Duration of the JFR event itself.
+event.getDuration("budgetMillis");   // @Timespan field in the payload.
 ```
 
-Một bên là metadata JFR, một bên là dữ liệu do application cung cấp. Cần chỉ rõ tên field và semantic của nó trước khi tính metrics.
+One is JFR metadata; the other is application-provided data. Specify the field name and its semantics clearly before computing metrics.
 
-## 10. Đọc các field một cách bền vững qua nhiều JDK
+## 10. Reading Fields Robustly Across Multiple JDKs
 
-Các event có tên/type khác nhau có **schema riêng**. Một số trường của JDK events có thể thay đổi, bị loại bỏ hoặc khác về nội dung giữa các bản JDK. Oracle khuyến nghị kiểm tra sự tồn tại của field trước khi truy cập.
+Events with different names/types have **distinct schemas**. Some fields of JDK events may change, be removed, or differ in content across JDK versions. Oracle recommends checking field existence before accessing.
 
 ```java
 if (event.hasField("duration")) {
@@ -605,85 +605,85 @@ if (event.hasField("message")) {
 }
 ```
 
-Đây là đoạn minh họa; không phải mọi event đều có `duration` hay `message`. `hasField("name")` chỉ kiểm tra tên field; **không tự xác minh kiểu field**. Getter kiểu mạnh có thể ném `IllegalArgumentException` nếu field không tồn tại hoặc không chuyển đổi được như yêu cầu.
+This is an illustrative snippet; not every event has `duration` or `message`. `hasField("name")` checks only the field name; it **does not verify the field type**. Strongly typed getters can throw `IllegalArgumentException` if the field does not exist or cannot be converted as requested.
 
-Khi viết một JFR parser dùng lâu dài:
+When writing a long-lived JFR parser:
 
-1. Lọc bằng `event.getEventType().getName()`; không dùng `event.toString().contains(...)` để phân loại.
-2. Với thông tin bắt đầu/kết thúc/thời lượng phổ quát, dùng **ba method của `RecordedEvent`** thay vì đoán tên field.
-3. Chỉ lấy các business fields khi `hasField(...)` và khi schema phù hợp.
-4. Dùng `event.getFields()` hoặc `event.getEventType().getFields()` để khám phá metadata nếu thật sự cần parser linh hoạt.
-5. Không giả định `getThread()` và `getStackTrace()` luôn khác `null`; chúng có thể không được thu trong recording.
-6. Không gộp một field timespan thành đồng hồ lịch nếu nó chỉ là duration.
+1. Filter using `event.getEventType().getName()`; do not use `event.toString().contains(...)` to classify.
+2. For universal start/end/duration information, use **`RecordedEvent`'s three methods** instead of guessing field names.
+3. Only read business fields when `hasField(...)` holds and the schema matches.
+4. Use `event.getFields()` or `event.getEventType().getFields()` to inspect metadata if a truly flexible parser is needed.
+5. Do not assume `getThread()` and `getStackTrace()` are always non-`null`; they may not be captured in the recording.
+6. Do not turn a timespan field into a wall-clock time if it is only a duration.
 
-### Ví dụ khác biệt giữa field và event metadata
+### Example Differences Between Fields and Event Metadata
 
-| Biểu thức | Đọc gì? |
+| Expression | What Does It Read? |
 | --- | --- |
-| `event.getStartTime()` | Mốc bắt đầu event, luôn có khi đọc một RecordedEvent hợp lệ |
-| `event.getEndTime()` | Mốc kết thúc event |
-| `event.getDuration()` | Thời lượng event |
-| `event.getInstant("createdAt")` | Field timestamp tên `createdAt` nếu có annotation thích hợp |
-| `event.getDuration("budget")` | Field timespan tên `budget` nếu có annotation thích hợp |
-| `event.getLong("budget")` | Giá trị long thô của field, chưa chuyển theo unit |
-| `event.hasField("budget")` | Có tồn tại field tên `budget` hay không |
-| `event.getEventType().getName()` | Tên loại event, ví dụ `demo.BusinessTiming` |
+| `event.getStartTime()` | Event start timestamp, always present on a valid RecordedEvent |
+| `event.getEndTime()` | Event end timestamp |
+| `event.getDuration()` | Event duration |
+| `event.getInstant("createdAt")` | Timestamp field named `createdAt` if properly annotated |
+| `event.getDuration("budget")` | Timespan field named `budget` if properly annotated |
+| `event.getLong("budget")` | Raw long value of the field, unconverted by unit |
+| `event.hasField("budget")` | Whether a field named `budget` exists |
+| `event.getEventType().getName()` | Event type name, e.g., `demo.BusinessTiming` |
 
-Không nên chuyển timestamp raw bằng `Instant.ofEpochMilli(raw)` khi annotation báo `@Timestamp(TICKS)`; ticks có ý nghĩa và cơ chế quy đổi khác epoch millis. Dùng getter semantic `getInstant("field")` khi metadata được ghi đúng.
+Do not convert a raw timestamp via `Instant.ofEpochMilli(raw)` when the annotation specifies `@Timestamp(TICKS)`; ticks have a different meaning and conversion mechanism from epoch millis. Use the semantic getter `getInstant("field")` when metadata is properly recorded.
 
-## 11. Thời điểm và thời lượng trong nhiều loại JDK events
+## 11. Timestamps and Durations Across Various JDK Event Types
 
-Không phải mọi event có semantics “request latency”:
+Not every event has "request latency" semantics:
 
-| Event ví dụ | Thời gian thường biểu diễn | Lưu ý phân tích |
+| Example Event | What Time Usually Represents | Analysis Note |
 | --- | --- | --- |
-| `jdk.GarbageCollection` | Khoảng GC event được ghi nhận | Không đồng nghĩa toàn bộ ứng dụng stop-the-world trong đúng khoảng này |
-| `jdk.GCPhasePause` | Một pha pause cụ thể | Xem loại GC và mối quan hệ với event khác |
-| `jdk.JavaMonitorEnter` | Thời gian chờ vào monitor, khi được bật/qua threshold | Cần xem thread/stack/lock, không suy trực tiếp business latency |
-| `jdk.ThreadPark` | Thời gian thread ở trạng thái park | Có thể do scheduler/concurrency bình thường |
-| `jdk.SocketRead` / `jdk.SocketWrite` | Khoảng I/O được ghi nếu event bật | Không tự biểu diễn toàn bộ HTTP request/response |
-| `jdk.CPULoad` | Event theo chu kỳ để lấy mẫu CPU | Là measurement/sampling, không phải một request kéo dài theo duration |
-| Custom `demo.TimedWork` | Khoảng code gọi `begin/end` | Phụ thuộc việc ứng dụng đặt ranh giới đo đúng |
+| `jdk.GarbageCollection` | Duration of the recorded GC event | Does not mean the entire application was stop-the-world for that exact span |
+| `jdk.GCPhasePause` | A specific pause phase | Check GC type and relationship with other events |
+| `jdk.JavaMonitorEnter` | Time spent waiting to enter a monitor, when enabled/above threshold | Inspect thread/stack/lock; do not directly equate to business latency |
+| `jdk.ThreadPark` | Time a thread spent parked | May be due to normal scheduling/concurrency |
+| `jdk.SocketRead` / `jdk.SocketWrite` | Recorded I/O span if event is enabled | Does not automatically represent an entire HTTP request/response |
+| `jdk.CPULoad` | Periodic event sampling CPU | A measurement/sampling event, not a request lasting a duration |
+| Custom `demo.TimedWork` | Span between code's `begin/end` calls | Depends on the application placing measurement boundaries properly |
 
-Tên event và trường cụ thể cần được kiểm chứng từ **file thực tế**, JDK version và event metadata. Không dùng thời lượng một event JDK làm bằng chứng duy nhất để kết luận về mọi tầng của request (DNS, TLS, queue, database, rendering).
+Specific event names and fields must be verified from the **actual file**, JDK version, and event metadata. Do not use a single JDK event's duration as sole proof for conclusions across all layers of a request (DNS, TLS, queue, database, rendering).
 
-Một sự kiện `ThreadPark` có thể kéo dài lâu nhưng không phải CPU đang làm việc; một event `CPULoad` có thể là measurement tức thời/periodic. **Duration của event có ý nghĩa dựa vào event type**, không phải một quy tắc kinh doanh cố định.
+A `ThreadPark` event can last a long time without the CPU doing work; a `CPULoad` event may be an instant/periodic measurement. **An event's duration takes its meaning from the event type**, not a fixed business rule.
 
-## 12. Threshold và sampling ảnh hưởng thế nào đến dữ liệu thời gian?
+## 12. How Do Threshold and Sampling Affect Timing Data?
 
-JFR có các setting phổ biến:
+JFR has common settings:
 
-- **`enabled`:** event type có được phép ghi hay không.
-- **`threshold`:** với duration events, mức tối thiểu mà event phải đạt để được ghi.
-- **`period`:** chu kỳ emission của một số periodic events.
-- **`stackTrace`:** có thu stack trace không.
-- Các tùy chọn khác tùy event/JDK.
+- **`enabled`:** whether the event type is allowed to be recorded.
+- **`threshold`:** for duration events, the minimum duration an event must reach to be recorded.
+- **`period`:** emission interval for certain periodic events.
+- **`stackTrace`:** whether stack traces are captured.
+- Other options depending on event/JDK.
 
-Ví dụ mã Java:
+Java code example:
 
 ```java
 recording.enable(TimedWork.class)
         .withThreshold(Duration.ofMillis(20));
 ```
 
-**Đây là đoạn minh họa**, cần đối tượng `Recording recording` và event type `TimedWork`.
+**This is an illustrative snippet** requiring a `Recording recording` object and event type `TimedWork`.
 
-Khi đó những timed events dưới threshold có thể **không xuất hiện** trong recording. Điều này ảnh hưởng thống kê:
+In that case, timed events below the threshold may **not appear** in the recording. This affects statistics:
 
-- Nếu chỉ thu các task dài hơn 20 ms, trung bình duration các **events nhìn thấy** sẽ lệch so với trung bình của **toàn bộ task thực tế**.
-- Việc có 0 events trên 1 giây không chứng minh ứng dụng không làm việc trong giây đó.
-- Không dùng count của các duration events có threshold như số request hoàn chỉnh nếu chưa biết sampling/configuration.
-- Stack traces không có không có nghĩa event không hợp lệ; có thể stack capture đã tắt hoặc không áp dụng.
+- If only tasks longer than 20 ms are captured, the average duration of **observed events** will be skewed compared to the average of **all actual tasks**.
+- Having 0 events in 1 second does not prove the application did no work during that second.
+- Do not use the count of thresholded duration events as a complete request count without knowing sampling/configuration.
+- Missing stack traces do not mean an event is invalid; stack capture may have been disabled or inapplicable.
 
-Khi phân tích production, hãy ghi nhận file JFR được thu bằng **settings nào**, trong **cửa sổ thời gian nào**, và các loại event nào đang bật. Thống kê chỉ có ý nghĩa khi xét đến chính sách thu.
+During production analysis, note **which settings** were used to capture the JFR file, within **what time window**, and which event types were enabled. Statistics are meaningful only when considering the collection policy.
 
-## 13. Tính tổng, trung bình, min, max duration theo loại event
+## 13. Computing Sum, Average, Min, and Max Duration by Event Type
 
-Một bài toán thường gặp: “Trong file JFR này, những event cùng type có thời lượng trung bình, dài nhất và ngắn nhất bao nhiêu?”
+A common question: "In this JFR file, what are the average, longest, and shortest durations for events of the same type?"
 
-**Trước hết quyết định có tính cả instant events hay không.** Nếu trộn các event tức thời duration 0 với duration events, trung bình dễ bị kéo xuống nhưng không phản ánh latency xử lý.
+**First decide whether to include instant events.** Mixing duration-0 instant events with duration events pulls the average down without reflecting processing latency.
 
-### Tệp `JfrDurationStats.java`
+### File `JfrDurationStats.java`
 
 ```java
 import java.nio.file.Files;
@@ -766,13 +766,13 @@ javac --release 11 -encoding UTF-8 JfrDurationStats.java
 java JfrDurationStats /var/tmp/incident.jfr jdk.ThreadPark
 ```
 
-**Không thể đưa stdout cố định**: kết quả phụ thuộc file, số events, thresholds và workload. Bộ thống kê này giữ **O(1) trạng thái**, không tích lũy mọi `RecordedEvent` trong RAM.
+**Fixed stdout cannot be given**: results depend on the file, event count, thresholds, and workload. This statistics collector maintains **O(1) state**, without accumulating every `RecordedEvent` in RAM.
 
-**Giới hạn quan trọng:** cộng rất nhiều `Duration` có thể overflow nếu tổng lớn ngoài miền biểu diễn. Với file cực lớn hoặc phân tích dài hạn, cần kiểm soát số events/duration hoặc dùng chiến lược tích lũy phù hợp (ví dụ phân đoạn có giới hạn, số học được kiểm soát). Trung bình ở trên là **trung bình các events được thu**, không tự là trung bình của mọi thao tác nghiệp vụ.
+**Important limitation:** adding very many `Duration` values can overflow if the total exceeds the representable range. For massive files or long-term analysis, control event counts/durations or use an appropriate accumulation strategy (e.g., bounded segments, checked arithmetic). The average above is the **average of collected events**, not automatically the average of all business operations.
 
-### Vấn đề trùng thời gian
+### The Overlapping Time Issue
 
-Hai events có thể **overlap**, ví dụ task A và task B chạy cùng lúc ở hai threads. Khi đó:
+Two events can **overlap**, for example task A and task B running concurrently on two threads. Then:
 
 ```text
 Task A: |----------- 100 ms -----------|
@@ -781,26 +781,26 @@ Wall-clock coverage: 100 ms
 Sum of durations:   170 ms
 ```
 
-Vì vậy, **tổng duration không phải elapsed wall-clock time** của cả recording. Nếu muốn tính thời gian bị chiếm dụng bởi một tài nguyên, cần hiểu tính song song và loại event; không tự cộng mọi duration rồi nói “ứng dụng đã dừng 170 ms”.
+Therefore, the **sum of durations is not the elapsed wall-clock time** of the recording. If you want to compute the time a resource was occupied, understand concurrency and event types; do not blindly sum all durations and say "the application stalled for 170 ms".
 
-## 14. Cross-process timeline: đồng hồ và giới hạn độ chính xác
+## 14. Cross-Process Timelines: Clocks and Precision Limits
 
-Thời điểm `Instant` tiện để đối chiếu JFR với log/metrics của service. Tuy nhiên, nếu so timestamps **giữa nhiều JVM hoặc nhiều host**, cần chú ý:
+`Instant` timestamps are convenient for correlating JFR with service logs/metrics. However, if comparing timestamps **across multiple JVMs or multiple hosts**, note:
 
-1. Đồng hồ hệ thống của các host có thể lệch dù đều trả timestamp theo UTC.
-2. NTP/time synchronization có thể điều chỉnh clock; độ chính xác không phải tuyệt đối.
-3. Mỗi file JFR có ranh giới thời gian riêng; event chỉ có mặt khi recording thực sự hoạt động.
-4. File có thể được thu trong timezone khác nhưng `Instant` vẫn diễn đạt một mốc trên dòng thời gian; timezone chỉ ảnh hưởng **hiển thị**.
-5. Hai threads chạy đồng thời có events trùng nhau; thứ tự đọc file không luôn tương ứng quan hệ nhân quả thực tế.
-6. **Không suy latency client→server** bằng cách trừ `Instant` trên hai host khi chưa kiểm tra clock sync và bối cảnh đo.
+1. System clocks on different hosts can skew even if all return timestamps in UTC.
+2. NTP/time synchronization may adjust the clock; accuracy is not absolute.
+3. Each JFR file has its own time boundaries; events appear only when the recording was actually active.
+4. A file may be captured in a different time zone, yet `Instant` still expresses a point on the timeline; time zones only affect **display**.
+5. Two threads running concurrently have overlapping events; file read order does not always correspond to actual causal relationships.
+6. **Do not infer client→server latency** by subtracting `Instant` values across two hosts without checking clock sync and measurement context.
 
-Để đo thời lượng một thao tác **trong cùng tiến trình**, dùng event bắt đầu/kết thúc đúng scope, hoặc `System.nanoTime()` để đo elapsed trong ứng dụng. `System.currentTimeMillis()` dùng cho timestamp tương đối với epoch, không phải công cụ chuẩn cho các phép đo latency ngắn cần ổn định trước điều chỉnh wall-clock.
+To measure the duration of an operation **within the same process**, use properly scoped start/end events, or `System.nanoTime()` for elapsed measurements in the application. `System.currentTimeMillis()` is for timestamps relative to the epoch, not the right tool for short latency measurements that must remain stable against wall-clock adjustments.
 
-**Không so sánh trực tiếp ticks JFR giữa hai JVM.** Những trường `@Timestamp(TICKS)` cần được giải thích theo recording/runtime; không mang raw tick count sang máy khác rồi coi là Unix epoch.
+**Do not directly compare JFR ticks across two JVMs.** `@Timestamp(TICKS)` fields must be interpreted per recording/runtime; do not carry a raw tick count to another machine and treat it as Unix epoch.
 
-## 15. Phân tích file lớn và xử lý dữ liệu không tin cậy
+## 15. Analyzing Large Files and Handling Untrusted Data
 
-Một parser hiệu năng tốt không nhất thiết cần database hay giữ toàn bộ events:
+A high-performance parser does not necessarily need a database or to retain all events:
 
 ```text
 RecordingFile
@@ -820,41 +820,41 @@ Filter event type
 Discard event object
 ```
 
-Gợi ý vận hành:
+Operational recommendations:
 
-- Dùng `RecordingFile` trong `try-with-resources` để đóng file.
-- Đặt giới hạn kích thước file, thời gian đọc và số events nếu file do bên ngoài cung cấp.
-- Tránh in **toàn bộ** event payload với `toString()` trong production logs: có thể bao gồm đường dẫn, tên thread, class/method, socket endpoints hoặc custom data nhạy cảm.
-- Không dùng `readAllEvents` với file lớn chỉ để tìm một event type.
-- Nếu cần tính percentiles p95/p99, cân nhắc cấu trúc histogram/streaming quantile có giới hạn bộ nhớ thay vì lưu millions durations.
-- Cần phân tích nhiều phiên bản JDK, kiểm tra metadata trường thay vì tin tất cả events đều có một field name/type cố định.
-- File JFR từ nguồn không tin cậy có thể bị hỏng hoặc nhằm khai thác parser; Javadoc Oracle khuyến nghị chỉ đọc recording files từ nguồn đáng tin.
+- Use `RecordingFile` inside `try-with-resources` to close the file.
+- Set limits on file size, read time, and event count if files are supplied externally.
+- Avoid printing the **entire** event payload with `toString()` in production logs: it may include paths, thread names, classes/methods, socket endpoints, or sensitive custom data.
+- Do not use `readAllEvents` on large files just to find one event type.
+- If p95/p99 percentiles are needed, consider memory-bounded histogram/streaming quantile structures instead of storing millions of durations.
+- When analyzing across multiple JDK versions, check field metadata instead of trusting that all events have a fixed field name/type.
+- JFR files from untrusted sources may be corrupted or crafted to exploit the parser; Oracle Javadoc recommends reading recording files only from trusted sources.
 
-## 16. Những lỗi phổ biến khi đọc RecordedEvent
+## 16. Common Mistakes When Reading RecordedEvent
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Dùng `System.currentTimeMillis()` khi parse thay cho `getStartTime()` | Đó là thời điểm đang đọc, không phải khi event xảy ra | Lấy `event.getStartTime()` |
-| Coi `getDuration()` trả `long` milliseconds | API trả `Duration` | So sánh/đổi đơn vị có chủ đích |
-| In `Duration.toMillis()` rồi nghĩ chính xác mọi nano | Phần lẻ milli bị bỏ | Giữ `Duration` hoặc đổi sang `double` khi hiển thị |
-| Xem instant event duration=0 là “không hề xảy ra” | Event điểm thời gian có duration 0 | Dựa vào event type/semantics |
-| Gọi `end()` trên `RecordedEvent` | Lẫn API phát và đọc sự kiện | `Event.end()` khi tạo; RecordedEvent chỉ đọc |
-| Trộn `getDuration()` với `getDuration("budget")` | Một bên là event timing, một bên là field @Timespan | Phân biệt metadata và payload |
-| Đọc raw ticks như epoch milliseconds | Hai đơn vị khác | Dùng `getInstant(field)` nếu @Timestamp hợp lệ |
-| Dùng `LocalDateTime` không timezone để so host | Mất offset và có thể lệch nhiều giờ | Giữ `Instant`; chỉ format bằng ZoneId khi hiển thị |
-| Cộng toàn bộ durations để đo wall-clock elapsed | Events có thể overlap | Dùng start/end và mô hình đồng thời thích hợp |
-| Coi danh sách events có thứ tự hoàn hảo theo startTime | Không có bảo đảm tuyệt đối cho mọi cách đọc/thiết lập | Sort rõ ràng nếu cần |
-| File không có `jdk.ThreadPark` nghĩa không có park | Event có thể chưa bật hoặc bị threshold lọc | Kiểm tra settings + event types |
-| Dùng `readAllEvents` cho file rất lớn | Có thể chiếm nhiều heap | Dùng `RecordingFile` streaming |
-| Giả định `getThread()` luôn khác null | Thread có thể không được thu | Null-check |
-| Giả định `getStackTrace()` luôn khác null | Stack trace có thể không được thu | Null-check |
-| Log toàn event payload | Có thể lộ thông tin nhạy cảm | Chỉ in dữ liệu cần thiết, có kiểm soát |
+| Using `System.currentTimeMillis()` during parsing instead of `getStartTime()` | That is the parse time, not when the event occurred | Read `event.getStartTime()` |
+| Assuming `getDuration()` returns `long` milliseconds | The API returns `Duration` | Compare/convert units intentionally |
+| Printing `Duration.toMillis()` and thinking it is accurate to every nano | Sub-millisecond fractions are discarded | Keep `Duration` or convert to `double` when displaying |
+| Treating an instant event with duration=0 as "never happened" | Point-in-time events have duration 0 | Rely on event type/semantics |
+| Calling `end()` on `RecordedEvent` | Confuses emission and reading APIs | `Event.end()` when creating; `RecordedEvent` is read-only |
+| Mixing `getDuration()` with `getDuration("budget")` | One is event timing, the other is a `@Timespan` field | Separate metadata from payload |
+| Reading raw ticks as epoch milliseconds | Different units | Use `getInstant(field)` if `@Timestamp` is valid |
+| Using timezone-less `LocalDateTime` to compare hosts | Loses offset and can skew by hours | Keep `Instant`; format with `ZoneId` only for display |
+| Summing all durations to measure wall-clock elapsed time | Events may overlap | Use start/end and an appropriate concurrency model |
+| Assuming event lists are perfectly ordered by `startTime` | Not strictly guaranteed across all read paths/settings | Sort explicitly if needed |
+| Absence of `jdk.ThreadPark` means no parking occurred | Event may be disabled or threshold-filtered | Check settings + event types |
+| Using `readAllEvents` for very large files | Can consume excessive heap | Use `RecordingFile` streaming |
+| Assuming `getThread()` is always non-null | Thread may not have been captured | Null-check |
+| Assuming `getStackTrace()` is always non-null | Stack trace may not have been captured | Null-check |
+| Logging full event payloads | Can leak sensitive information | Print only required data in a controlled manner |
 
-## 17. Bài kiểm tra nhỏ về Java time (độc lập với JFR)
+## 17. Small Regression Test on Java Time (Independent of JFR)
 
-Để chắc chắn hiểu các kiểu thời gian trước khi xử lý file thật, chạy chương trình sau. Nó dùng các mốc giả định **cố định**, không đo JVM clock.
+To be sure you understand time types before processing real files, run the following program. It uses **fixed** hypothetical timestamps rather than measuring the JVM clock.
 
-### Tệp `InstantDurationRegression.java`
+### File `InstantDurationRegression.java`
 
 ```java
 import java.time.Duration;
@@ -902,74 +902,74 @@ java InstantDurationRegression
 PASS: 7 checks
 ```
 
-**Giải thích:** 7 kiểm tra về dấu, đơn vị, thứ tự, thời lượng bằng 0, timezone và tính mất phần lẻ khi chuyển nano → milli. Đây là **test toán học của `java.time`**, không phải bằng chứng bản ghi JFR có duration chính xác tới từng nano. Để kiểm tra dữ liệu JFR thật, dùng hai ví dụ tích hợp ở mục 5 và 9.
+**Explanation:** 7 checks covering sign, units, ordering, zero duration, time zone, and fractional truncation when converting nanos → millis. This is a **mathematical test of `java.time`**, not proof that a JFR recording has single-nanosecond precision. To test real JFR data, use the two integration examples in sections 5 and 9.
 
-## 18. Checklist review một công cụ phân tích JFR
+## 18. Review Checklist for a JFR Analysis Tool
 
-- **Đúng event type:** so sánh `getEventType().getName()` với loại cần phân tích.
-- **Thời điểm:** giữ `getStartTime()/getEndTime()` dưới dạng `Instant` cho đến lúc hiển thị.
-- **Thời lượng:** dùng `getDuration()` như `Duration`; so threshold trước khi làm tròn.
-- **Phân biệt instant vs duration:** không coi duration=0 là lỗi hoặc loại bỏ không có lý do.
-- **Schema:** đọc đúng các business timestamp/timespan fields, dùng `hasField` và annotation metadata thích hợp.
-- **Timezone:** hiển thị bằng `ZoneId` được chọn rõ ràng, không trộn giờ server và client.
-- **Thống kê:** không suy đoán “mọi giao dịch” từ một event type bị sampling/threshold.
-- **Timeline:** earliest/latest chỉ trên events đã lọc; không giả định các sự kiện không overlap.
-- **Dữ liệu lớn:** streaming reader, limits, retention và không log dữ liệu nhạy cảm.
-- **Cross-host:** kiểm tra đồng bộ đồng hồ và scope của event trước khi so thời điểm.
-- **Kiểm thử:** có các ca instant event, duration event, payload @Timestamp/@Timespan, event bị thiếu và file không hợp lệ.
+- **Correct event type:** compare `getEventType().getName()` against the target type to analyze.
+- **Timestamps:** keep `getStartTime()/getEndTime()` as `Instant` until display time.
+- **Duration:** use `getDuration()` as `Duration`; compare against thresholds before rounding.
+- **Distinguish instant vs. duration:** do not treat duration=0 as an error or discard it without reason.
+- **Schema:** properly read business timestamp/timespan fields using `hasField` and appropriate annotation metadata.
+- **Time zone:** display using an explicitly chosen `ZoneId`; do not mix server and client local times.
+- **Statistics:** do not infer "all transactions" from an event type subject to sampling/thresholding.
+- **Timeline:** earliest/latest apply only to filtered events; do not assume events do not overlap.
+- **Large data:** streaming reader, limits, retention, and no logging of sensitive data.
+- **Cross-host:** verify clock synchronization and event scope before comparing timestamps.
+- **Testing:** cover instant events, duration events, `@Timestamp`/`@Timespan` payloads, missing events, and invalid files.
 
-## 19. Câu hỏi tự luyện
+## 19. Self-Practice Questions
 
-**1.** `getStartTime()` và `getEndTime()` trả về `long` milliseconds hay `Instant`?
+**1.** Do `getStartTime()` and `getEndTime()` return `long` milliseconds or `Instant`?
 
-**2.** `getDuration()` trả về `Duration` hay `long`? Có mặc định là milliseconds không?
+**2.** Does `getDuration()` return `Duration` or `long`? Is it milliseconds by default?
 
-**3.** Nếu event là instant event, `getStartTime()` và `getEndTime()` khác nhau không?
+**3.** If an event is an instant event, do `getStartTime()` and `getEndTime()` differ?
 
-**4.** Nếu `getDuration().toMillis() == 0`, có chắc chắn là event chưa xảy ra không?
+**4.** If `getDuration().toMillis() == 0`, does that guarantee the event never occurred?
 
-**5.** Một field `@Timespan(MILLISECONDS) long budgetMillis = 750` là duration của event hay ngân sách do ứng dụng lưu?
+**5.** Is a field `@Timespan(MILLISECONDS) long budgetMillis = 750` the event's duration or an application-stored budget?
 
-**6.** Có thể trừ `getStartTime()` từ timestamp lúc parser đang chạy để đo độ trễ của thao tác được ghi không?
+**6.** Can you subtract `getStartTime()` from the parser's current timestamp to measure the recorded operation's latency?
 
-**7.** Một `RecordedEvent` có event duration 25 ms, nhưng một field tên `budgetMillis` là 500 ms. Có mâu thuẫn không?
+**7.** A `RecordedEvent` has an event duration of 25 ms, while a field named `budgetMillis` is 500 ms. Is there a contradiction?
 
-**8.** Nếu file không có `jdk.JavaMonitorEnter`, có thể chắc chắn không hề có contention không?
+**8.** If a file has no `jdk.JavaMonitorEnter` events, can you be certain there was no contention at all?
 
-**9.** Muốn đổi UTC sang giờ Việt Nam, có nên cộng cứng 7 giờ vào dữ liệu lưu không?
+**9.** To convert UTC to Vietnam time, should you hardcode adding 7 hours to stored data?
 
-**10.** Khi xử lý file nhiều triệu events, nên bắt đầu với `readAllEvents` hay `hasMoreEvents/readEvent`?
+**10.** When processing a file with millions of events, should you start with `readAllEvents` or `hasMoreEvents/readEvent`?
 
-**Đáp án:**
+**Answers:**
 
-1. **`Instant`** cho cả hai phương thức.
-2. **`Duration`**, không phải số nguyên milliseconds; Javadoc nói độ phân giải theo nanosecond.
-3. **Không**; với instant event hai mốc giống nhau.
-4. **Không**; có thể là event tức thời hoặc một khoảng quá nhỏ khi làm tròn milliseconds.
-5. **Ngân sách riêng** của application, không mặc định là event duration.
-6. **Không**; đó là tuổi của event tới lúc phân tích. Dùng `getDuration()` để đo thời lượng event.
-7. **Không**; 25 ms là elapsed thực của event, 500 ms là giới hạn do business field ghi.
-8. **Không**; có thể event type chưa bật/threshold lọc.
-9. **Không**; giữ `Instant` và định dạng bằng `ZoneId.of("Asia/Ho_Chi_Minh")`.
-10. **Đọc tuần tự**, giới hạn tài nguyên và thống kê theo luồng.
+1. **`Instant`** for both methods.
+2. **`Duration`**, not an integer count of milliseconds; Javadoc specifies nanosecond resolution.
+3. **No**; for instant events, both timestamps are equal.
+4. **No**; it may be an instant event or an interval too small when truncated to milliseconds.
+5. An **application-specific budget**, not the event's duration by default.
+6. **No**; that gives the age of the event up to analysis time. Use `getDuration()` to measure event duration.
+7. **No**; 25 ms is the actual elapsed time of the event, and 500 ms is the limit recorded by the business field.
+8. **No**; the event type may have been disabled or filtered by a threshold.
+9. **No**; keep `Instant` and format using `ZoneId.of("Asia/Ho_Chi_Minh")`.
+10. **Sequential iteration**, with resource limits and streaming statistics.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **`RecordedEvent.getStartTime()` và `getEndTime()` → `Instant`**: hai mốc trên timeline; với instant event chúng bằng nhau.
-- **`RecordedEvent.getDuration()` → `Duration`**: thời lượng event, không phải một số `long` millisecond.
-- **`RecordedObject.getInstant(field)` và `getDuration(field)`** đọc **các field riêng** có annotation @Timestamp/@Timespan; không trộn với metadata của event.
-- Với file JFR thật, dùng `RecordingFile` + `hasMoreEvents()` + `readEvent()`; lọc đúng event type.
-- Với dữ liệu hiệu năng, **semantics của loại event, threshold, sampling, recording window và clock accuracy** quyết định cách diễn giải.
-- Không lấy sum durations làm thời gian đồng hồ nếu events chồng lắp; không so timestamps giữa host thiếu clock sync; không coi kết quả dưới 1 ms là zero tuyệt đối.
-- Các cơ chế này **còn phù hợp với Java 11 trở lên**, không cần API cũ hay công cụ thương mại legacy.
+- **`RecordedEvent.getStartTime()` and `getEndTime()` → `Instant`**: two points on the timeline; for instant events they are equal.
+- **`RecordedEvent.getDuration()` → `Duration`**: the event's duration, not a `long` millisecond count.
+- **`RecordedObject.getInstant(field)` and `getDuration(field)`** read **individual fields** carrying `@Timestamp`/`@Timespan` annotations; do not confuse them with event metadata.
+- For real JFR files, use `RecordingFile` + `hasMoreEvents()` + `readEvent()`; filter for the exact event type.
+- For performance data, **event type semantics, thresholds, sampling, recording windows, and clock accuracy** determine interpretation.
+- Do not take the sum of durations as wall-clock time when events overlap; do not compare timestamps across hosts lacking clock sync; do not treat sub-1 ms values as absolute zero.
+- These mechanisms **remain suitable for Java 11 and later**, without legacy APIs or old commercial tools.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 11 — RecordedEvent: getStartTime, getEndTime, getDuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html).
 - [Java SE 11 — RecordedObject: getInstant, getDuration(String), hasField](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html).
 - [Java SE 11 — RecordingFile: hasMoreEvents, readEvent, readAllEvents](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
 - [Java SE 11 — Event: begin, end, commit, shouldCommit](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html).
-- [Java SE 11 — Recording và EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).
-- [Java SE 11 — @Timestamp và @Timespan](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timestamp.html).
+- [Java SE 11 — Recording and EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).
+- [Java SE 11 — @Timestamp and @Timespan](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timestamp.html).
 - [Java SE 11 — @Timespan](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Timespan.html).
 - [Java SE 11 — jfr command](https://docs.oracle.com/en/java/javase/11/tools/jfr.html).

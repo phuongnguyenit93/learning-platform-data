@@ -1,65 +1,65 @@
-# Phân loại lỗi nâng cấp và chọn thay thế bằng API, công cụ hoặc nền tảng còn được hỗ trợ
+# Classifying Upgrade Failures and Choosing Supported API, Tool, or Platform Replacements
 
-## 1. Phạm vi và nguyên tắc đánh giá
+## 1. Scope and Evaluation Principles
 
-Nâng cấp JDK không chỉ là đổi đường dẫn cài đặt. Ứng dụng có thể biên dịch được nhưng không liên kết được khi chạy, khởi động thành công nhưng thay đổi hành vi, hoặc vẫn đúng chức năng nhưng có độ trễ và mức sử dụng bộ nhớ khác trước.
+A JDK upgrade is not merely changing an installation path. An application may compile yet fail to link at runtime, start up successfully yet alter behavior, or remain functionally correct while exhibiting different latency and memory usage.
 
-Trong module **JAVA_VERSION_JAVA25**, bài này tập trung vào cách phân loại lỗi và chọn phương án thay thế còn được hỗ trợ khi nâng từ JDK 25 lên các bản phát hành mới hơn.
+Within the **JAVA_VERSION_JAVA25** module, this lesson focuses on classifying failures and choosing supported replacements when upgrading from JDK 25 to newer releases.
 
-**Mốc phiên bản được dùng trong bài:**
+**Version milestones used in this lesson:**
 
-- JDK 25: phát hành tháng 9/2025, là baseline cho các ví dụ về API và runtime.
-- JDK 26: loại bỏ Applet API và phương thức Thread.stop; bắt đầu cảnh báo khi deep reflection sửa final field.
-- JDK 27: phát hành tháng 9/2026; tiếp tục cảnh báo final-field mutation, loại bỏ JVMCI tích hợp, VFORK trên Linux và một số cờ launcher; G1 và compact object headers trở thành mặc định trong HotSpot.
-- JDK 27.0.1.1: bản cập nhật phát hành ngày 17/11/2026. Khi triển khai thực tế, hãy chọn security update mới nhất của vendor đang dùng thay vì chỉ pin vào feature release ban đầu.
+- JDK 25: released September 2025, serving as the baseline for API and runtime examples.
+- JDK 26: removes the Applet API and `Thread.stop`; begins warning when deep reflection mutates `final` fields.
+- JDK 27: released September 2026; continues warning on `final`-field mutation, removes built-in JVMCI, `VFORK` on Linux, and several launcher flags; G1 and compact object headers become HotSpot defaults.
+- JDK `27.0.1.1`: update released 17/11/2026. In real deployments, pick your vendor's latest security update rather than pinning only to an initial feature release.
 
-Oracle JDK, OpenJDK và các bản phân phối thương mại có thể khác nhau về thành phần đi kèm, flags và lịch cập nhật. Hãy kiểm tra release notes của đúng vendor và build đích. Bài dùng tài liệu Oracle/OpenJDK làm mốc kỹ thuật.
+Oracle JDK, OpenJDK, and commercial distributions can differ in bundled components, flags, and update schedules. Check the release notes of your exact target vendor and build. This lesson uses Oracle/OpenJDK documentation as its technical reference.
 
-**Nguyên tắc quan trọng:** trước khi thay API, xác định lỗi thuộc source compatibility, binary compatibility, behavioral compatibility, cấu hình JVM, bảo mật hay hiệu năng. Một exception có thể chỉ ra triệu chứng, nhưng nguyên nhân thường nằm ở dependency, launcher hoặc môi trường chạy.
+**Core principle:** before replacing an API, determine whether the failure belongs to source compatibility, binary compatibility, behavioral compatibility, JVM configuration, security, or performance. An exception reveals a symptom, whereas the root cause often lies in a dependency, launcher, or execution environment.
 
-## 2. Phân loại lỗi tương thích
+## 2. Classifying Compatibility Failures
 
-Java release notes phân biệt ba loại tương thích chính:
+Java release notes distinguish three main compatibility categories:
 
-| Loại | Câu hỏi cần trả lời | Triệu chứng thường gặp |
+| Category | Question to Answer | Common Symptoms |
 |---|---|---|
-| Source compatibility | Source hiện tại có biên dịch được bằng compiler mới không? | cannot find symbol, package does not exist, API bị xóa hoặc module không còn |
-| Binary compatibility | Class file đã biên dịch có liên kết được với runtime và thư viện mới không? | NoSuchMethodError, NoSuchFieldError, NoClassDefFoundError, AbstractMethodError |
-| Behavioral compatibility | Chương trình có còn tạo ra cùng kết quả và tác động vận hành không? | Format ngày/tiền tệ thay đổi, TLS handshake thất bại, route HTTP khác, latency hoặc heap thay đổi |
+| Source compatibility | Does current source compile with the new compiler? | `cannot find symbol`, `package does not exist`, removed API or missing module |
+| Binary compatibility | Do compiled class files link against the new runtime and libraries? | `NoSuchMethodError`, `NoSuchFieldError`, `NoClassDefFoundError`, `AbstractMethodError` |
+| Behavioral compatibility | Does the program still yield the same results and operational behavior? | Date/currency formatting changes, TLS handshake fails, HTTP routing differs, latency or heap shifts |
 
-Ngoài ba nhóm trên, nên tách thêm ba nhóm vận hành:
+Beyond those three categories, separate three operational groups as well:
 
-- **Launch/configuration:** JVM không khởi động vì flag đã bị loại bỏ, bị đổi tên hoặc không còn được nhận diện.
-- **Encapsulation/security:** reflection, native access, certificate, provider hoặc chính sách thuật toán không còn cho phép hành vi cũ.
-- **Performance/observability:** collector mặc định, object layout, JIT, GC log hoặc monitoring counter thay đổi.
+- **Launch/configuration:** the JVM fails to start because a flag was removed, renamed, or is no longer recognized.
+- **Encapsulation/security:** reflection, native access, certificates, providers, or algorithm policies no longer permit old behavior.
+- **Performance/observability:** default collector, object layout, JIT, GC logs, or monitoring counters changed.
 
-### Không nhầm lỗi class file với lỗi API
+### Do Not Confuse Class-File Errors with API Errors
 
-UnsupportedClassVersionError thường cho biết runtime quá cũ để đọc class file được biên dịch bằng target mới hơn. Đây là lỗi bytecode version, không phải bằng chứng một API đã bị xóa.
+`UnsupportedClassVersionError` usually means the runtime is too old to read class files compiled for a newer target. That is a bytecode version error, not proof that an API was removed.
 
-NoSuchMethodError thường xuất hiện khi class file liên kết với một chữ ký method không còn trong class được nạp lúc runtime. Nguyên nhân phổ biến là dependency version lệch giữa compile time và runtime, hoặc một API đã bị loại bỏ.
+`NoSuchMethodError` typically appears when a class file links to a method signature no longer present in the class loaded at runtime. Common causes are a dependency version mismatch between compile time and runtime, or a removed API.
 
-InaccessibleObjectException thường chỉ ra code đang cố truy cập thành phần bị strong encapsulation bảo vệ. Thay đổi JDK có thể làm lộ dependency reflection đã tồn tại từ trước.
+`InaccessibleObjectException` usually indicates code attempting to access a member protected by strong encapsulation. Upgrading the JDK can expose a reflection dependency that existed previously.
 
-## 3. Quy trình điều tra trước khi sửa code
+## 3. Investigation Workflow Before Editing Code
 
-Dùng quy trình có thể lặp lại cho mỗi baseline và mỗi vendor:
+Follow a repeatable workflow per baseline and per vendor:
 
-1. Ghi lại JDK vendor, full version/build, OS, architecture, container image, JVM flags và cách khởi chạy.
-2. Chạy ứng dụng hiện tại trên JDK đích trước khi biên dịch lại. Ghi nhận warning, lỗi khởi động và hành vi khác biệt.
-3. Nâng các framework, build plugins, agent và thư viện bên thứ ba lên phiên bản hỗ trợ JDK đích.
-4. Chạy jdeps để tìm phụ thuộc vào internal JDK API.
-5. Chạy jdeprscan để tìm API đã deprecated, đặc biệt nhóm forRemoval.
-6. Biên dịch bằng compiler mới với --release phù hợp.
-7. Chạy test chức năng, tích hợp, bảo mật và hiệu năng trên đúng runtime đích.
-8. Chạy canary hoặc staging với workload đại diện; so sánh latency, throughput, heap, GC, TLS và lỗi.
-9. Chỉ chuyển production khi có kết quả đối chiếu và phương án rollback đã được kiểm chứng.
+1. Record JDK vendor, full version/build, OS, architecture, container image, JVM flags, and launch command.
+2. Run the existing application on the target JDK before recompiling. Record warnings, startup errors, and behavioral differences.
+3. Upgrade frameworks, build plugins, agents, and third-party libraries to versions supporting the target JDK.
+4. Run `jdeps` to find dependencies on internal JDK APIs.
+5. Run `jdeprscan` to find deprecated APIs, especially `forRemoval`.
+6. Compile with the new compiler using an appropriate `--release`.
+7. Run functional, integration, security, and performance tests on the exact target runtime.
+8. Run canary or staging with a representative workload; compare latency, throughput, heap, GC, TLS, and errors.
+9. Cut over production only with comparison results and a verified rollback plan.
 
-Oracle khuyến nghị thử chạy ứng dụng trên JDK mới trước khi biên dịch lại, đồng thời cập nhật thư viện, biên dịch nếu cần và chạy jdeps. Việc ứng dụng khởi động thành công chưa đủ để kết luận nâng cấp an toàn.
+Oracle recommends trying to run the application on the new JDK before recompiling, while also updating libraries, compiling if needed, and running `jdeps`. An application merely starting up is insufficient to declare an upgrade safe.
 
-## 4. Dùng công cụ JDK để tìm nguyên nhân
+## 4. Using JDK Tools to Locate Root Causes
 
-### 4.1. Xác nhận đúng runtime và compiler
+### 4.1. Confirming Exact Runtime and Compiler
 
 ```bash
 java -version
@@ -67,68 +67,68 @@ javac -version
 java -XshowSettings:properties -version
 ```
 
-Ghi lại java.home, java.version, java.vendor, os.arch và các JVM arguments. Trong CI, kiểm tra JDK dùng cho compile, test, packaging và production launcher; các bước này có thể đang dùng các JDK khác nhau.
+Record `java.home`, `java.version`, `java.vendor`, `os.arch`, and JVM arguments. In CI, check the JDKs used for compile, test, packaging, and production launchers; those stages may use different JDKs.
 
-### 4.2. Tìm internal JDK API bằng jdeps
+### 4.2. Finding Internal JDK APIs with `jdeps`
 
 ```bash
 jdeps --multi-release 27 --jdk-internals --recursive application.jar
 ```
 
-Dùng cùng lệnh với các JAR của framework và thư viện nội bộ. Kết quả chỉ ra phụ thuộc tĩnh vào internal API và đôi khi gợi ý API thay thế.
+Run the same command on framework and internal library JARs. Output highlights static dependencies on internal APIs and sometimes suggests replacement APIs.
 
-jdeps là phân tích tĩnh. Nó không phát hiện đầy đủ truy cập qua reflection, tên class được nạp động, cấu hình XML hoặc chuỗi class name lấy từ bên ngoài. Cần kết hợp test runtime, log và kiểm tra cấu hình.
+`jdeps` is static analysis. It does not fully detect reflection access, dynamically loaded class names, XML configs, or class names read from external strings. Combine runtime tests, logs, and configuration audits.
 
-### 4.3. Tìm API deprecated for removal bằng jdeprscan
+### 4.3. Finding APIs Deprecated for Removal with `jdeprscan`
 
 ```bash
 jdeprscan --release 27 -l --for-removal application.jar
 ```
 
-Lệnh này giúp lập danh sách API được đánh dấu chờ loại bỏ trong release mục tiêu. Chạy lại sau khi nâng dependency để biết thư viện mới còn tham chiếu API nào không.
+This command builds a list of APIs marked for removal in the target release. Re-run after upgrading dependencies to see whether newer libraries still reference any flagged APIs.
 
-### 4.4. Kiểm tra class file và JAR
+### 4.4. Inspecting Class Files and JARs
 
 ```bash
 javap -verbose -classpath application.jar com.example.Main
 jar --validate --file application.jar
 ```
 
-javap -verbose hiển thị major version và thông tin class file. jar --validate kiểm tra các vấn đề cấu trúc JAR như entry trùng tên, đường dẫn bất thường và tính nhất quán của header.
+`javap -verbose` prints major versions and class-file details. `jar --validate` checks JAR structural issues such as duplicate entry names, unusual paths, and header consistency.
 
-### 4.5. Dùng log và JFR khi lỗi chỉ xuất hiện lúc chạy
+### 4.5. Using Logs and JFR When Failures Appear Only at Runtime
 
 ```bash
 java -Xlog:class+load=info,exceptions=info -jar application.jar
 ```
 
-Khi nghi ngờ monitor contention hoặc thay đổi final field, dùng JFR để ghi event tương ứng. Không cần bật tất cả log ở mức trace trong thời gian dài; hãy chọn tag theo giả thuyết và giữ recording đủ ngắn để so sánh.
+When suspecting monitor contention or `final`-field mutations, use JFR to capture corresponding events. You do not need trace-level logging on everything for long periods; choose tags per hypothesis and keep recordings short enough to compare.
 
-## 5. API hoặc hành vi đã bị loại bỏ: chọn thay thế theo chức năng
+## 5. Removed APIs or Behaviors: Choosing Functional Replacements
 
-Bảng dưới đây tổng hợp các thay đổi có tác động thực tế trong giai đoạn JDK 25–27. Tên API/cờ cũ chỉ xuất hiện để giúp nhận diện điểm cần sửa.
+The table below summarizes practical changes across JDK 25–27. Legacy API/flag names appear only to identify sites requiring fixes.
 
-| Dấu hiệu trong code hoặc log | Trạng thái trên JDK mới | Hướng thay thế còn hỗ trợ |
+| Signal in Code or Logs | Status on New JDK | Supported Replacement Direction |
 |---|---|---|
-| Socket constructor dùng stream=false để tạo datagram socket | Từ JDK 25 ném IllegalArgumentException | Dùng java.net.DatagramSocket cho UDP |
-| java.applet.*, javax.swing.JApplet | Applet API bị loại bỏ trong JDK 26 | Chuyển giao diện sang web app hoặc ứng dụng desktop độc lập |
-| Thread.stop | Bị loại bỏ trong JDK 26 | Dùng cooperative cancellation: interrupt, cờ hủy và kiểm tra trạng thái trong tác vụ |
-| ThreadPoolExecutor.finalize | Bị loại bỏ trong JDK 27 | Quản lý vòng đời executor tường minh bằng shutdown, awaitTermination hoặc ExecutorService trong try-with-resources |
-| Các method truy cập memory của sun.misc.Unsafe | Deprecated for removal | Dùng VarHandle cho field/array và thao tác memory có kiểu; dùng Foreign Function & Memory API cho native/off-heap memory |
-| Counter sun.rt._sync* | Bị loại bỏ trong JDK 25 | Dùng các JFR monitor events tương ứng |
-| PerfData periodic sampling | Bị loại bỏ trong JDK 25 | Dùng JFR hoặc JMX/MXBeans cho dữ liệu cần quan sát |
-| jdk.lang.Process.launchMechanism=VFORK trên Linux | Deprecated trong JDK 25, bị loại bỏ trong JDK 27 | Dùng mặc định POSIX_SPAWN; nếu có lý do tương thích cụ thể, kiểm tra FORK |
-| JVMCI/Graal JIT tích hợp của Oracle JDK | JVMCI và các cờ liên quan bị loại bỏ trong JDK 27 | Dùng C2 compiler mặc định của HotSpot hoặc chọn bản phân phối GraalVM có ghi rõ hỗ trợ JDK mục tiêu |
-| UseCompressedClassPointers | Deprecated trong JDK 25, obsolete trong JDK 27 | Bỏ cờ; HotSpot JDK 27 luôn dùng compressed class pointers |
-| noverify, Xverify:none | Bị loại bỏ trong JDK 27 | Không tắt bytecode verification; sửa bytecode hoặc dependency không hợp lệ |
-| verifyremote | Bị loại bỏ trong JDK 27 | Nếu thực sự cần chế độ tương ứng, dùng Xverify:remote |
-| noclassgc | Bị loại bỏ trong JDK 27 | Dùng Xnoclassgc nếu có yêu cầu vận hành đã được chứng minh; thông thường nên giữ class unloading mặc định |
+| `Socket` constructor using `stream=false` to create a datagram socket | Throws `IllegalArgumentException` from JDK 25 | Use `java.net.DatagramSocket` for UDP |
+| `java.applet.*`, `javax.swing.JApplet` | Applet API removed in JDK 26 | Migrate UI to a web app or standalone desktop app |
+| `Thread.stop` | Removed in JDK 26 | Use cooperative cancellation: interrupts, cancellation flags, and status checks in tasks |
+| `ThreadPoolExecutor.finalize` | Removed in JDK 27 | Manage executor lifecycle explicitly via `shutdown`, `awaitTermination`, or `ExecutorService` in try-with-resources |
+| `sun.misc.Unsafe` memory-access methods | Deprecated for removal | Use `VarHandle` for typed field/array and memory operations; use Foreign Function & Memory API for native/off-heap memory |
+| `sun.rt._sync*` counters | Removed in JDK 25 | Use corresponding JFR monitor events |
+| PerfData periodic sampling | Removed in JDK 25 | Use JFR or JMX/MXBeans for observability data |
+| `jdk.lang.Process.launchMechanism=VFORK` on Linux | Deprecated in JDK 25, removed in JDK 27 | Use default `POSIX_SPAWN`; if a specific compatibility reason exists, test `FORK` |
+| Built-in JVMCI/Graal JIT in Oracle JDK | JVMCI and related flags removed in JDK 27 | Use HotSpot's default C2 compiler or choose a GraalVM distribution explicitly supporting the target JDK |
+| `UseCompressedClassPointers` | Deprecated in JDK 25, obsolete in JDK 27 | Remove flag; HotSpot JDK 27 always uses compressed class pointers |
+| `noverify`, `Xverify:none` | Removed in JDK 27 | Do not disable bytecode verification; fix invalid bytecode or dependencies |
+| `verifyremote` | Removed in JDK 27 | If that specific mode is genuinely needed, use `Xverify:remote` |
+| `noclassgc` | Removed in JDK 27 | Use `Xnoclassgc` if a proven operational requirement exists; normally keep default class unloading |
 
-Một số API không có phép thay thế một-một. Ví dụ, applet phải được chuyển đổi ở cấp kiến trúc giao diện và cách phân phối ứng dụng. Không nên tìm một thư viện giả lập Java plugin để kéo dài mô hình đã bị nền tảng loại bỏ.
+Some APIs have no one-to-one replacement. For instance, applets must be redesigned at the UI architecture and distribution level. Do not seek a Java plugin emulator to prolong a platform-retired model.
 
-## 6. Ví dụ: sửa việc dùng Socket cho UDP
+## 6. Example: Fixing `Socket` Usage for UDP
 
-Từ JDK 25, hai constructor java.net.Socket có tham số stream không còn cho phép tạo datagram socket khi stream là false. Dùng abstraction đúng với giao thức:
+Starting in JDK 25, the two `java.net.Socket` constructors taking a `stream` parameter no longer allow creating datagram sockets when `stream` is `false`. Use the abstraction matching the protocol:
 
 ```java
 import java.net.DatagramPacket;
@@ -149,34 +149,34 @@ public class UdpSender {
 }
 ```
 
-DatagramSocket biểu diễn UDP và có vòng đời tài nguyên rõ ràng. Hãy kiểm tra timeout, packet size, DNS, firewall và xử lý mất/gửi lặp packet theo yêu cầu giao thức của ứng dụng.
+`DatagramSocket` models UDP with an explicit resource lifecycle. Verify timeouts, packet sizes, DNS, firewalls, and packet loss/duplication handling per application protocol requirements.
 
-## 7. Internal API, strong encapsulation và reflection
+## 7. Internal APIs, Strong Encapsulation, and Reflection
 
-Từ JDK 17, strong encapsulation ngăn truy cập mặc định vào nhiều thành phần nội bộ của JDK. Khi một thư viện dùng reflection để truy cập private field hoặc method của JDK, lỗi có thể xuất hiện dưới dạng InaccessibleObjectException hoặc IllegalAccessError.
+Since JDK 17, strong encapsulation prevents default access to many JDK internals. When a library uses reflection to access a private field or method of the JDK, failures can surface as `InaccessibleObjectException` or `IllegalAccessError`.
 
-Cách xử lý:
+How to handle:
 
-1. Dùng jdeps --jdk-internals để tìm phụ thuộc tĩnh.
-2. Kiểm tra stack trace để xác định thư viện gọi reflection.
-3. Nâng thư viện lên phiên bản đã hỗ trợ module encapsulation và JDK mục tiêu.
-4. Nếu đang truy cập internal API trong code của mình, thay bằng public API hoặc SPI được hỗ trợ.
-5. Chỉ dùng --add-opens như biện pháp chuyển tiếp có phạm vi module/package cụ thể trong khi nâng cấp dependency.
+1. Run `jdeps --jdk-internals` to find static dependencies.
+2. Inspect stack traces to pinpoint the library performing reflection.
+3. Upgrade the library to a version supporting module encapsulation and the target JDK.
+4. If your own code accesses internal APIs, replace them with supported public APIs or SPIs.
+5. Use `--add-opens` only as a transitional measure scoped to specific modules/packages while upgrading dependencies.
 
-Không dùng --illegal-access làm giải pháp. Tùy chọn này đã obsolete từ JDK 17 và không khôi phục relaxed encapsulation.
+Do not use `--illegal-access` as a solution. That option has been obsolete since JDK 17 and does not restore relaxed encapsulation.
 
-### Thay memory access của Unsafe theo mục đích
+### Replacing `Unsafe` Memory Access by Purpose
 
-Không phải mọi thao tác Unsafe đều có cùng phép thay thế:
+Not all `Unsafe` operations map to the same replacement:
 
-| Mục đích | API được hỗ trợ |
+| Purpose | Supported API |
 |---|---|
-| Đọc/ghi field, array element hoặc thao tác truy cập có kiểu | VarHandle |
-| Atomic update và memory ordering | VarHandle hoặc các lớp java.util.concurrent.atomic |
-| Truy cập vùng nhớ native/off-heap | Foreign Function & Memory API (Arena, MemorySegment, Linker) |
-| Gọi hàm native | Foreign Function & Memory API hoặc JNI khi dự án có yêu cầu tương thích cụ thể |
+| Typed field, array element, or variable access | `VarHandle` |
+| Atomic updates and memory ordering | `VarHandle` or `java.util.concurrent.atomic` classes |
+| Accessing native/off-heap memory | Foreign Function & Memory API (`Arena`, `MemorySegment`, `Linker`) |
+| Calling native functions | Foreign Function & Memory API, or JNI when project compatibility requires it |
 
-Ví dụ cấp phát vùng nhớ native có vòng đời được quản lý:
+Example allocating native memory with managed lifetime:
 
 ```java
 import java.lang.foreign.Arena;
@@ -187,120 +187,120 @@ public class NativeBuffer {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment buffer = arena.allocate(1024);
             buffer.fill((byte) 0);
-            // Dùng buffer trong phạm vi arena.
+            // Use buffer within the arena scope.
         }
     }
 }
 ```
 
-Arena quản lý vòng đời vùng nhớ; sau khi arena đóng, segment không còn được phép truy cập. Với VarHandle, chọn đúng access mode và memory ordering theo yêu cầu đồng bộ hóa. Không thay một lệnh Unsafe bằng VarHandle chỉ dựa trên tên method mà chưa kiểm tra ngữ nghĩa.
+`Arena` manages memory segment lifetime; once the arena closes, the segment can no longer be accessed. With `VarHandle`, select the right access modes and memory ordering for synchronization needs. Do not replace an `Unsafe` call with a `VarHandle` solely based on method name without checking semantics.
 
-## 8. Chuẩn bị cho hạn chế sửa final field bằng deep reflection
+## 8. Preparing for Restrictions on Mutating `final` Fields via Deep Reflection
 
-Từ JDK 26, JVM cảnh báo khi code dùng deep reflection để sửa final instance field. JDK 27 tiếp tục phát cảnh báo này. Một release tương lai dự kiến sẽ từ chối thao tác đó mặc định.
+Starting in JDK 26, the JVM warns when code uses deep reflection to mutate `final` instance fields. JDK 27 continues emitting this warning. A future release is planned to deny such mutations by default.
 
-Nguyên nhân thường nằm trong thư viện serializer, dependency injection, mocking, object mapper hoặc framework cố ghi trực tiếp vào final field.
+The source usually lies in serializers, dependency injection frameworks, mocking libraries, object mappers, or frameworks attempting to write directly to `final` fields.
 
-### Tìm thư viện gây mutation
+### Locating the Mutating Library
 
-Chạy ở môi trường kiểm thử:
+Run in a test environment:
 
 ```bash
 java --illegal-final-field-mutation=debug -jar application.jar
 ```
 
-Hoặc bật JFR và đọc event:
+Or enable JFR and read the event:
 
 ```bash
 jfr print --events jdk.FinalFieldMutation recording.jfr
 ```
 
-Event có class khai báo field, tên field, thread và stack trace để truy ra thư viện thực hiện mutation.
+The event includes the class declaring the field, field name, thread, and stack trace to trace the library performing the mutation.
 
-### Kiểm tra tương lai bằng chế độ deny
+### Future-Proofing with `deny` Mode
 
 ```bash
 java --illegal-final-field-mutation=deny -jar application.jar
 ```
 
-Nếu ứng dụng thất bại, nâng cấp hoặc thay thư viện gây mutation và kiểm tra cách khởi tạo object qua constructor, factory, builder hoặc API chính thức của framework.
+If the application fails, upgrade or replace the mutating library and review object construction via constructors, factories, builders, or official framework APIs.
 
---enable-final-field-mutation có thể bật tạm cho các module được xác định cụ thể nếu dependency chưa thể thay ngay. Đây là ngoại lệ chuyển tiếp, không phải cấu hình đích. Không bật ALL-UNNAMED cho toàn bộ classpath chỉ để che warning.
+`--enable-final-field-mutation` can be granted temporarily to specifically identified modules if a dependency cannot yet be replaced. This is a transitional exception, not a target configuration. Do not enable `ALL-UNNAMED` across the entire classpath merely to silence warnings.
 
-## 9. Thay monitoring counter đã bị loại bỏ bằng JFR và JMX
+## 9. Replacing Removed Monitoring Counters with JFR and JMX
 
-JDK 25 loại bỏ PerfData periodic sampling và các counter monitor cũ trong namespace sun.rt._sync*. Công cụ đọc trực tiếp file PerfData hoặc dựa vào các counter nội bộ này cần được cập nhật.
+JDK 25 removed PerfData periodic sampling and legacy monitor counters in the `sun.rt._sync*` namespace. Tools reading PerfData files directly or relying on these internal counters must be updated.
 
-### Thay thế counter monitor
+### Replacing Monitor Counters
 
-| Counter đã bị loại bỏ | JFR event thay thế |
+| Removed Counter | Replacement JFR Event |
 |---|---|
-| _sync_ContendedLockAttempts | jdk.JavaMonitorEnter |
-| _sync_Parks | jdk.JavaMonitorWait |
-| _sync_Notifications | jdk.JavaMonitorNotify |
-| _sync_Inflations | jdk.JavaMonitorInflate |
-| _sync_Deflations | jdk.JavaMonitorDeflate |
-| _sync_MonExtant | jdk.JavaMonitorStatistics |
-| _sync_FutileWakeups | Không có replacement tương ứng được chỉ định |
+| `_sync_ContendedLockAttempts` | `jdk.JavaMonitorEnter` |
+| `_sync_Parks` | `jdk.JavaMonitorWait` |
+| `_sync_Notifications` | `jdk.JavaMonitorNotify` |
+| `_sync_Inflations` | `jdk.JavaMonitorInflate` |
+| `_sync_Deflations` | `jdk.JavaMonitorDeflate` |
+| `_sync_MonExtant` | `jdk.JavaMonitorStatistics` |
+| `_sync_FutileWakeups` | No designated replacement |
 
-Với heap usage và dữ liệu quản trị, dùng JMX/MXBeans hoặc JFR thay cho việc đọc PerfData trực tiếp. JFR phù hợp để phân tích sự kiện theo thời gian và stack trace; MXBeans phù hợp cho metric trạng thái hiện tại và polling định kỳ.
+For heap usage and management data, use JMX/MXBeans or JFR instead of reading PerfData directly. JFR suits time-ordered event analysis and stack traces; MXBeans suit current-state metrics and periodic polling.
 
-Không giả định mọi counter cũ đều có metric thay thế tương đương. Nếu một counter không có replacement, hãy xác định câu hỏi vận hành thực sự cần trả lời rồi thiết kế metric cấp ứng dụng hoặc instrumentation khác.
+Do not assume every legacy counter has an equivalent metric. When a counter has no replacement, clarify the actual operational question being asked and design an application-level metric or alternative instrumentation.
 
-## 10. Sửa JVM flags và logging đã obsolete
+## 10. Fixing Obsolete JVM Flags and Logging
 
-### 10.1. VFORK trên Linux
+### 10.1. `VFORK` on Linux
 
-JDK 25 đã deprecated VFORK; JDK 27 loại bỏ cơ chế này. Hãy bỏ cấu hình launch mechanism cũ và dùng mặc định POSIX_SPAWN. Chỉ chọn FORK nếu đã có lý do tương thích được kiểm thử.
+JDK 25 deprecated `VFORK`; JDK 27 removes this mechanism. Remove the old launch mechanism setting and use default `POSIX_SPAWN`. Choose `FORK` only if a tested compatibility reason exists.
 
 ### 10.2. JVMCI/Graal JIT
 
-JDK 27 loại bỏ JVMCI tích hợp trong HotSpot của Oracle JDK, các module JVMCI/Graal liên quan và cờ có tên chứa JVMCI, bao gồm UseGraalJIT.
+JDK 27 removes built-in HotSpot JVMCI in Oracle JDK, related JVMCI/Graal modules, and flags containing `JVMCI`, including `UseGraalJIT`.
 
-Nếu ứng dụng phụ thuộc Graal JIT:
+If an application depended on Graal JIT:
 
-- Đánh giá lại hiệu năng với C2 compiler mặc định của HotSpot.
-- Nếu Graal compiler là yêu cầu bắt buộc, chọn một bản phân phối GraalVM có hỗ trợ rõ ràng cho JDK baseline mà dự án định chạy; kiểm tra lịch phát hành và vòng đời hỗ trợ của vendor. Tại thời điểm 27/11/2026, lịch phát hành GraalVM công bố nhánh feature 25.x; không giả định bản đó là runtime thay thế trực tiếp cho JDK 27.
-- Không giả định một module jdk.graal.compiler có thể được mang từ JDK cũ sang JDK 27.
+- Re-evaluate performance with HotSpot's default C2 compiler.
+- If the Graal compiler is mandatory, pick a GraalVM distribution explicitly supporting your target baseline JDK; check the vendor's release calendar and support lifecycle. As of 27/11/2026, the GraalVM release calendar lists the 25.x feature line; do not assume it is a drop-in runtime replacement for JDK 27.
+- Do not assume a `jdk.graal.compiler` module can be carried from an older JDK into JDK 27.
 
-### 10.3. Launcher options
+### 10.3. Launcher Options
 
-| Cờ cũ | Hành động |
+| Legacy Flag | Action |
 |---|---|
-| noverify, Xverify:none | Xóa; không có replacement |
-| verifyremote | Dùng Xverify:remote nếu chế độ này thực sự cần |
-| noclassgc | Dùng Xnoclassgc nếu đã chứng minh cần giữ class không unload |
+| `noverify`, `Xverify:none` | Remove; no replacement |
+| `verifyremote` | Use `Xverify:remote` if this mode is genuinely needed |
+| `noclassgc` | Use `Xnoclassgc` if keeping classes unloaded is proven necessary |
 
-Không tắt verifier để che lỗi bytecode. Nếu một agent hoặc bytecode generator sinh class không hợp lệ, cập nhật agent/generator thay vì tắt kiểm tra.
+Do not disable the verifier to mask bytecode errors. If an agent or bytecode generator produces invalid classes, update the agent/generator rather than disabling verification.
 
-### 10.4. Chuyển sang Unified Logging
+### 10.4. Migrating to Unified Logging
 
-JDK 27 loại bỏ một số tracing flags đã được thay thế từ lâu bằng Unified Logging:
+JDK 27 removes several legacy tracing flags long superseded by Unified Logging:
 
-| Tracing flag cũ | Cấu hình còn hỗ trợ |
+| Legacy Tracing Flag | Supported Configuration |
 |---|---|
-| TraceClassLoading | -Xlog:class+load=info |
-| TraceClassUnloading | -Xlog:class+unload=info |
-| TraceExceptions | -Xlog:exceptions=info |
-| Xloggc:gc.log | -Xlog:gc:file=gc.log |
+| `TraceClassLoading` | `-Xlog:class+load=info` |
+| `TraceClassUnloading` | `-Xlog:class+unload=info` |
+| `TraceExceptions` | `-Xlog:exceptions=info` |
+| `Xloggc:gc.log` | `-Xlog:gc:file=gc.log` |
 
-Ví dụ ghi GC log có xoay vòng file:
+Example rotating GC log configuration:
 
 ```bash
 java '-Xlog:gc*=info:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M' -jar application.jar
 ```
 
-Nếu parser cũ đọc format log riêng của GC, hãy cập nhật parser theo Unified Logging tags và decorators; không chỉ thay flag mà giữ nguyên giả định về format cũ.
+If legacy parsers read custom GC log formats, update the parsers for Unified Logging tags and decorators; do not just swap the flag while keeping old format assumptions.
 
-## 11. Thay đổi hành vi: locale, charset và timezone
+## 11. Behavioral Changes: Locale, Charset, and Timezone
 
-Một ứng dụng có thể không ném exception nhưng vẫn trả về chuỗi hoặc thời điểm khác trước.
+An application may throw no exceptions yet return different strings or timestamps than before.
 
-### Charset mặc định
+### Default Charset
 
-Từ JDK 18, UTF-8 là default charset trên mọi hệ điều hành. Ứng dụng nâng từ JDK 17 trở về trước có thể thay đổi cách đọc/ghi file nếu trước đây phụ thuộc code page của máy.
+Since JDK 18, UTF-8 is the default charset across all operating systems. Applications upgrading from JDK 17 or earlier may read/write files differently if they previously relied on the host code page.
 
-Chỉ định charset khi định dạng giao thức hoặc file yêu cầu một encoding cụ thể:
+Specify the charset when a protocol or file format requires a particular encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -311,15 +311,15 @@ byte[] bytes = Files.readAllBytes(Path.of("input.txt"));
 String content = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-Với text protocol, config file và file được trao đổi giữa hệ thống, hãy chỉ định charset rõ ràng thay vì dựa vào default của host.
+For text protocols, config files, and cross-system files, specify charsets explicitly rather than relying on host defaults.
 
-### Locale và định dạng ngày/tiền tệ
+### Locale and Date/Currency Formatting
 
-CLDR là nguồn locale data mặc định của Java. Phiên bản CLDR thay đổi theo JDK release; JDK 25 dùng CLDR 47, JDK 27 dùng CLDR 48.2. Format ngày, số, tiền tệ, tên quốc gia hoặc cách parse có thể thay đổi.
+CLDR is Java's default locale data source. CLDR versions change across JDK releases; JDK 25 uses CLDR 47, while JDK 27 uses CLDR 48.2. Date, number, currency formatting, country names, or parsing may change.
 
-Property `java.locale.useOldISOCodes` không còn tác dụng từ JDK 25 và bị loại bỏ trong JDK 27. Nếu dữ liệu tích hợp còn dùng mã ngôn ngữ ISO cũ cho Hebrew, Indonesian hoặc Yiddish, cập nhật dữ liệu sang mã hiện hành `he`, `id` và `yi`; không giữ property cũ trong launcher.
+The `java.locale.useOldISOCodes` property has had no effect since JDK 25 and is removed in JDK 27. If integration data still uses legacy ISO language codes for Hebrew, Indonesian, or Yiddish, update data to the current codes `he`, `id`, and `yi`; do not keep the old property in launchers.
 
-Nếu kết quả là dữ liệu nghiệp vụ, hãy truyền Locale rõ ràng và dùng formatter có pattern đã được định nghĩa:
+When outputs represent business data, pass an explicit `Locale` and use formatters with defined patterns:
 
 ```java
 import java.text.NumberFormat;
@@ -329,85 +329,85 @@ NumberFormat format =
     NumberFormat.getCurrencyInstance(Locale.forLanguageTag("vi-VN"));
 ```
 
-Không so sánh chuỗi format phụ thuộc locale như thể đó là định dạng lưu trữ ổn định. Với dữ liệu máy đọc, dùng định dạng chuẩn hóa; với hiển thị, kiểm thử theo locale mục tiêu.
+Do not assert on locale-dependent formatted strings as if they were stable storage formats. For machine-readable data, use standardized formats; for display, test against the target locale.
 
-### Timezone database
+### Timezone Database
 
-JDK mang theo dữ liệu IANA timezone và dữ liệu này được cập nhật theo release. JDK 25, JDK 27 và các bản cập nhật của JDK 27 có thể chứa các phiên bản timezone khác nhau.
+The JDK bundles IANA timezone data, which updates across releases. JDK 25, JDK 27, and JDK 27 updates can bundle different timezone database versions.
 
-Kiểm tra các nghiệp vụ phụ thuộc giờ mùa hè, lịch sử múi giờ, ngày chuyển đổi và thời điểm nửa đêm tại địa phương. Dùng ZoneId có tên vùng thay cho offset cố định khi nghiệp vụ gắn với timezone địa lý.
+Test business logic sensitive to daylight saving time, timezone history, transition dates, and local midnight. Use region-named `ZoneId` values instead of fixed offsets when logic is tied to geographic time zones.
 
-## 12. Thay đổi networking và security cần kiểm thử
+## 12. Networking and Security Changes Requiring Testing
 
-### HTTP server tích hợp
+### Built-in HTTP Server
 
-Trong JDK 27, com.sun.net.httpserver.HttpServer đổi cách so khớp context path từ string-prefix sang path-prefix. Ví dụ context /foo khớp /foo, /foo/ và /foo/bar, nhưng không khớp /foobar.
+In JDK 27, `com.sun.net.httpserver.HttpServer` changes context path matching from string-prefix to path-prefix. For instance, context `/foo` matches `/foo`, `/foo/`, and `/foo/bar`, yet no longer matches `/foobar`.
 
-Nếu ứng dụng dùng HttpServer, hãy kiểm thử route gần nhau, route có dấu / cuối và route có segment tương tự. Không dựa vào behavior string-prefix cũ để định tuyến hoặc kiểm soát truy cập.
+If the application uses `HttpServer`, test adjacent routes, trailing slashes, and routes with similar prefix segments. Do not rely on old string-prefix behavior for routing or access control.
 
-### TLS, truststore và crypto provider
+### TLS, Truststores, and Crypto Providers
 
-JDK release có thể cập nhật TLS algorithms, security properties, CA certificates và provider implementation.
+JDK releases can update TLS algorithms, security properties, CA certificates, and provider implementations.
 
-Một số trường hợp cần kiểm tra:
+Key cases to test:
 
-- JDK 25 loại bỏ một số root certificate đã hết hạn hoặc không còn sử dụng khỏi cacerts.
-- Một số SecretKeyFactory PBE implementation của SunPKCS11 bị loại bỏ trong JDK 25 do cách biểu diễn key encoding không nhất quán với SunJCE.
-- JDK 27 bổ sung hybrid post-quantum key exchange cho TLS 1.3 trong JSSE; cần kiểm thử với proxy, load balancer và peer TLS trong hệ thống.
+- JDK 25 removed several expired or discontinued root certificates from `cacerts`.
+- Several `SunPKCS11` PBE `SecretKeyFactory` implementations were removed in JDK 25 due to key encoding inconsistencies with `SunJCE`.
+- JDK 27 adds hybrid post-quantum key exchange for TLS 1.3 in JSSE; test with proxies, load balancers, and TLS peers in the environment.
 
-Khi handshake hoặc thao tác HSM thất bại, thu thập TLS handshake diagnostics, provider name, algorithm và certificate chain. Cập nhật truststore hoặc provider theo yêu cầu bảo mật hiện tại. Không khôi phục một CA đã hết hạn hoặc nới lỏng disabledAlgorithms chỉ để làm cho kết nối cũ tiếp tục chạy.
+When handshakes or HSM operations fail, collect TLS handshake diagnostics, provider names, algorithms, and certificate chains. Update truststores or providers per current security requirements. Do not re-add expired CAs or weaken `disabledAlgorithms` merely to keep old connections running.
 
-## 13. Thay đổi mặc định có thể ảnh hưởng hiệu năng
+## 13. Default Changes That Can Affect Performance
 
-JDK 27 thay đổi một số mặc định của HotSpot:
+JDK 27 changes several HotSpot defaults:
 
-- G1 trở thành garbage collector mặc định trong mọi môi trường.
-- Compact object headers được bật mặc định.
-- UseCompressedClassPointers trở thành obsolete; class pointers luôn được nén trong object.
+- G1 becomes the default garbage collector in all environments.
+- Compact object headers are enabled by default.
+- `UseCompressedClassPointers` becomes obsolete; class pointers are always compressed in objects.
 
-Những thay đổi này có thể ảnh hưởng heap footprint, pause, throughput, native agent, profiler và công cụ phân tích heap. Một ứng dụng có thể chạy đúng chức năng nhưng có hiệu năng khác trước.
+These changes can affect heap footprint, pauses, throughput, native agents, profilers, and heap analysis tools. An application may stay functionally correct yet exhibit different performance characteristics.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Ghi baseline latency, throughput, allocation rate, heap committed/used và GC pause trên JDK cũ.
-2. Chạy cùng workload trên JDK mới với mặc định của runtime.
-3. So sánh CPU, GC, memory, safepoint và latency p95/p99.
-4. Kiểm tra native agent/JVMTI/profiler không dựa vào layout object nội bộ.
-5. Chỉ điều chỉnh collector hoặc object-header option khi có dữ liệu tái lập.
+1. Capture baseline latency, throughput, allocation rate, heap committed/used, and GC pauses on the older JDK.
+2. Run the same workload on the new JDK with runtime defaults.
+3. Compare CPU, GC, memory, safepoints, and p95/p99 latency.
+4. Confirm native agents/JVMTI/profilers do not depend on internal object layout.
+5. Tune collector or object-header options only with reproducible data.
 
-Không dùng object header layout hoặc offset nội bộ làm contract của ứng dụng. Nếu native code cần truy cập object, dùng JNI/FFM và API được hỗ trợ thay vì tự giả định cấu trúc heap.
+Do not treat object header layouts or internal offsets as an application contract. If native code must access objects, use JNI/FFM and supported APIs instead of assuming heap structure.
 
-## 14. Lỗi build, bytecode và preview/incubator
+## 14. Build, Bytecode, and Preview/Incubator Errors
 
-### Dùng --release để khóa API target
+### Use `--release` to Pin the API Target
 
-Khi compiler mới hơn runtime triển khai, dùng --release để khóa language level, class file target và Java SE API tương ứng:
+When the compiler is newer than the deployment runtime, use `--release` to pin language level, class-file target, and Java SE APIs:
 
 ```bash
 javac --release 25 -d out src/com/example/*.java
 ```
 
-Trong Maven/Gradle, cấu hình toolchain/compiler release nhất quán cho compile, test và packaging. Không chỉ đặt sourceCompatibility mà quên target runtime hoặc dependency bytecode.
+In Maven/Gradle, configure toolchains/compiler release consistently across compile, test, and packaging. Do not set only `sourceCompatibility` while forgetting runtime target or dependency bytecode.
 
-### Kiểm tra class file version
+### Checking Class-File Versions
 
-Nếu gặp UnsupportedClassVersionError:
+If `UnsupportedClassVersionError` occurs:
 
-1. Kiểm tra runtime thực tế bằng java -version.
-2. Kiểm tra compiler/build tool đã dùng JDK nào.
-3. Xem major version bằng javap -verbose.
-4. Biên dịch lại bằng --release phù hợp hoặc nâng runtime theo baseline được hỗ trợ.
-5. Kiểm tra mọi dependency JAR, agent và plugin có class file mới hơn runtime không.
+1. Check the actual runtime with `java -version`.
+2. Check which JDK the compiler/build tool used.
+3. Inspect major version with `javap -verbose`.
+4. Recompile with the proper `--release` or upgrade the runtime to a supported baseline.
+5. Check every dependency JAR, agent, and plugin for class files newer than the runtime.
 
-### Preview và incubator không phải API ổn định
+### Preview and Incubator Features Are Not Stable APIs
 
-Preview class file gắn với release mà nó được biên dịch; không giả định class file preview của JDK 25 chạy được trên JDK 26/27. Incubator module cũng có thể đổi API hoặc bị loại bỏ giữa các release.
+Preview class files are bound to the release in which they were compiled; do not assume preview class files from JDK 25 run on JDK 26/27. Incubator modules can also change APIs or be removed between releases.
 
-Với ứng dụng production và thư viện dùng chung, ưu tiên API final. Nếu dự án thử nghiệm preview/incubator, pin đúng JDK, compile/run với đúng flags, cô lập dependency và có kế hoạch bỏ hoặc cập nhật khi nâng release. Không bật --enable-preview toàn cục để chữa lỗi tương thích.
+For production applications and shared libraries, prefer final APIs. If a project experiments with preview/incubator features, pin the exact JDK, compile/run with matching flags, isolate the dependency, and plan to remove or update it upon release upgrades. Do not enable `--enable-preview` globally to fix compatibility errors.
 
-## 15. Ví dụ thay cooperative cancellation cho Thread.stop
+## 15. Example: Replacing `Thread.stop` with Cooperative Cancellation
 
-Khi tác vụ cần dừng, dùng interruption và cho phép code thoát an toàn:
+When a task must stop, use interruption and let code exit cleanly:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -425,23 +425,23 @@ public class WorkerExample {
                 }
             });
 
-            // Khi cần hủy:
+            // When cancellation is needed:
             task.cancel(true);
             executor.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 
     private static void doOneUnitOfWork() {
-        // Thực hiện một phần công việc có thể kết thúc an toàn.
+        // Execute one unit of work that can terminate safely.
     }
 }
 ```
 
-Trong code thực tế, xử lý InterruptedException bằng cách phục hồi interrupt status khi cần và giải phóng resource trong finally hoặc try-with-resources. Tác vụ phải kiểm tra interrupt ở điểm an toàn; không giả định JVM có thể cưỡng bức dừng bất kỳ đoạn code nào mà vẫn giữ được invariant.
+In production code, handle `InterruptedException` by restoring interrupt status when needed and releasing resources in `finally` or try-with-resources. Tasks must check interruption at safe points; do not assume the JVM can forcibly kill arbitrary code while keeping invariants intact.
 
-## 16. Ví dụ thay finalization bằng quản lý vòng đời tường minh
+## 16. Example: Replacing Finalization with Explicit Lifecycle Management
 
-Đối với resource như file, socket, database connection hoặc native memory, dùng AutoCloseable và try-with-resources:
+For resources such as files, sockets, database connections, or native memory, use `AutoCloseable` and try-with-resources:
 
 ```java
 public final class DataSession implements AutoCloseable {
@@ -451,14 +451,14 @@ public final class DataSession implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("Session is closed");
         }
-        // Thực hiện công việc.
+        // Perform work.
     }
 
     @Override
     public void close() {
         if (!closed) {
             closed = true;
-            // Giải phóng resource tường minh.
+            // Release resources explicitly.
         }
     }
 }
@@ -468,75 +468,75 @@ try (DataSession session = new DataSession()) {
 }
 ```
 
-Cleaner chỉ phù hợp như lớp bảo vệ cuối cùng khi resource có thể bị bỏ quên; nó không thay thế quy trình đóng resource xác định. Với executor, gọi shutdown và chờ hoàn tất hoặc dùng ExecutorService trong try-with-resources trên JDK hỗ trợ.
+`Cleaner` is appropriate only as a last-resort safety net when a resource might be forgotten; it does not replace deterministic resource closing. For executors, call `shutdown` and await termination or use `ExecutorService` in try-with-resources on supporting JDKs.
 
-## 17. Ma trận lỗi nâng cấp và hành động đầu tiên
+## 17. Upgrade Error Matrix and First Actions
 
-| Triệu chứng | Nhóm lỗi ưu tiên | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Priority Error Group | First Check | Remediation Direction |
 |---|---|---|---|
-| cannot find symbol | Source/API | Release notes, compile classpath, module graph | Thay API bị xóa hoặc nâng dependency |
-| NoSuchMethodError | Binary/linkage | Dependency tree và class được nạp | Đồng bộ compile/runtime versions, rebuild |
-| UnsupportedClassVersionError | Bytecode target | java -version, javap -verbose | Dùng --release hoặc nâng runtime |
-| InaccessibleObjectException | Encapsulation | Stack trace, thư viện reflection | Nâng/thay library; mở package có giới hạn chỉ tạm thời |
-| IllegalArgumentException khi tạo UDP | Behavioral/API | Constructor Socket với stream=false | Dùng DatagramSocket |
-| JVM không khởi động, Unrecognized VM option | Launcher/config | JVM arguments trong script/container | Xóa hoặc chuyển sang option hiện hành |
-| Warning final field mutation | Reflection/security | --illegal-final-field-mutation=debug, JFR | Nâng/thay thư viện, thử deny |
-| GC/monitor dashboard mất số liệu | Observability | PerfData reader, sun.rt._sync* | Chuyển sang JFR/JMX/MXBeans |
-| Date/currency parse hoặc format khác | Behavioral/locale | Locale, CLDR, timezone data | Truyền Locale/ZoneId/format rõ ràng, cập nhật test |
-| TLS/HSM handshake thất bại | Security/provider | Certificate chain, provider, algorithm | Cập nhật truststore/provider và kiểm thử peer |
-| p99/heap/CPU thay đổi | Performance/defaults | GC, object header, JIT, CPU quota | So sánh cùng workload, đo rồi mới tune |
+| `cannot find symbol` | Source/API | Release notes, compile classpath, module graph | Replace removed API or upgrade dependency |
+| `NoSuchMethodError` | Binary/linkage | Dependency tree and loaded class | Align compile/runtime versions, rebuild |
+| `UnsupportedClassVersionError` | Bytecode target | `java -version`, `javap -verbose` | Use `--release` or upgrade runtime |
+| `InaccessibleObjectException` | Encapsulation | Stack trace, reflecting library | Upgrade/replace library; scope package opens temporarily only |
+| `IllegalArgumentException` creating UDP | Behavioral/API | `Socket` constructor with `stream=false` | Use `DatagramSocket` |
+| JVM fails to start, `Unrecognized VM option` | Launcher/config | JVM arguments in scripts/containers | Remove or switch to current option |
+| `final`-field mutation warning | Reflection/security | `--illegal-final-field-mutation=debug`, JFR | Upgrade/replace library, test deny |
+| GC/monitor dashboards lose metrics | Observability | PerfData reader, `sun.rt._sync*` | Migrate to JFR/JMX/MXBeans |
+| Date/currency parse or format differs | Behavioral/locale | Locale, CLDR, timezone data | Pass explicit `Locale`/`ZoneId`/format, update tests |
+| TLS/HSM handshake fails | Security/provider | Certificate chain, provider, algorithm | Update truststore/provider and test peer |
+| p99/heap/CPU shifts | Performance/defaults | GC, object headers, JIT, CPU quota | Compare identical workloads, measure before tuning |
 
-## 18. Kế hoạch kiểm thử và rollout
+## 18. Testing and Rollout Plan
 
-Một migration có thể được chia thành các cổng kiểm tra:
+A migration can be divided into verification gates:
 
-### Gate 1 — Tĩnh
+### Gate 1 — Static
 
-- jdeps --jdk-internals không còn dependency internal chưa có kế hoạch xử lý.
-- jdeprscan --for-removal đã được phân loại theo owner và deadline.
-- JAR, module descriptor, agents và JVM flags đã được kiểm kê.
-- Không còn preview class file ngoài phạm vi project thử nghiệm được pin JDK.
+- `jdeps --jdk-internals` has no unresolved internal dependencies lacking a remediation plan.
+- `jdeprscan --for-removal` findings are triaged with owners and deadlines.
+- JARs, module descriptors, agents, and JVM flags are inventoried.
+- No preview class files remain outside JDK-pinned experimental projects.
 
-### Gate 2 — Khởi động và liên kết
+### Gate 2 — Startup and Linking
 
-- Ứng dụng khởi động trên JDK đích.
-- Không còn warning về option obsolete, internal reflection hoặc final-field mutation chưa được xử lý.
-- Các service loader, JNI/FFM, agent và framework được load đúng.
-- Test runner và production launcher dùng cùng bộ flags đã kiểm soát.
+- Application starts on the target JDK.
+- No unaddressed warnings remain for obsolete options, internal reflection, or `final`-field mutation.
+- Service loaders, JNI/FFM, agents, and frameworks load cleanly.
+- Test runners and production launchers use the same controlled flag set.
 
-### Gate 3 — Hành vi và bảo mật
+### Gate 3 — Behavior and Security
 
-- Test route HTTP, locale, charset, timezone, serialization và dữ liệu biên.
-- Test TLS handshake, trust chain, HSM/provider và certificate rotation.
-- Test cancellation, resource cleanup, reflection và module access.
-- Test API integrations với peer/agent bên ngoài.
+- Test HTTP routes, locale, charset, timezone, serialization, and boundary inputs.
+- Test TLS handshakes, trust chains, HSM/providers, and certificate rotation.
+- Test cancellation, resource cleanup, reflection, and module access.
+- Test API integrations with external peers/agents.
 
-### Gate 4 — Hiệu năng và vận hành
+### Gate 4 — Performance and Operations
 
-- So sánh latency p50/p95/p99, throughput, CPU, heap, GC và startup.
-- Ghi JFR để phân tích CPU, allocation, lock và thread.
-- Kiểm tra dashboards/alerts sau khi chuyển monitoring từ internal counters.
-- Canary trước khi mở rộng; giữ artifact và JDK cũ để rollback trong thời gian được phê duyệt.
+- Compare p50/p95/p99 latency, throughput, CPU, heap, GC, and startup.
+- Capture JFR to inspect CPU, allocations, locks, and threads.
+- Verify dashboards/alerts after migrating monitoring off internal counters.
+- Canary before expanding; retain previous artifacts and JDK for rollback within the approved window.
 
-## 19. Checklist trước khi chốt nâng cấp
+## 19. Pre-Sign-Off Upgrade Checklist
 
-- [ ] Đã ghi rõ vendor, JDK full version/build, OS, architecture và container image.
-- [ ] Đã phân loại vấn đề source, binary, behavioral, launch, security và performance.
-- [ ] Đã chạy ứng dụng trên JDK đích trước khi biên dịch lại.
-- [ ] Đã cập nhật framework, build tool, agent và dependency.
-- [ ] Đã chạy jdeps --jdk-internals trên ứng dụng và thư viện liên quan.
-- [ ] Đã chạy jdeprscan --release 27 -l --for-removal.
-- [ ] Đã dùng --release và xác nhận class file target.
-- [ ] Đã loại bỏ dependency internal JDK API và reflection không được hỗ trợ.
-- [ ] Đã thay các API/cờ bị loại bỏ bằng lựa chọn còn được hỗ trợ.
-- [ ] Đã xử lý final-field mutation và kiểm tra bằng chế độ deny.
-- [ ] Đã chuyển monitoring sang JFR/JMX khi PerfData hoặc internal counters không còn phù hợp.
-- [ ] Đã kiểm thử locale, charset, timezone, TLS, provider và HTTP routing.
-- [ ] Đã đo lại G1, compact object headers, heap và latency trên workload đại diện.
-- [ ] Đã xác nhận vendor runtime và bản cập nhật đang dùng còn được hỗ trợ.
-- [ ] Đã có canary, rollback plan và tiêu chí dừng rollout.
+- [ ] Recorded vendor, full JDK version/build, OS, architecture, and container image.
+- [ ] Categorized issues across source, binary, behavioral, launch, security, and performance.
+- [ ] Ran the application on the target JDK before recompiling.
+- [ ] Updated frameworks, build tools, agents, and dependencies.
+- [ ] Ran `jdeps --jdk-internals` on the application and relevant libraries.
+- [ ] Ran `jdeprscan --release 27 -l --for-removal`.
+- [ ] Used `--release` and verified the class-file target.
+- [ ] Removed internal JDK API dependencies and unsupported reflection.
+- [ ] Replaced removed APIs/flags with supported alternatives.
+- [ ] Resolved `final`-field mutations and tested in `deny` mode.
+- [ ] Migrated monitoring to JFR/JMX where PerfData or internal counters no longer apply.
+- [ ] Tested locale, charset, timezone, TLS, providers, and HTTP routing.
+- [ ] Re-measured G1, compact object headers, heap, and latency on representative workloads.
+- [ ] Confirmed the target vendor runtime and update release remain supported.
+- [ ] Prepared canary, rollback plan, and rollout halt criteria.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Oracle JDK Migration Guide, Release 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html)
 2. [Oracle JDK Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html)

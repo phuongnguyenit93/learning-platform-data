@@ -1,69 +1,69 @@
-# Kiểm tra dependency, compiler plugin và công cụ bytecode — Kiểm chứng API Java 11+
+# Checking Dependencies, Compiler Plugins, and Bytecode Tools — Java 11+ API Verification
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Khi một dự án tuyên bố **“hỗ trợ Java 11”**, việc chương trình **biên dịch thành công trên JDK mới** hoặc có file `.class` mang version Java 11 **chưa đủ chứng minh** ứng dụng thật sự chạy được trên Java 11.
+When a project claims **"Java 11 support"**, the fact that the program **compiles successfully on a newer JDK** or produces `.class` files with the Java 11 version **is not enough to prove** the application actually runs on Java 11.
 
-Có ít nhất ba lớp độc lập phải kiểm chứng:
+There are at least three independent layers to verify:
 
-1. **Nguồn Java và API nền tảng:** source code có dùng cú pháp hoặc Java SE APIs xuất hiện sau Java 11 không? Hãy kiểm tra bằng `javac --release 11`.
-2. **Dependency, compiler plugin và build-time tools:** tất cả thư viện trực tiếp, phụ thuộc bắc cầu, plugin, annotation processors, test tools và bytecode transformers có tương thích với JDK chạy build và JDK chạy ứng dụng không? Phiên bản nào thực sự được resolve?
-3. **Classfile và runtime behavior:** các class trong application artifact, transitive JAR, shaded/fat JAR, multi-release JAR và generated classes có major version và API phù hợp với môi trường runtime dự kiến không? Có lỗi linkage, reflection, module access hoặc ServiceLoader lúc chạy không?
+1. **Java source and platform APIs:** does the source code use syntax or Java SE APIs introduced after Java 11? Verify this with `javac --release 11`.
+2. **Dependencies, compiler plugins, and build-time tools:** are all direct libraries, transitive dependencies, plugins, annotation processors, test tools, and bytecode transformers compatible with the JDK running the build and the JDK running the application? Which versions are actually resolved?
+3. **Classfile and runtime behavior:** do the classes in the application artifact, transitive JARs, shaded/fat JARs, multi-release JARs, and generated classes have the major version and APIs compatible with the intended runtime environment? Are there linkage, reflection, module access, or ServiceLoader errors at runtime?
 
-Ví dụ quan trọng đã kiểm chứng trên JDK mới:
+An important example verified on a newer JDK:
 
 ```text
 App.class    : major 55  (Java 11 bytecode)
 Library.class: major 61  (Java 17 bytecode)
 
-App vẫn có thể được javac --release 11 biên dịch thành công
-khi trỏ vào Library.class được compiler mới hiểu.
+App can still be compiled successfully by javac --release 11
+when pointing to Library.class understood by the newer compiler.
 
-=> Runtime Java 11 vẫn không thể nạp Library.class major 61.
+=> Java 11 runtime still cannot load major 61 Library.class.
 ```
 
-Do đó, **`--release 11` bảo vệ API nền tảng mà source Java sử dụng, nhưng không tự biến các third-party JAR thành thư viện tương thích Java 11**.
+Therefore, **`--release 11` protects the platform APIs used by Java source, yet does not automatically turn third-party JARs into Java 11-compatible libraries**.
 
-Bài này hướng dẫn kiểm chứng thực tế với **Maven, Gradle, javac, javap, jar, jdeps, jdeprscan**, giải thích vai trò của compiler plugins và bytecode tools như **ASM, Byte Buddy, JaCoCo**, đồng thời xây một checklist CI có thể dùng tiếp cho các phiên bản Java hiện đại.
+This lesson guides practical verification with **Maven, Gradle, javac, javap, jar, jdeps, jdeprscan**, explains the role of compiler plugins and bytecode tools such as **ASM, Byte Buddy, JaCoCo**, and builds a CI checklist usable across modern Java versions.
 
-**Phạm vi phiên bản:** mục tiêu tương thích **Java 11**, nhưng dùng JDK mới để build khi thích hợp. Chỉ giới thiệu công cụ và quy tắc vẫn áp dụng hiện nay; những flags cũ hoặc hack nội bộ không được xem là cách kiểm chứng chính.
+**Version scope:** compatibility target is **Java 11**, while using a newer JDK for builds when appropriate. Only tools and rules that still apply today are presented; old flags or internal hacks are not considered valid primary verification methods.
 
-## 2. Định nghĩa rõ “tương thích” trước khi chọn công cụ
+## 2. Clearly define "compatible" before choosing tools
 
-### 2.1. Compile JDK, target release và runtime JDK
+### 2.1. Compile JDK, target release, and runtime JDK
 
-| Thành phần | Nó quyết định điều gì? | Ví dụ |
+| Component | What does it determine? | Example |
 | --- | --- | --- |
-| **Build JVM** | JVM đang chạy Maven/Gradle/plugins | JDK 24 |
-| **Compiler JDK / toolchain** | `javac` thực sự dùng để biên dịch source | JDK 24 |
-| **Language/API target** | Cú pháp và Java SE APIs được cho phép | `--release 11` |
-| **Output classfile** | Major/minor version của bytes đã tạo | Major 55 |
-| **Dependency bytecode** | Version các class của thư viện được nạp | Có thể là 55, 61, 65... |
-| **Runtime JVM** | JVM thực chạy ứng dụng/đơn vị triển khai | JDK 11 |
-| **Instrumentation JVM/tools** | Agent/compiler plugin xử lý classfile với khả năng riêng | JaCoCo/ASM/Byte Buddy phiên bản tương thích |
+| **Build JVM** | JVM running Maven/Gradle/plugins | JDK 24 |
+| **Compiler JDK / toolchain** | `javac` actually used to compile source | JDK 24 |
+| **Language/API target** | Syntax and Java SE APIs permitted | `--release 11` |
+| **Output classfile** | Major/minor version of generated bytes | Major 55 |
+| **Dependency bytecode** | Class version of loaded libraries | Could be 55, 61, 65... |
+| **Runtime JVM** | JVM actually executing the application/deployment unit | JDK 11 |
+| **Instrumentation JVM/tools** | Agents/compiler plugins processing classfiles with their own capabilities | Compatible JaCoCo/ASM/Byte Buddy versions |
 
-Những số này **không tự động trùng nhau**. Dùng Maven trên JDK 24 nhưng xuất Java 11 bytecode là một cấu hình hợp lệ. Nhưng nếu deployment chỉ có **JRE/JDK 11**, runtime vẫn phải đọc được **mọi class mà nó nạp**, kể cả thư viện và mã sinh.
+These numbers **do not automatically match**. Running Maven on JDK 24 while emitting Java 11 bytecode is a valid setup. However, if deployment only has **JRE/JDK 11**, the runtime must still be able to read **every class it loads**, including libraries and generated code.
 
-**Không nhầm “Maven chạy trên JDK 24” thành “ứng dụng bắt buộc Java 24”**, hoặc “sourceCompatibility=11” thành “mọi dependency chạy được trên Java 11”.
+**Do not confuse "Maven runs on JDK 24" with "the application requires Java 24"**, or "sourceCompatibility=11" with "every dependency runs on Java 11".
 
-### 2.2. Các cấp độ xác minh
+### 2.2. Verification levels
 
-| Kết quả kiểm tra | Đã chứng minh | Chưa chứng minh |
+| Check result | Proven | Not yet proven |
 | --- | --- | --- |
-| `javac --release 11` thành công | Source không dùng Java SE API/cú pháp sau Java 11 mà compiler kiểm tra được | Dependencies và runtime reflection/linkage đều an toàn |
-| `javap -verbose` báo major 55 | Một classfile có format Java 11 | Runtime APIs, tất cả class khác và behavior đều đúng |
-| `jdeps --jdk-internals` không có cảnh báo | Không phát hiện static dependencies tới JDK internals trong phạm vi quét | Không có reflection, dynamic class loading hay mọi API lỗi |
-| Dependency tree đã resolve | Biết artifact và versions được lựa chọn | Mọi artifact compatible/security-safe |
-| Maven/Gradle build xanh | Build tasks đã chạy thành công | Ứng dụng chạy tốt trên Java 11, nếu tests chỉ chạy JDK mới |
-| Test thật bằng JDK 11 thành công | Những code paths trong tests chạy trên JVM 11 | Mọi integration path, OS/native dependency, cấu hình prod đều đúng |
+| `javac --release 11` succeeds | Source does not use post-Java 11 Java SE APIs/syntax detectable by the compiler | Dependencies and runtime reflection/linkage are safe |
+| `javap -verbose` reports major 55 | One classfile has the Java 11 format | Runtime APIs, all other classes, and behavior are correct |
+| `jdeps --jdk-internals` has no warnings | No static dependencies on JDK internals detected in scanned scope | No reflection, dynamic class loading, or other API failures |
+| Resolved dependency tree | Exact artifacts and versions selected are known | Every artifact is compatible/security-safe |
+| Green Maven/Gradle build | Build tasks ran successfully | Application runs well on Java 11, if tests only ran on a newer JDK |
+| Real tests on JDK 11 succeed | Code paths exercised in tests work on JVM 11 | All integration paths, OS/native deps, prod configs are valid |
 
-**Chiến lược đúng là nhiều lớp kiểm tra, không phải chọn một lệnh duy nhất.**
+**The right strategy is layered verification, not picking a single command.**
 
-## 3. Classfile version: dấu hiệu đầu tiên cần đọc
+## 3. Classfile version: the first signal to read
 
-### 3.1. Mapping thường gặp
+### 3.1. Common mappings
 
-Java classfile lưu `major_version` và `minor_version` trong header sau magic bytes `CAFEBABE`.
+A Java classfile stores `major_version` and `minor_version` in the header right after the `CAFEBABE` magic bytes.
 
 | Java release | Classfile major |
 | --- | ---: |
@@ -76,69 +76,69 @@ Java classfile lưu `major_version` và `minor_version` trong header sau magic b
 | Java 24 | 68 |
 | Java 25 | 69 |
 
-Công thức `major = release + 44` dùng cho những Java release hiện đại trong bảng, nhưng khi phân tích file thật cần dùng tool chuẩn thay vì suy đoán từ tên artifact.
+The formula `major = release + 44` applies to the modern Java releases in the table, yet when analyzing real files you should use standard tools instead of guessing from artifact names.
 
-Ví dụ:
+Example:
 
 ```bash
 javap -verbose ApiCheckDemo
 ```
 
-Đầu ra trọng tâm với class biên dịch theo Java 11:
+Key output for a class compiled for Java 11:
 
 ```text
 major version: 55
 ```
 
-Lưu ý: `javap` đọc **một class được chỉ định**. Nếu một JAR có 500 class, việc kiểm tra riêng main class **không chứng minh** cả 500 class đều có major ≤55. Phải kiểm tra tất cả những class có thể được nạp trong runtime Java 11, đặc biệt là các thư viện transitively resolved và mã được tạo/biến đổi sau compilation.
+Note: `javap` reads **a single specified class**. If a JAR has 500 classes, checking only the main class **does not prove** all 500 classes have major ≤55. You must inspect all classes that may be loaded in the Java 11 runtime, especially transitively resolved libraries and post-compilation generated/transformed code.
 
-### 3.2. Khi gặp UnsupportedClassVersionError
+### 3.2. When encountering UnsupportedClassVersionError
 
-Nếu runtime Java 11 gặp classfile major 61 (Java 17), lỗi thường ở dạng:
+If a Java 11 runtime encounters a major 61 (Java 17) classfile, the error usually takes the form:
 
 ```text
 java.lang.UnsupportedClassVersionError:
   ... has been compiled by a more recent version of the Java Runtime
 ```
 
-Đây là **mẫu lỗi minh họa**, không phải exception đã cố tình chạy trên JDK 11 trong bài test. Nó xảy ra khi JVM không hỗ trợ version class mà nó cần nạp.
+This is an **illustrative error pattern**, not an exception intentionally run on JDK 11 in our test. It occurs when the JVM does not support the class version it needs to load.
 
-**Cách chẩn đoán:**
+**How to diagnose:**
 
-1. Ghi chính xác tên class từ exception.
-2. Tìm JAR thực đang cung cấp class đó trên runtime classpath/module path.
-3. Kiểm tra bằng `javap -verbose -classpath library.jar package.ClassName`.
-4. So version classfile với runtime JDK đã triển khai.
-5. Chọn **bản thư viện còn hỗ trợ Java 11** hoặc thay runtime target theo chính sách ứng dụng.
-6. Không chỉnh sửa hai byte major trong classfile bằng hex editor để “ép chạy”. Bytecode có thể dùng features/APIs không có trên Java 11.
+1. Record the exact class name from the exception.
+2. Locate the actual JAR providing that class on the runtime classpath/module path.
+3. Inspect with `javap -verbose -classpath library.jar package.ClassName`.
+4. Compare the classfile version against the deployed runtime JDK.
+5. Select **a library version that still supports Java 11** or change the runtime target per application policy.
+6. Do not edit the two major bytes in the classfile with a hex editor to "force it to run". The bytecode may use features/APIs unavailable on Java 11.
 
-### 3.3. Minor version và preview features
+### 3.3. Minor version and preview features
 
-Những classfile dùng preview features có thể mang **minor version đặc biệt** và yêu cầu đúng JDK release/preview mode tương ứng. Một file major 55 với yêu cầu đặc biệt không có nghĩa nó tự động hợp lệ trên mọi Java 11 runtime.
+Classfiles using preview features can carry a **special minor version** and require the corresponding JDK release/preview mode. A major 55 file with special requirements does not mean it is automatically valid on every Java 11 runtime.
 
-**Đừng chỉ đọc major number rồi bỏ qua minor version và các classfile attributes.** Kiểm tra bằng `javap -verbose` và, nếu cần, một bytecode parser được bảo trì. Không dùng preview features làm chuẩn tương thích Java 11 production nếu chính sách deployment không hỗ trợ.
+**Do not read only the major number and ignore the minor version and classfile attributes.** Inspect with `javap -verbose` and, if needed, a maintained bytecode parser. Do not use preview features as a production Java 11 compatibility baseline if deployment policy does not support them.
 
-## 4. Compiler: vì sao phải dùng --release 11?
+## 4. Compiler: why `--release 11` must be used
 
-### 4.1. Source và target không kiểm tra đầy đủ API chuẩn
+### 4.1. Source and target do not fully check the standard API
 
-Trong `javac`:
+In `javac`:
 
-- `-source 11`: giới hạn **cú pháp Java source** theo mức 11.
-- `-target 11`: yêu cầu tạo classfile tương ứng Java 11.
-- `--release 11`: giới hạn **cú pháp, classfile target và các Java SE platform APIs được Java 11 công bố**.
+- `-source 11`: restricts **Java source syntax** to level 11.
+- `-target 11`: requests generating classfiles corresponding to Java 11.
+- `--release 11`: restricts **syntax, classfile target, and the Java SE platform APIs published by Java 11**.
 
-Lệnh nên dùng khi compile bằng JDK mới nhưng muốn hỗ trợ Java 11:
+Command to use when compiling on a newer JDK while supporting Java 11:
 
 ```bash
 javac --release 11 ApiCheckDemo.java
 ```
 
-**Không cần** bổ sung `-source 11` hay `-target 11` vào cùng lệnh; `--release` đã mang đủ ngữ nghĩa liên quan. Các flag cấu hình khác như `-encoding UTF-8` vẫn có ích khi muốn kiểm soát encoding.
+**Do not** add `-source 11` or `-target 11` to the same command; `--release` already carries the relevant semantics. Other configuration flags like `-encoding UTF-8` remain useful when controlling encoding.
 
-### 4.2. Counterexample thật: source/target 11 vẫn dùng API Java mới
+### 4.2. Real counterexample: source/target 11 still uses newer Java APIs
 
-Tạo file **`TooNewApi.java`**:
+Create **`TooNewApi.java`**:
 
 ```java
 import java.util.stream.Stream;
@@ -150,30 +150,30 @@ public class TooNewApi {
 }
 ```
 
-`Stream.toList()` chỉ có từ **Java 16**, không thuộc Java 11 standard library.
+`Stream.toList()` has only existed since **Java 16** and is not part of the Java 11 standard library.
 
-Trên JDK 24, lệnh:
+On JDK 24, the command:
 
 ```bash
 javac -Xlint:-options -source 11 -target 11 TooNewApi.java
 javap -verbose TooNewApi
 ```
 
-**Đã kiểm chứng:** compile thành công và `javap` vẫn cho:
+**Verified:** compilation succeeds and `javap` still shows:
 
 ```text
 major version: 55
 ```
 
-Điều đó có nghĩa compiler đã tạo **bytecode Java 11** chứa lời gọi tới một API **không có trong Java 11**. `-Xlint:-options` ở đây chỉ tắt cảnh báo command-line options trong ví dụ so sánh; **không khuyến nghị tắt warnings trong dự án thật**.
+That means the compiler produced **Java 11 bytecode** containing a call to an API **absent from Java 11**. `-Xlint:-options` here merely silences command-line option warnings in the comparison example; **disabling warnings in real projects is not recommended**.
 
-Nếu thay bằng:
+If replaced with:
 
 ```bash
 javac --release 11 TooNewApi.java
 ```
 
-Compiler JDK 24 **đã từ chối**, với phần chẩn đoán:
+The JDK 24 compiler **rejected it**, with the diagnostic:
 
 ```text
 TooNewApi.java:4: error: cannot find symbol
@@ -184,19 +184,19 @@ TooNewApi.java:4: error: cannot find symbol
 1 error
 ```
 
-**Kết luận:** major version 55 **không tự chứng minh class chỉ gọi các API Java 11**. Phải biên dịch source với `--release 11` hoặc kiểm tra theo phương pháp tương đương có ràng buộc platform API.
+**Conclusion:** major version 55 **does not automatically prove a class only calls Java 11 APIs**. You must compile source with `--release 11` or verify with an equivalent method that enforces platform API constraints.
 
-### 4.3. Một số bẫy khác khi target Java 11
+### 4.3. Other pitfalls when targeting Java 11
 
-- `String.isBlank()`, `String.strip()`, `Files.readString/writeString`, `Optional.isEmpty()` và `java.net.http.HttpClient` là API Java 11, dùng được.
-- `Stream.toList()` (Java 16), `String.formatted()` (Java 15) và nhiều API hiện đại khác **không** dùng được khi target Java 11.
-- `var` cho biến cục bộ đã có từ Java 10, có thể dùng trong Java 11; **không** suy ra mọi feature Java 17+ đều có.
-- Source compiler có thể kiểm tra APIs chuẩn nhưng **không tự kiểm tra tuổi của third-party API**.
-- Annotation processors, source generators, compiler plugins có thể dùng JDK APIs mới ngay cả khi **mã đích** là Java 11. Phải phân biệt **build-time JDK** và **runtime JDK**.
+- `String.isBlank()`, `String.strip()`, `Files.readString/writeString`, `Optional.isEmpty()`, and `java.net.http.HttpClient` are Java 11 APIs and work.
+- `Stream.toList()` (Java 16), `String.formatted()` (Java 15), and many other modern APIs **cannot** be used when targeting Java 11.
+- `var` for local variables has existed since Java 10 and can be used in Java 11; **do not** infer that every Java 17+ feature exists.
+- The source compiler can check standard APIs, yet **does not automatically check the age of third-party APIs**.
+- Annotation processors, source generators, and compiler plugins may use newer JDK APIs even when the **output target** is Java 11. Distinguish **build-time JDK** from **runtime JDK**.
 
-## 5. Chương trình chuẩn Java 11 đã biên dịch/chạy thật
+## 5. A real Java 11-compliant program compiled and run
 
-Tạo file **`ApiCheckDemo.java`**:
+Create **`ApiCheckDemo.java`**:
 
 ```java
 import java.net.http.HttpClient;
@@ -226,7 +226,7 @@ public class ApiCheckDemo {
 }
 ```
 
-Chương trình dùng `String.strip/isBlank`, `Files.readString/writeString`, `Optional.isEmpty` và `HttpClient`; không gọi network. `try/finally` dọn tệp tạm ngay cả khi có exception.
+The program uses `String.strip/isBlank`, `Files.readString/writeString`, `Optional.isEmpty`, and `HttpClient`; it makes no network calls. `try/finally` cleans up the temporary file even if an exception occurs.
 
 ```bash
 javac --release 11 ApiCheckDemo.java
@@ -234,22 +234,22 @@ java ApiCheckDemo
 javap -verbose ApiCheckDemo
 ```
 
-**Đầu ra chính đã kiểm chứng trên JDK 24 khi biên dịch `--release 11`:**
+**Key outputs verified on JDK 24 when compiled with `--release 11`:**
 
 ```text
 Java 11 APIs = OK
 major version: 55
 ```
 
-Hai dòng trên là **trích kết quả từ hai công cụ khác nhau**, không phải hai dòng stdout liên tiếp của một lệnh. `java` in dòng thứ nhất; `javap` cung cấp dòng major version trong output dài hơn.
+These two lines are **excerpts from two different tools**, not two consecutive stdout lines from a single command. `java` prints the first line; `javap` provides the major version line inside a longer output.
 
-**Giới hạn kiểm thử:** chạy chương trình trên **JDK 24** với target Java 11 **chưa phải thử nghiệm chạy trên JVM Java 11 thật**. CI vẫn cần job dùng JDK 11 nếu production hoặc thư viện tuyên bố hỗ trợ runtime này.
+**Testing limitation:** running the program on **JDK 24** with target Java 11 **is not a test on a real Java 11 JVM**. CI still needs a job using JDK 11 if production or the library claims support for that runtime.
 
-## 6. Maven: kiểm tra compiler plugin và release thực sự
+## 6. Maven: checking compiler plugin and actual release
 
-### 6.1. Một POM Maven 3 rõ ràng
+### 6.1. An explicit Maven 3 POM
 
-Ví dụ **`pom.xml`** dùng Maven 3, cấu hình compiler release rõ ràng:
+Example **`pom.xml`** using Maven 3 with explicit compiler release configuration:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -275,7 +275,7 @@ Ví dụ **`pom.xml`** dùng Maven 3, cấu hình compiler release rõ ràng:
 </project>
 ```
 
-**Phiên bản `maven-compiler-plugin 3.16.0` có trong tài liệu chính thức tại thời điểm viết**. Đây là POM Maven 3 được kiểm thử với Maven **3.9.12**, JDK **24.0.2**: đặt một source Java 11 tối giản tại `src/main/java/ApiCheckDemo.java`, chạy:
+**Version `maven-compiler-plugin 3.16.0` is in the official documentation at the time of writing.** This is a Maven 3 POM tested with Maven **3.9.12**, JDK **24.0.2**: place a minimal Java 11 source at `src/main/java/ApiCheckDemo.java`, and run:
 
 ```bash
 mvn -B -q -DskipTests package
@@ -283,7 +283,7 @@ java -cp target/classes ApiCheckDemo
 javap -verbose -classpath target/classes ApiCheckDemo
 ```
 
-**Kết quả kiểm thử Maven:**
+**Maven test results:**
 
 ```text
 Maven release 11 = OK
@@ -291,13 +291,13 @@ major version: 55
 MAVEN CHECKS PASSED
 ```
 
-Chương trình tối giản trong phép thử Maven chỉ dùng `String.isBlank` và in dòng `Maven release 11 = OK`, khác với demo nhiều API ở mục 5. Dòng `MAVEN CHECKS PASSED` là thông báo từ script kiểm thử sau khi xác minh compile và major version, không phải từ Maven plugin.
+The minimal program in the Maven test used only `String.isBlank` and printed `Maven release 11 = OK`, differing from the multi-API demo in section 5. The line `MAVEN CHECKS PASSED` is a message from the test script after verifying compilation and major version, not from the Maven plugin.
 
-**Không cần chỉ định một version plugin khác theo thói quen khi nâng JDK:** luôn tra release notes/plugin system requirements cho Maven/JDK hiện tại, rồi pin version phù hợp. Maven Compiler Plugin dòng 4.x có cấu hình mới cho Maven 4; **không đem cấu trúc Maven 4 thay nguyên vào POM Maven 3**.
+**Do not specify a different plugin version out of habit when upgrading JDKs:** always check release notes/plugin system requirements for your current Maven/JDK, then pin an appropriate version. Maven Compiler Plugin 4.x introduces new configuration for Maven 4; **do not paste Maven 4 structures directly into a Maven 3 POM**.
 
-### 6.2. property release và plugin declaration
+### 6.2. The release property and plugin declaration
 
-`<maven.compiler.release>11</maven.compiler.release>` truyền target release cho Compiler Plugin tương thích. Có thể cấu hình ngay trên plugin:
+`<maven.compiler.release>11</maven.compiler.release>` passes the target release to compatible Compiler Plugin versions. It can also be configured directly on the plugin:
 
 ```xml
 <configuration>
@@ -305,9 +305,9 @@ Chương trình tối giản trong phép thử Maven chỉ dùng `String.isBlank
 </configuration>
 ```
 
-Đây là **mảnh POM**, phải đặt trong phần `maven-compiler-plugin` hợp lệ. Nếu có parent POM/profile/module configuration override, phải kiểm tra **effective POM** chứ không chỉ đọc một file con.
+This is a **POM snippet**, which must sit inside a valid `maven-compiler-plugin` section. If a parent POM/profile/module configuration overrides it, check the **effective POM** rather than reading only one child file.
 
-**Nên xác minh bằng:**
+**Verify with:**
 
 ```bash
 mvn -version
@@ -316,26 +316,26 @@ mvn -B -DskipTests package
 javap -verbose -classpath target/classes ApiCheckDemo
 ```
 
-`mvn -version` cho biết **Java runtime của Maven**. Nó **không tự chứng minh compiler dùng đúng JDK target**, nhất là khi project đã cấu hình Maven toolchains, forked compiler hay parent plugins.
+`mvn -version` shows **Maven's Java runtime**. It **does not prove the compiler uses the right JDK target**, especially when the project configures Maven toolchains, a forked compiler, or parent plugins.
 
-`help:effective-pom` cho biết cấu hình có hiệu lực sau inheritance/profiles/plugin management. Nhưng **effective POM không thay thế kiểm tra bytes cuối cùng**.
+`help:effective-pom` shows the effective configuration after inheritance/profiles/plugin management. Yet **the effective POM does not replace inspecting the final bytes**.
 
-### 6.3. Compiler plugin và Maven toolchains
+### 6.3. Compiler plugin and Maven toolchains
 
-Maven có thể chạy trên một JDK, trong khi compiler sử dụng JDK từ **toolchain**. Điều này hữu ích khi:
+Maven can run on one JDK while the compiler uses a JDK from a **toolchain**. This is useful when:
 
-- Maven hoặc một plugin cần JDK mới để chạy.
-- Ứng dụng phải build/test cho Java 11.
-- CI có nhiều JDK side by side.
-- Muốn tách build JVM khỏi JVM được dùng bởi một plugin cụ thể.
+- Maven or a plugin requires a newer JDK to run.
+- The application must build/test for Java 11.
+- CI has multiple JDKs side by side.
+- You want to separate the build JVM from the JVM used by a specific plugin.
 
-Cần đối chiếu **Maven Toolchains Plugin**, file toolchains/config của CI, `maven-compiler-plugin` và các task test. `maven.compiler.release` chỉ ràng buộc output của compiler, **không tự điều khiển JVM chạy integration tests hoặc sản phẩm**.
+Cross-check **Maven Toolchains Plugin**, CI toolchains/config files, `maven-compiler-plugin`, and test tasks. `maven.compiler.release` only constrains compiler output; **it does not automatically control the JVM running integration tests or production**.
 
-Không tự hardcode một đường dẫn JDK cục bộ vào POM rồi cho rằng mọi CI/developer đều dùng được. Dùng toolchains hoặc environment configuration có kiểm soát.
+Do not hardcode a local JDK path in the POM and assume every CI/developer machine can use it. Use toolchains or controlled environment configuration.
 
-### 6.4. Kiểm tra Maven dependency graph
+### 6.4. Inspecting the Maven dependency graph
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 mvn -B dependency:tree
@@ -343,36 +343,36 @@ mvn -B dependency:tree -Dscope=runtime
 mvn -B dependency:analyze
 ```
 
-- `dependency:tree` cho thấy dependency paths, versions, scope và phụ thuộc bắc cầu được Maven lựa chọn.
-- `-Dscope=runtime` giúp tập trung vào dependencies trên runtime path, nhưng test/compile/plugin paths có thể cần kiểm tra riêng.
-- `dependency:analyze` hỗ trợ nhận diện trường hợp dùng dependencies không khai báo trực tiếp hoặc khai báo mà không dùng, dựa trên phân tích bytecode; **không phát hiện mọi dynamic/reflection usage**.
+- `dependency:tree` shows dependency paths, versions, scopes, and transitive dependencies selected by Maven.
+- `-Dscope=runtime` focuses on dependencies on the runtime path, though test/compile/plugin paths may require separate inspection.
+- `dependency:analyze` helps detect undeclared used dependencies or declared unused ones based on bytecode analysis; **it does not catch all dynamic/reflection usage**.
 
-Maven giải quyết xung đột version theo dependency mediation (thường dùng **nearest definition**, với quy tắc hòa khi cùng độ sâu), `dependencyManagement` và BOM có thể ảnh hưởng phiên bản. Không chỉ nhìn dòng `<dependency>` trực tiếp rồi bỏ qua graph đã resolve.
+Maven resolves version conflicts via dependency mediation (typically **nearest definition**, with tie-breaking rules at equal depth); `dependencyManagement` and BOMs can affect versions. Do not look only at direct `<dependency>` lines and ignore the resolved graph.
 
-**Một trường hợp thường gặp:** thư viện A và B cùng phụ thuộc thư viện C ở các version khác nhau. Build có thể xanh nhưng runtime gọi method chỉ tồn tại trong version C khác, dẫn tới `NoSuchMethodError` hoặc `NoSuchFieldError`. Cần xem **version C thực sự được chọn**, không suy diễn version từ POM của A.
+**A common case:** libraries A and B both depend on library C at different versions. The build may be green, yet runtime calls a method that only exists in the other version of C, leading to `NoSuchMethodError` or `NoSuchFieldError`. Check the **actual selected version of C**, not an inferred version from A's POM.
 
-### 6.5. Dependency không giống plugin dependency
+### 6.5. Project dependencies are not plugin dependencies
 
-Maven có nhiều classpaths:
+Maven has multiple classpaths:
 
-| Nơi khai báo | Vai trò |
+| Declaration location | Role |
 | --- | --- |
-| `<dependencies>` trong project | Library của source/tests và runtime tùy scope |
-| `<dependencyManagement>` | Quản lý versions/scopes theo mô hình Maven, không tự thêm dependency |
-| `<build><plugins>` | Build plugins chạy trong Maven |
-| `<pluginManagement>` | Quản lý cấu hình/phiên bản plugin, không tự có nghĩa mọi plugin đều được thực thi |
-| `annotationProcessorPaths` hoặc cơ chế processor mới tương ứng | Classpath của annotation processors/compiler extensions |
-| Surefire/Failsafe test providers | Thành phần test execution và JVM chạy tests |
+| `<dependencies>` in project | Libraries for source/tests and runtime depending on scope |
+| `<dependencyManagement>` | Manages versions/scopes per Maven's model; does not automatically add a dependency |
+| `<build><plugins>` | Build plugins executed within Maven |
+| `<pluginManagement>` | Manages plugin versions/config; does not automatically mean every plugin executes |
+| `annotationProcessorPaths` or equivalent modern processor mechanism | Classpath for annotation processors/compiler extensions |
+| Surefire/Failsafe test providers | Test execution components and the JVM running tests |
 
-Ví dụ Lombok hoặc một annotation processor có thể cần cập nhật để chạy trên **compiler JDK 24**, dù source project nhắm Java 11; nó **không nhất thiết** là thư viện cần xuất hiện trong runtime artifact.
+For example, Lombok or an annotation processor may need an update to run on **compiler JDK 24**, even though the project source targets Java 11; it **does not necessarily** belong in the runtime artifact.
 
-Khi xảy ra lỗi `IllegalAccessError` trong annotation processor, phải kiểm tra **processor version và build JDK internals**, không lập tức kết luận ứng dụng Java 11 code sai.
+When `IllegalAccessError` occurs inside an annotation processor, check the **processor version and build JDK internals** rather than immediately concluding the Java 11 application code is wrong.
 
-## 7. Gradle: toolchain, options.release và dependencyInsight
+## 7. Gradle: toolchain, options.release, and dependencyInsight
 
-### 7.1. Cấu hình Gradle Kotlin DSL đã được kiểm thử
+### 7.1. Tested Gradle Kotlin DSL configuration
 
-Ví dụ **`build.gradle.kts`** với Gradle hiện đại:
+Example **`build.gradle.kts`** with modern Gradle:
 
 ```kotlin
 plugins {
@@ -390,13 +390,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Và **`settings.gradle.kts`**:
+And **`settings.gradle.kts`**:
 
 ```kotlin
 rootProject.name = "toolchain-demo"
 ```
 
-**Đây là cấu hình đã kiểm thử** với Gradle **9.2.1** và Java toolchain **24** được cài tại máy thử. Project có `src/main/java/ToolchainDemo.java`:
+**This configuration was tested** with Gradle **9.2.1** and Java toolchain **24** installed on the test machine. The project has `src/main/java/ToolchainDemo.java`:
 
 ```java
 public class ToolchainDemo {
@@ -409,7 +409,7 @@ public class ToolchainDemo {
 }
 ```
 
-Chạy `gradle --no-daemon -q classes`, rồi `java -cp build/classes/java/main ToolchainDemo` và `javap -verbose -classpath build/classes/java/main ToolchainDemo` cho kết quả:
+Running `gradle --no-daemon -q classes`, then `java -cp build/classes/java/main ToolchainDemo` and `javap -verbose -classpath build/classes/java/main ToolchainDemo` gave:
 
 ```text
 Gradle release 11 = OK
@@ -417,15 +417,15 @@ major version: 55
 GRADLE CHECKS PASSED
 ```
 
-Dòng cuối là thông báo từ script kiểm thử sau khi kiểm tra bytecode, không phải output của Java class.
+The last line is a message from the test script after checking bytecode, not output from the Java class.
 
-**Tại sao toolchain là 24 nhưng release là 11?** Gradle chọn **JDK 24 để compile**, còn compiler được yêu cầu phát Java 11 bytecode và kiểm tra Java 11 platform APIs. Nếu project có toolchain JDK 17 hoặc 21, có thể chọn phiên bản phù hợp đã cài/được cấp phát, nhưng vẫn giữ `options.release.set(11)` khi cần target Java 11.
+**Why is the toolchain 24 while the release is 11?** Gradle selects **JDK 24 to compile**, while instructing the compiler to emit Java 11 bytecode and enforce Java 11 platform APIs. If the project has a JDK 17 or 21 toolchain, you can choose an appropriate installed/provisioned version while keeping `options.release.set(11)` when targeting Java 11.
 
-**Cực kỳ quan trọng:** build Gradle trên JDK 24 **không chứng minh** runtime Java 11 hoạt động. Gradle itself có thể yêu cầu JVM mới hơn Java 11; hãy dùng job CI riêng hoặc cấu hình test launcher với JDK 11 để chạy app/tests theo target thật.
+**Crucially:** a Gradle build on JDK 24 **does not prove** a Java 11 runtime works. Gradle itself may require a JVM newer than Java 11; use a dedicated CI job or configure the test launcher with JDK 11 to run the app/tests on the true target.
 
-### 7.2. Gradle wrapper và reproducibility
+### 7.2. Gradle wrapper and reproducibility
 
-Trong dự án có Gradle wrapper, sử dụng:
+In projects with the Gradle wrapper, use:
 
 ```bash
 ./gradlew --version
@@ -435,39 +435,39 @@ Trong dự án có Gradle wrapper, sử dụng:
 ./gradlew -q javaToolchains
 ```
 
-`example-library` ở lệnh `dependencyInsight` là **tên thư viện cần điều tra**, phải thay bằng dependency thực trong dự án; nó không phải một artifact đặc biệt của Gradle.
+`example-library` in the `dependencyInsight` command is **a placeholder name for the library under investigation** and must be replaced with an actual dependency in the project; it is not a special Gradle artifact.
 
-Trên Windows PowerShell/`cmd`, lệnh wrapper thường là `gradlew.bat` thay vì `./gradlew`.
+On Windows PowerShell/`cmd`, the wrapper command is typically `gradlew.bat` instead of `./gradlew`.
 
-Dùng **Gradle wrapper** để pin Gradle distribution của dự án; không phụ thuộc máy dev có bản Gradle global nào. Đặc biệt, khi plugin yêu cầu Gradle/JDK mới, wrapper version và JDK chạy daemon là hai thông tin cần kiểm tra riêng.
+Use the **Gradle wrapper** to pin the project's Gradle distribution; do not rely on whatever global Gradle version is on a developer's machine. In particular, when a plugin requires a newer Gradle/JDK, the wrapper version and the JDK running the daemon are two separate items to check.
 
-### 7.3. Compile classpath, runtime classpath và processor classpath
+### 7.3. Compile classpath, runtime classpath, and processor classpath
 
-Gradle Java plugin có những configurations khác nhau:
+The Gradle Java plugin has distinct configurations:
 
-- `implementation`: dependencies cần cho source; thường tham gia runtime của component.
-- `api` (với `java-library` plugin): public API dependencies được export đến downstream consumers theo semantics của Gradle.
-- `compileOnly`: compile có thể dùng nhưng runtime không tự có; cần đặc biệt cẩn thận nếu ứng dụng thật cần class đó.
-- `runtimeOnly`: chỉ có ở runtime, ví dụ JDBC driver.
-- `testImplementation`/`testRuntimeOnly`: dependencies cho tests.
-- `annotationProcessor`: classpath của Java annotation processors, **khác** với application runtime.
-- `compileClasspath` và `runtimeClasspath`: **resolved** graphs để kiểm tra, không chỉ những dependency được khai báo trực tiếp.
+- `implementation`: dependencies needed for source; typically participate in the component's runtime.
+- `api` (with the `java-library` plugin): public API dependencies exported to downstream consumers per Gradle semantics.
+- `compileOnly`: available at compile time but not automatically included at runtime; be especially careful if the app actually needs those classes at runtime.
+- `runtimeOnly`: present only at runtime, such as a JDBC driver.
+- `testImplementation`/`testRuntimeOnly`: dependencies for tests.
+- `annotationProcessor`: classpath for Java annotation processors, **separate** from application runtime.
+- `compileClasspath` and `runtimeClasspath`: **resolved** graphs to inspect, not just directly declared dependencies.
 
-Nếu `./gradlew classes` xanh nhưng `./gradlew test` hoặc runtime thất bại, kiểm tra **khác biệt giữa compileClasspath và runtimeClasspath**. Một dependency bị bỏ khỏi runtime, chọn version khác hoặc nằm nhầm `compileOnly` đều có thể là nguyên nhân.
+If `./gradlew classes` is green yet `./gradlew test` or runtime fails, check **differences between compileClasspath and runtimeClasspath**. A dependency omitted from runtime, resolved to a different version, or misplaced in `compileOnly` can all be the cause.
 
-### 7.4. Phân tích conflict với dependencyInsight
+### 7.4. Analyzing conflicts with dependencyInsight
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Đây là **lệnh minh họa để tìm dependency có tên jackson-databind** trong dự án nào dùng Jackson. `dependencyInsight` giải thích **đường phụ thuộc và lý do chọn phiên bản**, bao gồm version conflicts và constraints.
+This is an **illustrative command to locate a dependency named jackson-databind** in any project using Jackson. `dependencyInsight` explains **the dependency path and reason a version was chosen**, including version conflicts and constraints.
 
-Đừng giả định Gradle luôn có cơ chế mediation giống Maven. Gradle hỗ trợ rich versions, platforms/BOMs, constraints, capabilities và resolution strategies; phải đọc **actual resolution result**.
+Do not assume Gradle always uses the same mediation rules as Maven. Gradle supports rich versions, platforms/BOMs, constraints, capabilities, and resolution strategies; read the **actual resolution result**.
 
-### 7.5. Locking và verification
+### 7.5. Locking and verification
 
-Khi reproducibility và supply-chain security quan trọng, Gradle cung cấp:
+When reproducibility and supply-chain security matter, Gradle provides:
 
 ```kotlin
 dependencyLocking {
@@ -475,21 +475,21 @@ dependencyLocking {
 }
 ```
 
-Đoạn trên là **mảnh cấu hình** cần nằm trong `build.gradle.kts` phù hợp. Các lệnh tạo/cập nhật lock state:
+The snippet above is a **configuration fragment** that belongs in the appropriate `build.gradle.kts`. Command to create/update lock state:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Sau khi review dependency graph, commit lockfiles và bảo đảm CI kiểm tra graph được resolve. Tránh sử dụng không kiểm soát các dynamic versions như `1.+` hoặc changing snapshots trong build phát hành.
+After reviewing the dependency graph, commit lockfiles and ensure CI validates the resolved graph. Avoid uncontrolled use of dynamic versions like `1.+` or changing snapshots in release builds.
 
-Gradle còn có cơ chế **dependency verification** bằng checksum/signature với `gradle/verification-metadata.xml`; điều này hỗ trợ phát hiện artifact thay đổi trái kỳ vọng, **không** tự chứng minh artifact tương thích Java 11 hoặc không có CVE.
+Gradle also has **dependency verification** via checksums/signatures in `gradle/verification-metadata.xml`; this helps detect unexpected artifact tampering, **not** prove Java 11 compatibility or absence of CVEs.
 
-## 8. Bẫy lớn: --release 11 không kiểm tra bytecode của third-party JAR
+## 8. Big trap: `--release 11` does not check third-party JAR bytecode
 
-### 8.1. Thí nghiệm với một thư viện Java 17
+### 8.1. Experiment with a Java 17 library
 
-Tạo file **`NewLibrary.java`**:
+Create **`NewLibrary.java`**:
 
 ```java
 package libpkg;
@@ -501,7 +501,7 @@ public class NewLibrary {
 }
 ```
 
-Tạo file **`DependsOnNewLibrary.java`**:
+Create **`DependsOnNewLibrary.java`**:
 
 ```java
 public class DependsOnNewLibrary {
@@ -511,7 +511,7 @@ public class DependsOnNewLibrary {
 }
 ```
 
-Biên dịch thư viện thành classfile Java 17 rồi đóng gói:
+Compile the library into Java 17 classfiles and package it:
 
 ```bash
 javac --release 17 -d libout NewLibrary.java
@@ -519,46 +519,46 @@ jar --create --file newlib.jar -C libout .
 javap -verbose -classpath newlib.jar libpkg.NewLibrary
 ```
 
-**Đã kiểm chứng:** class trong `newlib.jar` có:
+**Verified:** the class in `newlib.jar` has:
 
 ```text
 major version: 61
 ```
 
-Tiếp theo biên dịch ứng dụng tham chiếu thư viện đó, nhưng yêu cầu Java 11:
+Next, compile the application referencing that library while requiring Java 11:
 
 ```bash
 javac --release 11 -cp newlib.jar DependsOnNewLibrary.java
 javap -verbose DependsOnNewLibrary
 ```
 
-Trên **JDK 24**, `javac` **vẫn biên dịch thành công**; class ứng dụng có:
+On **JDK 24**, `javac` **still compiles successfully**; the application class has:
 
 ```text
 major version: 55
 ```
 
-**Vì sao compiler chấp nhận?** `--release 11` kiểm tra source, cú pháp và **Java SE platform API** ở Java 11, nhưng nó không tự yêu cầu mọi class trên **user classpath** có major ≤55. Compiler chạy JDK 24 có thể đọc bytecode major 61 của third-party JAR. Khi JVM Java 11 thật nạp `libpkg.NewLibrary` major 61, nó sẽ gặp lỗi compatibility.
+**Why did the compiler accept it?** `--release 11` checks source, syntax, and **Java SE platform APIs** at Java 11, yet it does not automatically require every class on the **user classpath** to have major ≤55. A compiler running on JDK 24 can read major 61 bytecode from a third-party JAR. When a real Java 11 JVM loads major 61 `libpkg.NewLibrary`, it will hit a compatibility error.
 
-**Đây là kết quả kiểm thử biên dịch, không phải claim đã chạy trên JVM Java 11**; môi trường thử sử dụng JDK 24. Cơ chế Java 11 từ chối major 61 được xác định bởi JVM classfile compatibility.
+**This is a compilation test result, not a claim of running on a Java 11 JVM**; the test environment used JDK 24. Java 11's rejection of major 61 is determined by JVM classfile compatibility rules.
 
-### 8.2. Checklist sau thí nghiệm
+### 8.2. Post-experiment checklist
 
-- Kiểm tra **tất cả direct và transitive JARs**, không chỉ `target/classes` hoặc `build/classes`.
-- Kiểm tra các class trong `BOOT-INF/lib`, `WEB-INF/lib`, shaded/fat JAR hoặc container runtime image tùy cách đóng gói.
-- Đọc release notes và minimum Java version của dependency.
-- Kiểm tra **các module runtime-only** không được load trong unit tests.
-- Chạy smoke/integration tests bằng **JDK 11 thật** nếu đó là runtime đích.
-- Nếu build có bytecode post-processing/obfuscation, kiểm tra **artifact cuối**, không chỉ output của `javac`.
-- Kiểm tra cả source generators, annotation processors và instrumentation agents với JDK dùng để build/test.
+- Inspect **all direct and transitive JARs**, not just `target/classes` or `build/classes`.
+- Inspect classes inside `BOOT-INF/lib`, `WEB-INF/lib`, shaded/fat JARs, or container runtime images depending on packaging.
+- Read release notes and minimum Java versions of dependencies.
+- Check **runtime-only modules** not loaded during unit tests.
+- Run smoke/integration tests with a **real JDK 11** if that is the target runtime.
+- If the build has bytecode post-processing/obfuscation, inspect the **final artifact**, not just `javac` output.
+- Check source generators, annotation processors, and instrumentation agents against the JDK used for building/testing.
 
-Đừng sửa major 61 thành 55 bằng cách patch bytecode header. Java 17 class có thể sử dụng format, API và semantics Java 11 không hỗ trợ.
+Do not alter major 61 to 55 by patching the bytecode header. A Java 17 class can use formats, APIs, and semantics unsupported by Java 11.
 
-## 9. Dùng javap, jar và jdeps đúng mục đích
+## 9. Using javap, jar, and jdeps for their intended purposes
 
-### 9.1. javap: xem classfile, method descriptors và instructions
+### 9.1. javap: inspecting classfiles, method descriptors, and instructions
 
-Các lệnh thường dùng:
+Commonly used commands:
 
 ```bash
 javap -verbose -classpath newlib.jar libpkg.NewLibrary
@@ -566,31 +566,31 @@ javap -c -p -classpath newlib.jar libpkg.NewLibrary
 javap -v ApiCheckDemo
 ```
 
-- `-verbose` / `-v`: thấy classfile major/minor, constant pool, methods, attributes, module/nest metadata khi có.
+- `-verbose` / `-v`: inspect classfile major/minor, constant pool, methods, attributes, module/nest metadata when present.
 - `-c`: disassemble bytecode instructions.
-- `-p`: gồm cả private members.
-- `-classpath`: chọn đúng JAR/class directory, tránh vô tình dùng một class trùng tên từ nơi khác.
+- `-p`: include private members.
+- `-classpath`: target the exact JAR/class directory to avoid accidentally reading a same-named class from elsewhere.
 
-**Đừng đọc output `javap` rồi suy ra full runtime behavior.** Reflection, native calls, configuration-driven class loading, invokedynamic bootstrap và service loading có thể không hiển thị đầy đủ như static call graph.
+**Do not read `javap` output and infer full runtime behavior.** Reflection, native calls, configuration-driven class loading, invokedynamic bootstraps, and service loading may not show up cleanly as a static call graph.
 
-Nếu gặp `NoSuchMethodError`, hãy dùng `javap -p -s -classpath selected.jar package.Class` để xem **method name + descriptor thực**, bao gồm tham số/return type; một method có tên giống nhưng descriptor khác vẫn có thể không tương thích binary.
+If you hit `NoSuchMethodError`, run `javap -p -s -classpath selected.jar package.Class` to inspect the **actual method name + descriptor**, including parameters/return type; a method with the same name but a different descriptor is still binary-incompatible.
 
-### 9.2. jar: kiểm tra những gì thật sự được đóng gói
+### 9.2. jar: verifying what is actually packaged
 
 ```bash
 jar --list --file newlib.jar
 jar --describe-module --file newlib.jar
 ```
 
-`jar --list` (tương đương `jar tf`) cho thấy entries; dùng để xác minh có đúng `.class`, service metadata, manifest, versioned classes và dependencies đã dự kiến không.
+`jar --list` (equivalent to `jar tf`) shows entries; use it to verify expected `.class` files, service metadata, manifest, versioned classes, and dependencies are present.
 
-`jar --describe-module` giúp xem module descriptor hoặc thông tin automatic module suy ra theo trường hợp. **Một JAR không có module-info.class vẫn có thể được dùng ở classpath**, và khi đặt trên module path có quy tắc automatic module; kiểm tra behavior thực tế.
+`jar --describe-module` displays the module descriptor or inferred automatic module info where applicable. **A JAR without `module-info.class` can still be used on the classpath**, and when placed on the module path follows automatic module rules; verify actual behavior.
 
-Một class trên build classpath không tự đồng nghĩa nó sẽ có trong fat JAR hoặc deployment container. Với Spring Boot/repackaged JAR hay shaded assemblies, hãy kiểm tra **artifact sau packaging** bằng tool thích hợp.
+A class on the build classpath does not automatically mean it will appear in the fat JAR or deployment container. For Spring Boot/repackaged JARs or shaded assemblies, inspect the **post-packaging artifact** with an appropriate tool.
 
-### 9.3. jdeps: đồ thị phụ thuộc static và JDK internals
+### 9.3. jdeps: static dependency graph and JDK internals
 
-Ví dụ:
+Examples:
 
 ```bash
 jdeps --multi-release 11 --jdk-internals app11.jar
@@ -598,57 +598,57 @@ jdeps --multi-release 11 --summary app11.jar
 jdeps --multi-release 11 --verbose:class app11.jar
 ```
 
-`jdeps` giúp xem **static class/module dependencies** trong bytecode và phát hiện tham chiếu tới một số **internal JDK APIs**. Với các dependencies bên ngoài, cung cấp đúng `--class-path` hoặc `--module-path` để phân giải, ví dụ:
+`jdeps` helps inspect **static class/module dependencies** in bytecode and detect references to certain **internal JDK APIs**. For external dependencies, provide the appropriate `--class-path` or `--module-path` so dependencies resolve, for example:
 
 ```bash
 jdeps --multi-release 11 --class-path newlib.jar --summary app11.jar
 ```
 
-Trong thử nghiệm, `jdeps --multi-release 11 --jdk-internals app11.jar` chạy thành công và không phát hiện JDK internal reference trong ứng dụng mẫu.
+In testing, `jdeps --multi-release 11 --jdk-internals app11.jar` ran successfully and found no JDK internal references in the sample application.
 
-**Cảnh báo quan trọng:**
+**Important warnings:**
 
-- `--multi-release 11` quy định **cách chọn phiên bản class trong multi-release JAR**, **không** phải một kiểm tra rằng tất cả class chỉ dùng Java 11 APIs.
-- `--jdk-internals` chỉ tìm những **static references** mà tool nhận biết. Dùng reflection/string-based class loading có thể không xuất hiện.
-- `jdeps` không thực thi chương trình; không chứng minh startup, service loading hay module access thành công.
-- Nếu có lỗi missing dependency, thêm classpath/module path đúng thực tế trước khi kết luận application binary bị hỏng.
-- `--print-module-deps` hữu ích khi chuẩn bị runtime image `jlink`, nhưng không bảo đảm mọi dynamic modules được sử dụng đều đã xuất hiện trong graph tĩnh.
+- `--multi-release 11` specifies **how to select class versions inside a multi-release JAR**, **not** a check that every class uses only Java 11 APIs.
+- `--jdk-internals` finds only **static references** recognized by the tool. Reflection or string-based class loading may not show up.
+- `jdeps` does not execute the program; it does not prove startup, service loading, or module access succeeds.
+- If missing-dependency errors occur, supply the actual classpath/module path before concluding the application binary is broken.
+- `--print-module-deps` is useful when preparing a `jlink` runtime image, yet does not guarantee every dynamically used module appears in the static graph.
 
-### 9.4. jdeprscan: tìm Java SE APIs bị deprecated
+### 9.4. jdeprscan: finding deprecated Java SE APIs
 
 ```bash
 jdeprscan --release 11 app11.jar
 ```
 
-`jdeprscan` đọc bytecode và báo usages của APIs được đánh dấu deprecated theo tập APIs của release chọn. Thử nghiệm với ứng dụng mẫu chạy thành công; tool in thông tin JAR và không báo API deprecated.
+`jdeprscan` reads bytecode and reports usages of APIs marked deprecated in the selected release's API set. Testing on the sample app succeeded; the tool printed JAR info and reported no deprecated APIs.
 
-Có thể kết hợp compiler warnings:
+It can be paired with compiler warnings:
 
 ```bash
 javac --release 11 -Xlint:deprecation ApiCheckDemo.java
 ```
 
-**Không nhầm deprecated với removed**: có API deprecated mà Java 11 vẫn hỗ trợ; có API bị loại ở các JDK mới; có internal APIs không được đảm bảo tương thích. `jdeprscan` **không** phải dependency vulnerability scanner, bytecode major checker hay test đảm bảo runtime compatibility.
+**Do not confuse deprecated with removed**: some deprecated APIs remain supported in Java 11; some APIs were removed in newer JDKs; internal APIs have no compatibility guarantee. `jdeprscan` is **not** a dependency vulnerability scanner, bytecode major checker, or runtime compatibility guarantee.
 
-### 9.5. Bảng chọn tool
+### 9.5. Tool selection table
 
-| Tool | Trả lời tốt | Không trả lời hoàn toàn |
+| Tool | Answers well | Does not completely answer |
 | --- | --- | --- |
-| `javac --release 11` | Source có tuân Java 11 platform APIs/cú pháp không | Third-party JAR version |
-| `javap -verbose` | Major/minor, attributes, constant pool, method signatures của class | Toàn bộ dependency graph/runtime |
-| `jar --list` | Artifact chứa entries nào | API compatibility của các class |
-| `jdeps` | Static dependencies, JDK internals, module graph | Reflection/dynamic loading/đầy đủ API compatibility |
-| `jdeprscan` | Static references đến deprecated JDK APIs trong phạm vi quét | Mọi API sẽ thất bại trên runtime |
-| Maven `dependency:tree` | Resolved dependency graph theo scopes | Classfile major và Java 11 runtime behavior |
-| Gradle `dependencies/dependencyInsight` | Selected versions và đường dependency | Đầy đủ binary compatibility |
-| Test trên JDK 11 | Behavior của code paths thực thi | Mọi code path chưa test |
-| ASM/Byte Buddy/JaCoCo | Đọc/biến đổi/instrument bytecode | Tương thích Java đích nếu không kiểm tra version/tool |
+| `javac --release 11` | Whether source obeys Java 11 platform APIs/syntax | Third-party JAR versions |
+| `javap -verbose` | Major/minor, attributes, constant pool, method signatures of a class | Full dependency graph/runtime |
+| `jar --list` | Which entries the artifact contains | API compatibility of classes |
+| `jdeps` | Static dependencies, JDK internals, module graph | Reflection/dynamic loading/full API compatibility |
+| `jdeprscan` | Static references to deprecated JDK APIs in scanned scope | Every API that would fail at runtime |
+| Maven `dependency:tree` | Resolved dependency graph by scope | Classfile major and Java 11 runtime behavior |
+| Gradle `dependencies/dependencyInsight` | Selected versions and dependency paths | Full binary compatibility |
+| Tests on JDK 11 | Behavior of executed code paths | Untested code paths |
+| ASM/Byte Buddy/JaCoCo | Reading/transforming/instrumenting bytecode | Target Java compatibility unless versions/tools are checked |
 
-## 10. Multi-release JAR: cùng tên class nhưng nhiều implementations
+## 10. Multi-release JARs: same class name, multiple implementations
 
-Từ Java 9, **multi-release JAR** có thể chứa class phiên bản cơ sở và các variant đặt dưới `META-INF/versions/<release>/` với manifest `Multi-Release: true`.
+Since Java 9, a **multi-release JAR** can contain a base class version plus variants under `META-INF/versions/<release>/` with manifest attribute `Multi-Release: true`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 multi-release-library.jar
@@ -658,50 +658,50 @@ multi-release-library.jar
   META-INF/versions/17/com/example/Feature.class
 ```
 
-**Java 11 runtime** cần chọn một entry phù hợp theo quy tắc multi-release, không tự chạy variant Java 17 chỉ vì JAR chứa nó. Vì thế:
+A **Java 11 runtime** selects an appropriate entry per multi-release rules rather than running the Java 17 variant simply because the JAR contains it. Therefore:
 
-- **Đừng tự động đánh dấu mọi multi-release JAR là không hỗ trợ Java 11** khi thấy thư mục `versions/17`.
-- Nhưng **base/versions ≤11 phải hợp lệ** và có những classes cần thiết trên runtime Java 11.
-- Kiểm tra `Multi-Release: true` trong manifest; nếu thiếu, layout `versions` có thể không có semantics runtime như kỳ vọng.
-- Khi dùng `jdeps --multi-release 11`, tool chọn view tương ứng Java 11 cho quá trình phân tích multi-release JAR.
-- Nếu build tool shade/repackage JAR, cần bảo toàn hoặc xử lý đúng manifest và versioned entries; sai manifest có thể làm runtime nạp implementations khác với ý định.
+- **Do not automatically flag every multi-release JAR as incompatible with Java 11** upon seeing a `versions/17` directory.
+- However, **base/versions ≤11 must be valid** and provide the classes needed on a Java 11 runtime.
+- Check `Multi-Release: true` in the manifest; if missing, the `versions` layout may not have the expected runtime semantics.
+- When using `jdeps --multi-release 11`, the tool selects the Java 11 view during analysis of the multi-release JAR.
+- If a build tool shades/repackages JARs, it must preserve or properly handle the manifest and versioned entries; a broken manifest can cause the runtime to load unintended implementations.
 
-**Thử nghiệm runtime Java 11 là bằng chứng quan trọng** khi phụ thuộc nhiều vào multi-release packaging hoặc các thư viện có native components.
+**Java 11 runtime testing is crucial evidence** when relying heavily on multi-release packaging or libraries with native components.
 
-## 11. Plugin biên dịch, annotation processors và generated code
+## 11. Compiler plugins, annotation processors, and generated code
 
-Các tool “chạy trong build” có những vấn đề tương thích **khác** với thư viện runtime.
+Tools "running during the build" have compatibility concerns **distinct** from runtime libraries.
 
 ### 11.1. Java compiler plugin
 
-Maven `maven-compiler-plugin` và Gradle JavaCompile phải:
+Maven `maven-compiler-plugin` and Gradle `JavaCompile` must:
 
-- Được hỗ trợ bởi **Maven/Gradle version hiện tại**.
-- Có thể chạy trên **JDK dùng để build**.
-- Truyền đúng `--release 11` hoặc cấu hình tương đương.
-- Có compile settings nhất quán cho main/test/generated source sets.
-- Không bị parent POM, Gradle convention plugins hay CI overrides vô tình đổi target.
-- Khi dùng toolchains, phải biết JDK **thực** dùng cho từng compilation task.
+- Be supported by the **current Maven/Gradle version**.
+- Be able to run on the **JDK used to execute the build**.
+- Pass the proper `--release 11` or equivalent configuration.
+- Apply consistent compile settings across main/test/generated source sets.
+- Not have targets accidentally overridden by parent POMs, Gradle convention plugins, or CI overrides.
+- When using toolchains, make sure you know the **actual** JDK used for each compilation task.
 
-**Kiểm tra cả test compiler**. Nếu main code compiled Java 11 nhưng test code hoặc helper artifacts compiled Java 21, những helper đó có thể thất bại khi tests được chạy trên Java 11.
+**Check the test compiler too.** If main code is compiled for Java 11 while test code or helper artifacts are compiled for Java 21, those helpers may fail when tests run on Java 11.
 
 ### 11.2. Annotation processors
 
-Các công cụ như Lombok, MapStruct, Dagger, QueryDSL code generators hoặc custom processors có thể tạo source và classfiles trong build.
+Tools like Lombok, MapStruct, Dagger, QueryDSL code generators, or custom processors can generate source and classfiles during the build.
 
-Cần kiểm tra:
+Check:
 
-1. Processor version có hỗ trợ **compiler JDK đang chạy** không?
-2. Processor có phụ thuộc `com.sun.tools.javac` internals bị thay đổi qua JDK không?
-3. Processor được đặt vào **annotation processor classpath** hay bị kéo lẫn vào runtime một cách không cần thiết?
-4. Generated Java có dùng API chỉ có trên JDK mới, dù source chính đang target 11 không?
-5. Có bước post-compile transform nào tạo major version cao hơn 55 không?
+1. Does the processor version support the **running compiler JDK**?
+2. Does the processor rely on `com.sun.tools.javac` internals that changed across JDKs?
+3. Is the processor placed on the **annotation processor classpath** or unnecessarily pulled into runtime?
+4. Does generated Java code use APIs only present on newer JDKs even when main source targets 11?
+5. Does any post-compile transform produce a major version higher than 55?
 
-Khi annotation processor báo lỗi Java module access hoặc missing field từ compiler internals, đừng giải quyết bằng `--add-opens` vĩnh viễn rồi coi là tương thích. Trước tiên kiểm tra version processor/plugin được duy trì và hỗ trợ JDK build.
+When an annotation processor reports Java module access errors or missing fields from compiler internals, do not fix it permanently with `--add-opens` and declare compatibility. First check maintained processor/plugin versions that support the build JDK.
 
-### 11.3. Shading/relocation, obfuscation và bytecode post-processors
+### 11.3. Shading/relocation, obfuscation, and bytecode post-processors
 
-Một project có thể:
+A project may go through:
 
 ```text
 Java source
@@ -711,248 +711,248 @@ Java source
    -> packaged JAR / container
 ```
 
-Nếu tool post-processor thay classfile format, thêm methods gọi API mới hoặc đóng gói dependency Java 17, **artifact sau cùng** có thể không còn chạy được Java 11.
+If a post-processor changes classfile format, injects methods calling newer APIs, or bundles a Java 17 dependency, the **final artifact** may no longer run on Java 11.
 
-Vì vậy cần chạy `javap`, dependency scan và runtime smoke test trên **final artifact**, không chỉ trên `target/classes` hay `build/classes` trước biến đổi.
+Therefore, run `javap`, dependency scans, and runtime smoke tests on the **final artifact**, not only on `target/classes` or `build/classes` before transformation.
 
-## 12. ASM, Byte Buddy, JaCoCo: đọc và biến đổi bytecode đúng version
+## 12. ASM, Byte Buddy, JaCoCo: reading and transforming bytecode at the right version
 
 ### 12.1. ASM
 
-**ASM** là thư viện phổ biến để đọc/ghi classfile, phân tích methods và tạo bytecode. Khi một JDK mới ra mắt, các classfile attributes/tags/major versions có thể yêu cầu ASM version được bảo trì tương ứng.
+**ASM** is a widely used library for reading/writing classfiles, analyzing methods, and generating bytecode. When a new JDK releases, new classfile attributes/tags/major versions may require a correspondingly maintained ASM version.
 
-Ví dụ features Java 11 ở classfile:
+Examples of Java 11 classfile features:
 
 - **NestHost / NestMembers** (nest-based access).
 - **`CONSTANT_Dynamic`** (condy).
 - Classfile **major 55**.
 
-Nếu tool cũ không hiểu attributes hoặc constant-pool tags, lỗi có thể là:
+If an older tool does not understand new attributes or constant-pool tags, an error may look like:
 
 ```text
 java.lang.IllegalArgumentException: Unsupported class file major version ...
 ```
 
-Đây là **mẫu lỗi**, số major phụ thuộc classfile thực. Không suy ra chỉ đổi compiler `--release 11` sẽ sửa được mọi tooling incompatibility. Hãy kiểm tra **ASM version được dùng trực tiếp lẫn version transitively bundled bên trong plugin**; nhiều plugins relocate/shade ASM nên `dependency:tree` của project có thể không hiển thị một bản ASM bên trong plugin JAR.
+This is an **error pattern**; the major number depends on the actual classfile. Do not assume simply switching the compiler to `--release 11` will fix every tooling incompatibility. Check both the **directly used ASM version and versions transitively bundled inside plugins**; many plugins relocate/shade ASM, so the project's `dependency:tree` may not show an ASM copy inside a plugin JAR.
 
 ### 12.2. Byte Buddy
 
-**Byte Buddy** tạo hoặc biến đổi classes ở compile time/runtime thông qua agents, proxies và frameworks. Các thư viện mocks, agents hoặc observability có thể dùng Byte Buddy nội bộ.
+**Byte Buddy** generates or transforms classes at compile time/runtime via agents, proxies, and frameworks. Mocking libraries, agents, or observability tools may use Byte Buddy internally.
 
-Cần kiểm tra:
+Check:
 
-- Byte Buddy version hỗ trợ **JDK chạy agent** và **major version classfiles mà agent sẽ đọc**.
-- Target classfile có hợp lệ với Java 11 runtime không.
-- Module encapsulation, `Instrumentation`/agent attachment và permissions phù hợp.
-- Có dùng Java APIs/bytecode features quá mới cho Java 11 không.
-- Sau transformation, class thật có thể nạp và verify trên runtime mục tiêu.
+- Whether the Byte Buddy version supports the **JDK running the agent** and the **major version of classfiles the agent reads**.
+- Whether the target classfile is valid on a Java 11 runtime.
+- Module encapsulation, `Instrumentation`/agent attachment, and permissions are appropriate.
+- No Java APIs/bytecode features too new for Java 11 are introduced.
+- After transformation, classes can actually load and verify on the target runtime.
 
-Không chọn một bản Byte Buddy thật cũ chỉ vì code source chỉ dùng Java 11 syntax; cách agent đọc lớp JDK mới có thể yêu cầu bản thư viện khác.
+Do not pick a very old Byte Buddy release merely because source code uses only Java 11 syntax; how the agent reads newer JDK classes may require a different library release.
 
 ### 12.3. JaCoCo
 
-**JaCoCo** dùng agent/instrumentation để thu code coverage; nó thường phụ thuộc phiên bản **ASM** phù hợp với classfile mới.
+**JaCoCo** uses an agent/instrumentation to collect code coverage; it typically depends on an **ASM** version compatible with newer classfiles.
 
-Khi nâng JDK:
+When upgrading JDKs:
 
-- Xem **JaCoCo release notes** để biết support matrix cho classfile versions.
-- Kiểm tra version agent trong Maven/Gradle test task và plugin version tạo report.
-- Không dùng coverage failure do major version không hỗ trợ làm bằng chứng source không hợp lệ.
-- Chạy tests với đúng JDK và có thể kiểm tra riêng báo cáo coverage khi nâng.
-- Nếu code có generated classes, Kotlin bytecode, records hoặc compiler-specific constructs, xem các filter/compatibility notes của bản JaCoCo đang dùng.
+- Consult **JaCoCo release notes** for its classfile version support matrix.
+- Check the agent version in Maven/Gradle test tasks and the plugin version generating reports.
+- Do not treat a coverage failure caused by an unsupported major version as proof of invalid source code.
+- Run tests with the proper JDK and inspect coverage reports separately when upgrading.
+- If code contains generated classes, Kotlin bytecode, records, or compiler-specific constructs, check filters/compatibility notes for your JaCoCo version.
 
-Theo release notes hiện hành, JaCoCo tiếp tục phát hành các bản mới để hỗ trợ classfiles mới. **Luôn tra bản được duy trì khi cấu hình**, thay vì khóa một bản quá cũ từ tutorial Java 8.
+Per current release notes, JaCoCo continues releasing updates supporting newer classfiles. **Always check maintained versions when configuring**, rather than pinning an outdated version from a Java 8 tutorial.
 
-### 12.4. Công cụ xử lý bytecode của JDK mới
+### 12.4. Bytecode processing tools in newer JDKs
 
-Các JDK hiện đại có thêm công cụ/API xử lý classfile, trong đó **`java.lang.classfile`** được chuẩn hóa trên JDK mới (từ JDK 24). Đây là API dành cho **môi trường JDK hỗ trợ nó**, **không phải Java 11 API** để sử dụng trong module runtime phải chạy trên Java 11.
+Modern JDKs include classfile tools/APIs, among which **`java.lang.classfile`** was standardized in newer JDKs (from JDK 24). This is an API for **JDK environments that support it**, **not a Java 11 API** for use in a runtime module that must run on Java 11.
 
-Có thể dùng tool JDK 24+ để **phân tích** Java 11 classfile, nhưng bản thân chương trình tool gọi `java.lang.classfile` cần runtime hỗ trợ API đó.
+You can use a JDK 24+ tool to **analyze** Java 11 classfiles, yet the tool program itself calling `java.lang.classfile` needs a runtime supporting that API.
 
-**Đừng nhầm JDK chạy công cụ với JDK chạy ứng dụng đích.**
+**Do not confuse the JDK running the tool with the JDK running the target application.**
 
-## 13. Các loại lỗi cần phân biệt
+## 13. Error types to distinguish
 
-| Lỗi/triệu chứng | Nguyên nhân điển hình | Hướng điều tra |
+| Error/symptom | Typical cause | Investigation path |
 | --- | --- | --- |
-| `cannot find symbol: method ...` khi `--release 11` | Source gọi Java API sau release 11 hoặc thiếu dependency | Kiểm tra API since, `--release` và classpath |
-| `UnsupportedClassVersionError` | Runtime không hiểu major/minor classfile | `javap -verbose` trên JAR thực; hạ version dependency hoặc nâng runtime có chủ đích |
-| `NoSuchMethodError` | Method descriptor ở runtime khác với lúc compile; dependency version skew hoặc JDK API không có | Kiểm tra actual runtime JAR, `javap -s`, tree/insight |
-| `NoSuchFieldError` | Field binary descriptor không còn đúng | So sánh classfile API của dependency compile/runtime |
-| `NoClassDefFoundError` | Class không load được lúc runtime, có thể thiếu dependency hoặc lỗi khởi tạo | Đọc cause đầy đủ, runtime classpath/module path |
-| `ClassNotFoundException` | Lookup động không tìm class | Kiểm tra classloader, reflection, resources, artifact packaging |
-| `IllegalAccessError` | Class/method/field access không hợp lệ ở linkage runtime | Kiểm tra access, package/module exports, compiler/tool output |
-| `InaccessibleObjectException` | Reflection bị JPMS encapsulation chặn | Cập nhật library/agent, kiểm tra `opens` và runtime policy |
-| `ServiceConfigurationError` | ServiceLoader provider metadata/class không hợp lệ | Kiểm tra `META-INF/services`, providers, runtime dependencies |
-| `Unsupported class file major version` từ ASM/plugin | Bytecode tool không hỗ trợ format class được phân tích | Nâng tool/plugin tương thích, không sửa bytes thủ công |
-| Maven/Gradle compile xanh nhưng app startup lỗi | Chỉ kiểm tra source chính, không kiểm tra dependencies hoặc runtime path | Audit toàn graph và chạy trên runtime đích |
-| Coverage agent crash khi nâng JDK | JaCoCo/ASM/agent support matrix chưa phù hợp | Nâng agent/plugin, đối chiếu release notes |
-| Java plugin chạy JDK mới nhưng generated code lỗi | Annotation processor/compiler internals mismatch | Kiểm tra processor version, toolchain, output release |
-| Test chỉ chạy JDK 24, production JDK 11 lỗi | Thiếu runtime compatibility job | Bổ sung test Java 11 thực tế |
-| `jdeps --jdk-internals` sạch nhưng reflection lỗi | Static analyzer không thấy reflective accesses | Integration tests/runtime observability và module verification |
-| Version conflict bắc cầu | Hai nhánh dependency chọn khác version mong muốn | Maven tree/Gradle insight, BOM/constraints, pin/lock và test |
+| `cannot find symbol: method ...` with `--release 11` | Source calls a post-release-11 Java API or is missing a dependency | Check API `Since`, `--release`, and classpath |
+| `UnsupportedClassVersionError` | Runtime does not understand classfile major/minor | `javap -verbose` on actual JAR; downgrade dependency or deliberately raise runtime |
+| `NoSuchMethodError` | Runtime method descriptor differs from compile time; dependency version skew or missing JDK API | Inspect actual runtime JAR, `javap -s`, tree/insight |
+| `NoSuchFieldError` | Field binary descriptor no longer matches | Compare compile/runtime dependency classfile APIs |
+| `NoClassDefFoundError` | Class cannot be loaded at runtime, possibly missing dependency or initialization error | Read full cause, runtime classpath/module path |
+| `ClassNotFoundException` | Dynamic lookup could not find class | Check classloader, reflection, resources, artifact packaging |
+| `IllegalAccessError` | Invalid class/method/field access at runtime linkage | Check access, package/module exports, compiler/tool output |
+| `InaccessibleObjectException` | Reflection blocked by JPMS encapsulation | Update library/agent, check `opens` and runtime policy |
+| `ServiceConfigurationError` | Invalid ServiceLoader provider metadata/class | Check `META-INF/services`, providers, runtime dependencies |
+| `Unsupported class file major version` from ASM/plugin | Bytecode tool does not support analyzed class format | Upgrade compatible tool/plugin; do not patch bytes manually |
+| Green Maven/Gradle compile but app startup fails | Checked only main source, not dependencies or runtime path | Audit full graph and run on target runtime |
+| Coverage agent crashes when upgrading JDK | JaCoCo/ASM/agent support matrix mismatch | Upgrade agent/plugin, check release notes |
+| Java plugin runs on newer JDK but generated code fails | Annotation processor/compiler internals mismatch | Check processor version, toolchain, output release |
+| Tests pass on JDK 24, production JDK 11 fails | Missing runtime compatibility job | Add real Java 11 test job |
+| Clean `jdeps --jdk-internals` yet reflection fails | Static analyzer cannot see reflective accesses | Integration tests/runtime observability and module verification |
+| Transitive version conflict | Two dependency branches pick a different version than expected | Maven tree/Gradle insight, BOM/constraints, pin/lock and test |
 
-**Đừng gộp mọi lỗi thành “Java 11 không hỗ trợ dependency”**. Phải phân biệt compiler error, classfile version, API linkage, missing class, module access, processor/agent incompatibility và configuration issues.
+**Do not lump all errors into "Java 11 does not support the dependency".** Distinguish compiler errors, classfile versions, API linkage, missing classes, module access, processor/agent incompatibilities, and configuration issues.
 
-## 14. JPMS, classpath, module path và các dependency vô hình
+## 14. JPMS, classpath, module path, and invisible dependencies
 
-Từ Java 9, **Java Platform Module System (JPMS)** có thể ảnh hưởng hành vi dependency loading.
+Since Java 9, the **Java Platform Module System (JPMS)** can affect dependency loading behavior.
 
-- **Classpath:** cách truyền thống nạp JARs; không tự áp module readability/exports giống module path.
-- **Module path:** dùng module descriptors/automatic modules, cần đánh giá `requires`, `exports`, `opens`.
-- **JDK modules:** ví dụ `java.net.http` cung cấp HttpClient trong Java 11.
-- **ServiceLoader:** dùng provider metadata và reflective/dynamic loading, có thể không hiện đầy đủ trong `jdeps` static graph.
-- **Reflection frameworks:** dùng runtime lookup và có thể cần module opens được cấu hình chính đáng.
+- **Classpath:** traditional way to load JARs; does not automatically enforce module readability/exports like the module path.
+- **Module path:** uses module descriptors/automatic modules; requires evaluating `requires`, `exports`, `opens`.
+- **JDK modules:** e.g., `java.net.http` provides HttpClient in Java 11.
+- **ServiceLoader:** uses provider metadata and reflective/dynamic loading, which may not fully appear in `jdeps` static graphs.
+- **Reflection frameworks:** use runtime lookup and may need properly configured module `opens`.
 
-Các công cụ:
+Tools:
 
 ```bash
 jar --describe-module --file app11.jar
 jdeps --multi-release 11 --print-module-deps app11.jar
 ```
 
-có ích để hiểu module info và graph tĩnh; không chứng minh mọi runtime/reflective usage đã có đủ quyền.
+are useful for understanding module info and the static graph; they do not prove every runtime/reflective usage has sufficient permissions.
 
-Đừng vội thêm `--add-opens ALL-UNNAMED` hàng loạt làm giải pháp lâu dài cho mọi lỗi. Cần kiểm tra dependency được bảo trì, API truy cập được hỗ trợ và security implications. Nếu dự án dùng reflection thật sự hợp lệ, cấu hình `opens` có chủ đích và test trên runtime thực tế.
+Do not rush to add blanket `--add-opens ALL-UNNAMED` as a permanent fix for every error. Check maintained dependencies, supported access APIs, and security implications. If the project genuinely requires valid reflection, configure targeted `opens` and test on the actual runtime.
 
-## 15. Supply chain và version reproducibility
+## 15. Supply chain and version reproducibility
 
-Kiểm tra version Java không chỉ có classfile. Dependency trực tiếp/transitive và build plugins **đều có thể thay đổi theo thời gian**, ảnh hưởng security và reproducibility.
+Checking the Java version is not just about classfiles. Direct/transitive dependencies and build plugins **can all change over time**, impacting security and reproducibility.
 
-### 15.1. Những gì cần giữ có thể tái lập
+### 15.1. What to keep reproducible
 
-- **Pin Maven/Gradle versions** qua project wrapper/CI config.
-- **Pin plugin versions** đã review, tránh phụ thuộc default plugin version ngầm.
-- **Review direct và transitive dependencies**, kể cả runtime-only.
-- **Kiểm soát BOMs, constraints, dependency management và lockfiles**.
-- **Kiểm tra SHA-256/signatures** khi có cơ chế dependency verification.
-- **Theo dõi CVEs và license policies** cho artifacts thực sự dùng.
-- **Ghi rõ JDK vendor/version** của build/test/runtime.
-- **Không tin blindly vào cached artifact** khi checksum/signature thay đổi; điều tra nguyên nhân.
-- **Tạo SBOM** nếu quy trình yêu cầu theo dõi chuỗi cung ứng.
+- **Pin Maven/Gradle versions** via project wrappers/CI config.
+- **Pin reviewed plugin versions**, avoiding relying on implicit default plugin versions.
+- **Review direct and transitive dependencies**, including runtime-only ones.
+- **Control BOMs, constraints, dependency management, and lockfiles**.
+- **Verify SHA-256/signatures** when dependency verification mechanisms exist.
+- **Track CVEs and license policies** for artifacts actually used.
+- **Record exact JDK vendor/version** for build/test/runtime.
+- **Do not blindly trust cached artifacts** when checksums/signatures change; investigate the cause.
+- **Generate an SBOM** if processes require supply-chain tracking.
 
-**Một dependency có major 55 vẫn có thể có lỗi bảo mật.** Ngược lại, một dependency mới an toàn về bảo mật nhưng major 61 vẫn không chạy được trên Java 11. Hai chiều kiểm tra cần kết hợp.
+**A major 55 dependency can still have security vulnerabilities.** Conversely, a newer secure dependency with major 61 still will not run on Java 11. Both verification dimensions must be combined.
 
-### 15.2. Vì sao tránh dynamic versions trong bản phát hành?
+### 15.2. Why avoid dynamic versions in releases?
 
-Ví dụ Gradle `1.+` hoặc Maven `-SNAPSHOT` có thể resolve code khác giữa hai lần build. Khi nâng dependency, các JAR bắc cầu, annotation processor hay bytecode agent có thể đổi mà developer không chú ý.
+For example, Gradle `1.+` or Maven `-SNAPSHOT` can resolve different code between two builds. When upgrading a dependency, transitive JARs, annotation processors, or bytecode agents can change without the developer noticing.
 
-Version locking và verification giúp reproducibility, nhưng **không thay thế runtime Java 11 test**. Luôn review dependencies mới trước khi cập nhật lock/checksum.
+Version locking and verification help reproducibility, yet **do not replace real Java 11 runtime tests**. Always review new dependencies before updating locks/checksums.
 
-## 16. CI checklist để tuyên bố hỗ trợ Java 11
+## 16. CI checklist to claim Java 11 support
 
-Một workflow kiểm chứng nhiều lớp:
+A multi-layered verification workflow:
 
-### Gate A — cấu hình và source
+### Gate A — configuration and source
 
-1. `mvn -version` hoặc `./gradlew --version`: ghi build JVM/tool version.
-2. Xác nhận compiler plugin/task **thực sự** sử dụng `--release 11`; lưu cấu hình có hiệu lực.
-3. Build toàn bộ modules, source sets và generated sources với target phù hợp.
-4. Bật compiler warnings có ích: deprecation, unchecked, module-related warnings.
-5. Không cho phép build chạy trôi theo một JDK trên máy developer không được định nghĩa trong CI.
+1. `mvn -version` or `./gradlew --version`: record build JVM/tool versions.
+2. Confirm compiler plugin/task **actually** uses `--release 11`; preserve effective config.
+3. Build all modules, source sets, and generated sources with the appropriate target.
+4. Enable helpful compiler warnings: deprecation, unchecked, module-related warnings.
+5. Do not let builds drift onto an undefined JDK on a developer machine outside CI.
 
 ### Gate B — resolved dependency graphs
 
-1. Xuất Maven dependency tree hoặc Gradle runtimeClasspath/dependencyInsight.
-2. Xác minh direct, transitive, compile/runtime/test/processor scopes.
-3. Chọn phiên bản library còn hỗ trợ Java 11 ở **runtime**, không chỉ hỗ trợ JDK dùng để compile.
-4. Kiểm tra conflict, duplicates, BOM/constraints và dependency lock.
-5. Kiểm tra các artifact sau shade/repackage.
+1. Export Maven dependency tree or Gradle runtimeClasspath/dependencyInsight.
+2. Verify direct, transitive, compile/runtime/test/processor scopes.
+3. Choose library versions that still support Java 11 at **runtime**, not just the JDK used to compile.
+4. Check conflicts, duplicates, BOM/constraints, and dependency locks.
+5. Inspect artifacts after shading/repackaging.
 
-### Gate C — classfile và bytecode tools
+### Gate C — classfiles and bytecode tools
 
-1. Dùng `javap -verbose` kiểm tra output ứng dụng major 55.
-2. **Quét các class cần load trong toàn bộ dependencies**, không chỉ main class.
-3. Với multi-release JAR, phân tích view của Java 11, không báo nhầm `versions/17` là lỗi nếu Java 11 không load.
-4. Dùng `jdeps --jdk-internals` và `jdeprscan --release 11` theo phạm vi phù hợp.
-5. Kiểm tra ASM/Byte Buddy/JaCoCo/compiler plugin version hỗ trợ compiler JDK và classfile được xử lý.
-6. Với generated/instrumented bytecode, kiểm tra artifact cuối cùng.
+1. Use `javap -verbose` to verify application output is major 55.
+2. **Scan loadable classes across all dependencies**, not just the main class.
+3. For multi-release JARs, analyze the Java 11 view; do not falsely flag `versions/17` as an error if Java 11 never loads it.
+4. Run `jdeps --jdk-internals` and `jdeprscan --release 11` within the appropriate scope.
+5. Verify ASM/Byte Buddy/JaCoCo/compiler plugin versions support both the compiler JDK and processed classfiles.
+6. For generated/instrumented bytecode, inspect the final artifact.
 
-### Gate D — runtime Java 11 thật
+### Gate D — real Java 11 runtime
 
-1. Chạy unit tests và smoke startup trên một **JDK/JRE 11** đúng deployment environment.
-2. Chạy integration tests với database, HTTP, TLS, serialization, reflection, ServiceLoader và agents được bật thực tế.
-3. Đọc `UnsupportedClassVersionError`, `NoSuchMethodError`, module errors ngay lúc startup; đừng ignore.
-4. Nếu hỗ trợ nhiều JVM vendors/OS/architectures, thêm matrix phù hợp chính sách.
-5. Khi Java 11 chỉ còn là compatibility target của thư viện, kiểm tra cả consumer projects và published API signatures.
+1. Run unit tests and startup smoke on a **JDK/JRE 11** matching the deployment environment.
+2. Run integration tests with database, HTTP, TLS, serialization, reflection, ServiceLoader, and agents actually enabled.
+3. Check `UnsupportedClassVersionError`, `NoSuchMethodError`, and module errors at startup; never ignore them.
+4. If supporting multiple JVM vendors/OS/architectures, add a matrix matching policy.
+5. When Java 11 is a library's compatibility target, also test consumer projects and published API signatures.
 
-### Gate E — security và release
+### Gate E — security and release
 
-1. Review dependency/plugin updates, vulnerabilities, licenses, checksums.
-2. Xác nhận versions/lockfiles/wrappers khớp artifact release.
-3. Kiểm tra deployed classpath/module path, container image và Java runtime version **sau packaging**.
-4. Ghi lại command, JDK, dependency graph và test result có thể tái lập.
+1. Review dependency/plugin updates, vulnerabilities, licenses, and checksums.
+2. Confirm versions/lockfiles/wrappers match the release artifact.
+3. Check deployed classpath/module path, container image, and Java runtime version **post-packaging**.
+4. Record reproducible commands, JDK, dependency graph, and test results.
 
-**Một dòng CI “build xanh” không đủ để thay cả năm gates**. Với một thư viện công bố Java 11 minimum runtime, test Java 11 thực tế nên là điều kiện phát hành, không phải kiểm tra tùy chọn.
+**A single green CI "build passed" line is not enough to replace all five gates.** For a library declaring Java 11 minimum runtime, actual Java 11 tests should be a release requirement, not an optional check.
 
-## 17. Ma trận kiểm chứng và cách đọc kết quả
+## 17. Verification matrix and how to read results
 
-| Trường hợp | Compile `--release 11` | App major | Lib major | Runtime Java 11 | Kết luận |
+| Case | Compile `--release 11` | App major | Lib major | Java 11 runtime | Conclusion |
 | --- | --- | ---: | ---: | --- | --- |
-| Source chỉ dùng Java 11 API, dependencies tương thích | Thành công | 55 | ≤55 | Cần test thật | Có cơ sở để hỗ trợ |
-| Source gọi `Stream.toList()` | **Bị từ chối** | Không tạo | — | — | Source dùng API sau Java 11 |
-| Dùng `-source 11 -target 11` với `Stream.toList()` trên JDK 24 | **Không dùng --release; compile thành công** | 55 | — | Lỗi khi gọi API không có | Bytecode version không đủ |
-| App `--release 11` nhưng library Java 17 | Thành công trên compiler JDK mới | 55 | 61 | **Không thể nạp lib major 61** | Sai compatibility dependency |
-| Main class major 55 nhưng agent không hiểu JDK bytecode mới | App có thể compile | 55 | Tùy | Agent có thể fail | Kiểm tra bytecode tool |
-| Multi-release JAR có variant 17 nhưng base/11 hợp lệ | Có thể thành công | 55 | Versioned | Cần test view Java 11 | Không đánh dấu sai từ variant 17 |
+| Source uses only Java 11 APIs, compatible deps | Succeeded | 55 | ≤55 | Needs real test | Basis for claiming support |
+| Source calls `Stream.toList()` | **Rejected** | Not created | — | — | Source uses post-Java 11 API |
+| `-source 11 -target 11` with `Stream.toList()` on JDK 24 | **Skipped --release; compiled** | 55 | — | Fails when calling missing API | Bytecode version alone is insufficient |
+| App `--release 11` but Java 17 library | Succeeded on newer compiler JDK | 55 | 61 | **Cannot load major 61 lib** | Incompatible dependency |
+| Main class major 55 but agent cannot parse newer JDK bytecode | App may compile | 55 | Varies | Agent may fail | Check bytecode tool |
+| Multi-release JAR has variant 17 with valid base/11 | May succeed | 55 | Versioned | Needs Java 11 view test | Do not misflag from variant 17 |
 
-**Không dùng bảng này như kết quả test của một hệ thống chưa chạy.** Nó thể hiện logic kiểm chứng và phản ví dụ đã thử trong project mẫu.
+**Do not treat this table as test output of an unexecuted system.** It summarizes the verification logic and counterexamples tested in the sample project.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-practice exercises
 
-**Câu 1.** Một file `.class` có major 55 có chắc không dùng API Java 17?  
-**Đáp án:** Không. `-source 11 -target 11` trên JDK mới có thể sinh major 55 mà vẫn tham chiếu API xuất hiện sau Java 11.
+**Q1.** Is a `.class` file with major 55 guaranteed not to use Java 17 APIs?  
+**A:** No. `-source 11 -target 11` on a newer JDK can emit major 55 while still referencing APIs introduced after Java 11.
 
-**Câu 2.** Vì sao `--release 11` nên được ưu tiên?  
-**Đáp án:** Nó ràng buộc language features, classfile version và **Java SE platform APIs** của Java 11.
+**Q2.** Why should `--release 11` be preferred?  
+**A:** It constrains language features, classfile version, and **Java SE platform APIs** to Java 11.
 
-**Câu 3.** `--release 11` có đảm bảo mọi dependency JAR major ≤55 không?  
-**Đáp án:** Không. Thí nghiệm với Java 17 library major 61 được compiler JDK 24 chấp nhận dù app target major 55.
+**Q3.** Does `--release 11` guarantee every dependency JAR has major ≤55?  
+**A:** No. The experiment with a major 61 Java 17 library was accepted by the JDK 24 compiler even though the app targeted major 55.
 
-**Câu 4.** Muốn biết Maven thực sử dụng compiler plugin/release nào làm sao?  
-**Đáp án:** Đọc effective POM, cấu hình toolchains và plugin version, rồi kiểm tra classfile output thật.
+**Q4.** How do you find out which compiler plugin/release Maven actually uses?  
+**A:** Read the effective POM, toolchain configuration, and plugin version, then inspect actual classfile output.
 
-**Câu 5.** Muốn tìm nguyên nhân Gradle chọn một version transitive library nào?  
-**Đáp án:** Dùng `dependencyInsight` với dependency và configuration đúng, đối chiếu `dependencies` và constraints/lock.
+**Q5.** How do you find why Gradle selected a particular transitive library version?  
+**A:** Use `dependencyInsight` with the right dependency and configuration, cross-referencing `dependencies` and constraints/locks.
 
-**Câu 6.** `mvn -version` chứng minh runtime ứng dụng là Java 11 không?  
-**Đáp án:** Không. Nó cho biết JVM của Maven; app runtime và compiler toolchain có thể khác.
+**Q6.** Does `mvn -version` prove the application runtime is Java 11?  
+**A:** No. It shows Maven's JVM; the app runtime and compiler toolchain can be different.
 
-**Câu 7.** `jdeps --multi-release 11` có phải full Java 11 compatibility test không?  
-**Đáp án:** Không. Nó chọn đúng view của multi-release JAR trong phân tích; không tự thực thi app hay chặn mọi API/binary mismatch.
+**Q7.** Is `jdeps --multi-release 11` a complete Java 11 compatibility test?  
+**A:** No. It selects the proper multi-release JAR view during analysis; it does not execute the app or catch every API/binary mismatch.
 
-**Câu 8.** `jdeps --jdk-internals` sạch có chứng minh ứng dụng không dùng reflection vào JDK internals?  
-**Đáp án:** Không. Static analysis có thể bỏ qua reflection/string-based dynamic access.
+**Q8.** Does a clean `jdeps --jdk-internals` prove the app does not reflect into JDK internals?  
+**A:** No. Static analysis can miss reflection/string-based dynamic access.
 
-**Câu 9.** Lỗi `UnsupportedClassVersionError` thường giải thích điều gì?  
-**Đáp án:** JVM không hiểu classfile version của một class nó cần nạp; phải xác định JAR và class major thực.
+**Q9.** What does `UnsupportedClassVersionError` typically indicate?  
+**A:** The JVM does not understand the classfile version of a class it needs to load; locate the actual JAR and class major version.
 
-**Câu 10.** `NoSuchMethodError` thường khác `UnsupportedClassVersionError` ở đâu?  
-**Đáp án:** Nó thường là binary API/linkage mismatch: class nạp được nhưng method descriptor đang gọi không tồn tại theo binary API runtime.
+**Q10.** How does `NoSuchMethodError` generally differ from `UnsupportedClassVersionError`?  
+**A:** It is usually a binary API/linkage mismatch: the class loaded, yet the called method descriptor does not exist in the runtime binary API.
 
-**Câu 11.** Tại sao cần kiểm tra JaCoCo/ASM khi nâng JDK?  
-**Đáp án:** Bytecode tools cần hiểu classfile versions/attributes mới; processor hoặc agent cũ có thể crash dù app Java source hợp lệ.
+**Q11.** Why inspect JaCoCo/ASM when upgrading JDKs?  
+**A:** Bytecode tools must understand newer classfile versions/attributes; an older processor or agent can crash even when Java source is valid.
 
-**Câu 12.** Có phải multi-release JAR chứa `META-INF/versions/17` luôn không chạy được Java 11?  
-**Đáp án:** Không. Java 11 chọn view phù hợp; cần kiểm tra base/versions ≤11 và manifest semantics.
+**Q12.** Is a multi-release JAR containing `META-INF/versions/17` always unusable on Java 11?  
+**A:** No. Java 11 selects the appropriate view; check base/versions ≤11 and manifest semantics.
 
-**Câu 13.** Một annotation processor chạy trên JDK 24 có nhất thiết chạy được trong JVM Java 11 production?  
-**Đáp án:** Không nhất thiết và cũng không cần nếu processor chỉ là build-time tool; nhưng **generated output** phải tương thích target Java 11.
+**Q13.** Must an annotation processor running on JDK 24 be able to run inside a production Java 11 JVM?  
+**A:** Not necessarily, and it is unnecessary if the processor is solely a build-time tool; however, its **generated output** must be compatible with target Java 11.
 
-**Câu 14.** Thế nào là kiểm chứng đủ mạnh trước phát hành thư viện Java 11?  
-**Đáp án:** `--release 11`, bytecode audit của app và dependencies, Maven/Gradle resolved graph, plugin/processor/agent compatibility, API/static scans và **tests trên runtime Java 11 thật**.
+**Q14.** What constitutes sufficiently strong verification before releasing a Java 11 library?  
+**A:** `--release 11`, bytecode audit of app and dependencies, Maven/Gradle resolved graph, plugin/processor/agent compatibility, API/static scans, and **tests on a real Java 11 runtime**.
 
-**Câu 15.** Có thể chỉ sửa classfile major 61 xuống 55 bằng hex editor không?  
-**Đáp án:** Không. Runtime format, bytecode instructions, attributes và APIs có thể không tương thích; cần dùng phiên bản thư viện phù hợp hoặc build lại đúng target.
+**Q15.** Can you simply patch classfile major 61 down to 55 with a hex editor?  
+**A:** No. Runtime format, bytecode instructions, attributes, and APIs may be incompatible; use a compatible library version or rebuild for the proper target.
 
-## 19. Tổng kết
+## 19. Summary
 
 ```text
-                     "Hỗ trợ Java 11?"
+                     "Supports Java 11?"
                              |
                +-------------+--------------+
                |                            |
-      Source Java + JDK APIs          Build/dependency graph
+      Java source + JDK APIs          Build/dependency graph
                |                            |
        javac --release 11           Maven / Gradle tools
                |                            |
@@ -960,7 +960,7 @@ Một workflow kiểm chứng nhiều lớp:
                |                            |
                +-------------+--------------+
                              |
-                     Artifact cuối cùng
+                       Final artifact
                              |
           +------------------+------------------+
           |                  |                  |
@@ -969,42 +969,42 @@ Một workflow kiểm chứng nhiều lớp:
           |                  |                  |
           +------------------+------------------+
                              |
-                   Test trên JVM Java 11
+                   Test on Java 11 JVM
                              |
                   Startup + integration
                              |
-                      Release có căn cứ
+                     Evidenced release
 ```
 
-**Những điều phải nhớ:**
+**Must-remember points:**
 
-- **`--release 11` mạnh hơn `-source 11 -target 11`** khi cần giới hạn Java SE API.
-- **Major 55 không đủ chứng minh compatibility**: thư viện major 61, reflection và API linkage vẫn có thể làm runtime Java 11 thất bại.
-- **Maven/Gradle plugins và annotation processors** phải tương thích với compiler/build JVM; **mã được sinh** phải tương thích runtime đích.
-- **Bytecode tools** như `javap`, `jdeps`, `jdeprscan`, ASM, Byte Buddy, JaCoCo trả lời những câu hỏi khác nhau; không cái nào thay thế mọi kiểm chứng.
-- **Dependency graph thực đã resolve** quan trọng hơn danh sách dependencies được viết trong POM/build file.
-- **Đừng bỏ qua multi-release JAR**, runtime path và artifact sau shading/instrumentation.
-- **CI trên JDK 11 thật** là bước xác minh hành vi không thể thay bằng build trên JDK mới.
-- **Security và reproducibility** cũng cần được kiểm tra: tương thích Java không đồng nghĩa dependency an toàn.
+- **`--release 11` is stronger than `-source 11 -target 11`** when Java SE APIs must be restricted.
+- **Major 55 alone does not prove compatibility**: major 61 libraries, reflection, and API linkage can still break the Java 11 runtime.
+- **Maven/Gradle plugins and annotation processors** must be compatible with the compiler/build JVM; **generated code** must be compatible with the target runtime.
+- **Bytecode tools** such as `javap`, `jdeps`, `jdeprscan`, ASM, Byte Buddy, and JaCoCo answer different questions; no single tool replaces all checks.
+- **The actual resolved dependency graph** matters more than the dependencies written in a POM/build file.
+- **Do not overlook multi-release JARs**, runtime paths, and post-shading/instrumentation artifacts.
+- **CI on a real JDK 11** is a behavioral verification step that cannot be replaced by building on a newer JDK.
+- **Security and reproducibility** must also be checked: Java compatibility does not equate to a safe dependency.
 
-Những cách làm trên **vẫn áp dụng với Java 11 và JDK hiện đại**. Khi cập nhật JDK, build tools và bytecode agents, hãy kiểm chứng lại tương thích từ source tới final artifact thay vì chỉ nhìn trạng thái “BUILD SUCCESS”.
+These practices **still apply to Java 11 and modern JDKs**. Whenever updating JDKs, build tools, and bytecode agents, re-verify compatibility from source through final artifact instead of merely looking at "BUILD SUCCESS".
 
-### Tài liệu tham khảo chính thức và đang được duy trì
+### Official and actively maintained references
 
-- [Oracle JDK 11 — javac tool và --release](https://docs.oracle.com/en/java/javase/11/tools/javac.html)
+- [Oracle JDK 11 — javac tool and --release](https://docs.oracle.com/en/java/javase/11/tools/javac.html)
 - [Oracle JDK 11 — javap, jdeps, jar, jdeprscan command reference](https://docs.oracle.com/en/java/javase/11/tools/index.html)
-- [Oracle Java SE 11 — JVM Specification `4: classfile format và versions](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html)
+- [Oracle Java SE 11 — JVM Specification `4: classfile format and versions](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html)
 - [Apache Maven Compiler Plugin — Setting --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html)
 - [Apache Maven Compiler Plugin — Maven 3/Maven 4 release configuration](https://maven.apache.org/plugins-archives/maven-compiler-plugin-LATEST-4.x/examples/set-compiler-release.html)
 - [Apache Maven Compiler Plugin — Toolchains / different JDK](https://maven.apache.org/plugins/maven-compiler-plugin/examples/compile-using-different-jdk.html)
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
-- [Gradle — JVM Toolchains và options.release](https://docs.gradle.org/current/userguide/toolchains.html)
+- [Gradle — JVM Toolchains and options.release](https://docs.gradle.org/current/userguide/toolchains.html)
 - [Gradle — Building Java projects](https://docs.gradle.org/current/userguide/building_java_projects.html)
-- [Gradle — dependencyInsight và dependency graph](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
+- [Gradle — dependencyInsight and dependency graph](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
 - [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html)
 - [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html)
-- [Oracle — jdeps tool: --multi-release và --jdk-internals](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
-- [JaCoCo — Release Notes và Java support matrix](https://www.jacoco.org/jacoco/trunk/doc/changes.html)
+- [Oracle — jdeps tool: --multi-release and --jdk-internals](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
+- [JaCoCo — Release Notes and Java support matrix](https://www.jacoco.org/jacoco/trunk/doc/changes.html)
 - [ASM — Project / current releases](https://asm.ow2.io/)
-- [Byte Buddy — Project và documentation](https://bytebuddy.net/)
-- [OpenJDK JEP 484 — Class-File API (JDK mới, không phải Java 11 API)](https://openjdk.org/jeps/484)
+- [Byte Buddy — Project and documentation](https://bytebuddy.net/)
+- [OpenJDK JEP 484 — Class-File API (newer JDK, not a Java 11 API)](https://openjdk.org/jeps/484)

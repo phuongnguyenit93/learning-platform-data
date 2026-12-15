@@ -1,30 +1,30 @@
-# Kênh tệp bất đồng bộ trong Java: Tổ chức nhiều thao tác độc lập và kiểm soát bộ đệm
+# Asynchronous File Channels in Java: Organizing Multiple Independent Operations and Controlling Buffers
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Giả sử một chương trình xử lý tệp dữ liệu lớn gồm nhiều khối độc lập: đọc các đoạn ở những vị trí khác nhau để tính toán, hoặc ghi bốn đoạn kết quả vào các vùng xác định của cùng một file. Nếu dùng `AsynchronousFileChannel`, chương trình có thể **khởi tạo nhiều thao tác I/O mà không phải đợi từng thao tác hoàn thành trước khi gửi thao tác tiếp theo**.
+Suppose a program processes a large data file consisting of multiple independent blocks: reading segments at different positions to compute results, or writing four output segments into designated regions of the same file. Using `AsynchronousFileChannel`, the program can **initiate multiple I/O operations without waiting for each operation to finish before submitting the next**.
 
-Tuy nhiên, “bất đồng bộ” không đồng nghĩa “muốn gửi bao nhiêu thao tác cùng lúc cũng được”. Ba nhóm vấn đề quyết định tính đúng đắn:
+However, "asynchronous" does not mean "submit as many operations concurrently as you like". Three sets of concerns determine correctness:
 
-1. **Vị trí I/O rõ ràng:** mỗi `read`/`write` chỉ định một file offset cụ thể. Các thao tác độc lập không được ghi chồng lên nhau mà thiếu phối hợp.
-2. **Quyền sở hữu `ByteBuffer`:** buffer là dữ liệu/điểm nhận dữ liệu của một yêu cầu bất đồng bộ. Trong lúc I/O đang chờ, không sửa, `clear`, `flip`, thay `position/limit` hay tái sử dụng vùng nhớ của buffer đó cho một tác vụ khác.
-3. **Quản lý số tác vụ đang chờ (*in-flight*) và vòng đời:** có giới hạn tài nguyên, nhận completion/failure, xử lý đọc/ghi từng phần, EOF, timeout, cancellation và chỉ đóng kênh khi các tác vụ cần hoàn tất đã được xử lý.
+1. **Clear I/O positions:** every `read`/`write` specifies a concrete file offset. Independent operations must not write over one another without coordination.
+2. **`ByteBuffer` ownership:** a buffer is the data source/destination of one asynchronous request. While I/O is pending, do not modify, `clear`, `flip`, change `position/limit`, or reuse that buffer's memory for another task.
+3. **Managing *in-flight* task count and lifecycle:** enforce resource bounds, receive completions/failures, handle partial reads/writes, EOF, timeouts, cancellation, and close the channel only once tasks requiring completion have been handled.
 
-Trọng tâm là **`java.nio.channels.AsynchronousFileChannel`**, API NIO.2 có từ Java 7 và **vẫn còn áp dụng trong Java 17+**. Ví dụ hoàn chỉnh sử dụng Java 17+ để dùng `record`, `Set.of` và những tiện ích hiện hành. Các kiến thức cũ/lỗi thời không được dùng làm định hướng chính.
+The focus is **`java.nio.channels.AsynchronousFileChannel`**, the NIO.2 API introduced in Java 7 and **still applicable in Java 17+**. The complete example uses Java 17+ for `record`, `Set.of`, and modern utilities. Outdated/legacy techniques are not used as primary guidance.
 
-### 1.1. Bài toán minh họa
+### 1.1. Illustrative problem
 
-File nguồn chứa 20 byte ASCII:
+The source file contains 20 ASCII bytes:
 
 ```text
 Offset:  0    4    8    12   16
          |    |    |     |    |
-Dữ liệu: ABCD EFGH IJKL MNOP QRST
+Data:    ABCD EFGH IJKL MNOP QRST
 ```
 
-Các thao tác đọc độc lập:
+Independent read operations:
 
-| Tác vụ | File offset | ByteBuffer capacity | Kết quả mong muốn |
+| Task | File Offset | ByteBuffer Capacity | Expected Result |
 | --- | ---: | ---: | --- |
 | R0 | 0 | 4 | `ABCD` |
 | R1 | 4 | 4 | `EFGH` |
@@ -32,19 +32,19 @@ Các thao tác đọc độc lập:
 | R3 | 12 | 4 | `MNOP` |
 | R4 | 16 | 4 | `QRST` |
 
-Ở bước ghi, bốn tác vụ tạo file đích:
+In the write phase, four tasks populate the target file:
 
 ```text
 Offset:  0    4    8    12
-Dữ liệu: WXYZ 1234 mnop QRST
-Kết quả: WXYZ1234mnopQRST
+Data:    WXYZ 1234 mnop QRST
+Result:  WXYZ1234mnopQRST
 ```
 
-Điều quan trọng: **completion order không nhất thiết trùng submission order**. Ta khôi phục thứ tự logic bằng offset và metadata tác vụ, không dựa vào thread nào hoàn thành trước.
+Crucial point: **completion order does not necessarily match submission order**. We restore logical order via offsets and task metadata, not by relying on which thread finishes first.
 
-## 2. `AsynchronousFileChannel` hoạt động theo file position tường minh
+## 2. `AsynchronousFileChannel` Operates by Explicit File Position
 
-### 2.1. Mở kênh bất đồng bộ
+### 2.1. Opening an asynchronous channel
 
 ```java
 Path source = Path.of("source.bin");
@@ -55,59 +55,59 @@ try (AsynchronousFileChannel channel =
                 Set.of(StandardOpenOption.READ),
                 executor)) {
 
-    // Gửi các yêu cầu đọc ở nhiều vị trí khác nhau.
+    // Submit read requests at different positions.
 }
 ```
 
-Đây là **mã minh họa trong phương thức**, với `executor` là `ExecutorService` đã được tạo, và cần import `java.nio.channels.AsynchronousFileChannel`, `java.nio.file.*`, `java.util.Set`.
+This is an **illustrative in-method snippet**, with `executor` being an already-created `ExecutorService`, requiring imports `java.nio.channels.AsynchronousFileChannel`, `java.nio.file.*`, `java.util.Set`.
 
-Overload `open(Path, Set<? extends OpenOption>, ExecutorService, FileAttribute<?>...)` nhận tập open options và một executor dùng theo triển khai của asynchronous file channel. Tham số `executor` có thể là `null` để provider dùng nhóm thread mặc định, nhưng trong bài ta truyền một pool có giới hạn rõ.
+The `open(Path, Set<? extends OpenOption>, ExecutorService, FileAttribute<?>...)` overload accepts open options and an executor used according to the asynchronous file channel implementation. The `executor` parameter can be `null` for the provider's default thread pool, though in this lesson we supply a clearly bounded pool.
 
-Một kênh chỉ đọc thường dùng `READ`; kênh chỉ ghi dùng `WRITE` cùng `CREATE_NEW` hoặc `CREATE` theo hợp đồng. Không tự cho rằng có quyền viết khi kênh chỉ được mở bằng `READ`.
+A read-only channel typically uses `READ`; a write-only channel uses `WRITE` with `CREATE_NEW` or `CREATE` per contract. Do not assume write permission when the channel was opened only with `READ`.
 
-### 2.2. Hai kiểu API đọc/ghi
+### 2.2. Two read/write API styles
 
-Các phương thức trả `Future<Integer>`:
+Methods returning `Future<Integer>`:
 
 ```java
 Future<Integer> pendingRead = channel.read(dst, 0L);
 Future<Integer> pendingWrite = channel.write(src, 4096L);
 ```
 
-Các phương thức dùng `CompletionHandler`:
+Methods using `CompletionHandler`:
 
 ```java
 channel.read(dst, 0L, request, handler);
 channel.write(src, 4096L, request, handler);
 ```
 
-Đây là mã minh họa: `dst`/`src` là `ByteBuffer`, `request` là attachment, `handler` có kiểu generic đúng cho kết quả và attachment.
+This is illustrative code: `dst`/`src` are `ByteBuffer`s, `request` is the attachment, and `handler` has matching generic types for result and attachment.
 
-Cả hai cách đều thao tác với **`position` của file tính theo byte**, là đối số `long`. `AsynchronousFileChannel` **không có một file cursor chung tự động tiến như một số cách sử dụng `FileChannel.position()`**. Mỗi request nói rõ bắt đầu tại offset nào. Đây là nền tảng để gửi nhiều yêu cầu độc lập.
+Both styles work with a **file `position` in bytes** as a `long` argument. `AsynchronousFileChannel` **has no shared file cursor that auto-advances like some usages of `FileChannel.position()`**. Each request explicitly states which offset to start at. This is the foundation for issuing multiple independent requests.
 
-### 2.3. File offset khác buffer position
+### 2.3. File offset differs from buffer position
 
-Đừng nhầm:
+Do not confuse:
 
-- **`filePosition`:** vị trí bắt đầu đọc/ghi trong file, tính bằng byte từ đầu file.
-- **`buffer.position()`:** số byte đã được đặt vào/lấy khỏi `ByteBuffer` theo trạng thái hiện tại của buffer.
-- **`buffer.limit()`:** giới hạn vùng đọc/ghi của buffer.
-- **`buffer.capacity()`:** dung lượng được cấp cho buffer, thường không đổi.
+- **`filePosition`:** starting position for read/write in the file, in bytes from the start of the file.
+- **`buffer.position()`:** number of bytes placed into / taken from the `ByteBuffer` per its current state.
+- **`buffer.limit()`:** read/write boundary of the buffer.
+- **`buffer.capacity()`:** allocated capacity of the buffer, usually fixed.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(4);
 channel.read(dst, 12L);
 ```
 
-Lệnh yêu cầu đọc từ **file offset 12**, ghi dữ liệu nhận được vào buffer từ **`dst.position()` hiện tại**. Nếu đọc được đủ 4 byte, `dst.position()` sẽ tiến tới 4. Tệp không có nghĩa “kênh hiện đang ở offset 16” cho các request khác; lần đọc tiếp theo phải chỉ định offset mới.
+This command requests reading from **file offset 12**, writing received data into the buffer starting at **current `dst.position()`**. If all 4 bytes are read, `dst.position()` advances to 4. For the file, this does not mean "the channel is now at offset 16" for other requests; the next read must specify a new offset.
 
-## 3. “Nhiều thao tác độc lập” nghĩa là gì?
+## 3. What Does "Multiple Independent Operations" Mean?
 
-### 3.1. Độc lập về khoảng byte trên file
+### 3.1. Independence of byte ranges in the file
 
-Khi bốn yêu cầu ghi sử dụng các vùng **không chồng lấp**:
+When four write requests target **non-overlapping** regions:
 
 ```text
 write A: [0, 4)
@@ -116,13 +116,13 @@ write C: [8, 12)
 write D: [12, 16)
 ```
 
-thì nội dung mỗi vùng được xác định bởi tác vụ của vùng đó. Các khoảng nửa mở `[start, end)` giúp tránh lỗi off-by-one. Không cần ép mọi lần ghi diễn ra theo thứ tự R0 → R1 → R2 → R3 nếu ứng dụng chỉ yêu cầu file cuối có đúng dữ liệu ở đúng vị trí.
+the content of each region is determined by that region's task. Half-open intervals `[start, end)` help prevent off-by-one errors. You do not need to force writes to happen in R0 → R1 → R2 → R3 order if the application only requires the final file to contain the right data at the right positions.
 
-**Cẩn thận:** Nếu các thao tác ghi lên **cùng vùng byte** hoặc một thao tác đọc đồng thời một vùng đang được ghi, đừng suy ra thứ tự hay kết quả deterministic nếu không có đồng bộ/giao thức riêng. Việc dùng một `AsynchronousFileChannel` không tạo transaction hay write-order guarantee cho các request chồng lấp.
+**Caution:** If operations write to the **same byte range** or one operation reads concurrently from a region being written, do not assume deterministic ordering or results without dedicated synchronization/protocols. Using one `AsynchronousFileChannel` does not create transactions or write-order guarantees for overlapping requests.
 
-### 3.2. Độc lập về vùng nhớ của `ByteBuffer`
+### 3.2. Independence of `ByteBuffer` memory
 
-Mỗi request cần một buffer không bị request khác ghi đè hoặc thay đổi khi còn pending. Ví dụ đúng:
+Each request needs a buffer that will not be overwritten or mutated by another request while pending. Correct example:
 
 ```java
 ByteBuffer first = ByteBuffer.allocate(4);
@@ -132,41 +132,41 @@ channel.read(first, 0L);
 channel.read(second, 4L);
 ```
 
-Nếu muốn tái sử dụng buffer theo pool, **chỉ trả buffer về pool sau khi thao tác liên quan thật sự hoàn tất** và không còn callback nào sử dụng nó.
+If pooling buffers for reuse, **return a buffer to the pool only after the associated operation has genuinely completed** and no callback is still using it.
 
-Sai:
+Wrong:
 
 ```java
 ByteBuffer shared = ByteBuffer.allocate(4096);
 
 channel.read(shared, 0L);
-shared.clear();             // Sai: I/O có thể chưa xong!
-channel.read(shared, 4096L); // Sai: hai request tranh cùng buffer.
+shared.clear();              // Wrong: I/O may not be finished!
+channel.read(shared, 4096L); // Wrong: two requests contend on same buffer.
 ```
 
-Ngay cả khi hai file offsets không chồng lấp, **buffer offsets có thể chồng lấp**, làm nội dung sai và phá trạng thái `position/limit`.
+Even when two file offsets do not overlap, **buffer offsets can collide**, corrupting contents and breaking `position/limit` state.
 
-### 3.3. Độc lập về kết quả và lỗi
+### 3.3. Independence of outcomes and errors
 
-Một request đọc từ vùng A có thể thành công trong khi request ghi vùng B thất bại. Nếu dùng `CompletableFuture` cho mỗi task:
+A read request on region A can succeed while a write request on region B fails. When using a `CompletableFuture` per task:
 
-- Một task có completion value.
-- Một task có exception.
-- Tác vụ phối hợp toàn bộ có thể báo fail và cleanup theo policy.
-- Không nên đánh dấu toàn job thành công chỉ vì “đã gửi đủ yêu cầu”.
+- One task yields a completion value.
+- Another task yields an exception.
+- The coordinating job can fail and clean up per policy.
+- Do not mark the whole job successful simply because "all requests were submitted".
 
-Tương tự, `CompletionHandler.completed(...)` chỉ báo **một thao tác I/O** hoàn tất; chưa chắc **toàn bộ khối logic** đã được đọc/ghi. Cần kiểm tra số byte và buffer còn lại.
+Similarly, `CompletionHandler.completed(...)` only reports **one I/O operation** completing; it does not mean the **entire logical block** has been read/written. Check byte count and remaining buffer space.
 
-## 4. Vòng đời `ByteBuffer` trước, trong và sau I/O
+## 4. `ByteBuffer` Lifecycle Before, During, and After I/O
 
-Một `ByteBuffer` có bốn khái niệm:
+A `ByteBuffer` has four concepts:
 
-- `capacity`: tổng dung lượng byte đã cấp.
-- `position`: vị trí của phần tử tiếp theo sẽ được đọc/ghi.
-- `limit`: chỉ số phần tử đầu tiên không được phép đọc/ghi.
-- `mark`: dấu mốc tùy chọn của buffer.
+- `capacity`: total allocated byte capacity.
+- `position`: index of the next element to be read/written.
+- `limit`: index of the first element not permitted to be read/written.
+- `mark`: optional bookmark inside the buffer.
 
-Khi mới `ByteBuffer.allocate(4)`:
+Freshly created via `ByteBuffer.allocate(4)`:
 
 ```text
 position = 0, limit = 4, capacity = 4
@@ -176,24 +176,24 @@ position = 0, limit = 4, capacity = 4
                   limit
 ```
 
-### 4.1. Đọc file vào buffer
+### 4.1. Reading from file into buffer
 
 ```java
 ByteBuffer destination = ByteBuffer.allocate(4);
 Future<Integer> f = channel.read(destination, 8L);
 
-// Trên thread điều phối, chờ request này hoàn tất.
+// On coordinator thread, wait for this request to complete.
 int bytesRead = f.get();
 
-// Chỉ sau completion mới đọc/flip buffer.
+// Only after completion do we read/flip the buffer.
 destination.flip();
 ```
 
-Đây là ví dụ minh họa trong phương thức có xử lý `ExecutionException`/`InterruptedException`, và cần kiểm tra `bytesRead`. `flip()` đặt `limit` bằng `position` hiện tại rồi đặt `position=0` để chuyển từ **chế độ ghi dữ liệu vào buffer** sang **chế độ đọc dữ liệu ra buffer**.
+This is an illustrative example inside a method handling `ExecutionException`/`InterruptedException`, and `bytesRead` must be checked. `flip()` sets `limit` to the current `position` and resets `position=0` to switch from **writing data into the buffer** to **reading data out of the buffer**.
 
-Nếu `read` trả ít byte hơn yêu cầu, `flip()` ngay có thể chỉ cho nội dung partial. Khi muốn đọc đủ một khối, phải **đọc tiếp** (hoặc đánh dấu EOF/partial) trước khi flip.
+If `read` returns fewer bytes than requested, calling `flip()` immediately only exposes partial contents. To read a complete block, **continue reading** (or record EOF/partial) before flipping.
 
-### 4.2. Ghi buffer ra file
+### 4.2. Writing buffer to file
 
 ```java
 ByteBuffer sourceBuffer = ByteBuffer.wrap(
@@ -202,76 +202,76 @@ ByteBuffer sourceBuffer = ByteBuffer.wrap(
 Future<Integer> f = channel.write(sourceBuffer, 0L);
 int bytesWritten = f.get();
 
-// Chỉ khi completion đã được xác nhận mới được reuse.
+// Only once completion is confirmed may the buffer be reused.
 ```
 
-Đây là mã minh họa. Buffer đang ở trạng thái phù hợp để đọc: `position=0, limit=4`. `write` tiêu thụ byte từ buffer, tăng `position` theo số byte đã ghi.
+This is illustrative code. The buffer is already in read-ready state: `position=0, limit=4`. `write` consumes bytes from the buffer, advancing `position` by bytes written.
 
-Nếu buffer được điền bằng `put(...)`:
+If the buffer was filled via `put(...)`:
 
 ```java
 ByteBuffer sourceBuffer = ByteBuffer.allocate(4);
 sourceBuffer.put(new byte[]{'D', 'A', 'T', 'A'});
-sourceBuffer.flip(); // Chuyển sang chế độ để kênh đọc ra.
+sourceBuffer.flip(); // Switch to mode where channel reads out.
 ```
 
-**Không gọi `clear()` ngay sau khi gửi asynchronous write** chỉ vì method `write` đã trả về; method có thể chỉ vừa **khởi động** thao tác.
+**Do not call `clear()` immediately after submitting an asynchronous write** just because the `write` method returned; the method may only have **initiated** the operation.
 
-### 4.3. Vai trò của `clear()`, `flip()`, `rewind()`, `compact()`
+### 4.3. Roles of `clear()`, `flip()`, `rewind()`, `compact()`
 
-| Method | Biến đổi trạng thái | Dùng khi |
+| Method | State Transformation | When Used |
 | --- | --- | --- |
-| `flip()` | `limit=position`, `position=0` | Chuẩn bị **đọc dữ liệu vừa ghi vào buffer** hoặc gửi buffer đã `put` ra file |
-| `clear()` | `position=0`, `limit=capacity` | Chuẩn bị ghi dữ liệu mới vào toàn bộ buffer |
-| `rewind()` | `position=0`, giữ `limit` | Đọc lại vùng dữ liệu hiện tại |
-| `compact()` | Dồn dữ liệu chưa đọc lên đầu, đặt position sau phần còn lại | Dùng lại buffer với phần dữ liệu chưa tiêu thụ |
+| `flip()` | `limit=position`, `position=0` | Preparing to **read data just written into buffer** or send a `put`-filled buffer to file |
+| `clear()` | `position=0`, `limit=capacity` | Preparing to write fresh data into the entire buffer |
+| `rewind()` | `position=0`, keeps `limit` | Re-reading the current data region |
+| `compact()` | Shifts unread data to front, puts position after remainder | Reusing buffer while preserving unconsumed data |
 
-**Không có method nào trong bảng tự xóa byte vật lý của buffer hay tự đợi I/O hoàn thành.** Chúng thay đổi trạng thái `position/limit`, và `compact` còn di chuyển nội dung. Chỉ dùng chúng khi không còn tác vụ bất đồng bộ nào sở hữu vùng nhớ cần thao tác.
+**None of the methods in this table zero-clear physical buffer bytes or wait for I/O to complete.** They mutate `position/limit` state, and `compact` also moves contents. Use them only when no asynchronous task owns the memory region being manipulated.
 
-### 4.4. `duplicate()` và `slice()` có thật sự độc lập?
+### 4.4. Are `duplicate()` and `slice()` truly independent?
 
-`ByteBuffer.duplicate()` tạo một view có `position/limit/mark` riêng nhưng **chia sẻ cùng vùng byte bên dưới**. `slice()` cũng tạo view chia sẻ nội dung trong một khoảng con.
+`ByteBuffer.duplicate()` creates a view with its own `position/limit/mark`, yet **shares the same underlying byte region**. `slice()` likewise creates a view sharing contents over a subrange.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuffer root = ByteBuffer.allocate(8);
 ByteBuffer view = root.duplicate();
 
-// Dù position của root và view khác nhau,
-// chúng vẫn chia sẻ underlying byte storage.
+// Even though root and view have separate positions,
+// they still share the underlying byte storage.
 ```
 
-Nếu một request ghi vào `root` và request khác ghi vào phần **trùng nhau** qua `view`, data race vẫn tồn tại. Có thể dùng slice cho **các vùng tách biệt thực sự** với hợp đồng ownership chặt, nhưng không nên diễn giải `duplicate` là copy dữ liệu.
+If one request writes into `root` and another writes into an **overlapping** part through `view`, a data race still exists. Slices may be used for **genuinely disjoint regions** under strict ownership contracts, but do not interpret `duplicate` as copying data.
 
-Muốn một buffer chứa **bản sao byte độc lập**, phải copy nội dung sang vùng cấp phát khác.
+To obtain a buffer with an **independent copy of bytes**, copy the contents into another allocated buffer.
 
-### 4.5. Heap buffer và direct buffer
+### 4.5. Heap buffers vs direct buffers
 
-`ByteBuffer.allocate(...)` tạo heap buffer, trong khi `ByteBuffer.allocateDirect(...)` tạo direct buffer. Direct buffer có thể hữu ích với một số I/O provider, nhưng:
+`ByteBuffer.allocate(...)` creates a heap buffer, whereas `ByteBuffer.allocateDirect(...)` creates a direct buffer. Direct buffers can be advantageous with some I/O providers, yet:
 
-- Không bảo đảm luôn nhanh hơn với mọi workload.
-- Chi phí cấp phát/thu hồi bộ nhớ direct có thể cao.
-- Nhiều direct buffers đang pending có thể tiêu tốn bộ nhớ ngoài heap.
-- Không thay đổi nguyên tắc **không tái sử dụng buffer trước completion**.
-- Provider có thể vẫn cần staging/copy nội bộ; không tự hứa zero-copy.
+- Not guaranteed to be faster across every workload.
+- Allocation/reclamation cost of direct memory can be high.
+- Many pending direct buffers can exhaust off-heap memory.
+- Does not change the rule **never reuse a buffer before completion**.
+- The provider may still perform internal staging/copying; zero-copy is not automatically promised.
 
-Lựa chọn dựa trên benchmark, lifetime và giới hạn bộ nhớ, không chỉ từ tên “direct”.
+Choose based on benchmarks, lifetimes, and memory budgets, not solely from the name "direct".
 
-## 5. Đọc/ghi từng phần: `Integer` trả về không phải cam kết “đủ khối”
+## 5. Partial Read/Write: Returned `Integer` Is Not a "Full Block" Promise
 
-### 5.1. Một lần `read` có thể trả ít byte hơn `remaining()`
+### 5.1. A single `read` can return fewer bytes than `remaining()`
 
-`AsynchronousFileChannel.read(dst, offset)` trả `Future<Integer>`; completion count là số byte **thực sự đọc được**. Với buffer còn chỗ, lời gọi vẫn có thể trả nhỏ hơn số byte muốn nhận.
+`AsynchronousFileChannel.read(dst, offset)` returns `Future<Integer>`; the completion count is the bytes **actually read**. With room left in the buffer, the call can still return less than the desired count.
 
-Đặc biệt:
+Specifically:
 
-- `n > 0`: buffer đã nhận `n` byte; `position` tiến thêm `n`.
-- `n == -1`: đã tới EOF trước khi đọc được byte nào cho thao tác.
-- `n == 0`: có thể gặp trong một số tình huống; không được coi đó là “khối đã hoàn tất”.
-- `n < -1`: không phải kết quả đọc thông thường của API này.
+- `n > 0`: buffer received `n` bytes; `position` advanced by `n`.
+- `n == -1`: EOF reached before reading any bytes for that operation.
+- `n == 0`: can occur in certain situations; must not be treated as "block complete".
+- `n < -1`: not a normal read result for this API.
 
-Nếu bắt buộc đọc đúng 4 byte từ vị trí 8, cần lặp:
+If reading an exact 4 bytes from offset 8 is mandatory, loop:
 
 ```java
 ByteBuffer dst = ByteBuffer.allocate(4);
@@ -294,11 +294,11 @@ while (dst.hasRemaining()) {
 dst.flip();
 ```
 
-Đây là mã minh họa cho **buffer ban đầu có position 0** và cần import `EOFException`, `ByteBuffer`. Chính sách ném lỗi khi `n==0` chỉ phù hợp với demo muốn tránh vòng lặp không tiến triển; với production có thể chọn retry với giới hạn/thời gian chờ và cancellation, chứ không busy-loop.
+This illustrative code assumes **initial buffer position 0** and requires importing `EOFException`, `ByteBuffer`. The policy of throwing on `n==0` suits demos wanting to avoid non-progressing loops; production may choose bounded retries/timeouts and cancellation instead of busy-looping.
 
-**Điểm then chốt của vị trí lần tiếp theo:** `start + dst.position()`, vì `position` đã tăng theo tổng byte đã nhận. Nếu cứ đọc lại từ `start`, ta có thể đọc trùng bytes và làm hỏng logic ghép khối.
+**Key to computing the next position:** `start + dst.position()`, because `position` has advanced by total bytes received. Re-reading from `start` would duplicate bytes and corrupt block assembly.
 
-### 5.2. Một lần `write` cũng có thể ghi chưa hết buffer
+### 5.2. A single `write` can also write less than the full buffer
 
 ```java
 ByteBuffer src = ByteBuffer.wrap(
@@ -317,64 +317,64 @@ while (src.hasRemaining()) {
 }
 ```
 
-Cũng là snippet minh họa; `n==0` được coi là lỗi theo demo chứ không hứa API không bao giờ trả 0.
+Also an illustrative snippet; treating `n==0` as an error is a demo choice rather than a promise the API never returns 0.
 
-Sau mỗi completion:
+After each completion:
 
-- `src.position()` tăng tương ứng.
-- `start + src.position()` là file offset cho phần còn lại.
-- Chỉ khi `!src.hasRemaining()` thì **toàn bộ buffer đã được tiêu thụ**.
+- `src.position()` advances accordingly.
+- `start + src.position()` is the file offset for the remainder.
+- Only when `!src.hasRemaining()` has the **entire buffer been consumed**.
 
-Nếu chỉ xét kết quả của lần `write` đầu tiên và tuyên bố 4 byte đã ghi đủ, chương trình có thể lưu file bị thiếu nội dung trong những tình huống short write.
+Inspecting only the first `write` result and declaring all 4 bytes written can leave files with missing contents during short writes.
 
-### 5.3. Tính offset trong producer–consumer phức tạp
+### 5.3. Computing offset in complex producer–consumer flows
 
-Ở ví dụ nhỏ, buffer bắt đầu với `position=0` nên công thức `base + buffer.position()` đúng. Nếu buffer có `position` ban đầu khác 0 hoặc dùng view, offset cần tính:
+In small examples, buffers start at `position=0`, so `base + buffer.position()` works. If a buffer has a non-zero initial `position` or is a view, compute offset as:
 
 ```java
 long nextFilePosition =
         baseFilePosition + (buffer.position() - initialPosition);
 ```
 
-Đó là lý do một task thực tế nên **lưu offset gốc và position ban đầu** trong attachment, không suy đoán những thông số này từ biến global thay đổi theo thời gian.
+That is why a real task should **store the base offset and initial position** in its attachment rather than inferring them from a mutable global variable.
 
-Tương tự, các phép cộng offset/length nên kiểm tra overflow và offset âm khi dữ liệu đến từ input chưa tin cậy.
+Likewise, offset/length additions should check for overflow and negative offsets when values originate from untrusted input.
 
-## 6. `CompletionHandler` và attachment: giữ đúng trạng thái từng request
+## 6. `CompletionHandler` and Attachments: Keeping Each Request's State Straight
 
-### 6.1. Callback nhận completion của một thao tác
+### 6.1. Callback receiving completion of one operation
 
 ```java
 channel.read(buffer, offset, task,
         new CompletionHandler<Integer, Task>() {
             @Override
             public void completed(Integer n, Task t) {
-                // Nhận số byte đã đọc và trạng thái task riêng.
+                // Receive bytes read and this task's own state.
             }
 
             @Override
             public void failed(Throwable error, Task t) {
-                // Lỗi I/O của request.
+                // Request I/O error.
             }
         });
 ```
 
-Đây là mã minh họa, `Task` là kiểu do ứng dụng tạo, không phải API JDK. `CompletionHandler<V,A>` có hai type parameters: kiểu kết quả và kiểu **attachment**.
+This is illustrative code; `Task` is an application-created type, not a JDK API. `CompletionHandler<V,A>` has two type parameters: result type and **attachment** type.
 
-Một attachment tốt thường giữ:
+A well-designed attachment typically holds:
 
-- `baseFileOffset` và `initialBufferPosition`.
-- `ByteBuffer` thuộc riêng request.
-- `CompletableFuture` hoặc callback của nghiệp vụ.
-- Số byte dự kiến, số byte đã hoàn thành.
-- Mã request/index, trạng thái cancellation khi cần.
-- Thời hạn (deadline) hoặc token điều phối được quản lý ngoài I/O.
+- `baseFileOffset` and `initialBufferPosition`.
+- Request's dedicated `ByteBuffer`.
+- `CompletableFuture` or business callback.
+- Expected byte count and completed byte count.
+- Request ID/index and cancellation state if needed.
+- Deadline or coordination token managed outside I/O.
 
-Nhờ vậy, khi callbacks đến **không theo thứ tự gửi**, chúng vẫn xử lý đúng buffer và offset của chính request.
+As a result, when callbacks arrive **out of submission order**, they still handle the exact buffer and offset of their own request.
 
-### 6.2. Vì sao không dùng một biến `ByteBuffer` chung trong lambda?
+### 6.2. Why not share a single `ByteBuffer` variable in a lambda?
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 ByteBuffer shared = ByteBuffer.allocate(4096);
@@ -384,41 +384,41 @@ for (int i = 0; i < 4; i++) {
 }
 ```
 
-Nhiều I/O đang chờ cùng tham chiếu `shared`; có thể làm sai dữ liệu/position. Đúng hơn, mỗi vòng cấp một buffer hoặc lấy một buffer **đã được trả về pool sau completion**.
+Multiple pending I/Os reference `shared`; this can corrupt data and positions. Instead, allocate a buffer per iteration or acquire one **that has already been returned to a pool after completion**.
 
-### 6.3. Callback không nên thực hiện công việc CPU/I/O dài
+### 6.3. Callbacks should not perform long CPU/I/O work
 
-Provider có thể dùng executor/pool để thực hiện I/O và gọi completion handlers. Nếu trong `completed(...)` bạn giải nén file 1 GiB, gọi network blocking hoặc giữ khóa rất lâu, các completions khác có thể bị chậm.
+The provider may use an executor/pool to perform I/O and invoke completion handlers. If inside `completed(...)` you decompress a 1 GiB file, make blocking network calls, or hold locks for a long time, other completions can be delayed.
 
-Thiết kế thường tốt hơn:
+A usually better design:
 
-1. Callback ghi nhận số byte và trạng thái task.
-2. Nếu còn byte thì gửi yêu cầu I/O tiếp.
-3. Nếu hoàn tất, chuyển dữ liệu/hành động nặng sang executor nghiệp vụ khác.
-4. Hoàn thành `CompletableFuture`/giải phóng semaphore permit.
-5. Không làm blocking `get()` của một operation khác trên chính pool cần chạy completions.
+1. Callback records byte count and task state.
+2. If bytes remain, submit the next I/O request.
+3. Upon completion, hand off data/heavy work to a separate business executor.
+4. Complete the `CompletableFuture` / release the semaphore permit.
+5. Do not perform a blocking `get()` on another operation on the same pool needed to run completions.
 
-Tùy provider, callback có thể được gọi bằng thread quản lý khác nhau; **không dựa vào thread-name hay thứ tự callback như một contract**.
+Depending on provider, callbacks may execute on different managed threads; **do not rely on thread names or callback order as a contract**.
 
-## 7. `Future<Integer>`: chủ động chờ hoặc kiểm tra trạng thái
+## 7. `Future<Integer>`: Explicitly Waiting or Polling Status
 
-### 7.1. Khi nào `Future` đơn giản hơn?
+### 7.1. When is `Future` simpler?
 
-`Future<Integer> pending = channel.read(dst, position)` phù hợp khi code điều phối có thể thực hiện việc khác, sau đó chờ:
+`Future<Integer> pending = channel.read(dst, position)` works well when coordinator code can do other work and then wait:
 
 ```java
 Future<Integer> pending = channel.read(dst, 100L);
 
-// Làm việc độc lập khác ở thread điều phối.
+// Perform other independent work on the coordinator thread.
 
 int n = pending.get(5, TimeUnit.SECONDS);
 ```
 
-Snippet minh họa này cần xử lý `InterruptedException`, `ExecutionException` và `TimeoutException`; `get(timeout)` giúp **thread đợi** không bị block vô hạn theo thời hạn đó.
+This illustrative snippet must handle `InterruptedException`, `ExecutionException`, and `TimeoutException`; `get(timeout)` prevents the **waiting thread** from blocking indefinitely past that limit.
 
-Nhưng `Future.get()` là thao tác blocking. Nếu gọi ngay sau mỗi submission, ta **đưa workflow trở lại tuần tự** và đánh mất phần lợi ích của việc gửi nhiều request độc lập.
+However, `Future.get()` is blocking. Calling it immediately after every submission **serializes the workflow back to sequential** and forfeits much of the benefit of submitting independent requests.
 
-### 7.2. Gửi nhiều request trước rồi mới collect
+### 7.2. Submitting multiple requests first, then collecting
 
 ```java
 List<Future<Integer>> pending = new ArrayList<>();
@@ -432,44 +432,44 @@ for (int i = 0; i < 4; i++) {
 
 for (int i = 0; i < pending.size(); i++) {
     int n = pending.get(i).get();
-    // Kiểm tra n; chỉ bây giờ mới xử lý buffer i.
+    // Check n; only now process buffer i.
 }
 ```
 
-Đây là **mã minh họa, không phải readFully**: một request có thể trả ít byte hơn `buffer.remaining()`. Nếu cần đọc đầy đủ, phải dùng thêm vòng partial-read, kiểm tra EOF và giới hạn số request đồng thời. Không sử dụng mô hình này nguyên xi để queue hàng triệu buffers.
+This is **illustrative code, not `readFully`**: a request may return fewer bytes than `buffer.remaining()`. If full reads are required, add a partial-read loop, EOF checks, and a bound on concurrent requests. Do not use this pattern verbatim to queue millions of buffers.
 
-### 7.3. Timeout và cancel không luôn đồng nghĩa I/O đã dừng hẳn
+### 7.3. Timeouts and cancellation do not always mean I/O has stopped completely
 
-Nếu `pending.get(timeout)` ném `TimeoutException`, **operation I/O không tự nhiên bị hủy**. Khi `Future.cancel(...)` được gọi, hành vi hủy I/O có thể phụ thuộc provider; không được mặc định bytes đã không được ghi hoặc buffer có thể tái sử dụng ngay.
+If `pending.get(timeout)` throws `TimeoutException`, **the I/O operation is not automatically cancelled**. When `Future.cancel(...)` is called, cancellation behavior may be provider-dependent; do not assume bytes were not written or that the buffer can be reused immediately.
 
-Trong ứng dụng cần cancellation, phân biệt:
+In applications needing cancellation, distinguish:
 
-- Thread chờ đã ngừng đợi.
-- `Future` báo cancelled.
-- I/O thực tế còn tác động đến file/buffer hay đã quiescent.
-- Những task và callback liên quan đã kết thúc an toàn hay chưa.
+- The waiting thread stopped waiting.
+- The `Future` reports cancelled.
+- Whether actual I/O is still touching the file/buffer or is quiescent.
+- Whether related tasks and callbacks have safely finished.
 
-**Không trả buffer dùng lại khi chỉ mới timeout**, nếu chưa có một cơ chế chắc chắn thao tác bất đồng bộ không còn sử dụng buffer.
+**Do not return a buffer for reuse solely upon timeout**, unless a mechanism confirms the asynchronous operation is no longer using that buffer.
 
-## 8. Giới hạn số tác vụ in-flight bằng `Semaphore`
+## 8. Bounding In-Flight Tasks with `Semaphore`
 
-Gửi quá nhiều tác vụ cùng lúc có thể gây:
+Submitting too many tasks at once can cause:
 
-- Hàng ngàn `ByteBuffer` chiếm heap/direct memory.
-- Hàng ngàn request/attachment/`CompletableFuture` đang tồn tại.
-- Queue executor quá dài.
-- Áp lực lên filesystem, disk, page cache.
-- Dễ mất kiểm soát khi lỗi hàng loạt hoặc shutdown.
+- Thousands of `ByteBuffer`s consuming heap/direct memory.
+- Thousands of live requests/attachments/`CompletableFuture`s.
+- Overly long executor queues.
+- Pressure on filesystem, disk, and page cache.
+- Loss of control during mass errors or shutdown.
 
-`Semaphore` cung cấp số permit để giới hạn số **request logic đang hoạt động**.
+`Semaphore` provides permits to cap the number of **active logical requests**.
 
-### 8.1. Mẫu acquire trước, release sau completion
+### 8.1. Acquire before, release after completion pattern
 
 ```java
 Semaphore permits = new Semaphore(2);
 
 for (Request request : requests) {
-    permits.acquire(); // Thread điều phối chờ; không phải callback worker.
+    permits.acquire(); // Coordinator thread waits; not callback worker.
     CompletableFuture<Result> task = startAsync(request);
 
     task.whenComplete((result, error) -> {
@@ -478,35 +478,35 @@ for (Request request : requests) {
 }
 ```
 
-Đây là **pseudocode**: `Request`, `Result` và `startAsync` là abstraction của ứng dụng. Khi code thật có khả năng ném exception **ngay lúc submit**, phải giải phóng permit trong mọi đường lỗi. Nếu tác vụ bị cancel nhưng underlying I/O vẫn chưa quiescent, không được chỉ dựa vào trạng thái CompletableFuture wrapper để quyết định buffer có thể reuse.
+This is **pseudocode**: `Request`, `Result`, and `startAsync` are application abstractions. When real code can throw an exception **at submit time**, release the permit in every failure path. If a task is cancelled while underlying I/O is not yet quiescent, do not rely solely on the `CompletableFuture` wrapper state to decide if a buffer can be reused.
 
-Trong ví dụ hoàn chỉnh, `readAsync`/`writeAsync` chuyển lỗi khởi tạo sang `CompletableFuture`; `whenComplete` nhận success/failure và release permit. **Demo không thực hiện cancellation** nên mỗi future hoàn tất sau khi toàn bộ khối logic đã xong hoặc nhận failure.
+In the complete example, `readAsync`/`writeAsync` route initiation errors into the `CompletableFuture`; `whenComplete` runs on success or failure and releases the permit. **The demo does not perform cancellation**, so each future completes only after the entire logical block finishes or fails.
 
-### 8.2. Không chặn chính executor phục vụ I/O completions
+### 8.2. Do not block the executor serving I/O completions
 
-Một lỗi kiến trúc:
+An architectural mistake:
 
 ```java
-// Không nên submit nhiều Runnable như sau lên đúng pool I/O:
+// Do not submit many Runnables like this onto the I/O pool itself:
 // executor.submit(() -> {
 //     permits.acquire();
-//     channel.read(...).get();  // Có thể khiến pool bị kẹt/chậm.
+//     channel.read(...).get();  // Can stall/slow down the pool.
 // });
 ```
 
-Nếu tất cả threads của pool chặn đợi permit hay `Future.get()`, có thể không còn tài nguyên để thực thi phần công việc/completion cần làm tiến triển, tùy provider.
+If all threads in the pool block waiting for permits or `Future.get()`, no resources may remain to run work/completions needed to make progress, depending on the provider.
 
-**Cách tốt hơn:** để thread điều phối độc lập thực hiện backpressure, hoặc dùng hàng đợi bất đồng bộ với giới hạn và callback không blocking. Executor I/O nên tập trung phục vụ I/O/completion; tác vụ nghiệp vụ nặng chuyển sang pool khác khi cần.
+**Better approach:** let an independent coordinator thread apply backpressure, or use a bounded asynchronous queue with non-blocking callbacks. The I/O executor should stay focused on I/O/completions; offload heavy business tasks to another pool when needed.
 
-### 8.3. Semaphore giới hạn logical requests, không nhất thiết OS operations
+### 8.3. Semaphore bounds logical requests, not necessarily OS operations
 
-Một logical task đọc 1 MiB có thể cần nhiều `read` nhỏ nối tiếp. Nếu giữ permit cho tới khi task **đủ dữ liệu**, giới hạn thật sự là số logical tasks in-flight; nếu release permit sau mỗi partial read rồi lại acquire, thống kê và chính sách có thể khác.
+One logical task reading 1 MiB may require multiple sequential small `read`s. Holding a permit until the task **gets all its bytes** bounds active logical tasks; releasing and re-acquiring per partial read yields different accounting and policy behavior.
 
-Nên đặt tên và đo metric rõ: `logicalRequestsInFlight`, `pendingIoOperations`, `allocatedBufferBytes`. Một permit không hứa “một OS native request” trong mọi provider.
+Name and track metrics clearly: `logicalRequestsInFlight`, `pendingIoOperations`, `allocatedBufferBytes`. One permit does not promise "one native OS request" across all providers.
 
-### 8.4. Có cần giữ đúng thứ tự kết quả không?
+### 8.4. Need to preserve exact result order?
 
-Có. Có thể lưu `CompletableFuture` theo **thứ tự request/index** và chờ `CompletableFuture.allOf(...)` trước khi ghép kết quả:
+Yes. You can store `CompletableFuture`s in **request/index order** and wait with `CompletableFuture.allOf(...)` before assembling results:
 
 ```java
 CompletableFuture.allOf(
@@ -514,65 +514,65 @@ CompletableFuture.allOf(
         .get(10, TimeUnit.SECONDS);
 ```
 
-Đây là đoạn minh họa; `tasks` là một danh sách futures đã tạo. `allOf` **không tự gộp giá trị**; sau khi chờ, đọc từng future theo thứ tự index hoặc map offset để ghép.
+This is an illustrative snippet; `tasks` is a list of created futures. `allOf` **does not merge values itself**; after waiting, read each future by index or offset map to assemble.
 
-**Completion order** vẫn tự do: bảo đảm kết quả logic được tạo ra bởi việc lưu index/offset, không bởi may mắn các callback hoàn tất theo thứ tự.
+**Completion order** remains unconstrained: logical result order is guaranteed by preserving indices/offsets, not by hoping callbacks finish in order.
 
-## 9. Ghi song song và tránh chồng lấp vùng byte
+## 9. Parallel Writes and Avoiding Overlapping Byte Ranges
 
-### 9.1. Các khoảng file không giao nhau
+### 9.1. Disjoint file intervals
 
-Ví dụ bốn buffer ghi:
-
-```text
-Tác vụ W0: offset  0, bytes WXYZ, phạm vi [0,4)
-Tác vụ W1: offset  4, bytes 1234, phạm vi [4,8)
-Tác vụ W2: offset  8, bytes mnop, phạm vi [8,12)
-Tác vụ W3: offset 12, bytes QRST, phạm vi [12,16)
-```
-
-Nếu mỗi task sở hữu buffer riêng và xử lý short write, nội dung file cuối sau tất cả completions có thể kiểm tra bằng `Files.readAllBytes` hoặc `Files.mismatch`.
-
-### 9.2. Ghi chồng lấp: cần policy đồng bộ hoặc từ chối
+Example with four write buffers:
 
 ```text
-W0: ghi 8 byte tại offset 0  => [0,8)
-W1: ghi 8 byte tại offset 4  => [4,12)
-                                    [4,8) giao nhau
+Task W0: offset  0, bytes WXYZ, range [0,4)
+Task W1: offset  4, bytes 1234, range [4,8)
+Task W2: offset  8, bytes mnop, range [8,12)
+Task W3: offset 12, bytes QRST, range [12,16)
 ```
 
-Nếu không có ordering/locking, phần giao nhau có kết quả phụ thuộc timing. Không gọi việc này là “nhiều tác vụ độc lập”. Muốn sửa cùng vùng, cần serial hóa thay đổi hoặc một giao thức ghi có version và conflict resolution.
+If each task owns its own buffer and handles short writes, final file contents after all completions can be verified via `Files.readAllBytes` or `Files.mismatch`.
 
-### 9.3. Đọc một file đang được cập nhật
+### 9.2. Overlapping writes: require synchronization policy or rejection
 
-Một batch đọc nhiều vùng có thể chạy đồng thời với process khác ghi/xóa/truncate file. Các reads có thể nhìn **những trạng thái khác thời điểm**, không phải snapshot đồng nhất. Nếu cần tính nhất quán, xây dựng snapshot, khóa hoặc copy-on-write/versioned storage theo môi trường.
+```text
+W0: write 8 bytes at offset 0 => [0,8)
+W1: write 8 bytes at offset 4 => [4,12)
+                                    [4,8) overlap
+```
 
-### 9.4. Chọn kích thước block
+Without ordering/locking, the overlapping portion depends on timing. Do not call this "multiple independent tasks". To modify the same region, serialize edits or use a write protocol with versioning and conflict resolution.
 
-Block quá nhỏ tạo rất nhiều completion và overhead; block quá lớn giữ nhiều RAM và có thể ảnh hưởng fairness. Kích thước phù hợp tùy media, provider, workload và mục tiêu latency/throughput. Không có “block 4 KB” hay “direct buffer” luôn tối ưu.
+### 9.3. Reading a file being updated concurrently
 
-Nên benchmark với các kích thước, số inflight requests, kiểu filesystem và CPU load thực tế; đặt quota bộ nhớ dựa trên `bufferBytes * maxInFlight` và những chi phí phụ khác.
+A batch reading multiple regions may run concurrently with another process writing/deleting/truncating the file. Reads may see **states from different points in time**, not a uniform snapshot. When consistency is required, use snapshots, locks, or copy-on-write/versioned storage appropriate to the environment.
 
-## 10. Lỗi, EOF, close và xử lý failure
+### 9.4. Choosing block size
 
-### 10.1. Những lỗi cần phân biệt
+Blocks too small produce excessive completions and overhead; blocks too large consume too much RAM and can hurt fairness. Optimal size depends on media, provider, workload, and latency/throughput goals. No "4 KB block" or "direct buffer" is universally optimal.
 
-| Hiện tượng | Nơi phát hiện | Cách phản ứng |
+Benchmark with realistic sizes, in-flight request counts, filesystem types, and CPU loads; set memory budgets based on `bufferBytes * maxInFlight` plus auxiliary overhead.
+
+## 10. Errors, EOF, Closing, and Failure Handling
+
+### 10.1. Errors to distinguish
+
+| Symptom | Where Detected | How to React |
 | --- | --- | --- |
-| Đọc trả `-1` trước khi đủ khối | Kết quả `read` | EOF không mong đợi, fail/partial theo hợp đồng |
-| `read`/`write` trả ít byte | Kết quả completion | Gửi phần còn lại ở offset mới |
-| Trả 0 byte, không tiến triển | Kết quả completion | Retry có giới hạn/backoff hoặc fail, không spin vô hạn |
-| I/O ném `IOException` | Callback `failed` hoặc `ExecutionException` | Ghi nhận failure, cleanup/đối soát |
-| File bị đóng khi I/O pending | Pending I/O có thể thất bại với `AsynchronousCloseException` | Không đóng kênh trước khi tasks hoàn tất theo hợp đồng |
-| Thread bị interrupt khi `get`/`acquire` | `InterruptedException` | Tôn trọng cancellation, thường khôi phục interrupt flag |
-| `Future.get(timeout)` hết thời gian | `TimeoutException` | Quản lý timed-out operation riêng; không tự reuse buffer |
-| Gửi request khi channel đã đóng | `ClosedChannelException` hoặc lỗi theo API | Không submit sau close |
-| Ghi vào vùng trùng nhau | Kết quả file phụ thuộc thứ tự thực thi | Phân chia offsets hoặc đồng bộ |
-| Không đủ quyền/quota/đĩa | Error từ provider | Không báo success, dọn output/staging theo ownership |
+| Read returns `-1` before block complete | `read` result | Unexpected EOF; fail/partial per contract |
+| `read`/`write` returns fewer bytes | Completion result | Submit remainder at new offset |
+| Returns 0 bytes, no progress | Completion result | Bounded retry/backoff or fail; never spin forever |
+| I/O throws `IOException` | `failed` callback or `ExecutionException` | Record failure, cleanup/reconcile |
+| File closed while I/O pending | Pending I/O may fail with `AsynchronousCloseException` | Do not close channel before contractually needed tasks finish |
+| Thread interrupted during `get`/`acquire` | `InterruptedException` | Respect cancellation; typically restore interrupt flag |
+| `Future.get(timeout)` expires | `TimeoutException` | Manage timed-out operation separately; do not blindly reuse buffer |
+| Request submitted after channel closed | `ClosedChannelException` or API error | Do not submit after close |
+| Writing to overlapping regions | File outcome depends on execution order | Partition offsets or synchronize |
+| Insufficient permissions/quota/disk | Provider error | Do not report success; clean owned output/staging |
 
-### 10.2. `failed(Throwable,A)` là completion thất bại của request
+### 10.2. `failed(Throwable,A)` is a failed completion of the request
 
-`CompletionHandler.failed(...)` cần đẩy lỗi về future/collector của request:
+`CompletionHandler.failed(...)` must propagate the error to the request's future/collector:
 
 ```java
 @Override
@@ -581,88 +581,88 @@ public void failed(Throwable error, ReadTask task) {
 }
 ```
 
-Đây là đoạn trong một `CompletionHandler` với attachment `ReadTask`. Đừng `System.err.println(error)` rồi không hoàn thành future/callback của nghiệp vụ, vì thread điều phối có thể chờ mãi.
+This is a snippet inside a `CompletionHandler` with attachment `ReadTask`. Do not just `System.err.println(error)` without completing the business future/callback, as the coordinator thread may wait forever.
 
-### 10.3. Không đóng `AsynchronousFileChannel` khi còn task cần kết quả
+### 10.3. Do not close `AsynchronousFileChannel` while tasks still need results
 
-`AsynchronousFileChannel` implements `AutoCloseable` và cần đóng. Nhưng chỉ vì block `try-with-resources` kết thúc không có nghĩa những operations gửi gần cuối đều đã hoàn tất.
+`AsynchronousFileChannel` implements `AutoCloseable` and must be closed. Yet merely reaching the end of a `try-with-resources` block does not mean recently submitted operations have finished.
 
-Thứ tự an toàn:
+Safe sequence:
 
-1. Gửi các requests mà nghiệp vụ cho phép.
-2. Dừng nhận requests mới khi chuẩn bị shutdown.
-3. Chờ/đối soát all futures hoặc callbacks theo deadline.
-4. Xử lý failures, timeout, cancellation và trạng thái buffer.
-5. Đóng kênh.
-6. Tắt/đợi executor theo ownership của ứng dụng.
+1. Submit requests permitted by business rules.
+2. Stop accepting new requests when preparing to shut down.
+3. Wait for/reconcile all futures or callbacks within deadlines.
+4. Handle failures, timeouts, cancellation, and buffer states.
+5. Close the channel.
+6. Shut down/await the executor per application ownership.
 
-Nếu đóng channel với I/O còn pending, provider có thể hoàn thành chúng bằng failure (ví dụ `AsynchronousCloseException`) và không bảo đảm output đủ như trước. Với app cần kết quả bền vững, còn phải xem xét `force(metaData)`/close, và mức độ bảo đảm storage thực tế.
+If you close the channel with pending I/O, the provider can complete them with failure (e.g., `AsynchronousCloseException`) and partial output is not guaranteed complete. For durable output, also consider `force(metaData)`/close and real storage guarantees.
 
-### 10.4. `force(boolean metaData)` không phải commit transaction
+### 10.4. `force(boolean metaData)` is not a transaction commit
 
-`AsynchronousFileChannel.force(boolean)` là phương thức yêu cầu cập nhật dữ liệu (và có thể metadata) xuống thiết bị lưu trữ, theo contract và khả năng provider. Nó **không biến nhiều writes thành một giao dịch atomic**. Chỉ xem xét sau khi những writes cần thiết đã hoàn thành; nếu cần durability mạnh, đọc kỹ giới hạn của filesystem/network storage.
+`AsynchronousFileChannel.force(boolean)` requests flushing data (and optionally metadata) updates to the storage device per contract and provider capability. It **does not make multiple writes an atomic transaction**. Consider calling it only after required writes have completed; if strong durability is needed, carefully review filesystem/network storage limits.
 
-### 10.5. Không xóa tệp người dùng khi xử lý thất bại
+### 10.5. Do not delete user files during failure handling
 
-Một demo có thể tạo file tạm và xóa toàn bộ workspace do nó sở hữu. Nhưng trong ứng dụng thực, chỉ rollback/xóa output mà job thực sự có ownership; không xóa source file hay thư mục chung chỉ vì một request bị lỗi. Khi cần thay một file đang tồn tại, dùng staging riêng, verify và publish theo hợp đồng.
+A demo may create a temp file and delete the entire workspace it owns. In real applications, only roll back/delete outputs the job truly owns; never delete source files or shared directories just because one request failed. When replacing an existing file, use separate staging, verify, and publish per contract.
 
-## 11. Thiết kế luồng xử lý thực tế
+## 11. Designing a Real Processing Flow
 
-### 11.1. Tách I/O executor và business executor
+### 11.1. Separating the I/O executor and business executor
 
 ```text
 Request planner
       |
-Chia file offsets thành vùng độc lập, kiểm tra không giao nhau
+Partition file offsets into independent regions, verify non-overlapping
       |
 Bounded dispatcher (Semaphore / queue)
       |
 AsynchronousFileChannel.read/write
       |
-CompletionHandler nhận n / error
+CompletionHandler receives n / error
       |
 +-----+---------------------------------+
-| n chưa đủ: submit phần còn lại         |
-| n đủ: complete task / release permit  |
-| error: fail task / release permit     |
+| n insufficient: submit remainder       |
+| n complete: complete task / release    |
+| error: fail task / release permit      |
 +-----+---------------------------------+
       |
-Aggregation theo index/offset
+Aggregate by index/offset
       |
-Verify bytes + metadata quan trọng
+Verify bytes + critical metadata
       |
-Publish kết quả / báo lỗi / cleanup
+Publish result / report error / cleanup
 ```
 
-Đặt công việc CPU/JSON parsing/compression nặng sang pool nghiệp vụ nếu cần. Callback của FileChannel nên nhanh và không block trên các futures có thể phải chạy trên cùng executor.
+Offload heavy CPU/JSON parsing/compression work to a business pool if needed. FileChannel callbacks should stay fast and avoid blocking on futures that might need to run on the same executor.
 
-### 11.2. Mô hình ownership của buffer
+### 11.2. Buffer ownership model
 
-Một task tiến qua trạng thái:
+A task progresses through states:
 
 ```text
 ALLOCATED
     |
 BUFFER_PREPARED
     |
-SUBMITTED  --- buffer không được sửa hoặc reuse ---
+SUBMITTED  --- buffer must not be modified or reused ---
     |
 +---+--------------------------------+
-| COMPLETED đủ / PARTIAL / FAILED    |
+| COMPLETED full / PARTIAL / FAILED  |
 +---+--------------------------------+
     |
-PARTIAL -> gửi tiếp với phần còn lại (task vẫn sở hữu buffer)
+PARTIAL -> resubmit remainder (task still owns buffer)
     |
-COMPLETE/ERROR sau khi I/O quiescent
+COMPLETE/ERROR once I/O is quiescent
     |
 BUFFER_CAN_BE_CONSUMED / RETURNED_TO_POOL
 ```
 
-**Không coi `Future.cancel(true)` hoặc timeout là một bằng chứng tổng quát rằng I/O thực tế không còn đụng buffer**. Nếu có buffer pool, cần chính sách hủy và xác nhận quiescence rõ ràng.
+**Do not treat `Future.cancel(true)` or a timeout as universal proof that actual I/O is no longer touching the buffer**. If using a buffer pool, enforce explicit cancellation and quiescence confirmation policies.
 
-### 11.3. Metadata của một task
+### 11.3. Task metadata
 
-Một kiểu dữ liệu có thể là:
+A data type can be:
 
 ```java
 record IoChunk(
@@ -672,27 +672,27 @@ record IoChunk(
         ByteBuffer buffer) {}
 ```
 
-`record` có từ Java 16; dùng được trong ví dụ Java 17+. Trong production có thể cần `initialPosition`, deadline, status, destination file, retry count, cancellation token.
+`record` is available since Java 16 and usable in Java 17+ examples. Production may also require `initialPosition`, deadline, status, destination file, retry count, and cancellation token.
 
-Không lưu các biến mutable như `currentOffset` vào một singleton dùng chung cho mọi request. Khi completions đến không theo thứ tự, singleton đó làm các tác vụ ảnh hưởng lẫn nhau.
+Do not store mutable variables like `currentOffset` in a singleton shared across requests. When completions arrive out of order, that singleton causes tasks to interfere with each other.
 
-## 12. Chương trình Java 17+ độc lập đã kiểm thử
+## 12. Tested Standalone Java 17+ Program
 
-Chương trình tạo một workspace tạm do chính nó sở hữu:
+The program creates a dedicated temporary workspace it owns:
 
-1. Ghi file nguồn `ABCDEFGHIJKLMNOPQRST` (20 byte ASCII).
-2. Mở `AsynchronousFileChannel` đọc với `ExecutorService` 3 threads.
-3. Gửi 4 logical read tasks bằng `CompletionHandler`; mỗi task có **ByteBuffer riêng**, offset 0/4/8/12.
-4. Dùng `Semaphore(2)` trước khi gửi, release khi future tương ứng hoàn tất; kiểm tra số logical reads inflight không vượt 2.
-5. Đồng thời minh họa cách đọc khối cuối `QRST` bằng `Future<Integer>` và vòng short-read.
-6. Chờ đủ 4 read tasks, ghép theo **thứ tự index trong danh sách**, không dựa vào callback order.
-7. Mở kênh ghi file mới, gửi bốn tasks ở các vùng byte không chồng lấp với buffer riêng, cùng giới hạn 2 inflight writes.
-8. Kiểm tra nội dung cuối `WXYZ1234mnopQRST` và bytes khớp kỳ vọng.
-9. Đóng channels, shutdown executor, xóa đúng workspace tạm.
+1. Writes source file `ABCDEFGHIJKLMNOPQRST` (20 ASCII bytes).
+2. Opens a read `AsynchronousFileChannel` with a 3-thread `ExecutorService`.
+3. Submits 4 logical read tasks via `CompletionHandler`; each task has its **own ByteBuffer** at offsets 0/4/8/12.
+4. Acquires `Semaphore(2)` before submitting and releases when the corresponding future completes; verifies in-flight logical reads never exceed 2.
+5. Also illustrates reading the final block `QRST` via `Future<Integer>` with a short-read loop.
+6. Waits for all 4 read tasks, assembling by **list index order**, independent of callback order.
+7. Opens a write channel on a new file, submits four tasks at non-overlapping byte regions with dedicated buffers, also capped at 2 in-flight writes.
+8. Verifies final content `WXYZ1234mnopQRST` and exact byte equality.
+9. Closes channels, shuts down the executor, and deletes only the owned temporary workspace.
 
-**Giới hạn của ví dụ:** Để tránh vòng lặp không tiến triển vô hạn, `n==0` được xem là lỗi theo policy demo; production có thể dùng retry/backoff/deadline. Phần demo không thực hiện cancel và không dùng một `ByteBuffer` cho hai requests cùng lúc. Việc provider thực thi I/O thật sự song song hay dùng worker threads là implementation-dependent; chỉ số max inflight phản ánh logic request, **không phải** đo số native operations đồng thời trong OS.
+**Example limitations:** To prevent infinite no-progress loops, `n==0` is treated as an error per demo policy; production may use retry/backoff/deadlines. The demo does not perform cancellation and never uses one `ByteBuffer` for two concurrent requests. Whether the provider executes I/O genuinely in parallel or via worker threads is implementation-dependent; max in-flight counts reflect logical requests, **not** concurrent native OS operations.
 
-Tạo tệp **`AsyncIndependentBuffersDemo.java`**:
+Create file **`AsyncIndependentBuffersDemo.java`**:
 
 ```java
 import java.io.EOFException;
@@ -1048,14 +1048,14 @@ public final class AsyncIndependentBuffersDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac -encoding UTF-8 AsyncIndependentBuffersDemo.java
 java AsyncIndependentBuffersDemo
 ```
 
-**Stdout đã được kiểm chứng thực tế bằng `javac`/`java` trên JDK 17+:**
+**Actually verified stdout via `javac`/`java` on JDK 17+:**
 
 ```text
 read.blocks=ABCD|EFGH|IJKL|MNOP
@@ -1068,198 +1068,198 @@ checks=PASS
 workspace.cleaned=true
 ```
 
-### 12.1. Ý nghĩa `read.blocks=ABCD|EFGH|IJKL|MNOP`
+### 12.1. Meaning of `read.blocks=ABCD|EFGH|IJKL|MNOP`
 
-Bốn tasks đọc được gửi ở các vị trí `0`, `4`, `8` và `12`, mỗi task có một `ByteBuffer.allocate(4)` và một `CompletableFuture<String>`. Dù callback có thể hoàn thành theo thứ tự bất kỳ, chương trình lưu futures theo **index đã submit**, chờ tất cả rồi lấy giá trị đúng thứ tự đó.
+Four read tasks are submitted at offsets `0`, `4`, `8`, and `12`, each with its own `ByteBuffer.allocate(4)` and `CompletableFuture<String>`. Even though callbacks can complete in any order, the program stores futures in **submission index order**, waits for all, and retrieves values in that exact order.
 
-### 12.2. Ý nghĩa `read.future=QRST`
+### 12.2. Meaning of `read.future=QRST`
 
-Đây là khối thứ năm ở file offset `16`, được đọc bằng API `Future<Integer>`. Method `readWithFutures` dùng vòng lặp theo `ByteBuffer.position()` để đảm bảo nhận đủ 4 byte hoặc báo lỗi, chứ không tin một lần `read` sẽ luôn đủ.
+This is the fifth block at file offset `16`, read via the `Future<Integer>` API. `readWithFutures` loops using `ByteBuffer.position()` to ensure all 4 bytes are received or an error is thrown, rather than assuming one `read` always suffices.
 
-### 12.3. Ý nghĩa `read.maxInFlightAtMost2=true`
+### 12.3. Meaning of `read.maxInFlightAtMost2=true`
 
-`Semaphore(2)` buộc thread điều phối phải nhận permit trước khi gửi một logical task đọc mới. `AtomicInteger` theo dõi các logical tasks đang đợi kết quả; khi future kết thúc, callback ngắn giải phóng permit.
+`Semaphore(2)` forces the coordinator thread to acquire a permit before submitting a new logical read task. `AtomicInteger` tracks logical tasks awaiting results; when a future finishes, a brief callback releases the permit.
 
-Điều kiện `maxReads.get() <= 2 && activeReads.get() == 0` xác minh không vượt hai và không còn task đang hoạt động sau khi chờ. **Không tuyên bố đã chạy đúng hai native reads đồng thời**: giá trị peak có thể 1 hoặc 2 tùy lịch I/O thực tế.
+The condition `maxReads.get() <= 2 && activeReads.get() == 0` verifies the cap of two was never exceeded and no tasks remain active after waiting. **It does not claim exactly two native OS reads ran simultaneously**: the observed peak may be 1 or 2 depending on real I/O scheduling.
 
-### 12.4. Ý nghĩa nhóm `write`
+### 12.4. Meaning of the `write` group
 
-Bốn buffer độc lập lần lượt chứa `WXYZ`, `1234`, `mnop` và `QRST`, ghi vào các offset `0`, `4`, `8`, `12`. Mỗi task có callback xử lý short write bằng cách gửi tiếp tại `base + buffer.position()`.
+Four independent buffers contain `WXYZ`, `1234`, `mnop`, and `QRST`, written at offsets `0`, `4`, `8`, and `12`. Each task has a callback handling short writes by resubmitting at `base + buffer.position()`.
 
-Khi mọi futures hoàn tất, chương trình đóng kênh, đọc file đích và xác minh bytes bằng `Arrays.equals`. Vì các vùng **không giao nhau**, file cuối không phụ thuộc thứ tự thực thi của các requests.
+Once all futures complete, the program closes the channel, reads the target file back, and verifies bytes with `Arrays.equals`. Because regions are **disjoint**, the final file does not depend on request execution order.
 
-### 12.5. Vì sao chương trình dùng `CountDownLatch` hay `Thread.sleep`?
+### 12.5. Why didn't the program use `CountDownLatch` or `Thread.sleep`?
 
-**Chương trình không cần hai kỹ thuật đó.** `CompletableFuture.allOf` bảo đảm phương thức điều phối chỉ tiếp tục khi các logical tasks tương ứng đã hoàn tất, còn `Semaphore` giới hạn số in-flight. `Thread.sleep` không phải cơ chế đáng tin để xác định một I/O asynchronous đã xong.
+**The program does not need those two techniques.** `CompletableFuture.allOf` ensures the coordinator proceeds only once the corresponding logical tasks complete, while `Semaphore` bounds in-flight tasks. `Thread.sleep` is not a reliable mechanism for determining whether asynchronous I/O has finished.
 
-### 12.6. Giới hạn cần nhớ khi đưa vào production
+### 12.6. Limitations to remember for production
 
-Chương trình dùng một thư mục tạm, một file nhỏ, vùng ghi tách biệt và không thực hiện cancellation. Một pipeline thật cần quản lý:
+The program uses a temporary directory, a small file, disjoint write regions, and performs no cancellation. A real pipeline must manage:
 
-- Fail-fast hoặc collect-all errors.
-- Timeout, cancellation và khi nào buffer thật sự được trả về pool.
-- Dung lượng buffer/queue tối đa.
-- Kiểm tra permissions/quota và thay đổi file trong lúc đọc.
-- Kiểm tra tính nhất quán/atomic publish nếu thay file quan trọng.
-- Các thao tác partial/zero progress theo policy có retry giới hạn.
-- Kênh có bị đóng khi task còn pending hay không.
-- Bảo đảm final output theo contract, không chỉ dựa vào futures done.
+- Fail-fast or collect-all error strategies.
+- Timeouts, cancellation, and when buffers are genuinely returned to a pool.
+- Maximum buffer/queue memory capacity.
+- Permission/quota checks and file mutations during reads.
+- Consistency/atomic publishing checks when replacing important files.
+- Partial/zero-progress operations under a bounded-retry policy.
+- Whether the channel was closed while tasks were pending.
+- Final output guarantees per contract, rather than relying solely on done futures.
 
-## 13. Kiểm thử unit và integration cho nhiều yêu cầu I/O
+## 13. Unit and Integration Testing for Multiple I/O Requests
 
-### 13.1. Các trường hợp tính đúng đắn
+### 13.1. Correctness cases
 
-| Kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Một chunk ở offset 0 | Đọc/ghi byte đúng |
-| Nhiều chunks không giao nhau | Ghép lại đúng nội dung dù callback không theo thứ tự |
-| Buffer có position ban đầu khác 0 | Offset tiến đúng theo `position-initialPosition` |
-| Short read | Task tiếp tục với buffer remaining |
-| EOF trước khi đủ khối | Task báo EOF/partial theo contract |
-| Short write | Task tiếp tục ở offset đúng, không ghi trùng |
-| `n==0` | Retry/backoff hoặc fail có giới hạn, không spin |
-| Một request thất bại | Logical future hoàn thành exceptionally |
-| Nhiều requests, Semaphore(2) | Không vượt 2 logical tasks in-flight |
-| File đích đã tồn tại với `CREATE_NEW` | Không ghi đè bất ngờ |
-| Callback đến thứ tự đảo ngược | Kết quả vẫn ghép theo index/offset |
-| Kênh đóng giữa chừng | Tác vụ được báo lỗi theo provider, không thành công giả |
-| Buffer bị tái sử dụng quá sớm (test giám sát ownership) | Từ chối hoặc phát hiện bug |
-| Executor shutdown sau khi xong | Không rò threads và tài nguyên |
+| Single chunk at offset 0 | Correct bytes read/written |
+| Multiple non-overlapping chunks | Reassembled content matches even with out-of-order callbacks |
+| Buffer with non-zero initial position | Offset advances accurately by `position-initialPosition` |
+| Short read | Task continues with remaining buffer space |
+| EOF before full block | Task reports EOF/partial per contract |
+| Short write | Task continues at exact offset without duplicate writes |
+| `n==0` | Bounded retry/backoff or fail, no spin |
+| One request fails | Logical future completes exceptionally |
+| Many requests, `Semaphore(2)` | Never exceeds 2 logical tasks in-flight |
+| Target file exists with `CREATE_NEW` | No accidental overwrite |
+| Callbacks arrive in reverse order | Results still assembled by index/offset |
+| Channel closed mid-way | Tasks report error per provider, no false success |
+| Early buffer reuse (ownership monitor test) | Rejected or bug detected |
+| Executor shutdown after finish | No leaked threads or resources |
 
-### 13.2. Không nên phụ thuộc vào thứ tự completion
+### 13.2. Do not depend on completion order
 
-Trong integration test, không nên assert “task offset 0 luôn hoàn thành trước task offset 4”. Hãy assert **output bytes** và kết quả của từng task được map theo metadata, không phụ thuộc scheduling.
+In integration tests, do not assert "task at offset 0 always completes before task at offset 4". Assert **output bytes** and per-task results mapped by metadata, independent of scheduling.
 
-Cũng không nên assert “chạy song song phải nhanh gấp 4 lần”: OS, cache, thiết bị, executor, file system provider và kích thước dữ liệu khác nhau có thể làm throughput tăng, giảm hoặc tương đương.
+Nor should you assert "running in parallel must be 4x faster": OS, cache, storage device, executor, filesystem provider, and data size differences can cause throughput to increase, decrease, or remain similar.
 
-### 13.3. Kiểm thử áp lực tài nguyên
+### 13.3. Resource stress testing
 
-Thử với:
+Test with:
 
-- Nhiều chunks nhỏ và chunks lớn.
-- Giới hạn in-flight 1, 2, 4, 8 dưới cùng workload.
+- Many small chunks and large chunks.
+- In-flight caps of 1, 2, 4, 8 under the same workload.
 - Heap vs direct buffers.
-- Slow I/O/provider giả lập.
-- Cancellation đúng lúc I/O pending.
-- Một task callback fail, những task khác vẫn đang hoạt động.
-- Network/file store mất kết nối (nếu provider phù hợp).
-- Pool nhỏ và business queue lớn để kiểm tra deadlock/backpressure.
-- File bị thay đổi kích thước trong lúc đọc.
+- Simulated slow I/O/providers.
+- Cancellation right while I/O is pending.
+- One task callback failing while others remain active.
+- Network/file store disconnect (where provider applies).
+- Small pool with large business queue to test deadlock/backpressure.
+- File resized mid-read.
 
-Không cần làm đầy đĩa hoặc làm hỏng file người dùng; tạo dữ liệu thử riêng và fault injection ở tầng abstraction.
+Do not fill disks or corrupt user files; create isolated test data and inject faults at the abstraction layer.
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một `ByteBuffer` cho nhiều asynchronous operations | Data race, position/limit sai | Buffer riêng cho mỗi task hoặc pool với ownership |
-| Gọi `clear()` sau khi submit | Thay vị trí buffer khi I/O pending | Chỉ clear sau completion thật |
-| Coi `duplicate/slice` là copy nội dung | Các views vẫn chia sẻ storage | Kiểm soát vùng không chồng lấp hoặc copy bytes |
-| Dùng buffer chưa `flip()` sau `put()` rồi ghi | Ghi sai phạm vi hoặc 0 byte | Flip trước khi channel tiêu thụ |
-| Quên `flip()` sau khi đọc đầy đủ | Đọc từ cuối buffer, ra rỗng | Flip sau completion và đủ dữ liệu |
-| Giả định một `read` đủ `remaining()` | Thiếu bytes | Lặp ở offset mới |
-| Giả định một `write` ghi hết | File thiếu nội dung | Xử lý short write |
-| Lặp lại cùng file offset khi partial read | Đọc trùng vùng | `base + buffer.position()` khi initial position 0 |
-| Ghi vào các vùng trùng nhau không đồng bộ | Kết quả phụ thuộc timing | Phân vùng không giao nhau hoặc serial hóa |
-| Gửi toàn bộ hàng triệu tasks một lúc | Cạn bộ nhớ/queue | Bounded in-flight bằng Semaphore/dispatcher |
-| Gọi `Future.get` ngay sau từng submit | Tuần tự hóa workflow | Submit có kiểm soát trước, collect sau |
-| Chặn I/O executor bằng nhiều `get/acquire` | Nguy cơ deadlock/chậm | Điều phối ở thread khác, callback nhẹ |
-| Đọc buffer trước khi completion | Nội dung chưa đáng tin | Chỉ tiêu thụ sau done |
-| Bỏ qua `failed(Throwable)` | Future nghiệp vụ có thể chờ mãi | Complete exceptionally và cleanup |
-| Coi timeout là đã hủy I/O | Reuse buffer/file sai | Quản lý cancellation và quiescence |
-| Đóng channel khi task còn pending | Tác vụ có thể thất bại | Chờ hoặc hủy có chủ đích rồi đóng |
-| Tin các reads là snapshot toàn file | Source có thể đổi trong lúc đọc | Snapshot/locking/versioning nếu cần |
-| Coi direct buffer luôn tối ưu | Có thể tốn native memory, chậm hơn | Benchmark thực tế |
-| Tưởng `AsynchronousFileChannel` bảo đảm native nonblocking I/O | Provider có thể dùng worker threads | Đo hành vi trên platform |
-| Dọn cả thư mục đầu vào khi lỗi | Mất dữ liệu không thuộc job | Chỉ cleanup staging do job sở hữu |
+| Using one `ByteBuffer` for multiple asynchronous operations | Data race, corrupted position/limit | One buffer per task or pool with ownership |
+| Calling `clear()` right after submit | Mutates buffer position while I/O pending | Only clear after true completion |
+| Treating `duplicate/slice` as copying content | Views still share storage | Enforce non-overlapping regions or copy bytes |
+| Writing a buffer without `flip()` after `put()` | Writes wrong range or 0 bytes | Flip before channel consumes |
+| Forgetting `flip()` after reading completely | Reads from end of buffer, yielding empty | Flip after completion and full data |
+| Assuming one `read` satisfies `remaining()` | Missing bytes | Loop at updated offset |
+| Assuming one `write` writes everything | File missing contents | Handle short writes |
+| Repeating the same file offset on partial read | Reads duplicate region | `base + buffer.position()` when initial position is 0 |
+| Uncoordinated writes to overlapping regions | Result depends on timing | Disjoint partitioning or serialization |
+| Submitting millions of tasks at once | Exhausts memory/queues | Bounded in-flight via Semaphore/dispatcher |
+| Calling `Future.get` right after each submit | Serializes workflow | Controlled batch submit first, collect after |
+| Blocking I/O executor with many `get/acquire` calls | Risk of deadlock/slowdown | Coordinate on another thread, keep callbacks light |
+| Reading buffer before completion | Unreliable contents | Consume only after done |
+| Ignoring `failed(Throwable)` | Business future can wait forever | Complete exceptionally and clean up |
+| Treating timeout as cancelled I/O | Wrong buffer/file reuse | Manage cancellation and quiescence |
+| Closing channel while tasks remain pending | Tasks can fail | Wait or intentionally cancel before closing |
+| Assuming reads form a whole-file snapshot | Source can change mid-read | Snapshots/locking/versioning if needed |
+| Assuming direct buffers are always optimal | Can waste native memory, be slower | Benchmark realistically |
+| Assuming `AsynchronousFileChannel` guarantees native non-blocking I/O | Provider may use worker threads | Measure behavior on platform |
+| Cleaning entire input directory on error | Loss of unowned data | Clean only job-owned staging |
 
-## 15. Câu hỏi ôn tập
+## 15. Review Questions
 
-**Câu 1.** Vì sao `AsynchronousFileChannel` thích hợp cho nhiều yêu cầu đọc ở những phần khác nhau của file?  
-**Đáp án:** Mỗi `read` chỉ định file offset tường minh và có kết quả bất đồng bộ riêng. Không cần dùng một file cursor chung.
+**Q1.** Why is `AsynchronousFileChannel` suited for multiple read requests across different parts of a file?  
+**Answer:** Each `read` specifies an explicit file offset and has its own asynchronous result. No shared file cursor is required.
 
-**Câu 2.** Hai tasks đọc ở offsets khác nhau có thể dùng cùng một `ByteBuffer` không?  
-**Đáp án:** Không nên khi chúng còn pending. Cần buffer/vùng nhớ độc lập để tránh tranh nội dung và position/limit.
+**Q2.** Can two read tasks at different offsets use the same `ByteBuffer`?  
+**Answer:** Not while pending. Independent buffers/memory regions are needed to prevent contention over contents and position/limit.
 
-**Câu 3.** Sau khi gọi `channel.read(dst, offset)` trả về `Future`, được `dst.flip()` ngay chưa?  
-**Đáp án:** Chưa. Đợi request hoàn thành, xử lý short read/EOF và chỉ flip khi đã có dữ liệu muốn tiêu thụ.
+**Q3.** Right after `channel.read(dst, offset)` returns a `Future`, can you call `dst.flip()`?  
+**Answer:** Not yet. Wait for the request to complete, handle short reads/EOF, and flip only when ready to consume data.
 
-**Câu 4.** `ByteBuffer.duplicate()` có tạo bản sao bytes độc lập không?  
-**Đáp án:** Không. Nó tạo view với state riêng nhưng **chia sẻ underlying storage**.
+**Q4.** Does `ByteBuffer.duplicate()` create an independent byte copy?  
+**Answer:** No. It creates a view with its own state while **sharing the underlying storage**.
 
-**Câu 5.** Một lần `write` báo đã ghi 2 byte cho buffer 4 byte, bước tiếp theo là gì?  
-**Đáp án:** Gửi tiếp 2 byte còn lại ở `base + bytesWritten` (hoặc `base + buffer.position()` khi initial position 0).
+**Q5.** A `write` reports 2 bytes written for a 4-byte buffer; what is the next step?  
+**Answer:** Submit the remaining 2 bytes at `base + bytesWritten` (or `base + buffer.position()` when initial position is 0).
 
-**Câu 6.** `Future.get()` có phải API không blocking?  
-**Đáp án:** Không. `get()` chờ kết quả; chính lời gọi `read/write` mới trả sớm để điều phối có thể làm công việc khác.
+**Q6.** Is `Future.get()` a non-blocking API?  
+**Answer:** No. `get()` waits for the result; it is the `read/write` call itself that returns early so the coordinator can do other work.
 
-**Câu 7.** Vì sao `Semaphore(2)` có ích?  
-**Đáp án:** Nó giới hạn số logical requests in-flight, giảm áp lực bộ nhớ, thread pool và queue I/O.
+**Q7.** Why is `Semaphore(2)` helpful?  
+**Answer:** It limits in-flight logical requests, reducing pressure on memory, the thread pool, and I/O queues.
 
-**Câu 8.** `Semaphore` có tự bảo đảm chỉ đúng hai tác vụ I/O của OS đang chạy không?  
-**Đáp án:** Không. Nó giới hạn theo cách ứng dụng acquire/release permits; provider có thể thực hiện I/O theo cơ chế riêng.
+**Q8.** Does `Semaphore` automatically guarantee exactly two OS I/O operations are running?  
+**Answer:** No. It limits according to how the application acquires/releases permits; the provider executes I/O via its own mechanisms.
 
-**Câu 9.** Completion của offset 8 đến trước offset 0 có làm file sai không?  
-**Đáp án:** Không, nếu các writes không giao nhau và từng task quản lý đúng offset/buffer; kết quả đọc được ghép theo index/offset.
+**Q9.** Does completion of offset 8 arriving before offset 0 corrupt the file?  
+**Answer:** No, provided writes are non-overlapping and each task manages its own offset/buffer; read results are assembled by index/offset.
 
-**Câu 10.** Nếu một `CompletableFuture` bị cancel, có được trả `ByteBuffer` về pool ngay không?  
-**Đáp án:** Không được tự giả định như vậy. Cần biết I/O nền đã thật sự chấm dứt/không còn truy cập buffer theo provider/policy.
+**Q10.** If a `CompletableFuture` is cancelled, can the `ByteBuffer` be returned to the pool right away?  
+**Answer:** Do not assume so automatically. You must know the underlying I/O has genuinely ceased/stopped accessing the buffer per provider/policy.
 
-**Câu 11.** Có thể đặt `CompletionHandler` làm công việc parse một file rất lớn không?  
-**Đáp án:** Không nên chặn thread phục vụ I/O completion lâu; chuyển công việc nặng sang worker khác khi cần.
+**Q11.** Should a `CompletionHandler` parse a huge file directly?  
+**Answer:** Do not block I/O completion threads for long; offload heavy work to another worker when needed.
 
-**Câu 12.** Vì sao phải kiểm tra `n==0` ở vòng partial read/write?  
-**Đáp án:** Nếu không tiến triển mà vẫn lặp ngay, ứng dụng có thể spin vô hạn. Cần policy retry giới hạn/backoff/timeout hoặc fail.
+**Q12.** Why check `n==0` in partial read/write loops?  
+**Answer:** Looping immediately on zero progress can spin infinitely. You need bounded retries/backoff/timeouts or failure.
 
-**Câu 13.** `AsynchronousFileChannel` có tự tạo snapshot nhất quán khi file khác bị sửa đồng thời không?  
-**Đáp án:** Không. Các chunk có thể được đọc từ những trạng thái khác nhau; cần storage snapshot hoặc phối hợp riêng nếu nghiệp vụ yêu cầu.
+**Q13.** Does `AsynchronousFileChannel` automatically provide a consistent snapshot when a file is modified concurrently?  
+**Answer:** No. Chunks can be read from different states; storage snapshots or dedicated coordination are needed if required by business rules.
 
-**Câu 14.** Trong ví dụ, vì sao kết quả `read.blocks` có thứ tự ổn định?  
-**Đáp án:** Do danh sách futures được giữ theo thứ tự submission/index và được ghép theo thứ tự đó, không phải do completion callback luôn theo cùng thứ tự.
+**Q14.** In the example, why does `read.blocks` output in a stable order?  
+**Answer:** Because the list of futures is kept in submission/index order and assembled in that order, not because completion callbacks always arrive in order.
 
-**Câu 15.** Khi nào được đóng channel và shutdown pool?  
-**Đáp án:** Khi đã xử lý trạng thái/đầu ra của những requests cần hoàn tất (hoặc đã có policy cancellation/quiescence) và sẽ không submit request mới.
+**Q15.** When is it safe to close the channel and shut down the pool?  
+**Answer:** Once the status/output of requests requiring completion has been processed (or cancellation/quiescence policy satisfied) and no new requests will be submitted.
 
-## 16. Checklist trước khi dùng cho hệ thống thật
+## 16. Pre-Production Checklist
 
-- [ ] Đã tách file thành các vùng byte rõ ràng, không ghi chồng lấp vô ý.
-- [ ] Mỗi logical task có id/index, file offset, buffer và completion riêng.
-- [ ] Không cho hai I/O pending cùng sửa/tiêu thụ vùng nhớ buffer bị chia sẻ.
-- [ ] Với buffer lấy từ pool, chỉ trả về sau khi I/O đã thật sự quiescent.
-- [ ] Đã phân biệt file offset và `ByteBuffer.position()/limit()`.
-- [ ] Trước write, buffer chứa bytes cần ghi và `position/limit` chính xác.
-- [ ] Sau read, đã kiểm tra số byte thực và chỉ `flip()` khi chuẩn bị consume.
-- [ ] Đã xử lý short reads, EOF, zero progress và short writes.
-- [ ] Có bound số tasks in-flight, tổng memory và queue.
-- [ ] Không `Future.get()` ngay sau từng submit một cách vô tình tuần tự hóa.
-- [ ] Không block pool phục vụ I/O/completion bằng công việc nặng hay chờ vô hạn.
-- [ ] Errors được truyền về caller; không để future nghiệp vụ chờ mãi.
-- [ ] Có timeout và cancellation policy không tái sử dụng buffer trước quiescence.
-- [ ] Mọi task completion được xác minh trước khi đóng channel/publish file.
-- [ ] ExecutorService được shutdown/await theo ownership.
-- [ ] Khi đọc file đang thay đổi, có policy consistency rõ.
-- [ ] Khi cập nhật file quan trọng, có staging/verify/publish và recovery.
-- [ ] Có unit tests cho partial, EOF, offsets, buffer ownership và giới hạn in-flight.
-- [ ] Có integration tests trên filesystem/provider thực tế.
-- [ ] Không hứa asynchronous luôn chạy nhanh hơn hoặc native nonblocking trên mọi máy.
+- [ ] Partitioned the file into clear byte regions without unintended overlapping writes.
+- [ ] Each logical task has its own id/index, file offset, buffer, and completion handle.
+- [ ] Never allow two pending I/Os to mutate or consume shared buffer memory.
+- [ ] For pooled buffers, return them only after I/O is genuinely quiescent.
+- [ ] Distinguished file offset from `ByteBuffer.position()/limit()`.
+- [ ] Before writing, buffer holds bytes to write with accurate `position/limit`.
+- [ ] After reading, verified actual byte count and called `flip()` only when ready to consume.
+- [ ] Handled short reads, EOF, zero progress, and short writes.
+- [ ] Bounded in-flight task count, total memory, and queues.
+- [ ] Avoided calling `Future.get()` immediately after every submit and accidentally serializing.
+- [ ] Avoided blocking the I/O/completion pool with heavy work or indefinite waits.
+- [ ] Propagated errors to callers; never leave business futures waiting forever.
+- [ ] Enforced timeout and cancellation policies that do not reuse buffers before quiescence.
+- [ ] Verified all task completions before closing channels or publishing files.
+- [ ] Shut down/awaited `ExecutorService` according to ownership.
+- [ ] Defined consistency policies when reading files being modified.
+- [ ] Used staging/verify/publish and recovery when updating critical files.
+- [ ] Wrote unit tests for partial transfers, EOF, offsets, buffer ownership, and in-flight bounds.
+- [ ] Wrote integration tests on real target filesystems/providers.
+- [ ] Made no claims that asynchronous is always faster or natively non-blocking on all machines.
 
-## 17. Kết luận và tài liệu chính thức còn hiệu lực
+## 17. Conclusion and Applicable Official Documentation
 
-**Tổ chức nhiều thao tác độc lập với `AsynchronousFileChannel` có ba lớp bảo đảm phải tự xây:**
+**Organizing multiple independent operations with `AsynchronousFileChannel` requires building three layers of guarantees yourself:**
 
-1. **Tính đúng theo file offset:** mỗi request đọc/ghi đúng vùng byte; thao tác ghi không giao nhau hoặc được phối hợp.
-2. **Tính đúng theo `ByteBuffer`:** mỗi request có buffer/vùng nhớ thuộc quyền sở hữu rõ ràng; không `flip/clear/reuse` khi I/O còn pending; xử lý short read/write và EOF.
-3. **Quản lý tài nguyên/vòng đời:** giới hạn request in-flight, nhận completion/failure, tổ chức pool, cancellation, close/force và verify output.
+1. **File-offset correctness:** each request reads/writes the right byte region; writes do not overlap or are coordinated.
+2. **`ByteBuffer` correctness:** each request has clearly owned buffer memory; never `flip/clear/reuse` while I/O is pending; handle short reads/writes and EOF.
+3. **Resource/lifecycle management:** bound in-flight requests, handle completions/failures, manage pools, cancellation, `close/force`, and verify output.
 
-`CompletionHandler` thích hợp cho pipeline không blocking ở thread điều phối; `Future<Integer>` phù hợp khi cần giữ handle rồi đợi/kiểm tra về sau. Dùng `Semaphore` hoặc bounded dispatcher để tránh queue vô hạn. Kết quả bất đồng bộ có thể hoàn thành sai khác thứ tự, vì vậy **index/offset** và kiểm tra bytes là nguồn sự thật của bài toán, không phải thứ tự callbacks.
+`CompletionHandler` fits pipelines that must not block the coordinator thread; `Future<Integer>` fits holding handles to wait/inspect later. Use `Semaphore` or bounded dispatchers to avoid unbounded queues. Asynchronous results may complete out of order, so **index/offset** and byte verification are the source of truth, not callback order.
 
-### Tài liệu chính thức Java SE 17
+### Official Documentation Java SE 17
 
-- [Oracle Java SE 17 — `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): cách mở channel, `read`/`write` trả `Future` hoặc nhận `CompletionHandler`, file position, `force`, các giới hạn.
+- [Oracle Java SE 17 — `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): opening channels, `Future`-returning or `CompletionHandler`-accepting `read`/`write`, file position, `force`, limitations.
 - [Oracle Java SE 17 — `CompletionHandler`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): `completed(V,A)`, `failed(Throwable,A)`.
 - [Oracle Java SE 17 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `flip`, `clear`, `duplicate`, `slice`, heap/direct.
-- [Oracle Java SE 17 — `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeout và cancellation.
+- [Oracle Java SE 17 — `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): `get`, timeout, and cancellation.
 - [Oracle Java SE 17 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): aggregation, `allOf`, exceptional completion.
 - [Oracle Java SE 17 — `Semaphore`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Semaphore.html): bounded concurrency.
-- [Oracle Java SE 17 — `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý thread pool và shutdown.
-- [Oracle Java SE 17 — `Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): tạo dữ liệu thử, readback, verify file.
+- [Oracle Java SE 17 — `ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): thread pool management and shutdown.
+- [Oracle Java SE 17 — `Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): creating test data, readback, file verification.

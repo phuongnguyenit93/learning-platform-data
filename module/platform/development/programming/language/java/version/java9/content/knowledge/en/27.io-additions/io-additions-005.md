@@ -1,33 +1,33 @@
-# Kết thúc luồng và trường hợp đọc ít hơn yêu cầu
+# End of Stream and Reading Fewer Bytes Than Requested
 
-## 1. EOF là gì?
+## 1. What is EOF?
 
-EOF (End Of File hoặc End Of Stream) là trạng thái luồng không còn dữ liệu để đọc. Trong Java, với `InputStream`, một lần gọi `read()` trả về:
+EOF (End Of File or End Of Stream) is the state where a stream has no more data to read. In Java, for `InputStream`, a call to `read()` returns:
 
-- Giá trị từ `0` đến `255` nếu đọc được một byte. Kết quả là số nguyên để có thể dành riêng `-1` làm dấu hiệu kết thúc.
-- `-1` nếu đã đến cuối luồng và không còn byte nào để trả về.
+- A value from `0` to `255` if a byte was read. The result is an integer so that `-1` can be reserved as the end-of-stream signal.
+- `-1` if the end of the stream has been reached and no more bytes remain to return.
 
-Với `read(byte[] buffer, int offset, int length)`, kết quả là số byte thực tế đã đọc. Nếu không đọc được byte nào vì đã đến EOF, phương thức trả về `-1`. Nếu `length == 0`, phương thức trả về `0` theo hợp đồng, kể cả khi luồng đã ở EOF.
+For `read(byte[] buffer, int offset, int length)`, the result is the actual number of bytes read. If no bytes can be read because EOF was reached, the method returns `-1`. If `length == 0`, the method returns `0` by contract, even if the stream is already at EOF.
 
-EOF không phải là byte có giá trị `-1`. Byte có giá trị nhị phân `11111111` được trả về dưới dạng số nguyên `255`; `-1` là tín hiệu riêng để báo hết dữ liệu.
+EOF is not a byte with value `-1`. A byte with binary value `11111111` is returned as the integer `255`; `-1` is a distinct signal indicating no more data.
 
-## 2. Một lần read có thể đọc ít hơn số byte yêu cầu
+## 2. A Single read May Return Fewer Bytes Than Requested
 
-Lời gọi:
+The call:
 
 ```java
 int count = input.read(buffer, 0, buffer.length);
 ```
 
-yêu cầu đọc tối đa `buffer.length` byte, không bảo đảm luôn lấp đầy toàn bộ buffer. Phương thức có thể trả về một số dương nhỏ hơn độ dài yêu cầu. Điều này bình thường với luồng file, luồng mạng, pipe và các nguồn dữ liệu có thể cung cấp dữ liệu theo từng phần.
+requests up to `buffer.length` bytes and does not guarantee filling the entire buffer. The method may return a positive number smaller than the requested length. This is normal for file streams, network streams, pipes, and data sources that deliver data in chunks.
 
-Ví dụ, khi yêu cầu 5 byte, các lần đọc có thể trả về 2, 2 và 1. Chỉ lần đọc tiếp theo mới trả về `-1` khi nguồn đã hết dữ liệu.
+For example, when requesting 5 bytes, successive reads may return 2, 2, and 1. Only the following read returns `-1` once the source is exhausted.
 
-Vì vậy, không được giả định một lần `read(byte[])` sẽ lấp đầy buffer. Nếu xử lý giao thức có độ dài cố định, dữ liệu nhị phân hoặc cấu trúc cần đủ số byte, phải tiếp tục đọc cho đến khi đủ hoặc xác nhận EOF.
+Therefore, you must never assume a single `read(byte[])` fills the buffer. If you are processing a fixed-length protocol, binary data, or a structure requiring a full count of bytes, you must keep reading until enough bytes are obtained or EOF is confirmed.
 
-## 3. Vòng lặp đọc đúng cách
+## 3. Proper Reading Loop
 
-Một cách phổ biến là giữ biến đếm số byte đã nhận và tiếp tục đọc vào phần còn trống của buffer:
+A common approach is to track the count of bytes received and keep reading into the remaining empty part of the buffer:
 
 ```java
 byte[] buffer = new byte[expectedLength];
@@ -44,17 +44,17 @@ while (offset < buffer.length) {
 }
 ```
 
-Với hợp đồng chuẩn của `InputStream`, khi `length > 0`, một lần đọc sẽ cố gắng đọc ít nhất một byte, chờ dữ liệu, EOF hoặc ngoại lệ. Trường hợp `length == 0` mới trả về 0 ngay. Nếu làm việc với API non-blocking như `ReadableByteChannel`, quy tắc khác: thao tác đọc có thể trả về 0 khi hiện chưa có dữ liệu; khi đó cần xử lý trạng thái chờ theo mô hình channel/selector, không áp dụng vòng lặp InputStream một cách máy móc.
+Under the standard `InputStream` contract, when `length > 0`, a read attempts to read at least one byte, waiting for data, EOF, or an exception. Only the `length == 0` case returns 0 immediately. When working with non-blocking APIs such as `ReadableByteChannel`, the rules differ: a read operation may return 0 when no data is currently available; in that case you must handle readiness waiting via the channel/selector model rather than blindly applying an InputStream loop.
 
-Nếu dùng Java 9 trở lên, `InputStream.readNBytes` có thể thay thế vòng lặp thông thường cho trường hợp muốn đọc tối đa một số byte xác định.
+With Java 9 or later, `InputStream.readNBytes` can replace the manual loop when you want to read up to a specific number of bytes.
 
-## 4. readNBytes: đọc cho đến đủ hoặc EOF
+## 4. readNBytes: Reading Until Full or EOF
 
-Java 9 bổ sung hai overload `InputStream.readNBytes`.
+Java 9 added two `InputStream.readNBytes` overloads.
 
 ### readNBytes(byte[] b, int off, int len)
 
-Phương thức đọc tối đa `len` byte vào vùng của mảng bắt đầu tại `off`. Nó tiếp tục đọc cho đến khi đã đọc đủ `len` byte, gặp EOF hoặc xảy ra lỗi I/O. Giá trị trả về là số byte thực tế đã đọc.
+The method reads at most `len` bytes into the array region starting at `off`. It continues reading until `len` bytes have been read, EOF is encountered, or an I/O error occurs. The return value is the actual number of bytes read.
 
 ```java
 byte[] buffer = new byte[8];
@@ -65,24 +65,24 @@ if (count < buffer.length) {
 }
 ```
 
-Nếu nguồn chỉ còn 5 byte, phương thức trả về 5 và 3 vị trí còn lại của buffer không được xem là dữ liệu mới đọc. Luôn dùng giá trị `count` để xác định phần hợp lệ trong buffer.
+If the source only has 5 bytes left, the method returns 5, and the remaining 3 positions in the buffer must not be treated as newly read data. Always use the `count` value to determine the valid portion of the buffer.
 
 ### readNBytes(int len)
 
-Overload này tạo và trả về một mảng chứa tối đa `len` byte:
+This overload allocates and returns an array containing at most `len` bytes:
 
 ```java
 byte[] data = input.readNBytes(8);
 System.out.println(data.length);
 ```
 
-Nếu luồng còn ít hơn 8 byte trước EOF, mảng trả về ngắn hơn 8 byte. Nếu luồng đã ở EOF, kết quả là mảng rỗng. Nếu `len` âm, phương thức ném `IllegalArgumentException`.
+If the stream has fewer than 8 bytes remaining before EOF, the returned array is shorter than 8 bytes. If the stream is already at EOF, the result is an empty array. If `len` is negative, the method throws `IllegalArgumentException`.
 
-Điểm quan trọng: `readNBytes` cố gắng đọc đủ số lượng yêu cầu, nhưng không thể tạo thêm dữ liệu khi nguồn kết thúc. Vì vậy, nó không tự ném `EOFException` chỉ vì đọc được ít hơn yêu cầu.
+Key point: `readNBytes` attempts to read the requested amount, but it cannot invent more data when the source ends. Therefore, it does not throw `EOFException` simply because fewer bytes than requested were read.
 
-### Khi cần đúng chính xác số byte
+### When an Exact Byte Count Is Required
 
-Nếu định dạng dữ liệu yêu cầu đúng `expectedLength` byte, hãy kiểm tra số lượng trả về:
+If the data format requires exactly `expectedLength` bytes, check the returned count:
 
 ```java
 byte[] data = input.readNBytes(expectedLength);
@@ -93,7 +93,7 @@ if (data.length != expectedLength) {
 }
 ```
 
-Hoặc dùng `DataInputStream.readFully`, phương thức được thiết kế để lấp đầy buffer hoặc ném `EOFException` nếu không đủ dữ liệu:
+Or use `DataInputStream.readFully`, which is designed to fill the buffer or throw `EOFException` if insufficient data is available:
 
 ```java
 DataInputStream dataInput = new DataInputStream(input);
@@ -101,63 +101,63 @@ byte[] data = new byte[expectedLength];
 dataInput.readFully(data);
 ```
 
-Chọn cách thể hiện rõ hợp đồng: đọc tối đa và chấp nhận dữ liệu ngắn, hay yêu cầu đủ chính xác một kích thước.
+Choose the approach that expresses the contract clearly: reading at most N bytes and accepting short data, or requiring an exact size.
 
-## 5. readAllBytes và transferTo
+## 5. readAllBytes and transferTo
 
-Java 9 cũng bổ sung hai phương thức tiện ích để xử lý phần dữ liệu còn lại của luồng.
+Java 9 also added two utility methods for processing the remaining data of a stream.
 
 ### readAllBytes
 
-`readAllBytes()` đọc tất cả byte còn lại cho đến EOF và trả về một mảng:
+`readAllBytes()` reads all remaining bytes until EOF and returns an array:
 
 ```java
 byte[] all = input.readAllBytes();
 ```
 
-Phương thức thuận tiện khi nguồn nhỏ và kích thước có giới hạn. Nó không phù hợp với luồng rất lớn hoặc không có điểm kết thúc rõ ràng vì toàn bộ dữ liệu phải nằm trong bộ nhớ; việc cấp phát mảng quá lớn có thể gây `OutOfMemoryError`.
+This method is convenient when the source is small and bounded in size. It is not suitable for very large streams or streams without a clear end point because all data must reside in memory; allocating an overly large array can cause `OutOfMemoryError`.
 
 ### transferTo
 
-`transferTo(OutputStream out)` đọc các byte còn lại từ input và ghi trực tiếp sang output cho đến EOF. Phương thức trả về tổng số byte đã truyền:
+`transferTo(OutputStream out)` reads the remaining bytes from input and writes them directly to output until EOF. The method returns the total number of bytes transferred:
 
 ```java
 long transferred = input.transferTo(output);
 ```
 
-Cách này tránh phải tự tạo một buffer và viết vòng lặp sao chép thông thường. Nó vẫn đọc cho đến EOF, nên có thể chờ vô hạn nếu nguồn không bao giờ kết thúc. Phương thức không đóng input hoặc output; quyền sở hữu và đóng stream vẫn thuộc về mã gọi.
+This avoids manually allocating a buffer and writing a standard copy loop. It still reads until EOF, so it can wait indefinitely if the source never ends. The method does not close input or output; ownership and stream closing remain with the calling code.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Phương thức | Kết quả | Khi nguồn kết thúc sớm |
+| Method | Result | When the source ends early |
 |---|---|---|
-| `read(byte[], off, len)` | Số byte của một lần đọc | Có thể trả số dương nhỏ hơn `len`; lần đọc sau mới trả `-1` |
-| `readNBytes(b, off, len)` | Số byte đã đọc sau khi cố gắng lấp đầy vùng đích | Trả số byte nhỏ hơn `len` |
-| `readNBytes(len)` | Mảng tối đa `len` byte | Trả mảng ngắn hơn `len` |
-| `readAllBytes()` | Mảng chứa mọi byte còn lại | Trả mảng chứa phần còn lại, có thể rỗng |
-| `transferTo(out)` | Tổng số byte đã truyền | Dừng khi EOF và trả tổng số byte |
+| `read(byte[], off, len)` | Byte count of a single read | May return a positive number less than `len`; a later read returns `-1` |
+| `readNBytes(b, off, len)` | Byte count read after attempting to fill the target region | Returns a byte count smaller than `len` |
+| `readNBytes(len)` | Array of at most `len` bytes | Returns an array shorter than `len` |
+| `readAllBytes()` | Array containing all remaining bytes | Returns an array with the remainder, possibly empty |
+| `transferTo(out)` | Total number of bytes transferred | Stops at EOF and returns total byte count |
 
-Các phương thức trên không tự đóng stream. Nếu phương thức gọi sở hữu tài nguyên, hãy dùng try-with-resources hoặc cơ chế quản lý vòng đời phù hợp.
+The methods above do not close streams themselves. If the calling method owns the resource, use try-with-resources or an appropriate lifecycle management mechanism.
 
-## 6. available() không phải cách kiểm tra EOF
+## 6. available() Is Not a Way to Check EOF
 
-`InputStream.available()` trả về ước lượng số byte có thể đọc (hoặc bỏ qua) mà không phải chờ. Nó không cho biết tổng số byte còn lại trong luồng và không phải cách đáng tin cậy để kiểm tra EOF.
+`InputStream.available()` returns an estimate of the number of bytes that can be read (or skipped) without blocking. It does not tell you the total remaining bytes in the stream and is not a reliable way to check for EOF.
 
-Không nên viết:
+Avoid writing:
 
 ```java
 if (input.available() == 0) {
-    // Không thể kết luận rằng đã đến EOF.
+    // You cannot conclude that EOF has been reached.
 }
 ```
 
-Với socket hoặc nguồn dữ liệu đang chờ, `available() == 0` thường chỉ có nghĩa hiện tại chưa có byte nào sẵn sàng để đọc mà không chặn. Dữ liệu có thể đến sau đó.
+With sockets or waiting data sources, `available() == 0` usually only means no bytes are currently ready to be read without blocking. More data may arrive later.
 
-Cách xác định EOF đúng là thực hiện thao tác đọc và kiểm tra giá trị trả về `-1` (hoặc kiểm tra số byte trả về của `readNBytes` khi đang chờ một lượng dữ liệu cụ thể).
+The proper way to detect EOF is to perform a read operation and check for `-1` (or check the byte count returned by `readNBytes` when expecting a specific amount of data).
 
-## 7. Ví dụ chạy được: partial reads, EOF và các API Java 9
+## 7. Runnable Example: Partial Reads, EOF, and Java 9 APIs
 
-Chương trình dưới đây dùng một wrapper chỉ cho phép tối đa 2 byte đi qua mỗi lần gọi `read`. Điều này giúp quan sát rõ một lần đọc có thể trả ít hơn yêu cầu. Các phương thức `readNBytes`, `readAllBytes` và `transferTo` sau đó được kiểm tra trên cùng dữ liệu.
+The program below uses a wrapper that allows at most 2 bytes per `read` call. This makes it easy to observe that a single read can return fewer bytes than requested. `readNBytes`, `readAllBytes`, and `transferTo` are then tested on the same data.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -230,14 +230,14 @@ public class StreamEofDemo {
 }
 ```
 
-Lưu mã nguồn trong `StreamEofDemo.java`, biên dịch và chạy bằng Java 17 trở lên:
+Save the source code in `StreamEofDemo.java`, compile, and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all StreamEofDemo.java
 java StreamEofDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 read counts = 2, 2, 1
@@ -251,13 +251,13 @@ transferred = 5
 transferTo data = [10, 20, 30, 40, 50]
 ```
 
-Ba lần đọc đầu trả về 2, 2 và 1 byte. Lần tiếp theo trả `-1`, xác nhận EOF. `readNBytes` tự lặp các lần đọc bên dưới để thu thập dữ liệu cho đến khi đủ 7 byte hoặc EOF; vì nguồn chỉ có 5 byte, nó trả về 5. `readAllBytes` và `transferTo` đều xử lý phần còn lại cho đến EOF.
+The first three reads return 2, 2, and 1 bytes. The next call returns `-1`, confirming EOF. `readNBytes` loops reads underneath to collect data until 7 bytes or EOF; since the source only has 5 bytes, it returns 5. `readAllBytes` and `transferTo` both process the remainder up to EOF.
 
-## 8. Đọc text: phân biệt byte và ký tự
+## 8. Reading Text: Distinguishing Bytes and Characters
 
-`InputStream` đọc byte. Khi nội dung là văn bản, một ký tự có thể chiếm nhiều byte trong charset như UTF-8. Không được coi số byte đã đọc là số ký tự đã nhận.
+`InputStream` reads bytes. When the content is text, one character can occupy multiple bytes in a charset such as UTF-8. You must not treat the number of bytes read as the number of characters received.
 
-Dùng `InputStreamReader` với charset xác định để giải mã byte thành ký tự, sau đó dùng `Reader` hoặc `BufferedReader` để xử lý text:
+Use `InputStreamReader` with an explicit charset to decode bytes into characters, then use `Reader` or `BufferedReader` to process text:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(
@@ -269,27 +269,27 @@ try (BufferedReader reader = Files.newBufferedReader(
 }
 ```
 
-Với `Reader`, giá trị `-1` cũng báo EOF khi đọc ký tự hoặc mảng ký tự. Tuy nhiên, số lượng trả về được tính theo đơn vị ký tự UTF-16 (`char`), không phải số byte UTF-8 trên nguồn ban đầu.
+For `Reader`, the value `-1` also signals EOF when reading characters or character arrays. However, the returned count is measured in UTF-16 code units (`char`), not the number of UTF-8 bytes in the original source.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-- **Coi một lần read là đọc đủ buffer:** xử lý sai dữ liệu khi nguồn chỉ cung cấp một phần.
-- **Coi 0 là EOF:** với `InputStream`, EOF được báo bằng `-1` khi yêu cầu độ dài lớn hơn 0; `0` có nghĩa yêu cầu độ dài bằng 0 theo hợp đồng chuẩn.
-- **Dùng available() để suy ra kích thước hoặc EOF:** giá trị này chỉ là ước lượng số byte có thể đọc mà không chờ.
-- **Dùng readAllBytes cho luồng lớn hoặc vô hạn:** toàn bộ dữ liệu phải được giữ trong một mảng.
-- **Quên kiểm tra số byte thực tế từ readNBytes:** nếu cần đúng độ dài, phải so sánh số lượng nhận được với độ dài mong muốn.
-- **Nhầm readNBytes với readFully:** `readNBytes` chấp nhận trả kết quả ngắn ở EOF; `DataInputStream.readFully` ném `EOFException` nếu không đủ.
-- **Đóng stream quá sớm:** chỉ đóng sau khi đã hoàn tất mọi thao tác đọc; các phương thức tiện ích Java 9 không tự đóng stream.
-- **Nhầm byte với ký tự:** dùng charset rõ ràng và Reader cho dữ liệu văn bản.
+- **Assuming a single read fills the buffer:** corrupts data handling when the source provides only a partial chunk.
+- **Treating 0 as EOF:** for `InputStream`, EOF is signaled by `-1` when the requested length is greater than `0`; `0` means a zero-length request under the standard contract.
+- **Using available() to infer size or EOF:** this value is only an estimate of bytes readable without blocking.
+- **Using readAllBytes for large or infinite streams:** all data must be held in a single array.
+- **Forgetting to check the actual byte count from readNBytes:** if an exact length is needed, compare the received count against the expected length.
+- **Confusing readNBytes with readFully:** `readNBytes` allows returning a short result at EOF; `DataInputStream.readFully` throws `EOFException` if insufficient data is available.
+- **Closing streams too early:** close only after all read operations finish; the Java 9 utility methods do not close streams automatically.
+- **Confusing bytes with characters:** use an explicit charset and a Reader for text data.
 
-## 10. Checklist khi xử lý luồng
+## 10. Stream Handling Checklist
 
-1. Nguồn có thể kết thúc trước khi đủ dữ liệu không?
-2. Mã đã xử lý giá trị `-1` và kiểm tra số byte thực tế chưa?
-3. Nếu cần một kích thước cố định, đã dùng vòng lặp, `readNBytes` kèm kiểm tra độ dài hoặc `readFully` chưa?
-4. Có đang dùng `available()` sai mục đích không?
-5. Nguồn có thể rất lớn hoặc không bao giờ kết thúc không? Nếu có, tránh `readAllBytes` và cân nhắc xử lý theo buffer.
-6. Stream được đóng đúng nơi sở hữu tài nguyên chưa?
-7. Nếu đọc văn bản, charset và ranh giới byte/ký tự đã được xử lý đúng chưa?
+1. Can the source terminate before supplying enough data?
+2. Does the code handle `-1` and check the actual byte count?
+3. If a fixed size is needed, are you using a loop, `readNBytes` with a length check, or `readFully`?
+4. Is `available()` being misused anywhere?
+5. Can the source be very large or never terminate? If so, avoid `readAllBytes` and consider buffered processing.
+6. Are streams closed at the place that owns the resources?
+7. If reading text, are the charset and byte/character boundaries handled properly?
 
-EOF là tín hiệu kết thúc luồng, còn một lần đọc ngắn hơn yêu cầu là hành vi bình thường. Hãy dựa vào giá trị trả về và hợp đồng của từng API để quyết định tiếp tục đọc, chấp nhận dữ liệu ngắn hay báo lỗi vì dữ liệu không đủ.
+EOF is the end-of-stream signal, whereas a read returning fewer bytes than requested is normal behavior. Rely on the return value and each API's contract to decide whether to continue reading, accept short data, or report an error for insufficient data.

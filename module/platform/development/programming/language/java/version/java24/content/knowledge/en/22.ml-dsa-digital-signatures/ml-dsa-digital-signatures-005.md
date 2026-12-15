@@ -1,34 +1,34 @@
-# Xử lý dữ liệu bị sửa, chữ ký sai và các định dạng khóa
+# Handling Tampered Data, Invalid Signatures, and Key Formats
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Chữ ký số ML-DSA.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** ML-DSA Digital Signatures.
 >
-> **Mục tiêu:** xác minh chữ ký ML-DSA đúng cách; phân biệt nội dung bị sửa, chữ ký sai và khóa/định dạng khóa không hợp lệ; xử lý lỗi qua Java `Signature` và `KeyFactory`; kiểm thử tương thích PKCS #8 giữa JDK 24 và các bản cập nhật mới mà không dùng giải pháp đã lỗi thời.
+> **Objective:** properly verify ML-DSA signatures; distinguish tampered content, invalid signatures, and invalid keys/key formats; handle errors via Java `Signature` and `KeyFactory`; and test PKCS #8 compatibility between JDK 24 and newer update releases without relying on obsolete workarounds.
 
-**Trạng thái hiện hành (29/11/2026):** **JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm** đưa **ML-DSA** theo **NIST FIPS 204** vào **JDK 24**. Đây là tính năng **chuẩn** của Java Security API, không cần `--enable-preview`. JDK 24 cung cấp các bộ tham số **ML-DSA-44, ML-DSA-65, ML-DSA-87** qua `KeyPairGenerator`, `KeyFactory`, `Signature` và provider **SUN**. Những API này tiếp tục có ích trên JDK mới, nhưng **định dạng PKCS #8 khi xuất private key** có thay đổi tại các **bản cập nhật JDK 25.0.4 và JDK 26.0.2**, đồng thời có trong JDK 27; cần kiểm tra chính xác vendor/build.
+**Current status (November 29, 2026):** **JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm** introduced **ML-DSA** per **NIST FIPS 204** in **JDK 24**. It is a **standard** Java Security API feature requiring no `--enable-preview`. JDK 24 provides parameter sets **ML-DSA-44, ML-DSA-65, and ML-DSA-87** via `KeyPairGenerator`, `KeyFactory`, `Signature`, and the **SUN** provider. These APIs remain valid on newer JDKs, but **the PKCS #8 format when exporting private keys** changed in **JDK 25.0.4 and JDK 26.0.2 updates**, as well as in JDK 27; always check the exact vendor/build.
 
-**Quy tắc cốt lõi:** `Signature.verify(signatureBytes)` trả **`true`** chỉ khi chữ ký xác minh đúng cho **chính xác các byte dữ liệu**, đúng public key và đúng thuật toán/parameter set. Nó trả **`false`** khi chữ ký không được xác minh; nhưng có thể **ném `SignatureException`** khi chữ ký sai mã hóa/kiểu hoặc provider không xử lý được. Còn **khóa DER/X.509/PKCS #8 bị hỏng** thường thất bại ngay khi `KeyFactory` đọc khóa, **trước** bước `verify`. Tất cả đều phải được xem là **không xác thực thành công**; không được coi exception là kết quả hợp lệ.
+**Core rule:** `Signature.verify(signatureBytes)` returns **`true`** only when the signature validates for the **exact data bytes**, matching public key, and matching algorithm/parameter set. It returns **`false`** when the signature does not verify, and may **throw `SignatureException`** if the signature has invalid encoding/type or cannot be processed by the provider. Meanwhile, **corrupted DER/X.509/PKCS #8 keys** typically fail during `KeyFactory` parsing, **before** the `verify` step. All such failures must be treated as **verification failed**; never treat an exception as a valid outcome.
 
-## 1. Phạm vi ML-DSA: chữ ký số, không phải mã hóa hoặc KEM
+## 1. Scope of ML-DSA: digital signatures, not encryption or KEM
 
-ML-DSA là **chữ ký số hậu lượng tử** dựa trên bài toán module lattice, chuẩn hóa bởi **FIPS 204**, có các thao tác:
+ML-DSA is a **post-quantum digital signature** based on module lattice problems, standardized by **FIPS 204**, with the following operations:
 
-1. **Key generation:** tạo `privateKey` để ký và `publicKey` để xác minh.
-2. **Signing:** dùng `privateKey` và các byte thông điệp để tạo `signature`.
-3. **Verification:** dùng `publicKey`, thông điệp và `signature` để xác định chữ ký có hợp lệ không.
+1. **Key generation:** creates a `privateKey` for signing and a `publicKey` for verifying.
+2. **Signing:** uses `privateKey` and message bytes to produce a `signature`.
+3. **Verification:** uses `publicKey`, message, and `signature` to determine whether the signature is valid.
 
 ```text
-NGƯỜI KÝ                                         NGƯỜI XÁC MINH
-─────────                                         ───────────────
+SIGNER                                            VERIFIER
+──────                                            ────────
 KeyPairGenerator("ML-DSA")
      │
-     ├── PrivateKey [GIỮ BÍ MẬT]
+     ├── PrivateKey [KEEP SECRET]
      │       │
      │       ▼
      │  Signature.initSign(privateKey)
-     │  Signature.update(chính xác message bytes)
-     │  Signature.sign() ─────────────── signature ───────┐
-     │                                                     │
-     └── PublicKey ─────────── [kênh phân phối tin cậy] ───┤
+     │  Signature.update(exact message bytes)
+     │  Signature.sign() ──────────────── signature ──────┐
+     │                                                    │
+     └── PublicKey ────────── [trusted distribution] ─────┤
                                                           │
                                   message bytes ──────────┤
                                                           ▼
@@ -38,87 +38,87 @@ KeyPairGenerator("ML-DSA")
                                               │
                                 ┌─────────────┴─────────────┐
                                 │                           │
-                              true                        false / lỗi
-                           chấp nhận                     từ chối
+                              true                     false / error
+                             accept                       reject
 ```
 
-**Không nhầm với ML-KEM (JEP 496):** ML-KEM thiết lập **shared secret**; ML-DSA tạo/xác minh **chữ ký**. Cả hai được đưa vào JDK 24 nhưng đảm nhiệm các chức năng mật mã **khác nhau**.
+**Do not confuse with ML-KEM (JEP 496):** ML-KEM establishes a **shared secret**; ML-DSA creates/verifies **signatures**. Both were added in JDK 24, yet serve **different cryptographic functions**.
 
-Một chữ ký **không** mã hóa plaintext, không che giấu nội dung và không tạo khóa đối xứng. Nó chỉ chứng minh rằng thông điệp khớp với private key tương ứng với public key đang dùng — **nếu public key đó đã được xác thực và gắn đúng danh tính/ủy quyền**.
+A signature **does not** encrypt plaintext, conceal content, or generate symmetric keys. It only proves that the message matches the private key corresponding to the public key in use — **provided that public key has been authenticated and bound to the proper identity and authorization**.
 
-## 2. Điều gì bị ràng buộc khi ký?
+## 2. What is bound when signing?
 
-Ký thông điệp không đồng nghĩa ký “ý nghĩa tự nhiên” của một object Java. `Signature.update(byte[])` xử lý **dãy byte cụ thể**.
+Signing a message does not mean signing the "intuitive meaning" of a Java object. `Signature.update(byte[])` processes a **specific byte sequence**.
 
-Ví dụ:
+For example:
 
 ```text
-payload gốc:    {"amount":1000,"currency":"VND"}
-payload sửa:    {"amount":9000,"currency":"VND"}
+original payload: {"amount":1000,"currency":"VND"}
+modified payload: {"amount":9000,"currency":"VND"}
 
-Khác ít nhất một byte
+Differs by at least one byte
           ↓
-Với cùng chữ ký cũ, verify(payload sửa, signature) → false
+With the same signature, verify(modified payload, signature) → false
 ```
 
-Những thay đổi khác cũng ảnh hưởng chữ ký:
+Other changes also affect signatures:
 
-- Thêm/bớt ký tự xuống dòng ở cuối file.
-- Đổi `LF` thành `CRLF` nếu bytes thay đổi.
-- Đổi thứ tự thuộc tính JSON dù ý nghĩa dữ liệu tương đương.
-- Đổi UTF-8 sang bộ mã khác.
-- Chuẩn hóa Unicode khác nhau (`NFC`, `NFD`) hoặc đổi cách escape ký tự.
-- Thay đổi chữ hoa/chữ thường, khoảng trắng, dấu câu.
-- Biến đổi file qua nén, tự động chuyển mã, hoặc thêm BOM.
+- Adding or removing a trailing newline at the end of a file.
+- Changing `LF` to `CRLF` if bytes differ.
+- Reordering JSON properties even when business semantics are equivalent.
+- Converting from UTF-8 to another character encoding.
+- Different Unicode normalization (`NFC`, `NFD`) or changing character escaping.
+- Changing casing, whitespace, or punctuation.
+- Transforming a file via compression, automatic transcoding, or adding a BOM.
 
-**Quy tắc:** người ký và người xác minh phải cùng đồng thuận **định dạng serialize và canonicalization**. Nếu một bên ký bytes A nhưng bên kia kiểm tra bytes B, chữ ký phải bị từ chối — đây là thuộc tính bảo mật cần có, không phải lỗi thuật toán.
+**Rule:** signer and verifier must agree on the **exact serialization and canonicalization format**. If one side signs bytes A and the other verifies bytes B, the signature must be rejected — that is an intended security property, not an algorithm bug.
 
-### 2.1. Chữ ký xác thực dữ liệu, không tự chống replay
+### 2.1. Signatures authenticate data, not replay protection
 
-Một payload có chữ ký hoàn toàn hợp lệ vẫn có thể bị **phát lại**. Ví dụ yêu cầu thanh toán đã ký có thể được gửi hai lần, cả hai lần `verify` đều trả `true` nếu nội dung không thay đổi.
+A payload with a completely valid signature can still be **replayed**. For instance, a signed payment request could be submitted twice, and `verify` will return `true` both times if the content is unchanged.
 
-Với giao thức cần tính mới, phải ràng buộc và kiểm tra thêm:
+For protocols requiring freshness, also bind and check:
 
-- `messageId`/nonce hoặc sequence number và cơ chế chống tái sử dụng.
-- `issuedAt`, `expiresAt` và chính sách clock skew.
-- `audience`, `tenantId`, `purpose`, phiên bản giao thức.
-- `keyId` và quyền hạn tương ứng key đã được xác thực.
-- Chính sách thu hồi key, cập nhật key và thời điểm chấp nhận chữ ký.
+- `messageId`/nonce or sequence number with replay detection.
+- `issuedAt`, `expiresAt`, and clock-skew policy.
+- `audience`, `tenantId`, `purpose`, and protocol version.
+- `keyId` and permissions corresponding to an authenticated key.
+- Key revocation policy, key rotation, and signature acceptance windows.
 
-Những trường này phải **nằm trong dữ liệu được ký**, không chỉ là metadata ở bên ngoài mà kẻ tấn công có thể sửa độc lập.
+These fields must be **inside the signed data**, not external metadata that an attacker can modify independently.
 
-## 3. Ba bộ tham số ML-DSA và kích thước theo FIPS 204
+## 3. Three ML-DSA parameter sets and sizes per FIPS 204
 
-| Parameter set | Mức an toàn NIST | Public key **raw** | Private key **expanded raw** | Signature **raw** |
+| Parameter set | NIST security level | **Raw** public key | **Expanded raw** private key | **Raw** signature |
 | --- | --- | ---: | ---: | ---: |
-| **ML-DSA-44** | Category **2** | 1.312 byte | 2.560 byte | **2.420 byte** |
-| **ML-DSA-65** | Category **3** | 1.952 byte | 4.032 byte | **3.309 byte** |
-| **ML-DSA-87** | Category **5** | 2.592 byte | 4.896 byte | **4.627 byte** |
+| **ML-DSA-44** | Category **2** | 1,312 bytes | 2,560 bytes | **2,420 bytes** |
+| **ML-DSA-65** | Category **3** | 1,952 bytes | 4,032 bytes | **3,309 bytes** |
+| **ML-DSA-87** | Category **5** | 2,592 bytes | 4,896 bytes | **4,627 bytes** |
 
-Các số trên là **định dạng raw của FIPS 204**. Public key truyền qua `PublicKey.getEncoded()` thường là **X.509 SubjectPublicKeyInfo (SPKI)**; private key qua `PrivateKey.getEncoded()` thường là **PKCS #8**. Vì các encoding có metadata ASN.1/DER, `getEncoded().length` **không nhất thiết bằng** kích thước raw ở bảng.
+These numbers are **FIPS 204 raw formats**. Public keys exported via `PublicKey.getEncoded()` are typically **X.509 SubjectPublicKeyInfo (SPKI)**; private keys via `PrivateKey.getEncoded()` are typically **PKCS #8**. Because those encodings include ASN.1/DER metadata, `getEncoded().length` **does not necessarily match** the raw sizes in the table.
 
-Từ những JDK update hỗ trợ **seed encoding**, private key có thể mang hạt giống **32 byte** bên trong cấu trúc PKCS #8 thay vì expanded key dài hàng nghìn byte. **Không** so sánh một PKCS #8 seed với kích thước expanded raw để suy ra dữ liệu bị cắt.
+In JDK updates supporting **seed encoding**, a private key can carry a **32-byte** seed inside the PKCS #8 structure instead of the multi-kilobyte expanded key. **Do not** compare a seed-encoded PKCS #8 key against the expanded raw size and conclude the data was truncated.
 
-### 3.1. Tên bộ tham số không phải “độ dài signature bit”
+### 3.1. Parameter set names are not "signature bit lengths"
 
-`44`, `65`, `87` là tên của **parameter sets**, không có nghĩa khóa/chữ ký có độ dài 44, 65 hoặc 87 byte. Không đặt tên tùy tiện kiểu `"SHA256withML-DSA"` rồi mong provider mặc nhiên hỗ trợ: tên chuẩn của `Signature` là **`"ML-DSA"`** hoặc các tên theo parameter set `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"`.
+`44`, `65`, and `87` are names of **parameter sets**, and do not mean keys or signatures are 44, 65, or 87 bytes long. Do not invent names like `"SHA256withML-DSA"` expecting providers to accept them: standard `Signature` names are **`"ML-DSA"`** or parameter-set names `"ML-DSA-44"`, `"ML-DSA-65"`, and `"ML-DSA-87"`.
 
-Với ứng dụng mới, chọn parameter set theo **chính sách bảo mật, giao thức và đối tác nhận chữ ký**, không dựa vào độ dài chữ ký ít nhất theo mặc định. ML-DSA-65 thường là lựa chọn cân bằng thực tế; một tiêu chuẩn ứng dụng có thể bắt buộc set khác.
+For new applications, select the parameter set according to **security policy, protocol, and verifying peers**, not simply by smallest default size. ML-DSA-65 is often a practical balanced choice; an application standard may mandate another set.
 
-## 4. API Java 24: những tên và phương thức còn áp dụng
+## 4. Java 24 APIs: names and methods that remain applicable
 
-| API | Mục đích | Ví dụ |
+| API | Purpose | Example |
 | --- | --- | --- |
-| `KeyPairGenerator` | Tạo public/private keys | `getInstance("ML-DSA")` |
-| `NamedParameterSpec` | Chọn bộ tham số | `NamedParameterSpec.ML_DSA_65` |
-| `Signature` | Ký/xác minh | `Signature.getInstance("ML-DSA")` |
-| `KeyFactory` | Khôi phục key từ encoded specs | `KeyFactory.getInstance("ML-DSA")` |
-| `X509EncodedKeySpec` | Nhập public key DER/SPKI | `generatePublic(...)` |
-| `PKCS8EncodedKeySpec` | Nhập private key DER/PKCS #8 | `generatePrivate(...)` |
-| `SignatureException` | Báo lỗi lúc ký/xác minh | Phân biệt với `false` |
-| `InvalidKeySpecException` | Báo encoding/key spec không hợp lệ | Không chờ đến bước verify |
+| `KeyPairGenerator` | Generate public/private keys | `getInstance("ML-DSA")` |
+| `NamedParameterSpec` | Select parameter set | `NamedParameterSpec.ML_DSA_65` |
+| `Signature` | Sign/verify | `Signature.getInstance("ML-DSA")` |
+| `KeyFactory` | Restore keys from encoded specs | `KeyFactory.getInstance("ML-DSA")` |
+| `X509EncodedKeySpec` | Import DER/SPKI public key | `generatePublic(...)` |
+| `PKCS8EncodedKeySpec` | Import DER/PKCS #8 private key | `generatePrivate(...)` |
+| `SignatureException` | Report error during signing/verifying | Distinguish from `false` |
+| `InvalidKeySpecException` | Report invalid encoding/key spec | Fails before verify |
 
-Trong JDK 24, ML-DSA được provider **SUN** triển khai. Nhưng code ứng dụng **nên để JCA tự chọn provider**:
+In JDK 24, ML-DSA is implemented by the **SUN** provider. However, application code **should normally let JCA select the provider**:
 
 ```java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA");
@@ -126,11 +126,11 @@ Signature signer = Signature.getInstance("ML-DSA");
 KeyFactory factory = KeyFactory.getInstance("ML-DSA");
 ```
 
-Tránh luôn cố định `"SUN"` nếu tổ chức đang dùng provider bảo mật khác, HSM hoặc Java runtime không phải Oracle/OpenJDK. Kiểm tra hỗ trợ thực tế bằng `getInstance`/provider info và kiểm thử key interoperability, thay vì suy từ Java version rằng mọi provider đều cung cấp cùng kiểu key và policy.
+Avoid hardcoding `"SUN"` if your organization uses another security provider, HSM, or a non-Oracle/OpenJDK Java runtime. Verify actual support via `getInstance`/provider inspection and test key interoperability, rather than assuming from a Java version alone that every provider exposes identical key types and policies.
 
-## 5. Ví dụ Java hoàn chỉnh: dữ liệu bị sửa phải bị từ chối
+## 5. Complete Java example: modified data must be rejected
 
-**Tệp:** `MlDsaIntegrityDemo.java`. Đây là ví dụ học thuật **chạy trên JDK 24** không cần preview, không chứa thư viện ngoài. Nó ký bytes UTF-8, xác minh chữ ký gốc, sau đó thay một byte và xác minh lại.
+**File:** `MlDsaIntegrityDemo.java`. This is an educational example that **runs on JDK 24** without preview flags or external libraries. It signs UTF-8 bytes, verifies the original signature, flips one byte, and verifies again.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -174,14 +174,14 @@ public class MlDsaIntegrityDemo {
                 + verify(keys.getPublic(), original, signature));
 
         byte[] tampered = Arrays.copyOf(original, original.length);
-        tampered[tampered.length - 1] ^= 1; // Chỉ sửa 1 byte.
+        tampered[tampered.length - 1] ^= 1; // Modify only 1 byte.
         System.out.println("Tampered valid: "
                 + verify(keys.getPublic(), tampered, signature));
     }
 }
 ```
 
-Chạy bằng **JDK 24**:
+Run with **JDK 24**:
 
 ```bash
 java --version
@@ -189,7 +189,7 @@ javac --release 24 MlDsaIntegrityDemo.java
 java MlDsaIntegrityDemo
 ```
 
-Đầu ra kỳ vọng với JDK provider hỗ trợ ML-DSA-65:
+Expected output with a JDK provider supporting ML-DSA-65:
 
 ```text
 Signature bytes: 3309
@@ -197,13 +197,13 @@ Original valid: true
 Tampered valid: false
 ```
 
-**Vì sao dùng `StandardCharsets.UTF_8`?** Không phụ thuộc default charset của máy hoặc một bước chuyển mã ngoài dự kiến. Tuy nhiên, **UTF-8 một mình chưa giải quyết canonicalization**: dữ liệu JSON, Unicode normalization, trường timestamp và thứ tự map vẫn cần quy tắc serialize chung.
+**Why use `StandardCharsets.UTF_8`?** Avoids relying on the machine's default charset or unintended transcoding. However, **UTF-8 alone does not solve canonicalization**: JSON data, Unicode normalization, timestamp fields, and map ordering still require shared serialization rules.
 
-**Vì sao tạo `Signature` riêng khi verify?** `Signature` là **stateful**: `initSign/initVerify`, `update`, `sign/verify` hình thành các trạng thái khác nhau. Tạo object riêng cho từng operation giúp tránh chia sẻ trạng thái giữa các request/thread. Không dùng một `Signature` toàn cục cho nhiều request đồng thời.
+**Why create a fresh `Signature` when verifying?** `Signature` is **stateful**: `initSign/initVerify`, `update`, and `sign/verify` transition through distinct states. Creating a separate object per operation prevents state sharing across requests/threads. Never share one global `Signature` across concurrent requests.
 
-### 5.1. Dùng public key không khớp
+### 5.1. Using a mismatched public key
 
-Ví dụ thêm vào `main`:
+Example added to `main`:
 
 ```java
 KeyPair otherKeys = generator.generateKeyPair();
@@ -211,35 +211,35 @@ System.out.println("Different key accepted: "
         + verify(otherKeys.getPublic(), original, signature));
 ```
 
-Kết quả thông thường là `false`: chữ ký tạo bởi private key của `keys` không khớp public key khác. Đây là một **negative test** có giá trị để chứng minh hệ thống thực sự dùng đúng key của signer đã được xác thực, thay vì chỉ kiểm tra chữ ký có độ dài hợp lệ.
+The normal result is `false`: a signature produced by `keys`'s private key does not match a different public key. This is a valuable **negative test** proving the system actually verifies against the authenticated signer's key rather than merely checking signature length.
 
-### 5.2. Không yêu cầu hai chữ ký trên cùng bytes phải giống nhau
+### 5.2. Do not require two signatures over the same bytes to match
 
-FIPS 204 hỗ trợ tạo chữ ký với randomness. Provider và cách ký có thể làm hai chữ ký hợp lệ cho **cùng thông điệp và cùng key** có bytes khác nhau. Không viết test kiểu:
+FIPS 204 supports randomized signature generation. Provider and signing-mode choices can cause two valid signatures for the **same message and same key** to have different bytes. Never write tests like:
 
 ```java
-// KHÔNG NÊN dùng làm tiêu chí đúng/sai của ML-DSA.
+// DO NOT use as a pass/fail criterion for ML-DSA.
 assert Arrays.equals(sign(data, keys), sign(data, keys));
 ```
 
-Đúng hơn, **xác minh từng chữ ký** bằng public key và kiểm tra `verify(...)` trả `true`. Những test cần xác định bit-for-bit phải dùng **test vectors chính thức**, kiểm soát thuật toán, tham số, randomness và điều kiện provider theo đặc tả.
+Instead, **verify each signature** with the public key and check that `verify(...)` returns `true`. Tests requiring bit-for-bit determinism must use **official test vectors**, controlling algorithm, parameters, randomness, and provider behavior per specification.
 
-## 6. Chữ ký bị sửa: `false` hoặc `SignatureException`
+## 6. Modified signatures: `false` or `SignatureException`
 
-Với `Signature.verify(byte[])`, đặc tả Java Security API nêu:
+For `Signature.verify(byte[])`, the Java Security API specification states:
 
-- Trả **`true`** nếu chữ ký hợp lệ.
-- Trả **`false`** nếu chữ ký không xác minh được.
-- Có thể ném **`SignatureException`** nếu chữ ký sai encoding, sai kiểu hoặc provider không thể xử lý input.
+- Returns **`true`** if the signature is valid.
+- Returns **`false`** if the signature does not verify.
+- May throw **`SignatureException`** if the signature is improperly encoded, of the wrong type, or cannot be processed by the provider.
 
-Vì vậy **không được dựa vào một dạng kết quả duy nhất cho mọi byte corruption**. Một chữ ký bị thay một bit, bị cắt ngắn, nối thêm byte hay chứa cấu trúc sai có thể được triển khai từ chối theo nhiều cách.
+Therefore, **do not rely on a single return form for every byte corruption**. A bit-flipped, truncated, padded, or structurally invalid signature may be rejected in different ways across implementations.
 
-Đoạn kiểm thử thêm vào chương trình ở mục 5:
+Snippet to add to the program in Section 5:
 
 ```java
 import java.security.SignatureException;
 
-// Trong main, đã có original, signature, keys:
+// Inside main, given original, signature, keys:
 byte[] changedSignature = signature.clone();
 changedSignature[0] ^= 1;
 
@@ -247,105 +247,105 @@ try {
     boolean accepted =
             verify(keys.getPublic(), original, changedSignature);
     System.out.println("Corrupt signature accepted: " + accepted);
-    // Thông thường false; tuyệt đối không được coi true là hợp lệ.
+    // Normally false; true must never be treated as valid.
 } catch (SignatureException malformed) {
     System.out.println("Corrupt signature rejected by parser");
 }
 ```
 
-Đây là **đoạn trong method** cần import tương ứng, không phải một file độc lập. Nếu một payload đã bị sửa vẫn được hệ thống cho qua, phải xem lại code gọi `verify`, lựa chọn key, dữ liệu thực sự được update và ranh giới xác thực — đó là lỗi nghiêm trọng.
+This is an **in-method snippet** requiring matching imports, not a standalone file. If a modified payload ever passes verification, inspect the `verify` call, key selection, exact bytes passed to `update`, and authentication boundaries — that indicates a severe bug.
 
-### 6.1. Không che lỗi provider như một kết quả thành công
+### 6.1. Do not mask provider failures as success
 
-Ở API HTTP, có thể thống nhất response cho người gọi là **verification failed** cho cả `false` và chữ ký malformed, nhằm hạn chế tiết lộ chi tiết. Nhưng **trong logs nội bộ**, nên phân biệt:
+In an HTTP API, you can return a uniform **verification failed** response to callers for both `false` and malformed signatures to avoid leaking details. Yet **in internal logs**, distinguish:
 
-- `INVALID_SIGNATURE`: verify trả `false`.
-- `MALFORMED_SIGNATURE`: chữ ký sai encoding/kích thước, `SignatureException`.
-- `KEY_FORMAT_ERROR`: public key chưa đọc được.
-- `CRYPTO_PROVIDER_ERROR`: thuật toán hoặc provider thiếu/hỏng; có thể là **sự cố cấu hình nghiêm trọng**, không chỉ request sai.
+- `INVALID_SIGNATURE`: verify returned `false`.
+- `MALFORMED_SIGNATURE`: bad signature encoding/size, `SignatureException`.
+- `KEY_FORMAT_ERROR`: public key failed to parse.
+- `CRYPTO_PROVIDER_ERROR`: algorithm or provider missing/broken; potentially a **critical configuration incident**, not merely a bad client request.
 
-Không dùng `catch (Exception e) { return true; }` và không chuyển sang một thuật toán khác tự động khi ML-DSA verify thất bại. **Fail closed**: không thực hiện tác vụ nhạy cảm trước khi xác thực chữ ký và kiểm tra chính sách về key/issuer.
+Never write `catch (Exception e) { return true; }` and never silently fall back to another algorithm when ML-DSA verification fails. **Fail closed**: do not execute sensitive operations before validating both the signature and key/issuer policy.
 
-## 7. Ma trận phân biệt lỗi khi nhận một chữ ký
+## 7. Error classification matrix when receiving a signature
 
-| Tình huống | Giai đoạn lỗi thường xảy ra | Xử lý đúng |
+| Scenario | Stage where error typically occurs | Proper handling |
 | --- | --- | --- |
-| Message bytes bị sửa, signature gốc | `verify` thường trả `false` | **Từ chối**, không sử dụng payload |
-| Signature bytes bị sửa nhưng vẫn đúng độ dài | `verify` trả `false` hoặc có thể ném `SignatureException` | **Từ chối**, không coi bytes đúng độ dài là chữ ký hợp lệ |
-| Signature bị cắt/ngắn/nối thêm | Kiểm tra độ dài đầu vào hoặc `verify` xử lý sai format | **Từ chối**; kiểm soát tài nguyên trước crypto |
-| Public key đúng format nhưng không đúng signer | `verify` trả `false` | **Từ chối**, kiểm tra trust/keyId |
-| Public key DER/SPKI bị hỏng | `KeyFactory.generatePublic` có thể ném `InvalidKeySpecException` | **Từ chối trước verify** |
-| Public key thuộc loại thuật toán khác | `KeyFactory` hoặc `Signature.initVerify` từ chối | **Từ chối**, không fallback âm thầm |
-| Private key PKCS #8 bị hỏng | `generatePrivate` có thể ném `InvalidKeySpecException` | **Không ký**, báo lỗi quản lý khóa |
-| Private key encoding mới không được JDK cũ nhận | `generatePrivate` thất bại dù bytes được tạo hợp lệ ở JDK mới | Chọn encoding compatible có kiểm chứng, không sửa DER thủ công |
-| `Signature` chưa `initVerify` hoặc state sai | `SignatureException` hoặc lỗi state | Sửa code; không quy cho người gửi |
-| Dữ liệu và chữ ký đều đúng nhưng public key chưa đáng tin | Verify có thể trả **`true`** | **Vẫn không được chấp nhận** nếu chưa xác thực danh tính/quyền |
-| Chữ ký đúng của yêu cầu cũ bị phát lại | Verify vẫn trả `true` | Áp dụng anti-replay, nonce/expiration |
-| Đổi provider/parameter set không tương thích | `NoSuchAlgorithmException`, `InvalidKeyException`, verify false | Khóa policy và kiểm thử tương thích |
+| Message bytes modified, original signature | `verify` typically returns `false` | **Reject**, discard payload |
+| Signature bytes modified, length unchanged | `verify` returns `false` or may throw `SignatureException` | **Reject**, never treat matching length as valid |
+| Signature truncated/shortened/appended | Input length validation or `verify` rejects format | **Reject**; enforce resource bounds before crypto |
+| Well-formed public key from wrong signer | `verify` returns `false` | **Reject**, check trust/keyId |
+| Corrupted DER/SPKI public key | `KeyFactory.generatePublic` may throw `InvalidKeySpecException` | **Reject before verify** |
+| Public key from another algorithm | `KeyFactory` or `Signature.initVerify` rejects | **Reject**, never silently fall back |
+| Corrupted PKCS #8 private key | `generatePrivate` may throw `InvalidKeySpecException` | **Do not sign**, raise key-management error |
+| New private key encoding rejected by older JDK | `generatePrivate` fails despite valid bytes from newer JDK | Pick a verified compatible encoding, never hand-edit DER |
+| `Signature` missing `initVerify` or bad state | `SignatureException` or state error | Fix code; do not blame sender |
+| Data and signature valid, but public key untrusted | `verify` can return **`true`** | **Still reject** unless identity/authorization is verified |
+| Valid signature from old request replayed | `verify` still returns `true` | Enforce anti-replay, nonce/expiration |
+| Incompatible provider/parameter set | `NoSuchAlgorithmException`, `InvalidKeyException`, verify false | Lock policy and run compatibility tests |
 
-**Một kết quả `true` chỉ xác minh chữ ký mật mã**, không chứng minh người gửi còn đủ quyền, timestamp còn hạn, tài khoản đang hoạt động hay public key thuộc đúng tenant.
+**A `true` result only verifies the cryptographic signature**, not that the sender remains authorized, the timestamp is fresh, the account is active, or the public key belongs to the expected tenant.
 
-## 8. Định dạng khóa: raw, X.509/SPKI và PKCS #8 khác nhau
+## 8. Key formats: raw, X.509/SPKI, and PKCS #8 are distinct
 
-Ba lớp biểu diễn thường bị nhầm:
+Three representation layers are frequently confused:
 
-1. **ML-DSA raw public/private key** theo FIPS 204: các trường toán học được đóng thành bytes với chiều dài đã quy định.
-2. **X.509 SubjectPublicKeyInfo**: một DER/ASN.1 wrapper chứa algorithm identifier/parameter và giá trị public key; thường là encoding của `PublicKey.getEncoded()`.
-3. **PKCS #8 PrivateKeyInfo / OneAsymmetricKey**: một DER/ASN.1 wrapper chứa thuật toán và private key representation; thường là encoding của `PrivateKey.getEncoded()`.
+1. **FIPS 204 raw ML-DSA public/private keys**: mathematical fields packed into bytes of fixed specification lengths.
+2. **X.509 SubjectPublicKeyInfo**: a DER/ASN.1 wrapper containing algorithm identifier/parameters and the public key value; typically the encoding from `PublicKey.getEncoded()`.
+3. **PKCS #8 PrivateKeyInfo / OneAsymmetricKey**: a DER/ASN.1 wrapper containing the algorithm and private key representation; typically the encoding from `PrivateKey.getEncoded()`.
 
 ```text
 PublicKey.getEncoded()
      │
      └── X.509 / SubjectPublicKeyInfo (DER)
            ├── AlgorithmIdentifier: ML-DSA-44/65/87 OID
-           └── publicKey BIT STRING: ML-DSA public key raw
+           └── publicKey BIT STRING: raw ML-DSA public key
 
 PrivateKey.getEncoded()
      │
      └── PKCS #8 / OneAsymmetricKey (DER)
            ├── AlgorithmIdentifier: ML-DSA-44/65/87 OID
            └── privateKey OCTET STRING:
-                  private representation theo release/provider
-                  (expandedKey trước đây; seed/both có ở bản mới)
+                  private representation per release/provider
+                  (expandedKey previously; seed/both in newer releases)
 ```
 
-**PKCS #8 không tự động có nghĩa private key đã được mã hóa bằng password.** Một `PrivateKey.getEncoded()` trả bytes có thể là **private key plaintext được cấu trúc theo DER**. Đừng ghi thẳng chúng vào log, public object storage, source code hay một `*.properties` không có bảo vệ.
+**PKCS #8 does not automatically mean password-encrypted.** Bytes returned by `PrivateKey.getEncoded()` can be a **plaintext private key structured in DER**. Never write them directly into logs, public object storage, source code, or unprotected `*.properties` files.
 
-### 8.1. ML-DSA OIDs chuẩn
+### 8.1. Standard ML-DSA OIDs
 
-Các algorithm identifiers được quy định trong RFC 9881:
+Algorithm identifiers are specified in RFC 9881:
 
-| Bộ tham số | OID |
+| Parameter set | OID |
 | --- | --- |
 | ML-DSA-44 | `2.16.840.1.101.3.4.3.17` |
 | ML-DSA-65 | `2.16.840.1.101.3.4.3.18` |
 | ML-DSA-87 | `2.16.840.1.101.3.4.3.19` |
 
-Lưu OID và tên algorithm trong key envelope giúp tránh nhầm `ML-DSA` với `ML-KEM`, `Ed25519` hoặc RSA. **Đừng tự đoán parameter set từ chiều dài DER**: hãy đọc algorithm identifier và xác minh bằng provider.
+Recording the OID and algorithm name in key envelopes prevents confusing `ML-DSA` with `ML-KEM`, `Ed25519`, or RSA. **Do not guess the parameter set from DER byte length**: parse the algorithm identifier and verify it via the provider.
 
-### 8.2. PEM chỉ là lớp mã hóa văn bản, không phải thuật toán
+### 8.2. PEM is only a text encoding layer, not an algorithm
 
-Nếu cần cấu hình dạng text, phổ biến là bọc **DER Base64** thành PEM:
+For text-based configuration, **Base64-encoded DER** is commonly wrapped in PEM:
 
 ```text
 -----BEGIN PUBLIC KEY-----
-...Base64 của DER SubjectPublicKeyInfo...
+...Base64 of DER SubjectPublicKeyInfo...
 -----END PUBLIC KEY-----
 ```
 
-và đối với private key:
+and for a private key:
 
 ```text
 -----BEGIN PRIVATE KEY-----
-...Base64 của DER PKCS #8...
+...Base64 of DER PKCS #8...
 -----END PRIVATE KEY-----
 ```
 
-Đó là **những ví dụ marker PEM**, không phải một private key thực tế. `BEGIN PRIVATE KEY` **không đảm bảo nội dung đã được mã hóa**; nếu dùng một định dạng private-key PEM cần bảo mật, phải chọn cơ chế encrypted PKCS #8, keystore hoặc HSM phù hợp. Không sử dụng marker của RSA/EC tùy tiện cho ML-DSA; interoperable encoding phải theo OID/ASN.1 chuẩn và chính sách hệ thống.
+Those are **PEM marker examples**, not an actual private key. `BEGIN PRIVATE KEY` **does not ensure the payload is encrypted**; when confidentiality is required for private-key PEM, use encrypted PKCS #8, a keystore, or an HSM. Do not reuse RSA/EC markers arbitrarily for ML-DSA; interoperable encoding must follow standard OID/ASN.1 rules and system policy.
 
-## 9. Java `KeyFactory`: đọc lại đúng key đã được mã hóa
+## 9. Java `KeyFactory`: restoring encoded keys accurately
 
-Đoạn code sau dùng cặp khóa `keys` đã có từ `KeyPairGenerator`, minh họa round-trip public/private key qua encoding tiêu chuẩn:
+The snippet below assumes an existing `keys` pair from `KeyPairGenerator` and illustrates round-tripping public/private keys through standard encodings:
 
 ```java
 import java.security.KeyFactory;
@@ -354,7 +354,7 @@ import java.security.PublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 
-// Ví dụ là một đoạn trong method đã có biến KeyPair keys.
+// Example snippet inside a method that already has KeyPair keys.
 KeyFactory factory = KeyFactory.getInstance("ML-DSA");
 
 byte[] publicDer = keys.getPublic().getEncoded();
@@ -366,18 +366,18 @@ PrivateKey importedPrivate =
         factory.generatePrivate(new PKCS8EncodedKeySpec(privateDer));
 ```
 
-Sau đó, dùng `importedPrivate` ký **một thông điệp mới**, và dùng `importedPublic` để verify; cả hai phải hoạt động trên **cùng provider/phiên bản có hỗ trợ encoding đó**.
+Afterward, use `importedPrivate` to sign **a new message** and `importedPublic` to verify it; both must succeed on a **provider/version that supports that encoding**.
 
-Các lưu ý:
+Notes:
 
-- Các khóa được giữ trong **HSM/provider không cho phép export** có thể trả `null` từ `getEncoded()`. Không ép xuất khóa chỉ để đi qua `KeyFactory`.
-- `X509EncodedKeySpec` dùng cho **public key SPKI**, không phải X.509 certificate. Xử lý chứng chỉ X.509 là quy trình khác (`CertificateFactory`, certificate path validation).
-- `PKCS8EncodedKeySpec` phải nhận DER/private format được hỗ trợ, không phải PEM string còn nguyên header/footer.
-- Nếu file được lưu với Base64/PEM, **giải mã Base64 và validate input** rồi mới truyền vào key spec.
-- Sau khi xuất `privateDer`, giảm thời gian tồn tại của bytes tạm, hạn chế bản sao và **không** tự coi `Arrays.fill` là bảo đảm đã xóa mọi bản sao trong heap/provider.
-- Khi import key từ bên ngoài, **không tin key chỉ vì parse thành công**: phải kiểm chứng nguồn, OID/parameter set, mục đích sử dụng và quyền.
+- Keys held in an **HSM/provider disallowing export** may return `null` from `getEncoded()`. Do not force key export solely to pass through `KeyFactory`.
+- `X509EncodedKeySpec` is for **SPKI public keys**, not X.509 certificates. Handling X.509 certificates is a separate workflow (`CertificateFactory`, certificate path validation).
+- `PKCS8EncodedKeySpec` must receive supported DER/private-format bytes, not a raw PEM string still containing headers/footers.
+- If stored as Base64/PEM, **Base64-decode and validate input** before passing bytes into the key spec.
+- After exporting `privateDer`, minimize the lifetime of temporary byte arrays, avoid extra copies, and **do not** treat `Arrays.fill` as a guarantee that every copy in the heap/provider has been wiped.
+- When importing external keys, **never trust a key merely because parsing succeeded**: verify origin, OID/parameter set, intended usage, and authorization.
 
-### 9.1. Khóa hỏng và loại exception
+### 9.1. Corrupted keys and exception types
 
 ```java
 import java.security.KeyFactory;
@@ -390,51 +390,51 @@ static PublicKey parsePublicKey(byte[] der) throws Exception {
         return KeyFactory.getInstance("ML-DSA").generatePublic(
                 new X509EncodedKeySpec(der));
     } catch (InvalidKeySpecException invalid) {
-        // Key DER/SPKI sai, OID không hợp lệ hoặc provider từ chối.
+        // Invalid DER/SPKI key, unsupported OID, or rejected by provider.
         throw new SecurityException("Invalid ML-DSA public key", invalid);
     }
 }
 ```
 
-Đây là **một method minh họa** trong class có imports tương ứng. Ngoài `InvalidKeySpecException`, việc thiếu thuật toán/provider gây `NoSuchAlgorithmException`; đó thường là lỗi cấu hình runtime và không nên bị gom vô điều kiện vào “người dùng gửi sai chữ ký”.
+This is an **illustrative method** inside a class with matching imports. Beyond `InvalidKeySpecException`, a missing algorithm/provider throws `NoSuchAlgorithmException`; that is usually a runtime configuration failure and should not be lumped unconditionally into "user sent a bad signature."
 
-Một public key parse được vẫn **không được tự coi là trusted**. Để ký/xác minh chứng từ tài chính hoặc phần mềm, key phải được lấy từ một nguồn đã xác thực, gắn keyId/issuer và policy thích hợp.
+A successfully parsed public key **must still not be treated as trusted**. For signing/verifying financial records or software artifacts, the key must come from an authenticated source bound to keyId/issuer and policy.
 
-## 10. Thay đổi PKCS #8 quan trọng trên các bản cập nhật JDK mới
+## 10. Important PKCS #8 change in recent JDK updates
 
-**Điểm tương thích dễ bị bỏ sót:** khi ML-DSA xuất hiện trong **JDK 24**, private key PKCS #8 của implementation có encoding tương đương **`expandedKey`**. Các bản cập nhật JDK sau đó triển khai cấu trúc ASN.1 CHOICE của **RFC 9881 §6**, hỗ trợ:
+**Easy-to-miss compatibility point:** when ML-DSA debuted in **JDK 24**, the implementation's PKCS #8 private key used an encoding equivalent to **`expandedKey`**. Subsequent JDK updates implemented the ASN.1 CHOICE structure of **RFC 9881 §6**, supporting:
 
-- **`seed`**: biểu diễn ngắn chứa 32-byte seed để tạo lại private key.
-- **`expandedKey`**: biểu diễn private-key expanded dài, thích hợp với legacy readers ban đầu.
-- **`both`**: có cả seed và expanded representation theo định dạng chuẩn.
+- **`seed`**: compact representation holding the 32-byte seed to regenerate the private key.
+- **`expandedKey`**: long expanded private-key representation, suitable for initial legacy readers.
+- **`both`**: carries both the seed and expanded representation per standard format.
 
-**Theo release notes Oracle hiện hành**, cập nhật này xuất hiện ở **JDK 25.0.4**, **JDK 26.0.2**, và trong **JDK 27**; đồng thời có kế hoạch/backport cho các runtime khác được vendor hỗ trợ. **Không nên nói thay đổi chỉ ra mắt ở JDK 27.** Kiểm tra bản cập nhật đầy đủ của JDK và vendor thay vì dựa riêng vào số major 25, 26 hoặc 27.
+**According to current Oracle release notes**, this update landed in **JDK 25.0.4**, **JDK 26.0.2**, and **JDK 27**, with plans/backports possible for other vendor-supported runtimes. **Do not state the change arrived only in JDK 27.** Check the exact JDK update build and vendor rather than relying solely on major version 25, 26, or 27.
 
-Khi JDK/provider hỗ trợ encoding mới, default PKCS #8 xuất từ `KeyPairGenerator` đổi thành **`seed`**. Bản JDK mới **đọc được** dạng expanded cũ, nhưng JDK cũ chưa có support cho `seed` **có thể từ chối** private key được xuất từ JDK update mới. Định dạng encoding ảnh hưởng **export/import**, **không** đổi ngữ nghĩa ký/xác minh bằng key object đã nạp.
+When a JDK/provider supports the new encoding, the default PKCS #8 output from `KeyPairGenerator` switches to **`seed`**. Newer JDKs **can read** the older expanded form, while older JDKs lacking `seed` support **may reject** private keys exported from newer updates. Encoding affects **export/import**, **without** changing signing/verification semantics once a key object is loaded.
 
-### 10.1. Thuộc tính `jdk.mldsa.pkcs8.encoding`
+### 10.1. The `jdk.mldsa.pkcs8.encoding` property
 
-Trên những bản JDK **đã có cập nhật này**, có thể chọn encoding khi tạo/xuất private key:
+On JDK builds **that include this update**, you can choose the encoding when generating/exporting private keys:
 
 ```bash
-# Chỉ khi cần tương thích với hệ thống cũ đọc expandedKey.
+# Only when compatibility with legacy systems reading expandedKey is required.
 java -Djdk.mldsa.pkcs8.encoding=expandedKey -jar signer.jar
 ```
 
-Các giá trị hợp lệ là **`seed`**, **`expandedKey`**, **`both`** (không phân biệt hoa/thường). Thuộc tính có thể là **security property** hoặc **system property**; nếu cả hai tồn tại, **system property ưu tiên**. Nếu không cấu hình, default ở những bản JDK cập nhật là `seed`.
+Valid values are **`seed`**, **`expandedKey`**, and **`both`** (case-insensitive). The property can be configured as a **security property** or a **system property**; if both are set, the **system property takes precedence**. When unset, the default in updated JDK builds is `seed`.
 
-**Không chép cờ này sang JDK 24 rồi nghĩ rằng JDK 24 hỗ trợ cả ba representation.** Với runtime cũ, property có thể không được hiểu. Khi interop cần tương thích, hãy tạo artifact từ môi trường đã hỗ trợ property hoặc dùng API trên đúng provider rồi chạy kiểm thử round-trip.
+**Do not copy this flag onto JDK 24 expecting JDK 24 to support all three representations.** On older runtimes, the property may simply be ignored. For backward-compatible interoperability, generate artifacts from an environment supporting the property or use the right provider API, then run round-trip tests.
 
-### 10.2. Dùng `KeyFactory.translateKey` khi cần re-encode
+### 10.2. Using `KeyFactory.translateKey` when re-encoding is needed
 
-Release notes Oracle hướng dẫn dùng `KeyFactory.translateKey` để chuyển key object sang encoding đã được cấu hình, thay vì tự chỉnh các bytes DER:
+Oracle's release notes recommend `KeyFactory.translateKey` to convert a key object into the configured encoding instead of editing DER bytes manually:
 
 ```java
 import java.security.KeyFactory;
 import java.security.PrivateKey;
 
-// Trên JDK update có hỗ trợ jdk.mldsa.pkcs8.encoding.
-// Set property trước khi tạo/xuất key, ví dụ từ java -D...
+// On a JDK update supporting jdk.mldsa.pkcs8.encoding.
+// Set the property before generating/exporting keys, e.g. via java -D...
 KeyFactory factory = KeyFactory.getInstance("ML-DSA");
 
 PrivateKey translated =
@@ -442,32 +442,32 @@ PrivateKey translated =
 byte[] pkcs8ForExport = translated.getEncoded();
 ```
 
-`originalPrivateKey` là private key đã có trong method, lấy từ nguồn được phép. Cần test `pkcs8ForExport` với **runtime cũ thật** trước khi phát hành; không suy từ `getFormat().equals("PKCS#8")` rằng hai phiên bản dùng cùng ASN.1 representation.
+`originalPrivateKey` is an existing private key in the method obtained from an authorized source. Test `pkcs8ForExport` against the **actual older runtime** before release; never infer from `getFormat().equals("PKCS#8")` that two releases share the same ASN.1 representation.
 
-### 10.3. Ma trận tương thích cần kiểm thử
+### 10.3. Compatibility matrix to test
 
-| Phía xuất private key | Encoding mặc định/được chọn | Phía nhập private key | Rủi ro |
+| Private key exporter | Default/chosen encoding | Private key importer | Risk |
 | --- | --- | --- | --- |
-| JDK 24 / bản chưa có update encoding mới | Expanded legacy | Cùng dòng JDK | Thường tương thích |
-| JDK 24 / cũ | Expanded | JDK đã có RFC 9881 update | **Thường đọc được** (backward compatibility) |
-| JDK 25.0.4+, 26.0.2+ hoặc JDK 27 có update | `seed` mặc định | JDK 24 / bản cũ chưa hỗ trợ | **Có thể thất bại import** |
-| JDK mới có update, property `expandedKey` | Expanded | JDK cũ tương thích | Có thể interop, **phải test** |
-| Provider/HSM khác | Implementation-specific hoặc không export | Runtime/provider khác | Phải xem format/policy cụ thể |
+| JDK 24 / build without new encoding update | Legacy expanded | Same JDK line | Typically compatible |
+| JDK 24 / older | Expanded | JDK with RFC 9881 update | **Typically readable** (backward compatibility) |
+| JDK 25.0.4+, 26.0.2+, or updated JDK 27 | `seed` default | JDK 24 / older unsupported build | **Import may fail** |
+| Updated JDK, property `expandedKey` | Expanded | Compatible older JDK | Can interoperate, **must test** |
+| Other provider/HSM | Implementation-specific or non-exportable | Other runtime/provider | Must verify specific format/policy |
 
-**Đừng trộn mốc cập nhật với mọi build:** sự có mặt của thuộc tính/phần triển khai phụ thuộc **JDK update release và vendor/backport**. Nếu các bên phải chia sẻ private key (thường nên hạn chế), cần một **hợp đồng key format được version hóa** và bài thử import thực tế.
+**Do not assume update milestones apply identically across all builds:** availability of the property/implementation depends on **JDK update release and vendor/backport**. If private keys must be shared across parties (which should generally be minimized), establish a **versioned key-format contract** and real import tests.
 
-## 11. Ký và xác minh với các encoding đúng chưa đủ để bảo mật
+## 11. Valid encodings alone do not make signing and verification secure
 
-Một attacker có thể gửi public key của chính họ kèm một chữ ký hợp lệ. `Signature.verify` vẫn trả **`true`** nếu hệ thống dùng public key **do chính attacker đưa vào**. Vì thế:
+An attacker can send their own public key alongside a valid signature. `Signature.verify` will still return **`true`** if the system verifies with the public key **supplied by the attacker**. Therefore:
 
-1. **Public key phải được xác thực** qua PKI/certificate, một registry tin cậy, hoặc key-pinning được kiểm soát.
-2. **Issuer, keyId và tenantId** phải được kiểm tra bằng policy của server; không lấy thông tin trong payload chưa xác thực làm nguồn tin cậy để chọn quyền.
-3. **Thu hồi/rotation**: lưu mapping keyId → danh tính, version, hạn hiệu lực và trạng thái bị thu hồi; tránh nhận khóa đã vô hiệu.
-4. **Nội dung ký phải ràng buộc mục đích**. Một chữ ký dùng để duyệt báo cáo không được dùng lại để duyệt thanh toán nếu payload thiếu domain separation.
-5. **Chống replay**: thời hạn, nonce, sequence number và lưu trạng thái replay cần được kiểm tra sau khi verify.
-6. **Audit**: ghi keyId, fingerprint của public key đã xác thực và kết quả; không log private key, raw PKCS #8 hay thông điệp nhạy cảm.
+1. **Public keys must be authenticated** via PKI/certificates, a trusted registry, or controlled key pinning.
+2. **Issuer, `keyId`, and `tenantId`** must be validated by server policy; never trust fields inside an unverified payload to assign privileges.
+3. **Revocation/rotation**: map `keyId` → identity, version, validity window, and revocation status; never accept invalidated keys.
+4. **Signed content must bind purpose**. A signature approving a report must not be reusable to approve a payment due to missing domain separation.
+5. **Anti-replay**: expiry, nonces, sequence numbers, and replay-state checks must run after verification.
+6. **Auditing**: log `keyId`, verified public key fingerprint, and outcome; never log private keys, raw PKCS #8, or sensitive messages.
 
-Một SignedEnvelope có thể chứa:
+A `SignedEnvelope` might look like:
 
 ```text
 SignedEnvelope:
@@ -480,34 +480,34 @@ SignedEnvelope:
     nonce         = <unique bytes>
     payload       = <canonical bytes>
     algorithm     = "ML-DSA-65"
-    signature     = <2420/3309/4627 bytes theo parameter set>
+    signature     = <2420/3309/4627 bytes per parameter set>
 
 Signature input = canonical, unambiguous serialization
-                  của các trường cần ràng buộc
-                  (trừ field signature itself)
+                  of all fields to be bound
+                  (excluding the signature field itself)
 ```
 
-Các trường là **mô hình minh họa**, không phải một RFC hay format wire chuẩn. Nếu xây giao thức thực tế, ưu tiên envelope/protocol đã được chuẩn hóa và đánh giá bảo mật. Dùng **length-prefix framing/canonical encoding** để không thể nhập nhằng giữa các trường, thay vì nối chuỗi bằng delimiter có thể xuất hiện trong dữ liệu.
+These fields are an **illustrative model**, not an RFC or standard wire format. In real protocols, prefer standardized and security-reviewed envelopes/protocols. Use **length-prefixed framing/canonical encoding** so fields cannot be confused, rather than string concatenation with delimiters that may appear in data.
 
-## 12. Tránh lỗi canonicalization trong JSON, Unicode và streaming
+## 12. Avoiding canonicalization bugs in JSON, Unicode, and streaming
 
-**Đề bài thường gặp:** signer tạo JSON từ một `Map`; verifier parse rồi serialize lại. Thứ tự trường, định dạng số, escape characters hoặc Unicode normalization có thể khác:
+**Common scenario:** a signer constructs JSON from a `Map`; the verifier parses and re-serializes it. Field order, number formatting, escaped characters, or Unicode normalization may differ:
 
 ```json
 {"amount":1000,"currency":"VND"}
 ```
 
-và:
+and:
 
 ```json
 {"currency":"VND","amount":1000}
 ```
 
-Hai object có thể có cùng ý nghĩa nghiệp vụ nhưng **dãy byte khác nhau**. Khi ký raw JSON, xác minh phải dùng **đúng bytes đã ký**, hoặc cả hai phải dùng một chuẩn **JSON Canonicalization Scheme** được chỉ định rõ trong giao thức.
+Both objects have the same business meaning but **different byte sequences**. When signing raw JSON, verification must run on the **exact signed bytes**, or both parties must follow an explicitly specified **JSON Canonicalization Scheme**.
 
-### 12.1. Đối với streaming file lớn
+### 12.1. Streaming large files
 
-`Signature.update(...)` có thể nhận dữ liệu từng chunk. Không nhất thiết phải đưa toàn bộ file vào RAM:
+`Signature.update(...)` accepts data in chunks. You do not need to load an entire file into RAM:
 
 ```java
 import java.io.InputStream;
@@ -517,7 +517,7 @@ import java.security.Signature;
 
 static void updateFromFile(Signature signature, Path path)
         throws Exception {
-    // signature đã initSign(...) hoặc initVerify(...).
+    // signature has already called initSign(...) or initVerify(...).
     try (InputStream in = Files.newInputStream(path)) {
         byte[] buffer = new byte[8192];
         int count;
@@ -528,53 +528,53 @@ static void updateFromFile(Signature signature, Path path)
         }
     }
 }
-// Sau đó gọi signature.sign() hoặc signature.verify(sigBytes).
+// Then call signature.sign() or signature.verify(sigBytes).
 ```
 
-Đây là **method minh họa cần đặt trong một class**: caller phải khởi tạo đúng trạng thái của `Signature`, truyền đường dẫn hợp lệ và gọi `sign()` hoặc `verify()` sau khi update xong. Cần bảo đảm file không bị thay đổi giữa lúc kiểm tra và lúc sử dụng (**TOCTOU**), giới hạn kích thước tài liệu, và ràng buộc file name/type/version nếu giao thức yêu cầu. Không đọc file để verify rồi mở lại một đường dẫn không tin cậy để thực hiện tác vụ dựa trên kết quả đó.
+This is an **illustrative method to place inside a class**: the caller must initialize `Signature` properly, pass a valid path, and call `sign()` or `verify()` after updating finishes. Ensure the file cannot change between verification and consumption (**TOCTOU**), bound document size, and bind filename/type/version if required by the protocol. Never read a file to verify it and then re-open an untrusted path to act on the result.
 
-### 12.2. Vì sao không tự pre-hash rồi ký như một protocol tương đương?
+### 12.2. Why not pre-hash and sign as an equivalent protocol?
 
-FIPS 204 có các biến thể và cơ chế xử lý thông điệp, nhưng:
+FIPS 204 defines variants and message-processing modes, yet:
 
 ```java
 Signature signer = Signature.getInstance("ML-DSA");
 signer.update(MessageDigest.getInstance("SHA-256").digest(payload));
 ```
 
-**không tự động tương đương** với một biến thể pre-hash được chuẩn hóa. Nó ký một chuỗi **32-byte digest như một thông điệp khác**, với các thuộc tính domain separation và interoperability khác. Chỉ dùng tiền băm bên ngoài nếu giao thức đã chỉ định chính xác việc đó và verifier dùng cùng định nghĩa. Với `Signature.getInstance("ML-DSA")` trong ví dụ chuẩn, **ký/xác minh chính nội dung theo hợp đồng ứng dụng**, không tự thêm `SHA256withML-DSA`.
+is **not automatically equivalent** to a standardized pre-hash variant. It signs a **32-byte digest as a separate message**, with different domain-separation and interoperability semantics. Only use external pre-hashing when the protocol explicitly specifies it and the verifier uses the identical definition. With `Signature.getInstance("ML-DSA")` in standard examples, **sign/verify the content itself per application contract**, without inventing `SHA256withML-DSA`.
 
-## 13. Kiến trúc xử lý lỗi an toàn cho dịch vụ
+## 13. Secure error-handling architecture for services
 
-Có thể tổ chức logic theo thứ tự:
+Logic can be structured in this order:
 
 ```text
-HTTP / message nhận được
+Incoming HTTP / message
        │
-       ├── [1] Giới hạn kích thước, xác thực cấu trúc envelope
+       ├── [1] Enforce size limits, validate envelope structure
        │
-       ├── [2] Xác định policy algorithm/parameter set
+       ├── [2] Resolve policy algorithm/parameter set
        │        + trusted keyId / issuer / tenant
        │
-       ├── [3] Đọc public key tin cậy (X.509/SPKI)
-       │        └── sai format → REJECT
+       ├── [3] Parse trusted public key (X.509/SPKI)
+       │        └── bad format → REJECT
        │
-       ├── [4] Tạo exact/canonical signed bytes
+       ├── [4] Build exact/canonical signed bytes
        │
        ├── [5] Signature.initVerify + update + verify
-       │        ├── true → tiếp tục
+       │        ├── true → continue
        │        ├── false → REJECT
-       │        └── malformed/error → REJECT, xử lý incident nếu cần
+       │        └── malformed/error → REJECT, raise incident if needed
        │
-       ├── [6] Kiểm tra expiration/nonce/replay/authz
+       ├── [6] Check expiration/nonce/replay/authz
        │        └── fail → REJECT
        │
-       └── [7] Chỉ lúc này mới thực thi thao tác nhạy cảm
+       └── [7] Only now execute sensitive operation
 ```
 
-Tầng API có thể trả **cùng thông báo chung** cho yêu cầu không xác thực, nhưng log nội bộ nên có **mã lỗi không nhạy cảm** để vận hành phân biệt forged payload với sự cố KeyFactory/provider. Giới hạn tốc độ để tránh CPU exhaustion từ flood chữ ký lớn.
+The API layer can return the **same generic error** for unauthenticated requests, while internal logs record **non-sensitive error codes** so operations can distinguish forged payloads from `KeyFactory`/provider incidents. Apply rate limiting to prevent CPU exhaustion from floods of large signatures.
 
-### 13.1. Ví dụ helper fail-closed
+### 13.1. Fail-closed helper example
 
 ```java
 import java.security.PublicKey;
@@ -584,7 +584,7 @@ import java.security.SignatureException;
 static boolean isValidSignature(
         PublicKey trustedKey, byte[] payload, byte[] signatureBytes)
         throws Exception {
-    // Chỉ dùng khi đã có trustedKey sau bước key validation.
+    // Use only when trustedKey has already passed key validation.
     if (payload == null || signatureBytes == null) {
         return false;
     }
@@ -596,103 +596,103 @@ static boolean isValidSignature(
     try {
         return verifier.verify(signatureBytes);
     } catch (SignatureException malformed) {
-        // Trường hợp chữ ký sai định dạng: xác thực thất bại.
-        // Ghi metric không chứa dữ liệu nhạy cảm nếu cần.
+        // Malformed signature: verification failed.
+        // Record non-sensitive metric if needed.
         return false;
     }
 }
 ```
 
-Helper này **không** nên nuốt `NoSuchAlgorithmException`, `InvalidKeyException` hoặc lỗi provider bất thường rồi tự động fallback sang verify “lỏng hơn”. Những exception khác được **đẩy ra** để service xử lý như lỗi cấu hình hoặc lỗi vận hành. Dùng phương thức đã tách bạch với chức năng **authenticate trusted key** và **authorize request**, không coi boolean `true` là đủ để cấp quyền.
+This helper should **not** swallow `NoSuchAlgorithmException`, `InvalidKeyException`, or unexpected provider errors and fall back to a "looser" check. Those exceptions are **propagated** so the service treats them as configuration or operational errors. Keep this method separate from **trusted key authentication** and **request authorization**, never treating a boolean `true` as sufficient to grant privileges.
 
-## 14. Tương thích JDK 24–27, provider và deployment
+## 14. JDK 24–27, provider, and deployment compatibility
 
-| Vấn đề | JDK 24 | JDK 25/26/27 hoặc update mới | Điều cần làm |
+| Concern | JDK 24 | JDK 25/26/27 or recent updates | Action required |
 | --- | --- | --- | --- |
-| `Signature.getInstance("ML-DSA")` | Có từ JEP 497 | Tiếp tục hỗ trợ trong JDK có implementation | Test provider thực tế |
-| `NamedParameterSpec.ML_DSA_44/65/87` | Có | Có | Khóa policy theo parameter set |
-| `PublicKey.getEncoded()` | SPKI/X.509 | SPKI/X.509 | Interop và trust policy |
-| `PrivateKey.getEncoded()` | PKCS #8 expanded tương đương | Bản cập nhật mới hỗ trợ RFC 9881, default seed | Test legacy reader và thuộc tính encoding |
-| `KeyFactory.generatePrivate` | Đọc format được runtime đó hỗ trợ | Có thể đọc seed/expanded/both nếu update đã có | Không coi mọi build cùng major như nhau |
-| `Signature.verify` | boolean/exception theo API | Semantics API tiếp tục | Fail closed ở mọi nhánh |
-| Chứng chỉ/PKI hỗ trợ ML-DSA | Không tự suy từ Signature engine | Phụ thuộc provider/CA/clients/standards | Test chain validation và real peer support |
-| Tối ưu SHA-3/ML-DSA | Tùy CPU/JDK build | JDK 27 tăng tốc AVX-512 cho một số workload | Benchmark theo hardware, không copy phần trăm |
+| `Signature.getInstance("ML-DSA")` | Available via JEP 497 | Continues support in JDKs with implementation | Test actual provider |
+| `NamedParameterSpec.ML_DSA_44/65/87` | Available | Available | Lock policy by parameter set |
+| `PublicKey.getEncoded()` | SPKI/X.509 | SPKI/X.509 | Interop and trust policy |
+| `PrivateKey.getEncoded()` | Legacy expanded PKCS #8 equivalent | Newer updates support RFC 9881, default `seed` | Test legacy readers and encoding property |
+| `KeyFactory.generatePrivate` | Reads formats supported by that runtime | Can read `seed`/`expanded`/`both` if updated | Do not treat all builds of a major version identically |
+| `Signature.verify` | boolean/exception per API | API semantics preserved | Fail closed on every branch |
+| Certificate/PKI ML-DSA support | Cannot be inferred from `Signature` engine | Depends on provider/CA/clients/standards | Test chain validation and real peer support |
+| SHA-3/ML-DSA optimizations | Depends on CPU/JDK build | JDK 27 accelerates AVX-512 for certain workloads | Benchmark on target hardware; do not copy percentages |
 
-**Đặc biệt:** việc tồn tại `Signature("ML-DSA")` **không chứng minh** mọi `keytool`, `jarsigner`, X.509 certificate chain, TLS handshake, HSM hoặc thư viện cũ đều đã chấp nhận ML-DSA. Từng tầng còn có thuật toán, providers, chuẩn giao thức và chính sách riêng.
+**Crucially:** having `Signature("ML-DSA")` **does not prove** every `keytool`, `jarsigner`, X.509 certificate chain, TLS handshake, HSM, or legacy library accepts ML-DSA. Each layer has its own algorithms, providers, protocol standards, and policies.
 
-JDK 24 không phải LTS. Khi phát triển mới hoặc deploy lâu dài, nên chọn runtime được vendor duy trì với bản vá bảo mật; ví dụ bài thực hành dùng JDK 24 để hiểu JEP 497, còn triển khai phải đối chiếu **update release và provider trên chính runtime được chọn**.
+JDK 24 is not an LTS release. For new development or long-term deployments, choose a vendor-maintained runtime with security patches; the exercises here use JDK 24 to explain JEP 497, while deployments must verify the **exact update release and provider on the chosen runtime**.
 
-## 15. Bộ kiểm thử đáng có trong CI
+## 15. Essential CI test suite
 
-### 15.1. Chữ ký và nội dung
+### 15.1. Signatures and content
 
-1. Tạo `KeyPair` cho **ML-DSA-44/65/87**; ký rồi verify đúng thông điệp → `true`.
-2. Thay **một byte** trong thông điệp đã ký → verify không được `true`.
-3. Thay một byte trong chữ ký → `false` hoặc `SignatureException`, **không chấp nhận**.
-4. Cắt một byte hoặc nối một byte vào chữ ký → bị từ chối.
-5. Verify bằng public key khác cùng parameter set → bị từ chối.
-6. Verify chữ ký với parameter set/algorithm không phù hợp → bị từ chối hoặc lỗi rõ ràng.
-7. Thử cùng thông điệp nhiều lần, **không** yêu cầu signatures bit-for-bit giống nhau; mỗi chữ ký phải verify thành công.
-8. Thay đổi whitespace, Unicode normalization, JSON field order ở payload → đúng theo chính sách exact bytes/canonicalization đã đặc tả.
-9. Thử payload rất lớn theo streaming API và giới hạn tài nguyên.
+1. Generate a `KeyPair` for **ML-DSA-44/65/87**; sign and verify the exact message → `true`.
+2. Flip **one byte** in the signed message → verify must not return `true`.
+3. Flip one byte in the signature → `false` or `SignatureException`, **never accept**.
+4. Truncate or append one byte to the signature → rejected.
+5. Verify with another public key of the same parameter set → rejected.
+6. Verify a signature with a mismatched parameter set/algorithm → rejected or clear error.
+7. Sign the same message multiple times; **do not** assert bit-for-bit equality across signatures; each signature must verify.
+8. Vary whitespace, Unicode normalization, or JSON field order in payloads → behaves strictly per specified exact-byte/canonicalization policy.
+9. Test very large payloads via the streaming API with resource limits.
 
-### 15.2. Khóa và encoding
+### 15.2. Keys and encodings
 
-1. Round-trip **public key X.509/SPKI** bằng `X509EncodedKeySpec`, thử trên các JDK/provider đích.
-2. Round-trip **private key PKCS #8** bằng `PKCS8EncodedKeySpec`, rồi ký và verify bằng public key tương ứng.
-3. Sửa/giảm bytes DER → `KeyFactory` phải từ chối hoặc không tạo ra một key tin cậy.
-4. Thử key thuộc OID khác (ML-KEM/RSA) → không được dùng để verify ML-DSA.
-5. Thử key export từ **JDK 24**, nhập trên **JDK update mới**; ghi nhận compatibility.
-6. Thử private key default **`seed`** từ **25.0.4+/26.0.2+/27** và import vào JDK 24 chưa có update → xác minh nguy cơ fail.
-7. Với thuộc tính `jdk.mldsa.pkcs8.encoding=expandedKey`, thử export/translate và import trên JDK cũ; test bằng **runtime cũ thật**.
-8. Với provider/HSM không exportable, bảo đảm hệ thống hoạt động mà **không** cần `getEncoded()`.
-9. Kiểm tra **quyền truy cập, mã hóa khi lưu, backup/restore, rotation** và không log private bytes.
+1. Round-trip **X.509/SPKI public keys** via `X509EncodedKeySpec` on target JDKs/providers.
+2. Round-trip **PKCS #8 private keys** via `PKCS8EncodedKeySpec`, then sign and verify with the matching public key.
+3. Corrupt/truncate DER bytes → `KeyFactory` must reject or never yield a trusted key.
+4. Supply a key with another OID (ML-KEM/RSA) → must not be usable to verify ML-DSA.
+5. Export keys from **JDK 24** and import on **newer JDK updates**; record compatibility.
+6. Export default **`seed`** private keys from **25.0.4+/26.0.2+/27** and test importing on unpatched JDK 24 → confirm expected failure risk.
+7. With `jdk.mldsa.pkcs8.encoding=expandedKey`, test export/translation and import on older JDKs using the **actual older runtime**.
+8. For non-exportable providers/HSMs, confirm the system works **without** calling `getEncoded()`.
+9. Verify **access controls, encryption at rest, backup/restore, rotation**, and zero logging of private bytes.
 
-### 15.3. Hệ thống và chính sách
+### 15.3. System and policy
 
-1. Public key được lấy từ **registry/certificate đáng tin**, không từ payload chưa được xác thực.
-2. Chữ ký hợp lệ nhưng `keyId` đã revoke hoặc sai tenant → **từ chối**.
-3. Chữ ký đúng nhưng `expiresAt` đã qua → **từ chối**.
-4. Replay cùng nonce/messageId → **từ chối** theo chính sách.
-5. Cùng payload dưới hai `purpose` khác nhau → không dùng lại chữ ký.
-6. Một thư viện parse envelope sai format → fail closed, không đánh dấu thành công.
-7. Provider không tồn tại hoặc runtime khác version → health check fail rõ, không fallback vô kiểm soát.
-8. Quan sát p95/p99 verify time, signature/public-key sizes, throughput, CPU và heap theo workload thật.
+1. Public keys are fetched from a **trusted registry/certificate**, never from an unauthenticated payload.
+2. Valid signature with a revoked `keyId` or wrong tenant → **reject**.
+3. Valid signature past `expiresAt` → **reject**.
+4. Replay of the same nonce/messageId → **reject** per policy.
+5. Same payload under two different `purpose` values → signature cannot be reused.
+6. Envelope parser encounters malformed format → fail closed, never mark successful.
+7. Missing provider or mismatched runtime version → health check fails loudly, no uncontrolled fallback.
+8. Monitor p95/p99 verification latency, signature/public-key sizes, throughput, CPU, and heap under realistic workloads.
 
-## 16. Thực hành và câu hỏi tự đánh giá
+## 16. Hands-on exercises and self-assessment
 
-**Bài 1 — kiểm tra dữ liệu bị sửa.** Chạy `MlDsaIntegrityDemo` trên JDK 24+, xác nhận `Original valid: true` và `Tampered valid: false`. Thử sửa một byte đầu/cuối, rồi đổi Unicode normalization.
+**Exercise 1 — detecting modified data.** Run `MlDsaIntegrityDemo` on JDK 24+, confirming `Original valid: true` and `Tampered valid: false`. Try flipping the first/last byte, then changing Unicode normalization.
 
-**Bài 2 — chữ ký bị hỏng.** Lật một bit trong `signature`, cắt ngắn 1 byte và nối thêm 1 byte; với mỗi trường hợp ghi nhận `false` hay `SignatureException`, luôn thống nhất kết quả nghiệp vụ **rejected**.
+**Exercise 2 — corrupted signatures.** Flip one bit in `signature`, truncate by 1 byte, and append 1 byte; record whether each case returns `false` or `SignatureException`, and always normalize to the business outcome **rejected**.
 
-**Bài 3 — thử nhầm public key.** Tạo cặp khóa ML-DSA-65 thứ hai, ký bằng key A nhưng verify với key B. Giải thích vì sao việc chỉ dùng public key do người gửi cung cấp là thiết kế không có xác thực danh tính.
+**Exercise 3 — wrong public key test.** Create a second ML-DSA-65 key pair, sign with key A, and verify with key B. Explain why accepting a sender-supplied public key provides no identity authentication.
 
-**Bài 4 — KeyFactory.** Xuất public key SPKI và private key PKCS #8 từ `KeyPair`, nhập lại qua `KeyFactory`. Cố giải mã public DER bằng `PKCS8EncodedKeySpec` hoặc private DER bằng `X509EncodedKeySpec` và xử lý lỗi đúng.
+**Exercise 4 — `KeyFactory`.** Export an SPKI public key and PKCS #8 private key from a `KeyPair`, and re-import them via `KeyFactory`. Deliberately try decoding public DER with `PKCS8EncodedKeySpec` or private DER with `X509EncodedKeySpec` and handle the errors properly.
 
-**Bài 5 — parameter sets.** Thử ML-DSA-44/65/87, đo kích thước signature và so bảng FIPS 204. Giải thích vì sao `PrivateKey.getEncoded().length` có thể không bằng số raw expanded.
+**Exercise 5 — parameter sets.** Test ML-DSA-44/65/87, measure signature sizes, and compare with the FIPS 204 table. Explain why `PrivateKey.getEncoded().length` may differ from the raw expanded size.
 
-**Bài 6 — update compatibility.** Với JDK 24, JDK 25.0.4+/26.0.2+ và JDK 27, xác định default PKCS #8 private-key encoding; thử `jdk.mldsa.pkcs8.encoding=expandedKey` và `KeyFactory.translateKey` trên bản hỗ trợ để xuất key tương thích ngược.
+**Exercise 6 — update compatibility.** Across JDK 24, JDK 25.0.4+/26.0.2+, and JDK 27, determine the default PKCS #8 private-key encoding; test `jdk.mldsa.pkcs8.encoding=expandedKey` and `KeyFactory.translateKey` on supporting builds to export backward-compatible keys.
 
-**Bài 7 — verify signed JSON.** Thiết kế canonical bytes cho một `SignedEnvelope` có `version`, `purpose`, `tenantId`, `expiresAt`, `nonce` và `payload`; cố tình đổi thứ tự thuộc tính và kiểm tra hành vi.
+**Exercise 7 — verifying signed JSON.** Design canonical bytes for a `SignedEnvelope` containing `version`, `purpose`, `tenantId`, `expiresAt`, `nonce`, and `payload`; intentionally reorder properties and verify behavior.
 
-**Bài 8 — quyết định hệ thống.** Một dịch vụ cập nhật firmware nhận ML-DSA signature hợp lệ nhưng `keyId` đã bị thu hồi. Quyết định có được cài firmware không? Những kiểm tra nào nằm **ngoài** `Signature.verify`?
+**Exercise 8 — system decision.** A firmware update service receives a valid ML-DSA signature whose `keyId` has been revoked. Should the firmware be installed? Which checks sit **outside** `Signature.verify`?
 
-**Bài 9 — lỗi production.** Dịch vụ nâng từ JDK 24 lên JDK 26.0.2, export private key theo default mới và một worker cũ không import được. Phân tích root cause, đề xuất cách giữ key protection khi tương thích và kiểm thử trước rollout.
+**Exercise 9 — production incident.** A service upgrades from JDK 24 to JDK 26.0.2, exports a private key using the new default, and an older worker fails to import it. Analyze the root cause, propose a way to preserve key protection while staying compatible, and define pre-rollout tests.
 
-**Bài 10 — chứng minh không cần preview.** Biên dịch chương trình bằng `javac --release 24`, chạy không có `--enable-preview`. Trình bày vì sao đây là khả năng chuẩn của JEP 497, khác với một số API preview khác được thảo luận trong module Java 24.
+**Exercise 10 — proving no preview flag is needed.** Compile the program with `javac --release 24` and run without `--enable-preview`. Explain why this is a standard capability of JEP 497, unlike certain preview APIs discussed elsewhere in the Java 24 module.
 
-## 17. Tài liệu chính thức, cập nhật và phạm vi áp dụng
+## 17. Official references, updates, and applicability
 
-1. [OpenJDK JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497): ML-DSA được tích hợp như tính năng chuẩn từ JDK 24.
-2. [NIST FIPS 204 — Module-Lattice-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/204/final): thuật toán, các bộ tham số 44/65/87, kích thước public/private keys và signatures.
-3. [Oracle JDK 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): tên `ML-DSA`, `ML-DSA-44/65/87`, OID và các engine JCA.
-4. [Oracle JDK 24 — `Signature` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Signature.html): `initSign/initVerify/update/sign/verify`; `verify` có thể trả `false` hoặc ném `SignatureException`.
-5. [Oracle JDK 24 — `NamedParameterSpec` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): các hằng `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87`.
-6. [Oracle JDK 24 — Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): provider SUN hỗ trợ ML-DSA và mặc định key generator ML-DSA-65.
-7. [Oracle JDK 25.0.4 Release Notes](https://www.oracle.com/java/technologies/javase/25-0-4-relnotes.html) và [JDK 26.0.2 Release Notes](https://www.oracle.com/java/technologies/javase/26-0-2-relnotes.html): **các bản cập nhật** chuyển private-key PKCS #8 mặc định sang `seed`, thêm thuộc tính `jdk.mldsa.pkcs8.encoding`.
-8. [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): tiếp tục hỗ trợ `seed/expandedKey/both`, nêu hậu quả compatibility; cùng các tối ưu SHA-3 ảnh hưởng ML-DSA trên CPU AVX-512.
-9. [RFC 9881 — Algorithm Identifiers for ML-DSA](https://www.rfc-editor.org/rfc/rfc9881.html): X.509/SPKI, PKCS #8, ASN.1 CHOICE private-key forms và thuật toán OIDs.
-10. [Oracle JDK 24 — `KeyFactory` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyFactory.html), [`X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html), [`PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): nhập/xuất khóa và xử lý lỗi định dạng.
-11. [NIST — Post-Quantum Cryptography Project](https://csrc.nist.gov/projects/post-quantum-cryptography): theo dõi tiêu chuẩn mật mã hậu lượng tử và khuyến nghị chuyển đổi.
+1. [OpenJDK JEP 497 — Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm](https://openjdk.org/jeps/497): ML-DSA integrated as a standard feature since JDK 24.
+2. [NIST FIPS 204 — Module-Lattice-Based Digital Signature Standard](https://csrc.nist.gov/pubs/fips/204/final): algorithm, parameter sets 44/65/87, public/private key and signature sizes.
+3. [Oracle JDK 24 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html): `ML-DSA` and `ML-DSA-44/65/87` names, OIDs, and JCA engines.
+4. [Oracle JDK 24 — `Signature` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Signature.html): `initSign/initVerify/update/sign/verify`; `verify` may return `false` or throw `SignatureException`.
+5. [Oracle JDK 24 — `NamedParameterSpec` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html): constants `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87`.
+6. [Oracle JDK 24 — Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): SUN provider supporting ML-DSA and defaulting key generation to ML-DSA-65.
+7. [Oracle JDK 25.0.4 Release Notes](https://www.oracle.com/java/technologies/javase/25-0-4-relnotes.html) and [JDK 26.0.2 Release Notes](https://www.oracle.com/java/technologies/javase/26-0-2-relnotes.html): **update releases** changing default PKCS #8 private-key encoding to `seed` and adding `jdk.mldsa.pkcs8.encoding`.
+8. [Oracle JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): continues supporting `seed/expandedKey/both`, notes compatibility impact; also covers SHA-3 optimizations affecting ML-DSA on AVX-512 CPUs.
+9. [RFC 9881 — Algorithm Identifiers for ML-DSA](https://www.rfc-editor.org/rfc/rfc9881.html): X.509/SPKI, PKCS #8, ASN.1 CHOICE private-key forms, and algorithm OIDs.
+10. [Oracle JDK 24 — `KeyFactory` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/KeyFactory.html), [`X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html), [`PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): key import/export and format error handling.
+11. [NIST — Post-Quantum Cryptography Project](https://csrc.nist.gov/projects/post-quantum-cryptography): track post-quantum cryptography standards and transition guidance.
 
-**Ghi nhớ:** Với **ML-DSA trên JDK 24+**, thay đổi **một byte thông điệp** hoặc chữ ký phải dẫn tới **không xác minh thành công**. `Signature.verify` có thể trả **`false` hoặc báo `SignatureException`**, còn DER key sai phải được phát hiện tại `KeyFactory`/khởi tạo khóa. **X.509/SPKI** thường dùng cho public key, **PKCS #8** cho private key; từ các **bản cập nhật** JDK 25.0.4/26.0.2 và JDK 27, private PKCS #8 mặc định đổi sang **`seed`**, nên cần kiểm thử tương thích ngược nếu có phần mềm cũ. Quan trọng hơn cả, chữ ký chỉ được chấp nhận khi **public key đã đáng tin, message bytes đúng, chính sách ủy quyền và chống replay đều đạt**.
+**Key takeaway:** With **ML-DSA on JDK 24+**, modifying **a single byte of the message** or signature must result in **verification failure**. `Signature.verify` can return **`false` or throw `SignatureException`**, whereas malformed DER keys should be caught during `KeyFactory`/key initialization. **X.509/SPKI** is typically used for public keys and **PKCS #8** for private keys; starting in **JDK 25.0.4/26.0.2 updates** and JDK 27, default private PKCS #8 switches to **`seed`**, making backward-compatibility testing essential if older software exists. Above all, a signature should only be accepted when the **public key is trusted, message bytes match, and authorization and anti-replay checks pass**.

@@ -1,30 +1,30 @@
-# Content-Type, charset và ý nghĩa dữ liệu truyền trong HTTP Request (Java 11+)
+# Content-Type, Charsets, and Payload Semantics in HTTP Requests (Java 11+)
 
-## 1. Mục tiêu: hiểu đúng những byte được gửi qua HTTP
+## 1. Objective: Understanding the Exact Bytes Sent Over HTTP
 
-Trong HTTP, một request có thể chứa **body**: văn bản, JSON, dữ liệu form, ảnh, PDF hoặc các byte nhị phân khác. Để server hiểu body đúng, hai bên cần thống nhất **dữ liệu thuộc loại nào** và, nếu là văn bản, **các byte biểu diễn ký tự theo bảng mã nào**.
+In HTTP, a request may carry a **body**: plain text, JSON, form data, images, PDFs, or other binary bytes. For the server to interpret the body correctly, both sides must agree on **what kind of data it is** and, if textual, **which character encoding maps bytes to characters**.
 
-Hai khái niệm cốt lõi:
+Two core concepts:
 
-- **`Content-Type`** mô tả *media type* của representation (định dạng/ý nghĩa của nội dung được gửi), ví dụ `text/plain`, `application/json`, `application/x-www-form-urlencoded` hay `application/octet-stream`.
-- **`charset`** là một tham số của **những media type có định nghĩa tham số ấy**, thường dùng để cho biết cách diễn giải byte thành ký tự, ví dụ `text/plain; charset=utf-8`.
+- **`Content-Type`** describes the *media type* of the representation (the format/meaning of the payload being sent), such as `text/plain`, `application/json`, `application/x-www-form-urlencoded`, or `application/octet-stream`.
+- **`charset`** is a parameter of **media types that define that parameter**, commonly indicating how bytes are interpreted as characters, such as `text/plain; charset=utf-8`.
 
-Tuy vậy, **header không tự chuyển đổi dữ liệu**. Nếu bạn phát byte UTF-8 nhưng khai báo ISO-8859-1, server có thể đọc sai tiếng Việt. Ngược lại, ghi `charset=utf-8` không làm một mảng byte tùy ý tự trở thành UTF-8 hợp lệ.
+However, **headers do not convert data automatically**. If you emit UTF-8 bytes while declaring ISO-8859-1, the server may garble Vietnamese text. Conversely, writing `charset=utf-8` does not magically turn an arbitrary byte array into valid UTF-8.
 
-Trong Java 11+, module `java.net.http` cung cấp `HttpClient`, `HttpRequest` và `HttpResponse` để gửi/nhận HTTP, cùng `BodyPublishers` để tạo request body và `BodyHandlers` để xử lý response body.
+In Java 11+, the `java.net.http` module provides `HttpClient`, `HttpRequest`, and `HttpResponse` for HTTP communication, along with `BodyPublishers` for creating request bodies and `BodyHandlers` for consuming response bodies.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Đọc và đặt `Content-Type` đúng theo body.
-2. Tạo byte từ `String` với charset tường minh, nhất là UTF-8.
-3. Phân biệt request `Content-Type`, `Accept`, response `Content-Type` và `Content-Encoding`.
-4. Biết khi nào dùng JSON, form, multipart hoặc binary.
-5. Kiểm thử được cả header lẫn byte thực tế; tránh nhầm *byte length* với độ dài `String`.
-6. Hiểu những ngoại lệ và vấn đề bảo mật khi nhận đầu vào không tin cậy.
+1. Read and set `Content-Type` accurately for the body.
+2. Produce bytes from a `String` using an explicit charset, especially UTF-8.
+3. Distinguish request `Content-Type`, `Accept`, response `Content-Type`, and `Content-Encoding`.
+4. Know when to use JSON, form, multipart, or binary payloads.
+5. Test both headers and actual bytes; avoid confusing *byte length* with `String` length.
+6. Understand edge cases and security concerns when receiving untrusted input.
 
-## 2. Cú pháp của Content-Type
+## 2. Syntax of Content-Type
 
-Ví dụ HTTP request gửi văn bản:
+Example HTTP request sending text:
 
 ```http
 POST /notes HTTP/1.1
@@ -35,75 +35,75 @@ Accept: application/json
 Xin chào
 ```
 
-Đây là ví dụ **mô tả thông điệp HTTP**, không phải một chương trình Java hoàn chỉnh. Khi truyền thật, body là **byte**, không phải trực tiếp các chữ cái trong đoạn trình bày trên.
+This is an example **illustrating an HTTP message**, not a complete Java program. When transmitted over the wire, the body is **bytes**, not directly the characters displayed above.
 
-Cấu trúc thường gặp:
+Common structure:
 
 ```text
 Content-Type: type/subtype; parameter=value
 ```
 
-Trong đó:
-- `type/subtype` xác định định dạng nội dung, chẳng hạn `text/plain` hoặc `application/json`.
-- Phần `; charset=utf-8` là tham số dành cho media type hỗ trợ nó.
-- Media type, tên tham số và tên charset được so sánh theo quy tắc không phân biệt chữ hoa/chữ thường tương ứng. Ví dụ `Text/Plain; Charset="UTF-8"` cùng ý nghĩa cơ bản với `text/plain; charset=utf-8`.
-- Không phải mọi media type đều dùng `charset`. Các tham số khác có thể mang ý nghĩa riêng, như `boundary` của `multipart/form-data`.
+Where:
+- `type/subtype` identifies the content format, such as `text/plain` or `application/json`.
+- `; charset=utf-8` is a parameter for media types that support it.
+- Media types, parameter names, and charset names are compared case-insensitively according to their respective rules. For example, `Text/Plain; Charset="UTF-8"` carries the same basic meaning as `text/plain; charset=utf-8`.
+- Not every media type uses `charset`. Other parameters may carry distinct semantics, such as `boundary` in `multipart/form-data`.
 
-Một số dạng thường dùng:
+Common forms:
 
-| `Content-Type` | Ý nghĩa | Lưu ý |
+| `Content-Type` | Meaning | Notes |
 | --- | --- | --- |
-| `text/plain; charset=utf-8` | Văn bản thuần, mã hóa UTF-8. | Phù hợp khi gửi một đoạn text và server mong text. |
-| `text/html; charset=utf-8` | Tài liệu HTML mã hóa UTF-8. | Không giống text thuần; việc hiển thị HTML cần xử lý an toàn. |
-| `application/json` | Dữ liệu cú pháp JSON. | JSON trao đổi giữa hệ thống mở cần UTF-8 theo RFC 8259. |
-| `application/x-www-form-urlencoded` | Các cặp trường được mã hóa theo quy tắc form. | Không giống JSON; dấu `+` thường đại diện khoảng trắng trong giá trị form. |
-| `multipart/form-data; boundary=...` | Nội dung có nhiều phần, phân cách bằng boundary. | Header và cấu trúc byte thực tế bắt buộc khớp nhau. |
-| `application/octet-stream` | Byte nhị phân không có định dạng cụ thể hơn. | Không áp dụng charset cho byte tùy ý. |
-| `image/png` | Dữ liệu ảnh PNG. | Không dùng charset để “giải mã” file PNG. |
-| `application/pdf` | Dữ liệu PDF. | Phải là byte PDF hợp lệ; chỉ đổi header không tạo ra PDF. |
+| `text/plain; charset=utf-8` | Plain text encoded in UTF-8. | Appropriate when sending text and the server expects plain text. |
+| `text/html; charset=utf-8` | HTML document encoded in UTF-8. | Not the same as plain text; rendering HTML requires safe handling. |
+| `application/json` | JSON syntax data. | Interoperable JSON across open systems requires UTF-8 per RFC 8259. |
+| `application/x-www-form-urlencoded` | Field pairs encoded per form rules. | Not JSON; `+` typically represents a space inside form values. |
+| `multipart/form-data; boundary=...` | Multi-part payload separated by a boundary. | Header and actual byte structure must match. |
+| `application/octet-stream` | Binary bytes without a more specific format. | Do not apply a text charset to arbitrary binary bytes. |
+| `image/png` | PNG image data. | Do not use a charset to "decode" a PNG file. |
+| `application/pdf` | PDF data. | Must be valid PDF bytes; changing the header alone does not produce a PDF. |
 
-**Lưu ý quan trọng với JSON:** trong đăng ký media type `application/json` theo RFC 8259, **không định nghĩa tham số `charset`**; vì vậy `application/json; charset=utf-8` không tạo hiệu lực bổ sung đối với bên nhận tuân thủ chuẩn. Cách phù hợp để trao đổi JSON hiện đại là gửi **byte UTF-8** và `Content-Type: application/json`. Một số API có thể chấp nhận hoặc yêu cầu tham số charset vì quy ước riêng; hãy tuân theo hợp đồng API nhưng đừng suy ra đây là yêu cầu chung của chuẩn JSON.
+**Important note on JSON:** in the `application/json` media type registration under RFC 8259, **no `charset` parameter is defined**; thus `application/json; charset=utf-8` has no added effect for standards-compliant receivers. The proper modern approach for exchanging JSON is to send **UTF-8 bytes** with `Content-Type: application/json`. Some APIs may accept or require a charset parameter by custom convention; follow the API contract, but do not assume it is a general requirement of the JSON standard.
 
-## 3. Charset: đường đi từ String đến byte và ngược lại
+## 3. Charset: The Path from String to Bytes and Back
 
-### 3.1. Chuỗi Java không trực tiếp là byte HTTP
+### 3.1. A Java String Is Not Directly HTTP Bytes
 
-`String` của Java biểu diễn văn bản ở mức ký tự, không phải một mảng byte UTF-8. Muốn gửi văn bản qua mạng, phải **mã hóa ký tự thành byte**:
+Java's `String` represents text at the character level, not a UTF-8 byte array. To send text over the network, characters must be **encoded into bytes**:
 
 ```text
-String Java
+Java String
     |
     | encode(StandardCharsets.UTF_8)
     v
 byte[] -- HTTP request body --> server
                                 |
-                                | decode bằng charset đúng
+                                | decode with the right charset
                                 v
-                             văn bản
+                               text
 ```
 
-Trong Java 11:
+In Java 11:
 
 ```java
 String text = "Xin chào";
 byte[] utf8Bytes = text.getBytes(StandardCharsets.UTF_8);
 
-System.out.println(text.length());       // 8 đơn vị char UTF-16
-System.out.println(utf8Bytes.length);     // 9 byte UTF-8
+System.out.println(text.length());       // 8 UTF-16 char units
+System.out.println(utf8Bytes.length);     // 9 UTF-8 bytes
 ```
 
-Đây là **mảnh mã minh họa trong phương thức**, cần import `java.nio.charset.StandardCharsets`. Chữ `à` chiếm một đơn vị `char` UTF-16 nhưng **hai byte** trong UTF-8, nên `8` đơn vị `char` tạo `9` byte.
+This is an **illustrative code snippet inside a method**, requiring `import java.nio.charset.StandardCharsets`. The letter `à` occupies one UTF-16 `char` unit but **two bytes** in UTF-8, so `8` `char` units yield `9` bytes.
 
-Với ký tự ngoài BMP, một Unicode code point còn có thể chiếm **hai `char` Java** (surrogate pair), và nhiều byte UTF-8. Vì thế:
+For characters outside the BMP, a single Unicode code point can even take **two Java `char`s** (a surrogate pair) and multiple UTF-8 bytes. Therefore:
 
-- `String.length()` đếm **đơn vị UTF-16**, không phải byte.
-- `text.getBytes(UTF_8).length` đếm **byte của bản mã hóa UTF-8**.
-- `Content-Length` (khi được dùng) được tính theo **byte của thông điệp body**, không phải số ký tự của `String`.
-- Với `Content-Encoding: gzip`, số byte vận chuyển có thể khác cả số byte văn bản UTF-8 trước khi nén.
+- `String.length()` counts **UTF-16 code units**, not bytes.
+- `text.getBytes(UTF_8).length` counts **bytes of the UTF-8 encoding**.
+- `Content-Length` (when used) is measured in **bytes of the message body**, not the character count of `String`.
+- With `Content-Encoding: gzip`, the transmitted byte count can also differ from the uncompressed UTF-8 text byte count.
 
-### 3.2. Phải khớp charset đã dùng và charset công bố
+### 3.2. Match the Charset Used with the Charset Declared
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 String text = "Xin chào";
@@ -114,35 +114,35 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Đây là đoạn minh họa, giả định đã có `URI uri`, các import cần thiết và một client để gửi request.
+This is an illustrative snippet assuming `URI uri`, required imports, and a client to send the request.
 
-Ở đây có **hai quyết định riêng biệt**:
-1. `BodyPublishers.ofString(text, UTF_8)` thực sự tạo byte UTF-8.
-2. Header `Content-Type` công bố cho server rằng body là văn bản thuần mã hóa UTF-8.
+There are **two separate decisions** here:
+1. `BodyPublishers.ofString(text, UTF_8)` actually produces UTF-8 bytes.
+2. The `Content-Type` header tells the server that the body is plain text encoded in UTF-8.
 
-**Không coi việc đặt `Content-Type` là thao tác encode.** `HttpClient` không đọc tên charset trong header rồi tự chuyển một `byte[]` bất kỳ sang encoding đó. Hãy chọn charset tường minh trong publisher hay encoder. `BodyPublishers.ofString(String)` cũng có overload dùng UTF-8, nhưng ghi rõ `StandardCharsets.UTF_8` giúp hợp đồng dễ thấy.
+**Do not treat setting `Content-Type` as an encoding operation.** `HttpClient` does not inspect the charset name in the header and automatically transcode an arbitrary `byte[]` into that encoding. Specify the charset explicitly in the publisher or encoder. `BodyPublishers.ofString(String)` also has an overload defaulting to UTF-8, though writing `StandardCharsets.UTF_8` explicitly makes the contract visible.
 
-### 3.3. Nếu charset không khớp thì sao?
+### 3.3. What Happens When Charsets Mismatch?
 
-Giả sử client mã hóa `"café"` thành UTF-8 (chữ `é` là hai byte) nhưng server **giải mã nhầm theo ISO-8859-1**. Kết quả có thể bị lỗi hiển thị kiểu `"cafÃ©"`. Đây là *mojibake*: byte không nhất thiết sai, **cách đọc byte sai**.
+Suppose the client encodes `"café"` in UTF-8 (`é` is two bytes), while the server **mistakenly decodes it as ISO-8859-1**. The result may render garbled text such as `"cafÃ©"`. That is *mojibake*: the bytes are not necessarily corrupt, **the way the bytes were read is wrong**.
 
-Một số decoder có thể thay chuỗi byte không hợp lệ bằng ký tự thay thế `�`, thay vì báo lỗi, nên không nên mặc định “decode không ném exception = văn bản hợp lệ”. Với dữ liệu nhạy cảm, có thể dùng `CharsetDecoder` và `CodingErrorAction.REPORT` để từ chối chuỗi byte không hợp lệ theo chính sách xử lý.
+Some decoders replace invalid byte sequences with the replacement character `�` rather than throwing an error, so do not assume "decoding threw no exception = valid text." For sensitive data, `CharsetDecoder` with `CodingErrorAction.REPORT` can be used to reject invalid byte sequences per policy.
 
-**Chọn UTF-8 tường minh** là mặc định tốt để giao tiếp văn bản giữa hệ thống hiện đại, trừ khi giao thức/media type hoặc API đã quy định một encoding khác.
+**Explicitly choosing UTF-8** is the best default for text communication between modern systems, unless the protocol, media type, or API specifies another encoding.
 
-## 4. Phân biệt những header dễ bị nhầm
+## 4. Distinguishing Commonly Confused Headers
 
-| Header | Ai sử dụng? | Nó mô tả điều gì? |
+| Header | Who Uses It? | What Does It Describe? |
 | --- | --- | --- |
-| Request `Content-Type` | Server nhận request | Body mà **client đang gửi** là loại dữ liệu gì. |
-| Request `Accept` | Server tạo response | Loại media type mà **client muốn nhận** trong response. |
-| Response `Content-Type` | Client nhận response | Body mà **server trả về** là loại dữ liệu gì. |
-| `Content-Encoding` | Bên nhận representation | Dữ liệu đã áp dụng content coding như `gzip`, cần xử lý trước khi diễn giải theo media type. |
-| `Accept-Encoding` | Server khi chọn response | Những content coding như `gzip` mà client chấp nhận. |
-| `Content-Length` | Bên nhận và tầng HTTP | Chiều dài body theo **byte** trong trường hợp được gửi. |
-| `Transfer-Encoding` | Tầng framing HTTP/1.1 | Cách truyền/framing thông điệp như `chunked`; **không** quy định charset. |
+| Request `Content-Type` | Server receiving request | What data format the **client is sending** in the body. |
+| Request `Accept` | Server producing response | What media types the **client wants to receive** in the response. |
+| Response `Content-Type` | Client receiving response | What data format the **server returned** in the body. |
+| `Content-Encoding` | Receiver of the representation | Content coding applied to the data such as `gzip`, which must be decoded before interpreting the media type. |
+| `Accept-Encoding` | Server when choosing response | Content codings such as `gzip` that the client accepts. |
+| `Content-Length` | Receiver and HTTP layer | Body length in **bytes** when sent. |
+| `Transfer-Encoding` | HTTP/1.1 framing layer | Message framing/transfer mechanism such as `chunked`; does **not** specify charset. |
 
-Ví dụ một request có thể đồng thời dùng:
+For example, a single request may simultaneously include:
 
 ```http
 Content-Type: application/json
@@ -150,17 +150,17 @@ Accept: application/json
 Accept-Encoding: gzip
 ```
 
-Điều này có nghĩa: client **gửi JSON**, muốn nhận **JSON**, và cho biết có thể chấp nhận một số cách mã hóa nội dung phản hồi (ở đây là gzip). Ba header không thay thế nhau.
+This means: the client is **sending JSON**, wants to receive **JSON**, and indicates it can accept certain response content codings (here gzip). The three headers do not replace one another.
 
-**`Content-Type` không cho biết HTTP status.** Body chứa JSON có thể đi kèm status 200, 400, 404 hoặc 500. Ở chiều nhận, phải kiểm tra riêng `response.statusCode()` và loại dữ liệu nhận được.
+**`Content-Type` does not indicate HTTP status.** A JSON body can accompany status 200, 400, 404, or 500. On the receiving side, inspect `response.statusCode()` and the received payload type separately.
 
-**`Content-Encoding: gzip` không phải `charset=gzip`.** Gzip là phép biến đổi byte của representation; charset, nếu có ý nghĩa với media type, mới nói cách giải nghĩa byte văn bản sau khi xử lý content coding.
+**`Content-Encoding: gzip` is not `charset=gzip`.** Gzip is a byte-level transformation of the representation; charset, where meaningful for the media type, describes how text bytes are interpreted after content coding is removed.
 
-Đối với HTTP/2, chi tiết framing khác HTTP/1.1. Không tự gán thủ công `Transfer-Encoding: chunked` vào một request HTTP/2; để thư viện HTTP xử lý lớp giao thức truyền tải.
+For HTTP/2, framing details differ from HTTP/1.1. Do not manually assign `Transfer-Encoding: chunked` to an HTTP/2 request; let the HTTP library handle the transport framing layer.
 
-## 5. Gửi Content-Type trong java.net.http của Java 11
+## 5. Sending Content-Type in Java 11's `java.net.http`
 
-Những kiểu API thường dùng:
+Common API usage:
 
 ```java
 import java.net.URI;
@@ -184,29 +184,29 @@ HttpResponse<String> response = client.send(
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Đây là **mã minh họa**, cần đặt trong phương thức có xử lý/khai báo `IOException` và `InterruptedException`. Endpoint `example.com/submit` chỉ là địa chỉ ví dụ, không cam kết dịch vụ sẽ xử lý POST thật.
+This is an **illustrative snippet**, which must be placed in a method handling or declaring `IOException` and `InterruptedException`. The endpoint `example.com/submit` is purely an example address, with no guarantee that a live service handles this POST.
 
-Quy trình:
+Workflow:
 
-1. `HttpClient` điều phối kết nối, gửi request và nhận response; nên **tái sử dụng** client cho nhiều request.
-2. `HttpRequest.newBuilder(URI)` tạo cấu hình request. `header("Content-Type", ...)` gắn metadata của body.
-3. `BodyPublishers.ofString(..., UTF_8)` chuyển text thành byte UTF-8. Header không tự thêm hoặc xác nhận nội dung là JSON, form hay XML.
-4. `build()` tạo request bất biến; **chưa gửi gì**.
-5. `client.send(...)` mới thực hiện I/O.
-6. `BodyHandlers.ofString(UTF_8)` giải mã **response** theo UTF-8; nó không ảnh hưởng việc encode request.
-7. `response.statusCode()` và `response.headers()` giúp kiểm tra kết quả ở tầng HTTP.
+1. `HttpClient` manages connections, sends requests, and receives responses; **reuse** a client across multiple requests.
+2. `HttpRequest.newBuilder(URI)` creates the request configuration. `header("Content-Type", ...)` attaches body metadata.
+3. `BodyPublishers.ofString(..., UTF_8)` converts text into UTF-8 bytes. The header does not add to or validate whether the content is JSON, form, or XML.
+4. `build()` produces an immutable request; **nothing has been sent yet**.
+5. `client.send(...)` performs the actual I/O.
+6. `BodyHandlers.ofString(UTF_8)` decodes the **response** as UTF-8; it has no effect on request encoding.
+7. `response.statusCode()` and `response.headers()` inspect results at the HTTP layer.
 
-### Đặt header đúng số lượng
+### Setting the Right Number of Headers
 
-`header(name, value)` **thêm** một giá trị header. Khi cần chắc chắn thay các giá trị đã thêm trước đó, có thể dùng `setHeader(name, value)` trong builder. Không cố tình tạo nhiều `Content-Type` không nhất quán cho một representation.
+`header(name, value)` **adds** a header value. When you want to guarantee replacing previously added values, use `setHeader(name, value)` on the builder. Do not intentionally produce multiple inconsistent `Content-Type` headers for a single representation.
 
-Không cần tự đặt `Content-Length` từ `text.length()`. Với `BodyPublisher`, Java HTTP Client xử lý việc tính/truyền độ dài/framing phù hợp. Nếu body có độ dài UTF-8 9 byte mà header bạn tự gán là 8, thông điệp có thể sai hoặc bị thư viện/protocol từ chối.
+There is no need to set `Content-Length` manually from `text.length()`. With a `BodyPublisher`, the Java HTTP Client handles computing/transmitting the appropriate length or framing. If the UTF-8 body is 9 bytes long and you manually assign a header of 8, the message may break or be rejected by the library/protocol.
 
-## 6. Ví dụ Java hoàn chỉnh: kiểm tra header, byte, response charset và dữ liệu form
+## 6. Complete Java Program: Testing Headers, Bytes, Response Charsets, and Form Data
 
-Ví dụ này tạo HTTP server **chỉ trên loopback `127.0.0.1`** để kiểm chứng request/response tại máy học mà không dùng Internet. Phía gửi request vẫn dùng **HTTP Client chuẩn `java.net.http`**. Server fixture dùng `com.sun.net.httpserver.HttpServer` của module `jdk.httpserver` có trong JDK; ứng dụng chỉ cần HTTP client **không phải** triển khai server như vậy.
+This example starts an HTTP server **only on loopback `127.0.0.1`** to verify requests/responses locally without Internet access. The client side still uses the **standard `java.net.http` HTTP Client**. The server fixture uses `com.sun.net.httpserver.HttpServer` from the JDK's `jdk.httpserver` module; applications that only act as HTTP clients **do not** need to implement a server like this.
 
-Lưu chương trình vào **`ContentTypeDemo.java`**:
+Save the program to **`ContentTypeDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -294,14 +294,14 @@ public class ContentTypeDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK còn hỗ trợ Java 11:
+Compile and run on a JDK that still supports Java 11:
 
 ```bash
 javac -encoding UTF-8 --release 11 ContentTypeDemo.java
 java ContentTypeDemo
 ```
 
-**Đầu ra đã kiểm chứng trên JDK 24 khi biên dịch với `--release 11`:**
+**Verified output on JDK 24 when compiled with `--release 11`:**
 
 ```text
 post.status=200
@@ -313,29 +313,29 @@ response.text=café
 form=name=Lan+Anh&city=H%C3%A0+N%E1%BB%99i
 ```
 
-Đọc kết quả:
+Reading the output:
 
-- `post.status=200`: server đã nhận request và trả response; status không tự chứng minh mọi API khác cũng nhận cùng media type.
-- `type=text/plain; charset=utf-8`: server nhận đúng header request được client đặt.
-- `bytes=9`: chuỗi `"Xin chào"` được encode thành **9 byte UTF-8**, dù `message.length()` chỉ là **8**.
-- `text=Xin chào`: server đã dùng cùng UTF-8 để diễn giải request body, nên văn bản đọc được chính xác.
-- `response.type=text/plain; charset=ISO-8859-1`: **response có header của riêng nó**, khác header request.
-- `response.text=café`: `BodyHandlers.ofString()` (không truyền charset) sử dụng charset từ **response Content-Type**. Ở ví dụ này body chứa byte ISO-8859-1 nên được giải mã đúng.
-- `form=...`: `URLEncoder` dùng quy tắc `application/x-www-form-urlencoded`: khoảng trắng trở thành `+`, chữ có dấu được encode thành byte UTF-8 rồi thành dạng `%HH`.
+- `post.status=200`: the server received the request and returned a response; the status does not itself prove every other API accepts the same media type.
+- `type=text/plain; charset=utf-8`: the server received the exact request header set by the client.
+- `bytes=9`: the string `"Xin chào"` was encoded into **9 UTF-8 bytes**, even though `message.length()` is only **8**.
+- `text=Xin chào`: the server also used UTF-8 to interpret the request body, so the text was read accurately.
+- `response.type=text/plain; charset=ISO-8859-1`: **the response has its own headers**, distinct from the request headers.
+- `response.text=café`: `BodyHandlers.ofString()` (without a charset argument) uses the charset from the **response `Content-Type`**. In this example, the body contained ISO-8859-1 bytes, so it was decoded properly.
+- `form=...`: `URLEncoder` follows `application/x-www-form-urlencoded` rules: spaces become `+`, and accented letters are encoded into UTF-8 bytes and then `%HH` escapes.
 
-**Giới hạn của fixture:** handler `/inspect` sử dụng `readAllBytes()` vì ví dụ chỉ gửi chuỗi ngắn do chính test tạo. Không sao chép nguyên cách đọc không giới hạn này vào dịch vụ nhận request lớn/không tin cậy; phải giới hạn kích thước input và tài nguyên trước khi lưu/parse.
+**Fixture limitation:** the `/inspect` handler calls `readAllBytes()` because this example only sends a short test-generated string. Do not copy this unbounded read pattern into a service accepting large/untrusted requests; enforce input size and resource limits before buffering or parsing.
 
-Nếu dùng `module-info.java`, module chứa HTTP client cần `requires java.net.http;`. Chương trình server fixture còn cần `requires jdk.httpserver;`. Ví dụ trên sử dụng **classpath** để chạy đơn giản với các lệnh đã nêu.
+If using `module-info.java`, the module containing the HTTP client requires `requires java.net.http;`. The server fixture program additionally requires `requires jdk.httpserver;`. The example above uses the **classpath** for simplicity with the commands shown.
 
-## 7. Request JSON: định dạng và charset
+## 7. JSON Requests: Format and Charset
 
-Giả sử server nhận JSON:
+Suppose the server accepts JSON:
 
 ```json
 {"name":"Linh","active":true}
 ```
 
-Trong Java 11, có thể tạo body từ `String` JSON **đã hợp lệ**:
+In Java 11, you can build a body from a **valid** JSON `String`:
 
 ```java
 String json = "{\"name\":\"Linh\",\"active\":true}";
@@ -347,23 +347,23 @@ HttpRequest request = HttpRequest.newBuilder(apiUri)
         .build();
 ```
 
-Đây là **mảnh mã minh họa**, cần có `apiUri`, các import và client phù hợp để gửi. `BodyPublishers.ofString` không kiểm tra cú pháp JSON và **không serialize Java object thành JSON**. Với dữ liệu động hoặc cấu trúc phức tạp, hãy sử dụng thư viện JSON đúng tiêu chuẩn để tránh lỗi dấu nháy, dấu gạch chéo ngược, ký tự điều khiển hoặc lỗi injection.
+This is an **illustrative snippet**, requiring `apiUri`, imports, and a suitable client to send. `BodyPublishers.ofString` does not validate JSON syntax and **does not serialize Java objects into JSON**. For dynamic data or complex structures, use a standards-compliant JSON library to avoid errors with quotes, backslashes, control characters, or injection flaws.
 
-**RFC 8259 yêu cầu JSON trao đổi giữa những hệ thống không thuộc cùng một hệ sinh thái đóng phải sử dụng UTF-8.** Vì media type `application/json` không định nghĩa tham số `charset`, đặt `charset=utf-8` trong header không thay thế việc thực sự gửi byte UTF-8.
+**RFC 8259 requires JSON exchanged between systems outside a closed ecosystem to use UTF-8.** Since the `application/json` media type does not define a `charset` parameter, putting `charset=utf-8` in the header does not replace actually sending UTF-8 bytes.
 
-Nếu server trả JSON, `HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)` giúp đọc văn bản; sau đó vẫn cần **parse JSON**, kiểm tra schema/kiểu trường và xử lý status code. Một HTTP 200 không tự bảo đảm body là JSON hợp lệ.
+If the server returns JSON, `HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)` reads the text; afterward you still must **parse the JSON**, validate schema/field types, and handle the status code. An HTTP 200 does not guarantee the body is valid JSON.
 
-## 8. Form URL-encoded: Content-Type không phải JSON
+## 8. URL-Encoded Forms: Content-Type Is Not JSON
 
-Một form đơn giản có thể gửi:
+A simple form may send:
 
 ```text
 name=Lan+Anh&city=H%C3%A0+N%E1%BB%99i
 ```
 
-Đây là **form body đã encode**, không phải JSON object hay một đường dẫn URI đầy đủ.
+This is an **encoded form body**, not a JSON object or a full URI path.
 
-Cách xây dựng các **giá trị trường** theo UTF-8:
+Building the **field values** in UTF-8:
 
 ```java
 String form = "name=" + URLEncoder.encode(
@@ -378,32 +378,32 @@ HttpRequest request = HttpRequest.newBuilder(apiUri)
         .build();
 ```
 
-Đây là mảnh mã trong phương thức, không phải chương trình độc lập. Server phải có endpoint hiểu form và decode theo quy tắc form; trong một số API charset có thể được thống nhất riêng.
+This is an in-method snippet, not a standalone program. The server must expose an endpoint that understands forms and decodes per form rules; in some APIs, the charset may be agreed upon separately.
 
-**Chi tiết quan trọng:**
-- Trong các **giá trị form**, khoảng trắng thường được biểu diễn thành `+`.
-- Dấu cộng **thật** trong dữ liệu sẽ được encode thành `%2B` để không bị hiểu thành khoảng trắng.
-- Dấu `&` trong giá trị phải được encode thành `%26`; nếu nối thẳng vào body nó có thể bị hiểu thành ký hiệu ngăn cách giữa các trường.
-- `URLEncoder` được thiết kế cho `application/x-www-form-urlencoded`, **không phải trình tạo URL tổng quát** cho toàn bộ đường dẫn URI.
-- Khai báo `application/json` nhưng gửi `name=Lan+Anh` là sai ý nghĩa dữ liệu; đổi header không biến form thành JSON.
+**Key details:**
+- In **form values**, spaces are typically represented as `+`.
+- A **literal** plus sign in data is encoded as `%2B` so it is not interpreted as a space.
+- An `&` in a value must be encoded as `%26`; concatenating it raw into the body would cause it to be parsed as a delimiter between fields.
+- `URLEncoder` is designed for `application/x-www-form-urlencoded`, **not as a general URL builder** for full URI paths.
+- Declaring `application/json` while sending `name=Lan+Anh` misrepresents the data; changing the header does not turn a form into JSON.
 
-## 9. Multipart và dữ liệu nhị phân
+## 9. Multipart and Binary Data
 
 ### 9.1. Multipart/form-data
 
-Khi một request chứa nhiều phần (ví dụ trường văn bản và tệp upload), thường gặp:
+When a request contains multiple parts (e.g., text fields and an uploaded file), you commonly see:
 
 ```http
 Content-Type: multipart/form-data; boundary=demoBoundary
 ```
 
-Body tương ứng chứa những phần được phân tách bằng dấu `--demoBoundary`, mỗi phần có metadata riêng như `Content-Disposition`; có thể có `Content-Type` riêng cho phần tệp.
+The corresponding body contains parts separated by `--demoBoundary`, each with its own metadata such as `Content-Disposition`; a file part may also have its own `Content-Type`.
 
-**Header và body phải đồng bộ boundary.** Không chỉ đặt `multipart/form-data` (hoặc tự chọn một boundary) rồi gửi byte JSON/chuỗi thường và cho rằng server sẽ tự tạo các phần. `HttpClient` Java 11 không cung cấp tiện ích multipart builder chuyên biệt ngang mức `BodyPublishers.ofString`; khi cần multipart đầy đủ, phải tự tạo body đúng tiêu chuẩn hoặc chọn thư viện hỗ trợ phù hợp.
+**Header and body must share the exact same boundary.** Do not simply set `multipart/form-data` (or invent a boundary) and send JSON bytes or a plain string expecting the server to split parts automatically. Java 11's `HttpClient` does not provide a dedicated multipart builder utility on par with `BodyPublishers.ofString`; when full multipart is needed, build a compliant body yourself or choose a suitable library.
 
-### 9.2. Byte nhị phân không dùng charset văn bản
+### 9.2. Binary Bytes Do Not Use a Text Charset
 
-Nếu payload là byte ảnh hoặc tệp nhị phân:
+If the payload is image bytes or a binary file:
 
 ```java
 byte[] payload = getBinaryData();
@@ -413,20 +413,20 @@ HttpRequest upload = HttpRequest.newBuilder(apiUri)
         .build();
 ```
 
-Đây là đoạn minh họa trong chương trình; `getBinaryData()` và `apiUri` do ứng dụng cung cấp. Khi API biết loại file chính xác, dùng media type chuyên biệt như `image/png` hay `application/pdf` thay cho loại chung `application/octet-stream` nếu phù hợp.
+This is an illustrative in-program snippet; `getBinaryData()` and `apiUri` are provided by the application. When the API knows the exact file type, use a specific media type such as `image/png` or `application/pdf` instead of the generic `application/octet-stream` where appropriate.
 
-Không giải mã byte nhị phân thành `String`, rồi encode lại tùy ý: thao tác đó có thể **làm hỏng byte** vì nhiều chuỗi byte không phải văn bản hợp lệ. Với file lớn, dùng `BodyPublishers.ofFile(path)` khi phù hợp và quản lý giới hạn, đường dẫn, quyền đọc.
+Do not decode binary bytes into a `String` and arbitrarily re-encode them: doing so can **corrupt the bytes** because many byte sequences are not valid text. For large files, use `BodyPublishers.ofFile(path)` when appropriate and manage size limits, paths, and read permissions.
 
-## 10. Response Content-Type và cách BodyHandler giải mã
+## 10. Response Content-Type and How BodyHandler Decodes
 
-`Content-Type` của **response** có thể độc lập với request. Ví dụ server trả:
+The response's `Content-Type` can be independent of the request. For example, the server returns:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/plain; charset=ISO-8859-1
 ```
 
-Với Java 11:
+With Java 11:
 
 ```java
 HttpResponse<String> automatic = client.send(
@@ -437,150 +437,150 @@ HttpResponse<String> forcedUtf8 = client.send(
                 StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh mã minh họa** hai request riêng (nếu gửi cả hai), cần import và xử lý exception. Hai cách có ý nghĩa khác nhau:
+This is an **illustrative snippet** showing two separate requests (if both are sent), requiring imports and exception handling. The two approaches have different meanings:
 
-- **`BodyHandlers.ofString()`** chọn charset theo **`Content-Type` trong response**. Nếu không có header đó hoặc charset không được hỗ trợ, API Java 11 dùng **UTF-8** làm fallback.
-- **`BodyHandlers.ofString(StandardCharsets.UTF_8)`** luôn chọn **UTF-8 do caller chỉ định** để decode body, ngay cả khi header khai báo một charset khác.
+- **`BodyHandlers.ofString()`** picks the charset from the **response `Content-Type`**. If that header is absent or the charset is unsupported, the Java 11 API falls back to **UTF-8**.
+- **`BodyHandlers.ofString(StandardCharsets.UTF_8)`** always uses **the caller-specified UTF-8** to decode the body, even if the header declares a different charset.
 
-Ví dụ chương trình mục 6 cho thấy `ofString()` đọc đúng `"café"` từ byte ISO-8859-1. Nếu bạn ép UTF-8 cho những byte ISO-8859-1 không hợp lệ, kết quả có thể chứa ký tự thay thế. Không ép một charset tùy tiện rồi coi dữ liệu bị lỗi là lỗi của HTTP client.
+The program in Section 6 demonstrates that `ofString()` reads `"café"` accurately from ISO-8859-1 bytes. If you force UTF-8 on invalid ISO-8859-1 bytes, the result may contain replacement characters. Do not force an arbitrary charset and blame the HTTP client for corrupted data.
 
-Khi xử lý nội dung không tin cậy hoặc kích thước lớn, `BodyHandlers.ofString` có thể giữ nhiều dữ liệu trong RAM. Lựa chọn khác:
-- `BodyHandlers.ofByteArray()` lấy byte gốc để tự kiểm tra/giải mã, nhưng vẫn giữ toàn bộ byte trong bộ nhớ.
-- `BodyHandlers.ofInputStream()` cho phép stream và giới hạn byte; cần **đóng stream** khi xong.
-- `BodyHandlers.ofFile(path)` ghi ra file, cần kiểm soát quyền và xử lý file tạm/an toàn.
-- `BodyHandlers.discarding()` bỏ body khi chắc chắn không cần đọc nội dung.
+When handling untrusted or large responses, `BodyHandlers.ofString` can hold significant data in RAM. Alternatives:
+- `BodyHandlers.ofByteArray()` retrieves raw bytes for custom inspection/decoding, though it still buffers all bytes in memory.
+- `BodyHandlers.ofInputStream()` allows streaming and bounding bytes read; the stream must be **closed** when done.
+- `BodyHandlers.ofFile(path)` writes to a file; control permissions and handle temporary/safe file handling.
+- `BodyHandlers.discarding()` discards the body when you are certain the content is not needed.
 
-**Không tự giả định HttpClient đã giải nén mọi `Content-Encoding`.** Khi server trả response nén, cần làm rõ khả năng tự xử lý của môi trường và thiết kế body handler/giải nén phù hợp; `Content-Type` mô tả nội dung **sau khi** các content coding đã được gỡ theo đúng thứ tự.
+**Do not assume `HttpClient` automatically decompresses every `Content-Encoding`.** When a server returns a compressed response, verify your environment's handling and design an appropriate body handler/decompression step; `Content-Type` describes the content **after** all content codings have been decoded in the proper order.
 
-## 11. Điều gì xảy ra khi Content-Type bị thiếu hoặc sai?
+## 11. What Happens When Content-Type Is Missing or Wrong?
 
-### 11.1. Thiếu Content-Type
+### 11.1. Missing Content-Type
 
-HTTP cho phép có thông điệp thiếu header `Content-Type` trong một số tình huống. Bên nhận có thể không biết định dạng; không có đảm bảo mọi server/client sẽ “đoán” giống nhau. **Đối với API mà bạn kiểm soát, hãy gửi `Content-Type` đúng khi có body** thay vì phụ thuộc vào suy đoán hoặc tự nhận dạng dữ liệu.
+HTTP allows messages without a `Content-Type` header in certain situations. The receiver may not know the format; there is no guarantee all servers/clients will "guess" the same way. **For APIs you control, send the accurate `Content-Type` whenever there is a body** instead of relying on guesswork or sniffing.
 
-Không khẳng định rằng nếu thiếu `Content-Type` thì request luôn bị từ chối. Tùy endpoint, server có thể chấp nhận, áp dụng mặc định hoặc trả lỗi.
+Do not state that missing `Content-Type` always causes rejection. Depending on the endpoint, a server may accept it, apply a default, or return an error.
 
-### 11.2. Header sai media type
+### 11.2. Wrong Media Type in Header
 
-Ví dụ gửi JSON byte nhưng ghi `Content-Type: text/plain`. Server mong JSON có thể từ chối với **415 Unsupported Media Type** hoặc xử lý khác theo hợp đồng. Trường hợp khai báo đúng media type nhưng body sai cú pháp có thể bị từ chối với **400 Bad Request**, nhưng **mã trạng thái cụ thể do server quyết định**.
+For example, sending JSON bytes while setting `Content-Type: text/plain`. A server expecting JSON may reject it with **415 Unsupported Media Type** or process it differently per contract. Declaring the right media type with syntactically invalid body data may be rejected with **400 Bad Request**, though **the exact status code is decided by the server**.
 
-Không coi `Content-Type: application/json` là bằng chứng body thực sự là JSON. Phải parse và validate theo schema.
+Do not treat `Content-Type: application/json` as proof that the body is actually JSON. Always parse and validate against a schema.
 
-### 11.3. Header đúng loại nhưng charset sai
+### 11.3. Right Media Type, Wrong Charset
 
-Có thể gặp text méo dạng, ký tự `�` hoặc lỗi parse. Khi debug, hãy kiểm tra:
-1. Body được **encode thành byte** bằng charset nào?
-2. Header `Content-Type` của request hoặc response thực tế là gì?
-3. Server/client decode bằng charset nào?
-4. Có lớp nén (`Content-Encoding`), proxy hay biến đổi dữ liệu nào xen vào không?
-5. Có phải dữ liệu đã bị encode/decode **hai lần** không?
+You may encounter garbled text, `�` characters, or parse errors. When debugging, check:
+1. Which charset was used to **encode the body into bytes**?
+2. What is the actual `Content-Type` header on the request or response?
+3. Which charset is the server/client using to decode?
+4. Is there a compression layer (`Content-Encoding`), proxy, or data transformation in between?
+5. Was the data encoded or decoded **twice**?
 
-Dùng byte hex hoặc so sánh `byte[]` trên môi trường test để xác định lỗi thay vì thay header liên tục mà không kiểm tra byte thực.
+Use hex bytes or compare `byte[]` in a test environment to pinpoint the bug rather than repeatedly changing headers without checking the actual bytes.
 
-## 12. Kiểm thử, bảo mật và giới hạn dữ liệu
+## 12. Testing, Security, and Data Limits
 
-### 12.1. Bộ ca kiểm thử nên có
+### 12.1. Test Cases You Should Have
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Text ASCII | Header đúng và byte body trùng mã hóa dự kiến. |
-| Tiếng Việt có dấu | Đếm đúng byte UTF-8; nhận lại đúng ký tự. |
-| Emoji/Unicode ngoài BMP | Không nhầm độ dài `String` với byte hay code point. |
-| Sai charset | Hệ thống phát hiện hoặc xử lý lỗi theo chính sách, không âm thầm ghi dữ liệu méo. |
-| Thiếu/sai `Content-Type` | Ứng dụng phản hồi theo hợp đồng rõ ràng; không giả định status cố định. |
-| JSON sai cú pháp | Parser/validator từ chối, không chỉ dựa vào header. |
-| Form có dấu `+`, `&`, dấu cách | Encode/decode đúng quy tắc `application/x-www-form-urlencoded`. |
-| File nhị phân | Byte được giữ nguyên; không đổi thành `String` tùy ý. |
-| Body lớn | Có giới hạn byte, bộ nhớ, thời gian và khả năng hủy xử lý. |
-| Content coding | Nếu `gzip`, thao tác giải nén đúng lớp, không nhầm `Content-Type`. |
+| ASCII text | Right header and body bytes match expected encoding. |
+| Accented Vietnamese text | Accurate UTF-8 byte count; round-trip characters match. |
+| Emoji / non-BMP Unicode | Do not confuse `String` length with bytes or code points. |
+| Mismatched charset | System detects or handles error per policy instead of silently storing garbled data. |
+| Missing/wrong `Content-Type` | Application responds per clear contract; do not assume a fixed status code. |
+| Malformed JSON | Parser/validator rejects it rather than relying only on the header. |
+| Form with `+`, `&`, spaces | Encodes/decodes properly per `application/x-www-form-urlencoded`. |
+| Binary file | Bytes are preserved untouched; not converted to `String` arbitrarily. |
+| Large body | Enforces byte, memory, time, and cancellation limits. |
+| Content coding | If `gzip`, decompression happens at the right layer without confusing `Content-Type`. |
 
-### 12.2. Không tin Content-Type do phía không tin cậy khai báo
+### 12.2. Never Trust Content-Type Declared by an Untrusted Party
 
-Trong một server nhận upload, `Content-Type: image/png` chỉ là **lời khai metadata** từ client. Nó **không chứng minh** byte body là ảnh PNG hợp lệ và không chứng minh file an toàn. Nếu nghiệp vụ cần kiểm tra loại file, phải xác minh chữ ký/định dạng thực tế, giới hạn dung lượng và dùng parser đáng tin cậy; không dùng duy nhất phần mở rộng tên tệp hoặc header.
+On a server receiving uploads, `Content-Type: image/png` is only a **metadata claim** from the client. It **does not prove** the body bytes are a valid PNG image, nor does it prove the file is safe. If business logic requires checking file types, verify the actual magic bytes/format, enforce size caps, and use trusted parsers; never rely solely on filename extensions or headers.
 
-Khi hiển thị nội dung người dùng cung cấp trên web, `text/html` có thể mang mã script; cần áp dụng output encoding/sanitization và các header/chính sách bảo vệ phù hợp. Đừng biến dữ liệu chưa tin cậy thành HTML chỉ bằng cách đặt header. Nếu server muốn trình duyệt không tự đoán MIME type, có thể cân nhắc `X-Content-Type-Options: nosniff` trong ngữ cảnh response browser phù hợp.
+When displaying user-supplied content on the web, `text/html` can carry scripts; apply output encoding/sanitization and appropriate protective headers/policies. Never turn untrusted data into HTML simply by setting a header. If a server wants browsers not to MIME-sniff, consider `X-Content-Type-Options: nosniff` in appropriate browser response contexts.
 
-### 12.3. Giới hạn bộ nhớ và không log bí mật
+### 12.3. Memory Limits and Never Logging Secrets
 
-`BodyHandlers.ofString()` và `ofByteArray()` có thể đọc toàn bộ body vào bộ nhớ; với endpoint không tin cậy, hãy áp dụng timeout và giới hạn byte, cân nhắc xử lý stream có kiểm soát.
+`BodyHandlers.ofString()` and `ofByteArray()` can read the entire body into memory; for untrusted endpoints, enforce timeouts and byte limits, and consider bounded streaming.
 
-Không ghi log nguyên body chứa mật khẩu, token, cookie, thông tin nhận dạng hoặc dữ liệu riêng tư. Khi kiểm thử cần xem body, dùng payload giả lập không nhạy cảm như ví dụ localhost.
+Never log full bodies containing passwords, tokens, cookies, PII, or private data. When testing requires inspecting bodies, use nonsensitive dummy payloads like the localhost example.
 
-### 12.4. Một lưu ý về charset và bảo mật
+### 12.4. A Note on Charsets and Security
 
-Nếu một lớp bảo vệ kiểm tra text đã decode bằng charset A nhưng thành phần khác lại decode cùng byte theo charset B, hai bên có thể hiểu **khác nội dung**. Thống nhất media type/charset tại ranh giới tin cậy, từ chối input sai encoding khi cần, và luôn kiểm tra cú pháp, giới hạn tài nguyên, quyền truy cập độc lập với header.
+If a security layer inspects text decoded with charset A while another component decodes the same bytes with charset B, the two components can interpret **different content**. Standardize media types/charsets at trust boundaries, reject malformed encodings when needed, and always validate syntax, resource limits, and authorization independently of headers.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Errors and Fixes
 
-| Hiểu nhầm / lỗi | Vì sao sai | Hướng xử lý |
+| Misconception / Error | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ đặt `Content-Type: text/plain; charset=utf-8` là đã gửi UTF-8 | Header không encode body. | Tạo byte bằng `StandardCharsets.UTF_8` trong publisher/encoder. |
-| Nghĩ `String.length()` bằng `Content-Length` | UTF-16 code units khác byte sau mã hóa. | Đếm `getBytes(UTF_8).length` khi cần biết byte. |
-| Gửi JSON nhưng `Content-Type` là form hoặc text | Media type không khớp representation. | Chọn `application/json` và body JSON hợp lệ UTF-8. |
-| Cho rằng JSON phải luôn ghi `charset=utf-8` | RFC 8259 không định nghĩa tham số charset cho `application/json`. | Dùng `application/json`, encode byte UTF-8; tuân hợp đồng đặc thù nếu có. |
-| Gửi form với các dấu `&`/`+` chưa encode | Server có thể hiểu sai cặp trường. | `URLEncoder` cho **từng giá trị form**, không cho toàn bộ URI. |
-| Gửi multipart chỉ bằng cách gắn header | Chưa có boundary và byte body đúng cấu trúc. | Tạo multipart body đúng chuẩn, khớp boundary. |
-| Đọc file nhị phân bằng `new String(bytes)` | Byte không nhất thiết là văn bản. | Dùng `byte[]`, `InputStream` hoặc file API. |
-| Nghĩ `Accept` nói loại body đang gửi | `Accept` mô tả response mong muốn. | Dùng request `Content-Type` cho body gửi. |
-| Nghĩ `Content-Encoding: gzip` là charset | Compression là lớp mã hóa nội dung khác charset. | Xử lý gzip/encoding rồi mới diễn giải định dạng nội dung. |
-| Dùng `BodyHandlers.ofString(UTF_8)` bất chấp response header Latin-1 | Có thể decode sai ký tự. | Theo đặc tả endpoint; dùng `ofString()` nếu muốn theo charset từ response. |
-| Dựa vào status 200 để kết luận body hợp lệ | Status và cú pháp/nội dung là hai lớp kiểm tra. | Kiểm tra status, media type, parse và schema. |
-| Tin vào `Content-Type` của file upload | Header do client khai báo có thể sai/cố ý giả. | Xác minh nội dung thực, kiểm soát loại và kích thước. |
+| Setting `Content-Type: text/plain; charset=utf-8` alone sends UTF-8 | The header does not encode the body. | Produce bytes using `StandardCharsets.UTF_8` in the publisher/encoder. |
+| Thinking `String.length()` equals `Content-Length` | UTF-16 code units differ from encoded byte count. | Measure `getBytes(UTF_8).length` when byte count is needed. |
+| Sending JSON with form or plain text `Content-Type` | Media type does not match representation. | Set `application/json` with a valid UTF-8 JSON body. |
+| Thinking JSON must always specify `charset=utf-8` | RFC 8259 defines no charset parameter for `application/json`. | Use `application/json`, encode UTF-8 bytes; follow custom contracts only if required. |
+| Sending form data with unencoded `&`/`+` | Server may misparse field pairs. | Use `URLEncoder` on **each form value**, not the entire URI. |
+| Sending multipart merely by setting the header | Missing boundary and properly structured body bytes. | Construct a compliant multipart body matching the boundary. |
+| Reading a binary file with `new String(bytes)` | Arbitrary bytes are not necessarily valid text. | Use `byte[]`, `InputStream`, or file APIs. |
+| Thinking `Accept` declares the outgoing body type | `Accept` describes the desired response. | Use request `Content-Type` for the outgoing body. |
+| Thinking `Content-Encoding: gzip` is a charset | Compression is a content coding layer distinct from charset. | Decode gzip/content coding before interpreting the content format. |
+| Calling `BodyHandlers.ofString(UTF_8)` regardless of a Latin-1 response header | Can decode characters incorrectly. | Follow endpoint spec; use `ofString()` to honor the response's charset. |
+| Assuming status 200 proves the body is valid | Status and syntax/content are separate validation layers. | Check status, media type, parsing, and schema. |
+| Trusting `Content-Type` on uploaded files | Client-supplied header may be wrong or spoofed. | Verify actual content, enforce type and size limits. |
 
-## 14. Tự luyện và đáp án
+## 14. Practice Questions and Answers
 
-**Câu 1.** Gửi chuỗi `"Xin chào"` qua UTF-8 nhưng lấy `text.length()` làm chiều dài body có đúng không?
+**Question 1.** When sending `"Xin chào"` in UTF-8, is it correct to use `text.length()` as the body length?
 
-**Đáp án:** Không. Đó là 8 đơn vị `char` UTF-16 nhưng **9 byte UTF-8**. Không tự đặt Content-Length theo `String.length()`.
+**Answer:** No. That is 8 UTF-16 `char` units, but **9 UTF-8 bytes**. Never set `Content-Length` using `String.length()`.
 
-**Câu 2.** Gửi body JSON `{"ok":true}` với `Content-Type: text/plain` có khớp ý nghĩa dữ liệu không?
+**Question 2.** Does sending JSON body `{"ok":true}` with `Content-Type: text/plain` match the payload semantics?
 
-**Đáp án:** Không nếu endpoint yêu cầu JSON. Dùng `Content-Type: application/json`, body đúng cú pháp JSON và byte UTF-8.
+**Answer:** No, if the endpoint expects JSON. Use `Content-Type: application/json`, a syntactically valid JSON body, and UTF-8 bytes.
 
-**Câu 3.** `Accept: application/json` có làm `BodyPublishers.ofString(...)` tạo JSON không?
+**Question 3.** Does `Accept: application/json` cause `BodyPublishers.ofString(...)` to produce JSON?
 
-**Đáp án:** Không. `Accept` là sở thích response. Request body vẫn phải tự được serialize và mô tả bằng `Content-Type` đúng.
+**Answer:** No. `Accept` is a response preference. The request body must still be serialized by your code and described with the right `Content-Type`.
 
-**Câu 4.** Response khai báo `text/plain; charset=ISO-8859-1`. `BodyHandlers.ofString()` và `BodyHandlers.ofString(UTF_8)` có luôn giống nhau không?
+**Question 4.** A response declares `text/plain; charset=ISO-8859-1`. Are `BodyHandlers.ofString()` and `BodyHandlers.ofString(UTF_8)` always equivalent?
 
-**Đáp án:** Không. Overload không tham số chọn charset từ response `Content-Type` (fallback UTF-8 theo API); overload truyền UTF-8 ép decode theo UTF-8.
+**Answer:** No. The no-arg overload selects the charset from the response `Content-Type` (falling back to UTF-8 per the API); the overload passed UTF-8 forces decoding as UTF-8.
 
-**Câu 5.** Muốn gửi form với giá trị `"a+b & c"`, có thể nối thẳng vào chuỗi `"q="+value` không?
+**Question 5.** To send a form value `"a+b & c"`, can you concatenate directly into `"q=" + value`?
 
-**Đáp án:** Không. Dấu cộng, dấu cách và `&` có ý nghĩa đặc biệt trong form. Encode từng giá trị bằng `URLEncoder.encode(value, UTF_8)`.
+**Answer:** No. Plus signs, spaces, and `&` have special meaning in forms. Encode each value using `URLEncoder.encode(value, UTF_8)`.
 
-**Câu 6.** Với file ảnh PNG, có nên dùng `Content-Type: image/png; charset=utf-8` không?
+**Question 6.** For a PNG image file, should you use `Content-Type: image/png; charset=utf-8`?
 
-**Đáp án:** Không. PNG là dữ liệu nhị phân; `charset` không diễn giải PNG. Gửi byte thật và media type `image/png` nếu đúng định dạng.
+**Answer:** No. PNG is binary data; `charset` does not interpret PNGs. Send the actual bytes and media type `image/png` if the format matches.
 
-**Câu 7.** Chỉ thay header thành `multipart/form-data` có khiến body text thành multipart hợp lệ không?
+**Question 7.** Does changing the header alone to `multipart/form-data` make a text body valid multipart?
 
-**Đáp án:** Không. Body phải có cấu trúc nhiều phần và boundary khớp header.
+**Answer:** No. The body must have multi-part structure and boundaries matching the header.
 
-**Câu 8.** Nhận upload có `Content-Type: application/pdf` thì có thể bỏ qua kiểm tra byte/size/filename không?
+**Question 8.** When receiving an upload with `Content-Type: application/pdf`, can you skip byte, size, and filename checks?
 
-**Đáp án:** Không. Header không chứng minh nội dung hợp lệ/an toàn. Kiểm tra định dạng, kích thước, đường dẫn và chính sách lưu trữ.
+**Answer:** No. The header does not prove the content is valid or safe. Validate format, size, path, and storage policies.
 
-**Câu 9.** `Content-Encoding: gzip` và `Content-Type: application/json` có mâu thuẫn không?
+**Question 9.** Do `Content-Encoding: gzip` and `Content-Type: application/json` contradict each other?
 
-**Đáp án:** Không. Dữ liệu được nén gzip nhưng sau giải nén biểu diễn JSON. Đây là hai lớp metadata khác nhau.
+**Answer:** No. The data is gzip-compressed, and after decompression it represents JSON. These are two different layers of metadata.
 
-## 15. Tổng kết và tài liệu chuẩn
+## 15. Summary and Standard References
 
-- **`Content-Type` mô tả định dạng/ý nghĩa của body, không tự chuyển đổi dữ liệu.**
-- **`charset` nói về cách diễn giải byte thành văn bản** khi media type hỗ trợ tham số đó; chọn charset nhất quán ở cả encode và decode.
-- Dùng **UTF-8** tường minh cho văn bản và JSON trao đổi giữa hệ thống; với `application/json`, RFC 8259 **không định nghĩa tham số charset**.
-- `String.length()` không đo số byte HTTP. Chọn `BodyPublishers.ofString(text, UTF_8)` hoặc `getBytes(UTF_8)` để biết byte truyền thực tế.
-- `Content-Type` của request khác `Accept`; `Content-Type` của response lại thuộc body do server gửi. `Content-Encoding` không phải charset.
-- Form dùng quy tắc `application/x-www-form-urlencoded`; multipart cần boundary/body khớp; binary giữ byte nguyên trạng.
-- Trong Java 11, `BodyHandlers.ofString()` giải mã theo charset từ response Content-Type, với fallback UTF-8 khi không có hoặc charset không hỗ trợ; overload có `Charset` dùng charset chỉ định.
-- Khi nhận dữ liệu không tin cậy, **không tin header một cách mù quáng**: kiểm tra status, cấu trúc, encoding, dung lượng và bảo mật.
+- **`Content-Type` describes the body's format/meaning; it does not convert data.**
+- **`charset` specifies how bytes are interpreted as text** when the media type supports that parameter; choose a consistent charset for both encoding and decoding.
+- Use **UTF-8** explicitly for text and JSON exchanged between systems; for `application/json`, RFC 8259 **defines no charset parameter**.
+- `String.length()` does not measure HTTP bytes. Use `BodyPublishers.ofString(text, UTF_8)` or `getBytes(UTF_8)` to know actual transmitted bytes.
+- Request `Content-Type` differs from `Accept`; response `Content-Type` applies to the body sent by the server. `Content-Encoding` is not a charset.
+- Forms use `application/x-www-form-urlencoded` rules; multipart requires matching boundaries and body structure; binary keeps bytes intact.
+- In Java 11, `BodyHandlers.ofString()` decodes using the charset from response `Content-Type`, falling back to UTF-8 when absent or unsupported; the `Charset` overload uses the specified charset.
+- When receiving untrusted data, **never blindly trust headers**: verify status, structure, encoding, size, and security.
 
-Nguồn tham khảo chính thức và còn áp dụng:
+Official references still applicable:
 
-- [Oracle Java SE 11 — HttpRequest và BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
+- [Oracle Java SE 11 — HttpRequest and BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
 - [Oracle Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html).
 - [Oracle Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
 - [Oracle Java SE 11 — StandardCharsets](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/StandardCharsets.html).
 - [RFC 9110 — HTTP Semantics: Content-Type, Content-Encoding, Accept](https://www.rfc-editor.org/rfc/rfc9110.html).
-- [RFC 8259 — JSON encoding và media type application/json](https://www.rfc-editor.org/rfc/rfc8259.html).
+- [RFC 8259 — JSON encoding and application/json media type](https://www.rfc-editor.org/rfc/rfc8259.html).

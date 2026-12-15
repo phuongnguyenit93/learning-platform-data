@@ -1,39 +1,39 @@
-# Đo cấp phát và thời gian trước khi kết luận mapMulti nhanh hơn flatMap
+# Measuring Allocation and Latency Before Concluding mapMulti Is Faster Than flatMap
 
-`Stream.mapMulti` và `flatMap` đều có thể biến một phần tử nguồn thành không, một hoặc nhiều phần tử đầu ra. `mapMulti` thường giúp viết phép mở rộng dữ liệu bằng vòng lặp và Consumer trực tiếp; `flatMap` biểu diễn phép biến đổi bằng một Stream con. Cách viết khác nhau không đủ để kết luận cách nào nhanh hơn hoặc cấp phát ít hơn.
+`Stream.mapMulti` and `flatMap` can both transform a source element into zero, one, or many output elements. `mapMulti` often lets you write data expansion using loops and a Consumer directly; `flatMap` expresses the transformation using a nested Stream. Different syntax alone is not enough to conclude which one is faster or allocates less.
 
-Muốn so sánh có ý nghĩa, hãy đo bằng workload đại diện, giữ ngữ nghĩa hai pipeline tương đương và quan sát cả thời gian lẫn lượng cấp phát. Với microbenchmark trên JVM, `JMH (Java Microbenchmark Harness)` là công cụ phù hợp hơn việc tự đo bằng `System.nanoTime()`.
+For a meaningful comparison, measure with a representative workload, keep the semantics of both pipelines equivalent, and observe both latency and allocation rate. For microbenchmarks on the JVM, `JMH (Java Microbenchmark Harness)` is far more suitable than rolling your own measurements with `System.nanoTime()`.
 
-## 1. Vì sao không thể kết luận chỉ từ hình dạng API?
+## 1. Why Can You Not Conclude from API Shape Alone?
 
-`flatMap` thường tạo Stream con cho mỗi phần tử nguồn. `mapMulti` nhận Consumer để phát kết quả trực tiếp trong mapper. Điều này có thể làm thay đổi chi phí tạo đối tượng và cách pipeline được triển khai.
+`flatMap` typically creates a nested Stream per source element. `mapMulti` receives a Consumer to emit results directly inside the mapper. This can change object-creation overhead and how the pipeline is executed.
 
-Tuy nhiên, hiệu năng thực tế còn phụ thuộc:
+However, actual performance also depends on:
 
-- Số phần tử nguồn.
-- Số phần tử đầu ra từ mỗi phần tử nguồn (fan-out).
-- Logic tạo từng phần tử đầu ra.
-- Kiểu dữ liệu: object Stream hay primitive Stream.
-- Các thao tác trung gian và terminal operation phía sau.
-- JDK, JVM, garbage collector, phần cứng và dữ liệu đầu vào.
-- Khả năng tối ưu của JIT compiler sau warmup.
+- The number of source elements.
+- The number of output elements per source element (fan-out).
+- The logic generating each output element.
+- Data types: object Stream versus primitive Stream.
+- Downstream intermediate and terminal operations.
+- The JDK, JVM, garbage collector, hardware, and input data.
+- JIT compiler optimizations after warmup.
 
-Một pipeline chỉ xây dựng Stream mà không có terminal operation chưa thực hiện phần lớn công việc xử lý dữ liệu. Vì vậy, benchmark phải tiêu thụ kết quả bằng một terminal operation thực tế như `sum()`, `toArray()` hoặc `toList()`.
+A pipeline that merely constructs a Stream without a terminal operation has not performed most of the data processing work. Therefore, the benchmark must consume results with a real terminal operation such as `sum()`, `toArray()`, or `toList()`.
 
-## 2. Dùng JMH thay cho phép đo nanoTime tự viết
+## 2. Use JMH Instead of Hand-Written nanoTime Measurements
 
-Đo thời gian bằng một vòng lặp `System.nanoTime()` dễ bị ảnh hưởng bởi các yếu tố như:
+Timing with a `System.nanoTime()` loop is easily skewed by factors such as:
 
-- JVM chưa warmup và JIT chưa tối ưu mã.
-- Dead-code elimination nếu kết quả không được sử dụng.
-- Garbage collection xảy ra không đều.
-- Chi phí tạo dữ liệu hoặc khởi tạo nằm lẫn trong vùng đo.
-- Tần số CPU, tiến trình nền và tải hệ thống thay đổi.
-- Một lần chạy duy nhất không đại diện cho hiệu năng ổn định.
+- An un-warmed JVM where the JIT has not yet optimized code.
+- Dead-code elimination if results are unused.
+- Uneven garbage collection pauses.
+- Data generation or setup cost mixed into the measured region.
+- Fluctuating CPU frequency, background processes, and system load.
+- A single run not representing steady-state performance.
 
-JMH cung cấp cơ chế benchmark có warmup, measurement iterations, fork JVM và cách tiêu thụ kết quả để giảm các sai lệch phổ biến.
+JMH provides benchmark mechanics with warmup, measurement iterations, JVM forks, and result consumption to reduce common measurement biases.
 
-Có thể tạo project benchmark từ JMH Maven archetype hoặc cấu hình Maven/Gradle tương đương. Với Maven, cần thư viện lõi và annotation processor:
+You can create a benchmark project from the JMH Maven archetype or an equivalent Maven/Gradle setup. With Maven, you need the core library and annotation processor:
 
 ```xml
 <dependencies>
@@ -51,30 +51,30 @@ Có thể tạo project benchmark từ JMH Maven archetype hoặc cấu hình Ma
 </dependencies>
 ```
 
-Khai báo property `jmh.version` bằng một phiên bản JMH ổn định tương thích với JDK và hệ thống build của dự án. Cấu hình đóng gói cần tạo executable benchmark JAR có entry point `org.openjdk.jmh.Main`; project được sinh từ archetype JMH đã thiết lập sẵn phần này.
+Declare the `jmh.version` property with a stable JMH version compatible with your project's JDK and build system. Packaging configuration must produce an executable benchmark JAR with entry point `org.openjdk.jmh.Main`; a project generated from the JMH archetype already has this set up.
 
-## 3. Nguyên tắc giữ hai phép đo tương đương
+## 3. Principles for Keeping Two Measurements Equivalent
 
-Trước khi đo, hãy kiểm tra hai pipeline thực hiện cùng một công việc:
+Before measuring, verify that both pipelines perform the exact same work:
 
-| Yếu tố | Yêu cầu khi so sánh |
+| Factor | Requirement when comparing |
 |---|---|
-| Nguồn | Cùng dữ liệu, cùng thứ tự và cùng số phần tử |
-| Fan-out | Mỗi phần tử nguồn phát cùng số lượng đầu ra |
-| Giá trị | Hai cách tạo ra cùng tập giá trị |
-| Thứ tự | Cùng yêu cầu encounter order |
-| Xử lý lỗi | Cùng chính sách khi đầu vào không hợp lệ |
-| Terminal operation | Cùng phép tiêu thụ và kiểu kết quả |
-| Chế độ chạy | Cùng tuần tự hoặc cùng parallel |
-| Môi trường | Cùng JDK, JVM flags, heap và máy chạy |
+| Source | Same data, same order, and same element count |
+| Fan-out | Each source element emits the same number of outputs |
+| Values | Both produce the exact same set of values |
+| Ordering | Same encounter-order requirement |
+| Error handling | Same policy on invalid input |
+| Terminal operation | Same consumption operation and result type |
+| Execution mode | Both sequential or both parallel |
+| Environment | Same JDK, JVM flags, heap, and machine |
 
-Không so sánh `mapMulti` tuần tự với `flatMap` song song, hoặc một pipeline trả về primitive với pipeline phải boxing thành wrapper. Khi thay đổi nhiều yếu tố cùng lúc, kết quả không cho biết khác biệt đến từ API nào.
+Do not compare sequential `mapMulti` against parallel `flatMap`, or a pipeline returning primitives against one that boxes into wrappers. Changing multiple factors at once prevents telling which API caused the difference.
 
-Cũng cần đo đúng kiểu API đang dùng trong ứng dụng. `Stream<T>.mapMulti` và `Stream<T>.flatMap` là cặp so sánh cho reference Stream; `IntStream.mapMulti` và `IntStream.flatMap` là cặp khác cho primitive Stream.
+Also measure the exact API variant used in your application. `Stream<T>.mapMulti` and `Stream<T>.flatMap` form the comparison pair for reference Streams; `IntStream.mapMulti` and `IntStream.flatMap` form a separate pair for primitive Streams.
 
-## 4. Benchmark reference Stream: mapMulti và flatMap
+## 4. Reference Stream Benchmark: mapMulti vs. flatMap
 
-Ví dụ dưới đây dùng cùng nguồn `List<Integer>`. Với mỗi số, hai pipeline đều phát các giá trị từ `value` đến `value + fanOut - 1`, sau đó tính tổng dưới dạng `long`.
+The example below uses the same `List<Integer>` source. For each number, both pipelines emit values from `value` to `value + fanOut - 1`, then compute the sum as a `long`.
 
 ```java
 import java.util.List;
@@ -138,21 +138,21 @@ public class MapMultiVsFlatMapBenchmark {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `@Setup` tạo dữ liệu ngoài phần đo của từng benchmark invocation.
-- `@Param` chạy cùng benchmark với nhiều fan-out khác nhau.
-- `@Warmup` cho JVM thời gian khởi động và tối ưu mã.
-- `@Measurement` quy định các vòng đo.
-- `@Fork(3)` chạy các fork JVM riêng để giảm ảnh hưởng trạng thái của một tiến trình.
-- Cả hai phương thức trả về tổng kiểu `long` để kết quả được sử dụng.
-- Cả hai pipeline đều kết thúc bằng `mapToLong(...).sum()`.
+- `@Setup` prepares data outside the measured part of each benchmark invocation.
+- `@Param` runs the same benchmark across different fan-out values.
+- `@Warmup` gives the JVM time to warm up and optimize code.
+- `@Measurement` specifies measurement iterations.
+- `@Fork(3)` runs separate JVM forks to reduce state bias from a single process.
+- Both methods return a `long` sum so results are consumed.
+- Both pipelines end with `mapToLong(...).sum()`.
 
-Trong cặp reference Stream này, cả hai đều tạo đầu ra `Integer`. Phép cộng `value + offset` tạo giá trị `int` rồi boxing khi phát qua `Consumer<Integer>` hoặc khi tạo phần tử của Stream con. Phần boxing đó là một phần workload đang được đo, không được bỏ qua khi diễn giải kết quả.
+In this reference Stream pair, both produce `Integer` outputs. The addition `value + offset` creates an `int` that is boxed when emitted via `Consumer<Integer>` or when creating elements of the nested Stream. That boxing is part of the workload being measured and must not be ignored when interpreting results.
 
-## 5. Benchmark primitive Stream riêng biệt
+## 5. Benchmarking Primitive Streams Separately
 
-Nếu ứng dụng thực hiện phép toán số học, hãy đo thêm cặp primitive Stream. Ví dụ dưới đây chuyển cùng nguồn wrapper sang `IntStream` rồi so sánh `flatMap` và `mapMulti` trên kiểu `int`:
+If the application performs numeric arithmetic, also measure the primitive Stream pair. The example below converts the same wrapper source to `IntStream` and compares `flatMap` and `mapMulti` on `int`:
 
 ```java
 @Benchmark
@@ -181,167 +181,166 @@ public long mapMultiPrimitive() {
 }
 ```
 
-Đặt hai phương thức này trong cùng lớp benchmark ở mục trước. Chúng dùng cùng dữ liệu, cùng phép chuyển wrapper sang primitive và cùng terminal operation `asLongStream().sum()`.
+Place these two methods inside the same benchmark class from the previous section. They use the same data, the same wrapper-to-primitive conversion, and the same terminal operation `asLongStream().sum()`.
 
-Trong cặp này, các phần tử đầu ra là `int` và được xử lý trong `IntStream`. Không có boxing đầu ra thành `Integer` trong hợp đồng phần tử của pipeline. Bước `mapToInt(Integer::intValue)` vẫn unbox dữ liệu nguồn vì nguồn ban đầu là `List<Integer>`.
+In this pair, output elements are `int` and processed in `IntStream`. There is no output boxing to `Integer` in the pipeline's element contract. The `mapToInt(Integer::intValue)` step still unboxes source data because the initial source is `List<Integer>`.
 
-Không gộp kết quả reference và primitive thành một kết luận chung. Chúng là hai workload khác nhau và có thể cho thấy trade-off khác nhau.
+Do not merge reference and primitive results into a single blanket conclusion. They are two different workloads and can exhibit different trade-offs.
 
-## 6. Đo lượng cấp phát bằng JMH GC profiler
+## 6. Measuring Allocation with the JMH GC Profiler
 
-Để quan sát lượng cấp phát, chạy benchmark với profiler `gc`:
+To observe allocation rate, run the benchmark with the `gc` profiler:
 
 ```bash
 java -jar target/benchmarks.jar MapMultiVsFlatMapBenchmark -prof gc
 ```
 
-JMH GC profiler cung cấp các chỉ số hữu ích, trong đó:
+The JMH GC profiler provides useful metrics, including:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `gc.alloc.rate.norm` | Lượng cấp phát chuẩn hóa trên mỗi benchmark operation, thường hiển thị bytes/op |
-| `gc.alloc.rate` | Tốc độ cấp phát theo thời gian, thường là MB/sec |
-| `gc.count` | Số lần garbage collection quan sát được |
-| `gc.time` | Tổng thời gian garbage collection được profiler ghi nhận |
+| `gc.alloc.rate.norm` | Normalized allocation per benchmark operation, typically displayed as bytes/op |
+| `gc.alloc.rate` | Allocation rate over time, typically MB/sec |
+| `gc.count` | Observed number of garbage collections |
+| `gc.time` | Total garbage collection time recorded by the profiler |
 
-Khi so sánh lượng cấp phát của hai phương thức, `gc.alloc.rate.norm` thường hữu ích hơn `gc.alloc.rate` vì nó biểu diễn lượng byte trên mỗi operation. Tốc độ cấp phát theo giây còn phụ thuộc benchmark xử lý được bao nhiêu operation trong một giây.
+When comparing allocation between two methods, `gc.alloc.rate.norm` is usually more informative than `gc.alloc.rate` because it shows bytes per operation. Allocation rate per second also depends on how many operations per second the benchmark completes.
 
-Lượng cấp phát đo được bao gồm toàn bộ pipeline và terminal operation trong benchmark. Nó không tự phân loại chính xác bao nhiêu byte đến từ Stream con, wrapper, buffer hoặc phần logic khác. Muốn xác định nguồn cấp phát cụ thể, cần profiling sâu hơn bằng công cụ phù hợp như Java Flight Recorder hoặc profiler allocation.
+Measured allocation covers the entire pipeline and terminal operation in the benchmark. It does not automatically break down how many bytes came from nested Streams, wrappers, buffers, or other logic. To pinpoint exact allocation sources, deeper profiling is needed using tools such as Java Flight Recorder or an allocation profiler.
 
-## 7. Thay đổi fan-out để tìm vùng workload phù hợp
+## 7. Varying Fan-Out to Find the Right Workload Region
 
-Fan-out là số lượng phần tử đầu ra mà một phần tử nguồn tạo ra. Đây là biến quan trọng khi so sánh hai API.
+Fan-out is the number of output elements produced by one source element. It is a key variable when comparing the two APIs.
 
-Ví dụ tham số:
+Parameter example:
 
 ```java
 @Param({"0", "1", "4", "16"})
 public int fanOut;
 ```
 
-Có thể mở rộng dải đo theo workload thực tế, chẳng hạn:
+You can expand the sweep range to match real workloads, such as:
 
-- `0`: mapper không phát kết quả.
-- `1`: mỗi phần tử nguồn tạo đúng một phần tử.
-- `4`: mở rộng thành nhóm nhỏ.
-- `16`: mở rộng thành nhóm lớn hơn.
+- `0`: mapper emits no results.
+- `1`: each source element produces exactly one element.
+- `4`: expansion into small groups.
+- `16`: expansion into larger groups.
 
-Không chọn tham số chỉ để làm một API có lợi thế. Hãy lấy fan-out từ dữ liệu thực tế hoặc các trường hợp biên có ý nghĩa trong ứng dụng.
+Do not pick parameters just to favor one API. Draw fan-out values from realistic data or meaningful edge cases in the application.
 
-Khi fan-out tăng, tổng số phần tử downstream cũng tăng. Cần quan sát cả thời gian và bytes/op để hiểu liệu chi phí đến từ tạo Stream con, boxing, buffer, xử lý Consumer hay terminal operation.
+As fan-out grows, the total number of downstream elements increases as well. Observe both latency and bytes/op to understand whether cost comes from nested Stream creation, boxing, buffers, Consumer handling, or terminal operations.
 
-Nếu ứng dụng có phân bố fan-out không đồng đều, hãy tạo dataset có phân bố tương tự thay vì chỉ dùng một fan-out cố định cho mọi phần tử.
+If the application has an uneven fan-out distribution, build a dataset with a similar distribution rather than using only a single fixed fan-out for every element.
 
-## 8. Chạy benchmark và đọc kết quả
+## 8. Running Benchmarks and Reading Results
 
-Sau khi đóng gói executable JAR, có thể chạy tất cả benchmark trong lớp:
+After packaging the executable JAR, you can run all benchmarks in the class:
 
 ```bash
 java -jar target/benchmarks.jar MapMultiVsFlatMapBenchmark -prof gc
 ```
 
-Hoặc chạy một cặp phương thức cụ thể:
+Or run a specific pair of methods:
 
 ```bash
 java -jar target/benchmarks.jar ".*(flatMapReference|mapMultiReference).*" -prof gc
 ```
 
-Nếu cần chỉ định fan-out:
+If you need to specify fan-out values:
 
 ```bash
 java -jar target/benchmarks.jar MapMultiVsFlatMapBenchmark -p fanOut=0,1,4,16 -prof gc
 ```
 
-JMH sẽ in kết quả thời gian theo đơn vị đã cấu hình, ví dụ `us/op`, cùng các chỉ số profiler nếu bật `-prof gc`.
+JMH prints timing results in the configured unit, such as `us/op`, along with profiler metrics if `-prof gc` is enabled.
 
-Khi đọc bảng kết quả:
+When reading the result table:
 
-1. So sánh hai phương thức trong cùng cặp và cùng giá trị fan-out.
-2. Kiểm tra độ lệch giữa các fork và độ ổn định của các iteration.
-3. Đọc thời gian trung bình cùng sai số/độ phân tán mà JMH báo cáo.
-4. So sánh `gc.alloc.rate.norm` theo bytes/op.
-5. Kiểm tra số lần GC và thời gian GC để hiểu áp lực bộ nhớ.
-6. Lặp lại trên workload và JDK mà ứng dụng thực sự sử dụng.
+1. Compare the two methods within the same pair and at the same fan-out value.
+2. Check variance across forks and stability across iterations.
+3. Read the average time along with the error/dispersion reported by JMH.
+4. Compare `gc.alloc.rate.norm` in bytes/op.
+5. Check GC counts and GC time to understand memory pressure.
+6. Repeat on the workload and JDK that the application actually uses.
 
-Không chỉ nhìn một con số thấp nhất. Nếu chênh lệch nhỏ hơn mức dao động giữa các lần chạy, dữ liệu chưa đủ mạnh để kết luận.
+Do not look at only a single lowest number. If the difference is smaller than the variance across runs, the data is not strong enough to draw a conclusion.
 
-## 9. Những sai lầm làm benchmark mất giá trị
+## 9. Mistakes That Invalidate Benchmarks
 
-**Không có terminal operation.** Stream là lazy; chỉ tạo pipeline không đo đầy đủ việc xử lý phần tử. Hãy tiêu thụ kết quả như ứng dụng thật.
+**No terminal operation.** Streams are lazy; merely building a pipeline does not measure full element processing. Consume results as the real application does.
 
-**Không warmup.** Đo ngay lần đầu có thể phản ánh interpreter hoặc mã chưa được JIT tối ưu. Dùng warmup iterations và nhiều fork.
+**No warmup.** Measuring the very first runs may reflect the interpreter or code not yet optimized by JIT. Use warmup iterations and multiple forks.
 
-**Đo một lần duy nhất.** Một lần chạy có thể bị ảnh hưởng bởi GC, tiến trình nền hoặc trạng thái CPU. Dùng nhiều measurement iterations và fork.
+**Measuring only once.** A single run can be skewed by GC, background processes, or CPU state. Use multiple measurement iterations and forks.
 
-**Kết quả không được sử dụng.** JIT có thể loại bỏ công việc không ảnh hưởng tới kết quả quan sát. Trả về kết quả benchmark hoặc dùng `Blackhole` khi cần.
+**Unused results.** The JIT may eliminate work that does not affect observable output. Return the benchmark result or use `Blackhole` when needed.
 
-**Đưa setup vào vùng đo.** Tạo danh sách hoặc đọc file trong benchmark method nếu đó không phải workload cần đo sẽ làm nhiễu phép so sánh. Tạo dữ liệu cố định trong `@Setup`.
+**Putting setup inside the measured region.** Creating lists or reading files inside the benchmark method when that is not the workload under test distorts the comparison. Prepare fixed data in `@Setup`.
 
-**Hai pipeline không tương đương.** Khác fan-out, kiểu đầu ra, thứ tự hoặc terminal operation sẽ khiến kết quả không còn là so sánh riêng giữa hai API.
+**Non-equivalent pipelines.** Different fan-out, output types, ordering, or terminal operations prevent an isolated comparison between the two APIs.
 
-**Chỉ đo thời gian mà bỏ qua allocation.** Hai pipeline có thể có thời gian gần nhau nhưng áp lực GC khác nhau. Dùng `-prof gc` khi lượng cấp phát là câu hỏi cần trả lời.
+**Measuring time while ignoring allocation.** Two pipelines may have similar latency yet very different GC pressure. Use `-prof gc` when allocation rate is a question that needs answering.
 
-**Chỉ đo allocation mà bỏ qua thời gian.** Ít cấp phát hơn không tự động đồng nghĩa nhanh hơn. Chi phí tính toán, truy cập bộ nhớ và tối ưu JIT vẫn ảnh hưởng thời gian.
+**Measuring allocation while ignoring time.** Fewer allocations do not automatically mean faster execution. Computation cost, memory access, and JIT optimizations still affect latency.
 
-**Trộn sequential và parallel.** Benchmark parallel cần workload đủ lớn và phải được đo như một kịch bản riêng. Không so sánh một pipeline sequential với một pipeline parallel rồi quy kết chênh lệch cho `mapMulti`.
+**Mixing sequential and parallel.** Parallel benchmarks require sufficiently large workloads and must be measured as a separate scenario. Do not compare a sequential pipeline with a parallel pipeline and attribute the difference to `mapMulti`.
 
-**Chỉ chạy trên một JDK.** Hành vi tối ưu hóa có thể thay đổi giữa các phiên bản JVM. Đo trên JDK triển khai thực tế và ghi lại phiên bản dùng cho từng kết quả.
+**Running on only one JDK.** Optimization behavior can change across JVM versions. Measure on the actual deployment JDK and record the version used for each result.
 
-## 10. Khi nào cần profiling sâu hơn?
+## 10. When Is Deeper Profiling Needed?
 
-JMH trả lời câu hỏi phương thức nào có thời gian hoặc lượng cấp phát trung bình thấp hơn trong benchmark đã thiết kế. Nếu cần biết đối tượng nào được cấp phát, call path nào nóng hoặc GC tác động thế nào trong ứng dụng, hãy dùng profiler.
+JMH answers which method has lower average latency or allocation in the designed benchmark. If you need to know which objects are allocated, which call paths are hot, or how GC behaves in the application, use a profiler.
 
-Các lựa chọn phổ biến:
+Common choices:
 
-- **Java Flight Recorder (JFR):** thu thập sự kiện runtime như allocation, GC, CPU và thread với overhead thường thấp khi cấu hình phù hợp.
-- **Java Mission Control (JMC):** phân tích recording JFR để tìm allocation hotspot, CPU hotspot và hành vi GC.
-- **Async-profiler:** lấy mẫu CPU, allocation và một số sự kiện runtime khác khi cần phân tích sâu.
+- **Java Flight Recorder (JFR):** collects runtime events such as allocations, GC, CPU, and threads with typically low overhead when configured appropriately.
+- **Java Mission Control (JMC):** analyzes JFR recordings to locate allocation hotspots, CPU hotspots, and GC behavior.
+- **Async-profiler:** samples CPU, allocations, and several other runtime events when deep analysis is needed.
 
-Profiler cũng có overhead và cách lấy mẫu riêng. Không dùng số liệu từ một phiên profiling có instrumentation nặng để thay thế kết quả benchmark thuần mà không ghi rõ cách đo.
+Profilers also have their own overhead and sampling behavior. Do not substitute numbers from a heavily instrumented profiling session for clean benchmark results without noting how they were measured.
 
-Nên dùng JMH để so sánh có kiểm soát, sau đó dùng profiler để tìm nguyên nhân khi thấy khác biệt có ý nghĩa.
+Use JMH for controlled comparisons, then use a profiler to investigate root causes when a meaningful difference appears.
 
-## 11. Benchmark trên JDK nào?
+## 11. Which JDK Should You Benchmark On?
 
-`mapMulti` được giới thiệu trong Java 16. Khi đánh giá một ứng dụng hiện đại:
+`mapMulti` was introduced in Java 16. When evaluating a modern application:
 
-- Chạy benchmark trên JDK đang dùng để triển khai ứng dụng.
-- Nếu cần so sánh tác động của phiên bản JVM, chạy cùng benchmark trên các JDK mục tiêu bằng cùng dữ liệu và cấu hình tương đương.
-- Ghi rõ phiên bản JDK, JVM flags, GC, CPU, hệ điều hành và phiên bản JMH.
-- Không suy luận hiệu năng của JDK hiện tại từ kết quả cũ trên Java 16.
+- Run benchmarks on the JDK used to deploy the application.
+- If you need to compare JVM version impact, run the same benchmark across target JDKs using the same data and equivalent configurations.
+- Record the JDK version, JVM flags, GC, CPU, OS, and JMH version.
+- Do not extrapolate current JDK performance from old results on Java 16.
 
-Mã benchmark ở trên dùng `List.toList()`, API có từ Java 16. Nếu cần chạy trên JDK cũ hơn, hãy điều chỉnh cách tạo danh sách cho tương thích và ghi nhận thay đổi đó trong cấu hình benchmark.
+The benchmark code above uses `List.toList()` (from `Stream.toList()`), available since Java 16. If you need to run on older JDKs, adjust list creation for compatibility and note that change in the benchmark configuration.
 
-## 12. Quy trình đưa ra kết luận
+## 12. Process for Drawing Conclusions
 
-Có thể dùng quy trình sau trước khi thay `flatMap` bằng `mapMulti` hoặc ngược lại:
+You can follow this process before replacing `flatMap` with `mapMulti` or vice versa:
 
-1. Xác định pipeline thực tế và số lượng đầu ra trên mỗi phần tử.
-2. Viết hai phiên bản có cùng ngữ nghĩa và cùng terminal operation.
-3. Kiểm tra kết quả hai phiên bản tương đương trước khi benchmark.
-4. Dùng JMH với warmup, measurement và nhiều fork.
-5. Đo thời gian và bytes/op bằng GC profiler.
-6. Lặp lại với fan-out và kích thước dữ liệu đại diện.
-7. Chạy trên JDK triển khai thực tế.
-8. Dùng JFR hoặc profiler sâu hơn khi cần tìm nguyên nhân cấp phát và CPU.
-9. Chỉ kết luận khi chênh lệch ổn định và đủ lớn để có ý nghĩa với ứng dụng.
+1. Identify the real pipeline and the output count per element.
+2. Write two versions with identical semantics and the same terminal operation.
+3. Verify both versions produce equivalent results before benchmarking.
+4. Use JMH with warmup, measurement iterations, and multiple forks.
+5. Measure latency and bytes/op using the GC profiler.
+6. Repeat with representative fan-out values and data sizes.
+7. Run on the actual deployment JDK.
+8. Use JFR or a deeper profiler when you need to find allocation and CPU causes.
+9. Conclude only when differences are stable and large enough to matter to the application.
 
-Nếu hai phương thức có kết quả gần nhau trong sai số đo, hãy ưu tiên cách viết dễ đọc và phù hợp với hình dạng dữ liệu. Nếu một phương thức giảm cấp phát nhưng không cải thiện thời gian, cân nhắc xem áp lực GC có phải vấn đề thực tế của ứng dụng hay không.
+If the two methods perform closely within measurement noise, prefer the style that is easier to read and fits the shape of the data. If one method reduces allocations without improving latency, assess whether GC pressure is actually a real issue for the application.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Không thể kết luận `mapMulti` nhanh hơn `flatMap` chỉ từ hình dạng API.
-- Dùng JMH thay cho một vòng lặp `System.nanoTime()` tự viết.
-- Benchmark phải có terminal operation để pipeline thực sự xử lý dữ liệu.
-- Hai pipeline cần cùng nguồn, fan-out, giá trị, thứ tự, kiểu dữ liệu và terminal operation.
-- Đo reference Stream và primitive Stream thành các cặp riêng.
-- Dùng warmup, measurement iterations và nhiều fork để giảm sai lệch.
-- Dùng `-prof gc` và đọc `gc.alloc.rate.norm` để so sánh bytes/op.
-- Allocation profiler đo toàn bộ benchmark operation, không tự quy allocation cho riêng `mapMulti` hay `flatMap`.
-- Thử nhiều fan-out và dữ liệu có phân bố gần workload thực tế.
-- Ghi lại JDK, JVM flags, GC, phần cứng và phiên bản JMH.
-- Dùng JFR hoặc profiler sâu hơn khi cần tìm nguyên nhân.
-- Chỉ kết luận từ kết quả ổn định trên môi trường triển khai mục tiêu.
+- You cannot conclude `mapMulti` is faster than `flatMap` from API shape alone.
+- Use JMH instead of a hand-written `System.nanoTime()` loop.
+- Benchmarks must include a terminal operation so the pipeline actually processes data.
+- Both pipelines must share the same source, fan-out, values, order, data types, and terminal operation.
+- Measure reference Streams and primitive Streams as separate pairs.
+- Use warmup, measurement iterations, and multiple forks to reduce variance.
+- Use `-prof gc` and inspect `gc.alloc.rate.norm` to compare bytes/op.
+- The allocation profiler measures the entire benchmark operation, not `mapMulti` or `flatMap` alone.
+- Test multiple fan-out values and datasets matching real workload distributions.
+- Record JDK, JVM flags, GC, hardware, and JMH version.
+- Use JFR or deeper profilers when investigating root causes.
+- Draw conclusions only from stable results on the target deployment environment.
 
-`mapMulti` có thể là cách biểu đạt phù hợp cho mapper phát nhiều kết quả trực tiếp, còn `flatMap` phù hợp khi phép biến đổi tự nhiên tạo Stream con. Đo thời gian và allocation bằng JMH trên workload tương đương sẽ cho cơ sở thực tế để chọn API, thay vì giả định một phương thức luôn nhanh hơn.
-
+`mapMulti` can be a fitting expression for mappers that emit multiple results directly, while `flatMap` fits when transformations naturally produce nested Streams. Measuring latency and allocation with JMH on equivalent workloads gives you empirical grounds for choosing an API rather than assuming one method is always faster.

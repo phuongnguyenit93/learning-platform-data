@@ -1,118 +1,118 @@
-# Xử lý nguồn dữ liệu kết thúc hoặc lỗi I/O với JFR EventStream
+# Handling Data Source Completion or I/O Errors with JFR EventStream
 
-## 1. Bài toán cần giải quyết
+## 1. Problem to Solve
 
-`jdk.jfr.consumer.EventStream` cho phép chương trình Java xử lý **luồng sự kiện Java Flight Recorder (JFR)** thông qua callback. Luồng có thể đọc từ tệp recording `.jfr` đã hoàn tất hoặc theo dõi **JFR repository** có sự kiện tiếp tục xuất hiện. Khi xây dựng một consumer thực tế, ngoài việc đọc `onEvent(...)`, phải trả lời ba câu hỏi:
+`jdk.jfr.consumer.EventStream` allows a Java program to process a **Java Flight Recorder (JFR) event stream** through callbacks. A stream can read from a completed `.jfr` recording file or monitor a **JFR repository** where new events continue to arrive. When building a real consumer, beyond reading `onEvent(...)`, you must answer three questions:
 
-1. **Nguồn kết thúc bình thường:** Khi đã đọc hết tệp, chương trình làm thế nào biết stream đóng và hoàn tất phần tổng hợp?
-2. **Nguồn không mở được hoặc gặp lỗi I/O:** Lỗi phát sinh ở lúc `openFile(...)`, khi đang xử lý hay từ callback? Bắt và báo cáo ra sao?
-3. **Dừng chủ động hoặc dừng bất thường:** `close()`, `onClose(...)`, `startAsync()` và `awaitTermination(...)` phối hợp thế nào để không treo thread hoặc tuyên bố sai là xử lý thành công?
+1. **Source finishes normally:** Once the end of a file is reached, how does the program know the stream closed and finish its aggregation?
+2. **Source fails to open or hits an I/O error:** Does the error happen during `openFile(...)`, during processing, or inside a callback? How should it be caught and reported?
+3. **Explicit stop or abnormal termination:** How do `close()`, `onClose(...)`, `startAsync()`, and `awaitTermination(...)` work together so threads do not hang or falsely report success?
 
-Đây không chỉ là vấn đề cú pháp. Một consumer phân tích sự cố có thể đọc thiếu dữ liệu vì tệp hỏng, file chưa hoàn tất, process bị dừng hoặc callback ném exception; nếu mọi trường hợp đều được báo “đã đọc xong thành công”, kết quả thống kê có thể gây hiểu lầm.
+This is not merely a syntax question. An incident-analysis consumer may miss data because a file is corrupt, incomplete, the process was stopped, or a callback threw an exception; if every case is reported as “finished reading successfully,” summary metrics can be misleading.
 
-**Tính hiện hành:** JFR Event Streaming được giới thiệu chính thức ở **Java 14 (JEP 349)**. `EventStream` thuộc module `jdk.jfr`, package `jdk.jfr.consumer` và vẫn có trong các JDK hiện đại. Các ví dụ ở đây sử dụng **Java 17+**, API chuẩn đang được hỗ trợ, **không dùng API preview hay cách thiết lập JFR cũ đã lỗi thời**.
+**Currency:** JFR Event Streaming was officially introduced in **Java 14 (JEP 349)**. `EventStream` belongs to module `jdk.jfr`, package `jdk.jfr.consumer`, and remains available in modern JDKs. The examples here use **Java 17+**, standard supported APIs, **without preview APIs or deprecated JFR setups**.
 
-Mục tiêu sau bài:
-- Phân biệt **EOF bình thường**, **đóng stream**, **I/O error** và **lỗi callback**.
-- Dùng đúng `onEvent`, `onClose`, `onError`, `start`, `startAsync`, `awaitTermination` và `close`.
-- Bắt `IOException` khi mở nguồn **ngay bên ngoài `openFile(...)`**, không chỉ trông chờ `onError`.
-- Biết cách ghi nhận trạng thái xử lý một cách trung thực, nhất là khi làm bất đồng bộ.
-- Chạy được một chương trình tạo tệp JFR rồi đọc hết tệp, thử tệp không tồn tại, mô phỏng lỗi callback và xác nhận stream đóng.
+Goals after this lesson:
+- Distinguish **normal EOF**, **stream closing**, **I/O error**, and **callback error**.
+- Use `onEvent`, `onClose`, `onError`, `start`, `startAsync`, `awaitTermination`, and `close` properly.
+- Catch `IOException` when opening the source **directly around `openFile(...)`**, rather than relying solely on `onError`.
+- Record processing status honestly, especially when running asynchronously.
+- Run a program that creates a JFR file, reads it completely, tests a missing file, simulates a callback error, and verifies stream closure.
 
-## 2. Chọn đúng loại nguồn: file, repository hay recording mới
+## 2. Choosing the Right Source Type: File, Repository, or New Recording
 
-`EventStream` là interface; bạn lấy stream qua factory chuẩn, không cần tự implement interface.
+`EventStream` is an interface; you obtain a stream via standard factories without implementing the interface yourself.
 
-| Cách tạo nguồn | Dùng khi nào? | Đặc điểm kết thúc |
+| Source Factory | When to Use | Termination Characteristics |
 | --- | --- | --- |
-| `EventStream.openFile(Path)` | Đọc một tệp `.jfr` đã có | **Hữu hạn**: khi xử lý hết nội dung tệp, luồng kết thúc và tự đóng |
-| `EventStream.openRepository()` | Theo dõi repository JFR của JVM hiện tại | Có thể **liên tục** nhận các đợt sự kiện; thông thường cần chủ động `close()` hoặc giới hạn thời gian |
-| `EventStream.openRepository(Path)` | Theo dõi một disk repository được phép truy cập | Có thể liên tục; phải xử lý lỗi truy cập repository và việc nguồn dừng |
-| `new RecordingStream()` | Muốn **vừa tạo recording vừa stream events** trong JVM | Là một implementation của `EventStream` có khả năng quản lý recording; dừng/đóng theo vòng đời ứng dụng |
+| `EventStream.openFile(Path)` | Reading an existing `.jfr` file | **Finite**: once file contents are processed, the stream ends and closes automatically |
+| `EventStream.openRepository()` | Monitoring the current JVM's JFR repository | Can **continuously** receive event batches; typically requires explicit `close()` or a time bound |
+| `EventStream.openRepository(Path)` | Monitoring an accessible disk repository | Can be continuous; must handle repository access errors and source shutdown |
+| `new RecordingStream()` | Wanting to **both create a recording and stream events** in the JVM | An implementation of `EventStream` capable of managing a recording; stops/closes per application lifecycle |
 
-Điểm khác biệt quan trọng:
+Important distinctions:
 
-- `openFile` khởi đầu từ **sự kiện đầu tiên trong tệp** theo mặc định.
-- `openRepository` theo mặc định bắt đầu từ **sự kiện được flush kế tiếp**, không tự động đọc toàn bộ quá khứ trong repository.
-- `EventStream.openRepository()` **không đồng nghĩa khởi động một recording mới**. Nếu cần stream đồng thời quản lý recording, `RecordingStream` phù hợp hơn.
-- `EventStream` không đảm bảo mọi event type đều được bật, được giữ lại hoặc xuất hiện đúng một lần. Điều này phụ thuộc recording và cơ chế flush/retention.
+- `openFile` starts from the **first event in the file** by default.
+- `openRepository` starts by default from the **next flushed event**, without automatically reading the entire repository history.
+- `EventStream.openRepository()` **does not mean starting a new recording**. If you want to stream while managing a recording, `RecordingStream` is more suitable.
+- `EventStream` does not guarantee that every event type is enabled, retained, or delivered once. That depends on the recording and flush/retention mechanisms.
 
-Vì hai loại nguồn có vòng đời khác nhau, **đừng chờ `start()` của một repository liên tục tự trả về như cách đọc tệp hữu hạn**, nếu chưa có thời điểm kết thúc hoặc cơ chế đóng rõ ràng.
+Because the two source types have different lifecycles, **do not expect `start()` on a continuous repository to return on its own like reading a finite file** unless an end time or explicit close mechanism is configured.
 
-## 3. Vòng đời EventStream
+## 3. EventStream Lifecycle
 
-Luồng đơn giản cho tệp hữu hạn:
+Simple flow for a finite file:
 
 ~~~text
 openFile(file)
     |
     v
-Tạo stream; đăng ký callback onEvent/onError/onClose
+Create stream; register callbacks onEvent/onError/onClose
     |
     v
-start()  -- đọc event, thực hiện callbacks trên thread hiện tại
+start()  -- reads events, invokes callbacks on the current thread
     |
-    +-- đọc hết tệp (kết thúc bình thường)
+    +-- finishes reading file (normal completion)
     |          |
     |          v
-    |       Stream tự đóng -> onClose chạy
+    |       Stream auto-closes -> onClose runs
     |
-    +-- phát sinh exception trong action
+    +-- exception thrown in action
     |          |
     |          v
-    |       onError nhận Throwable (nếu được đăng ký)
-    |       Không tự suy ra toàn bộ stream đã thất bại hay vẫn an toàn
+    |       onError receives Throwable (if registered)
+    |       Do not assume the whole stream failed or remained safe
     |
-    +-- ứng dụng / hệ thống gọi close()
+    +-- application / system calls close()
                |
                v
-            Stream dừng, onClose chạy
+            Stream stops, onClose runs
                |
                v
-   Sau start(): kiểm tra lỗi và trạng thái, phát hành kết quả
+   After start(): inspect errors and status, publish results
 ~~~
 
-**Điểm mấu chốt:** `onClose()` cho biết **stream đã đóng**, không cho biết **vì sao** nó đóng. Những nguyên nhân có thể là:
-- Đọc hết một tệp hữu hạn.
-- Ứng dụng gọi `close()`.
-- Hết giới hạn thời gian đặt bằng `setEndTime(...)`.
-- Nguồn/JVM theo dõi kết thúc hoặc một tình huống bất thường khiến stream tự đóng.
+**Key point:** `onClose()` tells you **the stream closed**, not **why** it closed. Possible causes include:
+- Finishing a finite file.
+- The application calling `close()`.
+- Reaching the time limit set via `setEndTime(...)`.
+- The monitored source/JVM ending or an abnormal condition causing the stream to close.
 
-Do đó **`onClose` không phải `onSuccess`**. Không nên cập nhật một job là “thành công” chỉ vì callback này được gọi. Cần có thêm thông tin lỗi, yêu cầu xử lý, kiểu nguồn và lý do dừng.
+Therefore, **`onClose` is not `onSuccess`**. Do not mark a job as “succeeded” merely because this callback ran. You need error status, processing requirements, source type, and stop reason.
 
-### 3.1. Điều gì được đảm bảo về đóng tài nguyên?
+### 3.1. What Is Guaranteed About Resource Closing?
 
-`EventStream` extends `AutoCloseable`, nên dùng **try-with-resources**:
+`EventStream` extends `AutoCloseable`, so use **try-with-resources**:
 
 ~~~java
 try (EventStream stream = EventStream.openFile(path)) {
     stream.onEvent("my.Event", event -> {
-        // Xử lý event.
+        // Process event.
     });
     stream.start();
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần khai báo `path` và các import. Dù `start()` hoàn tất bình thường hay rời khối do lỗi, `try-with-resources` vẫn gọi `close()` để giải phóng tài nguyên. Việc gọi `close()` lặp lại trên stream đã đóng **không có tác dụng phụ thêm** theo hợp đồng.
+This is an **illustrative snippet**, requiring `path` declaration and imports. Whether `start()` finishes normally or exits the block via an exception, `try-with-resources` calls `close()` to release resources. Calling `close()` repeatedly on an already closed stream **has no additional side effects** per the contract.
 
-**Không suy diễn** rằng `close()` sẽ chờ mọi callback bất đồng bộ hoàn tất: tài liệu API nêu rõ `close()` có thể dừng ngay hoặc sau một lần flush kế tiếp và **không bảo đảm tất cả registered actions hoàn tất trước khi nó trả về**. Khi cần phối hợp thread, phải thiết kế cơ chế chờ hoặc trạng thái riêng.
+**Do not assume** that `close()` waits for all asynchronous callbacks to finish: the API documentation explicitly states `close()` may stop immediately or after the next flush and **does not guarantee all registered actions have completed before it returns**. When thread coordination is required, design explicit waiting or state tracking.
 
-## 4. Các callback cần dùng đúng vai trò
+## 4. Callbacks Used in Their Proper Roles
 
-| API | Khi nào có ích? | Cẩn trọng |
+| API | When Is It Useful? | Caution |
 | --- | --- | --- |
-| `onEvent(String, Consumer<RecordedEvent>)` | Xử lý event của một loại được chỉ định | Callback có thể ném exception; tránh xử lý quá nặng làm chậm consumer |
-| `onEvent(Consumer<RecordedEvent>)` | Nhận mọi event được stream giao | Có thể tạo overhead cao nếu chỉ cần một vài loại |
-| `onFlush(Runnable)` | Đưa số đếm/tổng hợp sau một batch sang hệ thống khác | Flush **không** đồng nghĩa EOF hoặc thành công của cả luồng |
-| `onError(Consumer<Throwable>)` | Nhận thông báo khi có exception trong quá trình stream/callback | Handler **không được để tự ném exception**; tài liệu mô tả kết quả là không xác định nếu error handler tự lỗi |
-| `onClose(Runnable)` | Phát tín hiệu rằng stream đã đóng | Callback có thể xảy ra khi EOF, đóng thủ công hoặc bất thường |
-| `start()` | Bắt đầu xử lý trong **thread gọi hàm** | Có thể block cho đến khi nguồn kết thúc/đóng |
-| `startAsync()` | Bắt đầu xử lý trên **một thread khác** | Caller cần phối hợp bằng callback, trạng thái chia sẻ và/hoặc `awaitTermination` |
-| `awaitTermination()` | Chờ hành động hoàn thành hoặc stream đóng/interrupt | Có thể chờ vô hạn nếu stream liên tục và không có ai đóng |
-| `awaitTermination(Duration)` | Chờ tối đa một khoảng thời gian | Trả về `void`; chỉ hàm trả về **không chứng minh xử lý đã kết thúc** |
-| `close()` | Dừng và giải phóng tài nguyên | Không bảo đảm mọi action đã chạy xong trước khi trả về |
+| `onEvent(String, Consumer<RecordedEvent>)` | Handles events of a specified type | Callback may throw exceptions; avoid heavy work that slows the consumer |
+| `onEvent(Consumer<RecordedEvent>)` | Receives every event delivered by the stream | Can cause high overhead if only a few types are needed |
+| `onFlush(Runnable)` | Pushes per-batch counts/aggregates to another system | Flush **does not** mean EOF or overall stream success |
+| `onError(Consumer<Throwable>)` | Receives notifications when exceptions occur in stream/callbacks | Handler **must not throw an exception itself**; docs state behavior is undefined if an error handler throws |
+| `onClose(Runnable)` | Signals that the stream has closed | Can fire on EOF, manual close, or abnormal conditions |
+| `start()` | Begins processing on the **calling thread** | May block until the source ends/closes |
+| `startAsync()` | Begins processing on **another thread** | Caller must coordinate via callbacks, shared state, and/or `awaitTermination` |
+| `awaitTermination()` | Waits for actions to finish or stream close/interrupt | May wait forever if the stream is continuous and nobody closes it |
+| `awaitTermination(Duration)` | Waits up to a bounded duration | Returns `void`; merely returning **does not prove processing finished** |
+| `close()` | Stops and releases resources | Does not guarantee all actions finished before returning |
 
-### 4.1. Đăng ký handler trước khi bắt đầu
+### 4.1. Register Handlers Before Starting
 
 ~~~java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -127,17 +127,17 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-Đây là đoạn minh họa cần tệp recording `file` và đúng event type. Đăng ký handler trước `start()`/`startAsync()` giúp tránh bỏ lỡ các event hoặc kết thúc sớm trước khi handler sẵn sàng.
+This is an illustrative snippet requiring a `file` recording and matching event type. Registering handlers before `start()`/`startAsync()` prevents missing events or exiting before handlers are ready.
 
-### 4.2. Nhiều error handlers được phép
+### 4.2. Multiple Error Handlers Are Allowed
 
-Có thể đăng ký nhiều `onError` callbacks; theo tài liệu, chúng được gọi theo thứ tự đăng ký. Nếu **không** đăng ký `onError`, hành vi mặc định là in exception và stack trace ra `System.err`. Khi đã đăng ký handler, bạn **thay thế hành vi mặc định**; nếu chỉ tăng counter nhưng không log lỗi, nguyên nhân có thể mất khỏi log.
+You can register multiple `onError` callbacks; according to the documentation, they are invoked in registration order. If you **do not** register `onError`, the default behavior prints the exception and stack trace to `System.err`. Once you register a handler, you **replace the default behavior**; if you only increment a counter without logging the error, the cause may disappear from logs.
 
-**Cách thực tế:** Trong `onError`, ghi logger có traceback, tăng counter lỗi và đánh dấu kết quả không đáng tin cậy. Không ném exception mới từ chính handler, bởi hợp đồng API không định nghĩa hành vi khi handler lỗi.
+**Practical approach:** Inside `onError`, log with a traceback, increment an error counter, and mark the result untrustworthy. Do not throw a new exception from the handler itself, because the API contract leaves behavior undefined when an error handler fails.
 
-## 5. Nguồn tệp kết thúc bình thường (EOF)
+## 5. Normal File Source Completion (EOF)
 
-Với tệp `.jfr` hữu hạn:
+For a finite `.jfr` file:
 
 ~~~java
 AtomicInteger seen = new AtomicInteger();
@@ -146,40 +146,40 @@ AtomicBoolean closed = new AtomicBoolean();
 try (EventStream stream = EventStream.openFile(path)) {
     stream.onEvent("com.example.Request", event -> seen.incrementAndGet());
     stream.onClose(() -> closed.set(true));
-    stream.start(); // Xử lý trong thread hiện tại.
+    stream.start(); // Processes on the current thread.
 }
 System.out.println("events=" + seen.get());
 System.out.println("closed=" + closed.get());
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.util.concurrent.atomic.*`, `jdk.jfr.consumer.EventStream` và biến `path`. Nếu tệp được mở thành công và không có lỗi bất thường, `start()` chạy đến cuối luồng; stream tự đóng và `onClose` được gọi.
+This is an **illustrative snippet**, requiring `import java.util.concurrent.atomic.*`, `jdk.jfr.consumer.EventStream`, and a `path` variable. If the file opens successfully and no abnormal errors occur, `start()` runs to the end of the stream; the stream closes automatically and `onClose` is invoked.
 
-**Không nhầm EOF với I/O exception.** Đọc hết các event trong một tệp JFR hợp lệ là **trạng thái bình thường**, không cần ném lỗi hoặc tự tạo lỗi “hết dữ liệu”.
+**Do not confuse EOF with an I/O exception.** Reaching the end of events in a valid JFR file is the **normal state**; do not throw an error or manufacture an “out of data” failure.
 
-### 5.1. Mốc “đã đọc hết” chưa đủ để biết có xử lý đầy đủ hay không
+### 5.1. Having “Read to the End” Is Not Enough to Know Processing Was Complete
 
-`onClose` đúng + `seen == 0` không nhất thiết là lỗi. Có thể:
-- Tệp không chứa event type đang theo dõi.
-- Event type không được bật khi ghi recording.
-- Không có sự kiện thuộc khoảng thời gian chọn.
-- Các callback chỉ đăng ký một tên event không tồn tại trong tệp.
+`closed == true` + `seen == 0` is not necessarily an error. Possible reasons:
+- The file does not contain the monitored event type.
+- The event type was not enabled when recording.
+- No events fell within the selected time range.
+- Callbacks registered an event name that does not exist in the file.
 
-Nếu bài toán yêu cầu tối thiểu một event, hãy đặt **điều kiện nghiệp vụ riêng** sau khi kết thúc, ví dụ `if (seen.get() == 0) throw new IllegalStateException("No required events");`. Đây là validation của ứng dụng, không phải đặc tính EOF của EventStream.
+If the problem requires at least one event, enforce an **explicit business validation** after completion, such as `if (seen.get() == 0) throw new IllegalStateException("No required events");`. That is application validation, not an EOF property of `EventStream`.
 
-### 5.2. Phân biệt đọc hết tệp với đóng trước hạn
+### 5.2. Distinguishing Full File Read from Early Close
 
-Nếu một thread khác gọi `close()` giữa chừng, `onClose` cũng chạy nhưng có thể chưa xử lý mọi event. Muốn phân biệt phải theo dõi **ý định hủy** hoặc **trạng thái thực thi** ở tầng ứng dụng, thay vì dựa vào một boolean `closed` duy nhất.
+If another thread calls `close()` mid-stream, `onClose` still runs even though not all events may have been processed. To distinguish them, track **cancellation intent** or **execution state** at the application layer rather than relying on a single `closed` boolean.
 
-Trong một batch, các event được phát theo thứ tự thời gian kết thúc, nhưng thứ tự giữa các batch có thể không tạo ra một thứ tự toàn cục chính xác tuyệt đối. Khi làm tổng hợp phức tạp, đừng ngầm coi callback cuối cùng luôn là event có timestamp lớn nhất trong recording.
+Within a batch, events are delivered in end-time order, but ordering across batches may not form a strict global chronological sequence. For complex aggregations, do not silently assume the final callback always carries the largest timestamp in the recording.
 
-## 6. I/O lỗi ngay lúc mở nguồn: bắt `IOException` bên ngoài
+## 6. I/O Errors Right at Open Time: Catch `IOException` Outside
 
-`EventStream.openFile(Path)` và `openRepository(...)` có thể ném **`IOException`**, ví dụ:
-- Không có tệp hoặc đường dẫn không thể mở.
-- Không thể truy cập source/repository.
-- Lỗi I/O khi đọc dữ liệu hoặc mở cấu trúc recording.
+`EventStream.openFile(Path)` and `openRepository(...)` can throw **`IOException`**, for example:
+- File does not exist or path cannot be opened.
+- Source or repository cannot be accessed.
+- I/O error reading data or opening the recording structure.
 
-Nếu `openFile(...)` thất bại, **đối tượng EventStream chưa được trả về**, nên `onError` hay `onClose` của stream đó **chưa thể được đăng ký**. Vì vậy chỉ đăng ký `onError` bên trong `try` là chưa đủ.
+If `openFile(...)` fails, **no `EventStream` object is returned**, so `onError` or `onClose` on that stream **could not be registered yet**. Therefore, registering `onError` inside `try` alone is insufficient.
 
 ~~~java
 import java.io.IOException;
@@ -190,7 +190,7 @@ class ReadFileSafely {
     static void consume(Path file) {
         try (EventStream stream = EventStream.openFile(file)) {
             stream.onEvent(event -> {
-                // Xử lý event.
+                // Process event.
             });
             stream.onError(error -> {
                 System.err.println("during streaming: " + error);
@@ -203,23 +203,23 @@ class ReadFileSafely {
 }
 ~~~
 
-Đây là **kiểu Java minh họa hoàn chỉnh về cú pháp**, nhưng không có `main`. Lưu ý: một lỗi I/O có thể xuất hiện ở các giai đoạn khác nhau và cách chuyển lỗi qua callback hay exception phụ thuộc hoàn cảnh/implementation. Đoạn code chủ động xử lý **cả đường throw của factory** và **đường báo lỗi của stream**.
+This is **syntactically complete illustrative Java**, without a `main` method. Note that an I/O error can surface at different stages, and whether it arrives via callback or thrown exception depends on context/implementation. The snippet proactively handles **both the factory throw path** and **the stream error-reporting path**.
 
-### 6.1. Không dựa vào lớp con chính xác của `IOException`
+### 6.1. Do Not Rely on an Exact `IOException` Subclass
 
-Với tệp không tồn tại, một JDK có thể ném `FileNotFoundException` (là subtype của `IOException`). Thay vì viết logic chỉ bắt `FileNotFoundException` rồi bỏ qua các lỗi khác, **bắt `IOException`** theo hợp đồng API và ghi đầy đủ cause/path trong log bảo mật.
+For a missing file, a JDK may throw `FileNotFoundException` (a subtype of `IOException`). Instead of catching only `FileNotFoundException` and missing other failures, **catch `IOException`** per the API contract and record the full cause/path in secure logs.
 
-Không công bố những đường dẫn nội bộ nhạy cảm, token hoặc dữ liệu cá nhân trong thông báo lỗi trả cho người dùng cuối; có thể đưa chẩn đoán chi tiết vào log nội bộ và trả mã lỗi an toàn.
+Do not expose sensitive internal paths, tokens, or personal data in error messages returned to end users; log detailed diagnostics internally and return safe error codes externally.
 
-### 6.2. Lỗi khi đọc/giải mã nguồn sau khi stream đã mở
+### 6.2. Errors Reading/Decoding the Source After the Stream Opens
 
-Nếu dữ liệu `.jfr` bị hỏng, không còn đủ quyền, ổ đĩa gặp vấn đề hoặc repository biến mất, nguồn có thể không cung cấp được các event tiếp theo. `onError` là nơi xử lý **exception được stream báo**; sau khi nhận bất kỳ lỗi nào, hãy đánh dấu kết quả **incomplete/failed** theo hợp đồng job, đừng gộp nó vào “EOF thành công” chỉ vì `onClose` được gọi sau đó.
+If `.jfr` data is corrupt, permissions are revoked, disk errors occur, or the repository disappears, the source may fail to provide further events. `onError` handles **exceptions reported by the stream**; after receiving any error, mark the result **incomplete/failed** per job contracts rather than lumping it into “successful EOF” merely because `onClose` fires afterwards.
 
-**Quan trọng:** `onError` cũng nhận lỗi từ **callback của chính bạn**; do đó không được kết luận mọi `Throwable` do `onError` nhận đều là `IOException`. Nếu cần phân loại, xem loại exception và stack trace. Những lỗi nghiêm trọng có thể cần chính sách ngừng job/alert riêng; không giả định stream tiếp tục hay dừng đúng một cách trên mọi implementation.
+**Important:** `onError` also receives errors from **your own callbacks**; therefore, do not assume every `Throwable` received by `onError` is an `IOException`. Inspect the exception type and stack trace when classifying. Critical errors may require job-abort or alerting policies; do not assume the stream continues or stops identically across all implementations.
 
-## 7. Lỗi từ callback không phải lỗi I/O nguồn
+## 7. Callback Errors Are Not Source I/O Errors
 
-Xét:
+Consider:
 
 ~~~java
 stream.onEvent("lesson.FlowEvent", event -> {
@@ -230,62 +230,62 @@ stream.onEvent("lesson.FlowEvent", event -> {
 stream.onError(error -> System.err.println(error));
 ~~~
 
-Đây là **đoạn minh họa** với stream đang được tạo đúng trước khi chạy. Ở đây tệp vẫn có thể hoàn toàn hợp lệ; **code xử lý event** cố tình ném `IllegalStateException`. `onError` nhận exception đó theo API.
+This is an **illustrative snippet** with a properly created stream before starting. Here the file may be completely valid; **event-handling code** intentionally throws `IllegalStateException`. `onError` receives that exception per the API.
 
-Tình huống này khác với:
-- `openFile(missingFile)` ném `IOException` trước khi có stream.
-- `onClose` chạy do đã đọc hết tệp.
-- `close()` chạy theo yêu cầu dừng.
+This differs from:
+- `openFile(missingFile)` throwing `IOException` before a stream exists.
+- `onClose` running after reading the whole file.
+- `close()` running on a stop request.
 
-Một ứng dụng thực tế cần **phân loại và theo dõi riêng**:
-- `SOURCE_OPEN_ERROR`: không mở được nguồn.
-- `STREAM_ERROR`: xử lý luồng gặp lỗi bất ngờ.
-- `HANDLER_ERROR`: logic xử lý event lỗi (nếu nhận diện được).
-- `CANCELLED`: dừng theo yêu cầu.
-- `COMPLETED`: hoàn tất theo điều kiện thành công của job.
+A real application should **classify and track separately**:
+- `SOURCE_OPEN_ERROR`: failed to open source.
+- `STREAM_ERROR`: stream processing hit an unexpected error.
+- `HANDLER_ERROR`: event-processing logic failed (when identifiable).
+- `CANCELLED`: stopped on request.
+- `COMPLETED`: finished meeting job success criteria.
 
-Đây là **các nhãn trạng thái do ứng dụng tự thiết kế**, không phải enum do `EventStream` tự cung cấp.
+These are **application-designed status labels**, not an enum provided by `EventStream`.
 
-### 7.1. Error handler không nên ném exception khác
+### 7.1. Error Handlers Should Not Throw Another Exception
 
-Theo tài liệu `EventStream.onError`: nếu một `onError` action tự ném exception, hành vi kết quả **không được xác định**. Vì vậy:
+According to `EventStream.onError` documentation: if an `onError` action throws an exception itself, the resulting behavior is **undefined**. Therefore:
 
 ~~~java
 stream.onError(error -> {
     try {
         safeLogger(error);
     } catch (RuntimeException loggingFailure) {
-        // Chuyển sang phương án tối thiểu không ném exception.
+        // Fall back to a minimal approach that does not throw.
         System.err.println("Could not record streaming failure.");
     }
 });
 ~~~
 
-Đây là **đoạn minh họa**: `safeLogger(...)` là hàm ứng dụng giả định, không phải Java API. Khi soạn chương trình thực, cần cung cấp logging implementation cụ thể. Đừng viết `throw error` từ error handler hoặc vô tình dùng logger có thể ném ra ngoài mà không có cơ chế dự phòng.
+This is an **illustrative snippet**: `safeLogger(...)` is a hypothetical application helper, not a Java API. When writing real programs, provide a concrete logging implementation. Never write `throw error` inside an error handler or carelessly invoke a logger that might throw without a fallback.
 
-### 7.2. Callback lỗi có thể ảnh hưởng tính đầy đủ dữ liệu
+### 7.2. Callback Failures Can Affect Data Completeness
 
-Một event handler thất bại có thể khiến bạn bỏ qua việc ghi số đếm, bỏ mất phép kiểm tra hoặc tạo dữ liệu sai. Trong thử nghiệm Java 17 ở phần 9, stream vẫn xử lý event thứ ba sau khi handler ném lỗi ở event thứ hai; **đó là quan sát của bài demo**, không phải lý do để giả định mọi lỗi/implementation đều phục hồi và không mất dữ liệu.
+A failing event handler can cause you to skip incrementing counts, miss validations, or produce wrong data. In the Java 17 experiment in Section 9, the stream still processed the third event after the handler threw on the second event; **that is an observation from the demo**, not a reason to assume all errors/implementations recover without losing data.
 
-Nếu yêu cầu xử lý chính xác, lưu trạng thái lỗi và **không phát hành báo cáo thành công** khi có handler error chưa được khắc phục.
+When accuracy is required, record the error state and **do not publish a success report** while unresolved handler errors exist.
 
-## 8. Đồng bộ và bất đồng bộ: `start()`, `startAsync()`, `awaitTermination()`
+## 8. Synchronous and Asynchronous: `start()`, `startAsync()`, `awaitTermination()`
 
-### 8.1. `start()` chạy callback trong thread gọi
+### 8.1. `start()` Runs Callbacks on the Calling Thread
 
 ~~~java
 try (EventStream stream = EventStream.openFile(file)) {
     stream.onEvent(event -> process(event));
     stream.start();
-    // Đến đây stream của tệp hữu hạn đã kết thúc hoặc bị đóng.
+    // By here, a finite file stream has finished or been closed.
 }
 ~~~
 
-Đây là mã minh họa; `process(...)` do ứng dụng định nghĩa. Với tệp hữu hạn và không bị hủy sớm, `start()` thường là lựa chọn **đơn giản nhất**: sau khi trả về có thể xem bộ đếm/tổng hợp mà không phải đồng bộ thread xử lý riêng.
+This is illustrative code; `process(...)` is application-defined. For finite files without early cancellation, `start()` is usually the **simplest** choice: once it returns, counters/aggregates can be inspected without synchronizing a separate worker thread.
 
-Nếu dùng repository liên tục, `start()` có thể chiếm thread hiện tại lâu dài. Hãy xác định cơ chế stop trước khi gọi.
+With continuous repositories, `start()` can occupy the current thread long-term. Define a stop mechanism before calling it.
 
-### 8.2. `startAsync()` trả quyền điều khiển ngay
+### 8.2. `startAsync()` Returns Control Immediately
 
 ~~~java
 AtomicInteger processed = new AtomicInteger();
@@ -300,25 +300,25 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-Đây là mã minh họa cần import `java.time.Duration`, `java.util.concurrent.atomic.*` và biến `file`. Callbacks chạy trên **thread khác**, nên dữ liệu chia sẻ cần an toàn cho đa luồng; `AtomicInteger` và `AtomicBoolean` hữu ích khi chỉ có một số đếm hoặc cờ.
+This is illustrative code requiring `import java.time.Duration`, `java.util.concurrent.atomic.*`, and a `file` variable. Callbacks run on **another thread**, so shared data must be thread-safe; `AtomicInteger` and `AtomicBoolean` work well for a single counter or flag.
 
-**Cẩn thận với timeout:** `awaitTermination(Duration)` trả về `void` dù dừng vì stream kết thúc hay **hết thời gian chờ**. Khi nó trả, **phải xem trạng thái do bạn ghi nhận**, không in “completed” chỉ dựa vào việc phương thức trở về.
+**Watch out for timeouts:** `awaitTermination(Duration)` returns `void` whether it stops because the stream finished or because **the timeout elapsed**. When it returns, **check the status you recorded**, rather than printing “completed” just because the method returned.
 
-Ví dụ logic sau khi chờ:
+Example post-wait logic:
 
 ~~~java
 if (!closed.get()) {
-    // Quá giới hạn chờ theo ứng dụng; cần đóng stream/cancel có chủ đích.
+    // Exceeded application wait limit; explicitly close/cancel stream.
     stream.close();
-    // Không coi dữ liệu xử lý đến đây là hoàn chỉnh.
+    // Do not treat data processed so far as complete.
 }
 ~~~
 
-Với job cần bảo đảm toàn bộ callback hoàn thành, phải thiết kế thêm cơ chế điều phối phù hợp và tránh race condition. `close()` tự nó **không có bảo đảm join toàn bộ callback**.
+For jobs that must guarantee all callbacks finished, design additional coordination and avoid race conditions. `close()` alone **does not guarantee joining all callbacks**.
 
-### 8.3. Đừng quên xử lý `InterruptedException`
+### 8.3. Do Not Forget to Handle `InterruptedException`
 
-`awaitTermination(...)` có thể bị ngắt:
+`awaitTermination(...)` can be interrupted:
 
 ~~~java
 try {
@@ -326,28 +326,28 @@ try {
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
     stream.close();
-    // Báo job bị hủy / interrupted theo hợp đồng ứng dụng.
+    // Report job cancelled / interrupted per application contract.
 }
 ~~~
 
-Đây là đoạn minh họa với stream đã tạo. **Khôi phục interrupt flag** là thói quen quan trọng khi không ném tiếp exception lên caller, để tầng bên trên biết thread có yêu cầu ngừng.
+This is an illustrative snippet with an already created stream. **Restoring the interrupt flag** is an important habit when not rethrowing the exception to the caller, so upper layers know the thread was asked to stop.
 
-### 8.4. `onClose` có thể chạy trên thread khác
+### 8.4. `onClose` May Run on Another Thread
 
-Với `startAsync()`, các callback được gọi trên thread xử lý stream; với `onClose` đã đăng ký, callback có thể chạy khi stream kết thúc hoặc khi có thao tác đóng. Tài liệu còn nêu: đăng ký `onClose` **sau khi stream đã đóng** sẽ gọi action ngay trong thread hiện tại. Vì vậy không nên giả định callback đóng luôn chạy trên cùng thread mà bạn khởi tạo stream.
+With `startAsync()`, callbacks run on the stream-processing thread; a registered `onClose` callback may run when the stream ends or on close. Documentation also notes: registering `onClose` **after the stream has already closed** invokes the action immediately on the current thread. Therefore, do not assume the close callback always runs on the same thread that created the stream.
 
-Sử dụng các cấu trúc an toàn đa luồng nếu thay đổi trạng thái chia sẻ, và tránh block lâu bên trong callback.
+Use thread-safe structures if mutating shared state, and avoid long blocking inside callbacks.
 
-## 9. Chương trình Java 17+ hoàn chỉnh đã kiểm chứng
+## 9. Verified Complete Java 17+ Program
 
-Chương trình sau tạo một recording JFR trong bộ nhớ, bật custom event `lesson.FlowEvent`, ghi **3 event**, lưu xuống tệp `flow-events.jfr`. Sau đó chương trình kiểm tra bốn kịch bản:
+The following program creates an in-memory JFR recording, enables custom event `lesson.FlowEvent`, records **3 events**, and saves to `flow-events.jfr`. It then tests four scenarios:
 
-1. Đọc hết một tệp hợp lệ bằng `start()` → đếm đủ event, `onClose` chạy, không có onError.
-2. Mở tệp không tồn tại → `IOException` được bắt ở tầng gọi `openFile(...)`.
-3. Callback `onEvent` cố tình ném `IllegalStateException` ở event thứ hai → `onError` nhận lỗi.
-4. Đọc tệp bằng `startAsync()` + `awaitTermination(...)` → đếm event và xác nhận stream đã đóng.
+1. Read a valid file completely with `start()` → count all events, `onClose` runs, zero `onError`s.
+2. Open a nonexistent file → `IOException` caught at the `openFile(...)` call site.
+3. `onEvent` callback intentionally throws `IllegalStateException` on the second event → `onError` receives the failure.
+4. Read the file using `startAsync()` + `awaitTermination(...)` → count events and confirm stream closure.
 
-Lưu mã vào **`EventStreamEndErrorDemo.java`**:
+Save the code as **`EventStreamEndErrorDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -465,9 +465,9 @@ public class EventStreamEndErrorDemo {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compiling and Running
 
-Dùng **JDK 17 trở lên** có module `jdk.jfr`. Chương trình cần **một đối số là thư mục đã tồn tại và có quyền ghi**. Ví dụ chạy ngay trong thư mục dự án:
+Use **JDK 17 or newer** with the `jdk.jfr` module. The program requires **one argument: an existing writable directory**. Example running directly in the project directory:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 EventStreamEndErrorDemo.java
@@ -475,9 +475,9 @@ java EventStreamEndErrorDemo .
 jfr summary flow-events.jfr
 ~~~
 
-Lệnh `jfr summary` là bước kiểm tra tệp được sinh, không phải stdout của chương trình Java. Trong lần kiểm chứng, event type `lesson.FlowEvent` có **Count = 3**.
+The `jfr summary` command inspects the generated file; it is not Java program stdout. During verification, the `lesson.FlowEvent` event type showed **Count = 3**.
 
-**Stdout đã kiểm chứng trên một JDK HotSpot:**
+**Verified stdout on a HotSpot JDK:**
 
 ~~~text
 event=1
@@ -497,73 +497,73 @@ async-events=3
 async-closed=true
 ~~~
 
-**Lưu ý về tính di động:** Dòng `missing-file-class=FileNotFoundException` phản ánh **lần chạy đã kiểm chứng**, không phải cam kết `openFile` luôn ném đúng subtype này trên mọi JVM/OS. Hợp đồng API chỉ cần bắt `IOException`. Số event và thời gian hoàn tất trong ví dụ được kiểm tra trên môi trường cho phép recording hoạt động; một hệ thống bị giới hạn quyền, dung lượng hoặc tài nguyên có thể tạo kết quả khác hoặc ném exception cần xử lý.
+**Note on portability:** The line `missing-file-class=FileNotFoundException` reflects the **verified run**, not a promise that `openFile` always throws this exact subtype on every JVM/OS. The API contract requires catching only `IOException`. Event counts and completion timing in the example were verified in an environment allowing recordings; a system with restricted permissions, disk space, or resources may yield different outcomes or throw exceptions requiring handling.
 
-### 9.2. Đọc hiểu từng nhóm kết quả
+### 9.2. Interpreting Each Output Group
 
-**`sync-event-count=3`**: handler `onEvent("lesson.FlowEvent", ...)` thấy ba event đã ghi.
+**`sync-event-count=3`**: the `onEvent("lesson.FlowEvent", ...)` handler observed all three recorded events.
 
-**`sync-errors=0`**: không có exception được gửi tới `onError` trong đoạn đọc tệp bình thường. Đây là một điều kiện tốt nhưng **không phải bảo đảm toàn bộ pipeline luôn chính xác** nếu ứng dụng có lỗi logic không ném exception.
+**`sync-errors=0`**: no exceptions were sent to `onError` during normal file reading. This is a good condition, though **not a guarantee the whole pipeline is bug-free** if application logic has silent bugs that do not throw exceptions.
 
-**`sync-closed=true`**: ở đường đọc file hữu hạn, stream đã đóng sau khi hết dữ liệu. Điều đó phù hợp với hợp đồng tự đóng khi stream kết thúc.
+**`sync-closed=true`**: on the finite file-reading path, the stream closed after reaching the end of data. This aligns with the auto-close contract on stream completion.
 
-**`missing-file-io=true`**: mở tệp không tồn tại làm `openFile(...)` ném `IOException`, và code bắt nó **bên ngoài**; không cần `onError` cho đối tượng stream chưa tạo được.
+**`missing-file-io=true`**: opening a missing file causes `openFile(...)` to throw `IOException`, caught **externally**; `onError` is unavailable when no stream object could be created.
 
-**`callback-error-type=IllegalStateException`**, **`callback-error-message=bad-handler`**: error đến từ logic của application handler. Đây **không phải** hỏng file hoặc lỗi ổ đĩa.
+**`callback-error-type=IllegalStateException`**, **`callback-error-message=bad-handler`**: the error came from application handler logic. This is **not** file corruption or a disk failure.
 
-**`callback-attempts=3`**: trong lần chạy này, chương trình vẫn vào callback cho cả ba events dù callback ở event thứ hai ném exception; không nên dựa vào hành vi đó để mặc định “event nào lỗi cũng được bỏ qua, mọi thứ vẫn thành công”.
+**`callback-attempts=3`**: in this run, the program still invoked the callback for all three events even though the second event threw an exception; do not rely on this behavior to assume “failing events are skipped and everything still succeeds.”
 
-**`callback-errors=1`**: có một exception đã được báo, nên đường xử lý này cần trạng thái khác với `COMPLETED` ở một job production đòi hỏi dữ liệu đầy đủ.
+**`callback-errors=1`**: one exception was reported, so this execution path needs a different status from `COMPLETED` in a production job requiring complete data.
 
-**`callback-closed=true`**: stream đã đóng dù có lỗi callback; minh chứng rằng **closed không đồng nghĩa successful**.
+**`callback-closed=true`**: the stream closed despite the callback error; proving that **closed does not mean successful**.
 
-**`async-events=3`**, **`async-closed=true`**: lần đọc bất đồng bộ đã hoàn thành với ba event và stream đã đóng trong giới hạn chờ của demo.
+**`async-events=3`**, **`async-closed=true`**: asynchronous reading completed with three events and the stream closed within the demo wait window.
 
-## 10. Xử lý trạng thái lỗi trong chương trình thực tế
+## 10. Handling Error States in Real Programs
 
-Demo ở phần 9 in ra console để dễ học; hệ thống production nên có một **kết quả cuối rõ ràng**. Ví dụ các trạng thái:
+The Section 9 demo prints to the console for learning; a production system should produce a **clear final outcome**. Example states:
 
-| Trạng thái ứng dụng (đề xuất, không phải enum Java sẵn có) | Ý nghĩa | Hành động tiếp |
+| Application Status (proposed, not a built-in Java enum) | Meaning | Next Action |
 | --- | --- | --- |
-| `COMPLETED` | Nguồn hữu hạn đã kết thúc đúng kỳ vọng, không có lỗi không xử lý, đã kiểm tra điều kiện dữ liệu | Phát hành kết quả |
-| `EMPTY` | Nguồn đọc được nhưng không có event mục tiêu | Có thể chấp nhận hoặc cảnh báo tùy nghiệp vụ |
-| `OPEN_FAILED` | Không mở được tệp/repository | Log cause, kiểm tra path/quyền/source |
-| `PROCESSING_FAILED` | Handler hoặc stream báo exception | Không công bố kết quả như thể đã đầy đủ |
-| `CANCELLED` | Người dùng/hệ thống dừng chủ động | Giữ trạng thái hủy, xem dữ liệu là chưa hoàn chỉnh |
-| `TIMED_OUT` | Chờ bất đồng bộ quá giới hạn | Đóng stream và xử lý timeout rõ ràng |
+| `COMPLETED` | Finite source finished as expected, zero unhandled errors, data checks passed | Publish results |
+| `EMPTY` | Source readable yet contains no target events | Accept or warn depending on business logic |
+| `OPEN_FAILED` | Could not open file or repository | Log cause; check path/permissions/source |
+| `PROCESSING_FAILED` | Handler or stream reported an exception | Do not publish results as if complete |
+| `CANCELLED` | Stopped intentionally by user or system | Keep cancelled status; treat data as incomplete |
+| `TIMED_OUT` | Asynchronous wait exceeded limit | Close stream and handle timeout explicitly |
 
-### 10.1. Phân loại trước khi gộp kết quả
+### 10.1. Classifying Before Aggregating Results
 
-Một sơ đồ logic:
+A logical flow:
 
 ~~~text
-Thử openFile(...)
+Attempt openFile(...)
    |
-   +-- IOException -> OPEN_FAILED -> log và kết thúc
+   +-- IOException -> OPEN_FAILED -> log and finish
    |
-   +-- Thành công -> đăng ký onError / onClose / onEvent
+   +-- Success -> register onError / onClose / onEvent
                          |
                          v
                    start / startAsync
                          |
-                         +-- onError -> Đánh dấu PROCESSING_FAILED
+                         +-- onError -> Mark PROCESSING_FAILED
                          |
-                         +-- chủ động close -> CANCELLED
+                         +-- explicit close -> CANCELLED
                          |
                          +-- timeout -> TIMED_OUT
                          |
-                         +-- file đọc xong và đã đóng
+                         +-- file finished reading and closed
                                    |
-                                   +-- có lỗi? -> FAILED
-                                   +-- không lỗi, đủ dữ liệu? -> COMPLETED
-                                   +-- không lỗi, thiếu dữ liệu bắt buộc? -> EMPTY/FAILED
+                                   +-- any errors? -> FAILED
+                                   +-- no errors, sufficient data? -> COMPLETED
+                                   +-- no errors, missing required data? -> EMPTY/FAILED
 ~~~
 
-Đây là **quy trình ứng dụng tự đặt**, không phải máy trạng thái chính thức có thể truy vấn trực tiếp từ `EventStream`. Nếu hệ thống có reconnect/retry, phải xét khả năng **đọc lại hoặc bỏ sót sự kiện** theo cơ chế nguồn. Không tự coi resume là exactly-once khi API không cung cấp một cam kết như vậy.
+This is an **application-defined workflow**, not an official state machine queryable directly from `EventStream`. If the system performs reconnect/retry, account for **re-reading or missing events** per source mechanics. Do not treat resume as exactly-once when the API makes no such guarantee.
 
-### 10.2. Cách xử lý lỗi không che mất stack trace
+### 10.2. Handling Errors Without Hiding Stack Traces
 
-Ví dụ callback đăng ký:
+Callback registration example:
 
 ~~~java
 AtomicReference<Throwable> firstFailure = new AtomicReference<>();
@@ -575,120 +575,120 @@ stream.onError(error -> {
 });
 ~~~
 
-Đây là đoạn minh họa; cần import `java.util.concurrent.atomic.AtomicReference` và stream đang tồn tại. Khi job kết thúc, kiểm tra `firstFailure.get() != null` để **không phát hành báo cáo thành công**. Không ném lại exception từ chính `onError`; tài liệu API không xác định kết quả khi error handler ném exception.
+This is an illustrative snippet; it requires `import java.util.concurrent.atomic.AtomicReference` and an existing stream. When the job ends, check `firstFailure.get() != null` so you **do not publish a success report**. Never rethrow exceptions from inside `onError`; API documentation leaves the result undefined when an error handler throws.
 
-Với production, dùng logger có chính sách an toàn dữ liệu, phân loại lỗi và hệ thống cảnh báo phù hợp; ví dụ dùng `System.err` chỉ để minh họa.
+In production, use a logger with data-safety policies, error classification, and appropriate alerting; `System.err` in the example is purely illustrative.
 
-## 11. Rủi ro của `onClose` và việc dữ liệu còn dang dở
+## 11. Risks of `onClose` and Unfinished Data
 
-### 11.1. Đóng stream không nhất thiết làm xong tất cả callback
+### 11.1. Closing the Stream Does Not Necessarily Finish All Callbacks
 
-Tài liệu ghi rõ `close()`:
-- Có thể dừng ngay hoặc sau lần flush kế tiếp.
-- **Không bảo đảm toàn bộ registered actions hoàn tất trước khi trả về**.
-- Gọi lại trên stream đã đóng không có hiệu lực thêm.
+Documentation states clearly for `close()`:
+- May stop immediately or after the next flush.
+- **Does not guarantee all registered actions have completed before returning**.
+- Calling it again on an already closed stream has no further effect.
 
-Vì thế nếu cần dữ liệu chính xác, đừng:
+Therefore, if accurate data is required, do not write:
 
 ~~~java
 stream.startAsync();
 stream.close();
-publishResults(); // Sai lầm: giả định mọi event đã xử lý.
+publishResults(); // Mistake: assumes all events were processed.
 ~~~
 
-Đây là **mã minh họa**, trong đó `publishResults` là hàm giả định. Ngay khi stream bị đóng, có thể còn event chưa giao cho callback hoặc tác vụ xử lý phụ chưa hoàn tất. Nếu callback lại giao việc sang một worker pool khác, trách nhiệm đợi pool hoàn thành thuộc **ứng dụng**, không phải `EventStream`.
+This is **illustrative code**, where `publishResults` is a hypothetical function. Once the stream is closed, events may remain undelivered to callbacks or secondary work may still be in progress. If callbacks dispatch tasks to another worker pool, waiting for that pool to drain is the **application's responsibility**, not `EventStream`'s.
 
-### 11.2. Có thể gặp event object được tái sử dụng
+### 11.2. Reused Event Objects May Be Encountered
 
-Tài liệu `EventStream` nêu rằng theo mặc định một đối tượng `RecordedEvent` có thể được **tái sử dụng** để biểu diễn nhiều sự kiện; giữ reference tới event sau callback có thể khiến dữ liệu không còn là bản snapshot mà bạn nghĩ.
+The `EventStream` documentation notes that by default a `RecordedEvent` object may be **reused** to represent multiple events; retaining a reference to the event after the callback can mean the data is no longer the snapshot you expect.
 
-Nếu ứng dụng cần giữ từng `RecordedEvent` để xử lý sau callback:
+If the application needs to keep each `RecordedEvent` for processing after the callback:
 
 ~~~java
 stream.setReuse(false);
 ~~~
 
-Đây là đoạn minh họa cần gọi **trước khi** xử lý event. Hoặc tốt hơn: trích các field cần thiết thành một object/record bất biến của ứng dụng trong callback. Đừng đem reference đến một object có thể tái sử dụng sang thread khác một cách ngây thơ.
+This is an illustrative snippet that must be called **before** processing events. Or better yet: extract needed fields into an immutable application object or record inside the callback. Do not naively pass references to a potentially reused object to another thread.
 
-### 11.3. `onFlush` không phải tín hiệu hoàn tất
+### 11.3. `onFlush` Is Not a Completion Signal
 
 ~~~java
 stream.onFlush(() -> {
-    // Một batch đã hoàn tất; có thể đẩy tổng hợp tạm thời.
+    // One batch finished; intermediate aggregates can be pushed.
 });
 ~~~
 
-`onFlush` chạy sau một đợt dữ liệu; có thể còn các batch tiếp theo. Không đánh dấu job hoàn tất, không đóng nguồn và không phát hành báo cáo cuối chỉ vì có một lần flush.
+`onFlush` runs after a batch of data; subsequent batches may follow. Do not mark a job finished, close the source, or publish final reports merely because a flush occurred.
 
-### 11.4. Xử lý bất đồng bộ đòi hỏi thread-safe state
+### 11.4. Asynchronous Processing Requires Thread-Safe State
 
-Với `startAsync()`, handler và thread gọi là hai execution contexts khác nhau. Một `int count` thông thường bị nhiều thread đọc/ghi không có đồng bộ có thể dẫn đến giá trị hiển thị không đáng tin. `AtomicInteger`, `AtomicBoolean`, `AtomicReference`, `ConcurrentHashMap` hoặc mô hình message queue có thể phù hợp tùy bài toán.
+With `startAsync()`, handlers and the calling thread are different execution contexts. An ordinary `int count` read/written by multiple threads without synchronization can produce unreliable values. `AtomicInteger`, `AtomicBoolean`, `AtomicReference`, `ConcurrentHashMap`, or a message-queue model may fit depending on the problem.
 
-Điều quan trọng là **tránh race condition giữa callback đang chạy và thread phát hành kết quả**. Trước khi công bố `COMPLETED`, phải có điều kiện hoàn tất đáng tin cậy và xử lý các timeout/interrupt/cancel.
+It is crucial to **prevent race conditions between running callbacks and the result-publishing thread**. Before declaring `COMPLETED`, enforce reliable completion conditions and handle timeouts, interrupts, and cancellations.
 
-## 12. Nguồn repository liên tục và kết thúc bất thường
+## 12. Continuous Repository Sources and Abnormal Termination
 
-### 12.1. Vì sao `openRepository` khác `openFile`?
+### 12.1. Why Does `openRepository` Differ from `openFile`?
 
 ~~~java
 try (EventStream stream = EventStream.openRepository()) {
     stream.onEvent("jdk.CPULoad", event -> {
         System.out.println(event.getFloat("jvmUser"));
     });
-    stream.start(); // Có thể tiếp tục chờ các batch mới.
+    stream.start(); // May continue waiting for new batches.
 }
 ~~~
 
-Đây là **chương trình minh họa một khối code**, không bảo đảm có `jdk.CPULoad` nếu recording chưa bật loại event đó. Repository là nguồn **sống**, không mặc nhiên đạt EOF chỉ vì chưa có event trong vài giây.
+This is a **single-block illustrative snippet**, with no guarantee of `jdk.CPULoad` if no recording enables that event type. A repository is a **live** source and does not automatically hit EOF merely because no events arrived for a few seconds.
 
-Nếu muốn theo dõi CPU liên tục, hãy thiết kế:
-- Tín hiệu dừng của service/process.
-- Chính sách timeout hoặc `setEndTime(...)` đặt **trước khi stream bắt đầu** nếu phù hợp.
-- Cách log và báo động khi stream đóng ngoài dự kiến.
-- Retry/backoff có giới hạn nếu source tạm thời không truy cập được.
-- Cơ chế giữ tránh trùng dữ liệu khi thu lại event cũ.
+To monitor CPU continuously, design:
+- A service/process stop signal.
+- A timeout policy or `setEndTime(...)` set **before the stream starts** when appropriate.
+- Logging and alerting when the stream closes unexpectedly.
+- Bounded retry/backoff if the source is temporarily inaccessible.
+- Mechanisms to avoid duplicate processing when re-reading older events.
 
-### 12.2. `setEndTime` như một giới hạn nội dung
+### 12.2. `setEndTime` as a Content Boundary
 
-`EventStream.setEndTime(Instant)` chỉ định end time và API mô tả rằng **tại end time stream được đóng**. Phải đặt **trước khi gọi `start()` / `startAsync()`**:
+`EventStream.setEndTime(Instant)` specifies an end time, and the API documents that **at the end time the stream is closed**. It must be set **before calling `start()` / `startAsync()`**:
 
 ~~~java
 stream.setEndTime(java.time.Instant.now().plusSeconds(30));
 stream.start();
 ~~~
 
-Đây là đoạn minh họa. End time không phải cơ chế khôi phục trong mọi sự cố: nó không thay cho quy tắc timeout, quyền truy cập, kiểm tra error hoặc đóng resource khi application hủy job. `awaitTermination(Duration)` cũng là **hạn mức chờ của caller**, không phải thứ tự tương đương với `setEndTime` lọc và giới hạn event của stream.
+This is an illustrative snippet. End time is not a universal recovery mechanism: it does not replace timeouts, access permissions, error checking, or closing resources when the application cancels a job. `awaitTermination(Duration)` is also a **caller wait limit**, not the same thing as `setEndTime` filtering and bounding the stream's events.
 
-### 12.3. Khi JVM được theo dõi thoát
+### 12.3. When the Monitored JVM Exits
 
-API cho biết stream có thể tự đóng trong tình huống ngoại lệ, ví dụ JVM đang được theo dõi thoát. `onClose` được gọi, nhưng không nên đánh dấu source “đã xử lý thành công” theo cùng tiêu chí EOF của một tệp `.jfr` hữu hạn. Đối với một subscription theo dõi JVM, đóng ngoài yêu cầu có thể cần alert hoặc retry/recreate stream.
+The API notes that a stream may close automatically under exceptional circumstances, such as when the monitored JVM exits. `onClose` is invoked, yet you should not mark the source “processed successfully” by the same EOF criteria used for a finite `.jfr` file. For a JVM-monitoring subscription, unexpected closure may require an alert or stream retry/recreation.
 
-### 12.4. File/repository chỉ nên mở từ nguồn tin cậy
+### 12.4. Open Files and Repositories Only from Trusted Sources
 
-Tài liệu API khuyến nghị chỉ mở **recording file và disk repository tin cậy**. Không nhận một đường dẫn đến tệp tùy ý từ bên ngoài rồi đọc như nguồn chuẩn mà không xét quyền truy cập, kích thước, quota, loại dữ liệu và giới hạn resource. JFR có thể chứa stack trace, tên method, đường dẫn và metadata nội bộ.
+API documentation recommends opening only **trusted recording files and disk repositories**. Do not accept an arbitrary external file path and parse it as a standard source without checking access permissions, size, quotas, data types, and resource bounds. JFR files can contain stack traces, method names, paths, and internal metadata.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Lỗi thiết kế | Hậu quả | Cách sửa |
+| Design Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ có `stream.onError(...)` nhưng không `catch IOException` khi `openFile` | Nếu mở file thất bại, chưa có stream để gọi handler | Bắt `IOException` quanh factory/try-with-resources |
-| Coi `onClose` là thành công | Đóng thủ công, source lỗi hoặc JVM thoát vẫn có thể gọi callback | Theo dõi error/cancel/timeout và điều kiện thành công riêng |
-| Dùng `start()` cho repository liên tục trên main thread mà không có cách stop | Ứng dụng bị giữ lại lâu | Có lifecycle rõ ràng hoặc dùng `startAsync` kèm shutdown |
-| Dùng `startAsync` và lập tức đọc `count` | Callback có thể chưa chạy | `awaitTermination`/state đồng bộ |
-| `awaitTermination(Duration)` trả về là tuyên bố COMPLETED | Có thể do timeout | Kiểm tra cờ `closed`, error/cancel và policy |
-| Để `onError` tự ném exception | Hành vi không xác định theo API | Error handler chỉ ghi nhận/log an toàn |
-| Thấy `onError` rồi kết luận lỗi ổ đĩa | Handler nghiệp vụ cũng có thể ném exception | Xem subtype, stack và stage |
-| Đọc EOF của file rồi tạo IOException “hết dữ liệu” | Biến kết thúc bình thường thành thất bại giả | EOF là hoàn tất nếu hợp đồng job đáp ứng |
-| Gọi `close` rồi tin callback xử lý xong | API không bảo đảm | Chủ động đồng bộ và quản lý phần việc còn tồn |
-| Giữ `RecordedEvent` ngoài callback khi mặc định reuse | Có thể tham chiếu object đã được dùng lại | `setReuse(false)` hoặc copy field cần dùng |
-| Đánh dấu hoàn tất khi `onFlush` chạy | Flush chỉ là ranh giới batch | Chờ stream lifecycle phù hợp |
-| Không log error sau khi đăng ký `onError` | Bạn đã thay hành vi in stack trace mặc định | Ghi log/trạng thái có đầy đủ cause |
-| Tin tệp không có event nghĩa là hỏng | Có thể do filter/event type không xuất hiện | Phân biệt source hợp lệ rỗng với nguồn bị lỗi |
-| Retry stream file mà không xét duplicate | Có thể xử lý lại event đã tiêu thụ | Có chiến lược idempotency/checkpoint theo nghiệp vụ |
+| Having only `stream.onError(...)` without catching `IOException` on `openFile` | If opening fails, no stream exists to call the handler | Catch `IOException` around the factory/try-with-resources |
+| Treating `onClose` as success | Manual close, source failure, or JVM exit can still invoke the callback | Track errors/cancellations/timeouts and separate success criteria |
+| Calling `start()` on a continuous repository on main without a stop path | Application stays blocked indefinitely | Manage lifecycle explicitly or use `startAsync` with shutdown |
+| Calling `startAsync` and immediately reading `count` | Callbacks may not have run yet | Use `awaitTermination`/synchronized state |
+| Declaring `COMPLETED` when `awaitTermination(Duration)` returns | May have returned due to timeout | Check `closed` flag, errors/cancellations, and policy |
+| Letting `onError` throw an exception itself | Undefined behavior per API | Error handler should only record/log safely |
+| Seeing `onError` and assuming a disk failure | Business handlers can also throw exceptions | Inspect exception subtype, stack trace, and stage |
+| Hitting file EOF and throwing a synthetic “no more data” `IOException` | Turns normal completion into a fake failure | EOF is completion if job contracts are met |
+| Calling `close` and assuming callbacks finished processing | Not guaranteed by API | Coordinate synchronization and manage remaining work |
+| Retaining `RecordedEvent` outside callbacks under default reuse | May reference a mutated/reused object | Call `setReuse(false)` or copy needed fields |
+| Marking completion when `onFlush` runs | Flush is only a batch boundary | Wait on the proper stream lifecycle |
+| Failing to log errors after registering `onError` | You replaced the default stack-trace printing behavior | Log/record status with full cause |
+| Assuming a zero-event file is corrupt | Could be due to filters or absent event types | Distinguish valid empty sources from broken sources |
+| Retrying file streams without handling duplicates | May reprocess already consumed events | Implement idempotency or checkpoints per business logic |
 
-## 14. Bài tập kiểm tra kiến thức
+## 14. Knowledge-Check Exercises
 
-### Bài 1 — Đọc hết file là lỗi hay thành công?
+### Exercise 1 — Is Reading to the End of a File an Error or Success?
 
 ~~~java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -698,22 +698,22 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-**Câu hỏi:** `onClose` chạy sau khi đọc hết tệp có nghĩa đã xảy ra exception không?
+**Question:** Does `onClose` running after reading the whole file mean an exception occurred?
 
-**Đáp án:** **Không.** Stream hữu hạn tự đóng khi kết thúc bình thường. `onClose` chỉ nói rằng stream đóng, không hàm ý có exception hoặc có bao nhiêu event. Nếu ứng dụng yêu cầu dữ liệu đầy đủ, phải xem các error/cancel và điều kiện số bản ghi riêng.
+**Answer:** **No.** A finite stream closes automatically upon normal completion. `onClose` only indicates the stream closed, not whether an exception occurred or how many events arrived. If the application requires complete data, check error/cancel state and record count criteria separately.
 
-### Bài 2 — Mở tệp không tồn tại
+### Exercise 2 — Opening a Nonexistent File
 
 ~~~java
 EventStream stream = EventStream.openFile(
         Path.of("missing-recording.jfr"));
 ~~~
 
-**Câu hỏi:** Chỉ cần đăng ký `onError` cho stream này là đủ không?
+**Question:** Is registering `onError` on this stream sufficient?
 
-**Đáp án:** **Không.** `openFile` có thể ném `IOException` trước khi trả một `EventStream`. Cần `catch(IOException)` ở bên ngoài, nơi gọi factory; lúc chưa có stream không thể đăng ký callback.
+**Answer:** **No.** `openFile` can throw `IOException` before returning an `EventStream`. You must `catch (IOException)` outside at the factory call site; without a stream, callbacks cannot be registered.
 
-### Bài 3 — Handler ném exception
+### Exercise 3 — Handler Throws an Exception
 
 ~~~java
 stream.onEvent("lesson.FlowEvent", event -> {
@@ -722,11 +722,11 @@ stream.onEvent("lesson.FlowEvent", event -> {
 stream.onError(error -> System.err.println(error));
 ~~~
 
-**Câu hỏi:** Lỗi này có chứng minh tệp `.jfr` bị hỏng không?
+**Question:** Does this error prove the `.jfr` file is corrupt?
 
-**Đáp án:** **Không.** Exception do **logic xử lý event** cố ý tạo ra. `onError` được dùng để thông báo lỗi trong quá trình stream/callback; cần phân biệt stage và loại lỗi trước khi kết luận lỗi I/O.
+**Answer:** **No.** The exception was intentionally thrown by **event-handling logic**. `onError` reports errors during streaming/callbacks; inspect stage and exception type before concluding an I/O error.
 
-### Bài 4 — Timeout bất đồng bộ
+### Exercise 4 — Asynchronous Timeout
 
 ~~~java
 stream.startAsync();
@@ -734,53 +734,53 @@ stream.awaitTermination(Duration.ofMillis(1));
 System.out.println("complete");
 ~~~
 
-**Câu hỏi:** Có thể tuyên bố “complete” vì `awaitTermination` đã trả về không?
+**Question:** Can you declare “complete” because `awaitTermination` returned?
 
-**Đáp án:** **Không.** Phương thức có thể trả về do timeout. Cần tín hiệu trạng thái đáng tin cậy từ consumer, chính sách cancel nếu chưa xong, và xem cả lỗi được báo. Thời lượng 1 ms chỉ để minh họa điều kiện dễ bị timeout.
+**Answer:** **No.** The method may have returned due to timeout. You need a reliable status signal from the consumer, a cancellation policy if unfinished, and error inspection. The 1 ms duration illustrates an easy-to-trigger timeout condition.
 
-### Bài 5 — Xác định lỗ hổng dữ liệu
+### Exercise 5 — Identifying Data Gaps
 
-Một job ghi 500 events vào JFR, nhưng consumer chỉ xử lý được 260 events thì bị đóng theo yêu cầu người dùng. `onClose` đã gọi và `onError` không báo lỗi.
+A job writes 500 events to JFR, yet the consumer processes only 260 events before being closed on user request. `onClose` ran and `onError` reported no errors.
 
-**Câu hỏi:** Job nên được đánh dấu `COMPLETED` không?
+**Question:** Should the job be marked `COMPLETED`?
 
-**Đáp án:** Không. Đây là **hủy trước hạn (CANCELLED)**, dù stream đã đóng và không có lỗi trong các callback. Không thể công bố báo cáo như thể đã xử lý toàn bộ 500 events.
+**Answer:** No. This is **early cancellation (`CANCELLED`)**, even though the stream closed and no callback threw an error. You must not publish a report claiming all 500 events were processed.
 
-### Bài 6 — Chọn cách đọc cho một tệp hữu hạn
+### Exercise 6 — Choosing How to Read a Finite File
 
-Bạn cần đọc `.jfr` từ một batch job, tổng hợp số sự kiện rồi ghi báo cáo cuối, không cần thread khác.
+You need to read a `.jfr` file in a batch job, aggregate event counts, and write a final report without needing extra threads.
 
-**Đáp án gợi ý:** Chọn `EventStream.openFile(file)`, đăng ký `onEvent` + `onError`, gọi `start()` đồng bộ trong `try-with-resources`, bắt `IOException` khi mở source, kiểm tra lỗi/điều kiện dữ liệu sau khi `start()` trả về, rồi phát hành báo cáo. `startAsync` chỉ cần thiết nếu ứng dụng có lý do quản lý xử lý bất đồng bộ.
+**Suggested answer:** Choose `EventStream.openFile(file)`, register `onEvent` + `onError`, call synchronous `start()` inside `try-with-resources`, catch `IOException` when opening the source, check errors and data conditions after `start()` returns, and then publish the report. `startAsync` is only needed if the application has a reason to manage asynchronous execution.
 
-## 15. Checklist vận hành an toàn
+## 15. Safe Operational Checklist
 
-- [ ] Biết rõ nguồn là **file hữu hạn** hay **repository liên tục**.
-- [ ] Thử mở nguồn và bắt `IOException` **bên ngoài factory**.
-- [ ] Đăng ký `onEvent`, `onError`, `onClose` **trước** khi bắt đầu.
-- [ ] `onError` ghi nhận lỗi mà **không ném exception**.
-- [ ] Không suy diễn **closed = successful**.
-- [ ] Dùng `try-with-resources` để đóng resource ở mọi đường thoát.
-- [ ] Khi bất đồng bộ, có `awaitTermination`, timeout/cancel và trạng thái an toàn đa luồng.
-- [ ] Không coi một timeout chờ là bằng chứng xử lý hoàn tất.
-- [ ] Kiểm tra event count/data quality bằng quy tắc ứng dụng riêng.
-- [ ] Không dùng `onFlush` thay cho EOF và không quên khả năng event object reuse.
-- [ ] Nguồn recording/repository được **tin cậy và được phép truy cập**.
-- [ ] Retry, nếu có, phải tính đến khả năng trùng event và việc thay đổi cửa sổ dữ liệu.
+- [ ] Know clearly whether the source is a **finite file** or a **continuous repository**.
+- [ ] Attempt to open the source and catch `IOException` **outside the factory call**.
+- [ ] Register `onEvent`, `onError`, and `onClose` **before** starting.
+- [ ] `onError` records errors **without throwing exceptions**.
+- [ ] Do not equate **closed = successful**.
+- [ ] Use `try-with-resources` to close resources along every exit path.
+- [ ] When running asynchronously, use `awaitTermination`, timeout/cancel handling, and thread-safe state.
+- [ ] Do not treat a wait timeout as proof of completed processing.
+- [ ] Verify event counts and data quality using explicit application rules.
+- [ ] Do not use `onFlush` as EOF, and do not forget potential event-object reuse.
+- [ ] Recording/repository sources are **trusted and authorized for access**.
+- [ ] Retries, if any, must account for duplicate events and shifting data windows.
 
-## 16. Tóm tắt
+## 16. Summary
 
-- **EOF của file JFR** là kết thúc bình thường; stream tự đóng và `onClose` chạy.
-- **`onClose` không nói lý do đóng**: EOF, đóng thủ công, end time hay tình huống bất thường đều có thể kích hoạt.
-- **`openFile(...)` / `openRepository(...)` có thể ném `IOException` trước khi có stream**; bắt ở tầng gọi factory.
-- **`onError(Consumer<Throwable>)` nhận exception trong quá trình stream/callback**; lỗi handler không tự động là lỗi I/O nguồn.
-- **Không để chính `onError` ném exception**; API không định nghĩa hành vi đó.
-- **`start()` đồng bộ; `startAsync()` bất đồng bộ**; `awaitTermination(Duration)` không trả trạng thái thành công.
-- **`close()` không đảm bảo mọi callback đã hoàn tất**; trạng thái job phải do ứng dụng quản lý.
-- Với phân tích nghiêm túc, phân biệt rõ `COMPLETED`, `OPEN_FAILED`, `PROCESSING_FAILED`, `CANCELLED` và `TIMED_OUT`.
+- **EOF of a JFR file** is normal completion; the stream closes automatically and `onClose` runs.
+- **`onClose` does not state why it closed**: EOF, manual close, end time, or abnormal termination can all trigger it.
+- **`openFile(...)` / `openRepository(...)` can throw `IOException` before a stream exists**; catch at the factory call layer.
+- **`onError(Consumer<Throwable>)` receives exceptions during streaming/callbacks**; a handler error is not automatically a source I/O error.
+- **Do not let `onError` itself throw exceptions**; the API leaves that behavior undefined.
+- **`start()` is synchronous; `startAsync()` is asynchronous**; `awaitTermination(Duration)` does not return success status.
+- **`close()` does not guarantee all callbacks finished**; job status must be managed by the application.
+- For rigorous analysis, clearly separate `COMPLETED`, `OPEN_FAILED`, `PROCESSING_FAILED`, `CANCELLED`, and `TIMED_OUT`.
 
-**Nguồn chính thức vẫn còn áp dụng:**
-- [Java SE 17 API — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `onError`, `onClose`, `start`, `startAsync`, `awaitTermination` và `close`.
-- [Java SE 25 API — `EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): đối chiếu hành vi API trên một bản JDK hiện đại.
-- [Java SE 17 API — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): xử lý nguồn vừa ghi recording vừa stream.
-- [Java SE 17 API — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): tạo recording để thực hành.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): mô hình streaming và giới thiệu EventStream từ Java 14.
+**Official sources still applicable:**
+- [Java SE 17 API — `jdk.jfr.consumer.EventStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `openFile`, `onError`, `onClose`, `start`, `startAsync`, `awaitTermination`, and `close`.
+- [Java SE 25 API — `EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): verifying API behavior in a modern JDK.
+- [Java SE 17 API — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): handling a source that both records and streams.
+- [Java SE 17 API — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): creating recordings for practice.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): streaming model and introduction of `EventStream` in Java 14.

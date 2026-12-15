@@ -1,41 +1,41 @@
-# Class.isHidden và nhận diện lớp ẩn trong Java
+# Class.isHidden and Identifying Hidden Classes in Java
 
-> **Bối cảnh:** Đây là nội dung về **hidden class** của Java, được chuẩn hóa từ **Java 15** và vẫn là một phần của API chính thức trong các JDK hiện đại (ví dụ Java 17, 21, 25). Bài học tập trung vào `Class.isHidden()`, cách nhận diện chính xác một hidden class và lý do các đặc điểm như “anonymous”, “nested”, “synthetic” hay tên có ký tự đặc biệt không thể thay thế phép kiểm tra này. Ví dụ sử dụng JDK 17 trở lên, không bật preview feature và không dùng các cơ chế tạo lớp đã lỗi thời.
+> **Context:** This lesson covers Java **hidden classes**, standardized in **Java 15** and still part of the official API in modern JDKs (such as Java 17, 21, and 25). It focuses on `Class.isHidden()`, how to accurately identify a hidden class, and why traits such as "anonymous," "nested," "synthetic," or special characters in the name cannot substitute for this check. Examples target JDK 17 or later without preview features or deprecated class-definition mechanisms.
 
-## 1. Hidden class là gì?
+## 1. What Is a Hidden Class?
 
-**Hidden class (lớp ẩn)** là một lớp hoặc interface được JVM tạo thông qua API `MethodHandles.Lookup.defineHiddenClass(...)`. Nó phục vụ các tình huống cần sinh và sử dụng lớp ở **thời gian chạy** nhưng không cần công bố lớp ấy để các thành phần khác tìm và liên kết theo một **binary name** thông thường.
+A **hidden class** is a class or interface created by the JVM through the `MethodHandles.Lookup.defineHiddenClass(...)` API. It serves cases where classes must be generated and used at **runtime** without publishing them for other components to look up and link against using a conventional **binary name**.
 
-Một số đặc điểm nền tảng:
+Key foundational properties:
 
-1. Hidden class vẫn là **một lớp thực sự** của JVM. Nó có `Class<?>` tương ứng, có thể có trường, phương thức, constructor, kế thừa hoặc triển khai interface theo các quy tắc JVM áp dụng.
-2. Hidden class được định nghĩa từ **bytecode ở định dạng class file**, thường do một framework/công cụ sinh ra hoặc cung cấp. Java không có cú pháp nguồn dạng `hidden class Something` để khai báo trực tiếp.
-3. Hidden class **không có binary name thông thường** cho việc liên kết tên lớp từ constant pool của các lớp khác. Nó không được tìm bằng `Class.forName(...)` hoặc `ClassLoader.loadClass(...)`.
-4. Người tạo lớp nhận một `MethodHandles.Lookup` trỏ tới hidden class; từ đó có thể lấy `Class<?>` qua `lookupClass()` và thao tác bằng các API được phép.
-5. Đặc tính “hidden” liên quan tới **khả năng tìm và liên kết danh nghĩa trong JVM**; **không** có nghĩa lớp được mã hóa, bảo mật, vô hình trước debugger hoặc được miễn kiểm tra quyền truy cập.
+1. A hidden class is still a **real JVM class**. It has a corresponding `Class<?>`, can have fields, methods, constructors, and can extend classes or implement interfaces according to applicable JVM rules.
+2. A hidden class is defined from **bytecode in class-file format**, typically generated or supplied by a framework/tool. Java has no source syntax like `hidden class Something` to declare one directly.
+3. A hidden class **has no conventional binary name** for class-name linking from other classes' constant pools. It cannot be found using `Class.forName(...)` or `ClassLoader.loadClass(...)`.
+4. The creator receives a `MethodHandles.Lookup` pointing to the hidden class; from it, `lookupClass()` retrieves the `Class<?>` for manipulation through permitted APIs.
+5. The "hidden" attribute concerns **nominal discoverability and linking in the JVM**; it does **not** mean the class is encrypted, secure, invisible to debuggers, or exempt from access checks.
 
-Hidden class hữu ích cho các công cụ tạo mã tại runtime như một số cơ chế triển khai lambda, ngôn ngữ chạy trên JVM, framework runtime hoặc hệ thống cần nhiều lớp chỉ dùng nội bộ. Việc một nền tảng cụ thể có dùng hidden class hay không là chi tiết triển khai của nền tảng ấy; **không mặc định mọi lambda hay proxy đều là hidden class**.
+Hidden classes are useful for runtime code-generation tools such as certain lambda implementations, JVM languages, runtime frameworks, or systems needing many internal-only classes. Whether a given platform uses hidden classes is an implementation detail of that platform; **never assume every lambda or proxy is a hidden class**.
 
-## 2. API chính thức: `Class.isHidden()`
+## 2. Official API: `Class.isHidden()`
 
-Trong `java.lang.Class`, phương thức có chữ ký:
+In `java.lang.Class`, the method signature is:
 
 ```java
 public boolean isHidden()
 ```
 
-`isHidden()` trả `true` **khi và chỉ khi** đối tượng `Class<?>` đại diện cho một hidden class. API này có từ Java 15 và vẫn được hỗ trợ trên JDK hiện hành.
+`isHidden()` returns `true` **if and only if** the `Class<?>` object represents a hidden class. This API has existed since Java 15 and remains supported in current JDKs.
 
-Ví dụ:
+Example:
 
 ```java
 Class<?> type = String.class;
 boolean hidden = type.isHidden(); // false
 ```
 
-Ở đây `String.class` là một lớp thông thường, nên kết quả là `false`.
+Here `String.class` is an ordinary class, so the result is `false`.
 
-Nếu đã có một đối tượng bất kỳ, có thể lấy `Class<?>` của nó rồi kiểm tra:
+If you already hold an arbitrary object, you can inspect its `Class<?>`:
 
 ```java
 static boolean hasHiddenRuntimeClass(Object value) {
@@ -43,34 +43,34 @@ static boolean hasHiddenRuntimeClass(Object value) {
 }
 ```
 
-Đoạn trên là **phương thức minh họa** để đặt trong một class. Nó kiểm tra **kiểu runtime trực tiếp** của đối tượng, không kiểm tra kiểu tổng quát được khai báo cho biến. Với `null`, không thể gọi `getClass()`; ví dụ chủ động trả `false` cho đầu vào null.
+The snippet above is an **illustrative method** meant to live inside a class. It checks the object's **direct runtime type**, not the static type declared for the variable. You cannot call `getClass()` on `null`; the example explicitly returns `false` for null inputs.
 
-### Cần nhận diện cái gì?
+### What Do You Need to Identify?
 
-| Câu hỏi | API phù hợp | Ý nghĩa |
+| Question | Appropriate API | Meaning |
 | --- | --- | --- |
-| Lớp này thực sự là hidden class? | `clazz.isHidden()` | Tiêu chí trực tiếp và chính thức |
-| Đây là lớp khai báo ẩn danh trong mã Java? | `clazz.isAnonymousClass()` | Phân loại **anonymous class**, không phải hidden |
-| Đây là lớp lồng bên trong một lớp khác? | `clazz.isMemberClass()` | Phân loại **member class**, không phải hidden |
-| Đây là lớp cục bộ trong block/phương thức? | `clazz.isLocalClass()` | Phân loại **local class**, không phải hidden |
-| Class có cờ synthetic? | `clazz.isSynthetic()` | Phản ánh cờ synthetic; không đồng nghĩa với hidden |
-| Đây có phải array class? | `clazz.isArray()` | Phân biệt array với lớp/interface thông thường |
-| Có thể lấy lớp bằng tên binary thông thường? | `Class.forName(name)` | Thực hiện tra cứu theo tên; **không thể tra cứu hidden class** |
+| Is this class actually a hidden class? | `clazz.isHidden()` | Direct, official criterion |
+| Is this an anonymous class declared in Java code? | `clazz.isAnonymousClass()` | Classifies **anonymous classes**, not hidden classes |
+| Is this a class nested inside another class? | `clazz.isMemberClass()` | Classifies **member classes**, not hidden classes |
+| Is this a local class inside a block/method? | `clazz.isLocalClass()` | Classifies **local classes**, not hidden classes |
+| Does the class have the synthetic flag? | `clazz.isSynthetic()` | Reflects the synthetic flag; not synonymous with hidden |
+| Is this an array class? | `clazz.isArray()` | Distinguishes arrays from ordinary classes/interfaces |
+| Can the class be retrieved by a standard binary name? | `Class.forName(name)` | Performs name lookup; **cannot look up hidden classes** |
 
-**Không xây thuật toán nhận diện hidden class bằng các phép đoán** như `getName().contains("$")`, `isSynthetic()` hoặc `isAnonymousClass()`. Đó là những thuộc tính khác; chúng có thể xuất hiện trong các loại lớp bình thường.
+**Do not build hidden-class detection heuristics around guesses** like `getName().contains("$")`, `isSynthetic()`, or `isAnonymousClass()`. Those are distinct properties that can appear on ordinary classes.
 
-## 3. Hidden khác gì với anonymous, local, nested và private?
+## 3. How Does Hidden Differ from Anonymous, Local, Nested, and Private?
 
-Các thuật ngữ dễ bị lẫn:
+Commonly confused terms:
 
-- **Member/nested class:** là lớp được khai báo bên trong lớp hoặc interface khác, ví dụ `Outer.Inner`. Nó có thể là `private` hoặc `public` nhưng không trở thành hidden chỉ vì nằm bên trong.
-- **Local class:** là lớp khai báo bên trong phương thức hoặc block. Có thể không có canonical name, nhưng điều đó **không** làm `isHidden()` thành `true`.
-- **Anonymous class:** là lớp được tạo bằng biểu thức như `new Runnable() { ... }`. Đây là một cấu trúc ngôn ngữ Java; class file do `javac` tạo cho anonymous class thông thường vẫn là một lớp **không hidden**.
-- **Private/package-private class hay member:** nói về **phạm vi truy cập**, không nói về hidden status.
-- **Synthetic:** nói về một thuộc tính của class file/đối tượng reflection, không phải tiêu chí xác định hidden class.
-- **Hidden class:** là cách JVM định nghĩa lớp từ bytecode qua `Lookup.defineHiddenClass`, kèm những giới hạn về liên kết tên.
+- **Member/nested class:** a class declared inside another class or interface, such as `Outer.Inner`. It can be `private` or `public`, and does not become hidden merely by being nested.
+- **Local class:** a class declared inside a method or block. It may lack a canonical name, which does **not** make `isHidden()` return `true`.
+- **Anonymous class:** a class created by an expression like `new Runnable() { ... }`. This is a Java language construct; the class file emitted by `javac` for an ordinary anonymous class is still **not hidden**.
+- **Private/package-private class or member:** describes **access scope**, not hidden status.
+- **Synthetic:** describes a class-file/reflection attribute, not the criterion for identifying a hidden class.
+- **Hidden class:** a JVM mechanism for defining a class from bytecode via `Lookup.defineHiddenClass`, with corresponding name-linking restrictions.
 
-Ví dụ một member class:
+Example of a member class:
 
 ```java
 public class Outer {
@@ -84,29 +84,29 @@ public class Outer {
 }
 ```
 
-Lưu vào `Outer.java`, chạy `javac Outer.java` rồi `java Outer`. Stdout:
+Save to `Outer.java`, run `javac Outer.java`, then `java Outer`. Stdout:
 
 ```text
 true
 false
 ```
 
-Lớp `Inner` là **member class** của `Outer`, có modifier `private`; nó **không** phải hidden class. Tương tự, một anonymous class trong cú pháp Java thông thường có thể thỏa `isAnonymousClass()==true` mà `isHidden()==false`.
+`Inner` is a **member class** of `Outer` with the `private` modifier; it is **not** a hidden class. Similarly, an anonymous class in standard Java syntax can satisfy `isAnonymousClass()==true` while `isHidden()==false`.
 
-### Không suy luận từ `getCanonicalName() == null`
+### Do Not Infer from `getCanonicalName() == null`
 
-Một hidden class không có **canonical name**, nên `getCanonicalName()` trả `null`. Tuy nhiên một **local class** và một **anonymous class** cũng không có canonical name. Bởi vậy:
+A hidden class has no **canonical name**, so `getCanonicalName()` returns `null`. However, **local classes** and **anonymous classes** also have no canonical name. Therefore:
 
 ```java
 boolean notReliable = clazz.getCanonicalName() == null;
 boolean correctCheck = clazz.isHidden();
 ```
 
-Đoạn này là snippet với biến `clazz` đã được khai báo. `notReliable` không phải phép kiểm tra hidden class; `correctCheck` mới đáp ứng câu hỏi của bài.
+This is a snippet assuming a declared `clazz` variable. `notReliable` is not a valid hidden-class check; `correctCheck` is what answers this lesson's question.
 
-## 4. Hidden class được tạo và nhận lại như thế nào?
+## 4. How Is a Hidden Class Created and Obtained?
 
-API quan trọng nằm ở `java.lang.invoke.MethodHandles.Lookup`:
+The key API lives on `java.lang.invoke.MethodHandles.Lookup`:
 
 ```java
 MethodHandles.Lookup defineHiddenClass(
@@ -116,15 +116,15 @@ MethodHandles.Lookup defineHiddenClass(
         throws IllegalAccessException
 ```
 
-Ý nghĩa chính:
+Core meaning:
 
-- `bytes`: dữ liệu class file hợp lệ có chứa định nghĩa lớp/interface. **Không** phải source code `.java` hay một mảng ký tự.
-- `initialize`: yêu cầu JVM khởi tạo lớp ngay sau khi định nghĩa hay chưa, theo hợp đồng API.
-- `options`: tùy chọn như `NESTMATE` và `STRONG`. Nếu không cần tùy chọn, có thể gọi `defineHiddenClass(bytes, true)`.
-- Kết quả là một **`Lookup` mới có lookup class là hidden class vừa tạo**. Gọi `lookupClass()` để lấy đối tượng `Class<?>` tương ứng.
-- `Lookup` thực hiện kiểm tra đặc quyền; phương thức cần ngữ cảnh lookup có quyền thích hợp, và class file phải thỏa yêu cầu về package/runtime của lookup. Không thể tùy ý nhúng bytecode của bất cứ package nào vào mọi lookup.
+- `bytes`: valid class-file data containing a class/interface definition. **Not** `.java` source code or a character array.
+- `initialize`: whether the JVM should initialize the class immediately upon definition, per the API contract.
+- `options`: options such as `NESTMATE` and `STRONG`. If no options are needed, call `defineHiddenClass(bytes, true)`.
+- The result is a **new `Lookup` whose lookup class is the newly created hidden class**. Call `lookupClass()` to obtain the corresponding `Class<?>` object.
+- `Lookup` enforces privilege checks; the method requires a lookup context with suitable privileges, and the class file must satisfy the lookup's package/runtime requirements. You cannot arbitrarily feed bytecode from any package into just any lookup.
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 class file bytes
@@ -136,31 +136,31 @@ MethodHandles.lookup()
 lookup.defineHiddenClass(bytes, initialize, options...)
       |
       v
-Lookup của hidden class
+Lookup of the hidden class
       |
       +--> lookupClass() --> Class<?> --> isHidden() == true
       |
-      +--> findStatic / findConstructor / ... để dùng thành phần được phép
+      +--> findStatic / findConstructor / ... to use permitted members
 ```
 
-**Lưu ý:** Tạo hidden class từ bytecode không có nghĩa file class nguồn ban đầu cũng trở thành hidden. Nếu có một class thông thường đã được nạp từ đúng bytecode đó, việc định nghĩa thêm một hidden class sẽ tạo một **định danh lớp khác**. JVM phân biệt chúng qua class identity và cách lớp được định nghĩa.
+**Note:** Creating a hidden class from bytecode does not mean the original source class file also becomes hidden. If an ordinary class was already loaded from that same bytecode, defining a hidden class creates a **distinct class identity**. The JVM distinguishes them by class identity and how each class was defined.
 
-### Khi nào cần quan tâm đến `NESTMATE` và `STRONG`?
+### When Do `NESTMATE` and `STRONG` Matter?
 
-Hai tùy chọn chính thức:
+Two official options:
 
-| `Lookup.ClassOption` | Tác dụng | Hiểu đúng |
+| `Lookup.ClassOption` | Effect | Accurate Understanding |
 | --- | --- | --- |
-| `NESTMATE` | Tạo hidden class như một nestmate của lookup class theo cơ chế nest JVM | Có thể cho phép truy cập `private` giữa các nestmate khi các điều kiện khác được đáp ứng; **không biến hidden class thành member class nguồn** |
-| `STRONG` | Ràng buộc vòng đời với defining class loader tương tự lớp thông thường | Nếu **không** chỉ định, hidden class có thể được unload độc lập khi không còn tham chiếu giữ nó sống; không thể dự đoán chính xác thời điểm GC |
+| `NESTMATE` | Creates the hidden class as a nestmate of the lookup class under JVM nest rules | Enables `private` access among nestmates when other conditions are met; **does not turn the hidden class into a source member class** |
+| `STRONG` | Binds lifecycle strongly to the defining class loader like an ordinary class | When **omitted**, the hidden class can be unloaded independently when no live references remain; exact GC timing cannot be predicted |
 
-Đây là các chi tiết dành cho công cụ sinh mã hoặc framework. Khi chỉ muốn **nhận diện hidden class**, bạn không cần đọc các tùy chọn; `Class.isHidden()` vẫn là phép kiểm tra đúng.
+These are details for code generators or frameworks. When you only want to **identify a hidden class**, you do not need to inspect these options; `Class.isHidden()` remains the right check.
 
-## 5. Ví dụ Java hoàn chỉnh: tạo một hidden class thật
+## 5. Complete Java Example: Creating a Real Hidden Class
 
-Ví dụ sau sử dụng **một file nguồn** chứa **hai top-level class**: lớp chạy chính và một lớp mẫu package-private. `javac` sẽ tạo ít nhất `HiddenClassDemo.class` và `ClassTemplate.class`. Chương trình đọc `ClassTemplate.class` thành `byte[]` rồi dùng `Lookup.defineHiddenClass` để tạo **một lớp mới thực sự hidden**.
+The following example uses **one source file** containing **two top-level classes**: the main runner class and a package-private template class. `javac` generates at least `HiddenClassDemo.class` and `ClassTemplate.class`. The program reads `ClassTemplate.class` into a `byte[]` and calls `Lookup.defineHiddenClass` to create **a new, genuinely hidden class**.
 
-Đặt toàn bộ nội dung sau vào file **`HiddenClassDemo.java`**. Giữ cả hai class **cùng một file** và chạy ở thư mục chứa class file sau khi biên dịch.
+Put all of the following code into **`HiddenClassDemo.java`**. Keep both classes **in the same file** and run in the directory containing the compiled class files.
 
 ```java
 import java.io.InputStream;
@@ -174,7 +174,7 @@ public class HiddenClassDemo {
     }
 
     public static void main(String[] args) throws Throwable {
-        // ClassTemplate.class nằm cùng package với HiddenClassDemo.
+        // ClassTemplate.class is in the same package as HiddenClassDemo.
         byte[] classBytes;
         try (InputStream in = HiddenClassDemo.class
                 .getResourceAsStream("ClassTemplate.class")) {
@@ -242,7 +242,7 @@ public class HiddenClassDemo {
     }
 }
 
-// Lớp mẫu top-level thông thường, có bytecode để định nghĩa hidden class.
+// Ordinary top-level template class providing bytecode to define a hidden class.
 class ClassTemplate {
     static int answer() {
         return 42;
@@ -250,16 +250,16 @@ class ClassTemplate {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Ví dụ dùng `InputStream.readAllBytes()` (đã có trong Java hiện đại) và các hidden-class API chuẩn hóa từ Java 15. Sử dụng **JDK 17 trở lên**, chẳng hạn JDK 21 hoặc 25:
+The example uses `InputStream.readAllBytes()` (available in modern Java) and the hidden-class APIs standardized in Java 15. Use **JDK 17 or later**, such as JDK 21 or 25:
 
 ```bash
 javac -encoding UTF-8 HiddenClassDemo.java
 java HiddenClassDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 ordinary.hidden=false
@@ -279,108 +279,108 @@ array.component.hidden=true
 primitive.hidden=false
 ```
 
-### Giải thích các dòng kết quả
+### Explanation of Output Lines
 
-1. `ordinary.hidden=false`: `ClassTemplate.class` do `javac` tạo và runtime nạp theo đường thông thường **không hidden**.
-2. `member.hidden=false` và `member.member=true`: một class được khai báo **trong** class khác là member class, không phải hidden class chỉ vì lồng nhau.
-3. `anonymous.hidden=false` nhưng `anonymous.anonymous=true`: anonymous class trong mã nguồn có cách phân loại riêng.
-4. `hidden.hidden=true`: lớp tạo qua `defineHiddenClass` thực sự là hidden class.
-5. `hidden.sameAsOrdinary=false`: dù hidden class được tạo từ bytecode của `ClassTemplate`, chúng là hai lớp **khác identity** trong JVM.
-6. `hidden.hasSlash=true`: `Class.getName()` của hidden class chứa một dấu `/` phân cách phần tên trong class file và hậu tố do JVM cấp. **Không được hard-code hậu tố** hoặc dựa vào toàn bộ tên động để kiểm thử.
-7. `hidden.canonicalNull=true`: hidden class không có canonical name.
-8. `hidden.hasNominalDescriptor=false`: `Class.describeConstable()` không thể tạo descriptor danh nghĩa cho hidden class.
-9. `hidden.foundByName=false`: `Class.forName(hidden.getName())` không tìm được hidden class. Muốn thao tác với nó, hãy giữ `Lookup`/`Class<?>` do lúc định nghĩa cung cấp.
-10. `hidden.answer=42`: hidden class vẫn có phương thức thực thi được. `MethodHandle` được tạo qua lookup của hidden class cho phép gọi phương thức `answer` trong ví dụ.
-11. `array.hidden=false` nhưng `array.component.hidden=true`: **array class** chứa phần tử có kiểu hidden không tự trở thành hidden class; cần kiểm tra `getComponentType()` khi muốn biết kiểu phần tử.
-12. `primitive.hidden=false`: `int.class` không biểu diễn hidden class.
+1. `ordinary.hidden=false`: `ClassTemplate.class` generated by `javac` and loaded normally by the runtime is **not hidden**.
+2. `member.hidden=false` and `member.member=true`: a class declared **inside** another class is a member class, not a hidden class merely by nesting.
+3. `anonymous.hidden=false` yet `anonymous.anonymous=true`: an anonymous class in source code has its own classification.
+4. `hidden.hidden=true`: the class created via `defineHiddenClass` is genuinely a hidden class.
+5. `hidden.sameAsOrdinary=false`: even though the hidden class was created from `ClassTemplate`'s bytecode, they are two classes with **different identities** in the JVM.
+6. `hidden.hasSlash=true`: `Class.getName()` on a hidden class contains a `/` separating the class-file name and the JVM-assigned suffix. **Never hardcode the suffix** or assert against the full dynamic name in tests.
+7. `hidden.canonicalNull=true`: a hidden class has no canonical name.
+8. `hidden.hasNominalDescriptor=false`: `Class.describeConstable()` cannot create a nominal descriptor for a hidden class.
+9. `hidden.foundByName=false`: `Class.forName(hidden.getName())` cannot find the hidden class. To work with it, retain the `Lookup`/`Class<?>` returned at definition time.
+10. `hidden.answer=42`: a hidden class still has executable methods. The `MethodHandle` created via the hidden class's lookup invokes the `answer` method in the example.
+11. `array.hidden=false` yet `array.component.hidden=true`: an **array class** whose element type is hidden does not itself become a hidden class; inspect `getComponentType()` when you need to check the element type.
+12. `primitive.hidden=false`: `int.class` does not represent a hidden class.
 
-**Điểm quan trọng:** Chương trình **không** in tên hidden class đầy đủ vì phần hậu tố do runtime sinh ra thay đổi theo lần chạy/môi trường. Việc xuất các boolean có quy tắc cố định giúp stdout có thể kiểm tra chính xác.
+**Important note:** The program intentionally **does not** print the full hidden class name because the runtime-generated suffix varies across runs and environments. Printing deterministic boolean properties keeps stdout reliably verifiable.
 
-### Nếu gặp lỗi đọc class file
+### If Reading the Class File Fails
 
-Thông báo `Cannot find ClassTemplate.class` cho biết chương trình không tìm thấy **resource** mà nó cần. Đảm bảo:
+The message `Cannot find ClassTemplate.class` indicates the program could not find the **resource** it needs. Ensure:
 
-- Chạy `javac HiddenClassDemo.java` để tạo cả `HiddenClassDemo.class` và `ClassTemplate.class`.
-- Chạy với classpath gồm thư mục chứa các file `.class`, ví dụ mở terminal trong cùng thư mục rồi gọi `java HiddenClassDemo`.
-- Giữ `HiddenClassDemo` và `ClassTemplate` cùng một package. Ví dụ trên dùng **unnamed package** cho mục đích học tập, nên không cần tạo file package phức tạp.
-- Nếu chuyển bài vào project có package, giữ resource path tương ứng và đặt class mẫu cùng runtime package với lookup class. Nếu đóng gói thành JAR, bảo đảm class file mẫu cũng nằm trong artifact.
+- You ran `javac HiddenClassDemo.java` to produce both `HiddenClassDemo.class` and `ClassTemplate.class`.
+- You run with the directory containing `.class` files on the classpath, e.g., open a terminal in that directory and run `java HiddenClassDemo`.
+- `HiddenClassDemo` and `ClassTemplate` stay in the same package. The example uses the **unnamed package** for learning simplicity, avoiding complex package directory layouts.
+- If moving this into a packaged project, maintain the corresponding resource path and place the template class in the same runtime package as the lookup class. When packaging a JAR, make sure the template class file is included in the artifact.
 
-Ví dụ này sử dụng bytecode từ file class mẫu do bạn vừa biên dịch, không cần thư viện sinh bytecode bên ngoài.
+This example uses bytecode from the template class file you just compiled, requiring no external bytecode-generation library.
 
-## 6. Vì sao không dùng `Class.forName` để nhận diện hidden class?
+## 6. Why Not Use `Class.forName` to Identify a Hidden Class?
 
-`Class.forName(String)` được thiết kế để **tìm lớp theo binary name** bằng class loader. Hidden class được định nghĩa để **không tham gia cơ chế tìm kiếm danh nghĩa đó**.
+`Class.forName(String)` is designed to **look up a class by binary name** using a class loader. Hidden classes are explicitly defined **not to participate in that nominal lookup mechanism**.
 
-Với lớp thông thường:
+For an ordinary class:
 
 ```java
 Class<?> ordinary = Class.forName("java.lang.String");
 System.out.println(ordinary == String.class); // true
 ```
 
-Với hidden class tạo trong chương trình ở trên:
+For the hidden class created in the program above:
 
 ```java
-// hidden là Class<?> nhận từ hiddenLookup.lookupClass().
-Class.forName(hidden.getName()); // không tìm được hidden class
+// hidden is the Class<?> obtained from hiddenLookup.lookupClass().
+Class.forName(hidden.getName()); // cannot find the hidden class
 ```
 
-Dòng thứ hai là **đoạn minh họa cố ý gây ClassNotFoundException**; không phải đoạn mã nên gọi trần mà không xử lý ngoại lệ.
+The second line is an **illustration that intentionally causes `ClassNotFoundException`**; it is not code to call bare without exception handling.
 
-Sự khác nhau cần nhớ:
+Differences to remember:
 
-| Đối tượng | Có `Class<?>`? | `isHidden()` | `Class.forName(getName())` |
+| Target | Has `Class<?>`? | `isHidden()` | `Class.forName(getName())` |
 | --- | --- | --- | --- |
-| `String.class` | Có | `false` | Tìm được |
-| Member class thông thường | Có | `false` | Có thể tìm theo binary name phù hợp |
-| Anonymous class do `javac` tạo theo cú pháp Java | Có | `false` | Không dùng nó làm tiêu chí xác định hidden |
-| Hidden class qua `defineHiddenClass` | Có | `true` | **Không tìm được** |
-| Array của hidden class | Có | `false` | Không tìm được array đó bằng tên; kiểu phần tử vẫn hidden |
-| Primitive type như `int.class` | Có | `false` | Không dùng tên primitive `"int"` như một binary name |
+| `String.class` | Yes | `false` | Found |
+| Ordinary member class | Yes | `false` | Can be found by matching binary name |
+| Anonymous class emitted by `javac` from Java syntax | Yes | `false` | Do not use it as a criterion for hidden |
+| Hidden class via `defineHiddenClass` | Yes | `true` | **Cannot be found** |
+| Array of a hidden class | Yes | `false` | Cannot be found by that array name; element type remains hidden |
+| Primitive type like `int.class` | Yes | `false` | Primitive name `"int"` is not used as a binary name |
 
-**Không lập luận đảo chiều:** `Class.forName(...)` thất bại **không chứng minh** đó là hidden class; nó còn thất bại khi tên sai, lớp thiếu khỏi classpath, class loader không biết lớp, v.v. Chỉ `Class.isHidden()` trên đối tượng `Class<?>` hiện có mới trả lời trực tiếp câu hỏi.
+**Do not reason backward:** failure of `Class.forName(...)` **does not prove** a class is hidden; it also fails when the name is wrong, the class is missing from the classpath, the class loader does not see it, etc. Only `Class.isHidden()` on an existing `Class<?>` object directly answers the question.
 
-## 7. Các API tên lớp: thông tin nào có thể tin?
+## 7. Class-Name APIs: What Information Can Be Trusted?
 
-`Class<?>` có nhiều phương thức trả thông tin tên, nhưng hidden class có quy tắc riêng.
+`Class<?>` has several methods returning name information, but hidden classes follow special rules.
 
 ### `getName()`
 
-Theo đặc tả `Class.getName()`, với hidden class, kết quả có dạng:
+Per the `Class.getName()` specification, for a hidden class the result has the form:
 
 ```text
 N + "/" + suffix
 ```
 
-Trong đó `N` là binary name được chỉ ra bởi bytecode nguồn và `suffix` do JVM cấp. Ví dụ trong một bản chạy có thể trông như:
+where `N` is the binary name indicated by the source bytecode and `suffix` is assigned by the JVM. For instance, in one run it might look like:
 
 ```text
 ClassTemplate/0x0000000800c00400
 ```
 
-Đó **chỉ là một ví dụ minh họa**, không phải chuỗi phải xuất hiện đúng trong mọi lần chạy hoặc mọi JVM. Hậu tố không ổn định và **không phải tên để `Class.forName` sử dụng**.
+That is **only an illustrative example**, not a string guaranteed to appear verbatim in every run or every JVM. The suffix is unstable and **is not a name `Class.forName` can use**.
 
 ### `getCanonicalName()`
 
-`hidden.getCanonicalName()` trả `null`. Nhưng `getCanonicalName()==null` **không đủ** để nhận diện hidden, bởi local và anonymous class cũng không có canonical name.
+`hidden.getCanonicalName()` returns `null`. However, `getCanonicalName()==null` is **insufficient** to identify a hidden class, because local and anonymous classes also have no canonical name.
 
-### `describeConstable()` và `descriptorString()`
+### `describeConstable()` and `descriptorString()`
 
-- Hidden class không có **nominal descriptor**; vì thế `hidden.describeConstable()` trả `Optional.empty()`.
-- `Class.descriptorString()` của hidden class có thể cung cấp chuỗi thông tin chứa tên đặc biệt và hậu tố, nhưng đặc tả nói chuỗi đó **không phải field descriptor thông thường** có thể dùng để mô tả tên lớp theo cách danh nghĩa.
-- Không cố tái tạo `ClassDesc` từ tên hidden class để lấy lại lớp bằng tên; đó đi ngược mục đích thiết kế của hidden class.
+- A hidden class has no **nominal descriptor**; therefore, `hidden.describeConstable()` returns `Optional.empty()`.
+- `Class.descriptorString()` on a hidden class may return an informational string containing the special name and suffix, but the specification notes that the string is **not a normal field descriptor** usable to describe the class name nominally.
+- Do not attempt to reconstruct a `ClassDesc` from a hidden class's name to retrieve the class by name; that goes against the design purpose of hidden classes.
 
-| API | Dùng để làm gì? | Có nên dùng để quyết định hidden? |
+| API | What Is It For? | Should It Be Used to Decide Hidden Status? |
 | --- | --- | --- |
-| `isHidden()` | Nhận diện hidden class thực sự | **Có, là lựa chọn chính thức** |
-| `getName()` | Cung cấp thông tin tên runtime | Không; có hậu tố động |
-| `getCanonicalName()` | Cung cấp canonical name nếu có | Không; nhiều loại class khác cũng `null` |
-| `describeConstable()` | Thử tạo nominal descriptor | Có liên quan về mặt ngữ nghĩa, nhưng không thay thế `isHidden()` để phân loại |
-| `isSynthetic()` | Kiểm tra cờ synthetic của class | Không; là thuộc tính khác |
+| `isHidden()` | Identify a genuine hidden class | **Yes, the official choice** |
+| `getName()` | Provide runtime name information | No; contains a dynamic suffix |
+| `getCanonicalName()` | Provide canonical name if one exists | No; many other class kinds also return `null` |
+| `describeConstable()` | Attempt to produce a nominal descriptor | Semantically related, but does not replace `isHidden()` for classification |
+| `isSynthetic()` | Check the class's synthetic flag | No; it is a different attribute |
 
-## 8. Array có phần tử hidden: trường hợp dễ bỏ sót
+## 8. Arrays with a Hidden Element Type: An Easily Missed Case
 
-Theo tài liệu Java, một **hidden class không phải một array class**, nhưng nó **có thể là kiểu phần tử của một array**.
+Per Java documentation, a **hidden class is not an array class**, yet it **can be the element type of an array**.
 
 ```java
 Class<?> hiddenType = hiddenLookup.lookupClass();
@@ -388,16 +388,16 @@ Class<?> oneDimension =
         java.lang.reflect.Array.newInstance(hiddenType, 0).getClass();
 ```
 
-Đây là snippet giả định đã có `hiddenLookup` từ `defineHiddenClass` như chương trình hoàn chỉnh.
+This snippet assumes `hiddenLookup` has already been obtained from `defineHiddenClass` as in the complete program.
 
-Kết quả:
+Results:
 
-- `hiddenType.isHidden()` → `true`.
-- `oneDimension.isHidden()` → `false`.
-- `oneDimension.isArray()` → `true`.
-- `oneDimension.getComponentType().isHidden()` → `true`.
+- `hiddenType.isHidden()` -> `true`.
+- `oneDimension.isHidden()` -> `false`.
+- `oneDimension.isArray()` -> `true`.
+- `oneDimension.getComponentType().isHidden()` -> `true`.
 
-Nếu bài toán muốn biết “kiểu này **hoặc kiểu phần tử sâu nhất** của array có hidden không?”, có thể duyệt qua thành phần:
+If a task asks "is this type **or the innermost element type** of an array hidden?", walk the component types:
 
 ```java
 static boolean hasHiddenElementType(Class<?> type) {
@@ -408,22 +408,22 @@ static boolean hasHiddenElementType(Class<?> type) {
 }
 ```
 
-Đây là **phương thức minh họa** đặt bên trong class, giả định `type` không `null`.
+This is an **illustrative method** placed inside a class, assuming `type` is non-`null`.
 
-Tên phương thức được chọn có chủ đích: nó kiểm tra hidden ở **kiểu phần tử sau cùng**, không khẳng định chính array class là hidden. Với `String[]` hoặc `int[][]`, kết quả là `false`; với `hiddenType[]`, kết quả là `true`.
+The method name is deliberate: it checks whether the **final element type** is hidden, without claiming the array class itself is hidden. For `String[]` or `int[][]`, it returns `false`; for `hiddenType[]`, it returns `true`.
 
-Lưu ý kiểu phần tử hidden cũng không khiến array của nó có binary name thông thường có thể nạp bằng `Class.forName`.
+Note that having a hidden element type also means the array does not have an ordinary binary name loadable via `Class.forName`.
 
-## 9. Vòng đời lớp ẩn và tùy chọn `STRONG`
+## 9. Hidden Class Lifecycle and the `STRONG` Option
 
-Hidden class được tạo để hỗ trợ các mô hình sinh lớp động, nơi có thể có **nhiều** lớp tạm thời.
+Hidden classes were created to support dynamic class-generation models where **many** temporary classes may exist.
 
-- Với hidden class **mặc định** (không có `STRONG`), JVM có thể unload lớp khi không còn những tham chiếu giữ nó sống, **dù defining class loader còn sống**.
-- Khi chọn `ClassOption.STRONG`, vòng đời của hidden class được ràng buộc mạnh với defining class loader tương tự lớp thường. Khi loader còn được giữ sống, hidden class không tự unload theo kiểu yếu.
-- Đó là chính sách vòng đời, **không** có tác dụng làm `isHidden()` đổi từ `true` thành `false`.
-- Garbage collection/class unloading là hành vi phụ thuộc runtime; **không viết test** kỳ vọng lớp ẩn chắc chắn được unload ngay sau một thao tác cụ thể.
+- For a **default** hidden class (without `STRONG`), the JVM can unload the class when no references keep it alive, **even if its defining class loader remains alive**.
+- When `ClassOption.STRONG` is chosen, the hidden class's lifecycle is strongly bound to its defining class loader like an ordinary class. As long as the loader stays alive, the hidden class will not unload weakly on its own.
+- That is a lifecycle policy; it **does not** cause `isHidden()` to change from `true` to `false`.
+- Garbage collection and class unloading are runtime-dependent behaviors; **never write tests** expecting a hidden class to be unloaded immediately after a specific operation.
 
-Snippet ý tưởng cho người xây framework:
+Conceptual snippet for framework authors:
 
 ```java
 MethodHandles.Lookup strongHidden =
@@ -433,15 +433,15 @@ MethodHandles.Lookup strongHidden =
                 MethodHandles.Lookup.ClassOption.STRONG);
 ```
 
-Đây là **snippet cần có hai biến `lookup` và `classBytes` hợp lệ**, không phải chương trình độc lập. Dùng `STRONG` khi kiến trúc thật sự cần vòng đời mạnh; không bật chỉ để kiểm tra hidden.
+This **snippet requires valid `lookup` and `classBytes` variables** and is not a standalone program. Use `STRONG` when the architecture genuinely requires a strong lifecycle; do not enable it merely to test hidden status.
 
-Tương tự, `NESTMATE` không thay đổi khả năng tìm theo tên của hidden class. Nó chỉ xác định quan hệ nest và quyền truy cập theo quy tắc JVM.
+Similarly, `NESTMATE` does not change a hidden class's lookup-by-name behavior. It only establishes nest relationships and access privileges under JVM rules.
 
-## 10. Khi nào `isHidden()` hữu ích trong ứng dụng?
+## 10. When Is `isHidden()` Useful in Applications?
 
-### Phân tích runtime và công cụ chẩn đoán
+### Runtime Analysis and Diagnostic Tools
 
-Khi nhận một đối tượng `Class<?>` từ framework, bạn có thể phân loại thông tin trước khi ghi log hay dùng reflection:
+When receiving a `Class<?>` object from a framework, you can classify it before logging or using reflection:
 
 ```java
 static String classify(Class<?> type) {
@@ -464,98 +464,98 @@ static String classify(Class<?> type) {
 }
 ```
 
-Đây là **phương thức minh họa**, không phải hệ thống phân loại toàn bộ loại class của Java. Thứ tự các nhánh thể hiện ưu tiên của báo cáo, không có nghĩa các thuộc tính là một phân hoạch toán học hoàn toàn độc lập. Đừng cố ép một runtime class vào một loại bằng cách phân tích chuỗi tên của nó.
+This is an **illustrative method**, not an exhaustive taxonomy of every Java class kind. The branch order reflects reporting priority rather than implying these properties form a mutually exclusive mathematical partition. Never try to force a runtime class into a category by parsing its name string.
 
-### Công cụ sinh mã động
+### Dynamic Code-Generation Tools
 
-Một hệ thống tạo method handle hoặc bytecode có thể giữ `Lookup` trên lớp đã định nghĩa và dùng `isHidden()` như một kiểm tra sau khi tạo lớp. Việc giữ đúng `Class<?>`/`Lookup` giúp nó thao tác trực tiếp mà không cần tra cứu lớp theo tên.
+A system generating method handles or bytecode can keep a `Lookup` on the defined class and use `isHidden()` as a post-definition check. Keeping the proper `Class<?>`/`Lookup` allows direct manipulation without looking up the class by name.
 
-### Kiểm thử hành vi nội bộ
+### Testing Internal Behavior
 
-Với một framework mà **hợp đồng công khai** quy định nó phải tạo hidden class, test có thể kiểm tra `generatedClass.isHidden()`. Tuy nhiên, không nên viết test cứng rằng **mọi biểu thức lambda** hay **mọi proxy** đều được triển khai bằng hidden class: đây có thể là chi tiết thay đổi giữa runtime, phiên bản hoặc chiến lược biên dịch.
+For a framework whose **public contract** specifies that it creates a hidden class, tests can assert `generatedClass.isHidden()`. However, never hardcode tests asserting that **every lambda expression** or **every proxy** is implemented as a hidden class: that may be an implementation detail that varies across runtimes, versions, or compilation strategies.
 
-### Không dùng như cơ chế bảo mật
+### Do Not Use as a Security Mechanism
 
-Hidden class **không phải sandbox**. Có `Class<?>` hoặc `Lookup` thích hợp thì code vẫn có thể xem hoặc dùng metadata/method theo quyền được cấp. Cần kiểm soát đầu vào bytecode, capability `Lookup`, quyền truy cập và module/class loader như các thành phần thiết kế độc lập.
+A hidden class is **not a sandbox**. With an appropriate `Class<?>` or `Lookup`, code can still inspect or use metadata and methods under granted privileges. Control bytecode inputs, `Lookup` capabilities, access permissions, and module/class-loader boundaries as independent design concerns.
 
-## 11. Các lỗi và hiểu lầm phổ biến
+## 11. Common Mistakes and Misconceptions
 
-| Sai lầm | Vì sao sai? | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Handle |
 | --- | --- | --- |
-| `isAnonymousClass()==true` nghĩa là hidden | Anonymous là khái niệm khai báo Java, hidden là cơ chế tạo lớp của JVM | Dùng `isHidden()` |
-| Lớp `private static class` là hidden | `private` và nested chỉ liên quan phạm vi truy cập/cấu trúc nguồn | Kiểm tra `isHidden()` riêng |
-| Có dấu `$` trong `getName()` là hidden | Tên nested/anonymous thông thường có thể chứa `$` | Không suy đoán từ tên |
-| `getCanonicalName()==null` chứng minh hidden | Anonymous và local class cũng thường trả `null` | Dùng `isHidden()` |
-| `Class.forName(...)` lỗi thì chắc là hidden | Có nhiều nguyên nhân khác khiến tìm tên thất bại | Giữ `Class<?>` thật và gọi `isHidden()` |
-| Có thể dùng `Class.forName(hidden.getName())` | Tên hidden không phải binary name để tra cứu như lớp thường | Dùng `Lookup.lookupClass()` và giữ tham chiếu |
-| Array của hidden class cũng hidden | `isHidden()` trên array class trả `false` | Kiểm tra `getComponentType()` nếu cần |
-| Lấy tên hidden rồi lưu như mã định danh bền vững | Hậu tố tên được runtime cấp, không có tính ổn định cho thao tác tìm tên | Lưu thông tin riêng của ứng dụng, không dựa vào tên runtime |
-| Cứ gọi `defineHiddenClass` là có quyền truy cập mọi package | Lookup có phạm vi quyền; bytecode phải phù hợp runtime package và cấu trúc class file | Dùng lookup có đặc quyền phù hợp, bytecode hợp lệ |
-| Hidden class bắt buộc sống cùng class loader | Mặc định nó có thể unload độc lập; `STRONG` thay đổi quan hệ vòng đời | Chọn vòng đời theo thiết kế và tránh kiểm thử thời điểm GC |
-| `isHidden()` bảo đảm mã không bị nhìn thấy | Hidden chỉ liên quan liên kết/tìm theo tên | Áp dụng cơ chế bảo mật thông thường riêng biệt |
-| In tên động rồi kiểm thử chuỗi tên đúng 100% | Hậu tố có thể thay đổi mỗi lần | Kiểm tra boolean/đặc điểm được đặc tả thay vì hard-code hậu tố |
+| `isAnonymousClass()==true` means hidden | Anonymous is a Java declaration concept; hidden is a JVM class-creation mechanism | Use `isHidden()` |
+| A `private static class` is hidden | `private` and nested relate only to access scope/source structure | Check `isHidden()` separately |
+| Having `$` in `getName()` means hidden | Ordinary nested/anonymous names can contain `$` | Do not guess from the name |
+| `getCanonicalName()==null` proves hidden | Anonymous and local classes also often return `null` | Use `isHidden()` |
+| `Class.forName(...)` failing proves it is hidden | Many other reasons cause name lookups to fail | Hold the real `Class<?>` and call `isHidden()` |
+| Thinking `Class.forName(hidden.getName())` works | Hidden names are not binary names for normal lookup | Use `Lookup.lookupClass()` and retain references |
+| An array of a hidden class is also hidden | `isHidden()` on an array class returns `false` | Check `getComponentType()` if needed |
+| Saving the hidden name as a persistent identifier | Name suffixes are runtime-assigned and unstable for name lookup | Store application-level IDs instead of runtime names |
+| Thinking calling `defineHiddenClass` grants access to any package | Lookup has privilege scope; bytecode must match the runtime package and class-file rules | Use an appropriately privileged lookup and valid bytecode |
+| Thinking a hidden class must live as long as its class loader | By default it can unload independently; `STRONG` changes the lifecycle link | Choose lifecycle by design and avoid asserting GC timing |
+| Thinking `isHidden()` prevents code from being seen | Hidden only governs name-based linking and lookup | Apply standard security mechanisms separately |
+| Printing the dynamic name and asserting a 100% exact string match | Suffixes can change on each run | Assert booleans and specified properties instead of hardcoding suffixes |
 
-### Một số lỗi khi dùng `defineHiddenClass`
+### Common Errors When Using `defineHiddenClass`
 
-- **Không có file class mẫu:** `getResourceAsStream(...)` trả `null`. Kiểm tra tài nguyên và classpath.
-- **Bytecode không hợp lệ:** class file bị lỗi, định dạng sai hoặc không đáp ứng quy tắc của JVM; xem thông báo lỗi thật từ runtime.
-- **Lookup không đủ quyền:** có thể nhận `IllegalAccessException`; phải cung cấp đúng lookup theo thiết kế quyền truy cập.
-- **Package không trùng:** class file có package không phù hợp lookup; chỉnh đúng package nguồn và cách tạo bytecode, không tìm cách dùng quyền không liên quan để vượt qua.
-- **Tạo nhầm class thường:** gọi `ClassLoader.defineClass` hoặc nạp file class qua classpath không mang nghĩa tạo hidden class. Nếu muốn hidden, dùng đúng `Lookup.defineHiddenClass`.
-- **Assumption về class identity:** cùng bytecode không bảo đảm cùng `Class<?>`; mỗi lời gọi tạo hidden class có thể tạo class identity riêng.
+- **Missing template class file:** `getResourceAsStream(...)` returns `null`. Check resources and classpath.
+- **Invalid bytecode:** malformed class file or fails JVM verification rules; inspect the actual runtime error message.
+- **Insufficient lookup privileges:** may throw `IllegalAccessException`; supply the proper lookup under your access design.
+- **Package mismatch:** class file's package does not match the lookup; align the source package and bytecode generation rather than trying to bypass checks with unrelated privileges.
+- **Accidentally creating an ordinary class:** calling `ClassLoader.defineClass` or loading a class file from the classpath does not create a hidden class. When you want a hidden class, use `Lookup.defineHiddenClass`.
+- **Assumptions about class identity:** identical bytecode does not guarantee the same `Class<?>`; each hidden-class definition call can create a distinct class identity.
 
-## 12. Bài tập tự kiểm tra có đáp án
+## 12. Self-Check Exercises with Answers
 
-**Bài 1.** Cho `String.class`, `int.class`, `String[].class`. `isHidden()` có trả `true` cho kiểu nào?
+**Exercise 1.** Given `String.class`, `int.class`, and `String[].class`, does `isHidden()` return `true` for any of them?
 
-**Đáp án:** Không kiểu nào. Cả ba lần gọi đều cho `false`.
+**Answer:** None of them. All three calls return `false`.
 
-**Bài 2.** Một lớp được khai báo `private static class Helper` bên trong lớp khác có `isHidden()==true` không?
+**Exercise 2.** Does a class declared `private static class Helper` inside another class have `isHidden()==true`?
 
-**Đáp án:** Không chỉ vì `private static`. Nó là member class; `isHidden()` chỉ đúng nếu runtime class cụ thể thực sự được định nghĩa như hidden class.
+**Answer:** Not merely from `private static`. It is a member class; `isHidden()` is only `true` if the specific runtime class was actually defined as a hidden class.
 
-**Bài 3.** Vì sao `hidden.getCanonicalName()==null` chưa đủ làm phép nhận diện?
+**Exercise 3.** Why is `hidden.getCanonicalName()==null` insufficient as an identification check?
 
-**Đáp án:** Vì local và anonymous class cũng có thể không có canonical name. Phải dùng `hidden.isHidden()`.
+**Answer:** Because local and anonymous classes can also lack canonical names. You must use `hidden.isHidden()`.
 
-**Bài 4.** Một `Lookup.defineHiddenClass(bytes, true)` trả về kiểu gì và lấy đối tượng lớp bằng gì?
+**Exercise 4.** What return type does `Lookup.defineHiddenClass(bytes, true)` produce, and how do you get the class object?
 
-**Đáp án:** Trả `MethodHandles.Lookup`; gọi `lookupClass()` trên lookup ấy để lấy `Class<?>` đại diện cho hidden class.
+**Answer:** It returns `MethodHandles.Lookup`; call `lookupClass()` on that lookup to obtain the `Class<?>` representing the hidden class.
 
-**Bài 5.** Hidden class tạo từ bytecode của `ClassTemplate.class` có bằng `ClassTemplate.class` khi so sánh identity bằng `==` không?
+**Exercise 5.** Is a hidden class created from `ClassTemplate.class` bytecode equal to `ClassTemplate.class` when comparing identity with `==`?
 
-**Đáp án:** Không. Chúng là hai class identity khác nhau, dù nguồn bytecode có thể xuất phát từ cùng một class file.
+**Answer:** No. They are two distinct class identities, even though their bytecode may originate from the same class file.
 
-**Bài 6.** Có thể dùng `Class.forName(hidden.getName())` để lấy lại hidden class không?
+**Exercise 6.** Can `Class.forName(hidden.getName())` retrieve a hidden class?
 
-**Đáp án:** Không. Hidden class không được tìm theo binary name qua `Class.forName` hoặc `ClassLoader.loadClass`; giữ `Class<?>` và `Lookup` từ thời điểm định nghĩa.
+**Answer:** No. Hidden classes are not looked up by binary name through `Class.forName` or `ClassLoader.loadClass`; retain the `Class<?>` and `Lookup` from definition time.
 
-**Bài 7.** Một array có kiểu phần tử hidden. Giá trị `arrayClass.isHidden()` và `arrayClass.getComponentType().isHidden()` là gì?
+**Exercise 7.** An array has a hidden element type. What are `arrayClass.isHidden()` and `arrayClass.getComponentType().isHidden()`?
 
-**Đáp án:** `false` và `true`. Array class không tự là hidden class, nhưng thành phần có thể hidden.
+**Answer:** `false` and `true`. The array class itself is not a hidden class, yet its component type can be hidden.
 
-**Bài 8.** `ClassOption.STRONG` có khiến `isHidden()` trả `false` không?
+**Exercise 8.** Does `ClassOption.STRONG` cause `isHidden()` to return `false`?
 
-**Đáp án:** Không. Nó chỉ thay đổi quan hệ vòng đời/unloading với class loader, không thay đổi bản chất hidden class.
+**Answer:** No. It only changes lifecycle/unloading binding with the class loader and does not alter the hidden nature of the class.
 
 ### Checklist
 
-- [ ] Tôi hiểu hidden class là một lớp JVM được định nghĩa qua `Lookup.defineHiddenClass(...)`.
-- [ ] Tôi dùng `Class.isHidden()` để **nhận diện trực tiếp**, không suy đoán qua tên hoặc thuộc tính khác.
-- [ ] Tôi phân biệt hidden với anonymous, member, local, private và synthetic.
-- [ ] Tôi biết nhận `Class<?>` của hidden class qua `Lookup.lookupClass()`.
-- [ ] Tôi hiểu tại sao `Class.forName(hidden.getName())` không tìm được lớp ẩn.
-- [ ] Tôi hiểu tên có hậu tố động, không nên lưu/hard-code làm định danh.
-- [ ] Tôi biết hidden class có thể là kiểu phần tử của array nhưng array class không hidden.
-- [ ] Tôi hiểu `NESTMATE`, `STRONG` ở mức sử dụng, không nhầm chúng với `isHidden()`.
-- [ ] Tôi có thể biên dịch, chạy ví dụ và giải thích từng dòng stdout.
+- [ ] I understand a hidden class is a JVM class defined via `Lookup.defineHiddenClass(...)`.
+- [ ] I use `Class.isHidden()` for **direct identification**, without guessing from names or other properties.
+- [ ] I distinguish hidden classes from anonymous, member, local, private, and synthetic classes.
+- [ ] I know how to obtain a hidden class's `Class<?>` via `Lookup.lookupClass()`.
+- [ ] I understand why `Class.forName(hidden.getName())` cannot find a hidden class.
+- [ ] I understand the name has a dynamic suffix and should not be stored or hardcoded as an identifier.
+- [ ] I know a hidden class can be an array's element type while the array class itself is not hidden.
+- [ ] I understand `NESTMATE` and `STRONG` at a practical level and do not confuse them with `isHidden()`.
+- [ ] I can compile, run the example, and explain every line of stdout.
 
-## Nguồn tài liệu chính thức
+## Official Sources
 
-1. [Oracle Java SE 25 — `Class` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isHidden()`, mục **Hidden Classes**, `getName()`, `getCanonicalName()`, `describeConstable()`, array class.
-2. [Oracle Java SE 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass(byte[], boolean, ClassOption...)`, trả `Lookup` và yêu cầu quyền truy cập.
-3. [Oracle Java SE 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): ý nghĩa `NESTMATE` và `STRONG`.
-4. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): thiết kế đã được triển khai chính thức từ Java 15, động cơ và quy tắc về tên/khả năng nạp.
-5. [Java Virtual Machine Specification 25](https://docs.oracle.com/javase/specs/jvms/se25/html/index.html): class file, định danh kiểu và quy tắc liên kết JVM.
+1. [Oracle Java SE 25 — `Class` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isHidden()`, **Hidden Classes** section, `getName()`, `getCanonicalName()`, `describeConstable()`, array classes.
+2. [Oracle Java SE 25 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass(byte[], boolean, ClassOption...)`, returned `Lookup`, and access requirements.
+3. [Oracle Java SE 25 — `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): meaning of `NESTMATE` and `STRONG`.
+4. [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): design officially implemented since Java 15, motivation, and naming/loading rules.
+5. [Java Virtual Machine Specification 25](https://docs.oracle.com/javase/specs/jvms/se25/html/index.html): class files, type identity, and JVM linking rules.
 
-**Ghi nhớ:** `Class.isHidden()` là phép kiểm tra chuẩn xác cho **runtime class thực sự ẩn**. Tên động, `private`, anonymous/local/member hay synthetic không phải dấu hiệu tương đương. Muốn thử trên thực tế, tạo hidden class qua `MethodHandles.Lookup.defineHiddenClass`, giữ `Lookup` của lớp đó và kiểm tra `lookupClass().isHidden()`.
+**Remember:** `Class.isHidden()` is the definitive check for a **genuinely hidden runtime class**. Dynamic names, `private`, anonymous/local/member, or synthetic flags are not equivalent indicators. To test it in practice, define a hidden class via `MethodHandles.Lookup.defineHiddenClass`, keep its `Lookup`, and check `lookupClass().isHidden()`.

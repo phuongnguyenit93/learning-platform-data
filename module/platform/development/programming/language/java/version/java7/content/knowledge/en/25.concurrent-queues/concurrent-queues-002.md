@@ -1,57 +1,57 @@
-# TransferQueue và LinkedTransferQueue — bàn giao dữ liệu giữa các luồng trong Java
+# TransferQueue and LinkedTransferQueue — Thread-to-Thread Data Handoff in Java
 
-**Chủ đề:** Java 7 — Hàng đợi đồng thời  
-**Bài học:** TransferQueue cùng LinkedTransferQueue  
-**Môi trường:** Java 17+; các API `java.util.concurrent.TransferQueue` và `java.util.concurrent.LinkedTransferQueue` được đưa vào từ Java 7 và **vẫn được hỗ trợ trong các bản Java hiện hành**. Các ví dụ chạy độc lập trên JDK 17+, không yêu cầu Maven, Gradle hoặc thư viện bên ngoài.
+**Topic:** Java 7 — Concurrent Queues  
+**Lesson:** TransferQueue and LinkedTransferQueue  
+**Environment:** Java 17+; the `java.util.concurrent.TransferQueue` and `java.util.concurrent.LinkedTransferQueue` APIs were introduced in Java 7 and **remain supported in current Java releases**. All examples run standalone on JDK 17+, requiring no Maven, Gradle, or external libraries.
 
-## 1. Vấn đề: “đưa vào hàng đợi” khác “đã có người nhận”
+## 1. The Problem: "Enqueued" Differs From "Received"
 
-Trong một hệ thống producer–consumer, producer tạo nhiệm vụ còn consumer nhận nhiệm vụ để xử lý. Với hàng đợi thông thường, producer chỉ cần đưa phần tử vào queue:
+In a producer–consumer system, the producer creates tasks and the consumer retrieves them for processing. With an ordinary queue, the producer simply inserts the element into the queue:
 
 ```text
 Producer                       Queue                       Consumer
    |                              |                             |
    +-- offer(job) ---------------->|                             |
-   |<----- trả về ngay ------------+                             |
+   |<----- returns immediately ----+                             |
    |                              |---- take(job) -------------->|
    |                              |                             +-- process(job)
 ```
 
-Khi `offer` thành công, điều đó chỉ có nghĩa queue **đã chấp nhận phần tử**, không có nghĩa consumer đã lấy nó, càng không có nghĩa xử lý nghiệp vụ đã hoàn tất.
+When `offer` succeeds, it only means the queue **accepted the element**—not that a consumer has taken it, and certainly not that business processing has finished.
 
-Một số ứng dụng cần tín hiệu mạnh hơn: producer **chờ cho tới khi có consumer nhận phần tử**, nhằm phối hợp hai phía:
+Some applications need a stronger signal: the producer **waits until a consumer receives the element**, coordinating both sides:
 
 ```text
 Producer                       LinkedTransferQueue              Consumer
    |                                  |                             |
    +-- transfer(job) ---------------->|                             |
-   |               chờ consumer nhận  |                             |
+   |         waits for consumer take  |                             |
    |                                  +-- take(job) ---------------->|
-   |<--------- transfer trả về -------+                             |
+   |<--------- transfer returns ------+                             |
    |                                                                +-- process(job)
 ```
 
-**`TransferQueue<E>`** là interface hỗ trợ cả hai kiểu: **enqueue không chờ người nhận** hoặc **transfer có xác nhận rằng người nhận đã lấy phần tử**. **`LinkedTransferQueue<E>`** là một implementation dựa trên liên kết các nodes, **không giới hạn capacity theo cấu hình**.
+**`TransferQueue<E>`** is an interface supporting both styles: **enqueuing without waiting for a receiver** or **transferring with confirmation that a receiver took the element**. **`LinkedTransferQueue<E>`** is a linked-node implementation **without a configurable capacity bound**.
 
-**Giới hạn quan trọng nhất:** `transfer(e)` chờ đến khi consumer **nhận** phần tử bằng `take` hoặc `poll`, **không chờ consumer xử lý xong**, không chờ database commit, không phải transaction và không cung cấp exactly-once business execution. Nếu cần xác nhận **đã xử lý xong**, ứng dụng phải có acknowledgment riêng.
+**Most important limitation:** `transfer(e)` waits until a consumer **receives** the element via `take` or `poll`; it **does not wait for the consumer to finish processing**, does not wait for a database commit, is not a transaction, and does not provide exactly-once business execution. If you need confirmation of **completed processing**, the application must implement a separate acknowledgment.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Giải thích quan hệ `TransferQueue` → `BlockingQueue` và lý do chọn `LinkedTransferQueue`.
-2. Phân biệt `offer`, `put`, `transfer`, `tryTransfer` và `tryTransfer` có timeout.
-3. Biết lúc nào producer bị block và lúc nào phần tử không được enqueue.
-4. Dùng `take`, `poll` và cơ chế interrupt/timeout để xây producer–consumer không treo.
-5. Hiểu `hasWaitingConsumer` và `getWaitingConsumerCount` chỉ biểu diễn snapshot/estimate, **không phải cơ chế đồng bộ nghiệp vụ**.
-6. Phòng tránh nguy cơ RAM tăng vô hạn của queue unbounded; áp dụng quota hoặc semaphore để tạo backpressure.
-7. Tách tín hiệu “đã nhận” với acknowledgment “đã xử lý”.
-8. Thiết kế shutdown, xử lý lỗi, memory visibility và correctness khi nhiều producer/consumer đồng thời.
-9. Kiểm chứng bằng chương trình Java 17+ biên dịch và chạy được, kết quả không phụ thuộc scheduling ngẫu nhiên.
+1. Explain the `TransferQueue` → `BlockingQueue` relationship and reasons to choose `LinkedTransferQueue`.
+2. Distinguish `offer`, `put`, `transfer`, `tryTransfer`, and timed `tryTransfer`.
+3. Know when the producer blocks and when an element is not enqueued.
+4. Use `take`, `poll`, and interrupt/timeout mechanisms to build non-hanging producer–consumer flows.
+5. Understand that `hasWaitingConsumer` and `getWaitingConsumerCount` represent snapshots/estimates, **not business synchronization mechanisms**.
+6. Prevent unbounded-queue RAM growth risks; apply quotas or semaphores for backpressure.
+7. Separate the "received" signal from the "processed" acknowledgment.
+8. Design shutdown, error handling, memory visibility, and correctness under multiple concurrent producers/consumers.
+9. Verify behavior using compilable, runnable Java 17+ programs whose outputs do not depend on random scheduling.
 
-## 2. Cấu trúc API và ý nghĩa của interface
+## 2. API Structure and Interface Meaning
 
-Sơ đồ quan hệ kế thừa:
+Inheritance hierarchy:
 
 ```text
 java.lang.Iterable<E>
@@ -68,72 +68,72 @@ java.util.concurrent.TransferQueue<E>           (interface)
 java.util.concurrent.LinkedTransferQueue<E>     (implementation)
 ```
 
-`TransferQueue<E>` **kế thừa `BlockingQueue<E>`**, vì thế nó vẫn cung cấp các thao tác queue thông thường như `offer`, `put`, `take`, `poll`, `peek` và `drainTo`. Nó **bổ sung** nhóm operations để producer lựa chọn đợi consumer nhận.
+`TransferQueue<E>` **extends `BlockingQueue<E>`**, so it still provides standard queue operations like `offer`, `put`, `take`, `poll`, `peek`, and `drainTo`. It **adds** operations allowing producers to choose to wait for consumer receipt.
 
-Trong Java hiện hành, implementation chuẩn quen thuộc nhất là `LinkedTransferQueue<E>`. Hãy khai báo theo interface nếu muốn giữ abstraction:
+In modern Java, the most familiar standard implementation is `LinkedTransferQueue<E>`. Declare against the interface if you want to preserve abstraction:
 
 ```java
 TransferQueue<String> messages = new LinkedTransferQueue<>();
 ```
 
-Đây là snippet có thể nằm trong một method/class đã import `java.util.concurrent.*`. Nếu cần các operations riêng của implementation như `size`/`drainTo`, chúng cũng được kế thừa từ các interface queue/collection thích hợp.
+This snippet can sit inside a method or class that imports `java.util.concurrent.*`. If you need general operations like `size`/`drainTo`, they are inherited from the corresponding queue/collection interfaces.
 
-### 2.1. Khác nhau giữa “unbounded” và “vô hạn bộ nhớ”
+### 2.1. Difference Between "Unbounded" and "Infinite Memory"
 
-`LinkedTransferQueue` được định nghĩa là **unbounded**: không có một **capacity limit** cấu hình sẵn như `ArrayBlockingQueue<>(100)`. Điều đó không có nghĩa JVM có RAM vô hạn.
+`LinkedTransferQueue` is defined as **unbounded**: there is no preconfigured **capacity limit** like `ArrayBlockingQueue<>(100)`. That does not mean the JVM has infinite RAM.
 
-- `put(e)` không block vì queue đầy theo capacity, và `offer(e)` không trả false chỉ vì hết slot theo cấu hình.
-- Queue vẫn có thể giữ rất nhiều nodes/objects, dẫn đến tăng heap, GC pressure và `OutOfMemoryError` trong hệ thống bị quá tải.
-- `remainingCapacity()` của `LinkedTransferQueue` luôn trả `Integer.MAX_VALUE`, **không phải lượng RAM thực còn dùng được**.
-- Một service dùng queue unbounded cần backpressure ở **tầng khác** (ví dụ semaphore giới hạn in-flight, admission control, rate limit, per-tenant quota), hoặc chọn queue bounded nếu handoff semantics không cần thiết.
+- `put(e)` does not block for capacity fullness, and `offer(e)` does not return false simply because configured slots ran out.
+- The queue can still accumulate many nodes/objects, driving heap growth, GC pressure, and `OutOfMemoryError` under overload.
+- `LinkedTransferQueue.remainingCapacity()` always returns `Integer.MAX_VALUE`, **not actual available RAM**.
+- A service using an unbounded queue needs backpressure at **another layer** (e.g., an in-flight semaphore limit, admission control, rate limit, per-tenant quota), or should pick a bounded queue if handoff semantics are unnecessary.
 
-**Không sử dụng `remainingCapacity()` của `LinkedTransferQueue` làm điều kiện cho phép nhận thêm bao nhiêu payload theo RAM.**
+**Do not use `LinkedTransferQueue.remainingCapacity()` to decide how much payload RAM can safely accommodate.**
 
-### 2.2. TransferQueue interface có thể có implementation bounded không?
+### 2.2. Can the `TransferQueue` Interface Have a Bounded Implementation?
 
-Có. Hợp đồng `TransferQueue` **không bắt buộc tất cả implementations đều unbounded**. JavaDoc nêu rõ implementations có thể có capacity giới hạn; với một implementation như vậy, producer còn có thể phải chờ **chỗ trống** trước khi chờ consumer nhận. `LinkedTransferQueue` cụ thể là unbounded, nên phần lớn ví dụ trong bài không có bước chờ capacity.
+Yes. The `TransferQueue` contract **does not force all implementations to be unbounded**. The JavaDoc notes that implementations may have bounded capacity; on such an implementation, a producer might also have to wait for **free space** before waiting for consumer receipt. `LinkedTransferQueue` specifically is unbounded, so most examples here do not involve capacity waiting.
 
-## 3. So sánh các thao tác producer
+## 3. Comparing Producer Operations
 
-| Operation | Mục tiêu | Có thể chờ consumer nhận? | Khi không có consumer |
+| Operation | Goal | May wait for consumer receipt? | When no consumer is waiting |
 | --- | --- | --- | --- |
-| `offer(e)` | Thêm phần tử vào queue, trả boolean | **Không** | Với LinkedTransferQueue, trả `true` và phần tử được giữ trong queue |
-| `add(e)` | Thêm phần tử, trả boolean | **Không** | Với LinkedTransferQueue, trả `true` |
-| `put(e)` | Thêm phần tử theo hợp đồng BlockingQueue | **Không do capacity** với LinkedTransferQueue | Phần tử được queue; method không chờ đến lúc consumer lấy |
-| `offer(e,t,u)` | Thêm phần tử với thời gian chờ chỗ trống theo BlockingQueue | **Không do capacity** với LinkedTransferQueue | Trả `true` ngay với queue unbounded; timeout không trở thành “chờ nhận” |
-| `transfer(e)` | Chuyển phần tử **và chờ consumer nhận** | **Có** | Enqueue phần tử chờ được lấy; producer block tới khi có consumer nhận hoặc bị interrupt |
-| `tryTransfer(e)` | Chỉ chuyển nếu có consumer **đang chờ** | **Không block** | Trả `false` và **không enqueue** |
-| `tryTransfer(e,t,u)` | Chờ consumer nhận tối đa timeout | **Có, có giới hạn** | Nếu hết thời hạn, trả `false` và **không để phần tử lại trong queue** |
+| `offer(e)` | Insert element into queue, return boolean | **No** | On `LinkedTransferQueue`, returns `true` and element stays in queue |
+| `add(e)` | Insert element, return boolean | **No** | On `LinkedTransferQueue`, returns `true` |
+| `put(e)` | Insert element per `BlockingQueue` contract | **No capacity wait** on `LinkedTransferQueue` | Element is queued; method does not wait for consumer take |
+| `offer(e, t, u)` | Insert element waiting up to timeout for space per `BlockingQueue` | **No capacity wait** on `LinkedTransferQueue` | Returns `true` immediately on unbounded queue; timeout does not become "wait for receipt" |
+| `transfer(e)` | Deliver element **and wait for consumer receipt** | **Yes** | Enqueues element awaiting retrieval; producer blocks until received or interrupted |
+| `tryTransfer(e)` | Deliver only if a consumer is **currently waiting** | **Non-blocking** | Returns `false` and **does not enqueue** |
+| `tryTransfer(e, t, u)` | Wait up to timeout for consumer receipt | **Yes, bounded** | On timeout, returns `false` and **does not leave element in queue** |
 
-**Lưu ý:** với các implementations khác của `TransferQueue`, chính sách capacity có thể khác; bảng tập trung vào `LinkedTransferQueue` khi giải thích các thao tác inherited `BlockingQueue`.
+**Note:** for other `TransferQueue` implementations, capacity policies may differ; this table focuses on `LinkedTransferQueue` when explaining inherited `BlockingQueue` operations.
 
-### 3.1. Vì sao tên put có thể gây nhầm?
+### 3.1. Why Can the Name `put` Be Misleading?
 
-Trong `BlockingQueue` **có giới hạn capacity**, `put` có thể block khi queue đầy. Nhưng `LinkedTransferQueue` **không có capacity giới hạn**, nên `put` của implementation này chỉ enqueue, không chờ consumer nhận và không chờ slot trống.
+In a **capacity-bounded** `BlockingQueue`, `put` can block when the queue is full. But `LinkedTransferQueue` has **no bounded capacity**, so its `put` only enqueues—it neither waits for consumer receipt nor waits for an empty slot.
 
-**Mẫu sai về kỳ vọng:**
+**Incorrect expectation pattern:**
 
 ```java
 queue.put(job);
-// Sai nếu cho rằng đến dòng này, consumer đã nhận hoặc xử lý job.
+// Wrong to assume that by this line, the consumer has received or processed the job.
 markJobAsProcessed(job);
 ```
 
-Đây chỉ là snippet minh họa logic sai, `queue`/`job` và `markJobAsProcessed` là thành phần ứng dụng.
+This is only a snippet illustrating flawed logic; `queue`/`job` and `markJobAsProcessed` are application components.
 
-### 3.2. Với transfer, consumer có cần đứng chờ sẵn không?
+### 3.2. With `transfer`, Must a Consumer Already Be Waiting?
 
-**Không.** Nếu consumer đang chờ trong `take` hoặc timed `poll`, phần tử có thể được chuyển trực tiếp. Nếu không có consumer chờ, `LinkedTransferQueue.transfer` chèn phần tử vào queue và **đợi** tới khi consumer nhận. Vì vậy nó khác với `tryTransfer(e)` nonblocking.
+**No.** If a consumer is already waiting in `take` or timed `poll`, the element can be transferred directly. If no consumer is waiting, `LinkedTransferQueue.transfer` inserts the element into the queue and **waits** until a consumer receives it. Thus it differs from nonblocking `tryTransfer(e)`.
 
-### 3.3. “Bàn giao” không bảo đảm xử lý xong
+### 3.3. "Handoff" Does Not Guarantee Processing Completion
 
-`transfer(e)` trở về sau khi phần tử được **received** bởi consumer, không sau khi business logic của consumer thành công. Consumer hoàn toàn có thể crash ngay sau `take()` và trước DB commit.
+`transfer(e)` returns after the element is **received** by a consumer, not after the consumer's business logic succeeds. The consumer could crash right after `take()` and before DB commit.
 
-Nếu nghiệp vụ yêu cầu “producer biết job đã ghi thành công”, dùng `CompletableFuture<Result>`/correlation ID/response channel/ack protocol và chỉ complete sau khi consumer xử lý thành công. Với message quan trọng qua process boundaries, cân nhắc durable messaging và idempotency; một in-memory transfer queue không phải hàng đợi bền vững.
+If business logic requires "the producer knows the job was written successfully," use a `CompletableFuture<Result>`/correlation ID/response channel/ack protocol completed only after successful processing. For critical messages across process boundaries, consider durable messaging and idempotency; an in-memory transfer queue is not durable.
 
-## 4. Ví dụ chính: producer chờ đến khi consumer take()
+## 4. Main Example: Producer Waits Until Consumer Calls `take()`
 
-Tạo `TransferQueueHandoffDemo.java`:
+Create `TransferQueueHandoffDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -163,14 +163,14 @@ public class TransferQueueHandoffDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17+:
+Compile and run with Java 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all TransferQueueHandoffDemo.java
 java TransferQueueHandoffDemo
 ```
 
-**stdout đã chạy kiểm thử:**
+**Verified stdout:**
 
 ```text
 producer-done-before-consumer=false
@@ -179,26 +179,26 @@ producer-done-after-consumer=true
 queue-empty=true
 ```
 
-### 4.1. Phân tích thứ tự có thể kiểm chứng
+### 4.1. Verifiable Ordering Analysis
 
-1. Producer chạy trong executor, thông báo `ready` trước khi gọi `transfer("alpha")`.
-2. Main đợi `ready` rồi in `producer.isDone()`: trước khi tạo consumer, producer **chưa có cách để hoàn tất transfer**, nên `false`.
-3. Main submit consumer gọi `queue.take()`.
-4. Consumer nhận `alpha`, thao tác transfer được thỏa; cả producer và consumer cuối cùng hoàn tất.
-5. Main `get(5,SECONDS)` hai Futures **trên thread test**, không để các worker đợi vô hạn.
-6. Queue đã lấy phần tử nên `isEmpty()` là `true`.
+1. The producer runs in the executor, signaling `ready` before calling `transfer("alpha")`.
+2. Main waits on `ready` and prints `producer.isDone()`: before creating the consumer, the producer **has no way to complete the transfer**, so it is `false`.
+3. Main submits the consumer calling `queue.take()`.
+4. The consumer receives `alpha`, satisfying the transfer; both producer and consumer finish.
+5. Main calls `get(5, SECONDS)` on both Futures **on the test thread**, avoiding indefinite worker waits.
+6. Because the element was taken, `isEmpty()` is `true`.
 
-**Kỹ thuật kiểm thử:** sử dụng `CountDownLatch` để đánh dấu producer đã bắt đầu, không sử dụng `Thread.sleep` để đoán thứ tự. `Future.isDone()` không được dùng làm giao thức handoff trong ứng dụng; nó chỉ minh họa trong harness này.
+**Testing technique:** uses `CountDownLatch` to mark that the producer started rather than using `Thread.sleep` to guess ordering. `Future.isDone()` is not used as an application handoff protocol; it only illustrates state in this harness.
 
-### 4.2. Vì sao hai threads là đủ?
+### 4.2. Why Are Two Threads Enough?
 
-Một producer cần khả năng block tại `transfer`, trong khi consumer cần một thread có thể chạy tới `take`. Pool hai worker threads cho phép cả hai tiến. Nếu tạo **single-thread pool** rồi submit producer transfer trước consumer take, producer sẽ giữ thread chờ, còn consumer nằm trong queue của executor không được chạy → **thread-pool starvation deadlock**.
+One producer must be able to block at `transfer`, while the consumer needs a thread able to reach `take`. A two-worker thread pool allows both to progress. If you create a **single-thread pool** and submit the producer's `transfer` before the consumer's `take`, the producer holds the only thread waiting while the consumer sits queued in the executor unable to run → **thread-pool starvation deadlock**.
 
-Giải pháp không phải đơn giản tăng threads vô hạn: có thể thay bằng `offer` + consumer async workflow nếu không yêu cầu handoff, hoặc đảm bảo executor/threads đủ capacity cho các dependencies và có timeouts/recovery.
+The solution is not blindly spawning unlimited threads: you can replace `transfer` with `offer` + an async consumer workflow when handoff isn't required, or ensure the executor/thread pool has enough capacity for dependencies alongside timeouts/recovery.
 
-## 5. Enqueue thông thường: offer, put, add đều không đợi receipt
+## 5. Standard Enqueue: `offer`, `put`, `add` Do Not Wait for Receipt
 
-Tạo `TransferQueueOfferPutDemo.java`:
+Create `TransferQueueOfferPutDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -226,7 +226,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueOfferPutDemo.java
 java TransferQueueOfferPutDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 offer-success=true
@@ -238,32 +238,32 @@ unbounded-capacity=true
 reject-null=true
 ```
 
-**Vì sao FIFO ở đây đáng tin?** Chỉ có **một producer** lần lượt gọi `offer("A")`, `put("B")`, `add("C")` rồi cùng thread `take` cả ba; `LinkedTransferQueue` duy trì thứ tự FIFO **đối với từng producer**.
+**Why is FIFO reliable here?** Only **one producer** sequentially calls `offer("A")`, `put("B")`, `add("C")`, and then the same thread calls `take` three times; `LinkedTransferQueue` preserves FIFO order **with respect to a given producer**.
 
-**Không suy từ ví dụ rằng hai producers chạy đồng thời phải có một thứ tự được dự đoán trước**. Queue có thể xen kẽ các phần tử từ các producers khác nhau theo scheduling. Nếu cần thứ tự nghiệp vụ toàn cục, hãy gắn sequence numbers, serialize ở một coordinator hoặc áp dụng protocol ordering ngoài queue.
+**Do not infer from this example that two concurrently running producers must have a predictable global order.** The queue can interleave elements from different producers depending on scheduling. If you need global business order, attach sequence numbers, serialize through a coordinator, or apply an ordering protocol outside the queue.
 
-### 5.1. Null không có nghĩa là “đã hết dữ liệu”
+### 5.1. `null` Does Not Mean "No More Data"
 
-`LinkedTransferQueue` **không cho phép phần tử `null`** và ném `NullPointerException`. `poll()` trả `null` khi queue rỗng, nên nếu cho phép lưu `null` thì không phân biệt được dữ liệu thật và tín hiệu “không có item”.
+`LinkedTransferQueue` **disallows `null` elements** and throws `NullPointerException`. `poll()` returns `null` when the queue is empty, so storing `null` would make real data indistinguishable from "no item available."
 
-**Shutdown không dùng null sentinel.** Dùng một message/record đặc biệt kiểu-safe (poison pill), cancellation token hoặc đóng component sở hữu workers theo giao thức rõ. Phần 13 có ví dụ với hai consumers.
+**Do not use a `null` sentinel for shutdown.** Use a type-safe special message/record (poison pill), a cancellation token, or shut down the component owning the workers via an explicit protocol. Section 13 shows an example with two consumers.
 
-### 5.2. Chỉ khi consumer chưa có sẵn mới cần lưu trong queue?
+### 5.2. Does It Buffer Only When No Consumer Is Available?
 
-Không hẳn. `offer`/`put` luôn diễn đạt **enqueue operation**. Nếu consumer đang chờ, implementation có thể đưa item trực tiếp đến consumer; nếu chưa có consumer, item được lưu để lấy sau. Nhưng **producer không chờ consumer xử lý** ở các operations thông thường.
+Not quite. `offer`/`put` always express an **enqueue operation**. If a consumer is waiting, the implementation may pass the item directly to the consumer; if none is waiting, the item is stored for later retrieval. Regardless, **the producer does not wait for the consumer** on these standard operations.
 
-## 6. tryTransfer(e): thử bàn giao ngay, không tạo backlog
+## 6. `tryTransfer(e)`: Attempt Immediate Handoff Without Creating Backlog
 
-`tryTransfer(e)` có nghĩa **“có consumer đang chờ ngay lúc này để nhận e hay không?”**
+`tryTransfer(e)` means **"is there a consumer waiting right now to receive `e`?"**
 
-- Nếu có consumer đang đợi trong `take` hoặc timed `poll`, method có thể chuyển phần tử, trả `true`.
-- Nếu không có, method trả `false` **ngay** và **không enqueue e**.
-- Không được viết `queue.tryTransfer(job);` rồi bỏ qua boolean nếu không muốn làm mất job.
-- Đây **không** phải alias của `offer(e)`.
+- If a consumer is waiting in `take` or timed `poll`, the method can hand off the element and return `true`.
+- If none is waiting, it returns `false` **immediately** and **does not enqueue `e`**.
+- Never write `queue.tryTransfer(job);` and ignore the boolean unless dropping jobs is acceptable.
+- It is **not** an alias for `offer(e)`.
 
-### 6.1. Ví dụ runnable: không có consumer thì không enqueue
+### 6.1. Runnable Example: No Consumer Means No Enqueue
 
-Tạo `TransferQueueTryTransferNoConsumerDemo.java`:
+Create `TransferQueueTryTransferNoConsumerDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -283,7 +283,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueTryTransferNoConsumerDemo.java
 java TransferQueueTryTransferNoConsumerDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 immediate-transfer=false
@@ -292,34 +292,34 @@ timed-transfer=false
 empty-after-timeout=true
 ```
 
-Không có consumer nào được tạo, nên cả thử ngay và chờ 20 ms đều không thể handoff. Hai lần trả `false` không để phần tử tồn tại trong queue.
+No consumer was created, so neither the immediate attempt nor the 20 ms wait could hand off the item. Neither `false` return left an element in the queue.
 
-**Khi nào hữu ích?** Khi dữ liệu có thể bị bỏ nếu không có người nghe (ví dụ một event telemetry best-effort mà ứng dụng đã quy định rõ policy). Nếu không được phép mất job, **hãy xử lý false**: chuyển sang `offer` nếu có quota, retry có kiểm soát hoặc báo thất bại lên caller.
+**When is this useful?** When data may be dropped if no listener exists (for example, best-effort telemetry events with an explicit application drop policy). If jobs must not be lost, **handle `false`**: fall back to `offer` if quota allows, retry in a controlled manner, or report failure to the caller.
 
-### 6.2. Anti-pattern dễ mất dữ liệu
+### 6.2. Anti-Pattern That Silently Loses Data
 
 ```java
-queue.tryTransfer(job);      // Trả false nhưng bị bỏ qua.
-markAsAccepted(job);         // Nghiệp vụ cho rằng job đã được giao.
+queue.tryTransfer(job);      // Returns false, but return value is ignored.
+markAsAccepted(job);         // Business logic thinks the job was delivered.
 ```
 
-Đây là snippet minh họa anti-pattern, không phải chương trình độc lập. Nếu không có waiting consumer, job **không nằm trong queue** nhưng hệ thống đã đánh dấu accepted. Hãy phân biệt trạng thái **rejected/no-receiver** với **delivered**.
+This snippet illustrates an anti-pattern, not a standalone program. Without a waiting consumer, the job **is not in the queue**, yet the system marked it accepted. Distinguish **rejected/no-receiver** from **delivered**.
 
-## 7. hasWaitingConsumer và getWaitingConsumerCount chỉ là snapshot
+## 7. `hasWaitingConsumer` and `getWaitingConsumerCount` Are Snapshots Only
 
-`TransferQueue` cung cấp:
+`TransferQueue` provides:
 
-- `hasWaitingConsumer()`: có ít nhất một consumer đang chờ trong `take()` hoặc timed `poll()` ở thời điểm quan sát không?
-- `getWaitingConsumerCount()`: **ước lượng** số consumers đang chờ, có thể đã thay đổi ngay trước khi caller nhận kết quả.
+- `hasWaitingConsumer()`: is at least one consumer waiting in `take()` or timed `poll()` at the moment of observation?
+- `getWaitingConsumerCount()`: an **estimate** of waiting consumers, which may already change before the caller inspects the result.
 
-Theo JavaDoc, **không nên sử dụng số consumers đang chờ làm synchronization control**. Sau `hasWaitingConsumer()==true`, consumer có thể timeout/cancel hoặc bị producer khác ghép cặp trước khi bạn gọi `tryTransfer`. Đây là classic **check-then-act race**.
+Per the JavaDoc, **do not use waiting consumer counts for synchronization control**. After `hasWaitingConsumer() == true`, the consumer could time out/cancel or be matched by another producer before you call `tryTransfer`. This is a classic **check-then-act race**.
 
-**Đúng:** gọi `tryTransfer(e)` rồi kiểm tra **boolean thực**.  
-**Không đúng:** kiểm tra `hasWaitingConsumer()` một lần rồi mặc nhiên `transfer` sẽ không block.
+**Right:** call `tryTransfer(e)` and inspect the **actual boolean return**.  
+**Wrong:** check `hasWaitingConsumer()` once and assume `transfer` will not block.
 
-### 7.1. Ví dụ runnable: consumer chờ và tryTransfer thành công
+### 7.1. Runnable Example: Waiting Consumer and Successful `tryTransfer`
 
-Tạo `TransferQueueTryTransferWaitingDemo.java`:
+Create `TransferQueueTryTransferWaitingDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -351,7 +351,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueTryTransferWaitingDemo.java
 java TransferQueueTryTransferWaitingDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 has-waiting-before=true
@@ -360,30 +360,30 @@ received=direct
 has-waiting-after=false
 ```
 
-**Giải thích kiểm thử:** harness chỉ có một consumer đang chờ và chưa có producer khác. Vòng kiểm tra `hasWaitingConsumer` cùng deadline 5 giây giúp test chờ đến khi consumer đã vào `take`; sau đó main thử bàn giao trực tiếp và đợi Future kết quả.
+**Test explanation:** the harness has only one waiting consumer and no other producer. The bounded 5-second `hasWaitingConsumer` loop lets the test wait until the consumer enters `take`; main then tries an immediate handoff and awaits the Future result.
 
-**Không copy vòng `Thread.onSpinWait()` vào production.** Nó là dụng cụ kiểm thử có thời hạn, có thể tốn CPU. Trong code nghiệp vụ, `tryTransfer` **chính nó** là operation có kết quả quyết định. Việc lấy snapshot rồi spin có thể thay đổi ngay dưới tải nhiều threads và không phải concurrency protocol đáng tin.
+**Do not copy the `Thread.onSpinWait()` loop into production.** It is a bounded test-harness tool that can burn CPU. In production code, `tryTransfer` **itself** is the decisive operation. Taking a snapshot and spinning can change under multi-threaded load and is not a reliable concurrency protocol.
 
-### 7.2. Tại sao getWaitingConsumerCount có thể tốn chi phí?
+### 7.2. Why Can `getWaitingConsumerCount` Be Expensive?
 
-Đếm consumers đang chờ có thể cần duyệt cấu trúc nội bộ và JavaDoc gọi đây là **estimate**. Nó có ích cho monitoring/heuristics ở tần suất thấp; không nên polling liên tục mỗi request để “đợi đúng hai consumers” rồi mới dispatch.
+Counting waiting consumers may require traversing internal structures, and the JavaDoc calls it an **estimate**. It is useful for low-frequency monitoring/heuristics; do not poll it on every request to "wait for two consumers" before dispatching.
 
-## 8. tryTransfer(e, timeout, unit): handoff có deadline
+## 8. `tryTransfer(e, timeout, unit)`: Bounded-Time Handoff
 
-Hợp đồng timed overload:
+Timed overload contract:
 
 ```java
 boolean delivered =
         queue.tryTransfer(message, 2, TimeUnit.SECONDS);
 ```
 
-Đây là snippet. Nếu consumer nhận kịp, method trả `true`. Nếu hết thời hạn mà không có consumer nhận, method trả `false` và **phần tử không bị để lại trong queue**. Nếu thread đang chờ bị interrupt, ném `InterruptedException` và cũng không để phần tử lại theo contract.
+This is a snippet. If a consumer receives the element in time, it returns `true`. If the timeout elapses with no consumer taking it, it returns `false` and **the element is not left in the queue**. If the waiting thread is interrupted, it throws `InterruptedException` and likewise does not leave the element queued per contract.
 
-**Không nhầm với `offer(e, timeout, unit)` của LinkedTransferQueue:** `offer` là enqueue không chờ capacity; timed `tryTransfer` là chờ **consumer receipt**.
+**Do not confuse with `LinkedTransferQueue.offer(e, timeout, unit)`:** `offer` is an enqueue without capacity waiting; timed `tryTransfer` waits for **consumer receipt**.
 
-### 8.1. Ví dụ runnable: consumer đến trong thời hạn
+### 8.1. Runnable Example: Consumer Arrives Within Deadline
 
-Tạo `TransferQueueTimedTransferSuccessDemo.java`:
+Create `TransferQueueTimedTransferSuccessDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -415,7 +415,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueTimedTransferSuccessDemo.java
 java TransferQueueTimedTransferSuccessDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 transfer-success=true
@@ -423,23 +423,23 @@ taken=timed-handoff
 remaining=0
 ```
 
-Producer được tạo trước, consumer được tạo sau khi producer thông báo bắt đầu. Consumer lấy message trong thời hạn 5 giây; `tryTransfer` trả true. Đây là timeout của **handoff**, không phải deadline xử lý nghiệp vụ của consumer sau `take`.
+The producer starts first, and the consumer is submitted after the producer signals it has started. The consumer takes the message within the 5-second limit; `tryTransfer` returns true. This is the **handoff** timeout, not the consumer's business processing deadline after `take`.
 
-### 8.2. Nếu timeout thì có thể retry y hệt không?
+### 8.2. If It Times Out, Can You Blindly Retry the Same Message?
 
-Chỉ khi contract nghiệp vụ cho phép. `tryTransfer` trả `false` khi không handoff, nên tại tầng queue element **không bị để lại**. Nhưng application-level workflow có thể đã làm bước khác trước đó. Retry phải xét identity/idempotency, số lần thử, request deadline và resource quotas.
+Only if the business contract allows it. `tryTransfer` returns `false` when no handoff occurred, so at the queue layer the element **was not left behind**. However, the application-level workflow may have done other steps earlier. Retries must consider identity/idempotency, retry limits, request deadlines, and resource quotas.
 
-Ví dụ producer xây một message có request ID và một worker có thể nhận bản retry từ nguồn khác. Nếu yêu cầu không tạo duplicate work, phải có deduplication tại tầng ứng dụng.
+For example, a producer constructs a message with a request ID and a worker might receive a retry from another source. If duplicate work is forbidden, you need application-level deduplication.
 
-### 8.3. Interrupt trong khi chờ
+### 8.3. Interruption While Waiting
 
-`transfer` và timed `tryTransfer` là **interruptible blocking operations** theo hợp đồng. Caller có thể nhận `InterruptedException`; khi đó không để lại phần tử đang chờ trong queue. Theo thói quen Java hiện đại, nếu method không truyền exception lên trên, thường restore interrupt flag bằng `Thread.currentThread().interrupt()` trước khi rời boundary.
+`transfer` and timed `tryTransfer` are **interruptible blocking operations** per contract. The caller can receive `InterruptedException`; when that happens, no pending element is left in the queue. Following modern Java practice, if a method does not propagate the exception, restore the interrupt flag via `Thread.currentThread().interrupt()` before crossing the boundary.
 
-**Đừng bắt InterruptedException rồi tiếp tục chờ vô hạn** mà không có cleanup/cancellation policy. Với service shutdown, interruption là tín hiệu quan trọng.
+**Do not catch `InterruptedException` and keep waiting indefinitely** without a cleanup/cancellation policy. During service shutdown, interruption is a critical signal.
 
-## 9. Ví dụ interrupt: producer đang đợi được giải phóng
+## 9. Interrupt Example: Releasing a Waiting Producer
 
-Tạo `TransferQueueInterruptDemo.java`:
+Create `TransferQueueInterruptDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -483,32 +483,32 @@ javac -encoding UTF-8 -Xlint:all TransferQueueInterruptDemo.java
 java TransferQueueInterruptDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 outcome=INTERRUPTED
 queue-empty=true
 ```
 
-Trong test không có consumer. Producer thực hiện `transfer("orphan")`, phần tử chờ ở queue. Main đợi đến khi phần tử đã hiện diện bằng `contains` rồi interrupt producer. Producer nhận `InterruptedException`, restore interrupt flag và kết thúc; element không bị giữ lại trong queue theo contract.
+No consumer exists in the test. The producer calls `transfer("orphan")`, leaving the element waiting in the queue. Main waits until `contains` observes the element and then interrupts the producer. The producer catches `InterruptedException`, restores the interrupt flag, and exits; the element does not remain in the queue per contract.
 
-**Lưu ý:** `contains` có thể cần duyệt nodes và không phù hợp làm cơ chế giám sát throughput của queue lớn; vòng `Thread.onSpinWait` chỉ phục vụ harness có deadline, không phải mẫu retry production.
+**Note:** `contains` may traverse nodes and is unsuitable for throughput monitoring on large queues; the `Thread.onSpinWait` loop is solely for a bounded test harness, not a production retry pattern.
 
-### 9.1. Tại sao không dùng một Future.cancel(true) rồi mặc định tác vụ chắc chắn dừng?
+### 9.1. Why Not Call `Future.cancel(true)` and Assume the Task Definitely Stopped?
 
-`Future.cancel(true)` là một yêu cầu interrupt/best effort; nó không cam kết mọi arbitrary code dừng ngay. Trong demo, ta sở hữu trực tiếp thread, đợi join và đọc outcome để **xác minh thực sự đã thoát**.
+`Future.cancel(true)` is a best-effort interrupt request; it does not guarantee arbitrary code stops instantly. In the demo, we own the thread directly, wait on `join`, and read the outcome to **verify it actually exited**.
 
-Trong hệ thống thực, với `ExecutorService`, hãy dùng cancellation policy rõ, timed waits và kiểm tra worker terminal states. `LinkedTransferQueue` tự nó không có API `close()` để đánh thức tất cả producer/consumer đang chờ; việc cleanup thuộc về component sở hữu workers và messages.
+In production systems with `ExecutorService`, use clear cancellation policies, timed waits, and inspect worker terminal states. `LinkedTransferQueue` itself has no `close()` API to wake all waiting producers/consumers; cleanup belongs to the component owning the workers and messages.
 
-## 10. Memory consistency: dữ liệu ghi trước handoff được nhìn thấy sau take
+## 10. Memory Consistency: Data Written Before Handoff Is Visible After `take`
 
-Một producer có thể xây object hoặc payload trong một thread rồi đặt nó vào queue; consumer ở thread khác lấy object. Tài liệu `LinkedTransferQueue` bảo đảm **memory consistency effects**: các actions xảy ra trước khi đưa object vào queue **happen-before** các actions sau khi thread khác lấy/access object đó từ queue.
+A producer can build an object or payload on one thread and put it into the queue; a consumer on another thread retrieves it. `LinkedTransferQueue` documentation guarantees **memory consistency effects**: actions prior to placing an object into the queue **happen-before** actions subsequent to accessing or removing that object in another thread.
 
-Điều này giúp producer publish dữ liệu tới consumer an toàn hơn việc viết một reference vào non-volatile field rồi đợi consumer tự đoán khi nào dữ liệu sẵn sàng.
+This lets the producer safely publish data to the consumer instead of writing a reference into a non-volatile field and letting the consumer guess when it is ready.
 
-### 10.1. Ví dụ runnable: consumer nhìn thấy mảng đã được producer điền
+### 10.1. Runnable Example: Consumer Sees Array Populated by Producer
 
-Tạo `TransferQueueVisibilityDemo.java`:
+Create `TransferQueueVisibilityDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -545,20 +545,20 @@ javac -encoding UTF-8 -Xlint:all TransferQueueVisibilityDemo.java
 java TransferQueueVisibilityDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 visible-sum=15
 handoff-completed=true
 ```
 
-Producer tạo `int[]` rồi ghi lần lượt 3, 5, 7 **trước** khi transfer. Consumer nhận đúng các giá trị và tính tổng 15. Không cần thêm `volatile` cho từng phần tử mảng vì handoff qua concurrent collection tạo quan hệ happens-before thích hợp.
+The producer creates `int[]` and writes 3, 5, 7 **before** calling `transfer`. The consumer reads the exact values and sums them to 15. No `volatile` is needed for individual array elements because handoff through the concurrent collection establishes the proper happens-before relationship.
 
-**Cảnh báo:** bảo đảm này không biến `int[]` thành immutable. Nếu producer **tiếp tục sửa mảng sau khi đặt vào queue**, consumer có thể đồng thời đọc/sửa và gây race. Nên chuyển quyền sở hữu payload, dùng immutable record hoặc copy khi cần. Queue quản lý an toàn phần tử trong cấu trúc của nó; nó không tự đồng bộ mọi mutation về sau của object đó.
+**Warning:** this guarantee does not make `int[]` immutable. If the producer **continues mutating the array after putting it into the queue**, the consumer can concurrently read/write and cause a race. Transfer ownership of the payload, use an immutable record, or copy when necessary. The queue safely manages elements inside its own structure; it does not synchronize subsequent mutations to those objects.
 
-### 10.2. Dùng record để truyền message
+### 10.2. Using `record` to Pass Messages
 
-Java 17 có thể dùng `record` làm message dạng immutable container:
+Java 17 can use a `record` as an immutable message container:
 
 ```java
 record Job(long id, String text) {}
@@ -567,11 +567,11 @@ TransferQueue<Job> queue = new LinkedTransferQueue<>();
 queue.offer(new Job(42, "READY"));
 ```
 
-Đây là snippet. `record` bất biến ở mức **fields references/primitive values**, nhưng nếu component là `List` hoặc `byte[]` mutable, bản thân record **không deep-immutable**. Dùng `List.copyOf`/defensive copy nếu business contract yêu cầu snapshot.
+This is a snippet. A `record` is immutable at the level of **field references/primitive values**, but if a component is a mutable `List` or `byte[]`, the record itself is **not deep-immutable**. Use `List.copyOf`/defensive copying if the business contract requires a snapshot.
 
-## 11. Backpressure: queue unbounded vẫn cần quota
+## 11. Backpressure: An Unbounded Queue Still Needs a Quota
 
-`LinkedTransferQueue` không tự giới hạn số phần tử. Dưới tải cao:
+`LinkedTransferQueue` does not bound element count on its own. Under heavy load:
 
 ```text
 Producers produce 100k messages/s
@@ -584,20 +584,20 @@ Backlog grows ~80k messages/s
     -> out-of-memory risk
 ```
 
-Đó là **minh họa toán học với tốc độ giả định**, không phải benchmark của `LinkedTransferQueue`. Dù `offer`/`put` hoạt động rất nhanh, nếu hệ thống **nhận công việc nhanh hơn xử lý**, queue sẽ tích lũy payload.
+This is a **mathematical illustration with hypothetical rates**, not a `LinkedTransferQueue` benchmark. Even though `offer`/`put` are fast, if the system **accepts work faster than it processes it**, the queue accumulates payloads.
 
-**Các giải pháp:**
+**Solutions:**
 
-1. Chọn `ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)` khi cần bounded queue mà không cần `transfer`.
-2. Nếu vẫn cần semantics của `TransferQueue`, dùng một **admission semaphore** hoặc quota ở tầng ứng dụng.
-3. Chỉ release permit khi job đã **hoàn tất xử lý** hoặc được chuyển thành terminal failure có policy, chứ không chỉ vì consumer vừa `take`.
-4. Đặt max payload size, max in-flight bytes/jobs, max concurrent producers và per-tenant quotas.
-5. Theo dõi rejection/queue age và phản hồi `BUSY`/throttle khi quá tải.
-6. Không đợi một permit trên một thread mà chính nó cần để giải phóng permit: vẫn có thể tạo dependency cycle.
+1. Choose `ArrayBlockingQueue` or `LinkedBlockingQueue(capacity)` when a bounded queue is needed without `transfer`.
+2. If `TransferQueue` semantics are still required, use an **admission semaphore** or application-layer quota.
+3. Release the permit only when the job has **finished processing** or reached a policy-defined terminal failure, not merely when the consumer calls `take`.
+4. Set max payload size, max in-flight bytes/jobs, max concurrent producers, and per-tenant quotas.
+5. Monitor rejections/queue age and respond with `BUSY`/throttling under overload.
+6. Never wait for a permit on a thread that is itself needed to release that permit: that can still create a dependency cycle.
 
-### 11.1. Ví dụ runnable: giới hạn hai jobs đang in-flight
+### 11.1. Runnable Example: Limiting Two In-Flight Jobs
 
-Tạo `TransferQueueBoundedIngressDemo.java`:
+Create `TransferQueueBoundedIngressDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -644,7 +644,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueBoundedIngressDemo.java
 java TransferQueueBoundedIngressDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 queued-before-consumer=2
@@ -653,19 +653,19 @@ processed-sum=15
 permits-after=2
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Semaphore cấp hai permits. Producer phải `acquire()` trước mỗi `put()`.
-- Khi đã enqueue hai items đầu, hết permits; producer **không thể enqueue item thứ ba** trước khi consumer release permit.
-- Main cố ý chỉ khởi động consumer sau khi nhận `twoQueued`, nên quan sát được queue có 2 items và permits=0 một cách deterministic.
-- Consumer `take` và “xử lý” bằng cộng tổng rồi mới `release` permit.
-- Sau 5 jobs, kết quả là 15 và cả hai permits trở lại.
+- The `Semaphore` provides two permits. The producer must `acquire()` before each `put()`.
+- Once the first two items are enqueued, permits run out; the producer **cannot enqueue the third item** until the consumer releases a permit.
+- Main intentionally starts the consumer only after receiving `twoQueued`, so it deterministically observes 2 items in the queue and 0 permits.
+- The consumer calls `take` and "processes" by summing before calling `release` on the permit.
+- After 5 jobs, the sum is 15 and both permits are returned.
 
-**Đây là mô hình dạy học, chưa phải production error-handling đầy đủ.** Nếu sau `acquire` mà publish vào queue thất bại, phải release permit để không rò quota. Nếu consumer lỗi khi xử lý, phải release đúng một lần khi job vào trạng thái terminal (ví dụ `try/finally` gắn với lifecycle message), đồng thời chuyển job sang fail/retry policy. Nếu dùng retry, tránh double release. Mỗi permit đại diện một job **in-flight**, không phải một thread.
+**This is a teaching model, not full production error handling.** If publishing to the queue fails after `acquire`, you must release the permit to avoid a quota leak. If the consumer fails during processing, release exactly once when the job enters a terminal state (e.g., `try/finally` tied to message lifecycle) while routing the job to a fail/retry policy. With retries, avoid double release. Each permit represents one **in-flight** job, not one thread.
 
-### 11.2. Tại sao không lấy size() làm giới hạn?
+### 11.2. Why Not Use `size()` as a Limit?
 
-`LinkedTransferQueue.size()` có thể **O(n)** vì phải duyệt cấu trúc, và số trả về có thể không chính xác nếu queue được chỉnh sửa đồng thời. Logic:
+`LinkedTransferQueue.size()` can be **O(n)** because it traverses internal structures, and the returned count may be inaccurate under concurrent modification. Logic like:
 
 ```java
 if (queue.size() < 1000) {
@@ -673,28 +673,28 @@ if (queue.size() < 1000) {
 }
 ```
 
-Đây là snippet **không an toàn để enforce quota**: nhiều producers có thể đồng thời thấy dưới 1000 rồi cùng enqueue vượt giới hạn; kiểm tra size và offer không atomic. Hãy dùng `Semaphore`/bounded queue/admission controller.
+is an **unsafe snippet for enforcing a quota**: multiple producers can simultaneously observe `< 1000` and enqueue past the limit; checking `size` and calling `offer` are not atomic. Use a `Semaphore`, bounded queue, or admission controller.
 
-### 11.3. Vì sao transfer() không phải backpressure end-to-end?
+### 11.3. Why Is `transfer()` Not End-to-End Backpressure?
 
-`transfer` chặn producer cho đến khi consumer **nhận**, giúp hạn chế tiến độ producer trong một số pattern. Nhưng consumer có thể tiếp tục đưa item vào **một hàng đợi xử lý thứ hai**, hoặc chỉ đọc rồi chưa xử lý. Khi đó producer được giải phóng dù backend vẫn nghẽn.
+`transfer` blocks the producer until a consumer **receives** the item, throttling the producer in some patterns. However, the consumer might pass the item into **a second processing queue** or take it without processing it yet. The producer is then unblocked even while the backend remains congested.
 
-Vì vậy **transfer backpressure là ở ranh giới receipt**, không phải tự động ở ranh giới DB commit/business completion. Nếu cần giảm tải theo end-to-end processing, giữ quota tới khi **processing acknowledged** như ví dụ semaphore hoặc reply promise.
+Thus **transfer backpressure sits at the receipt boundary**, not automatically at the DB commit/business completion boundary. For end-to-end load control, hold the quota until **processing is acknowledged**, as shown in the semaphore or reply-promise examples.
 
-## 12. Sự khác biệt quan trọng: received không phải processed
+## 12. Critical Distinction: Received Is Not Processed
 
-Để chứng minh bằng chương trình, ta dùng một consumer có chủ ý:
+To prove this programmatically, we use a consumer that intentionally:
 
-1. Nhận message qua `take()`.
-2. Báo đã nhận bằng `CountDownLatch`.
-3. Chờ main cho phép xử lý bằng một latch thứ hai.
-4. Sau đó mới hoàn thành `CompletableFuture<String>` đại diện **business acknowledgment**.
+1. Receives the message via `take()`.
+2. Signals receipt via a `CountDownLatch`.
+3. Waits for main to permit processing via a second latch.
+4. Only then completes a `CompletableFuture<String>` representing **business acknowledgment**.
 
-Producer dùng `transfer`. Main có thể thấy producer hoàn tất **trong khi consumer vẫn chưa được phép xử lý**.
+The producer uses `transfer`. Main can observe the producer completing **while the consumer is still not allowed to process**.
 
-### 12.1. Ví dụ runnable: transfer xong trước business ack
+### 12.1. Runnable Example: `transfer` Completes Before Business Ack
 
-Tạo `TransferQueueReceiptVsAckDemo.java`:
+Create `TransferQueueReceiptVsAckDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -738,7 +738,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueReceiptVsAckDemo.java
 java TransferQueueReceiptVsAckDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 transfer-finished=true
@@ -746,24 +746,24 @@ processed-before-release=false
 processed-result=request-processed
 ```
 
-**Diễn giải từng dấu mốc:**
+**Step-by-step interpretation:**
 
-- Consumer thực hiện `take()`, nên producer `transfer("request")` có thể trở về.
-- Consumer chưa xử lý message vì đang chờ `allowProcessing`.
-- Main **đã xác nhận `producer.get` thành công** nhưng `processed.isDone()==false`.
-- Chỉ khi main mở latch, consumer mới hoàn tất `processed` với `request-processed`.
-- Đây là bằng chứng thực hành rằng **queue receipt** và **business completion acknowledgment** là hai sự kiện độc lập.
+- The consumer calls `take()`, allowing the producer's `transfer("request")` to return.
+- The consumer has not processed the message because it is waiting on `allowProcessing`.
+- Main **confirms `producer.get` succeeded**, yet `processed.isDone() == false`.
+- Only after main opens the latch does the consumer complete `processed` with `request-processed`.
+- This is empirical proof that **queue receipt** and **business completion acknowledgment** are two independent events.
 
-### 12.2. Cần ack chính xác thì thiết kế sao?
+### 12.2. How to Design When Exact Processing Ack Is Needed?
 
-Một mô hình phổ biến trong cùng JVM:
+A common pattern within the same JVM:
 
 ```text
 record Request(id, payload, CompletableFuture<Result> reply)
 
 Producer:
     create CompletableFuture<Result>
-    transfer(request) hoặc offer(request)
+    transfer(request) or offer(request)
     await reply outside queue protocol, with timeout/cancellation policy
 
 Consumer:
@@ -774,19 +774,19 @@ Consumer:
         reply.completeExceptionally(failure)
 ```
 
-Đây là **pseudocode kiến trúc**, không phải chương trình Java biên dịch độc lập; nó cho thấy ranh giới handoff và ranh giới business completion.
+This is **architectural pseudocode**, not a standalone compilable Java program; it illustrates the handoff boundary vs. the business completion boundary.
 
-**Phải có giới hạn in-flight, timeout và error handling:** nếu consumer chết sau take nhưng trước complete, promise có thể pending vô hạn. Một queue trong RAM không có automatic retries/ack persistence; với reliability xuyên JVM/process, cần durable broker hoặc giao thức transaction phù hợp.
+**You must enforce in-flight limits, timeouts, and error handling:** if the consumer dies after `take` but before `complete`, the promise can stay pending forever. An in-memory queue has no automatic retries/ack persistence; for cross-JVM/process reliability, use a durable broker or appropriate transactional protocol.
 
-## 13. Shutdown nhiều consumers bằng poison pill
+## 13. Shutting Down Multiple Consumers With Poison Pills
 
-`LinkedTransferQueue` không có `close()` trên interface để làm tất cả `take()` tự ném end-of-stream. Một pattern đơn giản cho nhóm workers cố định là **poison pill** — một message đặc biệt báo consumer dừng.
+`LinkedTransferQueue` has no `close()` method on its interface to make all `take()` calls throw an end-of-stream signal. A simple pattern for a fixed worker pool is the **poison pill** — a special message instructing the consumer to stop.
 
-Nếu có **N consumers**, thông thường phải gửi **N poison pills**, vì một consumer lấy một message rồi rời loop; không có broadcast tự động.
+If there are **N consumers**, you must typically send **N poison pills**, because each consumer takes one message and exits its loop; there is no automatic broadcast.
 
-### 13.1. Ví dụ runnable: hai consumers nhận bốn jobs và dừng
+### 13.1. Runnable Example: Two Consumers Process Four Jobs and Stop
 
-Tạo `TransferQueuePoisonPillDemo.java`:
+Create `TransferQueuePoisonPillDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -829,7 +829,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueuePoisonPillDemo.java
 java TransferQueuePoisonPillDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 processed-total=10
@@ -837,32 +837,32 @@ stopped-consumers=2
 remaining=0
 ```
 
-Bốn messages có numbers 1,2,3,4 nên tổng được xử lý bằng `AtomicInteger` là 10. Hai poison pills ở sau messages cùng producer đảm bảo hai consumer eventually nhận tín hiệu dừng sau khi các items trước chúng được lấy. Thứ tự worker nào xử lý job nào **không được dự đoán** và không cần dự đoán để tính tổng.
+Four messages carry numbers 1, 2, 3, 4, so the total summed via `AtomicInteger` is 10. Two poison pills placed after the messages by the same producer ensure both consumers eventually receive the stop signal after preceding items are taken. Which worker processes which job **is not predicted** and does not need to be predicted to compute the sum.
 
-**Những giới hạn cần lưu ý:**
+**Limitations to keep in mind:**
 
-- Poison pill cần **giao thức ownership**: sau khi phát tín hiệu dừng, không producer khác tiếp tục enqueue business jobs một cách vô kiểm soát.
-- Với nhiều producers đồng thời, phải chặn submissions mới và drain/điều phối trước khi phát poison pills; nếu producer enqueue jobs *sau* poison, các jobs đó có thể bị bỏ lại.
-- Nếu consumer fail bất ngờ, số workers còn sống không bằng số poison, và coordinator phải xử lý failure/shutdown.
-- Poison pill bằng record có `boolean stop` là **ví dụ**, hệ thống thực nên có sealed message types hoặc protocol states rõ để không nhầm job hợp lệ với control message.
-- Nếu yêu cầu tránh mất jobs khi JVM crash, queue trong RAM không đủ; dùng persistent storage/broker.
+- Poison pills require an **ownership protocol**: after sending stop signals, no other producer may continue enqueuing business jobs unchecked.
+- With multiple concurrent producers, block new submissions and drain/coordinate before sending poison pills; if a producer enqueues jobs *after* pills, those jobs may be abandoned.
+- If a consumer fails unexpectedly, the number of live workers no longer matches the number of pills, and the coordinator must handle failure/shutdown.
+- A poison pill using a record with `boolean stop` is an **example**; production systems should use sealed message types or explicit protocol states so valid jobs cannot be confused with control messages.
+- If jobs must survive a JVM crash, an in-memory queue is insufficient; use persistent storage/a broker.
 
-## 14. drainTo, peek, poll và xử lý theo batch
+## 14. `drainTo`, `peek`, `poll`, and Batch Processing
 
-Vì `LinkedTransferQueue` là `BlockingQueue`, bạn có thể dùng:
+Because `LinkedTransferQueue` is a `BlockingQueue`, you can use:
 
-- `take()`: đợi phần tử, lấy và xóa.
-- `poll()`: lấy và xóa nếu có, trả `null` khi rỗng.
-- `poll(timeout, unit)`: đợi tối đa thời hạn để lấy item.
-- `peek()`: nhìn phần tử đầu **không xóa**, hoặc null nếu rỗng.
-- `drainTo(collection,maxElements)`: lấy tối đa số phần tử **đang có** sang collection.
-- `drainTo(collection)`: chuyển những phần tử đang có sang collection.
+- `take()`: waits for, retrieves, and removes an element.
+- `poll()`: retrieves and removes if available, returning `null` when empty.
+- `poll(timeout, unit)`: waits up to a deadline to retrieve an item.
+- `peek()`: views the head element **without removing**, or null if empty.
+- `drainTo(collection, maxElements)`: moves up to `maxElements` **currently available** elements into a collection.
+- `drainTo(collection)`: transfers available elements into a collection.
 
-**Không coi các bulk operations là atomic snapshot** dưới concurrent producers/consumers. JavaDoc lưu ý một số bulk operations của `LinkedTransferQueue` không bảo đảm atomic khi các threads khác đang cập nhật.
+**Do not treat bulk operations as atomic snapshots** under concurrent producers/consumers. The JavaDoc notes that bulk operations on `LinkedTransferQueue` are not guaranteed to be atomic when other threads update the queue concurrently.
 
-### 14.1. Ví dụ runnable: lấy hai phần tử đầu theo batch
+### 14.1. Runnable Example: Draining the First Two Elements in a Batch
 
-Tạo `TransferQueueDrainDemo.java`:
+Create `TransferQueueDrainDemo.java`:
 
 ```java
 import java.util.*;
@@ -888,7 +888,7 @@ javac -encoding UTF-8 -Xlint:all TransferQueueDrainDemo.java
 java TransferQueueDrainDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 removed=2
@@ -898,17 +898,17 @@ last=c
 empty=true
 ```
 
-Không có producer/consumer đồng thời trong ví dụ này; do đó batch có đúng `a,b` và phần tử cuối là `c`. Trong hệ thống thực, nếu workers đồng thời lấy messages, `drainTo` sẽ lấy **tối đa** maxElements trong một trạng thái đang thay đổi; không dùng nó làm transaction “lấy chính xác N messages và khóa queue lại”.
+There are no concurrent producers/consumers in this example, so the batch contains `a, b` and the last element is `c`. In production, if workers concurrently take messages, `drainTo` retrieves **at most** `maxElements` from a changing state; do not treat it as a transaction that "takes exactly N messages and locks the queue."
 
-### 14.2. drainTo và transfer đang chờ
+### 14.2. `drainTo` and Pending `transfer` Calls
 
-Một producer đang chờ `transfer` có thể được giải phóng khi phần tử của nó được **nhận bởi một consumer operation**. Các thao tác lấy phần tử khỏi queue có semantics nhận, nhưng đừng biến `drainTo` thành giả định rằng toàn bộ batch đã được **xử lý nghiệp vụ**. Kết quả chỉ là những items đã được chuyển sang collection đích.
+A producer waiting in `transfer` can be released when its element is **received by a consumer operation**. Queue removal operations carry receipt semantics, but do not turn `drainTo` into an assumption that the entire batch has been **business-processed**. The result only reflects items moved into the target collection.
 
-Nếu batch xử lý thất bại sau drain, các items đã rời queue. Muốn retry bền vững, ứng dụng phải có retry/dead-letter/durable persistence policy.
+If batch processing fails after draining, the items have already left the queue. For durable retries, the application needs a retry/dead-letter/durable persistence policy.
 
-## 15. Ordering, fairness và nhiều producers
+## 15. Ordering, Fairness, and Multiple Producers
 
-JavaDoc `LinkedTransferQueue` định nghĩa FIFO **đối với từng producer**. Nếu producer P1 gửi A rồi B, thứ tự nhận của các phần tử riêng của P1 phản ánh thứ tự enqueue của nó. Nhưng khi nhiều producers chạy đồng thời, lịch thực thi quyết định chúng xen kẽ ra sao.
+The `LinkedTransferQueue` JavaDoc defines FIFO **with respect to a given producer**. If producer P1 sends A then B, the receipt order of P1's own elements reflects its enqueue order. But when multiple producers run concurrently, scheduling determines how they interleave.
 
 ```text
 Producer P1: A1 ---- A2 ---- A3
@@ -917,60 +917,60 @@ Producer P2: ---- B1 ---- B2
 Possible consumer sequence:
   A1, B1, A2, A3, B2
 
-Không được khẳng định thứ tự toàn hệ thống luôn là:
+Never assert the system-wide order is always:
   A1, A2, A3, B1, B2
 ```
 
-**Handoff không bảo đảm fairness theo tenant/request**. `LinkedTransferQueue` không cung cấp một cấu hình fairness như một số concurrent queues khác. Nếu business yêu cầu priority hoặc strict global order, cần một thiết kế khác: per-key partitions, sequence IDs, single sequencer, priority queue hoặc ordered aggregator.
+**Handoffs do not guarantee per-tenant/per-request fairness.** `LinkedTransferQueue` provides no fairness setting like some other concurrent queues. If business logic requires priority or strict global order, use another design: per-key partitions, sequence IDs, a single sequencer, a priority queue, or an ordered aggregator.
 
-**Không suy từ một chạy thử đúng thứ tự rằng mọi lần chạy sẽ như vậy.** Thread scheduler, CPU contention và producer rates có thể thay đổi.
+**Do not conclude from one ordered test run that every run will match.** Thread schedulers, CPU contention, and producer rates vary.
 
-### 15.1. Mutable objects và cùng reference
+### 15.1. Mutable Objects and Shared References
 
-Queue trao **reference** tới object, không tự tạo bản copy. Nếu bạn `offer(mutableJob)` rồi sửa các fields không đồng bộ, consumer có thể nhìn dữ liệu thay đổi không được kiểm soát. Chọn immutable messages/defensive copy, hoặc có ownership protocol cụ thể.
+The queue passes a **reference** to the object; it does not copy it. If you call `offer(mutableJob)` and then mutate its fields without synchronization, the consumer can observe uncontrolled changes. Prefer immutable messages/defensive copies, or enforce a clear ownership protocol.
 
-### 15.2. Iterators weakly consistent
+### 15.2. Weakly Consistent Iterators
 
-Iterator/Spliterator của `LinkedTransferQueue` là **weakly consistent**: nó có thể quan sát một phần updates concurrent thay vì một snapshot cố định và không có quy tắc fail-fast giống `ArrayList` iterator.
+The `Iterator`/`Spliterator` of `LinkedTransferQueue` is **weakly consistent**: it can observe partial concurrent updates rather than a fixed snapshot, and it does not use fail-fast rules like `ArrayList`'s iterator.
 
-Do đó:
+Therefore:
 
-- Không dùng `iterator()` để xác nhận tất cả jobs đã được nhận.
-- Không dùng `stream()` trên queue đang thay đổi để tính con số kế toán mang tính quyết định.
-- Không dùng `size()` làm cơ chế đồng bộ, vì chi phí O(n) và kết quả có thể thay đổi.
-- Muốn thống kê số jobs accepted/processed, dùng counters riêng được cập nhật đúng tại lifecycle transitions và có idempotency rules.
+- Do not use `iterator()` to confirm all jobs have been received.
+- Do not use `stream()` on a mutating queue to compute deterministic accounting figures.
+- Do not use `size()` as a synchronization mechanism, because it costs O(n) and its result can change immediately.
+- To track accepted/processed job counts, maintain dedicated counters updated at lifecycle transitions with idempotency rules.
 
-## 16. Khi nào chọn TransferQueue, SynchronousQueue hay BlockingQueue khác?
+## 16. When to Choose `TransferQueue`, `SynchronousQueue`, or Another `BlockingQueue`?
 
-| Cấu trúc | Capacity / behavior | Có handoff semantics tương đương? | Tình huống phù hợp |
+| Structure | Capacity / behavior | Equivalent handoff semantics? | Best fit |
 | --- | --- | --- | --- |
-| `LinkedTransferQueue<E>` | **Unbounded** linked nodes | `transfer`/`tryTransfer` có thể chờ người nhận; `offer`/`put` vẫn enqueue | Một producer đôi lúc cần confirmation “consumer đã nhận”, đôi lúc chỉ cần enqueue |
-| `SynchronousQueue<E>` | **Zero capacity**; mỗi put cần consumer tương ứng | `put`/`take` tạo rendezvous, không lưu backlog | Cần handoff trực tiếp, không lưu messages chờ |
-| `ArrayBlockingQueue<E>` | Bounded fixed-size array | `put` có thể chờ slot, **không chờ receipt** | Muốn memory/backpressure đơn giản theo capacity |
-| `LinkedBlockingQueue<E>` | Có thể bounded với constructor capacity | `put` chờ slot nếu đầy, không chờ receipt | Producer–consumer thông thường, có quota theo phần tử |
-| `ConcurrentLinkedQueue<E>` | Unbounded nonblocking queue | **Không** cung cấp blocking `take` hoặc `transfer` | Producer/consumer cần tự tổ chức waiting/scheduling |
-| `PriorityBlockingQueue<E>` | Unbounded priority-order | Không có `transfer` semantics | Cần lấy theo priority thay vì FIFO |
-| `DelayQueue<E>` | Unbounded, phần tử chỉ khả dụng khi delay hết | Không có `transfer` semantics | Scheduled delayed items theo delay |
- 
-### 16.1. Chọn đúng theo câu hỏi nghiệp vụ
+| `LinkedTransferQueue<E>` | **Unbounded** linked nodes | `transfer`/`tryTransfer` can wait for receiver; `offer`/`put` still enqueue | Producer sometimes needs "consumer received" confirmation, sometimes just enqueue |
+| `SynchronousQueue<E>` | **Zero capacity**; each `put` needs a matching consumer | `put`/`take` form a rendezvous with no backlog storage | Direct handoff with zero queued message storage |
+| `ArrayBlockingQueue<E>` | Bounded fixed-size array | `put` can wait for a slot, **not for receipt** | Simple capacity-based memory/backpressure |
+| `LinkedBlockingQueue<E>` | Can be bounded via capacity constructor | `put` waits for a slot if full, not for receipt | Standard producer–consumer with element-count quota |
+| `ConcurrentLinkedQueue<E>` | Unbounded nonblocking queue | **Does not** provide blocking `take` or `transfer` | Producers/consumers manage waiting/scheduling externally |
+| `PriorityBlockingQueue<E>` | Unbounded priority-ordered | No `transfer` semantics | Retrieval by priority rather than FIFO |
+| `DelayQueue<E>` | Unbounded, elements available only after delay expires | No `transfer` semantics | Scheduled delayed items |
 
-**Cần đẩy task vào hàng đợi có khả năng từ chối khi đầy?** Chọn bounded `ArrayBlockingQueue`/`LinkedBlockingQueue(capacity)` hoặc admission controller.
+### 16.1. Choosing by Business Question
 
-**Cần một producer biết consumer đã lấy item?** `LinkedTransferQueue.transfer` hoặc timed `tryTransfer` có ý nghĩa.
+**Need to push tasks into a queue that rejects when full?** Choose a bounded `ArrayBlockingQueue`/`LinkedBlockingQueue(capacity)` or an admission controller.
 
-**Cần producer biết consumer đã xử lý và lưu DB thành công?** Không có queue primitive nào tự đủ; dùng completion promise/ack hoặc durable broker với ack semantics rõ.
+**Need a producer to know a consumer took the item?** `LinkedTransferQueue.transfer` or timed `tryTransfer` makes sense.
 
-**Cần giao trực tiếp không lưu backlog?** `SynchronousQueue` phù hợp nếu mỗi producer và consumer phải rendezvous, nhưng vẫn không xác nhận business processing.
+**Need a producer to know a consumer processed and committed to DB?** No queue primitive suffices on its own; use a completion promise/ack or a durable broker with explicit ack semantics.
 
-**Cần priority/order khác FIFO?** Dùng queue/protocol phù hợp thay vì tin `LinkedTransferQueue` sẽ tự ưu tiên.
+**Need direct handoff with zero backlog storage?** `SynchronousQueue` fits when every producer and consumer must rendezvous, though it still does not confirm business processing.
 
-### 16.2. SynchronousQueue không phải subclass của TransferQueue
+**Need priority/ordering other than FIFO?** Use an appropriate queue/protocol instead of expecting `LinkedTransferQueue` to prioritize.
 
-JavaDoc `TransferQueue` dùng `SynchronousQueue` **làm ví dụ so sánh** zero-capacity queue, nhưng `SynchronousQueue` là một `BlockingQueue` khác, **không phải implementation của interface `TransferQueue`**. Không cast `SynchronousQueue` sang `TransferQueue`.
+### 16.2. `SynchronousQueue` Is Not a Subclass of `TransferQueue`
 
-## 17. Xử lý lỗi, timeout và lifecycle của consumer
+The `TransferQueue` JavaDoc uses `SynchronousQueue` **as a comparison example** of a zero-capacity queue, but `SynchronousQueue` is a different `BlockingQueue` and **does not implement `TransferQueue`**. Never cast `SynchronousQueue` to `TransferQueue`.
 
-Một pipeline trên JVM có ít nhất bốn trạng thái liên quan:
+## 17. Error Handling, Timeouts, and Consumer Lifecycle
+
+A JVM pipeline involves at least four related states:
 
 ```text
 CREATED → QUEUED → RECEIVED → PROCESSING → SUCCEEDED
@@ -979,33 +979,33 @@ CREATED → QUEUED → RECEIVED → PROCESSING → SUCCEEDED
                         +→ PROCESSOR_CRASH_BEFORE_ACK
 ```
 
-Các methods queue chỉ mô tả một phần trạng thái này. Ví dụ `offer` đưa vào QUEUED, `transfer` trả khi RECEIVED, nhưng **PROCESSING/SUCCEEDED** do code consumer quyết định.
+Queue methods describe only part of this lifecycle. For example, `offer` moves to `QUEUED`, and `transfer` returns at `RECEIVED`, while **PROCESSING/SUCCEEDED** are determined by consumer code.
 
-### 17.1. Các đường lỗi cần xử lý
+### 17.1. Failure Paths to Handle
 
-| Lỗi | Hậu quả | Phản ứng phù hợp |
+| Failure | Consequence | Appropriate response |
 | --- | --- | --- |
-| `tryTransfer` trả `false` | Message chưa được giao/không enqueue | Báo no consumer, fallback có quota hoặc retry theo policy |
-| Timed `tryTransfer` hết hạn | Chưa handoff, message không còn trong queue | Trả timeout, đừng đánh dấu delivered |
-| `transfer` bị interrupt khi chờ | Handoff bị hủy, không để element enqueued | Restore interrupt/propagate cancellation |
-| `offer` thành công nhưng consumer crash trước take | Message có thể vẫn nằm queue trong JVM, nhưng không có người xử lý | Supervisor, restart consumer hoặc drain/stop |
-| Consumer crash **sau take** | Message đã rời queue, có nguy cơ mất job | Ack/retry/durable design |
-| Consumer xử lý xong nhưng ack bị mất | Producer có thể retry và gây duplicate side effects | Idempotency + request ID |
-| Queue backlog tăng không giới hạn | Heap/GC pressure và latency | Bounded admission/quota/rate limiting |
-| Producer bị block mãi trong `transfer` | Thread leak/starvation/deadlock | Timed tryTransfer, cancellation, executor capacity |
-| Worker chờ `take` khi service shutdown | Thread không thoát tự nhiên | Interrupt hoặc poison pill theo ownership |
-| Poison pill gửi trước khi dừng producers | Jobs mới xếp sau poison và bị bỏ | Stop submissions rồi drain/coordinate shutdown |
-| Queue bị dùng như durable storage | Mất state khi JVM crash | Persistent store/broker nếu cần durability |
+| `tryTransfer` returns `false` | Message not delivered / not enqueued | Report no consumer, quota-controlled fallback, or policy retry |
+| Timed `tryTransfer` expires | No handoff; message no longer in queue | Return timeout; do not mark delivered |
+| `transfer` interrupted while waiting | Handoff canceled; element not left enqueued | Restore interrupt / propagate cancellation |
+| `offer` succeeds, consumer crashes before `take` | Message may stay in JVM queue with no processor | Supervisor, restart consumer, or drain/stop |
+| Consumer crashes **after `take`** | Message left the queue; risk of job loss | Ack/retry/durable design |
+| Consumer finishes processing, ack lost | Producer may retry and cause duplicate side effects | Idempotency + request ID |
+| Queue backlog grows unbounded | Heap/GC pressure and latency | Bounded admission/quota/rate limiting |
+| Producer blocks forever in `transfer` | Thread leak/starvation/deadlock | Timed `tryTransfer`, cancellation, executor capacity |
+| Worker waiting in `take` on service shutdown | Thread does not exit naturally | Interrupt or ownership-managed poison pill |
+| Poison pill sent before stopping producers | New jobs queued behind poison are ignored | Stop submissions before draining/coordinating shutdown |
+| Queue treated as durable storage | State lost on JVM crash | Persistent store/broker if durability required |
 
-### 17.2. Không retry mù quáng
+### 17.2. Do Not Retry Blindly
 
-Một request có thể được consumer **nhận** nhưng xử lý lỗi ở bước sau; việc producer thử gửi lại có thể tạo duplicate. Nếu business cần “exactly once”, phải phân biệt at-most-once/at-least-once processing, idempotency keys, transaction boundaries và semantics của hệ thống lưu trữ.
+A request can be **received** by a consumer and fail at a later step; producer retries can then create duplicates. If business logic requires "exactly once," distinguish at-most-once/at-least-once processing, idempotency keys, transaction boundaries, and storage semantics.
 
-**`TransferQueue` không tự cung cấp exactly-once**. Nó là primitive đồng bộ trong bộ nhớ tiến trình Java.
+**`TransferQueue` does not provide exactly-once.** It is an in-process Java memory synchronization primitive.
 
-### 17.3. Consumer errors nên hoàn tất promise
+### 17.3. Consumer Errors Should Complete the Promise
 
-Nếu message chứa `CompletableFuture<Result> reply`, consumer cần hoàn tất promise trên cả hai nhánh:
+If a message carries a `CompletableFuture<Result> reply`, the consumer should complete the promise on both branches:
 
 ```java
 try {
@@ -1016,11 +1016,11 @@ try {
 }
 ```
 
-Đây là snippet minh họa, `Result`/`process`/`job`/`reply` là thành phần ứng dụng. Nếu chỉ log lỗi và không `completeExceptionally`, producer có thể chờ mãi. Không bắt `Throwable` rồi coi mọi JVM `Error` là lỗi nghiệp vụ bình thường.
+This is an illustrative snippet; `Result`/`process`/`job`/`reply` are application components. Simply logging the error without `completeExceptionally` can leave the producer waiting forever. Do not catch `Throwable` and treat every JVM `Error` as a normal business error.
 
-## 18. Kiến trúc producer–consumer hiện đại có giới hạn
+## 18. Modern Bounded Producer–Consumer Architecture
 
-Một thiết kế production căn bản:
+A baseline production design:
 
 ```text
 Client/API request
@@ -1053,212 +1053,212 @@ Shutdown supervisor:
   -> signal consumers (poison/interrupt) -> await termination with deadline
 ```
 
-### 18.1. Những policy nên được định nghĩa rõ
+### 18.1. Policies to Define Explicitly
 
-- **Admission:** nếu không còn permit, producer chờ có thời hạn hay trả BUSY?
-- **Delivery:** yêu cầu handoff (`transfer`), best-effort (`tryTransfer`), hay enqueue (`offer`)?
-- **Processing:** processor có retry không, retry bao lần, giới hạn thời gian?
-- **Acknowledgment:** nhận queue hay business completion mới được coi là thành công?
-- **Ordering:** FIFO per producer, per-key order hay không quan trọng?
-- **Ownership:** ai tạo/đóng executor, ai phát poison pills, ai release permit?
-- **Memory:** max số messages/bytes giữ trong JVM?
-- **Failure:** consumer crash sau take có phục hồi job không, storage ở đâu?
-- **Observability:** accepted/received/completed/failed counts có được phân biệt?
-- **Shutdown:** có chấp nhận bỏ pending best-effort messages không?
+- **Admission:** if no permit remains, does the producer do a timed wait or return BUSY?
+- **Delivery:** require handoff (`transfer`), best-effort (`tryTransfer`), or enqueue (`offer`)?
+- **Processing:** does the processor retry, how many times, and with what time limit?
+- **Acknowledgment:** is queue receipt or business completion treated as success?
+- **Ordering:** FIFO per producer, per-key order, or unordered?
+- **Ownership:** who creates/closes the executor, issues poison pills, and releases permits?
+- **Memory:** max messages/bytes retained in the JVM?
+- **Failure:** if a consumer crashes after `take`, is the job recovered, and where is it stored?
+- **Observability:** are accepted/received/completed/failed counts tracked separately?
+- **Shutdown:** is dropping pending best-effort messages acceptable?
 
-### 18.2. Bảo mật
+### 18.2. Security
 
-Queue không tự làm input validation. Một producer chưa được xác thực có thể gửi payload rất lớn hoặc flood `offer`; unbounded queue có nguy cơ DoS memory. Dùng authentication, per-client quotas, validation và giới hạn serialized payload.
+A queue does not perform input validation. An unauthenticated producer could send huge payloads or flood `offer`; an unbounded queue creates a memory DoS risk. Apply authentication, per-client quotas, validation, and serialized payload limits.
 
-Không log API tokens, credentials hoặc message bodies nhạy cảm khi debugging backlog. Đảm bảo consumer không execute untrusted code trực tiếp chỉ vì message đến từ một concurrent collection.
+Do not log API tokens, credentials, or sensitive message bodies when debugging backlogs. Ensure consumers never execute untrusted code directly just because a message arrived via a concurrent collection.
 
-## 19. Hiệu năng và giám sát đúng cách
+## 19. Performance and Proper Monitoring
 
-`LinkedTransferQueue` có thể hiệu quả trong concurrent producer–consumer workloads, nhưng kết quả phụ thuộc:
+`LinkedTransferQueue` can perform well under concurrent producer–consumer workloads, but results depend on:
 
-- Tỷ lệ producer/consumer và số cores.
-- Sự cân bằng giữa enqueue và handoff trực tiếp.
-- Kích thước payload/object allocations.
-- Tần suất `transfer` blocking so với `offer`/`tryTransfer`.
-- Số threads, context switches và scheduler.
-- CPU cache contention, memory allocation và GC.
-- Tài nguyên đích như database pool/network endpoints.
-- Logging, instrumentation và processing cost mỗi item.
+- Producer/consumer ratio and core count.
+- Balance between enqueuing and direct handoff.
+- Payload sizes and object allocations.
+- Frequency of blocking `transfer` vs. `offer`/`tryTransfer`.
+- Thread count, context switches, and scheduler behavior.
+- CPU cache contention, memory allocation, and GC.
+- Downstream resources like database pools/network endpoints.
+- Logging, instrumentation, and per-item processing cost.
 
-**Không hứa `LinkedTransferQueue` luôn nhanh hơn `ArrayBlockingQueue` hoặc `SynchronousQueue`.** Mỗi cấu trúc có trade-offs khác nhau; benchmark phải so cùng semantics/capacity/backpressure.
+**Never promise `LinkedTransferQueue` is always faster than `ArrayBlockingQueue` or `SynchronousQueue`.** Each structure has tradeoffs; benchmarks must compare equivalent semantics/capacity/backpressure.
 
-### 19.1. Những metrics hữu ích
+### 19.1. Useful Metrics
 
-| Metric | Cách diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Accepted count | Số jobs đã được queue/admission chấp nhận |
-| Transfer success/failure/timeout count | Handoff thực sự có consumer nhận hay không |
-| Processing success/failure count | Kết quả nghiệp vụ, **khác receipt** |
-| In-flight permits used | Áp lực trên quota thực |
-| Queue age (P50/P95/P99) | Thời gian job chưa được consumer lấy |
-| Processing latency (P50/P95/P99) | Thời gian consumer làm việc |
-| Active producer threads waiting | Có nhiều transfer đang blocked không? |
-| Waiting consumers estimate | Có consumers chờ việc hay không; **chỉ heuristic** |
-| Consumer throughput | Năng lực xử lý thực |
-| Executor queued tasks/rejections | Worker pool có bị nghẽn không? |
-| Heap usage/GC pauses | Queue unbounded có giữ quá nhiều data không? |
-| Dead-letter/retry volume | Chất lượng và độ tin cậy xử lý |
+| Accepted count | Jobs accepted by the queue/admission layer |
+| Transfer success/failure/timeout count | Whether handoffs actually found a receiving consumer |
+| Processing success/failure count | Business outcome, **distinct from receipt** |
+| In-flight permits used | Pressure on real quota |
+| Queue age (P50/P95/P99) | How long jobs wait before a consumer takes them |
+| Processing latency (P50/P95/P99) | Consumer work duration |
+| Active waiting producer threads | Are many transfers blocked? |
+| Waiting consumers estimate | Are consumers idle waiting for work? **Heuristic only** |
+| Consumer throughput | Actual processing rate |
+| Executor queued tasks/rejections | Is the worker pool saturated? |
+| Heap usage/GC pauses | Is an unbounded queue retaining too much data? |
+| Dead-letter/retry volume | Processing quality and reliability |
 
-**Không lấy `size()` mỗi millisecond để làm metric chính:** JavaDoc ghi nhận size không constant-time và có thể không chính xác dưới concurrent modifications. Nếu cần một gauge nhẹ, duy trì count độc lập khi lifecycle transitions có tính nhất quán, và hiểu gauge vẫn có giới hạn của quan sát đồng thời.
+**Do not read `size()` every millisecond as a primary metric:** the JavaDoc notes `size` is not constant-time and may be inaccurate under concurrent modifications. If you need a lightweight gauge, maintain an independent count updated consistently at lifecycle transitions, understanding that gauges still reflect concurrent observation limits.
 
-### 19.2. Kiểm thử và benchmark
+### 19.2. Testing and Benchmarking
 
-Để đo throughput:
+To measure throughput:
 
-1. Tạo workloads đại diện cho production (payload sizes, producers/consumers, processing cost).
-2. Warm up JVM/JIT, chạy nhiều iterations và dùng JMH nếu cần microbenchmark.
-3. Đo CPU, memory/allocations, GC, queue age và percentiles, không chỉ operations/second.
-4. So `offer`, `transfer`, `tryTransfer` **trong cùng điều kiện semantics**, vì transfer có blocking khác với enqueue.
-5. Dùng executor với đủ capacity, tránh deadlock nhân tạo.
-6. Đặt deadline cho mọi integration test có thể chờ.
-7. Không dựa vào `Thread.sleep(10)` để khẳng định consumer đang chờ.
-8. Để kiểm tra hành vi nhận, dùng latch/futures hoặc state synchronization phù hợp trong harness.
-9. Không khẳng định ordering của nhiều producers nếu test không áp đặt thứ tự.
-10. Test shutdown khi có producer `transfer` đang block và consumer `take` đang block.
-11. Test hệ thống đầy quota nhưng queue internal chưa đầy.
-12. Test consumer failure sau `take` trước business ack.
-13. Test cancellation và không rò permits sau failure.
+1. Build workloads representative of production (payload sizes, producers/consumers, processing cost).
+2. Warm up the JVM/JIT, run multiple iterations, and use JMH for microbenchmarks.
+3. Measure CPU, memory/allocations, GC, queue age, and percentiles—not only operations/second.
+4. Compare `offer`, `transfer`, and `tryTransfer` **under equivalent semantic conditions**, since transfer involves blocking unlike enqueue.
+5. Use an executor with adequate capacity to avoid artificial deadlocks.
+6. Set deadlines on all integration tests that can block.
+7. Never rely on `Thread.sleep(10)` to claim a consumer is waiting.
+8. To test receipt behavior, use latches/futures or proper state synchronization in the harness.
+9. Never assert multi-producer ordering unless the test enforces an order.
+10. Test shutdown with producers blocked in `transfer` and consumers blocked in `take`.
+11. Test full quota while the internal queue itself is not full.
+12. Test consumer failure after `take` before business ack.
+13. Test cancellation and verify zero permit leaks after failures.
 
-### 19.3. Why hasWaitingConsumer is not a “free capacity” signal
+### 19.3. Why `hasWaitingConsumer` Is Not a "Free Capacity" Signal
 
-`hasWaitingConsumer` nói rằng có consumer đang chờ **ở thời điểm chụp trạng thái**. Nó không cho biết consumer có đủ CPU/DB capacity để xử lý công việc phức tạp, cũng không đảm bảo consumer vẫn chờ lúc bạn giao việc. Consumer có thể `take` xong rồi bị block ở một tài nguyên khác.
+`hasWaitingConsumer` indicates a consumer was waiting **at the snapshot moment**. It does not tell you whether the consumer has enough CPU/DB capacity for heavy work, nor guarantee the consumer is still waiting when you hand off the work. A consumer might call `take` and immediately block on another resource.
 
-Bởi vậy không dùng `hasWaitingConsumer` để quyết định có được nhận request/chiếm RAM vượt quota hay không.
+Therefore, do not use `hasWaitingConsumer` to decide whether to admit requests or consume RAM past your quota.
 
-## 20. Những lỗi phổ biến và cách sửa
+## 20. Common Mistakes and Fixes
 
-| Anti-pattern | Vì sao sai | Hướng sửa |
+| Anti-pattern | Why it is wrong | Fix |
 | --- | --- | --- |
-| Gọi `queue.put(e)` rồi nghĩ consumer đã nhận | Với LinkedTransferQueue, put chỉ enqueue | Dùng `transfer` nếu cần receipt, hoặc ack riêng |
-| Gọi `queue.transfer(e)` rồi nghĩ DB đã commit | Transfer chỉ đợi take/poll | Completion promise sau business success |
-| Bỏ qua `tryTransfer(e)` trả false | Item không enqueue và bị mất | Xử lý false/fallback rõ |
-| Nghĩ timed `tryTransfer` false vẫn giữ message | Contract không để lại item | Đừng mark delivered; retry đúng policy |
-| Nghĩ `offer(e,timeout)` đợi consumer | Unbounded LinkedTransferQueue chỉ enqueue | Dùng timed `tryTransfer` |
-| Nghĩ remainingCapacity phản ánh RAM | Luôn `Integer.MAX_VALUE` | Dùng quotas/monitor heap |
-| Dùng `size()<N` rồi enqueue làm bounded policy | Không atomic, size O(n)/racy | Bounded queue/semaphore |
-| Tạo single-thread executor cho producer transfer rồi consumer take | Producer giữ thread, consumer không chạy | Bố trí execution capacity hoặc dùng nonblocking pattern |
-| Block hàng nghìn producers trong `transfer` | Thread starvation/RAM | Timed handoff, admission limits |
-| Dùng snapshot `hasWaitingConsumer` để đảm bảo transfer không block | Check-then-act race | Tin vào result của `tryTransfer` |
-| Dùng `getWaitingConsumerCount` làm barrier | Approximation, không đồng bộ | Latch/barrier/explicit coordination |
-| Gửi `null` làm poison pill | Queue không cho null | Control message kiểu-safe |
-| Dùng 1 poison pill cho N consumers | Một consumer dừng, còn N-1 vẫn chờ | N pills/explicit interrupt/termination |
-| Gửi poison khi producers còn enqueue | Jobs có thể xuất hiện sau stop signals | Stop admission trước shutdown |
-| Producer sửa object sau enqueue không đồng bộ | Data race | Immutable payload/ownership |
-| Nhiều producers cần strict global order | FIFO per producer không xác định interleaving | Sequence IDs/ordered coordinator |
-| Duyệt iterator làm snapshot kế toán | Weakly consistent | Snapshot/metrics ở tầng khác |
-| Dùng transfer để “bảo đảm exactly once” | Không có business ack/durable state | Idempotency, transactions, broker nếu cần |
-| Consumer lỗi sau take mà không báo producer | Job rời queue, reply pending | Ack error và retry/dead-letter policy |
-| `shutdownNow` rồi quên workers chờ transfer | Có thể còn tasks chưa thoát/cleanup | Deadline, cancellation, awaitTermination |
-| Không restore interrupt khi đã catch | Làm mất cancellation signal | Propagate hoặc restore interrupt |
-| Dùng queue unbounded cho public API flood | DoS memory | Auth/quota/backpressure |
-| Benchmark offer so transfer rồi kết luận implementation nhanh/chậm | Hai operations có blocking semantics khác | So workload tương đồng |
-| Cho rằng queue là persistent | JVM crash mất dữ liệu | Durable storage khi yêu cầu |
+| Calling `queue.put(e)` and assuming consumer received it | On `LinkedTransferQueue`, `put` only enqueues | Use `transfer` for receipt, or a separate ack |
+| Calling `queue.transfer(e)` and assuming DB committed | `transfer` only waits for `take/poll` | Complete a reply promise after business success |
+| Ignoring `tryTransfer(e)` returning false | Item is not enqueued and is lost | Handle `false`/explicit fallback |
+| Assuming timed `tryTransfer` false retains message | Contract does not leave item in queue | Do not mark delivered; retry per policy |
+| Assuming `offer(e, timeout)` waits for consumer | Unbounded `LinkedTransferQueue` just enqueues | Use timed `tryTransfer` |
+| Assuming `remainingCapacity` reflects RAM | Always `Integer.MAX_VALUE` | Use quotas and monitor heap |
+| Using `size() < N` then enqueue as bounded policy | Non-atomic, O(n)/racy `size` | Bounded queue/semaphore |
+| Single-thread executor for producer `transfer` + consumer `take` | Producer holds thread, consumer cannot run | Allocate execution capacity or use nonblocking pattern |
+| Blocking thousands of producers in `transfer` | Thread starvation/RAM | Timed handoff, admission limits |
+| Checking `hasWaitingConsumer` to guarantee nonblocking `transfer` | Check-then-act race | Trust `tryTransfer` result |
+| Using `getWaitingConsumerCount` as a barrier | Approximation, not synchronization | Latch/barrier/explicit coordination |
+| Sending `null` as a poison pill | Queue rejects `null` | Type-safe control message |
+| Using 1 poison pill for N consumers | One stops, N-1 wait forever | N pills / explicit interrupt / termination |
+| Sending poison pills while producers still enqueue | Jobs may arrive after stop signals | Stop admission before shutdown |
+| Producer mutating object after enqueue without sync | Data race | Immutable payload/ownership |
+| Multiple producers needing strict global order | Per-producer FIFO does not define interleaving | Sequence IDs / ordered coordinator |
+| Traversing iterator as accounting snapshot | Weakly consistent | Snapshot/metrics at another layer |
+| Using `transfer` to "guarantee exactly-once" | No business ack/durable state | Idempotency, transactions, broker if needed |
+| Consumer failing after `take` without notifying producer | Job left queue, reply stays pending | Ack error and retry/dead-letter policy |
+| `shutdownNow` then forgetting workers in `transfer` | Unexited/uncleaned tasks may remain | Deadlines, cancellation, `awaitTermination` |
+| Not restoring interrupt after catching it | Loses cancellation signal | Propagate or restore interrupt |
+| Using unbounded queue for public API flood | Memory DoS | Auth/quota/backpressure |
+| Benchmarking `offer` vs `transfer` and declaring winner | Operations have different blocking semantics | Compare equivalent workloads |
+| Assuming queue is persistent | JVM crash loses data | Durable storage when required |
 
-## 21. Checklist code review
+## 21. Code Review Checklist
 
-1. Nhu cầu thực sự là **enqueue**, **consumer receipt** hay **business processing acknowledgment**?
-2. Có đang dùng `TransferQueue` interface và `LinkedTransferQueue` implementation đúng chỗ không?
-3. Có phân biệt `offer`/`put` với `transfer`/`tryTransfer` không?
-4. Có kiểm tra boolean của `tryTransfer` thay vì bỏ qua không?
-5. Với `tryTransfer(timeout)`, có xử lý false và không đánh dấu delivered không?
-6. Khi `transfer` bị interrupt, có xử lý đúng và không retry mù quáng không?
-7. Có hiểu `LinkedTransferQueue` **unbounded** và `remainingCapacity==Integer.MAX_VALUE` không?
-8. Có admission limit theo số jobs/bytes hoặc lựa chọn bounded queue phù hợp không?
-9. Có tránh dùng `size()` làm quota vì O(n) và race không?
-10. Có tránh dùng `hasWaitingConsumer()`/`getWaitingConsumerCount()` làm synchronization control không?
-11. Có đảm bảo executor có threads/capacity cho cả producer đang chờ và consumer sẽ lấy không?
-12. Có tránh chờ transfer trong callback/event loop cần để consumer tiến không?
-13. Có dùng immutable messages hoặc ownership protocol cho objects sau enqueue không?
-14. Có phân biệt queue delivery và processing completion qua reply/ack không?
-15. Có record request IDs/idempotency khi retry có thể làm duplicate không?
-16. Có xử lý consumer fail **sau take** trước ack không?
-17. Có xử lý producer fail sau khi đã enqueue mà không tạo double-submission không?
-18. Có bao giờ sử dụng null làm message hoặc sentinel không? Nếu có, phải sửa.
-19. Có xác định ordering per producer so với global ordering requirement không?
-20. Có tránh mutate collection khi iterator/stream đang chạy và phụ thuộc snapshot không?
-21. Có xử lý memory consistency và không sửa mutable object sau publish không?
-22. Có giới hạn kích thước payload để tránh DoS RAM không?
-23. Khi shutdown, có ngừng submissions trước khi gửi poison pills không?
-24. Có đủ stop signals cho số consumers đang chạy không?
-25. Có policy cho worker futures bị cancel/interrupted/hết deadline không?
-26. Có release semaphore permit **chính xác một lần** theo terminal lifecycle không?
-27. Có phân biệt transfer timeout với processing timeout không?
-28. Có metrics separate accepted/received/processed/failed và queue age không?
-29. Có không dùng `drainTo` làm transaction atomic snapshot dưới concurrency không?
-30. Có test không consumer, consumer đến sau, consumer đến trước, interrupted và shutdown không?
-31. Có test single-thread starvation và xử lý lỗi không treo CI không?
-32. Có biết các APIs này vẫn áp dụng trong Java 17+ và không phải legacy không?
+1. Is the actual requirement **enqueue**, **consumer receipt**, or **business processing acknowledgment**?
+2. Are the `TransferQueue` interface and `LinkedTransferQueue` implementation used appropriately?
+3. Are `offer`/`put` clearly distinguished from `transfer`/`tryTransfer`?
+4. Is the boolean return of `tryTransfer` checked instead of ignored?
+5. With `tryTransfer(timeout)`, is `false` handled without marking delivered?
+6. When `transfer` is interrupted, is it handled cleanly without blind retries?
+7. Is it understood that `LinkedTransferQueue` is **unbounded** and `remainingCapacity == Integer.MAX_VALUE`?
+8. Is there an admission limit by job count/bytes, or an appropriate bounded queue?
+9. Is `size()` avoided for quotas due to O(n) cost and races?
+10. Are `hasWaitingConsumer()`/`getWaitingConsumerCount()` avoided as synchronization controls?
+11. Does the executor have thread capacity for both waiting producers and running consumers?
+12. Are blocking `transfer` calls avoided inside callbacks/event loops needed by consumers to make progress?
+13. Are immutable messages or an ownership protocol used for objects after enqueue?
+14. Are queue delivery and processing completion separated via reply/ack?
+15. Are request IDs/idempotency recorded when retries could cause duplicates?
+16. Are consumer failures **after `take`** before ack handled?
+17. Are producer failures after enqueue handled without creating double submissions?
+18. Is `null` ever used as a message or sentinel? If so, fix it.
+19. Are per-producer ordering vs. global ordering requirements clarified?
+20. Do callers avoid mutating the collection during iterator/stream traversal and relying on snapshots?
+21. Are memory consistency and post-publication immutability respected?
+22. Is payload size capped to prevent RAM DoS?
+23. During shutdown, are submissions stopped before sending poison pills?
+24. Are enough stop signals sent for all running consumers?
+25. Is there a policy for worker futures that are canceled, interrupted, or timed out?
+26. Are semaphore permits released **exactly once** per terminal lifecycle?
+27. Are transfer timeouts separated from processing timeouts?
+28. Are accepted/received/processed/failed metrics and queue age tracked separately?
+29. Is `drainTo` avoided as an atomic snapshot transaction under concurrency?
+30. Are no-consumer, late-consumer, early-consumer, interrupted, and shutdown cases tested?
+31. Are single-thread starvation and error paths tested without hanging CI?
+32. Is it understood that these APIs remain active in Java 17+ and are not legacy?
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Enqueue và receipt.** Chạy `TransferQueueOfferPutDemo` và `TransferQueueHandoffDemo`. Vẽ thời điểm method trả về với `offer`, `put` và `transfer`. Vì sao chỉ phương thức cuối chứng minh consumer đã nhận?
+**Exercise 1 — Enqueue and receipt.** Run `TransferQueueOfferPutDemo` and `TransferQueueHandoffDemo`. Diagram when the method returns for `offer`, `put`, and `transfer`. Why does only the last method prove consumer receipt?
 
-**Bài 2 — Một producer, nhiều messages.** Gửi `A, B, C, D` từ cùng một producer qua `offer`, rồi dùng một consumer `take`. Xác minh FIFO và đối chiếu với các producers concurrent.
+**Exercise 2 — Single producer, multiple messages.** Send `A, B, C, D` from one producer via `offer`, then consume with one `take` consumer. Verify FIFO and contrast with concurrent producers.
 
-**Bài 3 — Không có consumer.** Chạy `TransferQueueTryTransferNoConsumerDemo`. Thử timeout 0, 50 và 100 ms; giải thích vì sao queue vẫn rỗng.
+**Exercise 3 — No consumer.** Run `TransferQueueTryTransferNoConsumerDemo`. Try timeouts of 0, 50, and 100 ms; explain why the queue remains empty.
 
-**Bài 4 — Waiting consumer.** Chạy `TransferQueueTryTransferWaitingDemo`. Thay waiting `take` bằng `poll(timeout)`; dùng deadline trong harness và không dùng snapshot count làm business synchronization.
+**Exercise 4 — Waiting consumer.** Run `TransferQueueTryTransferWaitingDemo`. Replace waiting `take` with `poll(timeout)`; keep a harness deadline and avoid using snapshot counts for business synchronization.
 
-**Bài 5 — Timed handoff.** Chạy `TransferQueueTimedTransferSuccessDemo`; làm consumer đến sau timeout trong một test khác và kiểm tra item không bị giữ lại. Không để test tự treo.
+**Exercise 5 — Timed handoff.** Run `TransferQueueTimedTransferSuccessDemo`; in another test, have the consumer arrive after timeout and verify the item is not retained. Ensure the test never hangs.
 
-**Bài 6 — Interruption.** Chạy `TransferQueueInterruptDemo`. Vì sao `InterruptedException` không đồng nghĩa business processing đã thất bại ở một workflow khác? Nêu chính sách retry an toàn.
+**Exercise 6 — Interruption.** Run `TransferQueueInterruptDemo`. Why does `InterruptedException` not automatically mean business processing failed in another workflow? Propose a safe retry policy.
 
-**Bài 7 — Memory publication.** Chạy `TransferQueueVisibilityDemo`. Thay payload bằng một record immutable chứa các field số nguyên. Giải thích happens-before qua queue.
+**Exercise 7 — Memory publication.** Run `TransferQueueVisibilityDemo`. Replace the payload with an immutable record containing integer fields. Explain happens-before across the queue.
 
-**Bài 8 — Mutable payload.** Cố tình cho producer sửa một `int[]` sau enqueue (test sandbox) để nhận diện data race. Sửa bằng copy-on-handoff hoặc immutable data.
+**Exercise 8 — Mutable payload.** Intentionally have the producer mutate an `int[]` after enqueue (in a test sandbox) to identify the data race. Fix it using copy-on-handoff or immutable data.
 
-**Bài 9 — Backpressure.** Chạy `TransferQueueBoundedIngressDemo` với 3 permits và 8 items; kiểm tra queue không vượt quota khi chưa có consumer xử lý.
+**Exercise 9 — Backpressure.** Run `TransferQueueBoundedIngressDemo` with 3 permits and 8 items; verify the queue never exceeds the quota before a consumer processes items.
 
-**Bài 10 — Ack sau processing.** Chạy `TransferQueueReceiptVsAckDemo`. Thêm case consumer thất bại sau take và complete promise exceptionally; producer phải nhìn thấy lỗi này thay vì tin transfer đã thành công là job success.
+**Exercise 10 — Ack after processing.** Run `TransferQueueReceiptVsAckDemo`. Add a case where the consumer fails after `take` and completes the promise exceptionally; the producer must see the error rather than treating transfer success as job success.
 
-**Bài 11 — Poison pills.** Chạy `TransferQueuePoisonPillDemo` với 3 consumers. Gửi ba stop messages, đảm bảo không có producer khác enqueue sau stop.
+**Exercise 11 — Poison pills.** Run `TransferQueuePoisonPillDemo` with 3 consumers. Send three stop messages and ensure no other producer enqueues after stop.
 
-**Bài 12 — Controlled shutdown.** Trong test, để một consumer block ở `take` rồi gọi `shutdownNow()`; đợi Future/awaitTermination trong deadline. So sánh với worker nhận poison.
+**Exercise 12 — Controlled shutdown.** In a test, leave a consumer blocked on `take` and call `shutdownNow()`; wait for the Future/`awaitTermination` within a deadline. Compare with a worker receiving a poison pill.
 
-**Bài 13 — Drain.** Chạy `TransferQueueDrainDemo` với 5 messages và `drainTo(batch,3)`. Giải thích vì sao batch lấy ra không tự được xử lý xong.
+**Exercise 13 — Drain.** Run `TransferQueueDrainDemo` with 5 messages and `drainTo(batch, 3)`. Explain why the drained batch is not automatically finished processing.
 
-**Bài 14 — LinkedTransferQueue.size.** Quan sát `size` khi không có concorrency để minh họa; dưới concurrent load, vì sao giá trị có thể racy và chi phí O(n)?
+**Exercise 14 — `LinkedTransferQueue.size`.** Observe `size` without concurrency for illustration; under concurrent load, why can the value be racy and O(n)?
 
-**Bài 15 — WaitingConsumerCount.** Quan sát `getWaitingConsumerCount()` với 2 consumers đang chờ. Vì sao không được dùng số này để quyết định exactly-once assignment?
+**Exercise 15 — `WaitingConsumerCount`.** Observe `getWaitingConsumerCount()` with 2 waiting consumers. Why must this number not be used to enforce exactly-once assignment?
 
-**Bài 16 — SynchronousQueue.** Viết cùng ví dụ với `SynchronousQueue` và `put`. Khác biệt nào do zero capacity, và tại sao không thể cast nó sang `TransferQueue`?
+**Exercise 16 — `SynchronousQueue`.** Write the same example using `SynchronousQueue` and `put`. What changes due to zero capacity, and why cannot it be cast to `TransferQueue`?
 
-**Bài 17 — Bounded queue.** Thay `LinkedTransferQueue` bằng `ArrayBlockingQueue<>(2)` và `put`. So sánh điều kiện producer block: hết chỗ trống, không phải chờ consumer nhận một job cụ thể.
+**Exercise 17 — Bounded queue.** Replace `LinkedTransferQueue` with `ArrayBlockingQueue<>(2)` and `put`. Compare the producer blocking condition: out of free space rather than waiting for consumer receipt of a specific job.
 
-**Bài 18 — Ordering.** Tạo hai producers gửi messages có sequence IDs; consumers thu đủ messages rồi sort theo producer ID/sequence. Nêu sự khác nhau giữa FIFO per producer và global business ordering.
+**Exercise 18 — Ordering.** Create two producers sending messages with sequence IDs; have consumers collect all messages and sort by producer ID/sequence. Explain the difference between per-producer FIFO and global business ordering.
 
-**Bài 19 — Resource limits.** Thiết kế một public API nhận messages có max payload bytes, per-client quota, active jobs limit và processing deadlines; mô tả khi nào trả BUSY.
+**Exercise 19 — Resource limits.** Design a public API accepting messages with max payload bytes, per-client quota, active jobs limit, and processing deadlines; describe when to return BUSY.
 
-**Bài 20 — Production review.** Xây service producer–consumer với `LinkedTransferQueue<Job>`, workers cố định, ack futures, max in-flight semaphore, graceful shutdown, idempotency keys và metrics; chỉ xác nhận business success sau processing.
+**Exercise 20 — Production review.** Build a producer–consumer service with `LinkedTransferQueue<Job>`, fixed workers, ack futures, max in-flight semaphore, graceful shutdown, idempotency keys, and metrics; confirm business success only after processing.
 
-## 23. Kết luận
+## 23. Conclusion
 
-- `TransferQueue<E>` mở rộng `BlockingQueue<E>`, cho producer lựa chọn **enqueue** hoặc **đợi consumer nhận**; `LinkedTransferQueue<E>` là implementation unbounded còn hợp lệ trong Java 17+.
-- `offer`/`put` **không chờ consumer nhận** với LinkedTransferQueue; `transfer` **đợi receipt**; `tryTransfer(e)` chỉ thành công nếu có waiting consumer; timed `tryTransfer` cho deadline.
-- `tryTransfer` trả `false` thì **phần tử không được enqueue**. Bỏ qua boolean có thể làm mất dữ liệu.
-- `transfer` hoàn tất khi consumer **take/poll**, **không có nghĩa business processing thành công**. Muốn processing acknowledgment, phải có reply/completion protocol riêng.
-- LinkedTransferQueue **không giới hạn capacity**, nhưng heap hữu hạn. Cần bounded admission/backpressure và tránh dùng `size()` làm quota.
-- `hasWaitingConsumer`/`getWaitingConsumerCount` chỉ là snapshot/estimate; **không** dùng làm check-then-act synchronization.
-- Queue cung cấp happens-before khi publish item tới consumer, nhưng **không khiến payload mutable tự thread-safe**.
-- Cần đủ execution capacity để blocked transfer và consumer tiến; đồng thời thiết kế interrupt, timeout và shutdown để không giữ threads vô hạn.
-- Poison pills có thể giúp dừng N consumers khi phát N stop signals đúng thời điểm; queue không có close/transaction/durable persistence tự động.
-- Chọn queue theo nhu cầu: `SynchronousQueue` cho rendezvous zero-capacity, bounded BlockingQueue cho capacity backpressure, `LinkedTransferQueue` khi cần kết hợp enqueue và handoff.
-- Các phương thức và nguyên tắc trong bài dựa trên Java SE hiện hành, không sử dụng kiến thức lỗi thời hoặc legacy.
+- `TransferQueue<E>` extends `BlockingQueue<E>`, giving producers the choice to **enqueue** or **wait for consumer receipt**; `LinkedTransferQueue<E>` is an unbounded implementation still valid in Java 17+.
+- `offer`/`put` **do not wait for consumer receipt** on `LinkedTransferQueue`; `transfer` **waits for receipt**; `tryTransfer(e)` succeeds only if a consumer is waiting; timed `tryTransfer` sets a deadline.
+- When `tryTransfer` returns `false`, **the element is not enqueued**. Ignoring the boolean can lose data.
+- `transfer` completes when a consumer calls **`take/poll`**, which **does not mean business processing succeeded**. For processing acknowledgment, use a separate reply/completion protocol.
+- `LinkedTransferQueue` has **no capacity limit**, yet the heap is finite. Implement bounded admission/backpressure and avoid using `size()` as a quota.
+- `hasWaitingConsumer`/`getWaitingConsumerCount` are snapshots/estimates; **never** use them for check-then-act synchronization.
+- The queue provides happens-before when publishing an item to a consumer, but **does not make mutable payloads thread-safe**.
+- Ensure enough execution capacity for blocked transfers and consumers to progress; also design interrupts, timeouts, and shutdown so threads are not held indefinitely.
+- Poison pills can stop N consumers when N stop signals are issued at the right time; queues have no automatic close, transaction, or durable persistence.
+- Choose the queue for the job: `SynchronousQueue` for zero-capacity rendezvous, a bounded `BlockingQueue` for capacity backpressure, and `LinkedTransferQueue` when mixing enqueue and handoff.
+- The methods and principles in this lesson are based on current Java SE, without relying on obsolete or legacy knowledge.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [TransferQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TransferQueue.html): `transfer`, `tryTransfer`, timed transfer, waiting consumer counts và behavior khi timeout/interruption.
-- [LinkedTransferQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): unbounded queue, FIFO per producer, `size` O(n), memory consistency, `put`/`offer`.
-- [TransferQueue — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TransferQueue.html): phiên bản nền tương thích Java 17.
-- [LinkedTransferQueue — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): contract của implementation trên JDK 17.
-- [BlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html): put/take, memory effects, capacity và drainTo.
-- [SynchronousQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SynchronousQueue.html): rendezvous zero capacity.
-- [ArrayBlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queue với backpressure khi đầy.
-- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): kiểm soát số jobs in-flight.
+- [TransferQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/TransferQueue.html): `transfer`, `tryTransfer`, timed transfer, waiting consumer counts, and behavior on timeout/interruption.
+- [LinkedTransferQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): unbounded queue, per-producer FIFO, O(n) `size`, memory consistency, `put`/`offer`.
+- [TransferQueue — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TransferQueue.html): baseline Java 17 compatible version.
+- [LinkedTransferQueue — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedTransferQueue.html): implementation contract on JDK 17.
+- [BlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html): `put`/`take`, memory effects, capacity, and `drainTo`.
+- [SynchronousQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SynchronousQueue.html): zero-capacity rendezvous.
+- [ArrayBlockingQueue — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queue with backpressure when full.
+- [Semaphore — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): controlling the number of in-flight jobs.
 - [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, shutdown, cancel, termination.
-- [CompletableFuture — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html): business processing acknowledgment thành công/thất bại.
+- [CompletableFuture — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html): business processing acknowledgment for success/failure.

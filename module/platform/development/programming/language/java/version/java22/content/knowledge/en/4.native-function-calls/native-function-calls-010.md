@@ -1,81 +1,81 @@
-# Hàm có số đối số biến đổi và lựa chọn Linker phù hợp với chữ ký native
+# Variadic Functions and Selecting a Linker Matching the Native Signature
 
-Foreign Function & Memory API (FFM) cho phép Java gọi hàm native thông qua `Linker` và downcall `MethodHandle`. Với hàm C có số đối số biến đổi (*variadic function*), chẳng hạn `printf(const char *format, ...)`, Java cần mô tả chính xác từng đối số của một lần gọi cụ thể và đánh dấu vị trí bắt đầu phần variadic bằng `Linker.Option.firstVariadicArg(int)`.
+The Foreign Function & Memory API (FFM) lets Java call native functions via `Linker` and a downcall `MethodHandle`. For C functions with a variable number of arguments (*variadic functions*), such as `printf(const char *format, ...)`, Java must describe each argument of a specific call explicitly and mark where the variadic portion begins using `Linker.Option.firstVariadicArg(int)`.
 
-JEP 454 đưa FFM API thành API chính thức từ Java 22. Các API được trình bày trong bài vẫn dùng được ở Java hiện đại. Điểm cần chú ý là `Linker` làm việc theo ABI của nền tảng đang chạy, còn `FunctionDescriptor` phải khớp với chữ ký C thực tế; riêng các variadic arguments phải được mô tả bằng kiểu sau khi C áp dụng default argument promotions.
+JEP 454 made the FFM API a standard API starting in Java 22. The APIs presented in this lesson remain usable in modern Java. Note that `Linker` operates according to the running platform's ABI, and `FunctionDescriptor` must match the actual C signature; in particular, variadic arguments must be described using the types after C applies default argument promotions.
 
-## 1. Hàm variadic trong C là gì?
+## 1. What Is a Variadic Function in C?
 
-Một hàm C variadic có phần khai báo kết thúc bằng dấu ba chấm (`...`). Các tham số đứng trước dấu ba chấm là tham số cố định; phần sau cho phép caller truyền thêm số lượng và kiểu đối số khác nhau.
+A variadic C function has a declaration ending with an ellipsis (`...`). Parameters before the ellipsis are fixed parameters; the trailing part lets the caller pass varying counts and types of additional arguments.
 
 ```c
 int printf(const char *format, ...);
 ```
 
-Trong khai báo này:
+In this declaration:
 
-- `format` là tham số cố định, luôn nhận con trỏ đến chuỗi định dạng.
-- Các đối số sau `format` là variadic arguments.
-- Chuỗi định dạng quyết định cách `printf` diễn giải các đối số bổ sung.
+- `format` is a fixed parameter that always receives a pointer to the format string.
+- Arguments after `format` are variadic arguments.
+- The format string determines how `printf` interprets the additional arguments.
 
-Ví dụ:
+Example:
 
 ```c
 printf("count=%d, average=%.2f\n", 3, 12.5);
 ```
 
-Lần gọi trên có ba đối số thực tế: một con trỏ chuỗi, một `int` và một `double`. Mặc dù khai báo C dùng `...`, một lần gọi cụ thể vẫn có một chữ ký hữu hạn và xác định.
+This call has three actual arguments: a string pointer, an `int`, and a `double`. Even though the C declaration uses `...`, a specific invocation still has a finite, well-defined signature.
 
-## 2. FFM liên kết một lần gọi variadic đã được chuyên biệt hóa
+## 2. FFM Links a Specialized Variadic Call
 
-Native linker không tạo một downcall handle có arity tùy ý để Java truyền vào bao nhiêu đối số cũng được. Thay vào đó, ứng dụng phải mô tả một lần gọi cụ thể bằng `FunctionDescriptor`:
+The native linker does not create a downcall handle of arbitrary arity into which Java can pass any number of arguments. Instead, the application must describe a specific invocation using a `FunctionDescriptor`:
 
-1. Ghi layout của kiểu trả về.
-2. Ghi layout của tất cả tham số cố định.
-3. Ghi thêm một layout cho từng đối số variadic mà lần gọi này sẽ truyền.
-4. Cung cấp `Linker.Option.firstVariadicArg(index)` để đánh dấu đối số đầu tiên thuộc phần variadic.
+1. Specify the layout of the return type.
+2. Specify the layouts of all fixed parameters.
+3. Add one layout for each variadic argument that this specific call will pass.
+4. Supply `Linker.Option.firstVariadicArg(index)` to mark the first argument belonging to the variadic portion.
 
-Ví dụ với `printf("count=%d, average=%.2f", 3, 12.5)` có chữ ký đã chuyên biệt hóa như sau:
+For example, `printf("count=%d, average=%.2f", 3, 12.5)` has the following specialized signature:
 
 ```text
 int printf(const char *format, int count, double average)
 ```
 
-`FunctionDescriptor` tương ứng gồm layout trả về `int`, layout `ADDRESS` cho `format`, layout `JAVA_INT` cho `count` và layout `JAVA_DOUBLE` cho `average`.
+The corresponding `FunctionDescriptor` contains the `int` return layout, `ADDRESS` layout for `format`, `JAVA_INT` layout for `count`, and `JAVA_DOUBLE` layout for `average`.
 
-### 2.1. Ý nghĩa của `firstVariadicArg`
+### 2.1. Meaning of `firstVariadicArg`
 
-`Linker.Option.firstVariadicArg(int index)` nhận chỉ số của layout đối số đầu tiên thuộc phần variadic trong `FunctionDescriptor`. Chỉ số bắt đầu từ `0` và chỉ tính các đối số, không tính layout trả về.
+`Linker.Option.firstVariadicArg(int index)` takes the index of the first argument layout belonging to the variadic portion in `FunctionDescriptor`. Indexing starts at `0` and counts only arguments, excluding the return layout.
 
-Đây là option dành cho downcall linkage request: Java gọi hàm variadic ở phía native. Nó không biến một upcall stub Java thành hàm variadic có arity tùy ý.
+This option is for downcall linkage requests: Java calling a variadic function on the native side. It does not turn a Java upcall stub into an arbitrary-arity variadic function.
 
-Giả sử descriptor có `N` argument layouts:
+Suppose the descriptor has `N` argument layouts:
 
-| Giá trị `index` | Ý nghĩa |
+| `index` value | Meaning |
 | --- | --- |
-| `0` | Tất cả đối số trong descriptor đều là variadic. |
-| `m`, với `0 < m < N` | Các đối số từ vị trí `m` đến `N - 1` là variadic. |
-| `N` | Không có đối số variadic trong lần gọi này. |
+| `0` | All arguments in the descriptor are variadic. |
+| `m`, where `0 < m < N` | Arguments from position `m` through `N - 1` are variadic. |
+| `N` | There are no variadic arguments in this call. |
 
-Với `printf`, `format` ở vị trí `0` là tham số cố định; đối số variadic đầu tiên ở vị trí `1`. Vì vậy phải dùng `firstVariadicArg(1)`.
+For `printf`, `format` at position `0` is a fixed parameter; the first variadic argument is at position `1`. Therefore, you must use `firstVariadicArg(1)`.
 
-Luôn cung cấp option này khi liên kết hàm variadic, kể cả khi lần gọi không truyền đối số variadic nào. Ví dụ `printf("ready\n")` có một argument layout là `ADDRESS`, không có variadic argument; vẫn truyền `firstVariadicArg(1)` vì `N = 1`. Một số nền tảng có thể dùng calling convention khác cho hàm variadic ngay cả trong trường hợp không có đối số sau dấu `...`.
+Always supply this option when linking a variadic function, even when the call passes no variadic arguments. For instance, `printf("ready\n")` has one argument layout `ADDRESS` and no variadic arguments; you still pass `firstVariadicArg(1)` because `N = 1`. Some platforms may use a different calling convention for variadic functions even when no arguments follow `...`.
 
-## 3. Chọn Linker theo ABI của native platform
+## 3. Selecting the Linker for the Native Platform ABI
 
-ABI (*Application Binary Interface*) quy định cách hàm native nhận đối số, trả kết quả, sử dụng thanh ghi, căn chỉnh dữ liệu và biểu diễn các kiểu C. ABI phụ thuộc vào nền tảng, thường là tổ hợp hệ điều hành, kiến trúc CPU và quy ước của toolchain.
+The ABI (*Application Binary Interface*) specifies how a native function receives arguments, returns results, uses registers, aligns data, and represents C types. The ABI depends on the platform, typically the combination of operating system, CPU architecture, and toolchain conventions.
 
-Với thư viện native tuân theo ABI C của máy đang chạy JVM, lấy linker bằng:
+For a native library following the C ABI of the machine running the JVM, obtain the linker with:
 
 ```java
 Linker linker = Linker.nativeLinker();
 ```
 
-`Linker.nativeLinker()` trả về linker cho ABI gắn với hệ điều hành và bộ xử lý nơi Java runtime đang chạy. Ứng dụng không chọn Linux ABI khi chạy trên Windows, hoặc lấy linker cho một tổ hợp OS/CPU khác để gọi chéo nền tảng. Thư viện native phải được xây dựng cho nền tảng và ABI tương thích với runtime.
+`Linker.nativeLinker()` returns the linker for the ABI tied to the operating system and processor where the Java runtime is executing. An application does not pick a Linux ABI when running on Windows, nor obtain a linker for another OS/CPU combination for cross-platform calls. The native library must be built for a platform and ABI compatible with the runtime.
 
-Linker này phục vụ ABI native mà Java runtime hỗ trợ trên nền tảng hiện tại. Nếu một thư viện dùng calling convention riêng không tương thích với ABI đó, cần cung cấp một lớp wrapper native có chữ ký theo ABI được hỗ trợ rồi gọi wrapper từ Java.
+This linker serves the native ABI supported by the Java runtime on the current platform. If a library uses a custom calling convention incompatible with that ABI, you need to provide a native wrapper layer with a signature matching a supported ABI and call the wrapper from Java.
 
-Không nên tự giả định mọi kiểu C có cùng kích thước trên mọi hệ điều hành. Hãy dùng `canonicalLayouts()` của chính linker để tra layout mà ABI hiện tại dùng cho các kiểu C:
+Do not assume every C type has the same size across all operating systems. Use the linker's own `canonicalLayouts()` to look up the layout the current ABI uses for C types:
 
 ```java
 import java.lang.foreign.Linker;
@@ -90,9 +90,9 @@ MemoryLayout cLong = cLayouts.get("long");
 MemoryLayout cSizeT = cLayouts.get("size_t");
 ```
 
-Các native linker cung cấp canonical layout cho những kiểu C cơ bản như `bool`, `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `size_t`, `wchar_t` và `void*`. Layout cụ thể phụ thuộc ABI. Ví dụ:
+Native linkers provide canonical layouts for fundamental C types such as `bool`, `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `size_t`, `wchar_t`, and `void*`. Specific layouts depend on the ABI. For example:
 
-| Kiểu C | Linux/x64 phổ biến | Windows/x64 phổ biến |
+| C Type | Common Linux/x64 | Common Windows/x64 |
 | --- | --- | --- |
 | `int` | `JAVA_INT` | `JAVA_INT` |
 | `long` | `JAVA_LONG` | `JAVA_INT` |
@@ -100,22 +100,22 @@ Các native linker cung cấp canonical layout cho những kiểu C cơ bản nh
 | `size_t` | `JAVA_LONG` | `JAVA_LONG` |
 | `void*` | `ADDRESS` | `ADDRESS` |
 
-Bảng chỉ minh họa các data model phổ biến. Khi viết code cần chạy trên nhiều ABI, hãy lấy layout từ `linker.canonicalLayouts()` thay vì sao chép các giả định về kích thước từ một máy phát triển. Ví dụ, C `long` thường có kích thước 64 bit trên Linux/x64 nhưng 32 bit trên Windows/x64. `size_t` thay đổi theo data model 32 bit hoặc 64 bit.
+The table only illustrates common data models. When writing code intended to run on multiple ABIs, retrieve layouts from `linker.canonicalLayouts()` instead of copying size assumptions from a single development machine. For example, C `long` is typically 64 bits on Linux/x64 but 32 bits on Windows/x64. `size_t` varies with 32-bit or 64-bit data models.
 
-`Linker` còn cung cấp `defaultLookup()` để tìm các symbol trong một số thư viện native thường dùng và được nạp cùng Java runtime. Nếu hàm nằm trong thư viện riêng của ứng dụng, cần tạo `SymbolLookup` phù hợp với thư viện đó; linker vẫn phải tương thích với ABI của thư viện.
+`Linker` also provides `defaultLookup()` to find symbols in commonly used native libraries loaded alongside the Java runtime. If the function resides in an application-specific library, create a `SymbolLookup` appropriate for that library; the linker must still be compatible with the library's ABI.
 
-## 4. Ví dụ: gọi `printf` với các đối số variadic
+## 4. Example: Calling `printf` with Variadic Arguments
 
-Giả sử muốn gọi hàm C sau:
+Suppose we want to call the following C function:
 
 ```c
 int printf(const char *format, ...);
 
-// Lần gọi cụ thể:
+// Specific call:
 printf("count=%d, average=%.2f\n", 3, 12.5);
 ```
 
-Java có thể liên kết và gọi hàm bằng FFM như sau:
+Java can link and invoke the function with FFM as follows:
 
 ```java
 import java.lang.foreign.Arena;
@@ -137,8 +137,8 @@ public class VariadicPrintf {
                 .orElseThrow();
 
         FunctionDescriptor printfDescriptor = FunctionDescriptor.of(
-                JAVA_INT,       // kiểu trả về: int
-                ADDRESS,        // tham số cố định: const char *format
+                JAVA_INT,       // return type: int
+                ADDRESS,        // fixed parameter: const char *format
                 JAVA_INT,       // variadic argument: int count
                 JAVA_DOUBLE     // variadic argument: double average
         );
@@ -161,113 +161,113 @@ public class VariadicPrintf {
 }
 ```
 
-Giải thích các phần quan trọng:
+Explanation of the key parts:
 
-- `Linker.nativeLinker()` lấy linker của ABI native trên máy đang chạy.
-- `defaultLookup().find("printf")` tìm địa chỉ symbol `printf` trong nhóm thư viện native mặc định. `orElseThrow()` báo lỗi nếu không tìm thấy symbol.
-- `FunctionDescriptor.of(...)` mô tả kiểu trả về và toàn bộ đối số của lần gọi cụ thể. `ADDRESS` đại diện cho `const char*`; `JAVA_INT` và `JAVA_DOUBLE` tương ứng với hai đối số variadic trong ví dụ.
-- `firstVariadicArg(1)` chỉ ra đối số ở vị trí `1` là đối số variadic đầu tiên. Vị trí `0` là `format`, một tham số cố định.
-- `allocateFrom(...)` tạo chuỗi C có ký tự kết thúc null trong vùng nhớ do `Arena` quản lý. Chuỗi phải còn sống trong suốt thời gian gọi native function.
-- `invokeExact` gọi downcall handle với kiểu trả về và kiểu đối số khớp chính xác với method type được tạo từ descriptor.
+- `Linker.nativeLinker()` obtains the linker for the native ABI on the running machine.
+- `defaultLookup().find("printf")` looks up the address of the `printf` symbol in the default native library group. `orElseThrow()` raises an error if the symbol is not found.
+- `FunctionDescriptor.of(...)` describes the return type and all arguments of the specific invocation. `ADDRESS` represents `const char*`; `JAVA_INT` and `JAVA_DOUBLE` correspond to the two variadic arguments in the example.
+- `firstVariadicArg(1)` indicates that the argument at position `1` is the first variadic argument. Position `0` is `format`, a fixed parameter.
+- `allocateFrom(...)` creates a NUL-terminated C string in memory managed by `Arena`. The string must remain alive throughout the native function call.
+- `invokeExact` invokes the downcall handle with a return type and argument types matching the method type derived from the descriptor.
 
-`printf` trả về số ký tự đã ghi (không tính ký tự null kết thúc chuỗi). Giá trị trả về được lưu trong `written` để minh họa việc ánh xạ kiểu trả về.
+`printf` returns the number of characters written (excluding the terminating NUL character). The return value is saved in `written` to illustrate mapping the return type.
 
-> Trong C, chuỗi định dạng và các đối số phải khớp nhau. Ví dụ `%d` yêu cầu một `int`, còn `%f` trong `printf` yêu cầu `double`. Sai kiểu hoặc sai số lượng đối số có thể dẫn đến hành vi không xác định ở phía C; linker không thể suy ra hay kiểm tra nội dung format string.
+> In C, the format string and arguments must match each other. For example, `%d` expects an `int`, while `%f` in `printf` expects a `double`. Mismatched types or argument counts can cause undefined behavior on the C side; the linker cannot infer or inspect the contents of the format string.
 
-## 5. Default argument promotions trong C
+## 5. Default Argument Promotions in C
 
-Đối số truyền qua dấu `...` chịu quy tắc *default argument promotions* của C. Đây là một điểm quan trọng khi tạo `FunctionDescriptor`: native linker không tự chuyển kiểu Java hoặc layout sang kiểu đã được C promote.
+Arguments passed across `...` are subject to C's *default argument promotions*. This is a critical point when creating a `FunctionDescriptor`: the native linker does not automatically convert Java types or layouts to their C-promoted types.
 
-Các chuyển đổi phổ biến gồm:
+Common promotions include:
 
-| Kiểu trước promotion | Kiểu sau promotion thường gặp |
+| Pre-promotion Type | Common Post-promotion Type |
 | --- | --- |
 | `float` | `double` |
-| `_Bool` | `int` theo quy tắc integer promotion của C |
-| `char` | `int` hoặc `unsigned int` theo khả năng biểu diễn của `int` |
-| `short` | `int` hoặc `unsigned int` theo khả năng biểu diễn của `int` |
+| `_Bool` | `int` per C integer promotion rules |
+| `char` | `int` or `unsigned int` depending on the range representable by `int` |
+| `short` | `int` or `unsigned int` depending on the range representable by `int` |
 
-Với `char` và `short`, kiểu sau integer promotion phụ thuộc miền giá trị và cách biểu diễn của kiểu đích. Cần xác định kiểu C thực tế mà hàm nhận, không suy ra chỉ từ kiểu Java dùng để tạo dữ liệu ban đầu.
+For `char` and `short`, the type after integer promotion depends on the value range and representation of the target type. You must determine the actual C type the function reads, rather than inferring solely from the Java type used to create the initial value.
 
-Ví dụ, nếu muốn truyền một giá trị Java `float` vào đối số variadic mà hàm C sẽ đọc bằng `va_arg(args, double)`, descriptor phải dùng `JAVA_DOUBLE` và Java phải truyền một giá trị `double`:
+For example, if you want to pass a Java `float` value into a variadic argument that the C function will read via `va_arg(args, double)`, the descriptor must use `JAVA_DOUBLE` and Java must pass a `double` value:
 
 ```java
 double promoted = (double) 1.25f;
-// Layout của đối số variadic phải là JAVA_DOUBLE.
+// The variadic argument's layout must be JAVA_DOUBLE.
 ```
 
-Native linker từ chối các descriptor có layout variadic tương ứng với kiểu C chưa được promote. Tập layout bị từ chối có thể phụ thuộc nền tảng vì kích thước và miền giá trị của kiểu C là platform-dependent. Ví dụ, trên Linux/x64, các layout tương ứng với `_Bool`, `unsigned char`, `unsigned short` và `float` bị từ chối khi dùng làm variadic argument. Hãy dùng `canonicalLayouts()` để xác định layout C trên nền tảng đích và tự thực hiện promotion trước khi liên kết.
+The native linker rejects descriptors containing variadic layouts corresponding to unpromoted C types. Which layouts are rejected can be platform-dependent because C type sizes and ranges are platform-dependent. For example, on Linux/x64, layouts corresponding to `_Bool`, `unsigned char`, `unsigned short`, and `float` are rejected when used as variadic arguments. Use `canonicalLayouts()` to determine C layouts on the target platform and perform promotions yourself before linking.
 
-## 6. Mỗi MethodHandle có arity và kiểu đối số cố định
+## 6. Each MethodHandle Has Fixed Arity and Argument Types
 
-Hàm C có thể nhận nhiều dạng đối số, nhưng downcall `MethodHandle` được tạo từ một `FunctionDescriptor` có số lượng và kiểu đối số xác định. Ví dụ:
+A C function may accept many argument combinations, but a downcall `MethodHandle` is created from a `FunctionDescriptor` with a fixed number and types of arguments. For example:
 
-| Lần gọi C | Chữ ký chuyên biệt | Chỉ số đầu tiên variadic |
+| C Call | Specialized Signature | First Variadic Index |
 | --- | --- | --- |
-| `printf("ready\n")` | `(char*) -> int` | `1` (descriptor có 1 đối số, không có varargs) |
+| `printf("ready\n")` | `(char*) -> int` | `1` (descriptor has 1 argument, no varargs) |
 | `printf("%d", 7)` | `(char*, int) -> int` | `1` |
 | `printf("%d %.1f", 7, 2.5)` | `(char*, int, double) -> int` | `1` |
 
-Nếu ứng dụng cần gọi cùng một hàm variadic với nhiều tổ hợp số lượng hoặc kiểu đối số, hãy tạo một downcall handle cho từng chữ ký chuyên biệt cần dùng. Không thể tạo một descriptor có dấu `...` rồi mong `invokeExact` tự nhận số lượng đối số bất kỳ.
+If the application needs to call the same variadic function with multiple combinations of argument counts or types, create one downcall handle for each specialized signature needed. You cannot create a descriptor with `...` and expect `invokeExact` to accept an arbitrary number of arguments automatically.
 
-Khi không có đối số variadic, option vẫn cần thiết. Trong ví dụ `printf("ready\n")`, descriptor chỉ có `ADDRESS`, do đó `N = 1` và chỉ số đầu tiên variadic là `1`.
+Even when there are no variadic arguments, the option is still required. In the `printf("ready\n")` example, the descriptor only has `ADDRESS`, so `N = 1` and the first variadic index is `1`.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Resolution |
 | --- | --- | --- |
-| Không truyền `firstVariadicArg` | Native linker không biết ranh giới giữa tham số cố định và variadic. | Luôn truyền option này cho hàm variadic, kể cả khi không có varargs. |
-| Dùng sai chỉ số | Index không trỏ đến layout của variadic argument đầu tiên. | Đếm argument layouts từ `0`; không tính return layout. |
-| Bỏ layout của đối số variadic | Descriptor không mô tả đủ chữ ký của lần gọi cụ thể. | Thêm một layout cho mỗi đối số sẽ truyền. |
-| Dùng layout của kiểu trước promotion | C áp dụng default argument promotions cho variadic arguments. | Chuyển giá trị sang kiểu promoted và mô tả bằng layout tương ứng. |
-| Giả định C `long` luôn là Java `long` | Kích thước C `long` phụ thuộc ABI/data model. | Tra `linker.canonicalLayouts().get("long")`. |
-| Dùng linker trên nền tảng không tương thích | Calling convention và layout có thể khác. | Dùng `Linker.nativeLinker()` và thư viện native được build cho cùng nền tảng/ABI. |
-| Không khớp format string của `printf` | C diễn giải đối số sai kiểu hoặc sai số lượng. | Đảm bảo format specifier và promoted argument types khớp nhau. |
-| Dùng sai địa chỉ hoặc chữ ký hàm | Native linker không thể tự kiểm tra chữ ký thực của symbol. | Đối chiếu header C, ABI và symbol; descriptor sai có thể làm JVM crash hoặc gây hỏng bộ nhớ. |
+| Not passing `firstVariadicArg` | The native linker does not know the boundary between fixed and variadic parameters. | Always pass this option for variadic functions, even when there are no varargs. |
+| Using the wrong index | The index does not point to the layout of the first variadic argument. | Count argument layouts starting from `0`; do not count the return layout. |
+| Omitting layouts for variadic arguments | The descriptor does not fully describe the signature of the specific call. | Add one layout for each argument to be passed. |
+| Using pre-promotion type layouts | C applies default argument promotions to variadic arguments. | Convert values to the promoted types and describe them with the matching layouts. |
+| Assuming C `long` is always Java `long` | The size of C `long` depends on the ABI/data model. | Look up `linker.canonicalLayouts().get("long")`. |
+| Using a linker on an incompatible platform | Calling conventions and layouts may differ. | Use `Linker.nativeLinker()` and native libraries built for the same platform/ABI. |
+| Mismatching `printf`'s format string | C interprets arguments with the wrong type or count. | Ensure format specifiers and promoted argument types match. |
+| Using the wrong function address or signature | The native linker cannot automatically verify a symbol's real signature. | Cross-check the C header, ABI, and symbol; a wrong descriptor can crash the JVM or corrupt memory. |
 
-## 8. Quyền truy cập native và giới hạn an toàn
+## 8. Native Access Permissions and Safety Limits
 
-Các thao tác như `Linker.downcallHandle(...)` là restricted methods. Chúng cho phép Java gọi mã native, nhưng descriptor không thể được đối chiếu hoàn toàn với chữ ký thật của symbol. Nếu mô tả sai kiểu trả về, thứ tự đối số, số lượng đối số hoặc ABI, kết quả có thể không xác định, bao gồm crash JVM hoặc memory corruption.
+Operations like `Linker.downcallHandle(...)` are restricted methods. They allow Java to invoke native code, yet descriptors cannot be fully verified against the symbol's actual signature. If you misdescribe the return type, argument order, argument count, or ABI, the result can be undefined, including a JVM crash or memory corruption.
 
-Khi chạy ứng dụng trên classpath, bật quyền native access cho unnamed module:
+When running an application on the classpath, enable native access for the unnamed module:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED VariadicPrintf
 ```
 
-Với ứng dụng dùng named module, cấp quyền native access cho module tương ứng theo cấu hình runtime. Chỉ cấp quyền cho module thật sự cần gọi native code.
+For applications using named modules, grant native access to the corresponding module in the runtime configuration. Only grant permission to modules that truly need to call native code.
 
-Ngoài ra, hãy giữ các nguyên tắc sau:
+Additionally, keep these rules in mind:
 
-- Chỉ gọi symbol có chữ ký đã được xác minh từ header hoặc tài liệu chính thức của thư viện.
-- Dùng đúng ABI và canonical layouts của nền tảng đang chạy.
-- Bảo đảm các `MemorySegment` chứa chuỗi, buffer hoặc pointer còn sống trong toàn bộ downcall.
-- Không giả định native linker kiểm tra được format string hoặc số đối số mà hàm C đọc qua `va_arg`.
-- Không dùng `Linker.Option.critical(...)` cho hàm variadic chỉ để tăng tốc; tùy chọn critical có hợp đồng thực thi riêng và không thay thế `firstVariadicArg(...)`.
+- Only call symbols whose signatures have been verified against the library's header or official documentation.
+- Use the exact ABI and canonical layouts of the running platform.
+- Ensure `MemorySegment`s holding strings, buffers, or pointers remain alive throughout the entire downcall.
+- Do not assume the native linker validates the format string or the number of arguments the C function reads via `va_arg`.
+- Do not use `Linker.Option.critical(...)` for variadic functions merely to speed them up; the critical option has its own execution contract and does not replace `firstVariadicArg(...)`.
 
-## 9. Quy trình thực hiện
+## 9. Step-by-Step Workflow
 
-Khi cần gọi một hàm native variadic từ Java, có thể đi theo trình tự sau:
+When you need to call a variadic native function from Java, follow this sequence:
 
-1. Đọc khai báo C và xác định ABI mà thư viện sử dụng.
-2. Lấy `Linker` bằng `Linker.nativeLinker()` cho nền tảng hiện tại.
-3. Tra các kiểu C cần thiết bằng `canonicalLayouts()`; dùng `ADDRESS` cho pointer.
-4. Chuyên biệt hóa lần gọi: xác định tất cả tham số cố định và từng variadic argument sau default argument promotions.
-5. Tạo `FunctionDescriptor` chứa return layout và toàn bộ argument layouts.
-6. Đếm chỉ số từ `0` để truyền `Linker.Option.firstVariadicArg(index)`.
-7. Tìm symbol, tạo downcall handle và gọi với method type khớp descriptor.
-8. Quản lý vòng đời các segment và cấp quyền native access cho module cần thiết.
+1. Read the C declaration and determine the ABI used by the library.
+2. Obtain `Linker` via `Linker.nativeLinker()` for the current platform.
+3. Look up required C types with `canonicalLayouts()`; use `ADDRESS` for pointers.
+4. Specialize the call: determine all fixed parameters and each variadic argument after default argument promotions.
+5. Create a `FunctionDescriptor` containing the return layout and all argument layouts.
+6. Count the 0-based index to pass `Linker.Option.firstVariadicArg(index)`.
+7. Look up the symbol, create the downcall handle, and invoke it with a method type matching the descriptor.
+8. Manage segment lifetimes and grant native access to the required modules.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `Linker.nativeLinker()` cung cấp linker cho ABI của OS và CPU nơi JVM đang chạy. Không thể dùng nó để chọn ABI của một nền tảng khác.
-- `canonicalLayouts()` giúp ánh xạ các kiểu C theo ABI, tránh giả định `long` hoặc `size_t` có cùng kích thước trên mọi nền tảng.
-- FFM liên kết một lần gọi variadic đã được chuyên biệt hóa bằng `FunctionDescriptor` có số lượng và kiểu đối số cố định.
-- `Linker.Option.firstVariadicArg(index)` đánh dấu vị trí đầu tiên của variadic argument, tính từ `0` và không tính return layout. Phải truyền option này kể cả khi lần gọi không có variadic argument.
-- Native linker không tự thực hiện C default argument promotions. Đối số variadic phải dùng kiểu và layout sau promotion, chẳng hạn `float` thành `double`.
-- `downcallHandle` là restricted method; chữ ký hoặc ABI sai có thể gây lỗi nghiêm trọng ở JVM hoặc bộ nhớ native.
+- `Linker.nativeLinker()` provides the linker for the OS and CPU ABI where the JVM is running. It cannot be used to choose the ABI of another platform.
+- `canonicalLayouts()` helps map C types according to the ABI, avoiding assumptions that `long` or `size_t` have the same size across all platforms.
+- FFM links a specialized variadic call using a `FunctionDescriptor` with a fixed number and types of arguments.
+- `Linker.Option.firstVariadicArg(index)` marks the position of the first variadic argument, 0-based and excluding the return layout. This option must be passed even when the call has no variadic arguments.
+- The native linker does not automatically perform C default argument promotions. Variadic arguments must use post-promotion types and layouts, such as `float` promoted to `double`.
+- `downcallHandle` is a restricted method; an incorrect signature or ABI can cause serious JVM or native memory errors.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [Java SE 22 API — `Linker`](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Linker.html)

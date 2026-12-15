@@ -1,15 +1,15 @@
-# setOption, getOption và supportedOptions với UDP/Datagram trong Java 15+
+# `setOption`, `getOption`, and `supportedOptions` with UDP/Datagrams in Java 15+
 
-## 1. Bài toán: cấu hình đúng một UDP socket
+## 1. Problem: Properly Configuring a UDP Socket
 
-UDP truyền các **datagram** độc lập, không tạo luồng byte đáng tin cậy như TCP. Trong Java, hai API thường dùng là:
+UDP transmits independent **datagrams** without creating a reliable byte stream like TCP. In Java, the two commonly used APIs are:
 
-- `java.net.DatagramSocket`: gửi/nhận `DatagramPacket`, phù hợp code I/O trực tiếp.
-- `java.nio.channels.DatagramChannel`: kênh datagram NIO, có thể dùng với `Selector`, `ByteBuffer` và mô hình non-blocking.
+- `java.net.DatagramSocket`: sends/receives `DatagramPacket` instances, well-suited for direct blocking I/O code.
+- `java.nio.channels.DatagramChannel`: NIO datagram channel usable with `Selector`, `ByteBuffer`, and non-blocking models.
 
-Khi triển khai UDP service, ứng dụng thường muốn thay đổi kích thước bộ đệm nhận/gửi, bật nhận/gửi broadcast, cho phép dùng lại địa chỉ, chỉ định giao diện multicast hoặc đặt TTL. Các lựa chọn này gọi là **socket options**.
+When deploying a UDP service, applications often want to adjust send/receive buffer sizes, enable sending/receiving broadcasts, allow address reuse, specify a multicast interface, or set TTL. These settings are called **socket options**.
 
-Ba phương thức trọng tâm là:
+The three core methods are:
 
 ~~~java
 Set<SocketOption<?>> options = socket.supportedOptions();
@@ -17,35 +17,35 @@ socket.setOption(StandardSocketOptions.SO_RCVBUF, 16 * 1024);
 int actual = socket.getOption(StandardSocketOptions.SO_RCVBUF);
 ~~~
 
-Đây là đoạn minh họa (giả sử `socket` là `DatagramSocket` hoặc `DatagramChannel` hợp lệ, có các import cần thiết). Luồng tư duy đúng:
+This is an illustrative snippet (assuming `socket` is a valid `DatagramSocket` or `DatagramChannel` with the required imports). The proper mental workflow is:
 
 ~~~text
-Lấy socket/channel
+Obtain socket/channel
        │
        ▼
-supportedOptions()     Socket/OS/provider có nhận option này không?
+supportedOptions()     Does the socket/OS/provider accept this option?
        │
        ▼
-setOption(option, v)   Yêu cầu thay đổi thiết lập
+setOption(option, v)   Request configuration change
        │
        ▼
-getOption(option)      Đọc giá trị thực tế hiện có
+getOption(option)      Read back the actual effective value
        │
        ▼
-bind/send/receive      Vận hành UDP và theo dõi hành vi
+bind/send/receive      Operate UDP and monitor behavior
 ~~~
 
-**Điểm phân biệt:** `setOption` **yêu cầu** hệ thống cấu hình; đối với những lựa chọn như kích thước buffer, OS có thể điều chỉnh khác giá trị yêu cầu. `getOption` giúp đọc lại giá trị được thiết lập hoặc được trả về, **không** chứng minh rằng chất lượng mạng, lưu lượng hay QoS được bảo đảm.
+**Key distinction:** `setOption` **requests** a configuration from the system; for settings like buffer sizes, the OS may adjust the value away from what was requested. `getOption` reads back the configured or returned value—it does **not** prove network quality, throughput, or QoS is guaranteed.
 
-### Liên quan đến Java 15
+### Relevance to Java 15
 
-Các phương thức `DatagramSocket.setOption`, `getOption` và `supportedOptions` **đã có từ Java 9**; chúng không phải API vừa xuất hiện lần đầu trong Java 15. Java 15 có nâng cấp triển khai DatagramSocket ở mức JDK (JEP 373), nhưng cách dùng socket options ở đây là **API chuẩn đang được hỗ trợ đến Java hiện hành**.
+The methods `DatagramSocket.setOption`, `getOption`, and `supportedOptions` **have existed since Java 9**; they were not introduced for the first time in Java 15. Java 15 upgraded the JDK-level `DatagramSocket` implementation (JEP 373), while using socket options this way is a **standard API supported through current Java versions**.
 
-Tránh sử dụng helper cũ `jdk.net.Sockets.setOption/getOption/supportedOptions`: các phương thức helper này đã bị **deprecated từ Java 16**. Code hiện đại nên gọi trực tiếp `DatagramSocket` hoặc `DatagramChannel`.
+Avoid the old helper `jdk.net.Sockets.setOption/getOption/supportedOptions`: those helper methods were **deprecated in Java 16**. Modern code should call `DatagramSocket` or `DatagramChannel` directly.
 
-## 2. Hiểu kiểu dữ liệu của `SocketOption<T>`
+## 2. Understanding the Type of `SocketOption<T>`
 
-`java.net.SocketOption<T>` là mô tả một lựa chọn socket có **kiểu giá trị `T`**. Ví dụ:
+`java.net.SocketOption<T>` describes a socket option with **value type `T`**. For example:
 
 ~~~java
 SocketOption<Integer> receiveBuffer = StandardSocketOptions.SO_RCVBUF;
@@ -55,7 +55,7 @@ String optionName = receiveBuffer.name();    // "SO_RCVBUF"
 Class<Integer> type = receiveBuffer.type();  // Integer.class
 ~~~
 
-`SocketOption<T>` không phải chính giá trị cấu hình. Nó là **khóa được định kiểu** để gọi `setOption/getOption`:
+`SocketOption<T>` is not the configuration value itself. It is a **typed key** passed to `setOption/getOption`:
 
 ~~~java
 socket.setOption(StandardSocketOptions.SO_RCVBUF, 8192); // Integer
@@ -65,13 +65,13 @@ socket.setOption(StandardSocketOptions.SO_REUSEADDR, true); // Boolean
 boolean enabled = socket.getOption(StandardSocketOptions.SO_REUSEADDR);
 ~~~
 
-Java dùng generics để ràng buộc kiểu tại thời điểm biên dịch: `SO_RCVBUF` nhận `Integer`, không nhận `Boolean`. Tuy nhiên **kiểu đúng chưa bảo đảm giá trị hợp lệ**: chẳng hạn kích thước buffer âm hoặc phạm vi TTL sai có thể bị từ chối.
+Java uses generics to enforce types at compile time: `SO_RCVBUF` takes `Integer`, not `Boolean`. However, **a matching type does not guarantee a valid value**: for instance, a negative buffer size or an invalid TTL range can still be rejected.
 
-**Không** tự tạo một `SocketOption` mới chỉ bằng cách đặt tên `"SO_RCVBUF"` rồi mong JVM đối xử như hằng chuẩn. Hãy dùng hằng `StandardSocketOptions` chính thức và các option mở rộng chỉ khi có provider/đặc tả tương ứng.
+**Do not** fabricate a new `SocketOption` by naming it `"SO_RCVBUF"` and expecting the JVM to treat it as the standard constant. Use official `StandardSocketOptions` constants, and extended options only when backed by a corresponding provider/specification.
 
-## 3. `supportedOptions()`: kiểm tra trước khi cấu hình
+## 3. `supportedOptions()`: Checking Before Configuring
 
-`supportedOptions()` trả về một `Set<SocketOption<?>>` chứa các option mà socket hoặc channel **hỗ trợ** trong môi trường đang chạy:
+`supportedOptions()` returns a `Set<SocketOption<?>>` containing the options **supported** by the socket or channel in the current runtime environment:
 
 ~~~java
 import java.net.DatagramSocket;
@@ -87,35 +87,35 @@ try (DatagramSocket udp = new DatagramSocket(null)) {
 }
 ~~~
 
-Ví dụ này chạy độc lập khi đặt bên trong một phương thức có `throws Exception` hoặc xử lý lỗi tương ứng. Socket được tạo **chưa bind** bằng `new DatagramSocket(null)`, thuận tiện cho các option cần thiết lập trước khi gắn cổng.
+This example runs standalone inside a method with `throws Exception` or equivalent error handling. The socket is created **unbound** using `new DatagramSocket(null)`, which is convenient for options that should be set before binding a port.
 
-**Lưu ý:**
+**Notes:**
 
-1. Danh sách option thực sự có thể phụ thuộc **loại socket, hệ điều hành, provider và cấu hình**. Không hardcode danh sách option rồi giả định giống trên mọi máy.
-2. Một option xuất hiện trong `StandardSocketOptions` **không đồng nghĩa** mọi loại socket hỗ trợ nó.
-3. Một hệ thống có thể hỗ trợ thêm những option mở rộng riêng của provider; chúng không nhất thiết di động.
-4. Với `DatagramSocket` và `NetworkChannel`, đặc tả cho phép gọi `supportedOptions()` **sau khi socket/channel đã đóng**, và phương thức vẫn trả tập option được hỗ trợ; điều này khác với việc tiếp tục `setOption/getOption`.
-5. `supportedOptions()` kiểm tra **capability**, không cam kết gọi `setOption` với mọi giá trị đều thành công hoặc môi trường mạng sẽ thực hiện đúng kỳ vọng.
-6. Không nên ghi log thông tin hệ điều hành/socket option quá chi tiết vào luồng request ở production nếu không có mục đích chẩn đoán; có thể log tại lúc khởi tạo và chỉ số vận hành phù hợp.
+1. The actual list of options can depend on **socket type, operating system, provider, and configuration**. Do not hardcode the list assuming it is identical on every machine.
+2. Just because an option appears in `StandardSocketOptions` **does not mean** every socket type supports it.
+3. A platform may support additional provider-specific extended options; those are not necessarily portable.
+4. For `DatagramSocket` and `NetworkChannel`, the specification permits calling `supportedOptions()` **after the socket/channel is closed**, still returning the supported set; that differs from continuing to call `setOption/getOption`.
+5. `supportedOptions()` checks **capability**, without promising that `setOption` with any value will succeed or that the network will behave as hoped.
+6. Avoid logging overly detailed OS/socket-option metadata on production request paths without a diagnostic reason; log at startup and in operational metrics instead.
 
-### 3.1. Khi nào bắt buộc dùng kiểm tra này?
+### 3.1. When Is This Check Mandatory?
 
-Nên kiểm tra trước với những option **phụ thuộc nền tảng** như `SO_REUSEPORT`. Nếu thiếu, ứng dụng cần lựa chọn chế độ không dùng tính năng đó hoặc báo lỗi cấu hình có kiểm soát, thay vì crash bất ngờ trong đường xử lý request.
+Always check beforehand for **platform-dependent** options like `SO_REUSEPORT`. If unsupported, the application must either choose a mode without that feature or fail configuration cleanly, rather than crashing unexpectedly on a request path.
 
-Với các option chuẩn được mô tả cho một UDP socket IP thông thường, kiểm tra vẫn hữu ích khi cần chạy nhiều JDK/vendor/OS và khi cài đặt provider riêng.
+Even for standard options defined for normal IP UDP sockets, checking remains useful across multiple JDKs/vendors/OSes and custom providers.
 
-## 4. `setOption` và `getOption`: hợp đồng và xử lý lỗi
+## 4. `setOption` and `getOption`: Contract and Error Handling
 
-Trên `DatagramSocket`, hai phương thức có dạng khái niệm:
+On `DatagramSocket`, the two methods have the conceptual signatures:
 
 ~~~java
 <T> DatagramSocket setOption(SocketOption<T> name, T value) throws IOException;
 <T> T getOption(SocketOption<T> name) throws IOException;
 ~~~
 
-`setOption` trả về **chính `DatagramSocket`** để có thể chain lời gọi (khi cách cấu hình phù hợp). `getOption` trả giá trị có kiểu tương ứng với option, chẳng hạn `Integer` hoặc `Boolean`.
+`setOption` returns **the `DatagramSocket` itself**, allowing chained calls (when appropriate). `getOption` returns a value of the option's type, such as `Integer` or `Boolean`.
 
-Trên `DatagramChannel`, `setOption` trả **chính channel**; `getOption` đến từ interface `NetworkChannel`. Ví dụ:
+On `DatagramChannel`, `setOption` returns **the channel itself**; `getOption` comes from the `NetworkChannel` interface. Example:
 
 ~~~java
 try (DatagramChannel channel = DatagramChannel.open()) {
@@ -124,95 +124,95 @@ try (DatagramChannel channel = DatagramChannel.open()) {
 }
 ~~~
 
-Đây là đoạn minh họa cần import `java.nio.channels.DatagramChannel` và `java.net.StandardSocketOptions`.
+This illustrative snippet requires importing `java.nio.channels.DatagramChannel` and `java.net.StandardSocketOptions`.
 
-### 4.1. Ngoại lệ cần phân biệt
+### 4.1. Exceptions to Distinguish
 
-| Tình huống | Loại lỗi thường được đặc tả |
+| Condition | Typically Specified Exception |
 | --- | --- |
-| Option không được socket/channel hỗ trợ | `UnsupportedOperationException` |
-| Giá trị option sai phạm vi hoặc không hợp lệ | `IllegalArgumentException` |
-| `name == null` | `NullPointerException` đối với `DatagramSocket` |
-| Socket đã đóng hoặc có lỗi I/O | `IOException` trên `DatagramSocket` |
-| Channel đã đóng | `ClosedChannelException` (là một `IOException`) |
-| Lỗi I/O khác trên channel | `IOException` |
+| Option not supported by socket/channel | `UnsupportedOperationException` |
+| Option value out of range or invalid | `IllegalArgumentException` |
+| `name == null` | `NullPointerException` on `DatagramSocket` |
+| Socket closed or I/O failure | `IOException` on `DatagramSocket` |
+| Channel closed | `ClosedChannelException` (which is an `IOException`) |
+| Other I/O error on channel | `IOException` |
 
-Ví dụ xử lý rõ ràng:
+Explicit handling example:
 
 ~~~java
 try {
     udp.setOption(StandardSocketOptions.SO_RCVBUF, 32 * 1024);
     int actual = udp.getOption(StandardSocketOptions.SO_RCVBUF);
-    System.out.println("Receive buffer hiện tại = " + actual);
+    System.out.println("Current receive buffer = " + actual);
 } catch (UnsupportedOperationException unsupported) {
-    // Môi trường không hỗ trợ option này.
+    // Environment does not support this option.
 } catch (IllegalArgumentException badValue) {
-    // Giá trị cấu hình không hợp lệ.
+    // Invalid configuration value.
 } catch (IOException ioError) {
-    // Socket đóng hoặc hệ điều hành báo lỗi I/O.
+    // Socket closed or OS reported an I/O error.
 }
 ~~~
 
-Đây chỉ là **đoạn mã minh họa** trong phương thức có biến `udp` và các import tương ứng. Không âm thầm bỏ qua các lỗi không thể phục hồi trong production: ghi log/số liệu phù hợp và đưa ra quyết định fail/điều chỉnh cấu hình theo mức quan trọng của option.
+This is strictly an **illustrative code snippet** inside a method with `udp` and proper imports. Never silently swallow unrecoverable errors in production: emit appropriate logs/metrics and decide whether to fail or adjust configuration based on the option's criticality.
 
-### 4.2. “Được hỗ trợ” không đồng nghĩa “giá trị đặt được chính xác”
+### 4.2. "Supported" Does Not Mean "Exact Requested Value Is Set"
 
 ~~~java
 udp.setOption(StandardSocketOptions.SO_RCVBUF, 64 * 1024);
 int actual = udp.getOption(StandardSocketOptions.SO_RCVBUF);
 ~~~
 
-**Không giả định `actual == 65536`.** Buffer là một gợi ý cho hệ điều hành; kernel có thể thay đổi, nhân đôi hoặc giới hạn kích thước. Lưu ý tương tự với `SO_SNDBUF`. Khi tối ưu UDP, cần đo throughput/drop/latency thực tế chứ không đánh giá dựa riêng vào con số `getOption`.
+**Do not assume `actual == 65536`.** Buffer sizes are hints to the OS; the kernel may adjust, double, or cap the size. The same applies to `SO_SNDBUF`. When tuning UDP, measure actual throughput/drops/latency rather than judging solely by the number from `getOption`.
 
-## 5. Những `StandardSocketOptions` thường liên quan UDP
+## 5. `StandardSocketOptions` Commonly Related to UDP
 
-| Option | Kiểu Java | Ý nghĩa khi dùng với UDP | Cảnh báo |
+| Option | Java Type | Meaning for UDP | Warning |
 | --- | --- | --- | --- |
-| `SO_RCVBUF` | `Integer` | Gợi ý độ lớn bộ đệm nhận ở tầng socket/OS | Có thể được hệ điều hành chỉnh lại; **không** phải dung lượng mảng `DatagramPacket` |
-| `SO_SNDBUF` | `Integer` | Gợi ý độ lớn bộ đệm gửi ở tầng socket/OS | Giá trị thực và giới hạn datagram phụ thuộc nền tảng |
-| `SO_REUSEADDR` | `Boolean` | Cho phép tái sử dụng local socket address trong những trường hợp OS hỗ trợ | Thiết lập **trước bind**; không bảo đảm cho phép hai socket nhận unicast cùng cổng |
-| `SO_BROADCAST` | `Boolean` | Cho phép gửi IPv4 broadcast datagram | Có thể bị OS/quyền/mạng hạn chế; **không phải multicast** |
-| `IP_TOS` | `Integer` | Cấu hình Type of Service/traffic class trong IP header | Không bảo đảm DSCP/QoS hay mức ưu tiên đường truyền |
-| `SO_REUSEPORT` | `Boolean` | Dùng chung local port theo cơ chế platform cho phép | **Tùy hệ điều hành/JDK**, phải kiểm tra `supportedOptions()` |
-| `IP_MULTICAST_IF` | `NetworkInterface` | Chọn interface gửi multicast | Chỉ cấu hình khi thực sự dùng multicast và interface hợp lệ |
-| `IP_MULTICAST_TTL` | `Integer` | Đặt TTL/hop limit cho multicast (phạm vi 0–255) | Không điều khiển TTL của mọi loại datagram |
-| `IP_MULTICAST_LOOP` | `Boolean` | Bật/tắt loopback của datagram multicast | Tác dụng tùy nền tảng, không thay cho `joinGroup` |
+| `SO_RCVBUF` | `Integer` | Hint for socket/OS receive buffer size | May be adjusted by OS; **not** the `DatagramPacket` array capacity |
+| `SO_SNDBUF` | `Integer` | Hint for socket/OS send buffer size | Actual value and datagram limits are platform-dependent |
+| `SO_REUSEADDR` | `Boolean` | Allows reusing local socket addresses where OS supports it | Set **before bind**; does not guarantee two sockets receive unicast on the same port |
+| `SO_BROADCAST` | `Boolean` | Permits sending IPv4 broadcast datagrams | May be restricted by OS/privileges/network; **not multicast** |
+| `IP_TOS` | `Integer` | Sets Type of Service/traffic class in IP header | Does not guarantee DSCP/QoS or path priority |
+| `SO_REUSEPORT` | `Boolean` | Shares a local port via platform-supported mechanisms | **OS/JDK-dependent**; must check `supportedOptions()` |
+| `IP_MULTICAST_IF` | `NetworkInterface` | Selects outgoing interface for multicast | Configure only when actually using multicast with a valid interface |
+| `IP_MULTICAST_TTL` | `Integer` | Sets TTL/hop limit for multicast (range 0–255) | Does not control TTL of all datagram types |
+| `IP_MULTICAST_LOOP` | `Boolean` | Enables/disables loopback of multicast datagrams | Effect is platform-dependent; does not replace `joinGroup` |
 
-**Lưu ý phạm vi:** danh sách phía trên là các option có liên quan UDP theo đặc tả Java SE và một số lựa chọn phụ thuộc nền tảng. Một instance cụ thể có hỗ trợ hay không phải hỏi `supportedOptions()` của nó. Không phải mọi hệ thống hỗ trợ `SO_REUSEPORT` hoặc tác động như nhau.
+**Scope note:** the list above covers UDP-related options per the Java SE specification plus some platform-dependent ones. Whether a specific instance supports an option must be queried via its `supportedOptions()`. Not every system supports `SO_REUSEPORT` or exhibits identical behavior.
 
-### 5.1. Những option thuộc TCP, không dùng cho UDP
+### 5.1. TCP-Only Options—Not for UDP
 
-`StandardSocketOptions.TCP_NODELAY` là lựa chọn điều khiển Nagle của **TCP**; `SO_KEEPALIVE` và `SO_LINGER` thường liên quan các socket hướng kết nối/stream. Chúng không phải cách tối ưu một `DatagramSocket`.
+`StandardSocketOptions.TCP_NODELAY` controls **TCP**'s Nagle algorithm; `SO_KEEPALIVE` and `SO_LINGER` relate to connection/stream-oriented sockets. They are not ways to tune a `DatagramSocket`.
 
 ~~~java
 boolean tcpNoDelaySupported =
         udp.supportedOptions().contains(StandardSocketOptions.TCP_NODELAY);
-// Với DatagramSocket UDP thông thường: false.
+// For a regular UDP DatagramSocket: false.
 ~~~
 
-Với UDP thông thường, gọi `udp.getOption(StandardSocketOptions.TCP_NODELAY)` sẽ dẫn tới `UnsupportedOperationException`. Đừng bắt lỗi đó rồi coi Java không hỗ trợ tính năng TCP; vấn đề đơn giản là **đang dùng sai loại socket**.
+On standard UDP, calling `udp.getOption(StandardSocketOptions.TCP_NODELAY)` throws `UnsupportedOperationException`. Do not catch that error and assume Java lacks TCP features; the mistake is simply **using the wrong socket type**.
 
-### 5.2. `SO_TIMEOUT` không phải `StandardSocketOptions`
+### 5.2. `SO_TIMEOUT` Is Not in `StandardSocketOptions`
 
-Đây là nhầm lẫn thường gặp:
+This is a frequent mistake:
 
 ~~~java
-udp.setSoTimeout(2000);    // timeout cho blocking receive: 2000 ms
+udp.setSoTimeout(2000);    // blocking receive timeout: 2000 ms
 int ms = udp.getSoTimeout(); // 2000
 ~~~
 
-`DatagramSocket.setSoTimeout/getSoTimeout` là các phương thức riêng của `DatagramSocket`; **không có** hằng `StandardSocketOptions.SO_TIMEOUT` để truyền cho `setOption`.
+`DatagramSocket.setSoTimeout/getSoTimeout` are dedicated methods on `DatagramSocket`; **there is no** `StandardSocketOptions.SO_TIMEOUT` constant to pass to `setOption`.
 
-Nếu `receive(DatagramPacket)` không nhận được datagram trong thời gian cấu hình, nó có thể ném `SocketTimeoutException`. Timeout **không** tự gửi lại gói UDP, không xác nhận bên kia còn sống và không biến UDP thành giao thức đáng tin.
+If `receive(DatagramPacket)` gets no datagram within the configured timeout, it can throw `SocketTimeoutException`. Timeout does **not** automatically resend UDP packets, confirm the peer is alive, or turn UDP into a reliable protocol.
 
-Với `DatagramChannel` ở chế độ non-blocking, xử lý đợi/timeout theo mô hình `Selector` hoặc logic ứng dụng tương ứng, không đơn giản thay bằng `getOption(SO_TIMEOUT)`.
+With `DatagramChannel` in non-blocking mode, handle waiting/timeouts using `Selector` or appropriate application logic rather than looking for `getOption(SO_TIMEOUT)`.
 
-## 6. Thời điểm đặt option: đặc biệt là `SO_REUSEADDR`
+## 6. When to Set Options: Especially `SO_REUSEADDR`
 
-Một số option cần có hiệu lực **trước khi socket được bind**:
+Some options must take effect **before the socket is bound**:
 
 ~~~java
-DatagramSocket receiver = new DatagramSocket(null); // chưa bind
+DatagramSocket receiver = new DatagramSocket(null); // unbound
 try (receiver) {
     receiver.setOption(StandardSocketOptions.SO_REUSEADDR, true);
     receiver.setOption(StandardSocketOptions.SO_RCVBUF, 32 * 1024);
@@ -220,39 +220,39 @@ try (receiver) {
 }
 ~~~
 
-Đây là **đoạn mã minh họa**; cổng 9000 có thể đã được ứng dụng khác sử dụng, nên trong bài thực hành chạy tự động ta sẽ dùng **cổng 0** để OS chọn cổng còn rảnh.
+This is an **illustrative snippet**; port 9000 might already be occupied by another application, so our runnable exercise uses **port 0** to let the OS choose a free port.
 
-Tại sao không dùng `new DatagramSocket(9000)` rồi mới gọi `setOption(SO_REUSEADDR, true)`? Vì constructor với cổng sẽ **bind ngay**; đặc tả không bảo đảm thay đổi `SO_REUSEADDR` sau khi bind có tác dụng như bạn kỳ vọng. Tương tự, một số nền tảng hạn chế thay buffer sau bind.
+Why not call `new DatagramSocket(9000)` and then `setOption(SO_REUSEADDR, true)`? Because constructors taking a port **bind immediately**; the specification does not guarantee changing `SO_REUSEADDR` after binding has the expected effect. Similarly, some platforms restrict buffer changes after binding.
 
-### 6.1. `SO_REUSEADDR` không phải `SO_REUSEPORT`
+### 6.1. `SO_REUSEADDR` Is Not `SO_REUSEPORT`
 
-- `SO_REUSEADDR` cho phép tái sử dụng địa chỉ trong một số trường hợp, đặc biệt quan trọng với multicast trên một số OS.
-- `SO_REUSEPORT` có cơ chế liên quan **nhiều socket bind cùng port** với ngữ nghĩa OS-specific và có thể liên quan phân phối datagram.
-- Ngay cả khi nhận `true` sau `setOption`, **không được suy luận các gói unicast sẽ được nhân bản cho mọi socket**. Cách kernel phân phối và xử lý phụ thuộc nền tảng.
+- `SO_REUSEADDR` permits address reuse in certain scenarios, notably important for multicast on some OSes.
+- `SO_REUSEPORT` involves **multiple sockets binding the same port** with OS-specific semantics and potential datagram distribution.
+- Even when `true` is observed after `setOption`, **do not infer that unicast packets will be replicated to every socket**. How the kernel distributes and handles packets is platform-dependent.
 
-Trước khi thiết kế multi-worker UDP dùng chung port, hãy kiểm tra `supportedOptions()` và thử nghiệm thực tế trên **cùng OS/container/JDK** dự kiến vận hành.
+Before designing multi-worker UDP sharing one port, check `supportedOptions()` and test on the **exact OS/container/JDK** intended for production.
 
-### 6.2. Multicast cần cấu hình thêm bên ngoài `setOption`
+### 6.2. Multicast Requires Configuration Beyond `setOption`
 
-Để nhận multicast, ngoài `SO_REUSEADDR`/`IP_MULTICAST_IF` có thể cần chọn đúng interface, **tham gia group** và mở firewall. `DatagramSocket.joinGroup(...)` hoặc `DatagramChannel.join(...)` là API tham gia nhóm; chỉ bật `IP_MULTICAST_LOOP` không tự động cho phép nhận một nhóm multicast bất kỳ.
+To receive multicast, beyond `SO_REUSEADDR`/`IP_MULTICAST_IF`, you may need to select the right interface, **join the group**, and open firewalls. `DatagramSocket.joinGroup(...)` or `DatagramChannel.join(...)` are the group-joining APIs; merely enabling `IP_MULTICAST_LOOP` does not subscribe to any multicast group.
 
-Với ứng dụng multicast phức tạp hoặc source-specific multicast, `DatagramChannel` cung cấp các API `MulticastChannel` phù hợp hơn. **Không thử gửi đến mạng multicast công cộng như một phần test cơ bản**; ví dụ trong mục 9 chỉ gửi giữa hai socket trên loopback.
+For complex multicast applications or source-specific multicast, `DatagramChannel` provides more suitable `MulticastChannel` APIs. **Do not send to public multicast networks as part of basic testing**; the example in Section 9 only sends between two sockets on loopback.
 
-## 7. `DatagramSocket` và `DatagramChannel` dùng cùng kiểu option, khác API vận hành
+## 7. `DatagramSocket` and `DatagramChannel` Share Option Types, Differ in Operational APIs
 
-Cả hai đều có `setOption`, `getOption`, `supportedOptions` và đều làm việc với `SocketOption<T>`. Tuy nhiên không nên suy đoán rằng hai tập option luôn bằng nhau.
+Both provide `setOption`, `getOption`, and `supportedOptions` working with `SocketOption<T>`. However, never assume their supported option sets are always identical.
 
-| Khía cạnh | `DatagramSocket` | `DatagramChannel` |
+| Aspect | `DatagramSocket` | `DatagramChannel` |
 | --- | --- | --- |
-| Gửi/nhận | `send(DatagramPacket)`, `receive(DatagramPacket)` | `send(ByteBuffer, SocketAddress)`, `receive(ByteBuffer)` |
-| Option | Method trực tiếp trên `DatagramSocket` | Method của `NetworkChannel` / `DatagramChannel` |
+| Send/receive | `send(DatagramPacket)`, `receive(DatagramPacket)` | `send(ByteBuffer, SocketAddress)`, `receive(ByteBuffer)` |
+| Options | Direct methods on `DatagramSocket` | Methods on `NetworkChannel` / `DatagramChannel` |
 | Binding | `bind(SocketAddress)` | `bind(SocketAddress)` |
-| Timeout nhận | `setSoTimeout(int)` | `Selector`/logic I/O và timeout theo thiết kế NIO |
-| NIO non-blocking | Không phải API channel chính | `configureBlocking(false)`, đăng ký `Selector` |
-| Multicast | `joinGroup`/`leaveGroup` và multicast options | `MulticastChannel.join` và các API membership |
-| Thu hồi tài nguyên | `try-with-resources`/`close` | `try-with-resources`/`close` |
+| Receive timeout | `setSoTimeout(int)` | `Selector`/I/O logic and timeouts per NIO design |
+| NIO non-blocking | Not the primary channel API | `configureBlocking(false)`, register with `Selector` |
+| Multicast | `joinGroup`/`leaveGroup` and multicast options | `MulticastChannel.join` and membership APIs |
+| Resource cleanup | `try-with-resources`/`close` | `try-with-resources`/`close` |
 
-### 7.1. Ví dụ cấu hình một `DatagramChannel`
+### 7.1. Example Configuring a `DatagramChannel`
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -277,59 +277,59 @@ try (DatagramChannel channel = DatagramChannel.open(StandardProtocolFamily.INET)
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, cần đặt trong phương thức xử lý `IOException`. `StandardProtocolFamily.INET` chọn family IPv4 cho channel trong ví dụ; không có lý do dùng broadcast option nếu ứng dụng chỉ xử lý unicast loopback.
+This is an **illustrative code snippet** to be placed inside a method handling `IOException`. `StandardProtocolFamily.INET` selects the IPv4 family for the example channel; there is no reason to enable the broadcast option if an application only performs loopback unicast.
 
-Nhiều option liên quan multicast cũng thường được `DatagramChannel` hỗ trợ, ví dụ `IP_MULTICAST_TTL` và `IP_MULTICAST_IF`. Nhưng các giá trị như `NetworkInterface` **không di động** giữa host; không hardcode tên card mạng `en0` hoặc `eth0` cho mọi nơi.
+Many multicast-related options are also commonly supported by `DatagramChannel`, such as `IP_MULTICAST_TTL` and `IP_MULTICAST_IF`. However, values like `NetworkInterface` are **not portable** across hosts; never hardcode interface names like `en0` or `eth0` everywhere.
 
-## 8. Thực hành an toàn: xử lý UDP và option ở lớp nào?
+## 8. Safe Practices: Which Layer Handles UDP and Options?
 
-Với UDP server thực tế, có thể phân tách:
+In a real UDP server, responsibilities can be separated cleanly:
 
 ~~~text
-Config (cổng, interface, buffer, reuse policy, timeout)
+Config (port, interface, buffer, reuse policy, timeout)
         │
         ▼
-Khởi tạo DatagramSocket/DatagramChannel
+Initialize DatagramSocket/DatagramChannel
         │
         ▼
-Kiểm tra supportedOptions + setOption + getOption
+Check supportedOptions + setOption + getOption
         │
         ▼
-Bind địa chỉ/cổng, khởi chạy vòng nhận
+Bind address/port, start receive loop
         │
         ▼
-Nhận DatagramPacket/ByteBuffer, kiểm tra length/source
+Receive DatagramPacket/ByteBuffer, validate length/source
         │
         ▼
-Decode/validate payload, xử lý nghiệp vụ
+Decode/validate payload, execute business logic
         │
         ▼
-Gửi trả datagram nếu protocol yêu cầu
+Send reply datagram if protocol requires
         │
         ▼
-Close/metrics/log
+Close/metrics/logging
 ~~~
 
-**Nên làm trong production:**
+**Recommended in production:**
 
-1. Cấu hình option **một lần lúc khởi tạo** khi có thể, đặc biệt các option cần đặt trước bind.
-2. Chỉ đòi hỏi các option thật sự cần thiết. Nếu option không hỗ trợ, chọn nhánh fallback đã được thiết kế hoặc fail-fast lúc khởi động.
-3. Đọc lại `SO_RCVBUF`/`SO_SNDBUF`, tránh suy đoán giá trị thực bằng số yêu cầu.
-4. Giữ `DatagramPacket.getLength()` và offset đúng khi giải mã payload; không coi toàn bộ byte array là message đã nhận.
-5. Đặt ngưỡng kích thước datagram và buffer đủ lớn cho protocol. Buffer của kernel và `DatagramPacket` là hai cấp riêng; nhận vào mảng quá nhỏ có thể làm mất phần dữ liệu còn lại của datagram.
-6. Quản lý thời hạn của request ở tầng ứng dụng. UDP vẫn có thể bị **mất gói, trùng gói, đảo thứ tự**; socket options không giải quyết tính tin cậy, retry, ACK hoặc chống replay.
-7. Giới hạn nguồn tin cậy, tốc độ lưu lượng và tài nguyên xử lý để tránh UDP amplification/DoS, đặc biệt nếu server trả lời dữ liệu lớn cho địa chỉ nguồn có thể bị giả mạo.
-8. Đóng socket/channel theo vòng đời. Không tiếp tục cấu hình/get option sau close chỉ vì `supportedOptions()` còn hoạt động.
+1. Configure options **once at startup** whenever possible, especially pre-bind options.
+2. Require only genuinely necessary options. If an option is unsupported, follow a designed fallback or fail-fast at startup.
+3. Read back `SO_RCVBUF`/`SO_SNDBUF` rather than assuming the effective size equals the requested value.
+4. Use `DatagramPacket.getLength()` and offset accurately when decoding payloads; never treat the whole byte array as the received message.
+5. Set datagram size thresholds and buffers large enough for the protocol. The kernel buffer and `DatagramPacket` array are two separate layers; receiving into too small an array discards the remainder of the datagram.
+6. Manage request deadlines at the application layer. UDP can still suffer **packet loss, duplication, and reordering**; socket options do not solve reliability, retries, ACKs, or replay protection.
+7. Restrict trusted sources, traffic rates, and processing resources to mitigate UDP amplification/DoS, especially if a server sends large replies to potentially spoofed source addresses.
+8. Close sockets/channels per lifecycle. Do not keep configuring or reading options after closing merely because `supportedOptions()` still works.
 
-**Đặt option không thay thế quan sát:** nếu gặp packet loss, phải kiểm tra lưu lượng, tốc độ xử lý, kernel receive-drop counters (nếu có), CPU, độ lớn datagram, giới hạn mạng và chính sách retry. Tăng buffer là một **công cụ** có giới hạn chứ không phải sửa được mọi nguyên nhân.
+**Setting options does not replace observability:** if packet loss occurs, check traffic rates, processing speed, kernel receive-drop counters (where available), CPU, datagram size, network limits, and retry policies. Enlarging buffers is one limited **tool**, not a cure-all.
 
-## 9. Chương trình Java 15+/17+ hoàn chỉnh, chạy offline bằng loopback
+## 9. Complete Offline Java 15+/17+ Program Using Loopback
 
-Chương trình sau minh họa trực tiếp cả **ba phương thức** trên `DatagramSocket`, thử option không phải UDP, kiểm tra `supportedOptions` sau close, cấu hình một `DatagramChannel` và thực hiện **một datagram UDP nội bộ** giữa hai socket cùng máy.
+The following program directly demonstrates all **three methods** on `DatagramSocket`, tests a non-UDP option, verifies `supportedOptions` after close, configures a `DatagramChannel`, and performs **one local UDP datagram exchange** between two sockets on the same machine.
 
-Để output ổn định, chương trình **không in** số cổng tự chọn hay giá trị buffer OS điều chỉnh; chỉ in các điều kiện boolean. Cài đặt trên JDK/OS khác có thể có tập option khác, nên `checks=true` là kết quả **kiểm chứng trên môi trường thử** chứ không phải lời hứa mọi hệ điều hành đều cho cùng output.
+For deterministic output, the program **does not print** the OS-assigned port number or OS-adjusted buffer sizes; it prints only boolean conditions. Different JDK/OS installations may support different option sets, so `checks=true` is a result **verified on the test environment**, not a promise that every OS produces identical output.
 
-Lưu file **`DatagramOptionsDemo.java`** bằng encoding UTF-8:
+Save the file as **`DatagramOptionsDemo.java`** with UTF-8 encoding:
 
 ~~~java
 import java.net.*;
@@ -428,14 +428,14 @@ public class DatagramOptionsDemo {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compiling and Running
 
 ~~~bash
 javac --release 17 -encoding UTF-8 DatagramOptionsDemo.java
 java DatagramOptionsDemo
 ~~~
 
-Mã cũng biên dịch được ở ngữ nghĩa Java 15 bằng lệnh `javac --release 15 -encoding UTF-8 DatagramOptionsDemo.java`. Trong lần kiểm chứng, đã biên dịch với **`--release 15` và `--release 17`**, rồi chạy bằng **JDK 24**. Stdout chính xác:
+The code also compiles with Java 15 semantics via `javac --release 15 -encoding UTF-8 DatagramOptionsDemo.java`. During verification, it was compiled with **`--release 15` and `--release 17`**, then executed on **JDK 24**. Exact stdout:
 
 ~~~text
 supportsReceiveBuffer=true
@@ -456,29 +456,29 @@ channelActualBufferPositive=true
 checks=true
 ~~~
 
-### 9.2. Giải thích các dòng quan trọng
+### 9.2. Explaining Key Output Lines
 
-- `supportsReceiveBuffer=true`, `supportsReuseAddress=true`: hai option UDP tiêu chuẩn có trong tập được môi trường thử hỗ trợ.
-- `supportsTcpNoDelay=false`: option chỉ phù hợp TCP không thuộc tập option của UDP socket.
-- `setOptionReturnsSame=true`: `DatagramSocket.setOption` trả chính socket đã cấu hình.
-- `reuseAddressEnabled=true`: bật `SO_REUSEADDR` và đọc lại trước khi `bind`. **Điều này không chứng minh hai socket có thể chiếm chung cổng trên mọi OS.**
-- `actualReceiveBufferPositive=true`: getter trả buffer dương; **chương trình không đòi nó bằng đúng 16 KiB** vì kernel có thể chọn giá trị khác.
-- `boundToEphemeralPort=true`: bind cổng 0 thành cổng thật do hệ điều hành cấp phát; chương trình không cố định cổng nên tránh xung đột cổng khi học.
-- `timeoutMillis=2000`: timeout được điều chỉnh bằng `setSoTimeout`, không qua `setOption`.
-- `udpRoundTrip=true`: nhận chính chuỗi UTF-8 được gửi trên loopback. `DatagramPacket.getLength()` quyết định độ dài payload được giải mã.
-- `tcpOptionRejected=true`: `getOption(TCP_NODELAY)` thất bại với `UnsupportedOperationException`, khác lỗi I/O hay giá trị sai.
-- `supportedAfterClose=true`: sau khi đóng socket, vẫn có thể hỏi tập option đã hỗ trợ; **không** suy ra socket có thể tiếp tục gửi/nhận.
-- `channelSupportsMulticastTtl=true`: channel của môi trường thử hỗ trợ một multicast option; chương trình **không** gửi/join multicast thực tế.
-- `channelBroadcastEnabled=true`: channel cho phép bật `SO_BROADCAST`; đây không phải bằng chứng có packet broadcast đi qua firewall.
-- `checks=true`: các kiểm tra cơ bản, UDP loopback và cấu hình channel đều đạt.
+- `supportsReceiveBuffer=true`, `supportsReuseAddress=true`: two standard UDP options present in the set supported by the test environment.
+- `supportsTcpNoDelay=false`: a TCP-specific option does not belong to the UDP socket's option set.
+- `setOptionReturnsSame=true`: `DatagramSocket.setOption` returns the configured socket itself.
+- `reuseAddressEnabled=true`: enabled `SO_REUSEADDR` and read it back before `bind`. **This does not prove two sockets can share the same port on all OSes.**
+- `actualReceiveBufferPositive=true`: getter returns a positive buffer size; **the program does not require it to equal exactly 16 KiB** because the kernel may pick another value.
+- `boundToEphemeralPort=true`: binding port 0 resolves to a real OS-assigned port; not fixing a port avoids conflicts during study.
+- `timeoutMillis=2000`: timeout is configured via `setSoTimeout`, not `setOption`.
+- `udpRoundTrip=true`: received the exact UTF-8 string sent over loopback. `DatagramPacket.getLength()` determines the decoded payload length.
+- `tcpOptionRejected=true`: `getOption(TCP_NODELAY)` failed with `UnsupportedOperationException`, distinct from I/O errors or invalid values.
+- `supportedAfterClose=true`: after closing the socket, querying the supported options set still works; **do not** infer that the socket can continue sending/receiving.
+- `channelSupportsMulticastTtl=true`: the test environment's channel supports a multicast option; the program **does not** actually send or join multicast.
+- `channelBroadcastEnabled=true`: channel allows enabling `SO_BROADCAST`; this is not proof that broadcast packets pass through firewalls.
+- `checks=true`: basic checks, UDP loopback, and channel configuration all passed.
 
-### 9.3. Đừng copy đúng output môi trường thử vào logic sản phẩm
+### 9.3. Do Not Hardcode Test-Environment Output into Production Logic
 
-Đầu ra `checks=true` ở đây là kết quả **một cấu hình JDK/OS**. Trên hệ thống chỉ hỗ trợ subset option, quyền broadcast bị hạn chế hoặc loopback bị cấu hình bất thường, có thể gặp kết quả khác hay exception. Ứng dụng sản xuất nên **có fallback/fail-fast rõ ràng**, không phụ thuộc cứng vào số lượng hoặc thứ tự các phần tử của `supportedOptions()`.
+`checks=true` here is the outcome on **one JDK/OS configuration**. On systems supporting only a subset of options, restricting broadcast permissions, or configuring loopback unusually, different results or exceptions may occur. Production applications should have **explicit fallbacks or fail-fast checks**, without hardcoding the count or order of elements in `supportedOptions()`.
 
-## 10. Một số mẫu ngắn thường dùng
+## 10. Common Short Patterns
 
-### 10.1. Ưu tiên `SO_REUSEADDR` trước bind
+### 10.1. Prefer Setting `SO_REUSEADDR` Before Bind
 
 ~~~java
 try (DatagramSocket udp = new DatagramSocket(null)) {
@@ -486,28 +486,28 @@ try (DatagramSocket udp = new DatagramSocket(null)) {
         udp.setOption(StandardSocketOptions.SO_REUSEADDR, true);
     }
     udp.bind(new InetSocketAddress(0));
-    // Sử dụng udp...
+    // Use udp...
 }
 ~~~
 
-Đây là đoạn minh họa trong một method xử lý `IOException`/`SocketException`. Với unicast client đơn giản, **không nhất thiết bật `SO_REUSEADDR`**; chỉ bật theo yêu cầu bind/multicast/thử nghiệm đã xác minh.
+This is an illustrative snippet inside a method handling `IOException`/`SocketException`. For a simple unicast client, **enabling `SO_REUSEADDR` is unnecessary**; enable it only when required for binding, multicast, or verified scenarios.
 
-### 10.2. `SO_REUSEPORT` nếu thật sự được hỗ trợ
+### 10.2. `SO_REUSEPORT` When Genuinely Supported
 
 ~~~java
 try (DatagramSocket udp = new DatagramSocket(null)) {
     if (udp.supportedOptions().contains(StandardSocketOptions.SO_REUSEPORT)) {
         udp.setOption(StandardSocketOptions.SO_REUSEPORT, true);
     } else {
-        // Chọn kiến trúc không cần SO_REUSEPORT.
+        // Choose an architecture that does not require SO_REUSEPORT.
     }
     udp.bind(new InetSocketAddress(0));
 }
 ~~~
 
-Chỉ bật trước `bind` là cần thiết khi app đang thiết kế cách phối hợp nhiều worker nhận cùng cổng. Trong code production, việc hỗ trợ option chưa đủ để quyết định phân phối gói: cần kiểm thử trên **OS và chế độ container cụ thể**.
+Enabling it before `bind` is needed when designing multiple workers receiving on the same port. In production code, option support alone is not enough to determine packet distribution: test on the **specific OS and container mode**.
 
-### 10.3. Bật `SO_BROADCAST` để gửi IPv4 broadcast
+### 10.3. Enabling `SO_BROADCAST` to Send IPv4 Broadcast
 
 ~~~java
 if (udp.supportedOptions().contains(StandardSocketOptions.SO_BROADCAST)) {
@@ -515,9 +515,9 @@ if (udp.supportedOptions().contains(StandardSocketOptions.SO_BROADCAST)) {
 }
 ~~~
 
-Đoạn này **chỉ cấu hình quyền gửi broadcast**, không gửi datagram và không tìm subnet broadcast address. Đừng dùng broadcast để thay thế multicast hoặc cơ chế service discovery có xác thực; mạng có thể chặn broadcast.
+This snippet **only configures permission to send broadcasts**—it does not send a datagram or discover subnet broadcast addresses. Do not use broadcast as a substitute for multicast or authenticated service discovery; networks may block broadcast traffic.
 
-### 10.4. Cấu hình multicast TTL
+### 10.4. Configuring Multicast TTL
 
 ~~~java
 if (channel.supportedOptions().contains(StandardSocketOptions.IP_MULTICAST_TTL)) {
@@ -526,61 +526,61 @@ if (channel.supportedOptions().contains(StandardSocketOptions.IP_MULTICAST_TTL))
 }
 ~~~
 
-Đây là đoạn minh họa trong method có biến `channel` là `DatagramChannel` đã tạo. TTL=1 là ví dụ thường dùng để giới hạn multicast trong mạng cục bộ; không bảo đảm mọi router/giao diện sẽ xử lý giống nhau và **không** tự động tham gia multicast group.
+This illustrative snippet belongs inside a method with an already-created `DatagramChannel channel`. TTL=1 is a common example restricting multicast to the local network; it does not guarantee every router/interface handles it identically and **does not** automatically join a multicast group.
 
-## 11. Checklist triển khai và xử lý lỗi
+## 11. Deployment and Error-Handling Checklist
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to Verify |
 | --- | --- |
-| API đang dùng là UDP hay TCP? | `DatagramSocket`/`DatagramChannel`; đừng gọi `TCP_NODELAY` cho UDP |
-| Option có thật được hỗ trợ không? | `supportedOptions().contains(option)` |
-| Giá trị đúng kiểu chưa? | `SocketOption<T>` và `StandardSocketOptions` |
-| Giá trị có trong phạm vi hợp lệ? | Theo Javadoc/OS, bắt `IllegalArgumentException` |
-| Option cần đặt trước bind không? | `SO_REUSEADDR`/`SO_REUSEPORT` và các buffer theo chính sách |
-| `SO_RCVBUF` có đúng cỡ yêu cầu? | `getOption(SO_RCVBUF)`; chấp nhận kernel chỉnh size |
-| Muốn timeout `receive`? | `DatagramSocket.setSoTimeout` thay vì `setOption` |
-| Cần nhiều socket cùng port? | Phân biệt `SO_REUSEADDR`/`SO_REUSEPORT`, thử trên OS |
-| Muốn multicast? | Chọn interface/TTL, join group và firewall tương ứng |
-| Socket đã đóng? | `getOption/setOption` có thể lỗi I/O; `supportedOptions` vẫn trả set |
-| Datagram quá lớn hoặc packet bị cắt? | Kiểm tra kích thước payload, `DatagramPacket`, OS buffer |
-| UDP mất gói/đảo thứ tự? | Phải giải quyết tại protocol; option không bảo đảm delivery |
-| Triển khai nhiều JDK/OS? | Test capability, thông số thực và hành vi trên từng môi trường |
+| Is the API UDP or TCP? | `DatagramSocket`/`DatagramChannel`; never call `TCP_NODELAY` on UDP |
+| Is the option actually supported? | `supportedOptions().contains(option)` |
+| Is the value the right type? | `SocketOption<T>` and `StandardSocketOptions` |
+| Is the value within valid bounds? | Per Javadoc/OS; catch `IllegalArgumentException` |
+| Must the option be set before bind? | `SO_REUSEADDR`/`SO_REUSEPORT` and buffers per policy |
+| Is `SO_RCVBUF` the exact requested size? | `getOption(SO_RCVBUF)`; accept kernel adjustments |
+| Need a `receive` timeout? | `DatagramSocket.setSoTimeout` instead of `setOption` |
+| Need multiple sockets on one port? | Distinguish `SO_REUSEADDR`/`SO_REUSEPORT`, test on OS |
+| Need multicast? | Pick interface/TTL, join group, and configure firewall accordingly |
+| Socket already closed? | `getOption/setOption` may fail with I/O errors; `supportedOptions` still returns the set |
+| Oversized datagram or truncated packet? | Check payload size, `DatagramPacket`, and OS buffer |
+| UDP packet loss or reordering? | Must be solved at the protocol level; options do not guarantee delivery |
+| Deploying across multiple JDKs/OSes? | Test capability, effective parameters, and behavior on each environment |
 
-### Bốn lỗi cần nhớ
+### Four Mistakes to Remember
 
-1. **Coi `setOption` đã bảo đảm đúng giá trị:** dùng `getOption` để đọc lại, đặc biệt với buffer sizes.
-2. **Lẫn option TCP và UDP:** `TCP_NODELAY`, `SO_KEEPALIVE` không phải công cụ xử lý vấn đề UDP.
-3. **Bật `SO_REUSEADDR` sau khi bind:** chức năng đa socket có thể không có hiệu lực hoặc phụ thuộc OS. Tạo socket unbound khi cần cấu hình trước.
-4. **Coi `supportedOptions` là đảm bảo tính năng vận hành:** set option có thể được chấp nhận nhưng OS/network vẫn có hạn chế; cần đo và xử lý tình huống không được hỗ trợ.
+1. **Assuming `setOption` guarantees the exact value:** use `getOption` to read it back, especially for buffer sizes.
+2. **Mixing up TCP and UDP options:** `TCP_NODELAY` and `SO_KEEPALIVE` are not tools for UDP problems.
+3. **Enabling `SO_REUSEADDR` after binding:** multi-socket behavior may not take effect or may be OS-dependent. Create an unbound socket when pre-bind configuration is needed.
+4. **Treating `supportedOptions` as an operational guarantee:** setting an option may succeed while the OS/network still imposes limits; measure and handle unsupported cases cleanly.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `supportedOptions()` dùng để làm gì?  
-**Đáp án:** lấy `Set<SocketOption<?>>` mà **instance socket/channel** hỗ trợ; không phải danh sách tất cả option của Java.
+**Q1.** What is `supportedOptions()` used for?  
+**Answer:** retrieves the `Set<SocketOption<?>>` supported by that **socket/channel instance**; not a list of all options in Java.
 
-**Câu 2.** `setOption(SO_RCVBUF, 65536)` có nghĩa getter luôn trả 65536 không?  
-**Đáp án:** **Không**. OS có thể điều chỉnh kích thước thực; đọc lại qua `getOption`.
+**Q2.** Does `setOption(SO_RCVBUF, 65536)` mean the getter always returns 65536?  
+**Answer:** **No**. The OS may adjust the actual size; read it back via `getOption`.
 
-**Câu 3.** Vì sao nên gọi `new DatagramSocket(null)` rồi đặt `SO_REUSEADDR`?  
-**Đáp án:** socket chưa bind; đặt reuse trước khi bind phù hợp hợp đồng nền tảng.
+**Q3.** Why call `new DatagramSocket(null)` and then set `SO_REUSEADDR`?  
+**Answer:** the socket is unbound; setting reuse before binding follows the platform contract.
 
-**Câu 4.** `DatagramSocket.setOption(StandardSocketOptions.SO_TIMEOUT, 2000)` có đúng không?  
-**Đáp án:** **Không**. Không có hằng `StandardSocketOptions.SO_TIMEOUT`; dùng `setSoTimeout(2000)`.
+**Q4.** Is `DatagramSocket.setOption(StandardSocketOptions.SO_TIMEOUT, 2000)` valid?  
+**Answer:** **No**. There is no `StandardSocketOptions.SO_TIMEOUT` constant; use `setSoTimeout(2000)`.
 
-**Câu 5.** `getOption(StandardSocketOptions.TCP_NODELAY)` trên UDP sẽ thế nào?  
-**Đáp án:** với `DatagramSocket` thông thường, option không hỗ trợ và có thể nhận `UnsupportedOperationException`.
+**Q5.** What happens when calling `getOption(StandardSocketOptions.TCP_NODELAY)` on UDP?  
+**Answer:** on a standard `DatagramSocket`, the option is unsupported and can throw `UnsupportedOperationException`.
 
-**Câu 6.** Sau khi đóng socket, có được dùng `supportedOptions()` không?  
-**Đáp án:** **Có**, theo Javadoc, nhưng điều đó không cho phép tiếp tục `send/receive/setOption/getOption` trên socket đóng.
+**Q6.** Can `supportedOptions()` be called after closing a socket?  
+**Answer:** **Yes**, per the Javadoc, though that does not allow continuing `send/receive/setOption/getOption` on a closed socket.
 
-**Câu 7.** `DatagramChannel` hỗ trợ option multicast có nghĩa tự nhận mọi gói multicast không?  
-**Đáp án:** **Không**. Thông thường vẫn cần bind, chọn interface, tham gia group và cấu hình mạng.
+**Q7.** Does `DatagramChannel` supporting multicast options mean it automatically receives all multicast packets?  
+**Answer:** **No**. You typically still need to bind, select an interface, join the group, and configure the network.
 
-## Tài liệu chuẩn còn áp dụng
+## Standard Documentation Still Applicable
 
-- **Oracle Java SE 25 — `DatagramSocket`**, danh sách option, `setOption/getOption/supportedOptions` và ngoại lệ (Since 9): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
-- **Oracle Java SE 25 — `DatagramChannel`**, UDP socket options và cách sử dụng với NIO: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- **Oracle Java SE 25 — `NetworkChannel`**, hợp đồng `setOption/getOption/supportedOptions`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/NetworkChannel.html
-- **Oracle Java SE 25 — `StandardSocketOptions`**, kiểu và ý nghĩa các hằng UDP/TCP/multicast: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardSocketOptions.html
-- **Oracle Java SE 25 — `SocketOption<T>`**, `name()` và `type()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketOption.html
-- **OpenJDK JEP 373 — Reimplement the Legacy DatagramSocket API**, thay đổi triển khai UDP của Java 15: https://openjdk.org/jeps/373
+- **Oracle Java SE 25 — `DatagramSocket`**, option list, `setOption/getOption/supportedOptions`, and exceptions (Since 9): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
+- **Oracle Java SE 25 — `DatagramChannel`**, UDP socket options and usage with NIO: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- **Oracle Java SE 25 — `NetworkChannel`**, contract for `setOption/getOption/supportedOptions`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/NetworkChannel.html
+- **Oracle Java SE 25 — `StandardSocketOptions`**, types and meanings of UDP/TCP/multicast constants: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardSocketOptions.html
+- **Oracle Java SE 25 — `SocketOption<T>`**, `name()` and `type()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/SocketOption.html
+- **OpenJDK JEP 373 — Reimplement the Legacy DatagramSocket API**, Java 15 UDP implementation changes: https://openjdk.org/jeps/373

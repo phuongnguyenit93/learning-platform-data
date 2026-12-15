@@ -1,24 +1,24 @@
-# ClassFormatError, VerifyError và lỗi phiên bản class khi định nghĩa hidden class (Java 15+)
+# ClassFormatError, VerifyError, and Class Version Errors When Defining Hidden Classes (Java 15+)
 
-## 1. Tại sao hidden class cũng có thể gặp lỗi class file?
+## 1. Why Can Hidden Classes Also Encounter Class File Errors?
 
-Từ **Java 15**, Java hỗ trợ tạo *hidden class* bằng `MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)`. Thay vì tìm một lớp đã có theo tên, API nhận **bytecode ở định dạng file `.class`** và nhờ JVM định nghĩa một lớp mới. Kết quả thành công là một `MethodHandles.Lookup` gắn với hidden class vừa tạo.
+Since **Java 15**, Java supports creating *hidden classes* via `MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)`. Instead of finding an existing class by name, the API accepts **bytecode in `.class` file format** and asks the JVM to define a new class. A successful outcome returns a `MethodHandles.Lookup` bound to the newly created hidden class.
 
-Dù gọi là “hidden”, JVM **vẫn phải đọc cấu trúc class file, kiểm tra phiên bản, xác minh bytecode và liên kết lớp** theo các quy tắc an toàn. Vì thế dữ liệu `byte[]` không hợp lệ có thể gây `ClassFormatError`, `VerifyError` hoặc `UnsupportedClassVersionError`.
+Even though it is called "hidden", the JVM **still must read the class file structure, check its version, verify bytecode, and link the class** according to safety rules. Thus invalid `byte[]` data can trigger `ClassFormatError`, `VerifyError`, or `UnsupportedClassVersionError`.
 
-Bài học phân biệt rõ ba lỗi, cách tái hiện trên Java 17+, ý nghĩa của chúng trong luồng `defineHiddenClass` và cách sửa nguyên nhân. Các API này vẫn được hỗ trợ ở các JDK hiện đại; không dùng cơ chế cũ hay tùy chọn tắt kiểm chứng bytecode.
+This lesson clearly distinguishes these three errors, how to reproduce them on Java 17+, their significance in the `defineHiddenClass` flow, and how to fix their root causes. These APIs remain supported in modern JDKs; do not use legacy mechanisms or flags that disable bytecode verification.
 
-## 2. Ba loại lỗi: cùng liên quan class file nhưng khác nguyên nhân
+## 2. Three Error Types: Same Class File Domain, Different Causes
 
-| Lỗi | Khi nào xảy ra? | Bản chất | Ví dụ nguyên nhân |
+| Error | When does it happen? | Nature | Example causes |
 | --- | --- | --- | --- |
-| `ClassFormatError` | JVM không thể diễn giải byte đầu vào thành một cấu trúc `ClassFile` hợp lệ | **Sai định dạng class file** | Sai 4 byte magic, constant pool lỗi, cấu trúc thuộc tính hỏng |
-| `VerifyError` | Cấu trúc file đọc được, nhưng bytecode không vượt qua kiểm chứng | **Sai quy tắc xác minh mã** | Lệnh trả giá trị không khớp kiểu khai báo, trạng thái operand stack không hợp lệ |
-| `UnsupportedClassVersionError` | `major_version` hoặc `minor_version` không được JVM hiện tại hỗ trợ | **Sai/tương thích phiên bản class file** | Class biên dịch bằng JDK quá mới so với runtime, hoặc file dùng preview bytecode không phù hợp |
+| `ClassFormatError` | The JVM cannot interpret the input bytes as a valid `ClassFile` structure | **Invalid class file format** | Wrong 4 magic bytes, malformed constant pool, broken attribute structure |
+| `VerifyError` | The file structure can be parsed, yet bytecode fails verification | **Violation of code verification rules** | Instruction returning a value mismatched with declared type, invalid operand stack state |
+| `UnsupportedClassVersionError` | `major_version` or `minor_version` is unsupported by the current JVM | **Incompatible/wrong class file version** | Class compiled with a JDK too new for the runtime, or file using incompatible preview bytecode |
 
-**Điểm quan trọng:** `UnsupportedClassVersionError` là **một lớp con của `ClassFormatError`**. Vì vậy, khi phân loại lỗi bằng `catch`, phải bắt `UnsupportedClassVersionError` trước `ClassFormatError`. Ngược lại, `VerifyError` là nhánh riêng trực tiếp từ `LinkageError`, **không phải** lớp con của `ClassFormatError`.
+**Crucial point:** `UnsupportedClassVersionError` is **a subclass of `ClassFormatError`**. Therefore, when classifying errors with `catch`, you must catch `UnsupportedClassVersionError` before `ClassFormatError`. Conversely, `VerifyError` is a separate branch directly under `LinkageError`, **not** a subclass of `ClassFormatError`.
 
-## 3. Phân cấp ngoại lệ chính xác
+## 3. Exact Exception Hierarchy
 
 ```text
 java.lang.Throwable
@@ -29,56 +29,56 @@ java.lang.Throwable
             └── java.lang.VerifyError
 ```
 
-Tất cả đều là `Error` không được kiểm tra bắt buộc tại thời điểm biên dịch (*unchecked*). Chúng khác `Exception` thông thường:
+All of them are unchecked `Error`s not enforced at compile time. They differ from ordinary `Exception`s:
 
-- Không cần thêm chúng vào `throws` khi viết phương thức gọi `defineHiddenClass`.
-- Trong ứng dụng sản xuất, thông thường **không nên bắt `Error` để tiếp tục vận hành như không có gì xảy ra**. Tập trung sửa bytecode hoặc cấu hình sai.
-- Trong công cụ nạp mã động hoặc bài kiểm thử, có thể bắt từng kiểu cụ thể tại ranh giới định nghĩa lớp để ghi nhận lỗi và dừng ca xử lý đó.
-- `catch (ClassFormatError e)` quá sớm sẽ bắt cả `UnsupportedClassVersionError`, làm mất phân loại lỗi phiên bản.
+- You do not need to add them to `throws` when writing a method that calls `defineHiddenClass`.
+- In production applications, you normally **should not catch `Error` and continue running as if nothing happened**. Focus on fixing the bad bytecode or configuration.
+- In dynamic code-loading tools or tests, you can catch specific types at the class-definition boundary to log the failure and abort that operation.
+- An overly early `catch (ClassFormatError e)` will also catch `UnsupportedClassVersionError`, losing version error classification.
 
-Một cách viết phân loại đúng:
+A properly ordered classification pattern:
 
 ```java
 try {
     lookup.defineHiddenClass(classBytes, false);
 } catch (UnsupportedClassVersionError e) {
-    // Phiên bản class không được JVM này hỗ trợ.
+    // Class version is not supported by this JVM.
 } catch (ClassFormatError e) {
-    // Cấu trúc class file không hợp lệ.
+    // Class file structure is invalid.
 } catch (VerifyError e) {
-    // Bytecode không vượt qua kiểm chứng.
+    // Bytecode failed verification.
 }
 ```
 
-Đoạn mã trên chỉ minh họa thứ tự `catch`: cần đặt trong phương thức, định nghĩa `lookup`/`classBytes`, và xử lý `IllegalAccessException` theo ngữ cảnh. Chương trình đầy đủ chạy được ở phần 7.
+The snippet above only illustrates `catch` ordering: it needs to be placed inside a method, with `lookup`/`classBytes` defined and `IllegalAccessException` handled in context. The full runnable program is in section 7.
 
-## 4. JVM thực hiện những bước gì khi tạo hidden class?
+## 4. What Steps Does the JVM Perform When Creating a Hidden Class?
 
-Luồng khái niệm với `MethodHandles.Lookup.defineHiddenClass`:
+Conceptual flow for `MethodHandles.Lookup.defineHiddenClass`:
 
 ```text
 byte[] classBytes
        |
        v
-Đọc header + cấu trúc ClassFile
-       |-- Hỏng cấu trúc ------------> ClassFormatError
-       |-- Phiên bản không hỗ trợ ---> UnsupportedClassVersionError
+Read header + ClassFile structure
+       |-- Malformed structure --------> ClassFormatError
+       |-- Unsupported version --------> UnsupportedClassVersionError
        v
-Xác minh bytecode (verification)
-       |-- Không hợp lệ ------------> VerifyError
+Verify bytecode (verification)
+       |-- Invalid --------------------> VerifyError
        v
-Liên kết và định nghĩa hidden class
-       |-- Vấn đề liên kết khác ----> LinkageError / lỗi chuyên biệt
+Link and define hidden class
+       |-- Other linking issues -------> LinkageError / specialized error
        v
-MethodHandles.Lookup của hidden class
+MethodHandles.Lookup of hidden class
        |
        v
 lookup.lookupClass().isHidden() == true
 ```
 
-Đây là **mô hình chẩn đoán**, không phải cam kết rằng mọi JVM phải tiến hành hoặc báo lỗi theo thứ tự tuyệt đối này với mọi tệp hỏng đồng thời nhiều chỗ. JVM có thể phát hiện các bất thường khác nhau tại các pha xử lý phù hợp với đặc tả.
+This is a **diagnostic model**, not a guarantee that every JVM must proceed or report errors in this strict order for every file corrupted in multiple places simultaneously. The JVM may detect different anomalies at whichever processing phase conforms to the specification.
 
-Một lời gọi thông thường:
+A typical invocation:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -89,16 +89,16 @@ MethodHandles.Lookup hiddenLookup = MethodHandles.lookup()
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ```
 
-Hai tham số quan trọng:
+Two important parameters:
 
-- `classBytes` phải là toàn bộ class file hợp lệ, không phải mã nguồn `.java` hoặc văn bản ngẫu nhiên.
-- `false` có nghĩa **không yêu cầu khởi tạo lớp ngay tại lời gọi này**. Nó **không** có nghĩa “bỏ qua việc kiểm chứng bytecode”. Class vẫn phải được JVM định nghĩa và liên kết đúng.
+- `classBytes` must be a complete valid class file, not `.java` source code or random text.
+- `false` means **do not request class initialization immediately on this call**. It does **not** mean "skip bytecode verification". The class must still be properly defined and linked by the JVM.
 
-`defineHiddenClass` còn đòi hỏi quyền truy cập đầy đủ của `Lookup` và yêu cầu class nằm trong cùng runtime package theo hợp đồng API. Nếu vi phạm những điều kiện này, có thể gặp `IllegalAccessException` hoặc `IllegalArgumentException`; không nên quy chụp mọi lỗi từ phương thức thành ba loại lỗi đang học.
+`defineHiddenClass` also requires full privilege access on `Lookup` and requires the class to belong to the same runtime package per the API contract. Violating those conditions can produce `IllegalAccessException` or `IllegalArgumentException`; do not misattribute every error from this method to the three errors studied here.
 
-## 5. ClassFormatError: byte đầu vào không biểu diễn được class file
+## 5. ClassFormatError: Input Bytes Do Not Represent a Valid Class File
 
-JVM kỳ vọng cấu trúc class file theo Java Virtual Machine Specification (JVMS). Phần đầu file có bố cục:
+The JVM expects a class file structure per the Java Virtual Machine Specification (JVMS). The beginning of the file has the layout:
 
 ```text
 offset (byte)    field
@@ -109,9 +109,9 @@ offset (byte)    field
 ...              constant_pool, flags, fields, methods, attributes ...
 ```
 
-Đây là các byte ở dạng **big-endian** cho giá trị nhiều byte. Nếu 4 byte đầu không phải `CA FE BA BE`, hoặc các phần cấu trúc khác không thể được diễn giải theo JVMS, JVM có thể ném `ClassFormatError`.
+These are **big-endian** bytes for multi-byte values. If the first 4 bytes are not `CA FE BA BE`, or other structural parts cannot be interpreted per the JVMS, the JVM can throw `ClassFormatError`.
 
-Ví dụ phá magic:
+Example breaking the magic number:
 
 ```java
 byte[] badMagic = originalClassBytes.clone();
@@ -119,22 +119,22 @@ badMagic[0] = 0;
 lookup.defineHiddenClass(badMagic, false); // ClassFormatError
 ```
 
-Lời gọi chỉ minh họa; `originalClassBytes` và `lookup` phải tồn tại trong code chạy. Việc `clone()` tạo bản sao giúp không phá hủy dữ liệu hợp lệ gốc.
+The call is illustrative only; `originalClassBytes` and `lookup` must exist in runnable code. `clone()` makes a copy so the original valid data is not destroyed.
 
-Những tình huống thực tế thường dẫn tới lỗi định dạng:
+Practical situations that commonly lead to format errors:
 
-- Đọc nhầm file `.java`, JSON hoặc nội dung HTTP thay vì file `.class`.
-- File `.class` bị cắt ngắn, ghi lỗi hoặc bị thao tác byte không chính xác.
-- Công cụ sinh/sửa class file viết sai constant pool, số lượng mục, độ dài attribute hoặc chỉ số tham chiếu.
-- Dữ liệu đầu vào không khớp cấu trúc `ClassFile` mà JVM có thể giải mã.
+- Accidentally reading a `.java`, JSON, or HTTP response file instead of a `.class` file.
+- A `.class` file that was truncated, corrupted during writing, or improperly byte-manipulated.
+- A class-file generator/modifier writing an invalid constant pool, entry count, attribute length, or reference index.
+- Input data not matching a `ClassFile` structure that the JVM can decode.
 
-**Cách sửa:** kiểm tra nguồn `byte[]`, magic, độ dài file; tái biên dịch từ mã nguồn tin cậy; nâng cấp công cụ sinh bytecode cho phiên bản Java đang dùng; tránh tự sửa các offset nếu không có parser class file đúng đặc tả.
+**How to fix:** verify the `byte[]` source, magic bytes, and file length; recompile from trusted source; upgrade the bytecode generation tool for the active Java version; avoid manually patching offsets without a spec-compliant class file parser.
 
-## 6. VerifyError: class file đọc được nhưng bytecode không hợp lệ
+## 6. VerifyError: Class File Is Parseable, Yet Bytecode Is Invalid
 
-`VerifyError` thường xuất hiện khi **cấu trúc file class hợp lệ ở mức định dạng**, nhưng nội dung lệnh và loại dữ liệu bên trong không bảo đảm các quy tắc kiểm chứng JVM.
+`VerifyError` typically appears when the **class file structure is valid at the format level**, yet the instructions and data types inside fail to uphold JVM verification rules.
 
-Ví dụ một phương thức đã biên dịch có chữ ký:
+Consider a compiled method with the signature:
 
 ```java
 static int answer() {
@@ -142,32 +142,32 @@ static int answer() {
 }
 ```
 
-Với bytecode do `javac --release 17` sinh ra trong ví dụ này, phần lệnh cho `answer()` là:
+With bytecode generated by `javac --release 17` in this example, the instruction sequence for `answer()` is:
 
 ```text
-bipush 42   // opcode 0x10, toán hạng 0x2A
-ireturn     // opcode 0xAC: trả về int
+bipush 42   // opcode 0x10, operand 0x2A
+ireturn     // opcode 0xAC: return int
 ```
 
-Nếu sửa **duy nhất** opcode `ireturn` thành `areturn` (opcode `0xB0`), phương thức vẫn khai báo trả về `int` nhưng lệnh cuối lại cố trả về một tham chiếu đối tượng. Verifier phát hiện kiểu dữ liệu không phù hợp và có thể ném `VerifyError`.
+If you change **only** the `ireturn` opcode to `areturn` (opcode `0xB0`), the method still declares return type `int`, yet the final instruction attempts to return an object reference. The verifier detects the data-type mismatch and can throw `VerifyError`.
 
-So sánh:
+Comparison:
 
-| Đúng | Bị sửa sai |
+| Valid | Incorrectly modified |
 | --- | --- |
 | `bipush 42; ireturn` | `bipush 42; areturn` |
-| Stack chứa `int`, lệnh trả `int` | Stack chứa `int`, lệnh muốn trả reference |
-| Kiểm chứng thành công | `VerifyError` |
+| Stack holds `int`, instruction returns `int` | Stack holds `int`, instruction attempts to return reference |
+| Verification succeeds | `VerifyError` |
 
-Trong thực tế, `VerifyError` thường là dấu hiệu **bytecode được sinh hoặc biến đổi sai**, không phải lỗi cú pháp Java phổ thông. Với code Java bình thường biên dịch bằng `javac`, compiler sẽ không cho bạn viết trực tiếp một phương thức trả `String` khi khai báo `int`: lỗi đó đã bị chặn ở giai đoạn compile. Vấn đề xuất hiện khi các công cụ *bytecode engineering*, instrumentation hoặc dữ liệu class file không đúng quy tắc.
+In practice, `VerifyError` is usually a sign of **improperly generated or transformed bytecode**, not an ordinary Java syntax error. With normal Java code compiled by `javac`, the compiler will not let you directly write a method returning a `String` when declared `int`: that error is already blocked at compile time. The problem arises with *bytecode engineering*, instrumentation tools, or non-compliant class file data.
 
-**Cách sửa:** xác nhận bản class file thực tế, biên dịch lại; kiểm tra instrumenter/bytecode generator, kiểu dữ liệu stack, `StackMapTable`, nhánh điều khiển và chữ ký method; dùng công cụ tương thích class-file version. Không xử lý bằng cách tắt bytecode verifier.
+**How to fix:** verify the actual class file, recompile; check the instrumenter/bytecode generator, stack data types, `StackMapTable`, control-flow branches, and method signatures; use a tool compatible with the class-file version. Do not work around it by disabling the bytecode verifier.
 
-## 7. Chương trình Java 17+ tạo ra cả ba lỗi, với stdout đã xác minh
+## 7. Java 17+ Program Triggering All Three Errors, with Verified Stdout
 
-Ví dụ sau là một **ứng dụng học tập độc lập**. Chương trình biên dịch nested class `Template`, đọc bytecode của nó, sau đó tạo các **bản sao bị sửa trong bộ nhớ** để kích hoạt từng lỗi. Không cần thư viện ngoài JDK và không ghi đè file `.class` hợp lệ.
+The following example is a **standalone learning application**. The program compiles a nested class `Template`, reads its bytecode, and then builds **in-memory modified copies** to trigger each error. No libraries outside the JDK are needed, and no valid `.class` file is overwritten.
 
-Tạo file **`HiddenClassFailureDemo.java`**:
+Create file **`HiddenClassFailureDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -211,19 +211,19 @@ public class HiddenClassFailureDemo {
         byte[] original = readTemplateBytes();
         attempt("valid", original);
 
-        // 1) Cố ý sửa magic (CA FE BA BE) thành magic sai.
+        // 1) Intentionally corrupt magic (CA FE BA BE) into an invalid magic.
         byte[] badMagic = original.clone();
         badMagic[0] = 0;
         attempt("badMagic", badMagic);
 
-        // 2) Cố ý đặt major_version = 0x7F7F, quá mới để hỗ trợ.
+        // 2) Intentionally set major_version = 0x7F7F, too new to support.
         byte[] futureVersion = original.clone();
         futureVersion[6] = (byte) 0x7F;
         futureVersion[7] = (byte) 0x7F;
         attempt("futureVersion", futureVersion);
 
-        // 3) Đổi bipush 42; ireturn -> bipush 42; areturn.
-        // Chỉ dùng để minh họa bytecode cụ thể do javac sinh.
+        // 3) Change bipush 42; ireturn -> bipush 42; areturn.
+        // Used only to illustrate specific bytecode emitted by javac.
         byte[] invalidCode = original.clone();
         int matches = 0;
 
@@ -247,14 +247,14 @@ public class HiddenClassFailureDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**; nên dùng `--release 17` cho demo để có bytecode mẫu cố định:
+Compile and run with **JDK 17 or newer**; `--release 17` is recommended for the demo so the template bytecode is deterministic:
 
 ```bash
 javac --release 17 HiddenClassFailureDemo.java
 java HiddenClassFailureDemo
 ```
 
-**Stdout chính xác**, đã kiểm chứng trên JDK 24 với class file được biên dịch bằng `javac --release 17`:
+**Exact stdout**, verified on JDK 24 with the class file compiled using `javac --release 17`:
 
 ```text
 valid=OK
@@ -264,23 +264,23 @@ patchMatches=1
 invalidCode=VerifyError
 ```
 
-Ý nghĩa kết quả:
+Meaning of results:
 
-1. **`valid=OK`**: bytecode của `Template` hợp lệ và được định nghĩa thành công dưới dạng hidden class.
-2. **`badMagic=ClassFormatError`**: byte đầu của header đã bị thay đổi, nên dữ liệu không còn một class file đúng định dạng.
-3. **`futureVersion=UnsupportedClassVersionError`**: `major_version` bị thay thành `0x7F7F`, lớn hơn phiên bản JVM hỗ trợ.
-4. **`patchMatches=1`**: ví dụ tìm thấy duy nhất một đoạn byte `10 2A AC` và sửa opcode `AC` thành `B0`.
-5. **`invalidCode=VerifyError`**: class file vẫn có cấu trúc đọc được, nhưng bytecode không hợp lệ về kiểu giá trị trả về.
+1. **`valid=OK`**: `Template`'s bytecode is valid and was successfully defined as a hidden class.
+2. **`badMagic=ClassFormatError`**: the first byte of the header was altered, so the data is no longer a well-formed class file.
+3. **`futureVersion=UnsupportedClassVersionError`**: `major_version` was changed to `0x7F7F`, higher than what the JVM supports.
+4. **`patchMatches=1`**: the example found exactly one three-byte sequence `10 2A AC` and patched opcode `AC` to `B0`.
+5. **`invalidCode=VerifyError`**: the class file still has a parseable structure, yet its bytecode is invalid regarding return value type.
 
-### Lưu ý về kỹ thuật sửa byte trong demo
+### Note on the Byte-Patching Technique in the Demo
 
-Cách tìm một chuỗi ba byte trong toàn bộ class file **chỉ nhằm tạo ví dụ ngắn có thể chạy**; nó dựa vào bytecode cụ thể của `javac --release 17` cho method `answer()`. Trên compiler khác hoặc sau khi đổi code, chuỗi byte có thể thay đổi hoặc trùng ở vị trí không mong muốn. Vì vậy chương trình kiểm tra `matches == 1` rồi dừng nếu mẫu không đúng.
+Searching for a three-byte sequence across the entire class file **is solely to keep the runnable example concise**; it relies on the specific bytecode generated by `javac --release 17` for `answer()`. On a different compiler or after changing code, the byte sequence may shift or match in an unintended place. Therefore the program asserts `matches == 1` and aborts if the pattern does not match.
 
-**Không dùng cách dò byte thô này để thao tác class file trong sản phẩm.** Công cụ thực tế phải phân tích đúng constant pool, `Code` attribute, ranh giới method và các cấu trúc JVM liên quan. Mục tiêu demo chỉ để phân biệt ba loại lỗi, không phải xây dựng bytecode editor.
+**Do not use this raw byte-scanning approach to manipulate class files in production.** Real tools must properly parse the constant pool, `Code` attribute, method boundaries, and related JVM structures. The demo's goal is only to distinguish the three error types, not to build a bytecode editor.
 
-## 8. Lỗi phiên bản class: major/minor và Java runtime
+## 8. Class Version Errors: Major/Minor and Java Runtime
 
-Mỗi file `.class` chứa số phiên bản `major_version.minor_version`. Trong header:
+Every `.class` file contains a `major_version.minor_version` number. In the header:
 
 ```text
 CA FE BA BE  00 00  00 3D ...
@@ -288,9 +288,9 @@ CA FE BA BE  00 00  00 3D ...
                        0x003D = 61 (Java 17)
 ```
 
-`major_version` là hai byte tại offset 6–7, `minor_version` ở offset 4–5. Một số cột mốc phiên bản class file chính thức:
+`major_version` is two bytes at offset 6–7, `minor_version` is at offset 4–5. Several official class file version milestones:
 
-| Java SE | Major class file |
+| Java SE | Class file major |
 | --- | ---: |
 | Java 15 | 59 |
 | Java 17 | 61 |
@@ -298,50 +298,50 @@ CA FE BA BE  00 00  00 3D ...
 | Java 24 | 68 |
 | Java 25 | 69 |
 | Java 26 | 70 |
-| Java 27 (phát hành 9/2026) | 71 |
+| Java 27 (released 9/2026) | 71 |
 
-Bảng theo Java Virtual Machine Specification **Java SE 27**, là phiên bản mới nhất tại thời điểm bài học. Java 17 runtime hỗ trợ đến major 61; Java 24 runtime hỗ trợ đến major 68; Java 27 runtime hỗ trợ đến major 71. Việc **JVM chạy được class file cũ** không có nghĩa một JVM cũ chạy được bytecode vừa biên dịch bằng JDK mới.
+The table follows Java Virtual Machine Specification **Java SE 27**, the latest release at the time of this lesson. A Java 17 runtime supports up to major 61; a Java 24 runtime supports up to major 68; a Java 27 runtime supports up to major 71. The fact that a **JVM can run older class files** does not mean an older JVM can run bytecode just compiled with a newer JDK.
 
-Ví dụ, nếu công cụ sinh hidden class xuất class file major 65 (Java 21) nhưng ứng dụng chạy trên JDK 17 (tối đa 61), `defineHiddenClass` có thể ném `UnsupportedClassVersionError`. Đây là lỗi **không tương thích version**, không phải bằng chứng dữ liệu file đã hỏng magic hoặc method có kiểu sai.
+For example, if a hidden-class generation tool outputs a major 65 (Java 21) class file while the application runs on JDK 17 (max 61), `defineHiddenClass` may throw `UnsupportedClassVersionError`. This is a **version incompatibility** error, not proof that the file data has a corrupted magic number or that a method has wrong types.
 
-### 8.1. `--release` giúp gì?
+### 8.1. How Does `--release` Help?
 
-Nếu mã nguồn và các API sử dụng đều tương thích Java 17, biên dịch bằng:
+If the source code and APIs used are all Java 17 compatible, compiling with:
 
 ```bash
 javac --release 17 MyClass.java
 ```
 
-sẽ tạo class file mục tiêu cho Java 17 (major 61), đồng thời giới hạn API nền tảng theo phiên bản tương ứng. Chỉ hạ `major_version` thủ công trong byte array **không** biến những instruction hoặc constant pool entry mới thành hợp lệ trên runtime cũ; cũng không giải quyết việc thư viện phụ thuộc đòi JDK cao hơn.
+produces class files targeting Java 17 (major 61), while constraining platform APIs to that version. Manually lowering `major_version` in a byte array **does not** make newer instructions or constant pool entries valid on an older runtime; nor does it solve dependent libraries requiring a newer JDK.
 
-Nếu runtime thực sự cần các API hoặc tính năng mới, phải **nâng JVM chạy chương trình** thay vì ép `--release` không tương thích.
+If the runtime genuinely needs new APIs or features, you must **upgrade the JVM running the program** instead of forcing an incompatible `--release`.
 
-### 8.2. Trường hợp preview class file
+### 8.2. Preview Class File Cases
 
-JVMS còn quy định `minor_version = 65535` cho class file phụ thuộc **preview features của một phiên bản Java cụ thể** (với các major hỗ trợ cơ chế này). Preview class file gắn với đúng bản Java đã tạo nó; không thể giả định bật `--enable-preview` trên một JDK khác sẽ chạy được.
+The JVMS also specifies `minor_version = 65535` for class files depending on **preview features of a specific Java release** (for major versions supporting this mechanism). A preview class file is tied to the exact Java version that produced it; you cannot assume enabling `--enable-preview` on a different JDK will run it.
 
-Bài học này sử dụng API `defineHiddenClass` **chính thức**, không cần `--enable-preview`. Trong sản phẩm, tránh dùng class file preview để làm artifact chạy đa phiên bản.
+This lesson uses the **official** `defineHiddenClass` API, without needing `--enable-preview`. In production, avoid using preview class files as artifacts meant to run across versions.
 
-## 9. Các lỗi khác có thể đến từ `defineHiddenClass`
+## 9. Other Errors That Can Come From `defineHiddenClass`
 
-Không phải mọi thất bại khi định nghĩa hidden class đều là một trong ba lỗi trên. Theo hợp đồng API hiện hành:
+Not every failure when defining a hidden class is one of the three errors above. Under the current API contract:
 
-| Lỗi/ngoại lệ | Tình huống gợi ý | Hướng kiểm tra |
+| Error/exception | Suggested situation | What to check |
 | --- | --- | --- |
-| `IllegalAccessException` | `Lookup` không có đủ quyền *full privilege access* | Nguồn `Lookup`, phạm vi gọi, quyền truy cập |
-| `IllegalArgumentException` | Bytecode biểu diễn class ở package khác package của lookup, hoặc không phải class/interface phù hợp | Tên class trong class file và package hiện hành |
-| `IncompatibleClassChangeError` | Quan hệ lớp cha/interface không hợp lệ khi liên kết | Superclass, superinterface, các dependency |
-| `ClassCircularityError` | Phụ thuộc vòng khi xác lập quan hệ kế thừa | Sơ đồ kế thừa |
-| `LinkageError` khác | Vấn đề liên kết không nằm trong các lỗi cụ thể đã nêu | Dependency và cấu hình runtime |
-| `NullPointerException` | Truyền tham số `null` không hợp lệ | Kiểm tra dữ liệu và options |
+| `IllegalAccessException` | `Lookup` lacks *full privilege access* | `Lookup` origin, call scope, access privileges |
+| `IllegalArgumentException` | Bytecode represents a class in a different package from lookup's package, or is not a valid class/interface | Class name in class file and active package |
+| `IncompatibleClassChangeError` | Invalid superclass/interface relationship during linking | Superclass, superinterfaces, dependencies |
+| `ClassCircularityError` | Cyclic dependency while resolving inheritance hierarchy | Inheritance graph |
+| Other `LinkageError` | Linking issue outside the specific errors listed | Dependencies and runtime configuration |
+| `NullPointerException` | Passing invalid `null` arguments | Validate data and options |
 
-Nếu `initialize=true`, chương trình cũng có thể gặp lỗi phát sinh từ **class initializer** khi JVM khởi tạo lớp. Đó không nhất thiết là lỗi cú pháp bytecode hoặc class-file version; cần phân biệt giai đoạn khởi tạo với giai đoạn định nghĩa/kiểm chứng.
+If `initialize=true`, the program may also encounter errors originating from the **class initializer** when the JVM initializes the class. That is not necessarily a bytecode syntax or class-file version error; distinguish the initialization phase from the definition/verification phase.
 
-Ngoài ra, `ClassNotFoundException` từ `Class.forName(...)` hoặc `ClassLoader.loadClass(...)` là một vấn đề **tìm class theo tên**. Hidden class vốn không thể được các API này tìm lại bằng binary name, nhưng điều đó **không đồng nghĩa** `ClassFormatError`, `VerifyError` hoặc `UnsupportedClassVersionError` đã xảy ra khi định nghĩa nó.
+Additionally, `ClassNotFoundException` from `Class.forName(...)` or `ClassLoader.loadClass(...)` is a **name-based class lookup** issue. Hidden classes inherently cannot be found again by these APIs using a binary name, yet that **does not mean** `ClassFormatError`, `VerifyError`, or `UnsupportedClassVersionError` occurred when defining them.
 
-## 10. Cách kiểm tra nhanh class file và runtime
+## 10. Quick Ways to Inspect Class Files and Runtime
 
-Khi gặp `UnsupportedClassVersionError` hoặc lỗi bytecode, hãy thu thập phiên bản JVM đang chạy và dữ liệu class file thực tế:
+When encountering `UnsupportedClassVersionError` or bytecode errors, gather the running JVM version and actual class file data:
 
 ```bash
 java -version
@@ -349,76 +349,76 @@ javac -version
 javap -verbose HiddenClassFailureDemo
 ```
 
-Lệnh `javap -verbose` hiển thị các thông tin như:
+`javap -verbose` displays information such as:
 
 ```text
 minor version: 0
 major version: 61
 ```
 
-Nếu đã biên dịch demo bằng `--release 17`, đây là phiên bản class file dự kiến. `javap` có thể dùng cho file class đã được ghi ra đĩa; **hidden class tạo trong bộ nhớ không tự xuất thành một file `.class` để `javap` tìm bằng tên**. Với công cụ sinh hidden class, hãy giữ bản `byte[]` gốc hoặc lưu bản phân tích trong môi trường kiểm thử nếu cần chẩn đoán, không giả định có thể tìm lại hidden class bằng tên.
+If the demo was compiled with `--release 17`, this is the expected class file version. `javap` can be used on class files written to disk; **a hidden class created in memory does not automatically emit a `.class` file for `javap` to find by name**. With hidden-class generation tools, keep the original `byte[]` or save an analysis artifact in test environments if diagnostics are needed, rather than assuming the hidden class can be looked up by name.
 
-Quy trình debug có thể thực hiện theo thứ tự sau:
+A debugging workflow can follow these steps in order:
 
-1. **Kiểm tra byte đầu và nguồn dữ liệu:** có phải byte của class file thật, không phải văn bản hoặc file bị cắt?
-2. **Kiểm tra version:** `major/minor` của bytecode có nằm trong dải JVM hiện tại hỗ trợ, có dùng preview không?
-3. **Kiểm tra bytecode:** nếu là `VerifyError`, xem stack types, method descriptors, control-flow và `StackMapTable` trong công cụ sinh/sửa.
-4. **Kiểm tra điều kiện lookup:** cùng runtime package, full privilege access và các quyền cần thiết.
-5. **Tách giai đoạn định nghĩa/khởi tạo:** nếu cần, chạy với `initialize=false` để phân biệt lỗi initializer; không hiểu nhầm nó là tắt verification.
-6. **Kiểm thử trên runtime mục tiêu:** `java` được chạy trong CI và production phải dùng phiên bản dự kiến, không chỉ JDK của máy lập trình.
+1. **Check leading bytes and data source:** is it truly bytes of a real `.class` file, not text or a truncated file?
+2. **Check version:** are bytecode `major/minor` within the range supported by the current JVM; are preview features involved?
+3. **Check bytecode:** if `VerifyError`, inspect stack types, method descriptors, control flow, and `StackMapTable` in the generator/transformer.
+4. **Check lookup conditions:** same runtime package, full privilege access, and required permissions.
+5. **Separate definition/initialization stages:** if needed, run with `initialize=false` to isolate initializer errors; do not mistake it for disabling verification.
+6. **Test on target runtime:** `java` run in CI and production must use the intended version, not only the developer workstation's JDK.
 
-Không khuyến khích “sửa” bằng cách bỏ verifier, bỏ qua `Error` hoặc thay đổi bừa các byte version. Những cách đó che giấu lỗi và có thể làm chương trình không an toàn hoặc không ổn định.
+Do not "fix" issues by disabling the verifier, ignoring `Error`s, or randomly altering version bytes. Those workarounds mask defects and can render the program unsafe or unstable.
 
-## 11. Tình huống thực tế: phân biệt nguyên nhân và hướng xử lý
+## 11. Real-World Scenarios: Distinguishing Causes and Resolutions
 
-### Tình huống A: nhận byte array từ công cụ sinh class
+### Scenario A: Receiving a Byte Array from a Class Generation Tool
 
-Công cụ tạo bytecode trả về dữ liệu rỗng hoặc sai header. `defineHiddenClass` báo `ClassFormatError`. Hãy xác minh bộ sinh đã tạo đúng cấu trúc `ClassFile` và có hoàn tất luồng ghi. **Không** thử tăng/giảm version để chữa magic sai.
+The bytecode generation tool returns empty data or a broken header. `defineHiddenClass` reports `ClassFormatError`. Verify that the generator produced a valid `ClassFile` structure and flushed/completed its write stream. **Do not** try incrementing/decrementing versions to fix a bad magic number.
 
-### Tình huống B: runtime cũ hơn công cụ biên dịch
+### Scenario B: Runtime Older Than Build Compiler
 
-Build tạo class file Java 21 (major 65), nhưng server chạy Java 17 (tối đa 61). JVM báo `UnsupportedClassVersionError`. Hướng sửa: nâng runtime lên bản phù hợp hoặc build lại với `--release 17` **nếu source và API thực sự tương thích**. Không tự sửa hai byte major của class file.
+The build produces Java 21 (major 65) class files, yet the server runs Java 17 (max 61). The JVM reports `UnsupportedClassVersionError`. Resolution: upgrade the runtime to an appropriate release or rebuild with `--release 17` **if the source and APIs are actually compatible**. Do not manually patch the two major bytes of the class file.
 
-### Tình huống C: bytecode bị instrumentation sai
+### Scenario C: Bytecode Incorrectly Instrumented
 
-Một agent hoặc library biến đổi instruction khiến operand stack và return type không thống nhất. Tệp có magic đúng và version hỗ trợ nhưng JVM báo `VerifyError`. Hướng sửa: kiểm tra stack map frame, thứ tự instruction, kiểu return, nhánh control-flow; cập nhật thư viện sinh/biến đổi class file tương thích JDK.
+An agent or library transforms instructions such that the operand stack and return type disagree. The file has valid magic and supported version, yet the JVM reports `VerifyError`. Resolution: inspect stack map frames, instruction order, return types, control-flow branches; update the class-file generation/transformation library for JDK compatibility.
 
-### Tình huống D: code đổi package trong bytecode
+### Scenario D: Code Changes Package in Bytecode
 
-Một class file hợp lệ mô tả package khác package của `Lookup`. `defineHiddenClass` có thể báo `IllegalArgumentException`. Không coi đó là `ClassFormatError` vì lỗi nằm ở **điều kiện API**, không nhất thiết ở cấu trúc file hay bytecode verifier.
+A valid class file describes a package different from `Lookup`'s package. `defineHiddenClass` may report `IllegalArgumentException`. Do not treat this as `ClassFormatError` because the fault lies in an **API precondition**, not necessarily the file structure or bytecode verifier.
 
-## 12. Các nhầm lẫn quan trọng cần tránh
+## 12. Key Misconceptions to Avoid
 
-1. **“Cả ba đều là `ClassFormatError`.”** Sai: `UnsupportedClassVersionError extends ClassFormatError`, nhưng `VerifyError` là nhánh khác trực tiếp dưới `LinkageError`.
-2. **“Có `VerifyError` thì file .class chắc chắn sai magic.”** Sai: verifier phát hiện sai quy tắc trong bytecode dù cấu trúc file có thể hợp lệ.
-3. **“UnsupportedClassVersionError luôn có nghĩa file class bị hỏng.”** Sai: file có thể hoàn toàn hợp lệ nhưng dành cho một JVM mới hơn.
-4. **“`initialize=false` bỏ qua verification.”** Sai: cờ này chỉ liên quan khởi tạo class, không làm bytecode không hợp lệ trở thành hợp lệ.
-5. **“Chỉ cần đổi major bytes là bytecode mới chạy trên JDK cũ.”** Sai: instruction, constant pool, dependency và API nền tảng có thể không tương thích.
-6. **“`Class.forName` không tìm hidden class tức là class có lỗi định dạng.”** Sai: đó là đặc điểm không thể tìm theo tên của hidden class.
-7. **“`catch (ClassFormatError)` rồi `catch (UnsupportedClassVersionError)` là đúng.”** Sai: `catch` cụ thể phải đứng trước; thứ tự ngược lại gây lỗi unreachable catch khi compile.
-8. **“Tắt bytecode verifier là cách sửa VerifyError.”** Sai và không phải thực hành nên dùng: cần sửa bộ sinh/sửa bytecode để đáp ứng quy tắc JVM.
+1. **"All three are `ClassFormatError`."** False: `UnsupportedClassVersionError extends ClassFormatError`, whereas `VerifyError` is a separate branch directly under `LinkageError`.
+2. **"If `VerifyError` occurs, the `.class` file must have a wrong magic number."** False: the verifier catches rule violations inside bytecode even when the file structure is valid.
+3. **"`UnsupportedClassVersionError` always means the class file is corrupted."** False: the file can be completely valid yet built for a newer JVM.
+4. **"`initialize=false` skips verification."** False: this flag only relates to class initialization; it does not make invalid bytecode valid.
+5. **"Just changing the major bytes lets new bytecode run on an old JDK."** False: instructions, constant pool, dependencies, and platform APIs may be incompatible.
+6. **"`Class.forName` not finding the hidden class means the class has a format error."** False: inability to look up by name is a normal characteristic of hidden classes.
+7. **"`catch (ClassFormatError)` followed by `catch (UnsupportedClassVersionError)` is valid."** False: the more specific `catch` must come first; the reverse order causes an unreachable catch error at compile time.
+8. **"Disabling the bytecode verifier is how you fix `VerifyError`."** False and bad practice: fix the bytecode generator/transformer to satisfy JVM rules.
 
-## 13. Checklist và tổng kết
+## 13. Checklist and Summary
 
-Khi `Lookup.defineHiddenClass` báo lỗi, hãy tự hỏi:
+When `Lookup.defineHiddenClass` reports an error, ask yourself:
 
-- `byte[]` có thật là một file `.class` đầy đủ, bắt đầu bằng `CA FE BA BE`?
-- `major_version.minor_version` có được JVM hiện tại hỗ trợ không; có yếu tố preview không?
-- Nếu đúng định dạng và đúng version, lệnh JVM, return type, stack, `StackMapTable` có nhất quán không?
-- `Lookup` có đúng quyền và cùng runtime package với class file không?
-- Nếu đã qua định nghĩa nhưng lỗi khi khởi tạo, vấn đề có nằm ở static initializer không?
-- Các phép bắt lỗi đã phân biệt rõ `UnsupportedClassVersionError`, `ClassFormatError`, `VerifyError` và các linkage errors khác chưa?
+- Is `byte[]` genuinely a complete `.class` file starting with `CA FE BA BE`?
+- Is `major_version.minor_version` supported by the current JVM; are preview features involved?
+- If format and version are valid, are JVM instructions, return types, stack, and `StackMapTable` consistent?
+- Does `Lookup` have the right privileges and same runtime package as the class file?
+- If definition succeeded yet initialization failed, does the problem lie in the static initializer?
+- Do error handlers clearly distinguish `UnsupportedClassVersionError`, `ClassFormatError`, `VerifyError`, and other linkage errors?
 
-**Ghi nhớ:** `ClassFormatError` = định dạng `.class` sai; `VerifyError` = bytecode sai quy tắc kiểm chứng; `UnsupportedClassVersionError` = major/minor không được JVM hỗ trợ. Cả ba đều có thể xuất hiện khi JVM đọc và định nghĩa hidden class; cách sửa nằm ở **nguồn bytecode, tính đúng đắn của bytecode hoặc sự tương thích runtime**, không phải ở việc ẩn tên lớp.
+**Remember:** `ClassFormatError` = malformed `.class` format; `VerifyError` = bytecode violates verification rules; `UnsupportedClassVersionError` = `major/minor` unsupported by the JVM. All three can occur when the JVM reads and defines a hidden class; the fix lies in the **bytecode source, bytecode correctness, or runtime compatibility**, not in hiding the class name.
 
-## Tài liệu chính thức còn hiệu lực
+## Authoritative Documentation Still in Force
 
-- [Oracle JDK 26 — MethodHandles.Lookup.defineHiddenClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): nêu `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError` và các điều kiện khác. API được giới thiệu trong Java 15.
-- [Oracle JDK 26 — ClassFormatError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassFormatError.html): định dạng class file không hợp lệ.
-- [Oracle JDK 26 — VerifyError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/VerifyError.html): verifier phát hiện bytecode không nhất quán.
-- [Oracle JDK 26 — UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): lỗi phiên bản major/minor; subclass của `ClassFormatError`.
-- [Java Virtual Machine Specification, Java SE 27 — §1.2/§1.5](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): dải major version và class file dùng preview features.
-- [Java Virtual Machine Specification, Java SE 27 — §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1): cấu trúc `ClassFile` và định dạng major/minor.
-- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): thiết kế chính thức của hidden class trong Java 15.
+- [Oracle JDK 26 — MethodHandles.Lookup.defineHiddenClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): specifies `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError`, and other conditions. API introduced in Java 15.
+- [Oracle JDK 26 — ClassFormatError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassFormatError.html): invalid class file format.
+- [Oracle JDK 26 — VerifyError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/VerifyError.html): verifier detected inconsistent bytecode.
+- [Oracle JDK 26 — UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): major/minor version error; subclass of `ClassFormatError`.
+- [Java Virtual Machine Specification, Java SE 27 — §1.2/§1.5](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html): major version ranges and class files using preview features.
+- [Java Virtual Machine Specification, Java SE 27 — §4.1](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1): `ClassFile` structure and major/minor format.
+- [OpenJDK JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): official design of hidden classes in Java 15.
 
-Bài học sử dụng API vẫn được hỗ trợ trong Java hiện đại; phần phiên bản Java dựa trên đặc tả Java SE 27 (9/2026). Ví dụ Java 17+ đã được biên dịch và chạy thử trên JDK 24.
+This lesson uses APIs still supported in modern Java; Java version tables are based on the Java SE 27 specification (9/2026). The Java 17+ example was compiled and tested on JDK 24.

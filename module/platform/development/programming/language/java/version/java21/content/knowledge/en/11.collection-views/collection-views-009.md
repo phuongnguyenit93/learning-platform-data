@@ -1,57 +1,57 @@
-# Đánh giá thread safety và concurrent modification theo implementation
+# Evaluating Thread Safety and Concurrent Modification by Implementation
 
-`reversed()` chỉ thay đổi hướng quan sát một collection; nó không tự bổ sung khóa, cơ chế đồng bộ hay bảo đảm an toàn luồng. Khi nhiều luồng cùng truy cập reverse view và collection gốc, cách hoạt động phụ thuộc implementation đứng phía sau: có implementation dùng iterator fail-fast, có implementation cho phép duyệt đồng thời với iterator weakly consistent, và có implementation tạo iterator snapshot.
+`reversed()` only changes the observation direction of a collection; it does not automatically add locks, synchronization mechanisms, or thread-safety guarantees. When multiple threads access a reverse view and the original collection concurrently, behavior depends on the backing implementation: some implementations use fail-fast iterators, some allow concurrent traversal with weakly consistent iterators, and some create snapshot iterators.
 
-Vì vậy, không thể kết luận một reverse view an toàn hay không an toàn chỉ từ kiểu `List` hoặc `SequencedCollection`. Cần xác định implementation cụ thể, hợp đồng iterator/spliterator của nó và cách chương trình đồng bộ các thao tác đọc/ghi. Các API Sequenced Collections được chuẩn hóa trong Java 21 qua [JEP 431](https://openjdk.org/jeps/431).
+Therefore, you cannot conclude whether a reverse view is safe or unsafe solely from the `List` or `SequencedCollection` type. You must determine the concrete implementation, its iterator/spliterator contract, and how the program synchronizes read/write operations. The Sequenced Collections APIs were standardized in Java 21 via [JEP 431](https://openjdk.org/jeps/431).
 
-## 1. Reverse view không tạo ra thread safety
+## 1. A Reverse View Does Not Create Thread Safety
 
-`SequencedCollection.reversed()` trả về view có encounter order đảo ngược. Nếu implementation cho phép sửa đổi view, thay đổi qua view được ghi vào collection gốc. Tuy nhiên, hợp đồng API cũng nêu rằng thay đổi trên collection nền có thể hoặc không được nhìn thấy qua reverse view, tùy implementation.
+`SequencedCollection.reversed()` returns a view with reversed encounter order. If the implementation allows modifying the view, changes through the view are written to the original collection. However, the API contract also states that changes to the underlying collection may or may not be visible through the reverse view, depending on the implementation.
 
 ```java
 List<String> tasks = new ArrayList<>(List.of("compile", "test", "package"));
 List<String> reverseView = tasks.reversed();
 
-reverseView.addFirst("deploy"); // Ghi vào collection gốc nếu thao tác được hỗ trợ.
+reverseView.addFirst("deploy"); // Writes to the original collection if the operation is supported.
 ```
 
-`reversedView` và `tasks` là hai đường truy cập liên quan đến cùng dữ liệu. Nếu một luồng thêm phần tử vào `tasks` trong khi luồng khác duyệt `reverseView`, chương trình vẫn phải tuân theo quy tắc đồng bộ của implementation. Đổi hướng duyệt không biến `ArrayList` thành collection concurrent.
+`reversedView` and `tasks` are two access paths tied to the same data. If one thread adds an element to `tasks` while another thread iterates over `reverseView`, the program must still obey the implementation's synchronization rules. Reversing the iteration direction does not turn `ArrayList` into a concurrent collection.
 
-Một view cũng không phải lúc nào cũng là snapshot. View có thể phản ánh thay đổi qua các thao tác được backing, nhưng iterator hoặc spliterator lấy từ view lại có thể có chính sách riêng. Ví dụ `CopyOnWriteArrayList` có reverse view nhìn thấy thay đổi của list, trong khi iterator được tạo từ view giữ snapshot tại thời điểm iterator được tạo.
+A view is also not always a snapshot. A view can reflect changes through backed operations, while an iterator or spliterator obtained from the view can have its own policy. For example, `CopyOnWriteArrayList` has a reverse view that sees changes to the list, whereas an iterator created from the view retains a snapshot at the time the iterator was created.
 
-## 2. Phân biệt thread safety, fail-fast và concurrent modification
+## 2. Distinguishing Thread Safety, Fail-Fast, and Concurrent Modification
 
-Ba khái niệm này giải quyết các vấn đề khác nhau:
+These three concepts address different concerns:
 
-- **Thread safety**: implementation quy định cách nhiều luồng có thể đọc/ghi dữ liệu mà không phá vỡ các bất biến của collection và bảo đảm những hiệu ứng bộ nhớ cần thiết.
-- **Fail-fast**: iterator hoặc spliterator cố phát hiện một số thay đổi không được phép trong lúc duyệt và có thể ném `ConcurrentModificationException` (CME). Đây chủ yếu là cơ chế phát hiện lỗi.
-- **Concurrent modification policy**: hợp đồng quy định iterator phản ứng ra sao khi collection thay đổi trong lúc duyệt. Ngoài fail-fast còn có weakly consistent và snapshot iterator.
+- **Thread safety**: the implementation specifies how multiple threads can read/write data without breaking collection invariants and ensures the necessary memory effects.
+- **Fail-fast**: an iterator or spliterator attempts to detect certain disallowed modifications during traversal and may throw `ConcurrentModificationException` (CME). This is primarily a bug-detection mechanism.
+- **Concurrent modification policy**: the contract specifying how an iterator reacts when the collection changes during traversal. Besides fail-fast, there are weakly consistent and snapshot iterators.
 
-Một iterator fail-fast không làm collection trở nên thread-safe. Ngược lại, iterator không ném CME cũng không tự chứng minh mọi thao tác trên collection đều an toàn hoặc nguyên tử.
+A fail-fast iterator does not make a collection thread-safe. Conversely, an iterator not throwing CME also does not by itself prove that all operations on the collection are safe or atomic.
 
-`ConcurrentModificationException` cũng không có nghĩa chắc chắn có hai luồng. Một luồng có thể tự gây ra lỗi nếu sửa cấu trúc collection trực tiếp trong lúc iterator fail-fast đang hoạt động. Ví dụ:
+`ConcurrentModificationException` also does not necessarily mean two threads are involved. A single thread can trigger the error itself if it structurally modifies the collection directly while a fail-fast iterator is active. Example:
 
 ```java
 List<String> tasks = new ArrayList<>(List.of("compile", "test", "package", "deploy"));
 
 for (String task : tasks) {
     if (task.equals("test")) {
-        tasks.remove(task); // Có thể làm iterator fail-fast ném CME.
+        tasks.remove(task); // Can cause a fail-fast iterator to throw CME.
     }
 }
 ```
 
-Nếu cần xóa theo điều kiện trong một luồng, dùng API được thiết kế cho thao tác đó:
+If conditional removal is needed in a single thread, use an API designed for that operation:
 
 ```java
 tasks.removeIf("test"::equals);
 ```
 
-Hoặc dùng `Iterator.remove()` sau khi gọi `next()` nếu cần điều khiển từng bước. Không dùng `try/catch (ConcurrentModificationException)` để lặp lại hoặc bỏ qua lỗi như một cơ chế đồng bộ.
+Or use `Iterator.remove()` after calling `next()` if step-by-step control is needed. Do not use `try/catch (ConcurrentModificationException)` to retry or ignore the error as a synchronization mechanism.
 
-## 3. Fail-fast iterator: phát hiện thay đổi cấu trúc theo best-effort
+## 3. Fail-Fast Iterators: Best-Effort Detection of Structural Modifications
 
-Các collection thông dụng như `ArrayList`, `HashMap` và các view của chúng thường cung cấp iterator fail-fast. Với `ArrayList`, thay đổi cấu trúc gồm thêm hoặc xóa phần tử hay thay đổi kích thước mảng nền; chỉ thay giá trị tại một vị trí bằng `set()` không được xem là structural modification theo hợp đồng của lớp.
+Common collections such as `ArrayList`, `HashMap`, and their views typically provide fail-fast iterators. With `ArrayList`, structural modifications include adding or removing elements or resizing the backing array; merely replacing a value at a position via `set()` is not considered a structural modification under the class's contract.
 
 ```java
 List<String> values = new ArrayList<>(List.of("A", "B", "C"));
@@ -60,27 +60,27 @@ List<String> reverseView = values.reversed();
 var iterator = reverseView.iterator();
 System.out.println(iterator.next()); // C
 
-values.add("D"); // Thay đổi cấu trúc qua collection gốc.
+values.add("D"); // Structural modification through the original collection.
 
-// Lần duyệt tiếp theo có thể ném ConcurrentModificationException.
+// The next iteration step may throw ConcurrentModificationException.
 while (iterator.hasNext()) {
     System.out.println(iterator.next());
 }
 ```
 
-Iterator của reverse view dựa trên implementation của list. Nếu implementation dùng fail-fast iterator, thay đổi cấu trúc thông qua đường truy cập khác có thể bị phát hiện. Không dựa vào việc CME luôn xuất hiện: Java chỉ bảo đảm fail-fast ở mức best-effort vì không thể đưa ra bảo đảm cứng khi có thay đổi đồng thời không được đồng bộ.
+A reverse view's iterator is based on the list's implementation. If the implementation uses a fail-fast iterator, structural modifications through another access path can be detected. Do not rely on CME always occurring: Java only guarantees fail-fast on a best-effort basis because hard guarantees cannot be given under unsynchronized concurrent modification.
 
-`HashMap` cũng định nghĩa structural modification là thêm hoặc xóa mapping; cập nhật giá trị của khóa đã có không được xem là structural modification. Iterator của các collection view như `keySet()`, `values()` và `entrySet()` là fail-fast theo hợp đồng của `HashMap`.
+`HashMap` likewise defines structural modification as adding or removing mappings; updating the value of an existing key is not considered a structural modification. Iterators of collection views such as `keySet()`, `values()`, and `entrySet()` are fail-fast under `HashMap`'s contract.
 
-Khi gặp CME, hãy xem đó là dấu hiệu có lỗi trong cách phối hợp truy cập hoặc trong luồng điều khiển duyệt collection. Nếu nhiều luồng cùng dùng collection thường, bảo vệ toàn bộ vùng đọc/ghi liên quan bằng cùng một khóa hoặc chuyển sang collection concurrent phù hợp.
+When encountering CME, treat it as a sign of a bug in access coordination or in collection traversal control flow. If multiple threads share a standard collection, guard all related read/write regions with the same lock or switch to an appropriate concurrent collection.
 
-## 4. Synchronized wrappers: đồng bộ thao tác và khóa khi duyệt
+## 4. Synchronized Wrappers: Synchronizing Operations and Locking During Traversal
 
-`Collections.synchronizedList()` và `Collections.synchronizedMap()` tạo wrapper đồng bộ dựa trên collection/map được truyền vào. Các lời gọi phương thức qua wrapper được đồng bộ trên monitor của wrapper. Để bảo đảm serial access, mọi truy cập đến backing collection phải đi qua wrapper đó.
+`Collections.synchronizedList()` and `Collections.synchronizedMap()` create synchronized wrappers around the passed-in collection/map. Method calls through the wrapper synchronize on the wrapper's monitor. To guarantee serial access, all accesses to the backing collection must go through that wrapper.
 
-Iterator, spliterator và stream vẫn cần khóa ngoài. Tài liệu Java 21 yêu cầu đồng bộ trên chính wrapper khi duyệt, bởi vì một lượt duyệt gồm nhiều lời gọi liên tiếp và cần được bảo vệ như một vùng thao tác thống nhất.
+Iterators, spliterators, and streams still require external locking. Java 21 documentation requires synchronizing on the wrapper itself when traversing, because a traversal consists of multiple consecutive calls and must be protected as a unified region of operations.
 
-Ví dụ với reverse view của một synchronized list:
+Example with the reverse view of a synchronized list:
 
 ```java
 import java.util.ArrayList;
@@ -97,11 +97,11 @@ synchronized (synchronizedTasks) {
 }
 ```
 
-Khóa trên `synchronizedTasks`, tức wrapper được tạo bởi `Collections.synchronizedList()`. Không khóa trên object reverse view. Các luồng ghi dữ liệu cũng phải dùng cùng wrapper/monitor này; giữ lại và sửa trực tiếp list nền bên ngoài wrapper sẽ phá vỡ bảo đảm đồng bộ.
+Lock on `synchronizedTasks`, the wrapper created by `Collections.synchronizedList()`. Do not lock on the reverse view object. Writer threads must also use this same wrapper/monitor; keeping and mutating the underlying list directly outside the wrapper breaks the synchronization guarantee.
 
-### Khóa cả thao tác tổng hợp
+### Locking Compound Operations
 
-Đồng bộ từng lời gọi riêng lẻ không tự làm một chuỗi nhiều lời gọi trở thành nguyên tử. Ví dụ, kiểm tra rỗng rồi xóa phần tử phải nằm trong cùng vùng khóa:
+Synchronizing individual calls does not automatically make a sequence of multiple calls atomic. For example, checking emptiness and then removing an element must reside within the same locked region:
 
 ```java
 static void removeLastIfPresent(List<String> synchronizedTasks) {
@@ -113,9 +113,9 @@ static void removeLastIfPresent(List<String> synchronizedTasks) {
 }
 ```
 
-Nếu bỏ `synchronized` bên ngoài, một luồng khác có thể thay đổi list giữa bước `isEmpty()` và bước xóa. Khóa ngoài giữ hai bước trong cùng một vùng loại trừ tương hỗ.
+Without the outer `synchronized`, another thread could modify the list between the `isEmpty()` check and the removal step. The external lock keeps both steps within the same mutually exclusive region.
 
-Với synchronized map, khi duyệt `keySet()`, `values()` hoặc `entrySet()`, khóa trên map wrapper, không khóa trên collection view:
+With a synchronized map, when traversing `keySet()`, `values()`, or `entrySet()`, lock on the map wrapper, not on the collection view:
 
 ```java
 Map<String, Integer> synchronizedScores =
@@ -129,15 +129,15 @@ synchronized (synchronizedScores) {
 }
 ```
 
-Quy tắc tương tự áp dụng cho các view con của synchronized sorted/navigable collections: khóa trên wrapper gốc theo tài liệu API, không khóa riêng trên subview.
+The same rule applies to subviews of synchronized sorted/navigable collections: lock on the root wrapper as specified by the API documentation, rather than locking separately on a subview.
 
-## 5. Weakly consistent iterator: cho phép duyệt cùng lúc cập nhật
+## 5. Weakly Consistent Iterators: Allowing Traversal Alongside Updates
 
-Các collection concurrent như `ConcurrentLinkedDeque` và `ConcurrentHashMap` dùng iterator/spliterator weakly consistent cho những API được tài liệu công bố. Các iterator này có thể hoạt động trong khi luồng khác thêm hoặc xóa phần tử và không ném `ConcurrentModificationException` vì những thay đổi đó. `ConcurrentHashMap` không triển khai `SequencedMap`; nó được nêu ở đây để so sánh chính sách duyệt của các map view concurrent.
+Concurrent collections such as `ConcurrentLinkedDeque` and `ConcurrentHashMap` use weakly consistent iterators/spliterators for their documented APIs. These iterators can operate while other threads add or remove elements and do not throw `ConcurrentModificationException` due to those changes. `ConcurrentHashMap` does not implement `SequencedMap`; it is mentioned here to compare traversal policies of concurrent map views.
 
-Weakly consistent không có nghĩa là snapshot chính xác tại một thời điểm duy nhất. Iterator sẽ duyệt các phần tử tồn tại lúc được tạo theo hợp đồng của implementation và có thể phản ánh một số thay đổi xảy ra sau đó; mức độ nhìn thấy thay đổi phụ thuộc implementation. Các thao tác tổng hợp như `size()`, `forEach()` hoặc `removeIf()` cũng không mặc nhiên là một giao dịch nguyên tử.
+Weakly consistent does not mean an exact snapshot at a single point in time. The iterator traverses elements existing at creation time per the implementation's contract and may reflect some changes occurring afterward; visibility of changes depends on the implementation. Compound operations such as `size()`, `forEach()`, or `removeIf()` are also not implicitly atomic transactions.
 
-`ConcurrentLinkedDeque` có `descendingIterator()` để duyệt từ cuối deque về đầu. Iterator này được tài liệu xác định là weakly consistent:
+`ConcurrentLinkedDeque` has `descendingIterator()` to traverse from the tail of the deque toward the head. This iterator is documented as weakly consistent:
 
 ```java
 import java.util.Iterator;
@@ -148,20 +148,20 @@ ConcurrentLinkedDeque<String> deque =
         new ConcurrentLinkedDeque<>(List.of("A", "B", "C"));
 
 Iterator<String> descending = deque.descendingIterator();
-deque.addFirst("D"); // Thay đổi sau khi tạo iterator.
+deque.addFirst("D"); // Modification after creating the iterator.
 
 while (descending.hasNext()) {
     System.out.println(descending.next());
 }
 ```
 
-Không dựa vào ví dụ trên để khẳng định `D` chắc chắn xuất hiện hoặc chắc chắn không xuất hiện. Iterator weakly consistent cho phép duyệt đồng thời và không ném CME, nhưng không hứa hẹn một snapshot cố định chứa mọi thay đổi sau lúc tạo iterator.
+Do not rely on the example above to assert that `D` will definitely appear or definitely not appear. A weakly consistent iterator allows concurrent traversal without throwing CME, yet does not promise a fixed snapshot containing every change after iterator creation.
 
-Với thao tác lấy/xóa một phần tử ở đầu deque, dùng phương thức nguyên tử như `pollFirst()` hoặc `pollLast()` thay vì ghép `isEmpty()` với `removeFirst()` qua hai bước độc lập. `ConcurrentLinkedDeque` không cho phép phần tử `null`, vì vậy `pollFirst()` trả về `null` khi deque rỗng.
+For taking/removing an element at either end of the deque, use atomic methods such as `pollFirst()` or `pollLast()` instead of combining `isEmpty()` with `removeFirst()` across two separate steps. `ConcurrentLinkedDeque` does not allow `null` elements, so `pollFirst()` returns `null` when the deque is empty.
 
-## 6. Snapshot iterator: `CopyOnWriteArrayList`
+## 6. Snapshot Iterators: `CopyOnWriteArrayList`
 
-`CopyOnWriteArrayList` phù hợp khi số lượt đọc/duyệt lớn hơn nhiều so với số lần cập nhật. Mỗi thao tác thay đổi tạo một bản sao mảng nền mới. Iterator và spliterator giữ trạng thái mảng tại thời điểm được tạo, nên không bị ảnh hưởng bởi thay đổi về sau và không ném CME.
+`CopyOnWriteArrayList` is suitable when read/traversal counts far exceed update counts. Each mutating operation creates a new copy of the backing array. Iterators and spliterators retain the array state at the time of creation, so they are unaffected by subsequent changes and do not throw CME.
 
 ```java
 import java.util.List;
@@ -181,26 +181,26 @@ while (iterator.hasNext()) {
 System.out.println(reversed); // [Chi, Binh, An]
 ```
 
-Iterator được tạo trước khi thêm `Chi`, nên nó duyệt snapshot cũ theo thứ tự ngược: `Binh`, `An`. Khi đọc view sau cập nhật, `reversed` phản ánh list hiện tại theo thứ tự `[Chi, Binh, An]` theo hợp đồng của `CopyOnWriteArrayList`.
+The iterator was created before adding `Chi`, so it traverses the old snapshot in reverse order: `Binh`, `An`. When reading the view after the update, `reversed` reflects the current list in order `[Chi, Binh, An]` per `CopyOnWriteArrayList`'s contract.
 
-Iterator của `CopyOnWriteArrayList` không hỗ trợ `remove()`, `set()` hoặc `add()`; các thao tác này ném `UnsupportedOperationException`. Muốn cập nhật, gọi phương thức trên list hoặc reverse view. Đổi lại, mỗi lần sửa đổi có chi phí tạo mảng mới và sao chép phần tử, nên không phù hợp với workload ghi liên tục hoặc collection lớn có nhiều cập nhật.
+`CopyOnWriteArrayList` iterators do not support `remove()`, `set()`, or `add()`; those operations throw `UnsupportedOperationException`. To update, call methods on the list or reverse view. In exchange, every modification incurs the cost of creating a new array and copying elements, so it is unsuitable for write-heavy workloads or large collections with frequent updates.
 
-## 7. So sánh chính sách duyệt theo implementation
+## 7. Comparing Traversal Policies by Implementation
 
-| Implementation | Chính sách iterator thường gặp | Khi collection thay đổi trong lúc duyệt | Phù hợp khi |
+| Implementation | Common iterator policy | When collection changes during traversal | Suitable when |
 | --- | --- | --- | --- |
-| `ArrayList` / `LinkedList` | Fail-fast | Thay đổi cấu trúc ngoài iterator có thể làm ném CME; không có bảo đảm thread safety. | Dữ liệu không chia sẻ giữa nhiều luồng hoặc được bảo vệ bằng khóa ngoài. |
-| `HashMap` và các collection view của nó | Fail-fast | Thêm/xóa mapping ngoài iterator có thể làm ném CME; CME chỉ best-effort. | Map thông thường với quyền truy cập được kiểm soát. |
-| `Collections.synchronizedList()` / `synchronizedMap()` | Iterator không tự khóa toàn bộ lượt duyệt | Phải khóa wrapper gốc khi duyệt; mọi truy cập phải đi qua wrapper. | Cần serial access bằng một monitor chung. |
-| `ConcurrentLinkedDeque` | Weakly consistent | Có thể duyệt cùng lúc cập nhật; không ném CME vì concurrent update. | Nhiều luồng cần thao tác deque ở hai đầu. |
-| `ConcurrentHashMap` | Weakly consistent ở iterator và các view | Iterator có thể phản ánh trạng thái từ lúc tạo trở đi; không ném CME. | Nhiều luồng đọc/ghi map mà không cần một khóa loại trừ toàn map. |
-| `CopyOnWriteArrayList` | Snapshot | Iterator không thấy cập nhật sau lúc tạo và không ném CME. | Đọc/duyệt rất nhiều, cập nhật ít. |
+| `ArrayList` / `LinkedList` | Fail-fast | Structural changes outside iterator may throw CME; no thread-safety guarantees. | Data is not shared across threads or is protected by an external lock. |
+| `HashMap` and its collection views | Fail-fast | Adding/removing mappings outside iterator may throw CME; CME is best-effort only. | Ordinary maps with controlled access. |
+| `Collections.synchronizedList()` / `synchronizedMap()` | Iterator does not automatically lock the entire traversal | Must lock root wrapper during traversal; all accesses must go through wrapper. | Serial access using a shared monitor is needed. |
+| `ConcurrentLinkedDeque` | Weakly consistent | Can traverse concurrently with updates; does not throw CME on concurrent updates. | Multiple threads need two-ended deque operations. |
+| `ConcurrentHashMap` | Weakly consistent on iterators and views | Iterator may reflect state from creation onward; does not throw CME. | Multiple threads read/write a map without needing a single whole-map exclusive lock. |
+| `CopyOnWriteArrayList` | Snapshot | Iterator does not see updates after creation and does not throw CME. | Heavy reads/traversals, rare updates. |
 
-Không suy rộng chính sách iterator của một implementation sang mọi collection có cùng interface. Ví dụ, hai đối tượng cùng khai báo kiểu `List` có thể có chính sách duyệt hoàn toàn khác nhau nếu một đối tượng là `ArrayList`, đối tượng còn lại là `CopyOnWriteArrayList` hoặc synchronized wrapper.
+Do not generalize the iterator policy of one implementation to all collections sharing the same interface. For instance, two objects both declared as `List` can have completely different traversal policies if one is an `ArrayList` and the other is a `CopyOnWriteArrayList` or a synchronized wrapper.
 
-## 8. Snapshot dữ liệu và giới hạn của việc sao chép
+## 8. Data Snapshots and Limits of Copying
 
-Nếu cần duyệt một danh sách ổn định mà không giữ khóa trong suốt lượt duyệt, có thể tạo snapshot trước:
+If you need to traverse a stable list without holding a lock for the entire traversal, create a snapshot first:
 
 ```java
 List<String> snapshot;
@@ -213,46 +213,46 @@ for (String task : snapshot) {
 }
 ```
 
-Khóa bảo vệ thao tác sao chép để không có luồng khác sửa collection trong lúc tạo snapshot. Sau khi sao chép xong, có thể duyệt snapshot bên ngoài khóa. `List.copyOf()` tạo danh sách không sửa đổi và không nhận phần tử `null`; nếu dữ liệu có thể chứa `null`, dùng `new ArrayList<>(...)` trong cùng vùng khóa.
+The lock protects the copy operation so no other thread modifies the collection while creating the snapshot. Once copied, you can iterate the snapshot outside the lock. `List.copyOf()` creates an unmodifiable list and rejects `null` elements; if data may contain `null`, use `new ArrayList<>(...)` inside the same locked region.
 
-Chỉ gọi `new ArrayList<>(reverseView)` hoặc `List.copyOf(reverseView)` mà không đồng bộ không đảm bảo tạo được snapshot nhất quán khi collection gốc đang bị sửa đồng thời. Bản sao độc lập sau khi tạo không đồng nghĩa quá trình tạo bản sao là nguyên tử.
+Merely calling `new ArrayList<>(reverseView)` or `List.copyOf(reverseView)` without synchronization does not guarantee creating a consistent snapshot when the original collection is being modified concurrently. An independent copy after creation does not mean the copy-creation process itself is atomic.
 
-Snapshot cũng chỉ sao chép tham chiếu phần tử, không sao chép sâu object. Nếu các phần tử là object mutable và nhiều luồng cùng sửa nội dung của chúng, cần đồng bộ riêng cho object đó hoặc thiết kế object bất biến.
+A snapshot also copies only element references, not deep object copies. If elements are mutable objects and multiple threads modify their contents concurrently, separate synchronization for those objects or an immutable object design is required.
 
-## 9. Quy tắc lựa chọn và xử lý concurrent modification
+## 9. Rules for Choosing and Handling Concurrent Modification
 
-1. Xác định implementation thực tế của collection đứng sau reverse view.
-2. Đọc tài liệu của iterator, spliterator và stream: fail-fast, weakly consistent hay snapshot.
-3. Nếu dùng collection thường giữa nhiều luồng, bảo vệ mọi thao tác liên quan bằng cùng một khóa; không chỉ khóa đoạn lặp.
-4. Nếu dùng synchronized wrapper, chỉ truy cập backing data qua wrapper và khóa wrapper gốc khi duyệt view hoặc thực hiện nhiều bước cần nguyên tử.
-5. Nếu workload cần cập nhật đồng thời, chọn concurrent collection có semantics phù hợp; đừng chỉ bọc collection thường rồi mong có iterator weakly consistent.
-6. Nếu cần dữ liệu cố định để xử lý lâu dài, tạo snapshot trong vùng đồng bộ hoặc dùng implementation có snapshot iterator.
-7. Không dùng CME làm tín hiệu đồng bộ, không giả định không có CME nghĩa là không có race condition.
+1. Identify the actual implementation backing the reverse view.
+2. Read the documentation of its iterator, spliterator, and stream: fail-fast, weakly consistent, or snapshot.
+3. If using an ordinary collection across multiple threads, guard all related operations with the same lock; do not lock only the loop.
+4. If using a synchronized wrapper, access backing data solely through the wrapper and lock on the root wrapper when traversing views or executing multi-step operations requiring atomicity.
+5. If the workload requires concurrent updates, choose a concurrent collection with appropriate semantics; do not just wrap an ordinary collection and expect weakly consistent iterators.
+6. If fixed data is needed for long-running processing, create a snapshot within a synchronized region or use an implementation with snapshot iterators.
+7. Do not use CME as a synchronization signal, and do not assume the absence of CME means there is no race condition.
 
-Thread-safe collection cũng không làm object chứa bên trong tự động thread-safe. Bảo đảm bộ nhớ của collection chủ yếu quy định quan hệ giữa thao tác đưa tham chiếu vào collection và thao tác đọc/lấy tham chiếu đó; trạng thái mutable của object vẫn cần chính sách đồng bộ riêng.
+A thread-safe collection also does not automatically make the objects stored inside thread-safe. A collection's memory guarantees mainly govern the relationship between placing a reference into the collection and reading/retrieving that reference; mutable state of objects still requires its own synchronization policy.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Cho rằng `reversed()` tự làm collection thread-safe | Reverse view chỉ thay đổi encounter order. | Chọn implementation và cơ chế đồng bộ phù hợp. |
-| Dùng CME để phát hiện mọi lần ghi đồng thời | Fail-fast chỉ best-effort. | Đồng bộ đúng; xem CME là tín hiệu phát hiện lỗi. |
-| Nghĩ CME luôn do một luồng khác | Một luồng cũng có thể sửa collection trực tiếp khi iterator đang chạy. | Sửa qua iterator hoặc dùng `removeIf()` phù hợp. |
-| Duyệt synchronized list mà không khóa | Iterator/spliterator/stream không tự giữ khóa trong suốt lượt duyệt. | Khóa trên synchronized wrapper gốc. |
-| Khóa reverse view thay vì wrapper gốc | Các luồng khác đồng bộ trên monitor của wrapper, không phải monitor của view. | Dùng cùng monitor của wrapper được trả về bởi `Collections.synchronizedList()`. |
-| Coi weakly consistent iterator là snapshot | Iterator có thể phản ánh một số cập nhật sau lúc tạo. | Dùng snapshot iterator hoặc sao chép trong vùng đồng bộ nếu cần ảnh chụp cố định. |
-| Coi `CopyOnWriteArrayList` phù hợp với ghi liên tục | Mỗi thay đổi sao chép mảng nền. | Dùng khi đọc nhiều, ghi ít; cân nhắc concurrent deque/map cho workload khác. |
-| Sao chép collection trong lúc nguồn bị sửa đồng thời | Quá trình sao chép có thể không tạo trạng thái nhất quán. | Đồng bộ trong lúc tạo snapshot hoặc dùng API snapshot của implementation. |
+| Assuming `reversed()` automatically makes a collection thread-safe | A reverse view only changes encounter order. | Choose an appropriate implementation and synchronization mechanism. |
+| Using CME to detect every concurrent write | Fail-fast is best-effort only. | Synchronize properly; treat CME as a bug-detection signal. |
+| Thinking CME is always caused by another thread | A single thread can also modify the collection directly while an iterator is running. | Modify via the iterator or use `removeIf()` appropriately. |
+| Iterating a synchronized list without locking | Iterators/spliterators/streams do not automatically hold the lock for the whole traversal. | Lock on the original synchronized wrapper. |
+| Locking the reverse view instead of the root wrapper | Other threads synchronize on the wrapper's monitor, not the view's monitor. | Use the same monitor as the wrapper returned by `Collections.synchronizedList()`. |
+| Treating a weakly consistent iterator as a snapshot | The iterator may reflect some updates after creation. | Use a snapshot iterator or copy inside a synchronized region if a fixed snapshot is needed. |
+| Treating `CopyOnWriteArrayList` as suitable for continuous writes | Every mutation copies the backing array. | Use for read-heavy, write-rare workloads; consider concurrent deque/map for other workloads. |
+| Copying a collection while the source is modified concurrently | The copy process may not yield a consistent state. | Synchronize during snapshot creation or use the implementation's snapshot API. |
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): hợp đồng reverse view, write-through và khả năng quan sát thay đổi từ collection nền.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): hành vi và giới hạn của `List.reversed()`.
-- [Java SE 21 API — `ConcurrentModificationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ConcurrentModificationException.html): fail-fast, best-effort và mục đích phát hiện lỗi.
-- [Java SE 21 API — `ArrayList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html): structural modification và fail-fast iterator.
-- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): synchronized wrappers và yêu cầu khóa khi duyệt iterator, spliterator hoặc stream.
-- [Java SE 21 API — `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot iterator, chi phí copy-on-write và memory consistency.
-- [Java SE 21 API — `ConcurrentLinkedDeque`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): weakly consistent iterator, spliterator và descending iterator.
-- [Java SE 21 API — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): truy cập đồng thời và weakly consistent collection views.
-- [Java SE 21 — `java.util.concurrent` package summary](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): khác biệt giữa synchronized và concurrent collections, weak consistency và memory consistency properties.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): API sequenced collections được đưa vào Java 21.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): reverse view contract, write-through behavior, and visibility of changes from the underlying collection.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): behavior and limitations of `List.reversed()`.
+- [Java SE 21 API — `ConcurrentModificationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ConcurrentModificationException.html): fail-fast, best-effort behavior, and bug-detection purpose.
+- [Java SE 21 API — `ArrayList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayList.html): structural modifications and fail-fast iterators.
+- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): synchronized wrappers and locking requirements when traversing iterators, spliterators, or streams.
+- [Java SE 21 API — `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): snapshot iterators, copy-on-write overhead, and memory consistency.
+- [Java SE 21 API — `ConcurrentLinkedDeque`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): weakly consistent iterators, spliterators, and descending iterators.
+- [Java SE 21 API — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent access and weakly consistent collection views.
+- [Java SE 21 — `java.util.concurrent` package summary](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): differences between synchronized and concurrent collections, weak consistency, and memory consistency properties.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): sequenced collections API introduced in Java 21.

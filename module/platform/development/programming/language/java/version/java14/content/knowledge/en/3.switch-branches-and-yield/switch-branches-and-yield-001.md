@@ -1,55 +1,55 @@
-# Nhãn mũi tên `case ... ->` và một kết quả trực tiếp trong `switch` biểu thức (Java 14+)
+# Arrow Labels `case ... ->` and Single Direct Results in `switch` Expressions (Java 14+)
 
-## 1. Ý nghĩa
+## 1. Purpose
 
-Từ Java 14, **`switch` biểu thức** là tính năng chính thức: một cấu trúc `switch` có thể tính toán và **trả về một giá trị** để gán vào biến, truyền cho phương thức hoặc trả về từ phương thức đang chạy. Khi mỗi nhánh chỉ cần tạo ra một kết quả, cách viết ngắn gọn nhất là dùng **nhãn mũi tên**:
+Starting in Java 14, **`switch` expressions** are a standard feature: a `switch` construct can compute and **return a value** to assign to a variable, pass to a method, or return from the enclosing method. When each branch only needs to produce a single result, the most concise syntax uses **arrow labels**:
 
 ```java
 String label = switch (status) {
-    case 0 -> "Chờ xử lý";
-    case 1 -> "Đang thực hiện";
-    case 2 -> "Hoàn tất";
-    default -> "Không xác định";
+    case 0 -> "Pending";
+    case 1 -> "In progress";
+    case 2 -> "Completed";
+    default -> "Unknown";
 };
 ```
 
-Đây là **đoạn mã minh họa**; biến `status` phải được khai báo với kiểu phù hợp trong ngữ cảnh sử dụng.
+This is an **illustrative code snippet**; the `status` variable must be declared with an appropriate type in the surrounding context.
 
-Trong cú pháp `case 1 -> "Đang thực hiện";`:
+In the syntax `case 1 -> "In progress";`:
 
-- `case 1` là nhãn so khớp giá trị của biểu thức sau `switch (...)`.
-- `->` phân cách **nhãn** và **phần xử lý** của nhánh.
-- `"Đang thực hiện"` là **biểu thức kết quả trực tiếp**; giá trị của biểu thức này trở thành giá trị của toàn bộ `switch`.
-- `;` kết thúc quy tắc nhánh. Khi `switch` nằm trong phép gán hoặc câu lệnh `return`, dấu `;` sau dấu `}` còn kết thúc câu lệnh bao quanh.
+- `case 1` is the label that matches the value of the expression after `switch (...)`.
+- `->` separates the **label** from the **body** of the branch.
+- `"In progress"` is the **direct result expression**; the value of this expression becomes the value of the entire `switch`.
+- `;` terminates the switch rule. When `switch` appears inside an assignment or `return` statement, the `;` after `}` also terminates the enclosing statement.
 
-**Điểm cốt lõi:** với nhánh đơn giản, viết `case VALUE -> resultExpression;`. Không cần `yield`, `break` hay `return` bên trong nhánh.
+**Core point:** for a simple branch, write `case VALUE -> resultExpression;`. You do not need `yield`, `break`, or `return` inside the branch.
 
-## 2. Cách một nhánh mũi tên hoạt động
+## 2. How an Arrow Branch Works
 
-Khi đánh giá một `switch` biểu thức dạng nhãn mũi tên, Java thực hiện theo thứ tự:
+When evaluating an arrow-label `switch` expression, Java proceeds in this order:
 
-1. Đánh giá biểu thức chọn (**selector**) sau `switch (...)`.
-2. Tìm nhãn `case` khớp với giá trị đó. Nếu không có nhãn nào khớp, `default` được chọn nếu có.
-3. Chỉ chạy **phần xử lý của nhánh được chọn**. Với nhánh `case ... -> biểu_thức;`, Java đánh giá biểu thức ở bên phải mũi tên và lấy giá trị của nó làm kết quả.
-4. Tiếp tục thực thi ở nơi sử dụng kết quả `switch` (phép gán, `return`, lời gọi phương thức, v.v.).
+1. Evaluates the **selector** expression after `switch (...)`.
+2. Finds the `case` label that matches that value. If no label matches, `default` is selected if present.
+3. Executes only **the body of the selected branch**. For a `case ... -> expression;` branch, Java evaluates the expression on the right-hand side of the arrow and uses its value as the result.
+4. Continues execution where the `switch` result is used (assignment, `return`, method call, etc.).
 
-Ví dụ, với `status = 1`, biểu thức `switch` phía trên cho ra `"Đang thực hiện"`. Nhánh `case 2` không chạy, dù nằm ngay bên dưới nhánh `case 1`.
+For example, with `status = 1`, the `switch` expression above produces `"In progress"`. The `case 2` branch does not execute, even though it sits directly below `case 1`.
 
-Nhãn mũi tên **không có fall-through** (không chạy xuyên từ nhánh này sang nhánh tiếp theo). Đây là đặc trưng quan trọng khi nhiều nhánh đứng cạnh nhau: không cần đặt `break` để chặn chúng.
+Arrow labels have **no fall-through** (execution does not fall through from one branch into the next). This is a key characteristic when multiple branches appear next to each other: no `break` is needed to stop them.
 
-Vế phải mũi tên có thể là bất kỳ biểu thức Java hợp lệ và phù hợp với kiểu kết quả cần dùng, chẳng hạn:
+The right-hand side of the arrow can be any valid Java expression compatible with the required result type, such as:
 
 ```java
-case 1 -> 100;                    // Hằng số nguyên
-case 2 -> basePrice + 20_000;     // Biểu thức tính toán
-case 3 -> message.toUpperCase();  // Lời gọi phương thức trả về String
+case 1 -> 100;                    // Integer constant
+case 2 -> basePrice + 20_000;     // Arithmetic expression
+case 3 -> message.toUpperCase();  // Method call returning String
 ```
 
-Ba dòng chỉ minh họa **những cách viết vế phải khác nhau**; chúng chưa tạo thành một `switch` độc lập có cùng kiểu kết quả. Trong một `switch` cụ thể, các kết quả phải tương thích với kiểu được yêu cầu ở ngữ cảnh sử dụng.
+These three lines only illustrate **different ways to write the right-hand side**; they do not form a standalone `switch` with a single result type. In a concrete `switch`, all results must be compatible with the type required by the usage context.
 
-## 3. Ví dụ Java hoàn chỉnh, chạy được
+## 3. Complete, Runnable Java Example
 
-Lưu nội dung sau vào **`Main.java`**. Ba phương thức minh họa kết quả trực tiếp với `String`, `int` và `boolean`.
+Save the following content into **`Main.java`**. Three methods demonstrate direct results with `String`, `int`, and `boolean`.
 
 ```java
 public class Main {
@@ -60,10 +60,10 @@ public class Main {
 
     static String shippingStatus(int status) {
         return switch (status) {
-            case 0 -> "Chờ xử lý";
-            case 1, 2 -> "Đang vận chuyển";
-            case 3 -> "Đã giao";
-            default -> "Không xác định";
+            case 0 -> "Pending";
+            case 1, 2 -> "In transit";
+            case 3 -> "Delivered";
+            default -> "Unknown";
         };
     }
 
@@ -73,7 +73,7 @@ public class Main {
             case "EXPRESS" -> 15_000 + 20_000;
             case "SAME_DAY" -> 15_000 + 50_000;
             default -> throw new IllegalArgumentException(
-                "Phương thức không hợp lệ: " + method
+                "Invalid method: " + method
             );
         };
     }
@@ -94,36 +94,36 @@ public class Main {
 }
 ```
 
-Sử dụng JDK 17 hoặc 21 (cú pháp này đã chính thức từ Java 14):
+Use JDK 17 or 21 (this syntax has been standard since Java 14):
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ```text
-Đang vận chuyển
-Không xác định
+In transit
+Unknown
 35000
 true
 ```
 
-**Phân tích từng trường hợp:**
+**Case-by-case breakdown:**
 
-- `shippingStatus(2)` khớp `case 1, 2`, trả về chuỗi `"Đang vận chuyển"`. Danh sách giá trị cách nhau bằng dấu phẩy vẫn là **một nhãn** và **một kết quả trực tiếp**.
-- `shippingStatus(9)` không khớp nhánh cụ thể nào, nên `default` tạo ra `"Không xác định"`.
-- `shippingFee("EXPRESS")` chọn nhánh `15_000 + 20_000`, biểu thức cộng được đánh giá thành số nguyên `35000` rồi trả về.
-- `isWeekend(Day.SUNDAY)` chọn nhánh có kết quả `true`. Vì tất cả bảy hằng của `Day` đều được liệt kê, `switch` trên `enum` này đã bao phủ đủ giá trị và không cần `default`.
+- `shippingStatus(2)` matches `case 1, 2` and returns the string `"In transit"`. A comma-separated list of values is still **one label** with **one direct result**.
+- `shippingStatus(9)` matches no specific branch, so `default` produces `"Unknown"`.
+- `shippingFee("EXPRESS")` selects the `15_000 + 20_000` branch; the addition expression evaluates to the integer `35000` and is returned.
+- `isWeekend(Day.SUNDAY)` selects the branch whose result is `true`. Because all seven constants of `Day` are listed, this `switch` over an `enum` covers every value and needs no `default`.
 
-Trong phương thức `shippingFee`, nhánh `default -> throw ...;` **ném ngoại lệ** khi gặp phương thức không hợp lệ. Ném ngoại lệ không trả về một giá trị bình thường, nhưng là một cách thoát hợp lệ khỏi `switch` biểu thức. Ba nhánh hợp lệ vẫn trả về `int`.
+In `shippingFee`, the `default -> throw ...;` branch **throws an exception** when an invalid method is encountered. Throwing an exception does not return a normal value, but it is a valid way to exit a `switch` expression. The three valid branches still return `int`.
 
-## 4. Biểu thức kết quả trực tiếp được dùng ở đâu?
+## 4. Where Can Direct Result Expressions Be Used?
 
-Một `switch` biểu thức có thể xuất hiện ở các vị trí mà Java chấp nhận một biểu thức:
+A `switch` expression can appear wherever Java accepts an expression:
 
-**Gán cho biến:**
+**Assigning to a variable:**
 
 ```java
 int month = 4;
@@ -132,161 +132,161 @@ String quarter = switch (month) {
     case 4, 5, 6 -> "Q2";
     case 7, 8, 9 -> "Q3";
     case 10, 11, 12 -> "Q4";
-    default -> "Không hợp lệ";
+    default -> "Invalid";
 };
 System.out.println(quarter); // Q2
 ```
 
-Đây là **đoạn mã đặt trong một phương thức** (ví dụ `main`); nó không phải toàn bộ tệp Java.
+This is a **code snippet placed inside a method** (such as `main`); it is not a complete Java file.
 
-**Trả về trực tiếp từ phương thức:**
+**Returning directly from a method:**
 
 ```java
 static String roleName(int roleCode) {
     return switch (roleCode) {
-        case 1 -> "Quản trị";
-        case 2 -> "Biên tập";
-        default -> "Khách";
+        case 1 -> "Admin";
+        case 2 -> "Editor";
+        default -> "Guest";
     };
 }
 ```
 
-Ở đây, câu lệnh `return` nằm **trước `switch`**, trả kết quả của toàn bộ biểu thức. Phần bên phải mỗi `->` chỉ là biểu thức chuỗi, không chứa `return`.
+Here, the `return` statement sits **before `switch`**, returning the result of the entire expression. The right-hand side of each `->` is just a string expression and does not contain `return`.
 
-**Làm đối số của phương thức:**
+**Passing as a method argument:**
 
 ```java
 int priority = 2;
 System.out.println(switch (priority) {
-    case 1 -> "Cao";
-    case 2 -> "Trung bình";
-    default -> "Thấp";
+    case 1 -> "High";
+    case 2 -> "Medium";
+    default -> "Low";
 });
 ```
 
-Đoạn mã đặt trong một phương thức; lời gọi trên in `Trung bình`. Kết quả `switch` được truyền trực tiếp cho `System.out.println`.
+This snippet goes inside a method; the call above prints `Medium`. The `switch` result is passed directly to `System.out.println`.
 
-Kiểu của các nhánh phải phù hợp với ngữ cảnh: khi `switch` được gán cho biến `String`, không thể trả một `int` ở một nhánh rồi coi đó là `String`. Khi dùng `var`, trình biên dịch suy luận kiểu kết quả từ các biểu thức nhánh và quy tắc suy luận kiểu Java; khi cần một kiểu API rõ ràng, nên khai báo kiểu đích một cách tường minh.
+Branch types must match the context: when a `switch` is assigned to a `String` variable, you cannot return an `int` in one branch and treat it as a `String`. When using `var`, the compiler infers the result type from the branch expressions and Java type inference rules; when you need an explicit API type, declare the target type explicitly.
 
-## 5. Khi nào dùng `yield` thay vì trả kết quả trực tiếp?
+## 5. When to Use `yield` Instead of a Direct Result?
 
-Với một kết quả duy nhất, cú pháp gọn nhất là:
+For a single result, the cleanest syntax is:
 
 ```java
 static String name(int code) {
     return switch (code) {
-        case 1 -> "Một";
-        case 2 -> "Hai";
-        default -> "Khác";
+        case 1 -> "One";
+        case 2 -> "Two";
+        default -> "Other";
     };
 }
 ```
 
-Khi cần **nhiều câu lệnh** trước khi cho ra kết quả, dùng **khối lệnh** `{ ... }` sau mũi tên; trong khối này, dùng `yield` để cung cấp giá trị cho `switch` biểu thức:
+When **multiple statements** are needed before producing a result, use a **block** `{ ... }` after the arrow; inside that block, use `yield` to supply the value for the `switch` expression:
 
 ```java
 static String nameWithPrefix(int code) {
     return switch (code) {
         case 1 -> {
-            String prefix = "Số ";
-            yield prefix + "một";
+            String prefix = "Number ";
+            yield prefix + "one";
         }
-        case 2 -> "Số hai";
-        default -> "Số khác";
+        case 2 -> "Number two";
+        default -> "Number other";
     };
 }
 ```
 
-- `case 1 -> { ... yield ...; }` chứa khối nhiều lệnh và dùng `yield` để kết thúc nhánh với một giá trị.
-- `case 2 -> "Số hai";` trả kết quả **trực tiếp**, không có khối và không cần `yield`.
-- `yield` khác `return`: `yield` chỉ trả giá trị cho biểu thức `switch`, còn `return` kết thúc phương thức bao quanh.
-- Không viết `case 1 -> yield "Một";` như một nhánh kết quả trực tiếp; nếu cần `yield`, hãy dùng khối `{ yield "Một"; }`.
+- `case 1 -> { ... yield ...; }` contains a multi-statement block and uses `yield` to end the branch with a value.
+- `case 2 -> "Number two";` returns a result **directly**, with no block and no `yield`.
+- `yield` differs from `return`: `yield` only supplies a value to the `switch` expression, whereas `return` exits the enclosing method.
+- Do not write `case 1 -> yield "One";` as a direct-result branch; if you need `yield`, use a block `{ yield "One"; }`.
 
-Vì thế **`->` là cú pháp nhãn nhánh**, còn **`yield` là lệnh sinh kết quả từ một khối**. Chúng giải quyết hai vai trò khác nhau và có thể đi cùng nhau.
+Thus **`->` is the branch label syntax**, while **`yield` is the statement that produces a result from a block**. They serve two different roles and can be used together.
 
-## 6. Mũi tên trong `switch` biểu thức và `switch` câu lệnh
+## 6. Arrow Syntax in `switch` Expressions vs. `switch` Statements
 
-Nhãn `case ... ->` cũng dùng được trong **`switch` câu lệnh**. Sự khác nhau nằm ở việc cấu trúc có tạo ra một **giá trị** hay chỉ thực thi **hành động**.
+The `case ... ->` label can also be used in a **`switch` statement**. The difference lies in whether the construct produces a **value** or only performs an **action**.
 
-Ví dụ `switch` câu lệnh:
+Example of a `switch` statement:
 
 ```java
 int choice = 1;
 switch (choice) {
-    case 1 -> System.out.println("Đã chọn một");
-    case 2 -> System.out.println("Đã chọn hai");
-    default -> System.out.println("Không hợp lệ");
+    case 1 -> System.out.println("Selected one");
+    case 2 -> System.out.println("Selected two");
+    default -> System.out.println("Invalid");
 }
 ```
 
-Đây là đoạn mã đặt trong phương thức. Nó in `Đã chọn một` nhưng bản thân cấu trúc `switch` **không cung cấp giá trị** để gán. Vì là câu lệnh nên nó không cần dấu `;` sau dấu `}`.
+This is a snippet placed inside a method. It prints `Selected one`, but the `switch` construct itself **provides no value** to assign. Because it is a statement, it does not need a `;` after `}`.
 
-Ví dụ `switch` biểu thức:
+Example of a `switch` expression:
 
 ```java
 int choice = 1;
 String message = switch (choice) {
-    case 1 -> "Đã chọn một";
-    case 2 -> "Đã chọn hai";
-    default -> "Không hợp lệ";
+    case 1 -> "Selected one";
+    case 2 -> "Selected two";
+    default -> "Invalid";
 };
 System.out.println(message);
 ```
 
-Ở đây toàn bộ `switch` sinh ra một `String` để gán cho `message`. Dấu `;` sau `}` kết thúc câu lệnh khai báo biến.
+Here, the entire `switch` produces a `String` to assign to `message`. The `;` after `}` ends the variable declaration statement.
 
-**Lưu ý:** `System.out.println(...)` trả về kiểu `void`. Vì vậy trong một `switch` biểu thức cần cho ra `String`, không thể dùng `case 1 -> System.out.println("Một");` làm nhánh sinh kết quả. Muốn vừa ghi log vừa tạo giá trị, dùng khối `-> { ...; yield value; }`.
+**Note:** `System.out.println(...)` returns `void`. Therefore, in a `switch` expression that must yield a `String`, you cannot use `case 1 -> System.out.println("One");` as a value-producing branch. To both log and produce a value, use a block `-> { ...; yield value; }`.
 
-## 7. Độ bao phủ và xử lý trường hợp không hợp lệ
+## 7. Exhaustiveness and Handling Invalid Cases
 
-Một `switch` **biểu thức** phải bao phủ các giá trị selector có thể xảy ra, sao cho khi thực thi sẽ **cho ra giá trị hoặc ném ngoại lệ**. Quy tắc cần nhớ:
+A `switch` **expression** must cover all possible selector values so that execution either **produces a value or throws an exception**. Key rules to remember:
 
-- Với `int` hoặc `String`, thông thường có nhánh `default` để xử lý các giá trị ngoài danh sách, vì các nhãn cụ thể không bao phủ hết mọi giá trị.
-- Với `enum`, có thể bỏ `default` nếu các nhãn bao phủ toàn bộ hằng trong kiểu `enum`. Khi tập hằng thay đổi, phải xem lại tính đầy đủ của nhánh.
-- Với nhánh kết quả trực tiếp, giá trị ở bên phải `->` phải có kiểu phù hợp với kết quả toàn biểu thức.
-- Nhánh `throw` hợp lệ khi đầu vào cần được từ chối rõ ràng. Nên phân biệt trường hợp cần giá trị mặc định với trường hợp dữ liệu thực sự không hợp lệ.
+- For `int` or `String`, a `default` branch is usually present to handle unlisted values, because specific labels do not cover every value.
+- For an `enum`, `default` may be omitted if the labels cover all constants in the `enum` type. When the set of constants changes, branch completeness must be revisited.
+- For a direct-result branch, the value on the right-hand side of `->` must be type-compatible with the overall expression result.
+- A `throw` branch is valid when invalid input should be explicitly rejected. Distinguish between cases that need a default value and cases where the data is genuinely invalid.
 
-Lưu ý về `null`: khi biên dịch theo Java 14/17, nếu selector tham chiếu như `String` hoặc `enum` là `null`, `switch` thông thường ném `NullPointerException` trước khi chọn nhánh. Có thể xác thực đầu vào trước khi `switch` (ví dụ `Objects.requireNonNull(...)`). Các mở rộng `switch` ở Java mới hơn có cách xử lý `null` riêng; không nên giả định `default` ở Java 14/17 tự xử lý `null`.
+Note on `null`: when compiling for Java 14/17, if a reference selector such as `String` or an `enum` is `null`, a standard `switch` throws `NullPointerException` before selecting any branch. You can validate input before the `switch` (for example, `Objects.requireNonNull(...)`). Extensions to `switch` in newer Java versions handle `null` separately; do not assume `default` in Java 14/17 handles `null` automatically.
 
-## 8. Các lỗi phổ biến
+## 8. Common Mistakes
 
-| Cách viết hoặc tình huống | Kết luận |
+| Syntax or situation | Verdict |
 | --- | --- |
-| `case 1 -> "Một";` | Đúng: một nhánh, một kết quả chuỗi trực tiếp. |
-| `case 1, 2 -> "Nhóm A";` | Đúng: nhiều hằng so khớp chung một kết quả. |
-| `case 1 -> value + 1;` | Đúng nếu `value + 1` là biểu thức hợp lệ và phù hợp kiểu kết quả. |
-| `case 1 -> { yield "Một"; }` | Đúng: khối nhánh cung cấp kết quả bằng `yield`. |
-| `case 1 -> return "Một";` | Sai trong `switch` biểu thức: vế phải `->` không nhận lệnh `return` trực tiếp. |
-| `case 1 -> yield "Một";` | Sai: `yield` không phải biểu thức đặt trực tiếp ở vị trí kết quả; dùng khối. |
-| `case 1 -> { String text = "Một"; }` | Sai nếu đây là nhánh `switch` biểu thức: khối không tạo ra kết quả, cần `yield text;`. |
-| `case 1 -> System.out.println("Một");` khi cần `String` | Sai: lời gọi có kiểu `void`, không tạo ra `String`. |
-| `case 1 -> "Một"; case 1 -> "Lần nữa";` | Sai: một giá trị `case` bị khai báo trùng. |
-| `switch` biểu thức trên `int` không đủ nhánh và thiếu `default` | Sai: không bảo đảm tính đầy đủ của biểu thức. |
+| `case 1 -> "One";` | Valid: single branch, single direct string result. |
+| `case 1, 2 -> "Group A";` | Valid: multiple constants matching the same result. |
+| `case 1 -> value + 1;` | Valid if `value + 1` is a valid expression compatible with the result type. |
+| `case 1 -> { yield "One"; }` | Valid: branch block supplies the result via `yield`. |
+| `case 1 -> return "One";` | Invalid in a `switch` expression: the right-hand side of `->` does not accept `return` directly. |
+| `case 1 -> yield "One";` | Invalid: `yield` is not an expression placed directly in the result position; use a block. |
+| `case 1 -> { String text = "One"; }` | Invalid as a `switch` expression branch: the block produces no result; `yield text;` is required. |
+| `case 1 -> System.out.println("One");` when `String` is expected | Invalid: the call has type `void`, producing no `String`. |
+| `case 1 -> "One"; case 1 -> "Again";` | Invalid: duplicate `case` value declared. |
+| `switch` expression over `int` without full coverage and missing `default` | Invalid: does not satisfy expression exhaustiveness. |
 
-Các trường hợp **cố ý sai** sau chỉ để nhận biết lỗi biên dịch:
+The following **intentionally invalid** cases are shown only to recognize compiler errors:
 
 ```java
-// Sai: return không được đặt trực tiếp sau nhãn ->
-case 1 -> return "Một";
+// Invalid: return cannot be placed directly after an -> label
+case 1 -> return "One";
 
-// Sai: yield phải xuất hiện bên trong khối phù hợp
-case 2 -> yield "Hai";
+// Invalid: yield must appear inside an appropriate block
+case 2 -> yield "Two";
 
-// Sai trong switch biểu thức: khối thiếu yield
+// Invalid in a switch expression: block is missing yield
 case 3 -> {
-    String text = "Ba";
+    String text = "Three";
 }
 ```
 
-Các dòng trên là đoạn trích minh họa lỗi, không phải chương trình độc lập.
+The lines above are error-illustration snippets, not a standalone program.
 
-## 9. Cách áp dụng trong mã thực tế
+## 9. Applying This in Real Code
 
-Ưu tiên **`case CONSTANT -> expression;`** khi mỗi giá trị đầu vào ánh xạ tới **một kết quả rõ ràng**, ví dụ mã trạng thái thành nhãn hiển thị, tên loại dịch vụ thành phí, hoặc loại ngày thành cờ `boolean`. Mỗi nhánh dễ kiểm tra độc lập và không lo chạy xuyên giữa các nhánh.
+Prefer **`case CONSTANT -> expression;`** when each input value maps to **one clear result**, such as status codes to display labels, service types to fees, or day types to a `boolean` flag. Each branch is easy to inspect independently without worrying about falling through between branches.
 
-Khi nhiều giá trị đầu vào cần cùng kết quả, nhóm chúng trong **một nhãn** bằng dấu phẩy. Khi nhánh cần nhiều bước hoặc phải ghi log trước khi trả kết quả, chuyển **chính nhánh đó** sang khối `-> { ... yield result; }`; các nhánh đơn giản khác vẫn có thể dùng kết quả trực tiếp.
+When multiple input values share the same result, group them in **one label** separated by commas. When a branch requires multiple steps or logging before returning a value, convert **only that branch** to a block `-> { ... yield result; }`; other simple branches can still use direct results.
 
-Tự kiểm tra với phương thức dưới đây (đặt trong một lớp Java):
+Test yourself with the method below (placed inside a Java class):
 
 ```java
 static String severity(int code) {
@@ -299,6 +299,6 @@ static String severity(int code) {
 }
 ```
 
-Kết quả lần lượt là `severity(0) = "INFO"`, `severity(2) = "WARN"`, `severity(3) = "ERROR"` và `severity(5) = "UNKNOWN"`.
+The results are `severity(0) = "INFO"`, `severity(2) = "WARN"`, `severity(3) = "ERROR"`, and `severity(5) = "UNKNOWN"`.
 
-**Ghi nhớ:** `case ... -> một_biểu_thức;` lấy trực tiếp giá trị biểu thức bên phải làm kết quả của `switch` biểu thức. Cú pháp này tránh fall-through, không cần `break`; chỉ cần `yield` khi chuyển sang khối nhiều lệnh. Bảo đảm mọi nhánh hợp lệ trả đúng kiểu, và bảo đảm toàn bộ `switch` được bao phủ đầy đủ.
+**Remember:** `case ... -> single_expression;` takes the value of the right-hand expression directly as the result of the `switch` expression. This syntax avoids fall-through and needs no `break`; `yield` is only needed when switching to a multi-statement block. Ensure every valid branch returns the right type and that the entire `switch` is exhaustive.

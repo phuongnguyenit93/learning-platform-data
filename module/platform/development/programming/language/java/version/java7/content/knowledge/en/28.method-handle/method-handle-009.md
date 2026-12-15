@@ -1,31 +1,31 @@
-# Java 7 — MethodHandle: Kết hợp hành vi qua các bộ biến đổi MethodHandles
+# Java 7 — MethodHandle: Composing Behavior with MethodHandles Combinators
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-`java.lang.invoke.MethodHandle` là một tham chiếu có kiểu tới một thao tác có thể được JVM gọi trực tiếp theo chữ ký cụ thể. `MethodHandles` cung cấp các **combinators** để tạo handle mới bằng cách lắp ghép handle cũ: lọc tham số, xử lý giá trị trả về, cố định hoặc hoán đổi tham số, rẽ nhánh, bắt ngoại lệ, tạo loop và dọn dẹp.
+`java.lang.invoke.MethodHandle` is a typed reference to an operation that the JVM can invoke directly under a concrete signature. `MethodHandles` provides **combinators** to build new handles by composing existing handles: filtering arguments, transforming return values, fixing or permuting parameters, branching, catching exceptions, building loops, and cleanup.
 
-Chủ đề cha: **MethodHandle**. Đề bài trực tiếp: **Kết hợp hành vi qua các bộ biến đổi MethodHandles**.
+Parent topic: **MethodHandle**. Specific topic: **Composing Behavior with MethodHandles Combinators**.
 
-Những API cơ bản của `java.lang.invoke` đã có từ Java 7; một số combinator bổ sung như `countedLoop` và `tryFinally` chỉ xuất hiện từ Java 9. Bài dùng **Java 17+** để học các API còn được hỗ trợ hiện nay; không dùng `sun.misc.Unsafe`, JDK private internals, illegal reflection hoặc các workaround legacy.
+The core APIs of `java.lang.invoke` have existed since Java 7; additional combinators such as `countedLoop` and `tryFinally` arrived in Java 9. This lesson uses **Java 17+** to teach currently supported APIs, avoiding `sun.misc.Unsafe`, private JDK internals, illegal reflection, or legacy workarounds.
 
-Bạn sẽ có thể:
-- Xác định chuẩn xác `MethodType` của method gốc và adapter.
-- Dùng `MethodHandles.lookup()`, `findStatic` và `findVirtual` theo quyền truy cập.
-- Kết hợp `filterArguments` và `filterReturnValue` để tạo pipeline.
-- Bind đối số bằng `insertArguments` hoặc `bindTo`; thêm tham số bỏ qua bằng `dropArguments`.
-- Đổi, nhân bản và bỏ qua các đối số bằng `permuteArguments`.
-- Rẽ nhánh với `guardWithTest`; bắt loại ngoại lệ cụ thể bằng `catchException`.
-- Khác nhau giữa `foldArguments`, `collectArguments`, `asCollector` và `asSpreader`.
-- Dùng `asType` và `explicitCastArguments`, hiểu điều kiện conversion và overflow.
-- Hiểu `invokeExact`, `invoke` và `WrongMethodTypeException`.
-- Kết hợp control flow/cleanup bằng `countedLoop` và `tryFinally`.
-- Chọn code dễ bảo trì, quản lý thread safety/lookup permissions và kiểm thử đầy đủ.
+You will be able to:
+- Determine the exact `MethodType` of original methods and adapters.
+- Use `MethodHandles.lookup()`, `findStatic`, and `findVirtual` respecting access control.
+- Combine `filterArguments` and `filterReturnValue` to build pipelines.
+- Bind arguments via `insertArguments` or `bindTo`; add ignored parameters via `dropArguments`.
+- Reorder, duplicate, and ignore arguments via `permuteArguments`.
+- Branch via `guardWithTest`; catch specific exception types via `catchException`.
+- Distinguish `foldArguments`, `collectArguments`, `asCollector`, and `asSpreader`.
+- Use `asType` and `explicitCastArguments`, understanding conversion rules and overflow.
+- Understand `invokeExact`, `invoke`, and `WrongMethodTypeException`.
+- Compose control flow and cleanup via `countedLoop` and `tryFinally`.
+- Choose maintainable code, manage thread safety/lookup permissions, and test thoroughly.
 
-**Nguyên tắc:** Các combinators tạo **MethodHandle thích nghi mới**, không sửa method/bytecode gốc. Điều kiện kiểu được kiểm soát nghiêm ngặt bởi `MethodType`; hãy kiểm `handle.type()` sau mỗi phép biến đổi.
+**Principle:** Combinators create **new adapted MethodHandles** without modifying the original method or bytecode. Type constraints are strictly enforced by `MethodType`; inspect `handle.type()` after every transformation.
 
-## 2. MethodType: chữ ký là một phần của hành vi
+## 2. MethodType: Signature Is Part of Behavior
 
-`MethodType` lưu **kiểu trả về, số lượng và thứ tự các tham số**, không có tên tham số hoặc body. Ví dụ:
+`MethodType` stores **return type, parameter count, and parameter order**, without parameter names or method bodies. For example:
 
 ```java
 MethodType type = MethodType.methodType(
@@ -34,7 +34,7 @@ MethodHandle add = MethodHandles.lookup().findStatic(
     Calculator.class, "add", type);
 ```
 
-Đây là **mảnh minh họa**, chưa có class `Calculator`. Nếu `Calculator` khai báo `static int add(int,int)` accessible, handle sẽ có type `(int,int)int`.
+This is an **illustrative snippet**; there is no `Calculator` class here yet. If `Calculator` declares an accessible `static int add(int,int)`, the handle has type `(int,int)int`.
 
 ```text
 MethodType: (String,int)boolean
@@ -44,9 +44,9 @@ MethodType: (String,int)boolean
 MethodHandle: type() + target/adaptation + invocation semantics
 ```
 
-Khi gọi `invokeExact`, cả kiểu đối số **và kiểu trả về do compiler suy ra ở call site** phải giống type. Một return cast thiếu hoặc sai có thể gây `WrongMethodTypeException` dù method target hợp lệ.
+When calling `invokeExact`, both argument types **and the return type inferred by the compiler at the call site** must match `type`. A missing or mismatched return cast triggers `WrongMethodTypeException` even when the target method is valid.
 
-### 2.1. Ví dụ phép đại số kiểu
+### 2.1. Type algebra example
 
 ```text
 square:                   (int)int
@@ -56,46 +56,46 @@ label:                    (int)String
 filterReturnValue:        (String)String
 ```
 
-Đầu vào bên ngoài đã chuyển từ `int` sang `String` và đầu ra từ `int` sang `String`. Logic tính bình phương không thay đổi.
+External input changed from `int` to `String` and output from `int` to `String`. The squaring logic did not change.
 
-## 3. Lookup, method gốc và access control
+## 3. Lookup, Original Methods, and Access Control
 
-`MethodHandles.lookup()` lấy một `Lookup` với quyền gắn với caller class. Thông dụng:
+`MethodHandles.lookup()` obtains a `Lookup` whose privileges are bound to the caller class. Common methods:
 
-- `findStatic(Owner.class,name,type)` trả handle đến static method.
-- `findVirtual(Owner.class,name,type)` trả handle có **receiver đứng đầu** khi invoke.
-- `findConstructor(Owner.class,methodType(void.class,...))` dùng cho constructor.
-- `findGetter`/`findSetter` cho field access khi hợp lệ.
-- `publicLookup()` chỉ cung cấp quyền truy cập public thích hợp.
+- `findStatic(Owner.class,name,type)` returns a handle to a static method.
+- `findVirtual(Owner.class,name,type)` returns a handle with a **leading receiver** when invoked.
+- `findConstructor(Owner.class,methodType(void.class,...))` looks up a constructor.
+- `findGetter`/`findSetter` for permitted field access.
+- `publicLookup()` provides only appropriate public access rights.
 
-Không có quyền đọc mọi method private qua `lookup()`. `privateLookupIn` (Java 9+) cũng phải tuân module opens/access rules, không phải cách vượt quyền toàn cục. Các ví dụ runnable tìm method khai báo trong chính demo class nên quyền lookup hợp lệ.
+`lookup()` cannot read arbitrary private methods of other classes. `privateLookupIn` (Java 9+) must also obey module `opens`/access rules, not bypass boundaries globally. The runnable examples look up methods declared in the demo class itself so lookup privileges are valid.
 
-## 4. Bản đồ các bộ biến đổi
+## 4. Combinator Map
 
-| Combinator | Điều nó làm |
+| Combinator | What it does |
 | --- | --- |
-| `filterArguments` | Tiền xử lý một hoặc nhiều tham số bằng unary filters |
-| `filterReturnValue` | Hậu xử lý kết quả của target |
-| `insertArguments` | Đóng băng các tham số có giá trị biết trước |
-| `dropArguments` | Thêm tham số ngoài mà target sẽ bỏ qua |
-| `permuteArguments` | Hoán đổi, nhân bản hoặc bỏ qua tham số đầu vào |
-| `guardWithTest` | Kiểm boolean rồi chọn target hoặc fallback |
-| `catchException` | Nếu target ném exception matching, chuyển sang handler |
-| `foldArguments` | Combiner tính một giá trị và target có thể dùng lại đầu vào gốc |
-| `collectArguments` | Gộp nhiều inputs bằng filter rồi thay một target argument |
-| `asSpreader` | Trải một array thành nhiều arguments |
-| `asCollector` | Gom nhiều positional arguments thành một array |
-| `asType` | Adapt bằng conversions được cho phép |
-| `explicitCastArguments` | Adapt bằng explicit casts, có thể làm mất dữ liệu |
-| `identity`, `constant`, `empty` | Tạo handles cơ bản để ghép tiếp |
-| `countedLoop` | Xây vòng lặp theo số iterations |
-| `tryFinally` | Bảo đảm cleanup sau target, kể cả khi target ném lỗi |
+| `filterArguments` | Preprocesses one or more parameters with unary filters |
+| `filterReturnValue` | Postprocesses the target's return value |
+| `insertArguments` | Freezes specific parameters to known values |
+| `dropArguments` | Adds external parameters that the target ignores |
+| `permuteArguments` | Swaps, duplicates, or skips input parameters |
+| `guardWithTest` | Evaluates a boolean test and picks target or fallback |
+| `catchException` | If target throws a matching exception, delegates to handler |
+| `foldArguments` | Combiner computes a value while target can still reuse original inputs |
+| `collectArguments` | Combines multiple inputs via filter and supplies one target argument |
+| `asSpreader` | Spreads one array into multiple arguments |
+| `asCollector` | Collects multiple positional arguments into one array |
+| `asType` | Adapts via permitted conversions |
+| `explicitCastArguments` | Adapts via explicit casts, potentially losing data |
+| `identity`, `constant`, `empty` | Creates foundational handles for composition |
+| `countedLoop` | Builds an iteration-counted loop |
+| `tryFinally` | Ensures cleanup runs after target, even if target throws |
 
-Với mỗi API, **đọc type trước và sau**, thay vì suy đoán từ tên combinator.
+For every API, **inspect the type before and after**, instead of guessing from combinator names.
 
-## 5. Chương trình A — FilterPipelineDemo.java
+## 5. Program A — FilterPipelineDemo.java
 
-Dùng `filterArguments` đưa String vào parser trước khi gọi `square(int)`, rồi `filterReturnValue` đưa kết quả qua `label(int)`.
+Uses `filterArguments` to feed `String` into a parser before calling `square(int)`, then `filterReturnValue` to pass the result through `label(int)`.
 
 ```java
 import java.lang.invoke.*;
@@ -129,27 +129,27 @@ public final class FilterPipelineDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FilterPipelineDemo.java
 java FilterPipelineDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 signature=(String)String
 result=value=49
 ```
 
-**Giải thích:** Filter đầu vào nhận `(String)int` đúng chỗ target cần int, nên adapter `filtered` có type `(String)int`. Filter đầu ra `label` có `(int)String` đúng kiểu trả về của filtered, nên pipeline cuối là `(String)String`. Nếu input không parse được, exception được truyền lên; filter không tự xử lý lỗi.
+**Explanation:** The input filter takes `(String)int`, matching where the target needs `int`, so `filtered` has type `(String)int`. The output filter `label` has `(int)String`, matching `filtered`'s return type, so the final pipeline is `(String)String`. If input fails to parse, the exception propagates; filters do not automatically handle errors.
 
-## 6. insertArguments và dropArguments
+## 6. insertArguments and dropArguments
 
-`insertArguments(target,pos,values...)` tạo handle mới đã gán sẵn một hoặc nhiều đối số tại vị trí `pos`. Khi cố định đối số, nó **biến mất khỏi parameter list bên ngoài**.
+`insertArguments(target,pos,values...)` creates a new handle with one or more arguments pre-bound at `pos`. Binding an argument **removes it from the external parameter list**.
 
-`dropArguments(target,pos,classes...)` lại làm chiều ngược: adapter **nhận thêm** các đối số ở vị trí `pos` rồi bỏ qua chúng khi gọi target.
+`dropArguments(target,pos,classes...)` works in the reverse direction: the adapter **accepts extra** arguments at `pos` and ignores them when calling `target`.
 
 ```text
 decorate:           (String,int,String)String
@@ -158,9 +158,9 @@ insert suffix:      (int)String
 drop dummy long:    (long,int)String
 ```
 
-Cẩn thận: Sau khi bind một tham số, index của các tham số còn lại thay đổi. Đừng dùng index từ type cũ. Bind một object mutable cũng không làm nó immutable hoặc tự thread-safe.
+Caution: After binding a parameter, indices of remaining parameters shift. Do not reuse indices from the old type. Binding a mutable object also does not make it immutable or automatically thread-safe.
 
-## 7. Chương trình B — InsertDropDemo.java
+## 7. Program B — InsertDropDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -189,33 +189,33 @@ public final class InsertDropDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 InsertDropDemo.java
 java InsertDropDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 signature=(long,int)String
 result=ID:42!
 ```
 
-`999L` được chấp nhận nhưng bỏ qua; `decorate` chỉ nhận prefix `"ID:"`, int 42 và suffix `"!"`.
+`999L` is accepted and ignored; `decorate` receives only prefix `"ID:"`, int `42`, and suffix `"!"`.
 
-## 8. permuteArguments: đổi thứ tự, nhân bản, bỏ qua
+## 8. permuteArguments: Reordering, Duplicating, Skipping
 
-`permuteArguments(target,newType,reorder...)` lấy các incoming arguments của `newType` theo các indices trong `reorder` để gọi target:
+`permuteArguments(target,newType,reorder...)` selects incoming arguments from `newType` according to the indices in `reorder` to invoke `target`:
 
-- `[1,0]` đảo hai arguments.
-- `[0,0]` dùng **cùng một argument** hai lần.
-- `[0,2]` bỏ qua argument số 1 của incoming signature ba tham số.
+- `[1,0]` swaps two arguments.
+- `[0,0]` passes **the same argument** twice.
+- `[0,2]` skips argument 1 of a three-parameter incoming signature.
 
-Các ràng buộc: `reorder.length` bằng số tham số target, các indices hợp lệ trong `newType`; return type và kiểu tương ứng phải **giống chính xác**. Combinator này không tự parse, box hay chuyển String thành int.
+Constraints: `reorder.length` must equal target parameter count, indices must be valid in `newType`, and return type plus corresponding parameter types must **match identically**. This combinator does not parse, box, or convert `String` to `int`.
 
-## 9. Chương trình C — PermuteArgumentsDemo.java
+## 9. Program C — PermuteArgumentsDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -245,14 +245,14 @@ public final class PermuteArgumentsDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PermuteArgumentsDemo.java
 java PermuteArgumentsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 swap=B|A
@@ -260,17 +260,17 @@ duplicate=X|X
 skipMiddle=P|Q
 ```
 
-Duplication ở đây là nhân bản **reference/input**, không deep copy. Nếu reference chỉ tới object mutable, hai tham số có thể quan sát cùng state.
+Duplication here duplicates the **reference/input**, without deep-copying. If the reference points to a mutable object, both parameters observe the same state.
 
-## 10. guardWithTest: rẽ nhánh
+## 10. guardWithTest: Branching
 
-`guardWithTest(test,target,fallback)` tạo if/else động:
+`guardWithTest(test,target,fallback)` builds a dynamic if/else:
 
-- `test` phải trả `boolean`.
-- `target` và `fallback` có cùng `MethodType`.
-- Test nhận một prefix compatible của tham số.
-- Nếu test true gọi target; nếu false gọi fallback.
-- Nếu test/nhánh throw exception, guard **không tự catch**; muốn xử lý phải kết hợp thêm `catchException`.
+- `test` must return `boolean`.
+- `target` and `fallback` must share the same `MethodType`.
+- `test` accepts a compatible prefix of the parameters.
+- If `test` is true, invokes `target`; if false, invokes `fallback`.
+- If `test` or a branch throws an exception, the guard **does not catch it automatically**; to handle it, wrap with `catchException`.
 
 ```text
 isEven(int) -> boolean
@@ -279,7 +279,7 @@ isEven(int) -> boolean
 combined type: (int)String
 ```
 
-## 11. Chương trình D — GuardWithTestDemo.java
+## 11. Program D — GuardWithTestDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -312,14 +312,14 @@ public final class GuardWithTestDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 GuardWithTestDemo.java
 java GuardWithTestDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 signature=(int)String
@@ -327,11 +327,11 @@ four=4:even
 five=5:odd
 ```
 
-Một guard không tự xác thực quyền truy cập hay tạo transaction. Hai nhánh có cùng chữ ký vẫn có thể có side effects rất khác nhau, cần test phù hợp.
+A guard does not enforce access privileges or create transactions. Two branches with identical signatures can still have very different side effects and must be tested accordingly.
 
-## 12. catchException: xử lý một exception cụ thể
+## 12. catchException: Handling a Specific Exception
 
-`catchException(target,exType,handler)` trả một handle cùng type target; khi target ném Throwable matching `exType`, handler được gọi.
+`catchException(target,exType,handler)` returns a handle with the same type as `target`; if `target` throws a `Throwable` matching `exType`, `handler` is invoked.
 
 ```text
 target:   (int,int)int
@@ -339,11 +339,11 @@ handler:  (ArithmeticException,int,int)int
 adapted:  (int,int)int
 ```
 
-Handler có tham số exception ở đầu, return type giống target, và có thể nhận một prefix đối số gốc. Nếu target thành công, handler không chạy. Exceptions không matching vẫn propagate.
+`handler` takes the exception as its first parameter, shares `target`'s return type, and may accept a prefix of the original arguments. If `target` succeeds, `handler` does not run. Non-matching exceptions continue to propagate.
 
-Không catch `Throwable` quá rộng làm mất lỗi nghiêm trọng. Chọn policy có nghĩa: fallback sentinel như `-1` là ví dụ học tập, không tự đúng cho mọi business domain.
+Do not catch `Throwable` overly broadly and swallow serious errors. Choose a meaningful policy: returning a sentinel like `-1` is a teaching example, not automatically right for every business domain.
 
-## 13. Chương trình E — CatchExceptionDemo.java
+## 13. Program E — CatchExceptionDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -375,14 +375,14 @@ public final class CatchExceptionDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CatchExceptionDemo.java
 java CatchExceptionDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 normal=4
@@ -390,20 +390,20 @@ zero=-1
 signature=(int,int)int
 ```
 
-`ArithmeticException` được bắt trong phép chia zero; việc trả `-1` chỉ cho thấy cách lắp handler. Trong hệ thống thực, nếu -1 là giá trị hợp lệ hoặc lỗi cần được ghi nhận, không dùng sentinel âm thầm.
+`ArithmeticException` is caught on division by zero; returning `-1` merely demonstrates wiring the handler. In real systems, if `-1` is a valid domain value or failures must be logged, do not return silent sentinels.
 
-## 14. foldArguments: precompute và vẫn dùng inputs gốc
+## 14. foldArguments: Precomputing While Reusing Original Inputs
 
-`foldArguments(target,combiner)` tính một giá trị bằng combiner, đưa giá trị đó vào target nhưng vẫn có thể truyền các arguments gốc cho target.
+`foldArguments(target,combiner)` computes a value using `combiner`, passes that value into `target`, and still passes the original arguments to `target`.
 
-Ví dụ:
+For example:
 - `multiply(a,b)` → product.
-- `combine(product,a,b)` → product+a+b.
-- Folded handle có type `(int,int)int`, ứng với hàm `a*b+a+b`.
+- `combine(product,a,b)` → `product+a+b`.
+- The folded handle has type `(int,int)int`, computing `a*b+a+b`.
 
-Cần dùng đúng type/layout; combiner không phải filter tùy ý. Combiner được thực hiện trước target, nên nếu combiner ném exception, target không chạy.
+Exact types and layout must match; `combiner` is not an arbitrary filter. `combiner` executes before `target`, so if `combiner` throws an exception, `target` does not run.
 
-## 15. Chương trình F — FoldArgumentsDemo.java
+## 15. Program F — FoldArgumentsDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -430,25 +430,25 @@ public final class FoldArgumentsDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FoldArgumentsDemo.java
 java FoldArgumentsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 signature=(int,int)int
 result=19
 ```
 
-`3*4+3+4=19`. Đây là ví dụ hữu ích để phân biệt fold với việc chỉ thay input bằng output filter.
+`3*4+3+4=19`. This clearly distinguishes `foldArguments` from simply replacing an input with an output filter.
 
-## 16. collectArguments: tiền xử lý nhiều inputs
+## 16. collectArguments: Preprocessing Multiple Inputs
 
-`collectArguments(target,pos,filter)` lấy một chuỗi các tham số từ lời gọi ngoài, truyền vào filter, rồi đặt kết quả của filter vào một vị trí target.
+`collectArguments(target,pos,filter)` takes a subsequence of external call parameters, passes them to `filter`, and substitutes `filter`'s result into one parameter slot of `target`.
 
 ```text
 combine: (String a,String b)String -> "A-B"
@@ -457,11 +457,11 @@ collectArguments(wrap,0,combine):
          (String,String,String)String
 ```
 
-Khác với `foldArguments`, target trong ví dụ chỉ cần **kết quả đã gộp** và suffix, không dùng lại A/B dưới dạng hai arguments riêng.
+Unlike `foldArguments`, `target` in this example needs only the **combined result** and suffix, not `A` and `B` again as two separate arguments.
 
-**Đừng nhầm tên:** `collectArguments` là static method thuộc `MethodHandles`, còn `asCollector` là instance method trên `MethodHandle` chuyên gom positional arguments thành một array.
+**Do not confuse the names:** `collectArguments` is a static method on `MethodHandles`, whereas `asCollector` is an instance method on `MethodHandle` that packs positional arguments into an array.
 
-## 17. Chương trình G — CollectArgumentsDemo.java
+## 17. Program G — CollectArgumentsDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -491,25 +491,25 @@ public final class CollectArgumentsDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CollectArgumentsDemo.java
 java CollectArgumentsDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 signature=(String,String,String)String
 result=[A-B]!
 ```
 
-Filter `combine` tiêu thụ hai Strings và trả một String. Wrapper vẫn nhận một suffix String để tạo kết quả.
+Filter `combine` consumes two `String`s and returns one `String`. `wrap` still receives a `suffix` `String` to build the output.
 
-## 18. Array adapters: asSpreader và asCollector
+## 18. Array Adapters: asSpreader and asCollector
 
-`handle.asSpreader(String[].class,3)` biến một handle nhận ba Strings thành handle nhận **một String[]**. Ngược lại, `handle.asCollector(String[].class,3)` biến một handle nhận String[] thành handle nhận **ba Strings** rồi tạo array khi gọi target.
+`handle.asSpreader(String[].class,3)` converts a handle taking three `String`s into a handle taking **one `String[]`**. Conversely, `handle.asCollector(String[].class,3)` converts a handle taking `String[]` into a handle taking **three `String`s**, allocating the array upon invocation.
 
 ```text
 join:         (String,String,String)String
@@ -519,9 +519,9 @@ bracket:      (String[])String
 asCollector:  (String,String,String)String
 ```
 
-Hãy dùng đúng array type/count; nếu spread array với length không đúng số phần tử cần, adapter có thể ném `IllegalArgumentException`. Đây là adaptation của **method-call arity**, không phải Java Stream collector.
+Supply the exact array type and count; spreading an array whose length does not match the required count throws `IllegalArgumentException`. This is **method-call arity** adaptation, not a Java Stream collector.
 
-## 19. Chương trình H — SpreadCollectDemo.java
+## 19. Program H — SpreadCollectDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -557,14 +557,14 @@ public final class SpreadCollectDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SpreadCollectDemo.java
 java SpreadCollectDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 spreader=A-B-C
@@ -573,25 +573,25 @@ spreaderType=(String[])String
 collectorType=(String,String,String)String
 ```
 
-`Arrays` được import nhưng không cần dùng ở ví dụ, không ảnh hưởng biên dịch. Ứng dụng production có thể kết hợp permuteArguments với spread/collect, nhưng phải theo dõi lại signatures.
+`Arrays` is imported but unused in this example and does not affect compilation. Production code can combine `permuteArguments` with spread/collect, tracking signatures carefully.
 
-## 20. asType: các phép chuyển kiểu có điều kiện
+## 20. asType: Conditional Type Conversions
 
-`MethodHandle.asType(newType)` tạo adapter có thể thực hiện boxing, unboxing, primitive widening và reference casting khi phù hợp theo MethodHandle conversion rules.
+`MethodHandle.asType(newType)` builds an adapter capable of boxing, unboxing, primitive widening, and reference casting where permitted by MethodHandle conversion rules.
 
-Ví dụ `doubled(int)int` thành `(Integer)long`:
-- Nhận `Integer`.
-- Unbox thành `int`.
-- Gọi `doubled`.
-- Widen kết quả `int` thành `long`.
+For example, `doubled(int)int` to `(Integer)long`:
+- Accepts `Integer`.
+- Unboxes to `int`.
+- Calls `doubled`.
+- Widens `int` result to `long`.
 
-**Không có tự động parse String thành int.** `asType` không thể thay thế `Integer.parseInt`.
+**There is no automatic `String`-to-`int` parsing.** `asType` cannot replace `Integer.parseInt`.
 
-### 20.1. Khi nào xảy ra lỗi?
+### 20.1. When do errors occur?
 
-Một conversion không được phép có thể làm `asType` ném `WrongMethodTypeException` ngay khi dựng adapter. Một conversion allowed về mặt type nhưng giá trị runtime không hợp lệ có thể ném `ClassCastException` hoặc `NullPointerException` tại invocation.
+A disallowed conversion causes `asType` to throw `WrongMethodTypeException` when building the adapter. A type-valid conversion with an incompatible runtime value throws `ClassCastException` or `NullPointerException` at invocation time.
 
-## 21. Chương trình I — AsTypeDemo.java
+## 21. Program I — AsTypeDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -621,14 +621,14 @@ public final class AsTypeDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AsTypeDemo.java
 java AsTypeDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 adaptedType=(Integer)long
@@ -636,13 +636,13 @@ adaptedValue=12
 invalidAdaptationRejected=true
 ```
 
-Nếu thật sự muốn xử lý chuỗi `"6"`, viết `parse(String)int` rồi sử dụng `filterArguments`. Không cố “lách” giới hạn bằng unchecked casts.
+If you genuinely need to handle `"6"`, write `parse(String)int` and apply `filterArguments`. Do not attempt to bypass restrictions with unchecked casts.
 
-## 22. invokeExact yêu cầu cả type của return expression
+## 22. invokeExact Requires Matching the Return Expression Type Too
 
-`MethodHandle.invokeExact` là method signature-polymorphic. Static type của input/return tại **chỗ gọi** quyết định method type mà JVM yêu cầu.
+`MethodHandle.invokeExact` is a signature-polymorphic method. Static types of inputs and return at **the call site** dictate the method type the JVM demands.
 
-Giả sử một handle thực sự có type `(int)int`:
+Suppose a handle actually has type `(int)int`:
 
 ```java
 int value=(int)handle.invokeExact(3);      // exact
@@ -650,9 +650,9 @@ long x=(long)handle.invokeExact(3);       // wrong return at call site
 int y=(int)handle.invokeExact("3");       // wrong argument at call site
 ```
 
-Đây là **mảnh minh họa**, chưa định nghĩa `handle`. Hai dòng sau sẽ ném `WrongMethodTypeException` khi gọi mà không có adaptation phù hợp, dù Java có các primitive conversions ở những ngữ cảnh khác.
+This is an **illustrative snippet** without defining `handle`. The latter two lines throw `WrongMethodTypeException` when invoked without proper adaptation, even though Java supports primitive conversions in other contexts.
 
-## 23. Chương trình J — InvokeExactTypesDemo.java
+## 23. Program J — InvokeExactTypesDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -678,14 +678,14 @@ public final class InvokeExactTypesDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 InvokeExactTypesDemo.java
 java InvokeExactTypesDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 exact=4
@@ -693,18 +693,18 @@ wrongMethodTypeCaught=true
 reportedType=(int)int
 ```
 
-Lỗi ở `"3"` không phải do parse thất bại; **không có bước parse nào được gọi**. Caller yêu cầu chữ ký `(String)int` nhưng handle là `(int)int`.
+The failure on `"3"` is not a parsing failure; **no parsing was attempted**. The caller requested signature `(String)int` while the handle is `(int)int`.
 
-## 24. identity, constant, empty: mảnh ghép cơ bản
+## 24. identity, constant, empty: Foundational Building Blocks
 
-- `MethodHandles.identity(int.class)` → `(int)int`, trả input.
-- `MethodHandles.constant(String.class,"READY")` → `()String`, trả hằng.
-- `MethodHandles.empty(methodType(int.class))` → `()int`, trả 0.
-- `dropArguments` có thể biến constant thành callback có nhiều tham số bị bỏ qua.
+- `MethodHandles.identity(int.class)` → `(int)int`, returns its input.
+- `MethodHandles.constant(String.class,"READY")` → `()String`, returns the constant.
+- `MethodHandles.empty(methodType(int.class))` → `()int`, returns `0`.
+- `dropArguments` can adapt a constant into a callback accepting extra ignored parameters.
 
-`empty` được thêm từ Java 9 và vẫn dùng trên Java 17. Nó tạo giá trị mặc định (zero/null/void) **không phải một fallback có nghĩa nghiệp vụ**. Đừng mặc định 0 là kết quả thành công nếu input bị lỗi.
+`empty` was added in Java 9 and remains current in Java 17. It produces default values (zero/null/void) and **is not a meaningful business fallback**. Never default to `0` as a success value when an input is invalid.
 
-## 25. Chương trình K — ConstantIdentityDemo.java
+## 25. Program K — ConstantIdentityDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -732,14 +732,14 @@ public final class ConstantIdentityDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ConstantIdentityDemo.java
 java ConstantIdentityDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 constant=READY
@@ -748,11 +748,11 @@ ignored=READY
 emptyInteger=0
 ```
 
-Có thể dùng `dropArguments(constant,0,...)` để tạo một fallback nhánh guard nhận type mong muốn, nhưng nếu cần context hoặc logging hãy dùng handler thực sự.
+You can use `dropArguments(constant,0,...)` to supply a guard fallback matching the target type, though if context or logging is needed, use a real handler method.
 
-## 26. Ghép nhiều biến đổi thành pipeline có validation và recovery
+## 26. Composing Multiple Combinators into a Pipeline with Validation and Recovery
 
-Mục tiêu: nhận String, parse thành int, rẽ nhánh dương/âm, trả một String; nếu parse thất bại, trả thông báo riêng.
+Goal: accept a `String`, parse to `int`, branch on positive vs negative, return a `String`; if parsing fails, return a dedicated message.
 
 ```text
                 input String
@@ -772,14 +772,14 @@ Mục tiêu: nhận String, parse thành int, rẽ nhánh dương/âm, trả m�
                  "invalid:..."
 ```
 
-Cụ thể:
-1. `guardWithTest` trên `(int)boolean` và hai nhánh `(int)String`.
-2. `filterArguments(guarded,0,parse)` thành `(String)String`.
-3. `catchException(parsed,NumberFormatException,handler)` vẫn là `(String)String`.
+Steps:
+1. `guardWithTest` over `(int)boolean` and two `(int)String` branches.
+2. `filterArguments(guarded,0,parse)` producing `(String)String`.
+3. `catchException(parsed,NumberFormatException,handler)` keeping `(String)String`.
 
-**Thứ tự wrapping rất quan trọng**: Nếu `catchException` chỉ bọc guard trước khi parse được chèn vào, exception từ parser có thể nằm **ngoài** phạm vi catch.
+**Wrapping order matters critically**: if `catchException` wraps only the guard before `parse` is attached, parser exceptions fall **outside** the catch scope.
 
-## 27. Chương trình L — ComposedPipelineDemo.java
+## 27. Program L — ComposedPipelineDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -829,14 +829,14 @@ public final class ComposedPipelineDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ComposedPipelineDemo.java
 java ComposedPipelineDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 type=(String)String
@@ -845,15 +845,15 @@ negative=negative:-3
 bad=invalid:abc
 ```
 
-Cùng một pipeline handle xử lý ba luồng: thành công, nhánh âm, và lỗi parse. Đây là minh họa exception recovery có chủ ý; production nên có error type và validation policy rõ ràng.
+One pipeline handle processes three paths: success, negative branch, and parse failure. This illustrates intentional exception recovery; production systems should define explicit error types and validation policies.
 
-## 28. bindTo: cố định receiver của virtual method
+## 28. bindTo: Binding the Receiver of a Virtual Method
 
-`lookup.findVirtual(String.class,"concat", methodType(String.class,String.class))` tạo handle có receiver ở đầu, type `(String,String)String`. `bindTo("Hi, ")` cố định receiver và trả `(String)String`.
+`lookup.findVirtual(String.class,"concat", methodType(String.class,String.class))` creates a handle with a leading receiver of type `(String,String)String`. `bindTo("Hi, ")` fixes the receiver and returns `(String)String`.
 
-`bindTo` áp dụng cho tham số reference đầu tiên. Muốn bind primitive hoặc tham số ở vị trí khác, dùng `insertArguments`.
+`bindTo` applies to the first reference parameter. To bind primitives or parameters at other indices, use `insertArguments`.
 
-## 29. Chương trình M — BindToDemo.java
+## 29. Program M — BindToDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -872,31 +872,31 @@ public final class BindToDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BindToDemo.java
 java BindToDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 type=(String)String
 output=Hi, Java
 ```
 
-Với mutable receiver, bound handle giữ reference và có thể quan sát những thay đổi cùng side effects; không có deep copy.
+With a mutable receiver, the bound handle retains the reference and exposes mutations and side effects; no deep copy occurs.
 
-## 30. countedLoop: bộ biến đổi biểu diễn vòng lặp
+## 30. countedLoop: Combinator Representing Loops
 
-`MethodHandles.countedLoop(iterations,init,body)` xuất hiện từ Java 9, còn hiện hành trên Java 17.
+`MethodHandles.countedLoop(iterations,init,body)` was introduced in Java 9 and remains current in Java 17.
 
-- `iterations` trả `int` số vòng chạy.
-- `init` khởi tạo một loop variable, có thể null để dùng default.
-- `body` nhận state hiện tại và chỉ số vòng `int`, trả state mới (khi return non-void).
-- Counter bắt đầu 0 và tăng đến hết số vòng.
-- Có overload start/end cho range khác.
+- `iterations` returns `int` iteration count.
+- `init` initializes a loop variable, or may be `null` to use the default.
+- `body` receives the current state and `int` loop index, returning the updated state (when non-void).
+- The counter starts at `0` and increments up to the iteration count.
+- Start/end overloads exist for custom ranges.
 
 ```text
 n = 4, initial sum = 0
@@ -907,9 +907,9 @@ i=3 -> sum=10
 return 10
 ```
 
-Một vòng for thường dễ đọc hơn khi xử lý code tĩnh. Loop combinator hữu ích cho framework cần **tạo động** chuỗi hành vi hoàn toàn dưới dạng MethodHandles.
+A standard `for` loop is usually more readable for static code. Loop combinators are intended for frameworks **dynamically generating** behavior chains purely out of `MethodHandle`s.
 
-## 31. Chương trình N — CountedLoopDemo.java
+## 31. Program N — CountedLoopDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -935,14 +935,14 @@ public final class CountedLoopDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CountedLoopDemo.java
 java CountedLoopDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 type=(int)int
@@ -950,17 +950,17 @@ sum4=10
 sum0=0
 ```
 
-`identity(int.class)` làm handle lấy số iterations. `init=null` tạo state khởi đầu 0, sau mỗi vòng `step(sum,index)` tăng bằng `index+1`.
+`identity(int.class)` acts as the iteration-count handle. `init=null` initializes the state to `0`, and each step adds `index+1` in `step(sum,index)`.
 
-## 32. tryFinally: cleanup không đồng nghĩa exception recovery
+## 32. tryFinally: Cleanup Does Not Mean Exception Recovery
 
-`MethodHandles.tryFinally(target,cleanup)` (Java 9+) gọi cleanup dù target thành công hay ném Throwable. Quy tắc signature:
+`MethodHandles.tryFinally(target,cleanup)` (Java 9+) invokes `cleanup` whether `target` succeeds or throws a `Throwable`. Signature rules:
 
-- Cleanup nhận `Throwable` đầu tiên: `null` khi bình thường, exception thật khi target thất bại.
-- Nếu target có return non-void, cleanup nhận **giá trị kết quả** thứ hai (hoặc default value placeholder khi target throw).
-- Cleanup có thể nhận tiếp prefix arguments gốc.
-- Cleanup có **cùng return type** với target, vì có thể thay return value khi target thành công.
-- Nếu target throw, exception vẫn được rethrow trừ khi cleanup throw exception khác trước.
+- `cleanup` receives `Throwable` first: `null` on normal return, the actual exception when `target` fails.
+- If `target` has a non-void return type, `cleanup` receives the **result value** second (or a default placeholder when `target` throws).
+- `cleanup` may also accept a prefix of original arguments.
+- `cleanup` has the **same return type** as `target`, allowing it to alter the return value on normal completion.
+- If `target` throws, that exception is still rethrown unless `cleanup` throws another exception first.
 
 ```text
 target:  (int)int
@@ -968,9 +968,9 @@ cleanup: (Throwable,int result,int input)int
 adapter: (int)int
 ```
 
-`tryFinally` **không** được dùng thay `catchException` để biến failure thành success. Nếu cleanup throw khi đang xử lý một lỗi khác, exception cleanup có thể che root cause, nên cần error strategy rõ.
+`tryFinally` **must not** be used in place of `catchException` to turn failures into successes. If `cleanup` throws while handling another failure, the cleanup exception can mask the root cause, so define a clear error strategy.
 
-## 33. Chương trình O — TryFinallyDemo.java
+## 33. Program O — TryFinallyDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -1014,14 +1014,14 @@ public final class TryFinallyDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TryFinallyDemo.java
 java TryFinallyDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 type=(int)int
@@ -1031,15 +1031,15 @@ cleanupCount=2
 cleanupSawFailure=true
 ```
 
-Đường thành công tạo 12 rồi cleanup trả 13. Đường lỗi vẫn chạy cleanup nhưng `IllegalArgumentException` được rethrow. Biến static counters của demo chỉ phục vụ một thread; nếu gọi handle đồng thời, phải đồng bộ shared state.
+The normal path computes `12`, then `cleanup` returns `13`. The failure path still runs `cleanup`, yet `IllegalArgumentException` is rethrown. The demo's static counters assume a single thread; concurrent invocations require synchronizing shared state.
 
-## 34. explicitCastArguments: ép kiểu tường minh có thể mất dữ liệu
+## 34. explicitCastArguments: Explicit Casting Can Lose Data
 
-`MethodHandles.explicitCastArguments(target,newType)` thích nghi kiểu bằng explicit casts, có thể cho phép narrowing bị `asType` từ chối.
+`MethodHandles.explicitCastArguments(target,newType)` adapts types using explicit casts, permitting narrowing rejected by `asType`.
 
-`int 130` cast sang `byte` sẽ thành `-126`, vì `byte` có 8 bits signed. Nếu code dùng ID, tiền, tuổi hoặc security values, đây có thể là **lỗi dữ liệu nghiêm trọng**. Chỉ dùng explicit narrowing khi có ý thức và test range/truncation.
+Casting `int 130` to `byte` yields `-126`, because `byte` is 8-bit signed. For IDs, money, ages, or security values, this can cause **severe data corruption**. Use explicit narrowing only intentionally and test range/truncation behavior.
 
-## 35. Chương trình P — ExplicitCastDemo.java
+## 35. Program P — ExplicitCastDemo.java
 
 ```java
 import java.lang.invoke.*;
@@ -1068,14 +1068,14 @@ public final class ExplicitCastDemo{
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ExplicitCastDemo.java
 java ExplicitCastDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 type=(int)int
@@ -1083,78 +1083,78 @@ narrowed130=-126
 asTypeNarrowingRejected=true
 ```
 
-Phép ép kiểu hợp lệ với JVM không có nghĩa đúng với domain. Nếu muốn từ chối overflow, hãy dùng validation hoặc checked conversion thay vì ép hẹp âm thầm.
+A cast permitted by the JVM is not automatically valid in the domain. To reject overflow, use explicit validation or checked conversions instead of silent narrowing.
 
-## 36. So sánh các bộ biến đổi thường bị nhầm
+## 36. Comparing Commonly Confused Combinators
 
-| Nhu cầu | API |
+| Need | API |
 | --- | --- |
-| Unary filter trên từng tham số | `filterArguments` |
-| Hậu xử lý kết quả | `filterReturnValue` |
-| Nhiều inputs được filter thành một argument của target | `collectArguments` |
-| Combiner tính giá trị nhưng target vẫn có thể dùng lại inputs gốc | `foldArguments` |
-| Gom positional arguments thành array | `asCollector` |
-| Trải một array thành positional arguments | `asSpreader` |
-| Chốt argument đã biết | `insertArguments` |
-| Chấp nhận argument không sử dụng | `dropArguments` |
-| Đảo/nhân bản/bỏ qua input positions | `permuteArguments` |
-| Chọn một trong hai nhánh theo boolean predicate | `guardWithTest` |
-| Recover từ exception matching | `catchException` |
-| Always cleanup (thành công hoặc lỗi) | `tryFinally` |
-| Boxing/unboxing/widening/casting được hỗ trợ | `asType` |
-| Explicit narrowing có kiểm soát | `explicitCastArguments` |
+| Unary filter per parameter | `filterArguments` |
+| Postprocess return value | `filterReturnValue` |
+| Multiple inputs filtered into one target argument | `collectArguments` |
+| Combiner computes a value while target still reuses original inputs | `foldArguments` |
+| Collect positional arguments into an array | `asCollector` |
+| Spread an array into positional arguments | `asSpreader` |
+| Fix known argument values | `insertArguments` |
+| Accept unused arguments | `dropArguments` |
+| Swap/duplicate/skip input positions | `permuteArguments` |
+| Select one of two branches via boolean predicate | `guardWithTest` |
+| Recover from a matching exception | `catchException` |
+| Always run cleanup (success or failure) | `tryFinally` |
+| Supported boxing/unboxing/widening/casting | `asType` |
+| Controlled explicit narrowing | `explicitCastArguments` |
 
-**Sai lầm lớn:** Vì tên có chữ collect/fold/filter nên nghĩ chúng interchangeable. Mỗi combinator có quy tắc **vị trí, số tham số, kiểu trả về** khác nhau.
+**Major pitfall:** Do not assume `collect`, `fold`, and `filter` are interchangeable because of their names. Each combinator enforces distinct rules for **positions, parameter counts, and return types**.
 
-## 37. Lỗi tạo adapter và lỗi khi gọi handle
+## 37. Errors When Creating Adapters vs Invoking Handles
 
-| Lỗi | Khi nào |
+| Error | When |
 | --- | --- |
-| `NoSuchMethodException` | `findStatic/findVirtual` không tìm method có signature chính xác |
-| `IllegalAccessException` | Lookup không đủ quyền truy cập |
-| `IllegalArgumentException` | Combinator types/positions/count không hợp lệ |
-| `WrongMethodTypeException` | `asType` conversion bất hợp lệ hoặc `invokeExact` call-site type sai |
-| `ClassCastException` | Runtime reference cast sai khi conversion được phép về mặt type |
-| `NullPointerException` | Unboxing null, hoặc tham số API cần non-null |
-| `NumberFormatException` | Target/parser ném khi text không phải số |
+| `NoSuchMethodException` | `findStatic/findVirtual` cannot find a method with exact signature |
+| `IllegalAccessException` | Lookup lacks access privileges |
+| `IllegalArgumentException` | Invalid combinator types, positions, or counts |
+| `WrongMethodTypeException` | Disallowed `asType` conversion or wrong `invokeExact` call-site type |
+| `ClassCastException` | Invalid runtime reference cast when conversion is type-valid |
+| `NullPointerException` | Unboxing `null`, or `null` passed to a non-null API parameter |
+| `NumberFormatException` | Target/parser throws on non-numeric text |
 | `ArithmeticException` | Target division by zero |
-| Throwable từ cleanup | `tryFinally` cleanup có thể ném và che root cause |
+| Throwable from cleanup | `tryFinally` cleanup throws and masks root cause |
 
-Đừng catch `Throwable` rộng rồi luôn return default như thể không có lỗi. Lỗi ở **adapter construction** thường là lỗi lập trình/configuration cần sửa, còn lỗi ở **target invocation** có thể là lỗi dữ liệu/nghiệp vụ cần chính sách xử lý.
+Never catch `Throwable` broadly and always return a default as if nothing failed. Errors during **adapter construction** are typically coding/configuration bugs to fix, whereas errors during **target invocation** may be data/business failures requiring a handling policy.
 
-### 37.1. invoke khác invokeExact
+### 37.1. invoke vs invokeExact
 
-`invokeExact` đòi exact call-site type. `invoke` có thể cho phép conversions phù hợp với `asType`. `invokeWithArguments` là generic bridge có thể phải box/convert/allocate, không nên dùng vô cớ ở hot path.
+`invokeExact` requires exact call-site typing. `invoke` permits conversions compatible with `asType`. `invokeWithArguments` is a generic bridge that boxes, converts, and allocates; avoid using it gratuitously on hot paths.
 
-`MethodHandle` thường ném trực tiếp exceptions của target, không mặc nhiên bọc trong `InvocationTargetException` như `Method.invoke` reflection. Chọn catch theo API được gọi.
+`MethodHandle` generally throws target exceptions directly rather than wrapping them in `InvocationTargetException` like reflection's `Method.invoke`. Catch exceptions matching the invoked target API.
 
-### 37.2. MethodType khác parameter names
+### 37.2. MethodType differs from parameter names
 
-`MethodType` chỉ lưu types/arity, không mô tả tên business. Hai tham số cùng `String` có thể bị đảo mà vẫn type-correct, nhưng logic có thể sai. Unit tests cần kiểm **semantic output**, không chỉ type.
+`MethodType` records only types and arity, not business parameter names. Two `String` parameters can be swapped while remaining type-valid, yet producing wrong logic. Unit tests must verify **semantic output**, not merely types.
 
-## 38. Tư duy xây pipeline an toàn
+## 38. Designing Safe Pipelines
 
-Bước 1: Viết `MethodType` của target và desired external signature.
+Step 1: Write down the target's `MethodType` and the desired external signature.
 
-Bước 2: Phân loại thay đổi:
-- Đầu vào/đầu ra → filters.
-- Arity/position → insert/drop/permute/collector/spreader.
-- Branch/error → guard/catch/tryFinally.
-- Loop → countedLoop hoặc logic Java bình thường.
+Step 2: Classify the transformation:
+- Input/output values → filters.
+- Arity/positions → insert/drop/permute/collector/spreader.
+- Branching/errors → guard/catch/tryFinally.
+- Loops → `countedLoop` or ordinary Java logic.
 
-Bước 3: Sau mỗi combinator, kiểm `handle.type()` và các điều kiện `MethodType`.
+Step 3: After every combinator, verify `handle.type()` and `MethodType` constraints.
 
-Bước 4: Test happy path, invalid data, exception paths, nulls, overflow, argument positions, array lengths và side effects.
+Step 4: Test happy paths, invalid data, exception paths, nulls, overflow, argument positions, array lengths, and side effects.
 
-Bước 5: Dùng `invokeExact` với kiểu trả về đúng. Không dùng unchecked conversion để “dập” mismatch.
+Step 5: Use `invokeExact` with the exact return type. Never use unchecked conversions to hide mismatches.
 
-Bước 6: Cache handle sau khi cấu hình nếu dùng lại; lookup/adapter construction không nên bị lặp vô cớ trong hot loop.
+Step 6: Cache configured handles if reused; avoid recreating lookups/adapters needlessly inside hot loops.
 
-Bước 7: Nếu target chứa mutable state, đảm bảo thread safety và ownership ở chính target/receiver.
+Step 7: When the target holds mutable state, enforce thread safety and ownership on the target/receiver itself.
 
-## 39. Thứ tự bộ biến đổi ảnh hưởng exception scope
+## 39. Combinator Order Affects Exception Scope
 
-Xét:
+Consider:
 
 ```text
 catchException(filterArguments(target,parse),handler):
@@ -1164,210 +1164,210 @@ filterArguments(catchException(target,handler),parse):
   catches exceptions from target, NOT parser.
 ```
 
-Tương tự:
-- `guardWithTest` fallback chỉ được chọn khi predicate false, không phải target throw.
-- `tryFinally` cleanup vẫn chạy khi target throw nhưng exception vẫn propagate.
-- `foldArguments` combiner side effect xảy ra trước target; target throw không rollback combiner.
-- `collectArguments` filter throw thì target chưa chạy.
-- `permuteArguments` có thể đổi semantic của side effects khi target nhận arguments theo thứ tự khác.
-- `insertArguments` có thể giữ reference tới mutable/privileged object lâu dài.
+Similarly:
+- `guardWithTest` fallback runs only when the predicate returns `false`, not when `target` throws.
+- `tryFinally` cleanup still runs when `target` throws, and the exception propagates.
+- `foldArguments` combiner side effects happen before `target`; if `target` throws, `combiner` is not rolled back.
+- If `collectArguments`'s filter throws, `target` does not run yet.
+- `permuteArguments` can alter side-effect semantics when `target` receives arguments in a different order.
+- `insertArguments` can retain references to mutable or privileged objects long-term.
 
-Khi dùng cho database, file, network hoặc tài nguyên có side effect, một chain MethodHandle **không cung cấp atomic transaction**. Phải quản lý transaction/cleanup/retry/idempotency ở application layer.
+When interacting with databases, files, networks, or stateful resources, a `MethodHandle` chain **provides no atomic transaction**. Manage transactions, cleanup, retries, and idempotency at the application layer.
 
-## 40. Thread safety, quyền truy cập và hiệu năng
+## 40. Thread Safety, Access Control, and Performance
 
-Một `MethodHandle` có thể được tái sử dụng từ nhiều threads, nhưng các methods/receiver/filters được gọi **không tự thread-safe**. Nếu bind mutable object, counter hoặc service có shared state, cần synchronization, immutable configuration hoặc thread confinement.
+A `MethodHandle` can be reused across multiple threads, yet the underlying methods, receivers, and filters **are not automatically thread-safe**. When binding mutable objects, counters, or stateful services, use synchronization, immutable configuration, or thread confinement.
 
-Về bảo mật:
-- Lookup tuân quyền caller, module boundaries.
-- Không sử dụng reflection/Unsafe để truy cập private JDK internals.
-- Không nhận tên class/method tùy ý từ user rồi tạo privileged handle.
-- Binding một object có quyền cao vào handle rồi chia sẻ handle có thể làm lộ capability.
-- `WrongMethodTypeException` là type check, **không phải authorization check**.
+On security:
+- Lookup enforces caller privileges and module boundaries.
+- Never use reflection or `Unsafe` to reach private JDK internals.
+- Never take arbitrary class/method names from users to construct privileged handles.
+- Binding a privileged object into a handle and sharing that handle can leak capabilities.
+- `WrongMethodTypeException` is a type check, **not an authorization check**.
 
-Về hiệu năng:
-- JIT có thể optimize/inlining, nhưng không bảo đảm mọi chain nhanh hơn direct call hoặc lambda.
-- Đừng tạo lại lookup/handles mỗi request nếu pipeline ổn định.
-- Đo throughput/latency bằng benchmark có warm-up như JMH, không dùng một lần `System.nanoTime()`.
-- `invokeWithArguments` có thể có overhead boxing/array conversions.
-- Với code nghiệp vụ tĩnh đơn giản, một method Java/lambda thường dễ đọc và bảo trì hơn.
+On performance:
+- The JIT can optimize and inline, though not every chain is guaranteed faster than direct calls or lambdas.
+- Avoid rebuilding lookups/handles on every request when a pipeline is stable.
+- Measure throughput/latency with warmed-up benchmarks such as JMH, not a single `System.nanoTime()`.
+- `invokeWithArguments` can incur boxing and array-conversion overhead.
+- For simple static business logic, a regular Java method or lambda is usually clearer and easier to maintain.
 
-## 41. Ma trận kiểm thử 16 chương trình
+## 41. Test Matrix of All 16 Programs
 
-| Chương trình | Điều đã kiểm | Kết quả |
+| Program | What was verified | Result |
 | --- | --- | --- |
-| `FilterPipelineDemo` | filter input/output | `(String)String`, value=49 |
-| `InsertDropDemo` | bind và ignore arguments | `(long,int)String`, ID:42! |
+| `FilterPipelineDemo` | input/output filters | `(String)String`, value=49 |
+| `InsertDropDemo` | bind and ignore arguments | `(long,int)String`, ID:42! |
 | `PermuteArgumentsDemo` | reorder, duplicate, skip | B\|A, X\|X, P\|Q |
-| `GuardWithTestDemo` | if/else bằng predicate | 4:even, 5:odd |
+| `GuardWithTestDemo` | predicate if/else | 4:even, 5:odd |
 | `CatchExceptionDemo` | exception handler | normal 4, divide zero -1 |
-| `FoldArgumentsDemo` | tính trước và tái sử dụng input | result 19 |
+| `FoldArgumentsDemo` | precompute and reuse inputs | result 19 |
 | `CollectArgumentsDemo` | multi-argument filter | [A-B]! |
-| `SpreadCollectDemo` | array-vs-positions | A-B-C, [X,Y,Z] |
+| `SpreadCollectDemo` | array vs positional args | A-B-C, [X,Y,Z] |
 | `AsTypeDemo` | boxing/unboxing/widening | value 12, invalid rejected |
 | `InvokeExactTypesDemo` | exact call-site signature | correct 4, wrong exception |
 | `ConstantIdentityDemo` | constant/identity/empty | READY/9/READY/0 |
 | `ComposedPipelineDemo` | guard/filter/catch | ok/negative/invalid |
 | `BindToDemo` | virtual receiver binding | Hi, Java |
 | `CountedLoopDemo` | counted loop state | sum4 10, sum0 0 |
-| `TryFinallyDemo` | cleanup normal/error | cleanup2, exception rethrown |
+| `TryFinallyDemo` | normal/error cleanup | cleanup2, exception rethrown |
 | `ExplicitCastDemo` | explicit narrowing | int 130→-126 |
 
-Các classes độc lập trên đã được kiểm thử bằng `javac --release 17 -encoding UTF-8` và chạy thành công; stdout ghi trong từng ví dụ là output thực đã xác minh. Ví dụ dùng public Java SE 17 APIs, không cần thư viện bên ngoài, server hay kết nối mạng.
+All 16 standalone classes above were tested with `javac --release 17 -encoding UTF-8` and ran cleanly; stdout shown for each example is verified actual output. Examples use public Java SE 17 APIs without external libraries, servers, or network calls.
 
-**Không assert:** runtime method-handle performance cố định, thread scheduling, internal JVM implementation details, một conversion được phép sẽ luôn đúng về nghiệp vụ.
+**Do not assert:** fixed method-handle runtime speed, thread scheduling order, internal JVM implementation details, or that a type-valid conversion is automatically business-valid.
 
-**Nên assert:** `handle.type()`, kết quả happy path, đúng exception type, cleanup, overload/arity và bản chất side effects.
+**Do assert:** `handle.type()`, happy-path outputs, exact exception types, cleanup execution, overload/arity behavior, and intended side effects.
 
-## 42. Những lỗi phổ biến
+## 42. Common Mistakes
 
-1. Nghĩ `MethodHandle` giống hệt `java.lang.reflect.Method`.
-2. Không kiểm type sau khi filter/insert/permute.
-3. Bỏ return cast trong `invokeExact`.
-4. Dùng `invokeExact` như `invoke` rồi mong tự boxing.
-5. Mong `asType` parse String thành số.
-6. Dùng `explicitCastArguments` và bỏ qua overflow.
-7. Chọn sai vị trí sau khi insertArguments đã làm giảm arity.
-8. Hiểu `dropArguments` là xóa một tham số gốc.
-9. Hiểu `permuteArguments` reorder từ target thay vì newType.
-10. Nghĩ `permuteArguments` tự ép kiểu.
-11. Truyền filter không unary vào `filterArguments`.
-12. Cho guard predicate trả String thay vì boolean.
-13. Hai guard branches khác MethodType.
-14. Nghĩ guard fallback chạy khi target throw.
-15. Handler của catchException khác return type target.
-16. Bắt Throwable quá rộng và che lỗi quan trọng.
-17. Cho rằng `tryFinally` recover exception.
-18. Cleanup ném lỗi mới che lỗi gốc.
-19. Nhầm `collectArguments` với `asCollector`.
-20. Nhầm `foldArguments` với filterArguments.
-21. Sai array type/count của asSpreader/asCollector.
-22. Nghĩ bindTo áp dụng cho mọi tham số primitive.
-23. Giữ mutable bound object không có thread-safety policy.
-24. Dùng lookup để vượt private/module access.
-25. Kỳ vọng một MethodHandle có quyền cao an toàn khi chia sẻ tùy ý.
-26. Dựng lại chain ở mỗi lần gọi và bỏ qua chi phí setup.
-27. Benchmark không warm-up hoặc không có control group.
-28. Dùng MethodHandles cho code tĩnh đơn giản làm mất readability.
-29. Bỏ qua exception path khi kết hợp parser/guard/fallback.
-30. Dùng type compatibility làm thay business validation.
-31. Bỏ transaction policy khi target có side effects.
-32. Nhầm method handles tạo từ Java 9+ là feature đã có ở Java 7.
-33. Lạm dụng invokeWithArguments trong hot loop.
-34. Dùng unchecked casts che code bug.
-35. Không test module/classloader access khi deploy.
+1. Assuming `MethodHandle` is identical to `java.lang.reflect.Method`.
+2. Failing to check `type()` after filter/insert/permute.
+3. Omitting the return cast in `invokeExact`.
+4. Using `invokeExact` like `invoke` expecting automatic boxing.
+5. Expecting `asType` to parse `String` into numbers.
+6. Using `explicitCastArguments` and ignoring overflow.
+7. Using stale parameter indices after `insertArguments` reduces arity.
+8. Assuming `dropArguments` removes an original parameter.
+9. Assuming `permuteArguments` reorders from target rather than `newType`.
+10. Assuming `permuteArguments` converts types automatically.
+11. Passing non-unary filters to `filterArguments`.
+12. Having a guard predicate return `String` instead of `boolean`.
+13. Giving two guard branches different `MethodType`s.
+14. Assuming guard fallback runs when `target` throws.
+15. Giving `catchException` handler a different return type from `target`.
+16. Catching `Throwable` broadly and masking critical errors.
+17. Assuming `tryFinally` recovers from exceptions.
+18. Letting cleanup throw a new exception that masks the original error.
+19. Confusing `collectArguments` with `asCollector`.
+20. Confusing `foldArguments` with `filterArguments`.
+21. Passing wrong array type/count to `asSpreader`/`asCollector`.
+22. Assuming `bindTo` works on primitive parameters.
+23. Holding a mutable bound object without a thread-safety policy.
+24. Using lookup to bypass private or module access.
+25. Assuming a high-privilege `MethodHandle` is safe to share freely.
+26. Rebuilding chains on every call, ignoring setup overhead.
+27. Benchmarking without warm-up or control groups.
+28. Using `MethodHandles` for simple static code, hurting readability.
+29. Neglecting exception paths when composing parsers, guards, and fallbacks.
+30. Substituting type compatibility for business validation.
+31. Ignoring transaction policies when targets have side effects.
+32. Mistaking Java 9+ method-handle combinators for original Java 7 features.
+33. Overusing `invokeWithArguments` in hot loops.
+34. Using unchecked casts to hide code bugs.
+35. Failing to test module/classloader access in deployment environments.
 
-## 43. Bài tập có đáp án
+## 43. Exercises with Answers
 
-**1.** `MethodType` lưu điều gì? **Return type và danh sách parameter types theo thứ tự**.
+**1.** What does `MethodType` store? **Return type and ordered list of parameter types**.
 
-**2.** `filterArguments` khác `filterReturnValue`? **Lọc input trước target và output sau target**.
+**2.** How does `filterArguments` differ from `filterReturnValue`? **Filters inputs before target vs output after target**.
 
-**3.** `(int)int` lọc bằng `(String)int` thành type gì? **`(String)int`**.
+**3.** Filtering `(int)int` with `(String)int` yields what type? **`(String)int`**.
 
-**4.** Thêm filter `(int)String` cho kết quả thành type gì? **`(String)String`**.
+**4.** Adding an output filter `(int)String` yields what type? **`(String)String`**.
 
-**5.** `insertArguments` làm gì? **Bind giá trị vào vị trí, giảm parameters bên ngoài**.
+**5.** What does `insertArguments` do? **Binds values at positions, reducing external parameters**.
 
-**6.** `dropArguments` có làm target nhận thêm dữ liệu không? **Không; adapter nhận rồi bỏ qua**.
+**6.** Does `dropArguments` pass extra data to `target`? **No; the adapter accepts and ignores them**.
 
-**7.** reorder `[1,0]`? **Đảo hai input positions**.
+**7.** What does reorder `[1,0]` do? **Swaps two input positions**.
 
-**8.** reorder `[0,0]`? **Nhân bản cùng input reference vào hai positions**.
+**8.** What does reorder `[0,0]` do? **Duplicates the same input reference into two positions**.
 
-**9.** `guardWithTest` test trả kiểu nào? **boolean**.
+**9.** What type must `guardWithTest`'s test return? **boolean**.
 
-**10.** Guard target/fallback cần có type ra sao? **Cùng MethodType**.
+**10.** How must guard target and fallback types relate? **Identical `MethodType`**.
 
-**11.** Target của guard throw thì fallback có chạy tự động không? **Không**.
+**11.** If a guard's target throws, does the fallback run automatically? **No**.
 
-**12.** `catchException` có thể bắt một exception class cụ thể không? **Có**.
+**12.** Can `catchException` catch a specific exception class? **Yes**.
 
-**13.** Handler catchException phải trả gì? **Cùng return type với target**.
+**13.** What must `catchException`'s handler return? **Same return type as `target`**.
 
-**14.** `foldArguments` có thể truyền lại original inputs vào target không? **Có**.
+**14.** Can `foldArguments` still pass original inputs to `target`? **Yes**.
 
-**15.** `collectArguments` dùng khi nào? **Nhiều inputs thành một argument cho target**.
+**15.** When is `collectArguments` used? **Multiple inputs combined into one argument for `target`**.
 
-**16.** `asCollector` khác collectArguments? **Gom positional arguments thành array**.
+**16.** How does `asCollector` differ from `collectArguments`? **Packs positional arguments into an array**.
 
-**17.** `asSpreader` biến ba Strings thành input kiểu gì? **String[]**.
+**17.** `asSpreader` turns three `String`s into what input type? **String[]**.
 
-**18.** `asType` có làm Integer→int→long được không? **Có, conversions phù hợp**.
+**18.** Can `asType` perform `Integer→int→long`? **Yes, permitted conversions**.
 
-**19.** `asType` có String→int kiểu parse số không? **Không**.
+**19.** Does `asType` perform `String→int` numeric parsing? **No**.
 
-**20.** `invokeExact` yêu cầu return type đúng không? **Có**.
+**20.** Does `invokeExact` require matching return type? **Yes**.
 
-**21.** WrongMethodTypeException là lỗi quyền truy cập hay type? **Type mismatch**.
+**21.** Is `WrongMethodTypeException` an access error or a type error? **Type mismatch**.
 
-**22.** `identity(int.class).invokeExact(9)` trả? **9**.
+**22.** What does `identity(int.class).invokeExact(9)` return? **9**.
 
-**23.** `constant(String.class,"READY")` cần mấy tham số? **Không có**.
+**23.** How many parameters does `constant(String.class,"READY")` take? **None**.
 
-**24.** `empty(methodType(int.class))` trả gì? **0**.
+**24.** What does `empty(methodType(int.class))` return? **0**.
 
-**25.** `bindTo` trên String.concat bind thành phần gì? **Receiver reference đầu tiên**.
+**25.** What does `bindTo` on `String.concat` bind? **The leading reference receiver**.
 
-**26.** `countedLoop` sum 1..4 là bao nhiêu? **10**.
+**26.** What is `countedLoop` sum for `1..4`? **10**.
 
-**27.** `tryFinally` có chạy cleanup khi target throw không? **Có**.
+**27.** Does `tryFinally` run cleanup when `target` throws? **Yes**.
 
-**28.** Cleanup return bình thường khi target throw có biến lỗi thành success không? **Không**.
+**28.** Does a normal return from cleanup when `target` throws convert failure to success? **No**.
 
-**29.** `explicitCastArguments` int130→byte→int ra? **-126**.
+**29.** What does `explicitCastArguments` `int 130→byte→int` yield? **-126**.
 
-**30.** MethodHandles có sửa bytecode method gốc không? **Không**.
+**30.** Does `MethodHandles` modify the original method's bytecode? **No**.
 
-**31.** `lookup.findStatic` type sai có thể ném gì? **NoSuchMethodException**.
+**31.** What can `lookup.findStatic` throw on wrong type? **NoSuchMethodException**.
 
-**32.** `lookup()` có quyền mọi private class không? **Không**.
+**32.** Does `lookup()` grant access to all private classes? **No**.
 
-**33.** MethodHandle có tự bảo đảm thread safety cho target không? **Không**.
+**33.** Does `MethodHandle` automatically guarantee thread safety for its target? **No**.
 
-**34.** MethodHandles có luôn nhanh hơn direct Java method không? **Không có bảo đảm**.
+**34.** Are `MethodHandles` always faster than direct Java methods? **No guarantee**.
 
-**35.** Khi muốn catch cả parser và target exceptions nên đặt catch ở ngoài hay trong filter? **Bọc ngoài toàn bộ chain**.
+**35.** To catch exceptions from both parser and target, should catch wrap outside or inside the filter? **Wrap outside the entire chain**.
 
-**36.** `countedLoop` và `tryFinally` là API Java 7 gốc? **Không, bổ sung Java 9, hiện có trên Java 17**.
+**36.** Were `countedLoop` and `tryFinally` original Java 7 APIs? **No, added in Java 9, available in Java 17**.
 
-**37.** Khi nào nên dùng các combinators? **Runtime composition/type adaptation thực sự cần, không chỉ để thay method Java thông thường**.
+**37.** When should you use combinators? **When runtime composition/type adaptation is genuinely needed, not just to replace ordinary Java methods**.
 
-## 44. Checklist production và Java 17
+## 44. Production and Java 17 Checklist
 
-- [ ] Chọn target và `MethodType` chính xác.
-- [ ] `Lookup` có quyền hợp lệ; không mở private JDK internals trái policy.
-- [ ] Viết type trước/sau mỗi combinator.
-- [ ] `filterArguments` unary filter có type phù hợp.
-- [ ] `filterReturnValue` nhận đúng output target.
-- [ ] `insertArguments` dùng vị trí trên **type hiện tại**.
-- [ ] `dropArguments` chỉ dùng khi muốn bỏ qua incoming values.
-- [ ] `permuteArguments` index/type hợp lệ, test semantic reorder.
-- [ ] `guardWithTest` predicate boolean, branches cùng type.
-- [ ] `catchException` chỉ bắt nhóm lỗi được policy cho phép.
-- [ ] `foldArguments`/`collectArguments` không nhầm layout.
-- [ ] `asCollector/asSpreader` có array/count đúng.
-- [ ] `asType` conversion hợp lệ, không tự parse String.
-- [ ] `explicitCastArguments` kiểm data loss.
-- [ ] `invokeExact` khớp argument/return types của call site.
-- [ ] `tryFinally` cleanup đúng signature và không che lỗi gốc.
-- [ ] `countedLoop` có input/loop types và count rõ.
-- [ ] Target/receiver/filters có thread-safety/ownership policy.
-- [ ] Không cấp privileged handles cho callers không tin cậy.
-- [ ] Không dùng MethodHandle thay authentication/business validation.
-- [ ] Unit tests chạy happy path, wrong type, exceptions, boundaries.
-- [ ] Benchmark thật nếu performance là lý do chọn approach.
-- [ ] Không lạm dụng generic invokeWithArguments ở hot path.
-- [ ] Code biên dịch và chạy trên Java 17+.
-- [ ] Không gọi APIs legacy hoặc JDK internal hacks.
+- [ ] Choose target and exact `MethodType`.
+- [ ] Ensure `Lookup` has valid access; never open private JDK internals against policy.
+- [ ] Record types before and after every combinator.
+- [ ] Ensure `filterArguments` unary filters have matching types.
+- [ ] Ensure `filterReturnValue` accepts the exact target output.
+- [ ] Use positions relative to the **current type** in `insertArguments`.
+- [ ] Use `dropArguments` only to accept and ignore incoming values.
+- [ ] Validate indices/types in `permuteArguments`, and test semantic reorderings.
+- [ ] Ensure `guardWithTest` predicate returns `boolean` and branches share identical types.
+- [ ] Ensure `catchException` catches only policy-approved exception groups.
+- [ ] Avoid mixing up `foldArguments` and `collectArguments` layouts.
+- [ ] Supply exact array type/count for `asCollector`/`asSpreader`.
+- [ ] Keep `asType` to valid conversions; never expect `String` parsing.
+- [ ] Audit `explicitCastArguments` for data loss.
+- [ ] Match argument and return types at `invokeExact` call sites.
+- [ ] Ensure `tryFinally` cleanup has exact signature and never masks root causes.
+- [ ] Confirm `countedLoop` input/loop types and iteration count.
+- [ ] Enforce thread safety and ownership for target/receiver/filters.
+- [ ] Never hand privileged handles to untrusted callers.
+- [ ] Never substitute `MethodHandle` for authentication or business validation.
+- [ ] Write unit tests for happy paths, wrong types, exceptions, and boundary values.
+- [ ] Run real benchmarks if performance motivated the choice.
+- [ ] Avoid overusing `invokeWithArguments` on hot paths.
+- [ ] Compile and run on Java 17+.
+- [ ] Avoid legacy APIs or JDK internal hacks.
 
-## 45. Tài liệu tham khảo Java SE 17
+## 45. Java SE 17 References
 
 - [`MethodHandle`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type`, `invoke`, `invokeExact`, `asType`, `asCollector`, `asSpreader`, `bindTo`.
 - [`MethodHandles`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.html): `filterArguments`, `filterReturnValue`, `insertArguments`, `dropArguments`, `permuteArguments`, `guardWithTest`, `catchException`, `foldArguments`, `collectArguments`, `countedLoop`, `tryFinally`, `explicitCastArguments`.
-- [`MethodType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodType.html): exact method signature.
+- [`MethodType`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodType.html): exact method signatures.
 - [`MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, access rights.
-- [`WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): type adaptation/invocation errors.
-- [`Throwable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): exception propagation và cleanup.
+- [`WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): type adaptation and invocation errors.
+- [`Throwable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): exception propagation and cleanup.
 
-**Tổng kết:** Sức mạnh của `MethodHandles` là **lắp ghép hành vi có kiểu**: biến đổi đầu vào/đầu ra, chọn nhánh, bắt lỗi, đặt tham số cố định, đổi thứ tự, truyền arrays và tạo control flow mà không sửa method gốc. Hãy theo dõi `MethodType` tại mỗi bước và hiểu ranh giới giữa conversion hợp lệ, lỗi kiểu, exception nghiệp vụ, quyền lookup và side effects. Các combinators là công cụ rất hữu ích cho runtime adapters/frameworks, không phải lý do để thay mọi phương thức Java thông thường.
+**Summary:** The strength of `MethodHandles` lies in **typed behavior composition**: transforming inputs and outputs, branching, catching errors, fixing parameters, reordering arguments, adapting arrays, and constructing control flow without modifying original methods. Track `MethodType` at every step and understand the boundaries between valid conversions, type errors, business exceptions, lookup privileges, and side effects. Combinators are powerful tools for runtime adapters and frameworks, not a reason to replace ordinary Java methods.

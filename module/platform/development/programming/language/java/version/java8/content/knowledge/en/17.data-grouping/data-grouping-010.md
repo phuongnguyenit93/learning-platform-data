@@ -1,35 +1,35 @@
-# Kiểm thử khóa, null và dữ liệu trùng lặp khi phân nhóm Java Stream
+# Testing keys, nulls, and duplicate data when grouping Java Streams
 
-`Collectors.groupingBy(...)` là công cụ phân nhóm dữ liệu còn được hỗ trợ trong Java hiện hành. Khi áp dụng vào ứng dụng thực tế, ba nhóm lỗi dễ lọt qua bài kiểm tra đơn giản nhất là **khóa phân nhóm không đúng**, **giá trị null chưa được xử lý** và **dữ liệu bị trùng**. Bài này tập trung vào việc **thiết kế ca kiểm thử và xác minh kết quả** của pipeline phân nhóm, thay vì chỉ viết một lời gọi `groupingBy` chạy được với dữ liệu đẹp.
+`Collectors.groupingBy(...)` remains a supported data-grouping tool in current Java. In real-world applications, three defect categories easily slip past naive tests: **wrong grouping keys**, **unhandled nulls**, and **duplicate data**. This lesson focuses on **designing test cases and verifying outcomes** of a grouping pipeline, rather than merely writing a `groupingBy` call that works on clean data.
 
-Mục tiêu sau bài:
+After this lesson, you can:
 
-1. Phân biệt phần tử nguồn, khóa do classifier sinh ra và danh sách phần tử của mỗi nhóm.
-2. Kiểm thử cách khóa được chuẩn hóa, trường hợp hai bản ghi thuộc cùng nhóm và trường hợp hai khóa có vẻ giống nhau nhưng thực chất khác nhau.
-3. Chủ động xác định chính sách cho **phần tử null** và **khóa null**, rồi kiểm tra cả nhánh lỗi lẫn nhánh xử lý hợp lệ.
-4. Phân biệt **trùng khóa nhóm**, **trùng ID nghiệp vụ** và **trùng toàn bộ bản ghi**; lựa chọn giữ, gộp, loại hay từ chối dữ liệu trùng theo yêu cầu.
-5. Viết những phép kiểm không phụ thuộc vào thứ tự của `HashMap` hoặc chi tiết triển khai không được API bảo đảm.
+1. Distinguish source elements, keys produced by the classifier, and each group's element list.
+2. Test how keys are normalized, cases where two records belong together, and cases where two seemingly similar keys are actually distinct.
+3. Explicitly define policies for **null elements** and **null keys**, then test both error paths and valid handling paths.
+4. Distinguish **duplicate group keys**, **duplicate business IDs**, and **duplicate entire records**; choose to keep, merge, deduplicate, or reject duplicates per requirements.
+5. Write checks that do not rely on `HashMap` ordering or implementation details unguaranteed by the API.
 
-## 1. Nắm đúng hợp đồng phân nhóm
+## 1. Understanding the grouping contract accurately
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~java
 Map<String, List<Order>> byCategory = orders.stream()
         .collect(Collectors.groupingBy(order -> order.category));
 ~~~
 
-Đây là **mảnh mã minh họa**, giả sử đã khai báo `Order`, `orders` và các import tương ứng. Hàm `order -> order.category` được gọi là **classifier**. Nó biến một `Order` thành một khóa `String`; các phần tử có khóa bằng nhau được đặt trong cùng danh sách. `groupingBy(classifier)` tương đương về ý nghĩa với `groupingBy(classifier, toList())`.
+This is an **illustrative code snippet**, assuming `Order`, `orders`, and imports are declared. The function `order -> order.category` is called the **classifier**. It maps an `Order` to a `String` key; elements with equal keys are placed in the same list. `groupingBy(classifier)` is semantically equivalent to `groupingBy(classifier, toList())`.
 
-Ba yếu tố cần tách biệt khi kiểm thử:
+Three things to separate when testing:
 
-- **Giá trị phần tử:** một object `Order`. Object này có thể chứa các trường null, hoặc chính object có thể là null trong nguồn.
-- **Khóa phân nhóm:** kết quả từ classifier, ví dụ `"north"`. Đây là khóa của `Map`, và trong `groupingBy` hiện hành, classifier trả `null` sẽ gây `NullPointerException`.
-- **Kết quả downstream:** với `toList()` là danh sách các bản ghi thuộc nhóm; với `counting()` là số phần tử của nhóm; với `summingInt(...)` là tổng của một trường.
+- **Element value:** an `Order` object. This object may contain null fields, or the object itself may be null in the source.
+- **Grouping key:** the output of the classifier, e.g., `"north"`. This is the `Map` key, and in current `groupingBy`, a classifier returning `null` causes `NullPointerException`.
+- **Downstream result:** with `toList()`, the list of records in the group; with `counting()`, the element count in the group; with `summingInt(...)`, the sum of a field.
 
-`groupingBy` mặc định tạo một `Map` nhưng **không bảo đảm loại Map cụ thể, thứ tự duyệt khóa, khả năng sửa đổi hay an toàn luồng**. Vì thế một bài test đúng nên so sánh **tập khóa, số lượng, nội dung và các phép tổng hợp**, thay vì cố định chuỗi `Map.toString()` từ một `HashMap` bất kỳ.
+Default `groupingBy` creates a `Map` but **does not guarantee a concrete Map type, key iteration order, mutability, or thread safety**. Therefore a proper test should assert **key sets, counts, contents, and aggregations**, rather than hardcoding a `Map.toString()` string from an arbitrary `HashMap`.
 
-Khi cần thứ tự khóa xác định để hiển thị hoặc làm ví dụ, sử dụng overload nhận `mapFactory`:
+When deterministic key order is needed for display or examples, use the overload taking `mapFactory`:
 
 ~~~java
 Map<String, List<Order>> groups = orders.stream()
@@ -40,34 +40,34 @@ Map<String, List<Order>> groups = orders.stream()
         ));
 ~~~
 
-Đây cũng là mảnh mã minh họa phụ thuộc vào `Order` và `orders`. `TreeMap::new` sắp khóa theo thứ tự tự nhiên của `String`. Việc chọn Map có thứ tự **không tự sửa lỗi khóa hoặc dữ liệu trùng**.
+This is also an illustrative snippet depending on `Order` and `orders`. `TreeMap::new` sorts keys in the natural order of `String`. Choosing an ordered `Map` **does not fix bad keys or duplicate data**.
 
-## 2. Ma trận kiểm thử tối thiểu
+## 2. Minimum test matrix
 
-| Trường hợp | Dữ liệu đầu vào | Điều cần kiểm tra |
+| Case | Input data | What to verify |
 |---|---|---|
-| Nguồn rỗng | Không có phần tử | Kết quả `groupingBy` là Map rỗng |
-| Một nhóm | Hai đơn hàng cùng vùng | Map chỉ có một khóa, nhóm chứa đủ hai đơn |
-| Nhiều nhóm | `north` và `south` | Mỗi phần tử thuộc đúng nhóm |
-| Khác chữ hoa/thường | `North`, `NORTH`, `north` | Có gộp hay tách tùy chính sách chuẩn hóa |
-| Khoảng trắng | `" North "` và `"north"` | Quy tắc trim/normalize áp dụng nhất quán |
-| Null ở khóa | `category == null` | Phải xử lý trước khi classifier trả null, hoặc chủ động kiểm tra exception |
-| Null ở phần tử | Danh sách có một `Order` null | Lọc, từ chối hoặc xử lý có chủ đích trước khi truy cập thuộc tính |
-| Khóa nhóm trùng | Nhiều đơn cùng category | `groupingBy(..., toList())` giữ nhiều phần tử trong cùng nhóm |
-| ID nghiệp vụ trùng | Hai đơn có cùng `id` | Kiểm tra chính sách giữ nguyên, gộp hoặc báo trùng |
-| Toàn bản ghi trùng | Cùng dữ liệu xuất hiện hai lần | Test có nhận diện đúng duplicate theo các trường nghiệp vụ không |
-| Khóa rỗng sau chuẩn hóa | `"   "` | Được gán nhóm thiếu hoặc bị từ chối rõ ràng |
-| Null trong thống kê | Bản ghi thiếu số lượng/giá | Không tự âm thầm cộng sai hoặc ném lỗi không rõ nguyên nhân |
+| Empty source | Zero elements | `groupingBy` result is an empty `Map` |
+| Single group | Two orders in same region | `Map` has one key; group contains both orders |
+| Multiple groups | `north` and `south` | Each element lands in the right group |
+| Letter case differences | `North`, `NORTH`, `north` | Merged or kept separate per normalization policy |
+| Whitespace | `" North "` and `"north"` | Trim/normalize rule applied consistently |
+| Null in key | `category == null` | Handled before classifier returns null, or exception explicitly verified |
+| Null element | List containing a null `Order` | Filtered, rejected, or handled intentionally before accessing fields |
+| Duplicate group keys | Multiple orders in same category | `groupingBy(..., toList())` keeps multiple elements in the same group |
+| Duplicate business ID | Two orders with the same `id` | Verify policy: keep as-is, merge, or flag duplicate |
+| Entire record duplicate | Identical data appears twice | Test detects duplicates accurately per business fields |
+| Blank key after normalization | `"   "` | Assigned to missing group or explicitly rejected |
+| Null in statistics | Record missing quantity/price | Does not silently mis-sum or throw unexplained errors |
 
-Ma trận trên là điểm xuất phát, **không phải một chính sách duy nhất cho mọi hệ thống**. Chẳng hạn dữ liệu sự kiện có thể cố ý lặp một ID để thể hiện các lượt phát sinh; ngược lại bảng đơn hàng chuẩn có thể yêu cầu ID duy nhất. Phải xác định quy tắc nghiệp vụ rồi mới khẳng định đầu ra mong đợi.
+The matrix above is a starting point, **not a single universal policy for all systems**. For instance, event streams may legitimately repeat an ID to represent multiple occurrences, whereas a standard orders table may require unique IDs. Define business rules first before asserting expected outputs.
 
-## 3. Kiểm thử khóa phân nhóm: so sánh, chuẩn hóa và va chạm
+## 3. Testing grouping keys: comparison, normalization, and collisions
 
-### 3.1. Hai chuỗi khác ký tự là hai khóa khác nhau
+### 3.1. Two strings with different characters are two distinct keys
 
-Nếu classifier trả trực tiếp `category` và không chuẩn hóa, `"North"`, `"north"` và `" North "` là ba khóa `String` khác nhau theo `String.equals`. `Map` không tự hiểu rằng chúng cùng một vùng.
+If the classifier returns `category` directly without normalization, `"North"`, `"north"`, and `" North "` are three distinct `String` keys under `String.equals`. `Map` does not automatically know they mean the same region.
 
-Khi yêu cầu nghiệp vụ coi chúng là cùng một nhóm, hãy thiết kế **một hàm sinh khóa duy nhất**:
+When business rules treat them as the same group, design **a single key-generation function**:
 
 ~~~java
 static String categoryKey(Order order) {
@@ -79,76 +79,76 @@ static String categoryKey(Order order) {
 }
 ~~~
 
-Đây là phương thức minh họa, cần một lớp `Order` có trường `category` và import `java.util.Locale`. Hàm này chọn chính sách: null hoặc chuỗi chỉ có khoảng trắng đưa vào nhóm `"<unknown>"`; còn chữ thường/chữ hoa được gộp sau `trim` và `toLowerCase(Locale.ROOT)`.
+This is an illustrative method requiring an `Order` class with a `category` field and importing `java.util.Locale`. It implements this policy: null or whitespace-only strings go to `"<unknown>"`; lowercase/uppercase variants merge after `trim` and `toLowerCase(Locale.ROOT)`.
 
-**Điều cần kiểm tra:**
+**What to test:**
 
-- `" North "` và `"NORTH"` cùng sinh khóa `"north"`.
-- `"South"` sinh khóa `"south"`, **không bị gộp vào `"north"`**.
-- Null và chuỗi trắng được đưa về `"<unknown>"`, không tạo khóa null.
-- Nếu giá trị thực có thể đúng bằng `"<unknown>"`, nó sẽ va chạm với nhóm thiếu. Trong sản phẩm thật nên dùng một **enum/kiểu khóa riêng**, hoặc một nhãn đặc biệt được hệ thống đặt trước và cấm người dùng nhập.
+- `" North "` and `"NORTH"` both produce key `"north"`.
+- `"South"` produces key `"south"`, **and does not merge into `"north"`**.
+- Null and whitespace-only strings normalize to `"<unknown>"`, without producing a null key.
+- If real data could literally equal `"<unknown>"`, it will collide with the missing group. In production systems, use a **dedicated enum/key type**, or a reserved marker disallowed from user input.
 
-`trim()` chỉ giải quyết cách xử lý khoảng trắng theo quy tắc của phương thức đó; nó không phải bộ chuẩn hóa Unicode đầy đủ. `String.strip()` từ Java 11 xử lý khoảng trắng theo Unicode tốt hơn trong nhiều trường hợp và vẫn là API hiện hành. Chọn quy tắc đúng loại dữ liệu và kiểm thử cả ký tự dấu/Unicode nếu ứng dụng hỗ trợ. Với mã định danh có yêu cầu bảo toàn chữ hoa, **không tự động lowercase**; quy tắc trên chỉ là ví dụ cho tên vùng có so sánh không phân biệt chữ hoa.
+`trim()` only handles whitespace per that method's definition; it is not a full Unicode normalizer. `String.strip()` (since Java 11) handles Unicode whitespace better in many cases and remains a current API. Choose rules fitting your data types and test diacritics/Unicode characters if supported. For identifiers where letter case is significant, **do not lowercase automatically**; the rule above is only an example for case-insensitive region names.
 
-### 3.2. Khóa nhóm không đồng nhất với ID đơn hàng
+### 3.2. Group keys are not identical to order IDs
 
-Đơn `A-01` và `A-02` có thể cùng vùng `north` và phải nằm trong **cùng một nhóm**, dù ID khác nhau. Ngược lại, hai dòng cùng ID `A-02` có thể là bản ghi bị nhập lặp; `groupingBy(categoryKey)` vẫn đặt **cả hai dòng vào danh sách**, vì Collector mặc định không loại trùng.
+Orders `A-01` and `A-02` can share region `north` and must belong to **the same group**, despite differing IDs. Conversely, two rows with the same ID `A-02` might be a double-entered record; `groupingBy(categoryKey)` still puts **both rows into the list**, because the default collector does not deduplicate.
 
-Hãy đặt các assert khác nhau cho:
+Write separate assertions for:
 
-- Số lượng **khóa nhóm**: `grouped.keySet().size()`.
-- Số lượng **bản ghi trong nhóm**: `grouped.get("north").size()`.
-- Số lượng **ID phân biệt**: `stream.map(order -> order.id).distinct().count()`.
-- Số lần một ID xuất hiện: lọc `order.id.equals(id)` rồi đếm.
+- Number of **group keys**: `grouped.keySet().size()`.
+- Number of **records in a group**: `grouped.get("north").size()`.
+- Number of **distinct IDs**: `stream.map(order -> order.id).distinct().count()`.
+- Occurrence count of a specific ID: filter `order.id.equals(id)` and count.
 
-Chỉ kiểm tra `Map.size()` sẽ không phát hiện mất hoặc nhân đôi bản ghi trong một nhóm.
+Checking only `Map.size()` misses dropped or duplicated records within a group.
 
-## 4. Kiểm thử null: phần tử nguồn khác khóa classifier
+## 4. Testing nulls: source elements vs. classifier keys
 
-### 4.1. Null ở trường dùng làm khóa
+### 4.1. Null in the field used as key
 
-Đoạn dưới đây cố tình tạo khóa null:
+The snippet below intentionally produces a null key:
 
 ~~~java
 Stream.of(new Order("X-01", null, 1))
         .collect(Collectors.groupingBy(order -> order.category));
 ~~~
 
-Đây là **phản ví dụ chạy trong chương trình có lớp `Order` và import thích hợp**. Với JDK hiện hành, `Collectors.groupingBy` không chấp nhận kết quả classifier là null và ném `NullPointerException`. Điều đó vẫn đúng nếu `HashMap` có khả năng chứa khóa null: **khả năng của một loại Map không thay thế hợp đồng của Collector**.
+This is a **counterexample running in a program with `Order` and proper imports**. On current JDKs, `Collectors.groupingBy` rejects a null classifier result and throws `NullPointerException`. That remains true even though `HashMap` can hold null keys: **a Map implementation's capability does not override the Collector's contract**.
 
-Có ba chính sách hợp lệ tùy ứng dụng, và mỗi chính sách phải có test:
+Three valid policies exist depending on the application, and each must be tested:
 
-1. **Từ chối dữ liệu thiếu khóa:** kiểm tra điều kiện rồi ném lỗi dữ liệu rõ ràng trước khi phân nhóm.
-2. **Loại bản ghi thiếu khóa:** `filter(order -> order.category != null)`, nhưng chỉ khi nghiệp vụ cho phép bỏ dòng.
-3. **Gán nhóm thiếu riêng:** classifier trả một khóa không null như `"<unknown>"` hoặc một giá trị enum `UNKNOWN`.
+1. **Reject records missing a key:** validate and throw a clear data error before grouping.
+2. **Drop records missing a key:** `filter(order -> order.category != null)`, only if business rules permit dropping rows.
+3. **Assign a dedicated missing group:** classifier returns a non-null key such as `"<unknown>"` or an enum `UNKNOWN`.
 
-Không nên mặc định chính sách thứ hai vì bỏ dữ liệu có thể làm sai số lượng, doanh thu và thống kê.
+Do not default to the second policy, because dropping data can distort counts, revenue, and statistics.
 
-### 4.2. Null ở chính phần tử Stream
+### 4.2. Null as the Stream element itself
 
 ~~~java
 Stream.<Order>of((Order) null)
         .collect(Collectors.groupingBy(order -> order.category));
 ~~~
 
-Đoạn này gây `NullPointerException` **ngay khi lambda truy cập `order.category`**. Nó khác trường hợp object tồn tại nhưng field `category == null`. Muốn bỏ null element có chủ ý:
+This throws `NullPointerException` **as soon as the lambda accesses `order.category`**. It differs from an existing object whose `category == null`. To intentionally skip null elements:
 
 ~~~java
 stream.filter(Objects::nonNull)
         .collect(Collectors.groupingBy(GroupingTests::categoryKey));
 ~~~
 
-Đây là mẫu minh họa: cần `stream`, lớp `GroupingTests` và các import tương ứng. Nếu null element là lỗi nghiêm trọng, thay việc filter bằng bước kiểm tra dữ liệu và báo lỗi để không mất bản ghi âm thầm.
+This is an illustrative template requiring `stream`, `GroupingTests`, and appropriate imports. If null elements are a critical error, replace filtering with data validation and error reporting rather than silently losing records.
 
-**Hai test riêng** cho null field và null element giúp biết exception xuất phát từ quy tắc collector hay từ chính classifier. Không dựa vào chuỗi thông báo exception vì thông báo có thể thay đổi giữa các JDK; kiểm tra loại exception và điều kiện gây lỗi.
+**Two separate tests** for null field and null element tell you whether an exception came from the collector contract or from the classifier itself. Do not assert exact exception message strings, as messages can vary across JDKs; assert exception type and triggering condition.
 
-### 4.3. Null ở giá trị downstream
+### 4.3. Nulls in downstream values
 
-Ngay cả khi khóa không null, các trường khác trong phần tử có thể null. Ví dụ `Collectors.summingInt(order -> order.quantity)` có thể thất bại nếu `quantity` là `Integer` nullable và bị unbox. Hãy kiểm tra đầu vào, chọn cách xử lý thiếu dữ liệu (báo lỗi, bỏ, hay dùng giá trị mặc định có cơ sở), và viết test xác nhận tổng đúng. Đừng giả định `groupingBy` sẽ tự xử lý tất cả null trong object.
+Even when keys are non-null, other fields in elements can be null. For example, `Collectors.summingInt(order -> order.quantity)` can fail if `quantity` is a nullable `Integer` that gets unboxed. Validate inputs, choose how missing values are handled (error, skip, or justified default), and write tests confirming sums are accurate. Do not assume `groupingBy` automatically handles all nulls inside objects.
 
-## 5. Kiểm thử dữ liệu trùng lặp
+## 5. Testing duplicate data
 
-### 5.1. Trùng khóa nhóm là hành vi bình thường
+### 5.1. Duplicate group keys are normal behavior
 
 ~~~java
 Map<String, Long> counts = orders.stream()
@@ -158,20 +158,20 @@ Map<String, Long> counts = orders.stream()
         ));
 ~~~
 
-Mảnh mã dùng lại `Order` và `orders` ở ví dụ giả định, trong đó `Order::category` phải tồn tại như phương thức và trả khóa không null. `counting()` đếm **số phần tử đầu vào của nhóm**, không đếm số ID duy nhất. Hai bản ghi cùng khóa sẽ làm kết quả tăng thêm hai đơn vị.
+This snippet reuses `Order` and `orders` from the hypothetical example, where `Order::category` must exist as a method returning a non-null key. `counting()` counts **input elements in the group**, not unique IDs. Two records sharing a key increment the count by two.
 
-Nếu nguồn có hai đơn hàng cùng vùng, việc tạo hai phần tử trong danh sách là đúng. **Trùng khóa nhóm không phải lỗi** trừ khi yêu cầu nghiệp vụ nói rằng mỗi nhóm chỉ được có một giá trị.
+If the source has two orders in the same region, creating two elements in the list is right. **Duplicate group keys are not a bug** unless business rules require each group to have only one value.
 
-### 5.2. Trùng ID khi chuyển thành Map đơn trị
+### 5.2. Duplicate IDs when collecting into a single-valued Map
 
-`Collectors.toMap(keyMapper, valueMapper)` khác `groupingBy`: một khóa phải ánh xạ tới **một giá trị**. Nếu hai phần tử có khóa `String` bằng nhau theo `equals`, overload hai tham số của `toMap` ném `IllegalStateException`.
+`Collectors.toMap(keyMapper, valueMapper)` differs from `groupingBy`: each key must map to **a single value**. If two elements have `String` keys equal by `equals`, the two-argument overload of `toMap` throws `IllegalStateException`.
 
 ~~~java
 orders.stream()
         .collect(Collectors.toMap(order -> order.id, Function.identity()));
 ~~~
 
-Đoạn trên là ví dụ kiểm tra **phải ném exception nếu ID trùng**, không phải cách tạo Map an toàn khi dữ liệu có thể trùng. Có thể dùng overload ba tham số nếu bài toán cho phép một chính sách gộp rõ ràng:
+The snippet above tests that **an exception is thrown on duplicate IDs**, not a safe way to build a `Map` when data may contain duplicates. You can use the three-parameter overload if the domain allows a clear merge policy:
 
 ~~~java
 Map<String, Integer> unitsById = orders.stream()
@@ -182,11 +182,11 @@ Map<String, Integer> unitsById = orders.stream()
         ));
 ~~~
 
-Khi có hai dòng ID `A-02`, mỗi dòng `units=3`, kết quả cho khóa ấy là `6`. **Chỉ dùng gộp bằng phép cộng nếu hai dòng thể hiện hai giao dịch hợp lệ**. Nếu đó là một bản ghi bị gửi lại hai lần do retry, cộng `6` có thể làm sai kết quả nghiệp vụ; cần deduplicate theo event ID/khóa idempotency, hoặc phát hiện và từ chối dòng trùng theo chính sách.
+With two rows having ID `A-02` and `units=3` each, the result for that key is `6`. **Only merge by addition if both rows represent valid separate transactions.** If it is the same record submitted twice due to a retry, summing to `6` corrupts business totals; deduplicate by event ID/idempotency key, or detect and reject duplicate rows per policy.
 
-### 5.3. `distinct()` không biết ID nghiệp vụ
+### 5.3. `distinct()` does not know business IDs
 
-`Stream.distinct()` dùng `Object.equals(...)` để xác định phần tử bằng nhau, không tự hiểu thuộc tính `id`. Nếu lớp `Order` không override `equals/hashCode`, hai object có cùng ID vẫn có thể được coi là khác nhau:
+`Stream.distinct()` uses `Object.equals(...)` to determine element equality, without knowing about an `id` field. If `Order` does not override `equals/hashCode`, two objects with the same ID may still be treated as distinct:
 
 ~~~java
 long differentIds = orders.stream()
@@ -195,13 +195,13 @@ long differentIds = orders.stream()
         .count();
 ~~~
 
-Mảnh mã này đếm ID phân biệt vì nó gọi `distinct()` trên `String`, vốn có so sánh theo nội dung. Nhưng **lọc ID khác nhau rồi tạo lại object nào** là quyết định khác: nếu cần chọn “bản ghi mới nhất theo ID”, phải định nghĩa timestamp, chính sách thắng/thua và xử lý va chạm có thể kiểm thử.
+This snippet counts distinct IDs because it calls `distinct()` on `String`, which compares by content. However, **after deduplicating IDs, which object to keep** is a separate decision: if you need the "latest record per ID," define the timestamp, winner/loser policy, and testable collision handling.
 
-`Collectors.toSet()` cũng dùng `equals/hashCode` của các phần tử khi xác định trùng. Chuyển `List<Order>` thành `Set<Order>` không tự loại các object cùng ID nếu định nghĩa equality của lớp không phản ánh ID; thêm nữa, Set làm mất số lần một sự kiện xuất hiện.
+`Collectors.toSet()` also uses elements' `equals/hashCode` to detect duplicates. Converting `List<Order>` to `Set<Order>` does not automatically deduplicate objects sharing an ID if the class's equality does not reflect ID; moreover, a `Set` discards occurrence counts.
 
-## 6. Chương trình kiểm thử hoàn chỉnh, chạy được
+## 6. Complete, runnable test program
 
-Tạo file **`GroupingEdgeCasesTest.java`**. Chương trình không yêu cầu thư viện test ngoài JDK: tự dùng `check(...)` để ném `AssertionError` khi điều kiện sai và `expectThrows(...)` để xác minh exception. Chạy được trên JDK 17+ (các API trong chương trình đều có từ Java 8).
+Create the file **`GroupingEdgeCasesTest.java`**. The program requires no external test library beyond the JDK: it uses custom `check(...)` throwing `AssertionError` on failure and `expectThrows(...)` to verify exceptions. Runs on JDK 17+ (APIs used exist since Java 8).
 
 ~~~java
 import java.util.Arrays;
@@ -270,19 +270,19 @@ public class GroupingEdgeCasesTest {
                 null
         );
 
-        // 1. Object tồn tại nhưng classifier trả khóa null.
+        // 1. Existing object, but classifier returns null key.
         expectThrows(NullPointerException.class, () ->
                 Stream.of(new Entry("bad", null, 1))
                         .collect(Collectors.groupingBy(
                                 e -> e.category)));
 
-        // 2. Chính phần tử nguồn là null.
+        // 2. The source element itself is null.
         expectThrows(NullPointerException.class, () ->
                 Stream.<Entry>of((Entry) null)
                         .collect(Collectors.groupingBy(
                                 e -> e.category)));
 
-        // 3. Chính sách: lọc phần tử null, nhóm field thiếu.
+        // 3. Policy: filter null elements, group missing fields.
         Map<String, List<Entry>> groups = rows.stream()
                 .filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(
@@ -302,13 +302,13 @@ public class GroupingEdgeCasesTest {
         check(groups.get("south").size() == 1,
                 "South must contain one row");
 
-        // 4. ID lặp vẫn được giữ nguyên trong List của nhóm.
+        // 4. Repeated ID remains preserved in the group's List.
         check(groups.get("north").stream()
                         .filter(e -> e.id.equals("A-02"))
                         .count() == 2,
                 "Repeated ID must remain in group");
 
-        // 5. Đếm ID phân biệt theo String.equals().
+        // 5. Count distinct IDs by String.equals().
         long distinctIds = rows.stream()
                 .filter(Objects::nonNull)
                 .map(e -> e.id)
@@ -317,7 +317,7 @@ public class GroupingEdgeCasesTest {
 
         check(distinctIds == 5, "Expected five unique IDs");
 
-        // 6. toMap hai tham số phải báo trùng khóa ID.
+        // 6. Two-arg toMap must report duplicate ID keys.
         expectThrows(IllegalStateException.class, () ->
                 rows.stream()
                         .filter(Objects::nonNull)
@@ -326,7 +326,7 @@ public class GroupingEdgeCasesTest {
                                 Function.identity()
                         )));
 
-        // 7. Chỉ cộng khi chính sách nghiệp vụ cho phép.
+        // 7. Sum only when business policy permits.
         Map<String, Integer> unitsById = rows.stream()
                 .filter(Objects::nonNull)
                 .collect(Collectors.toMap(
@@ -349,7 +349,7 @@ public class GroupingEdgeCasesTest {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GroupingEdgeCasesTest.java
@@ -367,31 +367,31 @@ A-02 units: 6
 PASS: key, null and duplicate checks
 ~~~
 
-Nếu một `check` thất bại hoặc một `expectThrows` không nhận exception đúng loại, chương trình ném `AssertionError` và **không in dòng PASS cuối cùng**. `check` được viết riêng thay vì dùng toán tử `assert` của Java để tránh phụ thuộc vào cờ JVM `-ea`; vì mặc định Java có thể tắt `assert`. Trong bộ kiểm thử thực tế, chuyển từng trường hợp thành một test độc lập bằng JUnit Jupiter `@Test`, `assertEquals` và `assertThrows` để dễ định vị ca hỏng.
+If any `check` fails or `expectThrows` does not catch the right exception type, the program throws `AssertionError` and **does not print the final PASS line**. `check` is written explicitly rather than using Java's `assert` keyword to avoid depending on the JVM `-ea` flag, since Java disables `assert` by default. In a real test suite, convert each case into an independent JUnit Jupiter `@Test` using `assertEquals` and `assertThrows` to pinpoint failing cases easily.
 
-**Điều chương trình đã kiểm chứng:**
+**What the program verified:**
 
-- Null field dẫn đến null khóa trong classifier và null element đều được bắt thành hai lỗi độc lập.
-- Dữ liệu đầu vào có bảy vị trí, một vị trí là null. Sau `filter(Objects::nonNull)` còn **sáu bản ghi**.
-- `" North "`, `"north"`, `"NORTH"` cùng thuộc nhóm `north` với **ba bản ghi**; `null` và chuỗi toàn khoảng trắng vào nhóm `<unknown>` có **hai bản ghi**; `south` có một.
-- Hai lần xuất hiện ID `A-02` được giữ trong danh sách của nhóm; `distinct()` trên ID phân biệt cho **năm giá trị**.
-- `toMap` không có merge function từ chối ID trùng. Phiên bản có `Integer::sum` cho ID `A-02` kết quả **6** đúng theo chính sách minh họa.
+- A null field causing a null classifier key and a null element are both caught as two independent errors.
+- Input data has seven positions, one of which is null. After `filter(Objects::nonNull)`, **six records** remain.
+- `" North "`, `"north"`, `"NORTH"` belong to group `north` with **three records**; `null` and whitespace-only string go to `<unknown>` with **two records**; `south` has one.
+- Both occurrences of ID `A-02` are retained in the group's list; `distinct()` on IDs distinguishes **five values**.
+- `toMap` without a merge function rejects duplicate IDs. The version with `Integer::sum` gives **6** for ID `A-02` per the illustrative policy.
 
-Việc dùng `TreeMap` nhằm cố định thứ tự khi in `groups.keySet()`. Các kiểm tra đúng/sai chính dựa trên **tập khóa và số lượng**, không dựa vào thứ tự không được bảo đảm của Map mặc định.
+`TreeMap` is used to fix key order when printing `groups.keySet()`. The primary pass/fail assertions check **key sets and counts**, not the unguaranteed iteration order of a default `Map`.
 
-## 7. Thiết kế kiểm thử có giá trị lâu dài
+## 7. Designing tests with lasting value
 
-### 7.1. Kiểm tra bất biến thay vì chuỗi hiển thị
+### 7.1. Assert invariants instead of display strings
 
-Với `groupingBy(classifier, toList())` trên nguồn đã xử lý null theo chính sách, các bất biến hữu ích là:
+For `groupingBy(classifier, toList())` on a source whose nulls were handled per policy, useful invariants include:
 
-- **Tổng số phần tử trong các nhóm** bằng số phần tử thực sự đưa vào collector. Nếu cố tình lọc một null, số lượng đầu ra phải giảm **đúng một**, không hơn.
-- Mỗi phần tử trong một nhóm phải được classifier xác định ra **đúng khóa của nhóm đó** (sau chuẩn hóa).
-- Không xuất hiện khóa null. Nếu bài toán coi khóa rỗng là lỗi, không được để khóa `""` xuất hiện ngầm.
-- Những bản ghi có cùng khóa phân nhóm phải được gộp, còn bản ghi khác khóa phải tách đúng.
-- Nếu cần loại trùng theo ID, tổng số bản ghi sau xử lý phải bằng số **ID phân biệt theo quy tắc nghiệp vụ**; nếu không được loại trùng, số bản ghi cần được giữ nguyên.
+- **Total elements across all groups** equals the number of elements actually entering the collector. If one null is intentionally filtered out, the output count must drop by **exactly one**, no more.
+- Every element in a group must map via the classifier to **that group's exact key** (after normalization).
+- No null key appears. If empty keys are invalid, an empty `""` key must never slip in.
+- Records sharing a grouping key must merge, while records with different keys must stay separate.
+- If ID deduplication is required, post-processing record count must equal the number of **distinct IDs by business rules**; if deduplication is forbidden, record count must be preserved.
 
-Có thể kiểm tổng số bản ghi bằng:
+You can check total record count with:
 
 ~~~java
 long totalGroupedRows = groups.values().stream()
@@ -399,22 +399,22 @@ long totalGroupedRows = groups.values().stream()
         .sum();
 ~~~
 
-Đây là mảnh mã giả sử `groups` đã tồn tại như trong chương trình trên; giá trị phải là `6`. Một phép kiểm này phát hiện được nhiều lỗi mất bản ghi khi filter hoặc chuyển sai sang Map đơn trị.
+This snippet assumes `groups` already exists as in the program above; the value must be `6`. This single check catches many dropped-record bugs from filters or improper conversion to a single-valued `Map`.
 
-### 7.2. Không dùng thứ tự HashMap làm tiêu chí test
+### 7.2. Do not use HashMap order as a test criterion
 
-Không nên viết test so sánh một chuỗi cố định do `HashMap.toString()` sinh ra hoặc lấy `map.entrySet().iterator().next()` để đoán nhóm đầu tiên. `groupingBy` không bảo đảm Map trả về là `HashMap` hay giữ một thứ tự nào đó. Dùng:
+Do not write tests comparing a hardcoded `HashMap.toString()` string or calling `map.entrySet().iterator().next()` to guess the first group. `groupingBy` does not guarantee the returned `Map` is a `HashMap` or maintains any order. Use:
 
 - `assertEquals(expectedKeySet, actual.keySet())`.
 - `assertEquals(expectedCount, actual.get(key).size())`.
-- So sánh phần tử theo ID hoặc so sánh `Set` nếu thứ tự danh sách không quan trọng.
-- Chỉ dùng `TreeMap`/`LinkedHashMap` khi bài toán thực sự yêu cầu thứ tự; kiểm thử đúng **hợp đồng của Map bạn đã chọn**.
+- Compare elements by ID or compare `Set`s when list order does not matter.
+- Use `TreeMap`/`LinkedHashMap` only when the problem genuinely requires ordering; test **the contract of the Map you chose**.
 
-### 7.3. Trường hợp dữ liệu song song
+### 7.3. Parallel data scenarios
 
-`groupingBy` cũng dùng được trong parallel Stream, nhưng không phải Collector concurrent. Combiner có thể gộp các Map từng nhánh, nên hiệu năng phụ thuộc số nhóm và cách chia dữ liệu. `groupingByConcurrent` là Collector concurrent và **unordered**; không dùng khi logic cần dựa vào encounter order của từng nhóm. Điều quan trọng trong test là **tập khóa và dữ liệu của các nhóm** vẫn đúng, chứ không phải thứ tự callback hay Map ngẫu nhiên.
+`groupingBy` also works in parallel Streams, though it is not a concurrent Collector. The combiner may merge per-branch `Map`s, so performance depends on group count and data splitting. `groupingByConcurrent` is a concurrent and **unordered** Collector; do not use it when logic depends on each group's encounter order. What matters in tests is that **the key set and group data** remain accurate, not incidental callback or `Map` order.
 
-Với cùng đầu vào có thứ tự, có thể so sánh Map kết quả của stream tuần tự và parallel sau khi chuyển mỗi nhóm thành **bảng đếm ID**. Cách này bảo toàn thông tin bản ghi trùng, không bị `Set` làm mất số lượng:
+Given the same ordered input, you can compare the resulting `Map`s of sequential and parallel streams after converting each group into an **ID count table**. This preserves duplicate record information rather than losing multiplicity via `Set`:
 
 ~~~java
 Map<String, Long> idCounts(List<Entry> input) {
@@ -425,49 +425,49 @@ Map<String, Long> idCounts(List<Entry> input) {
 }
 ~~~
 
-Đây là **mẫu phương thức** dùng lớp `Entry` ở phần 6. Nếu gọi cho các phần tử còn null, phải lọc null trước theo chính sách. Việc so sánh count theo ID có ý nghĩa ngay cả khi hai kết quả có thứ tự danh sách khác nhau.
+This is a **method template** using the `Entry` class from Section 6. If called on inputs that may contain nulls, filter nulls first per policy. Comparing counts by ID remains valid even when two results have different list orders.
 
-### 7.4. Không bịa identity khi không có dữ liệu
+### 7.4. Do not fabricate group identities when data is empty
 
-Nếu nguồn sau filter hoàn toàn rỗng, `Collectors.groupingBy` trả **Map rỗng**, không tự tạo nhóm `"<unknown>"`. Nhóm `"<unknown>"` trong ví dụ xuất hiện vì **có hai bản ghi thực** được classifier trả về khóa ấy. Đây là hai tình huống khác nhau và nên có hai ca kiểm thử riêng. Nếu cần hiển thị tất cả nhóm chuẩn ngay cả khi chưa có dữ liệu, phải bổ sung các nhóm đó một cách tường minh sau quá trình thu thập.
+If the post-filter source is completely empty, `Collectors.groupingBy` returns an **empty Map**, without automatically creating `"<unknown>"`. The `"<unknown>"` group in the example appeared because **two real records** produced that key from the classifier. These are two different scenarios and deserve separate test cases. If all canonical groups must be displayed even with zero data, populate those groups explicitly after collection.
 
-## 8. Lỗi phổ biến và cách phát hiện
+## 8. Common pitfalls and how to catch them
 
-**Lỗi 1 — Chỉ kiểm số khóa.** Map có đủ `north`, `south` nhưng thiếu mất một đơn hàng; test `keySet` vẫn pass. Thêm assert kích thước từng nhóm và tổng số phần tử.
+**Pitfall 1 — Checking only the number of keys.** The `Map` has both `north` and `south`, yet an order is missing; a `keySet` test still passes. Assert per-group sizes and total element count.
 
-**Lỗi 2 — Cho rằng null key được chấp nhận vì HashMap cho phép.** `Collectors.groupingBy` từ chối kết quả classifier null. Viết test nhận `NullPointerException` cho đầu vào xấu hoặc test chính sách chuẩn hóa trả khóa thay thế.
+**Pitfall 2 — Assuming null keys are accepted because HashMap allows them.** `Collectors.groupingBy` rejects null classifier outputs. Write a test expecting `NullPointerException` on bad input or testing the normalization policy returning a substitute key.
 
-**Lỗi 3 — Dùng một ca test chung cho null object và null field.** Hai lỗi có nguồn gốc khác nhau. Test riêng chúng để biết cần sửa bộ lọc nguồn hay logic classifier.
+**Pitfall 3 — Using one shared test case for null object and null field.** Both errors have different root causes. Test them separately to know whether to fix the source filter or the classifier logic.
 
-**Lỗi 4 — Lọc null không chủ đích.** `filter(Objects::nonNull)` làm chương trình chạy nhưng có thể làm thiếu kết quả nghiệp vụ. Test số lượng dòng đầu vào, số dòng bị loại và cách báo dữ liệu hỏng.
+**Pitfall 4 — Filtering nulls unintentionally.** `filter(Objects::nonNull)` keeps the program running but can omit business results. Test input row count, dropped row count, and malformed-data reporting.
 
-**Lỗi 5 — Giả định trùng ID sẽ tự biến mất.** `groupingBy(..., toList())` giữ toàn bộ bản ghi có khóa bằng nhau; `distinct()` lại dựa trên `equals/hashCode` của phần tử. Muốn loại trùng theo ID phải định nghĩa quy tắc riêng.
+**Pitfall 5 — Assuming duplicate IDs disappear automatically.** `groupingBy(..., toList())` keeps all records sharing a key; `distinct()` relies on elements' `equals/hashCode`. To deduplicate by ID, define an explicit rule.
 
-**Lỗi 6 — Dùng `toMap` hai tham số cho ID có thể trùng.** Nó ném `IllegalStateException`; test trường hợp trùng và quyết định xử lý bằng reject, merge, hay dùng `groupingBy` tạo List.
+**Pitfall 6 — Using two-argument `toMap` when IDs can collide.** It throws `IllegalStateException`; test collision cases and decide whether to reject, merge, or use `groupingBy` into a `List`.
 
-**Lỗi 7 — Gộp bản ghi trùng bằng cộng số lượng mà không xác nhận ngữ nghĩa.** Nếu đây là hai sự kiện hợp lệ thì tổng đúng; nếu cùng sự kiện được gửi hai lần thì tổng sai. Cần test dữ liệu replay và idempotency theo yêu cầu hệ thống.
+**Pitfall 7 — Merging duplicate records by summing quantities without verifying semantics.** If they are two valid events, summing is right; if the same event was delivered twice, summing is wrong. Test replay data and idempotency per system requirements.
 
-**Lỗi 8 — Gộp nhầm vì chuẩn hóa quá mạnh.** Chuyển chữ thường, bỏ dấu, cắt khoảng trắng hay đổi ký tự có thể làm **hai khóa nghiệp vụ khác nhau trở thành một**. Giữ test cho các khóa không được phép va chạm; chỉ chuẩn hóa theo quy tắc đã được chấp thuận.
+**Pitfall 8 — Over-merging due to aggressive normalization.** Lowercasing, stripping accents, trimming whitespace, or character folding can collapse **two distinct business keys into one**. Keep tests for keys that must never collide; normalize only per approved rules.
 
-**Lỗi 9 — Dựa vào thứ tự HashMap hoặc `toSet()`.** Thứ tự không được bảo đảm. So sánh tập, count hoặc dùng đúng collection có hợp đồng thứ tự.
+**Pitfall 9 — Relying on HashMap or `toSet()` ordering.** Ordering is unguaranteed. Compare sets, counts, or use collections with explicit ordering contracts.
 
-## 9. Bài tập tự luyện
+## 9. Self-practice exercises
 
-1. Thêm dòng `new Entry("E-01", "NORTH", 1)`. Hãy dự đoán số phần tử nhóm `north`, tổng số bản ghi và số ID phân biệt sau khi lọc null.
-2. Thêm dòng `new Entry("Z-01", "<unknown>", 1)`. Tại sao dòng này có thể bị gộp nhầm với bản ghi thiếu category? Thiết kế một kiểu khóa tránh va chạm.
-3. Thay quy tắc xử lý null từ “gán nhóm thiếu” sang “từ chối bản ghi”. Ca kiểm thử nào cần đổi và trường hợp nào nên ném exception riêng có thông điệp rõ?
-4. Cho hai dòng ID `A-02` cùng đại diện một sự kiện được gửi lại. Vì sao `Integer::sum` không còn đúng? Hãy xác định khóa idempotency và cách chọn bản ghi được giữ lại.
-5. Viết thêm một phép kiểm rằng với cùng dữ liệu hợp lệ, số bản ghi được giữ trong nhóm ở stream tuần tự và parallel là như nhau, kể cả khi thứ tự duyệt Map khác nhau.
+1. Add `new Entry("E-01", "NORTH", 1)`. Predict the element count of group `north`, total records, and distinct ID count after filtering nulls.
+2. Add `new Entry("Z-01", "<unknown>", 1)`. Why might this row accidentally merge with records missing a category? Design a key type that avoids collisions.
+3. Change the null-handling rule from "assign to missing group" to "reject record." Which test cases must change, and which case should throw a dedicated exception with a clear message?
+4. Suppose the two rows with ID `A-02` represent a single re-sent event. Why is `Integer::sum` no longer valid? Define an idempotency key and which record is retained.
+5. Add a check verifying that on the same valid data, the number of records retained per group in sequential and parallel streams is identical, even if `Map` iteration order differs.
 
-**Đáp án gợi ý:** (1) `north=4`, tổng bản ghi được nhóm `7`, ID phân biệt `6`. (2) Sentinel dạng chuỗi có thể trùng với category thực; dùng enum/kiểu khóa riêng hoặc không cho category đó là dữ liệu người dùng. (3) Test phải xác minh bản ghi thiếu category bị từ chối, thay vì xuất hiện dưới khóa `<unknown>`; vẫn phải kiểm null element riêng. (4) Gộp theo ID sự kiện và quy tắc chống replay trước khi tính tổng. (5) Dùng Map đếm theo ID hoặc tổng kích thước từng nhóm, không so sánh thứ tự in.
+**Suggested answers:** (1) `north=4`, total grouped records `7`, distinct IDs `6`. (2) String sentinels can collide with real categories; use an enum/custom key type or forbid that sentinel in user data. (3) Tests must verify records missing a category are rejected rather than appearing under `<unknown>`; null elements must still be tested separately. (4) Deduplicate by event ID and anti-replay rules before summing. (5) Use per-ID count maps or per-group sizes, not print order comparisons.
 
-## Ghi nhớ
+## Takeaway
 
-Khi phân nhóm dữ liệu bằng Stream, bài test đáng tin phải kiểm **giá trị khóa**, **chính sách null**, **số lượng và nội dung của từng nhóm**, cùng **ý nghĩa nghiệp vụ của bản ghi trùng**. `Collectors.groupingBy` giữ các phần tử có khóa bằng nhau trong cùng nhóm; nó không tự loại trùng và không chấp nhận khóa null do classifier trả về ở JDK hiện hành. `Collectors.toMap` có quy tắc va chạm khác với `groupingBy`. Viết test dựa trên các bất biến nghiệp vụ và hợp đồng API để có kết quả chính xác trên cả phiên bản Java đang được sử dụng.
+When grouping data with Streams, reliable tests must verify **key values**, **null policies**, **counts and contents of each group**, and **the business meaning of duplicate records**. `Collectors.groupingBy` keeps elements with equal keys in the same group; it does not automatically deduplicate and rejects null keys returned by the classifier on current JDKs. `Collectors.toMap` has different collision rules than `groupingBy`. Write tests grounded in business invariants and API contracts for accurate results on the Java version in use.
 
-### Tài liệu Java chính thức (API hiện hành)
+### Official Java documentation (current API)
 
 - [Oracle Java SE 26 — Collectors.groupingBy, counting, toList, toMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Stream.distinct và xử lý thứ tự](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 26 — Stream.distinct and ordering](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 26 — java.util.stream package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
 - [Oracle Java SE 26 — Objects.nonNull](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)

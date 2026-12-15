@@ -1,10 +1,10 @@
-# Bổ sung module được nạp qua reflection mà phân tích tĩnh không phát hiện
+# Adding Modules Loaded via Reflection That Static Analysis Misses
 
-## 1. Vì sao jdeps có thể bỏ sót module?
+## 1. Why Can jdeps Miss Modules?
 
-`jdeps` phân tích bytecode để tìm các tham chiếu lớp và module mà compiler ghi nhận. Kết quả `jdeps --print-module-deps` là điểm khởi đầu hữu ích để chọn module cho `jlink`, nhưng không thể hiện đầy đủ mọi dependency được quyết định khi ứng dụng chạy.
+`jdeps` analyzes bytecode to find class and module references recorded by the compiler. The output of `jdeps --print-module-deps` is a useful starting point for selecting modules for `jlink`, but it does not reflect every dependency determined at runtime.
 
-Một trường hợp phổ biến là reflection. Ứng dụng có thể đọc tên lớp từ file cấu hình rồi nạp lớp bằng `Class.forName`:
+A common case is reflection. An application may read a class name from a configuration file and load the class using `Class.forName`:
 
 ~~~java
 class DriverLoader {
@@ -16,74 +16,74 @@ class DriverLoader {
 }
 ~~~
 
-Nếu giá trị `className` là `"com.example.driver.impl.Driver"`, tên lớp nằm dưới dạng chuỗi. Đây không phải tham chiếu kiểu thông thường như `new Driver()` hoặc `Driver.class`, vì vậy không thể dựa vào phân tích dependency tĩnh để bảo đảm module chứa lớp đó được đưa vào runtime image.
+If `className` has the value `"com.example.driver.impl.Driver"`, the class name exists as a string. This is not a regular type reference such as `new Driver()` or `Driver.class`, so you cannot rely on static dependency analysis to ensure the module containing that class is included in the runtime image.
 
-Nếu module không được giải quyết và đưa vào runtime image, lời gọi reflection có thể thất bại khi chạy với `ClassNotFoundException` hoặc lỗi liên kết liên quan. Ứng dụng có thể khởi động bình thường rồi mới lỗi khi người dùng chọn tính năng cần driver đó.
+If the module is not resolved and included in the runtime image, the reflection call can fail at runtime with `ClassNotFoundException` or a related linkage error. The application may start normally and fail only when a user selects the feature that requires that driver.
 
-## 2. Ghi nhận dependency reflection từ cấu hình và đường chạy
+## 2. Documenting Reflection Dependencies from Configuration and Execution Paths
 
-Trước khi tạo runtime image, lập danh sách các lớp và module được nạp động. Nguồn thông tin thường nằm ở:
+Before creating the runtime image, compile a list of dynamically loaded classes and modules. Sources of information typically reside in:
 
-- File cấu hình ứng dụng chứa tên implementation, driver hoặc adapter.
-- Biến môi trường và tham số khởi chạy chọn provider.
-- Framework dùng annotation, tên lớp hoặc convention để tìm implementation.
-- Thư mục plugin và cơ chế nạp module/lớp khi chạy.
-- Các nhánh nghiệp vụ chỉ được gọi trong môi trường production hoặc theo loại dữ liệu đặc biệt.
+- Application configuration files containing implementation, driver, or adapter names.
+- Environment variables and startup arguments that select providers.
+- Frameworks that use annotations, class names, or conventions to locate implementations.
+- Plugin directories and runtime class/module loading mechanisms.
+- Business branches invoked only in production environments or for specific data types.
 
-Ví dụ, một ứng dụng có cấu hình:
+For example, an application has the configuration:
 
 ~~~properties
 storage.driver=com.example.storage.jdbc.JdbcStorageDriver
 document.converter=com.example.document.PdfConverter
 ~~~
 
-Hãy lập bảng ánh xạ tên lớp với module chứa lớp:
+Create a mapping table between class names and the modules containing them:
 
-| Tên lớp được nạp | Module chứa lớp | Lý do cần có |
+| Loaded class name | Containing module | Reason needed |
 | --- | --- | --- |
-| `com.example.storage.jdbc.JdbcStorageDriver` | `com.example.storage.jdbc` | Được cấu hình làm storage driver |
-| `com.example.document.PdfConverter` | `com.example.document.pdf` | Được chọn làm converter |
+| `com.example.storage.jdbc.JdbcStorageDriver` | `com.example.storage.jdbc` | Configured as storage driver |
+| `com.example.document.PdfConverter` | `com.example.document.pdf` | Selected as converter |
 
-Tên module phải lấy từ module descriptor hoặc metadata thực tế của dependency. Không suy ra tên module chỉ bằng cách bỏ phần package khỏi tên lớp.
+Module names must be taken from the actual module descriptor or dependency metadata. Do not infer a module name simply by stripping the class portion from the package name.
 
-Nếu nhiều cấu hình có thể chọn các implementation khác nhau, runtime phải chứa mọi module có thể được chọn trong môi trường đó, hoặc các plugin phải được phân phối và nạp theo một cơ chế riêng đã được kiểm thử.
+If multiple configurations can select different implementations, the runtime must contain every module that could be chosen in that environment, or plugins must be distributed and loaded via a separate, tested mechanism.
 
-## 3. Bổ sung module tường minh bằng jlink --add-modules
+## 3. Adding Modules Explicitly with jlink --add-modules
 
-Giả sử ứng dụng là module `com.example.app`, còn implementation được nạp bằng reflection nằm trong module `com.example.storage.jdbc`. Hai module đã được biên dịch hoặc đóng gói thành module rõ ràng trong các thư mục `mods` và `lib-mods`.
+Suppose the application is module `com.example.app`, and the implementation loaded via reflection resides in module `com.example.storage.jdbc`. Both modules have been compiled or packaged as explicit modules in the `mods` and `lib-mods` directories.
 
-Có thể tạo runtime image với cả hai module làm module gốc:
+You can create a runtime image with both modules as root modules:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;lib-mods" --add-modules com.example.app,com.example.storage.jdbc --output build\runtime
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- `--module-path` cung cấp module JDK và các module ứng dụng/dependency.
-- `--add-modules` yêu cầu đưa các module được liệt kê vào tập module roots của runtime.
-- `jlink` tiếp tục giải quyết các dependency module được khai báo bằng `requires`.
-- `--output` chỉ định thư mục runtime image.
+- `--module-path` provides the JDK modules and the application/dependency modules.
+- `--add-modules` requests including the listed modules in the runtime's root modules set.
+- `jlink` continues resolving module dependencies declared with `requires`.
+- `--output` specifies the runtime image directory.
 
-Nếu implementation reflection cần thêm `java.sql`, `java.naming` hoặc module JDK khác mà phân tích tĩnh không phát hiện, hãy thêm module đó vào danh sách sau khi xác minh từ code, cấu hình và test:
+If the reflection-loaded implementation additionally needs `java.sql`, `java.naming`, or another JDK module not detected by static analysis, add those modules to the list after verifying them from code, configuration, and tests:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;lib-mods" --add-modules com.example.app,com.example.storage.jdbc,java.sql,java.naming --output build\runtime
 ~~~
 
-Danh sách trên chỉ minh họa. Chỉ thêm module thực sự cần cho ứng dụng. Việc chọn module gốc giúp `jlink` giữ lại module được nạp động cùng các dependency module của nó; nó không tự bổ sung các JAR classpath không phải module.
+The list above is illustrative. Add only modules the application actually needs. Selecting root modules helps `jlink` retain dynamically loaded modules and their module dependencies; it does not automatically add non-module classpath JARs.
 
-## 4. Khác nhau giữa module được đưa vào image và quyền truy cập reflection
+## 4. Difference Between a Module Being in the Image and Reflection Access Rights
 
-Đưa module vào runtime image chỉ giải quyết câu hỏi **module có mặt để được nạp hay không**. Nó không tự cấp mọi quyền truy cập vào package và member bên trong module đó.
+Including a module in the runtime image only answers whether **the module is present to be loaded**. It does not automatically grant all access rights to packages and members inside that module.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Có mặt trong runtime:** module được giải quyết và có trong runtime image; có thể cần thêm module root bằng `--add-modules`.
-- **Readability và exports:** mã trong một module cần quyền đọc module khác; package chứa API công khai cần được export phù hợp.
-- **Deep reflection:** framework cần truy cập member không public hoặc trạng thái private thì package đích phải được mở (`opens`) cho module gọi reflection.
+- **Present in the runtime:** the module is resolved and included in the runtime image; it may require adding a root module with `--add-modules`.
+- **Readability and exports:** code in one module needs permission to read another module; packages containing public APIs must be exported appropriately.
+- **Deep reflection:** if a framework needs to access non-public members or private state, the target package must be opened (`opens`) to the module performing reflection.
 
-Ví dụ module chứa driver có thể khai báo:
+For example, the module containing the driver can declare:
 
 ~~~java
 module com.example.storage.jdbc {
@@ -92,13 +92,13 @@ module com.example.storage.jdbc {
 }
 ~~~
 
-`exports` cho phép module khác sử dụng các kiểu public trong package API theo quy tắc module. `opens` cho phép reflection sâu từ module được chỉ định vào package nội bộ.
+`exports` allows other modules to use public types in the API package according to module rules. `opens` allows deep reflection from the specified module into the internal package.
 
-Không nên mở toàn bộ module chỉ để xử lý một lỗi reflection. Hãy mở đúng package và đúng module cần truy cập. Nếu framework chỉ gọi constructor public của một lớp public trong package đã export, không cần mở package chỉ vì thao tác đó sử dụng reflection.
+Do not open an entire module just to work around a single reflection error. Open only the exact package and the exact module that needs access. If a framework only calls the public constructor of a public class in an already exported package, you do not need to open the package just because that operation uses reflection.
 
-## 5. Khai báo dependency khi module đã biết
+## 5. Declaring Dependencies When the Module Is Known
 
-Nếu ứng dụng luôn cần một module dependency và có thể khai báo quan hệ module trực tiếp, hãy dùng `requires` trong `module-info.java`:
+If the application always needs a dependency module and can declare the module relationship directly, use `requires` in `module-info.java`:
 
 ~~~java
 module com.example.app {
@@ -106,58 +106,58 @@ module com.example.app {
 }
 ~~~
 
-`requires` thể hiện quan hệ module mà ứng dụng cần đọc. Nếu implementation cụ thể được chọn bằng cấu hình và không có tham chiếu tĩnh, module chứa implementation vẫn có thể cần được thêm như module root khi tạo runtime image:
+`requires` expresses the module relationship that the application needs to read. If a specific implementation is chosen via configuration and has no static reference, the module containing the implementation may still need to be added as a root module when creating the runtime image:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;lib-mods" --add-modules com.example.app,com.example.storage.jdbc --output build\runtime
 ~~~
 
-Nếu dependency là tùy chọn theo cấu hình, hãy ghi rõ module nào được triển khai trong từng profile. Đừng thêm `requires` bắt buộc cho một provider không có trong mọi bản phân phối nếu thiết kế ứng dụng cho phép provider vắng mặt.
+If a dependency is optional depending on configuration, document which modules are deployed in each profile. Do not add a mandatory `requires` for a provider that is absent in some distributions if the application design permits the provider to be absent.
 
-Một lựa chọn khác là dùng SPI với `ServiceLoader` khi bài toán là chọn implementation theo service contract. Với module hóa, khai báo `uses` và `provides` giúp module system thể hiện service dependency rõ hơn; khi tạo runtime image có thể cân nhắc `jlink --bind-services`. Dù vậy, các provider vẫn phải có mặt trong module path và cần được kiểm thử ở runtime.
+Another option is using SPI with `ServiceLoader` when the problem is selecting an implementation by service contract. With modularization, declaring `uses` and `provides` lets the module system represent service dependencies more clearly; when creating the runtime image, you can consider `jlink --bind-services`. Even then, providers must still be present on the module path and must be tested at runtime.
 
-## 6. Trường hợp dependency là JAR trên classpath
+## 6. When the Dependency Is a JAR on the Classpath
 
-Không phải mọi thư viện được nạp qua reflection đều là named module có thể liên kết bằng `jlink`.
+Not every library loaded via reflection is a named module that can be linked with `jlink`.
 
-| Loại dependency | Cách xử lý |
+| Dependency type | How to handle |
 | --- | --- |
-| Explicit named module | Đưa module vào module path và thêm vào `--add-modules` nếu chỉ được nạp động |
-| JAR classpath không có module descriptor | Phân phối JAR cùng ứng dụng và cấu hình classpath/launcher; không thêm JAR đó làm module root cho `jlink` |
-| Automatic module | Không dùng làm đầu vào liên kết runtime image bằng `jlink`; cân nhắc chuyển thành explicit module hoặc giữ như dependency ứng dụng theo cách đóng gói phù hợp |
-| Plugin được tải từ thư mục bên ngoài | Phân phối plugin riêng và xác định module/class loader cùng dependency của plugin |
+| Explicit named module | Place the module on the module path and add it to `--add-modules` if only dynamically loaded |
+| Classpath JAR without module descriptor | Distribute the JAR with the application and configure the classpath/launcher; do not add that JAR as a root module for `jlink` |
+| Automatic module | Do not use as input for runtime image linking with `jlink`; consider converting to an explicit module or keeping as an app dependency with appropriate packaging |
+| Plugin loaded from an external directory | Distribute the plugin separately and define the module/class loader along with plugin dependencies |
 
-`jlink` liên kết module, không gom mọi JAR classpath thành một runtime module. `jpackage` có thể đóng gói JAR và tài nguyên ứng dụng, nhưng dependency classpath vẫn phải được đưa vào application image và launcher phải tìm được chúng.
+`jlink` links modules; it does not combine arbitrary classpath JARs into a runtime module. `jpackage` can package JARs and application resources, but classpath dependencies must still be included in the application image and the launcher must be able to locate them.
 
-Nếu dependency JAR có `Automatic-Module-Name` hoặc tên module tự suy ra, điều đó không biến nó thành explicit module phù hợp để liên kết bằng `jlink`. Hãy kiểm tra loại module trước khi thêm vào module path của công cụ.
+If a dependency JAR has `Automatic-Module-Name` or an automatically derived module name, that does not turn it into an explicit module suitable for linking with `jlink`. Check the module kind before adding it to the tool's module path.
 
-## 7. Khi jpackage tự tạo runtime
+## 7. When jpackage Creates the Runtime Automatically
 
-Nếu không truyền `--runtime-image`, `jpackage` có thể gọi `jlink` để tạo runtime trong quá trình đóng gói. Với dependency module chỉ được nạp qua reflection, hãy bổ sung module đó vào cấu hình runtime của `jpackage` bằng `--add-modules`:
+If `--runtime-image` is not passed, `jpackage` can invoke `jlink` to create the runtime during packaging. For dependency modules loaded only via reflection, add those modules to `jpackage`'s runtime configuration using `--add-modules`:
 
 ~~~powershell
 jpackage --type app-image --name StorageApp --module-path mods --module com.example.app/com.example.app.Main --add-modules com.example.storage.jdbc,java.sql --dest dist
 ~~~
 
-Nếu đã tạo runtime riêng bằng `jlink`, hãy truyền runtime image đó:
+If you have already created a separate runtime with `jlink`, pass that runtime image:
 
 ~~~powershell
 jpackage --type app-image --name StorageApp --module-path mods --module com.example.app/com.example.app.Main --runtime-image build\runtime --dest dist
 ~~~
 
-Trong trường hợp thứ hai, module reflection phải được đưa vào runtime image ở bước `jlink`. `jpackage` sử dụng image được cung cấp và không tự sửa danh sách module bên trong image đó.
+In the second case, the reflection-loaded module must be included in the runtime image during the `jlink` step. `jpackage` uses the provided image and does not modify the module list inside that image.
 
-## 8. Kiểm tra module và quyền reflection sau khi tạo image
+## 8. Verifying Modules and Reflection Permissions After Image Creation
 
-Sau khi tạo runtime image, kiểm tra module đã được đưa vào:
+After creating the runtime image, verify that the module was included:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --list-modules
 ~~~
 
-Tìm module cần nạp, ví dụ `com.example.storage.jdbc`. Nếu module không có trong danh sách, xem lại module path và danh sách `--add-modules`.
+Look for the module to be loaded, such as `com.example.storage.jdbc`. If the module is not in the list, review the module path and the `--add-modules` list.
 
-Sau đó chạy đúng đường reflection mà ứng dụng sử dụng:
+Then run the exact reflection path the application uses:
 
 ~~~java
 String configuredClass = "com.example.storage.jdbc.JdbcStorageDriver";
@@ -166,48 +166,48 @@ Object driver = Class.forName(configuredClass)
         .newInstance();
 ~~~
 
-Kiểm tra riêng từng bước:
+Verify each step individually:
 
-1. Module có trong runtime image và lớp có thể được tìm thấy.
-2. Constructor được tìm thấy và có thể được gọi.
-3. Package được export/open đúng mức nếu thao tác cần quyền truy cập tương ứng.
-4. Dependency mà constructor hoặc phương thức khởi tạo sử dụng cũng có mặt.
-5. Cấu hình production chọn đúng implementation như khi test.
+1. The module is in the runtime image and the class can be found.
+2. The constructor is found and can be invoked.
+3. The package is exported/opened at the right level if the operation needs corresponding access rights.
+4. Dependencies used by the constructor or initializer are also present.
+5. The production configuration selects the same implementation as in tests.
 
-Các lỗi thường gặp có ý nghĩa khác nhau:
+Common errors have distinct meanings:
 
-| Lỗi | Hướng kiểm tra |
+| Error | What to check |
 | --- | --- |
-| `ClassNotFoundException` | Tên lớp, module/JAR chứa lớp, module path, classpath và module roots |
-| `NoClassDefFoundError` | Dependency của lớp được nạp có thiếu hoặc không tương thích không |
-| `NoSuchMethodException` | Constructor hoặc method được yêu cầu có tồn tại đúng chữ ký không |
-| `IllegalAccessException` | Lớp/member có public và package đã export phù hợp chưa |
-| `InaccessibleObjectException` | Framework có cần deep reflection; package đã được mở đúng module chưa |
-| `ExceptionInInitializerError` | Static initializer của implementation có lỗi hoặc thiếu dependency không |
+| `ClassNotFoundException` | Class name, containing module/JAR, module path, classpath, and module roots |
+| `NoClassDefFoundError` | Whether dependencies of the loaded class are missing or incompatible |
+| `NoSuchMethodException` | Whether the requested constructor or method exists with the exact signature |
+| `IllegalAccessException` | Whether the class/member is public and the package is exported appropriately |
+| `InaccessibleObjectException` | Whether the framework needs deep reflection; whether the package is opened to the right module |
+| `ExceptionInInitializerError` | Whether the implementation's static initializer fails or lacks a dependency |
 
-Không giải quyết mọi lỗi bằng cách thêm module. Một lỗi access cần xử lý exports/opens; lỗi classpath cần bổ sung JAR; lỗi khởi tạo cần sửa implementation hoặc dependency.
+Do not try to solve every error by adding modules. Access errors require fixing exports/opens; classpath errors require adding JARs; initialization errors require fixing the implementation or its dependencies.
 
-## 9. Dùng test để phát hiện module reflection bị bỏ sót
+## 9. Using Tests to Catch Missed Reflection Modules
 
-Một bộ test chỉ chạy đường code chính có thể không phát hiện dependency động còn thiếu. Hãy tạo test cho từng lựa chọn cấu hình:
+A test suite that exercises only the main code path may miss missing dynamic dependencies. Write tests for each configuration option:
 
-- Mỗi driver, converter hoặc adapter có thể được chọn.
-- Mỗi profile triển khai và biến môi trường liên quan.
-- Constructor và phương thức khởi tạo của implementation.
-- Truy cập member qua reflection mà framework thực hiện.
-- Trường hợp module hoặc plugin tùy chọn không được cài đặt.
-- Chạy application image trên máy sạch, không dựa vào JDK hoặc thư viện tình cờ có trên máy build.
+- Each driver, converter, or adapter that can be selected.
+- Each deployment profile and relevant environment variable.
+- Constructors and initialization methods of implementations.
+- Member access via reflection performed by frameworks.
+- Cases where an optional module or plugin is not installed.
+- Running the application image on a clean machine without relying on a JDK or libraries accidentally present on the build machine.
 
-Nên chạy các test này bằng runtime image sau khi `jlink` tạo xong, không chỉ bằng JDK đầy đủ trên máy phát triển. JDK đầy đủ thường có nhiều module hơn image tối giản và có thể che giấu module bị thiếu.
+Run these tests using the runtime image produced by `jlink`, not only using a full JDK on a development machine. A full JDK usually has more modules than a minimal image and can mask missing modules.
 
-## 10. Quy trình thực hiện
+## 10. Implementation Workflow
 
-1. Chạy `jdeps --print-module-deps` để lấy danh sách module từ dependency tĩnh.
-2. Tìm các tên lớp/module được nạp từ cấu hình, reflection, plugin hoặc lựa chọn runtime.
-3. Xác định module thật sự chứa từng implementation; kiểm tra dependency có phải explicit module hay JAR classpath.
-4. Bổ sung named module bị bỏ sót vào `jlink --add-modules`; bổ sung JAR classpath vào gói ứng dụng theo cơ chế classpath.
-5. Kiểm tra `exports` và `opens` riêng nếu reflection cần truy cập API hoặc member không public.
-6. Tạo runtime image, xác nhận bằng `--list-modules` và chạy các test cấu hình động.
-7. Chỉ sau khi test trên runtime image đạt, đóng gói bằng `jpackage`.
+1. Run `jdeps --print-module-deps` to obtain the module list from static dependencies.
+2. Find class/module names loaded from configuration, reflection, plugins, or runtime selection.
+3. Identify the actual module containing each implementation; check whether the dependency is an explicit module or a classpath JAR.
+4. Add missed named modules to `jlink --add-modules`; include classpath JARs in the application package via the classpath mechanism.
+5. Check `exports` and `opens` separately if reflection needs access to non-public APIs or members.
+6. Create the runtime image, confirm with `--list-modules`, and run dynamic configuration tests.
+7. Only after tests on the runtime image pass, package with `jpackage`.
 
-**Ghi nhớ:** Phân tích tĩnh không thể suy luận đáng tin cậy mọi tên lớp lấy từ cấu hình hoặc chuỗi reflection. Hãy lập danh sách implementation được nạp động, xác định module thực tế rồi bổ sung named module bằng `jlink --add-modules`. Việc đưa module vào image khác với cấp quyền `exports`/`opens`; JAR classpath cũng phải được đóng gói riêng. Luôn kiểm thử đường reflection trên chính runtime image sẽ phát hành.
+**Remember:** Static analysis cannot reliably infer every class name taken from configuration or reflection strings. List dynamically loaded implementations, determine the actual modules, and add named modules with `jlink --add-modules`. Including a module in the image is different from granting `exports`/`opens` permissions; classpath JARs must also be packaged separately. Always test reflection paths on the exact runtime image to be released.

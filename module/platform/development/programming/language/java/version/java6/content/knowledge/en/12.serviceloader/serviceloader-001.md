@@ -1,39 +1,39 @@
-# SPI và tách hợp đồng dịch vụ khỏi nhà cung cấp với Java ServiceLoader
+# SPI and Decoupling the Service Contract from Providers with Java ServiceLoader
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **hợp đồng dịch vụ (service contract/SPI)**, **nhà cung cấp (provider)** và **bên sử dụng (consumer)**.
-- Giải thích vì sao consumer chỉ phụ thuộc vào hợp đồng giúp thay đổi nhà cung cấp mà không sửa mã nghiệp vụ.
-- Đăng ký và tìm provider bằng **java.util.ServiceLoader** trong ứng dụng Java hiện đại, cả **JPMS (named modules)** và **classpath**.
-- Xử lý lựa chọn provider, lỗi cấu hình, vòng đời đối tượng và các giới hạn thực tế khi xây dựng kiến trúc plugin.
+- Distinguish between a **service contract (SPI)**, a **provider**, and a **consumer**.
+- Explain why having the consumer depend only on the contract lets you swap providers without modifying business code.
+- Register and discover providers using **java.util.ServiceLoader** in modern Java applications, for both **JPMS (named modules)** and the **classpath**.
+- Handle provider selection, configuration errors, object lifecycles, and practical limits when building a plugin architecture.
 
-Nội dung sử dụng cú pháp và API còn áp dụng với **Java 17+**, bao gồm các JDK hiện đại. ServiceLoader xuất hiện từ Java 6, nhưng ví dụ dưới đây ưu tiên cách tổ chức và triển khai đang được sử dụng.
+The content uses syntax and APIs that still apply to **Java 17+**, including modern JDKs. ServiceLoader has existed since Java 6, but the examples below prioritize the organization and implementation patterns currently in use.
 
-## 1. SPI là gì và vấn đề nó giải quyết
+## 1. What is SPI and what problem does it solve?
 
-Giả sử ứng dụng cần biến đổi văn bản, xuất báo cáo hoặc tích hợp nhiều nhà cung cấp lưu trữ. Nếu code nghiệp vụ tạo trực tiếp lớp triển khai:
+Suppose an application needs to transform text, export reports, or integrate multiple storage providers. If business code instantiates an implementation class directly:
 
 ~~~java
-// Ví dụ minh họa sự phụ thuộc trực tiếp, không phải chương trình độc lập:
+// Illustrative example of direct dependency, not a standalone program:
 UpperFormatter formatter = new UpperFormatter();
 String result = formatter.format(input);
 ~~~
 
-Consumer phải biết tên và cách khởi tạo provider cụ thể. Khi đổi provider, thêm plugin hoặc đóng gói lại, consumer có nguy cơ phải biên dịch và phát hành lại.
+The consumer must know the concrete provider's name and how to instantiate it. When swapping providers, adding plugins, or repackaging, the consumer risks having to be recompiled and re-released.
 
-**Service Provider Interface (SPI)** là hợp đồng mà các provider thực thi để một consumer có thể sử dụng chúng qua một kiểu chung. Trong Java, hợp đồng thường là **public interface** hoặc **abstract class**. **ServiceLoader** là cơ chế chuẩn của JDK để *phát hiện và tạo* các provider được đăng ký; bản thân SPI là quyết định thiết kế, không phải một từ khóa Java.
+A **Service Provider Interface (SPI)** is a contract that providers implement so a consumer can use them through a common type. In Java, the contract is usually a **public interface** or an **abstract class**. **ServiceLoader** is the JDK's standard mechanism for *discovering and creating* registered providers; SPI itself is a design decision, not a Java keyword.
 
-Ba vai trò:
+Three roles:
 
-| Vai trò | Chịu trách nhiệm | Biết về |
+| Role | Responsible for | Knows about |
 | --- | --- | --- |
-| **Contract/SPI** | Định nghĩa hành vi, dữ liệu trao đổi, điều kiện và lỗi chung | Các kiểu ổn định của chính nó |
-| **Provider** | Thực thi hợp đồng, quản lý chi tiết kỹ thuật riêng | Contract và thư viện cần dùng |
-| **Consumer** | Gọi hành vi qua contract, chọn provider theo chính sách | Contract và nhu cầu nghiệp vụ |
+| **Contract/SPI** | Defining behavior, exchanged data, conditions, and common errors | Its own stable types |
+| **Provider** | Implementing the contract, managing its own technical details | The contract and required libraries |
+| **Consumer** | Invoking behavior through the contract, selecting a provider by policy | The contract and business needs |
 
-Hướng phụ thuộc ở **thời điểm biên dịch**:
+Dependency direction at **compile time**:
 
 ~~~text
 consumer  ───────►  contract/SPI  ◄───────  provider A
@@ -41,51 +41,51 @@ consumer  ───────►  contract/SPI  ◄───────  prov
                           └───────────────  provider B
 ~~~
 
-Consumer **không import** lớp provider A/B. Ở thời điểm chạy, runtime phân phối provider hợp lệ qua ServiceLoader. Việc *đóng gói và cung cấp* provider vẫn là trách nhiệm của ứng dụng hoặc môi trường triển khai; cơ chế phát hiện không tự tải thư viện từ Internet.
+The consumer **does not import** provider class A or B. At runtime, the runtime delivers valid providers through ServiceLoader. *Packaging and supplying* providers remains the responsibility of the application or deployment environment; the discovery mechanism does not automatically download libraries from the Internet.
 
-### API, SPI và DI khác nhau thế nào?
+### How do API, SPI, and DI differ?
 
-- **API** mô tả khả năng mà một thành phần công khai cho phía gọi; **SPI** nhấn mạnh điểm mở rộng mà bên thứ ba có thể *cung cấp một triển khai*. Một Java interface hoàn toàn có thể là API nhìn từ consumer và SPI nhìn từ provider.
-- **Dependency Inversion Principle** là nguyên tắc hướng phụ thuộc về abstraction; SPI là một cách hiện thực nguyên tắc đó.
-- **Dependency Injection (DI)** quyết định cách cấp đối tượng phụ thuộc. ServiceLoader có khả năng khám phá/khởi tạo provider nhưng không có đầy đủ scope, injection graph, configuration hay lifecycle management của các DI container. Trong ứng dụng Spring, DI thường phù hợp với bean nội bộ; ServiceLoader phù hợp khi cần điểm mở rộng/plugin độc lập framework.
+- An **API** describes the capabilities a component exposes to callers; an **SPI** emphasizes an extension point where third parties can *supply an implementation*. A Java interface can certainly act as an API from the consumer's perspective and an SPI from the provider's perspective.
+- The **Dependency Inversion Principle** is the principle of pointing dependencies toward abstractions; SPI is one way to realize that principle.
+- **Dependency Injection (DI)** determines how dependent objects are supplied. ServiceLoader can discover/instantiate providers, but it does not provide the full scoping, injection graph, configuration, or lifecycle management of DI containers. In a Spring application, DI is usually suited for internal beans; ServiceLoader is suited when you need framework-independent extension points or plugins.
 
-## 2. Thiết kế hợp đồng thực sự tách khỏi triển khai
+## 2. Designing a contract that is truly decoupled from implementations
 
-Một contract tốt có các đặc điểm:
+A good contract has these characteristics:
 
-1. **Nhỏ, rõ nghĩa và ổn định:** khai báo những hành vi consumer thực sự cần, tránh đặt lớp nội bộ của provider vào kiểu tham số hoặc kiểu trả về.
-2. **Dữ liệu chung thuộc contract hoặc API dùng chung:** không rò rỉ kiểu SDK của riêng một nhà cung cấp. Với API trả kết quả phức tạp, dùng các DTO chung có ý nghĩa nghiệp vụ.
-3. **Provider phụ thuộc vào contract:** provider tự quản lý SDK, kết nối, bộ nhớ đệm; consumer không gọi phương thức nội bộ của provider.
-4. **Nêu rõ ngữ nghĩa:** nullability, lỗi có thể phát sinh, thứ tự xử lý, tính thread-safe, side effects, giới hạn đầu vào và hành vi khi thiếu provider.
-5. **Có cơ chế chọn provider:** phát hiện được nhiều triển khai không có nghĩa thứ tự nào đó là ưu tiên nghiệp vụ. Lựa chọn cần dựa trên ID, capability, cấu hình hoặc chính sách được định nghĩa rõ.
+1. **Small, well-defined, and stable:** declare the behaviors the consumer actually needs, and avoid putting internal provider classes in parameter or return types.
+2. **Shared data belongs to the contract or a shared API:** do not leak a single vendor's SDK types. For APIs returning complex results, use shared DTOs with business meaning.
+3. **Providers depend on the contract:** providers manage their own SDKs, connections, and caches; consumers do not call internal provider methods.
+4. **State semantics clearly:** nullability, possible exceptions, processing order, thread safety, side effects, input bounds, and behavior when no provider is present.
+5. **Provide a selection mechanism:** discovering multiple implementations does not mean any particular order represents business priority. Selection should be based on ID, capability, configuration, or a clearly defined policy.
 
-Tách contract giúp **thay provider**, **thêm triển khai** và **kiểm thử bằng fake provider** mà không buộc consumer biên dịch phụ thuộc vào lớp triển khai. Nó không bảo đảm thay thế an toàn nếu hai provider vi phạm cùng một hợp đồng về ngữ nghĩa hoặc chất lượng.
+Decoupling the contract makes it possible to **swap providers**, **add implementations**, and **test with fake providers** without forcing the consumer to compile against implementation classes. It does not guarantee safe substitution if two providers violate the same contract in semantics or quality.
 
-## 3. ServiceLoader hoạt động ra sao?
+## 3. How does ServiceLoader work?
 
-**java.util.ServiceLoader<S>** nhận một kiểu dịch vụ rồi tìm các provider đã đăng ký phù hợp với môi trường runtime. Consumer gọi **ServiceLoader.load(TextFormatter.class)**, duyệt các provider và chọn một cái cần dùng.
+**java.util.ServiceLoader<S>** takes a service type and locates registered providers suitable for the runtime environment. The consumer calls **ServiceLoader.load(TextFormatter.class)**, iterates through the providers, and selects the one to use.
 
-### Hai cách đăng ký provider vẫn được hỗ trợ
+### Two still-supported ways to register providers
 
-| Môi trường | Consumer khai báo | Provider khai báo |
+| Environment | Consumer declares | Provider declares |
 | --- | --- | --- |
-| **Named modules (JPMS, Java 9+)** | **uses** trong module-info.java | **provides ... with ...** trong module-info.java |
-| **Classpath truyền thống, vẫn hợp lệ** | Dùng **ServiceLoader.load(...)** | Tệp tài nguyên **META-INF/services/<tên đầy đủ của service>** nằm trong JAR/classpath |
+| **Named modules (JPMS, Java 9+)** | **uses** in module-info.java | **provides ... with ...** in module-info.java |
+| **Traditional classpath, still valid** | Calls **ServiceLoader.load(...)** | Resource file **META-INF/services/<fully-qualified service name>** inside the JAR/classpath |
 
-JPMS cho phép giấu package triển khai: provider module không cần **exports** package chứa provider, nhưng vẫn công bố triển khai thông qua **provides**. Module consumer phải có **uses** cho service mà nó nạp. Khi chạy ứng dụng dạng module, các module provider phải hiện diện và được runtime resolve.
+JPMS lets you hide implementation packages: the provider module does not need to **exports** the package containing the provider, yet still publishes the implementation via **provides**. The consumer module must declare **uses** for the service it loads. When running a modular application, provider modules must be present and resolved by the runtime.
 
-### Các đặc tính cần hiểu
+### Key characteristics to understand
 
-- **Lazy:** tìm và tạo provider theo nhu cầu khi duyệt iterator/stream; tạo một ServiceLoader không có nghĩa mọi provider đều đã được khởi tạo.
-- **Cache theo instance:** ServiceLoader giữ cache các provider đã nạp; **reload()** xóa cache khám phá/khởi tạo của loader đó để lần duyệt sau tìm lại. Reload **không tự gỡ class/module**, không thu hồi instance đã đưa cho consumer, và không thay thế một cơ chế hot deploy.
-- **Thứ tự không phải chính sách chọn:** thứ tự từ ServiceLoader không nên được dùng làm độ ưu tiên nghiệp vụ, đặc biệt khi có nhiều provider.
-- **Lỗi có thể phát sinh trong lúc duyệt:** provider thiếu class, sai cấu hình, lỗi khởi tạo hoặc không tuân thủ contract có thể gây **ServiceConfigurationError**. Không coi danh sách rỗng và cấu hình hỏng là cùng một trường hợp.
-- **ServiceLoader không thread-safe:** nếu nhiều thread cùng thao tác một loader hoặc gọi reload, cần đồng bộ bên ngoài hoặc giới hạn loader trong một luồng/pha khởi động. Thread safety của provider là một vấn đề riêng.
-- **Provider không tự động đáng tin:** khi khởi tạo, code của provider chạy trong process với quyền và tài nguyên của ứng dụng; cần kiểm soát nguồn thư viện và dependency.
+- **Lazy:** discovers and instantiates providers on demand as the iterator/stream is traversed; creating a ServiceLoader does not mean every provider has already been instantiated.
+- **Per-instance caching:** ServiceLoader caches loaded providers; **reload()** clears that loader's discovery/instantiation cache so subsequent iterations search again. Reload **does not unload classes/modules**, does not revoke instances already handed to consumers, and is not a replacement for hot deployment.
+- **Order is not a selection policy:** the order from ServiceLoader should not be used as business priority, especially when multiple providers exist.
+- **Errors can occur during iteration:** a missing provider class, invalid configuration, instantiation failure, or contract violation can throw **ServiceConfigurationError**. Do not treat an empty list and a broken configuration as the same case.
+- **ServiceLoader is not thread-safe:** if multiple threads access the same loader or call reload, external synchronization is required, or confine the loader to a single thread/startup phase. Provider thread safety is a separate concern.
+- **Providers are not automatically trusted:** when instantiated, provider code runs inside the process with the application's privileges and resources; control library sources and dependencies.
 
-## 4. Ví dụ hoàn chỉnh: đổi provider mà consumer không biết lớp triển khai
+## 4. Complete example: swapping providers without the consumer knowing implementation classes
 
-Ví dụ chạy được với **JDK 17+**. Có ba named modules: hợp đồng, nhà cung cấp chứa hai triển khai và ứng dụng tiêu thụ. Tên module cũng là tên thư mục trực tiếp dưới **src**.
+This example runs on **JDK 17+**. There are three named modules: the contract, the provider containing two implementations, and the consumer application. Each module name is also the direct directory name under **src**.
 
 ~~~text
 src/
@@ -102,7 +102,7 @@ src/
     └── com/example/format/app/Main.java
 ~~~
 
-### 4.1. Module hợp đồng: com.example.format.spi
+### 4.1. Contract module: com.example.format.spi
 
 **src/com.example.format.spi/module-info.java**
 
@@ -123,9 +123,9 @@ public interface TextFormatter {
 }
 ~~~
 
-Contract chỉ biết rằng mỗi provider có một **id** và thực hiện **format**. Nó không import class nào của provider hay consumer.
+The contract only knows that each provider has an **id** and performs **format**. It imports no classes from any provider or consumer.
 
-### 4.2. Module provider: com.example.format.provider
+### 4.2. Provider module: com.example.format.provider
 
 **src/com.example.format.provider/module-info.java**
 
@@ -184,9 +184,9 @@ public final class UpperFormatter implements TextFormatter {
 }
 ~~~
 
-Hai provider cài đặt cùng một contract và có constructor public không tham số. Package triển khai **không được exports**; consumer không cần và không thể import trực tiếp các class này qua module boundary thông thường. **Locale.ROOT** làm kết quả chuyển chữ hoa độc lập với locale mặc định của máy.
+Both providers implement the same contract and have a public no-argument constructor. The implementation package is **not exported**; the consumer does not need and cannot directly import these classes across normal module boundaries. **Locale.ROOT** makes uppercase conversion independent of the machine's default locale.
 
-### 4.3. Module consumer: com.example.format.app
+### 4.3. Consumer module: com.example.format.app
 
 **src/com.example.format.app/module-info.java**
 
@@ -224,24 +224,24 @@ public final class Main {
 }
 ~~~
 
-Điểm cần quan sát: **Main** chỉ import **TextFormatter** và **ServiceLoader**. Nó chọn provider theo **id**, không theo vị trí đầu tiên trong danh sách và không dùng **new UpperFormatter()**. **Provider::get** kích hoạt việc lấy/khởi tạo đối tượng provider khi pipeline thực thi.
+Point to observe: **Main** only imports **TextFormatter** and **ServiceLoader**. It selects a provider by **id**, not by first position in the list and without using **new UpperFormatter()**. **Provider::get** triggers obtaining/instantiating the provider object when the pipeline executes.
 
-### 4.4. Biên dịch và chạy
+### 4.4. Compiling and running
 
-Chạy tại thư mục chứa **src**, với **javac** và **java** cùng JDK 17 trở lên:
+Run in the directory containing **src**, with **javac** and **java** from JDK 17 or later:
 
 ~~~bash
 javac --module-source-path src -d mods -m com.example.format.spi,com.example.format.provider,com.example.format.app
 java --module-path mods --add-modules com.example.format.provider -m com.example.format.app/com.example.format.app.Main upper
 ~~~
 
-Kết quả chuẩn trên stdout:
+Standard output on stdout:
 
 ~~~text
 HELLO JAVA
 ~~~
 
-Thử một provider khác, **không sửa hoặc biên dịch lại Main**:
+Try a different provider **without modifying or recompiling Main**:
 
 ~~~bash
 java --module-path mods --add-modules com.example.format.provider -m com.example.format.app/com.example.format.app.Main plain
@@ -253,78 +253,78 @@ Stdout:
 Hello Java
 ~~~
 
-**--add-modules com.example.format.provider** bảo đảm provider module được resolve trong ví dụ này. Ở môi trường sản xuất, việc cung cấp/resolve provider nên nằm trong cấu hình đóng gói và khởi chạy. Consumer vẫn chỉ khai báo **requires** với contract, không khai báo **requires** với provider.
+**--add-modules com.example.format.provider** ensures the provider module is resolved in this example. In a production environment, supplying/resolving providers should be part of the packaging and launch configuration. The consumer still only declares **requires** on the contract, not **requires** on the provider.
 
-**Luồng xử lý:** JVM resolve các module cần thiết → ServiceLoader tìm thông tin **provides** của provider khả dụng → consumer duyệt/lấy instance → lọc theo ID → gọi phương thức của contract → provider thực thi. Thay provider tương thích hoặc thay chính sách chọn chỉ tác động đến khâu cấu hình/lựa chọn thích hợp, không bắt consumer phụ thuộc vào class triển khai.
+**Processing flow:** The JVM resolves the required modules → ServiceLoader locates **provides** metadata of available providers → consumer iterates/obtains instances → filters by ID → calls contract methods → provider executes. Replacing a compatible provider or changing the selection policy only affects the appropriate configuration/selection step, without forcing the consumer to depend on implementation classes.
 
-## 5. Nếu ứng dụng dùng classpath và JAR thông thường
+## 5. If the application uses the classpath and regular JARs
 
-ServiceLoader vẫn hỗ trợ classpath; JPMS không phải điều kiện bắt buộc để áp dụng SPI. Có thể giữ nguyên interface, lớp triển khai và logic Main ở trên, nhưng **không dùng các tệp module-info.java** trong cấu hình classpath. Provider JAR phải chứa tài nguyên:
+ServiceLoader still supports the classpath; JPMS is not a prerequisite for applying SPI. You can keep the exact same interface, implementation classes, and Main logic above, **without using `module-info.java` files** in the classpath setup. The provider JAR must contain the resource:
 
 ~~~text
 META-INF/services/com.example.format.spi.TextFormatter
 ~~~
 
-Nội dung của tệp **UTF-8** đó là mỗi tên class provider đầy đủ trên một dòng:
+The contents of that **UTF-8** file list each fully qualified provider class name on its own line:
 
 ~~~text
 com.example.format.provider.PlainFormatter
 com.example.format.provider.UpperFormatter
 ~~~
 
-Đây là **minh họa cấu hình đóng gói classpath**, không phải một bộ lệnh build độc lập. Hệ thống build (Gradle/Maven) phải đóng gói tệp đúng đường dẫn **META-INF/services/** trong JAR runtime; provider class và dependency của nó phải nhìn thấy từ class loader phù hợp. Bên consumer chỉ cần biết contract và gọi ServiceLoader. Với cách đăng ký classpath này, các provider thông thường phải là lớp triển khai có thể khởi tạo bằng constructor public không tham số.
+This is an **illustration of classpath packaging configuration**, not a standalone set of build commands. The build system (Gradle/Maven) must package the file under the exact **META-INF/services/** path inside the runtime JAR; provider classes and their dependencies must be visible to the appropriate class loader. The consumer only needs to know the contract and call ServiceLoader. With this classpath registration approach, normal providers must be implementation classes instantiable via a public no-argument constructor.
 
-Với **named modules**, dùng **uses/provides** như mục 4. Không lấy việc có tệp META-INF/services làm lý do bỏ khai báo **provides** của một provider module. Khi dùng module layer hoặc custom class loader, hãy kiểm tra phạm vi khám phá thực tế bằng thử nghiệm tích hợp.
+For **named modules**, use **uses/provides** as shown in Section 4. Do not use the presence of a META-INF/services file as an excuse to omit the **provides** declaration from a provider module. When using module layers or custom class loaders, verify the actual discovery scope with integration tests.
 
-## 6. Áp dụng trong dự án thực tế
+## 6. Applying SPI in real-world projects
 
-### Quy tắc chọn provider
+### Provider selection rules
 
-Không dùng **iterator().next()** hoặc **findFirst()** một cách vô điều kiện khi tồn tại nhiều provider hợp lệ. Ưu tiên:
+Do not unconditionally use **iterator().next()** or **findFirst()** when multiple valid providers exist. Prefer:
 
-- Khai báo rõ ID/capability provider trong cấu hình của ứng dụng.
-- Kiểm tra không có provider, ID trùng, provider không phù hợp phiên bản hoặc điều kiện runtime.
-- Chọn chính xác một provider nếu nghiệp vụ chỉ cho phép một; nêu lỗi có ngữ cảnh khi thiếu hoặc có xung đột.
-- Nếu muốn fallback, định nghĩa thứ tự ưu tiên **trong chính sách của ứng dụng**, có kiểm thử, thay vì ngầm dựa vào thứ tự tìm thấy.
+- Explicitly declaring the provider ID/capability in application configuration.
+- Checking for missing providers, duplicate IDs, and providers incompatible with the runtime version or conditions.
+- Selecting exactly one provider when business rules allow only one; raising a contextual error when missing or conflicting.
+- If fallback is desired, defining priority order **in application policy** with tests, rather than implicitly relying on discovery order.
 
-Ví dụ mục 4 cố tình chỉ chọn theo ID để dễ quan sát; sản phẩm thực tế nên phát hiện ID trùng và quyết định lỗi/fallback ở pha khởi động.
+The example in Section 4 intentionally selects only by ID for clarity; production code should detect duplicate IDs and decide on error/fallback during the startup phase.
 
-### Vòng đời và khả năng tương thích
+### Lifecycle and compatibility
 
-- Đừng tự giả định instance provider là singleton hoặc thread-safe. Nếu provider giữ kết nối hay tài nguyên, contract phải thống nhất **ai sở hữu và đóng tài nguyên**; cân nhắc dùng factory SPI trả về tài nguyên có **AutoCloseable**.
-- Khi tiến hóa contract công khai, thêm phương thức abstract mới có thể làm provider cũ không còn tương thích. Cân nhắc **default method** khi thật sự có mặc định đúng nghĩa, giao diện phiên bản mới hoặc cơ chế capability/version rõ ràng.
-- Viết **contract tests** dùng chung cho mọi provider, kiểm thử hành vi và trường hợp lỗi, thay vì chỉ kiểm tra provider có được tìm thấy.
-- Dùng dependency constraints, ký/kiểm tra nguồn artifact và nguyên tắc quyền tối thiểu cho plugin. ServiceLoader là cơ chế kết nối code trong process, **không tạo sandbox**.
-- Nếu provider có cấu hình riêng (endpoint, token, pool), hãy cung cấp qua cơ chế cấu hình/factory có thiết kế; đừng ép contract phụ thuộc trực tiếp vào implementation-specific configuration.
+- Never assume a provider instance is a singleton or thread-safe. If a provider holds connections or resources, the contract must agree on **who owns and closes the resources**; consider using a factory SPI that returns **AutoCloseable** resources.
+- When evolving a public contract, adding a new abstract method can break compatibility with existing providers. Consider **default methods** when a genuine default exists, a new versioned interface, or an explicit capability/version mechanism.
+- Write shared **contract tests** for all providers, testing behavior and error cases rather than only checking that a provider was found.
+- Use dependency constraints, artifact signing/verification, and least-privilege principles for plugins. ServiceLoader is an in-process code wiring mechanism; it **does not create a sandbox**.
+- If a provider has its own configuration (endpoints, tokens, pools), supply it through a well-designed configuration/factory mechanism; do not force the contract to depend directly on implementation-specific configuration.
 
-### Khi nào nên dùng, khi nào nên cân nhắc giải pháp khác?
+### When to use ServiceLoader, and when to consider alternatives?
 
-**Phù hợp:** thư viện/framework muốn bên thứ ba đóng gói plugin; JDK extension points; ứng dụng cung cấp nhiều implement cùng một hợp đồng và khám phá chúng qua runtime packaging.
+**Good fit:** libraries/frameworks that want third parties to package plugins; JDK extension points; applications providing multiple implementations of a contract discovered via runtime packaging.
 
-**Cân nhắc DI thông thường:** toàn bộ provider đều là bean nằm trong một ứng dụng Spring và cần lifecycle, configuration, proxy hay dependency injection sâu. Vẫn có thể kết hợp: dùng ServiceLoader để khám phá plugin rồi đưa adapter của nó vào layer nghiệp vụ, nếu kiến trúc thực sự cần.
+**Consider standard DI:** all providers are beans inside a Spring application and need deep lifecycle, configuration, proxying, or dependency injection. You can also combine them: use ServiceLoader to discover plugins and adapt them into the business layer if the architecture genuinely needs it.
 
-## 7. Lỗi thường gặp và cách kiểm tra
+## 7. Common errors and how to check them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| Không tìm thấy provider | Thiếu **provides** hoặc thiếu tài nguyên **META-INF/services/**; module provider không được resolve | Kiểm tra module-info.java, module path/classpath, nội dung JAR và cấu hình chạy |
-| **ServiceConfigurationError** | Sai tên class, provider không phù hợp service, lỗi tạo instance hay dependency thiếu | Đọc cause/stack trace, kiểm tra constructor hoặc provider factory được hỗ trợ và khả năng truy cập |
-| Chọn nhầm provider | Dựa vào thứ tự phát hiện không ổn định | Chọn theo ID/capability và kiểm tra xung đột |
-| Provider chạy được nhưng API bị rò rỉ | Contract trả về kiểu nội bộ/SDK của provider | Đưa DTO/exception có ý nghĩa chung vào contract |
-| Kết quả thay đổi khi chạy đồng thời | Chia sẻ ServiceLoader không đồng bộ, hoặc provider chứa trạng thái không thread-safe | Đồng bộ vòng đời loader; đánh giá riêng thread safety của provider |
-| Thay JAR nhưng ứng dụng không thấy triển khai mới | Hiểu nhầm **reload()** thành hot deploy hoặc module/class loader không nhìn thấy thay đổi | Thiết kế cơ chế reload/khởi động lại và class loader/layer rõ ràng |
+| No provider found | Missing **provides** or missing **META-INF/services/** resource; provider module not resolved | Check module-info.java, module path/classpath, JAR contents, and launch configuration |
+| **ServiceConfigurationError** | Wrong class name, provider incompatible with service, instantiation error, or missing dependency | Read cause/stack trace, verify constructor or supported provider factory and accessibility |
+| Wrong provider selected | Relying on unstable discovery order | Select by ID/capability and check for conflicts |
+| Provider runs, but API leaks | Contract returns provider-internal/SDK types | Put shared business-meaningful DTOs/exceptions into the contract |
+| Results vary under concurrency | Sharing ServiceLoader without synchronization, or provider holds non-thread-safe state | Synchronize loader lifecycle; evaluate provider thread safety separately |
+| Replaced JAR, but app does not see new implementation | Mistaking **reload()** for hot deploy, or module/class loader cannot see changes | Design explicit reload/restart mechanisms and class loaders/layers |
 
-Một cách kiểm tra nhanh khi debug là tạm in **loại provider** đang được phát hiện (ví dụ với **loader.stream().map(p -> p.type().getName())**). Chỉ dùng log chẩn đoán với dữ liệu không nhạy cảm; không biến tên class hoặc thứ tự xuất hiện thành hợp đồng nghiệp vụ.
+A quick debugging check is to temporarily print the **provider types** being discovered (for example with **loader.stream().map(p -> p.type().getName())**). Only log non-sensitive diagnostic data; do not turn class names or appearance order into a business contract.
 
-## 8. Tự luyện tập
+## 8. Self-practice exercises
 
-1. Thêm một **LowerFormatter** có ID **lower** và đăng ký nó trong **provides** của module provider. Chạy cùng Main với tham số **lower**; dự kiến stdout là **hello java**.
-2. Bỏ **--add-modules com.example.format.provider** hoặc bỏ provider khỏi runtime rồi quan sát hành vi; xác định sự khác nhau giữa **không tìm thấy provider** và **provider cấu hình lỗi** trong môi trường chạy của mình.
-3. Thử yêu cầu một ID không tồn tại. Main hiện báo **IllegalArgumentException** có chứa ID được yêu cầu; đề xuất nơi chuyển lỗi này thành thông báo cấu hình dễ hiểu hơn.
-4. Định nghĩa một bộ contract tests chung để bảo đảm **format(null)**, ID trùng, ký tự Unicode và sử dụng đa luồng có hành vi được công bố rõ.
+1. Add a **LowerFormatter** with ID **lower** and register it in **provides** of the provider module. Run with Main passing argument **lower**; expected stdout is **hello java**.
+2. Remove **--add-modules com.example.format.provider** or remove the provider from runtime and observe the behavior; identify the difference between **no provider found** and **misconfigured provider** in your runtime environment.
+3. Try requesting a non-existent ID. Main currently throws **IllegalArgumentException** containing the requested ID; propose where to turn this error into a clearer configuration message.
+4. Define a shared contract test suite to ensure **format(null)**, duplicate IDs, Unicode characters, and multithreaded usage have clearly documented behavior.
 
-## Ghi nhớ
+## Key takeaways
 
-**Contract thuộc về phần dùng chung; provider triển khai contract; consumer chỉ gọi contract.** ServiceLoader cung cấp cơ chế khám phá provider tại runtime, còn lựa chọn provider, kiểm soát phiên bản, lỗi và vòng đời vẫn thuộc trách nhiệm thiết kế của ứng dụng. Phân tách đúng biên giới phụ thuộc đem lại khả năng thay thế và mở rộng mà không làm rò rỉ implementation vào nghiệp vụ.
+**The contract belongs to the shared module; providers implement the contract; consumers only call the contract.** ServiceLoader provides runtime provider discovery, while provider selection, versioning, error handling, and lifecycle remain the application's design responsibility. Separating dependency boundaries properly enables substitutability and extensibility without leaking implementation details into business logic.
 
-**Tài liệu chính thức để đối chiếu:** [ServiceLoader Javadoc](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html) và [javac command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html).
+**Official references:** [ServiceLoader Javadoc](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html) and [javac command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html).

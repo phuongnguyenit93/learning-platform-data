@@ -1,143 +1,143 @@
-# So sánh ZGC với G1 trên cùng tải
+# Comparing ZGC and G1 Under the Same Workload
 
-Không có garbage collector nào nhanh nhất cho mọi ứng dụng. G1 thường hướng đến sự cân bằng giữa throughput và pause tương đối đều; Generational ZGC ưu tiên pause rất ngắn bằng cách thực hiện phần lớn công việc thu gom đồng thời với application threads. Để biết collector nào phù hợp, cần chạy **cùng một workload trên cùng JDK, cùng heap và cùng tài nguyên máy**, sau đó đo cả latency, throughput, CPU và memory.
+No garbage collector is the fastest for every application. G1 generally targets a balance between throughput and relatively consistent pauses; Generational ZGC prioritizes very short pauses by executing most collection work concurrently with application threads. To know which collector fits, you must run **the exact same workload on the same JDK, same heap, and same machine resources**, then measure latency, throughput, CPU, and memory together.
 
-Một phép so sánh công bằng phải giữ nguyên dữ liệu, tốc độ gửi request, allocation rate, live set, cấu hình JVM chung, warmup và thời gian đo. Chỉ thay collector trong lượt baseline. Sau khi có baseline, có thể thực hiện một lượt tuning riêng cho từng collector theo cùng mục tiêu SLA và cùng ngân sách tài nguyên.
+A fair comparison must keep data, request send rate, allocation rate, live set, shared JVM flags, warmup, and measurement duration identical. Change only the collector in the baseline run. Once you have a baseline, you can conduct a separate tuning pass for each collector against the same SLA goal and same resource budget.
 
-## 1. Trạng thái G1 và Generational ZGC trên JDK hiện hành
+## 1. Status of G1 and Generational ZGC on Current JDKs
 
-G1 và ZGC đều là collector production trong HotSpot. G1 là collector mặc định; ZGC được bật tường minh khi ứng dụng cần ưu tiên latency rất thấp.
+G1 and ZGC are both production collectors in HotSpot. G1 is the default collector; ZGC is enabled explicitly when an application needs to prioritize very low latency.
 
-| Collector | Cách bật trên JDK 27 | Đặc điểm chính |
+| Collector | How to Enable on JDK 27 | Key Characteristics |
 | --- | --- | --- |
-| G1 | Mặc định hoặc `-XX:+UseG1GC` | Generational, incremental, parallel, mostly concurrent; vẫn có các stop-the-world pause để evacuate và thu hồi vùng nhớ |
-| Generational ZGC | `-XX:+UseZGC` | Thu gom generational; phần lớn công việc nặng chạy concurrent, hướng đến pause rất ngắn và có thể cần thêm CPU/heap headroom |
+| G1 | Default or `-XX:+UseG1GC` | Generational, incremental, parallel, mostly concurrent; still has stop-the-world pauses to evacuate and reclaim regions |
+| Generational ZGC | `-XX:+UseZGC` | Generational collection; most heavy work runs concurrently, targeting very short pauses and potentially needing more CPU/heap headroom |
 
-Generational ZGC được giới thiệu ở JDK 21 theo JEP 439. JDK 23 đặt chế độ generational làm mặc định theo JEP 474. JDK 24 loại bỏ chế độ non-generational theo JEP 490. Vì vậy, trong JDK 27 chỉ nên benchmark ZGC hiện hành bằng `-XX:+UseZGC`; không đưa cấu hình non-generational cũ vào ma trận so sánh và không dùng các tùy chọn `ZGenerational` đã bị loại bỏ.
+Generational ZGC was introduced in JDK 21 per JEP 439. JDK 23 made generational mode default per JEP 474. JDK 24 removed non-generational mode per JEP 490. Therefore, on JDK 27 you should only benchmark current ZGC via `-XX:+UseZGC`; do not put old non-generational configurations in the comparison matrix and do not use removed `ZGenerational` options.
 
-G1 cũng là collector generational. Điểm khác biệt cần đo là chiến lược thu gom và cách phân bổ công việc giữa pause với concurrent phase, không phải so sánh một collector generational với một collector non-generational.
+G1 is also a generational collector. The difference to measure is collection strategy and how work is divided between pauses and concurrent phases, not comparing a generational collector against a non-generational one.
 
-## 2. Khác biệt trong cách thu gom
+## 2. Differences in Collection Approach
 
 ### G1
 
-G1 chia heap thành các region, được phân cho young hoặc old generation. Các lần young collection và mixed collection chọn một collection set rồi evacuate các object còn sống sang region khác. Công việc evacuate diễn ra trong stop-the-world pause, thường dùng nhiều GC worker song song. G1 thực hiện marking và một số công việc khác đồng thời với ứng dụng, sau đó thu hồi old regions theo từng đợt.
+G1 divides the heap into regions assigned to the young or old generation. Young collections and mixed collections select a collection set and evacuate live objects to other regions. Evacuation takes place during stop-the-world pauses, typically using multiple GC workers in parallel. G1 performs marking and certain other tasks concurrently with the application, then reclaims old regions incrementally.
 
-G1 dùng lịch sử ứng dụng và thời gian pause trước đó để dự đoán lượng công việc phù hợp cho pause tiếp theo. Mục tiêu mặc định là pause tương đối đều với throughput cao; G1 không phải real-time collector và không bảo đảm mọi pause đều nằm dưới một ngưỡng nhất định. Pause-time goal mặc định `-XX:MaxGCPauseMillis=200` là một gợi ý mềm, không phải giới hạn cứng.
+G1 uses application history and prior pause times to predict how much work fits into the next pause. The default goal is relatively uniform pauses with high throughput; G1 is not a real-time collector and does not guarantee every pause stays below a fixed threshold. The default pause-time goal `-XX:MaxGCPauseMillis=200` is a soft hint, not a hard limit.
 
 ### Generational ZGC
 
-ZGC chia object theo young và old generation, tập trung thu gom object trẻ thường xuyên hơn vì nhiều object ngắn hạn sẽ chết sớm. Phần lớn công việc tốn kém được thực hiện concurrent với application threads. Các pause ngắn vẫn tồn tại, nhưng thiết kế của ZGC nhằm giữ chúng rất nhỏ và ít phụ thuộc vào dung lượng heap đang sử dụng.
+ZGC separates objects into young and old generations, focusing on collecting young objects more frequently because many short-lived objects die early. Most expensive work is performed concurrently with application threads. Short pauses still exist, though ZGC's design keeps them very small and largely independent of the heap capacity in use.
 
-Đổi lại, công việc concurrent sử dụng CPU trong khi ứng dụng đang chạy. ZGC cũng cần đủ heap headroom để phục vụ allocation trong lúc GC làm việc. Nếu live set lớn hoặc allocation rate tăng nhanh mà heap còn ít chỗ trống, ứng dụng có thể phải chờ GC hoặc gặp vấn đề về allocation. Tăng `-Xmx` thường là nút điều chỉnh quan trọng nhất của ZGC, nhưng trong bài so sánh cùng heap phải giữ nguyên giới hạn đó ở cả hai collector.
+In return, concurrent work uses CPU while the application is running. ZGC also requires enough heap headroom to serve allocations while GC works. If the live set is large or the allocation rate surges while little free heap remains, the application may wait on GC or encounter allocation issues. Increasing `-Xmx` is typically ZGC's most important knob, but in a same-heap comparison you must hold that limit equal for both collectors.
 
-| Khía cạnh | G1 | Generational ZGC |
+| Aspect | G1 | Generational ZGC |
 | --- | --- | --- |
-| Ưu tiên thiết kế | Cân bằng pause và throughput | Pause rất ngắn |
-| Công việc thu gom | Một phần concurrent; evacuation và thu hồi region trong STW pause | Phần lớn công việc nặng concurrent; vẫn có các pause ngắn |
-| Pause | Thường dài hơn ZGC và có thể biến động theo lượng object sống cần evacuate | Thường rất ngắn; không nên coi con số tài liệu mô tả là SLA được bảo đảm |
-| CPU | Dùng CPU cho concurrent work và worker trong pause | Dùng CPU cho concurrent GC trong lúc ứng dụng chạy; có thể giảm CPU còn lại cho application |
-| Heap | Region-based; có thể gặp evacuation failure hoặc humongous fragmentation trong một số workload | Cần đủ chỗ cho live set và allocation trong khi GC chạy; heap headroom có ảnh hưởng lớn |
-| Mục tiêu điển hình | Throughput tốt với pause tương đối đều | Ứng dụng nhạy với tail latency và pause |
+| Design priority | Balance pauses and throughput | Very short pauses |
+| Collection work | Partially concurrent; region evacuation and reclamation during STW pauses | Most heavy work concurrent; short pauses still remain |
+| Pauses | Generally longer than ZGC and can vary with live objects needing evacuation | Typically very short; documented numbers should not be treated as a guaranteed SLA |
+| CPU | Uses CPU for concurrent work and workers during pauses | Uses CPU for concurrent GC while application runs; can reduce CPU left for application |
+| Heap | Region-based; can face evacuation failure or humongous fragmentation in some workloads | Needs enough room for live set and allocations while GC runs; heap headroom has major impact |
+| Typical target | Good throughput with relatively predictable pauses | Applications sensitive to tail latency and pauses |
 
-Các điểm trên là đặc tính thiết kế, không phải kết quả benchmark thay cho ứng dụng cụ thể. Một workload allocation thấp, heap dư dả và ít nhạy pause có thể chạy tốt hơn với G1; một workload có yêu cầu p99/p99.9 chặt có thể hưởng lợi từ ZGC dù throughput tổng thấp hơn.
+These points describe design characteristics, not benchmark results substituting for a specific application. A workload with low allocations, ample heap, and low pause sensitivity may run better on G1; a workload with tight p99/p99.9 demands may benefit from ZGC even at lower overall throughput.
 
-## 3. Xác định câu hỏi benchmark trước khi chạy
+## 3. Define Benchmark Questions Before Running
 
-Trước khi chọn flags, hãy xác định hệ thống đang cần trả lời câu hỏi nào:
+Before choosing flags, identify which questions the system needs to answer:
 
-- Với cùng heap và cùng tải, collector nào đạt throughput cao hơn?
-- Collector nào giữ p99 hoặc p99.9 latency thấp hơn?
-- CPU cần thêm bao nhiêu để đạt cùng throughput?
-- Heap used, heap committed và process RSS khác nhau thế nào?
-- Khi tăng allocation rate hoặc live set, collector nào bắt đầu mất ổn định trước?
-- Collector nào đạt SLA với chi phí tài nguyên thấp hơn?
+- At the same heap and same load, which collector achieves higher throughput?
+- Which collector keeps p99 or p99.9 latency lower?
+- How much extra CPU is needed to reach the same throughput?
+- How do heap used, heap committed, and process RSS differ?
+- When increasing allocation rate or live set, which collector becomes unstable first?
+- Which collector meets the SLA at lower resource cost?
 
-Không nên chỉ hỏi collector nào có pause trung bình thấp hơn. Pause của GC là một thành phần trong latency end-to-end; request vẫn có thể chậm vì CPU saturation, lock contention, queueing, I/O hoặc scheduling.
+Do not ask solely which collector has lower average pauses. GC pauses are one component of end-to-end latency; requests can still be slow due to CPU saturation, lock contention, queueing, I/O, or scheduling.
 
-## 4. Giữ nguyên các biến trong lượt baseline
+## 4. Hold Variables Constant in the Baseline Run
 
-Ma trận baseline chỉ thay đổi lựa chọn collector. Các biến sau phải giống nhau:
+The baseline matrix changes only the collector choice. The following variables must be identical:
 
-| Biến | Cách kiểm soát |
+| Variable | How to Control |
 | --- | --- |
-| JDK | Cùng bản JDK 27, cùng vendor, build và patch level |
-| Application | Cùng artifact, cấu hình, dependency, dữ liệu và business logic |
-| Workload | Cùng request mix, payload, dataset, concurrency hoặc arrival rate và thời lượng |
-| Allocation | Cùng đường chạy tạo object, allocation rate, tỷ lệ sống sót và live set mục tiêu |
-| Heap | Cùng `-Xms` và `-Xmx` trong lượt fixed-heap; không tăng heap riêng cho ZGC |
-| CPU | Cùng máy, CPU model, core quota, affinity, NUMA và giới hạn container |
-| Memory | Cùng memory limit, swap policy và giới hạn container |
-| JVM | Cùng các flags chung, JIT compiler, heap options và logging |
-| OS | Cùng kernel, filesystem, page size và cấu hình Transparent Huge Pages/large pages |
-| Warmup | Cùng quy tắc warmup và tiêu chí đạt steady state |
-| Measurement | Cùng thời gian đo, load generator, histogram, logging và công cụ giám sát |
+| JDK | Same JDK 27 release, same vendor, build, and patch level |
+| Application | Same artifact, config, dependencies, data, and business logic |
+| Workload | Same request mix, payload, dataset, concurrency or arrival rate, and duration |
+| Allocation | Same object-creation code paths, allocation rate, survival ratio, and target live set |
+| Heap | Same `-Xms` and `-Xmx` in the fixed-heap run; do not raise heap exclusively for ZGC |
+| CPU | Same machine, CPU model, core quota, affinity, NUMA, and container limits |
+| Memory | Same memory limit, swap policy, and container limits |
+| JVM | Same common flags, JIT compiler, heap options, and logging |
+| OS | Same kernel, filesystem, page size, and Transparent Huge Pages/large pages config |
+| Warmup | Same warmup rules and steady-state criteria |
+| Measurement | Same measurement duration, load generator, histograms, logging, and monitoring tools |
 
-Đừng ép cùng một giá trị `ParallelGCThreads` hoặc `ConcGCThreads` trong baseline chỉ để hai collector có số thread bằng nhau. Hai collector phân chia công việc khác nhau và ergonomics của chúng khác nhau. Trước tiên hãy để JDK tự chọn số thread theo cùng giới hạn CPU; nếu cần kiểm soát số thread, thực hiện lượt tuning riêng và ghi rõ mọi thay đổi.
+Do not force identical `ParallelGCThreads` or `ConcGCThreads` values in the baseline merely so both collectors have equal thread counts. The two collectors partition work differently and have different ergonomics. First let the JDK choose thread counts from the same CPU limit; if thread control is needed, perform a separate tuning pass and document every change.
 
-## 5. Chọn heap giống nhau
+## 5. Choosing Equal Heaps
 
-### Lượt A: fixed heap để so sánh latency và throughput
+### Pass A: Fixed Heap to Compare Latency and Throughput
 
-Chọn một `-Xmx` đủ lớn để workload hoàn thành ổn định với cả hai collector. Dùng cùng `-Xms` và `-Xmx`; nếu muốn loại bớt nhiễu do commit memory và page fault, có thể đặt `-Xms` bằng `-Xmx` và bật `-XX:+AlwaysPreTouch` cho **cả hai** lần chạy.
+Choose an `-Xmx` large enough for the workload to finish stably with both collectors. Use the same `-Xms` and `-Xmx`; to reduce noise from memory commits and page faults, you can set `-Xms` equal to `-Xmx` and enable `-XX:+AlwaysPreTouch` for **both** runs.
 
-Ví dụ heap 8 GB chỉ mang tính minh họa; hãy chọn kích thước phù hợp với live set và memory budget của môi trường thật:
+The 8 GB heap example is illustrative only; pick a size suited to the live set and memory budget of your real environment:
 
 ```text
 -Xms8g -Xmx8g
 ```
 
-Khi `-Xms` bằng `-Xmx`, ZGC không thể uncommit heap xuống dưới mức minimum heap. Vì vậy lượt fixed-heap phù hợp để cô lập so sánh GC behavior ở cùng capacity, nhưng không dùng nó để kết luận collector nào trả memory về hệ điều hành tốt hơn.
+When `-Xms` equals `-Xmx`, ZGC cannot uncommit heap below the minimum heap level. Thus a fixed-heap run is suitable for isolating GC behavior at equal capacity, though it should not be used to conclude which collector returns memory to the OS better.
 
-Nếu ZGC gặp allocation stall hoặc không thể giữ workload trong giới hạn heap, hãy ghi nhận đó là kết quả của bài toán cùng heap. Không âm thầm tăng riêng `-Xmx` của ZGC rồi so trực tiếp với G1. Có thể thực hiện thêm một lượt thực dụng với cấu hình đã tuning, nhưng phải ghi rõ đây là một phép so sánh khác.
+If ZGC hits allocation stalls or cannot sustain the workload within the heap limit, record that as the outcome of the equal-heap test. Do not silently raise `-Xmx` for ZGC alone and compare directly against G1. You may run an additional pragmatic pass with tuned configurations, provided it is clearly documented as a separate comparison.
 
-### Lượt B: memory footprint với cùng giới hạn heap
+### Pass B: Memory Footprint Under Equal Heap Limits
 
-Để đánh giá memory footprint và khả năng trả bộ nhớ cho hệ điều hành, giữ cùng `-Xms` ban đầu và `-Xmx` tối đa nhưng cho phép heap co giãn. Không đặt `-Xms` bằng `-Xmx` và không dùng `AlwaysPreTouch` trong lượt này nếu mục tiêu là đo hành vi co giãn và uncommit.
+To evaluate memory footprint and returning memory to the OS, keep the same initial `-Xms` and maximum `-Xmx` while allowing the heap to resize. Do not set `-Xms` equal to `-Xmx` and do not use `AlwaysPreTouch` in this pass if the goal is measuring resizing and uncommit behavior.
 
-ZGC mặc định uncommit vùng heap không dùng và trả memory cho hệ điều hành. Điều này giảm footprint nhưng việc commit/uncommit khi ứng dụng chạy có thể ảnh hưởng latency. G1 cũng có cơ chế điều chỉnh heap theo hành vi ứng dụng. Vì thế cần đo theo thời gian, không chỉ lấy một ảnh chụp heap tại một thời điểm.
+By default, ZGC uncommits unused heap regions and returns memory to the OS. That shrinks footprint, though runtime commits/uncommits can affect latency. G1 also has its own heap-sizing mechanism based on application behavior. Therefore, measure over time rather than taking a single point-in-time heap snapshot.
 
-## 6. Dùng cùng workload có ý nghĩa
+## 6. Using the Same Meaningful Workload
 
-Một workload benchmark tốt phải đại diện cho cách ứng dụng thật sử dụng heap. Cần tái hiện:
+A good benchmark workload must represent how the real application uses the heap. Replicate:
 
-- **Allocation rate:** số byte hoặc object được tạo trong mỗi giây.
-- **Object lifetime:** tỷ lệ object chết sớm, sống qua nhiều GC cycle và trở thành long-lived.
-- **Live set:** lượng dữ liệu còn được giữ sau khi GC thu hồi garbage.
-- **Object graph:** số lượng reference, cấu trúc collection, graph traversal và mức độ liên kết giữa object.
-- **Object size:** tỷ lệ object nhỏ, object lớn và humongous object đối với G1.
-- **Burstiness:** các đợt tăng allocation hoặc traffic đột ngột.
-- **Concurrency:** số request đồng thời, số thread và cách tạo tải.
-- **Idle period:** các khoảng ít tải nếu production có thời gian nghỉ.
+- **Allocation rate:** bytes or objects allocated per second.
+- **Object lifetime:** ratio of objects dying early, surviving multiple GC cycles, and becoming long-lived.
+- **Live set:** data retained after GC reclaims garbage.
+- **Object graph:** number of references, collection structures, graph traversals, and object interconnectedness.
+- **Object size:** ratio of small objects, large objects, and humongous objects for G1.
+- **Burstiness:** sudden allocation or traffic surges.
+- **Concurrency:** concurrent requests, thread count, and load generation method.
+- **Idle periods:** low-load intervals if production experiences quiet periods.
 
-Chạy cùng một bộ dữ liệu hoặc replay cùng trace request. Nếu chỉ chạy vòng lặp tạo object ngẫu nhiên, kết quả có thể không đại diện cho ứng dụng có cache, session, queue hoặc object graph thực tế.
+Run the same dataset or replay the same request traces. Running simple random-object allocation loops may not represent real applications with caches, sessions, queues, or real object graphs.
 
-### Dùng open-loop hoặc closed-loop nhất quán
+### Use Open-Loop or Closed-Loop Consistently
 
-Với dịch vụ request/response, open-loop load generator gửi request theo arrival rate đã định trước. Cách này giúp thấy latency tăng khi hệ thống bị nghẽn. Closed-loop generator chờ response rồi mới gửi request tiếp theo; khi server chậm, generator tự giảm tốc độ và có thể che khuất tail latency (*coordinated omission*).
+For request/response services, an open-loop load generator dispatches requests at a predetermined arrival rate. This reveals latency rising when the system bottlenecks. A closed-loop generator waits for a response before sending the next request; when the server slows down, the generator throttles itself and can hide tail latency (*coordinated omission*).
 
-Chọn mô hình giống production và dùng cùng mô hình cho G1/ZGC. Nếu cần đánh giá SLO dưới một tốc độ đến cố định, open-loop thường phù hợp hơn. Dùng histogram có khả năng ghi nhận latency theo expected interval khi công cụ hỗ trợ.
+Pick the model resembling production and use the same model for both G1 and ZGC. If evaluating SLOs under a fixed arrival rate, open-loop is usually more appropriate. Use histograms capable of recording latency corrected for expected intervals when supported by the tool.
 
-## 7. Warmup, thời gian đo và số lần lặp
+## 7. Warmup, Measurement Duration, and Repetitions
 
-Mỗi lần chạy nên khởi động một JVM mới để không mang trạng thái heap, JIT hoặc GC từ lượt trước sang lượt sau. Thực hiện warmup riêng cho từng collector trước khi bắt đầu đo.
+Each run should launch a fresh JVM so heap, JIT, or GC state does not carry over from one run to the next. Perform warmup separately for each collector before beginning measurement.
 
-Không chọn warmup chỉ vì đã chạy được một vài giây. Cần chờ:
+Do not pick a warmup merely because a few seconds have elapsed. Wait until:
 
-1. JIT compilation và profile của application tiến gần trạng thái ổn định.
-2. Cache ứng dụng và connection pool đã đạt trạng thái giống production.
-3. Collector đã thực hiện đủ chu kỳ để quan sát young collection và hoạt động ở old generation.
-4. Allocation rate, throughput, CPU và latency không còn xu hướng thay đổi lớn chỉ vì khởi động.
+1. JIT compilation and application profiles reach near-steady state.
+2. Application caches and connection pools reach production-like states.
+3. The collector has executed enough cycles to observe young collections and old generation activity.
+4. Allocation rate, throughput, CPU, and latency no longer shift drastically simply due to startup.
 
-Thời gian warmup cụ thể phụ thuộc workload. Với ứng dụng có old generation lớn hoặc chu kỳ thu gom dài, warmup quá ngắn có thể chỉ đo young GC mà chưa thấy mixed collection của G1 hoặc hoạt động old generation của ZGC.
+Exact warmup duration depends on the workload. In applications with large old generations or long collection cycles, an overly short warmup may measure only young GCs without seeing G1 mixed collections or ZGC old-generation activity.
 
-Sau warmup, đo đủ lâu để quan sát nhiều GC cycle và cả các đợt traffic cao. Chạy nhiều trial độc lập, thường tối thiểu 5 lần nếu chi phí cho phép. Đổi thứ tự chạy G1/ZGC giữa các trial (ví dụ G1–ZGC rồi ZGC–G1) để giảm ảnh hưởng do nhiệt độ CPU, background process và drift của môi trường.
+After warmup, measure long enough to observe many GC cycles as well as high-traffic bursts. Run multiple independent trials, typically at least 5 if cost allows. Alternate G1/ZGC run order across trials (e.g., G1–ZGC then ZGC–G1) to reduce effects from CPU thermals, background processes, and environment drift.
 
-Không gộp warmup vào kết quả đo. Lưu kết quả từng trial để xem độ phân tán; không chỉ báo một con số trung bình.
+Do not include warmup in measurement results. Save per-trial results to inspect variance rather than reporting only a single mean.
 
-## 8. Cấu hình chạy baseline trên JDK 27
+## 8. Baseline Run Configurations on JDK 27
 
-Dùng cùng ứng dụng, cùng heap, cùng logging và cùng JVM options chung. Chỉ thay flag chọn collector và tên file log.
+Use the same application, same heap, same logging, and same common JVM options. Change only the collector flag and log filename.
 
 G1:
 
@@ -159,94 +159,94 @@ java \
   -jar application.jar
 ```
 
-Thay `8g` bằng heap capacity được chọn cho workload. `-XX:+UseZGC` trên JDK 27 dùng Generational ZGC; không cần và không nên thêm cờ chuyển sang non-generational mode.
+Replace `8g` with the heap capacity selected for the workload. `-XX:+UseZGC` on JDK 27 uses Generational ZGC; you should neither add nor need flags switching to non-generational mode.
 
-Trong baseline, không thêm `-XX:MaxGCPauseMillis` hoặc `-XX:SoftMaxHeapSize` riêng lẻ. Hãy để cấu hình mặc định thể hiện hành vi ban đầu của từng collector. G1 có pause-time goal mặc định 200 ms; đây là hint mềm của G1, không phải mục tiêu tương đương với pause behavior của ZGC.
+In the baseline, do not add `-XX:MaxGCPauseMillis` or `-XX:SoftMaxHeapSize` individually. Let default settings show each collector's initial behavior. G1 has a default pause-time goal of 200 ms; that is G1's soft hint, not an equivalent target to ZGC's pause behavior.
 
-## 9. Thu thập GC log và JFR
+## 9. Collecting GC Logs and JFR
 
-JDK 27 dùng Unified JVM Logging. Dùng cùng một cấu hình `-Xlog` cho hai collector để thu thập thời điểm GC, loại collection, heap occupancy, phase duration, CPU time và safepoint:
+JDK 27 uses Unified JVM Logging. Use the same `-Xlog` configuration for both collectors to gather GC timestamps, collection types, heap occupancy, phase durations, CPU time, and safepoints:
 
 ```bash
 -Xlog:gc*=info,safepoint=info:file=gc.log:time,uptime,level,tags
 ```
 
-Trong lượt chẩn đoán sâu hơn, có thể tăng mức log của các tag liên quan như `gc+heap`, `gc+phases`, `gc+cpu` hoặc `gc+ergo`. Log chi tiết hơn có thể tạo nhiều I/O và ảnh hưởng kết quả, vì vậy hãy dùng cùng mức log cho hai collector và cân nhắc một lượt benchmark riêng không bật log chi tiết để xác nhận overhead.
+In a deeper diagnostic pass, you can raise log levels on relevant tags like `gc+heap`, `gc+phases`, `gc+cpu`, or `gc+ergo`. More verbose logs can generate heavy I/O and affect results, so keep log levels equal between both collectors and consider a separate main benchmark run without verbose logging to verify overhead.
 
-Có thể ghi JFR để xem CPU, allocation, memory và GC events:
+JFR can be recorded to inspect CPU, allocations, memory, and GC events:
 
 ```bash
 -XX:StartFlightRecording=filename=run-g1.jfr,settings=default,dumponexit=true
 ```
 
-Dùng cấu hình JFR tương đương cho ZGC và giữ cùng recording template. `default.jfc` thường có overhead thấp hơn cấu hình profile chi tiết. Nếu cần so sánh throughput chính xác, nên có lượt đo chính với logging tối thiểu, sau đó dùng JFR/GC log ở lượt chẩn đoán để tìm nguyên nhân khác biệt.
+Use an equivalent JFR configuration for ZGC and keep the same recording template. `default.jfc` generally has lower overhead than the detailed profile configuration. When precise throughput comparison is needed, perform the primary measurement run with minimal logging, then use JFR/GC logs in a diagnostic pass to identify causes of differences.
 
-Không dùng các tùy chọn GC logging cũ như `-Xloggc`, `-XX:+PrintGCDetails` hoặc `-XX:+PrintGC` cho bài benchmark mới. Dùng `-Xlog` theo Unified Logging.
+Do not use legacy GC logging options such as `-Xloggc`, `-XX:+PrintGCDetails`, or `-XX:+PrintGC` for new benchmarks. Use `-Xlog` with Unified Logging.
 
-## 10. Metrics cần đo
+## 10. Metrics to Measure
 
-Không chỉ đo thời gian pause của collector. Hãy ghi nhận cả hành vi ứng dụng và tài nguyên mà GC tiêu thụ.
+Do not measure collector pause times alone. Record both application behavior and the resources consumed by GC.
 
-| Nhóm | Metric | Cách diễn giải |
+| Category | Metric | How to Interpret |
 | --- | --- | --- |
-| Application latency | p50, p95, p99, p99.9, max | Cho thấy trải nghiệm điển hình và tail latency; dùng histogram từ phía client hoặc application |
-| Application throughput | requests/second hoặc operations/second hoàn tất thành công | Đo lượng công việc thực sự hoàn tất, không chỉ số request đã gửi |
-| SLO | Số request vượt deadline, timeout và error rate | Collector có pause ngắn nhưng throughput thấp vẫn có thể không đạt SLA |
-| GC pause | Số pause, p50/p95/p99/max và tổng pause time | Phân biệt tần suất pause, pause dài nhất và tổng thời gian application bị dừng |
-| GC CPU | CPU time của GC, process user/system CPU và CPU-seconds trên mỗi 1.000 request | Cho thấy phần CPU GC lấy khỏi application và chi phí để đạt throughput |
-| Heap | Used, committed, peak occupancy và live set sau GC | Cho biết collector sử dụng capacity ra sao và còn bao nhiêu headroom |
-| Process memory | RSS, cgroup memory, native memory nếu cần | `-Xmx` không phải tổng footprint của process; còn metaspace, code cache, thread stacks, direct memory và GC metadata |
-| Allocation | Bytes/second, object count, tỷ lệ sống sót/promote | Giúp giải thích vì sao collector có kết quả khác nhau |
-| Stability | Allocation stall, Full GC, evacuation failure, OOM và thời gian không tiến triển | Phát hiện collector không giữ được workload trong heap hoặc CPU budget hiện tại |
+| Application latency | p50, p95, p99, p99.9, max | Shows typical experience and tail latency; use client-side or application histograms |
+| Application throughput | successfully completed requests/second or operations/second | Measures work actually completed, not just requests sent |
+| SLO | Deadline-exceeding requests, timeouts, and error rate | A collector with short pauses yet low throughput can still fail SLAs |
+| GC pauses | Pause count, p50/p95/p99/max, and total pause time | Distinguishes pause frequency, worst pause, and total application stop time |
+| GC CPU | GC CPU time, process user/system CPU, and CPU-seconds per 1,000 requests | Shows CPU GC takes from the application and cost to sustain throughput |
+| Heap | Used, committed, peak occupancy, and post-GC live set | Shows how the collector uses capacity and how much headroom remains |
+| Process memory | RSS, cgroup memory, native memory if needed | `-Xmx` is not total process footprint; there are also metaspace, code cache, thread stacks, direct memory, and GC metadata |
+| Allocation | Bytes/second, object count, survival/promotion rate | Helps explain why collectors produce different results |
+| Stability | Allocation stalls, Full GCs, evacuation failures, OOMs, and stall durations | Reveals when a collector cannot sustain the workload within current heap or CPU budgets |
 
-Đối với latency, báo percentile và tỷ lệ vi phạm SLO thay vì chỉ báo average. Đối với CPU, báo cả phần trăm CPU và CPU time trên một đơn vị công việc; throughput thấp hơn có thể làm phần trăm CPU trông thấp dù CPU cost cho mỗi request cao.
+For latency, report percentiles and SLO violation rates rather than just averages. For CPU, report both CPU percentage and CPU time per unit of work; lower throughput can make CPU percentage look lower even though CPU cost per request is higher.
 
-Đối với memory, phân biệt heap used, heap committed, heap max và process RSS. Một collector có heap used thấp không nhất thiết có RSS thấp hơn vì process còn các vùng nhớ ngoài heap.
+For memory, distinguish heap used, heap committed, heap max, and process RSS. A collector with lower heap used does not necessarily have lower RSS because the process also holds off-heap memory regions.
 
-## 11. Đọc kết quả và giải thích trade-off
+## 11. Interpreting Results and Explaining Trade-offs
 
-### Khi ZGC giảm p99/p99.9 nhưng throughput thấp hơn
+### When ZGC Lowers p99/p99.9 Yet Throughput Is Lower
 
-Đây là trade-off có thể xảy ra và phù hợp với mục tiêu thiết kế của ZGC. Phần công việc GC concurrent tiêu thụ CPU trong lúc ứng dụng chạy, nên application có thể nhận ít CPU hơn. Nếu yêu cầu chính là response time tail thấp, chi phí throughput có thể chấp nhận được; nếu cần throughput cực đại trên CPU giới hạn, G1 có thể phù hợp hơn.
+This is a plausible trade-off consistent with ZGC's design goals. Concurrent GC work consumes CPU while the application runs, so the application may receive less CPU. If the main requirement is low tail response time, the throughput cost may be acceptable; if maximum throughput on constrained CPU is required, G1 may fit better.
 
-Hãy kiểm tra CPU saturation và CPU-seconds/request trước khi kết luận. Nếu ZGC làm p99 thấp nhưng CPU tăng nhiều, có thể cần thêm core hoặc giảm allocation rate.
+Inspect CPU saturation and CPU-seconds/request before concluding. If ZGC lowers p99 while raising CPU substantially, more cores or a lower allocation rate may be needed.
 
-### Khi G1 có throughput cao hơn nhưng pause dài hơn
+### When G1 Has Higher Throughput Yet Longer Pauses
 
-G1 thực hiện evacuation trong stop-the-world pause và dùng concurrent work ở các giai đoạn khác. Với workload có nhiều object chết trẻ, live set vừa phải và heap đủ lớn, G1 có thể đạt throughput tốt với pause tương đối đều. Nếu p99 của ứng dụng vẫn đạt SLA, không nhất thiết phải chuyển sang ZGC chỉ vì pause ZGC thấp hơn.
+G1 performs evacuation during stop-the-world pauses and uses concurrent work at other stages. On workloads with many short-lived objects, moderate live sets, and ample heaps, G1 can achieve strong throughput with relatively consistent pauses. If application p99 still meets the SLA, switching to ZGC solely because ZGC pauses are shorter is unnecessary.
 
-Kiểm tra `-XX:MaxGCPauseMillis` như một soft goal. G1 có thể không đạt mục tiêu khi cần evacuate nhiều object sống, có allocation burst hoặc CPU bị giới hạn.
+Inspect `-XX:MaxGCPauseMillis` as a soft goal. G1 may miss the goal when many live objects need evacuation, allocation bursts happen, or CPU is constrained.
 
-### Khi ZGC có heap occupancy cao hoặc allocation stall
+### When ZGC Shows High Heap Occupancy or Allocation Stalls
 
-ZGC cần đủ headroom để vừa chứa live set vừa đáp ứng allocation trong lúc concurrent GC đang chạy. Nếu heap quá chật, tăng `-Xmx` có thể giúp, nhưng không được thay đổi nó trong lượt baseline cùng heap. Ghi nhận hiện tượng đó và chạy lượt capacity/tuning riêng nếu muốn xác định mức heap cần thiết.
+ZGC needs enough headroom both to contain the live set and to satisfy allocations while concurrent GC runs. If the heap is too tight, raising `-Xmx` can help, though it must not be changed in the equal-heap baseline run. Record the observation and run a separate capacity/tuning pass if determining required heap size.
 
-### Khi G1 xuất hiện Full GC hoặc evacuation failure
+### When G1 Exhibits Full GCs or Evacuation Failures
 
-Kiểm tra log `Pause Full`, evacuation failure, concurrent marking có hoàn tất đúng lúc hay không, tỷ lệ object sống và số humongous region. Humongous allocation và fragmentation có thể làm G1 gặp áp lực ngay cả khi tổng free space nhìn qua còn nhiều. Đừng chỉ tăng pause goal để xử lý một vấn đề do heap pressure hoặc allocation pattern.
+Inspect `Pause Full` logs, evacuation failures, whether concurrent marking finishes in time, live object ratios, and humongous region counts. Humongous allocations and fragmentation can pressure G1 even when total free space appears generous. Do not merely raise the pause goal to treat an issue caused by heap pressure or allocation patterns.
 
-### Khi memory footprint khác nhau
+### When Memory Footprints Differ
 
-So sánh theo thời gian và trong cùng trạng thái tải. ZGC mặc định có thể uncommit unused memory; việc đó có thể giảm RSS nhưng cũng có thể ảnh hưởng latency khi commit lại. G1 có cơ chế sizing riêng. Hãy kiểm tra cả heap committed, RSS và memory limit của container, đồng thời xác nhận hai lần chạy có cùng `-Xms`, `-Xmx` và chính sách pre-touch.
+Compare over time and under identical load states. By default, ZGC can uncommit unused memory; that can reduce RSS while potentially impacting latency upon recommit. G1 has its own sizing mechanism. Inspect committed heap, RSS, and container memory limits together, and verify both runs used identical `-Xms`, `-Xmx`, and pre-touch policies.
 
-## 12. Baseline và lượt tuning là hai câu hỏi khác nhau
+## 12. Baseline and Tuning Passes Are Different Questions
 
-Sau khi chạy baseline, có thể tuning từng collector để đạt cùng mục tiêu ứng dụng. Đây là lượt so sánh cấu hình tốt nhất trong một ngân sách tài nguyên, không còn là phép thử chỉ thay một flag.
+After running the baseline, each collector can be tuned to meet the same application target. That compares best configurations within a resource budget, and is no longer a single-flag test.
 
-| Collector | Hướng tuning thường xem xét | Điều cần ghi lại |
+| Collector | Common Tuning Directions to Consider | What to Record |
 | --- | --- | --- |
-| G1 | Thay pause-time goal nếu SLA yêu cầu; xem GC log để xác định young/mixed pause, remembered set, humongous object và Full GC | Mọi thay đổi `MaxGCPauseMillis`, heap và flags G1; ghi rõ throughput/pause thay đổi thế nào |
-| ZGC | Bảo đảm `-Xmx` đủ live set và headroom; đánh giá `SoftMaxHeapSize` nếu cần một soft ceiling; xem allocation rate và concurrent GC CPU | Heap headroom, soft limit, CPU, allocation stalls và RSS |
+| G1 | Adjust pause-time goal if SLA requires; inspect GC logs for young/mixed pauses, remembered sets, humongous objects, and Full GCs | Every change to `MaxGCPauseMillis`, heap, and G1 flags; record how throughput/pauses changed |
+| ZGC | Ensure `-Xmx` covers live set and headroom; evaluate `SoftMaxHeapSize` if a soft ceiling is needed; inspect allocation rate and concurrent GC CPU | Heap headroom, soft limit, CPU, allocation stalls, and RSS |
 
-Oracle khuyến nghị bắt đầu với G1 mặc định, chỉ đặt pause goal hoặc heap size nếu cần. Tránh cố định young generation bằng `-Xmn` hoặc các tùy chọn tương tự vì điều đó can thiệp vào khả năng G1 tự điều chỉnh pause. Với ZGC, tăng heap có thể cải thiện khả năng đáp ứng allocation nhưng làm tăng memory budget. Không áp dụng flags tuning của một collector cho collector còn lại.
+Oracle recommends starting with default G1 and setting pause goals or heap sizes only when needed. Avoid fixing the young generation with `-Xmn` or similar options because that interferes with G1's ability to tune pauses adaptively. With ZGC, raising heap can improve allocation responsiveness while increasing memory budget. Never apply tuning flags from one collector to the other.
 
-Khi cần so sánh ở cùng ngân sách máy, giữ nguyên CPU quota và memory limit của container. Có thể cho từng collector dùng heap size khác nhau trong một thí nghiệm riêng để tìm cấu hình tốt nhất nằm trong cùng memory budget; phải ghi rõ heap không còn bằng nhau và không trộn kết quả đó với baseline cùng heap.
+When comparing within the same machine budget, hold container CPU quota and memory limit constant. You may allow each collector a different heap size in a separate experiment to find the best configuration inside the same memory budget; clearly state that heaps are no longer equal and do not mix those results with the equal-heap baseline.
 
-## 13. Bảng ghi kết quả benchmark
+## 13. Benchmark Results Recording Table
 
-Không điền số liệu giả định. Dùng bảng sau để ghi từng trial và tổng hợp sau khi chạy trên môi trường mục tiêu:
+Do not fill in fabricated numbers. Use the following table to record each trial and summarize after running in the target environment:
 
-| Metric | G1 | Generational ZGC | Chênh lệch / nhận xét |
+| Metric | G1 | Generational ZGC | Difference / Notes |
 | --- | ---: | ---: | --- |
 | Throughput (req/s) | — | — | — |
 | Latency p50 | — | — | — |
@@ -256,57 +256,57 @@ Không điền số liệu giả định. Dùng bảng sau để ghi từng tria
 | SLO violations (%) | — | — | — |
 | GC pause p99 | — | — | — |
 | Max GC pause | — | — | — |
-| Tổng STW pause / thời gian đo | — | — | — |
+| Total STW pause / measurement duration | — | — | — |
 | GC CPU time | — | — | — |
-| Process CPU time / 1.000 request | — | — | — |
+| Process CPU time / 1,000 requests | — | — | — |
 | Peak heap used | — | — | — |
 | Peak heap committed | — | — | — |
 | Peak process RSS | — | — | — |
 | Allocation rate | — | — | — |
 | Full GC / allocation stall / OOM | — | — | — |
 
-Ghi kèm JDK build, OS/kernel, CPU, container quota, `-Xms`, `-Xmx`, JVM flags, workload version, load profile, warmup duration, measurement duration và số trial. Nếu không ghi các thông tin này, kết quả khó tái lập và không đủ căn cứ để chọn collector.
+Also record JDK build, OS/kernel, CPU, container quota, `-Xms`, `-Xmx`, JVM flags, workload version, load profile, warmup duration, measurement duration, and trial count. Without recording these details, results are hard to reproduce and insufficient to justify choosing a collector.
 
-## 14. Những lỗi làm phép so sánh thiếu công bằng
+## 14. Mistakes That Make Comparisons Unfair
 
-- **Dùng JDK khác nhau:** khác biệt compiler, runtime và GC implementation có thể bị nhầm thành khác biệt giữa collector.
-- **Heap không bằng nhau:** collector được cấp heap lớn hơn có thể có lợi thế rõ rệt về GC frequency và headroom.
-- **Tuning một bên trước:** so G1 đã tune với ZGC mặc định (hoặc ngược lại) không phải baseline.
-- **Warmup quá ngắn:** chưa quan sát JIT steady state, mixed collection hoặc old-generation activity.
-- **Chỉ đo average latency:** tail latency và SLO violation có thể xấu dù average tốt.
-- **Dùng closed-loop load cho SLA open-loop:** generator tự giảm tốc khi server chậm và che khuất tail latency.
-- **Không đo CPU:** ZGC có thể giảm pause nhưng tiêu thụ thêm CPU concurrent.
-- **Chỉ nhìn heap used:** bỏ qua committed memory, RSS, native memory và cgroup limit.
-- **Chạy một trial duy nhất:** không thấy ảnh hưởng của JIT, OS scheduling, CPU frequency và background workload.
-- **Dùng GC log khác nhau:** mức log và I/O không đồng đều có thể ảnh hưởng latency và throughput.
-- **So ZGC non-generational cũ:** chế độ này đã bị loại bỏ từ JDK 24; không phải lựa chọn trên JDK 27.
-- **Coi pause goal là giới hạn cứng:** G1 chỉ cố gắng đáp ứng pause-time hint; không bảo đảm mọi pause đều dưới giá trị đó.
-- **Đưa số liệu microbenchmark thành kết luận production:** workload nhỏ không thể đại diện cho allocation, live set, burst và I/O của ứng dụng thật.
+- **Using different JDKs:** compiler, runtime, and GC implementation differences can be mistaken for collector differences.
+- **Unequal heaps:** the collector granted a larger heap can gain a clear advantage in GC frequency and headroom.
+- **Pre-tuning one side:** comparing a tuned G1 against default ZGC (or vice versa) is not a baseline.
+- **Warmup too short:** misses JIT steady state, mixed collections, or old-generation activity.
+- **Measuring only average latency:** tail latency and SLO violations can be poor despite a good average.
+- **Using closed-loop load for an open-loop SLA:** the generator throttles itself when the server slows down and hides tail latency.
+- **Not measuring CPU:** ZGC can reduce pauses while consuming additional concurrent CPU.
+- **Looking only at heap used:** ignores committed memory, RSS, native memory, and cgroup limits.
+- **Running only a single trial:** misses variance from JIT, OS scheduling, CPU frequency, and background workloads.
+- **Using different GC logging:** uneven log levels and I/O can affect latency and throughput.
+- **Comparing old non-generational ZGC:** that mode was removed in JDK 24; it is not an option on JDK 27.
+- **Treating pause goal as a hard limit:** G1 only tries to meet the pause-time hint; it does not guarantee all pauses stay below it.
+- **Turning microbenchmark numbers into production conclusions:** small workloads cannot represent real applications' allocations, live sets, bursts, and I/O.
 
-## 15. Quy trình thực hiện
+## 15. Execution Workflow
 
-1. Chọn đúng JDK 27 build và môi trường máy/container đại diện production.
-2. Tạo một workload cố định, lưu dữ liệu và cấu hình load generator.
-3. Chọn `-Xms` và `-Xmx` giống nhau; xác nhận heap đủ cho live set dự kiến.
-4. Chạy G1 và Generational ZGC bằng cùng JVM options chung, chỉ đổi collector flag.
-5. Warmup từng JVM đến steady state và quan sát nhiều GC cycle.
-6. Đo cùng thời gian và cùng load profile; lặp nhiều trial và đổi thứ tự chạy.
-7. Thu thập application latency/throughput, GC pause, CPU, heap, RSS và lỗi.
-8. So sánh percentile, SLO, CPU cost và memory footprint; xác định trade-off phù hợp yêu cầu.
-9. Chạy lượt tuning riêng nếu baseline chưa đạt SLA; giữ cùng CPU/memory budget và ghi mọi flags thay đổi.
-10. Xác nhận kết quả trên workload production-like trước khi quyết định đổi collector.
+1. Choose the exact JDK 27 build and a machine/container environment representative of production.
+2. Create a fixed workload, saving datasets and load generator configurations.
+3. Choose identical `-Xms` and `-Xmx`; verify the heap suffices for the expected live set.
+4. Run G1 and Generational ZGC with identical shared JVM options, changing only the collector flag.
+5. Warm up each JVM to steady state and observe multiple GC cycles.
+6. Measure for equal durations under the same load profile; repeat across multiple trials and alternate run order.
+7. Collect application latency/throughput, GC pauses, CPU, heap, RSS, and errors.
+8. Compare percentiles, SLOs, CPU cost, and memory footprint; identify trade-offs matching requirements.
+9. Run a separate tuning pass if the baseline misses SLAs; hold CPU/memory budgets equal and record all modified flags.
+10. Verify results on a production-like workload before deciding to switch collectors.
 
-G1 là điểm bắt đầu hợp lý cho nhiều ứng dụng vì nó mặc định cân bằng throughput và pause. Generational ZGC đáng thử khi tail latency là yêu cầu quan trọng và ứng dụng có đủ CPU cùng heap headroom. Kết luận đúng phải dựa trên cùng workload, cùng JDK, cùng heap và số liệu lặp lại; pause thấp nhất riêng lẻ chưa đủ để chứng minh một collector phù hợp hơn.
+G1 is a sensible starting point for many applications because it balances throughput and pauses by default. Generational ZGC is worth testing when tail latency is a priority and the application has sufficient CPU and heap headroom. Sound conclusions must rely on the same workload, same JDK, same heap, and repeatable metrics; the lowest pause time alone is not enough to prove one collector is more suitable.
 
-## Tài liệu tham khảo
+## References
 
-- [Available Collectors — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html) — G1 mặc định, mục tiêu và hướng dẫn chọn collector.
-- [G1 Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — region, young/mixed collections, pause và cơ chế evacuation.
-- [G1 Garbage Collector Tuning — Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html) — baseline, pause goal, throughput, Full GC và logging.
-- [The Z Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — Generational ZGC hiện hành, heap headroom, `SoftMaxHeapSize` và uncommit.
-- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XX:+UseG1GC`, `-XX:+UseZGC`, pause goal và Unified Logging.
-- [Diagnostic Tools — Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — JFR, JDK Mission Control, CPU, memory và GC diagnostics.
-- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — giới thiệu Generational ZGC trong JDK 21.
-- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — đặt generational mode làm mặc định trong JDK 23.
-- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ non-generational mode trong JDK 24.
-- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/) — framework benchmark cho JVM; phù hợp cho microbenchmark, còn benchmark GC ứng dụng cần workload đại diện và thời gian đủ dài.
+- [Available Collectors — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/available-collectors.html) — default G1, goals, and collector selection guidance.
+- [G1 Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — regions, young/mixed collections, pauses, and evacuation mechanisms.
+- [G1 Garbage Collector Tuning — Java SE 27](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html) — baselines, pause goals, throughput, Full GCs, and logging.
+- [The Z Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — current Generational ZGC, heap headroom, `SoftMaxHeapSize`, and uncommit.
+- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XX:+UseG1GC`, `-XX:+UseZGC`, pause goals, and Unified Logging.
+- [Diagnostic Tools — Java SE 27](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html) — JFR, JDK Mission Control, CPU, memory, and GC diagnostics.
+- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — introduces Generational ZGC in JDK 21.
+- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — makes generational mode default in JDK 23.
+- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removes non-generational mode in JDK 24.
+- [JMH — Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/) — JVM benchmarking framework; suitable for microbenchmarks, while application GC benchmarks need representative workloads and sufficient duration.

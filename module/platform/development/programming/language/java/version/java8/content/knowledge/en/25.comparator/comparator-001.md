@@ -1,10 +1,10 @@
-# Comparator.comparing và trích xuất khóa sắp xếp trong Java
+# Comparator.comparing and Sort Key Extraction in Java
 
-> **Phạm vi:** Java 8 — Comparator. Trọng tâm là chuyển một quy tắc sắp xếp đối tượng thành việc **trích xuất khóa** rồi **so sánh khóa**, bằng các overload `Comparator.comparing` cùng các hàm phối hợp. Những API Java 8 được giải thích ở đây vẫn hoạt động trong các JDK hiện hành; ví dụ runnable giữ tương thích Java 8.
+> **Scope:** Java 8 — Comparator. The focus is on turning an object sorting rule into **key extraction** followed by **key comparison**, using `Comparator.comparing` overloads and combinator methods. These Java 8 APIs explained here remain active in current JDKs; runnable examples maintain Java 8 compatibility.
 
-## 1. Bài toán: sắp xếp object theo một thuộc tính
+## 1. The problem: sorting objects by a property
 
-Giả sử ứng dụng có danh sách nhân viên:
+Suppose an application has a list of employees:
 
 ~~~java
 final class Employee {
@@ -24,75 +24,75 @@ final class Employee {
 }
 ~~~
 
-Đây là **lớp minh họa**; mục 11 có chương trình Java chạy độc lập.
+This is an **illustrative class**; Section 11 provides a standalone runnable Java program.
 
-Nhân viên không có một thứ tự “đúng” duy nhất. Tùy nghiệp vụ, ta có thể muốn:
+Employees do not have a single "correct" order. Depending on business requirements, we may want to:
 
-- Sắp xếp theo **tên** tăng dần.
-- Sắp xếp theo **tuổi** tăng dần.
-- Sắp xếp theo **phòng ban** tăng dần, rồi **lương** giảm dần.
-- Sắp xếp theo tên nhưng **không phân biệt hoa/thường**, và dùng ID để phá hòa.
-- Sắp xếp theo khóa tính được, ví dụ tên đã chuẩn hóa hoặc độ dài tên.
+- Sort by **name** ascending.
+- Sort by **age** ascending.
+- Sort by **department** ascending, then **salary** descending.
+- Sort by name **case-insensitively**, using ID as a tie-breaker.
+- Sort by a computed key, such as a normalized name or name length.
 
-Một cách viết thủ công cho tuổi là:
+One manual way to write this for age is:
 
 ~~~java
 Comparator<Employee> byAge = (left, right) ->
         Integer.compare(left.getAge(), right.getAge());
 ~~~
 
-Nhưng Java 8 cho phép diễn đạt trực tiếp ý định:
+However, Java 8 allows expressing the intent directly:
 
 ~~~java
 Comparator<Employee> byAge =
         Comparator.comparingInt(Employee::getAge);
 ~~~
 
-Cách thứ hai nói rõ: **lấy tuổi từ mỗi Employee, rồi so sánh như số nguyên**. Nó thường dễ đọc, an toàn trước lỗi trừ số bị overflow và tránh boxing của dạng so sánh qua `Integer`.
+The second form states clearly: **extract age from each Employee, then compare as primitive integers**. It is usually easier to read, safe against integer subtraction overflow bugs, and avoids the boxing of comparing via `Integer`.
 
-Với tên:
+For name:
 
 ~~~java
 Comparator<Employee> byName =
         Comparator.comparing(Employee::getName);
 ~~~
 
-Đây là hai **đoạn minh họa** với import `java.util.Comparator`. `Employee::getName` không so sánh hai Employee trực tiếp; nó là một **key extractor** trích xuất `String` từ từng Employee. Sau đó `Comparator.comparing` dùng thứ tự tự nhiên của `String` để so sánh.
+These are two **illustrative snippets** requiring `import java.util.Comparator`. `Employee::getName` does not compare two Employees directly; it is a **key extractor** that extracts a `String` from each Employee. `Comparator.comparing` then uses the natural ordering of `String` for comparison.
 
-## 2. Comparator, Comparable và key extractor khác nhau ra sao?
+## 2. How do Comparator, Comparable, and key extractors differ?
 
-### 2.1. Comparator<T>: so sánh hai đối tượng kiểu T
+### 2.1. Comparator<T>: comparing two objects of type T
 
-`Comparator<T>` là functional interface mà phương thức trừu tượng cốt lõi là:
+`Comparator<T>` is a functional interface whose core abstract method is:
 
 ~~~java
 int compare(T left, T right);
 ~~~
 
-Quy ước dấu:
+Sign convention:
 
-| Giá trị `compare(a, b)` | Ý nghĩa |
+| Value of `compare(a, b)` | Meaning |
 | --- | --- |
-| Số âm | `a` đứng trước `b` theo quy tắc sắp xếp |
-| `0` | `a` và `b` tương đương **theo comparator** |
-| Số dương | `a` đứng sau `b` theo quy tắc sắp xếp |
+| Negative | `a` comes before `b` according to the sorting rule |
+| `0` | `a` and `b` are equivalent **according to the comparator** |
+| Positive | `a` comes after `b` according to the sorting rule |
 
-Comparator không bắt buộc trả đúng `-1` hoặc `1`; chỉ **dấu** của kết quả mới quan trọng. Comparator phải bảo đảm tính đối xứng về dấu, tính bắc cầu và tính nhất quán của quan hệ “so sánh bằng 0” đối với phần tử thứ ba.
+A comparator is not required to return exactly `-1` or `1`; only the **sign** of the result matters. The comparator must guarantee sign antisymmetry, transitivity, and consistency of the "compares equal to 0" relation with respect to any third element.
 
-### 2.2. Comparable<U>: khóa biết tự so sánh
+### 2.2. Comparable<U>: keys that know how to compare themselves
 
-Nhiều kiểu như `String`, `Integer`, `Long`, `LocalDate` và `BigDecimal` triển khai `Comparable` nên có **natural ordering**.
+Many types such as `String`, `Integer`, `Long`, `LocalDate`, and `BigDecimal` implement `Comparable` and therefore have a **natural ordering**.
 
-- `String` có thứ tự tự nhiên theo thứ tự từ điển dựa trên đơn vị mã Unicode/UTF-16; **không tự động** là quy tắc sắp xếp tên tiếng Việt.
-- `Integer`/`Long` so sánh theo giá trị số.
-- `LocalDate` so sánh theo ngày.
-- `BigDecimal.compareTo` so sánh theo giá trị số, trong khi `BigDecimal.equals` còn xét scale; điều này quan trọng khi dùng comparator trong sorted Set/Map.
+- `String` has a natural lexicographical ordering based on Unicode/UTF-16 code units; it is **not automatically** Vietnamese name collation rules.
+- `Integer`/`Long` compare by numerical value.
+- `LocalDate` compares chronologically by date.
+- `BigDecimal.compareTo` compares by numerical value, whereas `BigDecimal.equals` also considers scale; this matters when using a comparator in a sorted Set/Map.
 
-`Comparator.comparing(keyExtractor)` dùng natural ordering của khóa. Nó **không đòi Employee triển khai Comparable** nếu key được trích xuất đã Comparable.
+`Comparator.comparing(keyExtractor)` uses the natural ordering of the key. It **does not require Employee to implement Comparable** if the extracted key is already Comparable.
 
-### 2.3. Function<T,U>: lấy khóa ra từ object
+### 2.3. Function<T,U>: extracting a key from an object
 
-Trích xuất khóa là một ánh xạ:
+Key extraction is a mapping:
 
 ~~~text
 Employee  -- getName -->  String
@@ -101,19 +101,19 @@ Order     -- getDate -->  LocalDate
 Product   -- getCode -->  String
 ~~~
 
-Với `Comparator.comparing` dạng nhận `Function`, kiểu khóa `U` phải đáp ứng `Comparable`, hoặc caller phải cung cấp comparator riêng cho `U`.
+For the `Comparator.comparing` form taking a `Function`, the key type `U` must satisfy `Comparable`, or the caller must provide a dedicated comparator for `U`.
 
-Với `comparingInt`, `comparingLong` và `comparingDouble`, Java nhận các functional interface chuyên biệt:
+For `comparingInt`, `comparingLong`, and `comparingDouble`, Java accepts specialized functional interfaces:
 
 - `ToIntFunction<T>`: `int applyAsInt(T value)`.
 - `ToLongFunction<T>`: `long applyAsLong(T value)`.
 - `ToDoubleFunction<T>`: `double applyAsDouble(T value)`.
 
-Điểm phân biệt: **key extractor không phải comparator**. Một extractor nhận *một* object và trả khóa; comparator nhận *hai* object rồi trả kết quả so sánh.
+Key distinction: **a key extractor is not a comparator**. An extractor takes *one* object and returns a key; a comparator takes *two* objects and returns a comparison result.
 
-## 3. Comparator.comparing(Function): khóa có natural order
+## 3. Comparator.comparing(Function): keys with a natural order
 
-Chữ ký rút gọn của Java 8:
+Simplified Java 8 signature:
 
 ~~~java
 static <T, U extends Comparable<? super U>>
@@ -121,15 +121,15 @@ Comparator<T> comparing(
         Function<? super T, ? extends U> keyExtractor);
 ~~~
 
-Trong đó:
+Where:
 
-- `T` là kiểu phần tử muốn sắp xếp (ví dụ `Employee`).
-- `U` là kiểu khóa được lấy ra (ví dụ `String` hoặc `LocalDate`).
-- `Function<? super T, ? extends U>` có thể dùng getter, lambda hoặc một hàm biến đổi tương thích.
-- Điều kiện `U extends Comparable<? super U>` yêu cầu khóa có **thứ tự tự nhiên** tương thích.
-- Kết quả là một `Comparator<T>`, **không phải** `Comparator<U>`.
+- `T` is the type of elements to sort (for example, `Employee`).
+- `U` is the extracted key type (for example, `String` or `LocalDate`).
+- `Function<? super T, ? extends U>` can be a getter, a lambda, or a compatible transformation function.
+- The bound `U extends Comparable<? super U>` requires the key to have a compatible **natural ordering**.
+- The result is a `Comparator<T>`, **not** a `Comparator<U>`.
 
-Ví dụ:
+Examples:
 
 ~~~java
 Comparator<Employee> byName =
@@ -142,11 +142,11 @@ Comparator<Employee> byNormalizedName =
         Comparator.comparing(e -> e.getName().trim().toLowerCase(Locale.ROOT));
 ~~~
 
-Đây là **đoạn minh họa**, cần `java.util.Comparator` và `java.util.Locale`, với tiền đề `getName()` trả chuỗi không null. Dạng `byNameLength` trả `Integer` qua autoboxing từ `int`, nhưng nếu mục tiêu chỉ là số nguyên, phiên bản `comparingInt(e -> e.getName().length())` thường biểu đạt ý định tốt hơn.
+These are **illustrative snippets**, requiring `java.util.Comparator` and `java.util.Locale`, under the assumption that `getName()` returns a non-null string. The `byNameLength` form returns `Integer` via autoboxing from `int`, whereas if the target is strictly a primitive integer, the `comparingInt(e -> e.getName().length())` version generally expresses intent better.
 
-**Lưu ý với `toLowerCase(Locale.ROOT)`:** cách chuẩn hóa này phù hợp nếu ứng dụng muốn so sánh chuỗi theo quy tắc không phụ thuộc locale, nhưng nó **không thay thế thuật toán đối chiếu ngôn ngữ tự nhiên**. Sắp xếp tên tiếng Việt theo quy tắc địa phương có thể cần `Collator`. Ngoài ra, so sánh chuỗi không phân biệt hoa/thường có thể xem các chuỗi khác nhau theo `equals` là tương đương; hãy xét tie-breaker nếu cần phân biệt.
+**Note on `toLowerCase(Locale.ROOT)`:** this normalization approach is suitable if the application wants locale-independent string comparison rules, but it **does not replace natural language collation algorithms**. Sorting Vietnamese names according to regional rules may require `Collator`. In addition, case-insensitive string comparison may treat strings that differ under `equals` as equivalent; consider a tie-breaker if they need to be distinguished.
 
-### 3.1. Method reference và lambda có cùng vai trò
+### 3.1. Method references and lambdas serve the same role
 
 ~~~java
 Comparator<Employee> a =
@@ -156,13 +156,13 @@ Comparator<Employee> b =
         Comparator.comparing(e -> e.getName());
 ~~~
 
-Cả hai đều trích xuất cùng khóa từ Employee. Dạng method reference gọn khi đã có method đúng kiểu; lambda hữu ích nếu phải biến đổi hoặc kết hợp điều kiện trước khi lấy khóa.
+Both extract the same key from Employee. The method reference form is concise when a method with the right signature already exists; a lambda is useful if you need to transform or apply conditions before obtaining the key.
 
-Không cần tạo method chỉ để cho mọi extractor đều dùng `::`: mục tiêu chính là **đọc rõ quy tắc** và giữ hàm trích xuất ổn định.
+There is no need to create methods solely so every extractor can use `::`: the primary goal is **clear readability of the rule** and keeping the extraction function stable.
 
-### 3.2. Một extractor có thể tính khóa
+### 3.2. An extractor can compute a key
 
-Không bắt buộc khóa là một field được lưu sẵn:
+A key does not have to be a stored field:
 
 ~~~java
 Comparator<String> byLength =
@@ -173,13 +173,13 @@ Comparator<String> byFinalCharacter =
                 s -> s.substring(s.length() - 1));
 ~~~
 
-Đây là **mã minh họa**; `byFinalCharacter` chỉ hợp lệ trên các String không rỗng và không null. Nếu nguồn có chuỗi rỗng, extractor phải định nghĩa cách xử lý phù hợp thay vì để `StringIndexOutOfBoundsException` xảy ra bất ngờ.
+This is **illustrative code**; `byFinalCharacter` is only valid on non-empty, non-null Strings. If the source can contain empty strings, the extractor must define how to handle them instead of letting `StringIndexOutOfBoundsException` occur unexpectedly.
 
-**Vấn đề quan trọng:** `comparing` không hứa “tính khóa một lần rồi cache”. Khi thuật toán sắp xếp so sánh nhiều cặp, getter hoặc phép tính khóa **có thể được gọi nhiều lần** cho cùng object. Vì thế extractor nên nhanh, thuần, không side effect và trả cùng kết quả trong suốt lần sắp xếp.
+**Important point:** `comparing` does not promise to "compute the key once and cache it". As the sorting algorithm compares many pairs, the getter or key calculation **may be invoked multiple times** for the same object. Therefore, the extractor should be fast, pure, side-effect-free, and return the same result throughout the sort.
 
-## 4. Comparator.comparing(Function, Comparator): chủ động quy định cách so sánh khóa
+## 4. Comparator.comparing(Function, Comparator): explicitly specifying key comparison
 
-Khi khóa không có natural order hoặc nghiệp vụ cần thứ tự riêng, dùng overload hai tham số:
+When the key has no natural order or business logic requires a custom order, use the two-parameter overload:
 
 ~~~java
 static <T, U> Comparator<T> comparing(
@@ -187,9 +187,9 @@ static <T, U> Comparator<T> comparing(
         Comparator<? super U> keyComparator);
 ~~~
 
-`keyExtractor` lấy giá trị `U` từ mỗi `T`; `keyComparator` quyết định thứ tự giữa hai giá trị `U`. Kiểu `U` **không cần** triển khai `Comparable` vì comparator được cung cấp.
+`keyExtractor` extracts a value of type `U` from each `T`; `keyComparator` determines the ordering between two `U` values. Type `U` **does not need** to implement `Comparable` because a comparator is supplied.
 
-### 4.1. Tên không phân biệt chữ hoa/chữ thường
+### 4.1. Case-insensitive names
 
 ~~~java
 Comparator<Employee> byNameIgnoreCase =
@@ -198,9 +198,9 @@ Comparator<Employee> byNameIgnoreCase =
                 String.CASE_INSENSITIVE_ORDER);
 ~~~
 
-Hai nhân viên có tên `"an"` và `"An"` có khóa được xem là bằng nhau theo comparator này, mặc dù `"an".equals("An")` là `false`. Khi chỉ cần sắp xếp danh sách thì hợp lệ; khi dùng trong `TreeSet`, điều đó có thể vô tình làm mất một phần tử.
+Two employees named `"an"` and `"An"` have keys considered equal under this comparator, even though `"an".equals("An")` is `false`. When only sorting a list, this is valid; when used in a `TreeSet`, it can unintentionally drop one element.
 
-Muốn kết quả có thứ tự xác định khi khóa không phân biệt hoa/thường bằng nhau, thêm tiêu chí:
+To get a deterministic order when case-insensitive keys are equal, add a secondary criterion:
 
 ~~~java
 Comparator<Employee> byNameIgnoreCaseThenId =
@@ -210,11 +210,11 @@ Comparator<Employee> byNameIgnoreCaseThenId =
         .thenComparingInt(Employee::getId);
 ~~~
 
-Khi tên so sánh bằng 0, ID sẽ quyết định thứ tự. Dùng tiêu chí phụ phù hợp với **ngữ nghĩa của dữ liệu**, không thêm ID một cách tùy tiện nếu yêu cầu chính là giữ thứ tự nhập cho các khóa bằng nhau.
+When names compare equal to 0, ID determines the order. Use a secondary criterion that matches the **semantics of the data**, rather than adding ID arbitrarily if the primary requirement is to preserve insertion order for equal keys.
 
-### 4.2. Khóa là đối tượng không Comparable
+### 4.2. Keys that are non-Comparable objects
 
-Giả sử `DeliveryWindow` có trường `getStartEpochSeconds()` nhưng không tự triển khai Comparable. Có thể cung cấp comparator dành riêng cho kiểu này:
+Suppose `DeliveryWindow` has a `getStartEpochSeconds()` method but does not implement Comparable itself. You can supply a dedicated comparator for this type:
 
 ~~~java
 Comparator<DeliveryWindow> byWindowStart =
@@ -226,11 +226,11 @@ Comparator<Shipment> byDeliveryWindow =
                 byWindowStart);
 ~~~
 
-Đây là **đoạn minh họa**, giả định có hai lớp `DeliveryWindow` và `Shipment` trong ứng dụng và các getter nêu trên. `comparing(Function, Comparator)` cho phép sắp xếp `Shipment` theo khóa `DeliveryWindow` mà không bắt `DeliveryWindow` trở thành Comparable.
+This is an **illustrative snippet**, assuming `DeliveryWindow` and `Shipment` classes exist in the application with the getters shown above. `comparing(Function, Comparator)` allows sorting `Shipment` by `DeliveryWindow` keys without forcing `DeliveryWindow` to become Comparable.
 
-### 4.3. Sắp xếp theo ngôn ngữ/locale
+### 4.3. Language/locale-aware sorting
 
-`String.compareTo` và `String.CASE_INSENSITIVE_ORDER` không tự mô phỏng đầy đủ quy tắc thứ tự tên theo từng ngôn ngữ. Có thể xét `java.text.Collator`:
+`String.compareTo` and `String.CASE_INSENSITIVE_ORDER` do not automatically model full language-specific name ordering rules. Consider `java.text.Collator`:
 
 ~~~java
 Collator vi = Collator.getInstance(new Locale("vi", "VN"));
@@ -238,19 +238,19 @@ Comparator<Employee> byVietnameseName =
         Comparator.comparing(Employee::getName, vi);
 ~~~
 
-Đây là **đoạn minh họa**, có thêm import `java.text.Collator` và `java.util.Locale`. `Collator` có thể cấu hình theo quy tắc ngôn ngữ và có trạng thái cấu hình; không thay đổi cấu hình của cùng comparator giữa lần sắp xếp, và khi dùng nhiều thread cần xem hướng dẫn về thread-safety của implementation. Thứ tự tên cụ thể có thể phụ thuộc dữ liệu locale/provider của runtime; **không suy đoán stdout chính xác từ đoạn này**.
+This is an **illustrative snippet**, requiring additional imports `java.text.Collator` and `java.util.Locale`. `Collator` can be configured according to language rules and holds configuration state; do not mutate the configuration of the same comparator mid-sort, and when using it across multiple threads, check the implementation's thread-safety guidance. Exact name ordering may depend on runtime locale/provider data; **do not assume exact stdout from this snippet**.
 
-## 5. comparingInt, comparingLong và comparingDouble
+## 5. comparingInt, comparingLong, and comparingDouble
 
-Khi khóa là primitive, ưu tiên overload chuyên biệt thay vì boxing sang wrapper:
+When the key is a primitive, prefer specialized overloads over boxing to wrappers:
 
-| Factory | Extractor | Khóa được so sánh |
+| Factory | Extractor | Compared key |
 | --- | --- | --- |
 | `Comparator.comparingInt(...)` | `ToIntFunction<? super T>` | `int` |
 | `Comparator.comparingLong(...)` | `ToLongFunction<? super T>` | `long` |
 | `Comparator.comparingDouble(...)` | `ToDoubleFunction<? super T>` | `double` |
 
-Ví dụ:
+Examples:
 
 ~~~java
 Comparator<Employee> byAge =
@@ -263,40 +263,40 @@ Comparator<Measurement> byReading =
         Comparator.comparingDouble(Measurement::getReading);
 ~~~
 
-Đây là **các đoạn minh họa**; `Measurement` là lớp giả định có getter trả `double`. Các overload dùng phép so sánh thích hợp cho primitive; về mặt ý nghĩa tương tự trích xuất khóa rồi so sánh.
+These are **illustrative snippets**; `Measurement` is a hypothetical class with a getter returning `double`. These overloads use the appropriate comparison operation for primitives; semantically they are equivalent to extracting the key and then comparing.
 
-### 5.1. Tránh lỗi tràn khi trừ hai giá trị
+### 5.1. Avoiding overflow bugs when subtracting two values
 
-Không cài comparator số nguyên như:
+Do not implement an integer comparator like:
 
 ~~~java
-// SAI: phép trừ có thể overflow và làm thứ tự bị đảo sai.
+// WRONG: subtraction can overflow and invert the order incorrectly.
 Comparator<Employee> risky =
         (a, b) -> a.getAge() - b.getAge();
 ~~~
 
-Nếu số rất lớn/âm hoặc dùng trường `int` khác có giá trị biên, phép trừ có thể tràn. Dùng:
+If numbers are very large/negative or another `int` field has boundary values, subtraction can overflow. Use:
 
 ~~~java
 Comparator<Employee> safe =
         Comparator.comparingInt(Employee::getAge);
 
-// Hoặc với lambda thủ công:
+// Or with a manual lambda:
 Comparator<Employee> safeManual =
         (a, b) -> Integer.compare(a.getAge(), b.getAge());
 ~~~
 
-Không phải số nguyên tuổi nào cũng đủ lớn để gây lỗi trong thực tế, nhưng xây dựng thói quen `comparingInt`/`Integer.compare` giúp mã đúng với mọi giá trị `int` hợp lệ.
+Not every integer age will be large enough to trigger a bug in practice, but building the habit of using `comparingInt`/`Integer.compare` keeps code correct for all valid `int` values.
 
-### 5.2. Giá tiền và số thực
+### 5.2. Monetary amounts and floating-point numbers
 
-Với giá tiền cần tính chính xác, thường chọn `BigDecimal` hoặc số nguyên đơn vị nhỏ nhất (ví dụ `long` cents), không dùng `double` chỉ vì có `comparingDouble`.
+For monetary values requiring exact arithmetic, `BigDecimal` or integer smallest currency units (such as `long` cents) are usually chosen, rather than `double` merely because `comparingDouble` exists.
 
-`comparingDouble` sử dụng thứ tự số thực theo ngữ nghĩa `Double.compare`, có quy tắc cho `NaN` và phân biệt `-0.0` với `+0.0`. Nếu ứng dụng muốn chuẩn hóa hai giá trị zero hoặc quy tắc NaN riêng, phải xác định **khóa/so sánh phù hợp với domain**, không giả định số thực tuân thủ mọi trực giác toán học.
+`comparingDouble` uses floating-point ordering following `Double.compare` semantics, which has rules for `NaN` and distinguishes `-0.0` from `+0.0`. If the application wants to normalize the two zero values or apply custom NaN rules, it must define a **domain-appropriate key/comparison**, rather than assuming floating-point obeys every mathematical intuition.
 
-## 6. thenComparing: sắp xếp nhiều tiêu chí, phá hòa có chủ đích
+## 6. thenComparing: multi-criteria sorting, intentional tie-breaking
 
-### 6.1. Sắp xếp theo tên, sau đó ID
+### 6.1. Sort by name, then ID
 
 ~~~java
 Comparator<Employee> byNameThenId =
@@ -304,61 +304,61 @@ Comparator<Employee> byNameThenId =
                 .thenComparingInt(Employee::getId);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. So sánh `name` của hai Employee.
-2. **Chỉ nếu** hai tên so sánh bằng `0`, mới so sánh `id`.
-3. Trả kết quả từ tiêu chí quyết định đầu tiên.
+1. Compare `name` of the two Employees.
+2. **Only if** the two names compare equal to `0`, compare `id`.
+3. Return the result from the first decisive criterion.
 
-Nếu hai nhân viên tên `"An"` nhưng ID là `2` và `3` thì ID `2` đứng trước ID `3`. Với các tên khác nhau, ID không làm thay đổi thứ tự đã được quyết định bởi tên.
+If two employees are both named `"An"` with IDs `2` and `3`, then ID `2` comes before ID `3`. For different names, ID does not alter the order already decided by name.
 
-Các dạng thường dùng:
+Common forms:
 
 ~~~java
-// Key Comparable:
+// Comparable key:
 Comparator<Employee> c1 =
         Comparator.comparing(Employee::getTeam)
                 .thenComparing(Employee::getName);
 
-// Key thứ hai cần Comparator riêng:
+// Second key needing a dedicated Comparator:
 Comparator<Employee> c2 =
         Comparator.comparing(Employee::getTeam)
                 .thenComparing(Employee::getName,
                         String.CASE_INSENSITIVE_ORDER);
 
-// Key primitive:
+// Primitive key:
 Comparator<Employee> c3 =
         Comparator.comparingInt(Employee::getAge)
                 .thenComparingLong(Employee::getSalary);
 ~~~
 
-Đây là các **đoạn minh họa**, giả định Employee có `getTeam()`, `getName()`, `getAge()` và `getSalary()`; chương trình runnable có các getter tương ứng.
+These are **illustrative snippets**, assuming Employee has `getTeam()`, `getName()`, `getAge()`, and `getSalary()`; the runnable program has corresponding getters.
 
-### 6.2. Thứ tự ưu tiên khi chaining
+### 6.2. Priority order when chaining
 
 ~~~text
 comparing(team)
   .thenComparing(name)
   .thenComparingInt(id)
 
-=> team tăng dần
-=> nếu cùng team: name tăng dần
-=> nếu cùng team + name: id tăng dần
+=> team ascending
+=> if same team: name ascending
+=> if same team + name: id ascending
 ~~~
 
-`thenComparing` không “sắp xếp lại cả danh sách lần thứ hai” theo kiểu hai vòng độc lập. Nó tạo **một Comparator hợp thành**, so sánh các khóa theo thứ tự ưu tiên như so sánh từ điển.
+`thenComparing` does not "re-sort the entire list a second time" as two independent passes. It builds **a single composite Comparator** that compares keys in priority order like lexicographical comparison.
 
-### 6.3. Có nên dùng tiêu chí phá hòa?
+### 6.3. Should you always add a tie-breaker?
 
-- Với **List** và yêu cầu giữ encounter order cho các phần tử có khóa chính bằng nhau, không nhất thiết cần tie-breaker vì `List.sort` và `Stream.sorted` trên ordered stream có bảo đảm ổn định (xem mục 9).
-- Với **báo cáo cần thứ tự quyết định giữa mọi ID**, thêm tiêu chí phụ là hợp lý.
-- Với **TreeSet/TreeMap**, nếu comparator trả `0` cho hai đối tượng khác nhau theo nghiệp vụ, hai đối tượng/khóa có thể bị coi là một: cần thiết kế comparator tương ứng với quan hệ bằng nhau mong muốn (xem mục 10).
+- For a **List** where preserving encounter order for elements with equal primary keys is desired, a tie-breaker is not strictly necessary because `List.sort` and `Stream.sorted` on ordered streams guarantee stability (see Section 9).
+- For **reports requiring a deterministic order across all IDs**, adding a secondary criterion is appropriate.
+- For **TreeSet/TreeMap**, if a comparator returns `0` for two domain-distinct objects, those two objects/keys may be treated as one: design the comparator to match the intended equality relation (see Section 10).
 
-Không thêm khóa phụ chỉ vì “chắc ăn” nếu điều đó làm mất ý nghĩa grouping hoặc chính sách ổn định của ứng dụng.
+Do not add a secondary key just "to be safe" if doing so breaks the application's grouping semantics or stability policy.
 
-## 7. reversed(): đảo tiêu chí chính hay đảo toàn bộ chuỗi?
+## 7. reversed(): reversing the primary criterion or the entire chain?
 
-### 7.1. Đảo toàn bộ comparator hợp thành
+### 7.1. Reversing the entire composite comparator
 
 ~~~java
 Comparator<Employee> byTeamThenAge =
@@ -368,11 +368,11 @@ Comparator<Employee> byTeamThenAge =
 Comparator<Employee> reversedAll = byTeamThenAge.reversed();
 ~~~
 
-`reversedAll` sẽ đảo **toàn bộ quan hệ thứ tự**: team giảm dần và, trong từng team, tuổi giảm dần. Đây **không phải** “chỉ cho tuổi giảm dần”.
+`reversedAll` reverses the **entire ordering relation**: team descending and, within each team, age descending. This is **not** "only age descending".
 
-### 7.2. Team tăng, lương giảm
+### 7.2. Team ascending, salary descending
 
-Cách đúng là đảo **comparator phụ về lương**, rồi mới nối:
+The right approach is to reverse the **secondary salary comparator**, and then chain it:
 
 ~~~java
 Comparator<Employee> byTeamSalaryDesc =
@@ -383,9 +383,9 @@ Comparator<Employee> byTeamSalaryDesc =
                 .thenComparingInt(Employee::getId);
 ~~~
 
-Ý nghĩa: `team` tăng dần; trong cùng team, `salary` giảm dần; khi team và salary bằng nhau, `id` tăng dần.
+Meaning: `team` ascending; within the same team, `salary` descending; when team and salary are equal, `id` ascending.
 
-Sai ý định:
+Unintended behavior:
 
 ~~~java
 Comparator<Employee> notJustSalaryDesc =
@@ -394,9 +394,9 @@ Comparator<Employee> notJustSalaryDesc =
                 .reversed();
 ~~~
 
-Đoạn cuối đảo **cả team lẫn salary**. Khi viết comparator nhiều tiêu chí, hãy kiểm tra `reversed()` được gọi **trước hay sau** `thenComparing(...)`.
+The last snippet reverses **both team and salary**. When writing a multi-criteria comparator, check whether `reversed()` is called **before or after** `thenComparing(...)`.
 
-### 7.3. Muốn khóa chính giảm dần, khóa phụ tăng dần
+### 7.3. Primary key descending, secondary key ascending
 
 ~~~java
 Comparator<Employee> bySalaryDescThenIdAsc =
@@ -405,13 +405,13 @@ Comparator<Employee> bySalaryDescThenIdAsc =
                 .thenComparingInt(Employee::getId);
 ~~~
 
-Ở đây `reversed()` chỉ được gọi **trước** khi thêm `thenComparingInt`, nên salary giảm, ID vẫn tăng. Cách này khác với `Comparator.comparingLong(...).thenComparingInt(...).reversed()`.
+Here `reversed()` is called **before** adding `thenComparingInt`, so salary is descending while ID remains ascending. This differs from `Comparator.comparingLong(...).thenComparingInt(...).reversed()`.
 
-## 8. Xử lý null đúng tầng: null object và null key
+## 8. Handling null at the right layer: null objects and null keys
 
-### 8.1. Null **phần tử** của danh sách
+### 8.1. Null **elements** in a list
 
-Nếu List có cả những phần tử `Employee` bằng null, một extractor như `Employee::getName` không thể gọi được trên null. Có thể bọc comparator của object:
+If a List contains `null` `Employee` elements, an extractor like `Employee::getName` cannot be invoked on null. You can wrap the object comparator:
 
 ~~~java
 Comparator<Employee> nullEmployeesLast =
@@ -419,11 +419,11 @@ Comparator<Employee> nullEmployeesLast =
                 Comparator.comparing(Employee::getName));
 ~~~
 
-Khi so sánh, `null` Employee được xếp cuối; đối tượng không null vẫn so theo tên. Đây là **đoạn minh họa**; tên của Employee không null.
+During comparison, `null` Employees are placed last; non-null objects are still compared by name. This is an **illustrative snippet**; Employee names are assumed non-null.
 
-### 8.2. Object không null nhưng **khóa** lấy ra null
+### 8.2. Non-null objects whose extracted **key** is null
 
-Nếu Employee có trường nickname có thể null, bọc comparator **của khóa**:
+If an Employee has a nickname field that can be null, wrap the **key's** comparator:
 
 ~~~java
 Comparator<Employee> nullNicknamesLast =
@@ -432,17 +432,17 @@ Comparator<Employee> nullNicknamesLast =
                 Comparator.nullsLast(Comparator.naturalOrder()));
 ~~~
 
-Đây là **đoạn minh họa**, giả định Employee có `getNickname()` trả `String` có thể null. Bọc `Comparator.nullsLast` **ở bên trong** overload `comparing` để xử lý giá trị nickname null.
+This is an **illustrative snippet**, assuming Employee has `getNickname()` returning a nullable `String`. Wrap `Comparator.nullsLast` **inside** the `comparing` overload to handle null nickname values.
 
-Hai đoạn khác nhau về vị trí null:
+The two snippets differ in where null occurs:
 
-| Đối tượng đầu vào | Khóa trích xuất | Cách xử lý |
+| Input object | Extracted key | Handling |
 | --- | --- | --- |
-| `Employee` có thể null | Không gọi được getter | `nullsFirst/Last` **bọc Comparator<Employee>` |
-| `Employee` không null | `getNickname()` có thể trả null | `nullsFirst/Last` làm **keyComparator** |
-| Cả object và key đều có thể null | Cả hai trường hợp | Bọc **cả keyComparator lẫn Comparator<Employee>` |
+| `Employee` may be null | Getter cannot be called | `nullsFirst/Last` **wraps Comparator<Employee>** |
+| `Employee` is non-null | `getNickname()` may return null | `nullsFirst/Last` used as **keyComparator** |
+| Both object and key may be null | Both cases | Wrap **both keyComparator and Comparator<Employee>** |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 Comparator<Employee> byNullableNickname =
@@ -453,9 +453,9 @@ Comparator<Employee> byNullableNickname =
                                 Comparator.naturalOrder())));
 ~~~
 
-Đây là đoạn minh họa: **Employee null** đứng cuối, **nickname null** đứng đầu nhóm Employee không null.
+This is an illustrative snippet: **null Employees** go last, while **null nicknames** go first among non-null Employees.
 
-### 8.3. Null và reversed
+### 8.3. Null and reversed
 
 ~~~java
 Comparator<Employee> descNameNullObjectLast =
@@ -463,11 +463,11 @@ Comparator<Employee> descNameNullObjectLast =
                 Comparator.comparing(Employee::getName).reversed());
 ~~~
 
-Cách này cho tên giảm dần và vẫn giữ **null Employee cuối**. Nếu viết `Comparator.nullsLast(...).reversed()` thì null sẽ bị đưa lên **đầu** vì cả quan hệ thứ tự đã bị đảo.
+This sorts names descending while keeping **null Employees last**. If you write `Comparator.nullsLast(...).reversed()`, null will be moved to the **front** because the entire ordering relation has been reversed.
 
-**Lưu ý:** Các overload `Comparator.comparing` kiểm tra tính hợp lệ của `keyExtractor`/`keyComparator` được truyền khi tạo comparator; truyền null trực tiếp cho tham số bắt buộc là lỗi. Điều này khác với việc extractor hợp lệ đôi khi *trả về* null khi được gọi.
+**Note:** `Comparator.comparing` overloads validate that the `keyExtractor`/`keyComparator` arguments passed at comparator creation time are non-null; passing null directly for a required parameter is an error. This is different from a valid extractor occasionally *returning* null when invoked.
 
-## 9. Sắp xếp danh sách: List.sort, Collections.sort và Stream.sorted
+## 9. Sorting lists: List.sort, Collections.sort, and Stream.sorted
 
 ### 9.1. List.sort(Comparator)
 
@@ -476,9 +476,9 @@ List<Employee> employees = new ArrayList<>(source);
 employees.sort(Comparator.comparing(Employee::getName));
 ~~~
 
-Đây là **đoạn minh họa** với `source` là collection các Employee và import phù hợp. `List.sort` thay đổi thứ tự **ngay trong List**. List phải hỗ trợ thay thế phần tử hoặc không ném `UnsupportedOperationException` theo hợp đồng của implementation.
+This is an **illustrative snippet** where `source` is a collection of Employees with appropriate imports. `List.sort` mutates the order **in-place within the List**. The List must support element replacement or not throw `UnsupportedOperationException` per the implementation's contract.
 
-Phương thức này ổn định: khi comparator trả `0` cho hai phần tử, **thứ tự tương đối trước khi sắp xếp vẫn được giữ**. Điều này hữu ích nếu muốn sắp theo một tiêu chí mà vẫn tôn trọng thứ tự nhập ở những nhóm bằng nhau.
+This method is stable: when the comparator returns `0` for two elements, their **relative pre-sort order is preserved**. This is useful if you want to sort by one criterion while respecting input order within tied groups.
 
 ### 9.2. Stream.sorted(Comparator)
 
@@ -488,15 +488,15 @@ List<Employee> sorted = source.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là đoạn minh họa. `sorted` là **intermediate operation**; phần tính toán xảy ra khi terminal `collect` chạy. `source` không bị sắp xếp tại chỗ.
+This is an illustrative snippet. `sorted` is an **intermediate operation**; the actual computation happens when the terminal `collect` runs. `source` is not sorted in place.
 
-Với một Stream **ordered**, `sorted` có tính ổn định: các phần tử có comparator bằng `0` giữ encounter order tương đối. Với Stream **unordered**, `sorted` **không cam kết ổn định**, dù vẫn có thứ tự theo comparator cho các giá trị được so sánh khác 0.
+For an **ordered** Stream, `sorted` is stable: elements with comparator equality `0` preserve their relative encounter order. For an **unordered** Stream, `sorted` **does not guarantee stability**, though elements comparing non-zero are still ordered according to the comparator.
 
-### 9.3. Collections.sort và Arrays.sort
+### 9.3. Collections.sort and Arrays.sort
 
-Các API `Collections.sort(list, comparator)` và `Arrays.sort(array, comparator)` tiếp tục được hỗ trợ và hợp lệ. Trong mã hiện đại dùng `List`, `list.sort(comparator)` thường gọn; chọn API theo cấu trúc dữ liệu thật, không coi những API trước Java 8 là “bị loại bỏ”.
+The APIs `Collections.sort(list, comparator)` and `Arrays.sort(array, comparator)` continue to be supported and valid. In modern code using `List`, `list.sort(comparator)` is typically concise; choose the API according to the actual data structure rather than treating pre-Java 8 APIs as "deprecated".
 
-### 9.4. Chế độ parallel không thay hợp đồng so sánh
+### 9.4. Parallel mode does not alter the comparison contract
 
 ~~~java
 List<Employee> result = source.parallelStream()
@@ -504,19 +504,19 @@ List<Employee> result = source.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa**. Với nguồn ordered, `sorted` vẫn phải cho kết quả thỏa comparator và tính ổn định; parallel không cho phép comparator vi phạm tính nhất quán.
+This is an **illustrative snippet**. For an ordered source, `sorted` must still yield results satisfying the comparator and stability; parallel execution does not permit a comparator to violate consistency.
 
-Tuy nhiên, sắp xếp là thao tác stateful thường cần buffer dữ liệu. Parallel stream có overhead, tiêu thụ bộ nhớ và chi phí hợp nhất; **không tự động nhanh hơn** sắp xếp tuần tự. Đo hiệu năng với dữ liệu/tải thực tế trước khi chọn.
+However, sorting is a stateful operation that typically requires buffering data. Parallel streams incur overhead, memory consumption, and merging costs; they are **not automatically faster** than sequential sorting. Measure performance with realistic data/workloads before choosing it.
 
-## 10. TreeSet/TreeMap: compare == 0 quyết định tính duy nhất
+## 10. TreeSet/TreeMap: compare == 0 determines uniqueness
 
-### 10.1. Comparator cho List khác với comparator dùng để nhận diện phần tử trong SortedSet
+### 10.1. Comparators for List vs. comparators for element identity in SortedSet
 
-Với `List.sort`, hai phần tử `a` và `b` có `compare(a,b)==0` có thể **cùng tồn tại** trong danh sách. Sắp xếp chỉ định thứ tự của chúng.
+With `List.sort`, two elements `a` and `b` with `compare(a,b)==0` can **coexist** in the list. Sorting only specifies their order.
 
-Với `TreeSet` hoặc `TreeMap`, comparator cũng là cơ chế xác định **khóa/phần tử tương đương trong cấu trúc được sắp xếp**. Nếu `compare(a,b)==0`, hai phần tử sẽ bị coi là cùng một giá trị sắp xếp hoặc hai khóa được coi là cùng một khóa. Việc thêm phần tử thứ hai vào TreeSet không tạo một mục mới.
+With `TreeSet` or `TreeMap`, the comparator is also the mechanism that determines **equivalent keys/elements in the sorted structure**. If `compare(a,b)==0`, the two elements are treated as the same sort position or the two keys are treated as the same key. Adding the second element to a TreeSet does not create a new entry.
 
-Ví dụ:
+Example:
 
 ~~~java
 Comparator<Employee> byTeam =
@@ -529,42 +529,42 @@ byTeamOnly.add(new Employee(2, "Binh", "Sales", 25, 20_000L));
 // byTeamOnly.size() == 1.
 ~~~
 
-Đây là **mã minh họa** dựa vào constructor Employee ở mục 11 (tham số gồm id, name, team, age, salary). Cả hai có cùng khóa `"Sales"` nên comparator trả 0. Điều này có thể hữu ích nếu nghiệp vụ thực sự muốn **một mục mỗi team**, nhưng dễ là lỗi nếu dự định lưu **mọi nhân viên**.
+This is **illustrative code** based on the Employee constructor in Section 11 (parameters: id, name, team, age, salary). Both share the key `"Sales"`, so the comparator returns 0. This can be useful if business logic genuinely wants **one entry per team**, but it is easily a bug if the intention was to store **every employee**.
 
-### 10.2. Comparator và equals phải nhất quán nếu muốn thỏa hợp đồng Set/Map
+### 10.2. Comparator and equals must be consistent to satisfy the Set/Map contract
 
-Hợp đồng tổng quát của `Set`/`Map` nói đến `equals`, còn SortedSet/SortedMap dựa vào thứ tự do comparator tạo. Vì thế để `TreeSet`/`TreeMap` tuân thủ hợp đồng Set/Map, quan hệ:
+The general `Set`/`Map` contract is defined in terms of `equals`, whereas SortedSet/SortedMap rely on the ordering produced by the comparator. Therefore, for `TreeSet`/`TreeMap` to obey the general Set/Map contract, the relation:
 
 ~~~text
 compare(a,b) == 0  <=>  a.equals(b) == true
 ~~~
 
-nên được giữ đúng trên những giá trị được hỗ trợ.
+should hold across all supported values.
 
-Nếu equality của `Employee` dựa trên ID, một comparator theo ID là lựa chọn tự nhiên cho TreeSet muốn nhận diện cùng employee theo ID:
+If `Employee` equality is based on ID, a comparator by ID is the natural choice for a TreeSet that identifies the same employee by ID:
 
 ~~~java
 Comparator<Employee> byId =
         Comparator.comparingInt(Employee::getId);
 ~~~
 
-Đây là đoạn minh họa. Điều này **chỉ hoàn toàn nhất quán** khi `Employee.equals` thực sự định nghĩa equality bằng ID. Nếu `Employee` vẫn dùng identity mặc định từ `Object`, hai object khác tham chiếu nhưng cùng ID có thể so bằng 0 mà `equals` lại false.
+This is an illustrative snippet. It is **strictly consistent only** when `Employee.equals` actually defines equality by ID. If `Employee` still uses the default reference identity from `Object`, two distinct object instances with the same ID may compare equal to 0 while `equals` returns false.
 
-**Không nên thêm ID vào comparator một cách máy móc** để “sửa” mọi TreeSet; trước hết xác định quan hệ bằng nhau hợp lệ của phần tử/khóa.
+**Do not mechanically append ID to every comparator** to "fix" every TreeSet; first determine the valid equality relation for the elements/keys.
 
-### 10.3. Ví dụ String không phân biệt hoa/thường
+### 10.3. Case-insensitive String example
 
 ~~~java
 Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 names.add("An");
-names.add("an"); // Không tạo mục thứ hai.
+names.add("an"); // Does not create a second entry.
 ~~~
 
-`"An".equals("an")` là `false`, nhưng comparator xem hai chuỗi này bằng nhau. Vì vậy cấu trúc TreeSet có thể không phản ánh quan hệ equality của Set mặc định. Khi dùng comparer theo locale, bỏ dấu hoặc case-insensitive, hãy lưu ý ảnh hưởng đến uniqueness.
+`"An".equals("an")` is `false`, yet the comparator treats these two strings as equal. Consequently, the TreeSet structure may not reflect the default Set equality relation. When using locale-based, accent-stripping, or case-insensitive comparators, note the impact on uniqueness.
 
-## 11. Chương trình chạy được: comparing, key extractor và tie-breaker
+## 11. Runnable program: comparing, key extractors, and tie-breakers
 
-Lưu thành tệp **ComparatorComparingDemo.java**. Chương trình chỉ sử dụng cú pháp và API Java 8, đồng thời tự làm cho các bản in kết quả **không phụ thuộc thứ tự HashSet/HashMap hoặc chi tiết JVM**.
+Save as **ComparatorComparingDemo.java**. The program uses only Java 8 syntax and APIs, and ensures printed results **do not depend on HashSet/HashMap ordering or JVM details**.
 
 ~~~java
 import java.util.ArrayList;
@@ -673,7 +673,7 @@ public class ComparatorComparingDemo {
         System.out.println("TreeSet by team size = "
                 + uniqueTeams.size());
 
-        // equals() của Employee trong demo cũng định nghĩa ID là identity.
+        // Employee.equals() in this demo also defines ID as identity.
         Set<Employee> uniqueIds = new TreeSet<>(
                 Comparator.comparingInt(Employee::getId));
         uniqueIds.addAll(employees);
@@ -682,14 +682,14 @@ public class ComparatorComparingDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17+ với API và cú pháp tương thích Java 8:
+Compile with JDK 17+ using Java 8-compatible API and syntax:
 
 ~~~bash
 javac --release 8 ComparatorComparingDemo.java
 java ComparatorComparingDemo
 ~~~
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 source = [5:Mai, 2:An, 1:Binh, 3:An, 4:Lan]
@@ -703,110 +703,110 @@ TreeSet by team size = 2
 TreeSet by id size = 5
 ~~~
 
-### 11.1. Giải thích từng dòng quan trọng
+### 11.1. Line-by-line explanation
 
-1. `source` giữ thứ tự đầu vào vì chương trình không sửa List gốc.
-2. `byNameThenId` so tên theo natural order, sau đó ID tăng dần nếu tên trùng. Hai nhân viên `An` được sắp thành ID `2` rồi `3`.
-3. `byAgeOnly` chỉ so tuổi. Hai nhân viên tuổi `29` là ID `5` và `4`; `Stream.sorted` trên List ordered là **stable**, nên ID `5` vẫn đứng trước ID `4` theo nguồn.
-4. `byAgeThenId` phá hòa ở tuổi `29` bằng ID tăng dần, khiến ID `4` đổi lên trước ID `5`.
-5. `byTeamSalaryDesc` đưa `Sales` trước `Tech` theo String natural order. Trong `Sales`, các mức lương 19M, 18M, 15M giảm dần; `Tech` có 23M trước 21M.
-6. `byNameThenId.reversed()` đảo **cả hai khóa**; trong nhóm tên `An`, ID `3` đứng trước ID `2`.
-7. `nullsLast(String.CASE_INSENSITIVE_ORDER)` sắp theo chữ không phân biệt hoa/thường, để null cuối danh sách.
-8. `TreeSet` chỉ theo team có **hai** giá trị khóa `Sales`/`Tech` nên chỉ giữ hai nhân viên, dù đầu vào có năm.
-9. `TreeSet` theo ID giữ cả năm vì ID khác nhau; trong ví dụ, `Employee.equals` cũng dựa trên ID nên quan hệ bằng 0 của comparator theo ID nhất quán với equality.
+1. `source` retains its input order because the program does not modify the original List.
+2. `byNameThenId` compares names in natural order, then IDs ascending when names match. The two `An` employees are ordered ID `2` then `3`.
+3. `byAgeOnly` compares only age. The two employees aged `29` are ID `5` and `4`; `Stream.sorted` on an ordered List is **stable**, so ID `5` remains before ID `4` as in the source.
+4. `byAgeThenId` breaks the tie at age `29` using ascending ID, moving ID `4` ahead of ID `5`.
+5. `byTeamSalaryDesc` places `Sales` before `Tech` under String natural order. Within `Sales`, salaries 19M, 18M, 15M descend; `Tech` has 23M before 21M.
+6. `byNameThenId.reversed()` reverses **both keys**; within the `An` name group, ID `3` precedes ID `2`.
+7. `nullsLast(String.CASE_INSENSITIVE_ORDER)` sorts text case-insensitively and places null at the end of the list.
+8. `TreeSet` by team alone has **two** key values `Sales`/`Tech`, so it retains only two employees even though five were inserted.
+9. `TreeSet` by ID keeps all five because IDs are distinct; in this example, `Employee.equals` is also based on ID, so the ID comparator's zero-equivalence relation is consistent with equality.
 
-Mọi kết quả được quyết định từ dữ liệu và comparator; chương trình không phụ thuộc locale, thời gian, truy vấn mạng hoặc thứ tự duyệt HashMap.
+Every result is determined by the data and comparators; the program does not depend on locale, time, network queries, or HashMap iteration order.
 
-## 12. Lỗi thường gặp khi trích xuất khóa sắp xếp
+## 12. Common mistakes when extracting sort keys
 
-### Lỗi 1 — Nhầm comparing nhận Comparator của object
+### Mistake 1 — Confusing comparing with an object Comparator
 
 ~~~java
 Comparator<Employee> byName =
         Comparator.comparing(Employee::getName);
 ~~~
 
-`Employee::getName` **trả khóa**, không phải hàm so sánh hai Employee. Nếu đã có `Comparator<String>` riêng, dùng overload hai tham số `comparing(Employee::getName, stringComparator)`.
+`Employee::getName` **returns a key**, not a function comparing two Employees. If you already have a custom `Comparator<String>`, use the two-parameter overload `comparing(Employee::getName, stringComparator)`.
 
-### Lỗi 2 — Khóa không Comparable nhưng dùng overload một tham số
+### Mistake 2 — Using the one-parameter overload for a non-Comparable key
 
-Một kiểu khóa `Money` hoặc `Address` tự định nghĩa không nhất thiết có natural ordering. `comparing(Employee::getAddress)` có thể **không biên dịch** nếu khóa Address không triển khai `Comparable`. Cung cấp keyComparator hoặc chuyển sang khóa có kiểu Comparable phù hợp; đừng ép kiểu không an toàn.
+A custom `Money` or `Address` key type does not necessarily have a natural ordering. `comparing(Employee::getAddress)` may **fail to compile** if the Address key does not implement `Comparable`. Provide a keyComparator or extract a suitable Comparable key; do not use unsafe casts.
 
-### Lỗi 3 — Viết comparator bằng phép trừ
+### Mistake 3 — Writing comparators with subtraction
 
 ~~~java
-// Không nên: overflow với số nguyên biên.
+// Avoid: overflows on boundary integers.
 (a, b) -> a.getId() - b.getId()
 ~~~
 
-Hãy dùng `Comparator.comparingInt(Employee::getId)` hoặc `Integer.compare(...)`.
+Use `Comparator.comparingInt(Employee::getId)` or `Integer.compare(...)`.
 
-### Lỗi 4 — Cho rằng reversed() chỉ đảo trường ngay trước nó
+### Mistake 4 — Assuming reversed() only reverses the immediately preceding field
 
-`comparing(team).thenComparingInt(age).reversed()` đảo **toàn bộ chain**. Nếu chỉ muốn tuổi giảm trong team tăng, tạo comparator tuổi đảo bên trong `thenComparing`.
+`comparing(team).thenComparingInt(age).reversed()` reverses the **entire chain**. If you only want age descending within ascending team, build a reversed age comparator inside `thenComparing`.
 
-### Lỗi 5 — Lẫn null object với null key
+### Mistake 5 — Confusing null objects with null keys
 
-`Comparator.nullsLast(Comparator.comparing(Employee::getName))` xử lý null **Employee**, không tự xử lý `getName()==null`. Nếu khóa có thể null, cần bọc **keyComparator**; nếu cả hai có thể null, phải bọc cả hai tầng.
+`Comparator.nullsLast(Comparator.comparing(Employee::getName))` handles null **Employees**, not `getName()==null`. If the key can be null, wrap the **keyComparator**; if both can be null, wrap both layers.
 
-### Lỗi 6 — Mong TreeSet giữ mọi phần tử dù comparator trả 0
+### Mistake 6 — Expecting TreeSet to keep all elements even when comparator returns 0
 
-`TreeSet` coi `compare(a,b)==0` là tương đương. Comparator chỉ theo tên hoặc team có thể làm mất phần tử/khóa khác nhau. Thiết kế tie-breaker phù hợp với `equals` và mục tiêu Set.
+`TreeSet` treats `compare(a,b)==0` as equivalent. A comparator comparing only by name or team can drop distinct elements/keys. Design tie-breakers consistent with `equals` and the Set's intent.
 
-### Lỗi 7 — Đặt phép tính có side effect vào extractor
+### Mistake 7 — Putting side-effecting calculations in the extractor
 
 ~~~java
-// SAI về thiết kế: giá trị khóa có thể đổi mỗi lần so sánh.
+// DESIGN BUG: key value can change on every comparison.
 Comparator<Employee> unstable =
         Comparator.comparingLong(e -> System.nanoTime());
 ~~~
 
-Đây là **đoạn minh họa phản ví dụ**; nó có thể vi phạm hợp đồng comparator và làm sorting bất thường. Khóa nên ổn định và getter không nên sửa object, gọi network hay phụ thuộc thời điểm.
+This is a **counter-example snippet**; it can violate the comparator contract and produce erratic sorting. Keys should be stable, and getters should not mutate objects, make network calls, or depend on the current time.
 
-### Lỗi 8 — Biến đổi trường sort trong lúc đang sort
+### Mistake 8 — Mutating sort fields during sorting
 
-Nếu nhân viên thay đổi tên/tuổi trong khi `sort` đang so sánh, cùng một object có thể được xếp theo những khóa khác nhau theo thời gian; quan hệ có thể không còn nhất quán. Sắp xếp trên snapshot hoặc dữ liệu bất biến khi tính toán, đặc biệt khi có concurrency.
+If an employee's name or age changes while `sort` is comparing elements, the same object can be ranked by different keys over time; the ordering relation may lose consistency. Sort over snapshots or immutable data when computing, especially under concurrency.
 
-### Lỗi 9 — Kỳ vọng extractor chỉ chạy đúng một lần
+### Mistake 9 — Expecting the extractor to run exactly once
 
-`Comparator.comparing` không hứa cache khóa; thuật toán so sánh nhiều cặp có thể gọi getter nhiều lần. Nếu hàm tính khóa nặng, hãy cân nhắc **tính khóa trước** rồi sort các bản ghi đã chuẩn bị khóa.
+`Comparator.comparing` does not promise to cache keys; comparing multiple pairs can invoke getters multiple times. If key computation is expensive, consider **precomputing keys** and sorting records paired with their prepared keys.
 
-### Lỗi 10 — Dùng comparator locale cho dữ liệu chứa null mà không xử lý
+### Mistake 10 — Using a locale comparator on data with nulls without handling null
 
-`Collator` hoặc `String.CASE_INSENSITIVE_ORDER` không tự xử lý mọi null. Bọc `nullsFirst/Last` đúng tầng và thống nhất chính sách null của input.
+`Collator` or `String.CASE_INSENSITIVE_ORDER` do not automatically handle all nulls. Wrap `nullsFirst/Last` at the proper layer and align with the input's null policy.
 
-### Lỗi 11 — Giả định equals và compare bằng 0 giống nhau
+### Mistake 11 — Assuming equals and compare == 0 are the same
 
-Comparator có thể xem hai object là bằng nhau dù `equals` false. Với List, chúng vẫn cùng tồn tại; với TreeSet/TreeMap, một mục có thể thay thế hoặc che khuất mục còn lại. Khi tạo khóa cho SortedMap/SortedSet, kiểm tra quan hệ này rõ ràng.
+A comparator can treat two objects as equal even when `equals` is false. In a List, they coexist; in a TreeSet/TreeMap, one entry may replace or shadow the other. When creating keys for SortedMap/SortedSet, verify this relationship explicitly.
 
-### Lỗi 12 — Vi phạm tính bắc cầu hoặc đối xứng
+### Mistake 12 — Violating transitivity or antisymmetry
 
-Nếu comparator dùng các trường khác nhau tùy cặp so sánh, hoặc đổi quy tắc do trạng thái ngoài, có thể xảy ra `compare(a,b)<0`, `compare(b,c)<0` nhưng `compare(a,c)>0`. Đây là comparator không hợp lệ. Một số sort implementation có thể ném `IllegalArgumentException` khi phát hiện vi phạm hợp đồng, nhưng **không được dựa vào việc lúc nào cũng sẽ ném**; lỗi dữ liệu/ordering có thể xuất hiện mà không báo.
+If a comparator uses different fields depending on the pair compared, or changes rules due to external state, you can end up with `compare(a,b)<0`, `compare(b,c)<0`, yet `compare(a,c)>0`. That is an invalid comparator. Some sort implementations may throw `IllegalArgumentException` when detecting a contract violation, but **never rely on it always throwing**; corrupted data or ordering can occur silently.
 
-### Lỗi 13 — Dùng sắp xếp để suy ra quy tắc deduplication
+### Mistake 13 — Using sorting to imply deduplication rules
 
-`List.sort` chỉ đổi thứ tự, **không loại trùng**. `Stream.distinct` dựa trên `equals`, không dựa vào `Comparator.comparing` vừa dùng ở `sorted`. Nếu muốn nhóm theo key, cân nhắc `Collectors.groupingBy`; nếu muốn uniqueness theo comparator, xét kỹ hợp đồng `TreeSet` và nguy cơ mất dữ liệu.
+`List.sort` only changes order; it **does not remove duplicates**. `Stream.distinct` relies on `equals`, not on the `Comparator.comparing` just passed to `sorted`. If you want to group by key, consider `Collectors.groupingBy`; if you want uniqueness by comparator, carefully check the `TreeSet` contract and data-loss risks.
 
-### Lỗi 14 — Dùng lexical String order để đại diện một quy tắc domain khác
+### Mistake 14 — Using lexical String order to represent a different domain rule
 
-Ví dụ mã `"A2"` và `"A10"` so theo String tự nhiên có thể không như thứ tự số mong muốn. Cần extractor lấy **thành phần số** hợp lệ hoặc comparator phù hợp; không cố sửa bằng một vài phép `replace` thiếu bao quát. Với tên người, dùng quy tắc locale khi cần, không coi String natural order là sắp xếp ngôn ngữ luôn đúng.
+For example, codes `"A2"` and `"A10"` compared by natural String order may not match the expected numeric order. You need an extractor that extracts valid **numeric components** or an appropriate comparator; do not try to patch it with a few incomplete `replace` calls. For human names, use locale rules when needed rather than treating String natural order as universally correct linguistic sorting.
 
-## 13. Tối ưu có cân nhắc: chi phí trích xuất khóa
+## 13. Measured optimization: key extraction cost
 
-Giả sử sắp xếp 100.000 record bằng một hàm chuẩn hóa tên tốn CPU. Dạng:
+Suppose you are sorting 100,000 records using a CPU-intensive name normalization function. The form:
 
 ~~~java
 employees.sort(Comparator.comparing(
         e -> expensiveNormalize(e.getName())));
 ~~~
 
-là **đoạn minh họa**: `employees` là List thay đổi được và `expensiveNormalize` là hàm giả định thuần. Getter/hàm chuẩn hóa có thể chạy **nhiều lần mỗi object** vì sorting so sánh nhiều cặp. Bài toán thích hợp để cân nhắc *decorate–sort–undecorate*:
+is an **illustrative snippet**: `employees` is a mutable List and `expensiveNormalize` is a hypothetical pure function. The getter/normalization function may run **multiple times per object** because sorting compares many pairs. This problem is a good fit for *decorate–sort–undecorate*:
 
-1. Duyệt dữ liệu một lần và tạo cặp `(sortKey, originalObject)`; nếu cần ổn định xuyên nguồn unordered, ghi cả chỉ số đầu vào.
-2. Sắp xếp **các cặp bằng sortKey** với Comparator phù hợp và tie-breaker nếu cần.
-3. Lấy lại `originalObject` theo thứ tự vừa sắp.
+1. Traverse the data once and create `(sortKey, originalObject)` pairs; if stability across unordered sources is needed, record the input index as well.
+2. Sort **the pairs by sortKey** with an appropriate Comparator and tie-breaker if needed.
+3. Extract the `originalObject` back in the newly sorted order.
 
-Ví dụ ý tưởng bằng các lớp JDK 8:
+Conceptual example using JDK 8 classes:
 
 ~~~java
 List<Map.Entry<String, Employee>> decorated = employees.stream()
@@ -821,24 +821,24 @@ List<Employee> sorted = decorated.stream()
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa**, cần import `Map`, `AbstractMap`, `List`, `Collectors`; `expensiveNormalize` là hàm ứng dụng có định nghĩa riêng. Khi source là List ordered, sort ổn định giữ thứ tự tương đối cho các sortKey bằng nhau. Cách này tránh tính lại khóa đắt trong các lượt so sánh, đổi lại cấp phát thêm cặp dữ liệu và bộ nhớ.
+This is an **illustrative snippet**, requiring imports for `Map`, `AbstractMap`, `List`, and `Collectors`; `expensiveNormalize` is an application-defined function. When the source is an ordered List, stable sorting preserves the relative order for equal sortKeys. This avoids recomputing the expensive key across comparison passes, at the cost of allocating extra pairs and memory.
 
-**Không phải cứ trích xuất khóa là phải precompute**. Với getter O(1) đơn giản và dữ liệu nhỏ, comparator trực tiếp dễ đọc và đủ tốt. Đo bằng benchmark đáng tin (ví dụ JMH) nếu hiệu năng quan trọng; đừng tối ưu trước khi biết điểm nghẽn.
+**Not every key extraction needs precomputation.** For simple O(1) getters and small datasets, a direct comparator is easy to read and sufficient. Measure with a reliable benchmark (such as JMH) if performance matters; do not optimize before knowing the bottleneck.
 
-## 14. Thiết kế quy tắc sort rõ ràng trong ứng dụng
+## 14. Designing clear sorting rules in applications
 
-### 14.1. Sắp danh sách cho UI/report
+### 14.1. Sorting lists for UI/reports
 
-Xác định các yếu tố:
+Identify the factors:
 
-- **Khóa chính:** tên, giá, thời gian, trạng thái hay mức ưu tiên.
-- **Chiều tăng/giảm** của từng khóa.
-- **Cách xử lý null**: đầu hay cuối, có cấm null hay không.
-- **Chuẩn hóa chuỗi**: phân biệt hoa/thường, dấu tiếng Việt, locale.
-- **Tiêu chí phá hòa**: giữ thứ tự nhập, theo ID hoặc theo timestamp.
-- **Phạm vi đột biến**: tạo List mới bằng Stream hay sort tại chỗ.
+- **Primary key:** name, price, time, status, or priority level.
+- **Ascending/descending direction** of each key.
+- **Null handling**: first or last, or whether nulls are forbidden.
+- **String normalization**: case sensitivity, Vietnamese diacritics, locale.
+- **Tie-breaker**: preserve input order, by ID, or by timestamp.
+- **Mutation scope**: create a new List via Stream or sort in place.
 
-Ví dụ ưu tiên giá giảm, rồi mã tăng:
+Example prioritizing price descending, then code ascending:
 
 ~~~java
 Comparator<Product> displayOrder =
@@ -847,11 +847,11 @@ Comparator<Product> displayOrder =
                 .thenComparing(Product::getCode);
 ~~~
 
-Đây là **đoạn minh họa**, `Product` là lớp domain giả định, với giá tiền biểu diễn bằng `long` để tránh sai số `double`. Nếu giá có thể vượt phạm vi `long`, chọn kiểu biểu diễn thích hợp thay vì mặc định dùng kiểu nguyên thủy.
+This is an **illustrative snippet** where `Product` is a hypothetical domain class representing prices in `long` cents to avoid `double` precision errors. If prices can exceed `long` range, choose an appropriate representation instead of defaulting to a primitive type.
 
-### 14.2. Sắp dữ liệu lớn và API phân trang
+### 14.2. Sorting large datasets and paginated APIs
 
-Nếu một API phân trang sắp theo timestamp nhưng nhiều bản ghi trùng timestamp, kết quả giữa các trang có thể khó dự đoán nếu không có tie-breaker. Thường cần sắp theo `timestamp` rồi `id` ổn định theo hợp đồng domain.
+If a paginated API sorts by timestamp but multiple records share the same timestamp, results across pages can be unpredictable without a tie-breaker. Usually you need to sort by `timestamp` and then a stable `id` per the domain contract.
 
 ~~~java
 Comparator<Event> byTimeAndId =
@@ -859,81 +859,81 @@ Comparator<Event> byTimeAndId =
                 .thenComparingLong(Event::getId);
 ~~~
 
-Đây là **đoạn minh họa**, `Event` có getter `getTime()` trả `Instant` hoặc một kiểu Comparable phù hợp. Tuy nhiên, sắp xếp trong bộ nhớ **không tự giải quyết** tính nhất quán của phân trang tại database khi dữ liệu thay đổi; cần xác định thứ tự và chính sách snapshot/pagination ở đúng tầng.
+This is an **illustrative snippet** where `Event` has `getTime()` returning `Instant` or a suitable Comparable type. However, in-memory sorting **does not automatically solve** database pagination consistency when data mutates; ordering and snapshot/pagination policies must be defined at the right layer.
 
-### 14.3. Không trộn “sắp xếp” với “khóa nghiệp vụ”
+### 14.3. Do not mix "sorting" with "business key"
 
-Một đối tượng có thể có **nhiều comparator hợp lệ** cho các màn hình khác nhau (theo tên, tuổi, lương), nhưng chỉ có **một chiến lược equals/hashCode** theo định danh logic nếu dùng làm value key. Đừng thay equality toàn bộ domain chỉ để đáp ứng một màn hình sort.
+An object may have **multiple valid comparators** for different screens (by name, age, salary), yet only **one equals/hashCode strategy** based on logical identity if used as a value key. Do not change equality across the entire domain just to satisfy one sorting screen.
 
-Nếu cần uniqueness theo tên cho báo cáo, đó là một phép gom theo khóa khác với việc “nhân viên cùng ID là một người”. Phân biệt rõ danh tính và cách trình bày.
+If you need uniqueness by name for a report, that is a key-grouping operation distinct from "employees with the same ID are the same person". Keep identity and presentation clearly separated.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-**Câu 1.** `Comparator.comparing(Employee::getName)` có đòi `Employee` triển khai `Comparable` không?
+**Q1.** Does `Comparator.comparing(Employee::getName)` require `Employee` to implement `Comparable`?
 
-**Đáp án:** Không. Nó dùng `String` do getter trả ra làm khóa Comparable; `Employee` chỉ là kiểu phần tử cần so sánh.
+**Answer:** No. It uses the `String` returned by the getter as a Comparable key; `Employee` is only the element type being compared.
 
-**Câu 2.** Khác nhau giữa `Comparator.comparing(Employee::getAge)` và `Comparator.comparingInt(Employee::getAge)`?
+**Q2.** What is the difference between `Comparator.comparing(Employee::getAge)` and `Comparator.comparingInt(Employee::getAge)`?
 
-**Đáp án:** Dạng đầu dùng `Function`, giá trị `int` được boxing thành `Integer` để làm khóa Comparable; dạng `comparingInt` dùng `ToIntFunction`, tránh boxing không cần thiết và biểu đạt việc so số nguyên trực tiếp.
+**Answer:** The first uses `Function`, boxing the `int` value into `Integer` as a Comparable key; `comparingInt` uses `ToIntFunction`, avoiding unnecessary boxing and directly expressing integer comparison.
 
-**Câu 3.** Nếu khóa không triển khai Comparable, dùng overload nào?
+**Q3.** If the key does not implement Comparable, which overload should you use?
 
-**Đáp án:** `Comparator.comparing(extractor, keyComparator)` với comparator phù hợp cho kiểu khóa, hoặc chuyển thành một khóa Comparable hợp lệ.
+**Answer:** `Comparator.comparing(extractor, keyComparator)` with an appropriate comparator for the key type, or transform it into a valid Comparable key.
 
-**Câu 4.** Chuỗi `comparing(team).thenComparing(name).thenComparingInt(id)` ưu tiên thế nào?
+**Q4.** What is the priority order of `comparing(team).thenComparing(name).thenComparingInt(id)`?
 
-**Đáp án:** Team trước, chỉ khi team bằng nhau mới so name, và chỉ khi cả team/name bằng nhau mới so id.
+**Answer:** Team first; only when teams are equal, compare name; and only when both team and name are equal, compare id.
 
-**Câu 5.** Sự khác biệt giữa `comparingInt(age).reversed().thenComparingInt(id)` và `comparingInt(age).thenComparingInt(id).reversed()`?
+**Q5.** What is the difference between `comparingInt(age).reversed().thenComparingInt(id)` and `comparingInt(age).thenComparingInt(id).reversed()`?
 
-**Đáp án:** Biểu thức đầu: tuổi giảm, ID tăng khi bằng tuổi. Biểu thức sau: **cả tuổi và ID đều giảm**.
+**Answer:** First expression: age descending, ID ascending on ties. Second expression: **both age and ID descending**.
 
-**Câu 6.** `Comparator.nullsLast(Comparator.comparing(Employee::getName))` có xử lý `getName()==null` không?
+**Q6.** Does `Comparator.nullsLast(Comparator.comparing(Employee::getName))` handle `getName()==null`?
 
-**Đáp án:** Không, nó xử lý phần tử Employee null. Muốn xử lý khóa name null, dùng `comparing(Employee::getName, Comparator.nullsLast(Comparator.naturalOrder()))`.
+**Answer:** No, it handles null Employee elements. To handle a null name key, use `comparing(Employee::getName, Comparator.nullsLast(Comparator.naturalOrder()))`.
 
-**Câu 7.** Tại sao `TreeSet` với comparator chỉ theo team có thể giữ ít phần tử hơn đầu vào?
+**Q7.** Why might a `TreeSet` with a comparator by team only retain fewer elements than the input?
 
-**Đáp án:** Vì `TreeSet` coi hai phần tử có `compare(a,b)==0` là tương đương. Hai Employee khác nhau cùng team có thể không được thêm thành mục thứ hai.
+**Answer:** Because `TreeSet` treats two elements with `compare(a,b)==0` as equivalent. Two different Employees on the same team will not be added as a second entry.
 
-**Câu 8.** Tại sao không nên dùng `(a,b) -> a.getId() - b.getId()`?
+**Q8.** Why should you avoid `(a,b) -> a.getId() - b.getId()`?
 
-**Đáp án:** Phép trừ trên `int` có thể tràn và vi phạm thứ tự; `Comparator.comparingInt(Employee::getId)` hoặc `Integer.compare` an toàn về so sánh.
+**Answer:** Subtraction on `int` can overflow and violate ordering; `Comparator.comparingInt(Employee::getId)` or `Integer.compare` compares safely.
 
-**Câu 9.** Với một ordered stream, `sorted(comparingInt(age))` có giữ thứ tự tương đối của hai nhân viên bằng tuổi không?
+**Q9.** On an ordered stream, does `sorted(comparingInt(age))` preserve the relative order of two employees with the same age?
 
-**Đáp án:** Có, vì `Stream.sorted` trên ordered stream ổn định. Nhưng nếu có thêm `thenComparingInt(id)`, thứ tự có thể đổi khi ID khác.
+**Answer:** Yes, because `Stream.sorted` on an ordered stream is stable. However, if `thenComparingInt(id)` is added, the order may change when IDs differ.
 
-**Câu 10.** Getter tạo khóa có bắt buộc chỉ chạy một lần mỗi phần tử?
+**Q10.** Is a key-extracting getter guaranteed to run only once per element?
 
-**Đáp án:** Không. Sorting có thể so sánh cùng phần tử nhiều lần, và `comparing` không hứa cache extractor. Nếu khóa đắt, cân nhắc tiền xử lý thành cặp khóa–đối tượng.
+**Answer:** No. Sorting can compare the same element many times, and `comparing` does not promise to cache extractor results. If keys are expensive, consider precomputing key–object pairs.
 
-**Câu 11.** Sắp xếp một List với comparator không phân biệt hoa/thường có tự loại một trong hai chuỗi `"An"`/`"an"` không?
+**Q11.** Does sorting a List with a case-insensitive comparator automatically remove one of `"An"`/`"an"`?
 
-**Đáp án:** Không, sorting List chỉ đổi thứ tự. Nhưng TreeSet với comparator đó có thể xem chúng tương đương và chỉ giữ một.
+**Answer:** No, sorting a List only reorders elements. However, a TreeSet with that comparator treats them as equivalent and retains only one.
 
-**Câu 12.** Dùng `String.compareTo` có bảo đảm thứ tự tên tiếng Việt tự nhiên không?
+**Q12.** Does `String.compareTo` guarantee natural Vietnamese name ordering?
 
-**Đáp án:** Không. `String.compareTo` dựa trên natural lexicographic order của String, không đảm bảo quy tắc collation của tiếng Việt; khi cần dùng đúng quy tắc ngôn ngữ nên xét `Collator` và dữ liệu locale phù hợp.
+**Answer:** No. `String.compareTo` relies on String's natural lexicographic order and does not guarantee Vietnamese collation rules; when proper linguistic ordering is required, consider `Collator` with suitable locale data.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **`Comparator.comparing(extractor)`** tạo comparator bằng cách trích xuất khóa `Comparable` từ từng đối tượng.
-- **`Comparator.comparing(extractor, keyComparator)`** dùng comparator riêng khi khóa không có natural order hoặc có quy tắc nghiệp vụ khác.
-- **`comparingInt/Long/Double`** là các overload dành cho khóa nguyên thủy; tránh boxing và tránh lỗi tự viết phép trừ để so sánh.
-- **`thenComparing`** xây comparator nhiều tiêu chí; chỉ dùng tiêu chí sau nếu tiêu chí trước so sánh bằng `0`.
-- **`reversed`** đảo toàn bộ comparator hiện tại tại vị trí gọi; đặt trước hoặc sau `thenComparing` làm thay đổi ý nghĩa.
-- **`nullsFirst/nullsLast`** phải được đặt đúng tầng: object null hay **key** null.
-- **Sắp xếp List không loại trùng**; `TreeSet/TreeMap` dùng `compare == 0` làm quan hệ tương đương, nên phải cân nhắc tính nhất quán với `equals`.
-- **Extractor nên thuần, ổn định, không side effect**. Không giả định tính khóa một lần mỗi phần tử; chỉ tiền xử lý khóa khi hiệu năng chứng minh cần.
-- Các API chính `comparing`, `thenComparing`, `comparingInt/Long/Double`, `reversed` và `nullsFirst/Last` có từ **Java 8** và vẫn được dùng trong Java hiện hành.
+- **`Comparator.comparing(extractor)`** creates a comparator by extracting a `Comparable` key from each object.
+- **`Comparator.comparing(extractor, keyComparator)`** uses a dedicated comparator when the key lacks a natural order or has custom business rules.
+- **`comparingInt/Long/Double`** are overloads for primitive keys; they avoid boxing and avoid subtraction-based comparison bugs.
+- **`thenComparing`** builds multi-criteria comparators; subsequent criteria are used only when preceding criteria compare equal to `0`.
+- **`reversed`** reverses the entire current comparator at the point of call; calling it before or after `thenComparing` changes the meaning.
+- **`nullsFirst/nullsLast`** must be placed at the right layer: null objects vs. null **keys**.
+- **Sorting a List does not deduplicate**; `TreeSet/TreeMap` use `compare == 0` as equivalence, so consistency with `equals` must be considered.
+- **Extractors should be pure, stable, and side-effect-free**. Do not assume keys are computed once per element; only precompute keys when performance data justifies it.
+- The core APIs `comparing`, `thenComparing`, `comparingInt/Long/Double`, `reversed`, and `nullsFirst/Last` were introduced in **Java 8** and remain standard in current Java.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Oracle Java SE 8 — Comparator: comparing, comparingInt và thenComparing](https://docs.oracle.com/javase/8/docs/api/java/util/Comparator.html)
-- [Oracle Java SE 26 — Comparator (bộ API hiện hành có các phương thức từ Java 8)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
-- [Oracle Java SE 8 — List.sort và tính ổn định](https://docs.oracle.com/javase/8/docs/api/java/util/List.html)
+- [Oracle Java SE 8 — Comparator: comparing, comparingInt, and thenComparing](https://docs.oracle.com/javase/8/docs/api/java/util/Comparator.html)
+- [Oracle Java SE 26 — Comparator (current API including methods since Java 8)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
+- [Oracle Java SE 8 — List.sort and stability](https://docs.oracle.com/javase/8/docs/api/java/util/List.html)
 - [Oracle Java SE 26 — Stream.sorted](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 26 — TreeSet: ordering consistent with equals](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html)
 - [Oracle Java SE 26 — Collator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html)

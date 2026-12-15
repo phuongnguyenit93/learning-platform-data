@@ -1,80 +1,80 @@
-# So sánh có xét null bằng Objects.equals trong Java
+# Null-Safe Comparison with Objects.equals in Java
 
-**Chủ đề:** Java 7 — `Objects`  
-**Bài học:** So sánh có xét `null` bằng `Objects.equals`  
-**Phạm vi:** Java 17+; API `java.util.Objects.equals(Object, Object)` được giới thiệu từ Java 7 và vẫn được sử dụng trong Java hiện đại. Bài tập trung vào **equality null-safe**, hợp đồng `equals`/`hashCode` và lựa chọn phương thức đúng cho từng cấu trúc dữ liệu.
+**Topic:** Java 7 — `Objects`  
+**Lesson:** Null-safe comparison with `Objects.equals`  
+**Scope:** Java 17+; the API `java.util.Objects.equals(Object, Object)` was introduced in Java 7 and is still used in modern Java. This lesson focuses on **null-safe equality**, the `equals`/`hashCode` contract, and choosing the right method for each data structure.
 
-## 1. Vấn đề: gọi equals() trên tham chiếu có thể null
+## 1. The problem: calling equals() on a potentially null reference
 
-Với hai đối tượng `left` và `right`, ta thường muốn so sánh **giá trị** thay vì kiểm tra hai biến có trỏ tới **cùng một đối tượng** không.
+Given two objects `left` and `right`, we often want to compare **values** rather than check whether two variables point to the **same object**.
 
-Cách gọi quen thuộc:
+The familiar call:
 
 ```java
 boolean same = left.equals(right);
 ```
 
-Đây là **đoạn minh họa trong một phương thức**. Nếu `left == null`, lời gọi trên sẽ ném `NullPointerException` trước khi có thể quyết định hai giá trị có bằng nhau hay không.
+This is an **illustrative snippet inside a method**. If `left == null`, the call above throws `NullPointerException` before it can decide whether the two values are equal.
 
-Có thể viết thủ công:
+It can be written manually:
 
 ```java
 boolean same = left == right
         || (left != null && left.equals(right));
 ```
 
-Hoặc sử dụng API có sẵn:
+Or by using the built-in API:
 
 ```java
 boolean same = java.util.Objects.equals(left, right);
 ```
 
-**`Objects.equals(a, b)` xử lý cả hai đối số null theo quy tắc xác định.** Đây là điểm khác với `a.equals(b)` khi `a` có thể null. Tuy nhiên, null-safe **không có nghĩa** nó biết cách diễn giải bình đẳng theo mọi quy tắc nghiệp vụ, tự ép kiểu số, so sánh sâu mảng hay sửa một implementation `equals` sai hợp đồng.
+**`Objects.equals(a, b)` handles both null arguments according to deterministic rules.** This differs from `a.equals(b)` when `a` may be null. However, being null-safe **does not mean** it knows how to interpret equality under every business rule, automatically coerce numbers, deep-compare arrays, or fix an `equals` implementation that violates its contract.
 
-### 1.1. Import và chữ ký
+### 1.1. Import and signature
 
 ```java
 import java.util.Objects;
 
-// Chữ ký API:
+// API signature:
 // public static boolean equals(Object a, Object b)
 ```
 
-`Objects` là **utility class** trong `java.util`. `equals` là phương thức `static`, không cần khởi tạo `new Objects()`. Có thể gọi `Objects.equals(a, b)` hoặc `java.util.Objects.equals(a, b)` khi không muốn import.
+`Objects` is a **utility class** in `java.util`. `equals` is a `static` method; there is no need to instantiate `new Objects()`. You can call `Objects.equals(a, b)` or `java.util.Objects.equals(a, b)` when you do not want an import.
 
-## 2. Quy tắc chính xác của Objects.equals
+## 2. Exact rules of Objects.equals
 
-Về mặt ngữ nghĩa, phép so sánh tương đương với:
+Semantically, the comparison is equivalent to:
 
 ```java
 return a == b || (a != null && a.equals(b));
 ```
 
-Đây là **biểu thức minh họa** cho logic, không phải method độc lập. Ba trường hợp nền tảng:
+This is an **illustrative expression** for the logic, not a standalone method. Three foundational cases:
 
-1. Nếu `a` và `b` cùng là `null`, kết quả **`true`**.
-2. Nếu chỉ một đối số là `null`, kết quả **`false`** đối với các implementation `equals` tuân thủ hợp đồng.
-3. Nếu hai tham chiếu không cùng trỏ một đối tượng và `a` khác null, kết quả do **`a.equals(b)`** quyết định.
+1. If `a` and `b` are both `null`, the result is **`true`**.
+2. If only one argument is `null`, the result is **`false`** for contract-compliant `equals` implementations.
+3. If the two references do not point to the same object and `a` is non-null, the result is determined by **`a.equals(b)`**.
 
-Có một điều cần nói chính xác: nếu `a` khác null, `b` null, lời gọi `a.equals(null)` vẫn được thực thi. Hợp đồng `Object.equals` quy định `x.equals(null)` phải trả `false`, nhưng **một implementation tùy chỉnh làm sai hợp đồng có thể ném exception**. `Objects.equals` không bọc mọi ngoại lệ từ `equals` của người viết class.
+One detail must be stated accurately: if `a` is non-null and `b` is null, the call `a.equals(null)` is still executed. The `Object.equals` contract specifies that `x.equals(null)` must return `false`, but **a custom implementation violating the contract may throw an exception**. `Objects.equals` does not wrap exceptions thrown by the class author's `equals`.
 
-### 2.1. Bảng kết quả
+### 2.1. Result table
 
-| `a` | `b` | `Objects.equals(a, b)` | Lý do |
+| `a` | `b` | `Objects.equals(a, b)` | Reason |
 | --- | --- | --- | --- |
-| `null` | `null` | `true` | Cả hai cùng tham chiếu null |
-| `null` | `"java"` | `false` | Chỉ một đối số null |
-| `"java"` | `null` | `false` | `String.equals(null)` trả false |
-| `"java"` | `new String("java")` | `true` | Nội dung String giống nhau |
-| Hai biến giữ cùng một object | Cùng object | `true` | Nhánh so sánh tham chiếu |
-| Hai object riêng có `equals` theo giá trị | Giá trị bằng nhau | `true` nếu `equals` trả true | Phụ thuộc hợp đồng của class |
-| Hai object riêng không override `equals` | Hai instance khác nhau | Thường `false` | Kế thừa `Object.equals` theo identity |
+| `null` | `null` | `true` | Both reference null |
+| `null` | `"java"` | `false` | Only one argument is null |
+| `"java"` | `null` | `false` | `String.equals(null)` returns false |
+| `"java"` | `new String("java")` | `true` | String contents are identical |
+| Two variables holding the same object | Same object | `true` | Reference-comparison branch |
+| Two separate objects with value-based `equals` | Equal values | `true` if `equals` returns true | Depends on the class's contract |
+| Two separate objects not overriding `equals` | Two different instances | Usually `false` | Inherits identity-based `Object.equals` |
 
-**Hai giá trị null được coi bằng nhau** là quy tắc của API, không phải kết luận “hai trường nghiệp vụ cùng bị thiếu dữ liệu là hợp lệ”. Nếu nghiệp vụ cần ít nhất một giá trị thật, phải **thêm điều kiện khác null**.
+**Treating two null values as equal** is a rule of the API, not a conclusion that "two business fields both missing data are valid". If the domain requires at least one real value, a **non-null check must be added**.
 
-### 2.2. Ví dụ độc lập: null, identity và equality
+### 2.2. Standalone example: null, identity, and equality
 
-Tạo tệp `NullSafeEqualsDemo.java`:
+Create the file `NullSafeEqualsDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -101,14 +101,14 @@ public class NullSafeEqualsDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all NullSafeEqualsDemo.java
 java NullSafeEqualsDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 both-null=true
@@ -119,64 +119,64 @@ same-value=true
 different-number-types=false
 ```
 
-Hai lời gọi `new String("java")` tạo hai object khác nhau, nên `left == right` là false; `String.equals` so sánh nội dung nên `Objects.equals(left, right)` là true.
+The two calls to `new String("java")` create two distinct objects, so `left == right` is false; `String.equals` compares content, so `Objects.equals(left, right)` is true.
 
-`Objects.equals(10, 10L)` là false do hai primitive được **boxing** thành `Integer` và `Long`. Hai kiểu wrapper không được tự động quy đổi sang một kiểu số thống nhất bên trong `Objects.equals`.
+`Objects.equals(10, 10L)` is false because the two primitives are **boxed** into `Integer` and `Long`. Two wrapper types are not automatically converted to a common numeric type inside `Objects.equals`.
 
-## 3. So với toán tử == và gọi equals() trực tiếp
+## 3. Compared with the == operator and calling equals() directly
 
-Ba dạng kiểm tra phục vụ các mục đích khác nhau:
+Three forms of checks serve different purposes:
 
-| Biểu thức | Với reference có null | So sánh cái gì? | Khi nên dùng |
+| Expression | With potentially null references | What does it compare? | When to use |
 | --- | --- | --- | --- |
-| `a == b` | Không ném lỗi chỉ vì null | **Cùng tham chiếu** đối với reference; giá trị đối với primitive | Identity, so sánh null, enum bằng `==` |
-| `a.equals(b)` | Có thể ném `NullPointerException` nếu `a` null | Theo `equals` do class khai báo | Khi biết chắc `a` khác null và cần equality |
-| `Objects.equals(a, b)` | Xử lý null có chủ đích | Identity trước, sau đó `a.equals(b)` | Khi một hoặc cả hai reference có thể null |
-| `"ACTIVE".equals(status)` | An toàn nếu `status` null | String content equality | Khi có một hằng String chắc chắn khác null |
-| `Objects.deepEquals(a,b)` | Có xét null | Có xử lý sâu khi hai đối tượng là arrays | Khi so sánh cấu trúc mảng phù hợp |
+| `a == b` | Does not throw merely because of null | **Same reference** for references; value for primitives | Identity, null checks, enums with `==` |
+| `a.equals(b)` | Can throw `NullPointerException` if `a` is null | According to `equals` declared by the class | When `a` is known non-null and equality is needed |
+| `Objects.equals(a, b)` | Handles null intentionally | Identity first, then `a.equals(b)` | When one or both references may be null |
+| `"ACTIVE".equals(status)` | Safe if `status` is null | String content equality | When one String constant is guaranteed non-null |
+| `Objects.deepEquals(a,b)` | Handles null | Performs deep handling when both objects are arrays | When comparing suitable array structures |
 
-**Ví dụ `String`:** dùng `==` để so sánh nội dung chuỗi là lỗi thiết kế dù các chuỗi literal được intern có thể tình cờ trả true. Với enum, `==` lại là lựa chọn thường dùng, rõ nghĩa và null-safe đối với hai biến enum reference.
+**`String` example:** using `==` to compare string contents is a design bug even though interned string literals may coincidentally return true. For enums, `==` is the common choice, clear in intent, and null-safe for two enum reference variables.
 
-**Ví dụ nullable primitive wrappers:** `Integer x` có thể null; một lời so sánh số bằng `x == 10` có thể thực hiện **unboxing** và ném `NullPointerException` nếu `x` null. `Objects.equals(x, 10)` không gây unboxing cho phép so sánh đó, nhưng nó trả false khi `x` null; không nên dùng nó thay phép tính số học.
+**Nullable primitive wrapper example:** `Integer x` may be null; a numeric comparison like `x == 10` can trigger **unboxing** and throw `NullPointerException` if `x` is null. `Objects.equals(x, 10)` avoids unboxing in that comparison, returning false when `x` is null; it should not be used in place of arithmetic operations.
 
-### 3.1. Tại sao Objects.equals không có “hai chiều” riêng?
+### 3.1. Why doesn't Objects.equals check "both directions"?
 
-Khi `a != b` và `a != null`, phương thức **chỉ gọi `a.equals(b)`**. Nó không thực hiện thêm `b.equals(a)` để kiểm tra đối xứng.
+When `a != b` and `a != null`, the method **only calls `a.equals(b)`**. It does not additionally invoke `b.equals(a)` to verify symmetry.
 
-Nếu một class cài `equals` sai, bạn có thể gặp tình huống:
+If a class implements `equals` incorrectly, you can encounter:
 
 ```java
-// Ví dụ có vấn đề về thiết kế:
+// Design issue example:
 // Objects.equals(a, b) != Objects.equals(b, a)
 ```
 
-Đây là **đoạn minh họa một bất biến bị vi phạm**, không phải tình huống nên xây dựng trong production. Nguyên nhân nằm ở **hợp đồng equals không đối xứng**, chứ không phải `Objects.equals` có nhiệm vụ sửa lỗi cho class đó. Khi thấy phép so sánh thay đổi theo thứ tự hai tham số, hãy sửa `equals` của loại dữ liệu liên quan.
+This is an **illustrative snippet of a violated invariant**, not a situation to build in production. The root cause lies in an **asymmetric equals contract**, not in `Objects.equals` failing to fix that class. When a comparison changes based on argument order, fix `equals` on the relevant data type.
 
-## 4. Hợp đồng Object.equals quyết định kết quả
+## 4. The Object.equals contract determines the outcome
 
-`Objects.equals` là wrapper null-safe của một phép so sánh **theo hợp đồng equals của các class liên quan**. Muốn dùng đúng, phải biết hợp đồng cơ bản của `Object.equals`:
+`Objects.equals` is a null-safe wrapper around a comparison **governed by the equals contract of the involved classes**. To use it properly, you must know the basic contract of `Object.equals`:
 
-1. **Reflexive:** với `x` khác null, `x.equals(x)` là true.
-2. **Symmetric:** `x.equals(y)` và `y.equals(x)` có cùng kết quả.
-3. **Transitive:** nếu `x` bằng `y`, `y` bằng `z` thì `x` bằng `z`.
-4. **Consistent:** khi dữ liệu tham gia equality không thay đổi, nhiều lần gọi cho cùng kết quả.
-5. **Non-nullity:** `x.equals(null)` phải false khi `x` khác null.
+1. **Reflexive:** for non-null `x`, `x.equals(x)` is true.
+2. **Symmetric:** `x.equals(y)` and `y.equals(x)` yield the same result.
+3. **Transitive:** if `x` equals `y` and `y` equals `z`, then `x` equals `z`.
+4. **Consistent:** when data participating in equality does not change, repeated calls return the same result.
+5. **Non-nullity:** `x.equals(null)` must be false when `x` is non-null.
 
-**Liên hệ với hashCode:** nếu `x.equals(y)` là true, bắt buộc `x.hashCode() == y.hashCode()`. Chiều ngược lại **không bắt buộc**: hai object khác nhau có thể cùng hash code (hash collision).
+**Relation to hashCode:** if `x.equals(y)` is true, `x.hashCode() == y.hashCode()` is mandatory. The reverse **is not required**: two different objects can share the same hash code (a hash collision).
 
-Nếu chỉ override `equals` mà không override `hashCode` nhất quán, code dùng `HashSet`, `HashMap` hoặc các cấu trúc dựa trên hashing có thể hành xử không đúng kỳ vọng, dù `Objects.equals` trả true.
+If you override `equals` without overriding `hashCode` consistently, code using `HashSet`, `HashMap`, or hashing-based structures can misbehave even if `Objects.equals` returns true.
 
-### 4.1. Không override equals thì mặc định so sánh identity
+### 4.1. Without overriding equals, identity is compared by default
 
-Một class bình thường không override `equals` kế thừa implementation `Object.equals`, so sánh theo tham chiếu. Hai instance có field giống hệt nhau **không tự động bằng nhau**.
+An ordinary class that does not override `equals` inherits the `Object.equals` implementation, which compares by reference. Two instances with identical fields are **not automatically equal**.
 
-`Objects.equals` không tự duyệt từng field và không thực hiện reflection để “đoán” giá trị nào quan trọng. Muốn equality dựa trên các field, class phải triển khai `equals` (và `hashCode`) hoặc sử dụng một kiểu có value semantics phù hợp như `record` từ Java 16+.
+`Objects.equals` does not walk through each field or use reflection to "guess" which values matter. To get field-based equality, the class must implement `equals` (and `hashCode`), or use a type with appropriate value semantics such as a `record` from Java 16+.
 
-## 5. Thiết kế equals/hashCode dùng Objects.equals cho field có thể null
+## 5. Designing equals/hashCode using Objects.equals for nullable fields
 
-Đây là một ứng dụng quan trọng của `Objects.equals`: cài `equals` cho một immutable value class có field nullable mà không cần nhiều nhánh `if`.
+This is a key application of `Objects.equals`: implementing `equals` for an immutable value class with nullable fields without numerous `if` branches.
 
-Tạo tệp `UserKeyEqualityDemo.java`:
+Create the file `UserKeyEqualityDemo.java`:
 
 ```java
 import java.util.HashSet;
@@ -250,42 +250,42 @@ null-field-equal=true
 different=false
 ```
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-- `UserKey` là `final` nên không có subclass tự thay đổi quy tắc equality và gây bất đối xứng không mong muốn. Tất nhiên vẫn phải bảo đảm các field được chọn phản ánh đúng identity nghiệp vụ.
-- `this == other` xử lý nhanh trường hợp cùng instance. Với các instance khác, `instanceof UserKey key` xác thực kiểu rồi tạo biến mẫu kiểu `UserKey` (pattern matching for `instanceof` chính thức từ Java 16).
-- `Objects.equals(tenant, key.tenant)` và `Objects.equals(externalId, key.externalId)` so sánh từng field ngay cả khi cả hai có thể null.
-- `hashCode()` sử dụng `Objects.hash(tenant, externalId)` với cùng tập field tham gia `equals`. Đây là cách viết gọn; với code hiệu năng cực cao, có thể cân nhắc chi phí tạo varargs array của `Objects.hash` rồi đo bằng benchmark thực tế.
-- `HashSet` chỉ giữ một key cho hai đối tượng cùng nội dung. `set-size=1` thể hiện `equals/hashCode` nhất quán.
-- Vì `Objects.equals(null, null)` trả true, **hai field `externalId` cùng null được coi bằng nhau** trong thiết kế này. Nếu nghiệp vụ không cho thiếu ID, hãy validate constructor (ví dụ `Objects.requireNonNull(externalId)`) thay vì mặc nhiên chấp nhận hai giá trị thiếu.
+- `UserKey` is `final`, so no subclass can alter equality rules and introduce unintended asymmetry. Of course, you must still ensure the chosen fields reflect the true business identity.
+- `this == other` handles the same-instance case quickly. For other instances, `instanceof UserKey key` verifies the type and binds a pattern variable of type `UserKey` (pattern matching for `instanceof` finalized in Java 16).
+- `Objects.equals(tenant, key.tenant)` and `Objects.equals(externalId, key.externalId)` compare each field even when either or both may be null.
+- `hashCode()` uses `Objects.hash(tenant, externalId)` with the same set of fields participating in `equals`. This is concise; in ultra-high-performance code, you may consider the varargs array allocation cost of `Objects.hash` and measure with real benchmarks.
+- `HashSet` retains only one key for two objects with identical contents. `set-size=1` demonstrates consistent `equals/hashCode`.
+- Because `Objects.equals(null, null)` returns true, **two `externalId` fields both being null are treated as equal** in this design. If the domain does not permit a missing ID, validate in the constructor (e.g., `Objects.requireNonNull(externalId)`) instead of implicitly accepting two missing values.
 
-**Một ràng buộc quan trọng:** đừng đưa field mutable có thể thay đổi sau khi object trở thành khóa của `HashMap`/phần tử `HashSet` vào `equals/hashCode` mà không cân nhắc. Nếu hash code thay đổi trong khi object đang nằm trong hash-based collection, phép tra cứu/xóa có thể thất bại. Immutable value objects là lựa chọn dễ kiểm chứng hơn.
+**An important constraint:** do not put mutable fields that can change after the object becomes a `HashMap` key or `HashSet` element into `equals/hashCode` without consideration. If the hash code changes while the object sits inside a hash-based collection, lookups/removals can fail. Immutable value objects are easier to verify.
 
-### 5.1. Phân biệt Objects.hash và Objects.hashCode
+### 5.1. Distinguishing Objects.hash and Objects.hashCode
 
-- `Objects.hash(a, b)` tổng hợp hash từ **nhiều giá trị** qua varargs, hữu ích khi viết `hashCode` cho một object.
-- `Objects.hashCode(x)` lấy hash code của **một** object, trả 0 khi `x` null.
-- `Objects.hash(x)` với chỉ một đối số **không được bảo đảm bằng** `Objects.hashCode(x)`: nó tính hash cho một chuỗi varargs một phần tử theo `Arrays.hashCode(Object[])`. Đừng tùy tiện thay hai cách viết này cho nhau nếu contract cần nhất quán.
+- `Objects.hash(a, b)` combines hashes from **multiple values** via varargs, useful when writing `hashCode` for an object.
+- `Objects.hashCode(x)` obtains the hash code of **one** object, returning 0 when `x` is null.
+- `Objects.hash(x)` with a single argument **is not guaranteed to equal** `Objects.hashCode(x)`: it computes the hash for a one-element varargs sequence via `Arrays.hashCode(Object[])`. Do not casually swap these two forms if the contract requires consistency.
 
-Dù chọn cách nào, **chính tập field** dùng để quyết định equality phải phù hợp với cách tính hash code. Một kết quả hash bằng nhau **không có nghĩa** hai object bằng nhau.
+Whichever approach you choose, **the exact set of fields** used to decide equality must align with how the hash code is computed. Equal hash results **do not mean** two objects are equal.
 
-## 6. Record trên Java hiện đại: tự có equality theo component
+## 6. Records in modern Java: built-in component-based equality
 
-Từ Java 16, `record` cung cấp một cách khai báo **data carrier** với các method được tạo tự động, bao gồm `equals`, `hashCode` và `toString`. Với những kiểu dùng làm key/value đơn giản, nó có thể tránh phải viết boilerplate thủ công.
+Since Java 16, `record` provides a way to declare a **data carrier** with automatically generated methods, including `equals`, `hashCode`, and `toString`. For simple types used as keys/values, it avoids writing manual boilerplate.
 
-Ví dụ:
+Example:
 
 ```java
 record OrderLine(String sku, int quantity) {}
 ```
 
-Đây là **khai báo kiểu minh họa**. Hai `OrderLine` riêng biệt có cùng giá trị các record component sẽ so sánh bằng nhau. `Objects.equals(order1, order2)` vì vậy cũng trả true khi component equality phù hợp.
+This is an **illustrative type declaration**. Two distinct `OrderLine` instances with the same record component values compare equal. `Objects.equals(order1, order2)` therefore also returns true when component equality holds.
 
-**Nhưng record không tự tạo deep equality cho mảng.** Nếu một component có kiểu `byte[]`, record equality của component mảng vẫn theo phép so sánh mảng mang ngữ nghĩa reference, trừ khi chính bạn thiết kế lại hợp đồng. Và record không tự deep-copy đối tượng mutable trong component.
+**However, records do not automatically provide deep equality for arrays.** If a component has type `byte[]`, record equality for that array component still follows reference-based array comparison unless you redesign the contract yourself. Nor does a record deep-copy mutable objects inside components.
 
-### 6.1. Ví dụ record kết hợp BigDecimal
+### 6.1. Record example combined with BigDecimal
 
-Tạo `RecordAndMoneyDemo.java`:
+Create `RecordAndMoneyDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -328,17 +328,17 @@ decimal-equals=false
 decimal-numeric=true
 ```
 
-**Hai ví dụ quan trọng về khác biệt ngữ nghĩa:**
+**Two important examples of semantic differences:**
 
-- `Line` có component là `String` và primitive `int`. Equality được tạo tự động nên hai record có dữ liệu tương đương trả true.
-- `Bytes` có array component. Hai mảng `new byte[]{1,2}` khác instance, nên hai record này không bằng nhau dù bytes giống nhau. Nếu cần value equality cho payload nhị phân, hãy viết logic so sánh bằng `Arrays.equals` và xây dựng bất biến/copy phòng vệ thích hợp.
-- `BigDecimal.equals` so sánh **giá trị lẫn scale**; `1.0` và `1.00` có scale khác nhau, vì thế `Objects.equals(p,q)` trả false. `compareTo` xác định chúng bằng nhau **về giá trị số**. Chọn chuẩn hóa/cách so sánh phù hợp yêu cầu nghiệp vụ tiền tệ, chứ không coi một API mặc nhiên đúng cho mọi mô hình.
+- `Line` has `String` and primitive `int` components. Equality is generated automatically, so two records with matching data return true.
+- `Bytes` has an array component. The two `new byte[]{1,2}` arrays are different instances, so these two records are not equal despite identical bytes. If value equality is needed for binary payloads, write comparison logic using `Arrays.equals` and establish proper immutability/defensive copying.
+- `BigDecimal.equals` compares **both value and scale**; `1.0` and `1.00` have different scales, so `Objects.equals(p,q)` returns false. `compareTo` determines they are equal **in numeric value**. Choose normalization/comparison matching monetary domain requirements rather than assuming one API is right for every model.
 
-**Cảnh báo hợp đồng:** `BigDecimal.compareTo` có thể cho ra 0 ở hai object mà `equals` trả false. Vì vậy dùng một tiêu chí tùy chỉnh kiểu `compareTo==0` để định nghĩa key equality trong hash collections cần thiết kế lại hash tương ứng; không tự thay `equals` bằng `compareTo` ở mọi nơi.
+**Contract warning:** `BigDecimal.compareTo` can return 0 for two objects where `equals` returns false. Therefore, using a custom criterion like `compareTo==0` to define key equality in hash collections requires redesigning the hash accordingly; do not blindly replace `equals` with `compareTo` everywhere.
 
-## 7. Mảng: Objects.equals không so sánh nội dung
+## 7. Arrays: Objects.equals does not compare contents
 
-Mảng Java **không override `Object.equals` để so sánh từng phần tử**. Vì vậy:
+Java arrays **do not override `Object.equals` to compare element by element**. Thus:
 
 ```java
 int[] a = {1, 2};
@@ -346,23 +346,23 @@ int[] b = {1, 2};
 boolean same = java.util.Objects.equals(a, b);
 ```
 
-Đây là **đoạn minh họa** trong method; `same` là false do `a` và `b` là hai mảng khác nhau.
+This is an **illustrative snippet** inside a method; `same` is false because `a` and `b` are two distinct arrays.
 
-Chọn phương thức theo dữ liệu:
+Choose the method according to the data:
 
-| Mục tiêu | API phù hợp |
+| Goal | Suitable API |
 | --- | --- |
-| Hai reference mảng có phải cùng mảng? | `a == b` hoặc `Objects.equals(a,b)` |
-| Nội dung mảng primitive một chiều có bằng nhau? | `Arrays.equals(int[], int[])` hoặc overload tương ứng |
-| Nội dung `Object[]` một chiều có bằng nhau? | `Arrays.equals(Object[], Object[])`, dùng `Objects.equals` cho từng phần tử |
-| Nội dung mảng lồng nhau, gồm mảng primitive ở các tầng sâu | `Arrays.deepEquals(Object[], Object[])` / `Objects.deepEquals(a,b)` theo loại đối số |
-| Hai đối tượng bất kỳ có thể null, nếu là mảng cần so sánh sâu | `Objects.deepEquals(a,b)`, nhưng hiểu giới hạn và ngữ nghĩa dữ liệu |
+| Are two array references the same array? | `a == b` or `Objects.equals(a,b)` |
+| Are the contents of two 1D primitive arrays equal? | `Arrays.equals(int[], int[])` or matching overload |
+| Are the contents of two 1D `Object[]` arrays equal? | `Arrays.equals(Object[], Object[])`, using `Objects.equals` per element |
+| Are contents of nested arrays equal, including primitive arrays at deep levels? | `Arrays.deepEquals(Object[], Object[])` / `Objects.deepEquals(a,b)` depending on argument types |
+| Two potentially null objects; if arrays, need deep comparison | `Objects.deepEquals(a,b)`, while understanding limits and data semantics |
 
-`Objects.deepEquals` là API khác `Objects.equals`. Nó dùng xử lý sâu khi cả hai đối số là arrays phù hợp; đối với object không phải array, nó sử dụng `equals` thông thường. Cũng giống như các API equality khác, việc so sánh sâu **không tự hiểu mọi loại container tùy biến**.
+`Objects.deepEquals` is a different API from `Objects.equals`. It uses deep handling when both arguments are suitable arrays; for non-array objects, it uses regular `equals`. Like other equality APIs, deep comparison **does not automatically understand arbitrary custom containers**.
 
-### 7.1. Ví dụ độc lập cho arrays và collections
+### 7.1. Standalone example for arrays and collections
 
-Tạo `ArraysAndCollectionsDemo.java`:
+Create `ArraysAndCollectionsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -424,40 +424,40 @@ list-content=true
 list-of-arrays=false
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-1. `Objects.equals(first, second)` là false do hai mảng primitive khác identity.
-2. `Arrays.equals` và `Objects.deepEquals` có thể so sánh nội dung primitive arrays nên trả true.
-3. `Objects.deepEquals(nestedA, nestedB)` đi qua các mảng con phù hợp để so sánh sâu.
-4. `List.equals` so sánh nội dung theo vị trí; vì vậy hai `List.of("a","b")` có giá trị như nhau.
-5. Nhưng `List<int[]>` (ở đây suy luận thông qua `List.of(new int[]{...})`) chứa array element; phép `List.equals` sẽ dùng `equals` của từng phần tử, tức **identity của hai array**. Vì vậy `list-of-arrays=false`. `Objects.equals` không tự chuyển thành `Arrays.deepEquals` chỉ vì danh sách chứa mảng.
+1. `Objects.equals(first, second)` is false because the two primitive arrays have different identities.
+2. `Arrays.equals` and `Objects.deepEquals` can compare primitive array contents, returning true.
+3. `Objects.deepEquals(nestedA, nestedB)` traverses compatible sub-arrays for deep comparison.
+4. `List.equals` compares contents positionally; hence two `List.of("a","b")` have equal values.
+5. However, `List<int[]>` (inferred here via `List.of(new int[]{...})`) contains array elements; `List.equals` uses each element's `equals`, which is **the identity of the two arrays**. Thus `list-of-arrays=false`. `Objects.equals` does not automatically switch to `Arrays.deepEquals` just because a list contains arrays.
 
-**Lưu ý null:** `Arrays.equals` và `Arrays.deepEquals` có chính sách null rõ ràng cho mảng; khi cả hai mảng bằng null thì kết quả true. Nhưng chúng là API cho **array**, không thay thế `Objects.equals` ở mọi object.
+**Null note:** `Arrays.equals` and `Arrays.deepEquals` have explicit null policies for arrays; when both arrays are null, the result is true. But they are **array** APIs and do not replace `Objects.equals` for general objects.
 
-### 7.2. Collections có hợp đồng equals riêng
+### 7.2. Collections have their own equals contracts
 
-Các collection chuẩn có equality theo contract của loại collection:
+Standard collections define equality according to the contract of the collection type:
 
-- `List`: các phần tử tương ứng bằng nhau theo cùng thứ tự.
-- `Set`: cùng các phần tử, không phụ thuộc thứ tự lặp.
-- `Map`: cùng các cặp key/value theo hợp đồng `Map.equals`.
-- Các collection tùy chỉnh có thể có quy tắc riêng hoặc kế thừa identity-based equality. Kiểm tra JavaDoc của loại cụ thể.
+- `List`: corresponding elements are equal in the same order.
+- `Set`: same elements, independent of iteration order.
+- `Map`: same key/value pairs according to the `Map.equals` contract.
+- Custom collections may have their own rules or inherit identity-based equality. Check the Javadoc of the specific type.
 
-Nếu phần tử của collection là các object mutable, hoặc có `equals` được định nghĩa sai, `Objects.equals(collectionA, collectionB)` **không sửa** những vấn đề đó.
+If collection elements are mutable objects, or have broken `equals` implementations, `Objects.equals(collectionA, collectionB)` **does not fix** those issues.
 
-## 8. Null là một giá trị thiếu: khi nào không được coi hai null là giống nhau?
+## 8. Null as a missing value: when must two nulls not be treated as the same?
 
-`Objects.equals(null,null)` luôn true, nhưng nghiệp vụ có thể không muốn kết luận “tìm thấy đối tượng có cùng ID” khi cả hai ID đều bị thiếu.
+`Objects.equals(null,null)` is always true, yet business logic may not want to conclude "found an object with the same ID" when both IDs are missing.
 
-Ví dụ có một hồ sơ `User` với mã `id` tùy chọn. Nếu caller tìm bằng mã trống (`requestedId == null`) và dữ liệu cũng có ID null, phép:
+For example, suppose a `User` profile has an optional `id`. If a caller searches with a blank/missing ID (`requestedId == null`) and the data also has a null ID, the expression:
 
 ```java
 Objects.equals(user.id(), requestedId)
 ```
 
-sẽ trả true. Tùy nghiệp vụ, đây có thể là **false positive** nguy hiểm. Phải yêu cầu ID khác null ở cả hai phía nếu ý định là “khớp định danh đã có”.
+will return true. Depending on the domain, this can be a dangerous **false positive**. You must require both sides to have non-null IDs if the intent is "matches an existing identifier".
 
-Tạo tệp `BusinessNullDemo.java`:
+Create the file `BusinessNullDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -508,15 +508,15 @@ matches-other=false
 matches-null-user=false
 ```
 
-**Vì sao cần điều kiện bổ sung?** `Objects.equals` trả lời câu hỏi **hai reference/value theo `equals` có bằng nhau không**. `matchesId` trả lời câu hỏi **cả hai có định danh hợp lệ và giá trị định danh có trùng nhau không**. Đây là hai đặc tả khác nhau.
+**Why is an extra condition needed?** `Objects.equals` answers the question **are two references/values equal according to `equals`**. `matchesId` answers the question **do both have valid identifiers and do the identifier values match**. These are two different specifications.
 
-**Ví dụ thực tế:** không nên dùng `Objects.equals(authenticatedUserId, requestedUserId)` như một cơ chế kiểm tra quyền truy cập độc lập. Authorization còn cần xác thực phiên, quyền truy cập tài nguyên và chính sách tenant; equality của hai ID là điều kiện cần hoặc phụ tùy hệ thống, **không phải quyết định ủy quyền hoàn chỉnh**.
+**Real-world example:** do not use `Objects.equals(authenticatedUserId, requestedUserId)` as a standalone access-control check. Authorization also requires session verification, resource permissions, and tenant policies; equality of two IDs is a necessary or secondary condition depending on the system, **not a complete authorization decision**.
 
-## 9. Khi nào Objects.equals không đủ?
+## 9. When is Objects.equals not enough?
 
-### 9.1. So sánh không phân biệt chữ hoa/chữ thường
+### 9.1. Case-insensitive comparison
 
-`String.equals` phân biệt chữ hoa/chữ thường. Do đó `Objects.equals("Java", "java")` false. Nếu ứng dụng cần case-insensitive matching, phải xác định **locale, Unicode normalization và quy tắc dữ liệu** rõ ràng; ví dụ đơn giản:
+`String.equals` is case-sensitive. Therefore `Objects.equals("Java", "java")` is false. If an application requires case-insensitive matching, **locale, Unicode normalization, and data rules** must be clearly defined; for a simple example:
 
 ```java
 boolean sameIgnoringCase = first != null
@@ -524,31 +524,31 @@ boolean sameIgnoringCase = first != null
         : second == null;
 ```
 
-Đây là **đoạn minh họa trong method**. `String.equalsIgnoreCase` có đặc tả riêng và không phải giải pháp hoàn chỉnh cho mọi bài toán so khớp văn bản quốc tế hóa; không thay bằng `toLowerCase()` không chỉ định locale trong code xử lý định danh nhạy cảm.
+This is an **illustrative snippet inside a method**. `String.equalsIgnoreCase` has its own specification and is not a complete solution for all internationalized text matching problems; do not substitute locale-less `toLowerCase()` in code handling sensitive identifiers.
 
-### 9.2. So sánh số giữa các kiểu khác nhau
+### 9.2. Numeric comparison across different types
 
-`Objects.equals(1, 1L)` false, `Objects.equals(new BigDecimal("1.0"), new BigDecimal("1.00"))` false. Nếu yêu cầu “bằng nhau về giá trị số”, hãy chọn **phép chuyển đổi nhất quán, chính xác** và comparator phù hợp, ví dụ `BigDecimal.compareTo` sau khi xác minh kiểu/đơn vị.
+`Objects.equals(1, 1L)` is false, and `Objects.equals(new BigDecimal("1.0"), new BigDecimal("1.00"))` is false. If "equal in numeric value" is required, choose a **consistent, exact conversion** and appropriate comparator, such as `BigDecimal.compareTo` after verifying type/unit.
 
-Không mặc định chuyển mọi `Number` sang `double` để so sánh, vì có thể mất chính xác đối với số nguyên lớn, decimal hoặc số tiền.
+Do not default to converting every `Number` to `double` for comparison, as precision can be lost for large integers, decimals, or monetary amounts.
 
-### 9.3. So sánh mảng/byte payload theo nội dung
+### 9.3. Comparing arrays/byte payloads by content
 
-Dùng `Arrays.equals` hoặc `Arrays.deepEquals` tùy cấu trúc. Không nghĩ `Objects.equals` tự truy cập tất cả bytes của một mảng. Nếu cần so sánh dữ liệu nhạy cảm về thời gian thực thi (ví dụ một số token bí mật), equality thông thường còn có thể không phù hợp yêu cầu side-channel; phải dùng API/chính sách mật mã được thiết kế đúng cho trường hợp đó.
+Use `Arrays.equals` or `Arrays.deepEquals` depending on the structure. Do not assume `Objects.equals` automatically accesses all bytes of an array. When comparing timing-sensitive data (such as certain secret tokens), standard equality may also fail side-channel requirements; use cryptographic APIs/policies specifically designed for that purpose.
 
-### 9.4. So sánh dữ liệu có phiên bản/định danh nghiệp vụ
+### 9.4. Comparing versioned data or business identity
 
-Hai entity có cùng dữ liệu field chưa chắc là “cùng entity”. Ngược lại, hai entity có ID giống nhau nhưng dữ liệu cập nhật khác nhau có thể vẫn được coi là một định danh. Cần xác định **ngữ nghĩa equals của domain**, không dùng `Objects.equals` như một công cụ tự động suy ra điều đó.
+Two entities having the same field values are not necessarily "the same entity". Conversely, two entities with the same ID but different updated data may still be considered the same identity. Define the **domain's equals semantics** rather than using `Objects.equals` as a tool to automatically infer it.
 
-### 9.5. So sánh an toàn khi object bị thay đổi đồng thời
+### 9.5. Safe comparison when objects are concurrently modified
 
-`Objects.equals` không tự đồng bộ trạng thái của hai object. Nếu các field được so sánh đang bị thread khác sửa, có thể thấy snapshot không nhất quán. Cần thiết kế immutable objects, synchronization hoặc snapshot theo nhu cầu; một phép null-safe equality **không giải quyết concurrency**.
+`Objects.equals` does not automatically synchronize the state of two objects. If the compared fields are being modified by another thread, an inconsistent snapshot may be observed. Design immutable objects, synchronization, or snapshots as needed; a null-safe equality call **does not solve concurrency**.
 
-## 10. Objects.equals trong các điều kiện thường gặp
+## 10. Objects.equals in common conditions
 
-### 10.1. Tìm kiếm trong Stream
+### 10.1. Searching in a Stream
 
-Một ví dụ ngắn:
+A short example:
 
 ```java
 boolean found = users.stream()
@@ -556,95 +556,95 @@ boolean found = users.stream()
             Objects.equals(user.getExternalId(), requestedId));
 ```
 
-Đây là **đoạn minh họa**, `users`, `getExternalId()` và `requestedId` do ứng dụng cung cấp. `Objects.equals` ở đây tránh null dereference khi ID nullable, **nhưng `user` tự nó phải khác null** trước khi gọi `getExternalId()`. Nếu danh sách có thể chứa null element, thêm `user != null` vào predicate.
+This is an **illustrative snippet**, with `users`, `getExternalId()`, and `requestedId` provided by the application. `Objects.equals` here avoids a null dereference when the ID is nullable, **but `user` itself must be non-null** before calling `getExternalId()`. If the list may contain null elements, add `user != null` to the predicate.
 
-Nếu nghiệp vụ không chấp nhận thiếu ID, thêm ràng buộc `requestedId != null` và `user.getExternalId() != null` (hoặc validate ở đầu luồng) để tránh coi hai ID thiếu là khớp.
+If the domain does not accept a missing ID, add constraints `requestedId != null` and `user.getExternalId() != null` (or validate earlier in the pipeline) to avoid treating two missing IDs as a match.
 
-### 10.2. Kiểm tra field cũ và field mới
+### 10.2. Checking old and new field values
 
 ```java
 if (!Objects.equals(oldStatus, newStatus)) {
-    // Chỉ xử lý khi hai status không bằng nhau theo equals().
+    // Process only when the two statuses are not equal per equals().
 }
 ```
 
-Đây là **đoạn minh họa**. Với hai giá trị null, điều kiện false: theo ngữ nghĩa so sánh này, không có thay đổi. Nếu chuyển từ null sang giá trị thật hoặc ngược lại, kết quả true.
+This is an **illustrative snippet**. With two null values, the condition is false: under these comparison semantics, there is no change. Changing from null to an actual value or vice versa yields true.
 
-Khi `oldStatus`/`newStatus` là object mutable có `equals` phụ thuộc trạng thái, tránh lấy hai biến cùng trỏ tới một đối tượng đã bị sửa rồi mong `Objects.equals` phát hiện lịch sử thay đổi. Cần **snapshot giá trị trước khi sửa** nếu muốn audit thay đổi.
+When `oldStatus`/`newStatus` are mutable objects whose `equals` depends on state, avoid having both variables point to the same mutated object and expecting `Objects.equals` to detect change history. Take a **snapshot of the value before modifying** if auditing changes.
 
-### 10.3. So sánh enum nullable
+### 10.3. Comparing nullable enums
 
-Với hai biến enum, `oldState == newState` đã là phép so sánh reference null-safe (mỗi hằng enum là một instance định danh). `Objects.equals(oldState,newState)` cũng hoạt động, nhưng có thể không cần thiết. Chọn cách rõ ràng và nhất quán với coding convention.
+With two enum variables, `oldState == newState` is already a null-safe reference comparison (each enum constant is a single canonical instance). `Objects.equals(oldState,newState)` also works, though it may be unnecessary. Pick the style that is clear and consistent with coding conventions.
 
-### 10.4. Khi biết một phía chắc chắn không null
+### 10.4. When one side is guaranteed non-null
 
-`"READY".equals(status)` an toàn ngay cả khi `status` null và đơn giản. `Objects.equals("READY", status)` cũng đúng. Ưu tiên cách giúp người đọc hiểu ngay hợp đồng; không cần thay mọi lời gọi equals trực tiếp thành Objects.equals chỉ để “hiện đại hóa”.
+`"READY".equals(status)` is safe even when `status` is null and is simple. `Objects.equals("READY", status)` is also correct. Favor whichever helps readers immediately grasp the contract; there is no need to replace every direct `equals` call with `Objects.equals` merely to "modernize".
 
-## 11. Những lỗi phổ biến và cách sửa
+## 11. Common mistakes and how to fix them
 
-| Lỗi | Tại sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| `nullable.equals(value)` | Có thể ném NPE | Dùng `Objects.equals(nullable, value)` nếu hai null phải bằng nhau |
-| `left == right` để kiểm tra nội dung String | Identity khác value equality | Dùng `Objects.equals(left,right)` hoặc `left.equals(right)` khi left non-null |
-| `Objects.equals(a,b)` và cho rằng nó luôn “so sánh sâu” | Ủy quyền cho `a.equals(b)` | Với arrays dùng `Arrays.equals`/`deepEquals` phù hợp |
-| `Objects.equals(1,1L)` và mong true | Integer và Long khác loại | Chuẩn hóa kiểu số có kiểm soát trước khi so sánh |
-| `Objects.equals(null,null)` dùng làm bằng chứng hai ID hợp lệ | Hai giá trị thiếu vẫn được coi bằng nhau | Validate non-null theo yêu cầu domain |
-| Override `equals` nhưng quên `hashCode` | Phá hợp đồng hash collections | Override cả hai theo cùng tập field |
-| Dùng field mutable làm hash key | Hash thay đổi sau khi lưu | Immutable key hoặc chiến lược identity phù hợp |
-| So sánh `byte[]` bằng `Objects.equals` | Array equals theo identity | `Arrays.equals(byte[],byte[])` |
-| Tự động ép `String` thành `StringBuilder` qua `Objects.equals` | Không có chuyển kiểu tự động | Xác định cùng kiểu biểu diễn trước khi so sánh |
-| Tin rằng Objects.equals sửa được equals bất đối xứng | Nó chỉ gọi `a.equals(b)` | Sửa implementation `equals` theo contract |
-| Dùng Objects.equals làm authorization hoàn chỉnh | Equality không tự kiểm tra quyền | Tách authentication, authorization và điều kiện dữ liệu |
-| So sánh old/new cùng tham chiếu mutable | Không lưu trạng thái quá khứ | Lấy immutable snapshot trước khi cập nhật |
+| `nullable.equals(value)` | Can throw NPE | Use `Objects.equals(nullable, value)` if two nulls should be equal |
+| `left == right` to check String content | Identity differs from value equality | Use `Objects.equals(left,right)` or `left.equals(right)` when left is non-null |
+| `Objects.equals(a,b)` assuming it always "deep compares" | Delegates to `a.equals(b)` | For arrays use appropriate `Arrays.equals`/`deepEquals` |
+| `Objects.equals(1,1L)` expecting true | Integer and Long are different types | Normalize numeric types cleanly before comparing |
+| `Objects.equals(null,null)` used as proof two IDs are valid | Two missing values still compare equal | Validate non-null per domain requirements |
+| Overriding `equals` but forgetting `hashCode` | Breaks hash collection contracts | Override both using the same field set |
+| Using mutable fields as hash keys | Hash changes after insertion | Use immutable keys or an appropriate identity strategy |
+| Comparing `byte[]` with `Objects.equals` | Array `equals` uses identity | `Arrays.equals(byte[],byte[])` |
+| Expecting `String` and `StringBuilder` coercion via `Objects.equals` | No automatic type conversion | Ensure matching representation types before comparing |
+| Believing Objects.equals fixes asymmetric equals | It only calls `a.equals(b)` | Fix the `equals` implementation per contract |
+| Using Objects.equals as complete authorization | Equality does not check permissions | Separate authentication, authorization, and data conditions |
+| Comparing old/new pointing to the same mutable reference | Does not preserve past state | Capture an immutable snapshot before updating |
 
-## 12. Quy trình lựa chọn API so sánh
+## 12. Process for choosing a comparison API
 
-Khi cần so sánh hai giá trị có thể null, đặt câu hỏi theo thứ tự:
+When comparing two potentially null values, ask these questions in order:
 
-1. **Bạn so sánh reference hay giá trị?** Nếu cần identity, `==`. Nếu cần value equality, dùng `equals`/`Objects.equals` theo contract loại dữ liệu.
-2. **Có thể null không?** Nếu có, `Objects.equals` là lựa chọn mặc định tốt cho **object references thông thường**, miễn quy tắc hai null bằng nhau phù hợp.
-3. **Hai null có được coi bằng nhau trong nghiệp vụ?** Nếu không, thêm guard `a != null && b != null` hoặc validation đầu vào.
-4. **Đối tượng có equals override đúng không?** Kiểm tra contract đối xứng/bắc cầu, field tham gia equality và `hashCode`.
-5. **Có phải mảng không?** Dùng `Arrays.equals`/`Arrays.deepEquals` hoặc `Objects.deepEquals` theo độ sâu.
-6. **Có khác kiểu số/cùng giá trị nhưng khác biểu diễn không?** Chọn comparator/normalization đúng lĩnh vực, không ép kiểu mất chính xác.
-7. **Có dùng làm Set/Map key không?** Kiểm tra hashCode đồng bộ, chọn immutable key.
-8. **Có yêu cầu case-insensitive, locale, schema hoặc security không?** Viết quy tắc riêng; `Objects.equals` không tự suy ra những yêu cầu này.
-9. **Có concurrency hoặc alias mutable không?** Đảm bảo snapshot/ownership để so sánh một trạng thái nhất quán.
-10. **Thêm unit tests.** Test null-null, null-value, value-null, value-value, cùng reference, hai object khác reference nhưng bằng giá trị, dữ liệu có cấu trúc và trường hợp sai kiểu.
+1. **Are you comparing references or values?** If identity is needed, `==`. If value equality is needed, use `equals`/`Objects.equals` per the data type's contract.
+2. **Can it be null?** If so, `Objects.equals` is a good default for **ordinary object references**, provided treating two nulls as equal fits.
+3. **Should two nulls be treated as equal in the domain?** If not, add a guard `a != null && b != null` or input validation.
+4. **Does the object override equals properly?** Verify symmetry/transitivity, participating fields, and `hashCode`.
+5. **Is it an array?** Use `Arrays.equals`/`Arrays.deepEquals` or `Objects.deepEquals` depending on depth.
+6. **Are there differing numeric types or differing representations of the same value?** Choose a domain-appropriate comparator/normalization without lossy casting.
+7. **Is it used as a Set/Map key?** Verify synchronized hashCode and choose immutable keys.
+8. **Are there case-insensitive, locale, schema, or security requirements?** Write explicit rules; `Objects.equals` does not infer these requirements.
+9. **Is there concurrency or mutable aliasing?** Ensure snapshots/ownership to compare consistent state.
+10. **Add unit tests.** Test null-null, null-value, value-null, value-value, same reference, two distinct objects with equal values, structured data, and type mismatches.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-**Bài 1 — Bảng null.** Chạy `NullSafeEqualsDemo`, đoán trước kết quả của `Objects.equals(null,null)`, `Objects.equals(null,"x")`, `Objects.equals("x",null)` và hai `new String("x")`. Giải thích vì sao `==` không tương đương với `Objects.equals`.
+**Exercise 1 — Null table.** Run `NullSafeEqualsDemo`, predict the results of `Objects.equals(null,null)`, `Objects.equals(null,"x")`, `Objects.equals("x",null)`, and two `new String("x")` instances. Explain why `==` is not equivalent to `Objects.equals`.
 
-**Bài 2 — Custom value object.** Chạy `UserKeyEqualityDemo`. Bỏ override `hashCode` và xem vì sao `HashSet` không còn có hợp đồng nhất quán. Tạo test cho reflexive, symmetric, transitive, null và hash consistency.
+**Exercise 2 — Custom value object.** Run `UserKeyEqualityDemo`. Remove the `hashCode` override and observe why `HashSet` no longer has a consistent contract. Write tests for reflexivity, symmetry, transitivity, null, and hash consistency.
 
-**Bài 3 — Field nullable.** Đổi `externalId` của `UserKey` thành bắt buộc và dùng `Objects.requireNonNull` ở constructor. So sánh với thiết kế chấp nhận null. Phương án nào đúng phụ thuộc hợp đồng miền nghiệp vụ?
+**Exercise 3 — Nullable fields.** Change `UserKey`'s `externalId` to required and use `Objects.requireNonNull` in the constructor. Compare with the design that accepts null. Which option is right depends on the domain contract?
 
-**Bài 4 — Array equality.** Chạy `ArraysAndCollectionsDemo`. Tạo hai `byte[]` bằng nội dung và so sánh với `Objects.equals`, `Arrays.equals` và `Objects.deepEquals`. Giải thích vì sao danh sách chứa hai array khác instance không tự có deep equality.
+**Exercise 4 — Array equality.** Run `ArraysAndCollectionsDemo`. Create two `byte[]` with equal contents and compare with `Objects.equals`, `Arrays.equals`, and `Objects.deepEquals`. Explain why a list containing two different array instances does not automatically get deep equality.
 
-**Bài 5 — Records.** Chạy `RecordAndMoneyDemo`, thay `Bytes` bằng record chứa `List<Byte>` và quan sát equality. Nêu sự khác biệt về alias, performance và mutability so với `byte[]`.
+**Exercise 5 — Records.** Run `RecordAndMoneyDemo`, replace `Bytes` with a record holding `List<Byte>`, and observe equality. State differences in aliasing, performance, and mutability compared to `byte[]`.
 
-**Bài 6 — BigDecimal.** Chạy `RecordAndMoneyDemo` và giải thích vì sao `Objects.equals` trả false cho `1.0` và `1.00`, trong khi `compareTo==0` là true. Viết chính sách chuẩn hóa số tiền trước khi lưu hoặc so sánh.
+**Exercise 6 — BigDecimal.** Run `RecordAndMoneyDemo` and explain why `Objects.equals` returns false for `1.0` and `1.00`, while `compareTo==0` is true. Write a monetary amount normalization policy before storing or comparing.
 
-**Bài 7 — Business rules.** Chạy `BusinessNullDemo`. Hãy sửa `matchesId` để reject chuỗi rỗng/blank nếu yêu cầu ID hợp lệ; test đủ user null, requested ID null, hai ID null, đúng ID và sai ID.
+**Exercise 7 — Business rules.** Run `BusinessNullDemo`. Modify `matchesId` to reject empty/blank strings if valid IDs are required; test null user, null requested ID, both IDs null, matching ID, and wrong ID.
 
-**Bài 8 — Review code.** Một PR thay mọi `a.equals(b)` bằng `Objects.equals(a,b)`. Hãy kiểm tra nơi nào thật sự có nullable receiver, nơi nào cần array content equality, nơi nào yêu cầu ID non-null và nơi nào dùng enum/constant nên có cách đơn giản hơn.
+**Exercise 8 — Code review.** A PR replaces every `a.equals(b)` with `Objects.equals(a,b)`. Inspect where the receiver can actually be nullable, where array content equality is needed, where non-null IDs are required, and where enums/constants allow a simpler form.
 
-## 14. Kết luận
+## 14. Conclusion
 
-- **`Objects.equals(a,b)` là null-safe equality cho object references**, với hai null bằng nhau và một null khác non-null là không bằng nhau khi `equals` tuân thủ contract.
-- Khi cả hai object khác null và khác reference, nó dựa trên **`a.equals(b)`**; không sửa được implementation `equals` sai.
-- **`==` kiểm tra identity** của reference, còn `Objects.equals` ưu tiên value equality nếu class override `equals` đúng cách.
-- **`equals` và `hashCode` phải nhất quán** nếu object dùng trong hash-based collections; ưu tiên immutable value objects hoặc record phù hợp.
-- **Arrays không được so sánh nội dung bằng `Objects.equals`**. Dùng `Arrays.equals` hoặc deep equality thích hợp cho cấu trúc nhiều tầng.
-- **Hai giá trị null bằng nhau về mặt API nhưng không nhất thiết hợp lệ về nghiệp vụ**. Điều kiện non-null, permission và validation phải được thể hiện riêng.
-- **`BigDecimal` và cross-type numbers có semantics riêng**; không tự động chuẩn hóa giá trị số trong `Objects.equals`.
-- Java 17+ vẫn dùng trực tiếp `Objects.equals` (API Java 7), kết hợp record (Java 16+) và pattern matching for `instanceof` để viết value objects hiện đại.
+- **`Objects.equals(a,b)` is null-safe equality for object references**, with two nulls equal and one null unequal to a non-null when `equals` obeys its contract.
+- When both objects are non-null and have different references, it relies on **`a.equals(b)`**; it cannot fix a broken `equals` implementation.
+- **`==` checks reference identity**, whereas `Objects.equals` delegates to value equality if the class overrides `equals` properly.
+- **`equals` and `hashCode` must be consistent** if objects are used in hash-based collections; prefer immutable value objects or appropriate records.
+- **Arrays are not compared by content with `Objects.equals`**. Use `Arrays.equals` or appropriate deep equality for multi-level structures.
+- **Two null values are equal at the API level but not necessarily valid in business logic**. Non-null constraints, permissions, and validation must be expressed separately.
+- **`BigDecimal` and cross-type numbers have distinct semantics**; numeric values are not automatically normalized inside `Objects.equals`.
+- Java 17+ still uses `Objects.equals` (a Java 7 API) directly, combining it with records (Java 16+) and pattern matching for `instanceof` to write modern value objects.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Objects — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html): `equals`, `deepEquals`, `hash` và `hashCode`.
-- [Object.equals — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)): hợp đồng equality.
-- [Arrays — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `equals` và `deepEquals` cho arrays.
-- [BigDecimal — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): `equals` và `compareTo`.
-- [JLS `8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): equality tự sinh cho record components.
+- [Objects — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html): `equals`, `deepEquals`, `hash`, and `hashCode`.
+- [Object.equals — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)): equality contract.
+- [Arrays — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html): `equals` and `deepEquals` for arrays.
+- [BigDecimal — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): `equals` and `compareTo`.
+- [JLS `8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): auto-generated equality for record components.

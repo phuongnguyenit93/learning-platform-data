@@ -1,59 +1,59 @@
-# Cài đặt JDK 24 và quản lý song song nhiều phiên bản JDK
+# Installing JDK 24 and Managing Multiple JDK Versions Side by Side
 
-> **Phạm vi:** thiết lập môi trường để học, biên dịch và kiểm thử những khả năng của Java 24; đồng thời giữ được các JDK khác cho dự án đang vận hành. Nội dung được đối chiếu với tài liệu chính thức đến **29/11/2026**.
+> **Scope:** setting up an environment to learn, compile, and test Java 24 capabilities while keeping other JDKs intact for active projects. Content has been cross-checked against official documentation through **November 29, 2026**.
 
-## 1. Vì sao cần nhiều JDK trên cùng một máy?
+## 1. Why Keep Multiple JDKs on One Machine?
 
-Một máy phát triển có thể đồng thời phục vụ ba nhu cầu:
+A development machine can serve three needs at the same time:
 
-- **JDK 24** để kiểm chứng hành vi đúng phiên bản đã phát hành, chẳng hạn Stream Gatherers (JEP 485), Class-File API (JEP 484), thay đổi liên quan virtual threads, AOT và các thuật toán mật mã hậu lượng tử.
-- **JDK 25 LTS hoặc JDK 21 LTS** để phát triển và chạy hệ thống cần dòng cập nhật bảo mật dài hạn, tùy chính sách hỗ trợ của nhà cung cấp JDK.
-- **JDK theo yêu cầu của từng dự án**: một ứng dụng biên dịch cho Java 21, một thư viện cần kiểm thử trên Java 24 và một ứng dụng khác đã chuyển sang Java 25.
+- **JDK 24** to verify behavior specific to that release, such as Stream Gatherers (JEP 485), the Class-File API (JEP 484), changes around virtual threads, AOT, and post-quantum cryptographic algorithms.
+- **JDK 25 LTS or JDK 21 LTS** to develop and run systems that require a long-term security update stream, depending on the JDK vendor's support policy.
+- **Per-project JDK requirements**: one application compiles for Java 21, a library needs testing on Java 24, and another application has moved to Java 25.
 
-**Lưu ý về vòng đời:** Java 24 phát hành tháng 3/2025, là bản sáu tháng (**không LTS**). Theo lộ trình Eclipse Adoptium, nhánh Temurin 24 đã **kết thúc hỗ trợ từ tháng 9/2025**. Tại thời điểm biên soạn, hãy dùng JDK 24 từ kho lưu trữ cho học tập, tái hiện lỗi và kiểm thử tương thích trong môi trường kiểm soát; với production, chọn dòng LTS còn được bảo trì và kiểm tra chính sách cập nhật cụ thể của vendor. Không coi một bản cài JDK 24 lưu trữ là nguồn cung cấp bản vá bảo mật mới. Nguồn: [Adoptium – Temurin Support](https://adoptium.net/support/), [Oracle – Java SE 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
+**Lifecycle note:** Java 24 was released in March 2025 as a six-month (**non-LTS**) release. According to the Eclipse Adoptium roadmap, the Temurin 24 branch **reached End of Support in September 2025**. At the time of writing, use archived JDK 24 builds for learning, bug reproduction, and compatibility testing in controlled environments; for production, choose a maintained LTS line and check the vendor's specific update policy. Do not treat an archived JDK 24 installation as a source of new security patches. Sources: [Adoptium – Temurin Support](https://adoptium.net/support/), [Oracle – Java SE 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
 
-### Phân biệt bốn khái niệm
+### Distinguishing Four Concepts
 
-| Thành phần | Vai trò | Cách kiểm tra |
+| Component | Role | How to check |
 | --- | --- | --- |
-| **JDK** | Bộ phát triển, có `java`, `javac`, `jshell`, `javadoc`, `jlink`... | `javac -version` |
-| **`JAVA_HOME`** | Đường dẫn đến **thư mục gốc JDK**, không phải thư mục `bin` | In biến môi trường trong terminal |
-| **`PATH`** | Quyết định lệnh `java`/`javac` nào được tìm thấy khi gõ tên ngắn | `where.exe java` (Windows) hoặc `type -a java` (Unix) |
-| **Build toolchain** | JDK mà Maven/Gradle dùng cho tác vụ biên dịch, kiểm thử; có thể khác JDK chạy chính Maven/Gradle | Cấu hình toolchain và log build |
+| **JDK** | Development kit containing `java`, `javac`, `jshell`, `javadoc`, `jlink`, etc. | `javac -version` |
+| **`JAVA_HOME`** | Path to the **JDK root directory**, not the `bin` directory | Print the environment variable in a terminal |
+| **`PATH`** | Determines which `java`/`javac` executable is found when typing the short command name | `where.exe java` (Windows) or `type -a java` (Unix) |
+| **Build toolchain** | The JDK Maven/Gradle uses for compilation and test tasks; may differ from the JDK running Maven/Gradle itself | Toolchain configuration and build logs |
 
-Một điểm rất dễ nhầm: cài xong JDK 24 **không đồng nghĩa** lệnh `java` tự chuyển sang 24. Và đổi `JAVA_HOME` **không đảm bảo** một terminal sẽ gọi đúng `java` nếu một thư mục `bin` khác đứng trước trong `PATH`.
+A very common pitfall: installing JDK 24 **does not mean** `java` automatically switches to 24. And changing `JAVA_HOME` **does not guarantee** a terminal will invoke the right `java` if another `bin` directory appears earlier in `PATH`.
 
-## 2. Chọn bản phát hành và chuẩn bị cài đặt
+## 2. Choosing a Release and Preparing Installation
 
-1. Kiểm tra hệ điều hành và kiến trúc CPU: Windows x64; Linux x64 hay AArch64; macOS Intel (`x86_64`) hay Apple Silicon (`arm64`). Chọn đúng **OS + architecture + JDK**, không chọn nhầm JRE.
-2. Chọn một nhà phân phối JDK tin cậy, ví dụ **Eclipse Temurin** hoặc **Oracle JDK**; xem điều khoản cấp phép tương ứng. Các bản phân phối có thể khác lịch cập nhật, gói đóng gói và điều khoản sử dụng, dù cùng mức ngôn ngữ Java.
-3. Vì JDK 24 đã hết vòng đời, vào kho lưu trữ chính thức thay vì mặc định trông chờ các package manager còn cung cấp phiên bản 24:
-   - [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) — cung cấp bản **24.0.2** cho các nền tảng được liệt kê, với các liên kết SHA-256.
-   - [Eclipse Temurin – Releases](https://adoptium.net/temurin/releases/?version=24) và [hướng dẫn cài từ archive](https://adoptium.net/installation/archives) — tìm bản 24 theo bộ lọc phiên bản/nền tảng nếu kho còn hiển thị.
-4. Kiểm tra SHA-256 của tệp tải về với giá trị được **nhà cung cấp công bố cho đúng tệp**. Chỉ giải nén/cài đặt sau khi khớp.
+1. Check your OS and CPU architecture: Windows x64; Linux x64 or AArch64; macOS Intel (`x86_64`) or Apple Silicon (`arm64`). Choose the right **OS + architecture + JDK**, and do not pick a JRE by mistake.
+2. Pick a trusted JDK distribution, such as **Eclipse Temurin** or **Oracle JDK**, and review the corresponding license terms. Distributions may differ in update schedules, packaging, and terms of use, even at the same Java language level.
+3. Because JDK 24 has reached end of life, go to official archives instead of assuming package managers still offer version 24:
+   - [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) — provides **24.0.2** for listed platforms along with SHA-256 links.
+   - [Eclipse Temurin – Releases](https://adoptium.net/temurin/releases/?version=24) and [archive installation guide](https://adoptium.net/installation/archives) — locate version 24 using version/platform filters if still listed.
+4. Verify the downloaded file's SHA-256 against the value **published by the vendor for that exact file**. Extract or install only after it matches.
 
-Các lệnh minh họa cài thủ công dưới đây dùng **Oracle JDK 24.0.2** từ trang archive vừa nêu và giả định tệp được tải vào thư mục `Downloads`. Nếu dùng Temurin hoặc bản khác, thay đúng tên tệp, đường dẫn thư mục sau giải nén và giấy phép tương ứng; không mặc định mọi gói có tên thư mục giống nhau.
+The manual installation commands below use **Oracle JDK 24.0.2** from the archive page above and assume the file was downloaded into `Downloads`. If you use Temurin or another distribution, substitute the appropriate filename, extracted directory path, and license; do not assume all packages share identical directory names.
 
-## 3. Windows: cài bản ZIP tách biệt với JDK khác
+## 3. Windows: Installing the ZIP Separately from Other JDKs
 
-Tải **Windows x64 Compressed Archive** (`jdk-24.0.2_windows-x64_bin.zip`) từ trang Oracle. Cách dùng ZIP giúp đặt nhiều JDK trong các thư mục riêng mà không phải thay đổi cấu hình toàn hệ thống.
+Download the **Windows x64 Compressed Archive** (`jdk-24.0.2_windows-x64_bin.zip`) from Oracle's page. Using a ZIP archive lets you place multiple JDKs in separate directories without altering system-wide configuration.
 
-Mở **PowerShell** và thực hiện:
+Open **PowerShell** and run:
 
 ```powershell
-# So sánh mã SHA-256 in ra với mã trên trang tải chính thức.
+# Compare the printed SHA-256 hash with the hash on the official download page.
 Get-FileHash -Algorithm SHA256 "$HOME\Downloads\jdk-24.0.2_windows-x64_bin.zip"
 
-# Giải nén; tệp ZIP Oracle 24.0.2 chứa thư mục jdk-24.0.2.
+# Extract; the Oracle 24.0.2 ZIP contains the jdk-24.0.2 directory.
 New-Item -ItemType Directory -Force "$HOME\jdks" | Out-Null
 Expand-Archive -LiteralPath "$HOME\Downloads\jdk-24.0.2_windows-x64_bin.zip" -DestinationPath "$HOME\jdks"
 
-# Gọi trực tiếp JDK 24, không cần đổi PATH hệ thống.
+# Invoke JDK 24 directly without changing the system PATH.
 & "$HOME\jdks\jdk-24.0.2\bin\java.exe" --version
 & "$HOME\jdks\jdk-24.0.2\bin\javac.exe" -version
 ```
 
-Để **chỉ terminal PowerShell đang mở** sử dụng JDK 24:
+To make **only the currently open PowerShell terminal** use JDK 24:
 
 ```powershell
 $env:JAVA24_HOME = "$HOME\jdks\jdk-24.0.2"
@@ -66,28 +66,28 @@ Get-Command java -All
 where.exe java
 ```
 
-Lúc này `java` và `javac` phải báo cùng nhánh **24.0.2**, còn lệnh `Get-Command`/`where.exe` giúp phát hiện những bản Java khác có sẵn. Các thay đổi `$env:` chỉ có hiệu lực cho tiến trình PowerShell hiện tại và các tiến trình con của nó; mở terminal mới sẽ dùng cấu hình ban đầu.
+At this point `java` and `javac` must both report **24.0.2**, while `Get-Command`/`where.exe` helps spot any other Java installations on the path. These `$env:` changes take effect only for the current PowerShell process and its child processes; opening a new terminal reverts to the original setup.
 
-Nếu dùng bộ cài MSI/EXE, mở terminal mới sau khi cài rồi xác minh lại `JAVA_HOME` và thứ tự `PATH`. Với nhiều JDK, nên giữ đường dẫn tách biệt và chuyển theo terminal/dự án. **Không dùng thao tác ghi đè hàng loạt `PATH` hoặc `setx PATH` như một cách chuyển đổi JDK**: chúng có thể gây ra xung đột hoặc làm mất các mục `PATH` đang dùng.
+If you use an MSI/EXE installer, open a new terminal afterward and re-verify `JAVA_HOME` and `PATH` ordering. With multiple JDKs, keep paths separate and switch per terminal or per project. **Do not overwrite `PATH` in bulk or use `setx PATH` as a JDK-switching mechanism**: doing so can introduce conflicts or drop existing `PATH` entries.
 
-## 4. Linux: giải nén vào thư mục của người dùng
+## 4. Linux: Extracting into a User Directory
 
-Ví dụ cho **Linux x64**, tải `jdk-24.0.2_linux-x64_bin.tar.gz` từ Oracle Archive. Với ARM64/AArch64, chọn đúng tệp ARM64 và điều chỉnh tên tệp lệnh dưới đây.
+For **Linux x64**, download `jdk-24.0.2_linux-x64_bin.tar.gz` from the Oracle Archive. For ARM64/AArch64, choose the matching ARM64 file and adjust the filenames below.
 
 ```bash
-# Kiểm tra kiến trúc và mã SHA-256 trước khi giải nén.
+# Verify architecture and SHA-256 before extracting.
 uname -m
 sha256sum "$HOME/Downloads/jdk-24.0.2_linux-x64_bin.tar.gz"
 
 mkdir -p "$HOME/jdks"
 tar -xzf "$HOME/Downloads/jdk-24.0.2_linux-x64_bin.tar.gz" -C "$HOME/jdks"
 
-# Kiểm tra trực tiếp bản JDK 24.
+# Verify JDK 24 directly.
 "$HOME/jdks/jdk-24.0.2/bin/java" --version
 "$HOME/jdks/jdk-24.0.2/bin/javac" -version
 ```
 
-Để chuyển sang JDK 24 trong **shell hiện tại**:
+To switch to JDK 24 in the **current shell**:
 
 ```bash
 export JAVA24_HOME="$HOME/jdks/jdk-24.0.2"
@@ -100,17 +100,17 @@ type -a java
 readlink -f "$(command -v java)"
 ```
 
-Trên Linux, `readlink -f` giúp tìm đích thực của liên kết `java` (nếu tiện ích này có sẵn). Nếu dùng `update-alternatives` hoặc gói DEB/RPM, hệ thống có thể quản lý lệnh Java ở mức máy; vẫn cần kiểm tra JDK dùng cho terminal, IDE và build tool. Không bắt buộc thay Java mặc định của cả máy chỉ để thử Java 24.
+On Linux, `readlink -f` resolves the actual target of the `java` link (if that utility is available). If you use `update-alternatives` or DEB/RPM packages, the system may manage Java commands machine-wide; you still need to check which JDK is used by your terminal, IDE, and build tools. You do not need to change the machine-wide default Java just to try Java 24.
 
-## 5. macOS: dùng trình chọn JDK có sẵn
+## 5. macOS: Using the Built-In JDK Selector
 
-Kiểm tra `uname -m`: `arm64` tương ứng Apple Silicon, `x86_64` tương ứng Intel. Tải đúng gói **macOS DMG** của JDK 24 từ trang archive và cài theo hướng dẫn của nhà cung cấp. Với gói JDK đã đăng ký với hệ thống, macOS có công cụ `/usr/libexec/java_home` để liệt kê và chọn phiên bản.
+Check `uname -m`: `arm64` corresponds to Apple Silicon, and `x86_64` corresponds to Intel. Download the matching **macOS DMG** package for JDK 24 from the archive page and install it per the vendor's instructions. For JDKs registered with the system, macOS provides `/usr/libexec/java_home` to list and select versions.
 
 ```bash
-# Liệt kê các JDK mà macOS nhận diện.
+# List JDKs recognized by macOS.
 /usr/libexec/java_home -V
 
-# Chuyển sang Java 24 cho terminal hiện tại.
+# Switch to Java 24 for the current terminal.
 export JAVA_HOME="$(/usr/libexec/java_home -v 24)"
 export PATH="$JAVA_HOME/bin:$PATH"
 
@@ -120,97 +120,97 @@ echo "$JAVA_HOME"
 type -a java
 ```
 
-Nếu `/usr/libexec/java_home -v 24` báo không tìm thấy runtime phù hợp, kiểm tra đã cài đúng bộ cài JDK (không phải JRE), đúng kiến trúc và có mặt trong danh sách `-V`. Nếu chỉ **giải nén archive** thay vì chạy trình cài đặt, đường dẫn đến JDK có thể cần được trỏ trực tiếp tới thư mục `Contents/Home` theo cấu trúc gói macOS; xem [hướng dẫn archive của Adoptium](https://adoptium.net/installation/archives).
+If `/usr/libexec/java_home -v 24` reports no matching runtime found, verify that you installed a JDK (not a JRE) with the right architecture and that it appears in the `-V` list. If you only **extract an archive** instead of running an installer, the JDK path may need to point directly to the `Contents/Home` directory inside the macOS bundle structure; see [Adoptium's archive guide](https://adoptium.net/installation/archives).
 
-## 6. Chuyển đổi giữa các JDK theo nhu cầu
+## 6. Switching Between JDKs as Needed
 
-### 6.1. Cách đơn giản nhất: giữ nhiều thư mục, chạy đúng đường dẫn
+### 6.1. Simplest Method: Keep Separate Directories and Invoke Exact Paths
 
-Ví dụ trên Windows có các thư mục `~/jdks/jdk-24.0.2` và một bản LTS ở thư mục riêng. Chạy trực tiếp tệp thực thi của từng JDK để không phụ thuộc Java mặc định:
+For example, on Windows you might have `~/jdks/jdk-24.0.2` alongside an LTS build in its own directory. Run each JDK's executable directly to stay independent of the default Java:
 
 ```powershell
 & "$HOME\jdks\jdk-24.0.2\bin\java.exe" --version
-# Thay đường dẫn dưới bằng đường dẫn JDK LTS đã cài thực tế.
+# Replace the path below with the actual path of your installed LTS JDK.
 & "$HOME\jdks\jdk-25\bin\java.exe" --version
 ```
 
-Trên Linux cũng tương tự:
+The same applies on Linux:
 
 ```bash
 "$HOME/jdks/jdk-24.0.2/bin/java" --version
-# Thay đường dẫn JDK LTS bằng đường dẫn thực tế trên máy.
+# Replace the LTS JDK path with the actual path on your machine.
 "$HOME/jdks/jdk-25/bin/java" --version
 ```
 
-Đây là cách hữu ích để kiểm thử một lệnh đơn lẻ, đặc biệt khi JDK 24 chỉ được giữ lại cho tái hiện lỗi. Để chuyển một dự án hoàn chỉnh, dùng công cụ quản lý phiên bản hoặc Java toolchains ở phần tiếp theo.
+This is useful for testing a single command, especially when JDK 24 is kept only for bug reproduction. To switch a complete project, use a version manager or Java toolchains as shown next.
 
-### 6.2. SDKMAN! trên Linux, macOS và WSL
+### 6.2. SDKMAN! on Linux, macOS, and WSL
 
-[SDKMAN!](https://sdkman.io/usage/) cho phép cài/chọn nhiều JDK trong môi trường shell tương thích. Sau khi thiết lập SDKMAN! theo hướng dẫn chính thức:
+[SDKMAN!](https://sdkman.io/usage/) lets you install and select multiple JDKs in a compatible shell environment. After setting up SDKMAN! according to its official instructions:
 
 ```bash
-sdk list java        # Xem các bản phân phối và ID hiện được cung cấp.
-sdk current java     # Xem bản đang hoạt động.
-sdk use java 25.0.5-tem  # Ví dụ ID; dùng ID thực sự có trong sdk list.
+sdk list java        # View currently offered distributions and IDs.
+sdk current java     # View the active version.
+sdk use java 25.0.5-tem  # Example ID; use an ID actually present in sdk list.
 sdk default java 25.0.5-tem
 ```
 
-- `sdk use java <ID>` chỉ đổi phiên bản trong terminal hiện tại.
-- `sdk default java <ID>` đặt phiên bản mặc định cho các terminal mới.
-- `sdk install java <ID>` chỉ cài được ID mà SDKMAN! hiện có hoặc hỗ trợ tải xuống.
+- `sdk use java <ID>` switches the version only in the current terminal.
+- `sdk default java <ID>` sets the default version for new terminals.
+- `sdk install java <ID>` can only install IDs that SDKMAN! currently lists or supports downloading.
 
-Vì **JDK 24 đã EOSL**, ID của nhánh này có thể không còn trong `sdk list java` tại thời điểm sử dụng. **Không giả định** lệnh `sdk install java 24.0.2-tem` luôn hoạt động; khi không có bản 24, tải archive chính thức theo các phần 3–5.
+Because **JDK 24 is EOSL**, IDs for this branch may no longer appear in `sdk list java` when you run it. **Do not assume** `sdk install java 24.0.2-tem` will always work; when version 24 is unavailable, download an official archive as described in Sections 3–5.
 
-Khi SDKMAN! đã quản lý bản JDK mà dự án yêu cầu, có thể ghi cấu hình trong thư mục dự án:
+Once SDKMAN! manages the JDK required by a project, you can record the configuration inside the project directory:
 
 ```bash
-sdk env init          # Tạo .sdkmanrc từ môi trường hiện tại.
-cat .sdkmanrc         # Kiểm tra ID JDK được ghi, sửa nếu cần.
-sdk env               # Áp dụng phiên bản từ .sdkmanrc.
-sdk env clear         # Trở về phiên bản mặc định khi rời dự án.
+sdk env init          # Create .sdkmanrc from the current environment.
+cat .sdkmanrc         # Check the recorded JDK ID, edit if needed.
+sdk env               # Apply the version from .sdkmanrc.
+sdk env clear         # Return to the default version when leaving the project.
 ```
 
-Ví dụ `.sdkmanrc` cho một bản JDK đã có trong SDKMAN!:
+Example `.sdkmanrc` for a JDK available in SDKMAN!:
 
 ```properties
-# ID ví dụ; thay bằng ID còn được cung cấp trên máy của nhóm.
+# Example ID; replace with an ID available on your team's machines.
 java=25.0.5-tem
 ```
 
-Có thể đưa `.sdkmanrc` vào Git để nhóm cùng biết phiên bản, nhưng cần bảo đảm tất cả thành viên có thể cài được ID đã chốt. SDKMAN! cũng hỗ trợ `sdk env install` để cài các SDK còn có nguồn tải.
+You can commit `.sdkmanrc` to Git so the team shares the same version, provided all members can install the pinned ID. SDKMAN! also supports `sdk env install` to install SDKs that still have a download source.
 
-### 6.3. jEnv trên macOS/Linux
+### 6.3. jEnv on macOS/Linux
 
-[jEnv](https://github.com/jenv/jenv) phù hợp khi JDK đã được cài riêng và bạn muốn chọn bản theo thư mục. **jEnv không tự tải JDK**: phải cài JDK trước, thiết lập `jenv init` trong cấu hình shell, rồi đăng ký đường dẫn:
+[jEnv](https://github.com/jenv/jenv) fits well when JDKs are already installed separately and you want per-directory selection. **jEnv does not download JDKs itself**: install your JDKs first, configure `jenv init` in your shell startup file, and register the paths:
 
 ```bash
-# Ví dụ cho macOS, sau khi đã cài JDK 24 và JDK 25.
+# Example for macOS, after installing JDK 24 and JDK 25.
 jenv add "$(/usr/libexec/java_home -v 24)"
 jenv add "$(/usr/libexec/java_home -v 25)"
-jenv enable-plugin export    # Đồng bộ JAVA_HOME với phiên bản jEnv chọn.
-jenv versions               # Xem các alias phiên bản thực tế.
+jenv enable-plugin export    # Keep JAVA_HOME synchronized with jEnv's selected version.
+jenv versions               # Inspect the actual version aliases.
 
-# Dùng alias đúng trong `jenv versions` của máy; 24.0.2 là ví dụ.
+# Use an exact alias from your machine's `jenv versions`; 24.0.2 is an example.
 jenv local 24.0.2
 java -version
 ```
 
-`jenv local` tạo tệp `.java-version` trong dự án; `jenv global` chọn mặc định cho người dùng, `jenv shell` chỉ định cho terminal hiện tại. Bước `enable-plugin export` cần thiết nếu phần mềm khác dựa vào `JAVA_HOME`. Trên Linux, thay lệnh `/usr/libexec/java_home` bằng đường dẫn gốc JDK đã cài.
+`jenv local` creates a `.java-version` file in the project; `jenv global` sets the user default, and `jenv shell` sets it for the current terminal. Enabling `export` is necessary if other tools rely on `JAVA_HOME`. On Linux, replace `/usr/libexec/java_home` with the root path of each installed JDK.
 
-| Nhu cầu | Nên sử dụng | Giới hạn cần nhớ |
+| Need | What to use | Limitation to remember |
 | --- | --- | --- |
-| Chạy thử đúng một lệnh bằng JDK 24 | Gọi tệp `.../jdk-24.../bin/java` trực tiếp | Không tự đổi JDK cho Maven/IDE |
-| Chuyển JDK của terminal nhanh | `JAVA_HOME` + `PATH`, `sdk use`, `jenv shell` | Chỉ ảnh hưởng môi trường phù hợp; cần xác minh |
-| Khóa JDK theo thư mục dự án | `.sdkmanrc`, `.java-version` | ID/alias phải tồn tại trên máy thành viên |
-| Khóa JDK để build nhất quán | Gradle/Maven toolchains | Cần cấu hình JDK, plugin và công cụ tương thích |
+| Run a single command on JDK 24 | Call `.../jdk-24.../bin/java` directly | Does not change the JDK for Maven/IDE |
+| Switch terminal JDK quickly | `JAVA_HOME` + `PATH`, `sdk use`, `jenv shell` | Affects only matching environments; verify afterward |
+| Pin JDK per project directory | `.sdkmanrc`, `.java-version` | ID/alias must exist on each teammate's machine |
+| Pin JDK for consistent builds | Gradle/Maven toolchains | Requires compatible JDK, plugins, and tooling |
 
-## 7. Khóa phiên bản JDK ở cấp dự án với Gradle và Maven
+## 7. Pinning the JDK Version at the Project Level with Gradle and Maven
 
-Lệnh `java -version` trong terminal chỉ cho biết **Java được gọi từ terminal**. Gradle có thể chạy bằng một JVM nhưng dùng Java toolchain khác để biên dịch/kiểm thử; Maven cũng có thể chọn một JDK khác thông qua Toolchains Plugin. Vì vậy, nếu muốn nhóm và CI dùng đúng JDK, cần khai báo yêu cầu ngay trong cấu hình build.
+Running `java -version` in a terminal only tells you **which Java the terminal invokes**. Gradle can run on one JVM while using a different Java toolchain to compile and test; Maven can likewise select another JDK via the Toolchains Plugin. Therefore, if you want your team and CI to use the right JDK, declare the requirement in the build configuration itself.
 
-### 7.1. Gradle với Kotlin DSL
+### 7.1. Gradle with Kotlin DSL
 
-Trong `build.gradle.kts` của dự án cần **biên dịch và kiểm thử bằng JDK 24**:
+In `build.gradle.kts` for a project that needs to **compile and test with JDK 24**:
 
 ```kotlin
 plugins {
@@ -228,19 +228,19 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`languageVersion = 24` chọn JDK dùng cho các tác vụ Java hỗ trợ toolchain; `options.release = 24` yêu cầu `javac` biên dịch theo API và định dạng lớp của Java 24. Khi muốn ứng dụng **chạy được trên Java 21**, đổi mục tiêu `release` thành `21` và không sử dụng API chỉ có từ Java 22–24; tốt hơn nữa, xác minh bằng bộ test trên JDK 21 thật.
+`languageVersion = 24` selects the JDK for Java tasks that support toolchains; `options.release = 24` instructs `javac` to compile against Java 24 APIs and class format. When you want the application to **run on Java 21**, set `release` to `21` and avoid using APIs introduced in Java 22–24; better yet, verify with a test suite on an actual JDK 21.
 
-Theo [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html), **Gradle 8.14 trở lên** hỗ trợ Java 24 làm toolchain và JVM chạy Gradle. Kiểm tra Gradle Wrapper của dự án (`./gradlew --version` hoặc `gradlew.bat --version` trên Windows), thay vì dựa vào bản Gradle cài chung. Gradle tìm JDK đã cài; khả năng tự tải toolchain còn phụ thuộc cấu hình nguồn cấp phát JDK, không thể giả định một bản JDK 24 đã hết hỗ trợ sẽ tự được tải về.
+Per the [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html), **Gradle 8.14 and later** support Java 24 both as a toolchain and as the JVM running Gradle. Inspect the project's Gradle Wrapper (`./gradlew --version` or `gradlew.bat --version` on Windows) rather than relying on a globally installed Gradle. Gradle discovers installed JDKs; automatic toolchain downloading depends on configured JDK provisioning repositories, and you cannot assume an end-of-support JDK 24 build will be auto-downloaded.
 
 ```bash
-./gradlew --version      # JVM thực sự chạy Gradle.
-./gradlew javaToolchains # Danh sách toolchain Gradle tìm được.
-./gradlew test           # Chạy test theo cấu hình dự án.
+./gradlew --version      # JVM actually running Gradle.
+./gradlew javaToolchains # Toolchains discovered by Gradle.
+./gradlew test           # Run tests per project configuration.
 ```
 
-### 7.2. Maven: kết hợp `--release` với toolchain
+### 7.2. Maven: Combining `--release` with Toolchains
 
-Trong `pom.xml` có thể khai báo **mục tiêu biên dịch** và **yêu cầu chọn JDK** riêng. Ví dụ các đoạn sau là phần tử con của `<project>`:
+In `pom.xml`, you can declare the **compilation target** and **JDK selection requirement** separately. The snippets below are child elements of `<project>`:
 
 ```xml
 <properties>
@@ -271,7 +271,7 @@ Trong `pom.xml` có thể khai báo **mục tiêu biên dịch** và **yêu cầ
 </build>
 ```
 
-Khoảng `[24,25)` chọn phiên bản từ 24 (bao gồm) đến dưới 25, tức dòng JDK 24. Toolchains Plugin 3.2.0+ có cơ chế dò các JDK đã cài; nếu không tìm thấy JDK 24, chỉ ra nơi cài đặt qua `JAVA24_HOME` hoặc khai báo `~/.m2/toolchains.xml` theo tài liệu chính thức. Có thể xem danh sách do Maven phát hiện:
+The range `[24,25)` selects versions from 24 (inclusive) up to below 25—that is, the JDK 24 line. Toolchains Plugin 3.2.0+ includes JDK discovery for installed JDKs; if JDK 24 is not found, point to its location via `JAVA24_HOME` or declare `~/.m2/toolchains.xml` per the official documentation. You can inspect what Maven discovers:
 
 ```bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jdk-toolchains
@@ -279,17 +279,17 @@ mvn -version
 mvn test
 ```
 
-`mvn -version` cho thấy JDK **đang chạy Maven**, không đủ chứng minh JDK đã được plugin chọn để biên dịch. Hãy kiểm tra log chọn toolchain khi build và kết quả thử nghiệm. Thuộc tính `maven.compiler.release` dùng `javac --release`, kiểm soát phiên bản ngôn ngữ, bytecode và **các API Java SE có thể gọi**; nó không tự cài hoặc chọn một JDK. Xem [Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/), [JDK discovery](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html) và [Compiler Plugin – `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html).
+`mvn -version` shows the JDK **running Maven**, which is not enough to prove which JDK the plugin chose for compilation. Check the toolchain selection output in the build log and your test results. The `maven.compiler.release` property uses `javac --release`, controlling language version, bytecode, and **callable Java SE APIs**; it does not install or select a JDK on its own. See [Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/), [JDK discovery](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchains/jdk-discovery.html), and [Compiler Plugin – `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html).
 
-### 7.3. IDE và CI
+### 7.3. IDE and CI
 
-Trong IntelliJ IDEA, Eclipse hoặc IDE khác, kiểm tra **Project SDK**, SDK của module, cấu hình Gradle JVM/Maven Runner và bộ chạy test. Các mục này có thể độc lập với `JAVA_HOME` của terminal. Khi gặp kết quả khác nhau giữa IDE và command line, hãy đối chiếu đường dẫn `java.home` của từng tiến trình thay vì chỉ nhìn nhãn “Java 24”.
+In IntelliJ IDEA, Eclipse, or other IDEs, verify the **Project SDK**, module SDKs, Gradle JVM / Maven Runner settings, and test runners. These can all be independent of your terminal's `JAVA_HOME`. When the IDE and command line produce different results, compare each process's `java.home` path instead of looking only at a "Java 24" label.
 
-Trên CI, khai báo rõ JDK cho từng job, dùng `mvnw`/`gradlew` của repository và chạy ma trận trên các phiên bản **thực sự được hỗ trợ**. Với thử nghiệm hồi quy Java 24, có thể dùng job riêng và tạo môi trường tạm thời từ bản archive đã kiểm chứng checksum; không dùng bản Java 24 đã EOSL làm runtime phục vụ người dùng thực tế.
+On CI, declare the JDK explicitly for each job, use the repository's `mvnw`/`gradlew`, and run the matrix on **actively supported versions**. For Java 24 regression tests, use a dedicated job and provision a temporary environment from a checksum-verified archive; do not use an EOSL Java 24 build as a runtime serving real users.
 
-## 8. Bài thực hành: xác minh đúng JDK 24 và API của nó
+## 8. Hands-On Exercise: Verifying JDK 24 and Its APIs
 
-Sau khi chuyển terminal sang JDK 24, kiểm tra đồng thời **runtime** và **compiler**:
+After switching your terminal to JDK 24, verify both the **runtime** and the **compiler**:
 
 ```bash
 java -version
@@ -297,7 +297,7 @@ javac -version
 jshell --version
 ```
 
-Tạo file `Check24.java` (trong một thư mục bài thực hành, không đặt trong thư mục cài JDK):
+Create `Check24.java` (inside a practice directory, not inside the JDK installation directory):
 
 ```java
 import java.util.List;
@@ -319,48 +319,48 @@ javac --release 24 Check24.java
 java Check24
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [[1, 2], [3, 4], [5]]
 ```
 
-`Stream.gather` và `Gatherers.windowFixed` là các API **chuẩn hóa ở Java 24** (JEP 485), không cần `--enable-preview` cho ví dụ này. Bài kiểm tra giúp xác nhận JDK đang biên dịch có API Java 24. Nếu chạy tệp `.class` vừa biên dịch trên JDK 21, JVM cũ có thể báo `UnsupportedClassVersionError` vì không hỗ trợ định dạng bytecode Java 24. Với những tính năng Java 24 **vẫn ở trạng thái preview**, cần cả tùy chọn biên dịch và chạy phù hợp (`--enable-preview`); hãy đối chiếu trạng thái của từng tính năng thay vì bật preview cho mọi chương trình.
+`Stream.gather` and `Gatherers.windowFixed` are **standardized APIs in Java 24** (JEP 485), so `--enable-preview` is not needed for this example. This test confirms the compiling JDK provides Java 24 APIs. If you run the resulting `.class` file on JDK 21, the older JVM will throw `UnsupportedClassVersionError` because it does not support the Java 24 bytecode format. For Java 24 features that **remain in preview**, both compile-time and runtime flags (`--enable-preview`) are needed; check each feature's status rather than enabling preview for every program.
 
-## 9. Xử lý lỗi cài đặt và xung đột phiên bản
+## 9. Troubleshooting Installation and Version Conflicts
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/khắc phục |
+| Symptom | Common cause | How to verify / fix |
 | --- | --- | --- |
-| `java -version` là 21/25 dù vừa cài 24 | `PATH` ưu tiên JDK khác hoặc terminal chưa nhận cấu hình | Chạy thẳng `<JDK24>/bin/java`; xem `Get-Command java -All`, `where.exe java` hoặc `type -a java` rồi sửa thứ tự `PATH` trong **đúng terminal**. |
-| `java` là 24 nhưng `javac` là phiên bản khác | Runtime và compiler đến từ hai thư mục khác nhau | So sánh đường dẫn thực thi và đặt `<JDK24>/bin` ở đầu `PATH`. |
-| `JAVA_HOME` trỏ tới `.../bin` | Đặt sai cấp thư mục | Trỏ về **gốc JDK** (chứa thư mục `bin`). |
-| `javac: command not found` / không nhận diện `javac` | Chỉ có JRE, `PATH` sai, hoặc JDK giải nén chưa đúng | Kiểm tra tệp `<JDK>/bin/javac` và cài **JDK** đầy đủ. |
-| macOS không tìm thấy JDK 24 bằng `java_home` | Chưa cài gói JDK nhận diện được, sai kiến trúc, hoặc chỉ giải nén archive | Chạy `/usr/libexec/java_home -V`, kiểm tra đường dẫn `Contents/Home` của JDK. |
-| Gradle báo không tìm thấy Java 24 toolchain | Gradle không phát hiện JDK hoặc thiếu nguồn cấp phát toolchain | Xem `./gradlew javaToolchains`, cấu hình phát hiện/cấp phát JDK và kiểm tra Gradle Wrapper **>= 8.14**. |
-| Maven báo không khớp JDK toolchain | Chưa có JDK24 hoặc metadata/dải phiên bản cấu hình sai | Xem `display-discovered-jdk-toolchains`; kiểm tra `JAVA24_HOME`, `toolchains.xml` và khoảng phiên bản. |
-| `UnsupportedClassVersionError` | Chạy bytecode mới bằng JVM cũ | Dùng runtime đủ mới hoặc biên dịch với `--release` phù hợp rồi kiểm thử trên runtime mục tiêu. |
-| IDE chạy khác kết quả terminal | IDE có Project SDK/Runner JVM riêng | Kiểm tra tất cả cấu hình SDK/JVM của IDE và khởi động lại tiến trình cần thiết. |
+| `java -version` prints 21/25 right after installing 24 | `PATH` prioritizes another JDK or terminal hasn't picked up changes | Run `<JDK24>/bin/java` directly; inspect `Get-Command java -All`, `where.exe java`, or `type -a java` and fix `PATH` order in the **exact terminal**. |
+| `java` is 24 but `javac` is another version | Runtime and compiler come from two different directories | Compare executable paths and put `<JDK24>/bin` first in `PATH`. |
+| `JAVA_HOME` points to `.../bin` | Set one directory level too deep | Point to the **JDK root** (the directory containing `bin`). |
+| `javac: command not found` / `javac` not recognized | JRE only, wrong `PATH`, or incomplete JDK extraction | Check `<JDK>/bin/javac` exists and install a full **JDK**. |
+| macOS cannot find JDK 24 via `java_home` | Installed package not registered, wrong architecture, or archive extracted manually | Run `/usr/libexec/java_home -V`, or check the JDK's `Contents/Home` path. |
+| Gradle reports Java 24 toolchain not found | Gradle did not detect the JDK or lacks toolchain provisioning | Run `./gradlew javaToolchains`, configure JDK detection/provisioning, and verify Gradle Wrapper **>= 8.14**. |
+| Maven reports JDK toolchain mismatch | Missing JDK 24 or misconfigured metadata/version range | Check `display-discovered-jdk-toolchains`; verify `JAVA24_HOME`, `toolchains.xml`, and version range. |
+| `UnsupportedClassVersionError` | Running newer bytecode on an older JVM | Use a sufficiently new runtime or compile with the appropriate `--release` and test on the target runtime. |
+| IDE gives different results from terminal | IDE has its own Project SDK or Runner JVM | Inspect all IDE SDK/JVM settings and restart processes as needed. |
 
-Để xác định chính xác runtime bên trong một ứng dụng Java đang chạy, có thể in `System.getProperty("java.home")` và `Runtime.version()`; cách này hữu ích hơn khi nhiều JDK cùng xuất hiện trong `PATH` hoặc trong CI.
+To identify the exact runtime inside a running Java application, print `System.getProperty("java.home")` and `Runtime.version()`; this is more reliable when multiple JDKs appear in `PATH` or in CI.
 
-## 10. Quy trình đề xuất cho dự án thực tế
+## 10. Recommended Workflow for Real-World Projects
 
-1. **Xác định runtime đích** của sản phẩm và chính sách cập nhật bảo mật; ưu tiên một bản LTS đang được nhà phân phối hỗ trợ, ví dụ JDK 25 LTS hoặc JDK 21 LTS khi phù hợp hệ thống.
-2. **Giữ JDK 24 độc lập** trong thư mục riêng cho bài lab và kiểm thử hồi quy. Ghi lại vendor, bản vá (`24.0.2`), OS, kiến trúc và checksum; không dùng tệp tải từ nguồn không rõ ràng.
-3. **Quy định phiên bản theo dự án** bằng `.sdkmanrc`/`.java-version` nếu nhóm dùng trình quản lý phiên bản, và đặt Gradle/Maven toolchain trong cấu hình build. Với ứng dụng chạy trên Java 21, kiểm soát `--release 21` và chạy test trên Java 21 thật.
-4. **Đối chiếu cả ba cấp**: `java`/`javac` của terminal, JDK được Maven/Gradle chọn và JDK chạy tiến trình/test. Tránh nhầm Java dùng để chạy công cụ build với Java dùng để biên dịch.
-5. **Nâng cấp có kiểm soát**: chạy build và test trên dòng LTS đích, đo lại các tình huống liên quan virtual threads, AOT, thư viện gọi native, bảo mật và hiệu năng nếu ứng dụng sử dụng; kiểm tra điều kiện bật/tắt của từng khả năng qua tài liệu của đúng phiên bản JDK.
+1. **Define the target runtime** for the product and its security update policy; prefer an LTS release supported by your vendor, such as JDK 25 LTS or JDK 21 LTS where appropriate.
+2. **Keep JDK 24 isolated** in its own directory for labs and regression testing. Record vendor, patch (`24.0.2`), OS, architecture, and checksum; never use downloads from unverified sources.
+3. **Standardize versions per project** using `.sdkmanrc`/`.java-version` if the team uses a version manager, and configure Gradle/Maven toolchains in the build files. For apps targeting Java 21, enforce `--release 21` and run tests on an actual Java 21 runtime.
+4. **Cross-check all three layers**: terminal `java`/`javac`, the JDK selected by Maven/Gradle, and the JDK running the process/tests. Avoid confusing the Java running the build tool with the Java compiling the code.
+5. **Upgrade deliberately**: run builds and tests on the target LTS line, re-measure scenarios involving virtual threads, AOT, native calls, security, and performance if your app uses them; verify enablement flags for each capability in the documentation of the exact JDK version.
 
-**Kết quả cần đạt của bài:** có thể cài và gọi **JDK 24** độc lập; chuyển về **JDK LTS** mà không gỡ JDK 24; hiểu vì sao terminal/IDE/build tool đôi khi chạy JDK khác nhau; dùng cấu hình dự án để tái hiện chính xác môi trường; và không đưa bản JDK 24 đã hết hỗ trợ vào production.
+**Lesson takeaway:** you should be able to install and invoke **JDK 24** independently; switch back to an **LTS JDK** without removing JDK 24; understand why your terminal, IDE, and build tools can run different JDKs; use project configuration to reproduce environments accurately; and avoid deploying an end-of-support JDK 24 build to production.
 
-## Tài liệu tham khảo
+## References
 
-- [Eclipse Adoptium – Temurin Support / vòng đời các dòng Java](https://adoptium.net/support/).
+- [Eclipse Adoptium – Temurin Support / Java release lifecycles](https://adoptium.net/support/).
 - [Oracle – Java SE 24 Archive Downloads](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
 - [Oracle – JDK 24 Installation Guide](https://docs.oracle.com/en/java/javase/24/install/).
-- [Adoptium – Archive Installation và xác minh SHA-256](https://adoptium.net/installation/archives).
-- [SDKMAN! – Usage / quản lý nhiều SDK và `.sdkmanrc`](https://sdkman.io/usage/).
+- [Adoptium – Archive Installation and SHA-256 verification](https://adoptium.net/installation/archives).
+- [SDKMAN! – Usage / managing multiple SDKs and `.sdkmanrc`](https://sdkman.io/usage/).
 - [jEnv – README / `local`, `global`, `export`](https://github.com/jenv/jenv).
-- [Gradle – Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) và [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html).
-- [Apache Maven – Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/) và [Compiler `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html).
+- [Gradle – Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) and [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html).
+- [Apache Maven – Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/) and [Compiler `--release`](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html).
 - [OpenJDK JEP 485 – Stream Gatherers](https://openjdk.org/jeps/485).

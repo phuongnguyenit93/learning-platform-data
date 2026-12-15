@@ -1,18 +1,18 @@
-# Java 8: parseUnsignedInt, parseUnsignedLong và toUnsignedString
+# Java 8: `parseUnsignedInt`, `parseUnsignedLong`, and `toUnsignedString`
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and problem to solve
 
-Java có các kiểu nguyên thủy `byte`, `short`, `int` và `long` mang **dấu**; Java 8 không cung cấp một kiểu primitive `uint`/`ulong` độc lập. Tuy vậy, nhiều định dạng tệp, giao thức mạng, bộ đếm, identifier hoặc giá trị bit-level cần hiểu **cùng một mẫu bit** theo nghĩa **không dấu** (*unsigned*). Từ Java 8, các lớp `Integer` và `Long` có nhóm phương thức xử lý cách hiểu không dấu này.
+Java has **signed** primitive types `byte`, `short`, `int`, and `long`; Java 8 does not provide standalone `uint`/`ulong` primitives. Yet many file formats, network protocols, counters, identifiers, or bit-level values require interpreting **the same bit pattern** as **unsigned**. Since Java 8, `Integer` and `Long` provide a set of methods to handle this unsigned interpretation.
 
-Ba tên trong chủ đề:
+The three names in this topic:
 
-- **`Integer.parseUnsignedInt(String)`** và overload có `radix`: đọc một chuỗi số không dấu nằm trong miền **0 đến 2³² − 1**, trả về **`int` 32-bit** chứa các bit tương ứng.
-- **`Long.parseUnsignedLong(String)`** và overload có `radix`: đọc một chuỗi không dấu nằm trong miền **0 đến 2⁶⁴ − 1**, trả về **`long` 64-bit** chứa các bit tương ứng.
-- **`Integer.toUnsignedString(int)` / `Long.toUnsignedString(long)`**, cùng overload `radix`: diễn giải các bit của `int`/`long` theo nghĩa không dấu rồi xuất chuỗi số tương ứng.
+- **`Integer.parseUnsignedInt(String)`** and its `radix` overload: parses an unsigned number string in the range **0 to 2³² − 1**, returning a **32-bit `int`** holding the corresponding bits.
+- **`Long.parseUnsignedLong(String)`** and its `radix` overload: parses an unsigned number string in the range **0 to 2⁶⁴ − 1**, returning a **64-bit `long`** holding the corresponding bits.
+- **`Integer.toUnsignedString(int)` / `Long.toUnsignedString(long)`**, plus their `radix` overloads: interprets the bits of `int`/`long` as unsigned and outputs the corresponding string representation.
 
-Điểm quyết định: **parseUnsigned không tạo ra kiểu dữ liệu unsigned mới**. Nó đặt mẫu bit của số không dấu vào một biến `int`/`long` có dấu. Nếu bit cao nhất bằng 1, khi in trực tiếp bằng `System.out.println(value)`, biến ấy có thể trông **âm**. `toUnsignedString` diễn giải lại đúng mẫu bit và xuất giá trị không dấu dự kiến.
+Crucial point: **`parseUnsigned` does not create a new unsigned data type**. It stores the unsigned number's bit pattern inside a signed `int`/`long` variable. If the highest bit is 1, printing it directly with `System.out.println(value)` can look **negative**. `toUnsignedString` reinterprets those exact bits and outputs the expected unsigned value.
 
-Ví dụ nhanh:
+Quick example:
 
 ```java
 int bits32 = Integer.parseUnsignedInt("4294967295");
@@ -24,33 +24,33 @@ System.out.println(bits64);                       // -1
 System.out.println(Long.toUnsignedString(bits64)); // 18446744073709551615
 ```
 
-Đây là snippet trong method với API `java.lang` (không cần import riêng). Hai biến chứa **32 bit toàn 1** và **64 bit toàn 1**; dấu âm chỉ là cách `int`/`long` thông thường diễn giải bit cao nhất.
+This is a snippet inside a method using `java.lang` APIs (no separate import needed). Both variables hold **32 all-ones bits** and **64 all-ones bits**; the negative sign is merely how ordinary `int`/`long` interprets the highest bit.
 
-**Ứng dụng thực tế:** đọc unsigned fields từ binary protocol, tạo/đọc các ID 32/64-bit, hiển thị checksum hoặc mask, chuyển đổi chuỗi hex/decimal, làm việc với dữ liệu từ hệ thống có kiểu uint32/uint64. Các API này có từ Java 8, vẫn được hỗ trợ trên JDK hiện đại — phù hợp yêu cầu không đưa kiến thức legacy đã lỗi thời vào bài.
+**Practical applications:** reading unsigned fields from binary protocols, generating/reading 32/64-bit IDs, displaying checksums or bitmasks, converting hex/decimal strings, and interoperating with systems that have `uint32`/`uint64` types. These APIs have existed since Java 8 and remain supported on modern JDKs—fitting the goal of avoiding outdated legacy knowledge.
 
-## 2. Hai cách hiểu cùng một mẫu bit
+## 2. Two interpretations of the same bit pattern
 
-Ví dụ 32 bit đều bằng 1:
+Example of 32 bits all set to 1:
 
 ```text
 Bit pattern: 11111111111111111111111111111111
             |                              |
-            bit cao nhất = 1             bit thấp nhất = 1
+            highest bit = 1                lowest bit = 1
 
-Giải thích int có dấu (two's complement): -1
-Giải thích uint32 không dấu:           4,294,967,295 = 2^32 - 1
+Signed int interpretation (two's complement): -1
+Unsigned uint32 interpretation:               4,294,967,295 = 2^32 - 1
 ```
 
-Đối với 64 bit, trường hợp tương tự: mẫu 64 bit toàn 1 được `long` có dấu hiểu là `-1L`, còn khi hiểu không dấu là `18,446,744,073,709,551,615 = 2⁶⁴ − 1`.
+For 64 bits, the same holds: 64 all-ones bits are interpreted by signed `long` as `-1L`, and when interpreted as unsigned as `18,446,744,073,709,551,615 = 2⁶⁴ − 1`.
 
-| Bề rộng | Kiểu Java lưu bit | Miền signed của kiểu | Miền unsigned cần biểu diễn |
+| Width | Java bit-storage type | Signed range of type | Unsigned range to represent |
 | --- | --- | --- | --- |
-| 32 bit | `int` | `-2,147,483,648` đến `2,147,483,647` | `0` đến `4,294,967,295` |
-| 64 bit | `long` | `-9,223,372,036,854,775,808` đến `9,223,372,036,854,775,807` | `0` đến `18,446,744,073,709,551,615` |
+| 32 bits | `int` | `-2,147,483,648` to `2,147,483,647` | `0` to `4,294,967,295` |
+| 64 bits | `long` | `-9,223,372,036,854,775,808` to `9,223,372,036,854,775,807` | `0` to `18,446,744,073,709,551,615` |
 
-Với `int`, một giá trị không dấu từ `0` đến `2³¹ − 1` vẫn là số không âm khi đọc như signed. Từ `2³¹` trở lên, cùng mẫu bit được Java hiển thị bằng số âm. Tương tự cho `long` từ `2⁶³` trở lên.
+For `int`, an unsigned value from `0` to `2³¹ − 1` remains a non-negative number when read as signed. From `2³¹` upward, the same bit pattern is displayed by Java as a negative number. Likewise for `long` from `2⁶³` upward.
 
-Ví dụ hai ngưỡng đầu tiên có bit dấu bằng 1:
+Example of the first two thresholds where the sign bit is 1:
 
 ```java
 int i = Integer.parseUnsignedInt("2147483648");
@@ -62,15 +62,15 @@ System.out.println(Integer.toUnsignedString(i)); // 2147483648
 System.out.println(Long.toUnsignedString(l));    // 9223372036854775808
 ```
 
-**Không nên** coi `i < 0` hoặc `l < 0` là bằng chứng dữ liệu đầu vào âm và sai hợp đồng. Đó có thể là một unsigned value hoàn toàn hợp lệ ở nửa trên miền. Muốn xem nó dưới dạng không dấu thì cần dùng đúng API.
+**Do not** treat `i < 0` or `l < 0` as proof that the input was negative and violated the contract. It can be a completely valid unsigned value in the upper half of the range. To view it as unsigned, call the appropriate API.
 
-### 2.1. Cách biểu diễn không đồng nghĩa phép toán luôn không dấu
+### 2.1. Formatting does not make operations unsigned
 
-Phép `Integer.toUnsignedString(bits)` chỉ **format**; nó không đổi kiểu của biến `bits`. Sau khi parse, toán tử thông thường `<`, `>`, `/`, `%` vẫn tuân theo nghĩa **signed** của `int`/`long`. Nếu cần **so sánh**, **chia** hoặc **chia lấy dư** theo unsigned, dùng các API riêng như `compareUnsigned`, `divideUnsigned` và `remainderUnsigned`.
+Calling `Integer.toUnsignedString(bits)` only **formats**; it does not change the variable's type. After parsing, ordinary operators `<`, `>`, `/`, `%` still follow the **signed** semantics of `int`/`long`. If you need unsigned **comparison**, **division**, or **remainder**, use the dedicated APIs such as `compareUnsigned`, `divideUnsigned`, and `remainderUnsigned`.
 
-## 3. `Integer.parseUnsignedInt`: đọc uint32 từ chuỗi
+## 3. `Integer.parseUnsignedInt`: reading `uint32` from a string
 
-Các chữ ký trong Java 8:
+Signatures in Java 8:
 
 ```java
 public static int parseUnsignedInt(String s)
@@ -80,7 +80,7 @@ public static int parseUnsignedInt(String s, int radix)
     throws NumberFormatException;
 ```
 
-Chữ ký thứ nhất hiểu `s` là số **thập phân**; chữ ký thứ hai dùng cơ số `radix` do caller chỉ định. Cơ số hợp lệ là **2 đến 36** (`Character.MIN_RADIX` tới `Character.MAX_RADIX`).
+The first signature treats `s` as **decimal**; the second uses the `radix` specified by the caller. Valid radices are **2 through 36** (`Character.MIN_RADIX` to `Character.MAX_RADIX`).
 
 ```java
 int small = Integer.parseUnsignedInt("255");          // 255
@@ -92,27 +92,27 @@ int octal = Integer.parseUnsignedInt("377", 8);       // 255
 boolean sameBits = (max == maxHex);                   // true
 ```
 
-`parseUnsignedInt` kiểm tra **miền unsigned**, không phải miền signed. Vì vậy chuỗi `"2147483648"` và `"4294967295"` **hợp lệ**, dù `Integer.parseInt` thông thường sẽ không chấp nhận chúng ở cơ số 10. Giá trị cao nhất hợp lệ chính xác là `2³² − 1`; `"4294967296"` bị từ chối.
+`parseUnsignedInt` checks the **unsigned range**, not the signed range. Therefore `"2147483648"` and `"4294967295"` are **valid**, even though ordinary `Integer.parseInt` rejects them in base 10. The exact maximum valid value is `2³² − 1`; `"4294967296"` is rejected.
 
-### 3.1. Return type vẫn là `int`
+### 3.1. Return type is still `int`
 
 ```java
 int maxUnsigned = Integer.parseUnsignedInt("4294967295");
 System.out.println(maxUnsigned);  // -1
 ```
 
-Đây là kết quả **đúng**, không phải phép parse bị lỗi hoặc bị mất 32 bit. `-1` có mẫu bit `0xffffffff`; nếu mong in lại `4294967295`, dùng:
+This result is **correct**, not a failed parse or a loss of 32 bits. `-1` has the bit pattern `0xffffffff`; to print `4294967295` back out, use:
 
 ```java
 System.out.println(Integer.toUnsignedString(maxUnsigned));
 // 4294967295
 ```
 
-Nếu nghiệp vụ cần một **giá trị số không dấu dương để tính toán** mà không muốn dùng signed reinterpretation, có thể **mở rộng uint32 sang `long`** bằng `Integer.toUnsignedLong` (xem mục 8). Với uint64 thì không có kiểu primitive rộng hơn 64 bit trong Java 8; dùng `BigInteger` khi cần miền số học thông thường không dấu vượt `Long.MAX_VALUE`.
+If business logic needs a **positive unsigned numeric value for arithmetic** without signed reinterpretation, you can **widen `uint32` to `long`** via `Integer.toUnsignedLong` (see Section 8). For `uint64`, Java 8 has no primitive wider than 64 bits; use `BigInteger` when you need ordinary unsigned arithmetic exceeding `Long.MAX_VALUE`.
 
-### 3.2. Dấu `+` được chấp nhận, dấu `-` bị từ chối
+### 3.2. `+` sign is accepted, `-` sign is rejected
 
-Theo contract, các chữ số được đánh giá bằng `Character.digit(char, radix)`; ở đầu chuỗi, **ASCII `+`** có thể xuất hiện nếu phía sau còn chữ số. **ASCII `-` không hợp lệ**, ngay cả với `"-0"` hoặc `"-1"`.
+By contract, digits are evaluated using `Character.digit(char, radix)`; a leading **ASCII `+`** may appear if followed by at least one digit. **ASCII `-` is invalid**, even for `"-0"` or `"-1"`.
 
 ```java
 Integer.parseUnsignedInt("+42");  // 42
@@ -120,23 +120,23 @@ Integer.parseUnsignedInt("+42");  // 42
 // Integer.parseUnsignedInt("+");  // NumberFormatException
 ```
 
-Điều này không mâu thuẫn với `Integer.toUnsignedString(-1)`: formatter được phép nhận `-1` như một **mẫu bit 32-bit**; parser lại chỉ chấp nhận **chuỗi biểu diễn một số không âm** trong miền uint32.
+This does not contradict `Integer.toUnsignedString(-1)`: the formatter accepts `-1` as a **32-bit pattern**, whereas the parser accepts only **strings representing a non-negative number** within the `uint32` range.
 
-### 3.3. Bị từ chối khi tràn miền
+### 3.3. Rejected on range overflow
 
 ```java
 try {
     Integer.parseUnsignedInt("4294967296"); // 2^32
 } catch (NumberFormatException expected) {
-    // 2^32 nằm ngoài [0, 2^32 - 1].
+    // 2^32 is outside [0, 2^32 - 1].
 }
 ```
 
-Không có wrap-around im lặng trong `parseUnsignedInt` khi input thập phân vượt miền. Nếu bạn muốn cắt xuống 32 bit theo một giao thức có chủ đích, đó là **quy tắc chuyển đổi khác**; không dựa vào parse để tự bỏ bit cao.
+There is no silent wrap-around in `parseUnsignedInt` when decimal input exceeds the range. If you want to truncate to 32 bits under an intentional protocol rule, that is a **different conversion rule**; do not rely on parsing to discard high bits.
 
-## 4. `Long.parseUnsignedLong`: đọc uint64
+## 4. `Long.parseUnsignedLong`: reading `uint64`
 
-Tương tự, Java 8 cung cấp:
+Similarly, Java 8 provides:
 
 ```java
 public static long parseUnsignedLong(String s)
@@ -146,7 +146,7 @@ public static long parseUnsignedLong(String s, int radix)
     throws NumberFormatException;
 ```
 
-Khác với `Long.parseLong` chỉ hỗ trợ số signed tới `9,223,372,036,854,775,807`, bản unsigned nhận tới `18,446,744,073,709,551,615`. Kết quả được trả trong **`long` 64-bit**, không có kiểu primitive `ulong`.
+Unlike `Long.parseLong`, which supports signed numbers only up to `9,223,372,036,854,775,807`, the unsigned variant accepts up to `18,446,744,073,709,551,615`. The result is returned in a **64-bit `long`**, with no `ulong` primitive type.
 
 ```java
 long max = Long.parseUnsignedLong("18446744073709551615");
@@ -159,16 +159,16 @@ System.out.println(boundary);                   // -9223372036854775808
 System.out.println(Long.toUnsignedString(max)); // 18446744073709551615
 ```
 
-Giá trị lớn hơn một đơn vị:
+One unit higher:
 
 ```java
 // Long.parseUnsignedLong("18446744073709551616");
-// NumberFormatException: vượt giới hạn 2^64 - 1.
+// NumberFormatException: exceeds the 2^64 - 1 limit.
 ```
 
-Đây là điểm rất quan trọng với mã định danh 64-bit từ hệ thống khác: đọc nó bằng `Long.parseLong` có thể thất bại dù đó là **uint64 hợp lệ**; đọc bằng `Long.parseUnsignedLong` rồi in trực tiếp kiểu signed có thể thấy số âm. Phải xác định **hợp đồng biểu diễn** trước khi đưa sang UI, JSON, database hoặc hệ thống khác.
+This is critical for 64-bit identifiers from external systems: reading one with `Long.parseLong` can fail even when it is a **valid `uint64`**; reading with `Long.parseUnsignedLong` and printing directly as signed can look negative. Define the **representation contract** before passing it to UI, JSON, a database, or another system.
 
-### 4.1. Số không dấu không đồng nghĩa lưu được mọi giá trị như số dương trong `long`
+### 4.1. Unsigned does not mean every value fits positively in `long`
 
 ```java
 long bits = Long.parseUnsignedLong("18446744073709551615");
@@ -178,7 +178,7 @@ String safeDecimal = Long.toUnsignedString(bits);
 // "18446744073709551615"
 ```
 
-Nếu cần giữ giá trị này theo **ngữ nghĩa số nguyên toán học dương**, `BigInteger` phù hợp hơn:
+If you need to keep this value with **positive mathematical integer semantics**, `BigInteger` is more appropriate:
 
 ```java
 BigInteger mathematicalValue =
@@ -186,11 +186,11 @@ BigInteger mathematicalValue =
 // 18446744073709551615
 ```
 
-Đây là snippet cần `import java.math.BigInteger;`. Không dùng `BigInteger.valueOf(bits)` với `bits == -1L` nếu muốn uint64: kết quả sẽ là **BigInteger -1** theo signed `long`, không phải `2⁶⁴ − 1`.
+This snippet requires `import java.math.BigInteger;`. Do not use `BigInteger.valueOf(bits)` when `bits == -1L` if you want `uint64`: the result will be **`BigInteger` -1** as a signed `long`, not `2⁶⁴ − 1`.
 
-## 5. `toUnsignedString`: định dạng mẫu bit thành chuỗi unsigned
+## 5. `toUnsignedString`: formatting a bit pattern as an unsigned string
 
-Bốn chữ ký trọng tâm (Java 8):
+The four core signatures (Java 8):
 
 ```java
 public static String Integer.toUnsignedString(int i);
@@ -200,7 +200,7 @@ public static String Long.toUnsignedString(long i);
 public static String Long.toUnsignedString(long i, int radix);
 ```
 
-Các dòng trên là **cách trình bày static API theo tên lớp**, không phải khai báo method thực sự đặt bên trong một class Java tự viết. Cả bốn nhận các bit của `int`/`long` và xuất chuỗi biểu diễn **không dấu** với cơ số yêu cầu. Không có dấu âm ở đầu.
+The lines above show **static API notation prefixed by class name**, not literal method declarations to paste inside your own Java class. All four take the bits of an `int`/`long` and return an **unsigned** string representation in the requested radix, with no leading minus sign.
 
 ```java
 System.out.println(Integer.toUnsignedString(-1));       // 4294967295
@@ -209,11 +209,11 @@ System.out.println(Long.toUnsignedString(-1L));         // 18446744073709551615
 System.out.println(Long.toUnsignedString(-1L, 16));     // ffffffffffffffff
 ```
 
-Điều này khác `Integer.toString(-1)` và `Long.toString(-1L)`, vốn trả `"-1"` theo nghĩa signed.
+This differs from `Integer.toString(-1)` and `Long.toString(-1L)`, which return `"-1"` under signed semantics.
 
-### 5.1. Nếu không chỉ định radix, dùng cơ số 10
+### 5.1. If no radix is specified, base 10 is used
 
-`Integer.toUnsignedString(i)` và `Long.toUnsignedString(l)` trả chuỗi thập phân. Khi truyền `radix`, dùng cơ số tương ứng:
+`Integer.toUnsignedString(i)` and `Long.toUnsignedString(l)` return decimal strings. When `radix` is passed, the corresponding base is used:
 
 ```java
 int value = 255;
@@ -224,38 +224,38 @@ Integer.toUnsignedString(value, 8);  // "377"
 Integer.toUnsignedString(value, 16); // "ff"
 ```
 
-Với `radix = 16`, chữ cái thường là `a`–`f`. Đừng cho rằng kết quả được in hoa; nếu giao thức yêu cầu chữ hoa, chuẩn hóa riêng bằng `toUpperCase(Locale.ROOT)` hoặc định dạng cụ thể có kiểm thử.
+With `radix = 16`, letters are lowercase `a`–`f`. Do not assume uppercase output; if a protocol requires uppercase, normalize explicitly with `toUpperCase(Locale.ROOT)` or a tested formatter.
 
-### 5.2. Formatter không tự thêm leading zeros
+### 5.2. The formatter does not add leading zeros automatically
 
-`toUnsignedString` tạo biểu diễn **ngắn gọn**: không tự thêm đủ 8 ký tự hex cho uint32 hay 16 ký tự hex cho uint64.
+`toUnsignedString` produces a **compact** representation: it does not pad to 8 hex characters for `uint32` or 16 hex characters for `uint64`.
 
 ```java
-Integer.toUnsignedString(15, 16); // "f", không phải "0000000f"
-Long.toUnsignedString(15L, 2);    // "1111", không phải chuỗi 64 bit
+Integer.toUnsignedString(15, 16); // "f", not "0000000f"
+Long.toUnsignedString(15L, 2);    // "1111", not a 64-bit string
 Integer.toUnsignedString(0, 2);   // "0"
 ```
 
-Nếu một binary protocol hoặc report yêu cầu đủ **32/64 bit**, hãy padding đầu chuỗi theo **độ rộng và cơ số**. Ví dụ với số thập lục phân (độ rộng 8/16 ký tự):
+If a binary protocol or report requires full **32/64-bit** width, left-pad according to **width and radix**. For hexadecimal (width 8/16 characters):
 
 ```java
 String hex32 = String.format("%08x", -1);   // "ffffffff"
 String hex64 = String.format("%016x", -1L); // "ffffffffffffffff"
 ```
 
-Đây là snippet dùng formatting của Java và nên kiểm thử với locale/quy tắc giao thức. Nếu chỉ muốn text uint32/uint64 dễ đọc, `toUnsignedString` rõ ý định và không thêm số 0 đầu.
+This snippet uses Java formatting and should be tested against locale/protocol rules. When you just want human-readable `uint32`/`uint64` text, `toUnsignedString` conveys intent clearly without leading zeros.
 
-### 5.3. Lưu ý radix không hợp lệ của formatter
+### 5.3. Note on invalid radix in the formatter
 
-Theo API, `toUnsignedString(value, radix)` sử dụng cơ số **10** khi tham số radix nhỏ hơn 2 hoặc lớn hơn 36. Điều này **khác** `parseUnsigned...(text,radix)`: parser ném `NumberFormatException` nếu radix không hợp lệ.
+Per the API, `toUnsignedString(value, radix)` falls back to base **10** when `radix` is less than 2 or greater than 36. This **differs** from `parseUnsigned...(text,radix)`: the parser throws `NumberFormatException` if `radix` is invalid.
 
-Đừng dựa vào fallback âm thầm của formatter để chấp nhận cấu hình cơ số sai. Ở boundary nhận dữ liệu, validate `radix` chủ động để mọi bước parse/format nhất quán.
+Do not rely on the formatter's silent fallback to accept bad radix configuration. Validate `radix` proactively at input boundaries so every parse and format step stays consistent.
 
-## 6. Radix: các cơ số 2–36 và cách parse đúng
+## 6. Radix: bases 2–36 and parsing correctly
 
-`radix` là cơ số của chuỗi, không phải “số bit” hay tùy chọn unsigned riêng. Một số ví dụ:
+`radix` is the number base of the string, not a "bit count" or special unsigned flag. Examples:
 
-| Văn bản | Radix | Giá trị toán học | Lời gọi |
+| Text | Radix | Mathematical value | Call |
 | --- | --- | --- | --- |
 | `"255"` | 10 | 255 | `parseUnsignedInt("255")` |
 | `"11111111"` | 2 | 255 | `parseUnsignedInt("11111111",2)` |
@@ -266,11 +266,11 @@ Theo API, `toUnsignedString(value, radix)` sử dụng cơ số **10** khi tham 
 | `"ffffffff"` | 16 | 2³² − 1 | `parseUnsignedInt("ffffffff",16)` |
 | `"ffffffffffffffff"` | 16 | 2⁶⁴ − 1 | `parseUnsignedLong("ffffffffffffffff",16)` |
 
-Các chữ số tương ứng được nhận diện theo `Character.digit(c,radix)`; các chữ Latin có thể dùng chữ hoa/chữ thường cho cơ số trên 10. **Cơ số và miền số** đều được kiểm tra ở parse.
+Digits are recognized via `Character.digit(c,radix)`; Latin letters may be uppercase or lowercase for bases above 10. **Both radix and numeric range** are validated during parsing.
 
-### 6.1. Không tự nhận tiền tố `0x`, `0b`, dấu `#`
+### 6.1. Prefixes `0x`, `0b`, and `#` are not recognized automatically
 
-Phương thức `parseUnsignedInt(s,16)` cần **chuỗi chữ số hex**, không tự cắt `"0x"`. Tương tự, không đưa `"0b1010"` trực tiếp vào parse radix 2 hoặc chuỗi `"#ff"` vào parse radix 16.
+`parseUnsignedInt(s,16)` expects a **hex digit string** and does not strip `"0x"` automatically. Similarly, do not pass `"0b1010"` directly with radix 2 or `"#ff"` with radix 16.
 
 ```java
 Integer.parseUnsignedInt("ff", 16);    // 255
@@ -278,59 +278,59 @@ Integer.parseUnsignedInt("ff", 16);    // 255
 // Integer.parseUnsignedInt("0b1010", 2); // NumberFormatException
 ```
 
-Nếu giao thức của bạn **cho phép prefix**, chuẩn hóa **ở lớp nhận input** sau khi validate rõ format, rồi gọi parser với cơ số đã chọn. Không vô tình cho phép mọi kiểu prefix hoặc cắt bừa hai ký tự đầu.
+If your protocol **permits prefixes**, normalize **at the input boundary** after validating the format explicitly, then call the parser with the chosen radix. Do not accidentally allow arbitrary prefixes or blindly slice off the first two characters.
 
-### 6.2. Số 0 đầu không tự chọn bát phân
+### 6.2. Leading zero does not auto-select octal
 
-`Integer.parseUnsignedInt("010")` dùng radix 10 mặc định, nên trả **10**, không phải 8. Trong Java source, một literal số nguyên bắt đầu bằng 0 có thể có quy tắc octal riêng; nhưng **chuỗi parseUnsigned không phải source-code literal parser**.
+`Integer.parseUnsignedInt("010")` uses the default radix 10 and returns **10**, not 8. In Java source code, an integer literal starting with 0 can follow octal rules; however, **`parseUnsigned` is not a source-code literal parser**.
 
 ```java
 Integer.parseUnsignedInt("010");    // 10
 Integer.parseUnsignedInt("010", 8); // 8
 ```
 
-### 6.3. Dấu gạch dưới trong source literal không phải ký tự hợp lệ khi parse
+### 6.3. Underscores in source literals are invalid when parsing
 
-Trong source Java, literal `1_000` được compiler chấp nhận như số 1000. Nhưng chuỗi `"1_000"` đưa vào `parseUnsignedInt` **không phải** định dạng số mặc định hợp lệ; nó ném `NumberFormatException`.
+In Java source code, the literal `1_000` is accepted by the compiler as 1000. However, passing `"1_000"` to `parseUnsignedInt` is **not** a valid default numeric format; it throws `NumberFormatException`.
 
-Nếu input cho phép separator, hãy đưa quy tắc loại bỏ separator vào validation riêng, tránh thay thế không kiểm soát khiến input sai vô tình trở thành hợp lệ.
+If input permits separators, enforce separator-removal rules in dedicated validation rather than doing blind replacements that might turn invalid input into valid numbers.
 
-## 7. Dấu, khoảng trắng, giới hạn và `NumberFormatException`
+## 7. Signs, whitespace, limits, and `NumberFormatException`
 
-`parseUnsignedInt`/`parseUnsignedLong` ném **`NumberFormatException`** (unchecked, kế thừa `IllegalArgumentException`) khi chuỗi không biểu diễn được số unsigned hợp lệ trong radix yêu cầu.
+`parseUnsignedInt`/`parseUnsignedLong` throw **`NumberFormatException`** (unchecked, extending `IllegalArgumentException`) when the string does not represent a valid unsigned number in the specified radix.
 
-Những lỗi tiêu biểu:
+Typical errors:
 
-| Input | Parser | Kết quả |
+| Input | Parser | Result |
 | --- | --- | --- |
-| `"4294967295"` | `Integer.parseUnsignedInt` | Hợp lệ, bit-pattern `-1` |
-| `"4294967296"` | `Integer.parseUnsignedInt` | `NumberFormatException`: vượt uint32 |
-| `"18446744073709551615"` | `Long.parseUnsignedLong` | Hợp lệ, bit-pattern `-1L` |
-| `"18446744073709551616"` | `Long.parseUnsignedLong` | `NumberFormatException`: vượt uint64 |
-| `"-1"` | Cả hai | `NumberFormatException`: âm không hợp lệ |
-| `"+42"` | Cả hai | Hợp lệ, kết quả 42 |
-| `"+"` | Cả hai | `NumberFormatException`: thiếu chữ số |
-| `""` | Cả hai | `NumberFormatException` |
-| `null` với overload String | Cả hai | `NumberFormatException` theo contract |
-| `" 42 "` | Cả hai | `NumberFormatException` nếu không normalize |
-| `"0xFF"` với radix 16 | Cả hai | `NumberFormatException`: prefix không được nhận |
-| `"1_000"` với radix 10 | Cả hai | `NumberFormatException` |
-| `"10"` với radix 1 | Cả hai | `NumberFormatException`: radix ngoài [2,36] |
+| `"4294967295"` | `Integer.parseUnsignedInt` | Valid, bit-pattern `-1` |
+| `"4294967296"` | `Integer.parseUnsignedInt` | `NumberFormatException`: exceeds `uint32` |
+| `"18446744073709551615"` | `Long.parseUnsignedLong` | Valid, bit-pattern `-1L` |
+| `"18446744073709551616"` | `Long.parseUnsignedLong` | `NumberFormatException`: exceeds `uint64` |
+| `"-1"` | Both | `NumberFormatException`: negative invalid |
+| `"+42"` | Both | Valid, result 42 |
+| `"+"` | Both | `NumberFormatException`: missing digits |
+| `""` | Both | `NumberFormatException` |
+| `null` with `String` overload | Both | `NumberFormatException` per contract |
+| `" 42 "` | Both | `NumberFormatException` unless normalized |
+| `"0xFF"` with radix 16 | Both | `NumberFormatException`: prefix unrecognized |
+| `"1_000"` with radix 10 | Both | `NumberFormatException` |
+| `"10"` with radix 1 | Both | `NumberFormatException`: radix outside [2,36] |
 
-### 7.1. Chuẩn hóa whitespace phải có chủ đích
+### 7.1. Whitespace normalization must be intentional
 
-`parseUnsignedInt(" 42 ")` không tự trim; nếu format của input cho phép khoảng trắng đầu/cuối, có thể dùng `trim()` trước khi parse:
+`parseUnsignedInt(" 42 ")` does not trim automatically; if the input format allows leading/trailing whitespace, call `trim()` before parsing:
 
 ```java
 String input = " 42 ";
 int value = Integer.parseUnsignedInt(input.trim()); // 42
 ```
 
-`String.trim()` có từ Java 8. `String.strip()` được thêm trong Java 11 nên **không dùng trong code yêu cầu Java 8**. Không tự trim nếu input là một trường giao thức yêu cầu byte-for-byte canonical format: khoảng trắng có thể là lỗi cần được báo.
+`String.trim()` has existed since Java 8. `String.strip()` was added in Java 11, so **do not use it in code requiring Java 8**. Do not trim if the input is a protocol field requiring a byte-for-byte canonical format: whitespace may be an error that must be rejected.
 
-### 7.2. Dấu `+` có thể hợp lệ về cú pháp nhưng không hợp lệ theo domain
+### 7.2. `+` may be syntactically valid yet domain-invalid
 
-API cho phép `"+42"`, song một giao thức API có thể yêu cầu chuỗi canonical `"42"`, không có `+`, không có leading zeros, chỉ ASCII digits. Khi đó cần **domain validation** trước parse:
+The API allows `"+42"`, whereas an API protocol might require canonical `"42"` with no `+`, no leading zeros, and ASCII digits only. In that case, apply **domain validation** before parsing:
 
 ```java
 static int parseCanonicalUint32(String s) {
@@ -341,11 +341,11 @@ static int parseCanonicalUint32(String s) {
 }
 ```
 
-Đây là **method snippet Java 8**. Regex này cố ý chỉ nhận **ASCII decimal** và cấm số 0 đầu/dấu `+`; đó là **quy tắc ứng dụng**, không phải ràng buộc của `Integer.parseUnsignedInt`. Parser sau đó vẫn kiểm tra **range 32-bit**. Với dữ liệu từ người dùng không đáng tin, cũng nên giới hạn độ dài chuỗi trước khi validate để tránh đầu vào quá lớn.
+This is a **Java 8 method snippet**. The regex intentionally accepts **ASCII decimal** only and forbids leading zeros and `+`; that is an **application rule**, not a constraint of `Integer.parseUnsignedInt`. The parser still checks the **32-bit range** afterward. For untrusted user input, also limit string length before validating to avoid oversized inputs.
 
-### 7.3. Không dựa vào message của exception
+### 7.3. Do not rely on exception message text
 
-Hãy catch theo **loại lỗi**, hoặc trả lỗi domain như `INVALID_UNSIGNED_INT`, `OUT_OF_RANGE` theo chính sách validate riêng. Không assert chính xác `NumberFormatException.getMessage()` trong unit test vì wording có thể thay đổi giữa các phiên bản JDK.
+Catch by **exception type**, or map to domain error codes such as `INVALID_UNSIGNED_INT` or `OUT_OF_RANGE` per your validation policy. Do not assert exact `NumberFormatException.getMessage()` strings in unit tests because wording can change across JDK versions.
 
 ```java
 try {
@@ -356,11 +356,11 @@ try {
 }
 ```
 
-Đây là snippet kiến trúc; `untrustedText`, `consumeUnsignedBits` và `reportInvalidUnsignedInput` do ứng dụng định nghĩa. Không in raw input chứa dữ liệu nhạy cảm lên log chỉ vì parse thất bại.
+This is an architectural snippet; `untrustedText`, `consumeUnsignedBits`, and `reportInvalidUnsignedInput` are application-defined. Do not log raw input containing sensitive data just because parsing failed.
 
-## 8. Từ uint32 bits sang `long` dương: `Integer.toUnsignedLong`
+## 8. From `uint32` bits to positive `long`: `Integer.toUnsignedLong`
 
-Với 32 bit, Java 8 có một cách **chuyển thành giá trị toán học dương** mà vẫn chỉ dùng kiểu primitive: `Integer.toUnsignedLong(int)`.
+For 32 bits, Java 8 has a way to **convert to a positive mathematical value** using primitives only: `Integer.toUnsignedLong(int)`.
 
 ```java
 int bits = Integer.parseUnsignedInt("4294967295");
@@ -370,17 +370,17 @@ System.out.println(bits);          // -1
 System.out.println(unsignedValue); // 4294967295
 ```
 
-Vì miền uint32 tối đa `2³² − 1` **nhỏ hơn** `Long.MAX_VALUE`, mọi uint32 có thể được giữ dưới dạng `long` dương chính xác.
+Because the `uint32` maximum `2³² − 1` is **less than** `Long.MAX_VALUE`, every `uint32` can be held accurately as a positive `long`.
 
-Tương đương về bit:
+Bit-level equivalent:
 
 ```java
 long unsignedValue = bits & 0xffff_ffffL;
 ```
 
-`0xffff_ffffL` là **literal 64-bit kiểu long**, vì vậy phép AND giữ 32 bit thấp và cho kết quả dương. Tuy nhiên, `Integer.toUnsignedLong(bits)` rõ ngữ nghĩa và dễ đọc hơn khi mục tiêu đúng là chuyển uint32 sang long.
+`0xffff_ffffL` is a **64-bit `long` literal**, so the bitwise AND keeps the lower 32 bits and yields a positive result. However, `Integer.toUnsignedLong(bits)` conveys intent more clearly and is easier to read when converting `uint32` to `long`.
 
-### 8.1. Tránh cast có dấu
+### 8.1. Avoid signed casting
 
 ```java
 int bits = Integer.parseUnsignedInt("4294967295");
@@ -389,11 +389,11 @@ long signedWidening = (long) bits;           // -1
 long unsignedWidening = Integer.toUnsignedLong(bits); // 4294967295
 ```
 
-Cast `(long) bits` thực hiện **sign extension** từ `int` sang `long`, nên tạo số âm. `Integer.toUnsignedLong` thực hiện mở rộng theo cách hiểu không dấu. Đây là bẫy phổ biến khi đọc trường uint32 rồi cộng/trừ với một `long` khác.
+The cast `(long) bits` performs **sign extension** from `int` to `long`, producing a negative number. `Integer.toUnsignedLong` widens under unsigned interpretation. This is a common trap when reading a `uint32` field and adding/subtracting with another `long`.
 
-### 8.2. Khi tính toán uint32 có thể vượt 32 bit
+### 8.2. When `uint32` arithmetic can exceed 32 bits
 
-Ví dụ cộng hai uint32 lớn nhất cần miền tới gần `2³³`, nên dùng `long`:
+For example, adding the two largest `uint32` values needs a range up to nearly `2³³`, so use `long`:
 
 ```java
 int aBits = Integer.parseUnsignedInt("4294967295");
@@ -404,13 +404,13 @@ long sum = Integer.toUnsignedLong(aBits)
 // sum = 8589934590
 ```
 
-Dùng `int sumBits = aBits + bBits;` sẽ giữ **32 bit thấp** sau overflow theo ngữ nghĩa Java; có thể đúng cho một số thuật toán **modulo 2³²**, nhưng **không** phải phép cộng toán học với kết quả không giới hạn.
+Writing `int sumBits = aBits + bBits;` keeps only the **lower 32 bits** after overflow per Java semantics; that may suit certain **modulo 2³²** algorithms, but it is **not** unbounded mathematical addition.
 
-## 9. Uint64 muốn có số dương thực: `BigInteger`
+## 9. When `uint64` needs a true positive number: `BigInteger`
 
-Với uint64, **không có primitive Java 8 nào biểu diễn dương hết miền 0…2⁶⁴ − 1**. Nếu cần số học toán học dương, lựa chọn chuẩn là `java.math.BigInteger`.
+For `uint64`, **no Java 8 primitive represents the full range `0…2⁶⁴ − 1` as positive**. When true positive mathematical arithmetic is required, the standard choice is `java.math.BigInteger`.
 
-### 9.1. Từ một `long` chứa unsigned bits sang BigInteger
+### 9.1. From a `long` holding unsigned bits to `BigInteger`
 
 ```java
 long bits = Long.parseUnsignedLong("18446744073709551615");
@@ -422,19 +422,19 @@ BigInteger max = BigInteger.ONE.shiftLeft(64)
 boolean equal = exact.equals(max); // true
 ```
 
-`Long.toUnsignedString` xuất **chuỗi decimal không dấu**; `new BigInteger(text)` nhận chuỗi decimal đó và có thể giữ số dương vượt `Long.MAX_VALUE`.
+`Long.toUnsignedString` outputs an **unsigned decimal string**; `new BigInteger(text)` parses that decimal string and holds positive numbers beyond `Long.MAX_VALUE`.
 
-**Đừng viết:**
+**Do not write:**
 
 ```java
 long bits = -1L;
 BigInteger wrong = BigInteger.valueOf(bits);
-// wrong là -1, KHÔNG phải 18446744073709551615.
+// wrong is -1, NOT 18446744073709551615.
 ```
 
-### 9.2. Đổi BigInteger trong miền uint64 thành long bits
+### 9.2. Converting a `BigInteger` in `uint64` range to `long` bits
 
-Khi một BigInteger hợp lệ ở miền `[0, 2⁶⁴−1]` cần đóng gói thành bit-pattern long:
+When a valid `BigInteger` in `[0, 2⁶⁴−1]` must be packed into a `long` bit-pattern:
 
 ```java
 static long toUnsignedLongBits(BigInteger value) {
@@ -445,27 +445,27 @@ static long toUnsignedLongBits(BigInteger value) {
 }
 ```
 
-Đây là **method snippet** cần `BigInteger`. Kiểm tra `signum` và `bitLength` bảo đảm giá trị thuộc miền; `longValue()` sau đó cố ý giữ **64 bit thấp**, kể cả khi kết quả signed là âm. **Không** gọi `longValueExact()` cho các uint64 lớn hơn `Long.MAX_VALUE`: method đó kiểm tra miền **signed long**, nên có thể ném `ArithmeticException` cho một uint64 hợp lệ.
+This is a **method snippet** requiring `BigInteger`. Checking `signum` and `bitLength` ensures the value is in range; `longValue()` then intentionally keeps the **lower 64 bits**, even if the signed result is negative. **Do not** call `longValueExact()` for `uint64` values above `Long.MAX_VALUE`: that method checks the **signed `long`** range and throws `ArithmeticException` on valid `uint64` values.
 
-### 9.3. BigInteger không tự giới hạn uint64
+### 9.3. `BigInteger` does not automatically enforce `uint64` bounds
 
-`new BigInteger("18446744073709551616")` vẫn là BigInteger hợp lệ, vì kiểu này hỗ trợ độ lớn tùy ý. Nếu cần miền uint64, phải **tự validate** `signum/bitLength` hoặc dùng `Long.parseUnsignedLong` để bắt overflow ngay từ chuỗi.
+`new BigInteger("18446744073709551616")` is still a valid `BigInteger`, since the type supports arbitrary magnitude. If the `uint64` range must be enforced, **validate `signum`/`bitLength` explicitly** or use `Long.parseUnsignedLong` to catch overflow directly from the string.
 
-BigInteger phù hợp khi: cần cộng/trừ/nhân/chia dương vượt signed range, lưu giá trị thập phân lớn hoặc kiểm tra giới hạn của một payload. Nếu chỉ truyền lại một ID uint64 **nguyên bit**, lưu `long` bits và format bằng `Long.toUnsignedString` thường gọn và ít cấp phát hơn.
+`BigInteger` fits when you need positive addition/subtraction/multiplication/division beyond signed range, storing huge decimals, or validating payload bounds. If you only forward a `uint64` ID **bit-for-bit**, storing `long` bits and formatting with `Long.toUnsignedString` is usually more compact and allocates less.
 
-## 10. So sánh không dấu: `compareUnsigned`
+## 10. Unsigned comparison: `compareUnsigned`
 
-Sau khi parse, cú pháp toán tử so sánh Java vẫn dùng **signed interpretation**:
+Even after parsing, Java's comparison operators still use **signed interpretation**:
 
 ```java
 int maxBits = Integer.parseUnsignedInt("4294967295");
-boolean signedLess = maxBits < 1; // true vì maxBits == -1
+boolean signedLess = maxBits < 1; // true because maxBits == -1
 
 boolean unsignedGreater =
     Integer.compareUnsigned(maxBits, 1) > 0; // true
 ```
 
-Một uint32 `4,294,967,295` rõ ràng **lớn hơn 1** theo toán học; `Integer.compareUnsigned` mới trả kết quả phù hợp miền không dấu. `Long.compareUnsigned` làm điều tương tự cho uint64:
+A `uint32` of `4,294,967,295` is clearly **greater than 1** mathematically; only `Integer.compareUnsigned` returns the result matching the unsigned domain. `Long.compareUnsigned` does the same for `uint64`:
 
 ```java
 long maxBits = Long.parseUnsignedLong("18446744073709551615");
@@ -473,34 +473,34 @@ boolean largerUnsigned =
     Long.compareUnsigned(maxBits, 1L) > 0; // true
 ```
 
-Cả hai phương thức có từ Java 8. Những lỗi dễ gặp:
+Both methods have existed since Java 8. Common mistakes:
 
-- Sắp xếp `List<Integer>` chứa uint32 bits bằng `Comparator.naturalOrder()` sẽ dùng signed order, đưa những giá trị có bit dấu 1 về phía trước giá trị dương.
-- Dùng `Math.max`/`Math.min` trên hai `long` unsigned bits có thể trả sai kết quả theo miền uint64.
-- Dùng điều kiện `if (bits < 0) throw...` sẽ loại bỏ một nửa miền unsigned hợp lệ.
-- Tham chiếu `Integer::compareUnsigned`/`Long::compareUnsigned` phù hợp khi sắp thứ tự các bit-pattern theo unsigned.
+- Sorting a `List<Integer>` of `uint32` bits with `Comparator.naturalOrder()` uses signed order, placing values with sign bit 1 ahead of positive values.
+- Using `Math.max`/`Math.min` on two `long` unsigned bits can return the wrong element for `uint64`.
+- Writing `if (bits < 0) throw...` rejects half of the valid unsigned range.
+- Method references `Integer::compareUnsigned`/`Long::compareUnsigned` work cleanly when sorting bit-patterns in unsigned order.
 
-Ví dụ sắp xếp:
+Sorting example:
 
 ```java
 List<Integer> values = Arrays.asList(1, -1, 0);
 values.sort(Integer::compareUnsigned);
-// Theo unsigned: [0, 1, -1]
-// vì -1 có nghĩa 4294967295 ở phép so sánh này.
+// Unsigned order: [0, 1, -1]
+// because -1 represents 4294967295 in this comparison.
 ```
 
-Đây là snippet cần `Arrays`, `List`; danh sách vẫn chứa `int` có dấu, chỉ **comparator** được đổi.
+This snippet requires `Arrays` and `List`; the list still holds signed `int`s, only the **comparator** changed.
 
-## 11. Chia và lấy dư không dấu
+## 11. Unsigned division and remainder
 
-Java 8 còn có:
+Java 8 also includes:
 
 - `Integer.divideUnsigned(int dividend, int divisor)`
 - `Integer.remainderUnsigned(int dividend, int divisor)`
 - `Long.divideUnsigned(long dividend, long divisor)`
 - `Long.remainderUnsigned(long dividend, long divisor)`
 
-Không dùng toán tử `/` hay `%` mặc định nếu phép toán phải hiểu hai operand theo unsigned và ít nhất một operand có bit dấu bằng 1.
+Do not use plain `/` or `%` if both operands must be interpreted as unsigned and either can have its sign bit set to 1.
 
 ```java
 long unsignedMaxBits = Long.parseUnsignedLong("18446744073709551615");
@@ -514,17 +514,17 @@ System.out.println(Long.toUnsignedString(remainder));
 // 5
 ```
 
-Nếu divisor bằng 0 thì vẫn có `ArithmeticException` như quy tắc chia số nguyên. Nếu quotient mang bit dấu 1, format bằng `toUnsignedString` để xem kết quả đúng theo miền không dấu.
+If the divisor is 0, `ArithmeticException` is still thrown per integer division rules. If the quotient has sign bit 1, format it with `toUnsignedString` to view the correct unsigned value.
 
-### 11.1. Modulo và tràn số
+### 11.1. Modulo and overflow
 
-Phép cộng, trừ và nhân trên `int`/`long` trong Java giữ các bit thấp theo modulo `2³²`/`2⁶⁴` ở mức bit-pattern (không phải cảnh báo overflow). Trong thuật toán hashing, checksum hoặc bộ đếm modulo đây có thể là mục tiêu. Nhưng nếu yêu cầu **không được tràn** theo số học toán học, phải kiểm tra overflow và/hoặc dùng `long`/`BigInteger` tương ứng.
+Addition, subtraction, and multiplication on `int`/`long` in Java retain the lower bits modulo `2³²`/`2⁶⁴` at the bit-pattern level (without overflow alerts). In hashing, checksums, or modular counters, this may be intentional. However, if mathematical **no-overflow** semantics are required, check for overflow and/or use `long`/`BigInteger` accordingly.
 
-`Math.addExact`/`multiplyExact` kiểm tra overflow trong **miền signed**, không phải bộ kiểm tra uint32/uint64 overflow. Đừng dùng chúng làm validator unsigned khi chưa phân tích biên và miền.
+`Math.addExact`/`multiplyExact` check overflow in the **signed range**, not as `uint32`/`uint64` overflow validators. Do not use them as unsigned validators without analyzing boundaries and ranges.
 
-### 11.2. Dịch bit phải: `>>` so với `>>>`
+### 11.2. Right bit shift: `>>` vs. `>>>`
 
-`>>` dịch phải **giữ dấu**; `>>>` dịch phải và chèn các bit 0 phía trái. Với dữ liệu được hiểu unsigned, `>>>` có thể cần cho thao tác bit-level:
+`>>` is **signed** (arithmetic) right shift; `>>>` shifts right and inserts 0 bits on the left. For data interpreted as unsigned, `>>>` may be needed for bit-level manipulation:
 
 ```java
 int allOnes = -1;
@@ -532,11 +532,11 @@ int signedShift = allOnes >> 1;   // -1
 int logicalShift = allOnes >>> 1; // 2147483647
 ```
 
-Đây không phải phương thức parse/format, nhưng là ví dụ cho việc **các toán tử Java vẫn có ngữ nghĩa riêng** sau khi bạn parse một chuỗi unsigned.
+This is not a parse/format method, but illustrates that **Java operators retain their own semantics** even after you parse an unsigned string.
 
-## 12. Round-trip: parse rồi format có mất dữ liệu không?
+## 12. Round-trip: does parsing then formatting lose data?
 
-Một thuộc tính quan trọng là **bảo toàn mẫu bit** khi dùng cùng kiểu và cơ số hợp lệ:
+An important property is **bit-pattern preservation** when using the same width and a valid radix:
 
 ```java
 int original32 = Integer.parseUnsignedInt("4294967295");
@@ -550,27 +550,27 @@ long decoded64 = Long.parseUnsignedLong(encoded64);
 boolean same64 = original64 == decoded64; // true
 ```
 
-Việc `original32 == -1` và `original64 == -1L` không làm mất dữ liệu. Tất cả các bit đã được giữ và chuỗi định dạng unsigned có thể tái tạo lại cùng bit-pattern.
+Having `original32 == -1` and `original64 == -1L` loses no data. All bits are preserved and the unsigned formatted string reproduces the exact same bit-pattern.
 
-### 12.1. Round-trip không bảo toàn nguyên văn input text
+### 12.1. Round-trip does not preserve verbatim input text
 
-`toUnsignedString` tạo biểu diễn **chuẩn hóa tối giản**, nên không lưu lại:
+`toUnsignedString` produces a **minimal canonical representation**, so it does not retain:
 
-- Dấu `+` ban đầu.
+- Leading `+` sign.
 - Leading zeros.
-- Chữ hex in hoa.
-- Ký tự phân cách tùy biến đã được xử lý ở lớp input.
-- Prefix `0x` hay `0b` do ứng dụng đã cắt bỏ.
+- Uppercase hex letters.
+- Custom separator characters handled at the input layer.
+- `0x` or `0b` prefixes stripped by the application.
 
 ```java
 int bits = Integer.parseUnsignedInt("0000", 16);
 String canonical = Integer.toUnsignedString(bits, 16);
-// canonical == "0", không phải "0000".
+// canonical == "0", not "0000".
 ```
 
-Nếu cần bảo tồn chuỗi gốc vì tính pháp lý, chữ ký điện tử hoặc giao thức giao tiếp, phải giữ **text nguyên văn** hoặc canonicalization contract riêng, không chỉ giữ bit-pattern.
+If preserving the original text is required for legal compliance, digital signatures, or transport protocols, keep the **verbatim text** or define an explicit canonicalization contract rather than keeping only the bit-pattern.
 
-### 12.2. Round-trip giữa các radix
+### 12.2. Round-trip across radices
 
 ```java
 long bits = Long.parseUnsignedLong("ffffffffffffffff", 16);
@@ -581,57 +581,57 @@ System.out.println(dec);          // 18446744073709551615
 System.out.println(bin.length()); // 64
 ```
 
-Cùng một bit-pattern có thể được biểu diễn bằng decimal, hex hoặc binary. Khi parse một chuỗi ở radix 16 rồi xuất ở radix 10, **giá trị toán học unsigned** không đổi.
+The same bit-pattern can be formatted in decimal, hex, or binary. Parsing a string in radix 16 and outputting in radix 10 leaves the **unsigned mathematical value** unchanged.
 
-## 13. Những API tương tự dễ nhầm
+## 13. Similar APIs easily confused
 
-| API | Có từ Java 8? | Cách hiểu input/output |
+| API | Since Java 8? | Input/output interpretation |
 | --- | --- | --- |
-| `Integer.parseInt(String)` | Có từ trước | Chuỗi số **signed int** |
-| `Integer.parseUnsignedInt(String[,radix])` | Có | Chuỗi uint32 → int bits |
-| `Integer.toString(int)` | Có từ trước | int bits được in theo **signed** |
-| `Integer.toUnsignedString(int[,radix])` | Có | int bits được in theo **unsigned** |
-| `Integer.toUnsignedLong(int)` | Có | uint32 bits → long dương chính xác |
-| `Integer.compareUnsigned` | Có | So sánh int bits theo uint32 |
-| `Integer.divideUnsigned/remainderUnsigned` | Có | Chia/lấy dư theo uint32 |
-| `Long.parseLong(String)` | Có từ trước | Chuỗi số **signed long** |
-| `Long.parseUnsignedLong(String[,radix])` | Có | Chuỗi uint64 → long bits |
-| `Long.toString(long)` | Có từ trước | long bits được in theo **signed** |
-| `Long.toUnsignedString(long[,radix])` | Có | long bits được in theo **unsigned** |
-| `Long.compareUnsigned` | Có | So sánh theo uint64 |
-| `Long.divideUnsigned/remainderUnsigned` | Có | Chia/lấy dư theo uint64 |
-| `Integer.parseUnsignedInt(CharSequence,start,end,radix)` | **Java 9+** | Đọc một đoạn CharSequence, không dùng khi build Java 8 |
-| `Long.parseUnsignedLong(CharSequence,start,end,radix)` | **Java 9+** | Tương tự, không dùng khi build Java 8 |
+| `Integer.parseInt(String)` | Prior | **Signed `int`** number string |
+| `Integer.parseUnsignedInt(String[,radix])` | Yes | `uint32` string → `int` bits |
+| `Integer.toString(int)` | Prior | `int` bits formatted as **signed** |
+| `Integer.toUnsignedString(int[,radix])` | Yes | `int` bits formatted as **unsigned** |
+| `Integer.toUnsignedLong(int)` | Yes | `uint32` bits → exact positive `long` |
+| `Integer.compareUnsigned` | Yes | Compares `int` bits as `uint32` |
+| `Integer.divideUnsigned/remainderUnsigned` | Yes | Divides/remainder as `uint32` |
+| `Long.parseLong(String)` | Prior | **Signed `long`** number string |
+| `Long.parseUnsignedLong(String[,radix])` | Yes | `uint64` string → `long` bits |
+| `Long.toString(long)` | Prior | `long` bits formatted as **signed** |
+| `Long.toUnsignedString(long[,radix])` | Yes | `long` bits formatted as **unsigned** |
+| `Long.compareUnsigned` | Yes | Compares as `uint64` |
+| `Long.divideUnsigned/remainderUnsigned` | Yes | Divides/remainder as `uint64` |
+| `Integer.parseUnsignedInt(CharSequence,start,end,radix)` | **Java 9+** | Parses a `CharSequence` slice; unavailable in Java 8 builds |
+| `Long.parseUnsignedLong(CharSequence,start,end,radix)` | **Java 9+** | Same; unavailable in Java 8 builds |
 
-**Special Note:** Các API ở cột Java 8 đều vẫn được duy trì. Hai overload `CharSequence` là API hiện hành **được thêm ở Java 9**, nên chỉ đề cập để người học tránh nhầm khi đọc Javadoc hiện đại; chương trình runnable của bài chỉ dùng API từ Java 8.
+**Special Note:** All APIs in the Java 8 column remain maintained. The two `CharSequence` overloads are current APIs **added in Java 9** and are noted here so learners do not get confused when reading modern Javadoc; the runnable program in this lesson uses only Java 8 APIs.
 
-### 13.1. `Integer.toHexString` và `Long.toHexString`
+### 13.1. `Integer.toHexString` and `Long.toHexString`
 
-Hai hàm này cũng in các bit theo hướng unsigned ở **radix 16**. Trong nhiều trường hợp, `Integer.toHexString(bits)` tương đương `Integer.toUnsignedString(bits,16)` và `Long.toHexString(bits)` tương đương `Long.toUnsignedString(bits,16)` về text.
+These two methods also print bits as unsigned in **radix 16**. In many cases, `Integer.toHexString(bits)` produces the same text as `Integer.toUnsignedString(bits,16)` and `Long.toHexString(bits)` matches `Long.toUnsignedString(bits,16)`.
 
-Chọn `toUnsignedString(bits, radix)` khi muốn một interface tổng quát cho cơ số 2,8,10,16,36; chọn `toHexString` khi ý định luôn chỉ là hex.
+Choose `toUnsignedString(bits, radix)` when you want a uniform interface across bases 2, 8, 10, 16, and 36; choose `toHexString` when the intent is always strictly hex.
 
-### 13.2. `Integer.decode`, `Long.decode` không thay thế `parseUnsigned`
+### 13.2. `Integer.decode` and `Long.decode` do not replace `parseUnsigned`
 
-`Integer.decode("0xff")` có thể hỗ trợ prefix theo contract của `decode`, nhưng kết quả vẫn bị giới hạn bởi **miền signed** của `int`. Nó không phải phương thức đọc toàn bộ uint32.
+`Integer.decode("0xff")` supports prefixes per `decode`'s contract, yet its result is still bounded by the **signed** `int` range. It cannot read the full `uint32` range.
 
-Tương tự `Long.decode` không tự hỗ trợ toàn bộ miền uint64 không dấu. Nếu input có prefix và cần uint64, hãy parse prefix có chủ đích rồi dùng `Long.parseUnsignedLong(digits,radix)`.
+Likewise, `Long.decode` does not support the full unsigned `uint64` range. If inputs carry a prefix and require `uint64`, strip/validate the prefix explicitly and call `Long.parseUnsignedLong(digits,radix)`.
 
-## 14. Chương trình Java 8 chạy được: biên, cơ số, lỗi và round-trip
+## 14. Runnable Java 8 program: boundaries, radices, errors, and round-trip
 
-Ví dụ sau chủ động **không dựa vào tài nguyên ngoài, locale, ngày giờ hay thread scheduling**, để toàn bộ stdout ổn định. Nó kiểm thử:
+The following example intentionally **avoids external resources, locale, date/time, or thread scheduling** so all stdout is deterministic. It tests:
 
-1. Mẫu bit uint32 tối đa và ngưỡng `2³¹`.
-2. Mẫu bit uint64 tối đa và ngưỡng `2⁶³`.
-3. Chuyển sang decimal, hex, binary, octal.
-4. Phân biệt signed/unsigned comparisons.
-5. Round-trip parse/format.
-6. Chuyển uint32 sang long dương và uint64 sang BigInteger.
-7. Chia/lấy dư theo unsigned.
-8. Những input không hợp lệ: overflow, dấu âm, prefix hex, underscore, whitespace, ký tự sai cơ số và invalid radix.
-9. Chuẩn hóa text hex có leading zeros/chữ hoa/chữ thường.
+1. Maximum `uint32` bit pattern and the `2³¹` threshold.
+2. Maximum `uint64` bit pattern and the `2⁶³` threshold.
+3. Conversion to decimal, hex, binary, and octal.
+4. Distinguishing signed vs. unsigned comparisons.
+5. Parse/format round-trip.
+6. Converting `uint32` to positive `long` and `uint64` to `BigInteger`.
+7. Unsigned division and remainder.
+8. Invalid inputs: overflow, minus sign, hex prefix, underscore, whitespace, invalid radix digit, and invalid radix.
+9. Normalization of hex text with leading zeros and casing.
 
-Tạo file **UnsignedParsingDemo.java**:
+Create **`UnsignedParsingDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -736,14 +736,14 @@ public class UnsignedParsingDemo {
 }
 ```
 
-Biên dịch với JDK hiện đại nhưng giới hạn Java 8 APIs:
+Compile with a modern JDK while restricting to Java 8 APIs:
 
 ```bash
 javac --release 8 -encoding UTF-8 UnsignedParsingDemo.java
 java UnsignedParsingDemo
 ```
 
-Trên **chính JDK 8**, dùng `javac -encoding UTF-8 UnsignedParsingDemo.java` (cờ `--release` được thêm sau Java 8). **Stdout đúng, đã kiểm thử:**
+On **JDK 8 itself**, run `javac -encoding UTF-8 UnsignedParsingDemo.java` (`--release` was added after Java 8). **Exact, tested stdout:**
 
 ```text
 uint32 signed bits: -1
@@ -788,27 +788,27 @@ hex normalized ff: ff
 hex normalized 80000000: 80000000
 ```
 
-### 14.1. Giải thích kết quả theo nhóm
+### 14.1. Output explanation by group
 
-- **12 dòng uint32 đầu:** `"4294967295"` là uint32 lớn nhất; `int` lưu tất cả bit 1 nên in signed là `-1`, còn `toUnsignedString`/`toUnsignedLong` đều hiển thị đúng số dương. `2147483648` là ranh giới làm bit dấu = 1; các phép so sánh signed và unsigned đưa kết quả trái ngược khi so với 1.
-- **Các dòng uint64:** `"18446744073709551615"` tạo `long` bits `-1L`. Hex 16 chữ `f` và binary dài 64 bit. Ngưỡng `9223372036854775808` in signed thành `Long.MIN_VALUE`.
-- **Round-trip:** parse/format không mất bit, dù biến signed có thể âm.
-- **BigInteger:** biểu diễn toán học dương của uint64 max bằng `2⁶⁴ − 1`, không nhầm với `BigInteger.valueOf(-1L)`.
-- **Chia unsigned:** khi chia uint64 max cho 10, thương là `1844674407370955161` và dư 5. Toán tử `/` thông thường trên `long -1L` sẽ không cho kết quả ấy.
-- **Mười dòng input invalid:** parser trả `NumberFormatException`, test kiểm tra **loại exception**, không phụ thuộc message. Dấu `-` không được phép; prefix/underscore/space không được parser tự xử lý.
-- **Các dòng canonical hex:** `0000` được format lại thành `0`; những chuỗi còn lại được chuẩn hóa bỏ số 0 không cần thiết. Việc format không giữ nguyên text đầu vào.
+- **First 12 `uint32` lines:** `"4294967295"` is the largest `uint32`; `int` stores all 1 bits so signed printing shows `-1`, while `toUnsignedString`/`toUnsignedLong` both display the positive number. `2147483648` is the boundary setting sign bit = 1; signed and unsigned comparisons produce opposite outcomes relative to 1.
+- **`uint64` lines:** `"18446744073709551615"` yields `long` bits `-1L`. Hex has 16 `f` digits and binary is 64 bits wide. Threshold `9223372036854775808` prints signed as `Long.MIN_VALUE`.
+- **Round-trip:** parse/format loses no bits, even when the signed value appears negative.
+- **BigInteger:** the positive mathematical representation of `uint64` max equals `2⁶⁴ − 1`, not to be confused with `BigInteger.valueOf(-1L)`.
+- **Unsigned division:** dividing `uint64` max by 10 gives quotient `1844674407370955161` and remainder `5`. Plain `/` on `long -1L` would not produce that result.
+- **Ten invalid-input lines:** the parser throws `NumberFormatException`; the test checks **exception type** without relying on message text. `-` is disallowed; prefixes/underscores/spaces are not handled automatically by the parser.
+- **Canonical hex lines:** `0000` formats back to `0`; the other strings normalize away unnecessary leading zeros. Formatting does not preserve the original input text.
 
-### 14.2. Vì sao không test giá trị bit lớn bằng `int` hoặc `long` literal dương?
+### 14.2. Why not test high-bit values using positive `int` or `long` literals?
 
-Java source literal `4294967295` không tự trở thành `int` unsigned; viết thẳng một literal decimal int ngoài signed range có thể không compile. Dùng **chuỗi** với `parseUnsignedInt` hoặc một biểu thức bit-pattern đã biết như `-1`/`0xffff_ffff` khi giao thức cần giữ nguyên bit.
+A Java source literal `4294967295` does not automatically become an unsigned `int`; writing a decimal `int` literal outside the signed range fails to compile. Use a **string** with `parseUnsignedInt` or a known bit-pattern expression like `-1`/`0xffff_ffff` when the protocol needs exact bit preservation.
 
-Tương tự, `18446744073709551615L` không phải literal `long` decimal dương hợp lệ. Dùng `Long.parseUnsignedLong("18446744073709551615")`, `-1L` cho all-ones bits, hoặc BigInteger tùy ngữ nghĩa.
+Likewise, `18446744073709551615L` is not a valid positive decimal `long` literal. Use `Long.parseUnsignedLong("18446744073709551615")`, `-1L` for all-ones bits, or `BigInteger` depending on semantics.
 
-## 15. Tích hợp thực tế với file nhị phân, JSON, database và API
+## 15. Practical integration with binary files, JSON, databases, and APIs
 
-### 15.1. ByteBuffer đọc raw 32/64-bit không quyết định sign business
+### 15.1. `ByteBuffer` reads raw 32/64-bit values without deciding business signedness
 
-Nếu giao thức nhị phân có trường uint32/uint64, một API như `ByteBuffer.getInt()`/`getLong()` có thể trả `int`/`long` với bit-pattern đúng. Khi chuyển sang decimal text, dùng `Integer.toUnsignedString`/`Long.toUnsignedString`; khi so sánh, dùng `compareUnsigned`.
+If a binary protocol has `uint32`/`uint64` fields, an API like `ByteBuffer.getInt()`/`getLong()` returns `int`/`long` with the right bit-pattern. When formatting as decimal text, use `Integer.toUnsignedString`/`Long.toUnsignedString`; when comparing, use `compareUnsigned`.
 
 ```java
 int rawUint32Bits = buffer.getInt();
@@ -816,13 +816,13 @@ String displayed = Integer.toUnsignedString(rawUint32Bits);
 long positive32 = Integer.toUnsignedLong(rawUint32Bits);
 ```
 
-Đây là snippet, cần `ByteBuffer buffer` được ứng dụng cung cấp và import `java.nio.ByteBuffer`. Cần chú ý **byte order** (big-endian/little-endian), offset, bounds và encoding theo đặc tả giao thức; unsigned formatting **không sửa lỗi sai endian**.
+This is a snippet requiring an application-supplied `ByteBuffer buffer` and `import java.nio.ByteBuffer`. Pay attention to **byte order** (big-endian/little-endian), offset, bounds, and encoding per the protocol spec; unsigned formatting **cannot fix wrong endianness**.
 
-### 15.2. JSON number với uint64 có thể mất độ chính xác ở hệ khác
+### 15.2. JSON numbers for `uint64` can lose precision in other systems
 
-Một backend Java có thể nhận/trả uint64 tối đa bằng decimal string, nhưng nếu gửi JSON number cho một client JavaScript sử dụng kiểu `Number` IEEE-754, các số nguyên lớn hơn `2⁵³ − 1` có thể **không được biểu diễn chính xác**.
+A Java backend can accept/return `uint64` max as a decimal string, but if it sends a JSON number to a JavaScript client using IEEE-754 `Number`, integers larger than `2⁵³ − 1` may **not be represented accurately**.
 
-Với identifier uint64 yêu cầu bảo toàn tuyệt đối, thường nên dùng **chuỗi decimal** trong JSON cùng schema rõ, hoặc một giao thức có hỗ trợ số nguyên 64-bit nguyên bản và client xử lý đúng.
+For `uint64` identifiers requiring exact preservation, prefer a **decimal string** in JSON with an explicit schema, or a protocol natively supporting 64-bit integers with a client that handles them properly.
 
 ```json
 {
@@ -830,50 +830,50 @@ Với identifier uint64 yêu cầu bảo toàn tuyệt đối, thường nên d�
 }
 ```
 
-Ví dụ trên dùng một **string** để tránh chuyển qua floating-point của client. Không tuyên bố mọi hệ thống JSON number đều mất chính xác: điều đó phụ thuộc parser/kiểu số của từng client. Nhưng với JavaScript `Number` mặc định, rủi ro là có thật.
+The example uses a **string** to avoid passing through client floating-point parsing. Do not claim every JSON number parser loses precision: that depends on the client's parser and numeric type. With default JavaScript `Number`, however, the risk is real.
 
-### 15.3. Signed BIGINT trong database không tự là uint64
+### 15.3. Signed `BIGINT` in databases is not automatically `uint64`
 
-Một cột SQL `BIGINT` thường biểu diễn signed 64-bit; nếu muốn lưu `18446744073709551615` dưới dạng **số dương**, bạn có thể cần `DECIMAL(20,0)`, hỗ trợ unsigned của database cụ thể hoặc lưu decimal string/bytes theo schema.
+An SQL `BIGINT` column typically represents signed 64-bit integers; to store `18446744073709551615` as a **positive number**, you may need `DECIMAL(20,0)`, database-specific unsigned support, or decimal string/byte storage per schema.
 
-Nếu lưu `long` bits `-1` trong signed BIGINT rồi truy vấn `ORDER BY`, thứ tự đó thường là **signed**, khác thứ tự uint64 mong muốn. Cần định nghĩa rõ contract storage, indexing, comparison và mapping ORM; không chỉ format đúng lúc xuất màn hình.
+If you store `long` bits `-1` in a signed `BIGINT` and run `ORDER BY`, sorting is usually **signed**, differing from the desired `uint64` order. Define storage, indexing, comparison, and ORM mapping contracts clearly rather than fixing formatting only at display time.
 
-### 15.4. Chữ ký số, token và leading zeros
+### 15.4. Digital signatures, tokens, and leading zeros
 
-Nếu một identifier hoặc token được ký theo **text nguyên văn**, chuỗi `"00042"` và `"42"` có thể mang ý nghĩa khác về byte-level dù parse ra cùng một số. `toUnsignedString` sẽ chuẩn hóa về `"42"`. Không parse rồi format lại **trước khi xác thực chữ ký** nếu chuẩn chữ ký yêu cầu bảo toàn payload gốc.
+If an identifier or token is signed over its **verbatim text**, `"00042"` and `"42"` can differ at the byte level even though they parse to the same number. `toUnsignedString` normalizes to `"42"`. Never parse and reformat **before verifying a signature** if the signature scheme requires preserving the original payload.
 
-### 15.5. Định dạng và validation phải thống nhất từ đầu tới cuối
+### 15.5. Formatting and validation must be consistent end-to-end
 
-Ở ranh giới API, hãy định nghĩa một trong các hợp đồng:
+At API boundaries, define one clear contract:
 
-1. **Unsigned decimal canonical:** ASCII `0` hoặc chữ số không có 0 đầu, không dấu cộng, giới hạn miền uint32/uint64.
-2. **Unsigned decimal lenient:** cho phép dấu `+` hoặc whitespace theo policy, sau đó chuẩn hóa.
-3. **Hex unsigned:** chỉ ký tự hex, có/không prefix và độ rộng cố định được mô tả tường minh.
-4. **Binary field:** đọc raw bytes với endian xác định, không parse text.
+1. **Canonical unsigned decimal:** ASCII `0` or digits with no leading zeros, no plus sign, bounded to `uint32`/`uint64`.
+2. **Lenient unsigned decimal:** allows `+` or whitespace per policy, then normalizes.
+3. **Unsigned hex:** hex characters only, with or without prefix and fixed width explicitly specified.
+4. **Binary field:** read raw bytes with fixed endianness, no text parsing.
 
-Đừng lẫn các hợp đồng khiến hệ thống này ghi `0xFFFFFFFF` còn hệ thống kia gọi `parseUnsignedLong("0xFFFFFFFF",16)` rồi ném exception.
+Avoid mixing contracts so that one system emits `0xFFFFFFFF` while the receiver passes `"0xFFFFFFFF"` to `parseUnsignedLong(...,16)` and throws an exception.
 
-## 16. Kiểm tra đầu vào, lỗi bảo mật và giới hạn hiệu năng
+## 16. Input validation, security pitfalls, and performance limits
 
-### 16.1. Dữ liệu không đáng tin cần có độ dài tối đa
+### 16.1. Untrusted input needs a maximum length limit
 
-Parser sẽ báo lỗi nếu số vượt miền, nhưng không có nghĩa nên chấp nhận một request string dài hàng chục megabyte rồi mới kiểm tra. Với một trường uint32/uint64, có thể đặt giới hạn ký tự theo **format đã định nghĩa**, ví dụ decimal canonical uint32 tối đa 10 chữ số, uint64 tối đa 20 chữ số.
+The parser throws if a number exceeds the range, but that does not mean you should accept a tens-of-megabytes request string before checking. For a `uint32`/`uint64` field, enforce a character limit matching the **defined format**, such as at most 10 digits for canonical decimal `uint32` and 20 digits for `uint64`.
 
-**Lưu ý:** nếu domain cho phép hàng nghìn số 0 đầu hoặc prefix `+`, giới hạn 10/20 sẽ từ chối một số chuỗi mà parser vẫn có thể hiểu. Đó là lựa chọn **validation của API**, không phải quy tắc chung của `parseUnsigned...`.
+**Note:** if the domain allows thousands of leading zeros or a `+` prefix, a 10/20-char cap will reject some strings that the parser itself could parse. That is an **API validation choice**, not a general rule of `parseUnsigned...`.
 
-### 16.2. Quy tắc Unicode của `Character.digit`
+### 16.2. Unicode rules of `Character.digit`
 
-Javadoc diễn đạt chữ số được xác định bằng `Character.digit(char, radix)`. Vì vậy, không nên khẳng định `parseUnsigned...` chỉ chấp nhận **ASCII digits** trong mọi trường hợp. Nếu giao thức an toàn yêu cầu ASCII decimal/hex, hãy **kiểm tra ASCII ở boundary** bằng regex hoặc vòng kiểm tra ký tự được phép, rồi mới parse.
+Javadoc states that digits are recognized via `Character.digit(char, radix)`. Therefore, do not claim that `parseUnsigned...` accepts **ASCII digits only** in all cases. If a security protocol requires ASCII decimal/hex, **check ASCII explicitly at the boundary** via regex or an allowed-character loop before parsing.
 
-Cũng nên kiểm tra Unicode normalization nếu input người dùng có thể chứa nhiều dạng ký tự trông giống nhau. Đừng tự “normalize tất cả” khi điều đó có thể đổi định danh hoặc chữ ký đã được xác thực.
+Also watch for Unicode normalization if user input can contain visually similar characters. Do not blindly "normalize everything" when doing so could alter an identifier or signed payload.
 
-### 16.3. Tránh tạo BigInteger khi không cần
+### 16.3. Avoid creating `BigInteger` unnecessarily
 
-Nếu chỉ cần lưu, so sánh và format **uint32/uint64 bit-pattern**, các API `parseUnsigned...`/`compareUnsigned`/`toUnsignedString` đủ gọn. `BigInteger` là công cụ đúng khi cần số học dương **vượt signed primitive range**, nhưng tạo thêm object và có chi phí chuyển đổi. Dựa vào yêu cầu tính đúng và workload thực trước khi tối ưu.
+When you only need to store, compare, and format **`uint32`/`uint64` bit-patterns**, `parseUnsigned...`/`compareUnsigned`/`toUnsignedString` are lean enough. `BigInteger` is the right tool for positive arithmetic **beyond signed primitive ranges**, yet it allocates objects and adds conversion cost. Base optimization choices on correctness requirements and real workloads.
 
-### 16.4. Kết quả parse có thể âm không phải lỗi validation
+### 16.4. A negative signed parse result is not a validation error
 
-Không viết:
+Do not write:
 
 ```java
 long bits = Long.parseUnsignedLong(input);
@@ -882,131 +882,131 @@ if (bits < 0) {
 }
 ```
 
-Đây là **anti-pattern**. Nó loại bỏ mọi uint64 lớn hơn `Long.MAX_VALUE` dù hoàn toàn hợp lệ. Muốn chặn miền tối đa nhỏ hơn uint64, hãy dùng `Long.compareUnsigned(bits,limitBits)` hoặc `BigInteger` theo chính sách.
+This is an **anti-pattern**. It rejects every valid `uint64` above `Long.MAX_VALUE`. To cap a maximum below `uint64` max, use `Long.compareUnsigned(bits,limitBits)` or `BigInteger` per policy.
 
-## 17. Những lỗi hay gặp và cách sửa
+## 17. Common pitfalls and fixes
 
-1. **Coi giá trị `-1` sau parse là thất bại.** Sai: nó có thể là bit-pattern của uint32/uint64 tối đa. **Sửa:** dùng `toUnsignedString` hoặc phép so sánh không dấu.
-2. **Dùng `Integer.parseInt("4294967295")`.** Sai miền signed. **Sửa:** dùng `parseUnsignedInt`.
-3. **Dùng `Long.parseLong("18446744073709551615")`.** Sai miền signed. **Sửa:** dùng `parseUnsignedLong`.
-4. **Dùng `Integer.toString(bits)` để hiển thị uint32.** Có thể xuất âm. **Sửa:** `Integer.toUnsignedString(bits)`.
-5. **Dùng `Long.toString(bits)` để xuất uint64 ID.** Có thể xuất âm. **Sửa:** `Long.toUnsignedString(bits)`.
-6. **Dùng `(long)intBits` để đổi uint32 thành long dương.** Cast signed sign-extends. **Sửa:** `Integer.toUnsignedLong(intBits)`.
-7. **Tưởng `parseUnsignedLong` trả `BigInteger`.** Không; vẫn là `long` bits. **Sửa:** dùng BigInteger khi cần số học dương.
-8. **Dùng `BigInteger.valueOf(-1L)` để đọc uint64 max.** Ra âm 1. **Sửa:** `new BigInteger(Long.toUnsignedString(bits))`.
-9. **Dùng toán tử `<`/`>` để so sánh unsigned bits.** Sai khi bit dấu khác nhau. **Sửa:** `compareUnsigned`.
-10. **Dùng toán tử `/`/`%` khi phải chia không dấu.** Sai kết quả. **Sửa:** `divideUnsigned`/`remainderUnsigned`.
-11. **Gửi `"0xFF"` thẳng tới `parseUnsignedInt(s,16)`.** Prefix không được hỗ trợ. **Sửa:** validate/cắt prefix theo giao thức.
-12. **Gửi `"1_000"` như một chuỗi số.** Java source literal khác text parsing. **Sửa:** input validation có policy separator.
-13. **Tưởng `"010"` mặc định là bát phân.** Parser String default radix 10. **Sửa:** truyền radix 8 nếu yêu cầu.
-14. **Gửi dấu âm `"-1"` để biểu diễn uint64 max.** Parser sẽ từ chối. **Sửa:** dùng chuỗi decimal unsigned tương ứng.
-15. **Trả giá trị fallback 0 khi parse lỗi.** Gây nhầm dữ liệu không hợp lệ với uint32/uint64 thực sự bằng 0. **Sửa:** báo lỗi domain hoặc Result/Optional theo contract.
-16. **Coi `NumberFormatException` là phép tự làm tròn/bao bit.** Parser kiểm tra overflow và từ chối. **Sửa:** nếu cần modulo, thiết kế chuyển đổi bit riêng.
-17. **Dùng `longValueExact()` cho uint64 BigInteger lớn.** Nó kiểm tra miền signed. **Sửa:** validate `signum`/`bitLength` rồi dùng `longValue()` có chủ đích.
-18. **Cho rằng `toUnsignedString` giữ leading zeros/prefix/chữ hoa.** Không. **Sửa:** giữ text gốc hoặc format/pad theo schema.
-19. **Dùng overload `parseUnsignedInt(CharSequence,...)` khi compile `--release 8`.** API chỉ có từ Java 9. **Sửa:** dùng overload String/radix của Java 8.
-20. **Lưu uint64 max vào số thực dấu phẩy động.** Có thể mất bit. **Sửa:** chuỗi decimal, BigInteger hoặc binary protocol giữ nguyên số nguyên.
-21. **Lưu long bits vào signed DB rồi sort như uint64.** Có thể sai thứ tự. **Sửa:** schema và comparator phản ánh unsigned.
-22. **Gọi `parseUnsignedInt(text,37)`.** Radix ngoài [2,36]. **Sửa:** validate cơ số trước.
-23. **Dùng `String.strip()` trong source Java 8.** API chỉ có từ Java 11. **Sửa:** dùng `trim()` nếu policy cho phép.
-24. **Giả định mọi ký tự số được parser nhận đều là ASCII.** Không đủ chắc theo `Character.digit`. **Sửa:** kiểm tra ASCII riêng nếu giao thức yêu cầu.
-25. **Lấy overflow của `Math.addExact` làm overflow uint64.** `addExact` kiểm tra signed. **Sửa:** áp dụng kiểm tra unsigned thích hợp hoặc BigInteger.
+1. **Treating `-1` after parsing as a failure.** Wrong: it can be the bit-pattern of max `uint32`/`uint64`. **Fix:** use `toUnsignedString` or unsigned comparison.
+2. **Using `Integer.parseInt("4294967295")`.** Out of signed range. **Fix:** use `parseUnsignedInt`.
+3. **Using `Long.parseLong("18446744073709551615")`.** Out of signed range. **Fix:** use `parseUnsignedLong`.
+4. **Using `Integer.toString(bits)` to display `uint32`.** Can print negative. **Fix:** `Integer.toUnsignedString(bits)`.
+5. **Using `Long.toString(bits)` to display a `uint64` ID.** Can print negative. **Fix:** `Long.toUnsignedString(bits)`.
+6. **Using `(long)intBits` to turn `uint32` into a positive `long`.** Signed cast sign-extends. **Fix:** `Integer.toUnsignedLong(intBits)`.
+7. **Assuming `parseUnsignedLong` returns `BigInteger`.** No; it returns `long` bits. **Fix:** use `BigInteger` when positive arithmetic is needed.
+8. **Using `BigInteger.valueOf(-1L)` to read `uint64` max.** Yields negative 1. **Fix:** `new BigInteger(Long.toUnsignedString(bits))`.
+9. **Using `<`/`>` operators to compare unsigned bits.** Wrong when sign bits differ. **Fix:** `compareUnsigned`.
+10. **Using `/`/`%` operators when unsigned division is needed.** Wrong result. **Fix:** `divideUnsigned`/`remainderUnsigned`.
+11. **Passing `"0xFF"` straight to `parseUnsignedInt(s,16)`.** Prefix unsupported. **Fix:** validate/strip prefix per protocol.
+12. **Passing `"1_000"` as a numeric string.** Java source literals differ from text parsing. **Fix:** validate input with explicit separator policy.
+13. **Assuming `"010"` defaults to octal.** The `String` parser defaults to radix 10. **Fix:** pass radix 8 when required.
+14. **Passing `"-1"` to represent `uint64` max.** The parser rejects it. **Fix:** use the corresponding unsigned decimal string.
+15. **Returning fallback 0 on parse failure.** Confuses invalid input with an actual `uint32`/`uint64` of 0. **Fix:** report a domain error or `Result`/`Optional` per contract.
+16. **Expecting `NumberFormatException` to wrap/truncate bits.** The parser checks overflow and rejects. **Fix:** if modular wrapping is needed, write explicit bit conversion.
+17. **Calling `longValueExact()` on large `uint64` `BigInteger` values.** It checks signed range. **Fix:** validate `signum`/`bitLength`, then intentionally call `longValue()`.
+18. **Assuming `toUnsignedString` keeps leading zeros, prefixes, or uppercase.** It does not. **Fix:** keep original text or format/pad per schema.
+19. **Using `parseUnsignedInt(CharSequence,...)` when compiling with `--release 8`.** That API is Java 9+. **Fix:** use Java 8 `String`/radix overloads.
+20. **Storing `uint64` max in floating-point numbers.** Can drop bits. **Fix:** decimal strings, `BigInteger`, or integer-preserving binary protocols.
+21. **Storing `long` bits in a signed DB column and sorting as `uint64`.** Can misorder rows. **Fix:** schema and comparators matching unsigned semantics.
+22. **Calling `parseUnsignedInt(text,37)`.** Radix outside `[2,36]`. **Fix:** validate radix beforehand.
+23. **Using `String.strip()` in Java 8 source.** That API is Java 11+. **Fix:** use `trim()` if policy permits.
+24. **Assuming every digit accepted by the parser is ASCII.** Not guaranteed by `Character.digit`. **Fix:** validate ASCII explicitly if the protocol requires it.
+25. **Treating `Math.addExact` overflow as `uint64` overflow.** `addExact` checks signed range. **Fix:** apply appropriate unsigned checks or `BigInteger`.
 
-## 18. Checklist thiết kế API uint32/uint64
+## 18. `uint32`/`uint64` API design checklist
 
-- [ ] Dữ liệu được hiểu là **bit-pattern** hay một số nguyên toán học không âm?
-- [ ] Miền là uint32, uint64 hay còn lớn hơn?
-- [ ] Input là decimal, hex, binary, hoặc bytes?
-- [ ] Có chấp nhận dấu `+`, leading zeros, whitespace, prefix hoặc Unicode digits không?
-- [ ] Radix được xác định tại boundary và validate trong [2,36]?
-- [ ] Parse dùng `Integer.parseUnsignedInt` / `Long.parseUnsignedLong` phù hợp bề rộng?
-- [ ] Kiểm tra overflow dựa vào `NumberFormatException`, không dựa vào việc kết quả signed âm?
-- [ ] Khi xuất UI/JSON, có dùng `toUnsignedString` để giữ unsigned decimal?
-- [ ] Khi unsigned int cần tính toán dương, có dùng `Integer.toUnsignedLong`?
-- [ ] Khi unsigned long cần BigInteger, có chuyển qua unsigned decimal string?
-- [ ] Khi chuyển BigInteger về long bits, có kiểm tra `signum`/`bitLength`?
-- [ ] Khi sort/compare, có dùng `compareUnsigned`?
-- [ ] Khi chia/lấy dư, có dùng `divideUnsigned`/`remainderUnsigned`?
-- [ ] Nếu cần fixed-width hex/binary, có thêm padding và chuẩn hóa case?
-- [ ] Có tránh mất chính xác khi truyền JSON number cho JavaScript `Number`?
-- [ ] Database có schema, sort/order và indexing phù hợp unsigned?
-- [ ] Có test các điểm: 0, 1, 2³¹−1, 2³¹, 2³²−1, 2³², 2⁶³−1, 2⁶³, 2⁶⁴−1, 2⁶⁴?
-- [ ] Có test dấu âm, dấu cộng, chuỗi trống, null, ký tự sai radix, separator và space?
-- [ ] Có test vòng parse → format → parse ở mỗi radix dự kiến hỗ trợ?
-- [ ] Có log lỗi input theo kiểu an toàn, không lộ ID/path/token nhạy cảm?
+- [ ] Is the data interpreted as a **bit-pattern** or a non-negative mathematical integer?
+- [ ] Is the range `uint32`, `uint64`, or larger?
+- [ ] Is the input decimal, hex, binary, or raw bytes?
+- [ ] Are `+` signs, leading zeros, whitespace, prefixes, or Unicode digits allowed?
+- [ ] Is the radix determined at the boundary and validated within `[2,36]`?
+- [ ] Does parsing use `Integer.parseUnsignedInt` / `Long.parseUnsignedLong` matching the bit width?
+- [ ] Is overflow detected via `NumberFormatException` rather than checking for negative signed results?
+- [ ] When outputting to UI/JSON, is `toUnsignedString` used to preserve unsigned decimal?
+- [ ] When `uint32` requires positive arithmetic, is `Integer.toUnsignedLong` used?
+- [ ] When `uint64` needs `BigInteger`, is it converted via the unsigned decimal string?
+- [ ] When converting `BigInteger` back to `long` bits, are `signum`/`bitLength` checked?
+- [ ] When sorting or comparing, is `compareUnsigned` used?
+- [ ] When dividing or taking remainders, are `divideUnsigned`/`remainderUnsigned` used?
+- [ ] If fixed-width hex/binary is needed, are padding and case normalization applied?
+- [ ] Is precision loss avoided when sending JSON numbers to JavaScript `Number`?
+- [ ] Does the database have schema, sorting, and indexing aligned with unsigned semantics?
+- [ ] Are boundary values tested: 0, 1, 2³¹−1, 2³¹, 2³²−1, 2³², 2⁶³−1, 2⁶³, 2⁶⁴−1, 2⁶⁴?
+- [ ] Are minus signs, plus signs, empty strings, `null`, invalid radix digits, separators, and whitespace tested?
+- [ ] Is the parse → format → parse round-trip tested for each supported radix?
+- [ ] Are input errors logged safely without exposing sensitive IDs, paths, or tokens?
 
-## 19. Tự luyện và lời giải
+## 19. Self-practice and answers
 
-**1. `Integer.parseUnsignedInt("4294967295")` trả `-1` có sai không?**  
-Không. `-1` là cách `int` signed giải thích 32 bit toàn 1. `Integer.toUnsignedString` xuất lại `4294967295`.
+**1. Is `Integer.parseUnsignedInt("4294967295")` returning `-1` a bug?**  
+No. `-1` is how signed `int` interprets 32 all-ones bits. `Integer.toUnsignedString` outputs `4294967295` back.
 
-**2. Giá trị nào lớn nhất mà `parseUnsignedInt` chấp nhận?**  
+**2. What is the maximum value accepted by `parseUnsignedInt`?**  
 `2³² − 1 = 4294967295`.
 
-**3. `Long.parseUnsignedLong("18446744073709551615")` có hợp lệ không?**  
-Có. Đây là `2⁶⁴ − 1`, trả `long` bit-pattern `-1L`.
+**3. Is `Long.parseUnsignedLong("18446744073709551615")` valid?**  
+Yes. It is `2⁶⁴ − 1`, returning the `long` bit-pattern `-1L`.
 
-**4. `Long.parseUnsignedLong("18446744073709551616")` làm gì?**  
-Ném `NumberFormatException` vì vượt uint64.
+**4. What does `Long.parseUnsignedLong("18446744073709551616")` do?**  
+Throws `NumberFormatException` because it exceeds `uint64`.
 
-**5. Lấy uint32 dương từ `int -1` nên dùng gì?**  
-`Integer.toUnsignedLong(-1)` cho `4294967295L`.
+**5. What should you use to get a positive `uint32` from `int -1`?**  
+`Integer.toUnsignedLong(-1)` gives `4294967295L`.
 
-**6. Lấy số toán học dương từ long bits `-1L` bằng BigInteger thế nào?**  
+**6. How do you obtain a positive mathematical value from `long` bits `-1L` using `BigInteger`?**  
 `new BigInteger(Long.toUnsignedString(-1L))`.
 
-**7. `BigInteger.valueOf(-1L)` có biểu diễn uint64 max không?**  
-Không, nó là số toán học âm 1.
+**7. Does `BigInteger.valueOf(-1L)` represent `uint64` max?**  
+No, it is the mathematical integer negative 1.
 
-**8. `parseUnsignedInt("ff",16)` bằng bao nhiêu?**  
+**8. What is `parseUnsignedInt("ff",16)`?**  
 255.
 
-**9. `parseUnsignedInt("0xff",16)` có hợp lệ không?**  
-Không. Parser này không tự nhận prefix `0x`.
+**9. Is `parseUnsignedInt("0xff",16)` valid?**  
+No. This parser does not accept the `0x` prefix automatically.
 
-**10. `parseUnsignedInt("010")` mặc định bằng mấy?**  
-10, vì radix mặc định là 10; `parseUnsignedInt("010",8)` bằng 8.
+**10. What does `parseUnsignedInt("010")` return by default?**  
+10, since the default radix is 10; `parseUnsignedInt("010",8)` returns 8.
 
-**11. `parseUnsignedLong("-1")` có dùng để đọc uint64 max không?**  
-Không. Dấu âm không được chấp nhận trong input unsigned.
+**11. Can `parseUnsignedLong("-1")` be used to read `uint64` max?**  
+No. Minus signs are rejected in unsigned input.
 
-**12. Dấu `+` ở đầu chuỗi có hợp lệ không?**  
-Có thể có, nếu theo sau là chữ số hợp lệ; ví dụ `"+42"`.
+**12. Is a leading `+` sign valid?**  
+Yes, if followed by valid digits; for example `"+42"`.
 
-**13. Nếu cần chỉ chấp nhận ASCII decimal canonical, API parse đã đủ chưa?**  
-Chưa. Phải kiểm tra format domain riêng vì parser cho dấu `+` và dùng `Character.digit`.
+**13. If only canonical ASCII decimal is allowed, is the parse API alone enough?**  
+No. Enforce domain format checks separately because the parser permits `+` and uses `Character.digit`.
 
-**14. `Integer.toUnsignedString(15,16)` có trả `"0000000f"` không?**  
-Không, nó trả `"f"`; nếu cần fixed width phải pad.
+**14. Does `Integer.toUnsignedString(15,16)` return `"0000000f"`?**  
+No, it returns `"f"`; pad explicitly if fixed width is needed.
 
-**15. `Long.toUnsignedString(-1L,16)` trả gì?**  
+**15. What does `Long.toUnsignedString(-1L,16)` return?**  
 `"ffffffffffffffff"`.
 
-**16. Vì sao `-1L < 1L` nhưng `Long.compareUnsigned(-1L,1L) > 0`?**  
-Vì phép so đầu có nghĩa signed, phép so sau hiểu `-1L` là `2⁶⁴−1`.
+**16. Why is `-1L < 1L` true yet `Long.compareUnsigned(-1L,1L) > 0`?**  
+The first comparison is signed; the second interprets `-1L` as `2⁶⁴−1`.
 
-**17. Chia uint64 max cho 10 dùng phép gì?**  
-`Long.divideUnsigned(maxBits,10L)` và `Long.remainderUnsigned(maxBits,10L)`.
+**17. Which operations divide `uint64` max by 10?**  
+`Long.divideUnsigned(maxBits,10L)` and `Long.remainderUnsigned(maxBits,10L)`.
 
-**18. Round-trip `Long.parseUnsignedLong(Long.toUnsignedString(bits)) == bits` có giữ bit-pattern không?**  
-Có, với mọi long bit-pattern hợp lệ.
+**18. Does the round-trip `Long.parseUnsignedLong(Long.toUnsignedString(bits)) == bits` preserve the bit-pattern?**  
+Yes, for every valid `long` bit-pattern.
 
-**19. Các overload nhận `CharSequence, beginIndex, endIndex, radix` có từ Java 8 không?**  
-Không, chúng có từ Java 9. Code Java 8 dùng overload String.
+**19. Were the `CharSequence, beginIndex, endIndex, radix` overloads added in Java 8?**  
+No, they were added in Java 9. Java 8 code uses the `String` overloads.
 
-**20. Một JSON ID uint64 lớn nên được truyền dạng nào cho client JavaScript cần giữ chính xác?**  
-Thường nên dùng **chuỗi decimal** hoặc một serialization schema nguyên số phù hợp; không mặc định trông cậy vào `Number`.
+**20. How should a large `uint64` JSON ID be transmitted to a JavaScript client that needs exact precision?**  
+Typically as a **decimal string** or an agreed integer-safe serialization schema; do not rely blindly on JSON `Number`.
 
-## 20. Tài liệu chính thức và phiên bản API
+## 20. Official documentation and API versions
 
-Các API trọng tâm **có từ Java 8 và vẫn hiện hành**, không dựa trên kỹ thuật legacy đã lỗi thời:
+The core APIs **have existed since Java 8 and remain current**, rather than relying on deprecated legacy techniques:
 
-- [`Integer` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `parseUnsignedInt`, `toUnsignedString`, `toUnsignedLong`, `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`; cách xử lý radix, dấu cộng và miền uint32.
-- [`Long` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Long.html): `parseUnsignedLong`, `toUnsignedString`, `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`, giới hạn unsigned 64-bit.
-- [`Integer` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html): đối chiếu những overload đã có từ Java 8.
-- [`Long` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/lang/Long.html): xác nhận Java 8 hỗ trợ parse/format unsigned 64-bit.
-- [`BigInteger` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): số học dương vượt `Long.MAX_VALUE`, `signum`, `bitLength` và chuyển đổi có kiểm soát.
+- [`Integer` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `parseUnsignedInt`, `toUnsignedString`, `toUnsignedLong`, `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`; handling of radix, plus sign, and `uint32` range.
+- [`Long` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Long.html): `parseUnsignedLong`, `toUnsignedString`, `compareUnsigned`, `divideUnsigned`, `remainderUnsigned`, unsigned 64-bit limits.
+- [`Integer` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html): verifies overloads present since Java 8.
+- [`Long` — Java 8 API](https://docs.oracle.com/javase/8/docs/api/java/lang/Long.html): confirms Java 8 support for unsigned 64-bit parsing and formatting.
+- [`BigInteger` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigInteger.html): positive arithmetic beyond `Long.MAX_VALUE`, `signum`, `bitLength`, and checked conversions.
 - [`Character` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html): `MIN_RADIX`, `MAX_RADIX`, `digit`.
-- [`ByteBuffer` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): đọc raw bits và kiểm soát byte order cho giao thức nhị phân.
+- [`ByteBuffer` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): reading raw bits and controlling byte order for binary protocols.
 
-**Tóm lại:** `parseUnsignedInt`/`parseUnsignedLong` chuyển chuỗi không dấu thành **bit-pattern 32/64-bit** trong `int`/`long`. `toUnsignedString` chuyển ngược bit-pattern thành **chuỗi số không dấu**. Tính đúng cần được duy trì khi **so sánh, chia, mở rộng kiểu, serialize và validate**, chứ không chỉ ở bước parse.
+**Summary:** `parseUnsignedInt`/`parseUnsignedLong` convert unsigned strings into **32/64-bit patterns** stored in `int`/`long`. `toUnsignedString` converts bit-patterns back into **unsigned number strings**. Correctness must be maintained throughout **comparison, division, widening, serialization, and validation**, not just at the parsing step.

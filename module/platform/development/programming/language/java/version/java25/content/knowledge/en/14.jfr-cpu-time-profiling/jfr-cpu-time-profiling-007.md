@@ -1,198 +1,198 @@
-# Nhận diện giới hạn độ phân giải, sai lệch và chi phí của tính năng experimental
+# Recognizing Resolution Limits, Bias, and Overhead of an Experimental Feature
 
-## 1. Bối cảnh: CPU-time profiling trong Java 25 là gì?
+## 1. Context: what is CPU-time profiling in Java 25?
 
-Java Flight Recorder (JFR) có cơ chế lấy mẫu method để tìm vùng code tiêu thụ nhiều CPU. Trên Java 25, **JEP 509 — JFR CPU-Time Profiling (Experimental)** bổ sung event `jdk.CPUTimeSample`, dùng CPU-time sampling trên **Linux** để ghi nhận stack của thread theo lượng CPU time mà thread đã sử dụng.
+Java Flight Recorder (JFR) has method sampling mechanisms to locate CPU-intensive code regions. In Java 25, **JEP 509 — JFR CPU-Time Profiling (Experimental)** adds the `jdk.CPUTimeSample` event, using CPU-time sampling on **Linux** to capture thread stacks according to the amount of CPU time each thread has consumed.
 
-Cơ chế này giải quyết một giới hạn của event `jdk.ExecutionSample` truyền thống: ExecutionSample lấy mẫu thread đang chạy Java code, nên không phản ánh đầy đủ những khoảng thread đang thực thi native code. CPUTimeSample có thể lấy mẫu thread khi đang ở **Java state hoặc native state**, ví dụ khi một lời gọi Java đi vào native method hoặc Foreign Function & Memory API.
+This mechanism addresses a limitation of the traditional `jdk.ExecutionSample` event: `ExecutionSample` samples threads executing Java code, so it does not fully reflect intervals when threads execute native code. `CPUTimeSample` can sample threads in either **Java state or native state**, such as when a Java call enters a native method or the Foreign Function & Memory API.
 
-Tuy vậy, đây vẫn là **tính năng experimental**:
+Even so, this remains an **experimental feature**:
 
-- Chỉ áp dụng cho HotSpot trên Linux có hỗ trợ cơ chế per-thread CPU timer cần thiết; không giả định hoạt động trên Windows hoặc macOS.
-- Event `jdk.CPUTimeSample` **không bật mặc định**. Người vận hành phải chủ động bật trong recording.
-- Kết quả là dữ liệu sampling thống kê, không phải phép đo chính xác từng nanosecond CPU của mỗi method.
-- Sample có thể bị mất, không lấy được stack hoặc bị ảnh hưởng bởi safepoint bias; JFR có event và field để nhận diện một phần các trường hợp này.
-- Tần suất cao làm tăng công việc phát tín hiệu, xử lý yêu cầu lấy stack, ghi event và dung lượng recording.
+- Applies only to HotSpot on Linux supporting the required per-thread CPU timer mechanism; do not assume it works on Windows or macOS.
+- The `jdk.CPUTimeSample` event is **disabled by default**. Operators must enable it explicitly in the recording.
+- Results are statistical sampling data, not exact per-nanosecond CPU measurements for each method.
+- Samples can be lost, fail stack capture, or experience safepoint bias; JFR provides events and fields to detect part of these cases.
+- High frequencies increase signal generation, stack-capture request processing, event writing, and recording size.
 
-Bài này tập trung vào **độ phân giải, sai lệch và chi phí quan sát** để người học biết khi nào có thể tin kết quả, khi nào cần thu thêm dữ liệu và khi nào nên dùng một công cụ khác.
+This lesson focuses on **resolution, bias, and observation overhead** so learners know when results can be trusted, when additional data must be collected, and when to choose another tool.
 
-**Phạm vi phiên bản:** các ví dụ sử dụng JFR CPU-Time Profiling của JDK 25 theo JEP 509. Đây là experimental feature, không phải preview language feature; không cần `--enable-preview`. Khi chạy trên JDK hoặc vendor build khác, cần xác minh trạng thái và hỗ trợ của đúng runtime.
+**Version scope:** examples use JDK 25 JFR CPU-Time Profiling per JEP 509. This is an experimental feature, not a preview language feature; `--enable-preview` is not required. When running on another JDK or vendor build, verify the exact runtime's status and support.
 
-## 2. CPU time khác wall-clock time như thế nào?
+## 2. How does CPU time differ from wall-clock time?
 
-Hai khái niệm này trả lời hai câu hỏi khác nhau.
+These two concepts answer two different questions.
 
-- **Wall-clock time (elapsed time):** thời gian trôi qua từ lúc bắt đầu đến lúc kết thúc một operation, bao gồm cả thời gian chờ I/O, lock, scheduler hoặc thread park.
-- **CPU time:** thời gian CPU thực sự thực thi thread. Khi thread chờ socket hoặc bị park, CPU time của thread gần như không tăng trong khoảng chờ đó.
+- **Wall-clock time (elapsed time):** time elapsed from the start to the end of an operation, including waiting on I/O, locks, the scheduler, or thread parking.
+- **CPU time:** time the CPU actually spends executing the thread. When a thread waits on a socket or is parked, its CPU time barely advances during that wait.
 
-Ví dụ một request:
+Example of a request:
 
 ```text
-Bắt đầu request
-  ├─ Tính toán Java:       8 ms CPU
-  ├─ Chờ database:       90 ms elapsed, gần 0 ms CPU
-  ├─ Xử lý native codec:  5 ms CPU
-  └─ Hoàn thiện response: 2 ms CPU
-Kết thúc request
+Request start
+  ├─ Java computation:     8 ms CPU
+  ├─ Database wait:       90 ms elapsed, ~0 ms CPU
+  ├─ Native codec work:    5 ms CPU
+  └─ Response assembly:    2 ms CPU
+Request end
 
-Elapsed time xấp xỉ: 105 ms
-CPU time xấp xỉ:      15 ms
+Approximate elapsed time: 105 ms
+Approximate CPU time:      15 ms
 ```
 
-Số liệu trên chỉ minh họa sự khác nhau giữa hai đại lượng.
+These figures only illustrate the difference between the two quantities.
 
-Nếu mục tiêu là trả lời “vì sao request mất 105 ms?”, CPU-time profile chỉ chỉ ra nơi thread tiêu thụ CPU; cần event socket, monitor, park và trace nghiệp vụ để giải thích thời gian chờ. Nếu mục tiêu là “CPU đang được dùng trong method nào?”, CPU-time sampling phù hợp hơn wall-clock timing.
+If the goal is to answer "why did the request take 105 ms?", a CPU-time profile only shows where threads consumed CPU; socket, monitor, park events, and business traces are needed to explain wait time. If the goal is "in which method is CPU being spent?", CPU-time sampling is better suited than wall-clock timing.
 
-**Không cộng thời gian CPU của nhiều thread rồi so trực tiếp với elapsed time của request.** Nhiều thread có thể chạy song song trên nhiều core; tổng CPU time của chúng có thể lớn hơn thời gian thực tế đã trôi qua.
+**Do not sum CPU time across multiple threads and compare it directly with request elapsed time.** Multiple threads can run in parallel across multiple cores; their summed CPU time can exceed actual elapsed time.
 
-## 3. JEP 509 khác gì với ExecutionSample?
+## 3. How does JEP 509 differ from `ExecutionSample`?
 
-JFR có nhiều event liên quan đến profiling. Hai event cần phân biệt:
+JFR includes several profiling-related events. Two events must be distinguished:
 
-| Đặc điểm | `jdk.ExecutionSample` | `jdk.CPUTimeSample` |
+| Characteristic | `jdk.ExecutionSample` | `jdk.CPUTimeSample` |
 |---|---|---|
-| Cách lấy mẫu | Sampling thread đang thực thi Java code | CPU-time sampling theo từng thread |
-| Thread đang chạy Java code | Có | Có |
-| Thread đang chạy native code | Không được bao phủ bởi ExecutionSample | Có thể được lấy mẫu khi thread ở native state |
-| Nền tảng | Cơ chế JFR thông thường trên các nền tảng được hỗ trợ | Experimental, Linux-only trong JDK 25 |
-| Mặc định | Có cấu hình trong JFR continuous/profiling templates | Event CPUTimeSample tắt mặc định |
-| Mục tiêu | Tìm Java code xuất hiện thường xuyên trong stack samples | Phân tích CPU-time với phạm vi Java và native rộng hơn |
-| Giới hạn | Bỏ qua thread không chạy Java code | Vẫn có sai lệch, sample loss, stack-walk failure và chi phí |
+| Sampling approach | Samples threads executing Java code | Per-thread CPU-time sampling |
+| Threads running Java code | Yes | Yes |
+| Threads running native code | Not covered by `ExecutionSample` | Can be sampled when thread is in native state |
+| Platform | Standard JFR mechanism across supported platforms | Experimental, Linux-only in JDK 25 |
+| Default | Configured in standard JFR continuous/profiling templates | `CPUTimeSample` event is disabled by default |
+| Goal | Locate Java code appearing frequently in stack samples | Analyze CPU time with broader Java and native coverage |
+| Limitations | Skips threads not running Java code | Still subject to bias, sample loss, stack-walk failure, and overhead |
 
-`jdk.ExecutionSample` không phải phép đo CPU time chính xác; nó lấy mẫu các thread đang chạy Java code. Oracle lưu ý kết quả sampling có thể không chính xác nếu số mẫu thấp, và các thread đang chờ I/O, sleep hoặc lock không được lấy mẫu.
+`jdk.ExecutionSample` is not an exact measurement of CPU time; it samples threads running Java code. Oracle notes sampling results can be inaccurate when sample counts are low, and threads waiting on I/O, sleeping, or blocked on locks are not sampled.
 
-`jdk.CPUTimeSample` bổ sung khả năng lấy mẫu theo CPU time và bao phủ thread đang ở native state, nhưng không biến sampling thành phép đo đầy đủ từng lệnh máy. Nó cũng không thay thế một native profiler chuyên dụng khi cần symbol hóa chi tiết các frame C/C++ bên trong thư viện native.
+`jdk.CPUTimeSample` adds sampling by CPU time and covers threads in native state, but it does not turn sampling into an exact count of every machine instruction. Nor does it replace a dedicated native profiler when detailed symbolization of C/C++ frames inside native libraries is needed.
 
-### Khi nào nên dùng từng loại?
+### When should each type be used?
 
-- Chọn **ExecutionSample** nếu cần một Java CPU profile thông thường, chạy đa nền tảng và không cần bao phủ native state.
-- Chọn **CPUTimeSample** khi chạy trên Linux và cần điều tra CPU usage có cả Java/native execution.
-- Chọn **JFR event I/O/lock/park** khi elapsed time cao nhưng CPU time thấp.
-- Chọn **OS profiler hoặc native profiler** nếu cần native stack/symbols chi tiết hơn khả năng JFR cung cấp.
-- Chọn **JMH** cho microbenchmark có kiểm soát; không dùng production sampling để so sánh hai phép tính rất nhỏ.
+- Choose **ExecutionSample** when you need a standard Java CPU profile, cross-platform support, and no native-state coverage.
+- Choose **CPUTimeSample** when running on Linux and investigating CPU usage spanning Java and native execution.
+- Choose **JFR I/O/lock/park events** when elapsed time is high while CPU time is low.
+- Choose an **OS profiler or native profiler** when more detailed native stacks/symbols are needed than JFR provides.
+- Choose **JMH** for controlled microbenchmarks; do not use production sampling to compare two tiny computations.
 
-## 4. Cơ chế lấy mẫu và vì sao chỉ hỗ trợ Linux?
+## 4. Sampling mechanism and why it is Linux-only
 
-JEP 509 sử dụng tín hiệu `SIGPROF` cùng **per-thread CPU timers** trên Linux. Bộ định thời được gắn với CPU time của từng Java thread, thay vì chỉ đặt một chu kỳ theo wall-clock cho toàn process.
+JEP 509 uses the `SIGPROF` signal along with **per-thread CPU timers** on Linux. Timers are bound to each Java thread's CPU time rather than setting a single process-wide wall-clock interval.
 
-Khi thread tiêu thụ một khoảng CPU time tương ứng với sampling period, hệ thống tạo sampling request. JFR xử lý request, thu thập stack theo cơ chế stack walking an toàn và ghi event `jdk.CPUTimeSample`.
+When a thread consumes an amount of CPU time matching the sampling period, the system emits a sampling request. JFR handles the request, safely collects the stack via safe stack walking, and records a `jdk.CPUTimeSample` event.
 
 ```mermaid
 flowchart TD
-    A["Thread đang chạy trên Linux"] --> B["Per-thread CPU timer"]
-    B --> C["CPU time đạt sampling period"]
+    A["Thread running on Linux"] --> B["Per-thread CPU timer"]
+    B --> C["CPU time reaches sampling period"]
     C --> D["SIGPROF / sampling request"]
-    D --> E["Queue request cho thread"]
+    D --> E["Enqueue request for thread"]
     E --> F["Cooperative stack walking"]
     F --> G["jdk.CPUTimeSample"]
     F --> H["failed / biased metadata"]
-    E --> I["Request bị mất"]
+    E --> I["Dropped request"]
     I --> J["jdk.CPUTimeSamplesLost"]
 ```
 
-Linux có cơ chế per-thread CPU timers mà implementation này sử dụng. Trên Windows và macOS không có cùng cơ chế theo cách JEP 509 triển khai, vì vậy tính năng trong JDK 25 được giới hạn ở Linux.
+Linux provides the per-thread CPU timer mechanism used by this implementation. Windows and macOS do not offer the same mechanism in the way JEP 509 implements it, so the feature in JDK 25 is restricted to Linux.
 
-**Phạm vi hỗ trợ không đồng nghĩa mọi Linux environment đều giống nhau.** Kernel, container, quyền vận hành, CPU scheduling và JVM distribution có thể ảnh hưởng đến việc bật và chất lượng profiling. Luôn thử trên đúng image/host production mục tiêu.
+**Platform support does not mean every Linux environment behaves identically.** Kernel, container, operational permissions, CPU scheduling, and JVM distribution can all affect enablement and profiling quality. Always test on the exact target production image/host.
 
-## 5. Độ phân giải: `throttle` không phải đồng hồ đo từng method
+## 5. Resolution: `throttle` is not a per-method stopwatch
 
-Event `jdk.CPUTimeSample` có setting `throttle`. Setting này hỗ trợ hai cách biểu diễn chính:
+The `jdk.CPUTimeSample` event has a `throttle` setting. This setting supports two main forms:
 
-- **Giới hạn rate:** ví dụ `500/s`, đặt giới hạn trên cho tốc độ phát event.
-- **Chu kỳ CPU time:** ví dụ `10ms`, yêu cầu lấy mẫu theo khoảng CPU time.
+- **Rate limit:** e.g., `500/s`, sets an upper bound on event emission rate.
+- **CPU-time period:** e.g., `10ms`, requests sampling per interval of CPU time.
 
-Ví dụ `10ms` là **CPU time**, không phải cứ 10 ms wall-clock thì mọi thread đều có một event. Một thread đang ngủ 1 giây không tiêu thụ 1 giây CPU và không tạo ra 100 sample chỉ vì đã trôi qua 1 giây.
+For instance, `10ms` is **CPU time**, not every thread emitting an event every 10 ms of wall-clock time. A thread sleeping for 1 second consumes no CPU and does not produce 100 samples merely because 1 second passed.
 
-### 5.1. Chu kỳ CPU time và thời gian thực tế
+### 5.1. CPU-time period vs. real time
 
-Giả sử một thread liên tục chạy CPU và đặt chu kỳ 10 ms. Về nguyên tắc, thread đó tạo sample sau mỗi khoảng CPU time tương ứng. Nếu thread chỉ chạy 2 ms rồi chờ database 200 ms, nó chưa tiêu thụ đủ 10 ms CPU để tạo sample tiếp theo.
+Suppose a thread runs continuously on CPU with a 10 ms period. In principle, that thread produces a sample after each corresponding CPU-time interval. If the thread runs for 2 ms and then waits 200 ms on a database, it has not consumed 10 ms of CPU to trigger the next sample.
 
-Đối với nhiều thread chạy song song, mỗi thread có CPU-time behavior riêng. Vì vậy không nên quy đổi trực tiếp một cấu hình `10ms` thành “100 event mỗi giây cho toàn JVM”. Số event còn phụ thuộc số thread đang chạy, CPU availability, rate cap và hoạt động của sampler.
+For many threads running in parallel, each thread has its own CPU-time behavior. Therefore, do not translate a `10ms` setting directly into "100 events per second for the whole JVM." Event counts also depend on active thread count, CPU availability, rate caps, and sampler operation.
 
-### 5.2. Throttle theo rate
+### 5.2. Rate-based throttle
 
-Nếu dùng `500/s`, sampler giới hạn tốc độ phát event theo rate đã chọn. Implementation có thể tính chu kỳ lấy mẫu hiệu dụng dựa trên số processor đang hoạt động; vì thế chu kỳ thực tế có thể khác nhau theo tải và số CPU được JVM nhìn thấy.
+If `500/s` is used, the sampler caps event emission at the chosen rate. The implementation may compute an effective sampling period based on active processors; consequently, the actual period can vary with load and the CPUs visible to the JVM.
 
-Field `samplingPeriod` trong event ghi lại chu kỳ CPU time thực tế tương ứng với sample. Khi phân tích, hãy xem field này thay vì giả định mọi event đều cách nhau một khoảng cố định.
+The `samplingPeriod` field in the event records the actual CPU-time interval corresponding to that sample. During analysis, inspect this field rather than assuming all events are spaced by a fixed interval.
 
-### 5.3. Độ phân giải có giới hạn
+### 5.3. Limited resolution
 
-Một method chạy rất ngắn có thể không xuất hiện trong sample. Điều này không chứng minh method không tiêu thụ CPU; nó có thể đơn giản là chưa được lấy mẫu trong khoảng recording.
+A very short-running method may not appear in samples. This does not prove the method consumes no CPU; it may simply not have been sampled during the recording window.
 
-Ngược lại, method xuất hiện nhiều lần trong stack không có nghĩa từng invocation đều dài. Sampling ghi lại trạng thái tại thời điểm lấy mẫu, không ghi duration của từng lời gọi như một method tracing event.
+Conversely, a method appearing many times in stacks does not mean every invocation was long. Sampling captures state at sampling instants rather than recording the duration of every call like a method-tracing event.
 
-**Không diễn giải sample count thành CPU nanoseconds chính xác.** Số lượng sample và sampling period hỗ trợ ước lượng tương đối, nhưng không thay thế hardware counter hoặc phép đo CPU time chi tiết ở cấp instruction.
+**Do not interpret sample counts as exact CPU nanoseconds.** Sample counts and sampling periods support relative estimation, not hardware counters or instruction-level CPU-time measurement.
 
-## 6. Timer overrun và sampling period thực tế
+## 6. Timer overrun and actual sampling period
 
-Một timer có thể bị overrun nếu hệ thống không xử lý được tín hiệu theo nhịp mong muốn. Trong implementation Linux, nếu timer báo có nhiều lần hết hạn chưa được xử lý, sampling period thực tế được điều chỉnh theo số lần overrun.
+A timer can experience overrun if the system cannot process signals at the requested cadence. In the Linux implementation, if a timer reports multiple unprocessed expirations, the effective sampling period is adjusted for the overrun count.
 
-Điều đó có nghĩa:
+This means:
 
-- Tần suất yêu cầu và tần suất event thực tế có thể khác nhau.
-- Field `samplingPeriod` có thể lớn hơn giá trị throttle mong muốn.
-- Tăng sampling rate không bảo đảm số sample tăng tuyến tính.
-- Tải CPU, số thread, thời gian ở native state và hoạt động stack walking có thể ảnh hưởng đến khả năng xử lý request.
+- Requested frequency and actual event frequency can differ.
+- The `samplingPeriod` field may be larger than the desired throttle value.
+- Increasing sampling rate does not guarantee linear growth in sample count.
+- CPU load, thread count, time in native state, and stack-walking activity all affect request-handling capacity.
 
-Nếu muốn so sánh hai recording, hãy kiểm tra phân bố `samplingPeriod` trong cả hai file. Không so sánh sample count thô khi chu kỳ thực tế khác nhau.
+To compare two recordings, inspect the `samplingPeriod` distribution in both files. Do not compare raw sample counts when actual periods differ.
 
-## 7. Safepoint bias và field `biased`
+## 7. Safepoint bias and the `biased` field
 
-JFR sử dụng **cooperative sampling** theo JEP 518 để stack walking diễn ra tại safepoint an toàn. Cơ chế này giảm nguy cơ đọc stack không nhất quán, nhưng có thể tạo sai lệch về thời điểm lấy stack.
+JFR uses **cooperative sampling** per JEP 518 so stack walking happens safely at safepoints. This lowers the risk of reading inconsistent stacks, yet can introduce bias in when the stack is captured.
 
-Trong một số trường hợp, sampler không lấy được top Java frame tại thời điểm yêu cầu. Implementation có thể dùng top Java frame tại safepoint làm fallback. Event `jdk.CPUTimeSample` có field:
+In some cases, the sampler cannot capture the top Java frame at the requested instant. The implementation may fall back to the top Java frame at a safepoint. `jdk.CPUTimeSample` includes the field:
 
-- `biased = true`: stack có khả năng bị ảnh hưởng bởi safepoint bias.
-- `biased = false`: sample không bị đánh dấu là biased theo điều kiện này.
+- `biased = true`: the stack is potentially affected by safepoint bias.
+- `biased = false`: the sample was not flagged as biased under this condition.
 
-**Biased không có nghĩa sample chắc chắn sai**, nhưng đó là dấu hiệu để người phân tích tách riêng hoặc kiểm tra thêm. Nếu method xuất hiện nhiều trong nhóm biased, không nên kết luận ngay rằng nó là CPU hotspot chính.
+**Biased does not mean the sample is definitely wrong**, but it is a signal for the analyst to isolate or verify further. If a method appears heavily in the biased group, do not immediately conclude it is the primary CPU hotspot.
 
-### Cách phân tích
+### How to analyze
 
-1. Xem tổng số sample.
-2. Tính tỷ lệ sample có `biased = true`.
-3. So sánh top methods của nhóm biased và non-biased.
-4. Nếu kết quả thay đổi đáng kể khi bỏ nhóm biased, hãy ghi rõ độ nhạy của kết luận.
-5. Lặp lại recording với workload và cấu hình throttle phù hợp để kiểm tra tính ổn định.
+1. Inspect total sample count.
+2. Compute the percentage of samples with `biased = true`.
+3. Compare top methods between the biased and non-biased groups.
+4. If conclusions shift substantially when excluding biased samples, document the sensitivity.
+5. Repeat recordings with an appropriate workload and throttle to verify stability.
 
-Không loại bỏ mọi biased sample một cách máy móc. Chúng vẫn có thông tin, nhưng cần được diễn giải với mức tin cậy thấp hơn cho call path cụ thể.
+Do not mechanically discard every biased sample. They still carry information, though they warrant lower confidence for pinpoint call-path attribution.
 
-## 8. Stack-walk failure: field `failed`
+## 8. Stack-walk failure: the `failed` field
 
-Event `jdk.CPUTimeSample` có field `failed` để biểu thị sampler không lấy được stack trace.
+`jdk.CPUTimeSample` has a `failed` field indicating the sampler failed to capture a stack trace.
 
-| Giá trị | Ý nghĩa | Cách xử lý |
+| Value | Meaning | Handling |
 |---|---|---|
-| `failed = false` | Stack trace đã được thu thập | Có thể phân tích stack, vẫn cần xem `biased` |
-| `failed = true` | Không lấy được stack trace | Không gán sample này cho một method cụ thể |
-| `stackTrace` rỗng/null khi failed | Không có call path để phân loại | Tính vào số sample không phân giải được |
+| `failed = false` | Stack trace was collected | Stack can be analyzed; still check `biased` |
+| `failed = true` | Failed to capture stack trace | Do not attribute this sample to a specific method |
+| Empty/null `stackTrace` when failed | No call path to classify | Count toward unresolved samples |
 
-Không được bỏ qua các event `failed` rồi báo rằng profile đã giải thích toàn bộ CPU time. Nếu tỷ lệ failure cao, profile theo method có thể thiếu đại diện dù recording vẫn chứa nhiều event.
+Do not ignore `failed` events and claim the profile accounts for all CPU time. If the failure rate is high, the per-method profile may be unrepresentative even if the recording holds many events.
 
-Cần xem đồng thời:
+Inspect simultaneously:
 
-- Tổng số `CPUTimeSample`.
-- Số event `failed = true`.
-- Số event `biased = true`.
-- Số sample lost trong `CPUTimeSamplesLost`.
-- Phân bố sampling period.
+- Total `CPUTimeSample` count.
+- Events with `failed = true`.
+- Events with `biased = true`.
+- Lost samples in `CPUTimeSamplesLost`.
+- Distribution of `samplingPeriod`.
 
-Một profile có nhiều sample nhưng tỷ lệ failure/loss lớn vẫn có thể đưa ra kết luận sai về top methods.
+A profile with many samples yet high failure/loss rates can still yield misleading top-method conclusions.
 
-## 9. Sample loss và event `jdk.CPUTimeSamplesLost`
+## 9. Sample loss and `jdk.CPUTimeSamplesLost`
 
-Bên cạnh `jdk.CPUTimeSample`, JFR cung cấp `jdk.CPUTimeSamplesLost` để ghi nhận số sample bị mất.
+Alongside `jdk.CPUTimeSample`, JFR provides `jdk.CPUTimeSamplesLost` to record dropped samples.
 
-Event này có các thông tin chính:
+Key information in this event:
 
-- `eventThread`: thread liên quan đến sample loss.
-- `lostSamples`: số sample bị mất được ghi nhận cho thread đó.
+- `eventThread`: thread associated with the sample loss.
+- `lostSamples`: number of lost samples recorded for that thread.
 
-Sample có thể bị mất khi sampler không thể enqueue request hoặc xử lý queue đúng hạn, chẳng hạn do queue đầy hoặc tranh chấp trong quá trình xử lý. Đây là tín hiệu chất lượng dữ liệu, không phải event CPU hotspot.
+Samples can be lost when the sampler cannot enqueue requests or drain the queue in time, for example due to a full queue or processing contention. This is a data-quality signal, not a CPU-hotspot event.
 
-### Cách đọc loss
+### How to read sample loss
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 CPUTimeSample events:        80,000
@@ -201,82 +201,82 @@ CPUTimeSamplesLost total:       450
 CPUTimeSample biased:         2,000
 ```
 
-Các con số trên không phải kết quả benchmark thật.
+These numbers are not real benchmark results.
 
-Cần phân biệt:
+Distinguish:
 
-- **Failed:** event được ghi nhưng không có stack trace hữu ích.
-- **Lost:** sampling request không được ghi thành event bình thường.
-- **Biased:** có stack trace nhưng có khả năng chịu safepoint bias.
+- **Failed:** event was recorded without a usable stack trace.
+- **Lost:** sampling request was not recorded as a normal event.
+- **Biased:** stack trace captured, but potentially subject to safepoint bias.
 
-Ba trạng thái này không thể cộng hoặc diễn giải như một loại lỗi duy nhất. Chúng mô tả các vấn đề khác nhau trong quá trình thu thập dữ liệu.
+These three states cannot be summed or interpreted as a single error type. They describe distinct issues during data collection.
 
-Nếu lost samples tăng khi tăng throttle, đó là dấu hiệu sampling rate có thể vượt khả năng xử lý trong workload hiện tại. Hãy giảm tần suất, rút ngắn phạm vi method cần phân tích nếu có thể, hoặc dùng recording khác để kiểm tra.
+If lost samples climb when raising throttle, the sampling rate may exceed processing capacity under the current workload. Lower the frequency, narrow the analysis scope if possible, or use a separate recording to verify.
 
-## 10. Chi phí: vì sao tăng sampling rate làm tăng overhead?
+## 10. Overhead: why does increasing sampling rate increase cost?
 
-CPU-time profiler phải làm nhiều công việc hơn việc chỉ ghi một timestamp:
+The CPU-time profiler does much more work than recording a timestamp:
 
-1. Quản lý per-thread CPU timers và tín hiệu `SIGPROF`.
-2. Tạo sampling request khi thread đạt CPU-time period.
-3. Đưa request vào queue theo thread.
-4. Thực hiện stack walking theo cơ chế an toàn.
-5. Tạo JFR event, lưu stack trace và ghi dữ liệu vào recording.
-6. Theo dõi sample bị lỗi hoặc bị mất.
+1. Manages per-thread CPU timers and `SIGPROF` signals.
+2. Creates a sampling request when a thread hits its CPU-time period.
+3. Enqueues the request on a per-thread queue.
+4. Performs safe stack walking.
+5. Builds the JFR event, stores the stack trace, and writes data to the recording.
+6. Tracks failed or lost samples.
 
-Khi throttle dày hơn, số request và event tăng. Điều đó có thể làm tăng CPU overhead, lock/queue contention, lượng dữ liệu JFR và ảnh hưởng tới workload đang đo.
+When the throttle becomes denser, request and event counts increase. That can raise CPU overhead, lock/queue contention, JFR data volume, and perturbation of the measured workload.
 
-### Các yếu tố làm chi phí thay đổi
+### Factors that change overhead
 
-| Yếu tố | Ảnh hưởng có thể có |
+| Factor | Possible impact |
 |---|---|
-| Sampling period nhỏ hơn | Tạo request thường xuyên hơn |
-| Rate cap cao hơn | Cho phép phát nhiều event hơn |
-| Nhiều thread CPU-bound | Có nhiều thread cùng tạo sampling request |
-| Stack trace sâu/phức tạp | Tốn thêm công việc lưu và xử lý stack |
-| Thread chuyển Java/native thường xuyên | Có thể làm quy trình lấy stack phức tạp hơn |
-| Queue contention hoặc sample loss | Tăng chi phí xử lý nhưng dữ liệu vẫn thiếu |
-| Recording dài | Tăng dung lượng file và chi phí lưu trữ |
+| Smaller sampling period | Generates requests more frequently |
+| Higher rate cap | Permits higher event emission |
+| Many CPU-bound threads | More threads concurrently emit sampling requests |
+| Deep/complex stack traces | Extra work storing and walking stacks |
+| Frequent Java/native transitions | Can complicate stack capture |
+| Queue contention or sample loss | Wastes processing work while data remains incomplete |
+| Long recordings | Increases file size and storage cost |
 
-Không có một con số overhead cố định áp dụng cho mọi ứng dụng. Mức overhead của JFR recording mặc định không thể dùng để suy ra chi phí khi bật event experimental CPUTimeSample với throttle cao.
+No fixed overhead number applies to every application. Default JFR recording overhead cannot be used to assume the cost of enabling the experimental `CPUTimeSample` event with an aggressive throttle.
 
-## 11. Bật CPU-time profiling có kiểm soát
+## 11. Enabling CPU-time profiling in a controlled manner
 
-CPUTimeSample tắt mặc định. Trên Linux với HotSpot JDK 25, có thể bật bằng command line:
+`CPUTimeSample` is disabled by default. On Linux with HotSpot JDK 25, enable it via command line:
 
 ```bash
 java '-XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,filename=cpu-time.jfr,duration=60s' -jar app.jar
 ```
 
-Xem top methods theo CPU-time samples:
+View top methods by CPU-time samples:
 
 ```bash
 jfr view cpu-time-hot-methods cpu-time.jfr
 ```
 
-In event và sample-loss:
+Print events and sample loss:
 
 ```bash
 jfr print --events jdk.CPUTimeSample,jdk.CPUTimeSamplesLost cpu-time.jfr
 ```
 
-### 11.1. Chọn throttle khởi đầu
+### 11.1. Choosing an initial throttle
 
-Ví dụ đặt sampling period theo CPU time:
+Example setting a CPU-time sampling period:
 
 ```bash
 java '-XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,jdk.CPUTimeSample#throttle=10ms,filename=cpu-time-10ms.jfr,duration=60s' -jar app.jar
 ```
 
-Hoặc giới hạn rate:
+Or capping the rate:
 
 ```bash
 java '-XX:StartFlightRecording:jdk.CPUTimeSample#enabled=true,jdk.CPUTimeSample#throttle=500/s,filename=cpu-time-500.jfr,duration=60s' -jar app.jar
 ```
 
-Các giá trị này là ví dụ để minh họa cú pháp, không phải cấu hình tối ưu cho mọi hệ thống. Bắt đầu bằng sampling period/rate vừa phải, sau đó chỉ tăng độ chi tiết khi có câu hỏi cần trả lời và đã đo overhead.
+These values illustrate syntax, not optimal settings for every system. Start with a moderate period/rate, then increase granularity only when an unanswered question warrants it and overhead has been measured.
 
-### 11.2. Kiểm tra JFR summary và event fields
+### 11.2. Checking JFR summary and event fields
 
 ```bash
 jfr summary cpu-time.jfr
@@ -284,166 +284,166 @@ jfr print --events jdk.CPUTimeSample cpu-time.jfr
 jfr print --events jdk.CPUTimeSamplesLost cpu-time.jfr
 ```
 
-Kiểm tra:
+Check:
 
-- Event có thực sự xuất hiện không?
-- `samplingPeriod` có gần cấu hình mong muốn không?
-- Có bao nhiêu event `failed`?
-- Tỷ lệ `biased` là bao nhiêu?
-- `CPUTimeSamplesLost` có ghi nhận loss không?
-- Recording có đủ workload CPU-bound để phân tích không?
+- Did the event actually appear?
+- Is `samplingPeriod` close to the configured expectation?
+- How many `failed` events occurred?
+- What is the `biased` percentage?
+- Did `CPUTimeSamplesLost` report any drops?
+- Did the recording contain enough CPU-bound workload for analysis?
 
-Nếu event không xuất hiện, xác nhận đang chạy Linux, đúng HotSpot/JDK hỗ trợ, event được bật và recording có thời lượng/workload đủ dài.
+If events do not appear, confirm you are on Linux, using a supported HotSpot/JDK, the event is enabled, and the recording duration/workload are sufficient.
 
-## 12. Thiết kế thí nghiệm overhead và độ ổn định
+## 12. Designing experiments for overhead and stability
 
-Không kết luận tính năng có overhead thấp chỉ từ một lần chạy. Hãy so sánh nhiều biến thể với cùng application build, JDK, OS, CPU, container limits và workload.
+Do not conclude a feature has low overhead from a single run. Compare variants across identical application build, JDK, OS, CPU, container limits, and workload.
 
-| Lần chạy | Cấu hình | Mục đích |
+| Run | Configuration | Purpose |
 |---|---|---|
-| A | JFR baseline, không bật CPUTimeSample | Đo hiệu năng nền |
-| B | CPUTimeSample với throttle thưa | Đo chi phí thấp |
-| C | CPUTimeSample với throttle dày hơn | Quan sát quan hệ giữa rate và overhead |
-| D | ExecutionSample thông thường | So sánh profile Java-only |
-| E | CPUTimeSample với workload có native calls | Kiểm tra giá trị của native-state sampling |
+| A | JFR baseline, `CPUTimeSample` off | Measure baseline performance |
+| B | `CPUTimeSample` with coarse throttle | Measure low-cost profiling |
+| C | `CPUTimeSample` with denser throttle | Observe relationship between rate and overhead |
+| D | Standard `ExecutionSample` | Compare Java-only profile |
+| E | `CPUTimeSample` with native-call workload | Evaluate value of native-state sampling |
 
-Thu thập ít nhất:
+Collect at least:
 
 - Throughput.
 - p50/p95/p99 latency.
-- Process CPU và per-thread CPU.
+- Process CPU and per-thread CPU.
 - Recording size.
-- Số `CPUTimeSample`, `failed`, `biased`, `CPUTimeSamplesLost`.
-- Phân bố `samplingPeriod`.
+- Counts of `CPUTimeSample`, `failed`, `biased`, and `CPUTimeSamplesLost`.
+- Distribution of `samplingPeriod`.
 
-### Quy trình A/B
+### A/B workflow
 
-1. Chạy baseline với workload cố định.
-2. Chạy lại cùng workload với CPUTimeSample ở throttle ban đầu.
-3. So sánh throughput/latency và CPU overhead.
-4. Tăng throttle từng bước, không thay nhiều tham số cùng lúc.
-5. Dừng tăng nếu overhead hoặc sample loss tăng mạnh mà thông tin mới không đáng kể.
-6. Lặp lại mỗi cấu hình đủ lần để tránh kết luận từ nhiễu ngẫu nhiên.
+1. Run baseline with a fixed workload.
+2. Rerun identical workload with `CPUTimeSample` at the initial throttle.
+3. Compare throughput/latency and CPU overhead.
+4. Increase throttle stepwise without altering multiple parameters at once.
+5. Stop increasing if overhead or sample loss climbs sharply with little new insight.
+6. Repeat each configuration enough times to avoid concluding from random noise.
 
-Không chạy baseline và profile trên hai máy có CPU quota, số core, nhiệt độ hoặc tải nền khác nhau rồi coi chênh lệch là overhead của profiler.
+Do not run baseline and profile on two machines with different CPU quotas, core counts, thermal states, or background loads and treat the difference as profiler overhead.
 
-## 13. Đọc kết quả mà không kết luận quá mức
+## 13. Reading results without over-concluding
 
-### 13.1. Top method không đồng nghĩa method gây ra toàn bộ bottleneck
+### 13.1. Top method does not equal sole cause of the bottleneck
 
-Một method có nhiều sample có thể là nơi CPU đang thực thi, nhưng nguyên nhân gốc có thể nằm ở caller, dữ liệu đầu vào hoặc thuật toán được gọi lặp. Xem cả call tree và các tầng phía trên.
+A method with many samples may be where CPU executes, yet the root cause can lie in a caller, input data, or repeated algorithm calls. Inspect the call tree and higher layers.
 
-### 13.2. Không có sample không có nghĩa không có CPU
+### 13.2. Zero samples does not mean zero CPU
 
-Một method ngắn, hiếm hoặc chỉ xuất hiện trong một cửa sổ nhỏ có thể không được lấy mẫu. Tăng thời lượng recording hoặc chọn workload lặp lại phù hợp trước khi kết luận.
+A short, rare, or brief-window method might not get sampled. Extend recording duration or use a suitable repeating workload before drawing conclusions.
 
-### 13.3. Sample count không phải số invocation
+### 13.3. Sample count is not invocation count
 
-CPUTimeSample là snapshot theo sampling request. Một method được gọi hàng triệu lần nhưng mỗi lần rất ngắn có thể nhận ít sample; method khác chạy một vòng lặp dài có thể nhận nhiều sample dù số invocation thấp.
+`CPUTimeSample` is a snapshot upon sampling request. A method called millions of times for tiny durations may receive few samples; another method running one long loop may accumulate many samples despite a low invocation count.
 
-### 13.4. Native-state sampling không phải full native profiler
+### 13.4. Native-state sampling is not a full native profiler
 
-JEP 509 cho phép lấy mẫu thread khi đang ở native state, giúp tránh bỏ sót CPU tiêu thụ trong native execution. Tuy nhiên, đừng mặc định stack trace JFR cung cấp đầy đủ native symbols như một công cụ native profiling chuyên biệt. Nếu cần symbol hóa thư viện C/C++, hãy kết hợp OS/native profiler và symbol tương ứng.
+JEP 509 allows sampling threads in native state, avoiding blind spots for native CPU usage. However, do not assume JFR stack traces provide complete C/C++ native symbols like a specialized native profiler. If C/C++ library symbolization is required, combine an OS/native profiler with matching symbols.
 
-### 13.5. CPU-time profile không giải thích latency
+### 13.5. A CPU-time profile does not explain latency
 
-Nếu request chậm do chờ database, thread có thể không tiêu thụ CPU trong phần lớn thời gian đó. Hãy đối chiếu `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark` và các event nghiệp vụ.
+If a request is slow waiting on a database, threads may consume almost no CPU during most of that interval. Correlate with `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark`, and business events.
 
-## 14. Khi nào không nên bật tính năng experimental?
+## 14. When should you avoid enabling this experimental feature?
 
-Không nên bật CPUTimeSample chỉ vì muốn có “nhiều số liệu hơn”. Cân nhắc các trường hợp:
+Do not enable `CPUTimeSample` simply to get "more metrics." Consider avoiding it when:
 
-- Ứng dụng chạy trên Windows/macOS hoặc runtime không hỗ trợ.
-- Chỉ cần tìm Java CPU hotspot và ExecutionSample đã đủ.
-- Hệ thống đang có yêu cầu latency rất chặt và chưa đo được overhead của profiler.
-- Recording phải kéo dài nhưng chưa có chính sách quản lý dung lượng hoặc dữ liệu nhạy cảm.
-- Sample loss/failure cao đến mức profile không còn đại diện.
-- Không có khả năng tái lập workload hoặc đối chiếu với baseline.
-- Mục tiêu là đo chính xác CPU time của từng invocation hoặc benchmark method cực ngắn.
+- The application runs on Windows/macOS or an unsupported runtime.
+- You only need Java CPU hotspots and `ExecutionSample` already suffices.
+- The system has strict latency requirements and profiler overhead has not yet been measured.
+- Recordings must stay active for long spans without storage or sensitive-data policies in place.
+- Sample loss/failure is so high that profiles are unrepresentative.
+- You cannot reproduce workloads or compare against a baseline.
+- The goal is measuring exact per-invocation CPU time or microbenchmarking tiny methods.
 
-Với môi trường production, hãy bắt đầu ở staging hoặc canary, đặt thời lượng ngắn, dùng throttle vừa phải, xác nhận event/loss fields và so sánh với baseline. Chỉ mở rộng phạm vi sau khi hiểu chi phí thực tế.
+In production, start in staging or canary, set short durations, use a moderate throttle, verify event/loss fields, and compare with baseline. Expand scope only after understanding the actual cost.
 
-Vì đây là experimental feature, cần chấp nhận khả năng setting, event metadata hoặc implementation thay đổi ở các JDK release sau. Không xây hệ thống vận hành phụ thuộc cứng vào format nội bộ của event mà không có lớp tương thích và kiểm thử khi nâng JDK.
+Because this is an experimental feature, accept that settings, event metadata, or implementation details may change in future JDK releases. Do not build operational systems with brittle dependencies on internal event formats without a compatibility layer and JDK-upgrade testing.
 
-## 15. Bài thực hành: so sánh ExecutionSample và CPUTimeSample
+## 15. Lab exercise: comparing `ExecutionSample` and `CPUTimeSample`
 
-Tạo ứng dụng mẫu có một đoạn tính toán Java và một lời gọi native (nếu môi trường thử nghiệm đã có thư viện native an toàn). Chạy trên Linux với JDK 25.
+Build a sample application containing a Java computation block and a native call (if your test environment already has a safe native library). Run on Linux with JDK 25.
 
-### Bước 1 — Ghi baseline
+### Step 1 — Capture baseline
 
 ```bash
 java -XX:StartFlightRecording=filename=baseline.jfr,duration=60s,settings=profile -jar app.jar
 ```
 
-Xem các sample Java:
+Inspect Java samples:
 
 ```bash
 jfr view hot-methods baseline.jfr
 ```
 
-### Bước 2 — Bật CPUTimeSample
+### Step 2 — Enable `CPUTimeSample`
 
 ```bash
 java '-XX:StartFlightRecording=settings=profile,jdk.CPUTimeSample#enabled=true,jdk.CPUTimeSample#throttle=10ms,filename=cpu-time.jfr,duration=60s' -jar app.jar
 ```
 
-### Bước 3 — Xem CPU-time profile và chất lượng sample
+### Step 3 — Inspect CPU-time profile and sample quality
 
 ```bash
 jfr view cpu-time-hot-methods cpu-time.jfr
 jfr print --events jdk.CPUTimeSample,jdk.CPUTimeSamplesLost cpu-time.jfr
 ```
 
-### Bước 4 — So sánh
+### Step 4 — Compare
 
-Ghi lại:
+Record:
 
-| Chỉ số | ExecutionSample | CPUTimeSample |
+| Metric | ExecutionSample | CPUTimeSample |
 |---|---:|---:|
-| Tổng sample | ... | ... |
-| Sample ở Java state | ... | ... |
-| Sample ở native state | Không bao phủ theo mô hình event này | ... |
-| Failed | Không có field tương ứng | ... |
-| Biased | Không có field tương ứng | ... |
-| Lost samples | Không có event loss tương ứng cho cơ chế này | ... |
+| Total samples | ... | ... |
+| Samples in Java state | ... | ... |
+| Samples in native state | Not covered under this event model | ... |
+| Failed | No corresponding field | ... |
+| Biased | No corresponding field | ... |
+| Lost samples | No corresponding loss event for this mechanism | ... |
 | Top methods | ... | ... |
 | Recording size | ... | ... |
 | Throughput/latency impact | ... | ... |
 
-Không so sánh sample count thô như thể hai sampler có cùng chu kỳ, cùng phạm vi và cùng chi phí. So sánh theo câu hỏi cần trả lời, sampling period, workload và các chỉ báo chất lượng.
+Do not compare raw sample counts as if both samplers shared the same period, scope, and cost. Compare by the question asked, sampling period, workload, and quality indicators.
 
-### Bước 5 — Thử thay đổi throttle
+### Step 5 — Experiment with changing throttle
 
-Chạy lại với một throttle rate thấp hơn và một rate cao hơn. Quan sát:
+Rerun with a lower throttle rate and a higher rate. Observe:
 
-- Sample count thay đổi ra sao?
-- `samplingPeriod` có đúng như kỳ vọng không?
-- `biased`, `failed`, `lostSamples` có tăng không?
-- Throughput/latency thay đổi thế nào?
-- Top methods có ổn định qua nhiều lần chạy không?
+- How does sample count change?
+- Is `samplingPeriod` as expected?
+- Do `biased`, `failed`, or `lostSamples` rise?
+- How do throughput/latency change?
+- Do top methods remain stable across multiple runs?
 
-**Tiêu chí hoàn thành:** giải thích được vì sao CPUTimeSample chỉ dành cho Linux trong JDK 25, phân biệt CPU time với wall-clock, đọc đúng `samplingPeriod`, `biased`, `failed`, `CPUTimeSamplesLost` và định lượng overhead bằng thử nghiệm đối chứng.
+**Completion criteria:** can explain why `CPUTimeSample` is Linux-only in JDK 25, distinguish CPU time from wall-clock time, read `samplingPeriod`, `biased`, `failed`, and `CPUTimeSamplesLost` accurately, and quantify overhead via controlled experiments.
 
-## 16. Checklist vận hành
+## 16. Operational checklist
 
-- [ ] Đã xác nhận runtime là HotSpot JDK 25 trên Linux có hỗ trợ JEP 509.
-- [ ] Hiểu CPUTimeSample là experimental và event tắt mặc định.
-- [ ] Không nhầm experimental feature với preview language feature; không bật `--enable-preview` chỉ vì JEP 509.
-- [ ] Đã xác định cần CPU-time profile hay Java execution sampling thông thường.
-- [ ] Đã phân biệt CPU time với wall-clock elapsed time.
-- [ ] Đã chọn `throttle` phù hợp và hiểu `10ms` là CPU-time period, không phải wall-clock interval.
-- [ ] Đã kiểm tra `samplingPeriod` thực tế trong event.
-- [ ] Đã xem `biased`, không diễn giải tất cả stack như nhau.
-- [ ] Đã đếm `failed` và `CPUTimeSamplesLost`.
-- [ ] Không quy đổi sample count thành CPU nanoseconds chính xác hoặc invocation count.
-- [ ] Đã kiểm tra native-state profiling trong đúng workload cần điều tra.
-- [ ] Đã đo overhead bằng baseline và cùng workload.
-- [ ] Đã theo dõi throughput, p95/p99, CPU, recording size và sample loss.
-- [ ] Không dùng CPUTimeSample thay cho distributed tracing, I/O profiling hoặc JMH.
-- [ ] Đã kiểm tra tính năng và event settings khi nâng JDK/vendor build.
-- [ ] Recording được lưu trữ, chia sẻ và bảo vệ theo chính sách dữ liệu của hệ thống.
+- [ ] Verified runtime is HotSpot JDK 25 on Linux with JEP 509 support.
+- [ ] Understood `CPUTimeSample` is experimental and disabled by default.
+- [ ] Did not confuse an experimental feature with a preview language feature; did not enable `--enable-preview` just for JEP 509.
+- [ ] Decided whether a CPU-time profile or standard Java execution sampling is needed.
+- [ ] Distinguished CPU time from wall-clock elapsed time.
+- [ ] Selected an appropriate `throttle` and understood `10ms` is a CPU-time period, not a wall-clock interval.
+- [ ] Checked actual `samplingPeriod` in the events.
+- [ ] Checked `biased` without treating all stacks equally.
+- [ ] Counted `failed` and `CPUTimeSamplesLost`.
+- [ ] Did not convert sample counts into exact CPU nanoseconds or invocation counts.
+- [ ] Tested native-state profiling on the exact target workload under investigation.
+- [ ] Measured overhead against a baseline with identical workload.
+- [ ] Monitored throughput, p95/p99, CPU, recording size, and sample loss.
+- [ ] Did not use `CPUTimeSample` in place of distributed tracing, I/O profiling, or JMH.
+- [ ] Verified feature behavior and event settings when upgrading JDK/vendor builds.
+- [ ] Stored, shared, and protected recordings per system data policies.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 1. [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509)
 2. [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518)

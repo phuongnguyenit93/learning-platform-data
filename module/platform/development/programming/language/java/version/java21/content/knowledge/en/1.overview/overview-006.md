@@ -1,154 +1,154 @@
-# Đọc Java SE Specification, API Specification và release notes chính thức
+# Reading the Official Java SE Specification, API Specification, and Release Notes
 
-## 1. Vì sao cần đọc tài liệu chính thức?
+## 1. Why Read Official Documentation?
 
-Khi học Java 21, ta thường bắt đầu từ sách, bài hướng dẫn hoặc ví dụ trên mạng. Những tài liệu đó hữu ích để tiếp cận nhanh, nhưng đôi khi đã cũ, mô tả hành vi riêng của một thư viện hoặc một nhà cung cấp, hay bỏ qua điều kiện áp dụng của một tính năng. Tài liệu chính thức giúp xác định Java quy định điều gì, API cung cấp những gì và một bản phát hành JDK cụ thể thay đổi ra sao.
+When learning Java 21, we often start from books, tutorials, or online examples. Those resources are helpful for quick onboarding, yet they can sometimes be outdated, describe behavior specific to a particular library or vendor, or omit the preconditions under which a feature applies. Official documentation helps determine what Java specifies, what an API guarantees, and how a specific JDK release changes behavior.
 
-Trong phạm vi Java 21, cần phân biệt ba nhóm tài liệu:
+Within the scope of Java 21, distinguish three groups of documentation:
 
-- **Java SE Specification** mô tả nền tảng Java SE ở mức đặc tả: ngôn ngữ, máy ảo và các yêu cầu tương thích.
-- **Java SE API Specification** mô tả các package, class, interface, method, field, exception và hợp đồng sử dụng API chuẩn.
-- **JDK release notes** ghi lại nội dung của một bản phát hành JDK: tính năng, thay đổi, sửa lỗi, vấn đề đã biết và lưu ý vận hành.
+- **Java SE Specification** describes the Java SE platform at the specification level: the language, the virtual machine, and compatibility requirements.
+- **Java SE API Specification** describes the packages, classes, interfaces, methods, fields, exceptions, and usage contracts of the standard API.
+- **JDK release notes** document the contents of a JDK release: features, changes, bug fixes, known issues, and operational notes.
 
-Ba nhóm tài liệu trả lời các câu hỏi khác nhau. Không nên dùng release notes để thay thế đặc tả ngôn ngữ, cũng không nên suy ra hành vi của một API chỉ từ ví dụ trong bài viết.
+These three documentation groups answer different questions. Do not use release notes as a substitute for the language specification, and do not infer an API's contract solely from examples in articles.
 
-## 2. Java SE Specification gồm những gì?
+## 2. What Does the Java SE Specification Cover?
 
-Đặc tả Java SE xác định nền tảng ở mức chuẩn. Khi cần hiểu một đoạn mã hợp lệ hay không, hoặc bytecode và JVM phải tuân theo quy tắc nào, hai tài liệu cốt lõi cần tra cứu là **Java Language Specification (JLS)** và **Java Virtual Machine Specification (JVMS)**.
+The Java SE Specification defines the platform normatively. When you need to know whether a piece of code is valid, or which rules bytecode and the JVM must follow, the two core documents to consult are the **Java Language Specification (JLS)** and the **Java Virtual Machine Specification (JVMS)**.
 
 ### 2.1. Java Language Specification (JLS)
 
-JLS mô tả cú pháp và ngữ nghĩa của ngôn ngữ Java. Tài liệu này trả lời những câu hỏi như:
+The JLS describes the syntax and semantics of the Java programming language. It answers questions such as:
 
-- Một khai báo biến, kiểu dữ liệu, biểu thức hoặc câu lệnh có hợp lệ không?
-- Quy tắc chuyển đổi kiểu, overload, override, kế thừa và truy cập thành viên là gì?
-- Generic, lambda expression, pattern matching và hệ thống exception được hiểu như thế nào?
-- Compiler phải xử lý một cấu trúc ngôn ngữ theo những quy tắc nào?
+- Is a variable declaration, data type, expression, or statement valid?
+- What are the rules for type conversions, overloading, overriding, inheritance, and member access?
+- How are generics, lambda expressions, pattern matching, and the exception system defined?
+- Which rules must a compiler follow when processing a language construct?
 
-Ví dụ, khi hai overload có thể nhận cùng một lời gọi method, hãy tra các quy tắc *method invocation* và *overload resolution* trong JLS. Kết quả không nên được xác định bằng cách đoán từ tên method hoặc bằng một lần thử trên compiler.
+For example, when two overloads could match the same method call, look up the *method invocation* and *overload resolution* rules in the JLS. The outcome should not be determined by guessing from method names or from a single trial run on a compiler.
 
-Trang chính thức: [Java Language Specification, Java SE 21](https://docs.oracle.com/javase/specs/jls/se21/html/index.html).
+Official page: [Java Language Specification, Java SE 21](https://docs.oracle.com/javase/specs/jls/se21/html/index.html).
 
 ### 2.2. Java Virtual Machine Specification (JVMS)
 
-JVMS mô tả máy ảo Java và định dạng class file. Tài liệu này hữu ích khi tìm hiểu:
+The JVMS describes the Java Virtual Machine and the class file format. It is useful when investigating:
 
-- Cấu trúc class file và constant pool.
-- Tập lệnh bytecode (instruction set) và kiểu dữ liệu mà JVM thao tác.
-- Cách nạp, liên kết và khởi tạo class/interface.
-- Mô hình runtime, frame, operand stack, exception và hành vi của instruction.
+- Class file structure and the constant pool.
+- The bytecode instruction set and the data types manipulated by the JVM.
+- How classes and interfaces are loaded, linked, and initialized.
+- Runtime data areas, frames, the operand stack, exceptions, and instruction behavior.
 
-Ví dụ, nếu cần hiểu bytecode `invokevirtual` hoạt động theo quy tắc nào, hoặc vì sao class file có một cấu trúc nhất định, JVMS là nguồn tra cứu phù hợp. JLS mô tả ý nghĩa của chương trình Java ở mức ngôn ngữ; JVMS mô tả hợp đồng ở mức máy ảo. Hai tài liệu liên quan nhưng không thay thế cho nhau.
+For example, if you need to understand the rules governing the `invokevirtual` bytecode instruction, or why a class file has a particular structure, the JVMS is the right reference. The JLS describes the meaning of a Java program at the language level; the JVMS describes the contract at the virtual machine level. Both documents are related, but neither replaces the other.
 
-Trang chính thức: [Java Virtual Machine Specification, Java SE 21](https://docs.oracle.com/javase/specs/jvms/se21/html/index.html).
+Official page: [Java Virtual Machine Specification, Java SE 21](https://docs.oracle.com/javase/specs/jvms/se21/html/index.html).
 
-### 2.3. Đọc đúng phiên bản đặc tả
+### 2.3. Reading the Right Specification Version
 
-Luôn chọn đúng phiên bản tương ứng với mục tiêu. Bài học này tập trung vào Java SE 21, vì vậy hãy dùng JLS 21 và JVMS 21 khi xác minh hành vi của Java 21. Một phiên bản đặc tả mới hơn có thể bổ sung hoặc thay đổi quy tắc; không nên tự động áp dụng nội dung đó ngược về Java 21.
+Always select the exact version corresponding to your target. This lesson focuses on Java SE 21, so use JLS 21 and JVMS 21 when verifying Java 21 behavior. A newer specification version may add or change rules; do not automatically backport its statements to Java 21.
 
-Trang tổng hợp các đặc tả: [Java SE Specifications](https://docs.oracle.com/javase/specs/).
+Index page for all specifications: [Java SE Specifications](https://docs.oracle.com/javase/specs/).
 
 ## 3. Java SE API Specification (Javadoc)
 
-Java SE API Specification là tài liệu tham chiếu cho API chuẩn được cung cấp bởi nền tảng. Với Java 21, tài liệu HTML chính thức được xuất bản dưới dạng Javadoc tại:
+The Java SE API Specification is the reference documentation for the standard API provided by the platform. For Java 21, the official HTML documentation is published as Javadoc at:
 
 [Java SE 21 API Specification](https://docs.oracle.com/en/java/javase/21/docs/api/index.html).
 
-Javadoc mô tả cấu trúc và hợp đồng API, thường gồm:
+Javadoc describes API structure and contracts, typically covering:
 
-- **Package**: nhóm các kiểu có liên quan, chẳng hạn `java.util` hoặc `java.time`.
-- **Class và interface**: mục đích, quan hệ kế thừa, interface được triển khai và các kiểu lồng nhau.
-- **Constructor và method**: tham số, kiểu trả về, exception có thể được ném, điều kiện sử dụng và kết quả.
-- **Field và constant**: ý nghĩa của giá trị được công bố.
-- **Ghi chú phiên bản**: thông tin như API được thêm vào phiên bản nào, API bị deprecated hay có giới hạn sử dụng.
+- **Package**: groups of related types, such as `java.util` or `java.time`.
+- **Class and interface**: purpose, inheritance hierarchy, implemented interfaces, and nested types.
+- **Constructor and method**: parameters, return type, exceptions that may be thrown, preconditions, and results.
+- **Field and constant**: meaning of exposed values.
+- **Version notes**: information such as which version introduced an API, whether it is deprecated, or usage restrictions.
 
-Ví dụ, khi cần chọn cấu trúc dữ liệu, hãy tra `java.util` và trang của kiểu cụ thể như `List`, `Map` hoặc `ArrayList`. Đọc mô tả tổng quan, method cần gọi, tham số, giá trị trả về và phần *Implementation Requirements* hoặc *Implementation Note* nếu có. Các phần này giúp phân biệt hợp đồng API với chi tiết triển khai.
+For example, when choosing a data structure, inspect `java.util` and the page for specific types such as `List`, `Map`, or `ArrayList`. Read the class overview, target methods, parameters, return values, and *Implementation Requirements* or *Implementation Note* sections where present. These sections help separate the API contract from implementation details.
 
-### 3.1. Phân biệt hợp đồng API và cách triển khai
+### 3.1. Distinguishing API Contracts from Implementations
 
-API Specification mô tả điều mà người gọi được phép dựa vào. Một số trang còn cung cấp ghi chú triển khai hoặc ví dụ, nhưng chi tiết đó không mặc nhiên là cam kết chung cho mọi implementation.
+The API Specification describes what callers are allowed to rely on. Some pages also provide implementation notes or examples, but those details are not automatically guaranteed across all implementations.
 
-Chẳng hạn, nếu tài liệu quy định một method trả về một collection nhưng không cam kết collection đó có thể sửa đổi, chương trình không nên phụ thuộc vào khả năng sửa đổi. Hãy kiểm tra chính xác hợp đồng của method; nếu cần một collection có thể thay đổi, hãy tạo bản sao theo nhu cầu.
+For instance, if documentation states that a method returns a collection without guaranteeing that the collection is modifiable, code should not depend on mutability. Check the exact contract of the method; if you need a mutable collection, make a copy as appropriate.
 
-Tương tự, không suy luận độ phức tạp thời gian, thứ tự duyệt hoặc tính thread-safe nếu tài liệu không cam kết. Khi hợp đồng không hứa hẹn một đặc tính, code cần tránh phụ thuộc vào đặc tính đó.
+Similarly, do not assume time complexity, iteration order, or thread safety unless the specification promises them. When a contract does not guarantee a property, code should avoid depending on it.
 
-### 3.2. Theo dõi API được thêm, deprecated hoặc giới hạn
+### 3.2. Tracking Added, Deprecated, or Restricted APIs
 
-Trong Javadoc, chú ý các thẻ và phần mô tả như `Since`, `Deprecated`, `@deprecated`, `Preview` (nếu được ghi nhận) và các ghi chú liên quan. Chúng giúp trả lời API xuất hiện từ phiên bản nào, có được khuyến nghị thay thế hay có điều kiện sử dụng đặc biệt không.
+In Javadoc, pay attention to tags and sections such as `Since`, `Deprecated`, `@deprecated`, `Preview` (where noted), and related notices. They tell you which version introduced an API, whether a replacement is recommended, or whether special usage conditions apply.
 
-`Deprecated` có nghĩa API vẫn được nhận diện nhưng không còn được khuyến nghị sử dụng; cần đọc lý do và hướng thay thế được tài liệu chỉ ra. Không nên coi mọi API deprecated là đã bị xóa. Ngược lại, cũng không nên chọn API chỉ vì nó vẫn biên dịch được: hãy kiểm tra trạng thái và hướng dẫn hiện hành của API đó.
+`Deprecated` means the API is still recognized but no longer recommended for use; read the rationale and replacement guidance provided in the documentation. Do not assume every deprecated API has been removed. Conversely, do not pick an API just because it still compiles: check its current status and recommended usage.
 
-## 4. Đọc release notes của JDK 21
+## 4. Reading JDK 21 Release Notes
 
-Release notes mô tả một bản phân phối JDK cụ thể. Chúng đặc biệt quan trọng khi cài đặt, nâng cấp, triển khai hoặc điều tra khác biệt giữa các bản cập nhật. Hãy bắt đầu từ nguồn của nhà cung cấp JDK mà dự án thực sự sử dụng.
+Release notes describe a specific JDK distribution. They are especially important when installing, upgrading, deploying, or investigating differences between update releases. Always start from the documentation of the JDK vendor your project actually uses.
 
-Các nguồn chính thức hữu ích cho JDK 21:
+Useful official sources for JDK 21:
 
-- [Oracle JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html) — ghi chú phát hành và các vấn đề liên quan đến Oracle JDK 21.
-- [OpenJDK JDK 21 Release Notes](https://jdk.java.net/21/release-notes) — thông tin phát hành của OpenJDK 21.
-- [OpenJDK JDK 21 project](https://openjdk.org/projects/jdk/21/) — thông tin dự án và các JEP gắn với phiên bản.
+- [Oracle JDK 21 Release Notes](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html) — release notes and issues related to Oracle JDK 21.
+- [OpenJDK JDK 21 Release Notes](https://jdk.java.net/21/release-notes) — release information for OpenJDK 21.
+- [OpenJDK JDK 21 project](https://openjdk.org/projects/jdk/21/) — project details and JEPs associated with the release.
 
-Khi đọc release notes, tập trung vào những phần có ảnh hưởng trực tiếp đến ứng dụng:
+When reading release notes, focus on sections that directly affect applications:
 
-1. **New features / Enhancements**: tính năng mới và cải tiến được đưa vào bản phát hành.
-2. **Behavioral changes**: thay đổi hành vi mặc định hoặc hành vi có thể quan sát từ ứng dụng.
-3. **Removed / Deprecated features and options**: thành phần bị loại bỏ hoặc không còn được khuyến nghị; kiểm tra ảnh hưởng tới build, runtime và quy trình vận hành.
-4. **Security**: cập nhật bảo mật và khuyến nghị áp dụng bản cập nhật phù hợp.
-5. **Known issues**: lỗi hoặc giới hạn đã biết, kèm điều kiện gặp phải và cách xử lý nếu có.
-6. **Bug fixes**: sửa lỗi có thể giải thích vì sao ứng dụng hoạt động khác sau khi nâng cấp.
+1. **New features / Enhancements**: new features and improvements included in the release.
+2. **Behavioral changes**: changes to default behavior or behavior observable by applications.
+3. **Removed / Deprecated features and options**: removed or no longer recommended components; assess their impact on builds, runtimes, and operations.
+4. **Security**: security updates and guidance on applying appropriate patches.
+5. **Known issues**: known bugs or limitations, along with trigger conditions and workarounds if available.
+6. **Bug fixes**: fixes that may explain why an application behaves differently after an upgrade.
 
-Release notes thường gắn với một nhà cung cấp và một bản cập nhật cụ thể. Vì vậy, khi ghi nhận một vấn đề, hãy lưu cả nhà cung cấp, phiên bản đầy đủ và số build của JDK đang chạy. Chỉ ghi “Java 21” có thể chưa đủ để tái hiện sự cố.
+Release notes are typically tied to a specific vendor and update release. Therefore, when recording an issue, note the vendor, full version string, and build number of the running JDK. Writing only "Java 21" may not be enough to reproduce an incident.
 
-## 5. Phân biệt Specification, API Specification và release notes
+## 5. Distinguishing Specification, API Specification, and Release Notes
 
-| Nhu cầu tra cứu | Nguồn nên dùng | Điều cần xác minh |
+| Lookup Need | Source to Use | What to Verify |
 |---|---|---|
-| Kiểm tra cú pháp hoặc ngữ nghĩa của mã Java | JLS | Quy tắc ngôn ngữ áp dụng trong Java SE 21 |
-| Hiểu class file, bytecode hoặc hành vi JVM | JVMS | Quy tắc máy ảo và định dạng class file |
-| Tìm cách dùng `String`, `List`, `Stream` hoặc API chuẩn khác | Java SE 21 API Specification | Hợp đồng, tham số, kết quả, exception và trạng thái API |
-| Kiểm tra tính năng hoặc thay đổi của một bản JDK | Release notes của nhà cung cấp | Phiên bản, build, thay đổi và vấn đề đã biết |
-| Tìm bối cảnh thiết kế của một thay đổi nền tảng | JEP tương ứng | Mục tiêu, phạm vi và trạng thái của đề xuất |
+| Check syntax or semantics of Java code | JLS | Language rules applicable in Java SE 21 |
+| Understand class files, bytecode, or JVM behavior | JVMS | Virtual machine rules and class file format |
+| Find how to use `String`, `List`, `Stream`, or other standard APIs | Java SE 21 API Specification | Contract, parameters, return values, exceptions, and API status |
+| Check features or changes in a JDK release | Vendor release notes | Version, build, changes, and known issues |
+| Find the design context of a platform change | Corresponding JEP | Goals, scope, and status of the proposal |
 
-JEP (JDK Enhancement Proposal) giải thích một đề xuất cải tiến trong hệ sinh thái JDK. JEP hữu ích để hiểu động cơ thiết kế và phạm vi của thay đổi, nhưng khi xác minh quy tắc ngôn ngữ hoặc hợp đồng API, vẫn cần đối chiếu đặc tả và Javadoc chính thức. Với một tính năng preview hoặc incubator, phải kiểm tra rõ trạng thái và phiên bản áp dụng; không coi tính năng preview là hợp đồng ổn định của Java SE.
+A JEP (JDK Enhancement Proposal) explains a proposed enhancement in the JDK ecosystem. JEPs are useful for understanding the design motivation and scope of a change, but when verifying language rules or API contracts, still cross-check the official specifications and Javadoc. For a preview or incubator feature, clearly verify its status and applicable version; do not treat preview features as a stable Java SE contract.
 
-## 6. Quy trình tra cứu một vấn đề thực tế
+## 6. Workflow for Investigating a Real-World Issue
 
-Giả sử một chương trình Java 21 không biên dịch được sau khi thay đổi cách gọi một method. Có thể tra cứu theo quy trình sau:
+Suppose a Java 21 program fails to compile after changing how a method is called. You can investigate using this workflow:
 
-1. **Thu hẹp câu hỏi**: lỗi nằm ở cú pháp, chọn overload, kiểu trả về, API không tồn tại hay cấu hình compiler?
-2. **Xác nhận phiên bản**: kiểm tra compiler và JDK thực tế, ví dụ bằng `java -version` và `javac -version` trong đúng môi trường build.
-3. **Tra JLS**: nếu câu hỏi liên quan đến cú pháp hoặc ngữ nghĩa, tìm chương và mục tương ứng trong JLS 21.
-4. **Tra API Specification**: nếu method hoặc kiểu dữ liệu là nguyên nhân, mở Javadoc Java SE 21 và đọc hợp đồng API.
-5. **Đối chiếu release notes**: nếu hành vi khác nhau giữa các bản cập nhật hoặc nhà cung cấp, kiểm tra ghi chú phát hành của đúng JDK đang dùng.
-6. **Thử nghiệm tối thiểu**: tạo ví dụ nhỏ tái hiện vấn đề, biên dịch và chạy bằng đúng phiên bản mục tiêu. Dùng kết quả thử nghiệm để kiểm chứng giả thuyết, đồng thời dùng tài liệu làm căn cứ cho quy tắc.
-7. **Ghi lại kết luận**: lưu URL, phiên bản tài liệu, nhà cung cấp/build JDK và đoạn quy tắc liên quan để người khác có thể kiểm tra lại.
+1. **Narrow the question**: is the error related to syntax, overload selection, return type, missing API, or compiler configuration?
+2. **Confirm versions**: check the actual compiler and JDK, for example with `java -version` and `javac -version` in the exact build environment.
+3. **Consult the JLS**: if the question involves syntax or semantics, locate the relevant chapter and section in JLS 21.
+4. **Consult the API Specification**: if a method or data type is involved, open the Java SE 21 Javadoc and read the API contract.
+5. **Cross-check release notes**: if behavior differs across update releases or vendors, inspect the release notes for the exact JDK in use.
+6. **Create a minimal reproduction**: write a small example reproducing the issue, compile and run it on the target version. Use the test outcome to verify your hypothesis while relying on the documentation as the authority for the rules.
+7. **Document the conclusion**: record URLs, documentation versions, JDK vendor/build, and the relevant rule snippets so others can verify them.
 
-Ví dụ lệnh kiểm tra phiên bản:
+Example version check commands:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh trên cho biết phiên bản runtime và compiler trong `PATH` hiện tại. Trong dự án thực tế, cần kiểm tra thêm cấu hình toolchain của Gradle hoặc Maven và môi trường CI, vì chúng có thể sử dụng JDK khác với terminal đang mở.
+These two commands report the runtime and compiler versions on the current `PATH`. In real projects, also check the Gradle or Maven toolchain configuration and CI environment, since they may use a different JDK than your open terminal.
 
-## 7. Cách đọc tài liệu hiệu quả
+## 7. How to Read Documentation Effectively
 
-- **Bắt đầu từ câu hỏi cụ thể** thay vì đọc toàn bộ đặc tả từ đầu đến cuối. Dùng mục lục và tìm kiếm theo thuật ngữ, sau đó đọc cả phần định nghĩa và các mục được tham chiếu.
-- **Đọc ngữ cảnh xung quanh**. Một câu trong đặc tả có thể phụ thuộc vào định nghĩa, ngoại lệ hoặc quy tắc ở mục khác.
-- **Giữ đúng phiên bản**. Không trộn Javadoc Java 21 với Javadoc của một phiên bản mới hơn khi kết luận về API của Java 21.
-- **Phân biệt quy định và ghi chú**. Nội dung đặc tả và hợp đồng API là căn cứ về hành vi được quy định; ghi chú triển khai, ví dụ và bài viết hướng dẫn có vai trò bổ trợ.
-- **Kiểm tra nhà cung cấp và build** khi vấn đề liên quan đến runtime, bảo mật hoặc thay đổi phát hành. Các bản phân phối JDK có thể có lịch phát hành và ghi chú riêng.
-- **Ưu tiên trạng thái hiện hành**. Khi tài liệu đề cập tính năng preview, incubator, deprecated hoặc removed, xác định rõ trạng thái trong đúng phiên bản; không áp dụng hướng dẫn đã lỗi thời như thể đó là cách dùng hiện hành.
+- **Start from a specific question** rather than reading an entire specification from cover to cover. Use the table of contents and search by terminology, then read both definitions and cross-referenced sections.
+- **Read the surrounding context**. A sentence in a specification may depend on definitions, exceptions, or rules in another section.
+- **Stay on the right version**. Do not mix Java 21 Javadoc with Javadoc from a newer version when drawing conclusions about Java 21 APIs.
+- **Separate normative rules from notes**. Specification rules and API contracts define required behavior; implementation notes, examples, and tutorials play a supporting role.
+- **Verify vendor and build** when issues involve runtime, security, or release changes. JDK distributions can have their own release schedules and notes.
+- **Prioritize current status**. When documentation mentions preview, incubator, deprecated, or removed features, identify the exact status in the target version; do not apply outdated guidance as though it were current practice.
 
-Không cần ghi nhớ toàn bộ JLS, JVMS hay Javadoc. Kỹ năng quan trọng là biết câu hỏi thuộc lớp nào, tìm đúng tài liệu đúng phiên bản và diễn giải chính xác giới hạn của điều tài liệu cam kết.
+You do not need to memorize the entire JLS, JVMS, or Javadoc. The key skill is knowing which layer a question belongs to, finding the right document for the right version, and accurately interpreting the boundaries of what the documentation guarantees.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Muốn biết một biểu thức Java có hợp lệ và được phân giải overload như thế nào, nên tra tài liệu nào?
-2. Muốn hiểu một bytecode instruction và cấu trúc class file, nên tra tài liệu nào?
-3. Muốn xác định method của `java.util.List` nhận tham số gì và có thể ném exception nào, nên tra ở đâu?
-4. Muốn biết một bản cập nhật JDK có thay đổi hành vi hoặc sửa lỗi nào, nên đọc tài liệu nào và cần ghi lại thông tin phiên bản gì?
-5. Vì sao không nên coi một ví dụ triển khai hoặc một tính năng preview là cam kết ổn định của Java SE?
+1. To know whether a Java expression is valid and how overload resolution works, which document should you consult?
+2. To understand a bytecode instruction and class file structure, which document should you consult?
+3. To determine what parameters a `java.util.List` method accepts and which exceptions it may throw, where should you look?
+4. To know which behavioral changes or bug fixes a JDK update contains, which document should you read and what version details should you record?
+5. Why should an implementation example or a preview feature not be treated as a stable Java SE commitment?
 
-Nếu trả lời được, bạn đã nắm được cách chọn đúng nguồn tra cứu: JLS cho ngôn ngữ, JVMS cho máy ảo, API Specification cho hợp đồng API và release notes cho thay đổi của bản phát hành JDK.
+If you can answer these questions, you understand how to pick the right reference source: the JLS for the language, the JVMS for the virtual machine, the API Specification for API contracts, and release notes for changes in a JDK release.

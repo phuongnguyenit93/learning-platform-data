@@ -1,70 +1,70 @@
-# Sao chép phòng vệ ở biên constructor, accessor và phương thức
+# Defensive Copying at Constructor, Accessor, and Method Boundaries
 
-## 1. Vì sao một trường private vẫn có thể bị sửa từ bên ngoài?
+## 1. Why Can a Private Field Still Be Modified from the Outside?
 
-Giả sử một lớp giữ danh sách điểm trong `private final int[] scores` và yêu cầu mọi điểm luôn nằm trong khoảng 0–100. Nếu constructor giữ thẳng mảng do bên gọi đưa vào, bên gọi vẫn còn tham chiếu đến mảng đó. Họ có thể sửa một phần tử sau khi constructor kết thúc, bỏ qua mọi phương thức kiểm tra của lớp.
+Suppose a class stores a list of scores in `private final int[] scores` and requires every score to remain in the range 0–100. If the constructor stores the array passed by the caller directly, the caller still holds a reference to that array. They can modify an element after the constructor finishes, bypassing all of the class's validation methods.
 
-Một getter trả thẳng trường `scores` cũng mở đường sửa tương tự từ hướng ngược lại. `private` hạn chế truy cập trường theo tên; nó không xóa những tham chiếu khác đến cùng đối tượng mảng.
+A getter that returns the `scores` field directly opens the same mutation path from the opposite direction. `private` restricts accessing the field by name; it does not erase other references to the same array object.
 
-**Sao chép phòng vệ (defensive copying)** là tạo dữ liệu tách biệt tại ranh giới sở hữu để bên ngoài không tùy ý làm thay đổi trạng thái mà đối tượng cần bảo vệ. Mục tiêu không chỉ là “có một mảng mới”, mà là giữ các điều kiện của lớp luôn đúng.
+**Defensive copying** means creating isolated data at ownership boundaries so external code cannot arbitrarily alter the state an object needs to protect. The goal is not merely "having a new array", but keeping the class's invariants true.
 
-Mảng Java là đối tượng có thể thay đổi phần tử; biến mảng giữ tham chiếu. Clone một mảng tạo mảng mới, nhưng với mảng tham chiếu chỉ chép các tham chiếu phần tử. [Quy tắc mảng và clone trong JLS](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html)
+Java arrays are objects with mutable elements; array variables hold references. Cloning an array creates a new array, though for reference arrays it only copies the element references. [Array rules and clone in the JLS](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html)
 
-## 2. Ba biên cần kiểm soát
+## 2. Three Boundaries to Control
 
-| Biên | Nguy cơ dùng chung | Cách suy nghĩ về bản sao |
+| Boundary | Sharing risk | How to think about the copy |
 | --- | --- | --- |
-| Constructor nhận mảng | Đối tượng giữ mảng mà bên gọi còn sửa được | Nhận dữ liệu nhưng giữ một bản do lớp sở hữu |
-| Accessor/getter trả mảng | Bên gọi nhận được đường sửa trạng thái nội bộ | Trả bản sao hoặc cung cấp thao tác đọc không lộ mảng |
-| Phương thức nhận/trả mảng | Giữ lại, sửa hoặc chuyển tiếp dữ liệu sai hợp đồng | Xác định rõ phương thức mượn, nhận quyền sở hữu hay trả dữ liệu mới |
+| Constructor receiving an array | Object holds an array the caller can still mutate | Accept data while retaining a copy owned by the class |
+| Accessor/getter returning an array | Caller receives a path to mutate internal state | Return a copy or provide read operations without exposing the array |
+| Method receiving/returning an array | Retaining, mutating, or forwarding data against contract | Clarify whether the method borrows, takes ownership, or returns new data |
 
-Hai hướng đầu vào và đầu ra độc lập. Chỉ sửa constructor mà getter vẫn trả trường nội bộ thì đối tượng vẫn bị sửa từ ngoài. Chỉ sửa getter mà constructor giữ tham chiếu đầu vào thì bên gọi ban đầu vẫn có đường thay đổi trạng thái.
+The input and output directions are independent. Fixing only the constructor while the getter still returns the internal field leaves the object mutable from the outside. Fixing only the getter while the constructor retains the input reference still leaves the original caller with a path to alter state.
 
 ```text
-đầu vào của bên gọi --sao chép--> dữ liệu lớp sở hữu
-dữ liệu lớp sở hữu --sao chép--> kết quả bên gọi được phép sửa
+caller's input --copy--> data owned by the class
+data owned by the class --copy--> result the caller is allowed to mutate
 ```
 
-`final` trên trường mảng chỉ ngăn gán lại trường đó sang mảng khác sau khi đã được khởi tạo đúng quy tắc. Nó không cấm `scores[0] = ...`. Một lớp muốn giữ trạng thái bất biến phải kiểm soát cả nội dung mảng và mọi đường làm lộ nội dung có thể thay đổi.
+`final` on an array field only prevents reassigning that field to another array after proper initialization. It does not forbid `scores[0] = ...`. A class that wants to keep immutable state must control both the array contents and every path that exposes mutable contents.
 
-## 3. Constructor: kiểm tra đúng dữ liệu sẽ được giữ
+## 3. Constructor: Validate the Exact Data That Will Be Retained
 
-Mẫu giữ nguyên tham chiếu sau đây không bảo vệ được trạng thái:
+The following pattern that keeps the reference as-is does not protect state:
 
 ```java
-// Minh họa constructor chưa an toàn của một lớp giữ int[].
+// Illustrates an unsafe constructor of a class holding int[].
 ScoreCard(int[] input) {
     validate(input);
     this.scores = input;
 }
 ```
 
-`validate` ở đây là thao tác kiểm tra do ứng dụng cung cấp. Dù kiểm tra đúng, bên gọi vẫn sửa được mảng sau đó. Còn nếu đổi dòng cuối thành `this.scores = input.clone()` nhưng vẫn kiểm tra nguồn trước, dữ liệu có thể bị một luồng khác thay đổi giữa lúc kiểm tra và lúc sao chép.
+Here `validate` is validation logic supplied by the application. Even if it validates properly, the caller can still mutate the array afterward. And if you change the last line to `this.scores = input.clone()` while still validating the source first, another thread could mutate the data between validation and copying.
 
-Mẫu phù hợp hơn là:
+A more appropriate pattern is:
 
-1. Kiểm tra `null` và giới hạn cấu trúc không thay đổi như độ dài.
-2. Tạo bản sao do lớp sở hữu.
-3. Kiểm tra nội dung chính bản sao đó.
-4. Chỉ gán vào trạng thái được công bố khi toàn bộ dữ liệu đã hợp lệ.
+1. Check for `null` and immutable structural bounds such as length.
+2. Create a copy owned by the class.
+3. Validate the contents of that copy itself.
+4. Assign to published state only when all data is valid.
 
-Kiểm tra độ dài trước khi cấp phát có ích khi API nhận dữ liệu không được tin cậy về kích thước. Độ dài của một đối tượng mảng không thay đổi sau khi tạo. Ngược lại, kiểm tra giá trị phần tử cần thực hiện trên bản mà lớp sẽ giữ.
+Checking length before allocation is useful when an API receives untrusted sizes. An array object's length does not change after creation. By contrast, element-value checks must run on the copy that the class will keep.
 
-Điều này bảo đảm các điểm được lưu đã qua kiểm tra. Nó không tự bảo đảm nguồn đã được chụp nhất quán trong lúc một luồng khác đang ghi; yêu cầu về ảnh chụp đồng thời cần hợp đồng riêng.
+This ensures the stored scores have passed validation. It does not by itself guarantee the source was captured consistently while another thread was writing; concurrent snapshot requirements require a separate contract.
 
-## 4. Accessor: trả dữ liệu đọc được mà không lộ quyền sửa
+## 4. Accessor: Return Readable Data Without Exposing Mutation Rights
 
-Đối với `int[]`, một accessor có thể trả `scores.clone()`. Bên gọi được quyền thay phần tử trong kết quả nhưng không thay mảng riêng của đối tượng.
+For `int[]`, an accessor can return `scores.clone()`. The caller is free to change elements in the result without changing the object's private array.
 
-Nếu bên gọi chỉ cần một điểm, trả `int scoreAt(int index)` tránh tạo bản sao toàn mảng. Nếu cần đếm, trả số lượng. Thiết kế API theo nhu cầu đọc thực tế có thể giảm cả lượng dữ liệu lộ ra và chi phí sao chép.
+If the caller only needs one score, returning `int scoreAt(int index)` avoids copying the entire array. If a count is needed, return the count. Designing the API around actual read needs can reduce both exposed data and copying cost.
 
-Không tạo một bản sao duy nhất rồi dùng nó làm kết quả getter cho mọi lần gọi. Nếu mảng kết quả được lưu lại và chia sẻ, một bên gọi có thể sửa dữ liệu mà các bên gọi sau nhìn thấy. Một bản sao đầu ra chỉ thật sự tách biệt theo hợp đồng khi lớp không tiếp tục chia sẻ chính mảng có thể thay đổi đó với các bên không liên quan.
+Do not create a single copy once and return it from the getter for every call. If a returned array is cached and shared, one caller can alter data seen by subsequent callers. An output copy is only truly isolated by contract when the class does not continue sharing that same mutable array across unrelated callers.
 
-## 5. Ví dụ hoàn chỉnh: bảo vệ cả đầu vào, đầu ra và phương thức
+## 5. Complete Example: Protecting Input, Output, and Methods
 
-Lớp `ScoreCard` dưới đây giữ những điểm hợp lệ, trả bản sao ở accessor và tạo đối tượng mới khi cần thay một điểm. Hàm `sortedCopy` thể hiện một hợp đồng phương thức khác: không sửa mảng nhận vào, trả một mảng đã sắp xếp mới cho bên gọi sở hữu.
+The `ScoreCard` class below retains valid scores, returns a copy from its accessor, and creates a new object when changing one score. The `sortedCopy` method demonstrates another method contract: do not mutate the received array, and return a new sorted array for the caller to own.
 
-Lưu thành `DefensiveArrayBoundaryDemo.java`, dùng Java 17+ và không cần thư viện ngoài:
+Save as `DefensiveArrayBoundaryDemo.java`, using Java 17+ with no external libraries:
 
 ```java
 import java.util.Arrays;
@@ -155,14 +155,14 @@ public class DefensiveArrayBoundaryDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 DefensiveArrayBoundaryDemo.java
 java DefensiveArrayBoundaryDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 after-input-change=[80, 90]
@@ -175,125 +175,125 @@ invalid-update=rejected
 ALL CHECKS PASS
 ```
 
-Hàm `check` ném `AssertionError` trực tiếp nếu điều kiện sai, nên không cần bật `-ea`.
+The `check` helper throws `AssertionError` directly if the condition is false, so enabling `-ea` is not required.
 
-### Constructor và accessor đang bảo vệ hai đường khác nhau
+### Constructor and Accessor Protect Two Different Paths
 
-Sau `new ScoreCard(supplied)`, sửa `supplied[0]` không làm đổi điểm đã giữ. Đó là bằng chứng về việc không giữ chung mảng đầu vào.
+After `new ScoreCard(supplied)`, modifying `supplied[0]` does not change the stored score. That is evidence of not sharing the input array.
 
-Sửa `returned[1]` cũng không làm thay đổi điểm trong `card`. Đó là bằng chứng accessor không trả đường sửa mảng nội bộ. Hai kiểm tra đều cần thiết vì đạt một kiểm tra không suy ra kiểm tra kia cũng đạt.
+Modifying `returned[1]` does not change the score in `card` either. That is evidence that the accessor does not return a mutation path to the internal array. Both checks are needed because passing one check does not imply the other passes as well.
 
-### Phương thức withScore không sửa đối tượng cũ
+### The withScore Method Does Not Modify the Old Object
 
-`withScore` tạo mảng trung gian, thay một ô, rồi đi qua constructor để kiểm tra dữ liệu của đối tượng mới. Nếu điểm mới không hợp lệ, việc tạo đối tượng mới thất bại nhưng `card` cũ vẫn nguyên vẹn.
+`withScore` creates an intermediate array, updates one slot, and goes through the constructor to validate the new object's data. If the new score is invalid, creating the new object fails while the old `card` remains intact.
 
-Ví dụ ưu tiên đường xử lý rõ ràng: có một lần clone để tạo dữ liệu cập nhật và một lần clone trong constructor. Có thể giảm sao chép thừa bằng một đường nội bộ chỉ nhận dữ liệu thực sự thuộc quyền sở hữu của lớp, nhưng đường đó phải kín và có điều kiện rõ ràng. Không mở một constructor công khai “tin cậy mảng này” rồi để bên ngoài vượt qua hợp đồng.
+The example prioritizes a clear processing path: one clone to produce updated data and one clone in the constructor. Redundant copying can be reduced with an internal path that only accepts data genuinely owned by the class, provided that path is private and has clear invariants. Do not expose a public "trust this array" constructor that lets external code bypass the contract.
 
-### Phương thức sortedCopy chuyển quyền sở hữu kết quả mới
+### The sortedCopy Method Transfers Ownership of the New Result
 
-`Arrays.sort` sửa chính mảng được đưa vào. Hàm `sortedCopy` clone trước, chỉ sắp xếp bản sao, rồi trả nó. [Các thao tác sort/copy trong Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html)
+`Arrays.sort` modifies the array passed into it directly. `sortedCopy` clones first, sorts only the copy, and then returns it. [Sort/copy operations in Arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html)
 
-Hàm không giữ tham chiếu đến mảng kết quả sau khi trả về. Vì vậy không cần clone thêm một lần ở dòng `return`: bên gọi nhận một mảng mới mà hàm không còn dùng làm trạng thái nội bộ.
+The method keeps no reference to the resulting array after returning. Therefore, no extra clone is needed on the `return` line: the caller receives a new array that the method no longer uses as internal state.
 
-## 6. Phương thức nhận mảng: không phải lúc nào cũng cần clone
+## 6. Methods Receiving Arrays: Cloning Is Not Always Needed
 
-Quyết định dựa trên hợp đồng, không dựa riêng vào việc tham số có dấu `[]`.
+Decide based on the contract, not solely on whether the parameter has `[]`.
 
-| Phương thức làm gì? | Có cần sao chép phòng vệ không? |
+| What does the method do? | Is defensive copying needed? |
 | --- | --- |
-| Giữ tham số vào một trường để dùng về sau | Thường cần nếu bên gọi vẫn sở hữu và sửa được dữ liệu |
-| Đưa tham số vào tác vụ chạy sau | Cần xác định dữ liệu phải cố định từ lúc nào; không chỉ giữ nguyên tham chiếu |
-| Sắp xếp và công khai hợp đồng sửa mảng tại chỗ | Không clone nếu mục đích chính là sửa mảng bên gọi cung cấp |
-| Chỉ đọc đồng bộ, không giữ và không chuyển tham chiếu ra ngoài | Có thể mượn mảng nếu hợp đồng cho phép và dữ liệu được ổn định trong thời gian gọi |
-| Trả kết quả mới, không lưu lại trong lớp | Có thể giao trực tiếp mảng mới cho bên gọi |
+| Stores the parameter in a field for later use | Usually yes if the caller still owns and can mutate the data |
+| Passes the parameter to a task that runs later | Must define as of when the data must be fixed; do not merely retain the reference |
+| Sorts and publishes an in-place array-mutation contract | Do not clone if the main purpose is mutating the caller-supplied array |
+| Reads synchronously only, does not retain or pass the reference outward | Can borrow the array if the contract permits and data remains stable during the call |
+| Returns a new result without storing it in the class | Can hand the new array directly to the caller |
 
-Ví dụ một phương thức `sortInPlace(int[] values)` có thể chủ ý thay đổi đầu vào; clone bên trong rồi không chép kết quả trở lại sẽ làm sai hợp đồng. Ngược lại, tên và tài liệu của `sortedCopy` cần nêu rõ không sửa đầu vào.
+For example, a `sortInPlace(int[] values)` method may intentionally modify its input; cloning internally and not copying results back would break the contract. Conversely, the name and documentation of `sortedCopy` must clearly state that it does not mutate its input.
 
-Với phương thức chỉ đọc, việc không giữ tham chiếu không bảo đảm an toàn nếu một luồng khác đang ghi đồng thời. Hai bên phải thống nhất thời gian dữ liệu được giữ ổn định. Sao chép không thay thế toàn bộ thiết kế đồng bộ.
+For read-only methods, not retaining a reference does not guarantee safety if another thread is writing concurrently. Both sides must agree on the window during which data stays stable. Copying does not replace full synchronization design.
 
-### Đặc biệt với tác vụ chạy sau
+### Special Case for Deferred Tasks
 
-Giả sử một phương thức nhận mảng rồi đưa lambda vào executor. Nếu lambda mới clone khi nó thực sự chạy, bên gọi có thể đã sửa mảng sau khi phương thức trả về. Bản sao lúc đó phản ánh một thời điểm khác với lúc tiếp nhận.
+Suppose a method receives an array and submits a lambda to an executor. If the lambda only clones when it actually executes, the caller may already have modified the array after the method returned. The copy then reflects a different point in time from when it was received.
 
-Nếu hợp đồng yêu cầu giữ dữ liệu từ lúc gọi, hãy tạo bản do phương thức sở hữu ngay tại biên tiếp nhận rồi đưa chính bản đó vào tác vụ. Đồng thời phải xét các giới hạn kích thước, vòng đời và chi phí giữ dữ liệu trong thời gian đợi.
+If the contract requires capturing the data as of the call, create a method-owned copy right at the receiving boundary and pass that copy into the task. You must also consider size limits, lifecycle, and the cost of holding the data while queued.
 
-## 7. Mảng tham chiếu: clone mảng ngoài chưa bảo vệ trạng thái phần tử
+## 7. Reference Arrays: Cloning the Outer Array Does Not Protect Element State
 
-Đối với `int[]` trong ví dụ, mỗi phần tử là giá trị số nên clone mảng đủ tách nội dung. Với `MutableItem[]`, bản sao mảng chỉ tách các ô tham chiếu.
+For `int[]` in the example, each element is a numeric value, so cloning the array suffices to isolate contents. With `MutableItem[]`, copying the array only separates the reference slots.
 
 ```text
-mảng nội bộ ----> [ref-X] ----> MutableItem X
-mảng trả về ----> [ref-X] -----------^
+internal array ----> [ref-X] ----> MutableItem X
+returned array ----> [ref-X] -----------^
 ```
 
-Bên gọi không thể dùng mảng trả về để thay ô trong mảng nội bộ, nhưng vẫn có thể sửa `MutableItem X` nếu nhận được tham chiếu và lớp đó có hành vi thay đổi trạng thái.
+The caller cannot use the returned array to replace a slot in the internal array, but can still mutate `MutableItem X` if they receive the reference and that class has mutating methods.
 
-Có ba hướng thiết kế thường dùng:
+Three design directions are commonly used:
 
-- Dùng phần tử bất biến và chỉ sao chép mảng ngoài.
-- Tạo bản sao từng phần tử có thể thay đổi theo hợp đồng dữ liệu.
-- Trả một biểu diễn đọc hoặc dữ liệu giá trị khác, tránh lộ đối tượng nội bộ có thể sửa.
+- Use immutable elements and copy only the outer array.
+- Create copies of each mutable element according to the data contract.
+- Return a read view or different value representation, avoiding exposing mutable internal objects.
 
-Sao chép từng phần tử cũng cần áp dụng ở cả đầu vào và đầu ra nếu muốn cách ly trọn vẹn. Không sao chép sâu ở constructor rồi lại trả thẳng các đối tượng phần tử từ getter.
+Per-element copying also needs to apply on both input and output if full isolation is desired. Do not deep-copy in the constructor only to return the element objects directly from a getter.
 
-Với `int[][]`, clone mảng ngoài vẫn dùng chung các hàng `int[]`. Cần sao chép từng hàng nếu trạng thái cần bảo vệ bao gồm các số trong hàng. Với đồ thị đối tượng phức tạp, còn phải quyết định giữ hay tách những quan hệ dùng chung và xử lý chu trình; không có một quy tắc clone mảng tự làm hết.
+With `int[][]`, cloning the outer array still shares the `int[]` rows. You must copy each row if the state to protect includes the numbers inside the rows. With complex object graphs, you must also decide whether to preserve or split shared relationships and handle cycles; no single array-clone rule handles all of that automatically.
 
-## 8. Record cũng cần hợp đồng cho mảng có thể thay đổi
+## 8. Records Also Need a Contract for Mutable Arrays
 
-Record có các trường thành phần `private final`, nhưng không tự làm cho đối tượng được tham chiếu trở nên bất biến. Constructor và accessor mặc định lưu/trả giá trị thành phần; vì vậy record chứa mảng vẫn có thể dùng chung mảng với bên gọi. [Tài liệu Record](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html)
+Records have `private final` component fields, but do not automatically make referenced objects immutable. The default constructor and accessor store/return the component value directly; thus a record holding an array can still share that array with callers. [Record documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html)
 
-Đoạn khai báo sau minh họa trường hợp **chưa có** sao chép phòng vệ:
+The following declaration illustrates a case **without** defensive copying:
 
 ```java
 record Samples(int[] values) {}
 ```
 
-Nếu dùng record làm một giá trị có trạng thái mảng cần bảo vệ, cần chủ động thiết kế canonical constructor và accessor để sao chép theo yêu cầu. Tuy nhiên, chỉ thêm clone vào hai nơi đó chưa giải quyết toàn bộ hợp đồng giá trị.
+If using a record as a value whose array state must be protected, intentionally design the canonical constructor and accessor to copy as required. However, adding `clone` to those two places alone does not solve the entire value contract.
 
-`equals`/`hashCode` mặc định của record đối với thành phần mảng không tự so sánh theo nội dung mảng. Nếu constructor luôn tạo mảng mới, phép dựng lại từ accessor có thể không còn bằng theo cách so sánh mặc định dựa trên tham chiếu mảng. Khi chọn mô hình giá trị theo nội dung, cần thiết kế `equals` và `hashCode` nhất quán, chẳng hạn cùng dựa trên `Arrays.equals`/`Arrays.hashCode` cho `int[]`, hoặc chọn biểu diễn khác phù hợp hơn. [Hợp đồng thành viên của record](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3)
+A record's default `equals`/`hashCode` for an array component does not compare array contents. If the constructor always creates a new array, reconstructing from the accessor may no longer be equal under default reference-based comparison. When choosing a content-based value model, design `equals` and `hashCode` consistently—for instance, both based on `Arrays.equals`/`Arrays.hashCode` for `int[]`—or choose a more suitable representation. [Record member contracts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3)
 
-Không đổi một lớp sang record rồi mặc định rằng mọi yêu cầu sở hữu dữ liệu đã được xử lý.
+Do not convert a class to a record and assume every data-ownership requirement has been handled.
 
-## 9. Bất biến, tính nhất quán và đồng thời là các yêu cầu khác nhau
+## 9. Immutability, Consistency, and Concurrency Are Different Requirements
 
-Sao chép phòng vệ giúp cắt một đường sửa trạng thái qua tham chiếu dùng chung. Nó không tự cung cấp khóa, không làm một lớp có phương thức thay đổi trạng thái trở thành an toàn luồng, và không bảo đảm bản sao được tạo trong một giao dịch nguyên tử.
+Defensive copying cuts off one path for mutating state through shared references. It does not automatically provide locking, does not make a class with mutating methods thread-safe, and does not guarantee a copy is created in an atomic transaction.
 
-Trong constructor ví dụ, mọi điểm ở `snapshot` đều được kiểm tra trước khi lưu. Nếu nguồn bị sửa trong lúc clone, dữ liệu giữ lại vẫn được kiểm tra theo quy tắc 0–100, nhưng có thể không đại diện cho một trạng thái đồng thời nhất quán mà ứng dụng mong muốn.
+In the example constructor, every score in `snapshot` is validated before storing. If the source is modified during `clone`, the retained data still passes the 0–100 validation rule, yet might not represent a concurrently consistent state intended by the application.
 
-Đối với dữ liệu có nhiều phần tử liên hệ nhau, như hai cột số phải khớp hoặc giá trị đi kèm phiên bản, cần bảo đảm nguồn ổn định trong quá trình chụp. Giải pháp có thể là cùng dùng khóa bảo vệ, chuyển giao quyền sở hữu rõ ràng hoặc dùng dữ liệu bất biến. Việc chọn giải pháp phụ thuộc vào hợp đồng giữa các thành phần.
+For data with multiple interrelated elements, such as two columns of numbers that must match or a value paired with a version, you must ensure the source stays stable during the snapshot. Solutions can be shared locking protection, explicit ownership transfer, or immutable data. The choice depends on the contract between components.
 
-Ngay cả phương thức sao chép sâu cũng không tự giải quyết vấn đề này nếu đối tượng con bị thay đổi trong lúc đang được đọc để sao chép.
+Even a deep-copy method does not solve this on its own if child objects are mutated while being read for copying.
 
-## 10. Chi phí và lựa chọn API
+## 10. Cost and API Choices
 
-Sao chép mảng cùng độ dài cần thêm vùng chứa phần tử và công việc tỷ lệ với số phần tử được chép. Sao chép sâu còn tạo thêm đối tượng và có thể giữ một cấu trúc dữ liệu lớn hơn nhiều.
+Copying an array of the same length requires an additional element container and work proportional to the number of copied elements. Deep copying creates additional objects and may retain a much larger data structure.
 
-Không trả toàn bộ mảng chỉ để bên gọi đọc một phần tử trong vòng lặp. Nếu mỗi vòng gọi `scores()` một lần, chi phí tạo bản sao có thể lặp lại không cần thiết. Hãy lấy một bản sao cho một lần xử lý hoặc cung cấp phương thức đọc theo chỉ số, tùy nhu cầu.
+Do not return the entire array just for the caller to read one element inside a loop. If each iteration calls `scores()`, the allocation cost of copying repeats unnecessarily. Take one copy for one pass of processing or provide an indexed read method, depending on the need.
 
-Những tối ưu như bỏ bản sao đầu vào chỉ hợp lý khi đã có **chuyển quyền sở hữu** thực sự: bên gọi cam kết không còn sử dụng hay sửa mảng và API làm hợp đồng đó rõ ràng. Java không tự thực thi cam kết này bằng kiểu `int[]`, nên không dùng nó như một giả định ngầm ở API công khai thông thường.
+Optimizations such as skipping an input copy are only justified when there is genuine **ownership transfer**: the caller commits to no longer using or mutating the array and the API states that contract clearly. Java does not enforce this commitment via the `int[]` type, so do not rely on it as an implicit assumption in ordinary public APIs.
 
-Tại biên dữ liệu có thể rất lớn, đặt giới hạn độ dài/kích thước trước khi cấp phát khi có thể kiểm tra an toàn. Giữ một ngân sách cho bản nguồn, bản sao và kết quả trung gian cùng tồn tại; không chỉ tính kích thước của một mảng.
+At boundaries where data can be very large, enforce length/size limits before allocation when they can be checked safely. Budget for the source, copy, and intermediate results coexisting; do not count only the size of a single array.
 
-## 11. Kiểm thử đúng ranh giới sở hữu
+## 11. Testing Ownership Boundaries Properly
 
-Kiểm tra giá trị ngay sau constructor chưa đủ, vì một bản giữ chung tham chiếu cũng có thể cho giá trị đúng lúc đầu. Cần thử sửa dữ liệu ở đúng những đường mà bên gọi được cầm:
+Checking values right after the constructor is not enough, because a shared-reference implementation can also produce the right values initially. You must test mutating data along the exact paths callers hold:
 
-1. Tạo đối tượng từ mảng nguồn, sửa nguồn sau đó, xác nhận trạng thái đối tượng không đổi.
-2. Lấy mảng từ accessor, sửa kết quả, xác nhận trạng thái nội bộ không đổi.
-3. Lấy hai kết quả accessor, sửa một kết quả, xác nhận kết quả kia không bị sửa ngoài hợp đồng.
-4. Với phương thức hứa không sửa đầu vào, so sánh dữ liệu đầu vào trước/sau và kiểm tra kết quả đúng.
-5. Đưa dữ liệu không hợp lệ vào đường cập nhật, xác nhận trạng thái cũ vẫn hợp lệ khi thao tác thất bại.
-6. Với mảng tham chiếu, kiểm tra thêm sửa đối tượng phần tử, không chỉ thay ô trong mảng.
-7. Kiểm tra `null`, mảng rỗng, giới hạn độ dài và chỉ số không hợp lệ theo hợp đồng cụ thể.
+1. Construct the object from a source array, mutate the source afterward, and confirm the object's state is unchanged.
+2. Retrieve the array from the accessor, mutate the result, and confirm internal state is unchanged.
+3. Retrieve two accessor results, mutate one result, and confirm the other result is not modified outside contract.
+4. For methods promising not to mutate input, compare the input before/after and verify the result is correct.
+5. Pass invalid data into an update path, and confirm the old state remains valid when the operation fails.
+6. For reference arrays, additionally test mutating element objects, not only replacing array slots.
+7. Test `null`, empty arrays, length bounds, and invalid indices per the specific contract.
 
-Đối với `ScoreCard`, mảng rỗng là hợp lệ, `null` bị từ chối, điểm ngoài 0–100 bị từ chối, và độ dài quá 10.000 bị từ chối. Những lựa chọn này là quy tắc của ví dụ, không phải quy tắc tự có của mảng Java.
+For `ScoreCard`, an empty array is valid, `null` is rejected, scores outside 0–100 are rejected, and lengths over 10,000 are rejected. Those choices are rules of the example, not intrinsic rules of Java arrays.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-- Cố ý thay `this.scores = snapshot` thành `this.scores = input` và kiểm tra ca sửa nguồn có phát hiện lỗi không.
-- Cố ý thay `return scores.clone()` bằng `return scores` và kiểm tra ca sửa kết quả getter.
-- Thiết kế `ScoreCard` tương tự nhưng phần tử là một đối tượng có thể sửa. Xác định những bản sao hiện tại còn để lọt đường thay đổi nào.
-- Viết phương thức `reversedCopy(int[] input)` hứa không sửa đầu vào. Chỉ sao chép ở những điểm cần thiết, không clone thêm mảng kết quả mà phương thức không giữ lại.
-- Nếu cần cập nhật một lớp có trạng thái thay đổi được, hãy chuẩn bị và kiểm tra dữ liệu mới trước khi thay mảng đang giữ. Thiết kế ca kiểm thử chứng minh thao tác thất bại không để lại trạng thái cập nhật dở dang.
+- Intentionally change `this.scores = snapshot` to `this.scores = input` and verify whether the source-mutation test case catches the bug.
+- Intentionally change `return scores.clone()` to `return scores` and check the getter-result mutation case.
+- Design a similar `ScoreCard` whose elements are mutable objects. Identify which mutation paths the current copies still leave open.
+- Write a `reversedCopy(int[] input)` method that promises not to mutate its input. Copy only where necessary, without cloning the resulting array again when the method does not retain it.
+- If you need to update a class with mutable state, prepare and validate the new data before replacing the retained array. Design a test case proving a failed operation does not leave partially updated state behind.
 
-Một thiết kế phòng vệ rõ ràng luôn trả lời được ba câu hỏi: ai còn giữ tham chiếu, ai được phép thay đổi dữ liệu và mức dữ liệu nào thực sự đã được tách biệt.
+A clear defensive design can always answer three questions: who still holds references, who is allowed to mutate the data, and what level of data has actually been isolated.

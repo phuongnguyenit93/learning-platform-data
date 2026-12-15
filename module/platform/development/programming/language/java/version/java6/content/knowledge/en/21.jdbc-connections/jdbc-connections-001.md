@@ -1,22 +1,22 @@
-# JDBC 4.0 và các hợp đồng tiếp tục được dùng trong driver hiện đại
+# JDBC 4.0 and the Contracts Still Used in Modern Drivers
 
-## 1. Học JDBC 4.0 ở thời điểm Java hiện đại là học điều gì?
+## 1. What Does Learning JDBC 4.0 in Modern Java Mean?
 
-**JDBC (Java Database Connectivity)** là API chuẩn của Java để truy cập dữ liệu có cấu trúc, chủ yếu là cơ sở dữ liệu quan hệ. JDBC tách **mã ứng dụng** khỏi **driver của nhà cung cấp cơ sở dữ liệu**: ứng dụng làm việc với `Connection`, `PreparedStatement`, `ResultSet`, `SQLException`, còn driver chuyển lời gọi chuẩn thành giao thức thực của PostgreSQL, MySQL, SQL Server, Oracle Database, v.v.
+**JDBC (Java Database Connectivity)** is Java's standard API for accessing structured data, primarily relational databases. JDBC separates **application code** from **database vendor drivers**: the application works with `Connection`, `PreparedStatement`, `ResultSet`, and `SQLException`, while the driver translates standard calls into the actual wire protocol of PostgreSQL, MySQL, SQL Server, Oracle Database, etc.
 
-**JDBC 4.0** được phát hành cùng **Java SE 6**. Nhiều hợp đồng rất quan trọng từ phiên bản ấy vẫn hiện diện trong driver hiện đại: **tự phát hiện driver qua service provider**, `Connection.isValid(int)`, `Wrapper.unwrap/isWrapperFor`, các kiểu `SQLXML`/`RowId`/`NClob` và **cấu trúc `SQLException` rõ hơn**. Những API lõi đã tồn tại trước JDBC 4.0 — `DataSource`, `DriverManager`, `Connection`, `PreparedStatement`, `ResultSet`, transaction — vẫn quan trọng và **không nên bị mô tả nhầm là tính năng mới ra đời ở 4.0**.
+**JDBC 4.0** was released with **Java SE 6**. Many crucial contracts from that version remain present in modern drivers: **automatic driver discovery via service provider**, `Connection.isValid(int)`, `Wrapper.unwrap/isWrapperFor`, the `SQLXML`/`RowId`/`NClob` types, and **clearer `SQLException` structure**. Core APIs that already existed before JDBC 4.0 — `DataSource`, `DriverManager`, `Connection`, `PreparedStatement`, `ResultSet`, transactions — remain important and **should not be misdescribed as new features born in 4.0**.
 
-Tính đến tài liệu **Java SE 26**, gói `java.sql` mô tả **JDBC 4.5** như API hiện hành, tích lũy các đời trước. Vì vậy bài này **không** dạy cách chạy “một driver JDBC 4.0 đời cũ” trên Java mới; nó giải thích **hợp đồng từ JDBC 4.0 nào còn sống, cách dùng an toàn ngày nay và điểm khác các bản JDBC 4.1+**.
+As of **Java SE 26** documentation, the `java.sql` package describes **JDBC 4.5** as the current API, accumulating earlier generations. Therefore, this lesson does **not** teach how to run "an old JDBC 4.0 driver" on modern Java; it explains **which contracts from JDBC 4.0 are still alive, how to use them safely today, and how they differ from JDBC 4.1+ releases**.
 
-### Sau bài học bạn sẽ làm được
+### After This Lesson, You Will Be Able To
 
-1. Giải thích lớp `DriverManager`, interface `Driver`, `DataSource` và driver JAR phối hợp thế nào.
-2. Chạy một ví dụ `java.sql.Driver` tự khai báo qua `META-INF/services/java.sql.Driver` mà **không cần database server**, kiểm tra `Connection.isValid`, `Wrapper`, xử lý lỗi và đóng kết nối.
-3. Viết code ứng dụng dùng `DataSource` + `PreparedStatement` + `ResultSet` và quản lý tài nguyên bằng try-with-resources trong **Java 17+**.
-4. Biết khi nào `SQLXML`, `RowId`, `NClob` và các phương thức JDBC 4.0 có thể được dùng, đồng thời xử lý driver **không hỗ trợ** một tính năng.
-5. Phân biệt API được giới thiệu ở **JDBC 4.0** với JDBC 4.1/4.2/4.3/4.4/4.5; tránh kết luận “có method trong JDK” là “mọi database đều hỗ trợ”.
+1. Explain how the `DriverManager` class, `Driver` interface, `DataSource`, and driver JAR work together.
+2. Run a self-declared `java.sql.Driver` example via `META-INF/services/java.sql.Driver` **without needing a database server**, and verify `Connection.isValid`, `Wrapper`, error handling, and connection closing.
+3. Write application code using `DataSource` + `PreparedStatement` + `ResultSet` and manage resources with try-with-resources in **Java 17+**.
+4. Know when `SQLXML`, `RowId`, `NClob`, and JDBC 4.0 methods can be used, while handling drivers that **do not support** a feature.
+5. Distinguish APIs introduced in **JDBC 4.0** from JDBC 4.1/4.2/4.3/4.4/4.5; avoid concluding "the method exists in the JDK" means "every database supports it".
 
-## 2. Sơ đồ hợp đồng kết nối
+## 2. Connection Contract Diagram
 
 ~~~text
                          Application / Service
@@ -49,109 +49,109 @@ Tính đến tài liệu **Java SE 26**, gói `java.sql` mô tả **JDBC 4.5** n
                            Database server
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- **Ứng dụng** chỉ cần thao tác với hợp đồng chuẩn khi có thể.
-- **Driver** triển khai các interface chuẩn và giao tiếp với database. Một JAR driver có thể được ServiceLoader tìm thấy qua metadata; nó vẫn phải tuân thủ registration/driver lookup contract.
-- **DriverManager** chọn driver phù hợp theo JDBC URL nếu ứng dụng chọn cơ chế trực tiếp.
-- **DataSource** là factory kết nối được **Oracle Java API khuyến nghị** cho ứng dụng, vì có thể gắn cấu hình, pool và transaction infrastructure tùy implementation.
-- **Connection/PreparedStatement/ResultSet** là các đối tượng thực thi: tạo kết nối, bind parameters, thực thi SQL và đọc kết quả.
-- **Transaction lifecycle** thuộc hợp đồng `Connection`, nhưng mức isolation, semantics của SQL và khả năng từng feature cần được kiểm tra theo database.
+- **The application** only needs to interact with standard contracts whenever possible.
+- **The driver** implements standard interfaces and communicates with the database. A driver JAR can be found by `ServiceLoader` via metadata; it must still comply with the registration/driver lookup contract.
+- **DriverManager** selects a matching driver by JDBC URL if the application chooses the direct mechanism.
+- **DataSource** is the connection factory **recommended by the Oracle Java API** for applications, because configuration, pooling, and transaction infrastructure can be attached depending on the implementation.
+- **Connection/PreparedStatement/ResultSet** are the execution objects: creating connections, binding parameters, executing SQL, and reading results.
+- **Transaction lifecycle** belongs to the `Connection` contract, while isolation levels, SQL semantics, and individual feature capabilities must be checked per database.
 
-JDBC API nằm trong **module `java.sql`** ở Java 9+, gồm `java.sql` và `javax.sql`. Một **driver JAR riêng** vẫn phải có mặt ở runtime — JDK cung cấp interface, **không tự tích hợp driver cho mọi database**.
+The JDBC API resides in the **`java.sql` module** in Java 9+, comprising `java.sql` and `javax.sql`. A **separate driver JAR** must still be present at runtime — the JDK provides interfaces, and **does not bundle drivers for every database**.
 
-## 3. Timeline: JDBC 4.0 thực sự thêm gì, và cái gì là bổ sung sau này?
+## 3. Timeline: What Did JDBC 4.0 Actually Add, and What Was Added Later?
 
-Tài liệu `java.sql` của Oracle Java SE 26 có bảng phân biệt các đời API. Nắm rõ mốc này giúp không sao chép kiến thức lỗi thời và không gán sai công trạng cho JDBC 4.0.
+Oracle Java SE 26 `java.sql` documentation includes a table distinguishing API generations. Knowing these milestones prevents copying outdated knowledge and misattributing credit to JDBC 4.0.
 
-| API / thay đổi | Phiên bản được giới thiệu | Điều còn liên quan |
+| API / change | Version introduced | What remains relevant |
 | --- | --- | --- |
-| `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `SQLException`, `DriverManager` | Có **trước JDBC 4.0** | Vẫn là hợp đồng nền tảng |
-| `javax.sql.DataSource`, pool/XA interfaces | JDBC 2.x, **trước JDBC 4.0** | `DataSource` hiện vẫn là cách cấp connection được khuyến nghị |
-| **Tự phát hiện `java.sql.Driver` bằng service provider** | **JDBC 4.0 / Java 6** | Driver JAR hiện đại thường tự được tìm thấy; không cần `Class.forName` khi cấu hình chuẩn |
-| `Connection.isValid(int)` | **JDBC 4.0 / Java 6** | Kiểm tra tính khả dụng của connection, timeout tính bằng giây |
-| `Wrapper.isWrapperFor/unwrap` | **JDBC 4.0 / Java 6** | Truy cập vendor extension khi cần và có thể kiểm tra trước |
-| `SQLXML`, national character types, `RowId` | **JDBC 4.0 / Java 6** | Chỉ dùng khi DB và driver hỗ trợ |
-| `createBlob/createClob/createNClob/createSQLXML` và giải phóng LOB | **JDBC 4.0 / Java 6** | Quản lý lifecycle dữ liệu lớn/tài nguyên đặc biệt |
-| Cải tiến `SQLException` và nhóm subclass theo SQLState | **JDBC 4.0 / Java 6** | Phân biệt nhóm lỗi tạm thời, không tạm thời, timeout, integrity... |
-| **Try-with-resources cho Connection/Statement/ResultSet** | **JDBC 4.1 / Java 7** | Cách viết **nên dùng ngày nay**; không phải tính năng có sẵn trong Java 6 |
-| `Connection.setSchema`, `abort`, `setNetworkTimeout`, typed `getObject` | **JDBC 4.1 / Java 7** | Không gán là JDBC 4.0 |
-| `SQLType`, `JDBCType`, hỗ trợ large update counts | **JDBC 4.2 / Java 8** | Mapping type hiện đại, tránh giả định có từ Java 6 |
-| `DriverManager.drivers()`, request hints, sharding API | **JDBC 4.3 / Java 9** | Chỉ cần cho trường hợp có hỗ trợ thực tế |
-| JDBC 4.4 | **Java 24** | Tiếp tục thay đổi API/contracts của JDK hiện hành |
-| JDBC 4.5, hỗ trợ `AutoCloseable` trên một số SQL data interfaces, thêm kiểu `JSON`/`DECFLOAT` | **Java 26** | Không dùng các API này nếu đang biên dịch với `--release 17` |
+| `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `SQLException`, `DriverManager` | Existed **before JDBC 4.0** | Still foundational contracts |
+| `javax.sql.DataSource`, pool/XA interfaces | JDBC 2.x, **before JDBC 4.0** | `DataSource` remains the recommended way to obtain connections |
+| **Automatic discovery of `java.sql.Driver` via service provider** | **JDBC 4.0 / Java 6** | Modern driver JARs are usually discovered automatically; `Class.forName` is unnecessary under standard configuration |
+| `Connection.isValid(int)` | **JDBC 4.0 / Java 6** | Checks connection validity, timeout in seconds |
+| `Wrapper.isWrapperFor/unwrap` | **JDBC 4.0 / Java 6** | Accesses vendor extensions when needed and allows checking beforehand |
+| `SQLXML`, national character types, `RowId` | **JDBC 4.0 / Java 6** | Use only when both DB and driver support them |
+| `createBlob/createClob/createNClob/createSQLXML` and LOB freeing | **JDBC 4.0 / Java 6** | Lifecycle management for large data/special resources |
+| Improved `SQLException` and subclasses grouped by SQLState | **JDBC 4.0 / Java 6** | Distinguishes transient, non-transient, timeout, integrity errors, etc. |
+| **Try-with-resources for Connection/Statement/ResultSet** | **JDBC 4.1 / Java 7** | The **recommended way today**; not a feature available in Java 6 |
+| `Connection.setSchema`, `abort`, `setNetworkTimeout`, typed `getObject` | **JDBC 4.1 / Java 7** | Do not attribute to JDBC 4.0 |
+| `SQLType`, `JDBCType`, large update counts support | **JDBC 4.2 / Java 8** | Modern type mapping; avoid assuming it existed in Java 6 |
+| `DriverManager.drivers()`, request hints, sharding API | **JDBC 4.3 / Java 9** | Only needed where actually supported |
+| JDBC 4.4 | **Java 24** | Continues evolving current JDK APIs/contracts |
+| JDBC 4.5, `AutoCloseable` support on several SQL data interfaces, added `JSON`/`DECFLOAT` types | **Java 26** | Do not use these APIs if compiling with `--release 17` |
 
-**Ví dụ quan trọng:** phần code Java 17+ của bài này có `try (Connection c = ...)` để đóng tài nguyên an toàn, nhưng **đó là cách viết từ JDBC 4.1**, chỉ áp dụng trên runtime Java hiện đại, chứ **không phải khả năng mới xuất hiện trong JDBC 4.0**. Tương tự, việc dùng `DataSource` ở production là lời khuyên vẫn đúng, nhưng `DataSource` **đã xuất hiện trước JDBC 4.0**.
+**Important example:** the Java 17+ code in this lesson uses `try (Connection c = ...)` to close resources safely, but **that style comes from JDBC 4.1**, only applicable on modern Java runtimes, and **is not a new capability introduced in JDBC 4.0**. Similarly, using `DataSource` in production is still good advice, but `DataSource` **appeared before JDBC 4.0**.
 
-## 4. DriverManager, Driver và tự phát hiện driver
+## 4. DriverManager, Driver, and Automatic Driver Discovery
 
-### 4.1. Cơ chế từ JDBC 4.0
+### 4.1. The Mechanism Since JDBC 4.0
 
-Trước cơ chế phát hiện tự động, nhiều ví dụ Java cần:
+Before automatic discovery, many Java examples required:
 
 ~~~java
 Class.forName("com.vendor.jdbc.Driver");
 ~~~
 
-Đây là **minh họa cách nạp class thủ công**, **không phải khuyến nghị mặc định cho driver hiện đại**. Kể từ JDBC 4.0, `DriverManager` có thể tìm driver qua cơ chế **Java Service Provider**: JAR driver thường đóng gói resource:
+This **illustrates manual class loading**, **not the default recommendation for modern drivers**. Since JDBC 4.0, `DriverManager` can locate drivers through the **Java Service Provider** mechanism: a driver JAR typically packages the resource:
 
 ~~~text
 META-INF/services/java.sql.Driver
 ~~~
 
-Nội dung là tên class triển khai `java.sql.Driver`, ví dụ trong bài lab:
+Its content is the class name implementing `java.sql.Driver`, for example in this lab:
 
 ~~~text
 demo.jdbc.TrainingDriver
 ~~~
 
-Khi khởi tạo, `DriverManager` tìm các service providers theo cơ chế của Java, sau đó thử các driver đã đăng ký/được nhìn thấy để tìm driver phù hợp với URL.
+Upon initialization, `DriverManager` searches for service providers via Java's mechanism, then tries registered/visible drivers to find one matching the URL.
 
-**Chi tiết dễ bỏ sót khi tự viết driver:** một driver implementation phải **đăng ký một instance với `DriverManager.registerDriver(...)`**, thông thường qua **static initializer của chính driver class** khi được nạp. Service descriptor làm lớp driver **được phát hiện/nạp**; driver phải thực hiện **registration contract**. Ví dụ ở mục 5 có cả hai phần nên đã kiểm thử được việc autodiscovery thực tế.
+**An easy-to-miss detail when writing a driver yourself:** a driver implementation must **register an instance with `DriverManager.registerDriver(...)`**, typically via the **driver class's static initializer** when loaded. The service descriptor causes the driver class **to be discovered/loaded**; the driver must fulfill the **registration contract**. The example in section 5 includes both parts so real autodiscovery can be tested.
 
-Với driver JAR chính thống được đóng gói đúng, **ứng dụng bình thường không tự gọi `Class.forName` hay `registerDriver`**. Việc tạo driver mới hoặc trình cắm tự viết là phạm vi đặc thù; thư viện driver của vendor đã lo đăng ký.
+With properly packaged official driver JARs, **normal applications do not call `Class.forName` or `registerDriver` themselves**. Creating a new driver or custom plugin belongs to specialized scopes; vendor driver libraries already handle registration.
 
-### 4.2. JDBC URL và việc chọn driver
+### 4.2. JDBC URL and Driver Selection
 
-JDBC URL có dạng tổng quát:
+A JDBC URL has the general form:
 
 ~~~text
 jdbc:subprotocol:subname
 ~~~
 
-Phần chi tiết thuộc từng driver, không có một JDBC URL chung cho tất cả database. Ví dụ `jdbc:training:demo` trong bài là **URL giả của driver tự viết**, không phải database network endpoint.
+Details belong to each driver; there is no single universal JDBC URL for all databases. For instance, `jdbc:training:demo` in this lesson is a **dummy URL for a custom driver**, not a database network endpoint.
 
-`DriverManager.getConnection(url)` tìm một driver nhận URL. `DriverManager.getDriver(url)` tìm một driver khai báo chấp nhận URL qua `Driver.acceptsURL`. Nếu không có driver phù hợp hoặc không tạo được connection, bạn có thể nhận `SQLException`.
+`DriverManager.getConnection(url)` finds a driver that accepts the URL. `DriverManager.getDriver(url)` finds a driver that declares it accepts the URL via `Driver.acceptsURL`. If no matching driver exists or a connection cannot be created, you may receive a `SQLException`.
 
-**Contract cho người viết driver:**
+**Contract for driver authors:**
 
-- `Driver.acceptsURL(url)`: báo driver có hiểu URL không.
-- `Driver.connect(url, properties)`: **trả `null`** nếu URL **không thuộc driver này**, để DriverManager thử driver khác.
-- Nếu URL thuộc driver nhưng tạo kết nối thất bại, `connect` nên ném **`SQLException` phù hợp**, không lặng lẽ trả `null` như thể URL không được hỗ trợ.
-- Driver có thể đưa ra `DriverPropertyInfo`, version và trạng thái JDBC-compliance.
-- Môi trường class loader/module phức tạp có thể ảnh hưởng driver visibility; `DriverManager` dùng cơ chế service-provider với **thread context class loader** ở thời điểm khởi tạo lazy.
+- `Driver.acceptsURL(url)`: reports whether the driver understands the URL.
+- `Driver.connect(url, properties)`: **returns `null`** if the URL **does not belong to this driver**, allowing `DriverManager` to try other drivers.
+- If the URL belongs to the driver but connection creation fails, `connect` should throw an **appropriate `SQLException`**, rather than silently returning `null` as if the URL were unsupported.
+- A driver can expose `DriverPropertyInfo`, version, and JDBC-compliance status.
+- Complex class loader/module environments can affect driver visibility; `DriverManager` uses the service-provider mechanism with the **thread context class loader** at lazy initialization time.
 
-### 4.3. Không dùng mỗi Class.forName để chẩn đoán "No suitable driver"
+### 4.3. Do Not Rely Solely on Class.forName to Diagnose "No suitable driver"
 
-Một lỗi “No suitable driver” có thể do **thiếu JAR** trong runtime classpath/module path, sai URL, service file thiếu, driver không register, class loader không nhìn thấy driver, hoặc ứng dụng không có quyền/trạng thái phù hợp để kết nối.
+A "No suitable driver" error may be caused by a **missing JAR** on the runtime classpath/module path, an incorrect URL, a missing service file, a driver failing to register, a class loader unable to see the driver, or the application lacking the right permissions/state to connect.
 
-Chỉ thêm `Class.forName` thường che giấu một vấn đề đóng gói/configuration. Khi debug:
+Simply adding `Class.forName` often masks a packaging/configuration issue. When debugging:
 
-1. Xác minh đúng JDBC URL theo tài liệu vendor.
-2. Xác minh runtime có JAR đúng phiên bản JDK/server.
-3. Kiểm tra `META-INF/services/java.sql.Driver` của JAR.
-4. Kiểm tra class loader/module và `DriverManager` có thấy driver.
-5. Xác nhận thông tin từ `SQLException.getSQLState()/getMessage()/getCause`, tránh in thông tin đăng nhập.
+1. Verify the exact JDBC URL against vendor documentation.
+2. Verify runtime has the right JAR version for the JDK/server.
+3. Inspect the JAR's `META-INF/services/java.sql.Driver`.
+4. Check whether the class loader/module and `DriverManager` can see the driver.
+5. Check details from `SQLException.getSQLState()/getMessage()/getCause()`, avoiding printing credentials.
 
-`Class.forName` vẫn có thể là công cụ chẩn đoán trong trường hợp classloading đặc biệt, nhưng **không phải bước bắt buộc của mọi ứng dụng JDBC 4.0+**.
+`Class.forName` can still be a diagnostic tool in special classloading scenarios, but it is **not a mandatory step in every JDBC 4.0+ application**.
 
-## 5. Lab tự chạy: mock driver minh họa JDBC 4.0 contracts
+## 5. Self-Runnable Lab: Mock Driver Demonstrating JDBC 4.0 Contracts
 
-Để không ép người học phải cài PostgreSQL, MySQL hay database server, ví dụ này tự tạo **một driver mô phỏng tối thiểu**. Nó dùng `java.sql.Driver` và **Java dynamic proxy** để trả về một `Connection` hỗ trợ số ít phương thức đủ cho bài test.
+To avoid forcing learners to install PostgreSQL, MySQL, or a database server, this example creates **a minimal simulated driver**. It uses `java.sql.Driver` and a **Java dynamic proxy** to return a `Connection` supporting a small number of methods sufficient for testing.
 
-**Giới hạn:** driver này **không nói chuyện với database thật**, không hiểu SQL, không lưu dữ liệu và không phải template để triển khai production JDBC driver. `commit()/rollback()` trong mock chỉ kiểm tra trạng thái; **không có giao dịch thực**. Mục đích duy nhất là test các hợp đồng `DriverManager`, `isValid`, `Wrapper`, SQLState và đóng tài nguyên.
+**Limitations:** this driver **does not talk to a real database**, does not understand SQL, does not store data, and is not a template for implementing a production JDBC driver. `commit()/rollback()` in the mock only check state; **there are no real transactions**. The sole purpose is to test the contracts of `DriverManager`, `isValid`, `Wrapper`, SQLState, and resource closing.
 
-### 5.1. Cấu trúc các tệp
+### 5.1. File Structure
 
 ~~~text
 jdbc-4-lab/
@@ -166,7 +166,7 @@ jdbc-4-lab/
     └── META-INF/services/java.sql.Driver
 ~~~
 
-Cần Java 17+ và terminal. Có thể tạo thư mục theo cấu trúc trên bằng IDE, shell hoặc công cụ quản lý file thông thường. Tất cả class của lab đều thuộc package `demo.jdbc`.
+Java 17+ and a terminal are required. You can create directories matching the structure above using an IDE, shell, or standard file manager. All classes in the lab belong to package `demo.jdbc`.
 
 ### 5.2. File src/demo/jdbc/TrainingDriver.java
 
@@ -244,18 +244,18 @@ public final class TrainingDriver implements Driver {
 }
 ~~~
 
-### 5.3. Giải thích từng phần của fake driver
+### 5.3. Explaining Each Part of the Fake Driver
 
-- `URL` là giá trị cố định `jdbc:training:demo`; `acceptsURL` trả `true` đúng URL ấy.
-- **Static initializer** gọi `DriverManager.registerDriver(new TrainingDriver())`. Khi ServiceLoader nạp class, driver được **đăng ký** theo hợp đồng.
-- `connect` trả `null` nếu URL khác, **không ném SQLException** cho một URL mà driver không chịu trách nhiệm.
-- `Proxy.newProxyInstance` tạo một object triển khai interface `Connection`; invocation handler mô phỏng các lời gọi.
-- `isValid(timeout)` trả `!closed` và từ chối timeout âm. **Một driver thật phải kiểm tra kết nối theo contract của JDBC**, không thể chỉ dựa vào biến bool. Mock được gắn nhãn rõ để không lẫn với kết nối thật.
-- `setAutoCommit`, `commit` và `rollback` chỉ thay/kiểm tra trạng thái, không thực thi transaction thật.
-- `isWrapperFor`/`unwrap` cho phép truy cập object proxy khi interface được yêu cầu là `Connection`, thể hiện hợp đồng `java.sql.Wrapper`.
-- Những method không mô phỏng ném `SQLFeatureNotSupportedException` thay vì giả vờ thành công.
-- `getParentLogger()` được yêu cầu trong interface `Driver` trên **JDK 17+**; nó thuộc giai đoạn JDBC 4.1/Java 7, **không được trình bày nhầm là phương thức mới của JDBC 4.0**.
-- `jdbcCompliant()` trả `false` vì đây không phải driver SQL thật. Giá trị này **không** dùng để quyết định driver nào có tất cả chức năng của JDBC 4.0/4.5.
+- `URL` is the constant value `jdbc:training:demo`; `acceptsURL` returns `true` for that exact URL.
+- **The static initializer** calls `DriverManager.registerDriver(new TrainingDriver())`. When `ServiceLoader` loads the class, the driver is **registered** according to the contract.
+- `connect` returns `null` if the URL differs, **not throwing `SQLException`** for a URL the driver is not responsible for.
+- `Proxy.newProxyInstance` creates an object implementing the `Connection` interface; the invocation handler simulates calls.
+- `isValid(timeout)` returns `!closed` and rejects negative timeouts. **A real driver must check the connection per the JDBC contract**, not just rely on a boolean variable. The mock is clearly labeled so it is not confused with a real connection.
+- `setAutoCommit`, `commit`, and `rollback` only mutate/check state without executing real transactions.
+- `isWrapperFor`/`unwrap` allow accessing the proxy object when the requested interface is `Connection`, demonstrating the `java.sql.Wrapper` contract.
+- Unsimulated methods throw `SQLFeatureNotSupportedException` instead of pretending to succeed.
+- `getParentLogger()` is required on the `Driver` interface on **JDK 17+**; it belongs to the JDBC 4.1/Java 7 era, and **must not be mispresented as a new JDBC 4.0 method**.
+- `jdbcCompliant()` returns `false` because this is not a real SQL driver. This value is **not** used to decide which driver has all JDBC 4.0/4.5 features.
 
 ### 5.4. File src/demo/jdbc/DriverContractsDemo.java
 
@@ -308,29 +308,29 @@ public final class DriverContractsDemo {
 }
 ~~~
 
-Lưu ý `TrainingDriver.URL` là hằng số compile-time. Dù class chính tham chiếu constant ấy, Java **không cần chạy static initializer của TrainingDriver chỉ để đọc constant**. Chương trình vẫn thử được việc **DriverManager phát hiện và nạp driver qua service file**. Nếu bỏ service file hoặc bỏ registration trong `TrainingDriver`, test `DriverManager.getDriver(...)` có thể thất bại với `SQLException`.
+Note that `TrainingDriver.URL` is a compile-time constant. Even though the main class references that constant, Java **does not need to run `TrainingDriver`'s static initializer just to read the constant**. The program still tests **`DriverManager` discovering and loading the driver via the service file**. If you omit the service file or omit registration in `TrainingDriver`, the `DriverManager.getDriver(...)` test may fail with `SQLException`.
 
-### 5.5. File service của JDBC driver
+### 5.5. JDBC Driver Service File
 
-Tạo file:
+Create the file:
 
 ~~~text
 out/META-INF/services/java.sql.Driver
 ~~~
 
-với **một dòng**:
+with **one line**:
 
 ~~~text
 demo.jdbc.TrainingDriver
 ~~~
 
-Phải đóng gói file này **bên trong JAR** nếu tự tạo JAR; khi chạy lab, file ở đúng `out/META-INF/services/...` và thư mục `out` có mặt trên classpath là đủ.
+This file must be packaged **inside the JAR** if you build a JAR yourself; when running the lab, having the file at `out/META-INF/services/...` with the `out` directory on the classpath is sufficient.
 
-Đây là **service configuration file UTF-8**, không phải Java class. Các library JDBC production đã cung cấp metadata tương ứng; ứng dụng không nên copy một file service giả sang JAR thật.
+This is a **UTF-8 service configuration file**, not a Java class. Production JDBC libraries already provide the corresponding metadata; applications should not copy a fake service file into a real JAR.
 
-### 5.6. Biên dịch/chạy trên Linux hoặc macOS
+### 5.6. Compile and Run on Linux or macOS
 
-Từ thư mục `jdbc-4-lab`:
+From the `jdbc-4-lab` directory:
 
 ~~~bash
 mkdir -p out/META-INF/services
@@ -339,7 +339,7 @@ printf 'demo.jdbc.TrainingDriver\n' > out/META-INF/services/java.sql.Driver
 java -cp out demo.jdbc.DriverContractsDemo
 ~~~
 
-### 5.7. Biên dịch/chạy trên Windows PowerShell
+### 5.7. Compile and Run on Windows PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force 'out/META-INF/services' | Out-Null
@@ -349,11 +349,11 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 java -cp out demo.jdbc.DriverContractsDemo
 ~~~
 
-Dùng `UTF8Encoding($false)` tránh BOM đầu service file, đặc biệt khi dùng Windows PowerShell 5.1.
+Using `UTF8Encoding($false)` avoids a BOM at the start of the service file, especially when using Windows PowerShell 5.1.
 
-### 5.8. Stdout đã chạy và xác minh
+### 5.8. Verified Stdout Output
 
-Ví dụ đã biên dịch và chạy trên **OpenJDK 24** với `javac --release 17`, kết quả chính xác:
+The example was compiled and run on **OpenJDK 24** with `javac --release 17`, producing the exact result:
 
 ~~~text
 driver-auto-discovered=true
@@ -366,45 +366,45 @@ unknown-url=SQLException
 tests=PASS
 ~~~
 
-Test bao gồm:
+The test covers:
 
-- DriverManager thật sự thấy driver qua service file + static registration.
-- `Connection.isValid(2)` trả `true` trước khi đóng trong fake.
-- `setAutoCommit(false)` rồi gọi `commit()/rollback()` được handler nhận diện.
-- `isWrapperFor(Connection.class)` và `unwrap(Connection.class)` hoạt động.
-- `isValid(-1)` gây `SQLException` với SQLState được **fake định nghĩa là `HY092`**.
-- Try-with-resources gọi `close()`; sau đó `isClosed()` là `true`.
-- URL khác bị `DriverManager.getConnection` từ chối.
+- `DriverManager` genuinely finds the driver via service file + static registration.
+- `Connection.isValid(2)` returns `true` before closing in the fake.
+- `setAutoCommit(false)` followed by `commit()/rollback()` is recognized by the handler.
+- `isWrapperFor(Connection.class)` and `unwrap(Connection.class)` work.
+- `isValid(-1)` triggers a `SQLException` with SQLState **defined by the fake as `HY092`**.
+- Try-with-resources calls `close()`; afterward `isClosed()` is `true`.
+- Another URL is rejected by `DriverManager.getConnection`.
 
-**Không suy rộng** rằng database nào cũng sẽ dùng SQLState `HY092` cho mọi invalid timeout: test chỉ assert giá trị do mock tạo. Không suy rằng `c.commit()` đã ghi dữ liệu: không có database. Muốn chứng minh SQL/transactions thực sự thành công, cần **integration test với vendor driver và database thật**.
+**Do not generalize** that every database will use SQLState `HY092` for every invalid timeout: the test only asserts the value produced by the mock. Do not infer that `c.commit()` wrote data: there is no database. To prove SQL/transactions truly succeed, **integration tests with a vendor driver and real database** are needed.
 
-## 6. DataSource và code ứng dụng thực tế
+## 6. DataSource and Real-World Application Code
 
-Oracle Java SE 26 vẫn ghi rõ: **`javax.sql.DataSource` là cách được ưu tiên để lấy connection**, trong khi `DriverManager` vẫn được hỗ trợ. `DataSource` đã tồn tại trước JDBC 4.0, nhưng sự phân tách factory/connection của nó cực kỳ quan trọng trong kiến trúc ứng dụng hiện đại.
+Oracle Java SE 26 clearly states: **`javax.sql.DataSource` is the preferred way to obtain a connection**, while `DriverManager` remains supported. `DataSource` existed prior to JDBC 4.0, yet its factory/connection separation is crucial in modern application architecture.
 
-### 6.1. DriverManager phù hợp ở đâu?
+### 6.1. Where Does DriverManager Fit?
 
-`DriverManager.getConnection(url, properties)` rất hữu ích cho:
+`DriverManager.getConnection(url, properties)` is very useful for:
 
-- Công cụ CLI nhỏ hoặc thử nghiệm ban đầu.
-- Bài học về JDBC driver discovery và URL.
-- Trường hợp không có dependency-injection hay pooling infrastructure.
+- Small CLI tools or initial experiments.
+- Lessons about JDBC driver discovery and URLs.
+- Cases without dependency-injection or pooling infrastructure.
 
-Nhược điểm của việc gọi trực tiếp khắp code: cấu hình URL/user/password và lựa chọn pool khó tập trung, tạo kết nối vật lý liên tục có thể tốn tài nguyên.
+Downsides of calling it directly throughout code: URL/user/password configuration and pool selection are hard to centralize, and creating physical connections repeatedly can waste resources.
 
-### 6.2. DataSource cho ứng dụng có nhiều request
+### 6.2. DataSource for High-Request Applications
 
-`DataSource.getConnection()` trả một `Connection` theo implementation. Một `DataSource` có thể là:
+`DataSource.getConnection()` returns a `Connection` depending on the implementation. A `DataSource` can be:
 
-- Basic factory của vendor.
-- Một DataSource được pool manager bọc quanh, cấp **logical connections** từ pool.
-- Cấu hình được quản lý bởi framework/container, có thể tham gia transaction management.
+- A vendor's basic factory.
+- A DataSource wrapped by a pool manager, supplying **logical connections** from a pool.
+- Configuration managed by a framework/container that can participate in transaction management.
 
-**`DataSource` không tự động có pooling** chỉ vì nó là DataSource: phải có implementation và cấu hình pool phù hợp. Ngược lại, khi dùng pooled DataSource, `Connection.close()` thường **trả logical connection về pool**, không nhất thiết đóng TCP/database physical connection ngay lập tức.
+**A `DataSource` does not automatically provide pooling** just because it is a DataSource: an appropriate pool implementation and configuration are required. Conversely, when using a pooled DataSource, `Connection.close()` usually **returns the logical connection to the pool**, rather than necessarily closing the TCP/database physical connection immediately.
 
-### 6.3. Tệp Java đã kiểm tra biên dịch: CustomerQueries.java
+### 6.3. Compilation-Verified Java File: CustomerQueries.java
 
-Mẫu này sử dụng `DataSource`, `PreparedStatement` và `ResultSet`. Nó được **biên dịch với Java 17**, nhưng để **chạy query** phải có driver, `DataSource` được cấu hình và bảng `customers(id, name)` tồn tại ở database. Không khẳng định đã thực hiện SQL trên database thật trong bài lab không có server.
+This sample uses `DataSource`, `PreparedStatement`, and `ResultSet`. It has been **compiled with Java 17**, but **running the queries** requires a driver, a configured `DataSource`, and a `customers(id, name)` table in the database. No claim is made of executing SQL against a real database in this server-free lab.
 
 ~~~java
 package demo.jdbc;
@@ -446,73 +446,73 @@ public final class CustomerQueries {
 }
 ~~~
 
-### 6.4. Đọc code theo hợp đồng
+### 6.4. Reading the Code by Contract
 
-- `dataSource.getConnection()` lấy logical/physical connection tùy implementation.
-- `connection.prepareStatement("... ?")` tạo prepared statement với **parameter markers**.
-- `setLong(1, id)`, `setString(1, newName)` truyền **dữ liệu**, không tự nối chuỗi SQL.
-- `ResultSet.next()` di chuyển cursor; lúc đầu cursor ở trước hàng đầu tiên. `getString("name")` đọc cột theo label.
-- `Optional.empty()` khi không có hàng. Nếu có hàng nhưng giá trị SQL NULL, `getString` trả `null`, nên `Optional.ofNullable(...)` giữ contract Java.
-- `executeUpdate()` trả số hàng bị ảnh hưởng theo semantics của driver/DB; repository/caller có thể kiểm tra có đúng 1 hàng hay không.
-- `try (...)` đóng ResultSet, PreparedStatement và Connection theo cơ chế **AutoCloseable từ JDBC 4.1/Java 7**. Các tài nguyên được đóng ngay cả khi có `SQLException` trong khối.
+- `dataSource.getConnection()` obtains a logical/physical connection depending on the implementation.
+- `connection.prepareStatement("... ?")` creates a prepared statement with **parameter markers**.
+- `setLong(1, id)` and `setString(1, newName)` pass **data**, rather than concatenating SQL strings.
+- `ResultSet.next()` advances the cursor; initially the cursor is positioned before the first row. `getString("name")` reads the column by label.
+- `Optional.empty()` when there is no row. If a row exists but the SQL value is NULL, `getString` returns `null`, so `Optional.ofNullable(...)` preserves the Java contract.
+- `executeUpdate()` returns the affected row count according to driver/DB semantics; the repository/caller can check whether it is exactly 1 row.
+- `try (...)` closes `ResultSet`, `PreparedStatement`, and `Connection` via the **`AutoCloseable` mechanism from JDBC 4.1/Java 7**. Resources are closed even if a `SQLException` occurs inside the block.
 
-### 6.5. PreparedStatement có ngăn được mọi SQL injection?
+### 6.5. Does PreparedStatement Prevent All SQL Injection?
 
-Parameterized SQL bảo vệ **các giá trị được bind bằng dấu `?`**, tránh việc đưa input thành SQL syntax. Nhưng **table names, column names, order-direction và nhiều SQL identifiers không thể thay thế bằng `?`**. Nếu chúng phải thay đổi theo yêu cầu người dùng, dùng **allowlist tường minh** và quote identifier theo API/DB thích hợp.
+Parameterized SQL protects **values bound via `?`**, preventing input from becoming SQL syntax. However, **table names, column names, order directions, and many SQL identifiers cannot be replaced with `?`**. If they must vary based on user requests, use an **explicit allowlist** and quote identifiers using appropriate API/DB mechanisms.
 
-Không tạo SQL kiểu:
+Do not build SQL like:
 
 ~~~java
-// ĐOẠN PHẢN VÍ DỤ - KHÔNG LÀM NHƯ VẬY:
+// ANTI-EXAMPLE - DO NOT DO THIS:
 String sql = "SELECT name FROM customers WHERE id = " + inputFromUser;
 ~~~
 
-Đây là **minh họa sai**, không phải chương trình đầy đủ. Việc nối input chưa tin cậy vào SQL có thể tạo SQL injection và lỗi type/escaping.
+This is an **anti-pattern illustration**, not a complete program. Concatenating untrusted input into SQL can introduce SQL injection and type/escaping bugs.
 
-Bên cạnh parameterization còn cần **least-privilege database credentials**, TLS theo driver, timeout, kiểm tra quyền truy cập dữ liệu ở application, logging loại bỏ secrets và audit.
+Alongside parameterization, **least-privilege database credentials**, driver TLS, timeouts, application-level data access checks, secret-redacted logging, and auditing are also needed.
 
-## 7. Connection lifecycle: điều hợp đồng vẫn giữ nguyên
+## 7. Connection Lifecycle: Contracts That Remain Unchanged
 
-### 7.1. isClosed khác isValid
+### 7.1. isClosed Differs from isValid
 
-`Connection.isClosed()` chỉ cho biết object connection đã bị đóng theo API; nó **không nhất thiết gửi phép kiểm tra tích cực đến database**. Một socket bị ngắt không luôn được phát hiện tức thì chỉ qua `isClosed()`.
+`Connection.isClosed()` only indicates whether the connection object has been closed according to the API; it **does not necessarily send an active check to the database**. A dropped socket is not always detected immediately via `isClosed()` alone.
 
-`Connection.isValid(int timeout)`, có từ Java 6/JDBC 4.0, yêu cầu driver kiểm tra tính hợp lệ bằng query hoặc cách khác **tích cực xác nhận kết nối**. Nó:
+`Connection.isValid(int timeout)`, available since Java 6/JDBC 4.0, asks the driver to verify validity via a query or other means that **actively confirm the connection**. It:
 
-- Trả `true` nếu connection còn hợp lệ, `false` nếu đóng/không hợp lệ theo contract.
-- Tham số `timeout` là **giây**, `0` có nghĩa không áp một giới hạn timeout cho phép kiểm tra.
-- Timeout âm phải gây `SQLException`.
-- Hoạt động kiểm tra thực tế là **driver-dependent** và có thể tốn round-trip; không gọi vô điều kiện trước **mỗi câu SQL** nếu pool đã có chính sách validation hợp lý.
-- Không thay thế `SQLException` handling: connection có thể mất ngay **sau** khi `isValid` trả true.
+- Returns `true` if the connection is still valid, `false` if closed/invalid per the contract.
+- The `timeout` parameter is in **seconds**; `0` means no timeout limit is applied to the check.
+- A negative timeout must cause a `SQLException`.
+- The actual validation operation is **driver-dependent** and can incur a round-trip; do not call it unconditionally before **every SQL statement** if the pool already has an appropriate validation policy.
+- Does not replace `SQLException` handling: a connection can drop immediately **after** `isValid` returns true.
 
-Trong fake driver, `isValid` chỉ kiểm tra flag đóng **để minh họa contract**, không phải kiểu implementation đúng cho driver network thật.
+In the fake driver, `isValid` only checks the closed flag **to demonstrate the contract**, which is not how a real network driver implementation should work.
 
-### 7.2. Auto-commit, commit và rollback
+### 7.2. Auto-commit, commit, and rollback
 
-Khi connection mới được tạo, auto-commit thường **bật** theo hợp đồng JDBC: từng SQL statement hoàn tất sẽ được commit theo quy tắc DB. Gọi:
+When a new connection is created, auto-commit is typically **enabled** per the JDBC contract: each completed SQL statement is committed according to DB rules. Calling:
 
 ~~~java
 connection.setAutoCommit(false);
 ~~~
 
-là **đoạn trích** cho một `Connection` chưa đóng. Sau đó ứng dụng quản lý transaction boundaries bằng `commit()` và `rollback()`. Trong ứng dụng thực, phải:
+is a **snippet** for an unclosed `Connection`. Afterward, the application manages transaction boundaries via `commit()` and `rollback()`. In real applications, you must:
 
-1. Bảo đảm mọi statement cần transaction dùng **cùng một Connection**.
-2. Tắt auto-commit trước chuỗi thao tác cần atomicity.
-3. Xác nhận **số hàng bị ảnh hưởng** và các điều kiện nghiệp vụ.
-4. `commit()` chỉ sau khi tất cả bước thành công.
-5. `rollback()` khi có lỗi hoặc bất biến không đạt; tránh để lỗi rollback che mất exception gốc.
-6. Dọn statement/result set và **trả connection về pool** qua `close()`/try-with-resources.
-7. Khi tự quản lý connection từ pool, khôi phục trạng thái transaction/isolation/readOnly theo policy của pool; không phụ thuộc mù quáng vào việc pool sẽ reset mọi trạng thái.
-8. Khi giao dịch do framework/container/XA quản lý, **không tự gọi `commit/rollback/setAutoCommit`** phá vỡ transaction manager.
+1. Ensure all statements needing the transaction use **the same Connection**.
+2. Disable auto-commit before the sequence of operations requiring atomicity.
+3. Verify the **affected row count** and business conditions.
+4. Call `commit()` only after all steps succeed.
+5. Call `rollback()` on error or invariant failure; avoid letting a rollback failure mask the original exception.
+6. Clean up statements/result sets and **return the connection to the pool** via `close()`/try-with-resources.
+7. When manually managing a pooled connection, restore transaction/isolation/readOnly state according to pool policy; do not blindly assume the pool resets all state.
+8. When transactions are managed by a framework/container/XA, **do not manually call `commit/rollback/setAutoCommit`** and break the transaction manager.
 
-**Lưu ý:** `setAutoCommit(true)` khi có transaction đang hoạt động có thể làm transaction được commit theo JDBC contract. Đừng dùng nó như lệnh “reset vô hại” trong khối `finally` nếu vẫn còn transaction chưa được xử lý. Hãy commit hoặc rollback rõ ràng trước.
+**Note:** calling `setAutoCommit(true)` while a transaction is active may cause the transaction to be committed per the JDBC contract. Do not use it as a "harmless reset" in a `finally` block if an unresolved transaction remains. Explicitly commit or rollback first.
 
-Không đóng connection giữa một transaction đang dở rồi giả định tất cả driver đều rollback theo một cách giống nhau. Kết thúc transaction bằng lệnh rõ trước khi đóng.
+Do not close a connection in the middle of an active transaction and assume every driver rolls back in the exact same way. End the transaction explicitly before closing.
 
-### 7.3. Isolation và DatabaseMetaData
+### 7.3. Isolation and DatabaseMetaData
 
-Các mức isolation chuẩn gồm:
+Standard isolation levels include:
 
 ~~~text
 TRANSACTION_READ_UNCOMMITTED
@@ -521,15 +521,15 @@ TRANSACTION_REPEATABLE_READ
 TRANSACTION_SERIALIZABLE
 ~~~
 
-Tùy database, các mức này có thể hỗ trợ khác nhau, đặc biệt do MVCC/snapshot isolation. Hãy kiểm tra `DatabaseMetaData.supportsTransactionIsolationLevel(...)` và hiểu semantics của DB thật thay vì kết luận mọi driver cung cấp tất cả.
+Depending on the database, these levels may behave or be supported differently, especially due to MVCC/snapshot isolation. Check `DatabaseMetaData.supportsTransactionIsolationLevel(...)` and understand real DB semantics instead of assuming every driver provides all of them.
 
-`Connection.setTransactionIsolation(...)` thay đổi trạng thái connection; với pooled connection cần quản lý việc trả lại trạng thái mặc định.
+`Connection.setTransactionIsolation(...)` changes connection state; with pooled connections, restoring the default state must be managed.
 
-### 7.4. Resource ownership
+### 7.4. Resource Ownership
 
-**Một connection không nhất thiết dùng lại được sau `close`.** Với pooled DataSource, `close` trả logical connection về pool; giữ object ấy để dùng ở request sau là sai.
+**A connection is not necessarily reusable after `close`.** With a pooled DataSource, `close` returns the logical connection to the pool; keeping that object to use on a later request is wrong.
 
-PreparedStatement/ResultSet cũng có lifecycle riêng. Ví dụ thử:
+PreparedStatement/ResultSet also have their own lifecycles. Example snippet:
 
 ~~~java
 try (Connection c = source.getConnection();
@@ -537,56 +537,56 @@ try (Connection c = source.getConnection();
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
             long id = rs.getLong("id");
-            // Sử dụng id ngay trong phạm vi ResultSet còn mở.
+            // Use id immediately while ResultSet is still open.
         }
     }
 }
 ~~~
 
-Đây là **đoạn minh họa**; `source` phải là một `DataSource` có database và bảng `customers`. Không trả `ResultSet` đã đóng hoặc `Stream` phụ thuộc vào connection đã bị đóng ra ngoài repository.
+This is an **illustrative snippet**; `source` must be a `DataSource` backed by a database with a `customers` table. Do not return a closed `ResultSet` or a `Stream` backed by a closed connection outside a repository.
 
-## 8. java.sql.Wrapper: mở rộng driver mà giữ facade chuẩn
+## 8. java.sql.Wrapper: Extending Drivers While Keeping a Standard Facade
 
-JDBC 4.0 giới thiệu hợp đồng `java.sql.Wrapper` với hai method:
+JDBC 4.0 introduced the `java.sql.Wrapper` contract with two methods:
 
 ~~~java
 boolean isWrapperFor(Class<?> iface) throws SQLException;
 <T> T unwrap(Class<T> iface) throws SQLException;
 ~~~
 
-Các interface JDBC như `Connection`, `Statement`, `ResultSet` và metadata interfaces hỗ trợ cơ chế này. Lý do là pool, application server hoặc vendor thường trả các **wrapper/proxy objects** thay vì trực tiếp đối tượng nội bộ. Khi thật sự cần một vendor extension:
+JDBC interfaces such as `Connection`, `Statement`, `ResultSet`, and metadata interfaces support this mechanism. The reason is that pools, application servers, or vendors often return **wrapper/proxy objects** rather than the internal object directly. When a vendor extension is truly needed:
 
 ~~~java
 if (connection.isWrapperFor(VendorConnection.class)) {
     VendorConnection vendor = connection.unwrap(VendorConnection.class);
-    // Chỉ ở vùng tích hợp vendor-specific; không rải khắp business logic.
+    // Keep strictly inside vendor-specific integration layer; do not scatter through business logic.
 }
 ~~~
 
-Đây là **pseudo-Java snippet**, `VendorConnection` là interface giả định từ driver vendor, **không tồn tại trong JDK**. Code thực phải import đúng API từ vendor library tương ứng.
+This is a **pseudo-Java snippet**; `VendorConnection` is a hypothetical interface from a vendor driver and **does not exist in the JDK**. Real code must import the exact API from the corresponding vendor library.
 
-**Không gọi unwrap vô điều kiện** mà giả định driver nào cũng hỗ trợ cùng vendor class. Với pool/proxy nhiều lớp, việc unwrap có thể tạo object không còn chịu cùng lifecycle contract; chỉ dùng trong phạm vi tài liệu vendor cho phép và không tự đóng underlying physical connection sai tầng.
+**Do not call `unwrap` unconditionally** assuming every driver supports the same vendor class. With multi-layered pools/proxies, unwrapping can yield an object no longer governed by the same lifecycle contract; use it only as permitted by vendor documentation and do not close the underlying physical connection at the wrong layer.
 
-Trong fake driver, `isWrapperFor(Connection.class)` và `unwrap(Connection.class)` được kiểm tra, đủ để chứng minh contract. Một nhà cung cấp driver thật còn có thể expose extensions đặc biệt mà fake không hỗ trợ.
+In the fake driver, `isWrapperFor(Connection.class)` and `unwrap(Connection.class)` are tested, sufficient to demonstrate the contract. A real driver vendor may expose specialized extensions that the fake does not support.
 
-## 9. JDBC 4.0 với kiểu dữ liệu SQLXML, RowId, NClob
+## 9. JDBC 4.0 with SQLXML, RowId, and NClob Data Types
 
-Một phần quan trọng của JDBC 4.0 là hỗ trợ những dữ liệu SQL:2003 mới hoặc mở rộng:
+A major part of JDBC 4.0 is supporting new or extended SQL:2003 data types:
 
-| Java API | Ý nghĩa | Lưu ý về tính hỗ trợ |
+| Java API | Meaning | Support notes |
 | --- | --- | --- |
-| `SQLXML` | Dữ liệu SQL XML; có `getString/setString` và stream APIs | Chỉ khi DB/driver hỗ trợ XML type |
-| `RowId` | SQL ROWID; `ResultSet.getRowId`, `PreparedStatement.setRowId` | Thời gian sống và semantics do DB quyết định |
-| `NClob` | National character large object | Không phải mọi DB tách national char types theo cùng cách |
-| `setNString/getNString` | Giá trị NCHAR/NVARCHAR theo SQL national character set | Phụ thuộc schema và driver |
-| `Connection.createBlob/createClob/createNClob/createSQLXML` | Tạo object để ghi giá trị tương ứng | Cần `free()` khi không dùng nữa |
-| `Blob/Clob/NClob.free()`, `SQLXML.free()` | Giải phóng tài nguyên có liên quan | Không nhầm với `Connection.close()` |
+| `SQLXML` | SQL XML data; has `getString/setString` and stream APIs | Only when DB/driver supports XML type |
+| `RowId` | SQL ROWID; `ResultSet.getRowId`, `PreparedStatement.setRowId` | Lifetime and semantics determined by DB |
+| `NClob` | National character large object | Not all DBs separate national char types the same way |
+| `setNString/getNString` | NCHAR/NVARCHAR values per SQL national character set | Depends on schema and driver |
+| `Connection.createBlob/createClob/createNClob/createSQLXML` | Creates objects to write corresponding values | Needs `free()` when no longer used |
+| `Blob/Clob/NClob.free()`, `SQLXML.free()` | Releases associated resources | Do not confuse with `Connection.close()` |
 
-**Không mặc định tất cả driver hỗ trợ đủ mọi kiểu**, chỉ vì interface có method. `SQLFeatureNotSupportedException` được thiết kế cho việc thể hiện một tính năng không được triển khai. Với driver/database riêng, cần kiểm tra tài liệu và integration tests.
+**Do not assume all drivers support every type** just because the interface defines the methods. `SQLFeatureNotSupportedException` is designed to indicate an unimplemented feature. For specific drivers/databases, check documentation and run integration tests.
 
-### 9.1. File chỉ kiểm tra biên dịch: Jdbc40Types.java
+### 9.1. Compilation-Only File: Jdbc40Types.java
 
-File dưới đây là Java 17+ hợp lệ và đã được **biên dịch thành công bằng `javac --release 17`**. Nó **không có main** và không chạy SQL trong lab vì không có database thật/bảng tương ứng. Các methods thể hiện cách dùng chuẩn của kiểu JDBC 4.0.
+The file below is valid Java 17+ and has been **successfully compiled with `javac --release 17`**. It **has no `main`** and does not execute SQL in the lab because there is no real database or matching tables. Its methods illustrate standard usage of JDBC 4.0 types.
 
 ~~~java
 package demo.jdbc;
@@ -645,110 +645,110 @@ Compile:
 javac -encoding UTF-8 --release 17 -d out src/demo/jdbc/Jdbc40Types.java
 ~~~
 
-`updateXml` giả định bảng `documents(id, body)` với kiểu tương thích XML; `updateNationalText` giả định bảng `customers(id, display_name)` với type tương thích; `readRowId` giả định result set có cột `rid`. Nếu DB/driver không hỗ trợ kiểu tương ứng, các lời gọi có thể ném `SQLFeatureNotSupportedException`/`SQLException`.
+`updateXml` assumes table `documents(id, body)` with an XML-compatible type; `updateNationalText` assumes table `customers(id, display_name)` with a compatible type; `readRowId` assumes the result set has a `rid` column. If the DB/driver does not support the corresponding type, the calls may throw `SQLFeatureNotSupportedException`/`SQLException`.
 
-### 9.2. Giải phóng SQLXML trên Java 17
+### 9.2. Freeing SQLXML on Java 17
 
-Ở Java 17, `SQLXML` có `free()` và **không được sử dụng như một `AutoCloseable` trong try-with-resources**. Tài liệu **Java SE 26/JDBC 4.5** mới mô tả `Array`, `Blob`, `Clob`, `NClob` và `SQLXML` mở rộng `AutoCloseable`. Vì mục tiêu compile là `--release 17`, code dùng:
+In Java 17, `SQLXML` has `free()` and **cannot be used as an `AutoCloseable` in try-with-resources**. **Java SE 26/JDBC 4.5** documentation is where `Array`, `Blob`, `Clob`, `NClob`, and `SQLXML` are described as extending `AutoCloseable`. Because the compile target is `--release 17`, the code uses:
 
 ~~~java
 SQLXML xml = connection.createSQLXML();
 try {
     xml.setString("<entry>sample</entry>");
-    // Gửi XML qua PreparedStatement nếu database hỗ trợ.
+    // Send XML via PreparedStatement if database supports it.
 } finally {
     xml.free();
 }
 ~~~
 
-Đây là **đoạn trích**, cần biến `Connection connection` đang mở. XML do bên ngoài cung cấp cần giới hạn kích thước và cấu hình parser an toàn nếu application tự phân tích XML; `SQLXML` không tự trở thành biện pháp chống XXE hoặc XML injection.
+This is a **snippet**, requiring an open `Connection connection` variable. Externally supplied XML requires size limits and secure parser configuration if the application parses XML itself; `SQLXML` is not by itself a defense against XXE or XML injection.
 
-### 9.3. RowId không phải khóa lâu dài có thể chuyển qua mọi database
+### 9.3. RowId Is Not a Long-Lived Key Portable Across Databases
 
-`RowId` thường liên quan cách database định danh vị trí hàng. `DatabaseMetaData.getRowIdLifetime()` cho biết đời sống RowId theo hỗ trợ của DB; RowId có thể không ổn định sau cập nhật/move/backup hoặc giữa các connection/database.
+`RowId` typically relates to how a database identifies a row's physical or internal location. `DatabaseMetaData.getRowIdLifetime()` indicates RowId lifetime as supported by the DB; a RowId may be unstable after updates/moves/backups or across connections/databases.
 
-Đừng lưu `RowId` làm business identifier vĩnh viễn nếu schema có `PRIMARY KEY` thông thường. Chỉ dùng khi chức năng DB cụ thể đòi hỏi và đã kiểm thử semantics.
+Do not store `RowId` as a permanent business identifier if the schema has a normal `PRIMARY KEY`. Use it only when specific DB functionality requires it and semantics have been tested.
 
-### 9.4. Unicode và national character types
+### 9.4. Unicode and National Character Types
 
-Java `String` bản thân lưu text Unicode. **Không cần dùng `setNString` chỉ vì chuỗi chứa tiếng Việt**: chọn `setString` hay `setNString` tùy **loại cột SQL** và khả năng của driver/database. Ví dụ với SQL Server NVARCHAR có thể cần mapping national type tùy driver; với database có Unicode mặc định, `VARCHAR` cũng có thể lưu Unicode đúng.
+Java `String` itself stores Unicode text. **You do not need `setNString` merely because a string contains Vietnamese**: choosing `setString` vs. `setNString` depends on the **SQL column type** and driver/database capabilities. For example, SQL Server `NVARCHAR` may require national type mapping depending on the driver; on databases with Unicode by default, `VARCHAR` can also store Unicode properly.
 
-Hãy kiểm tra schema, collation, encoding của kết nối và tài liệu driver; **không áp dụng một quy tắc chung cho mọi vendor**.
+Check the schema, collation, connection encoding, and driver documentation; **do not apply one blanket rule across all vendors**.
 
-## 10. SQLException và lỗi theo nhóm
+## 10. SQLException and Grouped Errors
 
-JDBC 4.0 cải tiến hệ phân cấp exception để lỗi database có thể được phân loại rõ hơn. Thay vì chỉ xử lý mọi `SQLException` như nhau, cần xem:
+JDBC 4.0 improved the exception hierarchy so database errors can be categorized more clearly. Instead of treating every `SQLException` identically, examine:
 
-- `getSQLState()`: mã SQLState theo chuẩn hoặc vendor.
-- `getErrorCode()`: error code do vendor cung cấp.
-- `getMessage()`: thông báo lỗi, có thể chứa chi tiết cần lọc khi log.
-- `getCause()`: nguyên nhân lồng nhau.
-- `getNextException()`: chuỗi các `SQLException` liên quan (ví dụ batch).
-- Các subclass như `SQLTransientException`, `SQLNonTransientException`, `SQLIntegrityConstraintViolationException`, `SQLTimeoutException`, `SQLFeatureNotSupportedException`, `SQLRecoverableException`.
+- `getSQLState()`: standard or vendor SQLState code.
+- `getErrorCode()`: vendor-supplied error code.
+- `getMessage()`: error message, which may contain details that need filtering when logged.
+- `getCause()`: nested cause.
+- `getNextException()`: chain of related `SQLException`s (e.g., in batches).
+- Subclasses such as `SQLTransientException`, `SQLNonTransientException`, `SQLIntegrityConstraintViolationException`, `SQLTimeoutException`, `SQLFeatureNotSupportedException`, `SQLRecoverableException`.
 
-Ví dụ log lỗi **không chứa password hoặc full JDBC URL có credentials**:
+Example of error logging **without passwords or full JDBC URLs containing credentials**:
 
 ~~~java
 try {
-    // Thao tác JDBC ở đây.
+    // JDBC operations here.
 } catch (java.sql.SQLIntegrityConstraintViolationException e) {
-    // Lỗi constraint: thường yêu cầu sửa dữ liệu/quy tắc, không retry mù quáng.
+    // Constraint error: usually requires fixing data/rules, do not retry blindly.
 } catch (java.sql.SQLTransientConnectionException e) {
-    // Lỗi kết nối tạm thời: retry có giới hạn nếu operation idempotent.
+    // Transient connection error: bounded retry if operation is idempotent.
 } catch (java.sql.SQLException e) {
     String state = e.getSQLState();
     int code = e.getErrorCode();
-    // Ghi log đã lọc, gửi thông báo an toàn cho người dùng.
+    // Write redacted log, send safe message to user.
     throw e;
 }
 ~~~
 
-Đây là **đoạn phác thảo trong method có `throws SQLException`**, không phải file Java độc lập. **Không** dùng exception class đơn lẻ để chắc chắn một lỗi có thể retry; còn phải xét **idempotency, transaction state và semantics của database**. Ví dụ transaction commit có thể đã xảy ra dù client mất kết nối trước khi nhận response, nên retry nguyên lệnh chuyển tiền một cách mù quáng có thể gây double write.
+This is a **sketch inside a method declared `throws SQLException`**, not a standalone Java file. **Do not** rely on an exception class alone to be sure an error is retryable; you must also consider **idempotency, transaction state, and database semantics**. For example, a transaction commit may already have succeeded even if the client lost the connection before receiving the response, so blindly retrying a money transfer command could cause a double write.
 
 ### 10.1. SQLFeatureNotSupportedException
 
-Method tồn tại ở Java SE API **không có nghĩa driver/database hỗ trợ được**. Các lựa chọn đúng:
+A method existing in the Java SE API **does not mean the driver/database supports it**. Correct choices:
 
-1. Xác minh khả năng với metadata hoặc tài liệu driver nếu có.
-2. Thực hiện một integration test trên DB thật.
-3. Bắt `SQLFeatureNotSupportedException` **chỉ ở nơi có một phương án thay thế hợp lệ**.
-4. Không nuốt lỗi rồi trả giá trị mặc định làm ứng dụng tưởng đã lưu dữ liệu thành công.
+1. Verify capability with metadata or driver documentation if available.
+2. Run an integration test against a real DB.
+3. Catch `SQLFeatureNotSupportedException` **only where a valid alternative exists**.
+4. Do not swallow the error and return a default value that makes the application think data was saved successfully.
 
-Ví dụ `NClob`, `RowId`, `SQLXML` và result-set types nâng cao đều có thể bị giới hạn theo vendor.
+For instance, `NClob`, `RowId`, `SQLXML`, and advanced result-set types may be restricted by the vendor.
 
-### 10.2. SQLState trong fake driver
+### 10.2. SQLState in the Fake Driver
 
-Mock ở phần 5 ném:
+The mock in section 5 throws:
 
 ~~~java
 throw new SQLException("Negative timeout", "HY092");
 ~~~
 
-và test đọc lại `expected.getSQLState()`. `HY092` trong lab là **mã mà chính mock chọn để chứng minh cơ chế**, không phải tuyên bố mọi driver hoặc mọi trường hợp timeout âm sẽ trả đúng mã này. Contract của `Connection.isValid(-1)` là có `SQLException`; SQLState cụ thể phải kiểm tra theo driver.
+and the test reads back `expected.getSQLState()`. `HY092` in the lab is **a code chosen by the mock itself to demonstrate the mechanism**, not a claim that every driver or every negative-timeout case returns this exact code. The `Connection.isValid(-1)` contract guarantees a `SQLException`; the specific SQLState must be checked per driver.
 
-## 11. Connection pool, timeout và metadata trên ứng dụng hiện đại
+## 11. Connection Pools, Timeouts, and Metadata in Modern Applications
 
-### 11.1. Pooling và logical connections
+### 11.1. Pooling and Logical Connections
 
-Trong service có nhiều request, tạo physical DB connection liên tục có thể tốn thời gian, bộ nhớ và quota phía server. Nên dùng **DataSource có pooling được cấu hình đúng**. `getConnection` thường cấp một logical connection từ pool, và `close()` trả nó về pool.
+In a service handling many requests, repeatedly creating physical DB connections can waste time, memory, and server-side quotas. Use a **properly configured pooling `DataSource`**. `getConnection` typically issues a logical connection from the pool, and `close()` returns it to the pool.
 
-Đừng giữ connection trong static field của repository để tái sử dụng giữa các request. Cũng không share `Connection` giữa threads bừa bãi; concurrency guarantees và trạng thái transaction cần theo hợp đồng của driver/pool.
+Do not hold a connection in a repository's static field to reuse across requests. Also do not share a `Connection` arbitrarily across threads; concurrency guarantees and transaction state must follow the driver/pool contract.
 
-### 11.2. Các loại timeout khác nhau
+### 11.2. Different Types of Timeouts
 
-| Timeout | API/điểm cấu hình | Điều kiểm soát |
+| Timeout | API / configuration point | What it controls |
 | --- | --- | --- |
-| Login/connection acquisition | `DriverManager.setLoginTimeout` hoặc cấu hình `DataSource`/pool | Chờ tạo/lấy connection, tùy implementation |
-| Validation | `Connection.isValid(seconds)` | Giới hạn chờ phép kiểm tra connection |
-| Query | `Statement.setQueryTimeout(seconds)` | Thời gian chờ thực thi statement, với semantics driver |
-| Network/socket | Thuộc driver/pool, `Connection.setNetworkTimeout` từ JDBC 4.1 | Network I/O, theo vendor/driver |
-| Pool acquisition | Cấu hình pool manager | Thời gian chờ mượn logical connection |
+| Login/connection acquisition | `DriverManager.setLoginTimeout` or `DataSource`/pool config | Waiting to create/acquire a connection, implementation-dependent |
+| Validation | `Connection.isValid(seconds)` | Wait limit for connection validation check |
+| Query | `Statement.setQueryTimeout(seconds)` | Wait time for statement execution, with driver semantics |
+| Network/socket | Driver/pool-specific, `Connection.setNetworkTimeout` since JDBC 4.1 | Network I/O, vendor/driver-dependent |
+| Pool acquisition | Pool manager configuration | Wait time to borrow a logical connection |
 
-Không nhầm `isValid(3)` với “mọi query chạy tối đa ba giây”. `Statement.setQueryTimeout` cũng có khác biệt mức hỗ trợ/cancellation giữa vendors; hãy kiểm thử.
+Do not confuse `isValid(3)` with "every query runs for at most three seconds". `Statement.setQueryTimeout` also varies in support/cancellation behavior across vendors; test it.
 
-### 11.3. DatabaseMetaData thay vì đoán
+### 11.3. DatabaseMetaData Instead of Guessing
 
-`Connection.getMetaData()` cho phép truy vấn `DatabaseMetaData`:
+`Connection.getMetaData()` lets you query `DatabaseMetaData`:
 
 ~~~java
 java.sql.DatabaseMetaData m = connection.getMetaData();
@@ -758,133 +758,133 @@ boolean transactions = m.supportsTransactions();
 boolean savepoints = m.supportsSavepoints();
 ~~~
 
-Đây là **đoạn minh họa** với `connection` là Connection thật. Chú ý: metadata trả thông tin được driver khai báo, **không đủ để chứng minh mọi trường hợp sử dụng một feature sẽ thành công**. Ví dụ chỉ vì `getJDBCMajorVersion() >= 4` không có nghĩa `SQLXML`/`RowId` hoạt động trên mọi type/table/DBMS.
+This is an **illustrative snippet** where `connection` is a real `Connection`. Note: metadata returns information declared by the driver, and **is not sufficient to prove every usage of a feature will succeed**. For example, simply having `getJDBCMajorVersion() >= 4` does not mean `SQLXML`/`RowId` works on every type/table/DBMS.
 
-Đối với những feature quan trọng, kiểm tra cụ thể và viết integration tests.
+For critical features, perform specific checks and write integration tests.
 
-## 12. Không nhầm JDBC 4.0 contracts với cách dùng cũ
+## 12. Do Not Confuse JDBC 4.0 Contracts with Legacy Practices
 
-| Thói quen gây nhầm | Vấn đề | Cách phù hợp ngày nay |
+| Misleading habit | Problem | Modern approach |
 | --- | --- | --- |
-| “JDBC 4.0 phải gọi `Class.forName` trước mọi connection” | Không đúng với driver JAR đóng gói service đúng | Dựa vào auto discovery; chỉ nạp thủ công khi kiến trúc classloading yêu cầu |
-| “Java SE 26 vẫn là JDBC 4.0” | API đã phát triển qua 4.1–4.5 | Dùng docs đúng JDK và biết feature ra đời ở phiên bản nào |
-| “Try-with-resources thuộc Java 6/JDBC 4.0” | JDBC4.1 mới đưa AutoCloseable cho các JDBC interfaces | Dùng try-with-resources trên Java17+ nhưng ghi đúng lịch sử |
-| “DataSource mới xuất hiện ở JDBC 4.0” | Nó đã có từ JDBC 2.x | Vẫn nên ưu tiên DataSource có cấu hình/pool phù hợp |
-| “DriverManager tự tạo pool” | Không có đảm bảo pooling từ DriverManager | Dùng DataSource/pool manager |
-| “Đã implements Driver và có service file là chắc chắn getConnection thấy driver” | Driver còn cần registration và visibility đúng | Đảm bảo driver class tự register/được load như contract; kiểm tra URL/classloader |
-| “Driver hỗ trợ mọi method xuất hiện trong java.sql” | Driver/DB có thể không hỗ trợ feature cụ thể | Kiểm tra metadata/driver docs/integration; xử lý SQLFeatureNotSupportedException |
-| “isClosed() cho biết database còn sống” | Không kiểm tra tích cực connection | Dùng isValid khi phù hợp, pool validation, xử lý lỗi lúc query |
-| “isValid() thay cho transaction management” | Chỉ kiểm tra kết nối | Xác định commit/rollback/isolation riêng |
-| “Cứ tạo NClob/SQLXML là portable tuyệt đối” | DB types và driver mapping khác nhau | Kiểm tra schema và hỗ trợ của vendor |
-| “SQLXML dùng `try(SQLXML x=...)` trên Java17” | AutoCloseable cho SQLXML chỉ có trong đời JDK mới | Dùng `free()` trong finally trên Java17 |
-| “SQLType/JDBCType ra đời cùng Java6” | JDBC4.2/Java8 | Ghi đúng API timeline |
-| “Cứ bắt SQLException rồi retry” | Có thể double write hoặc gây sai transaction | Phân loại lỗi, xác định idempotency, retry có kiểm soát |
-| “Gắn password trực tiếp vào URL để debug” | Dễ lộ trong log/lịch sử/sự kiện | Dùng secrets/config an toàn, không log credentials |
+| "JDBC 4.0 requires calling `Class.forName` before every connection" | Untrue for driver JARs packaged with proper service descriptors | Rely on auto discovery; load manually only when classloading architecture requires it |
+| "Java SE 26 is still JDBC 4.0" | The API evolved through 4.1–4.5 | Read docs for the right JDK and know which version introduced each feature |
+| "Try-with-resources belongs to Java 6/JDBC 4.0" | JDBC 4.1 introduced `AutoCloseable` for JDBC interfaces | Use try-with-resources on Java 17+ while recording history accurately |
+| "DataSource was introduced in JDBC 4.0" | It existed since JDBC 2.x | Still prefer `DataSource` with proper config/pooling |
+| "DriverManager creates a pool automatically" | `DriverManager` provides no pooling guarantee | Use a `DataSource`/pool manager |
+| "Implementing Driver and having a service file guarantees `getConnection` sees the driver" | The driver also needs proper registration and visibility | Ensure driver class registers/loads per contract; verify URL/classloader |
+| "Drivers support every method appearing in `java.sql`" | A driver/DB may not support a specific feature | Check metadata/driver docs/integration tests; handle `SQLFeatureNotSupportedException` |
+| "`isClosed()` tells whether the database is alive" | Does not actively probe the connection | Use `isValid` when appropriate, pool validation, and error handling during queries |
+| "`isValid()` replaces transaction management" | Only validates the connection | Define commit/rollback/isolation separately |
+| "Creating `NClob/SQLXML` is completely portable" | DB types and driver mappings differ | Check schema and vendor support |
+| "`SQLXML` works with `try (SQLXML x = ...)` on Java 17" | `AutoCloseable` for `SQLXML` only arrived in newer JDKs | Call `free()` in `finally` on Java 17 |
+| "`SQLType/JDBCType` debuted alongside Java 6" | JDBC 4.2/Java 8 | Record the API timeline accurately |
+| "Catch `SQLException` and retry immediately" | Can cause double writes or corrupted transactions | Classify errors, check idempotency, retry with bounds |
+| "Put passwords directly in the URL to debug" | Easily leaked in logs/history/events | Use secure secrets/config, do not log credentials |
 
-## 13. Kiểm thử driver hiện đại: contract tests và integration tests
+## 13. Testing Modern Drivers: Contract Tests and Integration Tests
 
-**Contract tests** của fake driver hữu ích để hiểu các interface và driver discovery. Nhưng chúng **không kiểm tra** giao thức SQL, query thực, TLS, isolation, pool hay semantics vendor.
+**Contract tests** on a fake driver are useful for understanding interfaces and driver discovery. However, they **do not test** SQL protocols, real queries, TLS, isolation, pooling, or vendor semantics.
 
-### 13.1. Các tầng test
+### 13.1. Testing Layers
 
-| Tầng | Test gì? | Cần DB thật? |
+| Layer | What is tested? | Needs real DB? |
 | --- | --- | --- |
-| Compile/source compatibility | `javac --release 17` cho code JDBC | Không |
-| JDBC SPI/unit demo | Service discovery, registration, URL routing, mock isValid/wrapper, close | Không |
-| Repository unit test với abstraction | SQL string, parameter binding, mapping qua mock | Không, nhưng fake behavior không phải vendor |
-| Integration DB | Mở connection, SQL thật, transactions, constraints, timeouts, SQLXML/NClob/RowId | **Có** |
-| Pool/infrastructure integration | Acquire/release, validation, reset state, timeout, health checks | Thường có DB hoặc test environment tương đương |
-| End-to-end security | TLS/certificates, credentials, least privilege, SQL injection defenses, failure handling | Có môi trường đích |
+| Compile/source compatibility | `javac --release 17` for JDBC code | No |
+| JDBC SPI/unit demo | Service discovery, registration, URL routing, mock isValid/wrapper, close | No |
+| Repository unit test with abstraction | SQL strings, parameter binding, mapping via mocks | No, though fake behavior is not vendor behavior |
+| Integration DB | Opening connections, real SQL, transactions, constraints, timeouts, SQLXML/NClob/RowId | **Yes** |
+| Pool/infrastructure integration | Acquire/release, validation, state reset, timeouts, health checks | Usually needs a DB or equivalent test environment |
+| End-to-end security | TLS/certificates, credentials, least privilege, SQL injection defenses, failure handling | Needs target environment |
 
-### 13.2. Những test thực tế nên chạy với database/driver vendor
+### 13.2. Practical Tests to Run Against a Vendor Database/Driver
 
-1. **Driver JAR discovery:** mở connection không phải gọi `Class.forName`.
-2. **URL routing:** URL đúng nhận driver, URL sai không nhận.
-3. **Network/auth failures:** DNS/refused connection/incorrect password → SQLException thích hợp, không leak credentials.
-4. **Connection validation:** `isValid(timeout)` khi mở, sau đóng, khi server ngừng/mất mạng, trong phạm vi timeout chấp nhận.
-5. **PreparedStatement:** bind string với ký tự đặc biệt, SQL injection payload như text, SQL NULL, Unicode, binary.
-6. **ResultSet:** đọc column name, index, SQL NULL và `wasNull` cho primitive getter khi cần.
-7. **Transactions:** commit thành công, rollback sau lỗi, isolation, lost connection during commit, handling idempotency.
-8. **Pool:** mượn/trả logical connection, trạng thái autoCommit/isolation được reset, leak detection, max size và acquisition timeout.
-9. **Advanced types:** `createSQLXML`, `getRowId`, `setNString` trên schema thực; feature không hỗ trợ phải được phát hiện.
-10. **Wrapper:** `unwrap` đúng vendor class nếu cần, không phá lifecycle pool.
-11. **Metadata:** query `getJDBCMajorVersion`, transaction support, identifier quoting; xác nhận feature thực dùng được.
-12. **Parallelism:** concurrency dưới load, statement/resource leak, slow queries.
-13. **Version upgrades:** driver mới hơn tương thích JDK, DB server và connection pool đang dùng.
-14. **Operations:** logs không có passwords, TLS certificate validation bật, secrets được quản lý đúng, query timeout/transaction timeout.
+1. **Driver JAR discovery:** open a connection without calling `Class.forName`.
+2. **URL routing:** valid URL matches the driver, invalid URL does not.
+3. **Network/auth failures:** DNS/refused connection/incorrect password → appropriate `SQLException`, no credential leaks.
+4. **Connection validation:** `isValid(timeout)` when open, after close, when server stops/loses network, within acceptable timeout bounds.
+5. **PreparedStatement:** bind strings with special characters, SQL injection payloads as text, SQL NULL, Unicode, binary.
+6. **ResultSet:** read by column name, index, SQL NULL, and `wasNull` for primitive getters when needed.
+7. **Transactions:** successful commit, rollback on error, isolation, lost connection during commit, idempotency handling.
+8. **Pool:** borrow/return logical connections, reset autoCommit/isolation state, leak detection, max size, and acquisition timeout.
+9. **Advanced types:** `createSQLXML`, `getRowId`, `setNString` on real schema; unsupported features must be detected.
+10. **Wrapper:** `unwrap` the right vendor class if needed without breaking pool lifecycle.
+11. **Metadata:** query `getJDBCMajorVersion`, transaction support, identifier quoting; confirm features actually work.
+12. **Parallelism:** concurrency under load, statement/resource leaks, slow queries.
+13. **Version upgrades:** newer drivers compatible with current JDK, DB server, and connection pool.
+14. **Operations:** logs contain no passwords, TLS certificate validation enabled, secrets properly managed, query/transaction timeouts configured.
 
-### 13.3. Những điểm cần đo trên production
+### 13.3. What to Measure in Production
 
-Giám sát connection pool: số logical connections đang mượn, thời gian chờ, số connection tạo mới, leak detection, số lỗi xác thực và network. Đo query latency và failure rate, phân biệt timeouts với constraint violations. Đừng chỉ kiểm tra “isValid trả true” rồi coi hệ thống JDBC khỏe toàn diện.
+Monitor the connection pool: number of borrowed logical connections, wait times, newly created connections, leak detection, authentication and network failures. Measure query latency and failure rates, distinguishing timeouts from constraint violations. Do not just check "`isValid` returns true" and assume the entire JDBC system is healthy.
 
-## 14. Bài tập thực hành và đáp án
+## 14. Practice Exercises and Answers
 
-**Câu 1.** Vì sao JDBC 4.0 giúp bỏ `Class.forName(...)` với driver JAR hiện đại?
+**Question 1.** Why does JDBC 4.0 eliminate `Class.forName(...)` for modern driver JARs?
 
-**Đáp án:** DriverManager sử dụng cơ chế Java service-provider để phát hiện driver implementation; driver tự đăng ký với DriverManager theo hợp đồng. Khi JAR được đóng gói đúng và class loader nhìn thấy, ứng dụng không cần gọi `Class.forName` thủ công.
+**Answer:** `DriverManager` uses the Java service-provider mechanism to discover driver implementations; the driver registers itself with `DriverManager` per contract. When the JAR is properly packaged and visible to the class loader, the application does not need to call `Class.forName` manually.
 
-**Câu 2.** `getConnection` dùng `Driver` hay `DataSource` thì tốt hơn?
+**Question 2.** For `getConnection`, is `Driver` or `DataSource` better?
 
-**Đáp án:** `DriverManager` vẫn hỗ trợ và phù hợp demo/công cụ nhỏ; Oracle khuyến nghị `DataSource` cho code ứng dụng, vì có thể tách cấu hình, pool và transaction infrastructure. `DataSource` không tự động có pool nếu implementation không hỗ trợ.
+**Answer:** `DriverManager` is still supported and suits demos/small tools; Oracle recommends `DataSource` for application code because configuration, pooling, and transaction infrastructure can be separated. `DataSource` does not automatically provide pooling if its implementation does not support it.
 
-**Câu 3.** `try (Connection c = ...)` có phải JDBC 4.0 feature không?
+**Question 3.** Is `try (Connection c = ...)` a JDBC 4.0 feature?
 
-**Đáp án:** Không. AutoCloseable cho JDBC Connection/Statement/ResultSet được bổ sung trong JDBC 4.1/Java 7. Ta dùng nó trong Java17+ vì nó vẫn là cách quản lý tài nguyên đúng hiện nay.
+**Answer:** No. `AutoCloseable` for JDBC `Connection`/`Statement`/`ResultSet` was added in JDBC 4.1/Java 7. We use it in Java 17+ because it remains the proper way to manage resources today.
 
-**Câu 4.** `isClosed() == false` có bảo đảm DB server còn sống không?
+**Question 4.** Does `isClosed() == false` guarantee the DB server is still alive?
 
-**Đáp án:** Không. `isValid` kiểm tra tích cực khi driver hỗ trợ đúng contract; vẫn phải xử lý SQLException lúc query vì connection có thể hỏng sau validation.
+**Answer:** No. `isValid` performs an active check when the driver properly implements the contract; `SQLException` must still be handled during queries because a connection can break after validation.
 
-**Câu 5.** Vì sao `Driver.connect(...)` nên trả `null` nếu không hiểu JDBC URL?
+**Question 5.** Why should `Driver.connect(...)` return `null` if it does not understand the JDBC URL?
 
-**Đáp án:** DriverManager có thể hỏi nhiều drivers. `null` nghĩa driver này không áp dụng và cho driver khác thử; với URL thuộc driver nhưng kết nối lỗi cần ném SQLException thích hợp.
+**Answer:** `DriverManager` may ask multiple drivers. `null` means this driver does not apply and allows another driver to try; for a URL belonging to the driver where connecting fails, an appropriate `SQLException` must be thrown.
 
-**Câu 6.** `SQLXML` có dùng try-with-resources như `Connection` trên `--release 17` không?
+**Question 6.** Can `SQLXML` use try-with-resources like `Connection` on `--release 17`?
 
-**Đáp án:** Không. Dùng `SQLXML.free()` trong finally ở Java17. Java26/JDBC4.5 mở rộng AutoCloseable cho một số SQL data interfaces.
+**Answer:** No. Call `SQLXML.free()` in a `finally` block on Java 17. Java 26/JDBC 4.5 extends `AutoCloseable` to several SQL data interfaces.
 
-**Câu 7.** Có thể thay tên bảng SQL bằng dấu `?` không?
+**Question 7.** Can a SQL table name be replaced with `?`?
 
-**Đáp án:** Không. Parameter marker dùng cho **giá trị dữ liệu**, không thay identifiers/cú pháp SQL. Với tên bảng/cột động cần allowlist chặt chẽ.
+**Answer:** No. Parameter markers are for **data values**, not SQL identifiers/syntax. For dynamic table/column names, use a strict allowlist.
 
-**Câu 8.** `getJDBCMajorVersion() >= 4` có chứng minh driver hỗ trợ RowId trên mọi DB không?
+**Question 8.** Does `getJDBCMajorVersion() >= 4` prove the driver supports `RowId` on every DB?
 
-**Đáp án:** Không. Driver/DB có thể không hỗ trợ một type hay method cụ thể. Hãy kiểm tra metadata chuyên biệt, driver docs và integration test trên schema thực.
+**Answer:** No. A driver/DB may not support a specific type or method. Check specific metadata, driver docs, and integration tests on a real schema.
 
-**Câu 9.** Vì sao fake driver được phép in `transaction-contract=true` nhưng không được coi là đã kiểm thử ACID?
+**Question 9.** Why is the fake driver allowed to print `transaction-contract=true` yet cannot be considered an ACID test?
 
-**Đáp án:** Mock chỉ xác nhận các lời gọi `setAutoCommit/commit/rollback` đi qua interface, không kết nối database, không ghi dữ liệu và không chứng minh isolation/durability.
+**Answer:** The mock only verifies that `setAutoCommit/commit/rollback` calls pass through the interface; it does not connect to a database, write data, or prove isolation/durability.
 
-**Câu 10.** Nếu SQLException xảy ra khi commit và client mất response thì có retry ngay thao tác thanh toán không?
+**Question 10.** If a `SQLException` occurs on commit and the client loses the response, should a payment operation be retried immediately?
 
-**Đáp án:** Không nên retry mù quáng. Trạng thái commit có thể không rõ; phải có cơ chế idempotency, tra cứu trạng thái giao dịch và xử lý theo domain để tránh ghi hai lần.
+**Answer:** Do not retry blindly. Commit status may be unknown; idempotency mechanisms, transaction status lookups, and domain-specific handling are required to prevent double writes.
 
-### Bài tập áp dụng
+### Hands-on Exercises
 
-1. **SPI failure:** bỏ file `META-INF/services/java.sql.Driver` khỏi `out` rồi chạy lại `DriverContractsDemo`, xác nhận lỗi. Sau đó khôi phục và chạy PASS.
-2. **Registration contract:** bỏ static initializer của `TrainingDriver`, giữ service file; quan sát vì sao `DriverManager.getDriver` không thấy driver khi class không tự register.
-3. **URL handling:** thêm URL `jdbc:training:readonly`, định nghĩa rõ `acceptsURL`/`connect` và thêm test.
-4. **Wrapper:** thử `c.unwrap(Runnable.class)` và xác nhận SQLException vì interface không được hỗ trợ.
-5. **isValid:** test timeout âm, sau khi đóng, và so sánh với `isClosed`. Giải thích sự khác biệt với database thật.
-6. **DataSource:** cấu hình một driver thật/DB test nhỏ từ vendor để chạy `CustomerQueries`, tạo bảng `customers` phù hợp và xác nhận query, update count.
-7. **SQLXML/national text:** với DB có type phù hợp, mở rộng integration tests cho `Jdbc40Types` và kiểm tra `SQLFeatureNotSupportedException`.
-8. **Transaction:** viết hai updates trong cùng connection, bắt lỗi giữa chừng và chứng minh rollback dùng DB thật; không chỉ dùng fake.
-9. **Pooling:** cấu hình một DataSource có pool, kiểm tra rằng `close` trả connection để tái sử dụng, không giữ lại logical connection đã đóng.
-10. **Phiên bản:** lấy API package summary Java 26, phân loại 15 phương thức vào JDBC4.0, 4.1, 4.2, 4.3+ và các API cũ hơn.
+1. **SPI failure:** remove `META-INF/services/java.sql.Driver` from `out` and re-run `DriverContractsDemo`, observing the error. Then restore it and confirm PASS.
+2. **Registration contract:** remove `TrainingDriver`'s static initializer while keeping the service file; observe why `DriverManager.getDriver` does not see the driver when the class fails to register itself.
+3. **URL handling:** add a URL `jdbc:training:readonly`, clearly define `acceptsURL`/`connect`, and add a test.
+4. **Wrapper:** try `c.unwrap(Runnable.class)` and verify `SQLException` because the interface is not supported.
+5. **isValid:** test negative timeout, after closing, and compare with `isClosed`. Explain the difference from a real database.
+6. **DataSource:** configure a real vendor driver/small test DB to run `CustomerQueries`, create an appropriate `customers` table, and verify query and update counts.
+7. **SQLXML/national text:** with a DB having compatible types, expand integration tests for `Jdbc40Types` and check `SQLFeatureNotSupportedException`.
+8. **Transaction:** write two updates on the same connection, trigger an error midway, and prove rollback using a real DB; do not use only the fake.
+9. **Pooling:** configure a pooled DataSource and verify `close` returns the connection for reuse rather than retaining a closed logical connection.
+10. **Versions:** take the Java 26 API package summary and classify 15 methods into JDBC 4.0, 4.1, 4.2, 4.3+, and older APIs.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Official References Still Applicable
 
-- [Oracle Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): **bảng lịch sử JDBC 4.0–4.5**, giới hạn phiên bản và các thành phần lõi.
-- [Oracle Java SE 26 — DriverManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DriverManager.html): service provider discovery, `getConnection`, `registerDriver` và class loader.
+- [Oracle Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): **JDBC 4.0–4.5 history table**, version boundaries, and core components.
+- [Oracle Java SE 26 — DriverManager](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DriverManager.html): service provider discovery, `getConnection`, `registerDriver`, and class loaders.
 - [Oracle Java SE 26 — Driver](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Driver.html): `connect`, `acceptsURL`, driver registration.
-- [Oracle Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `isValid`, transaction, `createSQLXML`, lifecycle và metadata.
-- [Oracle Java SE 26 — Wrapper](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Wrapper.html): `isWrapperFor` và `unwrap`.
+- [Oracle Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `isValid`, transactions, `createSQLXML`, lifecycle, and metadata.
+- [Oracle Java SE 26 — Wrapper](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Wrapper.html): `isWrapperFor` and `unwrap`.
 - [Oracle Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding, `setNString`, `setSQLXML`.
-- [Oracle Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): cursor, getters, `getNString` và `getRowId`.
+- [Oracle Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): cursor, getters, `getNString`, and `getRowId`.
 - [Oracle Java SE 26 — SQLException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, next exception, error code, cause.
-- [Oracle Java SE 26 — SQLXML](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): SQL XML data type và lifecycle.
-- [Oracle Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): cách cấp connection được khuyến nghị, pooling/XA implementations.
+- [Oracle Java SE 26 — SQLXML](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): SQL XML data type and lifecycle.
+- [Oracle Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): recommended way to obtain connections, pooling/XA implementations.
 - [Oracle Java SE 26 — javax.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/package-summary.html): DataSource, pooling, transaction infrastructure.
-- [Oracle Java SE 17 — java.sql package summary](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/package-summary.html): đối chiếu API cho `--release 17`.
+- [Oracle Java SE 17 — java.sql package summary](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/package-summary.html): API cross-reference for `--release 17`.
 
-**Ghi nhớ:** JDBC 4.0 không phải “driver cũ cần được hồi sinh”: những hợp đồng nền tảng của nó **tiếp tục được driver hiện đại sử dụng**. Dùng service provider discovery và driver registration đúng, ưu tiên `DataSource`, bind dữ liệu bằng `PreparedStatement`, quản lý tài nguyên bằng try-with-resources của JDBC 4.1+, kiểm tra `isValid` và feature support đúng mức, xử lý SQLException/transactions an toàn, và test database thật cho hành vi vượt ngoài mock.
+**Remember:** JDBC 4.0 is not "an old driver to be revived": its foundational contracts **continue to be used by modern drivers**. Use service provider discovery and driver registration properly, prefer `DataSource`, bind data with `PreparedStatement`, manage resources with JDBC 4.1+ try-with-resources, verify `isValid` and feature support appropriately, handle `SQLException`/transactions safely, and test against a real database for behavior beyond mocks.

@@ -1,14 +1,14 @@
-# Text block và biểu diễn chuỗi nhiều dòng trong Java 15+
+# Text Blocks and Multi-Line String Representation in Java 15+
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể đọc và viết text block (khối văn bản) để biểu diễn chuỗi nhiều dòng trong Java; dự đoán chính xác ký tự xuống dòng, khoảng trắng và dấu nháy được lưu vào `String`; lựa chọn giữa text block, string literal thông thường và cách tạo chuỗi động; đồng thời tránh các lỗi thường gặp khi nhúng JSON, SQL, HTML hoặc dữ liệu kiểm thử.
+After this lesson, you will be able to read and write text blocks to represent multi-line strings in Java; accurately predict the newline characters, whitespace, and quotation marks stored in a `String`; choose between text blocks, traditional string literals, and dynamic string construction; and avoid common pitfalls when embedding JSON, SQL, HTML, or test data.
 
-**Phạm vi phiên bản:** Text block là cú pháp Java chính thức từ **Java 15 (JEP 378)** và vẫn được hỗ trợ trong các phiên bản Java hiện đại. Đây là một cách viết giá trị `java.lang.String`, không phải kiểu dữ liệu mới, không phải raw string và không tự động nội suy biến.
+**Version scope:** Text blocks have been an official Java syntax since **Java 15 (JEP 378)** and continue to be supported in modern Java versions. A text block is a way to write a `java.lang.String` value—it is not a new data type, not a raw string, and does not perform automatic variable interpolation.
 
-## 1. Text block giải quyết vấn đề gì?
+## 1. What Problem Do Text Blocks Solve?
 
-Với dấu nháy kép thông thường (`"..."`), một chuỗi trải qua nhiều dòng phải biểu diễn dấu xuống dòng bằng `\n` và thường phải escape `"` nằm bên trong. Ví dụ sau đặt trong một phương thức:
+With traditional double quotes (`"..."`), a string spanning multiple lines must represent line breaks with `\n` and often must escape embedded `"` characters. Consider the following example inside a method:
 
 ```java
 String traditional = "{\n" +
@@ -24,9 +24,9 @@ String textBlock = """
 System.out.println(traditional.equals(textBlock)); // true
 ```
 
-Cả hai tạo ra **cùng một `String`**: `"{\n  \"name\": \"Lan\"\n}\n"`. Text block giúp giữ cấu trúc nhiều dòng ngay trong mã nguồn, đặc biệt hữu ích cho JSON, HTML, SQL, XML, thông báo dài và dữ liệu mẫu. Nó chỉ thay đổi cách *biểu diễn* chuỗi trong source code; các thao tác như `length()`, `equals()`, `contains()` hay truyền vào phương thức đều hoạt động như với `String` thông thường.
+Both produce the **exact same `String`**: `"{\n  \"name\": \"Lan\"\n}\n"`. Text blocks preserve multi-line structure directly in source code, which is especially useful for JSON, HTML, SQL, XML, long messages, and sample data. They only change how a string is *represented* in source code; operations such as `length()`, `equals()`, `contains()`, or passing the value to a method work just like with a traditional `String`.
 
-## 2. Cú pháp mở và đóng text block
+## 2. Opening and Closing Text Block Delimiters
 
 ```java
 String greeting = """
@@ -35,15 +35,15 @@ String greeting = """
         """;
 ```
 
-Một text block có ba thành phần:
+A text block has three parts:
 
-1. **Dấu mở** `"""`, theo sau chỉ bởi khoảng trắng ngang tùy chọn rồi **bắt buộc xuống dòng**. Vì vậy `String s = """hello""";` là cú pháp sai.
-2. **Nội dung** từ dòng kế tiếp, có thể gồm nhiều dòng và dấu `"` thông thường mà không cần `\"`.
-3. **Dấu đóng** `"""`. Vị trí của nó ảnh hưởng đến khoảng trắng đầu dòng và dấu xuống dòng cuối.
+1. **Opening delimiter** `"""`, followed only by optional horizontal whitespace and then a **mandatory line terminator**. Therefore, `String s = """hello""";` is a syntax error.
+2. **Content** starting on the next line, which may span multiple lines and include ordinary `"` characters without `\"`.
+3. **Closing delimiter** `"""`. Its position affects leading indentation and whether there is a trailing newline.
 
-Dấu xuống dòng ngay sau dấu mở chỉ kết thúc dòng cú pháp, **không tạo thêm một dòng trống ở đầu giá trị**. Ở ví dụ trên, chuỗi thực tế là `"Xin chào,\nChào mừng đến với Java!\n"`: có đúng một `\n` giữa hai dòng và một `\n` sau dấu chấm than.
+The line terminator immediately after the opening delimiter only ends the opening line syntactically; **it does not add a leading blank line to the value**. In the example above, the actual string is `"Xin chào,\nChào mừng đến với Java!\n"`: there is exactly one `\n` between the two lines and one `\n` after the exclamation mark.
 
-Một text block cũng có thể chứa chuỗi rỗng:
+A text block can also represent an empty string:
 
 ```java
 String empty = """
@@ -51,19 +51,19 @@ String empty = """
 System.out.println(empty.isEmpty()); // true
 ```
 
-Với chuỗi chỉ có một dòng ngắn, `String name = "Lan";` thường dễ đọc hơn text block.
+For a short single-line string, `String name = "Lan";` is usually easier to read than a text block.
 
-## 3. Ba bước Java xử lý nội dung text block
+## 3. Three Steps Java Uses to Process Text Block Content
 
-Khi biên dịch, Java xác định giá trị text block về cơ bản theo thứ tự:
+At compile time, Java determines the value of a text block in the following order:
 
-1. **Chuẩn hóa dấu kết thúc dòng** trong nội dung nguồn (`CRLF` hay `CR` thành `LF`, tức `\n`). Vì vậy giá trị text block không tự đổi thành `\r\n` khi chạy trên Windows.
-2. **Loại khoảng trắng thụt lề phụ (incidental indentation) và khoảng trắng thừa cuối dòng**. Java xét lề chung của những dòng nội dung không rỗng và vị trí dấu đóng để tách lề dùng định dạng source khỏi lề cần giữ trong dữ liệu.
-3. **Xử lý escape sequence** như `\n`, `\t`, `\\`, `\s` và ký tự nối dòng `\`. Escape được xử lý sau bước tước khoảng trắng, vì thế có thể dùng nó để cố ý giữ khoảng trắng cuối dòng.
+1. **Normalize line terminators** in the source content (`CRLF` or `CR` becomes `LF`, i.e., `\n`). Consequently, a text block's value does not automatically turn into `\r\n` when running on Windows.
+2. **Strip incidental indentation and trailing whitespace**. Java examines the common indentation of non-blank content lines and the position of the closing delimiter to separate source-formatting indentation from indentation meant to remain in the data.
+3. **Process escape sequences** such as `\n`, `\t`, `\\`, `\s`, and the line continuation backslash `\`. Escapes are processed after whitespace stripping, so they can be used to intentionally preserve trailing spaces.
 
-Thứ tự này quan trọng: một dấu cách thường ở cuối dòng có thể bị loại bỏ, còn `\s` được biến thành dấu cách ở bước cuối nên được giữ lại.
+This order matters: an ordinary space at the end of a line may be stripped, whereas `\s` is translated into a space in the final step and is preserved.
 
-### 3.1. Lề chung không trở thành nội dung chuỗi
+### 3.1. Common Indentation Does Not Become Part of the String
 
 ```java
 String tree = """
@@ -75,7 +75,7 @@ String tree = """
 System.out.println(tree.equals("root\n  child\n    leaf\n")); // true
 ```
 
-Kết quả lưu trong `tree` là:
+The result stored in `tree` is:
 
 ```text
 root
@@ -83,13 +83,13 @@ root
     leaf
 ```
 
-Dòng `root` không có khoảng trắng đầu; `child` giữ hai khoảng trắng và `leaf` giữ bốn khoảng trắng theo cấp phân cấp. Các khoảng trắng dùng để canh mã Java bên trái được loại bỏ.
+The `root` line has no leading spaces; `child` preserves two spaces and `leaf` preserves four spaces according to the hierarchy. The spaces used on the left to align the Java source code are removed.
 
-**Lưu ý về dấu đóng:** Lề của dòng chứa `"""` cũng ảnh hưởng đến lượng khoảng trắng bị loại. Thông thường hãy đặt dấu đóng cùng mức lề với các dòng nội dung ít thụt lề nhất. Nếu cố ý đưa dấu đóng sang trái, phần lề đầu các dòng có thể trở thành dữ liệu. Tránh trộn tab và space trong lề của cùng text block vì chiều rộng hiển thị của tab có thể gây nhầm lẫn.
+**Note on the closing delimiter:** The indentation of the line containing `"""` also affects how much whitespace is stripped. Typically, align the closing delimiter with the least-indented content lines. If you intentionally move the closing delimiter to the left, part of the leading indentation of content lines can become part of the string data. Avoid mixing tabs and spaces in the indentation of the same text block because tab display widths can be misleading.
 
-### 3.2. Có hay không có `\n` ở cuối chuỗi?
+### 3.2. With or Without a Trailing `\n`?
 
-**Có dấu xuống dòng cuối** khi dấu đóng đứng riêng ở dòng sau nội dung:
+**Has a trailing newline** when the closing delimiter is on its own line after the content:
 
 ```java
 String withFinalNewline = """
@@ -100,7 +100,7 @@ String withFinalNewline = """
 System.out.println(withFinalNewline.equals("first\nsecond\n")); // true
 ```
 
-**Không có dấu xuống dòng cuối** nếu dấu đóng đứng ngay sau ký tự cuối:
+**No trailing newline** if the closing delimiter immediately follows the last character:
 
 ```java
 String withoutFinalNewline = """
@@ -110,7 +110,7 @@ String withoutFinalNewline = """
 System.out.println(withoutFinalNewline.equals("first\nsecond")); // true
 ```
 
-Cách khác, giữ dấu đóng trên một dòng riêng và dùng **backslash cuối dòng** để bỏ `\n` đó:
+Alternatively, keep the closing delimiter on its own line and use a **trailing backslash** to suppress that `\n`:
 
 ```java
 String alsoWithoutFinalNewline = """
@@ -121,11 +121,11 @@ String alsoWithoutFinalNewline = """
 System.out.println(alsoWithoutFinalNewline.equals("first\nsecond")); // true
 ```
 
-Dấu `\` phải là ký tự cuối của dòng nội dung; không đặt ký tự khác phía sau nó. Khác biệt một `\n` có thể làm kiểm thử `equals()` thất bại hoặc khiến định dạng tệp, request body hay snapshot bị lệch.
+The `\` must be the last character on the content line; do not place any other character after it. A single `\n` difference can cause `equals()` tests to fail or distort file formats, request bodies, or snapshots.
 
-### 3.3. Nối dòng nguồn nhưng không chèn dấu xuống dòng
+### 3.3. Splitting Source Lines Without Inserting a Newline
 
-Ký tự `\` ngay trước dấu xuống dòng cho phép chia một dòng dài trong mã nguồn mà vẫn tạo **một dòng văn bản**:
+A `\` immediately before a line terminator allows splitting a long line in source code while still producing **a single line of text**:
 
 ```java
 String sentence = """
@@ -136,11 +136,11 @@ String sentence = """
 System.out.println(sentence.equals("Học Java từ ví dụ thực tế.")); // true
 ```
 
-Các dấu cách giữa hai cụm từ ở kết quả trên đến từ dấu cách trước `\` ở dòng thứ nhất. Khi không cần nối dòng đặc biệt, hãy để các dòng xuất hiện tự nhiên.
+The space between the two phrases in the result above comes from the space before `\` on the first line. When special line joining is not needed, let lines appear naturally.
 
-### 3.4. Giữ khoảng trắng ở cuối dòng bằng `\s`
+### 3.4. Preserving Trailing Whitespace with `\s`
 
-Khoảng trắng gõ trực tiếp ở cuối dòng text block thường bị loại. Nếu một định dạng thật sự cần dấu cách cuối dòng, dùng escape `\s`, biểu diễn đúng một dấu cách:
+Whitespace typed directly at the end of a text block line is normally stripped. If a format genuinely requires a trailing space, use the `\s` escape, which represents a single space:
 
 ```java
 String padded = """
@@ -151,18 +151,18 @@ String padded = """
 System.out.println(padded.equals("X \nY \n")); // true
 ```
 
-Trong các trường hợp cần nhiều dấu cách, có thể viết nhiều `\s` hoặc dùng escape dấu cách dạng octal `\040`. Không dùng `\u0020` để thay thế cho trường hợp này: Unicode escape của Java được xử lý quá sớm để bảo vệ khoảng trắng cuối dòng.
+In cases where multiple spaces are needed, you can write multiple `\s` escapes or use the octal space escape `\040`. Do not use `\u0020` as a substitute here: Java Unicode escapes are processed too early to protect trailing whitespace.
 
-## 4. Dấu nháy kép, backslash và các escape còn hiệu lực
+## 4. Double Quotes, Backslashes, and Active Escapes
 
-Text block giúp giảm escape, nhưng **không phải raw string**:
+Text blocks reduce the need for escaping, but they are **not raw strings**:
 
-- Các dấu `"` đơn hoặc đôi nằm trong nội dung thường có thể viết trực tiếp, rất tiện cho HTML/JSON.
-- Nếu muốn thể hiện ba dấu nháy kép liên tiếp mà không kết thúc text block, hãy escape ít nhất một dấu nháy trong chuỗi ba dấu đó; viết `\"\"\"` là một cách tường minh.
-- Các escape Java vẫn hoạt động: `\n` (LF), `\r` (CR), `\t` (tab), `\\` (backslash), `\"` (dấu nháy kép), `\s` (dấu cách) và `\` trước line terminator (bỏ xuống dòng).
-- Khi cần ký tự backslash thực sự, phải escape thành `\\`. Ví dụ nguồn Java `"C:\\temp\\logs"` và text block chứa `C:\\temp\\logs` đều tạo các ký tự backslash, nhưng text block thường không phải lựa chọn tốt cho một đường dẫn ngắn.
+- Single `"` or pairs `""` in content can usually be written directly, which is very convenient for HTML/JSON.
+- To represent three consecutive double quotes without ending the text block, escape at least one quote in that sequence; writing `\"\"\"` is an explicit way.
+- Standard Java escapes still work: `\n` (LF), `\r` (CR), `\t` (tab), `\\` (backslash), `\"` (double quote), `\s` (space), and `\` before a line terminator (line continuation).
+- When a literal backslash character is needed, it must be escaped as `\\`. For example, the Java string literal `"C:\\temp\\logs"` and a text block containing `C:\\temp\\logs` both produce literal backslashes, though a text block is usually not the best choice for a short file path.
 
-Ví dụ nhúng dấu nháy mà không cần escape phần HTML:
+Example embedding quotes without escaping HTML attributes:
 
 ```java
 String html = """
@@ -170,7 +170,7 @@ String html = """
         """;
 ```
 
-Ví dụ thực sự cần ba dấu nháy kép trong nội dung:
+Example when three consecutive double quotes are genuinely needed in the content:
 
 ```java
 String threeQuotes = """
@@ -180,11 +180,11 @@ String threeQuotes = """
 System.out.println(threeQuotes.endsWith("\"\"\"\n")); // true
 ```
 
-Phải phân biệt hai thứ: dấu `"` của nội dung thông thường với bộ ba `"""` có thể bị hiểu thành dấu đóng.
+Be sure to distinguish between ordinary `"` characters in content and the `"""` sequence that can be interpreted as the closing delimiter.
 
-## 5. Ứng dụng thực tế
+## 5. Practical Applications
 
-### 5.1. Nhúng JSON hoặc HTML có cấu trúc
+### 5.1. Embedding Structured JSON or HTML
 
 ```java
 String json = """
@@ -197,9 +197,9 @@ String json = """
         """;
 ```
 
-Các dấu nháy kép JSON dễ đọc hơn nhiều so với cách nối literal bằng `+`. Nội dung vẫn là `String`, chưa được parse hay xác thực là JSON. Nếu JSON chứa **dữ liệu động hoặc không đáng tin**, hãy dùng thư viện JSON để serialize và escape đúng dữ liệu, thay vì tự ghép giá trị vào dấu nháy.
+JSON double quotes are much more readable than concatenating literals with `+`. The content is still a plain `String`; it is neither parsed nor validated as JSON. If the JSON contains **dynamic or untrusted data**, use a JSON library to serialize and properly escape the data rather than manually interpolating values inside quotes.
 
-### 5.2. Viết câu lệnh SQL nhiều dòng
+### 5.2. Writing Multi-Line SQL Statements
 
 ```java
 String sql = """
@@ -210,9 +210,9 @@ String sql = """
         """;
 ```
 
-Cách trình bày giữ nguyên bố cục truy vấn. Khi truyền giá trị người dùng vào SQL, hãy dùng `PreparedStatement` và bind tham số cho dấu `?`. Text block chỉ cải thiện khả năng đọc mã; bản thân nó **không** ngăn SQL injection.
+This formatting preserves the query layout. When passing user values into SQL, use `PreparedStatement` and bind parameters to the `?` placeholders. Text blocks only improve code readability; by themselves, they **do not** prevent SQL injection.
 
-### 5.3. Tạo thông báo có chỗ điền dữ liệu
+### 5.3. Creating Messages with Placeholders
 
 ```java
 String message = """
@@ -224,15 +224,15 @@ System.out.println(message.equals(
         "Xin chào, Lan!\nBạn có 3 thông báo mới.")); // true
 ```
 
-`String.formatted(...)` là phương pháp thay chỗ dành sẵn theo quy tắc định dạng, khác với nội suy biến tự động. Kiểm soát dữ liệu đầu vào khi tạo JSON, HTML, SQL hoặc văn bản thuộc định dạng đặc biệt vì `formatted` không tự escape theo từng định dạng.
+`String.formatted(...)` substitutes placeholders according to format specifiers, which is different from automatic variable interpolation. Control input data when generating JSON, HTML, SQL, or text in a structured format because `formatted` does not escape values for target formats.
 
-### 5.4. Khi nội dung cần tạo từ nhiều dòng động
+### 5.4. When Content Must Be Built from Dynamic Lines
 
-Nếu các dòng đến từ danh sách, file hoặc kết quả tính toán lúc chạy, hãy dùng API thích hợp như `String.join("\n", lines)` hoặc `StringBuilder`. Text block phù hợp nhất khi **bố cục phần lớn đã biết tại thời điểm viết mã nguồn**.
+If lines come from a list, file, or runtime computation, use an appropriate API such as `String.join("\n", lines)` or `StringBuilder`. Text blocks are best suited when **the layout is largely known at the time of writing source code**.
 
-## 6. Ví dụ hoàn chỉnh có thể biên dịch/chạy
+## 6. Complete Compilable and Runnable Example
 
-Lưu mã sau thành tệp `TextBlockDemo.java` (UTF-8). Chương trình kiểm tra các khác biệt dễ bị nhầm thay vì phụ thuộc vào cách terminal hiển thị khoảng trắng.
+Save the following code as `TextBlockDemo.java` (UTF-8). The program checks easily confused differences directly instead of relying on how a terminal displays whitespace.
 
 ```java
 public class TextBlockDemo {
@@ -268,14 +268,14 @@ public class TextBlockDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 15 trở lên (ví dụ JDK 17, 21 hoặc mới hơn):
+Compile and run with JDK 15 or later (for example JDK 17, 21, or newer):
 
 ```bash
 javac -encoding UTF-8 TextBlockDemo.java
 java TextBlockDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 same=true
@@ -285,46 +285,46 @@ trailingSpace=true
 greeting=Hello, Lan!
 ```
 
-Ý nghĩa kiểm thử: `same=true` chứng tỏ text block và literal có thể tạo cùng giá trị; `endsNL=true` thể hiện dấu xuống dòng cuối khi dấu đóng đứng riêng; `noFinalNL=true` xác nhận `\` bỏ dấu xuống dòng cuối; `trailingSpace=true` xác nhận `\s` giữ một dấu cách. Không cần bật preview flag vì text block đã là tính năng chính thức từ Java 15.
+What these checks confirm: `same=true` proves a text block and a traditional literal can produce the exact same value; `endsNL=true` demonstrates the trailing newline when the closing delimiter is on its own line; `noFinalNL=true` confirms `\` suppresses the trailing newline; and `trailingSpace=true` confirms `\s` preserves a space. No preview flag is needed because text blocks have been a standard feature since Java 15.
 
-## 7. Lỗi thường gặp và cách kiểm tra
+## 7. Common Pitfalls and How to Check
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| `String s = """abc""";` báo lỗi cú pháp | Sau dấu mở `"""` phải có line terminator | Đưa nội dung xuống dòng sau dấu mở hoặc dùng literal `"abc"` |
-| So sánh nội dung khác dù nhìn giống nhau | Có hoặc thiếu `\n` ở cuối | Kiểm tra `endsWith("\n")` hoặc `equals(...)`; chọn vị trí dấu đóng/`\` có chủ đích |
-| Chuỗi có quá nhiều/thiếu khoảng trắng đầu dòng | Lề chung và lề dấu đóng được tính vào phép loại khoảng trắng | Căn dấu đóng theo lề nội dung, dùng space nhất quán; kiểm tra giá trị thật |
-| Dấu cách cuối dòng bị mất | Java loại trailing whitespace của text block | Dùng `\s` hoặc `\040` khi đúng là cần giữ |
-| Đường dẫn chứa `\t` hoặc `\n` không như mong đợi | Text block vẫn xử lý escape | Escape backslash thành `\\` hoặc dùng literal thích hợp |
-| Muốn nhúng ba dấu `"` liên tiếp | Bộ ba `"""` có thể đóng text block | Escape ít nhất một dấu nháy trong chuỗi đó |
-| Nội dung JSON/SQL động bị lỗi hoặc không an toàn | Text block không tự serialize/escape/bind | Dùng thư viện JSON hoặc `PreparedStatement` phù hợp |
-| Kết quả không phù hợp khi di chuyển giữa hệ điều hành | Text block chuẩn hóa newline thành `\n` | Xác định định dạng đầu ra cần LF hay CRLF; nếu thật sự cần, chuyển đổi tại ranh giới xuất dữ liệu |
+| `String s = """abc""";` reports a syntax error | Opening `"""` must be followed by a line terminator | Move content to a new line after the opening delimiter or use literal `"abc"` |
+| Content comparison differs despite looking identical | Trailing `\n` is present or missing | Check `endsWith("\n")` or `equals(...)`; choose closing delimiter/`\` placement intentionally |
+| String has too much or too little leading whitespace | Common indentation and closing delimiter indentation affect stripping | Align the closing delimiter with content indentation, use spaces consistently; verify the actual value |
+| Trailing space on a line disappears | Java strips trailing whitespace in text blocks | Use `\s` or `\040` when preserving trailing space is genuinely needed |
+| Path contains unexpected `\t` or `\n` | Text blocks still process escapes | Escape backslashes as `\\` or use an appropriate literal |
+| Need to embed three consecutive `"` characters | The `"""` sequence would close the text block | Escape at least one quote in that sequence |
+| Dynamic JSON/SQL content is malformed or unsafe | Text blocks do not automatically serialize/escape/bind | Use an appropriate JSON library or `PreparedStatement` |
+| Output mismatches across operating systems | Text blocks normalize newlines to `\n` | Determine whether output requires LF or CRLF; if needed, convert at the output boundary |
 
-Khi muốn phát hiện lề không nhất quán hoặc trailing space bị tước ngoài ý muốn, có thể biên dịch với cảnh báo của `javac`:
+To detect inconsistent indentation or unintended stripping of trailing spaces, you can compile with `javac` warnings enabled:
 
 ```bash
 javac -Xlint:text-blocks -encoding UTF-8 TextBlockDemo.java
 ```
 
-**Mẹo tự kiểm tra:** Đối với dữ liệu mà byte/ký tự có ý nghĩa (snapshot, chuỗi ký, payload, file xuất), hãy so sánh `equals` với giá trị kỳ vọng hoặc viết unit test; chỉ `println` có thể che dấu space cuối dòng. Khi tạo dữ liệu xuất ra file, xác định yêu cầu newline rõ ràng thay vì dựa vào hình thức trong trình soạn thảo.
+**Verification tip:** For data where exact bytes or characters matter (snapshots, signed strings, payloads, exported files), compare with `equals` against an expected value or write a unit test; `println` alone can hide trailing spaces. When generating file output, specify newline requirements explicitly rather than relying on editor appearance.
 
-## 8. Chọn cách biểu diễn chuỗi phù hợp
+## 8. Choosing the Right String Representation
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| Chuỗi ngắn, một dòng | Literal `"..."` |
-| Nội dung cố định nhiều dòng, có JSON/HTML/SQL dễ đọc | Text block `""" ... """` |
-| Nhiều dòng phát sinh động từ danh sách | `String.join`, `StringBuilder` hoặc API chuyên biệt |
-| Chèn một số chỗ dành sẵn vào mẫu văn bản đơn giản | Text block kết hợp `.formatted(...)`; kiểm soát quy tắc escape |
-| Tạo JSON/SQL có dữ liệu từ bên ngoài | JSON serializer hoặc truy vấn tham số hóa; text block chỉ giữ vai trò trình bày mẫu |
+| Short, single-line string | String literal `"..."` |
+| Static multi-line content with readable JSON/HTML/SQL | Text block `""" ... """` |
+| Multiple lines generated dynamically from a list | `String.join`, `StringBuilder`, or a dedicated API |
+| Substituting a few placeholders into a simple text template | Text block combined with `.formatted(...)`; manage escaping rules carefully |
+| Generating JSON/SQL with external data | JSON serializer or parameterized queries; use text blocks only for static templates |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Text block = một cách khai báo `String` nhiều dòng đã ổn định từ Java 15.** Hãy luôn tự hỏi: chuỗi có `\n` ở cuối hay không, phần lề nào được giữ, có escape nào được diễn giải và nội dung động có cần API xử lý riêng không. Trả lời đúng bốn câu hỏi đó sẽ giúp sử dụng text block nhất quán trong mã Java hiện đại.
+**A text block is a way to declare a multi-line `String` that has been stable since Java 15.** Always ask yourself: does the string have a trailing `\n`, what indentation is preserved, which escapes are interpreted, and does dynamic content require a dedicated API? Answering those four questions accurately will help you use text blocks consistently in modern Java code.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378)
 - [Oracle — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/25/text-blocks/index.html)
-- [Oracle — Text Blocks trong Java](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html)
+- [Oracle — Text Blocks in Java](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html)
 - [Java Language Specification — Text Blocks, §3.10.6](https://docs.oracle.com/javase/specs/jls/se26/html/jls-3.html#jls-3.10.6)

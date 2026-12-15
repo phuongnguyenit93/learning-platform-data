@@ -1,16 +1,16 @@
-# Try, catch, finally và multi-catch
+# Try, Catch, Finally, and Multi-Catch
 
-Trong ứng dụng Java, không phải mọi thao tác đều thành công: một chuỗi đầu vào có thể không chuyển được thành số, tệp có thể không tồn tại, quyền truy cập bị từ chối, kết nối mạng có thể gián đoạn. **Exception** cho phép một phần mã thông báo sự cố và chuyển quyền điều khiển tới nơi có khả năng xử lý, thay vì trộn lẫn kết quả hợp lệ với những mã lỗi không rõ nghĩa.
+In a Java application, not every operation succeeds: an input string may fail to parse as a number, a file may not exist, access may be denied, or a network connection may drop. **Exceptions** allow a piece of code to signal a problem and transfer control to a place capable of handling it, instead of mixing valid results with ambiguous error codes.
 
-Bài này thuộc chương **Ngoại lệ và vòng đời tài nguyên** của module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Trọng tâm là cú pháp, luồng thực thi và cách thiết kế với `try`, `catch`, `finally`, **multi-catch** trong Java SE 27. Với tài nguyên cần giải phóng, bài cũng làm rõ vì sao nên dùng `try-with-resources` thay vì mặc định đóng tài nguyên thủ công trong `finally`.
+This lesson belongs to the **Exceptions and Resource Lifecycle** chapter of the **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge** module. The focus is on syntax, execution flow, and design with `try`, `catch`, `finally`, and **multi-catch** in Java SE 27. For resources that must be released, the lesson also explains why `try-with-resources` should be used instead of defaulting to manual resource closing inside `finally`.
 
-Các cú pháp được giới thiệu đều đang được hỗ trợ trong Java 27, không cần bật preview. Ví dụ tách bạch giữa **quy tắc của ngôn ngữ** và **quy ước thiết kế ứng dụng**; không phải mọi exception đều nên bị bắt hoặc chuyển thành giá trị mặc định.
+All syntax introduced here is supported in Java 27 without enabling preview features. Examples distinguish between **language rules** and **application design conventions**; not every exception should be caught or turned into a default value.
 
-## 1. Nắm ngữ cảnh: exception là gì?
+## 1. Setting the Context: What Is an Exception?
 
-Một exception là đối tượng thuộc `Throwable` hoặc một subclass của nó. Khi một thao tác ném exception, luồng thực thi thông thường bị gián đoạn và Java tìm handler phù hợp, bắt đầu từ các `catch` liên quan.
+An exception is an object of `Throwable` or one of its subclasses. When an operation throws an exception, normal execution is interrupted and Java searches for a matching handler, starting from the relevant `catch` clauses.
 
-Hệ phân cấp thường gặp:
+Common hierarchy:
 
 ```text
 Throwable
@@ -27,18 +27,18 @@ Throwable
         └── ArithmeticException
 ```
 
-| Nhóm | Ví dụ | Quy tắc khi biên dịch |
+| Group | Examples | Compile-time rule |
 | --- | --- | --- |
-| **Checked exception** | `IOException`, `SQLException` | Mã gây ra exception phải xử lý hoặc khai báo theo quy tắc exception checking của Java |
-| **Unchecked exception (runtime)** | `NumberFormatException`, `IllegalArgumentException` | Không bị buộc phải `catch` hay khai báo `throws` |
-| **Error** | `OutOfMemoryError`, `LinkageError` | Unchecked; ứng dụng thông thường không nên cố nuốt hoặc phục hồi từ phần lớn trường hợp này |
+| **Checked exception** | `IOException`, `SQLException` | Code that can throw the exception must handle or declare it according to Java's exception-checking rules |
+| **Unchecked exception (runtime)** | `NumberFormatException`, `IllegalArgumentException` | Not required to `catch` or declare `throws` |
+| **Error** | `OutOfMemoryError`, `LinkageError` | Unchecked; ordinary applications should not try to swallow or recover from most of these cases |
 
-Lưu ý, `Exception` bao gồm cả checked exceptions lẫn `RuntimeException`; còn `Error` là nhánh khác trực tiếp dưới `Throwable`. `catch (Exception e)` sẽ bắt những subtype tương thích của `Exception`, nhưng không bắt `Error`.
+Note that `Exception` includes both checked exceptions and `RuntimeException`, whereas `Error` is a separate branch directly under `Throwable`. `catch (Exception e)` catches compatible subtypes of `Exception`, but does not catch `Error`.
 
-### 1.1. `throw` khác `throws`
+### 1.1. `throw` vs. `throws`
 
-- `throw` là **câu lệnh** thực sự ném một đối tượng exception.
-- `throws` là một phần của **khai báo method/constructor**, mô tả các checked exceptions có thể được truyền tới mã gọi.
+- `throw` is a **statement** that actually throws an exception object.
+- `throws` is part of a **method/constructor declaration**, describing the checked exceptions that may be propagated to calling code.
 
 ```java
 import java.io.IOException;
@@ -51,27 +51,27 @@ static String requireCode(String code) throws IOException {
 }
 ```
 
-Đây chỉ là ví dụ cú pháp; với dữ liệu đầu vào không hợp lệ trong một API thông thường, `IllegalArgumentException` có thể phù hợp hơn `IOException`. Chọn kiểu exception dựa trên ý nghĩa sự cố, không dựa vào việc muốn thử `catch`.
+This is only a syntax example; for invalid input data in a typical API, `IllegalArgumentException` may be more appropriate than `IOException`. Choose the exception type based on the meaning of the failure, not just because you want to try `catch`.
 
-## 2. Cấu trúc `try`, `catch` và `finally`
+## 2. Structure of `try`, `catch`, and `finally`
 
-Một câu lệnh `try` thông thường có thể có một hoặc nhiều `catch`, một `finally`, hoặc cả hai:
+A standard `try` statement can have one or more `catch` clauses, one `finally` clause, or both:
 
 ```java
 try {
-    // Thực hiện công việc có thể gây exception
+    // Perform work that may cause an exception
 } catch (SpecificException ex) {
-    // Xử lý loại sự cố cụ thể
+    // Handle a specific kind of failure
 } catch (AnotherException ex) {
-    // Xử lý loại sự cố khác
+    // Handle another kind of failure
 } finally {
-    // Công việc cần chạy khi thoát khỏi cấu trúc try/catch
+    // Work that must run when exiting the try/catch construct
 }
 ```
 
-`SpecificException` và `AnotherException` trong ví dụ trên là tên minh họa; khi viết mã thực tế, thay bằng các exception class có thể bắt được.
+`SpecificException` and `AnotherException` in the snippet above are illustrative names; in real code, replace them with catchable exception classes.
 
-Các dạng hợp lệ với `try` thông thường:
+Valid forms of a standard `try`:
 
 ```java
 try {
@@ -99,19 +99,19 @@ try {
 }
 ```
 
-Các hàm `runTask`, `recover` và `recordCompletion` ở đây đại diện cho các hành động của ứng dụng. Với `try` **thông thường**, không được bỏ cả `catch` lẫn `finally`. Riêng `try-with-resources` có resource specification và được phép không có `catch`/`finally`.
+The methods `runTask`, `recover`, and `recordCompletion` here represent application actions. With a **standard** `try`, you cannot omit both `catch` and `finally`. By contrast, `try-with-resources` has a resource specification and is allowed to have neither `catch` nor `finally`.
 
-### 2.1. Nhiệm vụ của từng khối
+### 2.1. Role of Each Block
 
-- **`try`:** khoanh vùng những thao tác cần xử lý ngoại lệ và các lệnh phải thực hiện theo luồng bình thường.
-- **`catch`:** chỉ chạy nếu có exception phù hợp được ném trong phần được bảo vệ, và khối đó là handler đầu tiên phù hợp.
-- **`finally`:** chạy sau phần `try` và `catch` liên quan theo quy tắc hoàn tất câu lệnh, dù luồng rời khỏi vì `return`, `throw`, `break` hay `continue`.
+- **`try`:** scopes the operations that need exception handling and the statements to execute on the normal path.
+- **`catch`:** runs only if a matching exception is thrown inside the guarded section, and that block is the first matching handler.
+- **`finally`:** runs after the relevant `try` and `catch` sections according to statement completion rules, whether control exits via `return`, `throw`, `break`, or `continue`.
 
-Không có `catch` phù hợp thì exception tiếp tục được truyền ra ngoài sau khi `finally` liên quan hoàn thành. `finally` **không tự xử lý** exception: nó chỉ là nơi thực hiện công việc trong quá trình rời khối.
+If there is no matching `catch`, the exception continues propagating outward after the associated `finally` completes. `finally` **does not handle** the exception by itself: it is simply a place to run work while leaving the block.
 
-## 3. Luồng thực thi: khối nào chạy, khối nào bị bỏ qua?
+## 3. Execution Flow: Which Block Runs and Which Is Skipped?
 
-Xét đoạn mã:
+Consider this code:
 
 ```java
 static void process(String raw) {
@@ -126,7 +126,7 @@ static void process(String raw) {
 }
 ```
 
-Hai lần gọi:
+Two calls:
 
 ```java
 process("27");
@@ -138,20 +138,20 @@ process("abc");
 // Finished attempt
 ```
 
-Sơ đồ:
+Diagram:
 
 ```text
-                 Vào try
-                     |
-                     v
-             Có ném exception?
+                  Enter try
+                      |
+                      v
+             Exception thrown?
                 /         \
-             không        có
+              no          yes
                |           |
-               |       Tìm catch đầu tiên
-               |           | phù hợp
+               |     Find first matching
+               |           | catch
                |         /   \
-               |       có    không
+               |      yes    no
                |       |       |
                |     catch   Propagate
                |       |       |
@@ -161,71 +161,71 @@ Sơ đồ:
                     finally
                        |
                        v
-             Kết thúc / return / throw
+              Complete / return / throw
 ```
 
-Nếu exception xuất hiện giữa các câu lệnh trong `try`, những câu lệnh **sau vị trí ném** trong cùng đường thực thi sẽ không được chạy:
+If an exception occurs between statements inside `try`, statements **after the throw point** along the same execution path do not run:
 
 ```java
 try {
-    int n = Integer.parseInt("wrong"); // Ném NumberFormatException
-    System.out.println(n);             // Không chạy
+    int n = Integer.parseInt("wrong"); // Throws NumberFormatException
+    System.out.println(n);             // Does not run
 } catch (NumberFormatException ex) {
     System.out.println("Cannot parse");
 }
 ```
 
-Nếu chính khối `catch` ném một exception khác, các `catch` còn lại **của cùng câu lệnh `try`** không tự động bắt exception mới đó. Nó sẽ truyền tới handler ở cấp ngoài, sau khi `finally` của câu lệnh hiện tại được thực hiện theo quy tắc.
+If a `catch` block itself throws another exception, the remaining `catch` blocks **of the same `try` statement** do not automatically catch that new exception. It propagates to an outer handler after the current statement's `finally` executes according to the rules.
 
-## 4. `catch` được chọn theo kiểu thực tế và theo thứ tự
+## 4. `catch` Selection by Runtime Type and Order
 
-Java xét các `catch` theo thứ tự **từ trên xuống dưới** và chọn handler đầu tiên mà kiểu exception runtime tương thích với kiểu được khai báo.
+Java evaluates `catch` clauses **from top to bottom** and selects the first handler whose declared type is compatible with the runtime exception type.
 
 ```java
 static void parse(String input) {
     try {
         Integer.parseInt(input);
     } catch (NumberFormatException ex) {
-        System.out.println("Sai định dạng số");
+        System.out.println("Invalid number format");
     } catch (IllegalArgumentException ex) {
-        System.out.println("Đối số không hợp lệ khác");
+        System.out.println("Other invalid argument");
     }
 }
 ```
 
-`NumberFormatException` là subclass của `IllegalArgumentException`. Vì thế, handler cụ thể hơn cần đứng trước.
+`NumberFormatException` is a subclass of `IllegalArgumentException`. Therefore, the more specific handler must come first.
 
-### 4.1. Lỗi sắp xếp `catch` từ rộng đến hẹp
+### 4.1. Error: Ordering `catch` from Broad to Narrow
 
-Đoạn sau **không biên dịch**:
+The following snippet **does not compile**:
 
 ```java
 try {
     Integer.parseInt("oops");
 } catch (IllegalArgumentException ex) {
     System.out.println("Illegal argument");
-} catch (NumberFormatException ex) { // Lỗi biên dịch: đã bị catch ở trên
+} catch (NumberFormatException ex) { // Compile error: already caught above
     System.out.println("Number format");
 }
 ```
 
-Với `catch (IllegalArgumentException ex)` đứng trước, mọi `NumberFormatException` đã bị handler đó bắt. Handler `NumberFormatException` phía sau trở nên không thể đạt tới.
+With `catch (IllegalArgumentException ex)` first, every `NumberFormatException` is already caught by that handler. The subsequent `NumberFormatException` handler becomes unreachable.
 
-Vì vậy:
+Therefore:
 
-1. Xử lý subtype cụ thể trước khi xử lý superclass.
-2. Đặt handler cho lỗi có thể phục hồi một cách có ý nghĩa lên trước handler mang tính tổng quát.
-3. Không thêm `catch (Exception ex)` như một cách “bảo hiểm” mặc định nếu code không có chiến lược xử lý phù hợp.
+1. Handle specific subtypes before handling superclasses.
+2. Place handlers for meaningfully recoverable errors before general handlers.
+3. Do not add `catch (Exception ex)` as a default "safety net" if the code lacks an appropriate handling strategy.
 
-### 4.2. Lựa chọn handler theo hợp đồng
+### 4.2. Choosing Handlers According to Contract
 
-Một `catch` tốt thường thực hiện một trong các việc: chuyển sự cố sang kết quả nghiệp vụ đã quy định, thử lại ở nơi có đủ thông tin và giới hạn retry, bọc exception để chuyển qua ranh giới abstraction, hoặc ghi thông tin có ích rồi truyền lỗi cho tầng có trách nhiệm.
+A good `catch` typically does one of the following: converts the failure into a specified business outcome, retries where sufficient information and retry limits exist, wraps the exception to cross an abstraction boundary, or records useful information and propagates the error to the responsible layer.
 
-Ví dụ, thiếu một tệp cấu hình **tùy chọn** có thể dẫn đến dùng giá trị mặc định. Nhưng thiếu tệp cấu hình **bắt buộc** không nên bị biến thành “không có dữ liệu” vì làm vậy sẽ che giấu lỗi vận hành.
+For example, missing an **optional** configuration file may lead to using default values. However, missing a **required** configuration file should not be turned into "no data", because doing so hides an operational failure.
 
-## 5. Multi-catch: nhiều kiểu exception, một nhánh xử lý
+## 5. Multi-Catch: Multiple Exception Types, One Handling Branch
 
-Khi hai hoặc nhiều exception cần được xử lý **giống nhau**, Java cho phép khai báo một `catch` chứa các kiểu được ngăn cách bằng `|`:
+When two or more exceptions need **the same** handling, Java lets you declare a single `catch` containing types separated by `|`:
 
 ```java
 static int divide(String numerator, String denominator) {
@@ -235,18 +235,18 @@ static int divide(String numerator, String denominator) {
         return a / b;
     } catch (NumberFormatException | ArithmeticException ex) {
         System.out.println("Input or divisor invalid: " + ex.getMessage());
-        return 0; // Giá trị dự phòng chỉ phục vụ ví dụ
+        return 0; // Fallback value for illustration only
     }
 }
 ```
 
-`NumberFormatException` xuất hiện khi không phân tích được số nguyên; `ArithmeticException` xuất hiện khi chia số nguyên cho 0. Cả hai là unchecked exceptions, **không có quan hệ cha–con trực tiếp với nhau**, nên có thể đứng chung trong một multi-catch.
+`NumberFormatException` occurs when an integer cannot be parsed; `ArithmeticException` occurs on integer division by zero. Both are unchecked exceptions with **no direct parent–child relationship between them**, so they can appear together in a multi-catch.
 
-Trong ví dụ, `0` chỉ là **chính sách minh họa**, không phải khuyến nghị chung: nếu 0 cũng là kết quả hợp lệ, caller sẽ không biết phép chia thất bại. API thực tế nên chọn hợp đồng lỗi rõ ràng, chẳng hạn ném lại exception, trả kiểu kết quả phân biệt thành công/thất bại, hoặc xử lý tại ranh giới phù hợp.
+In this example, `0` is only an **illustrative policy**, not a general recommendation: if 0 is also a valid result, the caller will not know the division failed. A real API should choose a clear error contract, such as rethrowing the exception, returning a result type distinguishing success from failure, or handling it at an appropriate boundary.
 
-### 5.1. Tránh lặp logic ở nhiều `catch`
+### 5.1. Avoiding Duplicate Logic Across Multiple `catch` Blocks
 
-Nếu viết hai khối có cùng nội dung:
+If you write two blocks with identical bodies:
 
 ```java
 try {
@@ -258,7 +258,7 @@ try {
 }
 ```
 
-Có thể thay bằng:
+You can replace them with:
 
 ```java
 try {
@@ -268,11 +268,11 @@ try {
 }
 ```
 
-`perform` và `reportInvalidInput` đại diện cho mã ứng dụng; mục tiêu là cho thấy **cùng hành vi xử lý** có thể được viết một lần.
+`perform` and `reportInvalidInput` represent application code; the point is to show that **identical handling behavior** can be written once.
 
-### 5.2. Multi-catch với checked exceptions
+### 5.2. Multi-Catch with Checked Exceptions
 
-Multi-catch không chỉ dành cho unchecked exceptions. Hai kiểu checked độc lập như `IOException` và `SQLException` cũng có thể dùng chung:
+Multi-catch is not only for unchecked exceptions. Two independent checked types such as `IOException` and `SQLException` can also share one handler:
 
 ```java
 import java.io.IOException;
@@ -288,18 +288,18 @@ static void runIntegration() {
 }
 ```
 
-Hai lời gọi `readRemoteFile` và `updateDatabase` là các phương thức minh họa có khai báo `throws` tương ứng. `IllegalStateException` ở đây giữ exception gốc làm **cause**; trong hệ thống thực tế, nên chọn exception nghiệp vụ/abstraction phù hợp hơn khi cần.
+The calls `readRemoteFile` and `updateDatabase` are illustrative methods with corresponding `throws` declarations. Here `IllegalStateException` preserves the original exception as its **cause**; in a real system, choose a more suitable business/abstraction exception when needed.
 
-Không có một ưu tiên ngầm định giữa các kiểu trong cùng dấu `|`. Mỗi exception được bắt nếu kiểu runtime tương thích với **một trong các alternatives**.
+There is no implicit priority among types separated by `|`. An exception is caught if its runtime type is compatible with **any of the alternatives**.
 
-## 6. Các ràng buộc khi viết multi-catch
+## 6. Constraints When Writing Multi-Catch
 
-### 6.1. Alternatives không được có quan hệ subtype với nhau
+### 6.1. Alternatives Must Not Have a Subtype Relationship
 
-Đây là ví dụ **sai**:
+This is an **invalid** example:
 
 ```java
-// Ví dụ không hợp lệ, được comment để tránh chạy nhầm:
+// Invalid example, commented out to prevent accidental use:
 // try {
 //     Integer.parseInt("invalid");
 // } catch (NumberFormatException | IllegalArgumentException ex) {
@@ -307,49 +307,49 @@ Không có một ưu tiên ngầm định giữa các kiểu trong cùng dấu `
 // }
 ```
 
-`NumberFormatException extends IllegalArgumentException`, nên hai kiểu không được xuất hiện cùng một union type trong `catch`. Thay vào đó, bắt `IllegalArgumentException` nếu thực sự muốn cùng xử lý mọi subtype của nó, hoặc dùng `NumberFormatException` nếu chỉ quan tâm lỗi parse.
+`NumberFormatException extends IllegalArgumentException`, so the two types cannot appear together in a union type in `catch`. Instead, catch `IllegalArgumentException` if you genuinely want to handle all of its subtypes uniformly, or use `NumberFormatException` if you only care about parse errors.
 
-Tương tự, `catch (IOException | Exception ex)` không hợp lệ vì `IOException` là subtype của `Exception`.
+Similarly, `catch (IOException | Exception ex)` is invalid because `IOException` is a subtype of `Exception`.
 
-### 6.2. Mỗi alternative phải là kiểu exception có thể bắt
+### 6.2. Each Alternative Must Be a Catchable Exception Type
 
-Các alternatives là các class types thuộc `Throwable` hoặc subclass của nó. Không thể viết `catch (String | IOException ex)`. Không thể dùng một type variable `T extends Throwable` trực tiếp làm catch type.
+The alternatives are class types belonging to `Throwable` or its subclasses. You cannot write `catch (String | IOException ex)`. Nor can you use a type variable `T extends Throwable` directly as a catch type.
 
-Kiểu được sử dụng phải phù hợp với các exception mà body `try` có thể ném theo quy tắc phân tích tại compile time. Ví dụ, compiler sẽ báo khi bắt một **checked exception cụ thể không thể được ném** bởi đoạn code liên quan. Với unchecked exceptions, compiler không yêu cầu chứng minh khả năng được ném theo cùng cách.
+The types used must match the exceptions that the `try` body can throw according to compile-time analysis rules. For example, the compiler reports an error when catching a **specific checked exception that cannot be thrown** by the guarded code. For unchecked exceptions, the compiler does not require proving throwability in the same way.
 
-### 6.3. Tham số multi-catch là `final` ngầm định
+### 6.3. The Multi-Catch Parameter Is Implicitly `final`
 
-`ex` trong multi-catch **không thể được gán lại**:
+`ex` in a multi-catch **cannot be reassigned**:
 
 ```java
 try {
     Integer.parseInt("oops");
 } catch (NumberFormatException | ArithmeticException ex) {
     System.out.println(ex.getMessage());
-    // ex = new IllegalArgumentException("other"); // Lỗi biên dịch
+    // ex = new IllegalArgumentException("other"); // Compile error
 }
 ```
 
-Compiler coi tham số multi-catch là `implicitly final`, kể cả khi không viết từ khóa `final`. Điều này giúp giữ nguyên tham chiếu tới exception mà handler đang xử lý và liên quan tới khả năng **precise rethrow** ở mục 7.
+The compiler treats a multi-catch parameter as `implicitly final`, even without writing the `final` keyword. This preserves the reference to the exception the handler is processing and relates to **precise rethrow** in section 7.
 
-### 6.4. Kiểu khai báo của tham số là một kiểu chung
+### 6.4. The Declared Type of the Parameter Is a Common Supertype
 
-Với `catch (IOException | SQLException ex)`, mã bên trong không thể tùy tiện gọi những method chỉ có riêng trên `SQLException`. Compiler xác định kiểu chung phù hợp (theo *least upper bound* của các alternatives); với hai kiểu này, các phương thức chung từ `Exception`/`Throwable`, như `getMessage()` hoặc `getCause()`, có thể được dùng.
+With `catch (IOException | SQLException ex)`, the body cannot arbitrarily call methods specific only to `SQLException`. The compiler determines a suitable common type (the *least upper bound* of the alternatives); for these two types, common methods from `Exception`/`Throwable`, such as `getMessage()` or `getCause()`, can be called.
 
 ```java
 try {
-    runRemoteOperation(); // Có thể ném IOException hoặc SQLException
+    runRemoteOperation(); // Can throw IOException or SQLException
 } catch (IOException | SQLException ex) {
     System.err.println(ex.getMessage());
-    // ex.getSQLState(); // Không thể gọi trực tiếp với kiểu chung
+    // ex.getSQLState(); // Cannot be called directly on the common type
 }
 ```
 
-Nếu xử lý thật sự khác nhau, hãy dùng **hai catch riêng biệt** thay vì ép chúng vào một nhánh rồi kiểm tra lại `instanceof` phức tạp.
+If handling genuinely differs, use **two separate catch blocks** rather than forcing them into one branch and resorting to complex `instanceof` checks.
 
-## 7. Ném lại exception và precise rethrow
+## 7. Rethrowing Exceptions and Precise Rethrow
 
-Đôi khi handler chỉ bổ sung thông tin, rồi ném lại exception để tầng gọi xử lý. Java hỗ trợ khả năng **precise rethrow** đối với một số exception parameters.
+Sometimes a handler only adds information and then rethrows the exception for the calling layer to handle. Java supports **precise rethrow** for certain exception parameters.
 
 ```java
 import java.io.IOException;
@@ -366,9 +366,9 @@ static void loadData() throws IOException, SQLException {
 }
 ```
 
-Trong ví dụ này, `ex` không bị gán lại nên là **effectively final**. Compiler có thể phân tích các checked exception thực sự có thể thoát khỏi `try`, cho phép khai báo `throws IOException, SQLException` thay vì bắt buộc nới rộng thành `throws Exception`.
+In this example, `ex` is never reassigned, so it is **effectively final**. The compiler can analyze which checked exceptions can actually escape the `try` block, allowing `throws IOException, SQLException` instead of forcing the signature to widen to `throws Exception`.
 
-Với multi-catch, tham số `ex` vốn **implicitly final**, nên cũng có thể ném lại:
+With multi-catch, the parameter `ex` is already **implicitly final**, so it can also be rethrown precisely:
 
 ```java
 static void loadData() throws IOException, SQLException {
@@ -381,15 +381,15 @@ static void loadData() throws IOException, SQLException {
 }
 ```
 
-Các phương thức `readRemoteFile` và `updateDatabase` được giả định đã khai báo checked exceptions như trên; hai đoạn `loadData` là **hai cách triển khai thay thế**, không cùng tồn tại trong một class với cùng chữ ký.
+`readRemoteFile` and `updateDatabase` are assumed to declare the checked exceptions shown above; the two `loadData` snippets are **two alternative implementations**, not meant to coexist in one class with the same signature.
 
-Precise rethrow không có nghĩa Java đoán loại exception từ bất kỳ biến nào. Nó dựa trên quy tắc kiểm tra exception của `try` và trạng thái `final`/`effectively final` của **catch parameter**; nếu gán lại tham số uni-catch, lợi ích suy luận chính xác này có thể không còn áp dụng.
+Precise rethrow does not mean Java guesses an exception's type from any arbitrary variable. It relies on `try` exception-analysis rules and the `final`/`effectively final` status of the **catch parameter**; if you reassign a uni-catch parameter, this precise inference benefit no longer applies.
 
-## 8. `finally` thực sự chạy khi nào?
+## 8. When Does `finally` Actually Run?
 
-`finally` chạy sau khi `try` hoàn tất bình thường hoặc đột ngột, và sau `catch` nếu một handler được chọn. Điều này gồm các tình huống như ném exception, `return`, `break` và `continue`.
+`finally` runs after `try` completes normally or abruptly, and after `catch` if a handler is selected. This includes situations such as throwing an exception, `return`, `break`, and `continue`.
 
-### 8.1. `finally` vẫn chạy trước khi trả kết quả
+### 8.1. `finally` Still Runs Before Returning a Value
 
 ```java
 static int parsePositive(String raw) {
@@ -407,9 +407,9 @@ static int parsePositive(String raw) {
 }
 ```
 
-`finally` chạy trước khi method thực sự trả kết quả đã chọn. Nếu input hợp lệ, handler `catch` bị bỏ qua nhưng `finally` vẫn chạy.
+`finally` runs before the method actually returns the chosen result. If the input is valid, the `catch` handler is skipped, but `finally` still executes.
 
-### 8.2. `finally` chạy cả khi không có `catch` phù hợp
+### 8.2. `finally` Runs Even Without a Matching `catch`
 
 ```java
 static void fail() {
@@ -421,19 +421,19 @@ static void fail() {
 }
 ```
 
-Nếu gọi `fail()`, dòng `Cleanup notification` được in ra, rồi exception `IllegalStateException` tiếp tục truyền tới caller. `finally` không “nuốt” exception khi chính nó hoàn tất bình thường.
+Calling `fail()` prints `Cleanup notification`, and then `IllegalStateException` continues propagating to the caller. `finally` does not "swallow" the exception when `finally` itself completes normally.
 
-### 8.3. Tại sao không nói `finally` “luôn luôn” chạy theo nghĩa tuyệt đối?
+### 8.3. Why Should We Not Say `finally` "Always" Runs in an Absolute Sense?
 
-`finally` có bảo đảm mạnh **trong quá trình điều khiển Java thông thường**, nhưng không phải biện pháp đảm bảo tuyệt đối khi tiến trình hoặc JVM không tiếp tục thực thi. Ví dụ, nếu gọi `Runtime.getRuntime().halt(...)` hoặc JVM bị kết thúc đột ngột, khối `finally` có thể không chạy. Không sử dụng `finally` như cơ chế duy nhất bảo đảm thực thi nghiệp vụ bắt buộc trước các sự kiện mất tiến trình.
+`finally` offers strong guarantees **within normal Java control flow**, but it is not an absolute guarantee if the process or JVM stops executing. For example, if `Runtime.getRuntime().halt(...)` is called or the JVM is terminated abruptly, the `finally` block might not execute. Do not rely on `finally` as the sole mechanism guaranteeing mandatory business execution before process-loss events.
 
-Tương tự, nếu luồng bị kẹt vô hạn trong `try` và không rời khỏi đó, nó cũng chưa tới `finally`.
+Likewise, if a thread gets stuck indefinitely inside `try` and never leaves it, it will not reach `finally` either.
 
-## 9. Cạm bẫy: `return` hoặc `throw` bên trong `finally`
+## 9. Pitfall: `return` or `throw` Inside `finally`
 
-Một `finally` hoàn tất **đột ngột** có thể làm mất lý do hoàn tất trước đó của `try` hoặc `catch`. Đây là một điểm quan trọng trong JLS 14.20.2.
+A `finally` block that completes **abruptly** can discard the prior completion reason of `try` or `catch`. This is an important point in JLS 14.20.2.
 
-### 9.1. `return` trong `finally` ghi đè kết quả
+### 9.1. `return` in `finally` Overrides the Result
 
 ```java
 static int surprising() {
@@ -447,9 +447,9 @@ static int surprising() {
 System.out.println(surprising()); // 2
 ```
 
-Đây là đoạn mã hợp lệ về cú pháp nhưng **không nên áp dụng**. Lệnh `return 2` khiến kết quả `return 1` đang chờ bị thay thế.
+This is syntactically valid code, yet **should not be used**. `return 2` causes the pending `return 1` result to be replaced.
 
-### 9.2. Ném lỗi mới từ `finally` có thể che lỗi gốc
+### 9.2. Throwing a New Error from `finally` Can Mask the Original Error
 
 ```java
 static void risky() {
@@ -461,19 +461,19 @@ static void risky() {
 }
 ```
 
-Exception được truyền ra từ `risky()` là `IllegalStateException`. Exception `IllegalArgumentException` ban đầu **không tự động được thêm** vào `getSuppressed()` chỉ vì mã sử dụng `finally` thủ công.
+The exception propagated out of `risky()` is `IllegalStateException`. The original `IllegalArgumentException` is **not automatically added** to `getSuppressed()` merely because manual `finally` is used.
 
-Khi logic trong `finally` có thể thất bại, cần thiết kế để tránh che lỗi nghiệp vụ quan trọng. Với tài nguyên `AutoCloseable`, **`try-with-resources`** giải quyết trường hợp lỗi từ body và `close()` một cách an toàn và có quy tắc hơn.
+When logic in `finally` can fail, design carefully to avoid masking important business errors. For `AutoCloseable` resources, **`try-with-resources`** handles errors from both the body and `close()` in a safer, standardized way.
 
-### 9.3. Khuyến nghị sử dụng `finally` hiện nay
+### 9.3. Modern Recommendations for Using `finally`
 
-Dùng `finally` cho những việc cần thực hiện khi rời phạm vi nhưng **không phải việc đóng tài nguyên `AutoCloseable` có thể chuyển sang `try-with-resources`**, chẳng hạn cập nhật một chỉ số đo lường hoặc thông báo việc kết thúc một nỗ lực. Ngay cả công việc này cũng phải xét khả năng ném exception và tác dụng phụ.
+Use `finally` for tasks that must run when leaving a scope **other than closing `AutoCloseable` resources that can move to `try-with-resources`**, such as updating a metric or signaling the end of an attempt. Even then, consider exception potential and side effects.
 
-Tránh `return`, `throw` và logic nghiệp vụ quan trọng dễ thất bại trong `finally`. Không xem `finally` là nơi “sửa kết quả” sau khi phương thức đã quyết định thành công hay thất bại.
+Avoid `return`, `throw`, and failure-prone critical business logic inside `finally`. Do not treat `finally` as a place to "fix up the result" after a method has already decided success or failure.
 
-## 10. `try-with-resources`: cách quản lý tài nguyên nên ưu tiên
+## 10. `try-with-resources`: The Preferred Way to Manage Resources
 
-Tên chương có yếu tố **vòng đời tài nguyên**. Trong Java 27, cách thông dụng để giải phóng file handles, streams, readers hoặc các đối tượng `AutoCloseable` là **`try-with-resources`**, không phải tự viết một chuỗi `close()` trong `finally`.
+The chapter title includes **resource lifecycle**. In Java 27, the standard way to release file handles, streams, readers, or `AutoCloseable` objects is **`try-with-resources`**, not manually writing a `close()` sequence in `finally`.
 
 ```java
 import java.io.BufferedReader;
@@ -488,16 +488,16 @@ static String firstLine(Path path) throws IOException {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `Files.newBufferedReader` tạo resource.
-2. Body đọc dòng đầu tiên; `readLine()` có thể trả `null` nếu tệp rỗng.
-3. Resource được `close()` tự động khi rời `try`, kể cả khi body ném exception hoặc `return`.
-4. Nếu có nhiều resources, chúng được đóng **theo thứ tự ngược với thứ tự khai báo**.
+1. `Files.newBufferedReader` creates the resource.
+2. The body reads the first line; `readLine()` may return `null` if the file is empty.
+3. The resource is automatically closed via `close()` when leaving `try`, even if the body throws an exception or executes `return`.
+4. If there are multiple resources, they are closed **in reverse order of declaration**.
 
-Đây là cơ chế ổn định trong Java hiện đại, giúp giảm lỗi quên đóng và tránh phải tự quản lý hai exception cùng lúc.
+This is a stable mechanism in modern Java that reduces forgotten-close bugs and avoids manually juggling two simultaneous exceptions.
 
-### 10.1. Có thể kết hợp `catch` và `finally`
+### 10.1. Combining with `catch` and `finally`
 
 ```java
 static String readHeader(Path path) {
@@ -511,13 +511,13 @@ static String readHeader(Path path) {
 }
 ```
 
-Với `try-with-resources` như trên, những resources được đóng **trước khi chạy các `catch` và `finally` gắn với câu lệnh đó**. `catch (IOException ex)` có thể bắt lỗi phát sinh từ việc mở, đọc hoặc đóng reader theo những quy tắc tương ứng.
+With `try-with-resources` as shown above, resources are closed **before any `catch` or `finally` clauses attached to that statement execute**. `catch (IOException ex)` can catch errors raised when opening, reading, or closing the reader according to the respective rules.
 
-Nếu chỉ cần đọc toàn bộ nội dung tệp một lần, `Files.readString(path)` tự xử lý việc mở/đóng resources ở bên trong; caller không cần tạo thêm `finally` để đóng tài nguyên không sở hữu trực tiếp.
+If you only need to read the entire contents of a file once, `Files.readString(path)` handles opening and closing resources internally; the caller does not need an extra `finally` to close resources it does not directly own.
 
-### 10.2. Resource tham chiếu effectively final
+### 10.2. Effectively Final Resource References
 
-Java hiện hành còn cho phép dùng biến resource đã khai báo trước nếu biến đó `final` hoặc **effectively final**:
+Current Java also allows using a previously declared resource variable if that variable is `final` or **effectively final**:
 
 ```java
 BufferedReader reader = Files.newBufferedReader(path);
@@ -526,11 +526,11 @@ try (reader) {
 }
 ```
 
-Ví dụ này vẫn cần được đặt trong một method khai báo hoặc xử lý `IOException` thích hợp. Đây là cú pháp đã ổn định, không cần viết lại theo mẫu cleanup thủ công để tương thích Java 27.
+This example still needs to reside inside a method that declares or appropriately handles `IOException`. This syntax is stable and does not need to be rewritten using manual cleanup patterns for Java 27 compatibility.
 
-## 11. Suppressed exceptions: khác với `cause`
+## 11. Suppressed Exceptions: Different from `cause`
 
-Với `try-with-resources`, có tình huống **body ném exception** và **`close()` cũng ném exception**. Java giữ lỗi từ body làm exception chính và đính kèm lỗi khi đóng vào danh sách **suppressed exceptions**.
+With `try-with-resources`, a situation can occur where **the body throws an exception** and **`close()` also throws an exception**. Java keeps the body's exception as the primary exception and attaches the closing error to the **suppressed exceptions** list.
 
 ```java
 import java.io.IOException;
@@ -556,20 +556,20 @@ static void demonstrateSuppression() {
 }
 ```
 
-Điểm khác biệt:
+Comparison:
 
-| Cơ chế | Dùng khi | Cách xem |
+| Mechanism | Used when | How to inspect |
 | --- | --- | --- |
-| **Cause** | Một exception xảy ra **vì** một exception khác và được bọc/chuyển tầng | `ex.getCause()` |
-| **Suppressed** | Có nhiều exception liên quan tới quá trình xử lý, nhưng chỉ một exception được truyền làm lỗi chính (đặc biệt khi đóng resources) | `ex.getSuppressed()` |
+| **Cause** | One exception happens **because of** another exception and is wrapped/translated across layers | `ex.getCause()` |
+| **Suppressed** | Multiple exceptions occur during processing, but only one is propagated as the primary error (especially when closing resources) | `ex.getSuppressed()` |
 
-`Throwable` hỗ trợ `initCause`/các constructors nhận cause và `addSuppressed`/`getSuppressed`. Thông thường hãy để `try-with-resources` tự xử lý suppressed exceptions; không tự thêm suppressed một cách tùy tiện.
+`Throwable` supports `initCause`/cause-accepting constructors and `addSuppressed`/`getSuppressed`. Normally, let `try-with-resources` manage suppressed exceptions automatically; do not add suppressed exceptions arbitrarily.
 
-Nếu **body hoàn tất bình thường** nhưng `close()` thất bại, exception của việc đóng có thể trở thành exception chính. Suppression không có nghĩa mọi lỗi của `close()` đều luôn bị giấu đi.
+If **the body completes normally** but `close()` fails, the closing exception can become the primary exception. Suppression does not mean `close()` errors are always hidden.
 
-## 12. Multi-catch kết hợp với `finally` và `try-with-resources`
+## 12. Combining Multi-Catch with `finally` and `try-with-resources`
 
-Một API đọc tệp có thể phân biệt một số tình huống **không thể mở tệp** với các lỗi I/O còn lại:
+A file-reading API can distinguish certain **unable-to-open-file** cases from remaining I/O errors:
 
 ```java
 import java.io.BufferedReader;
@@ -588,44 +588,44 @@ static String readRequiredTitle(Path path) {
         }
         return title;
     } catch (NoSuchFileException | AccessDeniedException ex) {
-        // Hai lỗi có cùng chính sách: không thể mở tệp bắt buộc.
+        // Both errors share the same policy: required file cannot be opened.
         throw new UncheckedIOException("Required file unavailable", ex);
     } catch (IOException ex) {
-        // Lỗi I/O khác, ví dụ đọc dữ liệu hoặc đóng tài nguyên thất bại.
+        // Other I/O errors, such as reading data or closing the resource failing.
         throw new UncheckedIOException("Unable to read title", ex);
     } finally {
-        // Ví dụ thông báo kết thúc; không dùng để đóng reader.
+        // Example completion notice; do not use this to close reader.
         System.out.println("Read attempt complete");
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `NoSuchFileException` và `AccessDeniedException` là các exception class độc lập, cùng thuộc nhánh `IOException`, nên có thể dùng chung multi-catch.
-- Handler `IOException` rộng hơn phải đứng **sau** handler cụ thể.
-- Lỗi dữ liệu nghiệp vụ `IllegalArgumentException` không bị `catch (IOException)` nuốt.
-- `UncheckedIOException` giữ nguyên cause `IOException`; caller có thể quyết định xử lý tiếp hoặc chuyển thành phản hồi lỗi phù hợp ở tầng biên.
-- Resource được đóng trước khi các handler và `finally` ở đây chạy.
+- `NoSuchFileException` and `AccessDeniedException` are independent exception classes under the `IOException` hierarchy, so they can share a multi-catch.
+- The broader `IOException` handler must come **after** the specific handler.
+- The business-data error `IllegalArgumentException` is not swallowed by `catch (IOException)`.
+- `UncheckedIOException` preserves the `IOException` cause; the caller can decide on further handling or convert it into an appropriate error response at the boundary layer.
+- The resource is closed before these handlers and `finally` run.
 
-Thông báo trong `finally` chỉ nhằm minh họa luồng thực thi. Trong ứng dụng production, logging/metrics nên có trách nhiệm và mức độ phù hợp; tránh in trực tiếp đường dẫn hoặc thông tin nhạy cảm vào nơi không được kiểm soát.
+The message in `finally` is solely to illustrate execution flow. In production applications, logging/metrics should use appropriate responsibility and levels; avoid printing paths or sensitive details directly to uncontrolled outputs.
 
-## 13. Chọn cách xử lý exception ở ranh giới API
+## 13. Choosing Exception Handling at API Boundaries
 
-### 13.1. Khi nào catch và xử lý tại chỗ?
+### 13.1. When to Catch and Handle Locally?
 
-Catch tại chỗ khi method **thực sự biết** cách xử lý:
+Catch locally when the method **truly knows** how to handle the situation:
 
-- Có giá trị mặc định đã được hợp đồng nghiệp vụ cho phép, ví dụ tệp cấu hình tùy chọn không tồn tại.
-- Có đường phục hồi rõ ràng, như sử dụng bản sao lưu đã xác minh.
-- Cần chuyển exception kỹ thuật thành exception của tầng API, có giữ cause.
-- Cần làm thêm một thao tác đã được quy định rồi rethrow.
+- There is a default value allowed by the business contract, such as a missing optional configuration file.
+- There is a clear recovery path, such as using a verified backup.
+- A technical exception must be translated into an API-layer exception while preserving cause.
+- A defined extra action must run before rethrowing.
 
-Nếu không có chiến lược phục hồi, có thể để exception truyền ra thông qua `throws` thay vì bắt rồi bỏ qua.
+If there is no recovery strategy, you can let the exception propagate via `throws` instead of catching and ignoring it.
 
-### 13.2. Giữ lại cause khi chuyển tầng
+### 13.2. Preserving Cause Across Layers
 
-Ví dụ:
+Example:
 
 ```java
 import java.io.IOException;
@@ -642,37 +642,37 @@ static String loadText(Path path) {
 }
 ```
 
-Không thay bằng `throw new IllegalStateException("Unable to load document");` nếu việc mất cause làm người vận hành không tìm được sự cố gốc. Tránh vừa log stack trace ở mọi tầng vừa ném lại, vì điều đó thường gây log lặp và khó phân tích.
+Do not replace this with `throw new IllegalStateException("Unable to load document");` if losing the cause prevents operators from finding the root failure. Avoid logging stack traces at every layer while rethrowing, as that typically causes duplicate logs and complicates analysis.
 
-### 13.3. `catch (Exception)`, `catch (RuntimeException)` và `catch (Throwable)`
+### 13.3. `catch (Exception)`, `catch (RuntimeException)`, and `catch (Throwable)`
 
-`catch (Exception)` có thể hợp lý ở một **ranh giới điều phối** (như xử lý một tác vụ mà không để tác vụ khác dừng), nếu có chính sách lỗi cụ thể. Nhưng nó không nên là phản xạ cho mọi `try`.
+`catch (Exception)` can make sense at an **orchestration boundary** (such as processing one task without letting other tasks stop), provided there is a concrete error policy. However, it should not be the reflexive default for every `try`.
 
-`catch (RuntimeException)` chủ yếu bắt các lỗi unchecked trong nhánh đó. Nó không bao gồm checked exception như `IOException` và không bao gồm `Error`.
+`catch (RuntimeException)` mainly catches unchecked errors in that branch. It does not include checked exceptions like `IOException` and does not include `Error`.
 
-`catch (Throwable)` bắt cả `Error`, dễ dẫn đến cố tiếp tục khi trạng thái runtime không còn đáng tin cậy. Tránh dùng trong xử lý nghiệp vụ thông thường, trừ các trường hợp đặc biệt được thiết kế cẩn thận bởi framework/runtime.
+`catch (Throwable)` also catches `Error`, which easily leads to trying to continue when runtime state is no longer reliable. Avoid it in ordinary business handling, except in special cases carefully designed by frameworks/runtimes.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Cách làm | Vấn đề | Thay thế hợp lý |
+| Practice | Issue | Reasonable alternative |
 | --- | --- | --- |
-| `catch (Exception ex) {}` | Nuốt lỗi, không còn dấu vết thất bại | Chỉ catch khi có chính sách xử lý; giữ cause/rethrow khi cần |
-| `catch (Exception)` trước `catch (IOException)` | Handler sau có thể không thể đạt tới | Đặt handler cụ thể trước handler rộng |
-| `catch (NumberFormatException \| IllegalArgumentException ex)` | Alternatives có quan hệ subtype | Chọn loại phù hợp hoặc tách logic có mục đích |
-| Gán lại biến `ex` trong multi-catch | Tham số implicitly final | Giữ nguyên exception gốc |
-| `return` trong `finally` | Ghi đè return/exception đang chờ | Hoàn tất logic quyết định kết quả trong `try` hoặc `catch` |
-| `throw` mới trong `finally` | Có thể che lỗi gốc, không tự suppression | Dùng `try-with-resources` cho `AutoCloseable` |
-| Đóng reader thủ công trong `finally` | Dễ bỏ sót và xử lý khó khi `close()` cũng ném lỗi | `try (var reader = ... )` |
-| Catch và trả `null` vô điều kiện | Người dùng không phân biệt lỗi và dữ liệu rỗng | Dùng hợp đồng lỗi hoặc kiểu kết quả rõ ràng |
-| Log rồi rethrow ở mọi tầng | Trùng stack trace, tăng nhiễu giám sát | Log có ngữ cảnh ở ranh giới có trách nhiệm |
-| Bỏ cause khi bọc exception | Mất nguồn gốc sự cố | Chuyển cause vào constructor phù hợp |
-| Dùng exception cho nhánh nghiệp vụ bình thường | Khó đọc, tốn chi phí và tạo lỗi giả | Kiểm tra điều kiện trực tiếp khi phù hợp |
-| Cố catch `Error` để tiếp tục | Có thể che lỗi JVM nghiêm trọng | Để runtime xử lý, trừ thiết kế chuyên biệt |
-| Coi `finally` chắc chắn chạy khi tiến trình bị kill | Không có bảo đảm trong trường hợp dừng bất thường | Thiết kế khôi phục/durable state ngoài tiến trình |
+| `catch (Exception ex) {}` | Swallows the error, leaving no trace of failure | Catch only with a handling policy; preserve cause/rethrow when needed |
+| `catch (Exception)` before `catch (IOException)` | Later handler may become unreachable | Place specific handlers before broad handlers |
+| `catch (NumberFormatException \| IllegalArgumentException ex)` | Alternatives have a subtype relationship | Pick the appropriate type or split logic purposefully |
+| Reassigning `ex` in multi-catch | Parameter is implicitly final | Keep the original exception intact |
+| `return` in `finally` | Overrides pending return/exception | Complete result-deciding logic inside `try` or `catch` |
+| New `throw` in `finally` | Can mask original error without automatic suppression | Use `try-with-resources` for `AutoCloseable` |
+| Manually closing reader in `finally` | Easy to miss and awkward when `close()` also throws | `try (var reader = ... )` |
+| Catching and unconditionally returning `null` | Caller cannot distinguish errors from empty data | Use a clear error contract or result type |
+| Logging and rethrowing at every layer | Duplicate stack traces, monitoring noise | Log with context at the responsible boundary |
+| Dropping cause when wrapping exceptions | Loses origin of the incident | Pass cause to the appropriate constructor |
+| Using exceptions for normal business branches | Hard to read, costly, creates false errors | Check conditions directly when appropriate |
+| Trying to catch `Error` to continue | Can hide critical JVM errors | Let runtime handle it, except in specialized designs |
+| Assuming `finally` definitely runs if the process is killed | No guarantee during abnormal termination | Design external recovery/durable state outside the process |
 
-## 15. Ví dụ tổng hợp tự chạy: `try`, multi-catch, `return` và `finally`
+## 15. Self-Contained Comprehensive Example: `try`, Multi-Catch, `return`, and `finally`
 
-Đặt đoạn dưới vào file `Demo.java`. Ví dụ cố tình không truy cập file hay database, nên kết quả xác định và chạy được chỉ với JDK 27:
+Put the code below in `Demo.java`. The example intentionally accesses no files or databases, so its output is deterministic and runs with just JDK 27:
 
 ```java
 public class Demo {
@@ -685,7 +685,7 @@ public class Demo {
         } catch (NumberFormatException | ArithmeticException ex) {
             System.out.println(
                     "Cannot calculate: " + ex.getClass().getSimpleName());
-            return -1; // Quy ước chỉ để minh họa
+            return -1; // Convention for illustration only
         } finally {
             System.out.println("Calculation attempt finished");
         }
@@ -703,14 +703,14 @@ public class Demo {
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac Demo.java
 java Demo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Starting calculation
@@ -728,49 +728,49 @@ Calculation attempt finished
 Result: -1
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-1. Khi phép chia hợp lệ, không có `catch` nào chạy.
-2. Khi dữ liệu là `"wrong"`, `Integer.parseInt` ném `NumberFormatException`; phần phép chia không được thực hiện.
-3. Khi mẫu số là `"0"`, phép chia số nguyên ném `ArithmeticException`.
-4. Cả hai lỗi được xử lý trong **một multi-catch** vì dùng cùng chính sách minh họa.
-5. `finally` chạy trước khi phương thức hoàn tất `return` ở cả ba nhánh.
+1. When the division is valid, no `catch` runs.
+2. When the input is `"wrong"`, `Integer.parseInt` throws `NumberFormatException`; the division is not executed.
+3. When the divisor is `"0"`, integer division throws `ArithmeticException`.
+4. Both errors are handled in **a single multi-catch** because they share the same illustrative policy.
+5. `finally` runs before the method completes its `return` in all three branches.
 
-Trong API thực tế, `-1` có thể là kết quả hợp lệ; nên tránh dùng một số nguyên “đặc biệt” để báo lỗi nếu hợp đồng không phân biệt được thất bại với thành công.
+In a real API, `-1` could be a valid result; avoid using a "special" integer to signal errors if the contract cannot distinguish failure from success.
 
-## 16. Checklist review và kiểm thử
+## 16. Review and Testing Checklist
 
-Khi review mã có exception handling trong Java 27:
+When reviewing code with exception handling in Java 27:
 
-1. **`try` có bao quanh đúng thao tác cần bảo vệ không?** Tránh bao quá rộng khiến người đọc không biết lệnh nào thực sự ném lỗi.
-2. **Checked exceptions được catch hoặc khai báo đúng chưa?** Không chuyển tất cả thành unchecked chỉ để giảm từ khóa.
-3. **Các `catch` đã từ cụ thể đến tổng quát chưa?** Đảm bảo không có handler bị che khuất.
-4. **Multi-catch có dùng cho cùng một chính sách xử lý không?** Không gộp các sự cố khác bản chất chỉ để giảm dòng.
-5. **Các alternatives có quan hệ subtype không?** Nếu có, union catch không hợp lệ.
-6. **Handler có làm mất cause hoặc suppressed exceptions không?** Giữ ngữ cảnh khi chuyển tầng.
-7. **`finally` có chứa `return` hoặc `throw` không?** Kiểm tra nguy cơ che kết quả/lỗi gốc.
-8. **Tài nguyên `AutoCloseable` có dùng `try-with-resources` không?** Xét cả lỗi `close()` và thứ tự đóng.
-9. **Handler có vô tình nuốt exception không?** Đặc biệt khi trả `null`, `0` hoặc collection rỗng.
-10. **Log có đủ ngữ cảnh và không lộ bí mật không?** Tránh log trùng ở nhiều tầng.
-11. **Đã kiểm thử đường thành công và lỗi chưa?** Bao gồm thiếu file, lỗi quyền truy cập, lỗi parse, lỗi resource closing, return trong `try` và lỗi trong `catch`.
-12. **Có phụ thuộc `finally` để bảo đảm việc sống còn của dữ liệu không?** Xem xét riêng trường hợp tiến trình dừng đột ngột.
+1. **Does `try` surround only the operations that need protection?** Avoid overly wide blocks where readers cannot tell which statement actually throws.
+2. **Are checked exceptions caught or declared properly?** Do not turn everything into unchecked just to reduce keywords.
+3. **Are `catch` clauses ordered from specific to general?** Ensure no handler is shadowed.
+4. **Is multi-catch used for identical handling policies?** Do not merge fundamentally different failures just to save lines.
+5. **Do alternatives have a subtype relationship?** If so, a union catch is invalid.
+6. **Do handlers drop causes or suppressed exceptions?** Preserve context when crossing layers.
+7. **Does `finally` contain `return` or `throw`?** Check for risks of masking original results or errors.
+8. **Do `AutoCloseable` resources use `try-with-resources`?** Consider `close()` errors and closing order.
+9. **Could handlers accidentally swallow exceptions?** Especially when returning `null`, `0`, or empty collections.
+10. **Do logs have sufficient context without exposing secrets?** Avoid duplicate logging across multiple layers.
+11. **Have both success and failure paths been tested?** Include missing files, permission errors, parse errors, resource-closing errors, `return` in `try`, and errors inside `catch`.
+12. **Does data durability depend on `finally`?** Separately consider abrupt process termination.
 
-## 17. Tổng kết
+## 17. Summary
 
-`try` xác định phạm vi mã cần bảo vệ; `catch` chọn handler đầu tiên tương thích với **kiểu exception thực tế**; `finally` thực hiện công việc khi rời khỏi cấu trúc `try` theo quy tắc hoàn tất của Java. Khi nhiều exception có cùng chính sách xử lý, **multi-catch** cho phép dùng một nhánh `catch (A | B ex)`, miễn là các kiểu thay thế không có quan hệ subtype và tham số exception không bị gán lại.
+`try` defines the scope of code to protect; `catch` selects the first handler compatible with the **actual exception type**; `finally` performs work upon leaving the `try` construct according to Java's completion rules. When multiple exceptions share the same handling policy, **multi-catch** allows a single `catch (A | B ex)` branch, provided the alternative types have no subtype relationship and the exception parameter is not reassigned.
 
-Hai điều dễ gây lỗi cần ghi nhớ: **`finally` vẫn chạy khi `return`/`throw`**, nhưng chính `return` hoặc `throw` trong `finally` có thể **ghi đè** kết quả hay exception gốc; và **`catch` không tự đồng nghĩa với phục hồi** — bắt lỗi mà không có chính sách xử lý thường chỉ che giấu sự cố.
+Two error-prone points to remember: **`finally` still runs on `return`/`throw`**, yet a `return` or `throw` inside `finally` can **override** the original result or exception; and **`catch` does not automatically mean recovery** — catching an error without a handling policy usually only hides the failure.
 
-Trong Java 27, với streams, readers, sockets hay các resources `AutoCloseable`, hãy **ưu tiên `try-with-resources`**. Cơ chế này đóng resources theo quy tắc rõ ràng và lưu lỗi đóng thành suppressed exceptions khi cần. Thiết kế exception handling hiệu quả không phải là viết nhiều `catch` nhất, mà là giữ đúng ranh giới trách nhiệm, giữ nguyên thông tin lỗi và làm rõ hợp đồng cho caller.
+In Java 27, for streams, readers, sockets, or `AutoCloseable` resources, **prefer `try-with-resources`**. This mechanism closes resources according to clear rules and stores closing failures as suppressed exceptions when needed. Effective exception-handling design is not about writing the most `catch` blocks, but about keeping clean responsibility boundaries, preserving error details, and making the caller's contract explicit.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — §11 Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html) — phân loại checked/unchecked, quy tắc kiểm tra và truyền exception.
-- [Java Language Specification, Java SE 27 — §14.20 The try Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20) — cú pháp `try`, `catch`, `finally` và multi-catch.
-- [Java Language Specification, Java SE 27 — §14.20.1 Execution of try-catch](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.1) — lựa chọn handler theo thứ tự và kiểu exception.
-- [Java Language Specification, Java SE 27 — §14.20.2 Execution of try-finally](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.2) — quy tắc hoàn tất đột ngột và ảnh hưởng của `finally`.
-- [Java Language Specification, Java SE 27 — §14.20.3 Try-with-resources](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.3) — quản lý resource, thứ tự đóng và suppression.
-- [Java Language Specification, Java SE 27 — §11.2.2 Exception Analysis of Statements](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.2.2) — kiểm tra checked exceptions và precise rethrow.
+- [Java Language Specification, Java SE 27 — §11 Exceptions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html) — checked/unchecked classification, exception checking rules, and propagation.
+- [Java Language Specification, Java SE 27 — §14.20 The try Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20) — syntax of `try`, `catch`, `finally`, and multi-catch.
+- [Java Language Specification, Java SE 27 — §14.20.1 Execution of try-catch](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.1) — handler selection by order and exception type.
+- [Java Language Specification, Java SE 27 — §14.20.2 Execution of try-finally](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.2) — abrupt completion rules and effects of `finally`.
+- [Java Language Specification, Java SE 27 — §14.20.3 Try-with-resources](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.20.3) — resource management, closing order, and suppression.
+- [Java Language Specification, Java SE 27 — §11.2.2 Exception Analysis of Statements](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-11.html#jls-11.2.2) — checked exception checking and precise rethrow.
 - [Throwable — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html) — `getCause()`, `getSuppressed()`, `addSuppressed()`.
-- [AutoCloseable — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html) — hợp đồng `close()` và `try-with-resources`.
-- [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `newBufferedReader` và `readString`.
+- [AutoCloseable — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/AutoCloseable.html) — `close()` contract and `try-with-resources`.
+- [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — `newBufferedReader` and `readString`.

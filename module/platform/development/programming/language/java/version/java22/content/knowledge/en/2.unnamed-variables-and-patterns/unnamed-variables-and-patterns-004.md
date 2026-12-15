@@ -1,16 +1,16 @@
-# Dùng biến không tên trong vòng lặp khi chỉ cần tác dụng phụ hoặc số lần lặp
+# Using Unnamed Variables in Loops When Only Side Effects or Iteration Counts Matter
 
-## Mục tiêu
+## Goal
 
-Trong một vòng lặp, đôi khi chương trình cần thực hiện một hành động cho mỗi phần tử hoặc chỉ cần đếm số phần tử. Giá trị của phần tử hiện tại không được dùng trong thân vòng lặp. Khai báo một biến có tên trong trường hợp này dễ khiến người đọc nghĩ rằng thân vòng lặp sẽ sử dụng giá trị đó.
+In a loop, a program sometimes needs to perform an action for each element or simply count the number of elements. The value of the current element is not used in the loop body. Declaring a named variable in this case can easily mislead readers into thinking the loop body will use that value.
 
-Từ Java 22, có thể dùng dấu gạch dưới `_` để khai báo biến không tên. Với enhanced `for`, cách viết này thể hiện rõ rằng vòng lặp vẫn nhận từng phần tử nhưng chương trình cố ý bỏ qua giá trị của nó.
+Starting in Java 22, the underscore `_` can be used to declare an unnamed variable. With enhanced `for`, this style clearly expresses that the loop still receives each element while the program intentionally ignores its value.
 
-Tính năng Unnamed Variables and Patterns được hoàn thiện trong Java 22 theo JEP 456. Đây là tính năng chính thức, không cần bật preview. JLS hiện hành vẫn cho phép khai báo biến không tên trong câu lệnh `for`.
+The Unnamed Variables and Patterns feature was finalized in Java 22 under JEP 456. It is an official feature that does not require enabling preview. The current JLS still allows declaring unnamed variables in `for` statements.
 
-## Bỏ qua phần tử khi chỉ cần thực hiện tác dụng phụ
+## Ignoring the Element When Only Side Effects Are Needed
 
-Giả sử ứng dụng nhận một danh sách các dòng dữ liệu và cần ghi nhận một lần tiến trình đã đi qua mỗi dòng. Nếu không cần đọc nội dung dòng, tên biến như `line` là thừa:
+Suppose an application receives a list of data lines and needs to record a progress hit for each line. If reading the line contents is unnecessary, a variable name like `line` is redundant:
 
 ~~~java
 static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
@@ -20,7 +20,7 @@ static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
 }
 ~~~
 
-Thân vòng lặp không sử dụng `line`. Có thể thay biến đó bằng biến không tên:
+The loop body does not use `line`. That variable can be replaced with an unnamed variable:
 
 ~~~java
 static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
@@ -30,9 +30,9 @@ static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
 }
 ~~~
 
-Dấu `_` nói rõ rằng mỗi phần tử được lấy ra chỉ để duy trì một lần lặp. Tác dụng phụ nằm trong thân vòng lặp, còn giá trị phần tử không cần thiết.
+The `_` explicitly states that each element is pulled solely to drive one iteration. The side effect lives in the loop body, while the element value is unneeded.
 
-Có thể dùng `var` nếu muốn trình biên dịch suy luận kiểu phần tử:
+`var` can be used if you want the compiler to infer the element type:
 
 ~~~java
 static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
@@ -42,11 +42,11 @@ static void recordVisits(Iterable<String> lines, Runnable recordVisit) {
 }
 ~~~
 
-Dùng kiểu tường minh như `String _` khi kiểu phần tử giúp người đọc hiểu dữ liệu đang được duyệt. Dùng `var _` khi kiểu đã rõ từ biểu thức ở vế phải và việc lặp lại kiểu không giúp ích.
+Use an explicit type like `String _` when the element type helps readers understand the data being traversed. Use `var _` when the type is already clear from the right-hand expression and repeating the type does not help.
 
-## Đếm số phần tử mà không cần đặt tên cho từng phần tử
+## Counting Elements Without Naming Each Element
 
-Một trường hợp phổ biến là đếm số phần tử của một mảng hoặc một `Iterable`, trong khi không cần giữ lại hay kiểm tra giá trị từng phần tử.
+A common case is counting the elements of an array or an `Iterable` without keeping or inspecting each element's value.
 
 ~~~java
 static int countElements(Iterable<?> elements) {
@@ -60,55 +60,55 @@ static int countElements(Iterable<?> elements) {
 }
 ~~~
 
-Mỗi lượt lặp nhận một phần tử tiếp theo và tăng `total`. Biến không tên giúp tập trung vào điều chương trình thực sự cần: số lượt phần tử đã được duyệt.
+Each iteration receives the next element and increments `total`. The unnamed variable keeps focus on what the program actually needs: the number of elements traversed.
 
-Với mảng hoặc collection có sẵn thuộc tính/phương thức lấy kích thước, hãy ưu tiên cách đọc trực tiếp đó:
+For arrays or collections that already provide a property or method for size, prefer reading that directly:
 
 ~~~java
 int arrayCount = orderIds.length;
 int listCount = orders.size();
 ~~~
 
-Vòng lặp hữu ích khi đầu vào chỉ cung cấp `Iterable` và không có cách lấy số lượng trực tiếp. Khi đó, việc đếm cần duyệt qua các phần tử, có độ phức tạp tuyến tính theo số phần tử. Hãy cân nhắc rằng việc duyệt có thể tiêu thụ iterator, kích hoạt thao tác đọc dữ liệu hoặc không kết thúc nếu nguồn là vô hạn.
+The loop is useful when the input only provides an `Iterable` and there is no direct way to obtain the count. In that case, counting requires iterating through the elements, which has linear complexity in the number of elements. Keep in mind that iterating may consume the iterator, trigger data reads, or fail to terminate if the source is infinite.
 
-## Biến không tên trong vòng for thông thường
+## Unnamed Variables in Basic for Loops
 
-Java cũng cho phép khai báo biến không tên trong phần khởi tạo của basic `for`. Trường hợp này hữu ích khi một biểu thức khởi tạo có tác dụng phụ nhưng trả về giá trị mà chương trình không cần dùng.
+Java also allows declaring an unnamed variable in the initialization section of a basic `for`. This case is useful when an initialization expression has a side effect yet returns a value the program does not need.
 
 ~~~java
 static int logLoopStart() {
-    System.out.println("Bắt đầu vòng lặp");
+    System.out.println("Starting loop");
     return 0;
 }
 
 static void runThreeTimes() {
     for (int i = 0, _ = logLoopStart(); i < 3; i++) {
-        System.out.println("Thực hiện công việc");
+        System.out.println("Performing work");
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `i` là biến có tên vì điều kiện và biểu thức cập nhật cần đọc, thay đổi nó.
-- `logLoopStart()` được gọi đúng một lần khi khởi tạo vòng lặp.
-- Giá trị trả về của `logLoopStart()` được gán cho biến không tên và bị bỏ qua.
-- Thân vòng lặp chạy ba lần.
+- `i` is a named variable because the condition and update expression need to read and modify it.
+- `logLoopStart()` is called exactly once when the loop initializes.
+- The return value of `logLoopStart()` is assigned to the unnamed variable and discarded.
+- The loop body runs three times.
 
-Đây là cách dùng hẹp. Nếu chỉ muốn gọi một phương thức trước vòng lặp, có thể gọi nó ở một câu lệnh riêng trước vòng `for`; không cần tạo biến không tên chỉ để làm mã ngắn hơn. Ví dụ trên minh họa khả năng của ngôn ngữ khi biểu thức khởi tạo cần nằm cùng khai báo với biến điều khiển.
+This is a narrow use case. If you simply want to call a method before the loop, you can invoke it in a separate statement before the `for` loop; there is no need to create an unnamed variable just to shorten the code. The example above illustrates the language's capability when an initialization expression needs to sit alongside the control variable declaration.
 
-## Không dùng _ làm biến đếm
+## Do Not Use `_` as a Counter Variable
 
-Biến không tên không thể được tham chiếu trong biểu thức. Vì vậy, đoạn mã sau không hợp lệ:
+An unnamed variable cannot be referenced in expressions. Therefore, the following code is invalid:
 
 ~~~java
-// Lỗi biên dịch: không thể đọc hoặc cập nhật biến không tên.
+// Compile error: cannot read or update an unnamed variable.
 for (int _ = 0; _ < 10; _++) {
     performTask();
 }
 ~~~
 
-Nếu cần một bộ đếm để điều khiển vòng lặp, hãy giữ tên biến:
+If a counter is needed to control the loop, keep a variable name:
 
 ~~~java
 for (int i = 0; i < 10; i++) {
@@ -116,35 +116,34 @@ for (int i = 0; i < 10; i++) {
 }
 ~~~
 
-Trong ví dụ này, `i` không phải biến thừa: điều kiện `i < 10` và biểu thức `i++` cần tham chiếu đến nó. Biến không tên chỉ phù hợp khi giá trị được khởi tạo nhưng không cần được đọc hoặc cập nhật bằng tên trong mã.
+In this example, `i` is not a redundant variable: the condition `i < 10` and the expression `i++` must reference it. An unnamed variable is only appropriate when a value is initialized and does not need to be read or updated by name in the code.
 
-## Khi nào nên dùng?
+## When Should It Be Used?
 
-| Tình huống | Cách viết phù hợp | Lý do |
+| Situation | Appropriate Form | Reason |
 |---|---|---|
-| Duyệt từng phần tử nhưng thân vòng lặp không cần giá trị phần tử | `for (Order _ : orders)` | Nói rõ phần tử được cố ý bỏ qua. |
-| Đếm phần tử của một `Iterable` không có API lấy kích thước | `for (Object _ : elements) total++` | Chỉ cần số lượt duyệt, không cần tên phần tử. |
-| Gọi một biểu thức khởi tạo có tác dụng phụ và bỏ qua giá trị trả về trong basic `for` | `int i = 0, _ = initialize()` | Thể hiện giá trị trả về không được sử dụng. |
-| Dùng chỉ số để truy cập phần tử hoặc điều khiển số lượt lặp | Dùng biến có tên như `i` | Điều kiện hoặc thân vòng lặp cần đọc biến đó. |
-| Xử lý nội dung từng phần tử | Dùng biến có tên như `order` | Thân vòng lặp cần giá trị phần tử. |
+| Traversing each element when the loop body does not need the element value | `for (Order _ : orders)` | Clearly states the element is intentionally ignored. |
+| Counting elements of an `Iterable` with no size API | `for (Object _ : elements) total++` | Only the iteration count is needed, not the element name. |
+| Calling an initialization expression with a side effect and ignoring its return value in a basic `for` | `int i = 0, _ = initialize()` | Expresses that the return value is unused. |
+| Using an index to access elements or control iteration count | Use a named variable like `i` | The loop condition or body needs to read that variable. |
+| Processing the contents of each element | Use a named variable like `order` | The loop body needs the element value. |
 
-## Những quy tắc cần nhớ
+## Rules to Remember
 
-- Chỉ dấu gạch dưới đơn `_` mới là tên dành riêng cho biến không tên. `_item` vẫn là một tên biến bình thường.
-- Biến không tên có thể được khởi tạo nhưng không thể được tham chiếu trong mã nguồn.
-- Trong enhanced `for`, biến không tên vẫn được khởi tạo bằng từng phần tử theo thứ tự duyệt; thân vòng lặp vẫn chạy một lần cho mỗi phần tử.
-- Nếu cần dùng giá trị phần tử, hãy đặt tên có ý nghĩa cho biến.
-- Nếu mảng hoặc collection đã cung cấp số lượng qua `length` hoặc `size()`, thường nên dùng trực tiếp thay vì duyệt chỉ để đếm.
-- Tính năng này đã là một phần chính thức của Java từ JDK 22. Không cần `--enable-preview` khi biên dịch hoặc chạy chương trình dùng biến không tên.
+- Only the single underscore `_` is reserved for unnamed variables. `_item` remains a normal variable name.
+- An unnamed variable can be initialized, but cannot be referenced in source code.
+- In an enhanced `for`, the unnamed variable is still initialized with each element in traversal order; the loop body still executes once per element.
+- If you need to use the element value, give the variable a meaningful name.
+- If an array or collection already provides its count via `length` or `size()`, you should generally use that directly rather than iterating just to count.
+- This feature has been an official part of Java since JDK 22. `--enable-preview` is not required when compiling or running programs using unnamed variables.
 
-## Kết luận
+## Conclusion
 
-Dùng `_` trong vòng lặp khi phần tử được lấy ra chỉ để duy trì lượt lặp, thực hiện tác dụng phụ hoặc đếm số phần tử. Cách viết này giúp mã thể hiện rõ ý định bỏ qua giá trị. Khi biến tham gia điều kiện, biểu thức cập nhật hoặc xử lý dữ liệu trong thân vòng lặp, hãy tiếp tục dùng một tên biến có ý nghĩa.
+Use `_` in loops when an element is pulled solely to sustain iterations, execute side effects, or count elements. This style helps code clearly express the intent to ignore the value. When the variable participates in the condition, update expression, or data processing inside the loop body, continue using a meaningful variable name.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456 – Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Oracle Java 22 – Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/22/language/unnamed-variables-and-patterns.html)
-- [Java Language Specification, Java SE 26 – Declarations and the for Statement](https://docs.oracle.com/en/java/javase/26/docs/specs/jls26.pdf)
+- [Java Language Specification, Java SE 26 – Declarations and the for Statement](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls26.pdf)
 - [Oracle Java 26 – Java Language Changes Summary](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html)
-

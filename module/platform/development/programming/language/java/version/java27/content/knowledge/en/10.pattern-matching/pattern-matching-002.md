@@ -1,111 +1,111 @@
-# Pattern matching trong switch
+# Pattern Matching in switch
 
-Trong Java 27, **pattern matching trong switch** cho phép chọn nhánh xử lý dựa trên **kiểu và cấu trúc thực tế của một giá trị**. Thay vì kiểm tra hàng loạt điều kiện bằng **instanceof**, ép kiểu rồi truy cập dữ liệu, chương trình có thể đặt các **pattern** trực tiếp trong nhãn **case**. Khi một pattern khớp, Java tạo biến đã được kiểm tra kiểu để dùng ngay trong nhánh tương ứng.
+In Java 27, **pattern matching in switch** allows selecting execution branches based on the **actual type and structure of a value**. Instead of testing a series of conditions with **instanceof**, casting, and then accessing data, a program can place **patterns** directly in **case** labels. When a pattern matches, Java creates a type-checked variable ready for immediate use in the corresponding branch.
 
-Tính năng **Pattern Matching for switch** được chuẩn hóa qua **JEP 441** từ Java 21 và vẫn là một phần chính thức của Java 27. **Record patterns** được chuẩn hóa qua **JEP 440** cũng có thể kết hợp trong **switch** để lấy dữ liệu từ record. Các ví dụ chính trong bài sử dụng tính năng đã chính thức, không cần bật preview.
+**Pattern Matching for switch** was standardized via **JEP 441** in Java 21 and remains an official part of Java 27. **Record patterns**, standardized via **JEP 440**, can also be combined in **switch** to extract data from records. The main examples in this lesson use standardized features without needing to enable preview.
 
-> **Phạm vi Java 27:** Tính năng mở rộng pattern matching sang các kiểu nguyên thủy ở vị trí mới, chẳng hạn dùng **long**, **float**, **double**, **boolean** làm selector và dùng top-level primitive patterns, vẫn thuộc **JEP 532 — Fifth Preview** trong Java 27. Bài này tập trung vào ngữ nghĩa và cú pháp chính thức; không sử dụng các phần mở rộng preview làm ví dụ mặc định.
+> **Java 27 Scope:** Extending pattern matching to primitive types in new positions—such as using **long**, **float**, **double**, or **boolean** as selectors and using top-level primitive patterns—still belongs to **JEP 532 — Fifth Preview** in Java 27. This lesson focuses on official semantics and syntax; preview extensions are not used as default examples.
 
-## 1. Vì sao cần pattern matching trong switch?
+## 1. Why Pattern Matching in switch?
 
-Giả sử một API nhận giá trị có thể là chuỗi, số nguyên hoặc một loại đối tượng khác.
+Suppose an API receives a value that could be a string, an integer, or another kind of object.
 
-Trước khi sử dụng pattern switch, ta có thể viết các nhánh **if** với **instanceof**:
+Before using pattern switch, one could write **if** branches with **instanceof**:
 
 ~~~java
 static String describe(Object value) {
     if (value == null) {
-        return "Không có giá trị";
+        return "No value";
     }
 
     if (value instanceof String s) {
-        return "Chuỗi: " + s;
+        return "String: " + s;
     }
 
     if (value instanceof Integer n) {
-        return "Số nguyên: " + n;
+        return "Integer: " + n;
     }
 
-    return "Đối tượng khác";
+    return "Other object";
 }
 ~~~
 
-Cách viết này vẫn hợp lệ và phù hợp khi chỉ có một hoặc hai điều kiện. Khi nhiều kiểu dữ liệu cần được xử lý, **switch** thường trình bày rõ từng trường hợp hơn:
+This style is still valid and appropriate when there are only one or two conditions. When multiple data types need to be handled, **switch** often presents each case more clearly:
 
 ~~~java
 static String describe(Object value) {
     return switch (value) {
-        case null       -> "Không có giá trị";
-        case String s   -> "Chuỗi: " + s;
-        case Integer n  -> "Số nguyên: " + n;
-        default         -> "Đối tượng khác";
+        case null       -> "No value";
+        case String s   -> "String: " + s;
+        case Integer n  -> "Integer: " + n;
+        default         -> "Other object";
     };
 }
 ~~~
 
-Chương trình lần lượt xét các nhãn **case** để tìm nhánh khớp với giá trị của **value**. Trong nhánh **case String s**, biến **s** có kiểu **String**. Trong nhánh **case Integer n**, biến **n** có kiểu **Integer**. Bạn không cần thực hiện thêm một phép ép kiểu tường minh.
+The program evaluates the **case** labels in order to find a branch matching the value of **value**. In the **case String s** branch, variable **s** has type **String**. In the **case Integer n** branch, variable **n** has type **Integer**. You do not need to perform an additional explicit cast.
 
-Ví dụ kết quả:
+Example results:
 
-| Giá trị truyền vào | Kết quả |
+| Input Value | Result |
 |---|---|
-| **"Java 27"** | Chuỗi: Java 27 |
-| **42** | Số nguyên: 42 |
-| **null** | Không có giá trị |
-| **true** | Đối tượng khác |
+| **"Java 27"** | String: Java 27 |
+| **42** | Integer: 42 |
+| **null** | No value |
+| **true** | Other object |
 
-Pattern switch đặc biệt hữu ích khi chương trình có một tập kiểu dữ liệu rõ ràng, chẳng hạn thông điệp, sự kiện, kết quả xử lý hoặc các biến thể của một **sealed hierarchy**.
+Pattern switch is especially useful when a program has a clear set of data types, such as messages, events, processing outcomes, or variants of a **sealed hierarchy**.
 
-## 2. Phân biệt switch statement và switch expression
+## 2. Distinguishing switch Statements from switch Expressions
 
-Pattern matching hoạt động với cả **switch statement** lẫn **switch expression**. Hai dạng có mục đích khác nhau.
+Pattern matching works with both **switch statements** and **switch expressions**. The two forms serve different purposes.
 
-### 2.1. Switch statement: thực hiện hành động
+### 2.1. Switch Statement: Performing Actions
 
-Một **switch statement** dùng để chọn nhóm câu lệnh cần thực thi:
+A **switch statement** selects a group of statements to execute:
 
 ~~~java
 static void printValue(Object value) {
     switch (value) {
         case null ->
-            System.out.println("Không có dữ liệu");
+            System.out.println("No data");
 
         case String text ->
-            System.out.println("Văn bản: " + text);
+            System.out.println("Text: " + text);
 
         case Integer count ->
-            System.out.println("Số lượng: " + count);
+            System.out.println("Count: " + count);
 
         default ->
-            System.out.println("Kiểu khác");
+            System.out.println("Other type");
     }
 }
 ~~~
 
-Với cú pháp mũi tên **->**, chỉ nhánh được chọn thực thi, không tự rơi sang nhánh kế tiếp (*fall-through*). Khi cần nhiều câu lệnh, dùng một khối:
+With the arrow **->** syntax, only the selected branch executes, with no automatic *fall-through* to the next branch. When multiple statements are needed, use a block:
 
 ~~~java
 static void inspect(Object value) {
     switch (value) {
         case String text -> {
-            System.out.println("Độ dài: " + text.length());
-            System.out.println("Nội dung: " + text);
+            System.out.println("Length: " + text.length());
+            System.out.println("Content: " + text);
         }
 
         case null ->
-            System.out.println("Không có dữ liệu");
+            System.out.println("No data");
 
         default ->
-            System.out.println("Không phải String");
+            System.out.println("Not a String");
     }
 }
 ~~~
 
-Phần bên phải **->** của switch statement phải là một biểu thức được phép dùng làm câu lệnh, một khối lệnh hoặc một lệnh **throw**. Ví dụ gọi method in kết quả là hợp lệ.
+The right-hand side of **->** in a switch statement must be an expression permitted as a statement, a block, or a **throw** statement. Calling a print method, for example, is valid.
 
-### 2.2. Switch expression: trả về một giá trị
+### 2.2. Switch Expression: Returning a Value
 
-Một **switch expression** tính toán một kết quả. Mỗi nhánh phải cung cấp giá trị hoặc kết thúc bằng cách ném ngoại lệ:
+A **switch expression** computes a result. Each branch must provide a value or terminate by throwing an exception:
 
 ~~~java
 static int textLength(Object value) {
@@ -118,13 +118,13 @@ static int textLength(Object value) {
 }
 ~~~
 
-Điểm cần nhớ:
+Key points to remember:
 
-- **return switch (...) { ... };** là một biểu thức trả về giá trị; dấu chấm phẩy sau dấu ngoặc nhọn đóng kết thúc câu lệnh **return**.
-- Các nhánh có thể trả về các kiểu tương thích để tạo kiểu kết quả chung của biểu thức.
-- Dạng mũi tên không tạo fall-through.
+- **return switch (...) { ... };** is an expression returning a value; the semicolon after the closing brace ends the **return** statement.
+- Branches can return compatible types to form a common result type for the expression.
+- The arrow form does not produce fall-through.
 
-Nếu một nhánh cần thực hiện nhiều bước trước khi tạo ra giá trị, dùng **yield** trong khối của switch expression:
+If a branch needs multiple steps before producing a value, use **yield** inside the switch expression block:
 
 ~~~java
 static String summarize(Object value) {
@@ -132,64 +132,64 @@ static String summarize(Object value) {
         case String text -> {
             String normalized = text.strip();
             yield normalized.isEmpty()
-                ? "Chuỗi rỗng"
-                : "Chuỗi: " + normalized;
+                ? "Empty string"
+                : "String: " + normalized;
         }
 
-        case Integer number -> "Số: " + number;
-        case null -> "Không có giá trị";
-        default -> "Không hỗ trợ";
+        case Integer number -> "Number: " + number;
+        case null -> "No value";
+        default -> "Unsupported";
     };
 }
 ~~~
 
-**yield** trả giá trị cho **switch expression** hiện tại. Không dùng **break** để trả giá trị từ một switch expression.
+**yield** returns a value for the current **switch expression**. Do not use **break** to return a value from a switch expression.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Switch statement | Switch expression |
+| Criterion | Switch statement | Switch expression |
 |---|---|---|
-| Mục đích | Thực hiện hành động | Tạo một giá trị |
-| Kết quả | Không có giá trị biểu thức | Có giá trị và kiểu kết quả |
-| Nhánh nhiều câu lệnh | Dùng khối **{ ... }** | Dùng khối và **yield** |
-| Tính đầy đủ | Bắt buộc khi là *enhanced switch statement*, chẳng hạn có pattern label hoặc **case null** | Luôn phải đầy đủ |
-| Trường hợp thường dùng | Ghi log, cập nhật trạng thái, gọi xử lý | Phân loại, tính phí, tạo thông báo, ánh xạ dữ liệu |
+| Purpose | Perform actions | Produce a value |
+| Result | No expression value | Has a value and a result type |
+| Multi-statement branch | Use a **{ ... }** block | Use a block and **yield** |
+| Exhaustiveness | Required when it is an *enhanced switch statement*, e.g. having pattern labels or **case null** | Always required |
+| Common use cases | Logging, updating state, invoking handlers | Classification, fee calculation, message formatting, data mapping |
 
-## 3. Type patterns trong case
+## 3. Type Patterns in case
 
-Dạng cơ bản nhất là **type pattern**:
+The most basic form is a **type pattern**:
 
 ~~~java
 case String text -> ...
 ~~~
 
-Nhãn này có hai vai trò:
+This label serves two roles:
 
-1. Kiểm tra giá trị thực tế có khớp với kiểu **String** hay không.
-2. Nếu khớp, khai báo và khởi tạo biến **text** đã có kiểu **String**.
+1. Tests whether the runtime value matches the **String** type.
+2. If it matches, declares and initializes the variable **text** already typed as **String**.
 
-Ví dụ phân loại nhiều loại đối tượng:
+Example classifying multiple object types:
 
 ~~~java
 static String classify(Object data) {
     return switch (data) {
-        case null -> "Giá trị null";
-        case String text -> "Văn bản dài " + text.length() + " ký tự";
-        case Integer count -> "Số nguyên: " + count;
+        case null -> "Null value";
+        case String text -> "Text of length " + text.length() + " characters";
+        case Integer count -> "Integer: " + count;
         case Boolean flag -> "Boolean: " + flag;
-        case Number number -> "Số khác: " + number;
-        default -> "Đối tượng khác";
+        case Number number -> "Other number: " + number;
+        default -> "Other object";
     };
 }
 ~~~
 
-Cần đặt **case Integer count** trước **case Number number**, vì **Integer** là lớp con của **Number**. Quy tắc thứ tự sẽ được giải thích ở phần dominance.
+**case Integer count** must be placed before **case Number number**, because **Integer** is a subclass of **Number**. Ordering rules will be explained in the dominance section.
 
-**Lưu ý về selector:** Giá trị trong **switch (data)** được tính một lần trước khi xét các nhãn. Với pattern matching chính thức, selector có thể là kiểu tham chiếu như **Object**, **Number**, một interface, một record hoặc một sealed interface. Các mở rộng **switch** trên một số kiểu nguyên thủy khác vẫn là preview trong Java 27.
+**Note on the selector:** The value in **switch (data)** is evaluated once before testing labels. With official pattern matching, the selector can be a reference type such as **Object**, **Number**, an interface, a record, or a sealed interface. Extensions of **switch** to certain other primitive types remain preview in Java 27.
 
-### 3.1. Phạm vi biến được khai báo bởi pattern
+### 3.1. Scope of Pattern-Declared Variables
 
-Biến của type pattern chỉ có hiệu lực ở nơi Java bảo đảm pattern đã khớp. Trong dạng mũi tên, đó là phần thân nhánh **case** (và guard **when**, nếu có).
+A type pattern's variable is only in scope where Java guarantees the pattern has matched. In the arrow form, that is the body of the **case** branch (and the **when** guard, if present).
 
 ~~~java
 static void show(Object input) {
@@ -200,85 +200,85 @@ static void show(Object input) {
 
         case Integer count -> {
             System.out.println(count + 1);
-            // Không dùng được biến text trong nhánh này.
+            // Variable text cannot be used in this branch.
         }
 
         default -> {
-            System.out.println("Khác");
-            // Không dùng được biến count của nhánh trước.
+            System.out.println("Other");
+            // Variable count from the previous branch cannot be used.
         }
     }
 }
 ~~~
 
-Nhờ giới hạn phạm vi, Java ngăn chương trình dùng một biến khi việc kiểm tra kiểu chưa thành công.
+Through scope restriction, Java prevents a program from using a variable when the type check has not succeeded.
 
-### 3.2. Kiểu selector phải tương thích với pattern
+### 3.2. Selector Type Must Be Compatible with the Pattern
 
-Không phải mọi pattern đều hợp lệ cho mọi selector. Trình biên dịch kiểm tra pattern có thể áp dụng cho **kiểu tĩnh** của biểu thức selector hay không.
+Not every pattern is valid for every selector. The compiler checks whether the pattern is applicable to the **static type** of the selector expression.
 
-Ví dụ, khi selector đã có kiểu **String**, kiểm tra nó bằng một type pattern **Integer** không hợp lệ:
+For example, when the selector already has type **String**, testing it with an **Integer** type pattern is invalid:
 
 ~~~java
-// Minh họa lỗi: nhãn Integer không áp dụng được cho String.
+// Error illustration: Integer label is not applicable to String.
 static String invalid(String text) {
     return switch (text) {
-        case Integer n -> "Số: " + n; // Lỗi biên dịch
-        default -> "Chuỗi";
+        case Integer n -> "Number: " + n; // Compilation error
+        default -> "String";
     };
 }
 ~~~
 
-Khi chương trình thật sự cần phân loại nhiều kiểu không liên quan, hãy dùng selector có kiểu chung phù hợp, chẳng hạn **Object** hoặc một interface chung.
+When a program truly needs to classify multiple unrelated types, use a selector with an appropriate common type, such as **Object** or a shared interface.
 
-## 4. Guard khi điều kiện kiểu chưa đủ: when
+## 4. Guards When Type Conditions Are Not Enough: when
 
-Một type pattern chỉ kiểm tra kiểu. Trong thực tế, bạn có thể cần xét thêm độ dài chuỗi, dấu của số, trạng thái hoặc quy tắc nghiệp vụ.
+A type pattern only checks the type. In practice, you may also need to check string length, numeric sign, state, or business rules.
 
-Java cho phép đặt **when** sau pattern:
+Java allows placing **when** after a pattern:
 
 ~~~java
 static String describeText(Object input) {
     return switch (input) {
-        case null -> "Thiếu dữ liệu";
+        case null -> "Missing data";
         case String text when text.isBlank() ->
-            "Chuỗi trống hoặc chỉ gồm khoảng trắng";
+            "Empty or whitespace-only string";
 
         case String text when text.length() <= 8 ->
-            "Chuỗi ngắn: " + text;
+            "Short string: " + text;
 
         case String text ->
-            "Chuỗi dài: " + text;
+            "Long string: " + text;
 
         default ->
-            "Không phải chuỗi";
+            "Not a string";
     };
 }
 ~~~
 
-Quy trình xử lý một nhãn có guard:
+Processing flow for a guarded label:
 
-1. Kiểm tra giá trị có khớp với pattern hay không.
-2. Chỉ khi pattern khớp, khởi tạo các biến pattern rồi đánh giá biểu thức sau **when**.
-3. Nếu guard trả về **true**, chọn nhánh.
-4. Nếu guard trả về **false**, tiếp tục xét nhãn **case** phù hợp tiếp theo.
+1. Check whether the value matches the pattern.
+2. Only when the pattern matches, initialize the pattern variables and then evaluate the expression after **when**.
+3. If the guard returns **true**, select the branch.
+4. If the guard returns **false**, continue checking the next matching **case** label.
 
-Biến **text** có thể được dùng trong guard và phần thân nhánh vì Java đã xác nhận giá trị có kiểu **String**.
+The variable **text** can be used in the guard and in the branch body because Java has already confirmed that the value has type **String**.
 
 ~~~mermaid
 flowchart TD
-    A["Tính selector của switch"] --> B{"Pattern của case có khớp?"}
-    B -->|Không| F["Xét case tiếp theo"]
-    B -->|Có| C{"Có when?"}
-    C -->|Không| E["Chạy nhánh case"]
-    C -->|Có| D{"Guard trả true?"}
-    D -->|Có| E
-    D -->|Không| F
+    A["Evaluate switch selector"] --> B{"Does case pattern match?"}
+    B -->|No| F["Check next case"]
+    B -->|Yes| C{"Has when?"}
+    C -->|No| E["Execute case branch"]
+    C -->|Yes| D{"Guard returns true?"}
+    D -->|Yes| E
+    D -->|No| F
 ~~~
 
-Guard phải có kiểu **boolean** hoặc **Boolean**. Nếu giá trị **Boolean** cần unboxing là **null**, quá trình đánh giá có thể ném **NullPointerException**. Ngoại lệ phát sinh khi đánh giá guard cũng lan ra từ **switch**.
+A guard must have type **boolean** or **Boolean**. If a **Boolean** value to be unboxed is **null**, evaluation can throw **NullPointerException**. Exceptions thrown while evaluating a guard also propagate out of the **switch**.
 
-Nên viết guard ngắn gọn, dễ đọc và hạn chế tác dụng phụ. Với logic phức tạp, hãy tách điều kiện thành method có tên rõ ràng:
+Write guards concisely, readably, and avoid side effects. For complex logic, extract the condition into a clearly named method:
 
 ~~~java
 static boolean isValidCode(String text) {
@@ -287,39 +287,39 @@ static boolean isValidCode(String text) {
 
 static String verify(Object input) {
     return switch (input) {
-        case String code when isValidCode(code) -> "Mã hợp lệ";
-        case String code -> "Mã không hợp lệ";
-        case null -> "Thiếu mã";
-        default -> "Sai kiểu dữ liệu";
+        case String code when isValidCode(code) -> "Valid code";
+        case String code -> "Invalid code";
+        case null -> "Missing code";
+        default -> "Wrong data type";
     };
 }
 ~~~
 
-Nếu nhiều nhãn **case** cùng khớp với một kiểu, thứ tự đặt nhãn ảnh hưởng đến kết quả. Hãy đặt trường hợp cụ thể trước trường hợp tổng quát.
+If multiple **case** labels match the same type, the label ordering affects the result. Place specific cases before general ones.
 
-## 5. Dominance: thứ tự case và các nhánh không thể tới
+## 5. Dominance: Case Ordering and Unreachable Branches
 
-Các nhãn có pattern được xét theo thứ tự. Java kiểm tra trường hợp một nhãn xuất hiện sau bị nhãn trước bao phủ hoàn toàn, khiến nhãn sau không bao giờ được chọn. Đây là quy tắc **dominance**.
+Pattern labels are tested in order. Java checks whether a later label is completely covered by an earlier label, making the later label impossible to select. This is the **dominance** rule.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 static String wrongOrder(Object input) {
     return switch (input) {
         case CharSequence sequence ->
-            "Chuỗi ký tự dài " + sequence.length();
+            "Character sequence of length " + sequence.length();
 
         case String text ->
-            "String: " + text; // Lỗi biên dịch: case bị chi phối
+            "String: " + text; // Compilation error: dominated case
 
-        default -> "Khác";
+        default -> "Other";
     };
 }
 ~~~
 
-Mọi đối tượng **String** cũng là **CharSequence**. Vì vậy **case CharSequence** ở trước đã nhận tất cả giá trị mà **case String** ở sau có thể xử lý.
+Every **String** object is also a **CharSequence**. Thus the earlier **case CharSequence** already accepts every value that **case String** below it could handle.
 
-Đổi thứ tự để trường hợp cụ thể được xử lý trước:
+Reverse the order so the specific case is handled first:
 
 ~~~java
 static String correctOrder(Object input) {
@@ -328,119 +328,119 @@ static String correctOrder(Object input) {
             "String: " + text;
 
         case CharSequence sequence ->
-            "Chuỗi ký tự dài " + sequence.length();
+            "Character sequence of length " + sequence.length();
 
-        case null -> "Không có dữ liệu";
-        default -> "Khác";
+        case null -> "No data";
+        default -> "Other";
     };
 }
 ~~~
 
-Tương tự, một type pattern không guard có thể chi phối các constant label liên quan nếu đứng trước:
+Similarly, an unguarded type pattern can dominate related constant labels if placed ahead of them:
 
 ~~~java
 static String describeInteger(Integer value) {
     return switch (value) {
-        case 0 -> "Số không";
-        case 1 -> "Số một";
-        case Integer number when number > 1 -> "Lớn hơn một";
-        case Integer number -> "Số khác";
+        case 0 -> "Zero";
+        case 1 -> "One";
+        case Integer number when number > 1 -> "Greater than one";
+        case Integer number -> "Other number";
     };
 }
 ~~~
 
-Ở đây **case Integer number** đặt cuối, sau các trường hợp cụ thể. Trình biên dịch có các quy tắc dominance riêng cho guard; không nên giả định rằng mọi guard đều được phân tích để xác định một nhãn không thể tới. Hãy chọn thứ tự dễ hiểu: **hằng cụ thể → pattern có guard → pattern tổng quát**.
+Here **case Integer number** is placed last, after the specific cases. The compiler has specific dominance rules for guards; do not assume every guard is analyzed to determine whether a label is unreachable. Choose a clear order: **specific constants → guarded patterns → general patterns**.
 
-Một pattern không guard và bao phủ toàn bộ kiểu selector còn có thể hoạt động như nhánh cuối tương đương với **default**. Không khai báo thêm **default** sau một pattern đã bao phủ toàn bộ kiểu selector, vì sẽ tạo nhãn không thể tới.
+An unguarded pattern that covers the entire selector type can also act as the final branch equivalent to **default**. Do not declare **default** after a pattern that already covers the entire selector type, as it creates an unreachable label.
 
-## 6. Xử lý null trong pattern switch
+## 6. Handling null in Pattern switch
 
-**null** cần được xử lý riêng. Một type pattern như **case String text** hoặc **case Object object** không khớp với **null**.
+**null** must be handled explicitly. A type pattern such as **case String text** or **case Object object** does not match **null**.
 
-Nếu selector có giá trị **null** và switch không có nhãn **case null**, chương trình ném **NullPointerException**. Nhãn **default** đứng riêng cũng không tự xử lý **null**.
+If the selector evaluates to **null** and the switch has no **case null** label, the program throws **NullPointerException**. A standalone **default** label does not handle **null** automatically either.
 
-Ví dụ xử lý tường minh:
+Explicit handling example:
 
 ~~~java
 static String stringify(Object input) {
     return switch (input) {
-        case null -> "(không có dữ liệu)";
+        case null -> "(no data)";
         case String text -> text;
         default -> input.toString();
     };
 }
 ~~~
 
-Giá trị **null** được xử lý ở nhánh đầu; các giá trị không phải **String** đi tới **default**.
+A **null** value is handled in the first branch; non-**String** values go to **default**.
 
-Có thể gộp **null** với **default** khi cả hai cần cùng một cách xử lý:
+You can combine **null** with **default** when both need the same handling:
 
 ~~~java
 static String onlyStrings(Object input) {
     return switch (input) {
-        case String text -> "Văn bản: " + text;
-        case null, default -> "Không phải văn bản";
+        case String text -> "Text: " + text;
+        case null, default -> "Not text";
     };
 }
 ~~~
 
-Đây là một trường hợp ghép nhãn hợp lệ. **case null** không được ghép tùy ý với một pattern có biến, chẳng hạn **case null, String text**, vì cách ghép đó không hợp lệ.
+This is a valid label combination. **case null** cannot be arbitrarily combined with a pattern that declares a variable, such as **case null, String text**, because that combination is invalid.
 
-### 6.1. Null trong record pattern
+### 6.1. Null in Record Patterns
 
-Một record có thể chứa component tham chiếu bằng **null**. Khi một record pattern con yêu cầu kiểu **String**, component **null** không khớp với pattern con đó. Chương trình có thể dùng một nhánh khác để xử lý record còn lại:
+A record can hold a reference component equal to **null**. When a nested subpattern requires type **String**, a **null** component does not match that subpattern. The program can use another branch to handle the remaining records:
 
 ~~~java
 record User(String name) {}
 
 static String greeting(Object input) {
     return switch (input) {
-        case User(String name) -> "Xin chào, " + name;
-        case User user -> "Người dùng chưa có tên";
-        case null -> "Không có người dùng";
-        default -> "Không phải User";
+        case User(String name) -> "Hello, " + name;
+        case User user -> "Unnamed user";
+        case null -> "No user";
+        default -> "Not a User";
     };
 }
 ~~~
 
-Nếu có **new User(null)**, nhánh **case User(String name)** không khớp và nhánh **case User user** nhận giá trị đó. Điều này khác với **null** ở cấp selector, vốn cần **case null** riêng.
+Given **new User(null)**, the **case User(String name)** branch does not match and the **case User user** branch receives the value. This differs from **null** at the selector level, which requires a dedicated **case null**.
 
-## 7. Tính đầy đủ của switch: exhaustiveness
+## 7. Switch Completeness: Exhaustiveness
 
-Một **switch expression** phải *exhaustive*: trình biên dịch cần chứng minh mọi giá trị selector hợp lệ đều có nhánh xử lý (ngoại trừ cách Java xử lý đặc biệt giá trị **null** như đã nói).
+A **switch expression** must be *exhaustive*: the compiler must prove that every valid selector value has a handling branch (apart from Java's special handling of **null** as described).
 
-Các **enhanced switch statement** cũng phải exhaustive; ví dụ, switch statement có type pattern hoặc **case null** phải bao phủ đủ các trường hợp. Điều này khác với một số switch statement chỉ dùng nhãn hằng truyền thống, vốn có thể không có nhánh **default**.
+**Enhanced switch statements** must also be exhaustive; for example, a switch statement containing pattern labels or **case null** must cover all cases. This differs from traditional switch statements using only constant labels, which may omit a **default** branch.
 
-Ví dụ thiếu nhánh trong switch expression:
+Example missing a branch in a switch expression:
 
 ~~~java
 static String missingCase(Object input) {
     return switch (input) {
-        case String text -> "Chuỗi: " + text;
-        case Integer number -> "Số: " + number;
-        // Lỗi biên dịch: chưa bao phủ các kiểu Object khác.
+        case String text -> "String: " + text;
+        case Integer number -> "Number: " + number;
+        // Compilation error: other Object types are not covered.
     };
 }
 ~~~
 
-Khi không thể liệt kê hết các loại giá trị, hãy thêm **default**:
+When all possible value types cannot be enumerated, add **default**:
 
 ~~~java
 static String completeCase(Object input) {
     return switch (input) {
-        case String text -> "Chuỗi: " + text;
-        case Integer number -> "Số: " + number;
-        case null -> "Không có giá trị";
-        default -> "Kiểu khác";
+        case String text -> "String: " + text;
+        case Integer number -> "Number: " + number;
+        case null -> "No value";
+        default -> "Other type";
     };
 }
 ~~~
 
-Trong những mô hình dữ liệu được giới hạn bởi **sealed types**, có thể đạt tính đầy đủ mà không cần **default**.
+In data models constrained by **sealed types**, exhaustiveness can be achieved without **default**.
 
-### 7.1. Sealed interface và kiểm tra tính đầy đủ tại thời điểm biên dịch
+### 7.1. Sealed Interfaces and Compile-Time Exhaustiveness Checking
 
-Một **sealed interface** quy định những kiểu cụ thể được phép triển khai nó. Trình biên dịch có thể sử dụng danh sách này để kiểm tra các nhánh:
+A **sealed interface** specifies the exact types permitted to implement it. The compiler can use this list to verify the branches:
 
 ~~~java
 sealed interface Message permits TextMessage, ErrorMessage {}
@@ -452,10 +452,10 @@ public class MessageDemo {
     static String render(Message message) {
         return switch (message) {
             case TextMessage text ->
-                "Nội dung: " + text.content();
+                "Content: " + text.content();
 
             case ErrorMessage error ->
-                "Lỗi #" + error.code();
+                "Error #" + error.code();
         };
     }
 
@@ -466,15 +466,15 @@ public class MessageDemo {
 }
 ~~~
 
-Nhánh **default** không bắt buộc vì chỉ có hai kiểu được phép triển khai **Message**, và cả hai đã có **case** tương ứng. Ví dụ cho thấy sự kết hợp giữa **sealed interface**, **record** và **pattern switch** để xử lý các biến thể dữ liệu.
+A **default** branch is not required because only two types are permitted to implement **Message**, and both have corresponding **case** branches. This example illustrates combining **sealed interface**, **record**, and **pattern switch** to handle data variants.
 
-Nếu thêm một subtype được phép mới vào sealed interface rồi biên dịch lại toàn bộ mã, trình biên dịch có thể yêu cầu bổ sung case mới. Đây là lợi ích của việc không dùng **default** để che khuất những kiểu mà chương trình muốn xử lý tường minh.
+If a new permitted subtype is added to the sealed interface and all code is recompiled, the compiler can require adding a new case. That is the benefit of not using **default** to mask types that the program intends to handle explicitly.
 
-Tính exhaustive không đồng nghĩa với việc **null** được xử lý. Với **render(null)**, ví dụ trên vẫn ném **NullPointerException**, vì không có **case null**.
+Exhaustiveness does not mean **null** is handled. With **render(null)**, the example above still throws **NullPointerException**, because there is no **case null**.
 
-### 7.2. Switch trên enum
+### 7.2. Switching on an enum
 
-Một switch expression bao phủ đủ các hằng của **enum** cũng có thể bỏ **default**:
+A switch expression covering all constants of an **enum** can also omit **default**:
 
 ~~~java
 enum Status {
@@ -483,34 +483,34 @@ enum Status {
 
 static String label(Status status) {
     return switch (status) {
-        case NEW -> "Mới";
-        case PROCESSING -> "Đang xử lý";
-        case DONE -> "Hoàn thành";
+        case NEW -> "New";
+        case PROCESSING -> "Processing";
+        case DONE -> "Done";
     };
 }
 ~~~
 
-Khi bổ sung một hằng enum và biên dịch lại mã, compiler yêu cầu xem xét những switch expression chưa bao phủ hằng mới.
+When an enum constant is added and the code is recompiled, the compiler flags switch expressions that do not yet cover the new constant.
 
-### 7.3. Khi nào MatchException xuất hiện?
+### 7.3. When Does MatchException Occur?
 
-Trong một số tình huống hiếm liên quan đến biên dịch riêng biệt hoặc mã nhị phân không đồng bộ, một **switch** đã được xác minh exhaustive khi biên dịch có thể gặp một kiểu mới lúc chạy mà không có nhánh khớp. Khi đó JVM có thể ném **MatchException**.
+In rare situations involving separate compilation or out-of-sync binaries, a **switch** verified as exhaustive at compile time may encounter a new runtime type with no matching branch. In that case, the JVM can throw **MatchException**.
 
-Ví dụ, ứng dụng được biên dịch với hai subtype của sealed interface nhưng sau đó chạy với phiên bản thư viện mới có cấu trúc subtype đã thay đổi, trong khi ứng dụng chưa được biên dịch lại. Đây là lý do cần biên dịch và kiểm tra lại các thành phần liên quan khi mô hình sealed/enum thay đổi.
+For example, an application is compiled against two subtypes of a sealed interface and later runs with a newer library version whose subtype hierarchy changed, without recompiling the application. This is why related components should be recompiled and retested when sealed/enum models change.
 
-Không nên sử dụng **default** chỉ để che lỗi mất đồng bộ mô hình dữ liệu. Khi một tập biến thể là cố định trong thiết kế, nhánh tường minh thường giúp phát hiện thay đổi sớm hơn.
+Do not use **default** merely to hide data-model desynchronization errors. When a set of variants is fixed by design, explicit branches generally help detect changes earlier.
 
-## 8. Record patterns trong switch
+## 8. Record Patterns in switch
 
-**Record pattern** cho phép kiểm tra một record và lấy trực tiếp các component trong cùng một nhãn **case**. Tính năng này đã được chuẩn hóa trong Java 21 và dùng bình thường trên Java 27.
+A **record pattern** allows testing a record and extracting its components directly within the same **case** label. This feature was standardized in Java 21 and works normally on Java 27.
 
-Xét record:
+Consider the record:
 
 ~~~java
 record Point(int x, int y) {}
 ~~~
 
-Thay vì nhận cả record rồi gọi từng accessor:
+Instead of binding the whole record and calling each accessor:
 
 ~~~java
 static String pointText(Object input) {
@@ -518,13 +518,13 @@ static String pointText(Object input) {
         case Point point ->
             "x=" + point.x() + ", y=" + point.y();
 
-        case null -> "Không có tọa độ";
-        default -> "Không phải Point";
+        case null -> "No coordinates";
+        default -> "Not a Point";
     };
 }
 ~~~
 
-Ta có thể trích xuất component trực tiếp:
+We can extract the components directly:
 
 ~~~java
 static String pointText(Object input) {
@@ -532,19 +532,19 @@ static String pointText(Object input) {
         case Point(int x, int y) ->
             "x=" + x + ", y=" + y;
 
-        case null -> "Không có tọa độ";
-        default -> "Không phải Point";
+        case null -> "No coordinates";
+        default -> "Not a Point";
     };
 }
 ~~~
 
-Ở đây **Point(int x, int y)** vừa kiểm tra kiểu record **Point**, vừa khớp và lấy hai component **int** của nó. Các biến **x** và **y** được sử dụng trong nhánh sau mũi tên.
+Here **Point(int x, int y)** both checks the record type **Point** and matches and extracts its two **int** components. The variables **x** and **y** are usable in the branch after the arrow.
 
-**Chú ý:** Việc dùng **int** làm pattern cho *record component* có kiểu **int** là chức năng chính thức của record patterns. Điều này không đồng nghĩa với việc các *top-level primitive patterns* hoặc mọi selector nguyên thủy đã trở thành tính năng chính thức; phần mở rộng đó vẫn preview trong Java 27.
+**Note:** Using **int** as a pattern for a *record component* of type **int** is an official feature of record patterns. This does not mean *top-level primitive patterns* or all primitive selectors have become official features; those extensions remain preview in Java 27.
 
-### 8.1. Record patterns lồng nhau
+### 8.1. Nested Record Patterns
 
-Nếu một record chứa record khác, pattern có thể lồng nhau:
+If a record contains another record, patterns can be nested:
 
 ~~~java
 record Point(int x, int y) {}
@@ -554,31 +554,31 @@ static String showAddress(Object input) {
     return switch (input) {
         case Address(String street, Point(int x, int y))
                 when x >= 0 && y >= 0 ->
-            street + " tại (" + x + ", " + y + ")";
+            street + " at (" + x + ", " + y + ")";
 
         case Address address ->
-            "Địa chỉ chưa đủ tọa độ";
+            "Address missing complete coordinates";
 
         case null ->
-            "Không có địa chỉ";
+            "No address";
 
         default ->
-            "Không phải Address";
+            "Not an Address";
     };
 }
 ~~~
 
-Nhánh đầu chỉ khớp với **Address** có **street** là **String** khác null và **location** là **Point** với các component thỏa guard. Nếu record chứa component null khiến pattern con không khớp, nhánh **case Address address** có thể xử lý.
+The first branch matches only an **Address** whose **street** is a non-null **String** and whose **location** is a **Point** with components satisfying the guard. If the record contains a null component causing the subpattern not to match, the **case Address address** branch can handle it.
 
-Record pattern phù hợp để đọc dữ liệu bất biến và lồng nhau. Nếu cần thực hiện nhiều bước nghiệp vụ, hãy tách chúng thành method thay vì lồng quá nhiều tầng pattern trong một nhãn.
+Record patterns are suitable for reading immutable, nested data. If multiple business steps are needed, extract them into methods rather than nesting too many pattern levels in a single label.
 
-## 9. Giới hạn với generic types và những kiểu khác
+## 9. Limitations with Generic Types and Other Types
 
-Pattern switch sử dụng hệ thống kiểu Java và tuân theo những giới hạn của generic types, type erasure và tính phù hợp của pattern.
+Pattern switch uses Java's type system and obeys the constraints of generic types, type erasure, and pattern applicability.
 
-### 9.1. Kiểm tra List bằng wildcard
+### 9.1. Checking List with a Wildcard
 
-Với một giá trị có kiểu tĩnh **Object**, có thể nhận diện **List** bằng wildcard:
+For a value with static type **Object**, a **List** can be recognized using a wildcard:
 
 ~~~java
 static int sizeOf(Object input) {
@@ -591,9 +591,9 @@ static int sizeOf(Object input) {
 }
 ~~~
 
-Không viết **case List<String> items** để kiểm tra một **Object** có phải danh sách String hay không: Java không thể kiểm tra tham số kiểu **String** tại runtime theo cách đó do type erasure.
+Do not write **case List<String> items** to check whether an **Object** is a list of strings: Java cannot verify the **String** type argument at runtime that way due to type erasure.
 
-Nếu cần xác thực từng phần tử có phải String, hãy dùng **List<?>** rồi kiểm tra từng phần tử:
+If you need to validate that each element is a String, use **List<?>** and check each element:
 
 ~~~java
 static boolean isStringList(Object input) {
@@ -611,27 +611,27 @@ static boolean isStringList(Object input) {
 }
 ~~~
 
-Đây là cách xử lý rõ ràng khi dữ liệu đến từ nguồn không xác định kiểu phần tử.
+This is a clear approach when data comes from a source whose element types are unknown.
 
-### 9.2. Primitive pattern trong Java 27 là preview
+### 9.2. Primitive Patterns in Java 27 Are Preview
 
-Ở Java 27, **JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)** vẫn thuộc diện preview.
+In Java 27, **JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)** remains in preview.
 
-| Trường hợp | Trạng thái trên Java 27 |
+| Case | Status in Java 27 |
 |---|---|
-| **case String s**, **case Integer n** trong switch của **Object** | Chính thức |
-| **case Point(int x, int y)** khi **Point** là record có component **int** | Chính thức |
-| **case null**, guard **when**, kiểm tra exhaustive trên sealed types | Chính thức |
-| Mở rộng switch cho selector **long**, **float**, **double**, **boolean** nguyên thủy | Preview — JEP 532 |
-| Top-level primitive patterns theo JEP 532 | Preview — JEP 532 |
+| **case String s**, **case Integer n** in a switch on **Object** | Official |
+| **case Point(int x, int y)** where **Point** is a record with **int** components | Official |
+| **case null**, **when** guards, exhaustiveness checks on sealed types | Official |
+| Extending switch to primitive **long**, **float**, **double**, **boolean** selectors | Preview — JEP 532 |
+| Top-level primitive patterns per JEP 532 | Preview — JEP 532 |
 
-Preview feature có thể thay đổi ở bản Java sau và yêu cầu tùy chọn biên dịch/chạy riêng. Trong chương trình thông thường cần mã nguồn ổn định, ưu tiên các ví dụ chính thức đã được dùng trong bài.
+Preview features may change in future Java releases and require dedicated compile/run options. In regular programs requiring stable source code, prefer the official examples used in this lesson.
 
-## 10. Cú pháp case có dấu hai chấm và nguy cơ fall-through
+## 10. Colon case Syntax and Fall-Through Risks
 
-Java vẫn hỗ trợ các nhóm câu lệnh sau nhãn **case ... :**. Với pattern variables, kiểu viết này cần cẩn thận vì một nhánh không thể được phép rơi xuống nhánh khác rồi sử dụng biến pattern chưa được khởi tạo.
+Java still supports statement groups after **case ... :** labels. With pattern variables, this style requires care because one branch cannot be allowed to fall through into another branch and use an uninitialized pattern variable.
 
-Ví dụ có **break** rõ ràng:
+Example with explicit **break**:
 
 ~~~java
 static void print(Object input) {
@@ -645,47 +645,47 @@ static void print(Object input) {
             break;
 
         case null:
-            System.out.println("Không có dữ liệu");
+            System.out.println("No data");
             break;
 
         default:
-            System.out.println("Khác");
+            System.out.println("Other");
     }
 }
 ~~~
 
-Nếu bỏ **break** giữa các nhánh có biến pattern, mã có thể bị từ chối khi biên dịch vì luồng điều khiển có thể đi vào nhánh chứa biến chưa được khởi tạo. Đối với mã mới, nên dùng nhãn mũi tên **->** để biểu đạt rõ mỗi nhánh là một phương án xử lý độc lập.
+If **break** is omitted between branches with pattern variables, the code may be rejected at compile time because control flow could enter a branch containing an uninitialized variable. For new code, prefer arrow **->** labels to clearly express that each branch is an independent handling path.
 
-### 10.1. Không nhầm break, return và yield
+### 10.1. Do Not Confuse break, return, and yield
 
-| Từ khóa | Vai trò |
+| Keyword | Role |
 |---|---|
-| **break** | Thoát khỏi switch statement hoặc vòng lặp bao quanh thích hợp |
-| **return** | Thoát khỏi method hiện tại |
-| **yield** | Cung cấp giá trị từ một nhánh khối của switch expression |
-| **throw** | Ném ngoại lệ, có thể dùng trong nhánh của cả statement và expression |
+| **break** | Exits the enclosing switch statement or appropriate loop |
+| **return** | Exits the current method |
+| **yield** | Supplies a value from a block branch of a switch expression |
+| **throw** | Throws an exception; can be used in branches of both statements and expressions |
 
-Ví dụ nhánh ném ngoại lệ trong switch expression:
+Example of a branch throwing an exception in a switch expression:
 
 ~~~java
 static int requirePositive(Object input) {
     return switch (input) {
         case Integer number when number > 0 -> number;
         case Integer number ->
-            throw new IllegalArgumentException("Giá trị phải dương: " + number);
+            throw new IllegalArgumentException("Value must be positive: " + number);
         case null ->
-            throw new IllegalArgumentException("Thiếu giá trị");
+            throw new IllegalArgumentException("Missing value");
         default ->
-            throw new IllegalArgumentException("Không phải Integer");
+            throw new IllegalArgumentException("Not an Integer");
     };
 }
 ~~~
 
-## 11. Ví dụ thực tế: định tuyến yêu cầu xử lý đơn hàng
+## 11. Practical Example: Routing Order Processing Requests
 
-Một hệ thống nhận các yêu cầu tạo đơn hoặc hủy đơn. Mỗi yêu cầu được mô tả bằng **record** và cùng triển khai một **sealed interface**. Pattern switch sẽ phân loại yêu cầu, trích xuất dữ liệu cần dùng và kiểm tra điều kiện hợp lệ.
+A system receives requests to create or cancel an order. Each request is modeled as a **record** implementing a common **sealed interface**. A pattern switch classifies the request, extracts the needed data, and validates conditions.
 
-Ví dụ đầy đủ, lưu trong tệp **OrderRouter.java**:
+Complete example, saved in **OrderRouter.java**:
 
 ~~~java
 public class OrderRouter {
@@ -699,25 +699,25 @@ public class OrderRouter {
     static String handle(OrderRequest request) {
         return switch (request) {
             case null ->
-                "Thiếu yêu cầu";
+                "Missing request";
 
             case Create(String product, int quantity)
                     when product != null && !product.isBlank() && quantity > 0 ->
-                "Tạo đơn: " + quantity + " x " + product;
+                "Create order: " + quantity + " x " + product;
 
             case Create create ->
-                "Yêu cầu tạo đơn không hợp lệ";
+                "Invalid create order request";
 
             case Cancel(long orderId) when orderId > 0 ->
-                "Hủy đơn #" + orderId;
+                "Cancel order #" + orderId;
 
             case Cancel cancel ->
-                "Mã đơn cần hủy không hợp lệ";
+                "Invalid order ID to cancel";
         };
     }
 
     public static void main(String[] args) {
-        System.out.println(handle(new Create("Sách Java", 2)));
+        System.out.println(handle(new Create("Java Book", 2)));
         System.out.println(handle(new Create("", 0)));
         System.out.println(handle(new Cancel(101)));
         System.out.println(handle(new Cancel(-1)));
@@ -726,73 +726,73 @@ public class OrderRouter {
 }
 ~~~
 
-Chạy bằng JDK 27:
+Run with JDK 27:
 
 ~~~bash
 javac OrderRouter.java
 java OrderRouter
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Tạo đơn: 2 x Sách Java
-Yêu cầu tạo đơn không hợp lệ
-Hủy đơn #101
-Mã đơn cần hủy không hợp lệ
-Thiếu yêu cầu
+Create order: 2 x Java Book
+Invalid create order request
+Cancel order #101
+Invalid order ID to cancel
+Missing request
 ~~~
 
-Bài toán kết hợp các cơ chế:
+This problem combines several mechanisms:
 
-- **sealed interface OrderRequest** giới hạn tập biến thể dữ liệu ở **Create** và **Cancel**.
-- **record Create** và **record Cancel** cung cấp dữ liệu có cấu trúc rõ ràng.
-- **case Create(String product, int quantity)** và **case Cancel(long orderId)** dùng record patterns để lấy component.
-- **when** kiểm tra điều kiện nghiệp vụ sau khi pattern khớp.
-- Nhánh **case Create create** và **case Cancel cancel** xử lý trường hợp dữ liệu không đạt guard.
-- **case null** giúp phân biệt yêu cầu vắng mặt.
-- Không cần **default** vì toàn bộ các subtype được phép đã có nhánh bao phủ.
+- **sealed interface OrderRequest** restricts the set of data variants to **Create** and **Cancel**.
+- **record Create** and **record Cancel** provide clearly structured data.
+- **case Create(String product, int quantity)** and **case Cancel(long orderId)** use record patterns to extract components.
+- **when** checks business conditions after the pattern matches.
+- **case Create create** and **case Cancel cancel** handle cases where data fails the guard.
+- **case null** distinguishes an absent request.
+- No **default** is needed because all permitted subtypes are covered by branches.
 
-Đây là ví dụ về điều phối dựa trên dạng dữ liệu. Nếu hệ thống có thêm subtype mới, ví dụ **Update**, phải cập nhật sealed hierarchy và xem xét thêm nhánh xử lý khi biên dịch lại.
+This is an example of data-shape-based dispatch. If the system adds a new subtype, such as **Update**, the sealed hierarchy must be updated and new handling branches considered upon recompilation.
 
-### 11.1. Khi nào nên chọn polymorphism thay cho switch?
+### 11.1. When Should You Choose Polymorphism Over switch?
 
-Pattern switch phù hợp khi một thao tác cần xử lý nhiều biến thể của **mô hình dữ liệu chung**, đặc biệt khi ứng dụng sở hữu tập biến thể sealed.
+Pattern switch fits well when an operation must handle multiple variants of a **shared data model**, especially when the application owns a sealed set of variants.
 
-Nếu mỗi đối tượng tự chịu trách nhiệm về hành vi của nó và các subtype thường xuyên được bổ sung độc lập, method đa hình thông thường trên interface/lớp có thể phù hợp hơn. Không nên tạo những switch dài lặp lại ở khắp hệ thống. Có thể đặt thao tác phân loại trong một method để dễ kiểm tra và bảo trì.
+If each object is responsible for its own behavior and subtypes are frequently added independently, ordinary polymorphic methods on an interface/class may be a better fit. Avoid creating long, duplicated switches scattered across the codebase. You can place the classification operation in a single method for easier testing and maintenance.
 
-## 12. Những lỗi và hiểu nhầm thường gặp
+## 12. Common Errors and Misconceptions
 
-| Lỗi hoặc hiểu nhầm | Hậu quả hoặc cách xử lý |
+| Error or Misconception | Consequence or Resolution |
 |---|---|
-| Đặt **case CharSequence** trước **case String** | **String** bị chi phối, gây lỗi biên dịch; đặt case cụ thể trước. |
-| Đặt **case Integer number** trước **case 0** trên selector phù hợp | Hằng **0** có thể bị pattern bao phủ; đặt hằng trước type pattern. |
-| Cho rằng **default** tự bắt **null** | **null** vẫn dẫn đến **NullPointerException** nếu không có **case null**. |
-| Ghép **case null, String s** | Không hợp lệ; xử lý null riêng hoặc ghép **case null, default**. |
-| Quên nhánh cho kiểu khác trên switch expression | Biên dịch thất bại vì switch không exhaustive. |
-| Dùng **case List<String>** cho một **Object** | Không kiểm tra được tham số generic tại runtime; dùng **List<?>** và xác thực phần tử nếu cần. |
-| Dùng biến pattern trong một case khác | Biến nằm ngoài phạm vi; chỉ dùng biến ở guard và nhánh khớp. |
-| Đặt **case String s** trước **case String s when ...** | Nhánh guard phía sau bị bao phủ; đưa nhánh guard lên trước. |
-| Cho rằng một record pattern luôn khớp khi record có component null | Pattern con có thể không khớp; bổ sung nhánh fallback nếu dữ liệu có thể chứa null. |
-| Dùng dấu **:** và để luồng rơi vào nhánh pattern khác | Có thể gây lỗi vì biến pattern chưa được khởi tạo; ưu tiên **->**. |
-| Dùng **break** để trả giá trị của switch expression | Trong khối switch expression hãy dùng **yield**. |
-| Dùng selector **long/double/boolean** như tính năng đã ổn định | Các mở rộng tương ứng vẫn preview trong Java 27 (JEP 532). |
-| Thêm **default** vào mọi sealed switch | Có thể che việc bổ sung subtype khi cần compiler nhắc cập nhật các nhánh; chỉ thêm khi có chủ đích. |
+| Placing **case CharSequence** before **case String** | **String** is dominated, causing a compilation error; place specific cases first. |
+| Placing **case Integer number** before **case 0** on an applicable selector | The constant **0** can be covered by the pattern; place constants before type patterns. |
+| Assuming **default** automatically catches **null** | **null** still leads to **NullPointerException** if there is no **case null**. |
+| Combining **case null, String s** | Invalid; handle null separately or combine **case null, default**. |
+| Forgetting a branch for other types in a switch expression | Compilation fails because the switch is not exhaustive. |
+| Using **case List<String>** for an **Object** | Generic type arguments cannot be verified at runtime; use **List<?>** and validate elements if needed. |
+| Using a pattern variable in a different case | The variable is out of scope; only use it in the guard and matching branch. |
+| Placing **case String s** before **case String s when ...** | The guarded branch below is dominated; move the guarded branch earlier. |
+| Assuming a record pattern always matches when the record has a null component | A subpattern may fail to match; add a fallback branch if data can contain null. |
+| Using **:** and allowing control to fall through into another pattern branch | Can cause an error due to an uninitialized pattern variable; prefer **->**. |
+| Using **break** to return a value from a switch expression | Inside a switch expression block, use **yield**. |
+| Treating **long/double/boolean** selectors as stable features | The corresponding extensions are still preview in Java 27 (JEP 532). |
+| Adding **default** to every sealed switch | Can hide subtype additions when you want the compiler to remind you to update branches; only add it intentionally. |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Pattern matching trong **switch** là tính năng chính thức từ Java 21 (JEP 441), vẫn áp dụng trên Java 27.
-- **Type patterns** cho phép kiểm tra kiểu và khai báo biến đã đúng kiểu trực tiếp trong nhánh **case**.
-- **when** bổ sung điều kiện; guard chỉ được đánh giá khi pattern đã khớp.
-- Các case được xét theo thứ tự; nhãn tổng quát ở trước có thể **dominate** nhãn cụ thể ở sau và gây lỗi biên dịch.
-- **case null** xử lý giá trị null; **default** riêng lẻ không thay thế nó.
-- Switch expression luôn phải **exhaustive**; enhanced switch statement có pattern cũng phải exhaustive.
-- **Sealed types** và **enum** cho phép compiler chứng minh tính đầy đủ mà không cần default trong nhiều trường hợp.
-- **Record patterns** (JEP 440) có thể trích xuất các component trực tiếp, kể cả khi record lồng nhau.
-- **yield** tạo giá trị từ một khối của switch expression; nhãn **->** tránh fall-through.
-- Mở rộng primitive patterns và switch với một số selector nguyên thủy vẫn là **JEP 532 Fifth Preview** trong Java 27; không nhầm với các phần đã chính thức.
+- Pattern matching in **switch** has been an official feature since Java 21 (JEP 441) and remains applicable in Java 27.
+- **Type patterns** allow checking types and declaring properly typed variables directly in **case** branches.
+- **when** adds a condition; the guard is only evaluated after the pattern matches.
+- Cases are evaluated in order; an earlier general label can **dominate** a later specific label and cause a compilation error.
+- **case null** handles null values; a standalone **default** does not replace it.
+- Switch expressions must always be **exhaustive**; enhanced switch statements with patterns must also be exhaustive.
+- **Sealed types** and **enums** allow the compiler to prove exhaustiveness without default in many cases.
+- **Record patterns** (JEP 440) can extract components directly, including when records are nested.
+- **yield** produces a value from a switch expression block; arrow **->** labels prevent fall-through.
+- Primitive pattern extensions and switching on certain primitive selectors remain **JEP 532 Fifth Preview** in Java 27; do not confuse them with the official features.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 27 — Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html)
 - [Oracle Java SE 27 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html)

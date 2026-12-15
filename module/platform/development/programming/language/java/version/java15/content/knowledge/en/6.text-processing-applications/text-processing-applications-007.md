@@ -1,14 +1,14 @@
-# Chọn text block hoặc tài nguyên ngoài theo kích thước dữ liệu (Java 15+)
+# Choosing Text Blocks or External Resources by Data Size (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Biết quyết định khi nào nên viết văn bản nhiều dòng **ngay trong mã Java bằng text block**, khi nào nên tách ra thành **tệp tài nguyên**, và khi nào phải **đọc theo luồng** thay vì nạp toàn bộ văn bản vào bộ nhớ. Quyết định dựa trên **kích thước thực tế, độ ổn định, nhu cầu chỉnh sửa, cách triển khai và cách sử dụng dữ liệu**; không có một ngưỡng số dòng chung bắt buộc cho mọi dự án.
+Know how to decide when multi-line text belongs **inline in Java code as a text block**, when to extract it into a **resource file**, and when to **stream it** instead of loading the entire text into memory. The decision depends on **actual size, stability, editing needs, deployment model, and how the data is used**; there is no universal line-count threshold mandated for every project.
 
-Text block là cú pháp chính thức từ **Java 15**, tiếp tục hoạt động trên **Java 17 trở lên**. Các API hiện hành dùng trong bài gồm **Class.getResourceAsStream**, **InputStream.readAllBytes**, **Files.readString**, **BufferedReader** và **StandardCharsets.UTF_8**.
+Text blocks have been a standard syntax since **Java 15** and continue working in **Java 17 and later**. Current APIs used in this lesson include **Class.getResourceAsStream**, **InputStream.readAllBytes**, **Files.readString**, **BufferedReader**, and **StandardCharsets.UTF_8**.
 
-## 1. Ba lựa chọn chính
+## 1. Three Primary Options
 
-### A. Text block: nội dung nhỏ, cố định, gắn sát logic
+### A. Text Block: Small, Fixed Content Closely Tied to Logic
 
 ~~~java
 private static final String MESSAGE = """
@@ -18,17 +18,17 @@ private static final String MESSAGE = """
         """;
 ~~~
 
-Text block phù hợp nếu văn bản ngắn, **hiếm khi thay đổi**, dễ hiểu khi nằm ngay cạnh mã dùng nó và có lợi khi được xem cùng một lần review mã nguồn. Text block tạo ra giá trị kiểu **String**; đây là literal trong mã nguồn, không phải tệp riêng hoặc cơ chế stream đặc biệt.
+A text block fits when the text is short, **rarely changes**, is easy to understand right next to the code that uses it, and benefits from being reviewed alongside the source code. A text block produces a **String** value; it is a source-code literal, not a separate file or special streaming mechanism.
 
-Text block đặc biệt hữu ích với câu SQL cố định ngắn, mẫu JSON nhỏ dùng trong test, HTML minh họa, hướng dẫn vài dòng hoặc thông báo ít biến thể. Nếu chỉ có **một dòng đơn giản**, String literal thông thường thường dễ đọc hơn.
+Text blocks are especially useful for short fixed SQL queries, small JSON samples used in tests, illustrative HTML, brief multi-line instructions, or notices with few variations. For a **simple single line**, an ordinary string literal is usually easier to read.
 
-Ưu điểm: mã tự chứa nội dung, không cần đường dẫn hoặc thao tác đọc tệp; dễ tìm chỗ sử dụng. Đổi lại, sửa nội dung đòi **sửa mã, biên dịch và triển khai lại**. Nội dung nhiều trang khiến lớp Java khó đọc, diff khó xem, và trộn trách nhiệm dữ liệu với logic chương trình.
+Pros: the code is self-contained, requiring no path or file I/O; usages are easy to locate. In exchange, changing the content requires **editing code, recompiling, and redeploying**. Multi-page inline content makes Java classes hard to read, obscures diffs, and mixes data concerns with program logic.
 
-Lưu ý: Java loại bỏ phần thụt lề chung không chủ ý và chuẩn hóa dấu kết thúc dòng trong text block khi biên dịch. Hãy kiểm tra chuỗi thực tế nếu byte/khoảng trắng/dấu xuống dòng là phần quan trọng của định dạng.
+Note: Java strips common incidental indentation and normalizes line terminators in text blocks at compile time. Inspect the actual resulting string if bytes, whitespace, or line endings are significant to the format.
 
-### B. Tài nguyên văn bản riêng: nội dung vừa hoặc lớn, dễ quản lý hơn khi tách file
+### B. Dedicated Text Resource: Medium or Large Content, Easier to Manage in a Separate File
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ~~~text
 project/
@@ -37,9 +37,9 @@ project/
     message.txt
 ~~~
 
-Tệp **templates/message.txt** được giữ tách khỏi mã Java. Với ứng dụng có đóng gói JAR, nơi thường đặt tài nguyên là **src/main/resources/** trong dự án Maven hoặc Gradle; công cụ build sẽ đưa chúng lên classpath của ứng dụng.
+The **templates/message.txt** file is kept separate from Java source code. In JAR-packaged applications, the usual place for resources is **src/main/resources/** in Maven or Gradle projects; the build tool places them on the application's classpath.
 
-Đọc tài nguyên được đóng gói trên **classpath** bằng:
+Read a resource packaged on the **classpath** with:
 
 ~~~java
 try (InputStream input =
@@ -51,81 +51,81 @@ try (InputStream input =
 }
 ~~~
 
-*Đây là đoạn mã minh họa nằm trong phương thức có khai báo hoặc xử lý IOException; chương trình hoàn chỉnh có ở mục 5.* Dấu **/** đầu đường dẫn nghĩa là bắt đầu từ **gốc classpath**, khác đường dẫn tương đối của hệ thống tệp.
+*This is an illustrative snippet inside a method that declares or handles IOException; a complete program appears in Section 5.* The leading **/** in the path means starting from the **classpath root**, unlike a relative filesystem path.
 
-Ưu điểm: nội dung có thể dài mà không làm lớp Java khó bảo trì; file có thể được xem bằng đúng định dạng của nó (.txt, .html, .sql, .json), dùng công cụ kiểm tra riêng và được nhiều chức năng tham chiếu.
+Pros: content can be long without making Java classes hard to maintain; files can be viewed in their native format (.txt, .html, .sql, .json), checked with format-specific tools, and referenced by multiple features.
 
-**Phân biệt quan trọng:** tài nguyên **đóng gói trong JAR** tuy nằm ngoài tệp .java nhưng **không phải nội dung chỉnh sửa tự do lúc ứng dụng đang chạy**. Muốn thay nó trong bản ứng dụng đã đóng gói, thông thường vẫn phải build/triển khai lại. Nếu vận hành cần thay nội dung độc lập, hãy dùng **tệp cấu hình/nội dung bên ngoài gói triển khai**, cơ sở dữ liệu hoặc hệ thống quản lý nội dung phù hợp.
+**Important distinction:** a resource **packaged inside a JAR** lies outside `.java` files, yet it is **not freely editable while the application is running**. Updating it in a packaged application still typically requires rebuilding and redeploying. If operations require changing content independently, use an **external configuration/content file outside the deployment artifact**, a database, or an appropriate content management system.
 
-### C. Xử lý theo luồng: khi nội dung quá lớn để nạp toàn bộ
+### C. Streaming Processing: When Content Is Too Large to Load Whole
 
-Nếu tệp có kích thước hàng MB lớn đến GB, hoặc kích thước không dự đoán trước được, việc gọi **readAllBytes()**, **Files.readString()** hay nối toàn bộ dòng vào một String có thể tốn bộ nhớ lớn. Với dữ liệu tuần tự, nên đọc và xử lý dần bằng **BufferedReader** hoặc luồng byte.
+If a file is megabytes to gigabytes in size, or its size is unpredictable, calling **readAllBytes()**, **Files.readString()**, or concatenating all lines into one String can consume excessive memory. For sequential data, read and process incrementally using **BufferedReader** or a byte stream.
 
 ~~~java
 try (BufferedReader reader = new BufferedReader(
         new InputStreamReader(input, StandardCharsets.UTF_8))) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng, không cộng dồn toàn bộ tệp thành một String.
+        // Process each line without accumulating the entire file into one String.
     }
 }
 ~~~
 
-Đây là đoạn minh họa trong ngữ cảnh đã có biến **input** kiểu InputStream; ví dụ runnable ở mục 5 có hàm hoàn chỉnh tương tự.
+This is an illustrative snippet assuming an existing **input** variable of type InputStream; the runnable example in Section 5 provides a similar complete method.
 
-Cách đọc theo dòng thường dùng ít bộ nhớ hơn khi xử lý từng dòng xong rồi bỏ đi. Tuy nhiên, **readLine() loại ký tự kết thúc dòng** và vẫn phải giữ **một dòng** trong bộ nhớ. Với một dòng khổng lồ hoặc cần bảo toàn byte, đọc thành các **khối byte có kích thước giới hạn** và xử lý bằng API phù hợp.
+Line-by-line reading typically uses less memory when each line is processed and discarded. However, **readLine() strips line terminators** and still must hold **one full line** in memory. For huge single lines or when exact bytes must be preserved, read in **bounded-size byte chunks** and process with an appropriate API.
 
-## 2. Kích thước dữ liệu ảnh hưởng đến quyết định ra sao?
+## 2. How Does Data Size Affect the Decision?
 
-Không có quy tắc kiểu “trên N dòng phải dùng file”. Các con số sau chỉ là **điểm bắt đầu để cân nhắc**, không phải giới hạn cú pháp:
+There is no rigid rule like "over N lines must use a file." The following figures are only **starting points for consideration**, not syntax limits:
 
-| Loại nội dung | Lựa chọn thường hợp lý | Lý do |
+| Content Type | Usually Reasonable Choice | Reason |
 | --- | --- | --- |
-| Vài dòng đến vài chục dòng; ổn định, liên quan trực tiếp tới một hàm | **Text block** | Có thể đọc logic và nội dung tại cùng vị trí. |
-| Nhiều đoạn, nhiều trang, hoặc có thể thành hàng trăm dòng | **Tệp tài nguyên** | Dễ chỉnh sửa/soát lỗi định dạng; không làm lớp Java quá dài. |
-| Nhiều mẫu email, HTML, SQL hoặc bản dịch cần nhóm nội dung quản lý riêng | **Tài nguyên hoặc giải pháp template/i18n chuyên dụng** | Tách trách nhiệm nội dung khỏi logic; thay đổi dễ kiểm soát. |
-| Tệp lớn, log, dữ liệu nhiều MB đến GB hoặc kích thước không giới hạn trước | **Đọc tuần tự/streaming** | Tránh tạo một String/byte[] chứa toàn bộ dữ liệu. |
-| Nội dung cần thay đổi lúc chạy mà không biên dịch lại | **Tệp ngoài gói ứng dụng, DB hoặc dịch vụ nội dung** | Classpath resource trong JAR thường không thay đổi độc lập khi runtime. |
+| A few lines to a few dozen lines; stable, directly tied to one method | **Text block** | Logic and content can be read in the same place. |
+| Multiple paragraphs, multiple pages, or potentially hundreds of lines | **Resource file** | Easier to edit and lint formatting; avoids bloating Java classes. |
+| Many email/HTML/SQL templates or translations managed as a content group | **Resources or dedicated template/i18n solution** | Separates content responsibility from logic; changes stay controlled. |
+| Large files, logs, multi-MB to GB data, or unbounded size | **Sequential/streaming reads** | Avoids allocating a single String or byte[] holding all data. |
+| Content that must change at runtime without recompiling | **External file outside package, DB, or content service** | Classpath resources inside a JAR generally cannot be modified independently at runtime. |
 
-Một text block gồm 20 dòng chứa các ký tự Unicode rất dài có thể nặng hơn nhiều so với 200 dòng ngắn. Vì vậy, **đếm số dòng chỉ là dấu hiệu về khả năng đọc**, không thể thay thế việc xem dung lượng và cách sử dụng thực tế.
+A 20-line text block containing very long lines of Unicode characters can weigh much more than 200 short lines. Therefore, **line count is only a readability signal**, never a substitute for checking actual byte size and usage patterns.
 
-### Giới hạn kỹ thuật của hằng chuỗi khi biên dịch
+### Compile-Time Technical Limit of String Literals
 
-Literal chuỗi, bao gồm text block, được biểu diễn trong class file. Trong định dạng class file của JVM, mục **CONSTANT_Utf8_info** có trường **length kiểu u2**; mỗi mục lưu tối đa **65.535 byte theo modified UTF-8**. Một text block quá dài có thể gây lỗi biên dịch như *constant string too long*.
+String literals, including text blocks, are stored in class files. In the JVM class file format, a **CONSTANT_Utf8_info** entry has a **u2 length field**; each entry stores at most **65,535 bytes in modified UTF-8**. An overly long text block can trigger a compile error such as *constant string too long*.
 
-**65.535 byte không đồng nghĩa 65.535 ký tự Java**: chữ có dấu, các ký tự Unicode và modified UTF-8 có thể cần nhiều byte. Đừng thiết kế text block sát giới hạn; với tài liệu dài hoặc nội dung sinh tự động, tách thành tài nguyên riêng sẽ hợp lý hơn. Việc né giới hạn bằng cách chia hoặc nối nhiều literal không tự giải quyết vấn đề bảo trì và bộ nhớ khi sử dụng toàn bộ nội dung.
+**65,535 bytes does not equal 65,535 Java characters**: accented letters, Unicode characters, and modified UTF-8 encoding may require multiple bytes per character. Do not design text blocks near this limit; for long documents or generated content, extracting to a separate resource is more sensible. Working around the limit by splitting or concatenating multiple literals does not solve maintainability or runtime memory issues when using the full content.
 
-Mặt khác, việc cho nội dung vào file **không tự bảo đảm ít tốn RAM**: nếu vẫn đọc toàn bộ file bằng **readAllBytes()** rồi tạo String, ứng dụng vẫn giữ nội dung trong bộ nhớ. **Vị trí lưu trữ** (inline hay file) và **cách đọc lúc chạy** (toàn bộ hay theo luồng) là hai quyết định độc lập.
+Conversely, moving content to a file **does not automatically guarantee low RAM usage**: if you still read the entire file with **readAllBytes()** into a String, the application still holds all content in memory. **Storage location** (inline vs. file) and **runtime reading strategy** (whole vs. streaming) are two independent decisions.
 
-## 3. Phân biệt tài nguyên classpath và tệp ngoài gói ứng dụng
+## 3. Distinguishing Classpath Resources from External Deployment Files
 
-**Tài nguyên classpath** phù hợp với nội dung đi kèm đúng một bản phần mềm: mẫu mặc định, tài liệu trợ giúp, dữ liệu test hoặc cấu hình không đổi theo môi trường. Dùng **Class.getResourceAsStream("/đường/dẫn")** để đọc được cả khi tài nguyên nằm trong JAR. Không giả định URL của tài nguyên luôn chuyển được thành đường dẫn **Path** của hệ thống tệp: tài nguyên trong JAR không phải file độc lập thông thường.
+**Classpath resources** suit content tied to a specific software release: default templates, help documentation, test fixtures, or environment-invariant defaults. Use **Class.getResourceAsStream("/path/to/file")** so it works even when packaged inside a JAR. Do not assume a resource URL can always be converted to a filesystem **Path**: a resource inside a JAR is not a regular standalone file.
 
-**Tệp ngoài gói triển khai** phù hợp khi cần chỉnh sửa nội dung bằng công cụ vận hành mà không tạo lại JAR. Đọc theo đường dẫn filesystem được cấu hình, ví dụ đoạn sau nằm trong phương thức có xử lý IOException:
+**External files outside the deployment package** suit content that operations teams need to edit without rebuilding the JAR. Read from a configured filesystem path, as in the snippet below inside a method handling IOException:
 
 ~~~java
 Path path = Path.of("config", "notice.txt");
 String notice = Files.readString(path, StandardCharsets.UTF_8);
 ~~~
 
-Đường dẫn tương đối ở đây được tính từ **working directory khi chạy chương trình**, không từ package của lớp Java. Trong ứng dụng thật, hãy cấu hình đường dẫn rõ ràng, xét quyền truy cập và báo lỗi khi thiếu tệp. Nếu file có thể rất lớn, thay **Files.readString(...)** bằng phương thức đọc theo luồng.
+The relative path here is resolved from the **working directory when running the program**, not from the Java class's package. In real applications, configure paths explicitly, check permissions, and report missing-file errors. If files can be very large, replace **Files.readString(...)** with a streaming reader.
 
-Đừng nhầm hai cơ chế: **getResourceAsStream** tra cứu **classpath**, còn **Files.readString** mở **tệp trên filesystem**.
+Do not confuse the two mechanisms: **getResourceAsStream** searches the **classpath**, whereas **Files.readString** opens a **file on the filesystem**.
 
-## 4. Quy trình chọn nhanh
+## 4. Quick Selection Checklist
 
-1. **Nội dung có còn rõ ràng khi nằm trong Java không?** Nếu chỉ vài dòng và là phần cố định của thuật toán, text block thường phù hợp. Nếu phải cuộn qua nhiều trang để tìm logic, cân nhắc tách file.
-2. **Ai sửa nội dung và sửa khi nào?** Nếu người viết tài liệu, người quản trị hoặc bộ phận dịch thuật cần sửa độc lập, chọn tài nguyên ngoài code và quy trình triển khai phù hợp.
-3. **Dữ liệu phải đóng gói cùng phiên bản phần mềm không?** Nếu có, dùng classpath resource. Nếu phải chỉnh mà không build lại, dùng nguồn ngoài JAR.
-4. **Kích thước tối đa khi runtime là bao nhiêu?** Nếu lượng dữ liệu lớn hoặc không bị giới hạn, thiết kế đọc tuần tự, giới hạn độ dài và không tích lũy hết vào một String.
-5. **Định dạng có cần bảo toàn byte, dấu xuống dòng, hoặc khoảng trắng?** Text block có xử lý thụt lề và newline lúc biên dịch. Tệp resource thường lưu nội dung theo đúng byte được đóng gói, nhưng bước đọc và xử lý có thể thay đổi dạng dữ liệu.
-6. **Định dạng cần parser hay template engine?** JSON, HTML, SQL, YAML và ngôn ngữ khác vẫn cần công cụ xử lý phù hợp. Text block chỉ tạo String; nó không tự kiểm tra hợp lệ hoặc thay thế tham số an toàn.
+1. **Is the content still clear when placed inside Java?** If it is just a few lines and a fixed part of an algorithm, a text block usually fits. If you have to scroll past pages of text to find logic, consider a separate file.
+2. **Who edits the content and when?** If technical writers, administrators, or translators need to edit independently, choose external resources and an appropriate deployment workflow.
+3. **Must the data be packaged with the software version?** If yes, use a classpath resource. If it must change without rebuilding, use a source outside the JAR.
+4. **What is the maximum runtime size?** If the data volume is large or unbounded, design for streaming reads, enforce length limits, and avoid accumulating everything into one String.
+5. **Does the format require preserving exact bytes, line endings, or whitespace?** Text blocks normalize indentation and newlines at compile time. Resource files preserve the packaged bytes, though reading and processing steps can still alter representation.
+6. **Does the format need a parser or template engine?** JSON, HTML, SQL, YAML, and other languages still require proper processing tools. Text blocks only create a String; they do not validate syntax or safely substitute parameters.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Program
 
-Ví dụ dưới đây dùng **ba hình thức trên cùng một cấu trúc dự án**: thông báo nhỏ được đặt trong text block; tài nguyên riêng được đọc toàn bộ vì đang rất nhỏ; cùng tài nguyên đó được đếm dòng bằng cách đọc tuần tự để minh họa đường xử lý cho dữ liệu lớn.
+The example below demonstrates **all three forms in one project layout**: a short notice placed in a text block; a dedicated resource read whole because it is tiny; and the same resource counted line-by-line via streaming to illustrate the processing path for large data.
 
-Tạo cấu trúc:
+Create the layout:
 
 ~~~text
 demo/
@@ -134,14 +134,14 @@ demo/
     message.txt
 ~~~
 
-Nội dung tệp **templates/message.txt** (mã hóa UTF-8, kết thúc bằng một dấu xuống dòng):
+Contents of **templates/message.txt** (UTF-8 encoded, ending with a single newline):
 
 ~~~text
 Dòng 1: Mẫu lưu ngoài Java.
 Dòng 2: Dễ chỉnh sửa nội dung.
 ~~~
 
-Nội dung **ContentChoiceDemo.java**:
+Contents of **ContentChoiceDemo.java**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -191,14 +191,14 @@ public class ContentChoiceDemo {
 }
 ~~~
 
-Mở terminal tại thư mục **demo/** rồi chạy trên JDK 17 trở lên:
+Open a terminal in the **demo/** directory and run on JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ContentChoiceDemo.java
 java -cp . ContentChoiceDemo
 ~~~
 
-**Stdout chính xác** khi tệp message.txt chứa hai dòng như ở trên:
+**Exact stdout** when `message.txt` contains the two lines shown above:
 
 ~~~text
 === DEMO ===
@@ -209,46 +209,46 @@ Dòng 2: Dễ chỉnh sửa nội dung.
 Số dòng đọc tuần tự: 2
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **INLINE** là text block ngắn, cố định và nằm ngay nơi mã sử dụng.
-- **RESOURCE** là đường dẫn bắt đầu từ gốc classpath. Vì chạy bằng **java -cp .**, thư mục demo/ là gốc classpath nên tìm thấy templates/message.txt.
-- **loadWholeText()** đọc toàn bộ tệp thành byte[] rồi giải mã bằng UTF-8. Cách này phù hợp với tài nguyên nhỏ, đã được kiểm soát kích thước.
-- **countLinesStreaming()** dùng BufferedReader, không lưu mọi dòng cùng lúc; số đếm bằng 2. Nó mở riêng một stream vì stream cũ đã được đóng khi loadWholeText() kết thúc.
-- **try-with-resources** đóng stream/reader kể cả khi xảy ra lỗi; **openResource()** báo IOException có nội dung cụ thể nếu resource không tồn tại.
+- **INLINE** is a short, fixed text block located right where the code uses it.
+- **RESOURCE** is a path starting from the classpath root. Because we run with **java -cp .**, the `demo/` directory is the classpath root, so `templates/message.txt` is found.
+- **loadWholeText()** reads the whole file into `byte[]` and decodes as UTF-8. This suits small resources of controlled size.
+- **countLinesStreaming()** uses `BufferedReader` without holding all lines at once; the count is 2. It opens a fresh stream because the previous stream was closed when `loadWholeText()` finished.
+- **try-with-resources** closes streams/readers even if errors occur; **openResource()** throws an `IOException` with a specific message if the resource is missing.
 
-Ví dụ đã được **biên dịch với tùy chọn --release 17 và chạy thành công trên JDK 24**; mã không sử dụng API legacy.
+This example was **compiled with `--release 17` and verified running on JDK 24**; the code uses no legacy APIs.
 
-Khi đưa dự án vào Maven/Gradle, đặt **message.txt** trong **src/main/resources/templates/** để quy trình build đóng gói vào classpath. Với JAR đã xây dựng, thay file ở thư mục mã nguồn không tự làm bản JAR đang chạy thay đổi.
+When moving to Maven/Gradle, place **message.txt** in **src/main/resources/templates/** so the build packages it onto the classpath. For an already-built JAR, editing the file in the source directory does not automatically change the running JAR.
 
-## 6. Khi file thực sự lớn: tách phần xử lý khỏi nơi lưu
+## 6. When Files Are Truly Large: Decouple Processing from Storage
 
-Một tài nguyên hoặc tệp đọc theo luồng có thể được xử lý mà không dựng thành một String lớn. Trong ví dụ ở mục 5, phương thức **countLinesStreaming()** chỉ giữ bộ đệm và dòng đang xử lý. Nếu cần xử lý hàng triệu dòng, áp dụng cùng nguyên tắc: đọc, xử lý, ghi kết quả và giải phóng dữ liệu từng bước.
+A resource or file read via a stream can be processed without building one massive String. In the Section 5 example, **countLinesStreaming()** holds only the buffer and the current line being processed. To process millions of lines, apply the same pattern: read, process, write output, and release data step by step.
 
-Tuy nhiên, khi phải **hiển thị toàn bộ** hoặc **phân tích dữ liệu cần xem xét toàn thể**, việc streaming đơn thuần không xóa đi nhu cầu bộ nhớ của thuật toán đầu ra. Lúc đó, cần định nghĩa giới hạn, phân trang, xử lý theo lô, index hoặc lưu kết quả trên đĩa.
+However, when you must **display everything at once** or **run analytics requiring global state**, streaming alone does not eliminate the output algorithm's memory needs. In such cases, define bounds, pagination, batching, indexing, or disk-backed storage for intermediate results.
 
-Với dữ liệu không phải văn bản (ảnh, âm thanh, tệp nén), hãy lưu dưới dạng **tài nguyên nhị phân** và dùng API đọc byte hoặc stream phù hợp; không biến toàn bộ dữ liệu nhị phân thành text block.
+For non-text data (images, audio, compressed archives), store them as **binary resources** and use byte-oriented APIs or streams; never turn binary data into a text block.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-1. **Chọn theo số dòng cứng nhắc.** Số dòng không phản ánh kích thước byte hay khả năng bảo trì. Nội dung dài, ít thay đổi nhưng nhiều trang vẫn có thể nên tách file.
-2. **Hiểu text block là String “đọc từ tệp”.** Text block là literal biên dịch từ mã nguồn; muốn lấy nội dung file cần API I/O hoặc resource.
-3. **Đặt tài nguyên dưới src/main/resources nhưng chạy java -cp . ở sai thư mục.** Phải bảo đảm tài nguyên đã nằm trên **classpath thực tế** tại thời điểm chạy.
-4. **Dùng filesystem Path cho resource trong JAR.** Ưu tiên **getResourceAsStream** cho tài nguyên đóng gói.
-5. **Cho rằng tài nguyên trong JAR sửa nóng được.** Muốn thay độc lập, dùng nguồn nội dung runtime bên ngoài.
-6. **Nạp file lớn vào RAM bằng readAllBytes/Files.readString.** Chọn stream nếu không cần nắm toàn bộ nội dung cùng lúc; đặt giới hạn kích thước khi đầu vào không đáng tin.
-7. **Không chỉ định charset.** Chọn **StandardCharsets.UTF_8** khi giải mã văn bản UTF-8; khớp với charset thực tế của file.
-8. **Không đóng stream hoặc bỏ qua lỗi thiếu resource.** Dùng try-with-resources và kiểm tra null khi getResourceAsStream không tìm thấy.
-9. **Giả định text block giữ nguyên mọi khoảng trắng.** Việc chuẩn hóa thụt lề và newline của text block có thể làm dữ liệu khác nguồn văn bản thô.
-10. **Đưa dữ liệu động/nhạy cảm cố định vào mã hoặc JAR.** Dùng nguồn runtime và cơ chế quản lý dữ liệu phù hợp; không coi việc tách thành resource là biện pháp bảo mật.
+1. **Picking based on a rigid line count.** Line count reflects neither byte size nor maintainability. Multi-page content that rarely changes may still belong in a separate file.
+2. **Thinking a text block is a String "read from a file."** A text block is a literal compiled from source code; reading file contents requires I/O or resource APIs.
+3. **Placing resources under `src/main/resources` yet running `java -cp .` from the wrong directory.** Ensure the resource is actually on the **effective runtime classpath**.
+4. **Using a filesystem `Path` for resources inside a JAR.** Prefer **getResourceAsStream** for packaged resources.
+5. **Assuming resources inside a JAR are hot-editable.** For independent updates, use an external runtime content source.
+6. **Loading huge files into RAM with `readAllBytes`/`Files.readString`.** Choose streaming when you do not need the whole content at once; enforce size limits on untrusted inputs.
+7. **Omitting the charset.** Specify **StandardCharsets.UTF_8** when decoding UTF-8 text; match the file's actual charset.
+8. **Failing to close streams or ignoring missing-resource errors.** Use `try-with-resources` and check for `null` when `getResourceAsStream` does not find the resource.
+9. **Assuming text blocks preserve all whitespace unchanged.** Compile-time indentation and newline normalization in text blocks can make the result differ from raw text files.
+10. **Embedding dynamic or sensitive secrets into code or JARs.** Use runtime configuration sources and proper secrets management; separating something into a resource file is not a security measure.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-**Text block** phù hợp với văn bản đa dòng **nhỏ, cố định và gắn sát mã**. **Tài nguyên riêng** giúp quản lý văn bản dài, nội dung có định dạng riêng hoặc cần người khác biên tập. **Tệp ngoài bản triển khai** phù hợp nếu nội dung cần thay đổi lúc chạy. Với dữ liệu rất lớn hoặc chưa biết kích thước, **xử lý theo luồng** để tránh nạp tất cả vào String. Hai câu hỏi phải trả lời độc lập là **lưu ở đâu** và **đọc như thế nào**.
+**Text blocks** fit **small, fixed multi-line text closely coupled to code**. **Dedicated resources** help manage long text, format-specific content, or files edited by non-developers. **External deployment files** fit when content must change at runtime. For very large or unbounded data, **stream** the data to avoid loading everything into a String. Two questions must be answered independently: **where to store it** and **how to read it**.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
 - Oracle, *Programmer's Guide to Text Blocks* (Java 17): https://docs.oracle.com/en/java/javase/17/text-blocks/index.html
-- Oracle, *JVM Specification*, mục 4.4.7 (**CONSTANT_Utf8_info**, Java 25): https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.4.7
+- Oracle, *JVM Specification*, Section 4.4.7 (**CONSTANT_Utf8_info**, Java 25): https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.4.7
 - Oracle, **Class.getResourceAsStream(String)** (Java 17): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getResourceAsStream(java.lang.String)
 - Oracle, **InputStream.readAllBytes()** (Java 17): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html#readAllBytes()

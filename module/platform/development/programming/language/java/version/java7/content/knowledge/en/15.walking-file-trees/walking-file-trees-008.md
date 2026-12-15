@@ -1,44 +1,44 @@
-# Giới hạn độ sâu và tùy chọn theo liên kết khi duyệt cây tệp trong Java
+# Limiting Depth and Link-Following Options When Walking File Trees in Java
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Khi duyệt một thư mục bằng Java, chúng ta thường không muốn truy cập mọi thứ ở mọi cấp. Ví dụ:
+When traversing a directory in Java, we often do not want to visit everything at every level. For example:
 
-- Quét tệp cấu hình chỉ trong thư mục gốc và **hai cấp con**.
-- Tìm các tệp `.json` dưới một thư mục dự án nhưng không đi sâu vô hạn.
-- Đếm hoặc lọc các tệp của một cây thư mục theo giới hạn độ sâu.
-- Lựa chọn có đi theo **symbolic link** (*symlink*, liên kết tượng trưng) hay chỉ coi link là một phần tử được phát hiện trong cây.
-- Tránh vòng lặp link dẫn trở lại thư mục tổ tiên và tránh vô tình duyệt ra ngoài phạm vi dự kiến.
+- Scan configuration files only in the root directory and **two child levels**.
+- Search for `.json` files under a project directory without descending infinitely.
+- Count or filter files in a directory tree subject to a depth limit.
+- Choose whether to follow **symbolic links** (*symlinks*) or merely treat a link as an entry discovered in the tree.
+- Avoid link cycles leading back to an ancestor directory and avoid accidentally traversing outside the intended scope.
 
-Java NIO.2 cung cấp hai nhóm API quan trọng:
+Java NIO.2 provides two key API groups:
 
 ~~~java
-// Duyệt có Stream<Path>; nhớ đóng stream:
+// Traverse with Stream<Path>; remember to close the stream:
 Files.walk(start, maxDepth);
 
-// Duyệt bằng FileVisitor với giới hạn và tùy chọn:
+// Traverse with FileVisitor with limits and options:
 Files.walkFileTree(start, options, maxDepth, visitor);
 ~~~
 
-Đoạn này là **cú pháp minh họa**, giả sử `start` là `Path`, `maxDepth` là `int` không âm, `options` là `Set<FileVisitOption>` và `visitor` là `FileVisitor<? super Path>`. Cả `Files.walk` và `Files.walkFileTree` có thể duyệt theo độ sâu, nhưng **cách trả kết quả và xử lý lỗi khác nhau**.
+This snippet is **illustrative syntax**, assuming `start` is a `Path`, `maxDepth` is a non-negative `int`, `options` is a `Set<FileVisitOption>`, and `visitor` is a `FileVisitor<? super Path>`. Both `Files.walk` and `Files.walkFileTree` can traverse with depth limits, though **their return types and error handling differ**.
 
-**Điểm cốt lõi:** `maxDepth` là **số mức có thể đi xuống tính từ `start`**, còn `FOLLOW_LINKS` là **quy tắc xử lý symbolic link**. Giới hạn độ sâu và quyết định đi theo link là **hai chiều cấu hình độc lập**.
+**Core takeaway:** `maxDepth` is **the number of levels downward from `start`**, whereas `FOLLOW_LINKS` is **the rule for handling symbolic links**. Depth limits and link-following decisions are **two independent configuration dimensions**.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Xác định đúng độ sâu `0`, `1`, `2` và tính bao gồm đường dẫn bắt đầu.
-2. Phân biệt các overload của `walk`, `find` và `walkFileTree`.
-3. Hiểu mặc định **không theo symbolic link** và cách dùng `FileVisitOption.FOLLOW_LINKS`.
-4. Biết giới hạn độ sâu không phải giới hạn số file, I/O hay ranh giới bảo mật.
-5. Hiểu `FileSystemLoopException` khi theo link tạo chu trình.
-6. Xử lý `Stream`, `IOException`, `UncheckedIOException`, các callback của `FileVisitor` và các tình huống thư mục thay đổi khi đang duyệt.
-7. Viết mã Java 21 chạy được, có đầu ra chính xác, có kiểm thử trên filesystem tạm, không yêu cầu quyền đặc biệt để chạy bài chính.
+1. Accurately determine depths `0`, `1`, `2` and the inclusion of the start path.
+2. Distinguish the overloads of `walk`, `find`, and `walkFileTree`.
+3. Understand the default **no-follow symbolic links** behavior and how to use `FileVisitOption.FOLLOW_LINKS`.
+4. Know that depth limits are not limits on file count, I/O, or security boundaries.
+5. Understand `FileSystemLoopException` when following links forms a cycle.
+6. Handle `Stream`, `IOException`, `UncheckedIOException`, `FileVisitor` callbacks, and cases where directories mutate mid-traversal.
+7. Write runnable Java 21 code with exact output, tested on a temporary filesystem, requiring no special privileges for the main example.
 
-**Phiên bản:** `FileVisitOption.FOLLOW_LINKS` và `Files.walkFileTree` đã có từ Java 7; `Files.walk` và `Files.find` bổ sung từ Java 8. **Tất cả vẫn là API đang được hỗ trợ trên JDK hiện đại**. Ví dụ dùng Java 21 và không khuyến nghị API legacy.
+**Version note:** `FileVisitOption.FOLLOW_LINKS` and `Files.walkFileTree` have existed since Java 7; `Files.walk` and `Files.find` were added in Java 8. **All remain supported APIs on modern JDKs.** Examples use Java 21 and avoid legacy APIs.
 
-## 2. Khái niệm độ sâu: bắt đầu từ số 0
+## 2. The Concept of Depth: Starting from 0
 
-Giả sử cây thư mục có cấu trúc sau, với `root` là điểm bắt đầu duyệt:
+Suppose a directory tree has the following structure, with `root` as the traversal starting point:
 
 ~~~text
 root/                         depth = 0
@@ -49,32 +49,32 @@ root/                         depth = 0
         └── details.txt       depth = 3
 ~~~
 
-Bất kỳ tên nào được đi tới bằng `start.resolve(...)` đều có mức bằng **số thành phần tên bổ sung tính từ start** trong một cây không thay đổi. Vì vậy:
+Any name reached via `start.resolve(...)` has a depth equal to **the number of additional name components from `start`** in an unchanged tree. Therefore:
 
-| `maxDepth` | Những phần tử được nhìn thấy khi dùng `Files.walk(root, maxDepth)` |
+| `maxDepth` | Elements Seen When Using `Files.walk(root, maxDepth)` |
 | --- | --- |
-| `0` | Chỉ có `root`, không có con |
+| `0` | Only `root`, no children |
 | `1` | `root`, `root.txt`, `team` |
-| `2` | Các phần tử mức 0, 1 và thêm `team/member.txt`, `team/deep` |
-| `3` | Các phần tử mức 0–2 và thêm `team/deep/details.txt` |
-| `Integer.MAX_VALUE` | Mức giới hạn rất lớn; thường dùng để biểu diễn muốn duyệt toàn cây |
+| `2` | Level 0 and 1 items, plus `team/member.txt`, `team/deep` |
+| `3` | Level 0–2 items, plus `team/deep/details.txt` |
+| `Integer.MAX_VALUE` | Very large limit; typically used to indicate traversing the whole tree |
 
-**Mốc tính:** `start` có **depth 0**, kể cả khi chính `start` nằm sâu dưới ổ đĩa. `maxDepth=1` bao gồm **con trực tiếp** chứ không chỉ những file con; directory tại depth 1 vẫn xuất hiện trong kết quả.
+**Reference baseline:** `start` is at **depth 0**, even if `start` itself sits deep on disk. `maxDepth=1` includes **direct children**, not just child files; directories at depth 1 still appear in the results.
 
-Hai sai lầm thường gặp:
+Two common mistakes:
 
-- Tưởng `maxDepth=1` sẽ duyệt tiếp một cấp bên dưới các thư mục con. Thực tế các thư mục con **được phát hiện** ở depth 1, nhưng **không mở** để duyệt cháu của chúng.
-- Tưởng `maxDepth=0` sẽ không thấy gì. Theo hợp đồng `Files.walk`, stream vẫn chứa **phần tử start**, nếu việc truy cập start được cho phép.
+- Thinking `maxDepth=1` will traverse one more level beneath subdirectories. In reality, subdirectories are **discovered** at depth 1, yet **not opened** to traverse their children.
+- Thinking `maxDepth=0` yields nothing. By `Files.walk`'s contract, the stream still contains **the `start` element**, provided `start` is accessible.
 
-**Giới hạn độ sâu không có nghĩa số lượng mục tối đa.** Một thư mục có hàng triệu tệp con vẫn có thể tạo lượng công việc rất lớn với `maxDepth=1`. `maxDepth` cũng không phải giới hạn kích thước byte hay thời gian chạy.
+**A depth limit does not mean a maximum item count.** A directory with millions of direct child files can still generate immense work even at `maxDepth=1`. `maxDepth` is also not a byte-size limit or runtime limit.
 
-### 2.1. Giá trị âm
+### 2.1. Negative Values
 
-`Files.walk(start, -1)` và `Files.walkFileTree(start, options, -1, visitor)` ném `IllegalArgumentException`: `maxDepth` phải không âm. Nếu giá trị đến từ cấu hình/người dùng, hãy kiểm tra trước thay vì coi số âm là “không giới hạn”.
+`Files.walk(start, -1)` and `Files.walkFileTree(start, options, -1, visitor)` throw `IllegalArgumentException`: `maxDepth` must be non-negative. If the value comes from configuration or user input, validate it upfront instead of treating negative numbers as "unlimited".
 
-## 3. `Files.walk`: duyệt bằng một Stream có giới hạn
+## 3. `Files.walk`: Traversing with a Depth-Bounded Stream
 
-Cú pháp:
+Syntax:
 
 ~~~java
 try (Stream<Path> stream = Files.walk(start, 2)) {
@@ -82,20 +82,20 @@ try (Stream<Path> stream = Files.walk(start, 2)) {
 }
 ~~~
 
-Đoạn minh họa cần import `java.nio.file.Files`, `Path`, `java.util.stream.Stream` và xử lý `IOException`.
+Illustrative snippet requiring imports for `java.nio.file.Files`, `Path`, `java.util.stream.Stream`, and `IOException` handling.
 
-**Hợp đồng chính:**
+**Key contract:**
 
-- Trả `Stream<Path>`, bao gồm `start`.
-- Stream được **populate lười** (*lazy*) theo chiều sâu (*depth-first*) trong lúc tiêu thụ.
-- Mặc định **không theo symbolic links**.
-- Có thể truyền `FOLLOW_LINKS` nếu muốn duyệt vào target của symbolic link tới thư mục.
-- Thứ tự các mục con **không được bảo đảm** theo bảng chữ cái. Khi cần kết quả tái lập được cho bài test, có thể `sorted()` sau khi chuyển sang tên ổn định.
-- Stream giữ các directory resource đang mở; **phải đóng bằng try-with-resources**.
-- Stream **weakly consistent**, không đóng băng cây; thay đổi diễn ra trong lúc duyệt có thể được phản ánh hoặc không.
-- Lỗi I/O khi mở `start` có thể được ném dưới dạng checked `IOException`; nếu phát sinh trong quá trình lazy iteration sau khi phương thức trả về, có thể được bọc thành `UncheckedIOException`.
+- Returns `Stream<Path>`, including `start`.
+- The stream is **lazily populated** depth-first as it is consumed.
+- By default **does not follow symbolic links**.
+- You can pass `FOLLOW_LINKS` to descend into directory symlink targets.
+- Order among child entries **is not guaranteed** to be alphabetical. When reproducible output is needed for tests, call `sorted()` after converting to stable names.
+- The stream holds open directory resources; **it must be closed with try-with-resources**.
+- The stream is **weakly consistent** and does not freeze the tree; concurrent modifications during traversal may or may not be reflected.
+- An I/O error opening `start` can be thrown as a checked `IOException`; errors arising during lazy iteration after the method returns can be wrapped in `UncheckedIOException`.
 
-Ví dụ lọc **file thường** trong hai cấp:
+Example filtering **regular files** within two levels:
 
 ~~~java
 try (Stream<Path> entries = Files.walk(start, 2)) {
@@ -105,11 +105,11 @@ try (Stream<Path> entries = Files.walk(start, 2)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**; `List`, `LinkOption` phải được import và `start` có trước. `Files.isRegularFile` thực hiện kiểm tra thuộc tính tại thời điểm gọi; cây tệp có thể thay đổi khi đang duyệt. Với yêu cầu xét attributes hiệu quả hơn, `Files.find` cung cấp sẵn `BasicFileAttributes` cho predicate.
+This is an **illustrative snippet**; `List` and `LinkOption` must be imported and `start` declared beforehand. `Files.isRegularFile` performs an attribute check at invocation time; the tree can change mid-traversal. For more efficient attribute filtering, `Files.find` passes `BasicFileAttributes` directly to the predicate.
 
-### 3.1. Đóng Stream dù chỉ lấy một phần
+### 3.1. Close the Stream Even When Taking Only a Subset
 
-Ngay cả với `limit(10)` hoặc `findFirst()`, vẫn phải đóng stream:
+Even with `limit(10)` or `findFirst()`, you must still close the stream:
 
 ~~~java
 try (Stream<Path> entries = Files.walk(start, 3)) {
@@ -117,9 +117,9 @@ try (Stream<Path> entries = Files.walk(start, 3)) {
 }
 ~~~
 
-Đây là ví dụ minh họa. `limit(10)` chỉ giới hạn **số phần tử trả ra** cho pipeline; nó không thay thế `maxDepth` và không cho một hàng rào bảo mật. `findFirst()` hoặc `limit(...)` cũng không tự đóng stream có tài nguyên I/O.
+This is an illustrative example. `limit(10)` only bounds **the number of elements emitted** downstream; it does not replace `maxDepth` and provides no security boundary. Neither `findFirst()` nor `limit(...)` automatically closes streams holding I/O resources.
 
-### 3.2. `Files.find` khi cần lọc theo thuộc tính
+### 3.2. `Files.find` When Filtering by Attributes
 
 ~~~java
 try (Stream<Path> matches = Files.find(
@@ -129,38 +129,38 @@ try (Stream<Path> matches = Files.find(
 }
 ~~~
 
-Đây là đoạn minh họa, cần `start` và import `Stream`, `Path`, `Files`. `Files.find` duyệt tương tự `Files.walk`, nhưng nhận `BiPredicate<Path, BasicFileAttributes>`. Nó có thể tránh việc đọc lại attributes trong bước `filter`. Quy tắc **maxDepth**, mặc định **không theo link**, lỗi I/O và **đóng Stream** vẫn cần ghi nhớ.
+This is an illustrative snippet requiring `start` and imports for `Stream`, `Path`, and `Files`. `Files.find` traverses similarly to `Files.walk`, yet accepts a `BiPredicate<Path, BasicFileAttributes>`. It can avoid re-reading attributes during a `filter` step. Rules for **`maxDepth`**, default **no-follow**, I/O errors, and **closing the `Stream`** still apply.
 
-Dù dùng `find`, việc kiểm tra attributes cũng chỉ là một quan sát: file có thể bị sửa/xóa/thay link ngay sau đó, nên thao tác đọc hoặc ghi thực tế vẫn cần xử lý exception.
+Even when using `find`, checking attributes is only an observation: files can be modified, deleted, or swapped for links right afterward, so actual read/write operations still need exception handling.
 
-## 4. `Files.walkFileTree`: dùng FileVisitor có kiểm soát callback
+## 4. `Files.walkFileTree`: Using FileVisitor for Callback Control
 
-Hai overload chính:
+Two main overloads:
 
 ~~~java
 Files.walkFileTree(start, visitor);
 
-// Có options và maxDepth:
+// With options and maxDepth:
 Files.walkFileTree(start, options, maxDepth, visitor);
 ~~~
 
-Đoạn minh họa; `visitor` là đối tượng triển khai `FileVisitor` hoặc lớp con của `SimpleFileVisitor`, `options` là `Set<FileVisitOption>`.
+Illustrative snippet; `visitor` implements `FileVisitor` or subclasses `SimpleFileVisitor`, and `options` is `Set<FileVisitOption>`.
 
-Khác với `Files.walk`:
+Unlike `Files.walk`:
 
-- `walkFileTree` chủ động **gọi visitor** khi duyệt, không trả `Stream<Path>`.
-- `preVisitDirectory(dir, attrs)` chạy trước khi đi vào các mục con của directory thực sự được mở ở mức thấp hơn giới hạn.
-- `visitFile(file, attrs)` chạy với file hoặc các mục không duyệt xuống tiếp.
-- `postVisitDirectory(dir, exc)` chạy sau khi hoàn thành traversal bên trong directory đã mở.
-- `visitFileFailed(file, exc)` xử lý lỗi không đọc được thuộc tính, không mở được directory hoặc lỗi vòng lặp link.
-- Visitor trả `FileVisitResult.CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS` hoặc `TERMINATE` để điều khiển công việc.
-- Nếu callback ném `IOException` chưa xử lý, `walkFileTree` dừng và truyền exception cho caller. Callback mặc định của `SimpleFileVisitor.visitFileFailed` thường ném lại lỗi.
+- `walkFileTree` actively **invokes the visitor** during traversal instead of returning `Stream<Path>`.
+- `preVisitDirectory(dir, attrs)` runs before entering child entries of directories opened strictly below the depth limit.
+- `visitFile(file, attrs)` runs for files or entries not descended into further.
+- `postVisitDirectory(dir, exc)` runs after completing traversal inside an opened directory.
+- `visitFileFailed(file, exc)` handles failures to read attributes, open directories, or link-loop errors.
+- The visitor returns `FileVisitResult.CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, or `TERMINATE` to control execution.
+- If a callback throws an unhandled `IOException`, `walkFileTree` stops and propagates the exception to the caller. `SimpleFileVisitor.visitFileFailed` rethrows errors by default.
 
-### 4.1. Chi tiết rất quan trọng ở đúng mức `maxDepth`
+### 4.1. A Critical Detail Right at `maxDepth`
 
-Theo Javadoc, với `Files.walkFileTree(start, options, maxDepth, visitor)`, **một thư mục ở chính depth = maxDepth được báo qua `visitFile`**, chứ **không** qua `preVisitDirectory` để duyệt con.
+Per Javadoc, in `Files.walkFileTree(start, options, maxDepth, visitor)`, **a directory at exactly `depth == maxDepth` is reported via `visitFile`**, **not** via `preVisitDirectory` to traverse children.
 
-Ví dụ cây:
+Example tree:
 
 ~~~text
 root/                     depth 0
@@ -169,19 +169,19 @@ root/                     depth 0
         └── details.txt   depth 3
 ~~~
 
-Nếu gọi `walkFileTree(root, emptyOptions, 2, visitor)`:
+If calling `walkFileTree(root, emptyOptions, 2, visitor)`:
 
-- `root` (depth 0) và `team` (depth 1) được gọi `preVisitDirectory`.
-- `deep` (depth 2) **không** được mở để duyệt, nhưng được gọi `visitFile`; attributes của nó có thể có `attrs.isDirectory() == true`.
-- `details.txt` (depth 3) **không** được duyệt.
+- `root` (depth 0) and `team` (depth 1) receive `preVisitDirectory`.
+- `deep` (depth 2) is **not** opened for traversal, yet receives `visitFile`; its attributes will have `attrs.isDirectory() == true`.
+- `details.txt` (depth 3) is **not** visited.
 
-Đây là điểm khác với ngộ nhận “`visitFile` chỉ có thể nhận regular file”. Tại ranh giới maxDepth, `visitFile` **có thể nhận directory**.
+This contradicts the misconception that "`visitFile` can only receive regular files". At the `maxDepth` boundary, `visitFile` **can receive directories**.
 
-Muốn biết loại phần tử, dùng `BasicFileAttributes` mà callback cung cấp. Khi viết logic copy/xóa, đừng xử lý mọi `visitFile` như file thường mà không kiểm tra.
+To identify the entry type, inspect the `BasicFileAttributes` provided to the callback. When writing copy or delete logic, never treat every `visitFile` invocation as a regular file without checking.
 
-### 4.2. Có thể bỏ qua một nhánh cụ thể bằng `SKIP_SUBTREE`
+### 4.2. Skipping a Specific Branch with `SKIP_SUBTREE`
 
-Ví dụ minh họa trong một `SimpleFileVisitor<Path>`:
+Illustrative example inside a `SimpleFileVisitor<Path>`:
 
 ~~~java
 @Override
@@ -195,17 +195,17 @@ public FileVisitResult preVisitDirectory(
 }
 ~~~
 
-Đây là **callback minh họa**, không phải một class độc lập: cần biến `Path start` trong phạm vi phù hợp. `SKIP_SUBTREE` giúp bỏ một directory và các con của nó, bổ sung cho giới hạn `maxDepth` toàn cục. Nếu muốn bỏ **các thư mục anh em còn lại**, dùng `SKIP_SIBLINGS` theo hợp đồng visitor; `TERMINATE` dừng traversal.
+This is an **illustrative callback**, not a standalone class: it requires a `Path start` variable in scope. `SKIP_SUBTREE` skips a directory and its children, complementing the global `maxDepth` limit. To skip **remaining sibling directories**, use `SKIP_SIBLINGS` per the visitor contract; `TERMINATE` halts traversal.
 
-**Không tự suy luận:** `SKIP_SUBTREE` không giới hạn các nhánh khác trừ khi callback trả trạng thái tương ứng. `maxDepth` mới là giới hạn độ sâu chung.
+**Do not assume:** `SKIP_SUBTREE` does not constrain other branches unless the callback returns the corresponding status. `maxDepth` is the global depth limit.
 
-## 5. Chương trình Java 21 hoàn chỉnh: kiểm tra depth và callback ở ranh giới
+## 5. Complete Java 21 Program: Testing Depth and Boundary Callbacks
 
-Ví dụ sau **không cần quyền tạo symlink**, nên chạy được trên filesystem bình thường. Chương trình tạo riêng một cây tạm, ghi vài file mẫu, duyệt ở các mức `0–3`, lọc regular files bằng `Files.find`, ghi lại callback của `walkFileTree` ở depth 2, kiểm tra đầu vào âm, rồi dọn file tạm đã tạo.
+The following example **requires no symlink-creation privileges**, so it runs on any normal filesystem. The program creates a dedicated temp tree, writes sample files, traverses at depths `0–3`, filters regular files via `Files.find`, records `walkFileTree` callbacks at depth 2, tests negative input, and cleans up the temp files it created.
 
-Để stdout giống nhau trên Windows/Linux, code dùng `root.relativize(path)`, thay dấu phân cách thành `/` **chỉ để in**, và `sorted()` **chỉ để ổn định thứ tự trình bày**. Bản thân traversal không hứa sắp xếp theo tên.
+To keep stdout identical on Windows and Linux, the code uses `root.relativize(path)`, replaces separators with `/` **only for printing**, and calls `sorted()` **only for deterministic presentation order**. Traversal itself does not promise sorting by name.
 
-Tạo file `src/main/java/demo/TreeDepthExample.java`:
+Create the file `src/main/java/demo/TreeDepthExample.java`:
 
 ~~~java
 package demo;
@@ -301,14 +301,14 @@ public final class TreeDepthExample {
 }
 ~~~
 
-Dùng JDK 21 từ thư mục chứa `src/`:
+Run with JDK 21 from the directory containing `src/`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/TreeDepthExample.java
 java -cp out demo.TreeDepthExample
 ~~~
 
-**Stdout chính xác** trên môi trường filesystem được kiểm thử:
+**Exact stdout** on the tested filesystem environment:
 
 ~~~text
 depth0=[.]
@@ -321,27 +321,27 @@ boundaryDirViaVisitFile=true
 negativeDepth=IllegalArgumentException
 ~~~
 
-### Giải thích chi tiết output
+### Detailed Output Explanation
 
-1. **`depth0=[.]`:** `Files.walk(root,0)` chỉ trả lại chính `root`. Hàm `label` hiển thị nó thành `.`.
-2. **`depth1`:** thêm file `root.txt` và directory `team`. Chưa vào `team` để thấy `member.txt`.
-3. **`depth2`:** thêm `team/member.txt` và `team/deep`. Directory `deep` ở ranh giới được thấy nhưng con `details.txt` chưa xuất hiện.
-4. **`depth3`:** thêm `team/deep/details.txt` vì lúc này được phép đi xuống mức 3.
-5. **`regular2`:** `Files.find(root,2, (p,attrs) -> attrs.isRegularFile())` chỉ lấy hai regular file ở mức không quá 2, bỏ directories.
-6. **`visitorDepth2`:** `D` là callback `preVisitDirectory`, `F` là callback `visitFile`. `team/deep` là directory nhưng vẫn đi qua `visitFile` ở mức tối đa.
-7. **`boundaryDirViaVisitFile=true`:** chương trình xác nhận thuộc tính `isDirectory()` của `team/deep` trong `visitFile`; không được cho rằng visitor chỉ gửi file thường.
-8. **`negativeDepth=IllegalArgumentException`:** giá trị depth âm bị bác bỏ.
+1. **`depth0=[.]`:** `Files.walk(root,0)` returns only `root` itself. `label` displays it as `.`.
+2. **`depth1`:** adds `root.txt` and directory `team`. Does not enter `team` to see `member.txt`.
+3. **`depth2`:** adds `team/member.txt` and `team/deep`. Directory `deep` at the boundary is seen, yet its child `details.txt` does not appear.
+4. **`depth3`:** adds `team/deep/details.txt` because descending to level 3 is now permitted.
+5. **`regular2`:** `Files.find(root,2, (p,attrs) -> attrs.isRegularFile())` selects only the two regular files at depth ≤ 2, excluding directories.
+6. **`visitorDepth2`:** `D` indicates `preVisitDirectory`, `F` indicates `visitFile`. `team/deep` is a directory yet passes through `visitFile` at the maximum depth.
+7. **`boundaryDirViaVisitFile=true`:** the program verifies `isDirectory()` on `team/deep` inside `visitFile`; never assume the visitor only delivers regular files.
+8. **`negativeDepth=IllegalArgumentException`:** negative depth values are rejected.
 
-Đây là bài test **có kiểm soát**, không cố tình tạo symlink hoặc vòng lặp nguy hiểm. Thứ tự in được `sorted()` sau traversal, vì thứ tự filesystem entries không phải điều cần kiểm chứng ở đây.
+This is a **controlled test** that does not intentionally create symlinks or dangerous loops. Print order is `sorted()` after traversal, because filesystem entry ordering is not what is under test here.
 
-## 6. Mặc định **không theo symbolic link**
+## 6. Default Behavior: **Do Not Follow Symbolic Links**
 
-**Symbolic link** là một đối tượng filesystem chứa đường dẫn tới một file hoặc directory khác. Khi phát hiện symlink tới thư mục, chương trình có hai lựa chọn khác biệt:
+A **symbolic link** is a filesystem object holding a path to another file or directory. Upon encountering a symlink to a directory, a program has two distinct choices:
 
-- **Không theo link (mặc định):** symlink có thể xuất hiện như một phần tử trong kết quả, nhưng **không duyệt vào các con của thư mục đích** thông qua nó.
-- **Theo link (`FOLLOW_LINKS`):** traversal có thể đi qua symlink vào directory target, rồi tiếp tục duyệt sâu, trong phạm vi `maxDepth`.
+- **Do not follow links (default):** the symlink can appear as an element in the results, yet **its target directory's children are not traversed** through it.
+- **Follow links (`FOLLOW_LINKS`):** traversal can step through the symlink into the target directory and continue deeper, within `maxDepth`.
 
-Ví dụ:
+Example:
 
 ~~~text
 /work/root/
@@ -349,21 +349,21 @@ Ví dụ:
                record.json
 ~~~
 
-Đây là sơ đồ ý nghĩa, không phải cú pháp tạo symlink của Java. Nếu `start=/work/root`:
+This is a conceptual diagram, not Java symlink-creation syntax. If `start=/work/root`:
 
-| Lời gọi | Kết quả liên quan tới link |
+| Call | Link-Related Result |
 | --- | --- |
-| `Files.walk(start, 1)` | Có thể thấy `link` ở depth 1; không thấy `link/record.json` |
-| `Files.walk(start, 2)` | Vẫn không đi qua link nếu không bật FOLLOW_LINKS |
-| `Files.walk(start, 1, FOLLOW_LINKS)` | Thấy `link` tại depth 1; không có chỗ để đi vào con vì đã chạm giới hạn |
-| `Files.walk(start, 2, FOLLOW_LINKS)` | Có thể thấy `link/record.json` tại depth 2 |
-| `Files.walkFileTree(start, Set.of(FOLLOW_LINKS), 2, visitor)` | Có thể vào thư mục đích qua link và gọi visitor cho con ở depth 2 |
+| `Files.walk(start, 1)` | Can see `link` at depth 1; does not see `link/record.json` |
+| `Files.walk(start, 2)` | Still does not cross `link` without `FOLLOW_LINKS` |
+| `Files.walk(start, 1, FOLLOW_LINKS)` | Sees `link` at depth 1; cannot enter children due to depth limit |
+| `Files.walk(start, 2, FOLLOW_LINKS)` | Can see `link/record.json` at depth 2 |
+| `Files.walkFileTree(start, Set.of(FOLLOW_LINKS), 2, visitor)` | Can enter target directory via link and invoke visitor for children at depth 2 |
 
-Kết quả thực tế cần file/link tồn tại, provider hỗ trợ link và quyền truy cập đủ. **`FOLLOW_LINKS` không xóa giới hạn độ sâu**; nó chỉ thay quyết định đi qua link.
+Actual results require the file/link to exist, provider support for links, and sufficient permissions. **`FOLLOW_LINKS` does not lift the depth limit**; it only changes whether links are traversed.
 
-### 6.1. Cú pháp cấu hình đúng cho hai API
+### 6.1. Proper Configuration Syntax for Both APIs
 
-Với `Files.walk`, tùy chọn là **varargs `FileVisitOption...`**:
+With `Files.walk`, options are **`FileVisitOption...` varargs**:
 
 ~~~java
 try (Stream<Path> entries = Files.walk(
@@ -372,7 +372,7 @@ try (Stream<Path> entries = Files.walk(
 }
 ~~~
 
-Với `Files.walkFileTree`, tùy chọn là **`Set<FileVisitOption>`**:
+With `Files.walkFileTree`, options are a **`Set<FileVisitOption>`**:
 
 ~~~java
 Files.walkFileTree(
@@ -382,13 +382,13 @@ Files.walkFileTree(
         visitor);
 ~~~
 
-Đây đều là đoạn minh họa với biến đầu vào phù hợp và xử lý `IOException`.
+Both are illustrative snippets with valid inputs and `IOException` handling.
 
-**Không nhầm:** `LinkOption.NOFOLLOW_LINKS` dùng cho các API hỏi thuộc tính/đường dẫn hỗ trợ `LinkOption` (ví dụ `Files.isDirectory`, `Files.readAttributes` hoặc `Path.toRealPath`). Nó **không phải** `FileVisitOption` truyền cho `Files.walk`. Với traversal, **mặc định đã là không theo link**; `FileVisitOption` công khai trên Java 21 chỉ có `FOLLOW_LINKS`.
+**Do not confuse:** `LinkOption.NOFOLLOW_LINKS` is used for attribute/path query APIs supporting `LinkOption` (such as `Files.isDirectory`, `Files.readAttributes`, or `Path.toRealPath`). It is **not** a `FileVisitOption` passed to `Files.walk`. For traversal, **not following links is already the default**; the only public `FileVisitOption` constant in Java 21 is `FOLLOW_LINKS`.
 
-### 6.2. `Files.isDirectory` và quan sát symlink
+### 6.2. `Files.isDirectory` and Observing Symlinks
 
-Với `link` trỏ tới một directory tồn tại:
+Given `link` pointing to an existing directory:
 
 ~~~java
 boolean directoryThroughLink = Files.isDirectory(link);
@@ -397,21 +397,21 @@ boolean linkItselfIsDirectory =
 boolean symbolicLink = Files.isSymbolicLink(link);
 ~~~
 
-Đây là đoạn minh họa, cần `Path link`. Thông thường:
+This is an illustrative snippet requiring `Path link`. Typically:
 
-- `directoryThroughLink` là `true` vì kiểm tra mặc định theo link tới target directory.
-- `linkItselfIsDirectory` là `false` vì khi không theo link, đối tượng được xét là symlink, không phải directory thường.
-- `symbolicLink` là `true`.
+- `directoryThroughLink` is `true` because the check follows the link to the target directory by default.
+- `linkItselfIsDirectory` is `false` because without following links, the inspected object is a symlink, not a regular directory.
+- `symbolicLink` is `true`.
 
-Chú ý: đây là các kết quả kiểm tra **tại thời điểm gọi**; link/target có thể thay đổi trước khi duyệt hoặc trước khi mở file.
+Note: these checks reflect state **at the moment of the call**; links or targets can change before traversal or before opening a file.
 
-## 7. Chương trình Java 21 tùy chọn: kiểm tra link trỏ ra ngoài cây bắt đầu
+## 7. Optional Java 21 Program: Testing a Link Pointing Outside the Start Tree
 
-Phần này cần filesystem và tài khoản có **quyền tạo symbolic link**. Một số môi trường Windows hoặc filesystem không hỗ trợ; chương trình **bỏ qua riêng bài thử link** nếu tạo link không thành công, không giả vờ đã xác minh hành vi follow trong trường hợp đó.
+This section requires a filesystem and account with **permission to create symbolic links**. Some Windows environments or filesystems do not allow it; the program **skips the link test separately** if link creation fails, rather than pretending to have verified link-following in that case.
 
-Ví dụ tạo một vùng tạm gồm `start/` và `outside/`, đặt file `secret.txt` trong `outside/`, rồi tạo `start/alias` làm symlink tới `outside/`. Cả hai thư mục đều ở **vùng tạm do chương trình tạo**, nhưng `outside` nằm **ngoài root traversal `start`**.
+The example creates a temp space containing `start/` and `outside/`, places `secret.txt` in `outside/`, and creates `start/alias` as a symlink to `outside/`. Both directories sit inside **program-created temp space**, yet `outside` lies **outside the traversal root `start`**.
 
-Tạo file `src/main/java/demo/SymlinkDepthExample.java`:
+Create the file `src/main/java/demo/SymlinkDepthExample.java`:
 
 ~~~java
 package demo;
@@ -483,22 +483,22 @@ public final class SymlinkDepthExample {
 }
 ~~~
 
-Chạy tương tự bài chính:
+Run just like the main example:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/SymlinkDepthExample.java
 java -cp out demo.SymlinkDepthExample
 ~~~
 
-**Nếu tạo symbolic link không được phép trong môi trường thử nghiệm**, output là:
+**If creating symbolic links is not permitted in the test environment**, the output is:
 
 ~~~text
 symlinks=unavailable
 ~~~
 
-Đây cũng là kết quả tại môi trường Windows dùng để kiểm thử ví dụ này: biên dịch sạch và kết thúc an toàn, **không** tuyên bố đã duyệt symlink thật.
+This was also the observed outcome in the Windows environment used to test this example: it compiles cleanly and exits safely without claiming to have traversed real symlinks.
 
-**Nếu filesystem cho phép tạo và theo symlink** như mô tả, output của các thao tác liên quan là:
+**If the filesystem allows creating and following symlinks** as described, the output for the corresponding checks is:
 
 ~~~text
 nofollow-depth2=[., alias]
@@ -510,13 +510,13 @@ is-dir-no-follow=false
 outside-when-followed=true
 ~~~
 
-Cần phân biệt: trường hợp trên là **kỳ vọng theo cấu trúc test khi link thực sự được tạo**, không phải stdout đã quan sát ở môi trường không cấp quyền tạo link.
+Keep this distinction clear: the output above represents **the expected result per test structure when links are actually created**, not stdout observed in an environment without link-creation permissions.
 
-Ý nghĩa: mặc định không theo link nên chỉ thấy `alias`; bật `FOLLOW_LINKS` và cho phép depth 2 thì thấy thêm `alias/secret.txt`. Mục tiêu thật của đường dẫn đó **nằm ngoài `start`**, dù tên trả về do `root.relativize(...)` trông như một file con.
+Meaning: by default links are not followed, so only `alias` is seen; enabling `FOLLOW_LINKS` with depth 2 reveals `alias/secret.txt`. The real target of that path **resides outside `start`**, even though `root.relativize(...)` makes it look like a child file.
 
-## 8. Theo liên kết có thể tạo **chu trình**
+## 8. Following Links Can Create **Cycles**
 
-Giả sử:
+Suppose:
 
 ~~~text
 root/
@@ -524,15 +524,15 @@ root/
     back -> root/
 ~~~
 
-Nếu bật `FOLLOW_LINKS`, đường dẫn có thể tạo chuỗi `root/dir/back/dir/back/...` nếu traversal không phát hiện chu trình.
+If `FOLLOW_LINKS` is enabled, paths could form `root/dir/back/dir/back/...` if traversal lacked cycle detection.
 
-Theo Javadoc, khi `FOLLOW_LINKS` được bật, Java theo dõi tổ tiên của các thư mục đã duyệt để phát hiện **vòng lặp tới directory tổ tiên**. Nó có thể dùng `file-key` hoặc `Files.isSameFile` nếu key không có sẵn.
+Per Javadoc, when `FOLLOW_LINKS` is enabled, Java tracks ancestors of traversed directories to detect **cycles back to an ancestor directory**. It may use `file-key` or `Files.isSameFile` if keys are unavailable.
 
-- Với `Files.walkFileTree`, một chu trình được báo tới callback `visitFileFailed` bằng `FileSystemLoopException`.
-- Với `Files.walk` / `Files.find`, lỗi I/O phát sinh trong quá trình lazy iteration có thể xuất hiện dưới dạng `UncheckedIOException`, trong đó cause là `FileSystemLoopException`.
-- Việc phát hiện chu trình giúp traversal không cứ thế đi vô hạn qua tổ tiên, nhưng **không bảo đảm** mọi đồ thị link với nhiều đường trỏ chéo sẽ được duyệt **chỉ một lần**. Một file hoặc directory ngoài tổ tiên có thể được đi tới bằng các alias khác nhau.
+- With `Files.walkFileTree`, a cycle is reported to `visitFileFailed` as a `FileSystemLoopException`.
+- With `Files.walk` / `Files.find`, an I/O error occurring during lazy iteration can surface as `UncheckedIOException` whose cause is `FileSystemLoopException`.
+- Cycle detection prevents traversal from looping infinitely through ancestors, yet **does not guarantee** that link graphs with multiple cross-references are visited **only once**. A non-ancestor file or directory can be reached through multiple aliases.
 
-Ví dụ minh họa trong visitor:
+Illustrative example inside a visitor:
 
 ~~~java
 @Override
@@ -546,38 +546,38 @@ public FileVisitResult visitFileFailed(Path file, IOException exc)
 }
 ~~~
 
-Đây là **callback minh họa**, cần import `FileSystemLoopException`, `IOException`, `Path`, `FileVisitResult` và đặt bên trong lớp extends `SimpleFileVisitor<Path>`. Chỉ tiếp tục (`CONTINUE`) nếu chính sách ứng dụng cho phép bỏ qua chu trình; các lỗi truy cập khác nên được báo hoặc xử lý minh bạch.
+This is an **illustrative callback** requiring imports for `FileSystemLoopException`, `IOException`, `Path`, and `FileVisitResult`, placed inside a class extending `SimpleFileVisitor<Path>`. Only `CONTINUE` if application policy permits skipping cycles; other access errors should be reported or handled transparently.
 
-**Không dùng `FOLLOW_LINKS` một cách vô điều kiện trong chương trình copy, xóa hoặc scan file untrusted.** Nó có thể đưa traversal ra khỏi directory gốc; việc phát hiện vòng lặp **không thay thế** chính sách an toàn phạm vi.
+**Never use `FOLLOW_LINKS` unconditionally in programs that copy, delete, or scan untrusted files.** It can lead traversal outside the root directory; cycle detection **does not replace** scope security policies.
 
-## 9. `maxDepth` **không phải sandbox**
+## 9. `maxDepth` **Is Not a Sandbox**
 
-Một hiểu nhầm nguy hiểm là: “Đã giới hạn depth 2 thì chắc chắn không thể truy cập dữ liệu bên ngoài thư mục tôi chọn.”
+A dangerous misconception is: "Since I limited depth to 2, nothing outside my chosen directory can possibly be accessed."
 
-Sai. Nếu `start/alias` là symlink tới `/outside`, bật `FOLLOW_LINKS` cho phép đạt tới `alias/file` ở depth 2 dù **đích thực** nằm ở ngoài `start`. Độ sâu mô tả **mức duyệt qua các đường dẫn theo traversal**, không phải kiểm tra ranh giới real path của filesystem.
+False. If `start/alias` is a symlink to `/outside`, enabling `FOLLOW_LINKS` allows reaching `alias/file` at depth 2 even though **the real target** lies outside `start`. Depth measures **traversal path steps**, not real-path filesystem boundaries.
 
-Vì vậy, khi xử lý dữ liệu không tin cậy:
+Therefore, when handling untrusted data:
 
-1. Xác định rõ có cần follow symlink hay không. **Mặc định không theo** thường là lựa chọn an toàn hơn cho việc lập chỉ mục/copy/xóa cây mà bạn không muốn đi ra ngoài phạm vi dự kiến.
-2. Nếu bắt buộc follow, cần định nghĩa **phạm vi real directory** hợp lệ, kiểm tra link target và quyền truy cập trong kiến trúc thao tác file thực tế.
-3. Không xem `Path.normalize()` hoặc `Path.startsWith(root)` trên đường dẫn lexical là chứng minh một path không thoát root.
-4. Nếu attacker có thể thay đổi link giữa kiểm tra và mở file, có thể xảy ra **TOCTOU**. `toRealPath` cũng chỉ xác minh ở thời điểm gọi; cần cơ chế bảo vệ mạnh hơn như permission isolation/directory-handle APIs trong môi trường phù hợp.
-5. `maxDepth` không phải giới hạn số mục, CPU, tổng bytes hoặc thời gian chạy. Nếu cần *budget*, thêm đếm mục/size/thời gian và chính sách dừng riêng.
+1. Decide explicitly whether symlinks should be followed. **Not following by default** is usually safer for indexing/copying/deleting trees where escaping scope is unacceptable.
+2. If following is mandatory, define valid **real-directory scopes**, verify link targets, and enforce permissions in actual file-operation architecture.
+3. Do not treat `Path.normalize()` or `Path.startsWith(root)` on lexical paths as proof that a path cannot escape root.
+4. If an attacker can swap links between check and file open, **TOCTOU** can occur. Even `toRealPath` only verifies at call time; stronger protections like permission isolation or directory-handle APIs are needed where appropriate.
+5. `maxDepth` does not bound item count, CPU, total bytes, or runtime. If a *budget* is required, add explicit item/size/time counters and stop policies.
 
-### 9.1. Đọc/copy/xóa cây có mục tiêu khác nhau
+### 9.1. Reading, Copying, and Deleting Trees Have Different Goals
 
-- **Duyệt để hiển thị:** có thể liệt kê symlink như một entry mà không cần follow.
-- **Tìm file:** cần chính sách rõ ràng về việc có tính target của link và có cho cùng file xuất hiện qua nhiều alias không.
-- **Copy cây:** nếu follow, phải quyết định copy nội dung target hay bản thân link, rủi ro vượt root, cycles và metadata. Không suy ra từ tên.
-- **Xóa cây:** việc follow link có thể dẫn tới duyệt và xóa nội dung **ngoài** thư mục muốn dọn. Không sao chép máy móc ví dụ walker có `FOLLOW_LINKS` vào code xóa production.
+- **Traversing for display:** symlinks can be listed as entries without following them.
+- **Searching for files:** define a clear policy on whether to include link targets and whether the same file may appear under multiple aliases.
+- **Copying trees:** if following, decide whether to copy target contents or the link itself, and account for escaping root, cycles, and metadata. Never infer from names.
+- **Deleting trees:** following links can traverse and delete contents **outside** the intended cleanup directory. Never blindly copy `FOLLOW_LINKS` examples into production deletion code.
 
-**Một lựa chọn API không thay thế policy bảo mật.** Dù Java phát hiện ancestor loops, nó không xác định hộ bạn đâu là dữ liệu được phép đọc/xóa.
+**An API option does not replace a security policy.** Even though Java detects ancestor loops, it does not determine for you which data is authorized to be read or deleted.
 
-## 10. Xử lý IOException khác nhau giữa Stream và FileVisitor
+## 10. Different `IOException` Handling Between Stream and FileVisitor
 
-### 10.1. `Files.walk` và `Files.find`
+### 10.1. `Files.walk` and `Files.find`
 
-Cần tách hai giai đoạn:
+Separate the two phases:
 
 ~~~java
 try (Stream<Path> paths = Files.walk(start, 3)) {
@@ -585,28 +585,28 @@ try (Stream<Path> paths = Files.walk(start, 3)) {
 }
 ~~~
 
-Đây là đoạn minh họa. `Files.walk(...)` có thể ném checked `IOException` ngay lúc tạo stream nếu có lỗi truy cập start. Sau khi tạo thành công, thao tác `forEach` có thể ném **`UncheckedIOException`** khi lỗi xảy ra trong quá trình lazy iteration.
+This is an illustrative snippet. `Files.walk(...)` can throw checked `IOException` immediately when creating the stream if accessing `start` fails. After creation succeeds, `forEach` can throw **`UncheckedIOException`** when an error happens during lazy iteration.
 
-Mẫu xử lý có phân biệt:
+Pattern distinguishing both:
 
 ~~~java
 try (Stream<Path> paths = Files.walk(start, 3)) {
     paths.forEach(System.out::println);
 } catch (UncheckedIOException ex) {
     IOException cause = ex.getCause();
-    // Xử lý lỗi I/O phát sinh trong lúc duyệt lười.
+    // Handle I/O error occurring during lazy traversal.
 } catch (IOException ex) {
-    // Xử lý lỗi mở start / các lỗi checked từ Files.walk/close.
+    // Handle error opening start / checked errors from Files.walk/close.
 }
 ~~~
 
-Đây là đoạn minh họa, cần import `java.io.UncheckedIOException` và `java.io.IOException`. Tùy use case, có thể để các lỗi truyền lên thay vì bắt ngay trong pipeline.
+This is an illustrative snippet requiring imports for `java.io.UncheckedIOException` and `java.io.IOException`. Depending on the use case, you may let errors propagate instead of catching inside the pipeline.
 
-**Không quên try-with-resources:** ngay cả khi `Stream` ném lỗi trong terminal operation, các directory handles nó sở hữu vẫn cần được đóng kịp thời.
+**Do not forget try-with-resources:** even if the `Stream` throws inside a terminal operation, the directory handles it owns still need timely closure.
 
 ### 10.2. `Files.walkFileTree`
 
-Với visitor:
+With a visitor:
 
 ~~~java
 Files.walkFileTree(start, options, maxDepth, new SimpleFileVisitor<>() {
@@ -618,165 +618,165 @@ Files.walkFileTree(start, options, maxDepth, new SimpleFileVisitor<>() {
 });
 ~~~
 
-Đây là đoạn minh họa. Khi lỗi thuộc tính, mở directory hoặc symlink loop, visitor có thể quyết định:
+This is an illustrative snippet. On attribute errors, directory-open failures, or symlink loops, the visitor can decide:
 
-- **Báo lỗi:** ném lại `exc`.
-- **Bỏ qua có chủ đích:** log/ghi nhận và trả `CONTINUE` nếu chính sách cho phép.
-- **Dừng traversal:** trả `TERMINATE` khi gặp trường hợp cần dừng.
+- **Report error:** rethrow `exc`.
+- **Intentional skip:** log/record and return `CONTINUE` if policy permits.
+- **Stop traversal:** return `TERMINATE` when stopping is warranted.
 
-Không bỏ mọi lỗi rồi coi kết quả là “đã quét đủ”. Bỏ lỗi quyền truy cập có thể làm mất file trong tập kết quả; quyết định này cần được thể hiện trong báo cáo/telemetry của ứng dụng.
+Do not ignore all errors and treat results as a "complete scan". Ignoring permission errors can drop files from results; this decision must be reflected in application reports/telemetry.
 
-### 10.3. `postVisitDirectory` và lỗi duyệt directory
+### 10.3. `postVisitDirectory` and Directory Traversal Errors
 
-Nếu không thể đọc hết các entry trong một directory, `postVisitDirectory(dir, exc)` có thể được gọi với `exc != null`. Một ứng dụng quét cần ghi nhận hoặc ném lại lỗi đó; đừng chỉ xử lý `visitFileFailed` rồi nghĩ toàn bộ traversal đã chắc chắn không lỗi.
+If all entries in a directory could not be read, `postVisitDirectory(dir, exc)` can be invoked with `exc != null`. Scanning applications must record or rethrow that error; do not handle only `visitFileFailed` and assume the rest of traversal was guaranteed error-free.
 
-## 11. Tối ưu phạm vi và hiệu năng
+## 11. Optimizing Scope and Performance
 
-`maxDepth` là một công cụ để giảm vùng cần đi qua, nhưng chưa đủ để tối ưu mọi trường hợp:
+`maxDepth` is a tool to shrink the traversed region, though not sufficient for every optimization case:
 
-| Nhu cầu | Gợi ý |
+| Requirement | Recommendation |
 | --- | --- |
-| Chỉ xem thư mục gốc | `Files.walk(root, 0)` |
-| Chỉ xem trực tiếp mục con | `Files.walk(root, 1)` |
-| Chỉ xem hai cấp con | `Files.walk(root, 2)` |
-| Cần attributes và lọc | `Files.find(root, depth, predicate)` |
-| Cần bỏ thư mục `.git` và điều khiển callback | `walkFileTree` + `SKIP_SUBTREE` |
-| Cần xử lý lỗi theo từng phần tử | `walkFileTree` + `visitFileFailed` |
-| Có nhu cầu follow symlink thật sự | `FileVisitOption.FOLLOW_LINKS`, kèm chính sách real-path/cycle |
-| Chỉ muốn symlink là một entry | Không truyền `FOLLOW_LINKS` |
-| Chỉ muốn một số lượng kết quả | `limit(n)` hoặc bộ đếm riêng; **không thay `maxDepth`** |
-| Muốn bỏ tất cả file ngoài thư mục được phép | Không chỉ dựa vào depth; cần thiết kế access giới hạn thật |
+| Inspect only root directory | `Files.walk(root, 0)` |
+| Inspect only direct children | `Files.walk(root, 1)` |
+| Inspect only two child levels | `Files.walk(root, 2)` |
+| Need attributes and filtering | `Files.find(root, depth, predicate)` |
+| Need to skip `.git` and control callbacks | `walkFileTree` + `SKIP_SUBTREE` |
+| Need per-element error handling | `walkFileTree` + `visitFileFailed` |
+| Genuinely need to follow symlinks | `FileVisitOption.FOLLOW_LINKS`, with real-path/cycle policies |
+| Want symlinks treated only as entries | Omit `FOLLOW_LINKS` |
+| Want only a fixed number of results | `limit(n)` or custom counter; **do not substitute `maxDepth`** |
+| Want to exclude all files outside permitted directory | Do not rely on depth alone; enforce real access bounds |
 
-Đừng dùng `Files.walk(root, Integer.MAX_VALUE)` làm mặc định mọi lúc. Với cây lớn, có thể phát sinh chi phí lớn và giữ open directories trong lúc stream được tiêu thụ. Nếu không cần đi sâu, đặt maxDepth nhỏ nhất phù hợp.
+Avoid defaulting to `Files.walk(root, Integer.MAX_VALUE)` everywhere. On large trees, this can incur heavy cost and hold open directories while the stream is consumed. When deep traversal is unneeded, set the smallest appropriate `maxDepth`.
 
-### 11.1. Thứ tự duyệt và thứ tự hiển thị
+### 11.1. Traversal Order vs. Display Order
 
-Traversal là **depth-first** nhưng Javadoc không cam kết danh sách entry của mỗi directory được sắp theo tên. Trong test, `sorted()` giúp có stdout tái lập được; trong ứng dụng sản xuất, `sorted()` trên một stream có thể cần giữ nhiều phần tử trước khi xuất, tốn bộ nhớ.
+Traversal is **depth-first**, yet Javadoc does not promise alphabetical listing within each directory. In tests, `sorted()` produces reproducible stdout; in production apps, `sorted()` on a stream may buffer many elements before emitting, consuming memory.
 
-Nếu dữ liệu rất lớn và cần thứ tự, cân nhắc sắp thứ tự từng thư mục theo use case hoặc lưu kết quả ra hệ thống index; không mặc định toàn bộ cây vừa đủ nhỏ để `sorted().toList()`.
+If data is huge and ordering is needed, consider sorting per directory per use case or writing results to an index; do not assume the entire tree fits comfortably in `sorted().toList()`.
 
-### 11.2. Cây thay đổi trong lúc đang quét
+### 11.2. Tree Mutating Mid-Scan
 
-`Files.walk` là **weakly consistent**, không tạo snapshot bất biến. Một file vừa được tạo có thể xuất hiện hoặc không, một file vừa xóa có thể gây lỗi hoặc không còn được thấy. Vì vậy:
+`Files.walk` is **weakly consistent**, not an immutable snapshot. A newly created file may or may not appear, and a newly deleted file may cause an error or vanish. Therefore:
 
-- Không dùng một lần walk để cam kết danh mục file đã hoàn chỉnh dưới concurrent writes, trừ khi storage có snapshot/locking phù hợp.
-- Khi mở một file được walker trả về, vẫn xử lý `IOException`: file có thể biến mất hoặc bị thay đổi.
-- Không coi `Files.isDirectory(path)` trước traversal là bảo đảm directory sẽ còn tồn tại.
+- Do not use a single walk to guarantee a complete file manifest under concurrent writes, unless storage provides snapshots or locking.
+- When opening a file returned by the walker, still handle `IOException`: the file may have vanished or changed.
+- Do not treat `Files.isDirectory(path)` prior to traversal as guaranteeing the directory still exists.
 
-## 12. Edge cases và các hiểu nhầm quan trọng
+## 12. Edge Cases and Important Misconceptions
 
-**Trường hợp 1 — `maxDepth=0`.** Stream chỉ có `start`. Với `walkFileTree`, một directory là `start` ở độ sâu 0 được gửi qua `visitFile` ở ranh giới, không vào `preVisitDirectory` để duyệt con.
+**Case 1 — `maxDepth=0`.** The stream contains only `start`. With `walkFileTree`, a `start` directory at depth 0 is delivered to `visitFile` at the boundary rather than entering `preVisitDirectory` for children.
 
-**Trường hợp 2 — `maxDepth=1`.** Stream chứa `start` và các con trực tiếp. Link directory tại depth 1 vẫn xuất hiện nhưng không được vào con, kể cả khi bật `FOLLOW_LINKS`.
+**Case 2 — `maxDepth=1`.** The stream contains `start` and direct children. A directory link at depth 1 still appears, yet its children are not entered even when `FOLLOW_LINKS` is enabled.
 
-**Trường hợp 3 — link tới file thường.** Dù theo link, link tới file không trở thành directory; traversal không có “các con” để đi sâu. Việc muốn biết link là symbolic link hay thuộc tính của target là một câu hỏi về ``FileVisitOption` và `LinkOption` phù hợp.
+**Case 3 — Link to a regular file.** Even when following links, a link to a file does not become a directory; traversal has no "children" to descend into. Checking whether the entry is a symbolic link versus inspecting the target's attributes is a question of choosing the right `FileVisitOption` and `LinkOption`.
 
-**Trường hợp 4 — dangling symlink.** Khi `FOLLOW_LINKS` nhưng target không thể đọc, Javadoc cho biết walker thử lấy attributes của **bản thân link**; nếu lấy được thì có thể gọi `visitFile` cho link, không nhất thiết luôn ném `NoSuchFileException` ngay. Trường hợp không thể lấy attributes thì `visitFileFailed` hoặc lỗi iteration xảy ra theo API.
+**Case 4 — Dangling symlink.** When `FOLLOW_LINKS` is set yet the target is unreadable, Javadoc states the walker attempts to read the attributes of **the link itself**; if readable, `visitFile` may be called for the link rather than always immediately throwing `NoSuchFileException`. If attributes cannot be read, `visitFileFailed` or an iteration error occurs per API.
 
-**Trường hợp 5 — symlink loop.** Bật `FOLLOW_LINKS` có thể dẫn tới `FileSystemLoopException`. Với walker Stream, lỗi có thể được wrap trong `UncheckedIOException`; với visitor, nó được báo qua `visitFileFailed`.
+**Case 5 — Symlink loop.** Enabling `FOLLOW_LINKS` can trigger `FileSystemLoopException`. With stream walkers, the error can be wrapped in `UncheckedIOException`; with visitors, it is reported via `visitFileFailed`.
 
-**Trường hợp 6 — đường dẫn bắt đầu không tồn tại.** `Files.walk` có thể ném `IOException` khi truy cập start. `Files.walkFileTree` có thể báo lỗi qua visitor. Đừng giả định mọi lần walk đều trả một stream rỗng.
+**Case 6 — Nonexistent start path.** `Files.walk` can throw `IOException` when accessing `start`. `Files.walkFileTree` can report the error via the visitor. Do not assume every walk returns an empty stream.
 
-**Trường hợp 7 — depth âm.** `IllegalArgumentException` chứ không phải yêu cầu “toàn bộ cây”.
+**Case 7 — Negative depth.** Throws `IllegalArgumentException`, rather than meaning "entire tree".
 
-**Trường hợp 8 — chỉ số depth không giới hạn số item.** Một triệu file ngay dưới root có thể được tìm thấy ở depth 1. Hãy đặt resource budget riêng nếu cần.
+**Case 8 — Depth alone does not limit item count.** A million files directly under `root` can all be found at depth 1. Enforce separate resource budgets if needed.
 
-**Trường hợp 9 — filesystem provider và quyền.** Có môi trường không cho tạo symbolic links, hoặc không hỗ trợ chúng. Code không nên thất bại chỉ vì một ví dụ phụ cần quyền đặc biệt; tách test symlink optional và phân biệt trường hợp test bị bỏ qua với trường hợp follow-links đã xác nhận.
+**Case 9 — Filesystem providers and privileges.** Some environments disallow creating symbolic links or do not support them. Code should not fail just because an auxiliary example requires special privileges; isolate optional symlink tests and distinguish skipped tests from confirmed follow-links runs.
 
-**Trường hợp 10 — non-follow không đồng nghĩa “chống mọi race”.** Nếu một actor có thể thay đường dẫn trong lúc duyệt, bất kỳ thao tác file nào cũng cần xử lý tính biến động và policy an toàn tương ứng.
+**Case 10 — No-follow does not mean "immune to races".** If an actor can swap paths mid-traversal, any file operation must still handle volatility and corresponding safety policies.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Điều thực sự xảy ra | Cách đúng |
+| Mistake | What Actually Happens | Right Approach |
 | --- | --- | --- |
-| Nghĩ depth 0 là “không duyệt gì” | `start` vẫn được xét | Nhớ start ở level 0 |
-| Nghĩ depth 2 là “đi thêm 2 cấp dưới cháu” | Mức 0 là start, mức 1 con, mức 2 cháu | Vẽ cây và đánh level |
-| Duyệt `walkFileTree` mà chỉ xử lý regular file trong `visitFile` | Directory ở đúng `maxDepth` cũng vào `visitFile` | Kiểm tra `attrs.isDirectory()` |
-| Nghĩ walker tự theo symlink | Mặc định không theo | Chỉ bật `FOLLOW_LINKS` khi cần |
-| Truyền `LinkOption.NOFOLLOW_LINKS` cho `Files.walk` | Sai kiểu option | Không truyền option để không theo link; `FileVisitOption.FOLLOW_LINKS` để theo |
-| Dùng `FOLLOW_LINKS` nhưng không nghĩ đến loop | Có thể gặp `FileSystemLoopException` | Xử lý visitor failure hoặc `UncheckedIOException` |
-| Tin maxDepth giữ dữ liệu trong root thật | Symlink có thể đưa tới file ngoài root | Thiết kế real-directory security riêng |
-| Quên đóng `Files.walk`/`find` Stream | Giữ directory resources mở | `try-with-resources` |
-| Chỉ catch `IOException` sau khi stream đã tạo | Lazy iteration có thể ném `UncheckedIOException` | Phân biệt hai giai đoạn |
-| Nghĩ traversal luôn theo thứ tự ABC | Không có bảo đảm tên sorted | Sort có chủ đích nếu cần |
-| Tin tập tệp không đổi trong lúc walk | Stream weakly consistent | Snapshot/locking/bắt lỗi khi cần |
-| Dùng `find` nhưng bỏ qua attrs có sẵn | Có thể đọc lại thuộc tính không cần thiết | Sử dụng `BasicFileAttributes` trong predicate |
-| Dùng `maxDepth` để giới hạn số file hoặc byte | Không giải quyết resource budget | Thêm giới hạn riêng về count/size/time |
-| Quên xử lý lỗi trong `postVisitDirectory` | Có thể hiểu nhầm scan đã hoàn tất | Xem `exc` và báo lỗi khi cần |
-| Theo link lúc xóa cây tệp tùy ý | Có thể ảnh hưởng nội dung ngoài root | Không follow trừ khi thật sự an toàn và được cho phép |
+| Thinking depth 0 means "traverse nothing" | `start` is still visited | Remember `start` is at level 0 |
+| Thinking depth 2 means "2 levels below grandchildren" | Level 0 is `start`, level 1 children, level 2 grandchildren | Draw the tree and label levels |
+| Using `walkFileTree` assuming `visitFile` only receives regular files | Directories right at `maxDepth` also enter `visitFile` | Check `attrs.isDirectory()` |
+| Thinking the walker follows symlinks automatically | Default is no-follow | Enable `FOLLOW_LINKS` only when needed |
+| Passing `LinkOption.NOFOLLOW_LINKS` to `Files.walk` | Wrong option enum | Omit option for no-follow; pass `FileVisitOption.FOLLOW_LINKS` to follow |
+| Using `FOLLOW_LINKS` without considering loops | Can trigger `FileSystemLoopException` | Handle visitor failure or `UncheckedIOException` |
+| Trusting `maxDepth` to keep data inside real root | Symlinks can reach files outside root | Design real-directory security separately |
+| Forgetting to close `Files.walk`/`find` Stream | Keeps directory resources open | Use `try-with-resources` |
+| Catching only `IOException` after stream creation | Lazy iteration can throw `UncheckedIOException` | Handle both phases |
+| Thinking traversal is always alphabetical | No guaranteed sorted naming | Sort explicitly if needed |
+| Assuming the file set cannot change mid-walk | Stream is weakly consistent | Use snapshots/locking/error handling as needed |
+| Using `find` while ignoring provided `attrs` | May unnecessarily re-read attributes | Use `BasicFileAttributes` in the predicate |
+| Using `maxDepth` to limit file count or bytes | Does not enforce resource budgets | Add explicit count/size/time limits |
+| Forgetting error handling in `postVisitDirectory` | Can mistakenly treat scan as complete | Inspect `exc` and report errors when needed |
+| Following links when deleting arbitrary trees | Can affect contents outside root | Do not follow unless strictly safe and authorized |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-**Bài 1.** Một cây có `root/a/b/file.txt`, root ở depth 0. `Files.walk(root, 2)` có trả `file.txt` không?
+**Exercise 1.** A tree has `root/a/b/file.txt`, with `root` at depth 0. Does `Files.walk(root, 2)` return `file.txt`?
 
-**Đáp án:** Không. `a` depth 1, `b` depth 2 và `file.txt` depth 3. Ở maxDepth 2, `b` có thể xuất hiện nhưng không được đi vào con.
+**Answer:** No. `a` is at depth 1, `b` at depth 2, and `file.txt` at depth 3. With `maxDepth` 2, `b` can appear, yet its children are not entered.
 
-**Bài 2.** `Files.walk(root, 0)` trả gì nếu root tồn tại và truy cập được?
+**Exercise 2.** What does `Files.walk(root, 0)` return if `root` exists and is accessible?
 
-**Đáp án:** Stream gồm chính `root`, không gồm mục con.
+**Answer:** A stream containing only `root` itself, with no child entries.
 
-**Bài 3.** Một visitor giới hạn `maxDepth=2` nhận directory ở depth 2 qua callback nào?
+**Exercise 3.** A visitor bounded by `maxDepth=2` receives a directory at depth 2 via which callback?
 
-**Đáp án:** `visitFile`, không phải `preVisitDirectory` cho directory đó; không duyệt con của nó.
+**Answer:** `visitFile`, not `preVisitDirectory` for that directory; its children are not traversed.
 
-**Bài 4.** Có thể dùng `LinkOption.NOFOLLOW_LINKS` làm tham số `FileVisitOption` của `Files.walk` không?
+**Exercise 4.** Can `LinkOption.NOFOLLOW_LINKS` be passed as a `FileVisitOption` parameter to `Files.walk`?
 
-**Đáp án:** Không. Hai enum có mục đích khác nhau; `Files.walk` mặc định đã không theo link. Khi cần theo link, truyền `FileVisitOption.FOLLOW_LINKS`.
+**Answer:** No. The two enums serve different purposes; `Files.walk` already defaults to not following links. To follow links, pass `FileVisitOption.FOLLOW_LINKS`.
 
-**Bài 5.** Nếu `root/alias` trỏ tới directory bên ngoài root, bật `FOLLOW_LINKS` và `maxDepth=2` có chắc dữ liệu vẫn nằm trong root thật không?
+**Exercise 5.** If `root/alias` points to a directory outside `root`, does enabling `FOLLOW_LINKS` with `maxDepth=2` guarantee all accessed data stays inside the real `root`?
 
-**Đáp án:** Không. Walker có thể tới `root/alias/file` ở depth 2, nhưng real path thực sự là file ở bên ngoài root. Depth không phải ranh giới bảo mật.
+**Answer:** No. The walker can reach `root/alias/file` at depth 2, whose real path is a file outside `root`. Depth is not a security boundary.
 
-**Bài 6.** Một symlink ở depth 1 trỏ tới thư mục có file con. `FOLLOW_LINKS` bật nhưng `maxDepth=1` có thấy file con không?
+**Exercise 6.** A symlink at depth 1 points to a directory with child files. If `FOLLOW_LINKS` is enabled yet `maxDepth=1`, are the child files seen?
 
-**Đáp án:** Không. Link ở depth 1 được xét; không thể đi sâu hơn vì đã chạm giới hạn.
+**Answer:** No. The link at depth 1 is visited, yet cannot be descended into further because the depth limit was reached.
 
-**Bài 7.** `FileSystemLoopException` xảy ra khi nào và xử lý ra sao?
+**Exercise 7.** When does `FileSystemLoopException` occur and how should it be handled?
 
-**Đáp án:** Có thể xuất hiện khi bật `FOLLOW_LINKS` và gặp link đưa vào directory tổ tiên. `walkFileTree` báo qua `visitFileFailed`; `Files.walk` có thể ném `UncheckedIOException` lúc iterator chạy. Xử lý có chủ đích, không nuốt mọi lỗi.
+**Answer:** It can occur when `FOLLOW_LINKS` is enabled and a link leads to an ancestor directory. `walkFileTree` reports it via `visitFileFailed`; `Files.walk` can throw `UncheckedIOException` during iteration. Handle it intentionally; never swallow all errors.
 
-**Bài 8.** Stream của `Files.walk` chỉ dùng `findFirst()` rồi bỏ, có cần đóng không?
+**Exercise 8.** If a `Files.walk` stream only calls `findFirst()` and finishes, does it still need to be closed?
 
-**Đáp án:** Có. Stream giữ directory resources; luôn đóng bằng `try-with-resources` hoặc cơ chế tương đương.
+**Answer:** Yes. The stream holds directory resources; always close it with `try-with-resources` or an equivalent mechanism.
 
-**Bài 9.** `Files.find(root, depth, (path,attrs) -> attrs.isRegularFile())` hơn gì so với `Files.walk(...).filter(p -> Files.isRegularFile(p))`?
+**Exercise 9.** How is `Files.find(root, depth, (path, attrs) -> attrs.isRegularFile())` better than `Files.walk(...).filter(p -> Files.isRegularFile(p))`?
 
-**Đáp án:** `Files.find` đưa sẵn `BasicFileAttributes` vào predicate, có thể tránh đọc lại attributes. Vẫn cần đóng stream và xử lý I/O.
+**Answer:** `Files.find` passes `BasicFileAttributes` directly to the predicate, potentially avoiding re-reading attributes. You still must close the stream and handle I/O errors.
 
-**Bài 10.** `maxDepth=1` có đảm bảo duyệt tối đa 10 file không?
+**Exercise 10.** Does `maxDepth=1` guarantee visiting at most 10 files?
 
-**Đáp án:** Không. Nó chỉ giới hạn cấp; root có thể chứa số lượng file trực tiếp rất lớn. Cần giới hạn count/bytes/time riêng.
+**Answer:** No. It only limits depth levels; `root` may contain a huge number of direct files. Separate count/bytes/time limits are needed.
 
-**Bài 11.** Có nên dùng `FOLLOW_LINKS` mặc định cho công cụ xóa thư mục do người dùng chỉ định không?
+**Exercise 11.** Should `FOLLOW_LINKS` be used by default for a tool deleting a user-specified directory?
 
-**Đáp án:** Không. Link có thể dẫn ra ngoài cây được chọn. Nếu không có chính sách đặc biệt cho phép, nên giữ mặc định không theo link và thiết kế thao tác xóa an toàn trước symlink/race.
+**Answer:** No. Links can lead outside the chosen tree. Without an explicit policy allowing it, keep the default no-follow behavior and design deletion safely against symlinks and races.
 
-## 15. Checklist và tài liệu chính thức
+## 15. Checklist and Official Documentation
 
-- [ ] Xác định `start` là depth 0 và chọn `maxDepth >= 0` đúng mức.
-- [ ] Nhớ `Files.walk` trả cả start, không chỉ file con.
-- [ ] Chọn `walk` / `find` khi muốn stream; `walkFileTree` khi cần callback và điều khiển subtree/error.
-- [ ] Ở ranh giới `maxDepth` của `walkFileTree`, xét directory trong `visitFile` bằng attributes.
-- [ ] Mặc định không theo symlink; chỉ bật `FOLLOW_LINKS` khi thật sự cần.
-- [ ] Không nhầm `FileVisitOption.FOLLOW_LINKS` với `LinkOption.NOFOLLOW_LINKS`.
-- [ ] Nếu theo link, lên kế hoạch xử lý `FileSystemLoopException` và target nằm ngoài root.
-- [ ] Đóng mọi stream `Files.walk`/`find` bằng `try-with-resources`.
-- [ ] Phân biệt checked `IOException` lúc mở với `UncheckedIOException` khi lazy iteration.
-- [ ] Không coi `maxDepth` là giới hạn số file/bytes/thời gian hay sandbox.
-- [ ] Không tin vào thứ tự entry theo tên nếu chưa tự sắp xếp.
-- [ ] Không mặc định traversal là snapshot bất biến của filesystem.
-- [ ] Với bộ công cụ copy/xóa, kiểm soát phạm vi thực, symlink và quyền truy cập bằng policy riêng.
-- [ ] Chạy bài Java 21 để quan sát depth 0–3 và optional symlink test nếu provider hỗ trợ.
+- [ ] Verify `start` is depth 0 and choose an appropriate `maxDepth >= 0`.
+- [ ] Remember `Files.walk` includes `start` itself, not only child files.
+- [ ] Choose `walk`/`find` when you want a stream; `walkFileTree` when callbacks and subtree/error control are needed.
+- [ ] At the `maxDepth` boundary of `walkFileTree`, check directories inside `visitFile` via attributes.
+- [ ] Do not follow symlinks by default; enable `FOLLOW_LINKS` only when genuinely needed.
+- [ ] Do not confuse `FileVisitOption.FOLLOW_LINKS` with `LinkOption.NOFOLLOW_LINKS`.
+- [ ] When following links, plan handling for `FileSystemLoopException` and targets outside `root`.
+- [ ] Close every `Files.walk`/`find` stream with `try-with-resources`.
+- [ ] Distinguish checked `IOException` on open from `UncheckedIOException` during lazy iteration.
+- [ ] Never treat `maxDepth` as a limit on file count, bytes, runtime, or a sandbox.
+- [ ] Never rely on filename order without sorting explicitly.
+- [ ] Never assume traversal is an immutable snapshot of the filesystem.
+- [ ] For copy/delete tools, enforce real scope, symlink, and permission controls via dedicated policies.
+- [ ] Run the Java 21 example to observe depths 0–3 and the optional symlink test if supported by the provider.
 
-**Tài liệu chính thức (API vẫn áp dụng trên Java hiện đại):**
+**Official Documentation (APIs still apply on modern Java):**
 
-- [Java SE 21 — Files.walk](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#walk(java.nio.file.Path,int,java.nio.file.FileVisitOption...)): độ sâu, stream lười, FOLLOW_LINKS và lỗi duyệt.
-- [Java SE 21 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#walkFileTree(java.nio.file.Path,java.util.Set,int,java.nio.file.FileVisitor)): callback, maxDepth, cycle handling và directory ở boundary.
-- [Java SE 21 — Files.find](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#find(java.nio.file.Path,int,java.util.function.BiPredicate,java.nio.file.FileVisitOption...)): filter theo `BasicFileAttributes` và giới hạn độ sâu.
-- [Java SE 21 — FileVisitOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileVisitOption.html): enum `FOLLOW_LINKS`.
+- [Java SE 21 — Files.walk](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#walk(java.nio.file.Path,int,java.nio.file.FileVisitOption...)): depth, lazy streams, `FOLLOW_LINKS`, and traversal errors.
+- [Java SE 21 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#walkFileTree(java.nio.file.Path,java.util.Set,int,java.nio.file.FileVisitor)): callbacks, `maxDepth`, cycle handling, and boundary directories.
+- [Java SE 21 — Files.find](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#find(java.nio.file.Path,int,java.util.function.BiPredicate,java.nio.file.FileVisitOption...)): filtering with `BasicFileAttributes` and depth limits.
+- [Java SE 21 — FileVisitOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` enum.
 - [Java SE 21 — FileVisitResult](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileVisitResult.html): `CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`.
-- [Java SE 21 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): callback mặc định và xử lý thất bại.
-- [Java SE 21 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystemLoopException.html): lỗi chu trình khi theo link.
-- [Java SE 21 — LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): phân biệt chính sách không theo symlink khi kiểm tra thuộc tính/real path.
+- [Java SE 21 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): default callbacks and failure handling.
+- [Java SE 21 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystemLoopException.html): cycle error when following links.
+- [Java SE 21 — LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): specifying no-follow policy when inspecting attributes/real paths.
 
-**Kết luận:** `maxDepth` định nghĩa **mức duyệt tính từ start**, còn `FOLLOW_LINKS` quyết định có đi qua symbolic link tới directory hay không. Giới hạn độ sâu giúp kiểm soát phạm vi logic, nhưng **không tự ngăn truy cập ngoài root qua symlink** và không thay thế kiểm soát lỗi, resource budget hay bảo mật. Với chương trình hiện đại, hãy dùng `Files.walk`/`find` có đóng stream, hoặc `walkFileTree` có visitor phù hợp, và chỉ theo link khi chính sách ứng dụng cho phép.
+**Conclusion:** `maxDepth` defines **the traversal levels starting from `start`**, whereas `FOLLOW_LINKS` determines whether to cross symbolic links to directories. Depth limits help control logical scope, yet **do not by themselves prevent out-of-root access via symlinks** and do not replace error handling, resource budgets, or security controls. In modern programs, use `Files.walk`/`find` with proper stream closure, or `walkFileTree` with an appropriate visitor, and follow links only when application policy permits.

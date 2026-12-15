@@ -1,37 +1,37 @@
-# Native method prefix và phạm vi sử dụng của công cụ Instrumentation (Java 17+)
+# Native Method Prefix and Usage Scope in Java Instrumentation (Java 17+)
 
-## 1. Tóm tắt: native prefix giải quyết vấn đề nào?
+## 1. Summary: what problem does native prefix solve?
 
-Java agent có thể dùng `ClassFileTransformer` chèn bytecode để đo thời gian, đếm lời gọi hoặc thêm tracing cho **phương thức Java thông thường**. Nhưng một phương thức khai báo với từ khóa `native` không có Java bytecode body để instrument. Nó là điểm vào mã native thông qua **Java Native Interface (JNI)**. Muốn thêm logging/metrics *quanh một lời gọi JNI* ở phía Java, một công cụ chuyên biệt có thể tạo **phương thức Java wrapper** và đổi tên native declaration gốc để wrapper gọi vào.
+A Java agent can use `ClassFileTransformer` to inject bytecode for timing, call counting, or tracing into **ordinary Java methods**. However, a method declared with the `native` keyword has no Java bytecode body to instrument. It is an entry point into native code through the **Java Native Interface (JNI)**. To add Java-side logging or metrics *around a JNI call*, a specialized tool can generate a **Java wrapper method** and rename the original native declaration so the wrapper delegates to it.
 
-Việc đổi tên native declaration có thể làm JVM không tìm được symbol hoặc đăng ký JNI function tương ứng tên cũ. **Native method prefix** trong `java.lang.instrument.Instrumentation` giải quyết đúng tình huống hẹp đó: nếu native resolution bình thường không thành công, JVM có thể **thử lại dựa trên prefix** được đăng ký cùng `ClassFileTransformer`.
+Renaming the native declaration can prevent the JVM from finding the matching JNI symbol or registered function under the old name. **Native method prefix** in `java.lang.instrument.Instrumentation` addresses that narrow scenario: if normal native resolution fails, the JVM can **retry using a prefix** registered alongside the `ClassFileTransformer`.
 
-Hai API chính:
+Two primary APIs:
 
-- `boolean Instrumentation.isNativeMethodPrefixSupported()`: JVM trong cấu hình agent hiện tại có hỗ trợ capability này hay không.
-- `void Instrumentation.setNativeMethodPrefix(ClassFileTransformer transformer, String prefix)`: khai báo prefix mà **transformer đã đăng ký** sử dụng khi biến một native method thành wrapper + renamed native method.
+- `boolean Instrumentation.isNativeMethodPrefixSupported()`: whether the JVM in the current agent configuration supports this capability.
+- `void Instrumentation.setNativeMethodPrefix(ClassFileTransformer transformer, String prefix)`: declares the prefix used by a **registered transformer** when converting a native method into a wrapper + renamed native method.
 
-**Không hiểu nhầm:** gọi `setNativeMethodPrefix` **không** sửa bytecode, **không** tự tạo wrapper, **không** patch native library, **không** tải DLL/.so, **không** làm cho mọi native method đều được profiling. Nó chỉ tác động tới *fallback handling của JNI native method resolution*.
+**Do not misunderstand:** calling `setNativeMethodPrefix` **does not** edit bytecode, **does not** generate wrappers automatically, **does not** patch native libraries, **does not** load `.dll`/`.so` files, and **does not** automatically profile all native methods. It affects only *fallback handling during JNI native method resolution*.
 
-Bài thuộc nhóm **Instrumentation** trong module Java 6, nhưng chỉ sử dụng các API vẫn còn phù hợp trên **Java 17, Java 21 và Java 25**. Các ví dụ hoàn chỉnh được biên dịch với `javac --release 17`. Cơ chế có từ trước vẫn được Oracle Javadoc 17/25 mô tả; giới thiệu sớm không có nghĩa tính năng đã bị loại bỏ.
+This lesson belongs to the **Instrumentation** group in the Java 6 module, yet uses only APIs still applicable on **Java 17, Java 21, and Java 25**. Complete examples compile with `javac --release 17`. The underlying mechanism remains documented in Oracle Java 17/25 Javadocs; early introduction does not mean the feature was removed.
 
-### Mục tiêu
+### Objectives
 
-Sau bài, bạn có thể giải thích native wrapper, hai kiểu JNI native resolution, điều kiện manifest `Can-Set-Native-Method-Prefix`, vòng đời transformer, các exceptions, giới hạn class đã load, thứ tự nhiều agents, cách kiểm thử và khi nào nên chọn các công cụ observability khác.
+After this lesson, you can explain native wrappers, both JNI native resolution styles, the `Can-Set-Native-Method-Prefix` manifest requirement, transformer lifecycle, exceptions, already-loaded class limits, multi-agent ordering, testing approaches, and when to choose other observability tools.
 
-## 2. Ba khái niệm phải tách bạch
+## 2. Three concepts to keep separate
 
-| Thành phần | Vai trò | Không tự thực hiện |
+| Component | Role | Does not do by itself |
 | --- | --- | --- |
-| `ClassFileTransformer` | Nhận bytes của class file trước class definition; có thể trả bytes mới nếu muốn rewrite. | Không tự liên kết JNI library hoặc cấp native prefix. |
-| `Instrumentation.setNativeMethodPrefix` | Nói với JVM prefix của transformer để thử lại native resolution khi normal lookup thất bại. | Không biến native declaration thành Java wrapper, không viết native code. |
-| JNI native library | Cung cấp native function để Java native method có thể gọi, qua automatic name lookup hoặc `RegisterNatives`. | Không tự thêm Java metrics/tracing wrapper. |
+| `ClassFileTransformer` | Receives classfile bytes before class definition; may return new bytes if rewriting. | Does not link JNI libraries or grant native prefixes. |
+| `Instrumentation.setNativeMethodPrefix` | Informs the JVM of a transformer's prefix to retry native resolution when normal lookup fails. | Does not convert a native declaration into a Java wrapper or write native code. |
+| JNI native library | Provides the native function for Java native methods, via automatic name lookup or `RegisterNatives`. | Does not automatically add Java metrics/tracing wrappers. |
 
-Ví dụ: một Java application có method `native int read(int id)`. Nếu application chỉ muốn gọi native library đúng cách, cần JNI library/signatures/`System.loadLibrary` hoặc `System.load` phù hợp, **không cần `setNativeMethodPrefix`**. Chỉ khi có agent **cố tình đổi cấu trúc method** để thêm Java wrapper thì native prefix mới có thể cần.
+Example: a Java application declares `native int read(int id)`. If the application simply wants to invoke the native library properly, it needs the right JNI library, signatures, and `System.loadLibrary`/`System.load` — **not `setNativeMethodPrefix`**. Only when an agent **intentionally restructures the method** to add a Java wrapper does native prefixing become relevant.
 
-### 2.1. Tại sao không chèn mã trực tiếp vào native method?
+### 2.1. Why not inject code directly into a native method?
 
-Method Java:
+A Java method:
 
 ```java
 int plus(int a, int b) {
@@ -39,25 +39,25 @@ int plus(int a, int b) {
 }
 ```
 
-có `Code` attribute trong class file; transformer có thể thay đổi bytecode nếu làm đúng verifier/stack-map constraints. Trong khi:
+has a `Code` attribute in the class file; a transformer can rewrite its bytecode while honoring verifier/stack-map constraints. By contrast:
 
 ```java
 native int read(int id);
 ```
 
-không chứa instructions Java. Phần thi hành thuộc native library và JNI binding. Không có body Java để công cụ “chèn thêm một dòng trước return”. Một agent cần *đổi cấu trúc Java-level method* hoặc dùng profiler/JVMTI/native tracing ở tầng khác.
+contains no Java instructions. Execution resides in the native library and JNI binding. There is no Java body where a tool can "insert a line before `return`". An agent must *alter the Java-level method structure* or use a profiler/JVMTI/native tracing at another layer.
 
-### 2.2. Native prefix là tiền tố của **method name**
+### 2.2. A native prefix precedes the **method name**
 
-Với prefix `$NP362$`, transformed native method tên `$NP362$read`, tức chuỗi đặt **trước** `read`. Tài liệu có câu “appended prefix” theo nghĩa gắn tiền tố vào tên, không phải thêm hậu tố vào cuối.
+With prefix `$NP362$`, the transformed native method is named `$NP362$read` — placed **before** `read`. Documentation refers to an "appended prefix" in the sense of prepending a prefix to the name, not adding a suffix at the end.
 
-Prefix quá chung chung như `wrapped_` dễ trùng method/symbol có sẵn; nên chọn chuỗi đủ đặc trưng, nhất quán giữa code transformer và `setNativeMethodPrefix`. Không có một “prefix mặc định” áp dụng cho tất cả agents.
+An overly generic prefix like `wrapped_` easily collides with existing methods or symbols; choose a distinctive string consistent between your transformer code and `setNativeMethodPrefix`. There is no single "default prefix" across all agents.
 
-## 3. Trước và sau quá trình wrap native method
+## 3. Before and after wrapping a native method
 
-### 3.1. Trước transformation
+### 3.1. Before transformation
 
-Giả sử class gốc:
+Suppose the original class is:
 
 ```java
 package sample;
@@ -67,11 +67,11 @@ public final class NativeApi {
 }
 ```
 
-**Đây là source minh họa, không phải chương trình chạy độc lập.** Muốn gọi `read` phải có native library cung cấp/bind function JNI tương ứng. Một export dạng dễ hiểu có thể là `Java_sample_NativeApi_read`. Tên JNI export thật chịu quy tắc *name mangling* và overload signatures của JNI spec; không nên tự ghép chuỗi bằng ví dụ này khi viết C.
+**This is illustrative source only, not a standalone runnable program.** Calling `read` requires a native library supplying or registering the corresponding JNI function. A readable export name might look like `Java_sample_NativeApi_read`. Real JNI export names follow JNI *name mangling* and overload signature rules; do not hand-assemble C names solely from this simplified example.
 
-### 3.2. Cấu trúc do transformer có thể tạo ở class-load time
+### 3.2. Structure a transformer may emit at class-load time
 
-Một kết quả Java-level **tương đương về ý tưởng**, không phải mã nguồn transformer hoàn chỉnh:
+A **conceptually equivalent** Java-level representation, not full transformer source:
 
 ```java
 package sample;
@@ -91,101 +91,101 @@ public final class NativeApi {
 }
 ```
 
-**Chỉ là mã giả giải thích cơ chế**, vì `Metrics`, JNI implementation và bytecode rewriting chưa được cung cấp. Không được biên dịch/chạy và gán một stdout tưởng tượng cho mẫu này.
+**Pseudocode explaining the mechanism only**, because `Metrics`, the JNI implementation, and bytecode rewriting are not supplied here. Never compile/run this snippet or fabricate stdout for it.
 
-Từ đó ta có:
-- `read` trở thành **Java wrapper**, có bytecode và có thể ghi metrics.
-- `$NP362$read` là **native declaration mới** do transformer tạo, vẫn không có bytecode body.
-- Native implementation bên dưới có thể tiếp tục mang tên/binding của `read` ban đầu.
-- JVM cần biết rằng nếu không tìm được native implementation cho tên đã prefix, nó có thể **thử lại với tên gốc**.
+From this transformation:
+- `read` becomes a **Java wrapper** with bytecode capable of recording metrics.
+- `$NP362$read` is the **new native declaration** emitted by the transformer, still lacking a bytecode body.
+- The underlying native implementation can retain the original `read` name/binding.
+- The JVM must know that if it cannot locate a native implementation for the prefixed name, it may **retry with the unprefixed name**.
 
-Không chỉ đổi tên text trong Java source rồi hy vọng JNI tự hiểu; class file phải hợp lệ, method flags/descriptors và wrapper call phải được transformer tạo đúng.
+Do not merely rename text in Java source hoping JNI figures it out; the class file must be valid, with method flags, descriptors, and wrapper calls generated accurately by the transformer.
 
-### 3.3. Native resolution sau khi wrap
+### 3.3. Native resolution after wrapping
 
 ```text
-Lúc class được định nghĩa:
+At class definition time:
   ClassFileTransformer:
     native read(int id)
       -> Java wrapper read(int id)
       -> native $NP362$read(int id)
 
-Lúc native $NP362$read cần liên kết:
-  Bước 1: normal JNI lookup/registration
+When native $NP362$read requires linking:
+  Step 1: normal JNI lookup/registration
      method($NP362$read) -> nativeImplementation($NP362$read)
-  Nếu thất bại và transformer đã đăng ký prefix:
-  Bước 2: prefix-aware fallback
+  If that fails and the transformer registered a prefix:
+  Step 2: prefix-aware fallback
      method($NP362$read) -> nativeImplementation(read)
 
-Nếu native function tương thích:
+If the native function is compatible:
   Java wrapper read -> $NP362$read -> native implementation read
 ```
 
-**Thứ tự quan trọng:** normal resolution xảy ra trước, prefix fallback chỉ được xét sau khi normal resolution thất bại. Việc đã gọi `setNativeMethodPrefix` không chứng minh một native method cụ thể chắc chắn resolve thành công.
+**Ordering is critical:** normal resolution happens first; prefix fallback is considered only after normal resolution fails. Calling `setNativeMethodPrefix` does not guarantee that any particular native method will resolve cleanly.
 
-## 4. Hai cơ chế JNI liên kết phương thức
+## 4. Two JNI method-linking mechanisms
 
 ### 4.1. Automatic JNI lookup
 
-Native library có thể export JNI function theo quy tắc tên tự động. Với class `sample.NativeApi` và method `read`, một tên dạng dễ đọc là:
+A native library can export JNI functions following automatic naming rules. For class `sample.NativeApi` and method `read`, readable conceptual names look like:
 
 ```text
-Java method                 JNI export/function (minh họa)
+Java method                 JNI export/function (illustrative)
 read(int)                   Java_sample_NativeApi_read
 $NP362$read(int)            Java_sample_NativeApi_$NP362$read
 ```
 
-Tên chứa ký tự đặc biệt trong JNI export thật phải **mangling** theo specification; bảng chỉ diễn giải sự khác biệt tên ở mức khái niệm.
+Special characters in real JNI exports undergo **mangling** per the specification; the table illustrates the name difference conceptually.
 
-Khi một JVM biết prefix gắn với transformer, nó có thể thử automatic lookup theo tên đã đổi, sau đó thử cách không có prefix. Nếu native library vẫn export function cho `read`, JNI có cơ hội liên kết thành công mà library không cần build lại với tên của agent.
+When the JVM knows the prefix tied to a transformer, it can attempt automatic lookup under the renamed name, then retry without the prefix. If the native library still exports the function for `read`, JNI can link without rebuilding the library with the agent's name.
 
 ### 4.2. Explicit `RegisterNatives`
 
-Native library cũng có thể gọi `RegisterNatives` để ánh xạ tên/signature Java native method tới native function pointer:
+A native library may also call `RegisterNatives` to map Java native method names/signatures to native function pointers:
 
 ```text
-Tên đăng ký gốc: read
-JNI signature:  (I)I
-Function pointer: nativeImplRead
+Original registered name: read
+JNI signature:           (I)I
+Function pointer:        nativeImplRead
 
-Sau class transformation:
-  read(int)         là Java wrapper, không còn native
-  $NP362$read(int)  là native method
+After class transformation:
+  read(int)         is a Java wrapper, no longer native
+  $NP362$read(int)  is the native method
 
-Khi mapping thông thường không khớp,
-JVM có thể thử lại tên Java có prefix:
+When normal mapping does not match,
+the JVM can retry the prefixed Java name:
   $NP362$read(int) <-> nativeImplRead
 ```
 
-Theo Oracle Javadoc, `setNativeMethodPrefix` hỗ trợ fallback cả ở tình huống `RegisterNatives` và automatic resolution, nhưng **hai cơ chế không phải cùng một thao tác**. Bản đồ trên minh họa ý nghĩa chứ không phải source C/JNI runnable.
+Per Oracle Javadoc, `setNativeMethodPrefix` supports fallback for both `RegisterNatives` and automatic resolution, yet **the two mechanisms are not identical operations**. The diagram illustrates semantics rather than runnable C/JNI code.
 
-**Hệ quả:** trước khi chẩn đoán `UnsatisfiedLinkError`, phải biết library dùng `RegisterNatives` hay JNI exported symbols, và target class thực sự đã được transformer wrap hay chưa.
+**Consequence:** before diagnosing `UnsatisfiedLinkError`, determine whether the library uses `RegisterNatives` or exported JNI symbols, and whether the target class was actually wrapped by the transformer.
 
-### 4.3. Không “đón đầu” bình thường
+### 4.3. Normal lookup wins if present
 
-Normal resolution thắng khi tìm được native function phù hợp. Vì vậy nếu prefix của agent trùng tên native method/symbol vốn tồn tại, JVM có thể liên kết theo đường không mong đợi hoặc gây xung đột. Dùng prefix độc nhất với agent và kiểm thử end-to-end để tránh va chạm.
+Normal resolution wins whenever a matching native function is found. Therefore, if an agent's prefix collides with an existing native method or symbol, the JVM may bind unexpectedly or cause conflicts. Choose an agent-unique prefix and test end-to-end to prevent collisions.
 
-## 5. Instrumentation API và vòng đời Java agent
+## 5. `Instrumentation` API and Java agent lifecycle
 
-### 5.1. Lấy Instrumentation từ JVM
+### 5.1. Obtaining `Instrumentation` from the JVM
 
-`Instrumentation` là interface thuộc package `java.lang.instrument`, module `java.instrument`. JVM truyền đối tượng cho Java agent qua:
+`Instrumentation` is an interface in package `java.lang.instrument`, module `java.instrument`. The JVM passes it to the Java agent via:
 
 ```java
 public static void premain(String agentArgs, Instrumentation inst) {
-    // Đăng ký transformer, kiểm tra capability và cấu hình prefix.
+    // Register transformer, check capability, and configure prefix.
 }
 ```
 
-Đây là snippet, không độc lập. Với startup agent, trong JAR manifest phải có `Premain-Class`, ứng dụng chạy:
+Snippet only, not standalone. For a startup agent, the JAR manifest must declare `Premain-Class`, and the app runs with:
 
 ```bash
 java -javaagent:my-agent.jar -cp classes Main
 ```
 
-Không tự `new Instrumentation()`, không cast objects tùy ý để lấy quyền biến đổi classes. Trên một số JVM có thể có `agentmain` dùng với cơ chế attach/dynamic loading, nhưng khả năng đó phụ thuộc runtime/security policy. Với nhu cầu đổi method structure trước class load, **startup `-javaagent` dễ kiểm soát và dễ kiểm thử hơn**.
+Never call `new Instrumentation()` or cast arbitrary objects to gain class-modification privileges. On some JVMs `agentmain` exists for attach/dynamic loading, subject to runtime and security policies. For restructuring methods prior to class loading, **startup `-javaagent` is easier to control and test**.
 
-### 5.2. Hai API chính
+### 5.2. Two main APIs
 
 ```java
 boolean supported = inst.isNativeMethodPrefixSupported();
@@ -194,9 +194,9 @@ if (supported) {
 }
 ```
 
-**Snippet:** `transformer` phải là **cùng object instance đã đăng ký** qua `inst.addTransformer(transformer, ...)`, không chỉ là một object cùng class.
+**Snippet:** `transformer` must be the **exact object instance registered** via `inst.addTransformer(transformer, ...)`, not merely another instance of the same class.
 
-`isNativeMethodPrefixSupported()` là một capability **tùy chọn**; trong một JVM instantiation, kết quả lặp lại của nó phải ổn định theo Javadoc. Nếu `false`, đừng gọi set rồi cho rằng native wrapping vẫn hoạt động; agent phải có fallback hoặc lỗi khởi tạo rõ.
+`isNativeMethodPrefixSupported()` is an **optional** capability; within one JVM instantiation, repeated calls return a consistent result per Javadoc. If `false`, do not call `setNativeMethodPrefix` assuming native wrapping still works; the agent must degrade or fail initialization cleanly.
 
 ### 5.3. Agent JAR manifest
 
@@ -208,19 +208,19 @@ Premain-Class: NativePrefixAgent
 Can-Set-Native-Method-Prefix: true
 ```
 
-Chính xác tên attribute **`Can-Set-Native-Method-Prefix`**; nó là manifest entry, không phải một Java system property. Khi không có hoặc đặt false, mặc định capability không được agent yêu cầu.
+Exact attribute name: **`Can-Set-Native-Method-Prefix`**; it is a manifest entry, not a Java system property. When omitted or set to `false`, the capability is not requested by default.
 
-**Capability tách biệt:**
-- `Can-Set-Native-Method-Prefix: true` cho phép xin native-prefix support.
-- `Can-Retransform-Classes: true` xin retransform capability.
-- `Can-Redefine-Classes: true` xin redefine capability.
+**Separate capabilities:**
+- `Can-Set-Native-Method-Prefix: true` requests native-prefix support.
+- `Can-Retransform-Classes: true` requests retransform capability.
+- `Can-Redefine-Classes: true` requests redefine capability.
 
-Không cái nào tự động cấp hai cái còn lại. Ngay cả khi manifest true, **JVM vẫn có thể không hỗ trợ optional capability**, nên code phải kiểm tra kết quả thực tế.
+None of them automatically grants the other two. Even when the manifest says `true`, **the JVM may still not support the optional capability**, so code must verify the actual runtime boolean.
 
-### 5.4. Thứ tự addTransformer → setNativeMethodPrefix
+### 5.4. Order: `addTransformer` → `setNativeMethodPrefix`
 
 ```java
-ClassFileTransformer transformer = /* instance đã được tạo */;
+ClassFileTransformer transformer = /* already-created instance */;
 inst.addTransformer(transformer, false);
 
 if (inst.isNativeMethodPrefixSupported()) {
@@ -228,34 +228,34 @@ if (inst.isNativeMethodPrefixSupported()) {
 }
 ```
 
-Đây là snippet trong `premain`. Đưa transformer chưa add vào `setNativeMethodPrefix` là `IllegalArgumentException`. `addTransformer(..., false)` xác định transformer **không có yêu cầu retransform callback**, không ảnh hưởng đến điều kiện native prefix manifest.
+Snippet inside `premain`. Passing an unregistered transformer to `setNativeMethodPrefix` throws `IllegalArgumentException`. `addTransformer(..., false)` specifies a transformer **without retransform callbacks**, which does not prevent using the native-prefix manifest attribute.
 
-`removeTransformer(transformer)` unregister transformer, nhưng do class loading đa luồng có thể vẫn nhận callback đang diễn ra sau remove. Transformer thật phải thread-safe và chú ý race. Cũng không nên đăng ký **cùng object transformer nhiều lần** để tránh sequence/prefix khó dự đoán.
+`removeTransformer(transformer)` unregisters the transformer, though multithreaded class loading means in-flight callbacks can still arrive afterward. Real transformers must be thread-safe and guard against races. Also avoid registering **the same transformer object multiple times** to prevent unpredictable sequences or prefix behavior.
 
-### 5.5. prefix null hoặc chuỗi rỗng
+### 5.5. `null` or empty-string prefix
 
-`setNativeMethodPrefix(transformer, null)` hoặc `setNativeMethodPrefix(transformer, "")` tắt việc retry native resolution cho transformer này. Nó **không xóa bytecode wrapper đã tạo**, không hủy những native bindings đã hoàn thành và không load lại library. Không nên tắt prefix trong khi còn wrapper native chưa resolve mà agent vẫn cần sử dụng.
+`setNativeMethodPrefix(transformer, null)` or `setNativeMethodPrefix(transformer, "")` disables native resolution retry for that transformer. It **does not delete previously generated wrapper bytecode**, undo already-completed native bindings, or reload libraries. Do not disable the prefix while unresolved wrapped native methods still depend on it.
 
-## 6. Ngoại lệ và behavior khi JVM không hỗ trợ
+## 6. Exceptions and behavior when the JVM lacks support
 
-| Điều kiện | API behavior | Hướng xử lý |
+| Condition | API behavior | Handling |
 | --- | --- | --- |
-| Transformer truyền vào là `null` | `NullPointerException` | Khởi tạo transformer đúng, không đặt prefix trên null. |
-| Transformer chưa đăng ký | `IllegalArgumentException` | Gọi `addTransformer` trước, dùng đúng instance. |
-| `isNativeMethodPrefixSupported()==false` | `setNativeMethodPrefix` ném `UnsupportedOperationException` | Tôn trọng optional capability; disable feature hoặc fail theo chính sách. |
-| Prefix là `null` | Không retry native resolution cho transformer. | Chỉ dùng khi muốn hủy setting, không phải “tự chọn prefix”. |
-| Prefix là `""` | Tương tự null. | Chọn prefix không rỗng khi cần fallback. |
-| Native implementation không tìm thấy | Có thể `UnsatisfiedLinkError` khi liên kết/gọi native method. | Xem JNI library/ABI/symbol/signature/prefix/transformer. |
-| Transformer tạo bytes sai | JVM verify/define class có thể fail. | Kiểm tra classfile validity và rewrite library. |
+| `transformer` argument is `null` | `NullPointerException` | Initialize transformer properly; never set prefix on `null`. |
+| Unregistered transformer | `IllegalArgumentException` | Call `addTransformer` first with the exact instance. |
+| `isNativeMethodPrefixSupported() == false` | `setNativeMethodPrefix` throws `UnsupportedOperationException` | Respect optional capability; disable feature or fail per policy. |
+| `prefix` is `null` | Disables native resolution retry for transformer. | Use only to clear the setting, not to "auto-pick a prefix". |
+| `prefix` is `""` | Equivalent to `null`. | Choose a non-empty prefix when fallback is needed. |
+| Native implementation not found | May throw `UnsatisfiedLinkError` when linking/calling native method. | Inspect JNI library/ABI/symbol/signature/prefix/transformer. |
+| Transformer produces invalid bytes | JVM class verification/definition may fail. | Check classfile validity and rewrite library. |
 
-**Không bắt mọi lỗi rồi im lặng tiếp tục** nếu mục tiêu chính của tool là thu native metrics bắt buộc. Nếu native instrumentation chỉ là tùy chọn, in một thông báo có cấu trúc và giữ các metrics Java bình thường theo policy.
+**Do not catch all errors and silently proceed** if mandatory native metrics are the tool's primary purpose. If native instrumentation is optional, log a structured message and continue normal Java metrics per policy.
 
-## 7. Nhiều transformers: mỗi công cụ có prefix riêng
+## 7. Multiple transformers: each tool has its own prefix
 
-Giả sử ba transformers chạy lần lượt:
+Suppose three transformers run sequentially:
 
 ```text
-Native method ban đầu:
+Original native method:
    foo
 
 Transformer A (prefix $A$):
@@ -268,30 +268,30 @@ Transformer C (prefix $C$):
    Java wrapper $B$$A$foo    -> native $C$$B$$A$foo
 ```
 
-Đây là mô hình về tên methods sau khi mỗi transformer wrap; nếu transformer B không wrap, kết quả có thể là `$C$$A$foo`. Oracle Javadoc chỉ rõ logic prefix cho **wrapper trung gian thực sự tồn tại**. Không có quy tắc tự thêm mọi prefix của tất cả agents vào mọi native method.
+This models method names after each transformer wraps; if Transformer B skips wrapping, the outcome may be `$C$$A$foo`. Oracle Javadoc explains prefix stripping for **actually present intermediate wrappers**. There is no rule blindly prepending all prefixes from every agent onto every native method.
 
-### Các nguyên tắc phối hợp
+### Coordination principles
 
-- Mỗi `ClassFileTransformer` có prefix riêng, đúng chuỗi mà nó dùng để tạo renamed native method.
-- Transform callbacks theo thứ tự registration **trong nhóm tương ứng**; retransformation capable/incompatible và native JVMTI transformers có các nhóm riêng theo Javadoc.
-- Một transformer có thể nhìn thấy class bytes đã được transformer trước thay đổi.
-- `setNativeMethodPrefix` không thay bytecode của transformer khác, không buộc các agents tương thích.
-- Nếu có nhiều profilers/coverage agents, hãy kiểm thử agent order, prefix collisions, target class load order và JNI binding thực tế.
-- Không giả định việc thay đổi thứ tự `-javaagent` giữa hai môi trường là vô hại.
+- Each `ClassFileTransformer` has its own prefix matching the string it uses for renamed native methods.
+- Transform callbacks execute in registration order **within their respective group**; retransformation-capable/incapable and native JVMTI transformers have distinct groups per Javadoc.
+- A transformer can observe class bytes already altered by an earlier transformer.
+- `setNativeMethodPrefix` does not modify another transformer's bytecode and does not force agents to be mutually compatible.
+- When combining profilers or coverage agents, test agent order, prefix collisions, target class load order, and actual JNI binding.
+- Never assume changing `-javaagent` order between two environments is harmless.
 
-### Vì sao không dùng một prefix ngắn cho mọi tool?
+### Why not use a short generic prefix for every tool?
 
-Prefix như `wrapped_` có thể trùng method có sẵn hoặc prefix của công cụ khác. Normal JNI resolution được thử trước fallback, nên collision có thể làm method resolve không như dự kiến. Dùng prefix có namespace/tool identifier đủ đặc trưng và cố định qua transformer/manifest lifecycle.
+A prefix like `wrapped_` can collide with existing methods or another tool's prefix. Normal JNI resolution runs before fallback, so a collision can bind to the wrong target. Use a distinctive tool-namespaced prefix kept consistent across the transformer and manifest lifecycle.
 
-## 8. Demo chạy được trên Java 17+: capability probe
+## 8. Runnable Java 17+ demo: capability probe
 
-Ví dụ **chỉ cần JDK**, không cần JNI native library hoặc Byte Buddy/ASM. Hai chương trình:
-- `NativePrefixAgent.java`: nhận Instrumentation, kiểm tra capability, đăng ký transformer **no-op**, kiểm tra ngoại lệ, set/disable prefix, rồi remove.
-- `NativePrefixApp.java`: application đơn giản chứng minh `premain` chạy trước main.
+This example **needs only the JDK**, with no JNI native library or Byte Buddy/ASM. Two classes:
+- `NativePrefixAgent.java`: receives `Instrumentation`, checks capability, registers a **no-op** transformer, checks exceptions, sets/disables the prefix, and removes the transformer.
+- `NativePrefixApp.java`: simple application demonstrating `premain` runs before `main`.
 
-**Phân định rõ:** no-op transformer trả `null`, **không tạo Java wrapper/native declaration mới**. Vì vậy kết quả demo chứng minh **hành vi API và manifest**, không chứng minh real JNI linking fallback. Thực hành wrapper thật phải dùng một bytecode rewriting library phù hợp và native toolchain; tài liệu không bịa stdout cho phần đó.
+**Clear distinction:** a no-op transformer returns `null`, **generating no Java wrapper or new native declaration**. Thus the demo output verifies **API and manifest behavior**, not live JNI linking fallback. Implementing a real wrapper requires a suitable bytecode-rewriting library and native toolchain; this guide does not fabricate stdout for that part.
 
-### 8.1. File NativePrefixAgent.java hoàn chỉnh
+### 8.1. Complete `NativePrefixAgent.java`
 
 ```java
 import java.lang.instrument.ClassFileTransformer;
@@ -366,9 +366,9 @@ public final class NativePrefixAgent {
 }
 ```
 
-Code này dùng API `ClassFileTransformer.transform(Module, ClassLoader, String, Class<?>, ProtectionDomain, byte[])` hiện đại. `return null` đúng contract nghĩa **không chỉnh class bytes**. Hai nhánh của program dựa vào `isNativeMethodPrefixSupported`, nên không giả định manifest true luôn hoạt động trên mọi JVM.
+This code uses the modern `ClassFileTransformer.transform(Module, ClassLoader, String, Class<?>, ProtectionDomain, byte[])` API. Returning `null` follows the contract for **not modifying class bytes**. Both branches check `isNativeMethodPrefixSupported`, avoiding the assumption that a `true` manifest works on every JVM.
 
-### 8.2. File NativePrefixApp.java
+### 8.2. `NativePrefixApp.java`
 
 ```java
 public final class NativePrefixApp {
@@ -378,9 +378,9 @@ public final class NativePrefixApp {
 }
 ```
 
-Ứng dụng main không tự lấy Instrumentation. Nó chỉ chạy sau khi agent `premain` kết thúc, giúp stdout phản ánh thứ tự thực.
+The main application does not obtain `Instrumentation` itself. It simply runs after `premain` finishes, showing actual execution order in stdout.
 
-### 8.3. Hai manifest để kiểm tra capability
+### 8.3. Two manifests for capability testing
 
 File **`native-on.mf`**:
 
@@ -398,23 +398,23 @@ Premain-Class: NativePrefixAgent
 Can-Set-Native-Method-Prefix: false
 ```
 
-Tạo file UTF-8 và **newline cuối file**. Dùng `jar --create --manifest` để đưa manifest vào `META-INF/MANIFEST.MF`. Đây là **main attributes của agent JAR**, không phải tên environment variable hoặc một `-D...` system property.
+Save as UTF-8 with a **trailing newline**. Use `jar --create --manifest` to embed the manifest into `META-INF/MANIFEST.MF`. These are **main attributes of the agent JAR**, not environment variables or `-D...` system properties.
 
-### 8.4. Biên dịch, đóng gói và chạy
+### 8.4. Compiling, packaging, and running
 
-Với PowerShell, tạo thư mục output:
+In PowerShell, create the output folder:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path classes | Out-Null
 ```
 
-Với bash/zsh:
+In bash/zsh:
 
 ```bash
 mkdir -p classes
 ```
 
-Sau đó các lệnh JDK đều giống nhau:
+Then the JDK commands are identical:
 
 ```bash
 javac --release 17 -encoding UTF-8 -d classes NativePrefixAgent.java NativePrefixApp.java
@@ -424,11 +424,11 @@ java -javaagent:native-on.jar -cp classes NativePrefixApp
 java -javaagent:native-off.jar -cp classes NativePrefixApp
 ```
 
-Tất cả công cụ nằm trong JDK 17+ (một JDK có `javac`/`jar`), không cần Maven, Gradle hay compiler C. `java.instrument` là module JDK riêng; `java.base` chứa các classes nền tảng như `Module` và `ProtectionDomain`. Nếu viết agent như named JPMS module, cần xử lý module graph/`requires java.instrument;` theo kiến trúc thực; demo chạy trên classpath/agent JAR thông thường.
+All tools come from JDK 17+ (`javac`/`jar`), requiring no Maven, Gradle, or C compiler. `java.instrument` is a separate JDK module; `java.base` provides foundational types like `Module` and `ProtectionDomain`. When authoring an agent as a named JPMS module, configure the module graph/`requires java.instrument;` to match your architecture; this demo runs on the standard classpath and agent JAR.
 
-### 8.5. Stdout đã kiểm chứng: manifest true
+### 8.5. Verified stdout: manifest `true`
 
-Trên **OpenJDK 24**, với agent JAR có `Can-Set-Native-Method-Prefix: true`, kết quả gồm **7 dòng**:
+On **OpenJDK 24**, with the agent JAR having `Can-Set-Native-Method-Prefix: true`, the output has **7 lines**:
 
 ```text
 agent.supported=true
@@ -440,16 +440,16 @@ agent.transformerRemoved=true
 app.started=true
 ```
 
-Những kết quả trên thực sự quan sát được sau khi:
-- Biên dịch `javac --release 17 -encoding UTF-8`.
-- Tạo JAR với `jar --create --manifest`.
-- Chạy `java -javaagent:native-on.jar`.
+These results were actually observed after:
+- Compiling with `javac --release 17 -encoding UTF-8`.
+- Building the JAR with `jar --create --manifest`.
+- Running `java -javaagent:native-on.jar`.
 
-`agent.unregisteredRejected=true` xác nhận `IllegalArgumentException` trước `addTransformer`. `agent.nullRejected=true` xác nhận null transformer. `agent.prefixSet=true` chỉ được in sau khi set thành công; nó **không có nghĩa đã wrap native code**. `agent.prefixDisabled=true` chứng minh có thể hủy setting. `agent.transformerRemoved=true` xác nhận remove chính instance được đăng ký.
+`agent.unregisteredRejected=true` confirms `IllegalArgumentException` prior to `addTransformer`. `agent.nullRejected=true` confirms `null` transformer rejection. `agent.prefixSet=true` is printed only after setting succeeds; it **does not mean native code was wrapped**. `agent.prefixDisabled=true` proves the setting can be cleared. `agent.transformerRemoved=true` confirms removing the exact registered instance.
 
-### 8.6. Stdout đã kiểm chứng: manifest false
+### 8.6. Verified stdout: manifest `false`
 
-Trong một **JVM run riêng biệt, chỉ có agent này**, `Can-Set-Native-Method-Prefix: false` cho ra **4 dòng**:
+In a **separate JVM run with only this agent**, `Can-Set-Native-Method-Prefix: false` produces **4 lines**:
 
 ```text
 agent.supported=false
@@ -458,190 +458,190 @@ agent.transformerRemoved=true
 app.started=true
 ```
 
-`agent.unsupportedRejected=true` xác nhận `UnsupportedOperationException`. Application vẫn chạy vì agent xử lý optional capability mà không cố sửa native code.
+`agent.unsupportedRejected=true` confirms `UnsupportedOperationException`. The application still runs because the agent handles the optional capability gracefully without attempting to alter native code.
 
-**JVM capability phụ thuộc môi trường**. Với manifest true, một JVM không hỗ trợ có thể vẫn in nhánh false. Đừng ghi “mọi Java 17/25 đều in true” vào CI assertion. Hai stdout trên là kết quả của **môi trường OpenJDK 24 đã kiểm chứng**.
+**JVM capability depends on the environment.** Even with a `true` manifest, an unsupported JVM may take the `false` branch. Never hardcode `"every Java 17/25 prints true"` in CI assertions. Both stdout listings above came from the **verified OpenJDK 24 environment**.
 
-## 9. Giới hạn của demo và yêu cầu để thử JNI fallback thật
+## 9. Demo limitations and requirements for testing real JNI fallback
 
-Capability probe dùng transformer **no-op** nên không có renamed native method. Muốn test full functionality, cần thêm phần native library và bytecode rewrite:
+The capability probe uses a **no-op** transformer, so no native methods are renamed. Testing full functionality requires a native library and bytecode rewriting:
 
-1. Xây Java class có native declaration và signature xác định.
-2. Viết C/C++ JNI library cung cấp function hoặc `RegisterNatives` mapping hợp lệ.
-3. Dùng `javac -h` hoặc JNI specification để tạo tên/signature chuẩn; phải biên dịch native library đúng OS/architecture.
-4. Dùng một transformer thực sự sửa class bytes **trước initial class definition**: chuyển native declaration gốc thành wrapper method Java, thêm native declaration có prefix, giữ signature và access semantics.
-5. Trong `premain`, đăng ký **chính transformer đó** và set **đúng prefix** trước khi class target load.
-6. Gọi wrapper và kiểm tra result/exception bên native implementation; kiểm tra metrics được ghi mà method vẫn giữ behavior.
-7. Negative tests: không có prefix, sai native symbol, JNI signature sai hoặc library không load được phải fail rõ.
-8. Test nhiều JDK vendors, OS/CPU architectures và agent order thực.
+1. Write a Java class with a native declaration and fixed signature.
+2. Write a C/C++ JNI library exporting the function or calling `RegisterNatives` properly.
+3. Use `javac -h` or the JNI specification to generate valid names/signatures; compile the native library for the target OS/architecture.
+4. Use a transformer that genuinely rewrites class bytes **before initial class definition**: convert the original native declaration into a Java wrapper method and add the prefixed native declaration while preserving signature and access semantics.
+5. In `premain`, register **that exact transformer** and set the **matching prefix** before the target class loads.
+6. Invoke the wrapper and verify results/exceptions from the native implementation; confirm metrics are captured while behavior remains intact.
+7. Negative tests: missing prefix, wrong native symbol, mismatched JNI signature, or unresolvable library must fail clearly.
+8. Test across JDK vendors, OS/CPU architectures, and realistic agent orderings.
 
-**Không tuyên bố demo trên đã kiểm tra bước 2–7.** Trong môi trường kiểm thử hiện tại không có compiler C/native linker, do đó chỉ JDK-only capability API và các exceptions đã được chạy xác minh.
+**Do not claim the demo above verified steps 2–7.** In the test environment used, no C compiler/native linker was invoked, so only the JDK-only capability API and exception paths were executed and verified.
 
-### 9.1. Cẩn thận về symbol names
+### 9.1. Care with symbol names
 
-JNI exports có escaping cho package/class/method name và có thể cần hậu tố signature khi overload. Sơ đồ `Java_sample_NativeApi_read` là dạng dễ nhìn. **Không viết native exports chỉ bằng cách thêm/bớt chuỗi `$NP362$` từ tên C**. Phải tuân JNI spec hoặc sử dụng `RegisterNatives` được cấu hình đúng.
+JNI exports apply escaping to package, class, and method names and may require signature suffixes for overloads. The `Java_sample_NativeApi_read` illustration is simplified. **Never construct native exports simply by prepending/stripping `$NP362$` in C names.** Follow the JNI spec or configure `RegisterNatives` properly.
 
-### 9.2. Class-load time và hạn chế retransform
+### 9.2. Class-load time and retransform restrictions
 
-Để tạo wrapper có thể phải thêm/đổi tên methods và đổi `native` flag. Trên JVM tiêu chuẩn, `retransformClasses`/`redefineClasses` có **giới hạn cấu trúc class**, không cam kết thay đổi method layout/đổi tên/thêm methods của class đã nạp.
+Creating wrappers may require adding/renaming methods and changing the `native` flag. On standard JVMs, `retransformClasses`/`redefineClasses` enforce **class structure limits** and do not guarantee altering method layouts or renaming/adding methods on already-loaded classes.
 
-Do đó:
-- Nếu cần native wrapper, **đăng ký transformer từ startup `premain`** trước target class load.
-- `Can-Retransform-Classes`/`isRetransformClassesSupported` là capability **riêng** và không phá giới hạn structural edits.
-- `isModifiableClass` chỉ cho biết class có thể modifiable theo những thay đổi cho phép, **không** bảo đảm có thể thêm native method.
-- Đừng dựa vào dynamic attach để instrument native wrappers đã qua initial definition mà không kiểm thử rõ.
-- Nếu class có active stack frames, các quy tắc redefine/retransform và linkage có thể khiến behavior phức tạp; không tự động “retarget” các call sites đã resolved.
+Therefore:
+- If native wrapping is needed, **register the transformer at startup in `premain`** before the target class loads.
+- `Can-Retransform-Classes`/`isRetransformClassesSupported` is a **separate** capability and does not override structural edit restrictions.
+- `isModifiableClass` only indicates the class is eligible for permitted edits, **not** that new native methods can be added.
+- Do not rely on dynamic attach to wrap native methods past initial definition without thorough testing.
+- If a class has active stack frames, redefine/retransform and linkage rules can complicate behavior; already-resolved call sites are not magically retargeted.
 
-## 10. Khi nào nên chọn công cụ khác?
+## 10. When should you choose another tool?
 
-| Nhu cầu | Lựa chọn thích hợp | Cần native prefix? |
+| Need | Suitable choice | Native prefix needed? |
 | --- | --- | --- |
-| Đo thời gian method Java thông thường | `ClassFileTransformer`/Java APM instrumentation, JFR events. | Không. |
-| Monitor heap/thread/GC/basic JVM metrics | JMX/MXBean, JFR, exporter phù hợp. | Không. |
-| Application tracing HTTP/database | OpenTelemetry SDK/Java agent phù hợp, Micrometer cho metrics. | Thông thường không. |
-| Gọi native library JNI | `System.loadLibrary`, đúng JNI signature, ABI. | Không khi không đổi native method name. |
-| Chèn Java logging quanh một **native declaration** được transformer wrap | Java agent + transformer + native prefix fallback + JNI library. | Có thể cần. |
-| Phân tích lỗi C/native stack | Native debugger/OS profiler/JVMTI trong phạm vi hỗ trợ. | Không đồng nhất với API này. |
-| Gọi native function qua Foreign Function & Memory API | FFM interop, policy phù hợp JDK hiện hành. | Không tự động chịu native prefix JNI. |
-| Chỉ muốn biết JNI method nào được gọi | Chọn observability/native tracing API được thiết kế cho mục tiêu và policy. | Không nhất thiết. |
+| Measure timing of normal Java methods | `ClassFileTransformer`/Java APM instrumentation, JFR events. | No. |
+| Monitor heap/threads/GC/basic JVM metrics | JMX/MXBean, JFR, appropriate exporter. | No. |
+| Application tracing for HTTP/databases | OpenTelemetry SDK/Java agent, Micrometer for metrics. | Usually no. |
+| Call a JNI native library | `System.loadLibrary`, matching JNI signatures, ABI. | No, unless renaming native methods. |
+| Inject Java logging around a **native declaration** wrapped by a transformer | Java agent + transformer + native prefix fallback + JNI library. | Potentially needed. |
+| Analyze C/native stack errors | Native debugger/OS profiler/JVMTI within supported scope. | Distinct from this API. |
+| Call native functions via Foreign Function & Memory API | FFM interop, policies matching modern JDKs. | Does not automatically use JNI native prefixes. |
+| Just inspect which JNI methods are invoked | Choose an observability/native tracing API designed for that goal and policy. | Not necessarily. |
 
-**Không dùng native prefix như bản vá `UnsatisfiedLinkError`** do thiếu `.dll`/`.so`, sai cấu trúc CPU, thiếu JNI exports hoặc sai `java.library.path`. Nguyên nhân cơ bản vẫn phải sửa ở native library/linking.
+**Never use native prefix as a workaround for `UnsatisfiedLinkError`** caused by missing `.dll`/`.so`, wrong CPU architecture, missing JNI exports, or wrong `java.library.path`. Fix the underlying native library and linking setup directly.
 
-## 11. Bảo mật và tác động của Java agent
+## 11. Security and impact of Java agents
 
-Một agent có thể biến đổi classes ở phạm vi rộng, quan sát dữ liệu và thay đổi behavior. Vì vậy:
+An agent can transform classes broadly, observe sensitive data, and alter behavior. Therefore:
 
-- Chỉ chạy Java agent được tin tưởng, pin/verify JAR provenance và dependencies.
-- Không tải agents không rõ nguồn vào process xử lý secrets.
-- Lọc transformer theo đúng class names, loaders và modules cần thiết.
-- Tránh instrument core JDK classes mà bản thân transformer cần để hoạt động; class loading recursion có thể tạo `LinkageError`, circularity hoặc deadlock.
-- Không log JNI arguments, credentials, tokens hoặc dữ liệu khách hàng nếu không được phép.
-- Đo overhead của wrappers; không gọi network exporter/blocking I/O nặng từ mọi method invocation.
-- Giữ nguyên return values, exceptions, synchronization và timing semantics được kỳ vọng.
-- Cẩn thận `finally` logging có thể ném exception, làm che mất exception native thật.
-- Kiểm tra thread-safety, recursion guards, memory retention theo classloader.
-- Không tự bật dynamic agent loading hoặc tắt native access restrictions của JDK hiện đại chỉ để vượt policy production.
-- Có rollback plan và quan sát startup errors; nếu `premain` fail, JVM có thể abort startup.
+- Run only trusted Java agents with pinned/verified JAR provenance and dependencies.
+- Never load agents of unknown origin into processes handling secrets.
+- Scope transformers strictly to required class names, loaders, and modules.
+- Avoid instrumenting core JDK classes needed by the transformer itself; class-loading recursion can cause `LinkageError`, circularity, or deadlocks.
+- Never log JNI arguments, credentials, tokens, or customer data without authorization.
+- Measure wrapper overhead; never perform heavy network exports or blocking I/O on every method call.
+- Preserve expected return values, exceptions, synchronization, and timing semantics.
+- Be careful that logging inside `finally` does not throw and mask a real native exception.
+- Check thread safety, recursion guards, and per-classloader memory retention.
+- Never turn on dynamic agent loading or disable modern JDK native-access safeguards merely to bypass production policies.
+- Maintain a rollback plan and monitor startup errors; if `premain` fails, the JVM can abort startup.
 
-**Native method prefix chỉ là capability của JVM, không là hệ thống phân quyền**. Việc bật nó không cấp quyền tùy ý patch native binaries hoặc vượt security manager/OS protections.
+**Native method prefix is strictly a JVM capability, not an authorization system.** Enabling it grants no privilege to arbitrarily patch native binaries or bypass security/OS protections.
 
-## 12. Lỗi phổ biến và troubleshooting
+## 12. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân điển hình | Cách khắc phục |
+| Symptom | Typical cause | Fix |
 | --- | --- | --- |
-| `isNativeMethodPrefixSupported()==false` | Manifest không có capability hoặc JVM không hỗ trợ. | Kiểm tra JAR manifest, runtime và fallback. |
-| `setNativeMethodPrefix` ném UOE | Optional capability false. | Không set; báo tính năng không khả dụng. |
-| `setNativeMethodPrefix` ném IAE | Transformer chưa đăng ký. | `addTransformer` trước, đúng instance. |
-| `setNativeMethodPrefix` ném NPE | Transformer null. | Khởi tạo object đúng. |
-| Prefix null/empty, native method không resolve | Prefix retry đã bị vô hiệu hóa. | Đặt nonempty prefix đúng lúc. |
-| Set prefix thành công nhưng không có native metrics | Transformer no-op hoặc chưa rewrite target. | Inspect class transformation output, load order, wrappers. |
-| `UnsatisfiedLinkError` | Library chưa load, sai JNI symbol/ABI/signature hoặc native prefix fallback sai. | Kiểm tra native library trước, rồi transformer/prefix. |
-| `VerifyError` / `ClassFormatError` | Classfile rewrite không hợp lệ. | Kiểm chứng method flags, Code attr, stack maps/constant pool. |
-| `UnmodifiableClassException` / `UnsupportedOperationException` khi retransform | JVM/capability không cho phép thay đổi yêu cầu. | Transform trước initial load hoặc chọn cách khác. |
-| `ClassCircularityError` / `LinkageError` | Transformer gây class-loading recursion. | Filter chặt, tránh phụ thuộc vào classes đang instrument. |
-| Nhiều agents, kết quả bất thường | Prefix/layer order va chạm. | Mỗi transformer prefix riêng, test đúng thứ tự. |
-| `removeTransformer` nhưng còn callback | Class loading thread concurrent. | Design callback defensive, idempotent. |
-| Client/sản phẩm khác có JVM behavior khác | Optional capability/JVM vendor/OS khác. | Support matrix và fallback. |
-| Native method được wrap nhưng argument/return sai | Transformer phá signature/JNI mapping. | Verify signatures và call semantics, native integration tests. |
-| App startup fail sau agent update | `premain` exception, manifest/JAR/rewrite hỏng. | Rollback agent và xem diagnostic, không tắt controls mù quáng. |
+| `isNativeMethodPrefixSupported() == false` | Manifest lacks capability or JVM does not support it. | Check JAR manifest, runtime, and fallback. |
+| `setNativeMethodPrefix` throws UOE | Optional capability is `false`. | Do not call set; report feature unavailable. |
+| `setNativeMethodPrefix` throws IAE | Transformer not yet registered. | Call `addTransformer` first with exact instance. |
+| `setNativeMethodPrefix` throws NPE | `null` transformer. | Instantiate object properly. |
+| Prefix is `null`/empty, native method fails to resolve | Prefix retry was disabled. | Set non-empty prefix at the right time. |
+| Setting prefix succeeds yet no native metrics appear | No-op transformer or target not rewritten. | Inspect transform output, load order, and wrappers. |
+| `UnsatisfiedLinkError` | Library not loaded, wrong JNI symbol/ABI/signature, or faulty prefix fallback. | Check native library first, then transformer/prefix. |
+| `VerifyError` / `ClassFormatError` | Invalid classfile rewrite. | Check method flags, `Code` attr, stack maps/constant pool. |
+| `UnmodifiableClassException` / `UnsupportedOperationException` on retransform | JVM/capability forbids requested structural edit. | Transform prior to initial load or choose another approach. |
+| `ClassCircularityError` / `LinkageError` | Transformer triggers class-loading recursion. | Filter tightly; avoid dependencies on instrumented classes. |
+| Multiple agents yield erratic behavior | Prefix/layer ordering clash. | Give each transformer a unique prefix; test exact ordering. |
+| `removeTransformer` yet callbacks continue | Concurrent class-loading threads. | Write defensive, idempotent callbacks. |
+| Client/product environments vary in JVM behavior | Optional capability varies by JVM vendor/OS. | Support matrix and fallback. |
+| Native method wrapped yet args/returns wrong | Transformer broke signature/JNI mapping. | Verify signatures, call semantics, and native integration tests. |
+| App startup fails after agent update | `premain` exception, broken manifest/JAR/rewrite. | Roll back agent and check diagnostics; do not blindly disable controls. |
 
-**Thứ tự debug đề xuất:** xác minh `-javaagent` được tải → đọc manifest `Premain-Class`/`Can-Set-Native-Method-Prefix` → log `isNativeMethodPrefixSupported` → kiểm tra `addTransformer` trước `setNativeMethodPrefix` → xác định class target đã load chưa → xem transform có trả bytes mới không → kiểm tra native declarations và prefix names → xem JNI library/linking/signatures → test normal vs fallback path → test multi-agent order/semantics.
+**Recommended debugging sequence:** verify `-javaagent` loaded → inspect manifest `Premain-Class`/`Can-Set-Native-Method-Prefix` → log `isNativeMethodPrefixSupported` → verify `addTransformer` precedes `setNativeMethodPrefix` → check whether target class loaded beforehand → confirm `transform` returns new bytes → inspect native declarations and prefixed names → inspect JNI library/linking/signatures → test normal vs. fallback paths → test multi-agent ordering/semantics.
 
-## 13. Bộ test nên có cho công cụ thực
+## 13. Recommended test suite for a real tool
 
-| Test | Kỳ vọng |
+| Test | Expected result |
 | --- | --- |
-| Agent jar manifest true + JVM hỗ trợ | Supported true, set prefix thành công. |
-| Manifest false hoặc không xin capability | Khi chỉ agent này chạy, supported false; set ném UOE. |
-| Manifest true nhưng JVM từ chối | Supported false; fallback rõ. |
-| Transformer chưa đăng ký | IAE với supported true. |
-| Transformer null | NPE. |
-| Prefix null/empty | Disable retry cho transformer. |
-| Transformer no-op | Capability có thể được set nhưng không có native wrapping. |
-| Transformer rewrite valid target class | Wrapper/non-native và renamed native declaration được tạo đúng. |
-| Target class đã loaded | Không giả định có thể thêm method bằng retransform. |
-| Automatic JNI symbol lookup | Có đường fallback đúng sau normal failure. |
-| JNI `RegisterNatives` | Prefix fallback đúng tên/signature theo contract. |
-| Prefix collision | Không liên kết nhầm symbol/native method. |
-| Two or more Java agents | Layer prefix theo registration order, handles skipped wrappers. |
-| Native exception/return | Wrapper bảo toàn behavior và metrics không che lỗi. |
-| Native library thiếu/sai kiến trúc | Bắt lỗi rõ, không gắn nhãn instrumentation success. |
-| Concurrent class loading | Transformer thread-safe, không deadlock. |
-| JVM vendors/Java17/21/25 | Behavior optional capability và failover nhất quán. |
-| Agent security/supply chain | Không instrument ngoài allowlist, không lộ secrets. |
-| Runtime overhead | Benchmark/sampling, không tạo memory leaks. |
+| Agent JAR manifest `true` + supporting JVM | Supported `true`, setting prefix succeeds. |
+| Manifest `false` or capability omitted | When only this agent runs, supported `false`; setting throws UOE. |
+| Manifest `true` yet JVM denies | Supported `false`; clear fallback. |
+| Unregistered transformer | IAE when supported is `true`. |
+| `null` transformer | NPE. |
+| `null`/empty prefix | Disables retry for transformer. |
+| No-op transformer | Capability/prefix may be set without native wrapping occurring. |
+| Transformer rewrites valid target class | Non-native wrapper and renamed native declaration emitted accurately. |
+| Already-loaded target class | Do not assume retransform can add methods. |
+| Automatic JNI symbol lookup | Falls back properly after normal lookup failure. |
+| JNI `RegisterNatives` | Prefix fallback matches name/signature per contract. |
+| Prefix collision | Does not mis-bind symbols or native methods. |
+| Two or more Java agents | Prefixes layer by registration order; handles skipped wrappers. |
+| Native exception/return | Wrapper preserves behavior; metrics do not mask errors. |
+| Missing/wrong-arch native library | Fails cleanly without marking instrumentation successful. |
+| Concurrent class loading | Transformer is thread-safe with no deadlocks. |
+| JVM vendors / Java 17/21/25 | Optional capability and failover behave consistently. |
+| Agent security / supply chain | Does not instrument outside allowlist; leaks no secrets. |
+| Runtime overhead | Benchmarked/sampled; creates no memory leaks. |
 
-**Cần phân tách test suite:** Java capability tests chạy mọi nơi chỉ có JDK; JNI integration tests yêu cầu compiler native/linker và native library tương ứng OS. Không chạy thử các wrappers chưa kiểm chứng trên production workload.
+**Separate your test suites:** Java capability tests run anywhere with just a JDK; JNI integration tests require a native compiler/linker and OS-matching native libraries. Never test unverified wrappers against production workloads.
 
 ## 14. FAQ
 
-**1. `setNativeMethodPrefix` còn có trên Java 17/25 không?** Có, trong `java.lang.instrument.Instrumentation`. Nó vẫn được tài liệu hóa nhưng capability tùy chọn.
+**1. Does `setNativeMethodPrefix` still exist in Java 17/25?** Yes, on `java.lang.instrument.Instrumentation`. It remains documented as an optional capability.
 
-**2. Nó tự chèn bytecode vào native method?** Không. Native method không có Java bytecode body. Công cụ phải tạo wrapper và renamed native declaration bằng transformer.
+**2. Does it automatically inject bytecode into native methods?** No. Native methods have no Java bytecode body. A tool must emit a wrapper and renamed native declaration via a transformer.
 
-**3. Có cần một JNI library thật không?** Nếu muốn chứng minh fallback vào native implementation thật thì có; chỉ kiểm tra capability API thì không cần.
+**3. Is a real JNI library needed?** To prove fallback to a real native implementation, yes; to verify only the capability API, no.
 
-**4. Vì sao cần đặt prefix trên transformer cụ thể?** Vì mỗi transformer có thể tạo wrapper với tên khác, thứ tự nhiều lớp cần được JVM theo dõi.
+**4. Why set the prefix per specific transformer?** Because each transformer may generate wrappers with its own name, and the JVM tracks multi-layer ordering.
 
-**5. Tôi đặt prefix trước `addTransformer` được không?** Không, bị `IllegalArgumentException` nếu capability cho phép.
+**5. Can I set the prefix before `addTransformer`?** No, it throws `IllegalArgumentException` if the capability is supported.
 
-**6. Manifest true bảo đảm `isNativeMethodPrefixSupported()==true`?** Không; JVM có thể không hỗ trợ optional capability.
+**6. Does a `true` manifest guarantee `isNativeMethodPrefixSupported() == true`?** No; the JVM may still not support the optional capability.
 
-**7. Prefix null có nghĩa JVM tự tìm tên tốt nhất?** Không, null hoặc chuỗi rỗng **tắt retry** cho transformer.
+**7. Does a `null` prefix mean the JVM picks the best name automatically?** No, `null` or an empty string **disables retry** for that transformer.
 
-**8. Normal JNI resolution và prefix fallback ai chạy trước?** Normal resolution trước; fallback sau khi nó thất bại.
+**8. Between normal JNI resolution and prefix fallback, which runs first?** Normal resolution runs first; fallback runs only after it fails.
 
-**9. `RegisterNatives` có khác automatic JNI linking?** Có, nhưng Javadoc mô tả prefix-aware retry cho cả hai cơ chế.
+**9. Does `RegisterNatives` differ from automatic JNI linking?** Yes, yet Javadoc documents prefix-aware retry for both mechanisms.
 
-**10. Có nên chọn prefix `wrapped_` không?** Không lý tưởng, dễ va chạm. Dùng prefix riêng của agent.
+**10. Is `wrapped_` a good prefix choice?** Not ideal, as it collides easily. Use an agent-specific prefix.
 
-**11. Bật native prefix có tự bật `Can-Retransform-Classes` không?** Không. Hai capabilities độc lập.
+**11. Does enabling native prefix automatically enable `Can-Retransform-Classes`?** No. The two capabilities are independent.
 
-**12. Có thể thêm native wrapper vào class đã load?** Không thể giả định; redefinition/retransformation bị giới hạn thay đổi cấu trúc. Ưu tiên load-time.
+**12. Can you add a native wrapper to an already-loaded class?** Not safely assumed; redefinition/retransformation restricts structural changes. Prefer load-time wrapping.
 
-**13. Có thể dùng để sửa thiếu .dll?** Không. Cần sửa thư viện native/paths/symbols/ABI.
+**13. Can this fix a missing `.dll`?** No. Fix the native library, paths, symbols, or ABI directly.
 
-**14. Có instrument mọi JDK native method được không?** Không được cam kết; phụ thuộc class modifiability, timing, JVM internals và policy.
+**14. Can you instrument every JDK native method?** No guarantee; depends on class modifiability, timing, JVM internals, and policy.
 
-**15. Có phải `return null` trong `transform` đã instrument method?** Không, nghĩa là không sửa classfile.
+**15. Does `return null` in `transform` instrument a method?** No, it leaves the classfile unchanged.
 
-**16. Tại sao program demo chạy được khi manifest false?** Nó bắt và assert UOE rồi tiếp tục; không có native code nào cần prefix để hoạt động.
+**16. Why did the demo program still run when the manifest was `false`?** It caught and asserted the UOE and continued; no native code needed a prefix to run.
 
-**17. Có nên dùng JFR/JMX thay vì native prefix?** Nhiều mục tiêu observability phù hợp JFR/JMX/APM hơn; native prefix là công cụ chuyên biệt cho JNI wrapper.
+**17. Should you use JFR/JMX instead of native prefix?** Many observability goals fit JFR/JMX/APM better; native prefix is a specialized tool for JNI wrappers.
 
-**18. Có thể dùng prefix này cho FFM API không?** Không tự động; FFM interop khác JNI native method resolution.
+**18. Can this prefix be used for the FFM API?** Not automatically; FFM interop differs from JNI native method resolution.
 
-**19. Tại sao cần security review agent?** Agent có khả năng thay class bytecode và tác động hành vi cả process, không chỉ đọc metrics.
+**19. Why do agents need security reviews?** An agent can rewrite class bytecode and affect the entire process's behavior, not merely read metrics.
 
-**20. Ví dụ này thực sự kiểm chứng được gì?** Java agent startup, manifest capability true/false, các exceptions, set/clear prefix và removeTransformer; **không** kiểm chứng một JNI binding end-to-end.
+**20. What did the runnable example actually verify?** Java agent startup, `true`/`false` manifest capability, exceptions, setting/clearing the prefix, and `removeTransformer`; it **did not** verify end-to-end JNI binding.
 
-## 15. Checklist trước khi đưa vào công cụ thật
+## 15. Pre-production checklist
 
-- [ ] Xác nhận bài toán cần wrap **native method**, không chỉ instrument Java methods.
-- [ ] Đọc Javadoc `setNativeMethodPrefix` và hiểu fallback native resolution, không phải JNI binary patch.
-- [ ] Dùng `ClassFileTransformer` tạo wrapper Java và native method renamed đúng signature.
-- [ ] Gắn mỗi transformer một prefix đủ đặc trưng, test tránh collision.
-- [ ] Đăng ký transformer trước khi set prefix, dùng đúng instance.
-- [ ] Đặt `Can-Set-Native-Method-Prefix: true` trong main manifest khi cần.
-- [ ] Kiểm tra `isNativeMethodPrefixSupported`, fallback khi capability false.
-- [ ] Không nhầm `Can-Retransform-Classes`/`Can-Redefine-Classes` với native prefix capability.
-- [ ] Với structural rewrite, đăng ký sớm trong `premain` trước target class initial definition.
-- [ ] Test JNI automatic symbol lookup và `RegisterNatives` khi tool hỗ trợ.
-- [ ] Không coi code demo no-op đã chứng minh JNI fallback.
-- [ ] Không dùng prefix để “sửa” lỗi native library deployment.
-- [ ] Kiểm soát agent ordering và multi-layer wrappers.
-- [ ] Bảo toàn argument/return/exception/ABI, bảo đảm code instrument không đệ quy.
-- [ ] Không instrument bừa bãi core JDK classes hoặc methods nhạy cảm.
-- [ ] Có bảo mật agent JAR, allowed class set, monitoring overhead và rollback.
-- [ ] Chạy tests trên đúng JVM vendor/OS/JNI library và Java 17/21/25 mục tiêu.
+- [ ] Confirm the problem genuinely requires wrapping a **native method**, not merely instrumenting Java methods.
+- [ ] Read `setNativeMethodPrefix` Javadoc and understand native resolution fallback rather than binary JNI patching.
+- [ ] Use `ClassFileTransformer` to emit a Java wrapper and matching renamed native method signature.
+- [ ] Assign each transformer a distinctive prefix and test against collisions.
+- [ ] Register the transformer before setting the prefix, using the exact same instance.
+- [ ] Set `Can-Set-Native-Method-Prefix: true` in the main manifest when needed.
+- [ ] Check `isNativeMethodPrefixSupported` and degrade when `false`.
+- [ ] Never confuse `Can-Retransform-Classes`/`Can-Redefine-Classes` with native prefix capability.
+- [ ] For structural rewrites, register early in `premain` before initial target class definition.
+- [ ] Test both automatic JNI symbol lookup and `RegisterNatives` when supported by your tool.
+- [ ] Never mistake the no-op capability demo for proof of JNI fallback.
+- [ ] Never use prefixing to "patch over" native library deployment errors.
+- [ ] Control agent ordering and multi-layer wrappers.
+- [ ] Preserve arguments, returns, exceptions, and ABI, ensuring instrumentation code is non-recursive.
+- [ ] Never indiscriminately instrument core JDK classes or sensitive methods.
+- [ ] Enforce agent JAR security, class allowlists, overhead monitoring, and rollback.
+- [ ] Run tests on the exact target JVM vendor/OS/JNI library and Java 17/21/25 runtime.
 
-## 16. Nguồn chính thức
+## 16. Official sources
 
-- [Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `setNativeMethodPrefix`, `isNativeMethodPrefixSupported`, exceptions, JNI fallback, nhiều transformer layers.
-- [Java SE 25 — Instrumentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): hợp đồng API hiện hành trên JDK mới.
-- [Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): `transform`, `return null`, class-load order và định nghĩa transformer.
-- [Java SE 25 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): multi-agent transformer order và lỗi class circularity.
-- [Java SE 17 — java.lang.instrument package specification](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): `Premain-Class`, `Agent-Class`, capability manifest.
-- [Java SE 25 — java.lang.instrument package specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html): Java agent lifecycle và dynamic loading controls.
-- [Java Native Interface Specification, JDK 17](https://docs.oracle.com/en/java/javase/17/docs/specs/jni/index.html): native method resolution, mangling và `RegisterNatives`.
-- [JVM TI Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): redefine/retransform limitations, native tooling behavior.
+- [Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): `setNativeMethodPrefix`, `isNativeMethodPrefixSupported`, exceptions, JNI fallback, multi-transformer layers.
+- [Java SE 25 — Instrumentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): current API contract on newer JDKs.
+- [Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): `transform`, `return null`, class-load ordering, and transformer definition.
+- [Java SE 25 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): multi-agent transformer order and class circularity errors.
+- [Java SE 17 — java.lang.instrument package specification](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/package-summary.html): `Premain-Class`, `Agent-Class`, manifest capabilities.
+- [Java SE 25 — java.lang.instrument package specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/package-summary.html): Java agent lifecycle and dynamic loading controls.
+- [Java Native Interface Specification, JDK 17](https://docs.oracle.com/en/java/javase/17/docs/specs/jni/index.html): native method resolution, mangling, and `RegisterNatives`.
+- [JVM TI Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jvmti.html): redefine/retransform restrictions, native tooling behavior.

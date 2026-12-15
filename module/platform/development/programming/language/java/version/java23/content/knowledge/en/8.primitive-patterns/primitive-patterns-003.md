@@ -1,27 +1,27 @@
-# Bài toán kiểm tra chuyển đổi số trước khi ép kiểu
+# The problem of checking numeric conversions before casting
 
-Khi làm việc với dữ liệu số, một phép ép kiểu có thể biên dịch và chạy thành công nhưng vẫn làm thay đổi giá trị. Ví dụ, ép `int` lớn sang `byte` có thể làm mất các bit cao; ép `double` sang `int` có thể bỏ phần thập phân hoặc đưa giá trị vượt miền về giới hạn của `int`. Những thay đổi này thường không phát sinh exception, vì vậy lỗi có thể lan sang các phép tính và nghiệp vụ phía sau.
+When working with numeric data, a cast can compile and run successfully while still altering the value. For example, casting a large `int` to `byte` can drop high bits; casting a `double` to `int` can discard the fractional part or clamp an out-of-range value to the limits of `int`. These changes typically do not throw an exception, so errors can propagate into downstream calculations and business logic.
 
-Trong nhóm cải tiến ngôn ngữ được giới thiệu quanh Java 23, JEP 455 đề xuất dùng `instanceof` và pattern matching để kiểm tra một phép chuyển đổi primitive có chính xác hay không trước khi nhận giá trị đã chuyển đổi. Tuy nhiên, tính năng này vẫn ở trạng thái preview qua JDK 27 và OpenJDK đã thông báo ngừng phát triển, rút preview lần tiếp theo và loại bỏ tính năng khỏi JDK 28. Bài học hiện hành vì thế tập trung vào cách kiểm tra miền giá trị và độ chính xác bằng Java chuẩn; phần primitive patterns chỉ được trình bày để nhận diện lịch sử và giới hạn sử dụng.
+Within the language enhancements introduced around Java 23, JEP 455 proposed using `instanceof` and pattern matching to check whether a primitive conversion is exact before receiving the converted value. However, this feature remained in preview through JDK 27, and OpenJDK announced that development has stopped, the next preview is withdrawn, and the feature will be removed from JDK 28. This lesson therefore focuses on how to check value ranges and precision using standard Java; primitive patterns are covered only for historical recognition and usage limits.
 
-## 1. Vì sao phải kiểm tra trước khi ép kiểu?
+## 1. Why check before casting?
 
-Java phân biệt chuyển đổi mở rộng (*widening primitive conversion*) và chuyển đổi thu hẹp (*narrowing primitive conversion*). Chuyển đổi mở rộng thường đưa giá trị sang kiểu có miền biểu diễn rộng hơn, còn chuyển đổi thu hẹp có thể loại bỏ thông tin.
+Java distinguishes between widening primitive conversions and narrowing primitive conversions. Widening conversions generally move a value to a type with a broader representation range, whereas narrowing conversions may discard information.
 
-| Chuyển đổi | Ví dụ | Rủi ro cần chú ý |
+| Conversion | Example | Risks to watch out for |
 | --- | --- | --- |
-| `int` → `long` | `long n = value;` | Mọi giá trị `int` đều được biểu diễn chính xác trong `long`. |
-| `float` → `double` | `double n = value;` | Giá trị `float` được giữ nguyên khi biểu diễn bằng `double`. |
-| `int` → `float` | `float n = value;` | Có thể mất các bit có nghĩa thấp vì `float` chỉ có độ chính xác hữu hạn. |
-| `long` → `float` hoặc `double` | `double n = value;` | Có thể mất độ chính xác dù đây là chuyển đổi mở rộng. |
-| `int` → `byte`, `short`, `char` | `(byte) value` | Có thể mất bit cao, đổi dấu hoặc thay đổi độ lớn. |
-| `long` → `int` | `(int) value` | Có thể mất bit cao và làm giá trị đổi dấu. |
-| `float` hoặc `double` → kiểu nguyên | `(int) value` | Phần thập phân bị bỏ; NaN, vô cực và giá trị ngoài miền có quy tắc chuyển đổi riêng. |
-| `double` → `float` | `(float) value` | Có thể mất độ chính xác, tràn thành vô cực hoặc hụt xuống 0. |
+| `int` → `long` | `long n = value;` | Every `int` value is represented exactly in `long`. |
+| `float` → `double` | `double n = value;` | The `float` value is preserved when represented as `double`. |
+| `int` → `float` | `float n = value;` | Low-order significant bits may be lost because `float` has finite precision. |
+| `long` → `float` or `double` | `double n = value;` | Precision may be lost even though this is a widening conversion. |
+| `int` → `byte`, `short`, `char` | `(byte) value` | High bits may be lost, and sign or magnitude may change. |
+| `long` → `int` | `(int) value` | High bits may be lost and the value's sign may flip. |
+| `float` or `double` → integral type | `(int) value` | The fractional part is truncated; NaN, infinities, and out-of-range values follow special conversion rules. |
+| `double` → `float` | `(float) value` | Precision may be lost, or values may overflow to infinity or underflow to 0. |
 
-Tên gọi “mở rộng” không đồng nghĩa với “luôn chính xác”. Chẳng hạn, một số nguyên `int` lớn có thể không biểu diễn chính xác bằng `float`. Khi yêu cầu nghiệp vụ là giữ nguyên giá trị, phải xét tính chính xác của từng phép chuyển đổi, không chỉ nhìn tên kiểu đích.
+The name "widening" does not mean "always exact." For example, a large `int` integer may not be represented exactly as a `float`. When business requirements call for preserving the value, you must consider the exactness of each conversion, not just the target type's name.
 
-### Một phép ép kiểu có thể làm thay đổi dữ liệu mà không báo lỗi
+### A cast can alter data without reporting an error
 
 ```java
 int source = 2_345_323;
@@ -30,35 +30,35 @@ byte result = (byte) source;
 System.out.println(result); // 107
 ```
 
-`byte` chỉ có miền từ `-128` đến `127`. Khi ép một số nguyên sang kiểu nguyên hẹp hơn, Java giữ lại các bit thấp theo kích thước kiểu đích. Giá trị `2_345_323` vì thế trở thành `107`; chương trình không nhận được `ClassCastException` hay `ArithmeticException`.
+`byte` only has a range from `-128` to `127`. When casting an integer to a narrower integer type, Java keeps the low-order bits matching the target type's size. The value `2_345_323` therefore becomes `107`; the program receives neither a `ClassCastException` nor an `ArithmeticException`.
 
-Chuyển từ số thực sang số nguyên cũng có thể gây bất ngờ:
+Converting from floating-point to integer can also produce surprises:
 
 ```java
-System.out.println((int) 2.95);             // 2: bỏ phần lẻ về phía 0
+System.out.println((int) 2.95);             // 2: truncates toward 0
 System.out.println((int) Double.NaN);      // 0
 System.out.println((int) Double.POSITIVE_INFINITY); // 2147483647
 ```
 
-Khi ép `float` hoặc `double` sang `int`/`long`, Java bỏ phần lẻ theo hướng về 0; NaN chuyển thành 0; giá trị quá lớn hoặc quá nhỏ được đưa về giới hạn của kiểu nguyên trung gian. Nếu đích cuối là `byte`, `short` hoặc `char`, kết quả còn trải qua bước thu hẹp tiếp theo. Vì phép ép kiểu primitive không tự ném exception khi mất thông tin, kiểm tra phải diễn ra trước phép ép kiểu.
+When casting `float` or `double` to `int`/`long`, Java discards the fractional part toward zero; NaN converts to 0; values that are too large or too small saturate to the bounds of the intermediate integer type. If the final target is `byte`, `short`, or `char`, the result undergoes a further narrowing step. Because primitive casts do not automatically throw exceptions when information is lost, checks must happen before the cast.
 
-## 2. “Chuyển đổi an toàn” có nghĩa gì?
+## 2. What does "safe conversion" mean?
 
-Với bài toán kiểm tra trước khi ép kiểu, có thể dùng tiêu chí: phép chuyển đổi chỉ được chấp nhận nếu kết quả giữ nguyên thông tin cần bảo toàn và không tạo ra giá trị ngoài miền hợp lệ.
+For the problem of checking before casting, you can use this criterion: a conversion is accepted only if the result preserves the information that needs to be retained and does not produce an out-of-range value.
 
-Thông tin có thể bị mất theo nhiều cách:
+Information can be lost in several ways:
 
-- **Mất độ lớn:** giá trị sau chuyển đổi cách xa giá trị ban đầu, ví dụ `1000` thành `-24` khi ép `int` sang `byte`.
-- **Mất độ chính xác:** các bit có nghĩa thấp bị làm tròn, ví dụ `int` lớn chuyển sang `float`.
-- **Mất miền biểu diễn:** giá trị vượt giới hạn kiểu đích, có thể bị cắt bit, bão hòa hoặc tràn thành vô cực tùy loại chuyển đổi.
-- **Mất dấu:** kết quả có thể đổi dấu; một số chuyển đổi số thực còn phải quan tâm đến `-0.0` và `+0.0`.
-- **Mất phần lẻ:** `2.95` chuyển sang `int` thành `2`, không phải một phép làm tròn đến số nguyên gần nhất.
+- **Loss of magnitude:** the converted value is far from the original value, such as `1000` becoming `-24` when casting `int` to `byte`.
+- **Loss of precision:** low-order significant bits are rounded, such as converting a large `int` to `float`.
+- **Loss of range:** the value exceeds the target type's representable limits, potentially getting bit-truncated, saturated, or overflowing to infinity depending on the conversion.
+- **Loss of sign:** the result may flip sign; some floating-point conversions must also account for `-0.0` and `+0.0`.
+- **Loss of fractional part:** `2.95` converts to `int` as `2`, rather than rounding to the nearest integer.
 
-Điều kiện kiểm tra phụ thuộc vào kiểu nguồn và kiểu đích. Với số nguyên sang số nguyên hẹp hơn, cần kiểm tra miền. Với số thực sang số nguyên, cần kiểm tra giá trị hữu hạn, phần lẻ và miền. Với số thập phân cần bảo toàn chính xác, nên giữ dữ liệu ở dạng `BigDecimal` đến khi thực hiện chuyển đổi cuối cùng.
+The check conditions depend on the source and target types. For integer to narrower integer, check the range. For floating-point to integer, check finiteness, fractional part, and range. For decimal numbers that must be preserved exactly, keep data in `BigDecimal` until performing the final conversion.
 
-## 3. Kiểm tra miền trước khi ép kiểu bằng Java ổn định
+## 3. Range checking before casting with stable Java
 
-Đây là cách áp dụng được trên các phiên bản Java hiện hành mà không phụ thuộc preview. Ví dụ, chuyển `int` sang `byte` chỉ khi giá trị nằm trong miền của `byte`:
+This approach applies across current Java versions without depending on preview features. For example, convert `int` to `byte` only when the value fits within the `byte` range:
 
 ```java
 static byte toByteExact(int value) {
@@ -70,13 +70,13 @@ static byte toByteExact(int value) {
 
 public static void main(String[] args) {
     System.out.println(toByteExact(100));
-    // toByteExact(200) ném ArithmeticException
+    // toByteExact(200) throws ArithmeticException
 }
 ```
 
-Các kiểu nguyên có sẵn hằng số miền, nên không cần ghi cứng các con số giới hạn:
+Integral types provide built-in range constants, so you do not need to hardcode limit numbers:
 
-| Kiểu | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Minimum value | Maximum value |
 | --- | ---: | ---: |
 | `byte` | `Byte.MIN_VALUE` (`-128`) | `Byte.MAX_VALUE` (`127`) |
 | `short` | `Short.MIN_VALUE` (`-32768`) | `Short.MAX_VALUE` (`32767`) |
@@ -84,11 +84,11 @@ Các kiểu nguyên có sẵn hằng số miền, nên không cần ghi cứng c
 | `int` | `Integer.MIN_VALUE` | `Integer.MAX_VALUE` |
 | `long` | `Long.MIN_VALUE` | `Long.MAX_VALUE` |
 
-`char` là kiểu nguyên không dấu 16 bit, vì vậy khi chuyển từ `int` sang `char`, cần kiểm tra `value >= Character.MIN_VALUE` và `value <= Character.MAX_VALUE`. Điều kiện chỉ kiểm tra miền; nếu nghiệp vụ có thêm ràng buộc như mã ký tự hợp lệ, phải kiểm tra ràng buộc đó riêng.
+`char` is a 16-bit unsigned integer type, so when converting from `int` to `char`, check `value >= Character.MIN_VALUE` and `value <= Character.MAX_VALUE`. This condition checks only range; if business logic imposes additional constraints like valid character code points, check those constraints separately.
 
-### Dùng `Math.toIntExact` cho `long` sang `int`
+### Using `Math.toIntExact` for `long` to `int`
 
-JDK đã cung cấp phương thức ổn định `Math.toIntExact(long)` từ Java 8. Phương thức trả về `int` nếu giá trị vừa miền và ném `ArithmeticException` nếu bị tràn:
+The JDK has provided the stable `Math.toIntExact(long)` method since Java 8. The method returns an `int` if the value fits in range and throws `ArithmeticException` on overflow:
 
 ```java
 long id = 2_000_000_000L;
@@ -98,16 +98,16 @@ long tooLarge = 3_000_000_000L;
 int invalid = Math.toIntExact(tooLarge); // ArithmeticException
 ```
 
-Nên dùng phương thức này thay vì tự ép `(int) id` khi hợp đồng của chương trình yêu cầu từ chối giá trị không biểu diễn được. Tên `toIntExact` thể hiện rõ ý định bảo toàn giá trị.
+Use this method instead of manually casting `(int) id` when the program contract requires rejecting unrepresentable values. The name `toIntExact` clearly expresses the intent to preserve the value.
 
-### Kiểm tra `double` sang `int`
+### Checking `double` to `int`
 
-Để chuyển `double` sang `int` mà không mất phần lẻ hoặc tràn miền, cần kiểm tra ít nhất bốn điều kiện:
+To convert `double` to `int` without losing a fractional part or overflowing the range, check at least four conditions:
 
-1. Giá trị phải hữu hạn (`Double.isFinite`), loại NaN và hai vô cực.
-2. Giá trị phải nằm trong miền `Integer.MIN_VALUE` đến `Integer.MAX_VALUE`.
-3. Giá trị phải là số nguyên (`value == Math.rint(value)`).
-4. Nếu yêu cầu bảo toàn cả dấu của số 0 theo tiêu chí chính xác nghiêm ngặt, cần từ chối `-0.0`, vì chuyển sang kiểu nguyên sẽ không còn dấu âm.
+1. The value must be finite (`Double.isFinite`), excluding NaN and both infinities.
+2. The value must lie within `Integer.MIN_VALUE` to `Integer.MAX_VALUE`.
+3. The value must be an integer (`value == Math.rint(value)`).
+4. If strict exactness also requires preserving the sign of zero, reject `-0.0`, because converting to an integer type drops the negative sign.
 
 ```java
 static int toIntExactFromDouble(double value) {
@@ -128,17 +128,17 @@ static int toIntExactFromDouble(double value) {
 
 public static void main(String[] args) {
     System.out.println(toIntExactFromDouble(42.0));
-    // toIntExactFromDouble(42.75) bị từ chối vì có phần lẻ
-    // toIntExactFromDouble(1e20) bị từ chối vì vượt miền int
-    // toIntExactFromDouble(Double.NaN) bị từ chối
+    // toIntExactFromDouble(42.75) is rejected for having a fractional part
+    // toIntExactFromDouble(1e20) is rejected for exceeding int range
+    // toIntExactFromDouble(Double.NaN) is rejected
 }
 ```
 
-Kiểm tra `negativeZero` là lựa chọn nghiêm ngặt khi dấu của số 0 mang ý nghĩa trong miền dữ liệu. Nếu nghiệp vụ định nghĩa `-0.0` tương đương `0`, có thể bỏ riêng điều kiện đó. Không nên thay `Math.rint` bằng `(int) value == value`: phép ép sang `int` trong biểu thức kiểm tra đã có thể làm mất phần lẻ hoặc bão hòa trước khi điều kiện được đánh giá.
+Checking `negativeZero` is a strict option when the sign of zero carries meaning in the data domain. If business logic defines `-0.0` as equivalent to `0`, you can omit that specific condition. Do not replace `Math.rint` with `(int) value == value`: casting to `int` inside the check expression can already drop the fractional part or saturate before the condition is evaluated.
 
-## 4. Dữ liệu thập phân: dùng các phép chuyển đổi `Exact`
+## 4. Decimal data: using `Exact` conversions
 
-Khi dữ liệu đến từ tiền tệ, số đo, tỷ lệ hoặc đầu vào dạng chuỗi thập phân, `BigDecimal` cho phép giữ biểu diễn thập phân và kiểm tra việc chuyển sang kiểu nguyên. Các phương thức `intValueExact`, `longValueExact`, `shortValueExact` và `byteValueExact` ném `ArithmeticException` nếu có phần lẻ khác 0 hoặc giá trị vượt miền kiểu đích.
+When data comes from currency, measurements, rates, or decimal string inputs, `BigDecimal` preserves the decimal representation and checks conversions to integer types. The methods `intValueExact`, `longValueExact`, `shortValueExact`, and `byteValueExact` throw `ArithmeticException` if there is a non-zero fractional part or if the value overflows the target type's range.
 
 ```java
 import java.math.BigDecimal;
@@ -150,9 +150,9 @@ BigDecimal fractional = new BigDecimal("125.25");
 int invalid = fractional.intValueExact(); // ArithmeticException
 ```
 
-`125.00` được chấp nhận vì giá trị số không có phần lẻ khác 0; `125.25` bị từ chối vì chuyển sang `int` sẽ làm mất phần lẻ. Tương tự, `new BigDecimal("3000000000").intValueExact()` bị từ chối vì vượt miền `int`.
+`125.00` is accepted because the numeric value has no non-zero fractional part; `125.25` is rejected because converting to `int` would lose the fractional part. Similarly, `new BigDecimal("3000000000").intValueExact()` is rejected because it exceeds the `int` range.
 
-Nếu dữ liệu gốc là chuỗi thập phân, hãy tạo `BigDecimal` trực tiếp từ chuỗi. Tránh tạo `new BigDecimal(double)` khi cần giữ đúng giá trị thập phân người dùng nhập, vì `double` đã lưu một giá trị nhị phân gần đúng. Nếu nghiệp vụ cho phép làm tròn, hãy quy định rõ chính sách trước khi chuyển đổi, ví dụ:
+If the original data is a decimal string, construct `BigDecimal` directly from the string. Avoid calling `new BigDecimal(double)` when you need to preserve the exact decimal value entered by a user, because `double` already stores a binary approximation. If business rules allow rounding, specify the policy explicitly before converting, for example:
 
 ```java
 import java.math.BigDecimal;
@@ -163,13 +163,13 @@ int rounded = price.setScale(0, RoundingMode.HALF_UP).intValueExact();
 // rounded == 13
 ```
 
-Làm tròn là quy tắc nghiệp vụ riêng; không nên dùng nó để che giấu việc một phép chuyển đổi đáng lẽ phải bị từ chối.
+Rounding is a separate business rule; do not use it to mask a conversion that ought to be rejected.
 
-## 5. Khi cần giới hạn giá trị thay vì từ chối
+## 5. When values must be clamped instead of rejected
 
-Có những nghiệp vụ muốn ép giá trị vào một khoảng cho phép. Ví dụ, thanh tiến trình luôn nằm trong `0..100`, hoặc mức âm lượng phải nằm trong một khoảng xác định. Đây là *clamping* (giới hạn/bão hòa), khác với chuyển đổi chính xác.
+Some business logic requires forcing a value into an allowed interval. For example, a progress bar always stays within `0..100`, or an audio volume level must lie within a defined range. This is *clamping* (bounding/saturation), which differs from exact conversion.
 
-Từ Java 21, `Math.clamp` cung cấp cách giới hạn giá trị:
+Since Java 21, `Math.clamp` provides a way to bound values:
 
 ```java
 long requested = 3_000_000_000L;
@@ -177,49 +177,49 @@ int bounded = Math.clamp(requested, Integer.MIN_VALUE, Integer.MAX_VALUE);
 // bounded == Integer.MAX_VALUE
 ```
 
-`Math.clamp` chủ động thay giá trị vượt miền bằng cận gần nhất. Dùng nó khi yêu cầu nghiệp vụ là giới hạn, không dùng nó để xác nhận rằng giá trị ban đầu có thể chuyển đổi chính xác. Nếu dữ liệu vượt miền phải được xem là lỗi, dùng `Math.toIntExact` hoặc kiểm tra miền rồi ném exception.
+`Math.clamp` deliberately replaces out-of-range values with the nearest bound. Use it when the business requirement is clamping, not to verify that the original value can convert exactly. If out-of-range data must be treated as an error, use `Math.toIntExact` or check the range and throw an exception.
 
-## 6. Primitive patterns trong Java 23 và trạng thái hiện nay
+## 6. Primitive patterns in Java 23 and current status
 
-JEP 455 giới thiệu *Primitive Types in Patterns, instanceof, and switch* dưới dạng preview trong Java 23. Ý tưởng là cho phép kiểm tra một phép chuyển đổi primitive theo tiêu chí chính xác ngay trong `instanceof` hoặc pattern của `switch`. Đây là cú pháp preview mang tính lịch sử/thử nghiệm; nó chưa từng trở thành tính năng Java ổn định và đã có quyết định rút khỏi JDK.
+JEP 455 introduced *Primitive Types in Patterns, instanceof, and switch* as a preview in Java 23. The idea was to allow checking a primitive conversion for exactness directly inside `instanceof` or a `switch` pattern. This is historical/experimental preview syntax; it never became a stable Java feature and has been slated for removal from the JDK.
 
-Ví dụ sau chỉ minh họa cú pháp từng xuất hiện trong các bản preview, không phải cú pháp nên dùng trong mã nguồn hiện hành:
+The following example only illustrates syntax that appeared in preview releases, not syntax to use in current source code:
 
 ```java
 int input = 100;
 
 if (input instanceof byte value) {
-    System.out.println("Giá trị byte hợp lệ: " + value);
+    System.out.println("Valid byte value: " + value);
 } else {
-    System.out.println("Không thể chuyển chính xác sang byte");
+    System.out.println("Cannot convert exactly to byte");
 }
 ```
 
-Với cơ chế này, `input instanceof byte value` kiểm tra xem giá trị `input` có thể chuyển sang `byte` mà không mất thông tin hay không. Nếu phép kiểm tra thành công, biến pattern `value` chứa giá trị đã chuyển đổi. Ví dụ `100` được chấp nhận, còn `200` và `2345323` bị từ chối. Cách kiểm tra này khác với ép kiểu `(byte) input`, vốn vẫn tạo ra một giá trị sau khi cắt bit.
+Under this mechanism, `input instanceof byte value` checks whether `input` can be converted to `byte` without losing information. If the check succeeds, the pattern variable `value` holds the converted value. For instance, `100` is accepted, while `200` and `2345323` are rejected. This check differs from casting `(byte) input`, which still produces a value after bit truncation.
 
-### Vòng đời preview của tính năng
+### Feature preview lifecycle
 
-| Phiên bản | JEP | Trạng thái |
+| Release | JEP | Status |
 | --- | --- | --- |
-| Java 23 | JEP 455 | Preview lần đầu |
-| Java 24 | JEP 488 | Preview lần hai |
-| Java 25 | JEP 507 | Preview lần ba |
-| Java 26 | JEP 530 | Preview lần bốn |
-| Java 27 | JEP 532 | Preview lần năm và là lần preview cuối cùng được phát hành |
-| Java 28 | Draft JEP 8393282 (đã rút) | Preview lần sáu bị hủy; tính năng sẽ bị gỡ và không còn khả dụng trong JDK 28, kể cả khi bật `--enable-preview` |
+| Java 23 | JEP 455 | First preview |
+| Java 24 | JEP 488 | Second preview |
+| Java 25 | JEP 507 | Third preview |
+| Java 26 | JEP 530 | Fourth preview |
+| Java 27 | JEP 532 | Fifth preview and final released preview |
+| Java 28 | Draft JEP 8393282 (withdrawn) | Sixth preview canceled; feature will be removed and no longer available in JDK 28, even with `--enable-preview` |
 
-Theo quyết định OpenJDK công bố ngày **09/11/2026**, JDK 27/JEP 532 là bản phát hành cuối cùng có Primitive Patterns dưới dạng preview. Draft JEP **8393282**, dự kiến đưa tính năng vào preview lần thứ sáu, đã bị rút. Primitive Patterns sẽ bị gỡ khỏi JDK 28 và không thể bật lại bằng `--enable-preview`. Vì vậy, đoạn lệnh dưới đây chỉ dành cho việc tái hiện hoặc thử nghiệm mã lịch sử trên JDK 27, không phải hướng dẫn thiết lập cho JDK 28 trở lên:
+Under the OpenJDK decision announced on **09/11/2026**, JDK 27/JEP 532 is the last release containing Primitive Patterns as a preview. Draft JEP **8393282**, planned for a sixth preview, has been withdrawn. Primitive Patterns will be removed from JDK 28 and cannot be re-enabled with `--enable-preview`. Therefore, the commands below are only for reproducing or testing historical code on JDK 27, not setup instructions for JDK 28 or later:
 
 ```bash
 javac --enable-preview --release 27 PrimitiveCastPreview.java
 java --enable-preview PrimitiveCastPreview
 ```
 
-Thông báo cũng giải thích việc dừng phát triển có liên quan đến hướng thiết kế số học đang tiếp tục tiến hóa trong Project Valhalla: việc chốt định nghĩa exact numeric conversion hiện tại có thể quá sớm khi các kiểu số do người dùng định nghĩa vẫn đang được nghiên cứu. Do đó, hãy xem cú pháp Primitive Patterns là lịch sử/thử nghiệm, không đưa nó vào mã nguồn mới hoặc thư viện cần hỗ trợ JDK 28 trở lên. Đối với ứng dụng cần kiểm tra chuyển đổi số, tiếp tục dùng các API ổn định và kiểm tra miền tường minh ở các phần trước, chẳng hạn `Math.toIntExact`, các phương thức `BigDecimal.*ValueExact`, `Double.isFinite` và so sánh với `MIN_VALUE`/`MAX_VALUE` trước khi ép kiểu.
+The announcement also explained that stopping development relates to the evolving numerics design in Project Valhalla: locking down the current definition of exact numeric conversion could be premature while user-defined numeric types are still being researched. Accordingly, treat Primitive Patterns syntax as historical/experimental and do not include it in new source code or libraries that need to support JDK 28 or later. For applications needing numeric conversion checks, continue using the stable APIs and explicit range checks from earlier sections, such as `Math.toIntExact`, `BigDecimal.*ValueExact` methods, `Double.isFinite`, and comparisons against `MIN_VALUE`/`MAX_VALUE` before casting.
 
-## 7. Phân biệt primitive patterns với pattern matching cho object
+## 7. Distinguishing primitive patterns from object pattern matching
 
-Pattern matching cho kiểu tham chiếu đã ổn định từ Java 16. Ví dụ:
+Pattern matching for reference types has been stable since Java 16. For example:
 
 ```java
 Object input = Integer.valueOf(42);
@@ -229,62 +229,62 @@ if (input instanceof Integer value) {
 }
 ```
 
-Đoạn code trên kiểm tra object có thực sự là một `Integer` hay không và lấy giá trị bên trong. Nó không kiểm tra xem một `Long`, `Double` hoặc `Number` có thể chuyển chính xác thành `int` hay không. Đây là hai câu hỏi khác nhau:
+The snippet above checks whether the object is actually an `Integer` and extracts the underlying value. It does not check whether a `Long`, `Double`, or `Number` can be converted exactly to `int`. These are two different questions:
 
-- `object instanceof Integer value`: kiểm tra kiểu runtime của object và thực hiện pattern matching cho kiểu tham chiếu.
-- `input instanceof byte value` với `input` là biến primitive: kiểm tra phép chuyển đổi primitive theo tính năng preview Primitive Patterns; cú pháp này không phải tính năng Java ổn định.
+- `object instanceof Integer value`: checks the runtime type of the object and performs pattern matching for reference types.
+- `input instanceof byte value` where `input` is a primitive variable: checks a primitive conversion under the Primitive Patterns preview feature; this syntax is not a stable Java feature.
 
-Nếu API nhận `Number`, hãy xác định chính sách chuyển đổi cho từng loại dữ liệu thay vì gọi `number.intValue()` một cách mặc định. `Number.intValue()` có thể cắt phần lẻ hoặc mất miền giá trị tùy lớp triển khai. Với `Long`, dùng `Math.toIntExact(longValue)`; với `BigDecimal`, dùng `intValueExact()`; với `Double`, kiểm tra hữu hạn, phần lẻ và miền trước khi ép kiểu.
+If an API accepts `Number`, define a conversion policy per data type instead of calling `number.intValue()` by default. `Number.intValue()` can truncate fractions or overflow ranges depending on the implementation class. For `Long`, use `Math.toIntExact(longValue)`; for `BigDecimal`, use `intValueExact()`; for `Double`, check finiteness, fractional part, and range before casting.
 
-## 8. Chọn cách kiểm tra theo yêu cầu nghiệp vụ
+## 8. Choosing the check based on business requirements
 
-| Yêu cầu | Cách phù hợp |
+| Requirement | Suitable approach |
 | --- | --- |
-| `long` sang `int`, phải giữ nguyên giá trị | `Math.toIntExact(value)` |
-| `int` sang `byte`, `short` hoặc `char` | Kiểm tra `MIN_VALUE`/`MAX_VALUE` của kiểu đích rồi mới ép kiểu |
-| `double` sang `int`, phải là số nguyên và nằm trong miền | Kiểm tra `Double.isFinite`, phần lẻ và miền; sau đó mới ép kiểu |
-| `BigDecimal` sang kiểu nguyên, không cho mất phần lẻ hoặc tràn miền | `intValueExact`, `longValueExact`, `shortValueExact` hoặc `byteValueExact` |
-| Giá trị vượt miền phải được giới hạn vào cận | `Math.clamp` với cận được nghiệp vụ quy định |
-| Cần làm tròn số thập phân | Chọn `RoundingMode` rõ ràng rồi mới chuyển đổi exact |
-| Chỉ cần biết object có đúng kiểu wrapper hay không | Pattern matching cho kiểu tham chiếu, chẳng hạn `instanceof Integer value` |
+| `long` to `int`, must preserve value | `Math.toIntExact(value)` |
+| `int` to `byte`, `short`, or `char` | Check `MIN_VALUE`/`MAX_VALUE` of the target type before casting |
+| `double` to `int`, must be a whole number in range | Check `Double.isFinite`, fractional part, and range; then cast |
+| `BigDecimal` to integral type, no fractional loss or range overflow | `intValueExact`, `longValueExact`, `shortValueExact`, or `byteValueExact` |
+| Out-of-range values must be clamped to bounds | `Math.clamp` with business-specified bounds |
+| Decimal numbers need rounding | Choose an explicit `RoundingMode` before performing an exact conversion |
+| Only need to know if an object is a specific wrapper type | Pattern matching for reference types, such as `instanceof Integer value` |
 
-Đừng nhầm ba hành vi: **kiểm tra chính xác** (từ chối nếu mất thông tin), **làm tròn** (thay đổi giá trị theo quy tắc được chọn) và **giới hạn** (đưa giá trị vượt miền về cận). Mỗi hành vi giải quyết một yêu cầu khác nhau; chọn nhầm sẽ làm thay đổi kết quả nghiệp vụ dù chương trình vẫn chạy bình thường.
+Do not confuse three distinct behaviors: **exact checking** (rejecting if information is lost), **rounding** (changing the value according to a chosen rule), and **clamping** (bringing out-of-range values to a bound). Each behavior solves a different requirement; picking the wrong one alters business results even though the program runs normally.
 
-Một lưu ý khác: hãy kiểm tra tràn ngay tại phép tính tạo ra giá trị. Nếu hai biến `int` đã nhân với nhau và bị tràn trước khi gán sang `long`, ép kết quả sang `long` sau đó không khôi phục được dữ liệu:
+Another note: check for overflow right at the operation that produces the value. If two `int` variables are multiplied together and overflow before being assigned to a `long`, casting the result to `long` afterward cannot recover the data:
 
 ```java
 int a = 100_000;
 int b = 100_000;
 
-long wrong = (long) (a * b); // phép nhân int đã tràn trước khi ép sang long
-long correct = (long) a * b; // mở rộng trước khi nhân
-long checked = Math.multiplyExact((long) a, (long) b); // phát hiện nếu tích vượt miền long
+long wrong = (long) (a * b); // int multiplication already overflowed before casting to long
+long correct = (long) a * b; // widen before multiplying
+long checked = Math.multiplyExact((long) a, (long) b); // detects if product exceeds long range
 ```
 
-Chọn kiểu đủ rộng trước khi tính hoặc dùng các phép toán `Math.*Exact` khi cần phát hiện overflow. Kiểm tra ép kiểu ở cuối không thể sửa một giá trị đã sai từ bước tính trước đó.
+Choose a sufficiently wide type before computing or use `Math.*Exact` operations when overflow detection is required. Checking casts at the end cannot fix a value that was already wrong from an earlier calculation step.
 
-## 9. Quy trình áp dụng trong mã nguồn
+## 9. Workflow for applying this in code
 
-Khi xử lý một giá trị số từ file, API, cơ sở dữ liệu hoặc thông điệp mạng, có thể áp dụng trình tự sau:
+When processing a numeric value from a file, API, database, or network message, you can apply the following sequence:
 
-1. Xác định kiểu nguồn thực tế và kiểu đích cần dùng; phân biệt primitive với wrapper object.
-2. Xác định nghiệp vụ muốn giữ nguyên giá trị, làm tròn hay giới hạn vào một khoảng.
-3. Chọn phép kiểm tra phù hợp: kiểm tra miền, kiểm tra hữu hạn và phần lẻ, hoặc dùng phương thức `Exact` của JDK.
-4. Chỉ thực hiện cast sau khi điều kiện đã đạt; nếu không đạt, trả lỗi hoặc xử lý theo chính sách nghiệp vụ.
-5. Kiểm thử các giá trị ở hai biên, ngay ngoài biên, số âm, số có phần lẻ, NaN và vô cực nếu kiểu nguồn là số thực.
-6. Nếu phép tính trước đó có thể overflow, kiểm tra ngay phép tính bằng `Math.addExact`, `subtractExact`, `multiplyExact` hoặc chọn kiểu lưu trữ đủ rộng.
+1. Identify the actual source type and required target type; distinguish primitives from wrapper objects.
+2. Determine whether business logic requires preserving the exact value, rounding, or clamping to a range.
+3. Choose the matching check: range check, finiteness and fractional check, or a JDK `Exact` method.
+4. Perform the cast only after the conditions pass; if they fail, return an error or handle according to business policy.
+5. Test boundary values, values just outside bounds, negative numbers, fractional values, NaN, and infinities if the source type is floating-point.
+6. If a preceding calculation can overflow, check the calculation itself with `Math.addExact`, `subtractExact`, `multiplyExact`, or select a sufficiently wide storage type.
 
-Trong mã sản phẩm, ưu tiên API ổn định và biểu đạt rõ chính sách dữ liệu. Primitive Patterns từng là một hướng thử nghiệm để đưa kiểm tra chính xác vào cú pháp pattern matching, nhưng đã có quyết định ngừng phát triển và loại bỏ tính năng này khỏi JDK 28. Các quy tắc về miền kiểu, độ chính xác, `Math.toIntExact`, `BigDecimal.*ValueExact` và kiểm tra tường minh vẫn hữu ích độc lập với preview đó.
+In production code, prioritize stable APIs and explicit expression of data policies. Primitive Patterns was an experimental direction to bring exact checking into pattern matching syntax, but development has been halted and the feature removed from JDK 28. The rules around type ranges, precision, `Math.toIntExact`, `BigDecimal.*ValueExact`, and explicit checks remain useful independently of that preview.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [JEP 455: Primitive Types in Patterns, instanceof, and switch (Preview)](https://openjdk.org/jeps/455) — giới thiệu tính năng trong Java 23.
-- [JEP 488: Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://openjdk.org/jeps/488) — lần preview thứ hai trong Java 24.
-- [JEP 507: Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507) — lần preview thứ ba trong Java 25.
-- [JEP 530: Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) — lần preview thứ tư trong Java 26.
-- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — lần preview thứ năm trong JDK 27.
-- [Withdrawing the Primitive Patterns preview feature — thư điện tử Amber Spec Experts, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html) — xác nhận JEP 532/JDK 27 là preview cuối đã phát hành, draft JEP 8393282 bị rút và tính năng bị gỡ khỏi JDK 28 kể cả khi bật `--enable-preview`.
-- [Java SE 27: Safe Casting with `instanceof` and `switch`](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html) — mô tả khái niệm exact conversion trong preview.
-- [Java Language Specification, Chapter 5: Conversions and Contexts](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html) — quy tắc chuyển đổi mở rộng, thu hẹp và ép kiểu primitive.
-- [Math (Java SE 27): `toIntExact` và `clamp`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — API ổn định để kiểm tra overflow hoặc giới hạn miền.
-- [BigDecimal (Java SE 27): `intValueExact`, `longValueExact`, `shortValueExact`, `byteValueExact`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — chuyển đổi số thập phân có kiểm tra mất thông tin.
+- [JEP 455: Primitive Types in Patterns, instanceof, and switch (Preview)](https://openjdk.org/jeps/455) — introduced the feature in Java 23.
+- [JEP 488: Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://openjdk.org/jeps/488) — second preview in Java 24.
+- [JEP 507: Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507) — third preview in Java 25.
+- [JEP 530: Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530) — fourth preview in Java 26.
+- [JEP 532: Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532) — fifth preview in JDK 27.
+- [Withdrawing the Primitive Patterns preview feature — Amber Spec Experts email, 09/11/2026](https://www.mail-archive.com/amber-spec-experts@openjdk.org/msg00923.html) — confirms JEP 532/JDK 27 is the final released preview, draft JEP 8393282 is withdrawn, and the feature is removed from JDK 28 even with `--enable-preview`.
+- [Java SE 27: Safe Casting with `instanceof` and `switch`](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html) — describes the exact conversion concept in the preview.
+- [Java Language Specification, Chapter 5: Conversions and Contexts](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-5.html) — widening, narrowing, and primitive casting rules.
+- [Math (Java SE 27): `toIntExact` and `clamp`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — stable APIs for checking overflow or clamping ranges.
+- [BigDecimal (Java SE 27): `intValueExact`, `longValueExact`, `shortValueExact`, `byteValueExact`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — decimal conversions with loss-of-information checks.

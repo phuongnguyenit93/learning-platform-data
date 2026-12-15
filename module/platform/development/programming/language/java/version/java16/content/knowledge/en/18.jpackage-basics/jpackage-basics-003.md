@@ -1,72 +1,72 @@
-# Đầu vào của jpackage và trách nhiệm build ứng dụng trước khi đóng gói
+# jpackage Inputs and Application Build Responsibilities Before Packaging
 
-`jpackage` nhận một ứng dụng Java **đã được build** cùng các tài nguyên cần thiết rồi tạo application image hoặc native installer. Công cụ không thay thế Maven, Gradle, `javac` hay quy trình build của dự án: nó không biên dịch mã nguồn, không tự giải quyết dependency từ repository và không quyết định tài nguyên nghiệp vụ nào phải được đưa vào ứng dụng.
+`jpackage` takes an **already-built** Java application along with its required resources and produces an application image or native installer. The tool does not replace Maven, Gradle, `javac`, or your project's build pipeline: it does not compile source code, does not resolve dependencies from repositories automatically, and does not decide which business resources must be included in the application.
 
-Trước khi đóng gói, đội phát triển phải tạo JAR hoặc module hoàn chỉnh, chuẩn bị dependency, resource, cấu hình mặc định và xác định điểm vào ứng dụng. Với ứng dụng non-modular, thư mục `--input` là vùng staging chứa các file sẽ được đóng gói; với ứng dụng modular, các module đã build phải sẵn sàng trên `--module-path`. `jpackage` sau đó dùng những đầu vào này để tạo launcher, runtime và package theo lựa chọn.
+Before packaging, the development team must produce complete JARs or modules, prepare dependencies, resources, default configuration, and determine the application entry point. For non-modular applications, the `--input` directory serves as a staging area containing the files to be packaged; for modular applications, built modules must be ready on `--module-path`. `jpackage` then uses these inputs to generate the launcher, runtime, and package according to the chosen options.
 
-Bài học thuộc chương **jpackage cơ bản** của module **JAVA_VERSION_JAVA16**. Nội dung sử dụng quy trình đóng gói chính thức từ Java 16 và các tùy chọn vẫn được hỗ trợ trên JDK hiện đại. Mục tiêu là phân định rõ trách nhiệm build ứng dụng và trách nhiệm đóng gói, tránh đưa mã nguồn hoặc một thư mục build chưa được chuẩn bị vào `jpackage`.
+This lesson belongs to the **jpackage Basics** chapter of the **JAVA_VERSION_JAVA16** module. The content uses the official packaging workflow from Java 16 and options still supported on modern JDKs. The goal is to clearly separate application build responsibilities from packaging responsibilities, avoiding passing source code or an unprepared build directory into `jpackage`.
 
-## 1. jpackage làm gì và không làm gì?
+## 1. What Does jpackage Do and Not Do?
 
-`jpackage` nhận đầu vào là ứng dụng Java đã chuẩn bị và Java runtime image hoặc thông tin để tạo runtime. Công cụ tạo application image có launcher và các dependency cần thiết; từ đó có thể tạo native package như MSI, EXE, PKG, DMG, DEB hoặc RPM.
+`jpackage` takes a prepared Java application and either a Java runtime image or information to create a runtime. The tool produces an application image with a launcher and required dependencies; from there, it can produce native packages such as MSI, EXE, PKG, DMG, DEB, or RPM.
 
-| Công việc | Công cụ hoặc bộ phận chịu trách nhiệm |
+| Task | Responsible Tool or Party |
 | --- | --- |
-| Biên dịch `.java` thành `.class` | `javac` hoặc build tool |
-| Chạy unit test, integration test, static analysis | Maven, Gradle và công cụ kiểm thử |
-| Giải quyết dependency từ repository | Maven, Gradle hoặc hệ thống build |
-| Đóng gói class và resource thành JAR | `jar` hoặc build tool |
-| Tạo module output và `module-info.class` | `javac` hoặc build tool |
-| Chuẩn bị dependency, resource, config và native library | Build pipeline và nhóm phát triển ứng dụng |
-| Tạo runtime image từ module JDK | `jlink`; `jpackage` có thể gọi công cụ này |
-| Tạo launcher, application image và installer | `jpackage` |
-| Ký, kiểm thử cài đặt và phát hành package | Pipeline release theo nền tảng |
+| Compile `.java` into `.class` | `javac` or build tool |
+| Run unit tests, integration tests, static analysis | Maven, Gradle, and testing tools |
+| Resolve dependencies from repositories | Maven, Gradle, or build system |
+| Package classes and resources into a JAR | `jar` or build tool |
+| Generate module output and `module-info.class` | `javac` or build tool |
+| Prepare dependencies, resources, configs, and native libraries | Build pipeline and application team |
+| Create runtime image from JDK modules | `jlink`; `jpackage` can invoke this tool |
+| Create launcher, application image, and installer | `jpackage` |
+| Sign, test installation, and publish package | Platform-specific release pipeline |
 
-`jpackage` không tự tải dependency từ Maven Central, không chạy test thay build tool và không biên dịch source code. Nếu JAR thiếu thư viện hoặc resource, việc đóng gói vẫn có thể tạo artifact nhưng ứng dụng có thể lỗi khi khởi động hoặc khi thực hiện chức năng cần thành phần bị thiếu.
+`jpackage` does not download dependencies from Maven Central on its own, does not run tests in place of a build tool, and does not compile source code. If a JAR is missing libraries or resources, packaging may still produce an artifact, but the application may fail at startup or when executing features that need the missing components.
 
-Luồng công việc tổng quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A["Source code và cấu hình build"] --> B["Maven / Gradle / javac"]
-    B --> C["Compile và kiểm thử"]
-    C --> D["JAR hoặc module đã build"]
-    D --> E["Chuẩn bị staging: dependencies, resources, config"]
-    E --> F["Kiểm tra đầu vào và điểm vào"]
+    A["Source code and build configuration"] --> B["Maven / Gradle / javac"]
+    B --> C["Compile and test"]
+    C --> D["Built JAR or module"]
+    D --> E["Prepare staging: dependencies, resources, config"]
+    E --> F["Verify inputs and entry point"]
     F --> G["jpackage"]
     G --> H["Application image"]
-    H --> I["Kiểm thử launcher và runtime"]
-    I --> J["Native installer hoặc artifact phân phối"]
+    H --> I["Test launcher and runtime"]
+    I --> J["Native installer or distribution artifact"]
 ```
 
-Với quy trình tạo installer trực tiếp, `jpackage` có thể thực hiện bước tạo application image bên trong cùng lệnh. Dù chọn cách nào, phần chuẩn bị ứng dụng vẫn phải hoàn tất trước khi đóng gói.
+With the direct installer creation workflow, `jpackage` can perform the application image step within the same command. Regardless of which approach you choose, application preparation must be completed before packaging.
 
-## 2. Xác định đầu vào theo loại ứng dụng
+## 2. Identifying Inputs by Application Type
 
-Có hai cách chính để chỉ định ứng dụng:
+There are two main ways to specify an application:
 
-| Loại ứng dụng | Đầu vào chính | Tùy chọn điểm vào |
+| Application Type | Primary Input | Entry Point Option |
 | --- | --- | --- |
-| Non-modular, chạy trên class path | Thư mục file ứng dụng qua `--input` | `--main-jar` và tùy chọn `--main-class` |
-| Modular, chạy trên module path | Các module đã build qua `--module-path` | `--module moduleName/mainClass` |
+| Non-modular, runs on classpath | Directory of application files via `--input` | `--main-jar` and optional `--main-class` |
+| Modular, runs on module path | Built modules via `--module-path` | `--module moduleName/mainClass` |
 
-Không dùng đồng thời `--main-jar` và `--module` trong cùng một lần đóng gói. Đây là hai cách xác định điểm vào ứng dụng khác nhau.
+Do not use `--main-jar` and `--module` together in the same packaging run. These are two distinct ways of specifying the application entry point.
 
-Ngoài file thực thi, đầu vào còn có thể cần:
+In addition to executable files, inputs may also need:
 
-- Các JAR dependency ở runtime.
-- Resource nằm ngoài JAR, ví dụ template, file dữ liệu tĩnh hoặc chứng thư công khai.
-- Cấu hình mặc định cần đi cùng ứng dụng.
-- Native library tương ứng với hệ điều hành và kiến trúc đích.
-- File icon, license, metadata và properties dùng để cấu hình launcher hoặc installer.
+- Runtime dependency JARs.
+- Resources outside the JAR, such as templates, static data files, or public certificates.
+- Default configuration that must ship with the application.
+- Native libraries matching the target operating system and architecture.
+- Icon, license, metadata, and properties files used to configure the launcher or installer.
 
-Các thành phần này phải được tạo hoặc thu thập bởi build/release pipeline. `jpackage` chỉ đóng gói những gì được chỉ định; công cụ không biết file nào trong repository là cần thiết cho runtime.
+These components must be produced or collected by the build/release pipeline. `jpackage` only packages what is specified; the tool does not know which files in the repository are needed at runtime.
 
-## 3. Chuẩn bị đầu vào non-modular với --input
+## 3. Preparing Non-Modular Inputs with --input
 
-Với ứng dụng non-modular, `--input` trỏ tới thư mục chứa các file sẽ được đưa vào application image. Tất cả file trong thư mục input được đóng gói vào payload ứng dụng.
+For non-modular applications, `--input` points to a directory containing the files to include in the application image. All files in the input directory are packaged into the application payload.
 
-Ví dụ cấu trúc staging:
+Example staging structure:
 
 ```text
 build/
@@ -80,34 +80,34 @@ build/
       invoice.html
 ```
 
-Đóng gói:
+Packaging:
 
 ```powershell
 jpackage --type app-image --name Inventory --input build\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --dest build\packages
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `--input` là thư mục staging đã chuẩn bị, không phải thư mục source code.
-- `--main-jar` là tên hoặc đường dẫn tương đối từ thư mục input tới JAR chứa điểm vào.
-- JAR chính và JAR dependency cần có mặt trong input.
-- Tất cả file trong input được đóng gói, kể cả file không phải JAR.
-- Các JAR trong input được đưa vào class path mặc định của launcher.
+- `--input` is a prepared staging directory, not the source code directory.
+- `--main-jar` is the name or relative path from the input directory to the JAR containing the entry point.
+- Both the main JAR and dependency JARs must be present in input.
+- All files in input are packaged, including non-JAR files.
+- JARs in input are added to the launcher's default classpath.
 
-`--main-class` là tên đầy đủ của lớp có `public static void main(String[] args)`. Nếu manifest của JAR chính đã khai báo `Main-Class`, tùy chọn này có thể được bỏ qua; khai báo rõ giúp lệnh đóng gói dễ đọc và kiểm soát điểm vào.
+`--main-class` is the fully qualified name of the class containing `public static void main(String[] args)`. If the main JAR's manifest already declares `Main-Class`, this option can be omitted; declaring it explicitly makes the packaging command easier to read and keeps the entry point under clear control.
 
-Không nên trỏ `--input` vào một thư mục quá rộng như toàn bộ repository hoặc thư mục build tổng hợp. File test report, mã nguồn, log, file tạm hoặc secret có thể bị đưa vào package ngoài ý muốn.
+Do not point `--input` to an overly broad directory such as the entire repository or a shared top-level build directory. Test reports, source code, logs, temporary files, or secrets could accidentally be included in the package.
 
-## 4. Vai trò của JAR chính và dependency JAR
+## 4. Role of the Main JAR and Dependency JARs
 
-Trong ứng dụng non-modular:
+In a non-modular application:
 
-- JAR chính chứa lớp main và thường chứa class, resource của ứng dụng.
-- JAR dependency chứa thư viện mà ứng dụng cần khi chạy.
-- `--main-jar` xác định JAR chính.
-- Class path mặc định của launcher do `jpackage` tạo bao gồm các JAR trong thư mục `--input`.
+- The main JAR contains the main class and typically the application's classes and resources.
+- Dependency JARs contain libraries that the application needs at runtime.
+- `--main-jar` identifies the main JAR.
+- The default launcher classpath generated by `jpackage` includes the JARs in the `--input` directory.
 
-Ví dụ:
+Example:
 
 ```text
 jpackage-input/
@@ -117,76 +117,76 @@ jpackage-input/
   slf4j-api.jar
 ```
 
-Với cấu trúc này, có thể chỉ định:
+With this structure, you can specify:
 
 ```powershell
 jpackage --name Inventory --input build\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --type app-image
 ```
 
-Không đặt dependency vào một thư mục con như `lib` rồi mặc định cho rằng launcher sẽ tự thêm tất cả JAR lồng nhau vào class path. Cách an toàn cho class path mặc định là đặt các JAR runtime trực tiếp trong input directory, hoặc chủ động cấu hình class path launcher theo tài liệu.
+Do not place dependencies inside a subdirectory such as `lib` and assume the launcher will automatically add all nested JARs to the classpath. The safe approach for the default classpath is to place runtime JARs directly inside the input directory, or explicitly configure the launcher classpath according to the documentation.
 
-Nếu dùng `--java-options` để ghi đè class path bằng `-cp`, `-classpath` hoặc `-Djava.class.path`, class path mặc định sẽ bị thay thế. Khi đó, phải đưa tất cả JAR cần thiết vào class path mới. Ví dụ trên shell Unix:
+If you use `--java-options` to override the classpath with `-cp`, `-classpath`, or `-Djava.class.path`, the default classpath will be replaced. In that case, you must include every required JAR in the new classpath. Example in a Unix shell:
 
 ```bash
 jpackage --name Inventory --input build/jpackage-input --main-jar inventory.jar --java-options "-cp \$APPDIR/inventory.jar:\$APPDIR/jackson-core.jar:\$APPDIR/jackson-databind.jar"
 ```
 
-Chỉ ghi đè class path khi có lý do rõ ràng. Nếu không cần cấu trúc class path tùy chỉnh, hãy để `jpackage` tạo class path mặc định từ các JAR trong input.
+Only override the classpath when there is a clear reason. If a custom classpath layout is not needed, let `jpackage` generate the default classpath from the JARs in input.
 
-## 5. Resource trong JAR và file tài nguyên bên ngoài
+## 5. Resources Inside the JAR vs. External Resource Files
 
-Build pipeline cần quyết định tài nguyên nào được đóng gói vào JAR và tài nguyên nào được đặt thành file riêng trong application payload.
+The build pipeline needs to decide which resources are packaged inside the JAR and which are placed as separate files in the application payload.
 
-### Resource bên trong JAR
+### Resources Inside the JAR
 
-Resource như template dùng chung, ảnh mặc định hoặc file properties không nhạy cảm có thể được đặt trong resource directory của dự án và build tool đóng gói vào JAR.
+Resources such as shared templates, default images, or non-sensitive properties files can be placed in the project's resources directory and packaged into the JAR by the build tool.
 
-Ví dụ đọc resource từ class path:
+Example reading a resource from the classpath:
 
 ```java
 try (var input = Main.class.getResourceAsStream("/templates/invoice.html")) {
     if (input == null) {
         throw new IllegalStateException("Missing invoice template");
     }
-    // Đọc và xử lý nội dung template.
+    // Read and process the template content.
 }
 ```
 
-Khi resource nằm trong JAR trên class path hoặc module path, cách đọc qua API resource của Java giúp ứng dụng ít phụ thuộc vào vị trí file trên đĩa.
+When resources reside inside a JAR on the classpath or module path, reading them via Java's resource API makes the application less dependent on disk file locations.
 
-### File bên ngoài JAR
+### Files Outside the JAR
 
-File cấu hình hoặc dữ liệu cần được chỉnh sửa sau khi cài đặt thường nên nằm ngoài JAR và được đưa vào application payload bằng `--input` hoặc `--app-content`.
+Configuration files or data that may need editing after installation should generally stay outside the JAR and be included in the application payload via `--input` or `--app-content`.
 
-Ví dụ thêm thư mục resource bên ngoài:
+Example adding external resource directories:
 
 ```powershell
 jpackage --type app-image --name Inventory --input build\jpackage-input --main-jar inventory.jar --app-content build\release-assets\templates,build\release-assets\defaults --dest build\packages
 ```
 
-`--app-content` cho phép bổ sung file hoặc thư mục vào payload. Các file này được đóng gói, nhưng không tự động trở thành class path. Ứng dụng phải biết cách định vị và đọc chúng; có thể cấu hình đường dẫn qua JVM option hoặc thông tin launcher phù hợp.
+`--app-content` lets you add additional files or directories to the payload. These files are packaged, though they do not automatically become part of the classpath. The application must know how to locate and read them; paths can be configured through JVM options or appropriate launcher settings.
 
-Trên launcher, token `$APPDIR` có thể dùng để tham chiếu thư mục ứng dụng. Khi truyền token qua shell, cần escape theo cú pháp của shell đang dùng để shell không thay thế biến trước khi `jpackage` nhận được giá trị.
+In the launcher, the `$APPDIR` token can be used to reference the application directory. When passing the token through a shell, escape it according to the shell's syntax so the shell does not expand the variable before `jpackage` receives the value.
 
-## 6. Cấu hình: file mặc định, file môi trường và secret
+## 6. Configuration: Default Files, Environment Files, and Secrets
 
-Build pipeline nên phân biệt ba nhóm dữ liệu:
+The build pipeline should distinguish three categories of data:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | How to Handle |
 | --- | --- | --- |
-| Cấu hình mặc định không nhạy cảm | Tên theme, locale mặc định, template | Có thể đóng gói trong JAR hoặc application payload |
-| Cấu hình môi trường | URL service, đường dẫn dữ liệu, log level | Nạp từ file ngoài, environment variable hoặc tham số triển khai |
-| Secret | Password, token, private key, credential production | Cấp qua secret manager hoặc cơ chế bảo mật của môi trường; không nhúng vào JAR/package |
+| Non-sensitive default configuration | Theme name, default locale, templates | Can be packaged inside the JAR or application payload |
+| Environment configuration | Service URLs, data paths, log levels | Load from external files, environment variables, or deployment parameters |
+| Secrets | Passwords, tokens, private keys, production credentials | Supply via a secret manager or environment security mechanism; do not embed in JAR/package |
 
-Không đưa secret vào JAR, thư mục input hoặc file properties dùng để build package. Artifact đóng gói có thể được giải nén và kiểm tra; việc đặt credential trong package không tạo ra cơ chế bảo mật.
+Do not place secrets into the JAR, the input directory, or properties files used to build the package. Packaged artifacts can be extracted and inspected; placing credentials inside a package provides no security boundary.
 
-Nếu ứng dụng cần file cấu hình ngoài JAR, hãy thống nhất đường dẫn tìm kiếm và cách ghi đè cấu hình theo môi trường. Không giả định working directory của launcher luôn là thư mục cài đặt ứng dụng.
+If the application needs configuration files outside the JAR, standardize the search paths and environment-override behavior. Do not assume the launcher's working directory is always the application's installation directory.
 
-## 7. Chuẩn bị ứng dụng modular
+## 7. Preparing Modular Applications
 
-Với ứng dụng modular, build pipeline phải tạo module đã biên dịch, bao gồm `module-info.class`. Module có thể được đóng gói thành modular JAR hoặc đặt trong thư mục module output.
+For modular applications, the build pipeline must produce compiled modules, including `module-info.class`. Modules can be packaged as modular JARs or placed in a module output directory.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 build/
@@ -199,29 +199,29 @@ build/
             Main.class
 ```
 
-Đóng gói:
+Packaging:
 
 ```powershell
 jpackage --type app-image --name Inventory --module-path build\mods --module com.example.inventory/com.example.inventory.Main --dest build\packages
 ```
 
-Trách nhiệm của build pipeline:
+Build pipeline responsibilities:
 
-- Biên dịch module với module descriptor hợp lệ.
-- Đưa các module phụ thuộc lên module path.
-- Bảo đảm tên module và main class chính xác.
-- Xác nhận các dependency module cần thiết có sẵn cho bước đóng gói.
-- Xác định module JDK bổ sung nếu ứng dụng cần module không được kéo vào từ dependency graph.
+- Compile modules with valid module descriptors.
+- Place dependent modules on the module path.
+- Ensure the module name and main class are accurate.
+- Confirm that required module dependencies are available for packaging.
+- Identify extra JDK modules if the application needs modules not pulled in by the dependency graph.
 
-Với ứng dụng modular, `jpackage` dùng module chính và các dependency bắc cầu để tạo runtime. Có thể chỉ định module bổ sung bằng `--add-modules`. Nếu thiếu module dependency hoặc module descriptor khai báo sai, quá trình tạo runtime có thể thất bại trước khi tạo application image.
+For modular applications, `jpackage` uses the main module and its transitive dependencies to create the runtime. Additional modules can be specified with `--add-modules`. If a module dependency is missing or the module descriptor is declared incorrectly, runtime generation may fail before the application image is created.
 
-Không dùng `--main-jar` để chỉ định một modular JAR thay cho `--module`. Với ứng dụng modular, dùng `--module-path` và `--module` để giữ đúng mô hình module.
+Do not use `--main-jar` to specify a modular JAR instead of `--module`. For modular applications, use `--module-path` and `--module` to preserve the module model properly.
 
-## 8. Build ứng dụng trước khi gọi jpackage
+## 8. Building the Application Before Calling jpackage
 
-### Build thủ công bằng javac và jar
+### Manual Build with javac and jar
 
-Với ứng dụng nhỏ không dùng Maven hoặc Gradle, có thể biên dịch và tạo executable JAR trước:
+For small applications without Maven or Gradle, you can compile and create an executable JAR first:
 
 ```powershell
 New-Item -ItemType Directory -Force build\classes, build\jpackage-input | Out-Null
@@ -229,23 +229,23 @@ javac -d build\classes src\com\example\Main.java
 jar --create --file build\jpackage-input\demo.jar --main-class com.example.Main -C build\classes .
 ```
 
-Sau khi JAR được tạo, đóng gói:
+After the JAR is built, package it:
 
 ```powershell
 jpackage --type app-image --name Demo --input build\jpackage-input --main-jar demo.jar --dest build\packages
 ```
 
-Ví dụ này giả định ứng dụng không có dependency ngoài JDK và resource bổ sung. Nếu có dependency, phải build hoặc thu thập các JAR runtime rồi đưa chúng vào input directory.
+This example assumes the application has no dependencies outside the JDK and no extra resources. If it has dependencies, you must build or collect the runtime JARs and place them in the input directory.
 
-### Build bằng Maven
+### Building with Maven
 
-Maven chịu trách nhiệm compile, test và package ứng dụng. Ví dụ:
+Maven is responsible for compiling, testing, and packaging the application. Example:
 
 ```powershell
 mvn clean verify
 ```
 
-Sau khi build thành công, tạo staging directory và sao chép JAR chính cùng runtime dependency vào đó. Ví dụ sử dụng Maven Dependency Plugin để copy dependency runtime:
+After the build succeeds, create a staging directory and copy the main JAR along with runtime dependencies into it. Example using the Maven Dependency Plugin to copy runtime dependencies:
 
 ```powershell
 New-Item -ItemType Directory -Force target\jpackage-input | Out-Null
@@ -253,150 +253,150 @@ Copy-Item target\inventory.jar target\jpackage-input\
 mvn dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target\jpackage-input
 ```
 
-Sau đó:
+Then:
 
 ```powershell
 jpackage --type app-image --name Inventory --input target\jpackage-input --main-jar inventory.jar --main-class com.example.inventory.Main --dest target\packages
 ```
 
-Tên JAR chính phải khớp với artifact thực tế Maven tạo ra. Có thể xác định tên bằng cấu hình `finalName` hoặc lấy đúng file build output trong pipeline; không sao chép một tên giả định nếu project đặt tên JAR khác.
+The main JAR name must match the actual artifact Maven produces. You can fix the name using `finalName` configuration or pick up the exact build output file in the pipeline; do not copy an assumed name if the project names its JAR differently.
 
-`mvn clean verify` thực hiện các phase build và test đến `verify`. Lệnh `dependency:copy-dependencies` chuẩn bị dependency runtime trong staging. Nếu dự án dùng shaded/fat JAR, hãy kiểm tra dependency đã được đóng gói vào JAR chính chưa để tránh đưa trùng các JAR.
+`mvn clean verify` executes build and test phases up through `verify`. The `dependency:copy-dependencies` goal prepares runtime dependencies in staging. If the project uses a shaded/fat JAR, check whether dependencies are already bundled into the main JAR to avoid duplicating JARs.
 
-### Build bằng Gradle
+### Building with Gradle
 
-Với Gradle Application Plugin, task `installDist` tạo distribution gồm launcher script và thư mục thư viện runtime. Ví dụ:
+With the Gradle Application Plugin, the `installDist` task creates a distribution containing launcher scripts and a runtime library directory. Example:
 
 ```powershell
 .\gradlew clean test installDist
 ```
 
-Thư mục `build\install\inventory\lib` thường chứa JAR ứng dụng và dependency. Có thể dùng thư mục này làm input cho ứng dụng non-modular:
+The `build\install\inventory\lib` directory typically contains the application JAR and dependencies. You can use this directory as input for a non-modular application:
 
 ```powershell
 jpackage --type app-image --name Inventory --input build\install\inventory\lib --main-jar inventory.jar --main-class com.example.inventory.Main --dest build\packages
 ```
 
-Tên JAR và cấu trúc distribution phụ thuộc cấu hình Gradle. Hãy kiểm tra artifact thực tế được tạo bởi `installDist` trước khi viết lệnh đóng gói. Nếu ứng dụng có file ngoài JAR, thêm chúng vào payload qua `--app-content` hoặc staging directory phù hợp.
+The JAR name and distribution structure depend on the Gradle configuration. Inspect the actual artifacts generated by `installDist` before writing the packaging command. If the application has files outside the JAR, add them to the payload via `--app-content` or an appropriate staging directory.
 
-Maven và Gradle là ví dụ về build tool; `jpackage` không yêu cầu một framework cụ thể. Bất kỳ quy trình nào tạo được JAR/module, dependency và resource đầy đủ đều có thể làm đầu vào.
+Maven and Gradle are examples of build tools; `jpackage` does not require any specific framework. Any process that produces complete JARs/modules, dependencies, and resources can serve as input.
 
-## 9. Chuẩn bị dependency native và tài nguyên theo nền tảng
+## 9. Preparing Native Dependencies and Platform-Specific Resources
 
-Ứng dụng có thể dùng JNI, Java Native Access hoặc thư viện native do nhà cung cấp cung cấp. Các file như `.dll`, `.so` và `.dylib` phụ thuộc hệ điều hành, kiến trúc CPU và ABI.
+Applications may use JNI, Java Native Access, or vendor-supplied native libraries. Files such as `.dll`, `.so`, and `.dylib` depend on the operating system, CPU architecture, and ABI.
 
-Build pipeline phải:
+The build pipeline must:
 
-- Chọn đúng binary native cho nền tảng đích.
-- Đưa binary cần thiết vào application payload hoặc vị trí phân phối được ứng dụng hỗ trợ.
-- Cấu hình đường dẫn nạp thư viện phù hợp.
-- Kiểm tra các dependency native gián tiếp của binary.
-- Chạy thử trên máy hoặc runner cùng nền tảng đích.
+- Select the correct native binaries for the target platform.
+- Place required binaries into the application payload or a distribution location supported by the application.
+- Configure appropriate library loading paths.
+- Verify indirect native dependencies of those binaries.
+- Test on a machine or runner matching the target platform.
 
-`jpackage` không biên dịch C/C++ và không tự chuyển một DLL thành thư viện Linux. Một JAR có thể dùng chung giữa nhiều nền tảng, nhưng các native library phải được cung cấp riêng cho từng nền tảng.
+`jpackage` does not compile C/C++ and does not automatically convert a DLL into a Linux library. A JAR may be shared across multiple platforms, but native libraries must be supplied separately for each platform.
 
-## 10. Chọn JDK và phiên bản bytecode phù hợp
+## 10. Choosing a Matching JDK and Bytecode Version
 
-`jpackage` là công cụ của JDK. Máy build cần JDK có `jpackage` và các công cụ runtime image cần thiết; chỉ có JRE hoặc runtime image không đủ cho quy trình đóng gói.
+`jpackage` is a JDK tool. The build machine needs a JDK containing `jpackage` and the required runtime image tools; having only a JRE or runtime image is not sufficient for packaging.
 
-Khi build ứng dụng, cần bảo đảm:
+When building the application, ensure:
 
-- Phiên bản bytecode và API mà ứng dụng sử dụng tương thích với runtime sẽ đóng gói.
-- JDK dùng để tạo runtime đáp ứng yêu cầu phiên bản của ứng dụng.
-- Dependency đã biên dịch không yêu cầu phiên bản Java cao hơn runtime đích.
-- Các module JDK mà ứng dụng cần có trong runtime image.
+- The bytecode version and APIs used by the application are compatible with the runtime to be packaged.
+- The JDK used to generate the runtime meets the application's version requirements.
+- Compiled dependencies do not require a Java version higher than the target runtime.
+- The JDK modules needed by the application are present in the runtime image.
 
-Ví dụ, nếu ứng dụng cần chạy trên Java 17, build code bằng `--release 17` hoặc cấu hình tương đương của Maven/Gradle. Tùy chọn `--release` kiểm soát API và bytecode mục tiêu khi biên dịch; nó **không** buộc `jpackage` tạo runtime Java 17. Nếu dùng `jpackage` từ JDK 25 mà không truyền runtime riêng, runtime đi kèm sẽ dựa trên JDK 25. Muốn phân phối runtime Java 17, hãy dùng JDK 17 để tạo runtime/application image hoặc tự tạo runtime Java 17 bằng đúng bộ công cụ tương ứng rồi truyền qua `--runtime-image`.
+For example, if the application needs to run on Java 17, build the code with `--release 17` or the equivalent Maven/Gradle configuration. The `--release` option controls the target API and bytecode during compilation; it does **not** force `jpackage` to create a Java 17 runtime. If you run `jpackage` from JDK 25 without passing a custom runtime, the bundled runtime will be based on JDK 25. To distribute a Java 17 runtime, use JDK 17 to create the runtime/application image, or build a Java 17 runtime yourself with the corresponding toolset and pass it via `--runtime-image`.
 
-Nếu cần runtime tùy chỉnh, build pipeline có thể gọi `jlink` riêng và truyền image vào `jpackage` bằng `--runtime-image`. Nếu không, `jpackage` tự gọi `jlink` dựa trên module và tùy chọn được cung cấp.
+If a custom runtime is required, the build pipeline can invoke `jlink` separately and pass the image into `jpackage` using `--runtime-image`. Otherwise, `jpackage` invokes `jlink` itself based on the provided modules and options.
 
-Một chi tiết cần kiểm tra với JDK hiện đại: từ JDK 25, runtime image do `jpackage` tạo không tự động bao gồm service bindings. Nếu ứng dụng dùng `ServiceLoader` và cần các provider được tìm thấy qua quá trình liên kết service, hãy cân nhắc thêm `--bind-services` qua `--jlink-options`, rồi kiểm thử provider trên runtime đã đóng gói. Không phải ứng dụng nào cũng cần tùy chọn này.
+One detail to check on modern JDKs: starting in JDK 25, runtime images created by `jpackage` do not automatically include service bindings. If the application uses `ServiceLoader` and needs providers discovered via service binding, consider adding `--bind-services` through `--jlink-options`, then test the providers on the packaged runtime. Not every application needs this option.
 
-## 11. Tùy chọn jpackage liên quan trực tiếp đến đầu vào
+## 11. jpackage Options Directly Related to Inputs
 
-| Tùy chọn | Trách nhiệm hoặc ý nghĩa |
+| Option | Responsibility or Meaning |
 | --- | --- |
-| `--input` | Thư mục staging chứa file non-modular cần đóng gói; tất cả file trong đó được đưa vào payload |
-| `--main-jar` | JAR chính, đường dẫn tương đối từ input directory |
-| `--main-class` | Lớp main; có thể bỏ qua nếu manifest của JAR đã xác định |
-| `--module-path` | Vị trí chứa module đã build |
-| `--module` | Module chính và tùy chọn main class |
-| `--app-content` | File/thư mục bổ sung vào application payload |
-| `--runtime-image` | Runtime image đã tạo sẵn để dùng thay runtime do jpackage tạo |
-| `--add-modules` | Module JDK hoặc module bổ sung cần đưa vào runtime |
-| `--java-options` | Tùy chọn JVM khi launcher chạy |
-| `--arguments` | Đối số mặc định truyền cho ứng dụng |
+| `--input` | Staging directory containing non-modular files to package; all files inside are added to the payload |
+| `--main-jar` | Main JAR, relative path from the input directory |
+| `--main-class` | Main class; can be omitted if the JAR manifest already defines it |
+| `--module-path` | Location containing built modules |
+| `--module` | Main module and optional main class |
+| `--app-content` | Additional files/directories to include in the application payload |
+| `--runtime-image` | Pre-built runtime image to use instead of a jpackage-generated runtime |
+| `--add-modules` | JDK or additional modules to include in the runtime |
+| `--java-options` | JVM options used when the launcher runs |
+| `--arguments` | Default arguments passed to the application |
 
-Các tùy chọn launcher không thay thế công việc build. Ví dụ, `--java-options` không tự thêm dependency JAR vào ứng dụng; `--arguments` không tạo file cấu hình; `--module-path` không biên dịch source code thành module.
+Launcher options do not replace build tasks. For example, `--java-options` does not automatically add dependency JARs to the application; `--arguments` does not create configuration files; `--module-path` does not compile source code into modules.
 
-## 12. Kiểm tra staging directory trước khi đóng gói
+## 12. Checking the Staging Directory Before Packaging
 
-Trước khi gọi `jpackage`, nên kiểm tra đầu vào theo checklist:
+Before calling `jpackage`, verify inputs against a checklist:
 
-- [ ] Build hoàn tất và test cần thiết đã chạy thành công.
-- [ ] JAR chính hoặc module chính tồn tại đúng đường dẫn.
-- [ ] Main class hoặc main module được xác định chính xác.
-- [ ] Dependency runtime có đầy đủ và đúng phiên bản.
-- [ ] Resource cần thiết được đóng gói trong JAR hoặc application payload.
-- [ ] Không có test report, log, mã nguồn, file tạm hoặc secret trong staging.
-- [ ] Native library đúng nền tảng và kiến trúc.
-- [ ] Cấu hình mặc định và metadata phát hành đã sẵn sàng.
-- [ ] JDK dùng để đóng gói có phiên bản tương thích với ứng dụng.
+- [ ] Build is complete and required tests have passed.
+- [ ] Main JAR or main module exists at the expected path.
+- [ ] Main class or main module is specified accurately.
+- [ ] Runtime dependencies are complete and at the right versions.
+- [ ] Required resources are packaged inside the JAR or application payload.
+- [ ] No test reports, logs, source code, temporary files, or secrets exist in staging.
+- [ ] Native libraries match the target platform and architecture.
+- [ ] Default configuration and release metadata are ready.
+- [ ] The JDK used for packaging has a version compatible with the application.
 
-Có thể kiểm tra thủ công file trong staging bằng lệnh:
+You can manually inspect files in staging with:
 
 ```powershell
 Get-ChildItem -File build\jpackage-input
 ```
 
-Sau đó chạy thử ứng dụng từ chính các artifact đã chuẩn bị, trước khi đóng gói. Với non-modular app, kiểm tra lệnh `java -cp` hoặc `java -jar` phù hợp; với modular app, chạy bằng module path và module chính. Điều này giúp tách lỗi build/dependency khỏi lỗi đóng gói.
+Then test running the application from the prepared artifacts themselves before packaging. For non-modular apps, test with the appropriate `java -cp` or `java -jar` command; for modular apps, run with the module path and main module. This helps separate build/dependency errors from packaging errors.
 
-## 13. Kiểm thử application image sau khi đóng gói
+## 13. Testing the Application Image After Packaging
 
-Sau khi `jpackage --type app-image` hoàn tất:
+After `jpackage --type app-image` finishes:
 
-1. Chạy launcher được tạo, không chạy lại JAR bằng Java cài trên máy build.
-2. Kiểm tra màn hình hoặc chức năng khởi động chính.
-3. Kiểm tra resource, file cấu hình, logging và đường dẫn ghi dữ liệu.
-4. Kiểm tra mọi dependency runtime và native library.
-5. Kiểm tra đối số mặc định và JVM options.
-6. Thử trên môi trường sạch có cấu hình gần với máy người dùng.
+1. Run the generated launcher; do not just re-run the JAR using a JDK installed on the build machine.
+2. Verify the main screen or startup behavior.
+3. Verify resources, configuration files, logging, and data write paths.
+4. Verify all runtime dependencies and native libraries.
+5. Verify default arguments and JVM options.
+6. Test in a clean environment configured similarly to a user's machine.
 
-Nếu launcher chạy tốt trên máy phát triển nhưng lỗi trên máy sạch, hãy kiểm tra dependency bị thiếu, file ngoài JAR không được đóng gói, native library sai nền tảng hoặc cấu hình phụ thuộc vào thư mục làm việc.
+If the launcher runs fine on the development machine but fails on a clean machine, check for missing dependencies, unpackaged files outside the JAR, native libraries built for the wrong platform, or configuration relying on the working directory.
 
-## 14. Những lỗi thường gặp khi chuẩn bị đầu vào
+## 14. Common Errors When Preparing Inputs
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `jpackage` không tìm thấy JAR chính | `--main-jar` không đúng tên hoặc không tương đối với input | Kiểm tra staging directory và đường dẫn |
-| Launcher báo `ClassNotFoundException` | Thiếu dependency JAR hoặc class path bị ghi đè | Đưa JAR runtime vào input hoặc cấu hình class path đầy đủ |
-| Lỗi `NoClassDefFoundError` khi chạy | Dependency có trong build/test nhưng không có trong package | Thu thập runtime dependencies, không chỉ compile/test dependencies |
-| Không tìm thấy resource | Resource chưa được đóng gói hoặc code dùng đường dẫn file sai | Đóng gói resource trong JAR hoặc app payload và dùng cách đọc phù hợp |
-| Module resolution thất bại | Thiếu module, sai module name hoặc module path | Kiểm tra module output, descriptor và dependency graph |
-| Lỗi native library | Thiếu hoặc sai binary theo OS/CPU | Build/copy native dependency riêng cho nền tảng đích |
-| Cấu hình không tìm thấy sau cài đặt | Ứng dụng phụ thuộc working directory của máy build | Dùng đường dẫn cấu hình rõ ràng và tách dữ liệu người dùng khỏi payload |
-| Package chứa file không cần thiết | Dùng thư mục input quá rộng | Tạo staging directory riêng chỉ chứa file runtime cần thiết |
+| `jpackage` cannot find the main JAR | `--main-jar` has the wrong name or is not relative to input | Check staging directory and path |
+| Launcher reports `ClassNotFoundException` | Missing dependency JAR or classpath was overridden | Place runtime JARs in input or configure full classpath |
+| `NoClassDefFoundError` at runtime | Dependency present in build/test but missing from package | Collect runtime dependencies, not just compile/test dependencies |
+| Resource not found | Resource not packaged or code uses wrong file path | Package resource inside JAR or app payload and use appropriate lookup method |
+| Module resolution fails | Missing module, wrong module name, or wrong module path | Check module output, descriptor, and dependency graph |
+| Native library error | Missing or mismatched binary for OS/CPU | Build/copy native dependencies separately for the target platform |
+| Configuration not found after install | Application depends on build machine working directory | Use explicit config paths and separate user data from payload |
+| Package contains unnecessary files | Overly broad input directory used | Create a dedicated staging directory containing only required runtime files |
 
-## 15. Quy trình mẫu cho pipeline release
+## 15. Sample Workflow for a Release Pipeline
 
-Một pipeline phát hành có thể chia thành các giai đoạn:
+A release pipeline can be divided into stages:
 
-| Giai đoạn | Kết quả cần có | Kiểm tra |
+| Stage | Expected Output | Verification |
 | --- | --- | --- |
-| Build | JAR hoặc module | Compile, test, static analysis |
-| Assemble | Runtime dependency và resource | Kiểm tra dependency graph, resource, native file |
-| Stage | Thư mục input hoặc module path | Không thiếu file, không có secret hoặc file dư |
-| Package | Application image hoặc installer | `jpackage` hoàn tất |
-| Verify | Artifact chạy được | Test launcher, runtime, config và native dependency |
-| Release | Package đã kiểm thử | Version, checksum, ký và lưu artifact |
+| Build | JAR or modules | Compile, test, static analysis |
+| Assemble | Runtime dependencies and resources | Check dependency graph, resources, native files |
+| Stage | Input directory or module path | No missing files, no secrets or extra files |
+| Package | Application image or installer | `jpackage` succeeds |
+| Verify | Runnable artifact | Test launcher, runtime, config, and native dependencies |
+| Release | Verified package | Version, checksum, sign, and store artifact |
 
-Với nhiều nền tảng, mỗi job cần staging và đóng gói riêng theo OS/CPU. Không tái sử dụng runtime hoặc native library của Windows cho macOS/Linux. JAR bytecode có thể được tái sử dụng nếu không chứa thành phần phụ thuộc nền tảng, nhưng runtime image và native package phải phù hợp với hệ đích.
+For multiple platforms, each job needs separate staging and packaging per OS/CPU. Do not reuse a Windows runtime or native library for macOS/Linux. Bytecode JARs can be reused if they contain no platform-dependent components, but runtime images and native packages must match the target system.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Build tool tạo ra ứng dụng đã biên dịch; `jpackage` đóng gói ứng dụng đó.** Trước khi chạy `jpackage`, phải chuẩn bị JAR hoặc module, runtime dependency, resource, cấu hình và native library cần thiết. Với non-modular app, `--input` là thư mục staging và `--main-jar` trỏ tương đối tới JAR chính; các JAR trong input được đưa vào class path mặc định. Với modular app, dùng module đã build trên `--module-path` và xác định điểm vào bằng `--module`. Hãy kiểm tra staging directory và chạy thử application image trước khi phát hành installer.
+**Build tools produce the compiled application; `jpackage` packages that application.** Before running `jpackage`, you must prepare JARs or modules, runtime dependencies, resources, configuration, and any required native libraries. For non-modular apps, `--input` is the staging directory and `--main-jar` points relatively to the main JAR; JARs in input are placed on the default classpath. For modular apps, use built modules on `--module-path` and specify the entry point with `--module`. Inspect the staging directory and test-run the application image before releasing an installer.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Packaging Overview](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-overview.html)
 - [Oracle Java SE 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)

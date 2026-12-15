@@ -1,34 +1,34 @@
-# Suy luận chính xác hơn khi ném lại biến catch trong Java
+# More Precise Inference When Rethrowing a `catch` Variable in Java
 
-## 1. Bài toán: `catch` rộng, `throws` hẹp
+## 1. The Problem: Broad `catch`, Narrow `throws`
 
-Trong Java, phương thức phải xử lý hoặc khai báo các **checked exception** có thể thoát khỏi nó. Giả sử một thao tác có thể thất bại theo hai cách: lỗi I/O (`IOException`) và lỗi phân tích dữ liệu (`ParseException`). Ta muốn ghi nhận cả hai trong một nhánh, rồi **ném lại chính ngoại lệ đã bắt** mà không thay đổi đối tượng.
+In Java, a method must handle or declare the **checked exceptions** that can escape from it. Suppose an operation can fail in two ways: an I/O error (`IOException`) and a data parsing error (`ParseException`). We want to record both in one branch, and then **rethrow the exact caught exception** without changing the object.
 
-Nếu nhánh bắt khai báo `catch (Exception ex)`, có phải phương thức luôn phải khai báo `throws Exception`? **Không.** Từ **Java 7**, Java hỗ trợ *more precise rethrow* (*precise rethrow*): trình biên dịch có thể tính chính xác hơn **tập các ngoại lệ được ném từ `throw ex;`** dựa trên các ngoại lệ mà thân `try` có thể ném ra, thay vì chỉ nhìn kiểu tĩnh `Exception` của biến `ex`.
+If the catch branch declares `catch (Exception ex)`, must the method always declare `throws Exception`? **No.** Since **Java 7**, Java supports *more precise rethrow* (*precise rethrow*): the compiler can compute more accurately **the set of exceptions thrown by `throw ex;`** based on the exceptions that the `try` body can throw, instead of looking only at the static type `Exception` of the variable `ex`.
 
-Ví dụ về cấu trúc mong muốn:
+Example of the desired structure:
 
 ~~~java
 static void load() throws IOException, ParseException {
     try {
-        // Chỉ các checked exception IOException và ParseException được
-        // ném theo phân tích tĩnh của thân try.
+        // Only the checked exceptions IOException and ParseException are
+        // thrown according to static analysis of the try body.
     } catch (Exception ex) {
-        // Có thể ghi nhận rồi ném tiếp chính ex:
+        // Can log and then rethrow ex itself:
         throw ex;
     }
 }
 ~~~
 
-Đây là **đoạn phác thảo**: thân `try` cần có thao tác thực tế và lớp chứa phương thức cần import thích hợp. Ví dụ chạy được đầy đủ ở phần 4.
+This is an **outline snippet**: the `try` body needs real operations and the enclosing class needs appropriate imports. A full runnable example is in Section 4.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể giải thích vì sao `throws IOException, ParseException` đủ trong tình huống phù hợp, phân biệt `final` với `effectively final` ở tham số `catch`, chỉ ra khi nào precise rethrow mất hiệu lực và lựa chọn cách viết bảo toàn lỗi gốc.
+**Learning objectives:** after this lesson, you can explain why `throws IOException, ParseException` is sufficient in the appropriate situation, distinguish `final` from `effectively final` on a `catch` parameter, identify when precise rethrow loses effect, and choose idioms that preserve the original error.
 
-**Phiên bản:** Precise rethrow được đưa vào từ Java 7 và **vẫn còn áp dụng trong Java hiện đại**. Bài không phụ thuộc kiến thức legacy hoặc một JDK cũ; ví dụ được kiểm thử với `javac --release 21`.
+**Version:** Precise rethrow was introduced in Java 7 and **still applies in modern Java**. This lesson does not rely on legacy knowledge or an old JDK; the examples are tested with `javac --release 21`.
 
-## 2. Kiểu của `ex` và tập ngoại lệ mà `throw ex` có thể ném là hai khái niệm khác nhau
+## 2. The Type of `ex` and the Set of Exceptions `throw ex` Can Throw Are Two Different Concepts
 
-Giả sử trong một thân `try` có hai thao tác:
+Suppose inside a `try` body there are two operations:
 
 ~~~java
 if ("io".equals(key)) {
@@ -39,30 +39,30 @@ if ("parse".equals(key)) {
 }
 ~~~
 
-Hai lệnh trên là **đoạn minh họa**, không phải chương trình độc lập. Khi dùng `catch (Exception ex)`:
+The two statements above are an **illustrative snippet**, not a standalone program. When using `catch (Exception ex)`:
 
-| Điều cần phân biệt | Trong ví dụ |
+| Distinction | In the Example |
 | --- | --- |
-| Kiểu khai báo của tham số `ex` | `Exception` |
-| Kiểu của đối tượng tại runtime | `IOException` hoặc `ParseException` tùy nhánh |
-| Những **checked exception** mà thân `try` có thể ném theo phân tích tĩnh | `IOException` và `ParseException` |
-| Kiểu phải khai báo trong `throws` khi ném tiếp `ex` đủ điều kiện | Có thể chỉ là `IOException, ParseException` |
+| Declared type of parameter `ex` | `Exception` |
+| Runtime type of the object | `IOException` or `ParseException` depending on the branch |
+| **Checked exceptions** the `try` body can throw by static analysis | `IOException` and `ParseException` |
+| Types required in `throws` when rethrowing a qualifying `ex` | Can be just `IOException, ParseException` |
 
-Câu lệnh `throw ex;` **không thay đổi đối tượng lỗi**. Nó tiếp tục ném tham chiếu đang được `catch` giữ, cùng kiểu runtime, thông điệp và stack trace. Trình biên dịch cũng không biến kiểu tĩnh `Exception` của biến `ex` thành một kiểu khác: `ex.getMessage()` và những API khả dụng vẫn được xác định theo kiểu khai báo của biến.
+The statement `throw ex;` **does not change the error object**. It continues throwing the reference held by `catch`, with the same runtime type, message, and stack trace. Nor does the compiler turn the static type `Exception` of `ex` into another type: `ex.getMessage()` and the available APIs are still determined by the variable's declared type.
 
-Điều thay đổi chỉ là kết quả **phân tích ngoại lệ checked ở thời điểm biên dịch**: với điều kiện cụ thể, compiler không buộc bạn khai báo kiểu `Exception` quá rộng.
+What changes is only the result of **compile-time checked exception analysis**: under specific conditions, the compiler does not force you to declare an overly broad `Exception` type.
 
-## 3. Điều kiện của precise rethrow theo Java Language Specification
+## 3. Conditions for Precise Rethrow According to the Java Language Specification
 
-JLS `11.2.2 quy định: nếu biểu thức ném là **tham số ngoại lệ của một `catch`**, tham số đó là `final` hoặc `effectively final`, thì tập các loại ngoại lệ có thể được ném được tính từ:
+JLS §11.2.2 specifies: if the thrown expression is **an exception parameter of a `catch`**, and that parameter is `final` or `effectively final`, then the set of exception types that can be thrown is computed from:
 
-1. **Các loại mà thân `try` tương ứng có thể ném theo phân tích tĩnh.**
-2. **Những loại mà nhánh `catch` hiện tại có khả năng bắt.**
-3. **Những loại chưa được các `catch` đứng trước trong cùng `try` bắt.**
+1. **The types that the corresponding `try` body can throw according to static analysis.**
+2. **The types that the current `catch` clause is capable of catching.**
+3. **The types not already caught by preceding `catch` clauses on the same `try`.**
 
-Điều đó áp dụng cho lệnh `throw ex;`, không phải cơ chế “compiler chạy thử chương trình để đoán giá trị của `ex`”. Khi thân `try` gọi một phương thức khai báo `throws Exception`, compiler có thể phải coi `Exception` là loại checked có thể xuất hiện; precise rethrow **không thể tự thu hẹp một hợp đồng `throws` quá rộng nếu thiếu cơ sở tĩnh**.
+That applies to the `throw ex;` statement, not a mechanism where "the compiler test-runs the program to guess the value of `ex`". When the `try` body calls a method declaring `throws Exception`, the compiler may have to treat `Exception` as a checked type that can occur; precise rethrow **cannot automatically narrow an overly broad `throws` contract without static justification**.
 
-### 3.1. `effectively final` trong single-catch
+### 3.1. `effectively final` in Single-Catch
 
 ~~~java
 catch (Exception ex) {
@@ -71,11 +71,11 @@ catch (Exception ex) {
 }
 ~~~
 
-Đây là **đoạn minh họa phải đặt trong một `try/catch` hợp lệ**. Không có câu lệnh gán lại `ex`. Vì thế, dù không ghi từ khóa `final`, tham số single-catch được xem là **effectively final**.
+This is an **illustrative snippet that must be placed inside a valid `try/catch`**. There is no statement reassigning `ex`. Therefore, even without writing the `final` keyword, the single-catch parameter is considered **effectively final**.
 
-Những thao tác này không làm mất tính effectively final: `ex.getMessage()`, `ex.getClass()`, truyền `ex` vào hàm logging, tạo biến phụ như `String message = ex.getMessage()`, và `throw ex;`. Chúng **sử dụng** tham chiếu chứ không gán tham chiếu mới vào `ex`.
+These operations do not forfeit effectively final status: `ex.getMessage()`, `ex.getClass()`, passing `ex` to a logging function, creating an auxiliary variable like `String message = ex.getMessage()`, and `throw ex;`. They **use** the reference rather than assigning a new reference to `ex`.
 
-Bạn cũng có thể khai báo tường minh:
+You may also declare it explicitly:
 
 ~~~java
 catch (final Exception ex) {
@@ -83,9 +83,9 @@ catch (final Exception ex) {
 }
 ~~~
 
-Trong code phù hợp, cả tham số được khai báo `final` và tham số *effectively final* đều có thể hưởng lợi từ precise rethrow.
+In compliant code, both a parameter declared `final` and an *effectively final* parameter can benefit from precise rethrow.
 
-### 3.2. `implicitly final` trong multi-catch
+### 3.2. `implicitly final` in Multi-Catch
 
 ~~~java
 catch (IOException | ParseException ex) {
@@ -93,32 +93,32 @@ catch (IOException | ParseException ex) {
 }
 ~~~
 
-Đây là đoạn minh họa. Tham số của multi-catch là **final ngầm định**, nên không thể gán lại `ex`. Multi-catch phù hợp nếu chỉ muốn bắt những loại được liệt kê và tất cả cùng một cách xử lý.
+This is an illustrative snippet. A multi-catch parameter is **implicitly final**, so `ex` cannot be reassigned. Multi-catch fits when you only want to catch the listed types and all share the same handling.
 
-**Chú ý:** single-catch `catch (Exception ex)` và multi-catch `catch (IOException | ParseException ex)` đều có thể ném tiếp chính ngoại lệ, nhưng chúng khác nhau về **phạm vi bắt lỗi**. Nhánh `catch (Exception ex)` có thể bắt cả các loại `Exception` khác, bao gồm unchecked exception, còn multi-catch trên chỉ bắt những subtype tương ứng hai lựa chọn.
+**Note:** single-catch `catch (Exception ex)` and multi-catch `catch (IOException | ParseException ex)` can both rethrow the exception itself, but they differ in **catch scope**. The `catch (Exception ex)` branch can also catch other `Exception` types, including unchecked exceptions, whereas the multi-catch above only catches subtypes corresponding to the two alternatives.
 
-### 3.3. Phải ném lại chính tham số ngoại lệ
+### 3.3. Must Rethrow the Exception Parameter Itself
 
 ~~~java
 catch (Exception ex) {
-    throw ex; // Dạng được xét cho precise rethrow
+    throw ex; // Form considered for precise rethrow
 }
 ~~~
 
-Trường hợp sau **không** được suy luận như ném lại chính tham số catch:
+The following case is **not** inferred as rethrowing the catch parameter itself:
 
 ~~~java
 catch (Exception ex) {
     Exception saved = ex;
-    throw saved; // saved là biến cục bộ, có kiểu tĩnh Exception
+    throw saved; // saved is a local variable with static type Exception
 }
 ~~~
 
-Đây là những đoạn minh họa chứ không phải chương trình hoàn chỉnh. Ở đoạn thứ hai, `saved` có thể giữ cùng tham chiếu runtime, nhưng **quy tắc đặc biệt của precise rethrow áp dụng cho tham số `catch` được ném trực tiếp**, không phải tự động áp dụng cho một biến cục bộ có kiểu `Exception`. Vì vậy, phép ném `saved` có thể đòi `throws Exception` hoặc xử lý rộng hơn.
+These are illustrative snippets rather than complete programs. In the second snippet, `saved` may hold the same runtime reference, but **the special precise-rethrow rule applies to a `catch` parameter thrown directly**, not automatically to a local variable of type `Exception`. Thus, throwing `saved` may require `throws Exception` or broader handling.
 
-## 4. Ví dụ Java 21 hoàn chỉnh, biên dịch và chạy được
+## 4. Complete, Compilable, and Runnable Java 21 Example
 
-Tạo file `src/main/java/demo/PreciseRethrowExample.java`:
+Create the file `src/main/java/demo/PreciseRethrowExample.java`:
 
 ~~~java
 package demo;
@@ -181,14 +181,14 @@ public final class PreciseRethrowExample {
 }
 ~~~
 
-Trong thư mục chứa `src/`, biên dịch bằng JDK hỗ trợ `--release 21`:
+In the directory containing `src/`, compile with a JDK supporting `--release 21`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/PreciseRethrowExample.java
 java -cp out demo.PreciseRethrowExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 ready -> OK:ready
@@ -199,22 +199,22 @@ parse -> ParseException
 multi -> IOException
 ~~~
 
-**Phân tích kết quả:**
+**Result analysis:**
 
-- Với `"ready"`, không có exception; `load` trả `"OK:ready"`.
-- Với `"io"`, `IOException` được ném; `catch (Exception ex)` nhận nó, in `caught=IOException`, rồi `throw ex;` ném **đúng đối tượng lỗi đó** tiếp lên `main`.
-- Với `"parse"`, chu trình tương tự với `ParseException`.
-- Phương thức `load` chỉ có `throws IOException, ParseException`. Điều này biên dịch được vì `ex` effectively final và compiler biết hai loại checked có thể xuất hiện từ thân `try`.
-- Phương thức `loadWithMultiCatch` minh họa một lối viết hẹp hơn về phạm vi bắt lỗi; `throw ex;` hợp lệ vì `ex` implicitly final trong multi-catch.
-- `List.of(...)` có từ Java 9. Chương trình cố tình chạy trên Java 21 để phù hợp JDK hiện đại; đó không phải điều kiện về phiên bản phát hành ban đầu của tính năng precise rethrow.
+- For `"ready"`, no exception occurs; `load` returns `"OK:ready"`.
+- For `"io"`, `IOException` is thrown; `catch (Exception ex)` receives it, prints `caught=IOException`, and then `throw ex;` throws **that exact error object** up to `main`.
+- For `"parse"`, the same cycle occurs with `ParseException`.
+- Method `load` only has `throws IOException, ParseException`. This compiles because `ex` is effectively final and the compiler knows the two checked types that can arise from the `try` body.
+- Method `loadWithMultiCatch` illustrates a narrower style in terms of catch scope; `throw ex;` is valid because `ex` is implicitly final in multi-catch.
+- `List.of(...)` has existed since Java 9. The program intentionally runs on Java 21 to fit a modern JDK; that is not a requirement of the initial release version of the precise rethrow feature.
 
-Mọi lỗi trong ví dụ được tạo có chủ đích để đầu ra ổn định, không phụ thuộc tệp thật, kết nối mạng, locale hoặc đồng hồ.
+All errors in the example are constructed intentionally so the output is deterministic, independent of real files, network connections, locale, or clock.
 
-## 5. Khi nào suy luận mất độ chính xác? Gán lại biến `catch`
+## 5. When Does Inference Lose Precision? Reassigning the `catch` Variable
 
-Với single-catch, `catch (Exception ex)` **có thể** gán lại tham số nếu không khai báo `final`. Nhưng khi làm thế, `ex` không còn *effectively final*, và lợi ích precise rethrow sẽ mất.
+With single-catch, `catch (Exception ex)` **can** reassign the parameter if not declared `final`. But when doing so, `ex` is no longer *effectively final*, and the benefit of precise rethrow is lost.
 
-File sau **cố ý biên dịch lỗi**, cần để riêng tại `src/main/java/demo/InvalidReassignedCatch.java`:
+The following file **intentionally fails to compile**, and should be kept separate at `src/main/java/demo/InvalidReassignedCatch.java`:
 
 ~~~java
 package demo;
@@ -233,36 +233,36 @@ public final class InvalidReassignedCatch {
             }
         } catch (Exception ex) {
             ex = new IOException("replacement");
-            throw ex; // CỐ Ý SAI: mất precise rethrow
+            throw ex; // INTENTIONALLY INVALID: loses precise rethrow
         }
     }
 }
 ~~~
 
-Biên dịch riêng file lỗi (không biên dịch chung với ví dụ chạy được):
+Compile the invalid file separately (do not compile it together with the runnable example):
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/InvalidReassignedCatch.java
 ~~~
 
-Thông báo lỗi trọng tâm trên `javac`:
+Key error message on `javac`:
 
 ~~~text
 error: unreported exception Exception; must be caught or declared to be thrown
 ~~~
 
-Đây là **diagnostic từ stderr của trình biên dịch**, không phải stdout của một chương trình chạy được. Đường dẫn, dòng số và dấu chỉ vị trí lỗi có thể khác.
+This is a **diagnostic from compiler stderr**, not stdout of a runnable program. File path, line number, and caret marker may differ.
 
-**Giải thích:**
+**Explanation:**
 
-1. Phép gán `ex = new IOException("replacement")` làm `ex` **không còn effectively final**.
-2. Khi nhìn `throw ex;`, compiler phải xét kiểu tĩnh của `ex` là `Exception`, chứ không dùng quy tắc precise rethrow dành cho tham số đủ điều kiện.
-3. Phương thức chỉ khai báo `throws IOException, ParseException`, vốn không bao phủ mọi `Exception` checked, nên báo lỗi.
-4. Nếu sửa thành `throws Exception`, code có thể biên dịch nhưng hợp đồng API bị mở rộng. Cách sửa phù hợp hơn trong tình huống này là **không gán lại `ex`** và ném tiếp ngoại lệ gốc.
+1. The assignment `ex = new IOException("replacement")` makes `ex` **no longer effectively final**.
+2. When seeing `throw ex;`, the compiler must inspect the static type of `ex`, which is `Exception`, instead of applying the precise rethrow rule for a qualifying parameter.
+3. The method only declares `throws IOException, ParseException`, which does not cover all checked `Exception` types, so an error is reported.
+4. If changed to `throws Exception`, the code may compile, but the API contract is broadened. A better fix in this situation is **not to reassign `ex`** and to rethrow the original exception.
 
-Ngay cả `ex = ex;` vẫn là phép gán trong mã nguồn và làm mất điều kiện effectively final. Khi thật sự muốn thay đổi ngữ nghĩa lỗi, hãy **tạo đối tượng ngoại lệ mới** và ném đối tượng đó có chủ đích, thay vì sửa tham số `catch`.
+Even `ex = ex;` is still an assignment in source code and breaks the effectively final condition. When you genuinely want to change error semantics, **create a new exception object** and throw that object intentionally instead of mutating the `catch` parameter.
 
-### 5.1. Có thể bổ sung ngữ cảnh mà không gán lại `ex`
+### 5.1. Adding Context Without Reassigning `ex`
 
 ~~~java
 catch (Exception ex) {
@@ -272,9 +272,9 @@ catch (Exception ex) {
 }
 ~~~
 
-Đây là đoạn minh họa. `detail` là biến riêng. Dùng `ex` để ghi log và ném lại không mất *effectively final*. Trong hệ thống thực tế, cân nhắc tránh ghi dữ liệu nhạy cảm vào log khi `getMessage()` có thể chứa thông tin từ người dùng.
+This is an illustrative snippet. `detail` is a separate variable. Using `ex` to log and rethrow does not lose *effectively final* status. In real systems, take care to avoid writing sensitive data into logs when `getMessage()` might contain user-supplied information.
 
-### 5.2. Khi cần đổi loại lỗi, bảo toàn `cause`
+### 5.2. When Changing the Error Type, Preserve `cause`
 
 ~~~java
 catch (Exception ex) {
@@ -282,21 +282,21 @@ catch (Exception ex) {
 }
 ~~~
 
-Đây là đoạn minh họa. `IllegalStateException` là ngoại lệ **unchecked**; constructor nhận `ex` làm `cause`, giúp giữ nguyên nguyên nhân ban đầu. Tuy nhiên, không nên biến mọi lỗi I/O, parse hoặc validation thành `IllegalStateException` chỉ để tránh khai báo checked exception. Hãy chọn wrapper đúng hợp đồng ứng dụng và để người gọi phân biệt lỗi cần thiết.
+This is an illustrative snippet. `IllegalStateException` is an **unchecked** exception; the constructor accepts `ex` as `cause`, preserving the original root cause. However, do not turn every I/O, parse, or validation error into `IllegalStateException` just to avoid declaring checked exceptions. Choose a wrapper that matches the application contract and lets callers distinguish needed errors.
 
-## 6. Các ranh giới quan trọng khi áp dụng
+## 6. Important Boundaries When Applying Precise Rethrow
 
-### 6.1. Phân tích là tĩnh, không phải suy đoán theo giá trị runtime
+### 6.1. Analysis Is Static, Not Guessing From Runtime Values
 
 ~~~java
 static void externalOperation() throws Exception {
-    // Một API có hợp đồng lỗi rộng.
+    // An API with a broad error contract.
 }
 ~~~
 
-Nếu `try` gọi một hàm như thế, compiler phải cân nhắc `Exception` theo phần khai báo `throws`, dù tình huống bạn quan sát tại runtime chỉ gặp `IOException`. Precise rethrow không thay thế việc khai báo checked exception chính xác ở các API được gọi.
+If `try` calls a method like this, the compiler must consider `Exception` per its `throws` declaration, even if at runtime you only ever observe `IOException`. Precise rethrow does not replace declaring accurate checked exceptions on called APIs.
 
-### 6.2. Thứ tự các nhánh `catch` có ảnh hưởng
+### 6.2. Order of `catch` Branches Matters
 
 ~~~java
 try {
@@ -308,74 +308,74 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa phụ thuộc vào định nghĩa `performOperation` và `handleIo`**. Những ngoại lệ đã được `catch (IOException ex)` phía trước bắt sẽ không còn là các ngoại lệ được ném lại bởi nhánh `catch (Exception ex)` phía sau. Quy tắc precise rethrow xét các handler đã xử lý trước, không chỉ kiểu `Exception` trên tham số.
+This is an **illustrative snippet depending on the definitions of `performOperation` and `handleIo`**. Exceptions already caught by the preceding `catch (IOException ex)` are no longer among the exceptions rethrown by the subsequent `catch (Exception ex)` branch. The precise rethrow rule considers handlers already processed earlier, not just the type `Exception` on the parameter.
 
-### 6.3. Không phải mọi biến tên `ex` đều được hưởng quy tắc
+### 6.3. Not Every Variable Named `ex` Benefits from the Rule
 
-Tên biến không quan trọng. Điều quan trọng là biểu thức `throw` trực tiếp tham chiếu **tham số của `catch`** có đủ điều kiện. Nếu sao chép tham chiếu sang biến cục bộ kiểu `Exception` rồi ném biến đó, compiler xét kiểu của biểu thức mới theo quy tắc thông thường.
+The variable name does not matter. What matters is that the `throw` expression directly references a qualifying **`catch` parameter**. If you copy the reference to a local variable of type `Exception` and throw that variable, the compiler evaluates the new expression's type under normal rules.
 
-### 6.4. Checked và unchecked vẫn khác nhau
+### 6.4. Checked and Unchecked Remain Different
 
-`IOException` và `ParseException` là checked exceptions. Trong khi đó, các lớp con `RuntimeException`, ví dụ `IllegalArgumentException`, không bắt buộc phải khai báo `throws`. `catch (Exception ex)` cũng có thể bắt runtime exceptions nhưng không bắt `Error` (vì `Error` không kế thừa `Exception`).
+`IOException` and `ParseException` are checked exceptions. Meanwhile, `RuntimeException` subclasses, such as `IllegalArgumentException`, are not required to be declared in `throws`. `catch (Exception ex)` can also catch runtime exceptions, though it does not catch `Error` (since `Error` does not inherit from `Exception`).
 
-Precise rethrow không có nghĩa tất cả lỗi runtime đều được đoán chính xác hoặc không thể thoát khỏi chương trình. Nó chỉ là quy tắc phân tích loại ngoại lệ trong Java.
+Precise rethrow does not mean all runtime errors are accurately predicted or cannot escape the program. It is solely an exception-type analysis rule in Java.
 
-### 6.5. Phạm vi `catch` nên theo trách nhiệm thực tế
+### 6.5. `catch` Scope Should Match Actual Responsibility
 
-Nếu hai loại lỗi cụ thể cần cùng phản ứng, `catch (IOException | ParseException ex)` thường rõ ràng và hạn chế phạm vi hơn `catch (Exception ex)`. Tuy vậy, với một lớp boundary có nhiệm vụ ghi nhận rồi ném tiếp các exception được xử lý có chủ đích, một `catch (Exception ex)` effectively final có thể phù hợp.
+If two specific error types need the same reaction, `catch (IOException | ParseException ex)` is usually clearer and more restricted in scope than `catch (Exception ex)`. Still, for a boundary layer tasked with logging and forwarding intentionally handled exceptions, an effectively final `catch (Exception ex)` can fit.
 
-Không nên mở rộng mọi `catch` thành `Exception` chỉ vì precise rethrow cho phép phương thức vẫn khai báo `throws` hẹp.
+Do not widen every `catch` to `Exception` merely because precise rethrow lets the method keep a narrow `throws` declaration.
 
-## 7. Bảng quyết định ngắn
+## 7. Short Decision Table
 
-| Tình huống | Cách giải quyết | Lý do |
+| Situation | Solution | Reason |
 | --- | --- | --- |
-| Một loại lỗi checked, không cần thay đổi | `catch (IOException ex) { throw ex; }` | Dễ hiểu và chính xác |
-| Hai loại cần xử lý chung | `catch (IOException | ParseException ex) { throw ex; }` | Multi-catch implicitly final và phạm vi bắt rõ |
-| Ghi nhận nhiều loại rồi ném nguyên trạng | Giữ `ex` effectively final, `throw ex;` | Tận dụng precise rethrow |
-| Cần message bổ sung | Tạo biến message/log riêng | Không gán lại `ex` |
-| Muốn tạo loại lỗi nghiệp vụ | Tạo exception mới với `cause=ex` | Giữ nguyên lỗi gốc và thay đổi hợp đồng có chủ đích |
-| `try` gọi API khai báo `throws Exception` | Xem lại hợp đồng API hoặc xử lý/khai báo phù hợp | Compiler không thể tự đoán ra tập hẹp |
-| Single-catch có `ex = ...` | Tránh gán lại nếu muốn precise rethrow | `ex` không còn effectively final |
-| Sao chép `ex` sang `Exception saved` rồi `throw saved` | Ném trực tiếp `ex` nếu muốn giữ phân tích chính xác | Biến mới không phải tham số catch |
+| One checked error type, no change needed | `catch (IOException ex) { throw ex; }` | Easy to understand and accurate |
+| Two types needing shared handling | `catch (IOException | ParseException ex) { throw ex; }` | Multi-catch is implicitly final and has clear catch scope |
+| Logging multiple types then rethrowing as-is | Keep `ex` effectively final, `throw ex;` | Leverages precise rethrow |
+| Need an extra message | Create a separate message/log variable | Avoids reassigning `ex` |
+| Want to produce a business error type | Create a new exception with `cause=ex` | Preserves original error and intentionally changes contract |
+| `try` calls an API declaring `throws Exception` | Review API contract or handle/declare accordingly | Compiler cannot guess a narrower set on its own |
+| Single-catch has `ex = ...` | Avoid reassignment if precise rethrow is desired | `ex` is no longer effectively final |
+| Copying `ex` to `Exception saved` then `throw saved` | Throw `ex` directly to keep precise analysis | The new variable is not a catch parameter |
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Một thân `try` theo phân tích tĩnh chỉ có thể ném checked `IOException` và `ParseException`. Vì sao `catch (Exception ex) { throw ex; }` có thể đi cùng `throws IOException, ParseException`?
+**Question 1.** A `try` body by static analysis can only throw checked `IOException` and `ParseException`. Why can `catch (Exception ex) { throw ex; }` go with `throws IOException, ParseException`?
 
-**Đáp án:** Vì `ex` effectively final và được ném trực tiếp. Compiler phân tích loại lỗi có thể từ `try`, phù hợp với `catch` và chưa bị handler trước bắt, nên không phải khai báo `throws Exception`.
+**Answer:** Because `ex` is effectively final and thrown directly. The compiler analyzes error types that can come from `try`, match the `catch`, and were not caught by earlier handlers, so `throws Exception` is not required.
 
-**Câu 2.** Sau khi thêm `ex = new IOException("replacement");` vào single-catch, vì sao `throw ex;` có thể yêu cầu `throws Exception`?
+**Question 2.** After adding `ex = new IOException("replacement");` in single-catch, why may `throw ex;` require `throws Exception`?
 
-**Đáp án:** Vì tham số mất tính effectively final. Khi đó, không được suy luận theo tập lỗi từ thân `try`; `throw ex;` được xét theo kiểu tĩnh `Exception`.
+**Answer:** Because the parameter loses effectively final status. Then it is not inferred from the `try` body's error set; `throw ex;` is evaluated under the static type `Exception`.
 
-**Câu 3.** Có thể gán lại `ex` trong `catch (IOException | ParseException ex)` không?
+**Question 3.** Can `ex` be reassigned inside `catch (IOException | ParseException ex)`?
 
-**Đáp án:** Không. Tham số của multi-catch là `final` ngầm định; phép gán sẽ bị từ chối ngay tại compile time.
+**Answer:** No. A multi-catch parameter is implicitly `final`; an assignment is rejected at compile time.
 
-**Câu 4.** `catch (Exception ex) { Exception saved = ex; throw saved; }` có được áp dụng quy tắc chính xác như `throw ex;` không?
+**Question 4.** Does `catch (Exception ex) { Exception saved = ex; throw saved; }` get the same precise rule as `throw ex;`?
 
-**Đáp án:** Không. `saved` chỉ là biến cục bộ với kiểu tĩnh `Exception`, không phải tham số ngoại lệ mà quy tắc JLS đang xét.
+**Answer:** No. `saved` is just a local variable with static type `Exception`, not the exception parameter addressed by the JLS rule.
 
-**Câu 5.** Vì sao không nên chọn `catch (Exception ex)` trong mọi trường hợp?
+**Question 5.** Why should you not choose `catch (Exception ex)` in every case?
 
-**Đáp án:** Nó có phạm vi bắt lỗi rộng. Chọn `catch` theo trách nhiệm và chính sách xử lý lỗi, còn precise rethrow chỉ hỗ trợ giữ hợp đồng checked exception chính xác khi ném lại.
+**Answer:** It has a broad catch scope. Choose `catch` according to responsibility and error-handling policy; precise rethrow only helps keep the checked exception contract accurate when rethrowing.
 
-## 9. Checklist và nguồn chính thức
+## 9. Checklist and Official Sources
 
-- [ ] Phân biệt kiểu tham số `catch` với tập checked exception suy luận cho `throw ex;`.
-- [ ] Giữ tham số single-catch effectively final hoặc khai báo `final` tường minh khi muốn ném lại chính xác.
-- [ ] Nhớ rằng tham số multi-catch là implicitly final, không được gán lại.
-- [ ] Không gán `ex = ...`, kể cả `ex = ex`, chỉ để thay đổi thông điệp; tạo biến khác hoặc ngoại lệ wrapper nếu hợp đồng đòi hỏi.
-- [ ] Kiểm tra các checked exception mà thân `try` có thể ném theo code và khai báo `throws` của phương thức được gọi.
-- [ ] Xét các handler trước đó; tránh `catch` quá rộng khi phạm vi cụ thể dễ hiểu hơn.
-- [ ] Nếu bọc lỗi, giữ `cause` khi phù hợp và không làm mất thông tin lỗi cần dùng.
-- [ ] Biên dịch mã hợp lệ và negative test riêng trên JDK đang được hỗ trợ.
+- [ ] Distinguish the `catch` parameter's type from the checked exception set inferred for `throw ex;`.
+- [ ] Keep single-catch parameters effectively final or explicitly declare `final` when aiming for precise rethrow.
+- [ ] Remember that multi-catch parameters are implicitly final and cannot be reassigned.
+- [ ] Do not assign `ex = ...`, not even `ex = ex`, just to change a message; create another variable or a wrapper exception if the contract requires it.
+- [ ] Check checked exceptions that the `try` body can throw based on code and `throws` declarations of called methods.
+- [ ] Account for preceding handlers; avoid overly broad `catch` when a specific scope is clearer.
+- [ ] When wrapping an error, preserve `cause` when appropriate and avoid losing needed error information.
+- [ ] Compile valid code and negative tests separately on a supported JDK.
 
-**Tài liệu chính thức (quy tắc vẫn áp dụng):**
+**Official documentation (rules still apply):**
 
-- [JLS SE 21 `11.2.2 — Exception Analysis of Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.2): precise rethrow cho tham số ngoại lệ final/effectively final.
-- [JLS SE 21 `14.20 — The `try` Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): khai báo single-catch, multi-catch và tham số implicitly final.
-- [JLS SE 21 `4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4): cách hiểu `final` và `effectively final`.
+- [JLS SE 21 §11.2.2 — Exception Analysis of Statements](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2.2): precise rethrow for final/effectively final exception parameters.
+- [JLS SE 21 §14.20 — The `try` Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20): single-catch, multi-catch, and implicitly final parameters.
+- [JLS SE 21 §4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4): understanding `final` and `effectively final`.
 
-Bài chỉ sử dụng các quy tắc còn áp dụng trong Java hiện đại; không yêu cầu dùng JDK 7 cũ hoặc API legacy.
+This lesson uses only rules that still apply in modern Java; no old JDK 7 or legacy APIs are required.

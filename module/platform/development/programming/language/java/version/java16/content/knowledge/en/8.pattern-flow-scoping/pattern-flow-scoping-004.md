@@ -1,53 +1,53 @@
-# Vì sao || không cho phép dùng biến chưa chắc được khởi tạo
+# Why || does not allow using a variable not guaranteed to be initialized
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Khi một phép kiểm tra kiểu khớp, Java tạo một **pattern variable** có kiểu đã kiểm tra. Compiler chỉ cho phép dùng biến này ở những vị trí mà luồng điều khiển chứng minh pattern đã khớp.
+Pattern matching for `instanceof` was finalized in Java 16. When a type check matches, Java creates a **pattern variable** with the checked type. The compiler only allows using this variable in places where control flow proves the pattern has matched.
 
-Toán tử `||` (OR có đánh giá ngắn mạch) thường gây nhầm lẫn khi kết hợp với pattern variable. Vế phải của `||` chỉ chạy khi vế trái sai. Với một pattern `instanceof` thông thường, vế trái sai chính là trường hợp pattern chưa khớp. Vì vậy, biến pattern không thể được dùng tùy ý ở vế phải hoặc trong thân `if`.
+The `||` operator (short-circuit OR) often causes confusion when combined with pattern variables. The right-hand side of `||` runs only when the left-hand side is false. With a normal `instanceof` pattern, the left-hand side being false is precisely the case where the pattern has not matched. Therefore, a pattern variable cannot be used arbitrarily on the right-hand side or inside the `if` body.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích trong Java hiện đại, bên cạnh `record` và các API Stream. Bài này giải thích mối liên hệ giữa `||`, short-circuit và trạng thái khớp của pattern, đồng thời chỉ ra trường hợp phủ định pattern có thể dùng biến ở vế phải. Các ví dụ sử dụng cú pháp đã được chuẩn hóa, không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful in modern Java, alongside `record` and the Stream APIs. This lesson explains the relationship between `||`, short-circuiting, and the match state of a pattern, and also shows the case where negating a pattern allows using the variable on the right-hand side. The examples use standardized syntax and require no preview features.
 
-## 1. `||` đánh giá vế phải khi vế trái sai
+## 1. `||` evaluates the right-hand side when the left-hand side is false
 
-Toán tử `||` thực hiện phép OR có đánh giá ngắn mạch:
+The `||` operator performs short-circuit OR evaluation:
 
-1. Java đánh giá vế trái.
-2. Nếu vế trái đúng, toàn biểu thức đã đúng nên Java bỏ qua vế phải.
-3. Nếu vế trái sai, Java phải đánh giá vế phải để xác định kết quả.
+1. Java evaluates the left-hand side.
+2. If the left-hand side is true, the entire expression is already true, so Java skips the right-hand side.
+3. If the left-hand side is false, Java must evaluate the right-hand side to determine the result.
 
-Ví dụ thông thường:
+Standard example:
 
 ```java
 if (isCached() || loadFromDatabase()) {
-    System.out.println("Đã tìm thấy dữ liệu");
+    System.out.println("Data found");
 }
 ```
 
-Nếu `isCached()` trả về `true`, `loadFromDatabase()` không được gọi. Nếu vế trái trả về `false`, Java mới gọi phương thức ở vế phải.
+If `isCached()` returns `true`, `loadFromDatabase()` is not called. If the left-hand side returns `false`, Java calls the method on the right-hand side.
 
-Đặc điểm này quan trọng với pattern matching: vị trí được đánh giá sau một vế `instanceof` sai không thể giả định rằng pattern đó đã khớp.
+This characteristic matters for pattern matching: a location evaluated after a false `instanceof` operand cannot assume that the pattern matched.
 
-## 2. Vì sao pattern dương không dùng được ở vế phải?
+## 2. Why cannot a positive pattern be used on the right-hand side?
 
-Xét biểu thức sau:
+Consider the following expression:
 
 ```java
 if (value instanceof String text || text.isEmpty()) {
-    System.out.println("Đã xử lý");
+    System.out.println("Processed");
 }
 ```
 
-Đoạn mã không biên dịch vì `text` không nằm trong phạm vi sử dụng ở vế phải. Để Java đánh giá `text.isEmpty()`, vế trái `value instanceof String text` phải sai. Khi đó, pattern chưa khớp và `text` chưa được gán.
+This snippet does not compile because `text` is not in scope on the right-hand side. For Java to evaluate `text.isEmpty()`, the left-hand side `value instanceof String text` must be false. At that point, the pattern has not matched and `text` has not been assigned.
 
-Đọc theo hai trường hợp:
+Reading both cases:
 
-- Nếu `value` là `String`, vế trái đúng. Java bỏ qua vế phải; `text` đã khớp nhưng vế phải không chạy.
-- Nếu `value` không phải `String` hoặc là `null`, vế trái sai. Java đánh giá vế phải, nhưng không có biến `text` hợp lệ để gọi `isEmpty()`.
+- If `value` is a `String`, the left-hand side is true. Java skips the right-hand side; `text` matched, yet the right-hand side does not run.
+- If `value` is not a `String` or is `null`, the left-hand side is false. Java evaluates the right-hand side, but there is no valid `text` variable on which to call `isEmpty()`.
 
-Đây là xung đột giữa điều kiện đánh giá của `||` và điều kiện cần để pattern variable có giá trị. Với `&&`, vế phải chỉ chạy khi vế trái đúng; với `||`, vế phải chỉ chạy khi vế trái sai.
+This is a conflict between the evaluation condition of `||` and the condition required for a pattern variable to hold a value. With `&&`, the right-hand side runs only when the left-hand side is true; with `||`, the right-hand side runs only when the left-hand side is false.
 
-## 3. Vì sao thân `if` cũng không được dùng biến?
+## 3. Why cannot the `if` body use the variable either?
 
-Một biến pattern có thể được dùng trong thân `if` khi điều kiện đúng chứng minh pattern đã khớp. Nhưng với biểu thức OR, điều kiện đúng không đồng nghĩa với vế `instanceof` đúng.
+A pattern variable can be used in the `if` body when a true condition proves the pattern has matched. However, with an OR expression, a true condition does not imply that the `instanceof` operand was true.
 
 ```java
 static boolean fallbackAllowed(Object value) {
@@ -56,36 +56,36 @@ static boolean fallbackAllowed(Object value) {
 
 static void handle(Object value) {
     if (value instanceof String text || fallbackAllowed(value)) {
-        // Không thể dùng text tại đây.
-        System.out.println("Điều kiện đã đúng");
+        // Cannot use text here.
+        System.out.println("Condition was true");
     }
 }
 ```
 
-Thân `if` có thể được thực hiện theo hai đường:
+The `if` body can be executed along two paths:
 
-- Pattern khớp và vế trái đúng.
-- Pattern không khớp nhưng `fallbackAllowed(value)` trả về `true`.
+- The pattern matched and the left-hand side was true.
+- The pattern did not match, but `fallbackAllowed(value)` returned `true`.
 
-Compiler phải xét tất cả đường đi có thể đến thân `if`. Vì có một đường đi mà pattern chưa khớp, `text` không được bảo đảm đã có giá trị tại đó.
+The compiler must consider all paths that can reach the `if` body. Because there is a path where the pattern has not matched, `text` is not guaranteed to hold a value there.
 
-Nhánh `else` cũng không thể dùng `text` trong mẫu này. Nếu toàn biểu thức OR sai, cả vế trái lẫn vế phải đều phải sai; riêng điều đó xác nhận pattern ở vế trái đã không khớp.
+The `else` branch cannot use `text` in this pattern either. If the entire OR expression is false, both the left-hand side and the right-hand side must be false; that alone confirms the pattern on the left-hand side did not match.
 
-## 4. Quy tắc cần nhớ: điều kiện đúng của OR không chứng minh từng vế đúng
+## 4. Rule to remember: an OR being true does not prove each operand is true
 
-Với biểu thức `A || B`, kết quả đúng chỉ cho biết ít nhất một trong hai vế đúng. Nó không cho biết vế `A` chắc chắn đúng. Vì vậy, nếu pattern variable chỉ được gán khi `A` đúng, thân `if` không thể mặc định sử dụng biến đó.
+For an expression `A || B`, a true result only indicates that at least one of the two operands is true. It does not tell you that `A` is definitely true. Therefore, if a pattern variable is assigned only when `A` is true, the `if` body cannot default to using that variable.
 
-| Vị trí | Điều Java biết với `A || B` |
+| Location | What Java knows for `A || B` |
 |---|---|
-| Vế phải `B` | `A` sai, vì vậy không thể dựa vào pattern dương được khai báo trong `A`. |
-| Thân `if` | `A` đúng hoặc `B` đúng; không bảo đảm `A` đúng. |
-| Nhánh `else` | Cả `A` và `B` đều sai; pattern dương trong `A` chắc chắn không khớp. |
+| Right-hand side `B` | `A` is false, so you cannot rely on a positive pattern declared in `A`. |
+| `if` body | Either `A` is true or `B` is true; `A` is not guaranteed to be true. |
+| `else` branch | Both `A` and `B` are false; a positive pattern in `A` definitely did not match. |
 
-Đây là lý do không nên hiểu đơn giản rằng “điều kiện `if` đúng thì mọi biến pattern trong điều kiện đều dùng được”. Compiler cần chứng minh pattern cụ thể đã khớp trên mọi đường đi đến vị trí sử dụng.
+This is why you should not loosely assume that “if the `if` condition is true, every pattern variable in the condition is usable”. The compiler needs proof that the specific pattern matched on every path reaching the point of use.
 
-## 5. Trường hợp đặc biệt: phủ định pattern ở vế trái
+## 5. Special case: negating the pattern on the left-hand side
 
-`||` không cấm mọi cách sử dụng pattern variable. Nếu vế trái là phép phủ định của pattern, khi vế trái sai thì pattern bên trong phải đúng.
+`||` does not forbid every use of a pattern variable. If the left-hand side is the negation of a pattern, when the left-hand side is false, the inner pattern must be true.
 
 ```java
 static void printNonBlank(Object value) {
@@ -93,48 +93,48 @@ static void printNonBlank(Object value) {
         return;
     }
 
-    // text đã khớp và chuỗi không rỗng theo isBlank().
+    // text has matched and the string is not blank according to isBlank().
     System.out.println(text.strip());
 }
 ```
 
-Trong biểu thức này, `text` dùng được ở vế phải `text.isBlank()`. Java chỉ đánh giá vế phải khi vế trái sai. Mà vế trái là `!(value instanceof String text)`, nên khi nó sai, phép `instanceof` bên trong đã đúng và `text` đã được gán.
+In this expression, `text` is usable on the right-hand side `text.isBlank()`. Java evaluates the right-hand side only when the left-hand side is false. Since the left-hand side is `!(value instanceof String text)`, when it is false, the inner `instanceof` was true and `text` has been assigned.
 
-Có thể phân tích kết quả:
+We can analyze the outcomes:
 
-- Nếu `value` không phải `String` hoặc là `null`, biểu thức phủ định bên trái đúng. Java bỏ qua vế phải và đi vào thân `if`, nơi `return` kết thúc phương thức.
-- Nếu `value` là chuỗi rỗng hoặc chỉ có khoảng trắng, vế trái sai, Java kiểm tra `text.isBlank()`, kết quả đúng và thân `if` kết thúc phương thức.
-- Nếu `value` là chuỗi có nội dung, cả vế trái và vế phải đều sai. Toàn điều kiện sai nên chương trình đi tiếp sau `if`.
+- If `value` is not a `String` or is `null`, the negated expression on the left is true. Java skips the right-hand side and enters the `if` body, where `return` exits the method.
+- If `value` is an empty or whitespace-only string, the left-hand side is false, Java checks `text.isBlank()`, which is true, and the `if` body exits the method.
+- If `value` is a string with content, both the left-hand and right-hand sides are false. The whole condition is false, so execution continues after `if`.
 
-Khi chương trình đi tiếp, compiler chứng minh `text` chắc chắn đã khớp. Đây là mẫu **guard clause**: loại bỏ sớm trường hợp không hợp lệ rồi xử lý dữ liệu đã được xác nhận ở phần còn lại của phương thức.
+When execution continues, the compiler proves `text` definitely matched. This is the **guard clause** pattern: eliminate invalid cases early, then process the verified data in the rest of the method.
 
-## 6. Vì sao biến vẫn không dùng được trong thân `if` của ví dụ phủ định?
+## 6. Why is the variable still unusable in the `if` body of the negated example?
 
-Trong ví dụ trước, dù `text` dùng được ở vế phải, không thể dùng nó tùy ý trong thân `if`:
+In the previous example, even though `text` is usable on the right-hand side, you cannot arbitrarily use it inside the `if` body:
 
 ```java
 if (!(value instanceof String text) || text.isBlank()) {
-    // Không thể dùng text ở đây.
+    // Cannot use text here.
     return;
 }
 ```
 
-Thân `if` chạy khi toàn biểu thức đúng. Điều đó có thể xảy ra ngay vì vế trái đúng, tức pattern chưa khớp. Nó cũng có thể xảy ra vì vế trái sai nhưng `text.isBlank()` đúng. Compiler không thể đảm bảo pattern đã khớp trên tất cả đường đi vào thân `if`.
+The `if` body runs when the entire expression is true. That can happen immediately because the left-hand side is true, meaning the pattern has not matched. It can also happen because the left-hand side is false and `text.isBlank()` is true. The compiler cannot guarantee the pattern matched on all paths entering the `if` body.
 
-Ngược lại, nhánh `else` của chính điều kiện này chỉ chạy khi toàn biểu thức sai. Khi OR sai, vế trái phải sai; vì vế trái là phủ định, pattern bên trong chắc chắn đúng. Do đó, có thể dùng `text` trong nhánh `else`:
+Conversely, the `else` branch of this exact condition runs only when the entire expression is false. When OR is false, the left-hand side must be false; because the left-hand side is a negation, the inner pattern is definitely true. Thus, `text` can be used in the `else` branch:
 
 ```java
 if (!(value instanceof String text) || text.isBlank()) {
-    System.out.println("Không có chuỗi hợp lệ");
+    System.out.println("No valid string");
 } else {
-    // Điều kiện OR sai chứng minh text là String và không blank.
+    // OR being false proves text is a non-blank String.
     System.out.println(text.strip());
 }
 ```
 
-## 7. Dùng `&&` khi tất cả điều kiện phải cùng đúng
+## 7. Use `&&` when all conditions must be true together
 
-Nếu mục tiêu là xác nhận giá trị thuộc kiểu mong muốn rồi kiểm tra thêm đặc điểm của nó, `&&` thường diễn đạt đúng ý định:
+If the goal is to confirm a value has the desired type and then check additional properties of it, `&&` usually expresses the intent directly:
 
 ```java
 static void printLongText(Object value) {
@@ -144,33 +144,33 @@ static void printLongText(Object value) {
 }
 ```
 
-Mỗi vế sau chỉ được đánh giá khi các vế trước đúng. Do đó:
+Each subsequent operand is evaluated only when all previous operands are true. Therefore:
 
-- `text` đã được tạo trước khi gọi `isBlank()`.
-- `length()` chỉ được gọi khi giá trị là `String` và không blank.
-- Thân `if` chỉ chạy khi cả ba điều kiện đúng.
+- `text` has been created before calling `isBlank()`.
+- `length()` is called only when the value is a non-blank `String`.
+- The `if` body runs only when all three conditions are true.
 
-Nếu thay `&&` bằng `||`, ý nghĩa thay đổi thành “chỉ cần một điều kiện đúng”. Ngoài việc có thể làm chương trình chấp nhận dữ liệu không mong muốn, cách viết đó cũng không bảo đảm biến pattern đã khớp trong thân `if`.
+If `&&` is replaced with `||`, the meaning changes to “only one condition needs to be true”. Besides potentially causing the program to accept unwanted data, that style also fails to guarantee the pattern variable matched in the `if` body.
 
-## 8. Khi cần chấp nhận nhiều kiểu dữ liệu
+## 8. When you need to accept multiple data types
 
-Đôi khi OR được dùng để chấp nhận một trong nhiều kiểu. Khi đó, không nên mong đợi một biến pattern cụ thể đại diện cho mọi trường hợp:
+Sometimes OR is used to accept one of multiple types. In that situation, you should not expect a single concrete pattern variable to represent every case:
 
 ```java
 static void handleValue(Object value) {
     if (value instanceof String text) {
-        System.out.println("Chuỗi: " + text.toUpperCase());
+        System.out.println("String: " + text.toUpperCase());
     } else if (value instanceof Integer number) {
-        System.out.println("Số nguyên: " + number.intValue());
+        System.out.println("Integer: " + number.intValue());
     } else {
-        System.out.println("Kiểu chưa hỗ trợ");
+        System.out.println("Unsupported type");
     }
 }
 ```
 
-Mỗi nhánh xác nhận một kiểu riêng và sử dụng biến pattern tương ứng. Cách này rõ ràng hơn một điều kiện OR gộp các kiểu khác nhau rồi cố gọi phương thức riêng của một trong các kiểu đó.
+Each branch confirms a separate type and uses its corresponding pattern variable. This approach is clearer than an OR condition combining different types and then trying to call methods specific to one of them.
 
-Nếu các kiểu được chấp nhận có chung một kiểu cha hoặc interface phù hợp, có thể kiểm tra kiểu chung đó:
+If the accepted types share a suitable supertype or interface, you can check that common type:
 
 ```java
 static void printSequence(Object value) {
@@ -180,28 +180,28 @@ static void printSequence(Object value) {
 }
 ```
 
-`String` và `StringBuilder` đều triển khai `CharSequence`, vì vậy kiểm tra kiểu chung cho phép xử lý cả hai qua cùng biến `sequence`.
+Both `String` and `StringBuilder` implement `CharSequence`, so checking the common type allows processing both through the same `sequence` variable.
 
-## 9. Bảng so sánh nhanh `&&` và `||`
+## 9. Quick comparison table of `&&` and `||`
 
-| Biểu thức | Vế phải được đánh giá khi | Pattern variable dùng được ở vế phải? |
+| Expression | Right-hand side evaluated when | Pattern variable usable on right-hand side? |
 |---|---|---|
-| `value instanceof String text && text.isEmpty()` | Pattern khớp | Có |
-| `value instanceof String text || fallback()` | Pattern không khớp | Không |
-| `!(value instanceof String text) || text.isBlank()` | Pattern khớp | Có |
-| `!(value instanceof String text) && text.isBlank()` | Pattern chưa khớp | Không |
+| `value instanceof String text && text.isEmpty()` | Pattern matches | Yes |
+| `value instanceof String text || fallback()` | Pattern does not match | No |
+| `!(value instanceof String text) || text.isBlank()` | Pattern matches | Yes |
+| `!(value instanceof String text) && text.isBlank()` | Pattern has not matched | No |
 
-Hãy chú ý rằng trường hợp thứ ba không phải ngoại lệ tùy tiện. Nó tuân theo cùng quy tắc flow scoping: vế phải của `||` chỉ chạy khi vế trái sai; phủ định sai có nghĩa pattern gốc đúng.
+Notice that the third case is not an arbitrary exception. It follows the same flow scoping rule: the right-hand side of `||` runs only when the left-hand side is false; the negation being false means the original pattern is true.
 
-## 10. Cách xử lý khi compiler báo lỗi phạm vi
+## 10. How to fix compiler scope errors
 
-Khi compiler báo pattern variable không thể được tìm thấy hoặc chưa được khớp, hãy lần lượt kiểm tra:
+When the compiler reports that a pattern variable cannot be found or has not matched, check in order:
 
-1. Biến pattern được khai báo trong vế nào của biểu thức?
-2. Toán tử `&&` hay `||` quyết định điều kiện nào để vế tiếp theo được đánh giá?
-3. Tại vị trí dùng biến, kết quả của các vế trước có chứng minh pattern đã khớp hay có thể đã sai?
-4. Nếu cần xử lý nhiều kiểu, có thể tách thành `if` / `else if` để mỗi nhánh có pattern riêng hay dùng một interface chung không?
+1. In which operand of the expression is the pattern variable declared?
+2. Does `&&` or `||` determine the condition under which the next operand is evaluated?
+3. At the variable usage site, do the outcomes of preceding operands prove the pattern matched, or could it have been false?
+4. If multiple types must be handled, can you split into `if` / `else if` so each branch has its own pattern, or use a common interface?
 
-Không sửa lỗi bằng cách ép kiểu cưỡng bức khi chưa xác nhận kiểu runtime. Hãy tổ chức lại điều kiện để compiler có thể chứng minh pattern đã khớp trước khi truy cập biến.
+Do not fix errors by forcing a cast without first confirming the runtime type. Restructure the condition so the compiler can prove the pattern matched before accessing the variable.
 
-`||` phù hợp khi chỉ cần một trong các điều kiện đúng. Nó không bảo đảm pattern ở vế trái đã khớp khi vế phải hoặc thân `if` được thực hiện. `&&` phù hợp khi cần xác nhận kiểu trước rồi kiểm tra tiếp dữ liệu. Với `||` kết hợp phủ định pattern, hãy đọc kỹ chiều đúng/sai: vế phải có thể dùng biến khi phủ định sai, còn thân `if` vẫn có thể chứa đường đi mà pattern chưa khớp. Các quy tắc này vẫn áp dụng trong Java hiện đại.
+`||` is appropriate when only one of the conditions needs to be true. It does not guarantee that a pattern on the left-hand side matched when the right-hand side or `if` body executes. `&&` is appropriate when you need to confirm a type first and then inspect the data further. With `||` combined with pattern negation, read the true/false direction carefully: the right-hand side can use the variable when the negation is false, whereas the `if` body may still have a path where the pattern did not match. These rules continue to apply in modern Java.

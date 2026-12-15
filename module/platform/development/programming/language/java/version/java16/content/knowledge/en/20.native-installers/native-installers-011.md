@@ -1,65 +1,65 @@
-# Quy trình ký gói trên nền tảng đích và kiểm tra chữ ký đầu ra
+# Target-Platform Package Signing Workflow and Output Signature Verification
 
-Khi phát hành ứng dụng Java dưới dạng native installer, tạo được file EXE, MSI, PKG, DMG, DEB hoặc RPM mới chỉ hoàn thành bước đóng gói. Trước khi phân phối, cần ký artifact bằng danh tính phù hợp với hệ điều hành, xác minh chữ ký và kiểm tra lại đúng file cuối cùng sẽ được tải xuống hoặc cài đặt.
+When releasing a Java application as a native installer, generating EXE, MSI, PKG, DMG, DEB, or RPM files only completes the packaging step. Before distribution, you must sign the artifact using an identity suited to the operating system, verify the signature, and re-verify the exact final file that will be downloaded or installed.
 
-Quy trình ký khác nhau theo nền tảng:
+Signing workflows differ by platform:
 
-- Windows dùng Authenticode để ký các file thực thi và installer như EXE, MSI.
-- macOS dùng code signing cho app bundle, executable và installer; ứng dụng Developer ID phân phối trực tiếp còn cần notarization.
-- RPM hỗ trợ chữ ký OpenPGP gắn trực tiếp vào package.
-- Với DEB, APT thông thường xác thực repository thông qua chữ ký của metadata Release và checksum package. Đây là chuỗi xác thực repository, không phải chữ ký OpenPGP gắn trực tiếp trên từng file DEB.
+- Windows uses Authenticode to sign executables and installers such as EXE and MSI.
+- macOS uses code signing for app bundles, executables, and installers; directly distributed Developer ID apps also require notarization.
+- RPM supports OpenPGP signatures embedded directly into the package.
+- For DEB, APT normally authenticates repositories through signed Release metadata and package checksums. This is a repository trust chain, not an OpenPGP signature attached directly to individual DEB files.
 
-Trong module Java 16, jpackage là công cụ đóng gói ổn định và vẫn được dùng trong quy trình Java hiện đại. Bài này tập trung vào việc ký artifact trên runner đúng nền tảng, bảo vệ khóa ký, xác minh danh tính và tính toàn vẹn, kiểm tra timestamp/notarization, rồi chỉ phát hành artifact đã được xác minh. Cần kiểm tra tùy chọn của đúng JDK và công cụ ký của hệ điều hành; không giả định jpackage tự ký mọi loại package.
+In the Java 16 module, jpackage is a stable packaging tool and continues to be used in modern Java workflows. This lesson focuses on signing artifacts on runners matching the target platform, protecting signing keys, verifying identity and integrity, checking timestamps/notarization, and releasing only verified artifacts. Verify options of the exact JDK and OS signing tools; do not assume jpackage automatically signs every package type.
 
-## 1. Chữ ký package bảo vệ điều gì?
+## 1. What Does a Package Signature Protect?
 
-Chữ ký số gắn artifact với một danh tính ký và cho phép bên nhận kiểm tra nội dung có bị thay đổi sau khi ký hay không. Tùy hệ sinh thái, chữ ký còn giúp package manager hoặc hệ điều hành xác thực nguồn phát hành.
+A digital signature binds an artifact to a signing identity and enables recipients to check whether contents were altered after signing. Depending on the ecosystem, signatures also allow package managers or operating systems to authenticate the distribution source.
 
-Một quy trình ký tốt cần kiểm tra nhiều điều:
+A solid signing workflow checks several things:
 
-1. **Danh tính:** chứng thư hoặc khóa công khai thuộc đúng nhà phát hành.
-2. **Tính toàn vẹn:** nội dung artifact chưa bị thay đổi sau khi ký.
-3. **Chuỗi tin cậy:** chứng thư dẫn tới CA hoặc khóa gốc mà máy nhận tin cậy.
-4. **Thời điểm ký:** timestamp hợp lệ giúp chữ ký vẫn có thể xác minh sau khi chứng thư ký hết hạn, tùy chính sách và trạng thái thu hồi.
-5. **Đúng artifact:** file được xác minh phải chính là file được phát hành.
-6. **Đúng chính sách nền tảng:** chữ ký đáp ứng yêu cầu Authenticode, Gatekeeper, APT hoặc RPM của môi trường đích.
+1. **Identity:** the certificate or public key belongs to the right publisher.
+2. **Integrity:** artifact contents have not been modified after signing.
+3. **Trust chain:** the certificate chains up to a CA or root key trusted by the receiving machine.
+4. **Signing time:** a valid timestamp allows the signature to remain verifiable after the signing certificate expires, depending on policy and revocation status.
+5. **Exact artifact:** the verified file must be the exact file that gets released.
+6. **Platform policy compliance:** the signature satisfies Authenticode, Gatekeeper, APT, or RPM requirements of the target environment.
 
-Chữ ký không chứng minh phần mềm không có lỗ hổng hoặc mã độc. Nó chứng minh nguồn gốc theo danh tính ký và giúp phát hiện việc thay đổi nội dung đã ký. Notarization của Apple cũng là một bước kiểm tra tự động theo chính sách Apple, không phải kiểm thử chất lượng hay App Review.
+A signature does not prove software is free of vulnerabilities or malware. It proves origin under the signing identity and detects tampering of signed contents. Apple's notarization is likewise an automated check under Apple policies, not quality testing or App Review.
 
-## 2. Phân biệt ký code, ký installer và ký repository
+## 2. Distinguishing Code Signing, Installer Signing, and Repository Signing
 
-Một bản phát hành có thể có nhiều lớp artifact:
+A release can have multiple artifact layers:
 
-| Lớp | Ví dụ | Mục tiêu |
+| Layer | Examples | Purpose |
 |---|---|---|
-| Code bên trong ứng dụng | EXE, DLL, Mach-O, framework, helper | Xác thực thành phần thực thi khi hệ điều hành nạp hoặc chạy. |
-| Application image | Thư mục app-image hoặc app bundle | Bảo vệ launcher, runtime và code đi kèm. |
-| Native installer | EXE/MSI, PKG, RPM | Xác thực file cài đặt được người dùng tải xuống. |
-| Container phân phối | DMG, ZIP | Bảo vệ container hoặc hỗ trợ Gatekeeper/notarization trên macOS. |
-| Repository metadata | APT InRelease/Release.gpg, RPM repomd.xml | Xác thực metadata và checksum của package trong repository. |
+| Code inside the app | EXE, DLL, Mach-O, frameworks, helpers | Authenticates executable components when loaded or run by the OS. |
+| Application image | `app-image` directory or app bundle | Protects launcher, runtime, and bundled code. |
+| Native installer | EXE/MSI, PKG, RPM | Authenticates the installer file downloaded by users. |
+| Distribution container | DMG, ZIP | Protects the container or supports Gatekeeper/notarization on macOS. |
+| Repository metadata | APT InRelease/Release.gpg, RPM repomd.xml | Authenticates metadata and package checksums inside a repository. |
 
-Ký một lớp không tự động ký các lớp khác. Ví dụ, ký EXE bên trong application image không có nghĩa MSI bao ngoài đã được ký; ký MSI không thay thế việc ký code nhúng nếu chính sách triển khai yêu cầu code signing cho các executable đó.
+Signing one layer does not automatically sign other layers. For instance, signing an EXE inside the application image does not mean the outer MSI is signed; signing an MSI does not replace signing embedded code if deployment policy requires code signing on those executables.
 
-Tương tự, chữ ký repository APT xác thực metadata và checksum của package mà repository công bố. Nó không phải chữ ký nhúng trực tiếp trên file DEB. Cần biết mình đang xác minh code, installer hay repository để chọn đúng công cụ.
+Similarly, an APT repository signature authenticates repository metadata and published package checksums. It is not a signature embedded directly in the DEB file. Know whether you are verifying code, installer, or repository to choose the right tool.
 
-## 3. Quy tắc chung: build và ký trên nền tảng đích
+## 3. General Rule: Build and Sign on the Target Platform
 
-jpackage tạo native package theo nền tảng đang chạy. Không có quy trình cross-platform được jpackage hỗ trợ để tạo installer Windows trên Linux hoặc installer macOS trên Windows. Do đó, pipeline nên có runner tương ứng:
+jpackage builds native packages for the running platform. There is no jpackage-supported cross-platform workflow to create Windows installers on Linux or macOS installers on Windows. Therefore, pipelines should provide matching runners:
 
-| Artifact | Runner phù hợp | Công cụ ký/xác minh |
+| Artifact | Suitable Runner | Signing/Verification Tools |
 |---|---|---|
 | EXE/MSI | Windows | SignTool / Windows SDK |
 | PKG/DMG/app bundle | macOS | codesign, productsign/pkgbuild/productbuild, notarytool, stapler |
-| RPM | Linux thuộc họ RPM hoặc môi trường build tương thích | rpmsign, rpm |
-| DEB và APT repository | Linux thuộc họ Debian hoặc môi trường build tương thích | apt-ftparchive, GPG, APT |
+| RPM | RPM-family Linux or compatible build environment | rpmsign, rpm |
+| DEB and APT repository | Debian-family Linux or compatible build environment | apt-ftparchive, GPG, APT |
 
-Runner phải có phiên bản JDK, SDK, package toolchain và certificate/key được quản lý. Không chuyển private key vào source repository hoặc lưu trong application image.
+Runners must have managed JDK versions, SDKs, package toolchains, and certificates/keys. Do not place private keys into source repositories or store them inside application images.
 
-Quy trình hai giai đoạn app-image rồi installer hữu ích khi cần ký các executable bên trong image trước khi đóng gói installer. Với quy trình trực tiếp, jpackage tạo package trước; những bước ký bổ sung được thực hiện trên artifact sau khi tạo, theo khả năng của từng nền tảng.
+The two-stage `app-image` then installer workflow is useful when executables inside the image must be signed before building the installer. With the direct workflow, jpackage builds the package first; additional signing steps are run on the artifact afterward, according to each platform's capabilities.
 
-## 4. Thứ tự xử lý artifact
+## 4. Artifact Processing Order
 
-Một pipeline tổng quát có thể tổ chức như sau:
+A general pipeline can be structured as follows:
 
 ~~~text
 Source + dependencies
@@ -89,149 +89,149 @@ Install/test on a clean target system
 Generate checksum and publish the verified artifact
 ~~~
 
-Không chỉnh sửa file sau khi ký. Nếu thay đổi executable, resource nằm trong vùng chữ ký bảo vệ, installer hoặc metadata repository, phải tạo lại chữ ký tương ứng và xác minh lại.
+Do not modify files after signing. If changing an executable, a resource covered by the signature, the installer, or repository metadata, regenerate and re-verify the corresponding signature.
 
-## 5. Bảo vệ khóa ký và danh tính phát hành
+## 5. Protecting Signing Keys and Release Identity
 
-Khóa riêng là tài sản bảo mật quan trọng nhất trong quy trình ký. Người có khóa riêng có thể tạo chữ ký mang danh tính nhà phát hành, vì vậy cần giới hạn quyền sử dụng.
+The private key is the most critical security asset in a signing workflow. Anyone holding the private key can produce signatures under the publisher's identity, so usage permissions must be restricted.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Ưu tiên hardware security module, cloud key vault hoặc cơ chế ký từ xa của nhà cung cấp khi phù hợp.
-- Nếu dùng certificate file, bảo vệ file và mật khẩu bằng secret store của CI; không commit vào Git.
-- Chỉ job phát hành được cấp quyền ký; job build và test thông thường không cần private key.
-- Dùng tài khoản runner chuyên dụng với quyền tối thiểu.
-- Ghi lại certificate fingerprint, key ID, signer identity, thời điểm ký và artifact digest.
-- Có kế hoạch gia hạn, thu hồi và chuyển đổi certificate/key.
-- Không in mật khẩu, token, private key hoặc nội dung secret vào log.
-- Không dùng khóa phát triển hoặc self-signed certificate cho bản phát hành công khai.
+- Prefer hardware security modules, cloud key vaults, or vendor remote signing services when appropriate.
+- If using certificate files, protect files and passwords with CI secret stores; do not commit them to Git.
+- Grant signing permissions only to release jobs; routine build and test jobs do not need private keys.
+- Use dedicated runner accounts with least privilege.
+- Log certificate fingerprint, key ID, signer identity, signing timestamp, and artifact digest.
+- Plan for certificate/key renewal, revocation, and rotation.
+- Never print passwords, tokens, private keys, or secret contents into logs.
+- Never use development keys or self-signed certificates for public releases.
 
-Public key, certificate chain hoặc repository key cần được phân phối qua kênh tin cậy. Nếu người nhận tải public key từ cùng một nơi không được xác thực với package, chuỗi tin cậy có thể bị phá vỡ.
+Public keys, certificate chains, or repository keys must be distributed through a trusted channel. If recipients fetch a public key from the same unauthenticated location as the package, the trust chain can be broken.
 
-## 6. Windows: ký EXE và MSI bằng Authenticode
+## 6. Windows: Signing EXE and MSI with Authenticode
 
-### 6.1. Công cụ và certificate
+### 6.1. Tools and Certificates
 
-Trên Windows, Microsoft SignTool thuộc Windows SDK. Công cụ này ký, timestamp và xác minh các file hỗ trợ Authenticode, trong đó có EXE, DLL và MSI.
+On Windows, Microsoft SignTool is part of the Windows SDK. It signs, timestamps, and verifies Authenticode-supported files, including EXE, DLL, and MSI.
 
-Certificate cần có mục đích Code Signing và private key tương ứng. Certificate có thể được cài trong certificate store của user/machine hoặc được truy cập thông qua provider phần cứng/remote signing mà SignTool hỗ trợ.
+Certificates must have the Code Signing purpose and a matching private key. Certificates can be installed in the user/machine certificate store or accessed via hardware/remote signing providers supported by SignTool.
 
-Kiểm tra certificate trong store:
+Inspect certificates in the store:
 
 ~~~powershell
 Get-ChildItem Cert:\CurrentUser\My | Select-Object Subject, Thumbprint, NotAfter, HasPrivateKey
 ~~~
 
-Đảm bảo certificate còn hiệu lực, có private key và đúng danh tính nhà phát hành. Khi cần chọn certificate chính xác trong CI, dùng thumbprint hoặc subject đã được kiểm soát thay vì dựa vào certificate đầu tiên được tìm thấy.
+Ensure the certificate is valid, has a private key, and matches the publisher identity. When selecting an exact certificate in CI, use a controlled thumbprint or subject rather than relying on the first certificate found.
 
-### 6.2. Ký EXE hoặc MSI
+### 6.2. Signing EXE or MSI
 
-Ví dụ ký một file EXE bằng certificate đủ điều kiện trong store:
+Example of signing an EXE using an eligible certificate in the store:
 
 ~~~powershell
 signtool sign /a /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 InventoryDesk-Setup.exe
 ~~~
 
-Ký MSI theo cùng nguyên tắc:
+Sign an MSI following the same principle:
 
 ~~~powershell
 signtool sign /a /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 InventoryDesk-1.4.0.msi
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **/a** tự chọn certificate phù hợp trong store. Với pipeline có nhiều certificate, nên chọn identity cụ thể theo subject hoặc thumbprint.
-- **/fd SHA256** chọn digest cho chữ ký file.
-- **/tr** dùng RFC 3161 timestamp server.
-- **/td SHA256** chọn digest cho timestamp.
+- **/a** automatically selects a suitable certificate in the store. In pipelines with multiple certificates, select a specific identity by subject or thumbprint.
+- **/fd SHA256** selects the file digest algorithm.
+- **/tr** uses an RFC 3161 timestamp server.
+- **/td SHA256** selects the digest algorithm for the timestamp.
 
-SHA-256 và RFC 3161 timestamp là lựa chọn phù hợp cho bản phát hành mới. Không tạo pipeline mới dựa trên SHA-1 hoặc timestamp kiểu cũ chỉ để giữ tương thích với Windows rất cũ không còn nằm trong phạm vi hỗ trợ.
+SHA-256 and RFC 3161 timestamps are the right choices for new releases. Do not build new pipelines relying on SHA-1 or legacy timestamping solely to retain compatibility with very old unsupported Windows versions.
 
-Nếu dùng certificate PFX trong môi trường được kiểm soát, SignTool có thể nhận đường dẫn certificate và mật khẩu qua các tùy chọn tương ứng. Tránh truyền mật khẩu dạng văn bản trong command line hoặc log của CI; ưu tiên certificate store, HSM hoặc secret integration phù hợp.
+If using a PFX certificate in a controlled environment, SignTool can accept certificate paths and passwords via its corresponding options. Avoid passing plaintext passwords on command lines or in CI logs; prefer certificate stores, HSMs, or proper secret integrations.
 
-### 6.3. Xác minh chữ ký Windows
+### 6.3. Verifying Windows Signatures
 
-Sau khi ký, xác minh đúng file sẽ phát hành:
+After signing, verify the exact file to be released:
 
 ~~~powershell
 signtool verify /pa /all /v InventoryDesk-Setup.exe
 signtool verify /pa /all /v InventoryDesk-1.4.0.msi
 ~~~
 
-**/pa** dùng chính sách xác minh Authenticode mặc định. **/all** kiểm tra mọi chữ ký nếu file có nhiều chữ ký; **/v** hiển thị thông tin chi tiết.
+**/pa** uses the default Authenticode verification policy. **/all** verifies all signatures if a file carries multiple signatures; **/v** displays verbose output.
 
-Có thể xem thông tin chữ ký bằng PowerShell:
+You can inspect signature details via PowerShell:
 
 ~~~powershell
 Get-AuthenticodeSignature .\InventoryDesk-Setup.exe | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
 ~~~
 
-Chỉ phát hành khi trạng thái là Valid, signer certificate đúng nhà phát hành và timestamp hợp lệ. Exit code của SignTool phải được kiểm tra trong CI; không chỉ tìm dòng chữ “Successfully verified” trong log.
+Release only when Status is Valid, SignerCertificate matches the publisher, and the timestamp is valid. SignTool's exit code must be checked in CI; do not merely grep for "Successfully verified" in logs.
 
-### 6.4. Ký launcher và DLL bên trong application image
+### 6.4. Signing Launchers and DLLs Inside the Application Image
 
-Nếu cần ký các executable riêng của ứng dụng trước khi tạo MSI/EXE:
+If application executables must be signed separately before creating the MSI/EXE:
 
-1. Tạo application image trên Windows bằng jpackage.
-2. Liệt kê launcher EXE, helper EXE và native DLL do ứng dụng cung cấp.
-3. Ký các binary thuộc sản phẩm bằng SignTool.
-4. Xác minh từng binary.
-5. Tạo installer từ application image đã ký.
-6. Ký file MSI/EXE cuối cùng.
-7. Xác minh lại installer sau cùng.
+1. Create the application image on Windows using jpackage.
+2. List launcher EXEs, helper EXEs, and native DLLs supplied by the application.
+3. Sign product binaries using SignTool.
+4. Verify each binary.
+5. Create the installer from the signed application image.
+6. Sign the final MSI/EXE file.
+7. Re-verify the final installer.
 
-Ví dụ ký launcher:
+Example signing the launcher:
 
 ~~~powershell
 signtool sign /a /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 build\app-image\InventoryDesk\InventoryDesk.exe
 signtool verify /pa /all /v build\app-image\InventoryDesk\InventoryDesk.exe
 ~~~
 
-Chỉ ký các binary thuộc sản phẩm và thành phần cần ký theo chính sách phát hành. Không thay đổi hoặc ký lại các file runtime của bên thứ ba một cách tùy tiện; giữ nguyên chữ ký nhà cung cấp và kiểm tra tính hợp lệ của chúng.
+Sign only product binaries and components required by release policy. Do not arbitrarily modify or re-sign third-party runtime files; preserve vendor signatures and verify their validity.
 
-## 7. jpackage và ký Windows
+## 7. jpackage and Windows Signing
 
-Man page jpackage JDK 16 không có tùy chọn Windows tương đương **--mac-sign**. Vì vậy, quy trình Windows thông thường tạo package bằng jpackage rồi dùng SignTool để ký EXE/MSI cuối.
+The JDK 16 jpackage man page has no Windows option equivalent to **--mac-sign**. Therefore, the typical Windows workflow builds the package with jpackage and then runs SignTool to sign the final EXE/MSI.
 
-Ví dụ tạo MSI:
+Example creating an MSI:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\input --main-jar inventory-app.jar --main-class com.example.inventory.Main --dest dist
 ~~~
 
-Sau đó ký và xác minh:
+Then sign and verify:
 
 ~~~powershell
 signtool sign /a /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 dist\InventoryDesk-1.4.0.msi
 signtool verify /pa /all /v dist\InventoryDesk-1.4.0.msi
 ~~~
 
-Nếu cần ký launcher trước khi tạo MSI, hãy tạo app-image trước và ký các binary cần thiết, sau đó gọi jpackage với **--app-image**. Không sửa file bên trong MSI sau khi ký MSI.
+If the launcher needs signing before building the MSI, build `app-image` first, sign the necessary binaries, and then invoke jpackage with **--app-image**. Do not modify files inside the MSI after signing the MSI.
 
-## 8. macOS: ký app bundle và installer
+## 8. macOS: Signing App Bundles and Installers
 
-### 8.1. Chọn đúng signing identity
+### 8.1. Choosing the Right Signing Identity
 
-Với phân phối trực tiếp ngoài Mac App Store:
+For direct distribution outside the Mac App Store:
 
-- Dùng **Developer ID Application** để ký app bundle, executable, framework và code nhúng.
-- Dùng **Developer ID Installer** để ký installer package PKG.
-- Nếu phân phối DMG, ký app trước khi đưa vào image. Có thể ký thêm DMG theo chính sách phân phối.
+- Use **Developer ID Application** to sign app bundles, executables, frameworks, and embedded code.
+- Use **Developer ID Installer** to sign PKG installer packages.
+- If distributing a DMG, sign the app before placing it into the image. You can also sign the DMG per distribution policy.
 
-Không dùng Developer ID Installer để ký Mach-O executable hoặc app bundle. Không dùng Developer ID Application để thay cho installer certificate của PKG.
+Do not use Developer ID Installer to sign Mach-O executables or app bundles. Do not substitute Developer ID Application for a PKG's installer certificate.
 
-Kiểm tra identity trong Keychain:
+Check identities in Keychain:
 
 ~~~bash
 security find-identity -v -p codesigning
 security find-identity -v
 ~~~
 
-Lệnh đầu liệt kê identity code signing; lệnh thứ hai giúp kiểm tra cả installer identity. Chọn đúng Team ID và certificate type cho từng artifact.
+The first command lists code-signing identities; the second helps inspect installer identities as well. Select the right Team ID and certificate type for each artifact.
 
-### 8.2. Ký app bundle
+### 8.2. Signing the App Bundle
 
-jpackage trên macOS hỗ trợ **--mac-sign**. Ví dụ tạo app image có ký:
+jpackage on macOS supports **--mac-sign**. Example creating a signed app image:
 
 ~~~bash
 jpackage \
@@ -247,69 +247,69 @@ jpackage \
   --dest build/mac
 ~~~
 
-Tên identity trong ví dụ phải khớp certificate có trong Keychain. Có thể dùng **--mac-signing-keychain** để chỉ định keychain nếu identity không nằm trong keychain mặc định. Kiểm tra **jpackage --help** của đúng JDK vì tùy chọn và hành vi ký có thể thay đổi theo phiên bản.
+The identity name in the example must match a certificate in Keychain. You can use **--mac-signing-keychain** to specify a keychain if the identity is not in the default keychain. Check **jpackage --help** for the exact JDK because signing options and behavior can vary across versions.
 
-Nếu ký bằng codesign bên ngoài, ký nested code trước rồi ký app bundle ngoài cùng. Hoàn tất thay đổi Info.plist, resource, runtime và executable trước khi ký. Không sửa nội dung trong app bundle sau khi đã ký.
+If signing externally with `codesign`, sign nested code first, then sign the outermost app bundle. Complete changes to `Info.plist`, resources, runtime, and executables before signing. Never modify contents inside the app bundle after signing.
 
-### 8.3. Xác minh app bundle
+### 8.3. Verifying the App Bundle
 
-Xác minh chữ ký code:
+Verify the code signature:
 
 ~~~bash
 codesign --verify --deep --strict --verbose=2 build/mac/InventoryDesk.app
 ~~~
 
-Xem thông tin identity và identifier:
+View identity and identifier details:
 
 ~~~bash
 codesign -dv --verbose=4 build/mac/InventoryDesk.app
 ~~~
 
-**--deep** trong lệnh trên dùng để xác minh code nhúng. Không dùng **codesign --deep** như cách ký toàn bộ ứng dụng phức tạp vì có thể áp cùng entitlement sai cho nhiều thành phần.
+**--deep** in the command above is used to verify embedded code. Do not use **codesign --deep** to sign an entire complex application because it can apply wrong entitlements across multiple components.
 
-### 8.4. Ký PKG và DMG
+### 8.4. Signing PKG and DMG
 
-Với PKG phân phối trực tiếp, ký app bundle bằng Developer ID Application trước, sau đó ký package bằng Developer ID Installer. Có thể dùng jpackage **--mac-sign** nếu JDK và identity phù hợp; nếu cần ký package bên ngoài, dùng productsign:
+For directly distributed PKGs, sign the app bundle with Developer ID Application first, then sign the package with Developer ID Installer. You can use jpackage **--mac-sign** if the JDK and identities match; to sign a package externally, use `productsign`:
 
 ~~~bash
 productsign --sign "Developer ID Installer: Example Team" InventoryDesk-unsigned.pkg InventoryDesk-1.4.0.pkg
 ~~~
 
-Xác minh chữ ký PKG:
+Verify the PKG signature:
 
 ~~~bash
 pkgutil --check-signature InventoryDesk-1.4.0.pkg
 spctl --assess --type install --verbose=4 InventoryDesk-1.4.0.pkg
 ~~~
 
-Với DMG, ký app trước khi đưa vào image. Sau khi tạo DMG, ký container nếu kênh phân phối yêu cầu:
+For DMGs, sign the app before placing it into the image. After creating the DMG, sign the container if required by the distribution channel:
 
 ~~~bash
 codesign --force --sign "Developer ID Application: Example Team" --timestamp InventoryDesk.dmg
 hdiutil verify InventoryDesk.dmg
 ~~~
 
-Không thay đổi nội dung DMG sau khi ký. **hdiutil verify** kiểm tra integrity của disk image; nó không thay thế việc xác minh code signature hoặc notarization.
+Do not modify DMG contents after signing. **hdiutil verify** checks disk image integrity; it does not replace verifying the code signature or notarization.
 
-## 9. Notarization và Gatekeeper trên macOS
+## 9. Notarization and Gatekeeper on macOS
 
-Đối với phần mềm Developer ID phân phối trực tiếp, Apple yêu cầu ký hợp lệ, bật Hardened Runtime cho app và command-line target, kèm secure timestamp rồi gửi phần mềm tới notary service.
+For directly distributed Developer ID software, Apple requires valid signatures, Hardened Runtime enabled for app and command-line targets, and a secure timestamp before submitting software to the notary service.
 
-Notarization khác code signing:
+Notarization differs from code signing:
 
-- Code signing xác nhận danh tính ký và tính toàn vẹn.
-- Notarization là kiểm tra tự động của Apple trên phần mềm đã ký.
-- Stapling gắn ticket notarization vào artifact để Gatekeeper có thể xác minh khi ngoại tuyến.
+- Code signing proves signing identity and integrity.
+- Notarization is Apple's automated check on signed software.
+- Stapling attaches the notarization ticket to the artifact so Gatekeeper can verify it offline.
 
-Apple không còn nhận notarization upload qua **altool** hoặc Xcode 13 trở xuống từ ngày 1/11/2023. Dùng **notarytool** và **stapler** trong quy trình hiện hành.
+Apple stopped accepting notarization uploads via **altool** or Xcode 13 and earlier on November 1, 2023. Use **notarytool** and **stapler** in current workflows.
 
-Gửi DMG:
+Submit DMG:
 
 ~~~bash
 xcrun notarytool submit InventoryDesk.dmg --keychain-profile "notary-profile" --wait
 ~~~
 
-Sau khi trạng thái Accepted:
+Once status is Accepted:
 
 ~~~bash
 xcrun stapler staple InventoryDesk.dmg
@@ -317,72 +317,72 @@ xcrun stapler validate InventoryDesk.dmg
 spctl --assess --type execute --verbose=4 InventoryDesk.app
 ~~~
 
-Nếu phân phối PKG, gửi PKG tới notary service, staple ticket vào PKG và xác minh bằng **pkgutil**, **stapler** và **spctl**. Kiểm tra log notarization nếu Apple trả về Invalid; không phát hành artifact bị từ chối.
+If distributing PKG, submit the PKG to the notary service, staple the ticket onto the PKG, and verify with **pkgutil**, **stapler**, and **spctl**. Inspect the notarization log if Apple returns Invalid; never release a rejected artifact.
 
-Notarization không phải yêu cầu riêng cho ứng dụng tải từ Mac App Store vì quy trình App Store có bước xác minh riêng. Không dùng Developer ID distribution workflow thay cho quy trình App Store signing.
+Notarization is not a separate requirement for apps downloaded from the Mac App Store because the App Store workflow has its own verification steps. Do not substitute the Developer ID distribution workflow for the App Store signing workflow.
 
-## 10. Linux RPM: ký trực tiếp package bằng OpenPGP
+## 10. Linux RPM: Signing Packages Directly with OpenPGP
 
-### 10.1. Tạo và quản lý khóa ký RPM
+### 10.1. Creating and Managing RPM Signing Keys
 
-RPM package có thể chứa chữ ký OpenPGP. Nhà phát hành cần có khóa riêng để ký và phân phối public key/fingerprint qua kênh tin cậy cho người cài đặt.
+RPM packages can contain OpenPGP signatures. Publishers need a private key for signing and distribute the public key/fingerprint through a trusted channel for installers.
 
-Khóa riêng nên được bảo vệ bằng GPG agent, smartcard, HSM hoặc cơ chế quản lý khóa tương đương. Không đặt private key trong source repository hoặc trong image ứng dụng.
+Private keys should be protected by GPG agent, smartcard, HSM, or an equivalent key management mechanism. Do not place private keys in source repositories or application images.
 
-Trước khi ký, kiểm tra khóa:
+Before signing, check keys:
 
 ~~~bash
 gpg --list-secret-keys --keyid-format LONG
 gpg --fingerprint KEY_ID
 ~~~
 
-So sánh fingerprint với giá trị đã công bố trong quy trình phát hành. Không chỉ dựa vào tên UID vì tên hiển thị có thể trùng.
+Compare the fingerprint with the value published in release procedures. Do not rely solely on UID names because display names can collide.
 
-### 10.2. Ký RPM
+### 10.2. Signing RPM
 
-Sau khi tạo package bằng jpackage, dùng rpmsign:
+After building the package with jpackage, run `rpmsign`:
 
 ~~~bash
 rpmsign --addsign dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-rpmsign lấy cấu hình GPG signing từ cấu hình RPM của người dùng hoặc môi trường build. Cấu hình key ID, GPG path và signing command theo phiên bản RPM trên runner. Thực hiện trong tài khoản chuyên dụng có quyền sử dụng khóa ký.
+`rpmsign` reads GPG signing settings from the user's or build environment's RPM configuration. Configure key ID, GPG path, and signing command according to the runner's RPM version. Run in a dedicated account authorized to use the signing key.
 
-**--addsign** thêm chữ ký cho package. **--resign** thay thế chữ ký hiện có; chỉ dùng khi chủ động ký lại artifact. Không dùng thao tác xóa chữ ký hoặc ký lại để che giấu lỗi xác minh.
+**--addsign** adds a signature to the package. **--resign** replaces existing signatures; use it only when intentionally re-signing an artifact. Never strip or re-sign to mask verification failures.
 
-### 10.3. Xác minh RPM
+### 10.3. Verifying RPM
 
-Xác minh chữ ký và checksum:
+Verify signature and checksum:
 
 ~~~bash
 rpm --checksig --verbose dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-Kết quả cần cho thấy digest hợp lệ và chữ ký được xác minh bằng khóa tin cậy. Một package có digest đúng nhưng chữ ký là **NOKEY** chưa chứng minh signer đáng tin cậy; cần import public key đúng qua kênh tin cậy rồi xác minh lại.
+Output should show valid digests and a signature verified by a trusted key. A package with a valid digest but **NOKEY** status does not prove a trusted signer; import the exact public key via a trusted channel and re-verify.
 
-Kiểm tra metadata package:
+Check package metadata:
 
 ~~~bash
 rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}\n' dist/inventory-desk-1.4.0-1.x86_64.rpm
 rpm -qpl dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-Chỉ đưa package vào repository sau khi chữ ký package đã được xác minh. Nếu repository cũng ký metadata, tiếp tục thực hiện bước ký repository.
+Only publish a package to a repository after the package signature has been verified. If the repository also signs metadata, proceed with the repository signing step.
 
-## 11. Linux RPM repository: ký metadata riêng
+## 11. Linux RPM Repository: Signing Metadata Separately
 
-Khi phân phối RPM qua repository, có thể có hai lớp xác thực:
+When distributing RPMs through a repository, there can be two verification layers:
 
-1. Chữ ký OpenPGP gắn trực tiếp vào từng RPM package.
-2. Chữ ký metadata repository, thường là **repomd.xml**, để package manager xác thực metadata và checksum package.
+1. OpenPGP signature attached directly to each RPM package.
+2. Repository metadata signature, typically **repomd.xml**, so package managers authenticate metadata and package checksums.
 
-Ví dụ sau khi đã tạo repository metadata:
+Example after generating repository metadata:
 
 ~~~bash
 gpg --armor --detach-sign --output repodata/repomd.xml.asc repodata/repomd.xml
 ~~~
 
-Repository client cần được cấu hình xác minh metadata và package, ví dụ với DNF:
+Repository clients must be configured to verify both metadata and packages, for instance with DNF:
 
 ~~~ini
 [inventory]
@@ -394,27 +394,27 @@ repo_gpgcheck=1
 gpgkey=https://packages.example.com/keys/RPM-GPG-KEY-inventory
 ~~~
 
-**gpgcheck=1** yêu cầu xác minh chữ ký package; **repo_gpgcheck=1** yêu cầu xác minh metadata repository. Tên khóa, URL và chính sách phải được thiết lập đúng với bản phân phối và công cụ quản lý package đích.
+**gpgcheck=1** requires verifying package signatures; **repo_gpgcheck=1** requires verifying repository metadata. Key names, URLs, and policies must match the target distribution and package manager.
 
-Nếu nội dung repository thay đổi, phải tạo lại metadata và ký lại metadata mới. Không sửa repomd.xml sau khi ký.
+If repository contents change, regenerate metadata and re-sign the new metadata. Never edit `repomd.xml` after signing.
 
-## 12. Linux DEB: xác thực repository APT
+## 12. Linux DEB: Authenticating APT Repositories
 
-### 12.1. Hiểu đúng mô hình chữ ký APT
+### 12.1. Understanding the APT Signature Model
 
-APT thông thường không xác minh chữ ký OpenPGP nhúng trong từng file DEB. Chuỗi tin cậy của APT dựa trên:
+APT does not normally verify OpenPGP signatures embedded in individual DEB files. APT's trust chain relies on:
 
-1. Repository có file **InRelease** hoặc cặp **Release** và **Release.gpg**.
-2. File Release được ký bằng khóa archive/repository.
-3. Release chứa checksum của các file Packages.
-4. Packages metadata chứa checksum của file DEB.
-5. APT kiểm tra chữ ký metadata và checksum khi tải/cài package.
+1. The repository containing an **InRelease** file or a **Release** and **Release.gpg** pair.
+2. The Release file being signed by the archive/repository key.
+3. Release containing checksums of `Packages` files.
+4. `Packages` metadata containing checksums of DEB files.
+5. APT verifying metadata signatures and checksums when downloading/installing packages.
 
-Nhờ vậy, APT phát hiện package hoặc metadata bị thay đổi trên đường truyền hoặc trên mirror. Tin cậy repository có nghĩa người dùng tin cậy nhà duy trì repository; nó không chứng minh package không có mã độc.
+Thus, APT detects packages or metadata altered in transit or on a mirror. Trusting a repository means users trust the repository maintainer; it does not prove a package has no malware.
 
-### 12.2. Tạo và ký repository metadata
+### 12.2. Generating and Signing Repository Metadata
 
-Ví dụ sau khi đã sắp xếp DEB và tạo Packages metadata theo cấu trúc repository:
+Example after organizing DEBs and generating `Packages` metadata per repository layout:
 
 ~~~bash
 apt-ftparchive release dists/stable > dists/stable/Release
@@ -422,9 +422,9 @@ gpg --clearsign --output dists/stable/InRelease dists/stable/Release
 gpg --armor --detach-sign --output dists/stable/Release.gpg dists/stable/Release
 ~~~
 
-Public key của repository phải được phân phối qua kênh tin cậy và giới hạn phạm vi bằng cấu hình **Signed-By** trong source entry của APT. Không dùng **apt-key** cho quy trình mới; quản lý keyring riêng và chỉ gắn khóa cho repository tương ứng.
+The repository public key must be distributed over a trusted channel and scoped using the **Signed-By** setting in the APT source entry. Do not use **apt-key** for new workflows; manage dedicated keyrings and bind keys only to their matching repositories.
 
-Ví dụ source entry:
+Example source entry:
 
 ~~~text
 Types: deb
@@ -434,78 +434,78 @@ Components: main
 Signed-By: /etc/apt/keyrings/inventory-archive.gpg
 ~~~
 
-### 12.3. Xác minh APT repository
+### 12.3. Verifying an APT Repository
 
-Có thể kiểm tra chữ ký Release bằng GPG:
+You can check Release signatures with GPG:
 
 ~~~bash
 gpgv --keyring /etc/apt/keyrings/inventory-archive.gpg dists/stable/InRelease
 ~~~
 
-Hoặc xác minh chữ ký detached:
+Or verify a detached signature:
 
 ~~~bash
 gpgv --keyring /etc/apt/keyrings/inventory-archive.gpg dists/stable/Release.gpg dists/stable/Release
 ~~~
 
-Sau đó kiểm tra bằng chính APT trên môi trường client thử nghiệm:
+Then test using APT itself on a test client environment:
 
 ~~~bash
 sudo apt update
 apt-cache policy inventory-desk
 ~~~
 
-APT tự xác minh Release signature và checksum khi cập nhật repository. Nếu chữ ký sai, khóa không được tin cậy hoặc checksum không khớp, không bỏ qua lỗi bằng cách bật tùy chọn cho phép repository không an toàn.
+APT automatically verifies Release signatures and checksums when updating repositories. If a signature is invalid, a key is untrusted, or a checksum mismatches, do not bypass the error by enabling flags that allow insecure repositories.
 
-### 12.4. Khi nào cần chữ ký gắn trực tiếp trên DEB?
+### 12.4. When Are Direct DEB Signatures Needed?
 
-Nếu phân phối một file DEB độc lập ngoài repository APT, có thể cần cơ chế xác minh riêng theo chính sách tổ chức. **debsig-verify** dùng để xác minh chữ ký package theo policy đã cấu hình; **debsign** thường ký tệp .changes trong quy trình upload package. Công cụ bên thứ ba **dpkg-sig** cũng có thể tạo/xác minh chữ ký trên archive DEB.
+If distributing a standalone DEB file outside an APT repository, an organization's policy may require a separate verification mechanism. **debsig-verify** verifies package signatures against configured policies; **debsign** typically signs `.changes` files during package upload workflows. The third-party tool **dpkg-sig** can also create/verify signatures on DEB archives.
 
-Ví dụ xác minh package-level signature khi hệ thống đã cài công cụ và cấu hình policy/keyring tương ứng:
+Example verifying package-level signatures when tools and matching policy/keyring are configured:
 
 ~~~bash
 debsig-verify inventory-desk_1.4.0-1_amd64.deb
 dpkg-sig --verify inventory-desk_1.4.0-1_amd64.deb
 ~~~
 
-Đây không phải cơ chế xác minh package mặc định của APT. Người nhận phải cài đặt và cấu hình công cụ/keyring tương ứng để kiểm tra chữ ký đó. Không mô tả dpkg-sig như một phần thay thế cho chữ ký InRelease/Release.gpg của repository.
+This is not APT's default package verification mechanism. Recipients must install and configure the corresponding tools/keyrings to check those signatures. Do not describe `dpkg-sig` as a replacement for repository `InRelease`/`Release.gpg` signatures.
 
-## 13. Kiểm tra artifact sau khi ký
+## 13. Checking Artifacts After Signing
 
-Sau bước ký, xác minh từng loại file bằng công cụ tương ứng:
+After the signing step, verify each file type with its matching tool:
 
-| Nền tảng | Artifact | Kiểm tra |
+| Platform | Artifact | Verification |
 |---|---|---|
-| Windows | EXE/MSI | signtool verify /pa /all /v file |
-| macOS | App bundle | codesign --verify --deep --strict --verbose=2 App.app |
-| macOS | PKG | pkgutil --check-signature file.pkg |
-| macOS | App/installer policy | spctl --assess với type phù hợp |
-| macOS | DMG | hdiutil verify file.dmg và kiểm tra chữ ký/notarization nếu yêu cầu |
-| macOS | Notarization ticket | xcrun stapler validate file |
-| RPM | Package | rpm --checksig --verbose file.rpm |
-| APT | Repository | gpgv trên InRelease hoặc Release.gpg, sau đó apt update |
+| Windows | EXE/MSI | `signtool verify /pa /all /v file` |
+| macOS | App bundle | `codesign --verify --deep --strict --verbose=2 App.app` |
+| macOS | PKG | `pkgutil --check-signature file.pkg` |
+| macOS | App/installer policy | `spctl --assess` with appropriate type |
+| macOS | DMG | `hdiutil verify file.dmg` and verify signature/notarization if required |
+| macOS | Notarization ticket | `xcrun stapler validate file` |
+| RPM | Package | `rpm --checksig --verbose file.rpm` |
+| APT | Repository | `gpgv` on `InRelease` or `Release.gpg`, then `apt update` |
 
-Không dùng một công cụ chung để xác minh mọi loại file. **sha256sum** hoặc **Get-FileHash** chỉ kiểm tra digest; nếu không có digest được lấy từ nguồn tin cậy, chúng không xác thực nhà phát hành.
+Do not use one generic tool to verify all file types. **sha256sum** or **Get-FileHash** only verifies digests; without a digest retrieved from a trusted source, they do not authenticate the publisher.
 
-## 14. Xác minh danh tính, timestamp và chuỗi tin cậy
+## 14. Verifying Identity, Timestamp, and Trust Chain
 
-Chữ ký hợp lệ về mặt toán học chưa đủ. Pipeline cần xác minh:
+A mathematically valid signature alone is not enough. Pipelines must verify:
 
-- Signer subject hoặc Team ID khớp nhà phát hành mong đợi.
-- Certificate chain được hệ điều hành tin cậy.
-- Certificate chưa bị thu hồi tại thời điểm xác minh theo chính sách.
-- Timestamp được tạo bởi timestamp authority tin cậy.
-- Digest algorithm đáp ứng yêu cầu hiện hành.
-- Package signature hoặc repository signature khớp public key đã được pin/phân phối tin cậy.
-- Artifact digest sau ký khớp với file được upload.
+- Signer subject or Team ID matches the expected publisher.
+- The certificate chain is trusted by the operating system.
+- The certificate has not been revoked at verification time per policy.
+- The timestamp was issued by a trusted timestamp authority.
+- The digest algorithm meets current standards.
+- Package signatures or repository signatures match a pinned/trusted public key.
+- Post-signing artifact digest matches the uploaded file.
 
-Windows: xem SignerCertificate và TimeStamperCertificate từ kết quả SignTool/Authenticode. macOS: xem authority, Team ID, identifier và kết quả Gatekeeper/notarization. RPM/APT: xác minh đúng key fingerprint, không chỉ dựa vào tên UID.
+Windows: inspect SignerCertificate and TimeStamperCertificate from SignTool/Authenticode results. macOS: inspect authority, Team ID, identifier, and Gatekeeper/notarization outcomes. RPM/APT: verify the exact key fingerprint, not just the UID name.
 
-Nếu certificate đã hết hạn, timestamp hợp lệ có thể giúp hệ điều hành đánh giá chữ ký theo thời điểm ký. Tuy nhiên, timestamp không khắc phục certificate bị thu hồi hoặc chữ ký sai. Hãy xử lý certificate hết hạn/thu hồi theo chính sách của CA và nền tảng.
+If a certificate has expired, a valid timestamp can help the operating system evaluate the signature as of the signing time. However, a timestamp does not rescue a revoked certificate or an invalid signature. Handle expired/revoked certificates per CA and platform policy.
 
-## 15. Tạo checksum sau khi ký
+## 15. Generating Checksums After Signing
 
-Sau khi ký và xác minh thành công, tạo checksum cho đúng artifact cuối cùng:
+After signing and verification succeed, generate checksums for the exact final artifacts:
 
 Windows PowerShell:
 
@@ -520,28 +520,28 @@ shasum -a 256 dist/InventoryDesk-1.4.0.pkg
 sha256sum dist/inventory-desk-1.4.0-1.x86_64.rpm
 ~~~
 
-Đối với DEB:
+For DEB:
 
 ~~~bash
 sha256sum dist/inventory-desk_1.4.0-1_amd64.deb
 ~~~
 
-Checksum giúp phát hiện file tải xuống không giống artifact đã công bố khi người nhận lấy checksum từ một kênh tin cậy. Checksum không thay thế chữ ký số và không chứng minh nguồn phát hành nếu checksum được phân phối cùng một nguồn không đáng tin cậy.
+Checksums help detect when a downloaded file differs from the published artifact when recipients obtain the checksum from a trusted channel. Checksums do not replace digital signatures and do not prove publisher origin if distributed from the same untrusted source.
 
-## 16. Pipeline CI đề xuất
+## 16. Recommended CI Pipeline
 
-Một pipeline phát hành có thể chia thành các job:
+A release pipeline can be divided into jobs:
 
-1. **Build:** compile, test và tạo JAR/runtime.
-2. **Package:** chạy jpackage trên runner đúng OS/architecture.
-3. **Inner-code signing:** ký executable/native library của ứng dụng nếu chính sách yêu cầu.
-4. **Installer signing:** ký EXE/MSI, PKG hoặc RPM; với DEB, tạo repository metadata và ký Release khi phát hành qua APT.
-5. **Verification:** kiểm tra chữ ký, identity, timestamp, notarization và metadata.
-6. **Install test:** cài trên máy/VM sạch và chạy smoke test.
-7. **Checksum:** tạo checksum sau khi ký và xác minh.
-8. **Publish:** chỉ upload artifact đã qua tất cả bước kiểm tra.
+1. **Build:** compile, test, and generate JAR/runtime.
+2. **Package:** run jpackage on a runner matching the OS/architecture.
+3. **Inner-code signing:** sign application executables/native libraries if policy requires.
+4. **Installer signing:** sign EXE/MSI, PKG, or RPM; for DEB, create repository metadata and sign Release when publishing via APT.
+5. **Verification:** check signature, identity, timestamp, notarization, and metadata.
+6. **Install test:** install on a clean machine/VM and run smoke tests.
+7. **Checksum:** generate checksums after signing and verification.
+8. **Publish:** upload only artifacts that passed every check.
 
-Ví dụ điều kiện phát hành:
+Example release gate:
 
 ~~~text
 if package_build_failed:
@@ -559,66 +559,66 @@ if clean_install_test_failed:
 publish_verified_artifact()
 ~~~
 
-Giữ log xác minh, certificate fingerprint/key ID, phiên bản JDK/SDK, checksum và build provenance cùng bản phát hành. Không lưu private key hoặc secret trong artifact/log.
+Retain verification logs, certificate fingerprints/key IDs, JDK/SDK versions, checksums, and build provenance with the release. Never store private keys or secrets in artifacts/logs.
 
-## 17. Kiểm thử trên máy sạch
+## 17. Testing on a Clean Machine
 
-Máy build có thể đã tin cậy certificate hoặc public key mà máy người dùng chưa có. Vì vậy, cần thử cài đặt trên môi trường gần với người nhận:
+Build machines may already trust certificates or public keys that user machines do not have. Therefore, test installation in an environment close to the recipient's:
 
-- Windows: VM Windows sạch, certificate chain có thể kiểm tra, xác nhận publisher trong UAC/installer và thử cài/gỡ.
-- macOS: VM hoặc máy Mac sạch có Gatekeeper bật, kiểm tra notarization, stapled ticket và mở app lần đầu.
-- RPM: máy hoặc container của bản phân phối mục tiêu có public key đã cài đúng, thử cài qua DNF và xác minh package.
-- APT: client sạch chỉ có keyring repository đã công bố, chạy apt update, cài package và xác minh không có cảnh báo chữ ký.
+- Windows: clean Windows VM, verifiable certificate chain, check publisher in UAC/installer, and test install/uninstall.
+- macOS: clean Mac or VM with Gatekeeper enabled, verify notarization, stapled ticket, and first-launch experience.
+- RPM: target distribution machine or container with the public key properly installed, test installing via DNF and verify the package.
+- APT: clean client having only the published repository keyring, run `apt update`, install the package, and confirm no signature warnings.
 
-Kiểm tra cả trường hợp thiếu khóa, khóa sai, package bị thay đổi và timestamp/notarization bị thiếu. Pipeline cần từ chối các trường hợp này thay vì tự động bỏ qua kiểm tra.
+Also test failure cases: missing key, wrong key, tampered package, and missing timestamp/notarization. Pipelines should reject these cases rather than automatically bypassing checks.
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| SignTool không tìm thấy certificate | Certificate/private key không nằm trong store hoặc tài khoản runner không truy cập được | Kiểm tra certificate store, private key và identity được chọn. |
-| Windows báo chữ ký không hợp lệ sau khi ký | File bị sửa sau ký hoặc timestamp/signing command lỗi | Tạo lại artifact, ký lại và xác minh file cuối. |
-| Windows verify được nhưng publisher sai | Pipeline tự chọn nhầm certificate | Chọn identity theo thumbprint/subject và kiểm tra signer trong CI. |
-| PKG không có chữ ký tin cậy | Dùng Developer ID Application thay cho Developer ID Installer | Ký PKG bằng installer identity đúng. |
-| macOS notarization bị từ chối | Code chưa ký đầy đủ, thiếu Hardened Runtime/timestamp hoặc dùng certificate sai | Đọc notary log, sửa nested code signing và gửi lại. |
-| RPM trả về NOKEY | Client chưa tin cậy public key ký RPM | Phân phối fingerprint/public key qua kênh tin cậy rồi import và verify lại. |
-| RPM digest OK nhưng signature fail | Package bị thay đổi hoặc chữ ký không hợp lệ | Tạo lại package từ artifact gốc và ký lại bằng khóa đúng. |
-| APT báo repository không được xác thực | InRelease/Release.gpg thiếu, sai chữ ký hoặc client chưa có key tin cậy | Kiểm tra Release metadata, keyring và Signed-By. |
-| APT update được nhưng package file bị đổi | Checksum metadata không được cập nhật hoặc repository không được ký lại | Tạo lại Packages/Release, ký lại InRelease và Release.gpg. |
-| DEB có file nhưng APT không nhận chữ ký riêng | Nhầm chữ ký package với chữ ký repository | Dùng APT Release signature; chỉ dùng package-level signature nếu client được cấu hình công cụ riêng. |
-| Chữ ký đúng nhưng checksum công bố sai | Tạo checksum trước khi ký hoặc checksum lấy từ artifact khác | Tạo checksum sau khi ký và xác minh trên đúng file publish. |
+| SignTool cannot find certificate | Certificate/private key missing from store or inaccessible to runner account | Check certificate store, private key, and selected identity. |
+| Windows reports invalid signature after signing | File modified after signing or timestamp/signing command error | Rebuild artifact, re-sign, and verify final file. |
+| Windows verifies fine but wrong publisher | Pipeline auto-selected wrong certificate | Select identity by thumbprint/subject and verify signer in CI. |
+| PKG lacks trusted signature | Used Developer ID Application instead of Developer ID Installer | Sign PKG with the right installer identity. |
+| macOS notarization rejected | Incomplete code signing, missing Hardened Runtime/timestamp, or wrong certificate | Inspect notary log, fix nested code signing, and resubmit. |
+| RPM returns NOKEY | Client does not yet trust the RPM signing public key | Distribute fingerprint/public key via trusted channel, import, and re-verify. |
+| RPM digest OK but signature fails | Package tampered with or invalid signature | Rebuild package from original artifact and re-sign with right key. |
+| APT reports unauthenticated repository | Missing/invalid InRelease/Release.gpg signature or client lacks trusted key | Check Release metadata, keyring, and Signed-By. |
+| APT updates but package file changed | Metadata checksums not updated or repository not re-signed | Regenerate Packages/Release and re-sign InRelease and Release.gpg. |
+| DEB exists but APT rejects standalone signature | Confused package signature with repository signature | Use APT Release signatures; use package-level signatures only if clients are configured with dedicated tools. |
+| Signature valid but published checksum wrong | Generated checksum before signing or from another artifact | Generate checksum after signing and verifying the exact published file. |
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- [ ] Build package trên runner đúng nền tảng và kiến trúc.
-- [ ] Kiểm tra application image và installer trước khi ký.
-- [ ] Dùng certificate/key chính thức của nhà phát hành.
-- [ ] Bảo vệ private key bằng secret store/HSM/keychain.
-- [ ] Ký code bên trong trước khi ký container ngoài nếu nền tảng yêu cầu.
-- [ ] Ký installer/package hoặc repository metadata đúng mô hình nền tảng.
-- [ ] Dùng SHA-256 và timestamp phù hợp cho Authenticode.
-- [ ] Bật Hardened Runtime, ký Developer ID và notarize khi phân phối trực tiếp trên macOS.
-- [ ] Kiểm tra RPM signature hoặc APT repository signature bằng đúng public key.
-- [ ] Xác minh signer identity, certificate chain, timestamp và tính toàn vẹn.
-- [ ] Kiểm thử cài đặt trên môi trường sạch.
-- [ ] Tạo checksum sau khi ký và xác minh.
-- [ ] Chỉ publish artifact đã được xác minh.
-- [ ] Lưu log, fingerprint, checksum và provenance; không lưu secret.
+- [ ] Build packages on runners matching the platform and architecture.
+- [ ] Verify the application image and installer before signing.
+- [ ] Use official publisher certificates/keys.
+- [ ] Protect private keys via secret store/HSM/keychain.
+- [ ] Sign inner code before signing outer containers if required by platform.
+- [ ] Sign installers/packages or repository metadata following the platform model.
+- [ ] Use SHA-256 and proper timestamps for Authenticode.
+- [ ] Enable Hardened Runtime, sign with Developer ID, and notarize for direct macOS distribution.
+- [ ] Verify RPM signatures or APT repository signatures with the right public key.
+- [ ] Verify signer identity, certificate chain, timestamp, and integrity.
+- [ ] Test installation in a clean environment.
+- [ ] Generate checksums after signing and verification.
+- [ ] Publish only verified artifacts.
+- [ ] Store logs, fingerprints, checksums, and provenance; do not store secrets.
 
-## 20. Cách áp dụng trong quy trình Java hiện đại
+## 20. Applying This in Modern Java Workflows
 
-- Xem jpackage là bước tạo native package; thực hiện signing bằng công cụ nền tảng nếu jpackage không cung cấp tùy chọn tương ứng.
-- Trên Windows, dùng SignTool để ký EXE/MSI bằng SHA-256 và RFC 3161 timestamp; xác minh bằng Authenticode policy.
-- Trên macOS, ký app bằng Developer ID Application, ký PKG bằng Developer ID Installer, dùng notarytool/stapler cho phân phối trực tiếp và kiểm tra Gatekeeper.
-- Trên RPM, ký package bằng rpmsign và xác minh bằng rpm --checksig; nếu có repository, ký cả metadata repository.
-- Với DEB, ưu tiên mô hình APT repository có InRelease hoặc Release.gpg được ký; phân biệt rõ với chữ ký package-level tùy chọn.
-- Quản lý public key, certificate fingerprint và key rotation qua kênh tin cậy.
-- Không sửa artifact sau khi ký; xác minh rồi mới tạo checksum và publish.
-- Dùng runner/VM sạch để xác nhận người nhận thực sự có thể xác minh và cài đặt.
+- Treat jpackage as the native package creation step; perform signing with platform tools where jpackage lacks matching options.
+- On Windows, use SignTool to sign EXE/MSI with SHA-256 and RFC 3161 timestamps; verify against Authenticode policy.
+- On macOS, sign apps with Developer ID Application, sign PKGs with Developer ID Installer, use `notarytool`/`stapler` for direct distribution, and test Gatekeeper.
+- On RPM, sign packages with `rpmsign` and verify with `rpm --checksig`; if using a repository, also sign repository metadata.
+- For DEB, prefer the APT repository model with signed `InRelease` or `Release.gpg`; distinguish it clearly from optional package-level signatures.
+- Manage public keys, certificate fingerprints, and key rotation via trusted channels.
+- Never modify artifacts after signing; verify first, then generate checksums and publish.
+- Use clean runners/VMs to confirm recipients can genuinely verify and install.
 
-Ký package là một phần của quy trình phát hành có thể kiểm chứng. Mỗi nền tảng có mô hình tin cậy riêng, vì vậy cần dùng đúng danh tính, đúng công cụ và đúng lệnh xác minh cho từng artifact. Khi CI kiểm tra được chữ ký, signer, timestamp, repository metadata và cài đặt thực tế trước khi publish, người nhận có cơ sở xác thực nguồn phát hành và phát hiện package bị thay đổi.
+Package signing is part of a verifiable release workflow. Each platform has its own trust model, requiring the right identity, right tools, and right verification commands for each artifact. When CI verifies signatures, signers, timestamps, repository metadata, and real installation before publishing, recipients have solid grounds to authenticate the release origin and detect tampered packages.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Oracle JDK 24 — The jpackage Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html)

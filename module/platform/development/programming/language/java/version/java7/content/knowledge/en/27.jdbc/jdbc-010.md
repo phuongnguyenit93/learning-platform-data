@@ -1,27 +1,27 @@
-# Java 7 — JDBC: Xử lý SQLFeatureNotSupportedException và driver
+# Java 7 — JDBC: Handling SQLFeatureNotSupportedException and Drivers
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-`JDBC` (Java Database Connectivity) là bộ API chuẩn trong `java.sql` và `javax.sql` để ứng dụng Java kết nối, thực thi SQL, đọc kết quả và quản lý giao dịch với cơ sở dữ liệu thông qua **JDBC driver**. Java 7 giới thiệu nhiều cải tiến JDBC, nhưng JDBC là một API phát triển liên tục: cùng một mã nguồn biên dịch được trên Java 17 **không đảm bảo mọi driver và cơ sở dữ liệu đều hỗ trợ tất cả phương thức, overload hoặc tùy chọn**.
+`JDBC` (Java Database Connectivity) is the standard API in `java.sql` and `javax.sql` for Java applications to connect, execute SQL, read results, and manage transactions against a database via a **JDBC driver**. Java 7 introduced numerous JDBC enhancements, yet JDBC is a continuously evolving API: code that compiles on Java 17 **does not guarantee every driver and database supports all methods, overloads, or options**.
 
-Bài học tập trung đúng vào mục: **“Xử lý SQLFeatureNotSupportedException và driver”**, thuộc nhóm **JDBC**. Giới hạn nội dung theo yêu cầu cập nhật: chỉ giới thiệu kiến thức vẫn dùng trên Java 17+; không coi workaround cũ như bắt buộc `Class.forName` trong mọi ứng dụng, không sử dụng driver lỗi thời hay API đã deprecated làm giải pháp mặc định.
+This lesson focuses specifically on **"Handling SQLFeatureNotSupportedException and Drivers"** under the **JDBC** topic. Scope constraints per update requirements: present only knowledge still used on Java 17+; do not treat old workarounds like mandatory `Class.forName` in every app as required, and do not use obsolete drivers or deprecated APIs as default solutions.
 
-Mục tiêu sau khi học:
+Learning objectives:
 
-1. Hiểu chính xác khi nào JDBC ném `SQLFeatureNotSupportedException`.
-2. Phân biệt class exception với mã `SQLState` nhóm `0A`.
-3. Phân biệt unsupported feature với **không tìm thấy driver**, **kết nối thất bại**, **timeout**, **lỗi cú pháp** và **vi phạm ràng buộc dữ liệu**.
-4. Hiểu cấu trúc `SQLException`, `SQLNonTransientException`, `SQLTransientException` và cách lấy chuỗi nguyên nhân.
-5. Chẩn đoán driver từ JDBC URL, dependency/runtime classpath, service-provider, version, database server và classloader.
-6. Biết `DriverManager` và lý do `DataSource` / connection pool thường phù hợp cho production.
-7. Dùng `DatabaseMetaData` kiểm tra những capability có API tương ứng mà không coi metadata là bằng chứng toàn năng.
-8. Chỉ fallback khi giữ được **semantics, bảo mật và transaction correctness**.
-9. Không retry mù quáng khi tính năng không được hỗ trợ; không chạy lại câu SQL ghi có side effect khi chưa biết trạng thái commit.
-10. Dùng try-with-resources, rollback, exception chains và structured logging đúng.
-11. Thiết kế integration tests theo **driver + DB + version** thực tế.
-12. Thực hành 13 chương trình Java 17 độc lập, kiểm thử được **không cần cài database** nhờ mock driver/`Proxy`, đồng thời biết giới hạn của mock tests.
+1. Understand precisely when JDBC throws `SQLFeatureNotSupportedException`.
+2. Distinguish the exception class from `SQLState` group `0A`.
+3. Distinguish unsupported features from **missing driver**, **connection failure**, **timeout**, **syntax error**, and **data constraint violation**.
+4. Understand the structure of `SQLException`, `SQLNonTransientException`, `SQLTransientException`, and retrieving cause chains.
+5. Diagnose drivers from JDBC URL, dependencies/runtime classpath, service providers, version, database server, and classloader.
+6. Know `DriverManager` and why `DataSource` / connection pools are generally appropriate for production.
+7. Use `DatabaseMetaData` to check capabilities that have corresponding APIs without treating metadata as an all-encompassing guarantee.
+8. Fall back only when preserving **semantics, security, and transaction correctness**.
+9. Never blindly retry when a feature is unsupported; never rerun a write SQL statement with side effects without knowing its commit status.
+10. Use try-with-resources, rollbacks, exception chains, and structured logging properly.
+11. Design integration tests for the real **driver + DB + version**.
+12. Practice 13 standalone Java 17 programs testable **without installing a database** using mock drivers/`Proxy`, while understanding the limits of mock tests.
 
-## 2. JDBC gồm hai thành phần không được đánh đồng
+## 2. JDBC Has Two Components That Must Not Be Conflated
 
 ```text
          APPLICATION — Java 17+
@@ -37,54 +37,54 @@ Mục tiêu sau khi học:
        Dialect / permissions / types
 ```
 
-**JDBC API** đưa ra những interface như `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `DatabaseMetaData`, `Driver`. Nhưng **driver cụ thể** phải triển khai các lệnh tương thích với **DBMS server** và phiên bản đang kết nối.
+The **JDBC API** defines interfaces such as `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `DatabaseMetaData`, and `Driver`. However, a **specific driver** must implement commands compatible with the connected **DBMS server** and version.
 
-Nếu một phương thức JDBC “có trong interface” nhưng driver không thực hiện được tính năng **tùy chọn** đó, chương trình có thể nhận `SQLFeatureNotSupportedException`.
+If a JDBC method "exists in the interface" yet the driver cannot implement that **optional** feature, the program may receive `SQLFeatureNotSupportedException`.
 
-### 2.1. Biên dịch thành công không có nghĩa runtime hỗ trợ
+### 2.1. Compiling Successfully Does Not Mean Runtime Support
 
 ```java
 Array array = connection.createArrayOf(
         "INTEGER", new Object[] {1, 2});
 ```
 
-Đây là **mảnh minh họa**, cần `Connection connection` đang mở và driver hỗ trợ. Code có thể **biên dịch được** trên Java 17, nhưng một driver có thể không hỗ trợ tạo SQL ARRAY, hoặc database không có kiểu mảng phù hợp.
+This is an **illustrative fragment** requiring an open `Connection connection` and a supporting driver. The code **compiles** on Java 17, yet a driver might not support creating SQL ARRAYs, or the database might lack an array type.
 
-### 2.2. Database và driver đều ảnh hưởng
+### 2.2. Both Database and Driver Matter
 
-Một driver hỗ trợ batch update khi kết nối DB server phiên bản này nhưng không hỗ trợ tính năng khác ở phiên bản khác. Một số feature phụ thuộc vào SQL dialect, kiểu dữ liệu, quyền truy cập, transaction mode và cấu hình connection.
+A driver may support batch updates when connecting to one DB server version while lacking another feature on another version. Some features depend on SQL dialect, data types, permissions, transaction mode, and connection settings.
 
-**Không có một “JDBC 4.x supported” boolean duy nhất** đảm bảo mọi optional operation.
+**There is no single "JDBC 4.x supported" boolean** guaranteeing every optional operation.
 
-## 3. SQLFeatureNotSupportedException là gì?
+## 3. What Is SQLFeatureNotSupportedException?
 
-Java 17 có:
+Java 17 has:
 
 ```java
 public class SQLFeatureNotSupportedException
         extends SQLNonTransientException
 ```
 
-Đây là **chữ ký class trích yếu**, không phải chương trình độc lập.
+This is an **excerpted class signature**, not a standalone program.
 
-Javadoc dùng exception này cho **SQLState class `0A`**, tức tính năng tùy chọn không được JDBC driver hỗ trợ. Những tình huống theo API:
+Javadoc specifies this exception for **SQLState class `0A`**, meaning an optional feature is unsupported by the JDBC driver. Cases per the API:
 
-- **Optional feature** hoàn toàn không được hỗ trợ.
-- **Optional overloaded method** không được driver thực hiện.
-- **Optional mode** của method không được hỗ trợ, thường được chọn qua constants/arguments.
-  
-Ví dụ có thể gặp ở các driver/DB khác nhau:
+- An **optional feature** is completely unsupported.
+- An **optional overloaded method** is not implemented by the driver.
+- An **optional mode** of a method is unsupported, often selected via constants/arguments.
 
-- Một API tạo `Array` hoặc `Clob` không được triển khai.
-- `ResultSet.getObject(column, SomeClass.class)` không hỗ trợ mapping kiểu được yêu cầu.
-- Tùy chọn generated keys hoặc result-set mode chưa được hỗ trợ.
-- Một overload `executeLargeUpdate` / `setObject` trong driver chỉ hỗ trợ các dạng cơ bản.
-- Một feature metadata hoặc method mới hơn JDBC implementation driver.
-- Một chế độ statement/connection mà driver không thực hiện.
+Examples you may encounter across drivers/DBs:
 
-**Không được suy:** “Java không hỗ trợ JDBC”, “SQL sai cú pháp”, “cần retry sau 2 giây”, “mọi drivers đều không hỗ trợ”, hoặc “bỏ qua exception luôn an toàn”.
+- An API creating `Array` or `Clob` is unimplemented.
+- `ResultSet.getObject(column, SomeClass.class)` does not support the requested type mapping.
+- Generated keys or result-set mode options are not supported.
+- An `executeLargeUpdate` / `setObject` overload in the driver only supports basic forms.
+- A metadata feature or method newer than the driver's JDBC implementation.
+- A statement/connection mode not implemented by the driver.
 
-### 3.1. Cây kế thừa
+**Do not conclude:** "Java does not support JDBC", "SQL syntax is invalid", "retry after 2 seconds", "no drivers support it", or "ignoring the exception is always safe".
+
+### 3.1. Inheritance Hierarchy
 
 ```text
 Throwable
@@ -98,22 +98,22 @@ SQLNonTransientException
 SQLFeatureNotSupportedException
 ```
 
-`SQLNonTransientException` nói việc **retry lại y nguyên** sẽ không thành công trừ khi nguyên nhân được thay đổi. Nếu driver không có feature, delay 1/3/5 giây không khiến feature xuất hiện.
+`SQLNonTransientException` indicates that **retrying the exact same operation** will not succeed unless the underlying cause is changed. If the driver lacks a feature, waiting 1, 3, or 5 seconds will not make the feature appear.
 
-### 3.2. SQLState class 0A
+### 3.2. SQLState Class 0A
 
-Trong SQL standard/JDBC, **hai ký tự đầu `0A`** của `SQLState` biểu thị *feature not supported*. Một mã thường thấy là `0A000`.
+In the SQL standard/JDBC, the **first two characters `0A`** of `SQLState` signify *feature not supported*. A common code is `0A000`.
 
-Tuy nhiên **cực kỳ quan trọng:** constructor `new SQLFeatureNotSupportedException("unsupported")` **không tự gắn `0A000`**; `getSQLState()` của object đó là `null`. Vì thế:
+However, **crucially:** the constructor `new SQLFeatureNotSupportedException("unsupported")` **does not automatically set `0A000`**; `getSQLState()` on that object is `null`. Therefore:
 
-- Ưu tiên nhận diện class `instanceof SQLFeatureNotSupportedException` khi driver ném đúng subtype.
-- Kiểm `SQLState` khi có, đặc biệt `startsWith("0A")`, như tín hiệu bổ sung.
-- Không dereference `getSQLState().startsWith(...)` nếu state có thể null.
-- Driver có thể trả `SQLException` chung hoặc vendor code thay vì subclass mong muốn.
-- Không hardcode chỉ một mã `0A000` cho mọi driver.
-- Dựa thêm documentation của vendor khi phân loại lỗi quan trọng.
+- Prefer checking `instanceof SQLFeatureNotSupportedException` when the driver throws the proper subtype.
+- Check `SQLState` when present, especially `startsWith("0A")`, as an additional signal.
+- Never dereference `getSQLState().startsWith(...)` when state can be null.
+- Drivers may return a generic `SQLException` or vendor code instead of the expected subclass.
+- Do not hardcode only one code `0A000` for every driver.
+- Consult vendor documentation for critical error classification.
 
-## 4. Chương trình A — FeatureExceptionDemo.java
+## 4. Program A — FeatureExceptionDemo.java
 
 ```java
 import java.sql.*;
@@ -134,14 +134,14 @@ public final class FeatureExceptionDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac --release 17 -encoding UTF-8 FeatureExceptionDemo.java
 java FeatureExceptionDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 featureSubclass=true
@@ -151,11 +151,11 @@ vendorCode=901
 reason=generated keys unavailable
 ```
 
-`901` là vendor code **giả lập do ví dụ truyền vào**, không phải số mã chính thức áp dụng cho mọi driver. Các thông tin `getSQLState`, `getErrorCode` và `getMessage` giúp chẩn đoán; nhưng đừng giả định message cố định để viết logic production.
+`901` is a **simulated vendor code passed by the example**, not an official number applicable to all drivers. `getSQLState`, `getErrorCode`, and `getMessage` assist diagnostics; never rely on fixed messages in production logic.
 
-## 5. Chương trình B — ConstructorStateDemo.java
+## 5. Program B — ConstructorStateDemo.java
 
-Đây là ví dụ cho lỗi rất phổ biến: coi class exception luôn có mã SQLState `0A000`.
+This illustrates a very common mistake: assuming the exception class always carries SQLState `0A000`.
 
 ```java
 import java.sql.*;
@@ -180,14 +180,14 @@ public final class ConstructorStateDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac --release 17 -encoding UTF-8 ConstructorStateDemo.java
 java ConstructorStateDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 reasonOnlyStateIsNull=true
@@ -196,37 +196,37 @@ explicitState=0A000
 classIsStillFeatureUnsupported=true
 ```
 
-**Bài học:** subclass và `SQLState` là **hai nguồn thông tin có liên quan nhưng không thay thế nhau**. Một vendor wrapper có thể giữ nguyên SQLState nhưng mất concrete subtype, hoặc một constructor chỉ điền reason và để state null.
+**Lesson:** subclass and `SQLState` are **two related but non-interchangeable signals**. A vendor wrapper may keep SQLState while losing the concrete subtype, or a constructor may populate only the reason leaving state null.
 
-## 6. Phân biệt exception: unsupported, transient, syntax, constraint và connection
+## 6. Distinguishing Exceptions: Unsupported, Transient, Syntax, Constraint, and Connection
 
-| Kiểu lỗi | Ví dụ class | Gợi ý xử lý |
+| Error Kind | Example Class | Suggested Handling |
 | --- | --- | --- |
-| Optional feature unsupported | `SQLFeatureNotSupportedException` | Không blind retry; đổi feature, driver, plan hoặc fail-fast |
-| Lỗi tạm thời | `SQLTransientException` và subclasses | Xem xét retry **có giới hạn**, chỉ khi operation idempotent/safe |
-| Timeout | `SQLTimeoutException` | Có thể statement/server vẫn đang xử lý; phân tích outcome trước retry |
-| Transaction rollback | `SQLTransactionRollbackException` | Xem transaction isolation, retry unit of work khi thực sự an toàn |
-| Constraint violation | `SQLIntegrityConstraintViolationException` | Sửa data/unique/key, không retry y nguyên |
-| SQL syntax | `SQLSyntaxErrorException` | Sửa SQL/dialect/query, không retry giống cũ |
-| Connection failure | `SQLNonTransientConnectionException` / `SQLTransientConnectionException` | Kiểm URL/network/credentials/server/pool; phân loại trước retry |
-| Data conversion | `SQLDataException` | Sửa type/value mapping |
-| SQLException chung | `SQLException` | Đọc SQLState/vendor code/cause/next exceptions |
+| Optional feature unsupported | `SQLFeatureNotSupportedException` | No blind retry; switch feature, driver, plan, or fail fast |
+| Temporary failure | `SQLTransientException` and subclasses | Consider **bounded** retry, only when operation is idempotent/safe |
+| Timeout | `SQLTimeoutException` | Statement/server might still be processing; analyze outcome before retrying |
+| Transaction rollback | `SQLTransactionRollbackException` | Check transaction isolation, retry unit of work when genuinely safe |
+| Constraint violation | `SQLIntegrityConstraintViolationException` | Fix data/unique/key; do not retry verbatim |
+| SQL syntax | `SQLSyntaxErrorException` | Fix SQL/dialect/query; do not retry as-is |
+| Connection failure | `SQLNonTransientConnectionException` / `SQLTransientConnectionException` | Check URL/network/credentials/server/pool; classify before retrying |
+| Data conversion | `SQLDataException` | Fix type/value mapping |
+| General SQLException | `SQLException` | Inspect SQLState/vendor code/cause/next exceptions |
 
-**Cẩn thận:** Runtime JDBC driver có thể dùng subclasses không đúng như ví dụ của bạn; một exception từ DB server có thể được driver wrap. Cần dùng class, SQLState, vendor docs và context nghiệp vụ cùng nhau.
+**Caution:** At runtime a JDBC driver may use subclasses differently from your assumptions; server exceptions may be wrapped by the driver. Combine class, SQLState, vendor docs, and business context.
 
-### 6.1. SQLTransientException không cấp giấy phép retry mọi thứ
+### 6.1. SQLTransientException Is Not a Blank Check to Retry Everything
 
-Một lỗi transient có thể phù hợp retry với **SELECT idempotent** hoặc transaction được rollback xác nhận. Với **INSERT/UPDATE** đã gửi mà outcome không rõ (network timeout sau khi DB có thể commit), retry mù quáng có thể tạo giao dịch trùng.
+A transient error may be suitable to retry for an **idempotent SELECT** or a confirmed rolled-back transaction. For an **INSERT/UPDATE** already sent whose outcome is unclear (network timeout after the DB may have committed), blind retries can create duplicate transactions.
 
-### 6.2. Unsupported method khác unsupported SQL dialect
+### 6.2. Unsupported Method Differs from Unsupported SQL Dialect
 
-Một SQL query dùng cú pháp mà DB không hiểu có thể gây `SQLSyntaxErrorException`, không phải `SQLFeatureNotSupportedException`. Đừng catch `SQLFeatureNotSupportedException` rồi bỏ qua lỗi syntax; đó là hai nguyên nhân khác nhau.
+An SQL query using syntax the DB does not understand may throw `SQLSyntaxErrorException`, not `SQLFeatureNotSupportedException`. Never catch `SQLFeatureNotSupportedException` and ignore syntax errors; they have completely different causes.
 
-### 6.3. Error message không là API ổn định
+### 6.3. Error Messages Are Not a Stable API
 
-String `"not implemented"`/`"unsupported"` có thể thay đổi theo vendor/version/locale. Không dựa vào `message.contains("unsupported")` để thực thi fallback có side effects. Ưu tiên type/SQLState/documented error code và capability check.
+Strings like `"not implemented"` or `"unsupported"` can change across vendors, versions, and locales. Never rely on `message.contains("unsupported")` to trigger side-effecting fallbacks. Prefer exception type, SQLState, documented error codes, and capability checks.
 
-## 7. Chương trình C — SQLExceptionPolicyDemo.java
+## 7. Program C — SQLExceptionPolicyDemo.java
 
 ```java
 import java.sql.*;
@@ -261,14 +261,14 @@ public final class SQLExceptionPolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SQLExceptionPolicyDemo.java
 java SQLExceptionPolicyDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 optional=UNSUPPORTED_NO_BLIND_RETRY
@@ -278,19 +278,19 @@ syntax=FIX_SQL
 unknown=OTHER_SQL_ERROR
 ```
 
-Đây là **mô hình phân loại**, không phải hệ thống retry hoàn chỉnh. Production cần thêm operation idempotency, transaction state, SQLState class, vendor code, timeout/deadline, backoff và audit.
+This is a **classification model**, not a full retry system. Production needs operation idempotency, transaction state, SQLState class, vendor codes, timeouts/deadlines, backoff, and auditing.
 
-## 8. Chuỗi SQLException: nextException, cause, suppressed
+## 8. SQLException Chains: nextException, cause, suppressed
 
-JDBC error reporting có ba đường cần biết:
+JDBC error reporting has three channels to know:
 
-1. **`SQLException.getNextException()`**: danh sách SQLExceptions mà driver đính vào cùng một chuỗi.
-2. **`Throwable.getCause()`**: nguyên nhân ném exception theo cơ chế Java.
-3. **`Throwable.getSuppressed()`**: lỗi bổ sung, thường gặp khi close resource trong try-with-resources trong lúc một exception khác đã xảy ra.
+1. **`SQLException.getNextException()`**: linked list of SQLExceptions chained by the driver.
+2. **`Throwable.getCause()`**: standard Java exception cause.
+3. **`Throwable.getSuppressed()`**: secondary errors, commonly from closing resources in try-with-resources while another exception was active.
 
-Một exception có thể có **cả ba**; đừng chỉ log `e.getMessage()` và làm mất SQLState/vendor codes của errors phía sau.
+One exception can have **all three**; do not log only `e.getMessage()` and lose SQLState/vendor codes of trailing errors.
 
-### 8.1. Chương trình D — ExceptionChainDemo.java
+### 8.1. Program D — ExceptionChainDemo.java
 
 ```java
 import java.sql.*;
@@ -329,14 +329,14 @@ public final class ExceptionChainDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ExceptionChainDemo.java
 java ExceptionChainDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 chainCount=3
@@ -345,20 +345,20 @@ suppressedCount=1
 firstState=HY000
 ```
 
-`HY000` và `HYT00` trong ví dụ là **giá trị minh họa** gắn vào exceptions giả lập. Đừng tự cho rằng driver cụ thể luôn dùng hai mã này.
+`HY000` and `HYT00` in the example are **illustrative values** attached to simulated exceptions. Do not assume a specific driver always uses those two codes.
 
-### 8.2. Log nên chứa gì?
+### 8.2. What Should Logs Contain?
 
-- Operation name, không log raw SQL chứa bí mật.
-- Driver name/version, database product/version (nếu an toàn).
+- Operation name, without logging raw SQL containing secrets.
+- Driver name/version, database product/version (if safe).
 - `SQLState`, vendor error code, exception class, safe reason.
-- IDs cho request/transaction nhưng không log passwords/tokens/PII.
+- Request/transaction IDs without logging passwords/tokens/PII.
 - `getNextException()` chain, `getCause`, suppressed close/rollback errors.
-- Có thể log stack trace ở nơi được bảo vệ; không trả toàn bộ stack trace cho client.
+- Stack traces may be logged securely; never return full stack traces to clients.
 
-## 9. Tại sao cần JDBC driver?
+## 9. Why Is a JDBC Driver Needed?
 
-JDK 17 cung cấp JDBC API, **không mặc định đi kèm driver cho mọi cơ sở dữ liệu**. Khi kết nối PostgreSQL, MySQL, MariaDB, SQL Server, Oracle hoặc DBMS khác, ứng dụng cần dependency driver tương ứng, phiên bản tương thích với JDK, database và framework.
+JDK 17 ships the JDBC API, **not built-in drivers for every database**. When connecting to PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or another DBMS, the application needs the matching driver dependency in a version compatible with the JDK, database, and framework.
 
 ```text
 java.sql.DriverManager.getConnection(jdbcUrl)
@@ -373,45 +373,45 @@ java.sql.DriverManager.getConnection(jdbcUrl)
                 OR throws SQLException
 ```
 
-### 9.1. “No suitable driver” không phải optional feature unsupported
+### 9.1. "No Suitable Driver" Is Not an Unsupported Optional Feature
 
-Nếu JDBC URL không được driver nào đang visible chấp nhận, `DriverManager.getConnection` thường ném `SQLException` báo không có driver phù hợp. Đây là **dependency/URL/classloader/discovery** problem, không phải bằng chứng driver đã kết nối rồi nhưng thiếu optional feature.
+If no visible driver accepts the JDBC URL, `DriverManager.getConnection` typically throws an `SQLException` reporting no suitable driver. That is a **dependency/URL/classloader/discovery** issue, not proof that a driver connected and lacked an optional feature.
 
-### 9.2. Driver jar có phải được đóng gói đúng không?
+### 9.2. Is the Driver JAR Packaged Properly?
 
-Kiểm build và runtime:
-- Dependency được khai báo cho **runtime** chứ không chỉ test/compile classpath.
-- JDBC URL scheme và driver version đúng.
-- Driver artifact đi cùng application package/container image.
-- Nếu dùng modules hoặc app server, classloader/service-provider visibility đúng.
-- Không bị shade/minify làm mất `META-INF/services/java.sql.Driver`.
-- Có compatible database/JDK/driver version.
-- Cấu hình credentials/SSL/network đúng.
+Verify build and runtime:
+- Dependency is declared for **runtime**, not just test/compile classpath.
+- JDBC URL scheme and driver version are right.
+- Driver artifact is bundled into the application package/container image.
+- If using modules or an app server, classloader/service-provider visibility is right.
+- Not shaded/minified in a way that drops `META-INF/services/java.sql.Driver`.
+- Compatible database/JDK/driver versions.
+- Correct credentials/SSL/network settings.
 
-Không log URL có credentials hoặc các giá trị bí mật.
+Never log URLs containing credentials or secret values.
 
-## 10. DriverManager và auto-discovery trên Java hiện đại
+## 10. DriverManager and Auto-Discovery in Modern Java
 
-`DriverManager` tải drivers thông qua cơ chế **service-provider** (và cấu hình `jdbc.drivers`) khi initialization. JDBC 4.0+ drivers hợp chuẩn thường tự đăng ký khi jar hiện diện trên runtime classpath/module path phù hợp.
+`DriverManager` loads drivers via the **service-provider** mechanism (and `jdbc.drivers` configuration) upon initialization. Compliant JDBC 4.0+ drivers automatically register when their JAR is present on the appropriate runtime classpath/module path.
 
-**Thông thường không cần** lệnh `Class.forName("vendor.jdbc.Driver")` trong một ứng dụng Java hiện đại đã cấu hình driver jar đúng. Nếu cần debug classloader hay driver không công bố service-provider, có thể dùng explicit driver loading/registration theo tài liệu vendor — đó là **biện pháp có mục đích**, không phải default boilerplate.
+**Usually, `Class.forName("vendor.jdbc.Driver")` is unnecessary** in a modern Java application with properly configured driver JARs. When debugging classloaders or drivers lacking service-provider declarations, explicit driver loading/registration per vendor docs can be used — that is a **targeted measure**, not default boilerplate.
 
-### 10.1. Java SE 17 khuyến nghị DataSource
+### 10.1. Java SE 17 Recommends DataSource
 
-`DriverManager` rất tiện cho demo/standalone. Javadoc hiện đại nói `javax.sql.DataSource` là phương tiện được **ưu tiên** cho kết nối data source; trong ứng dụng thực thường dùng datasource được cấu hình cùng connection pool.
+`DriverManager` is convenient for demos/standalone programs. Modern Javadoc states `javax.sql.DataSource` is the **preferred** way to connect to a data source; real applications normally use a DataSource configured with a connection pool.
 
-Ưu điểm:
-- Tách code khỏi URL/credentials.
-- Pooling/lifecycle do container/framework quản lý.
-- Dễ inject mock/test datasource.
-- Tránh mở vật lý một kết nối mới cho mọi request khi cần pooling.
-- Quản lý TLS, timeouts, metrics và credential rotation theo infrastructure.
+Advantages:
+- Decouples code from URL/credentials.
+- Pooling/lifecycle managed by container/framework.
+- Easy to inject mock/test datasources.
+- Avoids opening a new physical connection per request when pooling is needed.
+- Manages TLS, timeouts, metrics, and credential rotation at the infrastructure layer.
 
-**Không tự gọi `close` để phá một pooled connection**: `Connection.close()` trong pooled connection thường trả handle về pool theo thiết kế datasource; vẫn dùng try-with-resources và để pool quyết định kết nối vật lý.
+**Do not call `close` expecting to destroy a pooled connection**: `Connection.close()` on a pooled connection normally returns the handle to the pool per datasource design; still use try-with-resources and let the pool manage physical connections.
 
-## 11. Chương trình E — MissingDriverDemo.java
+## 11. Program E — MissingDriverDemo.java
 
-Một URL demo chưa có driver nào đăng ký sẽ bị từ chối. Code không kết nối database thật.
+A demo URL with no registered driver will be rejected. The code connects to no real database.
 
 ```java
 import java.sql.*;
@@ -432,43 +432,43 @@ public final class MissingDriverDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MissingDriverDemo.java
 java MissingDriverDemo
 ```
 
-**Stdout đã kiểm thử trong môi trường demo không đăng ký scheme đó:**
+**Verified stdout in a demo environment without that scheme registered:**
 
 ```text
 unrecognizedJdbcUrlRejected=true
 driverJarStillRequired=true
 ```
 
-**Giới hạn:** Kết quả phụ thuộc runtime không có driver tùy biến cho scheme `jdbc:missing-demo-protocol:`. Trong môi trường có driver cố tình chấp nhận scheme ấy, test có thể không còn đúng. Dùng URL demo duy nhất, không gửi credentials thật.
+**Limitation:** Result relies on the runtime having no custom driver for `jdbc:missing-demo-protocol:`. In an environment with a driver intentionally accepting that scheme, the test would behave differently. Use a unique demo URL and never send real credentials.
 
-## 12. DriverManager.registerDriver: minh họa driver giả lập
+## 12. DriverManager.registerDriver: Illustrating a Mock Driver
 
-`DriverManager.registerDriver(Driver)` cho phép đăng ký driver rõ ràng; `deregisterDriver` hủy đăng ký. Đây là API vẫn hoạt động trên Java 17.
+`DriverManager.registerDriver(Driver)` allows explicit driver registration; `deregisterDriver` removes registration. These APIs remain active on Java 17.
 
-Trong production, để driver JDBC 4.x được runtime tự phát hiện qua service-provider là đường bình thường. Trong **unit test**, tự đăng ký một driver giả lập cho URL riêng là cách kiểm logic mà không cần DB vendor jar.
+In production, letting JDBC 4.x drivers be auto-discovered via service-provider is the normal path. In **unit tests**, registering a mock driver for a custom URL lets you test logic without a DB vendor JAR.
 
-### 12.1. Driver implementation cần biết gì?
+### 12.1. What Must a Driver Implementation Know?
 
-Interface `java.sql.Driver` gồm:
-- `connect(String url, Properties info)`: thử kết nối khi hiểu URL; **trả null** khi URL không thuộc driver.
-- `acceptsURL(String url)`: kiểm một URL có thuộc driver không.
-- `getPropertyInfo`: mô tả properties.
-- `getMajorVersion/getMinorVersion`: phiên bản driver.
-- `jdbcCompliant()`: báo mức tuân thủ JDBC theo contract.
-- `getParentLogger()`: logger của driver; có thể ném `SQLFeatureNotSupportedException` theo method contract khi không hỗ trợ.
+Interface `java.sql.Driver` includes:
+- `connect(String url, Properties info)`: attempts connection if URL is understood; **returns null** when the URL does not belong to this driver.
+- `acceptsURL(String url)`: checks whether a URL belongs to this driver.
+- `getPropertyInfo`: describes properties.
+- `getMajorVersion/getMinorVersion`: driver version.
+- `jdbcCompliant()`: reports JDBC compliance per contract.
+- `getParentLogger()`: driver logger; may throw `SQLFeatureNotSupportedException` per method contract when unsupported.
 
-**Không được viết custom driver như thế này cho production**; test mock chỉ minh họa workflow, không thực hiện SQL, authentication hoặc network I/O.
+**Never write a custom driver like this for production**; test mocks only illustrate workflows without performing SQL, authentication, or network I/O.
 
-## 13. Chương trình F — FakeDriverDemo.java
+## 13. Program F — FakeDriverDemo.java
 
-Ví dụ đăng ký một driver nhận URL `jdbc:labmock:` và dùng `java.lang.reflect.Proxy` tạo Connection chỉ hỗ trợ vài method; `createArrayOf` cố tình ném unsupported.
+Example registering a driver accepting `jdbc:labmock:` URLs and using `java.lang.reflect.Proxy` to create a Connection supporting only a few methods; `createArrayOf` intentionally throws unsupported.
 
 ```java
 import java.sql.*;
@@ -561,14 +561,14 @@ public final class FakeDriverDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FakeDriverDemo.java
 java FakeDriverDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 selectedFakeDriver=true
@@ -578,41 +578,41 @@ connectionClosed=true
 driverDeregistered=true
 ```
 
-### 13.1. Điều gì được chứng minh?
+### 13.1. What Is Proven?
 
-1. DriverManager nhận driver mock do demo đăng ký.
-2. `getDriver` chọn đúng driver cho URL demo.
-3. `getConnection` gọi mock driver và trả Connection.
-4. `getAutoCommit` được mock hỗ trợ.
-5. `createArrayOf` không được hỗ trợ và ném `SQLFeatureNotSupportedException`.
-6. try-with-resources gọi `Connection.close()` ngay cả khi có lỗi.
-7. `deregisterDriver` tránh giữ driver giả lập sau test.
+1. DriverManager accepts the mock driver registered by the demo.
+2. `getDriver` selects the right driver for the demo URL.
+3. `getConnection` invokes the mock driver and returns a Connection.
+4. `getAutoCommit` is supported by the mock.
+5. `createArrayOf` is unsupported and throws `SQLFeatureNotSupportedException`.
+6. try-with-resources calls `Connection.close()` even when an error occurs.
+7. `deregisterDriver` prevents retaining the mock driver after the test.
 
-Không kết nối DB thật; **không được suy** driver/vendor cụ thể nào ngoài môi trường demo thiếu `createArrayOf`.
+No real DB is connected; **do not infer** anything about real vendor drivers lacking `createArrayOf` outside the demo environment.
 
-### 13.2. Register/deregister liên quan memory leaks như thế nào?
+### 13.2. How Do Register/Deregister Relate to Memory Leaks?
 
-Trong app servers hoặc plugin environments, việc tự register driver với classloader sống lâu hơn module có thể giữ references không mong muốn. Driver lifecycle phải do container/framework/owner quản lý. Demo chủ động deregister trong finally.
+In app servers or plugin environments, manually registering a driver with a classloader longer-lived than the module can retain unwanted references. Driver lifecycle must be managed by the container/framework/owner. The demo explicitly deregisters in `finally`.
 
-## 14. Khi driver đã tìm thấy nhưng kết nối vẫn thất bại
+## 14. When the Driver Is Found Yet Connection Still Fails
 
-“Driver được tải” không đảm bảo database đang chạy hoặc thông tin kết nối đúng.
+"Driver loaded" does not guarantee the database is running or connection details are valid.
 
-| Tình huống | Phương án chẩn đoán |
+| Situation | Diagnostic Approach |
 | --- | --- |
-| Không có suitable driver | Kiểm dependency jar, URL prefix, service-provider/classloader |
-| Driver nhận URL nhưng network lỗi | Kiểm hostname/port/DNS/firewall/TLS |
-| Wrong credentials | Kiểm secret configuration/permissions |
-| Unsupported auth protocol | Cập nhật driver/server, kiểm security docs |
-| Server quá tải / connection limit | Pool sizing, server metrics, backpressure |
-| Schema/SQL không phù hợp | SQL dialect/permissions/schema migration |
-| Optional JDBC method unsupported | Capability, driver version, feature policy, fallback hợp lệ |
+| No suitable driver | Check dependency JAR, URL prefix, service-provider/classloader |
+| Driver accepts URL yet network fails | Check hostname/port/DNS/firewall/TLS |
+| Wrong credentials | Check secret configuration/permissions |
+| Unsupported auth protocol | Update driver/server, check security docs |
+| Server overloaded / connection limit | Pool sizing, server metrics, backpressure |
+| Schema/SQL mismatch | SQL dialect/permissions/schema migration |
+| Optional JDBC method unsupported | Capabilities, driver version, feature policy, valid fallback |
 
-Đừng để catch block `SQLException e` tự chuyển tất cả thành “feature unsupported” và chạy một đường fallback không an toàn.
+Do not let a `catch (SQLException e)` block turn all errors into "feature unsupported" and execute an unsafe fallback path.
 
-## 15. Chương trình G — ConnectFailureDemo.java
+## 15. Program G — ConnectFailureDemo.java
 
-Driver giả lập này **nhận URL đúng**, nhưng báo lỗi kết nối thay vì lỗi feature.
+This mock driver **accepts the URL**, yet reports a connection error instead of a feature error.
 
 ```java
 import java.sql.*;
@@ -670,25 +670,25 @@ public final class ConnectFailureDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ConnectFailureDemo.java
 java ConnectFailureDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 connectionFailure=true
 featureUnsupported=false
 ```
 
-Đây là mock cố tình ném lỗi kết nối `08001`. Không phải một lần thử kết nối network; không có server database thật. Nó minh họa lý do **hai nhóm lỗi cần hai runbook khác nhau**.
+This is a mock intentionally throwing connection error `08001`. It is not a real network connection attempt; there is no real database server. It illustrates why **the two error categories require two different runbooks**.
 
-## 16. DatabaseMetaData: capability của driver và DB
+## 16. DatabaseMetaData: Driver and DB Capabilities
 
-`Connection.getMetaData()` trả `DatabaseMetaData`, cho phép đọc thông tin về driver/DB và một số feature:
+`Connection.getMetaData()` returns `DatabaseMetaData`, allowing you to inspect driver/DB details and certain features:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -699,16 +699,16 @@ boolean batch = meta.supportsBatchUpdates();
 boolean generatedKeys = meta.supportsGetGeneratedKeys();
 ```
 
-Đây là **mảnh minh họa**: cần Connection đang mở và có thể ném SQLException.
+This is an **illustrative fragment**: it needs an open Connection and can throw SQLException.
 
-Một số useful methods:
+Some useful methods:
 
-| Metadata method | Ý nghĩa |
+| Metadata Method | Meaning |
 | --- | --- |
-| `getDriverName()` | Tên driver |
-| `getDriverVersion()` | Version driver |
+| `getDriverName()` | Driver name |
+| `getDriverVersion()` | Driver version |
 | `getDriverMajorVersion()` / `getDriverMinorVersion()` | Driver version components |
-| `getJDBCMajorVersion()` / `getJDBCMinorVersion()` | JDBC spec version driver báo |
+| `getJDBCMajorVersion()` / `getJDBCMinorVersion()` | JDBC spec version reported by driver |
 | `getDatabaseProductName()` | DBMS product |
 | `getDatabaseProductVersion()` | DBMS version |
 | `supportsBatchUpdates()` | Batch updates capability |
@@ -717,18 +717,18 @@ Một số useful methods:
 | `supportsResultSetType(int type)` | Result set type capability |
 | `supportsResultSetConcurrency(type, concurrency)` | Result-set concurrency mode capability |
 
-### 16.1. Metadata là tín hiệu, không phải toàn bộ hợp đồng
+### 16.1. Metadata Is a Signal, Not the Entire Contract
 
-- `supportsBatchUpdates() == true` không bảo đảm mọi statement/batch SQL hợp lệ trên mọi schema.
-- `getJDBCMajorVersion()==4` không bảo đảm **mọi** method/overload của JDBC 4.x được driver triển khai.
-- Một feature có thể phụ thuộc SQL dialect, server config, privileges hoặc data types.
-- Driver có bug hoặc reports không chính xác; hãy test trên DB mục tiêu.
-- Không có flag metadata tương ứng cho **mọi** overload JDBC.
-- Capability checks và actual operation có thể xảy ra trong những trạng thái khác nhau; vẫn phải bắt SQLException.
+- `supportsBatchUpdates() == true` does not guarantee every SQL statement/batch is valid on every schema.
+- `getJDBCMajorVersion()==4` does not guarantee **every** JDBC 4.x method/overload is implemented by the driver.
+- A feature can depend on SQL dialect, server config, privileges, or data types.
+- Drivers can have bugs or inaccurate reporting; test against the target DB.
+- There is no metadata flag for **every** JDBC overload.
+- Capability checks and actual operations may run under different states; still catch SQLException.
 
-## 17. Chương trình H — MetadataCapabilitiesDemo.java
+## 17. Program H — MetadataCapabilitiesDemo.java
 
-Mock metadata trả capability values cố định; **không phải nhận định một DB vendor thật**.
+Mock metadata returns fixed capability values; **not a statement about any real DB vendor**.
 
 ```java
 import java.sql.*;
@@ -770,14 +770,14 @@ public final class MetadataCapabilitiesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MetadataCapabilitiesDemo.java
 java MetadataCapabilitiesDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 driver=DemoDriver
@@ -787,47 +787,47 @@ generatedKeysSupported=false
 transactionsSupported=true
 ```
 
-Demo chỉ trả metadata từ Proxy. **Không** suy ra PostgreSQL/MySQL/Oracle/SQL Server có capability giống những giá trị này. Cần chạy integration tests với **driver jar và DBMS thật** mới đánh giá portability.
+The demo merely returns metadata from a Proxy. **Do not** infer that PostgreSQL/MySQL/Oracle/SQL Server share these capability values. You must run integration tests with a **real driver JAR and DBMS** to evaluate portability.
 
-## 18. Kế hoạch fallback: luôn xác định mục đích trước
+## 18. Fallback Planning: Always Determine Purpose First
 
-Khi gặp `SQLFeatureNotSupportedException`, câu hỏi quan trọng nhất:
+When encountering `SQLFeatureNotSupportedException`, the most important question is:
 
-**Tính năng đó có bắt buộc cho correctness/bảo mật không, hay chỉ là tối ưu hóa/biểu diễn khác?**
+**Is that feature mandatory for correctness/security, or merely an optimization/alternative representation?**
 
-### 18.1. Nếu feature chỉ là tối ưu hóa
+### 18.1. If the Feature Is Only an Optimization
 
-Ví dụ:
-- Batch updates chưa hỗ trợ, nhưng các thao tác `executeUpdate` đơn lẻ tương đương và transaction policy cho phép.
-- Một typed getter chưa hỗ trợ, nhưng getter loại DATE chuẩn trả được cùng giá trị theo schema.
-- Một tùy chọn hiệu năng/metadata không cần thiết có fallback documented.
+For example:
+- Batch updates are unsupported, yet equivalent individual `executeUpdate` operations are allowed by transaction policy.
+- A typed getter is unsupported, yet a standard DATE getter returns the exact same value per schema.
+- An unnecessary performance/metadata option has a documented fallback.
 
-Có thể làm fallback **khi chưa bắt đầu side effects**, hoặc với read-only operation an toàn và well-defined mapping.
+You can fall back **before side effects start**, or for safe read-only operations with well-defined mappings.
 
-### 18.2. Nếu feature cần cho correctness
+### 18.2. If the Feature Is Required for Correctness
 
-Ví dụ:
-- Ứng dụng cần chọn **tenant schema** để bảo đảm isolation.
-- Cần enforce transaction isolation/rollback behavior.
-- Cần network timeout bắt buộc để kiểm soát liveness.
-- Cần key retrieval có thể xác định đúng entity.
-- Cần generated keys cho foreign key setup trong cùng transaction.
+For example:
+- The application must select a **tenant schema** to enforce isolation.
+- Must enforce transaction isolation/rollback behavior.
+- Must enforce network timeouts for liveness.
+- Needs key retrieval to identify the created entity reliably.
+- Needs generated keys for foreign key setup inside the same transaction.
 
-Khi driver không hỗ trợ, **fail closed** hoặc thay driver/DB/config; **không silent ignore** và tiếp tục như thể operation đã thành công.
+When the driver lacks support, **fail closed** or change driver/DB/config; **never silently ignore** and continue as if the operation succeeded.
 
-### 18.3. Không fallback bằng cách lặp lại INSERT
+### 18.3. Never Fall Back by Repeating an INSERT
 
-Nếu câu lệnh `INSERT` có thể đã commit, rồi `getGeneratedKeys()` không được hỗ trợ, việc “fallback” bằng **INSERT lại** để lấy key có thể tạo duplicate. Không được làm.
+If an `INSERT` may already have committed and then `getGeneratedKeys()` is unsupported, "falling back" by **re-running INSERT** to fetch keys can create duplicates. Never do this.
 
-### 18.4. Fallback SQL dialect phải được kiểm chứng
+### 18.4. SQL Dialect Fallbacks Must Be Verified
 
-`INSERT ... RETURNING ...`, vendor-specific functions và generated-key retrieval khác nhau giữa DBMS. Nếu dùng một đường thay thế, chọn nó **trước khi ghi**, tham số hóa query và test với DB mục tiêu; không ghép SQL từ user input.
+`INSERT ... RETURNING ...`, vendor-specific functions, and generated-key retrieval vary across DBMSs. If using an alternative path, choose it **before writing**, parameterize queries, and test on the target DB; never build SQL from user input.
 
-## 19. Fallback an toàn cho đọc dữ liệu: getObject(type) → getDate
+## 19. Safe Fallback for Reading Data: getObject(type) → getDate
 
-Một số drivers/DBMS có thể chưa hỗ trợ một overload typed `ResultSet.getObject(column, LocalDate.class)`.
+Some drivers/DBMSs may not yet support a typed `ResultSet.getObject(column, LocalDate.class)` overload.
 
-Nếu column theo schema chắc chắn là **SQL DATE** và `ResultSet.getDate` được hỗ trợ, có thể fallback sang:
+If the schema guarantees the column is **SQL DATE** and `ResultSet.getDate` is supported, you can fall back to:
 
 ```java
 java.sql.Date sqlDate = resultSet.getDate("created_on");
@@ -835,9 +835,9 @@ LocalDate value =
     (sqlDate == null) ? null : sqlDate.toLocalDate();
 ```
 
-Đây là mảnh minh họa. `getDate` và `toLocalDate` phù hợp cho **SQL DATE**, không mặc định cho TIMESTAMP, TIMESTAMP WITH TIME ZONE hay mọi kiểu JDBC khác.
+This is an illustrative fragment. `getDate` and `toLocalDate` apply to **SQL DATE**, not by default to TIMESTAMP, TIMESTAMP WITH TIME ZONE, or arbitrary JDBC types.
 
-### 19.1. Chỉ catch subtype phù hợp
+### 19.1. Catch Only the Appropriate Subtype
 
 ```java
 try {
@@ -848,9 +848,9 @@ try {
 }
 ```
 
-Đây là **mảnh minh họa** (trong method trả LocalDate và có `throws SQLException`). **Không** catch mọi `SQLException` rồi fallback, bởi lỗi permissions, disconnect, invalid column, conversion hoặc SQL syntax có thể cần được report/handled khác.
+This is an **illustrative fragment** (inside a method returning LocalDate with `throws SQLException`). **Do not** catch all `SQLException`s and fall back, because permission errors, disconnects, invalid columns, conversion errors, or SQL syntax errors must be reported/handled differently.
 
-## 20. Chương trình I — DateGetterFallbackDemo.java
+## 20. Program I — DateGetterFallbackDemo.java
 
 ```java
 import java.sql.*;
@@ -893,27 +893,27 @@ public final class DateGetterFallbackDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DateGetterFallbackDemo.java
 java DateGetterFallbackDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 fallbackLocalDate=2026-11-04
 readOnlyFallbackNoDuplicateWrite=true
 ```
 
-**Lợi ích:** Đây là một read-only conversion từ SQL DATE nên không có INSERT/UPDATE/DELETE phải chạy lại. **Giới hạn:** Mock không kiểm được mọi driver/date/time-zone behavior. Khi dùng DB thật, xác minh schema, nulls, daylight/time zone policy và JDBC mapping.
+**Benefit:** This is a read-only conversion from SQL DATE so no INSERT/UPDATE/DELETE has to be rerun. **Limitation:** The mock cannot check every driver/date/time-zone behavior. When using a real DB, verify schema, nulls, daylight/time zone policies, and JDBC mapping.
 
-## 21. Batch updates: chọn capability trước khi gửi writes
+## 21. Batch Updates: Choose Capability Before Sending Writes
 
-`DatabaseMetaData.supportsBatchUpdates()` cho biết driver/DBMS báo có hỗ trợ batch update hay không. Khi false, application có thể chọn chạy **từng statement riêng** trong transaction thay vì gọi `addBatch/executeBatch`.
+`DatabaseMetaData.supportsBatchUpdates()` reports whether the driver/DBMS claims batch update support. When false, the application can choose to execute **individual statements** inside a transaction instead of calling `addBatch/executeBatch`.
 
-**Điểm an toàn:** Chọn đường xử lý **trước những writes đầu tiên**.
+**Safety point:** Choose the path **before the first writes**.
 
 ```text
              metadata.supportsBatchUpdates()
@@ -929,18 +929,18 @@ readOnlyFallbackNoDuplicateWrite=true
               commit only after success
 ```
 
-Nếu metadata true nhưng `addBatch`/`executeBatch` vẫn gặp unsupported/exception:
-- Không tự rerun toàn bộ batch.
-- Có thể một phần batch đã được thực thi (tùy driver/transaction).
-- Xem `BatchUpdateException.getUpdateCounts()` khi gặp batch failure.
-- Rollback nếu transaction hỗ trợ và operation được kiểm soát.
-- Retry chỉ sau khi biết transaction outcome và idempotency.
+If metadata is true yet `addBatch`/`executeBatch` still hits unsupported/exception:
+- Do not automatically rerun the entire batch.
+- Part of the batch may already have executed (depending on driver/transaction).
+- Inspect `BatchUpdateException.getUpdateCounts()` on batch failure.
+- Roll back if the transaction supports it and the operation is controlled.
+- Retry only after knowing transaction outcome and idempotency.
 
-Không dùng `supportsBatchUpdates()==false` để kết luận **DB không hỗ trợ mọi updates**, chỉ không thể sử dụng JDBC batch route ấy theo metadata.
+Do not use `supportsBatchUpdates()==false` to conclude **the DB cannot perform updates at all**, only that the JDBC batch route is unavailable per metadata.
 
-## 22. Chương trình J — BatchFeatureDecisionDemo.java
+## 22. Program J — BatchFeatureDecisionDemo.java
 
-Mock metadata báo không hỗ trợ batch, nên gọi `executeUpdate()` hai lần thay vì gọi `addBatch`. Test không truy cập DB, chỉ đếm số lời gọi.
+Mock metadata reports no batch support, so `executeUpdate()` is called twice instead of calling `addBatch`. The test accesses no DB and only counts calls.
 
 ```java
 import java.sql.*;
@@ -1006,14 +1006,14 @@ public final class BatchFeatureDecisionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BatchFeatureDecisionDemo.java
 java BatchFeatureDecisionDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 batchSupported=false
@@ -1022,30 +1022,30 @@ addBatchCalls=0
 eachWriteExecutedOnce=true
 ```
 
-### 22.1. Quan trọng trong DB thật
+### 22.1. Important in a Real DB
 
-Mock `PreparedStatement` không gửi SQL. Production nên:
-1. Lấy Connection hợp lệ.
-2. Kiểm `supportsBatchUpdates` (khi cần route này).
-3. Chuẩn bị `PreparedStatement` với SQL tham số hóa.
-4. Chọn batch hay single writes.
-5. Quản lý transaction/commit/rollback và exceptions.
-6. Đảm bảo không chạy lại operation đã commit mơ hồ.
+Mock `PreparedStatement` sends no SQL. Production should:
+1. Acquire a valid Connection.
+2. Check `supportsBatchUpdates` (when this route is needed).
+3. Prepare `PreparedStatement` with parameterized SQL.
+4. Choose batch or single writes.
+5. Manage transactions/commit/rollback and exceptions.
+6. Ensure operations with ambiguous commits are not rerun.
 
-Tuyệt đối không suy “hai method calls” trong mock đã chứng minh atomicity của một DB thật.
+Never assume "two method calls" in a mock proved atomicity on a real DB.
 
-## 23. Khi fallback phải fail closed: tenant isolation
+## 23. When Fallback Must Fail Closed: Tenant Isolation
 
-Giả sử ứng dụng dùng `Connection.setSchema("tenant_a")` để cô lập dữ liệu tenant. Nếu driver ném `SQLFeatureNotSupportedException`, việc bỏ qua và chạy SQL ở schema mặc định có thể gây **cross-tenant data access**.
+Suppose an application uses `Connection.setSchema("tenant_a")` to isolate tenant data. If the driver throws `SQLFeatureNotSupportedException`, ignoring it and running SQL in the default schema can cause **cross-tenant data access**.
 
-**Quy tắc:** Khi một feature là điều kiện bảo mật/correctness, không fallback bằng “ignore error”. Thay vào đó:
-- Chuyển sang đường truy vấn có schema-qualified SQL đã được review, hoặc
-- Dùng configuration/driver được hỗ trợ, hoặc
-- **Từ chối operation**.
+**Rule:** When a feature is a security/correctness requirement, never fall back by "ignoring the error". Instead:
+- Switch to a reviewed schema-qualified SQL path, or
+- Use a supported configuration/driver, or
+- **Reject the operation**.
 
-Không bắt `SQLException` chung rồi silently continue.
+Never catch generic `SQLException` and silently continue.
 
-## 24. Chương trình K — FailClosedSchemaDemo.java
+## 24. Program K — FailClosedSchemaDemo.java
 
 ```java
 import java.sql.*;
@@ -1094,14 +1094,14 @@ public final class FailClosedSchemaDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FailClosedSchemaDemo.java
 java FailClosedSchemaDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 tenantOperationRefused=true
@@ -1109,22 +1109,22 @@ originalCausePreserved=true
 unsafeIgnoreFeature=false
 ```
 
-**Ý nghĩa:** Thay vì truy cập tenant mặc định khi `setSchema` không hỗ trợ, code từ chối operation và giữ original cause. Đây là một ví dụ fail-closed đúng. Production phải review cả SQL qualification, permission model và connection-pool schema reset, không chỉ một method.
+**Meaning:** Rather than accessing the default tenant when `setSchema` is unsupported, the code refuses the operation and preserves the original cause. This is a proper fail-closed example. Production must review SQL qualification, permission models, and connection-pool schema resets, not just one method.
 
-## 25. Xử lý transaction khi feature không hỗ trợ
+## 25. Transaction Handling When a Feature Is Unsupported
 
-`Connection` thường bắt đầu ở auto-commit mode. Khi một transaction gồm nhiều operations, application có thể gọi `setAutoCommit(false)`, thực thi statements, `commit()` sau khi thành công hoặc `rollback()` nếu lỗi.
+`Connection` typically starts in auto-commit mode. When a transaction spans multiple operations, the application can call `setAutoCommit(false)`, execute statements, `commit()` on success, or `rollback()` on failure.
 
-Nếu một optional method ném `SQLFeatureNotSupportedException` trong transaction:
+If an optional method throws `SQLFeatureNotSupportedException` inside a transaction:
 
-1. Không bỏ qua lỗi rồi commit phần còn lại.
-2. Cố rollback khi connection/DB hỗ trợ và transaction còn hợp lệ.
-3. Giữ **original SQLException**; nếu rollback thất bại, gắn lỗi rollback bằng `addSuppressed`.
-4. Đóng Connection/Statements/ResultSets với try-with-resources.
-5. Nếu trạng thái commit không chắc chắn (network failure), cần reconciliation/idempotency trước retry.
-6. Driver/cơ sở dữ liệu không có transactions cần strategy khác; không gọi rollback là phép màu.
+1. Never ignore the error and commit the rest.
+2. Attempt rollback when the connection/DB supports it and the transaction is still valid.
+3. Preserve the **original SQLException**; if rollback fails, attach the rollback failure using `addSuppressed`.
+4. Close Connection/Statements/ResultSets with try-with-resources.
+5. If commit status is uncertain (network failure), reconcile/check idempotency before retrying.
+6. Drivers/databases without transactions need a different strategy; never treat rollback as magic.
 
-### 25.1. Template giao dịch (mảnh minh họa)
+### 25.1. Transaction Template (Illustrative Fragment)
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -1143,11 +1143,11 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Đây là **mảnh minh họa**, cần `DataSource dataSource` đã được cấu hình. Production còn phải xử lý exceptions không phải SQLException, chọn isolation level, deadline và restore connection state nếu có yêu cầu của pool. Một số DB/driver có transaction restrictions hoặc DDL implicit commits; test thật là bắt buộc.
+This is an **illustrative fragment** requiring a configured `DataSource dataSource`. Production must also handle non-SQLException exceptions, choose isolation levels, enforce deadlines, and restore connection state if required by the pool. Some DBs/drivers have transaction restrictions or implicit DDL commits; real testing is mandatory.
 
-## 26. Chương trình L — TransactionRollbackDemo.java
+## 26. Program L — TransactionRollbackDemo.java
 
-Mock Connection kiểm thứ tự: feature bị từ chối → gọi rollback đúng một lần → không commit → connection đóng.
+Mock Connection checks ordering: feature rejected → rollback called once → no commit → connection closed.
 
 ```java
 import java.sql.*;
@@ -1211,14 +1211,14 @@ public final class TransactionRollbackDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TransactionRollbackDemo.java
 java TransactionRollbackDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 unsupportedCaught=true
@@ -1227,11 +1227,11 @@ commitCalls=0
 connectionClosed=true
 ```
 
-**Giới hạn:** Proxy chỉ ghi nhận method calls; đây **không phải bằng chứng** rollback trên một DB thật là atomic hoặc không có implicit commits. Ở integration test phải có bảng dữ liệu, transaction boundaries và assertions xác minh không có partial writes.
+**Limitation:** Proxy only records method calls; this is **not proof** that rollback on a real DB is atomic or free of implicit commits. Integration tests must use real tables, transaction boundaries, and assertions verifying zero partial writes.
 
-## 27. Try-with-resources và JDBC AutoCloseable
+## 27. Try-with-resources and JDBC AutoCloseable
 
-`Connection`, `Statement`, `PreparedStatement`, `ResultSet` đều có lifecycle và hỗ trợ cleanup qua try-with-resources trên Java hiện hành. Đây là tính năng có từ Java 7 vẫn rất quan trọng.
+`Connection`, `Statement`, `PreparedStatement`, and `ResultSet` all have lifecycles and support cleanup via try-with-resources in current Java. This Java 7 feature remains vital.
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -1247,17 +1247,17 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Đây là mảnh minh họa: `dataSource`, `email` và schema `users` phải có trong ứng dụng thực. SQL dùng placeholder `?` và `setString` để tránh nối input vào query. Không dùng đoạn này trong demo không có database.
+This is an illustrative fragment: `dataSource`, `email`, and the `users` schema must exist in the real application. SQL uses `?` placeholders and `setString` to avoid concatenating input into the query. Do not use this snippet in a database-less demo.
 
-### 27.1. Catch bên ngoài try-with-resources
+### 27.1. Catching Outside try-with-resources
 
-Khi exception xảy ra trong body, try-with-resources sẽ đóng resources. Nếu close cũng lỗi, Java có thể gắn close failure trong `getSuppressed()`. Đừng đặt catch `SQLFeatureNotSupportedException` rồi quên cleanup.
+When an exception occurs in the body, try-with-resources closes the resources. If closing also fails, Java attaches close failures in `getSuppressed()`. Do not catch `SQLFeatureNotSupportedException` and forget cleanup.
 
-### 27.2. Connection pool và try-with-resources
+### 27.2. Connection Pools and try-with-resources
 
-Khi lấy Connection từ pooled DataSource, `close()` thường trả logical connection về pool. Vẫn bắt buộc close handle theo contract để tránh pool exhaustion; không tự cố đóng underlying physical connection.
+When acquiring a Connection from a pooled DataSource, `close()` normally returns the logical connection to the pool. Still close the handle per contract to prevent pool exhaustion; do not attempt to close the underlying physical connection yourself.
 
-## 28. Chương trình M — ConnectionCleanupDemo.java
+## 28. Program M — ConnectionCleanupDemo.java
 
 ```java
 import java.sql.*;
@@ -1297,64 +1297,64 @@ public final class ConnectionCleanupDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ConnectionCleanupDemo.java
 java ConnectionCleanupDemo
 ```
 
-**Stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 featureCaught=true
 connectionClosedByTryWithResources=true
 ```
 
-Một unsupported operation không làm bạn được phép bỏ cleanup. Demo xác nhận try-with-resources đóng Connection giả lập dù body ném `SQLFeatureNotSupportedException`.
+An unsupported operation never exempts you from cleanup. The demo confirms try-with-resources closes the mock Connection even when the body throws `SQLFeatureNotSupportedException`.
 
-## 29. Không có cùng cách fallback cho mọi optional feature
+## 29. Not Every Optional Feature Shares the Same Fallback
 
-Một vài trường hợp cần các chính sách khác nhau:
+Different cases call for different policies:
 
-| Tính năng | Fallback có thể xem xét | Rủi ro / điều kiện |
+| Feature | Fallback Worth Considering | Risks / Conditions |
 | --- | --- | --- |
-| `ResultSet.getObject(col,LocalDate.class)` | `getDate(col).toLocalDate()` | Chỉ với SQL DATE đúng mapping |
-| JDBC batch updates | Single prepared updates | Chọn trước write; transaction/partial updates |
-| `getGeneratedKeys` | Dialect-specific RETURNING/sequence strategy | Phải chọn trước INSERT; không duplicate |
-| `Connection.createArrayOf` | Vetted SQL/query strategy không cần array | Đảm bảo parameterization, giới hạn IN, types |
-| Scrollable ResultSet | Forward-only iteration | Không dùng code cần seek/backward |
+| `ResultSet.getObject(col, LocalDate.class)` | `getDate(col).toLocalDate()` | Only for SQL DATE with proper mapping |
+| JDBC batch updates | Single prepared updates | Choose before writing; transaction/partial updates |
+| `getGeneratedKeys` | Dialect-specific RETURNING/sequence strategy | Must choose before INSERT; no duplicates |
+| `Connection.createArrayOf` | Vetted SQL/query strategy without arrays | Ensure parameterization, IN limits, types |
+| Scrollable ResultSet | Forward-only iteration | Cannot use code requiring seeking/backward movement |
 | Updatable ResultSet | Separate parameterized UPDATE | Concurrency control, row identity, optimistic locking |
-| `Connection.setSchema` | Schema-qualified SQL hoặc fail | Không được bỏ qua tenant isolation |
-| `Connection.setNetworkTimeout` | Pool/driver-specific network-timeout config | Timeout là liveness/security requirement; kiểm policy |
-| `Statement.getGeneratedKeys` | Fail-fast nếu key bắt buộc | Không lặp INSERT sau hiệu ứng không rõ |
-| Unsupported transaction mode | Driver/DB upgrade, architecture change | Không bỏ qua atomicity yêu cầu |
-| Vendor extension | Standard JDBC alternative nếu đủ semantics | Không dựa vào class vendor đặc thù mọi DB |
+| `Connection.setSchema` | Schema-qualified SQL or fail | Never bypass tenant isolation |
+| `Connection.setNetworkTimeout` | Pool/driver-specific network-timeout config | Timeout is a liveness/security requirement; check policy |
+| `Statement.getGeneratedKeys` | Fail fast if key is mandatory | Never repeat INSERT after unclear effects |
+| Unsupported transaction mode | Driver/DB upgrade, architecture change | Never skip required atomicity |
+| Vendor extension | Standard JDBC alternative if semantics suffice | Avoid relying on vendor classes across all DBs |
 
-### 29.1. Fallback phải bảo toàn semantics
+### 29.1. Fallbacks Must Preserve Semantics
 
-Một phép chuyển từ typed getter sang getter cơ bản thường không có side effects. Một phép chuyển từ “INSERT with generated key” sang “INSERT không key rồi SELECT MAX(id)” **không an toàn dưới concurrency**; không dạy workaround như vậy.
+Switching from a typed getter to a basic getter typically has no side effects. Switching from "INSERT with generated key" to "INSERT without key then SELECT MAX(id)" **is unsafe under concurrency**; never teach such a workaround.
 
-### 29.2. Unsupported từ driver có thể là contract quan trọng
+### 29.2. Unsupported from Driver Can Be a Critical Contract
 
-Khi feature bắt buộc cho tính toàn vẹn, error nên dẫn tới **configuration failure**, chứ không phải “best effort continue”. Một số chức năng như auditing/tenant boundaries nên fail closed.
+When a feature is mandatory for integrity, the error should cause a **configuration failure**, not "best-effort continue". Capabilities like auditing or tenant boundaries should fail closed.
 
-## 30. Chẩn đoán driver/version theo một quy trình
+## 30. Diagnostic Workflow by Driver/Version
 
-Khi báo cáo `SQLFeatureNotSupportedException` ở production:
+When `SQLFeatureNotSupportedException` is reported in production:
 
-1. Ghi **operation** nào bị từ chối (method + overload/mode/argument class).
-2. Ghi exception type, SQLState (có thể null), vendor code và next/cause chains.
-3. Ghi driver name/version, JDBC spec version và DB product/version từ `DatabaseMetaData` khi có Connection.
-4. Xác nhận DB server version và driver jar/runtime classpath chính xác.
-5. Kiểm release notes và vendor support matrix cho feature.
-6. Chạy reproduction tối thiểu với **driver/DB thật** thay vì chỉ mock.
-7. Thử metadata supports flag tương ứng nếu có.
-8. Quyết định: nâng driver/server, thay API, dùng vetted fallback hay fail-fast.
-9. Viết integration test đối với driver/DB combinations được hỗ trợ.
-10. Deploy theo canary/observability, kiểm outcome của transactions.
+1. Record which **operation** was rejected (method + overload/mode/argument class).
+2. Record exception type, SQLState (may be null), vendor code, and next/cause chains.
+3. Record driver name/version, JDBC spec version, and DB product/version from `DatabaseMetaData` when a Connection is available.
+4. Confirm exact DB server version and driver JAR/runtime classpath.
+5. Check release notes and vendor support matrix for the feature.
+6. Run a minimal reproduction against the **real driver/DB** rather than mocks alone.
+7. Check the corresponding metadata `supports...` flag if one exists.
+8. Decide: upgrade driver/server, switch APIs, adopt a vetted fallback, or fail fast for the missing feature.
+9. Write integration tests covering supported driver/DB combinations.
+10. Deploy with canary/observability and verify transaction outcomes.
 
-### 30.1. Những trường thông tin hữu ích
+### 30.1. Useful Fields to Log
 
 ```text
 javaRuntime=17.x
@@ -1370,49 +1370,49 @@ vendorCode=<vendor specific>
 fallbackPolicy=READ_ONLY_ALLOWED | FAIL_CLOSED | CONFIG_UNSUPPORTED
 ```
 
-Đây là **mẫu log minh họa**, không phải output một chương trình. Không log credentials, tokens, raw sensitive SQL parameters hay schema secrets.
+This is an **illustrative log format**, not program output. Never log credentials, tokens, raw sensitive SQL parameters, or schema secrets.
 
-### 30.2. Driver/server compatibility là một ma trận
+### 30.2. Driver/Server Compatibility Is a Matrix
 
-Test combinations:
+Test combinations of:
 - Java runtime version.
 - Driver artifact/version.
 - DBMS name/version.
-- Operating system/container image nếu driver có dependencies đặc biệt.
+- Operating system/container image if the driver has native dependencies.
 - TLS/protocol/auth configuration.
 - JDBC feature + overload + mode.
 - Transaction isolation/auto-commit.
-- Connection pooling implementation nếu có.
+- Connection pooling implementation if used.
 
-Một test trên DB in-memory khác **không chứng minh** JDBC features chạy trên production DBMS.
+A test on a different in-memory DB **does not prove** JDBC features work on the production DBMS.
 
-## 31. Tính ổn định API và những giới hạn đặc biệt
+## 31. API Stability and Special Boundaries
 
-### 31.1. Interface method tồn tại không đảm bảo driver đã triển khai
+### 31.1. Interface Method Presence Does Not Guarantee Driver Implementation
 
-`Connection` trên Java 17 có methods như `createArrayOf`, `setSchema`, `setNetworkTimeout`. Một driver cũ hoặc không hoàn chỉnh có thể ném unsupported cho một số optional features.
+`Connection` on Java 17 defines methods like `createArrayOf`, `setSchema`, and `setNetworkTimeout`. An older or incomplete driver may throw unsupported for certain optional features.
 
-### 31.2. getJDBCMajorVersion không quyết định toàn bộ
+### 31.2. getJDBCMajorVersion Does Not Decide Everything
 
-Driver báo JDBC 4.3 không đảm bảo mọi optional method hỗ trợ. Metadata hỗ trợ được áp dụng cho driver **kết hợp với** database server thực tế.
+A driver reporting JDBC 4.3 does not guarantee every optional method is supported. Reported metadata support applies to the driver **paired with** the actual database server.
 
-### 31.3. getParentLogger cũng có thể không hỗ trợ
+### 31.3. getParentLogger Can Also Be Unsupported
 
-`Driver.getParentLogger()` có thể ném `SQLFeatureNotSupportedException` theo API. Đó là vấn đề hỗ trợ logging, **không đồng nghĩa** connection phải thất bại, và cũng không phải lý do fallback sang driver không đáng tin.
+`Driver.getParentLogger()` may throw `SQLFeatureNotSupportedException` per API. That is a logging support detail, **does not mean** connections must fail, and is not a reason to fall back to an untrusted driver.
 
-### 31.4. Multi-classloader, service providers
+### 31.4. Multi-Classloaders, Service Providers
 
-Driver discovery có thể phụ thuộc context classloader mà `DriverManager` khởi tạo. Trong fat jar, app server, plugin-based runtimes hoặc JPMS, cần kiểm service-provider resource/`provides java.sql.Driver` module declaration và driver visibility. Không xử lý bằng cách tự bật illegal reflective access vào JDK.
+Driver discovery can depend on the context classloader where `DriverManager` initializes. In fat JARs, app servers, plugin-based runtimes, or JPMS, verify service-provider resources / `provides java.sql.Driver` module declarations and driver visibility. Do not solve it by enabling illegal reflective access into the JDK.
 
-### 31.5. Wrapper và vendor-specific interfaces
+### 31.5. Wrappers and Vendor-Specific Interfaces
 
-`Connection.unwrap(Class<T>)`/`isWrapperFor(Class<?>)` cho phép truy cập API vendor trong trường hợp được hỗ trợ. Điều đó làm ứng dụng kém portable; cần feature flag/adapter, document dependency và fallback. `unwrap` không đảm bảo thành công hoặc đúng driver vendor.
+`Connection.unwrap(Class<T>)`/`isWrapperFor(Class<?>)` exposes vendor APIs when supported. That reduces portability; use feature flags/adapters, document dependencies, and provide fallbacks. `unwrap` does not guarantee success or a specific driver vendor.
 
-## 32. Kiến trúc adapter cho đa cơ sở dữ liệu
+## 32. Adapter Architecture for Multiple Databases
 
-Khi ứng dụng hỗ trợ nhiều driver, tránh dàn trải `catch(SQLFeatureNotSupportedException)` ở mọi DAO.
+When an application supports multiple drivers, avoid scattering `catch (SQLFeatureNotSupportedException)` across every DAO.
 
-Một hướng thiết kế:
+One design approach:
 
 ```text
 Business Service
@@ -1429,243 +1429,243 @@ Connection/DataSource
 JDBC Driver / DBMS
 ```
 
-Adapter có thể:
-- Đọc metadata tại startup.
-- Kiểm feature cần thiết trước khi mở lưu lượng.
-- Chọn SQL dialect/parameter binding policy.
-- Có một nơi tập trung handling SQLExceptions.
-- Định nghĩa rõ **features bắt buộc** và **optional enhancements**.
-- Test against actual DBMS và run integration test khi driver version thay đổi.
+An adapter can:
+- Read metadata at startup.
+- Verify required features before opening traffic.
+- Select SQL dialect/parameter binding policy.
+- Centralize SQLException handling.
+- Clearly distinguish **mandatory features** from **optional enhancements**.
+- Test against the actual DBMS and run integration tests whenever driver versions change.
 
-### 32.1. Không cache capability mù quáng cho mọi môi trường
+### 32.1. Do Not Blindly Cache Capabilities Across All Environments
 
-Một driver/version có thể kết nối nhiều database có capabilities khác nhau. Cache capability theo đúng datasource/configuration/DB; đừng dùng một static Boolean global cho mọi tenant/DB backend.
+One driver/version can connect to multiple databases with differing capabilities. Cache capabilities per datasource/configuration/DB; never use one global static boolean across all tenants/DB backends.
 
-### 32.2. Startup fail-fast khi feature thiết yếu không có
+### 32.2. Fail Fast at Startup When Essential Features Are Missing
 
-Nếu tenancy hoặc transaction correctness đòi capability nhất định, một health/startup check nên phát hiện sớm và đưa ra lỗi cấu hình có thể hành động. Tắt feature quan trọng để “cho app lên” có thể tạo data corruption/security risk.
+If tenancy or transaction correctness demands a specific capability, a startup/health check should detect its absence early and surface an actionable configuration error. Disabling critical features just to "make the app boot" risks data corruption/security breaches.
 
-## 33. Unit tests với mock và integration tests với driver thật
+## 33. Unit Tests with Mocks vs Integration Tests with Real Drivers
 
-Mock driver/Proxy giúp test:
-- Đúng class exception được catch.
-- Không catch quá rộng.
-- Rollback path được gọi khi unsupported.
-- Connection luôn close.
-- Metadata điều khiển route lựa chọn.
-- Không chạy lại side-effecting writes trong fallback.
-- Logging chain/cause/suppressed.
+Mock drivers/Proxies help test:
+- Catching the exact exception class.
+- Not catching overly broadly.
+- Calling the rollback path when unsupported.
+- Always closing the Connection.
+- Metadata driving branch selection.
+- Not rerunning side-effecting writes in fallbacks.
+- Logging chains/causes/suppressed errors.
 
-Nhưng **mock không thể chứng minh**:
-- Driver thật có hỗ trợ phương thức hay không.
+However, **mocks cannot prove**:
+- Whether the real driver supports the method.
 - DB transactional atomicity.
-- SQL dialect tương thích.
+- SQL dialect compatibility.
 - Network/TLS/auth behavior.
-- Generated keys/arrays đúng type.
+- Correct types for generated keys/arrays.
 - Pooling/schema reset behavior.
-- Real JDBC metadata trung thực.
+- Truthfulness of real JDBC metadata.
 - Durability/serialization/isolation.
 
-### 33.1. Phân loại tests thực tế
+### 33.1. Practical Test Classification
 
-| Test | Mục đích |
+| Test | Purpose |
 | --- | --- |
-| Compile Java 17 API | Code dùng các methods có mặt trên Java 17 |
-| Unit mock Driver | Kiểm xử lý exception/capability/cleanup |
-| Integration test DB mục tiêu | Xác nhận driver, SQL, transaction và type mappings thật |
-| Migration test | Kiểm thay đổi khi nâng driver/server |
-| Failure injection | Timeout, network reset, permissions, unsupported mode |
-| Security test | Tenant isolation fail-closed, no credentials/log leaks |
-| Production canary | Phát hiện regression/metadata differences sớm |
+| Compile Java 17 API | Code uses methods present on Java 17 |
+| Unit mock Driver | Verifies exception/capability/cleanup handling |
+| Target DB integration test | Confirms real driver, SQL, transactions, and type mappings |
+| Migration test | Checks changes when upgrading driver/server |
+| Failure injection | Timeouts, network resets, permissions, unsupported modes |
+| Security test | Fail-closed tenant isolation, zero credential/log leaks |
+| Production canary | Catches regressions/metadata differences early |
 
-Không dùng H2 hoặc DB in-memory như phép kiểm duy nhất cho một DBMS khác nếu feature phụ thuộc dialect/provider.
+Never rely on H2 or an in-memory DB as the sole check for another DBMS when features depend on dialect/provider.
 
-## 34. Runbook khi nhận lỗi unsupported từ production
+## 34. Production Runbook When Receiving Unsupported Errors
 
-**Bước 1 — Phân loại:** Dùng class, SQLState group 0A, vendor docs. Nếu lỗi `SQLException` chung, kiểm cause/next chain. Nếu lỗi credential/network, đi runbook kết nối thay vì optional feature.
+**Step 1 — Classify:** Use exception class, SQLState class 0A, and vendor docs. If it is a generic `SQLException`, inspect cause/next chains. If credential/network failure, follow the connectivity runbook instead of optional-feature handling.
 
-**Bước 2 — Đánh giá impact:** Operation chỉ đọc/optional hay chứa DML, transaction, tenant isolation, auditing?
+**Step 2 — Assess impact:** Is the operation read-only/optional, or does it involve DML, transactions, tenant isolation, or auditing?
 
-**Bước 3 — Chặn rủi ro:** Nếu tính năng bắt buộc và fallback không chứng minh tương đương, fail closed; không tiếp tục ghi dữ liệu.
+**Step 3 — Contain risk:** If mandatory and the fallback is not proven equivalent, fail closed; do not keep writing data.
 
-**Bước 4 — Chẩn đoán:** Xác minh driver jar đã đóng gói, version, URL, metadata, server version, service-provider/classloader.
+**Step 4 — Diagnose:** Verify packaged driver JAR, version, URL, metadata, server version, and service-provider/classloader.
 
-**Bước 5 — Chọn giải pháp:** Driver/server upgrade, supported SQL strategy, alternate JDBC method hoặc fail-fast cho feature không có.
+**Step 5 — Choose resolution:** Upgrade driver/server, adopt a supported SQL strategy, use an alternate JDBC method, or fail fast for the missing feature.
 
-**Bước 6 — Kiểm thử:** Unit mock + integration DB/driver thật, transaction rollback/retry và concurrency.
+**Step 6 — Verify:** Unit mocks + real DB/driver integration tests, transaction rollback/retry, and concurrency.
 
-**Bước 7 — Deploy:** Có metrics theo exception class/sqlState/driver version, redaction secrets, canary.
+**Step 7 — Deploy:** Monitor metrics by exception class/sqlState/driver version, redact secrets, and roll out via canary.
 
-## 35. Những lỗi thường gặp
+## 35. Common Mistakes
 
-1. Nghĩ `SQLFeatureNotSupportedException` có nghĩa Java không hỗ trợ JDBC.
-2. Cho rằng method có trong Java 17 ⇒ mọi driver phải hỗ trợ.
-3. Coi lỗi “No suitable driver” là SQLFeatureNotSupportedException.
-4. Coi “server refused connection” là tính năng SQL tùy chọn chưa hỗ trợ.
-5. Catch mọi SQLException rồi giả định tất cả do unsupported.
-6. Retry liên tục một SQLFeatureNotSupportedException.
-7. Chờ vài giây để feature không tồn tại “tự hồi phục”.
-8. Nhận diện mã SQLState bằng `e.getSQLState().equals("0A000")` mà không kiểm null.
-9. Cho rằng exception class luôn tự gắn SQLState `0A000`.
-10. Chỉ log message, bỏ SQLState/errorCode/next exceptions.
-11. Bỏ suppressed rollback/close exceptions.
-12. Tự nối SQL với user input khi fallback khỏi một API không hỗ trợ.
-13. Retry INSERT sau `getGeneratedKeys()` thất bại, gây duplicate.
-14. Dùng `SELECT MAX(id)` để lấy khóa vừa insert dưới concurrency.
-15. Bỏ qua `Connection.setSchema` unsupported rồi truy cập schema mặc định.
-16. Bỏ qua `setNetworkTimeout` dù timeout là yêu cầu vận hành.
-17. Coi metadata supports flag true là bảo đảm mọi overload/mode đều được hỗ trợ.
-18. Coi JDBC version 4.x là bảo đảm không có optional unsupported methods.
-19. Không kiểm transaction outcomes khi fallback batch/single.
-20. Xử lý `BatchUpdateException` mà bỏ qua partial update counts.
-21. Không rollback khi transaction operation thất bại.
-22. Tự retry DML khi không biết transaction đã commit chưa.
-23. Không đóng Connection/PreparedStatement/ResultSet.
-24. Coi `close()` trên pooled Connection là đóng socket vật lý luôn.
-25. Hardcode credentials trong Java source.
-26. In connection URL có password vào logs.
-27. Dùng driver jar chỉ có trên compile/test classpath, không có runtime.
-28. Shade jar làm mất service-provider registration.
-29. Dùng `Class.forName` như bắt buộc cho mọi JDBC 4.x driver.
-30. Dựa vào tên driver cố định trong vendor-neutral code.
-31. Không kiểm DB server version/dialect.
-32. Thử DB in-memory rồi suy production DBMS cũng hỗ trợ feature tương tự.
-33. Cache capability theo một static flag dùng chung cho mọi DB backend.
-34. Coi SQLState message ở mock là mã bắt buộc của một driver vendor.
-35. Tự viết production JDBC driver bằng Proxy.
-36. Tự dùng reflection vào driver internals để bật tính năng unsupported.
-37. Không kiểm generated keys đã được retrieve/associated đúng row.
-38. Coi lỗi timeout chắc chắn transaction chưa được thực thi.
-39. Tự đổi driver jar trong prod mà không integration test.
-40. Silent fallback đổi nghĩa SQL/transaction/bảo mật.
+1. Thinking `SQLFeatureNotSupportedException` means Java does not support JDBC.
+2. Assuming a method existing in Java 17 ⇒ every driver must support it.
+3. Treating "No suitable driver" as `SQLFeatureNotSupportedException`.
+4. Treating "server refused connection" as an unsupported optional SQL feature.
+5. Catching all `SQLException`s and assuming all are unsupported-feature errors.
+6. Retrying an `SQLFeatureNotSupportedException` repeatedly.
+7. Waiting a few seconds expecting a missing feature to "self-recover".
+8. Checking SQLState via `e.getSQLState().equals("0A000")` without a null check.
+9. Assuming the exception class always populates SQLState `0A000` automatically.
+10. Logging only message while dropping SQLState/errorCode/next exceptions.
+11. Dropping suppressed rollback/close exceptions.
+12. Concatenating SQL with user input when falling back from an unsupported API.
+13. Retrying INSERT after `getGeneratedKeys()` fails, causing duplicates.
+14. Using `SELECT MAX(id)` to get newly inserted keys under concurrency.
+15. Ignoring unsupported `Connection.setSchema` and querying the default schema instead.
+16. Ignoring `setNetworkTimeout` even though timeout is an operational requirement.
+17. Treating a true metadata `supports` flag as guaranteeing every overload/mode.
+18. Treating JDBC version 4.x as guaranteeing zero unsupported optional methods.
+19. Failing to check transaction outcomes when falling back between batch and single writes.
+20. Handling `BatchUpdateException` while ignoring partial update counts.
+21. Failing to roll back when a transaction operation fails.
+22. Retrying DML automatically without knowing whether the transaction committed.
+23. Failing to close Connection/PreparedStatement/ResultSet.
+24. Assuming `close()` on a pooled Connection always closes the physical socket.
+25. Hardcoding credentials in Java source code.
+26. Printing connection URLs containing passwords into logs.
+27. Placing the driver JAR only on compile/test classpath and omitting it at runtime.
+28. Shading a JAR in a way that strips service-provider registrations.
+29. Using `Class.forName` as mandatory boilerplate for all JDBC 4.x drivers.
+30. Relying on hardcoded driver names in vendor-neutral code.
+31. Ignoring DB server version/dialect.
+32. Testing on an in-memory DB and extrapolating that production DBMS supports the same features.
+33. Caching capabilities in a single static flag shared across all DB backends.
+34. Treating SQLState strings in a mock as mandatory vendor codes.
+35. Writing a custom production JDBC driver with Proxy.
+36. Using reflection into driver internals to enable unsupported features.
+37. Failing to verify generated keys were retrieved/associated with the right row.
+38. Assuming a timeout error guarantees the transaction never executed.
+39. Swapping driver JARs in production without integration testing.
+40. Silent fallbacks that alter SQL, transaction, or security semantics.
 
-## 36. Câu hỏi và đáp án
+## 36. Questions and Answers
 
-**1.** `SQLFeatureNotSupportedException` kế thừa từ đâu? **`SQLNonTransientException` → `SQLException`**.
+**1.** What does `SQLFeatureNotSupportedException` inherit from? **`SQLNonTransientException` → `SQLException`**.
 
-**2.** SQLState class “0A” biểu thị gì? **Optional feature not supported**.
+**2.** What does SQLState class "0A" indicate? **Optional feature not supported**.
 
-**3.** Constructor chỉ có reason có tự đặt SQLState 0A000 không? **Không, SQLState có thể null**.
+**3.** Does the reason-only constructor automatically set SQLState 0A000? **No, SQLState may be null**.
 
-**4.** `SQLFeatureNotSupportedException` có luôn retry được nếu chờ lâu? **Không**.
+**4.** Can `SQLFeatureNotSupportedException` succeed if retried after waiting? **No**.
 
-**5.** “No suitable driver” chứng minh method JDBC chưa hỗ trợ? **Không**, đó là vấn đề driver availability/URL.
+**5.** Does "No suitable driver" prove a JDBC method is unsupported? **No**, that is a driver availability/URL issue.
 
-**6.** Driver jar có nhất thiết được JDK cung cấp cho mọi DB? **Không**, phải mang driver tương thích.
+**6.** Does the JDK bundle driver JARs for all DBs? **No**, you must supply compatible drivers.
 
-**7.** Modern JDBC 4.x driver có thường auto-discovered không? **Có qua service-provider khi dependency/classloader đúng**.
+**7.** Are modern JDBC 4.x drivers usually auto-discovered? **Yes, via service-provider when dependencies/classloaders are configured properly**.
 
-**8.** Có nên bắt buộc `Class.forName` cho mọi driver? **Không**.
+**8.** Should `Class.forName` be required for every driver? **No**.
 
-**9.** DataSource hay DriverManager thường ưu tiên cho production? **`DataSource`**.
+**9.** Is DataSource or DriverManager generally preferred in production? **`DataSource`**.
 
-**10.** `DatabaseMetaData` mô tả capability của ai? **Driver và DBMS cùng nhau**.
+**10.** Whose capabilities does `DatabaseMetaData` describe? **Driver and DBMS together**.
 
-**11.** `supportsBatchUpdates()==false` có nghĩa DB không làm được UPDATE? **Không**, chỉ không có JDBC batch capability theo metadata.
+**11.** Does `supportsBatchUpdates()==false` mean the DB cannot execute UPDATEs? **No**, only that JDBC batching is unavailable per metadata.
 
-**12.** `supportsBatchUpdates()==true` bảo đảm mọi batch SQL thành công? **Không**.
+**12.** Does `supportsBatchUpdates()==true` guarantee every batch SQL succeeds? **No**.
 
-**13.** Cần gì khi fallback từ batch sang single updates? **Chọn trước side effects; transaction và outcome checks**.
+**13.** What is needed when falling back from batch to single updates? **Choose before side effects; transaction and outcome checks**.
 
-**14.** `getGeneratedKeys` không hỗ trợ sau INSERT, có nên INSERT lại? **Không**.
+**14.** If `getGeneratedKeys` is unsupported after INSERT, should you INSERT again? **No**.
 
-**15.** SQL DATE typed getObject không hỗ trợ, có thể fallback? **Có nếu column là SQL DATE và `getDate.toLocalDate` giữ đúng semantics**.
+**15.** If typed `getObject(column, LocalDate.class)` on SQL DATE is unsupported, can you fall back? **Yes, if the column is SQL DATE and `getDate.toLocalDate` preserves semantics**.
 
-**16.** Có thể catch mọi SQLException rồi gọi getDate fallback không? **Không**, che lỗi khác.
+**16.** Can you catch any SQLException and call the `getDate` fallback? **No**, that masks other errors.
 
-**17.** `Connection.setSchema` không hỗ trợ với tenant isolation thì sao? **Fail closed hoặc dùng chiến lược tương đương đã review**.
+**17.** What if `Connection.setSchema` is unsupported for tenant isolation? **Fail closed or use a reviewed equivalent strategy**.
 
-**18.** Dùng try-with-resources có cần đóng Connection thủ công ở cuối body không? **Không, cơ chế close tự động ở scope exit**.
+**18.** When using try-with-resources, must you close the Connection manually at the end of the body? **No, closing is automatic on scope exit**.
 
-**19.** `Connection.close` pooled connection có thể trả handle về pool không? **Có**.
+**19.** Does `Connection.close` on a pooled connection return the handle to the pool? **Yes**.
 
-**20.** SQLTransientException luôn an toàn retry INSERT? **Không**, còn transaction/idempotency/outcome**.
+**20.** Is `SQLTransientException` always safe for retrying an INSERT? **No**, transaction/idempotency/outcome still apply.
 
-**21.** `SQLException.getNextException` dùng để làm gì? **Đọc chain errors bổ sung**.
+**21.** What is `SQLException.getNextException` used for? **Reading additional chained SQL errors**.
 
-**22.** `Throwable.getSuppressed` thường thấy khi nào? **Close/rollback cleanup trong khi có exception chính**.
+**22.** When is `Throwable.getSuppressed` commonly seen? **Close/rollback cleanup failures occurring alongside a primary exception**.
 
-**23.** Có thể có SQLState null không? **Có**.
+**23.** Can SQLState be null? **Yes**.
 
-**24.** Có nên log password từ JDBC URL? **Không**.
+**24.** Should passwords from JDBC URLs be logged? **No**.
 
-**25.** Driver version và DBMS version có ảnh hưởng feature support không? **Có**.
+**25.** Do driver version and DBMS version affect feature support? **Yes**.
 
-**26.** Unit test mock driver đủ chứng minh DB thật transaction atomic? **Không**.
+**26.** Does a unit test with a mock driver suffice to prove real DB transaction atomicity? **No**.
 
-**27.** Connection/network failure có thể thuộc SQLNonTransientConnectionException? **Có**.
+**27.** Can a connection/network failure be an `SQLNonTransientConnectionException`? **Yes**.
 
-**28.** Lỗi syntax SQL nên làm gì? **Sửa câu SQL/dialect, không coi là optional feature failure**.
+**28.** How should an SQL syntax error be handled? **Fix the SQL/dialect; do not treat it as an optional feature failure**.
 
-**29.** `getParentLogger` của Driver có thể ném SQLFeatureNotSupportedException? **Có theo contract**.
+**29.** Can `Driver.getParentLogger` throw `SQLFeatureNotSupportedException`? **Yes, per contract**.
 
-**30.** `isWrapperFor`/`unwrap` có tạo portability bảo đảm không? **Không**, vendor-specific features cần adapter**.
+**30.** Do `isWrapperFor`/`unwrap` guarantee portability? **No**, vendor-specific features require adapters.
 
-**31.** Vì sao schema isolation phải fail-closed? **Tránh truy cập nhầm tenant/database schema**.
+**31.** Why must schema isolation fail closed? **To prevent accessing the wrong tenant/database schema**.
 
-**32.** `DriverManager.registerDriver` và `deregisterDriver` dùng khi nào? **Quản lý explicit driver registration; test mock hoặc owner-managed lifecycle**.
+**32.** When are `DriverManager.registerDriver` and `deregisterDriver` used? **Explicit driver registration management; mock tests or owner-managed lifecycles**.
 
-**33.** Driver.connect nên làm gì với URL không nhận ra? **Trả null**.
+**33.** What should `Driver.connect` do for an unrecognized URL? **Return null**.
 
-**34.** DriverManager không phù hợp hơn DataSource ở đâu? **Pooling/config/injection và quản lý kết nối production**.
+**34.** Where does `DriverManager` fall short compared to `DataSource`? **Pooling/configuration/injection and production connection management**.
 
-**35.** Có thể xác định feature support chỉ bằng JDBC major version? **Không**.
+**35.** Can feature support be determined solely from the JDBC major version? **No**.
 
-**36.** `getObject(column,LocalDate.class)` thuộc Java 17 có thể vẫn unsupported? **Có, do driver/type mapping**.
+**36.** Can `getObject(column, LocalDate.class)` still be unsupported in Java 17? **Yes, depending on driver/type mapping**.
 
-**37.** SQLFeatureNotSupportedException có hỗ trợ getErrorCode? **Có, kế thừa SQLException**.
+**37.** Does `SQLFeatureNotSupportedException` support `getErrorCode`? **Yes, inherited from `SQLException`**.
 
-**38.** DML thất bại sau network timeout có chắc chưa commit? **Không**.
+**38.** If DML fails after a network timeout, is it guaranteed not to have committed? **No**.
 
-**39.** Cần test gì trước khi đổi JDBC driver? **Compatibility/integration feature/dialect/transaction tests**.
+**39.** What must be tested before switching JDBC drivers? **Compatibility/integration feature, dialect, and transaction tests**.
 
-**40.** Nếu fallback không giữ được semantics, nên làm gì? **Fail-fast/fail-closed và yêu cầu driver/DB phù hợp**.
+**40.** If a fallback cannot preserve semantics, what should happen? **Fail fast/fail closed and require a suitable driver/DB**.
 
-## 37. Checklist trước khi đưa JDBC feature vào production
+## 37. Pre-Production Checklist for JDBC Features
 
-- [ ] Xác định đúng driver artifact, runtime classpath/module path, URL và server version.
-- [ ] Dùng `DataSource`/pooling phù hợp khi ứng dụng có traffic thực.
-- [ ] Không dựa vào bắt buộc `Class.forName` cho JDBC 4.x driver hợp chuẩn.
-- [ ] Đọc driver và DB metadata khi cần chẩn đoán/capability.
-- [ ] Phân loại `SQLFeatureNotSupportedException` riêng với connection/syntax/timeout/constraint errors.
-- [ ] Xử lý `getSQLState()==null` an toàn.
-- [ ] Ghi vendor code và SQLState khi có.
-- [ ] Không dùng error message làm duy nhất cơ chế phân loại.
-- [ ] Không retry mù quáng unsupported feature.
-- [ ] Kiểm meta supports flag phù hợp; không giả định một flag cho mọi method.
-- [ ] Phân biệt optional optimization và required correctness/security feature.
-- [ ] Fallback read-only giữ đúng SQL type và null semantics.
-- [ ] Fallback writes chỉ sau khi chứng minh idempotency/transaction correctness.
-- [ ] Không INSERT lại để lấy generated key.
-- [ ] Không dùng SELECT MAX(id) thay generated-key retrieval.
-- [ ] Khi cần transaction, rollback trên failure và giữ cause.
-- [ ] Nếu rollback/close thất bại, giữ suppressed exceptions.
-- [ ] Đóng Connection/Statement/ResultSet với try-with-resources.
-- [ ] Không log credentials/raw SQL chứa PII/tokens.
-- [ ] Pool connection state được reset theo policy sau transaction/schema changes.
-- [ ] Tích hợp driver/DBMS thật trong CI cho các supported combinations.
-- [ ] Có migration tests khi nâng driver hoặc server.
-- [ ] Không dùng mock test để chứng minh tính năng DB thật.
-- [ ] SQL dialect fallback được validate và parameterized.
-- [ ] Fail-closed khi tenant isolation/security capability không có.
-- [ ] Monitor exception class, SQLState, driver and DB version.
-- [ ] Không ghi vào schema sai hoặc bỏ qua lỗi rồi commit.
+- [ ] Identify exact driver artifact, runtime classpath/module path, URL, and server version.
+- [ ] Use `DataSource`/pooling properly for real application traffic.
+- [ ] Do not rely on mandatory `Class.forName` for compliant JDBC 4.x drivers.
+- [ ] Read driver and DB metadata when needed for diagnostics/capabilities.
+- [ ] Classify `SQLFeatureNotSupportedException` separately from connection/syntax/timeout/constraint errors.
+- [ ] Handle `getSQLState()==null` safely.
+- [ ] Record vendor code and SQLState when available.
+- [ ] Never use error messages as the sole classification mechanism.
+- [ ] Never blindly retry unsupported features.
+- [ ] Check appropriate metadata `supports` flags; never assume one flag covers every method.
+- [ ] Distinguish optional optimizations from required correctness/security features.
+- [ ] Ensure read-only fallbacks preserve SQL types and null semantics.
+- [ ] Allow write fallbacks only after proving idempotency/transaction correctness.
+- [ ] Never re-INSERT to retrieve generated keys.
+- [ ] Never use `SELECT MAX(id)` instead of generated-key retrieval.
+- [ ] When transactions are needed, roll back on failure and preserve the cause.
+- [ ] If rollback/close fails, preserve suppressed exceptions.
+- [ ] Close Connection/Statement/ResultSet with try-with-resources.
+- [ ] Never log credentials/raw SQL containing PII/tokens.
+- [ ] Reset pooled connection state per policy after transactions/schema changes.
+- [ ] Include real driver/DBMS tests in CI for supported combinations.
+- [ ] Include migration tests when upgrading drivers or servers.
+- [ ] Never use mock tests to prove real DB feature support.
+- [ ] Validate and parameterize SQL dialect fallbacks.
+- [ ] Fail closed when tenant isolation/security capabilities are missing.
+- [ ] Monitor exception class, SQLState, driver, and DB version.
+- [ ] Never write to the wrong schema or ignore errors and commit.
 
-## 38. Tài liệu chính thức Java SE 17 và JDBC
+## 38. Official Java SE 17 and JDBC Documentation
 
-- [`SQLFeatureNotSupportedException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): class, optional features, SQLState group 0A, constructors.
+- [`SQLFeatureNotSupportedException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): class, optional features, SQLState class 0A, constructors.
 - [`SQLException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, next exceptions.
-- [`SQLNonTransientException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLNonTransientException.html): lý do retry cùng operation không thành công nếu chưa sửa nguyên nhân.
-- [`SQLTransientException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTransientException.html): lỗi có thể thành công khi retry trong điều kiện phù hợp.
+- [`SQLNonTransientException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLNonTransientException.html): why retrying the same operation fails without fixing the cause.
+- [`SQLTransientException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTransientException.html): errors that may succeed on retry under suitable conditions.
 - [`DriverManager` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DriverManager.html): JDBC drivers, service-provider discovery, getConnection, getDrivers, register/deregister.
 - [`Driver` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Driver.html): acceptsURL, connect, getParentLogger.
 - [`Connection` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): createArrayOf, setSchema, transactions, cleanup.
 - [`DatabaseMetaData` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html): driver/DB capabilities.
 - [`ResultSet` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): getObject(type), getDate, type mapping.
-- [`Statement` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): generated keys, batch, result-set modes.
-- [`PreparedStatement` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameterized SQL, batch, typed setters.
+- [`Statement` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): generated keys, batching, result-set modes.
+- [`PreparedStatement` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameterized SQL, batching, typed setters.
 - [`BatchUpdateException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/BatchUpdateException.html): partial batch outcomes.
 - [`DataSource` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): preferred production connection source.
 - [`SQLTimeoutException` — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTimeoutException.html): timeout semantics.
 
-**Kết luận:** `SQLFeatureNotSupportedException` thông báo JDBC driver/DB không hỗ trợ **một optional feature, overload hoặc mode**, không phải mọi loại SQL error. Trước khi xử lý, phân biệt lỗi driver discovery, lỗi kết nối và lỗi DB. Đọc metadata, driver version, SQLState, vendor code và exception chains, nhưng đừng giả định metadata bao trùm mọi trường hợp. Chỉ fallback khi giữ được semantics; với operations có side effects, tránh duplicate writes bằng transaction/outcome checks; với yêu cầu bảo mật/correctness như tenant schema isolation, **fail closed**. Dùng DataSource/try-with-resources và integration tests với driver + DB thật để xác minh — mock driver chỉ giúp kiểm Java control flow và cleanup.
+**Conclusion:** `SQLFeatureNotSupportedException` signals that the JDBC driver/DB does not support **an optional feature, overload, or mode**, not every type of SQL error. Before handling it, distinguish driver discovery errors, connection errors, and DB errors. Inspect metadata, driver version, SQLState, vendor code, and exception chains without assuming metadata covers everything. Fall back only when semantics are preserved; for side-effecting operations, prevent duplicate writes with transaction/outcome checks; for security/correctness requirements like tenant schema isolation, **fail closed**. Use DataSource/try-with-resources and integration tests against real drivers + DBs to verify — mock drivers only test Java control flow and cleanup.

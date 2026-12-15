@@ -1,23 +1,23 @@
-# Đo bộ nhớ, thời gian làm nóng, thông lượng và độ trễ trong JVM
+# Measuring Memory, Warmup, Throughput, and Latency in the JVM
 
-Đánh giá hiệu năng JVM cần đo nhiều khía cạnh cùng lúc. **Bộ nhớ** cho biết heap đang sử dụng bao nhiêu và ứng dụng cấp phát nhanh thế nào; **warmup** cho phép JVM tải lớp, profiling và biên dịch mã nóng; **throughput** đo số thao tác hoàn thành trong một đơn vị thời gian; **latency** đo thời gian một thao tác hoặc request phải chờ.
+Evaluating JVM performance requires measuring multiple dimensions simultaneously. **Memory** shows how much heap is used and how fast the application allocates; **warmup** lets the JVM load classes, profile, and compile hot code; **throughput** measures completed operations per unit of time; **latency** measures how long an operation or request must wait.
 
-Không thể dùng một con số để đại diện cho tất cả. Heap snapshot thấp không chứng minh allocation rate thấp; throughput cao không bảo đảm p99 latency tốt; số đo trước khi JIT ổn định cũng có thể không đại diện cho hiệu năng sau warmup. Bài này dùng API JDK hiện hành, JMH cho microbenchmark và JFR cho profiling.
+No single number can represent all of these. Low heap snapshots do not prove a low allocation rate; high throughput does not guarantee good p99 latency; measurements taken before JIT stabilizes may not represent post-warmup performance. This article uses current JDK APIs, JMH for microbenchmarking, and JFR for profiling.
 
-## 1. Bốn nhóm số đo cần phân biệt
+## 1. Four groups of metrics to distinguish
 
-| Chỉ số | Câu hỏi cần trả lời | Đơn vị thường dùng |
+| Metric | Question to answer | Common units |
 | --- | --- | --- |
-| Heap usage | JVM đang giữ bao nhiêu bộ nhớ heap tại thời điểm lấy mẫu? | bytes, MiB |
-| Allocation rate | Ứng dụng tạo object/array mới nhanh đến mức nào? | bytes/s, objects/s |
-| Throughput | Hệ thống hoàn thành bao nhiêu thao tác trong một đơn vị thời gian? | ops/s, requests/s |
-| Latency | Một thao tác/request mất bao lâu? | ns, µs, ms; p50/p95/p99 |
+| Heap usage | How much heap memory is the JVM holding at sampling time? | bytes, MiB |
+| Allocation rate | How fast is the application creating new objects/arrays? | bytes/s, objects/s |
+| Throughput | How many operations does the system complete per unit of time? | ops/s, requests/s |
+| Latency | How long does a single operation/request take? | ns, µs, ms; p50/p95/p99 |
 
-Heap usage là ảnh chụp trạng thái tại một thời điểm. Allocation rate là tốc độ tạo object, bao gồm cả object sống ngắn sẽ được GC thu hồi. Throughput là tốc độ hoàn thành công việc. Latency là thời gian chờ của từng thao tác. Các chỉ số liên quan nhưng không thể thay thế cho nhau.
+Heap usage is a point-in-time snapshot. Allocation rate is the rate of object creation, including short-lived objects that GC will reclaim. Throughput is the rate of work completion. Latency is the waiting time of each operation. These metrics are related, yet none can substitute for another.
 
-## 2. Đo bộ nhớ heap
+## 2. Measuring heap memory
 
-`MemoryMXBean` cung cấp thông tin heap của JVM:
+`MemoryMXBean` provides JVM heap information:
 
 ```java
 MemoryMXBean memoryBean = ManagementFactory.getMemoryMXBean();
@@ -27,30 +27,30 @@ long committed = heap.getCommitted();
 long max = heap.getMax();
 ```
 
-- `used`: dung lượng heap đang được sử dụng tại thời điểm lấy mẫu.
-- `committed`: dung lượng heap JVM đã được cấp để sử dụng.
-- `max`: giới hạn heap tối đa nếu JVM biết được; có thể là `-1` nếu không xác định.
+- `used`: heap memory currently in use at the time of sampling.
+- `committed`: heap memory guaranteed to be available for use by the JVM.
+- `max`: maximum heap limit if known by the JVM; may be `-1` if undefined.
 
-Giá trị thay đổi sau GC, khi heap mở rộng/thu hẹp hoặc khi workload thay đổi. Một lần đọc không cho biết peak usage và cũng không cho biết tổng byte đã cấp phát trong một khoảng thời gian.
+Values change after GC, as the heap expands/shrinks, or as the workload shifts. A single reading does not reveal peak usage or total bytes allocated over an interval.
 
-### Heap không phải toàn bộ bộ nhớ tiến trình
+### Heap is not the entire process memory
 
-Heap usage không bao gồm toàn bộ RSS của tiến trình. JVM còn sử dụng metaspace, thread stack, JIT code cache, direct byte buffers, native memory do JNI/thư viện native quản lý và các vùng native khác của runtime. Vì vậy, không kỳ vọng heap usage bằng RAM mà hệ điều hành hoặc container báo cáo.
+Heap usage does not encompass the entire process RSS. The JVM also uses metaspace, thread stacks, JIT code cache, direct byte buffers, native memory managed by JNI/native libraries, and other native runtime areas. Therefore, do not expect heap usage to equal the RAM reported by the OS or container.
 
-Để quan sát native memory của HotSpot, bật Native Memory Tracking khi khởi động:
+To observe HotSpot native memory, enable Native Memory Tracking at startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 jcmd <pid> VM.native_memory summary
 ```
 
-Native Memory Tracking có overhead và cần bật từ lúc JVM khởi động. Chỉ dùng khi cần phân tích native memory; nó không thay thế phép đo heap.
+Native Memory Tracking has overhead and must be enabled at JVM startup. Use it only when analyzing native memory; it does not replace heap measurements.
 
-## 3. Đo allocation rate
+## 3. Measuring allocation rate
 
-Heap usage và allocation rate trả lời hai câu hỏi khác nhau. Một request có thể tạo nhiều object tạm thời rồi GC thu hồi; heap usage cuối request có thể thấp dù allocation rate rất cao.
+Heap usage and allocation rate answer two different questions. A request can create many temporary objects that GC reclaims; end-of-request heap usage can remain low even when the allocation rate is very high.
 
-Trên JDK hiện hành, extension `com.sun.management.ThreadMXBean` có thể lấy số byte một thread đã cấp phát:
+On current JDKs, the `com.sun.management.ThreadMXBean` extension can retrieve the number of bytes allocated by a thread:
 
 ```java
 com.sun.management.ThreadMXBean bean =
@@ -60,39 +60,39 @@ if (bean.isThreadAllocatedMemorySupported()) {
     bean.setThreadAllocatedMemoryEnabled(true);
     long threadId = Thread.currentThread().threadId();
     long before = bean.getThreadAllocatedBytes(threadId);
-    // Chạy workload cần đo.
+    // Run the workload to measure.
     long after = bean.getThreadAllocatedBytes(threadId);
     long allocatedBytes = after - before;
 }
 ```
 
-`getThreadAllocatedBytes` đo byte được cấp phát bởi thread. Lấy hiệu giữa hai lần đọc để tính allocation trong đoạn code được đo. Nếu API không hỗ trợ hoặc không bật được, cần xử lý trường hợp không có số liệu.
+`getThreadAllocatedBytes` measures bytes allocated by the thread. Take the difference between two readings to compute allocation during the measured code section. If the API is unsupported or cannot be enabled, handle the missing metric case.
 
-API này đo allocation theo thread. Với ứng dụng nhiều thread, cần lấy số liệu từng thread hoặc dùng JFR để quan sát allocation toàn JVM. Không cộng heap usage trước/sau để suy ra allocation rate.
+This API measures allocation per thread. For multi-threaded applications, collect metrics per thread or use JFR to observe JVM-wide allocation. Do not sum before/after heap usage to infer allocation rate.
 
-Allocation rate cao có thể làm tăng young GC, CPU dành cho allocation/GC và tail latency. Tuy nhiên, allocation rate cao không tự động là lỗi; cần đối chiếu object lifetime, heap headroom, GC pause, CPU và latency.
+A high allocation rate can increase young GCs, CPU spent on allocation/GC, and tail latency. However, a high allocation rate is not automatically a bug; evaluate it alongside object lifetimes, heap headroom, GC pauses, CPU, and latency.
 
-## 4. Warmup và JIT compilation
+## 4. Warmup and JIT compilation
 
-JVM không nhất thiết thực thi một method theo cùng cách từ lần gọi đầu tiên đến khi ứng dụng chạy ổn định. Trong quá trình hoạt động, JVM có thể load/initialize class, thực thi bằng interpreter, thu thập profile của call site và branch, biên dịch code nóng bằng JIT, rồi tối ưu hoặc deoptimize khi giả định không còn đúng.
+The JVM does not necessarily execute a method the same way from the first call until the application reaches steady state. During execution, the JVM may load/initialize classes, run in the interpreter, gather call-site and branch profiles, compile hot code with JIT, and optimize or deoptimize when assumptions cease to hold.
 
-**Warmup** là giai đoạn chạy workload đại diện trước khi lấy số đo chính. Warmup giúp giảm ảnh hưởng của class loading, JIT compilation và các lần khởi tạo ban đầu.
+**Warmup** is the phase of running a representative workload before taking primary measurements. Warmup helps reduce the effects of class loading, JIT compilation, and initializations.
 
-Warmup phải dùng cùng đường code, dữ liệu và kiểu tải tương tự giai đoạn đo. Chỉ gọi method vài lần hoặc dùng `Thread.sleep()` không chứng minh JVM đã ổn định.
+Warmup must exercise the same code paths, data, and load pattern as the measurement phase. Merely calling a method a few times or using `Thread.sleep()` does not prove the JVM has stabilized.
 
-Dấu hiệu warmup chưa ổn định gồm throughput tăng rõ giữa các iteration, latency percentile thay đổi mạnh, JIT compilation vẫn diễn ra đáng kể trong measurement hoặc class loading/cache initialization chưa hoàn tất. Với benchmark nghiêm túc, dùng JMH để tách warmup và measurement, chạy nhiều fork JVM độc lập.
+Signs of incomplete warmup include throughput rising noticeably across iterations, latency percentiles shifting sharply, significant JIT compilation still occurring during measurement, or class loading/cache initialization remaining incomplete. For serious benchmarks, use JMH to separate warmup from measurement and run multiple independent JVM forks.
 
-## 5. Đo throughput
+## 5. Measuring throughput
 
-Throughput là số lượng thao tác hoàn thành chia cho thời gian đo:
+Throughput is the number of completed operations divided by measurement duration:
 
 \[
 \text{throughput} = \frac{\text{completed operations}}{\text{elapsed time}}
 \]
 
-Nếu hoàn thành 500.000 thao tác trong 2 giây, throughput trung bình là 250.000 ops/s.
+If 500,000 operations complete in 2 seconds, average throughput is 250,000 ops/s.
 
-Khi tự đo elapsed time trong Java, dùng `System.nanoTime()`:
+When manually measuring elapsed time in Java, use `System.nanoTime()`:
 
 ```java
 long start = System.nanoTime();
@@ -102,32 +102,32 @@ double operationsPerSecond =
     operations * 1_000_000_000.0 / elapsedNanos;
 ```
 
-`nanoTime()` phù hợp để đo khoảng thời gian vì nó là đồng hồ monotonic. Không dùng `System.currentTimeMillis()` để đo duration ngắn vì đó là thời gian lịch và có thể bị điều chỉnh.
+`nanoTime()` is suitable for measuring elapsed time because it is a monotonic clock. Do not use `System.currentTimeMillis()` to measure short durations because it reflects wall-clock time and can be adjusted.
 
-Throughput phụ thuộc concurrency, CPU, allocation, lock contention, I/O, queueing và giới hạn tài nguyên. Khi tăng số thread, throughput có thể tăng đến điểm bão hòa rồi chững lại hoặc giảm.
+Throughput depends on concurrency, CPU, allocation, lock contention, I/O, queueing, and resource limits. As thread count increases, throughput may rise up to a saturation point and then plateau or decline.
 
-## 6. Đo latency và percentile
+## 6. Measuring latency and percentiles
 
-Latency là thời gian của một thao tác cụ thể. Không nên chỉ báo cáo average vì trung bình có thể che giấu các request rất chậm.
+Latency is the duration of a single specific operation. Do not report only the average, because averages can hide very slow requests.
 
-- **p50:** một nửa thao tác có latency không vượt giá trị này; đây là median.
-- **p95:** 95% thao tác hoàn thành trong hoặc dưới giá trị này.
-- **p99:** 99% thao tác hoàn thành trong hoặc dưới giá trị này; hữu ích để theo dõi tail latency.
-- **max:** latency lớn nhất quan sát được; nhạy với outlier và số lượng mẫu.
+- **p50:** half of operations have latency not exceeding this value; this is the median.
+- **p95:** 95% of operations complete at or below this value.
+- **p99:** 99% of operations complete at or below this value; useful for tracking tail latency.
+- **max:** largest observed latency; sensitive to outliers and sample count.
 
-Ví dụ p50 = 8 ms và p99 = 250 ms cho thấy đa số request nhanh nhưng một phần nhỏ bị chậm đáng kể. Cần xem histogram và phân bố thay vì chỉ nhìn average.
+For example, p50 = 8 ms and p99 = 250 ms shows that most requests are fast while a small fraction experience significant delay. Inspect histograms and distributions instead of looking solely at averages.
 
-### Cẩn thận khi đo thao tác rất ngắn
+### Caution when measuring very short operations
 
-Mỗi lần gọi `System.nanoTime()` cũng có chi phí. Nếu operation chỉ mất vài chục nanosecond, đo trước/sau từng lần gọi có thể làm sai lệch kết quả đáng kể. Với microbenchmark, dùng JMH `SampleTime` hoặc đo theo batch phù hợp; với request thực, đo ở ranh giới request bằng instrumentation của ứng dụng.
+Each call to `System.nanoTime()` itself has cost. If an operation takes only tens of nanoseconds, measuring before/after each call can significantly skew results. For microbenchmarks, use JMH `SampleTime` or appropriate batching; for real requests, measure at request boundaries using application instrumentation.
 
-Trong load test, nếu generator chỉ gửi request mới sau khi request trước hoàn tất, khi hệ thống chậm nó cũng giảm tốc độ gửi và có thể bỏ sót tail latency (coordinated omission). Với hệ thống nhận request liên tục, cần đo offered load, completed throughput, queue time và latency theo mô hình tải phù hợp.
+In load tests, if a generator sends a new request only after the previous request finishes, when the system slows down it also reduces its sending rate and can miss tail latency (coordinated omission). For systems receiving continuous requests, measure offered load, completed throughput, queue time, and latency using an appropriate load model.
 
-## 7. Dùng JMH cho microbenchmark
+## 7. Using JMH for microbenchmarks
 
-JMH (Java Microbenchmark Harness) là công cụ chuyên dụng để đo các đoạn code Java nhỏ. JMH quản lý warmup, measurement iteration, fork JVM, tiêu thụ kết quả benchmark và các chi tiết harness dễ làm sai khi tự viết vòng lặp đo.
+JMH (Java Microbenchmark Harness) is a specialized tool for measuring small Java code snippets. JMH handles warmup, measurement iterations, JVM forks, result consumption, and harness details that are easy to get wrong in hand-written loops.
 
-Ví dụ benchmark:
+Benchmark example:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -171,54 +171,54 @@ public class ParsingBenchmark {
 }
 ```
 
-`@Warmup` cấu hình iteration warmup; `@Measurement` cấu hình iteration lấy số đo; `@Fork(2)` chạy benchmark trong hai JVM fork độc lập; `@State(Scope.Thread)` tạo state riêng cho từng benchmark thread. JMH tiêu thụ kết quả trả về để tránh compiler loại bỏ công việc không quan sát được.
+`@Warmup` configures warmup iterations; `@Measurement` configures measurement iterations; `@Fork(2)` runs the benchmark in two independent JVM forks; `@State(Scope.Thread)` creates per-thread state for each benchmark thread. JMH consumes return values to prevent the compiler from eliminating unobservable work.
 
-Chạy benchmark bằng JMH runner của project:
+Run the benchmark using the project's JMH runner:
 
 ```bash
 java -jar target/benchmarks.jar ParsingBenchmark
 ```
 
-JMH báo cáo throughput hoặc sample-time distribution theo benchmark mode. Có thể chọn mode bằng tham số runner như `-bm thrpt` hoặc `-bm sample`. Dùng dependency và annotation processor JMH hiện hành của project; không coi vòng lặp `System.nanoTime()` tự viết tương đương JMH.
+JMH reports throughput or sample-time distributions according to benchmark mode. Modes can be chosen via runner options such as `-bm thrpt` or `-bm sample`. Use the project's current JMH dependency and annotation processor; do not treat a hand-written `System.nanoTime()` loop as equivalent to JMH.
 
-JMH phù hợp cho microbenchmark trong JVM. Đo HTTP service, database, queue hoặc hệ thống nhiều tiến trình cần load test ở cấp ứng dụng và quan sát tài nguyên hệ thống.
+JMH is suitable for in-JVM microbenchmarks. Measuring HTTP services, databases, queues, or multi-process systems requires application-level load testing and system resource monitoring.
 
-## 8. Dùng JFR để quan sát CPU, allocation và GC
+## 8. Using JFR to observe CPU, allocation, and GC
 
-Java Flight Recorder (JFR) là profiler tích hợp trong JDK, phù hợp để thu thập dữ liệu runtime với overhead thấp khi dùng cấu hình phù hợp. Có thể bắt đầu recording khi chạy ứng dụng:
+Java Flight Recorder (JFR) is a profiler built into the JDK, suited for collecting runtime data with low overhead when configured appropriately. You can start a recording at application launch:
 
 ```bash
 java -XX:StartFlightRecording=filename=app.jfr,settings=profile,dumponexit=true -jar application.jar
 ```
 
-Hoặc bắt đầu recording cho một JVM đang chạy:
+Or start a recording on a running JVM:
 
 ```bash
 jcmd <pid> JFR.start name=performance settings=profile duration=60s filename=performance.jfr
 ```
 
-Đọc tổng quan recording và in các event quan tâm:
+View a recording summary and print events of interest:
 
 ```bash
 jfr summary performance.jfr
 jfr print --events jdk.GCPhasePause,jdk.ObjectAllocationSample performance.jfr
 ```
 
-JFR giúp quan sát CPU samples, allocation samples, GC phases, thread activity, lock contention và nhiều event runtime khác. Java Mission Control hỗ trợ xem timeline, flame graph và phân bố event thuận tiện hơn.
+JFR enables observing CPU samples, allocation samples, GC phases, thread activity, lock contention, and many other runtime events. Java Mission Control helps view timelines, flame graphs, and event distributions more conveniently.
 
-JFR là dữ liệu profiling; chọn recording duration/settings phù hợp và bảo vệ file recording vì nó có thể chứa thông tin nhạy cảm về ứng dụng và runtime.
+JFR produces profiling data; choose appropriate recording durations/settings and protect recording files since they may contain sensitive application and runtime information.
 
-## 9. Native memory và process footprint
+## 9. Native memory and process footprint
 
-Nếu heap usage ổn định nhưng RSS của tiến trình tăng, hãy xem các vùng ngoài heap: Native Memory Tracking của HotSpot, direct buffer pool, metaspace/class loading, số lượng thread và stack size, JNI/native library cùng code cache. Đối chiếu JFR với công cụ hệ điều hành/container để xem RSS, CPU và memory pressure.
+If heap usage is stable while process RSS grows, inspect areas outside the heap: HotSpot Native Memory Tracking, direct buffer pools, metaspace/class loading, thread count and stack sizes, JNI/native libraries, and code cache. Correlate JFR with OS/container tools to inspect RSS, CPU, and memory pressure.
 
-Không kết luận memory leak chỉ từ một lần RSS hoặc heap snapshot tăng. Theo dõi xu hướng qua nhiều chu kỳ workload và GC, phân biệt memory retained với allocation tạm thời.
+Do not conclude a memory leak from a single rising RSS or heap snapshot. Track trends across multiple workload and GC cycles, distinguishing retained memory from temporary allocations.
 
-## 10. Chương trình Java 21 đo các chỉ số cơ bản
+## 10. Java 21 program measuring basic metrics
 
-Chương trình sau chạy warmup trước, đo throughput trên batch cố định, lấy mẫu latency để tính p50/p95/p99, đọc heap usage trước/sau và đọc số byte thread đã cấp phát. Workload có allocation có chủ đích để tạo số liệu quan sát được.
+The following program runs warmup first, measures throughput over a fixed batch, samples latency to compute p50/p95/p99, reads before/after heap usage, and reads thread-allocated bytes. The workload allocates intentionally to produce observable numbers.
 
-Đây là ví dụ học API và cách phân biệt các số đo. Kết quả của vòng lặp tự viết không thay thế JMH; phép đo từng operation còn bao gồm overhead của `nanoTime()`.
+This is an example for learning the APIs and distinguishing metrics. Results from a hand-written loop do not replace JMH; per-operation timing also includes `nanoTime()` overhead.
 
 ```java
 import com.sun.management.ThreadMXBean;
@@ -330,14 +330,14 @@ public class PerformanceProbe {
 }
 ```
 
-Lưu thành `PerformanceProbe.java`, biên dịch và chạy bằng JDK 21 trở lên:
+Save as `PerformanceProbe.java`, compile and run with JDK 21 or later:
 
 ```bash
 javac --release 21 -Xlint:all PerformanceProbe.java
 java PerformanceProbe
 ```
 
-Một lần chạy thử cho kết quả dạng:
+A sample run produces output like:
 
 ```text
 warmup complete: 5 rounds
@@ -347,60 +347,60 @@ heap used before/after measurement: 68272920/2343736 bytes
 thread allocated bytes during measurement: 38084032
 ```
 
-Các số throughput, latency và memory thay đổi theo CPU, JDK, GC, hệ điều hành và tải máy; không dùng số minh họa làm ngưỡng hiệu năng cố định.
+Throughput, latency, and memory numbers vary by CPU, JDK, GC, OS, and machine load; do not use illustrative figures as fixed performance thresholds.
 
-Trong ví dụ, heap used giảm sau khi GC thu hồi object tạm thời, trong khi thread allocated bytes vẫn lớn vì counter ghi nhận allocation đã xảy ra dù object không còn sống. `ThreadMXBean` là extension của JDK management API; runtime image tối giản cần module `jdk.management` để sử dụng.
+In the example, heap used drops after GC reclaims temporary objects, while thread allocated bytes remains high because the counter records allocations that occurred even though objects are no longer live. `ThreadMXBean` is an extension of the JDK management API; minimal runtime images require module `jdk.management` to use it.
 
-## 11. Quy trình benchmark và đọc kết quả
+## 11. Benchmarking workflow and interpreting results
 
-1. **Xác định câu hỏi:** cần đo throughput, latency, allocation, heap, native memory hay CPU.
-2. **Chọn workload đại diện:** dùng dữ liệu, concurrency, request mix và cấu hình gần production.
-3. **Tách setup khỏi measurement:** khởi tạo dữ liệu, kết nối và cache trong setup nếu đó không phải phần cần đo.
-4. **Warmup:** chạy đủ iteration để JIT và runtime đạt trạng thái ổn định.
-5. **Fork và lặp lại:** chạy nhiều process JVM độc lập; quan sát độ biến thiên giữa các lần.
-6. **Đo nhiều chiều:** throughput, p50/p95/p99, allocation rate, heap, GC và CPU.
-7. **Đối chiếu tải:** ghi offered load, concurrency, completed throughput và queue time.
-8. **Tìm bottleneck:** dùng JFR để xác định CPU hotspots, allocation, lock contention hoặc GC.
-9. **Thay đổi một yếu tố mỗi lần:** tránh thay heap, GC, thread count và workload cùng lúc.
-10. **Lặp lại trên môi trường tương đương:** CPU quota, container memory, JDK build và cấu hình JVM ảnh hưởng kết quả.
+1. **Define the question:** whether to measure throughput, latency, allocation, heap, native memory, or CPU.
+2. **Choose a representative workload:** use data, concurrency, request mix, and settings close to production.
+3. **Separate setup from measurement:** initialize data, connections, and caches in setup if those are not what you are measuring.
+4. **Warmup:** run enough iterations for JIT and runtime to reach steady state.
+5. **Fork and repeat:** run multiple independent JVM processes; observe variance across runs.
+6. **Measure multiple dimensions:** throughput, p50/p95/p99, allocation rate, heap, GC, and CPU.
+7. **Correlate with load:** record offered load, concurrency, completed throughput, and queue time.
+8. **Find bottlenecks:** use JFR to identify CPU hotspots, allocation, lock contention, or GC.
+9. **Change one factor at a time:** avoid changing heap, GC, thread count, and workload simultaneously.
+10. **Re-test in an equivalent environment:** CPU quota, container memory, JDK build, and JVM configuration affect results.
 
-### Diễn giải một số tình huống
+### Interpreting common scenarios
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 | --- | --- |
-| Throughput tăng nhưng p99 xấu đi | Queueing, contention, GC pause, thread pool và saturation. |
-| Heap sau GC ổn định nhưng allocation rate cao | Object tạm thời, boxing, collection churn, buffer copy. |
-| Heap tăng qua nhiều chu kỳ GC | Object retained, cache không giới hạn, listener/reference leak. |
-| RSS tăng nhưng heap ổn định | Direct buffer, metaspace, thread stack, native library, code cache. |
-| Warmup iteration nhanh dần | JIT compilation, class loading, cache hoặc lazy initialization. |
-| CPU thấp nhưng latency cao | I/O wait, lock, queueing, network hoặc downstream service. |
+| Throughput increases but p99 worsens | Queueing, contention, GC pauses, thread pools, and saturation. |
+| Heap after GC is stable but allocation rate is high | Temporary objects, boxing, collection churn, buffer copies. |
+| Heap grows across multiple GC cycles | Retained objects, unbounded caches, listener/reference leaks. |
+| RSS grows while heap is stable | Direct buffers, metaspace, thread stacks, native libraries, code cache. |
+| Warmup iterations get progressively faster | JIT compilation, class loading, caches, or lazy initialization. |
+| Low CPU yet high latency | I/O wait, locks, queueing, network, or downstream services. |
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-1. **Đồng nhất heap usage với allocation rate.** Heap là ảnh chụp object còn sống; allocation là tổng byte đã cấp phát trong khoảng đo.
-2. **Dùng `Runtime.freeMemory()` làm báo cáo bộ nhớ duy nhất.** Dùng `MemoryMXBean` để đọc heap usage và công cụ phù hợp để quan sát native memory/RSS.
-3. **Đo ngay lần gọi đầu tiên.** Class loading và JIT warmup làm kết quả không đại diện cho trạng thái ổn định.
-4. **Dùng `Thread.sleep()` làm warmup.** Thời gian trôi qua không chứng minh workload đã được JIT tối ưu.
-5. **Dùng `currentTimeMillis()` cho duration.** Dùng `System.nanoTime()` để đo khoảng thời gian.
-6. **Chỉ báo cáo average latency.** Báo cáo p50/p95/p99 và histogram để thấy tail latency.
-7. **Tự viết microbenchmark rồi tin tuyệt đối.** Harness có thể bị dead-code elimination, constant folding, timer overhead hoặc JIT profile sai; dùng JMH.
-8. **Không tách setup khỏi measurement.** Khởi tạo dữ liệu hoặc mở kết nối trong vùng đo có thể làm sai câu hỏi benchmark.
-9. **Không dùng fork JVM.** Trạng thái JIT, heap và profile của một JVM có thể ảnh hưởng kết quả giữa các lần chạy.
-10. **Đo một thread rồi suy ra throughput production.** Concurrency, queueing, lock contention và downstream dependency làm thay đổi kết quả.
-11. **Bỏ qua coordinated omission trong load test.** Load generator cần phản ánh tốc độ request đến hệ thống, kể cả khi hệ thống đang chậm.
-12. **Coi số heap sau một lần GC là memory footprint.** RSS còn chứa native memory, stack, metaspace, code cache và direct buffer.
-13. **Kết luận leak từ một snapshot tăng.** Theo dõi xu hướng qua nhiều chu kỳ GC và phân tích object retained.
-14. **So sánh số đo từ máy hoặc JDK khác nhau mà không ghi cấu hình.** Ghi lại JDK build, GC, heap flags, CPU quota và môi trường.
+1. **Equating heap usage with allocation rate.** Heap is a snapshot of live objects; allocation is total bytes allocated over the measurement interval.
+2. **Using `Runtime.freeMemory()` as the sole memory report.** Use `MemoryMXBean` to read heap usage and appropriate tools to inspect native memory/RSS.
+3. **Measuring on the very first call.** Class loading and JIT warmup make early results unrepresentative of steady state.
+4. **Using `Thread.sleep()` as warmup.** Elapsed wall time does not prove the workload has been JIT-optimized.
+5. **Using `currentTimeMillis()` for duration.** Use `System.nanoTime()` to measure elapsed time.
+6. **Reporting only average latency.** Report p50/p95/p99 and histograms to reveal tail latency.
+7. **Writing custom microbenchmarks and trusting them blindly.** Harnesses can suffer from dead-code elimination, constant folding, timer overhead, or skewed JIT profiles; use JMH.
+8. **Failing to separate setup from measurement.** Initializing data or opening connections inside the measured block distorts the benchmark question.
+9. **Skipping JVM forks.** JIT, heap, and profile state from one JVM can bleed across runs.
+10. **Measuring one thread and extrapolating production throughput.** Concurrency, queueing, lock contention, and downstream dependencies change the outcome.
+11. **Ignoring coordinated omission in load tests.** Load generators must reflect the incoming request arrival rate even when the system slows down.
+12. **Treating post-GC heap size as total memory footprint.** RSS also includes native memory, stacks, metaspace, code cache, and direct buffers.
+13. **Concluding a leak from a single rising snapshot.** Track trends across multiple GC cycles and analyze retained objects.
+14. **Comparing metrics from different machines or JDKs without recording configuration.** Document JDK build, GC, heap flags, CPU quota, and environment.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-1. Heap usage, allocation rate, throughput và latency là bốn loại số đo khác nhau.
-2. `MemoryMXBean.getHeapMemoryUsage()` cung cấp used, committed và max tại thời điểm lấy mẫu.
-3. Heap không bao gồm toàn bộ RSS; native memory, metaspace, stack, code cache và direct buffer cần được xem riêng.
-4. `ThreadMXBean.getThreadAllocatedBytes()` có thể đo allocation theo thread; JFR hỗ trợ profiling allocation toàn JVM.
-5. Warmup giúp class loading, JIT compilation và runtime profile ổn định trước measurement.
-6. `System.nanoTime()` phù hợp để đo elapsed time; không dùng wall-clock time cho duration.
-7. Throughput đo số thao tác hoàn thành mỗi giây; latency nên báo cáo p50/p95/p99.
-8. Dùng JMH cho microbenchmark; dùng load test và JFR cho ứng dụng nhiều thread hoặc service.
-9. Phân tích cả offered load, queueing, GC, CPU, allocation và memory để tìm bottleneck.
-10. Số đo chỉ có ý nghĩa khi workload, môi trường và phương pháp đo được kiểm soát.
+1. Heap usage, allocation rate, throughput, and latency are four distinct metrics.
+2. `MemoryMXBean.getHeapMemoryUsage()` provides used, committed, and max at sampling time.
+3. Heap does not include total RSS; native memory, metaspace, stacks, code cache, and direct buffers must be inspected separately.
+4. `ThreadMXBean.getThreadAllocatedBytes()` can measure per-thread allocation; JFR supports JVM-wide allocation profiling.
+5. Warmup allows class loading, JIT compilation, and runtime profiles to stabilize before measurement.
+6. `System.nanoTime()` is suited for measuring elapsed time; do not use wall-clock time for durations.
+7. Throughput measures completed operations per second; latency should report p50/p95/p99.
+8. Use JMH for microbenchmarks; use load tests and JFR for multi-threaded applications or services.
+9. Analyze offered load, queueing, GC, CPU, allocation, and memory together to locate bottlenecks.
+10. Measurements are meaningful only when workload, environment, and measurement methodology are controlled.

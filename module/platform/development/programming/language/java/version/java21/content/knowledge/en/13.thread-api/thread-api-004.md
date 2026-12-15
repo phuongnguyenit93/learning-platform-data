@@ -1,25 +1,25 @@
-# Đặt tên thread, số thứ tự và tạo ThreadFactory
+# Thread Naming, Sequence Numbers, and Creating a ThreadFactory
 
-Tên thread giúp nhận diện luồng thực thi trong log, debugger, thread dump và công cụ giám sát. Khi ứng dụng tạo nhiều worker, chỉ dùng tên mặc định thường khó biết thread nào thuộc nhóm xử lý nào. Java cung cấp Thread Builder và `ThreadFactory` để đặt tên nhất quán, thêm số thứ tự và đưa quy tắc tạo thread vào executor.
+Thread names help identify execution flows in logs, debuggers, thread dumps, and monitoring tools. When an application creates many workers, relying solely on default names makes it hard to tell which thread belongs to which processing group. Java provides the Thread Builder and `ThreadFactory` to name threads consistently, add sequence numbers, and pass thread creation rules into executors.
 
-Trong Java 21, có thể tạo platform thread hoặc virtual thread bằng các builder `Thread.ofPlatform()` và `Thread.ofVirtual()`. Cả hai đều hỗ trợ đặt tên; builder còn có thể tạo một `ThreadFactory` dùng lại cho nhiều thread. Bài này tập trung vào cách đặt tên có quy tắc và tích hợp factory với `ExecutorService`.
+In Java 21, you can create platform threads or virtual threads using the `Thread.ofPlatform()` and `Thread.ofVirtual()` builders. Both support naming; a builder can also create a `ThreadFactory` reusable across many threads. This lesson focuses on structured naming conventions and integrating factories with `ExecutorService`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt tên cho platform thread và virtual thread trước khi chúng chạy.
-- Tạo tên có tiền tố và số thứ tự tăng dần bằng Thread Builder.
-- Giải thích vai trò của `ThreadFactory` và vì sao factory trả về thread chưa được start.
-- Truyền ThreadFactory vào executor để quản lý tên worker thống nhất.
-- Chọn cách đặt tên phù hợp với thread pool và mô hình virtual thread per task.
-- Tránh dùng tên thread làm định danh nghiệp vụ hoặc cơ chế đồng bộ.
+- Name platform threads and virtual threads before they run.
+- Generate names with a prefix and an incrementing sequence number using Thread Builder.
+- Explain the role of `ThreadFactory` and why a factory returns unstarted threads.
+- Pass a `ThreadFactory` into an executor to manage worker names uniformly.
+- Choose appropriate naming approaches for thread pools and the virtual-thread-per-task model.
+- Avoid using thread names as business identifiers or synchronization mechanisms.
 
-## 1. Vì sao nên đặt tên thread?
+## 1. Why Name Threads?
 
-Một ứng dụng server có thể có nhiều loại thread: xử lý HTTP request, ghi log, đồng bộ dữ liệu, chạy tác vụ nền hoặc giao tiếp với dịch vụ khác. Khi sự cố xảy ra, tên thread giúp nhận diện vai trò của thread trong các công cụ quan sát.
+A server application may have many kinds of threads: handling HTTP requests, writing logs, syncing data, running background tasks, or communicating with external services. When an issue occurs, thread names help identify each thread's role in observability tools.
 
-Ví dụ, các tên sau dễ đọc hơn một dãy tên mặc định:
+For example, names like these are easier to read than a series of default names:
 
 ```text
 http-worker-1
@@ -28,24 +28,24 @@ report-export-1
 virtual-request-42
 ```
 
-Tên thread hữu ích khi:
+Thread names are useful when:
 
-- Đọc log có in `Thread.currentThread().getName()`.
-- Phân tích thread dump để tìm nhóm thread đang chờ hoặc bị block.
-- Xem thread trong debugger hoặc profiler.
-- Xác định executor nào đang chạy một tác vụ.
-- Tìm lỗi chỉ xuất hiện ở một loại worker cụ thể.
+- Reading logs that print `Thread.currentThread().getName()`.
+- Analyzing thread dumps to locate groups of waiting or blocked threads.
+- Inspecting threads in a debugger or profiler.
+- Identifying which executor is running a task.
+- Tracking down bugs that only appear in a specific type of worker.
 
-Tên thread chỉ là thông tin chẩn đoán. Không nên dùng tên để quyết định quyền truy cập, trạng thái nghiệp vụ, thứ tự xử lý hoặc tính duy nhất của một request. Những mục đích đó cần ID và dữ liệu nghiệp vụ riêng.
+Thread names are strictly diagnostic metadata. Do not use a name to determine access permissions, business state, processing order, or request uniqueness. Those purposes require dedicated IDs and business data.
 
-## 2. Đặt tên cho thread trực tiếp bằng Thread Builder
+## 2. Naming Threads Directly with Thread Builder
 
-Java 21 cung cấp hai builder chính:
+Java 21 provides two primary builders:
 
-- `Thread.ofPlatform()` tạo builder cho platform thread.
-- `Thread.ofVirtual()` tạo builder cho virtual thread.
+- `Thread.ofPlatform()` creates a builder for platform threads.
+- `Thread.ofVirtual()` creates a builder for virtual threads.
 
-Đặt tên bằng `name(String)` rồi tạo và chạy thread bằng `start(Runnable)`:
+Set the name with `name(String)`, then create and run the thread with `start(Runnable)`:
 
 ```java
 Thread worker = Thread.ofPlatform()
@@ -56,9 +56,9 @@ Thread worker = Thread.ofPlatform()
     });
 ```
 
-Tên được thiết lập trước khi thread bắt đầu chạy. Cách này giúp tên đã đúng ngay từ những log đầu tiên của tác vụ.
+The name is set before the thread starts running. This ensures the name is already accurate from the very first log lines of the task.
 
-Virtual thread cũng có thể được đặt tên tương tự:
+Virtual threads can be named in the same way:
 
 ```java
 Thread requestThread = Thread.ofVirtual()
@@ -66,11 +66,11 @@ Thread requestThread = Thread.ofVirtual()
     .start(() -> handleRequest());
 ```
 
-Không cần thay đổi cách đọc tên: cả platform thread và virtual thread đều có thể được quan sát bằng `Thread.currentThread().getName()`.
+There is no need to change how names are read: both platform threads and virtual threads can be observed with `Thread.currentThread().getName()`.
 
-## 3. Tạo tên có tiền tố và số thứ tự
+## 3. Generating Names with a Prefix and Sequence Number
 
-Khi một ứng dụng tạo nhiều thread cùng vai trò, tên nên có tiền tố chung và số thứ tự riêng. Thread Builder hỗ trợ trực tiếp bằng `name(String prefix, long start)`.
+When an application creates multiple threads with the same role, names should share a common prefix and have distinct sequence numbers. Thread Builder supports this directly with `name(String prefix, long start)`.
 
 ```java
 Thread worker1 = Thread.ofPlatform()
@@ -82,9 +82,9 @@ Thread worker2 = Thread.ofPlatform()
     .start(() -> processImage("b.png"));
 ```
 
-Hai builder được tạo riêng và đều bắt đầu ở số 1, vì vậy ví dụ này có thể tạo ra hai thread trùng tên. Khi muốn một dãy tên không trùng trong cùng nhóm, hãy tạo một builder và dùng nó để tạo nhiều thread, hoặc tạo một factory từ builder đó.
+Two separate builders are created and both start at 1, so this example can produce two threads with the same name. When you want a non-duplicate sequence of names within the same group, create one builder and use it to create multiple threads, or create a factory from that builder.
 
-Ví dụ dùng ThreadFactory:
+Example using `ThreadFactory`:
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -100,44 +100,44 @@ worker1.start();
 worker2.start();
 ```
 
-Các thread được tạo từ cùng factory lần lượt nhận tên `image-worker-1`, `image-worker-2`, ... . Factory giữ quy tắc đánh số trong quá trình tạo thread; mỗi lần gọi `newThread` tạo một thread mới chưa chạy.
+Threads created from the same factory receive names `image-worker-1`, `image-worker-2`, ... in turn. The factory maintains the numbering rule across thread creations; each call to `newThread` creates a new unstarted thread.
 
-### 3.1. Dãy số được tăng theo số thread được tạo
+### 3.1. The Sequence Increments Per Created Thread
 
-Số thứ tự trong tên phản ánh số thread mà builder/factory đã tạo, không phải số tác vụ mà thread thực hiện.
+The sequence number in the name reflects the number of threads the builder/factory has created, not the number of tasks a thread has executed.
 
-Ví dụ, một fixed thread pool có bốn worker có thể chạy hàng nghìn tác vụ nhưng vẫn chỉ dùng các thread mang tên `api-worker-1` đến `api-worker-4`. Các worker được tái sử dụng cho nhiều tác vụ.
+For example, a fixed thread pool with four workers can execute thousands of tasks while still only using threads named `api-worker-1` through `api-worker-4`. Workers are reused across many tasks.
 
-Nếu tạo một thread mới cho mỗi tác vụ, mỗi thread mới sẽ nhận số thứ tự tiếp theo. Vì vậy, hãy chọn tiền tố tên theo đơn vị mà bạn muốn quan sát: nhóm worker, loại tác vụ hay thread-per-task.
+If a new thread is created per task, each new thread receives the next sequence number. Therefore, choose the name prefix based on the unit you want to observe: worker group, task type, or thread-per-task.
 
-### 3.2. Tránh trùng tên giữa các factory
+### 3.2. Avoiding Duplicate Names Across Factories
 
-Mỗi builder/factory có bộ đếm tên riêng. Nếu tạo hai factory cùng tiền tố và cùng số bắt đầu, chúng có thể tạo ra các thread trùng tên:
+Each builder/factory has its own name counter. If you create two factories with the same prefix and starting number, they can produce threads with duplicate names:
 
 ```java
 ThreadFactory first = Thread.ofPlatform().name("worker-", 1).factory();
 ThreadFactory second = Thread.ofPlatform().name("worker-", 1).factory();
 ```
 
-Nếu các nhóm cần phân biệt trong log, dùng tiền tố khác nhau (`billing-worker-`, `search-worker-`) hoặc chia sẻ một bộ đếm khi thật sự cần một dãy tên chung. Không cần bảo đảm tên duy nhất toàn JVM nếu tên chỉ phục vụ chẩn đoán; điều quan trọng là tránh gây nhầm lẫn trong phạm vi vận hành.
+If groups need to be distinguished in logs, use different prefixes (`billing-worker-`, `search-worker-`) or share a single counter when a unified naming sequence is genuinely required. Names do not need to be globally unique across the JVM if they are only for diagnostics; what matters is avoiding confusion within the operational scope.
 
-## 4. ThreadFactory là gì?
+## 4. What Is ThreadFactory?
 
-`ThreadFactory` là interface trong `java.util.concurrent` có một phương thức:
+`ThreadFactory` is an interface in `java.util.concurrent` with a single method:
 
 ```java
 Thread newThread(Runnable task);
 ```
 
-Nó đóng gói quy tắc tạo thread. Thành phần sử dụng factory không cần biết cách đặt tên, chọn platform hay virtual thread, cấu hình daemon hoặc gắn handler; nó chỉ yêu cầu factory tạo một thread để chạy tác vụ.
+It encapsulates thread creation rules. The component using the factory does not need to know how names are assigned, whether platform or virtual threads are chosen, how daemon status is configured, or whether handlers are attached; it simply asks the factory to create a thread to run a task.
 
-Một factory phải trả về thread mới ở trạng thái chưa được start. Executor sẽ quản lý thời điểm gọi `start()` và vòng đời worker. Không tự gọi `start()` bên trong `newThread`, vì như vậy thread có thể chạy trước khi executor hoàn tất việc quản lý nó.
+A factory must return a new thread in the unstarted state. The executor manages when `start()` is called and the worker's lifecycle. Do not call `start()` inside `newThread`, as doing so could cause the thread to run before the executor finishes registering and managing it.
 
-Java có factory mặc định qua `Executors.defaultThreadFactory()`. Các phương thức tạo executor không nhận factory thường sử dụng factory mặc định phù hợp với executor. Khi cần quy tắc đặt tên riêng hoặc cấu hình thread riêng, truyền factory tường minh vào overload tương ứng.
+Java provides a default factory via `Executors.defaultThreadFactory()`. Executor factory methods that do not take a factory typically use a default factory suitable for that executor. When custom naming rules or custom thread configurations are needed, pass the factory explicitly to the corresponding overload.
 
-## 5. Dùng ThreadFactory với ExecutorService
+## 5. Using ThreadFactory with ExecutorService
 
-ExecutorService tách việc gửi tác vụ khỏi cách tạo và quản lý thread. Các factory method như `Executors.newFixedThreadPool` có overload nhận `ThreadFactory`.
+`ExecutorService` decouples task submission from how threads are created and managed. Factory methods such as `Executors.newFixedThreadPool` have overloads that accept a `ThreadFactory`.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -153,7 +153,7 @@ try (ExecutorService executor =
     for (int i = 1; i <= 6; i++) {
         int emailId = i;
         executor.submit(() -> {
-            System.out.printf("%s xử lý email %d%n",
+            System.out.printf("%s processing email %d%n",
                 Thread.currentThread().getName(), emailId);
             sendEmail(emailId);
         });
@@ -161,31 +161,31 @@ try (ExecutorService executor =
 }
 ```
 
-Executor gọi factory khi cần tạo worker. Với fixed thread pool, một worker thường được tái sử dụng để chạy nhiều tác vụ. Tên vì thế mô tả worker thread chứ không mô tả email hoặc tác vụ riêng lẻ.
+The executor calls the factory when it needs to create a worker. With a fixed thread pool, a worker is typically reused to run multiple tasks. Thus, the name describes the worker thread rather than an individual email or task.
 
-Từ Java 19, `ExecutorService` triển khai `AutoCloseable`; trong Java 21 có thể dùng try-with-resources như ví dụ trên. Khi đóng executor, nó ngừng nhận tác vụ mới và chờ các tác vụ đã gửi hoàn tất theo hợp đồng `close()`.
+Since Java 19, `ExecutorService` implements `AutoCloseable`; in Java 21, you can use try-with-resources as shown above. When closing the executor, it stops accepting new tasks and waits for submitted tasks to complete per the `close()` contract.
 
-### 5.1. Đặt tên và cấu hình platform worker
+### 5.1. Naming and Configuring Platform Workers
 
-Builder cho platform thread cho phép cấu hình thêm thuộc tính trước khi tạo factory, ví dụ daemon status hoặc uncaught exception handler:
+The platform thread builder lets you configure additional properties before creating a factory, such as daemon status or an uncaught exception handler:
 
 ```java
 ThreadFactory backgroundFactory = Thread.ofPlatform()
     .name("cache-refresh-", 1)
     .daemon(true)
     .uncaughtExceptionHandler((thread, error) ->
-        System.err.printf("Lỗi không được xử lý trên %s: %s%n",
+        System.err.printf("Unhandled error on %s: %s%n",
             thread.getName(), error))
     .factory();
 ```
 
-Chọn daemon status theo vòng đời ứng dụng. Daemon thread không giữ JVM sống khi các thread non-daemon đã kết thúc, vì vậy không dùng daemon thread cho tác vụ cần bảo đảm hoàn tất trước khi ứng dụng thoát.
+Choose daemon status according to the application's lifecycle. Daemon threads do not keep the JVM alive once non-daemon threads have exited, so do not use daemon threads for tasks that must be guaranteed to finish before the application shuts down.
 
-Uncaught exception handler xử lý ngoại lệ thoát ra khỏi `run()` của thread. Với tác vụ gửi bằng `submit()`, executor thường giữ ngoại lệ trong `Future`; handler của thread không phải nơi nhận mọi exception của tác vụ. Hãy đọc kết quả `Future` hoặc dùng cơ chế xử lý lỗi của executor khi cần quan sát lỗi từ tác vụ.
+An uncaught exception handler handles exceptions that escape a thread's `run()` method. For tasks submitted via `submit()`, the executor typically holds exceptions inside the `Future`; the thread's handler is not where all task exceptions are received. Read the `Future` result or use the executor's error-handling mechanism when you need to observe errors from tasks.
 
-## 6. Tạo ThreadFactory bằng AtomicLong khi cần quy tắc riêng
+## 6. Creating a ThreadFactory with AtomicLong When Custom Rules Are Needed
 
-Thread Builder đã hỗ trợ tiền tố và số thứ tự. Nếu quy tắc đặt tên phức tạp hơn, có thể tự cài đặt `ThreadFactory` và dùng `AtomicLong` để tạo số thứ tự an toàn khi nhiều thread cùng yêu cầu tạo worker.
+Thread Builder already supports prefixes and sequence numbers. If naming rules are more complex, you can implement `ThreadFactory` yourself and use `AtomicLong` to safely generate sequence numbers when multiple threads request worker creation concurrently.
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -200,7 +200,7 @@ static ThreadFactory namedPlatformFactory(String prefix) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 ThreadFactory factory = namedPlatformFactory("payment-worker-");
@@ -212,13 +212,13 @@ first.start();
 second.start();
 ```
 
-`AtomicLong` bảo đảm việc lấy số tăng dần là an toàn khi nhiều luồng gọi factory đồng thời. `unstarted(task)` tạo thread nhưng không chạy nó; bên gọi chịu trách nhiệm start thread. Trong executor, executor đảm nhiệm bước đó.
+`AtomicLong` ensures incrementing the sequence number is thread-safe when multiple threads call the factory concurrently. `unstarted(task)` creates the thread without running it; the caller is responsible for starting the thread. Within an executor, the executor handles that step.
 
-Chỉ nên tự cài factory khi có nhu cầu cụ thể như mã nhóm, định dạng tên riêng hoặc cấu hình phụ thuộc ứng dụng. Nếu chỉ cần tiền tố và số thứ tự, `Thread.ofPlatform().name(prefix, start).factory()` ngắn và ít mã hơn.
+Only write a custom factory implementation when you have specific needs such as group codes, custom name formatting, or application-dependent configuration. If you only need a prefix and sequence number, `Thread.ofPlatform().name(prefix, start).factory()` is shorter and requires less boilerplate.
 
-## 7. Tạo ThreadFactory cho virtual thread
+## 7. Creating a ThreadFactory for Virtual Threads
 
-Virtual thread cũng hỗ trợ tên và factory:
+Virtual threads also support names and factories:
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -228,7 +228,7 @@ ThreadFactory virtualFactory = Thread.ofVirtual()
     .factory();
 ```
 
-Factory này tạo virtual thread chưa start, có tên lần lượt `request-1`, `request-2`, ... . Có thể dùng với executor tạo một thread cho mỗi tác vụ:
+This factory creates unstarted virtual threads named `request-1`, `request-2`, ... in sequence. It can be used with an executor that creates one thread per task:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -243,38 +243,38 @@ try (ExecutorService executor =
 }
 ```
 
-Mỗi tác vụ được chạy trên một virtual thread mới do factory tạo. Đây là mô hình phù hợp với tác vụ có nhiều thời gian chờ I/O và cần cách viết tuần tự dễ đọc.
+Each task runs on a new virtual thread created by the factory. This model is well suited for tasks with significant I/O wait time that benefit from readable sequential code.
 
-Nếu không cần tên tùy chỉnh hoặc cấu hình factory riêng, Java 21 cung cấp `Executors.newVirtualThreadPerTaskExecutor()` như một lựa chọn ngắn gọn để tạo executor virtual-thread-per-task.
+If no custom name or special factory configuration is needed, Java 21 provides `Executors.newVirtualThreadPerTaskExecutor()` as a concise option for creating a virtual-thread-per-task executor.
 
-### 7.1. Virtual thread có một số giới hạn cấu hình riêng
+### 7.1. Virtual Threads Have Specific Configuration Limits
 
-Virtual thread luôn là daemon thread và có mức ưu tiên cố định. Không dùng cấu hình daemon hoặc priority để điều khiển lịch chạy virtual thread. Hãy quản lý vòng đời tác vụ qua `ExecutorService`, `Future`, cancellation và các cơ chế đồng bộ phù hợp.
+Virtual threads are always daemon threads and have a fixed priority. Do not use daemon or priority settings to control virtual thread scheduling. Manage task lifecycles through `ExecutorService`, `Future`, cancellation, and appropriate synchronization mechanisms.
 
-Virtual thread được thiết kế theo mô hình một thread cho mỗi tác vụ; thông thường không cần tạo pool để tái sử dụng virtual thread. Nếu cần giới hạn số lượng truy cập đồng thời vào một tài nguyên, hãy giới hạn tài nguyên bằng semaphore hoặc cơ chế phù hợp thay vì cố định số virtual thread trong một pool.
+Virtual threads are designed around a one-thread-per-task model; ordinarily, you should not pool virtual threads for reuse. If you need to limit concurrent access to a resource, bound the resource using a semaphore or suitable mechanism rather than fixing the number of virtual threads in a pool.
 
-## 8. So sánh các cách tạo thread và factory
+## 8. Comparing Ways to Create Threads and Factories
 
-| Cách làm | Kết quả | Khi nên dùng |
+| Approach | Result | When to use |
 |---|---|---|
-| `Thread.ofPlatform().name(...).start(task)` | Tạo và chạy một platform thread | Một thread độc lập có vòng đời rõ ràng |
-| `Thread.ofVirtual().name(...).start(task)` | Tạo và chạy một virtual thread | Một tác vụ độc lập, thường chờ I/O |
-| `Thread.ofPlatform().name(prefix, start).factory()` | Factory tạo platform thread có tên tuần tự | Executor dùng platform worker |
-| `Thread.ofVirtual().name(prefix, start).factory()` | Factory tạo virtual thread có tên tuần tự | Executor thread-per-task tùy chỉnh |
-| `Executors.defaultThreadFactory()` | Factory mặc định cho platform worker | Không cần quy tắc đặt tên hoặc cấu hình riêng |
-| `Executors.newVirtualThreadPerTaskExecutor()` | Executor tạo virtual thread cho từng tác vụ | Dùng virtual thread mặc định của JDK 21 |
+| `Thread.ofPlatform().name(...).start(task)` | Creates and runs one platform thread | An independent thread with a clear lifecycle |
+| `Thread.ofVirtual().name(...).start(task)` | Creates and runs one virtual thread | An independent task, typically I/O-waiting |
+| `Thread.ofPlatform().name(prefix, start).factory()` | Factory creating sequentially named platform threads | Executor using platform workers |
+| `Thread.ofVirtual().name(prefix, start).factory()` | Factory creating sequentially named virtual threads | Custom thread-per-task executor |
+| `Executors.defaultThreadFactory()` | Default factory for platform workers | No custom naming rules or custom configuration needed |
+| `Executors.newVirtualThreadPerTaskExecutor()` | Executor creating a virtual thread for each task | Using JDK 21's default virtual threads |
 
-Không nên chọn platform hay virtual thread chỉ dựa trên tên. Quyết định cần dựa vào loại công việc, tương tác blocking, thư viện đang sử dụng, yêu cầu tài nguyên và mô hình quản lý concurrency của ứng dụng.
+Do not choose between platform and virtual threads solely based on naming. Base the decision on the type of work, blocking interactions, libraries in use, resource requirements, and the application's concurrency management model.
 
-## 9. Quy tắc đặt tên thực tế
+## 9. Practical Naming Rules
 
-Một quy ước tên tốt thường có cấu trúc:
+A good naming convention typically follows the structure:
 
 ```text
 <application-or-subsystem>-<role>-<sequence>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 orders-db-worker-1
@@ -283,31 +283,31 @@ report-export-1
 http-request-virtual-15
 ```
 
-Một số nguyên tắc nên áp dụng:
+Guidelines to apply:
 
-- Dùng tiền tố ngắn thể hiện subsystem hoặc vai trò của thread.
-- Dùng cùng một quy ước cho các thread thuộc cùng nhóm.
-- Dùng bộ đếm nếu cần phân biệt các thread được tạo từ cùng factory.
-- Dùng tiền tố khác nhau cho các factory độc lập nếu log có thể xuất hiện đồng thời.
-- Không đưa token, mật khẩu, dữ liệu cá nhân hoặc thông tin nhạy cảm vào tên thread.
-- Không dùng tên thread làm khóa nghiệp vụ, ID request hoặc điều kiện đồng bộ.
-- Đặt tên trước khi start để tránh log ban đầu xuất hiện với tên chưa đúng.
-- Nhớ rằng worker trong pool được tái sử dụng; tên worker không phải tên task.
+- Use a short prefix indicating the subsystem or thread role.
+- Use the same convention for threads in the same group.
+- Use a counter when distinguishing threads created from the same factory.
+- Use distinct prefixes for independent factories if their logs may appear concurrently.
+- Do not include tokens, passwords, personal data, or sensitive information in thread names.
+- Do not use thread names as business keys, request IDs, or synchronization conditions.
+- Set the name before starting to avoid initial logs appearing with an incorrect name.
+- Remember that workers in a pool are reused; a worker name is not a task name.
 
-Nếu cần một ID kỹ thuật cho vòng đời thread, Java cung cấp `Thread.threadId()`. ID này khác với tên thread: tên là nhãn có thể cấu hình, còn thread ID là giá trị định danh do runtime cung cấp trong vòng đời thread. Không thay thế ID của request hoặc tác vụ bằng thread ID vì một thread pool worker có thể xử lý nhiều request khác nhau.
+If a technical ID is needed for a thread's lifecycle, Java provides `Thread.threadId()`. This ID differs from the thread name: the name is a configurable label, whereas the thread ID is an identifier assigned by the runtime for the thread's lifetime. Do not replace request or task IDs with the thread ID because a thread pool worker can process many different requests.
 
-## 10. Kiểm tra và chẩn đoán
+## 10. Verification and Diagnostics
 
-Khi tên thread không như mong đợi, kiểm tra theo thứ tự:
+When thread names do not behave as expected, check in this order:
 
-1. Xác định thread được tạo trực tiếp bằng builder hay do executor gọi `ThreadFactory`.
-2. Kiểm tra factory có được tạo một lần và tái sử dụng hay mỗi lần lại tạo factory mới với cùng prefix/start.
-3. Xác định bộ đếm đang đếm thread được tạo hay số tác vụ được gửi.
-4. In `Thread.currentThread().getName()` bên trong tác vụ để xác nhận thread thực sự chạy tác vụ.
-5. Kiểm tra executor có dùng overload nhận factory hay đang dùng factory mặc định.
-6. Với virtual thread, xác nhận executor đang dùng factory virtual hoặc `newVirtualThreadPerTaskExecutor()`.
+1. Determine whether the thread was created directly via a builder or by an executor calling a `ThreadFactory`.
+2. Check whether the factory was created once and reused, or if a new factory with the same prefix/start is being created each time.
+3. Determine whether the counter is counting created threads or submitted tasks.
+4. Print `Thread.currentThread().getName()` inside the task to confirm which thread actually executes the task.
+5. Check whether the executor uses the overload accepting a factory or is using the default factory.
+6. For virtual threads, verify that the executor uses a virtual factory or `newVirtualThreadPerTaskExecutor()`.
 
-Ví dụ kiểm tra đơn giản:
+Simple verification example:
 
 ```java
 Runnable task = () -> {
@@ -320,26 +320,26 @@ Thread.ofPlatform().name("diagnostic-worker").start(task);
 Thread.ofVirtual().name("diagnostic-virtual").start(task);
 ```
 
-Đầu ra cho thấy tên và ID của thread đang chạy. Giá trị ID cụ thể do runtime cấp và không nên được hard-code trong kiểm thử.
+The output shows the name and ID of the running thread. Specific ID values are assigned by the runtime and should not be hard-coded in tests.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Dùng Thread Builder để đặt tên ngay khi tạo thread.
-- Dùng `name(prefix, start)` để tạo dãy tên tự động từ một builder hoặc factory dùng chung.
-- Dùng `ThreadFactory` để đóng gói quy tắc tạo thread cho executor.
-- Để factory trả về thread chưa start; executor hoặc bên gọi quản lý việc start.
-- Dùng factory platform cho worker pool khi cần số lượng worker giới hạn.
-- Dùng virtual thread per task cho tác vụ phù hợp; không tạo pool chỉ để tái sử dụng virtual thread.
-- Dùng `AtomicLong` khi tự cài quy tắc đánh số cần an toàn luồng.
-- Xem tên thread là thông tin chẩn đoán, không phải định danh nghiệp vụ hoặc cơ chế điều khiển chương trình.
+- Use Thread Builder to assign names right when creating threads.
+- Use `name(prefix, start)` to generate sequential names automatically from a shared builder or factory.
+- Use `ThreadFactory` to encapsulate thread creation rules for executors.
+- Have the factory return unstarted threads; let the executor or caller manage starting them.
+- Use platform factories for worker pools when a bounded number of workers is needed.
+- Use virtual-thread-per-task for suitable workloads; do not create pools merely to reuse virtual threads.
+- Use `AtomicLong` when implementing custom numbering rules that require thread safety.
+- Treat thread names as diagnostic metadata, not business identifiers or program control mechanisms.
 
-Đặt tên thread và dùng `ThreadFactory` giúp thống nhất cách tạo worker trên toàn ứng dụng. Khi kết hợp Thread Builder với executor phù hợp, mã nguồn có thể giữ quy tắc đặt tên rõ ràng, hỗ trợ quan sát vận hành và phân biệt platform thread với virtual thread trong Java 21.
+Naming threads and using `ThreadFactory` helps standardize how workers are created across an application. Combining Thread Builder with the appropriate executor keeps naming rules clear, aids operational observability, and distinguishes platform threads from virtual threads in Java 21.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): platform/virtual thread, Thread Builder, `threadId()` và tên thread.
-- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): `name`, `unstarted`, `start` và `factory`.
-- [Java SE 21 API — `ThreadFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): hợp đồng tạo thread cho executor.
-- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): factory method cho executor và virtual-thread-per-task executor.
-- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): vòng đời executor và `close()`.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads được hoàn thiện trong Java 21.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): platform/virtual threads, Thread Builder, `threadId()`, and thread names.
+- [Java SE 21 API — `Thread.Builder`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.Builder.html): `name`, `unstarted`, `start`, and `factory`.
+- [Java SE 21 API — `ThreadFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html): thread creation contract for executors.
+- [Java SE 21 API — `Executors`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html): factory methods for executors and virtual-thread-per-task executors.
+- [Java SE 21 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): executor lifecycle and `close()`.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads finalized in Java 21.

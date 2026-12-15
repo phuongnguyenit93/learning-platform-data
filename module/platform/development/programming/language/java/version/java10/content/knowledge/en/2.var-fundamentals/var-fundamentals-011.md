@@ -1,40 +1,40 @@
-# Đọc kiểu suy luận bằng công cụ biên dịch và IDE (Java 10+)
+# Inspecting Inferred Types Using Compiler Tools and IDEs (Java 10+)
 
-*Chủ đề cha: Nền tảng `var`. Các kỹ thuật trong bài sử dụng trình biên dịch `javac`, `javap`, JShell và IDE vẫn hữu ích với Java hiện đại; chương trình chạy được biên dịch theo Java 17 trở lên.*
+*Parent topic: `var` Fundamentals. The techniques in this lesson using `javac`, `javap`, JShell, and IDEs remain useful with modern Java; runnable programs are compiled for Java 17 and later.*
 
-## 1. Mục tiêu và bản chất của việc “đọc kiểu suy luận”
+## 1. Objectives and the nature of "inspecting inferred types"
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **kiểu tại thời điểm biên dịch** của biến khai báo bằng `var`.
-2. Dùng **IDE** để xem kiểu đã được suy ra, kể cả tham số kiểu generic.
-3. Dùng **`javac`** và thông báo lỗi kiểu để xác nhận cách trình biên dịch hiểu một biểu thức.
-4. Dùng **JShell `/vars`** để thử nhanh kiểu của các khai báo đơn giản.
-5. Dùng **`javap`** kiểm tra thông tin kiểu trong bytecode và bảng debug, đồng thời hiểu giới hạn của cách kiểm tra này.
-6. Nhận biết những trường hợp kiểu suy ra khác ý định của người viết và chọn giữa `var` với kiểu tường minh.
+1. Determine the **compile-time type** of a variable declared with `var`.
+2. Use an **IDE** to view the inferred type, including generic type arguments.
+3. Use **`javac`** and type error messages to confirm how the compiler interprets an expression.
+4. Use **JShell `/vars`** to quickly test the types of simple declarations.
+5. Use **`javap`** to inspect type information in bytecode and debug tables, while understanding the limits of that inspection.
+6. Recognize cases where the inferred type differs from the author's intent and choose between `var` and an explicit type.
 
-Trong Java, `var` là **suy luận kiểu biến cục bộ (local variable type inference)**, xuất hiện từ Java 10. Trình biên dịch suy ra **một kiểu tĩnh** từ biểu thức khởi tạo. Kiểu đó không đổi khi chương trình chạy; Java vẫn kiểm tra phép gán, truy cập thành viên và lời gọi phương thức theo hệ kiểu tĩnh.
+In Java, `var` is **local variable type inference**, introduced in Java 10. The compiler infers **a single static type** from the initializer expression. That type does not change while the program runs; Java still checks assignments, member access, and method calls according to the static type system.
 
-Ví dụ:
+Example:
 
 ```java
 var amount = 15;                    // int
 var label = "Java";                 // String
 var languages = java.util.List.of("Java", "Kotlin"); // List<String>
-// amount = "mười lăm";             // Lỗi biên dịch: String không thể gán cho int
+// amount = "mười lăm";             // Compile error: String cannot be assigned to int
 ```
 
-**Ba câu hỏi khác nhau cần phân biệt:**
+**Three distinct questions to separate:**
 
-- *Kiểu tĩnh của biến là gì?* Ví dụ `List<String>`. IDE, compiler và thông tin debug (nếu có) có thể giúp trả lời.
-- *Lớp thực tế của đối tượng đang được tham chiếu là gì?* Ví dụ lớp triển khai cụ thể của danh sách, có thể xem bằng `getClass()` khi đối tượng không phải `null`.
-- *Giá trị hiện tại của biến là gì?* Ví dụ `["Java", "Kotlin"]`, xem trong debugger khi chương trình tạm dừng.
+- *What is the static type of the variable?* For example, `List<String>`. The IDE, compiler, and debug info (if present) can help answer this.
+- *What is the actual class of the object currently referenced?* For example, the concrete implementation class of the list, inspectable via `getClass()` when the object is non-null.
+- *What is the current value of the variable?* For example, `["Java", "Kotlin"]`, visible in a debugger when the program is paused.
 
-Không dùng `getClass()` để kết luận kiểu tĩnh hoặc tham số generic. Ví dụ `List<String>` và `List<Integer>` có thể được triển khai bằng cùng một lớp runtime do cơ chế **type erasure**.
+Do not use `getClass()` to deduce static types or generic type arguments. For example, `List<String>` and `List<Integer>` can be backed by the same runtime class due to **type erasure**.
 
-## 2. Chương trình mẫu để quan sát kiểu
+## 2. Sample program for observing types
 
-Tạo tệp **`TypeInferenceDemo.java`**:
+Create a file named **`TypeInferenceDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -62,14 +62,14 @@ public class TypeInferenceDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 TypeInferenceDemo.java
 java TypeInferenceDemo
 ```
 
-Kết quả chuẩn:
+Exact output:
 
 ```text
 count=4
@@ -79,9 +79,9 @@ total=24
 mean=8.0
 ```
 
-Những kiểu cần tìm bằng công cụ:
+Types to look up with tools:
 
-| Biến | Biểu thức khởi tạo | Kiểu tĩnh suy luận |
+| Variable | Initializer expression | Inferred static type |
 | --- | --- | --- |
 | `count` | `4` | `int` |
 | `topics` | `List.of("Java", "JVM")` | `List<String>` |
@@ -89,50 +89,50 @@ Những kiểu cần tìm bằng công cụ:
 | `total` | `IntStream.sum()` | `int` |
 | `mean` | `OptionalDouble.orElse(0.0)` | `double` |
 
-`var` không thay đổi kiểu trả về của API. `sum()` trên `IntStream` trả `int`; `orElse(0.0)` trên `OptionalDouble` trả `double`. Suy luận kiểu dựa vào chữ ký API và kiểu của biểu thức, không dựa vào việc ứng dụng đang in ra giá trị gì.
+`var` does not change an API's return type. `sum()` on `IntStream` returns `int`; `orElse(0.0)` on `OptionalDouble` returns `double`. Type inference depends on API signatures and expression types, not on what values the application prints.
 
-## 3. Xem kiểu trong IDE: cách nhanh nhất khi đang viết mã
+## 3. Viewing types in an IDE: the fastest way while coding
 
-IDE hiện đại phân tích mã bằng ngôn ngữ Java tương ứng với JDK và cấu hình dự án. Với tệp mẫu đang mở:
+Modern IDEs analyze code using the Java language model matching your JDK and project settings. With the sample file open:
 
-1. Đặt con trỏ trên **tên biến** `topics`, `scores`, `total` hoặc `mean` (không chỉ nhìn chữ `var`). Mở thông tin kiểu bằng chức năng **hover / Quick Info / Show Type / Type Information** mà IDE cung cấp.
-2. Quan sát kiểu hiển thị, nhất là generic như `List<String>` và `ArrayList<Integer>`. Kiểm tra cả **kiểu của biểu thức khởi tạo**, chẳng hạn `List.of(...)`, nếu cần xác định nguồn suy luận.
-3. Bật **inlay hints / type hints** cho biến cục bộ nếu IDE có tùy chọn đó. Gợi ý có thể xuất hiện bên cạnh `var` hoặc tên biến, giúp tránh phải hover liên tục.
-4. Thử thay `var` bằng **kiểu tường minh** do IDE đề xuất trong refactoring/quick fix, nếu tính năng này có mặt. Đọc bản thay thế trước khi áp dụng: thay đổi kiểu khai báo có thể ảnh hưởng các lời gọi tiếp theo, đặc biệt khi muốn cố ý khai báo theo interface.
-5. Chạy build bằng cùng phiên bản Java/language level với dự án để xác nhận IDE và `javac` cùng chấp nhận kiểu đó.
+1. Place the cursor on the **variable name** `topics`, `scores`, `total`, or `mean` (not only on the word `var`). Open type information via **hover / Quick Info / Show Type / Type Information** provided by your IDE.
+2. Observe the displayed type, especially generics such as `List<String>` and `ArrayList<Integer>`. Also check the **initializer expression's type**, such as `List.of(...)`, if you need to trace the source of inference.
+3. Enable **inlay hints / type hints** for local variables if your IDE offers that option. Hints can appear next to `var` or the variable name, saving you from hovering repeatedly.
+4. Try replacing `var` with the **explicit type** suggested by the IDE's refactoring/quick fix, if available. Review the replacement before applying it: changing the declared type can affect subsequent calls, especially when you intentionally want to declare by interface.
+5. Run a build using the same Java version/language level as the project to verify that both the IDE and `javac` accept that type.
 
-Các ví dụ thao tác phổ biến (tên menu và phím tắt tùy phiên bản/cấu hình):
+Common IDE workflows (menu names and shortcuts vary by version/configuration):
 
-- **IntelliJ IDEA:** hover hoặc dùng chức năng hiển thị kiểu biểu thức/quick documentation; kiểm tra phần Java **inlay hints** và các gợi ý thay `var` bằng kiểu cụ thể.
-- **Eclipse IDE (JDT):** hover lên biến và xem Java type information; có thể dùng công cụ điều hướng/inspection để kiểm tra declaration, generic và kiểu trả về phương thức.
-- **Visual Studio Code:** cài Java language support có trình phân tích Java, hover lên tên biến để đọc kiểu; bật các **inlay hints** hỗ trợ bởi Java extension nếu muốn hiện ngay trong editor.
+- **IntelliJ IDEA:** hover or use expression type / quick documentation actions; check Java **inlay hints** and intentions for replacing `var` with an explicit type.
+- **Eclipse IDE (JDT):** hover over the variable and view Java type information; you can use navigation/inspection tools to examine declarations, generics, and method return types.
+- **Visual Studio Code:** install Java language support with a Java analyzer, hover over the variable name to read the type; enable **inlay hints** supported by the Java extension to display them inline in the editor.
 
-**Không lấy ảnh chụp giá trị debugger làm bằng chứng về kiểu suy luận.** Debugger cho biết giá trị và lớp runtime, trong khi hệ thống phân tích mã của IDE mới trả lời câu hỏi “trình biên dịch hiểu biến này có kiểu gì?”. Một trình soạn thảo chưa tải dự án Java hoặc dùng sai language level có thể hiển thị gợi ý thiếu/chưa chính xác; lúc đó hãy đồng bộ cấu hình JDK và chạy `javac`.
+**Do not treat debugger value snapshots as proof of inferred types.** A debugger shows runtime values and classes, whereas the IDE's code analyzer answers "what type does the compiler understand this variable to have?" An editor that has not loaded the Java project or uses the wrong language level may show incomplete/inaccurate hints; in that case, align the JDK configuration and run `javac`.
 
-### 3.1. Kiểm tra sự khác nhau giữa kiểu suy luận và kiểu khai báo tường minh
+### 3.1. Checking the difference between inferred and explicitly declared types
 
-Xem hai khai báo sau:
+Consider these two declarations:
 
 ```java
-// Đoạn minh họa bên trong một phương thức:
+// Illustrative snippet inside a method:
 var one = new ArrayList<String>();
 List<String> two = new ArrayList<>();
 ```
 
-IDE thường cho thấy:
+An IDE will typically show:
 
-- `one` có kiểu tĩnh **`ArrayList<String>`** vì kiểu được suy ra từ `new ArrayList<String>()`.
-- `two` có kiểu tĩnh **`List<String>`** do bạn chủ động khai báo theo interface, dù đối tượng tạo ra cũng là `ArrayList`.
+- `one` has static type **`ArrayList<String>`** because the type is inferred from `new ArrayList<String>()`.
+- `two` has static type **`List<String>`** because you deliberately declared it by interface, even though the created object is also an `ArrayList`.
 
-Khi API muốn giấu chi tiết triển khai, kiểu tường minh như `List<String>` có thể truyền đạt hợp đồng rõ hơn. Dùng `var` khi kiểu suy luận đã rõ và là kiểu bạn muốn người đọc dựa vào.
+When an API aims to hide implementation details, an explicit type such as `List<String>` can communicate the contract more clearly. Use `var` when the inferred type is obvious and is the type you want readers to rely on.
 
-## 4. Hỏi `javac` bằng lỗi biên dịch có chủ đích
+## 4. Querying `javac` with intentional compile errors
 
-### 4.1. `javac` kiểm tra kiểu nhưng không có lệnh chuẩn để liệt kê mọi kiểu `var`
+### 4.1. `javac` checks types, though it has no standard flag to list every `var` type
 
-Nếu code đúng, `javac` thường không in ra tên kiểu suy luận. Cách kiểm tra hữu ích khi đang học hoặc sửa lỗi là cố ý viết thao tác sai kiểu và xem compiler phản hồi. Hãy tách phép thử lỗi ra khỏi chương trình đang chạy tốt.
+When code is valid, `javac` usually does not print inferred type names. A helpful checking technique while learning or debugging is to intentionally write a type-mismatched operation and inspect the compiler's response. Keep error tests separate from working programs.
 
-Tạo tệp **`BadInference.java`**:
+Create a file named **`BadInference.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -141,69 +141,69 @@ import java.util.List;
 public class BadInference {
     public static void main(String[] args) {
         var quantity = 10;
-        quantity = "10";                 // Sai: quantity là int
+        quantity = "10";                 // Error: quantity is int
 
         var names = List.of("An", "Binh");
-        names.add(42);                   // Sai: names là List<String>
+        names.add(42);                   // Error: names is List<String>
 
-        var items = new ArrayList<>();   // Suy luận ArrayList<Object>
-        items.add("Java");               // Hợp lệ: String là Object
-        String first = items.get(0);     // Sai: get trả Object
+        var items = new ArrayList<>();   // Infers ArrayList<Object>
+        items.add("Java");               // Valid: String is Object
+        String first = items.get(0);     // Error: get returns Object
     }
 }
 ```
 
-Biên dịch để quan sát chẩn đoán:
+Compile to observe diagnostics:
 
 ```bash
 javac --release 17 -Xdiags:verbose BadInference.java
 ```
 
-**Đây là chương trình cố ý không biên dịch được**, nên không có lệnh `java BadInference` hay stdout. Chẩn đoán có thể khác câu chữ theo JDK, nhưng phải thể hiện các ràng buộc sau:
+**This program is intentionally uncompilable**, so there is no `java BadInference` command or stdout. Diagnostic wording may vary across JDKs, yet it must reflect these constraints:
 
-1. `quantity` là `int` nên không thể gán `String`.
-2. `names.add(42)` không nhận `int` như một phần tử `String`.
-3. `items.get(0)` có kiểu tĩnh `Object` nên không thể gán trực tiếp vào `String`.
+1. `quantity` is `int`, so `String` cannot be assigned.
+2. `names.add(42)` does not accept `int` as a `String` element.
+3. `items.get(0)` has static type `Object`, so it cannot be assigned directly to `String`.
 
-Cờ `-Xdiags:verbose` yêu cầu thông tin chẩn đoán chi tiết hơn trong `javac` của OpenJDK hiện đại; cách trình bày cụ thể có thể thay đổi. Không phụ thuộc việc thông báo lỗi in nguyên chữ “inferred type”. Ý nghĩa của lỗi nằm ở **kiểu nguồn, kiểu đích, chữ ký phương thức và tham số generic**.
+The `-Xdiags:verbose` flag requests more detailed diagnostics in modern OpenJDK `javac`; exact formatting may vary. Do not depend on the error message literally printing the words "inferred type." The diagnostic's meaning lies in the **source type, target type, method signature, and generic type arguments**.
 
-### 4.2. Bắt lỗi tại ranh giới phương thức để hiểu generic
+### 4.2. Catching errors at method boundaries to understand generics
 
-Một kỹ thuật dễ đọc hơn việc gán sai tùy tiện là viết hàm có tham số kiểu rõ ràng:
+A more readable technique than arbitrary bad assignments is writing a helper method with an explicit parameter type:
 
 ```java
-// Đoạn minh họa bên trong cùng một lớp:
+// Illustrative snippet inside the same class:
 static void acceptStrings(List<String> values) {
     System.out.println(values.size());
 }
 
 static void check() {
     var names = List.of("A", "B");
-    acceptStrings(names); // Hợp lệ: names là List<String>
+    acceptStrings(names); // Valid: names is List<String>
 
     var unknown = new ArrayList<>();
-    // acceptStrings(unknown); // Lỗi: ArrayList<Object> không phải List<String>
+    // acceptStrings(unknown); // Error: ArrayList<Object> is not List<String>
 }
 ```
 
-Dòng đã chú thích sẽ lỗi nếu bỏ dấu chú thích. Đây là cách xác nhận một API yêu cầu kiểu gì trong thực tế. Đừng “sửa” bằng ép kiểu không an toàn chỉ để biên dịch qua; hãy xác định đúng kiểu phần tử ngay khi tạo collection:
+The commented line fails if uncommented. This confirms what type an API actually expects in practice. Do not "fix" it with an unsafe cast just to make it compile; specify the right element type right when creating the collection:
 
 ```java
 var known = new ArrayList<String>();
-acceptStrings(known); // Hợp lệ
+acceptStrings(known); // Valid
 ```
 
-Hai đoạn trên **minh họa code trong lớp/phương thức** và không phải hai tệp Java độc lập. Chúng làm rõ ảnh hưởng của suy luận kiểu đến cách dùng API.
+The two snippets above **illustrate code inside a class/method** and are not two standalone Java files. They clarify how type inference affects API usage.
 
-## 5. Thử nhanh kiểu trong JShell bằng `/vars`
+## 5. Quickly testing types in JShell with `/vars`
 
-**JShell** là công cụ REPL đi kèm JDK hiện đại, thích hợp kiểm tra các biểu thức nhỏ mà không cần tạo tệp Java. Khởi động từ terminal:
+**JShell** is the REPL tool bundled with modern JDKs, handy for checking small expressions without creating a Java file. Start it from a terminal:
 
 ```bash
 jshell
 ```
 
-Nhập lần lượt các dòng sau trong JShell (không nhập dấu nhắc `jshell>`):
+Enter the following lines one by one in JShell (do not type the `jshell>` prompt):
 
 ```java
 var count = 4;
@@ -212,111 +212,111 @@ var scores = new java.util.ArrayList<Integer>();
 var empty = new java.util.ArrayList<>();
 ```
 
-Sau đó nhập **lệnh JShell**, không phải câu lệnh Java:
+Then enter a **JShell command**, not a Java statement:
 
 ```text
 /vars
 ```
 
-`/vars` liệt kê các biến JShell, kiểu và giá trị của chúng. Bạn cần quan sát các kiểu tương ứng:
+`/vars` lists JShell variables, their types, and their values. You should observe the corresponding types:
 
 ```text
 count   -> int
-topics  -> java.util.List<String> hoặc List<String>
-scores  -> java.util.ArrayList<Integer> hoặc ArrayList<Integer>
-empty   -> java.util.ArrayList<Object> hoặc ArrayList<Object>
+topics  -> java.util.List<String> or List<String>
+scores  -> java.util.ArrayList<Integer> or ArrayList<Integer>
+empty   -> java.util.ArrayList<Object> or ArrayList<Object>
 ```
 
-Phần trên là **diễn giải kiểu mong đợi**, không phải transcript stdout bắt buộc; cách rút gọn tên package và định dạng của JShell phụ thuộc phiên bản/feedback mode.
+The block above is an **expected type summary**, not a literal required stdout transcript; how JShell abbreviates package names and formats output depends on the version and feedback mode.
 
-Thử tiếp:
+Try next:
 
 ```java
 count = "four";
 ```
 
-JShell từ chối phép gán vì `count` đã có kiểu `int`. Sau đó gõ `/vars` để thấy biến vẫn giữ kiểu tĩnh ban đầu. Dùng `/exit` để thoát.
+JShell rejects the assignment because `count` already has type `int`. Then type `/vars` to see that the variable still keeps its initial static type. Use `/exit` to quit.
 
-**Giới hạn của JShell:** `/vars` liệt kê các biến khai báo ở phạm vi phiên JShell; nó không thay cho việc phân tích mọi biến cục bộ sâu bên trong một method, lambda hay ứng dụng lớn. Trường hợp đó, dùng IDE hoặc `javac` trên đúng mã nguồn dự án.
+**JShell limitations:** `/vars` lists variables declared at the JShell session scope; it is no substitute for analyzing local variables deep inside a method, lambda, or large application. In those cases, use an IDE or `javac` on the actual project source code.
 
-## 6. Kiểm tra bytecode với `javap` và hiểu giới hạn thông tin debug
+## 6. Inspecting bytecode with `javap` and understanding debug info limits
 
-### 6.1. `javap` quan sát gì?
+### 6.1. What does `javap` show?
 
-`javac` chuyển nguồn `.java` thành bytecode `.class`. Với một lớp có thông tin debug, công cụ `javap` có thể hiển thị:
+`javac` compiles `.java` source into `.class` bytecode. For a class containing debug information, `javap` can display:
 
-- **LocalVariableTable:** tên biến, phạm vi tồn tại theo bytecode, vị trí slot và biểu diễn kiểu JVM (descriptor) của biến cục bộ.
-- **LocalVariableTypeTable:** thông tin chữ ký generic của một số biến, nếu được ghi vào class file.
-- **LineNumberTable:** ánh xạ giữa bytecode và dòng mã nguồn.
-- Bytecode trong thân phương thức, khi dùng `-c` hoặc `-v`.
+- **LocalVariableTable:** variable names, bytecode scope ranges, slot indices, and JVM type representations (descriptors) of local variables.
+- **LocalVariableTypeTable:** generic signature information for some variables, if written into the class file.
+- **LineNumberTable:** mapping between bytecode offsets and source lines.
+- Bytecode inside method bodies, when using `-c` or `-v`.
 
-Để quan sát chương trình mẫu, biên dịch lại có debug information:
+To inspect the sample program, recompile with debug information:
 
 ```bash
 javac --release 17 -g TypeInferenceDemo.java
 javap -v -l TypeInferenceDemo
 ```
 
-Trong kết quả, tìm tên `main`, phần **LocalVariableTable** và **LocalVariableTypeTable**. Các kiểu đặc trưng có thể xuất hiện:
+In the output, locate `main`, **LocalVariableTable**, and **LocalVariableTypeTable**. Typical type representations may appear:
 
-| Biến | Descriptor JVM / thông tin kiểu | Cách hiểu |
+| Variable | JVM descriptor / type info | How to interpret |
 | --- | --- | --- |
 | `count`, `total` | `I` | `int` |
 | `mean` | `D` | `double` |
-| `topics` | `Ljava/util/List;` | `List` sau khi xóa tham số generic |
-| `scores` | `Ljava/util/ArrayList;` | `ArrayList` sau khi xóa tham số generic |
-| `topics` (generic signature nếu có) | `Ljava/util/List<Ljava/lang/String;>;` | `List<String>` |
+| `topics` | `Ljava/util/List;` | `List` after generic type erasure |
+| `scores` | `Ljava/util/ArrayList;` | `ArrayList` after generic type erasure |
+| `topics` (generic signature if present) | `Ljava/util/List<Ljava/lang/String;>;` | `List<String>` |
 
-Với `scores`, chữ ký generic nếu có tương ứng `ArrayList<Integer>`. Kết quả `javap` thực tế chứa thêm chỉ số constant pool, offset bytecode và thông tin của các biến khác, vì vậy không nên học thuộc bố cục từng dòng. `javap -c -l TypeInferenceDemo` phù hợp nếu muốn xem mã lệnh và bảng biến ngắn gọn hơn.
+For `scores`, the generic signature if present corresponds to `ArrayList<Integer>`. Real `javap` output includes constant pool indices, bytecode offsets, and entries for other variables, so do not memorize the line-by-line layout. `javap -c -l TypeInferenceDemo` is suitable if you want more compact instructions and variable tables.
 
-**Giới hạn rất quan trọng:**
+**Very important limitations:**
 
-1. **Bytecode không đánh dấu một biến từng được viết bằng `var` hay bằng tên kiểu tường minh.** Ví dụ `var count = 4;` và `int count = 4;` có thể cho kết quả thực thi và thông tin kiểu tương đương.
-2. **Generic bị type erasure.** Descriptor `Ljava/util/List;` tự nó không thể cho biết danh sách là `List<String>`. Chữ ký generic có thể được ghi trong debug metadata nhưng không phải bằng chứng rằng runtime lưu tham số kiểu trên từng đối tượng.
-3. **Bảng biến cục bộ phụ thuộc cách biên dịch.** Nếu không có debug symbols tương ứng, `LocalVariableTable` hoặc `LocalVariableTypeTable` có thể vắng mặt. Dùng `-g` khi tự tạo tệp thử nghiệm; không kết luận thiếu biến trong mã nguồn chỉ vì không thấy tên trong một tệp `.class` khác.
-4. Bytecode không phải công cụ tiện nhất để học suy luận kiểu hằng ngày. IDE và lỗi `javac` thường trực tiếp hơn; `javap` hữu ích khi cần hiểu chính xác phần thông tin nào sống sót sau biên dịch.
+1. **Bytecode does not mark whether a variable was originally written with `var` or an explicit type name.** For instance, `var count = 4;` and `int count = 4;` can produce equivalent execution behavior and type metadata.
+2. **Generics undergo type erasure.** The descriptor `Ljava/util/List;` alone cannot tell you the list is `List<String>`. Generic signatures may be recorded in debug metadata, yet are not proof that the runtime stores type arguments per object.
+3. **Local variable tables depend on compilation flags.** Without corresponding debug symbols, `LocalVariableTable` or `LocalVariableTypeTable` may be absent. Use `-g` in your own test files; do not conclude a variable is missing from source code just because its name does not appear in another `.class` file.
+4. Bytecode is not the most convenient tool for learning type inference day-to-day. IDE hints and `javac` errors are more direct; `javap` is useful when you need to see exactly what information survives compilation.
 
-### 6.2. Vì sao `getClass()` không thay được `javac` hay IDE?
+### 6.2. Why can't `getClass()` replace `javac` or an IDE?
 
-Xét:
+Consider:
 
 ```java
 List<String> asInterface = new ArrayList<>();
 var asConcrete = new ArrayList<String>();
 ```
 
-Cả hai có thể trả cùng kết quả từ `getClass()` vì đều tham chiếu đối tượng `ArrayList`. Tuy nhiên kiểu tĩnh là **`List<String>`** cho `asInterface` và **`ArrayList<String>`** cho `asConcrete`. Class runtime cũng không trả về tham số generic `String` của một đối tượng `ArrayList` thông thường. Vì vậy chọn công cụ theo thông tin cần chứng minh: IDE/`javac` cho kiểu tĩnh, debugger và `getClass()` cho đối tượng runtime, `javap` cho biểu diễn sau biên dịch.
+Both can return the same result from `getClass()` because both reference an `ArrayList` object. However, the static type is **`List<String>`** for `asInterface` and **`ArrayList<String>`** for `asConcrete`. Nor does the runtime class return the `String` generic type argument of a regular `ArrayList` object. Therefore, choose your tool according to what you need to prove: IDE/`javac` for static types, debugger and `getClass()` for runtime objects, `javap` for post-compilation representation.
 
-## 7. Các mẫu suy luận dễ gây hiểu nhầm
+## 7. Misleading inference patterns
 
-Bảng dưới đây nêu những trường hợp nên kiểm tra bằng hover, JShell và phép gán thử được biên dịch:
+The table below lists cases worth verifying with hover, JShell, and compiled test assignments:
 
-| Khai báo | Kiểu được suy ra / kết quả | Vì sao |
+| Declaration | Inferred type / result | Why |
 | --- | --- | --- |
-| `var x = 3;` | `int` | Literal số nguyên mặc định |
-| `var x = 3L;` | `long` | Hậu tố `L` |
-| `var p = 2.5;` | `double` | Literal số thực mặc định |
-| `var text = "Java";` | `String` | Literal chuỗi |
-| `var names = List.of("A", "B");` | `List<String>` | Type inference của phương thức generic `List.of` |
-| `var values = new ArrayList<String>();` | `ArrayList<String>` | Kiểu phần tử chỉ rõ trong constructor |
-| `var values = new ArrayList<>();` | `ArrayList<Object>` | Không có ngữ cảnh đích yêu cầu phần tử cụ thể |
-| `var values = List.of();` | `List<Object>` | Không có phần tử để suy ra kiểu hẹp hơn |
-| `var size = List.of("A").size();` | `int` | Kiểu trả về của `size()` |
-| `var result = true ? 1 : 2.5;` | `double` | Quy tắc kiểu của toán tử điều kiện số |
+| `var x = 3;` | `int` | Default integer literal |
+| `var x = 3L;` | `long` | `L` suffix |
+| `var p = 2.5;` | `double` | Default floating-point literal |
+| `var text = "Java";` | `String` | String literal |
+| `var names = List.of("A", "B");` | `List<String>` | Type inference of the generic `List.of` method |
+| `var values = new ArrayList<String>();` | `ArrayList<String>` | Element type specified in the constructor |
+| `var values = new ArrayList<>();` | `ArrayList<Object>` | No target context requiring a specific element type |
+| `var values = List.of();` | `List<Object>` | No elements from which to infer a narrower type |
+| `var size = List.of("A").size();` | `int` | Return type of `size()` |
+| `var result = true ? 1 : 2.5;` | `double` | Typing rules of the numeric conditional operator |
 
-**Điểm then chốt:** biểu thức khởi tạo được phân tích theo quy tắc Java; `var` chỉ nhận kết quả suy luận. Người đọc không nên nhìn giá trị một lần chạy rồi đoán kiểu.
+**Key point:** the initializer expression is analyzed according to Java's rules; `var` merely receives the inferred result. Readers should not look at a single runtime value and guess the type.
 
-### 7.1. Những khai báo không hợp lệ
+### 7.1. Invalid declarations
 
 ```java
-// Tất cả đều cố ý sai; chỉ dùng để nhận diện lỗi:
-var x = null;            // Không có kiểu suy luận từ null
-var y;                   // Thiếu initializer
-var z = {1, 2, 3};       // Array initializer trần cần ngữ cảnh kiểu
-var f = value -> value;  // Lambda thiếu target functional interface
+// All are intentionally wrong; used only to recognize errors:
+var x = null;            // No type can be inferred from null
+var y;                   // Missing initializer
+var z = {1, 2, 3};       // Bare array initializer needs type context
+var f = value -> value;  // Lambda lacks target functional interface
 ```
 
-Cách viết hợp lệ tương ứng:
+Corresponding valid forms:
 
 ```java
 String x = null;
@@ -324,49 +324,49 @@ var z = new int[] {1, 2, 3};
 java.util.function.Function<String, String> f = value -> value;
 ```
 
-Đây là các **đoạn minh họa khai báo**, không phải chương trình Java độc lập. Với lambda, nếu muốn dùng `var`, phải cung cấp ngữ cảnh kiểu của functional interface qua một biểu thức thích hợp; cách tường minh thường dễ đọc hơn. `var` dùng cho biến cục bộ có initializer (và những vị trí hỗ trợ của cú pháp Java), không dùng thay kiểu trả về, kiểu field hoặc tham số của phương thức thông thường.
+These are **declaration-illustration snippets**, not standalone Java programs. For lambdas, if you want to use `var`, you must supply a functional interface target context via an appropriate expression; the explicit form is usually easier to read. `var` is used for local variables with initializers (and other supported positions in Java syntax), not in place of return types, field types, or regular method parameters.
 
-### 7.2. Đừng nhầm kiểu với tính mutable, nullability hoặc đa hình
+### 7.2. Do not confuse type with mutability, nullability, or polymorphism
 
-- `var names = List.of("An");` có kiểu `List<String>`, nhưng danh sách do `List.of` tạo ra **không cho phép sửa**. Kiểu `List<String>` không tự khẳng định collection có mutable hay không.
-- `var maybeName = methodReturningNullableString();` vẫn có kiểu `String` dù giá trị ở runtime có thể là `null`. Nullability cần được phân tích bằng hợp đồng API và kiểm tra phù hợp.
-- `var animal = new Dog();` suy ra kiểu `Dog` nếu `Dog` là lớp của biểu thức `new`. Viết `Animal animal = new Dog();` sẽ có kiểu tĩnh `Animal` và vẫn có đối tượng thực tế là `Dog`. Điều này ảnh hưởng thành viên nào có thể gọi được ở compile time.
+- `var names = List.of("An");` has type `List<String>`, yet the list created by `List.of` **forbids modification**. The type `List<String>` alone does not confirm whether a collection is mutable.
+- `var maybeName = methodReturningNullableString();` still has type `String` even though the runtime value may be `null`. Nullability must be analyzed via API contracts and appropriate checks.
+- `var animal = new Dog();` infers type `Dog` if `Dog` is the class of the `new` expression. Writing `Animal animal = new Dog();` gives static type `Animal` while still holding an actual `Dog` object. This affects which members can be called at compile time.
 
-## 8. Quy trình xử lý một trường hợp suy luận khó
+## 8. Workflow for resolving a tricky inference case
 
-Khi IDE báo lỗi ở biến `var` hoặc code generic không biên dịch được, làm theo thứ tự:
+When the IDE reports an error on a `var` variable or generic code fails to compile, follow these steps in order:
 
-1. **Đọc biểu thức khởi tạo:** nó là literal, constructor, generic factory, method call, lambda hay toán tử điều kiện?
-2. **Hover tên biến và biểu thức** trong IDE; ghi lại kiểu đầy đủ, gồm `<T>`, wildcard và array nếu có.
-3. **Xem chữ ký phương thức nguồn** bằng điều hướng IDE hoặc Java API: `List.of`, `stream`, `map`, `sum`, `toList`... trả kiểu gì?
-4. **Chạy `javac`** với cấu hình Java phù hợp; nếu xảy ra lỗi, dùng `-Xdiags:verbose` để thấy kiểu nguồn/đích hoặc tham số generic mâu thuẫn.
-5. **Rút gọn biểu thức trong JShell** và xem `/vars` nếu muốn thử nhanh một initializer độc lập.
-6. Chỉ **dùng `javap`** khi cần biết bảng biến, generic signature hoặc bytecode chứa gì; hãy biên dịch có `-g` trong thí nghiệm của mình.
-7. **Quyết định cách viết rõ hơn:** giữ `var` nếu suy luận hiển nhiên; ghi kiểu tường minh nếu cần khóa hợp đồng ở interface/generic hoặc tránh `Object` bị suy luận ngoài ý muốn.
+1. **Read the initializer expression:** is it a literal, constructor, generic factory, method call, lambda, or conditional operator?
+2. **Hover over the variable name and expression** in the IDE; note the full type, including `<T>`, wildcards, and arrays if any.
+3. **Check the source method's signature** via IDE navigation or the Java API: what do `List.of`, `stream`, `map`, `sum`, `toList`, etc. return?
+4. **Run `javac`** with the matching Java configuration; if an error occurs, use `-Xdiags:verbose` to see the conflicting source/target types or generic arguments.
+5. **Isolate the expression in JShell** and check `/vars` if you want to quickly test a standalone initializer.
+6. Only **use `javap`** when you need to see what variable tables, generic signatures, or bytecode contain; compile with `-g` in your experiment.
+7. **Decide on the clearer form:** keep `var` if inference is obvious; write an explicit type if you need to lock an interface/generic contract or avoid unintended `Object` inference.
 
-Ví dụ cần sửa:
+Example needing a fix:
 
 ```java
-// Khai báo sau có kiểu ArrayList<Object>:
+// This declaration has type ArrayList<Object>:
 var labels = new ArrayList<>();
 labels.add("A");
-// String first = labels.get(0);  // Lỗi biên dịch: Object -> String
+// String first = labels.get(0);  // Compile error: Object -> String
 
-// Sửa tại nguồn suy luận:
+// Fix at the inference source:
 var typedLabels = new ArrayList<String>();
 typedLabels.add("A");
-String first = typedLabels.get(0); // Hợp lệ
+String first = typedLabels.get(0); // Valid
 ```
 
-Đừng ép kiểu `(String) labels.get(0)` để che đi việc thiếu ràng buộc generic. Sửa kiểu phần tử ở nơi tạo danh sách làm cho các thao tác tiếp theo được kiểm tra đúng từ đầu.
+Do not cast `(String) labels.get(0)` to mask a missing generic constraint. Fixing the element type where the list is created ensures subsequent operations are properly checked from the start.
 
-## 9. Bài tự thực hành có kiểm chứng
+## 9. Verifiable hands-on practice
 
-1. Mở `TypeInferenceDemo.java` trong IDE, ghi kiểu mà IDE hiển thị cho năm biến `count`, `topics`, `scores`, `total` và `mean`. Đối chiếu bảng ở mục 2.
-2. Chạy `javac --release 17 TypeInferenceDemo.java` và `java TypeInferenceDemo`. So sánh stdout đúng năm dòng đã nêu.
-3. Biên dịch `BadInference.java` với `-Xdiags:verbose`. Với mỗi lỗi, chỉ ra kiểu **nguồn**, kiểu **đích** hoặc tham số generic bị sai. Chương trình lỗi không chạy được là kết quả dự kiến.
-4. Mở `jshell`, khai báo `var items = new java.util.ArrayList<>();`, sau đó dùng `/vars`. Kiểm tra vì sao kiểu phần tử là `Object`.
-5. Biên dịch lại chương trình mẫu bằng `-g` và xem `javap -v -l TypeInferenceDemo`. Tìm descriptor `I`, `D`, `Ljava/util/List;` và generic signature khi có. Giải thích vì sao metadata này **không cho biết** nguồn viết `var` hay tên kiểu.
-6. Thử thay `var scores` bằng `List<Integer> scores` (giữ nguyên initializer). Chương trình vẫn có thể chạy giống nhau, nhưng IDE sẽ báo kiểu **biến** khác: `List<Integer>` thay vì `ArrayList<Integer>`.
+1. Open `TypeInferenceDemo.java` in your IDE and record the types the IDE shows for the five variables `count`, `topics`, `scores`, `total`, and `mean`. Compare with the table in section 2.
+2. Run `javac --release 17 TypeInferenceDemo.java` and `java TypeInferenceDemo`. Compare stdout against the five lines shown earlier.
+3. Compile `BadInference.java` with `-Xdiags:verbose`. For each error, identify the **source** type, **target** type, or mismatched generic type argument. The failing program not being runnable is the expected outcome.
+4. Open `jshell`, declare `var items = new java.util.ArrayList<>();`, then run `/vars`. Verify why the element type is `Object`.
+5. Recompile the sample program with `-g` and inspect `javap -v -l TypeInferenceDemo`. Locate descriptors `I`, `D`, `Ljava/util/List;`, and generic signatures where present. Explain why this metadata **does not indicate** whether the source wrote `var` or an explicit type name.
+6. Try replacing `var scores` with `List<Integer> scores` (keeping the initializer unchanged). The program may still run identically, yet the IDE will report a different **variable** type: `List<Integer>` instead of `ArrayList<Integer>`.
 
-**Tiêu chí nắm vững:** tự trả lời được “kiểu tĩnh của biến là gì, tại sao trình biên dịch suy ra kiểu đó, và công cụ nào chứng minh được điều gì?” trước khi dựa vào giá trị runtime. Đây là kỹ năng nền giúp dùng `var` đúng, đọc API generic dễ hơn và sửa lỗi biên dịch Java nhanh hơn.
+**Mastery criterion:** be able to answer "what is the variable's static type, why did the compiler infer that type, and which tool proves what?" before relying on runtime values. This is a foundational skill for using `var` properly, reading generic APIs more easily, and fixing Java compile errors faster.

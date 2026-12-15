@@ -1,33 +1,33 @@
-# Java Phaser: Phân biệt arrive() và arriveAndAwaitAdvance()
+# Java Phaser: Distinguishing arrive() and arriveAndAwaitAdvance()
 
-## 1. Vấn đề: “đã đến điểm đồng bộ” khác với “đợi tất cả cùng đến”
+## 1. The problem: "reached the synchronization point" vs. "wait for everyone to arrive"
 
-Một nhóm worker xử lý dữ liệu theo từng vòng. Ở vòng thứ nhất, mỗi worker cần tính xong một phần dữ liệu, thông báo đã hoàn tất rồi mới để nhóm bắt đầu vòng thứ hai. Nhưng không phải worker nào cũng cần đứng chờ ngay khi báo đã xong. Có worker cần **ghi nhận đã đến** rồi tiếp tục làm công việc độc lập; worker khác phải **dừng tại hàng rào** cho tới khi mọi bên tham gia đều đến.
+A group of workers processes data in rounds. In the first round, each worker needs to finish computing a slice of data and signal completion before the group starts the second round. Yet not every worker needs to pause immediately upon reporting completion. One worker may want to **record its arrival** and continue doing independent work; another must **stop at the barrier** until every participant arrives.
 
-`java.util.concurrent.Phaser` giải quyết bài toán đồng bộ theo nhiều **pha** (*phase*), với số **bên tham gia đã đăng ký** (*registered parties*) có thể thay đổi qua thời gian. Hai phương thức cốt lõi:
+`java.util.concurrent.Phaser` solves multi-**phase** synchronization where the number of **registered parties** can change over time. Two core methods:
 
-- **`arrive()`**: ghi nhận **một party đã đến trong pha hiện tại**, không đứng chờ các party còn lại. Trả về **số pha mà lượt đến được ghi nhận** (hoặc số âm nếu Phaser đã kết thúc).
-- **`arriveAndAwaitAdvance()`**: ghi nhận party đã đến **và chờ** cho đến khi pha tiến lên hoặc Phaser kết thúc. Có tác dụng tương đương **`awaitAdvance(arrive())`**. Trên lộ trình bình thường, lời gọi chỉ trở lại sau khi pha đã chuyển; với pha ban đầu 0, kết quả quan sát được là 1 sau khi cả nhóm đến. Khi terminated, kết quả là số pha âm theo hợp đồng.
+- **`arrive()`**: records **one party arriving in the current phase**, without waiting for the remaining parties. Returns **the phase number in which the arrival was recorded** (or a negative number if the Phaser has terminated).
+- **`arriveAndAwaitAdvance()`**: records the party's arrival **and waits** until the phase advances or the Phaser terminates. Effectively equivalent to **`awaitAdvance(arrive())`**. On the normal path, the call returns only after the phase transitions; starting from phase 0, the observed result is 1 once the whole group arrives. When terminated, the result is a negative phase number per contract.
 
-Đây **không** phải hai tên gọi thay thế cho nhau: chúng khác nhau ở việc có chờ tại barrier hay không, và cách bố trí pipeline công việc.
+These are **not** interchangeable names for the same action: they differ in whether they wait at the barrier and how the work pipeline is structured.
 
-Phần này thuộc chủ đề **Phaser** của Java 7. `Phaser`, `arrive`, `arriveAndAwaitAdvance`, `awaitAdvance` và `arriveAndDeregister` ra đời từ **Java 7** và vẫn là API chuẩn trong các JDK hiện đại, không bị deprecated. Chương trình thực hành bên dưới dùng các cú pháp Java hiện đại, kiểm thử bằng **JDK 17**.
+This section belongs to the **Phaser** topic in Java 7. `Phaser`, `arrive`, `arriveAndAwaitAdvance`, `awaitAdvance`, and `arriveAndDeregister` were introduced in **Java 7** and remain standard, non-deprecated APIs in modern JDKs. The hands-on programs below use modern Java syntax and were verified on **JDK 17**.
 
-### Bạn sẽ học được
+### What you will learn
 
-1. Hiểu các trạng thái `registered`, `arrived`, `unarrived`, `phase` và điều kiện chuyển pha.
-2. Dùng `arrive()` khi chỉ muốn ghi nhận sự kiện đến mà **không tự chặn caller**.
-3. Dùng `arriveAndAwaitAdvance()` làm hàng rào đồng bộ cuối mỗi vòng.
-4. Tách `arrive()` và `awaitAdvance(...)` khi cần thêm logic giữa hai bước hoặc có timeout/interruption.
-5. Biết vì sao `awaitAdvance` đơn lẻ **không** ghi nhận một party đã đến.
-6. Quản lý đăng ký/hủy đăng ký đúng lúc và tránh double arrival.
-7. Xử lý hỏng task, chờ vô hạn, timeout, interrupt và kết thúc Phaser.
-8. Diễn giải số pha trả về, trạng thái snapshot và quy tắc memory visibility.
-9. Chạy mã Java 17 tự kiểm chứng tất cả những hành vi quan trọng.
+1. Understand `registered`, `arrived`, `unarrived`, `phase` states and phase transition conditions.
+2. Use `arrive()` when you only want to record an arrival event **without blocking the caller**.
+3. Use `arriveAndAwaitAdvance()` as a synchronization barrier at the end of each round.
+4. Separate `arrive()` and `awaitAdvance(...)` when you need extra logic in between or timeout/interruption support.
+5. Know why `awaitAdvance` alone **does not** record a party's arrival.
+6. Manage registration/deregistration at the right time and avoid double arrivals.
+7. Handle task failures, indefinite waits, timeouts, interrupts, and Phaser termination.
+8. Interpret returned phase numbers, snapshot state, and memory visibility rules.
+9. Run Java 17 code to verify all key behaviors yourself.
 
-## 2. Các thành phần cốt lõi của một Phaser
+## 2. Core components of a Phaser
 
-Hãy bắt đầu bằng:
+Let's start with:
 
 ```java
 import java.util.concurrent.Phaser;
@@ -35,19 +35,19 @@ import java.util.concurrent.Phaser;
 Phaser phaser = new Phaser(3);
 ```
 
-Đây là đoạn khởi tạo có thể dùng trong một phương thức/class Java, với ba **registered parties** ban đầu. Không có ba đối tượng `Thread` nào được tạo tự động: `3` chỉ là **số lượt arrival được yêu cầu** để pha hiện tại kết thúc, theo giao thức do ứng dụng đảm bảo.
+This is an initialization snippet usable in a Java method/class with three initial **registered parties**. No three `Thread` objects are created automatically: `3` is simply **the number of arrivals required** for the current phase to finish, enforced by the application's protocol.
 
-Một Phaser có các trạng thái:
+A Phaser tracks these states:
 
-| Thành phần | Ý nghĩa | Cách quan sát |
+| Component | Meaning | How to observe |
 | --- | --- | --- |
-| `phase` | Vòng đồng bộ hiện tại, bắt đầu từ 0 | `getPhase()` |
-| `registered parties` | Tổng số party đã đăng ký | `getRegisteredParties()` |
-| `arrived parties` | Số party đã báo đến trong pha hiện tại | `getArrivedParties()` |
-| `unarrived parties` | Số party chưa báo đến trong pha hiện tại | `getUnarrivedParties()` |
-| `terminated` | Phaser đã kết thúc; chờ sẽ được giải phóng | `isTerminated()` |
+| `phase` | Current synchronization round, starting at 0 | `getPhase()` |
+| `registered parties` | Total number of registered parties | `getRegisteredParties()` |
+| `arrived parties` | Number of parties arrived in the current phase | `getArrivedParties()` |
+| `unarrived parties` | Number of parties not yet arrived in the current phase | `getUnarrivedParties()` |
+| `terminated` | Phaser has ended; waiters are released | `isTerminated()` |
 
-Với `new Phaser(3)` ở pha 0:
+With `new Phaser(3)` at phase 0:
 
 ```text
 registered = 3
@@ -55,77 +55,77 @@ arrived    = 0
 unarrived  = 3
 phase      = 0
 
-Party A gọi arrive(): unarrived còn 2
-Party B gọi arrive(): unarrived còn 1
-Party C gọi arrive(): unarrived về 0 -> chuyển sang phase 1
+Party A calls arrive(): unarrived becomes 2
+Party B calls arrive(): unarrived becomes 1
+Party C calls arrive(): unarrived hits 0 -> transitions to phase 1
 
-Ngay sau khi pha tiến lên (nếu số đăng ký không đổi):
+Right after phase advances (if registrations unchanged):
 registered = 3
 arrived    = 0
 unarrived  = 3
 phase      = 1
 ```
 
-Phaser chuyển pha khi **tất cả party còn cần arrival của pha đó đã đến**. Đối với `Phaser` mặc định, nếu số registered parties trở thành 0 do `arriveAndDeregister`, `onAdvance` mặc định sẽ kết thúc Phaser.
+Phaser advances when **all parties still needing arrival in that phase have arrived**. For a default `Phaser`, if registered parties become 0 via `arriveAndDeregister`, the default `onAdvance` terminates the Phaser.
 
-### 2.1. “Party” không đồng nghĩa với “thread”
+### 2.1. "Party" is not synonymous with "thread"
 
-Khác với việc gắn một ID đăng ký vào từng luồng, `Phaser` quản lý **số lượng** party. Nó không giữ danh sách thread đăng ký hay tự xác nhận “thread A đã gọi arrive pha này rồi”. Theo Javadoc, gọi phương thức arrival từ một party chưa đăng ký là **lỗi sử dụng**, nhưng có thể chỉ bị phát hiện muộn, nếu có.
+Rather than binding a registration ID to each thread, `Phaser` manages a **count** of parties. It does not maintain a list of registered threads or verify "thread A already called arrive this phase". Per the Javadoc, calling an arrival method from an unregistered party is a **usage error**, though it may be detected late, if at all.
 
-Do đó:
+Therefore:
 
-- Ứng dụng phải xác định mỗi party là một worker/task/coordinator nào.
-- Không để một party gọi `arrive` hai lần trong **cùng pha**.
-- Không dùng `arriveAndAwaitAdvance` sau `arrive` của cùng party trong pha chưa chuyển: hành động thứ hai lại đếm thêm một lượt đến.
-- Không để một party đã deregister tiếp tục tham gia arrival như còn đăng ký.
-- Không dùng `getRegisteredParties()` như một bảng đăng ký danh tính task.
+- The application must define which worker/task/coordinator corresponds to each party.
+- Do not let a party call `arrive` twice in the **same phase**.
+- Do not call `arriveAndAwaitAdvance` after `arrive` for the same party before the phase transitions: the second call counts another arrival.
+- Do not let a deregistered party continue calling arrival as if still registered.
+- Do not treat `getRegisteredParties()` as a task identity registry.
 
-**Số lượng party phải phản ánh đúng giao thức nghiệp vụ**; Phaser không tự kiểm tra điều này cho bạn.
+**The party count must accurately reflect the business protocol**; Phaser does not validate this for you.
 
-### 2.2. Khởi tạo có và không có party
+### 2.2. Initializing with and without parties
 
 ```java
 Phaser empty = new Phaser();
 Phaser pair = new Phaser(2);
 ```
 
-`new Phaser()` bắt đầu với **0 registered parties**, pha 0; cần `register()` trước khi party được phép gọi arrival. Đừng gọi `arrive` trên Phaser chưa đăng ký và kỳ vọng nó được coi là một lượt hợp lệ.
+`new Phaser()` starts with **0 registered parties**, phase 0; `register()` is required before a party may arrive. Never call `arrive` on an unregistered Phaser expecting it to count as a valid turn.
 
-`new Phaser(2)` có hai party đã đăng ký ngay từ đầu. Hai party đó có thể được đại diện bằng hai worker, hoặc worker và main coordinator. Nếu main cũng gọi `arriveAndAwaitAdvance`, main **phải được tính trong số registered parties**.
+`new Phaser(2)` has two registered parties from the start. Those two parties can be represented by two workers, or a worker and a main coordinator. If main also calls `arriveAndAwaitAdvance`, main **must be included in the registered party count**.
 
-### 2.3. Giá trị giám sát là snapshot
+### 2.3. Monitoring values are snapshots
 
-`getPhase`, `getRegisteredParties`, `getArrivedParties`, `getUnarrivedParties` phù hợp cho quan sát và debug, nhưng có thể thay đổi tức thì khi các luồng khác gọi `arrive`, `register` hoặc `arriveAndDeregister`.
+`getPhase`, `getRegisteredParties`, `getArrivedParties`, and `getUnarrivedParties` are suitable for observation and debugging, but can change instantly when other threads call `arrive`, `register`, or `arriveAndDeregister`.
 
-Không xây thuật toán điều phối chỉ dựa trên:
+Do not build coordination logic solely on:
 
 ```java
 if (phaser.getUnarrivedParties() == 1) {
-    // Không thể suy chắc rằng mình mãi là party cuối cùng.
+    // Cannot reliably assume you will remain the last party.
 }
 ```
 
-Đây là đoạn minh họa cảnh báo race; không được xem snapshot là một khóa loại trừ lẫn nhau.
+This snippet illustrates a race warning; a snapshot must never be treated as a mutual-exclusion lock.
 
-## 3. `arrive()`: thông báo đến, không chờ
+## 3. `arrive()`: report arrival without waiting
 
-Chữ ký:
+Signature:
 
 ```java
 public int arrive()
 ```
 
-Đây là **chữ ký API**, không phải phương thức cần tự viết lại.
+This is an **API signature**, not a method to reimplement yourself.
 
-Ý nghĩa:
+Meaning:
 
-1. Ghi nhận một lượt đến của một party trong pha hiện tại.
-2. Giảm số `unarrived parties` của pha đó.
-3. Nếu đây là lượt đến cuối cùng, Phaser có thể gọi `onAdvance` và tiến sang pha tiếp theo.
-4. **Không chờ** các party khác đến; caller có thể tiếp tục ngay sau khi ghi nhận. Tuy nhiên việc kích hoạt `onAdvance` của bên cuối cùng có thể mất thời gian nếu callback được cài đặt lâu: không hiểu “không chờ party khác” thành cam kết phương thức luôn tức thời trong mọi trường hợp.
-5. Trả về **số pha mà lượt arrival đã áp dụng**, hoặc số âm nếu Phaser terminated.
+1. Records one arrival of a party in the current phase.
+2. Decrements the `unarrived parties` count for that phase.
+3. If this is the final arrival, Phaser may invoke `onAdvance` and advance to the next phase.
+4. **Does not wait** for other parties to arrive; the caller can proceed immediately after recording. However, invoking `onAdvance` by the final party can take time if the callback is slow: do not interpret "does not wait for other parties" as a guarantee that the method is always instantaneous in every situation.
+5. Returns **the phase number to which the arrival applied**, or a negative number if the Phaser terminated.
 
-### 3.1. Ví dụ một party đến sớm
+### 3.1. Example of one party arriving early
 
 ```java
 Phaser p = new Phaser(2);
@@ -136,7 +136,7 @@ System.out.println(p.getPhase());
 System.out.println(p.getUnarrivedParties());
 ```
 
-Đây là đoạn minh họa **chạy tuần tự khi chưa có party thứ hai đến**; output:
+This is an illustrative snippet **running sequentially before the second party arrives**; output:
 
 ```text
 0
@@ -144,73 +144,73 @@ System.out.println(p.getUnarrivedParties());
 1
 ```
 
-Party thứ nhất đã đến pha 0, nhưng pha vẫn là 0 vì còn một party chưa đến. `arrive()` **không tự đợi** party còn lại.
+The first party arrived in phase 0, yet the phase remains 0 because one party has not arrived yet. `arrive()` **does not wait** for the remaining party.
 
-### 3.2. `arrive()` không deregister
+### 3.2. `arrive()` does not deregister
 
-Đây là nhầm lẫn phổ biến: gọi `arrive()` **không làm giảm tổng số registered parties**. Party đã đăng ký vẫn phải báo đến ở pha tiếp theo nếu Phaser còn hoạt động.
+This is a common misconception: calling `arrive()` **does not decrement total registered parties**. The registered party must still report arrival in the next phase if the Phaser remains active.
 
-Ví dụ với `new Phaser(2)`, sau khi cả hai đã gọi arrive để chuyển sang pha 1, Phaser tiếp tục có 2 registered parties, và pha 1 cũng cần 2 lượt arrival mới chuyển tiếp.
+For example, with `new Phaser(2)`, after both call arrive to transition to phase 1, the Phaser still has 2 registered parties, and phase 1 also requires 2 arrivals to advance further.
 
-Muốn rời hẳn những vòng sau, phải gọi `arriveAndDeregister()` đúng lúc.
+To leave future rounds permanently, call `arriveAndDeregister()` at the appropriate time.
 
-### 3.3. Khi nào nên dùng `arrive()`?
+### 3.3. When should you use `arrive()`?
 
-Một worker cần:
+When a worker needs to:
 
-- Báo đã hoàn tất dữ liệu của vòng hiện tại.
-- **Tiếp tục xử lý việc độc lập** không đụng tới dữ liệu mà các worker khác chưa công bố.
-- Chỉ chờ chuyển pha ở một thời điểm sau đó.
+- Report that it has finished its data for the current round.
+- **Continue processing independent work** that does not touch data other workers haven't published yet.
+- Wait for the phase transition only at a later point.
 
-Ví dụ:
+Example:
 
 ```java
 int phase = phaser.arrive();
 
-// Làm công việc độc lập với dữ liệu của pha kế tiếp.
-// Không chạm shared state nếu giao thức yêu cầu barrier.
+// Perform work independent of the next phase's data.
+// Do not touch shared state where the protocol requires a barrier.
 
 int newPhase = phaser.awaitAdvance(phase);
 ```
 
-Đây là đoạn minh họa với `phaser` đã đăng ký cho party này. `awaitAdvance(phase)` có thể chặn nếu các party khác chưa đến, nhưng **không ghi thêm lượt arrival**.
+This is an illustrative snippet with `phaser` already registered for this party. `awaitAdvance(phase)` may block if other parties haven't arrived, but **does not record an additional arrival**.
 
-### 3.4. Vì sao trả token là pha cũ?
+### 3.4. Why does it return the old phase as a token?
 
-`arrive()` trả số pha mà lượt đến của bạn **được tính cho pha đó**, không phải bảo đảm tất cả đã đến.
+`arrive()` returns the phase in which your arrival **was counted**, not a guarantee that everyone has arrived.
 
-Cụ thể:
+Specifically:
 
-- Với pha 0, `arrive()` trả 0 dù nó có thể chính là lượt đến cuối làm pha chuyển sang 1.
-- Nếu muốn chờ đúng lần chuyển pha vừa báo đến, gọi `awaitAdvance(arrivalPhase)`.
-- Đừng gọi `awaitAdvance(phaser.getPhase())` như một lối thay thế vô điều kiện: giữa `arrive()` và `getPhase()`, pha có thể đã tiến, khiến bạn vô tình đợi **pha tiếp theo**.
+- In phase 0, `arrive()` returns 0 even if it happened to be the final arrival advancing the phase to 1.
+- To wait for the exact phase transition you just reported to, call `awaitAdvance(arrivalPhase)`.
+- Never call `awaitAdvance(phaser.getPhase())` as an unconditional substitute: between `arrive()` and `getPhase()`, the phase may already have advanced, causing you to accidentally wait on **the next phase**.
 
-Lưu đúng **return value của `arrive()`** là cách tránh race này.
+Saving the **return value of `arrive()`** is how you avoid this race.
 
-## 4. `arriveAndAwaitAdvance()`: đến và chờ cùng nhau
+## 4. `arriveAndAwaitAdvance()`: arrive and wait together
 
-Chữ ký:
+Signature:
 
 ```java
 public int arriveAndAwaitAdvance()
 ```
 
-Phương thức:
+The method:
 
-1. Ghi nhận party đã đến pha hiện tại, như `arrive()`.
-2. Chờ cho đến khi những party còn lại hoàn tất arrival và pha tiến lên, hoặc Phaser bị terminated.
-3. Quay về để caller bắt đầu bước công việc tiếp theo đã được đồng bộ.
+1. Records the party's arrival in the current phase, like `arrive()`.
+2. Waits until the remaining parties complete their arrivals and the phase advances, or the Phaser is terminated.
+3. Returns so the caller can begin the next synchronized step.
 
-Theo Javadoc, tác dụng tương đương:
+Per the Javadoc, its effect is equivalent to:
 
 ```java
 int phase = phaser.arrive();
 int next = phaser.awaitAdvance(phase);
 ```
 
-Đây là mô hình phân rã hai bước tương ứng với một lời gọi `arriveAndAwaitAdvance`, **không** phải lời khuyên thực hiện cả hai cách cho cùng một lượt đến.
+This is a two-step decomposition equivalent to one `arriveAndAwaitAdvance` call, **not** advice to perform both for the same arrival.
 
-### 4.1. Một barrier lặp được
+### 4.1. A repeatable barrier
 
 ```java
 for (int round = 0; round < 3; round++) {
@@ -218,129 +218,129 @@ for (int round = 0; round < 3; round++) {
     int newPhase = phaser.arriveAndAwaitAdvance();
 
     if (newPhase < 0) {
-        break; // Group đã terminated.
+        break; // Group has terminated.
     }
 }
 ```
 
-Đây là đoạn minh họa không độc lập: `doWork` và `phaser` phải được định nghĩa, mỗi party phải được đăng ký trước, các party khác phải đến đúng số vòng. Một vòng mới chỉ được bắt đầu sau khi pha đồng bộ đã tiến.
+This is a non-standalone snippet: `doWork` and `phaser` must be defined, each party must be pre-registered, and other parties must arrive for the same number of rounds. A new round starts only after the synchronization phase advances.
 
-### 4.2. Pha trả về và pha hiện tại
+### 4.2. Returned phase vs. current phase
 
-Trong ví dụ bình thường đã kiểm thử bằng JDK 17:
+In a normal example verified on JDK 17:
 
 ```text
-Bắt đầu phase = 0
-Party A: arriveAndAwaitAdvance() đang chờ
-Party B: arriveAndAwaitAdvance() là lượt đến cuối
+Start phase = 0
+Party A: arriveAndAwaitAdvance() is waiting
+Party B: arriveAndAwaitAdvance() is the final arrival
 
-Khi cả hai trở về:
-phase hiện tại = 1
-giá trị trả về = 1 trên hai lời gọi
+When both return:
+current phase = 1
+return value = 1 on both calls
 ```
 
-Trong khi đó `arrive()` được thực hiện cho cùng pha 0 sẽ trả **0**. Phân biệt **pha ghi nhận lượt đến** với **pha đạt được sau khi chờ chuyển pha** giúp tránh những lỗi off-by-one.
+Meanwhile `arrive()` executed for the same phase 0 returns **0**. Distinguishing **the phase recording the arrival** from **the phase reached after waiting for transition** prevents off-by-one bugs.
 
-Khi Phaser bị kết thúc, `arriveAndAwaitAdvance()` có thể trả **số âm**, không coi giá trị đó là một pha bình thường.
+When a Phaser is terminated, `arriveAndAwaitAdvance()` can return a **negative number**; do not treat that value as a normal phase.
 
-### 4.3. Phương thức chờ không thể interrupt trực tiếp
+### 4.3. Wait method cannot be interrupted directly
 
-`arriveAndAwaitAdvance()` **không khai báo `InterruptedException`**, và cơ chế đợi bên trong tương đương `awaitAdvance` **không dừng việc đợi chỉ vì thread bị interrupt**. Trạng thái interrupt của thread được giữ/khôi phục theo hợp đồng.
+`arriveAndAwaitAdvance()` **does not declare `InterruptedException`**, and its internal wait mechanism equivalent to `awaitAdvance` **does not stop waiting just because the thread is interrupted**. The thread's interrupt status is preserved/restored per contract.
 
-Vì vậy câu sau **không** tạo ra một barrier có timeout hoặc chờ interruptible:
+Thus the following does **not** create a barrier with timeout or interruptible waiting:
 
 ```java
 phaser.arriveAndAwaitAdvance();
 ```
 
-Nếu cần timeout/interruption, dùng `arrive()` trước, rồi gọi `awaitAdvanceInterruptibly(phase,...)`. Chi tiết và quy trình khôi phục nằm ở mục 8.
+If timeout/interruption is needed, call `arrive()` first and then `awaitAdvanceInterruptibly(phase,...)`. Details and recovery flows are in section 8.
 
-### 4.4. Không dùng với party chưa đăng ký
+### 4.4. Do not use with an unregistered party
 
-Giống `arrive()`, `arriveAndAwaitAdvance()` yêu cầu caller đại diện một party đã đăng ký. Nếu chưa đăng ký hoặc đã deregister, đây là **lỗi sử dụng**; Java có thể không phát hiện ngay vì không gắn danh tính party với thread.
+Like `arrive()`, `arriveAndAwaitAdvance()` requires the caller to represent a registered party. If unregistered or already deregistered, this is a **usage error**; Java may not detect it immediately because party identity is not bound to threads.
 
-Không chạy “ai cũng được gọi barrier” trên một `Phaser(1)` chỉ vì compiler cho phép.
+Never allow "anyone to call the barrier" on a `Phaser(1)` just because the compiler allows it.
 
-## 5. Bảng so sánh nhanh các phương thức liên quan
+## 5. Quick comparison table of related methods
 
-| API | Ghi nhận arrival? | Tự chờ pha chuyển? | Xóa đăng ký party? | Kết quả |
+| API | Records arrival? | Waits for phase transition? | Removes party registration? | Result |
 | --- | --- | --- | --- | --- |
-| `arrive()` | **Có** | **Không** | **Không** | Pha lượt đến áp dụng, hoặc âm khi terminated |
-| `arriveAndAwaitAdvance()` | **Có** | **Có** | **Không** | Kết quả sau chờ chuyển pha, hoặc âm khi terminated |
-| `awaitAdvance(phase)` | **Không** | **Có**, nếu current phase vẫn bằng `phase` | **Không** | Pha đạt được hoặc giá trị âm khi terminated |
-| `awaitAdvanceInterruptibly(phase, timeout, unit)` | **Không** | **Có**, ngắt được và có deadline | **Không** | Pha đạt được; có thể ném `InterruptedException`/`TimeoutException` |
-| `arriveAndDeregister()` | **Có** | **Không** | **Có** | Pha arrival áp dụng, hoặc âm khi terminated |
-| `register()` | **Không** | Không chờ barrier thông thường, nhưng có thể đợi `onAdvance` đang chạy | **Thêm một party** | Pha đăng ký, hoặc âm nếu terminated |
-| `forceTermination()` | Không | Không; giải phóng các waiter | Không tự thay đổi count registered | Không trả về |
+| `arrive()` | **Yes** | **No** | **No** | Phase where arrival applied, or negative if terminated |
+| `arriveAndAwaitAdvance()` | **Yes** | **Yes** | **No** | Result after phase transition wait, or negative if terminated |
+| `awaitAdvance(phase)` | **No** | **Yes**, if current phase still equals `phase` | **No** | Reached phase or negative value if terminated |
+| `awaitAdvanceInterruptibly(phase, timeout, unit)` | **No** | **Yes**, interruptible and with deadline | **No** | Reached phase; may throw `InterruptedException`/`TimeoutException` |
+| `arriveAndDeregister()` | **Yes** | **No** | **Yes** | Phase where arrival applied, or negative if terminated |
+| `register()` | **No** | Does not wait on normal barrier, but may wait on running `onAdvance` | **Adds one party** | Registration phase, or negative if terminated |
+| `forceTermination()` | No | No; releases waiters | Does not change registered count itself | Returns void |
 
-Điểm cần nhớ: **`awaitAdvance` chỉ đợi; `arrive` chỉ báo đến; `arriveAndAwaitAdvance` làm cả hai; `arriveAndDeregister` báo đến rồi rời nhóm.**
+Point to remember: **`awaitAdvance` only waits; `arrive` only reports arrival; `arriveAndAwaitAdvance` does both; `arriveAndDeregister` arrives and leaves the group.**
 
-### 5.1. Các biến thể có thể kết hợp
+### 5.1. Combinable variations
 
-Một lời gọi:
+A call pair:
 
 ```java
 int p = phaser.arrive();
 int next = phaser.awaitAdvance(p);
 ```
 
-về tác dụng đồng bộ cơ bản giống `arriveAndAwaitAdvance`. Nhưng cách viết tách rời cho phép:
+has the same basic synchronization effect as `arriveAndAwaitAdvance`. However, writing them separately lets you:
 
-- Thực hiện công việc độc lập giữa hai lời gọi.
-- Gọi `awaitAdvanceInterruptibly` để có timeout.
-- Chuyển token pha sang một component điều phối phù hợp.
-- Ghi telemetry thời điểm đã đến và thời điểm barrier hoàn tất.
+- Perform independent work between the two calls.
+- Call `awaitAdvanceInterruptibly` to apply a timeout.
+- Hand off the phase token to an appropriate coordination component.
+- Record telemetry for arrival time and barrier completion time.
 
-Cần cẩn thận: từ lúc `arrive` tới lúc pha mới, party **đã arrived**; không được thực hiện thêm một phương thức arrival trên cùng party trong pha đó.
+Be careful: from the moment of `arrive` until the new phase, the party **has arrived**; do not invoke another arrival method on the same party during that phase.
 
-### 5.2. Không gọi `awaitAdvance` thay cho arrival
+### 5.2. Never call `awaitAdvance` in place of arrival
 
-Nếu bạn là party thứ hai của `Phaser(2)`, nhưng chỉ gọi:
+If you are the second party of `Phaser(2)`, yet only call:
 
 ```java
 phaser.awaitAdvance(phaser.getPhase());
 ```
 
-thì **không có lượt đến** được ghi nhận từ party này. Nếu party kia đã gọi `arriveAndAwaitAdvance` và đang đợi bạn, nhóm sẽ không tiến pha cho tới khi một party hợp lệ thực hiện arrival còn thiếu.
+then **no arrival** is recorded from this party. If the other party already called `arriveAndAwaitAdvance` and is waiting for you, the group will not advance until a valid party performs the missing arrival.
 
-Một observer **không đăng ký** có thể dùng `awaitAdvance` để theo dõi pha, nhưng observer đó không được tự đếm là party cần arrival. Đây là một ứng dụng nâng cao, cần biết rõ ai chịu trách nhiệm tiến pha.
+An **unregistered** observer can use `awaitAdvance` to monitor phases, but that observer must not be counted as a party needing to arrive. This is an advanced usage requiring clarity on who is responsible for advancing the phase.
 
-## 6. Giải thích theo timeline: hai worker và một coordinator
+## 6. Timeline explanation: two workers and one coordinator
 
-Giả sử `new Phaser(3)` gồm Worker A, Worker B và main coordinator:
+Suppose `new Phaser(3)` consists of Worker A, Worker B, and a main coordinator:
 
 ```text
 Phase 0 -- registered 3, unarrived 3
 
-Worker A: làm A0 ---> arriveAndAwaitAdvance() ---\
-Worker B: làm B0 ----------> arriveAndAwaitAdvance() --+-- đợi
-Main    : kiểm tra setup -> arriveAndAwaitAdvance() ---/
+Worker A: do A0 ---> arriveAndAwaitAdvance() ---\
+Worker B: do B0 ----------> arriveAndAwaitAdvance() --+-- wait
+Main    : check setup -> arriveAndAwaitAdvance() ---/
 
-Khi đã đủ 3 arrivals:
+Once 3 arrivals are reached:
                    phase 0 -> phase 1
-                   tất cả waiter tiếp tục
+                   all waiters continue
 
 Phase 1 -- registered 3, unarrived 3
 
-Worker A: làm A1 ---> arriveAndAwaitAdvance() ---\
-Worker B: làm B1 ---> arriveAndAwaitAdvance() ----+-- đợi
-Main    : phần việc chính -> arriveAndAwaitAdvance() -/
+Worker A: do A1 ---> arriveAndAwaitAdvance() ---\
+Worker B: do B1 ---> arriveAndAwaitAdvance() ----+-- wait
+Main    : main task -> arriveAndAwaitAdvance() --/
 
-Khi đủ 3 arrivals:
+Once 3 arrivals are reached:
                    phase 1 -> phase 2
 ```
 
-Mỗi bên báo đến **một lần cho mỗi pha**. Nếu main chỉ là observer, có thể không đăng ký main và thay bằng `new Phaser(2)`; khi đó main có thể dùng `awaitAdvance` để theo dõi, **nhưng không được gọi arrival như party thứ ba**.
+Each side arrives **once per phase**. If main is strictly an observer, you can leave main unregistered and use `new Phaser(2)` instead; main can then use `awaitAdvance` to monitor, **but must not call arrival as a third party**.
 
-### 6.1. Khi Worker A muốn báo đến sớm rồi tiếp tục việc độc lập
+### 6.1. When Worker A wants to arrive early and continue independent work
 
-Thay vì:
+Instead of:
 
 ```java
-phaser.arriveAndAwaitAdvance(); // A sẽ dừng chờ.
+phaser.arriveAndAwaitAdvance(); // A will stop and wait.
 ```
 
-A có thể:
+A can do:
 
 ```java
 int arrived = phaser.arrive();
@@ -348,43 +348,43 @@ performIndependentWork();
 int next = phaser.awaitAdvance(arrived);
 ```
 
-Đây là code minh họa, với hàm `performIndependentWork` do ứng dụng tự định nghĩa. Điều kiện quan trọng là phần việc độc lập **không phụ thuộc vào dữ liệu mà barrier cần bảo vệ**. Nếu A sửa shared state của vòng tiếp theo trước khi B đến, nó có thể phá vỡ protocol bất chấp có gọi Phaser.
+This is illustrative code with an application-defined `performIndependentWork` method. The crucial condition is that the independent work **does not depend on data protected by the barrier**. If A modifies shared state for the next round before B arrives, it can break the protocol despite calling Phaser.
 
-### 6.2. Khi Worker A không còn làm vòng sau
+### 6.2. When Worker A will not work on the next round
 
-A có thể `arriveAndDeregister()` thay vì `arrive()`. Lượt đến hiện tại vẫn được tính, nhưng **A không còn là party phải đến ở các pha tiếp theo**.
+A can call `arriveAndDeregister()` instead of `arrive()`. The current arrival is still counted, yet **A is no longer a party required to arrive in later phases**.
 
-Không đếm số task đã hoàn tất bằng `arrive` rồi nghĩ số registered giảm theo: hai khái niệm khác nhau.
+Do not count completed tasks with `arrive` and assume the registered count drops accordingly: they are two different concepts.
 
-## 7. Giao thức đăng ký và hủy đăng ký
+## 7. Registration and deregistration protocols
 
-### 7.1. Đăng ký cố định
+### 7.1. Fixed registration
 
-Nếu có đúng N party trong suốt tất cả vòng:
+If there are exactly `N` parties across all rounds:
 
 ```java
 Phaser phaser = new Phaser(N);
 ```
 
-Đây là đoạn minh họa với `N` được khai báo và kiểm tra trước. Phải bảo đảm đúng N bên thực sự hoạt động; nếu chỉ có N-1 bên gọi arrival, barrier sẽ không tiến.
+This is an illustrative snippet with `N` declared and validated beforehand. You must ensure all `N` participants actually execute; if only `N-1` call arrival, the barrier will never advance.
 
-### 7.2. Đăng ký động
+### 7.2. Dynamic registration
 
-Phaser cho phép:
+Phaser allows:
 
 ```java
-Phaser phaser = new Phaser(1); // Coordinator đã đăng ký.
-phaser.register();             // Một worker mới.
-phaser.bulkRegister(3);        // Ba worker mới.
+Phaser phaser = new Phaser(1); // Coordinator already registered.
+phaser.register();             // One new worker.
+phaser.bulkRegister(3);        // Three new workers.
 ```
 
-Các lời gọi đăng ký trả số pha tương ứng; có thể chờ một hành động `onAdvance` đang chạy, không nên khẳng định register luôn non-blocking tuyệt đối.
+Registration calls return the corresponding phase number; they may wait for an in-progress `onAdvance` action, so never claim `register` is strictly non-blocking in all cases.
 
-**Đăng ký trước khi submit hoặc khởi động worker**, không submit xong rồi mới register, vì worker có thể chạy trước và arrive khi chưa có slot, hoặc barrier có thể tiến trước khi bạn kịp tăng party count.
+**Register before submitting or starting the worker**, not after submitting, because the worker might run ahead and arrive before a slot exists, or the barrier might advance before you manage to increment the party count.
 
-### 7.3. Một starting gate linh hoạt
+### 7.3. A flexible starting gate
 
-Mẫu thường gặp:
+Common pattern:
 
 ```java
 Phaser gate = new Phaser(1); // Coordinator.
@@ -397,32 +397,32 @@ for (Runnable task : tasks) {
         gate.arriveAndDeregister();
     });
 }
-gate.arriveAndDeregister(); // Coordinator không đứng chờ.
+gate.arriveAndDeregister(); // Coordinator does not block waiting.
 ```
 
-Đây là **khung ý tưởng chưa độc lập**, vì `tasks`, `executor` và quản lý lỗi/shutdown cần triển khai đầy đủ. Điểm học tập là coordinator có thể dùng `arriveAndDeregister()` để **mở cổng** cho các worker đã đăng ký, không nhất thiết đứng đợi.
+This is a **non-standalone skeleton**, as `tasks`, `executor`, and error/shutdown handling must be fully implemented. The takeaway is that the coordinator can use `arriveAndDeregister()` to **open the gate** for registered workers without having to wait itself.
 
-**Quan trọng:** ví dụ tối giản này chưa xử lý `task.run()` ném exception khiến worker không deregister. Trong production cần `try/finally` **chỉ khi chắc chưa arrive lần nào trong pha hiện tại**, hoặc `forceTermination`/cơ chế failure propagation phù hợp. Không đơn giản nhét `arriveAndDeregister` vào mọi `finally` rồi gây double arrival.
+**Important:** this minimal example does not handle `task.run()` throwing an exception that skips deregistration. In production, use `try/finally` **only when guaranteed no arrival has yet occurred in the current phase**, or use `forceTermination`/proper failure propagation. Never blindly put `arriveAndDeregister` in every `finally` and trigger double arrivals.
 
-### 7.4. Hủy đăng ký không đợi
+### 7.4. Deregistering without waiting
 
-`arriveAndDeregister()` khác `arriveAndAwaitAdvance()`:
+`arriveAndDeregister()` differs from `arriveAndAwaitAdvance()`:
 
-- `arriveAndDeregister` ghi arrival, giảm registered party count và không chờ các party khác.
-- `arriveAndAwaitAdvance` ghi arrival, **không giảm registered count**, và chờ pha chuyển.
-- `arrive` ghi arrival, không chờ và không giảm registered count.
+- `arriveAndDeregister` records arrival, decrements the registered party count, and does not wait for other parties.
+- `arriveAndAwaitAdvance` records arrival, **does not decrement the registered count**, and waits for the phase to transition.
+- `arrive` records arrival, does not wait, and does not decrement the registered count.
 
-Khi party cuối cùng deregister trong một Phaser mặc định, `onAdvance` mặc định dẫn tới **termination**; `getPhase()` chuyển sang giá trị âm.
+When the last party deregisters in a default Phaser, default `onAdvance` leads to **termination**; `getPhase()` becomes negative.
 
-### 7.5. Tại sao deregister sau vòng cuối cũng cần một arrival?
+### 7.5. Why does deregistering after the final round still require an arrival?
 
-Mỗi party vẫn thuộc một pha tại thời điểm rời. `arriveAndDeregister` đóng góp **một lượt đến của pha hiện tại** đồng thời hủy trách nhiệm ở những pha sau. Nếu party đã gọi `arrive` ở pha đó, **đừng gọi `arriveAndDeregister` tiếp ngay** vì sẽ là arrival thứ hai; cần đợi pha chuyển hoặc xác định lại mô hình ownership.
+Every party still belongs to a phase at the moment it leaves. `arriveAndDeregister` contributes **one arrival for the current phase** while canceling responsibility for later phases. If the party already called `arrive` in that phase, **do not immediately call `arriveAndDeregister`** because that would be a second arrival; wait for the phase transition or rethink the ownership model.
 
-## 8. Khi cần timeout hoặc interruptible waiting
+## 8. When timeout or interruptible waiting is needed
 
-### 8.1. Hai bước cho phép timeout
+### 8.1. Two steps enabling timeout
 
-`arriveAndAwaitAdvance()` không nhận timeout. Khi yêu cầu deadline:
+`arriveAndAwaitAdvance()` does not take a timeout. When a deadline is required:
 
 ```java
 int phase = phaser.arrive();
@@ -430,77 +430,77 @@ try {
     int next = phaser.awaitAdvanceInterruptibly(
             phase, 5, TimeUnit.SECONDS);
     if (next < 0) {
-        // Phaser đã terminated; thông báo cho workflow.
+        // Phaser terminated; notify workflow.
     }
 } catch (TimeoutException timeout) {
-    // Phải áp dụng chính sách thất bại/cancel của cả nhóm.
+    // Must apply group failure/cancellation policy.
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    // Thông báo/khôi phục theo hợp đồng ứng dụng.
+    // Notify/recover per application contract.
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức**, có import `TimeUnit`, `TimeoutException` và `phaser` đã khởi tạo. Trong production, owner quyết định tiếp tục chờ, abort bằng `forceTermination`, hay chuyển trạng thái phiên xử lý.
+This is an **illustrative snippet inside a method**, with `TimeUnit`, `TimeoutException` imported and `phaser` initialized. In production, the owner decides whether to continue waiting, abort via `forceTermination`, or transition the processing session state.
 
-### 8.2. Timeout không hủy arrival đã ghi nhận
+### 8.2. Timeout does not undo the recorded arrival
 
-Một sai lầm nguy hiểm:
+A dangerous misconception:
 
-> `awaitAdvanceInterruptibly(phase, timeout, unit)` timeout nên Phaser tự giảm số party hoặc xóa lượt đến.
+> `awaitAdvanceInterruptibly(phase, timeout, unit)` timed out, so Phaser automatically decrements party count or erases the arrival.
 
-**Sai.** Exception xảy ra trong bước **waiting**, không tự rollback `arrive()` trước đó. Party vẫn đã đăng ký, và lượt đến hiện tại vẫn được tính. Nếu các party còn lại không đến, Phaser có thể tiếp tục mắc ở pha đó.
+**False.** The exception occurs during the **waiting** step and does not roll back the earlier `arrive()`. The party remains registered, and the current arrival remains counted. If the remaining parties never arrive, the Phaser can stay stuck in that phase.
 
-Không cố “sửa” bằng cách gọi ngay `arriveAndDeregister()` từ cùng party trong pha chưa chuyển — như vậy có thể **đếm arrival hai lần**.
+Do not try to "fix" this by immediately calling `arriveAndDeregister()` from the same party in the unadvanced phase — that can **count the arrival twice**.
 
-### 8.3. Recovery khi một bên thất bại
+### 8.3. Recovery when one party fails
 
-Nếu task gặp exception **trước** lượt arrival, những party khác đang đợi có thể mắc kẹt vô hạn. Tùy semantics, có thể:
+If a task hits an exception **before** arriving, other waiting parties can hang indefinitely. Depending on semantics, you can:
 
-1. Báo lỗi vào một kênh thread-safe.
-2. Cho coordinator quyết định **`phaser.forceTermination()`** để đánh thức waiters.
-3. Hủy/đóng các tác vụ nguồn liên quan theo contract.
-4. Đợi tất cả workers dừng rồi phát hành kết quả lỗi tập thể.
-5. Nếu muốn tiếp tục chạy với ít party hơn, phải thiết kế rõ quy trình deregistration, **không tùy tiện gọi arrival hai lần**.
+1. Report the error into a thread-safe channel.
+2. Have the coordinator decide **`phaser.forceTermination()`** to wake waiters.
+3. Cancel/close related source tasks per contract.
+4. Wait for all workers to stop and then publish the collective failure result.
+5. If you want to keep running with fewer parties, design an explicit deregistration workflow, **never casually calling arrival twice**.
 
-`forceTermination` hữu ích cho **abort một batch**, nhưng ảnh hưởng toàn bộ parties của phaser và **không phải cách retry một request đơn lẻ vô điều kiện**.
+`forceTermination` is useful for **aborting a batch**, but affects all parties of the phaser and **is not an unconditional retry mechanism for a single request**.
 
-### 8.4. `awaitAdvanceInterruptibly` có phá barrier không?
+### 8.4. Does `awaitAdvanceInterruptibly` automatically break the barrier?
 
-Theo Javadoc, timeout/interruption khi chờ **không tự làm thay đổi trạng thái Phaser**. Đây là điểm khác với một số synchronization primitives có broken-barrier semantics.
+Per the Javadoc, timeout/interruption while waiting **does not automatically alter Phaser state**. This differs from some synchronization primitives with broken-barrier semantics.
 
-Vì vậy một bên timeout không bảo đảm bên khác được giải phóng. Coordinator cần chính sách phục hồi tường minh.
+Therefore one side timing out does not guarantee the other side is released. The coordinator needs an explicit recovery policy.
 
-### 8.5. Interrupt của arriveAndAwaitAdvance
+### 8.5. Interrupt behavior of arriveAndAwaitAdvance
 
-`arriveAndAwaitAdvance()` dùng lối đợi không interruptible. Nếu thread bị interrupt trong khi đợi, lời gọi vẫn có thể tiếp tục chờ tới khi pha tiến/termination; trạng thái interrupt được bảo tồn theo hợp đồng.
+`arriveAndAwaitAdvance()` uses uninterruptible waiting. If the thread is interrupted while waiting, the call can still keep waiting until the phase advances or terminates; the thread's interrupt status is preserved per contract.
 
-Đừng cố bọc:
+Do not try wrapping:
 
 ```java
 try {
     phaser.arriveAndAwaitAdvance();
 } catch (InterruptedException ignored) {
-    // Sai: arriveAndAwaitAdvance không khai báo InterruptedException.
+    // Wrong: arriveAndAwaitAdvance does not declare InterruptedException.
 }
 ```
 
-Đây là **đoạn minh họa cố ý sai và không biên dịch** nếu không có lời gọi nào khác ném checked exception bên trong `try`. Muốn ứng dụng có thể dừng theo interrupt/deadline, dùng hai bước cùng `awaitAdvanceInterruptibly`.
+This is an **intentionally invalid snippet that will not compile** unless another call inside `try` throws that checked exception. To allow the application to stop on interrupt/deadline, use the two-step approach with `awaitAdvanceInterruptibly`.
 
-## 9. Khi Phaser terminated
+## 9. When the Phaser terminates
 
-`Phaser` có thể kết thúc khi:
+A `Phaser` can terminate when:
 
-- `onAdvance` trả `true`, ví dụ override để dừng sau số vòng xác định.
-- Với implementation mặc định, `arriveAndDeregister` làm số registered parties về 0 và xảy ra pha tiến lên.
-- Owner gọi `forceTermination()`.
+- `onAdvance` returns `true`, e.g., overridden to stop after a fixed number of rounds.
+- With the default implementation, `arriveAndDeregister` drops registered parties to 0 and a phase advance occurs.
+- The owner calls `forceTermination()`.
 
-Sau termination:
+After termination:
 
 - `isTerminated()==true`.
-- `getPhase()` là **số âm** theo cách mã hóa pha terminated.
-- Những phương thức chờ/trạng thái đồng bộ không còn chặn để chờ pha tiến thông thường; các lời gọi trả số âm theo hợp đồng.
-- Gọi `register` không hồi sinh phaser đã terminated.
-- Nếu muốn chạy một lượt mới độc lập, thường tạo **một Phaser mới**, trừ khi thiết kế có override `onAdvance` phù hợp ngay từ đầu.
+- `getPhase()` is a **negative number** encoding the terminated phase.
+- Wait/synchronization methods no longer block waiting for normal phase advances; calls return a negative number per contract.
+- Calling `register` does not revive a terminated phaser.
+- To run a new independent batch, normally create **a new Phaser**, unless designed with an appropriate `onAdvance` override from the beginning.
 
 ```java
 Phaser p = new Phaser(1);
@@ -511,45 +511,45 @@ System.out.println(arrival);
 System.out.println(stopped);
 ```
 
-Trong đoạn minh họa độc lập này, output:
+In this standalone snippet, output:
 
 ```text
 0
 true
 ```
 
-`arriveAndDeregister` trả **pha nơi lượt đến được tính** (0), còn trạng thái Phaser **sau đó** là terminated. Không coi 0 trả về ở lệnh vừa kích hoạt termination là “vẫn chưa terminated”.
+`arriveAndDeregister` returns **the phase where the arrival was counted** (0), while the Phaser state **afterward** is terminated. Do not treat the 0 returned by the call that triggered termination as "not terminated yet".
 
-### 9.1. Không so pha âm như pha bình thường
+### 9.1. Never compare negative phases like normal phases
 
-Nếu `int p = phaser.arriveAndAwaitAdvance()` trả số âm, ứng dụng nên coi đó là tín hiệu dừng/abort, thay vì dùng `p` làm index mảng hoặc vòng lặp công việc.
+If `int p = phaser.arriveAndAwaitAdvance()` returns a negative number, the application should treat it as a stop/abort signal rather than using `p` as an array index or work-loop counter.
 
-Một check thường gặp:
+A common check:
 
 ```java
 int next = phaser.arriveAndAwaitAdvance();
 if (next < 0) {
-    return; // Dừng thao tác theo contract nghiệp vụ.
+    return; // Stop processing per business contract.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có kiểu trả `void`. Không bỏ qua trường hợp âm trong workflow có thể terminate.
+This snippet sits inside a `void` method. Never omit the negative check in workflows that can terminate.
 
-### 9.2. Vòng quay số pha
+### 9.2. Phase number wraparound
 
-Pha bắt đầu 0 và có thể tăng đến `Integer.MAX_VALUE` rồi **quay về 0**. Không viết logic production suy rằng số pha tăng mãi vô hạn hoặc chỉ so `current >= target` trên một tác vụ sống rất dài mà không tính đến overflow/wrap.
+Phases start at 0 and can increment up to `Integer.MAX_VALUE` and then **wrap around to 0**. Do not write production logic assuming phase numbers increase monotonically forever or simply comparing `current >= target` on a very long-lived task without accounting for overflow/wrap.
 
-Trên phạm vi thử nghiệm vài vòng, số pha 0,1,2 là dễ đọc, nhưng đó là **ví dụ nhỏ**, không phải hợp đồng pha chỉ có ba giá trị.
+Over a few test rounds, phase numbers 0, 1, 2 are easy to read, but that is a **small example**, not a contract that phases only take three values.
 
-## 10. Bộ nhớ và thứ tự dữ liệu giữa các pha
+## 10. Memory and data ordering across phases
 
-`Phaser` không chỉ để đếm: Java API mô tả hiệu ứng **happens-before** liên quan tới việc tiến pha.
+`Phaser` is not just for counting: the Java API specifies **happens-before** effects tied to phase advances.
 
-Theo hợp đồng memory consistency, các hành động của party **trước** một hình thức arrival sẽ *happen-before* pha tiến và hành động `onAdvance`, và từ pha tiến sẽ *happen-before* các hành động **sau pha tiến**.
+Per the memory consistency contract, actions of a party **prior to** any form of arrival *happen-before* the phase advance and `onAdvance` action, which in turn *happen-before* actions **following the phase advance**.
 
-Điều này cho phép sử dụng Phaser để chia những bước xử lý phụ thuộc nhau theo pha: mỗi worker ghi dữ liệu vòng 0 vào vùng mà nó sở hữu, báo đến, chờ đủ các worker; sau barrier có thể đọc dữ liệu vòng 0 theo protocol.
+This enables using Phaser to partition interdependent processing steps by phase: each worker writes round-0 data into the region it owns, reports arrival, and waits for all workers; after the barrier, round-0 data can be read per protocol.
 
-### 10.1. Mẫu đúng
+### 10.1. Correct pattern
 
 ```java
 results[workerIndex] = calculateForThisWorker();
@@ -560,34 +560,34 @@ if (next >= 0) {
 }
 ```
 
-Đây là **mã minh họa**, không phải chương trình độc lập: `results`, `workerIndex`, `calculateForThisWorker`, `consumeAllResults` cần được định nghĩa. Cần bảo đảm mỗi worker chỉ ghi vào phần dữ liệu riêng trước barrier, và mọi consumer chỉ đọc dữ liệu chung **sau khi pha đã tiến**.
+This is **illustrative code**, not a standalone program: `results`, `workerIndex`, `calculateForThisWorker`, and `consumeAllResults` must be defined. Ensure each worker writes only to its own slice before the barrier, and every consumer reads shared data **only after the phase has advanced**.
 
-### 10.2. Arrive không đồng nghĩa caller đã vượt barrier
+### 10.2. Arriving does not mean the caller has crossed the barrier
 
-Nếu worker A gọi `arrive()` rồi ngay lập tức đọc một vùng `results` mà worker B chưa ghi, A **chưa chờ** barrier. Happens-before thông qua tiến pha chỉ áp dụng khi thực tế đã có đồng bộ chuyển pha; lệnh `arrive()` đơn lẻ không cấp quyền đọc dữ liệu tương lai.
+If worker A calls `arrive()` and immediately reads a `results` slice that worker B hasn't written yet, A **has not waited** at the barrier. Happens-before through phase advance applies only when a phase-transition synchronization has actually occurred; a bare `arrive()` call does not grant permission to read future data.
 
-Vì vậy dùng `arriveAndAwaitAdvance` hoặc đợi `awaitAdvance(token)` trước khi khai thác những dữ liệu mà giao thức yêu cầu đủ cả nhóm.
+Therefore use `arriveAndAwaitAdvance` or wait on `awaitAdvance(token)` before consuming data that the protocol requires the whole group to finish.
 
-### 10.3. Barrier không thay thế mọi đồng bộ khác
+### 10.3. A barrier does not replace all other synchronization
 
-Nếu hai worker ghi **cùng một ô** trong shared array **trước** barrier, Phaser không tự sửa data race hoặc xác định ai thắng. Hãy phân vùng dữ liệu theo party, dùng atomic/lock khi cần, hoặc thiết kế pha rõ ràng.
+If two workers write to **the same slot** in a shared array **before** the barrier, Phaser does not fix the data race or decide who wins. Partition data by party, use atomics/locks when needed, or design explicit phases.
 
-Phaser bảo đảm thứ tự giữa **các giai đoạn**, không tự động làm bất kỳ truy cập mutable object nào cũng thread-safe.
+Phaser guarantees ordering between **stages**, without automatically making arbitrary mutable object accesses thread-safe.
 
-## 11. Ví dụ Java 17+ đã biên dịch, chạy và kiểm chứng
+## 11. Java 17+ example compiled, run, and verified
 
-Chương trình `PhaserArrivalsDemo.java` có các kiểm thử:
+The program `PhaserArrivalsDemo.java` tests:
 
-1. Tạo `Phaser(2)`. Party thứ nhất gọi `arrive()`; assert pha vẫn 0 và `getUnarrivedParties()==1`.
-2. Party thứ hai trong executor gọi `arriveAndAwaitAdvance()`. Party thứ nhất (đã arrive) dùng **`awaitAdvanceInterruptibly(oldPhase, 5, SECONDS)`** và thấy pha 1. Party thứ hai cũng nhận kết quả 1.
-3. Dùng `Phaser(3)` để đồng bộ **hai worker + main** qua hai pha. Các worker cập nhật `AtomicInteger` trước barrier; main chỉ kiểm tra sau khi mọi party đã đến. Các worker deregister sau pha thứ hai; main deregister, **party cuối cùng làm Phaser mặc định terminated**.
-4. Mô phỏng một party đã arrive nhưng party thứ hai không tới. `awaitAdvanceInterruptibly(phase, 50ms)` timeout; assert lượt đến vẫn được ghi nhận. Gọi `forceTermination` và xác minh kết quả wait có pha âm.
-5. Kiểm tra `arriveAndAwaitAdvance` không tự ném `InterruptedException` bằng cách interrupt một thread trước/đang chờ, sau đó để barrier tiến. Thread thoát và cờ interrupt được giữ.
-6. Toàn bộ assertion chạy thành công, executor được shutdown/awaitTermination trong `finally`.
+1. Creating `Phaser(2)`. The first party calls `arrive()`; assert phase is still 0 and `getUnarrivedParties()==1`.
+2. The second party in an executor calls `arriveAndAwaitAdvance()`. The first party (already arrived) uses **`awaitAdvanceInterruptibly(oldPhase, 5, SECONDS)`** and observes phase 1. The second party also receives 1.
+3. Using `Phaser(3)` to synchronize **two workers + main** across two phases. Workers update `AtomicInteger` before the barrier; main checks only after all parties arrive. Workers deregister after the second phase; main deregisters, **the last party causing the Phaser to terminate by default**.
+4. Simulating one party arriving while the second never arrives. `awaitAdvanceInterruptibly(phase, 50ms)` times out; assert the arrival remains recorded. Call `forceTermination` and verify the wait result has a negative phase.
+5. Verifying `arriveAndAwaitAdvance` does not throw `InterruptedException` by interrupting a thread before/while waiting, then letting the barrier advance. The thread exits and the interrupt flag is retained.
+6. All assertions pass, and the executor is shut down/awaited in `finally`.
 
-Để stdout dễ đối chiếu, **chỉ main thread in các dòng kết quả**. Worker hoàn tất có thể chạy theo nhiều thứ tự, nhưng các assertion và in kết quả không phụ thuộc thứ tự print từ worker.
+To make stdout easy to compare, **only the main thread prints result lines**. Workers may complete in different orders, while assertions and printed output do not depend on worker print ordering.
 
-### 11.1. Toàn bộ file `PhaserArrivalsDemo.java`
+### 11.1. Complete file `PhaserArrivalsDemo.java`
 
 ```java
 import java.util.concurrent.Callable;
@@ -726,16 +726,16 @@ public final class PhaserArrivalsDemo {
 }
 ```
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compile and run
 
-Đảm bảo có **JDK 17+** và lưu file đúng tên class:
+Make sure you have **JDK 17+** and save the file matching the class name:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 PhaserArrivalsDemo.java
 java PhaserArrivalsDemo
 ```
 
-Đã kiểm thử thực tế với lệnh strict compilation trên Java 17; **stdout đúng 11 dòng**:
+Actually verified with strict compilation on Java 17; **exact 11-line stdout**:
 
 ```text
 arrive returned phase = 0
@@ -751,59 +751,59 @@ checks = PASS
 executor terminated = true
 ```
 
-### 11.3. Vì sao `arrive` không chờ?
+### 11.3. Why doesn't `arrive` wait?
 
-Sau khi party đầu tiên gọi `split.arrive()`, `split.getPhase()==0` và `getUnarrivedParties()==1`. Main không đợi phía kia: nó còn chạy code in trạng thái và submit peer. Đây là minh chứng có kiểm soát rằng `arrive` không phải barrier wait.
+After the first party calls `split.arrive()`, `split.getPhase()==0` and `getUnarrivedParties()==1`. Main does not wait for the other side: it continues running code to print state and submit the peer. This is a controlled demonstration that `arrive` is not a barrier wait.
 
-### 11.4. Vì sao không gọi `arriveAndAwaitAdvance` sau `arrive`?
+### 11.4. Why not call `arriveAndAwaitAdvance` after `arrive`?
 
-Main đã đến pha 0 qua `split.arrive()`. Nếu main lại gọi `split.arriveAndAwaitAdvance()` trước khi pha tiến, nó có thể **đếm thêm một arrival sai**, khiến Phaser nghĩ party khác đã đến.
+Main already arrived in phase 0 via `split.arrive()`. If main also called `split.arriveAndAwaitAdvance()` before the phase advanced, it could **count another erroneous arrival**, tricking Phaser into thinking the other party arrived.
 
-Thay vào đó, main gọi `split.awaitAdvanceInterruptibly(arrivedPhase, ...)`, chỉ đợi pha 0 chuyển đi. Party thứ hai gọi `arriveAndAwaitAdvance` để đóng góp arrival còn thiếu.
+Instead, main calls `split.awaitAdvanceInterruptibly(arrivedPhase, ...)`, only waiting for phase 0 to transition. The second party calls `arriveAndAwaitAdvance` to contribute the missing arrival.
 
-### 11.5. Vì sao `peerResult==1`?
+### 11.5. Why is `peerResult==1`?
 
-Peer là bên có thể khiến pha chuyển từ 0 sang 1. `arriveAndAwaitAdvance` không trả về để tiến sang bước tiếp theo trước khi pha đã hoàn thành theo giao thức. Trong JDK 17 kiểm thử, kết quả phương thức của peer là 1; `awaitAdvanceInterruptibly` của main cũng trả 1.
+The peer is the side that lets the phase transition from 0 to 1. `arriveAndAwaitAdvance` does not return to proceed to the next step before the phase completes per protocol. On the tested JDK 17, the peer's method result is 1; main's `awaitAdvanceInterruptibly` also returns 1.
 
-### 11.6. Vì sao dùng hai worker và một main ở ví dụ hai vòng?
+### 11.6. Why use two workers and one main in the two-round example?
 
-`rounds = new Phaser(3)` có 3 parties. Hai worker thực hiện bước công việc và dừng ở barrier; main đóng góp party thứ ba qua `arriveAndAwaitAdvance`. Chỉ khi đủ ba arrivals, pha 0 chuyển 1; tương tự pha 1 chuyển 2.
+`rounds = new Phaser(3)` has 3 parties. Two workers execute work steps and stop at the barrier; main contributes the third party via `arriveAndAwaitAdvance`. Only when all three arrivals occur does phase 0 transition to 1; likewise phase 1 transitions to 2.
 
-Nếu main quên gọi barrier hoặc khai báo `Phaser(2)` rồi vẫn cho cả ba party gọi arrival, số đếm không còn đúng; có thể gây chờ vô hạn hoặc lỗi double arrival.
+If main forgot to call the barrier, or declared `Phaser(2)` yet still had all three parties call arrival, the counts would be wrong, causing indefinite waiting or double-arrival bugs.
 
-### 11.7. Vì sao deregister sau hai vòng?
+### 11.7. Why deregister after two rounds?
 
-Tất cả đều còn đăng ký sau `arriveAndAwaitAdvance` ở pha 0 và pha 1. Đến pha 2, nhóm không cần vòng kế tiếp nên mỗi party gọi **một lần `arriveAndDeregister`**. Party cuối khiến số registered trở về 0 và Phaser mặc định terminated.
+Everyone remains registered after `arriveAndAwaitAdvance` in phase 0 and phase 1. Reaching phase 2, the group needs no further rounds, so each party calls **`arriveAndDeregister` once**. The final party drops the registered count to 0 and the Phaser terminates by default.
 
-Nếu chỉ gọi `arrive` khi kết thúc, registered count vẫn giữ 3; Phaser có thể tiếp tục chờ các vòng tương lai.
+If you only called `arrive` at the end, the registered count would stay 3; the Phaser could keep expecting future rounds.
 
-### 11.8. Vì sao timeout không “hoàn tác” arrival?
+### 11.8. Why didn't timeout "undo" the arrival?
 
-`timed.arrive()` đã giảm `unarrived` từ 2 xuống 1. Sau khi đợi 50ms không có party thứ hai đến, phương thức `awaitAdvanceInterruptibly` ném `TimeoutException`; trạng thái `phase==0` và `unarrived==1` vẫn giữ.
+`timed.arrive()` decremented `unarrived` from 2 to 1. After waiting 50ms without the second party arriving, `awaitAdvanceInterruptibly` threw `TimeoutException`; `phase==0` and `unarrived==1` remained intact.
 
-`forceTermination` sau đó là lựa chọn **của demo** để không để một Phaser còn đợi vô hạn; trong sản phẩm thật phải do owner quyết định ảnh hưởng tới toàn bộ group.
+`forceTermination` afterward is **the demo's choice** so a Phaser isn't left waiting forever; in a real product the owner must decide the impact on the whole group.
 
-### 11.9. Tại sao ví dụ interrupt vẫn có kết quả?
+### 11.9. Why did the interrupt example still produce a result?
 
-Thread phụ gọi `arriveAndAwaitAdvance`, main phát interrupt, rồi đóng góp arrival còn lại. Vì lối đợi này không interruptible, worker không ném `InterruptedException` và có thể tiến tới pha 1; cờ interrupt được giữ. Nếu yêu cầu worker phải dừng tức thời theo interrupt, phải dùng phương thức chờ interruptible và thiết kế recovery.
+The background thread called `arriveAndAwaitAdvance`, main issued an interrupt, and then contributed the remaining arrival. Since this wait is uninterruptible, the worker did not throw `InterruptedException` and was able to advance to phase 1; the interrupt flag was retained. If the worker is required to stop immediately on interrupt, use the interruptible wait method and design recovery.
 
-### 11.10. Vì sao không dùng `Thread.sleep` để đồng bộ thứ tự?
+### 11.10. Why not use `Thread.sleep` to synchronize ordering?
 
-Hai lượt chuyển pha chính dựa trên barrier thực sự, `Future.get` có timeout và các assertion. Trường hợp interrupt có `CountDownLatch` để xác nhận thread đã được khởi động trước khi gửi interrupt; không dựa vào ngủ một khoảng thời gian tùy ý.
+The two main phase transitions rely on the actual barrier, `Future.get` with a timeout, and assertions. The interrupt case uses a `CountDownLatch` to confirm the thread started before sending the interrupt, rather than sleeping for an arbitrary duration.
 
-Khoảng 50ms ở bài test timeout là **deadline cố ý**, không phải dùng sleep để mong thread sắp chạy theo lịch định sẵn.
+The 50ms interval in the timeout test is an **intentional deadline**, not sleeping to hope a thread gets scheduled in a predetermined order.
 
-## 12. Thiết kế một pipeline nhiều pha an toàn
+## 12. Designing a safe multi-phase pipeline
 
-Ví dụ hệ thống có các bước:
+Consider a system with these steps:
 
-1. Worker phân tích một chunk.
-2. Tất cả worker chờ hoàn tất phần phân tích.
-3. Mỗi worker tổng hợp từ chunk của các bên khác.
-4. Tất cả chờ hoàn tất tổng hợp.
-5. Coordinator công bố kết quả và kết thúc.
+1. Workers analyze a chunk.
+2. All workers wait for analysis to complete.
+3. Each worker aggregates from other sides' chunks.
+4. Everyone waits for aggregation to complete.
+5. Coordinator publishes results and terminates.
 
-Một mô hình phù hợp:
+A suitable model:
 
 ```text
 Phaser registered = number of workers + coordinator
@@ -821,40 +821,40 @@ phase 2:
   phaser terminates when last party deregisters
 ```
 
-### 12.1. Chỉ dùng arriveAndAwaitAdvance tại ranh giới phụ thuộc
+### 12.1. Use arriveAndAwaitAdvance only at dependency boundaries
 
-Nếu tất cả worker đều phải chờ dữ liệu trước khi tiếp tục, `arriveAndAwaitAdvance` rõ ràng, dễ bảo trì.
+If all workers must wait for data before proceeding, `arriveAndAwaitAdvance` is clear and maintainable.
 
-Nếu một worker có thêm phần việc độc lập sau khi hoàn thành stage hiện tại, có thể `arrive` trước rồi `awaitAdvance` sau. Nhưng hãy ghi rõ đâu là phần độc lập; không được đụng dữ liệu stage kế tiếp sớm.
+If a worker has additional independent work after completing the current stage, it can `arrive` first and `awaitAdvance` later. However, clearly delineate what is independent; never touch the next stage's data early.
 
-### 12.2. Kiểm soát số parties với executor
+### 12.2. Controlling party count alongside the executor
 
-Nếu đăng ký `N=10` workers nhưng executor chỉ có 2 threads và mỗi worker tới barrier trước khi 8 worker còn lại được schedule, hai threads đầu có thể **blocked** và các tasks còn lại không được chạy. Lỗi này không đến từ `Phaser` mà từ **thiết kế số worker/queue**.
+If `N=10` workers are registered yet the executor has only 2 threads, and each worker reaches the barrier before the other 8 get scheduled, the first two threads can become **blocked** and the remaining tasks never run. This bug comes not from `Phaser`, but from **worker/queue sizing design**.
 
-Để chạy group barrier blocking:
+To run a blocking barrier group:
 
-- Đảm bảo có đủ threads/parallelism để **các party cần thiết có cơ hội đến**.
-- Hoặc điều phối stage theo phương án không giữ những worker bị chặn.
-- Không submit số lượng barrier participants lớn hơn năng lực chạy đồng thời nếu tất cả sẽ block trước khi task còn lại được schedule.
-- Có chính sách deadline, shutdown và failure propagation.
+- Ensure enough threads/parallelism so **required parties have a chance to arrive**.
+- Or coordinate stages in a way that does not hold workers blocked.
+- Do not submit more barrier participants than concurrent execution capacity if all will block before remaining tasks are scheduled.
+- Have deadline, shutdown, and failure-propagation policies.
 
-Phaser có thể được dùng trong ForkJoinPool, nhưng đừng mặc định mọi cấu hình work-stealing sẽ tự chữa một vòng chờ thiếu worker.
+Phaser can be used inside `ForkJoinPool`, though do not assume every work-stealing configuration automatically fixes a wait cycle lacking runnable workers.
 
-### 12.3. Bảo đảm lifecycle trong lỗi bất ngờ
+### 12.3. Ensuring lifecycle safety on unexpected errors
 
-Một task thất bại trước arrival có thể khiến các party khác chờ mãi. Một quy trình khôi phục an toàn thường:
+A task failing before arrival can leave other parties waiting forever. A safe recovery flow typically:
 
-- Ghi nguyên nhân lỗi vào cấu trúc thread-safe.
-- Coordinator gọi `forceTermination` khi muốn abort cả group.
-- Các worker kiểm tra `next < 0` hoặc `phaser.isTerminated()` sau khi được giải phóng.
-- Dừng work/rollback hoặc release resource theo policy.
-- Chờ Future/threads hoàn tất; không chỉ forceTerminate rồi trả kết quả thành công.
+- Records the error cause in a thread-safe structure.
+- Has the coordinator call `forceTermination` when wanting to abort the whole group.
+- Has workers check `next < 0` or `phaser.isTerminated()` upon release.
+- Stops work/rolls back or releases resources per policy.
+- Waits for `Future`/threads to finish; never just forceTerminate and return a success result.
 
-Không dùng `forceTermination` chỉ để tiết kiệm thời gian chờ mỗi pha bình thường; nó là tín hiệu kết thúc cho toàn bộ Phaser.
+Never use `forceTermination` merely to save waiting time during normal phases; it is a termination signal for the entire Phaser.
 
-### 12.4. `onAdvance` chạy ở party kích hoạt chuyển pha
+### 12.4. `onAdvance` runs on the party triggering the phase transition
 
-Có thể override:
+You can override:
 
 ```java
 Phaser phaser = new Phaser(3) {
@@ -865,295 +865,295 @@ Phaser phaser = new Phaser(3) {
 };
 ```
 
-Đây là đoạn minh họa: khi đã hoàn tất pha 1, Phaser sẽ kết thúc; điều kiện `registeredParties==0` cũng giữ semantics mặc định. `onAdvance` được thực thi bởi party kích hoạt phase advance và **không nên thực hiện công việc nặng, chờ chính Phaser hoặc làm reentrant registration/arrival**. Nếu callback ném unchecked exception, việc chuyển pha có thể không xảy ra, gây tình trạng khó phục hồi.
+This is an illustrative snippet: once phase 1 completes, the Phaser terminates; the `registeredParties==0` condition preserves default semantics as well. `onAdvance` is executed by the party triggering the phase advance and **should not perform heavy work, wait on this Phaser, or perform reentrant registration/arrival**. If the callback throws an unchecked exception, the phase transition may fail to occur, creating a hard-to-recover state.
 
-## 13. Bẫy khi phối hợp awaitAdvance và arrive
+## 13. Pitfalls when combining awaitAdvance and arrive
 
-### 13.1. Sai: dùng pha được đọc lại thay vì token
+### 13.1. Wrong: using a re-read phase instead of the token
 
 ```java
 phaser.arrive();
-// Có thể một party khác vừa làm phase 0 -> 1.
+// Another party might have just caused phase 0 -> 1.
 phaser.awaitAdvance(phaser.getPhase());
 ```
 
-Nếu phase đã là 1 khi `getPhase()` chạy, caller lại đợi **phase 1 -> 2**, thay vì đợi chính phase 0 đã báo đến. Trong workflow không có vòng tiếp theo, điều này có thể khiến caller bị chặn vô hạn.
+If the phase is already 1 when `getPhase()` runs, the caller waits for **phase 1 -> 2** instead of waiting for the phase 0 it arrived in. In a workflow with no next round, this can block the caller indefinitely.
 
-Đúng:
+Correct:
 
 ```java
 int arrivalPhase = phaser.arrive();
 phaser.awaitAdvance(arrivalPhase);
 ```
 
-Truyền token return từ `arrive` bảo đảm bạn đợi pha tương ứng. Nếu pha đã tiến, `awaitAdvance(arrivalPhase)` trả ngay.
+Passing the token returned by `arrive` ensures you wait for the matching phase. If the phase has already advanced, `awaitAdvance(arrivalPhase)` returns immediately.
 
-### 13.2. Sai: arrive hai lần trong cùng một pha
+### 13.2. Wrong: arriving twice in the same phase
 
 ```java
 phaser.arrive();
 phaser.arriveAndAwaitAdvance();
 ```
 
-Nếu cùng party gọi như vậy mà pha chưa tiến, nó tự ghi nhận hai lượt đến. Java không tự gắn danh tính thread với party, nên lỗi có thể không ném exception tại đúng dòng gây ra mà phá vỡ synchronization ở bước sau.
+If the same party calls both before the phase advances, it records two arrivals. Java does not automatically bind thread identity to parties, so the bug might not throw an exception at the exact offending line yet still break synchronization at a later step.
 
-### 13.3. Sai: dùng arrive khi thực sự cần wait
+### 13.3. Wrong: using arrive when you actually need to wait
 
 ```java
 writeMyPartialResult();
 phaser.arrive();
-readEverybodyResults(); // Có thể quá sớm.
+readEverybodyResults(); // May be too early.
 ```
 
-Nếu `readEverybodyResults()` phụ thuộc mọi worker, code phải đợi pha tiến trước. Một arrival không đủ tạo happens-before ở phía consumer nếu consumer không chờ đúng barrier.
+If `readEverybodyResults()` depends on all workers, code must wait for the phase to advance first. A bare arrival does not establish happens-before on the consumer side if the consumer does not wait at the proper barrier.
 
-### 13.4. Sai: awaitAdvance nhưng không có arrival của party
+### 13.4. Wrong: awaitAdvance without the party arriving
 
 ```java
 phaser.awaitAdvance(0);
 ```
 
-Lời gọi này **không giảm unarrived count**. Nếu party này vốn có trách nhiệm arrival pha 0, mọi người có thể kẹt đợi nó. `awaitAdvance` thuần túy phù hợp với observer không cần arrival hoặc với party đã gọi `arrive`.
+This call **does not decrement the unarrived count**. If this party was supposed to arrive in phase 0, everyone may get stuck waiting for it. Pure `awaitAdvance` is appropriate for an observer with no arrival obligation, or for a party that already called `arrive`.
 
-### 13.5. Sai: arrival sau deregister
+### 13.5. Wrong: arriving after deregistering
 
-Party đã gọi `arriveAndDeregister` không còn phải báo đến các pha mới. Nếu vẫn gọi arrival như một participant đang registered, dữ liệu đếm có thể sai; hãy register lại nếu logic thực sự cần tham gia một pha mới và phaser chưa terminated.
+A party that called `arriveAndDeregister` is no longer expected to report arrival in new phases. Continuing to call arrival as if registered can corrupt counts; re-register if logic truly needs to participate in a new phase and the phaser has not terminated.
 
-### 13.6. Sai: timeout xong thì deregister ngay trong pha đó
+### 13.6. Wrong: deregistering immediately in the same phase after timeout
 
-Khi một party đã `arrive()`, nhận timeout từ `awaitAdvanceInterruptibly` không reset lượt đến. Gọi `arriveAndDeregister` ngay có nguy cơ **double arrival**.
+When a party already called `arrive()`, receiving a timeout from `awaitAdvanceInterruptibly` does not reset the arrival. Calling `arriveAndDeregister` right away risks a **double arrival**.
 
-Chính sách khôi phục nên thuộc group coordinator, ví dụ `forceTermination` để báo batch abort và dọn các resources liên quan, hoặc đợi pha chuyển rồi deregister đúng pha mới.
+The recovery policy should belong to the group coordinator, such as `forceTermination` to signal batch abort and clean up related resources, or waiting until the phase transitions before deregistering cleanly in the new phase.
 
-### 13.7. Sai: không kiểm tra pha âm
+### 13.7. Wrong: failing to check for a negative phase
 
-Nếu Pharser đã terminated và `arriveAndAwaitAdvance` trả số âm, xử lý dữ liệu như thể nhóm đã hoàn tất bình thường là sai. Phải phân biệt thành công của một round và kết thúc/abort.
+If the Phaser has terminated and `arriveAndAwaitAdvance` returns a negative number, processing data as if the group completed normally is wrong. You must distinguish a round succeeding from termination/abort.
 
-### 13.8. Sai: không có party đủ điều kiện chạy
+### 13.8. Wrong: not enough eligible parties able to run
 
-Đăng ký 6 workers nhưng dùng executor fixed pool 2, rồi mỗi task blocking tại phase 0. Hai worker đầu có thể giữ hết pool threads, bốn worker còn lại nằm trong queue; `arriveAndAwaitAdvance` không tự làm các task còn lại được schedule. Thiết kế lại concurrency.
+Registering 6 workers with a fixed pool of 2, where each task blocks at phase 0. The first two workers hold both pool threads while the other four sit queued; `arriveAndAwaitAdvance` does not cause queued tasks to get scheduled. Redesign the concurrency model.
 
-### 13.9. Sai: dùng metric snapshot để quyết định arrival
+### 13.9. Wrong: using a metric snapshot to decide arrival
 
-Một vòng `while(phaser.getUnarrivedParties() > 0)` không thay thế `awaitAdvance`. Snapshot không cung cấp blocking/wakeup protocol đúng và có thể gây spin CPU.
+A `while(phaser.getUnarrivedParties() > 0)` loop does not replace `awaitAdvance`. Snapshots provide no proper blocking/wakeup protocol and can burn CPU spinning.
 
-### 13.10. Sai: nhầm Phaser với đếm task hoàn tất một lần
+### 13.10. Wrong: confusing Phaser with a one-shot task completion counter
 
-Nếu chỉ cần thông báo “N task đã xong” một lần, `CountDownLatch` có thể đơn giản hơn. Phaser có lợi khi cần nhiều pha hoặc dynamic membership.
+If you only need a one-time notification that "N tasks are done", `CountDownLatch` can be simpler. Phaser pays off when you need multiple phases or dynamic membership.
 
-## 14. So sánh với CountDownLatch và CyclicBarrier
+## 14. Comparison with CountDownLatch and CyclicBarrier
 
-| Tiêu chí | `Phaser` | `CountDownLatch` | `CyclicBarrier` |
+| Criterion | `Phaser` | `CountDownLatch` | `CyclicBarrier` |
 | --- | --- | --- | --- |
-| Tái sử dụng nhiều vòng | **Có** | **Không**: latch không reset | **Có** |
-| Số participant thay đổi | `register`/`arriveAndDeregister` | Đếm một lần cố định | Số parties cố định tại constructor |
-| Ghi nhận đến mà không đợi | `arrive` | `countDown` | Không có arrival-only API riêng theo nghĩa này |
-| Đến và chờ | `arriveAndAwaitAdvance` | `await` chờ latch, không phải arrival | `await` |
-| Đợi pha bằng token | `awaitAdvance` | Không có phase | Dùng generation nội bộ |
-| Timeout/interruption | `awaitAdvanceInterruptibly` | `await(timeout)` và interrupt | `await(timeout)` và interrupt |
-| Lỗi timeout có phá barrier chung tự động? | **Không**: không tự đổi state Phaser | Count vẫn giữ | Có broken-barrier semantics |
-| Rời các vòng sau | `arriveAndDeregister` | Không tương đương dynamic membership | Không có deregistration động chuẩn |
+| Reusable across rounds | **Yes** | **No**: latch does not reset | **Yes** |
+| Variable participant count | `register`/`arriveAndDeregister` | Fixed one-time count | Fixed parties at constructor |
+| Record arrival without waiting | `arrive` | `countDown` | No separate arrival-only API in this sense |
+| Arrive and wait | `arriveAndAwaitAdvance` | `await` waits for latch, not arrival | `await` |
+| Wait on phase via token | `awaitAdvance` | No phase | Uses internal generation |
+| Timeout/interruption | `awaitAdvanceInterruptibly` | `await(timeout)` and interrupt | `await(timeout)` and interrupt |
+| Does wait timeout auto-break shared barrier? | **No**: does not auto-mutate Phaser state | Count stays intact | Has broken-barrier semantics |
+| Leave subsequent rounds | `arriveAndDeregister` | No dynamic membership equivalent | No standard dynamic deregistration |
 
-Phaser không mặc định “tốt hơn” hai lớp còn lại trong mọi tình huống. Nếu bạn chỉ có một lượt đồng bộ, dùng `CountDownLatch` dễ đọc. Nếu số parties cố định và mô hình là tất cả cùng `await`, `CyclicBarrier` có thể đơn giản. Dùng `Phaser` khi nhiều phase, dynamic parties hoặc cần tách arrival khỏi waiting.
+Phaser is not automatically "better" than the other two classes in every scenario. If you have only one synchronization pass, `CountDownLatch` is easy to read. If parties are fixed and the pattern is everyone calling `await` together, `CyclicBarrier` can be simpler. Use `Phaser` for multiple phases, dynamic parties, or when separating arrival from waiting.
 
-## 15. Hiệu năng, quan sát và khả năng tiến triển
+## 15. Performance, observability, and progress guarantees
 
-### 15.1. Barrier không làm task chạy song song hơn
+### 15.1. A barrier does not make tasks run more concurrently
 
-Việc thêm `arriveAndAwaitAdvance` có thể giúp đồng bộ đúng nhưng cũng khiến worker nhanh phải đợi worker chậm. Tổng thời gian một pha gần như phụ thuộc **party chậm nhất** và chi phí scheduling/synchronization.
+Adding `arriveAndAwaitAdvance` helps synchronize correctly, yet also forces fast workers to wait for slow workers. Total phase time is roughly governed by **the slowest party** plus scheduling/synchronization overhead.
 
-Không tối ưu bằng cách thay mọi `arriveAndAwaitAdvance` bằng `arrive` nếu bước tiếp theo **cần dữ liệu đã được đồng bộ**: nhanh nhưng sai kết quả không phải tăng tốc.
+Do not "optimize" by replacing every `arriveAndAwaitAdvance` with `arrive` if the next step **needs synchronized data**: being fast with wrong results is not a speedup.
 
-### 15.2. Số party lớn và tiering
+### 15.2. Large party counts and tiering
 
-`Phaser` có cơ chế **tiering** (cây parent/child phasers) để giảm tranh chấp khi số parties rất lớn. Đây là khả năng hiện hành của Java, không phải API đã deprecated. Tuy nhiên bài này tập trung vào `arrive` và `arriveAndAwaitAdvance`: trước khi dùng tiered phasers, cần nắm rõ thứ tự arrival và phase advancement trên một Phaser đơn giản.
+`Phaser` supports **tiering** (trees of parent/child phasers) to reduce contention when party counts are very large. This is a current Java capability, not a deprecated API. Still, this lesson focuses on `arrive` and `arriveAndAwaitAdvance`: before using tiered phasers, master arrival ordering and phase advancement on a single Phaser.
 
-### 15.3. Đo metric nhưng không dùng metric làm điều kiện đúng đắn
+### 15.3. Measure metrics, but don't use metrics for correctness
 
-Các số `getArrivedParties`, `getUnarrivedParties`, `getRegisteredParties`, `getPhase` có thể in telemetry/debug, nhưng vì là snapshot nên dùng có trách nhiệm. Để có điểm đồng bộ đáng tin, dùng `arriveAndAwaitAdvance` hoặc `awaitAdvance(token)`, không poll snapshot liên tục.
+`getArrivedParties`, `getUnarrivedParties`, `getRegisteredParties`, and `getPhase` can be printed for telemetry/debugging, but being snapshots they must be used responsibly. For reliable synchronization points, use `arriveAndAwaitAdvance` or `awaitAdvance(token)` rather than polling snapshots continuously.
 
-### 15.4. Tránh “hàng rào quá dày”
+### 15.4. Avoid "overly dense barriers"
 
-Nếu đặt barrier sau từng phép tính cực nhỏ, phí scheduling và chờ các party chậm có thể lấn át lợi ích song song. Chọn độ hạt của mỗi phase đủ lớn, tách dữ liệu để giảm contention và đo wall-clock/throughput/p95 với workload thật.
+Placing a barrier after every tiny operation can let scheduling overhead and waiting for stragglers outweigh parallel speedup. Choose a sufficiently coarse granularity per phase, partition data to reduce contention, and measure wall-clock time/throughput/p95 under realistic workloads.
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice exercises with answers
 
-### Bài 1 — Phân biệt arrive và arriveAndAwaitAdvance
+### Exercise 1 — Distinguishing arrive and arriveAndAwaitAdvance
 
-Một party gọi `arrive()` khi party khác chưa đến. Caller có tiếp tục ngay không?
+One party calls `arrive()` while the other party has not arrived yet. Does the caller continue immediately?
 
-**Đáp án:** Có, sau khi ghi arrival (trừ các chi phí đặc biệt như callback chuyển pha nếu nó là party cuối); không đợi party khác. `arriveAndAwaitAdvance()` sẽ chờ pha tiến.
+**Answer:** Yes, once the arrival is recorded (aside from special costs like running the advance callback if it is the final party); it does not wait for other parties. `arriveAndAwaitAdvance()` would wait for the phase to advance.
 
-### Bài 2 — Tính unarrived
+### Exercise 2 — Calculating unarrived
 
-`Phaser p = new Phaser(3)`, chưa ai đến. Một party gọi `arrive()`. `getUnarrivedParties` bằng bao nhiêu nếu không có thao tác nào khác?
+`Phaser p = new Phaser(3)`, nobody arrived yet. One party calls `arrive()`. What is `getUnarrivedParties` if no other operations occur?
 
-**Đáp án:** `2`, trong cùng pha 0. Registered vẫn 3.
+**Answer:** `2`, within the same phase 0. Registered remains 3.
 
-### Bài 3 — Pha cũ và pha mới
+### Exercise 3 — Old phase vs. new phase
 
-Hai bên của `Phaser(2)` cùng hoàn tất pha 0. `arrive()` của party đầu báo số nào? Sau khi `arriveAndAwaitAdvance()` của party thứ hai trở về bình thường ở JDK 17, pha nào đã đạt được?
+Both parties of `Phaser(2)` complete phase 0 together. What number does the first party's `arrive()` report? After the second party's `arriveAndAwaitAdvance()` returns normally on JDK 17, which phase has been reached?
 
-**Đáp án:** `arrive()` trả `0`, còn chờ chuyển pha đạt `1`; nếu Phaser terminated thì kiểm tra pha âm riêng.
+**Answer:** `arrive()` returns `0`, while waiting for the transition reaches `1`; if the Phaser terminated, check for negative phase separately.
 
-### Bài 4 — Token tránh race
+### Exercise 4 — Token avoids race
 
-Vì sao `int p = phaser.arrive(); phaser.awaitAdvance(p);` an toàn hơn việc gọi `awaitAdvance(phaser.getPhase())` sau arrival?
+Why is `int p = phaser.arrive(); phaser.awaitAdvance(p);` safer than calling `awaitAdvance(phaser.getPhase())` after arrival?
 
-**Đáp án:** Nếu phase đã tiến giữa hai lời gọi, `getPhase` có thể trả pha **mới** và khiến waiter chờ vòng tiếp theo. Token `p` chính là pha lượt đến đã áp dụng.
+**Answer:** If the phase advances between the two calls, `getPhase` can return the **new** phase and cause the waiter to wait for the next round. Token `p` is the exact phase to which the arrival applied.
 
-### Bài 5 — Caller đã arrive
+### Exercise 5 — Caller already arrived
 
-Một worker đã gọi `arrive()` ở pha 0, nhưng pha 0 chưa tiến. Nó có thể gọi `arriveAndAwaitAdvance()` để chờ không?
+A worker called `arrive()` in phase 0, but phase 0 has not advanced yet. Can it call `arriveAndAwaitAdvance()` to wait?
 
-**Đáp án:** Không, vì sẽ ghi nhận arrival **thứ hai** của cùng party trong pha đó. Dùng `awaitAdvance(token)` hoặc `awaitAdvanceInterruptibly`.
+**Answer:** No, because that would record a **second** arrival for the same party in that phase. Use `awaitAdvance(token)` or `awaitAdvanceInterruptibly`.
 
-### Bài 6 — Chỉ chờ không đến
+### Exercise 6 — Waiting only without arriving
 
-`Phaser(2)` có một party đã đến, party còn lại chỉ gọi `awaitAdvance(0)`. Pha có chuyển không?
+`Phaser(2)` has one arrived party; the other party only calls `awaitAdvance(0)`. Does the phase transition?
 
-**Đáp án:** Không vì vẫn thiếu một arrival. `awaitAdvance` không tự giảm unarrived count.
+**Answer:** No, because one arrival is still missing. `awaitAdvance` does not decrement the unarrived count.
 
-### Bài 7 — Ba party gồm main
+### Exercise 7 — Three parties including main
 
-Có hai worker và main cũng gọi `arriveAndAwaitAdvance` mỗi pha. Nên khởi tạo `new Phaser(2)` hay `new Phaser(3)`?
+There are two workers and main also calls `arriveAndAwaitAdvance` each phase. Should you initialize `new Phaser(2)` or `new Phaser(3)`?
 
-**Đáp án:** `new Phaser(3)` nếu đúng ba party này đều có trách nhiệm arrival. `2` chỉ đúng nếu main là observer không gọi arrival.
+**Answer:** `new Phaser(3)` if all three parties are responsible for arriving. `2` is only right if main is an observer that does not call arrival.
 
-### Bài 8 — Arrive không deregister
+### Exercise 8 — Arrive does not deregister
 
-Một party gọi `arrive()` rồi pha chuyển. Nó còn được tính vào registered ở pha sau không?
+A party calls `arrive()` and then the phase transitions. Is it still counted in registered in the next phase?
 
-**Đáp án:** Có. Phải tiếp tục arrival ở pha tiếp theo hoặc dùng `arriveAndDeregister` vào thời điểm thích hợp.
+**Answer:** Yes. It must continue arriving in the next phase or use `arriveAndDeregister` at the appropriate time.
 
-### Bài 9 — Rời nhóm
+### Exercise 9 — Leaving the group
 
-Một worker hoàn tất công việc và sẽ không tham gia vòng sau. Phương thức nào phù hợp?
+A worker finishes its work and will not participate in future rounds. Which method fits?
 
-**Đáp án:** `arriveAndDeregister()`, vừa ghi arrival hiện tại vừa hủy đăng ký cho các pha sau, không chờ.
+**Answer:** `arriveAndDeregister()`, which both records the current arrival and cancels registration for future phases without waiting.
 
-### Bài 10 — Timeout không rollback
+### Exercise 10 — Timeout does not roll back
 
-Party gọi `arrive()` rồi `awaitAdvanceInterruptibly(p,100,MILLISECONDS)` timeout. Lượt đến cũ có bị xóa không?
+A party calls `arrive()` and then `awaitAdvanceInterruptibly(p,100,MILLISECONDS)` times out. Is the old arrival erased?
 
-**Đáp án:** Không. Arrival đã được ghi nhận; chờ timeout không tự thay đổi trạng thái Phaser.
+**Answer:** No. The arrival remains recorded; a wait timeout does not automatically alter Phaser state.
 
-### Bài 11 — Phục hồi lỗi
+### Exercise 11 — Error recovery
 
-Một worker bị exception trước khi báo đến; các worker khác đang đợi ở barrier. Phương án nào giúp giải phóng hàng chờ khi muốn abort toàn batch?
+One worker throws an exception before reporting arrival; other workers are waiting at the barrier. What approach releases the waiting group when aborting the whole batch?
 
-**Đáp án:** Coordinator có thể gọi `forceTermination()` và các party phải xử lý pha âm/termination theo workflow; đồng thời dọn task/resource. Không có tác dụng rollback dữ liệu tự động.
+**Answer:** The coordinator can call `forceTermination()`, and parties must handle negative phase/termination per the workflow while cleaning up tasks/resources. It has no automatic data-rollback effect.
 
-### Bài 12 — Interruption
+### Exercise 12 — Interruption
 
-`arriveAndAwaitAdvance` có ném `InterruptedException` khi thread đợi bị interrupt không?
+Does `arriveAndAwaitAdvance` throw `InterruptedException` when the waiting thread is interrupted?
 
-**Đáp án:** Không. Muốn interruptible waiting dùng `arrive()` kết hợp `awaitAdvanceInterruptibly`.
+**Answer:** No. For interruptible waiting, combine `arrive()` with `awaitAdvanceInterruptibly`.
 
-### Bài 13 — Party count và thread identity
+### Exercise 13 — Party count and thread identity
 
-Phaser có biết “thread A đã đăng ký” để cấm thread A arrive hai lần không?
+Does Phaser know "thread A has already registered" to forbid thread A from arriving twice?
 
-**Đáp án:** Không. Phaser quản lý counts chứ không ghi ID mỗi party. Ứng dụng phải quản lý party identity ở tầng cao hơn.
+**Answer:** No. Phaser manages counts rather than recording per-party IDs. The application must manage party identity at a higher layer.
 
-### Bài 14 — Snapshot
+### Exercise 14 — Snapshot
 
-`getUnarrivedParties()==1` có bảo đảm bạn luôn là party cuối nếu tiếp tục làm việc không?
+Does `getUnarrivedParties()==1` guarantee you will always be the last party if you keep doing work?
 
-**Đáp án:** Không. Threads khác có thể thay đổi trạng thái giữa lúc xem và lúc gọi arrival. Đây chỉ là snapshot quan sát.
+**Answer:** No. Other threads can mutate state between reading and calling arrival. It is only an observational snapshot.
 
-### Bài 15 — Last party deregistration
+### Exercise 15 — Last party deregistration
 
-`new Phaser(1)` và party gọi `arriveAndDeregister()`. Phaser mặc định có kết thúc không?
+`new Phaser(1)` and the party calls `arriveAndDeregister()`. Does the default Phaser terminate?
 
-**Đáp án:** Có; registered trở về 0, `onAdvance` mặc định trả true và phaser terminated.
+**Answer:** Yes; registered drops to 0, default `onAdvance` returns true, and the phaser terminates.
 
-### Bài 16 — Pha âm
+### Exercise 16 — Negative phase
 
-Một lời gọi `arriveAndAwaitAdvance()` trả số âm. Có thể dùng số đó làm index của vòng tính bình thường không?
+An `arriveAndAwaitAdvance()` call returns a negative number. Can you use that number as a normal round loop index?
 
-**Đáp án:** Không. Đó là tín hiệu termination; phải dừng hoặc xử lý lỗi theo hợp đồng ứng dụng.
+**Answer:** No. That is a termination signal; you must stop or handle the error per application contract.
 
-### Bài 17 — Executor thiếu worker
+### Exercise 17 — Executor short on workers
 
-Có 10 parties nhưng executor fixed pool chỉ 2 worker, các task đầu tiên đều chờ barrier trước khi 8 task còn lại được chạy. Rủi ro?
+There are 10 parties, yet the fixed executor pool has only 2 workers, and the first tasks all wait at the barrier before the remaining 8 tasks get to run. What is the risk?
 
-**Đáp án:** Starvation/deadlock do thiếu threads để tất cả party đến. Tăng/điều phối concurrency phù hợp hoặc thiết kế stage không blocking như vậy; không trông chờ Phaser tự giải quyết.
+**Answer:** Starvation/deadlock due to not enough threads for all parties to arrive. Increase/coordinate concurrency appropriately or design non-blocking stages; do not expect Phaser to resolve it automatically.
 
-### Bài 18 — Bộ nhớ và publication
+### Exercise 18 — Memory and publication
 
-Mỗi worker ghi vào ô riêng của mảng trước `arriveAndAwaitAdvance`; sau barrier đọc kết quả của mọi worker. Cơ chế nào hỗ trợ visibility?
+Each worker writes to its own array slot before `arriveAndAwaitAdvance`; after the barrier, everyone's results are read. Which mechanism supports visibility?
 
-**Đáp án:** Memory consistency/happens-before khi các actions trước arrival xảy ra trước phase advance và các actions sau advance. Vẫn cần tránh writes tranh chấp cùng một ô.
+**Answer:** Memory consistency/happens-before, where actions prior to arrival happen-before the phase advance and actions after the advance. You must still avoid conflicting writes to the same slot.
 
-### Bài 19 — Chọn loại công cụ
+### Exercise 19 — Choosing the right tool
 
-Hệ thống chỉ cần biết khi năm task độc lập xong một lần rồi tiếp tục. Có nhất thiết chọn Phaser không?
+A system only needs to know once when five independent tasks have finished before continuing. Must you choose Phaser?
 
-**Đáp án:** Không. `CountDownLatch` thường đơn giản hơn cho synchronization một lần; Phaser hữu ích khi có nhiều pha hoặc dynamic parties.
+**Answer:** No. `CountDownLatch` is usually simpler for one-shot synchronization; Phaser is useful for multiple phases or dynamic parties.
 
-### Bài 20 — Phương thức chờ theo pha
+### Exercise 20 — Phase-based waiting method
 
-Một observer không đăng ký muốn biết khi pha 4 tiến lên. Có thể gọi `awaitAdvance(4)` mà không arrive không?
+An unregistered observer wants to know when phase 4 advances. Can it call `awaitAdvance(4)` without arriving?
 
-**Đáp án:** Có thể đợi như observer khi pha hiện tại đúng 4; lệnh không ghi arrival. Nhưng nếu phase đã khác 4 hoặc terminated, nó trả ngay; observer phải kiểm soát giả định về pha hiện tại và rollover.
+**Answer:** It can wait as an observer when the current phase is indeed 4; the call records no arrival. However, if the phase is already not 4 or terminated, it returns immediately; the observer must control its assumptions about current phase and rollover.
 
-### Bài 21 — Giảm độ hạt barrier
+### Exercise 21 — Reducing barrier granularity
 
-Mỗi phép cộng đơn lẻ đều có `arriveAndAwaitAdvance`, nhiều thread chờ nhau quá nhiều. Có cần dùng `arrive()` để “tăng tốc” bất kể correctness?
+Every single addition has an `arriveAndAwaitAdvance`, making threads wait on each other too much. Should you use `arrive()` to "speed up" regardless of correctness?
 
-**Đáp án:** Không. Cần chọn stage đủ lớn, giảm số barrier khi giao thức cho phép, rồi đo. Thay bằng arrive mà bỏ chờ có thể làm sai thứ tự dữ liệu.
+**Answer:** No. Choose sufficiently large stages, reduce barrier count where the protocol permits, and then measure. Switching to `arrive` and skipping waiting can corrupt data ordering.
 
-### Bài 22 — onAdvance
+### Exercise 22 — onAdvance
 
-`onAdvance` được thực thi bởi ai, và có nên gọi lại `arrive` trên cùng Phaser từ bên trong callback đó không?
+Who executes `onAdvance`, and should you call `arrive` on the same Phaser from inside that callback?
 
-**Đáp án:** Nó chạy bởi party kích hoạt phase advance. Java không bảo đảm các thao tác registration/arrival/wait trên chính Phaser từ trong `onAdvance` có semantics xác định; tránh reentrant, giữ callback nhẹ.
+**Answer:** It is run by the party triggering the phase advance. Java does not guarantee defined semantics for registration/arrival/wait operations on the same Phaser from within `onAdvance`; avoid reentrancy and keep the callback lightweight.
 
-## 17. Checklist áp dụng trong dự án
+## 17. Project adoption checklist
 
-- [ ] Xác định số parties và ai sở hữu mỗi lượt arrival; **main có phải là party không?**
-- [ ] Khởi tạo/register trước khi worker có thể arrive.
-- [ ] Ghi `arrive` đúng **một lần mỗi party mỗi pha**.
-- [ ] Chọn `arrive()` khi chỉ cần báo đến, **không cần đợi ngay**.
-- [ ] Chọn `arriveAndAwaitAdvance()` nếu stage tiếp theo phải chờ đủ các bên.
-- [ ] Nếu tách arrival và waiting, lưu **return token từ `arrive()`**.
-- [ ] Không gọi `awaitAdvance(phaser.getPhase())` sau arrive khi có race chuyển pha.
-- [ ] Không gọi `arriveAndAwaitAdvance` sau `arrive` của cùng party trong pha chưa tiến.
-- [ ] Hiểu `awaitAdvance` **không ghi arrival**.
-- [ ] Dùng `awaitAdvanceInterruptibly` khi cần timeout/interrupt; có failure policy rõ.
-- [ ] Không coi timeout hoặc InterruptedException là đã rollback lượt arrival.
-- [ ] Nếu task lỗi trước barrier, có cơ chế abort/forceTermination hoặc deregistration an toàn.
-- [ ] Mọi caller kiểm tra termination/pha âm khi workflow có thể kết thúc.
-- [ ] Khi rời các pha tiếp theo, dùng `arriveAndDeregister` **đúng một lượt**.
-- [ ] Không sử dụng party identity ảo do Phaser không tự xác nhận thread đã đăng ký.
-- [ ] Không dùng các getter state như một transaction/synchronization primitive.
-- [ ] Đảm bảo executor có đủ khả năng chạy tất cả parties cần arrival.
-- [ ] Đọc shared results chỉ khi hàng rào đã tiến theo protocol.
-- [ ] Chọn `CountDownLatch`/`CyclicBarrier` nếu đơn giản hơn cho workload.
-- [ ] Không dùng Phaser làm mutex bảo vệ writes tranh chấp trong một pha.
-- [ ] Khi cần terminate nhiều pha, xem xét `onAdvance` và giới hạn callback.
-- [ ] Test ít nhất hai pha để kiểm tra khả năng tái sử dụng.
-- [ ] Test lỗi thiếu party, timeout, interrupt, termination và cleanup.
-- [ ] Ghi rõ khác biệt `arrive` trả pha cũ với kết quả sau `arriveAndAwaitAdvance`.
-- [ ] Chạy Java 17+ cho ví dụ, hiểu API lõi có từ Java 7 và vẫn hiện hành.
+- [ ] Determine the party count and who owns each arrival; **is main a party?**
+- [ ] Initialize/register before workers can arrive.
+- [ ] Record `arrive` **once per party per phase**.
+- [ ] Choose `arrive()` when you only need to report arrival **without waiting immediately**.
+- [ ] Choose `arriveAndAwaitAdvance()` if the next stage must wait for all sides.
+- [ ] If splitting arrival and waiting, save the **return token from `arrive()`**.
+- [ ] Never call `awaitAdvance(phaser.getPhase())` after `arrive` when a phase-advance race exists.
+- [ ] Never call `arriveAndAwaitAdvance` after `arrive` for the same party in an unadvanced phase.
+- [ ] Understand `awaitAdvance` **does not record an arrival**.
+- [ ] Use `awaitAdvanceInterruptibly` when timeouts/interrupts are needed; have a clear failure policy.
+- [ ] Do not treat timeouts or `InterruptedException` as having rolled back the arrival turn.
+- [ ] If a task fails before the barrier, have an abort/`forceTermination` or safe deregistration mechanism.
+- [ ] Every caller checks for termination/negative phase when the workflow can terminate.
+- [ ] When leaving future phases, use `arriveAndDeregister` **for exactly one turn**.
+- [ ] Do not rely on phantom party identity since Phaser does not verify whether a thread registered.
+- [ ] Never use state getters as a transaction/synchronization primitive.
+- [ ] Ensure the executor has enough capacity to run all parties that need to arrive.
+- [ ] Read shared results only once the barrier has advanced per protocol.
+- [ ] Choose `CountDownLatch`/`CyclicBarrier` if simpler for the workload.
+- [ ] Do not use Phaser as a mutex protecting competing writes within one phase.
+- [ ] When multi-phase termination is needed, consider `onAdvance` and keep the callback bounded.
+- [ ] Test at least two phases to verify reusability.
+- [ ] Test missing party failures, timeouts, interrupts, termination, and cleanup.
+- [ ] Document clearly the difference between `arrive` returning the old phase and the post-`arriveAndAwaitAdvance` result.
+- [ ] Run examples on Java 17+, understanding core APIs exist since Java 7 and remain current.
 
-## 18. Tài liệu chính thức
+## 18. Official documentation
 
-- [Oracle Java SE 17 — Phaser](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Phaser.html): định nghĩa phase, `arrive`, `arriveAndAwaitAdvance`, `awaitAdvance`, registration/deregistration, termination, memory consistency và ví dụ sử dụng.
-- [Oracle Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, Future và shutdown lifecycle.
-- [Oracle Java SE 17 — TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): đơn vị thời gian cho chờ có deadline.
-- [Oracle Java SE 17 — CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): lựa chọn đơn giản cho chờ một lần.
-- [Oracle Java SE 17 — CyclicBarrier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): barrier với số parties cố định.
+- [Oracle Java SE 17 — Phaser](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Phaser.html): definitions of phase, `arrive`, `arriveAndAwaitAdvance`, `awaitAdvance`, registration/deregistration, termination, memory consistency, and usage examples.
+- [Oracle Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, `Future`, and shutdown lifecycle.
+- [Oracle Java SE 17 — TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): time units for bounded waits.
+- [Oracle Java SE 17 — CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html): simpler option for one-shot waiting.
+- [Oracle Java SE 17 — CyclicBarrier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): fixed-party barrier.
 
-## 19. Tổng kết
+## 19. Summary
 
-`arrive()` và `arriveAndAwaitAdvance()` đều **ghi nhận arrival của một party** vào Phaser, nhưng chỉ **`arriveAndAwaitAdvance()` đồng thời chờ các party còn lại để pha tiến lên**. Vì vậy:
+Both `arrive()` and `arriveAndAwaitAdvance()` **record a party's arrival** into Phaser, yet only **`arriveAndAwaitAdvance()` simultaneously waits for the remaining parties so the phase can advance**. Therefore:
 
-- Dùng `arrive()` khi party cần báo đã xong stage hiện tại rồi tiếp tục được phần việc **độc lập**; khi cần barrier hãy `awaitAdvance(returnedPhase)`.
-- Dùng `arriveAndAwaitAdvance()` khi tất cả parties cần gặp nhau tại cuối một stage để công bố kết quả và bắt đầu stage mới.
-- Khi cần timeout hay interruptible wait, tách `arrive()` với `awaitAdvanceInterruptibly`; đừng giả định timeout sẽ undo arrival.
-- Khi không còn tham gia, chọn `arriveAndDeregister()` đúng pha; khi batch phải abort, coordinator có thể dùng `forceTermination()` theo contract.
-- Đăng ký đúng số parties, không arrival hai lần, không bỏ sót worker, không dùng snapshot làm điều kiện barrier và luôn phân biệt số pha âm khi terminated.
+- Use `arrive()` when a party needs to signal finishing the current stage and can continue **independent** work; when a barrier is needed, call `awaitAdvance(returnedPhase)`.
+- Use `arriveAndAwaitAdvance()` when all parties must meet at the end of a stage to publish results and start a new stage.
+- When timeouts or interruptible waits are needed, separate `arrive()` from `awaitAdvanceInterruptibly`; never assume timeout undoes arrival.
+- When no longer participating, choose `arriveAndDeregister()` in the right phase; when a batch must abort, the coordinator can use `forceTermination()` per contract.
+- Register the right party count, never arrive twice, never leave out a worker, never use snapshots as barrier conditions, and always distinguish negative phase values upon termination.
 
-**`Phaser` vẫn là một công cụ đồng bộ hữu ích trong Java hiện đại** cho nhiều vòng với số parties linh hoạt. Cách dùng đúng bắt đầu bằng hiểu rõ hai hành động **“đến”** và **“đến rồi chờ”**, chứ không chỉ thuộc tên phương thức.
+**`Phaser` remains a useful synchronization tool in modern Java** for multiple rounds with flexible party counts. Using it properly starts with clearly understanding the two actions **"arrive"** and **"arrive and wait"**, not merely memorizing method names.

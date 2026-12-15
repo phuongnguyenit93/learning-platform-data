@@ -1,26 +1,26 @@
-# Khám phá nhiều nhà cung cấp qua ServiceLoader — thực hành Java 9+
+# Discovering Multiple Providers with ServiceLoader — Java 9+ Practice
 
-## 1. Bài toán: nhiều cách triển khai, một hợp đồng dùng chung
+## 1. Problem Statement: Multiple Implementations, One Shared Contract
 
-Giả sử một ứng dụng cần xử lý dữ liệu bằng các **plugin độc lập**: xuất báo cáo ra nhiều định dạng, chuyển đổi văn bản, đọc các kiểu tệp, hoặc cung cấp nhiều cách hiển thị thông báo. Ứng dụng phải tìm được **tất cả implementation** đang có trong môi trường chạy, cho phép bổ sung nhà cung cấp mới mà **không sửa mã gọi cụ thể** của ứng dụng.
+Suppose an application needs to process data through **independent plugins**: exporting reports in multiple formats, transforming text, reading file types, or rendering notifications in different styles. The application must discover **all implementations** available in the runtime environment, allowing new providers to be added **without modifying concrete call sites** in the application.
 
-Đó là vai trò của cơ chế **Service Provider Interface (SPI)** và `java.util.ServiceLoader<S>`:
+That is the role of the **Service Provider Interface (SPI)** pattern and `java.util.ServiceLoader<S>`:
 
-- **Service:** một interface hoặc abstract class mô tả hành vi chung cho ứng dụng sử dụng.
-- **Provider:** một class/factory cung cấp implementation của service.
-- **Consumer:** phần ứng dụng gọi `ServiceLoader.load(Service.class)`, duyệt providers và chọn implementation phù hợp.
-- **Đăng ký provider:** bằng `provides ... with ...` trong **named module** hoặc bằng tệp `META-INF/services/...` khi cung cấp qua **classpath**.
-- **Discovery:** hệ thống tìm các providers thông qua module system/class loader mà **không cần consumer tạo cứng `new ConcreteProvider()`**.
+- **Service:** an interface or abstract class describing shared behavior for the application to consume.
+- **Provider:** a class or factory supplying an implementation of the service.
+- **Consumer:** the application code calling `ServiceLoader.load(Service.class)`, iterating over providers, and selecting an appropriate implementation.
+- **Provider registration:** via `provides ... with ...` in a **named module**, or via `META-INF/services/...` resources when deployed on the **classpath**.
+- **Discovery:** the platform locates registered providers through the module system or class loader **without the consumer hardcoding `new ConcreteProvider()`**.
 
-Từ Java 9, ServiceLoader tích hợp với Java Platform Module System (**JPMS**) và thêm `stream()` cùng `ServiceLoader.Provider<S>` để kiểm tra metadata trước khi cần tạo đối tượng. Bản thân `ServiceLoader` **đã có trước Java 9**; điều mới quan trọng trong chủ đề Java 9 là khả năng liên kết với **`uses/provides`, module path và Provider stream**. Những API này **vẫn được dùng trong Java SE hiện hành**.
+Starting in Java 9, `ServiceLoader` integrates with the Java Platform Module System (**JPMS**) and adds `stream()` along with `ServiceLoader.Provider<S>` to inspect metadata before instantiating objects. `ServiceLoader` itself **existed before Java 9**; what is new and central to Java 9 is integration with **`uses/provides`, the module path, and the Provider stream**. These APIs **remain in active use in current Java SE**.
 
-**Mục tiêu thực hành:** tạo một service `GreetingService` có **hai provider độc lập** (tiếng Anh và tiếng Việt); consumer tự phát hiện cả hai, xử lý được trường hợp trống/trùng mã, và in kết quả ổn định **mà không phụ thuộc thứ tự discovery**. Sau đó xem cách phân phối providers bằng classpath, đọc metadata qua `stream()`, xử lý lỗi và các giới hạn plugin runtime.
+**Practice goal:** build a `GreetingService` service with **two independent providers** (English and Vietnamese); have the consumer discover both automatically, handle empty or duplicate codes, and print deterministic output **without relying on discovery order**. Then explore classpath distribution, inspecting metadata with `stream()`, error handling, and plugin runtime boundaries.
 
-Không cần framework DI để thực hiện ví dụ này. ServiceLoader là API tiêu chuẩn Java, nhưng **không tự** cung cấp versioning, sandbox bảo mật, dependency injection đầy đủ hoặc hot deployment.
+No DI framework is required for this example. `ServiceLoader` is a standard Java API, though it **does not on its own** provide versioning, security sandboxing, full dependency injection, or hot deployment.
 
-## 2. Cơ chế hoạt động
+## 2. How It Works
 
-Mô hình tổng quát:
+General architecture:
 
 ```text
                 Consumer
@@ -40,32 +40,32 @@ Mô hình tổng quát:
               SPI contract
 ```
 
-Consumer chỉ biết interface. Nhà cung cấp có thể phát triển và đóng gói ở các module/JAR riêng. ServiceLoader khám phá các nhà cung cấp được **đăng ký và có thể truy cập qua class loader/module layer hiện tại**; không có nghĩa nó quét mọi JAR trong ổ đĩa hoặc tải plugin từ Internet.
+The consumer knows only the interface. Providers can be developed and packaged in separate modules or JARs. `ServiceLoader` discovers providers that are **registered and reachable through the current class loader or module layer**; it does not scan arbitrary JARs across disk or download plugins from the Internet.
 
-### Ba sự kiện phải tách biệt
+### Three distinct events
 
-1. **Có provider trong module path/classpath:** file đã được triển khai, nhưng chưa chắc nằm trong phạm vi nhìn thấy của loader.
-2. **Provider được discover:** ServiceLoader tìm được khai báo `provides` hoặc `META-INF/services` phù hợp.
-3. **Provider được instantiate:** iterator hoặc `Provider.get()` tạo ra instance thực tế.
+1. **Provider present on module path/classpath:** the artifact is deployed, though not necessarily visible to the loader.
+2. **Provider discovered:** `ServiceLoader` locates a matching `provides` directive or `META-INF/services` entry.
+3. **Provider instantiated:** iteration or `Provider.get()` creates an actual instance.
 
-Hai bước sau diễn ra **lazily**, tùy lúc ứng dụng duyệt providers. `ServiceLoader.load(...)` không có nghĩa mọi nhà cung cấp đã được tạo ngay. `ServiceLoader.stream()` có thể cho phép xem loại provider qua `type()` rồi mới quyết định `get()`.
+The last two steps happen **lazily** as the application iterates over providers. Calling `ServiceLoader.load(...)` does not mean every provider has already been instantiated. `ServiceLoader.stream()` lets you inspect provider types via `type()` before deciding whether to call `get()`.
 
-### Tại sao cần khám phá *nhiều* provider?
+### Why discover *multiple* providers?
 
-Một dịch vụ có thể có **0, 1 hoặc nhiều** nhà cung cấp. Khi có hai implementation khác nhau, ứng dụng thường cần **liệt kê tất cả**, kiểm tra tên/khả năng, rồi **chọn theo tiêu chí rõ ràng** hoặc gọi từng provider. Dùng `findFirst()` chỉ vì “cần một cái” dễ dẫn đến hành vi khó kiểm soát khi thứ tự module/provider thay đổi.
+A service may have **0, 1, or many** providers. When two different implementations exist, an application usually needs to **enumerate all of them**, inspect their names or capabilities, and then **select by explicit criteria** or invoke each provider. Calling `findFirst()` merely because "we only need one" leads to fragile behavior whenever module or provider ordering shifts.
 
-## 3. Dự án thực hành: bốn named modules
+## 3. Practice Project: Four Named Modules
 
-Ta xây một dự án nhỏ chạy trên **JDK 17+**, sử dụng cú pháp module đã được giới thiệu từ Java 9.
+We will build a small project running on **JDK 17+**, using the module syntax introduced in Java 9.
 
-| Module | Vai trò | Quan hệ |
+| Module | Role | Relationships |
 | --- | --- | --- |
-| `demo.api` | Định nghĩa service `GreetingService` | Xuất package `demo.api` |
-| `demo.english` | Provider tiếng Anh | `requires demo.api` và `provides` service |
-| `demo.vietnamese` | Provider tiếng Việt | `requires demo.api` và `provides` service |
-| `demo.app` | Consumer, không biết concrete classes | `requires demo.api` và `uses` service |
+| `demo.api` | Defines the `GreetingService` service | Exports package `demo.api` |
+| `demo.english` | English provider | `requires demo.api` and `provides` service |
+| `demo.vietnamese` | Vietnamese provider | `requires demo.api` and `provides` service |
+| `demo.app` | Consumer, unaware of concrete classes | `requires demo.api` and `uses` service |
 
-Cấu trúc tệp:
+File layout:
 
 ```text
 service-demo/
@@ -84,11 +84,11 @@ service-demo/
       demo/app/Main.java
 ```
 
-Tất cả tên module/package và đường dẫn được chọn nhất quán. Nếu thay tên, cần cập nhật **module-info.java**, `package` và lệnh biên dịch tương ứng.
+All module names, package names, and paths are kept consistent. If you rename anything, update **`module-info.java`**, `package` declarations, and compilation commands accordingly.
 
-### 3.1. Định nghĩa SPI — `demo.api`
+### 3.1. Defining the SPI — `demo.api`
 
-Tệp **`src/demo.api/module-info.java`**:
+File **`src/demo.api/module-info.java`**:
 
 ```java
 module demo.api {
@@ -96,7 +96,7 @@ module demo.api {
 }
 ```
 
-Tệp **`src/demo.api/demo/api/GreetingService.java`**:
+File **`src/demo.api/demo/api/GreetingService.java`**:
 
 ```java
 package demo.api;
@@ -107,16 +107,16 @@ public interface GreetingService {
 }
 ```
 
-Service có hai phương thức:
+The service has two methods:
 
-- `code()`: mã định danh ổn định, ví dụ `"en"` và `"vi"`. Consumer sẽ dùng mã này để chọn/sắp xếp, không dựa vào tên class.
-- `greet(String)`: hành vi triển khai thực tế.
+- `code()`: a stable identifier such as `"en"` or `"vi"`. The consumer uses this code to select and sort providers instead of relying on class names.
+- `greet(String)`: the actual service behavior.
 
-**Lý do API có `code()`:** nếu service cung cấp nhiều nhà cung cấp mà không có thuộc tính phân biệt, consumer thường phải hard-code tên class rồi mất lợi ích của SPI. Với một hệ thống thật, SPI nên mô tả các thuộc tính nghiệp vụ cần thiết: định dạng hỗ trợ, version giao thức, priority có quy tắc rõ ràng, mức tương thích, v.v.
+**Why does the API include `code()`?** If a service exposes multiple providers with no distinguishing attribute, consumers often fall back to hardcoding class names, defeating the purpose of SPI. In real systems, the SPI should expose the business attributes needed for selection: supported formats, protocol versions, explicit priority rules, compatibility levels, and so on.
 
-### 3.2. Provider thứ nhất — `demo.english`
+### 3.2. First Provider — `demo.english`
 
-Tệp **`src/demo.english/module-info.java`**:
+File **`src/demo.english/module-info.java`**:
 
 ```java
 module demo.english {
@@ -126,7 +126,7 @@ module demo.english {
 }
 ```
 
-Tệp **`src/demo.english/demo/english/EnglishGreeting.java`**:
+File **`src/demo.english/demo/english/EnglishGreeting.java`**:
 
 ```java
 package demo.english;
@@ -149,11 +149,11 @@ public final class EnglishGreeting implements GreetingService {
 }
 ```
 
-Lưu ý `EnglishGreeting` là **public top-level class** và có **public constructor không tham số**. Đây là hình thức provider đơn giản và phù hợp nhất cho ví dụ. Nó không cần export package `demo.english` sang consumer: service loading qua `provides` cho phép provider implementation được giữ kín ở mức module.
+Note that `EnglishGreeting` is a **public top-level class** with a **public no-argument constructor**. This is the simplest and cleanest provider form for this example. It does not need to export package `demo.english` to the consumer: service loading via `provides` lets the provider implementation stay encapsulated at the module level.
 
-### 3.3. Provider thứ hai — `demo.vietnamese`
+### 3.3. Second Provider — `demo.vietnamese`
 
-Tệp **`src/demo.vietnamese/module-info.java`**:
+File **`src/demo.vietnamese/module-info.java`**:
 
 ```java
 module demo.vietnamese {
@@ -163,7 +163,7 @@ module demo.vietnamese {
 }
 ```
 
-Tệp **`src/demo.vietnamese/demo/vietnamese/VietnameseGreeting.java`**:
+File **`src/demo.vietnamese/demo/vietnamese/VietnameseGreeting.java`**:
 
 ```java
 package demo.vietnamese;
@@ -186,13 +186,13 @@ public final class VietnameseGreeting implements GreetingService {
 }
 ```
 
-Ta có **hai module provider độc lập** đăng ký cùng `GreetingService`. Consumer không cần `requires demo.english` hoặc `requires demo.vietnamese`; nó chỉ cần API service và `uses`. Điều này cho phép thêm provider thứ ba bằng một module mới với `provides` mà không cần sửa module descriptor hay mã tạo provider cụ thể ở consumer.
+We now have **two independent provider modules** registering the same `GreetingService`. The consumer does not need `requires demo.english` or `requires demo.vietnamese`; it only requires the service API and declares `uses`. That lets you drop in a third provider module declaring `provides` without modifying the consumer's module descriptor or instantiation code.
 
-**Lưu ý về cấu hình:** `provides A with B` phải nằm trong *module chứa B*. Một module không được `provides` implementation thuộc module khác. Nếu không có directive `provides`, việc class triển khai interface và tồn tại trên module path **không tự đủ** để ServiceLoader thấy nó.
+**Configuration note:** `provides A with B` must appear inside the *module containing B*. One module cannot `provides` an implementation class belonging to another module. Without a `provides` directive, simply having a class on the module path that implements the interface **is not enough** for `ServiceLoader` to discover it.
 
 ### 3.4. Consumer — `demo.app`
 
-Tệp **`src/demo.app/module-info.java`**:
+File **`src/demo.app/module-info.java`**:
 
 ```java
 module demo.app {
@@ -201,7 +201,7 @@ module demo.app {
 }
 ```
 
-Tệp **`src/demo.app/demo/app/Main.java`**:
+File **`src/demo.app/demo/app/Main.java`**:
 
 ```java
 package demo.app;
@@ -242,29 +242,29 @@ public final class Main {
 }
 ```
 
-Phân tích:
+Analysis:
 
-1. `ServiceLoader.load(GreetingService.class)` tạo loader cho một service type, không yêu cầu tên provider.
-2. Vòng `for (GreetingService provider : ...)` yêu cầu **lần lượt instantiate** providers khi duyệt.
-3. `TreeMap` lưu theo `code()` nên kết quả in ra có **thứ tự xác định bởi mã**, dù thứ tự phát hiện modules là không cố định.
-4. `putIfAbsent` phát hiện **hai implementation khác nhau cùng mã**; tránh âm thầm chọn provider nào xuất hiện trước.
-5. Khi không tìm thấy provider, chương trình thất bại với thông báo rõ, thay vì `NullPointerException` hoặc silently dùng cấu hình thiếu.
-6. Consumer **không import** `demo.english.EnglishGreeting` hay `demo.vietnamese.VietnameseGreeting`. Hai package implementation cũng không được export.
+1. `ServiceLoader.load(GreetingService.class)` creates a loader for a service type without naming any provider.
+2. The `for (GreetingService provider : ...)` loop **lazily instantiates** providers one by one during iteration.
+3. `TreeMap` stores entries keyed by `code()`, so printed output has a **deterministic code order** even though module discovery order is unspecified.
+4. `putIfAbsent` catches **two distinct implementations claiming the same code**, preventing whichever provider appears first from silently winning.
+5. When zero providers are found, the program fails with a clear message instead of throwing `NullPointerException` or silently running with a missing configuration.
+6. The consumer **never imports** `demo.english.EnglishGreeting` or `demo.vietnamese.VietnameseGreeting`. Neither implementation package is exported.
 
-Nếu SPI cho phép provider trả `null` từ `code()`, `TreeMap` sẽ ném lỗi vì key null; trong ứng dụng thật, đặt hợp đồng `code()` phải non-null, không rỗng, duy nhất và kiểm tra các trường hợp đó tại boundary.
+If the SPI allowed a provider to return `null` from `code()`, `TreeMap` would throw on a `null` key; in real applications, enforce in the contract that `code()` must be non-null, non-empty, and unique, and validate these invariants at the boundary.
 
-## 4. Biên dịch và chạy — đầu ra có thể kiểm tra
+## 4. Compiling and Running — Verifiable Output
 
-Đứng tại thư mục `service-demo`, chạy bằng **JDK 17+**:
+From the `service-demo` directory, run with **JDK 17+**:
 
 ```bash
 javac --release 17 -encoding UTF-8 --module-source-path src -d mods -m demo.api,demo.english,demo.vietnamese,demo.app
 java --module-path mods --module demo.app/demo.app.Main
 ```
 
-Lệnh `javac` đầu tiên thường không in ra gì nếu thành công. Cấu hình `--module-source-path src` yêu cầu layout `src/<module-name>/...` như mục 3; `-d mods` tạo các module output directories.
+The first `javac` command normally prints nothing when it succeeds. `--module-source-path src` requires the `src/<module-name>/...` layout from Section 3; `-d mods` creates the compiled module output directories.
 
-**Đầu ra ứng dụng (khi hai provider có sẵn như mô tả):**
+**Application output (when both providers are present as described):**
 
 ```text
 Providers=2
@@ -272,33 +272,33 @@ en -> Hello, Java
 vi -> Xin chào, Java
 ```
 
-Đầu ra được giữ ổn định nhờ `TreeMap`: không cần giả định rằng EnglishGreeting luôn được ServiceLoader phát hiện trước VietnameseGreeting. Với terminal không hiển thị Unicode đúng, kiểm tra encoding terminal; tệp nguồn đã được biên dịch với `-encoding UTF-8`.
+The output order stays stable thanks to `TreeMap`: there is no need to assume `EnglishGreeting` is always discovered before `VietnameseGreeting`. If your terminal does not display Unicode characters properly, check terminal encoding; the source files were compiled with `-encoding UTF-8`.
 
-### Tại sao provider modules có thể được tìm thấy mà app không requires chúng?
+### Why can provider modules be discovered without the app requiring them?
 
-Khi JVM giải quyết module graph cho ứng dụng, **service binding** có thể đưa các provider modules trên module path vào graph theo `uses` và `provides`. Vì vậy app chỉ yêu cầu `demo.api`; các provider trở thành thành phần cài thêm. Điều này là đặc điểm quan trọng của Java 9 module system.
+When the JVM resolves the application's module graph, **service binding** can pull provider modules from the module path into the graph based on `uses` and `provides`. Thus the app only requires `demo.api`, and providers behave as pluggable components. This is a key feature of the Java 9 module system.
 
-Nếu bạn cố tình chạy ở môi trường có giới hạn module graph hoặc layer được tạo riêng và không có provider modules được resolve, ServiceLoader có thể chỉ thấy 0 provider. Hãy kiểm tra bằng:
+If you run in an environment with a restricted module graph or custom layer where provider modules are not resolved, `ServiceLoader` may observe 0 providers. Inspect resolution using:
 
 ```bash
 java --show-module-resolution --module-path mods --module demo.app/demo.app.Main
 ```
 
-Tùy JDK và modules hiện diện, phần log resolution khác nhau. Bạn cần thấy các module provider được resolve qua cơ chế service binding hoặc theo root modules được khai báo; không hard-code nguyên đoạn log.
+Depending on the JDK and modules present, the resolution output varies. You should see the provider modules resolved through service binding or declared root modules; do not hardcode the exact log text.
 
-Nếu runtime/launcher của bạn có cách cấu hình resolution khác, có thể thử khai báo provider modules thành roots tường minh:
+If your runtime or launcher configures resolution differently, you can also explicitly add provider modules as root modules:
 
 ```bash
 java --module-path mods --add-modules demo.english,demo.vietnamese --module demo.app/demo.app.Main
 ```
 
-Đây là **cách kiểm tra/tùy chỉnh resolution khi có nhu cầu**, không phải yêu cầu mặc định của mọi ứng dụng JPMS. Đừng đưa `requires demo.english` hoặc `requires demo.vietnamese` vào consumer chỉ để ép discovery: như vậy sẽ làm mất tính linh hoạt của SPI.
+This is a **diagnostic or customization technique when needed**, not a standard requirement for every JPMS application. Never add `requires demo.english` or `requires demo.vietnamese` to the consumer just to force discovery, as doing so defeats the flexibility of SPI.
 
-## 5. Luồng khám phá: iterator và stream
+## 5. Discovery Flows: Iterator and Stream
 
-Từ góc nhìn consumer, Java có hai cách phổ biến để duyệt.
+From the consumer side, Java offers two common ways to traverse providers.
 
-### 5.1. for-each / iterator — dùng khi cần instance
+### 5.1. for-each / iterator — use when instances are needed
 
 ```java
 ServiceLoader<GreetingService> loader =
@@ -309,18 +309,18 @@ for (GreetingService service : loader) {
 }
 ```
 
-Đây là **trích đoạn** cần `import java.util.ServiceLoader;` và import `GreetingService`. Mỗi phần tử trả cho vòng lặp là **một instance** của service provider; loader thường tạo instance khi iterator tiến đến provider chưa được cache.
+This is a **snippet** requiring `import java.util.ServiceLoader;` and importing `GreetingService`. Each element yielded to the loop is **an instance** of a service provider; the loader typically instantiates each uncached provider as the iterator advances to it.
 
-Ưu điểm: đơn giản, phù hợp khi công việc phải gọi `greet()` hoặc các hành vi thực tế của mọi provider.
+Advantage: simple and suitable when you must invoke `greet()` or runtime behavior on every provider.
 
-### 5.2. stream() / Provider.type() — kiểm tra trước khi instantiate
+### 5.2. stream() / Provider.type() — inspect before instantiating
 
-`ServiceLoader.stream()` (Java 9+) trả `Stream<ServiceLoader.Provider<S>>`. Một `Provider<S>` có hai phương thức quan trọng:
+`ServiceLoader.stream()` (Java 9+) returns `Stream<ServiceLoader.Provider<S>>`. A `Provider<S>` exposes two key methods:
 
-- `type()`: trả `Class<? extends S>` đại diện cho loại provider mà API công bố.
-- `get()`: lấy/tạo một instance của provider.
+- `type()`: returns `Class<? extends S>` representing the declared provider type.
+- `get()`: returns or instantiates an instance of the provider.
 
-Ví dụ liệt kê tên loại của providers:
+Example listing provider type names:
 
 ```java
 ServiceLoader<GreetingService> loader =
@@ -332,16 +332,16 @@ loader.stream()
         .forEach(System.out::println);
 ```
 
-**Kết quả với hai provider xây ở mục 3:**
+**Output for the two providers built in Section 3:**
 
 ```text
 demo.english.EnglishGreeting
 demo.vietnamese.VietnameseGreeting
 ```
 
-Việc gọi `type()` không cần instantiate provider instance. Tuy nhiên ServiceLoader vẫn phải **discover và load metadata/type** để cung cấp đối tượng `Class`; đừng hiểu là không có bất kỳ class loading/validation nào.
+Calling `type()` avoids instantiating the provider instance. However, `ServiceLoader` still has to **discover and load the class metadata/type** to return the `Class` object; do not mistakenly assume zero class loading or validation occurs.
 
-Có thể sắp xếp theo tên provider type trước khi yêu cầu instance:
+You can sort by provider type name before requesting instances:
 
 ```java
 List<GreetingService> all = ServiceLoader
@@ -353,63 +353,63 @@ List<GreetingService> all = ServiceLoader
         .toList();
 ```
 
-Trích đoạn này cần import `java.util.List`, `java.util.Comparator`, `java.util.ServiceLoader` và service interface. `Stream.toList()` có trong Java 16+, nên mã dùng tốt trên JDK 17+; đây **không** phải API Java 9 nguyên bản. Nếu viết code phải chạy chính xác trên Java 9, dùng `collect(Collectors.toList())` thay vì `toList()`.
+This snippet requires importing `java.util.List`, `java.util.Comparator`, `java.util.ServiceLoader`, and the service interface. `Stream.toList()` was added in Java 16+, so this works well on JDK 17+; it is **not** an original Java 9 API. If the code must target Java 9 specifically, use `collect(Collectors.toList())` instead of `toList()`.
 
-**Phân biệt lựa chọn:** sắp xếp theo `Provider.type().getName()` ổn định theo tên class nhưng vẫn tạo sự phụ thuộc vào tên implementation. Trong ứng dụng production, tốt hơn nên chọn theo **capability/id/priority được service contract công bố**, như `code()` ở ví dụ chính. Nếu cần lọc dựa trên annotation trên provider type, `stream().filter(p -> p.type().isAnnotationPresent(...))` hữu ích để tránh tạo instance không cần thiết.
+**Choosing a selection criterion:** sorting by `Provider.type().getName()` stabilizes order by class name, yet still couples behavior to implementation names. In production applications, it is better to select by **a capability, id, or priority published by the service contract**, like `code()` in the main example. When filtering by annotations on the provider type, `stream().filter(p -> p.type().isAnnotationPresent(...))` is helpful to avoid unnecessary instantiation.
 
-### 5.3. findFirst() không phải cơ chế chọn ưu tiên
+### 5.3. findFirst() is not a priority mechanism
 
-`ServiceLoader.findFirst()` (Java 9+) trả `Optional<S>` với provider đầu tiên được phát hiện. Nhưng thứ tự giữa các modules/providers trong nhiều trường hợp **không được bảo đảm ổn định**. Vì vậy:
+`ServiceLoader.findFirst()` (Java 9+) returns an `Optional<S>` holding the first discovered provider. However, ordering across modules and providers is **generally not guaranteed to be stable**. Therefore:
 
 ```java
 Optional<GreetingService> maybe =
         ServiceLoader.load(GreetingService.class).findFirst();
 ```
 
-được phép và hữu ích nếu mọi implementation đều tương đương đối với bài toán. Nó **không** thay một quy tắc chọn cụ thể như “luôn ưu tiên tiếng Việt”, “ưu tiên codec có version tương thích” hoặc “ưu tiên backend đạt SLA”. Khi cần selection policy, hãy duyệt/đánh giá các ứng viên phù hợp và quyết định tường minh.
+is valid and useful only when every implementation is interchangeable for the task. It does **not** replace an explicit selection policy such as "always prefer Vietnamese", "prefer the codec with a compatible version", or "prefer the backend meeting SLA". When a selection policy is needed, iterate or evaluate candidates and choose explicitly.
 
-## 6. Nhiều provider trên classpath: META-INF/services
+## 6. Multiple Providers on the Classpath: META-INF/services
 
-Không phải mọi dự án hiện đại đều sử dụng **named modules**. Với ứng dụng/classpath truyền thống hoặc thư viện phát hành dưới dạng JAR không modular, cơ chế đăng ký bằng `META-INF/services` **vẫn còn áp dụng**.
+Not every modern project uses **named modules**. For traditional classpath applications or libraries shipped as non-modular JARs, registration via `META-INF/services` **still applies**.
 
-**Khác biệt cách đăng ký:**
+**Registration differences:**
 
-| Hình thức triển khai | Provider được khai báo ở đâu? |
+| Deployment Mode | Where is the provider declared? |
 | --- | --- |
-| Explicit named module trên module path | Directive `provides Service with Implementation` trong `module-info.java` |
-| Classpath/unnamed modules | Resource `META-INF/services/<fully.qualified.ServiceName>` |
-| Automatic module | Có quy tắc liên quan metadata service và module descriptor được suy ra; cần kiểm tra packaging thực tế |
+| Explicit named module on module path | `provides Service with Implementation` directive in `module-info.java` |
+| Classpath / unnamed modules | Resource `META-INF/services/<fully.qualified.ServiceName>` |
+| Automatic module | Follows specific rules for service metadata and derived module descriptors; verify actual packaging |
 
-Với service trong ví dụ, resource tên **chính xác**:
+For the service in this example, the resource path must be **exact**:
 
 ```text
 META-INF/services/demo.api.GreetingService
 ```
 
-Nội dung resource, **UTF-8**, mỗi provider class một dòng:
+Resource contents, encoded in **UTF-8**, one provider class per line:
 
 ```text
 demo.english.EnglishGreeting
 demo.vietnamese.VietnameseGreeting
 ```
 
-Không đặt `module demo.*` trong resource; chỉ có **fully qualified binary class names**. File không có phần mở rộng `.txt`. Không lưu nó dưới `src/main/java` rồi quên đóng gói: ở runtime nó phải có mặt trên **classpath** hoặc nằm bên trong JAR ở đúng `META-INF/services/...`.
+Do not put `module demo.*` inside the resource file; list only **fully qualified binary class names**. The file has no `.txt` extension. Do not leave it under `src/main/java` and forget to package it: at runtime it must exist on the **classpath** or inside the JAR at `META-INF/services/...`.
 
-### Chạy lại cùng các class bằng classpath
+### Re-running the same classes via classpath
 
-Ta có thể dùng lại **4 tệp Java code** ở mục 3, nhưng **không biên dịch các `module-info.java`** trong biến thể classpath. Tại thư mục `service-demo`:
+You can reuse the **4 Java source files** from Section 3 while **omitting `module-info.java`** for the classpath variant. Inside `service-demo`:
 
 ```bash
 javac --release 17 -encoding UTF-8 -d out src/demo.api/demo/api/GreetingService.java src/demo.english/demo/english/EnglishGreeting.java src/demo.vietnamese/demo/vietnamese/VietnameseGreeting.java src/demo.app/demo/app/Main.java
 ```
 
-Sau lệnh này, tạo file `out/META-INF/services/demo.api.GreetingService` và chép **nguyên hai dòng** tên provider ở trên. Sau đó chạy:
+After this command, create `out/META-INF/services/demo.api.GreetingService` and paste the **exact two lines** of provider names shown above. Then run:
 
 ```bash
 java -cp out demo.app.Main
 ```
 
-**Stdout khi resource được đặt đúng:**
+**Stdout when the resource is placed correctly:**
 
 ```text
 Providers=2
@@ -417,25 +417,25 @@ en -> Hello, Java
 vi -> Xin chào, Java
 ```
 
-Nếu chỉ chạy `java -cp out demo.app.Main` mà quên resource `META-INF/services/demo.api.GreetingService`, class của hai provider **vẫn có thể nằm trong `out`** nhưng `ServiceLoader` không biết nhà cung cấp nào cần đăng ký. Ví dụ sẽ báo `No GreetingService providers found`.
+If you run `java -cp out demo.app.Main` without creating `META-INF/services/demo.api.GreetingService`, both provider classes **are still present in `out`**, yet `ServiceLoader` has no record of registered providers. The example throws `No GreetingService providers found`.
 
-**Quy tắc đóng gói:** khi tạo JAR provider, giữ nguyên resource `META-INF/services/...`. Một JAR có provider classes nhưng thiếu resource thường không được khám phá trong chế độ classpath. Với explicit modules, ưu tiên `provides` trong `module-info.java`; không cần ghi lặp cùng provider vào resource để giải quyết vấn đề của module path.
+**Packaging rule:** when building provider JARs, preserve the `META-INF/services/...` resource. A JAR containing provider classes without that resource will not be discovered in classpath mode. For explicit modules, prefer `provides` in `module-info.java`; there is no need to duplicate the same provider into a resource file to solve module-path issues.
 
-### Format resource hiện hành
+### Current resource file format
 
-- File mã hóa **UTF-8**.
-- Mỗi dòng chứa một fully qualified provider binary name; dòng trống và khoảng trắng phù hợp được bỏ qua.
-- `#` đánh dấu chú thích; nội dung phía sau `#` trên cùng dòng được bỏ qua.
-- Các lần lặp **cùng một provider class name** trong những resource/service files được bỏ qua theo hợp đồng ServiceLoader.
-- Một provider **khác class nhưng cùng mã nghiệp vụ** `code()` vẫn được xem là provider riêng; ví dụ chính sẽ phát hiện trùng mã khi build map.
+- Encoded in **UTF-8**.
+- Each line contains one fully qualified provider binary name; blank lines and surrounding whitespace are ignored.
+- `#` begins a comment; everything after `#` on the same line is ignored.
+- Duplicate occurrences of **the same provider class name** across service files are deduplicated per the `ServiceLoader` contract.
+- A provider with a **different class name returning the same business `code()`** is still treated as a distinct provider; the main example catches duplicate codes when building the map.
 
-Khi classpath có nhiều JAR đăng ký cùng một service, class loader có thể tìm được nhiều resource `META-INF/services/...`. Không dựa vào một thứ tự cố định giữa các JAR, class loaders hoặc module layers; hãy chọn/sắp xếp theo chính sách ứng dụng.
+When the classpath contains multiple JARs registering the same service, the class loader may see multiple `META-INF/services/...` resources. Never rely on a fixed ordering across JARs, class loaders, or module layers; sort or select according to application policy.
 
-## 7. Ví dụ bổ sung: khám phá các tool providers có sẵn trong JDK
+## 7. Additional Example: Discovering Built-In JDK Tool Providers
 
-Ngoài một plugin tự tạo, JDK hiện hành có các **service providers** ngay trong các module của công cụ Java. Bài thử này không cần tự tạo 4 module, hữu ích khi chỉ muốn quan sát `ServiceLoader.stream()` ngay trên máy đang học.
+Beyond custom plugins, modern JDKs include **service providers** right inside JDK tool modules. This quick experiment requires no 4-module setup and is convenient for observing `ServiceLoader.stream()` on your machine.
 
-Tệp **`JdkToolProviders.java`**:
+File **`JdkToolProviders.java`**:
 
 ```java
 import java.util.List;
@@ -457,37 +457,37 @@ public class JdkToolProviders {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac --release 17 JdkToolProviders.java
 java JdkToolProviders
 ```
 
-**Không có stdout cố định cho mọi JDK.** Số tool providers và tên lớp có thể thay đổi giữa JDK distributions, phiên bản hoặc runtime image. Một bản JDK đầy đủ có thể cung cấp providers cho `javac`, `jar`, `javadoc` và các công cụ khác; một runtime image đã tối giản có thể có ít provider hơn.
+**There is no fixed stdout across all JDKs.** The number of tool providers and their class names vary across JDK distributions, versions, and runtime images. A full JDK may expose providers for `javac`, `jar`, `javadoc`, and other tools; a trimmed custom runtime image may contain fewer providers.
 
-**Kiểm chứng trong môi trường thực:** trên OpenJDK 24 có thể khám phá nhiều implementations của `java.util.spi.ToolProvider` qua ServiceLoader. Điều này minh họa rằng discovery hoạt động với provider modules của JDK chứ không chỉ với hai lớp ứng dụng do ta tự viết.
+**Observed in practice:** on OpenJDK 24, multiple implementations of `java.util.spi.ToolProvider` are discovered via `ServiceLoader`. This demonstrates that discovery works across JDK provider modules as well as our own custom classes.
 
-Dùng `stream()` với `type()` chỉ để quan sát loại provider; không cần gọi công cụ thực thi. Khi muốn **tìm một công cụ theo tên**, service-specific API `ToolProvider.findFirst("javac")` có thể phù hợp hơn tự duyệt và dựa vào class name; đó là một API riêng do `ToolProvider` cung cấp.
+Use `stream()` with `type()` merely to inspect provider types without invoking the tools. When you need to **look up a tool by name**, the service-specific API `ToolProvider.findFirst("javac")` is more appropriate than iterating and matching class names; that is a dedicated API provided by `ToolProvider`.
 
-## 8. Vòng đời, lazy loading và bộ nhớ đệm
+## 8. Lifecycle, Lazy Loading, and Caching
 
-### 8.1. Khi nào một provider được tạo?
+### 8.1. When is a provider created?
 
-`ServiceLoader.load(service)` tạo loader. Provider discovery và instantiation thường xảy ra **theo nhu cầu**, khi:
+`ServiceLoader.load(service)` creates the loader. Provider discovery and instantiation generally happen **on demand**, when:
 
-- `iterator().hasNext()`/`next()` di chuyển qua các provider;
-- Terminal operation trên `stream()` duyệt candidates;
-- `Provider.get()` yêu cầu một instance;
-- `findFirst()` tìm/tạo provider đầu tiên.
+- `iterator().hasNext()` / `next()` advances through providers;
+- A terminal operation on `stream()` traverses candidates;
+- `Provider.get()` requests an instance;
+- `findFirst()` locates and instantiates the first provider.
 
-Với `stream()`, `type()` giúp đánh giá provider type trước khi gọi `get()`, nhưng việc duyệt stream vẫn có thể phát hiện hoặc tải class metadata. Không dùng khẳng định sai “`stream()` không bao giờ load class”.
+With `stream()`, `type()` lets you evaluate a provider type before calling `get()`, though traversing the stream still discovers and loads class metadata. Never repeat the false claim that "`stream()` never loads classes".
 
-### 8.2. Cache nằm trong một ServiceLoader instance
+### 8.2. Caching lives inside a single ServiceLoader instance
 
-Một `ServiceLoader` duy trì **cache các providers đã được load**. Khi duyệt lần hai qua cùng loader, các instance đã có trong cache của `iterator` được trả lại trước rồi mới tiếp tục phát hiện những provider chưa duyệt. Việc tạo **một ServiceLoader mới** không đồng nghĩa tái sử dụng cache của loader cũ.
+A `ServiceLoader` maintains a **cache of loaded providers**. On a second iteration over the same loader, instances already cached by the `iterator` are yielded first before discovering remaining unvisited providers. Creating **a new `ServiceLoader`** does not reuse the previous loader's cache.
 
-`reload()` xóa cache của loader để các lượt duyệt tiếp theo có thể tìm/khởi tạo lại providers. Ví dụ:
+`reload()` clears the loader's cache so subsequent traversals rediscover and reinstantiate providers. Example:
 
 ```java
 ServiceLoader<GreetingService> loader =
@@ -504,25 +504,25 @@ for (GreetingService p : loader) {
 }
 ```
 
-Đây là **trích đoạn**, cần `GreetingService`, import `ServiceLoader` và providers có thể truy cập. Sau `reload()`, **không dùng lại iterator/stream cũ** của cùng loader: chúng có thể ném `ConcurrentModificationException` vì cache đã thay đổi.
+This is a **snippet** requiring `GreetingService`, an import of `ServiceLoader`, and accessible providers. After `reload()`, **do not reuse old iterators or streams** from the same loader: they may throw `ConcurrentModificationException` because the cache changed.
 
-**Giới hạn quan trọng:** `reload()` **không phải plugin hot deploy**. Nó không tự thêm một module JAR mới vào module graph hiện có, không thay `ModuleLayer` hoặc class loader, và không tự đóng các instance cũ mà ứng dụng đang giữ. Nếu thực sự cần tải module mới trong một JVM đang chạy, phải thiết kế module layer/classloader lifecycle và phạm vi discovery riêng.
+**Important limitation:** `reload()` **is not plugin hot deployment**. It does not dynamically add a new module JAR into the current module graph, swap `ModuleLayer` or class loaders, or close old instances retained by the application. If you truly need to load new modules into a running JVM, you must design dedicated module layer/class loader lifecycles and discovery scopes.
 
-### 8.3. Đa luồng
+### 8.3. Multithreading
 
-`ServiceLoader` **không thread-safe**. Không cho hai thread đồng thời duyệt hoặc gọi `reload()` trên cùng instance mà không có cơ chế đồng bộ. Với ứng dụng server, cách thường đơn giản là:
+`ServiceLoader` **is not thread-safe**. Never let two threads concurrently iterate or call `reload()` on the same instance without synchronization. In server applications, a straightforward pattern is:
 
-1. Khám phá/validate providers khi khởi động hoặc khi bước reconfiguration được đồng bộ;
-2. Tạo một **registry bất biến** của các service implementations hoặc provider descriptors đã được chấp thuận;
-3. Cấp registry cho các thread xử lý theo mức thread-safety riêng của từng provider.
+1. Discover and validate providers at startup or during a synchronized reconfiguration step;
+2. Build an **immutable registry** of approved service implementations or provider descriptors;
+3. Expose the registry to worker threads according to each provider's thread-safety guarantees.
 
-**Provider instance** có thể thread-safe hoặc không; ServiceLoader **không tự** bảo đảm thread safety của business methods `greet()` hay API plugin. Hợp đồng service cần nói rõ lifecycle (singleton/cached/per-request), trạng thái nội bộ và khả năng dùng song song.
+A **provider instance** may or may not be thread-safe; `ServiceLoader` **does not** make business methods like `greet()` or plugin APIs thread-safe. The service contract should specify instance lifecycle (singleton/cached/per-request), internal state, and concurrent usage rules.
 
-### 8.4. Class loader và module layer
+### 8.4. Class loaders and module layers
 
-`ServiceLoader.load(ServiceType.class)` sử dụng **thread context class loader** làm điểm bắt đầu. Trong môi trường app server, plugin host hoặc framework có nhiều class loaders, việc đặt sai context class loader có thể làm thiếu provider hoặc giữ references quá lâu.
+`ServiceLoader.load(ServiceType.class)` uses the **thread context class loader** by default. In application servers, plugin hosts, or frameworks with multiple class loaders, an incorrect context class loader can hide providers or retain references too long.
 
-Các overload quan trọng:
+Important overloads:
 
 ```java
 ServiceLoader.load(ServiceType.class);
@@ -530,25 +530,25 @@ ServiceLoader.load(ServiceType.class, someClassLoader);
 ServiceLoader.load(someModuleLayer, ServiceType.class);
 ```
 
-Đây là **chữ ký sử dụng minh họa** trong một chương trình đã khai báo `ServiceType`, `someClassLoader` và `someModuleLayer`. Overload với `ModuleLayer` (Java 9+) tìm providers trong layer đã cho và các layer cha; **không dò providers trong unnamed modules**. Với classloader overload, providers có thể đến từ named/unnamed modules có thể nhìn thấy theo quy tắc tương ứng.
+These are **illustrative call signatures** inside a program where `ServiceType`, `someClassLoader`, and `someModuleLayer` are defined. The `ModuleLayer` overload (Java 9+) locates providers in the given layer and its parent layers; it **does not search unnamed modules**. With class-loader overloads, providers may originate from visible named or unnamed modules according to the corresponding rules.
 
-Không lưu một ServiceLoader có context class loader của plugin A thành một singleton toàn JVM rồi dùng cho mọi ứng dụng/plugin khác. Điều đó có thể dẫn đến nhìn nhầm providers và giữ class loader sau khi plugin cần unload.
+Do not store a `ServiceLoader` bound to plugin A's context class loader in a JVM-wide singleton used by every other application or plugin. Doing so can expose the wrong providers and prevent plugin A's class loader from unloading.
 
-## 9. Thiết kế SPI cho nhiều implementation: chọn đúng provider
+## 9. Designing an SPI for Multiple Implementations: Selecting the Right Provider
 
-Một dự án thực tế không nên lấy provider đầu tiên theo thứ tự không được bảo đảm. Có một số chiến lược có ý nghĩa:
+A production project should not pick the first provider in an unspecified order. Meaningful strategies include:
 
-| Yêu cầu | Hướng xử lý |
+| Requirement | Approach |
 | --- | --- |
-| Cần gọi **tất cả** providers | Duyệt hết; quyết định thứ tự hiển thị/thi hành bằng một comparator có nghĩa |
-| Cần provider có `id` cụ thể | Xây map `id → provider`; từ chối id trùng |
-| Cần chọn theo định dạng | Giao diện SPI công bố `supports(format)` hoặc `supportedFormats()` |
-| Cần ưu tiên theo chi phí/khả năng | Provider công bố metadata phù hợp; ứng dụng sắp xếp/chấm điểm |
-| Không có provider | Báo cấu hình thiếu hoặc dùng fallback **được chỉ định minh bạch** |
-| Có nhiều provider cùng ưu tiên | Quy định tie-breaker tường minh, không dùng discovery order |
-| Có provider không hợp lệ | Báo lỗi cấu hình với ngữ cảnh; tránh silently bỏ qua một lỗi có thể che sự cố triển khai |
+| Invoke **all** providers | Iterate over all; establish display or execution order using a meaningful comparator |
+| Select provider by specific `id` | Build an `id → provider` map; reject duplicate IDs |
+| Select by format | SPI exposes `supports(format)` or `supportedFormats()` |
+| Prioritize by cost or capability | Providers expose appropriate metadata; application sorts or scores candidates |
+| No providers present | Report missing configuration or apply an **explicitly documented** fallback |
+| Multiple providers tie in priority | Specify an explicit tie-breaker instead of relying on discovery order |
+| Invalid provider present | Report configuration failure with context; avoid silently skipping errors that mask deployment bugs |
 
-**Ví dụ chọn sau khi đã xây map:**
+**Selection example after building the map:**
 
 ```java
 GreetingService chosen = providers.get("vi");
@@ -559,31 +559,31 @@ if (chosen == null) {
 System.out.println(chosen.greet("Java"));
 ```
 
-Trích đoạn nằm trong phương thức có biến `providers` kiểu `Map<String,GreetingService>`. Dòng output với provider ở ví dụ là:
+This snippet belongs inside a method with a `providers` variable of type `Map<String,GreetingService>`. Output with the example provider is:
 
 ```text
 Xin chào, Java
 ```
 
-Một plugin có mã `vi` nhưng chất lượng kém không trở nên đáng tin chỉ vì được ServiceLoader phát hiện. Trong môi trường mở rộng bởi bên thứ ba, ứng dụng còn cần quản lý **nguồn gốc artifacts, chữ ký/nội dung, cấu hình cho phép, tương thích API và quyền thực thi**. Module encapsulation không phải sandbox chống mã độc; plugin chạy bên trong JVM có thể có quyền đáng kể của process.
+A low-quality plugin claiming code `vi` does not become trustworthy simply because `ServiceLoader` discovered it. In third-party plugin environments, the application also needs to manage **artifact provenance, signatures/integrity, allowlist configuration, API compatibility, and execution permissions**. Module encapsulation is not a sandbox against malicious code; a plugin executing inside the JVM generally shares significant process privileges.
 
-### Cách xử lý duplicate provider
+### Handling duplicate providers
 
-Cùng một **provider class name** xuất hiện lặp trong resource `META-INF/services` có thể được ServiceLoader loại trùng. Nhưng nếu hai provider **khác class cùng công bố `code() == "vi"`**, runtime không tự biết rằng chúng xung đột về nghiệp vụ. Logic `putIfAbsent` ở ví dụ chính chủ động nhận ra điều đó. Tên class hay thứ tự load không được coi là cơ chế giải quyết xung đột.
+The same **provider class name** appearing twice in `META-INF/services` resources can be deduplicated by `ServiceLoader`. However, if two **different classes both report `code() == "vi"`**, the runtime has no way to know they conflict in business semantics. The `putIfAbsent` check in our main example catches that proactively. Class names or load order must never serve as conflict resolution.
 
-## 10. Provider constructor và provider factory — quy tắc chính xác
+## 10. Provider Constructors and Provider Factories — Exact Rules
 
-Đối với một provider đặt trong **explicit named module**:
+For a provider placed inside an **explicit named module**:
 
-- Thông thường provider class `public`, không phải inner class, triển khai service và có **public no-argument constructor**. ServiceLoader sẽ khởi tạo bằng constructor.
-- Ngoài ra có thể có **public static no-argument method tên `provider`** trả về loại phù hợp với service; ServiceLoader sẽ gọi factory method đó để lấy instance. Trong trường hợp này class chứa factory **không nhất thiết tự implement service**.
-- Provider package có thể không được export; service mechanism có đường truy cập hợp lệ để tạo provider.
-- Nếu có provider factory, `ServiceLoader.Provider.type()` có thể trả **return type của phương thức `provider()`**, không phải class khai báo factory. Đừng đồng nhất `type()` với tên class trong `provides` cho mọi trường hợp.
+- Typically the provider class is `public`, not a non-static inner class, implements the service, and provides a **public no-argument constructor**. `ServiceLoader` instantiates it via that constructor.
+- Alternatively, the class may define a **public static no-argument method named `provider`** returning a type assignable to the service; `ServiceLoader` calls that factory method to obtain the instance. In that case, the class containing the factory **does not itself have to implement the service**.
+- The provider package may remain unexported; the service mechanism has authorized access to instantiate the provider.
+- When a provider factory is used, `ServiceLoader.Provider.type()` may return the **return type of `provider()`**, not the factory class named in `provides`. Do not assume `type()` always equals the class named in `provides`.
 
-Ví dụ khai báo factory (trích đoạn **minh họa**, không thay các tệp trong ví dụ chính):
+Factory declaration example (**illustrative snippet**, not replacing the main project files):
 
 ```java
-// module-info.java trong explicit provider module:
+// module-info.java in an explicit provider module:
 provides demo.api.GreetingService
     with demo.extra.GreetingFactory;
 ```
@@ -610,33 +610,33 @@ public final class GreetingFactory {
 }
 ```
 
-Hai phần trên là **mô tả một provider module khác**, không nằm trong dự án runnable mục 3–4. Khi áp dụng phải bổ sung module descriptor (`requires demo.api`), đúng đường dẫn và compile module mới.
+The two blocks above **describe another provider module** outside the runnable project in Sections 3–4. To use it, add a module descriptor (`requires demo.api`), place it in the matching path, and compile the new module.
 
-**Khác biệt cần nhớ:** provider trên **classpath** và **automatic module** cần provider constructor phù hợp; **provider factory method** kiểu trên không phải cơ chế dùng được ở những hình thức đó. Đừng thiết kế module provider factory rồi kỳ vọng cùng JAR sẽ hoạt động nguyên dạng trên classpath.
+**Crucial difference:** providers on the **classpath** and in **automatic modules** require a suitable provider constructor; the **`provider()` static factory method** described above does not apply in those modes. Do not design a module around a `provider()` factory and expect the exact same JAR to work as-is on the classpath.
 
-## 11. Các lỗi thực tế và cách kiểm tra
+## 11. Common Real-World Failures and Checks
 
-| Dấu hiệu | Nguyên nhân có khả năng | Cách kiểm tra/sửa |
+| Symptom | Likely Cause | Check / Fix |
 | --- | --- | --- |
-| `Providers=0` / registry trống | Không có đăng ký/không thấy providers trong loader scope | Kiểm tra `provides`, `uses`, module path, resource `META-INF/services`, class loader |
-| Named consumer lỗi `ServiceConfigurationError` ngay khi load | Thiếu `uses Service` hoặc service không accessible | Kiểm tra `module-info.java` của consumer và module export |
-| Provider có class nhưng không được tìm thấy | Class hiện diện nhưng không có `provides`/service resource | Xem cấu hình đóng gói, modules được resolve, đường classpath |
-| `ServiceConfigurationError` khi duyệt | Sai provider name, constructor, factory, classloader, dependency hoặc provider ném lỗi | Đọc cause/stack trace; sửa packaging hoặc implementation |
-| `NoClassDefFoundError`/`ClassNotFoundException` trong provider | Provider phụ thuộc thư viện chưa có hoặc không nhìn thấy | Sửa module dependencies/classpath/class loader |
-| Provider được phát hiện nhưng lệnh business lỗi | Provider có bug/không đáp ứng SPI contract | Viết test contract riêng cho từng provider |
-| Thứ tự in thay đổi | Discovery order của modules/JAR không được bảo đảm chung | Sắp xếp theo `code`/priority và dùng tie-breaker |
-| Hai provider cùng mã `vi` | Xung đột định danh nghiệp vụ | Phát hiện duplicate và từ chối/áp dụng chính sách rõ ràng |
-| `reload()` nhưng provider JAR mới không xuất hiện | Module layer/classloader hiện tại không nhận module mới | Thiết kế discovery scope/module layer mới; không trông chờ `reload` tự hot-load |
-| Duyệt iterator sau `reload()` ném `ConcurrentModificationException` | Iterator/stream cũ invalid vì cache đã reset | Lấy iterator/stream mới từ loader sau reload |
-| Lỗi ngẫu nhiên khi nhiều thread cùng dùng loader | `ServiceLoader` không thread-safe | Đồng bộ discovery hoặc xây registry bất biến |
-| Chạy classpath được nhưng module path lỗi | Thiếu `uses`/`provides` hoặc graph khác | Kiểm tra descriptor, build tasks và module resolution |
-| Chạy module path được nhưng classpath trống | Thiếu `META-INF/services` resource | Đóng gói resource cho chế độ classpath |
+| `Providers=0` / empty registry | No registration or providers not visible in loader scope | Inspect `provides`, `uses`, module path, `META-INF/services` resource, class loader |
+| Named consumer throws `ServiceConfigurationError` immediately on load | Missing `uses Service` or service interface is inaccessible | Check consumer's `module-info.java` and API module exports |
+| Provider class exists yet is not discovered | Class present without `provides` or service resource | Check packaging layout, resolved modules, classpath entries |
+| `ServiceConfigurationError` during iteration | Wrong provider name, missing constructor/factory, classloader, dependency, or provider threw an error | Inspect cause/stack trace; fix packaging or implementation |
+| `NoClassDefFoundError` / `ClassNotFoundException` inside provider | Provider depends on missing or invisible library | Fix module dependencies, classpath, or class loader |
+| Provider discovered, business call fails | Bug in provider or violation of SPI contract | Write dedicated contract tests for every provider |
+| Print order fluctuates | Discovery order across modules/JARs is generally unspecified | Sort by `code`/priority with an explicit tie-breaker |
+| Two providers share code `vi` | Business identifier collision | Detect duplicates and reject or apply explicit policy |
+| `reload()` called, new provider JAR still missing | Current module layer/classloader cannot see new modules | Design a new discovery scope or module layer; do not expect `reload` to hot-load |
+| Iterating after `reload()` throws `ConcurrentModificationException` | Old iterator/stream invalidated by cache reset | Obtain a fresh iterator/stream from the loader after reload |
+| Intermittent failures across multiple threads | `ServiceLoader` is not thread-safe | Synchronize discovery or publish an immutable registry |
+| Works on classpath, fails on module path | Missing `uses`/`provides` or different resolved graph | Inspect descriptors, build tasks, and module resolution |
+| Works on module path, empty on classpath | Missing `META-INF/services` resource | Package the service configuration resource for classpath mode |
 
-### Tại sao ServiceConfigurationError đáng chú ý?
+### Why is ServiceConfigurationError worth noting?
 
-`ServiceConfigurationError` là **Error**, không phải `Exception` thông thường. Nó báo cấu hình provider **bị hỏng/không hợp lệ**: provider không load được, không có constructor hoặc factory phù hợp, resource bị lỗi format, factory ném lỗi hoặc trả null, v.v.
+`ServiceConfigurationError` is an **`Error`**, not a regular `Exception`. It signals a **broken or invalid provider configuration**: a provider cannot be loaded, lacks a matching constructor or factory, has a malformed resource file, throws during factory execution, or returns `null`.
 
-Lỗi có thể xảy ra **khi duyệt** chứ không chỉ lúc gọi `ServiceLoader.load(...)`. Vì vậy, đoạn:
+The error can trigger **during iteration** rather than at `ServiceLoader.load(...)`. Hence:
 
 ```java
 ServiceLoader<GreetingService> loader =
@@ -647,9 +647,9 @@ for (GreetingService p : loader) {
 }
 ```
 
-có thể in `Loader created` rồi mới lỗi khi iterator cố gắng lấy provider. Đây là **trích đoạn minh họa**, không phải chương trình độc lập.
+may print `Loader created` and only fail afterward when the iterator tries to obtain the provider. This is an **illustrative snippet**, not a standalone program.
 
-Trong ứng dụng production, nếu cần bổ sung ngữ cảnh:
+In production code, when adding context:
 
 ```java
 try {
@@ -664,67 +664,67 @@ try {
 }
 ```
 
-Đoạn trên chỉ minh họa cách **bảo tồn cause** khi báo lỗi ở lớp ứng dụng. Không nên bắt `ServiceConfigurationError` rồi âm thầm `continue`: việc cố skip provider hỏng **không được bảo đảm luôn hồi phục** và có thể che một lỗi cấu hình nghiêm trọng. Lỗi nghiệp vụ khi gọi `greet()` sau khi đã tạo provider cũng cần chính sách xử lý riêng.
+This snippet illustrates **preserving the underlying cause** when reporting errors at the application boundary. Do not catch `ServiceConfigurationError` and silently `continue`: attempting to skip a broken provider **is not guaranteed to recover safely** and can mask severe packaging corruption. Business exceptions thrown later when invoking `greet()` should likewise have their own handling policy.
 
-## 12. Testing: xác minh mọi provider, không chỉ provider đầu
+## 12. Testing: Verify Every Provider, Not Just the First One
 
-Kiểm thử một module plugin phải bao gồm:
+Testing a plugin module setup should include:
 
-1. **Kiểm tra số lượng/định danh:** với dự án ví dụ, cần đúng hai providers có mã `en` và `vi`.
-2. **Thử chức năng từng provider:** `greet("Java")` trả đúng ngôn ngữ của implementation.
-3. **Thử xung đột:** thêm provider thứ ba với `code() == "vi"` để bảo đảm registry báo lỗi.
-4. **Thử thiếu provider:** bỏ provider modules khỏi module path hoặc resource `META-INF/services` và quan sát trường hợp không có implementation.
-5. **Thử lỗi packaging:** sửa sai tên class trong service descriptor để xác nhận `ServiceConfigurationError` được báo đúng tầng.
-6. **Thử thứ tự:** dù discovery order thay đổi, output nghiệp vụ vẫn sắp theo `code()` thay vì vị trí provider đầu tiên.
-7. **Thử isolation/lifecycle:** nếu plugin host dùng custom loaders/layers, xác nhận được scope provider mong muốn và giải phóng classloader khi plugin bị unload.
-8. **Thử tương thích JDK:** chạy lại bài kiểm thử khi nâng JDK/build plugin hoặc đổi module/classpath packaging.
+1. **Count and identifier verification:** for this sample project, verify there are exactly two providers with codes `en` and `vi`.
+2. **Per-provider functional test:** verify `greet("Java")` returns the expected language output for each implementation.
+3. **Collision test:** add a third provider returning `code() == "vi"` to verify the registry rejects duplicates.
+4. **Missing-provider test:** omit provider modules from the module path or omit `META-INF/services` and verify empty-provider handling.
+5. **Packaging-error test:** misspell a class name in the service descriptor to confirm `ServiceConfigurationError` is surfaced cleanly.
+6. **Ordering test:** even if discovery order changes, business output remains ordered by `code()` rather than first-seen position.
+7. **Isolation/lifecycle test:** if a plugin host uses custom loaders or layers, verify expected provider scoping and class loader release on plugin unload.
+8. **JDK compatibility test:** re-run the suite when upgrading JDKs, build plugins, or switching between module and classpath packaging.
 
-Trong CI, có thể chạy command của mục 4 và kiểm tra đúng ba dòng stdout. Với biến thể classpath, cần đóng gói resource trước khi chạy; nếu không, test “không thấy provider” chỉ phản ánh resource bị thiếu, không kiểm tra đúng tính năng đa nhà cung cấp.
+In CI, you can execute the command from Section 4 and assert the exact three stdout lines. For the classpath variant, ensure resources are packaged before running; otherwise a "missing provider" failure only tests missing packaging rather than multi-provider discovery.
 
-Nếu xây registry một lần khi startup, sau đó cho nhiều request dùng, hãy test thread-safety riêng của từng provider. `ServiceLoader` chỉ quản lý discovery/instantiation, không biết code nghiệp vụ của từng plugin có được phép dùng nhiều luồng hay không.
+If you build a registry once at startup and share it across concurrent requests, test thread safety for each provider independently. `ServiceLoader` only manages discovery and instantiation; it cannot guarantee that a plugin's business code is safe for concurrent calls.
 
-## 13. Checklist thiết kế plugin thực tế
+## 13. Practical Plugin Design Checklist
 
-- [ ] Định nghĩa SPI là interface/abstract class **nhỏ, ổn định và có thông tin lựa chọn provider**.
-- [ ] Consumer **chỉ phụ thuộc module API**, dùng `uses` thay vì `requires` từng provider.
-- [ ] Mỗi explicit provider module khai báo `provides Service with Implementation` và `requires` API nếu cần.
-- [ ] Provider class/factory đáp ứng đúng quy tắc constructor/provider method của hình thức triển khai.
-- [ ] Khi dùng classpath, đóng gói tệp UTF-8 `META-INF/services/<FQCN>`.
-- [ ] Duyệt toàn bộ providers khi bài toán cần tất cả; không dựa vào thứ tự discovery bất định.
-- [ ] Có policy rõ ràng cho **0 provider**, duplicate ID, nhiều provider cùng khả năng, và provider không tương thích.
-- [ ] Hiểu `stream().type()`, `Provider.get()`, iterator, cache và `reload()`.
-- [ ] Không dùng chung một ServiceLoader instance từ nhiều thread nếu không đồng bộ.
-- [ ] Không dùng `reload()` như cơ chế tự hot-deploy JAR/module mới.
-- [ ] Theo dõi `ServiceConfigurationError` như lỗi đóng gói/cấu hình cần xử lý.
-- [ ] Thẩm định nguồn plugin và quyền thực thi; **JPMS encapsulation không phải security sandbox**.
-- [ ] Có test cho mỗi provider và kiểm thử lại khi đổi class loader/module layer hoặc JDK.
+- [ ] Define the SPI as a **small, stable interface or abstract class exposing selection metadata**.
+- [ ] Have the consumer **depend only on the API module**, using `uses` rather than `requires` for individual providers.
+- [ ] Have each explicit provider module declare `provides Service with Implementation` and `requires` the API as needed.
+- [ ] Ensure provider classes or factories obey the constructor/`provider()` rules for their deployment mode.
+- [ ] When supporting the classpath, package a UTF-8 `META-INF/services/<FQCN>` file.
+- [ ] Iterate over all providers when multiple exist; never rely on unspecified discovery order.
+- [ ] Define explicit policies for **0 providers**, duplicate IDs, tied capabilities, and incompatible providers.
+- [ ] Understand `stream().type()`, `Provider.get()`, iterators, caching, and `reload()`.
+- [ ] Never share a single `ServiceLoader` instance across threads without synchronization.
+- [ ] Never treat `reload()` as hot deployment for new JARs or modules.
+- [ ] Monitor and handle `ServiceConfigurationError` as a packaging/configuration failure.
+- [ ] Vet plugin provenance and execution permissions; **JPMS encapsulation is not a security sandbox**.
+- [ ] Test every provider individually and re-test whenever class loaders, module layers, or JDKs change.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **ServiceLoader là API mới hoàn toàn từ Java 9?** Không. Nó có trước; Java 9 bổ sung tích hợp JPMS, `stream()` và `Provider<S>`.
-2. **Consumer có phải import và `new` mọi provider?** Không. Consumer chỉ biết service; ServiceLoader tìm providers đã đăng ký.
-3. **`uses` viết ở module nào?** Module tiêu thụ service (`demo.app`).
-4. **`provides` viết ở module nào?** Module chứa class provider.
-5. **Phải export package provider implementation?** Không; explicit module provider có thể giữ implementation package không export.
-6. **`ServiceLoader.load(...)` có tạo hết providers ngay?** Không, việc discovery/instantiation thường lazy.
-7. **`stream().map(p -> p.type().getName())` đã tạo instance tất cả providers?** Không; `type()` xem type trước khi `get()`.
-8. **`findFirst()` luôn chọn provider có priority cao nhất?** Không; thứ tự discovery nói chung không được bảo đảm.
-9. **Muốn stdout ổn định khi có nhiều provider, làm gì?** Sắp xếp theo thuộc tính domain như `code()`/priority và quy định xử lý duplicate.
-10. **Tệp đăng ký classpath tên thế nào?** `META-INF/services/demo.api.GreetingService`, nội dung là fully qualified provider class names.
-11. **Một provider class có trên classpath là đủ để ServiceLoader tự phát hiện?** Không, phải có service configuration resource phù hợp.
-12. **Một `ServiceLoader` có thread-safe không?** Không, phải đồng bộ hoặc xây registry phù hợp.
-13. **`reload()` có tự thêm JAR vào module graph của JVM đang chạy?** Không.
-14. **Một explicit named module có thể dùng provider factory method không?** Có, theo hợp đồng public static no-arg `provider()` trả service type; classpath/automatic module có yêu cầu khác.
-15. **Tại sao không chỉ bắt Exception?** `ServiceConfigurationError` là `Error`, nên cần hiểu và xử lý riêng nếu muốn thêm ngữ cảnh.
-16. **Khi module đã khai báo `provides` nhưng consumer không thấy plugin, kiểm tra gì?** Module graph/resolution, uses declaration, loader/layer scope và packaging.
+1. **Is `ServiceLoader` an entirely new API in Java 9?** No. It existed earlier; Java 9 added JPMS integration, `stream()`, and `Provider<S>`.
+2. **Must the consumer import and `new` every provider?** No. The consumer only knows the service; `ServiceLoader` locates registered providers.
+3. **Which module declares `uses`?** The service consumer module (`demo.app`).
+4. **Which module declares `provides`?** The module containing the provider class.
+5. **Do you have to export the provider implementation package?** No; an explicit provider module can keep its implementation package unexported.
+6. **Does `ServiceLoader.load(...)` instantiate all providers immediately?** No; discovery and instantiation are generally lazy.
+7. **Does `stream().map(p -> p.type().getName())` instantiate all providers?** No; `type()` inspects the type before `get()` is called.
+8. **Does `findFirst()` always select the highest-priority provider?** No; discovery order is not guaranteed in general.
+9. **How do you guarantee deterministic output with multiple providers?** Sort by a domain attribute such as `code()` or priority, and define duplicate handling.
+10. **What is the classpath registration file named?** `META-INF/services/demo.api.GreetingService`, containing fully qualified provider class names.
+11. **Is having a provider class on the classpath enough for `ServiceLoader` to discover it?** No, the matching service configuration resource must also be present.
+12. **Is a `ServiceLoader` instance thread-safe?** No; synchronize access or build an immutable registry.
+13. **Does `reload()` automatically add new JARs to the running JVM's module graph?** No.
+14. **Can an explicit named module use a provider factory method?** Yes, via a public static no-arg `provider()` method returning the service type; classpath and automatic modules have different rules.
+15. **Why not just catch `Exception`?** `ServiceConfigurationError` extends `Error`, so it requires explicit awareness and handling when adding context.
+16. **When a module declares `provides` yet the consumer sees no plugins, what should you check?** Module graph/resolution, `uses` declaration, loader/layer scope, and packaging.
 
-## Tài liệu chính thức và hiện hành
+## Official Current Documentation
 
 - Java SE 26 — `java.util.ServiceLoader`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html
-- Java SE 26 — `ServiceLoader.Provider` (`type()` và `get()`): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html
+- Java SE 26 — `ServiceLoader.Provider` (`type()` and `get()`): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html
 - Java SE 26 — `java.util.spi.ToolProvider`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ToolProvider.html
 - OpenJDK JEP 261 — Module System: https://openjdk.org/jeps/261
 - Dev.java — Decoupling Modules with Services (`uses`, `provides`, service binding): https://dev.java/learn/organizing/modules/services/
 - Java Language Specification, Modules/`uses`/`provides`: https://docs.oracle.com/javase/specs/jls/se26/html/jls-7.html#jls-7.7
 
-**Kết luận:** `ServiceLoader` là công cụ chuẩn để **khám phá nhiều implementation cho một SPI**. Java 9 cho phép các module liên kết service tường minh qua `uses/provides` và truy vấn provider metadata bằng `stream()`. Trong ứng dụng thật, phải quản lý thứ tự lựa chọn, trường hợp thiếu/trùng provider, packaging, lỗi cấu hình và vòng đời/class loader — thay vì phụ thuộc “provider đầu tiên tìm thấy”.
+**Conclusion:** `ServiceLoader` is the standard tool for **discovering multiple implementations of an SPI**. Java 9 enables modules to wire services explicitly via `uses`/`provides` and query provider metadata with `stream()`. In real applications, manage selection order, missing or duplicate providers, packaging, configuration errors, and class-loader/layer lifecycles—rather than depending on "whichever provider shows up first".

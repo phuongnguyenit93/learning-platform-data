@@ -1,21 +1,21 @@
-# Tách biểu thức lồng nhau thành các bước trung gian với `var`
+# Breaking Down Nested Expressions into Intermediate Steps with `var`
 
-*Chủ đề Java 10 — Sử dụng `var` rõ ràng. Nội dung tập trung vào kỹ thuật đọc, hiểu, bảo trì và kiểm thử mã Java vẫn có giá trị trên Java 17+ và các phiên bản hiện đại.*
+*Java 10 Topic — Readable `var` usage. This content focuses on techniques for reading, understanding, maintaining, and testing Java code that remain valid on Java 17+ and modern versions.*
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Khi nhiều lời gọi phương thức, phép lọc, điều kiện, truy cập dữ liệu và phép biến đổi được ghép trong một biểu thức dài, người đọc phải giữ nhiều trạng thái trong đầu để hiểu kết quả. **Tách biểu thức lồng nhau thành các bước trung gian có tên rõ ràng** giúp mỗi bước trả lời một câu hỏi: dữ liệu lấy từ đâu, đã được kiểm tra chưa, đang được lọc theo điều kiện gì và kết quả cuối cùng là gì.
+When multiple method calls, filters, conditions, data lookups, and transformations are combined into one long expression, readers must keep a lot of state in mind to understand the outcome. **Breaking nested expressions into intermediate steps with clear names** lets each step answer a single question: where the data comes from, whether it has been checked, what condition is being filtered, and what the final result is.
 
-Từ Java 10, `var` giúp khai báo **biến cục bộ** ở các bước đó mà không phải viết lại kiểu generic dài. Kiểu của biến vẫn được **suy luận tĩnh tại lúc biên dịch** từ biểu thức khởi tạo: `var` không phải kiểu động, không làm biến thay đổi kiểu lúc chạy và không thay đổi cách Java thực thi các biểu thức.
+Since Java 10, `var` makes it easier to declare **local variables** at those steps without repeating verbose generic types. Each variable's type is still **statically inferred at compile time** from its initializer expression: `var` is not dynamic typing, does not change variable types at runtime, and does not alter how Java evaluates expressions.
 
-Ví dụ về ý tưởng (các tên `repository`, `formatter` và `request` là đối tượng giả định đã được khai báo trong chương trình thực tế):
+Illustrative example (assuming `repository`, `formatter`, and `request` are already declared objects in an actual program):
 
 ~~~java
-// Một biểu thức lồng nhiều trách nhiệm:
+// One expression nesting multiple responsibilities:
 var output = formatter.format(repository.find(request.id())
         .stream().filter(item -> item.isActive()).toList());
 
-// Tách theo ý nghĩa:
+// Split by meaning:
 var requestId = request.id();
 var foundItems = repository.find(requestId);
 var activeItems = foundItems.stream()
@@ -24,20 +24,20 @@ var activeItems = foundItems.stream()
 var output2 = formatter.format(activeItems);
 ~~~
 
-Đoạn mã trên chỉ **minh họa cách refactor**, không phải tệp Java độc lập. Phần chương trình đầy đủ chạy được nằm ở mục 4. Khi mã gốc có thể phát sinh `null`, tác dụng phụ, luồng dữ liệu dùng một lần hoặc các bước tính toán đắt đỏ, việc tách phải giữ đúng ngữ nghĩa; bài này giải thích các giới hạn đó.
+The snippet above only **illustrates how to refactor**, not a standalone Java file. A complete runnable program is in Section 4. When the original code can produce `null`, side effects, single-use streams, or expensive computations, splitting must preserve semantics; this lesson explains those boundaries.
 
-## 2. Khi nào một biểu thức nên được tách?
+## 2. When Should an Expression Be Broken Down?
 
-Một biểu thức bắt đầu khó đọc khi nó trộn **nhiều trách nhiệm**:
+An expression starts getting hard to read when it mixes **multiple responsibilities**:
 
-- Truy xuất dữ liệu: `ordersByCustomer.get(customerId)`.
-- Xử lý trường hợp không có dữ liệu: `getOrDefault(..., List.of())` hoặc kiểm tra `null`.
-- Lọc: `filter(task -> !task.done())`.
-- Chuyển đổi: `map(Task::title)` hoặc `mapToInt(Task::minutes)`.
-- Tổng hợp: `sum()`, `count()` hoặc `toList()`.
-- Trình bày: `String.join(", ", titles)`.
+- Data retrieval: `ordersByCustomer.get(customerId)`.
+- Missing-data handling: `getOrDefault(..., List.of())` or `null` checks.
+- Filtering: `filter(task -> !task.done())`.
+- Transformation: `map(Task::title)` or `mapToInt(Task::minutes)`.
+- Aggregation: `sum()`, `count()`, or `toList()`.
+- Presentation: `String.join(", ", titles)`.
 
-Ví dụ biểu thức một dòng:
+Example one-line expression:
 
 ~~~java
 var total = tasksByTeam.getOrDefault("backend", List.of())
@@ -45,7 +45,7 @@ var total = tasksByTeam.getOrDefault("backend", List.of())
         .mapToInt(Task::minutes).sum();
 ~~~
 
-Cách này **đúng** và đôi khi rất dễ đọc. Nhưng khi phải thêm kiểm tra dữ liệu, theo dõi lỗi, đặt breakpoint hay tái sử dụng danh sách đã lọc, có thể tách:
+This style is **correct** and sometimes quite readable. However, when you need to add data validation, trace bugs, set breakpoints, or reuse the filtered list, you can break it down:
 
 ~~~java
 var team = "backend";                                      // String
@@ -56,24 +56,24 @@ var totalMinutes = pending.stream().mapToInt(Task::minutes)
         .sum();                                             // int
 ~~~
 
-Bốn tên này cho biết **ngữ nghĩa** tại từng bước; `var` giúp mã không cần lặp `List<Task>`. Kỹ thuật này phù hợp nhất khi dữ liệu trung gian có giá trị để hiểu, xác thực, ghi log có kiểm soát hoặc sử dụng nhiều hơn một lần.
+These four names communicate **semantics** at each step; `var` keeps the code from repeating `List<Task>`. This technique works best when intermediate data is worth understanding, validating, logging in a controlled way, or reusing more than once.
 
-Không có quy tắc “hễ thấy hai dấu chấm là phải tách”. Chọn ranh giới dựa trên **ý nghĩa nghiệp vụ** và sự dễ đọc.
+There is no rule saying "split whenever you see two dots." Choose boundaries based on **business meaning** and readability.
 
-## 3. Phương pháp tách theo từng bước
+## 3. Step-by-Step Decomposition Method
 
-### Bước 1: Xác định đầu vào và kết quả cuối
+### Step 1: Identify Inputs and Final Output
 
-Trước khi refactor, viết rõ biểu thức dùng dữ liệu nào, kết quả mong muốn có kiểu gì và điều gì có thể thất bại. Với ví dụ nhóm công việc:
+Before refactoring, write down what data the expression uses, what type the desired result has, and what can fail. For the team tasks example:
 
-- Đầu vào: map chứa `List<Task>` theo tên nhóm.
-- Điều kiện: chỉ lấy `Task` chưa hoàn tất.
-- Kết quả: tổng số phút `int`.
-- Tình huống biên: tên nhóm không tồn tại.
+- Input: a map containing `List<Task>` by team name.
+- Condition: include only incomplete `Task` items.
+- Result: total minutes as `int`.
+- Edge case: the team name does not exist.
 
-Nắm điều này giúp không tùy tiện sửa logic khi chỉ định cải thiện khả năng đọc.
+Knowing this prevents accidentally altering logic while intending only to improve readability.
 
-### Bước 2: Chọn các ranh giới có tên cụ thể
+### Step 2: Choose Boundaries with Concrete Names
 
 ~~~java
 var allTasks = tasksByTeam.getOrDefault(team, List.of());
@@ -85,23 +85,23 @@ var estimatedMinutes = pendingTasks.stream()
         .sum();
 ~~~
 
-`allTasks`, `pendingTasks` và `estimatedMinutes` dễ hiểu hơn `x`, `tmp`, `data2`. Biến trung gian nên có một vai trò rõ ràng; đừng tách mọi lời gọi `get`, `size` hay phép cộng thành hàng chục biến vô nghĩa.
+`allTasks`, `pendingTasks`, and `estimatedMinutes` are easier to understand than `x`, `tmp`, `data2`. Intermediate variables should have a clear role; do not split every `get`, `size`, or addition into dozens of pointless variables.
 
-### Bước 3: Kiểm tra kiểu compiler đã suy luận
+### Step 3: Verify the Type Inferred by the Compiler
 
-Ở ví dụ trên:
+In the example above:
 
-| Biến trung gian | Kiểu tĩnh có thể suy luận | Ý nghĩa |
+| Intermediate Variable | Likely Inferred Static Type | Meaning |
 | --- | --- | --- |
-| `team` | `String` | Khóa tra cứu |
-| `tasksByTeam` | `Map<String, List<Task>>` trong ví dụ đầy đủ | Bảng tra dữ liệu |
-| `allTasks` | `List<Task>` | Các công việc theo nhóm |
-| `pendingTasks` | `List<Task>` | Danh sách công việc chưa hoàn tất |
-| `estimatedMinutes` | `int` | Tổng phút dự kiến |
+| `team` | `String` | Lookup key |
+| `tasksByTeam` | `Map<String, List<Task>>` in the full example | Lookup table |
+| `allTasks` | `List<Task>` | Tasks for the team |
+| `pendingTasks` | `List<Task>` | List of incomplete tasks |
+| `estimatedMinutes` | `int` | Total estimated minutes |
 
-Sự suy luận xuất phát từ kiểu phương thức ở vế phải, ví dụ `Map.getOrDefault`, `Stream.toList` và `IntStream.sum`. `var` không che giấu kiểu với trình biên dịch; nó chỉ khiến người đọc phải nhìn vào biểu thức bên phải để hiểu kiểu đó.
+Inference comes from the method signatures on the right-hand side, such as `Map.getOrDefault`, `Stream.toList`, and `IntStream.sum`. `var` does not hide types from the compiler; it simply requires the reader to look at the right-hand expression to see that type.
 
-Nếu kiểu từ vế phải **khó nhận ra hoặc không đúng ý định**, viết kiểu tường minh là lựa chọn tốt hơn:
+If the type on the right-hand side is **hard to recognize or differs from intent**, writing an explicit type is the better choice:
 
 ~~~java
 List<Task> pendingTasks = allTasks.stream()
@@ -109,27 +109,27 @@ List<Task> pendingTasks = allTasks.stream()
         .toList();
 ~~~
 
-### Bước 4: Đặt kiểm tra lỗi ở đúng vị trí
+### Step 4: Place Error Checks in the Right Spot
 
-Khi một bước có thể trả về `null`, kiểm tra tại chính bước đó thay vì truy cập tiếp rồi nhận `NullPointerException` không rõ nguyên nhân:
+When a step can return `null`, check right at that step instead of continuing and getting an unclear `NullPointerException`:
 
 ~~~java
-var tasks = tasksByTeam.get(team);  // Có thể null
+var tasks = tasksByTeam.get(team);  // Can be null
 if (tasks == null) {
     throw new IllegalArgumentException("Unknown team: " + team);
 }
 var pending = tasks.stream().filter(task -> !task.done()).toList();
 ~~~
 
-Lưu ý: kiểm tra rồi ném `IllegalArgumentException` là **thay đổi hành vi xử lý lỗi có chủ ý** so với một chuỗi gọi trực tiếp gây `NullPointerException`. Khi chỉ refactor mà cần giữ hành vi tuyệt đối, phải quyết định và kiểm thử đường lỗi tương ứng. Nếu bài toán cho phép coi “không có nhóm” là tập rỗng, `getOrDefault(team, List.of())` là một lựa chọn khác.
+Note: checking and throwing `IllegalArgumentException` is an **intentional change in error-handling behavior** compared to a direct chain that throws `NullPointerException`. When refactoring where exact behavior must be preserved, you must decide on and test the corresponding error path. If the domain allows treating "missing team" as an empty collection, `getOrDefault(team, List.of())` is another option.
 
-### Bước 5: So sánh với hành vi cũ
+### Step 5: Compare Against the Old Behavior
 
-Sau khi tách, dùng cùng dữ liệu thử nghiệm để xác nhận giá trị, thứ tự và ngoại lệ dự kiến. Nếu chuỗi ban đầu chỉ duyệt một lần mà phiên bản tách lại materialize `toList()`, xem thêm ảnh hưởng về bộ nhớ/độ trễ (mục 5).
+After splitting, use the same test data to confirm values, ordering, and expected exceptions. If the original chain iterated only once while the split version materializes with `toList()`, also evaluate memory and latency impact (Section 5).
 
-## 4. Chương trình hoàn chỉnh Java 17+: trước và sau khi tách
+## 4. Complete Java 17+ Program: Before and After Decomposition
 
-Chương trình mẫu sau mô tả nhóm công việc. Nó dùng `record` và `Stream.toList()` (đều có trong Java 17); cú pháp suy luận kiểu cục bộ `var` được đưa vào từ Java 10. Cấu trúc ví dụ giúp người học hiện nay có thể biên dịch bằng JDK 17+.
+The following sample program models team tasks. It uses `record` and `Stream.toList()` (both available in Java 17); local-variable type inference `var` was introduced in Java 10. This structure allows learners today to compile with JDK 17+.
 
 ~~~java
 // File: BreakDownVarDemo.java
@@ -178,14 +178,14 @@ public class BreakDownVarDemo {
 }
 ~~~
 
-Lưu trong `BreakDownVarDemo.java`, mở terminal tại thư mục chứa tệp:
+Save in `BreakDownVarDemo.java`, open a terminal in the folder containing the file:
 
 ~~~bash
 javac --release 17 BreakDownVarDemo.java
 java BreakDownVarDemo
 ~~~
 
-Stdout đã được kiểm chứng bằng chương trình biên dịch và chạy:
+Stdout verified by compiling and running the program:
 
 ~~~text
 team = backend
@@ -196,29 +196,29 @@ same as inline = true
 unknown = 0
 ~~~
 
-**Vì sao ví dụ đáng học:**
+**Why this example is instructive:**
 
-1. `tasksByTeam` có kiểu `Map<String, List<Task>>` nhờ `Map.of` nhận các danh sách `Task`. `var` không bỏ mất kiểu generic.
-2. `tasks` là `List<Task>` từ `getOrDefault`; nhóm vắng mặt nhận danh sách rỗng ở ví dụ này.
-3. `pending` là `List<Task>` sau khi lọc bằng `filter` và gom thành `toList()`. Các phần tử đã hoàn tất bị bỏ qua.
-4. `titles` là `List<String>` vì `Task::title` trả về `String`. `summary` là `String` do `String.join`.
-5. `totalMinutes` là `int` vì `mapToInt` tạo `IntStream` và `sum` trả về `int`.
-6. `inlineMinutes` tính lại cùng biểu thức ở dạng chuỗi; kết quả bằng 50 giống phiên bản tách bước. Đây là một phép đối chiếu **chỉ dành cho ví dụ dữ liệu không đổi và phép toán không có tác dụng phụ**. Không nên tính hai lần ở môi trường thực tế chỉ để so sánh.
-7. `pending` chứa hai công việc “Review” và “Test” theo thứ tự nguồn; trong ví dụ dữ liệu ban đầu là `List` nên thứ tự đó được giữ qua các thao tác stream có thứ tự.
+1. `tasksByTeam` has type `Map<String, List<Task>>` because `Map.of` receives `List<Task>` values. `var` does not discard generic types.
+2. `tasks` is `List<Task>` from `getOrDefault`; an absent team gets an empty list in this example.
+3. `pending` is `List<Task>` after filtering via `filter` and collecting with `toList()`. Completed items are excluded.
+4. `titles` is `List<String>` because `Task::title` returns `String`. `summary` is `String` from `String.join`.
+5. `totalMinutes` is `int` because `mapToInt` creates an `IntStream` and `sum` returns `int`.
+6. `inlineMinutes` recomputes the same expression in chained form; the result is 50, matching the split version. This comparison is **only for immutable sample data and side-effect-free operations**. Do not compute twice in production just to compare.
+7. `pending` holds the two tasks "Review" and "Test" in source order; in this example the initial data is a `List`, so that order is preserved across ordered stream operations.
 
-## 5. Lưu ý lớn: tách `Stream` không phải lúc nào cũng miễn phí
+## 5. Major Caveat: Splitting a `Stream` Is Not Always Free
 
-### 5.1. `Stream` được dùng cho một lượt terminal operation
+### 5.1. A `Stream` Is Consumed by a Single Terminal Operation
 
 ~~~java
 var stream = tasks.stream().filter(task -> !task.done());
 var count = stream.count(); 
-// var titles = stream.map(Task::title).toList(); // Sai lúc chạy: stream đã dùng
+// var titles = stream.map(Task::title).toList(); // Runtime error: stream has already been operated upon
 ~~~
 
-Sau `count()`, `stream` đã được tiêu thụ; không thể dùng lại cùng đối tượng stream cho một terminal operation khác. `var` không thay đổi vòng đời đó.
+After `count()`, `stream` has been consumed; you cannot reuse the same stream object for another terminal operation. `var` does not change that lifecycle.
 
-Nếu cần nhiều kết quả từ cùng tập dữ liệu, có thể **materialize một lần**:
+If you need multiple results from the same dataset, you can **materialize once**:
 
 ~~~java
 var pending = tasks.stream()
@@ -230,39 +230,39 @@ var titles = pending.stream().map(Task::title).toList();
 var total = pending.stream().mapToInt(Task::minutes).sum();
 ~~~
 
-Ở đây mỗi lời gọi `pending.stream()` tạo **một stream mới** từ danh sách đã có. Dữ liệu được lọc một lần rồi có thể đọc lại. Tuy nhiên, việc tạo danh sách `pending` tốn bộ nhớ và thường duyệt qua toàn bộ nguồn trước các phép xử lý tiếp theo.
+Here each call to `pending.stream()` creates **a new stream** from the existing list. The data is filtered once and can be read again. However, creating the `pending` list allocates memory and generally traverses the entire source before subsequent steps.
 
-### 5.2. Phân biệt pipeline lazy và việc materialize
+### 5.2. Distinguish Lazy Pipelines from Materialization
 
 ~~~java
 var filteredStream = tasks.stream()
-        .filter(task -> !task.done());  // Chưa chạy terminal operation
+        .filter(task -> !task.done());  // Terminal operation has not run yet
 var minutes = filteredStream
         .mapToInt(Task::minutes)
-        .sum();                         // Chạy pipeline tại đây
+        .sum();                         // Pipeline executes here
 ~~~
 
-Các intermediate operation như `filter`, `map` về cơ bản **lazy**; dữ liệu được xử lý khi có terminal operation. Nhưng:
+Intermediate operations like `filter` and `map` are essentially **lazy**; data is processed when a terminal operation runs. By contrast:
 
 ~~~java
 var pending = tasks.stream()
         .filter(task -> !task.done())
-        .toList(); // Terminal operation: duyệt và tạo danh sách
+        .toList(); // Terminal operation: traverses and builds a list
 ~~~
 
-`toList()` (Java 16+) thu thập các phần tử thành danh sách không thể sửa. Không gọi `pending.add(...)`; thao tác thay đổi cấu trúc sẽ ném `UnsupportedOperationException`. Nếu cần danh sách có thể sửa, có thể chọn `new ArrayList<>(pending)` và import `java.util.ArrayList`.
+`toList()` (Java 16+) collects elements into an unmodifiable list. Do not call `pending.add(...)`; structural modification attempts throw `UnsupportedOperationException`. If you need a modifiable list, you can use `new ArrayList<>(pending)` and import `java.util.ArrayList`.
 
-Tách một stream thành `var filteredStream = ...` thường chỉ tạo **tên cho pipeline**, trong khi tách qua `toList()` là **chuyển pipeline thành dữ liệu lưu trữ**. Hai cách phục vụ mục tiêu khác nhau về đọc mã, chi phí và khả năng dùng lại.
+Splitting a stream into `var filteredStream = ...` merely creates **a name for a pipeline**, whereas splitting via `toList()` **turns the pipeline into stored data**. The two approaches serve different goals regarding readability, cost, and reusability.
 
-### 5.3. Không nhân đôi phép tính đắt đỏ khi tách
+### 5.3. Do Not Duplicate Expensive Computations When Splitting
 
-Trước:
+Before:
 
 ~~~java
 var formatted = format(calculate(load(requestId)));
 ~~~
 
-Tách có ý nghĩa:
+Meaningful split:
 
 ~~~java
 var loaded = load(requestId);
@@ -270,22 +270,22 @@ var calculated = calculate(loaded);
 var formatted = format(calculated);
 ~~~
 
-Các lời gọi `load`, `calculate` và `format` vẫn xảy ra một lần theo thứ tự cũ. Đây là pseudocode, giả định ba phương thức có sẵn và các lời gọi không bị dời sang điều kiện khác.
+Calls to `load`, `calculate`, and `format` still occur once in the same order. This is pseudocode, assuming the three methods exist and the calls are not moved under different conditions.
 
-Ngược lại, không tạo biến trung gian bằng cách gọi lại `load(requestId)` ở nhiều chỗ: kết quả có thể khác nếu dữ liệu thay đổi; đồng thời tốn tài nguyên hoặc phát sinh tác dụng phụ nhiều lần.
+Conversely, never create intermediate variables by calling `load(requestId)` again in multiple places: the result may differ if data changes, and it wastes resources or triggers side effects multiple times.
 
-## 6. Tách biểu thức lồng nhau có kiểm tra `null`
+## 6. Breaking Down Nested Expressions with `null` Checks
 
-### 6.1. Không biến lỗi thiếu dữ liệu thành NPE khó hiểu
+### 6.1. Do Not Turn Missing Data Errors into Cryptic NPEs
 
-Biểu thức trực tiếp sau không an toàn nếu map không có khóa:
+The following direct expression is unsafe if the map lacks the key:
 
 ~~~java
-// Có thể ném NullPointerException khi key không tồn tại:
+// May throw NullPointerException when key is absent:
 var count = tasksByTeam.get(team).stream().count();
 ~~~
 
-Tách ra giúp nhìn rõ điểm cần kiểm tra:
+Breaking it apart makes the check point clear:
 
 ~~~java
 var tasks = tasksByTeam.get(team);
@@ -295,11 +295,11 @@ if (tasks == null) {
 var count = tasks.size();
 ~~~
 
-Việc lựa chọn ném ngoại lệ hay dùng mặc định là quyết định nghiệp vụ. Với map có thể lưu khóa và giá trị `null`, `getOrDefault` không tự thay thế giá trị `null` nếu khóa thực sự tồn tại và được map tới `null`. Đừng coi mọi `Map.getOrDefault` là một phép kiểm tra null hoàn chỉnh.
+Choosing to throw an exception or use a default is a business decision. For maps that allow `null` values, `getOrDefault` does not replace a `null` value if the key actually exists and maps to `null`. Do not treat every `Map.getOrDefault` as a complete null check.
 
-### 6.2. Bảo toàn kiểm tra short-circuit
+### 6.2. Preserve Short-Circuit Checks
 
-Ví dụ mã có bảo vệ null:
+Example code with a null guard:
 
 ~~~java
 if (user != null && user.active()) {
@@ -307,9 +307,9 @@ if (user != null && user.active()) {
 }
 ~~~
 
-**Không** tách thành `var active = user.active();` trước điều kiện: nếu `user` là `null`, chương trình mới sẽ ném ngoại lệ ngay.
+**Do not** extract `var active = user.active();` before the condition: if `user` is `null`, the refactored code will throw an exception immediately.
 
-Có thể dùng biểu thức ngắn mạch giống cũ:
+You can preserve the short-circuit expression as before:
 
 ~~~java
 var active = user != null && user.active();
@@ -318,20 +318,20 @@ if (active) {
 }
 ~~~
 
-Với code thực tế có khả năng `user` thay đổi giữa hai điểm đọc hoặc có cơ chế đồng thời, hãy xem xét đồng bộ và trạng thái ở thời điểm dùng. `var` không cung cấp cơ chế an toàn đa luồng.
+In real code where `user` might change between two reads or involve concurrency, check synchronization and state at the point of use. `var` provides no thread-safety guarantees.
 
-### 6.3. Tách chuỗi `Optional` khi từng bước có ý nghĩa
+### 6.3. Splitting `Optional` Chains When Each Step Has Meaning
 
-Ví dụ mã sau là **đoạn minh họa trong một phương thức** khi đã có biến kiểu `Optional<Customer>` và các accessor `Customer::profile`, `Profile::city`:
+The following snippet is an **illustrative excerpt inside a method** given a variable of type `Optional<Customer>` and accessors `Customer::profile`, `Profile::city`:
 
 ~~~java
 var profile = customerOptional.map(Customer::profile);
 var city = profile.map(Profile::city).orElse("unknown");
 ~~~
 
-Ý nghĩa: bước đầu lấy profile nếu có customer; bước tiếp theo lấy thành phố nếu profile tồn tại, sau đó cung cấp giá trị mặc định. Khai báo `var` giữ kiểu `Optional<Profile>` của `profile` và `String` của `city`.
+Meaning: the first step obtains the profile if a customer is present; the next step obtains the city if the profile exists, then supplies a default value. `var` preserves `Optional<Profile>` for `profile` and `String` for `city`.
 
-Nếu hai bước này luôn đi cùng nhau và vẫn rõ ý, viết liền đôi khi ngắn gọn hơn:
+If these two steps always belong together and remain clear, chaining them can be more concise:
 
 ~~~java
 var city = customerOptional.map(Customer::profile)
@@ -339,11 +339,11 @@ var city = customerOptional.map(Customer::profile)
         .orElse("unknown");
 ~~~
 
-Quan trọng là **không tự chuyển một chuỗi có khả năng thiếu dữ liệu thành nhiều phép truy cập trực tiếp có nguy cơ `NullPointerException`**.
+Crucially, **never turn a potentially absent chain into direct dereferences that risk `NullPointerException`**.
 
-## 7. `var` và việc giữ kiểu của biểu thức trung gian
+## 7. `var` and Preserving Types of Intermediate Expressions
 
-### 7.1. Suy luận từ chữ ký phương thức
+### 7.1. Inference from Method Signatures
 
 ~~~java
 var pending = tasks.stream()
@@ -359,86 +359,86 @@ var minutes = pending.stream()
         .sum(); // int
 ~~~
 
-`var` xác định kiểu của **từng biến tại khai báo**, không điều chỉnh kiểu theo cách bạn sử dụng ở dòng sau. `minutes` là kiểu primitive `int`; `titles` là `List<String>`.
+`var` determines **each variable's type at its declaration**, not adjusting the type based on how you use it on later lines. `minutes` is primitive `int`; `titles` is `List<String>`.
 
-### 7.2. Cẩn trọng với diamond khi tách bước
+### 7.2. Be Careful with Diamond `<>` When Splitting Steps
 
 ~~~java
-var names = new ArrayList<>();     // ArrayList<Object> khi không có kiểu đích
+var names = new ArrayList<>();     // ArrayList<Object> without a target type
 names.add("Lan");
 ~~~
 
-Nếu mục tiêu là danh sách chuỗi, nên ghi:
+If the goal is a list of strings, write:
 
 ~~~java
 var names = new ArrayList<String>();  // ArrayList<String>
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-Đoạn này cần import `java.util.ArrayList` và `java.util.List` khi đặt trong tệp. `var` không cung cấp kiểu đích cho diamond `<>` trống; các dòng `add("Lan")` về sau **không suy luận lại** type argument thành `String`.
+This snippet requires importing `java.util.ArrayList` and `java.util.List` in a file. `var` provides no target type for an empty diamond `<>`; later `add("Lan")` calls **do not re-infer** the type argument as `String`.
 
-### 7.3. `var` không làm kiểu trở thành dynamic
+### 7.3. `var` Does Not Make Types Dynamic
 
 ~~~java
 var label = "backend"; // String
-// label = 123;         // Sai compile-time: Integer không thể gán cho String
+// label = 123;         // Compile-time error: int/Integer cannot be assigned to String
 ~~~
 
-Biến trung gian không tự thay đổi kiểu vì biểu thức khác xuất hiện sau. Nếu bước tiếp theo cần chuyển đổi kiểu, tạo **biến mới có tên thích hợp** và biểu thức chuyển đổi rõ ràng.
+An intermediate variable does not change type because a different expression appears later. If the next step needs a type conversion, create a **new variable with an appropriate name** and a clear conversion expression.
 
-### 7.4. Khi cần kiểu tường minh
+### 7.4. When Explicit Types Are Needed
 
 ~~~java
 var result = service.execute(input);
 ~~~
 
-Nếu người đọc không biết `execute` trả gì và kiểu kết quả quan trọng cho bước sau, tên `result` cùng `var` dễ gây mơ hồ. Có thể thay bằng:
+If readers do not know what `execute` returns and the result type matters for subsequent steps, the name `result` paired with `var` creates ambiguity. You can replace it with:
 
 ~~~java
 List<Invoice> approvedInvoices = service.execute(input);
 ~~~
 
-Đây là pseudocode khi có `service` và kiểu `Invoice`; nêu ý tưởng rằng **tên và kiểu quan trọng hơn việc cố dùng `var` ở mọi nơi**. Trong API công khai, kiểu trả về của phương thức và field vẫn phải được khai báo rõ.
+This is pseudocode assuming `service` and `Invoice` exist; it illustrates that **clear naming and typing matter more than forcing `var` everywhere**. In public APIs, method return types and fields must still be explicitly declared.
 
-## 8. Tách bước để quan sát và kiểm thử
+## 8. Splitting Steps for Observability and Testing
 
-Đặt breakpoint tại `pending` hoặc `totalMinutes` giúp quan sát dữ liệu trung gian mà không cần đọc một chuỗi lệnh dài trong debugger. Trong môi trường production, khi log cần thiết, nên log giá trị tóm tắt, ví dụ số phần tử hoặc thời gian tính, thay vì ghi toàn bộ đối tượng có thể chứa dữ liệu nhạy cảm.
+Setting a breakpoint at `pending` or `totalMinutes` lets you inspect intermediate data without stepping through a long chained statement in the debugger. In production, when logging is needed, log summary values such as element counts or computation time rather than entire objects that might contain sensitive data.
 
-Bài kiểm thử có thể kiểm tra từng hành vi quan trọng: danh sách đã lọc chỉ còn công việc chưa hoàn tất; số công việc đúng; tổng phút đúng; nhóm không tồn tại có kết quả mặc định mong muốn. Nhưng không nên gắn test với tên `var` hay chi tiết biến cục bộ; điều cần bảo đảm là **hành vi chức năng**.
+Unit tests can verify each key behavior: the filtered list keeps only incomplete tasks; the task count is right; total minutes are right; an absent team produces the expected default. However, do not couple tests to `var` names or local variable details; what matters is **functional behavior**.
 
-Một phép đối chiếu giữa biểu thức trước/sau phù hợp khi dữ liệu **không đổi**, phép tính **deterministic** và **không có side effect**. Nếu phương thức truy cập mạng, đọc đồng hồ, lấy sự kiện từ queue hoặc tạo id mới, gọi biểu thức hai lần không tương đương với việc dùng lại kết quả trung gian.
+Comparing before and after expressions is valid when data is **immutable**, computation is **deterministic**, and there are **no side effects**. If a method accesses the network, reads the clock, consumes queue events, or generates new IDs, calling the expression twice is not equivalent to reusing an intermediate result.
 
-## 9. Các quy tắc giúp mã sau refactor vẫn dễ bảo trì
+## 9. Rules to Keep Refactored Code Maintainable
 
-| Nên làm | Vì sao |
+| Do | Why |
 | --- | --- |
-| Đặt tên biến theo ý nghĩa (`allTasks`, `pendingTasks`, `estimatedMinutes`) | Bước trung gian trở thành tài liệu cho dữ liệu |
-| Tách tại ranh giới truy xuất/lọc/chuyển đổi/tổng hợp | Mỗi bước có trách nhiệm dễ kiểm tra |
-| Dùng `var` nếu kiểu rõ ngay ở initializer | Tránh lặp generic dài nhưng vẫn giữ kiểu tĩnh |
-| Viết kiểu tường minh khi initializer mơ hồ | Giảm nhu cầu đoán `service.execute(...)` trả gì |
-| Giữ số lần gọi hàm có side effect | Tránh vô tình thay đổi hành vi |
-| Kiểm tra null tại nơi truy xuất dữ liệu | Thất bại rõ vị trí và có chiến lược xử lý |
-| Giữ short-circuit và thứ tự đánh giá | Tránh thay đổi điều kiện và ngoại lệ |
-| Nhớ `Stream` chỉ chạy một terminal operation mỗi instance | Không dùng lại stream đã tiêu thụ |
-| Phân biệt pipeline lazy với `toList()` | Tính đúng, chi phí bộ nhớ và mutability khác nhau |
-| Không chia một biểu thức ngắn thành quá nhiều biến | Tránh tăng độ dài mã vô ích |
+| Name variables meaningfully (`allTasks`, `pendingTasks`, `estimatedMinutes`) | Intermediate steps document the data |
+| Split at retrieval/filter/transform/aggregate boundaries | Each step has an easily verifiable responsibility |
+| Use `var` when the type is obvious right at the initializer | Avoids repeating long generics while keeping static typing |
+| Write explicit types when the initializer is ambiguous | Reduces guessing what `service.execute(...)` returns |
+| Preserve call counts for functions with side effects | Prevents unintended behavioral changes |
+| Check for null at data lookup sites | Fails clearly at the source with a clear handling strategy |
+| Preserve short-circuiting and evaluation order | Avoids changing conditions and exceptions |
+| Remember a `Stream` runs only one terminal operation per instance | Avoids reusing consumed streams |
+| Distinguish lazy pipelines from `toList()` | Correctness, memory cost, and mutability differ |
+| Do not split a short expression into too many variables | Avoids pointless code bloat |
 
-Lưu ý riêng với thứ tự đánh giá: Java đánh giá toán hạng theo quy tắc ngôn ngữ. Một phép refactor chỉ an toàn nếu nó bảo toàn thứ tự đó đối với những lời gọi có tác dụng phụ hoặc khả năng ném ngoại lệ. Đặc biệt với toán tử `&&`, `||`, `?:` và lời gọi có xử lý lỗi, không kéo các biểu thức có điều kiện ra thực thi vô điều kiện.
+Special note on evaluation order: Java evaluates operands according to language rules. A refactor is safe only if it preserves that order for calls with side effects or potential exceptions. Especially with `&&`, `||`, `?:`, and error-handling calls, never pull conditional expressions out to execute unconditionally.
 
-## 10. Ví dụ nên tách và không cần tách
+## 10. Examples of When to Split vs. Not to Split
 
-**Nên tách** khi ba tầng nghiệp vụ bị giấu trong một lời gọi:
+**Split** when three business layers are buried in a single call:
 
 ~~~java
 var report = render(summarize(filterActive(loadItems(userId))));
 ~~~
 
-Nếu các phương thức trên đã được định nghĩa, có thể viết (pseudocode):
+If those methods are defined, you can write (pseudocode):
 
 ~~~java
 var items = loadItems(userId);
@@ -447,29 +447,29 @@ var summary = summarize(activeItems);
 var report = render(summary);
 ~~~
 
-Mỗi biến đại diện cho một trạng thái có ý nghĩa và có thể kiểm tra.
+Each variable represents a meaningful, inspectable state.
 
-**Không cần tách chỉ vì muốn dùng nhiều `var`:**
+**No need to split just to use more `var`s:**
 
 ~~~java
 var length = name.trim().length();
 ~~~
 
-Viết thành `var trimmed = name.trim(); var length = trimmed.length();` chỉ tốt hơn nếu `trimmed` được dùng lại, cần kiểm tra riêng hoặc thật sự làm rõ mục tiêu. Mã ngắn và rõ có thể giữ nguyên.
+Writing `var trimmed = name.trim(); var length = trimmed.length();` is only better if `trimmed` is reused, needs separate inspection, or genuinely clarifies intent. Short, clear code can stay as is.
 
-**Khi biểu thức có điều kiện:**
+**When expressions are conditional:**
 
 ~~~java
 var label = isAdmin ? "Admin" : "Member";
 ~~~
 
-Đây là ternary dễ hiểu; tách `isAdmin` hoặc từng nhánh thành biến trung gian không tạo giá trị rõ ràng. Nếu các nhánh là lời gọi đắt đỏ, đừng tính trước cả hai nhánh vì `?:` chỉ đánh giá nhánh được chọn.
+This is an easy-to-read ternary; extracting `isAdmin` or each branch into intermediate variables adds little value. If the branches involve expensive calls, do not pre-evaluate both branches because `?:` only evaluates the chosen branch.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Câu 1 — Chia đúng ranh giới
+### Question 1 — Choosing the Right Boundaries
 
-Cho biểu thức:
+Given the expression:
 
 ~~~java
 var total = tasksByTeam.getOrDefault("backend", List.of())
@@ -477,9 +477,9 @@ var total = tasksByTeam.getOrDefault("backend", List.of())
         .mapToInt(Task::minutes).sum();
 ~~~
 
-Tách thành ba bước có tên ý nghĩa, vẫn dùng `var`.
+Split it into three meaningfully named steps while still using `var`.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ~~~java
 var allTasks = tasksByTeam.getOrDefault("backend", List.of());
@@ -489,9 +489,9 @@ var pendingTasks = allTasks.stream()
 var total = pendingTasks.stream().mapToInt(Task::minutes).sum();
 ~~~
 
-Kiểm tra lại số lượng và giá trị đầu ra; lưu ý `toList()` tạo thêm danh sách, nên có thể chọn pipeline chỉ dùng một lần nếu cần tối ưu.
+Double-check output counts and values; note that `toList()` allocates an extra list, so a single-use pipeline may be preferable if optimization is needed.
 
-### Câu 2 — Tìm lỗi stream
+### Question 2 — Spotting the Stream Bug
 
 ~~~java
 var filtered = tasks.stream().filter(task -> !task.done());
@@ -499,9 +499,9 @@ var count = filtered.count();
 var names = filtered.map(Task::title).toList();
 ~~~
 
-**Đáp án:** `filtered` đã bị tiêu thụ bởi `count()`; gọi terminal operation khác trên cùng stream sẽ ném `IllegalStateException`. Có thể materialize thành `var pending = ...toList();` rồi tạo stream mới cho từng phép xử lý.
+**Answer:** `filtered` has already been consumed by `count()`; calling another terminal operation on the same stream throws `IllegalStateException`. You can materialize it into `var pending = ...toList();` and create a new stream for each operation.
 
-### Câu 3 — Kiểu suy luận
+### Question 3 — Inferred Types
 
 ~~~java
 var pending = tasks.stream().filter(task -> !task.done()).toList();
@@ -509,9 +509,9 @@ var titles = pending.stream().map(Task::title).toList();
 var total = pending.stream().mapToInt(Task::minutes).sum();
 ~~~
 
-**Đáp án:** `pending` là `List<Task>`, `titles` là `List<String>`, `total` là `int`.
+**Answer:** `pending` is `List<Task>`, `titles` is `List<String>`, and `total` is `int`.
 
-### Câu 4 — Refactor nào sai?
+### Question 4 — Which Refactor Is Wrong?
 
 ~~~java
 if (user != null && user.active()) {
@@ -519,7 +519,7 @@ if (user != null && user.active()) {
 }
 ~~~
 
-Có người đổi thành:
+Someone changes it to:
 
 ~~~java
 var active = user.active();
@@ -528,33 +528,33 @@ if (user != null && active) {
 }
 ~~~
 
-**Đáp án:** Không an toàn. `user.active()` được gọi trước kiểm tra `user != null`, nên có thể ném `NullPointerException`. Giữ toán tử short-circuit bằng `var active = user != null && user.active();` hoặc điều kiện gốc.
+**Answer:** Unsafe. `user.active()` is called before checking `user != null`, so it can throw `NullPointerException`. Keep short-circuiting with `var active = user != null && user.active();` or keep the original condition.
 
-### Câu 5 — Thao tác với danh sách trung gian
+### Question 5 — Operating on the Intermediate List
 
 ~~~java
 var pending = tasks.stream().filter(task -> !task.done()).toList();
 pending.add(new Task("Extra", 5, false));
 ~~~
 
-**Đáp án:** Mã có thể biên dịch nếu `Task` phù hợp, nhưng `toList()` trả danh sách không thể sửa nên `add` sẽ ném `UnsupportedOperationException`. Nếu cần chỉnh sửa, tạo danh sách mutable có chủ đích như `new ArrayList<>(pending)`.
+**Answer:** The code may compile if `Task` matches, but `toList()` returns an unmodifiable list, so `add` throws `UnsupportedOperationException`. If modification is needed, deliberately create a mutable list such as `new ArrayList<>(pending)`.
 
-### Câu 6 — Khi nào không nên dùng `var`?
+### Question 6 — When Not to Use `var`?
 
 ~~~java
 var response = client.fetch(input);
 ~~~
 
-**Đáp án:** Nếu chữ ký `fetch` khó xác định và kiểu phản hồi quan trọng cho việc đọc code, dùng một tên có nghĩa và/hoặc kiểu tường minh. `var` hợp lý nhất khi kiểu và ý nghĩa được biểu thức khởi tạo thể hiện rõ; không bắt buộc dùng ở mọi biến cục bộ.
+**Answer:** If the signature of `fetch` is hard to determine and the response type matters for reading the code, use a meaningful name and/or an explicit type. `var` makes the most sense when type and meaning are clear from the initializer; it is not mandatory on every local variable.
 
-## 12. Tài liệu chính thức còn phù hợp
+## 12. Official Documentation Still Applicable
 
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): mục tiêu đưa `var` vào Java 10 và giới hạn suy luận kiểu biến cục bộ.
-- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): hướng dẫn cách dùng `var` có ý nghĩa trong Java hiện đại.
-- [Java Language Specification, `14.4 — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): vị trí và ngữ nghĩa khai báo local variable.
-- [Java SE API — `Map.getOrDefault`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#getOrDefault(java.lang.Object,V)): hành vi tra cứu và giá trị mặc định.
-- [Java SE API — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): pipeline, intermediate/terminal operation, một stream một lượt sử dụng và `toList()`.
-- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): hành vi danh sách và các factory.
-- [Java Language Specification, `15.7 — Evaluation Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.7): thứ tự đánh giá cần được bảo toàn khi refactor.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): goals for introducing `var` in Java 10 and scope limits on local variable type inference.
+- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): guide to using `var` meaningfully in modern Java.
+- [Java Language Specification, `14.4 — Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): positions and semantics of local variable declarations.
+- [Java SE API — `Map.getOrDefault`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#getOrDefault(java.lang.Object,V)): lookup behavior and default values.
+- [Java SE API — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): pipelines, intermediate/terminal operations, single-use streams, and `toList()`.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): list behavior and factories.
+- [Java Language Specification, `15.7 — Evaluation Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.7): evaluation order that must be preserved when refactoring.
 
-**Ghi nhớ:** Hãy tách biểu thức lồng nhau tại các **điểm chuyển đổi có ý nghĩa**, đặt tên mô tả dữ liệu rồi dùng `var` khi kiểu đã rõ từ vế phải. Với stream, null, điều kiện ngắn mạch và tác dụng phụ, hãy kiểm tra cả **ngữ nghĩa, thứ tự thực thi và chi phí** để phiên bản dễ đọc hơn vẫn chạy đúng.
+**Key Takeaway:** Break nested expressions at **meaningful transformation boundaries**, choose names that describe the data, and use `var` when the type is clear from the right-hand side. With streams, nulls, short-circuit conditions, and side effects, check **semantics, execution order, and cost** so the more readable version still behaves correctly.

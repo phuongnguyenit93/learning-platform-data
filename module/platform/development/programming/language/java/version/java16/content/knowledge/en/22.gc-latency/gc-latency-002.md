@@ -1,26 +1,26 @@
-# GC root, thread stack và nguồn công việc gây stop-the-world
+# GC Roots, Thread Stacks, and Sources of Stop-the-World Work
 
-Garbage Collector (GC) xác định object nào còn reachable từ các điểm bắt đầu được JVM xem là GC roots, rồi thu hồi những object không còn reachable theo thuật toán của collector. Khi một phase cần trạng thái heap và tham chiếu nhất quán, JVM có thể tạm dừng các Java thread tại safepoint để thực hiện công việc stop-the-world (STW).
+A Garbage Collector (GC) determines which objects are still reachable from starting points the JVM treats as GC roots, then reclaims objects that are no longer reachable according to the collector's algorithm. When a phase requires a consistent state of the heap and references, the JVM may pause Java threads at a safepoint to perform stop-the-world (STW) work.
 
-Thread stack là một nguồn GC root quan trọng: các reference còn sống trong local variable của frame đang hoạt động có thể giữ object trên heap không bị thu hồi. Tuy nhiên, GC không xem mọi ô nhớ trong stack là root; JVM dùng thông tin liveness và stack map do compiler/runtime duy trì để xác định vị trí thực sự chứa reference. Độ trễ pause còn phụ thuộc vào việc các thread đạt safepoint nhanh đến đâu và collector phải làm bao nhiêu việc trong pause.
+Thread stacks are an important source of GC roots: live references in local variables of active frames can keep objects on the heap from being reclaimed. However, GC does not treat every memory slot in a stack as a root; the JVM uses liveness information and stack maps maintained by the compiler/runtime to determine which locations actually hold references. Pause latency also depends on how quickly threads reach a safepoint and how much work the collector must perform during the pause.
 
-## 1. GC root là gì?
+## 1. What Is a GC Root?
 
-GC root là một reference bắt đầu của quá trình truy vết object graph. Nếu object có thể được đi tới từ một root theo các reference hợp lệ, nó được xem là reachable và không thể bị thu hồi trong lần collection đó.
+A GC root is a starting reference for tracing the object graph. If an object can be reached from a root by following valid references, it is considered reachable and cannot be reclaimed in that collection.
 
-Các nguồn root thường gặp trong JVM gồm:
+Common root sources in the JVM include:
 
-- **Java thread stack:** reference còn sống trong local variable và operand/frame state của các method đang hoạt động.
-- **CPU register và compiled frame:** JIT có thể giữ reference trong register; metadata/stack map giúp JVM xác định vị trí của reference tại safepoint.
-- **Static field:** static reference của class đã được nạp có thể giữ object sống.
-- **JNI references:** global JNI reference và các handle JNI đang còn hiệu lực có thể giữ object sống; local JNI reference tồn tại theo phạm vi JNI phù hợp.
-- **JVM internal roots:** reference được giữ bởi runtime, class loader data, system structures, code cache hoặc các cấu trúc đồng bộ tùy implementation.
+- **Java thread stacks:** live references in local variables and operand/frame state of active methods.
+- **CPU registers and compiled frames:** the JIT may keep references in registers; metadata/stack maps help the JVM locate references at a safepoint.
+- **Static fields:** static references of loaded classes can keep objects alive.
+- **JNI references:** global JNI references and currently active JNI handles can keep objects alive; local JNI references persist for the appropriate JNI scope.
+- **JVM internal roots:** references held by the runtime, class loader data, system structures, code cache, or synchronization structures depending on the implementation.
 
-Danh sách chính xác và cách quét root thay đổi theo JVM, collector và phiên bản. Không nên coi một danh sách category nội bộ của HotSpot là hợp đồng giống nhau cho mọi JVM.
+The exact list and how roots are scanned vary by JVM, collector, and version. You should not treat an internal HotSpot category list as a uniform contract across all JVMs.
 
-## 2. Object graph và quá trình đánh dấu reachable
+## 2. The Object Graph and Reachability Marking
 
-Hãy hình dung một root trỏ tới object A; A trỏ tới B và C; B trỏ tới D. Khi đó A, B, C và D đều reachable từ root:
+Imagine a root pointing to object A; A points to B and C; B points to D. Then A, B, C, and D are all reachable from the root:
 
 ```mermaid
 flowchart TD
@@ -28,20 +28,20 @@ flowchart TD
     A --> B["Object B"]
     A --> C["Object C"]
     B --> D["Object D"]
-    X["Object X"] -. "không có đường đi từ root" .-> Y["Object Y"]
+    X["Object X"] -. "no path from root" .-> Y["Object Y"]
     style X fill:#f4cccc,stroke:#a61c00,color:#222
     style Y fill:#f4cccc,stroke:#a61c00,color:#222
 ```
 
-Object X và Y trong hình không có đường đi từ root nên có thể được thu hồi nếu không có root khác giữ chúng sống. Chỉ việc hai object tham chiếu lẫn nhau không làm chúng sống mãi; nếu cả cụm không thể đi tới từ bất kỳ root nào, GC vẫn có thể thu hồi cả cụm.
+Objects X and Y in the diagram have no path from a root and can therefore be reclaimed if no other root keeps them alive. Merely having two objects reference each other does not keep them alive forever; if the entire cluster is unreachable from any root, GC can still reclaim the whole cluster.
 
-GC root không phải là toàn bộ object còn sống. Root là điểm bắt đầu; GC tiếp tục truy vết reference từ root qua heap theo thuật toán của collector.
+GC roots are not all live objects. Roots are the starting points; GC continues tracing references from roots through the heap according to the collector's algorithm.
 
-## 3. Thread stack giữ object sống như thế nào?
+## 3. How Thread Stacks Keep Objects Alive
 
-Mỗi Java thread có stack riêng, chứa các frame của method đang thực thi. Một frame có thể chứa local variable, operand stack và thông tin phục vụ thực thi. Nếu một local variable đang giữ reference còn sống, object được tham chiếu có thể reachable từ thread stack.
+Each Java thread has its own stack containing frames of executing methods. A frame may hold local variables, an operand stack, and execution bookkeeping. If a local variable holds a live reference, the referenced object can be reachable from the thread stack.
 
-Ví dụ:
+Example:
 
 ```java
 class StackRootExample {
@@ -49,7 +49,7 @@ class StackRootExample {
         byte[] payload = new byte[4 * 1024 * 1024];
         payload[0] = 42;
 
-        // payload vẫn được sử dụng trong frame hiện tại.
+        // payload is still used in the current frame.
         consume(payload);
     }
 
@@ -59,221 +59,221 @@ class StackRootExample {
 }
 ```
 
-Khi method process đang hoạt động và payload còn cần cho việc thực thi, reference đó có thể được JVM xem là root trong frame/register tương ứng. Object mảng byte vì vậy vẫn reachable.
+While the `process` method is active and `payload` is still needed for execution, that reference can be treated by the JVM as a root in the corresponding frame/register. The byte array object therefore remains reachable.
 
-Sau khi method kết thúc hoặc reference không còn sống theo liveness của chương trình, JVM có thể không cần giữ object chỉ vì một slot stack cũ vẫn còn chứa bit pattern giống địa chỉ. GC dùng stack map và thông tin runtime để phân biệt reference sống với dữ liệu không còn là reference hợp lệ.
+After the method finishes or the reference is no longer live according to program liveness, the JVM may not need to keep the object alive just because an old stack slot still contains an address-like bit pattern. GC uses stack maps and runtime information to distinguish live references from data that is no longer a valid reference.
 
-Điều này cũng giải thích vì sao không thể kết luận một object chắc chắn sống tới cuối method chỉ bằng cách nhìn tên biến trong source. JIT có thể xác định biến đã hết lifetime trước dấu ngoặc đóng method, hoặc giữ reference trong register thay vì slot stack.
+This also explains why you cannot conclude an object definitely stays alive until the end of a method merely by looking at the variable name in source code. The JIT may determine that a variable's lifetime ended before the method's closing brace, or keep the reference in a register instead of a stack slot.
 
-## 4. Stack map và safepoint
+## 4. Stack Maps and Safepoints
 
-JVM cần biết chính xác vị trí reference trong các frame khi thực hiện những thao tác GC yêu cầu trạng thái thread nhất quán. Compiler tạo metadata như stack map/safepoint map để runtime nhận diện vị trí reference trong interpreted frame và compiled frame.
+The JVM needs to know the exact locations of references in frames when performing GC operations that require consistent thread state. Compilers generate metadata such as stack maps / safepoint maps so the runtime can identify reference locations in interpreted and compiled frames.
 
-Khi cần một global safepoint:
+When a global safepoint is needed:
 
-1. JVM yêu cầu các Java thread đi tới trạng thái an toàn.
-2. Thread đang chạy Java thường kiểm tra safepoint tại các điểm polling do compiler/runtime bố trí.
-3. Thread ở trạng thái native hoặc đang thực hiện một số hoạt động đặc biệt được xử lý theo quy tắc của JVM.
-4. Khi các thread cần thiết đã đạt trạng thái an toàn, JVM thực hiện phase STW.
-5. Sau phase đó, các thread được tiếp tục chạy.
+1. The JVM requests Java threads to reach a safe state.
+2. Threads running Java code typically check for safepoints at polling points inserted by the compiler/runtime.
+3. Threads in native state or performing certain special operations are handled according to JVM rules.
+4. Once the required threads have reached a safe state, the JVM executes the STW phase.
+5. After that phase, threads resume running.
 
-Thời gian từ lúc JVM yêu cầu safepoint đến khi mọi thread cần thiết sẵn sàng thường được gọi là time to safepoint hoặc thời gian đồng bộ safepoint. Đây là phần có thể làm tăng latency ngay cả trước khi GC thực hiện công việc chính.
+The time from when the JVM requests a safepoint until all required threads are ready is often called time to safepoint or safepoint synchronization time. This is a component that can add latency even before GC performs its main work.
 
-Không phải mọi collector hay mọi phase đều cần dừng tất cả thread theo cùng cách. Một số collector sử dụng concurrent phase, thread-local handshake hoặc cơ chế đồng bộ khác để giảm phạm vi dừng. Mô hình trên mô tả cách hiểu cơ bản của global safepoint trong HotSpot.
+Not every collector or every phase needs to stop all threads in the same way. Some collectors use concurrent phases, thread-local handshakes, or other synchronization mechanisms to reduce the scope of pauses. The model above describes the basic understanding of a global safepoint in HotSpot.
 
-## 5. Vì sao thread stack ảnh hưởng chi phí GC?
+## 5. Why Do Thread Stacks Affect GC Cost?
 
-GC cần tìm các reference sống trong thread state. Chi phí xử lý root có thể chịu ảnh hưởng bởi:
+GC needs to find live references in thread state. Root-processing cost can be affected by:
 
-- Số lượng Java thread cần phối hợp tại safepoint.
-- Số frame đang hoạt động và độ sâu call stack.
-- Số reference còn sống trong frame/register.
-- Số JNI handle và root nội bộ runtime cần xử lý.
-- Trạng thái thread khi JVM yêu cầu safepoint và thời gian thread đi tới điểm polling phù hợp.
+- The number of Java threads that must coordinate at a safepoint.
+- The number of active frames and call-stack depth.
+- The number of live references in frames/registers.
+- The number of JNI handles and internal runtime roots to process.
+- Thread states when the JVM requests a safepoint and the time threads take to reach an appropriate polling point.
 
-Nhiều thread không tự động đồng nghĩa pause dài; một thread có stack sâu cũng không nhất thiết làm GC chậm nếu rất ít reference sống. Điều quan trọng là workload và trạng thái thực tế tại thời điểm collection.
+Many threads do not automatically mean long pauses; a thread with a deep stack also does not necessarily slow down GC if very few references are live. What matters is the workload and actual state at collection time.
 
-Một ứng dụng tạo hàng nghìn thread có thể tăng chi phí phối hợp safepoint và quản lý stack ngay cả khi heap không lớn. Thread pool có kích thước hợp lý thường giúp kiểm soát số thread, nhưng không nên giảm thread chỉ dựa trên một lần GC log; hãy đo cả throughput và latency của ứng dụng.
+An application spawning thousands of threads can increase safepoint coordination and stack management costs even when the heap is not large. Appropriately sized thread pools often help control thread counts, though you should not reduce threads based solely on a single GC log; measure both application throughput and latency.
 
-## 6. Stop-the-world không có nghĩa toàn bộ GC luôn chạy STW
+## 6. Stop-the-World Does Not Mean All GC Always Runs STW
 
-STW mô tả việc tạm dừng các Java application thread trong một phase. Nhiều collector hiện đại chia công việc thành phase STW và phase concurrent:
+STW describes pausing Java application threads during a phase. Many modern collectors split work into STW phases and concurrent phases:
 
-| Collector | Đặc điểm tổng quát |
+| Collector | General Characteristics |
 | --- | --- |
-| Serial GC | Phần lớn công việc collection diễn ra khi application thread dừng; phù hợp workload nhỏ hoặc môi trường đơn giản. |
-| Parallel GC | Thu gom STW nhưng dùng nhiều GC worker để tăng throughput. |
-| G1 GC | Có các pause STW như young/mixed evacuation; concurrent marking thực hiện một phần công việc khi ứng dụng tiếp tục chạy. |
-| ZGC | Thiết kế low-latency, phần lớn công việc nặng được thực hiện concurrent; vẫn có các phase ngắn cần đồng bộ/dừng thread. |
-| Shenandoah | Tập trung vào concurrent evacuation và concurrent work; vẫn có một số pause ngắn để đồng bộ trạng thái. |
+| Serial GC | Most collection work happens while application threads are paused; suitable for small workloads or simple environments. |
+| Parallel GC | STW collection using multiple GC workers to increase throughput. |
+| G1 GC | Has STW pauses such as young/mixed evacuation; concurrent marking performs part of the work while the application keeps running. |
+| ZGC | Low-latency design, with most heavy work performed concurrently; still has short phases requiring synchronization/pausing threads. |
+| Shenandoah | Focuses on concurrent evacuation and concurrent work; still has some short pauses for state synchronization. |
 
-G1 là collector mặc định trong nhiều bản HotSpot server hiện đại, nhưng mặc định có thể phụ thuộc vendor và cấu hình. ZGC và Shenandoah cũng đã trở thành lựa chọn production trong các JDK hiện đại. Chọn collector theo latency SLO, throughput, footprint và phiên bản JDK được hỗ trợ, không theo một nhãn "không pause".
+G1 is the default collector in many modern HotSpot server builds, though defaults can depend on vendor and configuration. ZGC and Shenandoah have also become production options in modern JDKs. Choose a collector based on latency SLO, throughput, footprint, and supported JDK version, not by a "pauseless" label.
 
-Không collector nào có thể bảo đảm application thread không bao giờ bị dừng. Concurrent có nghĩa một phần công việc diễn ra song song với ứng dụng, không có nghĩa mọi phase đều không có safepoint.
+No collector can guarantee that application threads are never paused. Concurrent means part of the work runs alongside the application, not that every phase is free of safepoints.
 
-## 7. Những công việc GC có thể tạo pause STW
+## 7. GC Work That Can Cause STW Pauses
 
-Các phase cụ thể phụ thuộc collector, nhưng một số nhóm công việc phổ biến gồm:
+Specific phases depend on the collector, but common groups of work include:
 
-### Quét và xử lý GC roots
+### Scanning and Processing GC Roots
 
-JVM xác định các reference gốc từ thread stack, static field, JNI handle và cấu trúc runtime. Việc quét root là điểm bắt đầu cho truy vết object graph. Với heap lớn nhưng root set nhỏ, chi phí root scan có thể khác đáng kể so với chi phí xử lý toàn bộ object.
+The JVM identifies initial references from thread stacks, static fields, JNI handles, and runtime structures. Root scanning is the starting point for tracing the object graph. With a large heap but a small root set, root-scan cost can differ significantly from the cost of processing all objects.
 
-### Initial mark hoặc root marking
+### Initial Mark or Root Marking
 
-Một số collector cần một phase đánh dấu ban đầu khi ứng dụng dừng để ghi nhận tập object bắt đầu hoặc đồng bộ trạng thái trước concurrent marking. G1 có thể kết hợp initial mark với một young collection pause.
+Some collectors need an initial marking phase while the application is paused to record the starting set of objects or synchronize state before concurrent marking. G1 can piggyback initial mark onto a young collection pause.
 
-### Remark hoặc kết thúc concurrent marking
+### Remark or Completing Concurrent Marking
 
-Trong khi concurrent marking chạy, ứng dụng vẫn có thể thay đổi reference. Collector cần xử lý các thay đổi được ghi nhận và hoàn tất marking trong một phase đồng bộ; phase này có thể tạo pause. Tên phase và chi tiết thuật toán tùy collector.
+While concurrent marking runs, the application can still mutate references. The collector needs to process recorded mutations and complete marking in a synchronized phase; this phase can cause a pause. Phase names and algorithm details depend on the collector.
 
-### Evacuation và cập nhật reference
+### Evacuation and Reference Updating
 
-Collector di chuyển object sống từ vùng nguồn sang vùng đích để thu hồi region/space. Với G1, young và mixed collection có các pause evacuation STW. Công việc có thể gồm copy object, xử lý remembered set và cập nhật reference theo thuật toán của collector.
+The collector moves live objects from source regions to destination regions to reclaim regions/space. With G1, young and mixed collections have STW evacuation pauses. Work can include copying objects, processing remembered sets, and updating references according to the collector's algorithm.
 
-### Reference processing và class unloading
+### Reference Processing and Class Unloading
 
-Xử lý soft/weak/phantom reference, dọn metadata hoặc unload class có thể tham gia vào các phase đồng bộ. Mức độ và thời điểm xử lý khác nhau giữa collector và cấu hình. Nếu có nhiều reference cần xử lý hoặc nhiều class loader đủ điều kiện unload, pause có thể tăng.
+Processing soft/weak/phantom references, cleaning up metadata, or unloading classes can participate in synchronized phases. The extent and timing of processing vary across collectors and configurations. If there are many references to process or many class loaders eligible for unloading, pauses can increase.
 
 ### Full GC
 
-Full GC trong HotSpot thường là sự kiện STW có chi phí cao, có thể bao gồm marking, compaction và xử lý metadata. Nếu Full GC xuất hiện thường xuyên, cần điều tra nguyên nhân như allocation pressure, heap sizing, promotion failure, explicit GC hoặc giới hạn bộ nhớ.
+A Full GC in HotSpot is typically an expensive STW event that may include marking, compaction, and metadata processing. If Full GCs occur frequently, investigate causes such as allocation pressure, heap sizing, promotion failure, explicit GC, or memory limits.
 
-## 8. Các safepoint pause không phải GC pause
+## 8. Safepoint Pauses That Are Not GC Pauses
 
-Một điểm dễ nhầm: JVM có thể dừng thread tại safepoint cho một thao tác VM không phải garbage collection. Ví dụ, một số thao tác quản trị hoặc runtime cần trạng thái thread nhất quán để thực hiện công việc nội bộ.
+An easily overlooked point: the JVM can pause threads at a safepoint for a VM operation that is not garbage collection. For example, some administrative or runtime operations require consistent thread state to perform internal work.
 
-Do đó, tổng thời gian ứng dụng bị dừng có thể gồm:
+Therefore, total application pause time can consist of:
 
-- Thời gian đồng bộ để thread đạt safepoint.
-- Thời gian thực hiện GC pause.
-- Thời gian thực hiện một VM operation khác tại safepoint.
+- Synchronization time for threads to reach the safepoint.
+- Time spent executing a GC pause.
+- Time spent executing another VM operation at the safepoint.
 
-Nếu log cho thấy safepoint pause nhưng không có GC event tương ứng, đừng mặc định đó là GC chậm. Hãy đọc tag safepoint, operation name và JFR event để phân biệt nguồn pause.
+If logs show a safepoint pause without a corresponding GC event, do not assume GC is slow. Read the safepoint tag, operation name, and JFR events to distinguish pause sources.
 
-## 9. Đọc GC log và safepoint log bằng Unified Logging
+## 9. Reading GC Logs and Safepoint Logs with Unified Logging
 
-JDK hiện đại dùng Unified Logging. Có thể bật log GC và safepoint khi khởi chạy JVM:
+Modern JDKs use Unified Logging. You can enable GC and safepoint logs when launching the JVM:
 
 ```text
 -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags
 ```
 
-Khi cần chi tiết phase hơn trong môi trường điều tra:
+When more phase detail is needed in an investigation environment:
 
 ```text
 -Xlog:gc+phases=debug,gc+heap=info,safepoint=info:file=gc.log:time,uptime,level,tags
 ```
 
-Ví dụ chạy ứng dụng:
+Example running an application:
 
 ```powershell
 java -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Các tag và mức log chi tiết có thể khác giữa JDK build. Mức debug tạo nhiều dữ liệu hơn, vì vậy chỉ bật khi cần và đánh giá overhead/dung lượng log.
+Tags and log verbosity can vary across JDK builds. Debug level produces more data, so enable it only when needed and evaluate log overhead/volume.
 
-Khi đọc log, phân biệt:
+When reading logs, distinguish:
 
-- **GC pause duration:** thời gian phase collection dừng ứng dụng.
-- **Safepoint time to reach:** thời gian JVM chờ các thread đạt trạng thái an toàn.
-- **Safepoint cleanup/VM operation:** công việc đồng bộ hoặc cleanup liên quan đến safepoint.
-- **Concurrent phase duration:** thời gian collector làm việc trong khi application thread tiếp tục chạy; đây không phải pause duration.
+- **GC pause duration:** the time a collection phase pauses the application.
+- **Safepoint time to reach:** the time the JVM waits for threads to reach a safe state.
+- **Safepoint cleanup/VM operation:** synchronization or cleanup work associated with the safepoint.
+- **Concurrent phase duration:** the time the collector works while application threads continue running; this is not pause duration.
 
-Đừng cộng tất cả thời gian concurrent vào tổng STW. Ngược lại, đừng chỉ xem dòng GC pause rồi bỏ qua thời gian chờ thread đạt safepoint.
+Do not add all concurrent durations into total STW time. Conversely, do not look only at the GC pause line and ignore the time spent waiting for threads to reach a safepoint.
 
-## 10. Dùng JFR để liên hệ pause với hoạt động thread
+## 10. Using JFR to Correlate Pauses with Thread Activity
 
-Java Flight Recorder (JFR) có thể ghi lại GC event, phase pause và safepoint event. Có thể bắt đầu một recording có thời lượng giới hạn bằng jcmd:
+Java Flight Recorder (JFR) can record GC events, pause phases, and safepoint events. You can start a time-bounded recording using `jcmd`:
 
 ```powershell
 jcmd <pid> JFR.start name=gc-latency settings=profile duration=60s filename=gc-latency.jfr
 ```
 
-Sau khi recording hoàn tất, mở file bằng JDK Mission Control (JMC) hoặc công cụ đọc JFR tương thích. Tìm các event liên quan đến:
+Once the recording finishes, open the file with JDK Mission Control (JMC) or a compatible JFR reader. Look for events related to:
 
-- jdk.GarbageCollection và các GC phase event.
-- jdk.GCPhasePause cùng các phase con nếu có trong bản JDK.
-- jdk.SafepointBegin và event đồng bộ safepoint nếu được ghi.
-- Thread CPU load, thread park/block, allocation và GC activity trong cùng khoảng thời gian.
+- `jdk.GarbageCollection` and GC phase events.
+- `jdk.GCPhasePause` along with sub-phases if present in that JDK version.
+- `jdk.SafepointBegin` and safepoint synchronization events if recorded.
+- Thread CPU load, thread park/block, allocation, and GC activity in the same time window.
 
-Tên event và trường dữ liệu cụ thể có thể thay đổi theo JDK. Kiểm tra event metadata của recording thay vì giả định mọi phiên bản đều có đúng một tập event giống nhau.
+Specific event names and data fields can change across JDK versions. Inspect the recording's event metadata rather than assuming every version has the exact same set of events.
 
-JFR giúp đặt GC pause vào bối cảnh workload: thread nào đang hoạt động, allocation tăng lúc nào, và có safepoint operation nào trùng với latency spike. Nó không thay thế GC log hoặc heap analysis; hãy kết hợp nhiều nguồn dữ liệu.
+JFR helps place GC pauses in workload context: which threads were active, when allocations spiked, and whether any safepoint operation coincided with a latency spike. It does not replace GC logs or heap analysis; combine multiple data sources.
 
-## 11. Ví dụ diễn giải một latency spike
+## 11. Example of Interpreting a Latency Spike
 
-Giả sử một request có latency cao đúng lúc GC xảy ra. Cần xem ít nhất ba khoảng:
+Suppose a request experiences high latency right when GC occurs. Inspect at least three intervals:
 
-| Khoảng thời gian | Câu hỏi |
+| Time Interval | Question |
 | --- | --- |
-| Trước pause | Allocation rate có tăng? Có nhiều thread hoặc call stack sâu? |
-| Chờ safepoint | Thread nào mất nhiều thời gian để đạt trạng thái an toàn? |
-| Trong pause | GC đang scan roots, evacuate object, process references hay thực hiện Full GC? |
+| Before pause | Did allocation rate increase? Are there many threads or deep call stacks? |
+| Waiting for safepoint | Which threads took a long time to reach a safe state? |
+| During pause | Is GC scanning roots, evacuating objects, processing references, or running a Full GC? |
 
-Ví dụ, nếu thời gian chờ safepoint dài nhưng phần GC pause ngắn, tối ưu heap size có thể không giải quyết đúng nguyên nhân. Cần điều tra thread state, long-running Java/native transitions hoặc điểm polling của workload.
+For example, if safepoint wait time is long while the GC pause portion is short, tuning heap size may not solve the root cause. Investigate thread states, long-running Java/native transitions, or polling points in the workload.
 
-Ngược lại, nếu thời gian safepoint ngắn nhưng evacuation pause dài, hãy xem số object sống cần di chuyển, remembered set, allocation/promotion pressure và cấu hình collector.
+Conversely, if safepoint time is short while evacuation pauses are long, inspect the number of live objects to move, remembered sets, allocation/promotion pressure, and collector configuration.
 
-Đây là cách phân loại để đặt giả thuyết, không phải quy tắc kết luận từ một log line. Cần lặp lại quan sát qua nhiều sự kiện và đối chiếu với request trace.
+This is a triage approach to form hypotheses, not a rule for concluding from a single log line. Repeat observations across multiple events and correlate with request traces.
 
-## 12. Thread dump giúp gì và không giúp gì?
+## 12. What Thread Dumps Help With—and What They Do Not
 
-Có thể lấy thread dump bằng:
+You can capture a thread dump with:
 
 ```powershell
 jcmd <pid> Thread.print
 ```
 
-Thread dump hữu ích để xem:
+Thread dumps are useful for inspecting:
 
-- Số lượng thread và trạng thái RUNNABLE, WAITING, BLOCKED.
-- Stack trace của thread tại thời điểm chụp.
-- Lock contention hoặc thread đang thực hiện công việc kéo dài.
-- Thread pool có quá nhiều worker hoặc task bị kẹt.
+- Thread counts and `RUNNABLE`, `WAITING`, `BLOCKED` states.
+- Stack traces of threads at the moment of capture.
+- Lock contention or threads performing long-running work.
+- Thread pools with too many workers or stuck tasks.
 
-Thread dump không phải bản liệt kê đầy đủ GC root và không chứng minh một local variable đang được GC xem là live root. Liveness chính xác phụ thuộc stack map và trạng thái runtime; muốn điều tra object retention cần thêm heap dump, class histogram, JFR hoặc công cụ phân tích heap phù hợp.
+A thread dump is not a complete list of GC roots and does not prove that a local variable is currently treated by GC as a live root. Exact liveness depends on stack maps and runtime state; investigating object retention requires heap dumps, class histograms, JFR, or appropriate heap analysis tools.
 
-## 13. Giảm chi phí pause bằng cách xử lý đúng nguyên nhân
+## 13. Reducing Pause Costs by Addressing the Root Cause
 
-Không có một flag duy nhất phù hợp với mọi GC latency issue. Hãy đi từ bằng chứng:
+There is no single flag that fits every GC latency issue. Follow the evidence:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Safepoint synchronization lâu | Số thread, stack depth, thread đang ở native state hoặc hoạt động dài trước safepoint. |
-| Root scan chiếm nhiều thời gian | Thread count, live references, JNI handles và root category của collector. |
-| Young evacuation pause dài | Allocation rate, object survival, promotion pressure, heap sizing và GC worker utilization. |
-| Remark pause dài | Concurrent marking work, reference mutation, reference processing và class unloading. |
-| Full GC lặp lại | Heap pressure, promotion failure, explicit GC, humongous allocation hoặc giới hạn heap. |
-| GC pause ngắn nhưng request vẫn chậm | Safepoint ngoài GC, lock contention, CPU scheduling, queueing hoặc I/O. |
+| Long safepoint synchronization | Thread count, stack depth, threads in native state, or long-running activity before safepoint. |
+| Root scan takes significant time | Thread count, live references, JNI handles, and collector root categories. |
+| Long young evacuation pauses | Allocation rate, object survival, promotion pressure, heap sizing, and GC worker utilization. |
+| Long remark pauses | Concurrent marking work, reference mutation, reference processing, and class unloading. |
+| Repeated Full GCs | Heap pressure, promotion failure, explicit GC, humongous allocations, or heap limits. |
+| Short GC pauses but requests still slow | Non-GC safepoints, lock contention, CPU scheduling, queueing, or I/O. |
 
-Các hướng cải thiện có thể gồm:
+Improvement directions may include:
 
-- Giới hạn thread pool và tránh tạo thread không cần thiết.
-- Tránh giữ object lớn trong local variable lâu hơn thời gian cần thiết; để ý các task dài giữ nhiều object qua stack.
-- Xử lý đúng vòng đời ThreadLocal, static cache, listener và class loader để tránh retention.
-- Điều chỉnh allocation và object lifetime trước khi tăng heap hoặc đổi collector.
-- Chọn collector theo SLO và workload, rồi benchmark trên JDK mục tiêu.
-- Giữ GC/safepoint log và JFR trong thời gian tái hiện để so sánh trước/sau.
+- Bounding thread pools and avoiding unnecessary thread creation.
+- Avoiding holding large objects in local variables longer than needed; watch long-running tasks retaining many objects via stacks.
+- Properly managing the lifecycle of `ThreadLocal`, static caches, listeners, and class loaders to avoid retention.
+- Tuning allocation and object lifetimes before increasing heap size or switching collectors.
+- Choosing a collector based on SLO and workload, then benchmarking on the target JDK.
+- Keeping GC/safepoint logs and JFR during reproduction to compare before/after.
 
-Không cố xóa reference bằng cách gán null một cách máy móc. JIT có thể đã xác định lifetime của biến; việc gán null không bảo đảm giảm pause và có thể làm code khó đọc hơn. Tập trung vào object retention thật sự và profile xác nhận.
+Do not mechanically clear references by assigning `null`. The JIT may already determine variable lifetimes; setting `null` is not guaranteed to reduce pauses and can make code harder to read. Focus on real object retention and verify with profiling.
 
-## 14. Những điểm cần nhớ
+## 14. Key Takeaways
 
-- GC root là điểm bắt đầu của quá trình truy vết object graph; object không reachable từ root có thể được thu hồi.
-- Thread stack, register, static field, JNI handle và JVM internal structures có thể chứa root.
-- GC dùng stack map/liveness để nhận diện reference sống; không xem mọi slot stack là root.
-- Safepoint synchronization time khác với thời gian GC pause.
-- STW là pause của application thread trong một phase; không có nghĩa toàn bộ công việc của mọi collector đều STW.
-- Root scan, initial/remark, evacuation, reference processing, class unloading và Full GC có thể đóng góp pause tùy collector.
-- Có safepoint operation không phải GC; cần phân biệt bằng GC log và safepoint log.
-- Dùng Unified Logging với tùy chọn -Xlog:gc*,safepoint=info và JFR để liên hệ pause với workload.
-- Thread dump cho biết stack/trạng thái thread, không phải danh sách đầy đủ GC root.
-- Tối ưu dựa trên phase và nguyên nhân được đo, không dựa trên một con số pause riêng lẻ.
+- A GC root is the starting point for tracing the object graph; objects not reachable from roots can be reclaimed.
+- Thread stacks, registers, static fields, JNI handles, and JVM internal structures can contain roots.
+- GC uses stack maps/liveness to identify live references; it does not treat every stack slot as a root.
+- Safepoint synchronization time is distinct from GC pause duration.
+- STW is a pause of application threads during a phase; it does not mean all work of every collector is STW.
+- Root scanning, initial/remark, evacuation, reference processing, class unloading, and Full GC can contribute to pauses depending on the collector.
+- There are non-GC safepoint operations; distinguish them using GC logs and safepoint logs.
+- Use Unified Logging with `-Xlog:gc*,safepoint=info` and JFR to correlate pauses with workload behavior.
+- Thread dumps show stacks/thread states, not a complete list of GC roots.
+- Optimize based on measured phases and root causes, not a single isolated pause number.
 
-Khi phân tích GC latency, hãy tách câu hỏi "object nào đang được giữ sống?" khỏi câu hỏi "JVM phải dừng thread để làm công việc gì?". GC roots và stack map giải thích khả năng reachability; safepoint/GC logs giải thích pause đến từ việc chờ thread, quét root hay phase collection nào. Hai góc nhìn này kết hợp mới giúp tìm đúng nguyên nhân.
+When analyzing GC latency, separate the question "which objects are being kept alive?" from "what work did the JVM have to stop threads to perform?". GC roots and stack maps explain reachability; safepoint/GC logs explain whether pauses come from waiting for threads, root scanning, or a particular collection phase. Combining both perspectives leads to the actual root cause.
 
-## Tài liệu tham khảo
+## References
 
 - [Garbage Collection Tuning Guide – Java SE 16](https://docs.oracle.com/en/java/javase/16/gctuning/)
 - [HotSpot Virtual Machine Garbage Collection Tuning Guide – Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/)

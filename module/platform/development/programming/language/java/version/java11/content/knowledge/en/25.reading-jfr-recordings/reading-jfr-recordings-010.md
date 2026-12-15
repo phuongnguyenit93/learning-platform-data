@@ -1,73 +1,73 @@
-# Đọc bản ghi JFR: So sánh trước, sau thay đổi bằng cùng kịch bản tải (Java 11+)
+# Reading JFR Recordings: Comparing Before and After Changes Under the Same Load Scenario (Java 11+)
 
-## 1. Vì sao phải kiểm soát kịch bản tải khi so sánh JFR?
+## 1. Why Must the Load Scenario Be Controlled When Comparing JFR?
 
-**JDK Flight Recorder (JFR)** ghi các sự kiện về JVM và ứng dụng như CPU sampling, garbage collection (GC), allocation, I/O, thread blocking và application-defined events. Sau khi tối ưu Java code, người phát triển có thể muốn so sánh hai file:
+**JDK Flight Recorder (JFR)** records JVM and application events such as CPU sampling, garbage collection (GC), allocations, I/O, thread blocking, and application-defined events. After optimizing Java code, a developer may want to compare two files:
 
 ~~~text
-before.jfr  <-- ứng dụng trước khi thay đổi
-after.jfr   <-- ứng dụng sau khi thay đổi
+before.jfr  <-- application before the change
+after.jfr   <-- application after the change
 ~~~
 
-Tuy nhiên, hai file có sự kiện khác nhau **không tự chứng minh** hiệu năng đã thay đổi vì code. Có thể số lượng request khác nhau, dữ liệu khác, cache nóng/lạnh, JIT warm-up không giống nhau, JVM flags thay đổi hoặc một lần chạy chịu tải từ process khác. **Điều kiện quan trọng nhất: hai phiên cần cùng kịch bản tải, cùng cách đo và cùng tiêu chí đúng/sai.**
+However, two files having different events **do not automatically prove** performance changed because of the code. Request counts might differ, data might differ, caches might be warm vs. cold, JIT warm-up might differ, JVM flags might have changed, or one run suffered contention from another process. **The most important requirement: both runs need the same load scenario, the same measurement method, and the same correctness criteria.**
 
-Quy trình phù hợp:
+Appropriate workflow:
 
-1. Đặt **giả thuyết cụ thể**, chẳng hạn “tái sử dụng regex `Pattern` giúp giảm thời gian xử lý mỗi batch”.
-2. Thiết kế **input và công việc giống nhau** cho baseline (*before*) và candidate (*after*).
-3. Giữ **JDK, JVM flags, CPU/memory limits, GC, JFR event settings** càng giống nhau càng tốt.
-4. Cùng nguyên tắc **warm-up** trước khi bắt đầu so sánh steady-state.
-5. Ghi đúng loại sự kiện trong cả hai file với **cùng threshold/stacktrace/sampling policy**.
-6. Đọc file `.jfr`, kiểm đủ số mẫu và **đầu ra nghiệp vụ bằng nhau**.
-7. Tính median, p95, rate/byte-per-operation khi phù hợp, rồi **lặp lại thí nghiệm** để đánh giá nhiễu.
-8. Đọc các JVM events liên quan để đề xuất nguyên nhân, không suy diễn từ một số đo duy nhất.
+1. Formulate a **specific hypothesis**, such as "reusing regex `Pattern` reduces per-batch processing time".
+2. Design **identical input and work** for the baseline (*before*) and candidate (*after*).
+3. Keep **JDK, JVM flags, CPU/memory limits, GC, and JFR event settings** as identical as possible.
+4. Apply the same **warm-up** rule before starting steady-state comparison.
+5. Record the exact same event types in both files with the **same threshold/stacktrace/sampling policy**.
+6. Read the `.jfr` files, verify sample counts and **identical business outputs**.
+7. Compute median, p95, and rate/bytes-per-operation where appropriate, then **repeat the experiment** to evaluate noise.
+8. Inspect relevant JVM events to propose causes, without extrapolating from a single metric.
 
-JFR **không phải công cụ tạo tải**. Nó quan sát những gì JVM thực sự làm; load generator, test script hoặc chương trình benchmark phải chịu trách nhiệm tạo **cùng lượng công việc**.
+JFR **is not a load-generation tool**. It observes what the JVM actually does; a load generator, test script, or benchmark harness must be responsible for producing the **exact same amount of work**.
 
-## 2. Điều gì là “cùng kịch bản tải”?
+## 2. What Constitutes "the Same Load Scenario"?
 
-Một phép so sánh công bằng không nhất thiết mọi thứ đều hoàn hảo tuyệt đối, nhưng các biến quan trọng phải được **cố định hoặc ghi nhận**.
+A fair comparison does not require absolute perfection in everything, yet key variables must be **held constant or recorded**.
 
-| Nhóm | Điều cần giữ nhất quán | Tại sao quan trọng |
+| Group | What to Keep Consistent | Why It Matters |
 | --- | --- | --- |
-| Input | Cùng dataset, seed, payload sizes, thứ tự, tỉ lệ valid/invalid | Input khác khiến thời gian xử lý khác |
-| Work volume | Cùng số items, requests, batches hoặc thời gian và RPS mục tiêu | Không so tổng events khi khối lượng khác |
-| Load shape | Cùng concurrency, request mix, ramp-up, think time, steady-state window | QPS/queueing phụ thuộc tải đồng thời |
-| Runtime | Cùng JDK build, GC, `-Xms`/`-Xmx`, CPU/OS/architecture | JVM và hệ thống có ảnh hưởng lớn |
-| Environment | CPU quota, memory/cgroup, cache, DB dataset, service dependencies | Tránh bottleneck ngoài code đổi theo |
-| JFR | Cùng `default`/`profile`, event types, threshold, stack traces, sampling | Không biến chênh lệch cấu hình thành chênh lệch hiệu năng |
-| Warm-up | Cùng nguyên tắc làm nóng JIT/class loading/cache | Tránh so cold với hot |
-| Correctness | Cùng số kết quả và lỗi; cùng side effects | Nhanh hơn nhưng tính sai là không đạt |
+| Input | Same dataset, seed, payload sizes, ordering, valid/invalid ratio | Different inputs alter processing time |
+| Work volume | Same number of items, requests, batches, or duration and target RPS | Do not compare total events when volume differs |
+| Load shape | Same concurrency, request mix, ramp-up, think time, steady-state window | QPS/queueing depend on concurrent load |
+| Runtime | Same JDK build, GC, `-Xms`/`-Xmx`, CPU/OS/architecture | JVM and system have major impact |
+| Environment | CPU quota, memory/cgroup, caches, DB dataset, service dependencies | Avoid external bottlenecks shifting simultaneously |
+| JFR | Same `default`/`profile`, event types, thresholds, stack traces, sampling | Do not mistake config differences for performance differences |
+| Warm-up | Same JIT/class-loading/cache warm-up protocol | Avoid comparing cold against hot |
+| Correctness | Same result and error counts; same side effects | Faster yet wrong output is a failure |
 
-**Chỉ thay biến mà muốn đánh giá.** Khi thay đổi đồng thời JVM, database schema, library và implementation, có thể so hai hệ thống tổng thể nhưng không khẳng định tăng tốc chỉ do một dòng code.
+**Change only the variable you intend to evaluate.** Changing the JVM, database schema, library, and implementation simultaneously lets you compare two overall systems, not claim a speedup came from a single line of code.
 
-### Đo steady-state hay startup?
+### Measuring Steady-State or Startup?
 
-- Muốn so **startup**: bao gồm class loading/JIT startup trong phép đo, dùng cấu hình JFR bắt từ lúc JVM launch và cùng phương pháp khởi động.
-- Muốn so **steady-state**: warm-up trước, rồi ghi/đọc một cửa sổ tải tương đương. Không tính startup theo cách không đồng nhất vào median.
-- Muốn so **production latency**: đo tại boundary của request/transaction; một duration event ôm một method chỉ đo **method đó**, không đo network, queueing hoặc downstream latency nếu chúng nằm ngoài event.
+- To compare **startup**: include class loading/JIT startup in the measurement, configure JFR from JVM launch, and use the same startup method.
+- To compare **steady-state**: warm up first, then record/read an equivalent load window. Do not inconsistently fold startup into the median.
+- To compare **production latency**: measure at the request/transaction boundary; a duration event wrapping one method measures **only that method**, excluding network, queueing, or downstream latency outside the event.
 
-Đừng cố gộp ba mục tiêu vào một con số `speedup`.
+Do not try to collapse all three goals into a single `speedup` number.
 
-## 3. Chọn chỉ số đúng trước khi thu dữ liệu
+## 3. Choosing the Right Metrics Before Collecting Data
 
-| Mục tiêu | Chỉ số phù hợp | Đơn vị, mẫu số |
+| Goal | Suitable Metric | Unit, Denominator |
 | --- | --- | --- |
-| Thời gian thực hiện công đoạn | Application event `getDuration()`, median và p95 | ms/batch hoặc ms/request |
-| Tốc độ xử lý toàn hệ thống | Throughput từ load generator | successful requests/s |
-| Tránh chậm ở đuôi phân phối | p95/p99 latency, timeout/error rates | ms/request, % |
-| GC có đỡ ảnh hưởng? | GC events, pause-related events, allocation evidence | thời gian/nghìn ops, bytes/op |
-| CPU có giảm? | `jdk.CPULoad`/`jdk.ThreadCPULoad`, execution samples | load %, samples theo stack, CPU ms/op nếu có counter |
-| Thread có bớt chờ? | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark` | thời gian/block hoặc per-op |
-| I/O có cải thiện? | `jdk.SocketRead`, `jdk.FileRead` và ứng dụng metrics | ms/op, bytes/s, errors |
+| Step execution time | Application event `getDuration()`, median and p95 | ms/batch or ms/request |
+| System-wide processing rate | Throughput from load generator | successful requests/s |
+| Avoiding tail slowdowns | p95/p99 latency, timeout/error rates | ms/request, % |
+| Did GC impact decrease? | GC events, pause-related events, allocation evidence | time/thousand ops, bytes/op |
+| Did CPU decrease? | `jdk.CPULoad`/`jdk.ThreadCPULoad`, execution samples | load %, samples by stack, CPU ms/op if counters exist |
+| Did threads wait less? | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, `jdk.ThreadPark` | time/block or per-op |
+| Did I/O improve? | `jdk.SocketRead`, `jdk.FileRead`, and app metrics | ms/op, bytes/s, errors |
 
-**Không dùng tổng số event trong file làm KPI chung** khi hai recording có thời lượng khác nhau. Ví dụ số GC events của 120 giây không thể so trực tiếp với 30 giây; cần normalize theo **thời gian hoặc số request thành công**, đúng bản chất event.
+**Do not use total event count in a file as a general KPI** when two recordings have different durations. For example, GC event counts over 120 seconds cannot be compared directly with 30 seconds; normalize by **time or successful request count**, matching the event's nature.
 
-**CPU samples không phải số lần method chạy.** `jdk.ExecutionSample` là sampling của các thread đang thực thi, không phải log đầy đủ mọi method call. `jdk.ObjectAllocationSample` cũng là sampling, không phải một bản ghi cho mọi đối tượng được cấp phát. Các event bị ảnh hưởng bởi sampling period, threshold và tải thực tế.
+**CPU samples are not method invocation counts.** `jdk.ExecutionSample` samples executing threads, not a complete log of every method call. `jdk.ObjectAllocationSample` is also sampling, not a record of every allocated object. Events are affected by sampling periods, thresholds, and actual load.
 
-## 4. File `.jfr` chứa gì và đọc bằng công cụ nào?
+## 4. What Does a `.jfr` File Contain and Which Tools Read It?
 
-JFR là định dạng **nhị phân**. File có event types với metadata, timestamp, duration (đối với duration event) và các fields. Để khảo sát ban đầu:
+JFR is a **binary** format. A file contains event types with metadata, timestamps, durations (for duration events), and fields. For initial inspection:
 
 ~~~bash
 jfr summary before.jfr
@@ -77,9 +77,9 @@ jfr print --events lesson.Batch before.jfr
 jfr print --events lesson.Batch after.jfr
 ~~~
 
-`jfr summary` cho thấy các loại event có mặt và số lượng. `jfr print --events ...` in chi tiết loại event mà bạn chọn.
+`jfr summary` displays present event types and counts. `jfr print --events ...` prints details of your chosen event type.
 
-Một event tùy chỉnh có dạng như sau (đã rút gọn):
+A custom event looks like this (abbreviated):
 
 ~~~text
 lesson.Batch {
@@ -94,25 +94,25 @@ lesson.Batch {
 }
 ~~~
 
-Dấu `...` là các thông tin phụ thuộc lần chạy. **Không lấy timestamp giữa hai JVM rồi trừ nhau để suy ra thời lượng xử lý.** Với duration event bọc đúng code path, dùng **`RecordedEvent.getDuration()`**.
+Ellipses `...` denote run-dependent details. **Do not take timestamps from two JVMs and subtract them to infer processing duration.** For a duration event properly wrapping a code path, use **`RecordedEvent.getDuration()`**.
 
-### JFR event type cần giống nhau
+### JFR Event Types Must Match
 
-Nếu before có `lesson.Batch` nhưng after không có, đầu tiên phải hỏi:
+If `before` has `lesson.Batch` yet `after` does not, first ask:
 
-- After có **bật event type đó** không?
-- JFR đã `start()` trước khi business code chạy chưa?
-- Cùng `threshold` không? Một event 2 ms có thể bị lọc nếu threshold là 20 ms.
-- Code có gọi `Event.commit()` không?
-- Có đọc **đúng file, đúng run, đúng thời điểm** không?
-- JFR recording retention có xóa bớt dữ liệu không?
-- Dữ liệu đầu ra có thay đổi, khiến code path không chạy nữa không?
+- Did `after` **enable that event type**?
+- Had JFR called `start()` before business code ran?
+- Was the `threshold` identical? A 2 ms event may be filtered if threshold is 20 ms.
+- Did the code call `Event.commit()`?
+- Are you reading **the right file, right run, right timestamp**?
+- Did JFR recording retention evict older data?
+- Did output data change so the code path no longer ran?
 
-**Không biến “không thấy event” thành “không còn bottleneck”** trước khi xác nhận cấu hình ghi nhận.
+**Do not turn "event not seen" into "bottleneck is gone"** before verifying recording configuration.
 
-## 5. Java 11: đọc sự kiện qua `jdk.jfr.consumer.RecordingFile`
+## 5. Java 11: Reading Events via `jdk.jfr.consumer.RecordingFile`
 
-Nếu chỉ muốn đọc thủ công, CLI đủ dùng. Muốn kiểm tương đương và tính statistics tự động, dùng **`RecordingFile`** và **`RecordedEvent`** từ module `jdk.jfr`:
+For manual checks, the CLI suffices. To verify equivalence and compute statistics automatically, use **`RecordingFile`** and **`RecordedEvent`** from module `jdk.jfr`:
 
 ~~~java
 try (RecordingFile file = new RecordingFile(Path.of("before.jfr"))) {
@@ -123,82 +123,82 @@ try (RecordingFile file = new RecordingFile(Path.of("before.jfr"))) {
             int batch = event.getInt("batch");
             int items = event.getInt("items");
             long nanos = event.getDuration().toNanos();
-            // Kiểm metadata rồi thêm nanos vào phân phối thời gian.
+            // Verify metadata then add nanos to the timing distribution.
         }
     }
 }
 ~~~
 
-Đây là **đoạn minh họa trong method có xử lý checked exceptions**, không phải chương trình độc lập; cần imports `RecordingFile`, `RecordedEvent`, `Path`.
+This is an **illustrative snippet inside a method handling checked exceptions**, not a standalone program; it requires imports `RecordingFile`, `RecordedEvent`, `Path`.
 
-Một số API:
+Key APIs:
 
-- `recordingFile.hasMoreEvents()` và `readEvent()`: đọc tuần tự cho tới hết file.
-- `event.getEventType().getName()`: xác định loại event.
-- `event.getDuration()`: thời gian xảy ra giữa `Event.begin()` và `Event.end()` của một duration event.
-- `event.getString("variant")`, `getInt("batch")`, `getLong("checksum")`: đọc typed fields do người phát event khai báo.
-- `event.getStartTime()`/`getEndTime()`: xem timeline **trong recording**, không phải timestamp một lần chạy khác.
+- `recordingFile.hasMoreEvents()` and `readEvent()`: read sequentially until end of file.
+- `event.getEventType().getName()`: identify event type.
+- `event.getDuration()`: elapsed time between `Event.begin()` and `Event.end()` of a duration event.
+- `event.getString("variant")`, `getInt("batch")`, `getLong("checksum")`: read typed fields declared by the event emitter.
+- `event.getStartTime()`/`getEndTime()`: inspect timeline **within the recording**, not timestamps from another run.
 
-**Hợp đồng Java 11:** `RecordingFile.readAllEvents(Path)` có thể đọc toàn bộ events thành `List` nhưng Javadoc cảnh báo **không thích hợp với file lớn** vì tốn bộ nhớ. Nên dùng vòng lặp streaming ở trên cho production. Chỉ mở `.jfr` từ **nguồn tin cậy**; file sai/corrupt có thể gây `IOException`.
+**Java 11 contract:** `RecordingFile.readAllEvents(Path)` can read all events into a `List`, yet Javadoc warns it is **unsuitable for large files** due to memory overhead. Use the streaming loop above for production. Open `.jfr` files only from **trusted sources**; malformed/corrupted files can throw `IOException`.
 
-## 6. Kịch bản thực hành: regex trước và sau tối ưu
+## 6. Hands-On Scenario: Regex Before and After Optimization
 
-Để có thí nghiệm có thể chạy được, bài dùng cùng bài toán xử lý các chuỗi mã:
+To make a runnable experiment, the lesson uses a single problem processing code strings:
 
 ~~~text
-ID-00000-bad   <-- không hợp lệ
-ID-00001-OK    <-- hợp lệ
-ID-00002-OK    <-- hợp lệ
+ID-00000-bad   <-- invalid
+ID-00001-OK    <-- valid
+ID-00002-OK    <-- valid
 ...
-ID-01499-OK    <-- theo quy tắc i % 7
+ID-01499-OK    <-- following rule i % 7
 ~~~
 
-Điều kiện hợp lệ là regex `^ID-[0-9]{5}-OK$`. Trong 1.500 đầu vào, những index chia hết cho 7 tạo suffix `-bad`, còn lại tạo `-OK`. Số lượng hợp lệ là **1.285**.
+The validity condition is regex `^ID-[0-9]{5}-OK$`. Across 1,500 inputs, indices divisible by 7 get suffix `-bad`, while the rest get `-OK`. The valid count is **1,285**.
 
-**Before** gọi:
+**Before** calls:
 
 ~~~java
 boolean matched = Pattern.matches(RE, text);
 ~~~
 
-**After** giữ sẵn một `Pattern` bất biến:
+**After** retains an immutable precompiled `Pattern`:
 
 ~~~java
 private static final Pattern CACHED = Pattern.compile(RE);
-// Với mỗi input:
+// For each input:
 boolean matched = CACHED.matcher(text).matches();
 ~~~
 
-Hai snippet là **mã minh họa**, biến `RE`/`text` và class context cần được định nghĩa. `Pattern.matches(...)` compile pattern trong mỗi lời gọi, trong khi phiên bản cached dùng lại `Pattern`. Mỗi lần so vẫn tạo một `Matcher` mới; **không tái sử dụng một `Matcher` mutable cho nhiều threads**, vì Matcher không thread-safe.
+Both snippets are **illustrative code**; `RE`/`text` variables and class context must be defined. `Pattern.matches(...)` compiles the pattern on every call, whereas the cached version reuses `Pattern`. Each check still creates a new `Matcher`; **do not reuse a mutable `Matcher` across threads**, as `Matcher` is not thread-safe.
 
-Cả hai cần cho cùng **matches** và **checksum**. Demo cố định:
+Both must yield the exact same **matches** and **checksum**. Fixed demo parameters:
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Input items mỗi batch | 1.500 |
-| Số batch warm-up | 5 |
-| Số batch đo | 8 |
+| Input items per batch | 1,500 |
+| Warm-up batches | 5 |
+| Measured batches | 8 |
 | Regex | `^ID-[0-9]{5}-OK$` |
-| Valid input count | 1.285 |
-| Checksum | 29.873.800 |
-| Event type đo | `lesson.Batch` |
-| Cấu hình recording | `default` + bật custom event, threshold 0 |
-| Cách đo | `begin()` / `end()` quanh `work(...)` |
-| Hệ điều hành/JDK cho phép thử | Linux, OpenJDK 21, `javac --release 11` |
+| Valid input count | 1,285 |
+| Checksum | 29,873,800 |
+| Measured event type | `lesson.Batch` |
+| Recording config | `default` + custom event enabled, threshold 0 |
+| Measurement | `begin()` / `end()` around `work(...)` |
+| Tested OS/JDK | Linux, OpenJDK 21, `javac --release 11` |
 
-**Chỉ khác việc compile regex mỗi lần hay tái sử dụng Pattern.** Demo có warm-up 5 vòng cho mỗi process và ghi 8 batches. Tất cả input được tạo **trước khi bắt đầu thu events**, tránh cộng thời gian tạo dữ liệu vào duration của một batch.
+**The only difference is compiling the regex every time versus reusing `Pattern`.** The demo performs 5 warm-up rounds per process and records 8 batches. All inputs are generated **before starting event capture**, avoiding adding data-generation time into any batch's duration.
 
-**Lưu ý:** checksum ở đây chỉ là kiểm tra consistency giản lược, không phải bằng chứng mật mã rằng mọi kết quả hoàn toàn giống nhau. Trong dự án thật vẫn phải so response body, số lỗi, side effects và output nghiệp vụ.
+**Note:** the checksum here is only a simplified consistency check, not cryptographic proof that all results are identical. In real projects, still compare response bodies, error counts, side effects, and business outputs.
 
-## 7. Chương trình đầy đủ: tạo hai recording và so sánh bằng Java 11
+## 7. Complete Program: Creating Two Recordings and Comparing with Java 11
 
-Tạo file **`JfrCompareDemo.java`** như sau. Đây là chương trình **đã biên dịch và chạy bằng `javac --release 11` trên OpenJDK 21**.
+Create **`JfrCompareDemo.java`** as follows. This program **has been compiled and run with `javac --release 11` on OpenJDK 21**.
 
-Nó có ba chế độ:
+It has three modes:
 
-- `before before.jfr`: chạy bản trước và tạo recording file.
-- `after after.jfr`: chạy bản sau với cùng input và tạo file thứ hai.
-- `compare before.jfr after.jfr`: đọc events trong hai file và tính median, p95, speedup; **từ chối** so sánh nếu thiếu sample, batch trùng hoặc kết quả khác nhau.
+- `before before.jfr`: runs the before variant and creates the first recording file.
+- `after after.jfr`: runs the after variant on identical input and creates the second file.
+- `compare before.jfr after.jfr`: reads events in both files and computes median, p95, and speedup; **refuses** comparison if samples are missing, batches are duplicated, or results differ.
 
 ~~~java
 import jdk.jfr.*;
@@ -375,7 +375,7 @@ public class JfrCompareDemo {
 }
 ~~~
 
-### Vì sao event chỉ bọc `work`?
+### Why Does the Event Wrap Only `work`?
 
 ~~~java
 e.begin();
@@ -383,21 +383,21 @@ Result r = work(v, data);
 e.end();
 ~~~
 
-Khoảng thời gian JFR ghi là duration của **phần work**. Tạo `Batch`, gắn các fields, gọi `commit` và ghi file `.jfr` đều nằm **ngoài boundary đo**. Như vậy ta không vô tình tính cả thời gian parse JFR vào duration của từng batch.
+The span recorded by JFR is strictly the duration of **`work`**. Creating `Batch`, setting fields, calling `commit`, and writing the `.jfr` file all sit **outside the measurement boundary**. That way we do not accidentally include JFR overhead/parsing in each batch's duration.
 
-Dù vậy, event instrumentation và JVM vẫn có overhead, ảnh hưởng bởi scheduler, GC, JIT và runtime state. Với microbenchmark thật cần dùng JMH; chương trình ở đây phục vụ **học cách đọc/so sánh recording dưới tải đã cố định**.
+Even so, event instrumentation and the JVM still introduce overhead, influenced by the scheduler, GC, JIT, and runtime state. True microbenchmarking requires JMH; this program serves for **learning how to read/compare recordings under fixed load**.
 
-### Vì sao threshold zero và tắt stack trace?
+### Why Threshold Zero and No Stack Trace?
 
-`rec.enable(Batch.class).withThreshold(Duration.ZERO).withoutStackTrace()` giữ custom duration events rất ngắn và tránh ghi thêm stacktraces không cần thiết. Cấu hình này phải **giống hệt** giữa before và after để không làm lệch overhead và event counts.
+`rec.enable(Batch.class).withThreshold(Duration.ZERO).withoutStackTrace()` keeps very short custom duration events and avoids recording unneeded stack traces. This configuration must be **identical** between before and after so overhead and event counts are not skewed.
 
-### Vì sao tạo Recording sau warm-up?
+### Why Create the Recording After Warm-Up?
 
-Ta chỉ muốn đo **steady-state work**, nên khởi tạo input và warm-up trước khi `rec.start()`. Nếu mục tiêu là startup performance, thiết kế khác: ghi từ JVM launcher, ví dụ `-XX:StartFlightRecording`, và xem cả class loading/JIT startup. Không dùng cách steady-state để kết luận về tốc độ khởi động.
+We only want to measure **steady-state work**, so we initialize inputs and warm up before `rec.start()`. If the goal is startup performance, the design differs: record from the JVM launcher, e.g., `-XX:StartFlightRecording`, and inspect class loading/JIT startup as well. Do not use a steady-state setup to draw conclusions about startup speed.
 
-## 8. Lệnh chạy và kết quả đã kiểm chứng
+## 8. Run Commands and Verified Results
 
-Trong thư mục có file `JfrCompareDemo.java`:
+In the directory containing `JfrCompareDemo.java`:
 
 ~~~bash
 javac --release 11 JfrCompareDemo.java
@@ -411,16 +411,16 @@ jfr summary after.jfr
 java JfrCompareDemo compare before.jfr after.jfr
 ~~~
 
-**Hai dòng output deterministic** từ hai lần capture:
+**Two deterministic output lines** from the two captures:
 
 ~~~text
 before batches=8 items=1500 matches=1285 checksum=29873800
 after batches=8 items=1500 matches=1285 checksum=29873800
 ~~~
 
-Hai recording được tạo bằng **hai tiến trình JVM khác nhau**. `jfr summary` trên hai file đều đếm **8 events `lesson.Batch`** trong lần thử; parser cũng kiểm mỗi batch index 0–7 xuất hiện đúng một lần, `items==1500` và kết quả business giống nhau.
+The two recordings were created by **two separate JVM processes**. `jfr summary` on both files counted **8 `lesson.Batch` events** in the run; the parser also verifies each batch index 0–7 appears exactly once, `items==1500`, and business results match.
 
-**Một lần chạy thực tế của lệnh compare** trên OpenJDK 21 cho kết quả:
+**One actual `compare` run** on OpenJDK 21 produced:
 
 ~~~text
 comparability=PASS
@@ -435,48 +435,48 @@ afterP95Ms=3.069
 medianSpeedup=4.35x
 ~~~
 
-**Chỉ năm dòng đầu là ổn định theo input của chương trình.** Các dòng `Median`, `P95` và `speedup` **dao động giữa các lần chạy**. Những lần lặp lại đã quan sát được median before khác đáng kể, dù input/checksum không thay đổi. Không biến `4.35x` thành cam kết performance.
+**Only the first five lines are invariant per the program's inputs.** The `Median`, `P95`, and `speedup` lines **fluctuate across runs**. Repeated runs showed substantial variation in `before` median even though input/checksum stayed unchanged. Do not turn `4.35x` into a performance guarantee.
 
-### Đọc đúng logic kiểm tính so sánh
+### Reading the Comparability Validation Logic Correctly
 
-Hàm `read(path, variant)` thực hiện:
+`read(path, variant)` performs:
 
-1. Lọc theo `eventType.name == "lesson.Batch"`.
-2. Kiểm `variant` trùng nhãn mong đợi để không hoán nhầm file.
-3. Kiểm 8 batch indices nằm trong 0–7 và **không trùng**.
-4. Kiểm `items == 1500` cho từng batch.
-5. Kiểm `matches/checksum` giống nhau trong một run.
-6. Lấy duration bằng `RecordedEvent.getDuration().toNanos()`.
-7. Kiểm đúng 8 events; nếu thiếu hoặc sai thì **ném exception**.
-8. Trong `compare(...)`, kiểm cả hai runs có cùng matches/checksum rồi mới tính metrics.
+1. Filters by `eventType.name == "lesson.Batch"`.
+2. Checks `variant` matches the expected label so files cannot be swapped.
+3. Checks all 8 batch indices fall in 0–7 with **no duplicates**.
+4. Checks `items == 1500` for every batch.
+5. Checks `matches/checksum` are consistent within a run.
+6. Reads duration via `RecordedEvent.getDuration().toNanos()`.
+7. Verifies exactly 8 events; if missing or wrong, **throws an exception**.
+8. In `compare(...)`, verifies both runs share the same matches/checksum before computing metrics.
 
-**Đánh dấu `comparability=PASS` không chứng minh phần cứng, cache, GC hoặc phụ thuộc bên ngoài đã giống hoàn toàn.** Nó chỉ xác nhận các điều kiện **mà code thực sự kiểm được**. Các điều kiện khác phải ghi trong test manifest và kiểm ở môi trường.
+**Printing `comparability=PASS` does not prove hardware, caches, GC, or external dependencies were identical.** It verifies only the conditions **that the code actually checks**. Other conditions must be recorded in a test manifest and verified at the environment level.
 
-## 9. Cách hiểu median, p95 và tỷ lệ speedup
+## 9. Understanding Median, p95, and Speedup Ratio
 
 ### Median
 
-Với tám duration measurements đã sort tăng dần:
+Given eight duration measurements sorted ascending:
 
 ~~~text
 d0 <= d1 <= d2 <= d3 <= d4 <= d5 <= d6 <= d7
 median = (d3 + d4) / 2
 ~~~
 
-Demo tính median từ nanoseconds rồi đổi sang milliseconds. Median thể hiện giá trị trung tâm của các batches đo được; **không tự đại diện cho toàn bộ request latency** nếu event chỉ bọc một công đoạn.
+The demo computes the median in nanoseconds and converts to milliseconds. The median represents the central tendency of measured batches; it **does not automatically represent full request latency** if the event wraps only one step.
 
-### P95 nearest-rank
+### Nearest-Rank p95
 
-Một cách tính p95 đơn giản là nearest-rank:
+A simple p95 calculation is nearest-rank:
 
 ~~~text
 index = ceil(0.95 * N) - 1
 N = 8  ->  index = 7  -> p95 = max(durations)
 ~~~
 
-Vì số mẫu chỉ 8, p95 của demo thực chất là **max**. Nó hữu ích để giải thích API và tính toán nhưng **không đủ độ tin cậy cho production p95/p99**. Với throughput/latency thật, cần nhiều samples và nhiều runs, thống nhất định nghĩa percentile và tránh gộp những percentiles không có raw observations.
+With only 8 samples, the demo's p95 is effectively the **max**. It is useful for explaining the API and calculation, yet **insufficiently reliable for production p95/p99**. For real throughput/latency, use many samples and multiple runs, standardize the percentile definition, and avoid averaging pre-computed percentiles without raw observations.
 
-### Tỷ lệ chênh lệch
+### Difference Ratios
 
 ~~~text
 medianSpeedup = beforeMedianMs / afterMedianMs
@@ -485,29 +485,29 @@ medianLatencyReductionPercent
   = (beforeMedianMs - afterMedianMs) / beforeMedianMs * 100
 ~~~
 
-Ví dụ số đo 7.121 ms và 1.636 ms cho tỷ lệ khoảng **4.35×** và giảm median gần **77%** trong **lần chạy đó**. Nếu sau nhiều runs kết quả không ổn định, không đủ cơ sở kết luận thay đổi có lợi. Nên báo thêm chênh lệch tuyệt đối (ms), độ dao động, khoảng tin cậy khi có phương pháp phù hợp, và các giới hạn môi trường.
+For example, 7.121 ms and 1.636 ms yield a ratio around **4.35×** and nearly a **77%** median reduction in **that run**. If results fluctuate across multiple runs, there is insufficient basis to conclude the change is beneficial. Also report absolute difference (ms), variance, confidence intervals where appropriate methods apply, and environment bounds.
 
-### Throughput không phải nghịch đảo median
+### Throughput Is Not the Reciprocal of Median
 
-Một batch nhanh hơn 4 lần trong một luồng không đồng nghĩa một API server xử lý **4 lần request/s** với nhiều concurrent users. Queueing, DB, locks, network và GC có thể giới hạn throughput. Để kiểm throughput, đo trực tiếp số request **thành công** mỗi giây với concurrency và error rate tương đương.
+A batch running 4× faster on a single thread does not mean an API server handles **4× requests/s** under concurrent users. Queueing, DBs, locks, network, and GC can cap throughput. To verify throughput, directly measure **successful** requests per second under comparable concurrency and error rates.
 
-## 10. Đọc JVM events để tìm nguyên nhân thay đổi
+## 10. Reading JVM Events to Find Causes of Changes
 
-Custom event `lesson.Batch` trả lời “mất bao lâu?”. Để trả lời “vì sao?”, xem các event đã được bật trong JFR:
+Custom event `lesson.Batch` answers "how long did it take?". To answer "why?", inspect the events enabled in JFR:
 
-| Event/nhóm | Ý nghĩa | Cách đối chiếu |
+| Event/Group | Meaning | How to Cross-Check |
 | --- | --- | --- |
-| `jdk.CPULoad` | CPU load tại thời điểm lấy mẫu | So cùng khoảng tải; không lấy từng sample làm CPU time |
-| `jdk.ThreadCPULoad` | CPU usage của thread theo period | Xem thread quan trọng, hệ thống ngoài JVM |
-| `jdk.ExecutionSample` | Sampled stack traces trong code đang chạy | Xem hot methods/call tree, tỷ trọng samples |
-| `jdk.GarbageCollection` | Các sự kiện GC được ghi | Count/duration và bổ sung pause-related events |
-| `jdk.ObjectAllocationSample` | Allocation sampling | Xem allocation hotspots, không coi là tổng exact |
-| `jdk.JavaMonitorEnter` | Contended monitor enter khi vượt threshold | So waiting time/count theo đúng threshold |
-| `jdk.JavaMonitorWait` | Thời gian thread đợi monitor | Kiểm block/notification bottlenecks |
-| `jdk.ThreadPark` | Thread parking/blocking | Xem thread contention và wait sites |
-| `jdk.SocketRead` / `jdk.FileRead` | I/O operations vượt threshold nếu bật | So time/bytes theo cùng workload |
+| `jdk.CPULoad` | CPU load at sample instants | Compare over identical load intervals; do not treat individual samples as CPU time |
+| `jdk.ThreadCPULoad` | Per-thread CPU usage per period | Inspect key threads and activity outside the JVM |
+| `jdk.ExecutionSample` | Sampled stack traces in running code | Inspect hot methods/call trees and sample shares |
+| `jdk.GarbageCollection` | Recorded GC events | Counts/durations plus pause-related events |
+| `jdk.ObjectAllocationSample` | Allocation sampling | Find allocation hotspots; do not treat as exact totals |
+| `jdk.JavaMonitorEnter` | Contended monitor enters above threshold | Compare wait times/counts under identical threshold |
+| `jdk.JavaMonitorWait` | Thread monitor wait times | Check blocking/notification bottlenecks |
+| `jdk.ThreadPark` | Thread parking/blocking | Inspect thread contention and wait sites |
+| `jdk.SocketRead` / `jdk.FileRead` | I/O operations above threshold if enabled | Compare time/bytes under identical workload |
 
-Lệnh xem thử:
+Inspect with commands:
 
 ~~~bash
 jfr print --events jdk.GarbageCollection before.jfr
@@ -517,41 +517,41 @@ jfr print --events jdk.CPULoad before.jfr
 jfr print --events jdk.CPULoad after.jfr
 ~~~
 
-**Không hứa có events trong demo ngắn**. Nếu không có `jdk.CPULoad` vì recording chỉ ngắn vài milliseconds, cần ghi lâu hơn/đổi settings **ở cả hai phía**. Nếu không có GC event, chưa thể tuyên bố “không có cấp phát/GC pressure”.
+**Events are not guaranteed in short demos.** If `jdk.CPULoad` is absent because the recording lasted only milliseconds, record longer or adjust settings **on both sides**. Absence of GC events cannot justify claiming "zero allocation/GC pressure".
 
-**GC duration không luôn đồng nghĩa stop-the-world pause.** Một số collector có concurrent phases; để kết luận “GC pause giảm”, dùng đúng pause events và so với GC logs/metrics khi cần.
+**GC duration does not always equal stop-the-world pause.** Some collectors run concurrent phases; to conclude "GC pause decreased", use proper pause events and cross-check GC logs/metrics when necessary.
 
-**ExecutionSample là sampling**, số sample khác nhau có thể do thời lượng recording khác. Đừng so raw stack count giữa before 60 giây và after 10 giây rồi suy ra cải thiện 6 lần. Hãy kiểm recording duration, sampling interval và chuẩn hóa/diễn giải tỷ lệ hợp lý.
+**`ExecutionSample` is sampling**; sample counts can differ simply due to recording duration. Do not compare raw stack counts between a 60-second before and a 10-second after and infer a 6× improvement. Check recording duration, sampling interval, and normalize/interpret shares sensibly.
 
-**ObjectAllocationSample không đo từng object.** Đây là dữ liệu lấy mẫu hữu ích cho tìm hotspot, không phải total exact allocated bytes từ mọi site trong mọi cấu hình.
+**`ObjectAllocationSample` does not measure every object.** This is sampled data useful for finding hotspots, not exact total allocated bytes across all sites in all setups.
 
-## 11. Chuẩn hóa theo công việc hoặc thời gian
+## 11. Normalizing by Work or Time
 
-Khi so workload thực, cần thống nhất mẫu số:
+When comparing real workloads, standardize the denominator:
 
 ~~~text
 GC events per 1,000 successful requests
   = GC event count / successful request count * 1,000
 
 GC pause milliseconds per 1,000 requests
-  = tổng relevant pause durations / successful requests * 1,000
+  = total relevant pause durations / successful requests * 1,000
 
-Average bytes allocated per request (khi có metric đáng tin)
-  = tổng estimated allocated bytes / successful requests
+Average bytes allocated per request (when a reliable metric exists)
+  = total estimated allocated bytes / successful requests
 
 Successful throughput
   = successful request count / steady-state seconds
 ~~~
 
-**Các công thức chỉ hữu ích khi mẫu số và tử số phản ánh đúng đơn vị mà bạn muốn đo**. Đừng lấy byte count của sampled event rồi gọi là “exact total heap allocations”, hoặc lấy tổng duration GC phase concurrent như tổng ứng dụng bị dừng.
+**Formulas are helpful only when numerator and denominator reflect the exact units you intend to measure.** Do not take sampled event byte counts and call them "exact total heap allocations", or take concurrent GC phase sums as total application freeze time.
 
-Nếu hai recording có cùng thời gian nhưng một phiên đạt ít request vì chậm hơn, so events/second vẫn chưa nói rõ **cost/request**. Đôi khi cần xem **cả per-second lẫn per-operation metrics**.
+If two recordings last the same duration yet one run completes fewer requests because it was slower, comparing events/second still misses **cost/request**. Sometimes **both per-second and per-operation metrics** are needed.
 
-## 12. Quy trình thực tế cho staging/CI
+## 12. Practical Workflow for Staging/CI
 
-### Bước A — đặt mục tiêu trước khi chạy
+### Step A — Set the Goal Before Running
 
-Viết một đoạn test contract ngắn:
+Write a brief test contract:
 
 ~~~text
 Hypothesis: reuse Pattern reduces batch-processing time.
@@ -565,102 +565,102 @@ Correctness: matches == 1,285; checksum == 29,873,800.
 Decision: compare multiple independent runs, not just one speedup.
 ~~~
 
-Các tên revision ở đây là **mẫu metadata cần điền khi dùng thật**, không phải file nguồn được tạo cho bài. Trong hệ thống thực nên lưu manifest đi kèm file `.jfr`: JVM flags, Git revision, dataset hash/seed, test runner version, OS, CPU, memory/GC configuration, recording settings, error metrics và timestamp.
+Revision placeholders here are **metadata templates to fill in real usage**, not source files generated for the lesson. In real systems, store a manifest alongside `.jfr` files: JVM flags, Git revision, dataset hash/seed, test runner version, OS, CPU, memory/GC config, recording settings, error metrics, and timestamps.
 
-### Bước B — chạy nhiều phiên độc lập
+### Step B — Run Multiple Independent Sessions
 
 ~~~text
 Warm-up / baseline run A1 -> before-A1.jfr
 Warm-up / candidate run B1 -> after-B1.jfr
 Candidate run B2         -> after-B2.jfr
 Baseline run A2          -> before-A2.jfr
-... lặp A/B hoặc ABBA để giảm bias do thứ tự
+... alternate A/B or ABBA to reduce ordering bias
 ~~~
 
-Nếu chạy before lúc máy mát, after sau khi CPU nóng hoặc trong lúc backup, timing khác có thể không do code. Dùng nhiều runs và đảo thứ tự là tốt hơn một cặp đơn lẻ. Không cần mở cả hai phiên cùng lúc nếu chúng cùng tranh chấp CPU/disk/database.
+If before runs on a cool machine and after runs after CPU thermal throttling or during backups, timing differences may not come from code. Running multiple iterations and alternating order beats a single pair. Avoid running both sessions simultaneously if they contend for CPU/disk/database.
 
-### Bước C — kiểm file trước khi tính stats
+### Step C — Validate Files Before Computing Stats
 
-- Hai file tồn tại, `jfr summary` đọc thành công.
-- Event type có trong cả hai, cùng tên và fields tương thích.
-- Cùng số samples/mẫu số hoặc có normalization rõ ràng.
-- Duration không bị threshold khác nhau làm lọc mẫu.
-- Không có batch trùng, event bị thiếu hoặc file đọc nhầm version.
-- Kết quả business/error rates giống nhau.
-- Ghi nhận nếu GC/JIT/background jobs chen vào cửa sổ đo.
+- Both files exist and `jfr summary` reads them cleanly.
+- Event types exist in both, with matching names and compatible fields.
+- Identical sample counts/denominators or explicit normalization.
+- Durations were not skewed by differing thresholds.
+- No duplicate batches, missing events, or misread file versions.
+- Business results/error rates match.
+- Note whether GC/JIT/background jobs intruded into the measurement window.
 
-### Bước D — đưa ra kết luận
+### Step D — Draw Conclusions
 
-Báo cáo nên gồm **before/after metric table**, số runs, phương pháp tính percentile, correctness, thay đổi tài nguyên liên quan, các yếu tố nhiễu và quyết định có giữ thay đổi không. Nếu p95 xấu đi hoặc error rate tăng, không nên chỉ dựa vào median tốt hơn để release.
+Reports should include a **before/after metric table**, run count, percentile methodology, correctness, related resource shifts, noise factors, and the keep/reject decision. If p95 regresses or error rate rises, do not release based solely on an improved median.
 
-## 13. JFR, JDK Mission Control, JMH và load testing
+## 13. JFR, JDK Mission Control, JMH, and Load Testing
 
-**JFR** là công cụ chẩn đoán runtime. **JDK Mission Control (JMC)** giúp xem timeline, threads, garbage collection, execution samples, memory allocation và hot methods trong recording. Với các file lớn/production, JMC thường hiệu quả hơn việc in hàng triệu dòng bằng `jfr print`.
+**JFR** is a runtime diagnostic tool. **JDK Mission Control (JMC)** visualizes timelines, threads, garbage collection, execution samples, memory allocation, and hot methods in a recording. For large/production files, JMC is usually more effective than printing millions of lines with `jfr print`.
 
-**JMH (Java Microbenchmark Harness)** phù hợp hơn nếu mục tiêu là đo chi phí một phép toán Java rất nhỏ ở mức nano-/microseconds per operation: nó quản lý warm-up, forks, iterations và một số bẫy JIT benchmark. Ví dụ `Pattern.matches` so với cached `Pattern` rất thích hợp để xác minh lại bằng JMH nếu muốn một ước lượng microbenchmark đáng tin.
+**JMH (Java Microbenchmark Harness)** is better suited when measuring the cost of a tiny Java operation at nano-/microseconds per operation: it handles warm-up, forks, iterations, and JIT benchmark pitfalls. The `Pattern.matches` vs. cached `Pattern` example is ideal for re-verifying with JMH if a rigorous microbenchmark estimate is desired.
 
-**Load tester ngoài JVM** phù hợp khi câu hỏi là throughput, request latency, concurrent load và SLO production. Client-side latency có thể khác thời gian một method ở server vì network, TLS, queueing và downstream dependencies.
+**External load testers** are appropriate when the question is throughput, request latency, concurrent load, and production SLOs. Client-side latency can differ from a server method's duration due to network, TLS, queueing, and downstream dependencies.
 
-Không nên nói “có JFR rồi thì không cần JMH/load test”, cũng không nên nói “JFR cho ra số CPU time chính xác của mỗi method” từ một tập sampled stacks. Chọn công cụ theo câu hỏi.
+Do not say "since we have JFR we don't need JMH/load testing", and do not say "JFR gives exact per-method CPU time" from sampled stacks. Choose the tool to match the question.
 
-## 14. Lỗi phổ biến và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Nhầm lẫn | Cách đúng |
+| Misconception | Correct Practice |
 | --- | --- |
-| So file size before/after để kết luận nhanh hơn | Đọc đúng event metrics và mẫu số |
-| Workload khác nhau nhưng so raw event counts | Replay cùng input hoặc normalize có giải thích |
-| Before chưa warm-up, after đã hot | Warm-up/phase measurement nhất quán |
-| `settings=default` một bên, `profile` bên kia | Giữ cùng JFR settings và thresholds |
-| Chỉ kiểm source code giống, không kiểm output | So kết quả, error/timeout rates và side effects |
-| `Event.commit()` được gọi nên event chắc xuất hiện | Kiểm file thực và threshold/state |
-| Dùng một file 30 giây so file 180 giây | Normalize theo op/time và recording window |
-| `getStartTime()` hai JVM dùng làm latency | Dùng duration event/metric boundary đúng |
-| p95 của 8 samples được gọi production p95 | Tăng samples/independent runs và ghi rõ phương pháp |
-| Gộp mean của p95 thành p95 chung | Dùng raw data/histogram cùng định nghĩa |
-| Execution samples coi là số lần method gọi | Đó là sampled stack evidence |
-| Allocation sample coi là exact bytes | Phân biệt sampled và exact counters |
-| GC event duration luôn là pause duration | Phải xét collector/phases/GC pause events |
-| File JFR không có event nên bottleneck đã hết | Kiểm settings, sampling, timing và workload |
-| Đọc file lớn với `RecordingFile.readAllEvents` | Dùng streaming `hasMoreEvents/readEvent` |
-| Một cặp before/after có speedup là chứng minh | Lặp runs và đánh giá biến thiên |
-| Sau tối ưu chạy nhanh nhưng sai dữ liệu | Correctness là yêu cầu bắt buộc |
-| JFR file không có dữ liệu nhạy cảm | Giới hạn quyền và retention; kiểm custom fields |
-| Dùng shared Matcher giữa threads | `Pattern` có thể reuse, `Matcher` không thread-safe |
+| Comparing before/after file sizes to claim faster | Read exact event metrics and denominators |
+| Comparing raw event counts across different workloads | Replay identical input or normalize with explanation |
+| Before not warmed up, after already hot | Consistent warm-up/phase measurement |
+| `settings=default` on one side, `profile` on the other | Keep identical JFR settings and thresholds |
+| Checking only that source matches, ignoring outputs | Compare results, error/timeout rates, and side effects |
+| `Event.commit()` was called so the event definitely appeared | Inspect the actual file and threshold/state |
+| Comparing a 30s file directly against a 180s file | Normalize per op/time and recording window |
+| Using `getStartTime()` across two JVMs as latency | Use proper duration event/metric boundaries |
+| Calling 8-sample p95 a production p95 | Increase samples/independent runs and state methodology |
+| Averaging p95s into an overall p95 | Use raw data/histograms with a single definition |
+| Treating execution samples as method call counts | They are sampled stack evidence |
+| Treating allocation samples as exact bytes | Distinguish sampled vs. exact counters |
+| Assuming GC event duration is always pause duration | Account for collector/phases/GC pause events |
+| Concluding bottleneck is gone because JFR lacks events | Check settings, sampling, timing, and workload |
+| Reading large files with `RecordingFile.readAllEvents` | Use streaming `hasMoreEvents/readEvent` |
+| Treating one before/after speedup pair as proof | Repeat runs and assess variance |
+| Faster after optimization yet wrong data | Correctness is a mandatory requirement |
+| Assuming JFR files contain no sensitive data | Restrict permissions and retention; inspect custom fields |
+| Sharing a `Matcher` across threads | `Pattern` is reusable; `Matcher` is not thread-safe |
 
-## 15. Checklist trước khi chấp nhận một thay đổi hiệu năng
+## 15. Checklist Before Accepting a Performance Change
 
-- [ ] Có giả thuyết và metric mục tiêu rõ ràng.
-- [ ] Cùng input, seed, load shape, concurrency và số công việc.
-- [ ] Cùng JDK, JVM flags, heap/GC, CPU/memory limits và các dependencies.
-- [ ] Warm-up và khoảng ghi JFR nhất quán.
-- [ ] Hai file có cùng event types/fields, threshold và sampling settings.
-- [ ] File mở được, đủ samples, không batch trùng hoặc thiếu.
-- [ ] Before/after cho cùng business output và error rate không tăng.
-- [ ] Metric dùng cùng đơn vị: ms/batch, ms/request, bytes/op hoặc events/s.
-- [ ] Duration tính đúng từ `RecordedEvent.getDuration()` ở boundary cần đo.
-- [ ] Median/p95 được tính theo cùng phương pháp và số mẫu đủ lớn cho kết luận.
-- [ ] Có nhiều independent runs, xem noise/JIT/GC và thứ tự A/B.
-- [ ] Khi cần tìm nguyên nhân, đọc GC/CPU/allocation/lock/I/O events có ý nghĩa.
-- [ ] Không xem JFR sampling là số đo exact của từng method.
-- [ ] Với microbenchmark dùng JMH; với API SLO dùng load testing phù hợp.
-- [ ] Bảo vệ `.jfr`, tránh rò rỉ PII/secrets, giới hạn quyền đọc và retention.
-- [ ] Có tiêu chí quyết định, nhận diện trade-off và kế hoạch rollback.
+- [ ] Clear hypothesis and target metric defined.
+- [ ] Identical input, seed, load shape, concurrency, and work volume.
+- [ ] Identical JDK, JVM flags, heap/GC, CPU/memory limits, and dependencies.
+- [ ] Consistent warm-up and JFR recording intervals.
+- [ ] Both files share identical event types/fields, thresholds, and sampling settings.
+- [ ] Files open cleanly, have full samples, and contain no duplicate or missing batches.
+- [ ] Before/after produce identical business outputs with no increase in error rate.
+- [ ] Metrics use consistent units: ms/batch, ms/request, bytes/op, or events/s.
+- [ ] Duration computed accurately from `RecordedEvent.getDuration()` at the intended boundary.
+- [ ] Median/p95 calculated identically with sufficient samples for the conclusion.
+- [ ] Multiple independent runs executed, checking noise/JIT/GC and A/B ordering.
+- [ ] When investigating causes, meaningful GC/CPU/allocation/lock/I/O events inspected.
+- [ ] JFR sampling not treated as exact per-method counts.
+- [ ] JMH used for microbenchmarks; appropriate load testing used for API SLOs.
+- [ ] `.jfr` files protected against PII/secret leaks, with read restrictions and retention.
+- [ ] Decision criteria, trade-offs, and rollback plan documented.
 
-**Kết luận:** Khi dùng JFR để so sánh trước/sau, **cùng kịch bản tải** và **đầu ra đúng** quan trọng không kém kỹ thuật đọc file. Hãy kiểm cả số lượng công việc, event settings, duration measurements, thành phần CPU/GC/IO và biến thiên qua nhiều runs. Một `medianSpeedup` cao trong một lần chạy chỉ là **dấu hiệu cần xác minh**, không phải lời khẳng định về mọi môi trường production.
+**Conclusion:** When using JFR for before/after comparisons, **identical load scenarios** and **correct outputs** matter just as much as file-reading techniques. Verify work volume, event settings, duration measurements, CPU/GC/IO components, and variance across multiple runs. A high `medianSpeedup` in a single run is only a **signal to verify**, not a promise across all production environments.
 
-## Tài liệu chính thức và hiện hành
+## Current Official Documentation
 
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR trong OpenJDK 11.
-- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): `hasMoreEvents()`, `readEvent()`, `readAllEvents()` và lưu ý về file lớn/nguồn tin cậy.
-- [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): duration và event metadata.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR in OpenJDK 11.
+- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): `hasMoreEvents()`, `readEvent()`, `readAllEvents()`, and notes on large files/trusted sources.
+- [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): duration and event metadata.
 - [Oracle Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): typed access `getInt`, `getLong`, `getString`.
-- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump` và disk policy.
+- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, `dump`, and disk policy.
 - [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): `begin`/`end`/`commit`.
-- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): threshold và stack trace.
-- [Oracle Java SE 11 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshoot-performance-issues-using-jfr.html): CPU, GC, thread, I/O, sampling và event threshold.
-- [Oracle Java SE 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): consumer API vẫn được duy trì trên JDK hiện đại.
+- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): thresholds and stack traces.
+- [Oracle Java SE 11 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshoot-performance-issues-using-jfr.html): CPU, GC, threads, I/O, sampling, and event thresholds.
+- [Oracle Java SE 25 — RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): consumer API remains maintained on modern JDKs.
 - [Oracle JDK 25 — jfr](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`/`print`.
-- [Oracle JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html): phân tích JFR timeline, hot methods, GC, threads, memory.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): framework dành cho Java microbenchmark.
+- [Oracle JDK Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html): analyzing JFR timelines, hot methods, GC, threads, and memory.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): framework for Java microbenchmarking.
 
-Bài học chỉ dùng **kiến thức Java 11+ hiện còn áp dụng**, không dựa vào JFR commercial/legacy flags. Chương trình đã kiểm chứng bằng OpenJDK 21 với `javac --release 11`, đọc được `before.jfr` và `after.jfr`, xác nhận tám sự kiện ở mỗi file, 1.285 matches và checksum 29.873.800. Giá trị thời gian của một lần chạy chỉ mang tính minh họa, không phải kết quả phổ quát.
+This lesson uses **only currently applicable Java 11+ knowledge**, without relying on legacy commercial JFR flags. The program was verified on OpenJDK 21 with `javac --release 11`, successfully reading `before.jfr` and `after.jfr` and confirming eight events in each file, 1,285 matches, and checksum 29,873,800. Timing values from a single run are illustrative only, not universal results.

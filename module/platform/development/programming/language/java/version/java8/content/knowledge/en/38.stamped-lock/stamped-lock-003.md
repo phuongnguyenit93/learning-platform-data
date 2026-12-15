@@ -1,110 +1,110 @@
-# StampedLock: readLock, writeLock và mở khóa an toàn trong finally
+# StampedLock: `readLock`, `writeLock`, and Safe Unlocking in `finally`
 
-## 1. Mục tiêu và bài toán
+## 1. Objective and problem statement
 
-Khi nhiều luồng Java cùng truy cập một nhóm dữ liệu có quan hệ với nhau, người lập trình cần kiểm soát **khi nào được đọc đồng thời** và **khi nào phải ghi độc quyền**. Ví dụ một đối tượng lưu hai trường `left`, `right` luôn phải được cập nhật cùng nhau. Nếu một luồng đọc `left` trước khi writer sửa và đọc `right` sau khi writer sửa, nó có thể nhận một cặp không nhất quán.
+When multiple Java threads access a group of interrelated data fields, developers need to control **when concurrent reads are allowed** and **when writes must be exclusive**. For example, an object stores two fields `left` and `right` that must always be updated together. If a thread reads `left` before a writer modifies it and reads `right` after the writer modifies it, it may obtain an inconsistent pair.
 
-`java.util.concurrent.locks.StampedLock` là một công cụ đồng bộ trong Java, có từ **Java 8** và vẫn được hỗ trợ trong Java hiện đại. Khi chỉ xét chủ đề bài này, cần hiểu hai chế độ khóa chính:
+`java.util.concurrent.locks.StampedLock` is a synchronization tool in Java, introduced in **Java 8** and still supported in modern Java. Focusing strictly on the topic of this lesson, two primary lock modes must be understood:
 
-- **`readLock()`**: giữ một khóa **không độc quyền**; nhiều reader có thể đồng thời giữ read lock nếu không có writer giữ write lock.
-- **`writeLock()`**: giữ một khóa **độc quyền**; khi writer nắm write lock thì các read/write lock khác không thể được cấp đồng thời.
-- Mỗi lần khóa thành công trả một số **`long stamp`**; phải sử dụng đúng stamp và đúng phương thức **`unlockRead(stamp)`** hoặc **`unlockWrite(stamp)`** để mở khóa.
-- Thao tác mở khóa phải được đặt trong **`finally`**, bảo đảm được gọi khi thân `try` kết thúc bình thường hoặc ném exception.
+- **`readLock()`**: holds a **non-exclusive** lock; multiple readers can simultaneously hold the read lock as long as no writer holds the write lock.
+- **`writeLock()`**: holds an **exclusive** lock; while a writer holds the write lock, no other read or write locks can be granted concurrently.
+- Every successful lock acquisition returns a **`long stamp`**; the matching stamp and the proper method **`unlockRead(stamp)`** or **`unlockWrite(stamp)`** must be used to release the lock.
+- The unlock operation must be placed inside **`finally`**, guaranteeing it is invoked whether the `try` body completes normally or throws an exception.
 
-Một lỗi nghiêm trọng không nằm ở cú pháp `StampedLock` mà ở **vòng đời khóa**: nếu quên mở khóa trong luồng thực thi bị lỗi, những luồng khác có thể tiếp tục chờ vô hạn. Ngược lại, mở khóa sai stamp, sai mode hoặc hai lần có thể ném `IllegalMonitorStateException`.
+A critical bug does not lie in `StampedLock` syntax but in **lock lifecycle management**: if you forget to unlock along a failing execution path, other threads may keep waiting indefinitely. Conversely, unlocking with the wrong stamp, wrong mode, or twice can throw `IllegalMonitorStateException`.
 
-**Phạm vi bài:** “readLock, writeLock và mở khóa trong finally” thuộc mục “StampedLock”. Những phương thức `tryReadLock`, `tryWriteLock`, `readLockInterruptibly`, `writeLockInterruptibly`, `tryConvertToWriteLock` và `tryOptimisticRead` chỉ được đưa vào khi giúp tránh hiểu nhầm cách mở/giữ khóa. Đây không phải bài về triển khai cấu trúc khóa nội bộ hoặc các phương pháp đã lỗi thời.
+**Lesson scope:** "`readLock`, `writeLock`, and unlocking in `finally`" under the "`StampedLock`" module. Methods such as `tryReadLock`, `tryWriteLock`, `readLockInterruptibly`, `writeLockInterruptibly`, `tryConvertToWriteLock`, and `tryOptimisticRead` are included only where they help prevent misunderstandings about acquiring or holding locks. This is not a lesson on internal lock structure implementation or deprecated approaches.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau khi đọc, bạn sẽ có thể:
+After reading, you will be able to:
 
-1. Giải thích sự khác nhau giữa **shared read** và **exclusive write**.
-2. Viết đúng mẫu `long stamp = lock.readLock(); try {...} finally { lock.unlockRead(stamp); }`.
-3. Viết đúng mẫu tương đương cho `writeLock`.
-4. Hiểu tại sao **phải lấy khóa trước `try`** rồi mới dùng `finally`.
-5. Biết `tryReadLock/tryWriteLock` trả **`0L`** khi không lấy được khóa và không được unlock stamp 0.
-6. Phân biệt locked read với optimistic read; optimistic stamp **không được unlock như read lock**.
-7. Tránh deadlock do `StampedLock` **không reentrant**.
-8. Biết exception trong critical section không được làm khóa bị rò rỉ.
-9. Hiểu khi nào dùng `unlockRead`, `unlockWrite` hoặc `unlock` sau conversion.
-10. Viết test có kiểm soát với `CountDownLatch` và hai reader thực sự chạy đồng thời, không phụ thuộc `Thread.sleep`.
-11. Cân nhắc tính công bằng, interruption, thời gian giữ khóa, performance và các lựa chọn thay thế.
-12. Đối chiếu hành vi bằng chương trình Java 17+ có stdout chính xác.
+1. Explain the difference between **shared read** and **exclusive write**.
+2. Write the correct pattern `long stamp = lock.readLock(); try {...} finally { lock.unlockRead(stamp); }`.
+3. Write the corresponding correct pattern for `writeLock`.
+4. Understand why **the lock must be acquired before `try`** and then released in `finally`.
+5. Know that `tryReadLock`/`tryWriteLock` return **`0L`** when acquisition fails and that stamp 0 must never be unlocked.
+6. Distinguish locked reads from optimistic reads; an optimistic stamp **must not be unlocked like a read lock**.
+7. Avoid deadlocks caused by `StampedLock` being **non-reentrant**.
+8. Ensure exceptions inside a critical section do not leak the lock.
+9. Understand when to use `unlockRead`, `unlockWrite`, or `unlock` after conversion.
+10. Write controlled tests with `CountDownLatch` and two readers genuinely running concurrently, without relying on `Thread.sleep`.
+11. Weigh fairness, interruption, lock-hold duration, performance, and alternatives.
+12. Verify behavior using a Java 17+ program with deterministic stdout.
 
-## 2. Tư duy về “stamp”: khóa không phải boolean
+## 2. Thinking in "stamps": a lock is not a boolean
 
-Khác với `synchronized` (JVM tự quản lý việc rời monitor) hoặc `ReentrantLock.lock()/unlock()` (không truyền token), `StampedLock` dùng **token dạng số nguyên `long`**, gọi là **stamp**. Stamp biểu thị trạng thái/phiên bản và chế độ khóa đã được cấp.
+Unlike `synchronized` (where the JVM manages monitor exit automatically) or `ReentrantLock.lock()/unlock()` (which takes no token), `StampedLock` uses a **`long` integer token** called a **stamp**. A stamp represents the state/version and granted lock mode.
 
 ```java
 StampedLock lock = new StampedLock();
 
 long readStamp = lock.readLock();
-// readStamp là token của một lần giữ read lock thành công.
+// readStamp is the token for a successful read lock hold.
 lock.unlockRead(readStamp);
 ```
 
-Bên trong StampedLock có trạng thái version/mode; token của thao tác khóa phải phù hợp với trạng thái lock để giải phóng. **Stamp không phải số thứ tự request và không phải password bảo mật**. Không tự sửa bằng phép cộng, XOR, hash, serialize rồi gửi qua mạng hoặc coi nó là định danh có giá trị vĩnh viễn.
+Inside `StampedLock` is a version/mode state; the operation's token must match the lock state to release it. **A stamp is not a request sequence number and not a security password**. Never manually alter it with addition, XOR, or hashing, never serialize and send it over a network, and never treat it as a permanently valid identifier.
 
-Hai bước phải đi liền nhau theo vòng đời:
+Two steps must stay paired in the lifecycle:
 
 ```text
-acquire  ->  lưu stamp  ->  làm việc trong critical section
+acquire  ->  save stamp  ->  work inside critical section
                                |
                                v
-                     finally: unlock đúng stamp/mode
+                     finally: unlock with exact stamp/mode
 ```
 
-Nếu lấy read lock, gọi `unlockRead(stamp)`; nếu lấy write lock, gọi `unlockWrite(stamp)`. Phương thức `unlock(stamp)` tổng quát có thể giải phóng **một stamp khóa hợp lệ** theo mode của nó, hữu ích khi có conversion mà mode cuối thay đổi.
+If you acquired a read lock, call `unlockRead(stamp)`; if you acquired a write lock, call `unlockWrite(stamp)`. The general `unlock(stamp)` method can release **any valid lock stamp** according to its mode, which is useful after a conversion where the final mode may vary.
 
-### 2.1. StampedLock có ba mode, nhưng không phải stamp nào cũng cần unlock
+### 2.1. `StampedLock` has three modes, but not every stamp needs unlocking
 
-| Mode | Phương thức lấy | Kết quả | Cách kết thúc |
+| Mode | Acquisition method | Result | How to end |
 | --- | --- | --- | --- |
-| Read lock | `readLock()` / `tryReadLock()` | Read stamp khi thành công | `unlockRead(readStamp)` |
-| Write lock | `writeLock()` / `tryWriteLock()` | Write stamp khi thành công | `unlockWrite(writeStamp)` |
-| Optimistic read | `tryOptimisticRead()` | Observation stamp nếu không có writer tại lúc thử, hoặc 0 | **Không unlock**; dùng `validate(stamp)` |
+| Read lock | `readLock()` / `tryReadLock()` | Read stamp on success | `unlockRead(readStamp)` |
+| Write lock | `writeLock()` / `tryWriteLock()` | Write stamp on success | `unlockWrite(writeStamp)` |
+| Optimistic read | `tryOptimisticRead()` | Observation stamp if no writer at the time of attempt, or 0 | **Do not unlock**; use `validate(stamp)` |
 
-**Không coi `tryOptimisticRead` là “một dạng readLock nhẹ hơn có thể unlock”**. Nó không thực sự giữ khóa đọc. Nếu gọi `unlockRead(optimisticStamp)` sẽ dùng sai mode và có thể ném `IllegalMonitorStateException`.
+**Do not treat `tryOptimisticRead` as "a lighter form of `readLock` that can be unlocked"**. It does not actually hold a read lock. Calling `unlockRead(optimisticStamp)` uses the wrong mode and can throw `IllegalMonitorStateException`.
 
-### 2.2. Vì sao phải giữ nguyên đúng token?
+### 2.2. Why must the exact token be preserved?
 
-`unlockRead` và `unlockWrite` đối chiếu stamp với trạng thái/mode hiện tại. Nếu stamp không phù hợp, chúng ném `IllegalMonitorStateException`.
+`unlockRead` and `unlockWrite` verify the stamp against the current state and mode. If the stamp does not match, they throw `IllegalMonitorStateException`.
 
-Ví dụ:
+Example:
 
 ```java
 long stamp = lock.readLock();
 lock.unlockRead(stamp);
 
-// Sai: cùng stamp đã được giải phóng.
+// Wrong: the same stamp has already been released.
 lock.unlockRead(stamp);  // IllegalMonitorStateException.
 ```
 
-Đây là đoạn **cố ý thể hiện lỗi**; không sao chép thành code sử dụng trong production. Khi dùng chuyển mode bằng `tryConvertToWriteLock`, stamp có thể đổi, nên cần cập nhật biến stamp và cách mở khóa tương ứng.
+This snippet **intentionally demonstrates an error**; do not copy it into production code. When using mode conversion via `tryConvertToWriteLock`, the stamp can change, so you must update the stamp variable and the corresponding unlock logic.
 
-## 3. readLock(): nhiều reader, không writer độc quyền
+## 3. `readLock()`: multiple readers, no exclusive writer
 
-Hợp đồng:
+Contract:
 
 ```java
 public long readLock()
 ```
 
-Nó lấy khóa ở **chế độ đọc không độc quyền**, có thể **block** nếu không thể lấy ngay. Khi thành công, trả một read stamp dùng cho `unlockRead(long)`.
+It acquires the lock in **non-exclusive read mode**, potentially **blocking** if it cannot be acquired immediately. On success, it returns a read stamp for `unlockRead(long)`.
 
-Giả sử ba luồng:
+Suppose three threads:
 
 ```text
-Thời gian --->
+Time --->
 Reader A  [=== read lock ===]------------------->
 Reader B      [==== read lock ====]------------->
-Writer C          (đang chờ)   [write lock]---->
+Writer C          (waiting)    [write lock]---->
 ```
 
-Reader A và B có thể đồng thời giữ read lock; writer cần trạng thái đủ điều kiện độc quyền trước khi được cấp write lock.
+Readers A and B can hold the read lock concurrently; the writer requires exclusive eligibility before being granted the write lock.
 
-### 3.1. Mẫu đúng cho một thao tác đọc
+### 3.1. Correct pattern for a read operation
 
 ```java
 private final StampedLock lock = new StampedLock();
@@ -121,52 +121,52 @@ Snapshot snapshot() {
 }
 ```
 
-Đây là **đoạn trong class**, giả định `record Snapshot(int left, int right) {}` đã định nghĩa; chương trình hoàn chỉnh có đủ các khai báo ở mục 16.
+This is a **snippet inside a class**, assuming `record Snapshot(int left, int right) {}` is defined; a complete program with all declarations is in Section 16.
 
-Điểm mạnh của mẫu:
+Strengths of this pattern:
 
-- Thao tác đọc `left` và `right` diễn ra trong **một critical section**.
-- Khi mọi writer cũng dùng write lock tương ứng, reader không thấy tình trạng writer đang sửa dở hai field.
-- `finally` chạy **ngay cả khi `return` xảy ra trong `try`**; khóa được giải phóng trước khi method trả về cho caller.
-- Nếu code đọc ném exception, `finally` vẫn được thực thi.
-- Không cho caller giữ read stamp qua nhiều method nếu không thực sự cần điều đó; giữ scope hẹp giúp giảm contention.
+- Reading `left` and `right` takes place inside **one critical section**.
+- When all writers also use the matching write lock, readers never observe a state where a writer is partway through modifying both fields.
+- `finally` runs **even when `return` occurs inside `try`**; the lock is released before the method returns to the caller.
+- If the read code throws an exception, `finally` still executes.
+- Do not let callers hold a read stamp across multiple methods unless truly necessary; keeping the scope narrow reduces contention.
 
-### 3.2. Vì sao read lock không dùng cho mutate?
+### 3.2. Why read locks must not be used for mutations
 
-Một read lock chỉ bảo đảm reader không bị writer độc quyền chen vào theo protocol của StampedLock. Nó **không ngăn những reader khác cùng chạy**. Nếu bạn sửa dữ liệu dưới read lock, hai “reader” thực tế là writer có thể đụng nhau.
+A read lock only ensures a reader is not interrupted by an exclusive writer following the `StampedLock` protocol. It **does not prevent other readers from running concurrently**. If you mutate data under a read lock, two "readers" acting as writers can collide.
 
-Sai:
+Wrong:
 
 ```java
 long stamp = lock.readLock();
 try {
-    balance++; // Sai mục đích: mutation trong read mode.
+    balance++; // Misuse: mutating in read mode.
 } finally {
     lock.unlockRead(stamp);
 }
 ```
 
-Nếu có cập nhật chia sẻ, dùng write lock (hoặc một cơ chế nguyên tử phù hợp với kiểu dữ liệu). **Javadoc khuyến nghị nội dung phần đọc dưới read lock không có side effect**.
+If shared updates occur, use a write lock (or an atomic mechanism suited to the data type). **Javadoc recommends that read operations under a read lock have no side effects**.
 
-### 3.3. Đọc một biến và đọc một nhóm biến
+### 3.3. Reading one variable vs. reading a group of variables
 
-Đối với một biến độc lập, đôi khi `volatile` hoặc `AtomicInteger` đủ để có visibility/atomic update, và StampedLock có thể là chi phí thừa. Nhưng với **nhiều trường có cùng bất biến**, read lock giúp đọc cả nhóm trong một vùng được bảo vệ.
+For a single independent variable, `volatile` or `AtomicInteger` is sometimes sufficient for visibility/atomic updates, and `StampedLock` may be unnecessary overhead. However, for **multiple fields sharing an invariant**, a read lock lets you read the whole group inside a protected region.
 
-Ví dụ `left==right` phải đúng sau mọi write. Khi writer tăng cả hai trong cùng write lock, reader đọc cả hai dưới read lock sẽ không bị chen giữa bởi writer tuân thủ cùng khóa.
+For example, `left == right` must hold after every write. When writers increment both within the same write lock, a reader reading both under a read lock will not be interleaved by a writer following the same lock.
 
-**Không chỉ khóa reader mà để writer cập nhật trực tiếp ngoài khóa.** Thread safety phụ thuộc **toàn bộ các đường đọc/ghi liên quan đều theo cùng protocol**, không riêng một phương thức.
+**Never lock only readers while letting writers update directly without locking.** Thread safety depends on **all relevant read/write paths following the same protocol**, not just a single method.
 
-## 4. writeLock(): một writer độc quyền và bất biến dữ liệu
+## 4. `writeLock()`: a single exclusive writer and data invariants
 
-Hợp đồng:
+Contract:
 
 ```java
 public long writeLock()
 ```
 
-Nó lấy khóa ở chế độ **độc quyền**; có thể **block** tới khi sẵn sàng. Một write stamp thành công được đưa vào `unlockWrite(stamp)`.
+It acquires the lock in **exclusive** mode; it may **block** until available. A successful write stamp is passed to `unlockWrite(stamp)`.
 
-Mẫu:
+Pattern:
 
 ```java
 void addBoth(int delta) {
@@ -180,48 +180,48 @@ void addBoth(int delta) {
 }
 ```
 
-Khi tất cả phương thức quan sát và cập nhật đều dùng đúng một `StampedLock`:
+When all observing and updating methods use the same `StampedLock`:
 
-- Hai writer không cập nhật cặp biến cùng lúc.
-- Reader giữ read lock không quan sát cặp biến đang bị writer sửa dở.
-- Khi writer giữ write lock, các read locks mới không được cấp cho tới khi writer giải phóng.
-- Nếu code cập nhật ném exception, `finally` vẫn giải phóng khóa để các luồng khác không kẹt vì chính lỗi đó.
+- Two writers never update the pair of variables simultaneously.
+- A reader holding a read lock never observes the pair half-modified by a writer.
+- While a writer holds the write lock, new read locks are not granted until the writer releases.
+- If the update code throws an exception, `finally` still releases the lock so other threads do not hang because of that error.
 
-### 4.1. Unlock đúng không đồng nghĩa rollback
+### 4.1. Proper unlocking does not mean rollback
 
-`finally` đảm bảo **giải phóng khóa**, không tự khôi phục dữ liệu đã sửa trước khi xảy ra exception.
+`finally` guarantees **releasing the lock**, not automatically restoring data modified before an exception occurred.
 
-Giả sử:
+Suppose:
 
 ```java
 long stamp = lock.writeLock();
 try {
     left += 1;
-    riskyOperation();   // Có thể ném exception.
+    riskyOperation();   // May throw an exception.
     right += 1;
 } finally {
     lock.unlockWrite(stamp);
 }
 ```
 
-Đây là **anti-pattern minh họa** nếu bất biến yêu cầu `left==right`. Nếu `riskyOperation()` ném exception sau khi left đã tăng nhưng trước khi right tăng, dữ liệu có thể dở dang **dù khóa được giải phóng đúng**.
+This is an **illustrative anti-pattern** if the invariant requires `left == right`. If `riskyOperation()` throws after `left` is incremented but before `right` is incremented, the data is left half-updated **even though the lock is properly released**.
 
-Với nhiều field phải đồng bộ:
+When multiple fields must stay synchronized:
 
-1. **Validate và chuẩn bị dữ liệu trước khi thay đổi state** nếu có thể.
-2. Khi giữ write lock, thực hiện phần commit ngắn, có thứ tự an toàn.
-3. Với yêu cầu giao dịch phức tạp, thiết kế rollback, immutable replacement hoặc transaction phù hợp.
-4. Không cho rằng lock mang transaction semantics; nó chỉ phối hợp quyền truy cập.
+1. **Validate and prepare data before mutating state** whenever possible.
+2. While holding the write lock, perform a short commit step in a safe order.
+3. For complex transactional requirements, design appropriate rollback, immutable replacement, or transaction handling.
+4. Do not assume locks provide transaction semantics; they only coordinate access.
 
-### 4.2. Mọi biến được bảo vệ phải tuân thủ cùng khóa
+### 4.2. Every protected variable must obey the same lock
 
-Nếu `addBoth` dùng write lock nhưng một method khác viết `left` trực tiếp, reader vẫn có thể thấy trạng thái không nhất quán. Hãy **đóng gói state làm `private`**, chỉ phơi ra các method có critical section rõ.
+If `addBoth` uses the write lock but another method writes `left` directly, readers can still observe inconsistent state. **Encapsulate state as `private`**, exposing only methods with clear critical sections.
 
-Không để caller có thể lấy reference tới object mutable nội bộ rồi sửa nó ngoài khóa. Một `record Snapshot` chứa các giá trị primitive là cách tốt để trả bản chụp nhỏ độc lập.
+Do not let callers obtain a reference to an internal mutable object and mutate it outside the lock. A `record Snapshot` containing primitive values is a good way to return a small independent snapshot.
 
-## 5. finally: nguyên tắc an toàn số một
+## 5. `finally`: the number-one safety rule
 
-Đây là mẫu quan trọng nhất của bài:
+This is the most important pattern of the lesson:
 
 ```java
 long stamp = lock.writeLock();
@@ -232,26 +232,26 @@ try {
 }
 ```
 
-Và cho read:
+And for reads:
 
 ```java
 long stamp = lock.readLock();
 try {
-    // Chỉ đọc dữ liệu được bảo vệ.
+    // Only read protected data.
 } finally {
     lock.unlockRead(stamp);
 }
 ```
 
-Cấu trúc này có ba thuộc tính quan trọng:
+This structure has three vital properties:
 
-1. **`lock.writeLock()` được thực thi trước `try`:** nếu chưa lấy được khóa, chương trình không đi vào `finally` sẽ unlock một stamp không hợp lệ.
-2. **Khi acquisition thành công**, Java bước vào `try`. Đường ra bình thường, `return`, `break` hoặc exception trong thân đều dẫn đến `finally`.
-3. **`unlock*` chạy đúng một lần trong `finally`**, giúp giữ vòng đời lock dễ kiểm tra.
+1. **`lock.writeLock()` executes before `try`:** if the lock was not acquired, the program does not enter `finally` to unlock an invalid stamp.
+2. **Once acquisition succeeds**, Java enters `try`. Normal exit, `return`, `break`, or an exception inside the body all lead to `finally`.
+3. **`unlock*` executes exactly once in `finally`**, keeping the lock lifecycle easy to verify.
 
-### 5.1. Đừng chỉ unlock cuối hàm khi đường thoát có thể thay đổi
+### 5.1. Do not unlock only at the end of a method where exit paths may change
 
-Sai:
+Wrong:
 
 ```java
 long stamp = lock.writeLock();
@@ -259,9 +259,9 @@ updateState();
 lock.unlockWrite(stamp);
 ```
 
-Nếu `updateState` ném exception, lệnh unlock không chạy. Một luồng khác có thể chờ write/read mãi, khiến dịch vụ treo khó chẩn đoán.
+If `updateState` throws an exception, the unlock statement does not run. Other threads may wait for write/read forever, causing hard-to-diagnose service hangs.
 
-Đúng:
+Right:
 
 ```java
 long stamp = lock.writeLock();
@@ -272,19 +272,19 @@ try {
 }
 ```
 
-Đây là snippet trong method với `updateState` đã được định nghĩa. `finally` còn đúng khi sau này refactor thân method, thêm `return` hoặc một phép kiểm tra ném exception.
+This is a snippet inside a method where `updateState` is already defined. `finally` also remains safe during future refactoring when adding early `return` statements or checks that throw exceptions.
 
-### 5.2. finally không “nuốt” exception
+### 5.2. `finally` does not "swallow" exceptions
 
-Khi một exception phát sinh trong `try` và `unlockWrite(stamp)` thành công, exception gốc vẫn tiếp tục truyền ra caller. `finally` không phải `catch` và không tự phục hồi lỗi.
+When an exception arises inside `try` and `unlockWrite(stamp)` succeeds, the original exception continues propagating to the caller. `finally` is not `catch` and does not recover from errors on its own.
 
-Nếu unlock lại **ném exception** (chẳng hạn stamp không hợp lệ), exception mới có thể làm việc chẩn đoán lỗi gốc khó hơn. Vì vậy phải giữ stamp chính xác, tránh double unlock hoặc làm biến stamp bị ghi đè sai.
+If unlock itself **throws an exception** (such as from an invalid stamp), the new exception can obscure the original failure. Therefore, keep the stamp accurate, avoiding double unlocks or overwriting the stamp variable erroneously.
 
-Một test hữu ích là cố tình ném exception trong read/write critical section, bắt nó ở caller, rồi gọi `tryReadLock/tryWriteLock` để chứng minh khóa đã được giải phóng.
+A helpful test is to intentionally throw an exception inside a read/write critical section, catch it in the caller, and call `tryReadLock/tryWriteLock` to prove the lock was released.
 
-### 5.3. Đừng unlock trước khi công việc được bảo vệ thực sự hoàn tất
+### 5.3. Do not unlock before the protected work is actually finished
 
-Sai:
+Wrong:
 
 ```java
 long stamp = lock.readLock();
@@ -293,71 +293,71 @@ try {
 } finally {
     lock.unlockRead(stamp);
 }
-// Sau khi unlock, đọc nhiều field mutable qua stateRef có thể không nhất quán.
+// After unlocking, reading multiple mutable fields via stateRef may be inconsistent.
 ```
 
-Nếu dữ liệu là một nhóm field mutable được bảo vệ, hãy đọc/copy các giá trị cần thiết **trong critical section**, hoặc dùng immutable snapshot an toàn. Không trả reference mutable nội bộ rồi tưởng caller tiếp tục được bảo vệ sau unlock.
+If the data is a group of protected mutable fields, read/copy the required values **inside the critical section**, or use a safe immutable snapshot. Never return an internal mutable reference assuming the caller remains protected after unlocking.
 
-### 5.4. Nếu vẫn muốn ghi log trong finally?
+### 5.4. What if you still want to log in `finally`?
 
-Lệnh unlock nên được ưu tiên thực hiện không phụ thuộc vào logic log hoặc callback có thể ném exception. Tránh:
+The unlock call should take priority without depending on logging logic or callbacks that might throw exceptions. Avoid:
 
 ```java
 finally {
-    logger.sendToNetwork(); // Có thể lỗi/chặn lâu.
+    logger.sendToNetwork(); // May fail or block for a long time.
     lock.unlockWrite(stamp);
 }
 ```
 
-Nếu `sendToNetwork` lỗi, khóa không được giải phóng. Nên đảm bảo unlock chạy chắc chắn và tách hoạt động có thể thất bại khỏi đoạn bảo vệ. Với log/metric quan trọng cần một chính sách xử lý lỗi riêng, không xếp trước lệnh unlock.
+If `sendToNetwork` fails, the lock is never released. Ensure unlock executes reliably and separate potentially failing operations from the lock-release step. Important logging/metrics need their own error-handling policy rather than sitting ahead of the unlock call.
 
-## 6. So sánh readLock và writeLock
+## 6. Comparing `readLock` and `writeLock`
 
-| Đặc điểm | `readLock()` | `writeLock()` |
+| Characteristic | `readLock()` | `writeLock()` |
 | --- | --- | --- |
 | Mode | Shared/read | Exclusive/write |
 | Return type | `long` read stamp | `long` write stamp |
-| Nếu không lấy được ngay | Có thể chờ | Có thể chờ |
-| Được chạy cùng nhiều reader? | Có, khi không có writer | Không, độc quyền |
-| Được chạy cùng writer? | Không | Không |
-| Thao tác chính | Đọc state được bảo vệ | Cập nhật state/bất biến |
-| Mở khóa | `unlockRead(stamp)` | `unlockWrite(stamp)` |
-| Dùng trong `finally`? | Có, sau acquisition thành công | Có, sau acquisition thành công |
-| Có bảo đảm fairness? | Không | Không |
-| Có phải reentrant lock? | Không | Không |
-| Biến thể không chờ | `tryReadLock()` | `tryWriteLock()` |
-| Biến thể chờ có timeout | `tryReadLock(time,unit)` | `tryWriteLock(time,unit)` |
-| Biến thể phản ứng interrupt | `readLockInterruptibly()` | `writeLockInterruptibly()` |
+| If not immediately available | May wait | May wait |
+| Can run concurrently with multiple readers? | Yes, when no writer | No, exclusive |
+| Can run concurrently with a writer? | No | No |
+| Primary operation | Reading protected state | Updating state/invariants |
+| Unlocking | `unlockRead(stamp)` | `unlockWrite(stamp)` |
+| Use in `finally`? | Yes, after successful acquisition | Yes, after successful acquisition |
+| Fairness guarantee? | No | No |
+| Reentrant lock? | No | No |
+| Non-blocking variant | `tryReadLock()` | `tryWriteLock()` |
+| Timed waiting variant | `tryReadLock(time,unit)` | `tryWriteLock(time,unit)` |
+| Interrupt-responsive variant | `readLockInterruptibly()` | `writeLockInterruptibly()` |
 
-**Đừng suy ra** có read stamp thì chỉ một reader đang giữ khóa; một map hoặc object có thể có nhiều read stamps hợp lệ đồng thời. Ngược lại, write stamp biểu thị writer nắm trạng thái độc quyền.
+**Do not infer** from holding a read stamp that only one reader holds the lock; a map or object can have many valid read stamps simultaneously. Conversely, a write stamp indicates the writer holds the state exclusively.
 
-### 6.1. Tại sao writer phải chờ tất cả readers?
+### 6.1. Why must a writer wait for all readers?
 
-Nếu còn reader đang đọc nhiều field, writer đổi một phần state ngay lúc đó sẽ phá bất biến quan sát. Read/write lock phối hợp để tránh điều này: writer chỉ có thể được cấp khi không xung đột với những read locks đang giữ.
+If readers are still reading multiple fields, a writer modifying part of the state right then would break observed invariants. Read/write locks coordinate to prevent this: a writer can only be granted access when it does not conflict with held read locks.
 
-### 6.2. Nhưng “nhiều reader” không hứa throughput tăng trong mọi tình huống
+### 6.2. But "multiple readers" does not promise higher throughput in every situation
 
-Với critical section đọc cực ngắn, contention nhỏ, hoặc JVM nhiều overhead, `StampedLock` không mặc định nhanh hơn `synchronized`. Ngay cả khi read-heavy, hiệu quả phụ thuộc thời gian giữ lock, số cores, cache coherence và scheduling.
+For ultra-short read critical sections, low contention, or high JVM overhead, `StampedLock` is not automatically faster than `synchronized`. Even in read-heavy workloads, effectiveness depends on lock hold duration, core count, cache coherence, and scheduling.
 
-**Chọn theo đúng yêu cầu trước**, rồi đo bằng benchmark có kiểm soát như JMH nếu quyết định về hiệu năng là quan trọng. Không đổi sang StampedLock chỉ vì tên nghe “tối ưu”.
+**Choose based on correctness requirements first**, then measure with controlled benchmarks such as JMH if performance decisions matter. Do not switch to `StampedLock` just because the name sounds "optimized".
 
-## 7. tryReadLock/tryWriteLock: stamp 0 nghĩa là không lấy được
+## 7. `tryReadLock`/`tryWriteLock`: stamp 0 means acquisition failed
 
-Các phương thức:
+The methods:
 
 ```java
 long readStamp = lock.tryReadLock();
 long writeStamp = lock.tryWriteLock();
 ```
 
-cố lấy khóa **ngay lập tức** và trả `0L` khi không thể lấy được theo điều kiện tại thời điểm thử. Chúng **không phải** phiên bản đảm bảo thành công. `0L` còn có thể là kết quả của `tryOptimisticRead()` khi đang có writer.
+attempt to acquire the lock **immediately** and return `0L` if it cannot be acquired under the conditions at the time of the attempt. They are **not** guaranteed-success variants. `0L` can also be the result of `tryOptimisticRead()` when a writer is active.
 
-### 7.1. Mẫu đúng khi tryReadLock có thể thất bại
+### 7.1. Correct pattern when `tryReadLock` may fail
 
 ```java
 long stamp = lock.tryReadLock();
 if (stamp == 0L) {
-    return Optional.empty(); // Theo business policy.
+    return Optional.empty(); // According to business policy.
 }
 try {
     return Optional.of(new Snapshot(left, right));
@@ -366,9 +366,9 @@ try {
 }
 ```
 
-Đây là đoạn trong một method trả `Optional<Snapshot>`, với `Snapshot` đã định nghĩa. Chỉ bước vào `try/finally` **sau khi biết stamp khác 0**.
+This is a snippet inside a method returning `Optional<Snapshot>`, with `Snapshot` already defined. Enter `try/finally` **only after confirming the stamp is nonzero**.
 
-Sai:
+Wrong:
 
 ```java
 long stamp = lock.tryReadLock();
@@ -379,14 +379,14 @@ try {
 }
 ```
 
-Nếu `tryReadLock()` trả 0, code vẫn đọc state không bảo vệ và gọi `unlockRead(0)` có thể ném `IllegalMonitorStateException`. Đây là anti-pattern.
+If `tryReadLock()` returns 0, the code still reads unprotected state and calls `unlockRead(0)`, which can throw `IllegalMonitorStateException`. This is an anti-pattern.
 
-### 7.2. Mẫu đúng khi tryWriteLock có thể thất bại
+### 7.2. Correct pattern when `tryWriteLock` may fail
 
 ```java
 long stamp = lock.tryWriteLock();
 if (stamp == 0L) {
-    return false; // Không lấy được ngay.
+    return false; // Could not acquire immediately.
 }
 try {
     updateSharedData();
@@ -396,17 +396,17 @@ try {
 }
 ```
 
-Code minh họa trong method trả `boolean`. Không được thực hiện mutation khi `stamp == 0L` nếu dữ liệu đó yêu cầu write lock.
+Illustrative code inside a method returning `boolean`. Never perform mutations when `stamp == 0L` if the data requires a write lock.
 
-### 7.3. 0 không phải bằng chứng về số reader/writer đang chờ
+### 7.3. 0 is not proof of waiting reader/writer counts
 
-Javadoc ghi rõ mọi phương thức “try” là **best effort**; kết quả 0 không mang một kết luận chắc chắn về toàn bộ trạng thái lock hoặc fairness. Cùng một lời gọi tiếp theo có thể thành công.
+Javadoc clearly states that all `try` methods are **best effort**; a 0 result yields no definitive conclusion about the entire lock state or fairness. An identical immediate follow-up call might succeed.
 
-Không xây thuật toán suy luận “0 tức hiện đang có đúng một writer” hay “0 tức đã deadlock”. Nó chỉ cho biết **lần thử đó không thành công**.
+Do not build algorithms inferring "0 means there is currently exactly one writer" or "0 means deadlock occurred". It only tells you **that attempt failed**.
 
-## 8. Timed tryLock và interruptible acquisition
+## 8. Timed `tryLock` and interruptible acquisition
 
-`readLock()` và `writeLock()` có thể chặn mà không trả về cho tới khi lấy được khóa. Trong hệ thống có giới hạn thời gian hoặc chính sách hủy, bạn có thể cần các biến thể khác.
+`readLock()` and `writeLock()` can block without returning until the lock is acquired. In systems with time limits or cancellation policies, you may need other variants.
 
 ### 8.1. Timed acquisition
 
@@ -414,7 +414,7 @@ Không xây thuật toán suy luận “0 tức hiện đang có đúng một wr
 long stamp = lock.tryWriteLock(200, TimeUnit.MILLISECONDS);
 
 if (stamp == 0L) {
-    return false; // Hết thời gian hoặc không thể lấy khóa.
+    return false; // Timed out or unable to acquire lock.
 }
 try {
     update();
@@ -424,11 +424,11 @@ try {
 }
 ```
 
-Đoạn này thuộc một method `throws InterruptedException` (hoặc phải xử lý interruption); `TimeUnit` được import từ `java.util.concurrent`. Nếu không lấy được khóa trong khoảng thời gian quy định, method trả **0**; nếu bị interrupt, nó có thể ném `InterruptedException`.
+This snippet belongs to a method declaring `throws InterruptedException` (or handling interruption); `TimeUnit` is imported from `java.util.concurrent`. If the lock cannot be acquired within the specified time, the method returns **0**; if interrupted, it can throw `InterruptedException`.
 
-Một timed `tryReadLock(time,unit)` cũng có cùng mẫu giữ stamp, kiểm tra 0 rồi `unlockRead` trong `finally`.
+A timed `tryReadLock(time,unit)` follows the exact same pattern of holding the stamp, checking for 0, and calling `unlockRead` in `finally`.
 
-### 8.2. readLockInterruptibly và writeLockInterruptibly
+### 8.2. `readLockInterruptibly` and `writeLockInterruptibly`
 
 ```java
 long stamp = lock.readLockInterruptibly();
@@ -439,7 +439,7 @@ try {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 long stamp = lock.writeLockInterruptibly();
@@ -450,43 +450,43 @@ try {
 }
 ```
 
-Hai snippet này ở trong method `throws InterruptedException`. Nếu acquisition **bị interrupt trước khi thành công**, nó ném `InterruptedException`; vì assignment stamp chưa hoàn thành, code **không vào phần `try/finally`** để unlock một khóa chưa lấy được.
+Both snippets belong in methods declaring `throws InterruptedException`. If acquisition **is interrupted before succeeding**, it throws `InterruptedException`; because the stamp assignment never completes, execution **does not enter `try/finally`** to unlock an unacquired lock.
 
-Nếu bạn catch `InterruptedException` ở tầng trên, nên tuân thủ chính sách cancellation của ứng dụng; khi không rethrow, thường cần `Thread.currentThread().interrupt()` để khôi phục cờ interrupt. Không nuốt interrupt rồi retry vô hạn.
+If you catch `InterruptedException` at a higher layer, follow the application's cancellation policy; when not rethrowing, you typically need `Thread.currentThread().interrupt()` to restore the interrupt flag. Do not swallow the interrupt and retry infinitely.
 
-### 8.3. Đừng dùng readLock/writeLock như timed API
+### 8.3. Do not use `readLock`/`writeLock` as timed APIs
 
-`readLock()` và `writeLock()` không nhận timeout và không tự tuân thủ một deadline bên ngoài. Nếu thread phải phản ứng với cancellation/timeout, dùng biến thể timed/interruptible và thiết kế giới hạn thời gian cho cả critical section lẫn việc chờ lock.
+`readLock()` and `writeLock()` take no timeout and do not obey an external deadline on their own. If a thread must respond to cancellation/timeouts, use the timed/interruptible variants and design time limits for both lock waiting and the critical section.
 
-**Lưu ý:** Timeout khi **đợi lấy khóa** không tự giới hạn thời gian chạy trong `try` sau khi khóa đã được cấp. Nếu bạn giữ write lock để gọi HTTP hay cơ sở dữ liệu chậm, timed acquisition không giải quyết được thời gian giữ khóa quá dài.
+**Note:** A timeout on **waiting to acquire the lock** does not bound the execution duration inside `try` once the lock has been granted. If you hold a write lock while making a slow HTTP or database call, timed acquisition does not solve excessive lock-hold durations.
 
-## 9. StampedLock không reentrant: bẫy nested calls
+## 9. `StampedLock` is non-reentrant: the nested-call trap
 
-Theo Javadoc, StampedLock **không reentrant**. Nó không hỗ trợ mô hình “cùng thread đã giữ write lock thì cứ gọi writeLock lần nữa để tăng reentrant hold count” như `ReentrantLock`.
+Per Javadoc, `StampedLock` is **not reentrant**. It does not support the model of "the same thread already holding the write lock calls `writeLock` again to increment a reentrant hold count" like `ReentrantLock`.
 
-Một ví dụ có thể deadlock:
+An example that can deadlock:
 
 ```java
 void outerWrite() {
     long outer = lock.writeLock();
     try {
-        innerWrite(); // Nếu innerWrite() cũng gọi writeLock()!
+        innerWrite(); // If innerWrite() also calls writeLock()!
     } finally {
         lock.unlockWrite(outer);
     }
 }
 ```
 
-Đây là anti-pattern nếu `innerWrite` cũng lấy cùng StampedLock. Thread đang giữ write lock lại cố đợi một write lock độc quyền thứ hai mà nó chưa giải phóng; không có tái nhập cho thread sở hữu như ReentrantLock.
+This is an anti-pattern if `innerWrite` also acquires the same `StampedLock`. The thread holding the write lock tries to wait for a second exclusive write lock that it has not yet released; there is no owner re-entry as in `ReentrantLock`.
 
-### 9.1. Khi giữ read lock mà cần ghi
+### 9.1. When holding a read lock and needing to write
 
-Cũng không nên:
+Also avoid:
 
 ```java
 long readStamp = lock.readLock();
 try {
-    long writeStamp = lock.writeLock(); // Có thể tự chờ mãi.
+    long writeStamp = lock.writeLock(); // Can block on itself forever.
     try {
         mutateState();
     } finally {
@@ -497,17 +497,17 @@ try {
 }
 ```
 
-Vì read lock còn giữ, write lock không thể được cấp độc quyền. **Đừng tự nâng read → write bằng cách gọi writeLock trong khi vẫn giữ read lock.**
+Because the read lock is still held, the write lock cannot be granted exclusively. **Never attempt to upgrade read → write by calling `writeLock` while still holding a read lock.**
 
-Thay vào đó:
+Instead:
 
-- Dùng `tryConvertToWriteLock(readStamp)` nếu phù hợp; chỉ thành công khi điều kiện chuyển mode cho phép.
-- Hoặc **giải phóng read lock**, lấy write lock, rồi **kiểm tra lại điều kiện nghiệp vụ** sau khi đã có write lock.
-- Hoặc thiết kế method nhận stamp và không tự lấy lại khóa, với contract rõ và không lộ stamp cho caller tùy tiện.
+- Use `tryConvertToWriteLock(readStamp)` if appropriate; it succeeds only when mode-conversion conditions permit.
+- Or **release the read lock**, acquire the write lock, and **re-check the business condition** after acquiring the write lock.
+- Or design internal methods that accept or assume a held lock without re-acquiring, with clear contracts and without exposing stamps arbitrarily to callers.
 
-### 9.2. Phân lớp method “locked” và “unlocked” một cách rõ ràng
+### 9.2. Clearly separate "locked" and "unlocked" method layers
 
-Một cách phòng deadlock:
+One way to prevent deadlock:
 
 ```java
 public void update(int delta) {
@@ -525,21 +525,21 @@ private void updateUnderWriteLock(int delta) {
 }
 ```
 
-Method private `updateUnderWriteLock` **không lấy khóa lần nữa**; caller phải bảo đảm đang giữ write lock. Đặt tên rõ và tránh cho code ngoài class gọi nhầm.
+The private method `updateUnderWriteLock` **does not acquire the lock again**; the caller must ensure the write lock is already held. Name it clearly and keep code outside the class from calling it by mistake.
 
-### 9.3. Không phải mọi lần gọi readLock lặp đều “đợi mãi”
+### 9.3. Not every repeated `readLock` call "blocks forever"
 
-Tính **non-reentrant** ở đây nghĩa là lock không theo dõi ownership/thread và không cung cấp reentrant semantics. Không nên đơn giản hóa thành “cùng thread gọi readLock lần hai luôn block”: hai read locks có thể cùng được cấp khi không có writer, nhưng chính sách lập lịch và tương tác với writer đang chờ khiến cách sử dụng lồng nhau rủi ro.
+**Non-reentrant** here means the lock does not track ownership/threads and does not provide reentrant semantics. Do not oversimplify this to "the same thread calling `readLock` a second time always blocks": two read locks can be granted when no writer is present, yet scheduling policies and interactions with waiting writers make nested usage risky.
 
-Quy tắc an toàn vẫn là **không tự tái lấy khóa trong một critical section đang giữ stamp**, trừ khi bạn hiểu đầy đủ protocol và lý do.
+The safe rule remains **never re-acquire the same lock inside a critical section already holding a stamp**, unless you fully understand the protocol and reason.
 
-## 10. Chuyển mode và mở khóa bằng stamp cuối cùng
+## 10. Mode conversion and unlocking with the final stamp
 
-`StampedLock` có `tryConvertToWriteLock(stamp)`, `tryConvertToReadLock(stamp)` và `tryConvertToOptimisticRead(stamp)`. Đó là các phép **chuyển mode có điều kiện**, không phải lệnh luôn thành công.
+`StampedLock` has `tryConvertToWriteLock(stamp)`, `tryConvertToReadLock(stamp)`, and `tryConvertToOptimisticRead(stamp)`. These are **conditional mode conversions**, not guaranteed-success operations.
 
-Khi một phép conversion **thành công**, kết quả trả về có thể là **stamp mới**. Khi đó bạn phải dùng stamp mới và đúng mode để unlock, không tiếp tục unlock stamp read cũ như chưa từng chuyển.
+When a conversion **succeeds**, the return value may be a **new stamp**. You must then use that new stamp and matching mode to unlock, rather than continuing to unlock the old read stamp as if no conversion happened.
 
-### 10.1. Một lần chuyển read → write không có reader khác
+### 10.1. A read → write conversion with no other readers
 
 ```java
 long stamp = lock.readLock();
@@ -547,22 +547,22 @@ try {
     long converted = lock.tryConvertToWriteLock(stamp);
     if (converted != 0L) {
         stamp = converted;
-        // Từ đây đang giữ write lock.
+        // From here on, holding the write lock.
         left += 1;
         right += 1;
     }
 } finally {
-    lock.unlock(stamp); // Tự nhận mode của stamp cuối.
+    lock.unlock(stamp); // Automatically detects the mode of the final stamp.
 }
 ```
 
-Trong môi trường **không có reader khác** và khóa vẫn ở trạng thái phù hợp, conversion có thể thành công. Nếu thất bại, `converted==0` nhưng **read lock gốc vẫn cần được giải phóng**, vì conversion thất bại không phải là unlock.
+In an environment **with no other readers** and a suitable lock state, conversion can succeed. If it fails, `converted == 0`, yet **the original read lock still needs to be released**, because a failed conversion does not unlock.
 
-Đoạn trên dùng `unlock(stamp)` chung ở `finally` vì stamp có thể là read hoặc write. **Không gọi đồng thời `unlockRead(oldStamp)` và `unlockWrite(newStamp)`**; khi chuyển thành công, quyền giữ lock cũ đã được chuyển theo mode.
+The snippet above uses the general `unlock(stamp)` in `finally` because `stamp` may be either read or write. **Do not call both `unlockRead(oldStamp)` and `unlockWrite(newStamp)`**; upon successful conversion, the old lock hold has been transitioned by mode.
 
-### 10.2. Nếu conversion thất bại thì sao?
+### 10.2. What if conversion fails?
 
-Một phương án đúng là giải phóng read lock, lấy write lock, **đọc lại điều kiện** trước khi cập nhật:
+A valid approach is to release the read lock, acquire the write lock, and **re-read the condition** before updating:
 
 ```java
 long stamp = lock.readLock();
@@ -572,7 +572,7 @@ try {
     if (writeStamp != 0L) {
         stamp = writeStamp;
         converted = true;
-        // Ghi khi đang giữ write lock.
+        // Write while holding the write lock.
         updateConditionally();
     }
 } finally {
@@ -582,7 +582,7 @@ try {
 if (!converted) {
     long writeStamp = lock.writeLock();
     try {
-        // Kiểm tra LẠI điều kiện do có một khoảng không khóa.
+        // Re-check the condition because there was an unlocked gap.
         updateConditionally();
     } finally {
         lock.unlockWrite(writeStamp);
@@ -590,19 +590,19 @@ if (!converted) {
 }
 ```
 
-Snippet giả định `updateConditionally` tự kiểm tra điều kiện hiện thời dưới write lock, và không tự lấy lại lock. Khoảng thời gian giữa unlock read và lấy write lock có thể có writer khác cập nhật state; không dùng kết quả đọc trước đó như sự thật vĩnh viễn.
+The snippet assumes `updateConditionally` checks the current condition itself under the write lock and does not re-acquire the lock. During the gap between unlocking read and acquiring write, another writer may have updated the state; never treat previously read results as permanent truth.
 
-### 10.3. Không nhầm conversion với tryLock mới
+### 10.3. Do not confuse conversion with a new `tryLock`
 
-`tryConvertToWriteLock` có thể giữ/chuyển cùng một quyền truy cập đang có. `writeLock` là yêu cầu acquire mới. Nếu đang giữ read lock mà acquire write mới, có thể tự deadlock. Khi conversion thành công, thay đổi mode và stamp phải được xử lý ngay trong mã.
+`tryConvertToWriteLock` can preserve/convert the existing access right. `writeLock` is a new acquisition request. Acquiring a new write lock while holding a read lock risks self-deadlock. When conversion succeeds, the mode and stamp change must be handled immediately in code.
 
-### 10.4. Vì sao `unlock(stamp)` không nên được lạm dụng?
+### 10.4. Why shouldn't `unlock(stamp)` be overused?
 
-`unlock(stamp)` tiện khi mode cuối có thể thay đổi, nhưng với những method chỉ lấy read hoặc chỉ lấy write, `unlockRead`/`unlockWrite` rõ ràng và dễ phát hiện lỗi hơn. Dùng phương thức chuyên biệt làm nổi bật contract của critical section.
+`unlock(stamp)` is convenient when the final mode can vary, but for methods that only acquire read or only acquire write, `unlockRead`/`unlockWrite` is clearer and makes bugs easier to spot. Using the specialized method highlights the critical section's contract.
 
-## 11. Optimistic read: không giữ khóa, không unlock
+## 11. Optimistic read: no lock held, no unlock
 
-Một trong những tính năng đặc trưng của StampedLock là **optimistic read**. Tuy nhiên, đó **không phải** một read lock đã được cấp.
+One signature feature of `StampedLock` is **optimistic reading**. However, it is **not** an acquired read lock.
 
 ```java
 long stamp = lock.tryOptimisticRead();
@@ -611,13 +611,13 @@ int a = left;
 int b = right;
 
 if (!lock.validate(stamp)) {
-    // Phải đọc lại dưới readLock, không tin hai giá trị vừa lấy.
+    // Must re-read under readLock; do not trust the two values just read.
 }
 ```
 
-Javadoc lưu ý optimistic reads có thể quan sát dữ liệu **không nhất quán ngay trong lúc đang đọc**, đặc biệt khi truy cập cấu trúc object phức tạp. Với ví dụ hai primitive fields, ta có thể sao chép vào local variables, validate rồi chỉ dùng snapshot nếu hợp lệ.
+Javadoc notes that optimistic reads can observe **inconsistent** data while reading, especially when accessing complex object structures. In the example of two primitive fields, we can copy them to local variables, validate, and use the snapshot only if valid.
 
-### 11.1. Mẫu fallback sang readLock
+### 11.1. Fallback pattern to `readLock`
 
 ```java
 Snapshot optimisticSnapshot() {
@@ -638,73 +638,73 @@ Snapshot optimisticSnapshot() {
 }
 ```
 
-Đoạn này thuộc class giữ `StampedLock lock` cùng hai primitive fields và `Snapshot` record. Khi `validate(stamp)` true, các giá trị đã đọc được chấp nhận theo contract optimistic. Khi false, lấy read lock **thật**, đọc lại và unlockRead trong finally.
+This snippet belongs to a class holding a `StampedLock lock` along with two primitive fields and the `Snapshot` record. When `validate(stamp)` is true, the read values are accepted under the optimistic contract. When false, acquire a **real** read lock, re-read, and call `unlockRead` in `finally`.
 
-**Không viết `finally { unlockRead(optimisticStamp); }`**: optimistic stamp không tương ứng một read lock đang được giữ. Ngoài ra, không đọc/traverse object graph phức tạp trong optimistic section nếu các field/cấu trúc có thể ở trạng thái tạm thời mà code không xử lý được an toàn.
+**Never write `finally { unlockRead(optimisticStamp); }`**: an optimistic stamp does not correspond to a held read lock. Furthermore, do not read/traverse complex object graphs inside an optimistic section if fields/structures can be in transient states that code cannot handle safely.
 
-### 11.2. Đừng nói optimistic read “luôn nhanh hơn”
+### 11.2. Do not claim optimistic reading is "always faster"
 
-Optimistic read có thể rẻ khi ít write, nhưng cần validate, fallback và phải chịu rủi ro đọc tạm không nhất quán. Với state phức tạp, các bước bổ sung có thể khó đúng và không đáng giá. Dùng `readLock` đơn giản khi cần tính nhất quán và dễ bảo trì.
+Optimistic reads can be cheap when writes are rare, but require validation, fallback, and handling the risk of transiently inconsistent reads. For complex state, the extra steps can be hard to get right and not worthwhile. Use a simple `readLock` when consistency and maintainability matter.
 
-## 12. Memory visibility và giới hạn bảo đảm
+## 12. Memory visibility and guarantee limits
 
-Khóa không chỉ quản lý việc reader/writer đi vào critical section; nó còn đóng vai trò trong **memory synchronization**.
+Locks do not merely manage reader/writer entry into critical sections; they also play a role in **memory synchronization**.
 
-Javadoc StampedLock quy định các phương thức khóa thành công có hiệu ứng đồng bộ bộ nhớ như hành động Lock theo Java Memory Model. Mở write lock thành công có hiệu ứng tương ứng với Unlock action. Khi tất cả các field liên quan được đọc/ghi theo cùng protocol, reader thấy state phù hợp thay vì một tổ hợp dữ liệu do data race.
+`StampedLock` Javadoc specifies that successful lock-acquisition methods have memory synchronization effects like a Lock action in the Java Memory Model. Successfully releasing a write lock has effects corresponding to an Unlock action. When all relevant fields are read/written under the same protocol, readers see consistent state rather than a mix of values from a data race.
 
-Tuy nhiên:
+However:
 
-- Không gọi `lock.readLock()` chỉ để “ép CPU đọc cache mới nhất” rồi truy cập những đối tượng không được bảo vệ đúng cách ở ngoài vùng khóa.
-- Không khẳng định mọi mutable object reference trở thành immutable nhờ lock.
-- Không thay `finally` bằng suy luận “JVM tự dọn khóa khi exception”.
-- Không coi optimistic read chưa validate có cùng memory guarantee như locked read.
-- Không dùng một StampedLock khác để mở khóa đã lấy bằng lock ban đầu.
+- Do not call `lock.readLock()` just to "force the CPU to read the latest cache" and then access unprotected objects outside the lock region.
+- Do not assume every mutable object reference becomes immutable because of a lock.
+- Do not replace `finally` by reasoning "the JVM cleans up locks on exception".
+- Do not treat an unvalidated optimistic read as having the same memory guarantees as a locked read.
+- Do not use one `StampedLock` to unlock a lock acquired from another `StampedLock`.
 
-### 12.1. Dữ liệu immutable và escape khỏi critical section
+### 12.1. Immutable data and escaping the critical section
 
-Nếu bạn tạo immutable snapshot từ các primitive/immutable values trong read lock, caller có thể sử dụng sau khi đã unlock. Nhưng nếu snapshot chỉ chứa reference tới một `ArrayList` mutable nội bộ và caller có thể sửa hoặc đọc ngoài lock, vẫn có vấn đề.
+If you construct an immutable snapshot from primitives/immutable values inside a read lock, the caller can safely use it after unlocking. But if the snapshot holds a reference to an internal mutable `ArrayList` and the caller can mutate or read it outside the lock, problems remain.
 
-Khi dữ liệu là collections, hãy cân nhắc **defensive copy trong vùng bảo vệ** (với chi phí phù hợp) hoặc thiết kế snapshot immutable. Điều này liên quan tính đúng của dữ liệu, không chỉ chuyện `unlockRead` được gọi.
+For collections, consider **defensive copying inside the protected region** (with appropriate cost) or designing an immutable snapshot. This concerns data correctness, not just whether `unlockRead` was called.
 
-## 13. Đừng để external IO kéo dài lock scope
+## 13. Do not let external I/O extend lock scope
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 long stamp = lock.writeLock();
 try {
-    remoteService.call(); // HTTP/network có thể chậm, timeout.
+    remoteService.call(); // HTTP/network can be slow or time out.
     updateState();
 } finally {
     lock.unlockWrite(stamp);
 }
 ```
 
-Nếu remote call mất nhiều giây, tất cả read/write cùng lock có thể phải chờ. Nếu remote client tự gọi callback vào object hiện tại và callback lại cần lock, còn có nguy cơ vòng phụ thuộc/deadlock.
+If the remote call takes several seconds, all reads and writes on the same lock must wait. If the remote client invokes a callback into the current object that also needs the lock, a dependency cycle/deadlock can occur.
 
-Nên ưu tiên:
+Prefer:
 
-1. Chuẩn bị input, validate và gọi IO **ngoài lock** nếu không phá yêu cầu nhất quán.
-2. Sau IO, lấy write lock, **kiểm tra lại** version/điều kiện trước khi commit.
-3. Commit nội bộ nhanh, giải phóng lock trong finally.
-4. Nếu phải giữ một transaction logic qua nhiều hệ thống, dùng một protocol/transaction phù hợp, không cố kéo dài local JVM lock qua network.
+1. Prepare inputs, validate, and invoke I/O **outside the lock** if doing so does not break consistency requirements.
+2. After I/O, acquire the write lock and **re-check** versions/conditions before committing.
+3. Commit internally quickly, releasing the lock in `finally`.
+4. If a logical transaction must span multiple systems, use an appropriate protocol/transaction rather than stretching a local JVM lock across the network.
 
-**Không có một mẫu chung cho mọi giao dịch**: việc tách IO ra ngoài lock có thể dẫn tới kết quả lỗi thời, nên cần kiểm tra lại state trước khi ghi. Đừng đổi deadlock thành race bằng cách tự ý bỏ khóa mà không giữ bất biến.
+**There is no single universal pattern for every transaction**: moving I/O outside a lock can produce stale results, so state must be re-checked before writing. Never turn a deadlock into a race by arbitrarily dropping locks without preserving invariants.
 
-## 14. So sánh với synchronized, ReentrantLock và ReentrantReadWriteLock
+## 14. Comparison with `synchronized`, `ReentrantLock`, and `ReentrantReadWriteLock`
 
-| Công cụ | Đọc song song? | Có reentrant? | Cách mở khóa | Điểm dùng phù hợp |
+| Tool | Concurrent reads? | Reentrant? | How unlocked | Good fit |
 | --- | --- | --- | --- | --- |
-| `synchronized` | Không đối với cùng monitor | Có | Tự động khi rời monitor/block | Bảo vệ state đơn giản, dễ đọc |
-| `ReentrantLock` | Không với cùng lock | Có | `unlock()` trong finally | Lock độc quyền, condition/tryLock/fairness tùy chọn |
-| `ReentrantReadWriteLock` | Có nhiều reader | Có | `readLock().unlock()` / `writeLock().unlock()` trong finally | Cần read/write lock với reentrant semantics |
-| `StampedLock` | Có nhiều reader | **Không** | `unlockRead(stamp)` / `unlockWrite(stamp)` trong finally | Internal component cần stamped reads/writes và tùy chọn optimistic read |
+| `synchronized` | No for the same monitor | Yes | Automatically when leaving monitor/block | Simple state protection, easy to read |
+| `ReentrantLock` | No for the same lock | Yes | `unlock()` in `finally` | Exclusive lock, optional `Condition`/tryLock/fairness |
+| `ReentrantReadWriteLock` | Yes, multiple readers | Yes | `readLock().unlock()` / `writeLock().unlock()` in `finally` | Need read/write lock with reentrant semantics |
+| `StampedLock` | Yes, multiple readers | **No** | `unlockRead(stamp)` / `unlockWrite(stamp)` in `finally` | Internal components needing stamped reads/writes and optional optimistic reads |
 
-**Không có “best lock” cho mọi ứng dụng.** `StampedLock` có thêm mode và stamp, yêu cầu quản lý token đúng nên độ phức tạp cao hơn. Nếu hệ thống cần reentrant locking, `Condition` hoặc ownership quen thuộc của Lock, có thể dùng công cụ khác.
+**There is no "best lock" for every application.** `StampedLock` adds modes and stamps requiring proper token management, increasing complexity. If a system needs reentrant locking, `Condition`, or familiar `Lock` ownership, another tool may fit better.
 
-### 14.1. StampedLock không trực tiếp implements Lock/ReadWriteLock
+### 14.1. `StampedLock` does not directly implement `Lock`/`ReadWriteLock`
 
-`StampedLock` có các adapter:
+`StampedLock` provides adapters:
 
 ```java
 Lock readView = lock.asReadLock();
@@ -712,13 +712,13 @@ Lock writeView = lock.asWriteLock();
 ReadWriteLock rwView = lock.asReadWriteLock();
 ```
 
-Adapter giúp dùng với API chấp nhận `Lock`/`ReadWriteLock`, nhưng không đổi bản chất StampedLock thành reentrant. Các Lock view **không hỗ trợ Condition**; gọi `newCondition()` ném `UnsupportedOperationException` theo Javadoc.
+Adapters help interoperate with APIs accepting `Lock`/`ReadWriteLock`, but do not make `StampedLock` reentrant. Lock views **do not support `Condition`**; calling `newCondition()` throws `UnsupportedOperationException` per Javadoc.
 
-Nếu đã chọn API dùng raw stamp, nên giữ phong cách nhất quán trong class để tránh trộn nhầm vòng đời của view lock và stamp lock. Không gọi `readView.unlock()` thay cho `unlockRead(stamp)` nếu không có lý do và protocol tương ứng.
+If you choose the raw stamp API, keep a consistent style within the class to avoid accidentally mixing view-lock and stamp-lock lifecycles. Do not call `readView.unlock()` in place of `unlockRead(stamp)` without a matching protocol and reason.
 
-### 14.2. asReadLock giúp bớt quản lý stamp, nhưng không đổi yêu cầu finally
+### 14.2. `asReadLock` removes stamp management, not the `finally` requirement
 
-Với Lock view:
+With a Lock view:
 
 ```java
 Lock readView = lock.asReadLock();
@@ -730,24 +730,24 @@ try {
 }
 ```
 
-Đây là snippet trong method. `finally` vẫn quan trọng, chỉ khác là view nhận trách nhiệm quản lý stamp bên dưới. Khi mục tiêu cụ thể là hiểu `StampedLock.readLock()`/`writeLock()`, nên học raw stamp trước.
+This is a snippet inside a method. `finally` remains just as essential; the only difference is that the view manages the stamp underneath. When the specific goal is understanding `StampedLock.readLock()`/`writeLock()`, learn raw stamps first.
 
-## 15. Thiết kế unit test concurrency không bị flaky
+## 15. Designing non-flaky concurrency unit tests
 
-### 15.1. Không dùng Thread.sleep để đoán thứ tự lấy khóa
+### 15.1. Do not use `Thread.sleep` to guess lock acquisition order
 
-Test như:
+A test like:
 
 ```java
 Thread.sleep(50);
-// Mong rằng reader đã lấy khóa.
+// Hope the reader has acquired the lock.
 ```
 
-không chứng minh reader đã chạy, bởi scheduler, CPU, GC và CI có thể thay đổi. Thay bằng `CountDownLatch`: mỗi reader đếm xuống **sau khi đã lấy read lock**, test chờ cả hai báo sẵn sàng rồi mới thử write lock.
+does not prove the reader ran, as schedulers, CPUs, GC, and CI environments vary. Use `CountDownLatch` instead: each reader counts down **after acquiring the read lock**, and the test waits for both signals before attempting the write lock.
 
-### 15.2. Test hai read lock đồng thời
+### 15.2. Testing two concurrent read locks
 
-Tạo executor hai thread. Cả hai reader chạy:
+Create a two-thread executor. Both readers execute:
 
 ```java
 long stamp = lock.readLock();
@@ -759,49 +759,49 @@ try {
 }
 ```
 
-Trong test chính:
+In the main test:
 
-1. Đợi `ready.await()` sau khi cả hai reader đã lấy khóa.
-2. `lock.getReadLockCount()` được dùng như **dữ liệu quan sát** để xác nhận trong fixture rằng có hai read holds.
-3. Gọi `tryWriteLock()`; với hai reader đang thực sự giữ lock, lần thử trả 0.
-4. Thả `release`.
-5. Chờ tasks hoàn tất rồi kiểm tra writer có thể lấy khóa.
+1. Wait on `ready.await()` after both readers have acquired the lock.
+2. `lock.getReadLockCount()` is used as **observational data** to confirm in the fixture that two read holds exist.
+3. Call `tryWriteLock()`; with both readers genuinely holding the lock, the attempt returns 0.
+4. Release `release`.
+5. Wait for tasks to complete, then verify the writer can acquire the lock.
 
-**`getReadLockCount()` là API cho monitoring, không nên dùng làm điều kiện điều khiển đồng bộ trong production.** Test này có latch điều khiển state nên phép đọc được giải thích trong phạm vi fixture.
+**`getReadLockCount()` is a monitoring API and should not be used as a synchronization control condition in production.** This test uses latches to control state so the reading is valid within the fixture scope.
 
-### 15.3. Test finally khi throw
+### 15.3. Testing `finally` on throws
 
-- Có một method lấy write lock rồi ném `IllegalStateException` trong `try`, unlock trong `finally`.
-- Caller catch exception, sau đó gọi `tryWriteLock` và kiểm tra stamp khác 0.
-- Lặp lại tương tự với read lock rồi `tryReadLock`.
-- Đảm bảo lần thử thành công cũng được unlock trong `finally`, tránh test tự rò rỉ lock.
+- Have a method acquire the write lock and throw `IllegalStateException` inside `try`, unlocking in `finally`.
+- The caller catches the exception, then calls `tryWriteLock` and checks that the stamp is nonzero.
+- Repeat similarly with the read lock and `tryReadLock`.
+- Ensure the successful verification attempt is also unlocked in `finally` so the test itself does not leak a lock.
 
-### 15.4. Test sai stamp và double unlock
+### 15.4. Testing wrong stamps and double unlock
 
-Sau một lần `unlockRead(stamp)` thành công, gọi `unlockRead(stamp)` lần hai phải bị từ chối trong trạng thái test hiện tại; Javadoc quy định `IllegalMonitorStateException` nếu stamp không khớp trạng thái lock.
+After a successful `unlockRead(stamp)`, calling `unlockRead(stamp)` a second time must be rejected in the test state; Javadoc specifies `IllegalMonitorStateException` when the stamp does not match the lock state.
 
-Đừng dựa vào chuỗi exception message; kiểm tra kiểu exception. Và đừng tái sử dụng một stamp của lock instance này để mở khóa một lock instance khác.
+Do not assert on exception message strings; check the exception type. And never reuse a stamp from one lock instance to unlock a different lock instance.
 
-### 15.5. Test conversion rồi unlock stamp mới
+### 15.5. Testing conversion then unlocking the new stamp
 
-Giữ duy nhất một read lock, thử `tryConvertToWriteLock`. Nếu conversion thành công, cập nhật biến stamp rồi gọi `unlock(stamp)` trong finally. Test này xác minh **quy tắc quản lý token sau chuyển mode**, không phải lời hứa conversion sẽ luôn thành công khi có luồng khác tranh chấp.
+Hold a single read lock and attempt `tryConvertToWriteLock`. If conversion succeeds, update the stamp variable and call `unlock(stamp)` in `finally`. This test verifies **token-management rules after mode conversion**, not a promise that conversion always succeeds under contention from other threads.
 
-## 16. Chương trình Java 17+ hoàn chỉnh
+## 16. Complete Java 17+ program
 
-Ví dụ dưới đây minh họa trọn bộ:
+The example below demonstrates the full suite:
 
-- Reader đọc cùng hai field qua `readLock`.
-- Writer cập nhật cặp qua `writeLock`.
-- Exception trong body của read/write không làm rò rỉ lock vì `finally`.
-- Thử write khi đang giữ read và thử read khi đang giữ write đều thất bại ngay bằng phiên bản `try...Lock`.
-- Hai luồng thực sự giữ read lock cùng lúc; writer bị từ chối trong trạng thái đó.
-- Một writer cập nhật sau khi hai readers kết thúc.
-- Double unlock bị báo lỗi.
-- Conversion thành công từ read stamp sang write stamp và dùng `unlock(stamp)`.
-- Timed tryReadLock trả 0 khi write lock vẫn đang được giữ.
-- `ExecutorService` được shutdown, kết quả không phụ thuộc tên thread hoặc race thắng.
+- A reader reads two fields together via `readLock`.
+- A writer updates the pair via `writeLock`.
+- Exceptions in read/write bodies do not leak locks because of `finally`.
+- Attempting write while holding read and read while holding write both fail immediately using `try...Lock`.
+- Two threads genuinely hold the read lock concurrently; the writer is rejected in that state.
+- A writer updates after both readers finish.
+- Double unlock triggers an error.
+- Successful conversion from a read stamp to a write stamp uses `unlock(stamp)`.
+- Timed `tryReadLock` returns 0 while the write lock is still held.
+- `ExecutorService` is shut down, and results do not depend on thread names or race winners.
 
-Tạo file **`StampedLockFinallyDemo.java`**:
+Create the file **`StampedLockFinallyDemo.java`**:
 
 ```java
 import java.util.*;
@@ -888,7 +888,7 @@ public class StampedLockFinallyDemo {
         pair.addBoth(3);
         System.out.println("afterWrite=" + pair.snapshot());
 
-        // Một exception trong write body không giữ khóa mãi.
+        // An exception in the write body does not keep the lock held forever.
         boolean writerExceptionCaught = false;
         try {
             pair.failUnderWriteLock();
@@ -906,7 +906,7 @@ public class StampedLockFinallyDemo {
             pair.lock.unlockWrite(writeAgain);
         }
 
-        // Tương tự với read body.
+        // Same for the read body.
         boolean readerExceptionCaught = false;
         try {
             pair.failUnderReadLock();
@@ -976,7 +976,7 @@ public class StampedLockFinallyDemo {
         System.out.println("afterReadersAndWriter="
                 + pair.snapshot());
 
-        // Stamp đã unlock không được sử dụng lần hai.
+        // An already-unlocked stamp must not be used a second time.
         long once = pair.lock.readLock();
         pair.lock.unlockRead(once);
         boolean invalidRejected = false;
@@ -989,7 +989,7 @@ public class StampedLockFinallyDemo {
         System.out.println("doubleUnlockRejected="
                 + invalidRejected);
 
-        // Conversion có thể thay mode: unlock theo stamp cuối.
+        // Conversion can change mode: unlock according to the final stamp.
         long toConvert = pair.lock.readLock();
         boolean converted = false;
         try {
@@ -1005,7 +1005,7 @@ public class StampedLockFinallyDemo {
         check(converted, "conversion");
         System.out.println("conversionUpdatedStamp=" + converted);
 
-        // Khi writer giữ lock, timed tryReadLock trả 0.
+        // While a writer holds the lock, timed tryReadLock returns 0.
         long timedWriter = pair.lock.writeLock();
         try {
             long noRead = pair.lock.tryReadLock(
@@ -1022,14 +1022,14 @@ public class StampedLockFinallyDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or newer:
 
 ```bash
 javac StampedLockFinallyDemo.java
 java StampedLockFinallyDemo
 ```
 
-**Stdout kỳ vọng chính xác khi các assertion đều qua:**
+**Exact expected stdout when all assertions pass:**
 
 ```text
 afterWrite=Snapshot[left=3, right=3]
@@ -1046,27 +1046,27 @@ timedReadWhileWriterHeld=0
 ALL CHECKS PASSED
 ```
 
-### 16.1. Giải thích output theo nhóm
+### 16.1. Grouping and explaining the output
 
-**Ghi/đọc ổn định:** `pair.addBoth(3)` tăng hai giá trị từ 0 lên 3. `snapshot()` đọc dưới read lock, nên nhận cặp `Snapshot[left=3,right=3]`.
+**Consistent write/read:** `pair.addBoth(3)` increments both values from 0 to 3. `snapshot()` reads under a read lock, so it receives `Snapshot[left=3, right=3]`.
 
-**Mở khóa sau exception:** Hai method cố ý ném exception trong `try` nhưng vẫn gọi `unlockWrite`/`unlockRead` trong `finally`. Các phương thức `tryWriteLock`/`tryReadLock` sau đó có thể cấp khóa thành công.
+**Unlocking after exceptions:** Both methods intentionally throw inside `try` yet still call `unlockWrite`/`unlockRead` in `finally`. Subsequent `tryWriteLock`/`tryReadLock` calls succeed in acquiring the lock.
 
-**Read và write xung đột:** Trong khi cùng luồng còn giữ read lock, `tryWriteLock` trả 0. Trong khi giữ write lock, `tryReadLock` trả 0. Đoạn test **không gọi writeLock() dạng chờ** trong read critical section, vì sẽ có nguy cơ tự chặn.
+**Read and write conflict:** While the same thread holds a read lock, `tryWriteLock` returns 0. While holding a write lock, `tryReadLock` returns 0. The test **does not call blocking `writeLock()`** inside the read critical section because doing so risks self-blocking.
 
-**Hai reader đồng thời:** Hai task được chạy trên pool có hai thread và mỗi task chỉ đếm `ready` sau khi đã lấy read lock. Thread chính đợi cả hai, rồi quan sát `getReadLockCount()==2` trong fixture. `tryWriteLock()==0` trong khi cả hai vẫn giữ read lock.
+**Two concurrent readers:** Two tasks run on a two-thread pool and each signals `ready` only after acquiring the read lock. The main thread waits for both, then observes `getReadLockCount() == 2` in the fixture. `tryWriteLock() == 0` while both still hold the read lock.
 
-**Sau khi readers mở khóa:** `release.countDown` cho phép hai task thoát, `CompletableFuture.allOf(...).join()` chờ chúng xong; sau đó writer tăng thêm 2, tạo `Snapshot[left=5,right=5]`.
+**After readers unlock:** `release.countDown` lets both tasks exit and `CompletableFuture.allOf(...).join()` waits for them to finish; afterward the writer adds 2 more, producing `Snapshot[left=5, right=5]`.
 
-**Double unlock:** Gọi `unlockRead` lần hai với stamp đã giải phóng ném `IllegalMonitorStateException`; test catch đúng loại nên in true.
+**Double unlock:** Calling `unlockRead` a second time with a released stamp throws `IllegalMonitorStateException`; the test catches the exact type and prints `true`.
 
-**Conversion:** Khi chỉ còn một read lock, conversion sang write lock có thể thành công. Mẫu đổi biến `toConvert` thành stamp mới và `unlock(toConvert)` đúng mode cuối.
+**Conversion:** When only one read lock remains, conversion to a write lock can succeed. The pattern updates `toConvert` to the new stamp and calls `unlock(toConvert)` for the final mode.
 
-**Timed read:** Khi write lock đang được giữ, `tryReadLock(5, MILLISECONDS)` không lấy được và trả 0. Nếu không xử lý được việc không cấp khóa, tuyệt đối không dùng stamp 0 để đọc shared state hay unlock.
+**Timed read:** While a write lock is held, `tryReadLock(5, MILLISECONDS)` fails to acquire and returns 0. If failure to acquire is not handled, never use stamp 0 to read shared state or unlock.
 
-## 17. Bài toán ứng dụng: repository với state có nhiều field
+## 17. Applied problem: repository with multi-field state
 
-Giả sử một service giữ bộ ba trường:
+Suppose a service maintains a triplet of fields:
 
 ```java
 private long accepted;
@@ -1074,9 +1074,9 @@ private long rejected;
 private long total;
 ```
 
-Bất biến: `total == accepted + rejected`. Một luồng cập nhật counters, luồng khác đọc để hiển thị.
+Invariant: `total == accepted + rejected`. One thread updates the counters, while another reads them for display.
 
-### 17.1. Nếu không có cùng lock
+### 17.1. Without a shared lock
 
 Writer:
 
@@ -1085,9 +1085,9 @@ accepted++;
 total++;
 ```
 
-Reader có thể đọc `accepted` mới và `total` cũ nếu không có đồng bộ phù hợp. Việc mỗi phép đọc `long` riêng lẻ diễn ra không đủ đảm bảo **snapshot của bộ ba** phù hợp bất biến.
+A reader might read the new `accepted` and the old `total` without proper synchronization. Each individual `long` read being safe on its own does not ensure a **snapshot of the triplet** satisfies the invariant.
 
-### 17.2. Có read/write lock bảo vệ nhóm field
+### 17.2. Protecting the field group with a read/write lock
 
 ```java
 void accept() {
@@ -1110,13 +1110,13 @@ Counters snapshot() {
 }
 ```
 
-Đây là snippet trong class có `lock` và `record Counters(long accepted,long rejected,long total){}`. Cặp critical sections cùng một lock giúp reader nhìn một bộ ba không bị writer chen giữa, miễn mọi mutation của ba field tuân thủ protocol.
+This is a snippet in a class with `lock` and `record Counters(long accepted, long rejected, long total) {}`. Pairing critical sections on the same lock lets readers observe a triplet free of writer interleaving, provided every mutation of the three fields follows the protocol.
 
-Nếu có callback bên ngoài như gửi metric, gửi network hoặc ghi log chậm, đừng tự động giữ lock trong suốt những thao tác ấy. Trước tiên copy snapshot dưới read lock; rồi log/publish ngoài lock nếu nghiệp vụ cho phép.
+If there are external callbacks such as sending metrics, network calls, or slow logging, do not automatically hold the lock across those operations. Copy the snapshot first under the read lock, then log/publish outside the lock if business rules permit.
 
-### 17.3. Nếu cần cập nhật theo trạng thái hiện tại
+### 17.3. When updates depend on current state
 
-Một operation kiểu “nếu total chưa vượt max thì accept” cần **đọc điều kiện và cập nhật cùng trong write lock**, không phải đọc với read lock rồi thả ra rồi write mà không kiểm tra lại:
+An operation like "if `total` has not exceeded `max`, accept" must **check the condition and update together inside a write lock**, rather than reading under a read lock, releasing, and writing without re-checking:
 
 ```java
 boolean acceptIfRoom(long limit) {
@@ -1134,223 +1134,223 @@ boolean acceptIfRoom(long limit) {
 }
 ```
 
-Đây là method trong class với các field đã nêu. Nếu bạn chỉ đọc `total` dưới read lock, unlock, rồi viết sau đó mà không recheck, hai writer có thể cùng dựa trên một điều kiện cũ. Đây là bẫy **TOCTOU**: readLock bảo vệ một phép đọc, nhưng không tự giữ điều kiện đúng sau khi đã mở khóa.
+This is a method inside the class with the stated fields. If you only read `total` under a read lock, unlock, and write later without re-checking, two writers could both act on a stale condition. This is the **TOCTOU** trap: `readLock` protects a single read, not the persistence of the condition after unlocking.
 
-## 18. Các trường hợp ngoại lệ, lỗi và rủi ro phổ biến
+## 18. Exceptions, common mistakes, and risks
 
-### Lỗi 1. Lấy read lock rồi quên unlock khi có return sớm
+### Mistake 1. Acquiring a read lock and forgetting to unlock on early return
 
-**Sai:** unlock nằm cuối method, còn `return` ở giữa. **Sửa:** đặt `unlockRead(stamp)` trong `finally` bao quanh toàn bộ critical section.
+**Wrong:** unlock at the end of the method while `return` happens midway. **Fix:** place `unlockRead(stamp)` in `finally` wrapping the entire critical section.
 
-### Lỗi 2. Lấy write lock rồi exception bỏ qua unlock
+### Mistake 2. Acquiring a write lock and an exception skips unlock
 
-**Sai:** `update` có thể ném exception làm writer lock bị giữ. **Sửa:** `unlockWrite(stamp)` trong `finally` ngay sau acquisition.
+**Wrong:** `update` throws an exception, leaving the write lock held. **Fix:** `unlockWrite(stamp)` in `finally` immediately after acquisition.
 
-### Lỗi 3. Dùng unlockWrite cho read stamp
+### Mistake 3. Calling `unlockWrite` on a read stamp
 
-**Sai mode:** read stamp không đại diện write lock. **Sửa:** dùng `unlockRead(readStamp)`; sai stamp/mode có thể ném `IllegalMonitorStateException`.
+**Wrong mode:** a read stamp does not represent a write lock. **Fix:** call `unlockRead(readStamp)`; a wrong stamp/mode can throw `IllegalMonitorStateException`.
 
-### Lỗi 4. Dùng unlockRead cho optimistic read stamp
+### Mistake 4. Calling `unlockRead` on an optimistic read stamp
 
-Optimistic read **không giữ read lock**. **Sửa:** dùng `validate(stamp)`; nếu fallback sang readLock, chỉ unlock **read stamp thật**.
+Optimistic reading **holds no read lock**. **Fix:** use `validate(stamp)`; if falling back to `readLock`, unlock only the **actual read stamp**.
 
-### Lỗi 5. Bỏ qua `stamp == 0L` sau try lock
+### Mistake 5. Ignoring `stamp == 0L` after a try lock
 
-`tryReadLock` và `tryWriteLock` có thể thất bại trả 0. **Sửa:** chỉ vào critical section và `finally` khi có stamp khác 0.
+`tryReadLock` and `tryWriteLock` can fail and return 0. **Fix:** enter the critical section and `finally` only when holding a nonzero stamp.
 
-### Lỗi 6. Unlock stamp hai lần
+### Mistake 6. Unlocking a stamp twice
 
-Sau unlock lần đầu, stamp không còn quyền khóa hợp lệ. **Sửa:** mỗi acquisition thành công chỉ có đúng một release tương ứng; tránh nhánh code unlock trước rồi finally lại unlock.
+After the first unlock, the stamp no longer represents a valid lock hold. **Fix:** each successful acquisition has exactly one matching release; avoid unlocking early inside `try` when `finally` also unlocks.
 
-### Lỗi 7. Ghi đè biến stamp sau conversion mà không cập nhật mode
+### Mistake 7. Overwriting the stamp after conversion without updating the mode
 
-`tryConvertToWriteLock` thành công trả write stamp. **Sửa:** dùng stamp mới và `unlock(stamp)` hoặc chọn unlock method theo mode cuối; không unlockRead stamp cũ.
+A successful `tryConvertToWriteLock` returns a write stamp. **Fix:** use the new stamp and `unlock(stamp)` or choose the unlock method matching the final mode; never call `unlockRead` with the old stamp.
 
-### Lỗi 8. Gọi writeLock trong lúc đã giữ readLock
+### Mistake 8. Calling `writeLock` while holding `readLock`
 
-Không có reentrant upgrade. **Sửa:** `tryConvertToWriteLock` hoặc release read rồi acquire write và recheck điều kiện.
+There is no reentrant upgrade. **Fix:** `tryConvertToWriteLock` or release read, acquire write, and re-check the condition.
 
-### Lỗi 9. Một method under write lock gọi method khác cũng lấy write lock
+### Mistake 9. A method under `writeLock` calling another method that also acquires `writeLock`
 
-Non-reentrant có thể tự chặn. **Sửa:** tách method nội bộ không lấy khóa, kiểm soát phạm vi gọi rõ.
+Non-reentrancy can self-block. **Fix:** extract non-locking internal helpers and keep call scopes clear.
 
-### Lỗi 10. Sửa dữ liệu dưới read lock
+### Mistake 10. Mutating data under a read lock
 
-Nhiều readers có thể chạy đồng thời; dữ liệu bị race. **Sửa:** dùng writeLock cho mutation.
+Multiple readers can run concurrently, causing a data race. **Fix:** use `writeLock` for mutations.
 
-### Lỗi 11. Chỉ khóa reader, không khóa writer
+### Mistake 11. Locking readers without locking writers
 
-Mọi đường đọc/ghi phải tuân thủ một protocol để giữ bất biến. **Sửa:** đóng gói mutable state và chia sẻ cùng StampedLock cho toàn bộ methods liên quan.
+Every read/write path must follow one protocol to preserve invariants. **Fix:** encapsulate mutable state and share the same `StampedLock` across all relevant methods.
 
-### Lỗi 12. Giữ write lock trong khi gọi API mạng
+### Mistake 12. Holding the write lock during network API calls
 
-Chậm, dễ contention và có thể tạo vòng phụ thuộc callback. **Sửa:** chuẩn bị bên ngoài, commit ngắn dưới lock, recheck version/điều kiện khi cần.
+Slow, causes contention, and can create callback dependency cycles. **Fix:** prepare outside, commit briefly under the lock, and re-check versions/conditions as needed.
 
-### Lỗi 13. Lấy return reference tới một collection mutable bên trong
+### Mistake 13. Returning a reference to an internal mutable collection
 
-Unlock xong caller vẫn chạm shared object. **Sửa:** defensive copy/immutable snapshot trong read critical section hoặc thiết kế ownership an toàn.
+After unlocking, the caller can still touch the shared object. **Fix:** perform a defensive copy or build an immutable snapshot inside the read critical section, or design safe ownership.
 
-### Lỗi 14. Cho rằng finally tự rollback mutation
+### Mistake 14. Assuming `finally` automatically rolls back mutations
 
-`finally` chỉ đảm bảo release. **Sửa:** thiết kế commit có bất biến và rollback/idempotency riêng cho mọi lỗi giữa critical section.
+`finally` only guarantees release. **Fix:** design invariant-safe commits and explicit rollback/idempotency for failures mid-critical-section.
 
-### Lỗi 15. Tin rằng StampedLock luôn fair cho reader/writer
+### Mistake 15. Believing `StampedLock` is always fair to readers/writers
 
-Javadoc không đưa ra chính sách ưu tiên nhất quán. **Sửa:** không giả định starvation-free hoặc FIFO; chọn lock/architecture khác nếu có yêu cầu fairness nghiêm ngặt.
+Javadoc specifies no consistent priority policy. **Fix:** do not assume starvation-freedom or FIFO; choose another lock/architecture if strict fairness is required.
 
-### Lỗi 16. Dùng `getReadLockCount` làm điều kiện cấp quyền ghi
+### Mistake 16. Using `getReadLockCount` as a write-granting condition
 
-`getReadLockCount()` dành cho monitoring, không phải điều kiện sync. **Sửa:** dựa vào lock acquisition thực tế, không check count rồi tự quyết định.
+`getReadLockCount()` is for monitoring, not a synchronization condition. **Fix:** rely on real lock acquisition rather than checking counts to decide.
 
-### Lỗi 17. Dùng readLock() để đợi nhưng muốn cancellation nhanh
+### Mistake 17. Using `readLock()` to wait when fast cancellation is needed
 
-`readLock()` là blocking acquisition thông thường. **Sửa:** dùng `readLockInterruptibly()` hoặc timed tryReadLock phù hợp với chính sách hủy/deadline.
+`readLock()` is a standard blocking acquisition. **Fix:** use `readLockInterruptibly()` or timed `tryReadLock` matching your cancellation/deadline policy.
 
-### Lỗi 18. Nuốt InterruptedException rồi retry vô hạn
+### Mistake 18. Swallowing `InterruptedException` and retrying infinitely
 
-Nếu thread đã bị yêu cầu hủy, bỏ qua signal có thể giữ công việc chờ vô hạn. **Sửa:** propagate hoặc khôi phục cờ interrupt theo contract tầng trên.
+If the thread was asked to cancel, ignoring the signal can keep work stuck indefinitely. **Fix:** propagate or restore the interrupt flag per upper-layer contract.
 
-### Lỗi 19. Dùng StampedLock như remote/distributed lock
+### Mistake 19. Using `StampedLock` as a remote/distributed lock
 
-StampedLock phối hợp **trong JVM**, stamps không phải token bảo mật hoặc giao dịch phân tán. **Sửa:** dùng coordination/transaction dịch vụ có contract phù hợp khi có nhiều process.
+`StampedLock` coordinates **within a JVM**; stamps are not security tokens or distributed transactions. **Fix:** use a coordination/transaction service with an appropriate contract across multiple processes.
 
-### Lỗi 20. Dùng chung stamp như một field mutable
+### Mistake 20. Sharing a stamp as a mutable field
 
-Lưu `lastStamp` chung cho nhiều thread có thể khiến luồng A ghi đè stamp của luồng B rồi unlock sai. **Sửa:** giữ stamp trong **biến local** của mỗi acquisition, chỉ truyền qua method theo một protocol rõ khi thật cần.
+Storing a shared `lastStamp` across threads can let Thread A overwrite Thread B's stamp and unlock wrongly. **Fix:** keep stamps in **local variables** per acquisition, passing them across methods only under a strict protocol when truly necessary.
 
-### Lỗi 21. Dùng tryUnlockRead/tryUnlockWrite thường xuyên thay stamp
+### Mistake 21. Routinely using `tryUnlockRead`/`tryUnlockWrite` instead of stamps
 
-Các API không cần stamp được cung cấp cho những ca recovery đặc biệt; chúng **không phải** cách thay thế tiêu chuẩn cho unlock đúng token. **Sửa:** lưu stamp đúng và unlock chuyên biệt trong finally.
+Tokenless recovery APIs are provided for special recovery cases; they are **not** standard substitutes for unlocking with the right token. **Fix:** store the valid stamp and call the mode-specific unlock in `finally`.
 
-### Lỗi 22. Đổi synchronized sang StampedLock mà không đo hiệu năng
+### Mistake 22. Switching from `synchronized` to `StampedLock` without benchmarking
 
-Stamp management, mode conversion và contention có chi phí. **Sửa:** chọn theo yêu cầu correctness và benchmark thực với workload có nhiều readers/writers tương ứng.
+Stamp management, mode conversion, and contention have costs. **Fix:** choose by correctness needs and benchmark realistically with corresponding reader/writer workloads.
 
-### Lỗi 23. Trộn adapter `asReadLock()` và raw stamp tùy tiện
+### Mistake 23. Arbitrarily mixing the `asReadLock()` adapter and raw stamps
 
-Hai phong cách điều khiển vòng đời khác nhau có thể dễ bị nhầm. **Sửa:** thống nhất một protocol cho class; nếu dùng adapter, vẫn `lock()/unlock()` trong finally và không tự đoán stamp nội bộ.
+Two different lifecycle styles are easily confused. **Fix:** unify on one protocol per class; if using adapters, always call `lock()/unlock()` in `finally` without guessing internal stamps.
 
-### Lỗi 24. Bắt exception trong critical section rồi tiếp tục mà không giữ invariant
+### Mistake 24. Catching an exception in a critical section and continuing without preserving invariants
 
-Catch lỗi không tự khôi phục dữ liệu. **Sửa:** phân tích điểm commit, giữ state nhất quán trước unlock, hoặc trả lỗi rõ cho caller khi rollback không thể thực hiện.
+Catching an error does not restore data. **Fix:** analyze commit points, ensure state is consistent before unlocking, or report an explicit error to the caller when rollback is impossible.
 
-## 19. Bài tập thực hành và đáp án
+## 19. Practice exercises and answers
 
-**Bài 1.** `readLock()` trả kiểu gì?
+**Exercise 1.** What return type does `readLock()` have?
 
-**Đáp án:** `long`; giá trị là **read stamp** của một lần acquisition thành công và phải được chuyển lại cho `unlockRead(stamp)`.
+**Answer:** `long`; the value is the **read stamp** of a successful acquisition and must be passed back to `unlockRead(stamp)`.
 
-**Bài 2.** `writeLock()` có thể chạy đồng thời với một reader đã giữ read lock không?
+**Exercise 2.** Can `writeLock()` run concurrently with a reader already holding a read lock?
 
-**Đáp án:** Không. Write mode đòi độc quyền; nó chờ tới khi những read locks gây xung đột được giải phóng.
+**Answer:** No. Write mode requires exclusivity; it waits until conflicting read locks are released.
 
-**Bài 3.** Có thể có hai reader cùng giữ read lock không?
+**Exercise 3.** Can two readers hold the read lock at the same time?
 
-**Đáp án:** Có, nếu không có writer đang giữ exclusive lock và scheduling cho phép; read mode là non-exclusive.
+**Answer:** Yes, provided no writer holds the exclusive lock and scheduling allows; read mode is non-exclusive.
 
-**Bài 4.** Vì sao unlock phải ở finally?
+**Exercise 4.** Why must unlock be in `finally`?
 
-**Đáp án:** Vì critical section có thể thoát bằng `return` hoặc ném exception. `finally` giúp release dù đường thoát thay đổi.
+**Answer:** Because a critical section can exit via `return` or throw an exception. `finally` ensures release regardless of the exit path.
 
-**Bài 5.** Vì sao nên đặt `long stamp = lock.writeLock()` ngay trước khối try?
+**Exercise 5.** Why place `long stamp = lock.writeLock()` immediately before the `try` block?
 
-**Đáp án:** Để chỉ vào `try/finally` **sau khi acquisition đã thành công**. Nếu acquisition ném exception trước khi có stamp, không được unlock một khóa không tồn tại.
+**Answer:** To enter `try/finally` **only after acquisition succeeds**. If acquisition throws before returning a stamp, you must not unlock a nonexistent lock.
 
-**Bài 6.** `tryWriteLock()` trả 0. Nên gọi `unlockWrite(0)` không?
+**Exercise 6.** `tryWriteLock()` returns 0. Should you call `unlockWrite(0)`?
 
-**Đáp án:** Không. Stamp 0 nghĩa là lần thử không lấy được khóa; không có write critical section để unlock.
+**Answer:** No. Stamp 0 means the attempt did not acquire the lock; there is no write critical section to unlock.
 
-**Bài 7.** Nếu một write critical section ném exception, `finally` có tự rollback field đã sửa không?
+**Exercise 7.** If a write critical section throws an exception, does `finally` automatically roll back modified fields?
 
-**Đáp án:** Không. Nó giải phóng lock; tính toàn vẹn dữ liệu/rollback cần được thiết kế riêng.
+**Answer:** No. It releases the lock; data integrity/rollback must be designed separately.
 
-**Bài 8.** Đang giữ read lock, gọi `writeLock()` để “nâng cấp”, có an toàn không?
+**Exercise 8.** While holding a read lock, is calling `writeLock()` to "upgrade" safe?
 
-**Đáp án:** Không. StampedLock non-reentrant và read lock chưa được thả sẽ ngăn write mode. Dùng conditional conversion hoặc release/reacquire + recheck.
+**Answer:** No. `StampedLock` is non-reentrant and the unreleased read lock blocks write mode. Use conditional conversion or release/reacquire + recheck.
 
-**Bài 9.** `tryConvertToWriteLock` trả 0 khi đang giữ read lock thì phải làm gì với stamp cũ?
+**Exercise 9.** If `tryConvertToWriteLock` returns 0 while holding a read lock, what must be done with the old stamp?
 
-**Đáp án:** Read stamp cũ vẫn có nghĩa trong trường hợp conversion thất bại; cần giải phóng bằng `unlockRead`/`unlock(stamp)` theo đúng protocol trước khi đi hướng khác.
+**Answer:** The old read stamp remains valid when conversion fails; release it via `unlockRead`/`unlock(stamp)` per protocol before proceeding otherwise.
 
-**Bài 10.** Conversion thành công nhưng finally vẫn gọi `unlockRead(oldStamp)` có đúng không?
+**Exercise 10.** If conversion succeeds, is calling `unlockRead(oldStamp)` in `finally` valid?
 
-**Đáp án:** Không. Khi conversion thành write mode, phải dùng write stamp mới hoặc `unlock(stamp)` với stamp đã cập nhật.
+**Answer:** No. Once converted to write mode, you must use the new write stamp or `unlock(stamp)` with the updated stamp.
 
-**Bài 11.** Optimistic stamp từ `tryOptimisticRead` có thể truyền cho `unlockRead`?
+**Exercise 11.** Can an optimistic stamp from `tryOptimisticRead` be passed to `unlockRead`?
 
-**Đáp án:** Không. Optimistic read không nắm read lock. Dùng `validate`; fallback mới lấy read lock thật và unlock nó.
+**Answer:** No. Optimistic reads do not hold a read lock. Use `validate`; only the fallback acquires a real read lock and unlocks it.
 
-**Bài 12.** Khi giữ write lock, `tryReadLock()` có thể trả gì?
+**Exercise 12.** While holding a write lock, what can `tryReadLock()` return?
 
-**Đáp án:** Thông thường trả `0L` vì read lock không thể được cấp khi có exclusive writer; trong chương trình test điều kiện này được xác định.
+**Answer:** Normally `0L` because a read lock cannot be granted while an exclusive writer holds the lock; in the test program this condition is deterministic.
 
-**Bài 13.** Hai luồng cùng giữ read lock, có thể biết chắc writer nào sẽ được cấp tiếp theo khi readers thả khóa?
+**Exercise 13.** If two threads hold read locks, can you know for sure which writer will be granted access next when the readers release?
 
-**Đáp án:** Không. StampedLock không có chính sách ưu tiên reader/writer nhất quán; không dựa vào thứ tự scheduler.
+**Answer:** No. `StampedLock` has no consistent reader/writer priority policy; do not rely on scheduler ordering.
 
-**Bài 14.** Tại sao không nên gọi `Thread.sleep(100)` để “chờ reader lấy khóa” trong unit test?
+**Exercise 14.** Why shouldn't you call `Thread.sleep(100)` to "wait for a reader to acquire the lock" in a unit test?
 
-**Đáp án:** Sleep không chứng minh reader đã chạy. Dùng latch được kích hoạt sau khi acquire thành công, hoặc Future/completion barrier phù hợp.
+**Answer:** Sleep does not prove the reader ran. Use a latch triggered after successful acquisition, or an appropriate `Future`/completion barrier.
 
-**Bài 15.** Đang giữ write lock và cần gọi HTTP service tốn 5 giây, có nên giữ khóa hết thời gian đó?
+**Exercise 15.** While holding a write lock, you need to call an HTTP service taking 5 seconds; should you hold the lock the whole time?
 
-**Đáp án:** Thường không, vì có thể chặn mọi reader/writer, nhưng việc dời IO ra ngoài phải kèm recheck dữ liệu/phiên bản nếu logic yêu cầu nhất quán.
+**Answer:** Usually no, as it blocks all readers/writers, though moving I/O outside must be paired with data/version re-checking if logic requires consistency.
 
-**Bài 16.** Nếu một method public giữ write lock gọi một method private cũng giữ write lock, có thể xảy ra gì?
+**Exercise 16.** If a public method holding a write lock calls a private method that also acquires the write lock, what can happen?
 
-**Đáp án:** Deadlock tự chờ do StampedLock không reentrant. Nên tách method nội bộ hoạt động dưới khóa đã được cấp mà không acquire thêm.
+**Answer:** Self-deadlock because `StampedLock` is non-reentrant. Extract an internal helper operating under the already-acquired lock without re-acquiring.
 
-**Bài 17.** `getReadLockCount()` có nên dùng để quyết định điều kiện synchronized logic không?
+**Exercise 17.** Should `getReadLockCount()` be used to make synchronized logic decisions?
 
-**Đáp án:** Không. Nó dành cho monitoring, không làm một thao tác kiểm tra rồi ghi trở thành nguyên tử. Dựa vào acquisition/token thật.
+**Answer:** No. It is for monitoring and does not make check-then-write atomic. Rely on actual acquisition/tokens.
 
-**Bài 18.** StampedLock có bảo đảm thread đã acquire mới là thread được unlock không?
+**Exercise 18.** Does `StampedLock` enforce that only the acquiring thread may unlock?
 
-**Đáp án:** Không có thread ownership theo thiết kế; khóa có thể được release/convert từ thread khác nếu mang stamp hợp lệ. Tuy vậy, chuyển stamp giữa threads không phải pattern mặc định nên dùng, vì tăng độ phức tạp và rủi ro quản lý vòng đời.
+**Answer:** No thread ownership by design; the lock can be released/converted from another thread carrying a valid stamp. Still, passing stamps across threads is not a recommended default pattern because it increases lifecycle complexity and risk.
 
-**Bài 19.** `asReadLock().newCondition()` có hỗ trợ Condition không?
+**Exercise 19.** Does `asReadLock().newCondition()` support `Condition`?
 
-**Đáp án:** Không. Các Lock views của StampedLock không hỗ trợ Condition; gọi `newCondition()` ném `UnsupportedOperationException`.
+**Answer:** No. `StampedLock` lock views do not support `Condition`; calling `newCondition()` throws `UnsupportedOperationException`.
 
-**Bài 20.** Nếu đã có `ReentrantReadWriteLock`, có nên chuyển sang StampedLock chỉ vì muốn hai reader cùng chạy không?
+**Exercise 20.** If you already use `ReentrantReadWriteLock`, should you switch to `StampedLock` just so two readers can run concurrently?
 
-**Đáp án:** Không nhất thiết. Cả hai đều có read mode cho nhiều reader. Cần xét reentrancy, ownership, fairness, optimistic reads, benchmark và tính dễ bảo trì trước khi chọn.
+**Answer:** Not necessarily. Both have a read mode allowing multiple readers. Weigh reentrancy, ownership, fairness, optimistic reads, benchmarks, and maintainability before choosing.
 
-## 20. Checklist production
+## 20. Production checklist
 
-- [ ] Mọi thao tác ghi lên state chia sẻ được bảo vệ bởi `writeLock` của đúng một StampedLock.
-- [ ] Những thao tác đọc nhiều field cần snapshot nhất quán được bảo vệ bởi `readLock` hoặc một protocol tương đương đã xác minh.
-- [ ] Read critical section không có mutation/side effect trên state được bảo vệ.
-- [ ] Lưu đúng `long stamp` trong biến local, không lưu stamp dùng chung giữa các threads tùy tiện.
-- [ ] Với read lock: `readLock()` → `try` → `unlockRead(stamp)` trong `finally`.
-- [ ] Với write lock: `writeLock()` → `try` → `unlockWrite(stamp)` trong `finally`.
-- [ ] Nếu tryLock có thể trả 0, code kiểm tra 0 trước khi vào protected region và trước khi unlock.
-- [ ] Không gọi unlock cho optimistic stamp; chỉ `validate` và fallback locked read khi cần.
-- [ ] Không unlock cùng stamp hai lần, không dùng sai mode hoặc sai StampedLock instance.
-- [ ] Sau mode conversion, cập nhật stamp và release theo mode cuối.
-- [ ] Không gọi writeLock khi vẫn giữ readLock để “upgrade”; dùng conversion hoặc unlock/reacquire/recheck.
-- [ ] Tránh nested methods tự re-acquire StampedLock (non-reentrant).
-- [ ] Không giữ lock qua IO/network chậm nếu có thể tách khỏi critical section một cách an toàn.
-- [ ] Nếu exception xảy ra giữa nhiều mutations, đã có strategy bảo vệ invariant/rollback phù hợp.
-- [ ] Có hỗ trợ timeout/interrupt nếu nghiệp vụ cần giới hạn thời gian chờ acquisition.
-- [ ] Không giả định fairness/FIFO hoặc quyền ưu tiên reader/writer.
-- [ ] Không dùng `isReadLocked/getReadLockCount` cho điều kiện đồng bộ chính.
-- [ ] Không trả mutable internal reference mà caller có thể sửa/đọc sau unlock không an toàn.
-- [ ] Unit tests dùng CountDownLatch/Future để phối hợp, tránh sleep mang tính may rủi.
-- [ ] Test exception trong read/write body, double unlock, tryLock==0, hai reader đồng thời và conversion nếu dùng.
-- [ ] ExecutorService được shutdown/awaitTermination khi component sở hữu pool.
-- [ ] Có benchmark theo workload thực nếu StampedLock được chọn vì hiệu năng.
-- [ ] Những API và ví dụ dựa trên Java Time/JUC công khai hiện đại, không dùng các kỹ thuật legacy.
+- [ ] Every write to shared state is protected by `writeLock` of the exact same `StampedLock`.
+- [ ] Multi-field reads requiring a consistent snapshot are protected by `readLock` or an equivalent verified protocol.
+- [ ] Read critical sections contain no mutations or side effects on protected state.
+- [ ] Store `long stamp` properly in local variables; never share stamps arbitrarily across threads.
+- [ ] For read locks: `readLock()` → `try` → `unlockRead(stamp)` in `finally`.
+- [ ] For write locks: `writeLock()` → `try` → `unlockWrite(stamp)` in `finally`.
+- [ ] If `tryLock` can return 0, code checks for 0 before entering the protected region and before unlocking.
+- [ ] Never call unlock on an optimistic stamp; only `validate` and fall back to a locked read when needed.
+- [ ] Never unlock the same stamp twice, use the wrong mode, or use the wrong `StampedLock` instance.
+- [ ] After mode conversion, update the stamp and release according to the final mode.
+- [ ] Never call `writeLock` while holding `readLock` to "upgrade"; use conversion or unlock/reacquire/recheck.
+- [ ] Avoid nested methods re-acquiring the same `StampedLock` (non-reentrant).
+- [ ] Do not hold locks across slow I/O/network calls when safely separable from the critical section.
+- [ ] If an exception occurs mid-way through multiple mutations, have an invariant-protection/rollback strategy.
+- [ ] Support timeouts/interruption if business logic requires bounding acquisition wait times.
+- [ ] Do not assume fairness/FIFO or reader/writer priority.
+- [ ] Do not use `isReadLocked`/`getReadLockCount` as primary synchronization conditions.
+- [ ] Do not return internal mutable references that callers could unsafely mutate or read after unlocking.
+- [ ] Unit tests use `CountDownLatch`/`Future` for coordination, avoiding chance-based sleeps.
+- [ ] Test exceptions in read/write bodies, double unlock, `tryLock == 0`, two concurrent readers, and conversions if used.
+- [ ] `ExecutorService` is properly shut down / `awaitTermination` called when the component owns the pool.
+- [ ] Benchmark against real workloads if `StampedLock` is chosen for performance.
+- [ ] APIs and examples rely on modern public `java.time`/`java.util.concurrent` practices, avoiding legacy techniques.
 
-## 21. Tài liệu tham khảo chính thức, còn áp dụng
+## 21. Official, still-applicable references
 
-1. [Oracle Java SE 26 — StampedLock: readLock, writeLock, unlockRead, unlockWrite, unlock, conversion, interruptible/timed methods, non-reentrancy và policy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)
-2. [Oracle Java SE 26 — Lock: hành vi lock/unlock, interruption và memory synchronization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/Lock.html)
-3. [Oracle Java SE 26 — ReentrantReadWriteLock: read/write modes và reentrant semantics để so sánh](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html)
-4. [Oracle Java SE 26 — CountDownLatch: tín hiệu phối hợp test đa luồng](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
-5. [Oracle Java SE 26 — CompletableFuture: runAsync, allOf và join dùng trong bài test](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-6. [Oracle Java SE 26 — ExecutorService: quản lý vòng đời và shutdown pool](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-7. [Oracle Java SE 26 — IllegalMonitorStateException: lỗi khi mở khóa với stamp không khớp](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/IllegalMonitorStateException.html)
-8. [OpenJDK — StampedLock.java: mã nguồn triển khai để tham khảo, không phải API contract](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/locks/StampedLock.java)
+1. [Oracle Java SE 26 — StampedLock: `readLock`, `writeLock`, `unlockRead`, `unlockWrite`, `unlock`, conversion, interruptible/timed methods, non-reentrancy, and policy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)
+2. [Oracle Java SE 26 — Lock: lock/unlock behavior, interruption, and memory synchronization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/Lock.html)
+3. [Oracle Java SE 26 — ReentrantReadWriteLock: read/write modes and reentrant semantics for comparison](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html)
+4. [Oracle Java SE 26 — CountDownLatch: coordination signals for multi-threaded tests](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
+5. [Oracle Java SE 26 — CompletableFuture: `runAsync`, `allOf`, and `join` used in tests](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+6. [Oracle Java SE 26 — ExecutorService: pool lifecycle management and shutdown](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+7. [Oracle Java SE 26 — IllegalMonitorStateException: error when unlocking with a mismatched stamp](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/IllegalMonitorStateException.html)
+8. [OpenJDK — StampedLock.java: implementation source for reference, not an API contract](https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/concurrent/locks/StampedLock.java)
 
-**Ghi nhớ cốt lõi:** `readLock()` và `writeLock()` trả **stamp** để chứng minh một lần acquisition thành công. Khi đã có stamp, mọi đường thoát khỏi critical section phải chạy đúng **`unlockRead(stamp)` hoặc `unlockWrite(stamp)` trong `finally`**. Với StampedLock, việc giữ đúng token, đúng mode và không tự lấy lại khóa là một phần của tính đúng chương trình; `finally` bảo vệ vòng đời khóa nhưng **không thay thế transaction/rollback** cho dữ liệu.
+**Core takeaway:** `readLock()` and `writeLock()` return a **stamp** proving a successful acquisition. Once you hold a stamp, every exit path from the critical section must execute the matching **`unlockRead(stamp)` or `unlockWrite(stamp)` in `finally`**. With `StampedLock`, preserving the right token, the right mode, and avoiding self-reacquisition are part of program correctness; `finally` protects the lock lifecycle, but **does not replace transactions/rollback** for data.

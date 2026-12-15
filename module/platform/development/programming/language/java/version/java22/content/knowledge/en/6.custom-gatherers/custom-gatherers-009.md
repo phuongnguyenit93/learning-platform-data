@@ -1,25 +1,25 @@
-# Kiểm chứng nguồn rỗng, cửa sổ chưa đủ, dừng sớm, ngoại lệ và thực thi song song
+# Verifying Empty Sources, Incomplete Windows, Early Stopping, Exceptions, and Parallel Execution
 
-## 1. Vì sao phải kiểm chứng các trường hợp biên?
+## 1. Why verify edge cases?
 
-Một Gatherer tùy biến thường hoạt động đúng với dữ liệu mẫu thông thường nhưng có thể sai khi Stream rỗng, phần tử cuối không đủ tạo thành một nhóm, downstream dừng nhận kết quả, hoặc pipeline chạy song song. Các lỗi này thường xuất hiện ở `initializer`, `integrator`, `finisher` và `combiner` vì mỗi hàm có một thời điểm và trách nhiệm khác nhau.
+A custom Gatherer often works properly on ordinary sample data yet can fail when the Stream is empty, trailing elements are insufficient to form a group, downstream stops accepting results, or the pipeline runs in parallel. These bugs typically surface in `initializer`, `integrator`, `finisher`, and `combiner` because each function has a distinct timing and responsibility.
 
-`Gatherer<T, A, R>` là một intermediate operation: nhận phần tử kiểu `T`, dùng state kiểu `A` nếu cần, rồi phát ra phần tử kiểu `R` cho downstream. API có bốn thành phần:
+`Gatherer<T, A, R>` is an intermediate operation: it receives elements of type `T`, uses state of type `A` if needed, and emits elements of type `R` downstream. The API has four components:
 
-| Thành phần | Trách nhiệm | Cần kiểm chứng |
+| Component | Responsibility | What to verify |
 |---|---|---|
-| `initializer()` | Tạo state mới cho lần xử lý hoặc partition. | State ban đầu có hợp lệ khi không có phần tử không? |
-| `integrator()` | Xử lý một phần tử, cập nhật state và có thể gọi `downstream.push`. | Có xử lý đúng phần tử cuối, downstream từ chối và điều kiện dừng không? |
-| `combiner()` | Ghép hai state khi Gatherer được xử lý song song. | Ghép state có cho kết quả tương đương xử lý tuần tự không? |
-| `finisher()` | Thực hiện bước cuối khi upstream kết thúc; có thể phát phần dữ liệu còn đệm. | Có xử lý state rỗng hoặc phần còn dư đúng không? |
+| `initializer()` | Creates a new state for an evaluation or partition. | Is the initial state valid when there are no elements? |
+| `integrator()` | Processes one element, updates state, and may call `downstream.push`. | Does it properly handle the last element, downstream rejection, and stopping conditions? |
+| `combiner()` | Merges two states when the Gatherer is evaluated in parallel. | Does merging states produce a result equivalent to sequential processing? |
+| `finisher()` | Performs the final step when upstream ends; may emit buffered data. | Does it handle empty state or remainders properly? |
 
-Stream Gatherers được giới thiệu ở Java 22 dưới dạng preview, tiếp tục preview ở Java 23 và trở thành API chính thức từ Java 24 qua JEP 485. Các ví dụ trong bài dùng API ổn định từ Java 24 trở lên, không yêu cầu bật preview.
+Stream Gatherers were introduced in Java 22 as preview, continued in preview in Java 23, and became an official API starting in Java 24 via JEP 485. The examples in this article use the stable API from Java 24 onward, without requiring preview to be enabled.
 
-## 2. Trường hợp nguồn rỗng
+## 2. Empty source case
 
-Nguồn rỗng không gọi integrator vì không có phần tử để xử lý. Nếu Gatherer có state, `initializer()` tạo state ban đầu và `finisher()` có thể nhận state đó để hoàn tất. Vì vậy, finisher phải xử lý được tình huống chưa có phần tử nào được tích lũy.
+An empty source does not invoke the integrator because there are no elements to process. If the Gatherer has state, `initializer()` creates the initial state and `finisher()` may receive that state to finalize. Therefore, the finisher must handle the situation where no elements have been accumulated.
 
-Ví dụ Gatherer tìm giá trị lớn nhất và chỉ phát kết quả nếu đã nhận ít nhất một phần tử:
+Example of a Gatherer that finds the maximum value and only emits a result if at least one element was received:
 
 ```java
 import java.util.stream.Gatherer;
@@ -61,18 +61,18 @@ public static void main(String[] args) {
 }
 ```
 
-`hasValue` phân biệt state rỗng với state có giá trị `0`. Không nên dùng một giá trị mặc định như `0` để đại diện cho “chưa có phần tử” nếu dữ liệu hợp lệ có thể âm hoặc bằng `0`.
+`hasValue` distinguishes an empty state from a state holding the value `0`. Do not use a sentinel value such as `0` to represent "no elements yet" if valid data can be negative or equal to `0`.
 
-Nếu Gatherer không có công việc cuối, có thể dùng finisher mặc định. Nếu finisher tự viết, hãy kiểm tra state trước khi đọc hoặc phát kết quả. Một Stream rỗng cũng không đồng nghĩa với việc phải phát ra một phần tử mặc định; điều đó phụ thuộc vào hợp đồng mà Gatherer muốn cung cấp.
+If the Gatherer has no final work, you can use the default finisher. If you write a custom finisher, check the state before reading or emitting results. An empty Stream also does not imply that a default element must be emitted; that depends on the contract the Gatherer intends to provide.
 
-## 3. Cửa sổ hoặc batch cuối chưa đủ phần tử
+## 3. Incomplete final window or batch
 
-Một Gatherer gom theo nhóm thường chỉ phát nhóm khi đã đủ kích thước. Khi upstream kết thúc, phần còn lại có thể chưa đủ. Có hai chính sách thường gặp:
+A grouping Gatherer usually emits a group only once it reaches full size. When upstream ends, the remainder may be incomplete. There are two common policies:
 
-- Phát phần cuối chưa đủ như một nhóm nhỏ hơn.
-- Bỏ phần cuối chưa đủ vì nghiệp vụ chỉ chấp nhận nhóm đầy đủ.
+- Emit the incomplete trailing portion as a smaller group.
+- Discard the incomplete trailing portion because business rules accept only full groups.
 
-Chính sách phải được thể hiện rõ trong `finisher()`. Ví dụ dưới đây chọn cách phát phần còn dư:
+The policy must be expressed explicitly in `finisher()`. The example below chooses to emit the remainder:
 
 ```java
 import java.util.ArrayList;
@@ -83,7 +83,7 @@ import java.util.stream.Stream;
 
 static <T> Gatherer<T, List<T>, List<T>> batches(int batchSize) {
     if (batchSize < 1) {
-        throw new IllegalArgumentException("batchSize phải lớn hơn 0");
+        throw new IllegalArgumentException("batchSize must be greater than 0");
     }
 
     return Gatherer.ofSequential(
@@ -127,23 +127,23 @@ public static void main(String[] args) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `initializer` tạo buffer rỗng.
-2. `integrator` thêm từng phần tử vào buffer.
-3. Khi buffer đủ `batchSize`, integrator phát một bản sao không thể sửa, xóa buffer và tiếp tục. Cách tạo bản sao này vẫn giữ được phần tử `null` nếu kiểu dữ liệu đầu vào cho phép.
-4. Khi upstream kết thúc, `finisher` phát buffer còn dư nếu nó không rỗng.
+1. `initializer` creates an empty buffer.
+2. `integrator` adds each element to the buffer.
+3. When the buffer reaches `batchSize`, the integrator emits an unmodifiable copy, clears the buffer, and continues. This copy approach preserves `null` elements if the input data type allows them.
+4. When upstream ends, `finisher` emits the remaining buffer if it is non-empty.
 
-Với nguồn rỗng, finisher nhận buffer rỗng và không phát gì. Với nguồn ngắn hơn batch size, finisher phát đúng một batch nhỏ. Nếu nghiệp vụ không chấp nhận batch thiếu, chỉ cần bỏ phần `downstream.push` trong finisher; khi đó phần dư sẽ bị loại bỏ.
+With an empty source, the finisher receives an empty buffer and emits nothing. With a source shorter than the batch size, the finisher emits a single small batch. If business rules do not accept partial batches, simply omit `downstream.push` in the finisher; the remainder will then be discarded.
 
-## 4. Dừng sớm bằng giá trị `false` của integrator
+## 4. Early stopping via the integrator's `false` return value
 
-`Gatherer.Integrator.integrate` trả về `boolean`:
+`Gatherer.Integrator.integrate` returns `boolean`:
 
-- `true`: Gatherer muốn nhận phần tử tiếp theo.
-- `false`: xem như không còn phần tử đầu vào nào cần chuyển cho integrator.
+- `true`: the Gatherer wants to receive the next element.
+- `false`: treat it as if there are no more input elements to pass to the integrator.
 
-Đây là cơ chế short-circuit của Gatherer. Ví dụ sau phát ra số đầu tiên lớn hơn hoặc bằng ngưỡng rồi dừng:
+This is the Gatherer's short-circuit mechanism. The following example emits the first number greater than or equal to a threshold and then stops:
 
 ```java
 import java.util.stream.Gatherer;
@@ -179,18 +179,18 @@ public static void main(String[] args) {
 }
 ```
 
-Khi gặp `12`, integrator phát `12` rồi trả `false`, nên `20` không được chuyển tiếp cho integrator. Nếu không có phần tử phù hợp hoặc nguồn rỗng, Gatherer không phát kết quả.
+When `12` is encountered, the integrator emits `12` and returns `false`, so `20` is not passed to the integrator. If no matching element exists or the source is empty, the Gatherer emits no results.
 
-Giá trị `false` không phải exception và cũng không có nghĩa là bỏ qua riêng phần tử hiện tại rồi tiếp tục. Nó yêu cầu kết thúc việc tích hợp các phần tử tiếp theo. Nếu muốn bỏ qua phần tử hiện tại nhưng tiếp tục, hãy trả về `true` mà không gọi `downstream.push`.
+The `false` return value is neither an exception nor a signal to skip only the current element and continue. It requests terminating integration of subsequent elements. If you want to skip the current element while continuing, return `true` without calling `downstream.push`.
 
-## 5. Phân biệt integrator tự dừng và downstream yêu cầu dừng
+## 5. Distinguishing self-stopping integrator from downstream-requested stop
 
-`downstream.push(result)` cũng trả về `boolean`:
+`downstream.push(result)` also returns `boolean`:
 
-- `true`: downstream vẫn sẵn sàng nhận thêm kết quả.
-- `false`: downstream không muốn nhận thêm kết quả.
+- `true`: downstream is still ready to accept more results.
+- `false`: downstream does not want to accept more results.
 
-Nếu integrator có thể tiếp tục xử lý, hãy truyền tín hiệu này bằng cách trả về kết quả của `downstream.push`:
+If the integrator can continue processing, propagate this signal by returning the result of `downstream.push`:
 
 ```java
 static Gatherer<String, Void, String> normalize() {
@@ -201,21 +201,21 @@ static Gatherer<String, Void, String> normalize() {
 }
 ```
 
-Ví dụ này không tự quyết định dừng theo dữ liệu. Nó chỉ dừng khi downstream không muốn nhận thêm kết quả, chẳng hạn pipeline phía sau đã đủ phần tử do `limit` hoặc terminal operation short-circuit.
+This example does not decide to stop on its own based on data. It stops only when downstream wants no more results, such as when a downstream stage already has enough elements due to `limit` or a short-circuiting terminal operation.
 
-So sánh với Gatherer ở mục 4: `firstAtLeast` tự dừng khi gặp điều kiện nghiệp vụ, bất kể downstream còn muốn nhận thêm hay không. Khi cần cả hai điều kiện, hãy kết hợp chúng rõ ràng trong integrator.
+Compare with the Gatherer in section 4: `firstAtLeast` stops on its own when a business condition is met, regardless of whether downstream still wants more. When both conditions are needed, combine them explicitly in the integrator.
 
-Không giữ tham chiếu tới `Gatherer.Downstream` hoặc state để dùng sau khi phương thức integrator/finisher hiện tại kết thúc. Đây là các đối tượng thuộc lần gọi hiện tại, không phải callback để lưu trữ hoặc chuyển sang thread khác.
+Do not retain references to `Gatherer.Downstream` or state for use after the current integrator/finisher method exits. These are objects scoped to the current invocation, not callbacks to store or transfer to another thread.
 
-## 6. Xử lý ngoại lệ trong Gatherer
+## 6. Exception handling in a Gatherer
 
-Các hàm của Gatherer có thể phát sinh unchecked exception. Ví dụ, dữ liệu không hợp lệ có thể khiến integrator ném `IllegalArgumentException`:
+Gatherer functions can throw unchecked exceptions. For example, invalid data can cause an integrator to throw `IllegalArgumentException`:
 
 ```java
 static Gatherer<String, Void, String> nonBlankStrings() {
     return Gatherer.ofSequential((unused, value, downstream) -> {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Chuỗi không được rỗng");
+            throw new IllegalArgumentException("String must not be blank");
         }
 
         return downstream.push(value.strip());
@@ -229,30 +229,30 @@ public static void main(String[] args) {
                 .toList();
         System.out.println(result);
     } catch (IllegalArgumentException exception) {
-        System.err.println("Không thể xử lý dữ liệu: " + exception.getMessage());
+        System.err.println("Cannot process data: " + exception.getMessage());
     }
 }
 ```
 
-Khi phần tử thứ ba không hợp lệ, terminal operation thất bại và ném exception ra phía gọi. Chương trình không nhận được danh sách kết quả hoàn chỉnh từ `toList()`. Các side effect đã xảy ra trước thời điểm lỗi, nếu có, không tự động được hoàn tác.
+When the third element is invalid, the terminal operation fails and throws the exception to the caller. The program does not receive a complete result list from `toList()`. Any side effects that occurred prior to the error, if any, are not automatically rolled back.
 
-Nếu xử lý lỗi là một phần của nghiệp vụ, có thể chọn một trong các cách sau:
+If error handling is part of the business logic, you can choose one of the following approaches:
 
-- Ném exception để từ chối toàn bộ pipeline.
-- Phát một kiểu kết quả biểu diễn thành công/thất bại, chẳng hạn `Result<T>` hoặc `Optional<T>`, rồi để downstream quyết định.
-- Bỏ qua phần tử lỗi và tiếp tục bằng cách không phát kết quả nhưng trả `true`, nếu việc bỏ qua phù hợp với yêu cầu.
+- Throw an exception to reject the entire pipeline.
+- Emit a result type representing success/failure, such as `Result<T>` or `Optional<T>`, and let downstream decide.
+- Skip the invalid element and continue by emitting nothing while returning `true`, if skipping matches requirements.
 
-Không nên bắt mọi `RuntimeException` rồi âm thầm bỏ qua. Cách đó có thể che giấu lỗi lập trình như `NullPointerException`, `IndexOutOfBoundsException` hoặc trạng thái bị hỏng. Nếu gọi API có checked exception bên trong lambda, hãy chuyển đổi theo quy ước phù hợp, ví dụ bọc `IOException` thành `UncheckedIOException`, rồi xử lý tại nơi thực hiện terminal operation.
+Do not catch all `RuntimeException`s and silently skip them. Doing so can hide programming bugs such as `NullPointerException`, `IndexOutOfBoundsException`, or corrupted state. If calling an API with checked exceptions inside a lambda, convert them according to appropriate conventions, such as wrapping `IOException` into `UncheckedIOException`, and handle them where the terminal operation runs.
 
-Trong pipeline song song, một partition có thể đã thực hiện side effect trước khi partition khác ném exception. Không dựa vào thứ tự side effect hoặc giả định rằng exception sẽ hủy tức thì mọi công việc đang chạy.
+In a parallel pipeline, one partition may already have performed side effects before another partition throws an exception. Do not rely on side-effect ordering or assume an exception will instantaneously cancel all running work.
 
-## 7. Thực thi song song và vai trò của combiner
+## 7. Parallel execution and the role of the combiner
 
-Một Gatherer có thể được xử lý song song khi nó cung cấp combiner phù hợp. Khi đó, Stream có thể chia nguồn thành các partition, tạo state độc lập cho từng partition, chạy integrator trên từng phần rồi dùng combiner để ghép state. Finisher chạy trên state đã ghép.
+A Gatherer can be evaluated in parallel when it provides an appropriate combiner. In that case, the Stream can split the source into partitions, create independent state for each partition, run the integrator on each part, and then use the combiner to merge states. The finisher runs on the combined state.
 
-Nếu dùng `Gatherer.ofSequential(...)` hoặc để combiner là `Gatherer.defaultCombiner()`, Gatherer chỉ được đánh giá tuần tự. Gọi `.parallel()` trên Stream nguồn không làm Gatherer đó tự trở thành song song.
+If you use `Gatherer.ofSequential(...)` or leave the combiner as `Gatherer.defaultCombiner()`, the Gatherer is evaluated only sequentially. Calling `.parallel()` on the source Stream does not make that Gatherer parallel by itself.
 
-Ví dụ dưới đây tính giá trị lớn nhất bằng Gatherer có combiner:
+The following example computes the maximum value using a Gatherer with a combiner:
 
 ```java
 import java.util.stream.Gatherer;
@@ -299,40 +299,40 @@ public static void main(String[] args) {
 }
 ```
 
-Combiner chọn state có giá trị lớn nhất. Phép `max` có tính kết hợp và không phụ thuộc thứ tự ghép, nên kết quả vẫn đúng khi dữ liệu được chia thành nhiều partition. State của mỗi partition được tạo riêng; combiner chỉ ghép hai state đã xử lý xong.
+The combiner picks the state with the larger value. The `max` operation is associative and independent of merge grouping, so the result stays correct when data is split into multiple partitions. Each partition's state is created separately; the combiner only merges two finished states.
 
-Với nguồn rỗng, state cuối có `hasValue == false`, nên finisher không phát gì và `findFirst()` trả `Optional.empty()`.
+With an empty source, the final state has `hasValue == false`, so the finisher emits nothing and `findFirst()` returns `Optional.empty()`.
 
-## 8. Vì sao không phải Gatherer nào cũng có thể song song?
+## 8. Why can't every Gatherer run in parallel?
 
-Một Gatherer xử lý theo thứ tự liên tiếp có thể cần biết phần tử cuối của partition bên trái trước khi xử lý phần tử đầu của partition bên phải. Ví dụ:
+A Gatherer that processes elements in consecutive order may need to know the last element of the left partition before processing the first element of the right partition. Examples include:
 
-- Loại bỏ phần tử trùng liên tiếp.
-- Gom batch có phần dư ở cuối.
-- Cửa sổ trượt qua ranh giới hai partition.
-- Tính chuỗi prefix mà mỗi kết quả phụ thuộc toàn bộ phần trước.
+- Removing consecutive duplicates.
+- Grouping batches with a trailing remainder.
+- Sliding windows across the boundary of two partitions.
+- Computing prefix sequences where each result depends on the entire preceding portion.
 
-Để song song hóa đúng, combiner phải mang đủ thông tin biên để ghép hai phần. Chỉ nối hai buffer hoặc cộng hai bộ đếm không phải lúc nào cũng đúng. Nếu không thể mô tả phép ghép bảo toàn kết quả, hãy dùng `ofSequential`.
+To parallelize properly, the combiner must carry sufficient boundary information to merge the two parts. Simply concatenating two buffers or adding two counters is not always correct. If you cannot express a merge that preserves the result, use `ofSequential`.
 
-Một combiner tốt cần đáp ứng:
+A good combiner must satisfy:
 
-1. Mỗi state được tạo độc lập từ initializer.
-2. Ghép state trái và phải cho kết quả tương đương xử lý tuần tự theo hợp đồng của Gatherer.
-3. Cách ghép có tính kết hợp để kết quả không phụ thuộc cách Stream chia partition.
-4. Không giữ lại state hoặc downstream ngoài thời gian gọi hàm.
-5. Không chia sẻ mutable state toàn cục giữa các partition.
+1. Each state is created independently from the initializer.
+2. Merging the left and right states produces a result equivalent to sequential processing under the Gatherer's contract.
+3. The merge is associative so the result does not depend on how the Stream splits partitions.
+4. Neither state nor downstream is retained beyond the method call duration.
+5. No global mutable state is shared across partitions.
 
-Parallel không đảm bảo nhanh hơn. Nếu combiner tốn kém, nguồn nhỏ hoặc công việc mỗi phần tử quá nhẹ, chi phí chia và ghép state có thể lớn hơn lợi ích.
+Parallel does not guarantee faster execution. If the combiner is expensive, the source is small, or per-element work is too light, the overhead of splitting and merging states may exceed the benefit.
 
-### 8.1. Dừng sớm trong pipeline song song
+### 8.1. Early stopping in parallel pipelines
 
-Khi một integrator trả về `false` trong một partition, partition đó không nhận thêm phần tử. Những partition khác có thể đã bắt đầu xử lý hoặc đã phát kết quả. Theo hợp đồng Gatherer, khi xử lý song song, kết quả và state nằm sau partition dừng sớm có thể bị loại bỏ khi các state được ghép.
+When an integrator returns `false` in one partition, that partition receives no more elements. Other partitions may already have started processing or emitted results. Under the Gatherer contract, during parallel evaluation, results and state located after the short-circuiting partition may be discarded when states are merged.
 
-Vì vậy, dừng sớm trong Gatherer song song không phải cam kết rằng không có phần tử nào sau điều kiện dừng đã từng được xử lý. Nếu logic có side effect như ghi file, gửi email hoặc cập nhật cơ sở dữ liệu, không nên dựa vào thứ tự thực thi hoặc giả định chỉ có một partition chạm tới dữ liệu. Với yêu cầu “gặp phần tử đầu tiên theo encounter order rồi không thực hiện bất kỳ công việc nào sau nó”, Gatherer tuần tự thường dễ suy luận hơn.
+Therefore, early stopping in a parallel Gatherer is not a guarantee that no element after the stopping condition was ever processed. If the logic has side effects such as writing files, sending emails, or updating a database, do not rely on execution order or assume only one partition touched the data. For requirements like "encounter the first element in encounter order and perform no work whatsoever after it," a sequential Gatherer is usually easier to reason about.
 
-## 9. Greedy Integrator và short-circuit
+## 9. Greedy Integrator and short-circuiting
 
-`Gatherer.Integrator.Greedy` là biến thể dành cho integrator cam kết không tự yêu cầu dừng. Nó chỉ có thể trả `false` khi downstream từ chối nhận thêm kết quả. Có thể tạo nó bằng `Gatherer.Integrator.ofGreedy(...)`.
+`Gatherer.Integrator.Greedy` is a variant for an integrator that commits never to request stopping on its own. It can only return `false` when downstream refuses to accept more results. You can create it with `Gatherer.Integrator.ofGreedy(...)`.
 
 ```java
 var integrator = Gatherer.Integrator.ofGreedy(
@@ -340,31 +340,31 @@ var integrator = Gatherer.Integrator.ofGreedy(
                 downstream.push(value.strip()));
 ```
 
-Chỉ dùng greedy khi integrator luôn muốn xử lý phần tử tiếp theo và không có điều kiện nghiệp vụ khiến nó trả `false`. Nếu Gatherer cần tự dừng sau một số phần tử, gặp sentinel hoặc đạt ngưỡng, hãy dùng integrator thông thường. Khai báo greedy sai hợp đồng có thể khiến implementation tối ưu hóa dựa trên giả định không đúng.
+Use greedy only when the integrator always wants to process the next element and has no business condition that would make it return `false`. If the Gatherer needs to stop on its own after a number of elements, on encountering a sentinel, or on reaching a threshold, use a regular integrator. Incorrectly declaring an integrator as greedy can cause the implementation to optimize based on an invalid assumption.
 
-## 10. Checklist kiểm chứng Gatherer tùy biến
+## 10. Checklist for verifying custom Gatherers
 
-Trước khi sử dụng Gatherer trong ứng dụng, hãy kiểm tra các trường hợp sau:
+Before using a Gatherer in an application, check the following cases:
 
-| Trường hợp | Câu hỏi cần trả lời | Kết quả mong đợi |
+| Case | Question to answer | Expected outcome |
 |---|---|---|
-| Nguồn rỗng | Finisher có đọc state chưa khởi tạo dữ liệu không? | Không lỗi; phát kết quả theo đúng hợp đồng, thường là không phát gì. |
-| Nguồn chỉ có một phần tử | Có xử lý được nhóm chưa đủ kích thước không? | Phát hoặc bỏ phần dư theo chính sách đã chọn. |
-| Nguồn ngắn hơn batch/window | Finisher có xử lý buffer còn lại không? | Không mất hoặc phát dư dữ liệu ngoài ý muốn. |
-| Nguồn vừa đủ kích thước | Integrator có xóa/reset buffer đúng lúc không? | Mỗi nhóm xuất hiện đúng một lần. |
-| Nguồn có phần dư | Finisher có phát đúng một phần cuối không? | Không lặp nhóm cuối hoặc bỏ sót phần tử. |
-| Downstream dừng | Integrator có relay `false` từ `push` không? | Không tiếp tục xử lý khi downstream đã từ chối. |
-| Điều kiện dừng riêng | Integrator có trả `false` đúng thời điểm không? | Không nhận thêm phần tử sau điều kiện dừng. |
-| Dữ liệu lỗi | Exception được xử lý ở đâu? | Pipeline thất bại rõ ràng hoặc phát kiểu lỗi theo hợp đồng. |
-| Parallel | Combiner có ghép state đúng và có tính kết hợp không? | Kết quả tương đương chạy tuần tự. |
-| State mutable | Có dùng chung state giữa các lần chạy hoặc partition không? | Mỗi lần khởi tạo có state riêng. |
+| Empty source | Does the finisher read uninitialized data in state? | No error; emits results per contract, usually emitting nothing. |
+| Single-element source | Are incomplete groups handled properly? | Emits or discards the remainder according to the chosen policy. |
+| Source shorter than batch/window | Does the finisher process the remaining buffer? | No lost data or unintended extra emissions. |
+| Exact multiple of size | Does the integrator clear/reset the buffer at the right time? | Each group appears exactly once. |
+| Source with remainder | Does the finisher emit the final slice exactly once? | No duplicate final group or dropped elements. |
+| Downstream stops | Does the integrator relay `false` from `push`? | Stops processing once downstream has rejected. |
+| Custom stopping condition | Does the integrator return `false` at the right moment? | Receives no more elements after the stopping condition. |
+| Invalid data | Where are exceptions handled? | Pipeline fails clearly or emits an error type per contract. |
+| Parallel | Does the combiner merge state accurately and associatively? | Result matches sequential execution. |
+| Mutable state | Is state shared across runs or partitions? | Each initialization gets its own state. |
 
-Nên kiểm tra cả Stream rỗng, Stream có một phần tử, Stream có đúng một nhóm, Stream có nhiều nhóm và Stream có phần dư. Với Gatherer song song, so sánh kết quả tuần tự và song song trên nhiều kích thước dữ liệu, bao gồm cả nguồn rỗng và dữ liệu chỉ có một partition nhỏ.
+Be sure to test an empty Stream, a single-element Stream, a Stream with exactly one group, a Stream with multiple groups, and a Stream with a remainder. For parallel Gatherers, compare sequential and parallel results across multiple data sizes, including an empty source and data fitting in a small single partition.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Java SE 26 API: Gatherer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html) — hợp đồng của initializer, integrator, combiner, finisher và các quy tắc xử lý song song.
-- [Java SE 26 API: Gatherer.Integrator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — giá trị trả về của integrator và factory methods `of`/`ofGreedy`.
-- [Java SE 26 API: Gatherer.Downstream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — hợp đồng của `push` và khả năng nhận thêm kết quả.
-- [Oracle Java SE 26: Stream Gatherers](https://docs.oracle.com/en/java/javase/26/core/stream-gatherers.html) — ví dụ tạo Gatherer, dừng sớm và xử lý song song.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — trạng thái chính thức từ Java 24.
+- [Java SE 26 API: Gatherer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.html) — contract of initializer, integrator, combiner, finisher, and parallel processing rules.
+- [Java SE 26 API: Gatherer.Integrator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — return values of integrator and `of`/`ofGreedy` factory methods.
+- [Java SE 26 API: Gatherer.Downstream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — contract of `push` and capacity to accept further results.
+- [Oracle Java SE 26: Stream Gatherers](https://docs.oracle.com/en/java/javase/26/core/stream-gatherers.html) — examples of creating Gatherers, early stopping, and parallel processing.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — official status starting in Java 24.

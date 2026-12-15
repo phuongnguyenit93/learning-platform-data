@@ -1,50 +1,50 @@
-# Triển khai provider với constructor không tham số, get(Configuration) và name()
+# Implementing a Provider with No-Argument Constructor, get(Configuration), and name()
 
-> **Phạm vi:** Chương **Resolver SPI** của Java 18 (JEP 418). Bài hướng dẫn triển khai `java.net.spi.InetAddressResolverProvider` trên JDK hiện đại, tập trung vào constructor không tham số, phương thức `get(Configuration)`, `name()` và cách đăng ký provider để JDK phát hiện. Các API này vẫn được hỗ trợ; ví dụ dùng JPMS và `ServiceLoader`, không phụ thuộc lớp nội bộ hoặc cơ chế legacy.
+> **Scope:** **Resolver SPI** chapter of Java 18 (JEP 418). This lesson guides you through implementing `java.net.spi.InetAddressResolverProvider` on modern JDKs, focusing on the no-argument constructor, `get(Configuration)`, `name()`, and how to register the provider for JDK discovery. These APIs remain supported; examples use JPMS and `ServiceLoader` without relying on internal classes or legacy mechanisms.
 
-## 1. Provider là điểm vào để JDK nhận resolver tùy biến
+## 1. The Provider Is the Entry Point for the JDK to Obtain a Custom Resolver
 
-JEP 418 bổ sung Internet-Address Resolution SPI để thay đổi cách `InetAddress` phân giải hostname và địa chỉ IP. SPI có hai vai trò:
+JEP 418 introduces the Internet-Address Resolution SPI to change how `InetAddress` resolves hostnames and IP addresses. The SPI has two roles:
 
-- **Provider** (`InetAddressResolverProvider`): được JDK phát hiện như một service provider và tạo resolver.
-- **Resolver** (`InetAddressResolver`): thực hiện forward lookup và reverse lookup.
+- **Provider** (`InetAddressResolverProvider`): discovered by the JDK as a service provider and creates the resolver.
+- **Resolver** (`InetAddressResolver`): performs forward lookups and reverse lookups.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
-Ứng dụng gọi InetAddress.getByName(host)
+Application calls InetAddress.getByName(host)
                  │
                  ▼
-       Cơ chế phân giải của InetAddress
+       InetAddress resolution mechanism
                  │
                  ▼
-       Phát hiện provider qua ServiceLoader
+       Discover provider via ServiceLoader
                  │
                  ▼
-       Tạo provider bằng constructor không tham số
+       Instantiate provider via no-argument constructor
                  │
                  ▼
        provider.get(Configuration)
                  │
                  ▼
-       InetAddressResolver được trả về
+       Returned InetAddressResolver
                  │
                  ▼
        lookupByName(...) / lookupByAddress(...)
 ~~~
 
-Provider không trực tiếp xử lý từng truy vấn bằng phương thức `get(...)`. `get(Configuration)` là điểm tạo resolver; các lookup về sau được gọi trên resolver mà provider trả về.
+The provider does not directly handle each query via `get(...)`. `get(Configuration)` is the resolver creation point; subsequent lookups are invoked on the resolver returned by the provider.
 
-Nếu không có provider phù hợp, JDK sử dụng resolver tích hợp. Khi có provider tùy biến, việc chọn provider thuộc cơ chế khởi tạo resolver của `InetAddress`; ứng dụng thông thường tiếp tục gọi các API quen thuộc như `InetAddress.getByName(...)`.
+If no suitable provider exists, the JDK uses the built-in resolver. When a custom provider exists, provider selection belongs to `InetAddress`'s resolver initialization mechanism; ordinary applications continue calling familiar APIs such as `InetAddress.getByName(...)`.
 
-## 2. Ba thành phần bắt buộc của provider
+## 2. The Three Required Parts of a Provider
 
-Một provider cụ thể kế thừa `InetAddressResolverProvider` và triển khai hai phương thức trừu tượng:
+A concrete provider extends `InetAddressResolverProvider` and implements two abstract methods:
 
 ~~~java
 public abstract class InetAddressResolverProvider {
     public InetAddressResolverProvider() {
-        // Constructor không tham số.
+        // No-argument constructor.
     }
 
     public abstract InetAddressResolver get(Configuration configuration);
@@ -53,7 +53,7 @@ public abstract class InetAddressResolverProvider {
 }
 ~~~
 
-Đoạn trên chỉ minh họa chữ ký API. Trong ứng dụng, ta tạo lớp con:
+The snippet above only illustrates the API signatures. In an application, you create a subclass:
 
 ~~~java
 public final class DemoResolverProvider
@@ -64,7 +64,7 @@ public final class DemoResolverProvider
 
     @Override
     public InetAddressResolver get(Configuration configuration) {
-        // Tạo và trả về resolver.
+        // Create and return the resolver.
     }
 
     @Override
@@ -74,84 +74,84 @@ public final class DemoResolverProvider
 }
 ~~~
 
-| Thành phần | Hợp đồng và trách nhiệm |
+| Component | Contract and Responsibility |
 |---|---|
-| Constructor không tham số | Cho phép cơ chế service loading khởi tạo provider. |
-| `get(Configuration)` | Nhận cấu hình do JDK cung cấp và trả về một `InetAddressResolver`. |
-| `name()` | Trả tên provider để hỗ trợ chẩn đoán. Tên này không phải cơ chế chọn thứ tự hay fallback. |
+| No-argument constructor | Allows the service loading mechanism to instantiate the provider. |
+| `get(Configuration)` | Receives configuration provided by the JDK and returns an `InetAddressResolver`. |
+| `name()` | Returns the provider name to aid diagnostics. This name is not a selection ordering or fallback mechanism. |
 
-Provider nên được thiết kế nhẹ, không yêu cầu tham số constructor riêng. Những phụ thuộc cần cho resolver có thể được đọc từ cấu hình ứng dụng phù hợp hoặc được khởi tạo bên trong `get(...)`; không giả định `ServiceLoader` sẽ tự thực hiện dependency injection.
+The provider should be lightweight and require no custom constructor parameters. Dependencies needed by the resolver can be read from appropriate application configuration or initialized inside `get(...)`; do not assume `ServiceLoader` performs dependency injection automatically.
 
-## 3. Constructor không tham số và quy tắc service loading
+## 3. No-Argument Constructor and Service Loading Rules
 
-`ServiceLoader` cần một cách chuẩn để tạo provider mà không biết trước cấu trúc constructor của ứng dụng. Với `InetAddressResolverProvider`, hãy cung cấp constructor public không tham số:
+`ServiceLoader` needs a standard way to instantiate a provider without knowing application-specific constructor signatures. For `InetAddressResolverProvider`, provide a public no-argument constructor:
 
 ~~~java
 public final class DemoResolverProvider
         extends InetAddressResolverProvider {
 
     public DemoResolverProvider() {
-        // Có thể để trống.
+        // May be empty.
     }
 
-    // get(...) và name() được triển khai bên dưới.
+    // get(...) and name() are implemented below.
 }
 ~~~
 
-Một số lưu ý:
+A few notes:
 
-- Constructor phải truy cập được với cơ chế nạp service và không nhận tham số.
-- Không đặt logic khởi tạo mạng, truy vấn DNS hoặc chờ dịch vụ bên ngoài trong constructor.
-- Không dựa vào thứ tự khởi tạo provider để phối hợp nhiều resolver.
-- Không tự gọi `InetAddress.getByName(...)` trong constructor; việc đó có thể kích hoạt cơ chế phân giải trong lúc provider đang được khởi tạo.
-- Provider nên giữ trạng thái tối thiểu. Nếu có trạng thái dùng chung, cần bảo đảm an toàn khi resolver được nhiều luồng sử dụng.
+- The constructor must be accessible to the service loading mechanism and take no arguments.
+- Do not place network initialization, DNS queries, or waits for external services in the constructor.
+- Do not rely on provider instantiation order to coordinate multiple resolvers.
+- Do not call `InetAddress.getByName(...)` inside the constructor; doing so can trigger resolution while the provider is still being initialized.
+- The provider should hold minimal state. If shared state exists, ensure thread safety when the resolver is used by multiple threads.
 
-Không có constructor không tham số phù hợp là lỗi cấu hình provider; JDK không thể khởi tạo implementation theo hợp đồng service loading.
+Lacking an appropriate no-argument constructor is a provider configuration error; the JDK cannot instantiate the implementation per the service loading contract.
 
-## 4. get(Configuration): tạo resolver và nhận cấu hình nền tảng
+## 4. get(Configuration): Creating the Resolver and Receiving Platform Configuration
 
-`get(Configuration)` là phương thức chính của provider:
+`get(Configuration)` is the provider's primary method:
 
 ~~~java
 @Override
 public InetAddressResolver get(Configuration configuration) {
-    // Dùng configuration để lấy resolver tích hợp hoặc thông tin local host.
-    // Trả về một InetAddressResolver.
+    // Use configuration to obtain the built-in resolver or local host info.
+    // Return an InetAddressResolver.
 }
 ~~~
 
-Đối số `configuration` là interface lồng trong `InetAddressResolverProvider`, do JDK truyền vào. Hai phương thức hữu ích:
+The `configuration` argument is a nested interface inside `InetAddressResolverProvider`, passed in by the JDK. Two useful methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `configuration.builtinResolver()` | Lấy resolver tích hợp của JDK để ủy quyền các hostname/địa chỉ mà provider tùy biến không quản lý. |
-| `configuration.lookupLocalHostName()` | Lấy tên máy cục bộ theo cấu hình của hệ thống; hữu ích khi resolver cần nhận diện tên local. |
+| `configuration.builtinResolver()` | Obtains the JDK's built-in resolver to delegate hostnames/addresses not managed by the custom provider. |
+| `configuration.lookupLocalHostName()` | Retrieves the local machine's hostname from system configuration; useful when the resolver needs to recognize the local name. |
 
-### Dùng builtinResolver làm fallback
+### Using builtinResolver as Fallback
 
-Nếu custom resolver chỉ quản lý một số hostname nội bộ, nên giữ resolver tích hợp và gọi trực tiếp khi hostname không thuộc phạm vi quản lý:
+If a custom resolver only manages certain internal hostnames, retain the built-in resolver and call it directly when a hostname is outside the managed scope:
 
 ~~~java
 InetAddressResolver builtin = configuration.builtinResolver();
 
-// Bên trong resolver:
+// Inside the resolver:
 if (isManagedHost(host)) {
     return lookupManagedHost(host, policy);
 }
 return builtin.lookupByName(host, policy);
 ~~~
 
-Đây là cách ủy quyền theo hợp đồng SPI. Không dùng `InetAddress.getAllByName(host)` từ bên trong `lookupByName(...)` để làm fallback. Lời gọi đó có thể quay lại resolver tùy biến đang chạy và gây đệ quy.
+This is delegation per the SPI contract. Do not use `InetAddress.getAllByName(host)` from inside `lookupByName(...)` as a fallback. That call can route back into the active custom resolver and cause recursion.
 
-Tương tự, trong `lookupByAddress(...)`, hãy gọi `builtin.lookupByAddress(addr)` để ủy quyền reverse lookup. Không gọi `InetAddress.getByAddress(addr).getCanonicalHostName()` làm fallback; phần `getCanonicalHostName()` có thể kích hoạt lại cơ chế reverse lookup toàn JVM.
+Similarly, in `lookupByAddress(...)`, call `builtin.lookupByAddress(addr)` to delegate reverse lookups. Do not call `InetAddress.getByAddress(addr).getCanonicalHostName()` as a fallback; `getCanonicalHostName()` can re-trigger JVM-wide reverse lookup.
 
-### Dùng lookupLocalHostName khi cần
+### Using lookupLocalHostName When Needed
 
-`configuration.lookupLocalHostName()` trả về tên máy local theo cấu hình hệ thống. Provider có thể dùng thông tin này nếu chính sách phân giải cần đối xử đặc biệt với hostname cục bộ. Không phải provider nào cũng cần gọi phương thức này; không nên giả định giá trị đó là địa chỉ IP hoặc dùng nó thay cho kiểm tra danh tính bảo mật.
+`configuration.lookupLocalHostName()` returns the local hostname from system configuration. A provider can use this information if its resolution policy needs special handling for the local hostname. Not every provider needs to call this method; do not assume the value is an IP address or use it as a substitute for security identity checks.
 
-## 5. name(): định danh phục vụ chẩn đoán
+## 5. name(): Identifier for Diagnostics
 
-Provider phải triển khai:
+The provider must implement:
 
 ~~~java
 @Override
@@ -160,20 +160,20 @@ public String name() {
 }
 ~~~
 
-Tên provider có mục đích chẩn đoán, giúp người vận hành nhận biết implementation đang được sử dụng khi phân tích cấu hình và log. Hãy chọn tên:
+The provider name serves diagnostic purposes, helping operators identify which implementation is in use when analyzing configurations and logs. Choose a name that is:
 
-- Ổn định giữa các lần khởi động.
-- Ngắn, mô tả nguồn hoặc mục đích của resolver.
-- Không chứa mật khẩu, token, hostname nội bộ nhạy cảm hoặc thông tin bí mật.
-- Không phụ thuộc vào thứ tự provider được phát hiện.
+- Stable across restarts.
+- Short, describing the resolver's source or purpose.
+- Free of passwords, tokens, sensitive internal hostnames, or secrets.
+- Independent of provider discovery order.
 
-Không xem `name()` như một khóa định tuyến. JDK không dùng tên này để quyết định hostname nào do provider xử lý, cũng không dùng nó làm thứ tự ưu tiên giữa nhiều provider. Quy tắc chọn provider thuộc service loading.
+Do not treat `name()` as a routing key. The JDK does not use this name to decide which hostnames a provider handles, nor does it use it to prioritize among multiple providers. Provider selection rules belong to service loading.
 
-## 6. Ví dụ hoàn chỉnh: provider xử lý một hostname và ủy quyền phần còn lại
+## 6. Complete Example: Provider Handling One Hostname and Delegating the Rest
 
-Ví dụ sau ánh xạ `service.lab.invalid` thành IPv4 `203.0.113.9`, một địa chỉ thuộc dải dành cho tài liệu. Các hostname khác được chuyển cho resolver tích hợp. Ví dụ minh họa cả forward và reverse lookup, đồng thời áp dụng policy IPv4.
+The following example maps `service.lab.invalid` to IPv4 `203.0.113.9`, an address in the range reserved for documentation. Other hostnames are forwarded to the built-in resolver. The example demonstrates both forward and reverse lookups, and enforces the IPv4 policy.
 
-Cấu trúc module:
+Module structure:
 
 ~~~text
 src/
@@ -183,9 +183,9 @@ src/
 └── Demo.java
 ~~~
 
-### 6.1. Đăng ký provider trong module-info.java
+### 6.1. Registering the Provider in module-info.java
 
-Tệp `src/demo.resolver/module-info.java`:
+File `src/demo.resolver/module-info.java`:
 
 ~~~java
 module demo.resolver {
@@ -194,11 +194,11 @@ module demo.resolver {
 }
 ~~~
 
-`provides ... with ...` khai báo rằng module `demo.resolver` cung cấp implementation cho service `InetAddressResolverProvider`. Gói chứa provider không cần `exports` chỉ để service loading phát hiện provider.
+`provides ... with ...` declares that the `demo.resolver` module provides an implementation for the `InetAddressResolverProvider` service. The package containing the provider does not need to be `exports`-ed solely for service loading to discover the provider.
 
-### 6.2. Cài đặt provider
+### 6.2. Implementing the Provider
 
-Tệp `src/demo.resolver/demo/resolver/DemoResolverProvider.java`:
+File `src/demo.resolver/demo/resolver/DemoResolverProvider.java`:
 
 ~~~java
 package demo.resolver;
@@ -220,7 +220,7 @@ public final class DemoResolverProvider
             (byte) 203, 0, 113, 9
     };
 
-    // ServiceLoader cần constructor public không tham số.
+    // ServiceLoader requires a public no-argument constructor.
     public DemoResolverProvider() {
     }
 
@@ -233,10 +233,10 @@ public final class DemoResolverProvider
     public InetAddressResolver get(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
 
-        // Giữ resolver tích hợp để xử lý các truy vấn ngoài phạm vi demo.
+        // Keep the built-in resolver to handle queries outside the demo scope.
         InetAddressResolver builtin = configuration.builtinResolver();
 
-        // Trả về implementation thực hiện lookup.
+        // Return the implementation that performs lookups.
         return new InetAddressResolver() {
             @Override
             public Stream<InetAddress> lookupByName(
@@ -255,7 +255,7 @@ public final class DemoResolverProvider
                             host + " has no IPv4 address for this policy");
                 }
 
-                // Tạo InetAddress từ byte, không thực hiện DNS lookup.
+                // Create InetAddress from bytes without performing DNS lookup.
                 return Stream.of(
                         InetAddress.getByAddress(host, DEMO_IP));
             }
@@ -281,19 +281,19 @@ public final class DemoResolverProvider
 }
 ~~~
 
-Những điểm cần chú ý:
+Points to note:
 
-- Constructor không tham số cho phép service loader tạo provider.
-- `get(Configuration)` lấy resolver tích hợp trước khi tạo resolver tùy biến.
-- Hostname thuộc phạm vi demo được xử lý cục bộ.
-- Hostname khác được ủy quyền cho `builtinResolver`.
-- `lookupByAddress` trả tên demo cho IP được quản lý và ủy quyền các IP khác.
-- Mảng sai độ dài và đối số null được xử lý theo hợp đồng API.
-- Không gọi ngược `InetAddress.getByName(...)` hoặc `getCanonicalHostName()` để fallback.
+- The no-argument constructor allows the service loader to instantiate the provider.
+- `get(Configuration)` retrieves the built-in resolver before creating the custom resolver.
+- Hostnames within the demo scope are handled locally.
+- Other hostnames are delegated to `builtinResolver`.
+- `lookupByAddress` returns the demo name for the managed IP and delegates other IPs.
+- Wrong-length arrays and null arguments are handled per the API contract.
+- No reverse calls to `InetAddress.getByName(...)` or `getCanonicalHostName()` for fallback.
 
-### 6.3. Ứng dụng sử dụng InetAddress bình thường
+### 6.3. Application Using InetAddress Normally
 
-Tệp `src/Demo.java`:
+File `src/Demo.java`:
 
 ~~~java
 import java.net.InetAddress;
@@ -313,11 +313,11 @@ public class Demo {
 }
 ~~~
 
-Ứng dụng không cần tự tạo provider hoặc gọi `ServiceLoader` trực tiếp. Khi service được đăng ký và module provider được resolve lúc chạy, `InetAddress` sẽ dùng resolver do provider cung cấp.
+The application does not need to construct the provider itself or invoke `ServiceLoader` directly. When the service is registered and the provider module is resolved at runtime, `InetAddress` uses the resolver supplied by the provider.
 
-### 6.4. Biên dịch và chạy với JPMS
+### 6.4. Compiling and Running with JPMS
 
-Ví dụ PowerShell, chạy tại thư mục chứa `src`:
+PowerShell example, run from the directory containing `src`:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path mods/demo.resolver, out | Out-Null
@@ -326,30 +326,30 @@ javac -d out src/Demo.java
 java --module-path mods --add-modules demo.resolver -cp out Demo
 ~~~
 
-Kết quả mong đợi khi provider được nạp:
+Expected output when the provider is loaded:
 
 ~~~text
 Forward: 203.0.113.9
 Reverse: service.lab.invalid
 ~~~
 
-`--add-modules demo.resolver` đưa module provider vào đồ thị module khi ứng dụng chạy trên classpath. Nếu module provider không được resolve hoặc thiếu khai báo `provides`, JDK không phát hiện provider theo cấu hình này; hostname `.invalid` của ví dụ sẽ không được ánh xạ.
+`--add-modules demo.resolver` brings the provider module into the module graph when the application runs on the classpath. If the provider module is not resolved or lacks the `provides` declaration, the JDK does not discover the provider under this configuration; the example's `.invalid` hostname will not be mapped.
 
-## 7. Đăng ký provider khi dùng classpath
+## 7. Registering a Provider on the Classpath
 
-Nếu ứng dụng không dùng JPMS module descriptor, có thể đăng ký service bằng tệp cấu hình:
+If the application does not use a JPMS module descriptor, you can register the service via a configuration file:
 
 ~~~text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Nội dung tệp là tên lớp đầy đủ (fully qualified class name), mỗi provider một dòng:
+The file content is the fully qualified class name, one provider per line:
 
 ~~~text
 demo.resolver.DemoResolverProvider
 ~~~
 
-Đặt tệp này trong classpath runtime, thường được đóng gói thành:
+Place this file on the runtime classpath, typically packaged as:
 
 ~~~text
 META-INF/
@@ -357,75 +357,75 @@ META-INF/
     └── java.net.spi.InetAddressResolverProvider
 ~~~
 
-Các điều kiện cần giữ:
+Conditions to maintain:
 
-- Lớp provider có mặt trên classpath được dùng để phát hiện service.
-- Lớp triển khai service có constructor public không tham số theo cơ chế `ServiceLoader` classpath.
-- Nội dung service file phải đúng tên package và class, phân biệt chữ hoa/chữ thường.
-- Không để provider trùng hoặc provider ngoài ý muốn cùng xuất hiện trên classpath.
+- The provider class is present on the classpath used for service discovery.
+- The service implementation class has a public no-argument constructor per the classpath `ServiceLoader` mechanism.
+- The service file content must match the exact package and class name, case-sensitively.
+- Do not allow duplicate or unintended providers to appear on the classpath simultaneously.
 
-Chọn một cách đăng ký phù hợp với cách đóng gói ứng dụng. Với module có tên, dùng `provides ... with ...`; với classpath, dùng `META-INF/services/...`. Tránh vô tình đưa nhiều provider vào runtime nếu chưa xác định rõ quy tắc chọn provider.
+Choose the registration method suited to your application packaging. For named modules, use `provides ... with ...`; for classpath, use `META-INF/services/...`. Avoid accidentally placing multiple providers on the runtime if provider selection rules are not clearly controlled.
 
-## 8. Nhiều provider, vòng đời và tính an toàn luồng
+## 8. Multiple Providers, Lifecycle, and Thread Safety
 
-`InetAddress` sử dụng resolver ở phạm vi JVM. Provider được tìm qua cơ chế service loading; nếu có nhiều provider, provider đầu tiên được phát hiện theo thứ tự của `ServiceLoader` được chọn. Không nên dựa vào thứ tự không được đảm bảo để thiết kế fallback giữa các provider.
+`InetAddress` uses a JVM-wide resolver. Providers are discovered via service loading; if multiple providers exist, the first provider discovered in `ServiceLoader` order is chosen. Do not rely on this unguaranteed order to design fallback between providers.
 
-Nếu cần xử lý nhiều nguồn dữ liệu, hãy tạo **một provider** và kết hợp nhiều nguồn bên trong resolver mà nó trả về. Ví dụ: tra cứu hostname nội bộ trước, sau đó ủy quyền resolver tích hợp. Điều này giúp quy tắc ưu tiên được định nghĩa trong chính implementation.
+If multiple data sources need to be handled, create **one provider** and combine the multiple sources inside the resolver it returns. For example: look up internal hostnames first, then delegate to the built-in resolver. This ensures priority rules are defined within the implementation itself.
 
-Resolver có thể được nhiều luồng trong JVM gọi. Vì vậy:
+A resolver can be called concurrently by multiple threads in the JVM. Therefore:
 
-- Ưu tiên resolver không trạng thái hoặc dữ liệu bất biến.
-- Nếu dùng cache hoặc cấu trúc dữ liệu có thể thay đổi, phải đồng bộ hoặc dùng cấu trúc an toàn luồng.
-- Không giữ `Stream` đã tiêu thụ để tái sử dụng cho truy vấn tiếp theo.
-- Không thực hiện công việc mạng chặn lâu trong constructor hoặc trong quá trình tạo provider.
-- Giữ fallback trực tiếp qua `builtinResolver()` để tránh đệ quy.
+- Prefer stateless resolvers or immutable data.
+- If using a cache or mutable data structures, synchronize properly or use thread-safe structures.
+- Do not retain a consumed `Stream` to reuse across subsequent queries.
+- Do not perform long-blocking network work inside the constructor or during provider creation.
+- Keep fallback direct via `builtinResolver()` to avoid recursion.
 
-Việc thay đổi classpath/module path sau khi resolver đã được khởi tạo không phải cách thay provider đang hoạt động. Khi kiểm thử thay đổi đăng ký service hoặc cache, dùng tiến trình JVM mới để kết quả không bị ảnh hưởng bởi trạng thái đã khởi tạo trước đó.
+Changing the classpath/module path after the resolver has been initialized will not swap the active provider. When testing changes to service registration or caching, launch a fresh JVM process so results are not affected by previously initialized state.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Không có constructor public không tham số | `ServiceLoader` không thể khởi tạo provider theo cấu hình classpath. | Cung cấp constructor không tham số. |
-| Đặt logic mạng trong constructor | Tăng rủi ro lỗi khởi tạo và vòng lặp phân giải. | Giữ constructor nhẹ; tạo resolver trong `get`. |
-| `get(Configuration)` trả `null` | JDK không có resolver hợp lệ để sử dụng. | Trả về một implementation `InetAddressResolver`. |
-| Bỏ qua `builtinResolver()` khi cần fallback | Hostname ngoài phạm vi custom có thể không được phân giải. | Ủy quyền trực tiếp resolver tích hợp. |
-| Gọi `InetAddress.getByName()` trong resolver để fallback | Có thể gọi ngược chính resolver, gây đệ quy. | Dùng `builtinResolver().lookupByName(...)`. |
-| Xem `name()` là thứ tự ưu tiên | Tên provider không điều khiển việc chọn service. | Đăng ký một provider và kết hợp nguồn bên trong. |
-| Module có `provides` nhưng không được resolve lúc chạy | Service provider không được phát hiện trong module graph. | Đưa module vào module path và resolve nó. |
-| Service file sai tên lớp | Classpath service loader không thể nạp provider. | Dùng fully qualified class name chính xác. |
-| Dùng trạng thái mutable không an toàn luồng | Các lookup đồng thời có thể gây race condition. | Dùng dữ liệu bất biến hoặc cơ chế đồng bộ phù hợp. |
+| Missing a public no-argument constructor | `ServiceLoader` cannot instantiate the provider under classpath configuration. | Provide a no-argument constructor. |
+| Placing network logic in the constructor | Increases risk of initialization errors and resolution loops. | Keep the constructor lightweight; create the resolver in `get`. |
+| Returning `null` from `get(Configuration)` | The JDK has no valid resolver to use. | Return an `InetAddressResolver` implementation. |
+| Omitting `builtinResolver()` when fallback is needed | Hostnames outside custom scope may fail to resolve. | Delegate directly to the built-in resolver. |
+| Calling `InetAddress.getByName()` inside the resolver for fallback | Can call back into the resolver itself, causing recursion. | Use `builtinResolver().lookupByName(...)`. |
+| Treating `name()` as priority order | The provider name does not control service selection. | Register a single provider and coordinate sources internally. |
+| Module declares `provides` yet is not resolved at runtime | Service provider is not discovered in the module graph. | Add the module to the module path and resolve it. |
+| Wrong class name in service file | Classpath service loader cannot load the provider. | Use the exact fully qualified class name. |
+| Using non-thread-safe mutable state | Concurrent lookups can cause race conditions. | Use immutable data or proper synchronization. |
 
-## 10. Checklist kiểm chứng provider
+## 10. Provider Verification Checklist
 
-| Hạng mục | Điều cần xác minh |
+| Item | What to Verify |
 |---|---|
-| Constructor | Public, không tham số và không làm công việc mạng. |
-| Kế thừa | Lớp provider extends `InetAddressResolverProvider`. |
-| `get(Configuration)` | Trả một `InetAddressResolver` hợp lệ. |
-| `Configuration` | Lấy `builtinResolver()` để fallback khi cần. |
-| `name()` | Trả tên ổn định, hữu ích cho chẩn đoán. |
-| JPMS | Có `provides ... with ...` và module được resolve. |
-| Classpath | Có service descriptor đúng đường dẫn và tên lớp. |
-| Forward lookup | Hostname custom được ánh xạ; hostname ngoài phạm vi được fallback. |
-| Reverse lookup | IP custom được ánh xạ; IP ngoài phạm vi được fallback. |
-| Lỗi | Null, độ dài IP sai và không tìm thấy được xử lý đúng exception. |
-| Runtime | Kiểm thử trong JVM mới khi thay đổi provider. |
+| Constructor | Public, no-argument, and performs no network work. |
+| Inheritance | Provider class extends `InetAddressResolverProvider`. |
+| `get(Configuration)` | Returns a valid `InetAddressResolver`. |
+| `Configuration` | Obtains `builtinResolver()` for fallback when needed. |
+| `name()` | Returns a stable name useful for diagnostics. |
+| JPMS | Has `provides ... with ...` and the module is resolved. |
+| Classpath | Has service descriptor at the right path with the right class name. |
+| Forward lookup | Custom hostnames are mapped; out-of-scope hostnames fall back. |
+| Reverse lookup | Custom IPs are mapped; out-of-scope IPs fall back. |
+| Errors | Nulls, invalid IP lengths, and not-found cases throw the right exceptions. |
+| Runtime | Test in a fresh JVM when changing providers. |
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Vì sao provider cần constructor không tham số?
-2. `get(Configuration)` khác gì `lookupByName(...)`?
-3. Khi nào nên dùng `configuration.builtinResolver()`?
-4. `lookupLocalHostName()` cung cấp loại thông tin gì?
-5. `name()` có điều khiển thứ tự hoặc lựa chọn provider không?
-6. Vì sao gọi `InetAddress.getAllByName(...)` từ bên trong resolver để fallback có thể gây đệ quy?
-7. Module descriptor và service descriptor trên classpath khác nhau ở đâu?
-8. Tại sao nên dùng một provider điều phối nhiều nguồn thay vì phụ thuộc vào thứ tự của nhiều provider?
+1. Why does a provider need a no-argument constructor?
+2. How does `get(Configuration)` differ from `lookupByName(...)`?
+3. When should you use `configuration.builtinResolver()`?
+4. What kind of information does `lookupLocalHostName()` provide?
+5. Does `name()` control provider ordering or selection?
+6. Why can calling `InetAddress.getAllByName(...)` from inside a resolver as a fallback cause recursion?
+7. How do a module descriptor and a classpath service descriptor differ?
+8. Why should you use a single provider coordinating multiple sources rather than relying on the order of multiple providers?
 
-**Ghi nhớ:** Provider là điểm vào service loading; constructor không tham số cho phép JDK tạo provider; `get(Configuration)` tạo resolver và cung cấp đường fallback an toàn qua `builtinResolver()`; `name()` phục vụ chẩn đoán. Đăng ký provider bằng JPMS `provides ... with ...` hoặc classpath `META-INF/services/java.net.spi.InetAddressResolverProvider`, rồi để ứng dụng tiếp tục sử dụng `InetAddress`.
+**Takeaway:** The provider is the service-loading entry point; the no-argument constructor lets the JDK instantiate the provider; `get(Configuration)` creates the resolver and supplies a safe fallback path via `builtinResolver()`; `name()` aids diagnostics. Register the provider via JPMS `provides ... with ...` or classpath `META-INF/services/java.net.spi.InetAddressResolverProvider`, and let the application continue using `InetAddress`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
 - [Java SE 26: `InetAddressResolverProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).

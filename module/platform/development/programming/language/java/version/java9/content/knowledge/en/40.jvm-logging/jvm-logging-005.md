@@ -1,19 +1,19 @@
-# Xoay tệp và giới hạn dung lượng với `java.util.logging.FileHandler`
+# File Rotation and Size Limits with `java.util.logging.FileHandler`
 
-`java.util.logging.FileHandler` ghi log ra tệp và hỗ trợ xoay vòng nhiều tệp theo giới hạn dung lượng. Khi tệp hiện tại đạt gần ngưỡng cấu hình, handler chuyển sang thế hệ tiếp theo; số thế hệ được giữ lại do `count` quyết định. Đây là cơ chế có sẵn trong JDK, phù hợp với ứng dụng cần log ra tệp mà không phải tự quản lý việc đổi tên và mở lại tệp.
+`java.util.logging.FileHandler` writes logs to files and supports rotating across multiple files based on a size limit. When the current file approaches the configured threshold, the handler switches to the next generation; the number of retained generations is determined by `count`. This is a built-in JDK mechanism suitable for applications that need file logging without manually managing file renaming and reopening.
 
-Giới hạn của `FileHandler` là ngưỡng gần đúng cho từng tệp, không phải hard cap tuyệt đối cho tổng số byte. Record làm vượt ngưỡng có thể vẫn được ghi vào tệp hiện tại trước khi handler xoay vòng. Nếu yêu cầu là không đọc hoặc ghi vượt một số byte tuyệt đối, cần thêm cơ chế giới hạn ở tầng lưu trữ hoặc một handler có chính sách riêng.
+`FileHandler`'s limit is an approximate threshold per file, not a strict hard cap on total bytes. A record that exceeds the threshold can still be written to the current file before the handler rotates. If the requirement is to never write beyond an absolute byte count, an additional limit at the storage layer or a handler with a custom policy is needed.
 
-## 1. Các thành phần của xoay vòng log
+## 1. Components of Log Rotation
 
-Xoay vòng log thường có bốn thành phần:
+Log rotation typically consists of four components:
 
-- **Pattern:** quy tắc tạo tên và vị trí tệp log.
-- **Limit:** ngưỡng dung lượng tính theo byte cho mỗi tệp.
-- **Count:** số thế hệ tệp được dùng trong chu kỳ xoay vòng.
-- **Append:** có ghi nối vào các tệp đã tồn tại khi mở handler hay không.
+- **Pattern:** rule for generating log filenames and locations.
+- **Limit:** size threshold in bytes for each file.
+- **Count:** number of file generations used in the rotation cycle.
+- **Append:** whether to append to existing files when opening the handler.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 FileHandler handler = new FileHandler(
@@ -24,33 +24,33 @@ FileHandler handler = new FileHandler(
 );
 ```
 
-Trong ví dụ này, mỗi tệp có ngưỡng xấp xỉ 1 MiB và handler dùng năm thế hệ. Pattern `%g` tạo tên như `application-0.log`, `application-1.log` ... `application-4.log`.
+In this example, each file has a threshold of approximately 1 MiB and the handler uses five generations. The pattern `%g` generates names like `application-0.log`, `application-1.log` ... `application-4.log`.
 
-## 2. `limit` — giới hạn dung lượng mỗi tệp
+## 2. `limit` — Size Limit Per File
 
-Tham số `limit` của constructor `FileHandler(pattern, limit, count, append)` được tính bằng byte:
+The `limit` parameter of the `FileHandler(pattern, limit, count, append)` constructor is measured in bytes:
 
 ```java
-int limit = 10 * 1024 * 1024; // khoảng 10 MiB
+int limit = 10 * 1024 * 1024; // approximately 10 MiB
 ```
 
-- `limit > 0`: handler xoay vòng khi lượng dữ liệu ghi vào tệp đạt ngưỡng.
-- `limit == 0`: không áp dụng xoay vòng dựa trên dung lượng.
-- Giá trị âm không hợp lệ.
+- `limit > 0`: the handler rotates when the amount of data written to the file reaches the threshold.
+- `limit == 0`: size-based rotation is not applied.
+- Negative values are invalid.
 
-Không nhầm byte với ký tự. Một ký tự Unicode có thể chiếm nhiều byte theo encoding; formatter cũng có thể thêm timestamp, level, tên logger, stack trace và newline. Vì vậy kích thước log thực tế phụ thuộc formatter và encoding.
+Do not confuse bytes with characters. A Unicode character may occupy multiple bytes depending on the encoding; the formatter may also add timestamps, levels, logger names, stack traces, and newlines. Thus, actual log size depends on the formatter and encoding.
 
-### Vì sao tệp có thể lớn hơn `limit`?
+### Why can a file grow larger than `limit`?
 
-`FileHandler` ghi log theo record. Record làm bộ đếm vượt ngưỡng có thể được ghi xong rồi handler mới xoay vòng. Ví dụ limit là 220 byte và record tiếp theo dài 35 byte, tệp có thể vượt ngưỡng bởi record đó trước khi chuyển sang generation tiếp theo.
+`FileHandler` writes logs record by record. A record that pushes the counter past the threshold can finish writing before the handler rotates. For example, if the limit is 220 bytes and the next record is 35 bytes long, the file can exceed the threshold by that record before switching to the next generation.
 
-Do đó, `limit` là giới hạn gần đúng cho từng tệp. Không dùng nó như cam kết rằng tệp không bao giờ vượt một kích thước tuyệt đối, và cũng không coi `limit * count` là hard cap tổng dung lượng.
+Therefore, `limit` is an approximate limit per file. Do not treat it as a guarantee that a file will never exceed an absolute size, nor treat `limit * count` as a hard cap on total disk usage.
 
-## 3. `count` — số thế hệ được giữ
+## 3. `count` — Number of Retained Generations
 
-`count` xác định số tệp trong chu kỳ xoay vòng và phải ít nhất là 1.
+`count` specifies the number of files in the rotation cycle and must be at least 1.
 
-Ví dụ `count = 3` với pattern `application-%g.log` tạo ba tên thế hệ:
+For example, `count = 3` with pattern `application-%g.log` produces three generation names:
 
 ```text
 application-0.log
@@ -58,46 +58,46 @@ application-1.log
 application-2.log
 ```
 
-Khi handler cần xoay vòng sau thế hệ cuối, các thế hệ cũ được chuyển vòng để tái sử dụng số lượng tệp đã cấu hình; dữ liệu log cũ nhất sẽ bị thay thế theo chu kỳ. Vì vậy `count` quyết định độ dài lịch sử log được giữ tại chỗ.
+When the handler needs to rotate past the last generation, old generations are cycled to reuse the configured number of files; the oldest log data is cyclically replaced. Thus `count` determines how much log history is kept locally.
 
-Nếu chỉ cần một tệp, dùng `count = 1`. Nếu cần lưu lịch sử dài hơn, tăng `count` hoặc chuyển log cũ sang hệ thống lưu trữ/thu thập log riêng.
+If only one file is needed, use `count = 1`. If longer history is required, increase `count` or ship older logs to a separate storage/log collection system.
 
-## 4. Pattern đặt tên tệp
+## 4. Filename Patterns
 
-`FileHandler` hỗ trợ các thành phần đặc biệt trong pattern:
+`FileHandler` supports special tokens in the pattern:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Token | Meaning | Example |
 | --- | --- | --- |
-| `%t` | Thư mục tạm của hệ điều hành | `%t/app-%g.log` |
-| `%h` | Thư mục home của người dùng hiện tại | `%h/logs/app-%g.log` |
-| `%g` | Số thế hệ trong chu kỳ xoay vòng | `app-%g.log` |
-| `%u` | Số duy nhất để tránh xung đột tên/lock | `app-%u-%g.log` |
-| `%%` | Ký tự `%` theo nghĩa đen | `app-%%-log.txt` |
+| `%t` | Operating system temporary directory | `%t/app-%g.log` |
+| `%h` | Current user's home directory | `%h/logs/app-%g.log` |
+| `%g` | Generation number in the rotation cycle | `app-%g.log` |
+| `%u` | Unique number to resolve naming/lock conflicts | `app-%u-%g.log` |
+| `%%` | Literal `%` character | `app-%%-log.txt` |
 
-`%g` hữu ích khi `count > 1`. Nếu pattern không có `%g` mà count lớn hơn 1, FileHandler tự thêm số thế hệ vào tên tệp. `%u` giúp tránh xung đột khi nhiều handler hoặc tiến trình cùng dùng một pattern; FileHandler có cơ chế lock tệp để tránh ghi đồng thời vào cùng một file log.
+`%g` is useful when `count > 1`. If the pattern omits `%g` while count is greater than 1, `FileHandler` automatically appends the generation number to the filename. `%u` helps avoid conflicts when multiple handlers or processes share a pattern; `FileHandler` uses file locks to prevent concurrent writes to the same log file.
 
-Ví dụ đường dẫn tuyệt đối:
+Absolute path example:
 
 ```java
 String pattern = "%h/my-app/logs/application-%u-%g.log";
 ```
 
-Đảm bảo thư mục cha tồn tại và tiến trình có quyền ghi. Pattern chỉ tạo tên tệp; không nên giả định rằng mọi thư mục trung gian đều tự được tạo.
+Ensure the parent directory exists and the process has write permissions. The pattern only constructs the filename; do not assume intermediate directories are created automatically.
 
-## 5. `append` — ghi nối hay bắt đầu tệp mới
+## 5. `append` — Appending or Starting a New File
 
-Tham số `append` điều khiển cách mở các tệp đã tồn tại:
+The `append` parameter controls how existing files are opened:
 
-- `true`: ghi nối vào tệp phù hợp nếu tệp đã tồn tại.
-- `false`: mở tệp theo chế độ ghi mới, thay thế nội dung cũ theo cách mở của handler.
+- `true`: appends to matching existing files if they already exist.
+- `false`: opens files in overwrite mode, replacing old content according to handler behavior.
 
-Trong môi trường production, chọn giá trị dựa trên chính sách lưu log sau khi khởi động lại. Nếu muốn giữ nội dung cũ khi ứng dụng restart, cân nhắc `append=true`; nếu mỗi lần chạy cần bộ log mới, dùng `append=false` và pattern có định danh phiên chạy hoặc thư mục riêng.
+In production, choose the value based on log retention policy across restarts. If you want to preserve previous content when the application restarts, consider `append=true`; if each run needs a fresh set of logs, use `append=false` with a pattern containing a run identifier or dedicated directory.
 
-Không dùng cùng pattern cho nhiều ứng dụng không liên quan nếu chúng có thể tranh chấp file lock. Dùng `%u`, tên ứng dụng hoặc thư mục riêng để giảm xung đột.
+Do not share the same pattern across unrelated applications if they could contend for file locks. Use `%u`, the application name, or separate directories to reduce conflicts.
 
-## 6. Cấu hình bằng Java code
+## 6. Configuring via Java Code
 
-Ví dụ tạo logger và FileHandler:
+Example creating a logger and `FileHandler`:
 
 ```java
 Logger logger = Logger.getLogger("com.example.service");
@@ -115,24 +115,24 @@ handler.setFormatter(new SimpleFormatter());
 logger.addHandler(handler);
 ```
 
-`setUseParentHandlers(false)` ngăn record tiếp tục được chuyển lên handler của logger cha, nhờ đó tránh ghi trùng ra console nếu ứng dụng chỉ muốn dùng file handler này.
+`setUseParentHandlers(false)` stops records from propagating up to parent logger handlers, avoiding duplicate writes to the console when the application only intends to use this file handler.
 
-Level của logger và level của handler đều ảnh hưởng việc record có được ghi hay không. Đặt logger ở `INFO` và handler ở `INFO` cho phép record INFO trở lên đi qua cả hai tầng.
+Both logger level and handler level affect whether a record is written. Setting the logger to `INFO` and the handler to `INFO` allows `INFO` and higher records to pass through both layers.
 
-### Đóng handler đúng cách
+### Properly closing the handler
 
-`FileHandler` giữ file handle và lock trong thời gian hoạt động. Khi ứng dụng dừng hoặc thay cấu hình, cần gọi `close()` để flush, đóng tệp và giải phóng lock:
+`FileHandler` holds file handles and locks while active. When the application stops or changes configuration, call `close()` to flush, close the file, and release locks:
 
 ```java
 logger.removeHandler(handler);
 handler.close();
 ```
 
-Nếu tạo handler trong một phương thức khởi tạo ứng dụng, giữ tham chiếu đến nó và đóng trong lifecycle shutdown. Không tạo handler mới cho từng log record.
+If creating the handler in an application initialization method, retain a reference to it and close it during the shutdown lifecycle. Do not create a new handler for each log record.
 
-## 7. Cấu hình bằng `logging.properties`
+## 7. Configuring via `logging.properties`
 
-Ứng dụng có thể cấu hình `FileHandler` bằng file properties thay vì viết constructor trong code:
+An application can configure `FileHandler` using a properties file instead of invoking the constructor in code:
 
 ```properties
 handlers=java.util.logging.FileHandler
@@ -147,19 +147,19 @@ java.util.logging.FileHandler.formatter=java.util.logging.SimpleFormatter
 java.util.logging.FileHandler.encoding=UTF-8
 ```
 
-Khởi động JVM với file cấu hình:
+Start the JVM with the configuration file:
 
 ```bash
 java -Djava.util.logging.config.file=logging.properties -jar application.jar
 ```
 
-File cấu hình được LogManager đọc khi khởi tạo logging. Nếu ứng dụng tự gọi `LogManager.readConfiguration(...)`, cần thực hiện ở thời điểm khởi động thích hợp và tránh cấu hình lại sau khi các logger/handler đã được sử dụng mà không quản lý lifecycle.
+The configuration file is read by `LogManager` when logging initializes. If the application calls `LogManager.readConfiguration(...)` itself, perform this at an appropriate startup point and avoid reconfiguring after loggers/handlers are already in use without managing their lifecycles.
 
-`java.util.logging` thuộc module `java.logging` của JDK. Với runtime image được tạo tối giản bằng `jlink`, cần bảo đảm module này được đưa vào image.
+`java.util.logging` belongs to the `java.logging` JDK module. For minimal runtime images built with `jlink`, ensure this module is included in the image.
 
-## 8. Chương trình Java 17 hoàn chỉnh kiểm tra xoay vòng
+## 8. Complete Java 17 Program Testing Rotation
 
-Ví dụ sau ghi 18 record có kích thước cố định vào ba generation. Formatter một dòng giúp kích thước record dễ dự đoán; sau khi đóng handler, chương trình xác nhận có đúng ba tệp và mỗi tệp không vượt quá `limit` cộng kích thước một record. Điều kiện này phản ánh việc record vượt ngưỡng có thể được ghi trước khi xoay vòng.
+The following example writes 18 fixed-size records across three generations. A single-line formatter makes record size predictable; after closing the handler, the program verifies there are strictly three files and each file does not exceed `limit` plus the size of one record. This condition reflects the fact that a threshold-crossing record can be written before rotation occurs.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -246,72 +246,72 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile, and run on JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main ./logs
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 generation count: 3
 all files within limit plus one record: true
 ```
 
-Ví dụ ghi log vào thư mục `./logs`. Tên các tệp được tạo theo pattern `app-0.log`, `app-1.log` và `app-2.log`. Kích thước thực tế có thể khác theo hệ điều hành và cách ghi newline; chương trình kiểm tra theo ngưỡng cộng một record thay vì hard-code kích thước từng tệp.
+The example writes logs to the `./logs` directory. Generated filenames follow the pattern `app-0.log`, `app-1.log`, and `app-2.log`. Actual sizes may differ by operating system and newline handling; the program checks against the limit plus one record instead of hard-coding individual file sizes.
 
-## 9. Ước lượng dung lượng lưu trữ
+## 9. Estimating Storage Usage
 
-Với `limit = L` và `count = N`, có thể ước lượng vùng lưu log khoảng `L × N`, cộng phần vượt ngưỡng do record. Đây chỉ là ước lượng, vì:
+With `limit = L` and `count = N`, log storage can be estimated at roughly `L × N`, plus the per-file threshold overrun caused by individual records. This is only an estimate because:
 
-- Record cuối trước khi xoay vòng có thể làm tệp vượt `limit`.
-- Formatter có thể tạo record rất dài, chẳng hạn stack trace hoặc payload nhiều dòng.
-- Nhiều handler/ứng dụng có thể ghi vào các pattern hoặc thư mục khác nhau.
-- Lock file và các tệp phụ trợ có thể tồn tại trong thời gian handler hoạt động.
-- Tệp cũ có thể được giữ ở nơi khác bởi tiến trình thu thập log hoặc tác vụ backup.
+- The final record before rotation can push the file past `limit`.
+- Formatters can produce very long records, such as stack traces or multi-line payloads.
+- Multiple handlers/applications may write to different patterns or directories.
+- Lock files and auxiliary files may exist while handlers are active.
+- Older files may be retained elsewhere by a log collector process or backup job.
 
-Nếu hệ thống có yêu cầu dung lượng đĩa tối đa nghiêm ngặt, cần chính sách ở tầng lưu trữ: quota filesystem, log collector, tác vụ retention hoặc handler tùy chỉnh có kiểm soát kích thước record. Không dùng `limit × count` như giới hạn tuyệt đối.
+If the system has strict maximum disk usage requirements, apply policies at the storage layer: filesystem quotas, log collectors, retention jobs, or custom handlers enforcing record size limits. Do not treat `limit × count` as an absolute cap.
 
-## 10. Chọn chiến lược xoay vòng
+## 10. Choosing a Rotation Strategy
 
-| Nhu cầu | Cấu hình gợi ý |
+| Need | Suggested configuration |
 | --- | --- |
-| Ứng dụng nhỏ, chỉ cần log gần nhất | `limit` vừa phải, `count=1` |
-| Giữ lịch sử vài thế hệ | `limit` theo dung lượng record, `count` từ 3 đến 10 |
-| Nhiều instance cùng host | Pattern có `%u` hoặc thư mục riêng theo instance |
-| Giữ log qua lần restart | `append=true` và pattern ổn định |
-| Mỗi lần chạy cần log mới | `append=false` và pattern có session/run identifier |
-| Cần retention theo ngày | Dùng cơ chế rotation theo thời gian của hệ thống logging phù hợp; `FileHandler` chuẩn xoay theo dung lượng |
-| Cần hard disk quota | Kết hợp quota/retention ở tầng lưu trữ hoặc handler có chính sách cứng |
+| Small app needing only recent logs | Moderate `limit`, `count=1` |
+| Keep history for several generations | `limit` sized to record volume, `count` from 3 to 10 |
+| Multiple instances on the same host | Pattern with `%u` or per-instance directories |
+| Preserve logs across restarts | `append=true` and stable pattern |
+| Fresh logs on each run | `append=false` and pattern with session/run identifier |
+| Daily retention needed | Use time-based rotation from an appropriate logging system; standard `FileHandler` rotates by size |
+| Hard disk quota needed | Combine storage-layer quota/retention or a handler with strict policies |
 
-`FileHandler` chuẩn xoay theo dung lượng, không có tham số xoay theo ngày. Nếu yêu cầu là xoay theo thời gian, cần scheduler hoặc logging framework hiện hành có rolling policy theo thời gian; không mô phỏng xoay ngày bằng cách thay đổi đồng hồ hoặc đổi tên file thủ công khi handler vẫn đang mở.
+Standard `FileHandler` rotates by size and has no parameter for daily rotation. If time-based rotation is required, use a scheduler or a modern logging framework with time-based rolling policies; do not simulate daily rotation by altering clocks or manually renaming files while the handler is open.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-1. **Hiểu `limit` là hard cap.** Record làm vượt ngưỡng có thể vẫn được ghi; đây là giới hạn gần đúng cho mỗi tệp.
-2. **Nhầm byte với ký tự.** Encoding và formatter quyết định số byte thực tế.
-3. **Đặt `count` quá nhỏ.** Thế hệ cũ bị thay thế nhanh và lịch sử log ngắn.
-4. **Quên `%g` khi cần tên generation rõ ràng.** Nếu count lớn hơn một, handler tự bổ sung generation khi pattern thiếu `%g`, nhưng pattern tường minh dễ vận hành hơn.
-5. **Dùng pattern chung cho nhiều tiến trình.** Có thể xảy ra tranh chấp lock hoặc tạo hậu tố unique; dùng `%u` và thư mục riêng.
-6. **Không đóng handler.** File handle và lock có thể tiếp tục được giữ, đồng thời dữ liệu cuối chưa được flush.
-7. **Tạo FileHandler cho mỗi request.** Việc mở/đóng handler liên tục gây overhead và tranh chấp file; tạo handler theo lifecycle ứng dụng.
-8. **Không kiểm tra quyền ghi hoặc thư mục.** Handler có thể ném IOException khi không mở được tệp.
-9. **Ghi log trùng ở console và file.** Kiểm tra `useParentHandlers` và cấu hình handler của logger cha.
-10. **Đặt logger level nhưng quên handler level.** Record có thể bị lọc ở một trong hai tầng.
-11. **Dùng `append=false` mà không tính đến log cũ.** Các tệp generation phù hợp có thể bị ghi mới; chọn append theo retention policy.
-12. **Coi `count × limit` là tổng dung lượng chính xác.** Record vượt ngưỡng và các tệp ngoài chu kỳ có thể làm tổng thực tế lớn hơn.
-13. **Kỳ vọng FileHandler xoay theo ngày.** FileHandler chuẩn xoay theo dung lượng; xoay theo thời gian cần cơ chế khác.
+1. **Treating `limit` as a hard cap.** A record crossing the threshold can still be written; it is an approximate per-file limit.
+2. **Confusing bytes with characters.** Encoding and formatter determine actual byte counts.
+3. **Setting `count` too small.** Old generations are overwritten quickly, leaving short log history.
+4. **Omitting `%g` when explicit generation names are wanted.** If count is greater than one, the handler appends the generation automatically when `%g` is missing, but explicit patterns are easier to operate.
+5. **Sharing a pattern across multiple processes.** Lock contention or unique suffixes can occur; use `%u` and separate directories.
+6. **Failing to close the handler.** File handles and locks may remain held, and final data may remain unflushed.
+7. **Creating a FileHandler per request.** Repeatedly opening/closing handlers causes overhead and file contention; tie handler creation to application lifecycle.
+8. **Not checking write permissions or directory existence.** The handler can throw `IOException` when unable to open files.
+9. **Logging duplicates to console and file.** Check `useParentHandlers` and parent logger handler configuration.
+10. **Setting logger level while forgetting handler level.** Records can be filtered out at either layer.
+11. **Using `append=false` without considering old logs.** Matching generation files can be overwritten; choose append according to retention policy.
+12. **Treating `count × limit` as exact total storage.** Threshold-crossing records and files outside the cycle can make the actual total larger.
+13. **Expecting FileHandler to rotate daily.** Standard FileHandler rotates by size; time-based rotation requires a different mechanism.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-1. `java.util.logging.FileHandler` ghi log ra file và hỗ trợ xoay vòng theo dung lượng.
-2. `limit` tính bằng byte và là ngưỡng gần đúng cho từng tệp; record vượt ngưỡng có thể được ghi trước khi xoay.
-3. `count` là số thế hệ tệp trong chu kỳ; các thế hệ cũ được tái sử dụng khi xoay vòng.
-4. `%g` biểu diễn generation; `%u` tránh xung đột tên/lock; `%t` là thư mục tạm; `%h` là home.
-5. `append` quyết định có ghi nối vào file tồn tại khi mở handler hay không.
-6. Có thể cấu hình qua constructor hoặc `logging.properties`.
-7. Luôn đóng handler khi lifecycle kết thúc để flush và giải phóng file lock.
-8. `limit × count` chỉ là ước lượng dung lượng, không phải hard cap tổng.
-9. FileHandler chuẩn xoay theo dung lượng; yêu cầu xoay theo thời gian hoặc hard quota cần cơ chế bổ sung.
+1. `java.util.logging.FileHandler` writes logs to files and supports size-based rotation.
+2. `limit` is measured in bytes and acts as an approximate per-file threshold; a crossing record may be written before rotating.
+3. `count` is the number of file generations in the cycle; older generations are reused on rotation.
+4. `%g` represents generation; `%u` avoids name/lock conflicts; `%t` is the temp directory; `%h` is home.
+5. `append` determines whether to append to existing files when opening the handler.
+6. Configuration can be done via constructor or `logging.properties`.
+7. Always close the handler when its lifecycle ends to flush and release file locks.
+8. `limit × count` is only a storage estimate, not a hard total cap.
+9. Standard `FileHandler` rotates by size; time-based rotation or hard quotas require additional mechanisms.

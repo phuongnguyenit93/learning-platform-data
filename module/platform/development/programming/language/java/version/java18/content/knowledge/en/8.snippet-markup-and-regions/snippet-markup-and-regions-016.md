@@ -1,35 +1,35 @@
-# Chẩn đoán region thiếu, sai tên, thiếu @end và giới hạn của markup cuối dòng
+# Diagnosing Missing Regions, Misnamed Regions, Missing `@end`, and End-of-Line Markup Limitations
 
-> **Chương:** Markup và region  
-> **Module học:** JAVA_VERSION_JAVA18 — JEP 413 đưa `{@snippet}` và markup comment vào Standard Doclet từ JDK 18. Cú pháp region, cách kiểm tra snippet và các giới hạn của markup cuối dòng vẫn dùng được trên JDK hiện đại.  
-> **Mục tiêu:** Đọc đúng lỗi region không tìm thấy, region không được ghép cặp, `@end` thừa hoặc sai tên; biết cách sửa marker và áp dụng markup khi ngôn ngữ snippet không cho phép comment ở cuối dòng.
+> **Chapter:** Markup and Regions  
+> **Module:** JAVA_VERSION_JAVA18 — JEP 413 introduced `{@snippet}` and markup comments into the Standard Doclet in JDK 18. Region syntax, snippet validation, and end-of-line markup limitations remain applicable in modern JDKs.  
+> **Goal:** Correctly interpret region-not-found, unpaired-region, extra-`@end`, or misnamed-`@end` errors; know how to fix markers and apply markup when a snippet language forbids end-of-line comments.
 
-## 1. Region dùng để làm gì?
+## 1. What Are Regions Used For?
 
-Snippet có thể chứa cả một file hoặc một đoạn code. Khi chỉ muốn đưa một phần của file vào Javadoc, ta đánh dấu vùng bằng region. Region cũng xác định phạm vi mà các markup như `@highlight`, `@replace` và `@link` tác động.
+A snippet can hold an entire file or a code fragment. When you want to include only part of a file in Javadoc, you mark the segment using a region. Regions also define the scope over which markup tags such as `@highlight`, `@replace`, and `@link` apply.
 
-Một region có thể:
+A region can be:
 
-- **Có tên:** bắt đầu bằng `@start region=tenVung` và kết thúc bằng `@end region=tenVung`.
-- **Không có tên:** bắt đầu bằng `@start` hoặc một markup khai báo region; kết thúc bằng `@end`.
-- **Lồng nhau:** region bên trong có thể nằm trọn trong region bên ngoài.
-- **Chồng lấn:** các vùng có thể giao nhau; khi chồng lấn, nên đặt tên để ghép đúng từng cặp đầu/cuối.
+- **Named:** starts with `@start region=regionName` and ends with `@end region=regionName`.
+- **Unnamed:** starts with `@start` or a markup tag declaring `region`; ends with `@end`.
+- **Nested:** an inner region can sit completely inside an outer region.
+- **Overlapping:** regions can intersect; when overlapping, use names to match each start/end pair accurately.
 
-Region không phải cú pháp của Java. Đây là markup comment do Standard Doclet đọc khi xử lý `{@snippet}`. Các comment markup được loại khỏi đoạn code hiển thị trong tài liệu được tạo.
+Regions are not Java syntax. They are markup comments read by the Standard Doclet when processing `{@snippet}`. Markup comments are removed from the code block rendered in the generated documentation.
 
-## 2. Phân biệt hai nơi dùng thuộc tính region
+## 2. Distinguishing the Two Places the `region` Attribute Appears
 
-Thuộc tính `region` xuất hiện ở hai vị trí với mục đích liên quan nhưng khác nhau.
+The `region` attribute appears in two locations with related yet distinct purposes.
 
-### 2.1. Chọn vùng được hiển thị trong snippet
+### 2.1. Selecting Which Region Is Displayed in a Snippet
 
-Với external snippet, thuộc tính `region` trên tag `{@snippet}` chọn vùng có tên trong file ngoài:
+For external snippets, the `region` attribute on the `{@snippet}` tag selects a named region from the external file:
 
 ~~~java
 {@snippet file=ServerExamples.java region=startServer}
 ~~~
 
-Trong file `ServerExamples.java`, vùng phải được khai báo bằng cặp marker:
+Inside `ServerExamples.java`, the region must be declared with a marker pair:
 
 ~~~java
 public class ServerExamples {
@@ -41,11 +41,11 @@ public class ServerExamples {
 }
 ~~~
 
-Khi đó, Javadoc chỉ đưa các dòng nằm trong region `startServer` vào snippet. Các marker `@start` và `@end` không xuất hiện trong phần code được hiển thị.
+Javadoc then includes only the lines inside region `startServer` in the snippet. The `@start` and `@end` markers do not appear in the displayed code.
 
-### 2.2. Xác định phạm vi của markup
+### 2.2. Defining Markup Scope
 
-Một markup như `@highlight` có thể tự mở region thông qua thuộc tính `region`:
+A markup tag such as `@highlight` can open a region itself via its `region` attribute:
 
 ~~~java
 {@snippet :
@@ -55,49 +55,49 @@ Một markup như `@highlight` có thể tự mở region thông qua thuộc tí
 }
 ~~~
 
-Ở ví dụ này, `@highlight region=startFlow` vừa bắt đầu một region có tên `startFlow`, vừa yêu cầu highlight nội dung khớp `substring` trong phạm vi đó. `@end region=startFlow` đóng region.
+Here, `@highlight region=startFlow` both starts a region named `startFlow` and requests highlighting content matching `substring` within that scope. `@end region=startFlow` closes the region.
 
-Các markup có thể mở region theo cách này là `@highlight`, `@replace` và `@link`. Vì vậy, nếu một markup đã khai báo `region` thì không cần thêm `@start region` thứ hai cho cùng vùng đó.
+Markup tags that can open regions this way are `@highlight`, `@replace`, and `@link`. Consequently, if a markup tag already declares `region`, do not add a second `@start region` for that same region.
 
-## 3. Cú pháp bắt đầu và kết thúc region
+## 3. Syntax for Starting and Ending Regions
 
-Các dạng thường dùng:
+Common forms:
 
-| Mục đích | Cú pháp |
+| Purpose | Syntax |
 | --- | --- |
-| Bắt đầu region có tên | `// @start region=main` |
-| Kết thúc region có tên | `// @end region=main` |
-| Bắt đầu region không tên | `// @start` |
-| Kết thúc region không tên gần nhất chưa đóng | `// @end` |
-| Mở region bằng highlight | `// @highlight region=main substring="start()"` |
-| Mở region bằng replace | `// @replace region=main substring="TODO" replacement="..."` |
-| Mở region bằng link | `// @link region=main substring="HttpServer" target="HttpServer"` |
+| Start a named region | `// @start region=main` |
+| End a named region | `// @end region=main` |
+| Start an unnamed region | `// @start` |
+| End the nearest unclosed unnamed region | `// @end` |
+| Open a region with highlight | `// @highlight region=main substring="start()"` |
+| Open a region with replace | `// @replace region=main substring="TODO" replacement="..."` |
+| Open a region with link | `// @link region=main substring="HttpServer" target="HttpServer"` |
 
-Với `@end` không ghi tên, Standard Doclet đóng region được bắt đầu gần nhất mà chưa có `@end` tương ứng. Đây là cách thuận tiện cho region lồng nhau. Khi các region chồng lấn hoặc khó theo dõi thứ tự, dùng tên ở cả đầu và cuối.
+With an unnamed `@end`, the Standard Doclet closes the most recently started region lacking a matching `@end`. This is convenient for nested regions. When regions overlap or tracking order becomes hard, put names on both start and end.
 
-Tên region phải khớp chính xác giữa nơi tham chiếu, marker bắt đầu và marker kết thúc. Khi sửa lỗi, kiểm tra cả chữ hoa/chữ thường, dấu gạch dưới, chính tả và giá trị attribute.
+Region names must match identically across the reference site, start marker, and end marker. When fixing errors, check casing, underscores, spelling, and attribute values.
 
-## 4. Chẩn đoán các lỗi region thường gặp
+## 4. Diagnosing Common Region Errors
 
-Standard Doclet có thể phát ra thông báo cho các lỗi markup region. Các nhãn chẩn đoán thường gặp gồm:
+The Standard Doclet can emit diagnostics for region markup errors. Common diagnostic labels include:
 
-| Thông báo | Ý nghĩa | Việc cần kiểm tra |
+| Message | Meaning | What to Check |
 | --- | --- | --- |
-| `region not found: "name"` | Snippet yêu cầu một region nhưng nội dung được đọc không có region mang tên đó. | Tên trong `{@snippet ... region=name}`, marker `@start` và đúng file snippet. |
-| `no region to end` | Có `@end` nhưng không có region đang mở phù hợp để đóng. | `@end` thừa, marker bắt đầu bị thiếu hoặc tên ở `@end region=...` sai. |
-| `unpaired region` | Có region được mở nhưng không có marker kết thúc tương ứng. | Tìm `@start` hoặc markup có `region` chưa có `@end`. |
-| `duplicated region` | Có khai báo region trùng lặp hoặc cấu trúc marker gây trùng. | Kiểm tra tên region và các marker bị copy nhầm. |
-| `spurious markup` | Markup không có tác dụng hợp lệ trong vị trí/phạm vi đó. | Kiểm tra tên tag, vị trí comment và cú pháp attribute. |
+| `region not found: "name"` | The snippet requests a region, yet the read content defines no region with that name. | Name in `{@snippet ... region=name}`, `@start` marker, and the right snippet file. |
+| `no region to end` | `@end` appears with no matching open region to close. | Extra `@end`, missing start marker, or misspelled name in `@end region=...`. |
+| `unpaired region` | A region was opened without a matching closing marker. | Find the `@start` or markup with `region` that lacks `@end`. |
+| `duplicated region` | Duplicate region declaration or marker layout causing duplication. | Check region names and accidentally copied markers. |
+| `spurious markup` | Markup has no valid effect in that position or scope. | Check tag name, comment placement, and attribute syntax. |
 
-Thông báo cụ thể có thể thay đổi theo bản cập nhật JDK, nhưng ý nghĩa chẩn đoán vẫn giúp khoanh vùng lỗi. Đặc biệt, `region not found` là lỗi **không tìm thấy vùng được yêu cầu**; `unpaired region` là lỗi **vùng đã mở nhưng chưa đóng**; `no region to end` là lỗi **marker đóng không có vùng tương ứng**.
+Exact wording may vary across JDK updates, yet the diagnostic meaning helps isolate the issue. Specifically, `region not found` indicates the **requested region could not be found**; `unpaired region` indicates a **region was opened but never closed**; `no region to end` indicates a **closing marker has no matching open region**.
 
-## 5. Lỗi region not found: tên được tham chiếu không tồn tại
+## 5. `region not found` Error: Referenced Name Does Not Exist
 
-Giả sử Javadoc yêu cầu region `startServer`:
+Suppose Javadoc requests region `startServer`:
 
 ~~~java
 /**
- * Ví dụ khởi động server.
+ * Server startup example.
  *
  * {@snippet file=ServerExamples.java region=startServer}
  */
@@ -105,7 +105,7 @@ public class ServerGuide {
 }
 ~~~
 
-Nhưng file snippet lại khai báo tên `serverStart`:
+Yet the snippet file declares `serverStart`:
 
 ~~~java
 public class ServerExamples {
@@ -115,9 +115,9 @@ public class ServerExamples {
 }
 ~~~
 
-Hai tên khác nhau nên Standard Doclet không thể tìm region `startServer`. Kết quả có thể là diagnostic dạng `region not found: "startServer"`.
+The two names differ, so the Standard Doclet cannot locate region `startServer`. The result can be a diagnostic such as `region not found: "startServer"`.
 
-Sửa bằng cách thống nhất tên ở hai nơi:
+Fix by aligning the names in both places:
 
 ~~~java
 public class ServerExamples {
@@ -127,19 +127,19 @@ public class ServerExamples {
 }
 ~~~
 
-Khi gặp `region not found`, kiểm tra theo thứ tự:
+When encountering `region not found`, check in order:
 
-1. Tag `{@snippet}` đang tham chiếu đúng tên chưa?
-2. Tên sau `@start region=` có trùng chính xác không?
-3. File được tham chiếu có đúng file cần sửa không?
-4. External snippet có nằm trong thư mục `snippet-files` của package hoặc trên đường dẫn `--snippet-path` không?
-5. Marker có thực sự là markup comment được Standard Doclet nhận diện không?
+1. Does the `{@snippet}` tag reference the exact right name?
+2. Does the name after `@start region=` match identically?
+3. Is the referenced file the exact file being edited?
+4. Does the external snippet reside in the package's `snippet-files` directory or on `--snippet-path`?
+5. Is the marker truly a markup comment recognized by the Standard Doclet?
 
-Nếu file external không tìm thấy, thông báo sẽ nói về file snippet không tìm thấy; đó là lỗi đường dẫn file, khác với lỗi tìm region trong một file đã đọc được.
+If the external file itself is missing, the message reports a missing snippet file; that is a file-path error, distinct from failing to find a region inside a readable file.
 
-## 6. Lỗi sai tên ở marker kết thúc
+## 6. Misnamed Closing Marker Error
 
-Ví dụ mở region `loadConfig` nhưng lại đóng `loadConfing`:
+For example, opening region `loadConfig` yet closing `loadConfing`:
 
 ~~~java
 // @start region=loadConfig
@@ -148,9 +148,9 @@ properties.load(input);
 // @end region=loadConfing
 ~~~
 
-Tên kết thúc không khớp tên bắt đầu. Doclet không thể ghép `@end region=loadConfing` với `loadConfig`; vùng đã mở cũng không có điểm kết thúc hợp lệ. Tùy cấu trúc và phiên bản JDK, bạn có thể thấy chẩn đoán về việc không có region để đóng hoặc region chưa được ghép cặp.
+The closing name does not match the opening name. The Doclet cannot pair `@end region=loadConfing` with `loadConfig`; the opened region also lacks a valid endpoint. Depending on structure and JDK version, you may see diagnostics reporting no region to end or an unpaired region.
 
-Sửa:
+Fix:
 
 ~~~java
 // @start region=loadConfig
@@ -159,11 +159,11 @@ properties.load(input);
 // @end region=loadConfig
 ~~~
 
-Với region có tên, nên sao chép cùng một tên cho cả marker đầu và cuối thay vì gõ lại thủ công nhiều lần.
+For named regions, copy and paste the exact same name into both start and end markers instead of retyping it manually.
 
-## 7. Lỗi thiếu @end: region đã mở nhưng chưa đóng
+## 7. Missing `@end` Error: Region Opened Without Closing
 
-Ví dụ:
+Example:
 
 ~~~java
 // @start region=serverLifecycle
@@ -172,9 +172,9 @@ server.createContext("/", handler);
 server.start();
 ~~~
 
-Region `serverLifecycle` đã được mở nhưng không có `@end`. Doclet có thể báo `unpaired region` và đánh dấu phần snippet có vấn đề.
+Region `serverLifecycle` was opened without `@end`. The Doclet can report `unpaired region` and flag the problematic snippet.
 
-Sửa:
+Fix:
 
 ~~~java
 // @start region=serverLifecycle
@@ -184,18 +184,18 @@ server.start();
 // @end region=serverLifecycle
 ~~~
 
-Một trường hợp ngược lại là có `@end` nhưng không có `@start`:
+The reverse case is having `@end` without `@start`:
 
 ~~~java
 server.start();
 // @end region=serverLifecycle
 ~~~
 
-Khi đó không có region tương ứng để đóng và có thể xuất hiện `no region to end`. Không nên thêm marker bắt đầu một cách máy móc; trước hết xác định xem `@end` thừa hay phần đầu của region bị thiếu.
+Then there is no matching region to close and `no region to end` can appear. Do not blindly add a start marker; first determine whether `@end` is stray or the start of the region is missing.
 
-## 8. Phân biệt region không tên và region có tên
+## 8. Distinguishing Unnamed and Named Regions
 
-Region không tên phù hợp với đoạn đơn giản, không lồng lấn:
+Unnamed regions fit simple, non-overlapping blocks:
 
 ~~~java
 {@snippet :
@@ -206,7 +206,7 @@ Region không tên phù hợp với đoạn đơn giản, không lồng lấn:
 }
 ~~~
 
-Với region lồng nhau, có thể dùng `@end` không tên vì mỗi lần đóng sẽ kết thúc region gần nhất chưa đóng:
+For nested regions, unnamed `@end` works because each close terminates the nearest unclosed region:
 
 ~~~java
 {@snippet :
@@ -217,7 +217,7 @@ Với region lồng nhau, có thể dùng `@end` không tên vì mỗi lần đ�
 }
 ~~~
 
-Nếu hai vùng chồng lấn hoặc không lồng nhau theo thứ tự đơn giản, hãy dùng tên:
+When two regions overlap or do not nest in simple order, use names:
 
 ~~~java
 // @start region=setup
@@ -229,13 +229,13 @@ cleanup();
 // @end region=execution
 ~~~
 
-Đặt tên giúp xác định rõ marker kết thúc thuộc vùng nào. Đừng dựa vào thứ tự của các `@end` không tên khi vùng chồng lấn.
+Naming makes it unambiguous which region each closing marker belongs to. Do not rely on the ordering of unnamed `@end` markers when regions overlap.
 
-## 9. Region do markup mở: tránh mở trùng
+## 9. Regions Opened by Markup: Avoid Duplicate Opening
 
-Hai dạng sau là hai cách khác nhau để bắt đầu một region.
+The two forms below are two separate ways to start a region.
 
-Cách A — marker riêng:
+Approach A — dedicated marker:
 
 ~~~java
 // @start region=important
@@ -243,14 +243,14 @@ server.start();
 // @end region=important
 ~~~
 
-Cách B — dùng markup có thuộc tính region:
+Approach B — using markup with a `region` attribute:
 
 ~~~java
 server.start(); // @highlight region=important substring="start()"
 // @end region=important
 ~~~
 
-Không ghép cả hai cách cho cùng một region:
+Do not combine both approaches for the same region:
 
 ~~~java
 // @start region=important
@@ -258,15 +258,15 @@ server.start(); // @highlight region=important substring="start()"
 // @end region=important
 ~~~
 
-Ở ví dụ sai, `@start region=important` đã mở một vùng, sau đó `@highlight region=important` lại mở một vùng trùng tên. Điều này có thể tạo diagnostic region trùng hoặc cặp đầu/cuối không như mong muốn.
+In the broken example, `@start region=important` already opened a region, and then `@highlight region=important` opened another region with the same name. This can cause a duplicate region diagnostic or unintended start/end pairing.
 
-Nếu cần vừa chọn region vừa áp dụng highlight, chỉ cần dùng cách B. Nếu cần region chỉ để chọn phần hiển thị mà không cần highlight/replace/link, dùng cách A.
+If you need both to select a region and apply highlighting, use Approach B alone. If you only need a region to extract displayed code without highlight/replace/link, use Approach A.
 
-## 10. Markup cuối dòng tác động lên dòng nào?
+## 10. Which Line Does End-of-Line Markup Affect?
 
-Markup comment là comment cuối dòng trong ngôn ngữ được khai báo cho snippet. Nếu comment chứa markup hợp lệ, nó tác động lên dòng nguồn có comment đó.
+A markup comment is an end-of-line comment in the snippet's declared language. If the comment contains valid markup, it affects the source line holding that comment.
 
-Ví dụ highlight cùng dòng:
+Same-line highlight example:
 
 ~~~java
 {@snippet :
@@ -274,9 +274,9 @@ Ví dụ highlight cùng dòng:
 }
 ~~~
 
-Markup comment không xuất hiện trong code hiển thị; chỉ phần `start()` được highlight.
+The markup comment does not appear in the displayed code; only `start()` is highlighted.
 
-Nếu comment markup kết thúc bằng dấu hai chấm `:`, markup được áp dụng như thể nó nằm ở cuối **dòng ngay sau**:
+If the markup comment ends with a colon `:`, the markup is applied as though it sat at the end of the **immediately following line**:
 
 ~~~java
 {@snippet :
@@ -285,19 +285,19 @@ Nếu comment markup kết thúc bằng dấu hai chấm `:`, markup được á
 }
 ~~~
 
-Cú pháp dấu hai chấm hữu ích khi:
+The trailing colon syntax is useful when:
 
-- Comment markup dài và không muốn đặt sau dòng code.
-- Định dạng của snippet không cho phép comment ở cuối dòng dữ liệu.
-- Muốn áp dụng markup cho dòng tiếp theo mà không thay đổi nội dung của dòng đó.
+- The markup comment is long and you do not want it trailing a code line.
+- The snippet's format forbids comments at the end of data lines.
+- You want to apply markup to the next line without modifying that line's content.
 
-Lưu ý: dấu hai chấm phải kết thúc comment markup. Nếu comment không kết thúc bằng `:`, Doclet áp dụng markup cho chính dòng comment, không phải dòng kế tiếp.
+Note: the colon must terminate the markup comment. If the comment does not end with `:`, the Doclet applies markup to the comment line itself, not the next line.
 
-## 11. Giới hạn của markup cuối dòng trong Java text block
+## 11. End-of-Line Markup Limitations in Java Text Blocks
 
-Trong Java source, không thể chèn comment `// ...` vào giữa nội dung của text block vì những ký tự đó là dữ liệu chuỗi, không phải comment Java.
+In Java source, you cannot insert `// ...` comments inside the body of a text block because those characters are string content, not Java comments.
 
-Ví dụ không thể đặt markup comment ở giữa:
+Example where a markup comment cannot sit inside:
 
 ~~~java
 String payload = """
@@ -307,11 +307,11 @@ String payload = """
     """;
 ~~~
 
-Dòng `// @highlight` ở đây nằm trong nội dung text block, nên không được Java parser xem là comment markup. Nó trở thành văn bản của chuỗi và có thể làm thay đổi ví dụ.
+The `// @highlight` text here sits inside the text block contents, so the Java parser does not treat it as a markup comment. It becomes literal string text and alters the example.
 
-### 11.1. Dùng region bao quanh text block
+### 11.1. Wrapping the Text Block in a Region
 
-Đặt marker bên ngoài text block:
+Place markers outside the text block:
 
 ~~~java
 {@snippet :
@@ -325,11 +325,11 @@ Dòng `// @highlight` ở đây nằm trong nội dung text block, nên không �
 }
 ~~~
 
-Markup bắt đầu trước câu lệnh và kết thúc sau dấu đóng text block. Doclet áp dụng highlight trong phạm vi region, còn nội dung chuỗi vẫn là Java source hợp lệ.
+Markup starts before the statement and ends after the closing text block delimiter. The Doclet applies highlighting within the region while the string content remains valid Java source.
 
-### 11.2. Dùng comment kết thúc bằng dấu hai chấm
+### 11.2. Using a Comment Ending with a Colon
 
-Nếu chỉ cần áp dụng markup cho dòng tiếp theo, dùng cú pháp:
+If you only need to apply markup to the following line, use:
 
 ~~~java
 {@snippet :
@@ -340,19 +340,19 @@ Nếu chỉ cần áp dụng markup cho dòng tiếp theo, dùng cú pháp:
 }
 ~~~
 
-Markup áp dụng cho dòng khai báo ngay sau comment. Cách này không đưa comment vào nội dung text block và không làm thay đổi chuỗi.
+Markup applies to the declaration line right after the comment. This keeps the comment out of the text block body and leaves the string untouched.
 
-## 12. Giới hạn trong file properties
+## 12. Limitations in Properties Files
 
-File properties sử dụng ký tự `#` hoặc `!` để mở comment dòng. Comment phải là ký tự đầu tiên không phải khoảng trắng trên dòng. Vì vậy, không thể đặt markup ở cuối một dòng thuộc tính như cách Java cho phép:
+Properties files use `#` or `!` to open line comments. The comment marker must be the first non-whitespace character on the line. Thus you cannot place markup at the end of a property line as Java permits:
 
 ~~~properties
 house.street=Main St. # @highlight substring="Main St."
 ~~~
 
-Trong ví dụ trên, `# @highlight` có thể trở thành một phần của value, không phải comment markup.
+In the example above, `# @highlight` can become part of the property value rather than a markup comment.
 
-Hãy đặt comment riêng và kết thúc bằng dấu hai chấm để áp dụng cho dòng kế tiếp:
+Place the comment on its own line and end it with a colon to target the next line:
 
 ~~~properties
 # @start region=house
@@ -363,126 +363,126 @@ house.town=AnyTown
 # @end region=house
 ~~~
 
-Markup comment được nhận diện nhờ `lang="properties"` hoặc phần mở rộng file properties. Trong JDK 18, Standard Doclet nhận diện `java` và `properties` là hai giá trị lang được hỗ trợ; hãy kiểm tra phiên bản JDK dùng để tạo tài liệu nếu chọn định dạng khác.
+Markup comments are recognized via `lang="properties"` or a properties file extension. In JDK 18, the Standard Doclet recognizes `java` and `properties` as supported `lang` values; check the JDK version used to generate docs if choosing another format.
 
-## 13. Một số lỗi markup khác dễ bị nhầm với lỗi region
+## 13. Other Markup Mistakes Easily Confused with Region Errors
 
-Không phải mọi trường hợp markup không hiển thị đều là lỗi thiếu region:
+Not every case where markup fails to render is a missing region error:
 
-| Hiện tượng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | What to Check |
 | --- | --- | --- |
-| `@highligh` xuất hiện nguyên văn trong snippet | Tên markup bị gõ sai; tên không được nhận diện có thể bị bỏ qua và comment vẫn hiển thị. | Soát tên tag theo cú pháp `@highlight`, `@replace`, `@link`. |
-| `@highlight` có tên đúng nhưng không tạo kết quả như mong muốn | Attribute sai, thiếu attribute bắt buộc hoặc giá trị không hợp lệ. | Đọc diagnostic của markup đã nhận diện; sửa attribute. |
-| Snippet không tìm thấy file | Đường dẫn `file`/`class` sai hoặc file không nằm trong vùng tìm kiếm. | Kiểm tra `snippet-files` hoặc `--snippet-path`. |
-| Region được tìm thấy nhưng nội dung hiển thị không đúng | Region bao gồm nhiều dòng hơn dự định hoặc marker đặt sai vị trí. | Kiểm tra vị trí bắt đầu/kết thúc và vùng lồng nhau. |
-| Highlight không xuất hiện | `substring` hoặc `regex` không khớp nội dung trong phạm vi. | Kiểm tra chính xác text và regex; xem HTML được tạo. |
-| Markup báo lỗi cú pháp | Tag được nhận diện nhưng có lỗi trong các attribute tiếp theo. | Sửa cú pháp; output của snippet trong trường hợp này không được bảo đảm. |
+| `@highligh` appears verbatim in the snippet | Markup tag name is misspelled; unrecognized names can be ignored and the comment kept visible. | Verify tag names against `@highlight`, `@replace`, `@link`. |
+| `@highlight` is spelled right yet produces no effect | Wrong attribute, missing required attribute, or invalid value. | Read the recognized markup diagnostic and fix attributes. |
+| Snippet fails to find file | Wrong `file`/`class` path or file sits outside search paths. | Check `snippet-files` or `--snippet-path`. |
+| Region is found yet displays wrong content | Region spans more lines than intended or markers are misplaced. | Check start/end locations and nested regions. |
+| Highlight fails to appear | `substring` or `regex` does not match content in scope. | Check exact text and regex; inspect generated HTML. |
+| Markup reports syntax error | Tag is recognized yet subsequent attributes contain an error. | Fix syntax; snippet output is not guaranteed in this state. |
 
-Một comment bắt đầu bằng `@` nhưng tên không được nhận diện có thể được bỏ qua như markup và xuất hiện trong output. Ngược lại, nếu tên tag hợp lệ nhưng các argument bị sai, Doclet báo lỗi; không nên dựa vào output tạo ra trong trường hợp đó.
+A comment beginning with `@` whose name is unrecognized can be skipped as markup and left visible in output. Conversely, if the tag name is valid yet arguments are malformed, the Doclet reports an error; do not rely on output produced in that state.
 
-## 14. Cách đọc diagnostic của Javadoc
+## 14. How to Read Javadoc Diagnostics
 
-Khi tạo tài liệu, Standard Doclet có thể báo lỗi và chèn diagnostic marker vào HTML tại vị trí mà nội dung không thể xử lý đúng. JDK 18 đã bổ sung hành vi này để người đọc tài liệu nhận biết output không đúng ý tác giả; công cụ cũng báo diagnostic và trả exit code phù hợp.
+When generating documentation, the Standard Doclet can report errors and insert diagnostic markers into HTML wherever content cannot be processed cleanly. JDK 18 added this behavior so readers can spot output that does not match author intent; the tool also emits diagnostics and returns an appropriate exit code.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Chạy `javadoc` bằng đúng JDK mà dự án sử dụng.
-2. Đọc toàn bộ lỗi/warning liên quan đến `snippet`, `region` và tên file.
-3. Tìm tên region trong tag `{@snippet}`.
-4. Tìm cặp `@start`/`@end` hoặc markup có thuộc tính `region` trong file.
-5. Sửa marker rồi chạy lại Javadoc.
-6. Mở HTML được tạo, kiểm tra code hiển thị và diagnostic marker đã biến mất.
+1. Run `javadoc` with the exact JDK your project uses.
+2. Read every error/warning mentioning `snippet`, `region`, and filenames.
+3. Locate the region name inside the `{@snippet}` tag.
+4. Locate the `@start`/`@end` pair or `region`-attributed markup in the file.
+5. Fix the markers and re-run Javadoc.
+6. Open the generated HTML, verifying the displayed code and confirming diagnostic markers are gone.
 
-Ví dụ lệnh tạo Javadoc cho một package tree:
+Example Javadoc command for a package tree:
 
 ~~~bash
 javadoc -d build/javadoc -sourcepath src/main/java -subpackages com.example
 ~~~
 
-Có thể bật thêm DocLint để kiểm tra các vấn đề khác trong documentation comment:
+You can also enable DocLint to check other issues in documentation comments:
 
 ~~~bash
 javadoc -Xdoclint:all -d build/javadoc \
     -sourcepath src/main/java -subpackages com.example
 ~~~
 
-DocLint hữu ích cho cú pháp, HTML và tham chiếu tài liệu, nhưng đừng dùng nó thay cho việc đọc diagnostic snippet/region của Standard Doclet. Kiểm tra cả exit code của lệnh và HTML được tạo.
+DocLint helps with syntax, HTML, and doc references, yet do not treat it as a substitute for reading the Standard Doclet's snippet/region diagnostics. Check both the command exit code and the generated HTML.
 
-## 15. Standard Doclet không biên dịch hoặc chạy snippet
+## 15. The Standard Doclet Does Not Compile or Run Snippets
 
-Javadoc đọc và trình bày snippet; Standard Doclet không tự biên dịch hoặc thực thi đoạn code để chứng minh nó đúng. Một snippet có thể được hiển thị đẹp nhưng vẫn chứa code sai cú pháp hoặc không biên dịch.
+Javadoc reads and presents snippets; the Standard Doclet does not compile or execute code fragments to prove they are valid. A snippet can render cleanly yet still contain syntax errors or fail to compile.
 
-Với external snippet, có thể dùng cùng file source làm đầu vào cho bước kiểm thử riêng:
+For external snippets, use the same source file as input to a separate verification step:
 
 ~~~bash
 javac -d build/snippet-classes src/main/java/com/example/snippets/ServerExamples.java
 ~~~
 
-Nếu file chỉ là code fragment chứ không phải compilation unit hoàn chỉnh, cần đặt fragment vào một test/template thích hợp trước khi biên dịch. Với inline snippet, có thể dùng Compiler API/DocTrees hoặc trích đoạn theo quy trình kiểm thử của dự án.
+If the file is a code fragment rather than a full compilation unit, wrap the fragment in a test or template before compiling. For inline snippets, you can use the Compiler API / DocTrees or extract fragments in your project's test pipeline.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- **Javadoc diagnostics:** kiểm tra cú pháp tag, region, đường dẫn file và markup.
-- **javac/compiler diagnostics:** kiểm tra code có biên dịch được hay không.
-- **Test runtime:** kiểm tra ví dụ có hoạt động đúng khi chạy hay không.
+- **Javadoc diagnostics:** check tag syntax, regions, file paths, and markup.
+- **`javac`/compiler diagnostics:** check whether code compiles.
+- **Runtime tests:** check whether examples behave as expected at runtime.
 
-## 16. Giới hạn của inline snippet liên quan đến region
+## 16. Inline Snippet Limitations Related to Regions
 
-Inline snippet được viết ngay trong documentation comment nên có một số giới hạn do cú pháp comment bao quanh:
+Inline snippets are written directly inside documentation comments and thus inherit constraints from the enclosing comment syntax:
 
-- Không thể chứa chuỗi ký tự `*/` vì nó kết thúc documentation comment.
-- Dấu ngoặc nhọn `{` và `}` trong nội dung phải cân bằng và lồng nhau hợp lệ để Doclet xác định dấu đóng tag.
-- Unicode escape sequence được xử lý trong giai đoạn phân tích source; không thể luôn phân biệt ký tự trực tiếp với dạng escape tương ứng.
+- Cannot contain the character sequence `*/`, because it terminates the documentation comment.
+- Curly braces `{` and `}` inside the body must balance and nest cleanly so the Doclet can find the tag's closing brace.
+- Unicode escape sequences are processed during source parsing; literal characters cannot always be distinguished from their escaped forms.
 
-Nếu ví dụ có block comment `/* ... */`, chuỗi chứa `*/` hoặc cấu trúc khó biểu diễn inline, hãy dùng external snippet. External snippet không có những giới hạn nội dung do nằm bên trong documentation comment.
+If an example includes `/* ... */` block comments, strings containing `*/`, or structures awkward to express inline, use an external snippet. External snippets do not suffer from content restrictions imposed by sitting inside documentation comments.
 
-Ví dụ external snippet:
+External snippet example:
 
 ~~~java
 {@snippet file=ServerExamples.java region=serverStart}
 ~~~
 
-File được đặt trong thư mục `snippet-files` cùng package hoặc trong đường dẫn khai báo với `--snippet-path`. Cách này cũng giúp dùng cùng source file cho tài liệu và kiểm thử.
+The file goes inside the package's `snippet-files` directory or on a path passed via `--snippet-path`. This also allows sharing the same source file between docs and tests.
 
-## 17. Checklist sửa lỗi region
+## 17. Region Troubleshooting Checklist
 
-Khi Javadoc báo lỗi, rà theo thứ tự:
+When Javadoc reports an error, check in order:
 
-1. **Đúng file:** `file` hoặc `class` đang trỏ tới đúng external snippet.
-2. **Đúng region được yêu cầu:** `region` trên `{@snippet}` trùng với tên marker.
-3. **Có marker mở:** tồn tại `@start region=name` hoặc markup `@highlight/@replace/@link region=name`.
-4. **Có marker đóng:** có `@end region=name` tương ứng.
-5. **Tên chính xác:** không sai chữ hoa/thường, chính tả hoặc ký tự.
-6. **Không đóng thừa:** mỗi `@end` có region đang mở để đóng.
-7. **Không mở trùng:** không dùng đồng thời `@start region=name` và markup `region=name` cho cùng một vùng.
-8. **Vùng lồng nhau đúng:** nếu dùng `@end` không tên, nó đóng region gần nhất chưa được đóng.
-9. **Comment hợp lệ với ngôn ngữ:** Java text block và properties không cho phép mọi kiểu comment cuối dòng.
-10. **Đọc HTML sau khi sửa:** xác nhận code được trích đúng và diagnostic marker đã biến mất.
+1. **Right file:** `file` or `class` points to the right external snippet.
+2. **Right requested region:** `region` on `{@snippet}` matches the marker name.
+3. **Opening marker exists:** `@start region=name` or `@highlight/@replace/@link region=name` is present.
+4. **Closing marker exists:** a matching `@end region=name` is present.
+5. **Exact name:** no casing, spelling, or character mismatches.
+6. **No stray closes:** every `@end` has an open region to close.
+7. **No duplicate opens:** do not use both `@start region=name` and markup `region=name` for the same region.
+8. **Properly nested regions:** when using unnamed `@end`, it closes the nearest unclosed region.
+9. **Language-valid comments:** Java text blocks and properties files do not permit all forms of end-of-line comments.
+10. **Inspect HTML after fixing:** confirm the code extracts cleanly and diagnostic markers disappeared.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Region được bắt đầu và kết thúc bằng những markup nào?
-2. Khác biệt giữa `region` trên `{@snippet}` và `region` trên `@highlight` là gì?
-3. `region not found` thường chỉ ra lỗi nào?
-4. `unpaired region` khác `no region to end` như thế nào?
-5. Vì sao tên region ở `@start` và `@end` phải khớp?
-6. Khi nào dùng region không tên là phù hợp?
-7. Vì sao các vùng chồng lấn nên dùng tên?
-8. `@highlight region=name` có tự mở region không?
-9. Markup comment mặc định áp dụng cho dòng nào?
-10. Dấu hai chấm ở cuối markup comment thay đổi dòng áp dụng ra sao?
-11. Vì sao không thể đặt `// @highlight` bên trong nội dung Java text block?
-12. Làm thế nào áp dụng highlight cho một dòng trong text block?
-13. Vì sao properties file không thể dùng comment markup ở cuối dòng thuộc tính?
-14. Standard Doclet có tự biên dịch và chạy snippet không?
-15. Khi nào nên chuyển inline snippet thành external snippet?
+1. Which markup tags start and end a region?
+2. What is the difference between `region` on `{@snippet}` and `region` on `@highlight`?
+3. Which mistake does `region not found` usually indicate?
+4. How does `unpaired region` differ from `no region to end`?
+5. Why must region names match at `@start` and `@end`?
+6. When is an unnamed region appropriate?
+7. Why should overlapping regions use names?
+8. Does `@highlight region=name` open a region on its own?
+9. Which line does a markup comment affect by default?
+10. How does a trailing colon on a markup comment change the target line?
+11. Why can't `// @highlight` be placed inside Java text block contents?
+12. How do you apply highlighting to a line inside a text block?
+13. Why can't properties files place markup comments at the end of a property line?
+14. Does the Standard Doclet compile and run snippets automatically?
+15. When should an inline snippet be moved to an external snippet?
 
-**Bài thực hành:** tạo một external snippet có region `serverStart` và tham chiếu từ `{@snippet file=... region=serverStart}`. Đổi tên region ở marker để tái hiện `region not found`; sửa lại cho khớp. Xóa `@end` để quan sát lỗi region chưa được ghép cặp, sau đó thêm lại. Cuối cùng đặt một text block trong snippet, thử áp dụng markup bằng comment cuối dòng bên trong chuỗi rồi chuyển marker ra ngoài text block bằng region hoặc cú pháp comment kết thúc bằng `:`.
+**Practice exercise:** create an external snippet with region `serverStart` and reference it via `{@snippet file=... region=serverStart}`. Rename the region in the marker to reproduce `region not found`; fix it back to match. Delete `@end` to observe the unpaired-region error, then restore it. Finally, put a text block in a snippet, try applying markup with an end-of-line comment inside the string, then move the marker outside the text block using a region or a comment ending with `:`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle JDK 18 — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/18/code-snippet/index.html): cú pháp region, external snippets, giới hạn markup cuối dòng và cách kiểm thử snippet.
-- [Oracle JDK 18 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/18/docs/specs/javadoc/doc-comment-spec.html): cú pháp `@snippet`, markup comment, region bắt đầu/kết thúc và hành vi khi markup sai.
-- [Oracle JDK 18 — Release Notes](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): diagnostic marker và exit code khi Standard Doclet gặp nội dung không thể xử lý.
-- [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): xác nhận cú pháp snippet, region và markup comment tiếp tục được hỗ trợ trên JDK hiện đại.
-- [OpenJDK — Standard Doclet diagnostics](https://github.com/openjdk/jdk/blob/master/src/jdk.javadoc/share/classes/jdk/javadoc/internal/doclets/toolkit/resources/doclets.properties): các diagnostic về region không tìm thấy, không ghép cặp và không có region để đóng.
+- [Oracle JDK 18 — Programmer's Guide to Snippets](https://docs.oracle.com/en/java/javase/18/code-snippet/index.html): region syntax, external snippets, end-of-line markup limitations, and testing snippets.
+- [Oracle JDK 18 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/18/docs/specs/javadoc/doc-comment-spec.html): `{@snippet}` syntax, markup comments, region start/end, and malformed-markup behavior.
+- [Oracle JDK 18 — Release Notes](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html): diagnostic markers and exit codes when the Standard Doclet encounters unprocessable content.
+- [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): confirms snippet, region, and markup comment syntax remains supported on modern JDKs.
+- [OpenJDK — Standard Doclet diagnostics](https://github.com/openjdk/jdk/blob/master/src/jdk.javadoc/share/classes/jdk/javadoc/internal/doclets/toolkit/resources/doclets.properties): diagnostics for region not found, unpaired region, and no region to end.

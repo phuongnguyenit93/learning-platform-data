@@ -1,29 +1,29 @@
-# `try-with-resources` trong Java: Phạm vi biến và tài nguyên tham chiếu `null`
+# `try-with-resources` in Java: Variable Scope and `null` Resource References
 
-## 1. Mục tiêu và quy tắc cốt lõi
+## 1. Objectives and Core Rules
 
-`try-with-resources` được đưa vào Java 7 để **đóng tài nguyên tự động**. Một tài nguyên phải có kiểu triển khai `AutoCloseable` (hoặc giao diện con, chẳng hạn `Closeable`). Sau khi phần thân `try` kết thúc, Java gọi `close()` cho từng tài nguyên được quản lý, kể cả khi khối `try` kết thúc do exception hay `return`, theo các quy tắc ngôn ngữ hiện hành.
+`try-with-resources` was introduced in Java 7 to **close resources automatically**. A resource must have a type implementing `AutoCloseable` (or a subinterface, such as `Closeable`). After the `try` body finishes, Java calls `close()` for each managed resource, even when the `try` block exits due to an exception or `return`, according to current language rules.
 
-Hai chi tiết cần hiểu rõ:
+Two details must be understood clearly:
 
-1. **Phạm vi biến (scope):** biến tài nguyên **khai báo trực tiếp trong `try (...)`** chỉ có thể truy cập trong phần còn lại của resource specification và trong **thân khối `try`**. Nó không tự nằm trong phạm vi của `catch`, `finally` hoặc đoạn mã phía sau `try`.
-2. **Tài nguyên là `null`:** nếu một tài nguyên được khởi tạo với tham chiếu `null`, `try-with-resources` **không gọi `close()`** cho tài nguyên đó. Việc tham chiếu là `null` **không tự làm thân `try` bị bỏ qua** và cũng không tự gây `NullPointerException` trong bước đóng. Nhưng nếu mã bên trong thực sự gọi phương thức trên tham chiếu `null`, Java vẫn có thể ném `NullPointerException` như bình thường.
+1. **Variable scope:** a resource variable **declared directly in `try (...)`** is accessible only in the remainder of the resource specification and inside the **`try` block body**. It is not automatically in scope in `catch`, `finally`, or code following `try`.
+2. **`null` resources:** if a resource is initialized with a `null` reference, `try-with-resources` **does not call `close()`** on that resource. A `null` reference **does not cause the `try` body to be skipped** and does not cause a `NullPointerException` during the closing step. However, if code inside actually invokes a method on the `null` reference, Java can still throw `NullPointerException` as usual.
 
 ```java
 try (java.io.InputStream input = null) {
-    System.out.println("Thân try vẫn chạy");
-} // input == null nên không có close() để gọi
+    System.out.println("The try body still runs");
+} // input == null so there is no close() to call
 ```
 
-Đoạn trên **hợp lệ** và in một dòng. Tuy nhiên, việc cho phép tài nguyên `null` không có nghĩa là bạn nên chủ động thiết kế API trả `null` để báo không mở được tài nguyên: thông thường, lỗi mở tài nguyên cần được biểu diễn rõ bằng exception hoặc kết quả theo hợp đồng.
+The snippet above is **valid** and prints one line. However, allowing `null` resources does not mean you should actively design APIs to return `null` to indicate failure to open a resource: normally, resource-opening errors should be expressed clearly via exceptions or contract-defined results.
 
-**Phân biệt phiên bản:** Java 7 hỗ trợ **khai báo biến mới** trong `try (...)`. Kể từ Java 9, có thể dùng **biến đã khai báo từ trước**, nếu biến đó là `final` hoặc *effectively final*. Cả hai cách vẫn dùng được trong Java 17+.
+**Version distinction:** Java 7 supports **declaring new variables** in `try (...)`. Since Java 9, **previously declared variables** can be used if they are `final` or *effectively final*. Both approaches still work in Java 17+.
 
-## 2. Phạm vi của biến được khai báo trong dấu ngoặc `try (...)`
+## 2. Scope of a Variable Declared Inside `try (...)`
 
-### 2.1. Biến dùng được ở đâu?
+### 2.1. Where Can the Variable Be Used?
 
-Ví dụ với `BufferedReader`:
+Example with `BufferedReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -33,45 +33,45 @@ import java.nio.file.Path;
 
 static void readFirstLine(Path path) throws IOException {
     try (BufferedReader reader = Files.newBufferedReader(path)) {
-        String line = reader.readLine();  // hợp lệ: reader trong phạm vi
+        String line = reader.readLine();  // valid: reader is in scope
         System.out.println(line);
     }
 
-    // System.out.println(reader); // LỖI biên dịch: reader ngoài phạm vi
+    // System.out.println(reader); // COMPILE ERROR: reader is out of scope
 }
 ```
 
-Đây là **phương thức minh họa**, không phải chương trình độc lập. Ngay khi biên dịch, biến `reader` chỉ tồn tại trong phạm vi lexical mà ngôn ngữ quy định.
+This is an **illustrative method**, not a standalone program. At compile time, the variable `reader` exists only within the lexical scope defined by the language.
 
-- Trong resource specification, `reader` nằm trong phạm vi **từ vị trí khai báo của nó sang phải**, vì vậy biến tài nguyên được khai báo sau có thể tham chiếu biến trước, miễn mọi quy tắc gán giá trị và kiểu dữ liệu được thỏa.
-- Trong **thân `try`**, có thể gọi `reader.readLine()`, truyền `reader` làm đối số và đọc trạng thái của tài nguyên.
-- Trong `catch` hoặc `finally` gắn với `try-with-resources` đó, **không thể gọi trực tiếp tên `reader`** nếu nó chỉ được khai báo trong dấu ngoặc.
-- Trong các câu lệnh sau toàn bộ `try-with-resources`, tên `reader` cũng không còn trong phạm vi.
-- Quy tắc này là quy tắc **phạm vi tên biến ở thời điểm biên dịch**, khác với việc object còn được một biến khác tham chiếu hoặc đã bị đóng hay chưa.
+- In the resource specification, `reader` is in scope **from its declaration position to the right**, so a later-declared resource variable can reference an earlier variable, provided all assignment and type rules are satisfied.
+- In the **`try` body**, you can call `reader.readLine()`, pass `reader` as an argument, and inspect the resource's state.
+- In `catch` or `finally` attached to that `try-with-resources`, **you cannot refer directly to the name `reader`** if it was declared only inside the parentheses.
+- In statements after the entire `try-with-resources`, the name `reader` is likewise no longer in scope.
+- This rule is a **compile-time variable-name scoping rule**, distinct from whether the object is still referenced by another variable or has already been closed.
 
-**Không nên hiểu "biến hết scope" là "đối tượng chắc chắn biến mất ngay lập tức".** `close()` là thao tác giải phóng tài nguyên theo hợp đồng API, còn vòng đời của đối tượng trong bộ nhớ do khả năng truy cập (reachability) và cơ chế quản lý bộ nhớ của JVM quyết định.
+**Do not equate “variable leaves scope” with “the object immediately disappears”.** `close()` is a resource-release operation per the API contract, whereas an object's lifetime in memory is determined by reachability and the JVM's memory management.
 
-### 2.2. Không thể dùng biến trong `catch` và `finally`
+### 2.2. Cannot Use the Variable in `catch` and `finally`
 
-Ví dụ **cố ý sai** (chỉ để minh họa lỗi biên dịch):
+**Intentionally invalid** example (solely to illustrate the compile error):
 
 ```java
 // try (BufferedReader reader = Files.newBufferedReader(path)) {
 //     System.out.println(reader.readLine());
 // } catch (IOException e) {
-//     System.out.println(reader); // lỗi: reader không trong scope của catch
+//     System.out.println(reader); // error: reader is not in scope of catch
 // } finally {
-//     System.out.println(reader); // lỗi: reader không trong scope của finally
+//     System.out.println(reader); // error: reader is not in scope of finally
 // }
 ```
 
-Lúc `catch` hoặc `finally` của `try-with-resources` chạy, những tài nguyên đã được quản lý trong phần header đã được xử lý đóng theo quy tắc của cấu trúc đó. Vì vậy, dù đưa biến ra scope ngoài để vẫn truy cập được, cũng **không nên mặc định rằng resource còn mở ở `catch` hoặc `finally`**.
+By the time `catch` or `finally` of `try-with-resources` runs, the resources managed in the header have already undergone closing according to the construct's rules. Therefore, even if you move the variable to an outer scope so it remains accessible, you **must not assume the resource is still open in `catch` or `finally`**.
 
-Nếu cần quan sát lỗi, dùng **đối tượng exception** được bắt, thông tin từ các biến đã khai báo ngoài `try` hoặc dữ liệu bất biến đã thu thập trong lúc tài nguyên còn mở; không dựa vào việc sử dụng lại một resource đã đóng.
+If you need to inspect errors, use the caught **exception object**, information from variables declared outside `try`, or immutable data collected while the resource was still open; do not rely on reusing an already-closed resource.
 
-### 2.3. Tham chiếu từ tài nguyên sau tới tài nguyên trước
+### 2.3. Referencing an Earlier Resource from a Later Resource
 
-Có thể sử dụng biến được khai báo trước trong header để tạo tài nguyên tiếp theo. Ví dụ:
+A variable declared earlier in the header can be used to create a subsequent resource. Example:
 
 ```java
 import java.io.BufferedReader;
@@ -90,66 +90,66 @@ static void readText(Path path) throws IOException {
 }
 ```
 
-Ở đây, `input` nằm trong phạm vi của biểu thức khởi tạo `reader`. Khi thoát, Java cố đóng `reader` trước rồi `input` sau vì tài nguyên được đóng theo **thứ tự ngược với khai báo**.
+Here, `input` is in scope within `reader`'s initialization expression. On exit, Java attempts to close `reader` first and then `input`, because resources are closed in **reverse order of declaration**.
 
-**Lưu ý về ownership:** `BufferedReader`/`InputStreamReader` là wrapper có thể đóng stream nền. Việc còn đăng ký `input` riêng trong header có thể dẫn đến lời gọi đóng lặp trên stream nền. Nhiều stream chuẩn xử lý đóng lặp tương đối an toàn, nhưng **không phải mọi `AutoCloseable` đều bắt buộc có `close()` idempotent**. Nếu wrapper sở hữu hoàn toàn stream nền, thường chỉ cần quản lý wrapper cao nhất theo hợp đồng API. Phần minh họa ở đây nhằm giải thích **phạm vi biến**, không phải khuyến khích đóng hai lần cùng một tài nguyên.
+**Ownership note:** `BufferedReader`/`InputStreamReader` are wrappers that can close the underlying stream. Registering `input` separately in the header as well can lead to repeated close calls on the underlying stream. Many standard streams handle repeated closing fairly safely, yet **not every `AutoCloseable` is required to have an idempotent `close()`**. If a wrapper fully owns the underlying stream, usually only the topmost wrapper needs to be managed per the API contract. The illustration here aims to explain **variable scope**, not to encourage closing the same resource twice.
 
-## 3. Biến tài nguyên khai báo trong header là `final` ngầm định
+## 3. Resource Variables Declared in the Header Are Implicitly `final`
 
-Biến được khai báo như sau:
+A variable declared as follows:
 
 ```java
 try (TrackedResource resource = new TrackedResource("r")) {
     resource.work();
-    // resource = new TrackedResource("other"); // LỖI biên dịch
+    // resource = new TrackedResource("other"); // COMPILE ERROR
 }
 ```
 
-`TrackedResource` là lớp minh họa có `close()` ở phần chương trình đầy đủ bên dưới.
+`TrackedResource` is an illustrative class with `close()` shown in the full program below.
 
-Biến `resource` khai báo trong header là **implicitly final**, nghĩa là Java không cho gán tham chiếu mới cho nó trong thân `try`. Điều này giúp đảm bảo việc đóng tài nguyên không bị phá vỡ bằng cách vô tình thay biến sang một đối tượng khác.
+The `resource` variable declared in the header is **implicitly final**, meaning Java does not permit assigning a new reference to it in the `try` body. This ensures resource closing cannot be broken by accidentally switching the variable to point to another object.
 
-**Tuy nhiên, `final` đối với biến tham chiếu không đồng nghĩa với đối tượng bất biến.** Ta vẫn có thể gọi `resource.work()` hoặc những phương thức thay đổi trạng thái của object nếu loại tài nguyên cho phép. `final` chỉ không cho thay đổi tham chiếu lưu trong biến đó.
+**However, `final` on a reference variable does not mean an immutable object.** You can still call `resource.work()` or methods that mutate the object's state if the resource type allows it. `final` only prohibits changing the reference stored in that variable.
 
-Nếu cần sử dụng nhiều tài nguyên khác nhau, hãy khai báo mỗi tài nguyên với một tên riêng hoặc tổ chức những khối `try-with-resources` riêng, thay vì cố gán lại biến header.
+If you need to use multiple distinct resources, declare each resource with its own name or structure separate `try-with-resources` blocks instead of trying to reassign a header variable.
 
-## 4. Từ Java 9: dùng tài nguyên đã khai báo bên ngoài `try`
+## 4. Since Java 9: Using Resources Declared Outside `try`
 
-### 4.1. Cú pháp và phạm vi
+### 4.1. Syntax and Scope
 
-Nếu đã có một biến tài nguyên `final` hoặc *effectively final* (được khởi tạo và không bị gán lại), từ Java 9 bạn có thể tham chiếu **trực tiếp** trong resource specification:
+If you already have a `final` or *effectively final* resource variable (initialized and never reassigned), since Java 9 you can reference it **directly** in the resource specification:
 
 ```java
 TrackedResource external = new TrackedResource("external");
 
-try (external) { // Java 9+, vẫn hợp lệ trên Java 17+
+try (external) { // Java 9+, still valid on Java 17+
     external.work();
 }
 
-System.out.println(external.isClosed()); // true trong ví dụ TrackedResource
+System.out.println(external.isClosed()); // true in the TrackedResource example
 ```
 
-Khác với `try (TrackedResource external = ...)`:
+Unlike `try (TrackedResource external = ...)`:
 
-- Biến `external` đã được khai báo **trước `try`**, nên phạm vi của biến vẫn kéo dài đến cuối khối bao ngoài nơi nó được khai báo.
-- `try (external)` chỉ đăng ký tham chiếu hiện có làm tài nguyên để đóng tự động; nó **không khai báo một biến mới** mang tên `external`.
-- Sau khi kết thúc `try`, **tên `external` vẫn truy cập được**, nhưng tài nguyên **đã bị đóng**. Còn truy cập được tham chiếu **không có nghĩa** có thể tiếp tục đọc/ghi tài nguyên.
-- Vì `external` được dùng làm tài nguyên nên Java yêu cầu biến này có kiểu phù hợp với `AutoCloseable`, được gán giá trị trước khi dùng, và là `final` hoặc *effectively final*.
+- The `external` variable was declared **before `try`**, so the variable's scope still extends to the end of the enclosing block where it was declared.
+- `try (external)` merely registers the existing reference as a resource to be closed automatically; it **does not declare a new variable** named `external`.
+- After `try` finishes, **the name `external` is still accessible**, yet the resource **has already been closed**. Still having access to the reference **does not mean** you can continue reading/writing the resource.
+- Because `external` is used as a resource, Java requires it to have a type compatible with `AutoCloseable`, be assigned a value before use, and be `final` or *effectively final*.
 
-**Effectively final** nghĩa là trong ngữ cảnh này, biến không bị gán lại sau khi khởi tạo, dù không viết từ khóa `final`:
+**Effectively final** means in this context that the variable is not reassigned after initialization, even without writing the `final` keyword:
 
 ```java
 TrackedResource resource = new TrackedResource("one");
 try (resource) {
     resource.work();
 }
-// resource = new TrackedResource("two"); // nếu viết dòng này, biến
-// sẽ không còn effectively final và toàn bộ try(resource) không hợp lệ
+// resource = new TrackedResource("two"); // if written, the variable
+// ceases to be effectively final and the entire try(resource) becomes invalid
 ```
 
-Kể cả nếu phép gán lại nằm **sau** khối `try`, phép gán đó vẫn có thể làm biến không đủ điều kiện *effectively final* khi dùng làm resource trong `try (resource)`. Nếu thực sự phải đổi sang một resource khác, cần thiết kế lại trách nhiệm sở hữu và phạm vi từng tài nguyên.
+Even if the reassignment appears **after** the `try` block, that assignment still disqualifies the variable from being *effectively final* for use as a resource in `try (resource)`. If you genuinely must switch to a different resource, redesign the ownership and scope of each resource.
 
-### 4.2. Trên Java 7/8 phải khai báo biến mới trong header
+### 4.2. In Java 7/8 a New Variable Must Be Declared in the Header
 
 ```java
 TrackedResource external = new TrackedResource("external");
@@ -157,37 +157,37 @@ TrackedResource external = new TrackedResource("external");
 try (TrackedResource managed = external) {
     managed.work();
 }
-// external vẫn nằm trong scope, nhưng đối tượng nó trỏ tới đã bị đóng
+// external is still in scope, yet the object it points to has been closed
 ```
 
-Đây là cách viết có thể biên dịch từ Java 7, vì header vẫn có **khai báo biến tài nguyên mới** là `managed`. Cú pháp `try (external)` ngắn gọn chỉ xuất hiện từ Java 9. Cả hai cách đều đang được hỗ trợ; không cần dùng một kỹ thuật cũ khi project đã hướng tới Java 17+, nhưng cần phân biệt rõ mốc phiên bản để đọc đúng mã nguồn.
+This form compiles since Java 7 because the header still contains a **new resource variable declaration**, `managed`. The concise `try (external)` syntax appeared only in Java 9. Both forms remain supported; there is no need to use the older technique when a project targets Java 17+, though you should distinguish version milestones clearly when reading source code.
 
-### 4.3. Không thể dùng tùy ý biểu thức trong danh sách tài nguyên
+### 4.3. Arbitrary Expressions Cannot Be Used in the Resource List
 
-Phần tử trong resource specification là **khai báo biến tài nguyên** hoặc **truy cập biến đã có** (với quy tắc Java 9+). Nó không phải vị trí dành cho mọi biểu thức.
+An element in the resource specification is a **resource variable declaration** or a **variable access** (under Java 9+ rules). It is not a slot for arbitrary expressions.
 
 ```java
-// Hợp lệ:
+// Valid:
 try (TrackedResource r = openResource()) {
     r.work();
 }
 
-// Hợp lệ từ Java 9, nếu existing là final/effectively final:
+// Valid since Java 9, if existing is final/effectively final:
 try (existing) {
     existing.work();
 }
 
-// Không hợp lệ:
-// try (openResource()) { ... } // không phải một resource declaration hay variable access
+// Invalid:
+// try (openResource()) { ... } // neither a resource declaration nor a variable access
 ```
 
-Những ví dụ này là **minh họa cú pháp trong phương thức** có `openResource()`, `existing` và `TrackedResource` được định nghĩa tương ứng; không phải chương trình chạy độc lập. Nếu muốn quản lý một kết quả trả về từ phương thức, hãy **gán nó cho biến trong header**.
+These examples are **syntax illustrations inside a method** with `openResource()`, `existing`, and `TrackedResource` defined accordingly; they are not standalone runnable programs. If you want to manage a value returned from a method, **assign it to a variable in the header**.
 
-## 5. Tài nguyên nhận giá trị `null`: điều gì thật sự xảy ra?
+## 5. Resources Receiving `null`: What Really Happens?
 
-### 5.1. `null` không được tự động đóng
+### 5.1. `null` Is Not Automatically Closed
 
-Theo quy tắc Java, sau khi việc khởi tạo resource specification hoàn tất, `try-with-resources` **chỉ gọi `close()` trên tài nguyên được khởi tạo với giá trị khác `null`**.
+Per Java rules, after resource specification initialization completes, `try-with-resources` **calls `close()` only on resources initialized with a non-`null` value**.
 
 ```java
 try (java.io.InputStream input = null) {
@@ -195,9 +195,9 @@ try (java.io.InputStream input = null) {
 }
 ```
 
-Kết quả in `true`, không có lời gọi `input.close()` và không có `NullPointerException` do bước đóng tài nguyên.
+The output prints `true`, with no call to `input.close()` and no `NullPointerException` from the resource-closing step.
 
-Điều này áp dụng cả cho tài nguyên được **khai báo mới** và tham chiếu **đã có từ trước** trong `try (existing)` ở Java 9+:
+This applies both to **newly declared** resources and to **pre-existing** references in Java 9+'s `try (existing)`:
 
 ```java
 java.io.InputStream maybeInput = null;
@@ -207,21 +207,21 @@ try (maybeInput) {
 }
 ```
 
-Cú pháp này hợp lệ trên Java 17+ vì `maybeInput` là biến *effectively final*. Dù tham chiếu là `null`, thân `try` **vẫn thực thi bình thường**.
+This syntax is valid on Java 17+ because `maybeInput` is an *effectively final* variable. Even though the reference is `null`, the `try` body **still executes normally**.
 
-### 5.2. Tham chiếu `null` vẫn gây lỗi nếu bạn sử dụng như một đối tượng
+### 5.2. A `null` Reference Still Fails If Used as an Object
 
 ```java
 try (java.io.InputStream input = null) {
-    input.read(); // ném NullPointerException do gọi read() trên null
+    input.read(); // throws NullPointerException due to calling read() on null
 }
 ```
 
-Đây là lỗi **bên trong thân `try`**, không phải lỗi của cơ chế đóng tài nguyên. `try-with-resources` không tự tạo đối tượng thay cho `null`, không kiểm tra rằng resource là hữu dụng, và không thay thế một phép kiểm tra null theo hợp đồng API.
+This error occurs **inside the `try` body**, not from the resource-closing mechanism. `try-with-resources` does not synthesize an object in place of `null`, does not verify that a resource is usable, and does not replace a null check required by an API contract.
 
-Nếu khối `try` ném `NullPointerException` như trên, cơ chế dọn dẹp vẫn được thực hiện cho **những tài nguyên khác khác `null`** đã được mở thành công; resource `null` đơn giản là không có gì để đóng.
+If the `try` block throws `NullPointerException` as above, cleanup still runs for **the other non-`null` resources** that were opened successfully; the `null` resource simply has nothing to close.
 
-### 5.3. Nhiều tài nguyên với một tham chiếu `null`
+### 5.3. Multiple Resources with One `null` Reference
 
 ```java
 try (TrackedResource first = new TrackedResource("first");
@@ -233,27 +233,27 @@ try (TrackedResource first = new TrackedResource("first");
 }
 ```
 
-Các bước:
+Steps:
 
-1. Tạo `first` và thực hiện constructor (ví dụ in `open first`).
-2. Khởi tạo `middle = null`; không có đối tượng để đóng.
-3. Tạo `third` và thực hiện constructor (in `open third`).
-4. Thực thi **thân `try`** với hai tài nguyên thật; việc `middle` là `null` **không ngăn** phần thân chạy.
-5. Khi rời khối, đóng `third` trước, bỏ qua `middle`, rồi đóng `first` sau.
+1. Create `first` and execute its constructor (e.g., prints `open first`).
+2. Initialize `middle = null`; there is no object to close.
+3. Create `third` and execute its constructor (prints `open third`).
+4. Execute the **`try` body** with two real resources; `middle` being `null` **does not prevent** the body from running.
+5. On block exit, close `third` first, skip `middle`, then close `first`.
 
-Thứ tự đóng dựa trên **thứ tự khai báo ngược lại**, không dựa trên việc resource có được sử dụng trong thân `try` hay không.
+The closing order is based on **reverse declaration order**, not on whether a resource was actually used in the `try` body.
 
-### 5.4. Có nên dùng tài nguyên `null` để biểu diễn "không cần làm gì"?
+### 5.4. Should a `null` Resource Be Used to Represent "Nothing to Do"?
 
-Chỉ khi API **quy định rõ** rằng không có tài nguyên là trạng thái hợp lệ. Trong nhiều tình huống, dùng `null` như “lỗi mở file” sẽ làm che mất nguyên nhân và đẩy lỗi sang vị trí không liên quan.
+Only when the API **explicitly specifies** that the absence of a resource is a valid state. In many situations, using `null` to mean “failed to open file” hides the cause and pushes failures to unrelated places.
 
-Nếu một factory có thể trả `null` theo hợp đồng, hãy xử lý tường minh trước khi sử dụng:
+If a factory can return `null` by contract, handle it explicitly before use:
 
 ```java
 TrackedResource candidate = openOptionalResource();
 
 if (candidate == null) {
-    return; // hoặc một nhánh xử lý khác theo yêu cầu nghiệp vụ
+    return; // or another handling branch per business requirements
 }
 
 try (candidate) { // Java 9+
@@ -261,11 +261,11 @@ try (candidate) { // Java 9+
 }
 ```
 
-Đây là đoạn **minh họa** trong một phương thức trả `void`, có factory `openOptionalResource()`. Tương đương Java 7/8 có thể viết `try (TrackedResource managed = candidate)`. Khi ứng dụng **không chấp nhận `null`**, kiểm tra sớm bằng `Objects.requireNonNull(...)` với thông điệp rõ nghĩa sẽ giúp phát hiện vi phạm hợp đồng gần vị trí khởi tạo hơn.
+This is an **illustrative** snippet inside a `void`-returning method with a factory `openOptionalResource()`. The Java 7/8 equivalent can be written `try (TrackedResource managed = candidate)`. When an application **does not accept `null`**, checking early with `Objects.requireNonNull(...)` and a clear message helps catch contract violations closer to initialization.
 
-## 6. Chương trình đầy đủ Java 17+: quan sát scope và `null`
+## 6. Complete Java 17+ Program: Observing Scope and `null`
 
-Tạo tệp **`ResourceScopeNullDemo.java`**:
+Create the file **`ResourceScopeNullDemo.java`**:
 
 ```java
 public final class ResourceScopeNullDemo {
@@ -326,14 +326,14 @@ public final class ResourceScopeNullDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac ResourceScopeNullDemo.java
 java ResourceScopeNullDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 --declared--
@@ -353,19 +353,19 @@ externalClosed=true
 bodyRuns=true
 ```
 
-### Giải thích kết quả
+### Explaining the Output
 
-- Ở phần `--declared--`, chỉ `first` và `third` gọi constructor nên chỉ xuất hiện `open first` và `open third`. Biến `middle` tồn tại trong scope nhưng tham chiếu bằng `null`, không có object nào được mở.
-- `middleNull=true` xác nhận thân `try` vẫn chạy dù `middle == null`.
-- `close third` xuất hiện trước `close first` đúng quy tắc đóng **ngược thứ tự khởi tạo**. Không có dòng `close middle`.
-- Ở phần `--existing--`, biến `external` được khai báo **trước** `try (external)`, nên vẫn dùng được sau khối. Nhưng trạng thái `externalClosed=true` xác nhận object đã bị đóng.
-- Ở phần `--null--`, biến `missing` là `null` và không gây lỗi do `try-with-resources`; thân `try` vẫn in `bodyRuns=true`. Không có đối tượng để gọi `close()`.
+- In `--declared--`, only `first` and `third` invoke constructors, so only `open first` and `open third` appear. The variable `middle` exists in scope but holds `null`, so no object is opened.
+- `middleNull=true` confirms the `try` body still runs despite `middle == null`.
+- `close third` appears before `close first`, matching the **reverse initialization order** rule. There is no `close middle` line.
+- In `--existing--`, the `external` variable was declared **before** `try (external)`, so it remains usable after the block. Yet `externalClosed=true` confirms the object has been closed.
+- In `--null--`, the `missing` variable is `null` and causes no error from `try-with-resources`; the `try` body still prints `bodyRuns=true`. There is no object on which to call `close()`.
 
-Chương trình minh họa này dùng `AutoCloseable.close()` không ném checked exception, nên không cần `catch` hoặc `throws`. Trong chương trình thực tế, cần xử lý checked exception do **thao tác trong khối `try`** hoặc do **`close()`** của loại tài nguyên đang dùng.
+This demonstration program uses `AutoCloseable.close()` throwing no checked exceptions, so no `catch` or `throws` is required. In real programs, you must handle checked exceptions thrown by **operations in the `try` block** or by **`close()`** of the resource type being used.
 
-## 7. Thời điểm đóng, `catch`, `finally` và ngoại lệ
+## 7. Closing Timing, `catch`, `finally`, and Exceptions
 
-### 7.1. `close()` xảy ra trước `catch`/`finally` của cùng cấu trúc
+### 7.1. `close()` Happens Before `catch`/`finally` of the Same Construct
 
 ```java
 try (TrackedResource resource = new TrackedResource("r")) {
@@ -377,121 +377,121 @@ try (TrackedResource resource = new TrackedResource("r")) {
 }
 ```
 
-Đoạn này là **minh họa trong phương thức** và giả sử `TrackedResource` giống ví dụ đầy đủ. Đối với resource được mở thành công, Java tiến hành đóng tài nguyên khi rời thân `try`, rồi mới tới các handler `catch`/`finally` của cấu trúc này. Tài nguyên cũng được đóng khi thân `try` kết thúc bất thường, trừ những tình huống tiến trình/JVM không thể tiếp tục thực thi thao tác cleanup bình thường (ví dụ bị kết thúc cưỡng bức).
+This snippet is an **illustration inside a method** assuming `TrackedResource` is like the full example. For successfully opened resources, Java proceeds to close the resources upon leaving the `try` body, and only then enters the `catch`/`finally` handlers of this construct. Resources are also closed when the `try` body terminates abnormally, except in situations where the process/JVM cannot continue executing normal cleanup operations (e.g., forcible termination).
 
-Vì vậy, `finally` không phải nơi để “đợi một lúc rồi đóng lần nữa” với cùng resource; tránh gọi `close()` lặp trừ khi API đảm bảo an toàn và có lý do nghiệp vụ rõ ràng.
+Therefore, `finally` is not a place to “wait a moment and close again” for the same resource; avoid calling `close()` repeatedly unless the API guarantees safety and there is a clear business reason.
 
-### 7.2. Nếu khởi tạo resource thất bại
+### 7.2. If Resource Initialization Fails
 
-Nếu nhiều tài nguyên được khởi tạo lần lượt và một initializer ném exception:
+If multiple resources are initialized sequentially and an initializer throws an exception:
 
-- Các tài nguyên **đã khởi tạo thành công trước đó** sẽ được đóng.
-- Tài nguyên mà initializer thất bại sẽ không có đối tượng đã được đăng ký để đóng từ lần khởi tạo ấy.
-- Các initializer phía sau **không chạy**, và thân `try` cũng không chạy.
-- Nếu việc đóng tài nguyên trước đó lại ném lỗi, các lỗi đó có thể được lưu như **suppressed exceptions** trên exception chính.
+- Previously **successfully initialized** resources are closed.
+- The resource whose initializer failed has no registered object to close from that initialization.
+- Subsequent initializers **do not run**, and the `try` body does not run either.
+- If closing an earlier resource throws an error, those errors can be recorded as **suppressed exceptions** on the primary exception.
 
-Cơ chế này giúp tránh rò rỉ những tài nguyên mở trước khi một thao tác mở tài nguyên khác thất bại.
+This mechanism helps avoid leaking resources opened before another resource-opening operation failed.
 
-### 7.3. Lỗi trong thân `try` và lỗi trong `close()`
+### 7.3. Errors in the `try` Body and Errors in `close()`
 
-Giả sử khối `try` ném lỗi A rồi `close()` ném lỗi B. Java ưu tiên truyền lỗi A ra ngoài và gắn B qua `A.getSuppressed()`. Nếu không có lỗi A nhưng `close()` lỗi, lỗi khi đóng có thể được ném ra ngoài theo quy tắc `try-with-resources`.
+Suppose the `try` block throws error A and then `close()` throws error B. Java prioritizes propagating error A outward and attaches B via `A.getSuppressed()`. If there is no error A yet `close()` fails, the closing error can be thrown outward under `try-with-resources` rules.
 
-**Trường hợp resource `null` không tạo lỗi `close()`**, vì không có lời gọi `close()` nào. Nhưng `null` **không ngăn** lỗi do những tài nguyên khác hoặc do thân `try`. Nếu muốn xử lý lỗi đúng, hãy ghi log hoặc kiểm tra cả exception chính và các suppressed exceptions thay vì chỉ giữ `getMessage()`.
+**A `null` resource produces no `close()` error**, because no `close()` call occurs. However, `null` **does not prevent** errors caused by other resources or by the `try` body. To handle errors properly, log or inspect both the primary exception and any suppressed exceptions rather than preserving only `getMessage()`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 try (java.io.InputStream input = null) {
     throw new IllegalStateException("operation failed");
 } catch (IllegalStateException e) {
     System.out.println(e.getMessage()); // operation failed
-    System.out.println(e.getSuppressed().length); // 0 trong ví dụ này
+    System.out.println(e.getSuppressed().length); // 0 in this example
 }
 ```
 
-Ở đây không có lỗi thứ hai vì `input` là `null` và không có tài nguyên nào khác.
+Here there is no second error because `input` is `null` and there are no other resources.
 
-## 8. Scope và lifecycle không phải cùng một khái niệm
+## 8. Scope and Lifecycle Are Not the Same Concept
 
-| Trường hợp | Biến dùng được ở đâu? | Tài nguyên có được đóng tự động? |
+| Case | Where Is the Variable Usable? | Is the Resource Automatically Closed? |
 | --- | --- | --- |
-| `try (Resource r = open())` | Header từ khai báo sang phải và thân `try` | Có, nếu `r != null` |
-| `try (Resource r = null)` | Giống trên | Không gọi `close()` cho `r` |
-| `Resource x = open(); try (x)` (Java 9+) | Theo khối bao ngoài nơi `x` được khai báo | Có, nếu `x != null` |
-| `Resource x = null; try (x)` (Java 9+) | Theo khối bao ngoài | Không gọi `close()` cho `x` |
-| `Resource x = open(); try (Resource r = x)` (Java 7+) | `r` chỉ trong header/thân `try`, `x` còn trong khối ngoài | Đối tượng được quản lý và đóng qua `r` |
-| Biến của `try` đã hết scope | Không truy cập được bằng tên biến đó | Việc đóng đã được xử lý theo quy tắc khi rời `try`; scope không phải GC |
+| `try (Resource r = open())` | Header from declaration to the right, and `try` body | Yes, if `r != null` |
+| `try (Resource r = null)` | Same as above | Does not call `close()` for `r` |
+| `Resource x = open(); try (x)` (Java 9+) | Enclosing block where `x` is declared | Yes, if `x != null` |
+| `Resource x = null; try (x)` (Java 9+) | Enclosing block | Does not call `close()` for `x` |
+| `Resource x = open(); try (Resource r = x)` (Java 7+) | `r` only in header/`try` body, `x` stays in outer block | Object is managed and closed via `r` |
+| `try` variable has left scope | Cannot be accessed by that variable name | Closing was already handled per rules upon leaving `try`; scope is not GC |
 
-**Điểm dễ nhầm:** Nếu khai báo `Resource x` ngoài `try` rồi dùng `try (x)`, sau khối `try` bạn vẫn có thể gọi một phương thức trên `x` về mặt cú pháp, nhưng có thể nhận lỗi ở runtime do **resource đã bị đóng**. Ngược lại, nếu khai báo `r` trong header, compiler không cho dùng tên `r` sau khối, dù object gốc có thể được nơi khác giữ tham chiếu.
+**Common point of confusion:** If you declare `Resource x` outside `try` and use `try (x)`, after the `try` block you can still syntactically invoke a method on `x`, yet you may receive a runtime error because **the resource has already been closed**. Conversely, if you declare `r` in the header, the compiler disallows using the name `r` after the block, even though the underlying object might still have a reference held elsewhere.
 
-## 9. Những lỗi phổ biến
+## 9. Common Mistakes
 
-### 9.1. Cho rằng `null` làm `try-with-resources` bỏ qua thân khối
+### 9.1. Assuming `null` Causes `try-with-resources` to Skip the Block Body
 
-Sai. `try-with-resources` vẫn thực thi thân `try` nếu các initializer hoàn tất bình thường, kể cả khi một hoặc nhiều giá trị resource là `null`. Nó chỉ bỏ qua **lời gọi `close()` tương ứng** với resource `null`.
+False. `try-with-resources` still executes the `try` body if the initializers finish normally, even when one or more resource values are `null`. It only skips the **corresponding `close()` call** for the `null` resource.
 
-### 9.2. Cho rằng `null` tự động gây NPE trong phần cleanup
+### 9.2. Assuming `null` Automatically Causes an NPE During Cleanup
 
-Sai. Java kiểm tra resource có khác `null` trước khi gọi `close()`. `NullPointerException` có thể đến từ **lời gọi trên tham chiếu `null` ở thân `try`** hoặc ở nơi khác, không phải từ thao tác đóng resource `null`.
+False. Java checks whether a resource is non-`null` before calling `close()`. A `NullPointerException` can come from **calling a method on the `null` reference in the `try` body** or elsewhere, not from closing a `null` resource.
 
-### 9.3. Cố truy cập biến header trong `catch`, `finally` hoặc phía sau
+### 9.3. Trying to Access Header Variables in `catch`, `finally`, or Afterward
 
-Sai về phạm vi lexical; code không biên dịch. Nếu cần giữ một **tham chiếu bên ngoài**, khai báo biến ở ngoài; nhưng phải nhớ object vẫn có thể đã được đóng.
+Wrong regarding lexical scope; the code does not compile. If you need to keep an **external reference**, declare the variable outside; just remember the object may already be closed.
 
-### 9.4. Cho rằng `final` ngăn mọi thay đổi của object
+### 9.4. Assuming `final` Prevents All Mutations of the Object
 
-Sai. `final` ngăn biến trỏ sang object khác, không làm cho tài nguyên bất biến. `close()` có thể thay đổi trạng thái hoặc giải phóng kết nối/tệp.
+False. `final` prevents the variable from pointing to another object; it does not make the resource immutable. `close()` can change state or release a connection/file.
 
-### 9.5. Nhầm mốc phiên bản Java 7 và Java 9
+### 9.5. Confusing Java 7 and Java 9 Version Milestones
 
-`try (Resource r = open())` là cú pháp từ Java 7. `try (existingVariable)` yêu cầu Java 9+ (với biến `final` hoặc *effectively final*). Khi dự án đặt `--release 8`, không được viết biến có sẵn trực tiếp trong header dù chạy bằng JDK mới.
+`try (Resource r = open())` is syntax from Java 7. `try (existingVariable)` requires Java 9+ (with a `final` or *effectively final* variable). When a project sets `--release 8`, you cannot place an existing variable directly in the header even when running on a newer JDK.
 
-### 9.6. Khai báo ngoài để tiện dùng lại mà quên đã đóng
+### 9.6. Declaring Outside for Convenience and Forgetting It Was Closed
 
-Giữ được **scope** không kéo dài **lifetime hữu dụng** của tài nguyên. Khi `try (resource)` kết thúc, việc tiếp tục gọi `read()`/`write()` có thể ném exception hoặc cho hành vi tùy contract. Không tái sử dụng resource đã đóng nếu API không cho phép.
+Retaining **scope** does not extend the **useful lifetime** of the resource. Once `try (resource)` finishes, continuing to call `read()`/`write()` may throw an exception or behave per contract. Do not reuse a closed resource unless the API permits it.
 
-### 9.7. Đóng nhiều lần cùng underlying resource
+### 9.7. Closing the Same Underlying Resource Multiple Times
 
-Nếu một wrapper đóng cả underlying stream và stream đó cũng được đăng ký riêng trong cùng header, có thể có hai lời gọi đóng đến cùng underlying resource. `AutoCloseable` **không bắt buộc** `close()` idempotent; hãy xác định **một chủ sở hữu có trách nhiệm đóng** theo hợp đồng API.
+If a wrapper closes the underlying stream and that stream is also registered separately in the same header, two close calls may reach the same underlying resource. `AutoCloseable` **does not mandate** that `close()` be idempotent; define **a single owner responsible for closing** according to the API contract.
 
-### 9.8. Quên rằng `close()` cũng có thể ném exception
+### 9.8. Forgetting That `close()` Can Also Throw Exceptions
 
-`AutoCloseable.close()` có khai báo `throws Exception`; implementer có thể dùng kiểu checked exception hẹp hơn hoặc không ném. Hãy kiểm tra loại resource thực tế, chữ ký `close()` và các exception cần xử lý. Đừng nuốt lỗi đóng và làm mất nguyên nhân chính.
+`AutoCloseable.close()` declares `throws Exception`; implementers may use a narrower checked exception type or none at all. Check the actual resource type, `close()` signature, and exceptions to handle. Do not swallow close errors and lose the primary cause.
 
-### 9.9. Dùng `try (methodReturningResource())`
+### 9.9. Writing `try (methodReturningResource())`
 
-Đây không phải resource declaration/variable access hợp lệ. Hãy viết `try (Resource r = methodReturningResource())`. Các biến đã khai báo trước chỉ dùng trực tiếp khi thỏa điều kiện phiên bản và tính `final`/*effectively final*.
+This is not a valid resource declaration or variable access. Write `try (Resource r = methodReturningResource())`. Previously declared variables can be used directly only when version and `final`/*effectively final* rules are met.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Trong `try (InputStream in = open()) { ... }`, có thể gọi `in.close()` trong `finally` gắn với `try` này không?  
-**Đáp án:** Không gọi bằng **tên `in`** trong `finally` được vì biến header không ở scope đó. Hơn nữa, Java đã tự thực hiện đóng khi rời phần thân `try` nên không nên đóng thủ công lần nữa.
+**Question 1.** In `try (InputStream in = open()) { ... }`, can `in.close()` be called in a `finally` attached to this `try`?  
+**Answer:** You cannot refer to **the name `in`** in `finally` because header variables are not in that scope. Moreover, Java already closes it automatically upon leaving the `try` body, so you should not close it manually again.
 
-**Câu 2.** `try (InputStream in = null) { System.out.println("X"); }` có in `X` không?  
-**Đáp án:** Có. `null` không tự bỏ qua thân `try` và Java không gọi `close()` trên `null`.
+**Question 2.** Does `try (InputStream in = null) { System.out.println("X"); }` print `X`?  
+**Answer:** Yes. `null` does not automatically skip the `try` body, and Java does not call `close()` on `null`.
 
-**Câu 3.** Nếu một tài nguyên trong danh sách là `null` và hai tài nguyên khác không-null, Java có bỏ đóng cả ba không?  
-**Đáp án:** Không. Java bỏ qua đúng tài nguyên `null`, đóng những tài nguyên còn lại theo thứ tự ngược với lúc khởi tạo.
+**Question 3.** If one resource in the list is `null` and two others are non-null, does Java skip closing all three?  
+**Answer:** No. Java skips only the `null` resource and closes the remaining ones in reverse order of initialization.
 
-**Câu 4.** `Resource r = open(); try (r) { ... }` hoạt động từ Java nào? Sau đó biến `r` có còn trong scope không?  
-**Đáp án:** Java 9+ nếu `r` là `final` hoặc *effectively final*. `r` vẫn trong scope của khối ngoài, nhưng đối tượng đã được đóng khi ra khỏi `try`.
+**Question 4.** From which Java version does `Resource r = open(); try (r) { ... }` work? Afterward, is `r` still in scope?  
+**Answer:** Java 9+ if `r` is `final` or *effectively final*. `r` remains in scope of the outer block, yet the object has already been closed upon exiting `try`.
 
-**Câu 5.** Vì sao `try (r)` có thể lỗi biên dịch nếu sau đó xuất hiện `r = openAnother();`?  
-**Đáp án:** Vì `r` không còn *effectively final*; điều kiện áp dụng dạng dùng biến có sẵn không thỏa.
+**Question 5.** Why might `try (r)` fail to compile if `r = openAnother();` appears afterward?  
+**Answer:** Because `r` is no longer *effectively final*; the condition for using an existing variable is not met.
 
-**Câu 6.** `try (Resource r = open()) { ... } catch (Exception e) { System.out.println(r); }` hợp lệ không?  
-**Đáp án:** Không. `r` được khai báo trong resource specification nên không nằm trong scope của `catch`.
+**Question 6.** Is `try (Resource r = open()) { ... } catch (Exception e) { System.out.println(r); }` valid?  
+**Answer:** No. `r` is declared in the resource specification, so it is not in scope inside `catch`.
 
-**Câu 7.** Sau `try (existingResource)`, có nên tiếp tục gọi `existingResource.work()` chỉ vì biến vẫn tồn tại không?  
-**Đáp án:** Không nên mặc định như vậy. Scope vẫn còn nhưng resource có thể đã đóng, cần tuân thủ lifecycle do API quy định.
+**Question 7.** After `try (existingResource)`, should you continue calling `existingResource.work()` merely because the variable still exists?  
+**Answer:** Do not assume so. Scope remains, yet the resource may already be closed; you must follow the lifecycle specified by the API.
 
-## 11. Tóm tắt và tài liệu chính thức
+## 11. Summary and Official Documentation
 
-**Cốt lõi:** Trong `try-with-resources`, **phạm vi tên biến** và **trạng thái tài nguyên** là hai vấn đề khác nhau. Biến khai báo trong header chỉ nằm trong header tính từ chỗ khai báo và thân `try`; biến có sẵn sử dụng trực tiếp trong header trên Java 9+ vẫn nằm trong scope ngoài, nhưng object vẫn được đóng. **Giá trị `null` không được đóng và không làm thân `try` tự bỏ qua.** Với nhiều tài nguyên, Java chỉ đóng các đối tượng khác `null` theo **thứ tự ngược**; exception trong cleanup được xử lý theo các quy tắc của `try-with-resources`.
+**Core idea:** In `try-with-resources`, **variable-name scope** and **resource state** are two distinct concepts. A variable declared in the header is in scope only in the header from its declaration onward and in the `try` body; an existing variable used directly in the header in Java 9+ stays in the outer scope, yet the object is still closed. **`null` values are not closed and do not cause the `try` body to be skipped.** With multiple resources, Java closes only non-`null` objects in **reverse order**; exceptions during cleanup are handled under `try-with-resources` rules.
 
-Nguồn chuẩn còn hiệu lực:
+Current authoritative sources:
 
-- [Java Language Specification 17, `14.20.3 — `try`-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): khởi tạo, đóng ngược thứ tự, bỏ qua giá trị `null`, xử lý exception.
-- [Java Language Specification 17, `6.3 — Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.3): phạm vi biến khai báo trong resource specification.
-- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): giao diện `close()` và hợp đồng về idempotence/exception.
-- [Oracle — Java 9 Language Changes: More Concise Try-with-resources](https://docs.oracle.com/javase/9/language/): dùng biến `final` hoặc *effectively final* đã khai báo từ trước.
+- [Java Language Specification 17, `14.20.3 — `try`-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): initialization, reverse closing order, skipping `null` values, exception handling.
+- [Java Language Specification 17, `6.3 — Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se17/html/jls-6.html#jls-6.3): scope of variables declared in a resource specification.
+- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close()` interface and contract regarding idempotence/exceptions.
+- [Oracle — Java 9 Language Changes: More Concise Try-with-resources](https://docs.oracle.com/javase/9/language/): using previously declared `final` or *effectively final* variables.

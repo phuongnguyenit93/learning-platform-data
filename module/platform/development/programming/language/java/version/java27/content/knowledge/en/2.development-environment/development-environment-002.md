@@ -1,44 +1,44 @@
-# Cấu hình JAVA_HOME, PATH và kiểm tra java với javac
+# Configuring JAVA_HOME, PATH, and Verifying java with javac
 
-Để phát triển bằng Java 27, máy cần có **JDK 27** và hệ điều hành phải tìm được các lệnh trong thư mục công cụ của JDK. Hai biến môi trường thường dùng là **JAVA_HOME** và **PATH**:
+To develop with Java 27, your machine needs **JDK 27** installed and the operating system must be able to find the commands in the JDK's tools directory. Two commonly used environment variables are **JAVA_HOME** and **PATH**:
 
-- **JAVA_HOME** trỏ tới thư mục gốc của JDK đang chọn. Các công cụ xây dựng và môi trường phát triển có thể đọc biến này để xác định bộ JDK cần dùng.
-- **PATH** chứa danh sách thư mục mà hệ điều hành tìm kiếm khi người dùng chạy một lệnh. Thêm thư mục **bin** của JDK vào PATH để có thể gọi **java** và **javac** từ bất kỳ thư mục làm việc nào.
+- **JAVA_HOME** points to the root directory of the selected JDK. Build tools and development environments can read this variable to locate the JDK to use.
+- **PATH** contains the list of directories the operating system searches when a user runs a command. Add the JDK's **bin** directory to PATH so you can invoke **java** and **javac** from any working directory.
 
-Khi cấu hình, hãy dùng đường dẫn thực tế của JDK 27 đã cài trên máy. Tên thư mục có thể khác nhau theo nhà cung cấp và số bản cập nhật.
+When configuring, use the actual path of the JDK 27 installed on your machine. Directory names may differ depending on the vendor and update number.
 
-## 1. Phân biệt JDK, JAVA_HOME và PATH
+## 1. Distinguishing JDK, JAVA_HOME, and PATH
 
-**JDK (Java Development Kit)** là bộ công cụ dùng để phát triển ứng dụng Java. Trong đó có:
+**JDK (Java Development Kit)** is the toolkit used to develop Java applications. It includes:
 
-- **java**: khởi chạy máy ảo Java để chạy chương trình.
-- **javac**: biên dịch mã nguồn Java thành bytecode.
-- Các công cụ phát triển và chẩn đoán khác đi kèm JDK.
+- **java**: launches the Java Virtual Machine to run programs.
+- **javac**: compiles Java source code into bytecode.
+- Other development and diagnostic tools bundled with the JDK.
 
-Khi lập trình, hãy cài JDK 27. Chỉ có lệnh chạy Java mà thiếu trình biên dịch **javac** thì chưa đủ cho quy trình biên dịch thông thường.
+When programming, install JDK 27. Having only the command to run Java without the **javac** compiler is not enough for a standard compilation workflow.
 
-| Thành phần | Giá trị cần cấu hình | Vai trò |
+| Component | Value to Configure | Role |
 |---|---|---|
-| **JAVA_HOME** | Đường dẫn tới thư mục gốc JDK 27 | Cho công cụ phát triển biết vị trí JDK |
-| **PATH** | Đường dẫn tới thư mục **bin** của JDK | Cho phép gọi **java**, **javac** từ terminal |
-| **java** | Tệp thực thi trong **JAVA_HOME/bin** | Chạy chương trình Java |
-| **javac** | Tệp thực thi trong **JAVA_HOME/bin** | Biên dịch mã nguồn Java |
+| **JAVA_HOME** | Path to the JDK 27 root directory | Tells development tools where the JDK is located |
+| **PATH** | Path to the JDK's **bin** directory | Allows invoking **java** and **javac** from the terminal |
+| **java** | Executable in **JAVA_HOME/bin** | Runs Java programs |
+| **javac** | Executable in **JAVA_HOME/bin** | Compiles Java source code |
 
-Ví dụ, nếu JDK được cài tại **C:\Program Files\Java\jdk-27** trên Windows thì:
+For example, if the JDK is installed at **C:\Program Files\Java\jdk-27** on Windows:
 
-- **JAVA_HOME** là **C:\Program Files\Java\jdk-27**.
-- Mục PATH cần thêm là **%JAVA_HOME%\bin**.
-- Không đặt **JAVA_HOME** thành **C:\Program Files\Java\jdk-27\bin**; biến này trỏ tới thư mục gốc JDK.
+- **JAVA_HOME** is **C:\Program Files\Java\jdk-27**.
+- The PATH entry to add is **%JAVA_HOME%\bin**.
+- Do not set **JAVA_HOME** to **C:\Program Files\Java\jdk-27\bin**; this variable points to the JDK root directory.
 
-Trên macOS và Linux, nguyên tắc tương tự: **JAVA_HOME** trỏ tới thư mục gốc, còn PATH chứa thư mục **bin** bên trong thư mục đó.
+On macOS and Linux, the principle is the same: **JAVA_HOME** points to the root directory, while PATH contains the **bin** directory inside that folder.
 
-## 2. Xác định thư mục cài đặt JDK 27
+## 2. Locating the JDK 27 Installation Directory
 
-Trước khi sửa biến môi trường, cần xác định đúng thư mục JDK. Đường dẫn cài đặt không cố định giữa các nhà cung cấp hoặc cách cài đặt.
+Before editing environment variables, identify the correct JDK directory. Installation paths are not fixed across different vendors or installation methods.
 
 ### Windows
 
-Mở PowerShell và kiểm tra các lệnh Java hiện có:
+Open PowerShell and check existing Java commands:
 
 ~~~powershell
 Get-Command java -All
@@ -47,56 +47,56 @@ where.exe java
 where.exe javac
 ~~~
 
-Nếu JDK đã được cài nhưng chưa có trong PATH, các lệnh trên có thể chưa tìm thấy kết quả. Khi đó, kiểm tra thư mục cài đặt mà bạn đã chọn hoặc thư mục cài đặt của nhà cung cấp JDK. Thư mục gốc hợp lệ phải chứa thư mục **bin**, bên trong có **java.exe** và **javac.exe**.
+If the JDK is installed but not yet in PATH, these commands may not find results. In that case, check the installation folder you chose or the JDK vendor's default folder. A valid root directory must contain a **bin** directory with **java.exe** and **javac.exe** inside.
 
 ### macOS
 
-macOS cung cấp công cụ **java_home** để liệt kê và chọn JDK đã cài:
+macOS provides the **java_home** utility to list and select installed JDKs:
 
 ~~~bash
 /usr/libexec/java_home -V
 /usr/libexec/java_home -v 27
 ~~~
 
-Lệnh thứ hai in ra thư mục gốc của một JDK có phiên bản chính 27. Nếu không tìm thấy kết quả phù hợp, hãy kiểm tra lại việc cài đặt JDK 27.
+The second command prints the root directory of a JDK with major version 27. If no matching result is found, check your JDK 27 installation.
 
 ### Linux
 
-Đường dẫn cài đặt phụ thuộc vào bản phân phối Linux và cách cài JDK. Một số hệ thống đặt JDK dưới **/usr/lib/jvm**, nhưng tên thư mục cụ thể có thể khác.
+The installation path depends on the Linux distribution and how the JDK was installed. Some systems place JDKs under **/usr/lib/jvm**, though the specific folder name may vary.
 
-Nếu lệnh **javac** đã được tìm thấy, có thể xem đường dẫn thực của trình biên dịch:
+If the **javac** command is already found, you can view the actual path of the compiler:
 
 ~~~bash
 readlink -f "$(command -v javac)"
 ~~~
 
-Kết quả thường kết thúc bằng **/bin/javac**; thư mục cha của **bin** là thư mục gốc JDK tương ứng. Nếu chưa tìm thấy **javac**, hãy kiểm tra vị trí cài đặt JDK bằng công cụ quản lý gói hoặc hướng dẫn của nhà cung cấp.
+The output usually ends with **/bin/javac**; the parent directory of **bin** is the corresponding JDK root directory. If **javac** is not found yet, check the JDK installation location using your package manager or the vendor's guide.
 
-## 3. Cấu hình trên Windows
+## 3. Configuring on Windows
 
-Có thể cấu hình biến môi trường ở cấp tài khoản người dùng hoặc toàn hệ thống. Với máy phát triển cá nhân, cấu hình ở cấp người dùng thường là đủ.
+Environment variables can be configured at the user account level or system-wide. For a personal development machine, user-level configuration is usually sufficient.
 
-### Cấu hình lâu dài bằng giao diện Windows
+### Persistent Configuration via the Windows UI
 
-1. Mở Start và tìm **Edit environment variables for your account** hoặc **Edit the system environment variables**.
-2. Trong cửa sổ Environment Variables, tạo biến mới có tên **JAVA_HOME**.
-3. Đặt giá trị của **JAVA_HOME** bằng đường dẫn thư mục gốc JDK 27, ví dụ **C:\Program Files\Java\jdk-27**.
-4. Chọn biến **Path** trong phạm vi người dùng, mở **Edit**, rồi thêm một mục mới: **%JAVA_HOME%\bin**.
-5. Đưa mục JDK 27 lên trước các mục Java cũ hơn nếu chúng cùng xuất hiện trong PATH.
-6. Lưu các cửa sổ cấu hình và mở một cửa sổ terminal mới.
+1. Open Start and search for **Edit environment variables for your account** or **Edit the system environment variables**.
+2. In the Environment Variables window, create a new variable named **JAVA_HOME**.
+3. Set the value of **JAVA_HOME** to the JDK 27 root directory path, for example **C:\Program Files\Java\jdk-27**.
+4. Select the **Path** variable in the user scope, open **Edit**, and add a new entry: **%JAVA_HOME%\bin**.
+5. Move the JDK 27 entry above older Java entries if they also appear in PATH.
+6. Save the configuration windows and open a new terminal window.
 
-Không nhập dấu ngoặc kép bao quanh giá trị đường dẫn khi điền vào ô giá trị biến môi trường. Nếu JDK được cài ở vị trí khác, hãy dùng đường dẫn thực tế thay cho ví dụ.
+Do not enter quotation marks around the path value when filling in the environment variable field. If the JDK is installed elsewhere, use the actual path instead of the example.
 
-### Cấu hình tạm thời trong PowerShell
+### Temporary Configuration in PowerShell
 
-Các lệnh sau chỉ có hiệu lực trong cửa sổ PowerShell hiện tại:
+The following commands take effect only in the current PowerShell window:
 
 ~~~powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-27'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ~~~
 
-Kiểm tra ngay trong cửa sổ đó:
+Verify immediately in that window:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -104,18 +104,18 @@ java --version
 javac --version
 ~~~
 
-Đóng cửa sổ PowerShell sẽ kết thúc cấu hình tạm thời này. Muốn áp dụng cho các phiên làm việc sau, hãy cấu hình biến môi trường bằng giao diện Windows như phần trên.
+Closing the PowerShell window ends this temporary configuration. To apply it for future sessions, configure the environment variables through the Windows UI as shown above.
 
-### Cấu hình tạm thời trong Command Prompt
+### Temporary Configuration in Command Prompt
 
-Nếu đang dùng Command Prompt (**cmd.exe**), có thể đặt biến cho cửa sổ hiện tại:
+If using Command Prompt (**cmd.exe**), you can set variables for the current window:
 
 ~~~bat
 set "JAVA_HOME=C:\Program Files\Java\jdk-27"
 set "PATH=%JAVA_HOME%\bin;%PATH%"
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bat
 java --version
@@ -124,26 +124,26 @@ where java
 where javac
 ~~~
 
-## 4. Cấu hình trên macOS
+## 4. Configuring on macOS
 
-Trên macOS, có thể lấy đường dẫn JDK 27 bằng **/usr/libexec/java_home** thay vì tự ghi nhớ đường dẫn cài đặt.
+On macOS, you can retrieve the JDK 27 path with **/usr/libexec/java_home** instead of memorizing the installation path.
 
-Trong terminal đang dùng, chạy:
+In the active terminal, run:
 
 ~~~bash
 export JAVA_HOME="$(/usr/libexec/java_home -v 27)"
 export PATH="$JAVA_HOME/bin:$PATH"
 ~~~
 
-Hai lệnh trên áp dụng cho phiên terminal hiện tại. Để tự động cấu hình ở các phiên sau, thêm chúng vào tệp khởi tạo phù hợp với shell đang dùng. Với zsh, thường dùng **~/.zshrc**; với bash, thường dùng **~/.bash_profile** hoặc **~/.bashrc** tùy cách terminal khởi chạy shell.
+These two commands apply to the current terminal session. To configure them automatically for future sessions, add them to the startup file appropriate for your shell. For zsh, this is typically **~/.zshrc**; for bash, it is typically **~/.bash_profile** or **~/.bashrc** depending on how the terminal launches the shell.
 
-Sau khi lưu tệp, mở terminal mới hoặc nạp lại tệp cấu hình. Ví dụ với zsh:
+After saving the file, open a new terminal or reload the configuration file. For example, with zsh:
 
 ~~~bash
 source ~/.zshrc
 ~~~
 
-Kiểm tra đường dẫn JDK và phiên bản công cụ:
+Verify the JDK path and tool versions:
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
@@ -153,30 +153,30 @@ command -v java
 command -v javac
 ~~~
 
-Nếu **java_home -v 27** không trả về đường dẫn, hãy xác nhận JDK 27 đã được cài và được macOS nhận diện.
+If **java_home -v 27** does not return a path, confirm that JDK 27 is installed and recognized by macOS.
 
-## 5. Cấu hình trên Linux
+## 5. Configuring on Linux
 
-Trên Linux, đặt **JAVA_HOME** theo thư mục JDK thực tế. Ví dụ dưới đây giả sử JDK nằm trong **/usr/lib/jvm/jdk-27**; hãy thay bằng tên thư mục đúng trên máy:
+On Linux, set **JAVA_HOME** to the actual JDK directory. The example below assumes the JDK is located in **/usr/lib/jvm/jdk-27**; replace this with the actual directory name on your machine:
 
 ~~~bash
 export JAVA_HOME="/usr/lib/jvm/jdk-27"
 export PATH="$JAVA_HOME/bin:$PATH"
 ~~~
 
-Để giữ cấu hình sau khi đăng xuất hoặc mở terminal mới, thêm hai dòng này vào tệp khởi tạo của shell:
+To retain the configuration after logging out or opening a new terminal, add these two lines to your shell startup file:
 
-- Bash tương tác thường đọc **~/.bashrc**.
-- Zsh tương tác thường đọc **~/.zshrc**.
-- Với shell đăng nhập, có thể cần dùng tệp khởi tạo đăng nhập tương ứng, tùy cấu hình hệ thống.
+- Interactive Bash typically reads **~/.bashrc**.
+- Interactive Zsh typically reads **~/.zshrc**.
+- For login shells, you may need the corresponding login startup file, depending on system configuration.
 
-Nạp lại tệp cấu hình hoặc mở terminal mới. Ví dụ với Bash:
+Reload the configuration file or open a new terminal. For example, with Bash:
 
 ~~~bash
 source ~/.bashrc
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
@@ -186,24 +186,24 @@ java --version
 javac --version
 ~~~
 
-Đường dẫn được in bởi **command -v** cho biết terminal đang gọi lệnh ở đâu. Nếu có nhiều JDK, hãy bảo đảm mục **$JAVA_HOME/bin** đứng trước các thư mục Java cũ hơn trong PATH.
+The path printed by **command -v** shows where the terminal resolves the command from. If multiple JDKs exist, make sure **$JAVA_HOME/bin** comes before older Java directories in PATH.
 
-## 6. Kiểm tra Java và trình biên dịch
+## 6. Verifying Java and the Compiler
 
-Sau khi cấu hình, hãy kiểm tra cả biến môi trường, vị trí lệnh và phiên bản công cụ.
+After configuring, check the environment variables, command locations, and tool versions.
 
-### Kiểm tra phiên bản
+### Checking Versions
 
-Chạy hai lệnh:
+Run both commands:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-Kết quả cần thể hiện phiên bản chính là **27** cho cả runtime và compiler. Chuỗi hiển thị chi tiết có thể khác nhau theo nhà cung cấp JDK và bản cập nhật.
+The output must show major version **27** for both runtime and compiler. The detailed display string may vary by JDK vendor and update release.
 
-Trên Windows PowerShell, có thể kiểm tra thêm:
+On Windows PowerShell, you can also check:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -212,7 +212,7 @@ where.exe java
 where.exe javac
 ~~~
 
-Trên macOS và Linux, dùng:
+On macOS and Linux, use:
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
@@ -222,11 +222,11 @@ type -a java
 type -a javac
 ~~~
 
-**command -v** cho biết lệnh được chọn đầu tiên. **type -a** liệt kê các vị trí mà shell có thể tìm thấy, hữu ích khi máy có nhiều phiên bản Java.
+**command -v** shows the first command selected. **type -a** lists all locations the shell can find, which is useful when the machine has multiple Java versions.
 
-### Biên dịch và chạy một chương trình thử
+### Compiling and Running a Test Program
 
-Tạo tệp **Java27Check.java** với nội dung:
+Create a file **Java27Check.java** with the following content:
 
 ~~~java
 public class Java27Check {
@@ -238,51 +238,51 @@ public class Java27Check {
 }
 ~~~
 
-Tại thư mục chứa tệp, chạy:
+In the directory containing the file, run:
 
 ~~~bash
 javac Java27Check.java
 java Java27Check
 ~~~
 
-Nếu cấu hình đúng với JDK 27, chương trình biên dịch thành công và in ra:
+If configured properly with JDK 27, the program compiles successfully and prints:
 
 ~~~text
 Java feature version: 27
 ~~~
 
-Bài kiểm tra này xác nhận terminal gọi được trình biên dịch và runtime có thể chạy chương trình vừa biên dịch. Nếu muốn kiểm tra riêng đường dẫn đang được sử dụng, hãy đối chiếu kết quả của **command -v** hoặc **where.exe** với thư mục JDK đã đặt trong **JAVA_HOME**.
+This test confirms that the terminal can invoke the compiler and the runtime can execute the compiled program. If you want to verify the exact path being used, compare the output of **command -v** or **where.exe** against the JDK directory set in **JAVA_HOME**.
 
-## 7. Các lỗi cấu hình thường gặp
+## 7. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| **java** không được nhận diện | PATH chưa chứa thư mục **bin** của JDK hoặc terminal chưa nhận cấu hình mới | Kiểm tra PATH, thêm mục JDK 27 rồi mở terminal mới |
-| **javac** không được nhận diện nhưng **java** chạy được | PATH đang trỏ tới một runtime không có compiler hoặc trỏ nhầm thư mục | Cài JDK 27 và đưa đúng **JAVA_HOME/bin** vào PATH |
-| **JAVA_HOME** kết thúc bằng **/bin** hoặc **\bin** | Đã đặt biến tới thư mục công cụ thay vì thư mục gốc JDK | Bỏ phần **bin** khỏi giá trị **JAVA_HOME** |
-| **java --version** hiển thị phiên bản cũ | Một thư mục Java cũ đứng trước JDK 27 trong PATH | Kiểm tra thứ tự PATH và đưa JDK 27 lên trước |
-| **java** và **javac** hiển thị hai phiên bản khác nhau | Hai lệnh được phân giải từ các thư mục cài đặt khác nhau | Kiểm tra vị trí của cả hai lệnh và điều chỉnh PATH |
-| Terminal nhận JDK 27 nhưng IDE hoặc công cụ build dùng bản khác | IDE hoặc công cụ build có cấu hình JDK riêng | Chọn JDK 27 trong cấu hình SDK/JDK hoặc JVM của công cụ đó |
+| **java** is not recognized | PATH does not contain the JDK's **bin** directory, or the terminal has not picked up the new configuration | Check PATH, add the JDK 27 entry, and open a new terminal |
+| **javac** is not recognized but **java** runs | PATH points to a runtime without a compiler or points to the wrong folder | Install JDK 27 and put the proper **JAVA_HOME/bin** in PATH |
+| **JAVA_HOME** ends with **/bin** or **\bin** | Variable was set to the tools folder instead of the JDK root folder | Remove the **bin** part from the **JAVA_HOME** value |
+| **java --version** shows an older version | An older Java directory precedes JDK 27 in PATH | Check PATH order and move JDK 27 ahead |
+| **java** and **javac** show two different versions | The two commands resolve from different installation directories | Check the locations of both commands and adjust PATH |
+| Terminal recognizes JDK 27, but the IDE or build tool uses a different version | The IDE or build tool has its own JDK setting | Select JDK 27 in the SDK/JDK or JVM configuration of that tool |
 
-Một số điểm cần nhớ khi xử lý:
+Key points to keep in mind when troubleshooting:
 
-- **JAVA_HOME** và PATH có vai trò liên quan nhưng khác nhau. Chỉ đặt **JAVA_HOME** không bảo đảm lệnh **java** và **javac** được tìm thấy; thư mục **bin** vẫn cần nằm trong PATH.
-- **JAVA_HOME** phải trỏ tới thư mục gốc JDK, không trỏ tới thư mục **bin**, một tệp thực thi hoặc thư mục chỉ chứa runtime.
-- Thứ tự các mục trong PATH quyết định chương trình nào được gọi khi có nhiều bản Java cùng tồn tại.
-- Terminal đã mở trước khi thay đổi biến môi trường có thể vẫn giữ giá trị cũ. Hãy mở phiên terminal mới để kiểm tra cấu hình lâu dài.
-- IDE, Maven, Gradle và các công cụ xây dựng có thể có lựa chọn JDK riêng. Khi kết quả trong terminal đúng nhưng dự án vẫn dùng phiên bản khác, hãy kiểm tra cấu hình JDK của chính công cụ đó.
+- **JAVA_HOME** and PATH have related but distinct roles. Setting **JAVA_HOME** alone does not guarantee **java** and **javac** will be found; the **bin** folder still needs to be in PATH.
+- **JAVA_HOME** must point to the JDK root directory, not to the **bin** directory, an executable file, or a runtime-only directory.
+- The order of entries in PATH determines which program is invoked when multiple Java installations coexist.
+- Terminals opened before changing environment variables may still hold old values. Open a new terminal session to test persistent configurations.
+- IDEs, Maven, Gradle, and build tools may have their own JDK selection. When the terminal result is correct but a project still uses another version, check the JDK configuration of that specific tool.
 
-## 8. Quy trình kiểm tra nhanh
+## 8. Quick Verification Checklist
 
-Khi thiết lập một máy phát triển mới, có thể thực hiện lần lượt:
+When setting up a new development machine, you can proceed step by step:
 
-1. Cài JDK 27 phù hợp với hệ điều hành và kiến trúc máy.
-2. Xác định thư mục gốc JDK 27.
-3. Đặt **JAVA_HOME** tới thư mục gốc đó.
-4. Thêm **JAVA_HOME/bin** vào đầu PATH (trên Windows dùng **%JAVA_HOME%\bin**).
-5. Mở terminal mới.
-6. Chạy **java --version** và **javac --version**; xác nhận cả hai có phiên bản chính 27.
-7. Kiểm tra vị trí lệnh nếu có nhiều JDK.
-8. Biên dịch và chạy chương trình thử để xác nhận toàn bộ luồng hoạt động.
+1. Install a JDK 27 matching your operating system and machine architecture.
+2. Locate the JDK 27 root directory.
+3. Set **JAVA_HOME** to that root directory.
+4. Prepend **JAVA_HOME/bin** to PATH (on Windows, use **%JAVA_HOME%\bin**).
+5. Open a new terminal.
+6. Run **java --version** and **javac --version**; confirm both show major version 27.
+7. Check command locations if multiple JDKs are present.
+8. Compile and run a test program to confirm the full workflow.
 
-Khi cả **java** và **javac** đều được phân giải từ JDK 27, các lệnh hiển thị phiên bản 27 và chương trình thử chạy thành công, môi trường dòng lệnh đã sẵn sàng cho việc phát triển Java 27.
+Once both **java** and **javac** resolve from JDK 27, the commands report version 27, and the test program runs successfully, your command-line environment is ready for Java 27 development.

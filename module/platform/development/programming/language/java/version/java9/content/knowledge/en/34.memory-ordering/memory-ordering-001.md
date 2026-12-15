@@ -1,68 +1,68 @@
-# Quan hệ happens-before và vấn đề công bố dữ liệu trong Java
+# The happens-before Relationship and Data Publication in Java
 
-Java Memory Model (JMM) quy định khi nào một thread được bảo đảm nhìn thấy các thay đổi do thread khác thực hiện. Quy tắc trung tâm là quan hệ **happens-before**: nếu hành động A happens-before hành động B, các hiệu ứng của A được bảo đảm hiển thị và có thứ tự đối với B theo JMM.
+The Java Memory Model (JMM) specifies when one thread is guaranteed to see changes made by another thread. The central rule is the **happens-before** relationship: if action A happens-before action B, the effects of A are guaranteed to be visible and ordered with respect to B according to the JMM.
 
-Một chương trình có thể tạo đối tượng hoàn toàn đúng trong một thread nhưng vẫn gặp lỗi khi đưa tham chiếu của đối tượng đó sang thread khác mà không có cơ chế công bố an toàn. Thread nhận có thể thấy tham chiếu nhưng không được bảo đảm nhìn thấy trạng thái mà thread tạo đã ghi trước đó.
+A program can construct an object completely correctly in one thread and still fail when passing a reference to that object to another thread without a safe publication mechanism. The receiving thread may see the reference without being guaranteed to see the state previously written by the creating thread.
 
-Bài này trình bày quan hệ happens-before, các cạnh đồng bộ hiện hành của Java, data race, safe publication, final field semantics và cách chọn cơ chế đồng bộ phù hợp.
+This article presents the happens-before relationship, Java's current synchronization edges, data races, safe publication, final field semantics, and how to choose an appropriate synchronization mechanism.
 
-## 1. Visibility, ordering và atomicity
+## 1. Visibility, Ordering, and Atomicity
 
-Khi nhiều thread truy cập cùng dữ liệu, cần phân biệt ba vấn đề:
+When multiple threads access the same data, three concerns must be distinguished:
 
-- **Visibility (khả năng nhìn thấy):** một thread có nhìn thấy giá trị mà thread khác đã ghi hay không.
-- **Ordering (thứ tự):** các thao tác bộ nhớ được phép quan sát theo thứ tự nào giữa các thread.
-- **Atomicity (tính nguyên tử):** một thao tác có được thực hiện như một đơn vị không thể bị xen giữa hay không.
+- **Visibility:** whether one thread sees values written by another thread.
+- **Ordering:** the order in which memory operations are permitted to be observed across threads.
+- **Atomicity:** whether an operation is executed as an indivisible unit that cannot be interleaved.
 
-Ví dụ:
+For example:
 
 ~~~java
 int count = 0;
 count++;
 ~~~
 
-Phép tăng thực chất gồm đọc, tính toán và ghi. Nếu hai thread cùng thực hiện mà không đồng bộ, một lần tăng có thể bị mất. Chỉ bảo đảm nhìn thấy giá trị mới không tự biến một chuỗi đọc-sửa-ghi thành nguyên tử.
+An increment actually consists of a read, a computation, and a write. If two threads execute it concurrently without synchronization, an increment can be lost. Merely guaranteeing visibility of the new value does not automatically make a read-modify-write sequence atomic.
 
-Tương tự, việc một thread ghi xong đối tượng không tự bảo đảm thread khác nhìn thấy mọi field đã khởi tạo. Cần một quan hệ đồng bộ tạo ra ordering và visibility giữa hai phía.
+Similarly, one thread finishing writing an object does not automatically guarantee that another thread sees every initialized field. A synchronization relationship is needed to establish ordering and visibility between both sides.
 
-## 2. Happens-before là gì?
+## 2. What Is Happens-Before?
 
-Happens-before (HB) là quan hệ thứ tự bộ nhớ được JMM định nghĩa. Nó không đơn giản là đồng hồ của hai thread cho biết hành động nào xảy ra trước theo thời gian thực.
+Happens-before (HB) is a memory ordering relationship defined by the JMM. It is not simply a wall clock across two threads indicating which action occurred earlier in real time.
 
-Có hai nền tảng chính:
+There are two primary foundations:
 
-1. **Program order:** trong cùng một thread, hành động đứng trước trong thứ tự chương trình happens-before hành động đứng sau.
-2. **Synchronizes-with:** một số thao tác đồng bộ tạo quan hệ giữa các thread, ví dụ unlock/lock cùng monitor hoặc ghi/đọc cùng biến volatile.
+1. **Program order:** within a single thread, each action that precedes another in program order happens-before the action that follows it.
+2. **Synchronizes-with:** certain synchronization operations establish a relationship between threads, such as unlocking and locking the same monitor or writing and reading the same volatile variable.
 
-Happens-before là bao đóng bắc cầu của các quan hệ này. Nếu A happens-before B và B happens-before C, thì A happens-before C.
+Happens-before is the transitive closure of these relationships. If A happens-before B and B happens-before C, then A happens-before C.
 
 ~~~text
 Thread 1                         Thread 2
 ---------                         ---------
-ghi payload = 42
+write payload = 42
       |
       | program order
       v
-ghi volatile ready = true
+write volatile ready = true
       |
       | synchronizes-with
       v
-                                  đọc volatile ready == true
+                                  read volatile ready == true
                                             |
                                             | program order
                                             v
-                                  đọc payload == 42
+                                  read payload == 42
 ~~~
 
-Trong ví dụ trên, việc ghi payload happens-before lần đọc payload. Thread nhận được bảo đảm thấy giá trị đã công bố, dù payload không phải volatile.
+In the example above, the write to `payload` happens-before the read of `payload`. The receiving thread is guaranteed to see the published value, even though `payload` is not volatile.
 
-HB là bảo đảm về kết quả có thể quan sát theo JMM. Nó không yêu cầu CPU phải thực hiện mọi lệnh vật lý đúng thứ tự mã nguồn; compiler và CPU vẫn được phép tối ưu nếu kết quả quan sát tuân thủ JMM.
+HB is a guarantee about observable outcomes under the JMM. It does not require the CPU to physically execute every instruction in exact source order; the compiler and CPU are still permitted to optimize as long as the observable outcome conforms to the JMM.
 
-## 3. Các cạnh synchronizes-with quan trọng
+## 3. Important Synchronizes-With Edges
 
-### Unlock và lock cùng monitor
+### Unlock and Lock on the Same Monitor
 
-Một lần mở khóa monitor happens-before mọi lần khóa tiếp theo trên cùng monitor:
+An unlock on a monitor happens-before every subsequent lock on that same monitor:
 
 ~~~java
 final class SharedState {
@@ -78,35 +78,35 @@ final class SharedState {
 }
 ~~~
 
-Khi thread A rời khỏi synchronized method `publish`, nó nhả monitor. Thread B sau đó vào `read` và lấy cùng monitor. Việc ghi value trong A được bảo đảm hiển thị cho B.
+When thread A exits the synchronized method `publish`, it releases the monitor. Thread B later enters `read` and acquires the same monitor. The write to `value` in A is guaranteed to be visible to B.
 
-Tất cả thread phải phối hợp trên cùng monitor. Nếu một thread ghi ngoài synchronized còn thread khác chỉ khóa monitor khi đọc, không có cạnh unlock/lock bao phủ lần ghi đó.
+All threads must coordinate on the same monitor. If one thread writes outside `synchronized` while another thread only locks the monitor when reading, there is no unlock/lock edge covering that write.
 
-### Ghi và đọc cùng biến volatile
+### Write and Read on the Same Volatile Variable
 
-Một lần ghi vào biến volatile synchronizes-with các lần đọc tiếp theo của chính biến đó theo synchronization order:
+A write to a volatile variable synchronizes-with subsequent reads of that same variable in synchronization order:
 
 ~~~java
 private static int payload;
 private static volatile boolean ready;
 
-// Thread producer
+// Producer thread
 payload = 42;
 ready = true;
 
-// Thread consumer
+// Consumer thread
 if (ready) {
     System.out.println(payload);
 }
 ~~~
 
-Nếu consumer đọc được `ready == true`, lần ghi volatile đó tạo cạnh đồng bộ tới lần đọc. Theo program order và tính bắc cầu, lần ghi payload happens-before lần đọc payload.
+If the consumer reads `ready == true`, that volatile write establishes a synchronization edge to the read. By program order and transitivity, the write to `payload` happens-before the read of `payload`.
 
-Cạnh này gắn với cùng biến volatile. Một volatile khác không tự tạo quan hệ tương đương giữa hai thao tác.
+This edge is tied to the same volatile variable. A different volatile variable does not automatically create an equivalent relationship between two operations.
 
-### start() và hành động đầu tiên của thread
+### start() and the First Action of a Thread
 
-Mọi hành động trong thread gọi `Thread.start()` trước khi start thành công happens-before hành động đầu tiên trong thread mới:
+Every action in a thread that calls `Thread.start()` before the start succeeds happens-before the first action in the newly started thread:
 
 ~~~java
 int initialValue = 42;
@@ -118,11 +118,11 @@ Thread worker = new Thread(() ->
 worker.start();
 ~~~
 
-Việc khởi tạo initialValue trước `start()` được công bố cho worker theo quy tắc này. Nếu thread cha tiếp tục thay đổi dữ liệu sau khi gọi start, cần một cơ chế đồng bộ khác cho những thay đổi tiếp theo.
+Initializing `initialValue` before `start()` is published to `worker` under this rule. If the parent thread continues modifying data after calling `start()`, another synchronization mechanism is required for subsequent modifications.
 
-### Kết thúc thread và join()
+### Thread Termination and join()
 
-Mọi hành động của một thread happens-before một thread khác phát hiện thread đó đã kết thúc, chẳng hạn bằng cách `join()` trả về thành công:
+All actions in a thread happen-before another thread detects that the thread has terminated, such as by `join()` returning successfully:
 
 ~~~java
 int[] result = new int[1];
@@ -134,25 +134,25 @@ worker.join();
 System.out.println(result[0]); // 99
 ~~~
 
-Không cần đặt result[0] thành volatile trong ví dụ này: join tạo quan hệ cần thiết giữa việc ghi trong worker và việc đọc sau join.
+There is no need to make `result[0]` volatile in this example: `join()` establishes the required relationship between the write in `worker` and the read after `join()`.
 
-### Khởi tạo mặc định
+### Default Initialization
 
-Các giá trị mặc định của biến (0, false, null, ...) được công bố trước các hành động khác của chương trình theo quy tắc khởi tạo mặc định của JMM. Điều đó không có nghĩa các lần ghi sau khi khởi tạo mặc định cũng tự động được công bố giữa các thread.
+Default values of variables (`0`, `false`, `null`, ...) are published before other actions of the program under the JMM's default initialization rule. This does not mean that writes performed after default initialization are also automatically published between threads.
 
 ### Interrupt
 
-Lời gọi `interrupt()` trên một thread synchronizes-with thời điểm thread khác xác định rằng nó đã bị interrupt. Quy tắc này hỗ trợ phối hợp trạng thái interrupt; nó không biến interrupt thành cơ chế công bố mọi dữ liệu tùy ý nếu ứng dụng không có quan hệ đồng bộ phù hợp.
+A call to `interrupt()` on a thread synchronizes-with the point where another thread detects that it has been interrupted. This rule supports coordinating interrupt status; it does not turn interrupt into a mechanism for publishing arbitrary data if the application lacks an appropriate synchronization relationship.
 
-### Khởi tạo lớp
+### Class Initialization
 
-Việc khởi tạo một class/interface được đồng bộ bởi JVM. Các hành động trong static initializer được công bố an toàn cho những thread sử dụng lớp sau khi quá trình khởi tạo hoàn tất. Đây là nền tảng của initialization-on-demand holder idiom.
+The initialization of a class or interface is synchronized by the JVM. Actions in a static initializer are safely published to threads that use the class after initialization completes. This is the foundation of the initialization-on-demand holder idiom.
 
-## 4. Data race và chương trình được đồng bộ đúng
+## 4. Data Races and Correctly Synchronized Programs
 
-Một data race xuất hiện khi hai hành động xung đột truy cập cùng một biến, ít nhất một hành động là ghi, và hai hành động không được sắp thứ tự bởi happens-before.
+A data race occurs when two conflicting actions access the same variable, at least one of them is a write, and the two actions are not ordered by happens-before.
 
-Ví dụ có data race:
+Example with a data race:
 
 ~~~java
 final class UnsafeCounter {
@@ -168,31 +168,31 @@ final class UnsafeCounter {
 }
 ~~~
 
-Nếu nhiều thread gọi `increment()` và `get()` đồng thời mà không có lock, volatile, atomic hoặc cơ chế đồng bộ khác, các truy cập xung đột không được sắp thứ tự.
+If multiple threads call `increment()` and `get()` concurrently without a lock, volatile, atomic, or other synchronization mechanism, the conflicting accesses are unordered.
 
-Hậu quả có thể gồm:
+Consequences can include:
 
-- Đọc giá trị cũ hoặc không nhìn thấy cập nhật mong đợi.
-- Mất cập nhật do thao tác đọc-sửa-ghi không nguyên tử.
-- Quan sát trạng thái một phần khi đối tượng được khởi tạo hoặc thay đổi đồng thời.
-- Compiler/CPU áp dụng các tối ưu hợp lệ theo JMM nhưng gây bất ngờ nếu chương trình giả định có ordering không được thiết lập.
+- Reading stale values or failing to observe expected updates.
+- Lost updates due to non-atomic read-modify-write operations.
+- Observing partial state when an object is concurrently initialized or mutated.
+- Compiler/CPU optimizations that are valid under the JMM but cause surprising behavior if the program assumes an ordering that was never established.
 
-Không nên dựa vào việc thử nghiệm thường xuyên cho kết quả đúng. Data race có thể chỉ bộc lộ dưới tải, trên CPU khác hoặc sau một thay đổi tối ưu hóa.
+Do not rely on tests frequently producing the expected result. A data race may only surface under load, on a different CPU, or after an optimization change.
 
-Một chương trình được đồng bộ đúng (correctly synchronized) có thể được hiểu theo mô hình tuần tự nhất quán cho các hành động liên thread. Thiết kế tốt thường loại bỏ data race trên trạng thái mutable được chia sẻ, thay vì cố dự đoán cách một data race sẽ biểu hiện.
+A correctly synchronized program can be understood under a sequentially consistent model for inter-thread actions. Good design typically eliminates data races on shared mutable state rather than trying to predict how a data race will manifest.
 
-## 5. Công bố dữ liệu (safe publication)
+## 5. Safe Publication
 
-Publication là hành động làm cho một thread khác có thể lấy được tham chiếu tới một đối tượng. Safe publication bảo đảm các ghi khởi tạo xảy ra trước khi thread nhận sử dụng đối tượng.
+Publication is the act of making a reference to an object obtainable by another thread. Safe publication guarantees that initializing writes happen-before the receiving thread uses the object.
 
-Mục tiêu thường là:
+The typical goals are:
 
-1. Tạo đối tượng và thiết lập trạng thái ban đầu.
-2. Thiết lập cạnh happens-before từ thread tạo sang thread nhận.
-3. Thread nhận lấy tham chiếu sau cạnh đó và sử dụng trạng thái đã khởi tạo.
-4. Nếu đối tượng tiếp tục mutable, đồng bộ mọi lần thay đổi sau publication.
+1. Construct the object and establish its initial state.
+2. Establish a happens-before edge from the creating thread to the receiving thread.
+3. The receiving thread obtains the reference after that edge and uses the initialized state.
+4. If the object remains mutable, synchronize all mutations after publication.
 
-### Công bố qua volatile reference
+### Publication via a Volatile Reference
 
 ~~~java
 final class Config {
@@ -207,21 +207,21 @@ final class Config {
 
 private static volatile Config published;
 
-// Thread producer
+// Producer thread
 published = new Config(9, 100);
 
-// Thread consumer
+// Consumer thread
 Config config = published;
 if (config != null) {
     System.out.println(config.limit);
 }
 ~~~
 
-Ghi volatile reference xảy ra sau khi constructor hoàn tất. Thread đọc reference qua volatile read sẽ nhìn thấy các ghi khởi tạo trước lần ghi volatile đó.
+The volatile reference write occurs after the constructor completes. A thread reading the reference via a volatile read will observe the initializing writes that preceded that volatile write.
 
-Không cần biến mọi field trong Config thành volatile. Cạnh publication có thể công bố các ghi thường đã xảy ra trước đó. Nhưng nếu producer tiếp tục sửa `limit` sau publication, lần sửa mới cần được đồng bộ riêng.
+It is not necessary to make every field in `Config` volatile. A publication edge can publish ordinary writes that occurred earlier. However, if the producer continues modifying `limit` after publication, the new modifications must be synchronized separately.
 
-### Công bố qua synchronized
+### Publication via synchronized
 
 ~~~java
 final class ConfigRegistry {
@@ -237,9 +237,9 @@ final class ConfigRegistry {
 }
 ~~~
 
-Việc ghi và đọc reference dưới cùng monitor tạo quan hệ unlock/lock. Đây là cách phù hợp khi publication là một phần của thao tác cập nhật trạng thái lớn hơn cần bảo vệ bằng lock.
+Writing and reading the reference under the same monitor creates an unlock/lock relationship. This is appropriate when publication is part of a larger state update that must be protected by a lock.
 
-### Công bố qua static initialization
+### Publication via Static Initialization
 
 ~~~java
 final class Defaults {
@@ -247,7 +247,7 @@ final class Defaults {
 }
 ~~~
 
-Khi lớp Defaults được khởi tạo lần đầu, JVM bảo đảm các thread sử dụng lớp sau khi khởi tạo hoàn tất nhìn thấy trạng thái đã thiết lập trong static initializer.
+When the `Defaults` class is initialized for the first time, the JVM guarantees that threads using the class after initialization completes see the state established in the static initializer.
 
 Initialization-on-demand holder:
 
@@ -266,11 +266,11 @@ final class ServiceProvider {
 }
 ~~~
 
-Đây là cách lazy initialization an toàn dựa trên cơ chế khởi tạo lớp của JVM; không cần tự viết lock hoặc kiểm tra volatile.
+This is a safe lazy initialization pattern based on the JVM's class initialization mechanism; there is no need to write locks or volatile checks manually.
 
-### Công bố qua thread start
+### Publication via Thread Start
 
-Nếu thread cha tạo đối tượng rồi truyền nó cho thread con trước khi gọi `start()`, các ghi trước start được công bố cho thread mới:
+If a parent thread creates an object and passes it to a child thread before calling `start()`, the writes before `start()` are published to the new thread:
 
 ~~~java
 Config config = new Config(9, 100);
@@ -278,28 +278,28 @@ Thread worker = new Thread(() -> use(config));
 worker.start();
 ~~~
 
-Không tiếp tục thay đổi config từ thread cha đồng thời với worker nếu chưa có cơ chế phối hợp.
+Do not continue modifying `config` from the parent thread concurrently with `worker` without a coordination mechanism.
 
-### Công bố qua thư viện đồng thời
+### Publication via Concurrency Libraries
 
-Các API đồng thời của JDK định nghĩa memory consistency effects. Có thể dựa vào hợp đồng của chúng thay vì tự tạo cờ đồng bộ:
+JDK concurrency APIs define memory consistency effects. You can rely on their contracts rather than building your own synchronization flags:
 
-| Cơ chế | Bảo đảm phối hợp |
+| Mechanism | Coordination Guarantee |
 |---|---|
-| `BlockingQueue` | Ghi trước khi đưa phần tử vào queue happens-before hành động truy cập hoặc lấy phần tử đó ở thread khác |
-| `ConcurrentMap` | Ghi trước khi đặt đối tượng vào map happens-before lần truy cập/loại bỏ tương ứng ở thread khác |
-| `ExecutorService` | Hành động trước khi submit task happens-before task bắt đầu; hành động trong task happens-before kết quả được lấy qua Future.get |
-| `Future.get()` | Tính toán bất đồng bộ happens-before các hành động sau get trả về ở thread khác |
-| `CountDownLatch` | Hành động trước countDown happens-before hành động sau await thành công |
-| Atomic variables | Các thao tác có memory effects được quy định như volatile hoặc theo access mode tương ứng |
+| `BlockingQueue` | Writes before placing an element into a queue happen-before actions subsequent to the access or removal of that element in another thread |
+| `ConcurrentMap` | Writes before placing an object into a map happen-before the corresponding access/removal in another thread |
+| `ExecutorService` | Actions prior to submitting a task happen-before the task begins execution; actions in a task happen-before its result is retrieved via `Future.get` |
+| `Future.get()` | Asynchronous computation happens-before actions following the return of `get` in another thread |
+| `CountDownLatch` | Actions prior to `countDown` happen-before actions following a successful return from `await` |
+| Atomic variables | Operations have memory effects specified like `volatile` or according to their corresponding access mode |
 
-Dùng đúng abstraction cấp cao thường dễ kiểm tra và bảo trì hơn việc tự xây dựng protocol bằng nhiều cờ.
+Using the right high-level abstraction is generally easier to verify and maintain than hand-rolling a protocol with multiple flags.
 
-## 6. Final field semantics
+## 6. Final Field Semantics
 
-Java có quy tắc đặc biệt cho field `final`. Khi constructor hoàn tất, một freeze action được áp dụng cho final field. Nếu đối tượng được xây dựng đúng và `this` không thoát ra ngoài trước khi constructor hoàn tất, thread khác có thể nhận được bảo đảm mạnh hơn về giá trị final đã thiết lập trong constructor, kể cả khi tham chiếu đối tượng được truyền mà không có safe publication thông thường.
+Java has special rules for `final` fields. When a constructor finishes, a freeze action is applied to final fields. If an object is properly constructed and `this` does not escape before the constructor finishes, another thread can receive stronger guarantees about the final values set in the constructor, even if the object reference is passed without conventional safe publication.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class Point {
@@ -313,22 +313,22 @@ final class Point {
 }
 ~~~
 
-Nếu một thread nhìn thấy tham chiếu tới Point được tạo đúng cách, JMM bảo đảm nó thấy các giá trị final x và y được gán trong constructor. Quy tắc final-field cũng có bảo đảm liên quan tới trạng thái được truy cập thông qua reference final tại thời điểm constructor hoàn tất.
+If a thread sees a reference to a properly constructed `Point`, the JMM guarantees it sees the final values `x` and `y` assigned in the constructor. Final-field rules also provide guarantees regarding state reachable through final references at the time the constructor completes.
 
-Tuy nhiên, final-field semantics có phạm vi cụ thể:
+However, final-field semantics have a specific scope:
 
-- Chúng không làm mọi field mutable khác trong đối tượng tự động an toàn.
-- Chúng không đồng bộ các thay đổi xảy ra sau constructor.
-- Chúng không thay thế safe publication khi đối tượng có trạng thái mutable cần chia sẻ.
-- Chúng phụ thuộc việc constructor không để `this` thoát ra ngoài trước khi hoàn tất.
+- They do not automatically make all other mutable fields in the object safe.
+- They do not synchronize changes occurring after the constructor.
+- They do not replace safe publication when the object has shared mutable state.
+- They depend on the constructor not allowing `this` to escape before completion.
 
-Vì vậy, ưu tiên immutable object với final fields và vẫn công bố qua volatile, lock, queue, executor hoặc một cơ chế đồng bộ rõ ràng.
+Therefore, prefer immutable objects with final fields and still publish via `volatile`, a lock, a queue, an executor, or an explicit synchronization mechanism.
 
-## 7. Constructor escape: lỗi công bố trước khi khởi tạo xong
+## 7. Constructor Escape: Publishing Before Initialization Completes
 
-Không để `this` thoát ra ngoài constructor. Nếu tham chiếu được chia sẻ trước khi các field được thiết lập đầy đủ, thread khác có thể quan sát đối tượng trong trạng thái chưa hoàn chỉnh và các bảo đảm final-field bị suy yếu.
+Do not let `this` escape from a constructor. If a reference is shared before fields are fully established, another thread may observe the object in an incomplete state and final-field guarantees are weakened.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 final class Listener {
@@ -336,27 +336,27 @@ final class Listener {
     private int state;
 
     Listener(Registry registry) {
-        registry.register(this); // this thoát ra ngoài quá sớm
+        registry.register(this); // this escapes prematurely
         id = 10;
         state = 1;
     }
 }
 ~~~
 
-Registry có thể chuyển tham chiếu sang thread khác ngay khi đăng ký. Thread đó có thể gọi callback trước khi constructor gán xong id và state.
+The registry may hand the reference to another thread immediately upon registration. That thread could invoke a callback before the constructor finishes assigning `id` and `state`.
 
-Cách an toàn là hoàn tất khởi tạo trước rồi đăng ký:
+The safe approach is to complete initialization first and then register:
 
 ~~~java
 Listener listener = new Listener();
 registry.register(listener);
 ~~~
 
-Nếu cần truyền callback hoặc khởi chạy thread, hãy thực hiện sau khi constructor hoàn tất và sau khi trạng thái cần công bố đã ổn định.
+If you need to pass a callback or start a thread, do so after the constructor finishes and after the state to be published is stable.
 
-## 8. Double-checked locking và volatile
+## 8. Double-Checked Locking and volatile
 
-Double-checked locking chỉ an toàn khi reference singleton được khai báo volatile:
+Double-checked locking is only safe when the singleton reference is declared `volatile`:
 
 ~~~java
 final class Singleton {
@@ -381,41 +381,41 @@ final class Singleton {
 }
 ~~~
 
-Ghi volatile công bố đối tượng sau khi constructor hoàn tất. Các thread đọc instance qua volatile có ordering cần thiết để nhìn thấy trạng thái khởi tạo.
+The volatile write publishes the object after the constructor finishes. Threads reading `instance` via volatile read have the ordering needed to observe the initialized state.
 
-Nếu bỏ volatile, chỉ dùng synchronized ở nhánh tạo nhưng đọc instance bên ngoài lock, publication không được bảo đảm theo cách này. Trong nhiều trường hợp, initialization-on-demand holder ở phần trước đơn giản hơn.
+If `volatile` is omitted—using `synchronized` only on the creation branch while reading `instance` outside the lock—publication is not guaranteed under this pattern. In many cases, the initialization-on-demand holder shown earlier is simpler.
 
-## 9. Những cách không tạo happens-before
+## 9. Approaches That Do Not Establish Happens-Before
 
-Một số thao tác thường bị hiểu nhầm là cơ chế đồng bộ:
+Several operations are commonly mistaken for synchronization mechanisms:
 
-- `Thread.sleep()` chỉ tạm dừng thread; nó không tự tạo quan hệ happens-before với thread khác.
-- `Thread.yield()` chỉ là gợi ý scheduler; nó không công bố dữ liệu.
-- Đọc/ghi một field thường nhiều lần không tự tạo ordering liên thread.
-- Việc một thread thường hoàn tất trước theo quan sát thời gian không đủ nếu không có cạnh đồng bộ.
-- `System.out.println()` không nên được dùng làm protocol publication cho dữ liệu ứng dụng.
-- Một volatile flag không bảo vệ mọi dữ liệu nếu thread nhận không đọc flag đó hoặc không dùng đúng biến volatile được chia sẻ.
+- `Thread.sleep()` only pauses the thread; it does not itself create a happens-before relationship with another thread.
+- `Thread.yield()` is only a hint to the scheduler; it does not publish data.
+- Reading/writing an ordinary field multiple times does not automatically create inter-thread ordering.
+- One thread usually finishing first by wall-clock observation is insufficient without a synchronization edge.
+- `System.out.println()` should not be used as a publication protocol for application data.
+- A volatile flag does not protect any data if the receiving thread does not read that flag or does not use the same shared volatile variable.
 
-Nếu cần phối hợp, dùng volatile, cùng monitor, thread start/join, latch, queue, Future hoặc abstraction đồng thời có memory consistency contract.
+When coordination is needed, use `volatile`, the same monitor, thread start/join, a latch, a queue, a `Future`, or a concurrency abstraction with a memory consistency contract.
 
-## 10. Chọn cơ chế publication phù hợp
+## 10. Choosing an Appropriate Publication Mechanism
 
-| Yêu cầu | Cơ chế nên cân nhắc |
+| Requirement | Mechanism to Consider |
 |---|---|
-| Công bố một trạng thái hoặc reference đơn giản | volatile field hoặc AtomicReference |
-| Cập nhật nhiều field như một invariant | synchronized hoặc Lock |
-| Chuyển dữ liệu giữa producer và consumer | BlockingQueue hoặc concurrent collection |
-| Gửi công việc và lấy kết quả | ExecutorService và Future.get |
-| Chờ nhiều bước hoàn tất | CountDownLatch, Phaser hoặc cơ chế đồng bộ phù hợp |
-| Đối tượng bất biến, khởi tạo một lần | final fields và safe publication |
-| Singleton lazy | Initialization-on-demand holder hoặc volatile double-checked locking |
-| Giao thức low-level cần ordering cụ thể | VarHandle với access mode phù hợp |
+| Publishing a simple state or reference | `volatile` field or `AtomicReference` |
+| Updating multiple fields as a single invariant | `synchronized` or `Lock` |
+| Passing data between producer and consumer | `BlockingQueue` or a concurrent collection |
+| Submitting work and retrieving a result | `ExecutorService` and `Future.get` |
+| Waiting for multiple steps to complete | `CountDownLatch`, `Phaser`, or an appropriate synchronizer |
+| Immutable object, initialized once | `final` fields and safe publication |
+| Lazy singleton | Initialization-on-demand holder or volatile double-checked locking |
+| Low-level protocol requiring specific ordering | `VarHandle` with an appropriate access mode |
 
-Đừng chọn volatile chỉ vì muốn "nhanh hơn synchronized". Trước hết hãy xác định invariant dữ liệu, những thread nào đọc/ghi và cạnh happens-before nào bảo vệ từng lần truy cập.
+Do not choose `volatile` simply because you want it to be "faster than `synchronized`". First identify the data invariants, which threads read/write, and which happens-before edge protects each access.
 
-## 11. Ví dụ Java chạy được: công bố an toàn bằng volatile
+## 11. Runnable Java Example: Safe Publication with volatile
 
-Chương trình dưới đây tạo Config trong producer thread rồi công bố reference qua biến volatile. Reader chờ reference xuất hiện và đọc cả final field lẫn field thường được gán trong constructor.
+The program below creates a `Config` in a producer thread and publishes the reference via a `volatile` variable. The reader waits for the reference to appear and reads both the final field and the ordinary field assigned in the constructor.
 
 ~~~java
 public class HappensBeforeExample {
@@ -457,14 +457,14 @@ public class HappensBeforeExample {
 }
 ~~~
 
-Lưu trong tệp `HappensBeforeExample.java`, biên dịch và chạy với Java 9 trở lên:
+Save this in `HappensBeforeExample.java`, compile, and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all HappensBeforeExample.java
 java HappensBeforeExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 version=9
@@ -472,34 +472,34 @@ limit=100
 published=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Producer tạo Config và ghi version, limit trong constructor.
-2. Sau constructor, producer ghi reference vào biến volatile published.
-3. Reader liên tục đọc published. Khi đọc được reference khác null, volatile write và volatile read tạo quan hệ synchronizes-with.
-4. Các ghi trong constructor xảy ra trước volatile write theo program order; nhờ tính bắc cầu, chúng happens-before các lần đọc field trong reader.
-5. `Thread.yield()` không phải cơ chế đồng bộ trong ví dụ. Cơ chế publication là volatile read/write.
-6. `join()` cho thread main biết writer và reader đã kết thúc trước khi main tiếp tục.
+1. The producer creates `Config` and writes `version` and `limit` in the constructor.
+2. After the constructor, the producer writes the reference to the volatile variable `published`.
+3. The reader repeatedly reads `published`. When it reads a non-null reference, the volatile write and volatile read establish a synchronizes-with relationship.
+4. The writes inside the constructor precede the volatile write in program order; by transitivity, they happen-before the field reads in the reader.
+5. `Thread.yield()` is not the synchronization mechanism in this example. The publication mechanism is the volatile read/write.
+6. `join()` tells the main thread that `writer` and `reader` have terminated before `main` proceeds.
 
-Ví dụ không phụ thuộc vào việc reader chạy trước hay sau writer. Nếu writer chạy trước, reader đọc ngay reference đã công bố; nếu reader chạy trước, nó tiếp tục đọc volatile cho tới khi thấy reference.
+The example does not depend on whether `reader` runs before or after `writer`. If `writer` runs first, `reader` immediately reads the published reference; if `reader` runs first, it continues reading the volatile variable until it observes the reference.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Nghĩ rằng thứ tự thời gian thực tự tạo visibility:** cần cạnh happens-before theo JMM.
-- **Nghĩ volatile làm mọi thao tác compound nguyên tử:** `count++` vẫn là đọc-sửa-ghi; dùng atomic hoặc lock khi cần.
-- **Dùng hai biến volatile khác nhau để công bố mà không có quan hệ:** cạnh volatile gắn với biến được ghi/đọc tương ứng.
-- **Khóa khi đọc nhưng không khóa khi ghi:** hai phía phải phối hợp trên cùng monitor hoặc lock.
-- **Dùng sleep để đợi thread kia ghi xong:** sleep không tạo happens-before.
-- **Công bố this trong constructor:** listener hoặc thread khác có thể nhìn thấy trạng thái chưa hoàn chỉnh.
-- **Cho rằng final thay thế mọi đồng bộ:** final-field semantics không bảo vệ các lần mutation sau constructor.
-- **Công bố volatile reference rồi sửa object không đồng bộ:** volatile chỉ công bố trạng thái trước lần ghi reference; các thay đổi sau cần cơ chế riêng.
-- **Dùng plain shared flag để chờ:** thread có thể không quan sát cập nhật; dùng volatile, lock hoặc primitive đồng bộ.
-- **Tự xây protocol bằng nhiều cờ khi có abstraction JDK:** BlockingQueue, Future, CountDownLatch và executor đã có memory consistency contract.
-- **Cho rằng mọi field phải là volatile để đọc an toàn:** một cạnh publication có thể công bố nhiều field thường được ghi trước đó; chỉ những thay đổi mutable tiếp theo mới cần phối hợp riêng.
+- **Assuming real-time order automatically creates visibility:** a JMM happens-before edge is required.
+- **Thinking `volatile` makes all compound operations atomic:** `count++` is still read-modify-write; use atomic variables or a lock when needed.
+- **Using two different volatile variables to publish without a relationship:** a volatile edge is tied to the corresponding variable being written/read.
+- **Locking on reads but not on writes:** both sides must coordinate on the same monitor or lock.
+- **Using `sleep` to wait for another thread to finish writing:** `sleep` does not establish happens-before.
+- **Publishing `this` inside a constructor:** listeners or other threads may observe incomplete state.
+- **Assuming `final` replaces all synchronization:** final-field semantics do not protect mutations after the constructor.
+- **Publishing a volatile reference and then mutating the object without synchronization:** `volatile` only publishes state prior to the reference write; later changes need a separate mechanism.
+- **Using a plain shared flag to wait:** threads might not observe updates; use `volatile`, a lock, or a synchronization primitive.
+- **Building a multi-flag protocol when JDK abstractions exist:** `BlockingQueue`, `Future`, `CountDownLatch`, and executors already have memory consistency contracts.
+- **Thinking every field must be volatile for safe reading:** a single publication edge can publish multiple ordinary fields written beforehand; only subsequent mutable changes need separate coordination.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Java Language Specification — Chapter 17: Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): memory model, program order, synchronizes-with, happens-before, data race và final-field semantics.
-- [JLS §12.4.2: Detailed Initialization Procedure](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.2): đồng bộ và công bố kết quả khởi tạo lớp.
-- [java.util.concurrent package — Memory Consistency Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency effects của executor, queue, synchronizers và concurrent collections.
-- [Future — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): quan hệ happens-before của tính toán bất đồng bộ và Future.get.
+- [Java Language Specification — Chapter 17: Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): memory model, program order, synchronizes-with, happens-before, data races, and final-field semantics.
+- [JLS §12.4.2: Detailed Initialization Procedure](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4.2): synchronization and publication of class initialization results.
+- [java.util.concurrent package — Memory Consistency Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency effects of executors, queues, synchronizers, and concurrent collections.
+- [Future — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): happens-before relationships of asynchronous computation and `Future.get`.

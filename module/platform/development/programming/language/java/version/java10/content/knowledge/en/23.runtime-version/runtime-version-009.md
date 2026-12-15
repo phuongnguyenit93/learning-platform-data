@@ -1,56 +1,56 @@
-# Xử lý IllegalArgumentException khi chuỗi phiên bản Runtime.Version không hợp lệ
+# Handling IllegalArgumentException When a Runtime.Version String Is Invalid
 
-> **Java 10 — Runtime.Version.** Bài hướng dẫn cách xử lý đầu vào không hợp lệ khi gọi `Runtime.Version.parse(String)` theo mô hình chuỗi phiên bản JDK hiện đại (JEP 322), phân biệt **`IllegalArgumentException`**, **`NumberFormatException`** và **`NullPointerException`**, sau đó biến chúng thành thông báo lỗi rõ ràng tại ranh giới cấu hình hoặc API. Phương thức `Runtime.Version.parse` có từ Java 9 và tiếp tục được dùng trên JDK hiện đại; Java 10 chuẩn hóa ý nghĩa `FEATURE.INTERIM.UPDATE.PATCH`. Chỉ sử dụng cách làm còn phù hợp các JDK được hỗ trợ, không dựa vào các quy tắc phiên bản Java cũ đã legacy.
+> **Java 10 — Runtime.Version.** This guide explains how to handle invalid inputs when calling `Runtime.Version.parse(String)` under the modern JDK version-string model (JEP 322), distinguishing **`IllegalArgumentException`**, **`NumberFormatException`**, and **`NullPointerException`**, and turning them into clear error messages at configuration or API boundaries. `Runtime.Version.parse` has existed since Java 9 and continues to be used on modern JDKs; Java 10 standardized the meaning of `FEATURE.INTERIM.UPDATE.PATCH`. Only use approaches compatible with supported JDKs, without relying on legacy Java versioning rules.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Hoàn thành bài này, bạn cần biết:
+After completing this lesson, you should know how to:
 
-1. Đọc đúng hợp đồng `Runtime.Version.parse(String)` và ba nhóm ngoại lệ có thể phát sinh.
-2. Xác định chuỗi phiên bản **hợp lệ về cú pháp** và phân biệt nó với “bản JDK thực sự tồn tại/được hỗ trợ/bảo mật”.
-3. Nhận diện lỗi: chuỗi rỗng, số 0 ở cuối, số có leading zero, thiếu thành phần, dấu `+`/`-` sai vị trí, text banner và phần số vượt miền `Integer`.
-4. Hiểu **`NumberFormatException extends IllegalArgumentException`**, nên chỉ cần bắt `IllegalArgumentException` nếu muốn gộp các lỗi parse; nếu cần phân loại, phải bắt subclass trước.
-5. Hiểu `null` ném **`NullPointerException`**, không mặc nhiên bị catch `IllegalArgumentException` bắt.
-6. Viết API validation **không đánh tráo giá trị**: tự chọn xử lý null, blank, khoảng trắng, malformed, overflow, logging và lỗi trả về.
-7. Biết không nên dùng `String.compareTo` hoặc tách chuỗi tùy tiện thay cho `Runtime.Version`.
-8. Xây dựng test dương và test âm có kết quả ổn định, không phụ thuộc vào JDK đang cài, vendor, ngày phát hành hoặc thông báo exception.
-9. Chạy được chương trình Java 17+ độc lập với **27 dòng stdout** minh họa các nhánh hợp lệ và lỗi.
+1. Read the `Runtime.Version.parse(String)` contract accurately and the three groups of exceptions it can raise.
+2. Identify **syntactically valid** version strings and distinguish them from "an actual existing/supported/secure JDK release."
+3. Recognize errors: empty strings, trailing zeros, leading zeros, missing components, misplaced `+`/`-`, banner text, and numeric parts exceeding the `Integer` range.
+4. Understand **`NumberFormatException extends IllegalArgumentException`**, so catching `IllegalArgumentException` suffices if grouping parse errors; if categorizing them, catch the subclass first.
+5. Understand that `null` throws **`NullPointerException`**, which is not caught by an `IllegalArgumentException` catch block by default.
+6. Write validation APIs **without silently substituting values**: explicitly choose handling for null, blank, whitespace, malformed, overflow, logging, and error responses.
+7. Know why you should not use `String.compareTo` or ad-hoc string splitting instead of `Runtime.Version`.
+8. Build positive and negative tests with stable results independent of installed JDK, vendor, release date, or exception messages.
+9. Run a standalone Java 17+ program with **27 lines of stdout** illustrating valid and error branches.
 
-## 2. Nền tảng: JEP 322 và Runtime.Version
+## 2. Background: JEP 322 and Runtime.Version
 
-### 2.1. Vì sao Java 10 cần mô hình phiên bản mới?
+### 2.1. Why Did Java 10 Need a New Versioning Model?
 
-Java 10 áp dụng **JEP 322 — Time-Based Release Versioning**, dùng các thành phần số chính:
+Java 10 adopted **JEP 322 — Time-Based Release Versioning**, using the main numeric components:
 
 ```text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ```
 
-- `FEATURE`: bộ đếm phát hành tính năng.
-- `INTERIM`: bộ đếm phát hành trung gian tương thích, nếu mô hình có dùng.
-- `UPDATE`: bộ đếm bản cập nhật khắc phục lỗi, bảo mật và hồi quy.
-- `PATCH`: bộ đếm bản vá khẩn cấp cho vấn đề nghiêm trọng.
+- `FEATURE`: feature-release counter.
+- `INTERIM`: compatible interim-release counter, if used by the model.
+- `UPDATE`: update-release counter fixing bugs, security issues, and regressions.
+- `PATCH`: emergency patch counter for critical issues.
 
-Các thành phần ở vị trí thứ năm trở đi có thể do downstream implementor sử dụng. Một chuỗi phiên bản hợp lệ **không buộc phải hiển thị đủ bốn thành phần**: ví dụ `21` và `21.0.2` hợp lệ, trong khi `21.0.0` không hợp lệ do có thành phần 0 ở cuối.
+Components from the fifth position onward may be used by downstream implementors. A valid version string **does not have to display all four components**: for instance, `21` and `21.0.2` are valid, whereas `21.0.0` is invalid because it ends with zero components.
 
-`Runtime.Version` tồn tại từ Java 9; các accessor `feature()`, `interim()`, `update()`, `patch()` được bổ sung từ Java 10 để diễn đạt mô hình JEP 322. Không nên tiếp tục giới thiệu `major()`, `minor()`, `security()` đã deprecated trong mã mới.
+`Runtime.Version` has existed since Java 9; the accessors `feature()`, `interim()`, `update()`, and `patch()` were added in Java 10 to express the JEP 322 model. Do not keep introducing deprecated `major()`, `minor()`, and `security()` in new code.
 
-### 2.2. Cấu trúc VNUM và VSTR
+### 2.2. Structure of VNUM and VSTR
 
-**`$VNUM`** là phần số phiên bản. Dạng chính thức được JEP 322 trình bày bằng biểu thức:
+**`$VNUM`** is the numeric version part. Its formal pattern is presented in JEP 322 as:
 
 ```regex
 [1-9][0-9]*((\.0)*\.[1-9][0-9]*)*
 ```
 
-Ý nghĩa:
-- Thành phần đầu **dương**, không có leading zero.
-- Các thành phần ở giữa có thể bằng 0.
-- Thành phần **cuối** phải khác 0.
-- Không có thành phần rỗng giữa hai dấu chấm.
-- Mỗi phần số và số build phải vừa giới hạn `Integer` của Java khi parser trả về các giá trị `int`.
+Meaning:
+- The first component is **positive**, with no leading zero.
+- Middle components may be 0.
+- The **last** component must be non-zero.
+- No empty component between two dots.
+- Each numeric part and build number must fit within Java's `Integer` range since the parser returns `int` values.
 
-**`$VSTR`** là chuỗi phiên bản đầy đủ, gồm VNUM và tùy chọn `PRE`, `BUILD`, `OPT`:
+**`$VSTR`** is the full version string, consisting of VNUM plus optional `PRE`, `BUILD`, and `OPT`:
 
 ```text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -58,53 +58,53 @@ $VNUM-$PRE(-$OPT)?
 $VNUM(+-$OPT)?
 ```
 
-Trong đó:
-- `$PRE`: ký hiệu pre-release, ví dụ `ea` hoặc `internal`.
-- `$BUILD`: số build; không được có leading zero, ngoại trừ chính số `0`.
-- `$OPT`: phần mô tả bổ sung, ví dụ `LTS`.
-- Dấu `-` trước `PRE` và dấu `-` trước `OPT` **không có cùng nghĩa**; vị trí dấu `+` quyết định cách hiểu.
+Where:
+- `$PRE`: pre-release identifier, e.g., `ea` or `internal`.
+- `$BUILD`: build number; no leading zeros allowed, except `0` itself.
+- `$OPT`: additional descriptive part, e.g., `LTS`.
+- The `-` before `PRE` and the `-` before `OPT` **do not carry the same meaning**; the position of `+` governs how it is interpreted.
 
-Ví dụ:
-- `21`: chỉ có VNUM.
-- `21.0.2`: VNUM có FEATURE=21, INTERIM=0, UPDATE=2.
-- `21.0.2.1`: thêm PATCH=1.
+Examples:
+- `21`: VNUM only.
+- `21.0.2`: VNUM with FEATURE=21, INTERIM=0, UPDATE=2.
+- `21.0.2.1`: adds PATCH=1.
 - `21-ea+28`: PRE=ea, BUILD=28.
-- `21.0.2+13-LTS`: BUILD=13 và OPT=LTS.
-- `21+-LTS`: có OPT=LTS nhưng không có BUILD.
+- `21.0.2+13-LTS`: BUILD=13 and OPT=LTS.
+- `21+-LTS`: has OPT=LTS without BUILD.
 
-Những ví dụ trên thể hiện **chuỗi có thể parse**, không đồng nghĩa rằng nhà cung cấp đã phát hành tất cả các bản build đó trên thị trường.
+These examples illustrate **parseable strings**, not that vendors have released all those builds publicly.
 
-### 2.3. Tại sao không tự viết parser bằng split?
+### 2.3. Why Not Hand-Roll a Parser with split?
 
-Nếu chỉ làm:
+If you only do:
 
 ```java
-// MÃ MINH HỌA SAI — không dùng làm parser phiên bản.
+// INCORRECT ILLUSTRATIVE CODE — do not use as a version parser.
 String[] parts = input.split("\\.");
 int feature = Integer.parseInt(parts[0]);
 ```
 
-bạn mới lấy được một phần FEATURE trong trường hợp đơn giản. Cách này không tự xử lý `21-ea+28`, `21.0.2+13-LTS`, số 0 cuối, leading zero, cú pháp PRE/OPT hoặc quy tắc so sánh của Java. Thậm chí `split` mặc định có cách xử lý các phần rỗng ở cuối không phù hợp để xác thực toàn chuỗi.
+you only extract part of FEATURE in simple cases. This approach fails to handle `21-ea+28`, `21.0.2+13-LTS`, trailing zeros, leading zeros, PRE/OPT syntax, or Java's comparison rules. Even default `split` handling of trailing empty segments is unsuitable for full-string validation.
 
-**Giải pháp đúng cho chuỗi phiên bản Java** là `Runtime.Version.parse(input)` và kiểm tra exception được tài liệu hóa. Regex có thể hữu ích để giải thích, nhưng không nên tự thay thế parser chuẩn trong ứng dụng.
+**The right solution for Java version strings** is `Runtime.Version.parse(input)` and checking its documented exceptions. Regexes can help explain the syntax, but should not replace the standard parser in an application.
 
-## 3. Hợp đồng exception của Runtime.Version.parse
+## 3. Exception Contract of Runtime.Version.parse
 
-Chữ ký:
+Signature:
 
 ```java
 public static Runtime.Version parse(String s)
 ```
 
-Javadoc Java SE hiện hành liệt kê ba nhóm lỗi:
+Current Java SE Javadoc lists three error cases:
 
-| Tình huống | Exception | Điều cần hiểu |
+| Situation | Exception | What to Understand |
 | --- | --- | --- |
-| Chuỗi không thể diễn giải thành phiên bản hợp lệ | `IllegalArgumentException` | Ví dụ `21.0.0`, `021`, `21..2`, `21.0.2+03` |
-| Thành phần số hoặc BUILD quá lớn để biểu diễn trong `Integer` | `NumberFormatException` | **Là subclass của `IllegalArgumentException`**; có thể bắt riêng nếu cần thông báo “số quá lớn” |
-| Truyền `null` | `NullPointerException` | **Không phải** subclass của `IllegalArgumentException`; phải xử lý riêng hoặc kiểm tra trước lời gọi |
+| String cannot be interpreted as a valid version | `IllegalArgumentException` | E.g., `21.0.0`, `021`, `21..2`, `21.0.2+03` |
+| Numeric component or BUILD too large to represent in `Integer` | `NumberFormatException` | **Subclass of `IllegalArgumentException`**; can be caught separately if reporting "number too large" |
+| Passing `null` | `NullPointerException` | **Not** a subclass of `IllegalArgumentException`; must be handled separately or checked before calling |
 
-Phân cấp thực tế:
+Actual hierarchy:
 
 ```text
 RuntimeException
@@ -113,37 +113,37 @@ RuntimeException
 └── NullPointerException
 ```
 
-Do vậy:
+Therefore:
 
 ```java
 try {
     Runtime.Version version = Runtime.Version.parse(raw);
 } catch (IllegalArgumentException ex) {
-    // Bao gồm cả NumberFormatException.
+    // Also includes NumberFormatException.
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức có biến `raw`**, không phải một chương trình độc lập. Nó **không** bắt được trường hợp `raw == null` qua nhánh `IllegalArgumentException`.
+This is **an illustrative snippet in a method having variable `raw`**, not a standalone program. It does **not** catch `raw == null` via the `IllegalArgumentException` branch.
 
-### 3.1. Khi muốn phân biệt NUMBER_OUT_OF_RANGE
+### 3.1. When You Want to Distinguish NUMBER_OUT_OF_RANGE
 
 ```java
 try {
     Runtime.Version v = Runtime.Version.parse(raw);
 } catch (NumberFormatException ex) {
-    // Thành phần số hoặc build number quá lớn.
+    // Numeric component or build number is too large.
 } catch (IllegalArgumentException ex) {
-    // Chuỗi phiên bản sai cú pháp.
+    // Version string has invalid syntax.
 }
 ```
 
-Phải đặt `catch (NumberFormatException)` **trước** `catch (IllegalArgumentException)`. Nếu đặt `IllegalArgumentException` trước, nhánh subclass phía sau sẽ **unreachable**, chương trình không biên dịch.
+You must place `catch (NumberFormatException)` **before** `catch (IllegalArgumentException)`. If `IllegalArgumentException` comes first, the subsequent subclass catch block becomes **unreachable** and the program fails to compile.
 
-Khi chỉ cần biết chuỗi có parse được hay không, một nhánh `catch(IllegalArgumentException)` là đủ cho cả hai nhóm; nhưng cần xử lý `null` theo chính sách rõ ràng.
+When you only need to know whether a string parses, a single `catch(IllegalArgumentException)` covers both groups; however, `null` still needs handling per explicit policy.
 
-### 3.2. Không bắt chung Exception rồi im lặng
+### 3.2. Do Not Catch Generic Exception and Silently Ignore
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```java
 try {
@@ -153,13 +153,13 @@ try {
 }
 ```
 
-Đoạn này nằm trong một phương thức trả về `Runtime.Version` và có biến `raw`. Đây là **cách làm nguy hiểm** nếu cấu hình phiên bản JDK tối thiểu phải chính xác. Input `"021"` có lỗi nhưng được thay âm thầm bằng phiên bản JVM đang chạy, khiến ứng dụng **đánh mất yêu cầu gốc**.
+This snippet sits inside a method returning `Runtime.Version` with variable `raw`. It is **dangerous** if minimum JDK version configuration must be accurate. Input `"021"` has an error yet is silently replaced by the running JVM's version, causing the application to **lose the original requirement**.
 
-Một fallback chỉ hợp lệ khi sản phẩm **quy định rõ**: chẳng hạn trường hiển thị tùy chọn không có giá trị thì dùng runtime hiện tại. Với validation cấu hình build, kiểm soát runtime hoặc kiểm kê bản vá, thường nên **reject** và hiển thị input/lỗi tương ứng.
+A fallback is valid only when the product **explicitly specifies it**: for example, an optional display field falling back to the current runtime when empty. For build config validation, runtime gating, or patch auditing, you should generally **reject** and display the offending input/error.
 
-### 3.3. Không phụ thuộc message của exception
+### 3.3. Do Not Depend on Exception Message Text
 
-Đừng viết:
+Do not write:
 
 ```java
 if (ex.getMessage().contains("Invalid version string")) {
@@ -167,85 +167,85 @@ if (ex.getMessage().contains("Invalid version string")) {
 }
 ```
 
-Thông điệp cụ thể không phải dữ liệu cấu trúc được API cam kết ổn định qua mọi bản JDK, ngôn ngữ hoặc implementation. Test nên dựa trên **loại exception** và **điều kiện input**.
+Exact message text is not structured data guaranteed by the API to remain stable across all JDK releases, locales, or implementations. Tests should rely on **exception type** and **input conditions**.
 
-Nếu ứng dụng cần đưa ra mã lỗi có cấu trúc, chính nó phải định nghĩa `INVALID_VERSION_SYNTAX`, `NUMBER_OUT_OF_RANGE`, `NULL_INPUT`... và trả mã đó một cách ổn định.
+If an application needs structured error codes, it should define `INVALID_VERSION_SYNTAX`, `NUMBER_OUT_OF_RANGE`, `NULL_INPUT`, etc. itself and return those codes stably.
 
-## 4. Các chuỗi sai cú pháp thường gặp
+## 4. Common Syntactically Invalid Strings
 
-### 4.1. Bảng kiểm thử dương và âm
+### 4.1. Positive and Negative Test Table
 
-| Input | Parser có chấp nhận? | Lý do |
+| Input | Accepted by Parser? | Reason |
 | --- | --- | --- |
-| `21` | Có | VNUM chỉ có FEATURE |
-| `21.0.2` | Có | 0 ở giữa hợp lệ |
-| `21.0.2.1` | Có | PATCH=1 |
-| `21.0.2+13-LTS` | Có | BUILD=13, OPT=LTS |
-| `21-ea+28` | Có | PRE=ea, BUILD=28 |
-| `21+-LTS` | Có | OPT=LTS, không có BUILD |
-| `21.0` | Không | Thành phần 0 **cuối cùng** |
-| `21.0.0` | Không | Thành phần 0 cuối cùng |
-| `21.0.2.0` | Không | PATCH 0 ở cuối cần bỏ |
-| `021` | Không | Số FEATURE có leading zero |
-| `21.00.2` | Không | Số 0 phải viết `0`, không viết `00` |
-| `0` | Không | FEATURE phải dương |
-| `21..2` | Không | Thành phần số rỗng |
-| `21.0.2+03` | Không | BUILD có leading zero |
-| `21.0.2+` | Không | Dấu cộng không có nội dung build/optional hợp lệ |
-| `openjdk version 21` | Không | Banner mô tả, không phải một `$VSTR` |
-| `""` | Không | Chuỗi rỗng |
-| `null` (tham chiếu) | Không | `NullPointerException` |
-| `2147483648` | Không | FEATURE vượt `Integer.MAX_VALUE` |
-| `21+2147483648` | Không | BUILD vượt `Integer.MAX_VALUE` |
+| `21` | Yes | VNUM with FEATURE only |
+| `21.0.2` | Yes | Middle 0 is valid |
+| `21.0.2.1` | Yes | PATCH=1 |
+| `21.0.2+13-LTS` | Yes | BUILD=13, OPT=LTS |
+| `21-ea+28` | Yes | PRE=ea, BUILD=28 |
+| `21+-LTS` | Yes | OPT=LTS, no BUILD |
+| `21.0` | No | **Final** 0 component |
+| `21.0.0` | No | Trailing 0 components |
+| `21.0.2.0` | No | Trailing PATCH 0 must be omitted |
+| `021` | No | FEATURE has leading zero |
+| `21.00.2` | No | Zero must be written `0`, not `00` |
+| `0` | No | FEATURE must be positive |
+| `21..2` | No | Empty numeric component |
+| `21.0.2+03` | No | BUILD has leading zero |
+| `21.0.2+` | No | Plus sign without valid build/optional content |
+| `openjdk version 21` | No | Descriptive banner, not a `$VSTR` |
+| `""` | No | Empty string |
+| `null` (reference) | No | `NullPointerException` |
+| `2147483648` | No | FEATURE exceeds `Integer.MAX_VALUE` |
+| `21+2147483648` | No | BUILD exceeds `Integer.MAX_VALUE` |
 
-Bảng này nói về **tính hợp lệ của chuỗi theo grammar Java**, không kiểm tra bản JDK có thật. `Runtime.Version.parse("99")` có thể thành công trong khi trên máy không có JDK 99. Cách kiểm tra một bộ JDK được cài thực tế là dùng nguồn metadata/runtime thích hợp, không phải chỉ chạy parse.
+This table addresses **string validity under Java grammar**, not verifying whether a JDK release exists. `Runtime.Version.parse("99")` can succeed even when JDK 99 does not exist on the machine. Verifying installed JDKs requires checking the appropriate metadata/runtime source, not merely running `parse`.
 
-### 4.2. Số 0 ở giữa và ở cuối
+### 4.2. Middle Zeros vs. Trailing Zeros
 
-So sánh:
+Compare:
 
 ```text
-21          ✓ hợp lệ
-21.0.2      ✓ hợp lệ
-21.0.2.1    ✓ hợp lệ
+21          ✓ valid
+21.0.2      ✓ valid
+21.0.2.1    ✓ valid
 
-21.0       ✗ sai: phần cuối bằng 0
-21.0.0     ✗ sai: phần cuối bằng 0
-21.0.2.0   ✗ sai: phần cuối bằng 0
+21.0       ✗ invalid: ends with 0
+21.0.0     ✗ invalid: ends with 0
+21.0.2.0   ✗ invalid: ends with 0
 ```
 
-Nguyên tắc của JEP 322: **không có thành phần 0 không cần thiết ở cuối VNUM**. Số 0 ở giữa phải được giữ nếu cần diễn đạt UPDATE hoặc PATCH về phía sau. Đừng tự động chuẩn hóa mọi input bị từ chối bằng cách xóa số 0: có thể che lỗi dữ liệu hoặc biến yêu cầu của người dùng thành một version khác.
+JEP 322 rule: **no unnecessary trailing 0 components in VNUM**. Middle zeros must be preserved when needed to express subsequent UPDATE or PATCH values. Do not automatically normalize every rejected input by stripping zeros: doing so can hide data bugs or turn a user's requirement into a different version.
 
-### 4.3. Leading zero
+### 4.3. Leading Zeros
 
-`021`, `21.00.2`, `21.0.2+03` đều không hợp lệ theo định dạng này. Nguyên nhân:
-- Thành phần dương không có `0` thừa ở đầu.
-- Thành phần 0 viết đúng một chữ số `0`.
-- Số BUILD không có leading zero.
+`021`, `21.00.2`, and `21.0.2+03` are all invalid under this format. Reason:
+- Positive components cannot have extra leading `0`s.
+- A zero component is written as a single digit `0`.
+- BUILD numbers cannot have leading zeros.
 
-**Không** dùng `Integer.parseInt` để chấp nhận `"021"` rồi lưu số 21. Mục tiêu `Runtime.Version.parse` là **xác thực và diễn giải chuỗi phiên bản hợp lệ**, không chỉ biến một phần chữ số thành số nguyên.
+**Do not** use `Integer.parseInt` to accept `"021"` and store 21. The goal of `Runtime.Version.parse` is to **validate and interpret valid version strings**, not merely convert digits into an integer.
 
-### 4.4. Vị trí dấu phân tách
+### 4.4. Separator Placement
 
-Trong chuỗi phiên bản:
-- Dấu `.` ngăn các thành phần của `$VNUM`.
-- Dấu `-` có thể giới thiệu `$PRE` hoặc `$OPT` tùy ngữ cảnh.
-- Dấu `+` thường giới thiệu `$BUILD` hoặc vùng `+-$OPT`.
+In a version string:
+- `.` separates components of `$VNUM`.
+- `-` can introduce `$PRE` or `$OPT` depending on context.
+- `+` typically introduces `$BUILD` or the `+-$OPT` region.
 
-Ví dụ `21.0.2+13` có **số BUILD 13**, còn `21.0.2.13` có **số PATCH 13**. Cùng chứa các chữ số nhưng nghĩa khác nhau.
+For example, `21.0.2+13` has **BUILD 13**, while `21.0.2.13` has **PATCH 13**. Same digits, different meanings.
 
-Chuỗi `21.0.2+` thiếu BUILD/OPT hợp lệ và bị từ chối. Ngược lại `21+-LTS` có cấu trúc **`+-$OPT`** hợp lệ. Đừng kết luận “mọi `+` đều bắt buộc theo sau bằng chữ số”, bởi Javadoc có dạng đặc biệt `+-$OPT`.
+The string `21.0.2+` lacks valid BUILD/OPT and is rejected. Conversely, `21+-LTS` has the valid **`+-$OPT`** structure. Do not conclude "every `+` must be followed by digits," because the Javadoc includes the special `+-$OPT` form.
 
-## 5. Số quá lớn: NumberFormatException không phải lỗi cú pháp thông thường
+## 5. Overly Large Numbers: NumberFormatException Is Not a Typical Syntax Error
 
-Java `int` có miền tối đa `2_147_483_647`. `Runtime.Version` biểu diễn từng thành phần số và BUILD bằng `Integer`. Input như:
+Java `int` has a maximum value of `2_147_483_647`. `Runtime.Version` represents each numeric component and BUILD as `Integer`. Inputs like:
 
 ```text
 2147483648
 21+2147483648
 ```
 
-không thể lưu các thành phần tương ứng trong `Integer`. Theo Javadoc, `parse` ném `NumberFormatException`. Đây là **loại con của `IllegalArgumentException`**, nên các code sau có hành vi khác nhau:
+cannot store their corresponding parts in an `Integer`. Per Javadoc, `parse` throws `NumberFormatException`. Because it is a **subclass of `IllegalArgumentException`**, the following snippets behave differently:
 
 ```java
 try {
@@ -259,38 +259,38 @@ try {
 try {
     Runtime.Version.parse("2147483648");
 } catch (IllegalArgumentException ex) {
-    System.out.println("INVALID_VERSION"); // Bắt cả NumberFormatException
+    System.out.println("INVALID_VERSION"); // Also catches NumberFormatException
 }
 ```
 
-Cả hai là đoạn mã minh họa trong một phương thức. Khi muốn phản hồi chính xác, nhánh thứ nhất phù hợp hơn; nhánh thứ hai phù hợp khi policy chỉ có một mã lỗi phiên bản không hợp lệ.
+Both are illustrative snippets inside a method. When precise feedback is desired, the first branch is better; the second suits policies that only emit a single invalid-version error code.
 
-**Không nên** parse mọi số bằng `Long.parseLong` rồi tự kết luận `Runtime.Version` phải chấp nhận, vì một giá trị vẫn có thể vượt `Integer.MAX_VALUE` dù nằm trong phạm vi `long`.
+**Do not** parse numbers with `Long.parseLong` and conclude `Runtime.Version` must accept them, because a value can exceed `Integer.MAX_VALUE` while still fitting in a `long`.
 
-### 5.1. Sai grammar và overflow là hai thứ khác nhau
+### 5.1. Grammar Error vs. Overflow Are Two Different Things
 
-- `021`: sai **hình dạng** chuỗi do leading zero.
-- `2147483648`: đúng dạng các chữ số dương về mặt hình học, nhưng vượt giới hạn kiểu số.
-- `21..2`: sai vì thiếu thành phần.
-- `21+2147483648`: BUILD quá lớn.
+- `021`: wrong string **shape** due to leading zero.
+- `2147483648`: syntactically shaped like positive digits, yet exceeds the numeric type limit.
+- `21..2`: invalid due to missing component.
+- `21+2147483648`: BUILD too large.
 
-Nếu ứng dụng hiển thị thông báo nhập liệu, nên dùng “cấu trúc không hợp lệ” cho nhóm đầu, và “số thành phần quá lớn” cho nhóm sau. Tránh dùng một câu “chưa hỗ trợ JDK này” để mô tả lỗi cú pháp: một bản JDK có thể chưa được phê duyệt dù chuỗi hoàn toàn hợp lệ.
+If the application displays input errors, use "invalid structure" for the first group and "component number too large" for the second. Avoid saying "this JDK is not yet supported" for a syntax error: a JDK might be unapproved even when its string is completely valid.
 
-## 6. Null và blank là chính sách của API ứng dụng, không phải parser
+## 6. Null and Blank Are Application API Policy, Not Parser Policy
 
-### 6.1. `null` không thuộc IllegalArgumentException
+### 6.1. `null` Does Not Belong to IllegalArgumentException
 
-`Runtime.Version.parse(null)` ném `NullPointerException`. Vì vậy:
+`Runtime.Version.parse(null)` throws `NullPointerException`. Therefore:
 
 ```java
 try {
     Runtime.Version.parse(raw);
 } catch (IllegalArgumentException ex) {
-    // KHÔNG bắt được NullPointerException.
+    // Does NOT catch NullPointerException.
 }
 ```
 
-Nếu `raw` có thể là null từ JSON, môi trường, cấu hình hay hàm gọi khác, **nên kiểm tra trước** và trả mã lỗi rõ ràng:
+If `raw` might be null from JSON, environment, config, or another caller, **check it beforehand** and return a clear error code:
 
 ```java
 if (raw == null) {
@@ -299,37 +299,37 @@ if (raw == null) {
 }
 ```
 
-Đây là một **chính sách API** chuyển null thành validation error, không phải thay đổi hành vi gốc của `Runtime.Version.parse`.
+This is an **API policy** converting null into a validation error, not changing the native behavior of `Runtime.Version.parse`.
 
-### 6.2. Có nên trim khoảng trắng không?
+### 6.2. Should You Trim Whitespace?
 
-Không có yêu cầu phải âm thầm sửa input:
-- `" 21"` và `"21 "` có khoảng trắng ngoài version string.
-- `Runtime.Version.parse` nhận **chuỗi phiên bản**, không phải toàn bộ dòng lệnh có prefix/suffix.
-- Nếu dùng dữ liệu kiểm kê hoặc cấu hình bắt buộc khớp chính xác, nên **reject khoảng trắng** và yêu cầu sửa nguồn.
-- Nếu có hợp đồng input UX cho phép whitespace, có thể gọi `strip()` trước parse, nhưng cần nói rõ đây là **normalization của ứng dụng**, không phải thuộc tính tự động của parser.
+There is no requirement to silently alter input:
+- `" 21"` and `"21 "` have whitespace outside the version string.
+- `Runtime.Version.parse` takes a **version string**, not an entire command line with prefixes/suffixes.
+- For inventory data or configuration requiring exact matches, **reject whitespace** and require fixing the source.
+- If a UX input contract allows whitespace, you can call `strip()` before parsing, but state explicitly that this is **application normalization**, not an automatic feature of the parser.
 
-Trong lab, một policy chặt được chọn: `raw` chỉ bị chấp nhận nếu bằng chính `raw.strip()`; ngược lại báo `SURROUNDING_WHITESPACE`. Điều này giúp thấy rõ nơi xử lý whitespace.
+In the lab below, a strict policy is chosen: `raw` is accepted only if it equals `raw.strip()`; otherwise it reports `SURROUNDING_WHITESPACE`. That makes whitespace handling explicit.
 
-Không dùng `strip()` để chữa chuỗi rỗng, leading zero, trailing zero hoặc phần build sai cú pháp. Các lỗi đó cần báo theo hợp đồng và không nên được âm thầm điều chỉnh.
+Do not use `strip()` to fix empty strings, leading zeros, trailing zeros, or malformed build parts. Those errors should be reported per contract and not silently adjusted.
 
-### 6.3. Dữ liệu từ biến môi trường và file cấu hình
+### 6.3. Data from Environment Variables and Configuration Files
 
-`System.getenv("JDK_VERSION")` có thể trả `null` nếu biến không tồn tại. Đây là ca thường gặp trong CI/CD. Nên:
-1. Kiểm tra key có tồn tại.
-2. Kiểm tra chuỗi có rỗng/blank hay không.
-3. Quyết định normalization whitespace nếu đã được phép.
-4. Parse bằng `Runtime.Version.parse`.
-5. Áp dụng policy version tối thiểu.
-6. Trả về lỗi rõ ràng nếu input sai và giữ nguyên giá trị raw để hỗ trợ chẩn đoán.
+`System.getenv("JDK_VERSION")` can return `null` if the variable does not exist. This is common in CI/CD. You should:
+1. Check whether the key exists.
+2. Check whether the string is empty/blank.
+3. Decide on whitespace normalization if permitted.
+4. Parse with `Runtime.Version.parse`.
+5. Apply minimum version policy.
+6. Return a clear error if input is invalid while preserving the raw value for diagnostics.
 
-Đừng ép biến môi trường không tồn tại thành phiên bản JVM đang chạy khi policy muốn kiểm tra một JDK mục tiêu có thể **khác** runtime của tiến trình đang thực hiện kiểm tra.
+Do not default a missing environment variable to the running JVM's version when policy intends to check a target JDK that may **differ** from the runtime of the process performing the check.
 
-## 7. Hai kiểu API xử lý lỗi: reject và trả kết quả có cấu trúc
+## 7. Two Error-Handling API Styles: Reject vs. Structured Result
 
-### 7.1. Kiểu REJECT: throw với nguyên nhân được giữ
+### 7.1. REJECT Style: Throw While Preserving Cause
 
-Khi một file cấu hình bắt buộc phải chứa chuỗi JDK hợp lệ:
+When a configuration file is required to hold a valid JDK string:
 
 ```java
 static Runtime.Version requiredVersion(String raw) {
@@ -346,36 +346,36 @@ static Runtime.Version requiredVersion(String raw) {
 }
 ```
 
-Đây là phương thức minh họa đặt **trong class Java**. Nó trả về phiên bản hoặc ném lỗi, không nuốt exception. `new IllegalArgumentException(message,ex)` giữ nguyên nhân gốc (`getCause()`) để người vận hành điều tra.
+This is an illustrative method placed **inside a Java class**. It returns a version or throws without swallowing exceptions. `new IllegalArgumentException(message, ex)` preserves the original cause (`getCause()`) for operator investigation.
 
-Hạn chế: `null`/blank bị gộp thành “missing”, và chưa phân loại riêng overflow. Nếu cần thống kê chi tiết, dùng kết quả có cấu trúc ở phần tiếp theo.
+Limitation: `null`/blank are merged into "missing," and overflow is not classified separately. If detailed breakdown is needed, use a structured result as shown next.
 
-### 7.2. Kiểu RESULT: không dùng exception cho nhánh input hợp lệ/sai thường gặp
+### 7.2. RESULT Style: Avoid Using Exceptions for Routine Valid/Invalid Input Branches
 
-Một validation service có thể trả:
+A validation service can return:
 
 ```text
-OK                    -> Runtime.Version đã parse
+OK                    -> parsed Runtime.Version
 NULL_INPUT            -> raw == null
 EMPTY_INPUT           -> raw.equals("")
-SURROUNDING_WHITESPACE-> raw chứa khoảng trắng ở đầu hoặc cuối
-INVALID_VERSION_SYNTAX-> Runtime.Version.parse ném IllegalArgumentException
-NUMBER_OUT_OF_RANGE   -> Runtime.Version.parse ném NumberFormatException
+SURROUNDING_WHITESPACE-> raw contains leading or trailing whitespace
+INVALID_VERSION_SYNTAX-> Runtime.Version.parse threw IllegalArgumentException
+NUMBER_OUT_OF_RANGE   -> Runtime.Version.parse threw NumberFormatException
 ```
 
-Dữ liệu trả về nên giữ cả **giá trị** nếu thành công và **mã lỗi** nếu thất bại. Điều này thuận tiện cho UI form, job CI, endpoint REST và kiểm toán. Không cần invent một ngoại lệ tùy biến cho mọi lỗi parser nếu một result object đáp ứng nhu cầu.
+Returned data should hold both the **value** on success and the **error code** on failure. This works well for UI forms, CI jobs, REST endpoints, and auditing. There is no need to invent a custom exception for every parser error when a result object meets the need.
 
-Trong lab, sử dụng `record Outcome(Runtime.Version value, String reason)` với `value == null` thể hiện lỗi. Với hệ thống lớn, nên đổi `reason` thành enum, ví dụ `VersionError.NULL_INPUT`/`VersionError.INVALID_VERSION_SYNTAX` để tránh lỗi gõ chuỗi; có thể giữ source field, index, message của tầng ứng dụng và severity.
+In the lab, `record Outcome(Runtime.Version value, String reason)` is used with `value == null` indicating failure. In larger systems, replace `reason` with an enum such as `VersionError.NULL_INPUT`/`VersionError.INVALID_VERSION_SYNTAX` to prevent string typos; you can also retain source field, index, application-layer message, and severity.
 
-### 7.3. Policy reject không đồng nghĩa policy hỗ trợ JDK
+### 7.3. Policy Rejection Does Not Mean JDK Support Policy
 
-Một chuỗi có thể parse đúng nhưng **không được phép dùng** trong production:
-- `21-ea+28` hợp lệ về cú pháp, nhưng thường không được phép dùng nếu chỉ chấp nhận bản GA.
-- `21.0.2+13-LTS` hợp lệ về cú pháp, nhưng chưa chắc là bản vá được tổ chức phê duyệt.
-- `99` có thể hợp lệ về cú pháp nhưng không chỉ ra một JDK có thể tải/cài đặt thật.
-- `17` hợp lệ nhưng có thể thấp hơn phiên bản tối thiểu của sản phẩm.
+A string can parse cleanly yet be **disallowed** in production:
+- `21-ea+28` is syntactically valid, yet usually disallowed if only GA releases are accepted.
+- `21.0.2+13-LTS` is syntactically valid, yet not necessarily a patch level approved by the organization.
+- `99` may be syntactically valid yet does not denote an actually downloadable/installable JDK.
+- `17` is valid yet may fall below the product's minimum version.
 
-Vì vậy API nên tách:
+Therefore, APIs should separate:
 
 ```text
 validate syntax -> parse Runtime.Version -> check product requirements
@@ -387,26 +387,26 @@ validate syntax -> parse Runtime.Version -> check product requirements
                                   +-- actual installed runtime?
 ```
 
-**Không** coi `IllegalArgumentException` từ parser là trường hợp duy nhất cần xử lý để bảo đảm tương thích, an toàn hoặc vận hành.
+**Do not** treat `IllegalArgumentException` from the parser as the only case needing handling to ensure compatibility, safety, or operations.
 
-## 8. Chương trình chạy được: phân loại lỗi và kiểm tra phiên bản hợp lệ
+## 8. Runnable Program: Classifying Errors and Checking Valid Versions
 
-### 8.1. Yêu cầu môi trường
+### 8.1. Environment Requirements
 
-Dùng JDK **17+** còn được hỗ trợ và cập nhật bản vá, chẳng hạn JDK 21 hoặc 25 theo chính sách dự án. Chương trình sử dụng `record` (Java 16+) và `String.strip()` (Java 11+), cùng `Runtime.Version`.
+Use a supported and patched JDK **17+**, such as JDK 21 or 25 per project policy. The program uses `record` (Java 16+) and `String.strip()` (Java 11+), along with `Runtime.Version`.
 
-Kiểm tra:
+Verify:
 
 ```bash
 java -version
 javac -version
 ```
 
-Lưu toàn bộ mã sau thành **`InvalidVersionLab.java`**:
+Save all the following code as **`InvalidVersionLab.java`**:
 
 ```java
 public class InvalidVersionLab {
-    // Kết quả có cấu trúc: value khác null khi parse thành công.
+    // Structured result: value is non-null when parsing succeeds.
     record Outcome(Runtime.Version value, String reason) {
         boolean accepted() {
             return value != null;
@@ -420,7 +420,7 @@ public class InvalidVersionLab {
     }
 
     static Outcome parseConfiguration(String raw) {
-        // Null và policy whitespace được xử lý trước parse.
+        // Null and whitespace policies are handled before parsing.
         if (raw == null) {
             return new Outcome(null, "NULL_INPUT");
         }
@@ -435,7 +435,7 @@ public class InvalidVersionLab {
             return new Outcome(
                     Runtime.Version.parse(raw), null);
         } catch (NumberFormatException ex) {
-            // Bắt subclass trước.
+            // Catch subclass first.
             return new Outcome(
                     null, "NUMBER_OUT_OF_RANGE");
         } catch (IllegalArgumentException ex) {
@@ -450,7 +450,7 @@ public class InvalidVersionLab {
     }
 
     public static void main(String[] args) {
-        // Những chuỗi hợp lệ.
+        // Valid strings.
         show("feature only", "21");
         show("with update", "21.0.2");
         show("with patch", "21.0.2.1");
@@ -458,7 +458,7 @@ public class InvalidVersionLab {
         show("build and optional", "21.0.2+13-LTS");
         show("optional without build", "21+-LTS");
 
-        // Sai grammar của VNUM/VSTR.
+        // Violate VNUM/VSTR grammar.
         show("trailing zero", "21.0.0");
         show("leading zero", "021");
         show("zero feature", "0");
@@ -467,16 +467,16 @@ public class InvalidVersionLab {
         show("empty build", "21.0.2+");
         show("banner not version", "openjdk version 21");
 
-        // Policy do ứng dụng xác định.
+        // Application-defined policies.
         show("surrounding whitespace", " 21 ");
         show("empty", "");
         show("null", null);
 
-        // Thành phần vượt Integer.MAX_VALUE.
+        // Components exceeding Integer.MAX_VALUE.
         show("feature overflow", "2147483648");
         show("build overflow", "21+2147483648");
 
-        // Phân tích giá trị đã được xác thực.
+        // Inspect a validated value.
         Runtime.Version v =
                 parseConfiguration("21.0.2+13-LTS").value();
         System.out.println("feature: " + v.feature());
@@ -488,13 +488,13 @@ public class InvalidVersionLab {
         System.out.println("optional: "
                 + v.optional().orElse("none"));
 
-        // So sánh cấu trúc số, không dùng String.compareTo.
+        // Compare numeric structure, not String.compareTo.
         System.out.println("numeric 10 above 9: "
                 + (Runtime.Version.parse("21.0.10")
                     .compareTo(
                             Runtime.Version.parse("21.0.9")) > 0));
 
-        // Chứng minh raw null có exception khác.
+        // Demonstrate raw null throws a different exception.
         try {
             Runtime.Version.parse(null);
         } catch (NullPointerException ex) {
@@ -502,7 +502,7 @@ public class InvalidVersionLab {
                     "raw null exception: NullPointerException");
         }
 
-        // NumberFormatException là subclass của IllegalArgumentException.
+        // NumberFormatException is a subclass of IllegalArgumentException.
         System.out.println(
                 "NumberFormatException is IllegalArgumentException: "
                     + (new NumberFormatException()
@@ -511,16 +511,16 @@ public class InvalidVersionLab {
 }
 ```
 
-### 8.2. Biên dịch, chạy
+### 8.2. Compile and Run
 
-Trong thư mục chứa tệp:
+In the directory containing the file:
 
 ```bash
 javac InvalidVersionLab.java
 java InvalidVersionLab
 ```
 
-### 8.3. Stdout chính xác — 27 dòng
+### 8.3. Exact Stdout — 27 Lines
 
 ```text
 feature only: OK 21
@@ -552,57 +552,57 @@ raw null exception: NullPointerException
 NumberFormatException is IllegalArgumentException: true
 ```
 
-Kết quả này dựa trên **các chuỗi fixture cố định**, không in phiên bản thực tế của JDK trên máy. Mọi bản JDK 17+ tuân thủ `Runtime.Version` hiện hành đều có thể chạy ví dụ; trên JDK đã kiểm thử, **27 dòng khớp chính xác**.
+This output relies on **fixed fixture strings**, without printing the actual JDK version installed on the machine. Every JDK 17+ complying with current `Runtime.Version` can run the example; on the tested JDK, **all 27 lines match exactly**.
 
-### 8.4. Giải thích nhóm dữ liệu hợp lệ
+### 8.4. Explanation of Valid Data Group
 
-- `feature only: OK 21`: VNUM chỉ có FEATURE là hợp lệ.
-- `with update: OK 21.0.2`: INTERIM 0 ở giữa FEATURE và UPDATE 2 hợp lệ.
-- `with patch: OK 21.0.2.1`: PATCH 1 nằm sau dấu chấm thứ ba.
+- `feature only: OK 21`: VNUM with only FEATURE is valid.
+- `with update: OK 21.0.2`: INTERIM 0 between FEATURE and UPDATE 2 is valid.
+- `with patch: OK 21.0.2.1`: PATCH 1 follows the third dot.
 - `early access: OK 21-ea+28`: PRE=ea, BUILD=28.
 - `build and optional: OK 21.0.2+13-LTS`: BUILD=13, OPT=LTS.
-- `optional without build: OK 21+-LTS`: một trong các dạng VSTR có OPT mà không có BUILD.
+- `optional without build: OK 21+-LTS`: one of the VSTR forms having OPT without BUILD.
 
-Đối với ứng dụng cho phép tạo một đối tượng version để so sánh, chúng đều pass **cú pháp**. Nếu policy không chấp nhận EA hoặc chưa phê duyệt build có metadata LTS, cần thêm bước kiểm tra nghiệp vụ sau parse.
+For applications permitting version-object construction for comparison, all of these pass **syntax**. If policy rejects EA or has not approved a build with LTS metadata, add business checks after parsing.
 
-### 8.5. Giải thích nhóm lỗi cú pháp
+### 8.5. Explanation of Syntax Error Group
 
-- `trailing zero`: `21.0.0` không hợp lệ vì thành phần VNUM cuối là 0.
-- `leading zero`: `021` không hợp lệ vì FEATURE có số 0 dư đầu.
-- `zero feature`: `0` không hợp lệ vì FEATURE phải dương.
-- `empty segment`: `21..2` thiếu một phần giữa dấu chấm.
-- `leading zero build`: `21.0.2+03` có build number viết sai.
-- `empty build`: `21.0.2+` thiếu thành phần sau dấu `+`.
-- `banner not version`: `openjdk version 21` là lời mô tả, không phải VSTR.
+- `trailing zero`: `21.0.0` is invalid because the final VNUM component is 0.
+- `leading zero`: `021` is invalid because FEATURE has an extra leading zero.
+- `zero feature`: `0` is invalid because FEATURE must be positive.
+- `empty segment`: `21..2` is missing a part between dots.
+- `leading zero build`: `21.0.2+03` has a malformed build number.
+- `empty build`: `21.0.2+` is missing the component after `+`.
+- `banner not version`: `openjdk version 21` is descriptive text, not a VSTR.
 
-Tất cả các input trên đều được hàm `parseConfiguration` chuyển về `INVALID_VERSION_SYNTAX` do `Runtime.Version.parse` ném `IllegalArgumentException`. Đây là **mã lỗi do ứng dụng chọn**, không phải tên trường enum do JDK cung cấp.
+All these inputs are mapped by `parseConfiguration` to `INVALID_VERSION_SYNTAX` because `Runtime.Version.parse` throws `IllegalArgumentException`. These are **application-chosen error codes**, not JDK-supplied enum constants.
 
-### 8.6. Giải thích null, whitespace và overflow
+### 8.6. Explanation of Null, Whitespace, and Overflow
 
-- `surrounding whitespace`: lab chọn policy không tự `strip` giá trị rồi chấp nhận; nó trả `SURROUNDING_WHITESPACE` trước khi parse.
-- `empty` và `null`: hai loại input khác nhau, lần lượt trả `EMPTY_INPUT` và `NULL_INPUT`.
-- `feature overflow` và `build overflow`: các thành phần `2147483648` vượt `Integer.MAX_VALUE`, nên `parse` ném `NumberFormatException` và helper phân loại thành `NUMBER_OUT_OF_RANGE`.
+- `surrounding whitespace`: the lab chose a policy not to `strip` and accept values; it returns `SURROUNDING_WHITESPACE` prior to parsing.
+- `empty` and `null`: two distinct input categories, returning `EMPTY_INPUT` and `NULL_INPUT` respectively.
+- `feature overflow` and `build overflow`: `2147483648` exceeds `Integer.MAX_VALUE`, so `parse` throws `NumberFormatException` and the helper classifies them as `NUMBER_OUT_OF_RANGE`.
 
-**Đừng gộp trường null và số tràn vào cùng một lỗi “phiên bản JDK quá cũ”.** Chúng là lỗi đầu vào khác với policy phiên bản tối thiểu.
+**Do not lump null fields and overflowing numbers into "JDK version too old."** They are input errors distinct from minimum-version policy.
 
-### 8.7. Giải thích các trường version được đọc sau parse
+### 8.7. Explanation of Version Fields Read After Parsing
 
-`Runtime.Version.parse("21.0.2+13-LTS")` có:
+`Runtime.Version.parse("21.0.2+13-LTS")` has:
 - FEATURE=21, INTERIM=0, UPDATE=2, PATCH=0.
 - BUILD=13.
 - OPTIONAL=LTS.
 
-Số 13 **không phải PATCH** vì sau dấu `+`. `patch()==0` là chính xác vì VNUM không có thành phần PATCH.
+The number 13 **is not PATCH** because it follows `+`. `patch() == 0` is accurate because VNUM has no PATCH component.
 
-Dòng `numeric 10 above 9: true` xác nhận `21.0.10` lớn hơn `21.0.9` theo `Runtime.Version.compareTo`. Nếu so trực tiếp hai chuỗi bằng ký tự, kết quả có thể sai.
+The line `numeric 10 above 9: true` confirms `21.0.10` is greater than `21.0.9` under `Runtime.Version.compareTo`. Comparing the two strings character by character would yield the wrong result.
 
-Hai dòng cuối cho thấy `parse(null)` ném `NullPointerException`, còn `NumberFormatException` thuộc nhánh `IllegalArgumentException`.
+The last two lines show `parse(null)` throws `NullPointerException`, while `NumberFormatException` belongs to the `IllegalArgumentException` branch.
 
-## 9. Viết unit tests với JUnit Jupiter
+## 9. Writing Unit Tests with JUnit Jupiter
 
-Chương trình ở phần 8 chạy **không cần thư viện ngoài**. Khi dự án đã có **JUnit Jupiter** trong build, nên viết unit tests trên lớp validation của chính ứng dụng.
+The program in section 8 runs **with no external libraries**. When a project already includes **JUnit Jupiter** in its build, write unit tests against the application's own validation class.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -657,21 +657,21 @@ class VersionValidationTest {
 }
 ```
 
-Đây là **JUnit test class**, cần dependency và test runner Jupiter, không thể chỉ chạy `javac VersionValidationTest.java` trên JDK trống. Nó dùng JDK API chứ không giả định exact exception message.
+This is a **JUnit test class**, requiring Jupiter dependencies and a test runner; it cannot be run with just `javac VersionValidationTest.java` on a bare JDK. It uses JDK APIs without assuming exact exception message strings.
 
-Nếu muốn kiểm thử `parseConfiguration` của lab, có thể khai thác tính đóng gói của test package/class hoặc tách hàm validator sang class riêng. Sau đó xác nhận:
-- `parseConfiguration(null).reason()` là `NULL_INPUT`.
-- `parseConfiguration(" 21 ").reason()` là `SURROUNDING_WHITESPACE`.
-- `parseConfiguration("2147483648").reason()` là `NUMBER_OUT_OF_RANGE`.
-- `parseConfiguration("21").accepted()` là `true`.
+If you want to test the lab's `parseConfiguration`, leverage test package visibility or extract the validator function into a separate class. Then assert:
+- `parseConfiguration(null).reason()` is `NULL_INPUT`.
+- `parseConfiguration(" 21 ").reason()` is `SURROUNDING_WHITESPACE`.
+- `parseConfiguration("2147483648").reason()` is `NUMBER_OUT_OF_RANGE`.
+- `parseConfiguration("21").accepted()` is `true`.
 
-Không nên kiểm tra output của `ex.toString()` chứa chính xác một bản dịch/thông điệp cố định.
+Do not assert that `ex.toString()` contains an exact fixed translation or message string.
 
-## 10. Các quyết định chính sách validation trong hệ thống thực
+## 10. Validation Policy Decisions in Real Systems
 
-### 10.1. Configuration gate: nên từ chối input không hợp lệ
+### 10.1. Configuration Gate: Should Reject Invalid Input
 
-Một tập tin cấu hình deployment có `requiredJavaVersion`. Nếu giá trị `"021"` sai grammar, nên trả lỗi cụ thể:
+A deployment configuration file has `requiredJavaVersion`. If `"021"` violates the grammar, return a concrete error:
 
 ```text
 CONFIGURATION_INVALID
@@ -681,26 +681,26 @@ provided: 021
 expected: Java Runtime.Version string (for example 21 or 21.0.2)
 ```
 
-Đây là **ví dụ định dạng lỗi ứng dụng**, không phải exception text có sẵn trong JDK. Vì giá trị nhỏ và không nhạy cảm, có thể ghi để debug nếu chính sách bảo mật cho phép; với input bất kỳ từ người dùng, cần giới hạn độ dài và loại bỏ ký tự điều khiển trước khi ghi log.
+This is an **example application error format**, not built-in JDK exception text. Because the value is short and non-sensitive, it can be logged for debugging if security policy allows; for arbitrary user input, bound length and strip control characters before logging.
 
-**Không** tự chuyển `"021"` thành `"21"` mà không có thỏa thuận. Một job CI có thể cần phát hiện lỗi dữ liệu thay vì chạy nhầm một bản runtime.
+**Do not** silently turn `"021"` into `"21"` without agreement. A CI job may need to catch data errors rather than accidentally running the wrong runtime.
 
-### 10.2. Validation không chứng minh bản JDK thực sự tồn tại
+### 10.2. Validation Does Not Prove the JDK Release Actually Exists
 
-`Runtime.Version.parse("99")` có thể thành công chỉ vì cấu trúc là một số FEATURE dương. Nó **không tải JDK 99**, không kiểm tra file hệ thống, không xác minh vendor có bản build ấy và không bảo đảm ứng dụng chạy được với phiên bản đó.
+`Runtime.Version.parse("99")` succeeds merely because the structure is a positive FEATURE number. It **does not download JDK 99**, does not check the filesystem, does not verify any vendor ships that build, and does not guarantee the application can run on that version.
 
-Muốn kiểm tra runtime đang chạy:
+To check the running runtime:
 
 ```java
 Runtime.Version running = Runtime.version();
 int currentFeature = running.feature();
 ```
 
-Đây là đoạn minh họa trong phương thức. Với CI toolchain, runtime nơi chạy công cụ có thể khác JDK dùng để build dự án. Phải xác định đúng đường dẫn `java`, `javac` và toolchain thực tế.
+This is an illustrative snippet inside a method. In CI toolchains, the runtime executing the tool may differ from the JDK building the project. Always verify the exact `java`, `javac`, and toolchain paths.
 
-### 10.3. Chuỗi hợp lệ vẫn có thể không đạt version tối thiểu
+### 10.3. A Valid String Can Still Fail the Minimum Version
 
-Nếu policy yêu cầu Java FEATURE ít nhất 21:
+If policy requires Java FEATURE at least 21:
 
 ```java
 Runtime.Version parsed = Runtime.Version.parse(raw);
@@ -710,13 +710,13 @@ if (parsed.feature() < 21) {
 }
 ```
 
-Đây là đoạn minh họa trong một method, giả định `raw` đã không null và đúng grammar. Ngoại lệ ở đây **do ứng dụng tự ném**, không phải lỗi parse.
+This is an illustrative snippet inside a method, assuming `raw` is non-null and grammatically valid. The exception here is **thrown by the application itself**, not a parse failure.
 
-Đừng diễn dịch `IllegalArgumentException` mà ứng dụng tự ném từ policy version tối thiểu thành “chuỗi sai cấu trúc”. Có thể xây mã lỗi khác nhau như `INVALID_VERSION_SYNTAX` và `MINIMUM_FEATURE_NOT_MET`.
+Do not misreport an application-thrown `IllegalArgumentException` from minimum-version policy as "malformed string structure." Use distinct error codes such as `INVALID_VERSION_SYNTAX` and `MINIMUM_FEATURE_NOT_MET`.
 
-### 10.4. Cấm pre-release/EA trong production
+### 10.4. Banning Pre-Release/EA in Production
 
-`21-ea+28` là version string hợp lệ. Tuy nhiên, nếu production chỉ cho phép GA:
+`21-ea+28` is a valid version string. However, if production only allows GA:
 
 ```java
 Runtime.Version parsed = Runtime.Version.parse(raw);
@@ -726,21 +726,21 @@ if (parsed.pre().isPresent()) {
 }
 ```
 
-Đây là kiểm tra nghiệp vụ riêng, không nên sửa `Runtime.Version.parse` để từ chối `PRE` hợp lệ. `pre().isEmpty()` cũng không tự chứng minh vendor còn hỗ trợ phiên bản đó; cần đối chiếu chính sách bản vá và phát hành.
+This is a dedicated business check; do not alter `Runtime.Version.parse` to reject valid `PRE`. Nor does `pre().isEmpty()` prove the vendor still supports that version; cross-check patch and release policies.
 
-### 10.5. Build/optional metadata không phải version security score
+### 10.5. Build/Optional Metadata Is Not a Version Security Score
 
-`21.0.2+13-LTS` có `BUILD=13` và `OPT=LTS`. Không được coi:
-- `BUILD 13` là PATCH 13.
-- `-LTS` là chứng chỉ bảo mật.
-- Hai phiên bản cùng FEATURE chắc chắn nhận cùng mức vá lỗi.
-- Runtime có FEATURE cao hơn luôn được tổ chức hỗ trợ hơn.
+`21.0.2+13-LTS` has `BUILD=13` and `OPT=LTS`. Do not treat:
+- `BUILD 13` as PATCH 13.
+- `-LTS` as a security certificate.
+- Two versions with the same FEATURE as guaranteed to have the same patch level.
+- A runtime with a higher FEATURE as always better supported by the organization.
 
-Version metadata giúp xác định build, nhưng quy trình compliance còn cần vendor, cập nhật bảo mật, lịch phát hành và chính sách hỗ trợ.
+Version metadata helps identify a build, yet compliance workflows also require vendor, security updates, release schedules, and support policies.
 
-### 10.6. Nếu chấp nhận fallback, phải công bố
+### 10.6. If Fallback Is Accepted, Make It Explicit
 
-Một màn hình xem trước nội dung có thể được phép fallback về version mặc định. Trong trường hợp đó, nên lưu hai trường:
+A content preview screen might be permitted to fall back to a default version. In that case, record both fields:
 
 ```text
 requested_version: "21.0.0"
@@ -749,13 +749,13 @@ effective_version: "21"
 fallback_reason: "Invalid input; using configured default"
 ```
 
-Đây là minh họa hợp đồng sản phẩm. Nếu fallback ảnh hưởng đến quyết định cài đặt JDK, biên dịch, kiểm tra bảo mật hoặc giá trị vận hành quan trọng, thường nên **REJECT** thay vì lặng lẽ đổi version.
+This illustrates a product contract. If fallback affects JDK installation, compilation, security checks, or critical operational settings, you should generally **REJECT** rather than silently swapping versions.
 
-## 11. Khi nào không nên bắt IllegalArgumentException?
+## 11. When Should You Not Catch IllegalArgumentException?
 
-### 11.1. Không bắt quá rộng quanh một khối lớn
+### 11.1. Do Not Catch Too Broadly Around a Large Block
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -767,133 +767,133 @@ try {
 }
 ```
 
-Đây là mã giả **không độc lập** với những hàm chưa định nghĩa. Một `IllegalArgumentException` từ `configureDatabase` hoặc `deployApplication` có thể bị quy nhầm là lỗi version. Thay vì vậy, **thu hẹp try/catch chỉ quanh `Runtime.Version.parse(raw)`**, rồi áp dụng các bước tiếp theo ở scope khác.
+This is **non-standalone pseudocode** with undefined helper methods. An `IllegalArgumentException` from `configureDatabase` or `deployApplication` could be misattributed as a version error. Instead, **narrow the try/catch strictly around `Runtime.Version.parse(raw)`**, and perform subsequent steps in a separate scope.
 
-### 11.2. Không bắt NullPointerException trên toàn ứng dụng để “sửa input”
+### 11.2. Do Not Catch NullPointerException Application-Wide to "Fix Input"
 
-Mặc dù `Runtime.Version.parse(null)` có thể ném `NullPointerException`, không nên dùng:
+Even though `Runtime.Version.parse(null)` throws `NullPointerException`, do not write:
 
 ```java
 try {
-    // Một luồng xử lý lớn...
+    // A large processing flow...
 } catch (NullPointerException ex) {
-    // Coi mọi lỗi là thiếu version.
+    // Treat every failure as a missing version.
 }
 ```
 
-Cách này che lỗi lập trình ở những chỗ không liên quan. Kiểm tra `raw == null` tại boundary input, với mã lỗi `NULL_INPUT`. Nếu thật sự bắt `NullPointerException` quanh một lời gọi duy nhất, hãy giữ phạm vi hẹp và có ngữ cảnh rõ.
+This masks programming bugs in unrelated places. Check `raw == null` at the input boundary with error code `NULL_INPUT`. If you genuinely catch `NullPointerException` around a single call, keep the scope tight and contextualized.
 
-### 11.3. Không dùng exception để thay thế policy nghiệp vụ
+### 11.3. Do Not Use Parse Exceptions to Replace Business Policy
 
-Một chuỗi hợp lệ nhưng thấp hơn version tối thiểu là **không đạt policy**, không phải parse failure. Một chuỗi hợp lệ có metadata vendor không được phê duyệt cũng cần xử lý theo rule riêng.
+A valid string below the minimum version is a **policy failure**, not a parse failure. A valid string with unapproved vendor metadata also needs handling under its own rule.
 
-Tách các lớp:
+Separate the layers:
 - **Input validation:** null, empty, whitespace.
 - **Java grammar parse:** `Runtime.Version.parse`.
 - **Runtime compatibility:** feature, pre-release, class-file format, API availability.
-- **Operations/compliance:** vendor, update/patch, lịch hỗ trợ và bản vá.
+- **Operations/compliance:** vendor, update/patch, support schedule, and patches.
 
-Mỗi lớp nên có mã lỗi rõ để giúp người dùng sửa đúng nguyên nhân.
+Each layer should have clear error codes to help users fix the exact root cause.
 
-## 12. Câu hỏi thường gặp
+## 12. Frequently Asked Questions
 
-### 12.1. `NumberFormatException` có bị `catch(IllegalArgumentException)` bắt không?
+### 12.1. Does `catch(IllegalArgumentException)` Catch `NumberFormatException`?
 
-**Có.** `NumberFormatException` kế thừa `IllegalArgumentException`. Nếu muốn thông báo cụ thể “component quá lớn”, đặt `catch(NumberFormatException)` trước `catch(IllegalArgumentException)`. Nếu chỉ muốn một thông báo “version không hợp lệ”, một nhánh `IllegalArgumentException` có thể đủ.
+**Yes.** `NumberFormatException` extends `IllegalArgumentException`. If you want a specific "component too large" message, put `catch(NumberFormatException)` before `catch(IllegalArgumentException)`. If you only want one "invalid version" message, a single `IllegalArgumentException` branch may suffice.
 
-### 12.2. `Runtime.Version.parse(null)` có trả `Optional.empty()` không?
+### 12.2. Does `Runtime.Version.parse(null)` Return `Optional.empty()`?
 
-**Không.** Phương thức trả `Runtime.Version` trực tiếp nếu thành công, và ném `NullPointerException` với null. Muốn API không ném exception ở boundary, tự viết wrapper trả `Optional`, `Either` hoặc result object tùy thiết kế.
+**No.** The method returns `Runtime.Version` directly on success, and throws `NullPointerException` for null. To make an API non-throwing at a boundary, write a wrapper returning `Optional`, `Either`, or a result object per your design.
 
-### 12.3. `Runtime.Version.parse("21.0.0")` có tự đổi thành `21` không?
+### 12.3. Does `Runtime.Version.parse("21.0.0")` Automatically Convert to `21`?
 
-**Không.** `$VNUM` không cho phép thành phần 0 cuối; parser ném `IllegalArgumentException`. Không mặc nhiên “chữa” lỗi này bằng cách cắt phần số 0.
+**No.** `$VNUM` forbids trailing 0 components; the parser throws `IllegalArgumentException`. Do not silently "fix" this error by stripping trailing zeros.
 
-### 12.4. Có thể lấy riêng `FEATURE` bằng `input.split("\\.")[0]` không?
+### 12.4. Can You Extract `FEATURE` Alone Using `input.split("\\.")[0]`?
 
-Không nên dùng đó như một bộ kiểm tra phiên bản hợp lệ. Với `21-ea`, phần đầu cũng chứa `-ea`, và với input sai bạn có thể đọc được một số nhưng bỏ qua lỗi ở phần sau. Parse toàn chuỗi trước, rồi gọi `feature()`.
+You should not use that as a valid version checker. On `21-ea`, the first token also contains `-ea`, and on invalid inputs you might extract a number while ignoring errors later in the string. Parse the whole string first, then call `feature()`.
 
-### 12.5. Có thể dùng `try/catch` để đoán nhà phân phối có phát hành bản JDK không?
+### 12.5. Can You Use `try/catch` to Guess Whether a Distributor Released a JDK?
 
-Không. Parse chỉ kiểm tra grammar và giới hạn số nguyên. Muốn kiểm tra bản build có thật, cần dựa vào nguồn bản phát hành được nhà cung cấp công bố, hoặc runtime JDK đã cài đặt.
+No. Parsing only checks grammar and integer bounds. To verify an actual build exists, rely on vendor-published release feeds or installed JDK runtimes.
 
-### 12.6. Có được gọi `System.getProperty("java.version")` rồi parse?
+### 12.6. Can You Call `System.getProperty("java.version")` and Parse It?
 
-Có thể, nhưng cần phân biệt giá trị của system property với `Runtime.version()`. `Runtime.version()` là API trực tiếp để lấy đối tượng version của JVM hiện tại. Một số bản phân phối có thể biểu diễn thuộc tính `java.version` ngắn hơn version string chứa BUILD/OPT.
+You can, though you should distinguish the system property's value from `Runtime.version()`. `Runtime.version()` is the direct API for obtaining the current JVM's version object. Some distributions may format the `java.version` property shorter than the full version string containing BUILD/OPT.
 
-### 12.7. Đã parse hợp lệ rồi thì có thể so bằng chuỗi không?
+### 12.7. Once Parsed Validly, Can You Compare Versions as Strings?
 
-Không nên. `"21.0.10"` đứng sau `"21.0.9"` theo số học, nhưng `String.compareTo` xét từng ký tự. Dùng `Runtime.Version.compareTo` và cân nhắc `compareToIgnoreOptional` nếu muốn bỏ optional metadata.
+You shouldn't. `"21.0.10"` comes after `"21.0.9"` numerically, yet `String.compareTo` compares character by character. Use `Runtime.Version.compareTo`, and consider `compareToIgnoreOptional` if optional metadata should be ignored.
 
-### 12.8. `NumberFormatException` có thể đến từ policy của tôi thay vì parser không?
+### 12.8. Could `NumberFormatException` Come from My Policy Code Instead of the Parser?
 
-Có, nếu bạn dùng thêm `Integer.parseInt` hoặc các parser riêng. Vì vậy chỉ bắt `NumberFormatException` quanh `Runtime.Version.parse` trong phần validation này để xác định được nguyên nhân. Không bọc một khối dài có nhiều phép chuyển đổi số rồi quy tất cả thành lỗi JDK version.
+Yes, if you also call `Integer.parseInt` or custom parsers. Therefore, only catch `NumberFormatException` tightly around `Runtime.Version.parse` in this validation section so the cause is unambiguous. Do not wrap a long block with multiple numeric conversions and blame everything on JDK version errors.
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-### Bài 1 — Tra ngoại lệ
+### Exercise 1 — Looking Up Exceptions
 
 ```java
 Runtime.Version.parse("21.0.0");
 ```
 
-**Đáp án:** `IllegalArgumentException` vì `$VNUM` có thành phần 0 ở cuối. Không tự chuẩn hóa input.
+**Answer:** `IllegalArgumentException` because `$VNUM` has a trailing 0 component. Do not normalize the input automatically.
 
-### Bài 2 — Phân biệt số 0 ở giữa
+### Exercise 2 — Distinguishing Middle Zeros
 
-`Runtime.Version.parse("21.0.2")` có hợp lệ không? Các getter trả gì?
+Is `Runtime.Version.parse("21.0.2")` valid? What do the getters return?
 
-**Đáp án:** Có. `feature()==21`, `interim()==0`, `update()==2` và `patch()==0`. Số 0 ở giữa cần thiết để biểu diễn UPDATE=2.
+**Answer:** Yes. `feature() == 21`, `interim() == 0`, `update() == 2`, and `patch() == 0`. The middle 0 is required to represent UPDATE=2.
 
-### Bài 3 — Leading zero ở FEATURE
+### Exercise 3 — Leading Zero in FEATURE
 
-`Runtime.Version.parse("021")` hợp lệ không, dù `Integer.parseInt("021")==21`?
+Is `Runtime.Version.parse("021")` valid, even though `Integer.parseInt("021") == 21`?
 
-**Đáp án:** Không. Grammar JDK cấm leading zero. `Integer.parseInt` không tương đương parser phiên bản.
+**Answer:** No. JDK grammar forbids leading zeros. `Integer.parseInt` is not equivalent to the version parser.
 
-### Bài 4 — Leading zero ở BUILD
+### Exercise 4 — Leading Zero in BUILD
 
-`Runtime.Version.parse("21.0.2+03")` có hợp lệ không?
+Is `Runtime.Version.parse("21.0.2+03")` valid?
 
-**Đáp án:** Không. `BUILD` là số nguyên không âm nhưng không có leading zero, trừ chính `0`. Parser từ chối.
+**Answer:** No. `BUILD` is a non-negative integer with no leading zeros allowed, except `0` itself. The parser rejects it.
 
-### Bài 5 — Overflow và phân cấp exception
+### Exercise 5 — Overflow and Exception Hierarchy
 
-`Runtime.Version.parse("2147483648")` ném loại nào? `catch(IllegalArgumentException)` có bắt được không?
+What does `Runtime.Version.parse("2147483648")` throw? Will `catch(IllegalArgumentException)` catch it?
 
-**Đáp án:** Ném `NumberFormatException` vì giá trị vượt `Integer.MAX_VALUE`. Có, vì `NumberFormatException` là lớp con `IllegalArgumentException`.
+**Answer:** Throws `NumberFormatException` because the value exceeds `Integer.MAX_VALUE`. Yes, because `NumberFormatException` is a subclass of `IllegalArgumentException`.
 
-### Bài 6 — Đối số null
+### Exercise 6 — Null Argument
 
-`Runtime.Version.parse(null)` có đi vào `catch(IllegalArgumentException)` không?
+Does `Runtime.Version.parse(null)` enter `catch(IllegalArgumentException)`?
 
-**Đáp án:** Không. Nó ném `NullPointerException`, không phải subtype của `IllegalArgumentException`. Nên xử lý null ở boundary.
+**Answer:** No. It throws `NullPointerException`, which is not a subtype of `IllegalArgumentException`. Handle null at the boundary.
 
-### Bài 7 — Nội dung chuỗi đúng nhưng không được phép dùng
+### Exercise 7 — Valid String Content Yet Disallowed
 
-`"21-ea+28"` parse thành công. Có đủ điều kiện để triển khai trên production khi chính sách cấm EA?
+`"21-ea+28"` parses successfully. Is it eligible for production deployment when policy bans EA?
 
-**Đáp án:** Không. Parser chấp nhận grammar hợp lệ. Policy cần kiểm tra `pre().isPresent()` và reject pre-release nếu có quy định.
+**Answer:** No. The parser accepts valid grammar. Policy must check `pre().isPresent()` and reject pre-releases if required.
 
-### Bài 8 — Banner không phải version
+### Exercise 8 — Banner Is Not a Version
 
-Vì sao `Runtime.Version.parse("openjdk version 21")` thất bại?
+Why does `Runtime.Version.parse("openjdk version 21")` fail?
 
-**Đáp án:** Đây là text mô tả, không phải `$VSTR`. Lấy version string qua API/nguồn phù hợp, không lấy toàn bộ banner.
+**Answer:** It is descriptive text, not a `$VSTR`. Obtain version strings via the proper API/source rather than capturing an entire banner.
 
-### Bài 9 — Result object
+### Exercise 9 — Result Object
 
-Trong lab, `parseConfiguration(" 21 ")` trả lỗi gì? Do Java parser tự phát hiện hay do policy?
+In the lab, what error does `parseConfiguration(" 21 ")` return? Is it detected by the Java parser or by policy?
 
-**Đáp án:** `SURROUNDING_WHITESPACE`. Đây là lựa chọn **của ứng dụng**, trả về trước khi `Runtime.Version.parse` được gọi. Ứng dụng khác có thể cho phép `strip` nếu chính sách cho phép.
+**Answer:** `SURROUNDING_WHITESPACE`. This is an **application-level choice**, returned before `Runtime.Version.parse` is called. Another application could permit `strip` if policy allows.
 
-### Bài 10 — Số không hợp lệ và số không được hỗ trợ
+### Exercise 10 — Uninstalled vs. Unsupported Numbers
 
-`Runtime.Version.parse("99")` thành công; có thể kết luận JDK 99 đã được cài và nhận bản vá không?
+`Runtime.Version.parse("99")` succeeds; can you conclude JDK 99 is installed and receiving patches?
 
-**Đáp án:** Không. Parse chỉ chứng minh chuỗi hợp lệ. Cần kiểm tra bộ JDK cài thật, vendor, release notes và chính sách hỗ trợ.
+**Answer:** No. Parsing only proves the string is valid. Check actual installed JDKs, vendor, release notes, and support policies.
 
-### Bài 11 — Cách đặt catch đúng
+### Exercise 11 — Proper Catch Ordering
 
 ```java
 try {
@@ -905,72 +905,72 @@ try {
 }
 ```
 
-**Đáp án:** Không biên dịch vì `NumberFormatException` là subtype và đã bị bắt bởi nhánh A. Đảo thứ tự subclass trước superclass hoặc chỉ bắt `IllegalArgumentException` nếu không cần phân loại.
+**Answer:** Does not compile because `NumberFormatException` is a subtype already caught by branch A. Reverse the order so the subclass comes before the superclass, or catch only `IllegalArgumentException` if differentiation is unnecessary.
 
-### Bài 12 — Kiểm tra phiên bản tối thiểu
+### Exercise 12 — Checking Minimum Version
 
-`Runtime.Version.parse("17")` hợp lệ, nhưng sản phẩm yêu cầu FEATURE từ 21 trở lên. Lỗi nên được phân loại là gì?
+`Runtime.Version.parse("17")` is valid, yet the product requires FEATURE 21 or higher. How should this error be classified?
 
-**Đáp án:** **MINIMUM_FEATURE_NOT_MET** hoặc mã policy tương ứng, không phải `INVALID_VERSION_SYNTAX`. Parser đã thành công.
+**Answer:** **`MINIMUM_FEATURE_NOT_MET`** or an equivalent policy code, not `INVALID_VERSION_SYNTAX`. Parsing succeeded.
 
-### Bài 13 — Giữ nguyên nguyên nhân
+### Exercise 13 — Preserving the Cause
 
-Tại sao nên dùng `new IllegalArgumentException("Invalid version: " + raw, ex)` khi bọc lỗi từ parser?
+Why use `new IllegalArgumentException("Invalid version: " + raw, ex)` when wrapping a parser error?
 
-**Đáp án:** Giữ được `cause` ban đầu, hữu ích cho debug và phân loại. Không nên ghi raw input quá dài hoặc chứa bí mật vào log/exception nếu chưa kiểm soát.
+**Answer:** Preserves the original `cause`, useful for debugging and triage. Avoid logging overly long raw inputs or secrets in logs/exceptions without sanitization.
 
-### Bài 14 — So sánh sau parse
+### Exercise 14 — Comparing After Parsing
 
-`21.0.10` và `21.0.9`, phiên bản nào lớn hơn? Vì sao không dùng `String.compareTo`?
+Between `21.0.10` and `21.0.9`, which version is greater? Why not use `String.compareTo`?
 
-**Đáp án:** `21.0.10` lớn hơn theo `Runtime.Version.compareTo` vì UPDATE 10 lớn hơn UPDATE 9. So chuỗi xét ký tự, có thể cho thứ tự sai.
+**Answer:** `21.0.10` is greater under `Runtime.Version.compareTo` because UPDATE 10 is greater than UPDATE 9. String comparison checks characters and can yield the wrong order.
 
-### Bài 15 — Version number và build
+### Exercise 15 — Version Number vs. Build
 
-`21.0.2+13` có `patch()` bao nhiêu? `build()` bao nhiêu?
+For `21.0.2+13`, what is `patch()`? What is `build()`?
 
-**Đáp án:** `patch()==0`, `build().orElse(-1)==13`. Dấu `+` không biểu diễn PATCH.
+**Answer:** `patch() == 0`, `build().orElse(-1) == 13`. The `+` sign does not represent PATCH.
 
-### Bài 16 — Unit tests độc lập môi trường
+### Exercise 16 — Environment-Independent Unit Tests
 
-Tại sao test `assertEquals(21, Runtime.version().feature())` không portable?
+Why is `assertEquals(21, Runtime.version().feature())` not portable?
 
-**Đáp án:** Vì JVM hiện tại có thể là JDK 17, 21, 25 hoặc phiên bản mới hơn. Unit test cho parser nên dùng fixtures như `Runtime.Version.parse("21.0.2")`; runtime compatibility test nên kiểm tra ràng buộc thực sự như `feature()>=17` nếu đúng với môi trường hỗ trợ.
+**Answer:** Because the current JVM could be JDK 17, 21, 25, or newer. Unit tests for parsers should use fixtures like `Runtime.Version.parse("21.0.2")`; runtime compatibility tests should verify actual constraints like `feature() >= 17` if appropriate for supported environments.
 
-## 14. Checklist khi code review
+## 14. Code Review Checklist
 
-- [ ] Chỉ gọi `Runtime.Version.parse` với **version string**, không phải toàn bộ banner dòng lệnh, URL hay tên bản cài.
-- [ ] Dùng cấu trúc JEP 322: FEATURE.INTERIM.UPDATE.PATCH; không giới thiệu tên accessor deprecated trong mã mới.
-- [ ] Kiểm tra `null` trước khi parse nếu muốn validation error có cấu trúc.
-- [ ] Quyết định rõ có chấp nhận `""`, blank, whitespace đầu/cuối hay không.
-- [ ] Dùng `Runtime.Version.parse` làm parser duy nhất cho grammar JDK; không tự split rồi cho pass.
-- [ ] Biết số 0 **ở giữa** hợp lệ, nhưng VNUM không có thành phần 0 **cuối**.
-- [ ] Không chấp nhận leading zero trong thành phần số hoặc BUILD.
-- [ ] Bắt `NumberFormatException` **trước** `IllegalArgumentException` nếu muốn phân loại overflow.
-- [ ] Không nghĩ `catch(IllegalArgumentException)` bắt được `NullPointerException`.
-- [ ] Thu hẹp phạm vi catch quanh đúng lời gọi parse, không che exception từ phần mềm khác.
-- [ ] Không phụ thuộc text `getMessage()` của exception trong test hay nghiệp vụ.
-- [ ] Nếu cần bọc lỗi, giữ `cause` và thông tin nguồn đầu vào đủ an toàn.
-- [ ] Không tự sửa input sai grammar thành version hợp lệ nếu không có chính sách rõ.
-- [ ] Không coi kết quả parse thành công là bảo đảm JDK có thật, được cài, được hỗ trợ hay an toàn.
-- [ ] Tách validation grammar với minimum FEATURE, policy EA/GA, vendor và security updates.
-- [ ] Dùng `compareTo` thay so sánh version như chuỗi text.
-- [ ] Test với cả positive fixtures, invalid syntax, overflow, null và whitespace.
-- [ ] Không hardcode exact phiên bản Runtime đang chạy trong unit test.
-- [ ] Chạy `InvalidVersionLab.java` và đối chiếu đủ **27 dòng stdout**.
+- [ ] Only call `Runtime.Version.parse` with a **version string**, not full CLI banners, URLs, or installer filenames.
+- [ ] Use JEP 322 structure: FEATURE.INTERIM.UPDATE.PATCH; do not introduce deprecated accessor names in new code.
+- [ ] Check for `null` before parsing if structured validation errors are desired.
+- [ ] Decide explicitly whether `""`, blank, or leading/trailing whitespace are accepted.
+- [ ] Use `Runtime.Version.parse` as the single parser for JDK grammar; do not split manually and pass invalid strings.
+- [ ] Know that **middle** zeros are valid, whereas VNUM has no **trailing** 0 components.
+- [ ] Reject leading zeros in numeric components or BUILD.
+- [ ] Catch `NumberFormatException` **before** `IllegalArgumentException` if classifying overflow separately.
+- [ ] Do not expect `catch(IllegalArgumentException)` to catch `NullPointerException`.
+- [ ] Narrow the catch scope tightly around the parse call so exceptions from other application code are not masked.
+- [ ] Do not rely on `getMessage()` text in tests or business logic.
+- [ ] If wrapping errors, preserve `cause` and safely bounded input source context.
+- [ ] Do not auto-correct grammatically invalid input into valid versions without an explicit policy.
+- [ ] Do not treat parse success as a guarantee that a JDK exists, is installed, is supported, or is secure.
+- [ ] Separate grammar validation from minimum FEATURE, EA/GA policy, vendor, and security updates.
+- [ ] Use `compareTo` instead of comparing versions as text strings.
+- [ ] Test positive fixtures, invalid syntax, overflow, null, and whitespace.
+- [ ] Do not hardcode the exact running Runtime version in unit tests.
+- [ ] Run `InvalidVersionLab.java` and verify all **27 lines of stdout**.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**`Runtime.Version.parse(String)` kiểm tra chuỗi phiên bản JDK theo grammar hiện đại, không phải trạng thái cài đặt hay bảo mật của Java.** Nếu chuỗi sai cú pháp, nó ném `IllegalArgumentException`; nếu thành phần số hoặc BUILD quá lớn cho `Integer`, nó ném `NumberFormatException` (là subclass của `IllegalArgumentException`); nếu input là `null`, nó ném `NullPointerException`.
+**`Runtime.Version.parse(String)` validates JDK version strings against modern grammar, not Java's installation or security status.** If the string is syntactically invalid, it throws `IllegalArgumentException`; if a numeric component or BUILD is too large for `Integer`, it throws `NumberFormatException` (a subclass of `IllegalArgumentException`); if the input is `null`, it throws `NullPointerException`.
 
-Khi phát triển API hoặc công cụ CI/CD, nên xử lý null/blank riêng, parse trong phạm vi try/catch hẹp, trả mã lỗi có cấu trúc, không âm thầm chữa chuỗi hỏng và kiểm tra các chính sách vận hành **sau khi parse thành công**. Các nguyên tắc này áp dụng tốt cho JDK hiện đại và tiếp tục hữu ích dù chu kỳ phát hành Java thay đổi.
+When building APIs or CI/CD tools, handle null/blank separately, parse inside a narrow try/catch scope, return structured error codes, avoid silently repairing malformed strings, and enforce operational policies **after parsing succeeds**. These principles apply well to modern JDKs and remain useful even as Java's release cadence evolves.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Oracle Java SE 25 — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): grammar `$VNUM/$VSTR`, `parse(String)`, `IllegalArgumentException`, `NumberFormatException`, `NullPointerException`, các getter và comparator.
-- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình Java 10 FEATURE.INTERIM.UPDATE.PATCH và phần PRE/BUILD/OPT.
-- [Oracle Java SE 25 — Runtime.version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): lấy object version của JVM đang chạy.
-- [Oracle Java SE 25 — IllegalArgumentException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IllegalArgumentException.html): ngoại lệ cho tham số không hợp lệ.
-- [Oracle Java SE 25 — NumberFormatException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NumberFormatException.html): lỗi chuyển đổi số và quan hệ kế thừa với `IllegalArgumentException`.
-- [Oracle Java SE 25 — NullPointerException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NullPointerException.html): trường hợp tham số null.
-- [Oracle Java SE 25 — Runtime.Version.parse](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html#parse(java.lang.String)): tham chiếu trực tiếp cho lời gọi `parse` và các điều kiện ném exception.
+- [Oracle Java SE 25 — Runtime.Version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html): `$VNUM/$VSTR` grammar, `parse(String)`, `IllegalArgumentException`, `NumberFormatException`, `NullPointerException`, getters, and comparators.
+- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): Java 10 FEATURE.INTERIM.UPDATE.PATCH model and PRE/BUILD/OPT parts.
+- [Oracle Java SE 25 — Runtime.version](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html#version()): obtaining the version object of the running JVM.
+- [Oracle Java SE 25 — IllegalArgumentException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IllegalArgumentException.html): exception for invalid arguments.
+- [Oracle Java SE 25 — NumberFormatException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NumberFormatException.html): numeric conversion error and inheritance relationship with `IllegalArgumentException`.
+- [Oracle Java SE 25 — NullPointerException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NullPointerException.html): null parameter case.
+- [Oracle Java SE 25 — Runtime.Version.parse](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.Version.html#parse(java.lang.String)): direct reference for `parse` calls and exception conditions.

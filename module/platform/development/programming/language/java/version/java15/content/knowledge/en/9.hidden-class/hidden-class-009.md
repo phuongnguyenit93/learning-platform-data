@@ -1,29 +1,29 @@
-# Giới hạn mô tả danh định qua describeConstable đối với hidden class (Java 15+)
+# Limitations on Nominal Description via describeConstable for Hidden Classes (Java 15+)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Hidden class** là một lớp được JVM tạo từ bytecode qua API `MethodHandles.Lookup.defineHiddenClass(...)`, chính thức từ **Java 15 (JEP 371)**. Nó có đối tượng `Class<?>` thật và có thể được sử dụng trong quá trình chạy, nhưng không có tên nhị phân (*binary name*) để những lớp khác tham chiếu theo cách thông thường.
+A **hidden class** is a class created by the JVM from bytecode via the `MethodHandles.Lookup.defineHiddenClass(...)` API, standardized in **Java 15 (JEP 371)**. It has a real `Class<?>` object and can be used at runtime, yet it has no *binary name* for other classes to reference in the usual way.
 
-Hệ quả quan trọng: với `Class<?>` đại diện cho hidden class, lời gọi **`describeConstable()` trả `Optional.empty()`**, vì Java không thể tạo một **mô tả danh định** (*nominal descriptor*) cho loại lớp này. Bài học tập trung vào chính giới hạn đó, phân biệt nó với việc lớp vẫn tồn tại và hoạt động tại runtime.
+Important consequence: for a `Class<?>` representing a hidden class, calling **`describeConstable()` returns `Optional.empty()`**, because Java cannot construct a **nominal descriptor** for this kind of class. This lesson focuses on that exact limitation and contrasts it with the fact that the class still exists and operates at runtime.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Class.describeConstable()`, `ClassDesc`, `Optional<ClassDesc>` và khái niệm mô tả danh định.
-2. Dự đoán kết quả cho lớp thường, hidden class và **mảng có phần tử là hidden class**.
-3. Phân biệt `Class.descriptorString()` với một *field descriptor* hợp lệ mà `ClassDesc.ofDescriptor(...)` chấp nhận.
-4. Tạo hidden class thực tế bằng `Lookup.defineHiddenClass`, chứng minh không thể tìm lại nó qua tên nhưng vẫn gọi được phương thức bằng `MethodHandle`.
-5. Thiết kế mã xử lý trường hợp `Optional.empty()` mà không giả định mọi `Class<?>` đều có descriptor danh định.
+1. Explain `Class.describeConstable()`, `ClassDesc`, `Optional<ClassDesc>`, and the concept of a nominal descriptor.
+2. Predict results for ordinary classes, hidden classes, and **arrays whose element type is a hidden class**.
+3. Distinguish `Class.descriptorString()` from a valid *field descriptor* accepted by `ClassDesc.ofDescriptor(...)`.
+4. Create an actual hidden class using `Lookup.defineHiddenClass`, proving it cannot be looked up by name while still invoking its method with a `MethodHandle`.
+5. Design code that handles `Optional.empty()` without assuming every `Class<?>` has a nominal descriptor.
 
-**Phiên bản:** `Class.describeConstable()` là API từ Java 12; `Class.isHidden()` và `Lookup.defineHiddenClass` có từ Java 15. Những hành vi cốt lõi trình bày ở đây tiếp tục có hiệu lực trên JDK hiện đại. Chương trình được viết để **biên dịch với `--release 17`**, không dùng preview hay API legacy.
+**Versions:** `Class.describeConstable()` was introduced in Java 12; `Class.isHidden()` and `Lookup.defineHiddenClass` were introduced in Java 15. The core behaviors presented here remain valid in modern JDKs. The program is written to **compile with `--release 17`**, without preview features or legacy APIs.
 
-## 1. Mô tả danh định là gì?
+## 1. What Is a Nominal Descriptor?
 
-Có hai cách khác nhau để nói về một lớp:
+There are two different ways to talk about a class:
 
-- **Đối tượng lớp lúc chạy:** `Class<?>` là đối tượng JVM đang giữ, đại diện cho một kiểu đã được nạp hoặc định nghĩa. Nó có thể được truyền vào reflection hoặc method handles.
-- **Mô tả danh định:** `ClassDesc` thuộc `java.lang.constant` diễn tả một kiểu bằng **thông tin tên/ký hiệu**, để có thể thử giải quyết (*resolve*) trong một ngữ cảnh lookup phù hợp. Descriptor này không phải chính đối tượng `Class<?>` của một class loader cụ thể.
+- **Runtime class object:** `Class<?>` is the object held by the JVM representing a loaded or defined type. It can be passed to reflection or method handles.
+- **Nominal descriptor:** `ClassDesc` in `java.lang.constant` describes a type using **name/symbolic information**, so it can be resolved later within an appropriate lookup context. This descriptor is not itself a `Class<?>` object belonging to a specific class loader.
 
-Ví dụ lớp thường:
+Ordinary class example:
 
 ```java
 import java.lang.constant.ClassDesc;
@@ -36,105 +36,105 @@ System.out.println(descriptor.orElseThrow().descriptorString()
         .equals("Ljava/lang/String;"));                    // true
 ```
 
-Trong ví dụ, `Ljava/lang/String;` là một **field type descriptor** hợp lệ trong ký pháp của JVM. `ClassDesc` có thể mô tả ký hiệu `java.lang.String`; với quyền truy cập và class loader thích hợp, ký hiệu đó có thể được giải quyết thành một `Class<?>`.
+In this example, `Ljava/lang/String;` is a valid **field type descriptor** in JVM notation. `ClassDesc` can describe the symbol `java.lang.String`; given appropriate access rights and a class loader, that symbol can be resolved to a `Class<?>`.
 
-Một `ClassDesc` **không tự giữ tham chiếu đến một instance `Class<?>` cụ thể**. Hai class loader có thể định nghĩa những lớp khác nhau với cùng tên nhị phân; vì vậy mô tả danh định không thay thế mọi thông tin định danh lớp ở runtime.
+A `ClassDesc` **does not itself retain a reference to a specific `Class<?>` instance**. Two class loaders can define different classes with the same binary name; thus a nominal descriptor does not replace all runtime class-identity information.
 
-### 1.1. Hợp đồng của `Class.describeConstable()`
+### 1.1. Contract of `Class.describeConstable()`
 
-Chữ ký:
+Signature:
 
 ```java
 public Optional<ClassDesc> describeConstable()
 ```
 
-- Khi **có thể tạo** một mô tả danh định, `Optional` chứa `ClassDesc`.
-- Khi **không thể tạo**, kết quả là `Optional.empty()`.
-- API **không cam kết mọi đối tượng `Class<?>` đều cho kết quả có giá trị**. Vì thế không nên gọi `.get()` hoặc `.orElseThrow()` một cách mù quáng.
-- Việc nhận `Optional.empty()` **không đồng nghĩa đối tượng `Class<?>` là null, chưa nạp hoặc không tồn tại**.
+- When a nominal descriptor **can be formed**, the `Optional` contains a `ClassDesc`.
+- When it **cannot be formed**, the result is `Optional.empty()`.
+- The API **does not guarantee that every `Class<?>` returns a present value**. Therefore, never blindly call `.get()` or `.orElseThrow()`.
+- Receiving `Optional.empty()` **does not mean the `Class<?>` object is null, unloaded, or nonexistent**.
 
-Điểm cuối đặc biệt quan trọng đối với hidden class: lớp đang tồn tại và có thể được thực thi; chỉ riêng việc tạo **biểu diễn danh định** của nó là không khả thi.
+This last point is especially important for hidden classes: the class exists and can execute code; only creating a **nominal representation** for it is impossible.
 
-## 2. Vì sao hidden class không mô tả được bằng tên danh định?
+## 2. Why Can a Hidden Class Not Be Described Nominally?
 
-Với một lớp thường như `java.lang.String`, Java có tên nhị phân xác định và có thể biểu diễn bằng `Ljava/lang/String;`. Hidden class lại do JVM định nghĩa với **tên không phải binary name**. Tên lúc chạy thường có hậu tố duy nhất được JVM bổ sung, ví dụ có dạng tương tự:
+For an ordinary class like `java.lang.String`, Java has a well-defined binary name representable as `Ljava/lang/String;`. A hidden class, by contrast, is defined by the JVM with a **name that is not a binary name**. Its runtime name typically carries a unique JVM-appended suffix, for example resembling:
 
 ```text
 HiddenTemplate/0x0000000000000000
 ```
 
-Dòng trên **chỉ minh họa dạng tên**, không phải tên thật hay hậu tố bảo đảm xuất hiện nguyên văn; mỗi lần định nghĩa có thể khác nhau. Không nên lưu, phân tích cú pháp hậu tố hoặc so sánh tên hidden class với chuỗi cố định.
+The line above **only illustrates the name shape**, not an actual name or a suffix guaranteed to appear verbatim; each definition may differ. Never store, parse the suffix of, or compare a hidden class's name against a fixed string.
 
-Hệ quả theo đặc tả của `java.lang.Class`:
+Consequences under the `java.lang.Class` specification:
 
-- Hidden class **không thể tham chiếu danh định** từ constant pool của lớp khác theo cách một lớp có binary name được tham chiếu.
-- `Class.forName(hidden.getName())` không tìm được hidden class chỉ nhờ chuỗi tên đó.
-- `ClassDesc.of(...)` hoặc `ClassDesc.ofDescriptor(...)` **không thể dựng descriptor danh định trỏ đúng tới hidden class**.
-- `hidden.describeConstable()` phải là `Optional.empty()`.
+- A hidden class **cannot be referenced nominally** from another class's constant pool the way a class with a binary name can.
+- `Class.forName(hidden.getName())` cannot find the hidden class from that name string alone.
+- `ClassDesc.of(...)` or `ClassDesc.ofDescriptor(...)` **cannot build a nominal descriptor pointing to the hidden class**.
+- `hidden.describeConstable()` must return `Optional.empty()`.
 
-Đây là **giới hạn của tên và cơ chế mô tả ký hiệu**, không phải khẳng định hidden class là cơ chế bảo mật giúp mọi đối tượng khác không thể tương tác với nó. Nếu code đã giữ `Class<?>` hoặc `Lookup`/`MethodHandle` phù hợp, nó vẫn có thể làm việc với lớp.
+This is a **limitation of naming and symbolic description**, not a claim that hidden classes are a security mechanism preventing other objects from interacting with them. Code already holding `Class<?>` or an appropriate `Lookup`/`MethodHandle` can still work with the class.
 
-## 3. Bảng đối chiếu: loại Class và describeConstable
+## 3. Comparison Table: Class Kinds and `describeConstable`
 
-| Đối tượng `Class<?>` | `isHidden()` | `describeConstable().isPresent()` | Ý nghĩa |
+| `Class<?>` Object | `isHidden()` | `describeConstable().isPresent()` | Meaning |
 | --- | --- | --- | --- |
-| `String.class` | `false` | `true` | Có binary name, mô tả danh định được |
-| `int.class` | `false` | `true` | Kiểu nguyên thủy có descriptor JVM |
-| `String[].class` | `false` | `true` | Mảng có kiểu phần tử mô tả danh định được |
-| `HiddenTemplate.class` (lớp thường trước khi định nghĩa hidden class) | `false` | `true` | Lớp có tên nhị phân thông thường |
-| `hidden` do `defineHiddenClass` tạo | `true` | `false` | Không có mô tả danh định |
-| `hidden.arrayType()` | `false` | `false` | **Mảng không phải hidden class**, nhưng phần tử hidden khiến cả kiểu mảng không mô tả danh định được |
+| `String.class` | `false` | `true` | Has a binary name, nominally describable |
+| `int.class` | `false` | `true` | Primitive type with a JVM descriptor |
+| `String[].class` | `false` | `true` | Array whose element type is nominally describable |
+| `HiddenTemplate.class` (ordinary class prior to defining hidden class) | `false` | `true` | Class with an ordinary binary name |
+| `hidden` created by `defineHiddenClass` | `true` | `false` | Has no nominal descriptor |
+| `hidden.arrayType()` | `false` | `false` | **Array is not a hidden class**, yet its hidden element makes the entire array type non-describable nominally |
 
-Dòng cuối là bẫy quan trọng. Java có thể tạo một **array class có phần tử là hidden class**, dù bản thân array class không mang trạng thái `isHidden() == true`. Vì không có descriptor danh định cho phần tử hidden, Java cũng không thể tạo mô tả danh định cho kiểu mảng ấy.
+The last row is a critical trap. Java can construct an **array class whose element type is a hidden class**, even though the array class itself does not report `isHidden() == true`. Because there is no nominal descriptor for the hidden element, Java also cannot produce a nominal descriptor for that array type.
 
-Do đó, **không dùng điều kiện `!clazz.isHidden()` làm bằng chứng chắc chắn rằng `clazz.describeConstable()` có giá trị**. Chính `Optional` trả về mới là câu trả lời của API.
+Therefore, **do not use `!clazz.isHidden()` as proof that `clazz.describeConstable()` is present**. The returned `Optional` itself is the API's authoritative answer.
 
-## 4. Đừng nhầm `descriptorString()` với một descriptor danh định hợp lệ
+## 4. Do Not Confuse `descriptorString()` with a Valid Nominal Descriptor
 
-`Class<?>` có phương thức `descriptorString()`. Với lớp thường:
+`Class<?>` has a `descriptorString()` method. For an ordinary class:
 
 ```java
 String descriptor = String.class.descriptorString();
 // "Ljava/lang/String;"
 ```
 
-Chuỗi đó được `ClassDesc.ofDescriptor(descriptor)` chấp nhận. Tuy nhiên, đối với một hidden class, `hidden.descriptorString()` **vẫn trả về một chuỗi**, nhưng theo tài liệu `Class`, chuỗi này **không phải field type descriptor hợp lệ** và không thể biến thành `ClassDesc` danh định.
+That string is accepted by `ClassDesc.ofDescriptor(descriptor)`. However, for a hidden class, `hidden.descriptorString()` **still returns a string**, yet per the `Class` documentation, that string **is not a valid field type descriptor** and cannot be turned into a nominal `ClassDesc`.
 
-Ví dụ sau chỉ mô tả thao tác xảy ra sau khi có biến `hidden`:
+The following example illustrates what happens once you hold a `hidden` variable:
 
 ```java
-String text = hidden.descriptorString(); // Có giá trị chuỗi.
+String text = hidden.descriptorString(); // Returns a String value.
 ClassDesc.ofDescriptor(text);            // IllegalArgumentException
 ```
 
-Dòng thứ hai **dự kiến ném exception**, không phải cách dựng descriptor dùng được. Ví dụ chương trình đầy đủ ở dưới bắt đúng exception và tiếp tục chạy.
+The second line **is expected to throw an exception**, not a valid way to build a descriptor. The full program below catches the exception cleanly and continues running.
 
-Điều tương tự áp dụng cho `hidden.arrayType().descriptorString()`: chuỗi có thể nhận được, nhưng vì kiểu phần tử là hidden class, nó **không tạo được nominal `ClassDesc` cho mảng đó**.
+The same applies to `hidden.arrayType().descriptorString()`: a string is returned, yet because the element type is a hidden class, it **cannot construct a nominal `ClassDesc` for that array**.
 
-### 4.1. Vì sao không sửa chuỗi tên hoặc lắp `ClassDesc.of(...)` thủ công?
+### 4.1. Why Not Patch the Name String or Manually Construct `ClassDesc.of(...)`?
 
-`ClassDesc.of("HiddenTemplate")` biểu diễn **lớp thường** có binary name `HiddenTemplate`, không biểu diễn hidden class mà JVM đã sinh từ cùng bytecode. Nó không thể được “nâng cấp” bằng cách thêm hậu tố `/0x...` hoặc thay một vài ký tự trong `descriptorString()`.
+`ClassDesc.of("HiddenTemplate")` represents the **ordinary class** with binary name `HiddenTemplate`, not the hidden class the JVM defined from the same bytecode. It cannot be "upgraded" by appending `/0x...` or swapping characters in `descriptorString()`.
 
-Một `ClassDesc` có thể được tạo từ tên hợp lệ **ngay cả khi lớp có tên đó không tồn tại** trong môi trường giải quyết sau này. Bản thân việc tạo descriptor thành công không chứng minh nó trỏ tới đúng runtime class, càng không làm xuất hiện lại một hidden class đã được JVM định nghĩa trước đó.
+A `ClassDesc` can be constructed from any syntactically valid name **even if no class with that name exists** in the later resolution environment. Merely constructing a descriptor successfully does not prove it points to the intended runtime class, much less recover a previously JVM-defined hidden class.
 
-## 5. Thí nghiệm chạy thật: defineHiddenClass rồi gọi describeConstable
+## 5. Hands-On Experiment: `defineHiddenClass` Followed by `describeConstable`
 
-Để minh họa đúng Java 15+ mà không phải viết bytecode thủ công hoặc cài thư viện bên ngoài, ta tạo **hai lớp trong cùng một tệp nguồn**:
+To demonstrate Java 15+ cleanly without hand-crafting bytecode or installing external libraries, we place **two classes in the same source file**:
 
-- `HiddenConstableDemo` là lớp có `main`.
-- `HiddenTemplate` là lớp thường, package-private, có phương thức tĩnh `answer()` trả `42`.
+- `HiddenConstableDemo` is the class with `main`.
+- `HiddenTemplate` is an ordinary, package-private class with a static method `answer()` returning `42`.
 
-Sau khi biên dịch, `javac` tạo `HiddenTemplate.class` bên cạnh tệp class chính. Chương trình đọc các byte này và gọi:
+After compilation, `javac` creates `HiddenTemplate.class` alongside the main class file. The program reads those bytes and calls:
 
 ```java
 MethodHandles.lookup().defineHiddenClass(bytes, true)
 ```
 
-Đối số `true` yêu cầu khởi tạo hidden class. API trả về một `Lookup` có lookup class là hidden class mới; từ đó gọi `lookupClass()` để lấy `Class<?>` của nó. Class file đầu vào phải đáp ứng các yêu cầu về package và quyền truy cập của `Lookup`. Trong ví dụ, hai lớp nằm cùng **unnamed package**, nên có thể dùng lookup của chương trình chính; một dự án có package cần tổ chức các lớp đúng package tương ứng.
+The `true` argument requests initializing the hidden class. The API returns a `Lookup` whose lookup class is the new hidden class; from there, `lookupClass()` retrieves its `Class<?>`. The input class file must satisfy the `Lookup`'s package and access requirements. In the example, both classes reside in the **unnamed package**, allowing use of the main program's lookup; packaged projects should organize the classes in matching packages.
 
-### 5.1. Chương trình hoàn chỉnh
+### 5.1. Complete Program
 
-Lưu nội dung sau vào tệp **`HiddenConstableDemo.java`** bằng UTF-8:
+Save the following contents to **`HiddenConstableDemo.java`** encoded as UTF-8:
 
 ```java
 import java.io.InputStream;
@@ -205,16 +205,16 @@ class HiddenTemplate {
 }
 ```
 
-Chạy từ thư mục chứa `HiddenConstableDemo.java`, dùng **JDK 17 trở lên**:
+Run from the directory containing `HiddenConstableDemo.java`, using **JDK 17 or later**:
 
 ```bash
 javac --release 17 -encoding UTF-8 HiddenConstableDemo.java
 java HiddenConstableDemo
 ```
 
-Cần giữ tệp `HiddenTemplate.class` sau khi biên dịch vì chương trình đọc bytecode của nó làm đầu vào cho `defineHiddenClass`. Nếu chạy trong môi trường đóng gói, cách tải resource phải phản ánh cách tệp class được đưa vào classpath/module thực tế.
+Keep `HiddenTemplate.class` after compilation because the program reads its bytecode as input to `defineHiddenClass`. In packaged environments, resource loading must match how the class file is placed on the actual classpath or module path.
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ```text
 ordinaryNominal=true
@@ -232,28 +232,28 @@ ordinaryStillNamed=true
 invocable=true
 ```
 
-Diễn giải từng nhóm:
+Interpretation by group:
 
-- Bốn dòng đầu xác nhận mô tả danh định có thể tạo cho lớp thường, `String`, `int` và mảng lớp thường.
-- `isHidden=true` và `hiddenNominal=false` xác nhận hidden class tồn tại nhưng `describeConstable()` không mô tả được nó.
-- `arrayIsHidden=false` đi cùng `hiddenArrayNominal=false` cho thấy tính chất “không mô tả được” còn lan sang **kiểu mảng** chứa hidden element, dù mảng không tự là hidden class.
-- `nameHasSlash=true` cho thấy tên do JVM gắn cho hidden class không phải binary name thường dùng. Kiểm tra này **không giả định hậu tố cụ thể**.
-- `hiddenDescriptorRejected=true` xác nhận không thể lấy `descriptorString()` của hidden class rồi coi là descriptor hợp lệ để khởi tạo `ClassDesc`.
-- `notFoundByName=true` và `ordinaryStillNamed=true` phân biệt hidden class với lớp thường có bytecode ban đầu: lớp thường còn tra được theo binary name, hidden class không.
-- `invocable=true` chứng minh vẫn có thể gọi phương thức `answer()` bằng `MethodHandle` thông qua `Lookup` được trả về; thiếu mô tả danh định **không làm lớp trở nên không thể sử dụng**.
+- The first four lines confirm nominal descriptors can be created for an ordinary class, `String`, `int`, and an ordinary-class array.
+- `isHidden=true` and `hiddenNominal=false` confirm the hidden class exists yet `describeConstable()` cannot describe it.
+- `arrayIsHidden=false` paired with `hiddenArrayNominal=false` shows that "non-describability" propagates to an **array type** with a hidden element, even though the array itself is not a hidden class.
+- `nameHasSlash=true` shows the JVM-assigned hidden class name is not a conventional binary name. This check **assumes no specific suffix**.
+- `hiddenDescriptorRejected=true` confirms you cannot take `descriptorString()` of a hidden class and treat it as a valid descriptor to construct `ClassDesc`.
+- `notFoundByName=true` and `ordinaryStillNamed=true` distinguish the hidden class from the ordinary class providing the initial bytecode: the ordinary class remains findable by binary name, whereas the hidden class does not.
+- `invocable=true` proves you can still invoke `answer()` via `MethodHandle` through the returned `Lookup`; lacking a nominal descriptor **does not render the class unusable**.
 
-Không in trực tiếp tên hidden class ra phần stdout mong đợi: nó có phần hậu tố phát sinh trong quá trình chạy nên không phù hợp để kiểm thử so khớp chuỗi cố định.
+Do not print the hidden class name directly in expected stdout: it carries a runtime-generated suffix unsuitable for fixed string-matching assertions.
 
-## 6. `Optional.empty()` phải được xử lý như một trường hợp hợp lệ
+## 6. `Optional.empty()` Must Be Handled as a Valid Case
 
-Lỗi phổ biến là nghĩ hễ có `Class<?>` thì luôn có thể ép nó thành `ClassDesc`:
+A common mistake is thinking any `Class<?>` can always be turned into a `ClassDesc`:
 
 ```java
-// Dễ lỗi nếu type là hidden class hoặc loại không mô tả danh định được.
+// Error-prone if type is a hidden class or non-nominally-describable type.
 ClassDesc desc = type.describeConstable().orElseThrow();
 ```
 
-Cú pháp trên hợp lệ khi `type` được khai báo là `Class<?>` và có descriptor; riêng hidden class nó ném `NoSuchElementException`. Nếu nhiệm vụ của bạn **bắt buộc phải có descriptor danh định**, việc từ chối đầu vào không mô tả được là đúng, nhưng cần báo lỗi rõ ràng:
+The syntax above is valid when `type` is `Class<?>` and has a descriptor; for a hidden class, it throws `NoSuchElementException`. If your task **strictly requires a nominal descriptor**, rejecting non-describable inputs is right, yet you should report a clear error:
 
 ```java
 ClassDesc desc = type.describeConstable().orElseThrow(
@@ -261,7 +261,7 @@ ClassDesc desc = type.describeConstable().orElseThrow(
                 "Type has no nominal descriptor: " + type.getTypeName()));
 ```
 
-Nếu descriptor chỉ phục vụ logging, báo cáo hoặc tối ưu hóa và **không bắt buộc**, nên giữ luồng fallback:
+If the descriptor is only for logging, reporting, or optimization and is **optional**, keep a fallback branch:
 
 ```java
 String description = type.describeConstable()
@@ -269,119 +269,119 @@ String description = type.describeConstable()
         .orElse("<runtime-only / no nominal descriptor>");
 ```
 
-Hai đoạn trên là **mã minh họa bên trong phương thức** đã có biến `Class<?> type` và import `java.lang.constant.ClassDesc`, không phải hai chương trình độc lập.
+Both snippets above are **illustrative code inside a method** where `Class<?> type` and `import java.lang.constant.ClassDesc` are already present, not two standalone programs.
 
-Trong thiết kế framework, lựa chọn xử lý tùy mục tiêu:
+In framework design, choose handling according to your goal:
 
-- Cần **định danh ký hiệu lưu trữ dài hạn**: yêu cầu một loại có descriptor, hoặc lưu một định danh ứng dụng do bạn quản lý, nhưng đừng giả định tên runtime của hidden class có thể dùng để tải lại cùng lớp.
-- Cần **gọi phương thức lúc chạy**: tiếp tục truyền `Class<?>`, `Lookup` hoặc `MethodHandle` phù hợp trong bối cảnh runtime đang còn sử dụng được.
-- Cần **tạo schema hoặc metadata**: phân biệt “có thể mô tả danh định” và “chỉ dùng được qua đối tượng/runtime handle”; trả lỗi có lý do hoặc dùng biểu diễn nội bộ không tuyên bố khả năng resolve bằng tên.
+- Need a **long-term symbolic identifier for storage**: require a type with a descriptor, or store an application-managed identifier, never assuming a hidden class's runtime name can reload the same class.
+- Need **runtime method invocation**: continue passing `Class<?>`, `Lookup`, or an appropriate `MethodHandle` within the active runtime context.
+- Need **schema or metadata generation**: distinguish "nominally describable" from "usable only via runtime objects/handles"; fail with a reason or use an internal representation that does not claim name-based resolvability.
 
-### 6.1. Kiểm thử theo hợp đồng thay vì bắt message exception
+### 6.1. Contract-Based Testing Instead of Matching Exception Messages
 
-Một kiểm thử ổn định nên dùng:
+A stable test should use:
 
 ```java
 boolean cannotDescribe = hidden.describeConstable().isEmpty();
 boolean canDescribeOrdinary = String.class.describeConstable().isPresent();
 ```
 
-Với lời gọi `ClassDesc.ofDescriptor(hidden.descriptorString())`, có thể kiểm tra rằng nó ném `IllegalArgumentException`, không cần khớp **message** của exception vốn có thể khác giữa các phiên bản JDK.
+For `ClassDesc.ofDescriptor(hidden.descriptorString())`, assert that it throws `IllegalArgumentException`, without matching the exception **message**, which can vary across JDK versions.
 
-Nếu kiểm thử tên, so sánh **tính chất** thay vì toàn bộ tên sinh ngẫu nhiên; ví dụ `hidden.isHidden()` hoặc khả năng `Class.forName` không tìm được hidden class.
+When testing names, assert **properties** rather than the entire randomly generated name—for example, `hidden.isHidden()` or that `Class.forName` fails to find the hidden class.
 
-## 7. Phân biệt bốn thao tác dễ nhầm
+## 7. Distinguishing Four Easily Confused Operations
 
-| API | Nó làm gì? | Kết quả với hidden class |
+| API | What Does It Do? | Result for a Hidden Class |
 | --- | --- | --- |
-| `hidden.isHidden()` | Hỏi lớp đang đại diện có phải hidden class không | `true` |
-| `hidden.getName()` | Trả tên lớp lúc chạy dạng `String` | Có chuỗi tên không phải binary name |
-| `hidden.descriptorString()` | Trả chuỗi mô tả theo quy tắc `Class` | Có chuỗi, **nhưng không phải field descriptor hợp lệ** |
-| `hidden.describeConstable()` | Cố tạo `ClassDesc` danh định | `Optional.empty()` |
-| `Class.forName(hidden.getName())` | Cố tìm lớp bằng binary name | `ClassNotFoundException` |
-| `ClassDesc.ofDescriptor(hidden.descriptorString())` | Cố parse chuỗi thành descriptor danh định | `IllegalArgumentException` |
-| `hiddenLookup.findStatic(...)` | Tạo method handle với quyền lookup phù hợp | Có thể thành công và gọi được phương thức |
+| `hidden.isHidden()` | Asks whether the represented class is a hidden class | `true` |
+| `hidden.getName()` | Returns runtime class name as `String` | Returns a name string that is not a binary name |
+| `hidden.descriptorString()` | Returns descriptor string per `Class` rules | Returns a string, **but not a valid field descriptor** |
+| `hidden.describeConstable()` | Attempts to build a nominal `ClassDesc` | `Optional.empty()` |
+| `Class.forName(hidden.getName())` | Attempts to locate the class by binary name | `ClassNotFoundException` |
+| `ClassDesc.ofDescriptor(hidden.descriptorString())` | Attempts to parse the string into a nominal descriptor | `IllegalArgumentException` |
+| `hiddenLookup.findStatic(...)` | Creates a method handle with suitable lookup privileges | Can succeed and invoke the method |
 
-Không có mâu thuẫn giữa việc `descriptorString()` **trả `String`** và `describeConstable()` **trả empty**. Hai API phục vụ hợp đồng khác nhau; sự tồn tại của một chuỗi không chứng minh nó là descriptor danh định hợp lệ.
+There is no contradiction between `descriptorString()` **returning a `String`** and `describeConstable()` **returning empty**. The two APIs serve different contracts; the existence of a string does not prove it is a valid nominal descriptor.
 
-### 7.1. Dễ nhầm hidden class với lớp ẩn sau giới hạn truy cập
+### 7.1. Easily Confusing Hidden Classes with Access-Restricted Classes
 
-Một lớp `private` hoặc `package-private` thông thường vẫn có binary name và có thể có `ClassDesc` danh định, dù không phải caller nào cũng được truy cập hay resolve nó. **Giới hạn truy cập** khác **không có tên nhị phân** của hidden class.
+An ordinary `private` or `package-private` class still has a binary name and can have a nominal `ClassDesc`, even though not every caller can access or resolve it. **Access restriction** differs from a hidden class's **absence of a binary name**.
 
-Tương tự, việc có `ClassDesc` không đồng nghĩa mọi `Lookup` đều giải quyết được nó: kết quả còn liên quan tới class loader, module và quyền truy cập. Ngược lại, việc thiếu `ClassDesc` không khiến một `MethodHandle` đang hoạt động trở thành vô hiệu chỉ vì lớp đích là hidden.
+Similarly, having a `ClassDesc` does not mean every `Lookup` can resolve it: resolution also depends on class loaders, modules, and access permissions. Conversely, lacking a `ClassDesc` does not invalidate a working `MethodHandle` merely because the target class is hidden.
 
-## 8. Những lựa chọn thiết kế thực tế
+## 8. Practical Design Choices
 
-### 8.1. Công cụ sinh mã hoặc framework runtime
+### 8.1. Code Generators or Runtime Frameworks
 
-Trong những trường hợp framework tạo lớp phụ trợ khi chạy, hãy phân biệt:
+When a framework creates helper classes at runtime, distinguish:
 
-- **Mục tiêu cần một lớp được tái tham chiếu bằng tên**: hidden class không đáp ứng hợp đồng đó. Nếu thành phần khác nhất định phải tìm lớp bằng binary name, cần chọn cơ chế thiết kế lớp **có tên phù hợp**.
-- **Mục tiêu chỉ gọi hành vi trong cùng runtime**: giữ lookup/handle hoặc đối tượng lớp thích hợp, không cố serialize một tên hidden class rồi gọi `Class.forName` ở lần chạy sau.
-- **Mục tiêu xuất descriptor vào metadata**: gọi `describeConstable()` và xử lý `Optional.empty()` như nhánh thiết kế bình thường, không coi là JVM lỗi.
+- **Goal requires a class re-referenced by name**: hidden classes do not meet that contract. If another component must locate the class by binary name, choose a **suitable named-class** design.
+- **Goal is only invoking behavior within the same runtime**: retain the appropriate lookup/handle or class object, rather than serializing a hidden class name to call `Class.forName` on a later run.
+- **Goal is emitting descriptors into metadata**: call `describeConstable()` and treat `Optional.empty()` as a normal design branch, not a JVM bug.
 
-Không nên suy đoán mọi lớp do thư viện động tạo đều là hidden class. Dùng `clazz.isHidden()` nếu cần kiểm tra thực tế; implementation detail của thư viện có thể đổi giữa các phiên bản.
+Do not assume every dynamically generated library class is a hidden class. Use `clazz.isHidden()` when you need to check in practice; library implementation details can change across versions.
 
-### 8.2. Lưu trữ, cache và tương thích giữa các lần chạy
+### 8.2. Storage, Caching, and Cross-Run Compatibility
 
-Giá trị `hidden.getName()` không phải **định danh bền vững để tái tạo lớp**. Nếu ứng dụng cần lưu lại thông tin nghiệp vụ, hãy lưu **định danh nghiệp vụ** hoặc cấu hình có thể tái tạo logic, không dùng chuỗi tên hidden class làm khóa để nạp lại đúng `Class<?>` sau khi restart.
+The value of `hidden.getName()` is not a **persistent identifier for reconstructing a class**. If an application must persist domain information, store a **business identifier** or configuration capable of regenerating the logic, rather than using the hidden class name string as a key to reload the exact `Class<?>` after a restart.
 
-Một `ClassDesc` của lớp thường cũng không lưu đầy đủ identity của class loader. Do đó, ngay cả trong trường hợp có nominal descriptor, vẫn phải suy xét ngữ cảnh resolve. Điều này không phải ngoại lệ của hidden class mà là giới hạn chung của việc mô tả bằng tên.
+Even a `ClassDesc` of an ordinary class does not capture full class-loader identity. Thus, even when a nominal descriptor exists, you must still consider the resolution context. This is not an exception specific to hidden classes, but a general limitation of name-based descriptions.
 
-### 8.3. Không dùng hidden class để che giấu lỗ hổng bảo mật
+### 8.3. Do Not Use Hidden Classes to Obscure Security Flaws
 
-Hidden class giúp thiết kế các thành phần runtime không cần tên nhị phân công khai; nó không phải một cơ chế *sandbox* hoặc hàng rào truy cập thay cho các quy tắc bảo mật, module và capability. Chương trình mẫu đã chủ động dùng `Lookup` để gọi thành công phương thức trên hidden class.
+Hidden classes help design runtime components without public binary names; they are not a *sandbox* or access barrier replacing security, module, and capability rules. The sample program deliberately used `Lookup` to successfully invoke a method on the hidden class.
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common Errors and Fixes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Error | Why It Is Wrong | How to Handle |
 | --- | --- | --- |
-| Gọi `hidden.describeConstable().get()` | `Optional` rỗng đối với hidden class | Dùng `isPresent`/`isEmpty`, `orElse` hoặc nhánh lỗi rõ ràng |
-| Nghĩ `Class<?>` tồn tại thì descriptor phải tồn tại | Đối tượng runtime khác mô tả danh định | Dựa vào kết quả `describeConstable()` |
-| Dùng `!clazz.isHidden()` để suy ra `describeConstable().isPresent()` | Mảng của hidden class có `isHidden=false` nhưng descriptor rỗng | Kiểm tra `Optional` thực sự |
-| Dùng `ClassDesc.ofDescriptor(hidden.descriptorString())` | Chuỗi descriptor của hidden class không phải field descriptor hợp lệ | Không ép; dùng runtime `Class<?>`/`Lookup` nếu cần |
-| Gọi `Class.forName(hidden.getName())` để tìm lớp đã tạo | Tên hidden class không phải binary name | Giữ tham chiếu runtime hoặc thiết kế cơ chế lớp có tên |
-| Lưu hậu tố `/0x...` rồi mong nạp lại ở lần chạy khác | Tên phát sinh trong runtime, không phải định danh bền | Lưu định danh nghiệp vụ hoặc cấu hình tạo lớp |
-| Cho rằng thiếu `ClassDesc` nghĩa là không thể gọi phương thức | `MethodHandle` và `Lookup` có thể làm việc với `Class<?>` thực | Tách khả năng “mô tả theo tên” khỏi “thực thi” |
-| Hardcode toàn bộ `getName()` trong unit test | Hậu tố sinh ra có thể thay đổi | Kiểm tra `isHidden`, `Optional.empty` hoặc thuộc tính ổn định |
-| Nhầm class `HiddenTemplate` với hidden class định nghĩa từ bytecode của nó | Hai `Class<?>` khác nhau dù bytecode cùng xuất phát từ một file | Đối chiếu `Class<?>` trả về từ `hiddenLookup.lookupClass()` |
-| Định nghĩa hidden class từ package sai hoặc thiếu quyền lookup | `defineHiddenClass` kiểm tra package và quyền truy cập | Đặt bytecode cùng runtime package, dùng lookup hợp lệ, xử lý exception thật |
+| Calling `hidden.describeConstable().get()` | The `Optional` is empty for hidden classes | Use `isPresent`/`isEmpty`, `orElse`, or an explicit error branch |
+| Thinking `Class<?>` existing means a descriptor must exist | Runtime object differs from nominal descriptor | Rely on the result of `describeConstable()` |
+| Using `!clazz.isHidden()` to infer `describeConstable().isPresent()` | Arrays of hidden classes have `isHidden=false` yet empty descriptors | Inspect the actual `Optional` |
+| Calling `ClassDesc.ofDescriptor(hidden.descriptorString())` | Hidden class descriptor string is not a valid field descriptor | Do not force it; use runtime `Class<?>`/`Lookup` if needed |
+| Calling `Class.forName(hidden.getName())` to look up the created class | Hidden class name is not a binary name | Keep runtime references or design a named-class mechanism |
+| Saving the `/0x...` suffix expecting to reload in another run | Name is generated at runtime, not a durable identifier | Store business IDs or class-generation config |
+| Thinking missing `ClassDesc` means methods cannot be called | `MethodHandle` and `Lookup` work with the real `Class<?>` | Separate "nominal description" from "execution" |
+| Hardcoding full `getName()` in unit tests | Generated suffix may vary | Assert `isHidden`, `Optional.empty`, or stable properties |
+| Confusing `HiddenTemplate` with the hidden class defined from its bytecode | Two distinct `Class<?>` objects despite bytecode coming from one file | Check the `Class<?>` returned by `hiddenLookup.lookupClass()` |
+| Defining a hidden class from the wrong package or with insufficient lookup rights | `defineHiddenClass` checks package and access privileges | Place bytecode in the same runtime package, use a valid lookup, handle real exceptions |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** `Class<?> hidden` được tạo bằng `Lookup.defineHiddenClass`. `hidden.isHidden()` là `true`. Vậy `hidden.describeConstable().isPresent()` có giá trị gì?
+**Exercise 1.** `Class<?> hidden` is created via `Lookup.defineHiddenClass`. `hidden.isHidden()` is `true`. What is the value of `hidden.describeConstable().isPresent()`?
 
-**Đáp án:** `false`. Nó trả `Optional.empty()` vì không có nominal descriptor cho hidden class.
+**Answer:** `false`. It returns `Optional.empty()` because there is no nominal descriptor for a hidden class.
 
-**Bài 2.** Nếu `Class<?> arrayType = hidden.arrayType();`, hãy dự đoán hai biểu thức:
+**Exercise 2.** Given `Class<?> arrayType = hidden.arrayType();`, predict both expressions:
 
 ```java
 arrayType.isHidden();
 arrayType.describeConstable().isPresent();
 ```
 
-**Đáp án:** Cả hai đều là `false`. Array class **không phải hidden class**, nhưng kiểu mảng có phần tử hidden cũng không thể mô tả danh định.
+**Answer:** Both are `false`. An array class is **not a hidden class**, yet an array type with a hidden element also cannot be described nominally.
 
-**Bài 3.** `hidden.descriptorString()` trả về một chuỗi không rỗng. Có thể lấy chuỗi đó rồi tạo `ClassDesc` tương ứng bằng `ClassDesc.ofDescriptor(...)` hay không?
+**Exercise 3.** `hidden.descriptorString()` returns a non-empty string. Can you take that string and construct a corresponding `ClassDesc` via `ClassDesc.ofDescriptor(...)`?
 
-**Đáp án:** Không. Đó không phải descriptor hợp lệ theo cú pháp field type descriptor của JVM đối với hidden class; ví dụ kiểm thử xác nhận `IllegalArgumentException`.
+**Answer:** No. For a hidden class, that is not a valid descriptor under the JVM field type descriptor grammar; the test example confirms `IllegalArgumentException`.
 
-**Bài 4.** Vì sao chương trình có thể gọi `hiddenLookup.findStatic(hidden, ...)` trong khi không gọi được `Class.forName(hidden.getName())`?
+**Exercise 4.** Why can the program call `hiddenLookup.findStatic(hidden, ...)` while it cannot call `Class.forName(hidden.getName())`?
 
-**Đáp án:** `Lookup` giữ quyền/ngữ cảnh và tham chiếu tới `Class<?>` thật trong runtime; `Class.forName` lại dùng tên nhị phân để tìm lớp, điều hidden class không cung cấp.
+**Answer:** `Lookup` holds privileges/context and a reference to the real runtime `Class<?>`; `Class.forName` relies on a binary name to find the class, which hidden classes do not provide.
 
-**Bài 5.** Một hàm phân tích kiểu phải xử lý lớp thường và hidden class. Cách nào đáng tin hơn: kiểm tra `!clazz.isHidden()` rồi gọi `describeConstable().get()`, hay dùng trực tiếp giá trị `Optional`?
+**Exercise 5.** A type-analysis function must handle both ordinary classes and hidden classes. Which is more reliable: checking `!clazz.isHidden()` and then calling `describeConstable().get()`, or inspecting the `Optional` directly?
 
-**Đáp án:** Dùng trực tiếp `Optional`, vì `isHidden() == false` không bảo đảm mô tả danh định được, ví dụ mảng của hidden class.
+**Answer:** Inspect the `Optional` directly, because `isHidden() == false` does not guarantee nominal describability—for instance, an array of a hidden class.
 
-## Ghi nhớ
+## Remember
 
-**Hidden class có thể tồn tại và hoạt động tại runtime nhưng không thể được mô tả danh định.** Với `Class<?>` đại diện cho hidden class, `describeConstable()` trả `Optional.empty()`; điều tương tự xảy ra với mảng có phần tử hidden class. `getName()` và `descriptorString()` không tạo ra một binary name hay `ClassDesc` hợp lệ để tìm lại hidden class. Khi thiết kế API/framework, hãy xử lý trường hợp không có nominal descriptor như một khả năng bình thường và phân biệt rõ **mô tả ký hiệu**, **định danh runtime** và **khả năng thực thi qua Lookup/MethodHandle**.
+**A hidden class can exist and execute at runtime without being nominally describable.** For a `Class<?>` representing a hidden class, `describeConstable()` returns `Optional.empty()`; the same applies to arrays whose element type is a hidden class. `getName()` and `descriptorString()` do not yield a valid binary name or `ClassDesc` to look up the hidden class again. When designing APIs and frameworks, handle the absence of a nominal descriptor as a normal case and clearly distinguish **symbolic description**, **runtime identity**, and **execution via Lookup/MethodHandle**.
 
-### Tài liệu Java chính thức (đang áp dụng)
+### Official Java Documentation (Still Applicable)
 
 - [OpenJDK JEP 371 — Hidden Classes (Java 15)](https://openjdk.org/jeps/371)
 - [Java SE 17 — Class: Hidden Classes, describeConstable, descriptorString, isHidden](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html)
 - [Java SE 17 — MethodHandles.Lookup: defineHiddenClass](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
-- [Java SE 17 — ClassDesc: mô tả danh định và ofDescriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/constant/ClassDesc.html)
-- [Java SE 17 — Constable: Optional của nominal descriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/constant/Constable.html)
+- [Java SE 17 — ClassDesc: nominal description and ofDescriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/constant/ClassDesc.html)
+- [Java SE 17 — Constable: Optional of nominal descriptor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/constant/Constable.html)

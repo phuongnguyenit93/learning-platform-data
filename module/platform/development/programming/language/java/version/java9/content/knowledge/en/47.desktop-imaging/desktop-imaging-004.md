@@ -1,82 +1,82 @@
-# Đọc và ghi TIFF bằng Image I/O chuẩn trong Java 9+
+# Reading and Writing TIFF with Standard Image I/O in Java 9+
 
-## 1. TIFF là gì và vì sao Java 9 đáng chú ý?
+## 1. What Is TIFF and Why Is Java 9 Notable?
 
-**TIFF (Tagged Image File Format)** là định dạng ảnh dựa trên các trường thông tin (*tags*) mô tả kích thước, cách tổ chức điểm ảnh, kiểu màu, cách nén, độ phân giải và nhiều loại metadata. TIFF thường được dùng trong quét tài liệu, lưu trữ ảnh chất lượng cao, xử lý ảnh nhiều trang và những hệ thống cần giữ thông tin kỹ thuật của ảnh.
+**TIFF (Tagged Image File Format)** is an image format built around information fields (*tags*) describing dimensions, pixel organization, color type, compression, resolution, and many kinds of metadata. TIFF is widely used in document scanning, high-quality image archiving, multi-page image processing, and systems that need to preserve technical image attributes.
 
-Khác với một tệp PNG thông thường chứa một ảnh, **một tệp TIFF có thể chứa nhiều ảnh/trang** (*multi-page TIFF*), mỗi trang có thể có kích thước, metadata và cách nén riêng.
+Unlike a typical PNG file containing a single image, **a TIFF file can contain multiple images/pages** (*multi-page TIFF*), where each page can have its own dimensions, metadata, and compression.
 
-Từ **JDK 9**, bộ plugin TIFF để **đọc và ghi** được tích hợp trong **Java Image I/O API chuẩn** của module `java.desktop`. Trong các JDK hiện đại, có thể sử dụng trực tiếp:
+Since **JDK 9**, TIFF plugins for both **reading and writing** have been built into the **standard Java Image I/O API** in the `java.desktop` module. In modern JDKs, you can directly use:
 
-- `javax.imageio.ImageIO` để đọc/ghi **một ảnh** theo cách đơn giản.
-- `javax.imageio.ImageReader` và `ImageWriter` để đọc/ghi **nhiều trang**, thiết lập codec, vùng ảnh và metadata.
-- `javax.imageio.plugins.tiff` để làm việc với các trường TIFF như `TIFFDirectory`, `TIFFField`, `BaselineTIFFTagSet` và các bộ tag khác.
+- `javax.imageio.ImageIO` for simple **single-image** reading and writing.
+- `javax.imageio.ImageReader` and `ImageWriter` for **multi-page** reading/writing, configuring codecs, image regions, and metadata.
+- `javax.imageio.plugins.tiff` to work with TIFF fields such as `TIFFDirectory`, `TIFFField`, `BaselineTIFFTagSet`, and other tag sets.
 
-Với tác vụ TIFF phổ biến, bạn **không cần thư viện đọc TIFF cũ hoặc API nội bộ `com.sun.*`**. Tuy nhiên, hỗ trợ TIFF chuẩn không đồng nghĩa có thể xử lý mọi biến thể TIFF hoặc mọi loại nén/không gian màu. Khi có plugin bên thứ ba, khả năng hỗ trợ còn có thể phụ thuộc plugin thực tế được chọn.
+For typical TIFF tasks, you **do not need legacy TIFF libraries or internal `com.sun.*` APIs**. However, standard TIFF support does not imply support for every TIFF variant or every compression/color space. When third-party plugins are installed, support can also depend on the actual plugin selected.
 
-Bài này dùng **Java 17+**, chỉ gọi API chuẩn còn hiện hành; các ví dụ cũng chạy trên JDK mới hơn.
+This lesson uses **Java 17+**, calling only standard, currently supported APIs; the examples also run on newer JDKs.
 
-## 2. Phân biệt một ảnh, nhiều trang, pixels và metadata
+## 2. Distinguishing Single Images, Multi-Page Files, Pixels, and Metadata
 
-Hãy phân biệt bốn khái niệm:
+Keep these four concepts distinct:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `BufferedImage` | Dữ liệu ảnh trong bộ nhớ Java: pixels, raster, color model; **không đại diện cho toàn bộ tập trang hoặc mọi tag TIFF**. |
-| `ImageIO.read(...)` | Tiện ích đọc **ảnh đầu tiên** mà reader hỗ trợ từ file/stream. |
-| `ImageReader` | Bộ giải mã cung cấp thông tin từng ảnh: `getNumImages`, `getWidth`, `getHeight`, `read(index)`, `getImageMetadata(index)`. |
-| `ImageWriter` | Bộ mã hóa có thể ghi một ảnh hoặc một chuỗi ảnh bằng `prepareWriteSequence` / `writeToSequence` / `endWriteSequence`. |
-| `IIOMetadata`, `TIFFDirectory` | Đọc hoặc cấu hình các trường metadata của TIFF (chẳng hạn compression, resolution, orientation, Exif). |
+| `BufferedImage` | Image data in Java memory: pixels, raster, color model; **does not represent the entire page set or all TIFF tags**. |
+| `ImageIO.read(...)` | Convenience utility that reads the **first image** supported by a reader from a file/stream. |
+| `ImageReader` | Decoder exposing per-image details: `getNumImages`, `getWidth`, `getHeight`, `read(index)`, `getImageMetadata(index)`. |
+| `ImageWriter` | Encoder capable of writing a single image or a sequence of images via `prepareWriteSequence` / `writeToSequence` / `endWriteSequence`. |
+| `IIOMetadata`, `TIFFDirectory` | Reads or configures TIFF metadata fields (such as compression, resolution, orientation, Exif). |
 
-Một cách hình dung:
+A helpful mental model:
 
 ```text
 scan.tif
 ├── TIFF header
-├── Image File Directory (IFD) trang 0
-│   ├── Tags: kích thước, nén, màu, độ phân giải...
-│   └── Pixel data trang 0
-├── IFD trang 1
-│   ├── Tags riêng của trang 1
-│   └── Pixel data trang 1
+├── Image File Directory (IFD) page 0
+│   ├── Tags: dimensions, compression, color, resolution...
+│   └── Pixel data page 0
+├── IFD page 1
+│   ├── Page 1's own tags
+│   └── Pixel data page 1
 └── ...
 ```
 
-**IFD (Image File Directory)** là cấu trúc gắn các tag của một ảnh/trang. Nhiều TIFF có nhiều IFD được nối với nhau. Vì vậy, thao tác `ImageIO.read(file)` trả về **một `BufferedImage`**, không phải danh sách toàn bộ IFD và không bảo toàn mặc định metadata khi bạn ghi lại ảnh đó.
+An **IFD (Image File Directory)** is the structure holding the tags of an image/page. Multi-page TIFFs chain multiple IFDs together. Consequently, `ImageIO.read(file)` returns **a single `BufferedImage`**, not a list of all IFDs, and does not automatically preserve metadata if you write that image back out.
 
-## 3. Cách nhanh nhất: đọc/ghi TIFF một trang
+## 3. Fastest Way: Reading and Writing Single-Page TIFF
 
-`ImageIO` chọn một plugin Image I/O đã đăng ký thông qua cơ chế SPI. Hai phương thức ngắn gọn:
+`ImageIO` selects a registered Image I/O plugin via the SPI mechanism. Two concise calls:
 
 ```java
 BufferedImage image = ImageIO.read(Path.of("source.tif").toFile());
 if (image == null) {
-    throw new IOException("Không có ImageReader phù hợp");
+    throw new IOException("No suitable ImageReader available");
 }
 
 boolean written = ImageIO.write(
         image, "TIFF", Path.of("copy.tif").toFile());
 if (!written) {
-    throw new IOException("Không có ImageWriter TIFF");
+    throw new IOException("No TIFF ImageWriter available");
 }
 ```
 
-**Đây là đoạn minh họa, không phải lớp Java độc lập**: cần import `java.awt.image.BufferedImage`, `java.nio.file.Path`, `javax.imageio.ImageIO`, `java.io.IOException` và phải có `source.tif` hợp lệ.
+**This is an illustrative snippet, not a standalone Java class**: you must import `java.awt.image.BufferedImage`, `java.nio.file.Path`, `javax.imageio.ImageIO`, and `java.io.IOException`, and have a valid `source.tif`.
 
-Ý nghĩa:
+Key points:
 
-1. `ImageIO.read` phát hiện định dạng nhờ nội dung/file header khi có reader thích hợp. File chưa giải mã được có thể gây `IOException`; nếu không có reader phù hợp, có thể nhận `null`.
-2. `ImageIO.write(image, "TIFF", file)` yêu cầu writer có tên định dạng `TIFF` và trả `false` nếu không tìm thấy writer; các lỗi I/O có thể ném exception.
-3. `BufferedImage` chỉ giữ pixels/color model. **Không mong đợi metadata, tất cả trang, EXIF, orientation, ICC profile, DPI hoặc tag tùy biến tự được sao chép** khi `read` rồi `write` theo cách này.
-4. Dạng `File` tiện cho bài học; với stream và tài nguyên cần điều khiển chặt, dùng `ImageInputStream` và `ImageOutputStream` cùng `try-with-resources`.
+1. `ImageIO.read` detects the format from file content/header when a suitable reader exists. Undecodable files can throw `IOException`; if no reader matches, `null` may be returned.
+2. `ImageIO.write(image, "TIFF", file)` requests a writer with format name `TIFF` and returns `false` if none is found; I/O errors can throw exceptions.
+3. `BufferedImage` holds only pixels and color model. **Do not expect metadata, all pages, EXIF, orientation, ICC profiles, DPI, or custom tags to be copied automatically** when reading and writing this way.
+4. `File` is convenient for tutorials; for streams and strict resource control, use `ImageInputStream` and `ImageOutputStream` with `try-with-resources`.
 
-Khi cần xử lý TIFF nhiều trang hoặc điều khiển compression, chuyển sang API ở các mục tiếp theo.
+When you need multi-page TIFF handling or compression control, switch to the APIs in the following sections.
 
-## 4. Ví dụ hoàn chỉnh: tạo, đọc TIFF một trang và TIFF hai trang
+## 4. Complete Example: Creating and Reading Single-Page and Two-Page TIFFs
 
-Chương trình bên dưới **tự sinh dữ liệu ảnh**, ghi `single.tif` (một trang) và `pages.tif` (hai trang), sau đó đọc lại để xác minh kích thước và pixels. Không cần tải tệp mẫu, mở giao diện desktop, cài database hoặc thêm dependency.
+The program below **generates its own image data**, writes `single.tif` (one page) and `pages.tif` (two pages), then reads them back to verify dimensions and pixels. No sample file downloads, desktop UI, database, or external dependencies are needed.
 
-Lưu toàn bộ mã vào **`TiffImageIODemo.java`**:
+Save the complete code as **`TiffImageIODemo.java`**:
 
 ```java
 import java.awt.image.BufferedImage;
@@ -177,14 +177,14 @@ public class TiffImageIODemo {
 }
 ```
 
-Trong thư mục trống chứa file Java, biên dịch và chạy:
+In an empty directory containing the Java file, compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TiffImageIODemo.java
 java TiffImageIODemo
 ```
 
-**Stdout chính xác** trên JDK có plugin TIFF chuẩn:
+**Exact stdout** on a JDK with the standard TIFF plugin:
 
 ```text
 Single page: 8x6
@@ -195,44 +195,44 @@ Page 1: 4x3
 Page 1 pixel matches: true
 ```
 
-Sau khi chạy, thư mục có thêm hai file `single.tif` và `pages.tif`. Kết quả này được kiểm chứng bằng biên dịch `--release 17` và chạy trên OpenJDK 24.
+After running, the directory contains two new files, `single.tif` and `pages.tif`. This result was verified by compiling with `--release 17` and running on OpenJDK 24.
 
-### Hiểu cơ chế ghi
+### Understanding the write path
 
-- `ImageIO.write(first, "TIFF", ...)` tạo **một trang**, không tự tạo sequence.
-- `getImageWritersByFormatName("TIFF")` trả iterator writer; code kiểm tra `hasNext()` trước khi gọi `next()` để tránh giả định plugin luôn có mặt.
-- `ImageIO.createImageOutputStream` tạo stream cho plugin, còn `writer.setOutput` gắn writer với stream đó.
-- `writer.canWriteSequence()` kiểm tra khả năng ghi nhiều ảnh. Plugin TIFF chuẩn hiện đại hỗ trợ điều này.
-- `prepareWriteSequence(null)` chuẩn bị container TIFF; `writeToSequence(new IIOImage(...), null)` thêm từng trang, với metadata và write param mặc định. `endWriteSequence()` đóng chuỗi, hoàn tất các cấu trúc liên kết cần thiết của TIFF.
-- `writer.dispose()` giải phóng tài nguyên nội bộ của writer, còn `try-with-resources` đóng `ImageOutputStream`. Hai việc là **khác nhau**.
+- `ImageIO.write(first, "TIFF", ...)` writes **one page**, not a sequence.
+- `getImageWritersByFormatName("TIFF")` returns a writer iterator; the code checks `hasNext()` before calling `next()` rather than assuming a plugin is always present.
+- `ImageIO.createImageOutputStream` creates a stream for the plugin, and `writer.setOutput` attaches the writer to that stream.
+- `writer.canWriteSequence()` checks multi-image write capability. Modern standard TIFF plugins support this.
+- `prepareWriteSequence(null)` initializes the TIFF container; `writeToSequence(new IIOImage(...), null)` appends each page with default metadata and write parameters. `endWriteSequence()` closes the sequence, finalizing the required TIFF link structures.
+- `writer.dispose()` frees internal writer resources, whereas `try-with-resources` closes the `ImageOutputStream`. The two operations are **distinct**.
 
-### Hiểu cơ chế đọc
+### Understanding the read path
 
-- `ImageIO.getImageReaders(input)` tìm reader có thể nhận dạng nội dung của stream (không phụ thuộc tên đuôi file).
-- `reader.setInput(input, false, false)` cấu hình stream có khả năng truy cập trang theo chỉ số, không chỉ “đọc tiến” và không bỏ qua metadata.
-- `reader.getNumImages(true)` cho phép quét stream để biết số trang thực. Việc quét có thể tốn thời gian với file lớn.
-- `reader.read(0)` và `reader.read(1)` đọc từng trang với chỉ số **bắt đầu từ 0**. Mỗi trang có thể có kích thước khác nhau.
-- `reader.dispose()` giải phóng bộ giải mã; `ImageInputStream.close()` được `try-with-resources` đảm bảo ngay cả khi có exception.
+- `ImageIO.getImageReaders(input)` locates a reader able to recognize the stream's contents (independent of file extension).
+- `reader.setInput(input, false, false)` configures the stream for indexed page access, not "seek-forward-only", and without ignoring metadata.
+- `reader.getNumImages(true)` allows scanning the stream to determine the true page count. Scanning can be expensive on large files.
+- `reader.read(0)` and `reader.read(1)` decode each page using **0-based** indexing. Each page can have different dimensions.
+- `reader.dispose()` releases the decoder; `ImageInputStream.close()` is guaranteed by `try-with-resources` even when exceptions occur.
 
-**Lưu ý:** chương trình chỉ chạy minh họa trên một thư mục riêng. Trong production, phải xử lý lỗi I/O khi đang viết sequence (có thể còn file dở dang), tránh ghi đè file đã có và lưu kết quả tạm trước khi chuyển file vào vị trí chính thức.
+**Note:** This program runs for demonstration in a dedicated directory. In production, handle I/O errors during sequence writes (which can leave partial files), avoid overwriting existing files, and write to a temporary file before moving it into its final location.
 
-## 5. Thứ tự API để xử lý TIFF nhiều trang
+## 5. API Call Sequence for Multi-Page TIFF
 
-Để đọc tất cả trang, trình tự thông thường là:
+To read all pages, the typical sequence is:
 
 ```text
 ImageInputStream
    → ImageIO.getImageReaders(input)
    → ImageReader.setInput(input)
    → ImageReader.getNumImages(true)
-   → lặp index 0 .. pages-1
-        ├── getWidth(index) / getHeight(index) trước khi giải mã
-        ├── read(index[, param]) để lấy pixels
-        └── getImageMetadata(index) nếu cần tags
-   → reader.dispose() và đóng input
+   → loop index 0 .. pages-1
+        ├── getWidth(index) / getHeight(index) before decoding
+        ├── read(index[, param]) to obtain pixels
+        └── getImageMetadata(index) if tags are needed
+   → reader.dispose() and close input
 ```
 
-Để ghi nhiều trang:
+To write multiple pages:
 
 ```text
 ImageOutputStream
@@ -243,22 +243,22 @@ ImageOutputStream
    → writeToSequence(IIOImage(page1), params)
    → ...
    → endWriteSequence()
-   → writer.dispose() và đóng output
+   → writer.dispose() and close output
 ```
 
-Một số điểm dễ nhầm:
+Several common pitfalls:
 
-1. `ImageIO.read("pages.tif")` **chỉ đọc một ảnh**, thường là trang đầu. Nếu mục tiêu là quét hồ sơ nhiều trang, phải dùng `ImageReader` và duyệt các index.
-2. `reader.getNumImages(false)` **có thể trả -1** nếu không thể biết số trang mà không quét; `true` cho phép quét khi cần. Không dùng `getNumImages(true)` nếu đã đặt `seekForwardOnly=true`, vì API có thể ném `IllegalStateException`.
-3. Không mặc định tất cả writer đều ghi sequence; luôn kiểm tra `canWriteSequence()`.
-4. Không giữ một loạt `BufferedImage` kích thước lớn trong bộ nhớ nếu chỉ cần xử lý trang một cách tuần tự. Có thể đọc và giải phóng từng trang tùy yêu cầu nghiệp vụ.
-5. Nếu muốn giữ lại thông tin ảnh gốc, phải xử lý metadata từng trang, không chỉ ghi pixels.
+1. `ImageIO.read("pages.tif")` **reads only one image**, usually the first page. If your goal is to process a multi-page document, use `ImageReader` and iterate through the indices.
+2. `reader.getNumImages(false)` **may return -1** if the page count cannot be known without scanning; `true` allows scanning when necessary. Do not call `getNumImages(true)` if `seekForwardOnly=true` was set, as the API can throw `IllegalStateException`.
+3. Do not assume every writer supports writing sequences; always check `canWriteSequence()`.
+4. Do not hold a large array of huge `BufferedImage` instances in memory when pages can be processed sequentially. Read and discard each page according to business needs.
+5. If original image attributes must be preserved, handle per-page metadata rather than writing pixels alone.
 
-## 6. Chọn nén TIFF bằng `ImageWriteParam`
+## 6. Choosing TIFF Compression with `ImageWriteParam`
 
-TIFF là container hỗ trợ nhiều kiểu mã hóa dữ liệu ảnh. Nén có thể **không mất dữ liệu** (ví dụ LZW/Deflate/PackBits trong các cấu hình phù hợp) hoặc **có mất dữ liệu** (ví dụ JPEG-in-TIFF). Sự hỗ trợ phụ thuộc plugin, loại ảnh, bit depth và không gian màu; không được xem tất cả thuật toán là bắt buộc.
+TIFF is a container supporting multiple image data encodings. Compression can be **lossless** (such as LZW/Deflate/PackBits in suitable configurations) or **lossy** (such as JPEG-in-TIFF). Support depends on the plugin, image type, bit depth, and color space; do not assume all algorithms are mandatory.
 
-API chọn compression:
+API for choosing compression:
 
 ```java
 ImageWriteParam param = writer.getDefaultWriteParam();
@@ -272,17 +272,17 @@ if (param.canWriteCompressed()) {
 writer.write(null, new IIOImage(image, null, null), param);
 ```
 
-Đây là **trích đoạn minh họa**, giả sử `writer` đã gắn `ImageOutputStream`, `image` là `BufferedImage` và đã import `ImageWriteParam`, `ImageWriter`, `IIOImage`, `Arrays`. Trình tự điều khiển cần nhớ:
+This is an **illustrative snippet**, assuming `writer` has an `ImageOutputStream` attached, `image` is a `BufferedImage`, and `ImageWriteParam`, `ImageWriter`, `IIOImage`, and `Arrays` are imported. Remember the control sequence:
 
-- Gọi `canWriteCompressed()` trước.
-- Lấy danh sách `getCompressionTypes()`; tên như `"LZW"` phải **khớp chính xác giá trị writer công bố**.
-- Đặt `MODE_EXPLICIT` **trước khi** gọi `setCompressionType(...)`.
-- Nếu writer không hỗ trợ `LZW`, chọn loại nén khác được công bố hoặc để mặc định, không ép chuỗi tùy ý.
-- Với ảnh trắng đen 1-bit, fax compression có quy tắc riêng; với nhiều loại ảnh RGB, LZW/Deflate thường là lựa chọn bảo toàn pixel. Không kết luận về kích thước tệp trước khi đo thực tế.
+- Call `canWriteCompressed()` first.
+- Retrieve `getCompressionTypes()`; names like `"LZW"` must **match the exact string advertised by the writer**.
+- Set `MODE_EXPLICIT` **before** calling `setCompressionType(...)`.
+- If the writer does not support `LZW`, pick another advertised compression type or keep the default instead of forcing an arbitrary string.
+- For 1-bit black-and-white images, fax compression has specific rules; for many RGB images, LZW/Deflate are common pixel-preserving choices. Do not draw conclusions about file size before measuring actual output.
 
-### Ví dụ nén LZW và đọc tag nén — chương trình độc lập
+### LZW compression and reading the compression tag — standalone program
 
-Để kiểm chứng metadata, file sau **chỉ sử dụng thư viện JDK**. Lưu vào `TiffDetailsDemo.java`:
+To verify metadata, the following file **uses only the JDK libraries**. Save as `TiffDetailsDemo.java`:
 
 ```java
 import javax.imageio.*;
@@ -343,14 +343,14 @@ public class TiffDetailsDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac --release 17 -encoding UTF-8 TiffDetailsDemo.java
 java TiffDetailsDemo
 ```
 
-Đầu ra trên **plugin TIFF chuẩn của OpenJDK 24**:
+Output on **OpenJDK 24's standard TIFF plugin**:
 
 ```text
 Compression available: true
@@ -359,13 +359,13 @@ Compression tag: 5
 Read pixel matches: true
 ```
 
-Trong TIFF chuẩn, **tag 259** (`Compression`) có giá trị **5** nghĩa là LZW. Chương trình lấy tag đó từ `reader.getImageMetadata(0)` rồi chuyển metadata thành `TIFFDirectory` để tra theo `BaselineTIFFTagSet.TAG_COMPRESSION`.
+In standard TIFF, **tag 259** (`Compression`) with value **5** means LZW. The program extracts that tag from `reader.getImageMetadata(0)` and converts the metadata into a `TIFFDirectory` to look up `BaselineTIFFTagSet.TAG_COMPRESSION`.
 
-Ví dụ này **cố ý yêu cầu LZW** và giả định plugin chuẩn có writer/reader TIFF và hỗ trợ LZW. Khi áp dụng với plugin khác, nên chuyển thành kiểm tra `hasNext()` và hỗ trợ `LZW` như trích đoạn trước để đưa ra thông báo rõ ràng thay vì dựa vào `next()` hay `setCompressionType` luôn thành công.
+This example **intentionally requires LZW** and assumes the standard plugin provides a TIFF writer/reader supporting LZW. When applying this with other plugins, switch to checking `hasNext()` and `LZW` support as in the previous snippet to emit clear errors instead of assuming `next()` or `setCompressionType` always succeeds.
 
-## 7. Metadata TIFF: tag, DPI, định hướng, Exif và thông tin cần giữ lại
+## 7. TIFF Metadata: Tags, DPI, Orientation, Exif, and Information to Preserve
 
-Khi đọc TIFF, pixels và metadata là hai nhánh thông tin:
+When reading TIFF, pixels and metadata form two branches of information:
 
 ```text
 ImageReader
@@ -374,34 +374,34 @@ ImageReader
                                  ↓
                      TIFFDirectory.createFromMetadata(...)
                                  ↓
-                           TIFFField theo mã tag
+                           TIFFField by tag number
 ```
 
-Các tag thường gặp:
+Common tags:
 
-| Tag hoặc thuộc tính | Ý nghĩa và điểm cần kiểm tra |
+| Tag or property | Meaning and what to check |
 | --- | --- |
-| `ImageWidth` / `ImageLength` | Chiều rộng/cao của trang. Có thể lấy nhanh hơn bằng `reader.getWidth(i)` / `getHeight(i)`. |
-| `BitsPerSample` / `SamplesPerPixel` | Độ sâu của mỗi kênh màu, số kênh; liên quan `ColorModel` và độ chính xác màu. |
-| `Compression` | Kiểu nén của trang, ví dụ 5 = LZW. |
-| `PhotometricInterpretation` | Diễn giải mẫu pixel là grayscale, RGB hoặc kiểu khác. |
-| `XResolution` / `YResolution` / `ResolutionUnit` | Độ phân giải in/quét; không đồng nghĩa kích thước pixel. |
-| `Orientation` | Cách định hướng hiển thị; pixels giải mã không phải lúc nào đã được xoay theo ý người dùng. |
-| Exif / GPS / ICC profile | Thông tin chụp, tọa độ hoặc quản lý màu; tùy file, plugin và bộ tag được hỗ trợ. |
+| `ImageWidth` / `ImageLength` | Page width/height. Can be queried faster via `reader.getWidth(i)` / `getHeight(i)`. |
+| `BitsPerSample` / `SamplesPerPixel` | Bit depth per color channel and channel count; tied to `ColorModel` and color precision. |
+| `Compression` | Page compression type, e.g., 5 = LZW. |
+| `PhotometricInterpretation` | Interprets pixel samples as grayscale, RGB, or another model. |
+| `XResolution` / `YResolution` / `ResolutionUnit` | Print/scan resolution; not synonymous with pixel dimensions. |
+| `Orientation` | Display orientation; decoded pixels are not always pre-rotated for display. |
+| Exif / GPS / ICC profile | Camera info, coordinates, or color management; depends on file, plugin, and supported tag sets. |
 
-API chuẩn `javax.imageio.plugins.tiff` cung cấp `TIFFDirectory` và các `TIFFTagSet`, giúp tránh thao tác trực tiếp cây DOM metadata một cách tùy tiện. `getImageMetadata(index)` trả `IIOMetadata` cho trang chỉ định, từ đó tra từng `TIFFField`. Khi cần ghi hoặc sửa tag, bạn có thể bắt đầu với `ImageWriter.getDefaultImageMetadata(...)`, chuyển sang `TIFFDirectory`, thay đổi field hợp lệ rồi chuyển về `IIOMetadata` bằng `getAsMetadata()` để cung cấp trong `IIOImage`.
+The standard `javax.imageio.plugins.tiff` API provides `TIFFDirectory` and `TIFFTagSet` classes, avoiding ad-hoc DOM metadata tree manipulation. `getImageMetadata(index)` returns the `IIOMetadata` for the specified page, from which individual `TIFFField` values can be retrieved. When writing or updating tags, you can start with `ImageWriter.getDefaultImageMetadata(...)`, convert to a `TIFFDirectory`, modify valid fields, and convert back to `IIOMetadata` via `getAsMetadata()` to pass inside `IIOImage`.
 
-**Không xem metadata là dữ liệu trang trí:** thay tag DPI, Orientation, ICC hay chứng cứ quy trình có thể làm thay đổi kết quả hiển thị/xử lý. Một thao tác “đọc ảnh rồi ghi ra file khác” mà bỏ `IIOMetadata` có thể **mất metadata gốc**. Với tài liệu scan hay file cần bảo toàn, hãy đối chiếu thông tin trước/sau, hoặc dùng quy trình giữ metadata được kiểm thử.
+**Do not treat metadata as decorative data:** changing DPI, Orientation, ICC, or workflow tags can alter display or processing outcomes. A "read image then write to another file" operation that omits `IIOMetadata` can **lose original metadata**. For scanned documents or archival files, compare attributes before and after, or use a tested metadata-preserving pipeline.
 
-## 8. Đọc một vùng ảnh và giảm độ phân giải khi giải mã
+## 8. Reading a Subregion and Subsampling During Decoding
 
-Một TIFF lớn có thể có hàng chục nghìn pixel mỗi chiều. Thay vì dùng toàn bộ ảnh khi chỉ cần thumbnail hay vùng kiểm tra, `ImageReadParam` hỗ trợ:
+A large TIFF can have tens of thousands of pixels per side. Instead of decoding the entire image when you only need a thumbnail or inspection region, `ImageReadParam` supports:
 
-- `setSourceRegion(Rectangle)`: chọn vùng hình chữ nhật nguồn.
-- `setSourceSubsampling(xSub, ySub, 0, 0)`: lấy mẫu thưa theo bước ngang/dọc.
-- `reader.getWidth(index)`, `getHeight(index)`: kiểm tra kích thước **trước khi** tạo ảnh có nhiều pixel.
+- `setSourceRegion(Rectangle)`: selects a rectangular source region.
+- `setSourceSubsampling(xSub, ySub, 0, 0)`: subsamples pixels by horizontal/vertical step.
+- `reader.getWidth(index)`, `getHeight(index)`: check dimensions **before** allocating a multi-megapixel image.
 
-Ví dụ trích đoạn (không độc lập; đã có `ImageReader reader` với input phù hợp và ảnh trang 0 ít nhất 800×600):
+Illustrative snippet (not standalone; requires an `ImageReader reader` with valid input and page 0 at least 800×600):
 
 ```java
 ImageReadParam param = reader.getDefaultReadParam();
@@ -413,81 +413,81 @@ System.out.println(preview.getWidth() + "x" +
                    preview.getHeight()); // 200x150
 ```
 
-Cần import `javax.imageio.ImageReadParam`, `java.awt.Rectangle`, `java.awt.image.BufferedImage`. Với vùng 400×300 và subsampling bước 2×2, kích thước đầu ra là 200×150.
+Import `javax.imageio.ImageReadParam`, `java.awt.Rectangle`, and `java.awt.image.BufferedImage`. With a 400×300 region and 2×2 subsampling, the output dimensions are 200×150.
 
-Trước khi đặt `Rectangle`, hãy xác nhận vùng nằm trong kích thước nguồn, không có chiều rộng/cao bằng 0 và không tràn số nguyên. Phần nhỏ hơn được giải mã **không bảo đảm** codec sẽ không cần đọc/giải nén thêm các strip/tile chứa vùng đó; hiệu quả CPU/RAM phụ thuộc plugin và cấu trúc file. Với ảnh scan cực lớn, kiểm tra hạn mức memory và streaming thực tế.
+Before setting `Rectangle`, confirm the region falls within source dimensions, has non-zero width/height, and does not overflow integers. Decoding a smaller region **does not guarantee** the codec avoids reading or decompressing enclosing strips/tiles; CPU and RAM efficiency depends on the plugin and file layout. For extremely large scans, check memory limits and actual streaming behavior.
 
-## 9. Tổ chức tài nguyên và xử lý lỗi đúng cách
+## 9. Resource Management and Proper Error Handling
 
-Đọc/ghi TIFF qua Image I/O có hai loại tài nguyên:
+Reading/writing TIFF via Image I/O involves two kinds of resources:
 
-1. **Stream I/O**: `ImageInputStream` / `ImageOutputStream` nên đóng bằng `try-with-resources`.
-2. **Codec instance**: `ImageReader` / `ImageWriter` có tài nguyên nội bộ và nên gọi `dispose()` trong `finally`.
+1. **I/O streams**: `ImageInputStream` / `ImageOutputStream` should be closed with `try-with-resources`.
+2. **Codec instances**: `ImageReader` / `ImageWriter` hold internal resources and should have `dispose()` called in `finally`.
 
-`dispose()` không phải lệnh thay thế cho `ImageInputStream.close()` / `ImageOutputStream.close()`. Ngược lại, đóng stream mà quên `dispose()` cũng không phải mẫu an toàn cho plugin có tài nguyên riêng.
+`dispose()` does not replace `ImageInputStream.close()` / `ImageOutputStream.close()`. Conversely, closing the stream while forgetting `dispose()` is also unsafe for plugins managing native or internal resources.
 
-Đối với sequence:
+For sequences:
 
-- Gọi `prepareWriteSequence` một lần khi bắt đầu.
-- Gọi `writeToSequence` theo đúng số trang.
-- Gọi `endWriteSequence` sau trang cuối để kết thúc cấu trúc file.
-- Nếu lỗi xảy ra khi đang ghi, file output có thể không hoàn chỉnh. Cần xóa tệp tạm hoặc để quy trình xử lý lỗi dọn dẹp; không đánh dấu file đã xuất bản thành công.
-- Với file output đang có, xác định chính sách ghi đè. Ví dụ này dùng `Path.of(...)` đơn giản vì chạy trong thư mục trống; ứng dụng thật nên xử lý tên file, quyền truy cập, tính nhất quán và di chuyển tệp tạm một cách chủ động.
+- Call `prepareWriteSequence` once at the start.
+- Call `writeToSequence` for each page.
+- Call `endWriteSequence` after the last page to finalize the file structure.
+- If an error occurs while writing, the output file may be incomplete. Delete temporary files or let error handling clean up; never mark a partial file as successfully published.
+- For existing output files, establish an overwrite policy. This example uses `Path.of(...)` directly because it runs in a clean folder; real applications should actively manage filenames, permissions, atomicity, and temporary-to-final file moves.
 
-Cần phân biệt lỗi **không có plugin** (`iterator.hasNext()==false` hoặc `ImageIO.write(...)==false`), lỗi **nội dung file** (`IOException`/`IIOException`) và lỗi **cấu hình param** (`IllegalArgumentException`, `UnsupportedOperationException`). Cách xử lý phụ thuộc loại lỗi; không mặc định một file lỗi có thể sửa chỉ bằng đổi đuôi `.tif`.
+Distinguish between **missing plugin** errors (`iterator.hasNext()==false` or `ImageIO.write(...)==false`), **file content** errors (`IOException`/`IIOException`), and **parameter configuration** errors (`IllegalArgumentException`, `UnsupportedOperationException`). Handling depends on the error category; never assume a corrupt file can be fixed just by renaming its `.tif` extension.
 
-## 10. Giới hạn và an toàn khi nhận TIFF từ nguồn không tin cậy
+## 10. Limitations and Safety When Handling Untrusted TIFFs
 
-TIFF là định dạng linh hoạt, nên **sự hiện diện của plugin TIFF không bảo đảm đọc mọi kiểu TIFF**. Một số khác biệt cần xem xét:
+TIFF is a flexible format, so **having a TIFF plugin does not guarantee reading every TIFF flavor**. Considerations include:
 
-- **Compression:** writer/reader thực tế có thể thiếu codec hoặc chỉ nhận kiểu nén trên ảnh một bit, RGB hoặc grayscale nhất định. Hỏi writer bằng `canWriteCompressed()` và `getCompressionTypes()`; kiểm thử file thật.
-- **Color model và bit depth:** ảnh 1-bit, 8-bit, 16-bit, palette, CMYK, nhiều kênh, alpha hoặc ICC có thể cho ra `BufferedImage` khác nhau; không ép mọi thứ về `TYPE_INT_RGB` nếu cần giữ độ chính xác khoa học hoặc dữ liệu màu.
-- **Multi-page và metadata:** đừng chỉ dùng `ImageIO.read`, đừng bỏ `IIOMetadata` khi công việc cần giữ thông tin; mỗi trang có thể khác kích thước/độ phân giải.
-- **Biến thể TIFF mở rộng:** không tự giả định BigTIFF, GeoTIFF hay mọi tag chuyên biệt của thiết bị đều được plugin JDK hỗ trợ đầy đủ, kể cả khi lớp `GeoTIFFTagSet` có tồn tại.
-- **Bảo mật và tài nguyên:** file chứa kích thước khai báo rất lớn, dữ liệu nén gây phình bộ nhớ, metadata không hợp lệ hoặc nhiều trang có thể tiêu tốn CPU, disk cache và RAM. Giới hạn kích thước file nhận vào, số trang, kích thước từng trang và tổng số pixel trước khi decode; xử lý timeout/quota ở tầng dịch vụ và cập nhật JDK định kỳ.
-- **Metadata nhạy cảm:** Exif/GPS, tên người quét, thiết bị, vị trí hoặc thông tin quy trình có thể bị nhúng trong TIFF. Khi xuất bản ảnh, phải quyết định rõ giữ hay loại bỏ metadata theo yêu cầu nghiệp vụ.
-- **Module runtime rút gọn:** plugin và API này thuộc `java.desktop`; khi tạo runtime bằng `jlink` cần có module tương ứng. Nếu dùng module Java tường minh, khai báo `requires java.desktop;`.
+- **Compression:** actual readers/writers may lack a codec or accept a compression type only for 1-bit, RGB, or specific grayscale images. Query the writer with `canWriteCompressed()` and `getCompressionTypes()`, and test with real files.
+- **Color model and bit depth:** 1-bit, 8-bit, 16-bit, palette, CMYK, multi-channel, alpha, or ICC-tagged images can produce different `BufferedImage` types; do not coerce everything to `TYPE_INT_RGB` if scientific precision or color data must be preserved.
+- **Multi-page and metadata:** do not rely solely on `ImageIO.read`, and do not discard `IIOMetadata` when attributes matter; each page can have different dimensions and resolution.
+- **Extended TIFF variants:** do not assume BigTIFF, GeoTIFF, or specialized device tags are fully handled by the JDK plugin, even though classes like `GeoTIFFTagSet` exist.
+- **Security and resources:** files declaring huge dimensions, compressed data causing memory expansion, malformed metadata, or large page counts can exhaust CPU, disk cache, and RAM. Enforce limits on input file size, page count, per-page dimensions, and total pixel count before decoding; apply service-level timeouts/quotas and keep the JDK updated.
+- **Sensitive metadata:** Exif/GPS, scanner operator names, device info, location, or workflow details can be embedded in TIFFs. When publishing images, explicitly decide whether to retain or strip metadata per business requirements.
+- **Trimmed runtime images:** these plugins and APIs belong to `java.desktop`; when building a custom runtime with `jlink`, include that module. With explicit Java modules, declare `requires java.desktop;`.
 
-Một câu hỏi đúng trước khi triển khai là: cần **xem/biến đổi pixels** hay cần **bảo toàn file TIFF nguyên trạng** (tất cả trang, tags, màu, chứng cứ quét)? Hai yêu cầu này dẫn tới các chiến lược khác nhau.
+A good question before implementing is: do you need to **view/transform pixels** or **preserve the TIFF file intact** (all pages, tags, color, scan provenance)? Those two requirements lead to different strategies.
 
-## 11. Những nhầm lẫn hay gặp
+## 11. Common Misconceptions
 
-| Vấn đề | Cách hiểu hoặc cách xử lý |
+| Misconception | Correct understanding or approach |
 | --- | --- |
-| “Java chỉ đọc PNG/JPEG, muốn TIFF phải tải plugin ngoài.” | Từ JDK 9, Java Image I/O chuẩn có TIFF reader và writer. Kiểm tra runtime/registry vì có thể bị thay đổi hoặc thêm plugin. |
-| “`ImageIO.read(file)` lấy đủ mọi trang của TIFF.” | Không. Dùng `ImageReader` cùng `read(index)` để lấy từng trang. |
-| “`ImageIO.write(..., "TIFF", file)` sẽ giữ mọi Exif/DPI.” | Không có bảo đảm. `BufferedImage` chủ yếu chứa pixels; quản lý `IIOMetadata` nếu cần giữ tags. |
-| “`ImageIO.write` không ném exception thì chắc đã ghi.” | Với phương thức trả `boolean`, vẫn cần kiểm tra kết quả `false` khi thiếu writer; lỗi I/O có thể ném exception. |
-| “`writer.writeToSequence` có thể gọi mà không chuẩn bị.” | Cần `canWriteSequence()` và `prepareWriteSequence(...)` trước, sau đó `endWriteSequence()`. |
-| “`getNumImages(false)` luôn biết số trang.” | Có thể trả `-1`; dùng `getNumImages(true)` khi cần quét, hoặc đọc tuần tự có kiểm soát. |
-| “Tên nén `LZW` dùng được với mọi writer.” | Kiểm tra `getCompressionTypes()` và loại pixel. |
-| “`Compression=5` nghĩa là nén mất dữ liệu.” | Trong TIFF, 5 là LZW, cơ chế nén không mất dữ liệu. |
-| “`dispose()` tự đóng file stream.” | Cần đóng stream I/O riêng bằng `try-with-resources`. |
-| “Giữ pixels giống nhau tức là mọi thứ đã được bảo toàn.” | Tags, ICC, DPI, nhiều trang, loại pixel và cách nén có thể đã thay đổi. |
-| “File TIFF không thể gây sự cố bộ nhớ vì được nén.” | Có thể gây cấp phát lớn sau giải nén; kiểm soát quota dựa trên số trang và kích thước. |
+| "Java only reads PNG/JPEG; TIFF requires an external plugin." | Since JDK 9, standard Java Image I/O includes a TIFF reader and writer. Check the runtime/registry as plugins can be added or altered. |
+| "`ImageIO.read(file)` reads all pages of a TIFF." | No. Use `ImageReader` with `read(index)` to read individual pages. |
+| "`ImageIO.write(..., "TIFF", file)` keeps all Exif/DPI." | Not guaranteed. `BufferedImage` primarily holds pixels; manage `IIOMetadata` if tags must be preserved. |
+| "If `ImageIO.write` doesn't throw, it must have written." | For the overload returning `boolean`, check for `false` when no writer exists; I/O errors can throw exceptions. |
+| "`writer.writeToSequence` can be called without setup." | Requires `canWriteSequence()` and `prepareWriteSequence(...)` first, followed by `endWriteSequence()`. |
+| "`getNumImages(false)` always knows the page count." | Can return `-1`; pass `getNumImages(true)` when scanning is acceptable, or read sequentially with bounds. |
+| "The `LZW` compression name works with every writer." | Check `getCompressionTypes()` and pixel format compatibility. |
+| "`Compression=5` means lossy compression." | In TIFF, 5 is LZW, which is lossless compression. |
+| "`dispose()` closes the file stream." | Close I/O streams separately with `try-with-resources`. |
+| "Identical pixels mean everything was preserved." | Tags, ICC, DPI, extra pages, pixel layout, and compression may have changed. |
+| "A compressed TIFF cannot cause memory exhaustion." | Decompression can trigger huge allocations; enforce quotas based on page count and dimensions. |
 
-## 12. Checklist kiểm thử cho ứng dụng xử lý TIFF
+## 12. Verification Checklist for TIFF Applications
 
-Để đánh giá chức năng thay vì chỉ nhìn phần mở rộng:
+Evaluate functionality beyond checking file extensions:
 
-1. **Khả năng:** `ImageIO.getImageReadersByFormatName("TIFF")` và `getImageWritersByFormatName("TIFF")` có provider không? Provider có hỗ trợ loại ảnh cần xử lý không?
-2. **Pixels:** đọc lại trang đã ghi và so sánh kích thước, một tập pixel đại diện, color model và số kênh.
-3. **Số trang:** với file nhiều trang, `getNumImages(true)` và `read(i)` có đúng thứ tự? Ảnh từng trang có đủ kích thước không?
-4. **Compression:** kiểm tra các tên được hỗ trợ; ghi với mode tường minh, đọc lại tag `Compression` và xác minh kết quả.
-5. **Metadata:** với bài toán cần giữ tag, so sánh resolution, orientation, ICC/Exif cùng tags bắt buộc trước/sau.
-6. **Biên và lỗi:** thử file trống, không phải TIFF, TIFF hỏng, một trang lớn, nhiều trang lớn và file không có quyền ghi.
-7. **Tài nguyên:** thử lặp nhiều lượt, xác nhận stream đóng, reader/writer dispose, quản lý file tạm và RAM/disk cache.
-8. **Tương thích:** kiểm tra trên **JDK thật sẽ triển khai**, plugin SPI đang dùng và các công cụ bên ngoài phải trao đổi TIFF.
+1. **Capabilities:** Do `ImageIO.getImageReadersByFormatName("TIFF")` and `getImageWritersByFormatName("TIFF")` return providers? Do they support the required image types?
+2. **Pixels:** Re-read written pages and compare dimensions, representative pixels, color model, and channel count.
+3. **Page count:** For multi-page files, do `getNumImages(true)` and `read(i)` match the expected order and per-page dimensions?
+4. **Compression:** Inspect supported compression names; write in explicit mode, read back the `Compression` tag, and verify the result.
+5. **Metadata:** When tag preservation is required, compare resolution, orientation, ICC/Exif, and mandatory tags before and after.
+6. **Edge cases and errors:** Test empty files, non-TIFFs, corrupt TIFFs, large single pages, large multi-page files, and unwritable destinations.
+7. **Resources:** Run repeated loops and confirm streams close, readers/writers are disposed, temporary files are cleaned up, and RAM/disk cache stay bounded.
+8. **Interoperability:** Test on the **actual deployment JDK**, active SPI plugins, and external tools that exchange TIFF files.
 
-Câu hỏi tự kiểm tra: Nếu có một file TIFF 10 trang, muốn lấy trang thứ 7 thì gọi API nào? **`ImageReader.read(6)`** sau khi thiết lập input phù hợp. Nếu muốn giữ tag DPI khi xuất file khác, `ImageIO.read` rồi `ImageIO.write` đã đủ chưa? **Chưa**: cần đọc và ghi metadata theo cách được kiểm chứng.
+Self-check question: Given a 10-page TIFF file, which API call retrieves page 7? **`ImageReader.read(6)`** after setting the input appropriately. If you need to preserve DPI tags when exporting to another file, is `ImageIO.read` followed by `ImageIO.write` sufficient? **No**: you need to read and write metadata using a verified approach.
 
-## Tài liệu chính thức (API hiện hành)
+## Official Documentation (Current APIs)
 
-- Java SE 26 — [`javax.imageio` package, danh sách format reader/writer chuẩn](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/package-summary.html): TIFF được hỗ trợ đọc và ghi.
-- Java SE 26 — [`javax.imageio.plugins.tiff`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/package-summary.html): package TIFF có từ Java 9, gồm `TIFFDirectory`, `TIFFField`, `TIFFTagSet` và `TIFFImageReadParam`.
-- Java SE 26 — [`ImageReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageReader.html): số ảnh, chỉ số trang, nguồn input, giới hạn `seekForwardOnly` và metadata.
-- Java SE 26 — [`ImageWriter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageWriter.html): ghi ảnh, ghi sequence, metadata và tài nguyên.
-- Java SE 26 — [`ImageWriteParam`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageWriteParam.html): chọn mode nén, compression type, tiling và subsampling.
-- Java SE 26 — [`TIFFDirectory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/TIFFDirectory.html): truy cập từng tag và chuyển đổi metadata.
+- Java SE 26 — [`javax.imageio` package, standard format reader/writer list](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/package-summary.html): TIFF is supported for both reading and writing.
+- Java SE 26 — [`javax.imageio.plugins.tiff`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/package-summary.html): TIFF package introduced in Java 9, containing `TIFFDirectory`, `TIFFField`, `TIFFTagSet`, and `TIFFImageReadParam`.
+- Java SE 26 — [`ImageReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageReader.html): image counts, page indices, input sources, `seekForwardOnly` constraints, and metadata.
+- Java SE 26 — [`ImageWriter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageWriter.html): writing images, writing sequences, metadata, and resources.
+- Java SE 26 — [`ImageWriteParam`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageWriteParam.html): compression modes, compression types, tiling, and subsampling.
+- Java SE 26 — [`TIFFDirectory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/TIFFDirectory.html): accessing individual tags and converting metadata.
 
-**Ghi nhớ:** Với TIFF một trang, `ImageIO.read/write` giúp bắt đầu nhanh. Với TIFF **nhiều trang, nén tường minh, metadata hoặc kiểm soát tài nguyên**, sử dụng `ImageReader`/`ImageWriter` và stream chuẩn, luôn kiểm tra khả năng plugin và đọc lại kết quả đã ghi.
+**Remember:** For single-page TIFFs, `ImageIO.read/write` gets you started quickly. For **multi-page TIFFs, explicit compression, metadata, or strict resource control**, use `ImageReader`/`ImageWriter` and standard streams, always verify plugin capabilities, and re-read written outputs.

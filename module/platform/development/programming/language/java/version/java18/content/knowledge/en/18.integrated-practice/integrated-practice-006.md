@@ -1,31 +1,31 @@
-# Tạo cặp fixture named module để so sánh quyền reflection và privateLookupIn()
+# Creating a Pair of Named Module Fixtures to Compare Reflection Permissions and `privateLookupIn()`
 
-> **Phạm vi:** Chương **Thực hành tổng hợp** của module `JAVA_VERSION_JAVA18`. Java 18 mang đến JEP 416 (tái triển khai core reflection bằng method handles), nhưng các hợp đồng công khai của `java.lang.reflect`, `java.lang.invoke.MethodHandles` và hệ thống module Java (JPMS) vẫn giữ vai trò quyết định quyền truy cập trên JDK hiện đại. Bài này xây dựng **hai named modules có thể chạy được** để so sánh public reflection, deep reflection và `MethodHandles.privateLookupIn()`. Chỉ sử dụng API hiện hành; không dựa vào lớp nội bộ JDK hoặc cách phá bỏ encapsulation trên diện rộng.
+> **Scope:** **Integrated Practice** chapter of module `JAVA_VERSION_JAVA18`. Java 18 introduces JEP 416 (reimplementing core reflection with method handles), yet the public contracts of `java.lang.reflect`, `java.lang.invoke.MethodHandles`, and the Java Platform Module System (JPMS) continue to govern access control on modern JDKs. This exercise builds **two runnable named modules** to compare public reflection, deep reflection, and `MethodHandles.privateLookupIn()`. Only current APIs are used; it does not rely on JDK internal classes or broad encapsulation-breaking flags.
 
-## 1. Mục tiêu của bài thực hành
+## 1. Exercise Objectives
 
-Sau bài này, người học có thể:
+After this exercise, learners will be able to:
 
-1. Tạo **module chứa đối tượng đích** `lab.vault` và **module thực hiện kiểm chứng** `lab.probe`.
-2. Phân biệt `requires`, `exports` và `opens` trong kiểm tra quyền JPMS.
-3. Dùng reflection để tìm public/private method và phân biệt **lấy metadata** với **quyền gọi method**.
-4. Quan sát `IllegalAccessException`, `InaccessibleObjectException` và giá trị của `trySetAccessible()` khi package chưa được mở.
-5. Kiểm chứng `MethodHandles.privateLookupIn()` chỉ thành công khi lookup caller có quyền phù hợp, module caller đọc module đích và package đích được mở cho caller.
-6. Chạy **hai cấu hình** trên JDK 18+: fixture A chỉ `exports`, fixture B có thêm `opens` được giới hạn cho module `lab.probe`.
-7. Nhận ra quyền truy cập được kiểm tra tại **giai đoạn khác nhau** đối với reflection và method handles.
+1. Create a **target module** `lab.vault` and a **verification module** `lab.probe`.
+2. Distinguish `requires`, `exports`, and `opens` in JPMS access checks.
+3. Use reflection to locate public/private methods and distinguish **retrieving metadata** from **permission to invoke a method**.
+4. Observe `IllegalAccessException`, `InaccessibleObjectException`, and the return value of `trySetAccessible()` when a package is not opened.
+5. Verify that `MethodHandles.privateLookupIn()` succeeds only when the caller lookup has sufficient privileges, the caller module reads the target module, and the target package is opened to the caller.
+6. Run **two configurations** on JDK 18+: Fixture A with `exports` only, and Fixture B adding qualified `opens` to module `lab.probe`.
+7. Recognize that access checks occur at **different stages** for reflection versus method handles.
 
-Các đầu ra cần xác minh gồm: tên module, quan hệ đọc module, trạng thái `exports/opens`, việc gọi public method, kết quả `trySetAccessible` và khả năng tạo private method handle.
+Outputs to verify include: module names, module readability, `exports/opens` status, public method invocation, `trySetAccessible` result, and ability to obtain a private method handle.
 
-## 2. Mô hình hai named modules
+## 2. Two-Named-Module Model
 
-Ta dùng đúng **hai named modules**:
+We use exactly **two named modules**:
 
-| Module | Chức năng | Cấu hình cần có |
+| Module | Role | Required Configuration |
 |---|---|---|
-| `lab.vault` | Chứa class `lab.vault.api.Vault` với public method và private method. | `exports lab.vault.api`; fixture B bổ sung `opens lab.vault.api to lab.probe`. |
-| `lab.probe` | Chứa `lab.probe.Main` để kiểm tra reflection và method handles. | `requires lab.vault` để đọc module đích và sử dụng public API. |
+| `lab.vault` | Contains `lab.vault.api.Vault` with a public method and a private method. | `exports lab.vault.api`; Fixture B adds `opens lab.vault.api to lab.probe`. |
+| `lab.probe` | Contains `lab.probe.Main` to test reflection and method handles. | `requires lab.vault` to read the target module and use its public API. |
 
-Sơ đồ phụ thuộc:
+Dependency diagram:
 
 ~~~text
                       requires lab.vault
@@ -38,25 +38,25 @@ Sơ đồ phụ thuộc:
 │ Reflection   │── public API ──────▶│ label()      │
 │ MethodHandles│                     │              │
 │              │── deep reflection ─▶│ reveal()     │
-└──────────────┘    cần opens       │ private      │
-                                    └──────────────┘
+└──────────────┘    requires opens   │ private      │
+                                     └──────────────┘
 ~~~
 
-Đây là hai module **có tên thật trong `module-info.java`**, không phải hai package trong cùng unnamed module. Sự khác biệt quan trọng vì JPMS áp dụng quy tắc đóng gói theo module.
+These are two **true named modules in `module-info.java`**, not two packages in the same unnamed module. This distinction matters because JPMS enforces encapsulation boundaries per module.
 
-### Vì sao cần cả exports và opens?
+### Why Are Both `exports` and `opens` Needed?
 
-- `exports lab.vault.api` làm **public type và public members** của package khả dụng cho module đọc `lab.vault`.
-- `opens lab.vault.api to lab.probe` cho phép **deep reflection** từ đúng module `lab.probe` vào package đó, theo điều kiện của API.
-- `exports` **không** tự cho phép gọi private method qua reflection.
-- `opens` **không biến** private method thành public method hay tự động bỏ access check của mọi thao tác.
-- `requires lab.vault` làm module `lab.probe` **đọc** module đích; đây cũng là một điều kiện để `privateLookupIn` hoạt động giữa hai named modules.
+- `exports lab.vault.api` makes **public types and public members** of the package accessible to modules reading `lab.vault`.
+- `opens lab.vault.api to lab.probe` grants **deep reflection** access to that package specifically from module `lab.probe`, subject to API rules.
+- `exports` does **not** automatically allow invoking private methods via reflection.
+- `opens` does **not** turn private methods into public methods or automatically bypass access checks on every operation.
+- `requires lab.vault` makes `lab.probe` **read** the target module; this is also a prerequisite for `privateLookupIn` across two named modules.
 
-Fixture này cố ý giữ `exports` ở cả hai cấu hình để phần **public access luôn thành công**. Khi so sánh, ta chỉ thay đổi quyền **mở package cho deep reflection**, không thay đổi tên class, code Java hay phương thức được kiểm thử.
+This fixture intentionally keeps `exports` in both configurations so **public access always succeeds**. When comparing, we toggle only whether the **package is opened for deep reflection**, without changing class names, Java code, or the tested methods.
 
-## 3. Chuẩn bị cấu trúc project
+## 3. Preparing the Project Structure
 
-Tạo các tệp dưới một thư mục thực hành riêng, ví dụ `named-module-access-lab`:
+Create the files under an isolated practice directory, such as `named-module-access-lab`:
 
 ~~~text
 named-module-access-lab/
@@ -72,18 +72,18 @@ named-module-access-lab/
 │       └── lab/
 │           └── probe/
 │               └── Main.java
-└── mods/                       # thư mục build, tạo khi biên dịch
+└── mods/                       # build directory, created during compilation
     ├── closed/
     └── opened/
 ~~~
 
-Tách `src/lab.vault` và `src/lab.probe` theo tên module giúp `javac --module-source-path src` nhận ra module chứa mỗi source file.
+Separating `src/lab.vault` and `src/lab.probe` by module name lets `javac --module-source-path src` recognize which module owns each source file.
 
-**Yêu cầu:** Dùng JDK **18 trở lên** với lệnh `java`, `javac` có hỗ trợ JPMS. Không cần Gradle, Maven, thư viện bên thứ ba hay cờ preview. Không chạy dưới classpath để kiểm chứng quyền module: khi chuyển sang unnamed module, các quy tắc deep reflection sẽ khác và làm bài test sai mục tiêu.
+**Requirement:** Use JDK **18 or later** with `java` and `javac` supporting JPMS. No Gradle, Maven, third-party libraries, or preview flags are needed. Do not run on the classpath to verify module permissions: moving to the unnamed module changes deep-reflection rules and invalidates the test objective.
 
-## 4. Fixture A: module đích chỉ exports, không opens
+## 4. Fixture A: Target Module with `exports` Only, No `opens`
 
-Tệp `src/lab.vault/module-info.java`:
+File `src/lab.vault/module-info.java`:
 
 ~~~java
 module lab.vault {
@@ -91,9 +91,9 @@ module lab.vault {
 }
 ~~~
 
-Module này cho phép ứng dụng bên ngoài import class public của package `lab.vault.api`. Nó **không** mở package cho module `lab.probe` thực hiện deep reflection.
+This module allows external applications to import public classes from `lab.vault.api`. It does **not** open the package to module `lab.probe` for deep reflection.
 
-Tệp `src/lab.vault/lab/vault/api/Vault.java`:
+File `src/lab.vault/lab/vault/api/Vault.java`:
 
 ~~~java
 package lab.vault.api;
@@ -112,15 +112,15 @@ public final class Vault {
 }
 ~~~
 
-Class được cố ý thiết kế nhỏ:
+The class is intentionally minimal:
 
-- `Vault` là public, nằm trong package đã `exports`.
-- `label()` là public instance method: caller khác module có thể dùng trực tiếp, qua reflection hoặc public method handle.
-- `reveal()` là private instance method: caller khác module **không** được phép gọi nếu không có quyền deep reflection.
-- `secret` là private field, giúp mở rộng bài test với `Field`.
-- Chuỗi `fixture-only` là dữ liệu thử nghiệm, **không** phải secret thật. Không lưu token hoặc mật khẩu thật trong fixture.
+- `Vault` is public and resides in an `exported` package.
+- `label()` is a public instance method: callers in other modules can invoke it directly, via reflection, or via a public method handle.
+- `reveal()` is a private instance method: callers in other modules **cannot** invoke it without deep-reflection access.
+- `secret` is a private field, allowing the test to extend to `Field`.
+- The string `fixture-only` is test data, **not** a real secret. Never store real tokens or passwords in fixtures.
 
-Tệp `src/lab.probe/module-info.java`:
+File `src/lab.probe/module-info.java`:
 
 ~~~java
 module lab.probe {
@@ -128,11 +128,11 @@ module lab.probe {
 }
 ~~~
 
-Không cần khai báo `opens` ở module `lab.probe`. Đây là **caller**; package phải được mở nằm trong **module đích `lab.vault`**. Nhầm lẫn vị trí khai báo `opens` là lỗi rất phổ biến.
+Do not declare `opens` in module `lab.probe`. That module is the **caller**; the package that must be opened belongs to **the target module `lab.vault`**. Placing `opens` in the wrong module is a very common mistake.
 
-## 5. Chương trình kiểm chứng chung cho cả hai cấu hình
+## 5. Shared Verification Program for Both Configurations
 
-Tệp `src/lab.probe/lab/probe/Main.java`:
+File `src/lab.probe/lab/probe/Main.java`:
 
 ~~~java
 package lab.probe;
@@ -174,14 +174,14 @@ public final class Main {
         check(readable, "lab.probe must read lab.vault");
         check(exported, "The target public package must be exported");
 
-        // 1. Public reflection luôn thành công ở hai fixture.
+        // 1. Public reflection always succeeds in both fixtures.
         Method publicMethod = Vault.class.getMethod("label");
         String publicResult = (String) publicMethod.invoke(target);
         System.out.println("PUBLIC_REFLECTION=" + publicResult);
         check("public:ok".equals(publicResult),
                 "Unexpected public reflection result");
 
-        // 2. Public MethodHandle cũng thành công.
+        // 2. Public MethodHandle also succeeds.
         MethodHandle publicHandle = MethodHandles.lookup().findVirtual(
                 Vault.class, "label",
                 MethodType.methodType(String.class));
@@ -192,7 +192,7 @@ public final class Main {
         check("public:ok".equals(publicHandleResult),
                 "Unexpected public handle result");
 
-        // 3. Tìm metadata private KHÔNG đồng nghĩa được phép invoke.
+        // 3. Discovering private metadata does NOT imply permission to invoke.
         Method privateMethod = Vault.class.getDeclaredMethod("reveal");
         System.out.println("PRIVATE_METADATA=" + privateMethod.getName());
 
@@ -205,7 +205,7 @@ public final class Main {
                     "PRIVATE_WITHOUT_OVERRIDE=IllegalAccessException");
         }
 
-        // 4. trySetAccessible: false khi chưa opens; true khi đã opens.
+        // 4. trySetAccessible: false without opens; true with opens.
         Method soft = Vault.class.getDeclaredMethod("reveal");
         boolean accessible = soft.trySetAccessible();
         System.out.println("TRY_SET_ACCESSIBLE=" + accessible);
@@ -221,7 +221,7 @@ public final class Main {
             System.out.println("PRIVATE_REFLECTION=DENIED");
         }
 
-        // 5. setAccessible(true) ném InaccessibleObjectException nếu bị chặn.
+        // 5. setAccessible(true) throws InaccessibleObjectException when blocked.
         Method strict = Vault.class.getDeclaredMethod("reveal");
         boolean inaccessible = false;
         try {
@@ -235,7 +235,7 @@ public final class Main {
         check(inaccessible != opened,
                 "Unexpected setAccessible result");
 
-        // 6. Field private tuân quy tắc opens tương tự.
+        // 6. Private fields follow the same opens rule.
         Field secretField = Vault.class.getDeclaredField("secret");
         boolean fieldAccessible = secretField.trySetAccessible();
         System.out.println("PRIVATE_FIELD_ACCESS=" + fieldAccessible);
@@ -247,7 +247,7 @@ public final class Main {
                     "PRIVATE_FIELD_VALUE=" + secretField.get(target));
         }
 
-        // 7. publicLookup không có MODULE+PRIVATE, dù package đã opens.
+        // 7. publicLookup lacks MODULE+PRIVATE, even when the package is opened.
         try {
             MethodHandles.privateLookupIn(
                     Vault.class, MethodHandles.publicLookup());
@@ -258,7 +258,7 @@ public final class Main {
                     "PUBLIC_LOOKUP_FOR_PRIVATE=IllegalAccessException");
         }
 
-        // 8. Lookup của class Main có quyền ban đầu phù hợp.
+        // 8. Lookup created in Main has full initial privileges.
         try {
             MethodHandles.Lookup privateLookup =
                     MethodHandles.privateLookupIn(
@@ -269,7 +269,7 @@ public final class Main {
 
             System.out.println("PRIVATE_LOOKUP=SUCCESS");
 
-            // Sang module khác, lookup kết quả mất quyền MODULE.
+            // Across modules, the resulting lookup drops MODULE mode.
             boolean hasModuleMode =
                     (privateLookup.lookupModes()
                             & MethodHandles.Lookup.MODULE) != 0;
@@ -295,20 +295,20 @@ public final class Main {
 }
 ~~~
 
-**Giải thích thiết kế kiểm thử:**
+**Test design notes:**
 
-- `Module.canRead`, `Module.isExported` và `Module.isOpen` cho biết chính xác quan hệ JPMS của **hai module đang chạy**, không phải suy đoán từ tên folder.
-- `getDeclaredMethod("reveal")` tìm metadata private ngay cả khi package chưa mở; lần gọi `invoke` ban đầu vẫn không đủ quyền.
-- `trySetAccessible()` và `setAccessible(true)` được gọi trên **hai đối tượng `Method` mới**, tránh việc một lần bật accessible trước đó làm sai ca kiểm thử sau.
-- `privateLookupIn` nhận `MethodHandles.lookup()` tạo trong `Main`, có quyền `MODULE` và `PRIVATE` ban đầu; ngược lại `publicLookup()` không có các quyền này.
-- `privateLookupIn` có thể ném `IllegalAccessException` khi package chưa được `opens`, dù public method của class vẫn truy cập được.
-- Khi private lookup thành công qua hai named modules, kết quả có quyền private trên target nhưng **không có `MODULE` mode**, theo hợp đồng cross-module.
-- `invokeExact(target)` đúng vì private handle được tạo bằng `findVirtual` với kiểu thực tế `(Vault)String` và call site trả `String`.
-- Các lệnh `check` giúp tránh báo thành công giả nếu cách đóng gói module hoặc cấu hình JVM khác với fixture dự kiến.
+- `Module.canRead`, `Module.isExported`, and `Module.isOpen` report the exact JPMS relationships of the **two running modules**, rather than guessing from folder names.
+- `getDeclaredMethod("reveal")` retrieves private metadata even when the package is closed; the initial `invoke` call still lacks permission.
+- `trySetAccessible()` and `setAccessible(true)` are called on **two separate `Method` instances**, preventing an earlier access override from skewing the subsequent test case.
+- `privateLookupIn` receives `MethodHandles.lookup()` created inside `Main`, which initially holds `MODULE` and `PRIVATE` modes; by contrast, `publicLookup()` lacks these modes.
+- `privateLookupIn` throws `IllegalAccessException` when the package is not `opened`, even though public methods of the class remain accessible.
+- When a private lookup succeeds across two named modules, the resulting lookup retains private access on the target yet **loses `MODULE` mode**, per the cross-module contract.
+- `invokeExact(target)` succeeds because the private handle created via `findVirtual` has exact type `(Vault)String` and the call site returns `String`.
+- The `check` assertions prevent false positives if module packaging or JVM settings differ from the expected fixture.
 
-## 6. Biên dịch và chạy fixture A: exports-only
+## 6. Compiling and Running Fixture A: `exports`-Only
 
-Từ thư mục `named-module-access-lab`, trên **Windows PowerShell**:
+From `named-module-access-lab`, on **Windows PowerShell**:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path mods/closed | Out-Null
@@ -318,15 +318,15 @@ javac --module-source-path src --module lab.vault,lab.probe -d mods/closed
 java --module-path mods/closed --module lab.probe/lab.probe.Main
 ~~~
 
-Trên Linux/macOS, thay dòng tạo thư mục bằng:
+On Linux/macOS, replace the directory-creation line with:
 
 ~~~shell
 mkdir -p mods/closed
 ~~~
 
-Hai dòng `javac` và `java` còn lại giống nhau trên cả ba hệ điều hành vì `--module-path` chỉ trỏ đến **một** thư mục.
+The `javac` and `java` commands are identical across all three OSes because `--module-path` points to **a single** directory.
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 TARGET_MODULE=lab.vault
@@ -346,38 +346,38 @@ PUBLIC_LOOKUP_FOR_PRIVATE=IllegalAccessException
 PRIVATE_LOOKUP=IllegalAccessException
 ~~~
 
-### Cách đọc kết quả
+### How to Read the Results
 
-- `READS_TARGET=true`: `requires lab.vault` có hiệu lực.
-- `EXPORTED_TO_CALLER=true`: module caller được dùng public API từ package.
-- `OPEN_TO_CALLER=false`: package chưa cho phép deep reflection đối với module caller.
-- Public reflection và public method handle **thành công**.
-- `getDeclaredMethod` vẫn tìm được private method.
-- Private invocation không qua access override **không thành công**.
-- `trySetAccessible` trả false; `setAccessible(true)` ném `InaccessibleObjectException`.
-- `privateLookupIn` ném `IllegalAccessException`. Đây là **lỗi quyền**, không phải `NoSuchMethodException`, vì `reveal()` có tồn tại.
+- `READS_TARGET=true`: `requires lab.vault` is in effect.
+- `EXPORTED_TO_CALLER=true`: the caller module can use the package's public API.
+- `OPEN_TO_CALLER=false`: the package does not allow deep reflection by the caller module.
+- Public reflection and public method handles **succeed**.
+- `getDeclaredMethod` still locates the private method.
+- Private invocation without access override **fails**.
+- `trySetAccessible` returns `false`; `setAccessible(true)` throws `InaccessibleObjectException`.
+- `privateLookupIn` throws `IllegalAccessException`. This is an **access error**, not `NoSuchMethodException`, because `reveal()` exists.
 
-Trong fixture này, **exports không đủ để mở private members**.
+In this fixture, **`exports` is not enough to open private members**.
 
-## 7. Fixture B: mở đúng package cho đúng module
+## 7. Fixture B: Opening the Right Package to the Right Module
 
-Ta muốn so sánh với **cùng hai module và cùng code `Vault`/`Main`**, chỉ thay một yếu tố: package `lab.vault.api` được mở cho `lab.probe`.
+We want to compare against **the same two modules and the same `Vault`/`Main` code**, changing only one factor: package `lab.vault.api` is opened to `lab.probe`.
 
-Có hai cách thực hiện, phục vụ mục đích khác nhau.
+There are two ways to do this, serving different purposes.
 
-### Cách B1 — Thử nhanh bằng cờ runtime --add-opens
+### Option B1 — Quick Check via Runtime Flag `--add-opens`
 
-Giữ nguyên các file và output `mods/closed` của fixture A, chạy một **JVM mới**:
+Keep the files and `mods/closed` output from Fixture A untouched and launch a **new JVM**:
 
 ~~~powershell
 java --module-path mods/closed --add-opens lab.vault/lab.vault.api=lab.probe --module lab.probe/lab.probe.Main
 ~~~
 
-Cờ này có nghĩa là **mở package `lab.vault.api` của module `lab.vault` cho module `lab.probe` trong tiến trình này**. Đây là cách chẩn đoán hoặc kiểm thử quyền được hỗ trợ trên JDK hiện đại; không đồng nghĩa khuyến nghị mở package tùy tiện trong sản phẩm.
+This flag means **open package `lab.vault.api` of module `lab.vault` to module `lab.probe` for this process**. It is a diagnostic and testing mechanism supported on modern JDKs; it does not imply opening packages arbitrarily in production is recommended.
 
-### Cách B2 — Khai báo opens rõ ràng trong module-info.java
+### Option B2 — Explicit `opens` Declaration in `module-info.java`
 
-Trong project thử nghiệm, thay nội dung `src/lab.vault/module-info.java` bằng:
+In the test project, update `src/lab.vault/module-info.java` to:
 
 ~~~java
 module lab.vault {
@@ -386,7 +386,7 @@ module lab.vault {
 }
 ~~~
 
-Giữ nguyên `src/lab.probe/module-info.java`:
+Keep `src/lab.probe/module-info.java` unchanged:
 
 ~~~java
 module lab.probe {
@@ -394,7 +394,7 @@ module lab.probe {
 }
 ~~~
 
-Biên dịch vào thư mục `mods/opened` **riêng** để không đè bản closed đã tạo:
+Compile into a **separate** `mods/opened` directory so the closed build is not overwritten:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path mods/opened | Out-Null
@@ -404,9 +404,9 @@ javac --module-source-path src --module lab.vault,lab.probe -d mods/opened
 java --module-path mods/opened --module lab.probe/lab.probe.Main
 ~~~
 
-Lệnh build không còn dùng `--add-opens`; quyền mở package đã được khai báo bằng descriptor của module đích.
+The run command no longer needs `--add-opens`; package-open access is declared in the target module's descriptor.
 
-Cả B1 và B2 đều có kết quả dự kiến:
+Both B1 and B2 yield the expected output:
 
 ~~~text
 TARGET_MODULE=lab.vault
@@ -429,90 +429,90 @@ RESULT_LOOKUP_HAS_MODULE=false
 PRIVATE_HANDLE=private:fixture-only
 ~~~
 
-**Quan sát quan trọng:**
+**Key observations:**
 
-1. `PRIVATE_WITHOUT_OVERRIDE` vẫn là `IllegalAccessException`: `opens` không biến private method thành public; reflection chỉ gọi được sau khi **bật** suppression bằng `trySetAccessible` hoặc `setAccessible(true)`.
-2. `PUBLIC_LOOKUP_FOR_PRIVATE` vẫn bị từ chối: mở package không nâng quyền của `MethodHandles.publicLookup()`.
-3. `PRIVATE_LOOKUP=SUCCESS` chứng minh caller có full-privilege lookup ban đầu, đọc module đích và module đích đã mở package cho caller.
-4. `RESULT_LOOKUP_HAS_MODULE=false`: lookup “dịch chuyển” từ module `lab.probe` sang `lab.vault` qua `privateLookupIn` bị bỏ `MODULE` mode; nó không được phép vô hạn tiếp tục lấy private lookup ở module thứ ba.
+1. `PRIVATE_WITHOUT_OVERRIDE` is still `IllegalAccessException`: `opens` does not make a private method public; reflection can invoke it only after **enabling** access suppression via `trySetAccessible` or `setAccessible(true)`.
+2. `PUBLIC_LOOKUP_FOR_PRIVATE` is still denied: opening a package does not elevate the privileges of `MethodHandles.publicLookup()`.
+3. `PRIVATE_LOOKUP=SUCCESS` proves the caller holds a full-privilege initial lookup, reads the target module, and the target module opened the package to the caller.
+4. `RESULT_LOOKUP_HAS_MODULE=false`: the lookup "teleported" from `lab.probe` into `lab.vault` via `privateLookupIn` drops `MODULE` mode; it cannot continue hopping indefinitely to obtain private lookups in a third module.
 
-**Khuyến nghị thiết kế:** Khi kiểm soát được source của module, dùng `opens package.name to trusted.consumer` thay vì dựa lâu dài vào cờ runtime. Tránh `open module` không giới hạn nếu ứng dụng chỉ cần mở một package cho một consumer cụ thể.
+**Design recommendation:** When you control the module source, use `opens package.name to trusted.consumer` rather than relying long-term on runtime flags. Avoid unrestricted `open module` declarations when an application only needs to open one package to one specific consumer.
 
-## 8. Ma trận so sánh hai fixture
+## 8. Comparison Matrix Between the Two Fixtures
 
-| Thao tác | A: chỉ exports | B: exports + opens cho lab.probe |
+| Operation | A: `exports` Only | B: `exports` + `opens` to `lab.probe` |
 |---|---|---|
-| `requires lab.vault` / `canRead` | Đọc được module đích. | Đọc được module đích. |
-| Public `Vault` và `label()` | Truy cập được. | Truy cập được. |
-| `Class.getDeclaredMethod("reveal")` | Tìm được metadata. | Tìm được metadata. |
-| `Method.invoke` private, chưa bật accessible | `IllegalAccessException`. | `IllegalAccessException`. |
+| `requires lab.vault` / `canRead` | Reads target module. | Reads target module. |
+| Public `Vault` and `label()` | Accessible. | Accessible. |
+| `Class.getDeclaredMethod("reveal")` | Finds metadata. | Finds metadata. |
+| Private `Method.invoke` before enabling accessible | `IllegalAccessException`. | `IllegalAccessException`. |
 | `Method.trySetAccessible()` | `false`. | `true`. |
-| `Method.setAccessible(true)` | `InaccessibleObjectException`. | Thành công. |
-| `Field.trySetAccessible()` private field | `false`. | `true`. |
+| `Method.setAccessible(true)` | `InaccessibleObjectException`. | Succeeds. |
+| `Field.trySetAccessible()` on private field | `false`. | `true`. |
 | `privateLookupIn(Vault.class, publicLookup())` | `IllegalAccessException`. | `IllegalAccessException`. |
-| `privateLookupIn(Vault.class, lookup())` từ `Main` | `IllegalAccessException`. | Thành công. |
-| `privateLookup.findVirtual(... "reveal")` | Không tạo được private lookup. | Trả private method handle. |
-| `privateHandle.invokeExact(target)` | Không có handle để gọi. | Trả `private:fixture-only`. |
+| `privateLookupIn(Vault.class, lookup())` from `Main` | `IllegalAccessException`. | Succeeds. |
+| `privateLookup.findVirtual(... "reveal")` | Cannot obtain private lookup. | Returns private method handle. |
+| `privateHandle.invokeExact(target)` | No handle to invoke. | Returns `private:fixture-only`. |
 
-Ma trận này cho phép học viên **đặt một giả thuyết rồi kiểm chứng bằng cả nguồn reflection và nguồn method handles**, thay vì chỉ nhìn một exception đơn lẻ.
+This matrix lets learners **formulate a hypothesis and verify it with both reflection and method handles**, instead of looking at a single isolated exception.
 
-## 9. Phân biệt lỗi theo giai đoạn và API
+## 9. Distinguishing Failures by Stage and API
 
-Một điểm quan trọng của bài thực hành là **cùng một nguyên nhân quyền** nhưng hai API có thể báo lỗi bằng những cách khác nhau.
+A key takeaway from this exercise is that **the same permission root cause** manifests differently across the two APIs.
 
-| Giai đoạn | API | Biểu hiện khi thiếu quyền |
+| Stage | API | Behavior When Permission Is Missing |
 |---|---|---|
-| Lấy metadata | `Class.getDeclaredMethod("reveal")` | Vẫn có thể lấy `Method`; chưa thực thi private method. |
-| Gọi reflection chưa suppress | `Method.invoke(target)` | `IllegalAccessException`. |
-| Thử bật accessible không ném lỗi truy cập thông thường | `Method.trySetAccessible()` | Trả `false`. |
-| Yêu cầu bật accessible trực tiếp | `Method.setAccessible(true)` | `InaccessibleObjectException` khi không thể mở quyền. |
-| Tạo private lookup cross-module | `MethodHandles.privateLookupIn(...)` | `IllegalAccessException` nếu điều kiện access không thỏa. |
-| Tạo method handle cho private member | `privateLookup.findVirtual(...)` | Chỉ thực hiện nếu đã có lookup đủ quyền. |
-| Gọi handle đã tạo | `MethodHandle.invokeExact(...)` | Kiểm tra `MethodType` tại call site; không tự làm lại access check thông thường. |
+| Retrieve metadata | `Class.getDeclaredMethod("reveal")` | Can still obtain `Method`; does not execute the private method. |
+| Reflective call without suppression | `Method.invoke(target)` | `IllegalAccessException`. |
+| Attempt to enable accessible without throwing standard access error | `Method.trySetAccessible()` | Returns `false`. |
+| Request accessible directly | `Method.setAccessible(true)` | `InaccessibleObjectException` when access cannot be opened. |
+| Cross-module private lookup | `MethodHandles.privateLookupIn(...)` | `IllegalAccessException` if access conditions are not met. |
+| Create handle for private member | `privateLookup.findVirtual(...)` | Only possible once a sufficiently privileged lookup exists. |
+| Invoke obtained handle | `MethodHandle.invokeExact(...)` | Checks `MethodType` at the call site; does not repeat standard access checks. |
 
-### Phân biệt với các lỗi không phải quyền module
+### Distinguishing Non-Module-Permission Errors
 
-- `NoSuchMethodException`: tên hoặc chữ ký member không tồn tại theo yêu cầu lookup. Trong fixture này, method `reveal()` **có tồn tại**, nên nguyên nhân chính không phải thiếu method.
-- `WrongMethodTypeException`: method handle đã có nhưng descriptor của `invokeExact` không khớp, ví dụ ép kiểu trả về thành `Object` trong khi handle thực tế trả `String`.
-- `InvocationTargetException`: reflection gọi được method nhưng **thân method** ném throwable; không đồng nghĩa lỗi `opens`.
-- `ClassCastException` hoặc `NullPointerException` từ adapter: vấn đề dữ liệu/ép kiểu khi invocation, không phải thất bại tạo private lookup.
+- `NoSuchMethodException`: member name or signature does not exist for the lookup query. In this fixture, `reveal()` **does exist**, so the root cause is not a missing method.
+- `WrongMethodTypeException`: the method handle exists, yet the `invokeExact` call-site descriptor mismatches—for instance casting the return type to `Object` when the handle returns `String`.
+- `InvocationTargetException`: reflection successfully invoked the method, but **the method body** threw a throwable; not an `opens` failure.
+- `ClassCastException` or `NullPointerException` from an adapter: argument/casting issue during invocation, not a `privateLookupIn` failure.
 
-Khi debug hãy đặt câu hỏi: “Ta đã tạo được `Method` hay `MethodHandle` chưa? Quyền bị từ chối ở bước nào?” Tránh sửa tên method khi thực ra cần xem module descriptor, và tránh thêm `opens` khi vấn đề là một `MethodType` sai.
+When debugging, ask: "Did we obtain the `Method` or `MethodHandle` yet? At which step was access denied?" Avoid changing method names when the module descriptor is the issue, and avoid adding `opens` when the issue is a mismatched `MethodType`.
 
-## 10. Các lỗi thiết kế fixture thường gặp
+## 10. Common Fixture Design Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không có `module-info.java` | Chạy trên classpath, không kiểm chứng đúng JPMS named modules. | Tạo đủ hai module descriptors. |
-| Đặt `opens` ở `lab.probe` thay vì `lab.vault` | Không mở package chứa private member cần đọc. | Khai báo ở module **sở hữu package**. |
-| Chỉ dùng `exports` rồi kỳ vọng đọc private member | `trySetAccessible` false, `privateLookupIn` thất bại. | Thêm `opens ... to lab.probe` nếu thực sự cần. |
-| Bỏ `requires lab.vault` ở caller | Caller không đọc được target module và không biên dịch direct import. | Khai báo `requires lab.vault`. |
-| Bỏ `exports lab.vault.api` nhưng vẫn import `Vault` | Lỗi compile-time hoặc access của public API. | Giữ exports để cô lập thử nghiệm deep reflection. |
-| Dùng `publicLookup()` cho `privateLookupIn` | Thiếu `MODULE` và `PRIVATE` modes. | Dùng `MethodHandles.lookup()` được tạo ở caller đủ quyền. |
-| Cố dùng `lookup.in(Vault.class)` để tự nâng quyền | `Lookup.in` không phải API tăng quyền private. | Dùng `privateLookupIn` khi đã có opens/reads và quyền caller. |
-| Gọi `Method.invoke` trước khi bật accessible và mong thành công sau opens | `opens` không bỏ private modifier. | Bật accessible trên reflected Method khi policy cho phép. |
-| Chạy JVM với cờ `--add-opens` ngoài ý muốn cho fixture A | Fixture A trở thành “opened”, kết quả không còn là baseline. | Chạy A bằng lệnh riêng, không có cờ thêm. |
-| Biên dịch lại target mà không tách output | Dễ lẫn class/module descriptor cũ. | Dùng `mods/closed` và `mods/opened`. |
-| Đổi return type trong `invokeExact` | `WrongMethodTypeException`, không liên quan JPMS. | So khớp cả receiver, parameters và return type. |
-| Mở toàn bộ module/package không cần thiết | Tăng quyền deep reflection và giảm encapsulation. | Giới hạn `opens` đúng package và module đáng tin. |
+| Omitting `module-info.java` | Runs on classpath; does not properly test JPMS named modules. | Create both module descriptors. |
+| Putting `opens` in `lab.probe` instead of `lab.vault` | Fails to open the package holding the private member. | Declare it in the module **that owns the package**. |
+| Using only `exports` and expecting private member access | `trySetAccessible` returns `false`, `privateLookupIn` fails. | Add `opens ... to lab.probe` if genuinely required. |
+| Omitting `requires lab.vault` in caller | Caller does not read target module and direct imports fail to compile. | Declare `requires lab.vault`. |
+| Omitting `exports lab.vault.api` while importing `Vault` | Compile-time or public API access failure. | Keep exports to isolate deep-reflection testing. |
+| Passing `publicLookup()` to `privateLookupIn` | Lacks `MODULE` and `PRIVATE` modes. | Use `MethodHandles.lookup()` created in an adequately privileged caller. |
+| Trying `lookup.in(Vault.class)` to escalate privileges | `Lookup.in` does not grant private privileges. | Use `privateLookupIn` when opens/reads and caller privileges hold. |
+| Calling `Method.invoke` before enabling accessible and expecting success after `opens` | `opens` does not remove the `private` modifier. | Enable accessible on the reflected `Method` when policy permits. |
+| Accidentally launching Fixture A with `--add-opens` | Fixture A becomes "opened", no longer serving as baseline. | Run A with an isolated command lacking extra flags. |
+| Recompiling target without separating output directories | Old classes or module descriptors mix together. | Use separate `mods/closed` and `mods/opened`. |
+| Changing return type in `invokeExact` | `WrongMethodTypeException`, unrelated to JPMS. | Match receiver, parameter types, and return type. |
+| Opening entire modules or packages unnecessarily | Widens deep-reflection access and weakens encapsulation. | Scope `opens` to the specific package and trusted module. |
 
-Một ranh giới bảo mật cần nhớ: `privateLookupIn` tạo một lookup có thể truy cập private members trong phạm vi đã được cho phép; **đừng trao lookup hoặc private method handle đó cho code không đáng tin**. Một khi capability đã được tạo, `asType`/`bindTo` không làm nó “mất” quyền truy cập member gốc theo nghĩa an toàn bảo mật.
+One security boundary to remember: `privateLookupIn` produces a lookup capable of accessing private members within the permitted scope; **never hand that lookup or private method handle to untrusted code**. Once a capability has been created, `asType`/`bindTo` does not strip its underlying access rights to the target member from a security standpoint.
 
-## 11. Nâng cao: tách “mở package” khỏi “mở member”
+## 11. Advanced: Separating "Opening a Package" from "Unlocking a Member"
 
-Trong fixture B, có hai lớp quyết định:
+In Fixture B, two decision layers exist:
 
-1. **Chính sách module:** `lab.vault` mở package cho `lab.probe` (qua descriptor hoặc runtime option có giới hạn).
-2. **Thao tác API cụ thể:** reflection phải bật `accessible` trên `Method` hoặc `Field`; method handles cần `privateLookupIn` để tạo lookup đủ quyền.
+1. **Module policy:** `lab.vault` opens the package to `lab.probe` (via module descriptor or a scoped runtime option).
+2. **Per-API action:** reflection must enable `accessible` on the `Method` or `Field`; method handles require `privateLookupIn` to acquire a privileged lookup.
 
-Điều này giải thích tại sao sau khi `opens`, dòng:
+This explains why even after `opens`:
 
 ~~~java
 Method m = Vault.class.getDeclaredMethod("reveal");
-m.invoke(new Vault()); // Vẫn có thể ném IllegalAccessException.
+m.invoke(new Vault()); // Can still throw IllegalAccessException.
 ~~~
 
-không tự thành công, nhưng:
+does not succeed by itself, whereas:
 
 ~~~java
 Method m = Vault.class.getDeclaredMethod("reveal");
@@ -521,9 +521,9 @@ if (m.trySetAccessible()) {
 }
 ~~~
 
-có thể thành công.
+can succeed.
 
-Đối với MethodHandle:
+For `MethodHandle`:
 
 ~~~java
 MethodHandles.Lookup privateLookup =
@@ -537,73 +537,73 @@ MethodHandle h = privateLookup.findVirtual(
 String value = (String) h.invokeExact(new Vault());
 ~~~
 
-`privateLookupIn` là bước **lấy quyền truy cập member trong target class**, còn `findVirtual` tạo handle tương ứng. Không thể thay toàn bộ chuỗi đó bằng `MethodHandles.publicLookup().findVirtual(...)` cho private method.
+`privateLookupIn` is the step that **obtains access privileges to members in the target class**, and `findVirtual` creates the corresponding handle. You cannot replace that entire sequence with `MethodHandles.publicLookup().findVirtual(...)` for a private method.
 
-Một lưu ý riêng cho named modules: kết quả của `privateLookupIn` khi vượt qua ranh giới module không còn `MODULE` mode. Đây là giới hạn có chủ đích để tránh tiếp tục “chuyển” full privilege qua các module ngoài phạm vi cho phép.
+One detail specific to named modules: the `Lookup` returned by `privateLookupIn` when crossing a module boundary drops `MODULE` mode. This is an intentional safeguard preventing full privileges from being chained across additional modules outside the permitted boundary.
 
-## 12. Checklist thực hành và báo cáo kết quả
+## 12. Practice Checklist and Results Report
 
-### Checklist xây dựng
+### Build Checklist
 
-- [ ] Có `src/lab.vault/module-info.java` và `src/lab.probe/module-info.java`.
-- [ ] Module `lab.probe` có `requires lab.vault`.
-- [ ] Module `lab.vault` có `exports lab.vault.api` trong cả hai fixture.
-- [ ] `Vault` public, `label()` public, `reveal()` và `secret` private.
-- [ ] `Main` thực hiện `Module.canRead`, `isExported` và `isOpen`.
-- [ ] Fixture A chạy mà **không** có `opens` và **không** có `--add-opens`.
-- [ ] Fixture B chạy với **qualified opens** hoặc cờ test `--add-opens` được giới hạn.
-- [ ] Không dùng classpath/unnamed module thay cho named modules.
-- [ ] Hai cấu hình được chạy trong các JVM mới.
+- [ ] Both `src/lab.vault/module-info.java` and `src/lab.probe/module-info.java` exist.
+- [ ] Module `lab.probe` declares `requires lab.vault`.
+- [ ] Module `lab.vault` declares `exports lab.vault.api` in both fixtures.
+- [ ] `Vault` is public, `label()` is public, and `reveal()` and `secret` are private.
+- [ ] `Main` checks `Module.canRead`, `isExported`, and `isOpen`.
+- [ ] Fixture A runs **without** `opens` and **without** `--add-opens`.
+- [ ] Fixture B runs with **qualified opens** or a scoped `--add-opens` test flag.
+- [ ] Classpath/unnamed module is not substituted for named modules.
+- [ ] Both configurations run in fresh JVMs.
 
-### Checklist kết quả
+### Results Checklist
 
-- [ ] A và B đều gọi được public `label()` bằng reflection và MethodHandle.
-- [ ] A và B đều lấy được metadata private `reveal()`.
-- [ ] A: `trySetAccessible=false`; `setAccessible` báo `InaccessibleObjectException`.
-- [ ] A: `privateLookupIn` báo `IllegalAccessException`.
-- [ ] B: `trySetAccessible=true` và `Method.invoke` private thành công **sau** khi bật suppression.
-- [ ] B: `privateLookupIn` thành công với `MethodHandles.lookup()` từ `Main`.
-- [ ] B: private method handle trả đúng chuỗi `private:fixture-only`.
-- [ ] B: lookup result mất `MODULE` mode khi đi qua hai named modules.
-- [ ] Cả A và B: `publicLookup()` không tự được cấp private access.
-- [ ] Có giải thích vì sao `exports` và `opens` là hai quyền khác nhau.
+- [ ] Both A and B invoke public `label()` via reflection and `MethodHandle`.
+- [ ] Both A and B retrieve metadata for private `reveal()`.
+- [ ] A: `trySetAccessible=false`; `setAccessible` throws `InaccessibleObjectException`.
+- [ ] A: `privateLookupIn` throws `IllegalAccessException`.
+- [ ] B: `trySetAccessible=true` and private `Method.invoke` succeeds **after** enabling suppression.
+- [ ] B: `privateLookupIn` succeeds with `MethodHandles.lookup()` from `Main`.
+- [ ] B: private method handle returns `private:fixture-only`.
+- [ ] B: resulting lookup loses `MODULE` mode when crossing two named modules.
+- [ ] Both A and B: `publicLookup()` never acquires private access.
+- [ ] Includes an explanation of why `exports` and `opens` are distinct permissions.
 
-### Mẫu bảng báo cáo
+### Report Table Template
 
-| Kiểm chứng | Fixture A | Fixture B | Điều rút ra |
+| Check | Fixture A | Fixture B | Takeaway |
 |---|---|---|---|
-| `Module.isOpen` | false | true | Chỉ B mở deep reflection. |
-| Public reflection | OK | OK | `exports` đủ cho public API. |
-| Private reflection chưa override | IAE | IAE | Private vẫn là private. |
-| `trySetAccessible` | false | true | Bật suppression cần opens. |
-| `setAccessible(true)` | InaccessibleObjectException | OK | Phân biệt exception với boolean. |
-| `privateLookupIn` | IllegalAccessException | OK | Cần opens và lookup caller đủ quyền. |
-| Private method handle | Không tạo được | OK | Tạo capability sau khi access được duyệt. |
+| `Module.isOpen` | false | true | Only B opens deep reflection. |
+| Public reflection | OK | OK | `exports` suffices for public API. |
+| Private reflection without override | IAE | IAE | Private remains private. |
+| `trySetAccessible` | false | true | Enabling suppression requires `opens`. |
+| `setAccessible(true)` | InaccessibleObjectException | OK | Distinguishes exception vs. boolean return. |
+| `privateLookupIn` | IllegalAccessException | OK | Requires `opens` and privileged caller lookup. |
+| Private method handle | Cannot create | OK | Capability created after access is granted. |
 
-**Kết luận:** Hai named modules cho một fixture kiểm chứng có tính xác định. `requires` tạo quan hệ readability; `exports` cho public API; `opens` cho deep reflection theo module consumer. `Method.trySetAccessible()`/`setAccessible(true)` và `MethodHandles.privateLookupIn()` kiểm tra quyền ở các bước khác nhau, nên kết quả báo lỗi khác nhau nhưng đều phản ánh chính sách JPMS. Dùng `opens ... to ...` có phạm vi nhỏ và chạy hai cấu hình tách biệt để chứng minh đúng hợp đồng trên JDK hiện đại.
+**Conclusion:** Two named modules provide a deterministic verification fixture. `requires` establishes readability; `exports` exposes public API; `opens` grants deep reflection to specified consumer modules. `Method.trySetAccessible()`/`setAccessible(true)` and `MethodHandles.privateLookupIn()` enforce access at different stages, producing different error forms that both reflect JPMS policy. Use narrowly scoped `opens ... to ...` and run both configurations separately to verify the contract on modern JDKs.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao `lab.probe` phải khai báo `requires lab.vault`?
-2. Tại sao `exports lab.vault.api` đủ cho public `label()` nhưng không đủ cho private `reveal()`?
-3. `getDeclaredMethod("reveal")` có thất bại chỉ vì package chưa mở không?
-4. Vì sao `Method.invoke` private vẫn ném `IllegalAccessException` trong fixture B nếu chưa bật accessible?
-5. `trySetAccessible()` và `setAccessible(true)` khác nhau về cách báo thất bại thế nào?
-6. `privateLookupIn` có thể thành công nếu dùng `publicLookup()` làm caller hay không? Vì sao?
-7. Ba điều kiện cần khi `privateLookupIn` truy cập class trong **module khác** là gì?
-8. Vì sao lookup trả về khi dịch chuyển qua ranh giới module mất `MODULE` mode?
-9. Sự khác nhau giữa mở package bằng `module-info.java` và dùng `--add-opens` cho một lần chạy là gì?
-10. Nếu private method handle đã được tạo, `invokeExact` có thể ném `WrongMethodTypeException` không? Đó có phải lỗi quyền module không?
-11. Tại sao thử nghiệm này phải dùng hai **named** modules thay vì classpath?
-12. Bạn sẽ thiết kế `opens` như thế nào để cho một framework cần deep reflection truy cập package mà không mở cho mọi module?
+1. Why must `lab.probe` declare `requires lab.vault`?
+2. Why does `exports lab.vault.api` suffice for public `label()` but not for private `reveal()`?
+3. Does `getDeclaredMethod("reveal")` fail solely because the package is not opened?
+4. Why does private `Method.invoke` still throw `IllegalAccessException` in Fixture B before enabling accessible?
+5. How do `trySetAccessible()` and `setAccessible(true)` differ in how they report failure?
+6. Can `privateLookupIn` succeed when passed `publicLookup()` as the caller? Why or why not?
+7. What three conditions are required when `privateLookupIn` targets a class in **another module**?
+8. Why does the lookup returned when crossing module boundaries lose `MODULE` mode?
+9. What is the difference between opening a package in `module-info.java` versus using `--add-opens` for a single launch?
+10. Once a private method handle is obtained, can `invokeExact` throw `WrongMethodTypeException`? Is that a module permission error?
+11. Why must this experiment use two **named** modules instead of the classpath?
+12. How would you design `opens` so a framework requiring deep reflection can access a package without opening it to every module?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26: `AccessibleObject` – `trySetAccessible()`, `setAccessible(true)`, module opens](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
-- [Java SE 26: `MethodHandles.privateLookupIn` – MODULE, PRIVATE, readability và opens](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html).
-- [Java SE 26: `MethodHandles.Lookup` – quyền và cross-module lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).
-- [Java SE 26: `java.lang.Module` – `canRead`, `isExported` và `isOpen`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html).
-- [Java SE 26: `Method` – invoke và access check](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
+- [Java SE 26: `MethodHandles.privateLookupIn` – MODULE, PRIVATE, readability, and opens](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html).
+- [Java SE 26: `MethodHandles.Lookup` – privileges and cross-module lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).
+- [Java SE 26: `java.lang.Module` – `canRead`, `isExported`, and `isOpen`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html).
+- [Java SE 26: `Method` – invoke and access checks](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html).
 - [OpenJDK JEP 416 – Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
 - [Java SE 26: `java` command – `--module-path`, `--module`, `--add-opens`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html).
-- [Java SE 26: `javac` command – biên dịch nhiều named modules bằng `--module-source-path` và `--module`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html).
+- [Java SE 26: `javac` command – compiling multiple named modules with `--module-source-path` and `--module`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html).

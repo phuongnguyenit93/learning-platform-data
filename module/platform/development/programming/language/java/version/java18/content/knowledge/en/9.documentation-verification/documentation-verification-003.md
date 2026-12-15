@@ -1,24 +1,24 @@
-# Biên dịch ví dụ external bằng `javac` để phát hiện import, kiểu và lời gọi API sai
+# Compiling External Examples with `javac` to Catch Bad Imports, Types, and API Calls
 
-## 1. Vì sao external snippet vẫn cần biên dịch?
+## 1. Why Do External Snippets Still Need Compilation?
 
-Từ **Java 18**, JEP 413 giới thiệu thẻ Javadoc **`{@snippet}`**, hiện vẫn được hỗ trợ trên các JDK hiện đại. Với **external snippet**, ta viết đoạn mã ở một file bên ngoài rồi tham chiếu file hoặc một vùng mang tên (**region**) từ chú thích API. Cách này thuận lợi để duy trì cùng một ví dụ cho cả tài liệu và kiểm thử.
+Starting in **Java 18**, JEP 413 introduced the Javadoc **`{@snippet}`** tag, which remains supported on modern JDKs. With an **external snippet**, you write the code in a separate file and reference the file or a named **region** from the API comment. This approach makes it easy to maintain the same example for both documentation and testing.
 
-Điểm cần phân biệt: **Standard Doclet của `javadoc` không biên dịch và không chạy mã snippet**. Javadoc xử lý cú pháp thẻ, tìm file/region, xử lý markup và sinh HTML. Một đoạn mã có thể được đưa vào tài liệu dù sai kiểu Java hoặc gọi phương thức đã bị xóa. Vì vậy, phần **Kiểm chứng tài liệu** của mô-đun **JAVA_VERSION_JAVA18** cần thêm phép kiểm tra bằng **`javac` trên chính file external snippet**.
+An important distinction: **the `javadoc` Standard Doclet neither compiles nor runs snippet code**. Javadoc processes tag syntax, resolves files/regions, applies markup, and generates HTML. A piece of code can be embedded in documentation even if it has Java type errors or calls a removed method. Therefore, the **Documentation Verification** section of the **JAVA_VERSION_JAVA18** module adds a verification step using **`javac` directly on the external snippet file**.
 
-Ba nhóm lỗi được phát hiện sớm:
+Three categories of errors caught early:
 
-| Nhóm lỗi | Ví dụ | Chẩn đoán thường gặp |
+| Error category | Example | Common diagnostic |
 | --- | --- | --- |
-| Import / tên kiểu | Dùng `BigDecimal` nhưng quên `import java.math.BigDecimal;`. | `cannot find symbol`. |
-| Sai kiểu | Truyền `String` cho tham số yêu cầu `BigDecimal`. | `incompatible types`. |
-| Lời gọi API sai | Gọi phương thức không tồn tại hoặc không đúng chữ ký. | `cannot find symbol`, `method ... cannot be applied`. |
+| Import / type name | Using `BigDecimal` while forgetting `import java.math.BigDecimal;`. | `cannot find symbol`. |
+| Type mismatch | Passing a `String` to a parameter expecting `BigDecimal`. | `incompatible types`. |
+| Invalid API call | Calling a non-existent method or using the wrong signature. | `cannot find symbol`, `method ... cannot be applied`. |
 
-Mục tiêu của bài là tổ chức **một lớp ví dụ Java hoàn chỉnh**, biên dịch cùng bản API đang phát triển, biết cách đọc từng loại lỗi và tích hợp phép kiểm tra vào CI. Nội dung chỉ sử dụng tính năng vẫn có ích trên JDK hiện đại, không dựa vào API legacy hoặc preview.
+The goal of this lesson is to organize **a complete Java example class**, compile it against the API under development, learn how to read each error type, and integrate the check into CI. The material uses only features that remain valuable on modern JDKs, without relying on legacy or preview APIs.
 
-## 2. Cấu trúc mã nguồn và API minh họa
+## 2. Source Structure and Sample API
 
-Sử dụng cấu trúc sau, tính từ thư mục dự án `demo/`:
+Use the following structure relative to the `demo/` project directory:
 
 ```text
 demo/
@@ -33,9 +33,9 @@ demo/
                             └── InvoiceExample.java
 ```
 
-`InvoiceCalculator.java` là file API có chú thích Javadoc. `InvoiceExample.java` chứa ví dụ cần trích và sẽ được biên dịch như nguồn Java bình thường. Thư mục `snippet-files` có ý nghĩa đặc biệt với Javadoc, nhưng **không phải một thành phần Java package**. Cả hai file khai báo cùng `package com.example.invoice;`.
+`InvoiceCalculator.java` is the API file containing Javadoc comments. `InvoiceExample.java` holds the example to extract and will be compiled as ordinary Java source. The `snippet-files` directory has special meaning to Javadoc, yet **is not a Java package component**. Both files declare the same `package com.example.invoice;`.
 
-Tạo `src/main/java/com/example/invoice/InvoiceCalculator.java`:
+Create `src/main/java/com/example/invoice/InvoiceCalculator.java`:
 
 ```java
 package com.example.invoice;
@@ -45,23 +45,23 @@ import java.math.RoundingMode;
 import java.util.Objects;
 
 /**
- * Tính toán số tiền hóa đơn.
+ * Computes invoice amounts.
  */
 public final class InvoiceCalculator {
     private InvoiceCalculator() {
     }
 
     /**
-     * Tính tổng tiền bao gồm thuế và làm tròn hai chữ số thập phân.
+     * Computes the total amount including tax, rounded to two decimal places.
      *
-     * <p>Ví dụ:</p>
+     * <p>Example:</p>
      * {@snippet class=InvoiceExample region=calculate}
      *
-     * @param subtotal số tiền trước thuế, không âm và không null
-     * @param taxRate tỷ lệ thuế dạng thập phân, không âm và không null
-     * @return tổng tiền bao gồm thuế, làm tròn hai chữ số thập phân
-     * @throws NullPointerException nếu tham số là null
-     * @throws IllegalArgumentException nếu tham số là số âm
+     * @param subtotal pre-tax amount, non-negative and non-null
+     * @param taxRate tax rate in decimal form, non-negative and non-null
+     * @return total amount including tax, rounded to two decimal places
+     * @throws NullPointerException if either parameter is null
+     * @throws IllegalArgumentException if either parameter is negative
      */
     public static BigDecimal totalWithTax(
             BigDecimal subtotal, BigDecimal taxRate) {
@@ -77,18 +77,18 @@ public final class InvoiceCalculator {
 }
 ```
 
-Chữ ký của API:
+The API signature:
 
 ```java
 public static BigDecimal totalWithTax(
         BigDecimal subtotal, BigDecimal taxRate)
 ```
 
-Nó yêu cầu **hai đối số `BigDecimal`**, trả về **`BigDecimal`** và được khai báo `static`. `javac` có thể kiểm tra sự phù hợp của kiểu, tên và khả năng truy cập. Tính đúng đắn của giá trị trả về chỉ được xác minh bằng chạy mã hoặc bài test.
+It requires **two `BigDecimal` arguments**, returns **`BigDecimal`**, and is declared `static`. `javac` can verify type compatibility, names, and accessibility. Correctness of the returned value is verified only by running the code or tests.
 
-## 3. Lớp external snippet có thể biên dịch
+## 3. Compilable External Snippet Class
 
-Tạo `src/main/java/com/example/invoice/snippet-files/InvoiceExample.java`:
+Create `src/main/java/com/example/invoice/snippet-files/InvoiceExample.java`:
 
 ```java
 package com.example.invoice;
@@ -96,7 +96,7 @@ package com.example.invoice;
 import java.math.BigDecimal;
 
 /**
- * Ví dụ thực thi cho tài liệu InvoiceCalculator.
+ * Executable example for InvoiceCalculator documentation.
  */
 public final class InvoiceExample {
     private InvoiceExample() {
@@ -117,21 +117,21 @@ public final class InvoiceExample {
 }
 ```
 
-Với `javac`, `// @start` và `// @end` là hai comment bình thường. Với Javadoc, chúng xác định đoạn được trích bởi:
+To `javac`, `// @start` and `// @end` are ordinary comments. To Javadoc, they define the excerpt extracted by:
 
 ```java
 {@snippet class=InvoiceExample region=calculate}
 ```
 
-Các dòng bên ngoài region (bao gồm `package`, `import`, khai báo lớp, `main`) không nằm trong snippet hiển thị, nhưng **vẫn cần có khi biên dịch lớp ví dụ**. Đó là lý do trích một vài câu lệnh ra riêng rồi chạy `javac` thường không đủ: đoạn trích không nhất thiết là một compilation unit Java độc lập.
+Lines outside the region (including `package`, `import`, class declaration, and `main`) do not appear in the displayed snippet, yet **remain required when compiling the example class**. That is why extracting a few statements by themselves and running `javac` usually falls short: an excerpt is not necessarily a standalone Java compilation unit.
 
-Ví dụ dùng `new BigDecimal("0.08")` thay cho `new BigDecimal(0.08)` để tránh đưa sai số biểu diễn của `double` vào phép tính tiền. `compareTo` kiểm tra giá trị số mà không yêu cầu cùng scale như `equals`. Với số tiền 125.00 và tỷ lệ 0.08, đầu ra mong đợi là **135.00**.
+The example uses `new BigDecimal("0.08")` instead of `new BigDecimal(0.08)` to avoid introducing `double` representation inaccuracy into monetary calculations. `compareTo` checks numeric value without requiring identical scale as `equals` does. With an amount of 125.00 and a rate of 0.08, the expected output is **135.00**.
 
-## 4. Biên dịch cả API lẫn file external
+## 4. Compiling Both the API and the External File
 
-### 4.1. Lệnh cho shell POSIX
+### 4.1. Commands for POSIX Shells
 
-Chạy tại thư mục `demo/` với **JDK 18 trở lên**:
+Run in the `demo/` directory with **JDK 18 or later**:
 
 ```bash
 javac -version
@@ -142,59 +142,59 @@ javac --release 18 -encoding UTF-8 -d build/classes \
   src/main/java/com/example/invoice/snippet-files/InvoiceExample.java
 ```
 
-Nếu thành công, `javac` tạo:
+If successful, `javac` produces:
 
 ```text
 build/classes/com/example/invoice/InvoiceCalculator.class
 build/classes/com/example/invoice/InvoiceExample.class
 ```
 
-### 4.2. Lệnh tương đương trên Windows PowerShell
+### 4.2. Equivalent Commands on Windows PowerShell
 
 ```powershell
 javac -version
 New-Item -ItemType Directory -Force -Path build\classes | Out-Null
 javac --release 18 -encoding UTF-8 -d build\classes src\main\java\com\example\invoice\InvoiceCalculator.java src\main\java\com\example\invoice\snippet-files\InvoiceExample.java
 if ($LASTEXITCODE -ne 0) {
-    throw "Biên dịch file ví dụ thất bại"
+    throw "Example compilation failed"
 }
 ```
 
-Cú pháp PowerShell cố ý đặt toàn bộ lệnh `javac` trên một dòng để dễ sao chép. Khi biên dịch thành công, công cụ thường không in thông điệp; kết quả là **mã thoát 0**. Với lỗi biên dịch, `javac` in thông báo gồm file, dòng và nguyên nhân, đồng thời trả mã thoát khác 0.
+The PowerShell snippet intentionally puts the whole `javac` command on one line for easy copying. On success, the tool usually prints no message; the result is **exit code 0**. On a compilation error, `javac` prints a diagnostic containing file, line, and cause, and returns a non-zero exit code.
 
-### 4.3. Giải thích các tùy chọn
+### 4.3. Explanation of Options
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| `--release 18` | Kiểm tra ngôn ngữ, class file và API Java SE mục tiêu là 18. Chọn release mà JDK hiện tại hỗ trợ. |
-| `-encoding UTF-8` | Chỉ định cách đọc mã nguồn để tránh khác biệt mã hóa giữa các máy. |
-| `-d build/classes` | Chỉ định thư mục đầu ra, sắp xếp class theo Java package. |
-| Hai đường dẫn `.java` | Bảo đảm `javac` xử lý cả lớp API và lớp ví dụ. |
-| Mã thoát 0 / khác 0 | Tín hiệu đáng tin cậy để CI biết bước biên dịch đạt hay thất bại. |
+| `--release 18` | Checks target Java SE 18 language, class file, and API compatibility. Choose a release supported by the current JDK. |
+| `-encoding UTF-8` | Specifies source encoding to avoid encoding differences across machines. |
+| `-d build/classes` | Specifies the output directory, organizing classes by Java package. |
+| Both `.java` paths | Ensures `javac` processes both the API class and the example class. |
+| Exit code 0 / non-zero | Reliable signal for CI to know whether the compile step passed or failed. |
 
-Nếu thư viện chỉ dùng API từ Java 18 thì `--release 18` là phép kiểm tra tương thích có ích. Nếu sử dụng API mới hơn, cần chọn mức release thích hợp. Chỉ chạy `javac` của JDK hiện đại với tùy chọn mặc định chưa chứng minh được mã tương thích Java 18.
+If the library only uses APIs up to Java 18, `--release 18` is a useful compatibility check. If newer APIs are used, choose the appropriate release level. Running modern JDK's `javac` with default settings alone does not prove Java 18 compatibility.
 
-## 5. Tái hiện ba loại lỗi mà trình biên dịch phát hiện
+## 5. Reproducing Three Error Types Caught by the Compiler
 
-Các thí nghiệm dưới đây đều bắt đầu từ `InvoiceExample.java` ở phần 3. **Chỉ thay đổi đoạn được yêu cầu, chạy lại chính lệnh `javac` ở phần 4 rồi khôi phục file về đúng trạng thái ban đầu** trước khi sang thí nghiệm kế tiếp. Thông báo chi tiết có thể khác giữa các phiên bản JDK.
+The experiments below all start from `InvoiceExample.java` in Section 3. **Change only the requested lines, re-run the exact `javac` command from Section 4, and restore the file to its original state** before moving to the next experiment. Detailed diagnostics may vary across JDK versions.
 
-### 5.1. Lỗi import: không nhận diện được tên kiểu
+### 5.1. Import Error: Type Name Not Recognized
 
-Trong file ví dụ, xóa:
+In the example file, delete:
 
 ```java
 import java.math.BigDecimal;
 ```
 
-nhưng vẫn giữ:
+while keeping:
 
 ```java
 BigDecimal subtotal = new BigDecimal("125.00");
 ```
 
-**Dự kiến:** `javac` báo `cannot find symbol` tại vị trí sử dụng `BigDecimal`. Java tự tìm được các kiểu thuộc package hiện tại và `java.lang`, nhưng không tự import toàn bộ `java.math`.
+**Expected:** `javac` reports `cannot find symbol` wherever `BigDecimal` is used. Java automatically finds types in the current package and `java.lang`, but does not automatically import `java.math`.
 
-Một phần chẩn đoán điển hình:
+Part of a typical diagnostic:
 
 ```text
 error: cannot find symbol
@@ -203,13 +203,13 @@ error: cannot find symbol
   symbol:   class BigDecimal
 ```
 
-**Cách sửa:** thêm lại `import java.math.BigDecimal;` hoặc sử dụng tên đầy đủ `java.math.BigDecimal`. Nếu nhập sai chính tả thành `import java.math.BigDecimall;`, `javac` có thể báo lỗi ngay tại khai báo import.
+**Fix:** add back `import java.math.BigDecimal;` or use the fully qualified name `java.math.BigDecimal`. If misspelled as `import java.math.BigDecimall;`, `javac` can report an error right on the import declaration.
 
-Đối với lớp từ thư viện bên thứ ba, cần phân biệt **quên import** với **thiếu dependency trên classpath**. Thêm import không làm thư viện tự xuất hiện. Khi gặp `package ... does not exist`, hãy đối chiếu tên package và đường dẫn tới JAR hoặc module chứa lớp.
+For classes from third-party libraries, distinguish **missing import** from **missing dependency on the classpath**. Adding an import does not make a library appear. When you encounter `package ... does not exist`, check the package name and the path to the JAR or module containing the class.
 
-### 5.2. Lỗi kiểu: truyền một chuỗi thay cho số thập phân
+### 5.2. Type Error: Passing a String Instead of a Decimal
 
-Khôi phục import, rồi thay khai báo `subtotal` và lời gọi bằng:
+Restore the import, then replace the `subtotal` declaration and call with:
 
 ```java
 String subtotal = "125.00";
@@ -217,59 +217,59 @@ BigDecimal taxRate = new BigDecimal("0.08");
 BigDecimal total = InvoiceCalculator.totalWithTax(subtotal, taxRate);
 ```
 
-**Dự kiến:** trình biên dịch từ chối lời gọi vì `totalWithTax` cần `BigDecimal` ở tham số thứ nhất, còn biến `subtotal` là `String`. Thông báo có thể là `incompatible types: String cannot be converted to BigDecimal` hoặc giải thích đối số thực tế không phù hợp với chữ ký.
+**Expected:** the compiler rejects the call because `totalWithTax` expects `BigDecimal` for its first parameter, whereas `subtotal` is `String`. The message may read `incompatible types: String cannot be converted to BigDecimal` or explain that the actual arguments do not match the signature.
 
-Chuỗi `"125.00"` nhìn giống số nhưng vẫn có kiểu `String`. Sửa bằng cách tạo đối tượng đúng kiểu:
+The string `"125.00"` looks numeric yet has type `String`. Fix it by constructing an object of the expected type:
 
 ```java
 BigDecimal subtotal = new BigDecimal("125.00");
 BigDecimal total = InvoiceCalculator.totalWithTax(subtotal, taxRate);
 ```
 
-Trường hợp khác cùng bản chất là nhận kết quả vào kiểu sai:
+Another case of the same nature is assigning the return value to the wrong type:
 
 ```java
 int total = InvoiceCalculator.totalWithTax(subtotal, taxRate);
 ```
 
-Lúc này kiểu `BigDecimal` của giá trị trả về không tương thích với `int`. Lỗi kiểu có thể xuất hiện ở **biến đầu vào, đối số truyền vào, biểu thức trung gian hoặc biến nhận kết quả**.
+Here the `BigDecimal` return type is incompatible with `int`. Type errors can occur in **input variables, passed arguments, intermediate expressions, or receiving variables**.
 
-### 5.3. Lỗi lời gọi API: phương thức không có trong hợp đồng
+### 5.3. API Call Error: Method Not Present in Contract
 
-Khôi phục khai báo đúng kiểu rồi đổi:
+Restore the properly typed declarations and change:
 
 ```java
 BigDecimal total = InvoiceCalculator.calculateTotal(subtotal, taxRate);
 ```
 
-**Dự kiến:** `javac` báo không tìm thấy phương thức `calculateTotal(BigDecimal, BigDecimal)`. API được cung cấp chỉ có `totalWithTax(BigDecimal, BigDecimal)`.
+**Expected:** `javac` reports it cannot find method `calculateTotal(BigDecimal, BigDecimal)`. The provided API only exposes `totalWithTax(BigDecimal, BigDecimal)`.
 
-Sửa thành:
+Fix to:
 
 ```java
 BigDecimal total = InvoiceCalculator.totalWithTax(subtotal, taxRate);
 ```
 
-Khi một API được nâng cấp, việc đổi tên phương thức, thay thứ tự hoặc kiểu tham số, bỏ overload, đổi quyền truy cập hay chuyển một phương thức `static` thành instance đều có thể làm ví dụ cũ bị lỗi. Đưa file ví dụ vào `javac` sẽ khiến các khác biệt đó xuất hiện ở giai đoạn build.
+When an API evolves, renaming a method, changing parameter order or types, removing an overload, changing visibility, or turning a `static` method into an instance method can all break older examples. Including the example file in `javac` surfaces these mismatches at build time.
 
-### 5.4. Cách đọc chẩn đoán
+### 5.4. How to Read Compiler Diagnostics
 
-| Thông báo đại diện | Vùng cần kiểm tra |
+| Representative message | Area to inspect |
 | --- | --- |
-| `cannot find symbol: class ...` | Import, chính tả tên lớp, package, dependency. |
-| `package ... does not exist` | Tên package, classpath/module path, JAR chứa kiểu. |
-| `incompatible types` | Kiểu đối số, biến nhận hoặc biểu thức không phù hợp. |
-| `cannot find symbol: method ...` | Tên phương thức, chữ ký và bản API được biên dịch. |
-| `method ... cannot be applied to given types` | Số lượng/kiểu đối số không khớp overload hiện có. |
-| `non-static method ... cannot be referenced from a static context` | Đang gọi phương thức instance theo cú pháp `static`. |
+| `cannot find symbol: class ...` | Imports, class name spelling, package, dependencies. |
+| `package ... does not exist` | Package name, classpath/module path, JAR containing the type. |
+| `incompatible types` | Argument type, target variable type, or mismatched expression. |
+| `cannot find symbol: method ...` | Method name, signature, and compiled API version. |
+| `method ... cannot be applied to given types` | Argument count/types do not match existing overloads. |
+| `non-static method ... cannot be referenced from a static context` | Calling an instance method using `static` syntax. |
 
-Luôn đọc **đường dẫn, số dòng, dấu mũ chỉ vị trí, tên kiểu được yêu cầu và tên kiểu thực tế**. Một lỗi đầu tiên có thể gây nhiều lỗi kéo theo; ví dụ thiếu `BigDecimal` sẽ làm một loạt dòng tiếp theo không thể phân giải tên. Nên sửa lỗi gốc rồi biên dịch lại.
+Always inspect the **file path, line number, caret position, required type, and actual type**. One initial error can trigger cascading errors; for instance, a missing `BigDecimal` causes subsequent lines to fail name resolution. Fix the root error first and recompile.
 
-## 6. Biên dịch file ví dụ tách khỏi API bằng classpath
+## 6. Compiling the Example File Separately from the API via Classpath
 
-Với dự án nhỏ, lệnh biên dịch hai file cùng nhau đơn giản và ít nhầm lẫn. Dự án thư viện có thể biên dịch API trước, sau đó biên dịch ví dụ để kiểm tra tương thích với class API vừa được tạo.
+For small projects, compiling both files together is simple and less error-prone. Library projects may compile the API first and then compile examples to check compatibility against the freshly built API classes.
 
-Ví dụ trên Bash:
+Example on Bash:
 
 ```bash
 mkdir -p build/api-classes build/example-classes
@@ -285,41 +285,41 @@ java -cp "build/api-classes:build/example-classes" \
   com.example.invoice.InvoiceExample
 ```
 
-Trên Windows, các mục classpath được ngăn bởi **dấu chấm phẩy `;`**, ví dụ:
+On Windows, classpath entries are separated by **semicolons `;`**, for example:
 
 ```powershell
 java -cp "build\api-classes;build\example-classes" com.example.invoice.InvoiceExample
 ```
 
-`-cp` (hoặc `--class-path`) nói cho `javac` và `java` biết nơi tìm class và JAR phụ thuộc khi dùng classpath thông thường. Nếu không cung cấp `build/api-classes` ở lần biên dịch thứ hai, trình biên dịch có thể không tìm thấy `InvoiceCalculator`.
+`-cp` (or `--class-path`) tells `javac` and `java` where to find classes and dependency JARs on the regular classpath. Without `build/api-classes` in the second compile step, the compiler cannot locate `InvoiceCalculator`.
 
-Một số sai lầm cần tránh:
+Mistakes to avoid:
 
-1. **Chỉ biên dịch file API:** `javac ... InvoiceCalculator.java` thành công không chứng minh `InvoiceExample.java` hợp lệ nếu file ví dụ chưa được xử lý.
-2. **Dùng classpath trỏ đến API cũ:** khi ví dụ đang được kiểm tra với một JAR trước lần sửa API, build có thể cho kết quả sai lệch. Hãy biên dịch dựa trên cùng phiên bản nguồn hoặc cùng commit.
-3. **Tưởng import tự cung cấp dependency:** `import com.vendor.Library;` không tạo ra JAR. Phải khai báo dependency có thật cho trình biên dịch.
-4. **Mong build tool tự biên dịch `snippet-files`:** một số công cụ không nhận thư mục có dấu gạch nối này là cây nguồn Java thông thường. Hãy cấu hình riêng source set hoặc tác vụ biên dịch cho các file ví dụ.
-5. **Áp classpath cho mọi dự án module:** nếu dự án sử dụng `module-info.java` và JPMS, cần cấu hình `--module-path` và nguồn mô-đun phù hợp với cấu trúc thực tế.
+1. **Compiling only the API file:** `javac ... InvoiceCalculator.java` succeeding does not prove `InvoiceExample.java` is valid if the example file was never processed.
+2. **Pointing classpath to an older API:** when examples are checked against a JAR from before an API edit, the build produces misleading results. Always compile against the same source revision or commit.
+3. **Assuming an import supplies a dependency:** `import com.vendor.Library;` does not produce a JAR. You must declare the actual dependency to the compiler.
+4. **Expecting build tools to compile `snippet-files` automatically:** some tools do not treat this hyphenated directory as an ordinary Java source tree. Configure a dedicated source set or compile task for example files.
+5. **Using classpath unconditionally for modular projects:** if the project uses `module-info.java` and JPMS, configure `--module-path` and module sources according to your layout.
 
-`javac` có khả năng tìm thêm file nguồn qua source path trong một số cấu hình. Nhưng với tài liệu API, hãy ưu tiên **liệt kê tường minh file ví dụ hoặc xác nhận được tập nguồn mà build đã xử lý**, để tránh bỏ sót snippet.
+`javac` can locate additional source files via source path in certain configurations. For API documentation, prefer **explicitly listing example files or verifying which sources the build actually processed**, so no snippet is silently skipped.
 
-## 7. Sau khi biên dịch: chạy mã và sinh Javadoc
+## 7. After Compiling: Running Code and Generating Javadoc
 
-Chạy lớp ví dụ (sau khi đã dùng lệnh biên dịch chung ở phần 4):
+Run the example class (after using the combined compile command in Section 4):
 
 ```bash
 java -cp build/classes com.example.invoice.InvoiceExample
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 135.00
 ```
 
-Nếu API trả một số tiền sai nhưng chữ ký vẫn giữ nguyên, `javac` sẽ không tự nhận ra. `AssertionError` giúp bước chạy thất bại khi kết quả cho đầu vào minh họa không như mong đợi. Muốn kiểm tra hợp đồng rộng hơn, cần bổ sung unit test cho null, số âm, giá trị biên và quy tắc làm tròn.
+If the API returns an incorrect amount while keeping the same signature, `javac` will not catch it. `AssertionError` ensures the execution step fails when the sample input produces an unexpected result. To verify the broader contract, add unit tests for null, negative numbers, boundary values, and rounding rules.
 
-Tiếp theo sinh Javadoc:
+Next, generate Javadoc:
 
 ```bash
 javadoc -d build/docs \
@@ -328,37 +328,37 @@ javadoc -d build/docs \
   src/main/java/com/example/invoice/InvoiceCalculator.java
 ```
 
-Mở trang `build/docs/com/example/invoice/InvoiceCalculator.html` và xác nhận phần `totalWithTax` hiển thị **đúng region `calculate`**. Marker Javadoc không được xuất hiện như mã ví dụ; các khai báo `package`, `import` và `main` nằm ngoài region cũng không được trích nhầm.
+Open `build/docs/com/example/invoice/InvoiceCalculator.html` and confirm that `totalWithTax` renders **the exact `calculate` region**. Javadoc markers must not appear as sample code; `package`, `import`, and `main` declarations outside the region must not be pulled in.
 
-| Bước | Xác minh tốt | Không tự xác minh |
+| Step | Verifies well | Does not automatically verify |
 | --- | --- | --- |
-| `javac` với API + file snippet | Lỗi cú pháp Java, import, kiểu, chữ ký và khả năng truy cập. | Hành vi đúng và region hiển thị đúng. |
-| `java` hoặc unit test | Hành vi đối với các trường hợp đã kiểm tra. | Region của tài liệu có tồn tại hay không. |
-| `javadoc` | Thẻ snippet, file, region, markup và các vấn đề tài liệu mà doclet kiểm tra. | Lớp external có biên dịch hoặc chạy đúng không. |
-| Rà soát HTML | Nội dung công bố đúng đoạn cần minh họa, không trích thiếu/thừa. | Hành vi API đúng với mọi đầu vào. |
+| `javac` with API + snippet file | Java syntax, imports, types, signatures, and visibility. | Correct runtime behavior and proper region display. |
+| `java` or unit tests | Behavior on the tested cases. | Whether the documentation region exists. |
+| `javadoc` | Snippet tags, files, regions, markup, and doclet-checked doc issues. | Whether external classes compile or run correctly. |
+| HTML inspection | Published output shows the intended excerpt without missing or extra lines. | API behavior across all inputs. |
 
-`-Xdoclint:all -Werror` tăng độ nghiêm ngặt của việc sinh tài liệu nhưng **không bổ sung phép biên dịch các external snippet**.
+`-Xdoclint:all -Werror` increases documentation build strictness but **does not add compilation of external snippets**.
 
-## 8. Quy trình áp dụng trong CI
+## 8. Applying the Workflow in CI
 
 ```mermaid
 flowchart TD
-    A["Sửa API hoặc external snippet"] --> B["javac: biên dịch API + snippet"]
-    B --> C{"Biên dịch thành công?"}
-    C -- "Không" --> D["Sửa import, kiểu, lời gọi, dependency"]
-    C -- "Có" --> E["java / test: kiểm tra hành vi"]
-    E --> F{"Kết quả đúng?"}
-    F -- "Không" --> G["Sửa logic hoặc kỳ vọng"]
-    F -- "Có" --> H["javadoc: kiểm tra thẻ và region"]
-    H --> I{"Tài liệu tạo thành công?"}
-    I -- "Không" --> J["Sửa đường dẫn, marker hoặc Javadoc"]
-    I -- "Có" --> K["Rà soát HTML và chấp nhận thay đổi"]
+    A["Edit API or external snippet"] --> B["javac: compile API + snippets"]
+    B --> C{"Compilation succeeded?"}
+    C -- "No" --> D["Fix imports, types, calls, dependencies"]
+    C -- "Yes" --> E["java / tests: verify behavior"]
+    E --> F{"Results right?"}
+    F -- "No" --> G["Fix logic or expectations"]
+    F -- "Yes" --> H["javadoc: check tags and regions"]
+    H --> I{"Docs generated cleanly?"}
+    I -- "No" --> J["Fix paths, markers, or Javadoc"]
+    I -- "Yes" --> K["Review HTML and accept change"]
     D --> B
     G --> E
     J --> H
 ```
 
-Với shell POSIX, một chuỗi lệnh CI tối thiểu:
+On a POSIX shell, a minimal CI command sequence:
 
 ```bash
 set -eu
@@ -375,22 +375,22 @@ javadoc -d build/docs -encoding UTF-8 -docencoding UTF-8 \
   src/main/java/com/example/invoice/InvoiceCalculator.java
 ```
 
-`set -e` dừng script nếu một lệnh trả mã lỗi khác 0; `set -u` báo việc dùng biến shell chưa được khai báo. Với CI thực tế, cần chọn JDK cố định, đảm bảo source API và snippet thuộc **cùng commit**, không lấy file class cũ từ lần build trước, và lưu log để phân biệt rõ lỗi biên dịch, chạy và sinh tài liệu.
+`set -e` stops the script if any command returns a non-zero exit code; `set -u` flags references to unset shell variables. In real CI, pin the JDK version, ensure API and snippet sources come from **the same commit**, avoid stale class files from prior builds, and save logs to distinguish compile, runtime, and documentation errors clearly.
 
-### Câu hỏi tự luyện
+### Practice Questions
 
-1. Xóa import `BigDecimal` và biên dịch. Tên kiểu nào không được phân giải? Thông báo lỗi nằm tại dòng nào?
-2. Đổi `subtotal` thành `String` chứa `"125.00"`. Giải thích vì sao `javac` từ chối dù chuỗi có nội dung số hợp lệ.
-3. Đổi lời gọi sang `InvoiceCalculator.calculateTotal(...)`. Làm thế nào kiểm tra chính xác chữ ký của API?
-4. Bỏ file `InvoiceExample.java` khỏi lệnh `javac`, rồi cố tình sửa sai import của ví dụ. Vì sao biên dịch riêng API không phát hiện được?
-5. Biên dịch snippet với `-cp` trỏ tới thư mục không chứa `InvoiceCalculator.class`. Hãy phân biệt lỗi này với lỗi sai tên phương thức.
-6. Giữ nguyên mọi kiểu và lời gọi nhưng sửa công thức tính thuế thành sai kết quả. Bước nào sẽ phát hiện lỗi mà chỉ biên dịch không thấy?
+1. Delete the `BigDecimal` import and compile. Which type name fails to resolve? Which line does the error report?
+2. Change `subtotal` to a `String` containing `"125.00"`. Explain why `javac` rejects it even though the string holds valid numeric text.
+3. Change the call to `InvoiceCalculator.calculateTotal(...)`. How do you check the exact signature of the API?
+4. Remove `InvoiceExample.java` from the `javac` command, then deliberately break an import in the example. Why does compiling the API alone fail to catch it?
+5. Compile the snippet with `-cp` pointing to a directory lacking `InvoiceCalculator.class`. Distinguish this error from a wrong method name error.
+6. Keep all types and calls intact, yet change the tax formula to return an incorrect amount. Which step catches an error that compilation alone misses?
 
-## 9. Nguồn tham khảo chính thức
+## 9. Official References
 
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): tính năng snippet xuất hiện từ Java 18.
-- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippet, `snippet-files`, named region và mục *Testing Snippets*.
-- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-encoding`, `-d`, `-cp`, source path và cấu hình biên dịch.
-- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): quy tắc chính thức của `{@snippet}`.
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet feature introduced in Java 18.
+- [Oracle Javadoc Guide — Snippets (JDK 25)](https://docs.oracle.com/en/java/javase/25/javadoc/snippets.html): external snippets, `snippet-files`, named regions, and *Testing Snippets*.
+- [The javac Command (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-encoding`, `-d`, `-cp`, source path, and compilation configuration.
+- [Javadoc Documentation Comment Specification (JDK 25)](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): formal rules for `{@snippet}`.
 
-**Ghi nhớ:** External snippet có thể được Javadoc hiển thị hợp lệ nhưng vẫn sai import, sai kiểu hoặc gọi sai API. Muốn kiểm tra điều đó, phải **biên dịch chính file ví dụ** bằng `javac` với bản API đang phát triển; sau đó kiểm tra hành vi bằng cách chạy mã và kiểm tra tài liệu bằng `javadoc`.
+**Remember:** An external snippet can render cleanly in Javadoc while still having wrong imports, wrong types, or invalid API calls. To verify those, you must **compile the example file itself** with `javac` against the API under development; then verify behavior by executing the code and verify the documentation with `javadoc`.

@@ -1,197 +1,197 @@
-# Đọc bản ghi JFR: Giới hạn dữ liệu lấy mẫu và bằng chứng nhân quả (Java 11+)
+# Reading JFR Recordings: Sampling Data Limits and Causal Evidence (Java 11+)
 
-## 1. Vì sao phải diễn giải JFR thận trọng?
+## 1. Why Must JFR Be Interpreted Cautiously?
 
-**Java Flight Recorder (JFR)** là cơ chế ghi nhận sự kiện chẩn đoán và profiling tích hợp trong JVM. Trong Java 11, module `jdk.jfr` dùng để ghi sự kiện, còn `jdk.jfr.consumer` cung cấp các lớp `RecordingFile`, `RecordedEvent` và `RecordedStackTrace` để đọc file `.jfr`. Đây vẫn là công nghệ có giá trị trong Java hiện đại.
+**Java Flight Recorder (JFR)** is a diagnostic and profiling event-recording mechanism built into the JVM. In Java 11, the `jdk.jfr` module records events, while `jdk.jfr.consumer` provides `RecordingFile`, `RecordedEvent`, and `RecordedStackTrace` to read `.jfr` files. This remains valuable technology in modern Java.
 
-Một bản ghi JFR có thể giúp kỹ sư phát hiện CPU hotspot, GC pause, tranh chấp khóa, socket/file I/O và một số hành vi ứng dụng. Nhưng cần phân biệt rõ:
+A JFR recording can help engineers spot CPU hotspots, GC pauses, lock contention, socket/file I/O, and certain application behaviors. However, distinguish clearly among:
 
-- **Quan sát:** “Trong 100 mẫu CPU được thu, phương thức A xuất hiện ở 45 mẫu”.
-- **Ước lượng:** “A có thể là vùng code thường xuyên sử dụng CPU trong phạm vi ghi và bộ lọc này”.
-- **Giả thuyết:** “A có thể góp phần làm tăng latency”.
-- **Bằng chứng nhân quả:** “Khi can thiệp có kiểm soát vào A, triệu chứng thay đổi theo cơ chế dự đoán, được lặp lại và kiểm tra các yếu tố gây nhiễu”.
+- **Observation:** "In 100 collected CPU samples, method A appears in 45 samples."
+- **Estimate:** "A may be a code area frequently using CPU within this recording scope and filter."
+- **Hypothesis:** "A might be contributing to increased latency."
+- **Causal evidence:** "Under a controlled intervention on A, the symptom changes as predicted, repeatedly, with confounders checked."
 
-Chỉ dòng thứ nhất dựa trực tiếp vào phép đếm mẫu. Các dòng sau cần thêm ngữ cảnh và phương pháp kiểm chứng.
+Only the first line comes directly from counting samples. Subsequent lines require additional context and verification methods.
 
-**Mục tiêu của bài:**
-1. Nhận biết event thực sự, duration event, periodic event và sampled event.
-2. Đọc đúng start/end time, duration, thread và stack trong API Java 11.
-3. Nêu giới hạn thống kê của sampling, threshold, mất dữ liệu, stack và window.
-4. Không nhầm `CPU time` với `wall-clock latency` hoặc thời gian chờ.
-5. Phân biệt **tương quan, thứ tự thời gian, happens-before và quan hệ nhân quả**.
-6. Kết hợp JFR với metrics, structured logs, tracing và kiểm thử có đối chứng.
-7. Chạy một chương trình Java 11 ghi/đọc sự kiện JFR và đưa ra kết luận vừa đúng phạm vi bằng chứng.
+**Lesson objectives:**
+1. Recognize instant events, duration events, periodic events, and sampled events.
+2. Properly read start/end times, duration, thread, and stack in the Java 11 API.
+3. State statistical limits of sampling, thresholds, missing data, stacks, and windows.
+4. Do not confuse `CPU time` with `wall-clock latency` or wait time.
+5. Distinguish **correlation, temporal ordering, happens-before, and causation**.
+6. Combine JFR with metrics, structured logs, tracing, and controlled experiments.
+7. Run a Java 11 program writing/reading JFR events and draw conclusions strictly scoped to the evidence.
 
-Bài tập trung kiến thức còn áp dụng; không dùng cách bật Flight Recorder thương mại hoặc API lỗi thời.
+This lesson focuses on still-applicable knowledge; it does not use commercial Flight Recorder flags or obsolete APIs.
 
-## 2. Các nguồn dữ liệu JFR không giống nhau
+## 2. JFR Data Sources Are Not All Alike
 
-| Nhóm dữ liệu | Bản chất | Ví dụ | Điều không được suy ra |
+| Data Group | Nature | Example | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| **Instant event** | Một tín hiệu được ghi ở thời điểm cụ thể | Custom outcome event | Không đo tổng thời gian xử lý. |
-| **Duration event** | Có khoảng bắt đầu/kết thúc | I/O, lock, custom `Event.begin/end` | Duration không mặc nhiên là CPU time. |
-| **Periodic event** | Một phép quan sát theo chu kỳ | `jdk.CPULoad` | Không chứng minh trạng thái giữa hai thời điểm lấy mẫu. |
-| **CPU/method sample** | Chụp trạng thái thread/stack tại thời điểm lấy mẫu | `jdk.ExecutionSample` | Không là bộ đếm mọi method call. |
-| **Allocation/sample-based telemetry** | Chỉ quan sát những allocation theo cơ chế event | Một số allocation events | Không tự bằng tổng objects hoặc bytes. |
-| **Custom application event** | Ứng dụng phát event theo code | `lesson.OperationStep` | Độ bao phủ phụ thuộc code, threshold và cấu hình. |
+| **Instant event** | A signal recorded at a specific timestamp | Custom outcome event | Does not measure total processing time. |
+| **Duration event** | Has start/end interval | I/O, lock, custom `Event.begin/end` | Duration is not automatically CPU time. |
+| **Periodic event** | A periodic observation | `jdk.CPULoad` | Does not prove state between two sample points. |
+| **CPU/method sample** | Snapshot of thread/stack at sample instant | `jdk.ExecutionSample` | Not a counter of every method call. |
+| **Allocation/sample-based telemetry** | Observes only allocations per event mechanism | Certain allocation events | Does not automatically equal total objects or bytes. |
+| **Custom application event** | Application emits events in code | `lesson.OperationStep` | Coverage depends on code, threshold, and configuration. |
 
-Một duration event cũng có thể kèm stack trace, còn một sample có thể không có stack. Vì vậy **không phân loại event dựa duy nhất vào việc có stack trace**.
+A duration event can also carry a stack trace, while a sample can lack a stack. Thus **do not classify events solely by whether they have a stack trace**.
 
-Không xem file JFR như log lịch sử đầy đủ từng request, từng lời gọi hàm hoặc mọi thread state; đây là hệ thống quan sát **có lựa chọn và có chi phí**.
+Do not treat a JFR file as a complete historical log of every request, function call, or thread state; it is a **selective observation system with overhead**.
 
-### 2.1. Ví dụ ngữ nghĩa của một event
+### 2.1. Example of Event Semantics
 
 ```java
 recording.enable("jdk.FileWrite")
          .withThreshold(Duration.ofMillis(20));
 ```
 
-Đây là mảnh mã minh họa trong một phương thức, giả định đã có `Recording recording`, import `Duration`.
+This is an illustrative code snippet inside a method assuming `Recording recording` and `import Duration`.
 
-Nếu file chứa 50 `jdk.FileWrite` events, không có nghĩa ứng dụng chỉ thực hiện 50 lần ghi file. Những lần ghi ngắn hơn ngưỡng, ngoài thời gian recording hoặc không được thu sẽ không xuất hiện. **Count của event đã lọc không phải tổng count nghiệp vụ.**
+If the file contains 50 `jdk.FileWrite` events, that does not mean the application performed only 50 file writes. Writes shorter than the threshold, outside the recording span, or uncaptured will not appear. **Filtered event count is not total business count.**
 
-## 3. Giới hạn thống kê của dữ liệu lấy mẫu
+## 3. Statistical Limits of Sampled Data
 
-### 3.1. Sample share không phải CPU time chính xác
+### 3.1. Sample Share Is Not Exact CPU Time
 
-Giả sử cùng một cửa sổ và bộ lọc có:
+Suppose within one window and filter you have:
 
-| Leaf method trong CPU samples | Số mẫu | Tỷ lệ trong tập 100 mẫu |
+| Leaf method in CPU samples | Sample count | Share in 100-sample set |
 | --- | ---: | ---: |
 | `PriceEngine.calculate()` | 45 | 45% |
 | `JsonSerializer.write()` | 35 | 35% |
-| Các phương thức khác | 20 | 20% |
+| Other methods | 20 | 20% |
 
-Diễn giải hợp lệ:
+Valid interpretation:
 
-> “Trong 100 CPU samples hợp lệ được phân tích, leaf method `PriceEngine.calculate()` có mặt ở 45 samples (45%).”
+> "In 100 valid CPU samples analyzed, leaf method `PriceEngine.calculate()` appeared in 45 samples (45%)."
 
-Diễn giải không hợp lệ nếu thiếu thêm bằng chứng:
+Invalid interpretation without additional evidence:
 
-> “`PriceEngine.calculate()` chiếm chính xác 45% CPU của toàn bộ hệ thống và làm chậm 45% request.”
+> "`PriceEngine.calculate()` consumes exactly 45% of the entire system's CPU and slows down 45% of requests."
 
-Công thức:
+Formula:
 
 ```text
 observedSampleShare(method)
     = count(samples attributed to method) / count(relevant samples)
 ```
 
-**Mẫu số** ở đây là tập mẫu đã thu/được lọc. Không phải 100 requests, 100 milliseconds CPU, hay một quần thể thống kê được chọn ngẫu nhiên tuyệt đối.
+The **denominator** here is the collected/filtered sample set. It is not 100 requests, 100 CPU milliseconds, or a strictly randomized statistical population.
 
-### 3.2. Mẫu ít thì bất định cao
+### 3.2. Small Sample Counts Have High Uncertainty
 
-Hai quan sát đều 40%:
+Two observations are both 40%:
 
-- Method A xuất hiện **2/5** samples.
-- Method A xuất hiện **2.000/5.000** samples.
+- Method A appears in **2/5** samples.
+- Method A appears in **2,000/5,000** samples.
 
-Trường hợp đầu có độ bất định rất lớn. Trường hợp sau có nhiều dữ liệu hơn, nhưng **vẫn phải xét tính đại diện**, vì các samples có thể liên quan chặt chẽ theo thời gian, thread, workload phase và scheduler.
+The first case has huge uncertainty. The second has more data, yet **representativeness must still be examined**, because samples can be strongly correlated over time, threads, workload phases, and scheduler behavior.
 
-Không mặc nhiên coi các CPU samples là mẫu **iid (độc lập, cùng phân phối)** rồi áp khoảng tin cậy nhị thức để tuyên bố độ chính xác. Với dữ liệu lấy mẫu theo thời gian, sự phụ thuộc và thiên lệch có thể đáng kể.
+Do not automatically treat CPU samples as **i.i.d. (independent, identically distributed)** samples and apply binomial confidence intervals to claim precision. With time-sampled data, dependence and bias can be substantial.
 
-Báo cáo nên ghi rõ:
-- N mẫu ban đầu và N mẫu được phân tích sau bộ lọc.
+Reports should state clearly:
+- Raw sample count N and analyzed sample count N after filtering.
 - Time window, JFR event type, sampling configuration.
-- Các thread/host/endpoint được chọn và loại bỏ.
-- Số stack traces thiếu/không giải mã được.
-- Kết quả lặp lại ở các cửa sổ tương đương hay không.
+- Threads/hosts/endpoints included and excluded.
+- Count of missing/unresolved stack traces.
+- Whether the result repeats across equivalent windows.
 
-### 3.3. Một method vắng mặt không chứng minh nó không chạy
+### 3.3. A Method's Absence Does Not Prove It Did Not Run
 
-Một đoạn code thực thi vài microsecond có thể không trùng thời điểm sampling. Một burst CPU ngắn cũng có thể bị bỏ lỡ. Các nguyên nhân khác:
-- Event không được bật hoặc tần suất lấy mẫu quá thưa.
-- Bản ghi quá ngắn hoặc không phủ đúng incident window.
-- Thread đang chờ I/O/lock/sleep, không nằm trong tập method CPU sampling.
-- Stack depth bị giới hạn hoặc bị lọc.
-- JIT/inlining hoặc mapping stack làm tên method không xuất hiện như kỳ vọng.
-- Dữ liệu đã bị loại khỏi repository trước khi dump.
-- Sự kiện bị filter/threshold hoặc điều kiện thu không đạt.
+Code executing for a few microseconds may not coincide with sampling ticks. A brief CPU burst can also be missed. Other causes:
+- Event disabled or sampling interval too coarse.
+- Recording too short or did not cover the incident window.
+- Thread was waiting on I/O/locks/sleep, outside CPU method sampling.
+- Stack depth capped or filtered.
+- JIT/inlining or stack mapping prevented the method name from appearing as expected.
+- Data evicted from the repository before dumping.
+- Event filtered by threshold or collection condition not met.
 
-**Không thấy event != xác nhận event không xảy ra.**
+**Not seeing an event != confirming the event never occurred.**
 
-## 4. CPU time, elapsed time và blocked time là ba điều khác nhau
+## 4. CPU Time, Elapsed Time, and Blocked Time Are Three Different Things
 
-Một request chậm 120 ms có thể gồm:
+A slow 120 ms request can break down into:
 
 ```text
-Request 120 ms (số minh họa)
+Request 120 ms (illustrative figures)
    |
    +-- Java CPU work                15 ms
-   +-- Waiting for downstream      85 ms
-   +-- Lock/scheduler wait         20 ms
+   +-- Waiting for downstream       85 ms
+   +-- Lock/scheduler wait          20 ms
 ```
 
-CPU sampling có thể chỉ ra `Serializer.encode` là điểm nóng trong 15 ms CPU. Nhưng không giải thích đủ 85 ms chờ remote service. Nếu chỉ nhìn hot methods rồi tối ưu serializer, p99 có thể không cải thiện.
+CPU sampling may highlight `Serializer.encode` as hot within the 15 ms of CPU. Yet it fails to explain the 85 ms waiting on a remote service. Optimizing the serializer solely from hot methods may yield no p99 improvement.
 
-| Cần tìm | Dữ liệu nên xem |
+| What to Find | Data to Inspect |
 | --- | --- |
-| CPU đang chạy ở đâu | `jdk.ExecutionSample`, CPU metrics, hot-method profiling |
-| Process/JVM gần hết CPU quota không | `jdk.CPULoad`, `jdk.ThreadCPULoad`, OS/container metrics |
-| Có thời gian chờ I/O không | File/socket duration events, client spans, network telemetry |
-| Có contention không | Monitor/park/blocking events, lock owner, thread states |
-| Có GC ảnh hưởng request không | GC pause events, response latency, thread evidence |
-| Một request có bao nhiêu lần retry | Application metrics/tracing/structured logs |
-| Một nghiệp vụ xảy ra bao nhiêu lần | Counter hoặc instrumentation có coverage được kiểm chứng |
+| Where CPU is running | `jdk.ExecutionSample`, CPU metrics, hot-method profiling |
+| Whether process/JVM is near CPU quota | `jdk.CPULoad`, `jdk.ThreadCPULoad`, OS/container metrics |
+| Whether I/O waits exist | File/socket duration events, client spans, network telemetry |
+| Whether contention exists | Monitor/park/blocking events, lock owners, thread states |
+| Whether GC affects requests | GC pause events, response latency, thread evidence |
+| How many retries a request had | Application metrics/tracing/structured logs |
+| How many times a business op ran | Counters or coverage-verified instrumentation |
 
-`RecordedEvent.getDuration()` đo **khoảng thời gian event**, không tự đo CPU time. Trong span dùng `Thread.sleep(30)`, duration vẫn có thể là 30 ms dù thread hầu như không chạy CPU.
+`RecordedEvent.getDuration()` measures **event elapsed span**, not CPU time automatically. In a span calling `Thread.sleep(30)`, duration can still be 30 ms even though the thread used almost no CPU.
 
-## 5. Các thiên lệch quan sát làm sai kết luận
+## 5. Observation Biases That Skew Conclusions
 
-### 5.1. Selection bias do cấu hình
+### 5.1. Configuration Selection Bias
 
-Template `default` và `profile` có event settings khác nhau. Chênh lệch số mẫu có thể đến từ cấu hình `enabled`, `period`, `threshold`, độ sâu stack, thời gian recording hoặc JVM version, chứ không phải workload.
+The `default` and `profile` templates have different event settings. Sample-count differences can stem from `enabled`, `period`, `threshold`, stack depth, recording duration, or JVM version rather than workload.
 
-Nếu recording A có 1.000 samples trong 10 phút, B có 500 samples trong 2 phút, **không** thể nói A dùng CPU gấp đôi B. Phải chuẩn hóa thời gian, sampling và xét absolute CPU.
+If recording A has 1,000 samples in 10 minutes and B has 500 samples in 2 minutes, you **cannot** say A used twice as much CPU as B. Normalize for duration, sampling, and inspect absolute CPU.
 
-### 5.2. Threshold tạo một phân phối bị cắt
+### 5.2. Thresholds Create a Truncated Distribution
 
-Khi chỉ thu duration events ≥20 ms:
-- Các event ngắn hơn vắng mặt.
-- Median và mean tính trên file **không đại diện** cho mọi lần thao tác.
-- Count cũng không là tổng số lần gọi.
-- Nếu A dùng threshold 1 ms, B dùng threshold 20 ms, so trực tiếp mean/median là sai.
+When capturing only duration events ≥20 ms:
+- Shorter events are absent.
+- Median and mean computed on the file **do not represent** all operations.
+- Count is not total invocation count either.
+- If A uses a 1 ms threshold and B uses 20 ms, comparing mean/median directly is wrong.
 
-Cần giữ cùng threshold hoặc dùng nguồn metrics đầy đủ để đo phân phối thực.
+Keep identical thresholds or use complete metric sources to measure the true distribution.
 
-### 5.3. Window bias và warm-up
+### 5.3. Window Bias and Warm-Up
 
-Startup, JIT, class loading, cache cold, deployment, background jobs và burst traffic có thể làm dữ liệu khác steady state. Một file 30 giây sau deployment không đại diện cho cả ngày.
+Startup, JIT, class loading, cold caches, deployments, background jobs, and traffic bursts make data differ from steady state. A 30-second file right after deployment does not represent the entire day.
 
-Nên lặp ở các pha tải tương đương, ghi rõ traffic mix, input size, cache state và cluster conditions.
+Repeat across equivalent load phases, noting traffic mix, input size, cache state, and cluster conditions.
 
-### 5.4. Mất sự kiện hoặc lịch sử
+### 5.4. Lost Events or History
 
-Event có thể bị disabled, không đạt threshold, không được sampling, không còn trong data retention, hoặc không nằm ở file dump đã chọn. Nếu incident xảy ra trước khi khoảng ghi bắt đầu thì không thể dùng file phủ nhận incident đó.
+Events may be disabled, below threshold, unsampled, dropped from data retention, or absent from the selected dump file. If an incident happened before recording began, the file cannot be used to deny the incident.
 
-### 5.5. Stack trace thiếu không có nghĩa thread không có stack
+### 5.5. Missing Stack Trace Does Not Mean the Thread Had No Stack
 
-`RecordedEvent.getStackTrace()` trả `null` khi không có stack trace được ghi. `@StackTrace(false)` hoặc `EventSettings.withoutStackTrace()` có thể tạo hành vi đó một cách có chủ đích. Ngoài ra stack depth, JIT/inlining, native frames và async boundaries có thể ảnh hưởng nhận diện caller.
+`RecordedEvent.getStackTrace()` returns `null` when no stack trace was recorded. `@StackTrace(false)` or `EventSettings.withoutStackTrace()` produces this intentionally. In addition, stack depth, JIT/inlining, native frames, and async boundaries affect caller identification.
 
-Một flame graph từ những stack rời rạc **không phải log đầy đủ từng invocation**.
+A flame graph built from discrete stacks **is not a complete log of every invocation**.
 
-### 5.6. Observer effect
+### 5.6. Observer Effect
 
-Nếu tự bật rất nhiều events, threshold rất thấp, capture stack nặng hoặc dump liên tục, công cụ đo có thể tác động CPU, GC, I/O và latency đang điều tra. Vì vậy không mặc định cứ bật nhiều JFR là bằng chứng tốt hơn.
+Enabling too many events, very low thresholds, heavy stack capture, or continuous dumping can let the measurement tool impact the very CPU, GC, I/O, and latency under investigation. Thus, do not assume turning on more JFR automatically yields better evidence.
 
-Cần một ngân sách overhead và thử nghiệm trên workload phù hợp. Dùng `profile` ngắn hạn khi cần điều tra, thay vì bật toàn bộ chi tiết vô hạn.
+Maintain an overhead budget and test on realistic workloads. Use `profile` short-term during investigations instead of leaving full detail on indefinitely.
 
-## 6. Đọc RecordedEvent đúng hợp đồng Java 11
+## 6. Reading `RecordedEvent` per the Java 11 Contract
 
-`jdk.jfr.consumer.RecordedEvent` cung cấp:
+`jdk.jfr.consumer.RecordedEvent` provides:
 
-| Phương thức | Kiểu trả về | Cách hiểu |
+| Method | Return Type | Interpretation |
 | --- | --- | --- |
-| `getEventType().getName()` | `String` | Tên loại event, cần kiểm tra trước khi đọc custom fields. |
-| `getStartTime()` | `Instant` | Thời điểm bắt đầu sự kiện. |
-| `getEndTime()` | `Instant` | Thời điểm kết thúc; instant event có start/end như nhau. |
-| `getDuration()` | `Duration` | Khoảng thời gian event, không mặc nhiên CPU time. |
-| `getThread()` | `RecordedThread` hoặc null | Thread metadata nếu được thu. |
-| `getStackTrace()` | `RecordedStackTrace` hoặc null | Có thể không có stack theo event/settings. |
-| `getFields()` | `List<ValueDescriptor>` | Schema của event type. |
-| `getString("field")`, `getInt("field")` | Giá trị typed | Chỉ dùng khi field tồn tại và đúng kiểu. |
+| `getEventType().getName()` | `String` | Event type name; check before reading custom fields. |
+| `getStartTime()` | `Instant` | Event start timestamp. |
+| `getEndTime()` | `Instant` | Event end timestamp; instant events have equal start/end. |
+| `getDuration()` | `Duration` | Event interval, not automatically CPU time. |
+| `getThread()` | `RecordedThread` or null | Thread metadata if captured. |
+| `getStackTrace()` | `RecordedStackTrace` or null | Stack may be absent per event/settings. |
+| `getFields()` | `List<ValueDescriptor>` | Event type schema. |
+| `getString("field")`, `getInt("field")` | Typed value | Use only when field exists and matches type. |
 
-Ví dụ **mảnh mã trong một phương thức**, cần imports và `Path path` đã xác định:
+Example **code fragment inside a method**, requiring imports and an established `Path path`:
 
 ```java
 try (RecordingFile input = new RecordingFile(path)) {
@@ -201,23 +201,23 @@ try (RecordingFile input = new RecordingFile(path)) {
         Instant start = e.getStartTime();
         Duration duration = e.getDuration();
 
-        // Chỉ truy cập trường riêng sau khi kiểm tra eventType/schema.
-        // Không suy ra root cause chỉ từ start/duration.
+        // Access specific fields only after checking eventType/schema.
+        // Do not infer root cause from start/duration alone.
     }
 }
 ```
 
-`RecordingFile.readAllEvents(path)` có thể thuận tiện với file nhỏ nhưng nạp danh sách toàn bộ events vào memory. Với file lớn, dùng `hasMoreEvents()/readEvent()` để kiểm soát dung lượng bộ nhớ. Tài liệu Java 11 khuyến nghị chỉ đọc `.jfr` từ **nguồn tin cậy**.
+`RecordingFile.readAllEvents(path)` can be convenient for small files, yet loads the entire list of events into memory. For large files, use `hasMoreEvents()/readEvent()` to keep memory bounded. Java 11 documentation advises reading `.jfr` files only from **trusted sources**.
 
-### 6.1. Bẫy timestamp
+### 6.1. Timestamp Pitfalls
 
-Một duration event có thể bắt đầu ở T1, kết thúc ở T3 và được commit sau T3. Một instant event B bắt đầu tại T2. Nếu sắp xếp theo thời điểm kết thúc/commit, thứ tự khác so với start time. Vì thế cần nói rõ timestamp nào được sử dụng.
+A duration event may start at T1, end at T3, and commit after T3. An instant event B starts at T2. Sorting by end/commit time yields a different order from start time. Therefore, specify clearly which timestamp is used.
 
-Trên nhiều thread, thứ tự `Instant` không tự tạo **happens-before**. Trên nhiều host, còn có clock skew/clock correction. Muốn khôi phục quan hệ giữa request/queue tasks phải dùng thêm message send/receive hoặc trace/span semantics và đồng bộ.
+Across multiple threads, `Instant` ordering does not automatically establish **happens-before**. Across multiple hosts, clock skew and clock corrections also exist. Recovering causal ordering across request/queue tasks requires additional evidence such as message send/receive, trace/span semantics, and synchronization.
 
-### 6.2. Mẫu không có stdout cố định
+### 6.2. Pattern Without Fixed Stdout
 
-Ví dụ đếm CPU samples:
+Example counting CPU samples:
 
 ```java
 long executionSamples = 0;
@@ -232,26 +232,26 @@ try (RecordingFile input = new RecordingFile(path)) {
 System.out.println("Observed samples: " + executionSamples);
 ```
 
-Đây là **mảnh mã minh họa**. Không thể cho stdout cố định vì giá trị phụ thuộc JDK, thời lượng, workload, CPU sampling period và profile. Nó **không phải requests/s**.
+This is an **illustrative code fragment**. Fixed stdout cannot be provided because values depend on JDK, duration, workload, CPU sampling period, and profile. It is **not requests/s**.
 
-Nếu cần đếm samples theo method, phải xác định rõ cách gán leaf/inclusive stack frames, số samples thiếu stack và bộ lọc; công bố mẫu số phù hợp.
+If counting samples by method, explicitly define leaf/inclusive stack-frame attribution, missing-stack handling, and filters, and publish the matching denominator.
 
-## 7. Thứ tự thời gian và bằng chứng nhân quả
+## 7. Temporal Ordering and Causal Evidence
 
-### 7.1. Cấp độ bằng chứng
+### 7.1. Hierarchy of Evidence
 
-| Cấp | Dữ liệu | Kết luận có thể biện minh |
+| Level | Data | Justifiable Conclusion |
 | --- | --- | --- |
-| 1. Đồng xuất hiện | A CPU hotspot và B p99 spike cùng khoảng ghi | Có liên hệ về mặt thời gian, chưa rõ cơ chế. |
-| 2. Thứ tự quan sát | A trước B trong cùng timeline có scope rõ | A được ghi nhận trước B; chưa đủ cho causal link. |
-| 3. Tương quan nhiều lần | A tăng, B thường tăng trong các cửa sổ so sánh | A là giả thuyết cần kiểm tra confounders. |
-| 4. Cơ chế | Trace/code cho thấy A giữ lock R, B chờ R | Có cơ chế giải thích, cần kiểm tra dữ liệu và nguồn khác. |
-| 5. Can thiệp có kiểm soát | Thay đổi riêng A, giữ load tương đương, B thay đổi | Bằng chứng nhân quả mạnh hơn. |
-| 6. Đối chứng và tái lập | Lặp, rollback A/B/A, kết quả ổn định | Mức tin cậy tăng trong phạm vi thử nghiệm. |
+| 1. Co-occurrence | CPU hotspot A and p99 spike B in same recording span | Temporally associated; mechanism unclear. |
+| 2. Observed order | A precedes B on a clearly scoped timeline | A was recorded before B; insufficient for causal link. |
+| 3. Repeated correlation | When A rises, B often rises across comparative windows | A is a hypothesis needing confounder checks. |
+| 4. Mechanism | Trace/code shows A holds lock R, B waits on R | Explanatory mechanism exists; verify data and other sources. |
+| 5. Controlled intervention | Changing A alone under comparable load changes B | Stronger causal evidence. |
+| 6. Control and replication | Repeated, A/B/A rollback, consistent result | Higher confidence within test scope. |
 
-Trong JFR không có một lời gọi `RecordedEvent.getCause()` chung xác định root cause từ một event.
+There is no universal `RecordedEvent.getCause()` call in JFR that identifies root cause from an event.
 
-### 7.2. Ví dụ confounder
+### 7.2. Confounder Example
 
 ```text
               Traffic spike C
@@ -260,59 +260,59 @@ Trong JFR không có một lời gọi `RecordedEvent.getCause()` chung xác đ�
         CPU hotspot A    Timeout B
 ```
 
-Traffic tăng có thể làm A xuất hiện nhiều trong CPU samples **và** làm B timeout, dù A không phải nguyên nhân trực tiếp gây B. Cần phân biệt yếu tố chung C với quan hệ A → B.
+Increased traffic can make A appear frequently in CPU samples **and** cause B to time out, even if A does not directly cause B. Distinguish common cause C from relationship A → B.
 
-Những confounders thường gặp: JVM warm-up, cache miss, input size, retry rate, remote service latency, CPU quota, GC, disk saturation và background jobs.
+Common confounders: JVM warm-up, cache misses, input size, retry rates, remote service latency, CPU quotas, GC, disk saturation, and background jobs.
 
-### 7.3. Happens-before là khái niệm khác thứ tự timestamp
+### 7.3. Happens-Before Differs from Timestamp Order
 
-**Java Memory Model** xác định happens-before bằng program order, lock/unlock, volatile, thread start/join và các quy tắc đồng bộ. Hai timestamps từ hai threads không tự chứng minh quan hệ này.
+The **Java Memory Model** defines happens-before via program order, lock/unlock, volatile, thread start/join, and synchronization rules. Two timestamps from two threads do not automatically prove this relationship.
 
-Một pipeline nhiều executor cần thêm evidence như enqueue/dequeue, message ID, span parent, code thực thi và dữ liệu đồng bộ. Nếu không, việc ghép các event theo thời điểm có thể tạo **câu chuyện nhân quả không tồn tại**.
+A multi-executor pipeline requires further evidence such as enqueue/dequeue, message IDs, span parents, executing code, and synchronization data. Otherwise, joining events by timestamp can fabricate **non-existent causal stories**.
 
-### 7.4. Correlation ID cũng không tự chứng minh causal chain
+### 7.4. Correlation IDs Do Not Prove a Causal Chain Either
 
-Các events có cùng `correlationGroup` có thể thuộc một batch hoặc cùng request, nhưng có thể được gắn nhầm, tái sử dụng hoặc thiếu step. Shared key chỉ là một mối liên hệ **do ứng dụng tuyên bố**. Muốn chứng minh bước B bắt nguồn từ A cần semantic của link, việc truyền key/parent span và kiểm chứng đường đi thực tế.
+Events sharing a `correlationGroup` may belong to a batch or request, yet could be mis-tagged, reused, or missing steps. A shared key is merely an **application-declared association**. Proving step B originated from A requires link semantics, key/parent-span propagation, and verifying the actual execution path.
 
-Đừng đưa raw user ID, email, token hay request body vào custom JFR event để dễ correlation. Dùng key synthetic/ephemeral có scope, quyền truy cập và TTL phù hợp.
+Do not put raw user IDs, emails, tokens, or request bodies into custom JFR events for easy correlation. Use synthetic/ephemeral keys with proper scope, access control, and TTL.
 
-## 8. Phân tích mẫu CPU và biểu đồ profiler
+## 8. Analyzing CPU Samples and Profiler Charts
 
-- **Hot method:** phương thức thường xuất hiện ở leaf hoặc tại vị trí được tính trong tập stack samples. Cần biết công cụ tính **self/leaf** hay **inclusive**.
-- **Call tree:** tổng hợp các đường stack được quan sát; không phải call trace của tất cả invocations.
-- **Flame graph:** chiều rộng dựa trên samples/trọng số theo cách công cụ xây dựng; không tự biểu diễn duration của từng lần gọi.
-- **Blocked time:** có thể vắng mặt trong CPU method sampling; xem I/O, lock, park events và tracing.
-- **Tỷ lệ samples:** phải luôn có mẫu số rõ, không chuyển thành phần trăm requests.
+- **Hot method:** a method appearing frequently at the leaf or counted position in stack samples. Know whether the tool computes **self/leaf** or **inclusive**.
+- **Call tree:** aggregation of observed stack paths; not a complete call trace of all invocations.
+- **Flame graph:** widths reflect sample counts/weights as constructed by the tool; they do not automatically represent per-call duration.
+- **Blocked time:** may be absent from CPU method sampling; inspect I/O, lock, park events, and tracing.
+- **Sample share:** must always state a clear denominator; do not convert into percentage of requests.
 
-Báo cáo đúng:
+Proper report:
 
-> Trong 1.200 CPU samples hợp lệ của cửa sổ 10 phút, `Parser.parse` xuất hiện ở 480 leaf samples (40%). Cần đối chiếu CPU metrics, workload và p99 trước khi kết luận nguyên nhân.
+> In 1,200 valid CPU samples over a 10-minute window, `Parser.parse` appeared in 480 leaf samples (40%). Cross-check CPU metrics, workload, and p99 before concluding cause.
 
-Báo cáo sai:
+Wrong report:
 
-> 40% request bị chậm do Parser.
+> 40% of requests were slowed down by Parser.
 
-Đây là ví dụ số liệu **minh họa**, không đại diện cho ứng dụng cụ thể.
+These are **illustrative** numbers, not representative of any specific application.
 
-## 9. Quy trình điều tra gắn bằng chứng với giả thuyết
+## 9. Investigation Workflow Linking Evidence to Hypotheses
 
-### Bước 1 — Đặt câu hỏi có thể kiểm tra
+### Step 1 — Formulate a Testable Question
 
-Ví dụ: “Sau release, p99 request tăng từ 200 lên 350 ms khi traffic tương đương; có phải CPU serialization tăng hay downstream wait tăng?”
+Example: "After release, request p99 rose from 200 to 350 ms under comparable traffic; did CPU serialization increase or did downstream wait increase?"
 
-### Bước 2 — Kiểm tra coverage
+### Step 2 — Verify Coverage
 
-Ghi JDK/JVM version, JFR `default/profile`, event names, `enabled`, `period`, `threshold`, stackTrace settings, start/end recording, giới hạn retention, tổng samples và filter.
+Record JDK/JVM version, JFR `default/profile`, event names, `enabled`, `period`, `threshold`, `stackTrace` settings, recording start/end, retention limits, total samples, and filters.
 
-### Bước 3 — Tách dạng triệu chứng
+### Step 3 — Separate Symptom Types
 
 - CPU hotspot → `jdk.ExecutionSample`, CPU/Thread CPU metrics.
 - GC pause → GC events, latency timeline.
 - Lock contention → Java monitor/park events.
 - I/O wait → socket/file events, client/request spans.
-- Business outcome/retry → custom instrumentation và structured logs.
+- Business outcome/retries → custom instrumentation and structured logs.
 
-### Bước 4 — Dựng timeline có scope
+### Step 4 — Build a Scoped Timeline
 
 ```text
 T0: request received
@@ -323,39 +323,39 @@ T4: serializer runs
 T5: response emitted
 ```
 
-Timeline chỉ cho thứ tự và khoảng trùng, không chứng minh GC làm toàn bộ request chậm. Hãy xem từng duration và thread/request scope.
+A timeline shows only ordering and overlap, not proof that GC slowed the whole request. Inspect individual durations and thread/request scope.
 
-### Bước 5 — Đối chiếu nguồn độc lập
+### Step 5 — Cross-Check Independent Sources
 
-So JFR với p95/p99/throughput, CPU quota, lock contention, GC time, downstream p99, retry rate và tracing. Nếu mâu thuẫn, kiểm tra sampling window, missing data, clock skew và workload trước khi chọn kết luận.
+Compare JFR against p95/p99/throughput, CPU quotas, lock contention, GC time, downstream p99, retry rates, and tracing. When they conflict, check sampling windows, missing data, clock skew, and workload before choosing a conclusion.
 
-### Bước 6 — Thử nghiệm nhỏ có đối chứng
+### Step 6 — Small Controlled Experiment
 
-Giữ traffic mix, CPU quota, JDK, data size, cache và downstream tương đương; thay một yếu tố, đo nhiều lần, có rollback nếu cần. Quan sát p99/CPU/throughput có dịch chuyển theo dự đoán không.
+Hold traffic mix, CPU quota, JDK, data size, cache, and downstream constant; change one factor, measure repeatedly, with rollback ready. Observe whether p99/CPU/throughput shift as predicted.
 
-### Bước 7 — Báo cáo ba lớp
+### Step 7 — Three-Layer Report
 
-1. **Quan sát:** số event/samples, timestamps, durations và phạm vi.
-2. **Giả thuyết:** nguyên nhân có thể, mức tin cậy và confounders.
-3. **Kiểm chứng:** thí nghiệm/metrics/tracing hỗ trợ hoặc phủ định, các hạn chế còn lại.
+1. **Observations:** event/sample counts, timestamps, durations, and scope.
+2. **Hypotheses:** possible causes, confidence levels, and confounders.
+3. **Verification:** supporting or refuting experiments/metrics/tracing, and remaining limitations.
 
-Không viết “JFR chứng minh A gây B” khi chỉ có một flame graph hoặc timeline.
+Do not write "JFR proves A causes B" from a single flame graph or timeline.
 
-## 10. Ví dụ Java 11 hoàn chỉnh: ghi, đọc và giới hạn suy luận
+## 10. Complete Java 11 Example: Recording, Reading, and Inference Limits
 
-Chương trình tạo một recording JFR thật, ba duration events theo thứ tự `load`, `validate`, `respond` và một instant event `OutcomeSignal`.
+The program creates a real JFR recording, three duration events in sequence `load`, `validate`, `respond`, and one instant event `OutcomeSignal`.
 
-Các event mang cùng một **synthetic correlation key**, không chứa dữ liệu khách hàng. Chương trình đọc lại file, kiểm tra:
-- Số event custom đúng như code tạo.
-- Giá trị field, thời gian duration dương.
-- Cùng nhóm correlation.
-- Stack trace của event custom đã tắt.
-- Thứ tự start timestamp trong một thread.
-- **Không suy luận nhân quả chỉ từ thời gian.**
+The events carry a **synthetic correlation key** containing no customer data. The program reads the file back and checks:
+- Exact custom event count created by the code.
+- Field values and positive durations.
+- Same correlation group.
+- Stack traces disabled on custom events.
+- Start timestamp ordering within one thread.
+- **No causation inferred from timing alone.**
 
-Vì dùng cấu hình `default`, file có thể có nhiều JVM events khác; phép kiểm tra **chỉ lọc hai event types của demo**. Không coi số event của demo là số CPU samples hoặc bảo đảm mọi sự kiện JVM đã được ghi.
+Because it uses the `default` configuration, the file may contain various other JVM events; verification **filters only for the demo's two event types**. Do not treat the demo's event counts as CPU samples or assume every JVM event was recorded.
 
-### 10.1. JfrEvidenceDemo.java
+### 10.1. `JfrEvidenceDemo.java`
 
 ```java
 import java.nio.file.Files;
@@ -504,16 +504,16 @@ public class JfrEvidenceDemo {
 }
 ```
 
-### 10.2. Lệnh chạy và output đã kiểm chứng
+### 10.2. Run Commands and Verified Output
 
-Chạy trong **thư mục test riêng** với đường dẫn file `evidence-demo.jfr` mới; chương trình sẽ xóa file đích sau khi kiểm tra, vì vậy **không dùng đường dẫn tệp quan trọng đang tồn tại**:
+Run in an **isolated test directory** with a new `evidence-demo.jfr` path; the program deletes the target file after verification, so **do not point it at an important existing file**:
 
 ```bash
 javac -encoding UTF-8 --release 11 JfrEvidenceDemo.java
 java JfrEvidenceDemo evidence-demo.jfr
 ```
 
-**Stdout thực tế trên JDK 24, với compiler target Java 11:**
+**Actual stdout on JDK 24, with Java 11 compiler target:**
 
 ```text
 operationSteps=3
@@ -527,59 +527,59 @@ fileCreated=true
 demoFileDeleted=true
 ```
 
-### 10.3. Ý nghĩa của kết quả
+### 10.3. Meaning of the Output
 
-- `operationSteps=3`: có ba custom duration events đã được ghi/đọc, không là tổng số lời gọi Java của tiến trình.
-- `outcomeSignals=1`: có một custom instant event.
-- `correlationGroupMatches=true`: cùng key synthetic; **không phải chứng minh causal chain**.
-- `positiveDurations=true`: ba khoảng elapsed dương; `Thread.sleep(12)` giải thích phần lớn duration, không đồng nghĩa CPU time.
-- `customStacksDisabled=true`: custom events không có stack theo thiết kế, không phải thread không có call stack.
-- `startTimesOrdered=true`: cùng một thread thực hiện ba bước tuần tự trong bài thử, start timestamp phản ánh thứ tự.
-- `causality=notProvenByTimingAlone`: kết luận phương pháp luận, không là một phép tính root cause.
-- `fileCreated=true` và `demoFileDeleted=true`: file được dump, rồi xóa bằng `Files.delete`. Xóa logic không chứng minh secure erase hoặc xóa mọi backup.
+- `operationSteps=3`: three custom duration events were recorded/read, not the total Java calls of the process.
+- `outcomeSignals=1`: one custom instant event.
+- `correlationGroupMatches=true`: shared synthetic key; **not proof of a causal chain**.
+- `positiveDurations=true`: three positive elapsed intervals; `Thread.sleep(12)` explains most of the duration, which does not equal CPU time.
+- `customStacksDisabled=true`: custom events lack stacks by design, not because the thread had no call stack.
+- `startTimesOrdered=true`: one thread executed three sequential steps in the test, so start timestamps reflect ordering.
+- `causality=notProvenByTimingAlone`: methodological conclusion, not a root-cause computation.
+- `fileCreated=true` and `demoFileDeleted=true`: the file was dumped and then deleted via `Files.delete`. Logical deletion does not prove secure erasure or deletion of every backup.
 
-**Giới hạn của ví dụ:** không đo CPU method samples, không kiểm chứng retention đã chạm, không instrument async cross-service, không chứng minh completeness của mọi JFR event hoặc root cause của ứng dụng thật.
+**Example limitations:** does not measure CPU method samples, does not verify hitting retention limits, does not instrument cross-service async calls, and does not prove completeness of all JFR events or root cause in a real application.
 
-## 11. So sánh nhiều bản ghi JFR đúng cách
+## 11. Comparing Multiple JFR Recordings Properly
 
-| Điều kiện | Phải giữ tương đương hoặc giải thích khác biệt |
+| Condition | Must Keep Equivalent or Explain Difference |
 | --- | --- |
 | JDK/JVM version | Class/event definitions, stack/JIT behavior |
-| Template và setting | `default/profile`, enabled, period, threshold, stackTrace |
-| Recording duration | Cửa sổ 2 phút không so raw samples với 20 phút |
+| Template and settings | `default/profile`, enabled, period, threshold, stackTrace |
+| Recording duration | A 2-minute window cannot compare raw samples against 20 minutes |
 | Workload | RPS, input size, endpoint mix, cache state |
-| Hạ tầng | CPU quota, cores, memory, OS contention |
+| Infrastructure | CPU quota, cores, memory, OS contention |
 | Context | Startup/steady state/incident, dependency health |
-| Bộ lọc | Cùng sample types, thread subset, missing-stack policy |
+| Filters | Same sample types, thread subset, missing-stack policy |
 | Data completeness | Retention, dropped/filtered events, timestamp scope |
-| Denominator | N samples gốc, N samples hợp lệ sau filter |
+| Denominator | Raw N samples, valid N samples after filter |
 
-Một bảng **giả định**:
+A **hypothetical** table:
 
-| Metric | Baseline | Sau thay đổi |
+| Metric | Baseline | After Change |
 | --- | ---: | ---: |
-| CPU samples hợp lệ | 1.000 | 2.000 |
-| Leaf sample share của `Parser.parse` | 30% | 55% |
+| Valid CPU samples | 1,000 | 2,000 |
+| Leaf sample share of `Parser.parse` | 30% | 55% |
 | p99 request latency | 200 ms | 350 ms |
-| Throughput | 800 rps | 1.200 rps |
+| Throughput | 800 rps | 1,200 rps |
 | Remote service p99 | 70 ms | 180 ms |
 
-Không thể từ đó khẳng định “Parser gây ra toàn bộ p99 tăng”. Workload và downstream cũng khác, là những confounders lớn. Cần đánh giá khi traffic và remote behavior tương đương.
+From this you cannot assert "Parser caused the entire p99 increase". Workload and downstream also changed, acting as major confounders. Evaluate under equivalent traffic and remote behavior.
 
-Tỷ lệ 40% CPU samples khi process chỉ dùng 10% CPU quota cũng khác với 40% samples khi process gần 100% quota; để hiểu **độ lớn tuyệt đối**, phải kết hợp CPU metrics.
+A 40% share of CPU samples when the process uses only 10% of its CPU quota also differs from 40% when near 100% quota; to understand **absolute magnitude**, combine CPU metrics.
 
-## 12. Lựa chọn công cụ theo câu hỏi
+## 12. Choosing Tools According to the Question
 
-| Công cụ | Mạnh ở | Hạn chế |
+| Tool | Strength | Limitation |
 | --- | --- | --- |
-| JFR CPU samples | Tìm vùng code dùng CPU | Không đếm mọi calls hoặc chứng minh nguyên nhân |
-| JFR duration/GC/lock/I/O events | Phân tích một số hiện tượng JVM | Filter, threshold và co-occurrence bias |
-| Metrics | Theo dõi throughput, p99, CPU, errors | Không mô tả đầy đủ từng stack/request |
-| Structured logging | Request outcome, retry, error category | Có thể mất dữ liệu và chứa thông tin nhạy cảm |
-| Distributed tracing | Request path và parent-child spans | Sampling/propagation errors, thiếu spans |
-| Thí nghiệm có đối chứng | Kiểm tra cơ chế nghi ngờ | Cần thiết kế tốt và kiểm soát confounders |
+| JFR CPU samples | Finding CPU-consuming code areas | Does not count all calls or prove cause |
+| JFR duration/GC/lock/I/O events | Analyzing specific JVM phenomena | Filter, threshold, and co-occurrence bias |
+| Metrics | Tracking throughput, p99, CPU, errors | Lacks full per-stack/request detail |
+| Structured logging | Request outcomes, retries, error categories | Can drop data and contain sensitive info |
+| Distributed tracing | Request paths and parent-child spans | Sampling/propagation errors, missing spans |
+| Controlled experiments | Testing suspected mechanisms | Requires good design and confounder control |
 
-Một chuỗi đáng tin:
+A reliable chain:
 
 ```text
 JFR indicates a hotspot
@@ -595,11 +595,11 @@ Controlled change + repeat + rollback
 Scoped conclusion with uncertainty
 ```
 
-Không đưa ra kết luận vượt quá chứng cứ.
+Do not state conclusions beyond what the evidence supports.
 
-## 13. Đọc file bằng CLI và bảo vệ dữ liệu
+## 13. Reading Files with the CLI and Protecting Data
 
-JDK 11 cung cấp công cụ `jfr`. Với file đã được cấp quyền:
+JDK 11 provides the `jfr` tool. For an authorized file:
 
 ```bash
 jfr summary recording.jfr
@@ -607,122 +607,122 @@ jfr print --events jdk.ExecutionSample recording.jfr
 jfr print --events jdk.CPULoad recording.jfr
 ```
 
-Nếu event không được bật hoặc không được ghi thì output lọc có thể rỗng. Không suy ra CPU bằng 0. Có thể dùng `RecordingFile.readEventTypes()` để xem event types có trong file và kiểm tra schema trước khi truy cập custom fields.
+If an event was disabled or unrecorded, filtered output may be empty. Do not infer CPU equals 0. Use `RecordingFile.readEventTypes()` to inspect event types present in the file and check schemas before accessing custom fields.
 
-Các quy tắc an toàn:
-- Chỉ parse recording từ nguồn tin cậy.
-- Với file lớn, đọc theo luồng thay vì `readAllEvents()`.
-- Không in hoặc chia sẻ thô stack/path/hostname, request body, token, session ID hay dữ liệu người dùng.
-- Không dùng customer ID/email trong correlation key nếu không cần.
-- Đặt ACL, encryption, TTL, ownership và kiểm toán truy cập cho file `.jfr`.
-- Báo time window, filter và số samples trước khi diễn giải kết quả.
+Safety rules:
+- Parse recordings only from trusted sources.
+- For large files, stream instead of calling `readAllEvents()`.
+- Do not print or share raw stacks/paths/hostnames, request bodies, tokens, session IDs, or user data.
+- Do not put customer IDs/emails into correlation keys unnecessarily.
+- Apply ACLs, encryption, TTL, ownership, and access auditing to `.jfr` files.
+- State time windows, filters, and sample counts before interpreting results.
 
-## 14. Những lỗi suy luận phổ biến
+## 14. Common Reasoning Fallacies
 
-| Kết luận sai | Vì sao sai | Hướng xử lý |
+| Wrong Conclusion | Why It Is Wrong | Proper Action |
 | --- | --- | --- |
-| A có 8/10 samples nên dùng chính xác 80% CPU. | N quá nhỏ; sample share không bằng absolute CPU. | Ghi N và metric CPU độc lập. |
-| Không có `ExecutionSample` nghĩa CPU=0. | Disabled/không lấy mẫu/recording thiếu. | Xem event config và CPU metrics. |
-| Không có `SocketRead` nghĩa không có network. | Threshold/loại event/coverage. | Xem instrumentation và tracing. |
-| Duration 100ms nghĩa CPU 100ms. | Có blocked/sleep/I/O. | Phân biệt elapsed và CPU. |
-| Stack chứa A chứng minh A gây lỗi B. | Stack là snapshot. | Kiểm tra cơ chế và logs/traces. |
-| A xảy ra trước B nên A gây B. | Post hoc fallacy. | Tìm confounders, đối chứng. |
-| Cùng correlation ID là cùng causal chain. | Key có thể chỉ là nhóm. | Định nghĩa semantic parent-child. |
-| 50% samples là 50% requests. | Denominator khác. | Đếm requests bằng metric/counter. |
-| Hàm không trong samples nghĩa không chạy. | Sampling bỏ qua hàm rất ngắn. | Dùng instrumentation khác. |
-| Flame graph là call trace đầy đủ. | Chỉ tổng hợp stack mẫu. | Không gán per-invocation duration. |
-| `default` và `profile` có thể so raw count. | Sampling settings khác. | Chuẩn hóa hoặc nêu khác biệt. |
-| Nhiều samples hơn là hiệu năng giảm. | Duration/workload/period khác. | So p99, throughput, CPU. |
-| Một lần A/B thành công là chứng minh chắc chắn. | Nhiễu và confounding. | Lặp, rollback, đo đủ. |
-| Timestamp hai host chứng minh thứ tự tuyệt đối. | Clock skew và lack of propagation. | Dùng trace/correlation đúng. |
-| Đọc được JFR nghĩa mọi event đều đủ và an toàn. | Có thể thiếu event và nhạy cảm. | Kiểm toán schema, nguồn, time window. |
+| A has 8/10 samples so it uses exactly 80% CPU. | N is too small; sample share is not absolute CPU. | Report N and independent CPU metrics. |
+| No `ExecutionSample` means CPU=0. | Disabled/unsampled/missing recording. | Check event config and CPU metrics. |
+| No `SocketRead` means no network activity. | Threshold/event type/coverage. | Check instrumentation and tracing. |
+| 100 ms duration means 100 ms CPU. | Includes blocked/sleep/I/O. | Separate elapsed and CPU. |
+| Stack contains A proves A caused error B. | Stack is a snapshot. | Check mechanism and logs/traces. |
+| A happened before B so A caused B. | Post hoc fallacy. | Look for confounders, use controls. |
+| Same correlation ID means same causal chain. | Key may just be a grouping tag. | Define parent-child semantics. |
+| 50% of samples equals 50% of requests. | Different denominators. | Count requests with metrics/counters. |
+| Function absent from samples never ran. | Sampling misses very short functions. | Use other instrumentation. |
+| Flame graph is a complete call trace. | Aggregates only sampled stacks. | Do not assign per-invocation durations. |
+| `default` and `profile` raw counts are directly comparable. | Different sampling settings. | Normalize or state differences. |
+| More samples means degraded performance. | Different duration/workload/period. | Compare p99, throughput, CPU. |
+| One successful A/B run is solid proof. | Noise and confounding. | Repeat, rollback, measure thoroughly. |
+| Timestamps on two hosts prove absolute order. | Clock skew and lack of propagation. | Use proper tracing/correlation. |
+| Readable JFR means all events are complete and safe. | May miss events and hold sensitive data. | Audit schema, source, time window. |
 
-## 15. Bài tập tự kiểm tra (có đáp án)
+## 15. Self-Check Exercises (with Answers)
 
-**Câu 1.** 5/10 CPU samples ở method A có nghĩa A dùng 50% CPU của JVM?
+**Question 1.** 5/10 CPU samples in method A means A uses 50% of the JVM's CPU?
 
-**Đáp án:** Không. Đó chỉ là 50% mẫu đang xét; số mẫu ít, chưa đo CPU time tuyệt đối.
+**Answer:** No. That is only 50% of the inspected samples; sample size is small and does not measure absolute CPU time.
 
-**Câu 2.** `jdk.FileWrite` có threshold 20 ms; mean duration đọc từ file là mean của mọi file writes?
+**Question 2.** `jdk.FileWrite` has a 20 ms threshold; is the mean duration read from the file the mean of all file writes?
 
-**Đáp án:** Không. Những event ngắn hơn threshold bị loại, gây thiên lệch.
+**Answer:** No. Events shorter than the threshold are excluded, introducing truncation bias.
 
-**Câu 3.** Request chờ network 100 ms có nhất thiết xuất hiện nhiều ở CPU samples?
+**Question 3.** Will a request waiting 100 ms on the network necessarily appear prominently in CPU samples?
 
-**Đáp án:** Không. CPU sampling không phản ánh đầy đủ blocked I/O.
+**Answer:** No. CPU sampling does not adequately capture blocked I/O.
 
-**Câu 4.** `getDuration()` có thể tăng khi `Thread.sleep` không?
+**Question 4.** Can `getDuration()` increase during `Thread.sleep`?
 
-**Đáp án:** Có, nếu sleep nằm trong span được instrument; đây là elapsed duration.
+**Answer:** Yes, if sleep occurs inside an instrumented span; it measures elapsed duration.
 
-**Câu 5.** `getStackTrace()==null` chứng minh thread không có call stack?
+**Question 5.** Does `getStackTrace()==null` prove the thread had no call stack?
 
-**Đáp án:** Không. Có thể tắt stack recording theo settings.
+**Answer:** No. Stack recording may have been disabled by settings.
 
-**Câu 6.** Event A bắt đầu trước B. Có đủ nói A gây B?
+**Question 6.** Event A started before B. Is that enough to say A caused B?
 
-**Đáp án:** Không. Cần cơ chế và kiểm chứng confounders.
+**Answer:** No. You need a mechanism and confounder checks.
 
-**Câu 7.** Hai events có cùng key có chứng minh happens-before?
+**Question 7.** Do two events with the same key prove happens-before?
 
-**Đáp án:** Không. Happens-before phải dựa trên program order/synchronization theo Java Memory Model.
+**Answer:** No. Happens-before relies on program order/synchronization under the Java Memory Model.
 
-**Câu 8.** Có thể dùng số `jdk.ExecutionSample` làm requests/s không?
+**Question 8.** Can `jdk.ExecutionSample` counts serve as requests/s?
 
-**Đáp án:** Không. Một request có thể có 0 hoặc nhiều CPU samples.
+**Answer:** No. A single request may have 0 or many CPU samples.
 
-**Câu 9.** Hai bản ghi khác template `default/profile` nên so raw samples ra sao?
+**Question 9.** How should two recordings using different templates (`default`/`profile`) compare raw sample counts?
 
-**Đáp án:** Phải đối chiếu event settings, duration, workload; không so trực tiếp số thô.
+**Answer:** You must inspect event settings, duration, and workload; do not compare raw numbers directly.
 
-**Câu 10.** Vì sao phải nêu denominator và N samples?
+**Question 10.** Why must denominator and sample count N be stated?
 
-**Đáp án:** Để biết phần trăm thuộc quần thể nào và mức độ thiếu chắc chắn.
+**Answer:** To know which population percentages refer to and the level of uncertainty.
 
-**Câu 11.** Dữ liệu cũ bị retention loại, không có event về sự cố. Có thể nói sự cố không xảy ra?
+**Question 11.** Older data was evicted by retention, leaving no event for an incident. Can you say the incident never occurred?
 
-**Đáp án:** Không. Recording không bao phủ khoảng dữ liệu đã bị loại.
+**Answer:** No. The recording did not cover the evicted time span.
 
-**Câu 12.** Trong demo, duration dương có chứng minh CPU cao không?
+**Question 12.** In the demo, do positive durations prove high CPU?
 
-**Đáp án:** Không. Demo ngủ 12ms trong mỗi span, nên duration chủ yếu do chờ.
+**Answer:** No. The demo slept 12 ms in each span, so duration is mostly waiting.
 
-**Câu 13.** `startTimesOrdered=true` cùng group key có phải bằng chứng nhân quả?
+**Question 13.** Are `startTimesOrdered=true` plus a shared group key causal proof?
 
-**Đáp án:** Không. Chúng chỉ xác nhận thứ tự quan sát và một nhóm dữ liệu synthetic.
+**Answer:** No. They only confirm observed order and a synthetic data grouping.
 
-**Câu 14.** Cần thêm gì để kiểm chứng giả thuyết GC pause gây p99 tăng?
+**Question 14.** What else is needed to verify a hypothesis that GC pauses caused rising p99?
 
-**Đáp án:** GC/p99 timeline, affected threads, CPU/remote metrics, tracing và thí nghiệm có đối chứng.
+**Answer:** GC/p99 timeline, affected threads, CPU/remote metrics, tracing, and controlled experiments.
 
-**Câu 15.** Bật mọi event/stack trace có tăng chất lượng bằng chứng vô hạn không?
+**Question 15.** Does enabling every event/stack trace infinitely improve evidence quality?
 
-**Đáp án:** Không. Có thể tăng overhead, data loss/privacy và làm biến dạng workload.
+**Answer:** No. It can raise overhead, data loss/privacy risks, and distort the workload.
 
-**Câu 16.** Nếu JFR không có CPU sample, bước đầu tốt nhất là gì?
+**Question 16.** If JFR has no CPU samples, what is the best first step?
 
-**Đáp án:** Kiểm tra `enabled/period`, recording window, JDK template và CPU metrics độc lập.
+**Answer:** Check `enabled/period`, recording window, JDK template, and independent CPU metrics.
 
-**Câu 17.** Có nên kết luận từ một flame graph mà không xem throughput và load không?
+**Question 17.** Should conclusions be drawn from a flame graph without looking at throughput and load?
 
-**Đáp án:** Không. Cần cân nhắc confounding do workload và quota.
+**Answer:** No. Consider confounding from workload and quotas.
 
-**Câu 18.** Một thí nghiệm can thiệp đáng tin nên kiểm soát gì?
+**Question 18.** What should a trustworthy intervention experiment control?
 
-**Đáp án:** Traffic mix, input, cache, JDK, CPU quota, remote dependencies, thời lượng đo, lặp nhiều lần và rollback khi cần.
+**Answer:** Traffic mix, input, cache, JDK, CPU quota, remote dependencies, measurement duration, repeated runs, and rollback when needed.
 
-## 16. Kết luận và tài liệu chuẩn
+## 16. Conclusion and Standard Documentation
 
-- JFR là công cụ quan sát có chọn lọc, không phải lịch sử thực thi đầy đủ.
-- **Sampling đưa ra hotspot candidates**, không tự chứng minh mọi lần gọi hay CPU milliseconds thực.
-- **Duration event** có thể đo thời gian chờ, không chỉ CPU.
-- Template, threshold, sampling period, stack settings và retention ảnh hưởng dữ liệu được nhìn thấy.
-- `RecordingFile`/`RecordedEvent` trong Java 11 vẫn áp dụng và cần được diễn giải đúng.
-- Tương quan, timestamps, cùng correlation key chưa phải bằng chứng causal chain.
-- Có kết luận nguyên nhân đáng tin hơn khi kết hợp JFR, metrics, tracing, code mechanism, thí nghiệm đối chứng và tái lập.
-- Ví dụ Java đã kiểm thử chứng minh những sự kiện và metadata được ghi/đọc, đồng thời minh bạch rằng **thời gian không tự chứng minh nguyên nhân**.
+- JFR is a selective observation tool, not a complete execution history.
+- **Sampling produces hotspot candidates**, without automatically proving total call counts or actual CPU milliseconds.
+- **Duration events** can measure wait time, not just CPU.
+- Templates, thresholds, sampling periods, stack settings, and retention affect what data is visible.
+- `RecordingFile`/`RecordedEvent` in Java 11 remain applicable and must be interpreted properly.
+- Correlation, timestamps, and shared correlation keys are not yet proof of a causal chain.
+- Causal conclusions become more reliable when combining JFR, metrics, tracing, code mechanisms, controlled experiments, and replication.
+- The tested Java example proves events and metadata are recorded/read while transparently demonstrating that **timing alone does not prove causation**.
 
-**Tài liệu chính thức:**
+**Official documentation:**
 - [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html).
 - [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
 - [Oracle Java SE 11 — RecordedStackTrace](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedStackTrace.html).

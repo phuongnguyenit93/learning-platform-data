@@ -1,51 +1,51 @@
-# Kiểm chứng cập nhật VarHandle và vòng đời Cleaner (Java 9+, thực hành Java 17+)
+# Verifying VarHandle Atomic Updates and Cleaner Lifecycles (Java 9+, Java 17+ Practice)
 
-## 1. Mục tiêu và tiêu chí đạt
+## 1. Goals and Acceptance Criteria
 
-**`VarHandle`** và **`Cleaner`** đều xuất hiện từ Java 9 và tiếp tục có giá trị trên JDK hiện đại, nhưng giải quyết **hai vấn đề độc lập**:
+Both **`VarHandle`** and **`Cleaner`** arrived in Java 9 and remain valuable in modern JDKs, yet they solve **two completely independent problems**:
 
-- `java.lang.invoke.VarHandle`: truy cập một biến với các mức bảo đảm khác nhau về **tính nguyên tử (atomicity)** và **thứ tự bộ nhớ (memory ordering)**. Nó hữu ích cho bộ đếm, cờ trạng thái, cấu trúc dữ liệu concurrent và các thư viện cấp thấp.
-- `java.lang.ref.Cleaner`: đăng ký một tác vụ **dọn dẹp tài nguyên** để có thể chạy khi đối tượng được GC xác định là **phantom-reachable**, hoặc **chạy ngay khi gọi `Cleanable.clean()`**. Với tài nguyên cần đóng đúng hạn, vẫn phải ưu tiên `AutoCloseable` và `try-with-resources`.
+- `java.lang.invoke.VarHandle`: accesses a variable under explicit guarantees for **atomicity** and **memory ordering**. It serves low-level counters, status flags, concurrent data structures, and performance-critical libraries.
+- `java.lang.ref.Cleaner`: registers a **cleanup action** eligible to run when an object becomes **phantom-reachable** to GC, or **immediately upon calling `Cleanable.clean()`**. For resources needing timely closure, always prefer `AutoCloseable` and `try-with-resources`.
 
-Bài thực hành sẽ **kiểm chứng bằng kết quả đo được**, không chỉ đọc Javadoc:
+This practice **verifies behavior with measurable assertions**, rather than merely reading Javadoc:
 
-1. Tạo một `VarHandle` cho field `int`, chạy 4 luồng đồng thời. Dùng **CAS loop** và **`getAndAdd`** để thực hiện đúng 10.000 lượt tăng, không mất cập nhật.
-2. Thử CAS với một giá trị `expected` sai để xác nhận kết quả `false`, không ghi đè giá trị hiện có.
-3. Dùng `setRelease`/`getAcquire` làm tín hiệu giữa hai luồng, kiểm chứng dữ liệu được công bố đúng thứ tự.
-4. Đăng ký một tài nguyên giả lập với `Cleaner`, gọi `close()` lặp lại và kiểm tra tác vụ cleanup chỉ được thực hiện **một lần**.
-5. Dùng `try-with-resources` cho tài nguyên thứ hai, kiểm tra việc đóng chủ động. **Không yêu cầu GC phải chạy để test đạt** vì thời điểm GC và cleaning thread không được bảo đảm.
+1. Create a `VarHandle` targeting an `int` field and launch 4 concurrent threads. Perform exactly 10,000 increments using both a **CAS loop** and **`getAndAdd`** with zero lost updates.
+2. Issue a CAS with a stale `expected` value to confirm it returns `false` without overwriting the current value.
+3. Use `setRelease`/`getAcquire` as a cross-thread publication signal, verifying payload visibility in order.
+4. Register a simulated resource with `Cleaner`, call `close()` repeatedly, and verify the cleanup action executes **exactly once**.
+5. Wrap a second resource in `try-with-resources` to verify deterministic closure. **Tests must not rely on GC running**, because GC timing and cleaner threads carry no execution-time guarantees.
 
-Ví dụ dùng **Java 17+** với API chuẩn, không cần dependency ngoài và không mở file/socket thật. Nếu áp dụng vào tài nguyên native/OS thực tế, phần cleanup phải được thay bằng logic giải phóng tương ứng và tuân thủ hợp đồng tài nguyên đó.
+Examples use **Java 17+** standard APIs with zero external dependencies and no real OS files or sockets. When adapting to real native/OS resources, replace the counter action with actual resource release obeying that resource's contract.
 
-## 2. Hai loại vòng đời: biến chia sẻ và tài nguyên cần giải phóng
+## 2. Two Lifecycles: Shared Variables vs. Releasable Resources
 
 ```text
-        VarHandle / nhiều luồng                  Cleaner / vòng đời tài nguyên
-        ──────────────────────                   ───────────────────────────
+        VarHandle / multiple threads             Cleaner / resource lifecycle
+        ────────────────────────────             ────────────────────────────
         Thread 1 ──CAS─────────┐                 new TrackedResource()
         Thread 2 ──getAndAdd───┼──> int value       |
         Thread 3 ──CAS─────────┤                   +── cleaner.register(referent, action)
         Thread 4 ──getAndAdd───┘                   |
-                    |                             +── close()/clean() được gọi?
+                    |                             +── close()/clean() called?
              getVolatile()                        |         |
-             đọc đúng 10.000?                     |         +── Có → action tối đa 1 lần
+             reads exact 10,000?                  |         +── Yes → action at most once
                     |                             |
-             assertion PASS                       +── Không → nếu GC thấy phantom-reachable,
-                                                         Cleaner *có thể* chạy action về sau,
-                                                         nhưng không có deadline bảo đảm
+             assertion PASS                       +── No  → if GC sees phantom-reachable,
+                                                         Cleaner *may* run action later,
+                                                         with no deadline guarantee
 ```
 
-**Không nhầm hai cơ chế:**
+**Never conflate the two mechanisms:**
 
-- Atomic update là **bảo đảm về thao tác trên biến** giữa các thread; nó không tự quản lý file descriptor, native memory hoặc khóa OS.
-- GC tự thu hồi **bộ nhớ Java heap**; `Cleaner` không phải lựa chọn để “giải phóng heap nhanh hơn”. Nó chỉ hỗ trợ cleanup cho **tài nguyên ngoài heap/hành vi giải phóng đặc biệt** do ứng dụng đăng ký.
-- Một tác vụ cleanup dùng `AtomicInteger` để đếm số lần chạy, nhưng `AtomicInteger` ở đây là **dụng cụ kiểm chứng**, không phải chứng minh GC chạy.
+- Atomic updates guarantee **memory operations on variables** across threads; they do not manage file descriptors, native memory, or OS locks.
+- GC already reclaims **Java heap memory**; `Cleaner` is not a way to "free heap faster". It assists cleanup only for **off-heap resources or custom release hooks** explicitly registered by the application.
+- Our cleanup action uses `AtomicInteger` to count invocations, yet `AtomicInteger` here is purely a **verification instrument**, not proof of GC execution.
 
-## 3. VarHandle: truy cập biến và các access mode
+## 3. VarHandle: Variable Access and Access Modes
 
-### 3.1. Lấy handle với MethodHandles.Lookup
+### 3.1. Obtaining a handle via MethodHandles.Lookup
 
-`VarHandle` là tham chiếu có kiểu mạnh đến một biến hoặc một nhóm biến: field của instance, static field, phần tử mảng, một số vùng dữ liệu có bố cục xác định. Cách phổ biến với instance field:
+A `VarHandle` is a strongly typed reference to a variable or family of variables: instance fields, static fields, array elements, or structured off-heap segments. Typical setup for an instance field:
 
 ```java
 private int value;
@@ -61,50 +61,50 @@ static {
 }
 ```
 
-Đây là **mảnh mã bên trong class `Counter`** (mẫu đầy đủ ở mục 6). `MethodHandles.lookup()` kiểm tra quyền truy cập theo **lookup context**. Trong class này, nó được phép tìm chính field `private int value` của class. Ở class/module bên ngoài, phải xét access rights và JPMS module boundary; không được giả định tìm thấy mọi private field.
+This is a **snippet inside class `Counter`** (full example in Section 6). `MethodHandles.lookup()` checks access rights from the **lookup context**. Inside `Counter`, it has permission to access `private int value`. Across other classes or modules, standard Java access rules and JPMS module boundaries apply; never assume arbitrary access to private fields.
 
-Một `VarHandle` có **variable type** và **coordinate types**:
+Every `VarHandle` defines a **variable type** and **coordinate types**:
 
-| Đối tượng biến | Cách lấy handle | Tọa độ khi truy cập |
+| Variable Target | Obtaining the Handle | Coordinates at Call Site |
 | --- | --- | --- |
 | Instance field `Counter.value` | `lookup.findVarHandle(Counter.class, "value", int.class)` | `Counter` instance |
-| Static field | `lookup.findStaticVarHandle(SomeClass.class, "flag", boolean.class)` | Không cần instance coordinate |
-| Phần tử `int[]` | `MethodHandles.arrayElementVarHandle(int[].class)` | Mảng `int[]` và chỉ số `int` |
+| Static field | `lookup.findStaticVarHandle(SomeClass.class, "flag", boolean.class)` | No instance coordinate needed |
+| `int[]` element | `MethodHandles.arrayElementVarHandle(int[].class)` | `int[]` array and `int` index |
 
-Ví dụ với instance field: `VALUE.getVolatile(counter)`, `VALUE.compareAndSet(counter, expected, next)`. Với mảng: `handle.getAndAdd(array, index, 1)`. Dùng sai coordinate hoặc kiểu tham số ở call site có thể gây `WrongMethodTypeException` khi thực thi.
+Instance-field examples: `VALUE.getVolatile(counter)`, `VALUE.compareAndSet(counter, expected, next)`. Array example: `handle.getAndAdd(array, index, 1)`. Passing mismatched coordinates or argument types at call sites throws `WrongMethodTypeException` at runtime.
 
-`VarHandle` là một đối tượng không đổi; có thể chia sẻ một handle phù hợp giữa các thread. **Đừng đồng nhất bất biến của handle với thread-safety của mọi thao tác**: bảo đảm nằm ở **access mode** mà bạn chọn.
+`VarHandle` instances are immutable and safe to share across threads. **Do not confuse handle immutability with thread safety of every operation**: thread-safety guarantees depend on the **access mode** you invoke.
 
-### 3.2. Mỗi access mode mang bảo đảm bộ nhớ khác nhau
+### 3.2. Each access mode carries different memory guarantees
 
-| Nhóm | Phương thức thường dùng | Ý nghĩa |
+| Category | Common Methods | Meaning |
 | --- | --- | --- |
-| Plain | `get`, `set` | Đọc/ghi thông thường, **không cung cấp ràng buộc thứ tự giữa các thread như volatile** |
-| Opaque | `getOpaque`, `setOpaque` | Đảm bảo mức truy cập/coherence opaque, yếu hơn acquire/release |
-| Acquire/Release | `getAcquire`, `setRelease` | Dùng để công bố dữ liệu trước khi bật cờ và quan sát dữ liệu sau khi nhận cờ đúng cách |
-| Volatile | `getVolatile`, `setVolatile` | Cung cấp ngữ nghĩa volatile của Java Memory Model |
-| CAS | `compareAndSet` | Cập nhật **nguyên tử** nếu giá trị bằng `expected`; trả `boolean` |
-| Compare-and-exchange | `compareAndExchange` | Trả giá trị thực tế quan sát được trong phép so sánh/đổi |
-| Atomic read-modify-write | `getAndAdd`, `getAndSet` | Cập nhật nguyên tử; trả **giá trị cũ** |
-| Weak CAS | `weakCompareAndSet...` | Có thể thất bại giả (`spurious failure`); cần retry phù hợp |
-| Fences | `fullFence`, `acquireFence`, `releaseFence` | Điều khiển thứ tự bộ nhớ ở mức thấp; chỉ dùng khi đã chứng minh cần thiết |
+| Plain | `get`, `set` | Ordinary reads/writes with **no cross-thread volatile ordering guarantees** |
+| Opaque | `getOpaque`, `setOpaque` | Opaque coherence/progress guarantees, weaker than acquire/release |
+| Acquire/Release | `getAcquire`, `setRelease` | Publishes data before setting a flag and observes data after reading the flag properly |
+| Volatile | `getVolatile`, `setVolatile` | Full Java Memory Model volatile semantics |
+| CAS | `compareAndSet` | **Atomically** updates if current value equals `expected`; returns `boolean` |
+| Compare-and-exchange | `compareAndExchange` | Returns the witness value observed during the compare-and-exchange attempt |
+| Atomic read-modify-write | `getAndAdd`, `getAndSet` | Atomically updates and returns the **previous value** |
+| Weak CAS | `weakCompareAndSet...` | May suffer spurious failures; requires an appropriate retry loop |
+| Fences | `fullFence`, `acquireFence`, `releaseFence` | Low-level memory barriers; use only when proven necessary |
 
-Đọc thật kỹ access mode: `setRelease` và `getAcquire` thích hợp cho một **giao thức công bố** được thiết kế đúng; `getVolatile` và `compareAndSet` có ngữ nghĩa đủ mạnh cho ví dụ bộ đếm. **Không trộn get/set plain với CAS/volatile tùy tiện** rồi suy ra tất cả các lời đọc/ghi đều được đồng bộ.
+Choose access modes carefully: `setRelease` and `getAcquire` suit a properly designed **publication protocol**, while `getVolatile` and `compareAndSet` give sufficiently strong semantics for our counter example. **Never mix plain `get`/`set` casually with CAS/volatile** expecting every read/write to remain synchronized.
 
-Các phép cập nhật có thể không hỗ trợ trên một số loại handle/kiểu biến. Ví dụ handle của field `final` không hỗ trợ ghi/atomic update. Có thể kiểm tra bằng:
+Certain handles or variable types reject specific update modes. For example, a handle to a `final` field does not support write or atomic update modes. Query support via:
 
 ```java
 boolean supported = VALUE.isAccessModeSupported(
         VarHandle.AccessMode.GET_AND_ADD);
 ```
 
-Đây là mảnh mã trong scope có `VarHandle VALUE`; nếu access mode không hỗ trợ mà vẫn gọi, có thể ném `UnsupportedOperationException`. Đừng coi `getAndAdd` là phép toán hợp lệ với mọi kiểu object hoặc mọi vùng nhớ.
+This snippet assumes `VarHandle VALUE` in scope; invoking an unsupported access mode throws `UnsupportedOperationException`. Never assume `getAndAdd` is valid on every object type or storage kind.
 
-### 3.3. Vì sao `value++` có thể mất lượt cập nhật?
+### 3.3. Why `value++` loses updates
 
-Một biểu thức `value++` thông thường gồm các hành động logic đọc giá trị → cộng 1 → ghi lại; không tự trở thành một phép tăng nguyên tử chỉ vì field `volatile`. Hai thread có thể cùng đọc 7 và cùng ghi 8, khiến một lượt tăng bị **lost update**.
+An ordinary `value++` compiles into separate read → add 1 → write steps; adding `volatile` to the field does not make increment atomic. Two threads can both read `7` and both write `8`, resulting in a **lost update**.
 
-`VarHandle` cung cấp hai cách sửa phù hợp:
+`VarHandle` offers two proper fixes:
 
 **CAS loop:**
 
@@ -115,10 +115,10 @@ do {
 } while (!VALUE.compareAndSet(this, oldValue, oldValue + 1));
 ```
 
-- `getVolatile` đọc giá trị mới nhất theo ngữ nghĩa volatile.
-- `compareAndSet(receiver, expected, update)` chỉ ghi khi giá trị hiện tại bằng `expected`. Nếu thread khác thắng trước, CAS trả `false`; loop đọc lại và thử lần nữa.
-- **Chỉ thử một lần** là không đủ nếu nghiệp vụ yêu cầu mỗi lượt gọi phải làm tăng bộ đếm; cần loop hoặc xử lý thất bại riêng.
-- Với kiểu `int`, khi đạt giới hạn lớn nhất, cộng 1 có thể tràn số; code sản xuất phải kiểm soát phạm vi hoặc dùng `long`/quy tắc khác tùy mục đích.
+- `getVolatile` reads the latest value under volatile semantics.
+- `compareAndSet(receiver, expected, update)` writes only if the current value matches `expected`. If another thread won the race, CAS returns `false` and the loop retries with the fresh value.
+- A **single attempt** is insufficient when business rules require every call to increment the counter; either loop or handle failure explicitly.
+- On `int`, adding 1 past `Integer.MAX_VALUE` wraps around; production counters must guard bounds or use `long`/overflow checks as needed.
 
 **Atomic get-and-add:**
 
@@ -126,56 +126,56 @@ do {
 VALUE.getAndAdd(this, 1);
 ```
 
-Lời gọi này thực hiện tăng nguyên tử trên biến có kiểu hỗ trợ. Nếu cần giá trị cũ:
+This performs an atomic increment on supported numeric types. When you need the previous value:
 
 ```java
 int previous = (int) VALUE.getAndAdd(this, 1);
 ```
 
-`previous` là giá trị **trước khi tăng**, không phải giá trị cuối cùng của tất cả các thread. Trong ví dụ bộ đếm, ta **chỉ đối chiếu tổng sau khi mọi thread kết thúc**.
+`previous` is the value **before incrementing**, not the final global total across all threads. In our counter test, we **check the total only after all threads terminate**.
 
-### 3.4. Kiểm chứng kết quả cạnh tranh phải có tiêu chí rõ
+### 3.4. Concurrent verification requires strict completion criteria
 
-Bài thực hành dùng:
+This lab configures:
 
-- 4 thread làm việc độc lập.
-- Mỗi thread thực hiện 2.500 lượt tăng.
-- Kỳ vọng chính xác: `4 × 2500 = 10000`.
-- Chờ toàn bộ thread kết thúc bằng `Thread.join()` rồi mới đọc tổng.
-- **Ném `AssertionError` nếu sai**, không chỉ in một con số để người đọc tự đoán đúng/sai.
+- 4 independent worker threads.
+- 2,500 increments per thread.
+- Exact expected total: `4 × 2500 = 10000`.
+- Wait for every thread to finish via `Thread.join()` before inspecting the sum.
+- **Throw `AssertionError` on mismatch**, rather than printing a number for humans to eyeball.
 
-Nếu test không có `join`/completion barrier, có thể đọc lúc thread chưa chạy xong, cho kết quả nhỏ hơn kỳ vọng **dù phép cập nhật nguyên tử hoàn toàn đúng**. Ngược lại, test chạy một lần đúng là bằng chứng cho case test đó; không phải chứng minh mọi thiết kế concurrent đều an toàn. Nên chạy test nhiều lần và dùng thêm concurrency testing phù hợp khi xây thư viện cấp thấp.
+Omitting `join`/completion barriers can read the counter mid-flight and observe a smaller number **even when atomic updates are completely bug-free**. Conversely, passing once proves only that test run under those conditions, not universal safety for arbitrary lock-free algorithms. Run stress iterations and dedicated concurrency checks when building low-level libraries.
 
-## 4. Kiểm chứng thứ tự bộ nhớ: `setRelease` và `getAcquire`
+## 4. Verifying Memory Ordering: `setRelease` and `getAcquire`
 
-Một lỗi concurrent không nhất thiết liên quan việc tăng số. Khi một thread xây dữ liệu rồi báo “đã sẵn sàng”, thread đọc cần thấy dữ liệu được công bố **theo đúng thứ tự**.
+Not all concurrency bugs involve lost increments. When one thread populates data and raises a "ready" flag, the reader must observe the published data **in order**.
 
-Mẫu **single publication** dùng `Mailbox`:
+**Single-publication** pattern using `Mailbox`:
 
 ```java
-// Thread producer:
+// Producer thread:
 mailbox.payload = 42;
 Mailbox.READY.setRelease(mailbox, true);
 
-// Thread consumer:
+// Consumer thread:
 while (!(boolean) Mailbox.READY.getAcquire(mailbox)) {
     Thread.onSpinWait();
 }
 int seen = mailbox.payload;
 ```
 
-Đây là **mảnh mã minh họa**; cần có class `Mailbox` và handle `READY` như trong chương trình hoàn chỉnh. Khi consumer quan sát `ready=true` qua `getAcquire` tương ứng với `setRelease` của producer, các thao tác trước phép ghi release được công bố cho những thao tác sau phép đọc acquire; do đó consumer có thể đọc `payload=42` theo giao thức này.
+This is an **illustrative snippet** assuming `Mailbox` and `READY` from the complete program. Once the consumer observes `ready == true` via `getAcquire` paired with the producer's `setRelease`, writes preceding the release store become visible to reads following the acquire load, guaranteeing `payload == 42` under this protocol.
 
-- `Thread.onSpinWait()` chỉ là **gợi ý tối ưu spin loop** cho JVM/CPU, không cấp khóa, không thay vai trò của acquire/release.
-- Spin không thời hạn có thể chiếm CPU và làm test treo. Demo có **deadline 5 giây** và ném lỗi khi timeout; trong hệ thống thật, ưu tiên `CountDownLatch`, `BlockingQueue`, `Future` hay primitive synchronization cấp cao khi có thể.
-- Cờ trong mẫu là **one-shot**. Nếu tái sử dụng cho nhiều vòng gửi/nhận, phải thiết kế giao thức trạng thái/race/ABA khác; không đơn giản reset `ready=false` theo plain mode.
-- Nếu cần quản lý lifecycle/locking phức tạp, `synchronized` và các API `java.util.concurrent` thường dễ kiểm tra hơn tự xây protocol bằng memory mode thấp.
+- `Thread.onSpinWait()` is merely a **JVM/CPU spin-loop hint**, adding no locking and no acquire/release semantics of its own.
+- Unbounded spin loops can burn CPU and hang tests. Our demo adds a **5-second deadline** failing on timeout; in production code, prefer `CountDownLatch`, `BlockingQueue`, `Future`, or higher-level synchronizers whenever applicable.
+- The flag here is **one-shot**. Reusing a mailbox across multiple send/receive cycles requires a full state/race/ABA protocol—never simply reset `ready = false` in plain mode.
+- When complex lifecycles or multi-field invariants are involved, `synchronized` and `java.util.concurrent` primitives are far easier to reason about than custom low-level memory-mode protocols.
 
-## 5. Cleaner: những gì thực sự được bảo đảm
+## 5. Cleaner: What Is Actually Guaranteed
 
-### 5.1. Đăng ký referent và cleanup action
+### 5.1. Registering a referent and cleanup action
 
-`Cleaner.create()` tạo một cleaner có cơ chế theo dõi tham chiếu; `Cleaner.register(referent, action)` đăng ký `Runnable` cleanup cho một đối tượng cần theo dõi và trả `Cleaner.Cleanable`.
+`Cleaner.create()` starts a cleaner managing reference tracking; `Cleaner.register(referent, action)` binds a cleanup `Runnable` to an object and returns a `Cleaner.Cleanable`.
 
 ```java
 private static final Cleaner CLEANER = Cleaner.create();
@@ -192,36 +192,36 @@ public void close() {
 }
 ```
 
-Đây là mảnh mã thuộc class `TrackedResource` ở mục 6. Cách dùng thông thường: **tái sử dụng một Cleaner phù hợp** trong library/component, không nhất thiết tạo một cleaner thread cho mỗi resource instance.
+This snippet comes from `TrackedResource` in Section 6. Standard practice: **share one `Cleaner` per library or component** rather than spawning a dedicated cleaner thread per instance.
 
-Khi gọi `cleanable.clean()`:
+Calling `cleanable.clean()`:
 
-1. Tác vụ cleanup được kích hoạt chủ động; không phải chờ GC.
-2. Registration được hủy đối với cleanable đó.
-3. **Cleaning action chạy nhiều nhất một lần** cho registration, kể cả khi `clean()` được gọi nhiều lần.
-4. Vì vậy, `close()` có thể gọi `clean()` và thực hiện hợp đồng đóng idempotent đối với registration. Tuy nhiên, logic cleanup tự xây vẫn nên chịu được trạng thái nguồn lực thay đổi và tránh race ngoài phạm vi registration.
+1. Runs the cleanup action immediately without waiting for GC.
+2. Unregisters that `Cleanable`.
+3. Executes the **cleaning action at most once** per registration, even across repeated `clean()` calls.
+4. Thus `close()` can delegate to `clean()` to deliver idempotent registration cleanup—while custom cleanup logic must still guard against external state mutations or concurrent races outside the registration itself.
 
-Nếu không gọi `close()`, chỉ khi đối tượng đã đủ điều kiện về **reachability** và Cleaner được thông báo, action mới có cơ hội chạy về sau. Không có bảo đảm **thời điểm** action được lên lịch hay kịp chạy trước khi JVM kết thúc.
+If `close()` is never called, the action becomes eligible to run later only once the referent satisfies **phantom reachability** and GC notifies the cleaner. There is zero guarantee **when**—or whether before JVM shutdown—it will run.
 
-### 5.2. Vì sao `Cleaner` không phải cách đóng file đúng hạn?
+### 5.2. Why `Cleaner` does not replace timely file closure
 
-Các tài nguyên như file descriptor, socket, native handle, vùng native memory cần được giải phóng **ngay sau khi không còn dùng** để tránh cạn tài nguyên. GC quan tâm áp lực bộ nhớ của heap Java, **không chạy theo deadline của file descriptor**. Cleaner là tuyến dự phòng, không nên là cơ chế cleanup chính cho hoạt động có yêu cầu thời gian giải phóng rõ ràng.
+Resources such as file descriptors, sockets, native handles, and off-heap buffers must be freed **immediately when no longer needed** to prevent exhaustion. GC responds to Java heap pressure, **not file-descriptor scarcity**. `Cleaner` is a safety net, never a substitute for deterministic cleanup.
 
-Mẫu ưu tiên:
+Preferred pattern:
 
 ```java
 try (TrackedResource resource = new TrackedResource(counter)) {
-    // Sử dụng tài nguyên trong scope.
-} // Java tự gọi resource.close() kể cả khi thoát scope do ngoại lệ.
+    // Use resource in scope.
+} // Java calls resource.close() automatically even on exception exit.
 ```
 
-Đây là mảnh mã minh họa. `TrackedResource` implement `AutoCloseable` và `close()` gọi `Cleanable.clean()`. Với IO thông thường, hãy dùng `FileInputStream`, `Socket`, `Files.newInputStream`... qua `try-with-resources`; không bọc tất cả bằng Cleaner nếu API đã có cơ chế đóng đúng hạn.
+Illustrative snippet. `TrackedResource` implements `AutoCloseable` with `close()` invoking `Cleanable.clean()`. For standard I/O, stick to `FileInputStream`, `Socket`, `Files.newInputStream`, and `try-with-resources`; do not wrap every object in a `Cleaner` when standard deterministic APIs already exist.
 
-### 5.3. Tác vụ cleanup tuyệt đối không giữ tham chiếu mạnh tới referent
+### 5.3. Cleanup actions must never hold strong references to the referent
 
-Đây là lỗi thiết kế Cleaner quan trọng nhất. Nếu `action` là lambda chụp `this` hoặc một inner class (không static) trỏ ngược tới object được đăng ký, Cleaner giữ action → action giữ referent → referent không trở thành phantom-reachable. **Cleanup dự phòng có thể không bao giờ chạy.**
+This is the single most common `Cleaner` bug. If `action` is a lambda capturing `this` or a non-static inner class holding an implicit outer reference, the Cleaner retains the action → the action retains the referent → the referent can never become phantom-reachable. **Fallback cleanup will never run.**
 
-Mẫu đúng:
+Correct pattern:
 
 ```java
 private static final class ReleaseAction implements Runnable {
@@ -238,25 +238,25 @@ private static final class ReleaseAction implements Runnable {
 }
 ```
 
-`ReleaseAction` là **static nested class**, chứa trạng thái độc lập cần cho cleanup. Nó không giữ `TrackedResource` và không truy cập các field của chính referent thông qua `this`. Trong resource thật, `State` độc lập có thể giữ native handle hoặc đối tượng quản lý tài nguyên phù hợp; không được chứa tham chiếu tới referent theo đường nào khác.
+`ReleaseAction` is a **static nested class** holding independent state needed for cleanup. It holds no reference to `TrackedResource` and never accesses referent fields through `this`. In real resources, an independent `State` holds the native handle or underlying resource wrapper without referencing the outer referent anywhere.
 
-**Trong demo này**, `AtomicInteger` chỉ **đếm lần cleanup** để kiểm thử. Nó **không phải** native handle và demo không nói rằng file/socket nào đã được giải phóng.
+**In this demo**, `AtomicInteger` merely **counts cleanup executions** for verification. It is **not** a native handle, and the demo does not claim any OS file or socket was freed.
 
-### 5.4. Một lần cleanup không đồng nghĩa cleanup luôn xảy ra
+### 5.4. At-most-once cleanup does not guarantee cleanup always runs
 
-`Cleaner.Cleanable.clean()` chỉ đảm bảo action của registration được thực thi **tối đa một lần**, không đảm bảo tuyến GC tự động sẽ luôn thực thi **đúng một lần trước một mốc thời gian**. Với resource còn được tham chiếu hoặc khi JVM thoát, cleanup dựa vào GC có thể không chạy. Các ngoại lệ phát sinh trong action khi chạy trên cleaner thread không được dùng làm kênh báo lỗi đáng tin; action nên ngắn, an toàn và không chặn lâu.
+`Cleaner.Cleanable.clean()` guarantees the registered action executes **at most once**; it does not guarantee automatic GC cleanup will execute **before any specific deadline**. If references remain live or the JVM exits, GC-driven cleanup may never run. Exceptions thrown inside a cleaner-thread action are silently ignored by the thread and never reach callers; keep cleanup actions short, safe, and non-blocking.
 
-Vì vậy:
+Therefore:
 
-- **Unit test deterministic:** gọi `close()`/`clean()` chủ động, kiểm tra count bằng assertions; test có thể chạy ổn định trong CI.
-- **Test hành vi GC (tùy chọn):** có thể dùng `WeakReference`, `ReferenceQueue` hoặc count/latch để quan sát sự kiện trong một khoảng thời gian có kiểm soát, nhưng **không được coi `System.gc()` là lời hứa sẽ dọn ngay**. Tránh tạo CI test mà chỉ PASS khi GC tình cờ lên lịch đúng lúc.
-- **Production:** dùng explicit cleanup, metrics và resource ownership. Cleaner chỉ hỗ trợ dự phòng cho tình huống người dùng thư viện quên đóng.
+- **Deterministic unit tests:** invoke `close()`/`clean()` explicitly and assert the cleanup count; these run reliably in CI.
+- **GC observation tests (optional):** you may observe behavior using `WeakReference`, `ReferenceQueue`, or a latch over a bounded wait, yet **never treat `System.gc()` as a promise of immediate collection**. Never ship CI tests that pass only when GC happens to run on time.
+- **Production:** enforce explicit cleanup, metrics, and clear ownership; keep `Cleaner` purely as a safety net when callers forget `close()`.
 
-## 6. Chương trình Java 17+ hoàn chỉnh cho VarHandle và Cleaner
+## 6. Complete Java 17+ Program for VarHandle and Cleaner
 
-Chương trình duy nhất bên dưới có cả kiểm thử cập nhật nguyên tử, tín hiệu acquire/release và vòng đời Cleaner. Nó không cần thư viện ngoài, không dùng API lỗi thời và không trông cậy vào GC chạy theo thời gian.
+This single standalone file demonstrates atomic updates, acquire/release signaling, and `Cleaner` lifecycle behavior. It needs no external libraries, uses no deprecated APIs, and never relies on GC timing.
 
-**Lưu thành file `VarHandleCleanerDemo.java`:**
+**Save as `VarHandleCleanerDemo.java`:**
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -343,7 +343,7 @@ public final class VarHandleCleanerDemo {
 
             @Override
             public void run() {
-                // Chỉ đếm sự kiện: ví dụ không giữ native handle.
+                // Counts events only: example holds no native handle.
                 releaseCount.incrementAndGet();
             }
         }
@@ -407,7 +407,7 @@ public final class VarHandleCleanerDemo {
         System.out.println("Cleaner after repeated close: " + cleanupCount.get());
 
         try (TrackedResource another = new TrackedResource(cleanupCount)) {
-            // try-with-resources gọi close() khi kết thúc.
+            // try-with-resources invokes close() upon block exit.
         }
         System.out.println("Cleaner after second resource: " + cleanupCount.get());
 
@@ -419,16 +419,16 @@ public final class VarHandleCleanerDemo {
 }
 ```
 
-### 6.1. Biên dịch và chạy
+### 6.1. Compiling and running
 
-Dùng **JDK 17+**, tại thư mục chứa file:
+Using **JDK 17+**, inside the file's directory:
 
 ```bash
 javac --release 17 -encoding UTF-8 VarHandleCleanerDemo.java
 java VarHandleCleanerDemo
 ```
 
-Trong chương trình này, stdout được kiểm chứng là:
+Verified stdout for this program:
 
 ```text
 CAS updates: 10000
@@ -441,88 +441,88 @@ Cleaner after second resource: 2
 Checks: PASS
 ```
 
-Mã đã được **biên dịch với `javac --release 17` và chạy thành công trên JDK 24**. Nếu môi trường tải CPU đến mức producer không được lên lịch trong 5 giây, test acquire/release sẽ cố ý thất bại bằng timeout thay vì treo vô hạn; khi đó hãy đánh giá môi trường test, không suy diễn ngay rằng ngữ nghĩa acquire/release sai.
+The code was **compiled with `javac --release 17` and verified on JDK 24**. If extreme CPU load delays scheduling the producer beyond 5 seconds, the acquire/release check fails deliberately with a timeout instead of hanging; investigate test load rather than assuming acquire/release semantics broke.
 
-Không cần tùy chọn JVM đặc biệt, module ngoài `java.base` hoặc thư viện Maven/Gradle. Nếu dùng named module, các API trong bài thuộc `java.base`, module được đọc mặc định.
+No special JVM flags, modules beyond `java.base`, or Maven/Gradle dependencies are needed. In modular projects, these APIs reside in `java.base`, which every module reads implicitly.
 
-### 6.2. Mỗi dòng output chứng minh điều gì?
+### 6.2. What each output line proves
 
-| Dòng | Kết quả cần đạt | Bằng chứng trong demo |
+| Line | Target Result | Evidence in Demo |
 | --- | --- | --- |
-| `CAS updates: 10000` | Không mất cập nhật dù tranh chấp | `compareAndSet` lặp lại đến khi thành công, rồi `join` |
-| `getAndAdd updates: 10000` | Atomic read-modify-write đúng số lượt | `getAndAdd(this,1)` được gọi từ 4 thread |
-| `CAS with stale expected: false` | Không ghi đè khi `expected` sai | Giá trị hiện tại 10.000, expected `-1` |
-| `Acquire/Release payload: 42` | Consumer quan sát dữ liệu được công bố | Producer ghi payload rồi `setRelease`; consumer chờ `getAcquire` |
-| `Cleaner before close: 0` | Chưa cleanup resource nào | Bộ đếm `AtomicInteger` khởi tạo bằng 0 |
-| `Cleaner after repeated close: 1` | Một registration chỉ cleanup một lần | Gọi `close` trong scope hai lần và thêm lần tự động khi kết thúc `try` |
-| `Cleaner after second resource: 2` | Tài nguyên thứ hai được đóng qua `try-with-resources` | Thêm một registration được cleanup một lần |
-| `Checks: PASS` | Assertions cuối cùng không thất bại | So khớp tổng bộ đếm và count cleanup |
+| `CAS updates: 10000` | Zero lost updates under contention | `compareAndSet` retries until success, followed by `join` |
+| `getAndAdd updates: 10000` | Atomic read-modify-write matches total calls | `getAndAdd(this,1)` invoked across 4 threads |
+| `CAS with stale expected: false` | Refuses write when `expected` mismatches | Current value is 10,000, expected is `-1` |
+| `Acquire/Release payload: 42` | Consumer observes published data | Producer writes payload then `setRelease`; consumer spins on `getAcquire` |
+| `Cleaner before close: 0` | No resource cleaned up yet | `AtomicInteger` counter initialized to 0 |
+| `Cleaner after repeated close: 1` | Single registration cleaned at most once | Explicit `close()` called twice plus automatic close on `try` exit |
+| `Cleaner after second resource: 2` | Second resource closed by `try-with-resources` | Second registration cleaned once |
+| `Checks: PASS` | Final assertions succeeded | Counter totals and cleanup count match expectations |
 
-**Giới hạn của kết quả:** chương trình kiểm chứng một bộ điều kiện test cụ thể. Nó **không chứng minh** rằng mọi thuật toán lock-free viết với VarHandle đều tuyến tính hóa đúng, không có ABA, không deadlock/livelock, hay mọi Cleaner đều tự chạy khi GC. Đó là các thuộc tính cần thiết kế và kiểm thử riêng.
+**Scope of proof:** this program verifies specific test conditions. It **does not prove** that arbitrary lock-free algorithms written with `VarHandle` are linearizable, ABA-free, or deadlock/livelock-free, nor that every `Cleaner` runs promptly on GC. Those properties require dedicated design and testing.
 
-## 7. Phân tích sâu các phép cập nhật VarHandle
+## 7. Deep Dive into VarHandle Update Operations
 
-### 7.1. CAS mạnh, CAS yếu và retry loop
+### 7.1. Strong CAS, weak CAS, and retry loops
 
-`compareAndSet` là CAS mạnh: nếu phép so sánh không thành công, lý do theo ngữ nghĩa method là giá trị quan sát được không bằng `expected` tại thời điểm phép so sánh/đổi. Nó là một lựa chọn thích hợp để viết retry loop như demo.
+`compareAndSet` is strong CAS: when it returns `false`, the contract guarantees the observed value did not equal `expected` during the atomic comparison. It fits retry loops cleanly as in our demo.
 
-Các phương thức `weakCompareAndSet...` có thể thất bại giả (`spurious failure`) ngay cả khi expected bằng giá trị hiện tại. Khi dùng weak CAS, **luôn thiết kế retry hoặc nhánh xử lý phù hợp**; không diễn giải một lần `false` là bằng chứng có thread khác đổi giá trị. Các biến thể khác nhau về memory ordering, nên chọn theo hợp đồng cụ thể chứ không thay lẫn tên method.
+`weakCompareAndSet...` variants permit spurious failures even when `expected` equals the current value. With weak CAS, **always wrap in an appropriate retry loop or fallback path**; never interpret a `false` return as proof another thread mutated the field. Variants also differ in memory-ordering guarantees, so pick the exact variant matching your contract rather than swapping names casually.
 
-CAS không tự tránh **ABA** khi trạng thái có thể đổi từ A sang B rồi lại A giữa hai lần quan sát. Với bộ đếm chỉ tăng trong phạm vi test này, ABA không phải mục tiêu; với danh sách liên kết/concurrent stack, cần version tagging hoặc thiết kế khác khi phù hợp.
+CAS does not prevent the **ABA problem** when a variable changes from `A` to `B` and back to `A` between observations. A monotonic test counter has no ABA issue; concurrent linked lists or stacks may require version stamping or different designs.
 
-### 7.2. `getAndAdd` và xử lý tràn số
+### 7.2. `getAndAdd` and overflow handling
 
-`getAndAdd` phù hợp khi muốn **một phép cộng nguyên tử không cần tự viết CAS loop**. Trên biến `int`, giá trị có thể wrap-around theo ngữ nghĩa `int`. Một bộ đếm event không được phép âm/tràn phải có chính sách xử lý; ví dụ dùng `long`, phát hiện biên hoặc chỉ ghi metrics không yêu cầu tăng vô hạn.
+`getAndAdd` excels when you need **an atomic addition without writing a manual CAS loop**. On `int` fields, arithmetic wraps silently on overflow. Event counters that must never wrap negative should use `long`, range checks, or saturation policies per domain needs.
 
-Vì `getAndAdd` trả giá trị **cũ**, nếu logic cần một sequence number mới thì phải dùng quy tắc chuyển đổi phù hợp và đánh giá tràn số. Không in `previous+1` như thể đó là tổng hiện tại của mọi thread sau khi thao tác kết thúc; trong môi trường cạnh tranh, các update khác có thể đã diễn ra.
+Because `getAndAdd` returns the **previous** value, if you need the post-increment sequence number, add the delta appropriately and account for overflow. Never print `previous + 1` as if it were the global total across concurrent threads; other threads may have incremented immediately afterward.
 
-### 7.3. Visibility và atomicity khác nhau
+### 7.3. Visibility vs. atomicity
 
-Một trường `volatile int` với `value++` vẫn có thể mất cập nhật. `volatile` kiểm soát visibility/ordering của từng truy cập, không biến chuỗi đọc-cộng-ghi thành atomic transaction. CAS/getAndAdd giải quyết chính xác phép đọc-sửa-ghi của field.
+Writing `value++` on a `volatile int` field still loses updates. `volatile` governs visibility and ordering of individual reads and writes, not compound read-modify-write transactions. CAS and `getAndAdd` make the compound update atomic.
 
-Khi dùng `VarHandle` trên field không khai báo volatile như trong demo, **access mode** quyết định mức bảo đảm của lời gọi. `VALUE.getVolatile(this)` là volatile read; `VALUE.get(this)` là plain read. Việc field không khai báo `volatile` không làm `getVolatile` biến thành plain read. Ngược lại, với field khai báo `volatile`, việc cố tình dùng `VarHandle.get` có thể tạo hành vi ordering khó hiểu nếu thiết kế trộn mode tùy tiện.
+When using a `VarHandle` on a non-`volatile` field as in our demo, **the access mode** dictates the memory semantics of each access: `VALUE.getVolatile(this)` performs a volatile read, while `VALUE.get(this)` performs a plain read. Omitting `volatile` on the field declaration does not downgrade `getVolatile` to a plain read. Conversely, calling plain `VarHandle.get` on a `volatile` field undermines intuitive ordering if modes are mixed haphazardly.
 
-### 7.4. Các kiểu lỗi khi lấy/gọi handle
+### 7.4. Failure modes when obtaining or invoking handles
 
-- `findVarHandle` có thể ném `NoSuchFieldException` hoặc `IllegalAccessException`; trong demo, bọc thành `ExceptionInInitializerError` để thất bại rõ ràng lúc khởi tạo class.
-- Nếu truyền sai kiểu receiver/expected/newValue ở call site, có thể ném `WrongMethodTypeException` vì các access-mode methods là **signature polymorphic**.
-- Nếu access mode không được hỗ trợ, ví dụ atomic write trên final field, có thể ném `UnsupportedOperationException`; dùng `isAccessModeSupported` khi triển khai generic utility.
-- Nếu triển khai trong module khác, access control và JPMS boundary vẫn áp dụng. Không dùng hack truy cập private field xuyên module khi API có cách thiết kế rõ ràng hơn.
-- Đừng coi một số thread chạy thử không gây lỗi là bảo đảm thuật toán memory ordering đúng trong mọi kiến trúc CPU/JVM; dùng thiết kế happens-before có thể chứng minh, hoặc primitive concurrency cao hơn.
+- `findVarHandle` throws `NoSuchFieldException` or `IllegalAccessException`; the demo wraps them in `ExceptionInInitializerError` to fail fast during class initialization.
+- Passing wrong receiver/expected/newValue types at call sites throws `WrongMethodTypeException`, because access-mode methods are **signature polymorphic**.
+- Unsupported access modes (such as atomic writes on `final` fields) throw `UnsupportedOperationException`; guard generic utilities with `isAccessModeSupported`.
+- Across modules, standard access controls and JPMS boundaries still apply. Avoid hacking cross-module access into private fields when cleaner API designs exist.
+- Never treat a few error-free multi-threaded test runs as proof of memory ordering across every CPU/JVM architecture; rely on provable happens-before chains or higher-level concurrency primitives.
 
-## 8. Phân tích sâu vòng đời Cleaner
+## 8. Deep Dive into Cleaner Lifecycles
 
-### 8.1. Trạng thái phải độc lập với đối tượng được theo dõi
+### 8.1. State must stay independent of the tracked referent
 
-Trong `TrackedResource`, `ReleaseAction` chỉ chứa `AtomicInteger` độc lập. Nó **không chứa `TrackedResource`** và không tham chiếu `this` của resource. Điều này giữ khả năng referent trở thành phantom-reachable nếu caller quên đóng.
+In `TrackedResource`, `ReleaseAction` holds only an independent `AtomicInteger`. It **holds no reference to `TrackedResource`** and never captures `this`. That allows the referent to become phantom-reachable if a caller forgets `close()`.
 
-**Sai về bản chất** (không khuyến nghị sử dụng):
+**Fundamentally broken** (do not use):
 
 ```java
-// Ví dụ phản diện, chỉ để hiểu lỗi tham chiếu:
+// Anti-example illustrating the reference-retention bug:
 cleanable = CLEANER.register(this, () -> this.releaseNative());
 ```
 
-Lambda chụp `this` khiến action giữ mạnh referent, có thể chặn cơ chế cleanup dự phòng. Thay bằng một `static nested class State implements Runnable` chứa **handle độc lập**, tương tự mẫu ở mục 6. Đừng gọi method instance của referent từ action.
+A lambda capturing `this` keeps the referent strongly reachable forever, disabling GC-driven cleanup. Replace it with a `static nested class State implements Runnable` holding an **independent handle**, just like Section 6. Never invoke instance methods on the referent from the cleaning action.
 
-### 8.2. Action cần an toàn khi chạy bất đồng bộ
+### 8.2. Actions must be safe when run asynchronously
 
-Khi Cleaner chạy action do GC, công việc có thể diễn ra trên thread riêng. Vì vậy:
+When GC triggers a `Cleaner` action, it runs on a dedicated background cleaner thread. Therefore:
 
-- Action nên **ngắn, không blocking lâu**, không phụ thuộc GUI hoặc thread hiện hành.
-- Không dùng thread-local của request hoặc context class loader như thể cleanup luôn chạy trên request thread.
-- Bảo đảm dữ liệu mà action cần **đủ và độc lập**, đồng thời thread-safe nếu có thể bị truy cập/cập nhật ở nơi khác.
-- Không dựa vào việc exception phát ra từ background cleanup sẽ làm request chính nhận lỗi; lỗi cần logging/metrics phù hợp và phải tuân theo quy tắc cleanup.
-- Không giả định mọi action tự động chạy khi JVM tắt, kể cả có gọi `System.exit`.
+- Keep actions **short and non-blocking**, independent of GUI or caller threads.
+- Never rely on request `ThreadLocal`s or context class loaders as if cleanup ran on the request thread.
+- Keep all data required by the action **self-contained and independent**, and thread-safe if touched concurrently elsewhere.
+- Never expect exceptions thrown during background cleanup to notify the main request; handle logging/metrics safely inside the action and rely on explicit `close()` when callers need errors reported.
+- Never assume all pending actions run at JVM shutdown, even with `System.exit`.
 
-Nếu một native handle phải đóng đúng hạn và cần báo lỗi cho caller, **explicit `close()` mới là giao diện đúng**; Cleaner chỉ giảm tác hại của trường hợp quên đóng khi JVM có cơ hội chạy.
+Whenever a native handle requires timely release or error reporting to callers, **explicit `close()` is the primary interface**; `Cleaner` only mitigates leaks when callers forget while the JVM continues running.
 
-### 8.3. Vì sao không kiểm thử bằng `System.gc()` + sleep cố định?
+### 8.3. Why not test with `System.gc()` + a fixed sleep?
 
-`System.gc()` là **lời đề nghị GC**, không cam kết sẽ lập tức xác định referent phantom-reachable, không cam kết cleaner thread sẽ được chạy trước timeout. Một test như sau là **không đáng tin cậy**:
+`System.gc()` is only a **hint to the JVM**; it neither guarantees immediate phantom-reachability processing nor guarantees the cleaner thread runs before your sleep expires. Tests like this are **unreliable**:
 
 ```java
-// KHÔNG dùng để kết luận Cleaner chắc chắn đã chạy:
+// DO NOT use this to assert Cleaner ran deterministically:
 System.gc();
 Thread.sleep(100);
 if (cleanupCount.get() != 1) {
@@ -530,102 +530,102 @@ if (cleanupCount.get() != 1) {
 }
 ```
 
-Kết quả có thể khác theo GC, heap pressure, optimization, thread scheduling và thời gian JVM kết thúc. Thay thế là kiểm thử **đường đóng chủ động** với `Cleanable.clean()`, nơi hành vi tối đa một lần được API quy định và có thể assertion. Muốn quan sát fallback GC như integration experiment, phải công bố rõ đây là kiểm thử **nondeterministic**, giới hạn thời gian, không dùng làm SLA.
+Outcomes vary with GC algorithm, heap pressure, JIT optimizations, thread scheduling, and JVM shutdown timing. Instead, write deterministic tests against **explicit `Cleanable.clean()`**, where at-most-once execution is guaranteed by contract. If you run optional GC-observation experiments, label them explicitly as **nondeterministic**, bound wait times, and never enforce them as CI SLAs.
 
-### 8.4. Tham chiếu reachabilityFence khi dùng native resource
+### 8.4. Using `reachabilityFence` with native resources
 
-Trong những wrapper có thể bị compiler/JIT coi là không còn cần tới object dù native handle của nó vẫn đang được dùng, `Reference.reachabilityFence(resource)` có thể giúp giữ **referent còn strongly reachable** cho đến vị trí đó trong chương trình. Đây là công cụ chuyên biệt, không tự gọi GC và không thay `close()`.
+In wrappers where the JIT might optimize away an unused wrapper reference while its underlying native handle is still active, `Reference.reachabilityFence(resource)` keeps the **referent strongly reachable** up to that program point. This is a specialized tool—it does not trigger GC and never replaces `close()`.
 
-Mảnh mã minh họa khái niệm:
+Conceptual snippet:
 
 ```java
 try {
-    // nativeUse(handle); // Lời gọi native thật trong ứng dụng chuyên biệt.
+    // nativeUse(handle); // Real native call in specialized code.
 } finally {
     Reference.reachabilityFence(resource);
 }
 ```
 
-Cần import `java.lang.ref.Reference`; `resource` phải là tham chiếu của wrapper quản lý handle trong ứng dụng. Đây **không phải chương trình chạy độc lập** và không cần thiết với ví dụ đếm cleanup thuần Java ở mục 6. Chỉ thêm reachability fence khi phân tích lifetime của tài nguyên thực sự cho thấy cần thiết.
+Requires `import java.lang.ref.Reference;` with `resource` referring to the handle-owning wrapper. This is **not a standalone program** and is unnecessary for the pure-Java counter demo in Section 6. Add reachability fences only when lifetime analysis of real native resources calls for them.
 
-## 9. Kiểm thử có hệ thống: tách deterministic và nondeterministic
+## 9. Systematic Testing: Separating Deterministic from Nondeterministic Checks
 
-| Nội dung kiểm thử | Cách tổ chức | Điều có thể khẳng định |
+| Test Target | Setup | What It Proves |
 | --- | --- | --- |
-| 4 luồng CAS, mỗi luồng 2.500 lượt | Start, `join`, assert tổng 10.000 | Không mất lượt trong lần test và bài toán đó |
-| 4 luồng getAndAdd | Tương tự | Atomic update đạt tổng kỳ vọng |
-| CAS giá trị kỳ vọng sai | Gọi `compareAndSet(counter, -1, 999)` sau khi tổng là 10.000 | Trả `false`, không ghi 999 |
-| Truyền payload theo release/acquire | Ghi payload trước release, consumer đọc sau acquire, có timeout | Message-passing test theo protocol one-shot |
-| Cleaner gọi `close` ba lần | Đếm action qua `AtomicInteger` | Registration được dọn **một lần** |
-| Resource thứ hai qua try-with-resources | Kiểm tra tổng cleanup tăng thêm 1 | Đóng chủ động được Java gọi khi thoát scope |
-| Không gọi `close`, chờ GC | Có thể quan sát trong test riêng, kết quả không cố định | **Không dùng để khẳng định deadline hay tính chắc chắn** của auto-cleanup |
-| Race giữa `close()` và Cleaner thread | Thiết kế state/action thread-safe, test concurrency khi có resource thật | Cần thêm chứng minh theo sở hữu tài nguyên và trạng thái thực tế |
+| 4 CAS threads, 2,500 updates each | Start, `join`, assert total 10,000 | Zero lost updates during that run and workload |
+| 4 `getAndAdd` threads | Same setup | Atomic updates reach exact expected sum |
+| CAS with mismatched expected | Call `compareAndSet(counter, -1, 999)` at 10,000 | Returns `false`, leaves value unchanged |
+| Release/acquire payload handoff | Write payload before release; consumer reads after acquire with timeout | One-shot message-passing protocol check |
+| Cleaner `close()` called multiple times | Count invocations via `AtomicInteger` | Registration cleans **at most once** |
+| Second resource via `try-with-resources` | Assert cleanup count increments by 1 | Automatic `close()` invoked on block exit |
+| Unclosed resource awaiting GC | Separate observational run; non-deterministic | **Never proves deadlines or guaranteed** auto-cleanup |
+| Race between `close()` and Cleaner thread | Thread-safe state/action; concurrency stress test with real resource | Requires additional verification tied to resource state |
 
-**Kiểm chứng âm tính:** để tránh test “xanh giả”, có thể cố tình sửa thuật toán trong một bản thử riêng (ví dụ thay atomic update bằng read-then-write không bảo vệ), chạy nhiều lần và quan sát nguy cơ mất lượt. Tuy vậy, **một lần không xuất hiện race không chứng minh mã sai đã trở nên đúng**, và không nên để phiên bản cố tình sai trong source sản xuất.
+**Negative verification:** to avoid false-green tests, temporarily break the code in an isolated scratch test (e.g., replace atomic updates with unprotected read-then-write), run repeatedly, and observe lost updates. Still, **one race-free run never proves broken code safe**—and never leave broken variants in production sources.
 
-Có thể chạy bài demo nhiều lần từ shell để kiểm tra stress, thay số luồng/lượt tăng có kiểm soát và dùng profiler/concurrency test tools phù hợp. Khi đánh giá performance, tách correctness test khỏi benchmark: độ trễ của atomic primitives phụ thuộc CPU, contention, tiered compilation và kiến trúc máy; đo thời gian bằng một lượt `System.nanoTime()` đơn lẻ không đủ đưa ra kết luận tốc độ.
+You can loop the demo multiple times from your shell as a smoke stress test, vary thread/update counts, and attach profilers or concurrency stress tools. Separate correctness tests from benchmarks: atomic latency depends heavily on CPU architecture, contention, tiered compilation, and core topology, so single `System.nanoTime()` timings never serve as rigorous benchmarks.
 
-## 10. Khi nào nên dùng API đơn giản hơn?
+## 10. When to Prefer Simpler High-Level APIs
 
-`VarHandle` mạnh nhưng là **API cấp thấp**. Nên lựa chọn theo nhu cầu:
+`VarHandle` is powerful yet **low-level**. Choose the simplest tool meeting requirements:
 
-| Mục đích | Lựa chọn dễ bảo trì hơn khi đủ yêu cầu |
+| Use Case | More Maintainable Alternative When Sufficient |
 | --- | --- |
-| Bộ đếm số nguyên độc lập | `AtomicInteger` hoặc `AtomicLong` |
-| Bộ đếm có tranh chấp cao, không cần tổng tuyến tính hóa ở mọi thời điểm | `LongAdder`, với việc hiểu semantics của `sum()` khi concurrent updates |
-| Chờ một sự kiện producer hoàn tất | `CountDownLatch`, `CompletableFuture`, `BlockingQueue` |
-| Trạng thái phức tạp cần bất biến nhiều field | `synchronized`, `ReentrantLock` hoặc mô hình immutable phù hợp |
-| Đóng file, socket, stream, JDBC connection | `try-with-resources` và `AutoCloseable` có sẵn |
-| Quản lý native handle do library tạo | Explicit `close()`, có thể bổ sung `Cleaner` làm safety net nếu thiết kế lifetime cho phép |
+| Independent integer counter | `AtomicInteger` or `AtomicLong` |
+| High-contention counter not needing linearizable reads on every write | `LongAdder`, keeping `sum()` semantics under concurrency in mind |
+| Waiting on a producer signal | `CountDownLatch`, `CompletableFuture`, `BlockingQueue` |
+| Multi-field invariants | `synchronized`, `ReentrantLock`, or immutable snapshots |
+| Files, sockets, streams, JDBC connections | Standard `try-with-resources` and `AutoCloseable` |
+| Library-owned native handles | Explicit `close()`, optionally backed by `Cleaner` if lifetime design warrants |
 
-Không tạo `VarHandle` chỉ vì nó “mới từ Java 9” nếu `AtomicInteger.incrementAndGet()` đã đáp ứng bài toán. Không tự thêm `Cleaner` cho một object chỉ chứa `String`/`List` mà không quản lý tài nguyên đặc biệt: GC vốn đã dọn bộ nhớ Java heap.
+Never reach for `VarHandle` just because it arrived in Java 9 when `AtomicInteger.incrementAndGet()` fits cleanly. Never attach a `Cleaner` to objects holding only `String`/`List` fields with no off-heap resources: GC already frees heap objects automatically.
 
-## 11. Những lỗi phổ biến
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Tổng lượt tăng nhỏ hơn 10.000 | Dùng `value++` không atomic hoặc đọc tổng trước khi thread hoàn tất | Dùng CAS loop/`getAndAdd` và `join`/completion barrier |
-| CAS trả `false` dưới contention | Giá trị thay đổi trước khi thread đổi | Retry với giá trị đọc mới nếu nghiệp vụ cần tăng một lượt |
-| `getAndAdd` trả giá trị “cũ” khiến hiểu nhầm | Hợp đồng method trả previous value | Phân biệt return của operation với tổng sau khi mọi thread xong |
-| `WrongMethodTypeException` khi gọi VarHandle | Sai variable/coordinate type hoặc cast tại signature-polymorphic call site | Kiểm tra `varType()`, `coordinateTypes()`, kiểu `int`/`long` và receiver |
-| `UnsupportedOperationException` ở field final | Access mode ghi/atomic không được hỗ trợ | Kiểm tra `isAccessModeSupported`; chọn đúng biến có quyền ghi |
-| Consumer thấy cờ nhưng thấy payload sai | Thiết kế publication/happens-before thiếu đồng bộ, có thể trộn mode yếu sai | Dùng cặp release/acquire đúng hoặc primitive cao hơn |
-| Busy spin gây CPU cao | Vòng `getAcquire` liên tục không chờ/chặn | Dùng `CountDownLatch`/`BlockingQueue` hoặc backoff phù hợp |
-| Cleaner không bao giờ dọn resource quên close | Cleaning action giữ mạnh `this`/referent, hoặc referent vẫn sống | Dùng `static State` độc lập, loại đường giữ mạnh |
-| Cleaner chạy muộn hơn mong đợi | Thời điểm GC/cleaning không được bảo đảm | Explicit `close()` + try-with-resources |
-| Close lặp làm giải phóng hai lần | Cleanup tự xây chưa idempotent hoặc nhiều đường giải phóng song song | Dùng `Cleanable.clean()` và state giải phóng đúng cách, kiểm thử |
-| Có Cleaner nhưng process exit vẫn rò rỉ tài nguyên trước lúc thoát | Cleaner không phải shutdown hook hay deadline mechanism | Có lifecycle shutdown/close chủ động |
-| Test `System.gc()` lúc PASS lúc FAIL | Test ràng buộc timing GC không được bảo đảm | Test deterministic đường `clean()`; ghi rõ GC test chỉ quan sát |
-| Code cleanup ném lỗi không thấy ở luồng chính | Cleanup do Cleaner thread thực thi không phải request call stack | Logging/metrics, logic an toàn và explicit close khi cần báo lỗi |
-| Test demo PASS nhưng native resource thật vẫn lỗi | Demo chỉ đếm `AtomicInteger`, không giải phóng OS handle | Tích hợp native implementation và test đúng OS/điều kiện |
+| Total count below 10,000 | Non-atomic `value++` or reading total before workers finish | Use CAS loop / `getAndAdd` plus `join()` / completion barrier |
+| CAS returns `false` under contention | Another thread updated the field first | Retry with the newly read value when increment must succeed |
+| Confused by `getAndAdd` returning "old" value | Contract returns previous value | Distinguish operation return value from post-join total |
+| `WrongMethodTypeException` invoking `VarHandle` | Mismatched variable/coordinate types at signature-polymorphic call site | Check `varType()`, `coordinateTypes()`, `int` vs `long`, and receiver |
+| `UnsupportedOperationException` on `final` field | Writes/atomic updates unsupported on final fields | Check `isAccessModeSupported` and target a mutable variable |
+| Consumer sees ready flag yet stale payload | Broken happens-before publication, e.g., mixing plain mode | Pair `setRelease`/`getAcquire` properly or use higher-level primitives |
+| Busy spin saturates CPU | Unthrottled `getAcquire` loop | Use `CountDownLatch`/`BlockingQueue` or appropriate backoff |
+| `Cleaner` never cleans unclosed resource | Action captures `this`/referent, or referent stays strongly reachable | Use independent `static State` and eliminate strong back-references |
+| `Cleaner` runs later than expected | GC/cleaner timing is unspecified | Rely on explicit `close()` + `try-with-resources` |
+| Duplicate `close()` double-frees resource | Custom cleanup isn't idempotent or races concurrently | Delegate to `Cleanable.clean()` and make state transitions thread-safe |
+| Resource leaks on process exit despite `Cleaner` | `Cleaner` is not a shutdown hook or deadline guarantor | Implement explicit shutdown/close lifecycles |
+| `System.gc()` test flakes between PASS and FAIL | Test asserts unguaranteed GC timing | Test `clean()` deterministically; label GC checks purely observational |
+| Cleanup exceptions vanish from caller thread | Background cleaner thread eats exceptions | Log/record metrics safely inside action and report errors via explicit `close()` |
+| Demo passes, real native resource still leaks | Demo only increments `AtomicInteger` instead of releasing OS handles | Integrate real native release calls and test on target OS |
 
-## 12. Bài tập mở rộng có tiêu chí cụ thể
+## 12. Extension Exercises with Concrete Criteria
 
-1. **Mảng và VarHandle:** dùng `MethodHandles.arrayElementVarHandle(int[].class)` cho phần tử `array[0]`, cập nhật từ nhiều thread bằng `getAndAdd(array, 0, 1)`. Sau `join`, assert tổng bằng `threads × updates`. Lưu ý mảng `int[]` có tọa độ khác field handle.
-2. **So sánh hai cách cập nhật:** chạy riêng CAS loop và `getAndAdd` nhiều lần với cùng workload; kiểm tra **đúng kết quả trước**, sau đó mới đo hiệu năng bằng công cụ benchmark chuẩn. Đừng coi stdout của một run là benchmark.
-3. **Kiểm thử chống “đóng hai lần”:** tạo 10 `TrackedResource` riêng, gọi `close()` lặp với số lần khác nhau, assert cleanup count bằng 10 (nếu tất cả được đóng), không bằng tổng số lần gọi close.
-4. **Tách State độc lập:** thay `AtomicInteger` đếm lượt trong `ReleaseAction` bằng một state mô phỏng ID handle và trạng thái “released”; bảo đảm action không giữ referent và việc cleanup vẫn tối đa một lần.
-5. **Tương tác close và dùng tài nguyên:** xây API có `use()`, `close()` và chính sách từ chối `use()` sau close; kiểm thử race bằng synchronization rõ ràng. Không dùng mỗi Cleaner để kiểm soát trạng thái open/closed của resource.
-6. **GC observation thử nghiệm:** tạo một resource mà caller cố ý không close, bỏ tham chiếu mạnh và quan sát cleanup bằng count/latch. Ghi rõ “có thể xảy ra sau một thời gian, không đảm bảo”; tuyệt đối không đòi test chạy đúng trong 100 ms hoặc tương đương.
+1. **Arrays and `VarHandle`:** use `MethodHandles.arrayElementVarHandle(int[].class)` targeting `array[0]`, increment across threads via `getAndAdd(array, 0, 1)`, join, and assert total equals `threads × updates`. Note how `int[]` coordinates differ from field handles.
+2. **Comparing update modes:** test the CAS loop and `getAndAdd` separately on identical workloads; verify **exact correctness first**, then compare performance with proper benchmarking tools (JMH) rather than single-run stdout.
+3. **Double-close protection:** create 10 distinct `TrackedResource` instances, call `close()` a varying number of times on each, and assert cleanup count equals 10 (assuming all closed), not the total number of `close()` calls.
+4. **Independent `State` extraction:** replace the `AtomicInteger` counter inside `ReleaseAction` with a simulated handle ID and `released` flag, ensuring zero reference to the referent and at-most-once release.
+5. **Interacting `use()` and `close()`:** design an API with `use()`, `close()`, and rejection of `use()` after close; test concurrent races with explicit synchronization instead of relying on `Cleaner` for open/closed state.
+6. **Observational GC run:** allocate a resource intentionally without `close()`, drop strong references, and observe cleanup via count/latch. Document explicitly that execution is "possible later with no timing guarantee", never asserting completion within 100 ms.
 
-## 13. Checklist ứng dụng thực tế
+## 13. Practical Application Checklist
 
-1. Xác định biến chia sẻ, invariant và memory-ordering yêu cầu trước khi lấy `VarHandle`.
-2. Chọn access mode đúng: CAS/getAndAdd cho atomic updates; release/acquire cho publication protocol có thể chứng minh; tránh trộn mode tùy tiện.
-3. Có tiêu chí deterministic trong test: số thread × số updates, completion barrier, assertions, timeout hợp lý.
-4. Xử lý `WrongMethodTypeException`/access mode support theo thiết kế library; không giả định mọi handle có cùng coordinate/signature.
-5. Kiểm tra giới hạn `int`/`long`, ABA và contention nếu use case là cấu trúc dữ liệu lock-free phức tạp.
-6. Với tài nguyên cần đóng: **`AutoCloseable` + try-with-resources trước**, `Cleaner` chỉ fallback.
-7. `Cleaner` action không tham chiếu referent; nên dùng static nested state. Cleanup ngắn, độc lập và thread-safe.
-8. Kiểm chứng explicit `clean()` tối đa một lần bằng test; không dựa `System.gc()`/sleep để tuyên bố lifecycle bảo đảm.
-9. Đối chiếu tài liệu API của JDK đang dùng; thử thực tế trên JDK/OS triển khai khi có native resources hoặc concurrency cấp thấp.
-10. Với API chuẩn trên Java 17+ này, không cần kỹ thuật finalizer/unsafe nội bộ để giải quyết bài toán.
+1. Identify shared variables, invariants, and required memory ordering before creating a `VarHandle`.
+2. Choose exact access modes: CAS/`getAndAdd` for atomic updates; release/acquire for provable publication protocols; never mix modes haphazardly.
+3. Enforce deterministic test criteria: `threads × updates`, completion barriers, assertions, and bounded timeouts.
+4. Guard `WrongMethodTypeException` and unsupported modes in generic utilities; never assume uniform coordinates across handles.
+5. Account for `int`/`long` overflow, ABA, and contention in complex lock-free structures.
+6. For closable resources: **use `AutoCloseable` + `try-with-resources` first**, keeping `Cleaner` strictly as fallback.
+7. Keep `Cleaner` actions free of referent references via static nested state; make actions short, self-contained, and thread-safe.
+8. Test explicit `clean()` at-most-once semantics deterministically; never rely on `System.gc()`/sleep to prove lifecycle guarantees.
+9. Consult the active JDK's API documentation and test on target OS/JDK deployments for native resources or low-level concurrency.
+10. On Java 17+, solve these tasks cleanly with standard APIs without resorting to deprecated finalizers or internal `Unsafe`.
 
-## 14. Tài liệu Java chính thống còn áp dụng
+## Authoritative Current Java Documentation
 
-- Oracle Java SE 25: [`VarHandle` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html) — variable/coordinate types, access modes, atomicity và memory ordering; API xuất hiện từ Java 9.
-- Oracle Java SE 25: [`MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — tìm `findVarHandle` và kiểm tra quyền truy cập field.
-- Oracle Java SE 25: [`Cleaner` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.html) — register, phantom reachability, action không tham chiếu referent và giới hạn khi JVM thoát.
-- Oracle Java SE 25: [`Cleaner.Cleanable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.Cleanable.html) — `clean()` unregister và thực thi cleanup action tối đa một lần.
-- Oracle Java SE 25: [`Reference.reachabilityFence`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)) — giữ mạnh referent đến một thời điểm xác định trong code.
-- Oracle Java SE 25: [`AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) và [`AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) — lựa chọn cấp cao hơn cho bộ đếm và đóng tài nguyên.
+- Oracle Java SE 25: [`VarHandle` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html) — variable/coordinate types, access modes, atomicity, and memory ordering; introduced in Java 9.
+- Oracle Java SE 25: [`MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — `findVarHandle` and field access checks.
+- Oracle Java SE 25: [`Cleaner` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.html) — registration, phantom reachability, referent-free actions, and JVM shutdown behavior.
+- Oracle Java SE 25: [`Cleaner.Cleanable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.Cleanable.html) — `clean()` unregistration and at-most-once execution.
+- Oracle Java SE 25: [`Reference.reachabilityFence`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)) — keeping a referent strongly reachable up to a chosen program point.
+- Oracle Java SE 25: [`AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) and [`AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) — higher-level choices for counters and deterministic resource closing.

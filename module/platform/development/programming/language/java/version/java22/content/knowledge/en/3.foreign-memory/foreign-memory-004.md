@@ -1,47 +1,47 @@
-# Cấp phát vùng nhớ bằng `Arena` và giải phóng xác định bằng `try-with-resources`
+# Allocating Memory with `Arena` and Deterministic Deallocation with `try-with-resources`
 
-Khi làm việc với Foreign Function & Memory API (FFM API), Java có thể cấp phát vùng nhớ native nằm ngoài heap. Vùng nhớ này không được garbage collector thu hồi theo cách giống object Java thông thường. Chương trình cần quản lý rõ thời điểm vùng nhớ được giải phóng để tránh giữ tài nguyên quá lâu hoặc truy cập vào vùng nhớ đã hết vòng đời.
+When working with the Foreign Function & Memory API (FFM API), Java can allocate native memory outside the heap. This memory is not reclaimed by the garbage collector in the same way as ordinary Java objects. A program must explicitly manage when the memory is released to avoid holding resources too long or accessing memory whose lifetime has ended.
 
-Từ Java 22, `Arena` là API chính thức trong `java.lang.foreign` để cấp phát và quản lý vòng đời của native memory segment. Vì `Arena` triển khai `AutoCloseable`, cách dùng thông dụng là tạo arena trong câu lệnh `try-with-resources`. Khi khối lệnh kết thúc, Java tự gọi `close()`, vô hiệu hóa các segment thuộc arena và giải phóng vùng nhớ native tương ứng.
+Starting in Java 22, `Arena` is the official API in `java.lang.foreign` for allocating and managing the lifetime of native memory segments. Because `Arena` implements `AutoCloseable`, the common usage pattern is to create an arena inside a `try-with-resources` statement. When the block finishes, Java automatically invokes `close()`, invalidating the segments belonging to the arena and releasing the corresponding native memory.
 
-Nội dung dưới đây sử dụng API chuẩn từ Java 22 trở đi, vẫn được duy trì trong Java hiện đại. Không cần dùng các API incubator hoặc preview cũ để cấp phát và đóng vùng nhớ theo mô hình này.
+The content below uses the standard API from Java 22 onward, which continues to be maintained in modern Java. Older incubator or preview APIs are not required to allocate and close memory under this model.
 
-## 1. Vì sao cần quản lý vòng đời vùng nhớ native?
+## 1. Why Is Native Memory Lifetime Management Needed?
 
-Object Java thường được cấp phát trên heap và được garbage collector quản lý. Khi object không còn được tham chiếu, JVM có thể thu hồi bộ nhớ vào một thời điểm thích hợp. Cách quản lý này phù hợp với phần lớn ứng dụng Java.
+Java objects are typically allocated on the heap and managed by the garbage collector. When an object is no longer referenced, the JVM can reclaim its memory at an appropriate time. This management approach works well for the majority of Java applications.
 
-Tuy nhiên, khi gọi thư viện native hoặc xử lý dữ liệu off-heap, chương trình có thể cần một vùng nhớ mà thư viện C/C++ có thể truy cập trực tiếp. Vùng nhớ này nằm ngoài heap Java và có thể chiếm tài nguyên hệ thống đáng kể. Garbage collector không thể tự quyết định thời điểm giải phóng theo yêu cầu của thư viện native.
+However, when calling native libraries or processing off-heap data, a program may need a memory region that a C/C++ library can access directly. This memory sits outside the Java heap and can consume significant system resources. The garbage collector cannot decide the release timing on its own according to a native library's requirements.
 
-Nếu cấp phát native memory nhưng không giải phóng đúng lúc, ứng dụng có thể tăng mức sử dụng bộ nhớ ngoài heap dù heap Java vẫn còn nhiều dung lượng. Nếu giải phóng quá sớm, Java hoặc native code có thể tiếp tục dùng một địa chỉ không còn hợp lệ, dẫn đến lỗi truy cập bộ nhớ hoặc làm JVM dừng bất thường.
+If native memory is allocated but not released promptly, the application can increase off-heap memory consumption even while the Java heap still has plenty of free space. If released too early, Java or native code might continue using an address that is no longer valid, causing memory access errors or abnormal JVM termination.
 
-FFM API giải quyết phần quản lý vòng đời thông qua `Arena`. Thay vì tự quản lý từng địa chỉ, chương trình gom các segment có chung vòng đời vào một arena và đóng arena tại ranh giới công việc thích hợp.
+The FFM API solves lifetime management through `Arena`. Rather than managing individual addresses manually, the program groups segments sharing the same lifetime into an arena and closes the arena at an appropriate work boundary.
 
-## 2. `Arena` là gì?
+## 2. What Is `Arena`?
 
-`Arena` là một interface trong package `java.lang.foreign`. Nó có hai vai trò chính:
+`Arena` is an interface in the `java.lang.foreign` package. It serves two main roles:
 
-- Là `SegmentAllocator`, cung cấp các phương thức cấp phát native `MemorySegment`.
-- Là `AutoCloseable`, cho phép kết thúc vòng đời của các segment đã cấp phát bằng `close()` hoặc tự động qua `try-with-resources`.
+- As a `SegmentAllocator`, providing methods to allocate native `MemorySegment` instances.
+- As an `AutoCloseable`, allowing the lifetime of allocated segments to be ended via `close()` or automatically via `try-with-resources`.
 
-Mỗi arena quản lý một **scope**. Mọi segment được cấp phát từ arena đều gắn với scope đó. Khi arena còn mở, segment có thể được truy cập theo giới hạn thread của arena. Khi arena đóng thành công, scope không còn sống; tất cả segment thuộc scope đó bị vô hiệu hóa và vùng nhớ native backing chúng được giải phóng.
+Each arena manages a **scope**. Every segment allocated from an arena is bound to that scope. While the arena remains open, segments can be accessed according to the arena's thread restrictions. When the arena closes successfully, the scope is no longer alive; all segments belonging to that scope are invalidated and their backing native memory is released.
 
 ```mermaid
 flowchart TD
-    Create[Create Arena] --> Allocate[Cấp phát MemorySegment]
-    Allocate --> Use[Sử dụng segment]
+    Create[Create Arena] --> Allocate[Allocate MemorySegment]
+    Allocate --> Use[Use segment]
     Use --> Close[arena.close]
-    Close --> Invalidate[Vô hiệu hóa mọi segment thuộc Arena]
-    Invalidate --> Release[Giải phóng vùng nhớ native]
-    Release --> End[Kết thúc vòng đời]
+    Close --> Invalidate[Invalidate all segments in Arena]
+    Invalidate --> Release[Release native memory]
+    Release --> End[End lifetime]
 ```
 
-Một arena có thể quản lý nhiều lần cấp phát. Đóng arena sẽ kết thúc vòng đời của tất cả segment thuộc arena, không cần gọi một hàm giải phóng riêng cho từng segment.
+One arena can manage many allocations. Closing the arena terminates the lifetime of all segments belonging to it, without needing to call a separate release function for each segment.
 
-## 3. Cấp phát vùng nhớ bằng `Arena`
+## 3. Allocating Memory with `Arena`
 
-### 3.1. Cấp phát theo số byte và alignment
+### 3.1. Allocating by Byte Size and Alignment
 
-Phương thức `allocate(long byteSize, long byteAlignment)` cấp phát một native segment với kích thước và yêu cầu căn chỉnh địa chỉ cụ thể:
+The `allocate(long byteSize, long byteAlignment)` method allocates a native segment with a specific size and address alignment requirement:
 
 ```java
 import java.lang.foreign.Arena;
@@ -53,18 +53,18 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `128` là số byte cần cấp phát.
-- `8` là alignment theo byte; địa chỉ vùng nhớ được căn chỉnh theo yêu cầu này.
-- Segment được gắn với scope của `arena`.
-- Khi thoát khỏi khối `try`, arena đóng và 128 byte native memory được giải phóng.
+- `128` is the number of bytes to allocate.
+- `8` is the alignment in bytes; the memory address is aligned according to this requirement.
+- The segment is attached to the scope of `arena`.
+- Upon exiting the `try` block, the arena closes and the 128 bytes of native memory are released.
 
-Kích thước phải không âm. Alignment phải lớn hơn 0 và là lũy thừa của 2. Nếu cần lưu một kiểu dữ liệu cụ thể, nên lấy kích thước và alignment từ layout thay vì tự ghi các con số dễ sai.
+The size must be non-negative. The alignment must be greater than 0 and a power of 2. If you need to store a specific data type, obtain the size and alignment from a layout instead of hardcoding error-prone numbers.
 
-### 3.2. Cấp phát theo `ValueLayout`
+### 3.2. Allocating by `ValueLayout`
 
-`ValueLayout` mô tả kiểu dữ liệu nguyên thủy và cung cấp kích thước cùng alignment tương ứng. Có thể dùng các thông tin đó để cấp phát một vùng nhớ phù hợp với kiểu dữ liệu:
+`ValueLayout` describes primitive data types and provides the corresponding size and alignment. You can use that information to allocate a memory region suited for the data type:
 
 ```java
 import java.lang.foreign.Arena;
@@ -83,7 +83,7 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Đối với mảng, nhân kích thước một phần tử với số phần tử cần cấp phát:
+For arrays, multiply the size of one element by the number of elements to allocate:
 
 ```java
 import java.lang.foreign.Arena;
@@ -113,11 +113,11 @@ public class ArenaArrayExample {
 }
 ```
 
-Kết quả là `10`, `20`, `30`, `40`. `setAtIndex` và `getAtIndex` dùng index để truy cập phần tử theo kích thước của layout. Khi arena đóng, toàn bộ vùng nhớ của mảng được giải phóng cùng lúc.
+The output is `10`, `20`, `30`, `40`. `setAtIndex` and `getAtIndex` use indices to access elements based on the layout size. When the arena closes, the entire memory of the array is released at once.
 
-### 3.3. Cấp phát và khởi tạo dữ liệu từ Java
+### 3.3. Allocating and Initializing Data from Java
 
-Vì `Arena` là một `SegmentAllocator`, nó còn cung cấp các phương thức `allocateFrom`. Ví dụ, `allocateFrom(String)` chuyển chuỗi Java thành chuỗi C được mã hóa UTF-8 và kết thúc bằng byte `\0`:
+Because `Arena` is a `SegmentAllocator`, it also provides `allocateFrom` methods. For example, `allocateFrom(String)` converts a Java string into a UTF-8 encoded C string terminated by a `\0` byte:
 
 ```java
 import java.lang.foreign.Arena;
@@ -129,38 +129,38 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Segment chuỗi được cấp phát trong arena và chỉ hợp lệ trong vòng đời của arena. Nếu thư viện native yêu cầu charset khác UTF-8, hãy chọn overload nhận `Charset` và dùng đúng encoding theo hợp đồng của thư viện.
+The string segment is allocated within the arena and is valid only during the arena's lifetime. If a native library requires a charset other than UTF-8, choose the overload accepting a `Charset` and use the exact encoding specified by the library's contract.
 
-## 4. Giải phóng xác định bằng `try-with-resources`
+## 4. Deterministic Deallocation with `try-with-resources`
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-`Arena` triển khai `AutoCloseable`, vì vậy có thể khai báo trực tiếp trong phần resource của `try-with-resources`:
+`Arena` implements `AutoCloseable`, so it can be declared directly in the resource header of `try-with-resources`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment buffer = arena.allocate(1024);
-    // Đọc, ghi hoặc truyền buffer cho hàm native tại đây.
-} // Java tự gọi arena.close() tại đây.
+    // Read, write, or pass buffer to a native function here.
+} // Java automatically calls arena.close() here.
 ```
 
-Khi luồng thực thi rời khỏi khối `try`, Java tự gọi `close()`:
+When execution leaves the `try` block, Java automatically calls `close()`:
 
-- Khi khối lệnh kết thúc bình thường, arena được đóng.
-- Khi có exception hoặc `return` trong khối lệnh, arena vẫn được đóng trước khi luồng thực thi rời khỏi câu lệnh `try`.
-- Nếu có nhiều resource trong cùng câu lệnh, chúng được đóng theo thứ tự ngược với thứ tự khai báo.
+- When the block finishes normally, the arena is closed.
+- When an exception or `return` occurs inside the block, the arena is still closed before execution leaves the `try` statement.
+- If there are multiple resources in the same statement, they are closed in reverse order of declaration.
 
-Điều này giúp vùng nhớ được giải phóng ở một thời điểm xác định, ngay khi công việc sử dụng nó kết thúc. Không phải chờ garbage collector chạy.
+This ensures memory is released at a deterministic moment, right when the work using it completes, without waiting for the garbage collector to run.
 
-### 4.2. Điều gì xảy ra khi arena đóng?
+### 4.2. What Happens When the Arena Closes?
 
-Khi `close()` hoàn tất thành công:
+When `close()` completes successfully:
 
-1. Scope của arena chuyển sang trạng thái không còn sống.
-2. Mọi `MemorySegment` được cấp phát từ arena đó không còn truy cập được.
-3. Vùng nhớ native backing các segment được giải phóng.
+1. The arena's scope transitions to the not-alive state.
+2. Every `MemorySegment` allocated from that arena becomes inaccessible.
+3. The native memory backing the segments is released.
 
-Nếu tiếp tục đọc hoặc ghi một segment đã hết vòng đời, thao tác sẽ thất bại với `IllegalStateException`:
+If you continue to read or write an expired segment, the operation fails with `IllegalStateException`:
 
 ```java
 import java.lang.foreign.Arena;
@@ -176,112 +176,112 @@ public class ClosedArenaExample {
             number.set(ValueLayout.JAVA_INT, 0, 42);
         }
 
-        // Arena đã đóng; segment không còn hợp lệ.
+        // Arena is closed; the segment is no longer valid.
         System.out.println(number.get(ValueLayout.JAVA_INT, 0));
-        // Ném IllegalStateException.
+        // Throws IllegalStateException.
     }
 }
 ```
 
-Ví dụ trên minh họa lỗi vòng đời. Trong ứng dụng thực tế, không trả một segment ra khỏi method nếu arena quản lý segment đó đã đóng khi method kết thúc. Nếu caller cần tiếp tục dùng vùng nhớ, caller phải kiểm soát arena hoặc nhận một đối tượng quản lý cả arena và segment với cùng vòng đời.
+The example above demonstrates a lifetime error. In real applications, do not return a segment from a method if the arena managing that segment closes when the method returns. If the caller needs to keep using the memory, the caller must control the arena or receive an object that manages both the arena and the segment with the same lifetime.
 
-### 4.3. Xử lý exception khi đóng resource
+### 4.3. Handling Exceptions When Closing Resources
 
-`try-with-resources` vẫn gọi `close()` nếu phần thân khối `try` ném exception. Nếu cả phần thân và thao tác đóng đều ném exception, exception từ phần thân được giữ làm exception chính; exception phát sinh khi đóng được lưu dưới dạng suppressed exception và có thể xem bằng `getSuppressed()`.
+`try-with-resources` still calls `close()` if the `try` block body throws an exception. If both the body and the close operation throw exceptions, the exception from the body is preserved as the primary exception; the exception thrown while closing is recorded as a suppressed exception and can be inspected via `getSuppressed()`.
 
-Thông thường không cần tự viết `finally` chỉ để gọi `arena.close()`. Dùng `try-with-resources` làm rõ ranh giới sở hữu và giúp việc đóng arena nhất quán ở cả luồng chạy bình thường lẫn luồng có lỗi.
+Normally there is no need to write a `finally` block manually just to call `arena.close()`. Using `try-with-resources` clarifies ownership boundaries and makes closing the arena consistent across both normal execution and error paths.
 
-## 5. Chọn loại Arena phù hợp
+## 5. Choosing the Right Arena Type
 
-FFM API cung cấp bốn cách tạo arena phổ biến. Chúng khác nhau về vòng đời, khả năng đóng tường minh và giới hạn truy cập thread.
+The FFM API provides four common ways to create an arena. They differ in lifetime, explicit closeability, and thread-access restrictions.
 
-| Cách tạo | Vòng đời | Đóng tường minh | Thread được truy cập segment |
+| Creation method | Lifetime | Explicit closing | Threads allowed to access segments |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Có giới hạn, do chương trình quản lý | Có | Chỉ thread tạo arena |
-| `Arena.ofShared()` | Có giới hạn, do chương trình quản lý | Có | Nhiều thread |
-| `Arena.ofAuto()` | Do garbage collector quản lý; thời điểm giải phóng không xác định | Không | Nhiều thread |
-| `Arena.global()` | Không giới hạn trong vòng đời JVM | Không | Nhiều thread |
+| `Arena.ofConfined()` | Bounded, program-managed | Yes | Only the thread that created the arena |
+| `Arena.ofShared()` | Bounded, program-managed | Yes | Multiple threads |
+| `Arena.ofAuto()` | Managed by the garbage collector; release time is non-deterministic | No | Multiple threads |
+| `Arena.global()` | Unbounded for the JVM lifetime | No | Multiple threads |
 
-### 5.1. `Arena.ofConfined()` — lựa chọn mặc định cho phạm vi một thread
+### 5.1. `Arena.ofConfined()` — Default Choice for Single-Thread Scope
 
-Confined arena gắn với thread đã tạo nó. Chỉ owner thread được cấp phát, truy cập các segment thuộc arena và đóng arena. Nếu thread khác cố truy cập hoặc đóng arena, thao tác sẽ thất bại với `WrongThreadException`.
+A confined arena is tied to the thread that created it. Only the owner thread can allocate, access segments belonging to the arena, and close the arena. If another thread tries to access or close the arena, the operation fails with `WrongThreadException`.
 
-Đây thường là lựa chọn phù hợp cho một method, một tác vụ hoặc một khối xử lý dữ liệu chạy trên một thread:
+This is usually the right choice for a method, task, or data-processing block running on one thread:
 
 ```java
 void processData() {
     try (Arena arena = Arena.ofConfined()) {
         MemorySegment temporaryBuffer = arena.allocate(4096);
-        // Chỉ xử lý dữ liệu trong phạm vi công việc này.
+        // Process data only within the scope of this work.
     }
 }
 ```
 
-Phạm vi hẹp giúp xác định rõ ai sở hữu vùng nhớ và thời điểm giải phóng.
+A narrow scope makes it clear who owns the memory and when it is released.
 
-### 5.2. `Arena.ofShared()` — khi nhiều thread cần truy cập
+### 5.2. `Arena.ofShared()` — When Multiple Threads Need Access
 
-Shared arena không có owner thread. Nhiều thread có thể truy cập segment được cấp phát từ arena và bất kỳ thread nào cũng có thể đóng arena.
+A shared arena has no owner thread. Multiple threads can access segments allocated from the arena, and any thread can close the arena.
 
 ```java
 Arena arena = Arena.ofShared();
 MemorySegment sharedBuffer = arena.allocate(4096);
 
-// Có thể chuyển sharedBuffer cho các thread khác sử dụng.
-// Chỉ đóng arena sau khi mọi thread đã kết thúc việc sử dụng buffer.
+// sharedBuffer can be handed off for other threads to use.
+// Close the arena only after all threads have finished using the buffer.
 arena.close();
 ```
 
-Shared arena cho phép truy cập từ nhiều thread, nhưng không tự đồng bộ nội dung bộ nhớ. Nếu nhiều thread cùng đọc và ghi một vùng dữ liệu, ứng dụng vẫn cần khóa, cơ chế đồng bộ hoặc quy tắc phân chia vùng ghi phù hợp để tránh data race.
+A shared arena permits multi-threaded access, but it does not automatically synchronize memory contents. If multiple threads read and write the same data region concurrently, the application still needs locks, synchronization mechanisms, or rules partitioning write regions to avoid data races.
 
-Trước khi đóng shared arena, cần bảo đảm các thao tác đang sử dụng segment đã hoàn tất. Nếu một segment của arena đang được truy cập đồng thời, thao tác đóng có thể thất bại với `IllegalStateException`. Không đóng arena trong khi native code hoặc thread khác vẫn có thể dùng pointer thuộc arena đó.
+Before closing a shared arena, ensure operations using its segments have finished. If an arena segment is currently being accessed concurrently, closing may fail with `IllegalStateException`. Do not close an arena while native code or another thread might still use a pointer belonging to that arena.
 
-### 5.3. `Arena.ofAuto()` và `Arena.global()` không dành cho giải phóng xác định
+### 5.3. `Arena.ofAuto()` and `Arena.global()` Are Not for Deterministic Deallocation
 
-`Arena.ofAuto()` giao việc giải phóng cho garbage collector. Vùng nhớ chỉ được thu hồi sau khi arena và các segment liên quan không còn reachable, tại một thời điểm không xác định. Arena loại này không thể đóng tường minh; gọi `close()` sẽ ném `UnsupportedOperationException`.
+`Arena.ofAuto()` delegates deallocation to the garbage collector. Memory is reclaimed only after the arena and related segments become unreachable, at a non-deterministic time. This arena type cannot be explicitly closed; calling `close()` throws `UnsupportedOperationException`.
 
-`Arena.global()` có vòng đời không giới hạn. Các vùng nhớ được cấp phát từ global arena không được giải phóng trong suốt vòng đời JVM. Gọi `close()` trên global arena cũng ném `UnsupportedOperationException`.
+`Arena.global()` has an unbounded lifetime. Memory regions allocated from the global arena are never released during the JVM lifetime. Calling `close()` on the global arena also throws `UnsupportedOperationException`.
 
-Hai kiểu này có trường hợp sử dụng riêng, nhưng không đáp ứng yêu cầu giải phóng xác định. Khi cần kiểm soát thời điểm thu hồi native memory, hãy ưu tiên confined hoặc shared arena và đóng chúng rõ ràng.
+These two types have their own use cases, but they do not satisfy deterministic deallocation requirements. When you need to control when native memory is reclaimed, prefer confined or shared arenas and close them explicitly.
 
-## 6. Những lỗi vòng đời cần tránh
+## 6. Lifetime Mistakes to Avoid
 
-### Giữ segment sau khi arena đã đóng
+### Keeping a Segment After the Arena Has Closed
 
-Segment không sở hữu độc lập vùng nhớ. Vòng đời của segment phụ thuộc vào scope của arena. Không lưu segment vào field hoặc trả nó khỏi method nếu arena tương ứng sẽ đóng trước khi nơi nhận sử dụng xong.
+A segment does not independently own memory. A segment's lifetime depends on the arena's scope. Do not store a segment in a field or return it from a method if the corresponding arena will close before the recipient finishes using it.
 
-### Đóng arena quá sớm khi native code còn giữ pointer
+### Closing an Arena Too Early While Native Code Still Holds a Pointer
 
-Một downcall có thể nhận địa chỉ từ segment. Nếu thư viện native lưu địa chỉ đó để sử dụng bất đồng bộ sau khi lời gọi trả về, arena phải còn mở cho đến khi thư viện báo đã dùng xong. Đóng arena trong khi native code vẫn giữ pointer có thể tạo lỗi use-after-free. Cần đọc rõ hợp đồng của thư viện về việc nó chỉ dùng pointer trong lúc gọi hay lưu pointer để dùng về sau.
+A downcall can receive an address from a segment. If the native library stores that address for asynchronous use after the call returns, the arena must remain open until the library indicates it is done using it. Closing the arena while native code still holds the pointer can cause a use-after-free bug. Read the library's contract carefully regarding whether it only uses the pointer during the call or retains it for later use.
 
-### Đóng arena hai lần
+### Closing an Arena Twice
 
-`Arena.close()` không phải thao tác idempotent. Gọi `close()` trên arena đã đóng sẽ ném `IllegalStateException`. Vì vậy, khi đã dùng `try-with-resources`, không gọi thêm `arena.close()` bên trong khối `try`.
+`Arena.close()` is not an idempotent operation. Calling `close()` on an already closed arena throws `IllegalStateException`. Therefore, when already using `try-with-resources`, do not call `arena.close()` again inside the `try` block.
 
-### Nhầm quyền truy cập nhiều thread với an toàn dữ liệu
+### Confusing Multi-Thread Access Permission with Data Safety
 
-`Arena.ofShared()` cho phép nhiều thread truy cập segment, nhưng không làm các phép đọc/ghi trở thành atomic và không tự ngăn race condition. Ứng dụng phải tự quản lý đồng bộ dữ liệu và chỉ đóng arena sau khi không còn thao tác đang sử dụng vùng nhớ.
+`Arena.ofShared()` allows multiple threads to access a segment, but it does not make reads/writes atomic and does not prevent race conditions on its own. The application must manage data synchronization itself and close the arena only after no operations are using the memory region.
 
-## 7. Thực hành tốt khi quản lý Arena
+## 7. Best Practices for Managing Arenas
 
-- Tạo arena gần nơi bắt đầu sử dụng native memory và đóng nó ngay sau khi công việc hoàn tất.
-- Ưu tiên `Arena.ofConfined()` cho xử lý tuần tự trên một thread; chỉ dùng `Arena.ofShared()` khi thật sự cần chia sẻ segment.
-- Dùng `try-with-resources` thay vì tự gọi `close()` trong nhiều nhánh `if`, `return` hoặc `catch`.
-- Cấp phát theo `MemoryLayout` hoặc kích thước và alignment lấy từ layout để tránh sai lệch bố cục dữ liệu.
-- Không để segment hoặc native pointer thoát khỏi vòng đời của arena đang sở hữu vùng nhớ.
-- Với thư viện native giữ pointer hoặc callback, xác định rõ thời điểm thư viện ngừng sử dụng trước khi đóng arena.
-- Không dùng `Arena.ofAuto()` hoặc `Arena.global()` khi yêu cầu nghiệp vụ cần giải phóng native memory tại một thời điểm xác định.
-- Đồng bộ truy cập khi nhiều thread dùng chung segment; chỉ đóng shared arena sau khi các thao tác liên quan đã kết thúc.
+- Create the arena close to where native memory usage begins and close it immediately after the work finishes.
+- Prefer `Arena.ofConfined()` for sequential processing on one thread; use `Arena.ofShared()` only when sharing segments is genuinely required.
+- Use `try-with-resources` rather than manually calling `close()` across multiple `if`, `return`, or `catch` branches.
+- Allocate using `MemoryLayout`, or size and alignment taken from a layout, to avoid data layout mismatches.
+- Do not let segments or native pointers escape the lifetime of the arena owning the memory.
+- For native libraries that retain pointers or callbacks, determine clearly when the library stops using them before closing the arena.
+- Do not use `Arena.ofAuto()` or `Arena.global()` when business requirements demand releasing native memory at a deterministic time.
+- Synchronize accesses when multiple threads share a segment; close a shared arena only after related operations have finished.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-`Arena` gom các native memory segment vào một scope chung và quản lý vòng đời của chúng. Khi arena đóng thành công, mọi segment thuộc arena bị vô hiệu hóa và vùng nhớ native tương ứng được giải phóng. Vì `Arena` triển khai `AutoCloseable`, `try-with-resources` là cách rõ ràng và đáng tin cậy để giải phóng tài nguyên đúng lúc.
+`Arena` groups native memory segments into a shared scope and manages their lifetime. When an arena closes successfully, every segment belonging to the arena is invalidated and the corresponding native memory is released. Because `Arena` implements `AutoCloseable`, `try-with-resources` is a clear and reliable way to release resources at the right time.
 
-Với công việc trên một thread, `Arena.ofConfined()` thường là lựa chọn phù hợp. Khi nhiều thread cần truy cập vùng nhớ, dùng `Arena.ofShared()` và tự bảo đảm đồng bộ. `Arena.ofAuto()` phụ thuộc vào thời điểm garbage collector, còn `Arena.global()` không giải phóng vùng nhớ trong vòng đời JVM; do đó cả hai không thay thế được việc đóng xác định.
+For work on a single thread, `Arena.ofConfined()` is usually the right choice. When multiple threads need to access memory, use `Arena.ofShared()` and ensure synchronization yourself. `Arena.ofAuto()` depends on garbage collector timing, while `Arena.global()` never releases memory during the JVM lifetime; thus neither replaces deterministic closing.
 
-Điều quan trọng nhất là giữ cho vòng đời của mọi segment và pointer native nằm trong khoảng thời gian arena còn sống. Hãy đóng arena sau khi toàn bộ Java code và native code đã dùng xong vùng nhớ.
+The most important rule is to keep the lifetime of every segment and native pointer within the span while the arena is alive. Close the arena after all Java code and native code have finished using the memory.
 
-## Tài liệu tham khảo
+## References
 
 - [Arena — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Arena.html)
 - [Package `java.lang.foreign` — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/package-summary.html)

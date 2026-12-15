@@ -1,65 +1,65 @@
-# Phân biệt `-proc:none`, `-proc:only` và `-proc:full`
+# Distinguishing `-proc:none`, `-proc:only`, and `-proc:full`
 
-`javac` có ba chế độ điều khiển annotation processing: `-proc:none`, `-proc:only` và `-proc:full`. Khác biệt chính nằm ở việc compiler có chạy annotation processor hay không, và có biên dịch source Java trong lần gọi đó hay không.
+`javac` has three modes controlling annotation processing: `-proc:none`, `-proc:only`, and `-proc:full`. The main difference lies in whether the compiler runs annotation processors and whether it compiles Java sources in that invocation.
 
-Từ JDK 23, `javac` thay đổi chính sách mặc định vì lý do bảo mật: compiler không còn tự quét classpath để chạy annotation processor khi build không cấu hình rõ việc xử lý annotation. Trên JDK 27, quy tắc này vẫn được áp dụng. Bài viết sử dụng hành vi `javac` JDK 27 và phân biệt riêng cách Maven/Gradle cấu hình processor path.
+Starting in JDK 23, `javac` changed its default policy for security reasons: the compiler no longer automatically scans the classpath to run annotation processors when the build does not explicitly configure annotation processing. On JDK 27, this rule still applies. This article uses JDK 27 `javac` behavior and separately distinguishes how Maven and Gradle configure the processor path.
 
-## 1. Bảng so sánh ba chế độ
+## 1. Comparison table of the three modes
 
-| Chế độ | Annotation processing | Biên dịch source Java trong lần gọi | Kết quả thường gặp |
+| Mode | Annotation processing | Compiles Java sources in the invocation | Typical result |
 | --- | --- | --- | --- |
-| `-proc:none` | Tắt hoàn toàn | Có | Tạo `.class` từ source đầu vào; processor không chạy và không sinh source. |
-| `-proc:only` | Chạy | Không | Processor chạy các round và có thể sinh source/resource; source đầu vào và source sinh ra không được `javac` biên dịch trong lần gọi này. |
-| `-proc:full` | Chạy | Có, sau các round xử lý | Processor chạy trước; sau đó `javac` biên dịch source đầu vào cùng source Java được sinh ra. |
+| `-proc:none` | Completely disabled | Yes | Creates `.class` from input sources; processors do not run and do not generate sources. |
+| `-proc:only` | Runs | No | Processors run rounds and can generate sources/resources; input sources and generated sources are not compiled by `javac` in this invocation. |
+| `-proc:full` | Runs | Yes, after processing rounds | Processors run first; then `javac` compiles input sources together with generated Java sources. |
 
-Trong JDK 27, nếu không chỉ định `-proc`:
+In JDK 27, if `-proc` is not specified:
 
-- Nếu không có tùy chọn nào cấu hình annotation processing, `javac` chỉ biên dịch và không chạy processor.
-- Nếu có tùy chọn cấu hình annotation processing như `-processor`, `--processor-path` hoặc `--processor-module-path`, annotation processing được yêu cầu và compiler tiếp tục biên dịch, tương đương luồng `-proc:full`.
-- `-proc:only` là trường hợp đặc biệt: chỉ xử lý annotation, không chạy bước biên dịch source Java sau đó.
+- If no option configures annotation processing, `javac` only compiles and does not run processors.
+- If an option configuring annotation processing such as `-processor`, `--processor-path`, or `--processor-module-path` is present, annotation processing is requested and the compiler proceeds to compile, equivalent to the `-proc:full` flow.
+- `-proc:only` is a special case: it only processes annotations and does not run the subsequent Java source compilation step.
 
-Vì vậy, `-proc:full` là chế độ tường minh cho cả hai giai đoạn. Nó không còn là hành vi tự động chỉ vì một processor tình cờ nằm trên classpath.
+Therefore, `-proc:full` is the explicit mode for both stages. It is no longer automatic behavior merely because a processor happens to be on the classpath.
 
-## 2. Vì sao JDK 23 đổi mặc định?
+## 2. Why did JDK 23 change the default?
 
-Trước JDK 23, `javac` có thể tự tìm processor trên classpath và chạy chúng trong quá trình compile, ngay cả khi người dùng không chủ động cấu hình annotation processing. Một thư viện được thêm vào classpath vì mục đích khác có thể chứa processor được đăng ký qua service provider file:
+Before JDK 23, `javac` could automatically locate processors on the classpath and run them during compilation, even when the user did not actively configure annotation processing. A library added to the classpath for another purpose could contain a processor registered via the service provider file:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Khi compiler phát hiện processor, nó có thể nạp và thực thi mã của processor trong tiến trình build. Điều này làm cho build có thể chạy mã ngoài dự kiến chỉ vì một dependency được thêm vào classpath.
+When the compiler discovered a processor, it could load and execute the processor's code inside the build process. This made it possible for a build to run unexpected code simply because a dependency was added to the classpath.
 
-Từ JDK 23, annotation processing chỉ chạy khi được yêu cầu rõ ràng bằng tùy chọn compiler hoặc cấu hình build tương ứng. Nếu không có cấu hình đó, `javac` chỉ biên dịch source. Thay đổi này làm giảm nguy cơ processor không mong muốn chạy trong build và giúp build dễ dự đoán hơn.
+Starting in JDK 23, annotation processing runs only when explicitly requested via a compiler option or corresponding build configuration. Without such configuration, `javac` only compiles sources. This change reduces the risk of unwanted processors running in a build and makes builds more predictable.
 
-JDK 21 và 22 đã phát thông báo khi phát hiện dự án có thể đang dựa vào hành vi xử lý annotation ngầm định. `-proc:full` được bổ sung để thể hiện rõ yêu cầu chạy annotation processing cùng compilation; tùy chọn này cũng được backport vào một số bản cập nhật JDK cũ như 17.0.11, 11.0.23 và Oracle JDK 8u411. Do đó, không nên hiểu `-proc:full` là chỉ tồn tại từ JDK 23.
+JDK 21 and 22 emitted notes when detecting that a project might be relying on implicit annotation processing behavior. `-proc:full` was added to explicitly express the request to run annotation processing alongside compilation; this option was also backported to some older JDK updates such as 17.0.11, 11.0.23, and Oracle JDK 8u411. Therefore, do not assume `-proc:full` only exists starting in JDK 23.
 
-## 3. `-proc:none`: chỉ biên dịch, không chạy processor
+## 3. `-proc:none`: compile only, do not run processors
 
-`-proc:none` yêu cầu compiler bỏ qua annotation processing. `javac` vẫn thực hiện phân tích cú pháp, kiểm tra kiểu và biên dịch source Java như bình thường.
+`-proc:none` instructs the compiler to skip annotation processing. `javac` still performs syntax parsing, type checking, and normal Java source compilation.
 
 ```bash
 javac -proc:none -d out src/main/java/com/example/App.java
 ```
 
-Kết quả:
+Result:
 
-- Các source đầu vào hợp lệ được biên dịch thành `.class` trong `out`.
-- Processor không được phát hiện để thực thi và không có processing rounds.
-- Source Java được tạo bởi processor không tồn tại trong lần build này; nếu source đầu vào phụ thuộc các kiểu được sinh tự động, compilation có thể thất bại vì không tìm thấy kiểu đó.
+- Valid input sources are compiled into `.class` files in `out`.
+- Processors are not discovered for execution and there are no processing rounds.
+- Java sources created by processors do not exist in this build; if input sources depend on automatically generated types, compilation may fail because those types cannot be found.
 
-Chọn `-proc:none` khi:
+Choose `-proc:none` when:
 
-- Module không sử dụng annotation processor.
-- Muốn xác nhận mã nguồn có thể compile độc lập mà không dựa vào code generation.
-- Một công cụ cần compile source nhưng phải tắt processor trong classpath.
-- Cần tách bước tạo source khỏi bước compile trong pipeline build.
+- The module does not use annotation processors.
+- You want to verify that source code can compile independently without relying on code generation.
+- A tool needs to compile sources while disabling processors on the classpath.
+- You need to separate the source generation step from the compilation step in a build pipeline.
 
-Ví dụ, nếu dự án dùng annotation để sinh `OrderMapper`, nhưng lần compile được chạy với `-proc:none`, source có tham chiếu `OrderMapper` sẽ không compile được nếu class/source tương ứng chưa được tạo từ bước khác.
+For example, if a project uses annotations to generate `OrderMapper`, but compilation is run with `-proc:none`, sources referencing `OrderMapper` will fail to compile unless the corresponding class/source has already been generated in another step.
 
-## 4. `-proc:only`: chỉ xử lý annotation, không compile source
+## 4. `-proc:only`: process annotations only, do not compile sources
 
-`-proc:only` yêu cầu `javac` chạy các processor và dừng sau khi hoàn thành các processing rounds. Compiler không thực hiện bước biên dịch source đầu vào và source Java được sinh ra.
+`-proc:only` instructs `javac` to run processors and stop after completing the processing rounds. The compiler does not execute the compilation step for the input sources and generated Java sources.
 
 ```bash
 javac \
@@ -71,16 +71,16 @@ javac \
   src/main/java/com/example/Order.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `--processor-path` chỉ định nơi tìm processor.
-- `-processor` giới hạn processor được chạy theo tên lớp đầy đủ.
-- `-s` chỉ định thư mục cho source Java do processor sinh.
-- `-d` là thư mục output class/resource mà processor có thể dùng qua `Filer`; nó không có nghĩa `javac` sẽ compile các source trong lần gọi này.
+- `--processor-path` specifies where to locate the processor.
+- `-processor` restricts which processor runs by fully qualified class name.
+- `-s` specifies the directory for Java sources generated by the processor.
+- `-d` is the class/resource output directory that the processor can use via `Filer`; it does not mean `javac` will compile sources in this invocation.
 
-Điểm quan trọng: `-proc:only` không có nghĩa “không tạo bất kỳ file nào”. Processor có thể sinh `.java`, resource và thậm chí class file trực tiếp thông qua `Filer`. Điều bị bỏ qua là bước compiler biên dịch source đầu vào và source Java được sinh ra thành class file.
+Important point: `-proc:only` does not mean "create no files at all." Processors can generate `.java` files, resources, and even class files directly via `Filer`. What is skipped is the compiler step that compiles input sources and generated Java sources into class files.
 
-Nếu processor sinh `OrderMapper.java`, file đó được đặt trong thư mục `-s`. Muốn có `OrderMapper.class`, cần chạy thêm một bước compilation:
+If a processor generates `OrderMapper.java`, that file is placed in the `-s` directory. To obtain `OrderMapper.class`, an additional compilation step must be run:
 
 ```bash
 javac -proc:none \
@@ -89,17 +89,17 @@ javac -proc:none \
   build/generated/sources/com/example/OrderMapper.java
 ```
 
-Trong build thực tế, cần bảo đảm bước compile sau có classpath/module path chứa mọi dependency cần thiết và được chạy sau khi processor đã sinh source hoàn chỉnh.
+In an actual build, ensure the subsequent compile step has a classpath/module path containing all required dependencies and runs after the processor has finished generating sources.
 
-Chọn `-proc:only` khi muốn tách code generation thành một giai đoạn riêng, kiểm tra output của processor trước khi compile hoặc xây dựng pipeline có nhiều bước compiler độc lập.
+Choose `-proc:only` when you want to separate code generation into a distinct stage, inspect processor output before compiling, or build a pipeline with multiple independent compiler steps.
 
-## 5. `-proc:full`: xử lý annotation rồi compile
+## 5. `-proc:full`: process annotations and then compile
 
-`-proc:full` yêu cầu `javac` thực hiện cả hai giai đoạn:
+`-proc:full` instructs `javac` to perform both stages:
 
-1. Tìm và chạy annotation processor trên source/class được đưa vào.
-2. Lặp các processing round nếu processor sinh source mới.
-3. Sau round cuối, compile source ban đầu và tất cả source Java được sinh.
+1. Locate and run annotation processors on the provided sources/classes.
+2. Repeat processing rounds if processors generate new sources.
+3. After the final round, compile the original sources and all generated Java sources.
 
 ```bash
 javac \
@@ -111,17 +111,17 @@ javac \
   src/main/java/com/example/Order.java
 ```
 
-Kết quả:
+Result:
 
-- `Order.class` được tạo từ source đầu vào.
-- `OrderMapper.java` và các source khác do processor sinh được compile thành `.class` trong cùng lần gọi.
-- Resource do processor tạo được ghi vào output location theo API `Filer`.
+- `Order.class` is produced from the input source.
+- `OrderMapper.java` and other processor-generated sources are compiled into `.class` files in the same invocation.
+- Resources created by processors are written to output locations according to the `Filer` API.
 
-Chọn `-proc:full` khi source đầu vào phụ thuộc vào mã được sinh trong cùng lần compile và muốn compiler quản lý toàn bộ vòng đời xử lý annotation.
+Choose `-proc:full` when input sources depend on code generated in the same compilation and you want the compiler to manage the entire annotation processing lifecycle.
 
-## 6. Ví dụ luồng xử lý với một processor sinh source
+## 6. Example processing flow with a source-generating processor
 
-Giả sử `MapperProcessor` đọc annotation `@GenerateMapper` trên `Order` và sinh `OrderMapper.java`.
+Suppose `MapperProcessor` reads the `@GenerateMapper` annotation on `Order` and generates `OrderMapper.java`.
 
 ```text
 Order.java
@@ -130,76 +130,76 @@ Order.java
    v
 javac + MapperProcessor
    |
-   +-- processing round 1: phát hiện @GenerateMapper
+   +-- processing round 1: detect @GenerateMapper
    |       |
-   |       +-- sinh OrderMapper.java
+   |       +-- generate OrderMapper.java
    |
-   +-- processing round 2: xử lý source mới sinh
+   +-- processing round 2: process newly generated source
    |
-   +-- final round: processor hoàn tất
+   +-- final round: processor completes
    |
-   +-- javac compile (chỉ với -proc:full hoặc chế độ AP+compile)
+   +-- javac compile (only with -proc:full or AP+compile mode)
            |
            +-- Order.class
            +-- OrderMapper.class
 ```
 
-Với `-proc:only`, luồng dừng trước bước compile cuối. Với `-proc:none`, luồng processing không bắt đầu và `MapperProcessor` không sinh `OrderMapper.java`.
+With `-proc:only`, the flow stops before the final compile step. With `-proc:none`, the processing flow does not start and `MapperProcessor` does not generate `OrderMapper.java`.
 
-## 7. Bảng tác động đến compile output
+## 7. Table of effects on compile outputs
 
 | Output | `-proc:none` | `-proc:only` | `-proc:full` |
 | --- | --- | --- | --- |
-| `.class` từ source Java đầu vào do javac compile | Có | Không | Có |
-| `.java` do processor sinh qua `Filer` | Không | Có thể có | Có thể có |
-| `.class` từ source Java do processor sinh, được javac compile | Không | Không | Có |
-| `.class` được processor tạo trực tiếp qua `Filer` | Không có processor để tạo | Có thể có | Có thể có |
-| Resource do processor sinh | Không có processor để tạo | Có thể có | Có thể có |
-| Processing rounds | Không | Có | Có |
+| `.class` from input Java sources compiled by javac | Yes | No | Yes |
+| `.java` generated by processor via `Filer` | No | Possible | Possible |
+| `.class` from processor-generated Java sources, compiled by javac | No | No | Yes |
+| `.class` created directly by processor via `Filer` | No processor to create | Possible | Possible |
+| Resources generated by processor | No processor to create | Possible | Possible |
+| Processing rounds | No | Yes | Yes |
 
-Không nên suy luận rằng `-proc:only` sẽ để lại một thư mục output rỗng. Hãy xem processor sử dụng `Filer` để tạo loại file nào, và xem bước compile tiếp theo có được cấu hình riêng hay không.
+Do not infer that `-proc:only` will leave an empty output directory. Check which types of files the processor uses `Filer` to create, and whether the next compile step is configured separately.
 
-## 8. JDK 27: khi nào annotation processing tự được bật?
+## 8. JDK 27: when is annotation processing automatically enabled?
 
-JDK 27 mô tả rõ các tùy chọn yêu cầu annotation processing:
+JDK 27 clearly describes the options that request annotation processing:
 
-- `-processor`: chỉ định trực tiếp tên processor cần chạy; tùy chọn này bỏ qua cơ chế discovery mặc định.
-- `--processor-path` hoặc `-processorpath`: chỉ định classpath để tìm processor.
-- `--processor-module-path`: chỉ định module path để tìm processor.
-- `-proc:only` hoặc `-proc:full`: chủ động bật annotation processing.
-- `-proc:none`: tắt annotation processing.
+- `-processor`: directly specifies the processor names to run; this option bypasses the default discovery mechanism.
+- `--processor-path` or `-processorpath`: specifies the classpath used to locate processors.
+- `--processor-module-path`: specifies the module path used to locate processors.
+- `-proc:only` or `-proc:full`: actively enables annotation processing.
+- `-proc:none`: disables annotation processing.
 
-Nếu không chỉ định `-proc` nhưng có ít nhất một tùy chọn khác cấu hình rõ annotation processing, JDK 27 chạy processing và compilation. Nếu không có tùy chọn nào như vậy, compiler chỉ compile source.
+If `-proc` is not specified, but at least one other option explicitly configures annotation processing, JDK 27 runs both processing and compilation. If no such option is present, the compiler only compiles sources.
 
-Ví dụ hai lệnh dưới đây đều chạy annotation processing và compile:
+For example, both commands below run annotation processing and compile:
 
 ```bash
-# Nêu rõ cả chế độ và processor được phép chạy
+# Explicitly specify both the mode and the processor allowed to run
 javac -proc:full \
   --processor-path processors/mapper-processor.jar \
   -processor com.example.processor.MapperProcessor \
   -d out src/main/java/com/example/Order.java
 
-# Cấu hình processor cũng đủ để yêu cầu AP; không ghi -proc vẫn compile sau AP
+# Processor configuration alone is enough to request AP; omitting -proc still compiles after AP
 javac \
   --processor-path processors/mapper-processor.jar \
   -processor com.example.processor.MapperProcessor \
   -d out src/main/java/com/example/Order.java
 ```
 
-Ngược lại, lệnh không có processor option:
+Conversely, a command without processor options:
 
 ```bash
 javac -d out src/main/java/com/example/Order.java
 ```
 
-sẽ compile source nhưng không tự quét classpath để chạy processor trên JDK 23 trở lên.
+will compile sources without automatically scanning the classpath to run processors on JDK 23 and later.
 
-## 9. Giới hạn việc discovery bằng `-processor`
+## 9. Restricting discovery with `-processor`
 
-Nếu chỉ cung cấp `--processor-path`, compiler có thể khám phá mọi processor được đăng ký trên path đó thông qua file service provider. Điều này hữu ích khi muốn dùng cơ chế discovery, nhưng không bảo đảm chỉ có processor mà nhóm phát triển dự định chạy được thực thi.
+If only `--processor-path` is provided, the compiler can discover every processor registered on that path via service provider files. This is useful when you want to use the discovery mechanism, but it does not guarantee that only the processor intended by the development team is executed.
 
-Khi biết rõ processor cần dùng, nên chỉ định cả path và tên lớp:
+When the required processor is known, specify both the path and the class name:
 
 ```bash
 javac \
@@ -209,47 +209,47 @@ javac \
   src/main/java/com/example/Order.java
 ```
 
-`-processor` bypass default discovery và chọn các processor được nêu tên. Nếu cần chạy nhiều processor, liệt kê các tên lớp cách nhau bằng dấu phẩy.
+`-processor` bypasses default discovery and selects the named processors. If multiple processors need to run, list the class names separated by commas.
 
-Không nên dùng `-proc:full` một mình trên classpath lớn hoặc không đáng tin cậy chỉ để “cho build chạy lại như trước”. Lệnh đó bật xử lý annotation nhưng không giới hạn processor nào được discovery. Hãy khai báo processor path và danh sách processor cụ thể.
+Do not use `-proc:full` alone on a large or untrusted classpath just to "make the build work like before." That command enables annotation processing without restricting which processors are discovered. Declare a dedicated processor path and a specific list of processors.
 
-## 10. Cảnh báo bảo mật: annotation processor là mã được thực thi trong build
+## 10. Security warning: an annotation processor is code executed in the build
 
-Annotation processor không chỉ là metadata parser thụ động. Nó là mã Java chạy trong tiến trình compiler và có thể thực hiện các hành động mà quyền của tiến trình build cho phép, ví dụ:
+An annotation processor is not merely a passive metadata parser. It is Java code running inside the compiler process and can perform actions allowed by the permissions of the build process, for example:
 
-- Đọc source, file cấu hình, biến môi trường hoặc file khác mà tài khoản build có quyền truy cập.
-- Ghi hoặc sửa file trong workspace và thư mục build.
-- Mở kết nối mạng, tải dữ liệu hoặc gọi dịch vụ ngoài nếu môi trường cho phép.
-- Tạo process khác hoặc tiêu thụ CPU/bộ nhớ.
-- Sinh source, class hoặc resource có nội dung không mong muốn.
+- Read sources, configuration files, environment variables, or other files the build account has permission to access.
+- Write or modify files in the workspace and build directories.
+- Open network connections, download data, or call external services if the environment allows it.
+- Spawn other processes or consume CPU/memory.
+- Generate sources, classes, or resources with unwanted contents.
 
-JDK 23 thay đổi mặc định để giảm việc processor vô tình được thực thi chỉ vì một dependency xuất hiện trên classpath. Nhưng khi build đã cấu hình processor path hoặc bật `-proc:full`/`-proc:only`, compiler vẫn chạy mã processor theo cấu hình đó.
+JDK 23 changed the default to reduce accidental processor execution simply because a dependency appears on the classpath. However, once a build configures a processor path or enables `-proc:full`/`-proc:only`, the compiler still runs processor code according to that configuration.
 
-Thực hành an toàn:
+Safe practices:
 
-1. Chỉ khai báo processor mà dự án thực sự cần.
-2. Pin phiên bản dependency; kiểm tra nguồn phát hành và checksum/signature theo chính sách supply-chain của tổ chức.
-3. Đưa processor vào processor path riêng thay vì đặt lẫn trong runtime dependency.
-4. Dùng `-processor` hoặc cấu hình `annotationProcessors` để giới hạn lớp được phép chạy.
-5. Review processor như review một build plugin hoặc công cụ thực thi mã.
-6. Chạy build trong CI với quyền tối thiểu, secret tối thiểu và workspace được kiểm soát.
-7. Không coi annotation processing là sandbox. Tùy chọn `-proc:none` là cách chắc chắn để tắt processor trong lần compile đó.
+1. Declare only processors the project actually needs.
+2. Pin dependency versions; verify release sources and checksums/signatures according to the organization's supply-chain policy.
+3. Place processors on a dedicated processor path rather than mixing them into runtime dependencies.
+4. Use `-processor` or `annotationProcessors` configuration to restrict which classes are permitted to run.
+5. Review a processor as you would review a build plugin or code-execution tool.
+6. Run builds in CI with minimal privileges, minimal secrets, and a controlled workspace.
+7. Do not treat annotation processing as a sandbox. The `-proc:none` option is the reliable way to disable processors in that compilation.
 
-## 11. Phân biệt phiên bản JDK với phiên bản build tool
+## 11. Distinguishing the JDK version from the build tool version
 
-Hành vi mặc định đến từ `javac` thực tế đang chạy, không chỉ từ giá trị `--release` của source code. Ví dụ, Maven hoặc Gradle có thể dùng JDK 27 để compile source với `--release 17`; compiler vẫn áp dụng chính sách annotation processing của JDK 27.
+Default behavior comes from the actual `javac` running, not solely from the `--release` value of the source code. For example, Maven or Gradle might use JDK 27 to compile sources with `--release 17`; the compiler still applies JDK 27's annotation processing policy.
 
-Vì vậy, khi điều tra processor không chạy, hãy kiểm tra cả:
+Therefore, when investigating why a processor is not running, check all of:
 
-- JDK/toolchain thực sự thực thi compiler.
-- `--release` hoặc source/target version của dự án.
-- Processor path và danh sách processor do build tool truyền vào.
-- Các tùy chọn `-proc` mà build tool thêm vào compiler arguments.
-- Phiên bản Maven Compiler Plugin hoặc Gradle wrapper, không chỉ phiên bản Maven/Gradle cài toàn cục.
+- The JDK/toolchain actually executing the compiler.
+- `--release` or the project's source/target version.
+- The processor path and processor list passed by the build tool.
+- Any `-proc` options added by the build tool to compiler arguments.
+- The Maven Compiler Plugin version or Gradle wrapper version, not just the globally installed Maven/Gradle version.
 
-## 12. Cấu hình với Maven 3 và Maven Compiler Plugin 3.x
+## 12. Configuration with Maven 3 and Maven Compiler Plugin 3.x
 
-Với Maven 3 và Maven Compiler Plugin 3.x, cấu hình processor qua `<annotationProcessorPaths>` và giới hạn lớp qua `<annotationProcessors>`:
+With Maven 3 and Maven Compiler Plugin 3.x, configure processors via `<annotationProcessorPaths>` and restrict classes via `<annotationProcessors>`:
 
 ```xml
 <plugin>
@@ -271,9 +271,9 @@ Với Maven 3 và Maven Compiler Plugin 3.x, cấu hình processor qua `<annotat
 </plugin>
 ```
 
-Khi Maven Compiler Plugin truyền processor path và processor class vào `javac` JDK 23+, các tùy chọn đó đã yêu cầu annotation processing; theo quy tắc `javac`, compiler tiếp tục compile source và generated source nếu không có chế độ `proc` khác ghi đè. Nếu cấu hình hiệu lực có `<proc>none</proc>`, processor không chạy; nếu là `<proc>only</proc>`, bước compile bị bỏ qua. Khi build có hành vi khác dự kiến, hãy kiểm tra effective POM và compiler arguments thực tế thay vì suy luận chỉ từ dependency khai báo.
+When Maven Compiler Plugin passes the processor path and processor class to JDK 23+ `javac`, those options already request annotation processing; by `javac` rules, the compiler proceeds to compile sources and generated sources unless another `proc` mode overrides it. If the effective configuration has `<proc>none</proc>`, the processor does not run; if it has `<proc>only</proc>`, the compile step is skipped. When a build behaves differently than expected, inspect the effective POM and actual compiler arguments rather than inferring solely from declared dependencies.
 
-Nếu cần điều khiển chế độ riêng, plugin 3.x có tham số `<proc>` và user property `maven.compiler.proc`:
+If you need to control the mode separately, plugin 3.x has the `<proc>` parameter and the `maven.compiler.proc` user property:
 
 ```xml
 <configuration>
@@ -281,7 +281,7 @@ Nếu cần điều khiển chế độ riêng, plugin 3.x có tham số `<proc>
 </configuration>
 ```
 
-Hoặc đặt property:
+Or set the property:
 
 ```xml
 <properties>
@@ -289,11 +289,11 @@ Hoặc đặt property:
 </properties>
 ```
 
-`<proc>only</proc>` có nghĩa Maven gọi compiler ở chế độ chỉ xử lý annotation; task compile đó không tạo class từ source đầu vào. Chỉ dùng khi pipeline có bước compile tiếp theo. Tránh dùng `<proc>full</proc>` mà không giới hạn processor nếu classpath có thể chứa processor ngoài dự kiến.
+`<proc>only</proc>` means Maven invokes the compiler in annotation-processing-only mode; that compile task does not produce classes from input sources. Use it only when the pipeline has a subsequent compile step. Avoid using `<proc>full</proc>` without restricting processors if the classpath might contain unintended processors.
 
-## 13. Maven 4 và Maven Compiler Plugin 4.x
+## 13. Maven 4 and Maven Compiler Plugin 4.x
 
-Maven 4 cùng Maven Compiler Plugin 4.x hỗ trợ khai báo processor như dependency với type riêng. Cách này thay thế dần cấu hình `<annotationProcessorPaths>` cũ, hiện đã deprecated trong plugin 4.x:
+Maven 4 together with Maven Compiler Plugin 4.x supports declaring processors as dependencies with dedicated types. This approach gradually replaces the legacy `<annotationProcessorPaths>` configuration, which is now deprecated in plugin 4.x:
 
 ```xml
 <dependencies>
@@ -306,19 +306,19 @@ Maven 4 cùng Maven Compiler Plugin 4.x hỗ trợ khai báo processor như depe
 </dependencies>
 ```
 
-Các type chính:
+Main types:
 
-- `processor`: plugin cố gắng tự xác định processor nằm trên classpath hay module path; việc đoán không được bảo đảm luôn đúng.
-- `classpath-processor`: đặt processor trên processor classpath.
-- `modular-processor`: đặt processor trên processor module path.
+- `processor`: the plugin attempts to determine automatically whether the processor resides on the classpath or module path; the guess is not guaranteed to always be right.
+- `classpath-processor`: places the processor on the processor classpath.
+- `modular-processor`: places the processor on the processor module path.
 
-Khi biết processor là classpath-based hay modular, nên dùng type cụ thể. Cách khai báo dependency này giúp Maven quản lý processor như một dependency build riêng và tránh đưa processor vào runtime dependency của ứng dụng.
+When you know whether a processor is classpath-based or modular, use the specific type. This dependency declaration lets Maven manage the processor as a separate build dependency and avoids placing the processor into the application's runtime dependencies.
 
-Maven 3 với Compiler Plugin 3.x và Maven 4 với Compiler Plugin 4.x là hai cấu hình khác nhau. Không sao chép `<annotationProcessorPaths>` của plugin 3.x sang plugin 4.x như một cấu hình mới; plugin 4.x đã đánh dấu tham số đó deprecated và hướng tới processor dependency types.
+Maven 3 with Compiler Plugin 3.x and Maven 4 with Compiler Plugin 4.x are two distinct configurations. Do not copy `<annotationProcessorPaths>` from plugin 3.x into plugin 4.x as a new configuration; plugin 4.x has marked that parameter deprecated in favor of processor dependency types.
 
-## 14. Cấu hình với Gradle Java Plugin
+## 14. Configuration with the Gradle Java Plugin
 
-Gradle tách processor dependency khỏi compile classpath bằng configuration `annotationProcessor`. Với test source set, dùng `testAnnotationProcessor`:
+Gradle separates processor dependencies from the compile classpath via the `annotationProcessor` configuration. For the test source set, use `testAnnotationProcessor`:
 
 ```kotlin
 plugins {
@@ -333,7 +333,7 @@ dependencies {
 }
 ```
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 plugins {
@@ -347,9 +347,9 @@ dependencies {
 }
 ```
 
-Gradle đưa dependency trong `annotationProcessor` vào processor path của source set. Đây là cấu hình tường minh để JDK 23+ chạy processor. Không cần thêm `-proc:full` chỉ để kích hoạt AP trong trường hợp này.
+Gradle places dependencies in `annotationProcessor` onto the source set's processor path. This is an explicit configuration for JDK 23+ to run processors. There is no need to add `-proc:full` solely to enable AP in this case.
 
-Nếu muốn tắt annotation processing cho một `JavaCompile` task cụ thể:
+If you want to disable annotation processing for a specific `JavaCompile` task:
 
 ```kotlin
 tasks.named<JavaCompile>("compileJava") {
@@ -357,37 +357,37 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ```
 
-Nếu đặt `-proc:only`, task `compileJava` sẽ không tạo class từ source; chỉ dùng khi bạn chủ động tách một task xử lý annotation khỏi task compile sau đó. Cấu hình processor trong `annotationProcessor` không nên bị nhầm với `implementation`: processor là công cụ build, còn thư viện API mà source import thường nằm ở compile/runtime dependency phù hợp.
+If `-proc:only` is set, the `compileJava` task will not produce classes from sources; use it only when you intentionally separate an annotation processing task from a later compile task. Processor configuration in `annotationProcessor` should not be confused with `implementation`: the processor is a build tool, whereas the API library that sources import normally belongs in the appropriate compile/runtime dependency.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `-proc:none` nghĩa là không compile. | Sai. Nó compile bình thường nhưng không chạy processor. |
-| `-proc:only` vẫn compile source được sinh. | Sai. Nó chạy processing rounds nhưng bỏ bước compile source cuối cùng. |
-| `-proc:full` chỉ chạy processor. | Sai. Nó chạy processor rồi compile source đầu vào và source được sinh. |
-| Không ghi `-proc` luôn tương đương `-proc:full`. | Sai trên JDK 23+. Không có cấu hình AP thì mặc định chỉ compile. |
-| Chỉ thêm processor JAR vào classpath là đủ trên JDK 27. | Sai nếu không có tùy chọn/cấu hình yêu cầu AP. |
-| Thêm `--processor-path` chỉ giới hạn processor, không bật AP. | Sai. Nó yêu cầu AP; compiler có thể discovery processor trên path đó. Dùng `-processor` để giới hạn lớp được chạy. |
-| `--release 17` làm javac dùng chính sách JDK 17. | Sai. Chính sách AP phụ thuộc JDK thực thi compiler; `--release` chọn ngôn ngữ/API/bytecode mục tiêu. |
-| `-proc:full` là option chỉ có trên JDK 23+. | Không hoàn toàn. Nó được backport vào một số update release như 17.0.11, 11.0.23 và Oracle 8u411. |
-| Processor chỉ đọc annotation, không chạy mã tùy ý. | Sai. Processor là mã Java được thực thi trong tiến trình build. |
+| `-proc:none` means do not compile. | False. It compiles normally without running processors. |
+| `-proc:only` still compiles generated sources. | False. It runs processing rounds but skips the final source compile step. |
+| `-proc:full` only runs processors. | False. It runs processors and then compiles input sources and generated sources. |
+| Omitting `-proc` is always equivalent to `-proc:full`. | False on JDK 23+. Without AP configuration, it compiles only by default. |
+| Just adding the processor JAR to the classpath is enough on JDK 27. | False without an option/configuration requesting AP. |
+| Adding `--processor-path` only restricts processors without enabling AP. | False. It requests AP; the compiler can discover processors on that path. Use `-processor` to restrict classes that run. |
+| `--release 17` makes javac use the JDK 17 policy. | False. The AP policy depends on the JDK executing the compiler; `--release` selects target language/API/bytecode. |
+| `-proc:full` is an option only available on JDK 23+. | Not quite. It was backported to some update releases such as 17.0.11, 11.0.23, and Oracle 8u411. |
+| A processor only reads annotations and does not execute arbitrary code. | False. A processor is Java code executed inside the build process. |
 
-## 16. Quy trình chọn chế độ
+## 16. Workflow for choosing a mode
 
-1. **Không cần processor:** chọn `-proc:none` để thể hiện rõ ý định và tránh chạy processor ngoài dự kiến.
-2. **Chỉ muốn sinh source/resource:** chọn `-proc:only`, cấu hình `-s` và chuẩn bị bước compile riêng.
-3. **Muốn xử lý và compile trong một lần:** dùng `-proc:full`, hoặc cấu hình rõ `-processor`/processor path trên JDK 23+ để AP được bật cùng compilation.
-4. **Dự án dùng Maven/Gradle:** khai báo processor bằng cơ chế riêng của build tool thay vì phụ thuộc vào việc quét classpath ngầm định.
-5. **Kiểm tra bảo mật:** chỉ cho phép processor đã được review, pin phiên bản và giới hạn quyền build.
+1. **No processor needed:** choose `-proc:none` to express intent clearly and avoid running unintended processors.
+2. **Only want to generate sources/resources:** choose `-proc:only`, configure `-s`, and prepare a separate compile step.
+3. **Want to process and compile in one pass:** use `-proc:full`, or explicitly configure `-processor`/processor path on JDK 23+ so AP is enabled alongside compilation.
+4. **Projects using Maven/Gradle:** declare processors using the build tool's dedicated mechanism instead of relying on implicit classpath scanning.
+5. **Security check:** allow only reviewed processors, pin versions, and restrict build privileges.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 27 – The `javac` Command, `-proc` option](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): định nghĩa chính xác `none`, `only`, `full`, processor path và hành vi mặc định.
-- [Oracle Java SE 27 – Annotation Processing](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#annotation-processing): discovery qua service provider, các processing round và thời điểm compile generated source.
-- [Oracle JDK 23 Release Notes – Annotation processing in `javac` disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): thay đổi mặc định vì lý do bảo mật.
-- [Inside Java – JDK 23: Changes Default Annotation Processing Policy](https://inside.java/2024/06/18/quality-heads-up/): giải thích `-proc:full`, mặc định mới và các bản JDK cũ đã nhận backport.
-- [Apache Maven Compiler Plugin 3.13.0 – `compiler:compile`](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html): cấu hình Maven 3/Compiler Plugin 3.x bằng `annotationProcessorPaths`, `annotationProcessors` và `proc`.
-- [Apache Maven Compiler Plugin 4.x – Annotation processors](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html): cách khai báo processor dependency trong Maven 4 và cảnh báo về discovery.
-- [Apache Maven Compiler Plugin 4.x – `compiler:compile`](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/compile-mojo.html): trạng thái deprecated của `annotationProcessorPaths` và các processor dependency types.
-- [Gradle Java Plugin – Annotation processor configurations](https://docs.gradle.org/current/userguide/java_plugin.html): `annotationProcessor`, `testAnnotationProcessor` và processor path của source set.
+- [Oracle Java SE 27 – The `javac` Command, `-proc` option](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): exact definitions of `none`, `only`, `full`, processor path, and default behavior.
+- [Oracle Java SE 27 – Annotation Processing](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html#annotation-processing): discovery via service providers, processing rounds, and when generated sources are compiled.
+- [Oracle JDK 23 Release Notes – Annotation processing in `javac` disabled by default](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): default change for security reasons.
+- [Inside Java – JDK 23: Changes Default Annotation Processing Policy](https://inside.java/2024/06/18/quality-heads-up/): explains `-proc:full`, the new default, and older JDK releases that received backports.
+- [Apache Maven Compiler Plugin 3.13.0 – `compiler:compile`](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html): configuring Maven 3/Compiler Plugin 3.x with `annotationProcessorPaths`, `annotationProcessors`, and `proc`.
+- [Apache Maven Compiler Plugin 4.x – Annotation processors](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html): how to declare processor dependencies in Maven 4 and caveats about discovery.
+- [Apache Maven Compiler Plugin 4.x – `compiler:compile`](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/compile-mojo.html): deprecated status of `annotationProcessorPaths` and processor dependency types.
+- [Gradle Java Plugin – Annotation processor configurations](https://docs.gradle.org/current/userguide/java_plugin.html): `annotationProcessor`, `testAnnotationProcessor`, and source set processor paths.

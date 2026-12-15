@@ -1,12 +1,12 @@
-# SelectorProvider và mở channel theo họ giao thức (Java 15)
+# SelectorProvider and Opening Channels by Protocol Family (Java 15)
 
-> **Mục tiêu:** Hiểu vai trò của `java.nio.channels.spi.SelectorProvider` trong NIO, phân biệt **provider**, **ProtocolFamily**, **loại channel** và **địa chỉ socket**; biết cách mở `SocketChannel`, `ServerSocketChannel`, `DatagramChannel` đúng họ giao thức `INET`/`INET6`, phối hợp với `Selector`, xử lý provider/family không hỗ trợ và nhận diện hỗ trợ Unix-domain stream sockets trên Java hiện đại. Bài thuộc nhóm **Protocol family** của Java 15. Những API được trình bày **vẫn còn áp dụng đến hiện nay**, không dựa vào lớp nội bộ `sun.nio.*` hay cơ chế đã lỗi thời; các chương trình kiểm thử dùng **Java 17+** và không bật preview.
+> **Objective:** Understand the role of `java.nio.channels.spi.SelectorProvider` in NIO; distinguish **provider**, **ProtocolFamily**, **channel kind**, and **socket address**; know how to open `SocketChannel`, `ServerSocketChannel`, and `DatagramChannel` with the right `INET`/`INET6` protocol family, coordinate with `Selector`, handle unsupported providers/families, and recognize Unix-domain stream socket support in modern Java. This lesson belongs to Java 15's **Protocol family** group. The presented APIs **remain applicable today**, without relying on internal `sun.nio.*` classes or deprecated mechanisms; test programs use **Java 17+** with preview disabled.
 
-## 1. Đâu là điểm liên quan trực tiếp đến Java 15?
+## 1. What Is Directly Related to Java 15?
 
-`SelectorProvider` đã xuất hiện từ **Java 1.4** để cung cấp các implementation NIO cho selectable channels và selectors. `ProtocolFamily` cùng `StandardProtocolFamily.INET`/`INET6` và `SelectorProvider.openDatagramChannel(ProtocolFamily)` có từ **Java 7**.
+`SelectorProvider` has existed since **Java 1.4** to supply NIO implementations for selectable channels and selectors. `ProtocolFamily` along with `StandardProtocolFamily.INET`/`INET6` and `SelectorProvider.openDatagramChannel(ProtocolFamily)` have existed since **Java 7**.
 
-Điểm bổ sung quan trọng ở **Java 15** là hai phương thức **mở TCP-style stream channels theo họ giao thức** trên provider:
+The key addition in **Java 15** is two provider methods for **opening TCP-style stream channels by protocol family**:
 
 ~~~java
 SelectorProvider provider = SelectorProvider.provider();
@@ -18,9 +18,9 @@ ServerSocketChannel server =
         provider.openServerSocketChannel(StandardProtocolFamily.INET);
 ~~~
 
-Đây là **đoạn mã trong method**, cần import `java.nio.channels.*`, `java.nio.channels.spi.SelectorProvider`, `java.net.StandardProtocolFamily` và quản lý `IOException`/đóng channels.
+This is an **in-method snippet**, requiring imports for `java.nio.channels.*`, `java.nio.channels.spi.SelectorProvider`, `java.net.StandardProtocolFamily`, and `IOException`/channel-closing management.
 
-Cùng từ Java 15, các factory tĩnh được thêm để chuyển tiếp xuống default provider:
+Also added in Java 15 are the static factories that delegate to the default provider:
 
 ~~~java
 SocketChannel client =
@@ -30,46 +30,46 @@ ServerSocketChannel server =
         ServerSocketChannel.open(StandardProtocolFamily.INET);
 ~~~
 
-Hai API `open(ProtocolFamily)` này được đánh dấu **Since: 15** trong Javadoc. Khi không chỉ định family, `SocketChannel.open()` và `ServerSocketChannel.open()` sử dụng Internet protocol socket theo cách mặc định của hệ thống.
+Both `open(ProtocolFamily)` APIs are marked **Since: 15** in the Javadoc. When no family is specified, `SocketChannel.open()` and `ServerSocketChannel.open()` use the system's default Internet protocol socket behavior.
 
-**Không quy toàn bộ NIO/provider/family về Java 15.** Cần phân biệt mốc phát triển:
+**Do not attribute all of NIO/providers/families to Java 15.** Distinguish the timeline milestones:
 
-| API / tính năng | Có từ | Ý nghĩa |
+| API / feature | Available since | Meaning |
 | --- | --- | --- |
-| `SelectorProvider`, `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Selector` | Java 1.4 | Kiến trúc NIO provider và selectable channels |
-| `ProtocolFamily`, `StandardProtocolFamily.INET`/`INET6` | Java 7 | Biểu diễn họ giao thức IPv4/IPv6 |
-| `DatagramChannel.open(ProtocolFamily)` | Java 7 | Mở UDP channel chọn họ IP tường minh |
-| `SelectorProvider.openDatagramChannel(ProtocolFamily)` | Java 7 | Provider factory cho UDP theo family |
-| `SelectorProvider.openSocketChannel(ProtocolFamily)` | **Java 15** | Provider factory cho stream client chọn family |
-| `SelectorProvider.openServerSocketChannel(ProtocolFamily)` | **Java 15** | Provider factory cho stream server chọn family |
-| `SocketChannel.open(ProtocolFamily)`, `ServerSocketChannel.open(ProtocolFamily)` | **Java 15** | Tĩnh factory chuyển xuống provider mặc định |
-| `StandardProtocolFamily.UNIX`, Unix-domain socket channels | **Java 16** | Local interprocess communication theo filesystem path |
-| `SelectorProvider.provider()` / `Selector.open()` | API có từ trước Java 15 | Lấy default provider và selector do provider cung cấp |
+| `SelectorProvider`, `SocketChannel`, `ServerSocketChannel`, `DatagramChannel`, `Selector` | Java 1.4 | NIO provider architecture and selectable channels |
+| `ProtocolFamily`, `StandardProtocolFamily.INET`/`INET6` | Java 7 | Representation of IPv4/IPv6 protocol families |
+| `DatagramChannel.open(ProtocolFamily)` | Java 7 | Opens a UDP channel with an explicit IP family |
+| `SelectorProvider.openDatagramChannel(ProtocolFamily)` | Java 7 | Provider factory for UDP by family |
+| `SelectorProvider.openSocketChannel(ProtocolFamily)` | **Java 15** | Provider factory for stream client selecting a family |
+| `SelectorProvider.openServerSocketChannel(ProtocolFamily)` | **Java 15** | Provider factory for stream server selecting a family |
+| `SocketChannel.open(ProtocolFamily)`, `ServerSocketChannel.open(ProtocolFamily)` | **Java 15** | Static factories delegating to the default provider |
+| `StandardProtocolFamily.UNIX`, Unix-domain socket channels | **Java 16** | Local interprocess communication via filesystem paths |
+| `SelectorProvider.provider()` / `Selector.open()` | Pre-Java 15 APIs | Obtains the default provider and a selector supplied by the provider |
 
-**Ý nghĩa học tập:** Java 15 làm cho các API stream channel có thêm khả năng **yêu cầu protocol family cụ thể** giống API datagram trước đó. Trên Java hiện đại, ba họ giao thức chuẩn thường thấy là `INET`, `INET6` và `UNIX`, nhưng **không phải mọi loại channel hỗ trợ mọi họ**.
+**Learning significance:** Java 15 gave stream channel APIs the ability to **request a specific protocol family**, matching the earlier datagram API. On modern Java, the three commonly seen standard families are `INET`, `INET6`, and `UNIX`, but **not every channel kind supports every family**.
 
-## 2. Phân biệt bốn khái niệm trước khi viết code
+## 2. Distinguish Four Concepts Before Writing Code
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Examples |
 | --- | --- | --- |
-| **SelectorProvider** | Nhà cung cấp implementation cho selectors/channels | `SelectorProvider.provider()` |
-| **ProtocolFamily** | Họ giao thức socket được yêu cầu khi tạo channel | `StandardProtocolFamily.INET`, `INET6`, `UNIX` |
-| **Channel kind** | Mô hình vận chuyển/loại endpoint được tạo | `DatagramChannel` (datagram), `SocketChannel` (stream client), `ServerSocketChannel` (stream listener) |
-| **SocketAddress** | Địa chỉ cụ thể dùng để bind/connect/send | `InetSocketAddress` (IP+port), `UnixDomainSocketAddress` (path) |
+| **SelectorProvider** | Implementation supplier for selectors/channels | `SelectorProvider.provider()` |
+| **ProtocolFamily** | Socket protocol family requested when creating a channel | `StandardProtocolFamily.INET`, `INET6`, `UNIX` |
+| **Channel kind** | Transport model / endpoint kind being created | `DatagramChannel` (datagram), `SocketChannel` (stream client), `ServerSocketChannel` (stream listener) |
+| **SocketAddress** | Concrete address used for bind/connect/send | `InetSocketAddress` (IP+port), `UnixDomainSocketAddress` (path) |
 
-**Một family không đồng nghĩa một transport.** `INET` nghĩa là chọn họ địa chỉ **IPv4**; nó không tự có nghĩa TCP hay UDP. Loại channel quyết định mô hình I/O:
+**A family is not synonymous with a transport.** `INET` means selecting the **IPv4** address family; it does not mean TCP or UDP on its own. The channel kind decides the I/O model:
 
-- `DatagramChannel` với `INET`: **UDP/IPv4**.
-- `SocketChannel` với `INET`: **stream TCP/IPv4**.
-- `ServerSocketChannel` với `INET`: **TCP listener/IPv4**.
-- `SocketChannel` hoặc `ServerSocketChannel` với `UNIX`: **Unix-domain stream socket** khi JDK/OS hỗ trợ.
-- `DatagramChannel` với `UNIX`: **không hỗ trợ** theo API JDK hiện hành.
+- `DatagramChannel` with `INET`: **UDP/IPv4**.
+- `SocketChannel` with `INET`: **TCP/IPv4 stream**.
+- `ServerSocketChannel` with `INET`: **TCP/IPv4 listener**.
+- `SocketChannel` or `ServerSocketChannel` with `UNIX`: **Unix-domain stream socket** when supported by JDK/OS.
+- `DatagramChannel` with `UNIX`: **unsupported** under current JDK APIs.
 
-**Provider không phải network protocol.** `SelectorProvider` là cơ chế chọn **implementation I/O** của Java NIO. Chọn một provider khác không tự mã hóa kết nối, không làm UDP thành TCP và không biến một family không hỗ trợ thành được hỗ trợ.
+**A provider is not a network protocol.** `SelectorProvider` is the mechanism for selecting Java NIO's **I/O implementation**. Choosing a different provider does not encrypt connections, turn UDP into TCP, or make an unsupported family supported.
 
-## 3. Các họ giao thức chuẩn: INET, INET6, UNIX
+## 3. Standard Protocol Families: INET, INET6, UNIX
 
-Java định nghĩa `java.net.ProtocolFamily` và `java.net.StandardProtocolFamily`:
+Java defines `java.net.ProtocolFamily` and `java.net.StandardProtocolFamily`:
 
 ~~~java
 StandardProtocolFamily.INET
@@ -77,21 +77,21 @@ StandardProtocolFamily.INET6
 StandardProtocolFamily.UNIX
 ~~~
 
-**`INET`:** Họ **IPv4**. Với chương trình thử nghiệm đáng tin cậy, thường bind vào `127.0.0.1` và cổng `0` để hệ điều hành chọn cổng local trống. Đây là cấu hình loopback, không tiếp nhận kết nối từ mạng bên ngoài.
+**`INET`:** The **IPv4** family. For reliable test programs, usually bind `127.0.0.1` with port `0` so the OS picks a free local port. This is a loopback configuration and does not accept connections from external networks.
 
-**`INET6`:** Họ **IPv6**. Có thể bind IPv6 loopback `::1` khi OS/JVM hỗ trợ. Không mặc định runtime nào cũng có IPv6; một số máy/cấu hình tắt IPv6 hoặc dùng thuộc tính JVM ảnh hưởng IP stack. Thao tác mở family này có thể ném `UnsupportedOperationException` hoặc `IOException`.
+**`INET6`:** The **IPv6** family. Can bind the IPv6 loopback `::1` when OS/JVM support it. Do not assume every runtime has IPv6; some machines/configurations disable IPv6 or use JVM properties affecting the IP stack. Opening this family may throw `UnsupportedOperationException` or `IOException`.
 
-**`UNIX`:** Họ **Unix domain socket** cho local IPC, bổ sung trong **Java 16**, không phải Java 15. Với `SocketChannel`/`ServerSocketChannel`, địa chỉ thường là `UnixDomainSocketAddress` chứa một đường dẫn filesystem. Hỗ trợ phụ thuộc platform/provider, và **không thể dùng `DatagramChannel.open(UNIX)`** trong JDK hiện hành.
+**`UNIX`:** The **Unix-domain socket** family for local IPC, added in **Java 16**, not Java 15. With `SocketChannel`/`ServerSocketChannel`, the address is typically a `UnixDomainSocketAddress` holding a filesystem path. Support depends on platform/provider, and **`DatagramChannel.open(UNIX)` cannot be used** in current JDKs.
 
-| Family | Địa chỉ phù hợp | DatagramChannel | SocketChannel | ServerSocketChannel |
+| Family | Compatible address | DatagramChannel | SocketChannel | ServerSocketChannel |
 | --- | --- | --- | --- | --- |
-| `INET` | `InetSocketAddress` dùng IPv4 | Có, khi OS hỗ trợ IPv4 | Có | Có |
-| `INET6` | `InetSocketAddress` dùng IPv6 | Có nếu IPv6 được bật | Có nếu IPv6 được bật | Có nếu IPv6 được bật |
-| `UNIX` (Java 16+) | `UnixDomainSocketAddress` | **Không hỗ trợ** | Có nếu platform/provider hỗ trợ | Có nếu platform/provider hỗ trợ |
+| `INET` | `InetSocketAddress` using IPv4 | Yes, when OS supports IPv4 | Yes | Yes |
+| `INET6` | `InetSocketAddress` using IPv6 | Yes if IPv6 is enabled | Yes if IPv6 is enabled | Yes if IPv6 is enabled |
+| `UNIX` (Java 16+) | `UnixDomainSocketAddress` | **Unsupported** | Yes if platform/provider supports | Yes if platform/provider supports |
 
-**Không đánh đồng INET6 với “IPv4+IPv6 luôn cùng hoạt động”.** Khả năng IPv4-mapped IPv6, dual-stack, socket options và multicast phụ thuộc OS/JVM. Khi giao thức bắt buộc IPv4 hoặc IPv6, hãy chọn family tường minh và kiểm tra thông qua một test thật thay vì suy từ `getLocalAddress()` chưa bind.
+**Do not equate INET6 with “IPv4+IPv6 always work together”.** IPv4-mapped IPv6, dual-stack, socket options, and multicast depend on OS/JVM. When a protocol requires IPv4 or IPv6, choose the family explicitly and verify via an actual test rather than inferring from an unbound `getLocalAddress()`.
 
-## 4. `SelectorProvider.provider()` là gì?
+## 4. What Is `SelectorProvider.provider()`?
 
 ~~~java
 import java.nio.channels.spi.SelectorProvider;
@@ -99,21 +99,21 @@ import java.nio.channels.spi.SelectorProvider;
 SelectorProvider defaultProvider = SelectorProvider.provider();
 ~~~
 
-`provider()` trả về **default provider duy nhất trên toàn JVM** tại thời điểm runtime chạy. Lần gọi đầu tiên chọn provider theo quy trình của Javadoc; những lần gọi sau trả lại **cùng một provider instance**.
+`provider()` returns the **JVM-wide singleton default provider** at runtime. The first invocation selects the provider following the Javadoc's lookup sequence; subsequent calls return the **same provider instance**.
 
-Một cách khái quát, provider được chọn qua:
+Broadly speaking, the provider is selected via:
 
-1. Thuộc tính hệ thống JVM `java.nio.channels.spi.SelectorProvider` nếu được định nghĩa, trỏ đến tên lớp provider tương ứng.
-2. Cấu hình service-provider phù hợp trong `META-INF/services/java.nio.channels.spi.SelectorProvider` khi được runtime tìm thấy.
-3. Nếu không có cấu hình thay thế, **provider mặc định do JDK/platform cung cấp**.
+1. The JVM system property `java.nio.channels.spi.SelectorProvider` if defined, pointing to the corresponding provider class name.
+2. Service-provider configuration in `META-INF/services/java.nio.channels.spi.SelectorProvider` when discovered by the runtime.
+3. If no alternative configuration exists, **the default provider supplied by the JDK/platform**.
 
-**Không nên cấu hình custom provider chỉ để chọn IPv4/IPv6.** Hãy dùng `open(StandardProtocolFamily.INET/INET6)` trước. Cấu hình provider thay thế là công việc đặc biệt dành cho implementation I/O; cần hiểu constructor, class loading, module, provider compatibility và cả đời JVM.
+**Do not configure a custom provider just to choose IPv4/IPv6.** Use `open(StandardProtocolFamily.INET/INET6)` first. Configuring an alternate provider is specialized work for custom I/O implementations, requiring knowledge of constructors, class loading, modules, provider compatibility, and JVM lifetime.
 
-**Không tự tạo instance bằng một lớp triển khai nội bộ như `sun.nio.ch.*`.** Những tên lớp đó không phải public API ổn định. Code ứng dụng nên dùng **`SelectorProvider.provider()` hoặc các static factories**, để JDK lựa chọn implementation phù hợp.
+**Do not instantiate internal implementation classes like `sun.nio.ch.*` directly.** Those class names are not stable public APIs. Application code should use **`SelectorProvider.provider()` or the static factories** so the JDK selects the right implementation.
 
-### Factory tĩnh là đường vào default provider
+### Static Factories Are the Entry Point to the Default Provider
 
-Các factory tĩnh dùng provider mặc định:
+The static factories use the default provider:
 
 ~~~java
 DatagramChannel dc = DatagramChannel.open(StandardProtocolFamily.INET);
@@ -123,7 +123,7 @@ ServerSocketChannel ssc =
 Selector selector = Selector.open();
 ~~~
 
-Về mặt thiết kế, chúng tương ứng với việc yêu cầu:
+By design, they correspond to calling:
 
 ~~~java
 SelectorProvider p = SelectorProvider.provider();
@@ -135,38 +135,38 @@ ServerSocketChannel ssc =
 Selector selector = p.openSelector();
 ~~~
 
-Đây là **hai cách tạo các object mới tương đương về provider được yêu cầu**, **không phải cùng một object channel**. Trong code thật, đặt các channels/selectors trong `try-with-resources` để đóng. Không nên sao chép hai đoạn liên tiếp vào cùng method khi trùng tên biến như trên.
+These are **two ways to create new objects that are equivalent in requested provider**, **not the same channel object**. In real code, place channels/selectors in `try-with-resources` to close them. Do not copy both blocks consecutively into the same method with duplicate variable names as shown above.
 
-## 5. Ba phương thức provider factory có family và mốc tương thích
+## 5. Three Family-Aware Provider Factory Methods and Compatibility Milestones
 
-| Provider method | Loại trả về | Since | Hành vi tổng quan |
+| Provider method | Return type | Since | General behavior |
 | --- | --- | --- | --- |
-| `openDatagramChannel(ProtocolFamily family)` | `DatagramChannel` | 1.7 | Tạo datagram channel chọn family; từ chối family không hỗ trợ |
-| `openSocketChannel(ProtocolFamily family)` | `SocketChannel` | **15** | Tạo stream client chưa connected, chọn family |
-| `openServerSocketChannel(ProtocolFamily family)` | `ServerSocketChannel` | **15** | Tạo stream listener chưa bind, chọn family |
-| `openSelector()` | `AbstractSelector` | 1.4 | Tạo selector gắn với provider |
-| `openDatagramChannel()` | `DatagramChannel` | 1.4 | Không chỉ định family, do platform/provider chọn |
-| `openSocketChannel()` | `SocketChannel` | 1.4 | Stream client mặc định Internet protocol |
-| `openServerSocketChannel()` | `ServerSocketChannel` | 1.4 | Stream listener mặc định Internet protocol |
+| `openDatagramChannel(ProtocolFamily family)` | `DatagramChannel` | 1.7 | Creates a datagram channel with the selected family; rejects unsupported families |
+| `openSocketChannel(ProtocolFamily family)` | `SocketChannel` | **15** | Creates an unconnected stream client with the selected family |
+| `openServerSocketChannel(ProtocolFamily family)` | `ServerSocketChannel` | **15** | Creates an unbound stream listener with the selected family |
+| `openSelector()` | `AbstractSelector` | 1.4 | Creates a selector tied to the provider |
+| `openDatagramChannel()` | `DatagramChannel` | 1.4 | No family specified; chosen by platform/provider |
+| `openSocketChannel()` | `SocketChannel` | 1.4 | Default Internet protocol stream client |
+| `openServerSocketChannel()` | `ServerSocketChannel` | 1.4 | Default Internet protocol stream listener |
 
-### Vì sao hai overload stream mới có thể ném UnsupportedOperationException trên custom provider?
+### Why Can the Two New Stream Overloads Throw UnsupportedOperationException on Custom Providers?
 
-Javadoc của `SelectorProvider` định nghĩa **default implementation** của hai phương thức `openSocketChannel(ProtocolFamily)` và `openServerSocketChannel(ProtocolFamily)` **kiểm tra family không null rồi ném `UnsupportedOperationException`**. Một provider tùy chỉnh muốn hỗ trợ factory theo family phải cung cấp implementation thích hợp.
+The `SelectorProvider` Javadoc defines the **default implementation** of `openSocketChannel(ProtocolFamily)` and `openServerSocketChannel(ProtocolFamily)` to **check that family is non-null and then throw `UnsupportedOperationException`**. A custom provider wishing to support family-aware factories must supply appropriate overrides.
 
-Vì thế:
+Therefore:
 
-- **Provider cũ** có thể vẫn hỗ trợ `openSocketChannel()` không tham số nhưng **không hỗ trợ** `openSocketChannel(INET)`.
-- Tên family là enum chuẩn **không bảo đảm mọi provider đều hỗ trợ**.
-- Bắt `UnsupportedOperationException` đúng phạm vi là cách báo **không hỗ trợ**, không phải lý do im lặng chuyển sang một transport/family khác khi hợp đồng bắt buộc một family cụ thể.
-- `openDatagramChannel(ProtocolFamily)` có từ Java 7 và là **phương thức abstract** trong provider, không có default implementation tương tự hai overload stream kể trên.
+- **An older provider** may still support parameterless `openSocketChannel()`, yet **not support** `openSocketChannel(INET)`.
+- A family name being a standard enum constant **does not guarantee every provider supports it**.
+- Catching `UnsupportedOperationException` in the right scope reports **lack of support**, not a reason to silently switch to another transport/family when the contract mandates a specific family.
+- `openDatagramChannel(ProtocolFamily)` has existed since Java 7 and is an **abstract method** on the provider, without a similar default implementation to the two stream overloads above.
 
-**Nói rõ API boundary:** Sự khác nhau về **mốc Since** và **default implementation** là lý do cần hiểu sự thay đổi từ Java 15, thay vì xem mọi factory provider là một overload hoàn toàn đồng nhất.
+**Clarifying the API boundary:** Differences in **Since milestones** and **default implementations** are why it matters to understand the Java 15 additions rather than treating every provider factory as completely uniform overloads.
 
-## 6. Channel được tạo ra vẫn cần bind/connect
+## 6. Newly Created Channels Still Need Bind/Connect
 
-**Mở channel không phải hoàn thành kết nối.**
+**Opening a channel does not complete a connection.**
 
-Với TCP client:
+For a TCP client:
 
 ~~~java
 try (SocketChannel client =
@@ -176,46 +176,46 @@ try (SocketChannel client =
 }
 ~~~
 
-`remoteInetSocketAddress` là `InetSocketAddress` hợp lệ do ứng dụng cung cấp; code chỉ minh họa trong method. `SocketChannel.open(INET)` tạo socket **chưa connected**. Muốn truyền dữ liệu, phải `connect` tới server.
+`remoteInetSocketAddress` is a valid `InetSocketAddress` supplied by the application; the code only illustrates in-method usage. `SocketChannel.open(INET)` creates an **unconnected** socket. To transfer data, you must `connect` to a server.
 
-Với TCP server:
+For a TCP server:
 
 ~~~java
 try (ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.INET)) {
     server.bind(new InetSocketAddress(
             InetAddress.getByName("127.0.0.1"), 0));
-    // server.accept() có thể chờ kết nối đến.
+    // server.accept() can wait for incoming connections.
 }
 ~~~
 
-Server channel mới mở **chưa bind**. `accept()` trước `bind(...)` ném `NotYetBoundException`. Cổng `0` khi bind để OS tự chọn; lấy cổng thực tế bằng `server.getLocalAddress()`.
+A newly opened server channel is **unbound**. Calling `accept()` before `bind(...)` throws `NotYetBoundException`. Port `0` during bind lets the OS choose; retrieve the actual port with `server.getLocalAddress()`.
 
-Với UDP:
+For UDP:
 
 ~~~java
 try (DatagramChannel udp =
              DatagramChannel.open(StandardProtocolFamily.INET)) {
     udp.bind(new InetSocketAddress(
             InetAddress.getByName("127.0.0.1"), 0));
-    // udp.receive(buffer) để nhận; udp.send(buffer, target) để gửi.
+    // udp.receive(buffer) to receive; udp.send(buffer, target) to send.
 }
 ~~~
 
-`DatagramChannel` mới mở **chưa connected**; `send(ByteBuffer,target)` và `receive(ByteBuffer)` có thể sử dụng ngay cả khi chưa `connect`. `read`/`write` của `DatagramChannel` yêu cầu **connected peer**. Việc `bind` tường minh giúp kiểm soát địa chỉ local; một số thao tác I/O có thể tự động bind nếu chưa bind.
+A newly opened `DatagramChannel` is **unconnected**; `send(ByteBuffer,target)` and `receive(ByteBuffer)` can be used even without `connect`. `DatagramChannel`'s `read`/`write` require a **connected peer**. Explicit `bind` gives control over the local address; some I/O operations can auto-bind if unbound.
 
-**Không nhập nhằng địa chỉ:** `INET/INET6` dùng `InetSocketAddress`, trong khi Unix-domain stream dùng `UnixDomainSocketAddress`. Chọn sai loại address có thể gây `UnsupportedAddressTypeException`; family và địa chỉ là **hai yếu tố cần khớp**.
+**Do not mix up addresses:** `INET/INET6` use `InetSocketAddress`, whereas Unix-domain streams use `UnixDomainSocketAddress`. Providing the wrong address type can cause `UnsupportedAddressTypeException`; family and address are **two things that must match**.
 
-## 7. Chương trình đầy đủ Java 17+: default provider, UDP, TCP và Selector
+## 7. Complete Java 17+ Program: Default Provider, UDP, TCP, and Selector
 
-Tạo file **ProtocolFamilyProviderDemo.java**; chương trình dùng **IPv4 loopback** nên không phụ thuộc IPv6 hoặc Unix-domain support. Nó kiểm tra:
+Create the file **ProtocolFamilyProviderDemo.java**; the program uses **IPv4 loopback** so it does not depend on IPv6 or Unix-domain support. It verifies:
 
-1. `SelectorProvider.provider()` trả **cùng singleton**.
-2. `DatagramChannel.open(INET)` và `provider.openDatagramChannel(INET)` có cùng provider.
-3. `provider.openSelector()` tạo selector cùng provider, dùng được với channel.
-4. UDP gửi một datagram, selector báo readable, nhận đúng bytes.
-5. `provider.openServerSocketChannel(INET)` và `provider.openSocketChannel(INET)` tạo TCP endpoints, kết nối và truyền dữ liệu thành công.
-6. `DatagramChannel.open(UNIX)` bị từ chối bằng `UnsupportedOperationException` theo API hiện hành.
+1. `SelectorProvider.provider()` returns the **same singleton**.
+2. `DatagramChannel.open(INET)` and `provider.openDatagramChannel(INET)` share the same provider.
+3. `provider.openSelector()` creates a selector from the same provider, usable with the channel.
+4. UDP sends a datagram, the selector signals readable, and the exact bytes are received.
+5. `provider.openServerSocketChannel(INET)` and `provider.openSocketChannel(INET)` create TCP endpoints, connect, and transfer data successfully.
+6. `DatagramChannel.open(UNIX)` is rejected with `UnsupportedOperationException` per current APIs.
 
 ~~~java
 import java.net.InetAddress;
@@ -334,14 +334,14 @@ public class ProtocolFamilyProviderDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa file, với Java 17+:
+Run in the directory containing the file, with Java 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ProtocolFamilyProviderDemo.java
 java ProtocolFamilyProviderDemo
 ~~~
 
-**Stdout đã được biên dịch/chạy kiểm chứng trên môi trường có IPv4 loopback và provider mặc định:**
+**Stdout compiled and verified in an environment with IPv4 loopback and the default provider:**
 
 ~~~text
 defaultProviderSingleton=true
@@ -362,42 +362,42 @@ serverIpv4=true
 unixDatagram=UnsupportedOperationException
 ~~~
 
-**Lưu ý về môi trường:** Network policy có thể chặn cả kết nối loopback trong một sandbox, gây lỗi mạng/timeout dù code và API đúng. `selector.select(3000)` chờ readiness tối đa khoảng 3 giây; nó **không bảo đảm datagram đã tới trong mọi môi trường**. Chương trình assert nếu không có gói, thay vì in một kết quả giả là thành công.
+**Environment note:** Network policies may block even loopback connections in a sandbox, causing network/timeout errors despite valid code and APIs. `selector.select(3000)` waits for readiness up to about 3 seconds; it **does not guarantee the datagram arrived in every environment**. The program asserts if no packet arrives instead of printing a false success.
 
-## 8. Giải thích kết quả: provider identity không phải channel identity
+## 8. Explaining the Results: Provider Identity Is Not Channel Identity
 
-`defaultProviderSingleton=true` xác nhận hai lời gọi `SelectorProvider.provider()` trong cùng JVM trả về **cùng object provider**.
+`defaultProviderSingleton=true` confirms two calls to `SelectorProvider.provider()` in the same JVM return the **same provider object**.
 
-Các dòng `receiverProviderMatches`, `senderProviderMatches`, `selectorProviderMatches`, `serverProviderMatches` và `clientProviderMatches` đều true cho biết:
+`receiverProviderMatches`, `senderProviderMatches`, `selectorProviderMatches`, `serverProviderMatches`, and `clientProviderMatches` all being true show that:
 
-- Channel tạo qua `provider.openDatagramChannel(INET)` giữ reference tới provider đó.
-- Channel tạo qua **static** `DatagramChannel.open(INET)` được tạo bởi **cùng default provider**.
-- Selector tạo qua `provider.openSelector()` thuộc provider đó.
-- Hai stream channels client/server mở qua provider đều thuộc provider mặc định.
-- Kênh được `server.accept()` trả về cũng thuộc provider tương ứng ở môi trường thử nghiệm.
+- The channel created via `provider.openDatagramChannel(INET)` holds a reference to that provider.
+- The channel created via **static** `DatagramChannel.open(INET)` was created by the **same default provider**.
+- The selector created via `provider.openSelector()` belongs to that provider.
+- Both stream client/server channels opened via the provider belong to the default provider.
+- The channel returned by `server.accept()` also belongs to the corresponding provider in the test environment.
 
-**Điểm quan trọng:** `receiver.provider() == sender.provider()` là true **không có nghĩa receiver == sender**. Chúng là **hai UDP sockets khác nhau**, chỉ dùng chung provider implementation. Đừng suy từ provider identity ra cùng cổng, cùng queue, cùng peer hoặc cùng connection.
+**Key point:** `receiver.provider() == sender.provider()` being true **does not mean receiver == sender**. They are **two distinct UDP sockets** that merely share the same provider implementation. Do not infer same port, same queue, same peer, or same connection from provider identity.
 
-### `INet` và địa chỉ IPv4
+### `INET` and IPv4 Addresses
 
-Trong ví dụ, `INET` cùng `InetAddress.getByName("127.0.0.1")` khiến địa chỉ bind thực tế là IPv4. Các dòng `receiverIpv4=true` và `serverIpv4=true` kiểm tra `Inet4Address` sau bind. Không dựa vào string nội bộ của provider để nhận diện family; hãy dùng API chuẩn và địa chỉ mong muốn.
+In the example, `INET` together with `InetAddress.getByName("127.0.0.1")` ensures the actual bound address is IPv4. `receiverIpv4=true` and `serverIpv4=true` verify `Inet4Address` after binding. Do not rely on internal provider strings to identify a family; use standard APIs and the desired addresses.
 
-### Tại sao UDP message và TCP message đều thành công?
+### Why Did Both the UDP Message and TCP Message Succeed?
 
-Cả hai đều dùng `INET` nhưng:
+Both used `INET`, yet:
 
-- UDP gửi **một datagram** `udp-v4` và nhận với `DatagramChannel.receive`; `Selector` báo readiness của kênh non-blocking.
-- TCP tạo **kết nối stream** thông qua `client.connect(server.getLocalAddress())` và `server.accept()`; sau đó `write` và `read` truyền bytes `tcp-v4`.
+- UDP sent **one datagram** `udp-v4` and received it with `DatagramChannel.receive`; `Selector` reported readiness of the non-blocking channel.
+- TCP established a **stream connection** via `client.connect(server.getLocalAddress())` and `server.accept()`; then `write` and `read` transferred the bytes `tcp-v4`.
 
-Đây là bằng chứng thực tế rằng **protocol family và channel kind độc lập**. Một lựa chọn IPv4 không tự biến tất cả channel thành UDP hoặc TCP.
+This is practical proof that **protocol family and channel kind are independent**. Choosing IPv4 does not automatically turn all channels into UDP or TCP.
 
 ### `unixDatagram=UnsupportedOperationException`
 
-JDK hỗ trợ `UNIX` cho stream channel trên platform thích hợp, **không** hỗ trợ `UNIX` trong `DatagramChannel.open(ProtocolFamily)`. Điều này **không** đồng nghĩa mọi Unix-domain datagram API trên thế giới đều không tồn tại; chỉ là **đặc tả của DatagramChannel trong Java hiện hành** không cho phép nó.
+The JDK supports `UNIX` for stream channels on suitable platforms, and **does not** support `UNIX` in `DatagramChannel.open(ProtocolFamily)`. This **does not** mean no Unix-domain datagram API exists anywhere in the world; only that **Java's current DatagramChannel specification** does not permit it.
 
-## 9. SelectorProvider và Selector: phải tương thích provider
+## 9. SelectorProvider and Selector: Must Have Compatible Providers
 
-Một selector và channel có thể đăng ký với nhau qua:
+A selector and channel can be registered together via:
 
 ~~~java
 SelectorProvider provider = SelectorProvider.provider();
@@ -407,24 +407,24 @@ try (DatagramChannel dc =
      Selector selector = provider.openSelector()) {
     dc.configureBlocking(false);
     SelectionKey key = dc.register(selector, SelectionKey.OP_READ);
-    // Chờ selector.select(timeout) rồi xử lý readiness.
+    // Wait on selector.select(timeout) then process readiness.
 }
 ~~~
 
-Đây là **đoạn mã minh họa trong method**. Không có người gửi nên nếu thêm `select()` chờ vô hạn có thể bị treo.
+This is an **in-method illustrative snippet**. With no sender, adding an unbounded `select()` call would hang.
 
-### Quy tắc đăng ký
+### Registration Rules
 
-1. Channel phải **selectable** và ở **non-blocking mode** trước khi `register`.
-2. `interestOps` phải thuộc những operations mà channel hỗ trợ. Với datagram, đọc/ghi: `OP_READ` và `OP_WRITE`.
-3. Selector phải **cùng provider phù hợp** với selectable channel. Nếu dùng một custom provider khác không tương thích, `register` có thể ném **`IllegalSelectorException`**.
-4. `selector.select(timeout)` báo readiness, **không tự đọc bytes**; phải gọi `channel.receive/read`.
-5. Sau khi xử lý `selectedKeys`, phải **xóa/cập nhật keys đã xử lý** để không xử lý lặp kết quả cũ.
-6. Khi không còn sử dụng, đóng selector và channels; dùng `try-with-resources`, không giữ file descriptors vô hạn.
+1. The channel must be **selectable** and in **non-blocking mode** before `register`.
+2. `interestOps` must be among the operations supported by the channel. For datagrams, reading/writing: `OP_READ` and `OP_WRITE`.
+3. The selector must belong to a **compatible provider** for the selectable channel. Using another incompatible custom provider causes `register` to throw **`IllegalSelectorException`**.
+4. `selector.select(timeout)` reports readiness and **does not read bytes automatically**; you must call `channel.receive/read`.
+5. After handling `selectedKeys`, you must **remove/update handled keys** so stale readiness is not reprocessed.
+6. When finished, close the selector and channels; use `try-with-resources` and do not hold file descriptors indefinitely.
 
-**Không dùng `SelectionKey.OP_ACCEPT` cho `DatagramChannel`.** `OP_ACCEPT` chỉ hợp lệ với server socket channels hỗ trợ accept; `OP_CONNECT` áp dụng cho socket channels khi non-blocking connect. `validOps()` giúp biết loại interest phù hợp.
+**Do not use `SelectionKey.OP_ACCEPT` for `DatagramChannel`.** `OP_ACCEPT` is only valid for server socket channels supporting accept; `OP_CONNECT` applies to socket channels during non-blocking connect. `validOps()` indicates the valid interest operations.
 
-### Lỗi thường gặp khi đăng ký
+### Common Mistake During Registration
 
 ~~~java
 DatagramChannel udp =
@@ -432,74 +432,74 @@ DatagramChannel udp =
 Selector selector = Selector.open();
 
 // udp.register(selector, SelectionKey.OP_READ);
-// Sai nếu udp vẫn đang blocking.
+// Wrong if udp is still blocking.
 ~~~
 
-Lời gọi register khi blocking có thể gây **`IllegalBlockingModeException`**. Phải:
+Calling register while blocking causes **`IllegalBlockingModeException`**. You must do:
 
 ~~~java
 udp.configureBlocking(false);
 udp.register(selector, SelectionKey.OP_READ);
 ~~~
 
-Đây là mã minh họa; cần đóng `udp`/`selector` hoặc đặt trong `try-with-resources`. Chuyển channel **trở lại blocking** trong lúc vẫn có valid selector registration cũng không hợp lệ; hãy hủy key và đợi deregistration xử lý trước.
+This is illustrative code; close `udp`/`selector` or put them in `try-with-resources`. Switching a channel **back to blocking** while it still has valid selector registrations is also invalid; cancel the keys and wait for deregistration to process first.
 
-## 10. IPv6 là một khả năng cần kiểm tra, không phải default bảo đảm
+## 10. IPv6 Is a Capability to Check, Not a Guaranteed Default
 
-Ví dụ chọn IPv6 tường minh:
+Example explicitly selecting IPv6:
 
 ~~~java
 try (DatagramChannel ipv6 =
              DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // Có thể bind vào ::1 khi IPv6 được cho phép.
+    // Can bind to ::1 when IPv6 is permitted.
 }
 ~~~
 
-**Không nên** dựa vào `DatagramChannel.open()` không family rồi đoán rằng JVM đã chọn IPv6 (hoặc hỗ trợ đồng thời cả IPv4 và IPv6). Javadoc nêu family khi không truyền tham số là **phụ thuộc platform và cấu hình**. Nếu chương trình join một **IPv6 multicast group**, family của datagram socket phải phù hợp với nhóm đó.
+**Do not** rely on family-less `DatagramChannel.open()` and guess that the JVM picked IPv6 (or supports both IPv4 and IPv6 simultaneously). The Javadoc states that when no argument is passed, the family is **platform- and configuration-dependent**. If a program joins an **IPv6 multicast group**, the datagram socket's family must match that group.
 
-### Thực hành triển khai đa môi trường
+### Multi-Environment Deployment Practice
 
-Nếu ứng dụng yêu cầu IPv6:
+If the application requires IPv6:
 
-- Yêu cầu `StandardProtocolFamily.INET6` **tường minh**.
-- Dùng địa chỉ `Inet6Address`/`InetSocketAddress` tương ứng.
-- Kiểm tra khả năng open/bind/connect trên **môi trường thật**.
-- Xử lý `UnsupportedOperationException` hoặc `IOException` khi không có support.
-- Nếu IPv6 là **yêu cầu bắt buộc**, không im lặng fallback xuống IPv4 rồi tuyên bố giữ nguyên security/network contract.
-- Nếu protocol cho phép cả hai, thiết kế **policy fallback có chủ đích**, ghi nhận family thực tế và kiểm tra kết nối.
+- Request `StandardProtocolFamily.INET6` **explicitly**.
+- Use the corresponding `Inet6Address`/`InetSocketAddress`.
+- Verify open/bind/connect capability in the **real environment**.
+- Handle `UnsupportedOperationException` or `IOException` when support is absent.
+- If IPv6 is a **mandatory requirement**, do not silently fall back to IPv4 and claim the security/network contract is preserved.
+- If the protocol permits both, design an **intentional fallback policy**, log the actual family, and test connectivity.
 
-**Không dùng một câu “INET6 luôn chứa INET”** như quy tắc Java: tương tác IPv4-mapped IPv6 và dual-stack thay đổi theo OS, JVM và cấu hình socket.
+**Do not repeat a rule like “INET6 always includes INET”** as a Java rule: IPv4-mapped IPv6 and dual-stack interactions vary by OS, JVM, and socket configuration.
 
-## 11. Unix-domain stream channels trên Java 16+: phân biệt chính xác với Java 15
+## 11. Unix-Domain Stream Channels in Java 16+: Distinguish Accurately from Java 15
 
-`StandardProtocolFamily.UNIX` và Unix-domain socket channels được chuẩn hóa **từ Java 16**, dựa trên các overload chọn family đã xuất hiện trong Java 15. Chúng vẫn được hỗ trợ trong Java hiện đại.
+`StandardProtocolFamily.UNIX` and Unix-domain socket channels were standardized **starting in Java 16**, building on the family-selection overloads introduced in Java 15. They remain supported in modern Java.
 
 ~~~java
 try (ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.UNIX);
      SocketChannel client =
              SocketChannel.open(StandardProtocolFamily.UNIX)) {
-    // Để giao tiếp thật, server phải bind bằng UnixDomainSocketAddress.
-    // Sau đó client connect tới cùng UnixDomainSocketAddress.
+    // To communicate for real, the server must bind using UnixDomainSocketAddress.
+    // Then the client connects to the same UnixDomainSocketAddress.
 }
 ~~~
 
-Đây là **đoạn mã minh họa**. Nó chỉ kiểm tra **mở stream endpoints**, chưa bind/connect và chưa gửi dữ liệu. Trên nền tảng không hỗ trợ, `open(UNIX)` có thể ném `UnsupportedOperationException` hoặc `IOException`.
+This is an **illustrative snippet**. It only checks **opening stream endpoints**, without binding/connecting or sending data. On unsupported platforms, `open(UNIX)` can throw `UnsupportedOperationException` or `IOException`.
 
-Khi sử dụng thực tế:
+In real usage:
 
-- Dùng `UnixDomainSocketAddress.of(path)` cho địa chỉ **filesystem path**.
-- Kiểm tra độ dài path phù hợp OS; hạn mức tên Unix domain socket thường khác nhau giữa các platform.
-- Quản lý permissions, quyền truy cập filesystem và vòng đời file socket.
-- Sau khi đóng server socket, file pathname có thể còn tồn tại; ứng dụng phải cleanup theo chính sách nếu nó tạo path.
-- Không truyền `InetSocketAddress` cho Unix-domain endpoint hoặc `UnixDomainSocketAddress` cho IP endpoint.
-- Không tìm `DatagramChannel.open(UNIX)` như một cách mở Unix datagram socket bằng Java NIO chuẩn.
+- Use `UnixDomainSocketAddress.of(path)` for a **filesystem path** address.
+- Check path length limits for the OS; Unix-domain socket name limits typically vary across platforms.
+- Manage permissions, filesystem access rights, and socket file lifecycle.
+- After closing the server socket, the pathname file may remain on disk; the application must clean it up per policy if it created the path.
+- Do not pass `InetSocketAddress` for a Unix-domain endpoint or `UnixDomainSocketAddress` for an IP endpoint.
+- Do not look for `DatagramChannel.open(UNIX)` as a way to open a Unix datagram socket with standard Java NIO.
 
-**Điểm tinh tế:** Việc `openSocketChannel(ProtocolFamily)` có từ **Java 15** không nghĩa hằng `StandardProtocolFamily.UNIX` đã có ở chính Java 15. Ví dụ trong bài dùng Java 17 để kiểm thử cả mốc Java 15 và khả năng **Java 16+** còn áp dụng hiện nay, không đánh đồng niên đại.
+**Subtle point:** `openSocketChannel(ProtocolFamily)` existing since **Java 15** does not mean `StandardProtocolFamily.UNIX` existed in Java 15 itself. Examples here use Java 17 to test both the Java 15 milestone and **Java 16+** capabilities still current today without conflating timelines.
 
-## 12. Chương trình thứ hai: dò family support có điều kiện
+## 12. Second Program: Conditionally Probing Family Support
 
-Tạo file **ProtocolFamilyOptionalDemo.java**. Nó không cần bind, không cần mở cổng mạng thật và không cần Unix socket file. Mục tiêu là kiểm tra **provider hỗ trợ việc mở channel theo family hay không**, không phải kiểm tra kết nối tới peer.
+Create the file **ProtocolFamilyOptionalDemo.java**. It does not bind, open real network ports, or create Unix socket files. Its goal is to check **whether the provider supports opening channels by family**, not to test peer connectivity.
 
 ~~~java
 import java.io.IOException;
@@ -544,14 +544,14 @@ public class ProtocolFamilyOptionalDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ProtocolFamilyOptionalDemo.java
 java ProtocolFamilyOptionalDemo
 ~~~
 
-**Stdout của môi trường thử nghiệm đã chạy:**
+**Stdout from the test environment run:**
 
 ~~~text
 ipv6Available=true
@@ -561,60 +561,60 @@ unixProviderMatches=true
 unixDatagram=UnsupportedOperationException
 ~~~
 
-**Đừng coi những dòng `ipv6Available=true` và `unixStreamAvailable=true` là output bắt buộc trên mọi hệ điều hành.** Nếu platform không hỗ trợ, chương trình có thể in `ipv6Available=false` hoặc `unixStreamAvailable=false` thay thế, đúng theo thiết kế. Hơn nữa, **mở được channel** chưa chứng minh bind/listen/connect và các options mà ứng dụng cần đều hoạt động; muốn kết luận sẵn sàng triển khai, cần thử các bước đó.
+**Do not treat `ipv6Available=true` and `unixStreamAvailable=true` as mandatory output on every OS.** If the platform lacks support, the program can print `ipv6Available=false` or `unixStreamAvailable=false` instead, by design. Furthermore, **being able to open a channel** does not prove bind/listen/connect and needed options all work; to conclude deployment readiness, test those steps.
 
-**Phân biệt kiểm thử support và hành vi chuẩn:** Với `DatagramChannel`, `UNIX` không hỗ trợ theo API; chương trình in `unixDatagram=UnsupportedOperationException` trong JDK kiểm thử. Với `SocketChannel`/`ServerSocketChannel`, khả năng hỗ trợ Unix-domain stream là điều kiện phụ thuộc OS/provider nên không assert cố định.
+**Distinguishing support probing from standard behavior:** For `DatagramChannel`, `UNIX` is unsupported per API; the program prints `unixDatagram=UnsupportedOperationException` on the tested JDK. For `SocketChannel`/`ServerSocketChannel`, Unix-domain stream support is OS/provider-dependent, so it is not fixed as an assertion.
 
-## 13. Hợp đồng mạng: TCP stream và UDP datagram dù cùng family
+## 13. Network Contracts: TCP Stream and UDP Datagram Despite Same Family
 
-Chọn `INET` cho cả UDP và TCP không khiến hai API cùng semantics.
+Choosing `INET` for both UDP and TCP does not give both APIs the same semantics.
 
 ### UDP / DatagramChannel
 
-- Mỗi `send(ByteBuffer,target)` chuyển **một datagram** tới target (nếu thành công).
-- `receive(ByteBuffer)` nhận **một datagram** và trả địa chỉ sender.
-- Nếu receive buffer không đủ, phần dư datagram có thể **bị loại bỏ**, không xuất hiện lại như mảnh tiếp theo.
-- UDP không bảo đảm delivery, ordering, deduplication, confidentiality hay peer identity.
-- Có thể `connect` UDP để chọn peer mặc định, nhưng đó **không phải TCP handshake**.
+- Each `send(ByteBuffer,target)` transmits **one datagram** to the target (if successful).
+- `receive(ByteBuffer)` receives **one datagram** and returns the sender's address.
+- If the receive buffer is too small, excess datagram bytes can be **discarded**, not left behind as a subsequent chunk.
+- UDP does not guarantee delivery, ordering, deduplication, confidentiality, or peer identity.
+- UDP can be `connect`ed to pick a default peer, yet that is **not a TCP handshake**.
 
 ### TCP / SocketChannel
 
-- TCP cung cấp **dòng bytes có thứ tự** trong một kết nối, không bảo toàn ranh giới của mỗi lần `write` như packet message.
-- Một lời gọi `read` có thể đọc **ít bytes hơn** `write` ở phía gửi, nhất là khi dữ liệu lớn hoặc non-blocking.
-- Ví dụ mục 7 dùng chuỗi `tcp-v4` rất ngắn nên một lần `read` đã đủ trong môi trường thử nghiệm; **không dùng giả định đó làm framing cho giao thức thực**.
-- Production nên có **message framing** rõ ràng (fixed-length header, length prefix, delimiter được escape, hoặc protocol parser) và vòng lặp đọc tới khi đủ message/EOF/error.
-- `SocketChannel.connect` trong non-blocking mode có thể cần `finishConnect`; dùng `SelectionKey.OP_CONNECT` nếu triển khai NIO event loop.
+- TCP provides an **ordered stream of bytes** within a connection, without preserving the boundaries of each `write` as packet messages.
+- A `read` call can read **fewer bytes** than the sender's `write`, especially with larger payloads or non-blocking I/O.
+- The example in section 7 used the very short string `tcp-v4`, so a single `read` happened to suffice in the test environment; **do not use that assumption as framing for a real protocol**.
+- Production code needs explicit **message framing** (fixed-length header, length prefix, escaped delimiter, or protocol parser) and a read loop until complete message/EOF/error.
+- `SocketChannel.connect` in non-blocking mode may require `finishConnect`; use `SelectionKey.OP_CONNECT` when implementing an NIO event loop.
 
-**Tách rời semantics và family:** `INET6` thay địa chỉ sang IPv6 nhưng không biến TCP thành datagram, cũng không biến UDP thành connection reliable.
+**Separating semantics from family:** `INET6` changes addresses to IPv6, yet does not turn TCP into datagrams or turn UDP into a reliable connection.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `UnsupportedOperationException` khi mở family | Provider/OS không hỗ trợ family; ví dụ `UNIX` trên datagram | Kiểm tra compatibility; chỉ fallback khi protocol cho phép |
-| `IOException` khi open/bind/connect | Hạn chế tài nguyên, OS policy, network config | Báo lỗi thật, cleanup, thử lại nếu policy cho phép |
-| `NullPointerException` với family null | API yêu cầu `ProtocolFamily` không null | Kiểm tra config trước khi gọi factory |
-| `UnsupportedAddressTypeException` | Dùng family và address sai loại | Ghép đúng `INET/INET6` với `InetSocketAddress`, `UNIX` với `UnixDomainSocketAddress` |
-| `BindException` | Cổng/path đã dùng hoặc không được phép | Dùng cổng 0 trong test, giải phóng tài nguyên/đúng quyền |
-| `NotYetBoundException` khi `server.accept` | Server channel chưa `bind` | Bind địa chỉ trước khi accept |
-| `NotYetConnectedException` khi `client.read/write` | Stream client chưa connected | Connect/finishConnect đúng cách |
-| `IllegalBlockingModeException` khi register | Channel còn ở blocking mode | `configureBlocking(false)` rồi register |
-| `IllegalSelectorException` khi register | Channel và selector thuộc providers không tương thích | Tạo chúng từ cùng provider |
-| `IllegalArgumentException` khi interestOps | Dùng invalid operations cho loại channel | Kiểm tra `validOps()` |
-| `ClosedChannelException` | Channel đã đóng | Dừng I/O, tạo channel mới nếu cần |
-| Non-blocking UDP `receive` trả `null` | Chưa có datagram sẵn | Đợi `Selector` hoặc retry theo event loop |
-| TCP `read` trả ít bytes | Stream không giữ message boundaries | Implement framing + vòng lặp đọc |
-| IPv6 không chạy dù code hợp lệ | OS/JVM tắt IPv6 hoặc sai địa chỉ | Feature detection, kiểm tra config thực |
-| Unix socket path không bind được | OS không hỗ trợ, path dài/quyền hoặc file cũ | Dùng path hợp lệ, cleanup theo ownership |
-| Selector có readiness nhưng app không thấy dữ liệu | Readiness có thể thay đổi do thread khác đọc/close | Kiểm tra trạng thái trả về, không giả định sẵn dữ liệu vĩnh viễn |
+| `UnsupportedOperationException` opening a family | Provider/OS does not support the family; e.g., `UNIX` on datagram | Check compatibility; fall back only when protocol allows |
+| `IOException` on open/bind/connect | Resource limits, OS policy, network config | Report real error, clean up, retry if policy permits |
+| `NullPointerException` with null family | API requires non-null `ProtocolFamily` | Validate configuration before calling factory |
+| `UnsupportedAddressTypeException` | Mismatched family and address type | Pair `INET/INET6` with `InetSocketAddress`, `UNIX` with `UnixDomainSocketAddress` |
+| `BindException` | Port/path already in use or forbidden | Use port 0 in tests; free resources / fix permissions |
+| `NotYetBoundException` on `server.accept` | Server channel is not bound yet | Bind address before accepting |
+| `NotYetConnectedException` on `client.read/write` | Stream client is not connected yet | Complete `connect`/`finishConnect` properly |
+| `IllegalBlockingModeException` on register | Channel is still in blocking mode | `configureBlocking(false)` then register |
+| `IllegalSelectorException` on register | Channel and selector belong to incompatible providers | Create them from the same provider |
+| `IllegalArgumentException` on interestOps | Invalid operations for the channel kind | Check `validOps()` |
+| `ClosedChannelException` | Channel already closed | Stop I/O, create a new channel if needed |
+| Non-blocking UDP `receive` returns `null` | No datagram ready yet | Wait for `Selector` or retry per event loop |
+| TCP `read` returns fewer bytes | Stream does not preserve message boundaries | Implement framing + read loop |
+| IPv6 does not run despite valid code | OS/JVM disabled IPv6 or wrong address | Feature detection, inspect actual config |
+| Unix socket path fails to bind | Unsupported OS, long path/permissions, or stale file | Use valid path, clean up per ownership |
+| Selector shows readiness yet app sees no data | Readiness may change due to another thread reading/closing | Check returned state; do not assume data stays ready forever |
 
-**Đừng bắt mọi exception rồi chuyển thành success.** Một factory mở channel thất bại là lỗi cấu hình/khả năng hỗ trợ hoặc tài nguyên cần được xử lý cụ thể. Nếu family là yêu cầu bảo mật (ví dụ chỉ cho local IPC), **không tự fallback ra IP network socket** và mở rộng bề mặt truy cập ngoài ý muốn.
+**Do not catch all exceptions and turn them into success.** A factory failing to open a channel is a configuration/support or resource error that must be handled specifically. If a family is a security requirement (e.g., local-only IPC), **do not automatically fall back to an IP network socket**, unintentionally expanding the access surface.
 
-## 15. Custom SelectorProvider: khi nào thực sự cần?
+## 15. Custom SelectorProvider: When Is It Actually Needed?
 
-`java.nio.channels.spi` là **service-provider interface (SPI)**. Một custom provider có thể triển khai I/O multiplexing theo môi trường đặc biệt và override các factories. Đây là việc dành cho nhu cầu rất đặc thù, không phải bước cần thiết để dùng `StandardProtocolFamily.INET`.
+`java.nio.channels.spi` is a **service-provider interface (SPI)**. A custom provider can implement I/O multiplexing for specialized environments and override the factories. This is for very specific needs, not a required step to use `StandardProtocolFamily.INET`.
 
-Có thể xem mối quan hệ:
+The relationship can be viewed as:
 
 ~~~text
 Application
@@ -636,116 +636,116 @@ Application
        OS / JDK I/O implementation
 ~~~
 
-**Lợi ích của public abstraction:** Application không cần biết lớp cụ thể bên dưới; JDK có thể thay đổi implementation qua các phiên bản mà contract public API vẫn giữ.
+**Benefit of the public abstraction:** The application does not need to know the concrete underlying classes; the JDK can evolve implementations across releases while preserving the public API contract.
 
-**Nếu thật sự dùng custom provider:**
+**If you truly use a custom provider:**
 
-- Bảo đảm selector/channels tạo ra **tương thích**.
-- Hiểu `openSocketChannel(ProtocolFamily)` và `openServerSocketChannel(ProtocolFamily)` có default method **ném `UnsupportedOperationException`** nếu chưa override; chỉ test bản overload không family là chưa đủ.
-- Dùng một provider thống nhất cho tài nguyên mà bạn muốn multiplex cùng nhau.
-- Không để code cấu hình ngẫu nhiên thay provider giữa lúc ứng dụng đang chạy. `provider()` là default instance được chọn khi khởi tạo JVM/provider.
-- Không phụ thuộc tên `sun.nio.ch.*` hoặc class impl private; các lớp này không có compatibility guarantee.
-- Kiểm thử trên các JDK/provider thực tế triển khai; đừng giả định provider thứ ba hỗ trợ toàn bộ standard families.
+- Ensure the created selector and channels are **compatible**.
+- Understand that `openSocketChannel(ProtocolFamily)` and `openServerSocketChannel(ProtocolFamily)` have default methods that **throw `UnsupportedOperationException`** if not overridden; testing only the family-less overloads is insufficient.
+- Use a consistent provider for resources you want to multiplex together.
+- Do not let configuration code randomly swap providers while the application is running. `provider()` is the default instance selected at JVM/provider initialization.
+- Do not depend on `sun.nio.ch.*` names or private impl classes; they have no compatibility guarantee.
+- Test on the actual deployment JDKs/providers; do not assume a third-party provider supports all standard families.
 
-**Với hầu hết code Java hiện đại**, các static factory methods là đủ; chỉ lấy `SelectorProvider.provider()` trực tiếp khi bạn thực sự cần kiểm tra provider identity, tạo resource nhất quán hoặc tích hợp SPI.
+**For most modern Java code**, the static factory methods are enough; only access `SelectorProvider.provider()` directly when you genuinely need to check provider identity, create consistent resources, or integrate SPIs.
 
-## 16. Tính sẵn có và bảo mật không suy ra từ tên family
+## 16. Availability and Security Are Not Inferred from the Family Name
 
-Lựa chọn `INET`, `INET6` hoặc `UNIX` giúp quyết định **phạm vi giao thức và địa chỉ**, nhưng không tự áp dụng các biện pháp bảo mật.
+Choosing `INET`, `INET6`, or `UNIX` determines the **protocol and address scope**, yet does not automatically apply security controls.
 
-- **INET/INET6:** Giới hạn bind vào loopback khi chỉ phục vụ local test/service; bind vào wildcard có thể làm ứng dụng reachable qua interface mạng khác. Firewall/network policy vẫn cần được thiết kế.
-- **UNIX:** Thường dùng filesystem path và quyền của OS; kiểm soát ai được tạo/truy cập socket path, xử lý file còn lại sau khi đóng, không giả định local nghĩa là tự động đã xác thực client.
-- **TCP:** Không tự mã hóa. Nếu cần confidentiality/integrity, dùng TLS hoặc protocol bảo mật thích hợp.
-- **UDP:** Không tự bảo đảm delivery, authenticity hay confidentiality. Dùng bảo vệ phù hợp (ví dụ DTLS nếu kiến trúc triển khai hỗ trợ), message validation, replay/rate limiting khi cần.
-- **Provider:** Có thể do môi trường runtime cấu hình. Tránh dùng các tên provider tùy ý từ input người dùng để tải code không đáng tin.
-- **Fallback:** Từ chối cấu hình không hỗ trợ theo chính sách. Ví dụ service đòi `UNIX` chỉ trong máy thì **không nên âm thầm mở `INET` wildcard** làm thay đổi security boundary.
+- **INET/INET6:** Limit binds to loopback when serving only local tests/services; binding a wildcard can make the app reachable over other network interfaces. Firewalls/network policies still need to be designed.
+- **UNIX:** Typically relies on filesystem paths and OS permissions; control who can create/access the socket path, handle leftover files after closing, and do not assume local means automatically authenticated clients.
+- **TCP:** Does not encrypt automatically. If confidentiality/integrity is needed, use TLS or an appropriate secure protocol.
+- **UDP:** Does not guarantee delivery, authenticity, or confidentiality. Use appropriate protection (such as DTLS if deployment architecture supports it), message validation, and replay/rate limiting as needed.
+- **Provider:** Can be configured by the runtime environment. Avoid accepting arbitrary provider names from user input that could load untrusted code.
+- **Fallback:** Reject unsupported configurations per policy. For example, a service requiring local-only `UNIX` **should not silently open an `INET` wildcard**, altering the security boundary.
 
-Trong server production, bổ sung logging/analyzers cho family thực tế, địa chỉ bind và provider identity, **không cần log dữ liệu nhạy cảm của packet** để chứng minh lựa chọn giao thức đã đúng.
+In production servers, add logging/analyzers for the actual family, bind address, and provider identity **without logging sensitive packet data** to verify that protocol selection is correct.
 
-## 17. Checklist chọn đúng provider/family trước khi deploy
+## 17. Checklist for Choosing the Right Provider/Family Before Deployment
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criteria |
 | --- | --- |
-| Java minimum version là gì? | Java 15+ cho stream `open(ProtocolFamily)`; Java 16+ cho `UNIX`; code ví dụ dùng Java 17 |
-| Transport là UDP hay TCP stream? | `DatagramChannel` hoặc `SocketChannel/ServerSocketChannel` đúng loại |
-| Cần IPv4 hay IPv6? | Chọn `INET`/`INET6`; địa chỉ bind/connect tương ứng |
-| Cần Unix-domain IPC? | Chỉ stream sockets, platform hỗ trợ, path/permissions hợp lệ |
-| Có đang dùng custom SelectorProvider? | Confirm hỗ trợ overload theo family, selector tương thích |
-| Selector và channel thuộc cùng provider? | `channel.provider() == selector.provider()` trong trường hợp một default provider |
-| Channel đã chuyển non-blocking? | `configureBlocking(false)` trước khi register |
-| Chọn đúng selection operations? | `OP_READ`/`OP_WRITE`/`OP_CONNECT`/`OP_ACCEPT` theo `validOps()` |
-| Mở channel rồi đã bind/connect đúng chưa? | Server bind trước accept; stream client connect trước I/O |
-| Đã quản lý ByteBuffer chưa? | `position`/`limit`/`flip`; TCP partial reads/writes, UDP truncation |
-| Platform có IPv6/Unix domain support thật không? | Test open **và** bind/connect theo nhu cầu; có handling khi unsupported |
-| Fallback có làm sai yêu cầu bảo mật không? | Không âm thầm đổi local Unix IPC thành network socket |
-| Có cleanup tài nguyên không? | `try-with-resources` cho channels/selectors, Unix path cleanup nếu được tạo |
-| Có test khi đổi JDK/OS/provider không? | Regression với môi trường hỗ trợ và không hỗ trợ |
+| What is the minimum Java version? | Java 15+ for stream `open(ProtocolFamily)`; Java 16+ for `UNIX`; example code uses Java 17 |
+| Is the transport UDP or TCP stream? | Right `DatagramChannel` or `SocketChannel/ServerSocketChannel` |
+| Need IPv4 or IPv6? | Choose `INET`/`INET6`; matching bind/connect addresses |
+| Need Unix-domain IPC? | Stream sockets only, platform supported, valid path/permissions |
+| Using a custom SelectorProvider? | Confirm family-overload support and selector compatibility |
+| Do selector and channel share the same provider? | `channel.provider() == selector.provider()` in the single default provider case |
+| Is the channel switched to non-blocking? | `configureBlocking(false)` before registering |
+| Are the right selection operations chosen? | `OP_READ`/`OP_WRITE`/`OP_CONNECT`/`OP_ACCEPT` matching `validOps()` |
+| After opening, are bind/connect done properly? | Server binds before accept; stream client connects before I/O |
+| Is ByteBuffer managed properly? | `position`/`limit`/`flip`; TCP partial reads/writes, UDP truncation |
+| Does the platform actually support IPv6/Unix domain? | Test open **and** bind/connect as needed; handle unsupported cleanly |
+| Could fallback break security requirements? | Never silently turn local Unix IPC into a network socket |
+| Are resources cleaned up? | `try-with-resources` for channels/selectors; Unix path cleanup if created |
+| Tested across JDK/OS/provider changes? | Regression tests on both supported and unsupported environments |
 
-## 18. Những hiểu nhầm phổ biến
+## 18. Common Misconceptions
 
-1. **“SelectorProvider mới xuất hiện trong Java 15.”** Sai: class tồn tại từ Java 1.4; hai overload stream theo `ProtocolFamily` có từ Java 15.
-2. **“`openDatagramChannel(ProtocolFamily)` là API mới của Java 15.”** Sai: có từ Java 7.
-3. **“`StandardProtocolFamily.UNIX` là hằng Java 15.”** Sai: thêm từ **Java 16**.
-4. **“Family `INET` nghĩa là luôn UDP.”** Sai: UDP/TCP phụ thuộc loại channel.
-5. **“`INET6` chắc chắn hỗ trợ IPv4 và IPv6 đồng thời.”** Sai: dual-stack phụ thuộc platform/config.
-6. **“`DatagramChannel.open(UNIX)` chạy vì JDK hỗ trợ Unix-domain sockets.”** Sai: DatagramChannel không hỗ trợ UNIX theo Javadoc.
-7. **“`SocketChannel.open(INET)` đã connected.”** Sai: cần `connect`.
-8. **“`ServerSocketChannel.open(INET)` đã listening.”** Sai: cần `bind`.
-9. **“Hai channels có cùng `provider()` nghĩa là dùng cùng endpoint.”** Sai: provider là implementation, mỗi factory mở channel mới.
-10. **“Có thể register một blocking channel vào Selector.”** Sai: cần non-blocking.
-11. **“Selector báo ready nghĩa là payload tự được đọc.”** Sai: ứng dụng phải `receive/read`.
-12. **“Mọi provider thứ ba hỗ trợ `openSocketChannel(INET)` vì có no-arg open.”** Sai: default method family overload của custom provider có thể ném UnsupportedOperationException.
-13. **“Chỉ định protocol family sẽ thay provider implementation.”** Sai: family là input cho factory; default provider vẫn là provider JVM đã chọn.
-14. **“`SelectorProvider.provider()` tạo provider mới mỗi lần.”** Sai: trả default singleton của JVM.
-15. **“Đổi system property sau khi provider được chọn sẽ chuyển provider của những channels cũ.”** Sai: provider được lựa chọn khi khởi tạo và gắn với object đã tạo.
-16. **“`INET` và `UNIX` dùng cùng loại SocketAddress.”** Sai: IP dùng `InetSocketAddress`, Unix IPC dùng `UnixDomainSocketAddress`.
-17. **“TCP write một lần nghĩa là peer read được đúng một message.”** Sai: TCP là byte stream; cần framing.
-18. **“UDP send thành công chứng minh gói tới đích.”** Sai: UDP có thể mất/chậm/trùng/lệch thứ tự.
-19. **“UNIX local socket tự có TLS hoặc xác thực đầy đủ.”** Sai: cần policy và kiểm tra thích hợp.
-20. **“Nếu UNIX không hỗ trợ, fallback ra INET wildcard là tương đương.”** Sai: có thể làm lộ service ra mạng ngoài.
-21. **“`Selector` dùng được cho mọi tùy chọn mà không cần check validOps.”** Sai: interest ops phải phù hợp channel kind.
-22. **“Mở được IPv6 channel chứng minh giao thức IPv6 hoạt động toàn tuyến.”** Sai: phải kiểm tra bind/connect/route và policy nếu cần.
+1. **“SelectorProvider first appeared in Java 15.”** False: the class has existed since Java 1.4; the two stream overloads taking `ProtocolFamily` arrived in Java 15.
+2. **“`openDatagramChannel(ProtocolFamily)` is a new Java 15 API.”** False: it has existed since Java 7.
+3. **“`StandardProtocolFamily.UNIX` is a Java 15 constant.”** False: added in **Java 16**.
+4. **“Family `INET` always means UDP.”** False: UDP vs. TCP depends on the channel kind.
+5. **“`INET6` definitely supports both IPv4 and IPv6 simultaneously.”** False: dual-stack depends on platform/config.
+6. **“`DatagramChannel.open(UNIX)` works because the JDK supports Unix-domain sockets.”** False: DatagramChannel does not support UNIX per Javadoc.
+7. **“`SocketChannel.open(INET)` is already connected.”** False: `connect` is needed.
+8. **“`ServerSocketChannel.open(INET)` is already listening.”** False: `bind` is needed.
+9. **“Two channels with the same `provider()` use the same endpoint.”** False: provider is the implementation; each factory opens a new channel.
+10. **“You can register a blocking channel with a Selector.”** False: non-blocking mode is required.
+11. **“Selector reporting ready means the payload is read automatically.”** False: the application must call `receive/read`.
+12. **“Every third-party provider supports `openSocketChannel(INET)` because it has parameterless open.”** False: the default method of a custom provider's family overload may throw UnsupportedOperationException.
+13. **“Specifying a protocol family switches the provider implementation.”** False: family is a factory input; the default provider remains whatever the JVM selected.
+14. **“`SelectorProvider.provider()` creates a new provider every time.”** False: it returns the JVM's default singleton.
+15. **“Changing the system property after the provider is chosen switches existing channels' providers.”** False: the provider is chosen at initialization and bound to created objects.
+16. **“`INET` and `UNIX` use the same SocketAddress type.”** False: IP uses `InetSocketAddress`, Unix IPC uses `UnixDomainSocketAddress`.
+17. **“One TCP write means the peer reads exactly one message.”** False: TCP is a byte stream; framing is required.
+18. **“A successful UDP send proves the packet reached the destination.”** False: UDP packets can be lost, delayed, duplicated, or reordered.
+19. **“A UNIX local socket automatically provides TLS or full authentication.”** False: appropriate policies and checks are required.
+20. **“If UNIX is unsupported, falling back to an INET wildcard is equivalent.”** False: that can expose the service to external networks.
+21. **“`Selector` works with any option without checking validOps.”** False: interest ops must match the channel kind.
+22. **“Opening an IPv6 channel proves end-to-end IPv6 protocol works.”** False: you must test bind/connect/route and policy if required.
 
-## 19. Bài luyện tập và tiêu chí đạt
+## 19. Practice Exercises and Passing Criteria
 
-**Bài 1 — Phân biệt niên đại API.** Lập bảng `SelectorProvider`, `openDatagramChannel(ProtocolFamily)`, `openSocketChannel(ProtocolFamily)`, `openServerSocketChannel(ProtocolFamily)`, `StandardProtocolFamily.UNIX`. **Đạt** khi trả đúng các mốc Java 1.4/7/15/16 và không gọi mọi thứ là “mới Java 15”.
+**Exercise 1 — Distinguish API chronology.** Tabulate `SelectorProvider`, `openDatagramChannel(ProtocolFamily)`, `openSocketChannel(ProtocolFamily)`, `openServerSocketChannel(ProtocolFamily)`, and `StandardProtocolFamily.UNIX`. **Pass** when you accurately state Java 1.4/7/15/16 milestones without calling everything “new in Java 15”.
 
-**Bài 2 — Default provider identity.** Gọi `SelectorProvider.provider()` hai lần và so bằng `==`. **Đạt** khi được `true`; nêu lý do default provider được chọn chung cho JVM.
+**Exercise 2 — Default provider identity.** Call `SelectorProvider.provider()` twice and compare with `==`. **Pass** when it evaluates to `true` and you explain why the default provider is shared JVM-wide.
 
-**Bài 3 — Static factory và provider factory.** Mở `DatagramChannel.open(INET)` và `provider.openDatagramChannel(INET)`. **Đạt** khi cả hai có `provider()==defaultProvider` nhưng **không** phải cùng channel object.
+**Exercise 3 — Static factory vs. provider factory.** Open `DatagramChannel.open(INET)` and `provider.openDatagramChannel(INET)`. **Pass** when both have `provider()==defaultProvider` yet are **not** the same channel object.
 
-**Bài 4 — TCP qua provider.** Dùng `provider.openServerSocketChannel(INET)` và `provider.openSocketChannel(INET)`, bind loopback/cổng 0, connect và accept. **Đạt** khi gửi/nhận `tcp-v4` và phân biệt TCP stream với datagram.
+**Exercise 4 — TCP via provider.** Use `provider.openServerSocketChannel(INET)` and `provider.openSocketChannel(INET)`, bind loopback/port 0, connect, and accept. **Pass** when you send/receive `tcp-v4` and distinguish a TCP stream from a datagram.
 
-**Bài 5 — UDP và Selector.** Tạo receiver qua provider, cấu hình non-blocking, register `OP_READ` và gửi gói bằng channel khác. **Đạt** khi nhận `udp-v4`, sender address không null và biết `Selector` không đọc thay ứng dụng.
+**Exercise 5 — UDP and Selector.** Create a receiver via the provider, configure non-blocking, register `OP_READ`, and send a packet from another channel. **Pass** when you receive `udp-v4`, the sender address is non-null, and you know `Selector` does not read on the app's behalf.
 
-**Bài 6 — Blocking mode.** Thử `register` khi channel blocking, sau đó chuyển non-blocking. **Đạt** khi giải thích `IllegalBlockingModeException` và sửa đúng trình tự.
+**Exercise 6 — Blocking mode.** Try `register` while the channel is blocking, then switch to non-blocking. **Pass** when you explain `IllegalBlockingModeException` and fix the ordering.
 
-**Bài 7 — INET6 support.** Chạy `ProtocolFamilyOptionalDemo` trên hai môi trường khác nhau nếu có. **Đạt** khi hiểu support phụ thuộc platform và in `ipv6Available=false` không phải lỗi compile.
+**Exercise 7 — INET6 support.** Run `ProtocolFamilyOptionalDemo` on two different environments if available. **Pass** when you understand support is platform-dependent and `ipv6Available=false` is not a compile error.
 
-**Bài 8 — UNIX support.** Chạy `openSocketChannel(UNIX)` và `openServerSocketChannel(UNIX)` trong Java 17+, nếu hỗ trợ. **Đạt** khi biết địa chỉ thật là `UnixDomainSocketAddress`, và `DatagramChannel.open(UNIX)` không được hỗ trợ.
+**Exercise 8 — UNIX support.** Run `openSocketChannel(UNIX)` and `openServerSocketChannel(UNIX)` in Java 17+, if supported. **Pass** when you know the actual address is `UnixDomainSocketAddress` and `DatagramChannel.open(UNIX)` is unsupported.
 
-**Bài 9 — Sai family/address.** Thử cung cấp Unix-domain address cho IP channel hoặc ngược lại. **Đạt** khi nhận diện `UnsupportedAddressTypeException` và không fallback nguy hiểm.
+**Exercise 9 — Wrong family/address.** Try passing a Unix-domain address to an IP channel or vice versa. **Pass** when you recognize `UnsupportedAddressTypeException` and avoid dangerous fallback.
 
-**Bài 10 — Custom provider.** Một custom provider cũ mở `SocketChannel` không tham số được nhưng `openSocketChannel(INET)` ném `UnsupportedOperationException`. **Đạt** khi giải thích default implementation từ Java 15 và cần override nếu muốn hỗ trợ family overload.
+**Exercise 10 — Custom provider.** An older custom provider opens parameterless `SocketChannel` fine, yet `openSocketChannel(INET)` throws `UnsupportedOperationException`. **Pass** when you explain the default implementation since Java 15 and the need to override it to support the family overload.
 
-**Bài 11 — TCP framing.** Tách một message lớn thành nhiều writes; phía đọc sử dụng loop cộng dồn. **Đạt** khi không giả định một lần `read` đọc đủ message, dù family là `INET` hay `INET6`.
+**Exercise 11 — TCP framing.** Split a large message across multiple writes; the reader uses an accumulating loop. **Pass** when it does not assume one `read` gets the full message, whether the family is `INET` or `INET6`.
 
-**Bài 12 — Multicast.** Thiết kế một kênh UDP cần join nhóm IPv4 hoặc IPv6. **Đạt** khi chọn protocol family phù hợp group address và network interface, không dựa vào no-arg default.
+**Exercise 12 — Multicast.** Design a UDP channel that needs to join an IPv4 or IPv6 group. **Pass** when you pick the protocol family matching the group address and network interface rather than relying on the parameterless default.
 
-**Bài 13 — Cleanup.** Dùng `try-with-resources` cho client, server, UDP channels và selector; quản lý Unix socket path nếu có. **Đạt** khi không để leaked sockets/file descriptors hoặc bỏ lại path ngoài ownership.
+**Exercise 13 — Cleanup.** Use `try-with-resources` for client, server, UDP channels, and selector; manage the Unix socket path if applicable. **Pass** when no sockets/file descriptors are leaked and no paths outside ownership are left behind.
 
-**Bài 14 — Quyết định bảo mật.** Một service phải chỉ cho phép local IPC qua Unix domain socket. **Đạt** khi nếu UNIX không được hỗ trợ, ứng dụng fail rõ ràng thay vì âm thầm mở TCP network socket với wildcard bind.
+**Exercise 14 — Security decision.** A service must permit only local IPC via Unix-domain sockets. **Pass** when if UNIX is unsupported, the application fails clearly rather than silently opening a TCP network socket with a wildcard bind.
 
-## 20. Tài liệu chính thức (đang còn hiệu lực)
+## 20. Official Documentation (Still Current)
 
-- [Java SE 25 — SelectorProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): default provider, SPI, `openDatagramChannel(ProtocolFamily)` (since 1.7), `openSocketChannel(ProtocolFamily)` và `openServerSocketChannel(ProtocolFamily)` (since **15**), default behavior của custom providers.
-- [Java SE 15 — SelectorProvider](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): đối chiếu mốc xuất hiện hai overload stream theo family trong Java 15.
-- [Java SE 25 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6`, `UNIX` và mốc `UNIX` từ Java 16.
-- [Java SE 25 — DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open(ProtocolFamily)`, family/IP multicast, sự kiện non-blocking, giới hạn `UNIX`.
-- [Java SE 25 — SocketChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SocketChannel.html): `open(ProtocolFamily)`, stream connect/read/write và Unix-domain support.
-- [Java SE 25 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)`, bind/accept và family-specific behavior.
-- [Java SE 25 — Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): provider, readiness, selectedKeys, cancellation và selection.
-- [Java SE 25 — UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/UnixDomainSocketAddress.html): filesystem path của Unix-domain IPC.
-- [Java SE 25 — ProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/ProtocolFamily.html): interface đại diện cho họ giao thức.
+- [Java SE 25 — SelectorProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): default provider, SPI, `openDatagramChannel(ProtocolFamily)` (since 1.7), `openSocketChannel(ProtocolFamily)` and `openServerSocketChannel(ProtocolFamily)` (since **15**), default behavior of custom providers.
+- [Java SE 15 — SelectorProvider](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/spi/SelectorProvider.html): cross-reference for when the two family-aware stream overloads appeared in Java 15.
+- [Java SE 25 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6`, `UNIX`, and the Java 16 milestone for `UNIX`.
+- [Java SE 25 — DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open(ProtocolFamily)`, IP/multicast family, non-blocking events, `UNIX` limitation.
+- [Java SE 25 — SocketChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SocketChannel.html): `open(ProtocolFamily)`, stream connect/read/write, and Unix-domain support.
+- [Java SE 25 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)`, bind/accept, and family-specific behavior.
+- [Java SE 25 — Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): provider, readiness, selectedKeys, cancellation, and selection.
+- [Java SE 25 — UnixDomainSocketAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/UnixDomainSocketAddress.html): filesystem path for Unix-domain IPC.
+- [Java SE 25 — ProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/ProtocolFamily.html): interface representing a protocol family.
 
-**Ghi nhớ:** `SelectorProvider` là **nhà cung cấp implementation NIO**, còn `ProtocolFamily` là **tham số chọn họ địa chỉ/giao thức**; chúng không phải một. **Java 15 bổ sung `openSocketChannel(ProtocolFamily)` và `openServerSocketChannel(ProtocolFamily)`**, trong khi overload datagram đã tồn tại từ Java 7. `INET`/`INET6` dùng cho IP sockets, `UNIX` thêm từ Java 16 dùng cho **stream local IPC**, không dùng cho `DatagramChannel`. Mở channel theo family **chưa bind hoặc connect**, muốn `Selector` phải cấu hình non-blocking và giữ tương thích provider. Kiểm thử và xử lý rõ ràng unsupported family, không âm thầm thay đổi security/network contract.
+**Takeaway:** `SelectorProvider` is the **NIO implementation provider**, while `ProtocolFamily` is the **parameter choosing the address/protocol family**; they are not the same thing. **Java 15 added `openSocketChannel(ProtocolFamily)` and `openServerSocketChannel(ProtocolFamily)`**, whereas the datagram overload has existed since Java 7. `INET`/`INET6` are for IP sockets, and `UNIX` (added in Java 16) is for **local stream IPC**, not `DatagramChannel`. Opening a channel by family **does not bind or connect yet**; using `Selector` requires configuring non-blocking mode and keeping provider compatibility. Test and explicitly handle unsupported families without silently altering security/network contracts.

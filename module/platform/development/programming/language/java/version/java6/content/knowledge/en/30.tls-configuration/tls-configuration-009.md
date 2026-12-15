@@ -1,35 +1,35 @@
-# Cấu hình TLS — Kiểm thử handshake, truststore và hostname theo công cụ đang dùng
+# TLS Configuration — Testing Handshakes, Truststores, and Hostnames by Tool in Use
 
-## Mục tiêu
+## Objectives
 
-“SSL handshake failed” là một triệu chứng, không phải một nguyên nhân duy nhất. Để chẩn đoán HTTPS/TLS, phải trả lời ít nhất ba câu hỏi riêng:
+"SSL handshake failed" is a symptom, not a single root cause. To diagnose HTTPS/TLS, at least three separate questions must be answered:
 
-1. **TLS handshake có khả thi không?** Hai đầu TCP đã kết nối, có cùng TLS protocol và cipher suites, có key agreement và chứng chỉ phù hợp?
-2. **Client đang dùng truststore nào?** Certificate chain server có được TrustManager thực sự tin không; issuer, chain, thời hạn, KeyUsage/EKU và algorithm constraints có hợp lệ không?
-3. **Hostname/IP có đúng certificate SAN không?** Chứng chỉ được trust **vẫn phải** được kiểm tra với host của URL hoặc hostname được client trông đợi. Trường hợp server certificate thuộc `localhost` nhưng URL dùng `127.0.0.1` có thể cần **IP SAN** riêng.
+1. **Is a TLS handshake feasible?** Have both TCP endpoints connected, do they share a TLS protocol and cipher suites, and do they have compatible key agreement and certificates?
+2. **Which truststore is the client using?** Does the `TrustManager` actually trust the server's certificate chain; are the issuer, chain, validity dates, `KeyUsage`/`EKU`, and algorithm constraints valid?
+3. **Does the hostname/IP match the certificate SAN?** A trusted certificate **must still** be checked against the URL's host or the hostname expected by the client. When a server certificate is issued for `localhost` while the URL uses `127.0.0.1`, a separate **IP SAN** may be required.
 
-Bài học này tập trung vào **công cụ nào thực sự đang gọi kết nối**: Java `HttpClient`, `HttpsURLConnection`, low-level `SSLSocket`, JDK `keytool`, curl, OpenSSL `s_client` và các trình duyệt/GUI. Các công cụ này **không mặc định dùng chung một truststore**. Lệnh kiểm tra certificate có thể thành công trong OpenSSL nhưng fail trong Java vì dùng trust anchors khác, hoặc ngược lại.
+This lesson focuses on **which tool is actually making the call**: Java `HttpClient`, `HttpsURLConnection`, low-level `SSLSocket`, JDK `keytool`, curl, OpenSSL `s_client`, and browsers/GUIs. These tools **do not share a single truststore by default**. A certificate check can succeed in OpenSSL yet fail in Java because they use different trust anchors, or vice versa.
 
-Sau khi học, bạn có thể:
-- Phân biệt TCP/DNS/proxy error, TLS version/cipher mismatch, certificate trust failure, hostname/SAN mismatch và client certificate thiếu trong mTLS.
-- Dùng `keytool` xem SAN, issuer, fingerprint, validity và `PrivateKeyEntry` versus `trustedCertEntry` trong PKCS12 stores.
-- Export public certificate bằng `-exportcert -rfc`, tạo hai truststores riêng để test đúng/sai trust, **không xuất private key server**.
-- Tạo `SSLContext` bằng `TrustManagerFactory` cho client; phân biệt nó với `KeyManagerFactory` cho endpoint identity.
-- Dùng `HttpClient.newBuilder().sslContext(...)` và `HttpResponse.sslSession()` để quan sát TLS protocol/cipher thực tế.
-- Dùng `HttpsURLConnection` với instance `setSSLSocketFactory`, giữ hostname verification mặc định.
-- Dùng raw `SSLSocket` có `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` trước handshake, không mặc định nghĩ raw TLS socket đã xác minh hostname.
-- Dùng curl `--cacert` và `--resolve` mà không tắt certificate/hostname verification; xem TLS backend qua `curl -V`.
-- Dùng OpenSSL `s_client -CAfile -verify_return_error -verify_hostname/-verify_ip`, phân biệt `-servername` (SNI) với hostname verification.
-- Chạy Java 17+ fixture qua HTTPS loopback kiểm tra **36/36 assertions** về truststore, hostname, mTLS và protocol mismatch đã được thực thi trên OpenJDK 24.
+After studying this lesson, you can:
+- Distinguish TCP/DNS/proxy errors, TLS version/cipher mismatches, certificate trust failures, hostname/SAN mismatches, and missing client certificates in mTLS.
+- Use `keytool` to inspect SAN, issuer, fingerprint, validity, and `PrivateKeyEntry` vs. `trustedCertEntry` in PKCS12 stores.
+- Export public certificates using `-exportcert -rfc` and build two separate truststores for valid/invalid trust testing **without exporting the server private key**.
+- Build an `SSLContext` using `TrustManagerFactory` for clients, distinguishing it from `KeyManagerFactory` for endpoint identity.
+- Use `HttpClient.newBuilder().sslContext(...)` and `HttpResponse.sslSession()` to observe the actual TLS protocol/cipher.
+- Use `HttpsURLConnection` with instance-level `setSSLSocketFactory`, keeping default hostname verification intact.
+- Use raw `SSLSocket` with `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` before the handshake, never assuming a raw TLS socket verifies hostnames by default.
+- Use curl `--cacert` and `--resolve` without disabling certificate/hostname verification; inspect the TLS backend via `curl -V`.
+- Use OpenSSL `s_client -CAfile -verify_return_error -verify_hostname/-verify_ip`, distinguishing `-servername` (SNI) from hostname verification.
+- Run a Java 17+ fixture over HTTPS loopback testing **36/36 assertions** across truststore, hostname, mTLS, and protocol mismatch, executed on OpenJDK 24.
 
-**Special Note:** Chỉ trình bày tri thức hiện hành. Sử dụng TLS 1.2/1.3, JSSE, `SSLContext`, `SSLParameters`, `TrustManagerFactory`, `KeyManagerFactory`, `PKCS12`, SAN và các công cụ còn được hỗ trợ. Không khuyên dùng SSLv3/TLS1.0/TLS1.1, các cipher yếu, trust-all, `curl --insecure` hay sửa `cacerts` của cả máy để che lỗi. Với `HttpsServer`, các setter trực tiếp trên `HttpsParameters` đã deprecated từ JDK 23; cấu hình qua `SSLParameters` rồi `setSSLParameters(...)`.
+**Special Note:** Present only current knowledge. Use TLS 1.2/1.3, JSSE, `SSLContext`, `SSLParameters`, `TrustManagerFactory`, `KeyManagerFactory`, `PKCS12`, SAN, and still-supported tools. Never recommend SSLv3/TLS 1.0/TLS 1.1, weak ciphers, trust-all, `curl --insecure`, or modifying the host machine's `cacerts` to mask errors. For `HttpsServer`, direct setters on `HttpsParameters` have been deprecated since JDK 23; configure through `SSLParameters` and `setSSLParameters(...)`.
 
-## 1. Phân tích handshake theo từng lớp
+## 1. Layer-by-Layer Handshake Breakdown
 
 ```text
 https://127.0.0.1:8443/probe
          |
-         +--> DNS/proxy routing và TCP connect
+         +--> DNS/proxy routing and TCP connect
          |       FAIL: refused, timeout, bad host, proxy
          v
        TLS hello / supported versions / cipher suites
@@ -50,58 +50,58 @@ https://127.0.0.1:8443/probe
        HTTP 200 / 401 / 403 / 404 / 5xx
 ```
 
-Đây là mô hình chẩn đoán, không phải thứ tự chính xác của mọi TLS 1.3 handshake message. TLS 1.3 có thể phát alerts sau một bước mà client coi là kết thúc `startHandshake()`, nên test mTLS chắc chắn phải kiểm tra **cả hai phía trao đổi data ứng dụng** hoặc nhận được HTTPS response hợp lệ.
+This is a diagnostic model, not the exact order of every TLS 1.3 handshake message. TLS 1.3 can raise alerts after a point the client views as finishing `startHandshake()`, so mTLS tests must check **both sides exchanging application data** or receiving a valid HTTPS response.
 
-| Quan sát | Chưa đủ để kết luận | Kiểm tra tiếp |
+| Observation | Insufficient to Conclude | Check Next |
 | --- | --- | --- |
-| TCP port mở | TLS hợp lệ | Thực hiện TLS handshake |
-| Server trình một certificate | Certificate đáng tin | Validate chain + trust anchors |
-| `keytool -printcert` đọc file | Client tin certificate | Xem truststore đang được client dùng |
-| Trusted cert | URL hostname đúng | So DNS SAN/IP SAN |
-| OpenSSL `s_client` in “CONNECTED” | Certificate đã verify | `-verify_return_error` và name check |
-| Curl chạy được | Java phải chạy được | So TLS backend và truststore |
-| HTTP 403 | TLS handshake fail | Xem application authorization |
-| `SSLSession` có protocol | Permission trên resource đã đúng | Kiểm tra authorization riêng |
+| TCP port open | Valid TLS | Perform TLS handshake |
+| Server presents a certificate | Certificate is trusted | Validate chain + trust anchors |
+| `keytool -printcert` reads file | Client trusts certificate | Check truststore actually used by the client |
+| Trusted cert | URL hostname matches | Compare DNS SAN/IP SAN |
+| OpenSSL `s_client` prints "CONNECTED" | Certificate verified | `-verify_return_error` and name check |
+| Curl works | Java must work | Compare TLS backend and truststore |
+| HTTP 403 | TLS handshake failed | Check application authorization |
+| `SSLSession` has protocol | Resource permission is granted | Check authorization separately |
 
-### Vì sao hai TLS clients khác nhau có thể khác kết quả?
+### Why Can Two Different TLS Clients Yield Different Results?
 
-Java SunJSSE thường có default trust material từ JDK `jssecacerts`/`cacerts` hoặc giá trị `javax.net.ssl.trustStore`. Curl có thể dùng OpenSSL CA bundle hoặc Windows native CA store (Schannel). Trình duyệt có thể dùng OS trust hoặc root program riêng. Một client Java còn có thể tự truyền **custom TrustManagers** vào `SSLContext.init`. Vì vậy “cài SSL certificate vào Java” không tự làm curl hoặc browser tin certificate đó.
+Java SunJSSE typically gets default trust material from JDK `jssecacerts`/`cacerts` or `javax.net.ssl.trustStore`. Curl may use an OpenSSL CA bundle or the Windows native CA store (Schannel). Browsers may use OS trust or their own root program. A Java client may also pass **custom `TrustManager`s** to `SSLContext.init`. Hence "installing an SSL certificate into Java" does not make curl or a browser trust that certificate.
 
-## 2. Phân biệt server keystore và client truststore
+## 2. Distinguishing Server Keystore and Client Truststore
 
-| File trong bài | Mục đích | Có private key? |
+| File in Lesson | Purpose | Contains Private Key? |
 | --- | --- | --- |
-| `server.p12` | Server TLS identity (PrivateKeyEntry + certificate) | **Có** |
-| `other.p12` | Identity của server thử nghiệm có SAN khác | **Có** |
-| `client.p12` | Client identity cho mTLS | **Có** |
-| `server.pem` | Public certificate xuất ra bằng keytool | Không |
-| `other.pem` | Public certificate khác để tạo negative test | Không |
-| `trust-good.p12` | Client tin đúng public certificate server | Không |
-| `trust-other.p12` | Client chỉ tin unrelated public certificate | Không |
+| `server.p12` | Server TLS identity (`PrivateKeyEntry` + certificate) | **Yes** |
+| `other.p12` | Test server identity with a different SAN | **Yes** |
+| `client.p12` | Client identity for mTLS | **Yes** |
+| `server.pem` | Public certificate exported via `keytool` | No |
+| `other.pem` | Different public certificate for negative test | No |
+| `trust-good.p12` | Client trusts the exact public server certificate | No |
+| `trust-other.p12` | Client trusts only an unrelated public certificate | No |
 
-**KeyManagerFactory** cung cấp private key/certificate chain để endpoint **tự chứng minh danh tính**. **TrustManagerFactory** cung cấp trust anchors và logic để endpoint **xác minh certificate của peer**.
+**`KeyManagerFactory`** supplies the private key/certificate chain so an endpoint **proves its own identity**. **`TrustManagerFactory`** supplies trust anchors and logic so an endpoint **verifies the peer's certificate**.
 
 ```text
-HTTPS một chiều:
+One-way HTTPS:
 server.p12 --> KeyManagerFactory --> server SSLContext
 trust-good.p12 --> TrustManagerFactory --> client SSLContext
 
 Mutual TLS:
 server.p12 --> server KeyManager
 client.p12 --> client KeyManager
-trust-good.p12 --> client TrustManager (tin server)
-client certificate --> server TrustManager (tin client)
+trust-good.p12 --> client TrustManager (trusts server)
+client certificate --> server TrustManager (trusts client)
 ```
 
-Một client HTTPS thông thường **không cần server private key**. Nếu ai đó đề nghị copy `server.p12` chứa private key sang client chỉ để khắc phục PKIX error, đó là sai ranh giới bí mật. Export public certificate bằng `keytool -exportcert -rfc` không xuất key, có thể dùng làm file PEM test cho curl/OpenSSL.
+A standard HTTPS client **never needs the server private key**. If someone suggests copying `server.p12` containing the private key to the client just to fix a PKIX error, that violates secret boundaries. Exporting the public certificate with `keytool -exportcert -rfc` omits the private key and can serve as a PEM test file for curl/OpenSSL.
 
-## 3. Kiểm tra certificate bằng JDK keytool
+## 3. Inspecting Certificates with JDK keytool
 
-`keytool` là công cụ quản lý certificate/keystore hiện hành của JDK. Dưới đây là fixture **cục bộ**: RSA 2048 và SHA256withRSA, certificate có hiệu lực 2 ngày, dùng **loopback 127.0.0.1**, không cho Internet public. Password `demo-only-331-not-for-production` chỉ để thử; tham số `-storepass` trên dòng lệnh có thể bị lộ trong process listing hoặc history. Đối với production dùng secret manager và chính sách khóa phù hợp.
+`keytool` is the JDK's current certificate/keystore management tool. Below is a **local** fixture: RSA 2048 and SHA256withRSA, 2-day certificate validity, using **loopback `127.0.0.1`**, not for the public Internet. The password `demo-only-331-not-for-production` is for testing only; `-storepass` on the command line can be exposed in process listings or shell history. In production, use a secret manager and proper key policies.
 
-### 3.1. Tạo ba identity certificates (Windows PowerShell)
+### 3.1. Creating Three Identity Certificates (Windows PowerShell)
 
-Trong thư mục test mới (không chứa keystore thật):
+In a new test directory (containing no real keystores):
 
 ```powershell
 $env:TLS_DEMO_PASSWORD = "demo-only-331-not-for-production"
@@ -113,9 +113,9 @@ keytool -genkeypair -alias other -keyalg RSA -keysize 2048 -sigalg SHA256withRSA
 keytool -genkeypair -alias client -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 2 -storetype PKCS12 -keystore client.p12 -storepass $env:TLS_DEMO_PASSWORD -keypass $env:TLS_DEMO_PASSWORD -dname "CN=demo-client, OU=Test, O=Demo, L=HCMC, ST=HCMC, C=VN" -ext "EKU=clientAuth" -noprompt
 ```
 
-`server.p12` có SAN DNS localhost **và** IP 127.0.0.1. `other.p12` cố tình có SAN chỉ DNS other.test; khi HTTPS client gọi URL IP 127.0.0.1, cert này phải bị từ chối **dù được tin**. `client.p12` có EKU clientAuth để thử mTLS. Không dùng các fixtures tự ký test làm public TLS certificates.
+`server.p12` has both DNS SAN `localhost` **and** IP SAN `127.0.0.1`. `other.p12` intentionally has only DNS SAN `other.test`; when an HTTPS client calls IP URL `127.0.0.1`, this cert must be rejected **even when trusted**. `client.p12` has EKU `clientAuth` for testing mTLS. Never use self-signed test fixtures as public TLS certificates.
 
-### 3.2. Xuất certificate PEM, xem fingerprint và SAN
+### 3.2. Exporting PEM Certificates, Inspecting Fingerprints and SANs
 
 ```powershell
 keytool -exportcert -rfc -alias server -keystore server.p12 -storetype PKCS12 -storepass $env:TLS_DEMO_PASSWORD -file server.pem
@@ -126,11 +126,11 @@ keytool -printcert -v -file other.pem
 keytool -list -v -keystore server.p12 -storetype PKCS12 -storepass $env:TLS_DEMO_PASSWORD
 ```
 
-Trong output `-printcert`, xem subject, issuer, SHA-256 fingerprint, Valid from/until, **SubjectAlternativeName** và ExtendedKeyUsage. Đừng chỉ đọc CN; với URL có IP `127.0.0.1`, certificate phải có **IP address SAN** tương ứng. Với URL `https://localhost` thì DNS SAN localhost phù hợp.
+In `-printcert` output, inspect subject, issuer, SHA-256 fingerprint, Valid from/until, **SubjectAlternativeName**, and ExtendedKeyUsage. Do not read CN alone; for a URL with IP `127.0.0.1`, the certificate must carry the matching **IP address SAN**. For `https://localhost`, DNS SAN `localhost` matches.
 
-`-printcert` chỉ **in nội dung**, không tự kiểm tra client đang tin cert đó. `-exportcert -rfc` xuất PEM certificate công khai, **không xuất private key**.
+`-printcert` only **prints contents** and does not verify whether a client trusts that cert. `-exportcert -rfc` exports the public PEM certificate, **never exporting the private key**.
 
-### 3.3. Tạo truststore tốt và truststore sai (test)
+### 3.3. Creating Good and Wrong Truststores (Test)
 
 ```powershell
 keytool -importcert -alias server -file server.pem -keystore trust-good.p12 -storetype PKCS12 -storepass $env:TLS_DEMO_PASSWORD -noprompt
@@ -140,11 +140,11 @@ keytool -list -v -keystore trust-good.p12 -storetype PKCS12 -storepass $env:TLS_
 keytool -list -v -keystore trust-other.p12 -storetype PKCS12 -storepass $env:TLS_DEMO_PASSWORD
 ```
 
-`trust-good` có alias server là `trustedCertEntry`, không có private key; `trust-other` chỉ có certificate không liên quan. `-noprompt` chỉ phù hợp **đúng certificate do bạn tự sinh cho test**, hoặc đã đối chiếu fingerprint qua kênh đáng tin. Không dùng để import một CA không xác thực nguồn vào production truststore.
+`trust-good` contains alias `server` as a `trustedCertEntry` with no private key; `trust-other` contains only an unrelated certificate. `-noprompt` is appropriate only for **a certificate you generated for testing**, or one whose fingerprint was verified via a trusted channel. Never use it to import an unverified CA into a production truststore.
 
-### 3.4. Shell Linux/macOS
+### 3.4. Linux/macOS Shell
 
-Lệnh `keytool` dùng flags tương đương; cú pháp export env khác. Ví dụ:
+`keytool` commands use identical flags; environment variable export syntax differs. For example:
 
 ```bash
 export TLS_DEMO_PASSWORD='demo-only-331-not-for-production'
@@ -155,11 +155,11 @@ keytool -importcert -alias server -file server.pem -keystore trust-good.p12 -sto
 keytool -list -v -keystore trust-good.p12 -storetype PKCS12 -storepass "$TLS_DEMO_PASSWORD"
 ```
 
-Để chạy toàn bộ fixture trên POSIX, tạo cả ba `.p12` và export hai `.pem` như Windows nhưng thay `$env:TLS_DEMO_PASSWORD` bằng `"$TLS_DEMO_PASSWORD"`. Không đè lên files của dịch vụ thật.
+To run the full fixture on POSIX, create all three `.p12` files and export both `.pem` files as on Windows, replacing `$env:TLS_DEMO_PASSWORD` with `"$TLS_DEMO_PASSWORD"`. Do not overwrite files belonging to real services.
 
-## 4. Java HttpClient: đúng truststore, đúng SSLContext, đúng hostname
+## 4. Java HttpClient: Right Truststore, Right SSLContext, Right Hostname
 
-### 4.1. Nạp PKCS12 riêng bằng TrustManagerFactory
+### 4.1. Loading a Dedicated PKCS12 via TrustManagerFactory
 
 ```java
 KeyStore trust = KeyStore.getInstance("PKCS12");
@@ -179,11 +179,11 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **snippet** (cần imports và `char[] password` đã có), không phải class chạy độc lập. Khởi tạo `SSLContext` bằng **TrustManagers có trust anchors rõ ràng**; không tạo một `X509TrustManager` luôn chấp nhận certificate.
+This is a **snippet** (requiring imports and an existing `char[] password`), not a standalone class. Initialize `SSLContext` with **`TrustManager`s holding explicit trust anchors**; never create an `X509TrustManager` that always accepts certificates.
 
-Khi cần mTLS, client `SSLContext.init(clientKeyManagers, trustServerManagers, ...)`; client key managers phải nạp từ `client.p12` có private key/cert tương ứng.
+For mTLS, call `SSLContext.init(clientKeyManagers, trustServerManagers, ...)`; `clientKeyManagers` must be loaded from `client.p12` holding the matching private key/cert.
 
-### 4.2. Gửi HTTPS request và xem TLS session
+### 4.2. Sending an HTTPS Request and Inspecting the TLS Session
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -201,25 +201,25 @@ response.sslSession().ifPresent(session -> {
 });
 ```
 
-Snippet cần server ở port 8443. `HttpResponse.sslSession()` trả `Optional<SSLSession>` cho HTTPS response; phiên bản TLS/cipher không phải chuỗi cố định mọi môi trường. Khi kiểm thử cần ghi nhận kết quả **đã thương lượng**, không chỉ tập protocols yêu cầu.
+Snippet requires a server on port 8443. `HttpResponse.sslSession()` returns `Optional<SSLSession>` for HTTPS responses; the TLS version/cipher is not fixed across all environments. When testing, record what was **actually negotiated**, not just the requested protocol set.
 
-### 4.3. Bảng positive/negative tests quan trọng
+### 4.3. Matrix of Important Positive/Negative Tests
 
-| Server certificate | Client trust | URL host | Kỳ vọng |
+| Server Certificate | Client Trust | URL Host | Expected |
 | --- | --- | --- | --- |
 | `server.p12` IP SAN=127.0.0.1 | `trust-good` | `127.0.0.1` | **PASS** |
-| `server.p12` self-signed | JDK default trust không có cert test | `127.0.0.1` | **FAIL trust** |
+| `server.p12` self-signed | JDK default trust lacking test cert | `127.0.0.1` | **FAIL trust** |
 | `server.p12` | `trust-other` | `127.0.0.1` | **FAIL trust** |
-| `other.p12` SAN chỉ `other.test` | `trust-other`, tin đúng other cert | `127.0.0.1` | **FAIL hostname** |
-| `server.p12`, server NEED client cert | `trust-good`, client thiếu keypair | `127.0.0.1` | **FAIL mTLS** |
-| `server.p12`, server NEED client cert | `trust-good` + `client.p12` identity, server tin client | `127.0.0.1` | **PASS mTLS** |
-| Server chỉ `TLSv1.2` | Client chỉ `TLSv1.3` | SAN/trust đúng | **FAIL protocol** |
+| `other.p12` SAN `other.test` only | `trust-other`, trusts exact other cert | `127.0.0.1` | **FAIL hostname** |
+| `server.p12`, server NEED client cert | `trust-good`, client lacks keypair | `127.0.0.1` | **FAIL mTLS** |
+| `server.p12`, server NEED client cert | `trust-good` + `client.p12` identity, server trusts client | `127.0.0.1` | **PASS mTLS** |
+| Server `TLSv1.2` only | Client `TLSv1.3` only | Valid SAN/trust | **FAIL protocol** |
 
-**Điểm mấu chốt:** Hai hàng trust mismatch và hostname mismatch đều thất bại, **nhưng nguyên nhân khác nhau**. Không sửa SAN lỗi bằng cách thêm CA nữa; không sửa trust lỗi bằng cách đổi hostname cho trùng CN.
+**Key takeaway:** Both the trust-mismatch and hostname-mismatch rows fail, **but for different reasons**. Do not fix a broken SAN by adding another CA; do not fix broken trust by changing the hostname to match CN.
 
-### 4.4. `javax.net.ssl.trustStore` có tác dụng ở đâu?
+### 4.4. Where Does `javax.net.ssl.trustStore` Apply?
 
-Đối với Java code dùng default JSSE trust context, JVM có thể được cấu hình bằng startup options:
+For Java code using the default JSSE trust context, the JVM can be configured via startup options:
 
 ```text
 -Djavax.net.ssl.trustStore=trust-good.p12
@@ -227,15 +227,15 @@ Snippet cần server ở port 8443. `HttpResponse.sslSession()` trả `Optional<
 -Djavax.net.ssl.trustStorePassword=demo-only-331-not-for-production
 ```
 
-Đây là **ba startup options minh họa**, không phải ba shell commands độc lập. Mật khẩu ở dòng lệnh có thể bị lộ, chỉ dùng với fixture test. Khi ứng dụng đã truyền `builder.sslContext(customTls)`, những JVM options trên **không tự thay** TrustManagers đã init trong `customTls`. Hãy kiểm tra JVM/process/SSLContext thực sự của client đang lỗi.
+These are **three illustrative startup options**, not three standalone shell commands. Passwords on the command line can be exposed; use only for test fixtures. When an application has passed `builder.sslContext(customTls)`, those JVM options **do not automatically swap** the `TrustManager`s initialized inside `customTls`. Always verify the actual JVM/process/`SSLContext` of the failing client.
 
-**Không tự import leaf test certificate vào `$JAVA_HOME/lib/security/cacerts` hay chạy `keytool -cacerts`** để thay đổi trust của các ứng dụng khác. Hãy dùng truststore riêng với kiểm tra fingerprint.
+**Never import a test leaf certificate into `$JAVA_HOME/lib/security/cacerts` or run `keytool -cacerts`** to alter trust for other applications. Use a separate truststore with fingerprint verification.
 
-## 5. HttpsURLConnection và raw SSLSocket có khác nhau
+## 5. HttpsURLConnection and Raw SSLSocket Differ
 
 ### 5.1. HttpsURLConnection
 
-`HttpsURLConnection` vẫn có trong Java hiện nay. Nó làm HTTPS endpoint verification theo mặc định. Khi cần truststore riêng:
+`HttpsURLConnection` remains available in current Java. It performs HTTPS endpoint verification by default. When a custom truststore is needed:
 
 ```java
 HttpsURLConnection conn = (HttpsURLConnection)
@@ -253,11 +253,11 @@ try {
 }
 ```
 
-Đây là snippet, cần `SSLContext tls` và imports; server phải đang phục vụ port 8443. **Không** gọi `conn.setHostnameVerifier((h,s)->true)` hay thay default verifier để bypass lỗi. Bài runnable đã kiểm thử HttpsURLConnection với đúng trust+SAN hoạt động.
+This is a snippet requiring `SSLContext tls` and imports; the server must be listening on port 8443. **Never** call `conn.setHostnameVerifier((h, s) -> true)` or replace the default verifier to bypass errors. The runnable lesson verifies `HttpsURLConnection` works with valid trust + SAN.
 
 ### 5.2. Raw SSLSocket
 
-`SSLSocket` và `SSLEngine` là JSSE APIs cấp thấp. Theo JSSE reference, **raw sockets không tự bắt buộc HTTPS hostname identification** như các HTTP clients chuyên dụng. Trước handshake:
+`SSLSocket` and `SSLEngine` are low-level JSSE APIs. Per the JSSE reference, **raw sockets do not automatically enforce HTTPS hostname identification** like specialized HTTP clients. Before the handshake:
 
 ```java
 try (SSLSocket socket = (SSLSocket) tls.getSocketFactory()
@@ -272,63 +272,63 @@ try (SSLSocket socket = (SSLSocket) tls.getSocketFactory()
 }
 ```
 
-Snippet này yêu cầu `tls` có trust managers đúng. `setEndpointIdentificationAlgorithm("HTTPS")` khiến trust/hostname kiểm tra ở tầng TLS handshake theo quy tắc HTTPS. Nếu certificate `other.p12` được client tin nhưng không có IP SAN, raw socket có endpoint identification phải **fail**.
+This snippet requires `tls` with proper trust managers. `setEndpointIdentificationAlgorithm("HTTPS")` causes trust/hostname validation to run during the TLS handshake per HTTPS rules. If certificate `other.p12` is trusted by the client yet lacks an IP SAN, a raw socket with endpoint identification must **fail**.
 
-### 5.3. SNI không phải hostname verification
+### 5.3. SNI Is Not Hostname Verification
 
-SNI giúp server biết tên ảo để chọn certificate, nhưng **không tự chứng minh** certificate chọn được khớp tên URL người dùng muốn gọi. Endpoint identification vẫn cần kiểm tra SAN. Dùng đúng URL hostname/IP, SNI và truststore tương ứng; không bỏ xác minh vì đã gửi SNI.
+SNI tells the server which virtual host name to select a certificate for, yet **does not prove** the selected certificate matches the URL name the user wants to reach. Endpoint identification must still check the SAN. Use matching URL hostname/IP, SNI, and truststore; never skip verification just because SNI was sent.
 
-## 6. Curl: --cacert và --resolve (theo TLS backend)
+## 6. Curl: `--cacert` and `--resolve` (Depending on TLS Backend)
 
-Trước hết kiểm tra chính binary đang dùng:
+First inspect the exact binary being invoked:
 
 ```powershell
 curl.exe -V
 ```
 
-Trong Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest` nên dùng `curl.exe` để gọi curl CLI. Trên máy đã QA, curl.exe là **8.21.0 với Schannel backend**; OpenSSL không có trên PATH. Điều này không cho phép khẳng định mọi máy đều dùng Schannel: OpenSSL-backed curl và Windows native CA store có policy khác.
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`, so use `curl.exe` to invoke the curl CLI. On the QA machine, `curl.exe` was **8.21.0 with the Schannel backend**; `openssl` was not on PATH. Do not assume every machine uses Schannel: OpenSSL-backed curl and the Windows native CA store enforce different policies.
 
-### 6.1. Một kết nối CLI mẫu có trust rõ ràng
+### 6.1. Sample CLI Connection with Explicit Trust
 
-Các lệnh sau giả định **một HTTPS test server khác đang phục vụ tại 127.0.0.1:8443**, với certificate `server.pem` tương ứng. Chương trình Java chính ở mục 8 chọn port ngẫu nhiên, chạy xong tự đóng; **không thể gọi curl vào nó sau khi chương trình đã thoát**. Muốn dùng CLI thật, giữ server thử riêng đang chạy hoặc chỉnh test harness để server chờ.
+The commands below assume **a separate HTTPS test server is listening on `127.0.0.1:8443`** with the corresponding `server.pem` certificate. The main Java program in Section 8 binds a random port and exits once finished; **you cannot curl it after the program has exited**. To run real CLI commands, keep a separate test server running or adapt the test harness to wait.
 
 ```powershell
 curl.exe --verbose --cacert server.pem https://127.0.0.1:8443/probe
 ```
 
-`--cacert` cung cấp PEM certificate/CA data để verify peer. Với IP URL, cert phải có **IP SAN=127.0.0.1**. `--verbose` cung cấp TLS/HTTP traces; không lưu private data. Không dùng `curl -k` hay `curl --insecure`: bỏ xác minh peer khiến positive test mất giá trị.
+`--cacert` supplies PEM certificate/CA data to verify the peer. For an IP URL, the cert must have **IP SAN=127.0.0.1**. `--verbose` prints TLS/HTTP traces; do not store private data. Never use `curl -k` or `curl --insecure`: disabling peer verification renders positive tests meaningless.
 
-### 6.2. --resolve thay địa chỉ kết nối, không thay hostname URL
+### 6.2. `--resolve` Changes Connection Address, Not URL Hostname
 
 ```powershell
 curl.exe --verbose --cacert server.pem --resolve localhost:8443:127.0.0.1 https://localhost:8443/probe
 ```
 
-`--resolve host:port:IP` khiến curl kết nối tới địa chỉ IP đã chỉ định nhưng **giữ host trong URL** để dùng trong HTTPS name checking/HTTP Host semantics. Đây là cách test một virtual host trước khi DNS public được cập nhật mà **không bypass TLS identity**.
+`--resolve host:port:IP` directs curl to connect to the specified IP address while **keeping the host from the URL** for HTTPS name checking and HTTP `Host` semantics. This is how to test a virtual host before public DNS updates **without bypassing TLS identity**.
 
-Negative case, nếu server chỉ trình cert SAN localhost/127.0.0.1:
+Negative case, when the server presents only a cert with SAN `localhost`/`127.0.0.1`:
 
 ```powershell
 curl.exe --verbose --cacert server.pem --resolve wrong.test:8443:127.0.0.1 https://wrong.test:8443/probe
 ```
 
-Tên `wrong.test` không được cấp trong cert, nên verification phải fail, với điều kiện server không đổi sang cert khác theo SNI. Nếu môi trường có proxy variables, `--noproxy "*"` giúp ép loopback test không qua proxy.
+`wrong.test` is not present in the cert, so verification must fail, provided the server does not switch to another cert via SNI. If proxy variables exist in the environment, `--noproxy "*"` forces loopback tests to bypass proxies.
 
-### 6.3. curl (60) chưa nói là lỗi protocol
+### 6.3. curl (60) Does Not Automatically Mean a Protocol Bug
 
-curl code 60 thường chỉ lỗi **certificate verification**, gồm unknown CA hoặc hostname mismatch tùy backend. Kiểm tra cert/chain/SAN/trust source trước; không giải quyết bằng `--insecure`. Schannel curl thường dùng native Windows roots, còn OpenSSL backend thường dùng CA bundle/file; một JDK `trust-good.p12` **không tự trở thành trust của curl**.
+curl exit code 60 typically indicates a **certificate verification** error, including unknown CA or hostname mismatch depending on backend. Check cert/chain/SAN/trust source first; never fix it with `--insecure`. Schannel curl typically uses native Windows roots, while OpenSSL-backed curl typically uses a CA bundle/file; a JDK `trust-good.p12` **does not automatically become curl's truststore**.
 
-### 6.4. mTLS bằng curl
+### 6.4. mTLS with curl
 
-curl có `--cert` và `--key` cho client identity phù hợp backend/format. Không trích xuất private key production chỉ để chạy lệnh debug. Nếu sử dụng PEM key/cert thực sự được cấp quyền cho test, áp file permissions và tránh password/history leakage. Fixture Java bên dưới kiểm tra mTLS bằng KeyManagerFactory từ `client.p12` mà không cần xuất private key.
+curl provides `--cert` and `--key` for client identity matching the backend/format. Never extract production private keys just to run debug commands. If using authorized test PEM keys/certs, restrict file permissions and avoid password/history exposure. The Java fixture below tests mTLS using `KeyManagerFactory` from `client.p12` without exporting private keys.
 
-## 7. OpenSSL s_client: thêm xác minh thực sự, không chỉ CONNECTED
+## 7. OpenSSL `s_client`: Enforce Real Verification, Not Just CONNECTED
 
-`openssl s_client` là một TLS diagnostic tool, **không phải HTTP client hoàn chỉnh**. Theo OpenSSL 3.5 manual, nó có thể tiếp tục sau verification errors nhằm in đủ dấu vết; **`-verify_return_error`** cần có nếu muốn fail khi certificate verification thất bại. `-servername` chỉ gửi SNI, không thay `-verify_hostname`.
+`openssl s_client` is a TLS diagnostic tool, **not a full HTTP client**. Per the OpenSSL 3.5 manual, it may continue past verification errors to print diagnostics; **`-verify_return_error`** is required to fail when certificate verification fails. `-servername` only sends SNI and does not replace `-verify_hostname`.
 
-**Các lệnh OpenSSL dưới đây dựa trên tài liệu chính thức, chưa được thực thi trong môi trường QA vì không có openssl executable.** Chúng giả định TLS server test đang nghe port 8443 và gửi cert tương ứng với `server.pem`.
+**The OpenSSL commands below are based on official documentation and were not executed in the QA environment because no `openssl` executable was installed.** They assume a test TLS server listening on port 8443 serving a cert matching `server.pem`.
 
-### 7.1. Kiểm tra trusted certificate và IP SAN
+### 7.1. Checking Trusted Certificate and IP SAN
 
 ```bash
 openssl s_client \
@@ -339,9 +339,9 @@ openssl s_client \
   -brief
 ```
 
-`-CAfile` nhận PEM CA/trusted cert, không phải PKCS12 chứa server private key. `-verify_ip` bắt buộc certificate match IP. `-verify_return_error` làm lệnh dừng khi verify errors thay vì chỉ in cảnh báo.
+`-CAfile` accepts PEM CA/trusted certs, not a PKCS12 holding a server private key. `-verify_ip` requires the certificate to match the IP. `-verify_return_error` causes the command to fail on verification errors instead of only printing a warning.
 
-### 7.2. Kiểm tra DNS hostname và SNI độc lập
+### 7.2. Checking DNS Hostname and SNI Independently
 
 ```bash
 openssl s_client \
@@ -353,7 +353,7 @@ openssl s_client \
   -brief
 ```
 
-`-servername localhost` = SNI. `-verify_hostname localhost` = kiểm tra certificate SAN. Negative test:
+`-servername localhost` = SNI. `-verify_hostname localhost` = check certificate SAN. Negative test:
 
 ```bash
 openssl s_client \
@@ -365,28 +365,28 @@ openssl s_client \
   -brief
 ```
 
-Khi server vẫn trình cert chỉ cho localhost/127.0.0.1, hostname sai phải fail. Nếu SNI làm virtual host chọn cert khác, xác minh certificate **thực** được trình rồi mới kết luận.
+When the server still presents a cert valid only for `localhost`/`127.0.0.1`, a wrong hostname must fail. If SNI causes a virtual host to serve another cert, verify the **actual** presented certificate before drawing conclusions.
 
-### 7.3. -showcerts không đồng nghĩa chain trusted
+### 7.3. `-showcerts` Does Not Mean the Chain Is Trusted
 
-`-showcerts` giúp xem certificates do server gửi, không chứng minh những certificates đó đều thuộc trust anchors đáng tin. Đồng thời `s_client` có thể handshake được nhưng chưa gửi HTTP request. Muốn kiểm tra HTTP status/body, dùng curl hoặc HttpClient. Nếu đang debug TLS thuần, OpenSSL giúp tách certificate/handshake khỏi routing layer.
+`-showcerts` displays certificates sent by the server, without proving those certificates belong to trusted anchors. Also `s_client` may handshake without sending an HTTP request. To check HTTP status/body, use curl or `HttpClient`. When debugging pure TLS, OpenSSL helps separate certificate/handshake issues from routing layers.
 
-## 8. Chương trình Java 17+ kiểm thử handshake/truststore/hostname thực
+## 8. Java 17+ Program Testing Real Handshakes/Truststores/Hostnames
 
-### 8.1. Setup và phương pháp
+### 8.1. Setup and Methodology
 
-File **`TlsTrustHostnameDemo.java`** bên dưới sử dụng:
-- `HttpsServer` (JDK module `jdk.httpserver`) chỉ bind `127.0.0.1`, port 0 cho OS chọn.
-- `java.net.http.HttpClient` gửi HTTPS thực, không mock TLS.
-- `HttpsURLConnection` dùng SSLContext custom.
-- `SSLSocket` với HTTPS endpoint identification.
-- Ba certificates `server.p12`/`other.p12`/`client.p12` và hai PKCS12 truststores `trust-good.p12`/`trust-other.p12`.
-- `SSLContext` + KeyManagerFactory/TrustManagerFactory; mTLS server đòi client identity.
-- Timeouts, try-with-resources và shutdown executor/server sau mỗi scenario.
+The file **`TlsTrustHostnameDemo.java`** below uses:
+- `HttpsServer` (JDK module `jdk.httpserver`) bound solely to `127.0.0.1`, OS-assigned port `0`.
+- `java.net.http.HttpClient` sending real HTTPS, no TLS mocking.
+- `HttpsURLConnection` with a custom `SSLContext`.
+- `SSLSocket` with HTTPS endpoint identification.
+- Three certificates `server.p12`/`other.p12`/`client.p12` and two PKCS12 truststores `trust-good.p12`/`trust-other.p12`.
+- `SSLContext` + `KeyManagerFactory`/`TrustManagerFactory`; mTLS server requires client identity.
+- Timeouts, try-with-resources, and server/executor shutdown after each scenario.
 
-Các negative tests **không yêu cầu exact exception message** vì thông điệp TLS tùy JSSE provider/JDK. Chúng xác minh không có HTTPS response/hợp lệ khi trust, hostname hoặc protocol sai. Positive tests xác minh HTTP 200, body UTF-8, TLS session, cipher suite, server principal. Cả hai phía kiểm chứng mTLS bằng request và body chứa verified client principal.
+Negative tests **do not require exact exception messages** because TLS messages depend on the JSSE provider/JDK. They verify no valid HTTPS response is received when trust, hostname, or protocol fails. Positive tests verify HTTP 200, UTF-8 body, TLS session, cipher suite, and server principal. Both sides verify mTLS via a request and response body containing the verified client principal.
 
-### 8.2. Toàn bộ mã nguồn `TlsTrustHostnameDemo.java`
+### 8.2. Complete Source `TlsTrustHostnameDemo.java`
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -455,7 +455,7 @@ public final class TlsTrustHostnameDemo {
     }
 
     private static SSLContext serverContext(KeyStore serverKeys, char[] password,
-                                             KeyStore trustedClients)
+                                            KeyStore trustedClients)
             throws Exception {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(keyManagers(serverKeys, password).getKeyManagers(),
@@ -466,8 +466,8 @@ public final class TlsTrustHostnameDemo {
     }
 
     private static SSLContext clientContext(KeyStore serverTrust,
-                                             KeyStore clientIdentity,
-                                             char[] password)
+                                            KeyStore clientIdentity,
+                                            char[] password)
             throws Exception {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(clientIdentity == null ? null :
@@ -768,18 +768,18 @@ public final class TlsTrustHostnameDemo {
 }
 ```
 
-### 8.3. Biên dịch và chạy
+### 8.3. Compile and Run
 
-Cần tạo các fixtures bằng `keytool` ở mục 3 trước. Khi `TLS_DEMO_PASSWORD` đúng với mật khẩu các keystores và các files nằm trong cùng thư mục test:
+Generate the fixtures using `keytool` in Section 3 first. Once `TLS_DEMO_PASSWORD` matches the keystore password and the files are in the same test directory:
 
 ```bash
 javac --release 17 TlsTrustHostnameDemo.java
 java TlsTrustHostnameDemo server.p12 other.p12 client.p12 trust-good.p12 trust-other.p12 server.pem
 ```
 
-Không cần framework, không có kết nối Internet; runtime phải có `jdk.httpserver` và `java.net.http`. Với named modules, khai báo `requires jdk.httpserver;` và `requires java.net.http;`. App tự dừng server/executor sau test. Các files certificates/class tạm của lượt QA được dọn trong random directory dưới TEMP; không sửa repository.
+No framework or Internet connection is required; the runtime must include `jdk.httpserver` and `java.net.http`. With named modules, declare `requires jdk.httpserver;` and `requires java.net.http;`. The app stops the server/executor automatically after the test. Temporary certificate/class files from the QA run were cleaned up in a random directory under `TEMP`; the repository was unmodified.
 
-### 8.4. Stdout thực tế trên Windows OpenJDK 24
+### 8.4. Actual Stdout on Windows OpenJDK 24
 
 ```text
 serverPrivateKeyPresent=true
@@ -820,202 +820,202 @@ tls12Negotiated=true
 tls13OnlyClientRejected=true
 ```
 
-**36/36 PASS**. Mỗi dòng `name=true` chỉ in khi điều kiện đúng; `check` ném `AssertionError` khi sai. Đây là kết quả từ các HTTPS sockets thực bằng Java 17-compatible source trên OpenJDK 24, không phải mock hoặc ví dụ stdout suy đoán. Các negative cases xác minh **kết nối thất bại**; không hardcode exact SSL exception message (phụ thuộc provider/JDK).
+**36/36 PASS**. Each `name=true` line prints only when the condition holds; `check` throws `AssertionError` otherwise. These are results from real HTTPS sockets using Java 17-compatible source on OpenJDK 24, not mocks or guessed stdout examples. Negative cases verify that the **connection failed**; exact SSL exception messages (which depend on provider/JDK) are not hardcoded.
 
-### 8.5. Ý nghĩa kết quả
+### 8.5. Meaning of Results
 
-| Nhóm | Assertion đặc trưng | Kết luận |
+| Group | Characteristic Assertions | Conclusion |
 | --- | --- | --- |
-| PKCS12 | `serverPrivateKeyPresent`, `trustGoodContainsCertOnly` | Identity có key, truststore chỉ có cert |
-| Trust anchors | `trustedServerCertMatches`, `unrelatedCertDiffers` | Tập tin đúng/sai khác nhau |
-| SAN | `serverIpSanPresent`, `otherIpSanMissing` | Phân biệt server cert SAN có/không có IP |
-| PEM | `serverPemExported` | keytool xuất public certificate |
-| HTTPS session | `trustedClientHttp200`, `clientSslSessionAvailable` | TLS và HTTP 200 thành công |
-| Negotiation | `negotiatedProtocolModern`, `cipherSuiteNotEmpty` | TLS1.2/TLS1.3 và cipher đã thương lượng |
-| Java client alternatives | `httpsUrlConnectionWorks`, `rawSocketEndpointVerified` | HttpsURLConnection và SSLSocket chấp nhận đúng trust+SAN |
-| Trust negative | `defaultTrustRejectsSelfSigned`, `unrelatedTrustRejectsServer` | Default/unrelated trust không tin server |
-| Hostname negative | `wrongNameServerCertTrustedButMismatch`, `httpClientRejectsWrongIpSan`, `rawSocketRejectsWrongIpSan` | **Trust đúng certificate vẫn fail vì SAN sai** |
-| mTLS negative | `mutualTlsRejectsNoClientIdentity` | Server NEED cert và client thiếu key bị từ chối |
-| mTLS positive | `mutualTlsHttp200`, `mutualTlsPeerPrincipal` | Server tin client cert, lấy principal và trả body |
-| Protocol mismatch | `tls12Negotiated`, `tls13OnlyClientRejected` | Server TLS1.2-only và client TLS1.3-only không chung protocol |
+| PKCS12 | `serverPrivateKeyPresent`, `trustGoodContainsCertOnly` | Identity has key; truststore holds cert only |
+| Trust anchors | `trustedServerCertMatches`, `unrelatedCertDiffers` | Correct vs. wrong stores are distinct |
+| SAN | `serverIpSanPresent`, `otherIpSanMissing` | Distinguishes server cert SAN with vs. without IP |
+| PEM | `serverPemExported` | `keytool` exports public certificate |
+| HTTPS session | `trustedClientHttp200`, `clientSslSessionAvailable` | TLS and HTTP 200 succeed |
+| Negotiation | `negotiatedProtocolModern`, `cipherSuiteNotEmpty` | TLS 1.2/TLS 1.3 and cipher negotiated |
+| Java client alternatives | `httpsUrlConnectionWorks`, `rawSocketEndpointVerified` | `HttpsURLConnection` and `SSLSocket` accept valid trust+SAN |
+| Trust negative | `defaultTrustRejectsSelfSigned`, `unrelatedTrustRejectsServer` | Default/unrelated trust does not trust server |
+| Hostname negative | `wrongNameServerCertTrustedButMismatch`, `httpClientRejectsWrongIpSan`, `rawSocketRejectsWrongIpSan` | **Trusting the right certificate still fails when SAN is wrong** |
+| mTLS negative | `mutualTlsRejectsNoClientIdentity` | Server NEED cert rejects client lacking key |
+| mTLS positive | `mutualTlsHttp200`, `mutualTlsPeerPrincipal` | Server trusts client cert, reads principal, returns body |
+| Protocol mismatch | `tls12Negotiated`, `tls13OnlyClientRejected` | TLS 1.2-only server and TLS 1.3-only client share no protocol |
 
-**Phạm vi kiểm thử:** 36 tests xác minh fixture OpenJDK 24, không đánh giá public CA, CRL/OCSP, certificate rotation, proxy, TLS termination public, browser policy, OpenSSL executable, HTTP body quotas hay một production security audit.
+**Test scope:** 36 tests verify the OpenJDK 24 fixture; they do not evaluate public CAs, CRL/OCSP, certificate rotation, proxies, public TLS termination, browser policies, the OpenSSL executable, HTTP body quotas, or a production security audit.
 
-## 9. Troubleshooting theo lỗi thực tế
+## 9. Troubleshooting Real-World Errors
 
-### 9.1. `PKIX path building failed` trong Java nhưng curl truy cập được
+### 9.1. `PKIX path building failed` in Java While curl Connects
 
-Đầu tiên kiểm tra curl TLS backend: trên Windows Schannel có thể dùng native Windows roots, trong khi Java dùng JDK truststore hoặc custom SSLContext. Đọc JVM startup options và code xây client, xác minh CA/certificate chain được cấp phép rồi import **vào truststore riêng của app**. Không chỉnh global JDK cacerts nếu chỉ một ứng dụng cần trust và không dùng X509TrustManager trust-all.
+First check curl's TLS backend: on Windows, Schannel may use native Windows roots, while Java uses the JDK truststore or a custom `SSLContext`. Inspect JVM startup options and client-builder code, verify the authorized CA/certificate chain, and import it **into the app's dedicated truststore**. Never edit global JDK `cacerts` if only one app needs trust, and never use a trust-all `X509TrustManager`.
 
-### 9.2. Java báo “No subject alternative names matching”
+### 9.2. Java Reports "No subject alternative names matching"
 
-Đã trust chain không đủ. Kiểm tra URL host là IP hay DNS, xem SAN bằng `keytool -printcert -v`, và xét SNI nếu virtual host có nhiều certificates. Trường hợp `https://127.0.0.1` cần IP SAN cho `127.0.0.1`; certificate chỉ có DNS SAN `localhost` không được giả định match IP. Sửa SAN/certificate hoặc URL đích đúng, không disable HostnameVerifier.
+Trusting the chain is not enough. Check whether the URL host is an IP or DNS name, inspect SANs via `keytool -printcert -v`, and consider SNI if a virtual host serves multiple certificates. `https://127.0.0.1` requires an IP SAN for `127.0.0.1`; a certificate with only DNS SAN `localhost` must not be assumed to match the IP. Fix the SAN/certificate or target URL properly rather than disabling `HostnameVerifier`.
 
-### 9.3. `s_client` hiển thị cert nhưng Java không trust
+### 9.3. `s_client` Displays the Cert, Yet Java Does Not Trust It
 
-Lệnh OpenSSL có sử dụng `-verify_return_error` và `-verify_hostname/-verify_ip` không? Nếu chỉ có `-servername` thì đó là SNI. Java SSLContext còn có TrustManagers riêng, không dùng OpenSSL `-CAfile`. Test cả hai theo tool-specific truststore và policy.
+Did the OpenSSL command pass `-verify_return_error` and `-verify_hostname`/`-verify_ip`? If only `-servername` was passed, that is just SNI. Java's `SSLContext` also uses its own `TrustManager`s, not OpenSSL's `-CAfile`. Test both against their respective tool-specific truststores and policies.
 
-### 9.4. mTLS báo handshake failure
+### 9.4. mTLS Reports Handshake Failure
 
-Server có `setNeedClientAuth(true)` và TrustManager tin client CA/cert không? Client có `KeyManagerFactory` từ đúng keypair `client.p12` không? Certificate có EKU clientAuth và thời hạn đúng không? Nếu TLS terminate ở gateway, xác định bên nào thực sự xác minh client certificate; đừng tin header forwarded identity của client trực tiếp.
+Does the server call `setNeedClientAuth(true)` and have a `TrustManager` trusting the client CA/cert? Does the client have a `KeyManagerFactory` loaded with the right `client.p12` keypair? Does the certificate have EKU `clientAuth` and valid dates? If TLS terminates at a gateway, check which component actually verifies the client certificate; never trust a client-supplied forwarded identity header directly.
 
-### 9.5. Server TLS1.2-only, client TLS1.3-only
+### 9.5. Server Is TLS 1.2-Only, Client Is TLS 1.3-Only
 
-Không có protocol chung nên fail **dù trust+SAN đúng**. Kiểm tra enabled protocols, suites, `jdk.tls.disabledAlgorithms` và provider policy. Dùng profile TLS1.3/TLS1.2 được hỗ trợ; không bật SSLv3 hoặc TLS1.0/1.1 chỉ để kết nối được.
+There is no common protocol, so the handshake fails **even if trust+SAN are valid**. Check enabled protocols, suites, `jdk.tls.disabledAlgorithms`, and provider policies. Use a supported TLS 1.3/TLS 1.2 profile; never enable SSLv3 or TLS 1.0/1.1 just to connect.
 
-### 9.6. HTTP 401/403 sau TLS thành công
+### 9.6. HTTP 401/403 After TLS Succeeds
 
-Đây là lớp HTTP/application authentication/authorization. Certificate/trust/hostname có thể đã ổn. Không dùng import CA hoặc đổi TLS cipher như cách sửa một lỗi phân quyền nghiệp vụ.
+This is the HTTP/application authentication/authorization layer. Certificate/trust/hostname are likely fine. Do not import CAs or change TLS ciphers to fix a business authorization error.
 
-## 10. JSSE debug đúng mức
+## 10. Proper JSSE Debugging
 
-Khi cần quan sát handshake và trust decisions trong JVM test:
+When observing handshakes and trust decisions in a test JVM:
 
 ```text
 -Djavax.net.debug=ssl,handshake,trustmanager
 ```
 
-Đây là **một JVM startup argument**, không phải shell command độc lập. Có thể thêm `keymanager` nếu debug client certificate selection. Các chế độ `all`/`packet`/`plaintext` có thể tạo logs rất nhạy cảm; không bật trên production traffic một cách vô kiểm soát. JSSE debug format thay đổi theo JDK, không viết business logic parse exact log messages.
+This is a **JVM startup argument**, not a standalone shell command. You can add `keymanager` when debugging client certificate selection. Modes like `all`/`packet`/`plaintext` produce very sensitive logs; never enable them uncontrolled on production traffic. JSSE debug output formats change across JDKs; never write business logic parsing exact debug log lines.
 
-Luôn ghi:
+Always record:
 - Runtime/JDK version.
-- Endpoint URL hostname/IP, port, SNI và proxy.
-- Cert subject/issuer/fingerprint/SAN đã sanitize.
-- Which truststore/SSLContext/provider/TLS backend.
-- Negotiated protocol/cipher hoặc loại handshake failure.
-- HTTP status nếu handshake đã hoàn thành.
+- Endpoint URL hostname/IP, port, SNI, and proxy.
+- Sanitized cert subject/issuer/fingerprint/SAN.
+- Which truststore/`SSLContext`/provider/TLS backend was used.
+- Negotiated protocol/cipher or handshake failure category.
+- HTTP status if the handshake succeeded.
 
-Không in private keys, passwords, full Authorization headers hoặc request bodies.
+Never print private keys, passwords, full `Authorization` headers, or request bodies.
 
-## 11. Sai lầm phổ biến và cách phòng tránh
+## 11. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Thực hành đúng |
+| Mistake | Consequence | Good Practice |
 | --- | --- | --- |
-| Tưởng `keytool -printcert` là cert trusted | Chỉ in certificate | Kiểm tra truststore client thực |
-| Import server private key sang client | Lộ private key | Chỉ import public cert/CA |
-| `-noprompt` với cert không rõ nguồn | Tin attacker cert | Kiểm tra SHA-256 fingerprint/issuer trước |
-| Import test cert vào cacerts global | Ảnh hưởng nhiều ứng dụng | Truststore riêng |
-| Java truststore được coi là curl truststore | Backend khác | `curl -V` và trust policy riêng |
-| Curl OK được coi là Java OK | TLS implementation khác | Test Java client thực |
-| `curl -k` để “fix” | Mất certificate verification | Sửa issuer/SAN đúng |
-| OpenSSL in CONNECTED = trusted | `s_client` có thể tiếp tục sau error | `-verify_return_error` |
-| Chỉ dùng `-servername` | SNI không kiểm tra tên cert | `-verify_hostname/-verify_ip` |
-| Dùng URL IP nhưng cert chỉ có DNS SAN | Hostname mismatch | Cấp IP SAN hoặc URL DNS đúng |
-| Tắt HostnameVerifier của HttpsURLConnection | MITM risk | Giữ default verification |
-| Raw SSLSocket không bật endpoint check | Trust cert sai tên | `setEndpointIdentificationAlgorithm("HTTPS")` |
-| Dùng trust-all X509TrustManager | Tin mọi cert giả | TrustManagerFactory từ store được kiểm soát |
-| Chỉ sửa JVM `trustStore` khi code có custom context | Không tác dụng | Kiểm tra builder.sslContext/context thực |
-| Hardcode SSL exception string | JDK/provider khác | Test pass/fail + cause |
-| Handshake trên một phía là đủ cho mTLS | TLS alerts có thể đến sau | Xác minh HTTP response và peer principal |
-| mTLS certificate = authorization | Chưa map permission | App RBAC/ABAC riêng |
-| Đổi file PKCS12 tưởng context tự reload | Key/trust manager đã init | Rotation/reload strategy |
-| TLS tests trên runtime khác production | Trust roots/provider khác | CI cùng JDK/OS/policy |
-| Lấy HTTP 403 làm TLS failure | Sai tầng | Kiểm tra authZ |
-| Dùng TLS protocol yếu để debug | Bảo mật suy giảm | TLS1.2/1.3 và cập nhật clients |
+| Thinking `keytool -printcert` means cert is trusted | Only prints certificate | Inspect the actual client truststore |
+| Importing server private key to client | Private key exposure | Import public cert/CA only |
+| `-noprompt` on unverified cert | Trusts attacker cert | Verify SHA-256 fingerprint/issuer first |
+| Importing test cert into global `cacerts` | Affects multiple applications | Dedicated truststore |
+| Assuming Java truststore equals curl truststore | Different backends | Check `curl -V` and separate trust policy |
+| Assuming curl OK means Java OK | Different TLS implementations | Test the real Java client |
+| `curl -k` to "fix" | Disables certificate verification | Fix issuer/SAN properly |
+| OpenSSL printing CONNECTED = trusted | `s_client` can continue past errors | Use `-verify_return_error` |
+| Using `-servername` alone | SNI does not verify cert name | Add `-verify_hostname`/`-verify_ip` |
+| Calling an IP URL when cert has only DNS SAN | Hostname mismatch | Issue IP SAN or use matching DNS URL |
+| Disabling `HttpsURLConnection` `HostnameVerifier` | MITM risk | Keep default verification |
+| Raw `SSLSocket` without endpoint check | Trusts cert for wrong name | `setEndpointIdentificationAlgorithm("HTTPS")` |
+| Using a trust-all `X509TrustManager` | Trusts forged certs | `TrustManagerFactory` from controlled store |
+| Changing JVM `trustStore` when code uses custom context | No effect | Check `builder.sslContext`/actual context |
+| Hardcoding SSL exception string | Varies across JDKs/providers | Test pass/fail + cause |
+| Assuming one-sided handshake suffices for mTLS | TLS alerts can arrive later | Verify HTTP response and peer principal |
+| Treating mTLS certificate as authorization | Missing permission mapping | Separate app RBAC/ABAC |
+| Replacing PKCS12 file expecting context auto-reload | Key/trust managers already initialized | Rotation/reload strategy |
+| Running TLS tests on different runtime than production | Different trust roots/providers | Run CI on matching JDK/OS/policy |
+| Treating HTTP 403 as TLS failure | Wrong layer | Inspect authZ |
+| Enabling weak TLS protocols to debug | Security degradation | Use TLS 1.2/1.3 and upgrade clients |
 
-## 12. Checklist chạy test TLS theo công cụ
+## 12. Checklist for Running TLS Tests by Tool
 
-1. Biết **đúng tool và TLS backend**: Java JDK/provider, curl Schannel/OpenSSL, OpenSSL version hay browser policy.
-2. Có URL/host/IP/port/proxy/SNI cụ thể; kiểm tra TCP listener.
-3. Biết certificate **thực** được server trình, chain/intermediates/issuer.
-4. Kiểm tra validity, EKU, key constraints, SHA-256 fingerprint và SAN.
-5. Kiểm tra trust anchors của **client thật**, không chỉ file server hoặc một tool khác.
-6. Nếu URL dùng IP, cần IP SAN; nếu URL DNS, cần DNS SAN.
-7. Không tắt certificate trust hoặc hostname verification.
-8. Với mTLS, client có private key/cert và server TrustManager phù hợp.
-9. Kiểm tra TLS protocols/ciphers có giao nhau và policy không disable.
-10. Xác nhận negotiated TLS session và gửi request HTTP thực khi đó là mục tiêu.
-11. Có negative tests: unknown CA, wrong truststore, wrong SAN, missing client cert và protocol mismatch.
-12. Không đưa credentials/private keys vào logs, shell history hoặc CI artifacts.
-13. Sau JDK/CA/provider/OS update, chạy lại matrix, không chỉ test happy path.
-14. Nếu TLS terminate ở proxy, xác định trust mỗi network hop.
-15. Có chính sách certificate rotation/revocation/expiry và authorization riêng.
+1. Know **which tool and TLS backend** is running: Java JDK/provider, curl Schannel/OpenSSL, OpenSSL version, or browser policy.
+2. Identify exact URL/host/IP/port/proxy/SNI; verify TCP listener.
+3. Know the **actual** certificate presented by the server and its chain/intermediates/issuer.
+4. Inspect validity, EKU, key constraints, SHA-256 fingerprint, and SAN.
+5. Inspect trust anchors of the **actual client**, not just the server file or another tool.
+6. If the URL uses an IP, an IP SAN is needed; if DNS, a DNS SAN is needed.
+7. Never disable certificate trust or hostname verification.
+8. For mTLS, verify client has private key/cert and server has matching `TrustManager`.
+9. Check TLS protocols/ciphers intersect and are not disabled by policy.
+10. Verify negotiated TLS session and send a real HTTP request when HTTP is the goal.
+11. Include negative tests: unknown CA, wrong truststore, wrong SAN, missing client cert, and protocol mismatch.
+12. Never put credentials/private keys into logs, shell history, or CI artifacts.
+13. Re-run the full matrix after JDK/CA/provider/OS updates, not just the happy path.
+14. If TLS terminates at a proxy, verify trust on every network hop.
+15. Maintain separate policies for certificate rotation/revocation/expiry and authorization.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Bài 1 — Đọc truststore:** Dùng `keytool -list -v` cho `trust-good.p12` và `server.p12`; giải thích sự khác nhau giữa `trustedCertEntry` và `PrivateKeyEntry`.
+**Exercise 1 — Inspect truststore:** Run `keytool -list -v` on `trust-good.p12` and `server.p12`; explain the difference between `trustedCertEntry` and `PrivateKeyEntry`.
 
-**Bài 2 — So SAN:** Kiểm tra `server.pem` và `other.pem`. Vì sao IP URL 127.0.0.1 có thể hoạt động với server cert nhưng không với other cert?
+**Exercise 2 — Compare SANs:** Inspect `server.pem` and `other.pem`. Why does IP URL `127.0.0.1` work with the server cert but not with the other cert?
 
-**Bài 3 — Trust negative:** Đổi HttpClient sang `trust-other` khi server dùng server.p12. Thử nghiệm fail; sau đó dùng đúng trust-good.
+**Exercise 3 — Negative trust:** Switch `HttpClient` to `trust-other` when the server uses `server.p12`. Observe the failure, then switch to `trust-good`.
 
-**Bài 4 — Hostname negative:** Server dùng other.p12, client trust đúng other cert nhưng URL IP 127.0.0.1. Xác nhận vẫn FAIL; không tắt hostname verification.
+**Exercise 4 — Negative hostname:** Server uses `other.p12`, client trusts the other cert properly, yet calls IP URL `127.0.0.1`. Verify it still FAILS; never turn off hostname verification.
 
-**Bài 5 — HttpsURLConnection:** Sử dụng custom `SSLContext` cho HttpsURLConnection, giữ hostname verifier mặc định. So với HttpClient.
+**Exercise 5 — HttpsURLConnection:** Use a custom `SSLContext` for `HttpsURLConnection` while keeping the default hostname verifier. Compare with `HttpClient`.
 
-**Bài 6 — Raw SSLSocket:** Bật `setEndpointIdentificationAlgorithm("HTTPS")`; nếu thiếu bước này, nguy cơ trust server sai tên là gì?
+**Exercise 6 — Raw SSLSocket:** Enable `setEndpointIdentificationAlgorithm("HTTPS")`; if this step is omitted, what is the risk of trusting a server with the wrong name?
 
-**Bài 7 — Curl:** Dùng `curl -V`, xác định Schannel hay OpenSSL backend. Chạy `--cacert` với server test có cert phù hợp và không dùng `-k`.
+**Exercise 7 — Curl:** Run `curl -V` to determine Schannel vs. OpenSSL backend. Run `--cacert` against a test server with a matching cert without using `-k`.
 
-**Bài 8 — --resolve:** Dùng `--resolve localhost:8443:127.0.0.1`, giữ URL host localhost. Khi nào kết quả bị ảnh hưởng bởi SNI?
+**Exercise 8 — `--resolve`:** Use `--resolve localhost:8443:127.0.0.1`, keeping URL host `localhost`. When is the outcome affected by SNI?
 
-**Bài 9 — OpenSSL:** Nếu có executable, chạy `s_client -verify_return_error -verify_ip` và một negative case hostname sai. Không kết luận chỉ từ CONNECTED.
+**Exercise 9 — OpenSSL:** If the executable is available, run `s_client -verify_return_error -verify_ip` and a negative wrong-hostname case. Never conclude from `CONNECTED` alone.
 
-**Bài 10 — mTLS:** Thử client có `client.p12` và client không có identity với server NEED cert; phân biệt failure TLS với HTTP 403.
+**Exercise 10 — mTLS:** Test both a client with `client.p12` and a client without identity against a server requiring certs; distinguish TLS failure from HTTP 403.
 
-**Bài 11 — Debug:** Dùng `-Djavax.net.debug=ssl,handshake,trustmanager` trong môi trường test không có secrets thật, sau đó tắt debug.
+**Exercise 11 — Debug:** Use `-Djavax.net.debug=ssl,handshake,trustmanager` in a test environment with no real secrets, then turn debugging off.
 
-**Bài 12 — Regression:** Đổi JDK provider/version và chạy lại suite; không yêu cầu cipher suite cố định nếu production policy không áp.
+**Exercise 12 — Regression:** Switch JDK provider/version and re-run the suite; do not require a fixed cipher suite unless production policy mandates it.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-**1. Handshake TCP thành công đã có TLS session chưa?** Chưa.
+**1. Does a successful TCP handshake establish a TLS session?** No.
 
-**2. Trust certificate có nghĩa hostname đúng không?** Không. Trust và SAN check độc lập.
+**2. Does trusting a certificate mean the hostname matches?** No. Trust and SAN checks are independent.
 
-**3. Java HttpClient lấy trust material từ đâu?** SSLContext được client cấu hình hoặc default JSSE trust.
+**3. Where does Java `HttpClient` get trust material?** From its configured `SSLContext` or default JSSE trust.
 
-**4. JDK truststore luôn bằng curl truststore?** Không.
+**4. Is the JDK truststore always the same as curl's truststore?** No.
 
-**5. KeyManagerFactory khác TrustManagerFactory thế nào?** Identity/private key so với peer trust.
+**5. How does `KeyManagerFactory` differ from `TrustManagerFactory`?** Local identity/private key vs. peer trust.
 
-**6. `keytool -exportcert -rfc` có xuất private key không?** Không, chỉ public certificate.
+**6. Does `keytool -exportcert -rfc` export the private key?** No, only the public certificate.
 
-**7. `keytool -printcert` có xác minh HTTP endpoint không?** Không, chỉ in nội dung certificate.
+**7. Does `keytool -printcert` verify an HTTP endpoint?** No, it only prints certificate contents.
 
-**8. Cert `CN=localhost` có đủ cho URL IP 127.0.0.1 không?** Không; cần IP SAN phù hợp.
+**8. Is `CN=localhost` sufficient for IP URL `127.0.0.1`?** No; a matching IP SAN is needed.
 
-**9. Raw SSLSocket có tự kiểm tra HTTPS hostname?** Không được giả định; bật endpoint identification HTTPS.
+**9. Does raw `SSLSocket` check HTTPS hostnames automatically?** Do not assume so; enable HTTPS endpoint identification.
 
-**10. HttpsURLConnection có cần trust-all cho self-signed test không?** Không; custom TrustManager tin đúng cert và SAN đúng.
+**10. Does `HttpsURLConnection` need trust-all for a self-signed test?** No; use a custom `TrustManager` trusting that cert with a matching SAN.
 
-**11. `curl --resolve` có tắt TLS name check không?** Không; nó đổi network target, URL hostname vẫn được dùng.
+**11. Does `curl --resolve` turn off TLS name checking?** No; it overrides the network target while retaining the URL hostname.
 
-**12. Vì sao không dùng `curl -k`?** Nó vô hiệu hóa certificate verification, khiến test mất tính an toàn.
+**12. Why avoid `curl -k`?** It disables certificate verification, invalidating the security of the test.
 
-**13. `openssl -servername` có kiểm tra SAN chưa?** Chưa; cần `-verify_hostname` hoặc `-verify_ip`.
+**13. Does `openssl -servername` check SAN?** No; `-verify_hostname` or `-verify_ip` is needed.
 
-**14. `openssl s_client` cần gì để dừng khi verify error?** `-verify_return_error`.
+**14. What does `openssl s_client` need to stop on verification errors?** `-verify_return_error`.
 
-**15. `-CAfile` của OpenSSL nhận private-key PKCS12 không?** Không; dùng PEM trusted certificates/CA data.
+**15. Does OpenSSL `-CAfile` accept a private-key PKCS12 file?** No; use PEM trusted certificates/CA data.
 
-**16. `SSLSession.getProtocol()` trả HTTP protocol?** Không, TLS protocol.
+**16. Does `SSLSession.getProtocol()` return an HTTP protocol?** No, the TLS protocol.
 
-**17. Client mTLS cần gì?** Private key/cert identity và trust anchors cho server.
+**17. What does an mTLS client need?** A private key/cert identity and trust anchors for the server.
 
-**18. Server mTLS cần gì?** Server identity, trust client CA/cert và NEED policy.
+**18. What does an mTLS server need?** Server identity, trust for the client CA/cert, and NEED policy.
 
-**19. TLS handshake thất bại có HTTP 401 không?** Thường không; HTTP handler chưa xử lý request.
+**19. Does a failed TLS handshake return HTTP 401?** Usually no; no HTTP handler has processed a request yet.
 
-**20. 36/36 tests có bảo đảm production-ready?** Không. Còn CA/expiry/revocation/rotation, load, proxy và authZ.
+**20. Do 36/36 passing tests guarantee production-readiness?** No. CA/expiry/revocation/rotation, load, proxies, and authZ still apply.
 
-## Tài liệu chính thức còn hiệu lực
+## Current Official References
 
 - [Oracle Java SE 26 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html): TLS handshake, trust managers, endpoint verification, debug properties.
-- [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): certificate, PKCS12 import/export/list/inspect.
-- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): init key/trust managers.
+- [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): certificates, PKCS12 import/export/list/inspect.
+- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): initializing key/trust managers.
 - [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification, protocols/client auth.
-- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): startHandshake/SSLSession.
+- [Oracle Java SE 26 — SSLSocket](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): `startHandshake`/`SSLSession`.
 - [Oracle Java SE 26 — HttpsURLConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/HttpsURLConnection.html): HTTPS connection verification.
-- [Oracle Java SE 26 — KeyStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): PKCS12, PrivateKeyEntry, trusted certificate entries.
+- [Oracle Java SE 26 — KeyStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): PKCS12, `PrivateKeyEntry`, trusted certificate entries.
 - [Oracle Java SE 26 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): private key identity.
 - [Oracle Java SE 26 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): truststore/peer verification.
-- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): SSLContext integration.
-- [Oracle Java SE 26 — HttpResponse](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): sslSession().
-- [Oracle Java SE 26 — HttpsConfigurator](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): TLS parameters cho HttpsServer.
-- [OpenSSL 3.5 — openssl-s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/): verify_return_error, verify_hostname, verify_ip, CAfile, SNI.
+- [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `SSLContext` integration.
+- [Oracle Java SE 26 — HttpResponse](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpResponse.html): `sslSession()`.
+- [Oracle Java SE 26 — HttpsConfigurator](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): `TLS` parameters for `HttpsServer`.
+- [OpenSSL 3.5 — openssl-s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/): `verify_return_error`, `verify_hostname`, `verify_ip`, `CAfile`, `SNI`.
 - [curl — SSL Certificate Verification](https://curl.se/docs/sslcerts.html): native/file CA stores, hostname validation.
-- [curl — Command-line Manual](https://curl.se/docs/manpage.html): --cacert, --resolve, --insecure, --noproxy.
+- [curl — Command-line Manual](https://curl.se/docs/manpage.html): `--cacert`, `--resolve`, `--insecure`, `--noproxy`.
 - [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake/authentication.
 
-**Kết luận:** Khi HTTPS lỗi, không hỏi chung “SSL có chạy không?” mà phải hỏi **client nào, TLS backend nào, truststore nào, SAN/hostname nào, và handshake/HTTP đã tới bước nào?**. Dùng `keytool` để xem/quản lý cert, `HttpClient`/`HttpsURLConnection`/`SSLSocket` để kiểm chứng Java thực, curl `--cacert`/`--resolve` và OpenSSL `-CAfile -verify_return_error -verify_hostname/-verify_ip` cho môi trường tương ứng. Một chứng chỉ được tin vẫn bị từ chối nếu hostname không khớp; `mTLS` còn cần client keypair và server trust. Không dùng trust-all hay bỏ hostname check để làm bài test xanh. Bộ Java 17+ đã kiểm thử **36/36 assertions PASS** trên OpenJDK 24.
+**Conclusion:** When HTTPS fails, do not ask broadly "is SSL working?" — ask **which client, which TLS backend, which truststore, which SAN/hostname, and which handshake/HTTP step failed?**. Use `keytool` to inspect/manage certs, `HttpClient`/`HttpsURLConnection`/`SSLSocket` to verify real Java behavior, curl `--cacert`/`--resolve` and OpenSSL `-CAfile -verify_return_error -verify_hostname/-verify_ip` for their respective environments. A trusted certificate is still rejected if the hostname mismatches; `mTLS` also needs a client keypair and server trust. Never use trust-all or disable hostname checks to turn a test green. The Java 17+ suite verified **36/36 assertions PASS** on OpenJDK 24.

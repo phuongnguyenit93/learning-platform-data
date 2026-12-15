@@ -1,122 +1,122 @@
-# Ảnh nhiều độ phân giải qua MultiResolutionImage trong Java
+# Multi-Resolution Images via MultiResolutionImage in Java
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi hiển thị giao diện AWT/Swing trên màn hình HiDPI, một icon chỉ có ảnh raster 24×24 pixel có thể bị phóng lên để phục vụ màn hình 150% hoặc 200% và trở nên nhòe. Ngược lại, dùng trực tiếp file 48×48 như một icon “48 đơn vị giao diện” sẽ làm icon to gấp đôi mức mong muốn. `java.awt.image.MultiResolutionImage` giải quyết bằng cách **gom nhiều ảnh raster của cùng một hình ở các độ phân giải khác nhau thành một ảnh logic**, để hệ thống vẽ có thể chọn ảnh phù hợp.
+When displaying an AWT/Swing UI on a HiDPI screen, an icon that only has a 24×24 pixel raster image can be scaled up to serve a 150% or 200% display and become blurry. Conversely, directly using a 48×48 file as a "48 UI-unit" icon makes the icon twice as large as intended. `java.awt.image.MultiResolutionImage` solves this by **combining multiple raster images of the same graphic at different resolutions into a single logical image**, so the rendering system can select an appropriate image.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **kích thước logic** (logical/user-space size), **độ phân giải pixel của ảnh nguồn** và **pixel thiết bị** trên màn hình HiDPI.
-- Dùng `MultiResolutionImage`, `BaseMultiResolutionImage` và `AbstractMultiResolutionImage` đúng vai trò.
-- Giải thích khi nào `getResolutionVariant(width, height)` trả ảnh 1×, 2×, 3× hoặc ảnh lớn nhất sẵn có.
-- Vẽ một ảnh logic bằng `Graphics2D.drawImage`, hiểu quy tắc chọn resolution variant và các `RenderingHints` liên quan.
-- Nạp asset raster cho Swing theo cách rõ ràng và kiểm thử độc lập với việc có màn hình thật hay không.
-- Nhận biết lỗi phổ biến liên quan tỷ lệ, thứ tự ảnh, chất lượng raster, bộ nhớ và môi trường nhiều màn hình.
+- Distinguish **logical size** (logical/user-space size), **source image pixel resolution**, and **device pixels** on a HiDPI display.
+- Use `MultiResolutionImage`, `BaseMultiResolutionImage`, and `AbstractMultiResolutionImage` in their proper roles.
+- Explain when `getResolutionVariant(width, height)` returns the 1×, 2×, 3×, or largest available image.
+- Draw a logical image using `Graphics2D.drawImage`, and understand resolution variant selection rules and related `RenderingHints`.
+- Load raster assets for Swing explicitly and test independently of whether a physical display is present.
+- Recognize common errors related to scaling, image ordering, raster quality, memory, and multi-monitor environments.
 
-**Phiên bản Java:** `MultiResolutionImage`, `AbstractMultiResolutionImage` và `BaseMultiResolutionImage` là API công khai của module `java.desktop` từ Java 9 và tiếp tục có trong Java hiện đại. Ví dụ chạy được với JDK 17+; không dùng API nội bộ, không dựa vào cơ chế từng chỉ có ở các bản Java cũ. API này phục vụ **Java AWT/Swing và xử lý hình ảnh Java2D**, không phải trình duyệt web.
+**Java version:** `MultiResolutionImage`, `AbstractMultiResolutionImage`, and `BaseMultiResolutionImage` are public APIs of the `java.desktop` module since Java 9 and remain available in modern Java. The examples run on JDK 17+; they do not use internal APIs or rely on mechanisms that only existed in older Java versions. This API serves **Java AWT/Swing and Java2D image processing**, not web browsers.
 
-## 2. Một ảnh logic, nhiều raster
+## 2. One Logical Image, Multiple Rasters
 
-Giả sử ứng dụng muốn icon có kích thước logic **24×24**:
+Suppose an application wants an icon with a logical size of **24×24**:
 
-| Asset | Kích thước pixel trong file | Mục đích |
+| Asset | Pixel dimensions in file | Purpose |
 | --- | --- | --- |
-| `save.png` (1×) | 24×24 | Bản cơ sở, thích hợp yêu cầu khoảng 24×24 pixel đích |
-| `save@2x.png` (2×) | 48×48 | Giữ chi tiết khi vùng vẽ cần khoảng 48×48 pixel |
-| `save@3x.png` (3×) | 72×72 | Phục vụ mức phóng đại lớn hơn |
+| `save.png` (1×) | 24×24 | Base version, suitable for requests around 24×24 destination pixels |
+| `save@2x.png` (2×) | 48×48 | Preserves detail when the drawing area needs around 48×48 pixels |
+| `save@3x.png` (3×) | 72×72 | Serves higher magnification levels |
 
-Ví dụ cách quy đổi thường gặp khi một icon có bề rộng 24 đơn vị user-space:
+Example of a common conversion when an icon has a width of 24 user-space units:
 
 ```text
-Kích thước giao diện: 24 × 24 đơn vị (logical/user space)
+UI size: 24 × 24 units (logical/user space)
                  |
-                 +-- scale 1.00 -> khoảng 24 × 24 pixel thiết bị -> ảnh 1×
+                 +-- scale 1.00 -> ~24 × 24 device pixels -> 1× image
                  |
-                 +-- scale 1.50 -> khoảng 36 × 36 pixel thiết bị -> ảnh 2× có thể phù hợp
+                 +-- scale 1.50 -> ~36 × 36 device pixels -> 2× image may be suitable
                  |
-                 +-- scale 2.00 -> khoảng 48 × 48 pixel thiết bị -> ảnh 2×
+                 +-- scale 2.00 -> ~48 × 48 device pixels -> 2× image
                  |
-                 +-- scale 2.50 -> khoảng 60 × 60 pixel thiết bị -> ảnh 3×
+                 +-- scale 2.50 -> ~60 × 60 device pixels -> 3× image
 ```
 
-Đây là mô hình trực quan. Trên màn hình thật, cách Java2D chọn ảnh còn tùy phép biến đổi của `Graphics2D`, loại lệnh `drawImage`, rendering hint, DPI và implementation. Không mặc định mọi màn hình 150% đều buộc phải chọn ảnh 2× bằng mọi renderer. Dùng thử nghiệm trên chính hệ điều hành, JDK và thiết bị cần hỗ trợ.
+This is an intuitive model. On a real display, how Java2D selects an image also depends on the `Graphics2D` transform, the `drawImage` call form, rendering hints, DPI, and the implementation. Do not assume every 150% display is required to select the 2× image across every renderer. Test on the actual operating systems, JDKs, and devices you need to support.
 
-**Điều cốt lõi:** HiDPI không làm đổi thiết kế icon từ 24 đơn vị thành 48 đơn vị. Nó làm tăng số **pixel vật lý** dùng để hiển thị cùng một đối tượng logic. Asset 2× có thêm chi tiết để tái tạo hình sắc nét ở số pixel lớn hơn.
+**Key takeaway:** HiDPI does not change the icon design from 24 units to 48 units. It increases the number of **physical pixels** used to render the same logical object. A 2× asset has additional detail to reproduce a sharp graphic at a higher pixel count.
 
-Ảnh 2× phải là một raster được thiết kế hoặc xuất lại ở độ phân giải 2× từ nguồn có đủ chi tiết. Nếu chỉ phóng ảnh 24×24 lên 48×48 bằng nội suy, chất lượng chi tiết vốn đã thiếu sẽ không tự phục hồi.
+A 2× image must be a raster designed or re-exported at 2× resolution from a source with sufficient detail. If you only upscale a 24×24 image to 48×48 via interpolation, the missing detail will not magically recover.
 
-## 3. Các API liên quan
+## 3. Related APIs
 
-### 3.1. `MultiResolutionImage` — hợp đồng lựa chọn độ phân giải
+### 3.1. `MultiResolutionImage` — the resolution selection contract
 
-`MultiResolutionImage` là interface thuộc `java.awt.image`, gồm hai phương thức:
+`MultiResolutionImage` is an interface in `java.awt.image` with two methods:
 
 ```java
 Image getResolutionVariant(double destImageWidth, double destImageHeight);
 List<Image> getResolutionVariants();
 ```
 
-Đây là **chữ ký API minh họa**, không phải chương trình Java độc lập.
+These are **illustrative API signatures**, not a standalone Java program.
 
-- `getResolutionVariant(w, h)` nhận **kích thước pixel mong muốn tại đích**, rồi trả về một `Image` đủ phù hợp theo chính sách của implementation. Hai tham số có kiểu `double` để hỗ trợ kích thước tỷ lệ không nguyên.
-- `getResolutionVariants()` trả danh sách các raster đã có. Danh sách phải có ít nhất một ảnh, và nhiều implementation trả danh sách **không cho phép chỉnh sửa**.
-- `w` và `h` phải hữu hạn và **lớn hơn 0**. Giá trị 0, âm, `NaN` hoặc vô cực phải được từ chối bằng `IllegalArgumentException` theo hợp đồng interface.
+- `getResolutionVariant(w, h)` accepts the **desired destination pixel dimensions**, then returns an `Image` deemed suitable by the implementation's policy. The two parameters have type `double` to support non-integer scaled sizes.
+- `getResolutionVariants()` returns the list of available rasters. The list must contain at least one image, and many implementations return an **unmodifiable** list.
+- `w` and `h` must be finite and **greater than 0**. Zero, negative, `NaN`, or infinite values must be rejected with `IllegalArgumentException` per the interface contract.
 
-**Một chi tiết quan trọng về kiểu dữ liệu:** `MultiResolutionImage` là interface **không tự kế thừa** `java.awt.Image`. Một đối tượng dùng được với `Graphics.drawImage(Image, ...)` phải đồng thời là một `Image`; các lớp có sẵn `BaseMultiResolutionImage` và `AbstractMultiResolutionImage` đều kế thừa `Image` và triển khai interface.
+**An important detail about types:** `MultiResolutionImage` is an interface that **does not itself extend** `java.awt.Image`. An object usable with `Graphics.drawImage(Image, ...)` must also be an `Image`; the built-in classes `BaseMultiResolutionImage` and `AbstractMultiResolutionImage` both extend `Image` and implement the interface.
 
 ```java
 BaseMultiResolutionImage image = new BaseMultiResolutionImage(oneX, twoX);
-MultiResolutionImage variants = image; // Truy cập hợp đồng variants
-graphics.drawImage(image, 0, 0, 24, 24, null); // Truyền kiểu Image
+MultiResolutionImage variants = image; // Access the variants contract
+graphics.drawImage(image, 0, 0, 24, 24, null); // Pass as Image type
 ```
 
-Đây là đoạn minh họa giả sử `oneX`/`twoX` là ảnh đã tải và `graphics` là `Graphics2D` hợp lệ.
+This illustrative snippet assumes `oneX`/`twoX` are loaded images and `graphics` is a valid `Graphics2D`.
 
-### 3.2. `BaseMultiResolutionImage` — dùng cho bộ ảnh raster có sẵn
+### 3.2. `BaseMultiResolutionImage` — for a pre-existing set of raster images
 
-`BaseMultiResolutionImage` là implementation đã có sẵn, dựa trên một mảng `Image`. Đối với phần lớn trường hợp một icon có 1×/2×/3×, bạn chỉ cần:
+`BaseMultiResolutionImage` is the built-in implementation backed by an `Image` array. For most cases with a 1×/2×/3× icon, you simply need:
 
 ```java
 Image icon = new BaseMultiResolutionImage(image1x, image2x, image3x);
 ```
 
-Ảnh phải không null, mảng phải có ít nhất một phần tử và nên sắp tăng dần về **cả chiều rộng lẫn chiều cao**. Theo thuật toán của `BaseMultiResolutionImage`:
+The images must be non-null, the array must have at least one element, and it should be ordered in ascending order by **both width and height**. According to `BaseMultiResolutionImage`'s algorithm:
 
-1. Đi theo thứ tự ảnh trong mảng.
-2. Trả ảnh **đầu tiên** có **width >= destImageWidth** **và height >= destImageHeight**.
-3. Nếu không ảnh nào đủ cả hai chiều, trả **ảnh cuối cùng**.
+1. Iterate through the images in array order.
+2. Return the **first** image with **width >= destImageWidth** **and height >= destImageHeight**.
+3. If no image satisfies both dimensions, return the **last image**.
 
-Ví dụ với [24×24, 48×48, 72×72]:
+Example with [24×24, 48×48, 72×72]:
 
-| Gọi thủ công | Ảnh được chọn | Lý do |
+| Manual call | Selected image | Reason |
 | --- | --- | --- |
-| `getResolutionVariant(24, 24)` | 24×24 | Ảnh đầu đủ hai chiều |
-| `getResolutionVariant(36, 36)` | 48×48 | 24 nhỏ hơn yêu cầu; 48 đủ |
-| `getResolutionVariant(48, 48)` | 48×48 | Vừa đủ |
-| `getResolutionVariant(60, 60)` | 72×72 | Ảnh 3× là bản đầu đủ |
-| `getResolutionVariant(90, 90)` | 72×72 | Không có ảnh đủ lớn; lấy ảnh cuối |
+| `getResolutionVariant(24, 24)` | 24×24 | First image satisfies both dimensions |
+| `getResolutionVariant(36, 36)` | 48×48 | 24 is smaller than requested; 48 suffices |
+| `getResolutionVariant(48, 48)` | 48×48 | Exact match |
+| `getResolutionVariant(60, 60)` | 72×72 | The 3× image is the first sufficient one |
+| `getResolutionVariant(90, 90)` | 72×72 | No image is large enough; falls back to the last image |
 
-Trong trường hợp cần chỉ định **ảnh cơ sở** không phải phần tử đầu, lớp còn cung cấp constructor với `baseImageIndex`. `getWidth(null)` và `getHeight(null)` của đối tượng `BaseMultiResolutionImage` tương ứng ảnh cơ sở, không phải kích thước của biến thể lớn nhất. Với constructor nhận `Image...` trong ví dụ, ảnh cơ sở là phần tử đầu.
+In case you need to specify a **base image** other than the first element, the class also provides a constructor taking `baseImageIndex`. `getWidth(null)` and `getHeight(null)` on the `BaseMultiResolutionImage` correspond to the base image, not the dimensions of the largest variant. With the `Image...` constructor in the example, the base image is the first element.
 
-Đừng dựa vào quy tắc “chọn gần nhất” theo khoảng cách tuyệt đối; `BaseMultiResolutionImage` chọn ảnh đầu tiên **không nhỏ hơn kích thước yêu cầu ở cả hai chiều**, sau đó fallback ảnh cuối.
+Do not rely on a "nearest match" rule by absolute distance; `BaseMultiResolutionImage` selects the first image **no smaller than the requested size in both dimensions**, then falls back to the last image.
 
-### 3.3. `AbstractMultiResolutionImage` — khi cần chính sách riêng
+### 3.3. `AbstractMultiResolutionImage` — when a custom policy is needed
 
-`AbstractMultiResolutionImage` cung cấp các cài đặt mặc định cho nhiều phương thức `Image`, ủy quyền kích thước và các thông tin liên quan cho `getBaseImage()`. Chỉ cần tự mở rộng lớp này nếu bộ ảnh đòi hỏi quy tắc chọn đặc biệt, lazy loading hoặc sinh biến thể theo yêu cầu. Khi đó lớp con cung cấp:
+`AbstractMultiResolutionImage` provides default implementations for many `Image` methods, delegating dimensions and related information to `getBaseImage()`. You only need to extend this class yourself if your image set requires a custom selection rule, lazy loading, or on-demand variant generation. In that case, the subclass provides:
 
 - `protected Image getBaseImage()`;
 - `Image getResolutionVariant(double w, double h)`;
 - `List<Image> getResolutionVariants()`.
 
-Không cần tự triển khai lớp con nếu một danh sách raster sắp tăng dần đã giải quyết được yêu cầu: `BaseMultiResolutionImage` đơn giản hơn và dễ kiểm chứng hơn.
+Do not implement a custom subclass if a list of rasters sorted in ascending order already satisfies your requirements: `BaseMultiResolutionImage` is simpler and easier to verify.
 
-## 4. Vòng đời tài nguyên và cách nạp ảnh
+## 4. Resource Lifecycle and Image Loading
 
-### 4.1. `ImageIO.read` đọc từng raster, không tự tạo bộ variants
+### 4.1. `ImageIO.read` reads individual rasters, not variant sets
 
-`ImageIO.read(...)` thường trả về một `BufferedImage` duy nhất ứng với dữ liệu đã đọc; nó không tự hiểu rằng hai file khác tên đại diện cho các biến thể cùng icon. Khi dùng asset 1×/2×, hãy nạp **hai file** rồi tạo một `BaseMultiResolutionImage`.
+`ImageIO.read(...)` normally returns a single `BufferedImage` corresponding to the data read; it does not automatically infer that two differently named files represent variants of the same icon. When using 1×/2× assets, load **both files** and then construct a `BaseMultiResolutionImage`.
 
-Ví dụ logic tải từ classpath, giả sử đã có tài nguyên:
+Example of classpath loading logic, assuming these resources exist:
 
 - `src/main/resources/icons/save.png` — 24×24;
 - `src/main/resources/icons/save@2x.png` — 48×48.
@@ -137,28 +137,28 @@ Image multi = new BaseMultiResolutionImage(low, high);
 JLabel label = new JLabel(new ImageIcon(multi));
 ```
 
-**Đây là đoạn minh họa tích hợp**, không phải chương trình độc lập: `MyWindow` là lớp ứng dụng của bạn, cần import `java.net.URL`, `java.util.Objects`, `java.awt.Image`, `java.awt.image.BufferedImage`, `java.awt.image.BaseMultiResolutionImage`, `javax.imageio.ImageIO`, `javax.swing.ImageIcon`, `javax.swing.JLabel`, `java.io.IOException`. Phải có hai file resource thực tế. Nên nạp/giải mã ảnh khỏi Event Dispatch Thread khi I/O có thể chậm, sau đó tạo/cập nhật thành phần Swing trên EDT.
+**This is an integration snippet**, not a standalone program: `MyWindow` is your application class, and you need to import `java.net.URL`, `java.util.Objects`, `java.awt.Image`, `java.awt.image.BufferedImage`, `java.awt.image.BaseMultiResolutionImage`, `javax.imageio.ImageIO`, `javax.swing.ImageIcon`, `javax.swing.JLabel`, and `java.io.IOException`. Both resource files must actually exist. Load/decode images off the Event Dispatch Thread when I/O may be slow, then create/update Swing components on the EDT.
 
-`ImageIcon` sử dụng kích thước cơ sở của `Image` cho bố cục. Khi Swing/Java2D vẽ, cơ chế chọn variant có thể cung cấp raster phù hợp với thiết bị, trong khi icon vẫn có kích thước logic dự kiến.
+`ImageIcon` uses the base dimensions of the `Image` for layout. When Swing/Java2D paints, the variant selection mechanism can supply the raster appropriate for the device, while the icon retains its expected logical dimensions.
 
-### 4.2. Tránh phụ thuộc vào quy ước tìm file theo nền tảng
+### 4.2. Avoid relying on platform-specific file naming conventions
 
-Một số nền tảng/toolkit có thể tự nhận biết quy ước đặt tên cho ảnh nhiều độ phân giải khi nạp qua `Toolkit.getImage(...)`. **Không coi quy tắc này là bảo đảm đồng nhất giữa mọi hệ điều hành/runtime**. Nếu ứng dụng cần hành vi dễ tái lập và kiểm thử, tự tải danh sách file rồi tạo `BaseMultiResolutionImage` rõ ràng.
+Some platforms/toolkits can automatically recognize naming conventions for multi-resolution images when loaded via `Toolkit.getImage(...)`. **Do not treat this convention as guaranteed to be consistent across all operating systems/runtimes**. If the application requires reproducible and testable behavior, explicitly load the file list and construct `BaseMultiResolutionImage` yourself.
 
-### 4.3. Chuẩn bị asset đúng cách
+### 4.3. Preparing assets properly
 
-- Dùng **cùng bố cục và chủ thể**, cùng vùng trong suốt, cùng tỉ lệ nội dung giữa 1×/2×/3×. Nếu 2× có padding khác 1×, icon có thể “nhảy” khi chuyển màn hình.
-- Cần phiên bản raster độ phân giải cao thực sự; không tạo bản 2× bằng cách phóng từ 1× rồi kỳ vọng nét hơn.
-- Với icon trong suốt, dùng loại ảnh hỗ trợ alpha, ví dụ PNG giải mã thành `BufferedImage` có alpha.
-- Xem xét bộ nhớ: 1 ảnh 24×24 RGBA khoảng 2.304 byte pixel; 48×48 khoảng 9.216 byte; 72×72 khoảng 20.736 byte, **chưa tính overhead và định dạng lưu trong JVM**. Nhiều icon/lần nạp lặp có thể tăng bộ nhớ đáng kể.
-- Khi cùng asset được dùng nhiều lần, cân nhắc cache theo định danh resource, nhưng có chính sách giải phóng/cache phù hợp khi tài nguyên thay đổi.
-- Nếu các ảnh có tỷ lệ khung hình khác nhau, việc chọn một biến thể “đủ kích thước” vẫn có thể gây méo, crop hoặc khác căn lề ở bước vẽ. Nên thiết kế các phiên bản cùng tỉ lệ.
+- Use the **same layout and subject**, same transparent margins, and same content proportions across 1×/2×/3×. If 2× has different padding from 1×, the icon may "jump" when moved between displays.
+- Provide genuine high-resolution raster versions; do not create a 2× version by upscaling 1× and expect it to look sharper.
+- For transparent icons, use an image format supporting alpha, such as PNG decoded into a `BufferedImage` with alpha.
+- Consider memory: one 24×24 RGBA image is roughly 2,304 pixel bytes; 48×48 is roughly 9,216 bytes; 72×72 is roughly 20,736 bytes, **excluding JVM object overhead and internal storage format**. Many icons or repeated loads can increase memory usage noticeably.
+- When the same asset is reused many times, consider caching by resource identifier, with an appropriate release/cache policy when resources change.
+- If images have different aspect ratios, selecting a "large enough" variant can still cause distortion, cropping, or alignment differences during drawing. Design all variants with the same aspect ratio.
 
-## 5. Chương trình Java 17+ chạy độc lập, không cần màn hình
+## 5. Standalone Java 17+ Program, No Display Required
 
-Ví dụ sau tự tạo ba `BufferedImage` màu khác nhau để nhìn thấy rõ variant được chọn. Màu **đỏ** đại diện 1×, **xanh dương** đại diện 2×, **xanh lá** đại diện 3×. Chương trình kiểm tra thuật toán chọn biến thể bằng API công khai, sau đó tạo `Graphics2D` trong bộ nhớ và mô phỏng scale 2×.
+The following example creates three differently colored `BufferedImage` instances so you can clearly see which variant is chosen. **Red** represents 1×, **blue** represents 2×, and **green** represents 3×. The program checks the variant selection algorithm via the public API, then creates an in-memory `Graphics2D` and simulates 2× scaling.
 
-Lưu nguyên chương trình thành tệp **`MultiResolutionDemo.java`**:
+Save the complete program as **`MultiResolutionDemo.java`**:
 
 ```java
 import java.awt.Color;
@@ -228,14 +228,14 @@ public class MultiResolutionDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 MultiResolutionDemo.java
 java -Djava.awt.headless=true MultiResolutionDemo
 ```
 
-**Kết quả tham chiếu** đã kiểm tra với OpenJDK 24, Java2D raster trên `BufferedImage`:
+**Reference output** verified on OpenJDK 24, Java2D raster on `BufferedImage`:
 
 ```text
 Base: 24x24
@@ -248,67 +248,67 @@ Request 90x90 -> 72x72
 Rendered at 2x: BLUE
 ```
 
-Năm dòng `Request` là hành vi xác định của `BaseMultiResolutionImage` với ba ảnh được xây dựng trong ví dụ. Dòng `Rendered at 2x` thể hiện kết quả Java2D trong môi trường đã kiểm tra; **rendering hint là một gợi ý**, nên chính sách vẽ trên implementation khác có thể cho `OTHER`. Hãy kiểm tra lựa chọn tự động trên các nền tảng sản phẩm hỗ trợ.
+The five `Request` lines show deterministic behavior of `BaseMultiResolutionImage` with the three constructed images. The `Rendered at 2x` line reflects the Java2D result in the tested environment; **rendering hints are hints**, so the drawing policy on another implementation might yield `OTHER`. Always test automatic selection on the supported production platforms.
 
-**Giải thích chương trình:**
+**Program explanation:**
 
-1. `square(...)` tạo `BufferedImage` ARGB 24/48/72 pixel, tô toàn bộ bằng một màu riêng và đóng `Graphics2D` bằng `dispose()`.
-2. `BaseMultiResolutionImage(one, two, three)` tạo ảnh logic. `getWidth(null)` trả 24, là kích thước bản cơ sở.
-3. `printChoice(...)` gọi trực tiếp `getResolutionVariant` và in kích thước raster được trả về. Nó **không vẽ**, nên không phụ thuộc DPI màn hình.
-4. `canvas` có kích thước raster thực 48×48; `graphics.scale(2, 2)` biến vùng vẽ **24×24 user-space** thành **48×48 pixel đích**.
-5. `KEY_RESOLUTION_VARIANT = VALUE_RESOLUTION_VARIANT_SIZE_FIT` gợi ý chọn variant dựa trên DPI và phép biến đổi vẽ. Khi implementation tuân theo gợi ý này, pixel giữa canvas có màu xanh dương từ bản 2×.
-6. Chương trình không cần `JFrame` hoặc màn hình thật; thích hợp làm ví dụ đầu tiên và làm kiểm thử tính năng cơ bản trong CI.
+1. `square(...)` creates a 24/48/72-pixel ARGB `BufferedImage`, fills it completely with a single color, and releases `Graphics2D` via `dispose()`.
+2. `BaseMultiResolutionImage(one, two, three)` creates the logical image. `getWidth(null)` returns 24, the size of the base version.
+3. `printChoice(...)` calls `getResolutionVariant` directly and prints the dimensions of the returned raster. It **does not draw**, so it does not depend on screen DPI.
+4. `canvas` has actual raster dimensions of 48×48; `graphics.scale(2, 2)` maps the **24×24 user-space** drawing area to **48×48 destination pixels**.
+5. `KEY_RESOLUTION_VARIANT = VALUE_RESOLUTION_VARIANT_SIZE_FIT` hints that variant selection should use DPI and the drawing transform. When the implementation honors this hint, the center pixel of the canvas is blue from the 2× variant.
+6. The program needs no `JFrame` or physical monitor; it is well suited as a first example and as a basic capability test in CI.
 
-**Không sao chép `graphics.scale(2, 2)` vào `paintComponent` của Swing như một “sửa lỗi HiDPI” mặc định.** Khi vẽ lên cửa sổ thật, `Graphics2D` đã có transform phụ thuộc thiết bị và chính sách Java2D. Tự scale thêm có thể khiến icon bị phóng đại hai lần. Trong chương trình này, scale chỉ mô phỏng màn hình 2× trên một ảnh `BufferedImage` offscreen có transform mặc định là identity.
+**Do not copy `graphics.scale(2, 2)` into a Swing `paintComponent` as a default "HiDPI fix".** When painting onto a real window, `Graphics2D` already carries the device-dependent transform and Java2D policy. Adding another scale can cause the icon to be magnified twice. In this program, scaling only simulates a 2× display on an offscreen `BufferedImage` whose default transform is the identity transform.
 
-## 6. Quy trình chọn variant khi vẽ
+## 6. Variant Selection Flow During Rendering
 
-Khi bạn truyền một đối tượng `Image` cũng triển khai `MultiResolutionImage` cho `Graphics.drawImage(...)`, Java2D có thể hỏi implementation xem ảnh raster nào phù hợp để vẽ. Đường đi khái quát:
+When you pass an `Image` that also implements `MultiResolutionImage` to `Graphics.drawImage(...)`, Java2D may query the implementation for the appropriate raster image to draw. General flow:
 
 ```text
 Graphics2D.drawImage(multiImage, logicalRect)
                         |
                         v
-           Xét transform + DPI + rendering hint
+        Consider transform + DPI + rendering hint
                         |
                         v
-           Xác định kích thước pixel mong muốn
+          Determine desired pixel dimensions
                         |
                         v
      MultiResolutionImage.getResolutionVariant(w, h)
                         |
                         v
-           Chọn và scale variant vào logicalRect
+         Select and scale variant into logicalRect
 ```
 
-Trong thực tế, raster được chọn phải được vẽ vào **hình chữ nhật đích logic** do ứng dụng yêu cầu. Đừng vì ảnh nguồn đang là 48×48 mà thay đổi bố cục `JLabel` thành 48×48 logical pixels nếu yêu cầu giao diện là 24×24.
+In practice, the chosen raster must be drawn into the **logical destination rectangle** requested by the application. Do not change a `JLabel` layout to 48×48 logical pixels just because the source image is 48×48 when the UI design specifies 24×24.
 
-### RenderingHints liên quan
+### Related RenderingHints
 
-`RenderingHints.KEY_RESOLUTION_VARIANT` hỗ trợ các giá trị sau (từ Java 9):
+`RenderingHints.KEY_RESOLUTION_VARIANT` supports the following values (since Java 9):
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `VALUE_RESOLUTION_VARIANT_DEFAULT` | Implementation chọn heuristic mặc định, có thể phụ thuộc nền tảng |
-| `VALUE_RESOLUTION_VARIANT_BASE` | Yêu cầu dùng ảnh có độ phân giải cơ sở |
-| `VALUE_RESOLUTION_VARIANT_DPI_FIT` | Chọn dựa trên DPI của màn hình |
-| `VALUE_RESOLUTION_VARIANT_SIZE_FIT` | Chọn dựa trên DPI và transform của `Graphics2D` |
+| `VALUE_RESOLUTION_VARIANT_DEFAULT` | Implementation chooses a default heuristic, which may be platform-dependent |
+| `VALUE_RESOLUTION_VARIANT_BASE` | Requests using the base-resolution image |
+| `VALUE_RESOLUTION_VARIANT_DPI_FIT` | Selects based on the screen's DPI |
+| `VALUE_RESOLUTION_VARIANT_SIZE_FIT` | Selects based on both DPI and the `Graphics2D` transform |
 
-Đây là các **hints**, không phải hợp đồng bắt buộc mọi renderer đều hỗ trợ và xử lý như nhau. `RenderingHints.KEY_INTERPOLATION` (ví dụ bilinear/bicubic) là vấn đề **nội suy pixel sau khi chọn raster**, khác với việc **chọn raster nào**. Một hint nội suy tốt không thể phục hồi chi tiết không có trong ảnh nguồn 1×.
+These are **hints**, not mandatory contracts that every renderer must support and handle identically. `RenderingHints.KEY_INTERPOLATION` (such as bilinear/bicubic) governs **pixel interpolation after a raster is chosen**, which is separate from **which raster is chosen**. A good interpolation hint cannot restore detail missing from a 1× source image.
 
-Một điểm thường gây nhầm lẫn: `getResolutionVariant(36, 36)` là lời gọi **trực tiếp**, có kết quả theo thuật toán của `BaseMultiResolutionImage`. Còn `drawImage(...)` tự quyết định cần hỏi kích thước nào theo context, rồi có thể dùng ảnh khác nhau giữa những môi trường vẽ. Không nên viết test cứng rằng mọi phương thức `drawImage` ở mọi hệ điều hành chắc chắn gọi `getResolutionVariant(36, 36)`.
+One common point of confusion: `getResolutionVariant(36, 36)` is a **direct** call whose result follows `BaseMultiResolutionImage`'s algorithm. By contrast, `drawImage(...)` decides what dimensions to request based on context, and may pick different images across different rendering environments. Do not write rigid tests asserting that every `drawImage` method on every OS will definitely call `getResolutionVariant(36, 36)`.
 
-## 7. Sử dụng đúng trong Swing
+## 7. Proper Usage in Swing
 
-Với Swing, một cách triển khai thường gặp là:
+With Swing, a common implementation pattern is:
 
-1. Nạp assets cho mỗi độ phân giải từ tài nguyên của ứng dụng.
-2. Tạo `BaseMultiResolutionImage` một lần cho từng bộ icon.
-3. Truyền `Image` đó vào `new ImageIcon(image)` hoặc vẽ bằng `Graphics.drawImage(image, ...)` khi thiết kế một component riêng.
-4. Giữ **kích thước logic nhất quán**; Java2D chọn variant phù hợp khi có thể.
-5. Cập nhật cây thành phần Swing trên **Event Dispatch Thread (EDT)**; tránh I/O nặng trong `paintComponent`.
+1. Load assets for each resolution from the application's resources.
+2. Construct `BaseMultiResolutionImage` once for each icon set.
+3. Pass that `Image` into `new ImageIcon(image)` or paint with `Graphics.drawImage(image, ...)` when designing a custom component.
+4. Keep **logical dimensions consistent**; Java2D selects the appropriate variant when possible.
+5. Update the Swing component tree on the **Event Dispatch Thread (EDT)**; avoid heavy I/O inside `paintComponent`.
 
-Đoạn minh họa tích hợp sau giả sử biến `image` đã là `BaseMultiResolutionImage` được tạo từ các asset 24×24 và 48×48:
+The following integration snippet assumes `image` is already a `BaseMultiResolutionImage` created from 24×24 and 48×48 assets:
 
 ```java
 SwingUtilities.invokeLater(() -> {
@@ -322,17 +322,17 @@ SwingUtilities.invokeLater(() -> {
 });
 ```
 
-Cần import `javax.swing.SwingUtilities`, `javax.swing.JFrame`, `javax.swing.JLabel` và `javax.swing.ImageIcon`; đây **không** phải chương trình độc lập vì `image` được chuẩn bị ở bên ngoài. Với ứng dụng thực tế, nạp ảnh trước rồi hiển thị trên EDT. Nếu icon nằm trong nhiều cửa sổ, cân nhắc dùng chung đối tượng ảnh đã nạp, nhưng không chỉnh sửa nội dung `BufferedImage` sau khi công bố cho các component.
+You need to import `javax.swing.SwingUtilities`, `javax.swing.JFrame`, `javax.swing.JLabel`, and `javax.swing.ImageIcon`; this is **not** a standalone program because `image` is prepared externally. In a real application, load the images beforehand and display them on the EDT. If an icon appears in multiple windows, consider sharing the loaded image object, but do not mutate the `BufferedImage` contents after publishing it to components.
 
-### Trên hệ thống nhiều màn hình
+### On multi-monitor systems
 
-Tỷ lệ scale có thể khác nhau giữa màn hình, thậm chí là 125%, 150%, 200% và khác theo cấu hình hệ điều hành. Không cache duy nhất một variant đã chọn bằng tay dựa trên DPI của màn hình đầu tiên rồi dùng mãi khi cửa sổ được kéo sang màn hình khác. Hãy giữ đối tượng `MultiResolutionImage` logic để Java2D có cơ hội chọn lại khi vẽ.
+Scale factors can differ across displays—even 125%, 150%, 200%, and varying by OS configuration. Do not manually cache a single selected variant based on the first monitor's DPI and keep using it when the window is dragged to another monitor. Keep the logical `MultiResolutionImage` object so Java2D has the opportunity to re-select during rendering.
 
-Nếu cần chẩn đoán, `GraphicsConfiguration.getDefaultTransform()` cung cấp transform mặc định phù hợp với cấu hình đồ họa đang xét, nhưng không phải mọi phép vẽ đều chỉ chịu tác động của transform đó; `Graphics2D.getTransform()` còn chứa các phép biến đổi ứng dụng. Đoạn test headless ở `BufferedImage` không chứng minh toàn bộ hành vi của cửa sổ trên hệ điều hành, vì nó không có cấu hình màn hình thật.
+If diagnostics are needed, `GraphicsConfiguration.getDefaultTransform()` gives the default transform associated with the graphics configuration in question, though not every draw operation is affected solely by that transform; `Graphics2D.getTransform()` also includes application-level transforms. A headless test on a `BufferedImage` does not prove full window behavior on the OS, because it has no real display configuration.
 
-## 8. Tự kiểm thử tính chọn biến thể với JUnit 5
+## 8. Unit Testing Variant Selection with JUnit 5
 
-Kiểm thử **API chọn ảnh thủ công** có tính xác định và chạy được trong chế độ headless. Đây là ví dụ JUnit Jupiter; cần thư viện JUnit 5 trong test runtime, **không** phải lớp có `main` độc lập:
+Testing the **manual image selection API** is deterministic and runs in headless mode. This is a JUnit Jupiter example; it requires JUnit 5 on the test runtime, and is **not** a standalone class with `main`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -377,72 +377,72 @@ class MultiResolutionImageTest {
 }
 ```
 
-Test đầu kiểm tra trực tiếp quy tắc “ảnh đầu tiên đủ lớn ở **cả hai chiều**”. Test sau đảm bảo đối số kích thước bất hợp lệ bị từ chối theo hợp đồng API. Không cần có thiết bị HiDPI thật để chạy các test này.
+The first test directly verifies the rule "the first image large enough in **both dimensions**." The second ensures invalid size arguments are rejected according to the API contract. No physical HiDPI device is needed to run these tests.
 
-Với **test render thực sự** ở nhiều DPI, nên bổ sung test tích hợp/screenshot trên các môi trường mục tiêu, vì `RenderingHints` có thể được implementation xử lý khác nhau. Không xác định thành công chỉ bằng việc `getResolutionVariants().size() == 3`; một bộ ba ảnh có nội dung/căn lề sai vẫn có thể khiến UI bị nhòe hoặc giật.
+For **real rendering tests** across multiple DPIs, add integration/screenshot tests on the target environments, since `RenderingHints` can be handled differently by implementations. Do not judge success solely by `getResolutionVariants().size() == 3`; a trio of images with mismatched content or alignment can still make the UI look blurry or jittery.
 
-## 9. Bộ tiêu chí kiểm thử thực tế
+## 9. Practical Verification Criteria
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to verify |
 | --- | --- |
-| 100% / 1× | Icon được bố trí đúng **24×24 logical**, không bị phóng thành 48×48 |
-| 125% / 1,25× | Hình có nét phù hợp; trường hợp chọn 2× rồi thu nhỏ có thể chấp nhận theo thiết kế |
-| 150% / 1,5× | Các cạnh và chi tiết sắc hơn khi dùng raster đủ độ phân giải |
-| 200% / 2× | Raster 48×48 được cung cấp và vẽ vào khu vực 24×24 logical |
-| 250% hoặc lớn hơn | Có 3× hoặc fallback ảnh lớn nhất; không hứa không bị mờ khi thiếu độ phân giải |
-| Chuyển cửa sổ giữa các màn hình có scale khác nhau | Bố cục logic ổn định; variant được xem xét lại khi render |
-| Resize icon từ 24 lên 32 logical | Kiểm tra kích thước pixel đích tương ứng và quy tắc chọn variant |
-| Trong suốt, viền, padding, font bên trong icon | Nội dung của 1×/2×/3× được căn chỉnh như nhau |
-| File resource thiếu/hỏng | Nạp ảnh báo lỗi rõ ràng, không trả ảnh null vào mảng variants |
-| Số lượng icon lớn | Không tải trùng tài nguyên không cần thiết; dùng chính sách cache hợp lý |
-| Chạy CI headless | Test chọn variant thủ công chạy được, không đòi màn hình hoặc `JFrame` |
+| 100% / 1× | Icon is laid out at **24×24 logical**, not blown up to 48×48 |
+| 125% / 1.25× | Graphic has appropriate sharpness; selecting 2× and downscaling may be acceptable per design |
+| 150% / 1.5× | Edges and details are sharper when using a sufficiently high-resolution raster |
+| 200% / 2× | The 48×48 raster is supplied and drawn into the 24×24 logical area |
+| 250% or higher | 3× is provided or fallback uses the largest image; do not expect perfect crispness if resolution is lacking |
+| Moving a window between displays with different scales | Logical layout remains stable; the variant is re-evaluated on render |
+| Resizing an icon from 24 to 32 logical | Check corresponding target pixel dimensions and variant selection rules |
+| Transparency, borders, padding, text inside icon | Content across 1×/2×/3× is aligned identically |
+| Missing/corrupt resource file | Image loading fails clearly without inserting a null image into the variants array |
+| Large number of icons | Avoid redundant duplicate resource loading; apply a sensible caching policy |
+| Headless CI runs | Manual variant selection tests run without requiring a display or `JFrame` |
 
-Nên kiểm tra ít nhất một hệ Windows và một hệ Linux/macOS nếu đó là nền tảng sản phẩm yêu cầu; cách quản lý scale do hệ điều hành, desktop environment, JDK và thiết bị quyết định. Các test screenshot nên ghi lại phiên bản JDK, hệ điều hành, DPI và scale để có thể tái lập.
+You should test at least one Windows system and one Linux/macOS system if those are supported product platforms; scaling management is determined by the OS, desktop environment, JDK, and hardware. Screenshot tests should record the JDK version, OS, DPI, and scale for reproducibility.
 
-## 10. Lỗi phổ biến
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Icon trên màn hình 2× vẫn nhòe | Chỉ có raster 1×, hoặc raster 2× chỉ là ảnh 1× phóng to | Thiết kế/xuất bản 2× thực sự từ nguồn đủ chi tiết |
-| Icon hiển thị to gấp đôi | Dùng kích thước pixel 2× làm kích thước layout logic | Giữ layout 24×24, để pipeline chọn raster thích hợp |
-| `getResolutionVariant(36,36)` trả 72×72 dù có ảnh 48×48 | Mảng ảnh không sắp theo độ phân giải tăng dần | Sắp lại ảnh để mỗi bản sau đủ lớn ở cả hai chiều |
-| Trên màn hình 150% icon có padding khác | Các asset 1×/2× không căn nội dung giống nhau | Chuẩn hóa bố cục và vùng trong suốt khi xuất asset |
-| Nghĩ `MultiResolutionImage` có thể truyền trực tiếp cho mọi API nhận `Image` | Interface không kế thừa `Image` | Dùng kiểu cụ thể `BaseMultiResolutionImage` hoặc tham chiếu `Image` cho `drawImage` |
-| Dùng `ImageIO.read("save@2x.png")` và nghĩ Java tự biết bản 1× | `ImageIO` trả một `BufferedImage` đơn lẻ | Nạp cả hai raster rồi tạo `BaseMultiResolutionImage` |
-| Test vẽ offscreen khác screenshot trên màn hình | Render hint, DPI/transform và graphics pipeline khác nhau | Phân biệt unit test `getResolutionVariant` với integration test GUI |
-| Sử dụng ảnh 2× sau khi chọn thủ công rồi quên scale về đích | Đang vẽ ảnh nguồn theo kích thước pixel của nó | Vẽ vào hình chữ nhật logical đúng kích thước thiết kế |
-| Icon hiển thị sai sau khi chuyển màn hình | Cache biến thể đã chọn trước đó theo DPI đầu tiên | Giữ đối tượng multi-resolution, cho renderer chọn lại |
-| Ảnh nặng hoặc giật khung hình | Giải mã file trong `paintComponent` hoặc tạo variants liên tục | Nạp/tạo/cache hợp lý trước khi vẽ, tránh I/O trên EDT |
-| Tốn bộ nhớ không cần thiết | Giữ mọi asset lớn và nhiều bản sao không sử dụng | Chọn tập resolution phù hợp và quản lý vòng đời/cache |
+| Icon on 2× display still looks blurry | Only a 1× raster exists, or the 2× raster is just an upscaled 1× image | Design/export a true 2× asset from a sufficiently detailed source |
+| Icon appears twice as big | Using 2× pixel dimensions as the logical layout size | Keep the 24×24 layout and let the pipeline choose the right raster |
+| `getResolutionVariant(36,36)` returns 72×72 even though 48×48 exists | Image array is not sorted in ascending resolution order | Reorder images so each subsequent variant is larger in both dimensions |
+| On 150% display the icon has different padding | 1×/2× assets do not align content identically | Standardize layout and transparent margins when exporting assets |
+| Assuming `MultiResolutionImage` can be passed directly to every API taking `Image` | The interface does not extend `Image` | Use concrete `BaseMultiResolutionImage` or an `Image` reference for `drawImage` |
+| Calling `ImageIO.read("save@2x.png")` expecting Java to find 1× automatically | `ImageIO` returns a single `BufferedImage` | Load both rasters and construct `BaseMultiResolutionImage` |
+| Offscreen draw test differs from screen screenshot | Rendering hints, DPI/transform, and graphics pipeline differ | Distinguish `getResolutionVariant` unit tests from GUI integration tests |
+| Manually picking 2× image and forgetting to scale to target | Drawing source image at its raw pixel dimensions | Draw into the logical rectangle matching the designed size |
+| Icon renders incorrectly after moving to another monitor | Previously selected variant cached for the first monitor's DPI | Keep the multi-resolution object so the renderer can re-select |
+| Heavy images or dropped frames | Decoding files in `paintComponent` or recreating variants repeatedly | Load/build/cache appropriately before painting; avoid I/O on the EDT |
+| Unnecessary memory consumption | Keeping all large assets and multiple unused copies | Choose an appropriate set of resolutions and manage lifecycle/caching |
 
-Một nhầm lẫn nữa: `RenderingHints.KEY_INTERPOLATION` điều khiển phương pháp nội suy trong quá trình scale; nó **không tạo** dữ liệu chi tiết 2×. Tương tự, đổi `Graphics2D.scale(...)` không tự tạo ảnh raster chất lượng cao. Bạn cần các variant thực sự trong tài nguyên.
+Another common misconception: `RenderingHints.KEY_INTERPOLATION` controls the interpolation method during scaling; it **does not synthesize** 2× detail data. Likewise, changing `Graphics2D.scale(...)` does not generate high-resolution raster data on its own. You need genuine variants in your resources.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Xác định kích thước **logical** mong muốn cho từng icon/component.
-- [ ] Chuẩn bị asset 1×, 2× (và 3× khi cần), cùng nội dung, tỉ lệ và vùng trong suốt.
-- [ ] Nạp file thành các `Image` không null, kiểm tra kích thước thực và thứ tự ảnh.
-- [ ] Tạo `BaseMultiResolutionImage` với các variant theo thứ tự tăng ở cả hai chiều.
-- [ ] Truyền ảnh logic vào Java2D/Swing; không thay đổi layout theo số pixel nguồn 2×.
-- [ ] Không chia sẻ một biến thể đã chọn sẵn cho mọi DPI nếu cửa sổ có thể chuyển màn hình.
-- [ ] Có test headless cho `getResolutionVariant`, danh sách variants và đối số không hợp lệ.
-- [ ] Có kiểm thử GUI thực trên các tỷ lệ scale/hệ điều hành mà sản phẩm hỗ trợ.
-- [ ] Tải và cache tài nguyên hợp lý, không I/O/block trong `paintComponent` hay EDT.
-- [ ] Không phụ thuộc quy ước tự tìm `@2x` của toolkit nếu sản phẩm cần hành vi thống nhất trên mọi nền tảng.
+- [ ] Define the desired **logical** size for each icon/component.
+- [ ] Prepare 1×, 2× (and 3× when needed) assets with consistent content, aspect ratio, and transparent margins.
+- [ ] Load files into non-null `Image` instances, verifying actual dimensions and ordering.
+- [ ] Create `BaseMultiResolutionImage` with variants ordered ascending in both dimensions.
+- [ ] Pass the logical image to Java2D/Swing; do not alter layout sizes for 2× source pixel counts.
+- [ ] Do not share a single pre-selected variant across all DPIs if windows can move between monitors.
+- [ ] Include headless tests for `getResolutionVariant`, variant listing, and invalid arguments.
+- [ ] Include real GUI testing across the scale factors and operating systems supported by the product.
+- [ ] Load and cache resources sensibly, with no blocking I/O inside `paintComponent` or on the EDT.
+- [ ] Do not depend on toolkit `@2x` auto-discovery conventions if consistent cross-platform behavior is required.
 
-## 12. Câu hỏi ôn tập
+## 12. Review Questions
 
-1. Vì sao ảnh 48×48 không đồng nghĩa icon phải chiếm 48×48 đơn vị bố cục?
-2. Với ba raster 24/48/72, `getResolutionVariant(36,36)` trả raster nào? Vì sao?
-3. Nếu yêu cầu 90×90, `BaseMultiResolutionImage` dùng ảnh nào?
-4. `MultiResolutionImage` tự kế thừa `Image` hay cần implementation đồng thời là `Image`?
-5. Khi `Graphics2D` đã có transform HiDPI từ cửa sổ thật, vì sao không nên gọi thêm `scale(2,2)` vô điều kiện?
-6. Tại sao unit test headless của `getResolutionVariant` vẫn chưa chứng minh icon hiển thị đúng trên màn hình 150%?
-7. `ImageIO.read` tự ghép `save.png` và `save@2x.png` thành một đối tượng multi-resolution hay không?
+1. Why does a 48×48 image not mean the icon must occupy 48×48 layout units?
+2. Given three rasters 24/48/72, which raster does `getResolutionVariant(36,36)` return, and why?
+3. If 90×90 is requested, which image does `BaseMultiResolutionImage` return?
+4. Does `MultiResolutionImage` extend `Image` itself, or must an implementation also be an `Image`?
+5. When `Graphics2D` already has a HiDPI transform from a real window, why should you not unconditionally call `scale(2,2)` as well?
+6. Why does a headless unit test of `getResolutionVariant` not yet prove that the icon renders properly on a 150% display?
+7. Does `ImageIO.read` automatically combine `save.png` and `save@2x.png` into a single multi-resolution object?
 
-**Gợi ý đáp án:** (1) raster 48×48 là nguồn có nhiều pixel hơn cho cùng icon logical; (2) 48×48 vì là ảnh đầu tiên đủ kích thước; (3) 72×72 vì không ảnh nào đủ 90; (4) interface không kế thừa `Image`, implementation phải hỗ trợ cả hai nếu muốn `drawImage`; (5) tránh nhân đôi phép scale; (6) policy render còn phụ thuộc nền tảng, transform và hint; (7) không, phải tạo bộ variants tường minh.
+**Answer hints:** (1) A 48×48 raster simply provides more pixels for the same logical icon; (2) 48×48 because it is the first image meeting the dimensions; (3) 72×72 because no image reaches 90; (4) the interface does not extend `Image`, so an implementation must support both to work with `drawImage`; (5) to avoid doubling the scale transform; (6) rendering policy also depends on platform, transforms, and hints; (7) no, you must build the variant set explicitly.
 
-## Tài liệu API chính thức
+## Official API Documentation
 
 - [Oracle Java SE 21 — MultiResolutionImage](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/image/MultiResolutionImage.html)
 - [Oracle Java SE 21 — BaseMultiResolutionImage](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/image/BaseMultiResolutionImage.html)
@@ -451,4 +451,4 @@ Một nhầm lẫn nữa: `RenderingHints.KEY_INTERPOLATION` điều khiển ph�
 - [Oracle Java SE 21 — Graphics2D](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/Graphics2D.html)
 - [Oracle Java SE 21 — ImageIO](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageIO.html)
 
-Cần giữ rõ ba tầng: **kích thước logic của giao diện**, **tập ảnh raster nguồn nhiều độ phân giải** và **cách Java2D chọn/vẽ ảnh trong thiết bị cụ thể**. Khi tách được ba tầng này, giao diện có thể sắc nét trên HiDPI mà không phá bố cục hoặc dựa vào giả định sai về scale.
+Keep three layers clearly separated: **the UI's logical size**, **the multi-resolution source raster set**, and **how Java2D selects and renders an image on a specific device**. When these three layers remain distinct, interfaces stay sharp on HiDPI displays without breaking layouts or relying on false scaling assumptions.

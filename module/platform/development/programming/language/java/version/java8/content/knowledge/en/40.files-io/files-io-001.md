@@ -1,10 +1,10 @@
-# BufferedReader.lines() và nguồn dữ liệu lười trong Java 8+
+# BufferedReader.lines() and Lazy Data Sources in Java 8+
 
-## 1. Bài toán: xử lý tệp theo dòng mà không nạp trước toàn bộ nội dung
+## 1. Problem: Processing a File Line by Line Without Loading the Entire Content Upfront
 
-Một ứng dụng nhận log, file cấu hình, CSV đơn giản hoặc dữ liệu xuất từ hệ thống khác. Ta muốn lọc những dòng hợp lệ, biến đổi nội dung và tổng hợp kết quả. Nếu tệp rất lớn, cách đọc toàn bộ bằng **Files.readAllLines(...)** có thể tiêu tốn nhiều bộ nhớ vì mọi dòng được lưu vào một collection trước khi xử lý.
+An application receives logs, configuration files, simple CSVs, or data exported from another system. We want to filter valid lines, transform their contents, and aggregate the results. If the file is very large, reading the entire file with **Files.readAllLines(...)** can consume a lot of memory because every line is stored in a collection before processing.
 
-Từ Java 8, **BufferedReader.lines()** trả một **Stream<String>**, cho phép dựng một pipeline xử lý theo dòng:
+Since Java 8, **BufferedReader.lines()** returns a **Stream<String>**, allowing you to build a line-by-line processing pipeline:
 
 ~~~java
 try (BufferedReader reader =
@@ -17,25 +17,25 @@ try (BufferedReader reader =
 }
 ~~~
 
-Đây là đoạn minh họa **bên trong một method** có biến path kiểu Path và các import java.io.*, java.nio.file.*, java.nio.charset.*, java.util.stream.*; không phải chương trình độc lập.
+This is an illustrative snippet **inside a method** that has a variable `path` of type `Path` and imports `java.io.*`, `java.nio.file.*`, `java.nio.charset.*`, `java.util.stream.*`; it is not a standalone program.
 
-**Điểm mấu chốt: Stream chỉ mô tả các bước trước khi có terminal operation.** Lời gọi reader.lines() và các bước map/filter không tự đọc toàn bộ tệp. Việc lấy từng dòng diễn ra khi một terminal operation như count, collect, forEach, findFirst hoặc anyMatch tiêu thụ pipeline.
+**Key takeaway: A Stream only describes the steps before a terminal operation runs.** Calling `reader.lines()` and intermediate steps like `map`/`filter` does not read the entire file on its own. Fetching each line happens when a terminal operation such as `count`, `collect`, `forEach`, `findFirst`, or `anyMatch` consumes the pipeline.
 
-Bài tập trung vào **bản chất nguồn dữ liệu lười**, thời điểm I/O xảy ra, vòng đời BufferedReader, ngoại lệ khi đọc, việc dùng Stream đúng một lần, khác biệt với Files.lines và các lỗi thường gặp. Tất cả API cơ bản ở đây đã có từ Java 8, **vẫn còn được hỗ trợ trong Java SE hiện hành**; những tính năng Java mới hơn được đánh dấu rõ.
+This lesson focuses on the **lazy nature of the data source**, when I/O occurs, the `BufferedReader` lifecycle, read exceptions, single-use `Stream` semantics, differences from `Files.lines`, and common pitfalls. All foundational APIs here have been available since Java 8 and **remain supported in current Java SE**; newer Java features are clearly marked.
 
-## 2. BufferedReader.lines() thực sự trả về gì?
+## 2. What Does BufferedReader.lines() Actually Return?
 
-Trong **java.io.BufferedReader**, chữ ký là:
+In **java.io.BufferedReader**, the signature is:
 
 ~~~java
 public Stream<String> lines()
 ~~~
 
-Kết quả là một **Stream<String>** mà mỗi phần tử là một dòng văn bản từ BufferedReader. Phương thức có từ **Java 8 (since 1.8)**.
+The result is a **Stream<String>** where each element is a line of text from the `BufferedReader`. This method has existed since **Java 8 (since 1.8)**.
 
-Dòng được hiểu theo quy tắc đọc của BufferedReader.readLine(): phần kết thúc dòng (line terminator) **không nằm trong String trả về**. Dòng trống vẫn có thể trở thành String rỗng. Dòng cuối cùng **không cần có ký tự xuống dòng** để được đọc.
+A line is interpreted according to the reading rules of `BufferedReader.readLine()`: the line terminator **is not included in the returned String**. A blank line can still become an empty `String`. The last line **does not need a newline character** to be read.
 
-Ví dụ một nguồn gồm ba dòng:
+For example, a source consisting of three lines:
 
 ~~~text
 alpha
@@ -43,7 +43,7 @@ alpha
 beta
 ~~~
 
-Khi được duyệt, stream có thể cung cấp tuần tự các phần tử:
+When traversed, the stream can sequentially provide the elements:
 
 ~~~text
 "alpha"
@@ -51,13 +51,13 @@ Khi được duyệt, stream có thể cung cấp tuần tự các phần tử:
 "beta"
 ~~~
 
-Khi nguồn hết, readLine() trả null, và Stream kết thúc. **Điều này không có nghĩa Stream được phép chứa null như một dòng dữ liệu cuối**: null ở đây là tín hiệu kết thúc từ bộ đọc, không phải phần tử nghiệp vụ.
+When the source is exhausted, `readLine()` returns `null`, and the `Stream` ends. **This does not mean the Stream is allowed to contain null as a final data line**: `null` here is an end-of-stream signal from the reader, not a business element.
 
-**Đọc theo dòng** không đồng nghĩa tách text bằng biểu thức đơn giản chỉ nhận LF. BufferedReader hiểu các dấu kết thúc dòng được API định nghĩa. Nếu cần giữ byte, giữ dấu xuống dòng gốc hoặc phân biệt LF/CRLF chính xác, xử lý theo **BufferedReader.lines()** có thể làm mất thông tin đó; phải chọn cách đọc ở mức ký tự/byte thích hợp.
+**Reading by line** does not mean splitting text with a simple expression that only recognizes LF. `BufferedReader` understands the line terminators defined by the API. If you need to preserve bytes, preserve original line endings, or distinguish LF/CRLF precisely, processing with **BufferedReader.lines()** may lose that information; you must choose an appropriate character-level or byte-level reading approach.
 
-## 3. Lazy source, intermediate operations và terminal operation
+## 3. Lazy Source, Intermediate Operations, and Terminal Operations
 
-Một pipeline:
+A pipeline:
 
 ~~~java
 Stream<String> pipeline = reader.lines()
@@ -65,29 +65,29 @@ Stream<String> pipeline = reader.lines()
         .filter(s -> !s.isEmpty());
 ~~~
 
-Chỉ mới tạo ra **mô tả công việc**; chưa có terminal operation. Việc gọi **map**, **filter**, **limit**, **distinct** hoặc **sorted** để dựng pipeline không có nghĩa tất cả dữ liệu đã được đọc.
+Only creates a **description of the work**; there is no terminal operation yet. Calling **map**, **filter**, **limit**, **distinct**, or **sorted** to build the pipeline does not mean all data has already been read.
 
-Khi gọi:
+When calling:
 
 ~~~java
 long count = pipeline.count();
 ~~~
 
-Stream bắt đầu lấy dữ liệu từ BufferedReader theo nhu cầu, chạy các bước biến đổi/lọc và trả một kết quả cuối.
+The `Stream` starts pulling data from `BufferedReader` on demand, runs the transformation/filtering steps, and returns a final result.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Nguồn | reader.lines() | Tạo Stream<String> được nạp lười từ reader |
-| Intermediate | map, filter, limit | Mô tả cách biến đổi/chọn dòng |
-| Terminal | count, collect, forEach | Kích hoạt tiêu thụ nguồn và tạo kết quả/side effect |
+| Source | `reader.lines()` | Creates a `Stream<String>` lazily populated from the reader |
+| Intermediate | `map`, `filter`, `limit` | Describes how to transform/select lines |
+| Terminal | `count`, `collect`, `forEach` | Triggers source consumption and produces a result/side effect |
 
-**Lazy không có nghĩa mọi terminal operation đều đọc ít dữ liệu.** count thường cần đọc tới hết nguồn. collect(toList()) cũng tiêu thụ toàn bộ phần dữ liệu được pipeline đưa qua. Ngược lại, findFirst, anyMatch hoặc limit có thể **short-circuit**, tức là dừng sớm khi đủ dữ liệu cho kết quả.
+**Lazy does not mean every terminal operation reads little data.** `count` usually needs to read through to the end of the source. `collect(toList())` also consumes all data passed through the pipeline. Conversely, `findFirst`, `anyMatch`, or `limit` can **short-circuit**, meaning they stop early once enough data is available for the result.
 
-Stream cũng có thể sử dụng bộ đệm hoặc đọc trước ở những tầng I/O thấp hơn; do đó **số lời gọi đọc dòng không phải số byte vật lý được đọc từ đĩa**. Laziness là hợp đồng về cách **các phần tử được tiêu thụ**, không phải lời hứa chính xác về từng lần truy cập hệ điều hành.
+Streams may also use buffers or read ahead at lower I/O layers; therefore **the number of line-read calls is not the number of physical bytes read from disk**. Laziness is a contract about how **elements are consumed**, not an exact promise about each OS access.
 
-## 4. Dễ nhầm: việc tạo pipeline không tự kéo tệp vào bộ nhớ
+## 4. Common Misconception: Building a Pipeline Does Not Pull the File into Memory
 
-Một ví dụ:
+An example:
 
 ~~~java
 Stream<String> names = reader.lines()
@@ -96,42 +96,42 @@ Stream<String> names = reader.lines()
         .map(String::toUpperCase);
 ~~~
 
-Nếu chỉ dừng ở đây, Stream chưa được tiêu thụ. Cũng chưa có **List** chứa mọi dòng, vì không có bước collect.
+If you stop here, the `Stream` has not been consumed yet. Nor is there a **List** holding all lines, because there is no `collect` step.
 
-Sau đó:
+Then:
 
 ~~~java
 List<String> firstTwo = names.limit(2)
         .collect(Collectors.toList());
 ~~~
 
-Mới xảy ra các thao tác đọc cần thiết để tìm hai dòng không rỗng đầu tiên, biến đổi thành uppercase và lưu hai giá trị vào List.
+Only now do the read operations necessary to find the first two non-empty lines, transform them to uppercase, and store the two values into the `List` take place.
 
-**Không được hiểu lầm rằng limit(2) luôn chỉ đọc đúng hai dòng thô.** Nếu có các dòng bị filter loại, pipeline cần đọc thêm để tìm đủ hai dòng hợp lệ. Ngoài ra BufferedReader có buffer nội bộ; nó có thể đọc sẵn nhiều ký tự từ nguồn bên dưới.
+**Do not misunderstand that `limit(2)` always reads exactly two raw lines.** If there are lines discarded by `filter`, the pipeline needs to read more to find two valid lines. Additionally, `BufferedReader` has an internal buffer; it can pre-read multiple characters from the underlying source.
 
-Trong ví dụ chạy được ở phần 14, dữ liệu là **alpha**, dòng trống, **beta**, **gamma**; kết quả limit(2) là **[ALPHA, BETA]**, vì dòng trống bị loại.
+In the runnable example in section 14, the data is **alpha**, a blank line, **beta**, **gamma**; the `limit(2)` result is **[ALPHA, BETA]**, because the blank line is filtered out.
 
-## 5. Short-circuit: findFirst, anyMatch, limit
+## 5. Short-Circuiting: findFirst, anyMatch, limit
 
-Những terminal operation hoặc intermediate operation có thể giúp dừng sớm:
+Terminal or intermediate operations that can help stop early:
 
-- **findFirst()**: lấy dòng đầu tiên theo encounter order nếu có.
-- **findAny()**: lấy một phần tử bất kỳ, không dành cho yêu cầu "dòng đầu".
-- **anyMatch(predicate)**: có thể dừng khi gặp một dòng khớp.
-- **allMatch(predicate)**: có thể dừng khi có dòng không khớp.
-- **noneMatch(predicate)**: có thể dừng khi có dòng khớp.
-- **limit(n)**: giới hạn số phần tử được đưa ra sau những bước trước nó.
+- **findFirst()**: takes the first line in encounter order, if present.
+- **findAny()**: takes any element, not intended for the "first line" requirement.
+- **anyMatch(predicate)**: can stop when a matching line is encountered.
+- **allMatch(predicate)**: can stop when a non-matching line is encountered.
+- **noneMatch(predicate)**: can stop when a matching line is encountered.
+- **limit(n)**: limits the number of elements emitted after the preceding steps.
 
-Ví dụ muốn biết tệp có dòng comment hay không:
+For example, to check whether a file contains a comment line:
 
 ~~~java
 boolean hasComment = reader.lines()
         .anyMatch(line -> line.startsWith("#"));
 ~~~
 
-Khi có một dòng khớp, pipeline không cần tiếp tục duyệt toàn bộ nội dung để trả true. Tuy nhiên **không khẳng định chính xác số byte nguồn đã đọc** vì tầng BufferedReader có thể đọc trước.
+Once a matching line is found, the pipeline does not need to continue traversing the entire content to return `true`. However, **do not claim an exact number of source bytes read** because the `BufferedReader` layer may read ahead.
 
-Nếu cần dòng đầu tiên hợp lệ:
+If you need the first valid line:
 
 ~~~java
 Optional<String> firstNonEmpty = reader.lines()
@@ -140,22 +140,22 @@ Optional<String> firstNonEmpty = reader.lines()
         .findFirst();
 ~~~
 
-Optional.empty() ở đây nghĩa là không có dòng phù hợp trong phần dữ liệu stream được tiêu thụ, không phải một IOException.
+`Optional.empty()` here means there is no matching line in the consumed stream data, not an `IOException`.
 
-**Giới hạn quan trọng:** sau khi gọi một terminal operation, Stream đó đã được tiêu thụ, không được dùng lại để gọi một terminal khác.
+**Important limitation:** after calling a terminal operation, that `Stream` has been consumed and cannot be reused to call another terminal operation.
 
-## 6. Lazy không có nghĩa tính toán nào cũng dùng ít bộ nhớ
+## 6. Lazy Does Not Mean Every Computation Uses Little Memory
 
-Nguồn BufferedReader.lines() có thể được duyệt theo từng dòng, nhưng **pipeline phía sau** có thể làm bộ nhớ tăng lớn:
+The `BufferedReader.lines()` source can be traversed line by line, but **the downstream pipeline** can cause memory usage to grow large:
 
 ~~~java
 List<String> all = reader.lines()
         .collect(Collectors.toList());
 ~~~
 
-Đoạn này sẽ giữ toàn bộ các dòng đã thu thập vào List; không nên quảng cáo nó là giải pháp O(1) bộ nhớ chỉ vì source là lazy.
+This snippet keeps all collected lines in a `List`; it should not be advertised as an O(1) memory solution just because the source is lazy.
 
-Những thao tác **stateful** như sorted hoặc một số cấu hình distinct cũng có thể cần lưu nhiều phần tử trung gian. Ví dụ:
+**Stateful** operations like `sorted` or certain `distinct` configurations may also need to buffer many intermediate elements. For example:
 
 ~~~java
 Optional<String> smallest = reader.lines()
@@ -163,27 +163,27 @@ Optional<String> smallest = reader.lines()
         .findFirst();
 ~~~
 
-Muốn biết phần tử nhỏ nhất theo sort, pipeline này cần xem dữ liệu thích hợp của toàn nguồn. Nếu chỉ cần giá trị nhỏ nhất, dùng **min(comparator)** có thể tránh việc sắp xếp toàn bộ khi cấu trúc phù hợp, nhưng vẫn phải duyệt nguồn để xác định kết quả.
+To know the smallest element according to the sort order, this pipeline needs to inspect the relevant data of the entire source. If you only need the minimum value, using **min(comparator)** can avoid sorting the whole set when structured appropriately, though it still must traverse the source to determine the result.
 
-**Đánh giá bộ nhớ của toàn pipeline**, không chỉ của source:
+**Evaluate the memory of the entire pipeline**, not just the source:
 
-| Cách xử lý | Rủi ro bộ nhớ |
+| Approach | Memory risk |
 | --- | --- |
-| filter → count | Không giữ toàn bộ dòng, thường nhẹ |
-| filter → findFirst | Có thể dừng sớm |
-| limit(10) → collect(toList) | List chỉ chứa tối đa 10 kết quả |
-| collect(toList) không limit | Giữ mọi phần tử được chọn |
-| sorted → collect(toList) | Có thể giữ/sắp nhiều phần tử |
-| groupingBy key | Giữ trạng thái theo số nhóm và collector |
-| forEach ghi sang sink | Không bắt buộc giữ tất cả dòng, nhưng sink/side effect có chi phí riêng |
+| `filter` → `count` | Does not retain all lines; usually lightweight |
+| `filter` → `findFirst` | Can stop early |
+| `limit(10)` → `collect(toList)` | The `List` holds at most 10 results |
+| `collect(toList)` without `limit` | Retains every selected element |
+| `sorted` → `collect(toList)` | May retain/sort many elements |
+| `groupingBy` key | Retains state proportional to number of groups and collector |
+| `forEach` writing to a sink | Does not require retaining all lines, though the sink/side effect has its own cost |
 
-**Không giả định mọi phép group hoặc reduce đều có bộ nhớ cố định.** Nếu số key duy nhất có thể tăng theo số dòng, map kết quả cũng có thể lớn tương đương dữ liệu.
+**Do not assume every grouping or reduction operation uses fixed memory.** If the number of unique keys can grow with the number of lines, the resulting map can also become as large as the data.
 
-## 7. BufferedReader là tài nguyên; Stream phụ thuộc vào Reader còn mở
+## 7. BufferedReader Is a Resource; the Stream Depends on an Open Reader
 
-**BufferedReader** bao bọc một Reader và có thể gián tiếp giữ file descriptor, socket hoặc tài nguyên I/O. Dòng được đọc **sau khi terminal operation bắt đầu**, vì vậy reader phải tiếp tục mở **trong toàn bộ thời gian tiêu thụ pipeline**.
+**BufferedReader** wraps a `Reader` and may indirectly hold a file descriptor, socket, or I/O resource. Lines are read **after the terminal operation starts**, so the reader must remain open **throughout the entire pipeline consumption**.
 
-Mẫu đúng:
+Correct pattern:
 
 ~~~java
 try (BufferedReader reader =
@@ -192,31 +192,31 @@ try (BufferedReader reader =
             .filter(s -> !s.isEmpty())
             .limit(100)
             .collect(Collectors.toList());
-    // Terminal operation kết thúc khi reader vẫn đang mở.
+    // Terminal operation finishes while reader is still open.
 }
-// Tới đây reader được đóng bởi try-with-resources.
+// Here reader is closed by try-with-resources.
 ~~~
 
-**Không tạo Stream trong try rồi trả ra ngoài để tiêu thụ khi reader đã đóng:**
+**Do not create a Stream inside a try block and return it outside to be consumed after the reader has closed:**
 
 ~~~java
 Stream<String> unsafe(Path path) throws IOException {
     try (BufferedReader reader =
                  Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-        return reader.lines(); // Sai: reader đóng trước khi caller đọc.
+        return reader.lines(); // Wrong: reader closes before caller reads.
     }
 }
 ~~~
 
-Đoạn trên là phương thức minh họa không nên dùng. Khi caller gọi count/findFirst, việc I/O xảy ra sau khi reader đóng có thể ném UncheckedIOException.
+The above is an illustrative anti-pattern that should not be used. When the caller invokes `count`/`findFirst`, I/O occurring after the reader has closed may throw `UncheckedIOException`.
 
-**Ownership:** code tạo và giữ BufferedReader thường chịu trách nhiệm đóng nó. Dùng try-with-resources cho **BufferedReader**, thay vì tin rằng terminal operation tự đóng tài nguyên.
+**Ownership:** the code that creates and holds the `BufferedReader` is typically responsible for closing it. Use try-with-resources for **BufferedReader**, rather than relying on the terminal operation to close the resource automatically.
 
-## 8. stream.close() và reader.close() không phải cùng một việc
+## 8. stream.close() and reader.close() Are Not the Same Thing
 
-**Stream** có phương thức close(), nhưng **BufferedReader.lines() không có hợp đồng rằng đóng Stream sẽ tự đóng BufferedReader**. Trong chương trình kiểm thử ở phần 14, đóng Stream bằng try-with-resources không tự gọi close() của reader bên dưới.
+**Stream** has a `close()` method, but **BufferedReader.lines() has no contract stating that closing the Stream will automatically close the BufferedReader**. In the test program in section 14, closing the `Stream` with try-with-resources does not automatically call `close()` on the underlying reader.
 
-Mẫu cần ưu tiên:
+Preferred pattern:
 
 ~~~java
 try (BufferedReader reader =
@@ -227,7 +227,7 @@ try (BufferedReader reader =
 }
 ~~~
 
-Nếu muốn đóng Stream riêng, vẫn phải quản lý reader:
+If you want to close the `Stream` separately, you must still manage the reader:
 
 ~~~java
 try (BufferedReader reader =
@@ -237,27 +237,27 @@ try (BufferedReader reader =
 }
 ~~~
 
-Thứ tự resource trong try-with-resources khiến **lines.close()** chạy trước, sau đó **reader.close()**. Nhưng việc giữ cả hai resource ở đây thường không cần thiết với một pipeline đơn giản từ BufferedReader.lines; điều bắt buộc là reader được đóng.
+Resource ordering in try-with-resources causes **lines.close()** to run first, then **reader.close()**. However, holding both resources here is usually unnecessary for a simple pipeline from `BufferedReader.lines`; what is mandatory is that the reader is closed.
 
-**Không nhầm với Files.lines(path)**: API này **trả Stream giữ file đang mở và quy định việc đóng Stream sẽ đóng file**. Phần sau so sánh rõ hai cách sử dụng.
+**Do not confuse this with `Files.lines(path)`**: that API **returns a Stream that holds an open file and specifies that closing the Stream closes the file**. A later section clearly compares the two approaches.
 
-## 9. Một Stream chỉ được tiêu thụ một lần
+## 9. A Stream Can Only Be Consumed Once
 
-Mã sau không hợp lệ về vòng đời Stream:
+The following code is invalid with respect to the Stream lifecycle:
 
 ~~~java
 Stream<String> lines = reader.lines();
 long count = lines.count();
 
-// Không được tiêu thụ lại cùng Stream:
+// Cannot re-consume the same Stream:
 // Optional<String> first = lines.findFirst();
 ~~~
 
-Một terminal operation kết thúc làm stream không thể được dùng lại. Việc cố dùng lại thường ném **IllegalStateException**, như ví dụ Java 8 đã kiểm thử.
+Once a terminal operation completes, the stream cannot be reused. Attempting to reuse it typically throws **IllegalStateException**, as tested in the Java 8 example.
 
-**Không coi việc gọi lại reader.lines() trên cùng BufferedReader là cách "rewind tệp".** Oracle nói rõ rằng sau terminal operation của stream lấy từ BufferedReader.lines, **không có bảo đảm reader đang ở vị trí cụ thể** để đọc ký tự/dòng tiếp theo.
+**Do not treat calling `reader.lines()` again on the same `BufferedReader` as a way to "rewind the file".** Oracle explicitly states that after a terminal operation on a stream obtained from `BufferedReader.lines`, **there is no guarantee that the reader is at any specific position** to read the next character/line.
 
-Nếu cần duyệt lại từ đầu một tệp, hãy **mở một BufferedReader mới**, hoặc dùng nguồn có thể tạo stream mới độc lập và hợp đồng phù hợp:
+If you need to traverse a file from the beginning again, **open a new BufferedReader**, or use a source capable of creating an independent new stream with an appropriate contract:
 
 ~~~java
 try (BufferedReader first =
@@ -271,39 +271,39 @@ try (BufferedReader second =
 }
 ~~~
 
-Đây là hai lần đọc độc lập cùng path, không phải reuse một Stream hay guarantee về vị trí của reader cũ.
+These are two independent reads of the same path, not reusing a `Stream` or relying on any guarantee about the old reader's position.
 
-## 10. Không thao tác trực tiếp trên Reader trong khi terminal operation chạy
+## 10. Do Not Operate Directly on the Reader While a Terminal Operation Is Running
 
-Đây là ràng buộc **được ghi rõ trong tài liệu BufferedReader.lines()**:
+This is a constraint **explicitly documented in the `BufferedReader.lines()` specification**:
 
-Trong lúc một terminal operation đang chạy trên Stream, **không được thao tác trực tiếp trên chính BufferedReader**. Nếu làm như vậy, kết quả terminal operation là **không được định nghĩa** theo hợp đồng API.
+While a terminal operation is executing on the `Stream`, **you must not operate directly on the `BufferedReader` itself**. If you do, the result of the terminal operation is **undefined** according to the API contract.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ~~~java
 try (BufferedReader reader =
              new BufferedReader(new StringReader("a\nb\nc\n"))) {
     reader.lines().forEach(line -> {
-        // Sai ngữ nghĩa: can thiệp trực tiếp vào cùng reader.
-        // reader.readLine();  // IOException và trạng thái stream không rõ.
+        // Semantically wrong: directly interfering with the same reader.
+        // reader.readLine();  // IOException and undefined stream state.
     });
 }
 ~~~
 
-Đây là đoạn minh họa có import java.io.*; comment cố ý không thực hiện lời gọi sai.
+This is an illustrative snippet with `import java.io.*;` and the erroneous call intentionally commented out.
 
-Ràng buộc cũng áp dụng khi một thread khác muốn đọc từ cùng reader trong lúc Stream đang được tiêu thụ. **Đừng chia sẻ cùng BufferedReader để nhiều pipeline hoặc thread cùng thao tác tùy ý**.
+The constraint also applies when another thread tries to read from the same reader while the `Stream` is being consumed. **Do not share the same `BufferedReader` for multiple pipelines or threads to operate on arbitrarily**.
 
-Một Stream không tự biến BufferedReader thành một nguồn bất đồng bộ hay một hàng đợi nhiều consumer. Nếu cần fan-out, hãy đọc từng dòng ở một thành phần quản lý I/O rồi chuyển dữ liệu sang một queue hoặc một abstraction có cơ chế đồng bộ riêng.
+A `Stream` does not turn `BufferedReader` into an asynchronous source or a multi-consumer queue. If fan-out is needed, read lines in a single I/O-managing component and pass data to a queue or an abstraction with its own synchronization mechanism.
 
-## 11. IOException trong lúc stream đọc sẽ thành UncheckedIOException
+## 11. IOException During Stream Reading Becomes UncheckedIOException
 
-Một điểm dễ gây bất ngờ: **BufferedReader.readLine()** là I/O API checked exception, nhưng các lambda/Stream terminal operation không có chữ ký throws IOException từ nguồn đó.
+A potentially surprising point: **BufferedReader.readLine()** is an I/O API with a checked exception, whereas lambda/Stream terminal operations do not declare `throws IOException` from that source.
 
-Vì vậy, theo Oracle, khi một **IOException xảy ra trong lúc BufferedReader.lines() tiếp tục đọc**, nó được **bọc trong java.io.UncheckedIOException**, ném từ thao tác Stream gây ra việc đọc.
+Therefore, according to Oracle, when an **IOException occurs while `BufferedReader.lines()` continues reading**, it is **wrapped in a `java.io.UncheckedIOException`**, thrown by the Stream operation that caused the read.
 
-Ví dụ xử lý:
+Handling example:
 
 ~~~java
 try (BufferedReader reader =
@@ -311,28 +311,28 @@ try (BufferedReader reader =
     long count = reader.lines().count();
     System.out.println(count);
 } catch (UncheckedIOException ex) {
-    System.err.println("Lỗi khi đọc dòng: " + ex.getCause());
+    System.err.println("Error reading line: " + ex.getCause());
 } catch (IOException ex) {
-    System.err.println("Lỗi khi mở hoặc đóng reader: " + ex);
+    System.err.println("Error opening or closing reader: " + ex);
 }
 ~~~
 
-Đây là đoạn minh họa trong method có path và import phù hợp.
+This is an illustrative snippet inside a method with `path` and appropriate imports.
 
-**Phân biệt thời điểm và loại ngoại lệ:**
+**Distinguish exception timing and types:**
 
-- **Files.newBufferedReader(...)** có thể ném **IOException** khi mở tệp.
-- **Reader.close()** có thể ném **IOException** khi đóng.
-- **BufferedReader.lines()** tạo Stream trước khi đọc thực sự; một lỗi đọc sau đó có thể xuất hiện từ **count, collect, findFirst, forEach** dưới dạng **UncheckedIOException**.
-- **Exception do lambda của ứng dụng** như NumberFormatException hay IllegalArgumentException là lỗi logic/parse nghiệp vụ, **không tự biến thành UncheckedIOException** chỉ vì nằm trong pipeline.
+- **Files.newBufferedReader(...)** may throw **IOException** when opening the file.
+- **Reader.close()** may throw **IOException** when closing.
+- **BufferedReader.lines()** creates the `Stream` before actual reading; a subsequent read error may surface from **count, collect, findFirst, forEach** as an **UncheckedIOException**.
+- **Exceptions from application lambdas** such as `NumberFormatException` or `IllegalArgumentException` are business logic/parsing errors; they **do not automatically turn into `UncheckedIOException`** just by being inside the pipeline.
 
-**Tránh catch(Exception) rồi trả dữ liệu giả như đã thành công.** Nếu pipeline đang parse dữ liệu quan trọng, lỗi I/O giữa chừng phải được ghi nhận theo contract và không mặc định dùng kết quả một phần.
+**Avoid catching `Exception` and returning fake data as if it succeeded.** If the pipeline is parsing critical data, mid-stream I/O failures must be recorded per contract rather than silently using partial results.
 
-## 12. Tạo Stream từ Reader đã đóng cũng có thể chưa lỗi ngay
+## 12. Creating a Stream from an Already-Closed Reader May Not Fail Immediately
 
-Theo javadoc, **BufferedReader.lines() có thể vẫn trả Stream kể cả khi BufferedReader đã bị đóng**. Khi một terminal operation yêu cầu đọc, nó mới gặp lỗi I/O đã được bọc trong UncheckedIOException.
+According to the Javadoc, **BufferedReader.lines() may still return a Stream even if the BufferedReader has already been closed**. Only when a terminal operation requests a read does it encounter the I/O error wrapped in `UncheckedIOException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 BufferedReader reader =
@@ -341,30 +341,30 @@ Stream<String> late = reader.lines();
 reader.close();
 
 try {
-    late.findFirst(); // Lúc này mới cần đọc.
+    late.findFirst(); // Only now is reading needed.
 } catch (UncheckedIOException ex) {
-    System.out.println("Reader đã đóng trước lúc tiêu thụ");
+    System.out.println("Reader closed before consumption");
 }
 ~~~
 
-Đây là đoạn minh họa trong method khai báo throws IOException hoặc xử lý checked exception close. Chương trình phần 14 kiểm thử trường hợp này.
+This is an illustrative snippet inside a method declaring `throws IOException` or handling the checked exception of `close`. The program in section 14 tests this case.
 
-**Đừng tin rằng lệnh reader.lines() thành công chứng tỏ reader đang mở và tệp có thể đọc được.** Lazy source trì hoãn cả **công việc I/O** lẫn **một số lỗi I/O** tới thời điểm terminal operation.
+**Do not assume that a successful `reader.lines()` call proves the reader is open and the file is readable.** A lazy source defers both **I/O work** and **certain I/O errors** until the terminal operation runs.
 
-Vì vậy, nếu một method trả Stream từ một nguồn còn mở, nó phải **làm rõ ownership/lifetime**. Thiết kế đơn giản nhất là thực hiện terminal operation trong scope try-with-resources của reader.
+Therefore, if a method returns a `Stream` from an open source, it must **make ownership/lifetime explicit**. The simplest design is to run the terminal operation inside the reader's try-with-resources scope.
 
-## 13. So sánh BufferedReader.lines, Files.lines và Files.readAllLines
+## 13. Comparing BufferedReader.lines, Files.lines, and Files.readAllLines
 
-| API | Tạo gì? | Tính lazy | Ai chịu trách nhiệm đóng? | Bộ nhớ điển hình |
+| API | What does it create? | Laziness | Who is responsible for closing? | Typical memory |
 | --- | --- | --- | --- | --- |
-| **BufferedReader.lines()** | Stream<String> trên một reader có sẵn | Có | **Đóng BufferedReader** tại scope sở hữu nó | Phụ thuộc pipeline |
-| **Files.lines(path, charset)** | Stream<String> gắn với file mở | Có | **Đóng chính Stream**, thường try-with-resources | Phụ thuộc pipeline |
-| **Files.readAllLines(path, charset)** | List<String> | Đọc tất cả trước khi trả List | File được API quản lý trong lời gọi | Giữ tất cả dòng trong List |
-| **BufferedReader.readLine()** | Một String mỗi lần gọi | Người gọi chủ động kéo từng dòng | **Đóng BufferedReader** | Có thể nhẹ nếu xử lý từng dòng |
+| **BufferedReader.lines()** | `Stream<String>` over an existing reader | Yes | **Close the `BufferedReader`** in the scope that owns it | Depends on pipeline |
+| **Files.lines(path, charset)** | `Stream<String>` tied to an open file | Yes | **Close the `Stream` itself**, usually try-with-resources | Depends on pipeline |
+| **Files.readAllLines(path, charset)** | `List<String>` | Reads all lines before returning the `List` | File is managed by the API within the call | Holds all lines in the `List` |
+| **BufferedReader.readLine()** | One `String` per call | Caller actively pulls each line | **Close the `BufferedReader`** | Can be lightweight if processed line by line |
 
-**Cả ba API đọc theo dòng và các overload với charset tường minh vẫn được hỗ trợ.** Files.lines và BufferedReader.lines đã có từ Java 8.
+**All three line-reading APIs and the overloads with explicit charsets remain supported.** `Files.lines` and `BufferedReader.lines` have existed since Java 8.
 
-Cách dùng **Files.lines**:
+Using **Files.lines**:
 
 ~~~java
 try (Stream<String> lines =
@@ -374,15 +374,15 @@ try (Stream<String> lines =
 }
 ~~~
 
-Với **Files.lines**, stream giữ một file mở nên **Stream.close() đóng file**. Đây là một khác biệt thiết yếu với Stream mà người gọi tạo từ BufferedReader.lines().
+With **Files.lines**, the stream holds an open file, so **Stream.close() closes the file**. This is an essential difference from a `Stream` created by the caller via `BufferedReader.lines()`.
 
-**Lưu ý:** một số JDK hiện đại tối ưu việc chia nguồn song song cho Files.lines với charset thuận lợi, nhưng không suy ra mọi pipeline parallel luôn nhanh hơn. BufferedReader.lines gắn với một reader đơn lẻ và không thích hợp để tùy tiện yêu cầu parallel traversal.
+**Note:** some modern JDKs optimize parallel splitting for `Files.lines` with favorable charsets, but do not deduce that every parallel pipeline is always faster. `BufferedReader.lines` is tied to a single reader and is not suitable for arbitrarily requesting parallel traversal.
 
-## 14. Chương trình Java 17 độc lập: laziness, close, lỗi và tổng hợp
+## 14. Standalone Java 17 Program: Laziness, Closing, Errors, and Aggregation
 
-Chương trình sau có đầy đủ class, tên file, import và không cần thư viện ngoài. Nó tạo dữ liệu tạm, xóa tệp trong finally, không phụ thuộc file có sẵn trên máy. **record Item** là cú pháp chính thức từ Java 16; sử dụng JDK 17+ để biên dịch.
+The following program includes a full class, filename, and imports, and requires no external libraries. It creates temporary data, deletes the file in `finally`, and does not depend on any pre-existing file on the machine. **`record Item`** is official syntax since Java 16; use JDK 17+ to compile.
 
-Tạo tệp **BufferedReaderLazyDemo.java**:
+Create file **BufferedReaderLazyDemo.java**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -518,14 +518,14 @@ public class BufferedReaderLazyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BufferedReaderLazyDemo.java
 java BufferedReaderLazyDemo
 ~~~
 
-**Stdout thực tế đã kiểm chứng khi chạy trên JDK kiểm thử:**
+**Actual stdout verified when running on the test JDK:**
 
 ~~~text
 readLine calls before terminal: 0
@@ -541,23 +541,23 @@ aggregated: {blue=5, green=4, red=5}
 Files.lines count: 6
 ~~~
 
-**Đọc kết quả đúng cách:**
+**How to read the output properly:**
 
-- **before terminal: 0** minh họa reader.lines + intermediate operations chưa kích hoạt đọc.
-- **first two** chỉ chọn hai dòng không rỗng đầu tiên.
-- **readLine calls after terminal: 3** là số đã thấy trong lần chạy demo. Không lấy số 3 làm cam kết API về mọi implementation, mọi cách tối ưu, hay số lần đọc byte vật lý. Điều chắc chắn là **terminal operation kích hoạt việc đọc dữ liệu**.
-- **wrapped cause** đến từ FailingReader ném IOException; lỗi xuất hiện khi findFirst tiêu thụ, dưới dạng UncheckedIOException.
-- **stream close closed reader: false** chứng minh trong demo không có cơ chế tự đóng BufferedReader chỉ vì Stream.close.
-- **consume after close fails** minh họa đã đóng reader trước khi terminal operation.
-- **aggregated** là kết quả đọc dòng, trim, loại comment/dòng trống, parse dữ liệu và cộng theo key; TreeMap bảo đảm thứ tự tên ở output.
-- **Files.lines count: 6** bao gồm comment, các dòng dữ liệu và một dòng trống. Dấu newline cuối file không tự tạo thêm một dòng trống nữa.
-- Tệp tạm được xóa trong finally, còn BufferedReader và Stream Files.lines được đóng bằng try-with-resources.
+- **before terminal: 0** illustrates that `reader.lines` + intermediate operations have not triggered reading yet.
+- **first two** selects only the first two non-empty lines.
+- **readLine calls after terminal: 3** is the count observed in this demo run. Do not treat the number 3 as an API guarantee for all implementations, optimizations, or physical byte reads. What is certain is that **the terminal operation triggers data reading**.
+- **wrapped cause** comes from `FailingReader` throwing `IOException`; the error appears when `findFirst` consumes, as an `UncheckedIOException`.
+- **stream close closed reader: false** demonstrates that in this demo there is no automatic closing of `BufferedReader` solely from `Stream.close`.
+- **consume after close fails** illustrates closing the reader before the terminal operation.
+- **aggregated** is the result of reading lines, trimming, skipping comments/blank lines, parsing data, and summing by key; `TreeMap` ensures key ordering in the output.
+- **Files.lines count: 6** includes the comment, data lines, and one blank line. A trailing newline at the end of the file does not create an extra blank line.
+- The temporary file is deleted in `finally`, while `BufferedReader` and the `Files.lines` `Stream` are closed with try-with-resources.
 
-**Giới hạn ví dụ:** dữ liệu "red,2" là định dạng hai cột đơn giản. **String.split(",") không phải CSV parser đầy đủ** cho field được quote, dấu phẩy trong field, multiline field hoặc escaping. Dữ liệu CSV thật cần parser hoặc contract chặt chẽ riêng.
+**Example limitation:** the data `"red,2"` is a simple two-column format. **String.split(",") is not a full CSV parser** for quoted fields, commas inside fields, multiline fields, or escaping. Real CSV data needs a proper parser or a strict dedicated contract.
 
-## 15. Chương trình Java 8 độc lập: pipeline lười và Stream dùng một lần
+## 15. Standalone Java 8 Program: Lazy Pipeline and Single-Use Stream
 
-Tạo tệp **BufferedReaderLinesJava8Demo.java**. Mã này sử dụng hoàn toàn API Java 8 và đã được biên dịch với **javac --release 8**, không dùng record, Files.writeString hay String.isBlank của phiên bản sau.
+Create file **BufferedReaderLinesJava8Demo.java**. This code uses Java 8 APIs exclusively and has been compiled with **javac --release 8**, without using `record`, `Files.writeString`, or `String.isBlank` from later versions.
 
 ~~~java
 import java.io.BufferedReader;
@@ -625,14 +625,14 @@ public class BufferedReaderLinesJava8Demo {
 }
 ~~~
 
-Lệnh chạy:
+Run commands:
 
 ~~~bash
 javac BufferedReaderLinesJava8Demo.java
 java BufferedReaderLinesJava8Demo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 before terminal: 0
@@ -644,39 +644,39 @@ second terminal rejected: true
 first line: one
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Chuỗi gốc có một dòng trống và có khoảng trắng. map(trim) rồi filter loại dòng trống, limit(3) chọn ba dòng hợp lệ đầu tiên.
-- **read calls: 4** là số lượt gọi readLine quan sát được trong demo Java 8 này; đó là minh họa chi tiết thực thi, không phải bảo đảm của API cho mọi Stream/JDK.
-- Map kết quả được sắp theo key bằng TreeMap, không phụ thuộc thứ tự các nhóm trong quá trình đọc.
-- Stream **lines** sau count đã bị tiêu thụ, nên gọi findFirst lần nữa bị từ chối.
-- Phần cuối dùng một BufferedReader mới cho tác vụ findFirst; không cố rewind một reader đã tiêu thụ.
+- The original string has a blank line and leading/trailing spaces. `map(trim)` then `filter` removes blank lines, and `limit(3)` picks the first three valid lines.
+- **read calls: 4** is the number of `readLine` calls observed in this Java 8 demo; it illustrates an implementation detail, not an API guarantee across all Streams/JDKs.
+- The resulting `Map` is sorted by key using `TreeMap`, independent of the group encounter order during reading.
+- The `lines` `Stream` is already consumed after `count`, so calling `findFirst` again is rejected.
+- The final part uses a new `BufferedReader` for the `findFirst` task; it does not try to rewind a consumed reader.
 
-## 16. Định dạng dòng: newline, khoảng trắng, dòng trống
+## 16. Line Formatting: Newlines, Whitespace, Blank Lines
 
-**BufferedReader.lines()** cắt dòng theo quy tắc đọc của BufferedReader và **không giữ ký tự kết thúc dòng** trong phần tử String.
+**BufferedReader.lines()** splits lines according to `BufferedReader` reading rules and **does not retain line terminator characters** in `String` elements.
 
-Một số điểm cần kiểm thử:
+Cases worth testing:
 
-| Nội dung nguồn | Dòng mà stream có thể cung cấp |
+| Source content | Lines the stream can provide |
 | --- | --- |
-| "a\nb" | "a", "b" |
-| "a\nb\n" | "a", "b" |
-| "a\n\nb" | "a", "", "b" |
-| "\n" | Một dòng rỗng |
-| Chuỗi rỗng | Không có dòng |
+| `"a\nb"` | `"a"`, `"b"` |
+| `"a\nb\n"` | `"a"`, `"b"` |
+| `"a\n\nb"` | `"a"`, `""`, `"b"` |
+| `"\n"` | One empty line |
+| Empty string | No lines |
 
-**Đừng mặc định gọi trim() cho mọi nguồn.** Nếu khoảng trắng đầu/cuối là dữ liệu có nghĩa (file cấu hình, fixed-width record), việc trim có thể thay đổi payload. Nếu quyết định chuẩn hóa, hãy ghi rõ contract.
+**Do not call `trim()` by default for every source.** If leading/trailing whitespace is meaningful data (config files, fixed-width records), trimming can alter the payload. If you decide to normalize, document the contract clearly.
 
-**Dòng trống** cũng có thể mang ý nghĩa phân đoạn; filter(!isEmpty) chỉ nên dùng khi tài liệu nguồn cho phép loại bỏ. Đối với logs, bỏ dòng trống có thể làm mất thông tin format.
+**Blank lines** can also carry sectioning meaning; `filter(!isEmpty)` should only be used when the source specification allows dropping them. For logs, dropping blank lines can lose formatting information.
 
-**Không dùng số dòng đã đọc từ pipeline có filter như số dòng thực trong file.** Nếu cần line number gốc, nên thiết kế counter gắn với thao tác đọc dòng hoặc một vòng lặp rõ ràng; thứ tự filter/map quyết định dữ liệu nào còn đi qua pipeline.
+**Do not treat the line count from a filtered pipeline as the physical line number in the file.** If you need the original line number, design a counter tied to the line-reading operation or an explicit loop; the order of `filter`/`map` determines which data continues through the pipeline.
 
-## 17. Charset và tiếng Việt: chỉ định UTF-8 rõ ràng
+## 17. Charset and Vietnamese Text: Specify UTF-8 Explicitly
 
-Một file là **dãy byte**, BufferedReader đọc **ký tự** qua một decoder. Nếu chọn sai charset, nội dung tiếng Việt và ký tự quốc tế có thể bị đọc sai hoặc xuất hiện lỗi decode.
+A file is a **sequence of bytes**, and `BufferedReader` reads **characters** through a decoder. Choosing the wrong charset can corrupt Vietnamese text and international characters or cause decoding errors.
 
-Cách mở được khuyến nghị:
+Recommended way to open:
 
 ~~~java
 try (BufferedReader reader =
@@ -685,17 +685,17 @@ try (BufferedReader reader =
 }
 ~~~
 
-**Files.newBufferedReader(path, StandardCharsets.UTF_8)** biểu diễn rõ encoding của file. Không phụ thuộc vào platform default charset nếu format trao đổi của ứng dụng đã quy định UTF-8.
+**Files.newBufferedReader(path, StandardCharsets.UTF_8)** expresses the file's encoding explicitly. Do not rely on the platform default charset if the application's exchange format specifies UTF-8.
 
-**Files.lines(path, StandardCharsets.UTF_8)** cũng cho phép charset tường minh; overload Files.lines(path) dùng UTF-8 theo tài liệu hiện hành.
+**Files.lines(path, StandardCharsets.UTF_8)** also accepts an explicit charset; the `Files.lines(path)` overload uses UTF-8 per current documentation.
 
-**Lưu ý Unicode:** so sánh ignore case, trim, normalize có thể có các quy tắc locale/Unicode khác nhau. String.trim của Java 8 loại một số khoảng trắng cơ bản, không phải một bộ chuẩn hóa Unicode toàn diện. Nếu contract yêu cầu xét khoảng trắng Unicode rộng hơn, chọn logic phù hợp phiên bản và kiểm thử đầy đủ.
+**Unicode note:** case-insensitive comparison, trimming, and normalization can follow different locale/Unicode rules. Java 8's `String.trim` removes certain basic whitespace characters, not a comprehensive set of Unicode whitespace. If the contract requires handling broader Unicode whitespace, choose version-appropriate logic and test thoroughly.
 
-**BOM:** không mặc định trông đợi mọi nguồn Reader tự loại mọi dấu BOM theo format. Nếu hệ thống nhận file có BOM, cần đặc tả cách xử lý rõ và kiểm thử đầu dòng đầu tiên.
+**BOM:** do not assume every `Reader` source automatically strips any BOM for your format. If the system receives files with a BOM, specify the handling behavior clearly and test the start of the first line.
 
-## 18. Xử lý parse và lỗi dữ liệu: đừng nhầm với lỗi I/O
+## 18. Parsing and Data Errors: Do Not Confuse Them with I/O Errors
 
-Giả sử mỗi dòng phải có định dạng **key,integer**. Pipeline có thể:
+Suppose each line must have the format **key,integer**. A pipeline might look like:
 
 ~~~java
 Map<String, Integer> totals = reader.lines()
@@ -708,51 +708,51 @@ Map<String, Integer> totals = reader.lines()
                 Integer::sum));
 ~~~
 
-**Đây là code minh họa**, không chạy độc lập: cần class MyParser, Item với các method tương ứng và quy tắc xử lý dữ liệu lỗi. Chương trình phần 14 cung cấp ví dụ runnable đơn giản có parse.
+**This is illustrative code**, not standalone runnable: it needs classes `MyParser` and `Item` with matching methods and invalid-data handling rules. Section 14 provides a simple runnable example with parsing.
 
-**Phân biệt lỗi:**
+**Distinguishing errors:**
 
-- **IOException/UncheckedIOException:** lỗi đọc nguồn, mất file, lỗi decoder hoặc I/O khác.
-- **IllegalArgumentException/NumberFormatException:** dữ liệu một dòng không đúng contract của parser.
-- **NullPointerException:** lỗi logic xử lý dữ liệu, ví dụ callback không hỗ trợ null mà lại gặp null từ một thành phần khác.
-- **Exception khi xuất kết quả:** có thể đến từ sink, database, network, không phải nhất thiết lỗi ở BufferedReader.
+- **IOException/UncheckedIOException:** source read error, missing file, decoder failure, or other I/O error.
+- **IllegalArgumentException/NumberFormatException:** a line's data violates the parser's contract.
+- **NullPointerException:** data-processing logic bug, e.g. a callback does not support `null` yet receives `null` from another component.
+- **Exceptions when writing results:** may come from the sink, database, or network, not necessarily from `BufferedReader`.
 
-**Mặc định nên thất bại rõ** nếu gặp dòng malformed trong một pipeline cần tính toàn vẹn. Nếu yêu cầu bỏ dòng lỗi, cần mã hóa chính sách đó: ghi nhận số lỗi, vị trí lỗi và kiểm thử không nuốt thông tin ngoài ý muốn.
+**Fail explicitly by default** if a malformed line is encountered in a pipeline requiring integrity. If the requirement is to skip bad lines, codify that policy: record error counts and locations, and test that information is not swallowed unintentionally.
 
-**Đừng dùng catch(Exception) cho cả pipeline rồi trả Map kết quả một phần như kết quả hoàn chỉnh**, trừ khi API có định nghĩa trạng thái partial result và cách xử lý riêng.
+**Do not wrap the whole pipeline in `catch(Exception)` and return a partial result Map as if it were complete**, unless the API defines a partial-result state and dedicated handling.
 
-## 19. Reader.lines() không biến I/O blocking thành bất đồng bộ
+## 19. Reader.lines() Does Not Turn Blocking I/O into Asynchronous I/O
 
-Các phần tử được lấy **lười**, nhưng việc gọi BufferedReader.readLine trên file/socket vẫn là I/O đồng bộ theo contract của Reader.
+Elements are pulled **lazily**, but calling `BufferedReader.readLine` on a file/socket remains synchronous I/O per the `Reader` contract.
 
-- Nếu dữ liệu chưa có hoặc thiết bị chậm, terminal operation có thể **chặn thread đang gọi nó**.
-- Dùng Stream không tự tạo worker thread hay event-loop nonblocking.
-- Đưa pipeline vào **CompletableFuture.supplyAsync** chỉ dời công việc blocking sang executor, không đổi bản chất lệnh đọc thành nonblocking.
-- Nếu nhiều yêu cầu đồng thời, cần cân nhắc executor, giới hạn công việc, timeout, cancellation và đóng tài nguyên.
+- If data is not yet available or the device is slow, the terminal operation can **block the calling thread**.
+- Using a `Stream` does not create worker threads or a nonblocking event loop.
+- Placing the pipeline inside **CompletableFuture.supplyAsync** only moves blocking work onto an executor; it does not make the read operation nonblocking.
+- Under high concurrency, consider executor sizing, work limits, timeouts, cancellation, and resource closing.
 
-**Không tùy tiện gọi parallel() cho BufferedReader.lines().** Nguồn dựa trên một reader và không được thao tác đồng thời tùy tiện. Parallel stream có thể gây overhead splitting, thứ tự xử lý ngoài mong muốn hoặc khó giữ hành vi I/O/side effect đúng; không có bảo đảm nhanh hơn.
+**Do not arbitrarily call `parallel()` on `BufferedReader.lines()`.** The source is backed by a single reader and must not be operated on concurrently at will. Parallel streams can introduce splitting overhead, unexpected processing order, or difficulty keeping I/O and side effects correct; there is no guarantee of speedup.
 
-**Files.lines** với một số charset có thể có spliterator chia nguồn tốt hơn ở JDK hiện đại, nhưng điều đó không phải khuyến nghị mặc định dùng parallel cho mọi file. Performance phải được đo và phải giữ đúng hợp đồng xử lý.
+**Files.lines** with certain charsets may have a better spliterator in modern JDKs, but that is not a blanket recommendation to use `parallel` for all files. Performance must be measured while preserving the processing contract.
 
-## 20. Thứ tự, forEach và side effect
+## 20. Ordering, forEach, and Side Effects
 
-Một tệp có thứ tự dòng. Khi xử lý tuần tự, pipeline reader.lines().map(...).forEach(...) thông thường phản ánh thứ tự duyệt của nguồn, nhưng khi chuyển sang xử lý song song, **forEach không hứa thứ tự gọi side effect**.
+A file has a line order. When processed sequentially, `reader.lines().map(...).forEach(...)` normally reflects the source traversal order, whereas when switching to parallel processing, **forEach does not promise the invocation order of side effects**.
 
-Nếu output cần đúng thứ tự gặp dòng trong Stream có encounter order, **forEachOrdered** là API rõ ý hơn:
+If output must strictly follow encounter order in a `Stream` with an encounter order, **forEachOrdered** is the clearer API:
 
 ~~~java
 reader.lines().forEachOrdered(System.out::println);
 ~~~
 
-Dù vậy, **forEachOrdered không thay thế quản lý tài nguyên**. Reader vẫn cần mở trong thời gian terminal operation đang chạy và phải đóng khi hoàn tất.
+Even so, **forEachOrdered does not replace resource management**. The reader still needs to remain open while the terminal operation runs and must be closed upon completion.
 
-**Không gắn side effect quan trọng vào peek** để làm logic bắt buộc: Stream được phép tối ưu một số pipeline, và peek chủ yếu là công cụ quan sát/debug. Các phép biến đổi/terminal operation nên biểu diễn nghiệp vụ rõ ràng.
+**Do not attach critical side effects to `peek`** as mandatory business logic: `Stream` is allowed to optimize away steps in certain pipelines, and `peek` is primarily an observation/debugging aid. Transformations and terminal operations should express business logic clearly.
 
-**Nếu cần transaction:** ví dụ mỗi dòng tạo một bản ghi ở database, việc cập nhật database trong forEach có thể để lại một phần dữ liệu nếu dòng thứ N lỗi. Cần có batch/transaction/idempotency và chính sách rollback riêng. Stream không tự mang tính giao dịch.
+**If transactions are needed:** for example, each line inserts a database record, updating the database inside `forEach` can leave partial data if line N fails. You need dedicated batching/transactions/idempotency and a rollback policy. Streams are not transactional by themselves.
 
-## 21. Thiết kế API khi cần trả kết quả từ file
+## 21. API Design When Returning Results from a File
 
-Một method dịch vụ có thể **đọc và xử lý đầy đủ trong phạm vi sở hữu reader**, rồi trả một kết quả đã hoàn chỉnh:
+A service method can **read and process completely within the reader's ownership scope**, then return a finished result:
 
 ~~~java
 List<String> firstMatches(Path path) throws IOException {
@@ -766,9 +766,9 @@ List<String> firstMatches(Path path) throws IOException {
 }
 ~~~
 
-Đây là method minh họa cần import các kiểu liên quan. List chỉ giữ tối đa 50 dòng phù hợp; bản thân file không được nạp toàn bộ vào List.
+This is an illustrative method requiring imports for the related types. The `List` holds at most 50 matching lines; the file itself is not loaded entirely into the `List`.
 
-Nếu một API thật sự cần **trả Stream để caller tiêu thụ**, nó cần một hợp đồng ownership rõ: **caller phải đóng Stream/file đúng lúc**, và bộ đọc phải sống cho tới khi terminal operation kết thúc. Với trường hợp đọc file theo đường dẫn, **Files.lines(path, charset)** thường thuận tiện hơn vì Stream sở hữu file theo hợp đồng close:
+If an API truly needs to **return a Stream for the caller to consume**, it needs a clear ownership contract: **the caller must close the Stream/file promptly**, and the reader must stay alive until the terminal operation finishes. When reading a file by path, **Files.lines(path, charset)** is often more convenient because the `Stream` owns the file under its close contract:
 
 ~~~java
 Stream<String> openLines(Path path) throws IOException {
@@ -776,7 +776,7 @@ Stream<String> openLines(Path path) throws IOException {
 }
 ~~~
 
-Caller phải dùng:
+The caller must use:
 
 ~~~java
 try (Stream<String> lines = openLines(path)) {
@@ -784,142 +784,142 @@ try (Stream<String> lines = openLines(path)) {
 }
 ~~~
 
-Hai đoạn này là phương thức/call-site minh họa trong cùng phạm vi có import và exception handling phù hợp.
+These two snippets are an illustrative method and call site in the same scope with appropriate imports and exception handling.
 
-**Không để caller đoán ai đóng reader.** Tránh method mở BufferedReader trong try rồi trả reader.lines() khi reader đã đóng.
+**Do not make the caller guess who closes the reader.** Avoid methods that open a `BufferedReader` in a `try` block and return `reader.lines()` after the reader is closed.
 
-## 22. Các lỗi thường gặp khi dùng nguồn dữ liệu lười
+## 22. Common Mistakes When Using Lazy Data Sources
 
-1. **Trả Stream của BufferedReader ra ngoài try-with-resources:** reader đã đóng trước khi caller tiêu thụ.
-2. **Tưởng reader.lines() đã đọc tất cả:** I/O chỉ xảy ra khi terminal operation yêu cầu.
-3. **Tưởng file lớn chắc chắn dùng ít bộ nhớ:** collect(toList), sorted hoặc groupingBy vẫn có thể giữ nhiều dữ liệu.
-4. **Quên đóng BufferedReader:** có thể làm rò tài nguyên file/socket.
-5. **Nghĩ Stream.close luôn đóng BufferedReader:** với BufferedReader.lines, phải quản lý Reader riêng; đừng nhầm với Files.lines.
-6. **Đọc trực tiếp reader.readLine trong lúc terminal Stream đang chạy:** kết quả không được định nghĩa theo API.
-7. **Coi reader nằm ở một vị trí xác định sau terminal:** Oracle không cam kết vị trí.
-8. **Dùng lại cùng Stream cho terminal thứ hai:** Stream single-use, thường ném IllegalStateException.
-9. **Đóng reader trước terminal:** lỗi đọc có thể chỉ xuất hiện khi Stream bị tiêu thụ.
-10. **Chỉ catch IOException từ Files.newBufferedReader:** I/O lúc duyệt có thể ném UncheckedIOException.
-11. **Nuốt NumberFormatException như IOException:** đó là các loại lỗi khác nhau, cần chính sách riêng.
-12. **Bỏ filter line trống mà không xét dữ liệu nguồn:** dòng trống có thể có nghĩa.
-13. **Dùng trim vô điều kiện:** có thể xóa khoảng trắng hợp lệ.
-14. **Không chỉ định charset cho file trao đổi:** dễ sai tiếng Việt hoặc dữ liệu quốc tế.
-15. **Coi limit(n) luôn đọc đúng n dòng vật lý:** filter và buffering có thể cần nhiều hơn.
-16. **Dùng parallel() tùy tiện:** không bảo đảm nhanh hơn hoặc an toàn side effect.
-17. **Ghi side effect từng dòng nhưng không có transaction:** lỗi ở giữa có thể để lại kết quả một phần.
-18. **Coi phần cuối có newline là một dòng trống mới:** dấu kết thúc dòng cuối cùng không tự thêm phần tử rỗng dư.
-19. **Dùng split(",") như CSV parser tổng quát:** không hỗ trợ đủ quoting/escaping/multiline.
-20. **Chỉ kiểm tra kết quả trên file nhỏ đúng dữ liệu:** thiếu test lỗi I/O, file trống, dòng malformed và lifecycle.
+1. **Returning a `BufferedReader` Stream outside try-with-resources:** the reader closes before the caller consumes it.
+2. **Assuming `reader.lines()` has already read everything:** I/O only occurs when the terminal operation demands it.
+3. **Assuming a large file automatically uses little memory:** `collect(toList)`, `sorted`, or `groupingBy` can still retain large amounts of data.
+4. **Forgetting to close `BufferedReader`:** can leak file/socket resources.
+5. **Thinking `Stream.close` always closes `BufferedReader`:** with `BufferedReader.lines`, manage the `Reader` separately; do not confuse with `Files.lines`.
+6. **Calling `reader.readLine` directly while a Stream terminal operation is running:** result is undefined per the API.
+7. **Assuming the reader is at a specific position after a terminal operation:** Oracle makes no position guarantee.
+8. **Reusing the same Stream for a second terminal operation:** Streams are single-use and typically throw `IllegalStateException`.
+9. **Closing the reader before the terminal operation:** read errors may only surface when the Stream is consumed.
+10. **Catching only `IOException` from `Files.newBufferedReader`:** I/O during traversal can throw `UncheckedIOException`.
+11. **Swallowing `NumberFormatException` as `IOException`:** those are different error categories requiring separate policies.
+12. **Filtering out blank lines without checking source data:** blank lines may be meaningful.
+13. **Calling `trim` unconditionally:** can strip valid whitespace.
+14. **Omitting charset for interchange files:** easily breaks Vietnamese text or international data.
+15. **Assuming `limit(n)` always reads exactly `n` physical lines:** filtering and buffering can require more.
+16. **Calling `parallel()` arbitrarily:** no guarantee of faster speed or safe side effects.
+17. **Writing per-line side effects without transactions:** a mid-stream failure can leave partial results.
+18. **Treating a trailing newline at EOF as a new blank line:** the final line terminator does not add an extra empty element.
+19. **Using `split(",")` as a general CSV parser:** lacks proper support for quoting/escaping/multiline.
+20. **Testing only on small valid files:** missing tests for I/O errors, empty files, malformed lines, and lifecycle.
 
-## 23. Checklist kiểm thử và vận hành
+## 23. Testing and Operations Checklist
 
-| Nhóm test | Điều cần chứng minh |
+| Test area | What to verify |
 | --- | --- |
-| Laziness | Không đọc dữ liệu trong lúc chỉ dựng pipeline; terminal kích hoạt đọc |
-| Short-circuit | limit/findFirst dừng khi đủ kết quả theo semantics; không dựa vào byte count |
-| Dòng trống | Dòng trống có thể là phần tử ""; filter chỉ khi hợp đồng cho phép |
-| File rỗng | Stream có 0 dòng |
-| Dòng cuối không newline | Vẫn đọc được dòng cuối |
-| Unicode | UTF-8, tiếng Việt, ký tự đặc biệt đúng |
-| Đóng reader | Reader đóng sau terminal, không đóng trước |
-| Đóng Stream | Không nhầm ownership BufferedReader.lines với Files.lines |
-| Đọc sau close | Lỗi được phát hiện lúc terminal operation yêu cầu đọc |
-| I/O thất bại | UncheckedIOException có IOException gốc từ việc đọc |
-| Parser thất bại | NumberFormatException/IllegalArgumentException khác lỗi I/O |
-| Single-use | Không dùng lại Stream sau terminal |
-| Reader interference | Không đọc thêm trực tiếp từ cùng reader khi đang tiêu thụ |
-| Bộ nhớ | Pipeline không có collect/sorted vô hạn nếu workload lớn |
-| Concurrency | Không dùng parallel hoặc chia sẻ Reader tùy ý |
-| Cleanup | Try-with-resources và finally giải phóng file tạm/executor nếu có |
+| Laziness | No data read while merely building the pipeline; terminal triggers reading |
+| Short-circuiting | `limit`/`findFirst` stop once enough results are found per semantics; do not rely on byte count |
+| Blank lines | Blank lines can be `""` elements; filter only when the contract allows |
+| Empty file | Stream has 0 lines |
+| Last line without newline | Last line is still read |
+| Unicode | UTF-8, Vietnamese text, special characters work properly |
+| Closing reader | Reader closes after terminal operation, not before |
+| Closing Stream | Do not confuse `BufferedReader.lines` ownership with `Files.lines` |
+| Reading after close | Error is detected when the terminal operation requests a read |
+| I/O failure | `UncheckedIOException` wraps the underlying `IOException` from reading |
+| Parser failure | `NumberFormatException`/`IllegalArgumentException` are distinct from I/O errors |
+| Single-use | Do not reuse a Stream after a terminal operation |
+| Reader interference | Do not read directly from the same reader during consumption |
+| Memory | Pipeline avoids unbounded `collect`/`sorted` for large workloads |
+| Concurrency | Do not use `parallel` or share a `Reader` arbitrarily |
+| Cleanup | Try-with-resources and `finally` release temp files/executors if any |
 
-**Viết test deterministic:** dùng StringReader hoặc file tạm có nội dung cố định. Với lỗi I/O, dùng BufferedReader subclass cố ý ném IOException tại readLine. Không dựa vào Thread.sleep để đoán lúc dữ liệu được đọc.
+**Write deterministic tests:** use `StringReader` or temporary files with fixed content. For I/O errors, use a `BufferedReader` subclass that intentionally throws `IOException` in `readLine`. Do not rely on `Thread.sleep` to guess when data is read.
 
-**Đừng chỉ đo thời gian:** một pipeline chậm có thể là do I/O, parse, charset, output sink, GC, buffering hoặc số lượng object được giữ. Đo đúng bottleneck và memory profile mới quyết định tối ưu.
+**Do not measure only elapsed time:** a slow pipeline can stem from I/O, parsing, charset, output sink, GC, buffering, or retained objects. Measure the actual bottleneck and memory profile before optimizing.
 
-## 24. Bài tập kèm đáp án
+## 24. Exercises with Answers
 
-**Bài 1.** Sau reader.lines().map(String::trim).filter(...), file đã được đọc chưa?
+**Exercise 1.** After `reader.lines().map(String::trim).filter(...)`, has the file been read yet?
 
-**Đáp án:** Chưa có terminal operation; stream đang mô tả pipeline lười, I/O chưa phải hoàn thành. Việc đọc xảy ra khi terminal operation tiêu thụ.
+**Answer:** Not yet; there is no terminal operation. The stream describes a lazy pipeline and I/O does not have to complete yet. Reading happens when a terminal operation consumes it.
 
-**Bài 2.** Một file có "a", dòng rỗng, "b". filter(!isEmpty).limit(2) có thể lấy bao nhiêu dòng thô?
+**Exercise 2.** A file has `"a"`, a blank line, `"b"`. How many raw lines might `filter(!isEmpty).limit(2)` pull?
 
-**Đáp án:** Có thể phải lấy ba dòng logic để tìm hai dòng không rỗng. Không kết luận chỉ đọc đúng hai dòng vật lý.
+**Answer:** It may need to pull three logical lines to find two non-empty lines. Do not conclude it reads exactly two physical lines.
 
-**Bài 3.** Dùng return reader.lines() bên trong try-with-resources có an toàn?
+**Exercise 3.** Is `return reader.lines()` inside try-with-resources safe?
 
-**Đáp án:** Không. Reader đóng khi rời try, còn Stream chưa được tiêu thụ. Caller có thể gặp UncheckedIOException.
+**Answer:** No. The reader closes when exiting `try`, before the Stream is consumed. The caller may hit `UncheckedIOException`.
 
-**Bài 4.** Đóng Stream của BufferedReader.lines có bảo đảm đóng reader?
+**Exercise 4.** Does closing the Stream from `BufferedReader.lines` guarantee closing the reader?
 
-**Đáp án:** Không có hợp đồng đó; code sở hữu reader phải đóng BufferedReader. Files.lines khác: đóng Stream sẽ đóng file.
+**Answer:** There is no such contract; the code owning the reader must close the `BufferedReader`. `Files.lines` is different: closing the Stream closes the file.
 
-**Bài 5.** Gọi count() rồi findFirst() trên cùng Stream?
+**Exercise 5.** Can you call `count()` then `findFirst()` on the same Stream?
 
-**Đáp án:** Không. Stream đã bị tiêu thụ. Muốn đọc lại file từ đầu, mở reader/stream mới theo hợp đồng phù hợp.
+**Answer:** No. The Stream has already been consumed. To read the file from the start again, open a new reader/stream under the appropriate contract.
 
-**Bài 6.** Nếu một readLine bị lỗi I/O trong lúc collect, loại exception nào có thể phát sinh?
+**Exercise 6.** If `readLine` hits an I/O error during `collect`, what exception type can occur?
 
-**Đáp án:** UncheckedIOException bọc IOException. Đừng nhầm với IOException mở/đóng reader hoặc lỗi parse trong lambda.
+**Answer:** `UncheckedIOException` wrapping `IOException`. Do not confuse it with `IOException` when opening/closing the reader or parse errors in lambdas.
 
-**Bài 7.** Reader đã đóng, nhưng reader.lines() không ném lỗi ngay có phải dữ liệu đọc được không?
+**Exercise 7.** If the reader is already closed and `reader.lines()` does not throw immediately, does that mean data is readable?
 
-**Đáp án:** Không. Lazy Stream có thể chỉ ném UncheckedIOException khi terminal operation yêu cầu đọc.
+**Answer:** No. A lazy Stream may only throw `UncheckedIOException` when a terminal operation requests a read.
 
-**Bài 8.** Files.readAllLines và Files.lines khác gì quan trọng?
+**Exercise 8.** What is the key difference between `Files.readAllLines` and `Files.lines`?
 
-**Đáp án:** readAllLines trả List đã chứa toàn bộ dòng. Files.lines cung cấp Stream nạp lười và phải đóng Stream để đóng file.
+**Answer:** `readAllLines` returns a `List` already containing all lines. `Files.lines` provides a lazily populated `Stream`, and you must close the `Stream` to close the file.
 
-**Bài 9.** Dùng lines().collect(toList()) cho file khổng lồ có chắc memory nhỏ?
+**Exercise 9.** Does `lines().collect(toList())` on a huge file guarantee low memory usage?
 
-**Đáp án:** Không, List sẽ giữ mọi dòng thu thập; sự lười của source không khử memory của terminal collector.
+**Answer:** No, the `List` retains every collected line; source laziness does not eliminate the memory used by a terminal collector.
 
-**Bài 10.** Có được gọi reader.readLine trong callback forEach của reader.lines() không?
+**Exercise 10.** Can you call `reader.readLine` inside a `forEach` callback of `reader.lines()`?
 
-**Đáp án:** Không. Oracle nói thao tác trên reader trong lúc terminal operation đang thực thi khiến kết quả không được định nghĩa.
+**Answer:** No. Oracle states that operating on the reader while a terminal operation is executing makes the result undefined.
 
-**Bài 11.** Có thể mặc định gọi parallel() để đọc tệp nhanh gấp đôi?
+**Exercise 11.** Can you call `parallel()` by default to read a file twice as fast?
 
-**Đáp án:** Không. BufferedReader.lines gắn với một reader, việc chia nguồn và side effect có chi phí/semantics riêng; cần đo hiệu năng và giữ đúng contract.
+**Answer:** No. `BufferedReader.lines` is tied to a single reader, and source splitting plus side effects have specific costs/semantics; you must benchmark performance and preserve the contract.
 
-**Bài 12.** Dòng trống và file rỗng có giống nhau?
+**Exercise 12.** Are a blank line and an empty file the same?
 
-**Đáp án:** Không. Một file rỗng có 0 dòng; file chứa một newline có thể sinh một dòng String rỗng.
+**Answer:** No. An empty file has 0 lines; a file containing one newline can yield one empty `String` line.
 
-**Bài 13.** Dòng "red,2" đọc bởi Stream đã là một Item chưa?
+**Exercise 13.** Is the line `"red,2"` read by the Stream already an `Item`?
 
-**Đáp án:** Chưa. BufferedReader.lines trả String; parser riêng phải diễn giải schema, validate và chuyển thành Item. Nếu schema thật là CSV có quote/escape, split đơn giản không đủ.
+**Answer:** Not yet. `BufferedReader.lines` returns `String`; a separate parser must interpret the schema, validate, and convert it into an `Item`. If the real schema is CSV with quotes/escapes, simple splitting is insufficient.
 
-**Bài 14.** Vì sao code cần StandardCharsets.UTF_8?
+**Exercise 14.** Why does code need `StandardCharsets.UTF_8`?
 
-**Đáp án:** Để xác định cách decoder đổi byte thành ký tự, giữ đúng tiếng Việt và format tệp; không dựa vào charset mặc định của môi trường.
+**Answer:** To specify how the decoder converts bytes into characters, preserving Vietnamese text and file format correctly instead of relying on the environment's default charset.
 
-## 25. Tổng kết và tài liệu chính thức Java hiện hành
+## 25. Summary and Current Official Java Documentation
 
-**Những nguyên tắc quan trọng nhất:**
+**Most important principles:**
 
-1. **BufferedReader.lines() trả Stream<String> lazy**, từng dòng được đọc khi terminal operation cần.
-2. **map/filter chỉ dựng pipeline**; count/collect/forEach/findFirst kích hoạt tiêu thụ.
-3. **limit/findFirst có thể dừng sớm**, nhưng lọc và buffering làm số dòng/byte thực tế khác nhau.
-4. **Lazy source không bảo đảm memory nhỏ cho toàn pipeline**: collect(toList), sorted, grouping có thể giữ dữ liệu lớn.
-5. **Giữ BufferedReader mở khi Stream đang tiêu thụ** và đóng nó bằng try-with-resources.
-6. **Không nhầm stream.close với reader.close** của BufferedReader.lines; với **Files.lines**, đóng Stream đóng file.
-7. **Không thao tác trực tiếp trên cùng reader trong terminal operation** và không giả định reader còn ở vị trí cụ thể sau khi terminal kết thúc.
-8. **Stream single-use**; không có chuyện terminal thứ hai trên cùng Stream.
-9. **I/O lỗi khi duyệt** có thể xuất hiện dưới dạng **UncheckedIOException**, khác checked IOException khi mở/đóng và khác lỗi parse.
-10. **Chỉ định charset**, xử lý dòng trống/whitespace theo contract, không dùng split đơn giản thay CSV parser phức tạp.
-11. **Đây là I/O đồng bộ**; không tự hóa thành nonblocking hoặc song song chỉ bằng Stream.
-12. **Kiểm thử lỗi tài nguyên và short-circuit** quan trọng không kém kiểm tra nội dung đúng.
+1. **BufferedReader.lines() returns a lazy Stream<String>**, reading lines as the terminal operation demands them.
+2. **map/filter only build the pipeline**; `count`/`collect`/`forEach`/`findFirst` trigger consumption.
+3. **limit/findFirst can stop early**, though filtering and buffering make actual lines/bytes read differ.
+4. **A lazy source does not guarantee low memory for the whole pipeline**: `collect(toList)`, `sorted`, and grouping can retain large datasets.
+5. **Keep BufferedReader open while the Stream is consuming** and close it with try-with-resources.
+6. **Do not confuse `stream.close` with `reader.close`** on `BufferedReader.lines`; with **Files.lines**, closing the Stream closes the file.
+7. **Do not operate directly on the same reader during a terminal operation** and do not assume the reader stays at any specific position after the terminal operation ends.
+8. **Streams are single-use**; there is no second terminal operation on the same Stream.
+9. **I/O errors during traversal** can appear as **UncheckedIOException**, distinct from checked `IOException` on open/close and from parse errors.
+10. **Specify a charset**, handle blank lines/whitespace per contract, and do not use simple splitting in place of a complex CSV parser.
+11. **This is synchronous I/O**; a Stream does not make it nonblocking or parallel by itself.
+12. **Testing resource errors and short-circuiting** is just as important as testing valid content.
 
-**Nguồn Oracle Java SE 25 đang được hỗ trợ:**
+**Supported Oracle Java SE 25 References:**
 
-- **BufferedReader.lines()** — laziness, reader interference, trạng thái sau terminal và UncheckedIOException: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html
-- **Files.lines/Files.newBufferedReader/Files.readAllLines** — ownership, lazy đọc file và charset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html
-- **Stream** — terminal/intermediate operations, single-use, onClose, encounter order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
-- **UncheckedIOException** — wrapper cho checked IOException trong Stream: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html
+- **BufferedReader.lines()** — laziness, reader interference, state after terminal operation, and `UncheckedIOException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html
+- **Files.lines/Files.newBufferedReader/Files.readAllLines** — ownership, lazy file reading, and charset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html
+- **Stream** — terminal/intermediate operations, single-use, `onClose`, encounter order: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
+- **UncheckedIOException** — wrapper for checked `IOException` in Streams: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html
 - **StandardCharsets** — UTF-8: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html
-- **Collectors** — toList, toMap, groupingBy: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
+- **Collectors** — `toList`, `toMap`, `groupingBy`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html
 
-**Phiên bản:** BufferedReader.lines, Stream, Files.lines và Collectors đã có từ Java 8 và tiếp tục được hỗ trợ. Chương trình thứ nhất cần Java 17+ vì record và Files.writeString (Java 11+); chương trình thứ hai đã biên dịch thành công với target Java 8. Không sử dụng API legacy làm giải pháp chính.
+**Version note:** `BufferedReader.lines`, `Stream`, `Files.lines`, and `Collectors` have existed since Java 8 and continue to be supported. The first program requires Java 17+ for `record` and `Files.writeString` (Java 11+); the second program compiles cleanly targeting Java 8. Do not use legacy APIs as the primary solution.
 
-**Kết luận thực hành:** nguồn dữ liệu lười giúp bắt đầu xử lý mà không nạp trước toàn bộ file, nhưng buộc ta **quản lý thời điểm đọc và vòng đời Reader**. Chỉ tiêu thụ Stream trong khi Reader còn mở, chấp nhận rằng lỗi I/O có thể xuất hiện muộn, và thiết kế pipeline theo nhu cầu bộ nhớ/thứ tự/độ tin cậy thực sự.
+**Practical conclusion:** lazy data sources let you begin processing without loading an entire file upfront, but require you to **manage when reading happens and the Reader lifecycle**. Only consume the Stream while the Reader is open, expect that I/O errors can surface late, and design the pipeline according to actual memory, ordering, and reliability requirements.

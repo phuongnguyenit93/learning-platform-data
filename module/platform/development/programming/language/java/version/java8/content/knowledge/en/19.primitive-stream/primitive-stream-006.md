@@ -1,12 +1,12 @@
-# IntSummaryStatistics, LongSummaryStatistics, DoubleSummaryStatistics trong Java Primitive Stream
+# IntSummaryStatistics, LongSummaryStatistics, and DoubleSummaryStatistics in Java Primitive Streams
 
-Ba lớp `IntSummaryStatistics`, `LongSummaryStatistics` và `DoubleSummaryStatistics` của gói `java.util` là những đối tượng tổng hợp thống kê cơ bản cho các luồng số nguyên thủy `IntStream`, `LongStream` và `DoubleStream`. Chúng cho phép lấy **số lượng, tổng, nhỏ nhất, lớn nhất và trung bình** trong **một phép reduction**, thay vì tạo nhiều stream độc lập để tính từng chỉ số.
+The three classes `IntSummaryStatistics`, `LongSummaryStatistics`, and `DoubleSummaryStatistics` in the `java.util` package are fundamental statistics aggregators for the primitive numeric streams `IntStream`, `LongStream`, and `DoubleStream`. They allow obtaining **count, sum, minimum, maximum, and average** in **a single reduction**, rather than creating multiple independent streams to compute each metric.
 
-Các API này xuất hiện từ Java 8 và **vẫn được sử dụng trong Java hiện đại**; những ví dụ dưới đây dùng API tương thích Java 8 và có thể biên dịch/chạy với JDK 17+. Trọng tâm là hiểu đúng hợp đồng, kiểu dữ liệu, hành vi với stream rỗng và giới hạn độ chính xác.
+These APIs appeared in Java 8 and **are still used in modern Java**; the examples below use Java 8-compatible APIs and can be compiled and run on JDK 17+. The focus is on properly understanding the contract, data types, empty-stream behavior, and precision limits.
 
-## 1. Khi nào nên dùng `summaryStatistics()`?
+## 1. When Should `summaryStatistics()` Be Used?
 
-Nếu chỉ cần tổng, có thể dùng `IntStream.sum()`; nếu chỉ cần nhỏ nhất/lớn nhất, có thể dùng `min()`/`max()`. Nhưng khi cần nhiều chỉ số từ **cùng tập dữ liệu**, `summaryStatistics()` gom tất cả trong một lần tiêu thụ stream:
+If you only need the sum, use `IntStream.sum()`; if you only need min/max, use `min()`/`max()`. However, when multiple metrics are needed from **the same dataset**, `summaryStatistics()` gathers all of them in a single stream consumption:
 
 ~~~java
 IntSummaryStatistics stats = IntStream.of(2, 4, 6).summaryStatistics();
@@ -18,28 +18,28 @@ int max = stats.getMax();          // 6
 double average = stats.getAverage(); // 4.0
 ~~~
 
-Đây là đoạn minh họa, cần import `java.util.IntSummaryStatistics` và `java.util.stream.IntStream` nếu đưa vào một chương trình. Đặt tên biến `stats` vì kết quả là **một đối tượng chứa năm chỉ số**, không phải chính một con số.
+This is an illustrative snippet; import `java.util.IntSummaryStatistics` and `java.util.stream.IntStream` when placing it into a program. The variable is named `stats` because the result is **an object containing five metrics**, not a single number.
 
-Điểm hữu ích: mỗi stream thường chỉ tiêu thụ **một lần**. Không thể gọi `count()` rồi `min()` tiếp trên cùng một stream đã kết thúc. Có thể tạo stream mới từ nguồn nếu cần, nhưng khi muốn đủ các chỉ số, `summaryStatistics()` làm ý định rõ hơn.
+Useful point: each stream is normally consumed **only once**. You cannot call `count()` and then `min()` on the same terminated stream. You can create a new stream from the source if needed, but when all metrics are desired, `summaryStatistics()` makes the intent clearer.
 
-## 2. So sánh chính xác ba lớp
+## 2. Exact Comparison of the Three Classes
 
-| Chức năng | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
+| Feature | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
 | --- | --- | --- | --- |
-| Nguồn thường dùng | `IntStream` | `LongStream` | `DoubleStream` |
-| Trả từ terminal | `IntStream.summaryStatistics()` | `LongStream.summaryStatistics()` | `DoubleStream.summaryStatistics()` |
+| Typical source | `IntStream` | `LongStream` | `DoubleStream` |
+| Returned from terminal | `IntStream.summaryStatistics()` | `LongStream.summaryStatistics()` | `DoubleStream.summaryStatistics()` |
 | `getCount()` | `long` | `long` | `long` |
 | `getSum()` | **`long`** | `long` | `double` |
 | `getMin()` / `getMax()` | `int` | `long` | `double` |
 | `getAverage()` | `double` | `double` | `double` |
 | `accept(value)` | `int` | `long` | `double` |
-| `combine(other)` | Nhập thống kê của cùng lớp | Nhập thống kê của cùng lớp | Nhập thống kê của cùng lớp |
+| `combine(other)` | Merges statistics of the same class | Merges statistics of the same class | Merges statistics of the same class |
 
-**Điểm dễ nhầm nhất:** `IntSummaryStatistics.getSum()` trả **`long`**, không phải `int`. Chẳng hạn tổng hai số nguyên dương gần giới hạn `int` có thể vượt `Integer.MAX_VALUE`, nhưng vẫn nằm trong `long`. Tuy vậy, `LongSummaryStatistics.getSum()` vẫn là `long` nên **có thể tràn long**. `DoubleSummaryStatistics` dùng số thực, chịu quy tắc làm tròn IEEE 754.
+**Most common confusion:** `IntSummaryStatistics.getSum()` returns **`long`**, not `int`. For instance, the sum of two positive integers near the `int` limit can exceed `Integer.MAX_VALUE` while still fitting in `long`. However, `LongSummaryStatistics.getSum()` is still `long` and therefore **can overflow long**. `DoubleSummaryStatistics` uses floating-point numbers and follows IEEE 754 rounding rules.
 
-Tất cả `getCount()` đều trả `long`. Cả ba `getAverage()` đều trả `double`, ngay cả khi dữ liệu ban đầu là số nguyên; tránh tự viết `sum / count` với phép chia nguyên vì có thể mất phần thập phân và còn phải xử lý mẫu số bằng 0.
+All `getCount()` methods return `long`. All three `getAverage()` methods return `double`, even when the input data consists of integers; avoid manually writing `sum / count` with integer division, which can truncate the fractional part and also requires handling a zero divisor.
 
-## 3. Cơ chế sử dụng với Primitive Stream
+## 3. Usage Mechanics with Primitive Streams
 
 ### 3.1. `IntSummaryStatistics`
 
@@ -49,7 +49,7 @@ IntSummaryStatistics scores =
 // count = 4, sum = 100L, min = 10, max = 40, average = 25.0
 ~~~
 
-Chọn khi mỗi phần tử phù hợp `int`: số lượng nhỏ, điểm số, số sự kiện trong phạm vi `int`. `getSum()` được nâng lên kiểu `long`; nhưng số đếm và tổng vẫn có giới hạn dung lượng theo hợp đồng kiểu số.
+Choose this when each element fits in `int`: small counts, scores, or event counts within the `int` range. `getSum()` is widened to `long`; nevertheless, count and sum still have capacity limits per their numeric types.
 
 ### 3.2. `LongSummaryStatistics`
 
@@ -62,7 +62,7 @@ LongSummaryStatistics sizes =
 // average = 2_000_000_000.0
 ~~~
 
-Chọn khi một **phần tử** có thể vượt phạm vi `int` (kích thước byte, ID số lớn khi có ý nghĩa tính toán, thời lượng hoặc bộ đếm dài). `LongSummaryStatistics` không chuyển tổng sang `BigInteger`: nếu cộng vượt `Long.MAX_VALUE` hoặc dưới `Long.MIN_VALUE`, phép cộng có thể tràn.
+Choose this when an **element** can exceed the `int` range (byte sizes, large numeric IDs where arithmetic makes sense, durations, or large counters). `LongSummaryStatistics` does not promote the sum to `BigInteger`: if the sum exceeds `Long.MAX_VALUE` or falls below `Long.MIN_VALUE`, addition can overflow.
 
 ### 3.3. `DoubleSummaryStatistics`
 
@@ -72,15 +72,15 @@ DoubleSummaryStatistics rates =
 // count = 3, sum = 12.0, min = 2.5, max = 6.0, average = 4.0
 ~~~
 
-Chọn khi dữ liệu thực sự là `double`: tỷ lệ, đo lường, giá trị có phần thập phân. Chú ý `double` biểu diễn số thực hữu hạn bằng nhị phân với **độ chính xác giới hạn**; một số thập phân không thể biểu diễn chính xác. `getSum()` và `getAverage()` có thể thay đổi những bit cuối do cách cộng/phân nhóm, nhất là khi chạy song song hoặc tổng có các độ lớn rất khác nhau.
+Choose this when the data is genuinely `double`: ratios, measurements, or values with fractional parts. Note that `double` represents finite real numbers in binary with **limited precision**; some decimal numbers cannot be represented exactly. `getSum()` and `getAverage()` may vary in their low-order bits due to summation/grouping order, especially when running in parallel or summing values of vastly different magnitudes.
 
-Trong các bản JDK hiện hành, cách tính tổng có thể dùng **compensated summation** để giảm sai số so với phép cộng đơn giản, nhưng không có cam kết sẽ tạo tổng toán học chính xác hay kết quả bitwise giống nhau trong mọi pipeline. Với tiền tệ hoặc yêu cầu chính xác thập phân, cân nhắc `BigDecimal` cùng quy tắc làm tròn phù hợp thay vì `DoubleSummaryStatistics`.
+In current JDK implementations, summation may use **compensated summation** to reduce error compared to naive addition, but there is no guarantee of producing an exact mathematical sum or bit-identical results across all pipelines. For currency or requirements demanding exact decimal precision, consider `BigDecimal` with an appropriate rounding policy instead of `DoubleSummaryStatistics`.
 
-## 4. Stream rỗng: các giá trị mặc định không phải dữ liệu thật
+## 4. Empty Streams: Default Values Are Not Real Data
 
-Khi stream không có phần tử, cả ba đối tượng thống kê vẫn được trả về, **không phải `Optional.empty()`**. Các giá trị như sau:
+When a stream has no elements, all three statistics objects are still returned, **not `Optional.empty()`**. Their values are as follows:
 
-| Getter với nguồn rỗng | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
+| Getter on empty source | `IntSummaryStatistics` | `LongSummaryStatistics` | `DoubleSummaryStatistics` |
 | --- | --- | --- | --- |
 | `getCount()` | `0L` | `0L` | `0L` |
 | `getSum()` | `0L` | `0L` | `0.0` |
@@ -88,26 +88,26 @@ Khi stream không có phần tử, cả ba đối tượng thống kê vẫn đ�
 | `getMax()` | `Integer.MIN_VALUE` | `Long.MIN_VALUE` | `Double.NEGATIVE_INFINITY` |
 | `getAverage()` | `0.0` | `0.0` | `0.0` |
 
-Các giá trị min/max trong bảng là **sentinel khi chưa ghi nhận phần tử nào**, không phải “kết quả nhỏ nhất/lớn nhất của dữ liệu thực”. Đừng hiển thị chúng thành “min thực tế” khi `count == 0`.
+The min/max values in the table are **sentinels when no elements have been recorded**, not "the minimum/maximum of actual data." Do not display them as "actual min" when `count == 0`.
 
-Ví dụ:
+Example:
 
 ~~~java
 IntSummaryStatistics empty = IntStream.empty().summaryStatistics();
 if (empty.getCount() == 0) {
-    System.out.println("Không có dữ liệu thống kê");
+    System.out.println("No statistical data");
 } else {
     System.out.println("Min = " + empty.getMin());
 }
 ~~~
 
-Tương tự, `getAverage() == 0.0` **không chứng minh** tập dữ liệu rỗng: nó có thể là trung bình thật của `[-2, 2]`. Muốn phân biệt “không có dữ liệu”, luôn kiểm tra `getCount()`, hoặc dùng `IntStream.min()`/`LongStream.max()` trả `OptionalInt`/`OptionalLong` nếu chỉ cần một phép đo.
+Similarly, `getAverage() == 0.0` **does not prove** the dataset is empty: it could be the genuine average of `[-2, 2]`. To distinguish "no data", always check `getCount()`, or use `IntStream.min()`/`LongStream.max()` returning `OptionalInt`/`OptionalLong` if only a single metric is needed.
 
-## 5. Áp dụng cho Stream đối tượng bằng `Collectors.summarizing*`
+## 5. Applying to Object Streams with `Collectors.summarizing*`
 
-Trong hệ thống thực tế, nguồn thường là `Stream<Product>` hay `Stream<Order>` thay vì Primitive Stream đã có sẵn. Khi đó có hai cách chính:
+In real systems, the source is often a `Stream<Product>` or `Stream<Order>` rather than a pre-existing Primitive Stream. There are two main approaches:
 
-**Cách A — Chuyển sang primitive rồi lấy thống kê:**
+**Approach A — Convert to primitive then take statistics:**
 
 ~~~java
 IntSummaryStatistics qtyStats = products.stream()
@@ -115,16 +115,16 @@ IntSummaryStatistics qtyStats = products.stream()
     .summaryStatistics();
 ~~~
 
-**Cách B — Thu thập trực tiếp bằng collector:**
+**Approach B — Collect directly with a collector:**
 
 ~~~java
 IntSummaryStatistics qtyStats = products.stream()
     .collect(Collectors.summarizingInt(Product::getQuantity));
 ~~~
 
-Hai đoạn đều là **minh họa, không phải chương trình độc lập**; giả sử `Product`, `products` và `getQuantity()` đã tồn tại. Nhớ import `java.util.IntSummaryStatistics` và `java.util.stream.Collectors`.
+Both snippets are **illustrative, not standalone programs**; assume `Product`, `products`, and `getQuantity()` already exist. Remember to import `java.util.IntSummaryStatistics` and `java.util.stream.Collectors`.
 
-Các collector có sẵn, tương ứng với ba kiểu:
+The built-in collectors corresponding to the three types are:
 
 ~~~java
 Collectors.summarizingInt(Product::getQuantity)    // IntSummaryStatistics
@@ -132,7 +132,7 @@ Collectors.summarizingLong(Product::getFileSize)   // LongSummaryStatistics
 Collectors.summarizingDouble(Product::getRating)   // DoubleSummaryStatistics
 ~~~
 
-Có thể dùng trong `groupingBy` để tạo **thống kê mỗi nhóm**, ví dụ:
+They can be used inside `groupingBy` to produce **per-group statistics**, for example:
 
 ~~~java
 Map<String, DoubleSummaryStatistics> byCategory =
@@ -143,13 +143,13 @@ Map<String, DoubleSummaryStatistics> byCategory =
         ));
 ~~~
 
-Đoạn trên là minh họa. Thay vì chỉ lưu danh sách đối tượng cho từng category, nó gom ngay count/sum/min/max/average theo rating. `Collectors.summarizingInt`, `summarizingLong` và `summarizingDouble` đều là API Java 8 hiện hành.
+The snippet above is illustrative. Instead of storing a list of objects for each category, it directly aggregates count/sum/min/max/average of ratings. `Collectors.summarizingInt`, `summarizingLong`, and `summarizingDouble` are all current Java 8 APIs.
 
-**Chọn cách nào?** `mapToInt(...).summaryStatistics()` dễ hiểu khi chỉ muốn một bộ thống kê toàn cục. `Collectors.summarizingInt(...)` thuận tiện trong `groupingBy`, `partitioningBy` hoặc khi đang xây dựng pipeline collector cho Stream đối tượng. Không nhất thiết phải tạo ba primitive stream chỉ vì có ba kiểu; chọn kiểu dựa vào thuộc tính cần thống kê.
+**Which approach to choose?** `mapToInt(...).summaryStatistics()` is straightforward when you only want one global statistics summary. `Collectors.summarizingInt(...)` is convenient inside `groupingBy`, `partitioningBy`, or when building a collector pipeline for an object Stream. You do not need to create three primitive streams just because three types exist; choose based on the property being summarized.
 
-## 6. Ví dụ Java đầy đủ, có đầu ra kiểm chứng được
+## 6. Complete Java Example with Verifiable Output
 
-Lưu mã dưới đây vào **`PrimitiveStatisticsDemo.java`**. Lớp `Measurement` chứa ba thuộc tính kiểu `int`, `long` và `double`, cùng một khóa nhóm; ta dùng cả hai đường API primitive stream và collector.
+Save the code below to **`PrimitiveStatisticsDemo.java`**. The `Measurement` class holds three properties of types `int`, `long`, and `double`, along with a grouping key; we demonstrate both the primitive stream API and collectors.
 
 ~~~java
 import java.util.Arrays;
@@ -304,14 +304,14 @@ public class PrimitiveStatisticsDemo {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa mã (JDK 17+):
+Compile and run from the directory containing the code (JDK 17+):
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveStatisticsDemo.java
 java PrimitiveStatisticsDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 int: count=3 sum=12 min=2 max=6 avg=4.0
@@ -327,21 +327,21 @@ NaN: minIsNaN=true sumIsNaN=true
 signedZeros: min=-0.0 max=0.0
 ~~~
 
-Giải thích các kết quả:
+Explanation of results:
 
-1. `IntSummaryStatistics` có `sum = 12L` và `average = 4.0`; `getSum()` là `long` dù `units` là `int`.
-2. `LongSummaryStatistics` tính đúng `6_000_000_000L`, vượt trần `int` nhưng còn trong `long`. Dùng `printf(Locale.ROOT, "%.1f")` để in trung bình theo định dạng ổn định.
-3. `DoubleSummaryStatistics` trên `2.5, 3.5, 6.0` cho tổng 12.0 và trung bình 4.0; những giá trị này biểu diễn được chính xác trong nhị phân.
-4. Collector từ `Stream<Measurement>` cho cùng tổng; `groupingBy` tạo thống kê riêng cho `east` gồm `2.5` và `6.0`, trung bình `4.25`.
-5. Stream rỗng tạo sentinel min/max; `count=0` là dấu hiệu đáng tin để không hiển thị min/max đó như số đo.
-6. `accept` rồi `combine` có cùng thống kê với việc xử lý tất cả số trong một stream.
-7. Có `NaN` thì `getMin()` và `getSum()` có thể mang `NaN` theo hợp đồng; với cặp `-0.0` và `+0.0`, giá trị min là `-0.0` và max là `+0.0`.
+1. `IntSummaryStatistics` has `sum = 12L` and `average = 4.0`; `getSum()` is `long` even though `units` is `int`.
+2. `LongSummaryStatistics` accurately computes `6_000_000_000L`, above the `int` ceiling but within `long`. `printf(Locale.ROOT, "%.1f")` prints the average in a stable format.
+3. `DoubleSummaryStatistics` on `2.5, 3.5, 6.0` gives a sum of 12.0 and average of 4.0; these values are represented exactly in binary.
+4. The collector from `Stream<Measurement>` yields the same sum; `groupingBy` computes separate statistics for `east` containing `2.5` and `6.0`, averaging `4.25`.
+5. Empty streams produce sentinel min/max values; `count=0` is the reliable indicator not to display those min/max values as measurements.
+6. `accept` followed by `combine` yields the same statistics as processing all numbers in a single stream.
+7. When `NaN` is present, `getMin()` and `getSum()` can yield `NaN` per the contract; with `-0.0` and `+0.0`, min is `-0.0` and max is `+0.0`.
 
-Mẫu này cho thấy cả ba kiểu kết quả và cả hai cách tạo thống kê: terminal trên Primitive Stream, hoặc collector trên Stream đối tượng.
+This example shows all three result types and both ways to produce statistics: as a terminal operation on a Primitive Stream, or as a collector on an object Stream.
 
-## 7. Vòng đời đối tượng thống kê: `accept`, `combine` và tính mutable
+## 7. Statistics Object Lifecycle: `accept`, `combine`, and Mutability
 
-Ba lớp đều có constructor rỗng, `accept(value)` và `combine(other)`. Bản chất chúng là **mutable reduction result**:
+All three classes have a no-arg constructor, `accept(value)`, and `combine(other)`. By nature, they are **mutable reduction results**:
 
 ~~~java
 IntSummaryStatistics a = new IntSummaryStatistics();
@@ -352,13 +352,13 @@ b.accept(30);
 a.combine(b); // a: count=3, sum=60, min=10, max=30
 ~~~
 
-Đoạn trên chỉ minh họa logic `accept`/`combine`; khi dùng ngoài chương trình ví dụ, import `java.util.IntSummaryStatistics`. Phép `combine` **thay đổi đối tượng đích** (`a`) và bổ sung thống kê từ `b`; đừng giả định nó tạo đối tượng bất biến mới hoặc tự làm sạch `b`.
+This snippet only illustrates `accept`/`combine` logic; when used outside the demo program, import `java.util.IntSummaryStatistics`. `combine` **mutates the target object** (`a`) and incorporates statistics from `b`; do not assume it creates a new immutable object or resets `b`.
 
-Không có phương thức `reset()` chuẩn. Muốn mở phiên thống kê mới, tạo một instance mới hoặc tạo stream mới rồi gọi `summaryStatistics()`. Đối tượng stats đã trả về không tự cập nhật khi collection nguồn thay đổi, trừ khi chính bạn gọi `accept` hay `combine` vào nó.
+There is no standard `reset()` method. To start a new statistics session, create a new instance or open a new stream and call `summaryStatistics()`. A returned stats object does not automatically update when the source collection changes unless you explicitly call `accept` or `combine` on it.
 
-### Thread-safety khi chạy parallel
+### Thread-Safety When Running in Parallel
 
-Các đối tượng `IntSummaryStatistics`, `LongSummaryStatistics`, `DoubleSummaryStatistics` **không phải cấu trúc thread-safe để nhiều thread cùng gọi `accept` trên một instance**. Tuy nhiên, sử dụng `summaryStatistics()` hoặc `Collectors.summarizingInt(...)` với `parallelStream()` là hợp lệ: framework điều phối việc phân vùng, tách accumulator và hợp nhất các kết quả theo hợp đồng reduction.
+`IntSummaryStatistics`, `LongSummaryStatistics`, and `DoubleSummaryStatistics` objects are **not thread-safe for concurrent `accept` calls by multiple threads on a single instance**. However, using `summaryStatistics()` or `Collectors.summarizingInt(...)` with `parallelStream()` is completely valid: the framework manages partitioning, separate accumulators, and combining partial results per the reduction contract.
 
 ~~~java
 IntSummaryStatistics parallel = data.parallelStream()
@@ -366,83 +366,83 @@ IntSummaryStatistics parallel = data.parallelStream()
     .summaryStatistics();
 ~~~
 
-Mã trên là minh họa, giả sử `data` và lớp `Measurement` của ví dụ đầy đủ. Chạy parallel **không bảo đảm nhanh hơn** với dữ liệu nhỏ; chi phí chia việc và kết hợp có thể lớn hơn lợi ích. Đừng đưa cùng một stats mutable toàn cục vào `forEach` song song và gọi `accept` mà không có thiết kế đồng bộ an toàn.
+The code above is illustrative, assuming `data` and the `Measurement` class from the full example. Running in parallel **is not guaranteed to be faster** for small datasets; splitting and combining overhead can outweigh benefits. Do not pass a single shared mutable stats object into parallel `forEach` and call `accept` without safe synchronization.
 
-Nếu muốn so sánh tuần tự và song song, kiểm tra các chỉ số theo ngữ nghĩa; với `double`, sum/average có thể có sai khác làm tròn nên phép so sánh gần đúng có thể thích hợp hơn so sánh `==`.
+When comparing sequential and parallel runs, verify metrics semantically; for `double`, sum/average may exhibit slight rounding differences, so approximate comparison may be more appropriate than `==`.
 
-## 8. Những điểm cần cẩn thận với `double`
+## 8. Things to Watch Out for with `double`
 
-### 8.1. `NaN`, infinities, và dấu của zero
+### 8.1. `NaN`, Infinities, and Signed Zeros
 
-Với `DoubleSummaryStatistics`:
+For `DoubleSummaryStatistics`:
 
-- Nếu ghi nhận bất kỳ `Double.NaN` nào, `getMin()` và `getMax()` trả `NaN`; tổng và trung bình cũng mang tính phi hữu hạn theo điều kiện của phép cộng.
-- Nếu nguồn có `Double.POSITIVE_INFINITY` hoặc `Double.NEGATIVE_INFINITY`, tổng có thể là vô cực hoặc `NaN` (đặc biệt khi có cả vô cực dương và âm).
-- Với so sánh min/max, `-0.0` được coi là **nhỏ hơn** `+0.0` dù phép so sánh số học `-0.0 == 0.0` là `true`.
-- Khi nguồn rỗng, min là `+Infinity`, max là `-Infinity`. Những giá trị này chính là sentinel mặc định, không chứng minh dữ liệu có vô cực thật.
-- `getSum()` của các giá trị `double` có thể phụ thuộc thứ tự cộng; nếu tất cả phần tử là zero, dấu của tổng zero cũng không được bảo đảm duy trì.
+- If any `Double.NaN` is recorded, `getMin()` and `getMax()` return `NaN`; sum and average also become non-finite per addition rules.
+- If the source contains `Double.POSITIVE_INFINITY` or `Double.NEGATIVE_INFINITY`, the sum can be infinity or `NaN` (especially when both positive and negative infinities are present).
+- For min/max comparisons, `-0.0` is treated as **less than** `+0.0`, even though numeric comparison `-0.0 == 0.0` evaluates to `true`.
+- When the source is empty, min is `+Infinity` and max is `-Infinity`. These are default sentinel values and do not indicate actual infinities in the data.
+- `getSum()` on `double` values can depend on summation order; if all elements are zero, the sign of a zero sum is not guaranteed to be preserved either.
 
-Nếu không muốn chấp nhận `NaN`/Infinity trong thống kê, hãy xác định và áp dụng một quy tắc lọc rõ ràng. Ví dụ `Double.isFinite(value)` (Java 8+) nhận biết giá trị hữu hạn; **lọc** hay **từ chối** giá trị phi hữu hạn là quyết định nghiệp vụ, không có lựa chọn mặc định đúng cho mọi bài toán.
+If you do not want `NaN`/Infinity included in statistics, define and apply an explicit filtering rule. For example, `Double.isFinite(value)` (Java 8+) identifies finite values; whether to **filter** or **reject** non-finite values is a business decision, with no single default appropriate for all applications.
 
-### 8.2. Trung bình và độ chính xác số học
+### 8.2. Average and Arithmetic Precision
 
-`getAverage()` trả `double`, không phải một phân số chính xác vô hạn. Với `LongSummaryStatistics` trên các số lớn vượt mức biểu diễn nguyên liên tiếp của `double`, trung bình có thể mất một phần độ chính xác do chuyển đổi kiểu. Với `DoubleSummaryStatistics`, thuật toán có thể đổi cách cộng để cải thiện sai số, nhưng không cho phép coi kết quả là số thập phân chính xác tuyệt đối.
+`getAverage()` returns `double`, not an infinite-precision fraction. For `LongSummaryStatistics` on large numbers exceeding the consecutive integer precision range of `double`, the average can lose some precision due to type conversion. For `DoubleSummaryStatistics`, the implementation may adjust summation order/compensation to reduce error, yet you still cannot treat the result as exact decimal arithmetic.
 
-Nếu dùng số liệu tài chính, báo cáo cần đối soát hoặc phép tính có yêu cầu rounding cụ thể, cân nhắc một phép tổng hợp thích hợp hơn, chẳng hạn dùng `BigDecimal` với nguồn đầu vào và `MathContext`/`RoundingMode` được định nghĩa rõ.
+For financial figures, reconciliation reports, or computations with specific rounding requirements, consider a more suitable aggregation, such as `BigDecimal` inputs with an explicitly defined `MathContext`/`RoundingMode`.
 
-### 8.3. Kết quả trung bình bằng 0 khi không có dữ liệu
+### 8.3. Average Result of 0 When Data Is Empty
 
-Với `DoubleStream.empty().summaryStatistics().getAverage()`, kết quả là `0.0`; điều này có thể nhầm với bộ dữ liệu có trung bình thực bằng 0. Hãy luôn đưa `count` kèm average khi dựng báo cáo để phân biệt trường hợp không có mẫu.
+For `DoubleStream.empty().summaryStatistics().getAverage()`, the result is `0.0`; this can be confused with a dataset whose actual mean is 0. Always include `count` alongside average in reports to distinguish the zero-sample case.
 
-## 9. Lựa chọn API và lưu ý hiệu năng
+## 9. API Selection and Performance Notes
 
-| Mục tiêu | Cách viết nên cân nhắc |
+| Goal | Recommended approach |
 | --- | --- |
-| Chỉ cần tổng `int` hoặc `long` | `mapToInt(...).sum()`, `mapToLong(...).sum()` |
-| Chỉ cần trung bình | `average()` trả `OptionalDouble` |
-| Chỉ cần min/max và muốn biểu diễn rỗng rõ ràng | `min()`/`max()` trả `OptionalInt`, `OptionalLong` hoặc `OptionalDouble` |
-| Cần count + sum + min + max + average | `summaryStatistics()` |
-| Có `Stream<T>`, cần thống kê thuộc tính | `Collectors.summarizingInt/Long/Double(mapper)` |
-| Cần thống kê theo từng nhóm | `groupingBy(keyMapper, summarizingX(valueMapper))` |
-| Cần độ chính xác thập phân tuyệt đối | Tự thiết kế tổng hợp theo `BigDecimal`/quy tắc rounding phù hợp |
+| Need only an `int` or `long` sum | `mapToInt(...).sum()`, `mapToLong(...).sum()` |
+| Need only the average | `average()` returning `OptionalDouble` |
+| Need only min/max and want empty clearly represented | `min()`/`max()` returning `OptionalInt`, `OptionalLong`, or `OptionalDouble` |
+| Need count + sum + min + max + average | `summaryStatistics()` |
+| Have `Stream<T>`, need statistics on a property | `Collectors.summarizingInt/Long/Double(mapper)` |
+| Need statistics per group | `groupingBy(keyMapper, summarizingX(valueMapper))` |
+| Need exact decimal precision | Design custom aggregation with `BigDecimal`/appropriate rounding rules |
 
-Độ phức tạp thông thường của summary statistics là **`O(n)` thời gian** cho `n` phần tử. Kết quả chỉ có vài trường dữ liệu nên dung lượng lưu **O(1) cho mỗi accumulator**, ngoài nguồn và các accumulator tạm khi xử lý parallel. `summaryStatistics()` không lưu toàn bộ các phần tử như `collect(toList())`.
+The typical time complexity of summary statistics is **`O(n)` time** for `n` elements. Because the result holds only a few scalar fields, memory usage is **O(1) per accumulator**, excluding the source and temporary per-worker accumulators during parallel execution. `summaryStatistics()` does not retain all elements in memory like `collect(toList())`.
 
-Nếu làm ba phép `min()`, `max()`, `sum()` riêng biệt từ ba stream mới trên cùng nguồn, chương trình phải duyệt nguồn nhiều lần; nếu nguồn có I/O hoặc tính toán mapper đắt, chi phí ấy đáng kể. Tuy vậy, với một chỉ số đơn lẻ, API chuyên dụng vẫn rõ nghĩa và có thể tối ưu dễ dàng.
+If you perform three separate `min()`, `max()`, and `sum()` calls from three new streams over the same source, the program must traverse the source multiple times; if the source involves I/O or an expensive mapper, that cost is significant. Still, for a single metric, the dedicated API remains expressive and easy to optimize.
 
-**Tối ưu theo dữ liệu thực tế:** primitive streams giúp tránh nhiều boxing/unboxing khi thao tác trên số nguyên thủy; tạo `Stream<Integer>` chỉ để xử lý số lượng lớn có thể tốn đối tượng và GC hơn `IntStream`. Nếu chỉ có nguồn đối tượng, `mapToInt`/`mapToLong`/`mapToDouble` là cầu nối tự nhiên.
+**Optimizing for real data:** primitive streams avoid substantial boxing/unboxing when working with primitive numbers; creating `Stream<Integer>` solely to process large counts can incur extra object allocations and GC compared to `IntStream`. If starting from an object source, `mapToInt`/`mapToLong`/`mapToDouble` is the natural bridge.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Khai báo tổng của `IntSummaryStatistics` là `int`.** `getSum()` thực sự trả `long`; lưu vào `int` cần cast hoặc kiểm tra phạm vi, có nguy cơ mất dữ liệu.
-2. **Giả định `LongSummaryStatistics` không bao giờ tràn.** Nó vẫn tích lũy vào `long`. Nếu miền dữ liệu vượt long, hãy dùng cách tổng hợp khác.
-3. **Đọc min/max của stream rỗng như số đo thật.** Phải kiểm tra `getCount() > 0` trước khi diễn giải sentinel.
-4. **Cho rằng average bằng 0 nghĩa là tập rỗng.** Tập có dữ liệu vẫn có thể trung bình 0; count mới giúp phân biệt.
-5. **Dùng `DoubleSummaryStatistics` cho tiền mà không xét sai số.** `double` không bảo đảm số thập phân chính xác; cần thiết kế theo yêu cầu tài chính.
-6. **Bỏ qua `NaN`/Infinity.** Các giá trị phi hữu hạn ảnh hưởng min/max/sum/average theo hợp đồng, đôi khi che dấu dữ liệu lỗi.
-7. **Tự chia `getSum()/getCount()` bằng toán học số nguyên.** Có thể bị chia nguyên, chia cho 0, hoặc sai kiểu; `getAverage()` xử lý mẫu số rỗng và trả `double`.
-8. **Dùng cùng stats instance trong `parallelStream().forEach(stats::accept)`.** Stats mutable không thread-safe; dùng terminal `summaryStatistics()` hoặc `summarizingX` của Stream.
-9. **Dựa vào `toString()` như định dạng output ổn định.** Các lớp có `toString()` tiện debug nhưng định dạng chính xác không phải hợp đồng trình bày; tạo output từ các getter nếu cần máy đọc.
-10. **Dùng lại stream đã tiêu thụ.** Sau một terminal operation như `summaryStatistics()`, muốn chạy pipeline khác thì tạo stream mới từ nguồn.
-11. **Không xử lý null trong object mapper.** `mapToInt(Item::getValue)` với phần tử null hoặc unboxing `Integer` null có thể ném `NullPointerException`; xác định rõ cách lọc/bù dữ liệu thiếu.
-12. **Dùng kết quả stats như đối tượng bất biến.** Chúng có `accept` và `combine` nên giá trị getter có thể thay đổi nếu tiếp tục sửa chính đối tượng đó.
+1. **Declaring the sum of `IntSummaryStatistics` as `int`.** `getSum()` actually returns `long`; storing it in an `int` requires casting or range checking, risking data loss.
+2. **Assuming `LongSummaryStatistics` never overflows.** It still accumulates into `long`. If the data range exceeds `long`, use another aggregation strategy.
+3. **Treating min/max of an empty stream as real measurements.** Always check `getCount() > 0` before interpreting sentinels.
+4. **Assuming an average of 0 means the set is empty.** Non-empty data can still average to 0; `count` distinguishes the two.
+5. **Using `DoubleSummaryStatistics` for money without accounting for error.** `double` does not guarantee exact decimal numbers; design according to financial requirements.
+6. **Ignoring `NaN`/Infinity.** Non-finite values affect min/max/sum/average per contract, sometimes masking corrupted data.
+7. **Manually dividing `getSum()/getCount()` with integer math.** This risks integer truncation, division by zero, or type errors; `getAverage()` handles empty denominators and returns `double`.
+8. **Sharing the same stats instance inside `parallelStream().forEach(stats::accept)`.** Mutable stats are not thread-safe; use Stream's terminal `summaryStatistics()` or `summarizingX`.
+9. **Relying on `toString()` as a stable output format.** The classes implement `toString()` for debugging convenience, not as a presentation contract; format output from getters when machine readability is needed.
+10. **Reusing a consumed stream.** After a terminal operation such as `summaryStatistics()`, create a new stream from the source to run another pipeline.
+11. **Failing to handle null in object mappers.** `mapToInt(Item::getValue)` on a null element or unboxing a null `Integer` can throw `NullPointerException`; define clear filtering/defaulting for missing data.
+12. **Treating the returned stats object as immutable.** It exposes `accept` and `combine`, so getter values can change if the same instance is mutated further.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-1. Chọn **kiểu số gốc**: `int`, `long` hay `double`? Xem phạm vi và yêu cầu chính xác của dữ liệu.
-2. Xác định cần **một chỉ số** hay **cả năm chỉ số**. Chọn API cụ thể cho ý định rõ ràng.
-3. Với stream đối tượng, xác định mapper trả primitive hợp lệ: `ToIntFunction`, `ToLongFunction`, `ToDoubleFunction`; xử lý null nếu có.
-4. Với stream rỗng, dùng `getCount()` để quyết định hiển thị min/max/average, đừng gán ý nghĩa cho sentinel.
-5. Với `double`, xét `NaN`, Infinity, `-0.0`, rounding và tính lặp lại của kết quả parallel.
-6. Với kiểu nguyên, xét overflow; `getSum()` của `IntSummaryStatistics` là long, của `LongSummaryStatistics` cũng là long.
-7. Nếu cần thống kê theo nhóm, dùng `groupingBy` + `summarizingX` để giảm số bước duyệt/tạo danh sách trung gian.
-8. Khi cần chạy parallel, dùng các terminal/collector của Stream theo đúng hợp đồng; không cập nhật thủ công một stats mutable chung từ nhiều thread.
-9. Tự kiểm tra stream rỗng, một phần tử, giá trị âm, min/max trùng nhau, giới hạn số học, nhiều nhóm, và dữ liệu đo có NaN.
-10. Khi xuất báo cáo, hiển thị count cùng các chỉ số và tự chọn định dạng, không phụ thuộc `toString()`.
+1. Choose the **underlying numeric type**: `int`, `long`, or `double`? Check data range and precision requirements.
+2. Determine whether you need **one metric** or **all five metrics**. Choose the specific API for clear intent.
+3. For object streams, pick a valid primitive mapper: `ToIntFunction`, `ToLongFunction`, or `ToDoubleFunction`; handle nulls if possible.
+4. For empty streams, use `getCount()` before displaying min/max/average; do not ascribe meaning to sentinels.
+5. For `double`, account for `NaN`, Infinity, `-0.0`, rounding, and parallel repeatability.
+6. For integer types, consider overflow; `getSum()` on `IntSummaryStatistics` is `long`, and on `LongSummaryStatistics` it is also `long`.
+7. If per-group statistics are needed, use `groupingBy` + `summarizingX` to avoid extra passes or intermediate lists.
+8. When running in parallel, use Stream terminals/collectors per contract; do not manually update a shared mutable stats instance from multiple threads.
+9. Test empty streams, single-element streams, negative values, equal min/max, arithmetic limits, multiple groups, and datasets containing `NaN`.
+10. When outputting reports, include `count` alongside metrics and control formatting explicitly rather than relying on `toString()`.
 
-**Ghi nhớ:** `IntSummaryStatistics`, `LongSummaryStatistics` và `DoubleSummaryStatistics` là ba cách thống kê **một lần qua primitive stream**. Chúng giống nhau về bộ getter và khác nhau ở kiểu dữ liệu, sentinel khi rỗng và độ chính xác. Hãy kiểm tra `count` trước khi diễn giải min/max, chọn đúng kiểu cho tổng và sử dụng `Collectors.summarizingX` khi muốn áp dụng thống kê vào từng nhóm đối tượng.
+**Key takeaway:** `IntSummaryStatistics`, `LongSummaryStatistics`, and `DoubleSummaryStatistics` provide **single-pass statistics over primitive streams**. They share the same getter interface while differing in numeric types, empty sentinels, and precision. Check `count` before interpreting min/max, choose the proper type for sums, and use `Collectors.summarizingX` when summarizing grouped objects.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Oracle Java SE 26 — IntSummaryStatistics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IntSummaryStatistics.html)
 - [Oracle Java SE 26 — LongSummaryStatistics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LongSummaryStatistics.html)

@@ -1,44 +1,44 @@
-# DoubleStream.mapMulti và DoubleMapMultiConsumer
+# DoubleStream.mapMulti and DoubleMapMultiConsumer
 
-`DoubleStream.mapMulti` là phương thức của Stream chuyên biệt cho kiểu nguyên thủy `double`. Với mỗi giá trị nguồn, mapper có thể phát không, một hoặc nhiều giá trị `double` vào Stream kết quả thông qua `DoubleConsumer`. Phương thức phù hợp khi cần mở rộng một phép đo thành nhiều đại lượng số thực, duyệt một nhóm giá trị hoặc phát kết quả theo vòng lặp và điều kiện.
+`DoubleStream.mapMulti` is a Stream method specialized for the primitive `double` type. For each source value, the mapper can emit zero, one, or many `double` values into the resulting Stream through a `DoubleConsumer`. This method fits when you need to expand a measurement into multiple floating-point quantities, iterate over a group of values, or emit results using loops and conditions.
 
-Cần phân biệt `DoubleStream.mapMulti` với `Stream<T>.mapMultiToDouble`. Cả hai đều tạo `DoubleStream`, nhưng phương thức thứ nhất nhận đầu vào đã là `double`; phương thức thứ hai nhận phần tử nguồn là object kiểu `T` rồi phát các giá trị `double`.
+Distinguish `DoubleStream.mapMulti` from `Stream<T>.mapMultiToDouble`. Both create a `DoubleStream`, but the first takes input that is already `double`; the second takes source elements that are objects of type `T` and emits `double` values.
 
-## 1. DoubleStream.mapMulti là gì?
+## 1. What Is DoubleStream.mapMulti?
 
-`DoubleStream.mapMulti` được bổ sung trong Java 16. Đây là thao tác trung gian thay thế mỗi phần tử `double` nguồn bằng không, một hoặc nhiều phần tử `double` đầu ra.
+`DoubleStream.mapMulti` was added in Java 16. It is an intermediate operation that replaces each source `double` element with zero, one, or many output `double` elements.
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 DoubleStream mapMulti(DoubleMapMultiConsumer mapper)
 ```
 
-`DoubleMapMultiConsumer` là functional interface thuộc package `java.util.stream`. Phương thức trừu tượng của nó có dạng:
+`DoubleMapMultiConsumer` is a functional interface in the `java.util.stream` package. Its abstract method has the form:
 
 ```java
 void accept(double value, DoubleConsumer downstream)
 ```
 
-Trong đó:
+Where:
 
-- `value` là giá trị `double` hiện tại của Stream nguồn.
-- `downstream` là `DoubleConsumer` dùng để phát các giá trị `double` kết quả.
-- Mỗi lần gọi `downstream.accept(result)` tạo một phần tử trong `DoubleStream` kết quả.
-- Mapper không trả về giá trị; nó phát kết quả qua Consumer.
+- `value` is the current `double` value from the source Stream.
+- `downstream` is a `DoubleConsumer` used to emit the resulting `double` values.
+- Each call to `downstream.accept(result)` produces one element in the resulting `DoubleStream`.
+- The mapper returns no value; it emits results via the Consumer.
 
-Có thể đọc chữ ký này như một quy tắc: nhận một số thực và dùng Consumer để phát ra các số thực tương ứng.
+You can read this signature as a rule: accept a floating-point number and use the Consumer to emit the corresponding floating-point numbers.
 
-## 2. Vai trò của DoubleMapMultiConsumer và DoubleConsumer
+## 2. Roles of DoubleMapMultiConsumer and DoubleConsumer
 
-Hai interface có liên quan nhưng đảm nhiệm hai vai trò khác nhau:
+The two interfaces are related but perform two different roles:
 
-| Thành phần | Package | Vai trò |
+| Component | Package | Role |
 |---|---|---|
-| `DoubleMapMultiConsumer` | `java.util.stream` | Mapper nhận một `double` nguồn và Consumer phát kết quả |
-| `DoubleConsumer` | `java.util.function` | Nhận một giá trị `double` đầu ra qua `accept(double)` |
+| `DoubleMapMultiConsumer` | `java.util.stream` | Mapper receiving a source `double` and a result-emitting Consumer |
+| `DoubleConsumer` | `java.util.function` | Receives one output `double` value via `accept(double)` |
 
-Một lambda tương ứng có dạng:
+A corresponding lambda has the form:
 
 ```java
 (value, downstream) -> {
@@ -46,21 +46,21 @@ Một lambda tương ứng có dạng:
 }
 ```
 
-Tham số thứ nhất là dữ liệu nguồn. Tham số thứ hai là kênh phát kết quả. Tên `downstream` chỉ là tên biến; có thể đặt là `emit`, `output` hoặc `consumer`.
+The first parameter is the source data. The second parameter is the result-emitting channel. The name `downstream` is just a variable name; you can name it `emit`, `output`, or `consumer`.
 
-Vì đầu vào và đầu ra đều là `double`, `DoubleStream.mapMulti` không có tham số kiểu generic `R` như `Stream<T>.mapMulti`. Do đó, không cần type witness như `.<Double>mapMulti` khi gọi phương thức này.
+Because both input and output are `double`, `DoubleStream.mapMulti` has no generic type parameter `R` like `Stream<T>.mapMulti`. Therefore, no type witness such as `.<Double>mapMulti` is needed when calling this method.
 
-## 3. Phát không, một hoặc nhiều giá trị double
+## 3. Emitting Zero, One, or Many double Values
 
-Số lần gọi `accept` quyết định số phần tử đầu ra mà một phần tử nguồn đóng góp:
+The number of `accept` calls determines how many output elements a source element contributes:
 
-| Cách mapper xử lý | Kết quả |
+| How the mapper handles it | Result |
 |---|---|
-| Không gọi `downstream.accept` | Không phát phần tử |
-| Gọi `downstream.accept` một lần | Phát một phần tử |
-| Gọi `downstream.accept` nhiều lần | Phát nhiều phần tử |
+| Do not call `downstream.accept` | Emit no elements |
+| Call `downstream.accept` once | Emit one element |
+| Call `downstream.accept` multiple times | Emit multiple elements |
 
-Ví dụ, chỉ phát các giá trị dương:
+For example, emitting only positive values:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -74,15 +74,15 @@ double[] positives = DoubleStream.of(-2.5, 0.0, 1.25, 4.5, -0.75)
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [1.25, 4.5]
 ```
 
-Các giá trị âm và số không không gọi `emit.accept`, nên không xuất hiện trong kết quả. Ví dụ này minh họa cơ chế phát không hoặc một giá trị từ mỗi phần tử nguồn.
+Negative values and zero do not call `emit.accept`, so they do not appear in the result. This example illustrates emitting zero or one value from each source element.
 
-Nếu mục tiêu duy nhất là giữ các giá trị dương, `filter` thường thể hiện ý định rõ hơn:
+If the sole goal is keeping positive values, `filter` usually expresses intent more clearly:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -92,9 +92,9 @@ double[] positives = DoubleStream.of(-2.5, 0.0, 1.25, 4.5, -0.75)
     .toArray();
 ```
 
-## 4. Một giá trị nguồn phát nhiều giá trị double
+## 4. A Single Source Value Emitting Multiple double Values
 
-`DoubleStream.mapMulti` hữu ích khi mỗi giá trị nguồn cần được mở rộng thành một nhóm số thực. Ví dụ, với mỗi giá trị dương, phát giá trị ban đầu và một nửa của nó:
+`DoubleStream.mapMulti` is useful when each source value needs to be expanded into a group of floating-point numbers. For example, for each positive value, emit the original value and half of it:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -109,19 +109,19 @@ double[] expanded = DoubleStream.of(8.0, 5.0, 2.0)
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [8.0, 4.0, 5.0, 2.5, 2.0, 1.0]
 ```
 
-Mỗi giá trị nguồn phát hai kết quả theo đúng thứ tự gọi `emit.accept`. Nếu giá trị nguồn không dương, mapper không phát phần tử nào.
+Each source value emits two results in the exact order `emit.accept` is called. If the source value is non-positive, the mapper emits no elements.
 
-Đây là dạng xử lý một-nhiều tự nhiên: mapper gọi Consumer trực tiếp thay vì tạo một `DoubleStream` con cho từng phần tử nguồn.
+This is a natural one-to-many processing pattern: the mapper calls the Consumer directly instead of creating a nested `DoubleStream` for each source element.
 
-## 5. Phát kết quả theo nhiều điều kiện
+## 5. Emitting Results Based on Multiple Conditions
 
-Một giá trị nguồn có thể tạo ra các kết quả khác nhau tùy điều kiện. Ví dụ, với mỗi phép đo hợp lệ, phát giá trị Celsius và giá trị Fahrenheit tương ứng:
+A source value can produce different results depending on conditions. For example, for each valid measurement, emit the Celsius value and the corresponding Fahrenheit value:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -138,13 +138,13 @@ double[] converted = DoubleStream.of(0.0, 20.0, 37.0, -300.0)
     .toArray();
 ```
 
-Các nhánh phát kết quả theo thứ tự Celsius rồi Fahrenheit. Giá trị `-300.0` thấp hơn độ không tuyệt đối theo mô hình nhiệt độ Celsius nên không tạo kết quả.
+The branch emits results in order: Celsius then Fahrenheit. The value `-300.0` is below absolute zero in the Celsius temperature model, so it produces no results.
 
-Trong ứng dụng thực tế, cần xác định rõ đơn vị và quy tắc làm tròn theo yêu cầu nghiệp vụ. Ví dụ này minh họa cách một phần tử nguồn có thể phát nhiều giá trị khác nhau, không phải quy tắc định dạng nhiệt độ cho mọi hệ thống.
+In real applications, clearly define units and rounding rules according to business requirements. This example illustrates how a single source element can emit multiple distinct values, not a temperature formatting rule for every system.
 
-## 6. Ví dụ: trích xuất nhiều đại lượng từ một bản ghi
+## 6. Example: Extracting Multiple Quantities from One Record
 
-Một bản ghi phép đo có thể chứa nhiều đại lượng số thực. Mapper có thể kiểm tra từng trường rồi phát những giá trị hợp lệ:
+A measurement record can contain multiple floating-point quantities. The mapper can check each field and emit valid values:
 
 ```java
 import java.util.List;
@@ -179,13 +179,13 @@ double[] validMeasurements = readings.stream()
     .toArray();
 ```
 
-Mỗi cảm biến có thể phát tối đa ba giá trị. Giá trị áp suất `NaN` của cảm biến `S-03` bị bỏ qua; các giá trị hữu hạn còn lại được phát theo thứ tự các trường trong mapper.
+Each sensor can emit up to three values. The `NaN` pressure value for sensor `S-03` is skipped; the remaining finite values are emitted in the order of the fields in the mapper.
 
-Ví dụ này dùng `Stream<SensorReading>.mapMultiToDouble` vì nguồn là các đối tượng `SensorReading`, còn đầu ra là các giá trị nguyên thủy `double`. Nếu nguồn đã là `DoubleStream`, dùng `DoubleStream.mapMulti`.
+This example uses `Stream<SensorReading>.mapMultiToDouble` because the source consists of `SensorReading` objects, while the output consists of primitive `double` values. If the source is already a `DoubleStream`, use `DoubleStream.mapMulti`.
 
-## 7. Làm phẳng danh sách các giá trị double
+## 7. Flattening Lists of double Values
 
-Một đối tượng có thể chứa danh sách các phép đo. Ta có thể làm phẳng các danh sách con thành một `DoubleStream`:
+An object can contain a list of measurements. We can flatten the nested lists into a single `DoubleStream`:
 
 ```java
 import java.util.List;
@@ -209,31 +209,31 @@ double[] allReadings = groups.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [21.5, 22.0, 25.25, 24.75]
 ```
 
-Vòng lặp duyệt các giá trị trong từng nhóm và phát giá trị hữu hạn. Nhóm rỗng không phát phần tử nào. Vì collection chứa `Double`, ví dụ kiểm tra null trước khi gọi `emit.accept`; giá trị `Double` được unbox thành `double` khi truyền vào `DoubleConsumer`.
+The loop iterates over the values in each group and emits finite values. The empty group emits no elements. Because the collection contains `Double`, the example checks for null before calling `emit.accept`; the `Double` value is unboxed to `double` when passed to `DoubleConsumer`.
 
-Nếu mỗi phần tử nguồn đã là một `DoubleStream` con, `flatMap` có thể diễn đạt tự nhiên hơn. `mapMulti` phù hợp khi việc duyệt collection con bằng vòng lặp hoặc có điều kiện phát rõ ràng.
+If each source element is already a nested `DoubleStream`, `flatMap` may express it more naturally. `mapMulti` fits when iterating over a child collection with a loop or when there are clear emission conditions.
 
-## 8. Các phép toán của DoubleStream
+## 8. DoubleStream Operations
 
-`DoubleStream.mapMulti` trả về `DoubleStream`, vì vậy có thể dùng trực tiếp các thao tác chuyên biệt cho `double`:
+`DoubleStream.mapMulti` returns a `DoubleStream`, so specialized operations for `double` can be used directly:
 
-| Thao tác | Công dụng |
+| Operation | Purpose |
 |---|---|
-| `sum()` | Tính tổng và trả về `double` |
-| `average()` | Tính trung bình và trả về `OptionalDouble` |
-| `min()` / `max()` | Tìm giá trị nhỏ nhất/lớn nhất và trả về `OptionalDouble` |
-| `count()` | Đếm số phần tử |
-| `summaryStatistics()` | Thu thập count, sum, min, max và average |
-| `toArray()` | Thu kết quả vào `double[]` |
-| `boxed()` | Chuyển thành `Stream<Double>` khi API phía sau cần object |
+| `sum()` | Computes sum and returns `double` |
+| `average()` | Computes average and returns `OptionalDouble` |
+| `min()` / `max()` | Finds minimum/maximum value and returns `OptionalDouble` |
+| `count()` | Counts elements |
+| `summaryStatistics()` | Collects count, sum, min, max, and average |
+| `toArray()` | Collects results into `double[]` |
+| `boxed()` | Converts to `Stream<Double>` when downstream APIs require objects |
 
-Ví dụ thống kê các giá trị nhiệt độ:
+Example gathering statistics on temperature values:
 
 ```java
 import java.util.DoubleSummaryStatistics;
@@ -243,17 +243,17 @@ DoubleSummaryStatistics statistics = DoubleStream.of(24.5, 28.0, 26.5)
     .summaryStatistics();
 ```
 
-Với dữ liệu trên:
+With the data above:
 
 - `count`: 3.
 - `sum`: 79.0.
 - `min`: 24.5.
 - `max`: 28.0.
-- `average`: khoảng 26.33.
+- `average`: approximately 26.33.
 
-Nếu Stream rỗng, `sum()` trả về `0.0`, còn `average()`, `min()` và `max()` trả về `OptionalDouble.empty()`. Hãy xử lý trường hợp không có dữ liệu nếu nghiệp vụ cần phân biệt "không có phép đo" với kết quả trung bình bằng không.
+If the Stream is empty, `sum()` returns `0.0`, while `average()`, `min()`, and `max()` return `OptionalDouble.empty()`. Handle the no-data case if business logic needs to distinguish "no measurements" from a zero average.
 
-Có thể dùng `summaryStatistics()` ngay sau `mapMulti` để thống kê các giá trị được phát:
+You can use `summaryStatistics()` right after `mapMulti` to gather statistics on the emitted values:
 
 ```java
 import java.util.DoubleSummaryStatistics;
@@ -267,33 +267,33 @@ DoubleSummaryStatistics statistics = DoubleStream.of(1.5, 2.5, 3.5)
     .summaryStatistics();
 ```
 
-Mỗi giá trị nguồn phát hai số, sau đó `DoubleSummaryStatistics` thu thập các chỉ số tổng hợp trong một lần duyệt.
+Each source value emits two numbers, and `DoubleSummaryStatistics` collects the summary metrics in a single pass.
 
-## 9. Đặc tính số thực double và sai số làm tròn
+## 9. Characteristics of double and Rounding Error
 
-`double` là kiểu dấu phẩy động 64-bit theo chuẩn IEEE 754. Nhiều số thập phân không thể biểu diễn chính xác bằng dạng nhị phân, vì vậy phép tính có thể có sai số làm tròn.
+`double` is a 64-bit floating-point type following the IEEE 754 standard. Many decimal numbers cannot be represented exactly in binary form, so arithmetic can introduce rounding errors.
 
-Ví dụ:
+Example:
 
 ```java
 double total = 0.1 + 0.2;
 System.out.println(total);
 ```
 
-Kết quả thường được hiển thị gần với:
+The output is typically displayed close to:
 
 ```text
 0.30000000000000004
 ```
 
-Vì vậy:
+Therefore:
 
-- Không so sánh hai giá trị `double` được tính toán bằng phép `==` nếu nghiệp vụ cần kiểm tra gần bằng.
-- Có thể so sánh sai số tuyệt đối với một ngưỡng phù hợp khi bài toán cho phép.
-- Không giả định đổi thứ tự cộng các số thực sẽ luôn cho cùng kết quả bit-for-bit.
-- Với tiền tệ hoặc dữ liệu cần độ chính xác thập phân, ưu tiên `BigDecimal` và quy tắc scale/rounding phù hợp.
+- Do not compare two computed `double` values using `==` if business logic requires checking approximate equality.
+- You can compare the absolute difference against a suitable threshold when the problem allows.
+- Do not assume changing the addition order of floating-point numbers will always produce the exact same bit-for-bit result.
+- For currency or data requiring exact decimal precision, prefer `BigDecimal` and appropriate scale/rounding rules.
 
-Ví dụ kiểm tra hai giá trị gần bằng:
+Example checking whether two values are approximately equal:
 
 ```java
 double actual = 0.1 + 0.2;
@@ -303,9 +303,9 @@ double tolerance = 1e-9;
 boolean closeEnough = Math.abs(actual - expected) < tolerance;
 ```
 
-Ngưỡng `tolerance` phải được chọn theo đơn vị và độ chính xác của bài toán; không có một giá trị phù hợp cho mọi miền dữ liệu.
+The `tolerance` threshold must be chosen based on the unit and precision of the problem; no single value fits every data domain.
 
-Nếu cần phép tính thập phân chính xác, hãy giữ dữ liệu ở dạng `BigDecimal` từ lúc đọc đầu vào:
+If exact decimal arithmetic is required, keep data as `BigDecimal` from the moment inputs are read:
 
 ```java
 import java.math.BigDecimal;
@@ -314,17 +314,17 @@ BigDecimal total = new BigDecimal("0.10")
     .add(new BigDecimal("0.20"));
 ```
 
-Kết quả là `0.30`. Tránh tạo `BigDecimal` từ một phép tính `double` đã có sai số nếu mục tiêu là giữ chính xác số thập phân ban đầu.
+The result is `0.30`. Avoid constructing `BigDecimal` from a `double` calculation that already has rounding error if the goal is to keep exact original decimal numbers.
 
-## 10. Xử lý NaN và vô cực
+## 10. Handling NaN and Infinity
 
-Kiểu `double` có thể chứa các giá trị đặc biệt:
+The `double` type can hold special values:
 
-- `Double.NaN`: kết quả không phải số, chẳng hạn từ một phép toán không hợp lệ.
-- `Double.POSITIVE_INFINITY`: dương vô cực.
-- `Double.NEGATIVE_INFINITY`: âm vô cực.
+- `Double.NaN`: not-a-number result, for example from an invalid operation.
+- `Double.POSITIVE_INFINITY`: positive infinity.
+- `Double.NEGATIVE_INFINITY`: negative infinity.
 
-Nếu nghiệp vụ chỉ chấp nhận giá trị hữu hạn, dùng `Double.isFinite(value)` trước khi phát. Phương thức trả về `false` cho NaN và cả hai giá trị vô cực.
+If business logic accepts only finite values, use `Double.isFinite(value)` before emitting. This method returns `false` for NaN and both infinity values.
 
 ```java
 import java.util.stream.DoubleStream;
@@ -343,26 +343,26 @@ double[] finiteValues = DoubleStream.of(
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [12.5, -3.75]
 ```
 
-Nếu NaN hoặc vô cực có ý nghĩa nghiệp vụ, đừng tự động loại bỏ chúng. Hãy xác định rõ cách xử lý các giá trị này trước khi tính thống kê. NaN có thể biểu thị phép đo không hợp lệ; vô cực có thể là dấu hiệu tràn hoặc trạng thái đặc biệt cần ghi nhận.
+If NaN or infinity has business meaning, do not discard them automatically. Clearly define how these values are handled before computing statistics. NaN might indicate an invalid measurement; infinity might indicate overflow or a special state that needs to be recorded.
 
-## 11. So sánh DoubleStream.mapMulti với map, filter và flatMap
+## 11. Comparing DoubleStream.mapMulti with map, filter, and flatMap
 
-Các thao tác có hình dạng đầu ra khác nhau:
+These operations have different output shapes:
 
-| Thao tác | Kết quả từ một phần tử nguồn | Mục đích |
-|---|---:|---|
-| `map` | Chính xác một `double` | Chuyển một số thành một số khác |
-| `filter` | Không hoặc một `double` | Giữ hoặc loại số hiện tại |
-| `flatMap` | Không, một hoặc nhiều `double` | Chuyển thành `DoubleStream` con rồi làm phẳng |
-| `mapMulti` | Không, một hoặc nhiều `double` | Phát số trực tiếp qua `DoubleConsumer` |
+| Operation | Result from one source element | Purpose |
+|---|---|---|
+| `map` | Exactly one `double` | Convert one number into another |
+| `filter` | Zero or one `double` | Keep or discard the current number |
+| `flatMap` | Zero, one, or many `double` | Convert into a nested `DoubleStream` and flatten |
+| `mapMulti` | Zero, one, or many `double` | Emit numbers directly via `DoubleConsumer` |
 
-Dùng `map` khi mỗi giá trị luôn tạo đúng một giá trị:
+Use `map` when each value always produces exactly one value:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -372,7 +372,7 @@ double[] doubled = DoubleStream.of(1.5, 2.0, 3.25)
     .toArray();
 ```
 
-Dùng `filter` khi chỉ giữ giá trị thỏa điều kiện:
+Use `filter` when only keeping values that satisfy a condition:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -382,7 +382,7 @@ double[] positive = DoubleStream.of(-1.5, 0.0, 2.5, 4.0)
     .toArray();
 ```
 
-Dùng `flatMap` khi phép biến đổi tự nhiên trả về một `DoubleStream` con:
+Use `flatMap` when the transformation naturally returns a nested `DoubleStream`:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -392,7 +392,7 @@ double[] expanded = DoubleStream.of(2.0, 3.0)
     .toArray();
 ```
 
-Cùng kết quả có thể viết bằng `mapMulti`:
+The same result can be written with `mapMulti`:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -405,20 +405,20 @@ double[] expanded = DoubleStream.of(2.0, 3.0)
     .toArray();
 ```
 
-Chọn `flatMap` khi Stream con là cách biểu diễn tự nhiên và muốn kết hợp các thao tác Stream trên từng nhóm. Chọn `mapMulti` khi vòng lặp hoặc các nhánh điều kiện mô tả logic phát kết quả trực tiếp và dễ đọc hơn.
+Choose `flatMap` when a nested Stream is the natural representation and you want to compose Stream operations on each group. Choose `mapMulti` when loops or conditional branches describe the emission logic more directly and readably.
 
-Không mặc định `mapMulti` luôn nhanh hơn `flatMap`. Hiệu năng phụ thuộc số lượng đầu ra, logic mapper, phiên bản JDK và các thao tác tiếp theo. Hãy chọn cách diễn đạt rõ ràng; chỉ tối ưu theo số đo đại diện khi có yêu cầu hiệu năng cụ thể.
+Do not assume `mapMulti` is always faster than `flatMap`. Performance depends on output count, mapper logic, JDK version, and subsequent operations. Choose the clear expression; optimize based on representative measurements only when there is a specific performance requirement.
 
-## 12. Phân biệt DoubleStream.mapMulti và Stream.mapMultiToDouble
+## 12. Distinguishing DoubleStream.mapMulti and Stream.mapMultiToDouble
 
-Hai phương thức đều có thể tạo `DoubleStream`, nhưng dùng khi kiểu dữ liệu nguồn khác nhau:
+Both methods can produce a `DoubleStream`, but they are used when source data types differ:
 
-| Phương thức | Kiểu nguồn | Mapper nhận | Kiểu kết quả |
+| Method | Source type | Mapper receives | Result type |
 |---|---|---|---|
-| `DoubleStream.mapMulti` | `DoubleStream` | `double` và `DoubleConsumer` | `DoubleStream` |
-| `Stream<T>.mapMultiToDouble` | `Stream<T>` | `T` và `DoubleConsumer` | `DoubleStream` |
+| `DoubleStream.mapMulti` | `DoubleStream` | `double` and `DoubleConsumer` | `DoubleStream` |
+| `Stream<T>.mapMultiToDouble` | `Stream<T>` | `T` and `DoubleConsumer` | `DoubleStream` |
 
-Ví dụ dùng `DoubleStream.mapMulti` khi nguồn đã là các số thực:
+Example using `DoubleStream.mapMulti` when the source already consists of floating-point numbers:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -431,7 +431,7 @@ double[] expanded = DoubleStream.of(10.0, 20.0)
     .toArray();
 ```
 
-Ví dụ dùng `Stream<T>.mapMultiToDouble` khi nguồn là các đối tượng:
+Example using `Stream<T>.mapMultiToDouble` when the source consists of objects:
 
 ```java
 import java.util.List;
@@ -451,20 +451,20 @@ double[] prices = products.stream()
     .toArray();
 ```
 
-Ở ví dụ đầu, phần tử nguồn vốn là `double` nên dùng `DoubleStream.mapMulti`. Ở ví dụ sau, phần tử nguồn là `Product` nên dùng `Stream<Product>.mapMultiToDouble` để phát các giá trị `double`. Cả hai đều có thể tiếp tục bằng `sum()`, `average()`, `toArray()` hoặc các thao tác số thực khác.
+In the first example, source elements are already `double`, so `DoubleStream.mapMulti` is used. In the second example, source elements are `Product`, so `Stream<Product>.mapMultiToDouble` is used to emit `double` values. Both can continue with `sum()`, `average()`, `toArray()`, or other floating-point operations.
 
-## 13. DoubleStream và primitive specialization
+## 13. DoubleStream and Primitive Specialization
 
-`DoubleStream` làm việc trực tiếp với kiểu nguyên thủy `double`. Trong `DoubleStream.mapMulti`, Consumer đầu ra là `DoubleConsumer`, nên lời gọi `accept(double)` không cần đóng gói từng giá trị thành `Double`.
+`DoubleStream` works directly with the primitive `double` type. In `DoubleStream.mapMulti`, the output Consumer is `DoubleConsumer`, so calls to `accept(double)` do not need to box each value into `Double`.
 
-So sánh:
+Comparison:
 
-| Cách xử lý | Consumer | Kiểu Stream |
+| Processing style | Consumer | Stream type |
 |---|---|---|
 | `Stream<Double>.mapMulti` | `Consumer<Double>` | `Stream<Double>` |
 | `DoubleStream.mapMulti` | `DoubleConsumer` | `DoubleStream` |
 
-Ví dụ dùng Stream chứa wrapper:
+Example using a wrapper Stream:
 
 ```java
 import java.util.List;
@@ -479,7 +479,7 @@ List<Double> expanded = values.stream()
     .toList();
 ```
 
-Ví dụ dùng primitive stream:
+Example using a primitive stream:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -492,13 +492,13 @@ double[] expanded = DoubleStream.of(1.5, 2.5, 3.5)
     .toArray();
 ```
 
-Primitive specialization có thể tránh boxing trong phần phát và xử lý các giá trị đầu ra. Tuy nhiên, nếu dữ liệu bắt đầu từ `List<Double>`, bước tạo `DoubleStream` có thể cần unbox; nếu kết quả cuối cùng cần `List<Double>`, bước `boxed()` sẽ tạo wrapper. Hãy xét toàn bộ pipeline thay vì chỉ một thao tác riêng lẻ.
+Primitive specialization can avoid boxing while emitting and processing output values. However, if data starts from `List<Double>`, creating a `DoubleStream` may require unboxing; if the final result requires `List<Double>`, `boxed()` will create wrappers. Consider the entire pipeline rather than just a single operation.
 
-## 14. Chuyển từ DoubleStream sang object khi cần
+## 14. Converting from DoubleStream to Objects When Needed
 
-Nếu các phép toán số học đã hoàn tất và bước tiếp theo cần object, có thể dùng `mapToObj` hoặc `boxed()`.
+If arithmetic operations are complete and the next step requires objects, you can use `mapToObj` or `boxed()`.
 
-Ví dụ tạo nhãn cho từng giá trị:
+Example creating labels for each value:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -512,7 +512,7 @@ String[] labels = DoubleStream.of(21.5, 24.0)
     .toArray(String[]::new);
 ```
 
-Nếu chỉ cần danh sách `Double`, dùng `boxed()`:
+If you only need a list of `Double`, use `boxed()`:
 
 ```java
 import java.util.List;
@@ -527,13 +527,13 @@ List<Double> boxedValues = DoubleStream.of(1.5, 2.5, 3.5)
     .toList();
 ```
 
-Chỉ chuyển sang object khi kiểu tham chiếu cần thiết cho API hoặc mô hình dữ liệu tiếp theo. Nếu pipeline chỉ tính toán số học, giữ `DoubleStream` sẽ tránh boxing không cần thiết.
+Convert to objects only when reference types are needed by the next API or data model. If the pipeline only performs arithmetic calculations, keeping `DoubleStream` avoids unnecessary boxing.
 
-## 15. Thứ tự phát và parallel Stream
+## 15. Emission Order and Parallel Streams
 
-Trong một lần mapper chạy, các lời gọi `emit.accept` được thực hiện theo thứ tự chương trình. Với Stream có encounter order, kết quả được kết hợp theo thứ tự phần tử nguồn và thứ tự gọi Consumer trong từng mapper.
+Within a single mapper execution, `emit.accept` calls run in program order. For a Stream with encounter order, results are combined in the order of source elements and the order of Consumer calls within each mapper.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -546,57 +546,56 @@ double[] values = DoubleStream.of(1.0, 2.0)
     .toArray();
 ```
 
-Kết quả là `[1.0, 11.0, 2.0, 12.0]`.
+The result is `[1.0, 11.0, 2.0, 12.0]`.
 
-Khi dùng parallel Stream, mapper của các phần tử nguồn khác nhau có thể chạy đồng thời. Nếu nguồn có encounter order, các thao tác bảo toàn thứ tự như `toArray()` vẫn thu kết quả theo encounter order. Tuy nhiên, không dựa vào thời điểm mapper bắt đầu hoặc kết thúc để thực hiện tác dụng phụ theo thứ tự nghiệp vụ.
+When using a parallel Stream, mappers for different source elements may run concurrently. If the source has an encounter order, order-preserving operations like `toArray()` still collect results in encounter order. However, do not rely on when mappers start or finish to perform side effects in business order.
 
-Tránh cập nhật một mảng hoặc collection mutable dùng chung bên trong mapper. Hãy phát số qua `DoubleConsumer` và để pipeline hoặc terminal operation thu thập kết quả. Nếu terminal operation là `forEach` trên parallel Stream, hành động có thể được gọi theo thứ tự bất kỳ; dùng `forEachOrdered` nếu cần thực hiện hành động cuối theo encounter order.
+Avoid updating a shared array or mutable collection inside the mapper. Emit numbers via `DoubleConsumer` and let the pipeline or terminal operation gather the results. If the terminal operation is `forEach` on a parallel Stream, the action may be called in arbitrary order; use `forEachOrdered` if the final action needs to run in encounter order.
 
-Với phép cộng số thực, thứ tự cộng có thể ảnh hưởng đến sai số làm tròn. Khi chuyển pipeline sang parallel, không giả định tổng luôn có cùng kết quả bit-for-bit với xử lý tuần tự.
+With floating-point addition, addition order can affect rounding error. When switching a pipeline to parallel, do not assume the sum always has the exact same bit-for-bit result as sequential execution.
 
-## 16. Lazy evaluation và phạm vi sử dụng Consumer
+## 16. Lazy Evaluation and Consumer Usage Scope
 
-`DoubleStream.mapMulti` là thao tác trung gian. Mapper chỉ được thực thi khi terminal operation tiêu thụ pipeline, chẳng hạn `sum()`, `average()`, `toArray()` hoặc `summaryStatistics()`.
+`DoubleStream.mapMulti` is an intermediate operation. The mapper executes only when a terminal operation consumes the pipeline, such as `sum()`, `average()`, `toArray()`, or `summaryStatistics()`.
 
-Terminal operation có thể dừng sớm, ví dụ `findFirst()` hoặc `anyMatch(...)`. Tuy nhiên, không nên giả định thao tác dừng sớm sẽ ngắt một vòng lặp phát nhiều giá trị ngay giữa lần gọi mapper hiện tại. Mapper gọi Consumer đồng bộ; hãy giữ số kết quả phát ra cho mỗi phần tử ở mức hợp lý.
+A terminal operation may short-circuit, such as `findFirst()` or `anyMatch(...)`. However, do not assume a short-circuiting operation will interrupt a multi-value-emitting loop mid-invocation inside the current mapper call. The mapper calls the Consumer synchronously; keep the number of emitted results per element reasonable.
 
-Consumer được truyền vào mapper để phát kết quả trong lần gọi hiện tại. Gọi `accept` ngay trong callback; không lưu `DoubleConsumer` để gọi sau khi mapper kết thúc hoặc chuyển nó sang tác vụ bất đồng bộ.
+The Consumer is passed into the mapper to emit results during the current invocation. Call `accept` immediately inside the callback; do not store the `DoubleConsumer` to call after the mapper finishes or pass it to an asynchronous task.
 
-Nếu một phần tử có thể phát lượng giá trị rất lớn hoặc không giới hạn, một `DoubleStream` con qua `flatMap` thường mô tả nguồn dữ liệu phù hợp hơn. Không dựa vào `limit()` phía sau để bảo đảm vòng lặp bên trong mapper sẽ tự dừng sau một số lần phát cố định.
+If an element can emit a very large or unbounded number of values, a nested `DoubleStream` via `flatMap` usually models that data source better. Do not rely on a downstream `limit()` to guarantee that a loop inside the mapper stops automatically after a fixed number of emissions.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-**Nhầm DoubleMapMultiConsumer với DoubleConsumer.** `DoubleMapMultiConsumer` là mapper nhận hai tham số; `DoubleConsumer` là Consumer nhận từng giá trị `double` đầu ra.
+**Confusing DoubleMapMultiConsumer with DoubleConsumer.** `DoubleMapMultiConsumer` is the mapper taking two parameters; `DoubleConsumer` is the Consumer receiving each output `double` value.
 
-**Nghĩ rằng mapper phải return double.** Mapper là callback không trả về giá trị. Hãy gọi `downstream.accept(value)` để phát số.
+**Thinking the mapper must return double.** The mapper is a callback returning no value. Call `downstream.accept(value)` to emit numbers.
 
-**Dùng type witness như Stream generic.** `DoubleStream.mapMulti` không có tham số kiểu `R`, vì vậy không viết `.<Double>mapMulti`. Kiểu đầu vào và đầu ra đều là `double`.
+**Using a type witness like on a generic Stream.** `DoubleStream.mapMulti` has no type parameter `R`, so do not write `.<Double>mapMulti`. Both input and output types are `double`.
 
-**Dùng mapMulti khi chỉ cần lọc.** Nếu chỉ giữ hoặc loại giá trị hiện tại, `filter` thường ngắn gọn và dễ đọc hơn.
+**Using mapMulti when only filtering is needed.** If you only keep or discard the current value, `filter` is usually shorter and easier to read.
 
-**Dùng mapMulti khi mỗi phần tử chỉ tạo đúng một số.** Nếu mỗi đầu vào luôn tạo một đầu ra, `map` thường diễn đạt rõ hơn.
+**Using mapMulti when each element produces exactly one number.** If each input always produces one output, `map` usually expresses it more clearly.
 
-**Giả định double biểu diễn chính xác mọi số thập phân.** Kiểu `double` có sai số nhị phân; dùng `BigDecimal` khi cần độ chính xác thập phân theo quy tắc nghiệp vụ.
+**Assuming double represents every decimal number exactly.** The `double` type has binary rounding error; use `BigDecimal` when decimal precision is required by business rules.
 
-**Bỏ qua NaN hoặc vô cực mà không xác định quy tắc.** Hãy quyết định các giá trị đặc biệt là dữ liệu hợp lệ, cần loại bỏ hay cần xử lý riêng.
+**Ignoring NaN or infinity without defining rules.** Decide whether special values are valid data, should be discarded, or need separate handling.
 
-**Boxing sớm rồi unbox lại.** Tránh chuyển sang `Stream<Double>` nếu các bước tiếp theo chỉ cần phép toán trên `DoubleStream`.
+**Boxing early and then unboxing again.** Avoid converting to `Stream<Double>` if subsequent steps only need operations on `DoubleStream`.
 
-**Giả định mapMulti luôn nhanh hơn flatMap.** Hãy chọn theo cách biểu đạt phù hợp và benchmark trên dữ liệu thực tế khi cần tối ưu.
+**Assuming mapMulti is always faster than flatMap.** Choose based on suitable expression and benchmark on realistic data when optimization is needed.
 
-**Giữ Consumer để gọi sau callback.** Hãy phát kết quả ngay trong lần mapper chạy và không dùng Consumer như callback bất đồng bộ.
+**Keeping the Consumer to call after the callback.** Emit results immediately during the mapper execution and do not use the Consumer as an asynchronous callback.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- `DoubleStream.mapMulti` nhận `DoubleMapMultiConsumer` và trả về `DoubleStream`.
-- `DoubleMapMultiConsumer.accept(double, DoubleConsumer)` nhận giá trị nguồn cùng Consumer phát giá trị đầu ra.
-- Mỗi lần `DoubleConsumer.accept(double)` tạo một phần tử; không gọi để phát không phần tử; gọi nhiều lần để phát nhiều số.
-- Dùng `DoubleStream.mapMulti` khi nguồn đã là `double` và logic mở rộng bằng vòng lặp hoặc nhánh điều kiện.
-- Dùng `Stream<T>.mapMultiToDouble` khi nguồn là object nhưng đầu ra là một hoặc nhiều giá trị `double`.
-- Dùng `map` cho quan hệ một-một, `filter` cho lọc, `flatMap` khi mapper tự nhiên tạo `DoubleStream` con.
-- `DoubleStream` giữ giá trị nguyên thủy và hỗ trợ các phép toán số học chuyên biệt.
-- Chú ý sai số dấu phẩy động, NaN, vô cực, lazy evaluation, encounter order và an toàn khi chạy song song.
-- Dùng `BigDecimal` khi cần số thập phân chính xác; dùng `boxed()` hoặc `mapToObj` khi bước tiếp theo cần object.
+- `DoubleStream.mapMulti` accepts `DoubleMapMultiConsumer` and returns `DoubleStream`.
+- `DoubleMapMultiConsumer.accept(double, DoubleConsumer)` receives the source value along with the Consumer that emits output values.
+- Each call to `DoubleConsumer.accept(double)` produces one element; do not call it to emit zero elements; call it multiple times to emit multiple numbers.
+- Use `DoubleStream.mapMulti` when the source is already `double` and the expansion logic uses loops or conditional branches.
+- Use `Stream<T>.mapMultiToDouble` when the source consists of objects but the output is one or more `double` values.
+- Use `map` for one-to-one relationships, `filter` for filtering, and `flatMap` when the mapper naturally creates a nested `DoubleStream`.
+- `DoubleStream` keeps primitive values and supports specialized arithmetic operations.
+- Pay attention to floating-point rounding error, NaN, infinity, lazy evaluation, encounter order, and thread safety in parallel execution.
+- Use `BigDecimal` when exact decimal numbers are required; use `boxed()` or `mapToObj` when the next step requires objects.
 
-Khi đầu vào và đầu ra đều là số thực, `DoubleStream.mapMulti` cùng `DoubleMapMultiConsumer` cung cấp cách phát không, một hoặc nhiều giá trị trực tiếp trong primitive Stream pipeline, giúp mã thể hiện rõ logic mở rộng dữ liệu mà không cần tạo Stream con cho từng phần tử.
-
+When both input and output are floating-point numbers, `DoubleStream.mapMulti` together with `DoubleMapMultiConsumer` provides a way to emit zero, one, or many values directly within a primitive Stream pipeline, keeping data-expansion logic clear without creating a nested Stream for every element.

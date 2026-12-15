@@ -1,126 +1,126 @@
-# Quy tắc `exports`: `import module` không mở quyền truy cập nội bộ
+# `exports` Rules: `import module` Does Not Open Internal Access
 
-## 1. Mục tiêu, phạm vi và nguyên tắc cốt lõi
+## 1. Objectives, Scope, and Core Principle
 
-Khi viết `import module java.base;`, bạn có thể dùng trực tiếp `List`, `Map` hoặc `Collectors` mà không cần liệt kê `java.util.*`, `java.util.stream.*`. Nhưng điều này **không cấp thêm quyền** truy cập các package nội bộ của JDK. Cú pháp **module import** chủ yếu thay đổi **cách một compilation unit tìm tên kiểu (type names)**; còn **module readability, `exports`, `opens` và Java access modifiers** tiếp tục quyết định những gì code được phép sử dụng.
+When you write `import module java.base;`, you can directly use `List`, `Map`, or `Collectors` without listing `java.util.*` and `java.util.stream.*`. However, this **grants no additional permission** to access internal JDK packages. **Module import** syntax primarily changes **how a compilation unit looks up type names**; meanwhile, **module readability, `exports`, `opens`, and Java access modifiers** continue governing what code is allowed to use.
 
-Bài thuộc chương **Import module** của học phần **`JAVA_VERSION_JAVA23`**. Học phần nghiên cứu các cải tiến quanh Java 23 còn giá trị với JDK hiện đại, phân biệt khả năng đã chuẩn hóa với preview. Vì vậy, ví dụ sử dụng **module import đã final từ Java 25**; Java 23 được nhắc để hiểu mốc **JEP 476 preview**, không khuyến nghị giữ nguyên chế độ preview cũ cho dự án mới.
+This lesson belongs to the **Import module** chapter of the **`JAVA_VERSION_JAVA23`** unit. The unit examines enhancements introduced around Java 23 that remain valuable in modern JDKs, distinguishing standardized capabilities from previews. Consequently, examples use **module imports finalized in Java 25**; Java 23 is referenced to understand the **JEP 476 preview** milestone, rather than recommending old preview modes for new projects.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `import module M;` thực sự nhập các kiểu nào và **không** nhập kiểu nào.
-2. Phân biệt **`requires`, `requires transitive`, `exports`, `exports ... to`, `opens`**.
-3. Hiểu bộ lọc **module được đọc → package được export tới module hiện tại → type là `public`**.
-4. Chứng minh `java.base` không export `jdk.internal.misc`, dù bạn viết `import module java.base;`.
-5. Thử `java.sql` với các packages được export từ module mà nó đọc nhờ `requires transitive`.
-6. Xử lý lỗi **tên trùng** như `java.util.List` và `java.awt.List` khi import nhiều modules.
-7. Phân biệt **truy cập trực tiếp lúc biên dịch** và **deep reflection ở runtime**.
-8. Biết cách sửa lỗi module configuration bằng **API công khai và khai báo dependency đúng**, thay vì mở các gói nội bộ một cách tùy tiện.
+1. Explain which types `import module M;` actually imports and which it **does not**.
+2. Distinguish **`requires`, `requires transitive`, `exports`, `exports ... to`, and `opens`**.
+3. Understand the filter pipeline: **module read → package exported to current module → type is `public`**.
+4. Prove that `java.base` does not export `jdk.internal.misc`, even if you write `import module java.base;`.
+5. Test `java.sql` with packages exported from modules it reads via `requires transitive`.
+6. Resolve **name collision** errors such as `java.util.List` and `java.awt.List` when importing multiple modules.
+7. Distinguish **direct compile-time access** from **runtime deep reflection**.
+8. Fix module configuration errors using **public APIs and proper dependency declarations**, rather than opening internal packages arbitrarily.
 
-**Thông điệp chính:**
+**Core message:**
 
 ```text
 import module M;
        |
-       +-- Đưa những public top-level types có thể truy cập
-       |   vào phạm vi tìm kiếm tên của file nguồn hiện tại.
+       +-- Brings accessible public top-level types
+       |   into the name-lookup scope of the current source file.
        |
-       +-- KHÔNG tự sửa module-info.java.
-       +-- KHÔNG bổ sung exports hoặc opens của module M.
-       +-- KHÔNG bỏ qua public/package-private/private.
-       +-- KHÔNG cho quyền truy cập jdk.internal.*.
-       +-- KHÔNG thay thế sự kiểm tra module readability.
+       +-- DOES NOT auto-edit module-info.java.
+       +-- DOES NOT add exports or opens to module M.
+       +-- DOES NOT bypass public/package-private/private.
+       +-- DOES NOT grant access to jdk.internal.*.
+       +-- DOES NOT replace module readability checks.
 ```
 
-## 2. Trạng thái tính năng qua các phiên bản JDK
+## 2. Feature Status Across JDK Releases
 
-| JDK | JEP | Trạng thái `import module` | Cách sử dụng |
+| JDK | JEP | Status of `import module` | How to Use |
 | --- | --- | --- | --- |
-| **Java 23** | **JEP 476** | **Preview lần đầu** | `javac` và `java` cùng **JDK 23** với flags preview khi thực hành lịch sử |
-| **Java 24** | **JEP 494** | **Second Preview** | Chỉ xem là giai đoạn phát triển, không phải API/ngữ pháp cuối cùng |
-| **Java 25** | **JEP 511** | **Chuẩn hóa (final)** | `import module M;` **không cần `--enable-preview`** |
-| **Java 26–27** | Quy tắc ngôn ngữ chuẩn | Được duy trì | Đọc JLS và Javadoc/JDK toolchain đúng phiên bản |
+| **Java 23** | **JEP 476** | **First preview** | Both `javac` and `java` from **JDK 23** with preview flags for historical labs |
+| **Java 24** | **JEP 494** | **Second preview** | Treat only as an intermediate milestone, not the final API/grammar |
+| **Java 25** | **JEP 511** | **Standardized (final)** | `import module M;` **requires no `--enable-preview`** |
+| **Java 26–27** | Standard language rules | Maintained | Consult matching JLS and Javadoc/JDK toolchain |
 
-Với project **đang sử dụng JDK 25 hoặc mới hơn**, ví dụ trong bài có thể biên dịch với:
+For projects **using JDK 25 or later**, examples in this lesson compile with:
 
 ```bash
 javac --release 25 ModuleExportDemo.java
 java ModuleExportDemo
 ```
 
-Trong khi đó, để **tái hiện preview Java 23** với source `import module`:
+Meanwhile, to **reproduce the Java 23 preview** with `import module` source:
 
 ```bash
-# Cả hai executable phải thuộc JDK 23:
+# Both executables must come from JDK 23:
 javac --enable-preview --release 23 ModuleExportDemo.java
 java --enable-preview ModuleExportDemo
 ```
 
-Không thể dùng `javac` của JDK 25 cùng `--enable-preview --release 23` để giả lập preview ngôn ngữ Java 23: compiler mới chỉ bật preview **của chính bản compiler**. Nếu đã biên dịch một class có marker preview Java 23 **67.65535**, JVM Java 25 cũng không load nó nguyên trạng; hãy **biên dịch lại từ source**.
+You cannot pass `--enable-preview --release 23` to a JDK 25 `javac` to emulate Java 23 language preview: newer compilers enable preview only **for the compiler's own release**. Likewise, if you already compiled a class carrying the Java 23 preview marker **67.65535**, a Java 25 JVM will not load it as-is; **recompile from source**.
 
-**Điểm áp dụng bền vững:** kiến thức về **JPMS exports, access control và readability** vẫn hữu ích dù cú pháp module import đã final. Không dùng `--enable-preview` chỉ vì học phần này có tên Java 23.
+**Lasting takeaway:** knowledge of **JPMS exports, access control, and readability** remains valuable even after module-import syntax became final. Do not enable `--enable-preview` merely because this unit's title mentions Java 23.
 
-## 3. Hiểu chính xác `import module M;`
+## 3. Understanding `import module M;` Precisely
 
-### 3.1. `import` là quy tắc phân giải tên, không phải cấp quyền
+### 3.1. `import` Is a Name-Resolution Rule, Not Permission Granting
 
-Trong **JLS 7.5.5 — Single-Module-Import Declarations** từ Java 25, cú pháp:
+In **JLS 7.5.5 — Single-Module-Import Declarations** from Java 25 onward, the syntax:
 
 ```java
 import module M;
 ```
 
-nhập **theo nhu cầu (on demand)** các **`public` top-level classes và interfaces** trong:
+imports **on demand** **`public` top-level classes and interfaces** in:
 
-1. Những **packages module `M` export đến module hiện tại**.
-2. Những packages được export từ **các module mà module hiện tại đọc được do đọc `M`**, điển hình qua `requires transitive`.
+1. **Packages module `M` exports to the current module**.
+2. Packages exported from **modules the current module reads by reading `M`**, typically via `requires transitive`.
 
-Một `import` không có hiệu lực toàn project: nó chỉ làm các tên kiểu có thể được dùng bằng **simple names** trong **compilation unit chứa `import`**.
+An `import` does not take effect project-wide: it only allows type names to be written as **simple names** inside **the compilation unit containing the `import`**.
 
-**Không có bước “tải mọi class của module vào bộ nhớ” khi viết import.** Đây là khai báo cú pháp phục vụ phân giải tên lúc biên dịch. Việc load class, module resolution và chạy code được JVM xử lý riêng theo ngữ cảnh.
+**There is no "load every class in the module into memory" step when writing an import.** It is a syntactic declaration for compile-time name resolution. Class loading, module resolution, and code execution are handled separately by the JVM per context.
 
-### 3.2. Ba bộ lọc quyết định type được dùng hay không
+### 3.2. Three Filters Determining Whether a Type Can Be Used
 
 ```text
-       Module A muốn dùng type T của Module B
+       Module A wants to use type T from Module B
                         |
-              [1] A đọc được B?
+              [1] Does A read B?
                   |          |
-                 Không      Có
+                 No         Yes
                   |          |
-            Không thấy    [2] Package chứa T
-             module       được B export tới A?
+           Module not     [2] Is package containing T
+            visible        exported by B to A?
                               |             |
-                             Không          Có
+                             No            Yes
                               |             |
-                       Không truy cập   [3] T là public?
+                       Inaccessible    [3] Is T public?
                                        |           |
-                                      Không        Có
+                                      No          Yes
                                        |           |
-                                Không truy cập  Có thể gọi
-                                   từ A         API accessible
+                                Inaccessible    Can call
+                                   from A    accessible API
 ```
 
-Còn **bộ lọc thứ tư** khi gọi một member: constructor/field/method cần có **access modifier** hợp lệ (`public`, `protected` và các quy tắc riêng), không phải cứ class `public` là mọi thành viên bên trong dùng được.
+There is also a **fourth filter** when accessing a member: constructors, fields, and methods must have valid **access modifiers** (`public`, `protected`, and specific rules)—a `public` class does not expose every member inside it.
 
-### 3.3. Phạm vi của module import
+### 3.3. Scope of Module Import
 
-| Điều bạn viết | Tác dụng |
+| What You Write | Effect |
 | --- | --- |
-| `import java.util.List;` | Một kiểu cụ thể, ưu tiên rõ ràng |
-| `import java.util.*;` | Những kiểu accessible từ **một package** |
-| `import module java.base;` | Những kiểu accessible của **các package được `java.base` export** |
-| `requires java.sql;` | Module hiện tại **đọc được `java.sql`** |
-| `exports com.example.api;` | Module của bạn **export package** để modules khác dùng API công khai |
-| `opens com.example.internal;` | Cho phép **deep reflection runtime**, **không** tự cấp quyền type import lúc compile |
+| `import java.util.List;` | One specific type, unambiguous priority |
+| `import java.util.*;` | Accessible types from **one package** |
+| `import module java.base;` | Accessible types of **packages exported by `java.base`** |
+| `requires java.sql;` | Current module **reads `java.sql`** |
+| `exports com.example.api;` | Your module **exports a package** so other modules can use its public API |
+| `opens com.example.internal;` | Allows **runtime deep reflection**, **does not** grant compile-time type import access |
 
-Không thể thay thế `requires`/`exports` chỉ bằng cách tăng số dòng import. Ngược lại, một module có thể đọc module khác và truy cập API bằng tên đầy đủ mà **không cần** `import module`.
+You cannot replace `requires`/`exports` simply by adding import lines. Conversely, a module can read another module and call its API using full names **without** needing `import module`.
 
-## 4. Ví dụ chạy được: `java.base` chỉ cung cấp API đã export
+## 4. Runnable Example: `java.base` Exposes Only Exported APIs
 
-### 4.1. Một file hoàn chỉnh — Java 25+ không preview
+### 4.1. Complete Single File — Java 25+ Without Preview
 
-Trong một project thử nghiệm riêng, tạo **`ModuleExportDemo.java`**:
+In a separate practice project, create **`ModuleExportDemo.java`**:
 
 ```java
 import module java.base;
@@ -139,36 +139,36 @@ public final class ModuleExportDemo {
 }
 ```
 
-**JDK:** Java 25+; `import module` **standard từ JEP 511**. **Dependencies:** chỉ JDK. **Không cần flags preview**. Các types `List` và `Collectors` là `public` ở những packages mà `java.base` export (`java.util`, `java.util.stream`).
+**JDK:** Java 25+; `import module` is **standard from JEP 511**. **Dependencies:** JDK only. **No preview flags required.** `List` and `Collectors` are `public` types in packages exported by `java.base` (`java.util`, `java.util.stream`).
 
-Chạy:
+Run:
 
 ```bash
 javac --release 25 ModuleExportDemo.java
 java ModuleExportDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 JAVA MODULE EXPORTS
 count=3
 ```
 
-Lưu ý: tuy code source này có thể nghiên cứu từ JEP 476 Java 23, **hướng dùng cho chương trình mới** là **cú pháp đã final trên JDK mới**, không giữ preview flags theo lịch sử.
+Note: although this source can be studied from Java 23's JEP 476, **recommended practice for new programs** is the **finalized syntax on modern JDKs**, without carrying over historical preview flags.
 
-### 4.2. Điều mà lệnh `import module java.base;` KHÔNG làm
+### 4.2. What `import module java.base;` Does NOT Do
 
 ```java
 import module java.base;
 
-// Đây là đoạn minh họa CỐ Ý SAI, không phải chương trình biên dịch được.
+// INTENTIONALLY INVALID snippet for illustration; does NOT compile.
 class IllegalInternalAccess {
     jdk.internal.misc.Unsafe instance;
 }
 ```
 
-Compiler phản hồi tương tự:
+The compiler responds similarly to:
 
 ```text
 package jdk.internal.misc is not visible
@@ -176,34 +176,34 @@ package jdk.internal.misc is not visible
  which does not export it to the unnamed module)
 ```
 
-**Tại sao?** `jdk.internal.misc` tồn tại trong module `java.base`, nhưng **không được export cho code ứng dụng ở unnamed module**. `import module` chỉ tìm từ những packages đã export; ngay cả việc ghi **fully qualified name** `jdk.internal.misc.Unsafe` cũng không vượt qua JPMS access checks.
+**Why?** `jdk.internal.misc` exists inside `java.base`, yet **is not exported to application code in the unnamed module**. `import module` searches only exported packages; even writing the **fully qualified name** `jdk.internal.misc.Unsafe` cannot bypass JPMS access checks.
 
-**Mấu chốt:** module chứa một package **không đồng nghĩa** module export package đó. Việc Javadoc/search source hiển thị internal APIs cũng **không** chứng minh chúng được hỗ trợ làm public API.
+**Key takeaway:** a module containing a package **does not mean** the module exports that package. Seeing internal APIs in Javadoc or source search **does not** mean they are supported public APIs.
 
-### 4.3. `public` và `exports` là hai điều kiện độc lập
+### 4.3. `public` and `exports` Are Two Independent Conditions
 
-Giả sử module `com.demo.lib` chứa:
+Suppose module `com.demo.lib` contains:
 
 ```java
-// module-info.java (minh họa, không phải file riêng đã được tạo)
+// module-info.java (illustrative, not a standalone created file)
 module com.demo.lib {
     exports com.demo.lib.api;
-    // Không exports com.demo.lib.internal.
+    // Does NOT export com.demo.lib.internal.
 }
 ```
 
-Nếu `com.demo.lib.internal.InternalUtil` được khai báo `public`, module khác **vẫn không thể gọi trực tiếp** khi package `com.demo.lib.internal` không được export tới nó.
+Even if `com.demo.lib.internal.InternalUtil` is declared `public`, another module **still cannot call it directly** when `com.demo.lib.internal` is not exported to it.
 
-Ngược lại, trong package được export, một **package-private top-level class** vẫn không accessible từ module khác. **`exports` không tự biến class package-private thành `public`** và không cấp quyền vào private fields/methods.
+Conversely, inside an exported package, a **package-private top-level class** remains inaccessible from other modules. **`exports` does not turn a package-private class into `public`**, nor does it expose private fields or methods.
 
-## 5. `requires` và `requires transitive`: đi qua những API công khai nào?
+## 5. `requires` and `requires transitive`: Which Public APIs Are Traversed?
 
-### 5.1. Phân biệt hai kiểu dependency
+### 5.1. Distinguishing Two Dependency Kinds
 
-Xem mô hình giả định:
+Consider a hypothetical model:
 
 ```java
-// module-info.java của m.api (minh họa)
+// module-info.java of m.api (illustrative)
 module m.api {
     exports m.api.contract;
     requires transitive m.shared;
@@ -221,17 +221,17 @@ module m.api {
           +---------- requires ----------------> module m.impl
 ```
 
-Khi `m.client` đọc `m.api`:
+When `m.client` reads `m.api`:
 
-- Các package `m.api` **export tới `m.client`** có thể đóng góp types qua `import module m.api;`.
-- Các packages **`m.shared` export và `m.client` đọc được nhờ cạnh `requires transitive`** cũng có thể đóng góp types.
-- `requires m.impl` bình thường chỉ là dependency nội bộ của `m.api`, **không** tự làm `m.client` đọc `m.impl` qua `m.api`.
+- Packages `m.api` **exports to `m.client`** contribute types through `import module m.api;`.
+- Packages **`m.shared` exports and `m.client` reads via the `requires transitive` edge** also contribute types.
+- Plain `requires m.impl` is only an internal dependency of `m.api`; it **does not** cause `m.client` to read `m.impl` through `m.api`.
 
-Đây là một ý tưởng của JPMS: thư viện có thể **tái xuất dependency API** qua `requires transitive` nếu public signatures của nó dựa vào types từ module kia. Nhưng vẫn phải đáp ứng **export-to-current-module** của packages tương ứng.
+This is a core JPMS design pattern: a library can **re-export a dependency API** via `requires transitive` when its public signatures reference types from that module. Still, the corresponding packages must satisfy **export-to-current-module** rules.
 
-### 5.2. Ví dụ thật: `import module java.sql;`
+### 5.2. Real Example: `import module java.sql;`
 
-Theo tài liệu Oracle về JDK 25, `java.sql` có các transitive dependencies hữu ích đến `java.logging` và `java.xml`. Vì vậy một module import đơn có thể cho các types từ những API liên quan ở phạm vi:
+Per Oracle's JDK 25 documentation, `java.sql` declares useful transitive dependencies on `java.logging` and `java.xml`. Hence a single module import brings types from those related APIs into scope:
 
 ```java
 import module java.sql;
@@ -250,14 +250,14 @@ public final class SqlExportDemo {
 }
 ```
 
-**JDK:** Java 25+. Không cần driver JDBC, kết nối database, file XML hay bất kỳ credential nào vì đây chỉ là demo **phân giải type names và public API**. Công cụ có thể load XML parser provider JDK, nhưng không parse XML hoặc mở network.
+**JDK:** Java 25+. No JDBC driver, database connection, XML file, or credentials are required because this only demonstrates **resolving type names and public APIs**. Tooling may load a JDK XML parser provider, without parsing XML or opening network connections.
 
 ```bash
 javac --release 25 SqlExportDemo.java
 java SqlExportDemo
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 connection=true
@@ -265,11 +265,11 @@ logger=lesson
 xmlFactory=true
 ```
 
-**Không rút ra rằng `import module java.sql;` làm mở mọi implementation class trong `java.sql` hoặc `java.xml`.** Nó chỉ mang các public top-level types của packages được export và đáp ứng readability vào phạm vi tên.
+**Do not conclude that `import module java.sql;` opens every implementation class in `java.sql` or `java.xml`.** It brings only public top-level types from exported packages satisfying readability into name scope.
 
-### 5.3. Có phải import module tự khai báo dependency?
+### 5.3. Does Module Import Auto-Declare a Dependency?
 
-**Không.** Trong source thuộc **named module** `m.client`:
+**No.** Inside source belonging to **named module** `m.client`:
 
 ```java
 // src/m.client/module-info.java
@@ -285,22 +285,22 @@ package m.client;
 import module m.api;
 
 public class Client {
-    // Có thể dùng các public types được m.api export tới m.client.
+    // Can use public types exported by m.api to m.client.
 }
 ```
 
-Nếu `module-info.java` không khai báo `requires m.api;` hoặc một dependency/readability hợp lệ khác, `import module m.api;` **không thay thế** việc cấu hình dependency đó. JLS quy định compile-time error khi module `m.api` không được module hiện tại đọc.
+If `module-info.java` lacks `requires m.api;` (or another valid readability path), `import module m.api;` **does not replace** configuring that dependency. The JLS specifies a compile-time error when `m.api` is not read by the current module.
 
-Với code **classpath/unnamed module**, quy tắc module resolution khác named modules; một số modules chuẩn là mặc định resolved. Đừng tự áp dụng nguyên văn một file `module-info.java` giả định cho một chương trình trên classpath.
+For **classpath/unnamed-module** code, module resolution follows different rules; certain standard modules are resolved by default. Never copy a hypothetical `module-info.java` verbatim onto a classpath program.
 
-## 6. `exports`, `exports ... to` và `opens` khác nhau thế nào?
+## 6. How Do `exports`, `exports ... to`, and `opens` Differ?
 
-### 6.1. Export không có `to` và export có `to`
+### 6.1. Unqualified Export vs Qualified (`to`) Export
 
-Hãy xem một module:
+Consider a module:
 
 ```java
-// module-info.java (minh họa)
+// module-info.java (illustrative)
 module demo.provider {
     exports demo.provider.api;
     exports demo.provider.friend to demo.friendclient;
@@ -308,44 +308,44 @@ module demo.provider {
 }
 ```
 
-Trong đó:
+Here:
 
-- `exports demo.provider.api;`: public/protected API của package `demo.provider.api` có thể được code ở **các module khác** truy cập, nếu các điều kiện readability và Java access đều thỏa mãn.
-- `exports demo.provider.friend to demo.friendclient;`: **qualified export**, chỉ trao quyền truy cập package đó cho **module có tên `demo.friendclient`**. Module khác không được quyền chỉ vì nó import `demo.provider`.
-- `opens demo.provider.internal to demo.friendclient;`: cho phép **deep reflection** vào package này ở **runtime** đối với `demo.friendclient`, **không export package để code Java client dùng các types ở compile time**.
+- `exports demo.provider.api;`: public/protected API of package `demo.provider.api` is accessible to **other modules**, provided readability and Java access checks pass.
+- `exports demo.provider.friend to demo.friendclient;`: **qualified export**, granting package access exclusively to **the module named `demo.friendclient`**. Other modules gain no access simply by importing `demo.provider`.
+- `opens demo.provider.internal to demo.friendclient;`: grants **deep reflection** on that package at **runtime** to `demo.friendclient`; **it does not export the package for client Java code to use types at compile time**.
 
-Từ phía `demo.friendclient`:
+From `demo.friendclient`'s perspective:
 
 ```java
 import module demo.provider;
 
-// Public types của demo.provider.api được import on demand.
-// Public types của demo.provider.friend cũng được import on demand,
-// vì module này nằm trong danh sách "to demo.friendclient".
+// Public types of demo.provider.api are imported on demand.
+// Public types of demo.provider.friend are also imported on demand,
+// because this module is listed in "to demo.friendclient".
 //
-// Types của demo.provider.internal KHÔNG được import bằng opens.
+// Types in demo.provider.internal are NOT imported via opens.
 ```
 
-**Không có khái niệm “mọi package của một module đều công khai” trong JPMS.** Module descriptor là phần hợp đồng của chủ sở hữu thư viện. Consumer không được tự mở rộng hợp đồng ấy bằng một import statement.
+**There is no concept of "every package in a module is public" in JPMS.** The module descriptor is part of the library owner's contract. Consumers cannot expand that contract with an import statement.
 
-### 6.2. Bảng quyết định quyền truy cập
+### 6.2. Access-Rights Decision Table
 
-Giả sử module A muốn dùng package P từ module B và A đã đọc được B:
+Suppose module A wants to use package P from module B, and A already reads B:
 
-| Cấu hình của B đối với P | A có thể dùng public type trực tiếp? | A có deep reflection vào P? |
+| B's Configuration for P | Can A Use Public Types Directly? | Does A Have Deep Reflection into P? |
 | --- | --- | --- |
-| `exports P;` | **Có** | Không mặc định vào private members |
-| `exports P to A;` | **Có**, vì A là đích | Không mặc định vào private members |
-| `exports P to C;`, A khác C | **Không** | **Không**, nếu không có `opens` tương ứng |
-| `opens P;` | **Không chỉ nhờ `opens`** | **Có**, theo luật reflective access |
-| `opens P to A;` | **Không chỉ nhờ `opens`** | **Có**, cho A |
-| Không `exports`, không `opens` | **Không** | **Không** (trừ quyền đặc biệt của cùng module/cơ chế khác) |
+| `exports P;` | **Yes** | Not by default into private members |
+| `exports P to A;` | **Yes**, because A is the target | Not by default into private members |
+| `exports P to C;` (A ≠ C) | **No** | **No**, unless a matching `opens` exists |
+| `opens P;` | **Not via `opens` alone** | **Yes**, per reflective access rules |
+| `opens P to A;` | **Not via `opens` alone** | **Yes**, for A |
+| Neither `exports` nor `opens` | **No** | **No** (barring same-module or special mechanisms) |
 
-**Phân biệt:** `exports` giúp public API accessible cho **compile-time** và ordinary runtime linkage; nó cũng cho ordinary reflection trên những members đã public và accessible. `opens` liên quan **deep reflection** vào cả nonpublic members theo điều kiện runtime, **không phải quyền import package**.
+**Distinction:** `exports` makes public API accessible for **compile-time** and ordinary runtime linkage, as well as ordinary reflection on already-accessible public members. `opens` governs runtime **deep reflection** into non-public members—**not package import rights**.
 
-### 6.3. Các mức visibility của Java vẫn áp dụng
+### 6.3. Java Visibility Levels Still Apply
 
-Ngay cả với:
+Even with:
 
 ```java
 module demo.provider {
@@ -353,7 +353,7 @@ module demo.provider {
 }
 ```
 
-và một class:
+and a class:
 
 ```java
 package demo.provider.api;
@@ -369,38 +369,38 @@ public final class PublicFacade {
 }
 ```
 
-Module khác có thể dùng `PublicFacade.title()` (nếu đọc được module) nhưng **không** thể gọi `PublicFacade.secret()` trực tiếp, vì member là `private`. `exports` không đổi `private` thành `public`.
+Other modules can call `PublicFacade.title()` (if they read the module) yet **cannot** call `PublicFacade.secret()` directly, because that member is `private`. `exports` never turns `private` into `public`.
 
-Tương tự, class top-level không có modifier `public` vẫn package-private, kể cả package được export.
+Likewise, a top-level class without `public` remains package-private even inside an exported package.
 
-### 6.4. Không trộn lẫn mở reflective access với type import
+### 6.4. Do Not Confuse Opening Reflective Access with Type Importing
 
-Ví dụ một framework muốn truy cập **private field** trong package được `opens ... to framework.module`. Framework có thể dùng reflection khi module đã cho phép, nhưng `import module ...` trong source framework **không tự tạo quyền này**.
+Suppose a framework needs access to a **private field** in a package marked `opens ... to framework.module`. The framework can use reflection once the module permits it, yet `import module ...` inside the framework's source **does not create this permission**.
 
-Một ví dụ mang tính cấu trúc:
+Structural example:
 
 ```java
-// module-info.java của thư viện:
+// Library's module-info.java:
 module demo.provider {
     exports demo.provider.api;
     opens demo.provider.internal to demo.framework;
 }
 ```
 
-Khi lập luận về quyền truy cập, hãy trả lời riêng:
+When reasoning about access, answer each question separately:
 
-1. Client có **đọc module** đích không?
-2. Package đích có **`exports`** phù hợp cho **compile-time type access** không?
-3. Nếu dùng reflection: package có **`opens`** phù hợp cho **deep reflection** không?
-4. Type/member có visibility phù hợp không?
+1. Does the client **read** the target module?
+2. Does the target package have matching **`exports`** for **compile-time type access**?
+3. If using reflection: does the package have matching **`opens`** for **deep reflection**?
+4. Do type and member visibility modifiers permit it?
 
-Không suy từ câu trả lời “có `opens`” sang “được dùng mọi class nội bộ bằng tên đơn”.
+Never jump from "it has `opens`" to "internal classes can be referenced by simple name".
 
-## 7. Dự án nhỏ minh họa qualified exports: 2 modules thực tế
+## 7. Mini-Project Illustrating Qualified Exports: Two Real Modules
 
-Phần này là **bài thực hành trong thư mục riêng của người học**. Nó tạo **hai named modules**: một provider với API công khai, API chỉ export cho một client cụ thể, và một package nội bộ chỉ mở để reflection.
+This section is a **hands-on exercise for the learner's own directory**. It creates **two named modules**: a provider with a public API, an API exported exclusively to one specific client, and an internal package opened only for reflection.
 
-### 7.1. Cấu trúc nguồn
+### 7.1. Source Layout
 
 ```text
 module-import-lab/
@@ -413,12 +413,12 @@ module-import-lab/
     demo.friendclient/
       module-info.java
       demo/friendclient/Main.java
-  mods/                          # sẽ được javac tạo
+  mods/                          # created by javac
 ```
 
-**JDK:** JDK 25+ cho `import module` ở trạng thái chuẩn; không có thư viện ngoài. Nếu project khác đang dùng JDK 23 preview, phải dùng flags riêng của JDK 23 và nên nâng sang JDK final khi thích hợp.
+**JDK:** JDK 25+ for standard `import module`; no external libraries. If another project still uses JDK 23 preview, it needs JDK 23-specific flags and should upgrade to a final JDK when appropriate.
 
-### 7.2. Module provider
+### 7.2. Provider Module
 
 File `src/demo.provider/module-info.java`:
 
@@ -463,7 +463,7 @@ File `src/demo.provider/demo/provider/internal/InternalConfig.java`:
 ```java
 package demo.provider.internal;
 
-// public type vẫn bị module encapsulation hạn chế.
+// public type is still restricted by module encapsulation.
 public final class InternalConfig {
     private static final String TOKEN = "demo-only";
 
@@ -471,9 +471,9 @@ public final class InternalConfig {
 }
 ```
 
-**Vì sao `InternalConfig` vẫn có `public`?** Để kiểm tra đúng tác động **`exports`**, không phải gộp thêm lỗi class package-private. Mặc dù class `public`, package `demo.provider.internal` **không được export**, nên client không thể viết `InternalConfig x;` qua import module hoặc tên đầy đủ.
+**Why is `InternalConfig` still `public`?** To isolate the effect of **`exports`**, without mixing in a package-private class error. Even though the class is `public`, package `demo.provider.internal` is **unexported**, so the client cannot write `InternalConfig x;` via either module import or full name.
 
-### 7.3. Module client
+### 7.3. Client Module
 
 File `src/demo.friendclient/module-info.java`:
 
@@ -498,11 +498,11 @@ public final class Main {
 }
 ```
 
-Code này truy cập `Visible` từ **unqualified export** và `Friendly` từ **qualified export cho đúng client module**. Không import `InternalConfig` vì `opens` **không tạo quyền compile-time**.
+This code accesses `Visible` via **unqualified export** and `Friendly` via **qualified export specifically to this client module**. It does not import `InternalConfig` because `opens` **grants no compile-time access**.
 
-### 7.4. Compile và chạy bằng JDK 25+
+### 7.4. Compiling and Running on JDK 25+
 
-Từ thư mục `module-import-lab` trên Bash:
+From `module-import-lab` in Bash:
 
 ```bash
 javac --release 25 \
@@ -514,57 +514,57 @@ java --module-path mods \
     -m demo.friendclient/demo.friendclient.Main
 ```
 
-Trên Windows PowerShell, dùng lệnh **một dòng**:
+On Windows PowerShell, run **single-line** commands:
 
 ```powershell
 javac --release 25 --module-source-path src -d mods -m demo.provider,demo.friendclient
 java --module-path mods -m demo.friendclient/demo.friendclient.Main
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 public-api
 qualified-api
 ```
 
-**Các điều kiện cần có:** đúng cấu trúc folders theo tên module và package, Java 25+ toolchain, module source path `src` và module output `mods`. `-m` trong `javac` chỉ định modules cần compile; `-m` trong `java` chọn **main module / main class**, hai lệnh có mục đích khác nhau.
+**Requirements:** folder structure matching module and package names, Java 25+ toolchain, module source path `src`, and module output `mods`. `-m` in `javac` selects modules to compile; `-m` in `java` selects the **main module / main class**—two distinct flags.
 
-### 7.5. Thử truy cập internal type: lỗi đúng thiết kế
+### 7.5. Attempting to Access the Internal Type: An Error by Design
 
-Nếu thêm dòng sau trong `Main.main`:
+If you add this line to `Main.main`:
 
 ```java
-// CỐ Ý SAI: package không được exports từ demo.provider.
+// INTENTIONALLY INVALID: package is not exported by demo.provider.
 System.out.println(
     demo.provider.internal.InternalConfig.class.getName()
 );
 ```
 
-Compiler sẽ từ chối vì package `demo.provider.internal` **không được export** tới `demo.friendclient`. Dù `module-info.java` có:
+The compiler rejects it because `demo.provider.internal` **is not exported** to `demo.friendclient`. Even though `module-info.java` contains:
 
 ```java
 opens demo.provider.internal to demo.friendclient;
 ```
 
-... nó vẫn **không** tạo ordinary source access cho `InternalConfig`. Muốn dùng API public trực tiếp, chủ sở hữu thư viện phải **cố ý export API phù hợp** (hoặc cung cấp facade công khai), không nên dùng reflection để làm đường tắt.
+...it still grants **no** ordinary source access to `InternalConfig`. To provide direct public API access, the library owner must **intentionally export an appropriate API** (or expose a public facade) rather than relying on reflection as a shortcut.
 
-### 7.6. Qualified export chỉ dành cho module có tên chính xác
+### 7.6. Qualified Exports Apply Strictly to Exact Module Names
 
-Nếu tạo thêm `demo.otherclient` với `requires demo.provider;`, thì:
+If you add a third module `demo.otherclient` with `requires demo.provider;`:
 
-- `Visible` trong `demo.provider.api` có thể accessible.
-- `Friendly` trong `demo.provider.friend` **không** accessible, vì package chỉ export tới `demo.friendclient`.
-- `InternalConfig` vẫn không accessible trực tiếp, vì không được export.
+- `Visible` in `demo.provider.api` is accessible.
+- `Friendly` in `demo.provider.friend` is **not** accessible, because the package exports only to `demo.friendclient`.
+- `InternalConfig` remains directly inaccessible because it is unexported.
 
-**Không có “kế thừa quyền” chỉ vì `demo.otherclient` đặt tên giống hoặc cùng package prefix.** Điều kiện `exports ... to` dựa trên **tên module chính xác**.
+**There is no "inherited permission" simply because `demo.otherclient` has a similar name or shared prefix.** `exports ... to` checks **exact module names**.
 
-### 7.7. Nếu muốn cho reflection, cần chủ đích và kiểm thử riêng
+### 7.7. If Reflection Is Needed, Make It Deliberate and Tested Separately
 
-Với `opens demo.provider.internal to demo.friendclient;`, code reflection trong `demo.friendclient` có thể thao tác sâu hơn theo luật JPMS:
+With `opens demo.provider.internal to demo.friendclient;`, reflection code inside `demo.friendclient` can perform deeper operations under JPMS rules:
 
 ```java
-// Fragment minh họa dùng trong Main.main, không phải source file độc lập.
+// Illustrative fragment inside Main.main, not a standalone source file.
 Class<?> type =
     Class.forName("demo.provider.internal.InternalConfig");
 var field = type.getDeclaredField("TOKEN");
@@ -572,25 +572,25 @@ field.setAccessible(true);
 System.out.println(field.get(null));
 ```
 
-Nhưng **khả năng phản xạ không đồng nghĩa import quyền truy cập trực tiếp**. Ví dụ này minh họa security model; **không nên** dùng deep reflection để truy cập package nội bộ của một dependency bên thứ ba trái với hợp đồng API. Còn cần đánh giá quyền người chạy, dữ liệu nhạy cảm và rủi ro nâng cấp. Giá trị `demo-only` chỉ là chuỗi minh họa, không phải secret thật.
+Yet **reflective capability does not mean direct import access**. This snippet illustrates the security model; **never** use deep reflection to reach into internal packages of a third-party dependency against its API contract. You must also assess process privileges, sensitive data, and upgrade fragility. The value `demo-only` is purely illustrative, not a real secret.
 
-## 8. Lỗi trùng tên khi import nhiều modules
+## 8. Name Collisions When Importing Multiple Modules
 
-### 8.1. Vấn đề: import quá rộng có thể làm phát sinh ambiguity
+### 8.1. Problem: Overly Broad Imports Can Cause Ambiguity
 
-`java.base` export package `java.util` chứa interface **`java.util.List`**. `java.desktop` export package `java.awt` chứa class **`java.awt.List`**. Nếu viết:
+`java.base` exports package `java.util` containing interface **`java.util.List`**. `java.desktop` exports package `java.awt` containing class **`java.awt.List`**. If you write:
 
 ```java
 import module java.base;
 import module java.desktop;
 
 public final class AmbiguousListDemo {
-    // CỐ Ý SAI: compiler không biết chọn java.util.List hay java.awt.List.
+    // INTENTIONALLY INVALID: compiler cannot pick java.util.List or java.awt.List.
     List value;
 }
 ```
 
-Bạn có thể gặp lỗi:
+You can hit an error like:
 
 ```text
 reference to List is ambiguous
@@ -598,16 +598,16 @@ both class java.awt.List in java.awt
 and interface java.util.List in java.util match
 ```
 
-Đây là lỗi **phân giải tên**, không phải lỗi bảo mật hay thiếu package exports. Cả hai `List` đều là types accessible từ packages đã export. Module import rộng hơn có thể làm **tăng khả năng trùng simple name**.
+This is a **name-resolution** error, not a security error or missing package export. Both `List` types are accessible from exported packages. Broader module imports simply **increase simple-name collision chances**.
 
-### 8.2. Sửa bằng một single-type import tường minh
+### 8.2. Fixing with an Explicit Single-Type Import
 
-Tạo file `AmbiguityFixedDemo.java`:
+Create `AmbiguityFixedDemo.java`:
 
 ```java
 import module java.base;
 import module java.desktop;
-import java.util.List; // Chọn đúng kiểu cần dùng.
+import java.util.List; // Pick the exact type needed.
 
 public final class AmbiguityFixedDemo {
     public static void main(String[] args) {
@@ -617,182 +617,182 @@ public final class AmbiguityFixedDemo {
 }
 ```
 
-**JDK:** 25+; có module `java.desktop` trong runtime image, không cần mở cửa sổ AWT và không cần `--enable-preview`.
+**JDK:** 25+; requires `java.desktop` in the runtime image, opens no AWT window, and needs no `--enable-preview`.
 
 ```bash
 javac --release 25 AmbiguityFixedDemo.java
 java AmbiguityFixedDemo
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 [public, api]
 ```
 
-**Vì sao hết trùng?** `import java.util.List;` là **single-type import** cụ thể, có ưu tiên trong cơ chế phân giải tên so với các imports-on-demand tương ứng. Khi dùng nhiều modules, chỉ import tường minh các types cần thiết hoặc viết tên đầy đủ tại vị trí dễ nhầm.
+**Why is the collision resolved?** `import java.util.List;` is an explicit **single-type import**, which takes precedence over matching on-demand imports in name resolution. When using multiple modules, explicitly import colliding types or write full names where confusion is likely.
 
-### 8.3. Một module cũng có thể tạo tên trùng
+### 8.3. A Single Module Can Also Produce Collisions
 
-Theo JLS, riêng `import module java.desktop;` đã có thể gây ambiguity với tên **`Element`**, vì các packages export khác nhau của module này chứa types trùng simple name. Do đó:
+Per the JLS, `import module java.desktop;` alone can cause ambiguity on **`Element`**, because different exported packages within that module define types sharing the simple name. Hence:
 
-- Không phải mọi lỗi ambiguous đều đến từ **hai import statements**.
-- Compiler chỉ báo ambiguity khi một simple name được sử dụng trong ngữ cảnh cần phân giải, không nhất thiết báo lỗi ngay tại dòng `import module`.
-- Không cần bỏ hết `import module`; có thể thêm **single-type import** hoặc dùng tên đầy đủ khi cần.
+- Not every ambiguity error comes from **two import statements**.
+- The compiler reports ambiguity only when a simple name appears in a context requiring resolution—not necessarily at the `import module` line itself.
+- You do not have to delete `import module`; add a **single-type import** or use a full name where needed.
 
-### 8.4. Dùng tên đầy đủ khi code cần cả hai types
+### 8.4. Using Full Names When Code Needs Both Types
 
 ```java
-// Đoạn minh họa bên trong một method cần cả hai loại List:
+// Illustrative fragment inside a method needing both List types:
 java.util.List<String> items = java.util.List.of("a", "b");
 java.awt.List awtList = new java.awt.List();
 ```
 
-Đây là **method fragment**. Tạo `java.awt.List` thực sự có thể cần môi trường GUI; **không chạy nó trong headless CI** chỉ để chứng minh type name có thể phân biệt. Khi thử bằng IDE/compiler, chỉ cần chọn `java.util.List` hoặc dùng `java.awt.List` trong một API GUI thích hợp.
+This is a **method fragment**. Actually instantiating `java.awt.List` may require a GUI environment; **do not run it in headless CI** solely to prove type names can be distinguished. In IDE/compiler checks, use `java.util.List` or place `java.awt.List` inside an appropriate GUI test.
 
-## 9. Kiểm tra `exports` thực tế từ module descriptor
+## 9. Checking Real `exports` from Module Descriptors
 
-### 9.1. Dùng `java --describe-module`
+### 9.1. Using `java --describe-module`
 
-Công cụ launcher `java` có khả năng in thông tin module descriptor.
+The `java` launcher can print module descriptor details:
 
 ```bash
 java --describe-module java.base
 java --describe-module java.sql
 ```
 
-Trên PowerShell có thể lọc:
+On PowerShell, you can filter:
 
 ```powershell
 java --describe-module java.base | Select-String 'exports java.util','jdk.internal.misc'
 java --describe-module java.sql | Select-String 'requires'
 ```
 
-**Đọc kết quả đúng cách:**
+**Reading the output properly:**
 
-- `exports java.util`: package `java.util` được export không giới hạn module đích.
-- Một dòng `qualified exports ... to ...` cho package nội bộ là **export có đích cụ thể**, không phải public API cho mọi chương trình.
-- Các dòng `requires transitive` giúp xác định tại sao một import module có thể bao gồm types từ modules khác.
-- Tên một package xuất hiện trong descriptor **không tự nghĩa là nó được export đến module của bạn**.
+- `exports java.util`: `java.util` is exported without target-module restrictions.
+- A line like `qualified exports ... to ...` for an internal package is a **targeted export**, not public API for arbitrary programs.
+- `requires transitive` lines explain why a module import pulls in types from other modules.
+- Seeing a package name listed in a descriptor **does not automatically mean it is exported to your module**.
 
-Không dựa vào một output duy nhất của JDK 25 để kết luận mọi vendor/JDK 27 đều có cùng nội dung internal modules. Những package không phải API Java SE công khai có thể thay đổi theo bản JDK.
+Do not rely on a single JDK 25 output to assume every vendor or JDK 27 build has identical internal module contents. Packages outside the public Java SE API can vary across JDK releases.
 
-### 9.2. Từ ngôn ngữ sang module graph
+### 9.2. From Language Syntax to the Module Graph
 
-Khi phân tích một thư viện:
+When analyzing a library:
 
 ```text
 source file:
   import module some.library;
           |
           v
-module-info.java của consumer:
+consumer's module-info.java:
   requires some.library;
           |
           v
-module descriptor của library:
+library's module descriptor:
   exports package.api;
   exports package.friend to consumer.name;
   requires transitive shared.contract;
           |
           v
-type Java cụ thể:
+specific Java type:
   public class/interface?
   method/field accessible?
 ```
 
-**Đây là bốn tầng kiểm tra khác nhau**. Nếu `import module` không giúp type accessible, xác minh **readability**, **package exports** và **Java visibility** theo thứ tự, thay vì sửa bừa import.
+**These are four separate verification layers.** If `import module` fails to make a type accessible, check **readability**, **package exports**, and **Java visibility** in order rather than blindly tweaking imports.
 
-### 9.3. Các nguồn để kiểm tra
+### 9.3. Sources for Verification
 
-| Nguồn | Trả lời câu hỏi |
+| Source | Question Answered |
 | --- | --- |
-| `java --describe-module M` | Module `M` export packages nào, requires modules nào? |
-| `module-info.java` của thư viện | Chính sách đọc, export, open và service |
-| JavaDoc API docs | Type nào thực sự được công bố công khai, ở phiên bản nào? |
-| JLS `7.5.5` | Một module import khai báo những public top-level types nào? |
-| JLS `6.6` và `7.7.2` | Access modifiers/exports/opens tác động tới quyền truy cập ra sao? |
-| `jdeps` trong workflow đầy đủ | Class/JAR phụ thuộc modules nào, có dùng internal APIs không? |
+| `java --describe-module M` | Which packages does module `M` export, and which modules does it require? |
+| Library's `module-info.java` | Read, export, open, and service policies |
+| Javadoc API docs | Which types are officially published as public API, and in which version? |
+| JLS `7.5.5` | Which public top-level types does a module import bring into scope? |
+| JLS `6.6` and `7.7.2` | How do access modifiers, `exports`, and `opens` affect access? |
+| `jdeps` in full workflows | Which modules do classes/JARs depend on, and do they touch internal APIs? |
 
-Không xem decompile nội bộ thư viện là “hợp đồng chính thức” nếu tác giả không công bố những classes đó làm public API.
+Do not treat decompiled library internals as an "official contract" unless the author explicitly publishes those classes as public API.
 
-## 10. Phân biệt cờ dòng lệnh có thể thay đổi module graph
+## 10. Distinguishing Command-Line Flags That Alter the Module Graph
 
-`import module` **không** có cùng ý nghĩa với các tùy chọn JVM/compiler sau:
+`import module` **does not** share the purpose of any of these JVM/compiler flags:
 
-| Cơ chế | Vai trò | Có phải tác dụng của `import module`? |
+| Mechanism | Role | Is This an Effect of `import module`? |
 | --- | --- | --- |
-| `--add-modules` | Bổ sung root modules/cho module được resolve | **Không** |
-| `--add-reads` | Điều chỉnh quan hệ readability trong ngữ cảnh cụ thể | **Không** |
-| `--add-exports` | Cấp quyền truy cập bổ sung tới package chỉ định | **Không** |
-| `--add-opens` | Mở package cho reflection runtime theo đích chỉ định | **Không** |
-| `--enable-preview` | Bật tính năng preview **của chính release JDK đang chạy** | **Không** từ Java 25 trở đi |
-| `--module-path` | Chỉ định vị trí tìm các named modules | **Không**, chỉ là cấu hình môi trường |
+| `--add-modules` | Adds root modules / makes modules resolved | **No** |
+| `--add-reads` | Adds a readability edge in a specific context | **No** |
+| `--add-exports` | Grants extra access to a specified package | **No** |
+| `--add-opens` | Opens a package for runtime reflection to specified targets | **No** |
+| `--enable-preview` | Enables preview features **of the running JDK release** | **No** from Java 25 onward |
+| `--module-path` | Specifies where to locate named modules | **No**; environment configuration only |
 
-**Lưu ý quan trọng về `--add-exports`:** đây là một cơ chế override encapsulation có thể phục vụ công cụ/migration theo kiểm soát, **không phải cách chuẩn** để dùng `jdk.internal.*` lâu dài. Nó không biến internal API thành **Java SE supported public API**, không bảo đảm tương thích release sau, và có thể tạo rủi ro bảo mật/bảo trì.
+**Important note on `--add-exports`:** this is an encapsulation override intended for controlled tooling or migration, **not a standard way** to rely on `jdk.internal.*` long-term. It does not convert an internal API into a **Java SE supported public API**, offers no future-release compatibility guarantee, and introduces security/maintenance risk.
 
-**Tương tự `--add-opens`** có thể cấp reflection runtime theo module đích, nhưng **không khiến một source import các type từ package chỉ `opens`**. Không khuyên dùng flags này như bước mặc định “sửa lỗi module import”.
+**Similarly, `--add-opens`** grants runtime reflection to target modules, yet **never lets source code import types from a package that is only `opens`**. Avoid using these flags as a default "fix for module import errors".
 
-### 10.1. Trường hợp đặc biệt `import module java.se;`
+### 10.1. Special Case: `import module java.se;`
 
-`java.se` là **aggregator module**; bản thân nó không export nhiều packages như `java.base`, mà dựa vào **requires transitive** để tập hợp các modules Java SE. Trên JDK mới, `import module java.se;` có thể làm nhiều public API types hiện diện theo nhu cầu.
+`java.se` is an **aggregator module**; it does not directly export packages like `java.base`, relying instead on **`requires transitive`** to gather Java SE modules. On modern JDKs, `import module java.se;` brings many public API types into on-demand scope.
 
-Với code ở **unnamed module**, `java.se` có thể **không thuộc các root modules mặc định**, và có thể cần `--add-modules java.se` để resolve nó, theo Oracle Java 25 guide.
+For **unnamed-module** code, `java.se` may **not belong to the default root modules**, requiring `--add-modules java.se` to resolve it per Oracle's Java 25 guide.
 
-**Không nên dùng aggregator import như một giải pháp vượt quyền.** Nó chỉ mở rộng tập **accessible exported API names**, có thể tăng ambiguity, không tự mở các package internal, và cũng không thay thế metadata dependencies của named modules.
+**Do not treat aggregator imports as privilege escalation.** It expands only the set of **accessible exported API names**, can increase ambiguity, never opens internal packages, and never replaces named-module dependency metadata.
 
-### 10.2. Khi một runtime image được tối giản
+### 10.2. When a Runtime Image Is Stripped Down
 
-Một custom runtime image tạo bằng `jlink` có thể chỉ có một tập modules. Khi chương trình cần `java.sql`/`java.desktop` nhưng image không chứa module đó, không thể sửa chỉ bằng câu `import module java.sql;` ở source. Cần cấu hình runtime image và module resolution đúng với dependency, kiểm tra:
+A custom runtime image built with `jlink` includes only a chosen subset of modules. If an application needs `java.sql`/`java.desktop` yet the image lacks that module, adding `import module java.sql;` in source cannot fix it. Configure the runtime image and module resolution to match dependencies, verifying with:
 
 ```bash
 java --list-modules
 ```
 
-**Đây là vấn đề hiện diện module tại runtime**, không phải chuyện syntax import. Đừng nhầm “compiler tìm thấy type” với “runtime image có module đó”.
+**This is a runtime module-presence issue**, not an import-syntax issue. Do not confuse "the compiler found the type" with "the runtime image contains that module".
 
-## 11. Phân biệt `exports` với các cơ chế đóng gói và bảo mật khác
+## 11. Distinguishing `exports` from Other Encapsulation and Security Mechanisms
 
-### 11.1. Import/module export không phải sandbox
+### 11.1. Imports and Module Exports Are Not a Sandbox
 
-JPMS giúp ứng dụng tuân theo boundaries của modules và hạn chế truy cập trực tiếp vào các packages không export, nhưng:
+JPMS enforces module boundaries and restricts direct access to unexported packages, yet:
 
-- Module import **không** cấp quyền mạng, file I/O, database hoặc private field.
-- `exports` **không** kiểm tra authorization cho từng người dùng hay business object.
-- Một `public` method được export có thể có side effects cần kiểm soát riêng.
-- `opens` dành cho runtime reflection, không phải cam kết rằng framework nên đọc mọi dữ liệu.
-- Java 24+ đã **vô hiệu hóa vĩnh viễn Security Manager** (JEP 486); không thể xem một JVM có module boundaries là security sandbox cho bytecode không tin cậy.
+- Module imports **grant no** network, file I/O, database, or private-field permissions.
+- `exports` **performs no** per-user or business-object authorization checks.
+- An exported `public` method can still trigger side effects needing separate controls.
+- `opens` governs runtime reflection, not a promise that frameworks should read arbitrary data.
+- Java 24+ **permanently disabled the Security Manager** (JEP 486); a JVM with module boundaries cannot serve as a security sandbox for untrusted bytecode.
 
-Nếu xử lý **plugins hoặc code của bên thứ ba không tin cậy**, cần tiến trình/VM/container, OS permissions và giới hạn tài nguyên phù hợp, chứ không dựa vào việc không import package nội bộ.
+When running **untrusted plugins or third-party code**, use proper process/VM/container isolation, OS permissions, and resource limits rather than relying on omitted internal-package imports.
 
-### 11.2. Dùng API công khai là lựa chọn nâng cấp an toàn
+### 11.2. Using Public APIs Is the Safe Upgrade Path
 
-Nếu muốn tính năng của một class trong `jdk.internal.*`:
+If you want functionality currently called from a `jdk.internal.*` class:
 
-1. Xác định **mục tiêu thật** của code: xử lý bytecode, I/O, concurrency, cryptography, foreign memory, v.v.
-2. Tìm **API Java SE hoặc JDK public supported** tương đương trên JDK đích.
-3. Đọc Javadoc/JEP và trạng thái final/preview.
-4. Kiểm thử trên đúng runtime/vendor.
-5. Nếu không có API công khai, cân nhắc thiết kế lại phần phụ thuộc; đừng thêm `--add-exports` như giải pháp thường trực.
+1. Identify the **actual goal** of the code: bytecode manipulation, I/O, concurrency, cryptography, foreign memory, etc.
+2. Find the equivalent **Java SE or supported public JDK API** on your target JDK.
+3. Check Javadoc/JEP and final vs preview status.
+4. Test on the exact target runtime/vendor.
+5. If no public API exists, redesign that dependency rather than adding `--add-exports` permanently.
 
-Ví dụ thay vì thao tác bytecode bằng internal JDK compiler classes hoặc những thư viện dựa vào internals, Java 24+ cung cấp **Class-File API chuẩn (`java.lang.classfile`, JEP 484)** cho nhu cầu đọc/sinh/biến đổi `.class`. Tuy nhiên **chỉ chọn API đúng bài toán**; `Class-File API` không thay thế mọi công năng của mọi internal JDK class.
+For instance, instead of manipulating bytecode with internal JDK compiler classes or internal-dependent libraries, Java 24+ provides the **standard Class-File API (`java.lang.classfile`, JEP 484)** for reading, generating, and transforming `.class` files. Still, **pick the API matching your actual problem**; the Class-File API does not replace every feature of every internal JDK class.
 
-### 11.3. `exports` không tự chia sẻ mọi thứ tại runtime
+### 11.3. `exports` Does Not Automatically Share Everything at Runtime
 
-JPMS còn có:
+JPMS also includes:
 
-- **Services (`uses`/`provides`)**: định nghĩa cơ chế service provider; `import module` không tự gọi `ServiceLoader`.
-- **Reflection**: phụ thuộc opens/ordinary accessibility theo ngữ cảnh.
-- **Resources**: truy cập resource phụ thuộc module/classloader APIs và các quy tắc khác, không phải do nhập kiểu đơn.
-- **Native access**: có chính sách riêng; module import không bật native-access permissions.
+- **Services (`uses`/`provides`)**: defines service provider mechanisms; `import module` does not invoke `ServiceLoader`.
+- **Reflection**: depends on `opens` or ordinary accessibility in context.
+- **Resources**: resource access follows module/class-loader APIs and separate rules, not type imports.
+- **Native access**: follows its own policy; module imports grant no native-access permissions.
 
-Do vậy, khi debug một hệ thống lớn, đừng kết luận chỉ từ “source đã có `import module foo;`” rằng service providers, resources, reflection và runtime native libraries đều sẵn sàng.
+When debugging a large system, never assume that because "source has `import module foo;`", service providers, resources, reflection, and native libraries are all automatically ready.
 
-## 12. Chẩn đoán lỗi theo đúng tầng quyền truy cập
+## 12. Diagnosing Errors at the Right Access Layer
 
-### 12.1. Lỗi: package được khai báo trong module nhưng không export
+### 12.1. Error: Package Declared in Module, Yet Unexported
 
-Thông báo dạng:
+Message like:
 
 ```text
 package jdk.internal.misc is not visible
@@ -800,13 +800,13 @@ package jdk.internal.misc is not visible
  which does not export it to the unnamed module)
 ```
 
-**Chẩn đoán:** module được tìm thấy, package tồn tại, nhưng **không export tới module hiện tại**. Việc thêm `import module java.base;` không thay đổi access restriction.
+**Diagnosis:** the module is found and the package exists, yet **it is not exported to the current module**. Adding `import module java.base;` does not alter that access restriction.
 
-**Cách xử lý:** tìm public API phù hợp ở package được export; nếu tác giả module là team mình, chủ động thiết kế và export một **facade** nhỏ thay vì mở rộng package nội bộ không cần thiết.
+**Resolution:** find an appropriate public API in an exported package; if your own team authors the module, intentionally design and export a small **facade** instead of exposing internal packages unnecessarily.
 
-### 12.2. Lỗi: module không được module hiện tại đọc
+### 12.2. Error: Module Not Read by Current Module
 
-Ví dụ một named module `client.app` có source:
+Suppose named module `client.app` has source:
 
 ```java
 package client.app;
@@ -818,266 +818,266 @@ public final class Client {
 }
 ```
 
-nhưng `module-info.java` chưa khai báo phụ thuộc `partner.api` và không có cách khác khiến nó readable.
+yet `module-info.java` neither declares a dependency on `partner.api` nor makes it readable otherwise.
 
-**Chẩn đoán:** ngay cả khi `partner.api` export đúng packages, **module readability** chưa được thiết lập. JLS yêu cầu named module được import phải readable.
+**Diagnosis:** even if `partner.api` exports the right packages, **module readability** has not been established. The JLS requires the imported named module to be readable.
 
-**Cách xử lý:** thêm `requires partner.api;` vào module descriptor **nếu đây là dependency chủ đích**, đảm bảo module có trên module path, và build lại. Không dùng `opens` hay `--add-exports` để thay cho một dependency thiếu.
+**Resolution:** add `requires partner.api;` to the module descriptor **if it is an intentional dependency**, ensure the module is on the module path, and rebuild. Never use `opens` or `--add-exports` as a substitute for a missing dependency.
 
-### 12.3. Lỗi: class không phải `public`
+### 12.3. Error: Class Is Not `public`
 
-Giả sử `demo.provider.api` đã được export nhưng có:
+Suppose `demo.provider.api` is exported and contains:
 
 ```java
 package demo.provider.api;
 
 class PackagePrivateHelper {
-    // Không khai báo public.
+    // Missing public modifier.
 }
 ```
 
-Client khác module không thể dùng type bằng simple name hay tên đầy đủ, vì **Java type access modifier** không cho phép. **`exports` chỉ làm accessible những types/members đủ quyền theo Java access rules**.
+Clients in other modules cannot use that type by simple name or full name because **Java's type access modifier** forbids it. **`exports` makes accessible only types and members permitted by Java access rules**.
 
-**Cách xử lý:** gọi một public facade hoặc API được thư viện thiết kế. Không khuyên chuyển helper nội bộ thành `public` chỉ để thỏa một import trong code consumer.
+**Resolution:** call a public facade or API intended by the library. Avoid flipping an internal helper to `public` solely to satisfy a consumer import.
 
-### 12.4. Lỗi: module import chứa nhiều `List`
+### 12.4. Error: Module Import Contains Multiple `List` Types
 
-Thông báo dạng:
+Message like:
 
 ```text
 reference to List is ambiguous
 both java.awt.List and java.util.List match
 ```
 
-**Chẩn đoán:** hai types đều accessible nhưng cùng simple name. Sửa bằng:
+**Diagnosis:** both types are accessible yet share a simple name. Fix with:
 
 ```java
 import java.util.List;
 ```
 
-hoặc viết `java.util.List` tại nơi dùng, thay vì thêm nhiều wildcard imports.
+or write `java.util.List` at the use site rather than adding more wildcard imports.
 
-### 12.5. Lỗi: module thiếu trong runtime image
+### 12.5. Error: Module Missing from Runtime Image
 
-`java --list-modules` không hiển thị một module cần thiết, hoặc ứng dụng báo thiếu module khi launch. Đây thường là vấn đề **module resolution/runtime image**, không phải package exports.
+`java --list-modules` omits a required module, or the app reports a missing module at launch. This is typically a **module resolution / runtime image** issue, not a package export issue.
 
-**Cách xử lý:** xác minh `--module-path`, `--add-modules` khi phù hợp, runtime image `jlink`, deployment artifact và dependency graph. Đừng xóa `requires` rồi hy vọng import giúp JVM load class từ module không có.
+**Resolution:** verify `--module-path`, `--add-modules` where appropriate, the `jlink` runtime image, deployment artifact, and dependency graph. Do not drop `requires` hoping an import makes the JVM load classes from an absent module.
 
-### 12.6. Lỗi: reflection không có quyền mở package
+### 12.6. Error: Reflection Lacks Open-Package Permission
 
-Ví dụ một framework gọi `setAccessible(true)` và gặp **`InaccessibleObjectException`**. Có thể package **không được `opens` tới module caller**; đây là **deep reflection access** và khác lỗi compile-time `package not visible`.
+Suppose a framework calls `setAccessible(true)` and hits **`InaccessibleObjectException`**. The package may **not be `opens` to the calling module**; this is **deep reflection access** and differs from compile-time `package not visible`.
 
-**Cách xử lý:** nếu bạn sở hữu module, cân nhắc `opens package to framework.module;` với phạm vi tối thiểu và đánh giá bảo mật. Với thư viện bên thứ ba, xem hướng dẫn chính thức/vendor trước khi dùng `--add-opens`.
+**Resolution:** if you own the module, consider `opens package to framework.module;` with minimal scope and a security review. For third-party libraries, consult official/vendor documentation before adding `--add-opens`.
 
-### 12.7. Lỗi: thiếu flags preview khi biên dịch Java 23
+### 12.7. Error: Missing Preview Flags When Compiling Java 23
 
-Lệnh sau là **CỐ Ý SAI nếu chạy bằng JDK 23**:
+The following command is **INTENTIONALLY INVALID on JDK 23**:
 
 ```bash
 javac --release 23 ModuleExportDemo.java
 ```
 
-Do `import module` **preview ở JDK 23**, cần:
+Because `import module` was **preview in JDK 23**, you need:
 
 ```bash
-# Chỉ khi đang dùng đúng JDK 23:
+# Only when running on actual JDK 23:
 javac --enable-preview --release 23 ModuleExportDemo.java
 java --enable-preview ModuleExportDemo
 ```
 
-Ngược lại, trên JDK 25+ **đã final**, cách đúng là:
+Conversely, on **finalized** JDK 25+, the right commands are:
 
 ```bash
 javac --release 25 ModuleExportDemo.java
 java ModuleExportDemo
 ```
 
-Không thêm flag preview Java 23 một cách máy móc vào mọi dự án Java hiện đại.
+Do not blindly carry Java 23 preview flags into every modern Java project.
 
-### 12.8. Bảng phân loại lỗi
+### 12.8. Error Classification Table
 
-| Triệu chứng | Tầng cần kiểm | `import module` có sửa được không? |
+| Symptom | Layer to Inspect | Can `import module` Fix It? |
 | --- | --- | --- |
-| Không tìm thấy module khi compile | Module observability/path | **Không**, cần dependency/path đúng |
-| Module không readable | `requires`/module graph | **Không** |
-| Package not exported | `exports`/`exports ... to` | **Không** |
-| Type package-private | Java access modifiers | **Không** |
-| Private method inaccessible | Java member access | **Không** |
-| Simple name ambiguous | Name resolution | Thêm import tường minh/fully qualified name |
-| `InaccessibleObjectException` | Runtime `opens`/reflection | **Không** |
-| `UnsupportedClassVersionError` | Class-file version/JVM | **Không** |
-| `NoClassDefFoundError` | Runtime availability/dependencies | **Không** |
-| Internal JDK API yêu cầu `--add-exports` | Unsupported internal dependency | **Không**; nên thiết kế lại bằng public API |
+| Module not found at compile time | Module observability / path | **No**; needs proper dependency/path |
+| Module not readable | `requires` / module graph | **No** |
+| Package not exported | `exports` / `exports ... to` | **No** |
+| Package-private type | Java access modifiers | **No** |
+| Private method inaccessible | Java member access | **No** |
+| Simple name ambiguous | Name resolution | Add explicit import or fully qualified name |
+| `InaccessibleObjectException` | Runtime `opens` / reflection | **No** |
+| `UnsupportedClassVersionError` | Class-file version / JVM | **No** |
+| `NoClassDefFoundError` | Runtime availability / dependencies | **No** |
+| Internal JDK API asks for `--add-exports` | Unsupported internal dependency | **No**; redesign with public API |
 
-## 13. Quy trình kiểm thử: khẳng định cả thành công lẫn từ chối
+## 13. Testing Workflow: Verifying Both Acceptance and Rejection
 
-### 13.1. Các ví dụ được kiểm chứng trên JDK hiện hành
+### 13.1. Examples Verified Against Current JDK Semantics
 
-Trên môi trường có **OpenJDK 25.0.1**:
+In an environment with **OpenJDK 25.0.1**:
 
-1. `import module java.base;` cho phép `List` và `Stream` từ public exported packages.
-2. `import module java.sql;` cho phép `Connection`, `Logger` và `DocumentBuilderFactory` nhờ exports/readability liên quan.
-3. `import module java.base;` cùng `java.desktop` gây ambiguity khi dùng simple name `List`.
-4. `jdk.internal.misc.Unsafe` không accessible từ unnamed module vì package không được `java.base` export tới module đó.
+1. `import module java.base;` allows `List` and `Stream` from publicly exported packages.
+2. `import module java.sql;` allows `Connection`, `Logger`, and `DocumentBuilderFactory` via related exports and readability.
+3. `import module java.base;` alongside `java.desktop` causes ambiguity on simple name `List`.
+4. `jdk.internal.misc.Unsafe` is inaccessible from the unnamed module because `java.base` does not export that package to it.
 
-**Phép thử số 3 và 4 được kỳ vọng là compile errors.** Trong CI, có thể dùng negative compilation tests với diagnostic patterns và compiler exit code **khác 0**, không coi những thử nghiệm này là lý do phải bypass encapsulation.
+**Tests 3 and 4 are expected to fail compilation.** In CI, use negative compilation tests checking diagnostic patterns and a **non-zero** compiler exit code—never treat those failures as a reason to bypass encapsulation.
 
-### 13.2. Những kiểm tra nên có trong CI project thực tế
+### 13.2. Checks Worth Including in Real Project CI
 
-| ID | Test | Tiêu chí PASS |
+| ID | Test | Pass Criteria |
 | --- | --- | --- |
-| **M01** | `ModuleExportDemo` build bằng JDK25+ | Không dùng preview flags, compile thành công |
-| **M02** | Chạy `ModuleExportDemo` | In `JAVA MODULE EXPORTS`, `count=3` |
-| **M03** | `SqlExportDemo` sử dụng API transitive | Compile/run, in các trạng thái dự kiến |
-| **M04** | `AmbiguityFixedDemo` có `import java.util.List;` | Compile/run không ambiguity |
-| **M05** | `AmbiguousListDemo` chỉ có hai module imports | Compiler phát hiện `List` ambiguous |
-| **M06** | Truy cập `jdk.internal.misc.Unsafe` trực tiếp | Compiler từ chối do package không export |
-| **M07** | Dự án `demo.provider` và `demo.friendclient` | Build/run, in `public-api` và `qualified-api` |
-| **M08** | Client thử dùng `InternalConfig` bằng tên đầy đủ | Compiler từ chối vì package không export |
-| **M09** | Module thứ ba khác `demo.friendclient` dùng `Friendly` | Compiler từ chối qualified export không đúng đích |
-| **M10** | Kiểm tra descriptor của modules | `exports` và `requires transitive` đúng thiết kế |
-| **M11** | Test reflection theo `opens` thực tế | Chỉ module đích được grant mới có quyền cần thiết |
-| **M12** | Tích hợp trên runtime image đích | Không thiếu named modules hay dependency |
+| **M01** | Build `ModuleExportDemo` on JDK 25+ | No preview flags; compiles cleanly |
+| **M02** | Run `ModuleExportDemo` | Prints `JAVA MODULE EXPORTS`, `count=3` |
+| **M03** | `SqlExportDemo` using transitive APIs | Compiles and runs; prints expected states |
+| **M04** | `AmbiguityFixedDemo` with `import java.util.List;` | Compiles and runs without ambiguity |
+| **M05** | `AmbiguousListDemo` with only two module imports | Compiler detects `List` as ambiguous |
+| **M06** | Direct access to `jdk.internal.misc.Unsafe` | Compiler rejects due to unexported package |
+| **M07** | `demo.provider` and `demo.friendclient` project | Builds and runs; prints `public-api` and `qualified-api` |
+| **M08** | Client tries referencing `InternalConfig` by full name | Compiler rejects due to unexported package |
+| **M09** | Third module other than `demo.friendclient` uses `Friendly` | Compiler rejects non-matching qualified export |
+| **M10** | Inspect module descriptors | `exports` and `requires transitive` match design |
+| **M11** | Reflection test per actual `opens` | Only the granted target module holds access |
+| **M12** | Integration on target runtime image | No missing named modules or dependencies |
 
-**Phân biệt:** Java 25+ là mức **ngôn ngữ đã final** cho ví dụ; nếu sản phẩm cần hỗ trợ nhiều JDK/vendors, thực sự chạy integration tests trên những JDK/runtime image được hỗ trợ. Biên dịch bằng `--release 25` chưa chứng minh mọi hệ thống vận hành JDK 25 đều có đủ modules, providers hoặc libraries.
+**Distinction:** Java 25+ is the **finalized language baseline** for these examples; if a product supports multiple JDKs or vendors, run integration tests on all supported JDKs and runtime images. Compiling with `--release 25` alone does not prove every target JDK 25 environment contains the required modules, providers, or libraries.
 
-### 13.3. Kiểm tra trạng thái khi nâng JDK
+### 13.3. Checklist When Upgrading JDKs
 
 ```text
 1. java --version, javac --version
-2. module-info.java và module path
+2. module-info.java and module path
 3. java --describe-module <name>
-4. public API docs và exports/qualified exports
-5. import names, ambiguous/simple names
-6. negative compilation tests cho package internal
+4. public API docs and exports / qualified exports
+5. import names, ambiguous / simple names
+6. negative compilation tests for internal packages
 7. runtime linkage / reflection / service dependencies
-8. ghi JDK đã kiểm thử, không suy đoán từ một JDK khác
+8. record tested JDKs; never extrapolate from a different JDK
 ```
 
-### 13.4. Không cần làm `exports` rộng hơn vì ngại import
+### 13.4. Do Not Widen `exports` Just to Avoid Fixing Imports
 
-Khi consumer phàn nàn `import module foo` không thấy một helper:
+When consumers complain that `import module foo` cannot see a helper:
 
-- Kiểm tra helper có thuộc **public contract** hay chỉ là implementation detail.
-- Nếu helper phải công khai, thêm một **public facade** trong package đã export hoặc thiết kế **qualified export** đúng module đích.
-- Nếu chỉ dùng reflection framework, cân nhắc **qualified opens** thay vì export toàn bộ package.
-- Nếu vấn đề là thiếu module readability, sửa **`requires`** đúng dependency.
-- Nếu chỉ là trùng tên, sửa bằng **single-type import**.
+- Check whether the helper belongs to the **public contract** or is merely an implementation detail.
+- If it should be public, add a **public facade** in an exported package or design a **qualified export** to the target module.
+- If only needed for framework reflection, consider a **qualified `opens`** rather than exporting the entire package.
+- If the issue is missing module readability, add **`requires`** for the right dependency.
+- If it is merely a name collision, fix it with a **single-type import**.
 
-Đây là cách giữ **encapsulation nhất quán**, tránh đánh đổi bảo mật và chi phí bảo trì để tiết kiệm một dòng import.
+This preserves **consistent encapsulation** instead of trading security and maintainability to save one import line.
 
-## 14. Bài tập thực hành và đáp án
+## 14. Practice Exercises and Answers
 
-### Bài 1 — `import module` nhập những gì?
+### Exercise 1 — What Does `import module` Import?
 
-**Câu hỏi:** `import module java.base;` có tự nhập mọi class nằm trong JDK vào source của bạn không?
+**Question:** Does `import module java.base;` automatically import every class in the JDK into your source file?
 
-**Đáp án:** **không**. Nó chỉ nhập on demand những `public` top-level types thuộc các packages accessible/exported từ `java.base` (và rules về transitive readability nếu có), **không** phải toàn JDK và **không** vượt JPMS access.
+**Answer:** **No**. It imports on demand only `public` top-level types in accessible/exported packages of `java.base` (plus eligible transitive readability rules), **not** the entire JDK and **without** bypassing JPMS access.
 
-### Bài 2 — Internal JDK class
+### Exercise 2 — Internal JDK Class
 
-**Câu hỏi:** Sau `import module java.base;`, `jdk.internal.misc.Unsafe` có dùng được trong một classpath application bình thường không?
+**Question:** After `import module java.base;`, is `jdk.internal.misc.Unsafe` usable in an ordinary classpath application?
 
-**Đáp án:** không; `jdk.internal.misc` không được `java.base` export tới unnamed module. Dùng tên đầy đủ cũng không vượt qua `exports`.
+**Answer:** No; `jdk.internal.misc` is not exported by `java.base` to the unnamed module. Writing the full name still cannot bypass `exports`.
 
-### Bài 3 — Package exported nhưng type không public
+### Exercise 3 — Exported Package with Non-Public Type
 
-**Câu hỏi:** Module A export package `a.api` có top-level class `class Helper` (không có `public`). Module B có thể import `Helper` không?
+**Question:** Module A exports package `a.api` containing top-level `class Helper` (without `public`). Can Module B import `Helper`?
 
-**Đáp án:** **không**, vì Java type visibility không thỏa. `exports` không sửa access modifier của class.
+**Answer:** **No**, because Java type visibility is not met. `exports` never modifies a class's access modifier.
 
-### Bài 4 — Qualified export
+### Exercise 4 — Qualified Export
 
-**Câu hỏi:** `exports a.friend to b.partner;` cho quyền truy cập package đó tới modules `b.partner` và `b.partner.tests` không?
+**Question:** Does `exports a.friend to b.partner;` grant access to both `b.partner` and `b.partner.tests`?
 
-**Đáp án:** chỉ **`b.partner`**; `b.partner.tests` là **tên module khác**, không tự kế thừa quyền.
+**Answer:** Only **`b.partner`**; `b.partner.tests` is a **different module name** and does not inherit access.
 
-### Bài 5 — Mở package cho reflection
+### Exercise 5 — Opening a Package for Reflection
 
-**Câu hỏi:** `opens a.internal to b.framework;` có làm `import module a;` đưa `a.internal.InternalType` vào scope của source `b.framework` không?
+**Question:** Does `opens a.internal to b.framework;` cause `import module a;` to bring `a.internal.InternalType` into scope in `b.framework`?
 
-**Đáp án:** không. `opens` cấp một dạng **runtime reflective access**, không làm package được export cho ordinary compile-time access.
+**Answer:** No. `opens` grants a form of **runtime reflective access**, not package exports for ordinary compile-time access.
 
-### Bài 6 — Transitive readability
+### Exercise 6 — Transitive Readability
 
-**Câu hỏi:** `m.api` có `requires transitive m.contract` và `requires m.impl`. `m.consumer` chỉ `requires m.api`. `import module m.api;` có thể bao gồm public types từ package exported của module nào?
+**Question:** `m.api` has `requires transitive m.contract` and `requires m.impl`. `m.consumer` only has `requires m.api`. Which modules' exported public types can `import module m.api;` include?
 
-**Đáp án:** từ `m.api` và **`m.contract`** theo điều kiện exports/readability; **không tự kéo toàn bộ `m.impl`** chỉ nhờ `requires m.impl` thông thường.
+**Answer:** Types from `m.api` and **`m.contract`** subject to exports/readability; it **does not pull in `m.impl`** via a plain `requires m.impl`.
 
-### Bài 7 — Trùng tên `List`
+### Exercise 7 — `List` Collision
 
-**Câu hỏi:** Có `import module java.base; import module java.desktop;` và code `List<String> names;`. Điều gì xảy ra?
+**Question:** Given `import module java.base; import module java.desktop;` and `List<String> names;`, what happens?
 
-**Đáp án:** simple name `List` ambiguous giữa `java.util.List` và `java.awt.List`. Sửa bằng `import java.util.List;` hoặc dùng tên đầy đủ.
+**Answer:** Simple name `List` is ambiguous between `java.util.List` and `java.awt.List`. Fix with `import java.util.List;` or use the fully qualified name.
 
-### Bài 8 — Thiếu dependency trong `module-info.java`
+### Exercise 8 — Missing Dependency in `module-info.java`
 
-**Câu hỏi:** Named module `m.client` không đọc `m.api`, nhưng `Client.java` chứa `import module m.api;`. Điều cần sửa là gì?
+**Question:** Named module `m.client` does not read `m.api`, yet `Client.java` contains `import module m.api;`. What must be fixed?
 
-**Đáp án:** khai báo đúng dependency (`requires m.api;` hoặc cơ chế readability hợp lệ), cung cấp module tương ứng trên module path; không dùng `import` để tạo quan hệ `requires`.
+**Answer:** Declare the proper dependency (`requires m.api;` or valid readability path) and supply the module on the module path; do not expect `import` to create a `requires` edge.
 
-### Bài 9 — `--add-exports` có biến internal API thành chuẩn?
+### Exercise 9 — Does `--add-exports` Standardize an Internal API?
 
-**Câu hỏi:** Nếu một chương trình chạy được khi thêm `--add-exports`, có nên coi internal API là public API ổn định không?
+**Question:** If a program runs after passing `--add-exports`, should that internal API be considered a stable public API?
 
-**Đáp án:** **không**. Đây là override encapsulation, không làm API thành supported Java SE contract và có nguy cơ hỏng khi nâng JDK. Nên thay thế bằng API công khai nếu có thể.
+**Answer:** **No**. That is an encapsulation override; it does not make the API a supported Java SE contract and risks breaking on JDK upgrades. Replace it with a public API whenever possible.
 
-### Bài 10 — Xác minh bằng tools
+### Exercise 10 — Verifying with Tools
 
-**Câu hỏi:** Cách kiểm tra `java.base` có export `java.util` cho tất cả modules nhưng không export `jdk.internal.misc` cho unnamed module?
+**Question:** How do you verify that `java.base` exports `java.util` to all modules while not exporting `jdk.internal.misc` to the unnamed module?
 
-**Gợi ý:** `java --describe-module java.base`, đọc dạng `exports`/`qualified exports`; thử JavaCompiler/JShell với public `List` và `jdk.internal.misc.Unsafe`. Không chỉ xem tên class trong JDK source tree.
+**Hint:** Run `java --describe-module java.base` and inspect `exports` vs `qualified exports`; test with `JavaCompiler` or JShell using public `List` vs `jdk.internal.misc.Unsafe`. Do not merely look up class names in the JDK source tree.
 
-### Bài 11 — Dự án qualified export
+### Exercise 11 — Qualified Export Project
 
-**Yêu cầu:** tạo project mục 7 trên JDK25+, chạy `demo.friendclient` rồi thêm dòng tham chiếu `InternalConfig` vào source.
+**Task:** Create Section 7's project on JDK 25+, run `demo.friendclient`, then add a reference to `InternalConfig` in source.
 
-**Đáp án mong đợi:** bản gốc in `public-api`, `qualified-api`; khi thêm tham chiếu trực tiếp tới internal package, compiler **từ chối**. Không sửa bằng `--add-exports`; đọc lại `opens` và `exports`.
+**Expected answer:** the original prints `public-api`, `qualified-api`; once a direct reference to the internal package is added, the compiler **rejects it**. Do not bypass with `--add-exports`; review `opens` and `exports`.
 
-### Bài 12 — Nâng cấp từ Java 23 preview
+### Exercise 12 — Upgrading from Java 23 Preview
 
-**Câu hỏi:** Một thư viện còn mang class preview `67.65535`. Muốn chạy trên JDK25 có module imports final, chỉ cần thêm `--enable-preview` lúc launch?
+**Question:** A library still carries preview class files `67.65535`. To run on JDK 25 where module imports are final, is adding `--enable-preview` at launch enough?
 
-**Đáp án:** **không**. Biên dịch lại từ source theo JDK25, cập nhật API nếu có đổi, kiểm tra `module-info.java`, build/run regression tests; không tái sử dụng class preview của release khác.
+**Answer:** **No**. Recompile from source targeting JDK 25, update any changed APIs, verify `module-info.java`, and run build/regression tests; never reuse preview class files from a different release.
 
-## 15. Checklist dùng module import trong ứng dụng
+## 15. Checklist for Using Module Imports in Applications
 
 ```text
-[ ] Đã xác minh JDK 25+ nếu muốn dùng module imports bản final
-[ ] Nếu tái hiện Java23 preview, compiler/runtime đều đúng JDK23 + flags
-[ ] Import module chỉ là on-demand name resolution, không cấp quyền mới
-[ ] Module hiện tại đọc module cần dùng (module-info requires/readability)
-[ ] Package được exports đúng tới module hiện tại
-[ ] Qualified exports ... to khớp CHÍNH XÁC tên module consumer
-[ ] Public top-level type và member access modifiers phù hợp
-[ ] Không nhầm opens với exports hoặc module import
-[ ] Chỉ dùng deep reflection khi module owner đã cho phép và có lý do
-[ ] Kiểm requires transitive khi dùng API phụ thuộc module khác
-[ ] Không suy requires M thường làm consumer đọc mọi dependency của M
-[ ] Xử lý List/Element/Label trùng tên bằng import cụ thể
-[ ] Không cố truy cập jdk.internal.* chỉ nhờ import module java.base
-[ ] Không thêm --add-exports/--add-opens như cấu hình mặc định
-[ ] Kiểm java --describe-module, --module-path và runtime image
-[ ] Test cả code hợp lệ và negative compile tests
-[ ] Không coi JPMS là authorization layer hoặc sandbox untrusted code
-[ ] Cập nhật JEP/JLS/Javadoc theo JDK target khi nâng phiên bản
+[ ] Verified JDK 25+ if using finalized module imports
+[ ] If reproducing Java 23 preview, compiler and runtime are both JDK 23 + flags
+[ ] Module import is strictly on-demand name resolution, granting no new permissions
+[ ] Current module reads the target module (module-info requires / readability)
+[ ] Package is exported properly to the current module
+[ ] Qualified exports ... to match the EXACT consumer module name
+[ ] Public top-level type and member access modifiers permit access
+[ ] Never confuse opens with exports or module imports
+[ ] Use deep reflection only when permitted by the module owner and justified
+[ ] Verify requires transitive when using APIs depending on another module
+[ ] Never assume plain requires M lets consumers read every dependency of M
+[ ] Resolve List/Element/Label collisions with explicit imports
+[ ] Never try to access jdk.internal.* merely via import module java.base
+[ ] Never include --add-exports/--add-opens as default configuration
+[ ] Inspect java --describe-module, --module-path, and runtime image
+[ ] Test both valid code and negative compile tests
+[ ] Never treat JPMS as an authorization layer or untrusted-code sandbox
+[ ] Update JEP/JLS/Javadoc references to match target JDK on upgrades
 ```
 
-## 16. Tài liệu chính thức
+## 16. Official Sources
 
-- [Java SE 25 JLS 7.5.5 — Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): phạm vi public top-level types, exports tới module hiện tại và transitive readability.
-- [Java SE 25 JLS 7.7.2 — Exported and Opened Packages](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.2): `exports`, qualified exports, `opens`, và khác biệt compile/runtime.
-- [Java SE 25 JLS 6.6 — Access Control](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.6): visibility của types và members.
-- [Oracle JDK 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): ví dụ `java.base`, `java.sql` transitive dependencies, `java.desktop` ambiguity và cách sửa.
-- [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476): trạng thái **preview ở Java 23** và lý do ra đời.
-- [OpenJDK JEP 494 — Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): trạng thái **second preview ở Java 24**.
-- [OpenJDK JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): cú pháp đã **final trong Java 25**.
-- [Java SE 23 — Module Import Declarations, Preview JLS](https://docs.oracle.com/javase/specs/jls/se23/preview/specs/module-import-declarations-jls.html): phiên bản đặc tả tương ứng **Java 23 preview**.
-- [Oracle JDK 25 — `java.base` module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/module-summary.html): danh sách packages export và Java SE APIs trong `java.base`.
-- [Oracle JDK 25 — `java.sql` module](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/module-summary.html): dependencies/transitive exports liên quan database, logging, XML.
-- [Oracle JDK 27 — Java Language Specification, Packages and Modules](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html): đối chiếu quy tắc module import và exports của JDK mới.
-- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): nguyên tắc nền của JPMS, module graph và module descriptors.
-- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484): ví dụ một API chuẩn Java 24 thay cho các phương án phụ thuộc internals khi xử lý class files.
-- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): ranh giới bảo mật Java 24+; JPMS không phải sandbox dành cho code không tin cậy.
+- [Java SE 25 JLS 7.5.5 — Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): scope of public top-level types, exports to current module, and transitive readability.
+- [Java SE 25 JLS 7.7.2 — Exported and Opened Packages](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.2): `exports`, qualified exports, `opens`, and compile vs runtime differences.
+- [Java SE 25 JLS 6.6 — Access Control](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.6): visibility of types and members.
+- [Oracle JDK 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): `java.base`, `java.sql` transitive dependencies, `java.desktop` ambiguity, and fixes.
+- [OpenJDK JEP 476 — Module Import Declarations (Preview)](https://openjdk.org/jeps/476): **preview status in Java 23** and motivation.
+- [OpenJDK JEP 494 — Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494): **second preview status in Java 24**.
+- [OpenJDK JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): syntax **finalized in Java 25**.
+- [Java SE 23 — Module Import Declarations, Preview JLS](https://docs.oracle.com/javase/specs/jls/se23/preview/specs/module-import-declarations-jls.html): specification corresponding to **Java 23 preview**.
+- [Oracle JDK 25 — `java.base` module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/module-summary.html): exported packages and Java SE APIs in `java.base`.
+- [Oracle JDK 25 — `java.sql` module](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/module-summary.html): dependencies/transitive exports for database, logging, XML.
+- [Oracle JDK 27 — Java Language Specification, Packages and Modules](https://docs.oracle.com/javase/specs/jls/se27/html/jls-7.html): reference for module import and export rules in newer JDKs.
+- [OpenJDK JEP 261 — Module System](https://openjdk.org/jeps/261): foundational principles of JPMS, the module graph, and module descriptors.
+- [OpenJDK JEP 484 — Class-File API](https://openjdk.org/jeps/484): example of a standard Java 24 API replacing internal dependencies when handling class files.
+- [OpenJDK JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): Java 24+ security boundary; JPMS is not a sandbox for untrusted code.
 
-**Tổng kết:** `import module M;` chỉ làm các **public top-level types của những packages được export và readable** dễ được nhắc tới bằng **simple names** trong file nguồn. Nó **không tự thêm `requires`, không sửa `exports`, không thực hiện `opens` và không cho truy cập internal JDK packages**. `requires transitive` có thể làm lộ thêm **types thuộc các exported packages của dependencies** nhưng không phá visibility; qualified exports chỉ dành cho **module được chỉ định**, còn `opens` phục vụ deep reflection ở runtime. Trong dự án mới dùng **JDK 25+** với module imports đã final; khi kiểm thử lịch sử Java 23 preview, giữ đúng JDK 23 và flags riêng rồi biên dịch lại khi nâng JDK. Khi gặp lỗi, kiểm theo thứ tự **readability → exports → public visibility → name ambiguity → runtime availability** thay vì mở packages nội bộ vô điều kiện.
+**Summary:** `import module M;` merely makes **public top-level types of exported and readable packages** convenient to reference by **simple names** within a source file. It **never adds `requires`, modifies `exports`, performs `opens`, or grants access to internal JDK packages**. `requires transitive` can expose **types in dependencies' exported packages** without bypassing visibility; qualified exports apply strictly to **named target modules**, while `opens` enables runtime deep reflection. In new projects use **JDK 25+** with finalized module imports; when testing historical Java 23 previews, use matching JDK 23 and separate flags, then recompile on upgrade. When debugging errors, verify in order: **readability → exports → public visibility → name ambiguity → runtime availability** rather than opening internal packages unconditionally.

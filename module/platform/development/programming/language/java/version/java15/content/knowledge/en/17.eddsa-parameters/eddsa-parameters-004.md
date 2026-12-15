@@ -1,168 +1,168 @@
-# Ed448, Ed448ph và quy tắc context trong Java 15+
+# Ed448, Ed448ph, and Context Rules in Java 15+
 
-## 1. Mục tiêu: ba giá trị phải khớp, không chỉ một tên thuật toán
+## 1. Goal: Three Values Must Match, Not Just One Algorithm Name
 
-Trong họ chữ ký số **EdDSA (Edwards-curve Digital Signature Algorithm)**, **Ed448** và **Ed448ph** là hai chế độ được định nghĩa tại RFC 8032. Java 15 đưa vào `Signature` hỗ trợ EdDSA cùng lớp `java.security.spec.EdDSAParameterSpec`; chúng vẫn là API được hỗ trợ trong Java hiện hành.
+Within the **EdDSA (Edwards-curve Digital Signature Algorithm)** digital signature family, **Ed448** and **Ed448ph** are two modes defined in RFC 8032. Java 15 added EdDSA support to `Signature` alongside the `java.security.spec.EdDSAParameterSpec` class; they remain supported APIs in current Java.
 
-Khi dùng Ed448, tính đúng đắn không chỉ phụ thuộc vào cặp khóa công khai/riêng. Cả **bên ký** và **bên xác minh** phải thống nhất ba yếu tố:
+When using Ed448, correctness depends not only on the public/private key pair. Both the **signing side** and **verifying side** must agree on three factors:
 
-1. **Đường cong và thuật toán**: dùng khóa Ed448 và triển khai EdDSA phù hợp.
-2. **Chế độ `prehash`**: `false` là Ed448 thuần (*pure*); `true` là **Ed448ph**. Hai chữ ký không thể tự thay thế cho nhau.
-3. **Context**: chuỗi **byte** định danh miền sử dụng chữ ký. Context phải khớp chính xác từng byte; độ dài tối đa **255 octet (byte)**.
+1. **Curve and algorithm**: using Ed448 keys and a suitable EdDSA implementation.
+2. **`prehash` mode**: `false` is *pure* Ed448; `true` is **Ed448ph**. The two signatures cannot substitute for one another.
+3. **Context**: a **byte** sequence identifying the signature's usage domain. Context must match byte-for-byte; maximum length is **255 octets (bytes)**.
 
-Ngoài ba yếu tố này, nội dung thông điệp cũng phải được xác minh ở dạng **byte[] giống hệt** dữ liệu đã ký. Một chữ ký hợp lệ **không tự chứng minh danh tính người sở hữu public key**, không tự chống replay và không tự mã hóa thông điệp.
+Beyond these three factors, the message content must also be verified as an **identical `byte[]`** to the data that was signed. A valid signature **does not by itself prove the identity of the public key holder**, does not by itself prevent replay, and does not encrypt the message.
 
-**Kết luận sớm:** với Java, `Signature.getInstance("Ed448")` cộng `EdDSAParameterSpec` là cách rõ ràng để chọn Ed448 thuần, Ed448 có context hoặc Ed448ph. Đừng suy đoán rằng tên Java chuẩn phải là `"Ed448ph"`: `Ed448ph` là tên **chế độ trong RFC**, còn Java JCA chuẩn công bố tên `"Ed448"`/`"EdDSA"` và các tham số lựa chọn mode.
+**Early takeaway:** in Java, `Signature.getInstance("Ed448")` plus `EdDSAParameterSpec` is the clear way to select pure Ed448, Ed448 with context, or Ed448ph. Do not assume the standard Java name must be `"Ed448ph"`: `Ed448ph` is the **mode name in the RFC**, whereas standard Java JCA publishes `"Ed448"`/`"EdDSA"` and parameters to select the mode.
 
-## 2. Ed448 và Ed448ph theo RFC 8032
+## 2. Ed448 and Ed448ph per RFC 8032
 
-Ed448 dựa trên đường cong Edwards448. Theo RFC 8032, biến thể Ed448 có độ an toàn mật mã cổ điển danh nghĩa khoảng **224 bit**, public key/seed private key thô **57 byte**, và chữ ký **114 byte**. Hai chế độ Ed448 và Ed448ph dùng **cùng đường cong/cấu trúc chữ ký**, nhưng cách xử lý thông điệp và domain separation khác nhau.
+Ed448 is based on the Edwards448 curve. According to RFC 8032, the Ed448 variant has roughly **224 bits** of nominal classical cryptographic security, raw public key / private seed size of **57 bytes**, and signature size of **114 bytes**. Both Ed448 and Ed448ph modes use the **same curve/signature structure**, but message processing and domain separation differ.
 
-| Thuộc tính | **Ed448 (pure)** | **Ed448ph (prehash)** |
+| Property | **Ed448 (pure)** | **Ed448ph (prehash)** |
 |---|---|---|
-| Đường cong | Edwards448 | Edwards448 |
-| `phflag` theo RFC 8032 | `0` | `1` |
-| Hàm biến đổi thông điệp `PH(M)` | **Chính thông điệp `M`** | **`SHAKE256(M, 64)`**, kết quả 64 byte |
-| Phép băm bên trong quy trình chữ ký | `SHAKE256` với đầu ra 114 byte cho các bước cần thiết | `SHAKE256` với đầu ra 114 byte cho các bước cần thiết, trên `PH(M)` đã prehash |
-| `context` | 0–255 byte | 0–255 byte |
-| Kích thước chữ ký | **114 byte** | **114 byte** |
-| Nếu ký đúng key + message + context nhưng khác mode | Chữ ký có giá trị khác Ed448ph | Chữ ký có giá trị khác Ed448 |
-| Tên ứng dụng Java trong ví dụ | `Signature("Ed448")`, `EdDSAParameterSpec(false, ...)` | `Signature("Ed448")`, `EdDSAParameterSpec(true, ...)` |
+| Curve | Edwards448 | Edwards448 |
+| `phflag` per RFC 8032 | `0` | `1` |
+| Message transformation `PH(M)` | **Message `M` itself** | **`SHAKE256(M, 64)`**, 64-byte result |
+| Internal hashing during signature procedure | `SHAKE256` with 114-byte output for required steps | `SHAKE256` with 114-byte output for required steps, over prehashed `PH(M)` |
+| `context` | 0–255 bytes | 0–255 bytes |
+| Signature size | **114 bytes** | **114 bytes** |
+| Signing with same key + message + context but different mode | Signature differs from Ed448ph | Signature differs from Ed448 |
+| Java usage in examples | `Signature("Ed448")`, `EdDSAParameterSpec(false, ...)` | `Signature("Ed448")`, `EdDSAParameterSpec(true, ...)` |
 
-**Không suy luận “ph nhanh hơn” hoặc “ph bảo mật hơn” trong mọi tình huống.** `ph` là một **chế độ được giao thức định nghĩa**, không phải cấp độ bảo mật mới. Chỉ dùng khi giao thức yêu cầu hoặc mọi bên đã thống nhất rõ; chế độ pure thường đủ cho quy trình thông thường khi framework hỗ trợ cập nhật dữ liệu theo từng phần.
+**Do not infer "ph is faster" or "ph is more secure" in all scenarios.** `ph` is a **protocol-defined mode**, not a higher security tier. Use it only when the protocol requires it or all parties have explicitly agreed; pure mode is typically sufficient for ordinary workflows when frameworks support incremental data updates.
 
-### Phân biệt `SHAKE256(M,64)` và `SHAKE256(...,114)`
+### Distinguishing `SHAKE256(M,64)` and `SHAKE256(...,114)`
 
-`SHAKE256` là hàm băm *extendable-output* (XOF), có thể tạo đầu ra theo độ dài yêu cầu. Trong Ed448ph:
+`SHAKE256` is an *extendable-output function* (XOF) capable of producing output of a requested length. In Ed448ph:
 
-- **Prehash** của thông điệp là **`SHAKE256(M, 64)`**, tạo **64 byte**, đúng như RFC 8032 mục 5.2.
-- Các bước `H` nội bộ của Ed448 dùng **đầu ra 114 byte**, có thêm dữ liệu domain separation/các giá trị của thuật toán.
-- **Chữ ký** vẫn dài **114 byte**; nó **không** trở thành chữ ký 64 byte chỉ vì prehash dài 64 byte.
+- The **prehash** of the message is **`SHAKE256(M, 64)`**, producing **64 bytes**, exactly per RFC 8032 Section 5.2.
+- Internal `H` steps of Ed448 use a **114-byte output**, incorporating domain separation data and algorithm values.
+- The **signature** remains **114 bytes** long; it does **not** become a 64-byte signature just because the prehash is 64 bytes.
 
-Đừng tự dùng `SHA-256`, `SHA-512` hay đầu ra `SHAKE256` do ứng dụng tính sẵn rồi đặt `prehash=true`: làm vậy sẽ thay đổi thông điệp mà provider thực sự prehash và có thể tạo **double hashing** không tương thích.
+Do not manually compute `SHA-256`, `SHA-512`, or an application-side `SHAKE256` output and then set `prehash=true`: doing so alters the message the provider actually prehashes and can cause incompatible **double hashing**.
 
-## 3. Context của Ed448: domain separation là gì?
+## 3. Ed448 Context: What Is Domain Separation?
 
-Context là chuỗi byte ngắn, được giao thức lựa chọn để **phân tách miền sử dụng chữ ký**. Ví dụ cùng một private key có thể ký hai loại dữ liệu khác nhau nhưng policy muốn chữ ký của một miền không được tái sử dụng như chữ ký của miền kia.
+Context is a short byte sequence chosen by the protocol to **separate signature usage domains**. For example, the same private key may sign two different types of data, while policy requires that a signature from one domain cannot be reused as a signature in the other domain.
 
 ```text
-PrivateKey Ed448
+Ed448 PrivateKey
     |
     +-- message bytes = "invoice=42;amount=100"
     |
     +-- prehash=false/true
     |
-    +-- context = UTF8("billing:v1")  -> miền thanh toán
-                  UTF8("shipping:v1") -> miền vận chuyển
+    +-- context = UTF8("billing:v1")  -> billing domain
+                  UTF8("shipping:v1") -> shipping domain
     |
     v
-Signature bytes (114 byte)
+Signature bytes (114 bytes)
 ```
 
-Nếu bên ký chọn `context="billing:v1"`, bên xác minh phải chọn **đúng các byte đó**. Dùng `"shipping:v1"`, context rỗng hoặc không có context thì việc verify chữ ký này **không thành công**.
+If the signer chooses `context="billing:v1"`, the verifier must choose **those exact bytes**. Using `"shipping:v1"`, an empty context, or no context will cause verification of this signature **to fail**.
 
-**Context không phải khóa bí mật**; có thể công khai tên miền context trong metadata của giao thức. Nó không phải số ngẫu nhiên/nonce bắt buộc phải khác nhau cho mọi chữ ký; nó thường là một hằng ổn định theo **mục đích, phiên bản và cách diễn giải thông điệp**.
+**Context is not a secret key**; the domain name can be public in protocol metadata. It is not a random number/nonce that must differ per signature; it is typically a stable constant determined by **purpose, version, and message interpretation**.
 
-### 3.1. Giới hạn 255 **byte**, không phải 255 ký tự Java
+### 3.1. The 255-**Byte** Limit, Not 255 Java Characters
 
-RFC 8032 cho phép Ed448 và Ed448ph dùng context dài **0 đến 255 octet**. Trong Java, một `String` cần được đổi sang `byte[]`, ví dụ:
+RFC 8032 permits Ed448 and Ed448ph to use a context of **0 to 255 octets**. In Java, a `String` must be converted to `byte[]`, for instance:
 
 ```java
 byte[] contextBytes = "billing:v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 EdDSAParameterSpec params = new EdDSAParameterSpec(false, contextBytes);
 ```
 
-Đây là đoạn minh họa trong phương thức có `import java.security.spec.EdDSAParameterSpec;`, không phải chương trình độc lập. Độ dài được xét là **`contextBytes.length`**, không phải `contextString.length()`. Chẳng hạn chuỗi `"ký"` có **2 ký tự UTF-16** nhưng dài **3 byte UTF-8** (`k` chiếm 1, `ý` chiếm 2).
+This is an illustrative snippet inside a method with `import java.security.spec.EdDSAParameterSpec;`, not a standalone program. The evaluated length is **`contextBytes.length`**, not `contextString.length()`. For instance, the string `"ký"` has **2 UTF-16 characters** but is **3 UTF-8 bytes** long (`k` takes 1, `ý` takes 2).
 
-Với `EdDSAParameterSpec(false, new byte[256])`, constructor ném **`InvalidParameterException`**; `255` byte hợp lệ về mặt giới hạn độ dài. Điều này **không có nghĩa mọi byte content đều đúng chính sách nghiệp vụ**: ứng dụng vẫn cần danh sách context hợp lệ.
+With `EdDSAParameterSpec(false, new byte[256])`, the constructor throws **`InvalidParameterException`**; `255` bytes is valid regarding the length limit. That **does not mean arbitrary byte contents conform to business policy**: applications still need an allowlist of valid contexts.
 
-### 3.2. Context phải trùng *octet by octet*
+### 3.2. Context Must Match *Octet by Octet*
 
-Hai chuỗi hiển thị giống nhau có thể không có cùng byte do:
+Two visually identical strings can have different bytes due to:
 
-- UTF-8 so với charset khác, bao gồm việc dùng charset mặc định ở một ứng dụng.
-- Unicode normalization (NFC/NFD) khác nhau.
-- Ký tự trống ở cuối, chữ hoa/chữ thường, khoảng trắng, dấu hai chấm hoặc dấu xuống dòng.
-- Chuỗi mô tả domain có thêm version/prefix ở một bên.
-- Protocol truyền `Base64` của context nhưng phía kia dùng trực tiếp các ký tự Base64 làm context thay vì giải mã.
+- UTF-8 versus another charset, including relying on a default charset in one application.
+- Different Unicode normalization (NFC/NFD).
+- Trailing whitespace, letter case, spaces, colons, or newline characters.
+- A domain description string having an added version/prefix on one side.
+- Protocol transmitting `Base64` of the context while the other side uses the Base64 characters directly as context instead of decoding them.
 
-**Quy tắc:** mô tả context ở dạng **byte string xác định**, ví dụ UTF-8 của một ASCII identifier cố định: `"billing:invoice:v1"`. Ghi rõ nó nằm ở đâu trong protocol và liệu có được kèm với từng bản tin hay được cấu hình theo service/phiên bản. Không dùng `String.getBytes()` thiếu charset trong code cần interoperability.
+**Rule:** define context as a **deterministic byte string**, e.g., UTF-8 of a fixed ASCII identifier: `"billing:invoice:v1"`. Document where it lives in the protocol and whether it travels with each message or is configured per service/version. Never call `String.getBytes()` without specifying a charset in code requiring interoperability.
 
-### 3.3. `dom4` là cơ chế phân miền của RFC
+### 3.3. `dom4` Is the RFC's Domain Separation Mechanism
 
-RFC 8032 định nghĩa domain prefix `dom4(F, C)` với:
+RFC 8032 defines the domain prefix `dom4(F, C)` as:
 
 ```text
 dom4(F, C) =
     ASCII("SigEd448") || OCTET(F) || OCTET(length(C)) || C
 ```
 
-Ở đây `F=0` cho Ed448, `F=1` cho Ed448ph, `C` là **context bytes** 0–255 byte, `||` là nối byte, `OCTET` là một byte biểu diễn giá trị. Prefix này là một thành phần của **thuật toán mật mã**, không phải chuỗi ứng dụng cần tự prepend vào message.
+Here `F=0` for Ed448, `F=1` for Ed448ph, `C` is the 0–255 **context bytes**, `||` is byte concatenation, and `OCTET` is a single byte representing the value. This prefix is part of the **cryptographic algorithm**, not a string the application should manually prepend to the message.
 
-**Đừng tự làm** `sign(prefix + context + message)` để “mô phỏng `EdDSAParameterSpec`”. Nếu làm vậy, đó chỉ là chữ ký cho một thông điệp khác ở chế độ đang chọn, **không tương đương** domain separation của RFC. Hãy để provider triển khai `dom4`.
+**Do not manually construct** `sign(prefix + context + message)` to "simulate `EdDSAParameterSpec`." Doing so merely signs a different message in the current mode and is **not equivalent** to the RFC's domain separation. Let the provider implement `dom4`.
 
-### 3.4. Context không thay thế xác thực và replay protection
+### 3.4. Context Does Not Replace Authentication and Replay Protection
 
-Chữ ký với `billing:v1` có thể chứng minh message được ký dưới context đó nếu public key tin cậy và các tham số khớp. Nó **không** tự ngăn đối thủ phát lại **đúng chữ ký và message trong cùng context**. Ứng dụng vẫn cần kiểm tra nonce, request ID, timestamp, hạn sử dụng, sequence number hoặc cơ chế chống replay khác nếu giao thức yêu cầu.
+A signature with `billing:v1` can prove the message was signed under that context if the public key is trusted and parameters match. It does **not** by itself prevent an adversary from replaying the **exact same signature and message within the same context**. The application still needs to validate nonces, request IDs, timestamps, expiration times, sequence numbers, or other anti-replay mechanisms if required by the protocol.
 
-Cũng không nên dùng cùng private key cho các mục đích không liên quan khi chính sách quản lý khóa yêu cầu **key separation**. Domain separation giảm nguy cơ diễn giải nhầm chữ ký giữa miền, nhưng không thay cho quản trị key ID, rotation và quyền ký.
+Likewise, the same private key should not be reused across unrelated purposes when key management policy calls for **key separation**. Domain separation lowers the risk of misinterpreting signatures across domains, but it does not replace key ID management, rotation, and signing authorization.
 
-## 4. Không có context và context rỗng: giống hay khác?
+## 4. Absent Context vs. Empty Context: Same or Different?
 
-Đây là điểm dễ nhầm trong Java `EdDSAParameterSpec`.
+This is a common point of confusion in Java `EdDSAParameterSpec`.
 
 ```java
-new EdDSAParameterSpec(false);                // context vắng mặt (null về mặt spec)
-new EdDSAParameterSpec(false, new byte[0]); // context có mặt nhưng dài 0 byte
+new EdDSAParameterSpec(false);                // context absent (null in spec semantics)
+new EdDSAParameterSpec(false, new byte[0]); // context present with length 0 bytes
 ```
 
-Hai cấu hình **khác nhau ở trạng thái API**:
+The two configurations **differ in API state**:
 
-- Constructor **một tham số**: không cung cấp context; `getContext()` trả **`Optional.empty()`**.
-- Constructor **hai tham số**: context hiện diện; mảng byte có thể **rỗng**; `getContext()` trả `Optional` chứa mảng rỗng.
+- **One-parameter** constructor: no context supplied; `getContext()` returns **`Optional.empty()`**.
+- **Two-parameter** constructor: context is present; the byte array may be **empty**; `getContext()` returns an `Optional` holding an empty array.
 
-Javadoc nói rõ các trường hợp này **có thể chọn mode khác nhau**, đặc biệt khi so sánh **Ed25519 thuần** với **Ed25519ctx**. Vì vậy không được đặt quy tắc chung “context null và context rỗng luôn là một” cho **mọi EdDSA**.
+The Javadoc explicitly notes these cases **may select different modes**, especially when comparing **pure Ed25519** against **Ed25519ctx**. Therefore, you must not adopt a blanket rule that "null context and empty context are always identical" for **all of EdDSA**.
 
-**Riêng Ed448 theo RFC 8032**, default context là chuỗi rỗng. Ed448 luôn dùng `dom4`; vì vậy **không cung cấp context và cung cấp context rỗng** cho cùng mode **đưa về cùng context 0 byte**, và trong ví dụ với SunEC của OpenJDK hai chữ ký **giống hệt nhau**. Tuy nhiên, khác biệt ở `Optional` vẫn tồn tại. Đừng đánh mất khả năng biểu diễn “absent” và “present-empty” trong một API hỗ trợ **nhiều curve** rồi mặc định mọi chế độ đều tương đương.
+**Specifically for Ed448 per RFC 8032**, the default context is the empty string. Ed448 always applies `dom4`; thus **supplying no context and supplying an empty context** for the same mode **both resolve to the same 0-byte context**, and in the OpenJDK SunEC example the two signatures are **identical**. However, the `Optional` distinction still exists. Do not lose the ability to represent "absent" and "present-empty" in an API supporting **multiple curves** and assume all modes behave identically.
 
-Bảng cách đọc:
+Lookup table:
 
-| Constructor/spec | `isPrehash()` | `getContext().isPresent()` | Mode trên khóa **Ed448** |
+| Constructor/spec | `isPrehash()` | `getContext().isPresent()` | Mode on **Ed448** keys |
 |---|---:|---:|---|
-| Không set `EdDSAParameterSpec` trên `Signature("Ed448")` | Theo mặc định của provider | Không áp dụng | Ed448 thuần mặc định theo JDK được minh họa |
-| `new EdDSAParameterSpec(false)` | `false` | `false` | Ed448 thuần, context mặc định rỗng |
-| `new EdDSAParameterSpec(false, new byte[0])` | `false` | `true` | Ed448 thuần, context rỗng |
-| `new EdDSAParameterSpec(false, contextBytes)` | `false` | `true` | Ed448 thuần, context được cung cấp |
-| `new EdDSAParameterSpec(true)` | `true` | `false` | Ed448ph, context mặc định rỗng |
-| `new EdDSAParameterSpec(true, contextBytes)` | `true` | `true` | Ed448ph, context được cung cấp |
+| No `EdDSAParameterSpec` set on `Signature("Ed448")` | Per provider default | N/A | Default pure Ed448 in the illustrated JDK |
+| `new EdDSAParameterSpec(false)` | `false` | `false` | Pure Ed448, default empty context |
+| `new EdDSAParameterSpec(false, new byte[0])` | `false` | `true` | Pure Ed448, empty context |
+| `new EdDSAParameterSpec(false, contextBytes)` | `false` | `true` | Pure Ed448, supplied context |
+| `new EdDSAParameterSpec(true)` | `true` | `false` | Ed448ph, default empty context |
+| `new EdDSAParameterSpec(true, contextBytes)` | `true` | `true` | Ed448ph, supplied context |
 
-Khi triển khai production, nên **set mode và context tường minh** cho cả bên ký và verify, trừ khi chuẩn giao thức quy định rõ dùng Ed448 thuần/context rỗng mặc định. Đừng dựa vào `Signature.getParameters()` để suy diễn chắc chắn EdDSAParameterSpec: JCA cho phép phương thức này trả `null` khi provider không biểu diễn được tham số dưới dạng `AlgorithmParameters`.
+In production, **set mode and context explicitly** on both signing and verifying sides, unless the protocol standard explicitly specifies default pure Ed448 / empty context. Do not rely on `Signature.getParameters()` to reliably infer `EdDSAParameterSpec`: JCA allows this method to return `null` when the provider cannot represent parameters as `AlgorithmParameters`.
 
-## 5. API Java từ Java 15: `EdDSAParameterSpec`
+## 5. Java API Since Java 15: `EdDSAParameterSpec`
 
-Lớp nằm ở package `java.security.spec`:
+The class resides in package `java.security.spec`:
 
 ```java
 import java.security.spec.EdDSAParameterSpec;
 ```
 
-Hai constructor chính:
+Two primary constructors:
 
 ```java
 new EdDSAParameterSpec(boolean prehash)
 new EdDSAParameterSpec(boolean prehash, byte[] context)
 ```
 
-`EdDSAParameterSpec` implements `AlgorithmParameterSpec`; nó là **bộ tham số chữ ký**, không chứa private/public key và không thay đổi curve. Curve Ed448 được quyết định ở **key type + Signature algorithm**, ví dụ `KeyPairGenerator` initialize với `NamedParameterSpec.ED448`, còn `Signature.getInstance("Ed448")` xử lý đúng thuật toán.
+`EdDSAParameterSpec` implements `AlgorithmParameterSpec`; it is a **signature parameter set**, holds no private/public key, and does not alter the curve. The Ed448 curve is determined by **key type + Signature algorithm**—for instance, `KeyPairGenerator` initialized with `NamedParameterSpec.ED448`, while `Signature.getInstance("Ed448")` processes the matching algorithm.
 
-Các API truy vấn:
+Query methods:
 
-- `isPrehash()`: trả `true` nếu chọn mode prehash Ed448ph/Ed25519ph.
-- `getContext()`: trả `Optional<byte[]>`. `Optional.empty()` nghĩa là context **không được cung cấp**; nếu có context, API trả **bản sao** của mảng.
-- Constructor hai tham số sao chép context đầu vào. Truyền `null` làm `context` cho constructor hai tham số ném **`NullPointerException`**, không phải yêu cầu “không có context”.
-- Context dài **hơn 255 byte** ném **`InvalidParameterException`** ở constructor.
+- `isPrehash()`: returns `true` if prehash mode Ed448ph/Ed25519ph is selected.
+- `getContext()`: returns `Optional<byte[]>`. `Optional.empty()` means context **was not supplied**; if context is present, the API returns a **copy** of the array.
+- The two-parameter constructor copies the input context. Passing `null` as `context` to the two-parameter constructor throws **`NullPointerException`**, rather than meaning "no context."
+- A context longer than **255 bytes** throws **`InvalidParameterException`** in the constructor.
 
-Ví dụ an toàn khi đọc:
+Safe example when reading:
 
 ```java
 EdDSAParameterSpec spec =
@@ -172,13 +172,13 @@ boolean prehash = spec.isPrehash();
 byte[] context = spec.getContext().orElseThrow();
 ```
 
-Đoạn này **minh họa trong một method có imports tương ứng**; không phải chương trình độc lập. Trong thực tế, việc lưu/công bố context còn phải gắn với một **protocol version** ổn định; không sử dụng `Optional.get()` nếu bạn chưa xác định context hiện diện.
+This snippet **illustrates usage inside a method with matching imports**; it is not a standalone program. In practice, storing/publishing context must also tie into a stable **protocol version**; do not call `Optional.get()` if you have not checked context presence.
 
-**Defensive copy không phải một tính năng bảo mật khóa bí mật**: context vốn không bí mật, nhưng việc copy ngăn thay đổi context sau khi đã cấu hình. Nếu source `byte[]` bị sửa ở chỗ khác, spec vẫn dùng context đã copy ban đầu; nếu `getContext()` trả mảng và mảng đó bị sửa, spec vẫn giữ giá trị cũ.
+**Defensive copying is not a secret-key security feature**: context is not secret, but copying prevents mutating the context after configuration. If the source `byte[]` is modified elsewhere, the spec still uses its originally copied context; if `getContext()` returns an array and that array is modified, the spec keeps its original value.
 
-## 6. `Signature` và cách áp dụng `EdDSAParameterSpec`
+## 6. `Signature` and How to Apply `EdDSAParameterSpec`
 
-Đối với Ed448, dùng JCA:
+For Ed448, use JCA:
 
 ```java
 KeyPairGenerator keyGen = KeyPairGenerator.getInstance("EdDSA");
@@ -186,7 +186,7 @@ keyGen.initialize(NamedParameterSpec.ED448);
 KeyPair pair = keyGen.generateKeyPair();
 ```
 
-Sau đó ký bằng context và chế độ đã chọn:
+Then sign with the selected context and mode:
 
 ```java
 Signature signer = Signature.getInstance("Ed448");
@@ -196,15 +196,15 @@ signer.update(messageBytes);
 byte[] signatureBytes = signer.sign();
 ```
 
-Ở đây:
-- `NamedParameterSpec.ED448` chọn **đường cong khi sinh khóa**, không phải context.
-- `Signature.getInstance("Ed448")` chọn **thuật toán chữ ký**, có thể chọn mode prehash/context qua `setParameter(AlgorithmParameterSpec)`.
-- `new EdDSAParameterSpec(true, ...)` chọn **Ed448ph và context**, cho **cả bên ký và bên verify**.
-- `update(messageBytes)` đưa **thông điệp gốc** vào provider. Khi `prehash=true`, provider thực hiện prehash theo RFC, ứng dụng **không đưa sẵn `SHAKE256(M,64)`** trừ phi một API khác ghi rõ nhận prehash digest.
+Here:
+- `NamedParameterSpec.ED448` chooses the **curve during key generation**, not the context.
+- `Signature.getInstance("Ed448")` chooses the **signature algorithm**, where prehash/context mode can be set via `setParameter(AlgorithmParameterSpec)`.
+- `new EdDSAParameterSpec(true, ...)` chooses **Ed448ph and context**, for **both the signing and verifying sides**.
+- `update(messageBytes)` feeds the **original message** into the provider. When `prehash=true`, the provider performs the RFC prehash; the application **does not pre-feed `SHAKE256(M,64)`** unless a separate API explicitly states it takes a prehash digest.
 
-Các đoạn này **minh họa bên trong method** với biến `messageBytes` đã có và imports hợp lệ; ví dụ đầy đủ ở phần 7 chạy độc lập.
+These snippets are **illustrations inside a method** assuming `messageBytes` exists and valid imports are present; the complete example in section 7 runs standalone.
 
-Khi xác minh:
+When verifying:
 
 ```java
 Signature verifier = Signature.getInstance("Ed448");
@@ -214,19 +214,19 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Tham số phải được set trước khi truyền message qua `update`/trước khi thực hiện `sign` hoặc `verify`. Ví dụ sử dụng **`initSign/initVerify` rồi `setParameter`**, đã được kiểm thử với SunEC, nhưng nếu provider có quy tắc riêng thì cần kiểm chứng chính API của provider đó. `setParameter` có thể ném `InvalidAlgorithmParameterException` nếu provider không chấp nhận cấu hình.
+Parameters must be set before feeding the message via `update` and before calling `sign` or `verify`. The example uses **`initSign/initVerify` followed by `setParameter`**, which was tested with SunEC, though if another provider has specific ordering rules you should verify that provider's API. `setParameter` can throw `InvalidAlgorithmParameterException` if the provider rejects the configuration.
 
-Không dùng API cũ `Signature.setParameter(String, Object)` — nó đã **deprecated**. Dùng overload nhận `AlgorithmParameterSpec` như trên.
+Do not use the legacy `Signature.setParameter(String, Object)` API — it is **deprecated**. Use the `AlgorithmParameterSpec` overload as shown above.
 
-### `Signature.getInstance("Ed448ph")` có phải API chuẩn không?
+### Is `Signature.getInstance("Ed448ph")` a Standard API?
 
-Java Security Standard Algorithm Names hiện hành công bố `"EdDSA"`, `"Ed25519"` và `"Ed448"` cho `Signature`. Tên `"Ed448ph"` **không phải tên chuẩn độc lập được liệt kê**. Một provider bên thứ ba có thể hỗ trợ alias riêng, nhưng code muốn tương thích nên chọn **`"Ed448"` + `EdDSAParameterSpec(true, ...)`** và kiểm tra provider thực tế, thay vì trông chờ alias `"Ed448ph"`.
+Current Java Security Standard Algorithm Names publish `"EdDSA"`, `"Ed25519"`, and `"Ed448"` for `Signature`. The name `"Ed448ph"` is **not listed as a standalone standard name**. A third-party provider might support its own alias, but portable code should select **`"Ed448"` + `EdDSAParameterSpec(true, ...)`** and verify the actual provider rather than relying on an `"Ed448ph"` alias.
 
-## 7. Chương trình Java hoàn chỉnh: đối chiếu context/mode
+## 7. Complete Java Program: Comparing Context and Mode
 
-Ví dụ dùng **JDK 17 trở lên** (API EdDSA có từ Java 15), không cần thư viện ngoài trong JDK có provider Ed448 (chẳng hạn SunEC của OpenJDK/Oracle JDK). Chương trình tạo một cặp khóa ngẫu nhiên mới, nhưng **stdout ổn định** vì chỉ in trạng thái xác minh, độ dài chữ ký và tính nhất quán của context.
+The example uses **JDK 17 or newer** (EdDSA APIs exist since Java 15), requiring no external libraries on JDKs with an Ed448 provider (such as OpenJDK/Oracle JDK's SunEC). The program generates a new random key pair, yet **stdout is deterministic** because it prints only verification status, signature length, and context consistency.
 
-Tạo tệp **`Ed448ContextDemo.java`** ở UTF-8:
+Create the file **`Ed448ContextDemo.java`** in UTF-8:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -325,14 +325,14 @@ public class Ed448ContextDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 Ed448ContextDemo.java
 java -cp . Ed448ContextDemo
 ```
 
-**Stdout chính xác đã kiểm chứng:**
+**Exact verified stdout:**
 
 ```text
 curve=Ed448
@@ -355,53 +355,53 @@ contextDefensiveCopy=true
 utf8ContextBytes=3
 ```
 
-Chương trình không in public/private key hay chữ ký ngẫu nhiên; các dòng đầu ra đo bất biến của thuật toán/chế độ. `emptyEqualsAbsent=true` ở đây được kiểm chứng **riêng cho Ed448** với SunEC, không nên mang sang Ed25519 thuần và Ed25519ctx như một quy tắc chung.
+The program does not print public/private keys or random signatures; the output lines measure algorithmic/mode invariants. `emptyEqualsAbsent=true` here is verified **specifically for Ed448** with SunEC, and must not be carried over to pure Ed25519 and Ed25519ctx as a general rule.
 
-## 8. Giải nghĩa đầy đủ những kết quả của ví dụ
+## 8. Full Interpretation of the Example's Results
 
-### 8.1. Độ dài chữ ký và xác minh bình thường
+### 8.1. Signature Length and Normal Verification
 
-`signatureBytes=114` đúng với RFC 8032: chữ ký Ed448 và Ed448ph có cùng kích thước 114 byte. `pureValid=true` chứng minh một chữ ký trên `message` xác minh được bằng đúng khóa công khai.
+`signatureBytes=114` matches RFC 8032: both Ed448 and Ed448ph signatures have the same size of 114 bytes. `pureValid=true` proves a signature on `message` verifies under the right public key.
 
-**Kích thước không xác định mode.** Nếu nhận một chữ ký 114 byte từ mạng, không thể dựa vào kích thước để tự đoán đó là Ed448 thuần hay Ed448ph; cần metadata/hợp đồng giao thức có xác thực.
+**Size does not identify the mode.** When receiving a 114-byte signature over the network, you cannot tell from size alone whether it is pure Ed448 or Ed448ph; authenticated metadata/protocol contract is required.
 
-### 8.2. Context đúng, sai hoặc không có
+### 8.2. Correct, Wrong, or Missing Context
 
-- `contextValid=true`: bên ký và bên verify dùng cùng `bytes("billing:v1")`, `prehash=false`, cùng message.
-- `otherContextValid=false`: cùng key và message nhưng context của verifier là `bytes("shipping:v1")`. Kết quả không hợp lệ.
-- `omittedContextValid=false`: chữ ký đã gắn với context không rỗng, nhưng verifier dùng Ed448 không context. Không thể xem đây là chữ ký thuần mặc định.
-- `modifiedMessageValid=false`: chỉ đổi `amount=100` thành `amount=900`, chữ ký trên dữ liệu ban đầu không còn hợp lệ.
+- `contextValid=true`: signing and verifying sides used the same `bytes("billing:v1")`, `prehash=false`, and the same message.
+- `otherContextValid=false`: same key and message, but the verifier's context is `bytes("shipping:v1")`. Result is invalid.
+- `omittedContextValid=false`: signature was bound to a non-empty context, yet the verifier used Ed448 without context. It cannot be treated as a default pure signature.
+- `modifiedMessageValid=false`: changing only `amount=100` to `amount=900` invalidates the signature over the original data.
 
-Các lần verify trên đều dùng chữ ký có đúng định dạng 114 byte; khi truyền chữ ký sai định dạng, API `verify` còn có thể ném `SignatureException` thay vì chỉ trả `false`.
+All verification calls above used properly formatted 114-byte signatures; when passing malformed signature bytes, `verify` may throw `SignatureException` instead of merely returning `false`.
 
-### 8.3. Prehash đúng/sai
+### 8.3. Correct/Incorrect Prehash
 
-- `prehashValid=true`: ký/xác minh cùng `prehash=true` và cùng context.
-- `pureAsPrehashValid=false`: chữ ký Ed448 thuần không được chấp nhận là Ed448ph, kể cả khi context mặc định đều là rỗng.
-- `prehashAsPureValid=false`: chữ ký Ed448ph có context `billing:v1` không được nhận như Ed448 thuần với cùng context.
-- `sameSettingsDeterministic=true`: Ed448 thuần là **deterministic signature**: dùng cùng private key, cùng byte message, cùng context/mode thì chữ ký lặp lại giống nhau. Điều này không có nghĩa chữ ký giống nhau giữa **hai cặp khóa ngẫu nhiên khác nhau**.
+- `prehashValid=true`: signing/verifying both use `prehash=true` and the same context.
+- `pureAsPrehashValid=false`: a pure Ed448 signature is not accepted as Ed448ph, even when the default contexts are both empty.
+- `prehashAsPureValid=false`: an Ed448ph signature with context `billing:v1` is not accepted as pure Ed448 with the same context.
+- `sameSettingsDeterministic=true`: pure Ed448 is a **deterministic signature**: using the same private key, same message bytes, and same context/mode yields identical repeated signatures. This does not mean signatures match across **two different random key pairs**.
 
-Đừng “khắc phục” `prehashValid=false` bằng cách thử toàn bộ mode/context cho đến khi một cái xác minh được. Đó là **algorithm/mode confusion**. Mode phải được quyết định bởi giao thức/chính sách đáng tin, không phải đoán từ chữ ký.
+Do not "fix" `prehashValid=false` by trying every mode/context until one verifies. That is **algorithm/mode confusion**. Mode must be determined by a trusted protocol/policy, not guessed from the signature.
 
-### 8.4. Vắng mặt và rỗng trong Java
+### 8.4. Absent vs. Empty in Java
 
-`absentContextPresent=false` và `emptyContextPresent=true` cho thấy hai constructor khác nhau về **cấu trúc tham số**. `emptyEqualsAbsent=true` cho thấy với Ed448 thuần đang dùng, chúng rút về cùng context rỗng. Với một API tổng quát hỗ trợ Ed25519, không nên bỏ qua khác biệt giữa **không cung cấp context** và **context rỗng đã cung cấp**.
+`absentContextPresent=false` and `emptyContextPresent=true` show the two constructors differ in **parameter structure**. `emptyEqualsAbsent=true` shows that for pure Ed448 in use here, both reduce to the same empty context. For a general API supporting Ed25519 as well, do not ignore the difference between **no context supplied** and **an empty context supplied**.
 
-### 8.5. Giới hạn và defensive copying
+### 8.5. Limits and Defensive Copying
 
-- `maxContextBytes=255` cho biết constructor chấp nhận context dài 255 byte.
-- `overlongContext=InvalidParameterException` cho biết 256 byte bị từ chối ngay ở bước tạo spec.
-- `contextDefensiveCopy=true` cho thấy sửa mảng `source` sau constructor và sửa mảng lấy từ `getContext()` không ảnh hưởng context mà spec đang giữ.
-- `utf8ContextBytes=3` cho thấy byte length của `"ký"` khác số ký tự Java hiển thị.
+- `maxContextBytes=255` confirms the constructor accepts a 255-byte context.
+- `overlongContext=InvalidParameterException` confirms 256 bytes is rejected right at spec creation.
+- `contextDefensiveCopy=true` confirms mutating `source` after construction and mutating the array from `getContext()` does not affect the context retained by the spec.
+- `utf8ContextBytes=3` confirms the byte length of `"ký"` differs from the displayed Java character count.
 
-Đây là các bất biến hữu ích để test validation đầu vào của một API nhận context dưới dạng chuỗi.
+These are useful invariants for testing input validation of an API accepting context as a string.
 
-## 9. Vì sao Ed448ph không phải “tự băm rồi gọi Ed448”?
+## 9. Why Is Ed448ph Not "Hash Manually Then Call Ed448"?
 
-Lỗi thường thấy là:
+A common mistake is:
 
 ```java
-// Minh họa SAI nếu mục tiêu là chữ ký Ed448ph của message gốc:
+// WRONG illustration if the goal is an Ed448ph signature of the original message:
 byte[] digest = someDigestOf(message);
 Signature signer = Signature.getInstance("Ed448");
 signer.initSign(privateKey);
@@ -409,26 +409,26 @@ signer.update(digest);
 byte[] signature = signer.sign();
 ```
 
-Đoạn trên **không độc lập** vì `someDigestOf`, `message`, `privateKey` chưa được khai báo. Nó diễn đạt một kiểu sai tư duy, không phải mã khuyến nghị:
+The snippet above is **not standalone** because `someDigestOf`, `message`, and `privateKey` are undeclared. It illustrates a flawed mental model, not recommended code:
 
-- Ed448ph có **`PH(M)=SHAKE256(M,64)`** và **`phflag=1`** trong `dom4`.
-- Ed448 thuần ký một `digest` tùy ý vẫn có **`phflag=0`**, nên không thể thay cho Ed448ph.
-- Nếu bạn tính `SHAKE256(M,64)` rồi lại gọi `Signature` với `EdDSAParameterSpec(true)`, provider có thể **prehash lần thứ hai** (theo API nhận thông điệp gốc), khiến kết quả khác chuẩn.
-- Thao tác `SHA256withEd448` không phải tên chuẩn JCA để chọn prehash; Ed448 dùng SHAKE256 nội bộ theo RFC 8032.
+- Ed448ph has **`PH(M)=SHAKE256(M,64)`** and **`phflag=1`** in `dom4`.
+- Pure Ed448 signing an arbitrary `digest` still has **`phflag=0`**, so it cannot stand in for Ed448ph.
+- If you compute `SHAKE256(M,64)` and then call `Signature` with `EdDSAParameterSpec(true)`, the provider may **prehash a second time** (since the API expects the original message), yielding a non-standard result.
+- `SHA256withEd448` is not a standard JCA name to select prehash; Ed448 uses SHAKE256 internally per RFC 8032.
 
-**Đúng:** đưa **thông điệp gốc** vào `update(message)` và cấu hình `EdDSAParameterSpec(true, context)`. Để đối chiếu với một thư viện nhận **digest đã prehash** theo API riêng, phải đọc chính xác hợp đồng của thư viện đó; không thể coi các API tự động tương đương.
+**Right approach:** feed the **original message** into `update(message)` and configure `EdDSAParameterSpec(true, context)`. To interoperate with a library that takes a **prehashed digest** under its own API, read that library's exact contract; never assume APIs are automatically equivalent.
 
-### 9.1. Prehash có luôn giảm bộ nhớ?
+### 9.1. Does Prehash Always Reduce Memory?
 
-Không có bảo đảm. `Signature.update` cho phép đưa nhiều khối byte, nhưng cách provider xử lý buffering và prehash là chi tiết triển khai. Prehash có thể hữu ích trong một số thiết kế ký dữ liệu lớn/phân luồng, nhưng **không nên chọn Ed448ph chỉ vì file lớn** hoặc giả định mọi triển khai hỗ trợ streaming cùng một kiểu. Hãy chọn theo protocol, provider và kết quả benchmark/kiểm thử đúng mode.
+No guarantee. `Signature.update` accepts multiple byte chunks, but how a provider handles buffering and prehashing is an implementation detail. Prehash can help in certain large-data/streaming signing designs, yet **you should not choose Ed448ph just because a file is large** or assume every implementation streams in the same way. Choose based on protocol, provider, and benchmark/test results for the exact mode.
 
-### 9.2. Tính quyết định của chữ ký không thay cho bảo vệ khóa
+### 9.2. Determinism of Signatures Does Not Replace Key Protection
 
-Ed448/Ed448ph không đòi hỏi mỗi lần ký phải tự tạo nonce ngẫu nhiên mới ở tầng ứng dụng, nhưng **KeyPairGenerator vẫn phải dùng nguồn ngẫu nhiên mật mã an toàn**, private key cần được bảo vệ và provider cần đáp ứng yêu cầu chống side channel. Deterministic không có nghĩa rằng lặp lại chữ ký làm giảm trách nhiệm quản lý key, chống replay hoặc kiểm soát quyền ký.
+Ed448/Ed448ph does not require the application layer to generate a fresh random nonce per signature, yet **`KeyPairGenerator` must still use a cryptographically secure random source**, private keys must be protected, and the provider must meet side-channel protections. Being deterministic does not reduce key management responsibilities, anti-replay needs, or signing authorization checks.
 
-## 10. Chuẩn hóa giao thức khi truyền chữ ký có context
+## 10. Protocol Standardization When Transmitting Context-Bearing Signatures
 
-Một giao thức dùng Ed448/Ed448ph cần có **metadata đủ rõ**, thí dụ về mặt mô hình:
+A protocol using Ed448/Ed448ph needs **clear metadata**, for example conceptually:
 
 ```text
 version:          1
@@ -437,127 +437,127 @@ mode:             pure | prehash
 context-encoding: UTF-8
 context:          billing:v1
 key-id:           signing-key-2026-01
-message:          bytes theo canonicalization đã quy định
-signature:        114 bytes (thường truyền Base64 trong JSON)
+message:          bytes per specified canonicalization
+signature:        114 bytes (often Base64-encoded in JSON)
 ```
 
-Đây là **mô tả trường hợp**, không phải tiêu chuẩn định dạng sẵn có trong JCA. Các trường cần được ràng buộc bằng hợp đồng giao thức, và dữ liệu version/algorithm/context/key-id quan trọng nên được **xác thực/ràng buộc** để chống sửa metadata và nhầm mục đích. Khi cần, hãy đưa purpose/version vào **chính bytes được ký**, đồng thời dùng context như miền mật mã được quy định.
+This is a **case illustration**, not a built-in JCA format standard. Fields must be bound by a protocol contract, and critical version/algorithm/context/key-id data should be **authenticated/bound** to prevent metadata tampering and purpose confusion. When needed, include purpose/version in the **signed bytes themselves**, while also using context as the prescribed cryptographic domain.
 
-**Không trao cho người nhận một mode tùy chọn không kiểm soát:** nếu nhận `mode` từ JSON, phải kiểm tra nó trong allowlist/chính sách của endpoint. Không tự chuyển từ Ed448ph sang Ed448 khi chữ ký đầu tiên thất bại chỉ để “tăng tương thích”.
+**Never let the recipient accept an unchecked arbitrary mode:** if receiving `mode` from JSON, validate it against the endpoint's allowlist/policy. Never fall back from Ed448ph to Ed448 when the first signature fails just to "improve compatibility."
 
-### 10.1. Nên chọn context như thế nào?
+### 10.1. How Should Context Be Chosen?
 
-Context tốt thường:
+Good contexts are usually:
 
-- Ngắn, ổn định, độc nhất theo **mục đích sử dụng**.
-- Chỉ gồm bytes được mô tả rõ, ví dụ ASCII token hoặc UTF-8 chuẩn hóa.
-- Có version khi semantics thay đổi, ví dụ `billing:invoice:v1`.
-- Được cấu hình đồng bộ ở signer/verifier.
-- Không dùng làm kho chứa toàn bộ message hoặc bí mật; message vẫn phải ký riêng.
-- Có chính sách đổi phiên bản, thu hồi key và tránh dùng sai domain.
+- Short, stable, and unique per **usage purpose**.
+- Composed only of clearly specified bytes, such as ASCII tokens or normalized UTF-8.
+- Versioned when semantics change, e.g., `billing:invoice:v1`.
+- Configured consistently on both signer and verifier.
+- Not used to store the whole message or secrets; the message must still be signed separately.
+- Governed by versioning, key revocation, and domain-misuse policies.
 
-Nếu một bên có context `"billing:v1"` và bên còn lại có `"billing:v1\n"`, hai context **khác nhau**. Bên nhận không nên tự `trim` context từ message chưa tin cậy trừ khi giao thức quy định chính xác quy trình canonicalization.
+If one side has context `"billing:v1"` and the other has `"billing:v1\n"`, the two contexts are **different**. The recipient should not automatically `trim` a context from an untrusted message unless the protocol explicitly specifies canonicalization rules.
 
-### 10.2. Context có giải quyết replay không?
+### 10.2. Does Context Solve Replay?
 
-Không. Nếu một yêu cầu đã ký ở `billing:v1` được gửi lại nguyên vẹn đến **cùng endpoint và cùng context**, chữ ký vẫn có thể hợp lệ. Replay protection cần thêm request ID/nonce, timestamp, expiration, sequence, idempotency key hoặc state của người nhận. Context chỉ giới hạn **miền** của chữ ký.
+No. If a request signed under `billing:v1` is resent verbatim to the **same endpoint with the same context**, the signature can still verify. Replay protection requires request IDs/nonces, timestamps, expirations, sequence numbers, idempotency keys, or recipient state. Context only bounds the **domain** of the signature.
 
-### 10.3. Context có cho phép tái sử dụng khóa Ed448 giữa nhiều hệ thống?
+### 10.3. Does Context Allow Reusing an Ed448 Key Across Many Systems?
 
-Có thể dùng chung một key trong nhiều miền có context khác nhau nếu giao thức/chính sách cho phép và mọi bên áp dụng đúng, nhưng **không** phải là lời khuyên mặc định dùng chung private key ở mọi hệ thống. Tách khóa theo service, mục đích, môi trường hoặc cấp độ quyền vẫn là một biện pháp quản lý rủi ro quan trọng, nhất là khi sự cố lộ private key ở một miền có thể ảnh hưởng các miền khác.
+Sharing a key across multiple domains with distinct contexts is possible if the protocol/policy allows it and all parties apply it properly, but it is **not** a default recommendation to share private keys across every system. Separating keys by service, purpose, environment, or privilege tier remains an important risk-management measure, especially since a private key compromise in one domain affects the other domains.
 
-## 11. Lưu ý đặc biệt khi làm việc với Ed25519
+## 11. Special Notes When Also Working with Ed25519
 
-Bài này tập trung **Ed448**, nhưng một thư viện generic hỗ trợ cả Ed25519 cần hiểu rằng **context vắng mặt vs context rỗng** có ngữ nghĩa khác đáng kể.
+This lesson focuses on **Ed448**, but a generic library supporting Ed25519 as well must understand that **absent context vs. empty context** carries significantly different semantics.
 
-Theo RFC 8032 và Java `EdDSAParameterSpec`:
+Per RFC 8032 and Java `EdDSAParameterSpec`:
 
-- **Ed25519 thuần**: `prehash=false`, **không cung cấp context**.
-- **Ed25519ctx**: `prehash=false`, **có context** (RFC khuyến nghị context không rỗng); việc truyền mảng context rỗng vẫn không nên mặc nhiên coi là Ed25519 thuần.
-- **Ed25519ph**: `prehash=true` và context nếu giao thức quy định.
-- **Ed448 thuần**: `prehash=false` và context có thể rỗng.
-- **Ed448ph**: `prehash=true` và context có thể rỗng.
+- **Pure Ed25519**: `prehash=false`, **no context provided**.
+- **Ed25519ctx**: `prehash=false`, **context provided** (RFC recommends non-empty context); passing an empty context array still should not be assumed to be pure Ed25519.
+- **Ed25519ph**: `prehash=true` and context if specified by the protocol.
+- **Pure Ed448**: `prehash=false` and context may be empty.
+- **Ed448ph**: `prehash=true` and context may be empty.
 
-**Đừng viết helper chung** tự thay mọi `null` context bằng `new byte[0]` mà không giữ lại thông tin context có/không: đối với Ed25519 nó có thể thay đổi mode mà người gọi yêu cầu. Trên Ed448 hai trạng thái đưa về context rỗng theo RFC, nhưng một API đa thuật toán vẫn cần biểu diễn rõ khác biệt.
+**Do not write a generic helper** that turns every `null` context into `new byte[0]` without preserving whether context was present/absent: for Ed25519 it can silently alter the mode requested by the caller. On Ed448 both states resolve to an empty context per the RFC, yet a multi-algorithm API must still represent the distinction clearly.
 
-## 12. Kiểm tra runtime provider và ngoại lệ
+## 12. Runtime Provider Checks and Exceptions
 
-JCA sử dụng các **security provider**. Oracle/OpenJDK thường có `SunEC` hỗ trợ Ed448 cùng `EdDSAParameterSpec`; nhưng môi trường FIPS, HSM/KMS, bản dựng `jlink` tối giản hoặc JVM của nhà cung cấp khác có thể không hỗ trợ mọi mode/context.
+JCA uses **security providers**. Oracle/OpenJDK normally includes `SunEC` supporting Ed448 with `EdDSAParameterSpec`; however, FIPS environments, HSMs/KMSs, minimal `jlink` images, or other vendor JVMs may not support every mode/context.
 
-Những lỗi cần phân biệt:
+Errors to distinguish:
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | Handling |
 |---|---|---|
-| `NoSuchAlgorithmException` với `"Ed448"` | Provider không có Signature hoặc KeyPairGenerator Ed448 | Kiểm tra phiên bản JDK, modules/provider thực, chọn giải pháp đúng policy |
-| `InvalidAlgorithmParameterException` khi `Signature.setParameter` | Provider từ chối `EdDSAParameterSpec` hoặc mode/context không hỗ trợ | Kiểm tra tên thuật toán, provider và mode; không tự downgrade |
-| `InvalidParameterException` từ constructor `EdDSAParameterSpec` | Context dài **hơn 255 byte** | Ràng buộc `bytes.length <= 255`, không dùng `String.length()` |
-| `NullPointerException` ở constructor hai tham số | Truyền `null` làm `byte[] context` | Dùng constructor một tham số nếu **không cung cấp context** |
-| `InvalidKeyException` khi `initSign/initVerify` | Dùng sai key/curve hoặc provider từ chối | Kiểm tra Ed448 private/public key, nguồn khóa, key usage |
-| `verify` trả `false` | Message/context/prehash/key không khớp hoặc chữ ký bị sửa | Kiểm tra **byte chính xác**, mode, key ID, không thử fallback tùy tiện |
-| `SignatureException` | Input chữ ký sai định dạng, thao tác Signature không hợp lệ hoặc lỗi provider | Phân biệt trường hợp lỗi xử lý với xác minh thông thường ra false |
-| `"Ed448ph"` không được nhận diện | Không phải tên thuật toán `Signature` chuẩn độc lập | Dùng `Signature("Ed448")` + `EdDSAParameterSpec(true, ...)` |
-| Không tương thích với thư viện ngoài Java | Khác protocol profile, context byte encoding, mode hoặc wire format | Dùng RFC 8032 test vectors/cross-language tests, ghi rõ context |
-| Đúng chữ ký nhưng sai người ký | Public key không được xác thực nguồn gốc | Kiểm tra trust store, certificate/key registry, key ID và chính sách quyền |
+| `NoSuchAlgorithmException` for `"Ed448"` | Provider lacks Ed448 Signature or KeyPairGenerator | Check JDK version, actual modules/providers, pick a policy-compliant solution |
+| `InvalidAlgorithmParameterException` in `Signature.setParameter` | Provider rejects `EdDSAParameterSpec` or unsupported mode/context | Check algorithm name, provider, and mode; do not downgrade |
+| `InvalidParameterException` from `EdDSAParameterSpec` constructor | Context longer than **255 bytes** | Enforce `bytes.length <= 255`, never use `String.length()` |
+| `NullPointerException` in two-parameter constructor | Passing `null` as `byte[] context` | Use the one-parameter constructor when **not supplying context** |
+| `InvalidKeyException` on `initSign/initVerify` | Wrong key/curve or rejected by provider | Check Ed448 private/public key, key origin, key usage |
+| `verify` returns `false` | Message/context/prehash/key mismatch or tampered signature | Check **exact bytes**, mode, key ID, do not try arbitrary fallbacks |
+| `SignatureException` | Malformed signature input, invalid Signature state/operation, or provider error | Distinguish processing errors from normal `false` verification |
+| `"Ed448ph"` not recognized | Not a standalone standard `Signature` algorithm name | Use `Signature("Ed448")` + `EdDSAParameterSpec(true, ...)` |
+| Incompatible with non-Java library | Different protocol profile, context byte encoding, mode, or wire format | Use RFC 8032 test vectors / cross-language tests, document context explicitly |
+| Valid signature but wrong signer | Public key source not authenticated | Check trust store, certificate/key registry, key ID, and permission policies |
 
-**Giới hạn của `verify(...)`:** giá trị `true` chỉ chứng minh chữ ký hợp lệ theo thuật toán/khóa/dữ liệu/đúng tham số. Chính ứng dụng phải xác thực **nguồn public key**, tính hợp lệ của nghiệp vụ, nonce, permissions và anti-replay.
+**Limitation of `verify(...)`:** a `true` return only proves the signature is valid for the algorithm/key/data/parameters. The application itself must verify the **public key's origin**, business validity, nonces, permissions, and anti-replay.
 
-### Bài toán FIPS và hậu lượng tử
+### FIPS and Post-Quantum Considerations
 
-Tên `Ed448` trong JCA **không tự chứng minh** provider hoặc deployment đạt yêu cầu FIPS/compliance. Phải kiểm tra chính **module/provider được chứng nhận**, chế độ vận hành và chính sách thuật toán tương ứng.
+The name `Ed448` in JCA **does not by itself prove** that a provider or deployment meets FIPS/compliance requirements. You must verify the exact **certified module/provider**, operating mode, and applicable algorithm policies.
 
-Ed448 và Ed448ph là chữ ký dựa trên ECC **không hậu lượng tử**. Nếu hệ thống cần an toàn trước đối thủ có máy tính lượng tử đủ lớn, phải đánh giá các thuật toán chữ ký hậu lượng tử/giải pháp chuyển đổi theo tiêu chuẩn và độ hỗ trợ hiện hành, không coi Ed448ph là “biến thể hậu lượng tử”.
+Ed448 and Ed448ph are ECC-based signatures and are **not post-quantum**. If a system needs security against adversaries with sufficiently large quantum computers, evaluate post-quantum signature algorithms / migration paths according to current standards and support—do not treat Ed448ph as a "post-quantum variant."
 
-## 13. Kế hoạch kiểm thử đầy đủ
+## 13. Comprehensive Testing Plan
 
-Một bộ test không nên chỉ ký rồi verify trong cùng function — điều đó có thể bỏ sót lỗi context hoặc lựa chọn mode.
+A test suite should not merely sign and verify inside the same function—that can miss context or mode selection bugs.
 
-**Nhóm kiểm thử có kết quả quyết định được:**
+**Deterministic test group:**
 
-1. **Đúng Ed448, context rỗng**: ký/verify cùng khóa, cùng message → `true`.
-2. **Không cung cấp context vs context rỗng**: với Ed448 thuần trên provider phù hợp RFC → cùng kết quả, nhưng `getContext().isPresent()` khác.
-3. **Context đúng**: `billing:v1` ở cả hai phía → `true`.
-4. **Context sai**: `billing:v1` ký, `shipping:v1` verify → `false`.
-5. **Bỏ context**: ký với `billing:v1`, verify với context rỗng → `false`.
-6. **Thông điệp thay đổi**: giữ key/context nhưng đổi một byte message → không xác minh được.
-7. **Ed448ph đúng**: `prehash=true` ở cả hai phía, context giống hệt → `true`.
-8. **Sai mode**: ký pure, verify prehash hoặc ngược lại → không xác minh được.
-9. **Giới hạn context**: `255` byte chấp nhận, `256` byte ném `InvalidParameterException`.
-10. **Defensive copy**: sửa byte array đưa vào constructor/nhận từ `getContext()` không thay spec gốc.
-11. **UTF-8**: context chứa tiếng Việt kiểm tra độ dài **byte**, không độ dài ký tự.
-12. **Wrong public key**: tạo hai cặp Ed448, ký bằng private key của A và verify bằng public key của B → không hợp lệ.
-13. **Protocol interop**: sử dụng RFC 8032 test vectors cho Ed448, Ed448ph và context không rỗng; thử một implementation ngoài Java khi yêu cầu tích hợp.
+1. **Valid Ed448, empty context**: sign/verify same key, same message → `true`.
+2. **No context supplied vs. empty context**: for pure Ed448 on an RFC-compliant provider → identical signature result, while `getContext().isPresent()` differs.
+3. **Matching context**: `billing:v1` on both sides → `true`.
+4. **Wrong context**: signed with `billing:v1`, verified with `shipping:v1` → `false`.
+5. **Omitted context**: signed with `billing:v1`, verified with empty context → `false`.
+6. **Modified message**: keep key/context, flip one byte of message → fails verification.
+7. **Valid Ed448ph**: `prehash=true` on both sides, identical context → `true`.
+8. **Wrong mode**: sign pure, verify prehash or vice versa → fails verification.
+9. **Context bounds**: `255` bytes accepted, `256` bytes throws `InvalidParameterException`.
+10. **Defensive copy**: mutating the byte array passed to constructor or returned from `getContext()` does not alter the original spec.
+11. **UTF-8**: context containing Vietnamese characters checks **byte** length, not character length.
+12. **Wrong public key**: generate two Ed448 pairs, sign with A's private key and verify with B's public key → invalid.
+13. **Protocol interop**: use RFC 8032 test vectors for Ed448, Ed448ph, and non-empty context; test a non-Java implementation when integration is required.
 
-**Nhóm kiểm thử ranh giới nghiệp vụ:** xác thực key registry, key rotation, alias context, version của message canonicalization, replay protection, signature encoding và metadata. Không chấp nhận “tự thử hết mode/context” như một cách fallback.
+**Business boundary test group:** validate key registry, key rotation, context aliases, message canonicalization version, replay protection, signature encoding, and metadata. Never accept "try every mode/context" as a fallback strategy.
 
-### Test vector RFC 8032
+### RFC 8032 Test Vectors
 
-RFC 8032 mục 7 cung cấp **test vectors cố định** cho Ed448 và Ed448ph, có trường context trong những trường hợp phù hợp. Khi cần kiểm tra interoperability cao hơn một test ký/verify trong cùng JVM, hãy dùng vector có **private seed, public key, message, context và signature** đã định nghĩa, nhưng tuyệt đối không dùng seed của test vector làm khóa sản xuất.
+RFC 8032 Section 7 provides **fixed test vectors** for Ed448 and Ed448ph, including context fields in applicable cases. When deeper interoperability testing beyond same-JVM sign/verify is required, use vectors with defined **private seed, public key, message, context, and signature**, but never use test-vector seeds as production keys.
 
-## 14. Checklist thiết kế Ed448/Ed448ph an toàn
+## 14. Checklist for Secure Ed448/Ed448ph Design
 
-- [ ] Chọn thuật toán **Ed448** theo policy và kiểm tra provider hỗ trợ.
-- [ ] Xác định **pure hay prehash** ở mức protocol, không đoán từ byte chữ ký.
-- [ ] Ghi rõ **context encoding**, giá trị context và version; giới hạn **255 byte**.
-- [ ] Chọn `EdDSAParameterSpec(false/true, context)` tường minh khi có context.
-- [ ] Nếu không có context, phân biệt **constructor một tham số** với **mảng rỗng hai tham số**, nhất là ở API hỗ trợ Ed25519.
-- [ ] Bên ký và bên xác minh dùng cùng `prehash`, context bytes và message bytes.
-- [ ] Không tự prehash thông điệp rồi để `Signature` prehash tiếp.
-- [ ] Không tự prepend `dom4` hoặc context vào message để giả lập RFC 8032.
-- [ ] Không xem context là nonce, khóa bí mật hay cơ chế anti-replay.
-- [ ] Bảo vệ private key và kiểm tra trust của public key, key ID, quyền ký.
-- [ ] Từ chối thuật toán/mode/context không được phép, không fallback tự động khi verify thất bại.
-- [ ] Kiểm thử với JDK/provider thật, RFC test vectors và bên nhận thực tế.
+- [ ] Select **Ed448** per policy and verify provider support.
+- [ ] Define **pure vs. prehash** at the protocol level, never guess from signature bytes.
+- [ ] Document **context encoding**, context value, and version; enforce the **255-byte** limit.
+- [ ] Explicitly select `EdDSAParameterSpec(false/true, context)` when context is used.
+- [ ] When no context is used, distinguish the **one-parameter constructor** from a **two-parameter empty array**, especially in APIs supporting Ed25519.
+- [ ] Signer and verifier use the exact same `prehash`, context bytes, and message bytes.
+- [ ] Do not prehash the message manually and let `Signature` prehash again.
+- [ ] Do not manually prepend `dom4` or context to the message to mimic RFC 8032.
+- [ ] Do not treat context as a nonce, secret key, or anti-replay mechanism.
+- [ ] Protect private keys and verify public key trust, key ID, and signing permissions.
+- [ ] Reject disallowed algorithms/modes/contexts; do not auto-fallback when verification fails.
+- [ ] Test against real JDK/provider, RFC test vectors, and real recipients.
 
-## 15. Kết luận và tài liệu chính thức
+## 15. Conclusion and Official References
 
-**Ed448** và **Ed448ph** dùng cùng đường cong/chữ ký 114 byte nhưng khác **`phflag` và prehash**: pure dùng message gốc `PH(M)=M`, còn Ed448ph dùng `SHAKE256(M,64)` trước phần xử lý mật mã nội bộ. **Context** ràng buộc chữ ký với miền sử dụng, tối đa **255 byte** và phải khớp byte-for-byte khi verify.
+**Ed448** and **Ed448ph** use the same curve and 114-byte signature, but differ in **`phflag` and prehash**: pure uses the original message `PH(M)=M`, while Ed448ph uses `SHAKE256(M,64)` prior to internal cryptographic processing. **Context** binds the signature to its usage domain, up to **255 bytes**, and must match byte-for-byte during verification.
 
-Trong **Java 15+**, dùng **`Signature("Ed448")`** và **`EdDSAParameterSpec(prehash, context)`**, truyền **message gốc** cho provider và chọn cùng tham số ở hai phía. Riêng Ed448 theo RFC, context mặc định rỗng và context rỗng tường minh tương đương về mật mã, nhưng **`Optional.empty()` và `Optional.of(new byte[0])` vẫn khác nhau về hình thức API**. Không mở rộng quy tắc đó một cách mù quáng sang Ed25519ctx.
+In **Java 15+**, use **`Signature("Ed448")`** and **`EdDSAParameterSpec(prehash, context)`**, pass the **original message** to the provider, and use matching parameters on both sides. Specifically for Ed448 per the RFC, default empty context and explicit empty context are cryptographically equivalent, yet **`Optional.empty()` and `Optional.of(new byte[0])` remain distinct at the API level**. Do not blindly extend that equivalence rule to Ed25519ctx.
 
-Tài liệu chuẩn đang áp dụng:
+Applicable standards and documentation:
 
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032.html): mục 2 (`dom4`), 5.2 (Ed448 và Ed448ph), 7 (test vectors).
-- [Oracle Java SE 26 — `EdDSAParameterSpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): constructors, prehash, context và giới hạn 255 byte.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm](https://www.rfc-editor.org/rfc/rfc8032.html): Section 2 (`dom4`), Section 5.2 (Ed448 and Ed448ph), Section 7 (test vectors).
+- [Oracle Java SE 26 — `EdDSAParameterSpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html): constructors, prehash, context, and 255-byte limit.
 - [Oracle Java SE 26 — `Signature`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html), [`NamedParameterSpec`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/NamedParameterSpec.html).
-- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): tên chuẩn EdDSA, Ed25519, Ed448.
-- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): tính năng được đưa vào Java 15; API vẫn là thành phần hiện hành của JCA.
+- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): standard names EdDSA, Ed25519, Ed448.
+- [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): feature introduced in Java 15; the API remains an active component of JCA.

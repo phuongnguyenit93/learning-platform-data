@@ -1,58 +1,58 @@
-# PriorityQueue và xử lý dữ liệu theo độ ưu tiên trong Java 27
+# PriorityQueue and Priority-Based Data Processing in Java 27
 
-`PriorityQueue<E>` trong `java.util` là một cấu trúc thuộc Java Collections Framework để chọn **phần tử có thứ tự ưu tiên cao nhất theo quy tắc so sánh do chương trình xác định**. Khác với queue FIFO (vào trước, ra trước), thứ tự lấy phần tử của `PriorityQueue` do **natural ordering** (`Comparable`) hoặc một `Comparator` quyết định.
+`PriorityQueue<E>` in `java.util` is a structure in the Java Collections Framework for selecting **the highest-priority element according to a comparison rule defined by the program**. Unlike a FIFO queue (first-in, first-out), `PriorityQueue`'s retrieval order is determined by **natural ordering** (`Comparable`) or a `Comparator`.
 
-Đối với Java 27, `PriorityQueue` là API Java SE ổn định, không phải tính năng preview. Ví dụ trong bài sử dụng generics, record, method reference và comparator đã được hỗ trợ chính thức; không dựa vào kỹ thuật lỗi thời. Bài học đi từ khái niệm priority heap đến cách thiết kế hàng đợi tác vụ, Top-K và những lưu ý khi dùng trong hệ thống thực tế.
+For Java 27, `PriorityQueue` is a stable Java SE API, not a preview feature. Examples in this lesson use generics, records, method references, and comparators that are officially supported; they do not rely on obsolete techniques. The lesson moves from the priority heap concept to designing task queues, Top-K algorithms, and practical operational considerations.
 
-## 1. Hiểu đúng priority queue và phần tử đầu hàng đợi
+## 1. Understanding priority queues and the queue head
 
-Giả sử một hệ thống có ba yêu cầu:
+Suppose a system has three requests:
 
-- Yêu cầu A: mức ưu tiên 3 (thấp).
-- Yêu cầu B: mức ưu tiên 1 (khẩn cấp).
-- Yêu cầu C: mức ưu tiên 2 (trung bình).
+- Request A: priority level 3 (low).
+- Request B: priority level 1 (urgent).
+- Request C: priority level 2 (medium).
 
-Nếu quy ước **số nhỏ hơn là khẩn cấp hơn**, thứ tự xử lý cần là **B → C → A**, dù A được đưa vào trước. Với `PriorityQueue`, ta khai báo thứ tự so sánh tương ứng rồi gọi `poll()` để lấy từng yêu cầu.
+Under the convention that **a smaller number means higher urgency**, the required processing order is **B → C → A**, even though A arrived first. With `PriorityQueue`, we declare the corresponding comparison order and call `poll()` to retrieve each request.
 
-Theo đặc tả `PriorityQueue` của Java SE 27:
+Per the Java SE 27 `PriorityQueue` specification:
 
-- Queue dựa trên **priority heap**; phần tử đầu (*head*) là phần tử **nhỏ nhất theo comparator/natural ordering**.
-- `offer`/`add` thêm phần tử và duy trì thuộc tính heap.
-- `peek` xem phần tử đầu mà không xóa; `poll` lấy và xóa phần tử đầu.
-- Không bảo đảm thứ tự FIFO cho các phần tử có thứ tự so sánh bằng nhau.
-- Không cho phép phần tử `null`. Nếu không cung cấp comparator, các phần tử cần có natural ordering so sánh được với nhau.
-- Cấu trúc **không giới hạn số phần tử theo API** (*unbounded*), nhưng vẫn chịu giới hạn bộ nhớ thực tế.
-- Không đồng bộ hóa nội bộ để nhiều thread cùng sửa an toàn.
+- The queue is backed by a **priority heap**; the head element (*head*) is the **least element according to the comparator/natural ordering**.
+- `offer`/`add` inserts an element and maintains the heap property.
+- `peek` inspects the head without removing it; `poll` retrieves and removes the head.
+- FIFO order is not guaranteed for elements that compare equal.
+- `null` elements are disallowed. If no comparator is supplied, elements must have a mutually comparable natural ordering.
+- The structure is **unbounded by the API**, though still constrained by actual memory.
+- Not internally synchronized for safe concurrent modification by multiple threads.
 
-### 1.1. Min-heap không phải danh sách đã sắp xếp
+### 1.1. A min-heap is not a sorted list
 
-Một **min-heap** bảo đảm phần tử ở gốc nhỏ hơn hoặc bằng các phần tử con theo quy tắc so sánh, nhưng **không** bảo đảm các phần tử còn lại nằm theo thứ tự tăng dần khi duyệt bằng iterator.
+A **min-heap** guarantees that the root element is less than or equal to its children under the comparison rule, but it **does not** guarantee that remaining elements appear in ascending order when traversed with an iterator.
 
-Một cách hình dung với các số `[2, 4, 3, 9, 8, 7]`:
+One way to visualize the numbers `[2, 4, 3, 9, 8, 7]`:
 
 ```text
-          2        ← phần tử nhỏ nhất ở gốc
+          2        ← smallest element at root
         /   \
        4     3
       / \   /
      9   8 7
 
-    2 ≤ 4 và 2 ≤ 3
-    4 ≤ 9 và 4 ≤ 8
+    2 ≤ 4 and 2 ≤ 3
+    4 ≤ 9 and 4 ≤ 8
     3 ≤ 7
 ```
 
-Cây trên chỉ minh họa thuộc tính heap; **không phải biểu diễn bộ nhớ hoặc thứ tự nội bộ được Java cam kết**. Khi thêm/xóa, cấu trúc có thể được sắp xếp lại để giữ bất biến heap.
+The tree above illustrates only the heap property; it is **not a memory layout or internal ordering guaranteed by Java**. On additions/removals, the structure may be rearranged to preserve the heap invariant.
 
-Vì thế:
+Therefore:
 
-- `peek()` cho biết phần tử được ưu tiên tiếp theo.
-- Liên tục `poll()` cho ra các phần tử theo thứ tự ưu tiên.
-- `iterator()`, `forEach`, `toArray()`, `toString()` và `stream()` **không được xem là một cách lấy toàn bộ phần tử theo thứ tự ưu tiên**.
+- `peek()` shows the next priority element.
+- Repeatedly calling `poll()` yields elements in priority order.
+- `iterator()`, `forEach`, `toArray()`, `toString()`, and `stream()` **must not be treated as a way to retrieve all elements in priority order**.
 
-## 2. Tạo PriorityQueue và sử dụng các thao tác cơ bản
+## 2. Creating a PriorityQueue and using basic operations
 
-Ví dụ chạy độc lập với JDK 27:
+Standalone example runnable on JDK 27:
 
 ```java
 // File: PriorityNumbersDemo.java
@@ -68,68 +68,68 @@ public class PriorityNumbersDemo {
         queue.offer(3);
         queue.offer(1);
 
-        System.out.println("Số lượng: " + queue.size());
-        System.out.println("Đầu hàng đợi: " + queue.peek());
+        System.out.println("Count: " + queue.size());
+        System.out.println("Queue head: " + queue.peek());
 
         Integer next;
         while ((next = queue.poll()) != null) {
-            System.out.println("Xử lý: " + next);
+            System.out.println("Processing: " + next);
         }
 
-        System.out.println("Đã rỗng: " + queue.isEmpty());
+        System.out.println("Is empty: " + queue.isEmpty());
     }
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Số lượng: 5
-Đầu hàng đợi: 1
-Xử lý: 1
-Xử lý: 3
-Xử lý: 3
-Xử lý: 5
-Xử lý: 8
-Đã rỗng: true
+Count: 5
+Queue head: 1
+Processing: 1
+Processing: 3
+Processing: 3
+Processing: 5
+Processing: 8
+Is empty: true
 ```
 
-`Integer` có natural ordering tăng dần, nên phần tử đầu là số nhỏ nhất. Queue cho phép giá trị lặp lại: hai số `3` đều được giữ và được lấy ra. `poll()` trả `null` khi rỗng; vì `PriorityQueue` cấm chứa phần tử `null`, vòng lặp có thể dùng giá trị trả về để kết thúc.
+`Integer` has ascending natural ordering, so the head is the smallest number. The queue permits duplicate values: both `3`s are kept and retrieved. `poll()` returns `null` when empty; because `PriorityQueue` forbids `null` elements, the loop can safely use the return value to terminate.
 
-### 2.1. Các cặp phương thức của Queue
+### 2.1. Queue method pairs
 
-`PriorityQueue` triển khai interface `Queue<E>`. Interface này cung cấp các cặp phương thức có cùng mục đích nhưng **khác cách xử lý khi thất bại/rỗng**.
+`PriorityQueue` implements the `Queue<E>` interface. This interface provides method pairs with the same purpose but **different behavior on failure/emptiness**.
 
-| Mục đích | Trả giá trị đặc biệt | Phiên bản ném exception | Đặc điểm với PriorityQueue |
+| Purpose | Returns Special Value | Exception-Throwing Version | PriorityQueue Specifics |
 | --- | --- | --- | --- |
-| Thêm phần tử | `offer(e)` | `add(e)` | Cả hai thêm theo mức ưu tiên; không dùng giá trị `false` làm tín hiệu queue đã đầy vì PriorityQueue không có giới hạn dung lượng logic |
-| Xem head | `peek()` trả `null` nếu rỗng | `element()` ném `NoSuchElementException` nếu rỗng | Không xóa phần tử |
-| Lấy và xóa head | `poll()` trả `null` nếu rỗng | `remove()` ném `NoSuchElementException` nếu rỗng | Có điều chỉnh lại heap sau khi xóa |
-| Xóa phần tử cụ thể | — | `remove(Object)` trả `boolean` | Xóa một phần tử bằng nhau theo `equals`; **khác** `remove()` không tham số |
-| Kiểm tra sự hiện diện | `contains(Object)` | — | Quét theo `equals`, không tìm kiếm nhị phân theo comparator |
-| Kiểm tra kích thước | `size()` | — | Trả số phần tử hiện có |
-| Xem cách so sánh | `comparator()` | — | Trả comparator đã cấu hình hoặc `null` nếu dùng natural ordering |
+| Insert element | `offer(e)` | `add(e)` | Both insert by priority; do not treat `false` as a "queue full" signal since PriorityQueue has no logical capacity cap |
+| Inspect head | `peek()` returns `null` if empty | `element()` throws `NoSuchElementException` if empty | Does not remove element |
+| Retrieve and remove head | `poll()` returns `null` if empty | `remove()` throws `NoSuchElementException` if empty | Re-adjusts heap after removal |
+| Remove specific element | — | `remove(Object)` returns `boolean` | Removes one element equal under `equals`; **distinct** from zero-arg `remove()` |
+| Check presence | `contains(Object)` | — | Scans using `equals`, not binary search by comparator |
+| Check size | `size()` | — | Returns current element count |
+| Inspect comparator | `comparator()` | — | Returns configured comparator or `null` if using natural ordering |
 
-Nếu queue có thể rỗng trong luồng làm việc bình thường, `poll()` và `peek()` thường thuận tiện. Nếu phần tử bắt buộc phải tồn tại tại điểm gọi, `remove()` hoặc `element()` khiến vi phạm giả định lộ rõ bằng exception.
+If the queue can legitimately be empty in normal workflow, `poll()` and `peek()` are usually convenient. If an element must exist at the call site, `remove()` or `element()` surfaces violated assumptions loudly via an exception.
 
-### 2.2. Độ phức tạp theo tài liệu Java SE 27
+### 2.2. Complexity per Java SE 27 documentation
 
-| Thao tác | Độ phức tạp của triển khai PriorityQueue |
+| Operation | PriorityQueue Implementation Complexity |
 | --- | --- |
 | `offer(e)`, `add(e)` | `O(log n)` |
-| `poll()`, `remove()` (xóa head) | `O(log n)` |
+| `poll()`, `remove()` (remove head) | `O(log n)` |
 | `peek()`, `element()` | `O(1)` |
 | `size()` | `O(1)` |
 | `contains(Object)` | `O(n)` |
 | `remove(Object)` | `O(n)` |
 
-Với `n` là số phần tử. Các độ phức tạp trên là ghi chú triển khai trong API của `PriorityQueue`, không phải lời hứa rằng mọi `Queue` có cùng hiệu năng. Bất kỳ thao tác nào gọi comparator phức tạp cũng phải tính thêm chi phí so sánh.
+Where `n` is the number of elements. These complexities are implementation notes in `PriorityQueue`'s API docs, not a promise that every `Queue` has identical performance. Any operation invoking a complex comparator must also account for comparison cost.
 
-## 3. Điều khiển mức ưu tiên bằng Comparable và Comparator
+## 3. Controlling priority with Comparable and Comparator
 
-### 3.1. Natural ordering: phần tử nhỏ nhất đi trước
+### 3.1. Natural ordering: smallest element first
 
-Khi không truyền comparator:
+When no comparator is passed:
 
 ```java
 PriorityQueue<Integer> minQueue = new PriorityQueue<>();
@@ -142,9 +142,9 @@ System.out.println(minQueue.poll()); // 20
 System.out.println(minQueue.poll()); // 30
 ```
 
-Các kiểu như `Integer` và `String` có natural ordering được định nghĩa qua `Comparable`. Với kiểu tự tạo không triển khai `Comparable`, nếu muốn dùng natural ordering phải tự cài đặt một quy tắc so sánh có ý nghĩa.
+Types such as `Integer` and `String` have natural ordering defined via `Comparable`. For custom types not implementing `Comparable`, you must implement a meaningful comparison rule if natural ordering is desired.
 
-Ví dụ:
+Example:
 
 ```java
 record Score(String student, int points) implements Comparable<Score> {
@@ -155,11 +155,11 @@ record Score(String student, int points) implements Comparable<Score> {
 }
 ```
 
-Quy tắc ở đây ưu tiên điểm thấp trước; các `Score` bằng điểm vẫn có thể ra theo thứ tự bất kỳ. Lưu ý `record` **không tự triển khai `Comparable`**: chỉ khi khai báo `implements Comparable<Score>` và cài đặt `compareTo` như trên thì mới dùng được natural ordering.
+The rule here prioritizes lower scores first; `Score` instances with equal points may come out in arbitrary order. Note that a `record` **does not automatically implement `Comparable`**: only by declaring `implements Comparable<Score>` and implementing `compareTo` as above can natural ordering be used.
 
-### 3.2. Max-heap: phần tử lớn nhất đi trước
+### 3.2. Max-heap: largest element first
 
-`PriorityQueue` luôn cho ra phần tử **nhỏ nhất theo thứ tự đã cấu hình**. Muốn lấy số lớn nhất trước, hãy **đảo comparator**:
+`PriorityQueue` always yields the **least element under its configured ordering**. To retrieve the largest number first, **reverse the comparator**:
 
 ```java
 import java.util.Comparator;
@@ -181,7 +181,7 @@ public class MaxQueueDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 30
@@ -189,16 +189,16 @@ Kết quả:
 10
 ```
 
-`Comparator.reverseOrder()` là cách rõ ràng để diễn đạt thứ tự giảm dần của các phần tử có natural ordering. Không cần đổi dữ liệu đầu vào thành số âm để giả lập max-heap.
+`Comparator.reverseOrder()` is a clear way to express descending order for types with natural ordering. There is no need to negate input numbers to simulate a max-heap.
 
-### 3.3. Comparator nhiều tiêu chí cho tác vụ thực tế
+### 3.3. Multi-criteria comparator for real-world tasks
 
-Giả sử hệ thống dùng quy ước:
+Suppose a system uses this convention:
 
-- Mức độ khẩn cấp `1` được xử lý trước `2`, rồi `3`.
-- Các tác vụ cùng mức ưu tiên được xử lý theo **số thứ tự tiếp nhận** (`sequence`), nhỏ trước lớn.
+- Urgency `1` is processed before `2`, then `3`.
+- Tasks with the same priority are processed by **intake sequence number** (`sequence`), smaller first.
 
-Mã đầy đủ:
+Complete code:
 
 ```java
 // File: PriorityTaskDemo.java
@@ -230,7 +230,7 @@ public class PriorityTaskDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 1: critical-incident
@@ -239,38 +239,38 @@ Kết quả:
 3: generate-report
 ```
 
-`Comparator.comparingInt(Task::priority)` quyết định tiêu chí chính; `thenComparingLong(Task::sequence)` quyết định thứ tự cho các trường hợp bằng nhau ở tiêu chí chính. `record` mang dữ liệu bất biến theo component, giúp bảo đảm các khóa so sánh không vô tình đổi trong lúc đang nằm trong queue.
+`Comparator.comparingInt(Task::priority)` defines the primary criterion; `thenComparingLong(Task::sequence)` breaks ties on the primary criterion. A `record` keeps component data immutable, ensuring comparison keys are not accidentally mutated while inside the queue.
 
-**Lưu ý về tính ổn định:** `PriorityQueue` không bảo đảm FIFO nếu comparator đánh giá hai phần tử bằng nhau. Ví dụ trên có kết quả xác định vì mọi `sequence` là duy nhất và không đổi. Nếu cả `priority` và `sequence` đều trùng, thứ tự giữa các tác vụ đó lại không được bảo đảm. Trong hệ thống đa luồng, bộ đếm thứ tự cần được tạo theo cách đồng bộ/atomic thích hợp.
+**Note on stability:** `PriorityQueue` does not guarantee FIFO when the comparator evaluates two elements as equal. The example above has deterministic output because every `sequence` is unique and unchanging. If both `priority` and `sequence` collide, relative order between those tasks is again unspecified. In multithreaded systems, sequence counters must be generated using appropriate synchronization or atomic operations.
 
-### 3.4. Quy tắc so sánh đúng và dễ bảo trì
+### 3.4. Writing accurate, maintainable comparison rules
 
-`Comparator` phải tạo ra thứ tự nhất quán: không tùy tiện thay đổi kết quả so sánh của cùng cặp phần tử trong thời gian chúng nằm trong queue.
+A `Comparator` must produce a consistent ordering: never arbitrarily change the comparison outcome for a pair of elements while they reside in the queue.
 
-- Ưu tiên `Comparator.comparingInt(...)`, `comparingLong(...)`, `thenComparing(...)` hoặc `Integer.compare(a, b)`.
-- Tránh viết `a.priority() - b.priority()`: phép trừ `int` có thể **overflow** và tạo thứ tự sai.
-- Đặt tiêu chí phụ đủ rõ khi cần kết quả lặp lại được (deterministic).
-- Tránh gọi I/O, tạo side effect hoặc đọc giá trị biến động theo thời gian từ comparator; heap giả định quy tắc so sánh nhất quán.
-- Hai phần tử có `compare(a,b) == 0` **không nhất thiết** có `a.equals(b) == true`. Queue cho phép phần tử trùng; nó **không phải Set**.
-- `PriorityQueue` cấm `null` bất kể comparator có xử lý null hay không.
+- Prefer `Comparator.comparingInt(...)`, `comparingLong(...)`, `thenComparing(...)`, or `Integer.compare(a, b)`.
+- Avoid writing `a.priority() - b.priority()`: `int` subtraction can **overflow** and invert ordering.
+- Add sufficiently specific tie-breakers whenever deterministic, repeatable results are required.
+- Avoid performing I/O, causing side effects, or reading time-varying values inside a comparator; heaps assume a consistent comparison rule.
+- Two elements with `compare(a,b) == 0` **do not necessarily** have `a.equals(b) == true`. A queue allows duplicates; it is **not a Set**.
+- `PriorityQueue` forbids `null` regardless of whether the comparator handles nulls.
 
-## 4. Duyệt và xuất dữ liệu đúng thứ tự ưu tiên
+## 4. Traversing and exporting data in true priority order
 
-Một lỗi phổ biến là tin rằng `for (E value : queue)` hoặc `queue.stream()` sẽ trả các phần tử theo thứ tự `poll()`. Điều này **không được bảo đảm**.
+A common mistake is believing `for (E value : queue)` or `queue.stream()` yields elements in `poll()` order. This is **not guaranteed**.
 
-Không nên sử dụng mã sau để hiển thị danh sách ưu tiên:
+Do not use the following code to display a prioritized list:
 
 ```java
-// Không bảo đảm thứ tự ưu tiên:
+// Does not guarantee priority order:
 for (Task task : tasks) {
     System.out.println(task);
 }
 
-// stream() cũng không cung cấp thứ tự ưu tiên sẵn có:
+// stream() also provides no inherent priority ordering:
 tasks.stream().forEach(System.out::println);
 ```
 
-### 4.1. Lấy theo thứ tự bằng poll — đồng thời xóa queue
+### 4.1. Polling in order — draining the queue
 
 ```java
 while (!queue.isEmpty()) {
@@ -278,9 +278,9 @@ while (!queue.isEmpty()) {
 }
 ```
 
-Mỗi lần `poll` lấy head, rồi duy trì heap để head kế tiếp đúng theo comparator. Khi vòng lặp kết thúc, queue nguồn đã **rỗng**.
+Each `poll` removes the head and maintains the heap so the next head matches the comparator. When the loop finishes, the source queue is **empty**.
 
-### 4.2. Tạo bản sao để duyệt có thứ tự mà không phá queue gốc
+### 4.2. Copying to iterate in order without destroying the original queue
 
 ```java
 PriorityQueue<Task> snapshot = new PriorityQueue<>(tasks);
@@ -290,50 +290,50 @@ while (!snapshot.isEmpty()) {
     System.out.println(next.id());
 }
 
-System.out.println("Queue gốc còn: " + tasks.size());
+System.out.println("Original queue remaining: " + tasks.size());
 ```
 
-Constructor sao chép từ `PriorityQueue` giữ quy tắc ordering của queue nguồn. Việc liên tục `poll()` trên **bản sao** cho kết quả theo ưu tiên và không thay đổi cấu trúc queue ban đầu. Tuy nhiên, đây là sao chép **nông**: phần tử vẫn là các object tham chiếu ban đầu. Nếu phần tử mutable và khóa comparator bị đổi, chỉ sao chép queue không giải quyết được vấn đề.
+`PriorityQueue`'s copy constructor preserves the source queue's ordering rule. Repeatedly calling `poll()` on the **copy** yields results in priority order without altering the original queue's structure. However, this is a **shallow** copy: elements are still references to the original objects. If elements are mutable and comparator keys are modified, merely copying the queue does not solve the issue.
 
-Nếu cần danh sách cuối cùng có thứ tự, có thể chụp phần tử sang `List` rồi gọi `sort(comparator)` với **cùng comparator**. Khi dùng natural ordering, sắp xếp theo natural ordering tương ứng. Thao tác này phù hợp để xuất báo cáo, trong khi `PriorityQueue` tối ưu cho việc lặp lại chọn phần tử ưu tiên nhất.
+If you need a final sorted list, copy elements into a `List` and call `sort(comparator)` with the **same comparator**. When using natural ordering, sort by natural ordering accordingly. This suits report generation, whereas `PriorityQueue` is optimized for repeatedly picking the highest-priority item.
 
-## 5. Thay đổi độ ưu tiên, xóa hoặc hủy tác vụ
+## 5. Changing priority, removing, or canceling tasks
 
-`PriorityQueue` không có API kiểu `decreaseKey` hoặc `updatePriority` để sửa trực tiếp khóa so sánh của một phần tử rồi tự tái tạo heap.
+`PriorityQueue` has no `decreaseKey` or `updatePriority` API to edit an element's comparison key in place and automatically restore the heap.
 
-**Không nên sửa trường khóa của object đang ở trong queue rồi kỳ vọng `peek()` hoặc `poll()` tự thay đổi thứ tự.** Comparator không được chạy lại cho toàn bộ phần tử chỉ vì object bị mutate.
+**Do not mutate key fields of an object inside the queue and expect `peek()` or `poll()` to reorder automatically.** The comparator is not re-run across elements just because an object mutated.
 
-Cách xử lý với tập dữ liệu vừa phải:
+How to handle this for moderately sized datasets:
 
-1. Xác định phần tử cần thay bằng định danh hoặc reference đang quản lý.
-2. Xóa phần tử cũ bằng `remove(Object)`.
-3. Tạo bản ghi mới với độ ưu tiên mới rồi `offer(...)` trở lại.
+1. Identify the element to update by its identifier or managed reference.
+2. Remove the old element via `remove(Object)`.
+3. Create a new record with the updated priority and `offer(...)` it back.
 
-Ví dụ (dùng record `Task` khai báo trong `PriorityTaskDemo` ở trên):
+Example (using the `Task` record declared in `PriorityTaskDemo` above):
 
 ```java
 Task oldTask = new Task("answer-ticket", 2, 2);
 
-// Giả sử oldTask đúng bằng phần tử đang có trong queue:
+// Assuming oldTask equals an element currently in the queue:
 if (tasks.remove(oldTask)) {
     tasks.offer(new Task(oldTask.id(), 1, oldTask.sequence()));
 }
 ```
 
-`remove(Object)` dùng quy tắc `equals` để tìm một phần tử và có chi phí `O(n)`. Nếu hai phần tử bằng nhau theo `equals` cùng có mặt, API chỉ bảo đảm xóa **một** phần tử khớp. Vì vậy, ứng dụng quản lý tác vụ nên có định danh rõ ràng, không lấy mỗi `priority` làm định danh.
+`remove(Object)` uses `equals` to locate an element and costs `O(n)`. If two `equals`-matched elements exist, the API only guarantees removing **one** matching element. Therefore, task-management applications should give tasks distinct identifiers rather than relying solely on `priority` for identity.
 
-Với bài toán thuật toán lớn (chẳng hạn đường đi ngắn nhất), một kỹ thuật phổ biến là **thêm bản ghi mới và bỏ qua bản ghi cũ** khi lấy ra, bằng cách so sánh bản ghi với trạng thái mới nhất trong map. Kỹ thuật *lazy invalidation* chỉ nên dùng khi ứng dụng kiểm soát được tính đúng đắn và chi phí bộ nhớ của các bản ghi cũ.
+In large algorithmic problems (such as shortest paths), a common technique is **inserting a new record and ignoring stale records** upon polling by comparing against the latest state in a map. This *lazy invalidation* technique should only be used when the application properly bounds correctness and memory overhead of stale entries.
 
-## 6. Ví dụ ứng dụng: tìm K giá trị lớn nhất trong một dòng dữ liệu
+## 6. Applied example: finding the K largest values in a data stream
 
-Nếu cần giữ **K số lớn nhất** trong `n` số, ta có thể dùng một **min-heap có tối đa K phần tử**:
+To retain the **K largest numbers** out of `n` numbers, use a **min-heap with at most K elements**:
 
-1. Khi heap chưa đủ K phần tử, thêm phần tử mới.
-2. Khi đủ K, head là phần tử **nhỏ nhất trong nhóm K giá trị đã giữ**.
-3. Nếu số mới lớn hơn head, xóa head rồi thêm số mới; nếu không, bỏ qua.
-4. Sau khi xử lý hết đầu vào, heap chứa K số lớn nhất (hoặc ít hơn nếu đầu vào ngắn).
+1. While the heap has fewer than K elements, add the new element.
+2. Once at size K, the head is the **smallest among the K retained values**.
+3. If the new number is greater than the head, remove the head and add the new number; otherwise skip it.
+4. After processing all inputs, the heap holds the K largest numbers (or fewer if the input was shorter).
 
-Mã độc lập:
+Standalone code:
 
 ```java
 // File: TopKDemo.java
@@ -363,7 +363,7 @@ public class TopKDemo {
 
         List<Integer> result = new ArrayList<>(minHeap.size());
         while (!minHeap.isEmpty()) {
-            result.add(minHeap.poll()); // Thứ tự tăng dần trong nhóm Top-K
+            result.add(minHeap.poll()); // Ascending order within Top-K group
         }
         return List.copyOf(result);
     }
@@ -374,24 +374,24 @@ public class TopKDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [9, 12, 16]
 ```
 
-Ví dụ trả **K phần tử lớn nhất (giữ cả giá trị trùng nếu có)** và danh sách kết quả theo thứ tự **tăng dần**. Nếu mục tiêu là đưa phần tử lớn nhất ra đầu danh sách, có thể đảo/sắp xếp bản kết quả sau khi thuật toán kết thúc.
+This example returns the **K largest elements (retaining duplicates if present)** in **ascending** order. If the goal is placing the largest element first, reverse or sort the output list after the algorithm finishes.
 
-- Thời gian: `O(n log k)` khi `k ≥ 1` và nhỏ hơn đáng kể so với `n` (chính xác hơn, heap có tối đa `min(k,n)` phần tử).
-- Bộ nhớ bổ sung: `O(min(k,n))` cho heap, cộng danh sách kết quả có cùng bậc.
-- Nếu `k` lớn hơn số lượng đầu vào, trả toàn bộ số đã nhập theo thứ tự tăng dần.
-- Nếu `k == 0`, trả danh sách rỗng. Nếu `k < 0`, ném `IllegalArgumentException`.
+- Time: `O(n log k)` when `k ≥ 1` and much smaller than `n` (more precisely, the heap holds at most `min(k,n)` elements).
+- Extra space: `O(min(k,n))` for the heap, plus the result list of the same order.
+- If `k` exceeds the input count, all input numbers are returned in ascending order.
+- If `k == 0`, returns an empty list. If `k < 0`, throws `IllegalArgumentException`.
 
-Đây là một trường hợp `PriorityQueue` thường hiệu quả hơn việc sắp xếp toàn bộ `n` phần tử chỉ để lấy một nhóm K nhỏ.
+This is a case where `PriorityQueue` is typically more efficient than sorting all `n` elements just to extract a small Top-K group.
 
-## 7. Ví dụ ứng dụng: chọn công việc có hạn xử lý gần nhất
+## 7. Applied example: picking the job with the nearest due time
 
-`PriorityQueue` cũng có thể xếp các công việc theo thời điểm cần chạy:
+`PriorityQueue` can also order jobs by scheduled execution time:
 
 ```java
 // File: DueTasksDemo.java
@@ -424,24 +424,24 @@ public class DueTasksDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Ready: notification
 Waiting: invoice
 ```
 
-`peek` giúp kiểm tra công việc sớm nhất. Khi `dueAt` chưa đến thời điểm `now`, chương trình để công việc trong queue thay vì xử lý ngay. Nhánh kiểm tra `waiting == null` cũng xử lý an toàn trường hợp tất cả công việc đã được lấy ra.
+`peek` inspects the earliest job. When `dueAt` has not reached `now`, the program leaves the job in the queue rather than executing it immediately. The `waiting == null` check also safely handles the case where all jobs have been drained.
 
-**Cảnh báo:** `PriorityQueue` không tự gọi callback, không đợi tới mốc thời gian, không có cơ chế `take()` chờ khi rỗng. Ví dụ trên chỉ minh họa việc **chọn** công việc đến hạn trong một lần kiểm tra. Để triển khai scheduler thực sự, có thể cân nhắc `ScheduledExecutorService`; với hàng đợi phần tử có độ trễ và nhu cầu chờ đến hạn, dùng `DelayQueue` (phần tử phải triển khai `Delayed`). Không xây scheduler bằng vòng lặp bận liên tục gọi `peek()` mà không có chiến lược chờ.
+**Warning:** `PriorityQueue` does not invoke callbacks, wait for timestamps, or provide a blocking `take()` when empty. The example above only demonstrates **selecting** due jobs during a check. To implement a real scheduler, consider `ScheduledExecutorService`; for a queue of delayed elements that waits until expiration, use `DelayQueue` (elements must implement `Delayed`). Never build a scheduler with a busy loop calling `peek()` continuously without a waiting strategy.
 
-## 8. Giới hạn an toàn và vận hành
+## 8. Safety and operational limits
 
-### 8.1. PriorityQueue không thread-safe
+### 8.1. PriorityQueue is not thread-safe
 
-Theo Java SE 27, `PriorityQueue` không được đồng bộ hóa. Nếu có nhiều thread truy cập cùng queue và ít nhất một thread sửa nội dung, chương trình phải dùng chiến lược đồng bộ phù hợp hoặc thay bằng cấu trúc thread-safe tương ứng.
+Per Java SE 27, `PriorityQueue` is unsynchronized. If multiple threads access the same queue and at least one thread modifies its contents, the program must use proper synchronization or a corresponding thread-safe structure.
 
-Đối với producer–consumer có nhiều thread và cần ưu tiên:
+For multithreaded producer–consumer workflows needing priority:
 
 ```java
 import java.util.concurrent.PriorityBlockingQueue;
@@ -450,86 +450,86 @@ PriorityBlockingQueue<Integer> work = new PriorityBlockingQueue<>();
 work.offer(3);
 work.offer(1);
 
-Integer highestPriority = work.take(); // 1; take() chờ khi queue rỗng
+Integer highestPriority = work.take(); // 1; take() blocks when queue is empty
 ```
 
-Ví dụ trên là **mảnh code đặt trong method có thể khai báo `throws InterruptedException`** hoặc bắt/khôi phục ngắt thích hợp. `PriorityBlockingQueue` hỗ trợ đồng bộ và `take()` chờ khi chưa có phần tử; nhưng queue này vẫn **unbounded**, không tự cung cấp cơ chế giới hạn số việc tồn đọng. Các phần tử đồng mức ưu tiên cũng không được bảo đảm thứ tự FIFO nếu không có khóa phụ.
+The snippet above is a **fragment intended inside a method that can declare `throws InterruptedException`** or appropriately catch/restore interrupt status. `PriorityBlockingQueue` provides synchronization and `take()` waits when empty; however, it remains **unbounded**, offering no built-in cap on backlog size. Equal-priority elements are also not guaranteed FIFO order without a secondary key.
 
-Với hệ thống cần **backpressure hoặc giới hạn dung lượng**, phải thiết kế cơ chế giới hạn bên ngoài, hoặc chọn loại queue/kiến trúc phù hợp. `new PriorityQueue<>(1000)` và `new PriorityBlockingQueue<>(1000)` chỉ chỉ định **sức chứa ban đầu**, không phải giới hạn tối đa 1000 phần tử.
+For systems needing **backpressure or capacity bounds**, implement external bounding or choose an appropriate queue/architecture. `new PriorityQueue<>(1000)` and `new PriorityBlockingQueue<>(1000)` only specify **initial capacity**, not a hard limit of 1000 elements.
 
-### 8.2. Không để ưu tiên phụ thuộc vào state mutable
+### 8.2. Do not let priority depend on mutable state
 
-Nếu comparator đọc `task.priority()` từ một object mutable, việc sửa `priority` sau khi `offer` sẽ làm heap có thể bị sai thứ tự. Hãy:
+If a comparator reads `task.priority()` from a mutable object, mutating `priority` after `offer` can corrupt heap order. Instead:
 
-- Ưu tiên record hoặc object bất biến cho các khóa so sánh.
-- Khi thay đổi mức ưu tiên, xóa và thêm lại một bản ghi mới, hoặc dùng chiến lược lazy invalidation có kiểm soát.
-- Không dùng comparator tham chiếu đồng hồ hiện tại, bộ nhớ ngoài hoặc biến cấu hình thay đổi liên tục.
-- Tránh gọi method có side effect trong comparator vì comparator có thể được gọi nhiều lần, với thứ tự không được API cam kết.
+- Prefer records or immutable objects for comparison keys.
+- When changing priority, remove and re-offer a new record, or use controlled lazy invalidation.
+- Never write comparators referencing the system clock, external memory, or continuously changing config variables.
+- Avoid methods with side effects inside comparators, as the comparator may be called multiple times in an API-unspecified order.
 
-### 8.3. Độ ưu tiên không bảo đảm tính công bằng
+### 8.3. Priority does not guarantee fairness
 
-Một tác vụ mức `3` có thể phải chờ rất lâu nếu dòng tác vụ mức `1` tiếp tục được thêm vào. Đây là nguy cơ **starvation** của chính sách ưu tiên, không phải lỗi của heap.
+A level-`3` task may wait indefinitely if level-`1` tasks keep arriving. This is **starvation** inherent to priority policies, not a heap bug.
 
-Nếu hệ thống cần thời gian chờ có giới hạn, cân nhắc bổ sung chính sách như **aging** (tăng dần ưu tiên của tác vụ đang chờ), phân nhóm mức ưu tiên, quota cho từng loại việc, hoặc lịch xử lý vòng. Nếu giá trị ưu tiên thay đổi theo aging, phải cập nhật cấu trúc queue đúng cách; không để comparator đọc biến ưu tiên đang đổi mà không tái cấu trúc heap.
+If bounded wait times are required, consider adding policies such as **aging** (gradually raising priority of waiting tasks), priority-tier grouping, per-type quotas, or round-robin scheduling. If aging changes a priority value, update the queue structure properly; never let the comparator read a changing priority field without re-heaping.
 
-### 8.4. Khả năng dùng bộ nhớ
+### 8.4. Memory usage
 
-`PriorityQueue` được mô tả là *unbounded*: số phần tử không bị giới hạn bởi một tham số maximum capacity. Kích thước mảng heap bên trong tăng khi cần; chi tiết chính sách tăng dung lượng **không** phải hợp đồng ổn định của API.
+`PriorityQueue` is described as *unbounded*: element count is not restricted by a maximum capacity parameter. The internal heap array grows as needed; exact growth policies are **not** stable API contracts.
 
-Với hệ thống nhận tác vụ nhanh hơn tốc độ xử lý, cần quan sát chiều dài queue, tốc độ vào/ra và dung lượng heap. `size()` lớn liên tục là tín hiệu cần điều tiết luồng dữ liệu, tăng năng lực xử lý hoặc đặt chính sách từ chối/giảm tải phù hợp.
+In systems receiving tasks faster than they are processed, monitor queue length, ingress/egress rates, and heap size. Continuously growing `size()` signals a need to throttle ingress, scale processing capacity, or apply rejection/load-shedding policies.
 
-## 9. Chọn cấu trúc dữ liệu phù hợp
+## 9. Choosing the right data structure
 
-| Nhu cầu | Cấu trúc/API cân nhắc | Vì sao |
+| Need | Structure/API to Consider | Why |
 | --- | --- | --- |
-| Liên tục lấy phần tử nhỏ nhất/lớn nhất theo comparator | `PriorityQueue` | `peek` hằng số, `offer`/`poll` logarithmic |
-| Duyệt toàn bộ dữ liệu đã sắp xếp một lần | `List` rồi `sort` | Không cần heap nếu chủ yếu xử lý theo một lượt |
-| Nhận phần tử theo thứ tự FIFO | `ArrayDeque` hoặc queue FIFO phù hợp | Thứ tự theo thời điểm vào, không theo ưu tiên |
-| Cần xem cả min và max/tra cứu tập hợp có thứ tự | `TreeSet`/`TreeMap` tùy bài toán | Có phép duyệt theo thứ tự, nhưng semantics của set/map khác queue và loại phần tử trùng theo comparator |
-| Nhiều thread cùng xử lý công việc theo thứ tự ưu tiên | `PriorityBlockingQueue` | Thread-safe, có `take()`; vẫn không giới hạn dung lượng và không tự ổn định các tie |
-| Lấy phần tử chỉ sau khi hết thời gian delay | `DelayQueue` | `take()` chờ đến khi một phần tử `Delayed` đủ điều kiện |
-| Cần chạy tác vụ sau delay/theo lịch bằng executor | `ScheduledExecutorService` | Quản lý lập lịch thực thi, không chỉ dữ liệu chờ xử lý |
-| Chỉ cần giữ K phần tử lớn nhất của tập dữ liệu lớn | `PriorityQueue` kích thước ≤ K | Không cần sắp xếp toàn bộ nguồn |
+| Repeatedly take min/max element by comparator | `PriorityQueue` | Constant `peek`, logarithmic `offer`/`poll` |
+| Traverse all sorted data once | `List` then `sort` | No heap needed if processed mainly in one pass |
+| Receive elements in FIFO order | `ArrayDeque` or suitable FIFO queue | Arrival-time order, not priority |
+| Inspect both min and max / ordered set lookups | `TreeSet`/`TreeMap` depending on problem | Supports ordered traversal, though set/map semantics differ from queue and deduplicate by comparator |
+| Multiple threads processing jobs by priority | `PriorityBlockingQueue` | Thread-safe, has `take()`; still unbounded and does not break ties stably |
+| Retrieve element only after delay expires | `DelayQueue` | `take()` waits until a `Delayed` element becomes eligible |
+| Run tasks after delay / on schedule via executor | `ScheduledExecutorService` | Manages scheduled execution, not just queued data |
+| Keep only K largest elements of a large dataset | `PriorityQueue` of size ≤ K | Avoids sorting the entire source |
 
-Đừng lựa chọn `PriorityQueue` chỉ vì tên nghe có vẻ xử lý nhanh. Nó phù hợp nhất khi cần **lặp lại việc chọn phần tử đứng đầu theo một quy tắc ưu tiên**, không phải khi cần truy cập ngẫu nhiên hoặc tìm kiếm một phần tử theo mã định danh.
+Do not pick `PriorityQueue` simply because the name sounds fast. It fits best when **repeatedly selecting the leading element under a priority rule**, not for random access or searching for an element by ID.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common mistakes and fixes
 
-| Vấn đề | Nguyên nhân | Cách khắc phục |
+| Issue | Cause | Fix |
 | --- | --- | --- |
-| `poll()` trả thứ tự ngược mong muốn | Comparator đang xếp theo hướng trái với chính sách ưu tiên | Định nghĩa rõ ưu tiên số nhỏ/lớn; dùng `reverseOrder()` hoặc comparator phù hợp |
-| `forEach`/`stream` in ra thứ tự không đúng kỳ vọng | Iterator và spliterator không cam kết sorted order | Sao chép queue rồi `poll`, hoặc sắp xếp snapshot với comparator |
-| Hai task cùng mức ưu tiên đổi thứ tự giữa các lần chạy | `PriorityQueue` không stable khi comparator đánh giá bằng nhau | Thêm khóa phụ `sequence`, bảo đảm thứ tự đó là duy nhất |
-| Chèn `null` gặp `NullPointerException` | PriorityQueue cấm phần tử null | Biểu diễn trạng thái thiếu dữ liệu bằng kiểu khác; không dùng null làm nhiệm vụ |
-| Chèn kiểu không so sánh được gặp `ClassCastException` | Không có comparator hợp lệ/natural ordering phù hợp | Cung cấp `Comparator<E>` hoặc triển khai `Comparable` nhất quán |
-| `peek()` trả `null` rồi gọi method bị lỗi | Queue rỗng | Kiểm tra `peek() != null` hoặc `isEmpty()` trước khi dùng |
-| `remove()` ném `NoSuchElementException` | Đang gọi phiên bản không tham số trên queue rỗng | Dùng `poll()` nếu rỗng là trạng thái bình thường |
-| `remove(task)` chậm khi queue lớn | Xóa phần tử cụ thể là `O(n)` | Giảm cập nhật tùy ý; cân nhắc tổ chức lại dữ liệu |
-| Sửa `task.priority` nhưng queue không đổi thứ tự | Heap không tự reheapify khi key trong object thay đổi | Dùng object bất biến, remove rồi offer lại |
-| `new PriorityQueue<>(100)` vẫn vượt 100 phần tử | Tham số là initial capacity, không phải maximum | Cài đặt backpressure/giới hạn bên ngoài |
-| Race condition khi nhiều thread truy cập | `PriorityQueue` không đồng bộ hóa | Đồng bộ hoặc dùng `PriorityBlockingQueue` |
-| Task mức ưu tiên thấp bị chờ vô hạn | Chính sách ưu tiên gây starvation | Thiết kế aging/quota/fairness ở tầng scheduling |
-| Lấy task chưa đến hạn | PriorityQueue chỉ xếp thứ tự, không tự chờ đồng hồ | Kiểm tra `dueAt` hoặc dùng `DelayQueue`/`ScheduledExecutorService` |
+| `poll()` returns reverse of desired order | Comparator sorts opposite to intended priority | Clarify whether smaller or larger numbers mean higher priority; use `reverseOrder()` or matching comparator |
+| `forEach`/`stream` prints unexpected order | Iterator and spliterator do not guarantee sorted order | Copy the queue then `poll`, or sort a snapshot with the comparator |
+| Two equal-priority tasks swap order across runs | `PriorityQueue` is not stable when comparator ties | Add secondary key `sequence`, ensuring that key is unique |
+| Inserting `null` throws `NullPointerException` | PriorityQueue forbids null elements | Represent missing state with another type; never use null as a task |
+| Inserting incomparable type throws `ClassCastException` | Missing valid comparator / compatible natural ordering | Supply a `Comparator<E>` or implement consistent `Comparable` |
+| `peek()` returns `null` causing NPE on method call | Queue is empty | Check `peek() != null` or `isEmpty()` before use |
+| `remove()` throws `NoSuchElementException` | Calling zero-arg `remove()` on an empty queue | Use `poll()` if empty is a normal state |
+| `remove(task)` is slow on large queues | Removing a specific element is `O(n)` | Minimize arbitrary removals; consider restructuring data |
+| Changing `task.priority` does not reorder queue | Heap does not reheapify when object keys mutate | Use immutable objects; remove and re-offer |
+| `new PriorityQueue<>(100)` still exceeds 100 items | Argument is initial capacity, not maximum | Enforce backpressure/limits externally |
+| Race conditions with multiple threads | `PriorityQueue` is unsynchronized | Synchronize or use `PriorityBlockingQueue` |
+| Low-priority tasks wait forever | Priority policy causes starvation | Design aging/quotas/fairness at the scheduling layer |
+| Polling tasks not yet due | PriorityQueue only orders; it does not wait on a clock | Check `dueAt` or use `DelayQueue`/`ScheduledExecutorService` |
 
-## 11. Checklist trước khi đưa PriorityQueue vào ứng dụng Java 27
+## 11. Checklist before using PriorityQueue in a Java 27 application
 
-1. **Xác định ý nghĩa ưu tiên**: số nhỏ nhất lên trước hay số lớn nhất lên trước; quy tắc đó cần được phản ánh trực tiếp trong comparator.
-2. **Giữ comparator nhất quán**: tránh overflow, side effect và khóa so sánh có thể thay đổi sau khi thêm.
-3. **Xử lý tie rõ ràng**: nếu cần FIFO trong cùng một mức ưu tiên, dùng khóa phụ như `sequence`.
-4. **Nhớ tính chất min-heap**: chỉ head luôn nhỏ nhất; không giả định iterator, stream hay mảng snapshot đã được sắp xếp.
-5. **Hiểu chính xác thao tác**: `peek` xem, `poll` lấy và xóa, `remove(Object)` xóa theo `equals` và quét tuyến tính.
-6. **Kiểm tra queue rỗng**: `poll/peek` trả `null`, trong khi `remove()/element()` ném exception khi rỗng.
-7. **Ước lượng quy mô**: `O(log n)` cho thêm/xóa đầu, `O(n)` cho tìm/xóa tùy ý, dữ liệu unbounded theo hợp đồng.
-8. **Xem xét concurrency**: không dùng một `PriorityQueue` bị sửa đồng thời bởi nhiều thread mà không bảo vệ.
-9. **Xem xét fairness**: ưu tiên cao không đồng nghĩa các công việc thấp hơn sẽ được xử lý trong thời gian hữu hạn.
-10. **Phân biệt chọn dữ liệu với lập lịch**: nếu cần chờ đến giờ chạy hoặc điều phối thread, dùng API scheduling/concurrent thích hợp.
-11. **Kiểm tra hành vi bằng test**: kiểm thử phần tử trùng, queue rỗng, comparator đảo, cập nhật ưu tiên, kích thước lớn, và chính sách tie-break.
+1. **Define priority direction**: smallest number first or largest number first; reflect that rule directly in the comparator.
+2. **Keep the comparator consistent**: avoid overflow, side effects, and comparison keys that can mutate after insertion.
+3. **Handle ties explicitly**: if FIFO within equal priority is required, add a tie-breaker such as `sequence`.
+4. **Remember the min-heap property**: only the head is guaranteed minimal; never assume iterators, streams, or snapshot arrays are sorted.
+5. **Know exact operation semantics**: `peek` inspects, `poll` retrieves and removes, `remove(Object)` removes by `equals` via linear scan.
+6. **Handle empty queues**: `poll`/`peek` return `null`, whereas `remove()`/`element()` throw exceptions when empty.
+7. **Estimate scale**: `O(log n)` for head add/remove, `O(n)` for arbitrary search/removal, unbounded by contract.
+8. **Evaluate concurrency**: never modify a `PriorityQueue` from multiple threads without protection.
+9. **Evaluate fairness**: high priority does not ensure lower-priority jobs finish in bounded time.
+10. **Separate data selection from scheduling**: if waiting for execution time or coordinating threads is needed, use appropriate scheduling/concurrency APIs.
+11. **Verify behavior with tests**: test duplicate elements, empty queues, reversed comparators, priority updates, large sizes, and tie-breaking policies.
 
-## Tài liệu tham khảo chính thức (Java SE 27)
+## Official references (Java SE 27)
 
-- [`PriorityQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/PriorityQueue.html) — heap, natural ordering/comparator, ties, iterator, thread-safety và độ phức tạp.
-- [`Queue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html) — các cặp `add/offer`, `remove/poll`, `element/peek`.
-- [`Comparator<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html) — `comparingInt`, `thenComparingLong`, `reverseOrder` và hợp đồng so sánh.
-- [`PriorityBlockingQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html) — priority queue thread-safe, `take()`, không giới hạn dung lượng và thứ tự tie.
-- [`DelayQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/DelayQueue.html) — queue có điều kiện delay cho phần tử `Delayed`.
-- [`ScheduledThreadPoolExecutor` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html) — executor chạy tác vụ sau delay hoặc định kỳ.
+- [`PriorityQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/PriorityQueue.html) — heap, natural ordering/comparator, ties, iterator, thread safety, and complexity.
+- [`Queue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Queue.html) — `add/offer`, `remove/poll`, `element/peek` pairs.
+- [`Comparator<T>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html) — `comparingInt`, `thenComparingLong`, `reverseOrder`, and comparison contracts.
+- [`PriorityBlockingQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html) — thread-safe priority queue, `take()`, unbounded capacity, and tie ordering.
+- [`DelayQueue<E>` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/DelayQueue.html) — delay-gated queue for `Delayed` elements.
+- [`ScheduledThreadPoolExecutor` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html) — executor running tasks after a delay or periodically.

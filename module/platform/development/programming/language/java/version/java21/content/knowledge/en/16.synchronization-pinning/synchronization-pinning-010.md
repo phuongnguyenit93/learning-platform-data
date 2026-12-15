@@ -1,28 +1,28 @@
-# Kiểm tra deadlock, starvation và tranh chấp tài nguyên ngoài thread
+# Checking Deadlock, Starvation, and External Resource Contention
 
-## 1. Phân biệt ba vấn đề
+## 1. Distinguishing the Three Issues
 
-Khi ứng dụng chậm, treo hoặc không xử lý được request mới, nguyên nhân không nhất thiết nằm ở `synchronized`, `Lock` hay scheduler của JVM. Một request có thể đang chờ connection database, slot trong HTTP connection pool, distributed lock, hàng đợi hoặc giới hạn của dịch vụ bên ngoài. Cần phân biệt ba dạng vấn đề trước khi điều tra.
+When an application slows down, hangs, or stops processing new requests, the root cause does not necessarily lie in `synchronized`, `Lock`, or the JVM scheduler. A request may be waiting for a database connection, a slot in an HTTP connection pool, a distributed lock, a queue, or an external service limit. Distinguish these three problem categories before investigating.
 
-| Hiện tượng | Bản chất | Dấu hiệu thường gặp |
+| Phenomenon | Nature | Common Symptoms |
 |---|---|---|
-| **Deadlock** | Hai hay nhiều tác nhân chờ tài nguyên do tác nhân khác giữ, tạo thành chu trình không thể tự tiến triển | Một nhóm thread/task chờ nhau; không có tác nhân nào trong chu trình có thể giải phóng tài nguyên |
-| **Starvation** | Một tác nhân liên tục không nhận được tài nguyên hoặc thời gian thực thi cần thiết, trong khi tác nhân khác vẫn tiến triển | Một số request chờ rất lâu, bị đói permit/lock/CPU; hệ thống vẫn có hoạt động |
-| **Resource contention** | Nhiều tác nhân cạnh tranh cùng tài nguyên có năng lực hữu hạn | Queue tăng, thời gian chờ và latency tăng, throughput chạm trần; hệ thống vẫn có thể hoàn tất công việc |
+| **Deadlock** | Two or more actors wait on resources held by other actors, forming a cycle that cannot make progress on its own | A group of threads/tasks wait on one another; no actor in the cycle can release its resource |
+| **Starvation** | An actor repeatedly fails to obtain needed resources or execution time while other actors continue making progress | Some requests wait very long, starved of permits/locks/CPU; the system still shows activity |
+| **Resource contention** | Multiple actors compete for the same finite-capacity resource | Queues grow, wait times and latency rise, throughput hits a ceiling; the system can still finish work |
 
-Ba hiện tượng có thể xuất hiện đồng thời. Ví dụ, connection pool bị bão hòa gây contention; nếu các tác vụ giữ application lock trong lúc chờ connection và tác vụ khác giữ connection trong lúc chờ application lock, contention có thể phát triển thành deadlock.
+All three phenomena can appear simultaneously. For example, a saturated connection pool causes contention; if tasks hold an application lock while waiting for a connection and other tasks hold connections while waiting for that application lock, contention can escalate into deadlock.
 
-Không nên kết luận deadlock chỉ từ việc một thread ở trạng thái `WAITING` hoặc `BLOCKED`. Chờ là hành vi bình thường trong hệ thống đồng thời. Cần xác định thread đang chờ điều gì, ai giữ tài nguyên và liệu có chu trình phụ thuộc hay không.
+Do not conclude deadlock solely because a thread is in `WAITING` or `BLOCKED` state. Waiting is normal behavior in concurrent systems. Identify what the thread is waiting for, who holds the resource, and whether a dependency cycle exists.
 
-## 2. Deadlock trong JVM: chu trình giữa các lock
+## 2. Deadlock Inside the JVM: Cycles Between Locks
 
-Deadlock cổ điển thường xảy ra khi các thread lấy nhiều lock theo thứ tự khác nhau. Mỗi thread giữ một lock và chờ lock còn lại.
+Classic deadlocks typically occur when threads acquire multiple locks in different orders. Each thread holds one lock and waits for the other.
 
 ```java
 private static final Object accountLock = new Object();
 private static final Object ledgerLock = new Object();
 
-// Thread A gọi method này.
+// Thread A calls this method.
 static void updateAccount() {
     synchronized (accountLock) {
         synchronized (ledgerLock) {
@@ -31,7 +31,7 @@ static void updateAccount() {
     }
 }
 
-// Thread B gọi method này.
+// Thread B calls this method.
 static void reconcileLedger() {
     synchronized (ledgerLock) {
         synchronized (accountLock) {
@@ -41,27 +41,27 @@ static void reconcileLedger() {
 }
 ```
 
-Nếu Thread A lấy `accountLock` trước và Thread B lấy `ledgerLock` trước, A sẽ chờ `ledgerLock` trong khi B chờ `accountLock`. Cả hai đều không thể đi tới đoạn code giải phóng lock.
+If Thread A acquires `accountLock` first and Thread B acquires `ledgerLock` first, A waits for `ledgerLock` while B waits for `accountLock`. Neither can reach the code that releases its lock.
 
-Deadlock cũng có thể liên quan đến `ReentrantLock`, `ReentrantReadWriteLock` hoặc các synchronizer triển khai `java.util.concurrent.locks.OwnableSynchronizer`. Khi điều tra, không chỉ tìm từ khóa `synchronized`; cần xem cả stack trace, lock đang chờ và lock đang được giữ.
+Deadlocks can also involve `ReentrantLock`, `ReentrantReadWriteLock`, or synchronizers implementing `java.util.concurrent.locks.OwnableSynchronizer`. When investigating, do not only search for the `synchronized` keyword; inspect stack traces, awaited locks, and held locks.
 
-### 2.1. Cách ngăn deadlock do thứ tự lock
+### 2.1. Preventing Lock-Ordering Deadlocks
 
-Một quy tắc hiệu quả là áp dụng **thứ tự lấy lock toàn cục**. Nếu mọi đoạn code đều lấy `accountLock` trước `ledgerLock`, sẽ không có đường đi ngược tạo chu trình giữa hai lock này.
+An effective rule is enforcing a **global lock acquisition order**. If every code path acquires `accountLock` before `ledgerLock`, no reverse path can form a cycle between these two locks.
 
-Các biện pháp khác:
+Other measures:
 
-- Tránh lấy nhiều lock cùng lúc nếu có thể thiết kế lại để chỉ cần một lock.
-- Nếu dùng `ReentrantLock`, cân nhắc `tryLock` có timeout để không chờ vô hạn; khi thất bại, giải phóng lock đã lấy và xử lý retry hoặc báo lỗi theo chính sách.
-- Không gọi dịch vụ mạng, database hoặc callback không kiểm soát trong khi đang giữ application lock.
-- Giữ vùng critical section ngắn và tránh gọi code bên ngoài khi đang giữ lock.
-- Với nhiều tài nguyên, ghi rõ thứ tự acquire/release trong thiết kế và code review.
+- Avoid acquiring multiple locks at once if redesigning to need only one lock is possible.
+- If using `ReentrantLock`, consider timed `tryLock` to avoid waiting indefinitely; on failure, release any acquired locks and handle retry or error reporting per policy.
+- Do not call network services, databases, or uncontrolled callbacks while holding an application lock.
+- Keep critical sections short and avoid calling external code while holding locks.
+- With multiple resources, document acquire/release ordering clearly in designs and code reviews.
 
-Timeout có thể giúp một tác vụ thoát khỏi việc chờ vô hạn, nhưng không tự sửa được thiết kế gây deadlock. Nếu retry ngay và liên tục, ứng dụng có thể tạo thêm contention. Cần có backoff, giới hạn retry và cách phục hồi trạng thái nhất quán.
+Timeouts can help a task escape infinite waiting, but do not by themselves fix a deadlock-prone design. Immediate, continuous retries can create further contention. Use backoff, retry limits, and consistent state recovery.
 
-## 3. Phát hiện deadlock bằng `ThreadMXBean`
+## 3. Detecting Deadlocks with `ThreadMXBean`
 
-`java.lang.management.ThreadMXBean` cung cấp API để tìm deadlock giữa các **platform thread** trong JVM. `findDeadlockedThreads()` phát hiện chu trình liên quan đến object monitor và ownable synchronizer. Nếu không tìm thấy, method trả về `null`.
+`java.lang.management.ThreadMXBean` provides an API to find deadlocks among **platform threads** in the JVM. `findDeadlockedThreads()` detects cycles involving object monitors and ownable synchronizers. If none are found, the method returns `null`.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -86,39 +86,39 @@ static void reportPlatformThreadDeadlocks() {
 }
 ```
 
-`getThreadInfo(ids, true, true)` yêu cầu thông tin về monitor và synchronizer đang được giữ. Cách này hữu ích khi cần phát hiện hoặc ghi log deadlock định kỳ trong một dịch vụ chạy lâu.
+`getThreadInfo(ids, true, true)` requests information about held monitors and synchronizers. This is useful for periodically detecting or logging deadlocks in long-running services.
 
-**Giới hạn quan trọng:** `ThreadMXBean` là API quản lý platform thread và không cung cấp đầy đủ quan sát cho virtual thread trong Java 21. Ngoài ra, nó chỉ tìm chu trình lock mà JVM quản lý; nó không tự phát hiện deadlock ở database, connection pool, dịch vụ từ xa, distributed lock hay hàng đợi ứng dụng. Kết quả `null` không chứng minh toàn hệ thống không deadlock.
+**Important limitation:** `ThreadMXBean` is a platform-thread management API and does not provide complete visibility into virtual threads in Java 21. Furthermore, it only detects JVM-managed lock cycles; it does not automatically detect deadlocks in databases, connection pools, remote services, distributed locks, or application queues. A `null` result does not prove the overall system is deadlock-free.
 
-## 4. Thread dump và công cụ chẩn đoán trong Java 21
+## 4. Thread Dumps and Diagnostic Tools in Java 21
 
-Thread dump cho biết thread đang chạy ở đâu, đang chờ ở stack frame nào và trong một số định dạng có thể cho thấy lock liên quan. Với ứng dụng Java 21 sử dụng nhiều virtual thread, cần chọn công cụ phù hợp.
+Thread dumps show where threads are running, which stack frame they are waiting at, and in some formats can show involved locks. For Java 21 applications using many virtual threads, choose appropriate tools.
 
-### 4.1. Platform thread và monitor/synchronizer
+### 4.1. Platform Threads and Monitors/Synchronizers
 
-Có thể lấy thread dump truyền thống bằng `jcmd`:
+Traditional thread dumps can be captured with `jcmd`:
 
 ```bash
 jcmd <pid> Thread.print
 ```
 
-Dump này hữu ích để tìm các platform thread ở trạng thái `BLOCKED`, `WAITING` hoặc `TIMED_WAITING`, xem stack trace và quan hệ monitor/synchronizer. Lấy nhiều dump cách nhau vài giây giúp phân biệt một lần chờ ngắn bình thường với trạng thái bị kẹt kéo dài.
+This dump is useful for finding platform threads in `BLOCKED`, `WAITING`, or `TIMED_WAITING` states, inspecting stack traces, and viewing monitor/synchronizer relationships. Taking multiple dumps a few seconds apart helps distinguish a normal brief wait from a prolonged stall.
 
-### 4.2. Virtual thread
+### 4.2. Virtual Threads
 
-Trong JDK 21, lệnh `Thread.dump_to_file` được cung cấp để tạo thread dump có thể bao gồm virtual thread:
+In JDK 21, `Thread.dump_to_file` is provided to generate thread dumps that can include virtual threads:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ```
 
-Có thể dùng định dạng text nếu phù hợp với công cụ xử lý. Dump này giúp tìm số lượng virtual thread, stack trace và các điểm chờ như semaphore, socket hoặc lock. Đừng giả định dump virtual thread có đầy đủ thông tin monitor ownership giống mọi định dạng dump truyền thống; kết hợp thêm JFR và metrics của tài nguyên đang chờ.
+Text format can be used if suitable for your processing tools. This dump helps inspect virtual thread counts, stack traces, and waiting points such as semaphores, sockets, or locks. Do not assume virtual thread dumps contain full monitor ownership details like every traditional dump format; combine with JFR and metrics of the awaited resources.
 
-Thread dump có thể rất lớn khi ứng dụng tạo hàng chục nghìn virtual thread. Hãy lưu cùng timestamp, PID, phiên bản JDK và tình trạng tải để đối chiếu. Không chia sẻ dump chứa tên thread, đường dẫn hoặc thông tin nội bộ ra ngoài phạm vi cần thiết.
+Thread dumps can become very large when applications create tens of thousands of virtual threads. Store them with timestamps, PIDs, JDK version, and load conditions for correlation. Do not share dumps containing thread names, paths, or internal information outside the necessary scope.
 
 ### 4.3. Java Flight Recorder (JFR)
 
-JFR giúp quan sát sự kiện runtime trong một khoảng thời gian, phù hợp để xác định thread thường xuyên chờ monitor, park, socket hoặc file I/O. Có thể ghi một bản profile có thời hạn:
+JFR observes runtime events over a time window, suitable for identifying threads frequently waiting on monitors, parks, sockets, or file I/O. You can record a time-bounded profile:
 
 ```bash
 jcmd <pid> JFR.start name=concurrency settings=profile duration=2m filename=concurrency.jfr
@@ -126,193 +126,193 @@ jfr summary concurrency.jfr
 jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark,jdk.SocketRead,jdk.SocketWrite,jdk.FileRead,jdk.FileWrite,jdk.VirtualThreadPinned concurrency.jfr
 ```
 
-Các event cần quan tâm gồm:
+Key events to inspect include:
 
-- `jdk.JavaMonitorEnter`: thời gian và tình huống chờ vào intrinsic monitor.
-- `jdk.ThreadPark`: thread bị park, thường liên quan đến lock hoặc synchronizer.
-- `jdk.SocketRead` và `jdk.SocketWrite`: thời gian thực hiện socket I/O ở các API được instrument.
-- `jdk.FileRead` và `jdk.FileWrite`: hoạt động file I/O được ghi nhận.
-- `jdk.VirtualThreadPinned`: sự kiện virtual thread bị pin trong carrier thread trên runtime Java 21.
+- `jdk.JavaMonitorEnter`: duration and context of waiting to enter an intrinsic monitor.
+- `jdk.ThreadPark`: parked threads, typically related to locks or synchronizers.
+- `jdk.SocketRead` and `jdk.SocketWrite`: time spent performing socket I/O in instrumented APIs.
+- `jdk.FileRead` and `jdk.FileWrite`: recorded file I/O activity.
+- `jdk.VirtualThreadPinned`: events where a virtual thread is pinned to a carrier thread on Java 21 runtimes.
 
-JFR cho thấy thời điểm và stack liên quan đến các event được ghi nhận; nó không tự biết ý nghĩa nghiệp vụ của mọi lần chờ. Ví dụ, event socket không cho biết trực tiếp request đang chờ quota của dịch vụ nào, còn thời gian chờ connection trong một JDBC pool có thể chỉ xuất hiện như stack ở thư viện pool. Cần kết hợp tracing và metrics của ứng dụng.
+JFR shows timestamps and stacks related to recorded events; it does not inherently know the business meaning of every wait. For example, a socket event does not directly reveal which service quota a request awaits, and waiting for a connection in a JDBC pool may only appear as a stack inside the pool library. Combine with application tracing and metrics.
 
-## 5. Deadlock có thể nằm ngoài JVM
+## 5. Deadlocks Can Exist Outside the JVM
 
-Không phải mọi chu trình chờ đều được tạo bởi Java lock. Ứng dụng có thể deadlock qua nhiều loại tài nguyên:
+Not every waiting cycle is created by Java locks. Applications can deadlock across many types of resources:
 
-- **Database transaction**: transaction A giữ row lock X và chờ row lock Y; transaction B giữ Y và chờ X.
-- **Connection pool**: task giữ application lock rồi chờ connection; task khác giữ connection nhưng cần application lock trước khi hoàn tất và trả connection.
-- **Distributed lock**: service A giữ lock ở hệ thống ngoài rồi chờ service B; service B lại chờ tài nguyên hoặc lock mà A đang giữ.
-- **Hàng đợi và worker**: mọi worker đang chờ kết quả của task mới được xếp vào chính hàng đợi mà chúng đang xử lý.
-- **File hoặc thiết bị**: một tiến trình giữ file lock hoặc tài nguyên thiết bị trong khi chờ một tiến trình khác đang chờ tài nguyên ngược lại.
+- **Database transactions**: transaction A holds row lock X and waits for row lock Y; transaction B holds Y and waits for X.
+- **Connection pools**: a task holds an application lock and waits for a connection; another task holds a connection yet needs the application lock before finishing and returning the connection.
+- **Distributed locks**: service A holds a lock in an external system and waits for service B; service B waits for a resource or lock held by A.
+- **Queues and workers**: all workers wait for results of new tasks placed into the very queue they are responsible for processing.
+- **Files or devices**: one process holds a file lock or device resource while waiting on another process waiting for the reverse resource.
 
-Ví dụ chu trình giữa application lock và connection pool:
+Example cycle between an application lock and a connection pool:
 
-1. Task A lấy `orderLock`, sau đó chờ một connection từ pool.
-2. Task B đã lấy connection, sau đó cần `orderLock` để cập nhật trạng thái.
-3. A không thể lấy connection vì B đang giữ; B không thể tiếp tục và trả connection vì chờ lock do A giữ.
+1. Task A acquires `orderLock`, then waits for a connection from the pool.
+2. Task B has acquired a connection, then needs `orderLock` to update state.
+3. A cannot acquire a connection because B holds it; B cannot proceed and return the connection because it waits on the lock held by A.
 
-Thread dump có thể cho thấy A ở stack lấy connection và B ở stack chờ monitor. Nhưng để xác nhận chu trình, phải kiểm tra thêm pool đang có bao nhiêu connection active/idle, ai đang giữ connection và transaction/query tương ứng.
+Thread dumps may show A in a stack acquiring a connection and B in a stack waiting on a monitor. To confirm the cycle, inspect how many connections are active/idle in the pool, who holds connections, and the corresponding transactions/queries.
 
-Với database deadlock, hãy xem deadlock report hoặc lock wait graph từ chính database. Database thường có cơ chế phát hiện chu trình transaction và chọn một transaction làm victim; JVM không thể thay thế việc quan sát này.
+For database deadlocks, inspect the deadlock report or lock wait graph from the database itself. Databases typically have transaction cycle detection and pick a victim transaction; the JVM cannot replace that observability.
 
-Với distributed lock, cần kiểm tra owner, lease/expiry, fencing token và log của các service liên quan. Một timeout của client không chứng minh lock đã được giải phóng ở hệ thống từ xa.
+For distributed locks, inspect owners, lease/expiry, fencing tokens, and logs across involved services. A client timeout does not prove the lock was released on the remote system.
 
-## 6. Starvation: một tác vụ không được phục vụ
+## 6. Starvation: A Task Is Not Served
 
-Starvation xảy ra khi một thread hoặc task liên tục không lấy được tài nguyên cần thiết hoặc không có cơ hội chạy đủ để hoàn tất, trong khi những task khác vẫn tiến triển.
+Starvation occurs when a thread or task repeatedly fails to obtain a needed resource or sufficient runtime to complete, while other tasks keep making progress.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Lock hoặc semaphore không công bằng khiến một số tác vụ liên tục bị vượt mặt.
-- Một thread giữ lock quá lâu hoặc liên tục chiếm critical section.
-- Thread pool có số worker cố định và tất cả worker đang block chờ task khác được xếp vào cùng pool.
-- Task ưu tiên thấp bị task ưu tiên cao chiếm CPU liên tục.
-- Một nhóm request liên tục lấy hết connection hoặc permit, khiến nhóm khác phải chờ.
-- Retry không có backoff làm một số tác vụ liên tục cạnh tranh và bị đẩy lùi.
+- Unfair locks or semaphores causing certain tasks to be repeatedly bypassed.
+- A thread holding a lock too long or continuously dominating a critical section.
+- Fixed-worker thread pools where all workers block waiting on subtasks submitted to the same pool.
+- Low-priority tasks continuously starved of CPU by high-priority tasks.
+- One group of requests continually exhausting connections or permits, forcing another group to wait.
+- Retries without backoff causing some tasks to repeatedly collide and be pushed back.
 
-Starvation khác deadlock ở chỗ hệ thống vẫn có thể tiến triển. Có thể thấy request A chờ rất lâu trong khi request B, C và D liên tục hoàn tất. Nếu toàn bộ tác nhân trong một chu trình không thể tiến triển, cần nghi ngờ deadlock.
+Starvation differs from deadlock in that the system can still make progress. You may see request A waiting very long while requests B, C, and D keep completing. If all actors in a cycle are unable to make progress, suspect deadlock.
 
-### 6.1. Starvation trong thread pool
+### 6.1. Starvation in Thread Pools
 
-Một lỗi phổ biến với executor có số worker cố định là worker đang chạy task cha lại block chờ task con được submit vào cùng executor. Nếu tất cả worker đều làm như vậy, không còn worker rảnh để chạy task con.
+A common bug with fixed-worker executors is a worker running a parent task blocking to wait for a child task submitted to the same executor. If all workers do this, no free workers remain to execute the child tasks.
 
 ```java
-// Mô tả tình huống nguy hiểm trong fixed-size executor.
+// Illustrates a dangerous situation in a fixed-size executor.
 Future<Integer> parent = executor.submit(() -> {
     Future<Integer> child = executor.submit(this::calculate);
-    return child.get(); // Worker cha giữ chỗ trong khi chờ worker chạy child
+    return child.get(); // Parent worker holds a slot while waiting for a worker to run child
 });
 ```
 
-Nếu pool có một worker và worker đó đang chờ `child.get()`, task con không bao giờ được chạy. Đây là thread-starvation deadlock do cách tổ chức task và executor.
+If the pool has one worker and that worker waits on `child.get()`, the child task will never run. This is thread-starvation deadlock caused by how tasks and executors are structured.
 
-Hướng xử lý:
+Mitigation approaches:
 
-- Tránh block worker để chờ task con được submit vào cùng pool.
-- Dùng composition bất đồng bộ như `CompletableFuture.thenCompose` thay vì `get()` lồng nhau.
-- Tách executor theo loại công việc nếu có lý do rõ ràng và quản lý vòng đời phù hợp.
-- Không tăng pool size một cách mù quáng; việc đó có thể chỉ đẩy điểm nghẽn sang database hoặc dịch vụ bên ngoài.
+- Avoid blocking workers to wait on subtasks submitted to the same pool.
+- Use asynchronous composition such as `CompletableFuture.thenCompose` instead of nested `get()`.
+- Separate executors by work type when justified and manage lifecycles properly.
+- Do not blindly increase pool size; doing so may simply shift the bottleneck to the database or external services.
 
-Với virtual thread, không có một nhóm nhỏ worker virtual thread cố định cần tái sử dụng. Tuy vậy, task vẫn có thể starvation do semaphore, connection pool, lock, quota hoặc dịch vụ downstream. Virtual thread không loại bỏ các giới hạn đó.
+With virtual threads, there is no small fixed pool of virtual thread workers to reuse. Nevertheless, tasks can still starve due to semaphores, connection pools, locks, quotas, or downstream services. Virtual threads do not eliminate those limits.
 
-### 6.2. Fairness không giải quyết mọi starvation
+### 6.2. Fairness Does Not Solve Every Starvation Case
 
-`ReentrantLock(true)` và `Semaphore(permits, true)` có thể áp dụng chính sách fairness cho thread đang chờ tại synchronizer tương ứng. Fairness giúp giảm việc thread mới liên tục vượt mặt thread cũ, nhưng có thể giảm throughput và không bảo đảm thứ tự hoàn tất.
+`ReentrantLock(true)` and `Semaphore(permits, true)` can apply fairness policies for threads waiting on the respective synchronizer. Fairness helps reduce newer threads continually barging ahead of older threads, though it can reduce throughput and does not guarantee completion order.
 
-Fairness của Java lock cũng không điều khiển thứ tự cấp connection của JDBC pool, thứ tự xử lý của database, quota của remote API hay lịch chạy của hệ điều hành. Mỗi tầng có chính sách riêng; phải kiểm tra đúng tài nguyên gây chờ.
+Java lock fairness also does not govern JDBC pool connection allocation order, database processing order, remote API quotas, or OS scheduling. Each layer has its own policy; inspect the exact resource causing the wait.
 
-## 7. Tranh chấp tài nguyên ngoài thread
+## 7. External Resource Contention Beyond Threads
 
-Một ứng dụng có thể có nhiều virtual thread đang chạy nhưng throughput vẫn thấp vì tất cả cùng chờ một tài nguyên bên ngoài. Các nhóm tài nguyên phổ biến gồm:
+An application can have many running virtual threads yet still have low throughput because all of them wait on an external resource. Common resource categories include:
 
-| Tài nguyên | Chỉ số cần quan sát | Dấu hiệu contention |
+| Resource | Metrics to Observe | Contention Symptoms |
 |---|---|---|
-| Database connection pool | Active, idle, pending borrowers, acquisition latency, timeout | Pool luôn hết connection, thời gian chờ lấy connection tăng |
-| Database engine | Query latency, lock wait, deadlock, active transaction, slow query | Connection đã lấy được nhưng query chậm hoặc chờ row/table lock |
-| HTTP client connection pool | Leased/available/pending connections, connect/read latency | Task chờ connection hoặc response từ upstream |
-| Remote service/API quota | Request rate, 429/503, latency, retry count, timeout | Bị throttling, retry tăng, thời gian response tăng |
-| File system/storage | I/O latency, queue depth, throughput, lock wait | Nhiều tác vụ chờ đọc/ghi hoặc file lock |
-| CPU và GC | CPU utilization, run queue, allocation rate, pause time | Task sẵn sàng chạy nhưng thiếu CPU hoặc bị ảnh hưởng bởi GC |
-| Application queue | Queue depth, oldest task age, enqueue/dequeue rate | Công việc chờ tăng nhanh hơn tốc độ xử lý |
+| Database connection pool | Active, idle, pending borrowers, acquisition latency, timeouts | Pool consistently runs out of connections; connection wait time rises |
+| Database engine | Query latency, lock waits, deadlocks, active transactions, slow queries | Connections are acquired, yet queries are slow or wait on row/table locks |
+| HTTP client connection pool | Leased/available/pending connections, connect/read latency | Tasks wait for connections or upstream responses |
+| Remote service/API quota | Request rate, 429/503, latency, retry count, timeouts | Throttling occurs, retries rise, response time increases |
+| File system/storage | I/O latency, queue depth, throughput, lock waits | Many tasks wait on read/write or file locks |
+| CPU and GC | CPU utilization, run queue, allocation rate, pause time | Ready tasks lack CPU or are impacted by GC |
+| Application queue | Queue depth, oldest task age, enqueue/dequeue rate | Queued work grows faster than processing rate |
 
-Thread dump có thể chỉ ra vị trí thread đang chờ, nhưng không cho biết đầy đủ capacity, queue depth hoặc nguyên nhân bên trong hệ thống bên ngoài. Hãy ghép stack trace với metrics ở đúng tầng tài nguyên.
+Thread dumps can show where threads wait, but do not provide full visibility into capacity, queue depth, or internal causes inside external systems. Pair stack traces with metrics at the exact resource layer.
 
-### 7.1. Database connection pool bị bão hòa
+### 7.1. Saturated Database Connection Pool
 
-Khi số connection active chạm giới hạn và số borrower đang chờ tăng, các request mới có thể mất phần lớn thời gian ở bước lấy connection. Nếu connection bị giữ lâu do transaction kéo dài, query chậm hoặc code thực hiện network call khi đang giữ connection, pool sẽ nhanh chóng bão hòa.
+When active connections hit the limit and waiting borrowers grow, new requests may spend most of their time acquiring connections. If connections are held long due to lengthy transactions, slow queries, or code making network calls while holding a connection, the pool quickly saturates.
 
-Kiểm tra:
+Checks:
 
-- Thời gian chờ lấy connection riêng biệt với thời gian chạy query.
-- Số connection active/idle/pending và số lần acquisition timeout.
-- Transaction mở lâu, query chậm, row lock và deadlock trong database.
-- Đường code có giữ connection trong lúc gọi API khác hoặc chờ user input hay không.
+- Separate connection acquisition wait time from query execution time.
+- Active/idle/pending connection counts and acquisition timeout counts.
+- Long-open transactions, slow queries, row locks, and deadlocks in the database.
+- Whether code paths hold connections while calling other APIs or waiting for user input.
 
-Giải pháp thường là rút ngắn transaction, đóng connection/result set đúng cách, tối ưu query/index, không giữ connection khi thực hiện công việc không liên quan đến database và điều chỉnh pool theo capacity thực tế của database.
+Solutions usually include shortening transactions, closing connections/result sets promptly, optimizing queries/indexes, avoiding holding connections during non-database work, and sizing pools to actual database capacity.
 
-### 7.2. Remote API hoặc HTTP connection pool bị nghẽn
+### 7.2. Congested Remote APIs or HTTP Connection Pools
 
-Một service bên ngoài có thể chậm, giới hạn số kết nối hoặc trả `429 Too Many Requests`. Nếu ứng dụng retry ngay, số request mới tăng lên và làm contention nghiêm trọng hơn.
+An external service may be slow, limit connections, or return `429 Too Many Requests`. If the application retries immediately, new request volume rises and worsens contention.
 
-Hãy tách thời gian chờ connection, DNS/connect, TLS handshake, thời gian response và thời gian xử lý nội bộ. Áp dụng timeout phù hợp, retry có exponential backoff và jitter, giới hạn concurrency bằng semaphore/bulkhead, đồng thời tôn trọng `Retry-After` nếu upstream cung cấp.
+Separate connection wait time, DNS/connect, TLS handshake, response time, and internal processing time. Apply appropriate timeouts, retries with exponential backoff and jitter, concurrency limits via semaphores/bulkheads, and honor `Retry-After` if provided upstream.
 
-### 7.3. Distributed lock và tài nguyên chia sẻ
+### 7.3. Distributed Locks and Shared Resources
 
-Với distributed lock, cần theo dõi thời gian giữ lock, thời gian chờ, owner, lease expiry và các lần acquire thất bại. Lease hết hạn không tự động bảo đảm một client cũ đã ngừng ghi dữ liệu. Hệ thống có thể cần fencing token hoặc version để từ chối thao tác đến muộn từ owner cũ.
+For distributed locks, track lock hold times, wait times, owners, lease expiry, and failed acquisitions. An expired lease does not automatically ensure a stale client stopped writing data. Systems may need fencing tokens or versions to reject late operations from an old owner.
 
-Với file lock, object storage hoặc tài nguyên thiết bị, hãy quan sát cả hệ điều hành và dịch vụ cung cấp tài nguyên. JVM thread dump thường chỉ cho biết thread đang nằm trong lời gọi thư viện; nó không thay thế công cụ chẩn đoán ở hệ thống ngoài.
+For file locks, object storage, or device resources, observe both the operating system and the service providing the resource. JVM thread dumps typically only show the thread inside a library call; they do not replace diagnostic tools on the external system.
 
-## 8. Vai trò của virtual thread và pinning trong điều tra
+## 8. Role of Virtual Threads and Pinning in Investigations
 
-Virtual thread giúp xử lý nhiều tác vụ chờ I/O với ít platform thread hơn. Tuy nhiên, nó không làm tăng số connection database, số kết nối HTTP, quota API hoặc throughput của storage.
+Virtual threads allow handling many I/O-waiting tasks with fewer platform threads. However, they do not increase database connections, HTTP connections, API quotas, or storage throughput.
 
-Trong Java 21, virtual thread có thể bị **pin** vào carrier thread khi thực hiện blocking operation trong một số vùng như `synchronized` hoặc native/foreign method. Nếu nhiều virtual thread bị pin trong lúc chờ, carrier thread bị giữ và khả năng tiến triển của scheduler có thể bị ảnh hưởng.
+In Java 21, a virtual thread can be **pinned** to its carrier thread when performing a blocking operation in certain regions such as `synchronized` or native/foreign methods. If many virtual threads are pinned while waiting, carrier threads are held and scheduler progress can be impacted.
 
-Khi nghi ngờ pinning:
+When suspecting pinning:
 
-- Xem event `jdk.VirtualThreadPinned` trong JFR.
-- Kiểm tra stack trace để xác định blocking call đang nằm trong synchronized region hay native/foreign call.
-- Tránh giữ intrinsic monitor trong lúc gọi I/O blocking; rút ngắn vùng synchronized và tách phần I/O ra ngoài lock khi an toàn về mặt dữ liệu.
-- Đánh giá thư viện native/driver đang dùng và cập nhật phiên bản phù hợp nếu có cách khắc phục.
+- Inspect `jdk.VirtualThreadPinned` events in JFR.
+- Check stack traces to determine whether the blocking call lies inside a `synchronized` region or native/foreign call.
+- Avoid holding intrinsic monitors while making blocking I/O calls; shorten `synchronized` regions and move I/O outside locks when data-safe.
+- Evaluate native libraries/drivers in use and upgrade versions if fixes exist.
 
-Không nhầm pinning với resource contention bên ngoài. Pinning mô tả việc virtual thread giữ carrier thread; contention mô tả nhiều tác vụ tranh cùng tài nguyên. Một request có thể đồng thời bị pin và chờ database, nhưng hai vấn đề cần bằng chứng và cách xử lý khác nhau.
+Do not confuse pinning with external resource contention. Pinning describes a virtual thread holding a carrier thread; contention describes multiple tasks competing for the same resource. A request can simultaneously be pinned and wait on a database, but the two issues require different evidence and remedies.
 
-## 9. Quy trình điều tra có hệ thống
+## 9. Systematic Investigation Workflow
 
-Khi latency tăng hoặc request bị treo, có thể đi theo quy trình sau:
+When latency rises or requests hang, follow this workflow:
 
-1. **Xác định phạm vi và thời điểm**: lỗi ảnh hưởng toàn hệ thống hay một endpoint, một tenant, một node hoặc một nhóm request? Ghi timestamp, phiên bản JDK, tải và thay đổi triển khai gần nhất.
-2. **Đo mức độ tiến triển**: throughput, request đang chạy, queue depth, oldest task age, p50/p95/p99 latency, timeout và error rate.
-3. **Thu thập nhiều thread dump**: lấy vài snapshot cách nhau một khoảng ngắn; so sánh stack của cùng thread và số thread ở cùng điểm chờ. Với Java 21, dùng dump phù hợp cho platform và virtual thread.
-4. **Tìm chu trình lock trong JVM**: dùng `ThreadMXBean` cho platform thread; đọc monitor/synchronizer ownership trong dump và xác minh thứ tự lấy lock.
-5. **Đối chiếu tài nguyên bên ngoài**: kiểm tra database lock graph, pool metrics, HTTP pending connections, rate-limit response, distributed lock và queue metrics.
-6. **Vẽ chuỗi phụ thuộc**: xác định task nào giữ tài nguyên nào, đang chờ tài nguyên nào và ai có thể giải phóng nó. Nếu tạo thành chu trình, xử lý như deadlock; nếu không có chu trình nhưng một số task chờ quá lâu, điều tra starvation hoặc contention.
-7. **Đo thời gian theo từng chặng**: queue wait, acquire wait, thời gian sử dụng tài nguyên và thời gian xử lý sau khi trả tài nguyên. Distributed tracing nên có span hoặc metric cho từng chặng quan trọng.
-8. **Thử một thay đổi có mục tiêu**: giảm thời gian giữ lock/connection, sửa thứ tự acquire, thêm timeout, backpressure hoặc điều chỉnh concurrency limit theo capacity đã đo.
-9. **Kiểm tra lại dưới tải**: xác nhận throughput, latency và queue giảm; bảo đảm không chỉ chuyển điểm nghẽn sang một tài nguyên khác.
+1. **Determine scope and timing**: does the issue affect the whole system or a specific endpoint, tenant, node, or request group? Record timestamps, JDK version, load, and recent deployment changes.
+2. **Measure progress**: throughput, in-flight requests, queue depth, oldest task age, p50/p95/p99 latency, timeouts, and error rates.
+3. **Collect multiple thread dumps**: capture several snapshots spaced closely apart; compare the same thread's stacks and counts of threads at the same wait points. For Java 21, use dumps suitable for platform and virtual threads.
+4. **Search for JVM lock cycles**: use `ThreadMXBean` for platform threads; inspect monitor/synchronizer ownership in dumps and verify lock acquisition ordering.
+5. **Correlate external resources**: inspect database lock graphs, pool metrics, HTTP pending connections, rate-limit responses, distributed locks, and queue metrics.
+6. **Map dependency chains**: determine which task holds which resource, which resource it awaits, and who can release it. If a cycle forms, treat as deadlock; if no cycle exists yet some tasks wait excessively long, investigate starvation or contention.
+7. **Measure stage-by-stage timings**: queue wait, acquire wait, resource usage duration, and post-release processing time. Distributed tracing should have spans or metrics for each major stage.
+8. **Test a targeted change**: reduce lock/connection hold times, fix acquisition order, add timeouts, backpressure, or tune concurrency limits to measured capacity.
+9. **Verify under load**: confirm throughput, latency, and queues improve; ensure the bottleneck was not merely shifted to another resource.
 
-Không nên chỉ nhìn CPU thấp rồi kết luận JVM bị treo. CPU thấp cùng queue tăng thường gợi ý tác vụ đang chờ I/O, lock hoặc permit. Ngược lại, CPU cao có thể là tính toán nặng, retry loop hoặc contention spin; cần kết hợp profiler/JFR và metrics.
+Do not look only at low CPU and conclude the JVM is hung. Low CPU alongside growing queues often suggests tasks waiting on I/O, locks, or permits. Conversely, high CPU can indicate heavy computation, retry loops, or contention spinning; combine profilers/JFR and metrics.
 
-## 10. Những cách khắc phục thường có hiệu quả
+## 10. Typically Effective Remedies
 
-| Nguyên nhân | Hướng xử lý |
+| Root Cause | Approach |
 |---|---|
-| Lock order không nhất quán | Chuẩn hóa thứ tự acquire; giảm số lock lồng nhau |
-| Giữ lock trong lúc I/O | Tách I/O ra ngoài critical section; giữ lock trong thời gian ngắn |
-| Transaction/connection bị giữ lâu | Thu hẹp transaction; đóng tài nguyên đúng lúc; tối ưu query |
-| Connection pool quá nhỏ hoặc database quá tải | Đo capacity database trước khi tăng pool; giới hạn tải và tối ưu truy vấn |
-| Remote service throttling | Giảm concurrency, tôn trọng quota, timeout và retry có backoff/jitter |
-| Worker pool starvation | Tránh block chờ task con trong cùng pool; dùng composition hoặc tách executor hợp lý |
-| Starvation do fairness | Đánh giá fair lock/semaphore và thời gian giữ permit; không giả định fairness giải quyết mọi tầng |
-| Hàng đợi tăng vô hạn | Bounded queue, backpressure, admission control và chính sách từ chối |
-| Virtual thread pinning trong Java 21 | Tìm `jdk.VirtualThreadPinned`; tránh blocking I/O trong synchronized/native region khi có thể |
+| Inconsistent lock order | Standardize acquisition ordering; reduce nested locks |
+| Holding locks during I/O | Move I/O outside critical sections; keep locks brief |
+| Long-held transactions/connections | Narrow transactions; close resources promptly; optimize queries |
+| Connection pool too small or database overloaded | Measure database capacity before enlarging the pool; bound load and optimize queries |
+| Remote service throttling | Reduce concurrency, respect quotas, apply timeouts, and retry with backoff/jitter |
+| Worker pool starvation | Avoid blocking on child tasks in the same pool; use composition or separate executors sensibly |
+| Fairness-related starvation | Evaluate fair locks/semaphores and permit hold times; do not assume fairness solves every layer |
+| Unbounded queue growth | Bounded queues, backpressure, admission control, and rejection policies |
+| Virtual thread pinning in Java 21 | Look for `jdk.VirtualThreadPinned`; avoid blocking I/O inside `synchronized`/native regions when possible |
 
-Tăng thread count hoặc tăng pool size không phải biện pháp mặc định. Nếu database hoặc upstream đã ở giới hạn, tăng số thread chỉ làm tăng số tác vụ chờ, bộ nhớ sử dụng và áp lực retry.
+Increasing thread counts or pool sizes is not a default remedy. If the database or upstream is already at capacity, adding threads only increases queued tasks, memory usage, and retry pressure.
 
-## 11. Checklist chẩn đoán
+## 11. Diagnostic Checklist
 
-Trước khi kết luận nguyên nhân, hãy kiểm tra:
+Before concluding on a root cause, verify:
 
-1. Có chu trình lock rõ ràng hay chỉ là một nhóm thread đang chờ bình thường?
-2. Thread đang chờ monitor, ownable synchronizer, semaphore, connection pool, queue hay remote response?
-3. Có thread/task nào giữ tài nguyên lâu bất thường không?
-4. Một số tác vụ có bị starvation trong khi tác vụ khác vẫn hoàn tất không?
-5. Queue depth và thời gian chờ tăng ở tầng nào?
-6. Database có lock wait, deadlock, transaction dài hoặc connection pool exhaustion không?
-7. HTTP client/upstream có pending connection, timeout, 429/503 hoặc retry storm không?
-8. Có chu trình phụ thuộc xuyên qua application lock, connection, queue hoặc distributed lock không?
-9. Virtual thread có bị pin trong Java 21 hay không?
-10. Thay đổi dự kiến có xử lý đúng bottleneck và được xác minh dưới tải không?
+1. Is there an explicit lock cycle, or merely a group of threads waiting normally?
+2. Are threads waiting on monitors, ownable synchronizers, semaphores, connection pools, queues, or remote responses?
+3. Is any thread/task holding a resource for an abnormally long time?
+4. Are some tasks starving while other tasks continue completing?
+5. At which layer are queue depth and wait times rising?
+6. Does the database have lock waits, deadlocks, long transactions, or connection pool exhaustion?
+7. Do HTTP clients/upstreams show pending connections, timeouts, 429/503 responses, or retry storms?
+8. Is there a dependency cycle spanning application locks, connections, queues, or distributed locks?
+9. Are virtual threads getting pinned in Java 21?
+10. Does the proposed change address the true bottleneck and get verified under load?
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Java SE 21 API — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): tìm deadlock giữa platform thread và lấy thông tin monitor/synchronizer.
-- [Java SE 21 API — `ThreadInfo`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadInfo.html): thông tin trạng thái thread, lock đang chờ và lock đang giữ.
-- [Java SE 21 API — `ReentrantLock`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lock fairness, `tryLock` và thao tác interruptible.
-- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): permit, fairness và các cách chờ tài nguyên.
-- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): lệnh thread dump và JFR cho tiến trình đang chạy.
-- [Java Flight Recorder runtime guide](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-runtime-guide.html): ghi và phân tích sự kiện runtime.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): mô hình virtual thread và các lưu ý về pinning trong Java 21.
+- [Java SE 21 API — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html): finding deadlocks among platform threads and retrieving monitor/synchronizer info.
+- [Java SE 21 API — `ThreadInfo`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadInfo.html): thread state info, awaited locks, and held locks.
+- [Java SE 21 API — `ReentrantLock`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lock fairness, `tryLock`, and interruptible operations.
+- [Java SE 21 API — `Semaphore`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html): permits, fairness, and resource waiting modes.
+- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): thread dump and JFR commands for running processes.
+- [Java Flight Recorder runtime guide](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-runtime-guide.html): recording and analyzing runtime events.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual thread model and pinning notes in Java 21.
 
-Deadlock, starvation và resource contention đều có thể làm hệ thống chậm hoặc ngừng xử lý, nhưng cần cách chẩn đoán khác nhau. Hãy tìm chu trình giữ/chờ để xác nhận deadlock, theo dõi tiến triển của từng tác vụ để phát hiện starvation, và đo queue/acquire/service time ở từng tài nguyên để tìm contention. Với Java 21, kết hợp thread dump phù hợp cho virtual thread, `ThreadMXBean`, JFR và metrics của database, connection pool, HTTP client cùng dịch vụ bên ngoài để tìm đúng điểm nghẽn.
+Deadlock, starvation, and resource contention can all slow or stall a system, but they require different diagnostic methods. Look for hold/wait cycles to confirm deadlock, track per-task progress to detect starvation, and measure queue/acquire/service times per resource to locate contention. On Java 21, combine virtual-thread-capable thread dumps, `ThreadMXBean`, JFR, and metrics from databases, connection pools, HTTP clients, and external services to pinpoint the true bottleneck.

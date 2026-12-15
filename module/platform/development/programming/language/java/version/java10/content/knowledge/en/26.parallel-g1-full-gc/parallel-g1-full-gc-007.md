@@ -1,250 +1,250 @@
-# Java 10 – G1 Full GC song song: Vai trò của số luồng GC và tài nguyên CPU được cấp
+# Java 10 – Parallel G1 Full GC: Role of GC Thread Count and Allocated CPU Resources
 
-> **Phạm vi:** Java 10 → **G1 Full GC song song** → **Vai trò của số luồng GC và tài nguyên CPU được cấp**. **JEP 307** (Java 10) song song hóa con đường **Full GC dự phòng** của G1, nhưng hiệu quả phụ thuộc CPU thật sự được cấp, số GC workers, lượng dữ liệu sống và tình trạng cấp phát heap. Bài trình bày các quy tắc còn áp dụng trên **JDK 17+ và các JDK hiện đại**, tránh mẹo/cờ logging đã lỗi thời; chương trình cuối bài đã được biên dịch và chạy trên HotSpot JDK hiện có.
+> **Scope:** Java 10 → **Parallel G1 Full GC** → **Role of GC thread count and allocated CPU resources**. **JEP 307** (Java 10) parallelizes G1's **fallback Full GC** path, yet effectiveness depends on actual CPU allocated, GC worker count, live data volume, and heap allocation state. This lesson presents rules that remain valid on **JDK 17+ and modern JDKs**, avoiding obsolete logging flags/tricks; the final program was compiled and run on an available HotSpot JDK.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích vì sao G1 cố gắng tránh Full GC và **JEP 307** đã thay đổi điều gì từ Java 10.
-2. Hiểu **Full GC vẫn là stop-the-world** dù bên trong nó có nhiều worker hoạt động song song.
-3. Phân biệt ba tập công việc: **STW parallel GC**, **concurrent marking** và **concurrent refinement**.
-4. Biết vai trò của `-XX:ParallelGCThreads=N` và `-XX:ConcGCThreads=N`, không nhầm với `-XX:ActiveProcessorCount=N`.
-5. Phân biệt **CPU host**, **CPU khả dụng với tiến trình**, **quota/cpuset container**, **CPU thực được scheduler cấp** và **logical processors**.
-6. Hiểu vì sao số GC worker tối đa **không đồng nghĩa** số core chuyên dụng, số worker thực đang chạy hoặc số lần tăng tốc.
-7. Nhận ra tình trạng **oversubscription**, CPU throttling và diminishing returns khi đặt quá nhiều worker.
-8. Hiểu tác động của tăng/giảm worker đến **pause time, throughput, CPU consumption, marking progress và tail latency**.
-9. Biết JVM tự chọn các giá trị mặc định theo tài nguyên/heap và vì sao nên **đo trước khi chỉnh**.
-10. Bật `-Xlog:gc*=info`, phân tích `Pause Full` và `Using N workers of M for full compaction` trên HotSpot.
-11. Viết và chạy ví dụ Java 17+ với 2 CPU được JVM nhận diện, 2 STW workers và 1 concurrent marking worker.
-12. Hiểu vì sao `System.gc()` chỉ nên dùng làm **kịch bản kiểm thử có kiểm soát**, không phải phương án xử lý thiếu heap trong production.
-13. Đọc log để tìm nguyên nhân Full GC thực: allocation failure, evacuation failure, humongous object, exhausted heap hay explicit request.
-14. Tổ chức thí nghiệm A/B công bằng trong Kubernetes, VM hoặc máy vật lý với CPU/memory limits giống nhau.
-15. Xây dựng chính sách tuning thận trọng, tránh sửa các cờ GC dựa vào một benchmark nhỏ.
+1. Explain why G1 tries to avoid Full GC and what **JEP 307** changed from Java 10 onward.
+2. Understand **Full GC is still stop-the-world** even with multiple workers operating in parallel inside it.
+3. Distinguish three work sets: **STW parallel GC**, **concurrent marking**, and **concurrent refinement**.
+4. Know the roles of `-XX:ParallelGCThreads=N` and `-XX:ConcGCThreads=N`, without confusing them with `-XX:ActiveProcessorCount=N`.
+5. Distinguish **host CPU**, **CPUs visible to the process**, **container quota/cpuset**, **CPU actually granted by the scheduler**, and **logical processors**.
+6. Understand why maximum GC worker count **does not equal** dedicated cores, active running workers, or speedup factor.
+7. Recognize **oversubscription**, CPU throttling, and diminishing returns when setting too many workers.
+8. Understand the impact of raising/lowering workers on **pause time, throughput, CPU consumption, marking progress, and tail latency**.
+9. Know the JVM chooses defaults automatically based on resources/heap and why you should **measure before tuning**.
+10. Enable `-Xlog:gc*=info` and analyze `Pause Full` and `Using N workers of M for full compaction` on HotSpot.
+11. Write and run a Java 17+ example with 2 CPUs recognized by the JVM, 2 STW workers, and 1 concurrent marking worker.
+12. Understand why `System.gc()` should only be used as a **controlled test scenario**, not a production method for handling heap shortages.
+13. Read logs to find real Full GC causes: allocation failure, evacuation failure, humongous objects, exhausted heap, or explicit requests.
+14. Design fair A/B experiments in Kubernetes, VMs, or physical machines with identical CPU/memory limits.
+15. Establish a cautious tuning policy, avoiding changing GC flags based on a tiny benchmark.
 
-**Kết luận một câu:** `ParallelGCThreads` quyết định **giới hạn worker cho công việc GC dừng ứng dụng**, còn **CPU thực được scheduler cấp** quyết định bao nhiêu công việc có thể tiến triển đồng thời. Tăng worker có thể rút ngắn G1 Full GC nhưng **không tạo CPU mới, không làm Full GC thành concurrent và không giải quyết nguyên nhân thiếu bộ nhớ**.
+**One-sentence conclusion:** `ParallelGCThreads` determines the **worker limit for application-stopping GC work**, while **actual CPU granted by the scheduler** determines how much work can progress simultaneously. Increasing workers can shorten G1 Full GC, yet **does not create new CPU, does not make Full GC concurrent, and does not solve out-of-memory causes**.
 
-## 2. JEP 307 của Java 10 thay đổi điều gì?
+## 2. What Did Java 10's JEP 307 Change?
 
-G1 (Garbage-First) chia Java heap thành **regions** và cố gắng thu hồi bộ nhớ theo các đợt ngắn hơn, nhiều công đoạn diễn ra concurrent với ứng dụng. Tuy nhiên, nếu không thể thu hồi đủ nhanh hoặc không thể hoàn thành evacuation trong điều kiện bộ nhớ hiện có, JVM có thể phải thực hiện **Full GC dự phòng**, một thao tác tốn kém.
+G1 (Garbage-First) divides the Java heap into **regions** and tries to reclaim memory in shorter increments, with several stages running concurrently with the application. However, if it cannot reclaim fast enough or complete evacuation under current memory conditions, the JVM may have to run a **fallback Full GC**, an expensive operation.
 
-Trước Java 10, fallback Full GC trong G1 dùng thuật toán **mark-sweep-compact đơn luồng**. **JEP 307 – Parallel Full GC for G1**, được đưa vào **JDK 10**, song song hóa thuật toán này nhằm cải thiện **worst-case latency**.
+Before Java 10, the fallback Full GC in G1 used a **single-threaded mark-sweep-compact** algorithm. **JEP 307 – Parallel Full GC for G1**, introduced in **JDK 10**, parallelized this algorithm to improve **worst-case latency**.
 
-So sánh khái niệm:
+Conceptual comparison:
 
 ~~~text
-G1 trước thay đổi của JEP 307:
-  Mutators tạm dừng
-  [ 1 GC worker đánh dấu / dọn / compact toàn heap ]
-  Mutators tiếp tục
+G1 before JEP 307:
+  Mutators pause
+  [ 1 GC worker marks / sweeps / compacts entire heap ]
+  Mutators resume
 
-G1 từ JDK 10:
-  Mutators tạm dừng
+G1 since JDK 10:
+  Mutators pause
   [Worker 1] [Worker 2] ... [Worker N]
-       cùng thực hiện các pha Full GC có thể song song
-  Đồng bộ, xử lý phần còn lại, kết thúc pause
-  Mutators tiếp tục
+       execute parallelizable Full GC phases together
+  Synchronize, finish remaining work, end pause
+  Mutators resume
 ~~~
 
-Sơ đồ chỉ diễn đạt **mức độ song song**; không khẳng định mọi subphase chạy đồng thời hoặc chia đều workload hoàn hảo. Một số việc vẫn tuần tự hoặc phải chờ barrier. Chính điều đó giải thích tại sao **N workers không mang lại tốc độ N lần**.
+This diagram only conveys **level of parallelism**; it does not claim every sub-phase runs concurrently or splits workload evenly. Some work remains sequential or must wait at barriers. That explains why **N workers do not yield N× speedup**.
 
-### 2.1. Ba điều cần nhớ từ chính mục tiêu JEP
+### 2.1. Three Takeaways from the JEP Goals Themselves
 
-- **Mục tiêu:** giảm thời gian tạm dừng tệ nhất nếu G1 buộc phải dùng Full GC.
-- **Không phải mục tiêu:** làm tất cả Full GC biến mất; cũng không cam kết G1 Full GC luôn nhanh bằng Parallel GC collector trong mọi workload.
-- **Phạm vi thread control:** `-XX:ParallelGCThreads` điều khiển tập parallel workers được G1 dùng cho Full GC và **các pause Young/Mixed**, không phải một setting chỉ dành riêng cho Full GC.
+- **Goal:** reduce worst-case pause times if G1 is forced to run Full GC.
+- **Non-goals:** eliminate all Full GCs; nor guarantee G1 Full GC is always as fast as the Parallel GC collector across all workloads.
+- **Thread-control scope:** `-XX:ParallelGCThreads` controls the pool of parallel workers G1 uses for Full GC and **Young/Mixed pauses**, not a setting exclusive to Full GC.
 
-Oracle JDK 10 Release Notes và JEP 307 đều ghi nhận thay đổi này. Trên JDK hiện đại, G1 vẫn sử dụng các worker cho GC pauses và song song hóa Full GC; ta không cần cờ cũ đặc biệt để “bật JEP 307”.
+Both Oracle JDK 10 Release Notes and JEP 307 record this change. On modern JDKs, G1 continues using workers for GC pauses and parallelizing Full GC; no legacy special flag is needed to "enable JEP 307."
 
-## 3. Phân biệt Full GC, Young/Mixed GC và concurrent marking
+## 3. Distinguishing Full GC, Young/Mixed GC, and Concurrent Marking
 
-Nhiều vấn đề tuning xuất phát từ việc gộp mọi GC thành một loại duy nhất.
+Many tuning mistakes stem from lumping all GCs into one category.
 
-| Loại công việc | Ứng dụng có bị dừng? | Mục đích chính | Loại luồng liên quan |
+| Work Type | Does the App Stop? | Primary Purpose | Thread Type Involved |
 | --- | --- | --- | --- |
-| **Young GC pause** | Có, STW | Di chuyển object trong collection set young | Parallel GC workers |
-| **Mixed GC pause** | Có, STW | Thu young + một phần old regions sau marking | Parallel GC workers |
-| **Concurrent marking** | Chủ yếu chạy cùng ứng dụng | Đánh giá khả năng sống của object để G1 chọn old regions | Concurrent marking workers |
-| **Concurrent refinement** | Có thể chạy cùng ứng dụng | Xử lý remembered-set/card refinement | Refinement threads, cơ chế riêng |
-| **Full GC fallback** | **Có, STW toàn ứng dụng** | Thu hồi/compact diện rộng khi đường thường không đủ | Parallel workers của G1 Full GC |
+| **Young GC pause** | Yes, STW | Evacuate objects in the young collection set | Parallel GC workers |
+| **Mixed GC pause** | Yes, STW | Collect young + a subset of old regions after marking | Parallel GC workers |
+| **Concurrent marking** | Mostly runs alongside app | Assess object liveness so G1 picks old regions | Concurrent marking workers |
+| **Concurrent refinement** | Can run alongside app | Process remembered-set/card refinement | Refinement threads, separate mechanism |
+| **Full GC fallback** | **Yes, whole-app STW** | Broad reclamation/compaction when routine path falls short | G1 Full GC parallel workers |
 
-Bảng là mô hình tổng quát: G1 còn có các pha ngắn như Remark/Cleanup hoặc các hoạt động phụ, nên “concurrent marking” không có nghĩa mọi phần trong chu kỳ marking đều không dừng ứng dụng.
+This table is a general model: G1 also has brief pauses like Remark/Cleanup or auxiliary tasks, so "concurrent marking" does not mean nothing in the marking cycle stops the application.
 
-### 3.1. “Parallel” không có nghĩa “Concurrent”
+### 3.1. "Parallel" Does Not Mean "Concurrent"
 
-- **Parallel:** nhiều GC workers cùng tiến hành công việc GC; trong Full GC, **application threads đã dừng**.
-- **Concurrent:** công việc GC tiến hành **cùng lúc với application threads**, cùng cạnh tranh CPU.
-- **Stop-the-world (STW):** các Java mutator threads tạm dừng ở safepoint thích hợp, dù JVM vẫn có thể dùng nhiều native GC workers.
+- **Parallel:** multiple GC workers advance GC work together; in Full GC, **application threads are stopped**.
+- **Concurrent:** GC work proceeds **at the same time as application threads**, competing for CPU.
+- **Stop-the-world (STW):** Java mutator threads pause at an appropriate safepoint, even though the JVM may use multiple native GC workers.
 
-Một Full GC gồm 8 workers vẫn là **Full GC STW**. Khi nó kéo dài 2 giây, application vẫn chịu một pause khoảng đó; 8 workers không biến thành 8 background threads để ứng dụng tiếp tục phục vụ request.
+A Full GC with 8 workers is still an **STW Full GC**. When it lasts 2 seconds, the application suffers a pause of roughly that duration; 8 workers do not turn into 8 background threads letting the app keep serving requests.
 
-### 3.2. Parallel Full GC không làm G1 trở thành Parallel GC collector
+### 3.2. Parallel Full GC Does Not Turn G1 into the Parallel GC Collector
 
-`-XX:+UseG1GC` chọn **G1**. `-XX:+UseParallelGC` chọn **Parallel collector**, vốn là một collector khác với thuật toán/mục tiêu khác. Tên “G1 Full GC song song” chỉ mô tả đường Full GC của **G1**.
+`-XX:+UseG1GC` selects **G1**. `-XX:+UseParallelGC` selects the **Parallel collector**, a different collector with different algorithms/goals. The phrase "parallel G1 Full GC" only describes **G1's** Full GC path.
 
-Tương tự, `ZGC`/`Shenandoah` có mô hình thu gom khác. Không dùng kết quả cờ/tham số của G1 để suy diễn đúng cho các collector khác; mỗi collector có ergonomics và cấu hình riêng.
+Similarly, `ZGC`/`Shenandoah` have different collection models. Do not extrapolate G1 flag/parameter results to other collectors; each collector has its own ergonomics and settings.
 
-## 4. Ba nhóm số luồng cần phân biệt
+## 4. Three Thread Groups to Distinguish
 
 ### 4.1. `-XX:ParallelGCThreads=N`
 
-Theo Java launcher và tài liệu G1 hiện hành, đây là số **parallel GC worker threads tối đa/được cấu hình** cho công việc tại các GC pauses. G1 có thể **sử dụng ít worker hơn mức tối đa** tùy lượng công việc, heap size và ergonomics.
+Per the Java launcher and current G1 docs, this is the **configured/maximum parallel GC worker threads** for work during GC pauses. G1 can **use fewer workers than the maximum** depending on work volume, heap size, and ergonomics.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:+UseG1GC -XX:ParallelGCThreads=2 -jar service.jar
 ~~~
 
-Với JEP 307, con đường Full GC sử dụng các worker parallel được cấu hình theo cơ chế này. Nhưng cùng cờ `ParallelGCThreads` cũng có thể ảnh hưởng pause Young/Mixed, reference processing và các GC tasks liên quan theo implementation.
+With JEP 307, the Full GC path uses parallel workers configured by this mechanism. Yet the same `ParallelGCThreads` flag can also affect Young/Mixed pauses, reference processing, and related GC tasks depending on implementation.
 
-**Không có một cờ “chỉ đặt thread riêng cho G1 Full GC” phổ thông tách biệt hoàn toàn khỏi Young/Mixed GC.** Nếu giảm `ParallelGCThreads` để tránh CPU throttling của Full GC, hãy đo lại pause thường ngày, vì Young/Mixed cũng có thể chậm hơn.
+**There is no standard flag to "set threads exclusively for G1 Full GC" completely separate from Young/Mixed GC.** If you lower `ParallelGCThreads` to avoid Full GC CPU throttling, re-measure routine pauses because Young/Mixed may also slow down.
 
 ### 4.2. `-XX:ConcGCThreads=N`
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:+UseG1GC -XX:ConcGCThreads=1 -jar service.jar
 ~~~
 
-Cờ này giới hạn số threads cho **concurrent GC work**, đặc biệt concurrent marking; những công việc này diễn ra khi ứng dụng còn hoạt động, nên có thể **cạnh tranh CPU với request threads**. Default thường liên quan đến `ParallelGCThreads`, được tài liệu hiện hành mô tả xấp xỉ **một phần tư** của số parallel GC threads; con số thực phụ thuộc ergonomics, JVM và cấu hình.
+This flag caps threads for **concurrent GC work**, especially concurrent marking; these tasks run while the app is active, so they can **compete for CPU with request threads**. The default normally relates to `ParallelGCThreads`, described in current documentation as roughly **one-quarter** of parallel GC threads; exact numbers depend on ergonomics, JVM, and configuration.
 
-**Sai lầm phổ biến:** đặt `ConcGCThreads=8` và kết luận Full GC chắc chắn dùng 8 workers. Full GC dùng nhóm **parallel STW GC workers**; không thể suy “threads Full GC” từ `ConcGCThreads`.
+**Common mistake:** setting `ConcGCThreads=8` and concluding Full GC definitely uses 8 workers. Full GC uses the **parallel STW GC workers** group; you cannot infer "Full GC threads" from `ConcGCThreads`.
 
-### 4.3. Concurrent refinement có thể có tuning riêng
+### 4.3. Concurrent Refinement Can Have Separate Tuning
 
-G1 còn xử lý các remembered sets/cards khi ứng dụng đang chạy. Những hoạt động này có thể dùng **concurrent refinement threads**, chịu chi phối của cơ chế/tùy chọn khác (ví dụ `-XX:G1ConcRefinementThreads` trên JDK có hỗ trợ).
+G1 also processes remembered sets/cards while the application runs. These operations can use **concurrent refinement threads**, governed by separate mechanisms/options (such as `-XX:G1ConcRefinementThreads` on supporting JDKs).
 
-Vì vậy không thể nói “mọi thread concurrent của G1 đều bằng `ConcGCThreads`”. Cần đọc đúng log/tag và tài liệu JDK target trước khi thay các cờ nâng cao.
+Thus you cannot claim "every concurrent G1 thread equals `ConcGCThreads`." Read exact logs/tags and target JDK documentation before changing advanced flags.
 
-### 4.4. `-XX:ActiveProcessorCount=N` không phải số GC threads
+### 4.4. `-XX:ActiveProcessorCount=N` Is Not GC Thread Count
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:ActiveProcessorCount=2 -XX:+UseG1GC -jar service.jar
 ~~~
 
-Cờ này **ghi đè số processor mà JVM dùng để tính một số ergonomic defaults**, trong đó có GC và một số thread pools. Nó cũng ảnh hưởng kết quả `Runtime.getRuntime().availableProcessors()` trong ví dụ HotSpot.
+This flag **overrides the processor count the JVM uses to compute some ergonomic defaults**, including GC and certain thread pools. It also affects `Runtime.getRuntime().availableProcessors()` in HotSpot examples.
 
-Nó **không**:
+It **does not**:
 
-- Cấp thêm CPU vật lý;
-- Đảm bảo container sở hữu riêng N cores;
-- Thay đổi CPU quota/cpuset do hệ điều hành hoặc Kubernetes áp;
-- Biến `ParallelGCThreads` đang đặt tường minh thành đúng N;
-- Chặn các thread khác của ứng dụng/JIT/native code;
-- Bảo đảm Full GC dùng N workers trong mọi pause.
+- Grant extra physical CPUs;
+- Ensure the container exclusively owns N cores;
+- Alter CPU quotas/cpusets enforced by the OS or Kubernetes;
+- Turn an explicitly set `ParallelGCThreads` into N;
+- Block other application/JIT/native threads;
+- Guarantee Full GC uses N workers in every pause.
 
-**Sơ đồ phụ thuộc:**
+**Dependency chain:**
 
 ~~~text
-Tài nguyên CPU thật / quota / cpuset
+Actual CPU resources / quota / cpuset
         |
         v
-JVM nhận diện số processor
-        |  (có thể override bằng -XX:ActiveProcessorCount)
+JVM detects processor count
+        |  (can be overridden via -XX:ActiveProcessorCount)
         v
-Ergonomics chọn GC workers mặc định
-        |  (hoặc user override ParallelGCThreads/ConcGCThreads)
+Ergonomics picks default GC workers
+        |  (or user overrides ParallelGCThreads/ConcGCThreads)
         v
-GC workers tối đa được cấu hình
+Configured max GC workers
         |
         v
-GC task chọn workers thực sự cho mỗi pause
+GC task picks actual workers per pause
         |
         v
-OS scheduler cấp CPU trong điều kiện tranh chấp/throttling
+OS scheduler grants CPU amid contention/throttling
         |
         v
-Pause wall-clock + tổng CPU time + application latency
+Pause wall-clock + total CPU time + application latency
 ~~~
 
-Không đảo chiều mũi tên cuối: **số thread được cấu hình không sinh ra quyền sử dụng CPU thật**.
+Do not reverse the final arrow: **configured thread counts do not manufacture real CPU entitlement**.
 
-## 5. JVM tính mặc định `ParallelGCThreads` thế nào?
+## 5. How Does the JVM Compute Default `ParallelGCThreads`?
 
-JDK hiện đại thường chọn số worker theo **số CPU khả dụng với tiến trình**, giới hạn bởi các heuristics của collector và kích thước heap.
+Modern JDKs usually pick worker counts based on **CPUs available to the process**, bounded by collector heuristics and heap size.
 
-Trong Oracle G1 GC Tuning Guide hiện hành:
+In the current Oracle G1 GC Tuning Guide:
 
-- Nếu số CPU threads JVM nhìn thấy **không quá 8**, giá trị heuristic ban đầu của `ParallelGCThreads` thường dựa trực tiếp trên số đó.
-- Nếu CPU threads **lớn hơn 8**, giá trị được tính bằng cách tăng thêm một phần số threads vượt ngưỡng (tài liệu mô tả hệ số khoảng **5/8 cho phần vượt 8**).
-- Trước mỗi pause, số workers được sử dụng còn có thể bị **giới hạn theo heap capacity**: không vượt quá mức phù hợp với `HeapSizePerGCThread` và các yếu tố ergonomics khác.
-- `ConcGCThreads` mặc định thường xấp xỉ `ParallelGCThreads / 4`, theo mô tả của tài liệu hiện hành.
+- If the CPU thread count visible to the JVM is **at most 8**, the initial heuristic value for `ParallelGCThreads` typically tracks that count directly.
+- If CPU threads exceed **8**, the value grows by a fraction of the threads above the threshold (docs describe a factor of roughly **5/8 for the portion over 8**).
+- Before each pause, actual workers used can still be **capped by heap capacity**: not exceeding what aligns with `HeapSizePerGCThread` and other ergonomic factors.
+- Default `ConcGCThreads` is typically roughly `ParallelGCThreads / 4`, as described in current docs.
 
-Đây là **mô tả heuristic của tài liệu**, không phải API bất biến bạn nên sao chép để dự đoán một con số chính xác trên mọi JVM/JDK/GC phase. Khi cần biết giá trị thực, **xem các flags/log của JVM đang chạy**.
+This is a **heuristic description from the documentation**, not an immutable API you should copy to predict exact numbers across every JVM/JDK/GC phase. When you need actual values, **inspect the flags/logs of the running JVM**.
 
-### 5.1. Giá trị cấu hình ≠ worker thực trong một pause
+### 5.1. Configured Value ≠ Actual Workers in a Pause
 
-Trong log minh họa:
+In an illustrative log:
 
 ~~~text
 [info][gc,init] Parallel Workers: 2
 [info][gc,task] GC(0) Using 2 workers of 2 for full compaction
 ~~~
 
-Dòng đầu cho biết mức worker configured/initialized; dòng thứ hai xác nhận **số worker được dùng trong một Full GC cụ thể**. Với một heap nhỏ hơn hoặc các pha khác, JVM có thể chọn ít worker hơn mức cấu hình.
+The first line reports the configured/initialized worker level; the second confirms **how many workers were used in a specific Full GC**. On smaller heaps or other phases, the JVM may select fewer workers than configured.
 
-**Không nên suy** từ `-XX:ParallelGCThreads=8` rằng mọi Full GC luôn có 8 cores xử lý đồng thời hoặc tất cả tám GC workers đều bận như nhau.
+**Do not infer** from `-XX:ParallelGCThreads=8` that every Full GC always has 8 cores working simultaneously or that all eight GC workers stay equally busy.
 
-### 5.2. G1 thường không cần tuning thủ công ngay từ đầu
+### 5.2. G1 Usually Needs No Manual Tuning Up Front
 
-Oracle GC tuning guide nhấn mạnh G1 được thiết kế cân bằng latency/throughput theo heuristics. Khi không có bằng chứng CPU allocation/GC bottleneck, giữ default thường là một **baseline hợp lý**. Chỉ chỉnh nếu có số liệu cho thấy CPU nhận diện sai, CPU throttling, pause bị kéo dài do thiếu worker hoặc overhead do quá nhiều worker.
+Oracle's GC tuning guide stresses G1 is designed to balance latency/throughput via heuristics. Without evidence of CPU allocation/GC bottlenecks, keeping defaults is usually a **sensible baseline**. Tune only if metrics show misdetected CPUs, CPU throttling, pauses prolonged by worker shortage, or overhead from too many workers.
 
-Việc cố định quá nhiều flags làm giảm khả năng JVM tự điều chỉnh khi heap/CPU hoặc runtime version thay đổi.
+Hardcoding too many flags reduces the JVM's ability to self-adjust when heap/CPU or runtime versions change.
 
-## 6. CPU host khác CPU mà JVM thực sự sử dụng được
+## 6. Host CPU Differs from CPU the JVM Can Actually Use
 
-Các môi trường triển khai khác nhau có thể khiến số CPU vật lý và CPU “nhìn thấy” không giống nhau.
+Different deployment environments can cause physical CPUs and "visible" CPUs to differ.
 
-| Tầng | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| CPU host | Máy có 32 logical CPUs | Tổng năng lực của máy; chưa nói ứng dụng dùng được bao nhiêu |
-| Affinity / cpuset | Process chỉ được chạy trên 4 logical CPUs | Giới hạn những CPU scheduler được phép sử dụng |
-| Container CPU quota | Pod được cấp trung bình 2 CPU | Giới hạn tổng CPU time trong chu kỳ quota; có thể bị throttling |
-| Kubernetes CPU request | Pod request 2 CPU | Tín hiệu scheduling/đảm bảo tương đối, không đồng nghĩa hard limit |
-| Kubernetes CPU limit | Pod bị giới hạn CPU ở mức cấu hình | Cgroup quota/throttling tùy node/OS |
-| JVM processor count | `availableProcessors()` trả 2 | Số CPU mà JVM dùng trong ergonomics; không phải giấy phép “dùng 2 core độc quyền” |
-| GC workers cấu hình | `ParallelGCThreads=2` | Upper/configured bound cho STW GC tasks |
-| GC workers thực dùng | `Using 2 workers of 2` | Thực tế một pha GC |
-| CPU time thực cấp | Cgroup usage/throttling, process CPU | Bao nhiêu CPU đã được scheduler cho chạy |
+| Host CPU | Machine has 32 logical CPUs | Total machine capacity; does not say how much the app can use |
+| Affinity / cpuset | Process only allowed on 4 logical CPUs | Limits which CPUs the scheduler may use |
+| Container CPU quota | Pod granted an average of 2 CPUs | Limits total CPU time per quota period; subject to throttling |
+| Kubernetes CPU request | Pod requests 2 CPUs | Scheduling/relative guarantee signal, not a hard limit |
+| Kubernetes CPU limit | Pod CPU capped at configured level | Cgroup quota/throttling depending on node/OS |
+| JVM processor count | `availableProcessors()` returns 2 | CPU count JVM uses in ergonomics; not a license for "2 exclusive cores" |
+| Configured GC workers | `ParallelGCThreads=2` | Upper/configured bound for STW GC tasks |
+| Actual GC workers | `Using 2 workers of 2` | Actual count in a GC phase |
+| Granted CPU time | Cgroup usage/throttling, process CPU | How much CPU the scheduler actually allowed to run |
 
-### 6.1. Container awareness của HotSpot
+### 6.1. HotSpot Container Awareness
 
-HotSpot hiện đại có hỗ trợ **đọc thông tin container/cgroup** khi tính memory/CPU ergonomics. Tuy nhiên, hành vi cụ thể còn phụ thuộc JDK build, OS, cgroup version, cpuset/quota và cách triển khai.
+Modern HotSpot supports **reading container/cgroup info** when computing memory/CPU ergonomics. However, exact behavior depends on JDK build, OS, cgroup version, cpuset/quota, and deployment setup.
 
-Không nên mặc định “container có CPU limit=2 thì `availableProcessors()` chắc chắn luôn đúng 2 trên mọi Java version, mọi cgroup”. Hãy kiểm bằng:
+Do not assume "a container with CPU limit=2 definitely yields `availableProcessors() == 2` on every Java version and cgroup." Verify with:
 
 ~~~bash
 java -XX:+UseG1GC -XshowSettings:system -version
 java -XX:+UseG1GC -Xlog:os+container=info -version
 ~~~
 
-Những lệnh trên là **kiểm tra tùy runtime**: một số thông tin/tag có thể khác hoặc không hỗ trợ trên một OS/JDK cụ thể. Trên Linux có thể kiểm cgroup CPU quota/cpuset và metrics CPU throttling từ môi trường chạy. Với Java source, dùng `Runtime.getRuntime().availableProcessors()` để xem JVM đang báo bao nhiêu.
+These commands are **runtime-dependent checks**: some details/tags may vary or be unsupported on a given OS/JDK. On Linux, check cgroup CPU quota/cpuset and CPU throttling metrics from the runtime environment. In Java code, use `Runtime.getRuntime().availableProcessors()` to see what the JVM reports.
 
-### 6.2. `ActiveProcessorCount` thay nhận diện, không thay quota
+### 6.2. `ActiveProcessorCount` Changes Detection, Not Quota
 
-Nếu host có 32 CPUs nhưng workload bị giới hạn 2 CPU:
+If a host has 32 CPUs while the workload is capped at 2 CPUs:
 
 ~~~bash
 java -XX:+UseG1GC -XX:ActiveProcessorCount=2 -jar service.jar
 ~~~
 
-Cấu hình này giúp JVM tính một số default thread pools như thể có 2 CPUs. Nhưng nếu cgroup thực chỉ cho 1 CPU, chương trình vẫn có thể **bị throttled dù JVM tin có 2**. Ngược lại, nếu process có 8 cores thật mà bạn đặt count=1, một số heuristics sẽ giả định tài nguyên ít hơn, có thể giảm khả năng song song.
+This setting helps the JVM size certain default thread pools as if 2 CPUs exist. Yet if the real cgroup only allows 1 CPU, the program can still **be throttled even though the JVM believes it has 2**. Conversely, if the process has 8 real cores and you set count=1, some heuristics will assume fewer resources, potentially reducing parallelism.
 
-Vì vậy giá trị `ActiveProcessorCount` nên **phản ánh đúng ngân sách CPU dành cho ứng dụng**, không phải một cách ép tăng tốc Full GC.
+Therefore `ActiveProcessorCount` should **accurately reflect the CPU budget intended for the application**, not serve as a trick to speed up Full GC.
 
-### 6.3. CPU request không thay thế CPU limit
+### 6.3. CPU Request Does Not Replace CPU Limit
 
-Trong Kubernetes, request ảnh hưởng cách scheduler đặt pod và cách chia sẻ tài nguyên theo cấu hình, còn limit thường được thực thi bằng quota. Một pod có request cao nhưng limit thấp vẫn có thể gặp throttling. Nếu không đặt limit, có thể tận dụng CPU rảnh của node nhưng cũng chịu tranh chấp với các workloads khác.
+In Kubernetes, requests influence how the scheduler places pods and shares resources per configuration, while limits are usually enforced via quotas. A pod with a high request yet low limit can still experience throttling. Without a limit, it can use idle node CPU yet also suffer contention with other workloads.
 
-Luôn ghi lại cả **requests, limits, cpuset, CPU usage, throttling và node contention** khi benchmark G1. Không dùng riêng `kubectl top` tại một thời điểm để kết luận “có đủ CPU”.
+Always record **requests, limits, cpuset, CPU usage, throttling, and node contention** when benchmarking G1. Do not use `kubectl top` at a single point in time alone to conclude "there is enough CPU."
 
-## 7. Tại sao nhiều worker không tự làm Full GC nhanh hơn?
+## 7. Why Don't More Workers Automatically Make Full GC Faster?
 
-Tổng thời gian Full GC có thể phân tích thành các nhóm chi phí:
+Total Full GC time can be broken down into cost components:
 
 ~~~text
 T_full_pause ≈ T_setup
@@ -254,121 +254,121 @@ T_full_pause ≈ T_setup
              + T_finalize
 ~~~
 
-Đây là **mô hình minh họa**, không phải công thức chính xác của HotSpot. Trong đó:
+This is an **illustrative model**, not an exact HotSpot formula. Here:
 
-- `T_parallel_work_effective` có thể giảm khi có thêm workers và CPU sẵn có.
-- `T_sync_and_sequential` không biến mất khi tăng N.
-- `T_scheduling_and_memory_stalls` có thể **tăng** khi quá nhiều worker tranh CPU/cache/memory bandwidth.
-- `T_setup`/`T_finalize` còn có overhead cố định.
+- `T_parallel_work_effective` can shrink with more workers and available CPU.
+- `T_sync_and_sequential` does not disappear as N rises.
+- `T_scheduling_and_memory_stalls` can **increase** when too many workers contend for CPU/cache/memory bandwidth.
+- `T_setup`/`T_finalize` also carry fixed overhead.
 
-### 7.1. Amdahl's law như một mô hình trực giác
+### 7.1. Amdahl's Law as an Intuitive Model
 
-Giả sử **80% công việc có thể song song hoàn hảo**, **20% còn lại tuần tự**, và không tính chi phí đồng bộ. Với N=4:
-
-~~~text
-Speedup lý tưởng tối đa = 1 / (0.20 + 0.80/4)
-                       = 1 / 0.40
-                       = 2.5 lần
-~~~
-
-Đây là **ví dụ toán học giả định**, không phải số đo của G1. Trong thực tế, speedup còn thấp hơn nếu memory bandwidth, work imbalance, cgroup quota hoặc pause synchronization trở thành bottleneck.
-
-### 7.2. Khi tăng worker có thể hữu ích
-
-- Full GC phải xử lý nhiều dữ liệu sống, có đủ công việc song song.
-- JVM thật sự được phép dùng thêm CPU cores.
-- CPU không bị throttling hay tranh chấp nghiêm trọng.
-- Kết quả log cho thấy Full GC có dùng mức workers mới và wall time giảm.
-- Độ trễ những pauses khác không xấu đi đáng kể.
-- Memory bandwidth/cache/NUMA vẫn còn dư địa.
-
-### 7.3. Khi tăng worker có thể phản tác dụng
-
-- Container chỉ có quota 1 CPU nhưng cấu hình `ParallelGCThreads=16`.
-- Nhiều JVM cùng tranh cùng vài physical cores.
-- Heap nhỏ và G1 đã giới hạn workers theo quy mô heap.
-- Nhiều nhiệm vụ rất nhỏ làm scheduling/synchronization overhead tăng.
-- CPU throttling làm pause **wall-clock** dài dù tổng GC CPU time không giảm.
-- Đường GC bị giới hạn bởi memory bandwidth hoặc khối lượng phần tuần tự.
-
-**Không có định luật “gấp đôi workers → Full GC nhanh gấp đôi”.**
-
-## 8. CPU throttling trong container có thể kéo dài STW pause
-
-Giả sử một pod bị giới hạn CPU quota tương đương **2 cores**, nhưng một bản cấu hình ép tối đa **8 parallel GC threads**. Khi Full GC xảy ra, JVM có thể tạo nhiều GC workers runnable cùng lúc; hệ điều hành chỉ cấp tổng CPU time theo quota. Nếu các workers dùng hết quota sớm, cgroup có thể bị **throttled cho đến chu kỳ tiếp theo**.
-
-Hệ quả:
-
-- GC pause đo theo **thời gian thực** có thể tăng.
-- Application đã STW, nên request latency vẫn bị kéo dài.
-- CPU time cộng dồn của nhiều GC threads có thể cao nhưng không quy đổi thành thời gian thực nhanh tương ứng.
-- Cùng cấu hình chạy trên host không limit có thể khác nhiều so với pod có quota.
-- Đổi số worker mà không ghi nhận throttling/CPU quota sẽ gây kết luận sai.
-
-### 8.1. CPU time và wall-clock time là hai đại lượng khác
+Suppose **80% of the work is perfectly parallelizable**, the **remaining 20% is sequential**, ignoring synchronization cost. With N=4:
 
 ~~~text
-CPU time GC workers (cộng từ các luồng) = tổng thời gian CPU đã chạy.
-Wall-clock pause                          = thời gian người dùng thực sự chờ.
+Ideal maximum speedup = 1 / (0.20 + 0.80/4)
+                      = 1 / 0.40
+                      = 2.5x
 ~~~
 
-Hai luồng cùng chạy mỗi luồng 100 ms có thể tiêu thụ tổng cộng khoảng 200 ms CPU nhưng wall-clock chỉ khoảng 100 ms nếu có 2 cores thật sự. Nếu chỉ 1 core khả dụng, thời gian thực có thể tiến gần tổng CPU time, chưa tính scheduling overhead. Đây là ví dụ lý tưởng hóa; trong JVM thực còn các pha tuần tự và đồng bộ.
+This is a **hypothetical mathematical example**, not a G1 measurement. In practice, speedup is even lower if memory bandwidth, work imbalance, cgroup quota, or pause synchronization becomes the bottleneck.
 
-### 8.2. Đặt worker theo đúng CPU budget
+### 7.2. When Increasing Workers Can Help
 
-Khi phát hiện oversubscription, một lộ trình có thể là:
+- Full GC must process lots of live data with ample parallelizable work.
+- The JVM is genuinely allowed to use additional CPU cores.
+- CPU is not severely throttled or contended.
+- Logs confirm Full GC uses the new worker level and wall time drops.
+- Latency of other pauses does not noticeably degrade.
+- Memory bandwidth/cache/NUMA still have headroom.
 
-1. Kiểm JVM nhìn thấy bao nhiêu CPU.
-2. Kiểm container CPU quota/request/cpuset.
-3. Kiểm parallel/concurrent GC worker flags và log số worker thực.
-4. Giữ heap/GC configuration ổn định, chạy A/B với số worker vừa CPU budget.
-5. Theo dõi Full GC **p95/p99**, Young/Mixed pauses, throughput, CPU throttling và heap occupancy.
-6. Nếu vấn đề chủ yếu do **Full GC liên tục**, tìm nguyên nhân thiếu bộ nhớ/cấp phát thay vì chỉ giảm workers.
+### 7.3. When Increasing Workers Can Backfire
 
-**Không đưa ra một “công thức N=quota CPU” áp dụng tuyệt đối:** GC có thể chọn ít workers hơn N và hiệu quả phụ thuộc workload.
+- Container only has a 1-CPU quota yet `ParallelGCThreads=16` is configured.
+- Multiple JVMs contend for the same few physical cores.
+- Heap is small and G1 already caps workers by heap scale.
+- Many tiny tasks raise scheduling/synchronization overhead.
+- CPU throttling lengthens **wall-clock** pause even though total GC CPU time does not shrink.
+- The GC path is bound by memory bandwidth or sequential work volume.
 
-## 9. `ConcGCThreads` và chi phí CPU khi ứng dụng vẫn chạy
+**There is no law saying "double workers → double Full GC speed."**
 
-Full GC STW là câu chuyện khác với **concurrent marking** của G1.
+## 8. CPU Throttling in Containers Can Prolong STW Pauses
 
-Concurrent marking dùng CPU khi application đang tiếp tục cấp phát object và phục vụ request. Nếu cấp quá ít `ConcGCThreads`:
+Suppose a pod has a CPU quota equivalent to **2 cores**, yet a configuration forces up to **8 parallel GC threads**. When Full GC happens, the JVM can make multiple GC workers runnable simultaneously; the OS grants total CPU time only up to the quota. If workers exhaust the quota early, the cgroup can be **throttled until the next period**.
 
-- Marking có thể tiến triển chậm, đặc biệt với allocation rate cao.
-- G1 có thể không xác định và thu hồi được các vùng old đủ sớm.
-- Áp lực heap/free regions có thể tăng, góp phần dẫn tới evacuation/Full GC trong tình huống xấu.
+Consequences:
 
-Nếu cấp quá nhiều `ConcGCThreads`:
+- GC pause measured by **real wall-clock time** can rise.
+- The application is already STW, so request latency stays stretched.
+- Cumulative CPU time across multiple GC threads can be high without translating into correspondingly fast real time.
+- The exact same config running on an unlimited host can behave very differently than in a quota-capped pod.
+- Changing worker count without recording throttling/CPU quota leads to wrong conclusions.
 
-- Marking có thể nhanh hơn **nếu có CPU thực**.
-- Nhưng có thể lấy CPU từ application threads, gây giảm throughput hoặc tăng request latency.
-- Nếu container CPU quota thấp, marking và application đồng thời có thể bị throttling.
+### 8.1. CPU Time and Wall-Clock Time Are Different Quantities
 
-### 9.1. Số luồng concurrent không sửa trực tiếp thuật toán Full GC
+~~~text
+GC workers CPU time (summed across threads) = total CPU time executed.
+Wall-clock pause                             = time users actually wait.
+~~~
+
+Two threads running 100 ms each can consume about 200 ms total CPU while wall-clock time is only ~100 ms if 2 real cores are available. If only 1 core is available, real time approaches total CPU time, before scheduling overhead. This is an idealized example; real JVMs also have sequential and synchronization phases.
+
+### 8.2. Sizing Workers to Fit the CPU Budget
+
+When oversubscription is detected, a reasonable path is:
+
+1. Check how many CPUs the JVM sees.
+2. Check container CPU quota/request/cpuset.
+3. Check parallel/concurrent GC worker flags and actual worker logs.
+4. Keep heap/GC config stable and run A/B tests with workers matching the CPU budget.
+5. Track Full GC **p95/p99**, Young/Mixed pauses, throughput, CPU throttling, and heap occupancy.
+6. If the issue is mainly **frequent Full GCs**, find the out-of-memory/allocation cause rather than just cutting workers.
+
+**Do not state an absolute "N = CPU quota" formula:** GC can choose fewer workers than N, and effectiveness depends on the workload.
+
+## 9. `ConcGCThreads` and CPU Cost While the App Still Runs
+
+STW Full GC is a different story from G1's **concurrent marking**.
+
+Concurrent marking uses CPU while the application keeps allocating objects and serving requests. If `ConcGCThreads` is too small:
+
+- Marking can progress slowly, especially under high allocation rates.
+- G1 may fail to identify and reclaim old regions soon enough.
+- Heap/free-region pressure can mount, contributing to evacuation/Full GC in bad cases.
+
+If `ConcGCThreads` is too large:
+
+- Marking can go faster **if real CPU is available**.
+- Yet it can take CPU away from application threads, lowering throughput or raising request latency.
+- If container CPU quota is low, marking and application together may hit throttling.
+
+### 9.1. Concurrent Thread Count Does Not Directly Fix Full GC Algorithm
 
 ~~~bash
 java -XX:+UseG1GC -XX:ConcGCThreads=1 -jar service.jar
 ~~~
 
-Cờ này **không phải** phương án “chỉ dùng 1 worker Full GC”. Muốn kiểm soát số parallel STW worker, xem `ParallelGCThreads`. Tuy vậy, hai loại threads có **tác động liên đới**: nếu concurrent marking không kịp, Full GC có thể xuất hiện thường xuyên hơn; nếu STW tasks thiếu worker, pause có thể dài hơn.
+This flag **is not** a way to "use only 1 Full GC worker." To control parallel STW workers, look at `ParallelGCThreads`. Even so, the two thread types have **coupled effects**: if concurrent marking falls behind, Full GC may appear more often; if STW tasks lack workers, pauses may run longer.
 
-### 9.2. Đừng giải quyết CPU starvation bằng cách tăng một cờ riêng lẻ
+### 9.2. Do Not Fix CPU Starvation by Raising One Flag in Isolation
 
-Với CPU quota 1–2 cores, việc tăng đồng thời application thread pool, ForkJoinPool, JIT compiler threads và concurrent GC threads có thể làm tổng runnable threads vượt xa tài nguyên thực. Cần nhìn **toàn bộ tiến trình** chứ không riêng GC. `ActiveProcessorCount` ảnh hưởng một số ergonomics của những thread pools đó, nên bất kỳ override nào cũng cần test performance ở mức ứng dụng.
+With a 1–2 core CPU quota, simultaneously raising application thread pools, ForkJoinPool, JIT compiler threads, and concurrent GC threads can push total runnable threads far past real resources. Look at the **entire process**, not just GC. `ActiveProcessorCount` affects ergonomics for several of those thread pools, so any override needs application-level performance testing.
 
-## 10. Ví dụ Java 17+ độc lập: đọc CPU và GC worker settings
+## 10. Standalone Java 17+ Example: Reading CPU and GC Worker Settings
 
-Chương trình dưới đây:
+The program below:
 
-- Cấp phát **4 blocks**, mỗi block 1 MiB, đủ nhỏ cho demo.
-- Đọc `Runtime.availableProcessors()`.
-- Dùng `HotSpotDiagnosticMXBean` đọc giá trị **`ParallelGCThreads`** và **`ConcGCThreads`**.
-- In dữ liệu/checksum ổn định trước và sau lệnh yêu cầu GC.
-- Gọi `System.gc()` **một lần** để tạo một event GC có thể phân tích qua GC log ở cấu hình thử nghiệm.
-- Không giả định rằng nội dung heap sau GC được thay thế hoặc application object bị biến mất; các `blocks` vẫn còn được giữ reference.
+- Allocates **4 blocks**, 1 MiB each, small enough for a demo.
+- Reads `Runtime.availableProcessors()`.
+- Uses `HotSpotDiagnosticMXBean` to read **`ParallelGCThreads`** and **`ConcGCThreads`**.
+- Prints deterministic data/checksum before and after requesting GC.
+- Calls `System.gc()` **once** to generate a GC event analyzable via GC logs in the test configuration.
+- Does not assume post-GC heap contents are replaced or application objects vanish; `blocks` remain referenced.
 
-**Phạm vi portability:** `com.sun.management.HotSpotDiagnosticMXBean` là API chẩn đoán trong module `jdk.management` của các JDK hỗ trợ, phù hợp với demo HotSpot, **không phải portable contract cho mọi Java VM implementation**. Đọc JVM flags ở đây phục vụ quan sát, không phải business logic.
+**Portability scope:** `com.sun.management.HotSpotDiagnosticMXBean` is a diagnostic API in module `jdk.management` on supported JDKs, suitable for HotSpot demos, **not a portable contract across every Java VM implementation**. Reading JVM flags here is for observation, not business logic.
 
-Lưu đúng file **`G1FullGcCpuDemo.java`**:
+Save exact file **`G1FullGcCpuDemo.java`**:
 
 ~~~java
 import com.sun.management.HotSpotDiagnosticMXBean;
@@ -410,13 +410,13 @@ public final class G1FullGcCpuDemo {
 }
 ~~~
 
-### 10.1. Biên dịch
+### 10.1. Compile
 
 ~~~bash
 javac --release 17 -encoding UTF-8 G1FullGcCpuDemo.java
 ~~~
 
-### 10.2. Chạy với CPU/GC workers được cố định cho demo
+### 10.2. Run with Fixed CPU/GC Workers for the Demo
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -430,23 +430,23 @@ java -XX:+UseG1GC \
      G1FullGcCpuDemo
 ~~~
 
-Đây là lệnh cho **POSIX shell**, dùng ký tự `\` để nối dòng. Với Windows PowerShell, có thể ghi toàn bộ flags trên **một dòng** để tránh khác biệt cú pháp:
+This command is for **POSIX shells**, using `\` for line continuation. On Windows PowerShell, put all flags on **one line** to avoid syntax differences:
 
 ~~~powershell
 java -XX:+UseG1GC -XX:ActiveProcessorCount=2 -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 -XX:-DisableExplicitGC -XX:-ExplicitGCInvokesConcurrent -Xms64m -Xmx64m "-Xlog:gc*=info:file=gc.log" G1FullGcCpuDemo
 ~~~
 
-Lưu ý:
+Notes:
 
-- `-XX:+UseG1GC` chọn G1 tường minh, tránh phụ thuộc ergonomics chọn collector.
-- `-XX:ActiveProcessorCount=2` tạo môi trường quan sát ổn định về **số CPU JVM tin là khả dụng**, không thay giới hạn OS.
-- `-XX:ParallelGCThreads=2` và `-XX:ConcGCThreads=1` cố định hai nhóm thread khác nhau.
-- `-Xms64m -Xmx64m` tạo heap hữu hạn để demo tái lập; đây không phải gợi ý heap size cho production.
-- `-XX:-DisableExplicitGC` và `-XX:-ExplicitGCInvokesConcurrent` giúp lệnh `System.gc()` trong **môi trường HotSpot đã thử** dẫn tới Full GC STW, thay vì bị bỏ qua/chuyển thành concurrent theo một số cấu hình.
-- `-Xlog:gc*=info:file=gc.log` ghi log ra file **riêng**, vì unified logging có thể thay thứ tự/timestamps và làm stdout thay đổi.
-- Các cờ explicit-GC ở đây **chỉ dành cho kiểm thử**; không sao chép nguyên sang production để định kỳ tạo Full GC.
+- `-XX:+UseG1GC` explicitly chooses G1, avoiding collector-selection ergonomics.
+- `-XX:ActiveProcessorCount=2` creates a stable observation setup for **how many CPUs the JVM believes are available**, without changing OS limits.
+- `-XX:ParallelGCThreads=2` and `-XX:ConcGCThreads=1` pin the two distinct thread groups.
+- `-Xms64m -Xmx64m` provides a bounded heap for reproducible demos; not a production heap size suggestion.
+- `-XX:-DisableExplicitGC` and `-XX:-ExplicitGCInvokesConcurrent` help `System.gc()` in the **tested HotSpot environment** trigger STW Full GC rather than being ignored/converted to concurrent under some configs.
+- `-Xlog:gc*=info:file=gc.log` writes logs to a **separate** file because unified logging can interleave/timestamp and alter stdout.
+- These explicit-GC flags are **for testing only**; do not copy them verbatim to production to periodically force Full GCs.
 
-### 10.3. Stdout chính xác đã kiểm chứng
+### 10.3. Exact Verified Stdout
 
 ~~~text
 processors=2
@@ -457,30 +457,30 @@ after-gc-bytes-held=4194304
 explicit-gc-requested=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `processors=2`: JVM thấy 2 processors theo override của bài thử.
-2. `parallel-threads=2`: cờ điều khiển upper/configured bound cho STW parallel GC workers đang là 2.
-3. `concurrent-threads=1`: concurrent marking worker setting là 1.
-4. `bytes-held=4194304`: bốn mảng 1 MiB có tổng byte content bằng 4 × 1.048.576; **không phải lượng heap tổng** vì object headers/ArrayList/JVM metadata còn có overhead.
-5. `after-gc-bytes-held=4194304`: chương trình vẫn giữ tham chiếu đến các mảng, nên không kỳ vọng GC thu hồi chúng.
-6. `explicit-gc-requested=true`: code **đã gọi** `System.gc()`; dòng này **không tự chứng minh** Full GC đã chạy. Bằng chứng thật là GC log ở bước tiếp theo.
+1. `processors=2`: the JVM sees 2 processors per the test override.
+2. `parallel-threads=2`: the flag controlling the upper/configured bound for STW parallel GC workers is 2.
+3. `concurrent-threads=1`: the concurrent marking worker setting is 1.
+4. `bytes-held=4194304`: four 1 MiB arrays have total byte content 4 × 1,048,576; **not total heap usage** because object headers/ArrayList/JVM metadata add overhead.
+5. `after-gc-bytes-held=4194304`: the program still holds references to the arrays, so GC is not expected to reclaim them.
+6. `explicit-gc-requested=true`: code **called** `System.gc()`; this line **does not prove** Full GC ran. The actual proof is the GC log in the next step.
 
-### 10.4. Kiểm tra Full GC và workers trong log
+### 10.4. Checking Full GC and Workers in Logs
 
-Trên POSIX:
+On POSIX:
 
 ~~~bash
 grep -E 'CPUs:|Parallel Workers:|Pause Full|Using [0-9]+ workers' gc.log
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Select-String -Path .\gc.log -Pattern "CPUs:|Parallel Workers:|Pause Full|Using [0-9]+ workers"
 ~~~
 
-Trong bản HotSpot đã thử, các dòng liên quan có nội dung:
+In the tested HotSpot build, the relevant lines read:
 
 ~~~text
 [info][gc,init] CPUs: 28 total, 2 available
@@ -490,38 +490,38 @@ Trong bản HotSpot đã thử, các dòng liên quan có nội dung:
 [info][gc] GC(0) Pause Full (System.gc()) 10M->9M(64M) 2.496ms
 ~~~
 
-**Đây là trích log đã rút bớt phần timestamps/tags khoảng trắng**, không phải stdout và **không phải kỳ vọng chính xác trên mọi máy**. Đặc biệt:
+**This is a log excerpt with timestamps/tag padding trimmed**, not stdout and **not an exact expectation across all machines**. Specifically:
 
-- `28 total` là số CPU host của môi trường thử, **không** phải giá trị universal.
-- `2 available` đến từ cấu hình JVM thử.
-- `Using 2 workers of 2` là bằng chứng **hai workers đã được sử dụng** cho full compaction trong pause cụ thể.
-- `2.496ms` chỉ là **một mẫu đo** trên một workload rất nhỏ, không phải benchmark hay SLA.
-- `10M->9M(64M)` là heap summary của lần thử; có thể khác theo JDK, heap layout, allocation và GC ergonomics.
+- `28 total` is the host CPU count of the test environment, **not** a universal value.
+- `2 available` comes from the test JVM configuration.
+- `Using 2 workers of 2` proves **two workers were used** for full compaction in that specific pause.
+- `2.496ms` is only **one sample measurement** on a tiny workload, not a benchmark or SLA.
+- `10M->9M(64M)` is the test run's heap summary; it can vary by JDK, heap layout, allocation, and GC ergonomics.
 
-### 10.5. Kết quả này chứng minh điều gì và không chứng minh điều gì?
+### 10.5. What Does This Result Prove and Not Prove?
 
-**Có thể kết luận:** Java code chạy trên JDK hiện có; HotSpot đã nhận `ActiveProcessorCount=2`, sử dụng hai parallel workers cho một `Pause Full (System.gc())`; output trước/sau GC có cùng logic.
+**Can conclude:** Java code ran on the available JDK; HotSpot recognized `ActiveProcessorCount=2` and used two parallel workers for a `Pause Full (System.gc())`; pre/post-GC program output had identical logic.
 
-**Không thể kết luận:** hai workers luôn nhanh hơn một worker 2 lần; một service production sẽ thường gặp Full GC; `System.gc()` luôn tạo Full GC trên mọi JVM; hay 2 processors đồng nghĩa OS cấp riêng 2 cores vật lý. Demo chỉ kiểm **cơ chế** trong điều kiện kiểm soát.
+**Cannot conclude:** two workers are always 2× faster than one worker; a production service will frequently hit Full GC; `System.gc()` always triggers Full GC on all JVMs; or 2 processors means the OS grants 2 dedicated physical cores. The demo only checks **mechanics** under controlled conditions.
 
-## 11. Cách xem flags và GC threads của JVM thực tế
+## 11. How to Inspect Actual JVM Flags and GC Threads
 
-### 11.1. Xem option values ở startup
+### 11.1. Viewing Option Values at Startup
 
 ~~~bash
 java -XX:+UseG1GC -XX:+PrintFlagsFinal -version
 ~~~
 
-Có thể lọc tên các options như `ParallelGCThreads`, `ConcGCThreads`, `ActiveProcessorCount`. Với POSIX:
+You can filter option names like `ParallelGCThreads`, `ConcGCThreads`, `ActiveProcessorCount`. With POSIX:
 
 ~~~bash
 java -XX:+UseG1GC -XX:+PrintFlagsFinal -version 2>&1 |
     grep -E 'ParallelGCThreads|ConcGCThreads|ActiveProcessorCount'
 ~~~
 
-Nếu có container CPU quota, lặp với JVM chạy **bên trong container**, không chỉ host. `PrintFlagsFinal` hiển thị trạng thái option của JVM ở thời điểm khởi tạo; vẫn cần log để biết **số workers thật được kích hoạt** trong GC pause.
+If container CPU quotas apply, repeat with the JVM running **inside the container**, not just the host. `PrintFlagsFinal` shows JVM option states at startup; logs are still needed to see **how many workers actually activated** during GC pauses.
 
-### 11.2. Xem GC log theo pha
+### 11.2. Viewing GC Logs by Phase
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -529,7 +529,7 @@ java -XX:+UseG1GC \
      -jar service.jar
 ~~~
 
-Khi cần phân tích sâu trong môi trường thử:
+When deeper analysis is needed in a test environment:
 
 ~~~bash
 java -XX:+UseG1GC \
@@ -537,20 +537,20 @@ java -XX:+UseG1GC \
      -jar service.jar
 ~~~
 
-Đọc `-Xlog:help` trên JDK target nếu một tổ hợp tag/level không phù hợp. Ghi log chi tiết có overhead và tạo file lớn; bật ở điều kiện được kiểm soát, cấu hình log rotation/bảo vệ dữ liệu khi cần.
+Consult `-Xlog:help` on the target JDK if a tag/level combination fails. Detailed logging adds overhead and produces large files; enable under controlled conditions with log rotation/data protection as needed.
 
-Các dấu hiệu đáng chú ý:
+Notable signals:
 
-- `Pause Young (Normal)`: young GC thông thường.
-- `Pause Young (Mixed)` hoặc tên phase tương đương: mixed collection.
-- `Concurrent Mark Cycle`: G1 đang làm công việc concurrent.
-- `Pause Full (...)`: **Full GC STW**.
-- `Using N workers of M`: công việc song song cụ thể sử dụng N workers trong số M.
-- `To-space exhausted`/`Evacuation Failure`/`Allocation Failure`/`G1 Humongous Allocation`: có thể là tín hiệu dẫn tới áp lực GC, cần đối chiếu phase/context.
+- `Pause Young (Normal)`: routine young GC.
+- `Pause Young (Mixed)` or equivalent phase name: mixed collection.
+- `Concurrent Mark Cycle`: G1 performing concurrent work.
+- `Pause Full (...)`: **STW Full GC**.
+- `Using N workers of M`: specific parallel task using N workers out of M.
+- `To-space exhausted`/`Evacuation Failure`/`Allocation Failure`/`G1 Humongous Allocation`: signals possibly indicating GC pressure; cross-check phase/context.
 
-Những chuỗi chính xác có thể thay theo JDK và log level. Không parse cứng **từng chữ** của log như một API ổn định giữa mọi bản Java. Với hệ thống quan sát thật, dùng parser/metrics tương thích JDK version và cross-check với raw events.
+Exact strings can change by JDK and log level. Do not hard-parse **exact text** as a stable API across all Java releases. For real observability systems, use parsers/metrics compatible with your JDK version and cross-check raw events.
 
-### 11.3. `jcmd` khi tiến trình còn sống
+### 11.3. `jcmd` While the Process Is Alive
 
 ~~~bash
 jcmd <PID> VM.flags
@@ -558,377 +558,377 @@ jcmd <PID> VM.info
 jcmd <PID> GC.heap_info
 ~~~
 
-Đây là cú pháp minh họa — thay `<PID>` bằng process ID thật. Phạm vi command phụ thuộc bản JDK và attach permissions. `jcmd` giúp kiểm runtime flags, môi trường và heap, nhưng vẫn không chứng minh 8 workers được sử dụng trong **mỗi** Full GC; để biết điều đó, dùng GC log.
+This is illustrative syntax — replace `<PID>` with the actual process ID. Command availability depends on JDK version and attach permissions. `jcmd` helps check runtime flags, environment, and heap, yet still does not prove 8 workers were used in **every** Full GC; for that, use GC logs.
 
-## 12. So sánh một số cấu hình trong môi trường có 2 CPUs
+## 12. Comparing Several Configurations in a 2-CPU Environment
 
-Giả định **CPU budget thực sự là khoảng 2 cores** và cùng workload/heap/JDK.
+Assume the **actual CPU budget is roughly 2 cores** with identical workload/heap/JDK.
 
-| Cấu hình | Kỳ vọng cần đo | Không được kết luận sẵn |
+| Configuration | Expectation to Measure | Must Not Pre-Conclude |
 | --- | --- | --- |
-| **A. JVM tự chọn** | Baseline về pauses, CPU, workers; nên đo trước | Default luôn sai vì host nhiều CPU |
-| **B. `ActiveProcessorCount=2`, threads auto** | JVM suy heuristics theo 2 CPUs, có thể giảm oversubscription | JVM có thêm CPU so với quota |
-| **C. `ParallelGCThreads=2, ConcGCThreads=1`** | Baseline tường minh hai nhóm GC workers | Mọi pause chắc dùng 2 workers |
-| **D. `ParallelGCThreads=4, ConcGCThreads=1`** | Có thể cải thiện workload lớn hoặc gặp throttling | Bốn threads chắc nhanh gấp đôi |
-| **E. `ParallelGCThreads=1, ConcGCThreads=1`** | Giảm parallel overhead/CPU tranh chấp, có thể tăng STW duration | Giảm CPU luôn cải thiện latency |
-| **F. Chỉ tăng `ConcGCThreads`** | Có thể giảm marking duration nhưng cạnh tranh CPU với app | Trực tiếp tăng workers Full GC |
-| **G. Nâng CPU limit lên 4 cores thật** | Có thể cho phép parallel work tiến nhanh hơn | Mọi Full GC cải thiện tương ứng 2 lần |
+| **A. JVM auto-selected** | Baseline for pauses, CPU, workers; measure first | Default is always wrong on a multi-CPU host |
+| **B. `ActiveProcessorCount=2`, threads auto** | JVM derives heuristics for 2 CPUs, may reduce oversubscription | JVM gets extra CPU beyond quota |
+| **C. `ParallelGCThreads=2, ConcGCThreads=1`** | Explicit baseline for both GC worker groups | Every pause definitely uses 2 workers |
+| **D. `ParallelGCThreads=4, ConcGCThreads=1`** | May improve large workloads or hit throttling | Four threads are definitely twice as fast |
+| **E. `ParallelGCThreads=1, ConcGCThreads=1`** | Reduces parallel overhead/CPU contention, may raise STW duration | Lowering CPU always improves latency |
+| **F. Only raise `ConcGCThreads`** | May cut marking duration yet compete for CPU with app | Directly increases Full GC workers |
+| **G. Raise CPU limit to 4 real cores** | May let parallel work run faster | Every Full GC improves exactly 2× |
 
-Dấu hiệu cần đo ở mọi phương án: **Full GC duration, Full GC count, young/mixed pauses, concurrent marking duration, total GC CPU, request p95/p99, throttling, memory footprint và application throughput**.
+Signals to measure in every option: **Full GC duration, Full GC count, young/mixed pauses, concurrent marking duration, total GC CPU, request p95/p99, throttling, memory footprint, and application throughput**.
 
-### 12.1. CPU scaling có điểm tối ưu, không phải càng nhiều càng tốt
+### 12.1. CPU Scaling Has an Optimum, Not More-Is-Always-Better
 
-Giả sử CPU budget được tăng từ 2 lên 4 cores và đồng thời cho JVM nhận diện đúng 4. Full GC có thể dùng nhiều worker hơn; nhưng nếu bottleneck là 1 GB dữ liệu sống phải copy/scan với memory bandwidth bão hòa, tốc độ không tăng tuyến tính. Nếu ứng dụng bị thiếu heap và phải Full GC liên tục, thêm CPU có thể giảm độ dài từng pause mà **không giảm số pause**.
+Suppose the CPU budget increases from 2 to 4 cores and the JVM is allowed to recognize all 4. Full GC can use more workers; yet if the bottleneck is 1 GB of live data to copy/scan over saturated memory bandwidth, speed will not scale linearly. If the app lacks heap and hits repeated Full GCs, more CPU may shorten individual pauses without **reducing pause count**.
 
-### 12.2. Thêm worker làm thay đổi nhiều pha
+### 12.2. Adding Workers Alters Multiple Phases
 
-Một thí nghiệm thay `ParallelGCThreads` ảnh hưởng không chỉ Full GC mà cả những công việc parallel trong pauses khác. Vì vậy, nếu duration Full GC giảm nhưng Young/Mixed pauses hoặc throughput tệ đi, **không được chỉ chọn một metric Full GC** để kết luận tuning thành công.
+An experiment changing `ParallelGCThreads` affects not only Full GC but also parallel work in other pauses. Therefore, if Full GC duration drops while Young/Mixed pauses or throughput worsen, **do not cherry-pick a single Full GC metric** to claim tuning succeeded.
 
-## 13. Thực nghiệm A/B đúng phương pháp
+## 13. Proper A/B Experimentation Methodology
 
-Để kết luận số GC threads phù hợp, cần so sánh dưới điều kiện được kiểm soát.
+To draw sound conclusions on GC thread counts, compare under controlled conditions.
 
-### 13.1. Cố định những điều kiện quan trọng
+### 13.1. Hold Key Variables Constant
 
-1. **Cùng JDK build/vendor**, vì G1 heuristics thay đổi giữa versions.
-2. **Cùng workload**: số request, allocation rate, dữ liệu sống, số user, cùng code path.
-3. **Cùng `-Xms`/`-Xmx` và heap layout** (trừ khi chính heap là biến độc lập cần nghiên cứu).
-4. **Cùng GC collector** và tập flags khác.
-5. **Cùng container requests/limits/cpuset**, node type và mức tranh CPU.
-6. **Cùng điều kiện warm-up/JIT**, so sánh sau giai đoạn ổn định hoặc ghi rõ startup.
-7. **Nhiều lần chạy**, không chỉ một Full GC ép bằng `System.gc()`.
-8. **Thống kê p50/p95/p99** của pauses có đủ mẫu, cùng application latency/throughput.
-9. **Xem nguyên nhân Full GC** chứ không gộp mọi event GC.
-10. **Giữ log phù hợp** và quan sát side effects của logging/JFR.
+1. **Same JDK build/vendor**, because G1 heuristics change across versions.
+2. **Same workload**: request count, allocation rate, live data, user count, same code paths.
+3. **Same `-Xms`/`-Xmx` and heap layout** (unless heap itself is the independent variable studied).
+4. **Same GC collector** and other flag set.
+5. **Same container requests/limits/cpuset**, node type, and CPU contention level.
+6. **Same warm-up/JIT conditions**, comparing after steady state or clearly marking startup.
+7. **Multiple runs**, not a single forced Full GC via `System.gc()`.
+8. **p50/p95/p99 statistics** of pauses with enough samples, alongside application latency/throughput.
+9. **Inspect Full GC causes** rather than lumping all GC events together.
+10. **Keep logging consistent** and watch side effects of logging/JFR.
 
-### 13.2. Các chỉ số nên ghi
+### 13.2. Metrics to Record
 
-| Metric | Công dụng |
+| Metric | Purpose |
 | --- | --- |
-| Full GC count và cause | Xem Full GC có hiếm hay diễn ra thường xuyên |
-| Full GC wall time p50/p95/p99 | Đánh giá thời gian STW gây tail latency |
-| Full compaction workers used | Xác minh tuning thực có tác động trong từng pause |
-| Young/Mixed GC pauses | Đo tác động phụ khi thay `ParallelGCThreads` |
-| Concurrent marking duration | Đo mức tiến triển khi thay `ConcGCThreads` |
-| Application throughput, request p95/p99 | Mục tiêu sản phẩm, không chỉ GC |
-| CPU user/system và thread utilization | Biết workers có bận thực sự không |
-| Cgroup `throttled_usec`/throttling metrics | Phát hiện CPU quota cản trở thực thi |
-| Heap occupancy, live-set size, promotion | Giải thích áp lực bộ nhớ dẫn tới Full GC |
-| Evacuation failures/humongous allocations | Tìm nguyên nhân chưa giải quyết |
-| Total allocated bytes / allocation rate | Đánh giá churn làm GC bận |
-| Node/pod CPU contention | Phân biệt vấn đề ứng dụng với host |
+| Full GC count and cause | See whether Full GC is rare or frequent |
+| Full GC wall time p50/p95/p99 | Assess STW duration driving tail latency |
+| Full compaction workers used | Verify tuning actually took effect in each pause |
+| Young/Mixed GC pauses | Measure side effects when changing `ParallelGCThreads` |
+| Concurrent marking duration | Measure progress when changing `ConcGCThreads` |
+| Application throughput, request p95/p99 | Product goal, not just GC |
+| CPU user/system and thread utilization | Know whether workers stayed genuinely busy |
+| Cgroup `throttled_usec`/throttling metrics | Detect CPU quota blocking execution |
+| Heap occupancy, live-set size, promotion | Explain memory pressure leading to Full GC |
+| Evacuation failures/humongous allocations | Find unresolved causes |
+| Total allocated bytes / allocation rate | Assess churn keeping GC busy |
+| Node/pod CPU contention | Separate application issues from host issues |
 
-### 13.3. Đánh giá theo tỷ lệ GC time và pause budget
+### 13.3. Evaluate by GC Time Ratio and Pause Budget
 
-Nếu một service có Full GC kéo dài 2 giây nhưng chỉ xảy ra vài lần mỗi tuần, tác động có thể chủ yếu tới **tail latency của những request trùng thời điểm**. Nếu Full GC xảy ra nhiều lần mỗi phút, **tần suất** và **nguyên nhân thiếu bộ nhớ** cần được xử lý trước. Không nên chọn số GC workers chỉ nhằm tối ưu một trị số pause đơn lẻ trong khi tổng GC overhead vẫn cao.
+If a service has 2-second Full GCs only a few times per week, impact may mainly be **tail latency on concurrent requests**. If Full GCs happen multiple times per minute, **frequency** and **out-of-memory causes** must be addressed first. Do not choose GC worker counts solely to optimize a single pause metric while total GC overhead stays high.
 
-## 14. Câu hỏi đầu tiên khi gặp Full GC: vì sao nó xảy ra?
+## 14. First Question When Seeing Full GC: Why Did It Happen?
 
-G1 được thiết kế để thường xuyên thu hồi bằng young/mixed collections và concurrent marking, không xem Full GC là đường đi “bình thường nên được tuning cho thật nhanh”. JEP 307 chỉ giảm phần tệ nhất khi fallback xảy ra.
+G1 is designed to collect routinely via young/mixed collections and concurrent marking, not treating Full GC as a "normal path to tune to be super fast." JEP 307 only mitigates the worst case when fallback occurs.
 
-Các nhóm nguyên nhân đáng điều tra:
+Cause groups worth investigating:
 
-1. **Heap không đủ so với live set:** quá nhiều đối tượng vẫn còn reachable.
-2. **Allocation rate cao:** ứng dụng tạo rác nhanh hơn mức GC kịp giải phóng.
-3. **Evacuation failure/to-space exhaustion:** không còn đủ destination regions khi phải di chuyển object.
-4. **Old generation occupancy cao:** concurrent marking/mixed collection không kịp.
-5. **Humongous objects:** object lớn chiếm nhiều regions, hạn chế cách thu hồi và có thể dẫn tới pressure/fragmentation.
-6. **Thay đổi workload đột ngột:** batch task, load spike, cache warm-up, số lượng concurrent requests.
-7. **Explicit GC request:** `System.gc()` hoặc thư viện gọi, cần kiểm log cause.
-8. **Memory leak hoặc cache growth:** giữ reference lâu hơn dự định.
+1. **Heap insufficient for live set:** too many objects remain reachable.
+2. **High allocation rate:** app creates garbage faster than GC can free it.
+3. **Evacuation failure/to-space exhaustion:** not enough destination regions left when objects must move.
+4. **High old-generation occupancy:** concurrent marking/mixed collection cannot keep up.
+5. **Humongous objects:** large objects span multiple regions, restricting collection and risking pressure/fragmentation.
+6. **Sudden workload shifts:** batch tasks, load spikes, cache warm-up, concurrent request surges.
+7. **Explicit GC requests:** `System.gc()` or library calls; check log causes.
+8. **Memory leaks or cache growth:** holding references longer than intended.
 
-### 14.1. Giảm Full GC có thể có lợi hơn tăng Full GC workers
+### 14.1. Reducing Full GC Can Yield More Benefit Than Adding Full GC Workers
 
-Giả sử một service đang có 50 Full GC mỗi giờ. Giảm một pause từ 1 giây xuống 700 ms bằng nhiều CPU hơn không loại bỏ sự gián đoạn thường xuyên. Nếu nguyên nhân là heap thiếu/objects sống quá nhiều, sửa quản lý dữ liệu, giảm allocation rate hoặc tăng heap phù hợp có thể **giảm tần suất Full GC** và cải thiện toàn diện.
+Suppose a service suffers 50 Full GCs per hour. Trimming a pause from 1 second to 700 ms with more CPU does not eliminate frequent disruption. If the cause is insufficient heap/too many live objects, fixing data management, lowering allocation rate, or raising heap appropriately can **cut Full GC frequency** and improve overall performance.
 
-Trước khi chỉnh `ParallelGCThreads`, xem:
+Before tuning `ParallelGCThreads`, check:
 
-- Có bộ nhớ thực để tăng `-Xmx` trong giới hạn container không?
-- Tỷ lệ live objects/caches có bình thường không?
-- G1 có đủ thời gian cho concurrent marking/mixed reclaim không?
-- Có evacuation failures hoặc humongous allocation patterns không?
-- Có explicit requests cần loại bỏ không?
+- Is there real memory to raise `-Xmx` within container limits?
+- Are live objects/caches sized normally?
+- Does G1 have enough time for concurrent marking/mixed reclamation?
+- Are there evacuation failures or humongous allocation patterns?
+- Are there explicit requests to remove?
 
-Không tăng `-Xmx` vượt memory limit container, vì JVM còn native memory, metaspace, thread stacks, code cache và OS memory overhead. Heap tăng có thể giảm pressure, nhưng cũng có thể tăng lượng live data phải xử lý trong Full GC.
+Do not raise `-Xmx` past the container memory limit, because the JVM also needs native memory, metaspace, thread stacks, code cache, and OS memory overhead. A larger heap can ease pressure, yet can also increase live data that Full GC must process.
 
-## 15. Humongous objects và Full GC: không phải chỉ do thread count
+## 15. Humongous Objects and Full GC: Not Just Thread Count
 
-Trong G1, object có kích thước lớn hơn **một nửa kích thước region** được coi là **humongous** theo quy tắc thông dụng. Những object này dùng một hay nhiều humongous regions và có cách cấp phát/thu hồi khác object bình thường.
+In G1, objects larger than **half the region size** are treated as **humongous** under the standard rule. These objects use one or more humongous regions and are allocated/reclaimed differently from normal objects.
 
-Hệ quả:
+Consequences:
 
-- Một số humongous allocations có thể kích hoạt concurrent marking sớm.
-- Cần đủ contiguous regions để thỏa yêu cầu cấp phát.
-- Nếu không có đủ không gian phù hợp, có thể xuất hiện GC nghiêm trọng, kể cả Full GC.
-- Oracle mô tả **di chuyển humongous objects** là last-resort và có thể rất chậm trong tình huống đặc biệt.
-- Thêm `ParallelGCThreads` **không tự sửa** chiến lược cấp phát humongous hoặc tình trạng fragmentation.
+- Some humongous allocations can trigger concurrent marking early.
+- Enough contiguous regions are needed to satisfy allocation requests.
+- Without enough suitable space, severe GCs, including Full GC, can occur.
+- Oracle describes **moving humongous objects** as a last resort that can be very slow in special situations.
+- Adding `ParallelGCThreads` **does not fix** humongous allocation patterns or fragmentation on its own.
 
-Gợi ý xử lý chỉ sau khi có số liệu: phân tích kích thước object, thiết kế buffer/chunking, giảm peak memory, xem kích thước regions (`G1HeapRegionSize`) và heap headroom. **Không** tăng region size một cách máy móc: nó tác động tới ngưỡng humongous và cấu trúc G1, có thể làm tình hình khác xấu đi.
+Remediation ideas only after gathering data: analyze object sizes, design buffering/chunking, lower peak memory, inspect region size (`G1HeapRegionSize`), and check heap headroom. **Do not** blindly raise region size: it affects the humongous threshold and G1 layout, potentially worsening other behaviors.
 
-## 16. Pause target, GC workers và những giới hạn không thể vượt
+## 16. Pause Target, GC Workers, and Limits That Cannot Be Crossed
 
-### 16.1. `-XX:MaxGCPauseMillis` là mục tiêu mềm
+### 16.1. `-XX:MaxGCPauseMillis` Is a Soft Goal
 
-G1 sử dụng pause-time goal như `-XX:MaxGCPauseMillis` để điều chỉnh work trong các collection pauses thông thường. Nhưng đây **không phải deadline hard-real-time**.
+G1 uses a pause-time goal like `-XX:MaxGCPauseMillis` to regulate work in routine collection pauses. Yet this is **not a hard real-time deadline**.
 
 ~~~bash
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -jar service.jar
 ~~~
 
-Không được hiểu lệnh trên là “mọi pause, đặc biệt Full GC, sẽ tối đa 200 ms”. Full GC fallback có thể kéo dài đáng kể nếu heap/live set lớn hoặc CPU hạn chế. Chỉ tăng `ParallelGCThreads` cũng không bảo đảm đáp ứng pause goal.
+Do not interpret that command as "every pause, especially Full GC, will be at most 200 ms." A fallback Full GC can last substantially longer if heap/live set is large or CPU is constrained. Raising `ParallelGCThreads` alone also does not guarantee meeting the pause goal.
 
-### 16.2. CPU budget có thể quan trọng hơn một flag
+### 16.2. CPU Budget Can Matter More Than a Flag
 
-Nếu ứng dụng có SLO tail latency chặt, giới hạn CPU có thể làm cả **concurrent marking** và **STW work** chậm. Khi heap pressure lớn, hệ quả vòng lặp có thể là:
+If an application has tight tail-latency SLOs, CPU limits can slow down both **concurrent marking** and **STW work**. Under heavy heap pressure, a feedback loop can occur:
 
 ~~~text
-CPU budget thấp / throttling
+Low CPU budget / throttling
            ↓
-Concurrent marking tiến triển chậm
+Concurrent marking progresses slowly
            ↓
-G1 thiếu thời gian thu hồi old regions
+G1 lacks time to reclaim old regions
            ↓
-Heap pressure/evacuation failure tăng
+Heap pressure / evacuation failures grow
            ↓
 Full GC fallback (STW)
            ↓
-Pause dài hơn do CPU vẫn thiếu
+Longer pause because CPU is still scarce
            ↓
-Request tail latency tăng
+Request tail latency climbs
 ~~~
 
-Đây là **một chuỗi nguyên nhân có thể xảy ra**, không phải mọi Full GC đều do thiếu CPU. Nếu live set thật vượt khả năng heap, tăng CPU cũng không tạo thêm bộ nhớ có thể sử dụng.
+This is **one possible causal chain**, not every Full GC being caused by CPU shortage. If the true live set exceeds heap capacity, adding CPU does not create more usable memory either.
 
-### 16.3. GC worker có dùng thêm native memory không?
+### 16.3. Do GC Workers Use Extra Native Memory?
 
-Mỗi GC worker là native thread và có overhead thread/stack, nhưng số thread cấu hình không đồng nghĩa từng worker đang chiếm trọn một CPU, cũng không đồng nghĩa chi phí bộ nhớ chỉ là stack cố định. Với container memory rất nhỏ, tất cả thành phần native memory/heap phải được theo dõi; đừng coi thêm GC threads là miễn phí về memory footprint.
+Each GC worker is a native thread with thread/stack overhead, yet configured thread count neither means each worker hogs a full CPU nor that memory cost is strictly a fixed stack. In very small memory containers, all native memory/heap components must be tracked; do not assume adding GC threads is free in memory footprint.
 
-## 17. `System.gc()`: chỉ là công cụ thử nghiệm, không phải lời khuyên tuning
+## 17. `System.gc()`: Only a Test Tool, Not a Tuning Tip
 
-`System.gc()` là một **yêu cầu** thu gom mà VM có thể xử lý hoặc bỏ qua theo cấu hình. Với G1/HotSpot:
+`System.gc()` is a collection **request** that the VM may honor or ignore depending on configuration. With G1/HotSpot:
 
-- `-XX:+DisableExplicitGC` có thể khiến explicit requests bị bỏ qua.
-- `-XX:+ExplicitGCInvokesConcurrent` có thể khiến explicit GC đi theo đường concurrent thay vì Full GC STW.
-- Trên JDK/collector khác, behavior có thể khác.
-- Một request có thể không tương đương tình huống Full GC do heap thực sự cạn kiệt.
-- Demo ở phần 10 chọn flags explicit để **quan sát một Full GC** và log hai workers.
+- `-XX:+DisableExplicitGC` can cause explicit requests to be ignored.
+- `-XX:+ExplicitGCInvokesConcurrent` can route explicit GC through a concurrent path rather than STW Full GC.
+- On other JDKs/collectors, behavior may vary.
+- An explicit request may not mirror a Full GC caused by actual heap exhaustion.
+- The demo in Section 10 set explicit flags to **observe a Full GC** and log two workers.
 
-**Không đưa `System.gc()` vào scheduled job production để “dọn rác trước khi thiếu RAM”.** Nó có thể tạo STW pause lớn, làm mất hiệu quả của G1 ergonomics và khiến ứng dụng có latency bất ngờ. Với lỗi thiếu bộ nhớ, cần phân tích allocation/leak/GC logs và heap sizing.
+**Do not put `System.gc()` in a production scheduled job to "clean garbage before running out of RAM."** It can induce large STW pauses, disrupt G1 ergonomics, and introduce unexpected latency. For out-of-memory errors, analyze allocation/leaks/GC logs and heap sizing.
 
-### 17.1. Nếu không thấy Full GC sau `System.gc()`
+### 17.1. If You Do Not See Full GC After `System.gc()`
 
-Đừng vội nghĩ JEP 307 không hoạt động. Kiểm:
+Do not rush to think JEP 307 is broken. Check:
 
-1. Có đang chạy G1 không?
-2. `DisableExplicitGC` có được bật không?
-3. `ExplicitGCInvokesConcurrent` có được bật không?
-4. JVM khác HotSpot hay JDK version khác không?
-5. GC log có ghi nguyên nhân `System.gc()` và tên pause nào không?
-6. Cờ GC có bị launcher/container entrypoint sửa hoặc thay sau không?
+1. Are you running G1?
+2. Is `DisableExplicitGC` enabled?
+3. Is `ExplicitGCInvokesConcurrent` enabled?
+4. Is it a non-HotSpot JVM or a different JDK version?
+5. Do GC logs record cause `System.gc()` and some pause name?
+6. Did a launcher/container entrypoint modify or override GC flags later?
 
-Trong tình huống cần mô phỏng Full GC, hãy chạy trên **workload thử** với flags được xác nhận và kiểm log; đừng cố ép heap production tới OOM chỉ để chứng minh parallelism.
+When you need to simulate Full GC, run on a **test workload** with verified flags and inspect logs; do not try to push production heaps to OOM just to prove parallelism.
 
-## 18. Case study: container 2 CPU nhưng JVM thấy nhiều hơn
+## 18. Case Study: 2-CPU Container Where the JVM Sees More
 
-Giả sử một dịch vụ có cấu hình môi trường:
+Suppose a service has this environment setup:
 
 ~~~text
-Host:                  32 logical CPUs
-Pod CPU limit:          2 CPU (quota)
-Heap:                   Xmx 2 GiB
-JVM availableProcessors: 16 (quan sát giả định cần xác minh)
-ParallelGCThreads:      13 (ví dụ do heuristics/cấu hình)
-ConcGCThreads:           3
-Observed:               frequent CPU throttling during G1 activity
+Host:                    32 logical CPUs
+Pod CPU limit:           2 CPU (quota)
+Heap:                    Xmx 2 GiB
+JVM availableProcessors: 16 (hypothetical observation to verify)
+ParallelGCThreads:       13 (example from heuristics/config)
+ConcGCThreads:            3
+Observed:                frequent CPU throttling during G1 activity
 ~~~
 
-**Đây là kịch bản giả định để học cách phân tích, không phải kết quả đo từ một cluster thật.** Đặc biệt số 13 chỉ minh họa nguy cơ oversubscription, **không phải công thức default bắt buộc** cho 16 CPU trên mọi JDK.
+**This is a hypothetical scenario to practice analysis, not measurements from a real cluster.** In particular, 13 only illustrates oversubscription risk, **not a mandatory default formula** for 16 CPUs on every JDK.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận JDK build, G1 được chọn và CPU quota/cpuset thực.
-2. Xem `Runtime.availableProcessors()`, flags và GC init logs.
-3. Nếu nhận diện CPU không phản ánh resource budget, kiểm container support và cân nhắc `-XX:ActiveProcessorCount=2`.
-4. So sánh baseline với cấu hình explicit `ParallelGCThreads=2`/`ConcGCThreads=1` nếu có lý do; không coi đây là tối ưu mặc định.
-5. Đo GC task workers thực, throttling, Full GC count/duration và request latency.
-6. Nếu marking chậm do CPU thiếu, cũng xem concurrency/request parallelism và CPU budget của toàn pod.
-7. Nếu Full GC vẫn diễn ra nhiều, tìm nguyên nhân live set/heap pressure; không dừng ở chỉnh GC threads.
+1. Confirm JDK build, G1 selected, and actual CPU quota/cpuset.
+2. Inspect `Runtime.availableProcessors()`, flags, and GC init logs.
+3. If CPU detection does not reflect the resource budget, check container support and consider `-XX:ActiveProcessorCount=2`.
+4. Compare baseline against explicit `ParallelGCThreads=2`/`ConcGCThreads=1` if justified; do not treat this as a universal default optimization.
+5. Measure actual GC task workers, throttling, Full GC count/duration, and request latency.
+6. If marking is slow due to scarce CPU, also check request concurrency/parallelism and total pod CPU budget.
+7. If Full GC still happens often, find the live-set/heap-pressure cause; do not stop at tuning GC threads.
 
-### 18.1. Lưu ý về CPU quota và burst
+### 18.1. Note on CPU Quota and Bursting
 
-Container quota thường tính CPU time trên chu kỳ. Một workload có thể burst trong thời gian ngắn rồi bị throttled; `availableProcessors()` chỉ là **thông số heuristic**, không truyền tải toàn bộ hình dạng quota/burst/scheduler contention. Tối ưu GC trong container cần quan sát metrics cgroup thực tế.
+Container quotas usually account CPU time over a period. A workload may burst briefly and then get throttled; `availableProcessors()` is merely a **heuristic number**, not conveying the full shape of quota/burst/scheduler contention. Tuning GC in containers requires observing actual cgroup metrics.
 
-### 18.2. Nhiều JVM trên cùng một node
+### 18.2. Multiple JVMs on the Same Node
 
-Nếu nhiều JVM đều được cấu hình `ParallelGCThreads=8` trên node 8 CPU, Full GC của các JVM có thể xảy ra cùng lúc (ví dụ sau traffic spike). OS scheduler phải phân phối CPU, và pause wall-time tăng so với lúc chỉ một JVM chạy. Vì vậy A/B test một tiến trình cô lập có thể **không đại diện** cho môi trường chạy nhiều pods.
+If several JVMs are all configured with `ParallelGCThreads=8` on an 8-CPU node, their Full GCs can coincide (for instance after a traffic spike). The OS scheduler must distribute CPU, and pause wall-clock times rise compared to running a single JVM alone. Hence an isolated single-process A/B test may **not represent** a multi-pod environment.
 
-## 19. Case study: Full GC rất ít nhưng mỗi lần dài
+## 19. Case Study: Very Rare Full GCs That Are Each Long
 
-Giả định một service có heap lớn, Full GC xảy ra rất hiếm, nhưng mỗi lần kéo dài nhiều giây:
+Suppose a service has a large heap, Full GC happens very rarely, yet each lasts many seconds:
 
-- Trước tiên xác định **nguyên nhân** của Full GC (explicit, evacuation failure, allocation/humongous pressure).
-- Kiểm heap **live occupancy**, headroom, số regions và tình trạng memory limit.
-- Kiểm workers được dùng trong log: ví dụ max 8 nhưng thực chỉ 4 do heap-size ergonomics.
-- Kiểm CPU scheduler/NUMA/memory bandwidth.
-- Nếu tài nguyên CPU dư và phần parallel work lớn, thử tăng workers trong một thí nghiệm được kiểm soát.
-- Nếu Full GC do memory leak/too-small heap, việc thêm workers có thể chỉ **giảm biểu hiện** chứ không ngăn Full GC tiếp diễn.
-- Nếu service đáp ứng latency SLO ngay cả khi Full GC hiếm, ưu tiên tránh fallback; song song hóa chỉ là lớp giảm thiệt hại.
+- First identify the **cause** of Full GC (explicit, evacuation failure, allocation/humongous pressure).
+- Check heap **live occupancy**, headroom, region count, and memory-limit status.
+- Check workers used in logs: e.g., max 8 configured yet only 4 used due to heap-size ergonomics.
+- Check CPU scheduler/NUMA/memory bandwidth.
+- If CPU resources have slack and parallel work is sizable, test increasing workers in a controlled experiment.
+- If Full GC comes from a memory leak/too-small heap, adding workers may only **mask the symptom** without preventing further Full GCs.
+- If the service meets latency SLOs despite rare Full GCs, prioritize avoiding fallback; parallelization is only a damage-mitigation layer.
 
-**Tại sao không dùng một benchmark `System.gc()` ngắn để đặt production flags?** Những conditions về live set, fragmentation, roots, dirty cards và heap pressure khác hẳn một demo 4 MiB, nên kết quả scaling có thể không tương quan.
+**Why not use a short `System.gc()` benchmark to set production flags?** Conditions around live set, fragmentation, roots, dirty cards, and heap pressure differ completely from a 4 MiB demo, so scaling results may not correlate.
 
-## 20. Những lỗi suy luận thường gặp
+## 20. Common Reasoning Errors
 
-| Nhầm lẫn | Vì sao sai | Cách đúng |
+| Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| “G1 Full GC sau Java 10 là concurrent” | Full GC vẫn STW | “Parallel” chỉ các GC workers chạy đồng thời |
-| “`ParallelGCThreads` chỉ ảnh hưởng Full GC” | Còn ảnh hưởng Young/Mixed STW tasks | Đo lại toàn bộ pause distribution |
-| “`ConcGCThreads` là workers Full GC” | Nó dành concurrent work | Dùng `ParallelGCThreads` cho STW parallel work |
-| “`ActiveProcessorCount=8` cấp thêm 8 cores” | Chỉ ghi đè thông tin CPU JVM dùng cho heuristics | Kiểm CPU quota/cpuset thực |
-| “JVM nhìn 16 CPUs thì container được 16 CPUs” | Quota/cpuset/affinity có thể thấp hơn | Quan sát cgroups và CPU throttling |
-| “Config 8 workers nghĩa pause dùng đúng 8” | G1 có thể dùng ít hơn | Đọc `Using N workers of M` |
-| “8 workers nhanh gấp 8 lần” | Synchronization, tuần tự, bandwidth | Benchmark wall-time và CPU |
-| “Tăng workers luôn giảm Full GC pause” | CPU throttling/overhead có thể làm dài hơn | Thử từng thay đổi dưới resource budget |
-| “`MaxGCPauseMillis=200` bảo đảm Full GC <200 ms” | Chỉ là soft goal cho GC ergonomics | Theo dõi log/SLO và tránh fallback |
-| “G1 có Full GC nhiều là do worker quá ít” | Có thể thiếu heap/leak/evacuation failures | Phân tích cause/live set |
-| “`System.gc()` luôn tạo Full GC” | Có thể bị disable hoặc concurrent behavior | Dùng flags thử và kiểm GC log |
-| “Có `Pause Full` nghĩa JEP307 bị tắt” | Song song hóa không loại bỏ Full GC | Kiểm số workers trong log |
-| “`ParallelGCThreads=2` làm JVM chỉ có 2 threads” | App/JIT/GC khác còn nhiều threads | Quan sát tổng CPU/thread usage |
-| “Thêm concurrent threads không ảnh hưởng request” | Concurrent work cạnh tranh CPU với app | Đo latency/throughput |
-| “Giảm threads = giảm GC pause” | Thiếu worker làm công việc lâu hơn | Tìm điểm tối ưu qua benchmark |
-| “Tăng Xmx luôn chữa được” | Có native memory limit, live set/leak | Sizing theo dữ liệu và container limit |
-| “Chạy trên host giống trong pod” | Quota, cgroups, contention khác | Test môi trường triển khai thật |
-| “Một dòng `processors=2` chứng minh 2 core độc quyền” | Runtime API là tín hiệu heuristic | Kiểm scheduler/cgroup |
-| “CPU usage cao chứng minh GC tối ưu” | Có thể toàn GC overhead mà app chậm | Đo application throughput/pause |
-| “Nên hard-code số workers ở mọi JDK” | Ergonomics/JDK/heap thay đổi | Giữ default trừ khi có bằng chứng tuning |
+| "G1 Full GC after Java 10 is concurrent" | Full GC is still STW | "Parallel" only means GC workers run together |
+| "`ParallelGCThreads` only affects Full GC" | Also affects Young/Mixed STW tasks | Re-measure the entire pause distribution |
+| "`ConcGCThreads` is Full GC workers" | It is for concurrent work | Use `ParallelGCThreads` for STW parallel work |
+| "`ActiveProcessorCount=8` grants 8 more cores" | Only overrides CPU info JVM uses for heuristics | Check actual CPU quota/cpuset |
+| "JVM sees 16 CPUs so the container gets 16 CPUs" | Quota/cpuset/affinity can be lower | Monitor cgroups and CPU throttling |
+| "Configuring 8 workers means pauses always use 8" | G1 may use fewer | Read `Using N workers of M` |
+| "8 workers are 8× faster" | Synchronization, sequential parts, bandwidth | Benchmark wall-time and CPU |
+| "Adding workers always reduces Full GC pause" | CPU throttling/overhead can lengthen it | Test one change at a time under resource budget |
+| "`MaxGCPauseMillis=200` guarantees Full GC <200 ms" | Only a soft goal for GC ergonomics | Track logs/SLOs and avoid fallback |
+| "Frequent G1 Full GCs mean too few workers" | Could be lack of heap/leak/evacuation failures | Analyze cause/live set |
+| "`System.gc()` always creates a Full GC" | May be disabled or concurrent behavior | Use test flags and check GC logs |
+| "Seeing `Pause Full` means JEP 307 is off" | Parallelization does not eliminate Full GC | Check worker count in logs |
+| "`ParallelGCThreads=2` limits the JVM to 2 threads" | App/JIT/other GC still have many threads | Monitor total CPU/thread usage |
+| "Adding concurrent threads never hurts requests" | Concurrent work competes for CPU with the app | Measure latency/throughput |
+| "Fewer threads = shorter GC pause" | Too few workers make work take longer | Find optimum via benchmarks |
+| "Increasing Xmx always fixes it" | Native memory limits, live set/leaks exist | Size by data and container limits |
+| "Running on host is identical to in a pod" | Quotas, cgroups, contention differ | Test in real deployment environment |
+| "A `processors=2` line proves 2 exclusive cores" | Runtime API is a heuristic signal | Check scheduler/cgroup |
+| "High CPU usage proves GC is optimal" | Could be all GC overhead while app stalls | Measure application throughput/pauses |
+| "Should hardcode workers across all JDKs" | Ergonomics/JDK/heap change | Keep defaults unless tuning evidence exists |
 
-## 21. Câu hỏi tự kiểm tra có đáp án
+## 21. Self-Check Questions with Answers
 
-**Câu 1.** JEP nào của Java 10 song song hóa G1 Full GC?
+**Q1.** Which Java 10 JEP parallelized G1 Full GC?
 
-**Đáp án:** **JEP 307 – Parallel Full GC for G1**. Nó cải thiện fallback Full GC worst-case latency bằng cách dùng nhiều workers thay cho algorithm đơn luồng trước đó.
+**Answer:** **JEP 307 – Parallel Full GC for G1**. It improves fallback Full GC worst-case latency by using multiple workers instead of the prior single-threaded algorithm.
 
-**Câu 2.** G1 Full GC song song có còn STW không?
+**Q2.** Is parallel G1 Full GC still STW?
 
-**Đáp án:** **Có**. Parallel workers thực hiện GC khi application mutator threads đã dừng.
+**Answer:** **Yes**. Parallel workers execute GC while application mutator threads are paused.
 
-**Câu 3.** `ParallelGCThreads=4` có cam kết 4 CPU core được cấp không?
+**Q3.** Does `ParallelGCThreads=4` guarantee 4 CPU cores are granted?
 
-**Đáp án:** Không. Nó đặt số GC parallel workers theo cấu hình, không cấp CPU vật lý/quota.
+**Answer:** No. It configures the GC parallel worker count, not physical CPU or quota allocation.
 
-**Câu 4.** Cờ nào liên quan đến concurrent marking?
+**Q4.** Which flag relates to concurrent marking?
 
-**Đáp án:** `-XX:ConcGCThreads=N`. Nó không trực tiếp đặt số workers Full GC.
+**Answer:** `-XX:ConcGCThreads=N`. It does not directly set Full GC workers.
 
-**Câu 5.** `ActiveProcessorCount=2` làm gì?
+**Q5.** What does `ActiveProcessorCount=2` do?
 
-**Đáp án:** Ghi đè số processor JVM dùng cho các heuristics như GC/thread pools; không tăng hay sửa CPU limit của OS/Kubernetes.
+**Answer:** Overrides the processor count the JVM uses for heuristics like GC/thread pools; it does not raise or alter OS/Kubernetes CPU limits.
 
-**Câu 6.** Tại sao `ParallelGCThreads` có thể khác số workers thực trong log?
+**Q6.** Why can `ParallelGCThreads` differ from the actual workers in logs?
 
-**Đáp án:** G1 chọn workers cho từng GC task/pause theo workload, heap capacity và ergonomics, có thể thấp hơn giới hạn.
+**Answer:** G1 selects workers per GC task/pause based on workload, heap capacity, and ergonomics, which can be below the limit.
 
-**Câu 7.** Với 2 CPU quota, ép 16 GC workers có chắc nhanh hơn 2 workers không?
+**Q7.** With a 2-CPU quota, is forcing 16 GC workers guaranteed to beat 2 workers?
 
-**Đáp án:** Không. Quá nhiều runnable workers có thể bị throttling, tranh CPU và tốn overhead.
+**Answer:** No. Too many runnable workers can hit throttling, contend for CPU, and incur overhead.
 
-**Câu 8.** Full GC thường xuyên có nghĩa chỉ cần tăng `ParallelGCThreads`?
+**Q8.** Does frequent Full GC mean you only need to raise `ParallelGCThreads`?
 
-**Đáp án:** Không. Phải tìm nguyên nhân như heap pressure, evacuation failure, live set, humongous objects hoặc explicit GC.
+**Answer:** No. You must find the cause, such as heap pressure, evacuation failure, live set, humongous objects, or explicit GC.
 
-**Câu 9.** `-XX:MaxGCPauseMillis=200` có giới hạn cứng Full GC 200 ms không?
+**Q9.** Does `-XX:MaxGCPauseMillis=200` hard-cap Full GC at 200 ms?
 
-**Đáp án:** Không. Đó là pause target mềm; Full GC fallback có thể lâu hơn đáng kể.
+**Answer:** No. It is a soft pause target; fallback Full GC can take significantly longer.
 
-**Câu 10.** Vì sao `ConcGCThreads` quá cao có thể làm app chậm?
+**Q10.** Why can too high a `ConcGCThreads` slow down the app?
 
-**Đáp án:** Concurrent GC workers chạy trong lúc app hoạt động, nên cạnh tranh CPU với business threads.
+**Answer:** Concurrent GC workers run while the app is active, competing for CPU with business threads.
 
-**Câu 11.** Vì sao `ConcGCThreads` quá thấp cũng rủi ro?
+**Q11.** Why is too low a `ConcGCThreads` also risky?
 
-**Đáp án:** Marking/reclamation progress có thể không kịp allocation pressure, làm tăng nguy cơ fallback.
+**Answer:** Marking/reclamation progress may fall behind allocation pressure, raising fallback risk.
 
-**Câu 12.** `ParallelGCThreads` ảnh hưởng những loại collection nào?
+**Q12.** Which collection types does `ParallelGCThreads` affect?
 
-**Đáp án:** Các parallel STW tasks của G1, gồm Full GC fallback và những tasks của Young/Mixed pauses; không chỉ Full GC.
+**Answer:** Parallel STW tasks in G1, including Full GC fallback and tasks in Young/Mixed pauses; not just Full GC.
 
-**Câu 13.** Tên collector “Parallel GC” và “G1 Full GC song song” có giống nhau không?
+**Q13.** Are the collector name "Parallel GC" and "parallel G1 Full GC" the same?
 
-**Đáp án:** Không. `UseParallelGC` chọn collector khác; `UseG1GC` chọn G1 có đường Full GC song song từ Java 10.
+**Answer:** No. `UseParallelGC` selects a different collector; `UseG1GC` selects G1 with a parallel Full GC path since Java 10.
 
-**Câu 14.** Trong log `Using 2 workers of 2 for full compaction`, điều gì được xác minh?
+**Q14.** In the log `Using 2 workers of 2 for full compaction`, what is verified?
 
-**Đáp án:** Full-compaction task cụ thể sử dụng 2 workers trong số 2 workers được cấu hình cho task, không chứng minh tăng tốc 2 lần.
+**Answer:** The specific full-compaction task used 2 workers out of 2 configured for the task; it does not prove a 2× speedup.
 
-**Câu 15.** Tại sao cộng CPU time của 2 GC workers có thể lớn hơn pause wall-time?
+**Q15.** Why can the summed CPU time of 2 GC workers exceed pause wall-time?
 
-**Đáp án:** Vì hai workers có thể chạy đồng thời trên các CPU thực tế khác nhau; tổng CPU time là tổng lượng thời gian tính trên từng worker.
+**Answer:** Because two workers can run simultaneously on separate real CPUs; total CPU time sums execution time per worker.
 
-**Câu 16.** Khi nào `System.gc()` không tạo Full GC như ví dụ?
+**Q16.** When does `System.gc()` not trigger Full GC as in the example?
 
-**Đáp án:** Khi explicit GC bị vô hiệu, được chuyển thành concurrent hoặc collector/runtime có behavior khác; phải đọc flags và GC log.
+**Answer:** When explicit GC is disabled, routed to concurrent, or the collector/runtime behaves differently; inspect flags and GC logs.
 
-**Câu 17.** Bài demo giữ tham chiếu đến 4 mảng. Vì sao `after-gc-bytes-held` vẫn bằng `4194304`?
+**Q17.** The demo keeps references to 4 arrays. Why does `after-gc-bytes-held` stay `4194304`?
 
-**Đáp án:** Vì bốn mảng vẫn reachable, và chương trình đo tổng `length` chứ không đo free heap; GC không làm mất object đang được dùng.
+**Answer:** Because the four arrays are still reachable, and the program sums `length` rather than measuring free heap; GC never discards objects still in use.
 
-**Câu 18.** Nếu pod có CPU request 4 nhưng CPU limit 2, nên dùng số nào để nhận diện khả năng thực thi khi throttling?
+**Q18.** If a pod has CPU request 4 yet CPU limit 2, which number guides execution capacity under throttling?
 
-**Đáp án:** Phải xem cả request/limit, cgroup quota/cpuset, throttling và đo runtime; CPU limit 2 có thể giới hạn tổng CPU thực tế dù request lớn hơn.
+**Answer:** You must consider both request/limit, cgroup quota/cpuset, throttling, and runtime measurements; CPU limit 2 can cap actual total CPU even when request is higher.
 
-**Câu 19.** Điều gì có thể khiến giảm `ParallelGCThreads` cải thiện latency?
+**Q19.** What could cause lowering `ParallelGCThreads` to improve latency?
 
-**Đáp án:** Khi môi trường thiếu CPU và cấu hình hiện tại tạo quá nhiều workers/overhead/throttling. Nhưng có thể làm Young/Mixed/Full work chậm hơn nếu CPU thật dư.
+**Answer:** When the environment lacks CPU and the current setting creates too many workers/overhead/throttling. Yet it can slow Young/Mixed/Full work if real CPU is plentiful.
 
-**Câu 20.** Nếu business cần p99 thấp, tối ưu quan trọng hơn là Full GC nhanh hay ít Full GC?
+**Q20.** If business needs low p99, is faster Full GC or fewer Full GCs more important to optimize?
 
-**Đáp án:** Thường cần **tránh Full GC thường xuyên** trước; đồng thời cải thiện fallback latency nếu không thể loại bỏ hoàn toàn. Đánh giá theo SLO thực.
+**Answer:** Usually **avoiding frequent Full GCs** comes first, while also improving fallback latency when it cannot be completely eliminated. Evaluate against real SLOs.
 
-**Câu 21.** Tại sao cần benchmark trong đúng Kubernetes container thay vì chỉ trên host?
+**Q21.** Why benchmark inside the exact Kubernetes container rather than only on a host?
 
-**Đáp án:** Vì quota/cpuset, CPU contention, cgroups, heap/native memory limits và JDK container awareness ảnh hưởng workers, scheduling và pauses.
+**Answer:** Because quota/cpuset, CPU contention, cgroups, heap/native memory limits, and JDK container awareness affect workers, scheduling, and pauses.
 
-**Câu 22.** Trong demo, output `processors=2` có chứng minh máy host chỉ có 2 CPUs không?
+**Q22.** In the demo, does output `processors=2` prove the host machine only has 2 CPUs?
 
-**Đáp án:** Không. Log thử ghi `28 total, 2 available` do `ActiveProcessorCount=2`; số total tùy host.
+**Answer:** No. The test log showed `28 total, 2 available` due to `ActiveProcessorCount=2`; total depends on the host.
 
-## 22. Checklist vận hành và tuning
+## 22. Operational and Tuning Checklist
 
-Trước khi thay một cờ G1/CPU trong production, kiểm tra:
+Before changing a G1/CPU flag in production, verify:
 
-1. **Có đúng G1 không?** Kiểm `UseG1GC`/GC startup log.
-2. **Full GC có xảy ra thật không?** Kiểm cause/time/frequency chứ không chỉ tổng CPU.
-3. **JDK version/build nào đang chạy?** Tài liệu ergonomics phải khớp.
-4. **Đã xem heap occupancy/live set, allocation rate, evacuation failures và humongous allocation chưa?**
-5. **JVM `availableProcessors()` báo bao nhiêu?**
-6. **CPU host, cgroup quota/cpuset, requests/limits và throttling ra sao?**
-7. **`ParallelGCThreads`/`ConcGCThreads` đang là bao nhiêu?** Có override từ startup scripts không?
-8. **Full GC log có ghi workers thực không?** Có ít hơn configured max không?
-9. **Tác động đến Young/Mixed pauses và concurrent marking đã được đo chưa?**
-10. **Đã theo dõi application throughput, p95/p99 request latency và GC wall-time chưa?**
-11. **Đã so baseline defaults trước khi thử override thủ công chưa?**
-12. **Đã kiểm case nhiều JVM/pods tranh CPU trên cùng node chưa?**
-13. **Đã giữ `-Xms/-Xmx`, workload, CPU limit và version ổn định khi benchmark chưa?**
-14. **Kết quả có được lặp nhiều lần và có confidence đủ để quyết định không?**
-15. **Cờ `MaxGCPauseMillis` được hiểu là soft goal, không phải hard deadline chưa?**
-16. **Có tránh dùng `System.gc()` như cơ chế production tuning không?**
-17. **Có kế hoạch rollback khi chỉnh threads làm latency hoặc throughput xấu đi không?**
-18. **Có cảnh báo Full GC count/duration, CPU throttling và memory pressure không?**
-19. **Có ghi lại rationale của mọi cờ GC thủ công để review sau khi nâng JDK không?**
-20. **Nếu không còn lợi ích rõ ràng, có thể bỏ override để JVM tự điều chỉnh lại không?**
+1. **Is it actually G1?** Check `UseG1GC`/GC startup logs.
+2. **Is Full GC really occurring?** Check cause/time/frequency rather than just total CPU.
+3. **Which JDK version/build is running?** Ergonomics docs must match.
+4. **Have heap occupancy/live set, allocation rate, evacuation failures, and humongous allocations been inspected?**
+5. **What does JVM `availableProcessors()` report?**
+6. **What are host CPUs, cgroup quota/cpuset, requests/limits, and throttling?**
+7. **What are `ParallelGCThreads`/`ConcGCThreads`?** Are there overrides from startup scripts?
+8. **Do Full GC logs report actual workers?** Is it below the configured max?
+9. **Has the impact on Young/Mixed pauses and concurrent marking been measured?**
+10. **Are application throughput, p95/p99 request latency, and GC wall-time tracked?**
+11. **Was a defaults baseline compared before trying manual overrides?**
+12. **Was the case of multiple JVMs/pods contending for CPU on the same node checked?**
+13. **Were `-Xms/-Xmx`, workload, CPU limit, and version held steady during benchmarking?**
+14. **Were results repeated multiple times with sufficient confidence to decide?**
+15. **Is `MaxGCPauseMillis` understood as a soft goal, not a hard deadline?**
+16. **Is using `System.gc()` as a production tuning mechanism avoided?**
+17. **Is there a rollback plan if adjusting threads worsens latency or throughput?**
+18. **Are alerts set for Full GC count/duration, CPU throttling, and memory pressure?**
+19. **Is the rationale for every manual GC flag documented for review after JDK upgrades?**
+20. **If no clear benefit remains, can overrides be removed so the JVM self-tunes again?**
 
-## 23. Tài liệu chính thức và nguồn đọc thêm còn áp dụng
+## 23. Official Documentation and Further Valid Resources
 
-1. [OpenJDK JEP 307 – Parallel Full GC for G1](https://openjdk.org/jeps/307): Java 10 song song hóa fallback Full GC, mục tiêu giảm worst-case latency, dùng các parallel workers liên quan Young/Mixed.
-2. [Oracle JDK 10 Release Notes – JEP 307](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): xác nhận thay đổi này được đưa vào JDK 10 và mô tả thuật toán Full GC trước/sau.
-3. [Oracle Java SE 25 – Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): STW/concurrent phases, heuristic `ParallelGCThreads` và `ConcGCThreads`, worker constraints, Full GC và G1 heap behavior.
-4. [Oracle Java SE 25 – G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): diagnostics, heap sizing, avoidance of Full GC, pauses và advanced tuning.
+1. [OpenJDK JEP 307 – Parallel Full GC for G1](https://openjdk.org/jeps/307): Java 10 parallelization of fallback Full GC, goal of reducing worst-case latency, using parallel workers shared with Young/Mixed.
+2. [Oracle JDK 10 Release Notes – JEP 307](https://www.oracle.com/java/technologies/javase/10-relnote-issues.html): confirms the change landed in JDK 10 and describes pre/post Full GC algorithms.
+3. [Oracle Java SE 25 – Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html): STW/concurrent phases, `ParallelGCThreads` and `ConcGCThreads` heuristics, worker constraints, Full GC, and G1 heap behavior.
+4. [Oracle Java SE 25 – G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html): diagnostics, heap sizing, avoidance of Full GC, pauses, and advanced tuning.
 5. [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `-XX:ParallelGCThreads`, `-XX:ConcGCThreads`, `-XX:ActiveProcessorCount`, `UseContainerSupport`, `UseG1GC`, `-Xlog`, `DisableExplicitGC`, `ExplicitGCInvokesConcurrent`.
-6. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): các flags vẫn có trên runtime hiện đại, unified logging và container-aware options.
-7. [OpenJDK – G1 GC Overview / ops.java](https://ops.java/performance/jvm/articles/g1-intro/): kiến trúc G1, CPU overhead của concurrent phases, latency/throughput tradeoffs.
-8. [Java SE 17 – HotSpotDiagnosticMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): quan sát VM options bằng public diagnostic API trên JVM hỗ trợ.
-9. [Java SE 17 – Runtime.availableProcessors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): số processors JVM báo là khả dụng cho tiến trình.
-10. [Oracle Java SE 17 – jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `VM.flags`, `VM.info`, `GC.heap_info` và các commands tùy phiên bản.
-11. [OpenJDK Java HotSpot Container Support](https://openjdk.org/jeps/8182070): nguồn gốc và động cơ hỗ trợ nhận diện tài nguyên CPU/memory container.
-12. [OpenJDK JEP 307 issue JDK-8172890](https://bugs.openjdk.org/browse/JDK-8172890): tracker của cải tiến G1 Full GC song song.
+6. [Oracle Java SE 25 – java launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): flags still present on modern runtimes, unified logging, and container-aware options.
+7. [OpenJDK – G1 GC Overview / ops.java](https://ops.java/performance/jvm/articles/g1-intro/): G1 architecture, CPU overhead of concurrent phases, latency/throughput trade-offs.
+8. [Java SE 17 – HotSpotDiagnosticMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html): observing VM options via public diagnostic API on supported JVMs.
+9. [Java SE 17 – Runtime.availableProcessors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#availableProcessors()): number of processors the JVM reports as available to the process.
+10. [Oracle Java SE 17 – jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `VM.flags`, `VM.info`, `GC.heap_info`, and version-dependent commands.
+11. [OpenJDK Java HotSpot Container Support](https://openjdk.org/jeps/8182070): origin and motivation for container CPU/memory resource detection.
+12. [OpenJDK JEP 307 issue JDK-8172890](https://bugs.openjdk.org/browse/JDK-8172890): tracker for the parallel G1 Full GC enhancement.
 
-**Tóm tắt:** Java 10 làm G1 Full GC **song song** nhờ JEP 307, giảm rủi ro pause tệ nhất nhưng **không làm mất STW**. `ParallelGCThreads` kiểm soát parallel workers cho GC pauses; `ConcGCThreads` phục vụ concurrent work; `ActiveProcessorCount` tác động heuristics CPU chứ không cấp thêm CPU. Vì vậy phải xem **CPU budget/quota/cpuset/throttling**, worker thực trong GC log, heap pressure và SLO thực để tuning. Khi Full GC xảy ra liên tục, **tìm cách giảm nguyên nhân fallback** trước khi chỉ cố tăng số GC threads.
+**Summary:** Java 10 made G1 Full GC **parallel** via JEP 307, cutting worst-case pause risk without **eliminating STW**. `ParallelGCThreads` governs parallel workers for GC pauses; `ConcGCThreads` serves concurrent work; `ActiveProcessorCount` affects CPU heuristics without granting extra CPUs. Therefore, inspect **CPU budget/quota/cpuset/throttling**, actual workers in GC logs, heap pressure, and real SLOs before tuning. When Full GC recurs, **seek to reduce fallback causes** before merely trying to add GC threads.

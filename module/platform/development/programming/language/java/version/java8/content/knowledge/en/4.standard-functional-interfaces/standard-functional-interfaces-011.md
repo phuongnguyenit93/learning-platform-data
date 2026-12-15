@@ -1,26 +1,26 @@
-# ToIntFunction, ToLongFunction và ToDoubleFunction trong Java
+# ToIntFunction, ToLongFunction, and ToDoubleFunction in Java
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong Java 8, gói **java.util.function** cung cấp nhiều giao diện hàm chuẩn để biểu diễn phép biến đổi dữ liệu. Ba giao diện **ToIntFunction<T>**, **ToLongFunction<T>** và **ToDoubleFunction<T>** có cùng ý tưởng: nhận **một giá trị kiểu T** và trả về **một giá trị nguyên thủy** tương ứng là **int**, **long** hoặc **double**.
+In Java 8, the **java.util.function** package provides several standard functional interfaces for representing data transformations. The three interfaces **ToIntFunction<T>**, **ToLongFunction<T>**, and **ToDoubleFunction<T>** share the same idea: accept **one value of type T** and return **a primitive value** of type **int**, **long**, or **double**, respectively.
 
-Bài học này giúp bạn hiểu đúng chữ ký và kiểu đích của ba giao diện, viết lambda/method reference tương thích, phân biệt chúng với Function<T,R> và các giao diện bắt đầu bằng Int/Long/Double, áp dụng với **Stream.mapToInt/mapToLong/mapToDouble**, **Comparator.comparingInt/comparingLong/comparingDouble**, **Collectors.summingInt/summingLong/summingDouble**, đồng thời tránh lỗi ép kiểu, tràn số, mất chính xác và tác dụng phụ.
+This lesson helps you understand the exact signatures and target types of all three interfaces, write compatible lambdas and method references, distinguish them from Function<T,R> and interfaces starting with Int/Long/Double, apply them with **Stream.mapToInt/mapToLong/mapToDouble**, **Comparator.comparingInt/comparingLong/comparingDouble**, and **Collectors.summingInt/summingLong/summingDouble**, while avoiding casting errors, overflow, precision loss, and side effects.
 
-Các kiến thức này vẫn được sử dụng trong Java hiện đại. Các ví dụ hoàn chỉnh bên dưới dùng cú pháp và API có từ Java 8, do đó chạy được trên JDK 8, 17, 21 và những phiên bản tương thích mới hơn.
+These concepts remain used in modern Java. The complete examples below use syntax and APIs from Java 8, so they run on JDK 8, 17, 21, and newer compatible releases.
 
-## 1. Ba giao diện cung cấp kết quả nguyên thủy
+## 1. Three interfaces returning primitive results
 
-Cả ba đều là **functional interface**: chúng có đúng một phương thức trừu tượng cần được lambda triển khai. Chữ ký cốt lõi:
+All three are **functional interfaces**: each has exactly one abstract method to be implemented by a lambda. Core signatures:
 
-| Giao diện | Phương thức chức năng (SAM) | Đầu vào | Kết quả |
+| Interface | Functional method (SAM) | Input | Result |
 | --- | --- | --- | --- |
 | **ToIntFunction<T>** | **int applyAsInt(T value)** | T | int |
 | **ToLongFunction<T>** | **long applyAsLong(T value)** | T | long |
 | **ToDoubleFunction<T>** | **double applyAsDouble(T value)** | T | double |
 
-Chữ **To** biểu thị hướng chuyển đổi **từ đối tượng/giá trị kiểu T sang một kiểu nguyên thủy**. T là một kiểu tham chiếu hợp lệ trong generics: String, Product, Order, Integer hoặc một kiểu do ứng dụng tự định nghĩa. Kết quả là primitive nên không cần viết **Integer**, **Long** hay **Double** ở vị trí kiểu trả về.
+The **To** prefix indicates the conversion direction **from an object/value of type T to a primitive type**. T can be any valid generic reference type: String, Product, Order, Integer, or an application-defined type. Because the result is primitive, you do not write **Integer**, **Long**, or **Double** as the return type.
 
-Ví dụ ngắn:
+Short examples:
 
 ~~~java
 ToIntFunction<String> length = text -> text.length();
@@ -30,9 +30,9 @@ ToDoubleFunction<String> halfLength =
     text -> text.length() / 2.0;
 ~~~
 
-Ba dòng này là **đoạn minh họa**, cần **import java.util.function.ToIntFunction**, **ToLongFunction**, **ToDoubleFunction** và đặt trong một phương thức/lớp phù hợp; đây chưa phải chương trình độc lập.
+These three lines are **illustrative snippets**, requiring **import java.util.function.ToIntFunction**, **ToLongFunction**, **ToDoubleFunction** and placement inside a suitable method/class; this is not a standalone program yet.
 
-Lời gọi đúng tương ứng:
+Corresponding invocations:
 
 ~~~java
 int count = length.applyAsInt("Java");         // 4
@@ -40,13 +40,13 @@ long twice = doubledLength.applyAsLong("Java"); // 8L
 double half = halfLength.applyAsDouble("Java"); // 2.0
 ~~~
 
-Không gọi **apply(...)** như Function<T,R>. Tên phương thức SAM của mỗi giao diện là **applyAsInt**, **applyAsLong** hoặc **applyAsDouble**, và chúng nhận đúng **một** đối số.
+Do not call **apply(...)** as on Function<T,R>. Each interface's SAM name is **applyAsInt**, **applyAsLong**, or **applyAsDouble**, and each accepts exactly **one** argument.
 
-**Kết luận quan trọng:** phần thân lambda xác định phép tính; **giao diện đích** xác định kiểu đầu vào và primitive phải được trả về. Dấu mũi tên **->** tự nó không cho biết kết quả phải là int, long hay double.
+**Key takeaway:** the lambda body specifies the computation; the **target interface** determines the input type and which primitive must be returned. The arrow **->** alone does not indicate whether the result must be int, long, or double.
 
-## 2. Cấu trúc lambda và suy luận kiểu
+## 2. Lambda syntax and type inference
 
-Một lambda có đúng một tham số có thể viết với hoặc không với ngoặc tròn khi để Java suy luận kiểu:
+A lambda with exactly one parameter can be written with or without parentheses when letting Java infer the type:
 
 ~~~java
 ToIntFunction<String> a = s -> s.length();
@@ -54,11 +54,11 @@ ToIntFunction<String> b = (s) -> s.length();
 ToIntFunction<String> c = (String s) -> s.length();
 ~~~
 
-Ba biểu thức trên đều hợp lệ và cho cùng kết quả với đầu vào không null. Kiểu của **s** là **String** do kiểu đích **ToIntFunction<String>** quyết định.
+All three expressions are valid and yield the same result on non-null input. The type of **s** is **String** as determined by the target type **ToIntFunction<String>**.
 
-Nếu ghi rõ kiểu tham số, phải viết **(String s) -> ...**; dạng **String s -> ...** không hợp lệ. Trường hợp giao diện nhận một tham số không được viết lambda không tham số **() -> ...** hoặc hai tham số **(a,b) -> ...**.
+If you explicitly specify the parameter type, you must write **(String s) -> ...**; writing **String s -> ...** is invalid. For an interface taking one parameter, you cannot write a zero-parameter lambda **() -> ...** or a two-parameter lambda **(a,b) -> ...**.
 
-Dạng biểu thức và dạng khối:
+Expression form vs. block form:
 
 ~~~java
 ToLongFunction<String> sizeA = s -> s.length();
@@ -69,44 +69,44 @@ ToLongFunction<String> sizeB = s -> {
 };
 ~~~
 
-Trong dạng biểu thức, Java dùng giá trị biểu thức làm kết quả. Trong dạng khối, khi phương thức đích yêu cầu giá trị, cần **return** trên mọi đường đi kết thúc bình thường. Với ví dụ trên, int từ **String.length()** được **mở rộng tự động sang long**; không cần ép kiểu thủ công.
+In expression form, Java uses the expression's value as the return result. In block form, when the target method requires a value, every normal completion path must have a **return** statement. In the example above, the int from **String.length()** is **automatically widened to long**; no manual cast is needed.
 
-Có thể dùng method reference khi đã có phương thức phù hợp:
+Method references can be used when a suitable method already exists:
 
 ~~~java
 ToIntFunction<String> length = String::length;
 ~~~
 
-**String::length** phù hợp SAM **int applyAsInt(String)**: tham số String trở thành đối tượng nhận lời gọi length(), và kết quả int được trả về. Method reference cũng cần **kiểu đích**, không phải chỉ riêng lambda mới cần.
+**String::length** matches the SAM **int applyAsInt(String)**: the String parameter becomes the receiver of length(), and its int result is returned. Method references also require a **target type**, not just lambdas.
 
-## 3. Vì sao nên dùng kiểu trả về nguyên thủy?
+## 3. Why use a primitive return type?
 
-So sánh hai hợp đồng:
+Compare the two contracts:
 
 ~~~java
 Function<String, Integer> boxed = String::length;
 ToIntFunction<String> primitive = String::length;
 ~~~
 
-Đây là đoạn minh họa, cần import hai giao diện khi dùng riêng.
+This is an illustrative snippet requiring both interfaces imported when used separately.
 
-Cả hai lấy độ dài chuỗi. Nhưng **Function<String,Integer>.apply(...)** có kiểu kết quả **Integer** (wrapper), còn **ToIntFunction<String>.applyAsInt(...)** có kiểu kết quả **int** nguyên thủy.
+Both retrieve string length. However, **Function<String,Integer>.apply(...)** has return type **Integer** (wrapper), whereas **ToIntFunction<String>.applyAsInt(...)** has primitive return type **int**.
 
-Khi một phép tính sinh hàng triệu kết quả int và cần tính tổng, việc xử lý primitive có thể giảm nhu cầu **boxing/unboxing** và làm việc hiệu quả với **IntStream**. Sự khác biệt hữu ích trong pipeline tính toán, nhưng không nên khẳng định mọi đoạn mã primitive luôn chạy nhanh hơn: hiệu năng thực tế còn phụ thuộc trình biên dịch JIT, kích thước dữ liệu, nguồn dữ liệu và phép tính. Muốn quyết định dựa trên hiệu năng, hãy đo với công cụ benchmark thích hợp (ví dụ JMH).
+When a computation produces millions of int results to be summed, working with primitives can reduce **boxing/unboxing** and pair naturally with **IntStream**. That difference is helpful in computational pipelines, though you should not claim primitive code always runs faster: real performance depends on the JIT compiler, data size, data source, and operations. To make performance-driven decisions, measure with a proper benchmarking tool (such as JMH).
 
-**Giới hạn quan trọng:** đầu vào vẫn là **T**. Nếu khai báo **ToIntFunction<Integer>**, giá trị đầu vào vẫn là Integer wrapper; chỉ kiểu **kết quả** của applyAsInt là primitive int. Ba giao diện này **không tự tránh boxing ở đầu vào** khi T là wrapper.
+**Important limitation:** the input is still **T**. If you declare **ToIntFunction<Integer>**, the input value is still an Integer wrapper; only the **return type** of applyAsInt is primitive int. These three interfaces **do not avoid input boxing** when T is a wrapper.
 
-Các trường hợp nên dùng:
+Suitable use cases:
 
-- Lấy **số lượng**, **độ dài**, **tuổi**, **mã thứ tự nguyên** từ đối tượng: ToIntFunction<T>.
-- Lấy **số byte**, **thời điểm dạng epoch milli**, **bộ đếm lớn** từ đối tượng: ToLongFunction<T>.
-- Lấy **khối lượng**, **điểm trung bình**, **tỷ lệ**, **tọa độ hoặc phép đo thực** từ đối tượng: ToDoubleFunction<T>.
+- Extracting **count**, **length**, **age**, or an **integer sequence ID** from an object: ToIntFunction<T>.
+- Extracting **byte count**, **epoch millis timestamp**, or a **large counter** from an object: ToLongFunction<T>.
+- Extracting **weight**, **average score**, **ratio**, **coordinates, or floating-point measurements** from an object: ToDoubleFunction<T>.
 
-Kiểu dữ liệu phải phù hợp với ngữ nghĩa và miền giá trị. Một con số lớn không nên nhét vào int chỉ vì phần thân lambda viết ngắn hơn. Với dữ liệu tài chính cần chính xác theo hệ thập phân, **double** thường không phải lựa chọn lưu trữ phù hợp; xem phần về độ chính xác bên dưới.
+Data types must match both semantics and value range. A large number should not be squeezed into int just because the lambda body looks shorter. For financial data requiring decimal accuracy, **double** is usually not the right storage choice; see the precision notes below.
 
-## 4. Ví dụ Java hoàn chỉnh: trích xuất ba loại thông tin
+## 4. Complete Java example: extracting three kinds of information
 
-Tạo tệp **PrimitiveExtractorsDemo.java**. Lớp Shipment giữ số kiện dạng int, dung lượng byte dạng long và khối lượng dạng double. Ba giao diện cùng nhận đầu vào kiểu Shipment nhưng trả về kiểu khác nhau.
+Create the file **PrimitiveExtractorsDemo.java**. The Shipment class stores unit count as int, byte size as long, and weight as double. The three interfaces all take Shipment as input yet return different types.
 
 ~~~java
 import java.util.function.ToDoubleFunction;
@@ -166,14 +166,14 @@ public class PrimitiveExtractorsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveExtractorsDemo.java
 java PrimitiveExtractorsDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Số kiện: 4
@@ -182,67 +182,67 @@ Khối lượng (kg): 2.5
 Kg mỗi kiện: 0.625
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **ToIntFunction<Shipment>** lấy số kiện, dùng **applyAsInt** và trả int.
-2. **ToLongFunction<Shipment>** lấy số byte; giá trị **3_100_000_000L** lớn hơn giới hạn dương của int, nên sử dụng **long** và hậu tố literal **L** là có ý nghĩa.
-3. **ToDoubleFunction<Shipment>** lấy khối lượng thực và tính 2.5 / 4 = 0.625.
-4. Cùng kiểu đầu vào Shipment không có nghĩa các giao diện có cùng kiểu trả về. Chọn loại dựa trên dữ liệu mà API cần.
-5. **code** là thuộc tính bổ sung của đối tượng minh họa; không ảnh hưởng tới các kết quả được in.
+1. **ToIntFunction<Shipment>** extracts unit count, uses **applyAsInt**, and returns int.
+2. **ToLongFunction<Shipment>** extracts byte count; the value **3_100_000_000L** exceeds the positive limit of int, so using **long** and the **L** literal suffix is meaningful.
+3. **ToDoubleFunction<Shipment>** extracts weight as a floating-point number and computes 2.5 / 4 = 0.625.
+4. Having the same Shipment input type does not mean the interfaces share the same return type. Pick the type based on the data the API needs.
+5. **code** is an extra property of the illustrative object; it does not affect the printed outputs.
 
-Việc khởi tạo các function **không gọi** phương thức getUnits, getBytes hay getWeightKg. Mỗi lần gọi **applyAsX(shipment)**, phần thân của function tương ứng mới được thực hiện. Các function **không tự ghi nhớ kết quả**, không tự chạy bất đồng bộ và không tự biến dữ liệu Shipment thành bất biến.
+Initializing the functions **does not call** getUnits, getBytes, or getWeightKg. Only when **applyAsX(shipment)** is called does the corresponding function body run. The functions **do not automatically cache results**, run asynchronously, or make Shipment immutable.
 
-## 5. Chuyển đổi số: widening, narrowing và các bẫy
+## 5. Numeric conversions: widening, narrowing, and pitfalls
 
-Kiểu trả về phải tương thích với primitive mà SAM yêu cầu. Java có các phép **mở rộng nguyên thủy (widening primitive conversion)** hợp lệ, ví dụ **int -> long**, **int -> double**, **long -> double**. Một phép mở rộng có thể hợp lệ về cú pháp nhưng không phải luôn giữ trọn độ chính xác.
+The return type must be compatible with the primitive required by the SAM. Java allows valid **widening primitive conversions**, such as **int -> long**, **int -> double**, and **long -> double**. A widening conversion may be syntactically valid yet not always preserve full precision.
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~java
 ToLongFunction<String> charsAsLong = s -> s.length();
 ToDoubleFunction<String> charsAsDouble = s -> s.length();
 ~~~
 
-**String.length()** trả int; Java có thể tự mở rộng int sang long hoặc double cho kết quả. Với toàn bộ miền int, chuyển int sang double giữ chính xác giá trị nguyên, vì double có đủ bit độ chính xác cho miền int. Ngược lại, chuyển một **long** rất lớn sang double có thể làm tròn, do double không biểu diễn chính xác mọi số nguyên 64 bit.
+**String.length()** returns int; Java automatically widens int to long or double for the result. Across the entire int range, converting int to double preserves the exact integer value because double has enough precision bits for all int values. Conversely, converting a very large **long** to double can round the value, because double cannot represent every 64-bit integer exactly.
 
-Ví dụ không hợp lệ nếu không chuyển đổi rõ ràng:
+Invalid example without explicit conversion:
 
 ~~~java
 // ToIntFunction<String> invalid = s -> s.length() / 2.0;
 ~~~
 
-Đây là dòng cố ý để trong comment. Phép chia cho 2.0 trả double, nhưng **applyAsInt** đòi int. Java không tự thu hẹp double thành int. Không nên ép kiểu chỉ để làm trình biên dịch im lặng: ép từ double về int có thể bỏ phần thập phân, bão hòa ở giới hạn khi vượt miền và có quy tắc riêng với NaN. Phải xác định yêu cầu nghiệp vụ về làm tròn trước khi quyết định.
+This line is intentionally commented out. Dividing by 2.0 produces double, whereas **applyAsInt** requires int. Java does not automatically narrow double to int. Do not cast merely to silence the compiler: casting double to int truncates fractional parts, saturates at bounds on overflow, and has special rules for NaN. Determine business rounding rules before deciding.
 
-Nếu thực sự cần kết quả nguyên, dùng một công thức đúng bản chất:
+If an integer result is genuinely needed, use a formula matching that intent:
 
 ~~~java
 ToIntFunction<String> halfTruncated = s -> s.length() / 2;
 ToDoubleFunction<String> halfExact = s -> s.length() / 2.0;
 ~~~
 
-Với độ dài 5, biểu thức thứ nhất là **2** (chia nguyên), biểu thức thứ hai là **2.5**. Đây không phải sự khác nhau do ToIntFunction tự làm tròn, mà do **kiểu toán hạng và quy tắc phép chia**.
+For length 5, the first expression evaluates to **2** (integer division), while the second evaluates to **2.5**. This difference comes not from ToIntFunction doing rounding, but from **operand types and division rules**.
 
-**Các lưu ý chọn kiểu:**
+**Type-selection notes:**
 
-- **int** là 32 bit có dấu. Tổng số lượng lớn có thể vượt miền int.
-- **long** là 64 bit có dấu, thích hợp cho bộ đếm/dung lượng lớn hơn, nhưng vẫn có thể tràn khi cộng hoặc nhân.
-- **double** là dấu phẩy động nhị phân 64 bit; phù hợp nhiều phép đo, không đại diện chính xác cho mọi số thập phân. Các giá trị đặc biệt có **NaN**, **Infinity** và **-Infinity**.
-- **ToDoubleFunction<T>** không tự chuẩn hóa NaN, làm tròn theo yêu cầu nghiệp vụ, hay bảo đảm tổng chính xác tuyệt đối.
-- Nếu đầu vào có thể null, lambda truy cập phương thức như **s.length()** sẽ ném NullPointerException trừ khi tự xử lý null.
+- **int** is 32-bit signed. Large quantity totals can overflow int.
+- **long** is 64-bit signed, suited for larger counters/sizes, though it can still overflow under addition or multiplication.
+- **double** is 64-bit binary floating point; suitable for many measurements, not exact for all decimal numbers. Special values include **NaN**, **Infinity**, and **-Infinity**.
+- **ToDoubleFunction<T>** does not automatically normalize NaN, round according to business rules, or guarantee exact sums.
+- If input can be null, a lambda accessing methods like **s.length()** will throw NullPointerException unless null is handled.
 
-## 6. Ba hàm này trong Stream.mapToInt, mapToLong và mapToDouble
+## 6. These three functions in Stream.mapToInt, mapToLong, and mapToDouble
 
-Đây là nhóm API quan trọng nhất sử dụng ba giao diện trên. Một **Stream<T>** chứa phần tử kiểu tham chiếu T, và có thể chuyển thành luồng primitive bằng:
+This is the most prominent group of APIs using these three interfaces. A **Stream<T>** holds elements of reference type T and can be converted into a primitive stream via:
 
-| API | Tham số là giao diện nào? | Kiểu Stream kết quả |
+| API | Interface parameter | Resulting Stream type |
 | --- | --- | --- |
 | **Stream<T>.mapToInt(...)** | ToIntFunction<? super T> | IntStream |
 | **Stream<T>.mapToLong(...)** | ToLongFunction<? super T> | LongStream |
 | **Stream<T>.mapToDouble(...)** | ToDoubleFunction<? super T> | DoubleStream |
 
-Ba luồng primitive có sẵn các thao tác như **sum()**, **average()**, **summaryStatistics()**, **min()**, **max()**, **count()**. Chúng giảm nhu cầu boxing ở các giá trị kết quả trung gian so với việc dùng Stream<Integer>, Stream<Long> hay Stream<Double> trong nhiều pipeline số học.
+The three primitive streams come with operations like **sum()**, **average()**, **summaryStatistics()**, **min()**, **max()**, and **count()**. They reduce boxing of intermediate result values compared to using Stream<Integer>, Stream<Long>, or Stream<Double> in many numeric pipelines.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 int total = orders.stream()
@@ -258,26 +258,26 @@ double weight = orders.stream()
     .sum();
 ~~~
 
-Đây là **các đoạn API minh họa**, giả định **orders** là danh sách các đối tượng có ba phương thức tương ứng. Đoạn không chạy độc lập nếu chưa định nghĩa kiểu Order và biến orders.
+These are **illustrative API snippets**, assuming **orders** is a list of objects having those three methods. They do not run standalone without defining Order and orders.
 
-Sự chuyển đổi ở đây là: **Stream<Order> -> IntStream/LongStream/DoubleStream**. Bản thân **Order** vẫn là đối tượng; phần kết quả của ánh xạ là primitive.
+The conversion here is: **Stream<Order> -> IntStream/LongStream/DoubleStream**. **Order** itself remains an object; the mapped outputs are primitives.
 
-### Stream là lazy đến khi có terminal operation
+### Streams are lazy until a terminal operation
 
-Việc khai báo:
+Declaring:
 
 ~~~java
 IntStream quantities = orders.stream()
     .mapToInt(order -> order.getQuantity());
 ~~~
 
-chỉ xây pipeline; với một nguồn List thông thường, việc lấy quantity sẽ được thực hiện khi có terminal operation như **sum()**, **toArray()** hoặc **forEach()**. Một Stream chỉ sử dụng được cho **một lần tiêu thụ**; sau khi đã chạy terminal operation, muốn tính thêm thống kê phải tạo pipeline mới hoặc lưu kết quả phù hợp.
+only constructs the pipeline; with a normal List source, extracting quantities happens when a terminal operation like **sum()**, **toArray()**, or **forEach()** runs. A Stream can be used for **a single consumption**; once a terminal operation has run, computing more statistics requires building a new pipeline or storing the needed results.
 
-Không nên đặt tác dụng phụ quan trọng bên trong các ToIntFunction/ToLongFunction/ToDoubleFunction dùng cho Stream. Tùy tối ưu hóa và short-circuit, một số phần tử có thể không cần xử lý; trên parallel stream, thứ tự và luồng thực thi cũng có thể khác. Hãy giữ các phép trích xuất dữ liệu **độc lập, không sửa trạng thái chung** nếu có thể.
+Avoid placing critical side effects inside ToIntFunction/ToLongFunction/ToDoubleFunction used in Streams. Depending on optimizations and short-circuiting, some elements might not be processed; on parallel streams, execution order and threads may also differ. Keep data extractors **independent and free of shared-state mutation** whenever possible.
 
-## 7. Ví dụ Java hoàn chỉnh: tổng hợp số lượng, byte và giá trị đo
+## 7. Complete Java example: aggregating quantities, bytes, and measured values
 
-Tạo tệp **PrimitiveStreamsDemo.java**:
+Create the file **PrimitiveStreamsDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -347,14 +347,14 @@ public class PrimitiveStreamsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveStreamsDemo.java
 java PrimitiveStreamsDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Tổng số lượng: 6
@@ -364,19 +364,19 @@ Min/Max số lượng: 1/3
 Giá đơn vị trung bình: 50.83
 ~~~
 
-Phân tích:
+Analysis:
 
-- **ToIntFunction<Item>** trích số lượng 3, 2, 1; **IntStream.sum()** trả 6. **summaryStatistics()** tổng hợp min = 1 và max = 3.
-- **ToLongFunction<Item>** trích các số byte và dùng long để giữ tổng 4_200_000_000, vượt miền giá trị int.
-- **ToDoubleFunction<Item>** tính lần lượt 3×12.5 = 37.5; 2×40.0 = 80.0; 1×100.0 = 100.0, tổng = 217.5.
-- **average()** trên DoubleStream trả **OptionalDouble**, vì Stream có thể rỗng. **orElse(0.0)** là chính sách dự phòng của ví dụ, không phải quy tắc phổ quát cho một tập dữ liệu rỗng.
-- **Locale.ROOT** và định dạng hai chữ số sau dấu thập phân giúp đầu ra minh họa có cách hiển thị ổn định; logic nghiệp vụ thực tế phải quyết định chính sách làm tròn.
+- **ToIntFunction<Item>** extracts quantities 3, 2, 1; **IntStream.sum()** returns 6. **summaryStatistics()** aggregates min = 1 and max = 3.
+- **ToLongFunction<Item>** extracts byte counts and uses long to hold the sum 4_200_000_000, which exceeds int's range.
+- **ToDoubleFunction<Item>** computes 3×12.5 = 37.5, 2×40.0 = 80.0, 1×100.0 = 100.0, summing to 217.5.
+- **average()** on DoubleStream returns **OptionalDouble**, because a Stream may be empty. **orElse(0.0)** is this example's fallback policy, not a universal rule for empty datasets.
+- **Locale.ROOT** and two-decimal-place formatting keep the example output stable; real business logic must decide the rounding policy.
 
-**Cảnh báo về tiền tệ:** chương trình dùng **double unitPrice** chỉ để minh họa phép trích xuất/số học primitive. Với tiền thật cần chính xác theo thập phân, hãy dùng **BigDecimal** hoặc số nguyên theo đơn vị nhỏ nhất (nếu miền giá trị và quy tắc tính phù hợp), không mặc nhiên dùng double để cộng dồn số tiền.
+**Currency warning:** the program uses **double unitPrice** solely to illustrate primitive extraction/arithmetic. For real money needing decimal precision, use **BigDecimal** or integer minor units (where range and rules allow); never default to double for summing monetary amounts.
 
-## 8. Các bộ so sánh Comparator.comparingInt/Long/Double
+## 8. Comparator.comparingInt/Long/Double comparators
 
-Không chỉ Stream, API **Comparator** cũng nhận ba kiểu extractor này. Các phương thức static của Comparator trong Java 8:
+Not only Stream, the **Comparator** API also accepts these three extractor types. Static Comparator methods in Java 8:
 
 ~~~java
 Comparator<T> c1 = Comparator.comparingInt(extractor);
@@ -384,32 +384,32 @@ Comparator<T> c2 = Comparator.comparingLong(extractor);
 Comparator<T> c3 = Comparator.comparingDouble(extractor);
 ~~~
 
-Đây là **sơ đồ kiểu**, không phải mã độc lập: **extractor** phải là ToIntFunction/ToLongFunction/ToDoubleFunction phù hợp với kiểu T. Java suy luận T từ ngữ cảnh và extractor.
+This is a **type schema**, not standalone code: **extractor** must be a ToIntFunction/ToLongFunction/ToDoubleFunction matching type T. Java infers T from context and the extractor.
 
-Các phương thức giúp xây quy tắc thứ tự bằng khóa primitive, tránh việc dùng phép trừ để so sánh. Ví dụ viết **(a,b) -> a.age - b.age** có thể tràn int và sai thứ tự; **Comparator.comparingInt(Person::getAge)** rõ ràng hơn và dùng phép so sánh đúng hợp đồng.
+These methods help build ordering rules using primitive keys, avoiding subtraction-based comparisons. For example, writing **(a,b) -> a.age - b.age** can overflow int and invert order; **Comparator.comparingInt(Person::getAge)** is clearer and uses a contract-compliant comparison.
 
-Có thể ghép tiêu chí bằng **thenComparing(...)**, dùng **reversed()** để đảo thứ tự và xây bộ so sánh nhiều trường. Chú ý đảo cả comparator đã ghép khác với chỉ đảo một thành phần của thứ tự.
+Criteria can be chained with **thenComparing(...)**, reversed with **reversed()**, to build multi-field comparators. Note that reversing the entire composed comparator differs from reversing only one component of the order.
 
-Khi dùng **comparingDouble**, các giá trị NaN, vô cực và số âm 0.0 có thứ tự theo quy tắc so sánh của Double. Nếu ứng dụng cần coi NaN là không hợp lệ hoặc muốn gom các trường hợp đặc biệt, hãy xác định và kiểm tra quy tắc nghiệp vụ trước khi sắp xếp.
+When using **comparingDouble**, NaN, infinity, and negative zero -0.0 follow Double's comparison rules. If an application must treat NaN as invalid or group special values, define and validate business rules before sorting.
 
-## 9. Collectors.summingInt/Long/Double và hàm trích khóa
+## 9. Collectors.summingInt/Long/Double and key extractors
 
-Java 8 cũng có các collector:
+Java 8 also provides collectors:
 
-- **Collectors.summingInt(ToIntFunction<? super T>)**: lấy int từ mỗi phần tử và tổng hợp thành Integer.
-- **Collectors.summingLong(ToLongFunction<? super T>)**: lấy long từ mỗi phần tử và tổng hợp thành Long.
-- **Collectors.summingDouble(ToDoubleFunction<? super T>)**: lấy double từ mỗi phần tử và tổng hợp thành Double.
-- Các collector như **averagingInt**, **averagingLong**, **averagingDouble**, **summarizingInt**, **summarizingLong**, **summarizingDouble** cũng nhận extractor kiểu nguyên thủy tương ứng, nhưng kiểu kết quả cuối là Double hoặc đối tượng thống kê theo hợp đồng từng collector.
+- **Collectors.summingInt(ToIntFunction<? super T>)**: extracts an int from each element and sums into Integer.
+- **Collectors.summingLong(ToLongFunction<? super T>)**: extracts a long from each element and sums into Long.
+- **Collectors.summingDouble(ToDoubleFunction<? super T>)**: extracts a double from each element and sums into Double.
+- Collectors such as **averagingInt**, **averagingLong**, **averagingDouble**, **summarizingInt**, **summarizingLong**, and **summarizingDouble** also take matching primitive extractors, while the final result type is Double or a statistics object per each collector's contract.
 
-Mặc dù extractor trả primitive, **collect(...) trả về kiểu đối tượng** do collector định nghĩa. Vì vậy đừng hiểu rằng không có boxing nào xảy ra trong toàn bộ pipeline; ưu điểm của extractor primitive chủ yếu nằm ở thao tác trích giá trị và các bước tính toán trung gian.
+Although extractors return primitives, **collect(...) returns an object type** defined by the collector. Thus do not assume zero boxing occurs across the entire pipeline; the advantage of primitive extractors lies mainly in extracting values and intermediate accumulation.
 
-Có thể dùng **Collectors.groupingBy(...)** kết hợp **Collectors.summingInt(...)** để tính tổng số lượng theo nhóm, hoặc **groupingBy** với **summarizingDouble** để tổng hợp thống kê theo một thuộc tính. Khi cần một phép tổng đơn giản trên toàn bộ Stream, **mapToInt(...).sum()** thường dễ đọc hơn.
+You can combine **Collectors.groupingBy(...)** with **Collectors.summingInt(...)** to compute group totals, or **groupingBy** with **summarizingDouble** to summarize statistics per attribute. When you simply need a total across the whole Stream, **mapToInt(...).sum()** is usually easier to read.
 
-**Cẩn trọng với tràn số:** sum trên int có thể tràn. Các phép tổng trên long cũng có giới hạn. Nếu cần miền không giới hạn, hãy dùng kiểu dữ liệu/thao tác thích hợp hơn, ví dụ BigInteger cho số nguyên lớn hoặc BigDecimal khi có yêu cầu chính xác thập phân.
+**Watch out for overflow:** summing on int can overflow. Summing on long also has limits. When an unbounded range is required, use more appropriate types/operations, such as BigInteger for large integers or BigDecimal when decimal precision is required.
 
-## 10. Ví dụ Java hoàn chỉnh: Comparator và Collector dùng cùng các extractor
+## 10. Complete Java example: Comparator and Collector using extractors
 
-Tạo tệp **PrimitiveApiIntegrationDemo.java**:
+Create the file **PrimitiveApiIntegrationDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -494,14 +494,14 @@ public class PrimitiveApiIntegrationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 PrimitiveApiIntegrationDemo.java
 java PrimitiveApiIntegrationDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Theo tuổi/điểm: Binh, Chi, An
@@ -511,17 +511,17 @@ Tổng byte: 12000000000
 Điểm trung bình: 4.53
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. **Comparator.comparingInt(Member::getAge)** cần ToIntFunction<Member> để lấy tuổi. Hai người bằng tuổi được so tiếp bằng điểm giảm dần thông qua **comparingDouble(...).reversed()**; sau đó mới xét tên.
-2. **Comparator.comparingLong(Member::getBytes)** chọn byte dạng long làm khóa; reversed() tạo thứ tự giảm dần.
-3. **Collectors.summingInt**, **summingLong**, **averagingDouble** nhận method reference trích kiểu nguyên thủy tương ứng. Kết quả cuối là tổng/giá trị trung bình của toàn bộ nhóm.
-4. Các method reference **Member::getAge**, **Member::getBytes** và **Member::getScore** chỉ có một đối số về mặt functional interface: một đối tượng Member dùng để gọi phương thức instance tương ứng.
-5. **List.sort** thay đổi thứ tự của danh sách đang chứa phần tử; các phép tổng không phụ thuộc thứ tự trong ví dụ vì dữ liệu cố định và các phép tính nhỏ, nhưng không nên suy rộng điều đó thành mọi phép cộng double đều bất biến về sai số khi đổi thứ tự.
+1. **Comparator.comparingInt(Member::getAge)** requires a ToIntFunction<Member> to extract age. Two people of the same age are then compared by descending score via **comparingDouble(...).reversed()**, and only then by name.
+2. **Comparator.comparingLong(Member::getBytes)** uses long bytes as the key; reversed() yields descending order.
+3. **Collectors.summingInt**, **summingLong**, and **averagingDouble** accept method references extracting the matching primitive types. The final outputs are sums/averages across the whole group.
+4. The method references **Member::getAge**, **Member::getBytes**, and **Member::getScore** take one parameter at the functional interface level: a Member instance on which the corresponding instance method is invoked.
+5. **List.sort** modifies the order of the list holding the elements; the sums do not depend on order in this example because the data is fixed and numbers are small, though you should not generalize that to mean floating-point double addition is always error-invariant under reordering.
 
-### Ghép comparator đúng chiều
+### Chaining comparators in the right direction
 
-Không nên nhầm:
+Do not confuse:
 
 ~~~java
 Comparator<Member> allReversed =
@@ -530,7 +530,7 @@ Comparator<Member> allReversed =
         .reversed();
 ~~~
 
-với:
+with:
 
 ~~~java
 Comparator<Member> ageAscScoreDesc =
@@ -539,13 +539,13 @@ Comparator<Member> ageAscScoreDesc =
             Comparator.comparingDouble(Member::getScore).reversed());
 ~~~
 
-Đây là các đoạn minh họa cần khai báo Member và import Comparator. Biểu thức đầu **đảo cả tuổi lẫn điểm** theo quy tắc ghép; biểu thức thứ hai giữ tuổi tăng dần nhưng điểm giảm dần trong nhóm cùng tuổi. Trong ví dụ hoàn chỉnh, chúng ta dùng cách thứ hai.
+These are illustrative snippets requiring Member declared and Comparator imported. The first expression **reverses both age and score** in the combined rule; the second keeps age ascending while sorting score descending within the same age group. In the complete example, we used the second form.
 
-## 11. Phân biệt với IntFunction, LongFunction, DoubleFunction và các operator
+## 11. Distinguishing from IntFunction, LongFunction, DoubleFunction, and operators
 
-Tên gần giống nhau là nguồn lỗi phổ biến nhất. Hãy đọc kỹ **vị trí** primitive trong chữ ký:
+Similar names are the most common source of bugs. Read the **position** of the primitive in the signature carefully:
 
-| Giao diện | SAM | Ý nghĩa |
+| Interface | SAM | Meaning |
 | --- | --- | --- |
 | **ToIntFunction<T>** | int applyAsInt(T value) | T -> int |
 | **ToLongFunction<T>** | long applyAsLong(T value) | T -> long |
@@ -560,7 +560,7 @@ Tên gần giống nhau là nguồn lỗi phổ biến nhất. Hãy đọc kỹ 
 | **IntToDoubleFunction** | double applyAsDouble(int value) | int -> double |
 | **LongToDoubleFunction** | double applyAsDouble(long value) | long -> double |
 
-Ví dụ:
+Example:
 
 ~~~java
 ToIntFunction<String> length = String::length;
@@ -568,60 +568,60 @@ IntFunction<String> label = n -> "ID-" + n;
 IntUnaryOperator doubleIt = n -> 2 * n;
 ~~~
 
-Ba dòng là đoạn minh họa; cần import các interface. Trong trường hợp đầu, **đầu vào** là String, **đầu ra** là int. Trường hợp thứ hai nhận int rồi tạo String. Trường hợp cuối nhận int và trả int.
+These three lines are illustrative snippets; import the interfaces. In the first case, the **input** is String and the **output** is int. The second takes int and produces String. The last takes int and returns int.
 
-**ToIntFunction<Integer> khác IntUnaryOperator:** giao diện đầu nhận Integer **tham chiếu** và trả int; giao diện sau nhận int **nguyên thủy** và trả int. Nếu pipeline đã là IntStream và muốn biến đổi từng int, **IntUnaryOperator** phù hợp với **IntStream.map(...)** hơn ToIntFunction<Integer>.
+**ToIntFunction<Integer> differs from IntUnaryOperator:** the former takes a **reference** Integer and returns int; the latter takes a **primitive** int and returns int. If a pipeline is already an IntStream and you want to transform each int, **IntUnaryOperator** fits **IntStream.map(...)** better than ToIntFunction<Integer>.
 
-Khi xử lý **LongStream.mapToDouble(...)**, API nhận LongToDoubleFunction, **không phải ToDoubleFunction<Long>**, vì đầu vào của stream đó là long primitive. Nhìn vào **kiểu phần tử nguồn** trước khi chọn functional interface.
+When operating on **LongStream.mapToDouble(...)**, the API takes LongToDoubleFunction, **not ToDoubleFunction<Long>**, because that stream's input element type is primitive long. Look at the **source element type** before selecting a functional interface.
 
-## 12. Phân biệt result boxing với input boxing
+## 12. Distinguishing result boxing from input boxing
 
-Ví dụ:
+Example:
 
 ~~~java
 ToIntFunction<Integer> plusOne = number -> number + 1;
 IntUnaryOperator plusOnePrimitive = number -> number + 1;
 ~~~
 
-Cả hai cùng tính cộng 1 theo ý tưởng, nhưng:
+Both conceptually compute plus 1, yet:
 
-- **ToIntFunction<Integer>** nhận **Integer**; toán tử cộng một thực hiện unboxing nếu cần. Đối số null sẽ gây NullPointerException khi unboxing.
-- **IntUnaryOperator** nhận int nên không có giá trị null kiểu primitive; phù hợp với IntStream.
-- Kết quả của cả hai đều là int.
+- **ToIntFunction<Integer>** accepts **Integer**; adding one performs unboxing when needed. A null argument will cause NullPointerException upon unboxing.
+- **IntUnaryOperator** accepts int so there is no null primitive value; it fits IntStream.
+- Both return int.
 
-Lợi ích tránh boxing của ToIntFunction nằm ở việc tạo **primitive result**. Không nên nói rằng nó hoàn toàn loại bỏ boxing cho mọi trường hợp. Nhiều ứng dụng dùng **Stream<Product>** và trích khóa int từ từng Product; khi đó bản thân Product vốn đã là đối tượng và không liên quan đến boxing của int input.
+The boxing-avoidance benefit of ToIntFunction lies in producing a **primitive result**. You should not claim it eliminates boxing in all cases. Many applications use **Stream<Product>** and extract an int key from each Product; there Product is already an object and has nothing to do with boxing an int input.
 
-## 13. Lỗi phổ biến và cách khắc phục
+## 13. Common mistakes and fixes
 
-| Viết sai hoặc suy luận sai | Vì sao sai | Cách đúng |
+| Incorrect code or assumption | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Dùng **apply()** trên ToIntFunction | SAM là applyAsInt(T) | Dùng **applyAsInt(value)** |
-| Dùng **applyAsInt** trên ToLongFunction | SAM là applyAsLong(T) | Dùng **applyAsLong(value)** |
-| Viết **() -> 5** cho ToIntFunction<String> | SAM nhận đúng một tham số | Viết **s -> 5** hoặc chọn IntSupplier nếu không cần đầu vào |
-| Viết **(a,b) -> a+b** cho ToDoubleFunction<Order> | SAM nhận đúng một tham số | Đưa phép tính về một đối tượng đầu vào hoặc dùng BiFunction thích hợp |
-| Dùng **ToIntFunction<String> f = s -> s.length()/2.0** | Biểu thức trả double, không tự thu hẹp về int | Dùng chia nguyên cho int, hoặc đổi sang ToDoubleFunction |
-| Dùng ToIntFunction để trả số byte có thể trên 2,147,483,647 | int không đủ miền giá trị | Dùng ToLongFunction và long |
-| Tưởng ToIntFunction<Integer> có đầu vào primitive | T của generics là Integer tham chiếu | Chọn IntUnaryOperator nếu cần int -> int |
-| Tưởng ToLongFunction<T> là long -> T | Đảo chiều chức năng | Giao diện đó là T -> long; long -> R là LongFunction<R> |
-| Dùng **(a,b) -> a.age-b.age** để so sánh | Trừ int có thể tràn | Dùng Comparator.comparingInt hoặc Integer.compare |
-| Dùng double để lưu/cộng số tiền cần chính xác | Số thập phân thường không biểu diễn chính xác bằng binary floating point | Xem BigDecimal hoặc đơn vị nguyên |
-| Chạy sum() trên int khi tổng có thể lớn | Có thể tràn int mà không báo lỗi | Chọn long/BigInteger hoặc phép cộng có kiểm tra |
-| Cho rằng mapToInt sinh ngay mọi kết quả | Stream thường lazy | Nhận diện terminal operation |
-| Tái sử dụng một Stream sau sum() | Stream chỉ được tiêu thụ một lần | Tạo pipeline mới |
-| Chèn tác dụng phụ vào extractor dùng song song | Có thể gây race và phụ thuộc thứ tự | Ưu tiên extractor thuần, dữ liệu ổn định |
-| Mong một lambda tự bắt checked IOException | SAM không khai báo throws checked exception | Xử lý tại chỗ hoặc thiết kế API phù hợp |
+| Calling **apply()** on ToIntFunction | SAM is applyAsInt(T) | Call **applyAsInt(value)** |
+| Calling **applyAsInt** on ToLongFunction | SAM is applyAsLong(T) | Call **applyAsLong(value)** |
+| Writing **() -> 5** for ToIntFunction<String> | SAM takes exactly one parameter | Write **s -> 5** or choose IntSupplier if no input is needed |
+| Writing **(a,b) -> a+b** for ToDoubleFunction<Order> | SAM takes exactly one parameter | Compute from one input object or use a suitable BiFunction |
+| Writing **ToIntFunction<String> f = s -> s.length()/2.0** | Expression returns double, does not auto-narrow to int | Use integer division for int, or switch to ToDoubleFunction |
+| Using ToIntFunction to return byte counts that may exceed 2,147,483,647 | int lacks sufficient range | Use ToLongFunction and long |
+| Assuming ToIntFunction<Integer> has a primitive input | Generic T is reference Integer | Choose IntUnaryOperator if int -> int is needed |
+| Thinking ToLongFunction<T> is long -> T | Direction is reversed | That interface is T -> long; long -> R is LongFunction<R> |
+| Using **(a,b) -> a.age-b.age** to compare | int subtraction can overflow | Use Comparator.comparingInt or Integer.compare |
+| Using double to store/sum currency needing precision | Decimal numbers often lack exact binary floating-point representation | Consider BigDecimal or integer minor units |
+| Running sum() on int when total can be large | Can overflow int silently | Choose long/BigInteger or checked addition |
+| Assuming mapToInt computes all results eagerly | Streams are typically lazy | Recognize the terminal operation |
+| Reusing a Stream after sum() | Streams can be consumed only once | Create a new pipeline |
+| Inserting side effects into an extractor used in parallel | Can cause races and order dependencies | Prefer pure extractors and stable data |
+| Expecting a lambda to propagate checked IOException | SAM does not declare throws checked exception | Handle locally or design an appropriate API |
 
-### Ngoại lệ, biến bị bắt giữ và tính an toàn
+### Exceptions, captured variables, and safety
 
-Các phương thức **applyAsInt**, **applyAsLong**, **applyAsDouble** không khai báo **throws IOException**. Một lambda được gán cho các giao diện này không thể ném thẳng checked exception chưa xử lý; không nên dùng cách bọc lỗi tùy tiện để che giấu hợp đồng.
+The methods **applyAsInt**, **applyAsLong**, and **applyAsDouble** do not declare **throws IOException**. A lambda assigned to these interfaces cannot directly throw an unhandled checked exception; avoid arbitrary exception wrapping that obscures the contract.
 
-Lambda có thể truy cập biến cục bộ bên ngoài nếu biến đó là **final hoặc effectively final**; quy tắc áp dụng cho biến, không tự biến đối tượng được tham chiếu thành immutable. Nếu nhiều luồng cùng gọi function chứa trạng thái mutable chung, cần xem xét an toàn đồng thời. Các extractor đơn giản chỉ đọc trường bất biến hoặc trạng thái ổn định thường dễ hiểu và dễ kiểm tra hơn.
+Lambdas can access outer local variables if they are **final or effectively final**; this rule applies to the variable binding and does not automatically make the referenced object immutable. If multiple threads invoke a function holding shared mutable state, evaluate concurrency safety. Simple extractors reading only immutable fields or stable state are easier to understand and test.
 
-## 14. Một số câu hỏi thực hành
+## 14. Practice questions
 
-**Bài 1 — Chọn giao diện.** Có kiểu Invoice với **getLineCount(): int**, **getFileSize(): long**, **getRatio(): double**. Hãy khai báo ba extractor tương ứng.
+**Exercise 1 — Choose interfaces.** Given an Invoice type with **getLineCount(): int**, **getFileSize(): long**, and **getRatio(): double**, declare the three corresponding extractors.
 
-Đáp án gợi ý (đoạn minh họa cần lớp Invoice phù hợp):
+Suggested solution (illustrative snippet requiring a matching Invoice class):
 
 ~~~java
 ToIntFunction<Invoice> lines = Invoice::getLineCount;
@@ -629,7 +629,7 @@ ToLongFunction<Invoice> bytes = Invoice::getFileSize;
 ToDoubleFunction<Invoice> ratio = Invoice::getRatio;
 ~~~
 
-**Bài 2 — Đọc kết quả.** Cho:
+**Exercise 2 — Trace outputs.** Given:
 
 ~~~java
 ToIntFunction<String> length = String::length;
@@ -637,9 +637,9 @@ ToLongFunction<String> scaled = s -> 1_000_000_000L * s.length();
 ToDoubleFunction<String> average = s -> s.length() / 2.0;
 ~~~
 
-Dự đoán kết quả khi truyền chuỗi "Java". Đáp án: **4**, **4000000000L**, **2.0**. Lưu ý hằng **1_000_000_000L** khiến phép nhân dùng long; nếu dùng int literal và toán hạng int trong phép nhân, kết quả có thể tràn trước khi được gán cho long.
+Predict outputs when passing `"Java"`. Answers: **4**, **4000000000L**, **2.0**. Note that the constant **1_000_000_000L** causes multiplication to use long; if an int literal and int operand were used in multiplication, the result could overflow before being assigned to long.
 
-**Bài 3 — Từ Stream<T> sang stream primitive.** Với danh sách có qty = 2, 3, 5, cần tính tổng. Viết:
+**Exercise 3 — From Stream<T> to a primitive stream.** Given a list with qty = 2, 3, 5, compute the sum. Write:
 
 ~~~java
 int total = items.stream()
@@ -647,11 +647,11 @@ int total = items.stream()
     .sum();
 ~~~
 
-Đáp án là **10**, nếu items chứa đúng ba phần tử và getQuantity trả các số ấy. Đoạn minh họa giả định biến items và phương thức tồn tại.
+The answer is **10**, if items contains exactly those three elements and getQuantity returns those numbers. The illustrative snippet assumes items and the method exist.
 
-**Bài 4 — Kiểm tra hướng mũi tên.** Để biến một số int thành chuỗi "N-7", bạn chọn ToIntFunction<String> hay IntFunction<String>? Đáp án: **IntFunction<String>** vì đầu vào primitive int, đầu ra String. Nếu biến chuỗi "N-7" thành số nguyên, phải xác định cách parse đầu vào và có thể chọn ToIntFunction<String> nếu kết quả mong muốn là int.
+**Exercise 4 — Check arrow direction.** To convert an int into the string `"N-7"`, do you choose ToIntFunction<String> or IntFunction<String>? Answer: **IntFunction<String>** because the input is primitive int and output is String. If converting `"N-7"` into an integer, you must define how to parse the input and can choose ToIntFunction<String> if the desired result is int.
 
-**Bài 5 — Sắp xếp.** Bạn có List<Person> và muốn tuổi tăng dần, điểm giảm dần khi cùng tuổi. Hãy dùng:
+**Exercise 5 — Sorting.** You have a List<Person> and want ascending age, then descending score for equal ages. Use:
 
 ~~~java
 Comparator<Person> comparator =
@@ -660,14 +660,14 @@ Comparator<Person> comparator =
             Comparator.comparingDouble(Person::getScore).reversed());
 ~~~
 
-Đây là đoạn minh họa cần Person và import Comparator. Giải thích vì sao đặt **reversed()** lên toàn bộ comparator sẽ đảo cả thứ tự tuổi.
+This is an illustrative snippet requiring Person and Comparator imported. Explain why calling **reversed()** on the entire comparator would also reverse age order.
 
-**Bài 6 — Dữ liệu tiền.** Vì sao ToDoubleFunction<Order> để tính tiền có thể không đủ cho sổ kế toán? Vì **double có sai số dấu phẩy động**, không tự bảo đảm số chữ số thập phân, quy tắc làm tròn hoặc tính đúng theo đơn vị tiền. Trong hệ thống cần độ chính xác thập phân, hãy thiết kế giá trị tiền bằng BigDecimal/đơn vị nguyên theo hợp đồng nghiệp vụ thay vì mặc định dùng double.
+**Exercise 6 — Monetary data.** Why might ToDoubleFunction<Order> for calculating money be insufficient for accounting ledgers? Because **double has floating-point rounding inaccuracies**, and does not automatically guarantee decimal places, rounding rules, or exact currency units. In systems needing decimal accuracy, model monetary values using BigDecimal/integer minor units per business contract rather than defaulting to double.
 
-**Bài 7 — Không có boxing ở đâu?** Với ToIntFunction<Integer>, phần nào chắc chắn là primitive? Đáp án: **giá trị trả về từ applyAsInt** là int. Đầu vào generic Integer vẫn là một đối tượng tham chiếu và có thể bị unboxing khi dùng phép toán.
+**Exercise 7 — Where is boxing avoided?** With ToIntFunction<Integer>, which part is guaranteed to be primitive? Answer: **the return value from applyAsInt** is int. The generic Integer input is still a reference object and may be unboxed when used in arithmetic.
 
-## Tổng kết
+## Summary
 
-**ToIntFunction<T>**, **ToLongFunction<T>** và **ToDoubleFunction<T>** cùng nhận một tham số kiểu T nhưng trả về primitive **int**, **long** và **double** thông qua **applyAsInt**, **applyAsLong**, **applyAsDouble**. Chúng là lựa chọn tự nhiên khi cần trích một đại lượng số từ đối tượng và đưa đại lượng đó vào **IntStream**, **LongStream**, **DoubleStream**, comparator hoặc collector.
+**ToIntFunction<T>**, **ToLongFunction<T>**, and **ToDoubleFunction<T>** each accept one parameter of type T and return primitive **int**, **long**, and **double** via **applyAsInt**, **applyAsLong**, and **applyAsDouble**. They are the natural choice when extracting a numeric quantity from an object and feeding it into **IntStream**, **LongStream**, **DoubleStream**, comparators, or collectors.
 
-Để chọn đúng, hãy kiểm tra **kiểu phần tử đầu vào**, **miền giá trị kết quả**, **độ chính xác mong muốn** và **chữ ký của API nhận function**. Kiểu nguyên thủy giúp biểu đạt dữ liệu rõ ràng và có thể giảm boxing ở đầu ra, nhưng không tự giải quyết tràn số, sai số double, null đầu vào, ngoại lệ hay an toàn đa luồng.
+To choose accurately, check the **input element type**, **result value range**, **desired precision**, and **signature of the receiving API**. Primitive types express data clearly and can reduce output boxing, yet do not automatically solve overflow, double rounding errors, null inputs, exceptions, or multithreaded safety.

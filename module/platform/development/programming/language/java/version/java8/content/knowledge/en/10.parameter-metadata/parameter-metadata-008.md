@@ -1,30 +1,30 @@
-# Tích hợp binding, dependency injection và tài liệu API bằng metadata tham số (Java 8+)
+# Integrating Data Binding, Dependency Injection, and API Documentation with Parameter Metadata (Java 8+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-**Metadata tham số** là cầu nối giữa một chữ ký method/constructor Java và các hệ thống cần hiểu **mỗi tham số đại diện cho điều gì**. Từ Java 8, `java.lang.reflect.Executable.getParameters()` và `java.lang.reflect.Parameter` cho phép truy cập tên (khi được lưu), kiểu, annotation và một số cờ của tham số. Thông tin này thường được dùng trong ba công việc:
+**Parameter metadata** serves as the bridge between a Java method/constructor signature and systems that need to understand **what each parameter represents**. Since Java 8, `java.lang.reflect.Executable.getParameters()` and `java.lang.reflect.Parameter` provide access to names (when stored), types, annotations, and certain parameter flags. This information is commonly used in three areas:
 
-1. **Data binding:** ánh xạ input HTTP, CLI, message hoặc configuration thành các giá trị tương ứng với tham số của handler.
-2. **Dependency injection (DI):** xác định dependency nào cần được truyền vào constructor hoặc method, đôi khi thêm qualifier để giải quyết nhiều implementation cùng kiểu.
-3. **Tài liệu API:** tạo hoặc kiểm chứng mô tả tên, kiểu, vị trí, bắt buộc/tùy chọn, ý nghĩa của các tham số từ một hợp đồng có cấu trúc.
+1. **Data binding:** mapping HTTP, CLI, message, or configuration inputs into values matching handler parameters.
+2. **Dependency injection (DI):** determining which dependencies must be passed to a constructor or method, sometimes using qualifiers to disambiguate multiple implementations of the same type.
+3. **API documentation:** generating or validating descriptions of parameter names, types, locations, required/optional status, and semantics from a structured contract.
 
-Đây là các kỹ thuật **đang được dùng trong Java hiện đại**. Tuy nhiên, chúng không đồng nghĩa: data binding xử lý dữ liệu bên ngoài, DI cấp phát các collaborator trong ứng dụng, còn API documentation mô tả hợp đồng giao tiếp. Cả ba có thể đọc `Parameter[]` nhưng **không nên suy ra cùng một chính sách** chỉ từ tên hoặc kiểu Java.
+These techniques **are actively used in modern Java**. However, they are not interchangeable: data binding handles external untrusted data, DI wires internal application collaborators, and API documentation describes the communication contract. All three may read `Parameter[]`, yet **must not derive the same policy** solely from Java names or types.
 
-Đọc xong, bạn có thể:
+After reading this, you will be able to:
 
-- Lấy metadata từ `Method`/`Constructor` mà không nhầm method parameter với field/local variable.
-- Phân biệt tên source do `javac -parameters` lưu và nhãn nghiệp vụ từ annotation tường minh.
-- Thiết kế binder có whitelist kiểu, kiểm input bắt buộc, thông báo lỗi và validation.
-- Hiểu cách DI chọn constructor, resolve dependency theo kiểu/qualifier và phát hiện thiếu/nhầm dependency.
-- Dùng cùng nguồn metadata có kiểm soát để tạo API docs, đồng thời biết những thứ **không thể** suy ra chỉ từ Reflection.
-- Kiểm thử contract runtime, build tool, generated docs và trường hợp thiếu `MethodParameters`.
-- Chạy một chương trình Java standalone minh họa cả ba luồng; chương trình có output xác định.
+- Extract metadata from `Method`/`Constructor` without confusing method parameters with fields or local variables.
+- Distinguish source names stored by `javac -parameters` from business labels declared via explicit annotations.
+- Design a binder with a type whitelist, required-input checks, error reporting, and validation.
+- Understand how DI selects constructors, resolves dependencies by type/qualifier, and detects missing or ambiguous dependencies.
+- Use a single controlled metadata source to generate API docs while recognizing what **cannot** be inferred from Reflection alone.
+- Test runtime contracts, build tools, generated docs, and cases where `MethodParameters` is absent.
+- Run a standalone Java program illustrating all three flows with deterministic output.
 
-**Phạm vi:** Tập trung vào tích hợp metadata tham số trong module Java 8 và ứng dụng Java hiện hành. Những ví dụ tự viết dưới đây có mục đích **học cơ chế**; không được coi là framework HTTP/DI/authorization sẵn sàng cho production. Bài dùng Java 8-origin APIs và có thể biên dịch trên JDK còn được hỗ trợ với `--release 8` khi cần.
+**Scope:** Focuses on integrating parameter metadata in Java 8 modules and current Java applications. The custom examples below are intended **for learning the mechanics**; they must not be treated as production-ready HTTP/DI/authorization frameworks. This lesson uses Java 8-origin APIs and can be compiled on a supported JDK with `--release 8` when needed.
 
-## 2. Các lớp metadata dùng trong tích hợp
+## 2. Metadata Layers Used in Integration
 
-Giả sử khai báo:
+Consider the declaration:
 
 ~~~java
 void find(
@@ -33,22 +33,22 @@ void find(
 ) { /* ... */ }
 ~~~
 
-Với annotation tự định nghĩa đúng target và retention, một công cụ có thể đọc:
+With custom annotations having appropriate targets and retention, a tool can inspect:
 
-| Lớp thông tin | API | Được dùng để làm gì |
+| Information Layer | API | What It Is Used For |
 | --- | --- | --- |
-| Executable và chữ ký | `Method`, `Constructor<?>`, `getParameterCount()`, `getParameters()` | Xác định vị trí và số lượng tham số |
-| Tên Java source | `Parameter.getName()`, `isNamePresent()` | Ánh xạ theo tên khi build lưu metadata |
-| Kiểu runtime | `getType()` | Quyết định converter, tra dependency theo raw class |
-| Kiểu generic | `getParameterizedType()` | Phân tích `List<String>`, `Optional<T>` hoặc generic contract |
-| Annotation trên declaration | `getAnnotation(...)` | Ánh xạ tên external, qualifier, validation rule |
-| Annotation trên lần dùng kiểu | `getAnnotatedType()` | Nullness/type-use metadata nếu có công cụ diễn giải |
-| Cờ tham số | `isVarArgs()`, `isImplicit()`, `isSynthetic()` | Nhận diện signature đặc biệt/varargs |
-| Chữ ký ngoại lệ và modifier | `Executable`/`Method` APIs | Phân tích contract method khi cần |
+| Executable and signature | `Method`, `Constructor<?>`, `getParameterCount()`, `getParameters()` | Determining parameter positions and count |
+| Java source name | `Parameter.getName()`, `isNamePresent()` | Name-based mapping when the build stores metadata |
+| Runtime type | `getType()` | Selecting converters, looking up dependencies by raw class |
+| Generic type | `getParameterizedType()` | Analyzing `List<String>`, `Optional<T>`, or generic contracts |
+| Declaration annotation | `getAnnotation(...)` | Mapping external names, qualifiers, validation rules |
+| Type-use annotation | `getAnnotatedType()` | Nullness/type-use metadata when interpreted by tooling |
+| Parameter flags | `isVarArgs()`, `isImplicit()`, `isSynthetic()` | Identifying special signatures and varargs |
+| Exception signature and modifiers | `Executable`/`Method` APIs | Analyzing method contracts when needed |
 
-`Parameter` mô tả **formal parameter** của method/constructor đã biên dịch, **không** mô tả giá trị runtime được caller truyền vào. Ví dụ `getType()==String.class` không có nghĩa input HTTP là string an toàn; input vẫn phải được parse, validate, encode và authorize khi thích hợp.
+`Parameter` describes a **formal parameter** of a compiled method or constructor, **not** the runtime value passed by a caller. For instance, `getType()==String.class` does not mean an HTTP input is a safe string; inputs must still be parsed, validated, encoded, and authorized as appropriate.
 
-### Lấy đúng executable
+### Obtaining the Right Executable
 
 ~~~java
 Method m = UserController.class.getDeclaredMethod(
@@ -60,78 +60,78 @@ Constructor<UserService> ctor =
 Parameter[] dependencies = ctor.getParameters();
 ~~~
 
-Đây là mã **minh họa**, tên class có đầy đủ trong ví dụ chạy ở mục 8. Với overloaded method, phải cung cấp đúng kiểu tham số và thứ tự. `getDeclaredMethod` chỉ tra khai báo trực tiếp của class được chọn; `getMethod` tìm public method theo quy tắc Reflection và có thể thấy method kế thừa. Constructor không được kế thừa.
+This is **illustrative code**; the full classes appear in the runnable example in Section 8. For overloaded methods, pass the exact parameter types and order. `getDeclaredMethod` inspects only direct declarations on the chosen class; `getMethod` finds public methods per Reflection rules and can locate inherited methods. Constructors are not inherited.
 
-**Không dựa vào thứ tự `getDeclaredMethods()` hoặc `getDeclaredConstructors()`** để “chọn phần tử đầu tiên”. Nếu hệ thống có nhiều endpoint hoặc constructor, cần quy tắc chọn tường minh và test ambiguity.
+**Do not rely on the order of `getDeclaredMethods()` or `getDeclaredConstructors()`** to "pick the first element". If a system has multiple endpoints or constructors, define explicit selection rules and test for ambiguity.
 
-## 3. Tên tham số: `-parameters`, tên tổng hợp và annotation tường minh
+## 3. Parameter Names: `-parameters`, Synthesized Names, and Explicit Annotations
 
-Compiler Java không bắt buộc lưu tên source của mọi formal parameter dưới dạng Reflection có thể đọc. Khi dùng `javac`, bật:
+The Java compiler is not required to save source names of formal parameters in a form readable by Reflection. With `javac`, enable:
 
 ~~~text
 javac --release 8 -parameters -encoding UTF-8 ParameterIntegrationDemo.java
 ~~~
 
-để yêu cầu ghi **`MethodParameters` attribute**. Sau đó, với method trong source có `String id, int repeat`:
+to emit the **`MethodParameters` attribute**. Then, for a method declared in source with `String id, int repeat`:
 
 ~~~java
 Parameter p = method.getParameters()[0];
-System.out.println(p.getName());        // id, khi tên source đã được lưu
-System.out.println(p.isNamePresent()); // true trong điều kiện đó
+System.out.println(p.getName());        // id, when source name is stored
+System.out.println(p.isNamePresent()); // true under that condition
 ~~~
 
-Nếu không có tên trong classfile, `getName()` vẫn trả một chuỗi được sinh như `arg0` và `isNamePresent()` trả false. Đây **không phải tên nghiệp vụ đáng tin**.
+If names are absent from the class file, `getName()` still returns a generated string such as `arg0` and `isNamePresent()` returns `false`. This is **not a reliable business name**.
 
-### Hai chiến lược binding theo tên
+### Two Name-Binding Strategies
 
-**Chiến lược A — annotation explicit** (nên ưu tiên cho public contract):
+**Strategy A — Explicit annotation** (recommended for public contracts):
 
 ~~~java
 void show(@QueryKey("id") String id, @QueryKey("repeat") int repeat) {}
 ~~~
 
-Tên `id`/`repeat` dành cho client đến từ annotation: vẫn rõ ràng nếu source đổi tên `id` thành `userIdentifier`. Annotation cần `@Target(PARAMETER)` và `@Retention(RUNTIME)` nếu binder đọc qua Reflection ở runtime.
+The client-facing names `id`/`repeat` come from the annotation: they remain stable even if source renames `id` to `userIdentifier`. The annotation requires `@Target(PARAMETER)` and `@Retention(RUNTIME)` when the binder reads it via runtime Reflection.
 
-**Chiến lược B — suy ra tên Java source**:
+**Strategy B — Inferring Java source names**:
 
 ~~~java
 void show(String id, int repeat) {}
 ~~~
 
-Binder dùng `Parameter.isNamePresent()`, sau đó `getName()`. Nó chỉ đúng khi class **khai báo executable** được build và đóng gói có metadata tên phù hợp. Nếu không, nên **fail fast** hoặc sử dụng annotation tường minh; không im lặng sử dụng `arg0`/`arg1` làm tên query.
+The binder checks `Parameter.isNamePresent()`, then calls `getName()`. This works only when the class **declaring the executable** is built and packaged with appropriate name metadata. Otherwise, **fail fast** or require explicit annotations; never silently use `arg0`/`arg1` as query parameter names.
 
-**Ưu tiên đề xuất:** annotation explicit khi đó là tên ổn định trong API public; tên source khi dự án đã tiêu chuẩn hóa `-parameters` và có test trên artifact thật.
+**Recommended precedence:** explicit annotations when defining a stable public API name; source names when a project standardizes on `-parameters` and tests the actual artifact.
 
-| Nguồn tên | Tác động khi refactor tham số | Khi thiếu `-parameters` |
+| Name Source | Impact of Refactoring Parameter | When `-parameters` Is Missing |
 | --- | --- | --- |
-| `@QueryKey("id")` | Ổn định nếu annotation giữ nguyên | Vẫn có thể đọc qua Reflection |
-| `getName()` với `isNamePresent()` | Có thể thay đổi khi đổi tên source | Không đáng tin; `argN` |
-| Vị trí tham số index 0/1 | Tránh cần tên, nhưng dễ vỡ khi đổi thứ tự | Vẫn có index, cần contract rõ |
-| Metadata trong framework riêng | Tuỳ quy tắc của framework/build tool | Phải kiểm cơ chế version cụ thể |
+| `@QueryKey("id")` | Stable if annotation stays unchanged | Still readable via Reflection |
+| `getName()` with `isNamePresent()` | Changes when source name changes | Unreliable; `argN` |
+| Positional index 0/1 | Avoids needing names, brittle on parameter reordering | Index still exists; requires clear contract |
+| Framework-specific metadata | Depends on framework/build tool rules | Must verify the specific version's mechanism |
 
-Flag `-g` hoặc `-g:vars` lưu debug metadata **khác** `MethodParameters`, không phải cách thay thế đáng tin cho `-parameters`. Một số framework Java hiện đại không còn dựa vào bytecode local-variable debug tables để đoán tên. Khi build thiếu flag, hãy sửa **compiler configuration** của module phát hành class, không chữa bằng đoán chuỗi `arg0`.
+Flags `-g` or `-g:vars` store debug metadata **distinct from** `MethodParameters`, and are not a reliable substitute for `-parameters`. Several modern Java frameworks no longer rely on bytecode local-variable debug tables to guess parameter names. When a build lacks the flag, fix the **compiler configuration** of the module producing the class rather than guessing around `arg0` strings.
 
-### Tác động khi nâng cấp framework hoặc JDK
+### Impact When Upgrading Frameworks or JDKs
 
-Bản thân Reflection API này vẫn hiện hành. Nhưng framework có thể thay đổi **chiến lược suy ra tên** khi nâng phiên bản. Ví dụ tài liệu nâng cấp Spring Framework 6.x đã nhấn mạnh việc dùng `-parameters` cho các cơ chế phụ thuộc tên Java thay vì local-variable debug information. Không kết luận rằng “mọi framework luôn cần flag” vì một số framework dùng annotation explicit hoặc quy tắc binding khác. Phải kiểm trên **version được dự án triển khai**.
+The Reflection API itself remains current. However, frameworks can change their **name-discovery strategy** across major versions. For example, Spring Framework 6.x upgrade guidance emphasized retaining parameter names with `-parameters` rather than relying on local-variable debug info. Do not conclude that "every framework always requires the flag", because some frameworks use explicit annotations or other binding rules. Verify against **the exact version deployed by your project**.
 
-Maven/Gradle hiện đại có cấu hình chính thức để truyền flag này vào Java compiler. Ví dụ với plugin/compiler phù hợp, cấu hình Maven Compiler Plugin có thuộc tính `<parameters>true</parameters>`; với Gradle, kiểm `options.compilerArgs` hoặc API tương ứng của phiên bản Gradle đang dùng. Sau build, chạy test Reflection hoặc `javap -v` trên **jar đã đóng gói** để chắc chắn metadata không mất qua bytecode transformations.
+Modern Maven and Gradle have official settings to pass this flag to the Java compiler. For instance, with the appropriate plugin/compiler, Maven Compiler Plugin provides `<parameters>true</parameters>`; in Gradle, inspect `options.compilerArgs` or the API for your Gradle version. After building, run Reflection tests or `javap -v` on the **packaged JAR** to verify metadata was not stripped by bytecode transformations.
 
-## 4. Data binding: chuyển dữ liệu ngoài vào tham số
+## 4. Data Binding: Turning External Data into Parameters
 
-Một request HTTP giả định:
+A hypothetical HTTP request:
 
 ~~~text
 GET /users?id=42&repeat=2
 ~~~
 
-Handler tương ứng:
+Corresponding handler:
 
 ~~~java
 String show(@QueryKey("id") String id, @QueryKey("repeat") int repeat) { ... }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 HTTP request (untrusted strings)
@@ -143,7 +143,7 @@ Route /users + HTTP method
 Executable metadata: [@QueryKey id : String, @QueryKey repeat : int]
        │
        ▼
-Tên key → lấy dữ liệu → converter (String/int)
+Key name → fetch input → converter (String/int)
        │
        ▼
 Validate required/range/format; reject invalid input
@@ -155,17 +155,17 @@ Authorization + business method invocation
 Response + error mapping
 ~~~
 
-**Metadata giúp xây binder; không thay thế binder.** HTTP query nhận chuỗi ký tự. Nếu handler muốn `int`, phải parse `Integer.parseInt` và xử lý `NumberFormatException`; nếu muốn enum/date/UUID/collection, cần converter có hợp đồng riêng. Khi thiếu dữ liệu, phải phân biệt:
+**Metadata helps build a binder; it does not replace the binder.** HTTP queries arrive as character strings. If a handler expects `int`, you must parse with `Integer.parseInt` and handle `NumberFormatException`; if it expects enums, dates, UUIDs, or collections, you need converters with clear contracts. When input is missing or malformed, distinguish:
 
-- Không có key (`null`/absent).
-- Key có mặt nhưng giá trị rỗng (`""`).
-- Key được gửi nhiều lần (multivalue).
-- Key có dữ liệu sai kiểu, sai khoảng, sai định dạng hoặc quá dài.
-- Value hợp lệ về cú pháp nhưng không hợp lệ về business/authorization.
+- Key absent (`null`/missing).
+- Key present with empty value (`""`).
+- Key supplied multiple times (multivalue).
+- Key with wrong type, out-of-range value, malformed syntax, or excessive length.
+- Value syntactically valid, yet invalid under business or authorization rules.
 
-Một binder an toàn **không** dựa vào Reflection để tự khởi tạo tùy ý class được client đưa tên. Hãy dùng whitelist converter và giới hạn input size/complexity. Trong sản phẩm HTTP thực, dùng framework binding đã được cập nhật, kèm validation và error mapping chuẩn; chỉ xây binder Reflection riêng khi có nhu cầu và test đầy đủ.
+A safe binder **never** uses Reflection to arbitrarily instantiate classes named by client input. Use a converter whitelist and enforce input size and complexity limits. In real HTTP applications, use an actively maintained binding framework paired with standard validation and error mapping; build a custom Reflection binder only when justified and thoroughly tested.
 
-### Annotation `@Target(PARAMETER)` cho mapping
+### `@Target(PARAMETER)` Annotations for Mapping
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -175,7 +175,7 @@ Một binder an toàn **không** dựa vào Reflection để tự khởi tạo t
 }
 ~~~
 
-Binder đọc:
+Binder lookup:
 
 ~~~java
 QueryKey q = parameter.getAnnotation(QueryKey.class);
@@ -188,17 +188,17 @@ if (key == null || key.isEmpty()) {
 }
 ~~~
 
-Khi input là dữ liệu không tin cậy, kiểm missing và convert theo `parameter.getType()`. Cách này dùng tên tường minh trước; tên source chỉ là fallback có điều kiện. Nếu framework có annotation sẵn như `@RequestParam`/`@PathVariable`, hãy dùng annotation của **framework/version** đó thay vì tự tạo `@QueryKey` ngoài mục đích học.
+Because inputs are untrusted, check for missing values and convert according to `parameter.getType()`. This prefers the explicit name first and uses source names only as a conditional fallback. If your framework already provides annotations like `@RequestParam`/`@PathVariable`, use the annotations from **that framework/version** rather than inventing `@QueryKey` outside learning exercises.
 
-### Chọn kiểu dữ liệu và required/optional
+### Choosing Data Types and Required/Optional Semantics
 
-Kiểu `int` là primitive nên không biểu diễn `null`; nếu query optional, một số framework cho phép `Integer`, `Optional<Integer>` hoặc default value tùy contract riêng. **Không tự suy luận `required=false` chỉ từ wrapper `Integer`**, và không coi `Optional<T>` là metadata mặc định cho mọi framework. API docs, runtime binder và validation phải thống nhất một quy tắc.
+The `int` type is a primitive and cannot represent `null`; for optional query parameters, some frameworks allow `Integer`, `Optional<Integer>`, or default values per their contract. **Do not automatically infer `required=false` just from the `Integer` wrapper**, and do not assume `Optional<T>` is a default metadata signal across every framework. API docs, runtime binder, and validation must agree on one rule.
 
-Một method có `String id` không tự bảo đảm `id` là UUID hay số định danh hợp lệ, cũng không cho phép truy xuất tài nguyên chưa kiểm quyền sở hữu. Nullability và authorization là hợp đồng riêng, cần thực thi và test.
+A method taking `String id` does not guarantee `id` is a valid UUID or identifier, nor does it authorize access to a resource without an ownership check. Nullability and authorization are separate contracts that must be enforced and tested.
 
-## 5. Dependency injection: metadata constructor và qualifier
+## 5. Dependency Injection: Constructor Metadata and Qualifiers
 
-DI đảo chiều việc tạo dependency: service nhận collaborator qua constructor thay vì tự `new` trong logic nghiệp vụ.
+DI inverts dependency creation: a service receives collaborators through its constructor rather than calling `new` inside business logic.
 
 ~~~java
 interface UserRepository {
@@ -214,17 +214,17 @@ class UserService {
 }
 ~~~
 
-Một DI container có thể inspect:
+A DI container inspects:
 
-1. Constructor nào được chọn? Qua annotation như `@Inject`, qua một constructor duy nhất hoặc quy tắc cụ thể của framework.
-2. Mỗi `Parameter` đòi loại dependency nào? `p.getType()`, `p.getParameterizedType()`, qualifier annotations.
-3. Trong registry có bean/service cùng type? Có **một**, nhiều hay không có ứng viên?
-4. Lifecycle/scope (singleton/request/prototype) và cyclic dependency có hợp lệ?
-5. Có được phép truy cập constructor (module boundary, visibility) không?
+1. Which constructor is selected? Via an annotation such as `@Inject`, a single constructor, or a framework-specific rule.
+2. What dependency does each `Parameter` require? `p.getType()`, `p.getParameterizedType()`, qualifier annotations.
+3. Are there matching beans/services in the registry? **One**, many, or zero candidates?
+4. Are lifecycle/scopes (singleton/request/prototype) and dependency graphs acyclic and valid?
+5. Is the constructor accessible (module boundaries, visibility)?
 
-### Chọn dependency theo type và qualifier
+### Selecting Dependencies by Type and Qualifier
 
-Khi một interface có hai implementation:
+When an interface has two implementations:
 
 ~~~java
 interface Notifier { void send(String text); }
@@ -233,7 +233,7 @@ class EmailNotifier implements Notifier { /* ... */ }
 class AuditNotifier implements Notifier { /* ... */ }
 ~~~
 
-Chỉ nhìn `Notifier.class` không đủ để chọn một bean. DI framework có thể dùng **qualifier** hoặc tên bean:
+Looking at `Notifier.class` alone is insufficient to pick a bean. A DI framework can use a **qualifier** or bean name:
 
 ~~~java
 class Alerts {
@@ -241,38 +241,38 @@ class Alerts {
 }
 ~~~
 
-Trong ví dụ này `@Named` là annotation ý tưởng/annotation tự định nghĩa trong chương trình học; production frameworks thường có annotation, scope và lifecycle riêng. **Không mặc nhiên cho rằng tên tham số Java `notifier` tương đương với bean name `"audit"`.**
+In this example, `@Named` is a conceptual/custom learning annotation; production frameworks provide their own annotations, scopes, and lifecycles. **Do not assume the Java parameter name `notifier` automatically equals the bean name `"audit"`.**
 
-Một DI container nghiêm túc cần phát diagnostic khi có nhiều candidate và không có qualifier, thay vì chọn “phần tử đầu tiên” từ `Map` hay Reflection (thứ tự như vậy không phải business rule). Cần xem xét recursion/circular dependencies, thread safety, scopes, disposal và test startup.
+A serious DI container must emit a diagnostic when multiple candidates exist without a qualifier, rather than picking the "first item" from a `Map` or Reflection array (such ordering is not a business rule). Consider recursion/circular dependencies, thread safety, scopes, disposal, and startup testing.
 
-### Constructor injection không nên phụ thuộc `arg0`
+### Constructor Injection Should Not Depend on `arg0`
 
-Constructor:
+A constructor:
 
 ~~~java
 Service(@Named("mainRepository") Repository repository) { ... }
 ~~~
 
-có qualifier explicit nên bản mini-container ở mục 8 resolve bằng `@Named` và `getType()`. Nếu dùng fallback dựa tên source, bắt buộc kiểm `isNamePresent()` và đặt behavior rõ khi metadata thiếu; với public libraries, annotation explicit thường ít nhạy với refactor tên.
+has an explicit qualifier, so the mini-container in Section 8 resolves it by `@Named` and `getType()`. If a name-based fallback is used, check `isNamePresent()` and define clear behavior when metadata is missing; for public libraries, explicit annotations are less brittle under parameter renames.
 
-**Quan trọng:** DI runtime không tự validate dữ liệu HTTP. Một instance `UserService` hợp lệ vẫn có thể nhận `id` không hợp lệ nếu layer binder/validation bỏ qua kiểm tra.
+**Important:** Runtime DI does not validate HTTP input data. A valid `UserService` instance can still receive an invalid `id` if the binder/validation layer skips checks.
 
-## 6. Tài liệu API: metadata là điểm xuất phát, không phải toàn bộ hợp đồng
+## 6. API Documentation: Metadata Is a Starting Point, Not the Full Contract
 
-Một tài liệu endpoint không chỉ có `String id, int repeat`. Với mỗi parameter public, thông tin tối thiểu có thể gồm:
+Endpoint documentation is more than `String id, int repeat`. For each public parameter, minimal details often include:
 
-- **Tên external:** tên route/query/header/body field, có thể khác tên Java.
-- **Vị trí:** `path`, `query`, `header`, `cookie` hoặc body schema (tuỳ giao thức và OpenAPI).
-- **Required:** bắt buộc/tùy chọn và mặc định nếu có.
-- **Kiểu/schema:** string, integer, enum, array/object, format, constraints.
-- **Mô tả:** ý nghĩa, giới hạn, mẫu giá trị và policy deprecation.
-- **Vấn đề bảo mật:** input được phép lộ thông tin gì, có yêu cầu auth và hạn chế nào.
+- **External name:** route, query, header, or body field name, which may differ from Java names.
+- **Location:** `path`, `query`, `header`, `cookie`, or body schema (depending on protocol and OpenAPI).
+- **Required:** mandatory/optional status and default value if any.
+- **Type/schema:** string, integer, enum, array/object, format, constraints.
+- **Description:** meaning, limits, example values, and deprecation policy.
+- **Security considerations:** what input may expose, authentication requirements, and restrictions.
 
-Reflection giúp lấy raw type, generic type và annotation có retention thích hợp. Nhưng **không thể tự suy ra** vị trí HTTP, text mô tả, policy required/nullable, định dạng UUID hoặc phân quyền chỉ từ `Parameter.getType()`. Những phần này cần contract/annotation/schema bổ sung.
+Reflection can extract raw types, generic types, and appropriately retained annotations. However, it **cannot infer** HTTP location, descriptive prose, required/nullable policies, UUID format, or authorization rules solely from `Parameter.getType()`. Those require supplementary contracts, annotations, or schemas.
 
-### OpenAPI mô tả rõ thay vì dựa vào suy đoán
+### OpenAPI Describes Explicitly Instead of Guessing
 
-Ví dụ hợp đồng OpenAPI 3.1 (trích đoạn YAML minh họa, không phải toàn bộ document):
+An OpenAPI 3.1 contract example (illustrative YAML excerpt, not a complete document):
 
 ~~~yaml
 paths:
@@ -297,17 +297,17 @@ paths:
             default: 1
 ~~~
 
-Theo OpenAPI, parameter `in: path` **phải có `required: true`**; placeholder trong route phải khớp tên parameter. Một query parameter có thể optional theo contract nhưng runtime binder **phải dùng default/nullable handling tương ứng**. Đừng lấy ví dụ YAML này gắn vào method trong mục 8 mà bỏ qua khác biệt: mục 8 minh họa **hai query parameters đều required**, còn YAML minh họa thêm khả năng path+optional query.
+Per OpenAPI, a parameter with `in: path` **must have `required: true`**; the route placeholder must match the parameter name. A query parameter may be optional in the contract, yet the runtime binder **must apply corresponding default/nullable handling**. Do not attach this YAML verbatim to the method in Section 8 without noting the difference: Section 8 demonstrates **two required query parameters**, whereas the YAML illustrates a path parameter plus an optional query parameter.
 
-Các công cụ OpenAPI của framework có thể đọc annotation và model rồi sinh spec, nhưng output generated cần được review/test như một artifact API. **Không** coi annotation source là tài liệu đủ nếu contract runtime đã khác hoặc generator không đọc một annotation tùy chỉnh.
+Framework OpenAPI generators can inspect annotations and models to produce a spec, but generated output must be reviewed and tested as an API artifact. **Do not** treat source annotations as sufficient documentation if runtime behavior diverges or the generator ignores a custom annotation.
 
-### Kiểm tính nhất quán giữa binder, DI và docs
+### Checking Consistency Between Binder, DI, and Docs
 
-Một lỗi rất thực tế: handler dùng `@QueryKey("id")` nhưng spec lại mô tả `userId`. Client sẽ gửi `userId`, binder tìm `id` rồi trả lỗi. CI có thể so sánh metadata từ handler với parameter names trong spec và test một request thực.
+A very real bug: a handler uses `@QueryKey("id")`, while the spec documents `userId`. Clients send `userId`, the binder looks for `id`, and the request fails. CI can compare handler metadata against parameter names in the spec and execute real request tests.
 
-Tương tự, DI qualifier `"repository"` là tên nội bộ của object graph, **không** phải HTTP parameter. Đừng trộn các annotation target `CONSTRUCTOR`/`PARAMETER` dành cho injection với annotation dành cho user input.
+Similarly, a DI qualifier `"repository"` is an internal object-graph name, **not** an HTTP parameter. Never mix `CONSTRUCTOR`/`PARAMETER` annotations intended for injection with annotations meant for user input.
 
-## 7. Mô hình ba nhánh sử dụng chung metadata
+## 7. Three-Branch Model Sharing Metadata
 
 ~~~text
                           Java Method/Constructor
@@ -327,13 +327,13 @@ Tương tự, DI qualifier `"repository"` là tên nội bộ của object graph
                     business method
 ~~~
 
-Điểm chung là đọc metadata ở **đúng executable**; điểm khác nằm ở policy. Binder nhận dữ liệu không tin cậy; DI resolve collaborator được kiểm soát; document generator tạo mô tả tĩnh cần đối chiếu với runtime behavior.
+What they share is reading metadata from the **exact executable**; where they differ is policy. The binder receives untrusted data; DI resolves controlled collaborators; the doc generator emits static descriptions that must be verified against runtime behavior.
 
-**Không nên viết một helper “bind everything” áp dụng mọi annotation và loại object**: đó là đường dẫn tới mass assignment, dependency injection ngoài ý muốn, thông tin tài liệu sai hoặc security regressions. Dùng các abstraction tách biệt nhưng chia sẻ cách đọc `Parameter[]` một cách kiểm thử được.
+**Avoid writing a single "bind everything" helper that applies every annotation and object kind**: that leads to mass assignment, unintended dependency injection, inaccurate documentation, or security regressions. Use separate abstractions that share a testable `Parameter[]` reading layer.
 
-## 8. Chương trình hoàn chỉnh: binding + constructor DI + API description
+## 8. Complete Program: Binding + Constructor DI + API Description
 
-Tạo một file UTF-8 tên **`ParameterIntegrationDemo.java`**. Chương trình chỉ dùng Java SE: các annotation học tập, một container nhỏ để resolve constructor, một binder query `String/int`, và một helper tạo đoạn mô tả parameter. Nó không mở HTTP server và không thay thế framework production.
+Create a UTF-8 file named **`ParameterIntegrationDemo.java`**. The program uses only Java SE: learning annotations, a tiny constructor-resolving container, a `String/int` query binder, and a helper producing parameter descriptions. It does not open an HTTP server and does not replace a production framework.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -567,14 +567,14 @@ public final class ParameterIntegrationDemo {
 }
 ~~~
 
-**Biên dịch và chạy** trên một JDK được duy trì có hỗ trợ `--release 8`:
+**Compile and run** on a maintained JDK supporting `--release 8`:
 
 ~~~text
 javac --release 8 -parameters -encoding UTF-8 ParameterIntegrationDemo.java
 java ParameterIntegrationDemo
 ~~~
 
-**Stdout kỳ vọng — chính xác 5 dòng:**
+**Expected stdout — exact 5 lines:**
 
 ~~~text
 di: UserController
@@ -584,34 +584,34 @@ api: id:String - User identifier; repeat:int - Repetitions
 rejected: missing query parameter: repeat
 ~~~
 
-### Giải thích từng dòng
+### Line-by-Line Explanation
 
-1. Container tìm constructor có `@Inject` ở `UserService` và `UserController`, đọc `@Named` và `getType()` để cung cấp đúng collaborator. Kết quả tạo được `UserController`.
-2. Handler `show` được build với `-parameters` nên `getName()` trả `id` và `isNamePresent()` là true.
-3. Binder đọc hai `@QueryKey`, ánh xạ chuỗi `"42"` và `"2"` thành `String` và `int`. Method `show` gọi service và trả `user-42|user-42`. Kết quả không phụ thuộc vào thứ tự iteration của `HashMap` vì binder duyệt **thứ tự `Parameter[]`**.
-4. Mô tả API được tạo từ tên explicit, raw types và `@Description`; đó là **đoạn mô tả học tập**, chưa phải OpenAPI document đầy đủ.
-5. Input thiếu `repeat` bị từ chối trước method invocation bằng `IllegalArgumentException`; chương trình in lỗi có ý nghĩa.
+1. The container finds `@Inject` constructors on `UserService` and `UserController`, reads `@Named` and `getType()` to supply the right collaborators. Result: `UserController` is instantiated.
+2. Handler `show` was built with `-parameters`, so `getName()` returns `id` and `isNamePresent()` is `true`.
+3. The binder reads both `@QueryKey` annotations and maps `"42"` and `"2"` into `String` and `int`. `show` invokes the service and returns `user-42|user-42`. The result does not depend on `HashMap` iteration order because the binder iterates in **`Parameter[]` order**.
+4. The API description is generated from explicit names, raw types, and `@Description`; it is a **learning description string**, not a complete OpenAPI document.
+5. An input missing `repeat` is rejected prior to method invocation via `IllegalArgumentException`; the program prints a meaningful error.
 
-**Nếu bỏ `-parameters`:** phần binder và docs vẫn hoạt động vì cả hai tham số của handler có `@QueryKey` explicit; dòng `parameter: id/true` sẽ đổi thành dạng `parameter: arg0/false` trên một build `javac` thông thường thiếu metadata tên. Đây là minh chứng cho giá trị của **tách API external name khỏi tên Java source**.
+**If `-parameters` is omitted:** the binder and docs still work because both handler parameters carry explicit `@QueryKey`; the line `parameter: id/true` changes to `parameter: arg0/false` on a standard `javac` build lacking name metadata. This demonstrates the value of **decoupling external API names from Java source names**.
 
-### Giới hạn cố ý của ví dụ
+### Intentional Limitations of the Example
 
-- Chỉ xử lý `String` và `int`; binder production cần converters/schema và xử lý multivalue, default, optional, body, validation.
-- Không có HTTP routing, encoding, request size limits, authorization, authentication hoặc exception-to-HTTP mapping.
-- Container chỉ nhận những dependency đã register bằng qualifier, tạo object theo thứ tự trong `main`; không có lifecycle scopes, provider, proxy, async hoặc cycle detection đầy đủ.
-- `Method.invoke` có thể gói exception từ handler trong `InvocationTargetException`; framework production phải unwrap/map lỗi theo policy, không lộ stack trace ra response.
-- `describe` trả một chuỗi đơn giản, không suy ra path/query/required/schema; những thuộc tính đó cần contract riêng.
-- Các annotation tự định nghĩa ở đây **không phải** annotation chuẩn Spring/Jakarta/OpenAPI. Khi xây ứng dụng thật, ưu tiên cơ chế chính thức trong stack đang sử dụng và kiểm version phù hợp.
+- Only handles `String` and `int`; production binders require converters/schemas plus multivalue, default, optional, body, and validation support.
+- No HTTP routing, encoding, request size limits, authorization, authentication, or exception-to-HTTP mapping.
+- The container accepts only dependencies registered by qualifier and constructs objects in `main` order; no lifecycle scopes, providers, proxies, async, or full cycle detection.
+- `Method.invoke` can wrap exceptions from the handler inside `InvocationTargetException`; production frameworks must unwrap and map errors per policy without leaking stack traces in responses.
+- `describe` returns a simple string and does not infer path/query/required/schema; those properties require dedicated contracts.
+- The custom annotations here are **not** standard Spring/Jakarta/OpenAPI annotations. In real applications, prefer the official mechanisms of your stack and verify against the target version.
 
-## 9. Đọc generic metadata: khi `getType()` là chưa đủ
+## 9. Reading Generic Metadata: When `getType()` Is Not Enough
 
-Với method:
+Given:
 
 ~~~java
 void search(java.util.List<String> ids) { ... }
 ~~~
 
-`Parameter.getType()` chỉ cho `List.class`. Nếu binder muốn convert nhiều input thành `List<String>`, cần phân tích `getParameterizedType()`, thường là `ParameterizedType` với actual type arguments, hoặc cơ chế type token/type resolver của framework.
+`Parameter.getType()` gives only `List.class`. If a binder needs to convert multiple inputs into `List<String>`, it must inspect `getParameterizedType()`, typically a `ParameterizedType` with actual type arguments, or use the framework's type-token/type-resolver API.
 
 ~~~java
 java.lang.reflect.Type type = parameter.getParameterizedType();
@@ -621,13 +621,13 @@ if (type instanceof java.lang.reflect.ParameterizedType) {
         (java.lang.reflect.ParameterizedType) type;
     java.lang.reflect.Type[] arguments =
         parameterized.getActualTypeArguments();
-    // Ví dụ: arguments[0] có thể là String.class.
+    // Example: arguments[0] may be String.class.
 }
 ~~~
 
-Đây là **fragment**, không phải chương trình độc lập. Không cast vô điều kiện vì `Type` còn có thể là `TypeVariable`, `WildcardType`, `GenericArrayType` hoặc `Class<?>`. Type erasure vẫn áp dụng; generic metadata **không tự xác thực** rằng mọi phần tử thật trong một collection runtime là `String`.
+This is a **fragment**, not a standalone program. Do not cast unconditionally, as `Type` may also be `TypeVariable`, `WildcardType`, `GenericArrayType`, or `Class<?>`. Type erasure still applies; generic metadata **does not guarantee** that every actual element in a runtime collection is a `String`.
 
-### Type-use annotation và declaration annotation
+### Type-Use Annotations vs. Declaration Annotations
 
 ~~~java
 void process(
@@ -636,19 +636,19 @@ void process(
 ) { ... }
 ~~~
 
-- `@QueryKey` là annotation trên **declaration parameter**; đọc bằng `Parameter.getAnnotation(QueryKey.class)` khi retention runtime.
-- `@ElementHint` là annotation trên **type argument `String`** nếu target `TYPE_USE`; đọc bằng `Parameter.getAnnotatedType()`, xuống `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` và truy xuất annotation tại node đó.
-- Đừng nhầm annotation gắn vào source code với validation được JVM tự thực thi. Phải có checker/validator đọc metadata và áp dụng quy tắc riêng.
+- `@QueryKey` is an annotation on the **parameter declaration**; read it via `Parameter.getAnnotation(QueryKey.class)` when retention is `RUNTIME`.
+- `@ElementHint` is an annotation on the **type argument `String`** if targeting `TYPE_USE`; read it via `Parameter.getAnnotatedType()`, descending into `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` and querying the annotation on that node.
+- Do not confuse annotations attached in source with validation automatically enforced by the JVM. A checker/validator must read the metadata and enforce its own rules.
 
-Trong DI, parameter như `List<Plugin>` có thể yêu cầu một tập bean theo generic type, khác với một query parameter `List<String>` từ HTTP. Không dùng một converter chung chỉ vì cả hai là `List`.
+In DI, a parameter such as `List<Plugin>` may request a collection of beans matching a generic type, which differs from an HTTP query parameter `List<String>`. Do not share one generic converter just because both are `List`.
 
-## 10. Những trường hợp đặc biệt khi introspection
+## 10. Special Cases in Introspection
 
-### Parameter annotations không “thừa kế” giống method dispatch
+### Parameter Annotations Do Not "Inherit" Like Method Dispatch
 
-Nếu class thực thi interface và override method, `Parameter.getAnnotations()` trên method interface và method implementation có thể **khác nhau**. Parameter annotations không tự động được JVM Reflection kế thừa từ parameter tương ứng của method bị override. Một framework có thể có cơ chế merged annotations riêng, nhưng không phải `Parameter` mặc nhiên thực hiện.
+When a class implements an interface and overrides a method, `Parameter.getAnnotations()` on the interface method and on the implementation method can **differ**. Parameter annotations are not automatically inherited by JVM Reflection from the overridden method's parameters. A framework may implement its own merged-annotation lookup, but `Parameter` does not do so by default.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Endpoint {
@@ -661,188 +661,188 @@ class EndpointImpl implements Endpoint {
 }
 ~~~
 
-Khi tra `Endpoint.class.getMethod("execute", String.class)`, parameter annotation tồn tại trên declaration interface. Khi tra `EndpointImpl.class.getMethod("execute", String.class)`, parameter của implementation có thể không có `@QueryKey`. Một binder cần có **quy tắc rõ ràng** chọn metadata từ interface hay implementation; nếu trộn, phải có test khi override/bridge methods.
+Looking up `Endpoint.class.getMethod("execute", String.class)` finds the parameter annotation on the interface declaration. Looking up `EndpointImpl.class.getMethod("execute", String.class)` may find no `@QueryKey` on the implementation's parameter. A binder needs a **clear rule** for whether metadata comes from the interface or the implementation; if merged, test with overrides and bridge methods.
 
-### Bridge methods, overload và generic specialization
+### Bridge Methods, Overloading, and Generic Specialization
 
-Compiler có thể sinh **bridge method** để bảo vệ polymorphism sau type erasure. `Method.isBridge()` và `Method.isSynthetic()` giúp phát hiện. Khi scan mọi `getDeclaredMethods()`, nếu đăng ký endpoint bừa, bạn có thể tạo hai route hoặc lấy annotation từ executable không mong muốn. Hãy xác định method nghiệp vụ, loại trừ bridge/synthetic khi phù hợp, và dùng framework metadata resolution đã được kiểm chứng.
+The compiler can emit **bridge methods** to preserve polymorphism after type erasure. `Method.isBridge()` and `Method.isSynthetic()` help detect them. When scanning all `getDeclaredMethods()`, blindly registering endpoints can create duplicate routes or read annotations from an unintended executable. Identify business methods, exclude bridge/synthetic methods when appropriate, and use verified framework metadata resolution.
 
-Tương tự, overload `show(String)` và `show(String,int)` là hai executable riêng. API doc generator/binder phải có routing và schema phân biệt, không chọn theo tên method đơn thuần.
+Similarly, overloads `show(String)` and `show(String,int)` are two distinct executables. API doc generators and binders must have distinct routing and schemas rather than selecting by method name alone.
 
-### Inner classes, enums, records và generated code
+### Inner Classes, Enums, Records, and Generated Code
 
-Một constructor của non-static inner class có thể có tham số enclosing instance tại JVM level; enum và code generated có signature/flags đặc biệt. `Parameter.isImplicit()`, `isSynthetic()` và `isNamePresent()` trả thông tin khác nhau; **đừng bỏ `arg0` theo heuristic**. Với record (Java 16+), canonical constructor có quy tắc metadata riêng; không suy từ ví dụ class thông thường rằng tất cả parameter name đều cần cùng lựa chọn compile flag.
+A non-static inner class constructor may have an enclosing-instance parameter at the JVM level; enums and generated code carry special signatures and flags. `Parameter.isImplicit()`, `isSynthetic()`, and `isNamePresent()` report distinct information; **do not strip `arg0` by heuristic**. For records (Java 16+), canonical constructors have specific metadata rules; do not infer from regular classes that every parameter name requires the exact same compiler flag.
 
-Nếu một framework hỗ trợ record/data classes, phải test thực tế constructor binding và doc generation trên mức Java/framework tương ứng. Tránh dùng những thư viện hoặc cách parse debug bytecode đã không còn được duy trì.
+If a framework supports records or data classes, test constructor binding and doc generation directly on the target Java/framework version. Avoid unmaintained libraries or legacy debug-bytecode parsing.
 
-### Java modules và accessibility
+### Java Modules and Accessibility
 
-Khi handler/constructor không public hoặc chạy trong named module, `getDeclaredConstructor` và `setAccessible(true)` không mặc định cho phép bỏ qua đóng gói module. Có thể gặp `InaccessibleObjectException` hoặc `IllegalAccessException`. Đừng dựa vào các workaround mở toàn bộ `java.base` hoặc private internals; khai báo module `opens` phù hợp cho framework được phép reflection, hoặc dùng public API/constructor injection chuẩn.
+When a handler or constructor is non-public or runs inside a named module, `getDeclaredConstructor` and `setAccessible(true)` do not automatically bypass module encapsulation. `InaccessibleObjectException` or `IllegalAccessException` may occur. Do not rely on workarounds opening all of `java.base` or private internals; declare appropriate module `opens` for frameworks permitted to use reflection, or use standard public APIs and public constructors.
 
-### Compiler flag và packaged artifact
+### Compiler Flags and Packaged Artifacts
 
-Khi chạy `javap -v`, có thể nhìn thấy `MethodParameters` nếu tên được ghi. Nhưng build shading/obfuscation có thể đổi tên hoặc bỏ metadata; hãy kiểm **artifact cuối cùng**, không chỉ class từ `target/classes` hoặc IDE.
+Running `javap -v` reveals `MethodParameters` when names are stored. However, build shading or obfuscation can rename or strip metadata; verify the **final artifact**, not only classes in `target/classes` or the IDE.
 
-## 11. Kiểm thử end-to-end ba chức năng
+## 11. End-to-End Testing Across All Three Functions
 
-Một bộ test đúng nên kết hợp:
+A solid test suite should combine:
 
-| Nhóm | Ca kiểm | Kỳ vọng |
+| Group | Test Case | Expected Outcome |
 | --- | --- | --- |
-| Metadata | Build với `-parameters` | `isNamePresent()==true` cho method thường được compile đúng |
-| Metadata | Build không flag | Không nhầm `argN` thành tên external |
-| Binder | Query đủ `id`/`repeat` | Convert và invoke đúng thứ tự |
-| Binder | Thiếu `repeat` | Trả lỗi đầu vào; không invoke handler |
-| Binder | `repeat=abc` | Error kiểu dữ liệu rõ, không bị 500 không kiểm soát |
-| Binder | `repeat=0` hoặc `repeat=99` | Business/validation policy từ chối |
-| Binder | Giá trị nhạy cảm/không được phép | Không log secret, không bypass authorization |
-| DI | Có đúng dependency `@Named("repo")` | Constructor injection pass |
-| DI | Thiếu dependency hoặc wrong type | Fail-fast diagnostic |
-| DI | Hai candidates cùng type, không qualifier | Báo ambiguity thay vì lựa chọn tùy tiện |
-| API docs | Tên `id`, `repeat` trong spec | Khớp tên public binder đọc |
-| API docs | `path` parameter | Required true và khớp placeholder |
-| API docs | Đổi tên Java source, giữ explicit key | External API contract không đổi |
-| API docs | Cập nhật required/default/range | Runtime validation và spec cùng thay đổi |
-| Packaged build | Build artifact + reflection scan | Metadata không mất do obfuscation/bytecode transforms |
+| Metadata | Build with `-parameters` | `isNamePresent()==true` for properly compiled regular methods |
+| Metadata | Build without flag | Never mistake `argN` for an external name |
+| Binder | Query with valid `id`/`repeat` | Converts and invokes in the right order |
+| Binder | Missing `repeat` | Returns input error; handler is not invoked |
+| Binder | `repeat=abc` | Clear data-type error, not an unhandled 500 |
+| Binder | `repeat=0` or `repeat=99` | Rejected by business/validation policy |
+| Binder | Sensitive or unauthorized value | No secret logging, no authorization bypass |
+| DI | Matching `@Named("repo")` dependency | Constructor injection passes |
+| DI | Missing dependency or wrong type | Fail-fast diagnostic |
+| DI | Two candidates of same type, no qualifier | Reports ambiguity rather than arbitrary selection |
+| API docs | Names `id`, `repeat` in spec | Match public names read by the binder |
+| API docs | `path` parameter | `required: true` and matches placeholder |
+| API docs | Java source renamed, explicit key kept | External API contract stays unchanged |
+| API docs | Required/default/range updated | Both runtime validation and spec update together |
+| Packaged build | Packaged artifact + reflection scan | Metadata intact after obfuscation/bytecode transforms |
 
-### Hai test quan trọng nhất cho an toàn
+### The Two Most Important Safety Tests
 
-**1. Contract test:** Gửi request mẫu qua router/framework thật, assert response/error và đối chiếu request parameters được document. Một unit test chỉ gọi `bind` mà không qua HTTP pipeline không kiểm được routing, content-type, validation, security filter hoặc error mapping.
+**1. Contract test:** Send sample requests through the real router/framework, assert responses/errors, and cross-check against documented request parameters. A unit test calling `bind` directly without the HTTP pipeline misses routing, content-type, validation, security filters, and error mapping.
 
-**2. Metadata canary:** Có một test biên dịch fixture không `-parameters` để chắc chắn code xử lý thiếu tên đúng như contract (sử dụng annotation explicit hoặc fail-fast). Có thêm test positive trên packaged jar với flag để phát hiện compiler task cấu hình sai.
+**2. Metadata canary:** Compile a test fixture without `-parameters` to verify that missing-name handling obeys the contract (using explicit annotations or failing fast). Pair this with a positive test on the packaged JAR built with the flag to catch misconfigured compiler tasks.
 
-Đối với DI, ưu tiên integration test **startup context** thật, nhất là khi scope, qualifier, circular dependencies và module boundaries có thể gây lỗi chỉ ở runtime.
+For DI, prefer **real context-startup** integration tests, especially when scopes, qualifiers, circular dependencies, and module boundaries can trigger failures only at runtime.
 
-## 12. Quy tắc thực dụng khi tích hợp framework
+## 12. Practical Guidelines for Framework Integration
 
-### Web frameworks
+### Web Frameworks
 
-Các framework web như Spring MVC, Jakarta REST và các lựa chọn Java hiện đại có annotations và resolvers riêng cho query/path/header/body binding. Đừng tự gán một ý nghĩa thống nhất cho `@RequestParam`, `@QueryParam`, `@PathParam` hoặc annotations tương tự: chúng thuộc **hệ API/framework khác nhau** và có phiên bản/vòng đời riêng. Chọn framework đang được hỗ trợ, đọc contract của nó, rồi viết test cho required, default, conversion và validation.
+Web frameworks such as Spring MVC, Jakarta REST, and modern Java alternatives define their own annotations and resolvers for query/path/header/body binding. Do not assign one universal meaning to `@RequestParam`, `@QueryParam`, `@PathParam`, or similar annotations: they belong to **different APIs and frameworks** with distinct versions and lifecycles. Pick a supported framework, read its contract, and test required, default, conversion, and validation behavior.
 
-Spring Framework hiện đại dùng reflection-backed parameter name discovery cho nhiều trường hợp; tài liệu nâng cấp 6.x yêu cầu lưu parameter names khi dựa vào tên Java. Việc dùng explicit annotation value có thể giúp hợp đồng ổn định hơn nhưng không thay thế test trên chính framework.
+Modern Spring Framework uses reflection-backed parameter name discovery in many cases; Spring Framework 6.x upgrade docs require retaining parameter names when relying on Java names. Using explicit annotation values can make contracts more stable, though it never replaces testing on the framework itself.
 
-### Jakarta CDI / DI containers
+### Jakarta CDI / DI Containers
 
-Jakarta CDI và các DI container hiện đại có quy định injection point, qualifier, scope và lifecycle. `@Inject` trong ví dụ học tập là **annotation tự định nghĩa**, không phải `jakarta.inject.Inject`; đừng nhầm tên giống nhau với behavior tự động. Container thật cần resolution rules, conflict diagnostics và lifecycle scope đúng theo spec.
+Jakarta CDI and modern DI containers specify injection points, qualifiers, scopes, and lifecycles. `@Inject` in the learning example is a **custom annotation**, not `jakarta.inject.Inject`; do not confuse matching names with automatic behavior. Real containers need spec-compliant resolution rules, conflict diagnostics, and lifecycle scopes.
 
-Constructor injection thường giúp dependency rõ và dễ test, nhưng không đủ để bảo đảm mọi graph hợp lệ. Nếu container cho phép field/method injection, các đường đó cũng có metadata riêng. Kiểm quyết định thiết kế dựa trên khuyến nghị của framework đang dùng, không chỉ viết `@Inject` là xong.
+Constructor injection makes dependencies explicit and easy to test, but does not by itself guarantee every object graph is valid. If a container permits field/method injection, those paths carry their own metadata as well. Base design decisions on your framework's guidance rather than merely adding `@Inject`.
 
-### OpenAPI generator
+### OpenAPI Generators
 
-Nếu dùng generator OpenAPI, kiểm trên output tài liệu sau khi application build/start thay vì tin rằng annotation đã được phát hiện. Đối chiếu `paths`, method HTTP, parameter `name`/`in`, schema, required/default, enum/range và security declarations với routing thật.
+When using an OpenAPI generator, verify the generated documentation output after building/starting the application instead of assuming annotations were discovered. Cross-check `paths`, HTTP methods, parameter `name`/`in`, schemas, required/default flags, enums/ranges, and security declarations against actual routing.
 
-Một hợp đồng có `in: path` mà `required: false` là **không hợp lệ** theo OpenAPI. Một query parameter có default trong spec nhưng binder thực tế báo lỗi khi thiếu là **bất đồng contract**. Tất cả phải có CI test tránh phát hành docs sai.
+A contract with `in: path` and `required: false` is **invalid** under OpenAPI. A query parameter documented with a default in the spec whose runtime binder errors when omitted is a **contract mismatch**. Catch all of these with CI tests before publishing docs.
 
-### Không dùng metadata làm ranh giới bảo mật
+### Never Use Metadata as a Security Boundary
 
-Reflection có thể thấy tên/type/annotations nhưng không thể tự quyết định user có quyền truy xuất `id`. Authorization phải nằm ở policy/biz layer, và parameter không được dùng để tự inject privileged service dựa trên chuỗi do client cung cấp. Binder và DI phải giữ **ranh giới tin cậy tách biệt**.
+Reflection can see names, types, and annotations, but cannot decide whether a user is authorized to access `id`. Authorization belongs in the policy/business layer, and parameters must never be used to inject privileged services dynamically from client-supplied strings. Binders and DI must maintain **separate trust boundaries**.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-### 13.1. Tên `arg0` trở thành query key
+### 13.1. `arg0` Becomes a Query Key
 
-**Sai:** luôn gọi `p.getName()` rồi lấy `request.getParameter(name)`. Khi thiếu `-parameters`, code có thể tìm key `arg0` thay vì `id`.
+**Wrong:** always calling `p.getName()` and then `request.getParameter(name)`. Without `-parameters`, code can look up key `arg0` instead of `id`.
 
-**Đúng:** ưu tiên annotation explicit; nếu dùng fallback theo tên, kiểm `isNamePresent()`. Thêm test trên jar deploy và compile flag rõ ràng.
+**Right:** prefer explicit annotations; if falling back to names, check `isNamePresent()`. Add tests on the deployed JAR and explicit compile flags.
 
-### 13.2. Dựa vào debug info thay `MethodParameters`
+### 13.2. Relying on Debug Info Instead of `MethodParameters`
 
-`-g` phục vụ debug, không phải hợp đồng lưu tên cho `Executable.getParameters()`. Hãy cấu hình `-parameters` tại module tạo class cần binding. Không dựa vào một thủ thuật bytecode đã lỗi thời của framework trước đây.
+`-g` is for debugging, not the name-retention contract for `Executable.getParameters()`. Configure `-parameters` on the module producing the classes to bind. Do not rely on legacy framework bytecode workarounds.
 
-### 13.3. Diễn giải `@Named` thành tên request
+### 13.3. Treating `@Named` as a Request Parameter Name
 
-Qualifier trong DI chọn dependency của container, không phải tên query/body của client. Nếu dùng một annotation cho cả hai lĩnh vực mà không có contract rõ, dễ vô tình nhận input ngoài ý muốn hoặc lỗi ambiguity.
+DI qualifiers select container dependencies, not client query/body field names. Sharing one annotation across both domains without a clear contract invites unintended inputs or ambiguity errors.
 
-### 13.4. Bind kiểu tuỳ ý bằng `Class.forName(userInput)`
+### 13.4. Binding Arbitrary Types with `Class.forName(userInput)`
 
-Đây là thiết kế rủi ro: client có thể điều khiển class được load/khởi tạo. Binder phải dùng whitelist converter cho các loại được schema chấp nhận; DI không được đọc bean class từ dữ liệu HTTP không tin cậy.
+This is a risky design: clients can control which classes are loaded or instantiated. Binders must use a converter whitelist for schema-approved types; DI must never read bean class names from untrusted HTTP input.
 
-### 13.5. Tự động coi mọi `Integer` là optional
+### 13.5. Automatically Treating Every `Integer` as Optional
 
-Nullability, required, defaults và validation là các khái niệm contract, không suy ra hoàn toàn từ `Class<?>`. Đặc biệt `int` không chứa null; cần policy và test cho dữ liệu thiếu, rỗng và sai kiểu.
+Nullability, required status, defaults, and validation are contract concepts, not fully derivable from `Class<?>`. In particular, `int` cannot hold `null`; define explicit policies and tests for missing, empty, and mistyped data.
 
-### 13.6. Mất generic arguments
+### 13.6. Losing Generic Arguments
 
-`getType()` không thể cho biết `List<String>` hay `List<Long>`. Khi schema/converter cần phần tử, dùng `getParameterizedType()` và type-resolution API đúng ngữ cảnh. Đừng cast mọi `Type` thành `Class<?>`.
+`getType()` cannot tell `List<String>` apart from `List<Long>`. When a schema or converter needs element types, use `getParameterizedType()` and context-appropriate type-resolution APIs. Do not cast every `Type` to `Class<?>`.
 
-### 13.7. Nhầm parameter declaration annotation với type-use
+### 13.7. Confusing Parameter Declaration Annotations with Type-Use Annotations
 
-`Parameter.getAnnotations()` không duyệt hết annotations nằm trên generic arguments/array components. Dùng `getAnnotatedType()` khi cần metadata trên lần dùng kiểu, kèm công cụ diễn giải semantics phù hợp.
+`Parameter.getAnnotations()` does not traverse annotations inside generic arguments or array components. Use `getAnnotatedType()` when metadata sits on type uses, paired with tools that interpret those semantics.
 
-### 13.8. Bỏ qua method override và bridge
+### 13.8. Ignoring Method Overrides and Bridge Methods
 
-Annotation ở method interface không tự trở thành parameter annotation của overriding method. Bridge/synthetic methods có thể xuất hiện khi scan reflection. Cần quy tắc merge/resolve/skip rõ ràng và test trên class thật.
+Annotations on an interface method do not automatically become parameter annotations on an overriding method. Bridge and synthetic methods can show up in reflection scans. Define clear merge, resolution, and skip rules and test on real classes.
 
-### 13.9. Sinh tài liệu từ raw type rồi tuyên bố đầy đủ
+### 13.9. Generating Docs from Raw Types and Claiming Completeness
 
-`String` không tự nói đây là query, header, path, email, UUID hay secret. Tài liệu API cần thông tin location, constraints, required, description, examples, security. Metadata cơ bản chỉ là một nguồn.
+`String` alone does not tell you whether it is a query, header, path, email, UUID, or secret. API documentation requires location, constraints, required status, description, examples, and security details. Basic metadata is only one input.
 
-### 13.10. Đổi tên source làm API vỡ âm thầm
+### 13.10. Source Renames Silently Break APIs
 
-Đổi `id` thành `customerId` mà binder dựa vào `getName()` có thể làm thay đổi external key dù bytecode descriptor method gần như không đổi. Tên explicit trong annotation/schema giúp contract ổn định hơn; vẫn cần regression test request cũ.
+Renaming `id` to `customerId` when a binder relies on `getName()` alters the external key even though the bytecode method descriptor barely changes. Explicit names in annotations or schemas keep contracts stable; still maintain regression tests for existing requests.
 
-### 13.11. Chọn constructor đầu tiên của Reflection
+### 13.11. Picking the First Constructor from Reflection
 
-`getDeclaredConstructors()[0]` không phải “constructor chính” được bảo đảm. Dùng annotation, quy tắc chọn được document hoặc duy nhất constructor theo framework; báo rõ khi ambiguous.
+`getDeclaredConstructors()[0]` is not guaranteed to be the "primary constructor". Use annotations, documented selection rules, or a single constructor per framework rules; fail clearly on ambiguity.
 
-### 13.12. Docs đúng, runtime sai (hoặc ngược lại)
+### 13.12. Docs Right, Runtime Wrong (or Vice Versa)
 
-OpenAPI generator có thể đọc annotations khác nguồn với runtime binder. Tạo test so sánh spec với request thật; thêm diff/breaking-change review khi route, parameter key, required/default hoặc schema thay đổi.
+An OpenAPI generator may inspect different annotation sources than the runtime binder. Write tests comparing the spec against real requests; review diffs/breaking changes whenever routes, parameter keys, required/defaults, or schemas change.
 
-## 14. Bài tập và đáp án định hướng
+## 14. Exercises and Guided Answers
 
-**Bài 1 — Tên source so với public key.** Biên dịch ví dụ mục 8 với và không `-parameters`. Quan sát dòng `parameter` đổi từ `id/true` sang `arg0/false`; các dòng response/docs vẫn ổn nhờ `@QueryKey("id")` và `@QueryKey("repeat")`.
+**Exercise 1 — Source name vs. public key.** Compile the Section 8 example with and without `-parameters`. Observe the `parameter` line change from `id/true` to `arg0/false`, while response and docs stay intact thanks to `@QueryKey("id")` and `@QueryKey("repeat")`.
 
-**Bài 2 — Binding thiếu input.** Gửi map chỉ có `id=42`. Dự kiến binder từ chối `repeat` trước khi gọi `show`. Thêm test xác nhận service không bị gọi khi input thiếu.
+**Exercise 2 — Missing input binding.** Pass a map containing only `id=42`. Expect the binder to reject `repeat` before invoking `show`. Add a test confirming the service is never called when input is missing.
 
-**Bài 3 — Conversion error.** Thử `repeat=abc` và `repeat=0`. Trường hợp đầu bị từ chối khi parse; trường hợp sau parse hợp lệ nhưng `UserService.repeatName` từ chối bởi business rule. Thiết kế error mapping riêng cho từng nhóm lỗi.
+**Exercise 3 — Conversion errors.** Test `repeat=abc` and `repeat=0`. The first fails during parsing; the second parses validly, then `UserService.repeatName` rejects it via business rules. Design distinct error mappings for each failure category.
 
-**Bài 4 — Qualifier.** Đổi `@Named("repo")` thành `@Named("other")` mà không register dependency. Dự kiến container báo thiếu bean; không tự chọn object đầu tiên.
+**Exercise 4 — Qualifiers.** Change `@Named("repo")` to `@Named("other")` without registering that dependency. Expect the container to report a missing bean rather than picking the first object.
 
-**Bài 5 — Wrong type.** Register key `"repo"` với một `String` thay vì `UserRepository`. Container dùng `isInstance` để từ chối, tránh lỗi cast muộn khi gọi service.
+**Exercise 5 — Wrong type.** Register key `"repo"` with a `String` instead of a `UserRepository`. The container uses `isInstance` to reject it early, avoiding a late cast failure when calling the service.
 
-**Bài 6 — API docs contract.** Thay `@Description("User identifier")` thành mô tả rõ format và giới hạn; update spec và test response. Giải thích vì sao Java `String.class` không giúp tự suy ra format.
+**Exercise 6 — API docs contract.** Replace `@Description("User identifier")` with a clear description of format and bounds; update the spec and test responses. Explain why Java `String.class` cannot infer format automatically.
 
-**Bài 7 — Tên external bền vững.** Đổi tên source parameter `id` thành `userId` nhưng giữ `@QueryKey("id")`. Response/docs vẫn dùng `id`. Vì sao tên Java source không nên được xem là public HTTP contract mặc định?
+**Exercise 7 — Stable external names.** Rename the source parameter `id` to `userId` while keeping `@QueryKey("id")`. Responses and docs still use `id`. Why should Java source names not be treated as the default public HTTP contract?
 
-**Bài 8 — Generics.** Thêm handler nhận `List<String> ids`. Viết converter cho input nhiều giá trị dựa trên `getParameterizedType()`; từ chối kiểu phần tử không hỗ trợ thay vì tự ép vào Object.
+**Exercise 8 — Generics.** Add a handler taking `List<String> ids`. Write a multi-value input converter based on `getParameterizedType()`; reject unsupported element types rather than casting blindly to `Object`.
 
-**Bài 9 — Method override.** Đặt annotation mapping trên parameter ở interface, bỏ annotation trong implementation. So sánh reflection của cả hai methods và xác định rule metadata merging mà framework phải thực hiện nếu muốn dùng annotation ở interface.
+**Exercise 9 — Method overrides.** Place the mapping annotation on the interface parameter and omit it in the implementation. Compare reflection on both methods and define the metadata-merging rule a framework needs to honor interface annotations.
 
-**Bài 10 — OpenAPI path vs query.** Viết spec route `/users/{id}` với `id` là path required, `repeat` là query optional có default 1. Viết binder tương ứng và contract test cho request không có `repeat`.
+**Exercise 10 — OpenAPI path vs. query.** Write a spec for `/users/{id}` with `id` as required path and `repeat` as optional query defaulting to 1. Write a matching binder and contract test for requests omitting `repeat`.
 
-**Bài 11 — Metadata trong jar.** Build module dùng `-parameters`, đóng gói và chạy reflection assertion trên jar cuối cùng. Sau đó thử version không flag; test phải phát hiện `isNamePresent()==false` hoặc dùng annotation explicit.
+**Exercise 11 — Metadata in a JAR.** Build the module with `-parameters`, package it, and run reflection assertions on the final JAR. Then test a build without the flag; tests should catch `isNamePresent()==false` or rely on explicit annotations.
 
-**Bài 12 — Thiết kế an toàn.** Xây checklist phân tách external input binding, internal DI resolution và API spec generation; xác định nơi validate, authorize, kiểm dependency ambiguity và ngăn rò rỉ dữ liệu nhạy cảm.
+**Exercise 12 — Safe design.** Build a checklist separating external input binding, internal DI resolution, and API spec generation; pinpoint where to validate, authorize, check dependency ambiguity, and prevent sensitive data leaks.
 
-**Tiêu chí đạt:** Bạn giải thích được `Parameter` phục vụ cả binder/DI/docs nhưng cần policy khác nhau; chạy chương trình `ParameterIntegrationDemo.java` với năm dòng output; tránh dùng `argN` làm API key, xử lý parse/validation, chọn DI qualifier đúng và biết đối chiếu OpenAPI với runtime.
+**Passing criteria:** You can explain why `Parameter` serves binder/DI/docs yet requires separate policies; run `ParameterIntegrationDemo.java` producing the five output lines; avoid using `argN` as API keys; handle parsing and validation; choose DI qualifiers properly; and reconcile OpenAPI specs with runtime behavior.
 
-## 15. Checklist triển khai trong dự án thực tế
+## 15. Production Implementation Checklist
 
-- [ ] Xác định JDK/framework versions **đang được hỗ trợ**, không dùng APIs/tooling đã bị loại bỏ.
-- [ ] Các module có logic dựa tên Java được compile và đóng gói với `-parameters`; test `isNamePresent()` trên artifact thực.
-- [ ] Public HTTP keys có hợp đồng ổn định (annotation explicit hoặc schema source-of-truth).
-- [ ] Phân biệt request `query`, `path`, `header`, body và các parameter injection nội bộ.
-- [ ] Chỉ convert các kiểu được schema/whitelist cho phép; bắt lỗi parse, null, quá dài và multivalue.
-- [ ] Required/default/validation/authorization do runtime thực thi và có test.
-- [ ] Constructor/bean resolution có quy tắc không mơ hồ, qualifier và scope chính xác.
-- [ ] Không biến untrusted input thành bean/class lookup không được giới hạn.
-- [ ] Dùng `getParameterizedType()` khi cần generic schema; dùng `getAnnotatedType()` khi cần type-use annotations.
-- [ ] Xử lý bridge methods, overload, inherited/interface parameter annotations theo framework contract.
-- [ ] OpenAPI spec được kiểm tên/location/schema/required/default với runtime binder.
-- [ ] CI có contract test request thật, context-startup DI test và metadata canary thiếu `-parameters`.
-- [ ] Khi nâng compiler/framework, chạy clean build và kiểm generated docs/packaged class metadata.
-- [ ] Không lộ stack trace, secrets, access tokens hoặc giá trị nhạy cảm qua error/docs/logging.
+- [ ] Identify **supported** JDK and framework versions; avoid removed APIs or tooling.
+- [ ] Compile and package modules using Java name-based logic with `-parameters`; test `isNamePresent()` on the real artifact.
+- [ ] Give public HTTP keys a stable contract (explicit annotations or a schema source-of-truth).
+- [ ] Distinguish `query`, `path`, `header`, and body inputs from internal injected parameters.
+- [ ] Convert only schema/whitelist-approved types; handle parse errors, nulls, oversized inputs, and multivalues.
+- [ ] Enforce and test required/default/validation/authorization rules at runtime.
+- [ ] Ensure constructor/bean resolution has unambiguous rules, proper qualifiers, and accurate scopes.
+- [ ] Never turn untrusted input into unrestricted bean or class lookups.
+- [ ] Use `getParameterizedType()` for generic schemas; use `getAnnotatedType()` for type-use annotations.
+- [ ] Handle bridge methods, overloads, and inherited/interface parameter annotations per framework contract.
+- [ ] Verify OpenAPI spec names/locations/schemas/required/defaults against the runtime binder.
+- [ ] Include real-request contract tests, DI context-startup tests, and a `-parameters`-omitted metadata canary in CI.
+- [ ] After compiler or framework upgrades, run clean builds and inspect generated docs and packaged class metadata.
+- [ ] Never leak stack traces, secrets, access tokens, or sensitive values in errors, docs, or logs.
 
-## 16. Tài liệu chuẩn và tham khảo đang còn áp dụng
+## 16. Authoritative and Current References
 
 - Java SE Reflection API, `java.lang.reflect.Parameter`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Parameter.html
 - Java SE Reflection API, `java.lang.reflect.Executable`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Executable.html
-- Java SE Reflection API, `java.lang.reflect.AnnotatedType` và `ParameterizedType`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/package-summary.html
+- Java SE Reflection API, `java.lang.reflect.AnnotatedType` and `ParameterizedType`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/package-summary.html
 - Java SE `javac` manual, `-parameters`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
-- JVM Specification, `MethodParameters` classfile attribute: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.24
-- OpenAPI Specification 3.1, Parameter Object và path parameter requirements: https://spec.openapis.org/oas/v3.1.2.html
-- Spring Framework, hướng dẫn nâng cấp 6.x về parameter name retention: https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x
-- Jakarta Dependency Injection API và CDI hiện hành: https://jakarta.ee/specifications/dependency-injection/ và https://jakarta.ee/specifications/cdi/
+- JVM Specification, `MethodParameters` class-file attribute: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.24
+- OpenAPI Specification 3.1, Parameter Object and path parameter requirements: https://spec.openapis.org/oas/v3.1.2.html
+- Spring Framework, 6.x upgrade guide on parameter name retention: https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x
+- Current Jakarta Dependency Injection API and CDI: https://jakarta.ee/specifications/dependency-injection/ and https://jakarta.ee/specifications/cdi/
 
-**Ghi nhớ:** `Parameter` cung cấp **metadata kỹ thuật**, không thay thế hợp đồng ứng dụng. Binding cần policy input/validation/authorization; DI cần qualifier/lifecycle; tài liệu API cần location/schema/required/description. Khi các chức năng dùng chung chữ ký Java, hãy kiểm nguồn tên tham số, cấu hình compiler, phiên bản framework và sự thống nhất giữa runtime với tài liệu trước khi phát hành.
+**Remember:** `Parameter` provides **technical metadata**, not a substitute for an application contract. Binding needs input/validation/authorization policies; DI needs qualifiers/lifecycles; API documentation needs locations/schemas/required flags/descriptions. When multiple subsystems share a Java signature, verify parameter name sources, compiler settings, framework versions, and alignment between runtime and documentation before releasing.

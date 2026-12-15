@@ -1,24 +1,24 @@
-# Dependency của mã sinh và khả năng nhìn thấy kiểu khi biên dịch trong bộ nhớ
+# Generated Code Dependencies and Type Visibility During In-Memory Compilation
 
-## 1. Đặt vấn đề
+## 1. Problem Statement
 
-Trong Java, `JavaCompiler` (thuộc `javax.tools`) cho phép biên dịch source được tạo dưới dạng chuỗi hoặc `JavaFileObject`, rồi thu kết quả `.class` vào một `JavaFileManager` tùy chỉnh. Cách này thường phục vụ sinh mã động, template engine, công cụ phân tích mã, rule engine, trình tạo adapter hoặc công cụ kiểm thử. API vẫn được hỗ trợ trong các JDK hiện đại, gồm Java 17+.
+In Java, `JavaCompiler` (in `javax.tools`) allows compiling source generated as strings or `JavaFileObject` instances, then capturing the `.class` results in a custom `JavaFileManager`. This technique is commonly used for dynamic code generation, template engines, code analysis tools, rule engines, adapter generators, and testing tools. The API remains supported in modern JDKs, including Java 17+.
 
-**Điểm mấu chốt:** một lớp đã được sinh/biên dịch thành công **không tự động xuất hiện như dependency** đối với *lượt biên dịch sau*. Compiler phải nhìn thấy định nghĩa của kiểu phụ thuộc qua source đang được biên dịch trong cùng task, qua classpath/module path, hoặc qua `JavaFileManager` có thể cung cấp class/source từ bộ nhớ. Sau khi biên dịch, **JVM lại cần một `ClassLoader`** có thể tải các bytecode đó để chạy.
+**Key point:** a successfully generated/compiled class **does not automatically appear as a dependency** for *a subsequent compilation pass*. The compiler must see the dependent type's definition through source being compiled in the same task, through the classpath/module path, or through a `JavaFileManager` capable of supplying classes/sources from memory. After compilation, **the JVM still needs a `ClassLoader`** that can load that bytecode at runtime.
 
-Ví dụ tình huống:
-- Lượt 1 sinh và biên dịch `lesson.api.Greeter` thành `byte[]` chỉ tồn tại trong RAM.
-- Lượt 2 biên dịch `lesson.impl.Hello implements lesson.api.Greeter`.
-- Nếu compiler của lượt 2 không được cấp `Greeter` qua input source/classfile, nó sẽ báo không tìm được kiểu; **đặt `Greeter.class` trong một `Map<String, byte[]>` của ứng dụng chưa đủ**.
-- Sau khi cấp `Greeter.class` cho file manager đúng cách, lượt 2 biên dịch được; muốn gọi `Hello.greet`, runtime loader phải tải được **cả** `Greeter` và `Hello`.
+Example scenario:
+- Pass 1 generates and compiles `lesson.api.Greeter` into `byte[]` existing only in RAM.
+- Pass 2 compiles `lesson.impl.Hello implements lesson.api.Greeter`.
+- If pass 2's compiler is not given `Greeter` via input sources/classfiles, it reports that it cannot find the type; **storing `Greeter.class` in an application `Map<String, byte[]>` is not enough**.
+- Once `Greeter.class` is supplied properly to the file manager, pass 2 compiles; to invoke `Hello.greet`, the runtime loader must be able to load **both** `Greeter` and `Hello`.
 
-Sau bài này, bạn sẽ phân biệt hai bài toán *compile-time type visibility* và *runtime class loading*, biết cách cung cấp dependency trong bộ nhớ giữa các lượt biên dịch và hiểu lỗi thường gặp của cơ chế này.
+After this lesson, you will be able to distinguish *compile-time type visibility* from *runtime class loading*, know how to supply in-memory dependencies across compilation passes, and understand common pitfalls of this mechanism.
 
-## 2. Hai ranh giới: compiler nhìn thấy kiểu và runtime tải class
+## 2. Two Boundaries: Compiler Type Visibility and Runtime Class Loading
 
 ```text
-             Giai đoạn BIÊN DỊCH
-source đang biên dịch (JavaFileObject)
+             COMPILE Phase
+source being compiled (JavaFileObject)
                |
                v
    JavaCompiler + JavaFileManager
@@ -28,21 +28,21 @@ source đang biên dịch (JavaFileObject)
        +------------------- output: bytecode .class -> Map<String,byte[]>
                                               |
                                               v
-              Giai đoạn CHẠY
-            ClassLoader nhận bytes
+              RUNTIME Phase
+            ClassLoader receives bytes
                |             |
           lesson.api.Greeter  lesson.impl.Hello
                \             /
-                 JVM liên kết kiểu
+                 JVM links types
                         |
-                  gọi greet(...)
+                  call greet(...)
 ```
 
-**Compiler nhìn thấy kiểu** nghĩa là bộ phân giải ký hiệu có thể đọc thông tin của `lesson.api.Greeter` lúc kiểm tra `implements`, import, chữ ký phương thức, constructor, kiểu trả về và các lời gọi. Cơ chế này đi qua `JavaFileManager` và các đường tìm kiếm thích hợp.
+**Compiler type visibility** means the symbol resolver can read `lesson.api.Greeter`'s metadata when checking `implements`, imports, method signatures, constructors, return types, and call sites. This goes through `JavaFileManager` and its configured search locations.
 
-**Runtime tải class** nghĩa là JVM dùng `ClassLoader` để định nghĩa và liên kết `Class<?>` từ bytecode. Hai việc **khác thời điểm và khác API**. Đưa class vào `ClassLoader` chưa chắc khiến compiler tìm thấy nó; ngược lại, compiler có thể đọc dependency từ một JAR nhưng runtime không có JAR đó sẽ gặp lỗi.
+**Runtime class loading** means the JVM uses a `ClassLoader` to define and link `Class<?>` from bytecode. These are **different phases and different APIs**. Putting a class into a `ClassLoader` does not make the compiler find it; conversely, the compiler can read a dependency from a JAR, yet the runtime will fail if that JAR is missing at execution time.
 
-Ví dụ minh họa về quan hệ nguồn:
+Illustrative example of source relationships:
 
 ```java
 // lesson/api/Greeter.java
@@ -64,28 +64,28 @@ public class Hello implements lesson.api.Greeter {
 }
 ```
 
-Hai đoạn là **hai source file minh họa** với package tương ứng. Nếu cùng nằm trong một compilation task, javac có thể phân giải `Greeter` trực tiếp từ danh sách source. Nếu compile độc lập, task của `Hello` phải được cung cấp dependency.
+These two snippets are **two illustrative source files** with matching packages. If included in the same compilation task, `javac` can resolve `Greeter` directly from the source list. If compiled separately, `Hello`'s task must be provided the dependency.
 
-## 3. Compiler lấy dependency từ đâu?
+## 3. Where Does the Compiler Obtain Dependencies?
 
-| Nguồn dependency | Cách cung cấp cho JavaCompiler | Lưu ý |
+| Dependency source | How to provide it to `JavaCompiler` | Notes |
 | --- | --- | --- |
-| **Nhiều source trong cùng task** | `getTask(..., units)` với các `JavaFileObject` của cả API và implementation | Giải quyết cùng nhau, tiện khi toàn bộ mã sinh cùng một đợt. |
-| **Class output đã ghi vào thư mục** | `StandardJavaFileManager` với `StandardLocation.CLASS_PATH` hoặc option `--class-path` | Thư mục phải chứa đúng đường dẫn package, ví dụ `lesson/api/Greeter.class`. |
-| **JAR thư viện bên ngoài** | Thêm JAR vào compile classpath | Cũng cần JAR phù hợp ở runtime (trừ khi dependency chỉ dùng lúc compile). |
-| **Classfile chỉ nằm trong RAM** | `JavaFileManager` tùy chỉnh trả `JavaFileObject.Kind.CLASS` từ `byte[]` | Cần hỗ trợ các thao tác tìm kiếm lớp mà compiler sử dụng, không chỉ thu output. |
-| **Sourcefile chỉ nằm trong RAM ở lượt khác** | Cấp lại source ở task mới hoặc cấu hình file manager cung cấp source khi compiler tìm kiếm | Lưu chuỗi Java vào `Map` chưa tự làm compiler nhìn thấy. |
-| **Named Java modules (JPMS)** | Module path, module location và `requires`/`exports` phù hợp | Không trộn lẫn máy móc với quy tắc unnamed-module classpath. |
+| **Multiple sources in the same task** | `getTask(..., units)` with `JavaFileObject`s for both API and implementation | Resolved together; convenient when all code is generated in one batch. |
+| **Class outputs written to a directory** | `StandardJavaFileManager` with `StandardLocation.CLASS_PATH` or `--class-path` option | Directory must contain the proper package hierarchy, e.g. `lesson/api/Greeter.class`. |
+| **External library JAR** | Add the JAR to the compile classpath | Also needed at runtime (unless the dependency is compile-only). |
+| **Classfiles residing only in RAM** | Custom `JavaFileManager` returning `JavaFileObject.Kind.CLASS` from `byte[]` | Must support the class-lookup operations the compiler uses, not just output capture. |
+| **Sourcefiles residing only in RAM from another pass** | Re-supply sources in the new task or configure the file manager to supply sources on lookup | Storing Java strings in a `Map` does not automatically expose them to the compiler. |
+| **Named Java modules (JPMS)** | Module path, module locations, and proper `requires`/`exports` | Do not mechanically mix with unnamed-module classpath rules. |
 
-Không có thuật toán “quét tất cả class trong JVM” để tự động tìm dependency. Trong cấu hình thông thường, `StandardJavaFileManager` thực hiện các truy vấn chuẩn trên filesystem/JAR/classpath; muốn dùng classfile chỉ tồn tại ở RAM, bạn phải nối dữ liệu đó vào **file manager của compilation task tiếp theo**.
+There is no algorithm that "scans all classes in the JVM" to auto-discover dependencies. In the standard setup, `StandardJavaFileManager` performs standard queries against the filesystem/JARs/classpath; to use classfiles existing only in RAM, you must wire that data into the **next compilation task's file manager**.
 
-Đặc biệt, **cùng tên đầy đủ chưa chắc cùng một kiểu ở runtime**: định danh class còn phụ thuộc defining `ClassLoader`. Đừng để host và generated code cùng định nghĩa hai bản độc lập của một interface dùng chung rồi ép kiểu qua biên giới loader.
+In particular, **having the same fully qualified name does not guarantee the same runtime type**: class identity also depends on the defining `ClassLoader`. Never let host and generated code define two independent copies of a shared interface and then cast across loader boundaries.
 
-## 4. Những API cốt lõi của biên dịch trong bộ nhớ
+## 4. Core APIs for In-Memory Compilation
 
-### 4.1. String source: SimpleJavaFileObject
+### 4.1. String Source: `SimpleJavaFileObject`
 
-Có thể biểu diễn một source file ảo bằng `SimpleJavaFileObject`:
+A virtual source file can be represented with `SimpleJavaFileObject`:
 
 ```java
 final class Source extends SimpleJavaFileObject {
@@ -108,36 +108,36 @@ final class Source extends SimpleJavaFileObject {
 }
 ```
 
-Đây là **snippet**; class đặt trong file Java có các import `java.net.URI` và `javax.tools.SimpleJavaFileObject`. URI đóng vai trò định danh file ảo như `string:///lesson/api/Greeter.java`. Tên source cần khớp quy tắc tên file của top-level public class/interface được biên dịch.
+This is a **snippet**; place the class in a Java file with `java.net.URI` and `javax.tools.SimpleJavaFileObject` imported. The URI acts as a virtual file identifier such as `string:///lesson/api/Greeter.java`. The source name must match the filename rules for the top-level public class/interface being compiled.
 
-### 4.2. Thu class output trong RAM
+### 4.2. Capturing Class Output in RAM
 
-`JavaFileManager.getJavaFileForOutput(...)` quyết định compiler ghi `.class` ở đâu. Nếu muốn bytecode nằm trong RAM, có thể trả object `Kind.CLASS` với `openOutputStream()` ghi vào `ByteArrayOutputStream`.
+`JavaFileManager.getJavaFileForOutput(...)` determines where the compiler writes `.class` files. To keep bytecode in RAM, return a `Kind.CLASS` object whose `openOutputStream()` writes into a `ByteArrayOutputStream`.
 
-Một bản `ForwardingJavaFileManager` thường bọc `StandardJavaFileManager`, giữ các hành vi mặc định rồi **override những điểm cần thiết**:
+A `ForwardingJavaFileManager` typically wraps `StandardJavaFileManager`, preserving default behaviors and **overriding only the required hooks**:
 
-- `getJavaFileForOutput`: bắt class bytes được sinh.
-- `getJavaFileForInput`: cung cấp class bytes *đã tồn tại* từ các lượt compile trước.
-- `list`: cho compiler liệt kê các class của package đang phân giải.
-- `inferBinaryName`: trả tên đầy đủ như `lesson.api.Greeter` cho một file class ảo do manager quản lý.
+- `getJavaFileForOutput`: captures generated class bytes.
+- `getJavaFileForInput`: supplies *pre-existing* class bytes from earlier compile passes.
+- `list`: lets the compiler enumerate classes in a package being resolved.
+- `inferBinaryName`: returns a fully qualified name like `lesson.api.Greeter` for a virtual class file managed by this manager.
 
-**Lỗi rất phổ biến:** chỉ override `getJavaFileForOutput` rồi tưởng compiler sau sẽ tự dùng các bytes cũ. Override đó chỉ quyết định **đầu ra của task hiện tại**, không tạo đầu vào của task mới.
+**Very common mistake:** overriding only `getJavaFileForOutput` and expecting a later compile to automatically see the previous bytes. That override governs only **the current task's output**, not a new task's inputs.
 
-`JavaFileManager` có thêm các API về module locations; ví dụ phía dưới tập trung vào **unnamed module / classpath** trên Java 17+. Đối với dự án JPMS, file manager phải quản lý module path và metadata module phù hợp chứ không thể chỉ gắn mọi thứ vào `CLASS_PATH`.
+`JavaFileManager` includes additional APIs for module locations; the example below focuses on **unnamed module / classpath** on Java 17+. For JPMS projects, the file manager must handle module paths and module metadata rather than placing everything onto `CLASS_PATH`.
 
-### 4.3. Thư viện nền tảng và JDK compiler
+### 4.3. Platform Libraries and JDK Compiler
 
-`ToolProvider.getSystemJavaCompiler()` trả compiler hệ thống khi runtime có implementation `jdk.compiler`; nó có thể trả `null` trong runtime image tối giản thiếu compiler. `javax.tools` là API được công bố bởi module `java.compiler`.
+`ToolProvider.getSystemJavaCompiler()` returns the system compiler when the runtime includes the `jdk.compiler` implementation; it can return `null` in a minimal runtime image lacking the compiler. `javax.tools` is the API exported by the `java.compiler` module.
 
-`--release 17` trong ví dụ xác định phiên bản **ngôn ngữ, class file và Java platform API** cho source. Option này **không tự cung cấp dependency ứng dụng** như `lesson.api.Greeter` hoặc thư viện bên ngoài.
+`--release 17` in the example specifies the **language version, class file version, and Java platform APIs** for the source. This option **does not supply application dependencies** such as `lesson.api.Greeter` or external libraries.
 
-## 5. Ví dụ chạy được hoàn toàn trong RAM: dependency thiếu, rồi có
+## 5. Complete Runnable In-RAM Example: Missing Dependency, Then Provided
 
-Ví dụ này tạo source của hai kiểu riêng, biên dịch `Greeter` trước, thử compile `Hello` khi không có dependency, sau đó cung cấp class bytes của `Greeter` qua `JavaFileManager` rồi compile lại. Cuối cùng một `ClassLoader` tải cả hai class từ RAM và gọi phương thức.
+This example creates sources for two separate types, compiles `Greeter` first, attempts to compile `Hello` without the dependency, then provides `Greeter`'s class bytes through `JavaFileManager` and compiles again. Finally, a `ClassLoader` loads both classes from RAM and invokes a method.
 
-**Yêu cầu:** JDK 17+, không cần Maven/Gradle, không tạo file `.java` hay `.class` cho hai kiểu sinh. Chỉ cần lưu **một file chạy thử** `MemoryDependencyDemo.java` để gọi Compiler API.
+**Requirements:** JDK 17+, no Maven/Gradle, no `.java` or `.class` files created for the two generated types. Save just **one test driver file** `MemoryDependencyDemo.java` to invoke the Compiler API.
 
-### 5.1. File MemoryDependencyDemo.java
+### 5.1. File `MemoryDependencyDemo.java`
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -166,7 +166,7 @@ import javax.tools.ToolProvider;
 
 public class MemoryDependencyDemo {
 
-    // Source Java ảo: không cần ghi ra filesystem.
+    // Virtual Java source: no need to write to filesystem.
     static final class Source extends SimpleJavaFileObject {
         private final String source;
 
@@ -183,7 +183,7 @@ public class MemoryDependencyDemo {
         }
     }
 
-    // Class ảo: ghi output vào RAM hoặc đọc bytecode dependency từ RAM.
+    // Virtual class: writes output to RAM or reads dependency bytecode from RAM.
     static final class Bytes extends SimpleJavaFileObject {
         final String binaryName;
         final ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -223,7 +223,7 @@ public class MemoryDependencyDemo {
         }
     }
 
-    // Nối class bytes cũ vào đường tra cứu input của compiler.
+    // Connects previous class bytes to the compiler's input lookup path.
     static final class MemoryManager
             extends ForwardingJavaFileManager<StandardJavaFileManager> {
 
@@ -307,7 +307,7 @@ public class MemoryDependencyDemo {
         }
     }
 
-    // Runtime: tải bytecode; đây không phải công cụ phân giải compile-time.
+    // Runtime: loads bytecode; this is not a compile-time resolver.
     static final class MemoryLoader extends ClassLoader {
         private final Map<String, byte[]> classes;
 
@@ -355,7 +355,7 @@ public class MemoryDependencyDemo {
                 manager.generated.forEach((name, file) ->
                         output.put(name, file.content()));
             }
-            // diagnostics được thu nhưng không in: output demo ổn định.
+            // diagnostics are collected but not printed: deterministic demo output.
             return ok;
         }
     }
@@ -407,16 +407,16 @@ public class MemoryDependencyDemo {
 }
 ```
 
-### 5.2. Biên dịch và chạy
+### 5.2. Compile and Run
 
-Đứng tại thư mục chứa `MemoryDependencyDemo.java`:
+From the directory containing `MemoryDependencyDemo.java`:
 
 ```bash
 javac MemoryDependencyDemo.java
 java MemoryDependencyDemo
 ```
 
-Output Java được kỳ vọng và đã kiểm chứng với JDK hiện đại hỗ trợ `--release 17`:
+Expected Java output verified on a modern JDK supporting `--release 17`:
 
 ```text
 api=true
@@ -425,23 +425,23 @@ implWithApi=true
 result=Hello, Lan
 ```
 
-Chương trình chỉ in kết quả `true/false`; nội dung compiler diagnostics sẽ khác nhau tùy phiên bản JDK nên không đưa vào stdout chuẩn. Hai lớp `lesson.api.Greeter` và `lesson.impl.Hello` thực sự được compile thành bytes trong RAM, không thành các file `.class` cạnh chương trình.
+The program prints only `true/false` results; compiler diagnostic wording varies by JDK version and is omitted from standard output. Both `lesson.api.Greeter` and `lesson.impl.Hello` are genuinely compiled into bytes in RAM, not into `.class` files beside the program.
 
-### 5.3. Đọc từng bước
+### 5.3. Step-by-Step Walkthrough
 
-**Bước 1: tạo API.** `compile(compiler, api, Map.of(), apiBytes)` dùng source của `Greeter`. Compiler không cần dependency ứng dụng, nên trả `true` và lưu `lesson.api.Greeter -> byte[]`.
+**Step 1: create the API.** `compile(compiler, api, Map.of(), apiBytes)` uses `Greeter`'s source. The compiler needs no application dependencies, so it returns `true` and stores `lesson.api.Greeter -> byte[]`.
 
-**Bước 2: thiếu API.** `compile(..., impl, Map.of(), missingBytes)` chỉ nhận source `Hello`. Do compiler không thấy `lesson.api.Greeter` từ file manager hoặc runtime classpath của demo, nó không giải được `implements`; kết quả `false`. Ở đây `apiBytes` có dữ liệu nhưng **không được truyền cho task 2**, nên hoàn toàn vô hình đối với nó.
+**Step 2: missing API.** `compile(..., impl, Map.of(), missingBytes)` receives only `Hello`'s source. Because the compiler cannot see `lesson.api.Greeter` from the file manager or the demo's runtime classpath, it cannot resolve `implements`; result is `false`. Here `apiBytes` holds data, yet **was not passed to task 2**, so it is completely invisible to it.
 
-**Bước 3: cấp API từ RAM.** `compile(..., impl, apiBytes, implBytes)` tạo `MemoryManager` với input class `Greeter`. Khi compiler tìm trong package `lesson.api`, `list` đưa ra class ảo, `inferBinaryName` trả đúng tên, và `getJavaFileForInput` có thể cung cấp bytecode khi compiler hỏi theo tên. Compilation thành công, sinh `Hello.class` vào `implBytes`.
+**Step 3: provide the API from RAM.** `compile(..., impl, apiBytes, implBytes)` constructs `MemoryManager` with `Greeter` as an input class. When the compiler searches package `lesson.api`, `list` yields the virtual class, `inferBinaryName` returns the right name, and `getJavaFileForInput` supplies bytecode when the compiler asks by name. Compilation succeeds, writing `Hello.class` into `implBytes`.
 
-**Bước 4: chạy.** `MemoryLoader` nhận cả `apiBytes` lẫn `implBytes`; JVM có thể định nghĩa `Greeter` và `Hello` trong cùng một loader. Reflection tạo instance và gọi `greet("Lan")`. Khi chỉ đưa `Hello` cho runtime loader mà bỏ `Greeter`, runtime vẫn có thể lỗi liên kết kiểu dù compile đã thành công.
+**Step 4: run.** `MemoryLoader` receives both `apiBytes` and `implBytes`; the JVM can define `Greeter` and `Hello` in the same loader. Reflection instantiates the class and calls `greet("Lan")`. Giving only `Hello` to the runtime loader without `Greeter` would still fail type linking at runtime even though compilation succeeded.
 
-**Ranh giới của ví dụ:** `MemoryManager` minh họa một use case classpath đơn giản. Nó không tự giải quyết annotation processing phức tạp, compilation với `module-info.java`, package conflicts, classloader isolation giữa nhiều tenant, hay vòng đời plugin production. Đây là cơ chế chuẩn cần mở rộng theo nhu cầu, không phải một framework hot-reload hoàn chỉnh.
+**Scope of the example:** `MemoryManager` illustrates a simple classpath use case. It does not by itself solve complex annotation processing, compilation with `module-info.java`, package conflicts, multi-tenant classloader isolation, or production plugin lifecycles. This is the standard mechanism to extend as needed, not a complete hot-reload framework.
 
-## 6. Cách đơn giản hơn nếu tất cả source được tạo cùng lúc
+## 6. Simpler Approach When All Sources Are Generated Together
 
-Nếu `Greeter` và `Hello` đều là chuỗi nguồn trong RAM và **không cần compile qua hai giai đoạn độc lập**, hãy truyền cả hai cho cùng một task:
+If `Greeter` and `Hello` are both source strings in RAM and **do not need two independent compilation stages**, pass both to the same task:
 
 ```java
 JavaCompiler.CompilationTask task = compiler.getTask(
@@ -455,13 +455,13 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 boolean ok = Boolean.TRUE.equals(task.call());
 ```
 
-Đây là đoạn **minh họa** đặt trong phương thức đã chuẩn bị `compiler`, `manager`, `diagnostics`, `apiSource` và `implementationSource`. Vì compiler nhận toàn bộ source trong cùng compilation unit set, nó có thể phân giải tham chiếu giữa các kiểu thông qua source hiện có. Không cần biến kết quả task trước thành input dependency.
+This is an **illustrative** snippet inside a method that has prepared `compiler`, `manager`, `diagnostics`, `apiSource`, and `implementationSource`. Because the compiler receives all sources in the same compilation unit set, it can resolve cross-type references directly from the available sources. No earlier task outputs need to be turned into input dependencies.
 
-Tuy nhiên, nếu tên class/package được sinh động và phụ thuộc lẫn nhau giữa nhiều đợt, bạn nên thiết kế **dependency graph** rõ ràng: compile các kiểu API/nền trước; cung cấp chúng cho các task sau; phát hiện chu trình hoặc gộp các kiểu có chu trình vào cùng task. Không giả định kết quả compiler tự lan truyền qua các task riêng biệt.
+However, if class/package names are dynamically generated and depend on one another across multiple batches, design an explicit **dependency graph**: compile base/API types first; supply them to later tasks; detect cycles or group mutually cyclic types into the same task. Do not assume compiler results propagate automatically across separate tasks.
 
-## 7. Dùng dependency trên ổ đĩa/JAR thay vì RAM
+## 7. Using Dependencies on Disk/JARs Instead of RAM
 
-Nếu dependency đã được biên dịch và đóng gói thành JAR hoặc thư mục class, `StandardJavaFileManager` có thể quản lý compile classpath. Đoạn minh họa:
+If dependencies are already compiled and packaged into JARs or class directories, `StandardJavaFileManager` can manage the compile classpath. Illustrative snippet:
 
 ```java
 try (StandardJavaFileManager manager =
@@ -481,52 +481,52 @@ try (StandardJavaFileManager manager =
 }
 ```
 
-Đây là **snippet**, không phải chương trình độc lập. Nó yêu cầu có các biến `compiler`, `diagnostics`, `sourceObject` và các đường dẫn dependency thực tế; cần import `java.nio.file.Path`, `java.util.List` cùng `javax.tools.*`. Với classpath trong file manager, javac sẽ tìm input ở những JAR/thư mục được cấu hình. `sourceObject` vẫn có thể nằm trong RAM; output cũng có thể được thu vào RAM nếu bọc manager bằng `ForwardingJavaFileManager` như ví dụ chính.
+This is a **snippet**, not a standalone program. It assumes variables `compiler`, `diagnostics`, `sourceObject`, and actual dependency paths exist, with imports `java.nio.file.Path`, `java.util.List`, and `javax.tools.*`. With the classpath configured on the file manager, `javac` searches those JARs/directories for inputs. `sourceObject` can still live in RAM; outputs can also be captured in RAM by wrapping the manager with `ForwardingJavaFileManager` as in the main example.
 
-Có thể dùng option `"--class-path", <chuỗi-đường-dẫn>` thay thế, với dấu phân cách hệ điều hành thích hợp (`File.pathSeparator`). **Đừng trộn hai cách cấu hình một cách khó kiểm soát**. Nếu cần nhiều dependency, kiểm tra chúng đã có đủ các transitive dependencies chưa, phiên bản classfile tương thích compiler và các package không trùng không mong muốn.
+Alternatively, you can use the `"--class-path", <path-string>` option with the OS-specific separator (`File.pathSeparator`). **Do not mix the two configuration mechanisms unpredictably**. When multiple dependencies are required, verify that transitive dependencies are included, classfile versions are compatible with the compiler, and unwanted duplicate packages do not exist.
 
-### 7.1. Gradle và Maven
+### 7.1. Gradle and Maven
 
-Trong dự án thực, để hạn chế sai khác giữa máy developer và CI:
-- **Gradle:** khai báo dependency trên cấu hình đúng (`implementation`, `compileOnly` hoặc các cấu hình dành cho plugin/compiler) rồi đưa **đường dẫn được Gradle resolve** vào compiler khi gọi nhúng `JavaCompiler`. Việc code chạy trong Gradle không tự bảo đảm `ToolProvider.getSystemJavaCompiler()` có cùng compile classpath với task `JavaCompile`.
-- **Maven:** dùng dependencies/plugin configuration để xác định những artifact có trên compile path; nếu ứng dụng chủ động gọi Compiler API tại runtime, chính ứng dụng cần nhận classpath/module path cho compilation task đó.
-- **Không xây classpath bằng cách quét bừa toàn bộ process:** điều này có thể khiến compile phụ thuộc những JAR tình cờ có trên máy, gây khác biệt giữa local và production.
-- **Khi source phải chạy trên Java release cụ thể:** dùng `--release` để khóa API nền tảng và bytecode, nhưng lưu ý `--release` **không** xác minh một dependency bên thứ ba được biên dịch ở release cao hơn.
+In real projects, to minimize differences between developer machines and CI:
+- **Gradle:** declare dependencies on the appropriate configuration (`implementation`, `compileOnly`, or configurations dedicated to plugins/compilers) and pass **the paths resolved by Gradle** into the embedded `JavaCompiler` call. Code running under Gradle does not automatically ensure `ToolProvider.getSystemJavaCompiler()` inherits the same compile classpath as the `JavaCompile` task.
+- **Maven:** use dependencies/plugin configuration to specify artifacts on the compile path; if the application invokes the Compiler API at runtime, the application itself must supply the classpath/module path to that compilation task.
+- **Do not build a classpath by blindly scanning the whole process:** this can cause compilation to depend on JARs accidentally present on a machine, causing divergence between local and production environments.
+- **When source must run on a specific Java release:** use `--release` to lock down platform APIs and bytecode, noting that `--release` **does not** downgrade or verify a third-party dependency compiled against a newer release if incompatible.
 
-## 8. Compile-time classpath khác runtime ClassLoader
+## 8. Compile-Time Classpath Differs from Runtime `ClassLoader`
 
-Giả sử plugin có `PluginApi` và `PluginImpl`. Compiler được cấp `PluginApi.class` qua một JAR hoặc file manager RAM để kiểm tra chữ ký. Khi ứng dụng muốn tạo `PluginImpl`, runtime loader cũng phải nhìn thấy `PluginApi` ở **cùng identity runtime** với plugin.
+Suppose a plugin has `PluginApi` and `PluginImpl`. The compiler is given `PluginApi.class` via a JAR or RAM file manager to check signatures. When the application instantiates `PluginImpl`, the runtime loader must also see `PluginApi` with the **same runtime identity** as the plugin.
 
-| Tình huống | Biên dịch | Khi chạy |
+| Scenario | Compilation | Runtime |
 | --- | --- | --- |
-| API và implementation cùng task, output đủ | Compiler giải tham chiếu trong source | Loader phải cung cấp cả hai class hoặc có API từ parent. |
-| API ở `.class` trong RAM nhưng chưa cung cấp file manager | Compiler không thấy dependency | Runtime loader có thể thấy API, nhưng compile vẫn thất bại. |
-| API có trong compiler classpath nhưng không có ở runtime | Compile có thể pass | JVM có thể báo `NoClassDefFoundError` khi liên kết/tải class cần API. |
-| API nằm trong hai defining loaders khác nhau | Compile có thể pass với một bản API | Ép kiểu/casting có thể thất bại vì hai `Class<?>` khác identity. |
-| API ở parent loader, implementation ở child loader | Compile cần API được cấp đúng | Child có thể delegate sang parent để dùng chung API, nếu loader được cấu hình phù hợp. |
+| API and implementation in the same task, complete output | Compiler resolves references across sources | Loader must provide both classes or inherit API from parent. |
+| API as `.class` in RAM not supplied to file manager | Compiler cannot see the dependency | Runtime loader may see API, yet compilation still fails. |
+| API on compiler classpath but absent at runtime | Compilation can pass | JVM can throw `NoClassDefFoundError` when linking/loading classes needing API. |
+| API present in two different defining loaders | Compilation can pass against one API copy | Casting can fail because two `Class<?>` objects have different identities. |
+| API in parent loader, implementation in child loader | Compilation needs API supplied properly | Child can delegate to parent to share API, if loader is configured properly. |
 
-Để tránh duplicate type, hãy giữ **một API contract chung** trong host/parent loader và cho generated implementation dùng đúng API đó. Không đóng gói lại cùng FQCN API vào classloader của plugin rồi kỳ vọng ép kiểu sang bản API ở host.
+To avoid duplicate types, keep **one shared API contract** in the host/parent loader and have generated implementations use that exact API. Do not package a duplicate copy of the same API FQCN inside the plugin's classloader and expect casts to the host's API type to succeed.
 
-Ví dụ dùng API được host định nghĩa:
+Example using a host-defined API:
 
 ```java
 ClassLoader parent = PluginApi.class.getClassLoader();
 ClassLoader generatedLoader = new GeneratedClassLoader(parent, classes);
 ```
 
-Đây chỉ là minh họa kiến trúc: `PluginApi` và `GeneratedClassLoader` là các kiểu do ứng dụng tự định nghĩa. `ClassLoader` chỉ giải quyết **runtime visibility**; khi compile implementation, file manager vẫn phải thấy `PluginApi` từ source/classpath/module path phù hợp.
+This is solely an architectural illustration: `PluginApi` and `GeneratedClassLoader` are application-defined types. `ClassLoader` solves only **runtime visibility**; when compiling the implementation, the file manager must still see `PluginApi` from the proper source/classpath/module path.
 
-**Không nhầm `getClassLoader(Location)` của `JavaFileManager` với việc cấp toàn bộ compiler dependencies:** API đó còn được dùng cho classloader của công cụ như annotation processors và có vai trò riêng. Trả một loader từ `getClassLoader` không thay thế việc hỗ trợ `getJavaFileForInput`/`list` để javac phân giải các kiểu source/classpath.
+**Do not confuse `JavaFileManager.getClassLoader(Location)` with supplying all compiler dependencies:** that method is also used for tool classloaders such as annotation processors and serves a distinct role. Returning a loader from `getClassLoader` does not replace implementing `getJavaFileForInput`/`list` for `javac` to resolve source/classpath types.
 
-## 9. Module path, JPMS và các lớp truy cập
+## 9. Module Path, JPMS, and Access Layers
 
-Nếu mã sinh là **named module** (`module-info.java`), compiler còn xét:
-- `module-info.java` với `requires` đến dependency module.
-- `exports` của package API được truy cập từ module khác.
-- Module path và việc resolve module trên location phù hợp.
-- Bản sao module/class không xung đột và các module có thể đọc nhau.
+If generated code is a **named module** (`module-info.java`), the compiler also checks:
+- `module-info.java` with `requires` pointing to dependency modules.
+- `exports` of API packages accessed by other modules.
+- Module path and module resolution on the appropriate locations.
+- Non-conflicting module/class copies and module readability.
 
-Ví dụ đơn giản về hợp đồng module:
+Simple example of a module contract:
 
 ```java
 module lesson.generated {
@@ -534,21 +534,21 @@ module lesson.generated {
 }
 ```
 
-Đây là **một snippet `module-info.java`**, chỉ hợp lệ khi có named module `lesson.api` cung cấp package cần thiết và module path được cấu hình đúng. Đối với SPI hoặc reflection xuyên module, `uses`/`provides`, `opens` hoặc quyền truy cập module có thể cần thiết tùy tình huống.
+This is a **`module-info.java` snippet**, valid only when a named module `lesson.api` exports the required package and the module path is configured properly. For SPI or cross-module reflection, `uses`/`provides`, `opens`, or module permissions may be needed depending on the scenario.
 
-**Đừng tự đưa mọi bytes ở named module vào `StandardLocation.CLASS_PATH` rồi coi như đã giải quyết JPMS.** File manager cần biểu diễn module locations khi compiler sử dụng module path; runtime có thể cần một `ModuleLayer` tương ứng. Ví dụ đầy đủ ở mục 5 **cố ý dùng unnamed-module/classpath** để tập trung vào dependency của mã sinh trong bộ nhớ.
+**Do not put all bytes of a named module onto `StandardLocation.CLASS_PATH` and assume JPMS is handled.** The file manager must represent module locations when the compiler uses the module path; the runtime may require a corresponding `ModuleLayer`. The complete example in Section 5 **intentionally uses unnamed-module/classpath** to focus on in-memory dependencies of generated code.
 
-## 10. Nhìn thấy kiểu và visibility của thành viên là hai chuyện khác nhau
+## 10. Type Visibility and Member Visibility Are Different Things
 
-Có file `lesson.api.Greeter.class` trong compile classpath không đồng nghĩa với việc code ở mọi package đều truy cập được mọi class/member.
+Having `lesson.api.Greeter.class` on the compile classpath does not mean code in every package can access every class or member.
 
-Java vẫn kiểm tra:
-- Class top-level `public` hay package-private.
-- Method/constructor `public`, `protected`, package-private hay `private`.
-- Tương thích kiểu của generic, overload và khả năng assign.
-- `exports`/`requires` khi dùng named modules.
+Java still enforces:
+- Whether a top-level class is `public` or package-private.
+- Whether methods/constructors are `public`, `protected`, package-private, or `private`.
+- Generic type compatibility, overload resolution, and assignability.
+- `exports`/`requires` when using named modules.
 
-Ví dụ:
+Example:
 
 ```java
 package lesson.api;
@@ -560,13 +560,13 @@ class InternalHelper {
 }
 ```
 
-Nếu `lesson.impl.Hello` ở package khác cố gọi `lesson.api.InternalHelper.version()`, compiler có thể tìm thấy classfile nhưng **vẫn báo lỗi truy cập** vì class không `public`. Đây không phải lỗi thiếu classpath; phải sửa thiết kế API/visibility phù hợp, không “hack” file manager để bỏ qua quy tắc ngôn ngữ.
+If `lesson.impl.Hello` in another package tries to call `lesson.api.InternalHelper.version()`, the compiler can find the classfile and **still report an access error** because the class is not `public`. This is not a missing-classpath bug; fix the API/visibility design rather than "hacking" the file manager to bypass language rules.
 
-Một tình huống khác là tên lớp được resolve đúng nhưng runtime loader không thể định nghĩa dependency. Compile thành công chưa chứng minh runtime binary compatibility; cần kiểm tra sau khi tải/liên kết class.
+Another scenario is when class names resolve properly, yet the runtime loader cannot define a dependency. Compilation success does not prove runtime binary compatibility; verify after loading and linking classes.
 
-## 11. Diagnostics, phiên bản mã sinh và khả năng tái lập
+## 11. Diagnostics, Generated Code Versioning, and Reproducibility
 
-Khi compile động, đừng chỉ trả về `boolean` mà không có thông tin lỗi. `DiagnosticCollector<JavaFileObject>` thu các chẩn đoán bao gồm `kind`, `code`, `lineNumber`, `columnNumber`, message. Một đoạn dùng sau `task.call()`:
+When compiling dynamically, do not return just a `boolean` without error details. `DiagnosticCollector<JavaFileObject>` captures diagnostics including `kind`, `code`, `lineNumber`, `columnNumber`, and messages. Snippet to use after `task.call()`:
 
 ```java
 for (var diagnostic : diagnostics.getDiagnostics()) {
@@ -582,75 +582,75 @@ for (var diagnostic : diagnostics.getDiagnostics()) {
 }
 ```
 
-Snippet này nằm trong phương thức có biến `diagnostics`. Với code thật, nên phân loại lỗi **không tìm thấy dependency**, **không truy cập được member**, **lỗi cú pháp**, **unsupported release**, **lỗi hệ file manager**; không chỉ đưa ra lời khuyên “thêm import”.
+This snippet lives inside a method that has a `diagnostics` variable. In real code, classify **missing dependency**, **inaccessible member**, **syntax error**, **unsupported release**, and **file manager system error**; do not merely suggest "add an import."
 
-Các lựa chọn đáng cố định:
-- `--release 17` (hoặc target release của ứng dụng) để giới hạn ngôn ngữ/bytecode/JDK API.
-- Compile classpath/module path từ danh sách dependency đã resolve có version ổn định.
-- Danh sách source, tên binary name và package không xung đột.
-- Encoding rõ ràng (`StandardCharsets.UTF_8` ở file manager).
-- Annotation processing rõ ràng: trong demo dùng `-proc:none` để không chạy processor từ classpath; production có thể cần processor được chọn có kiểm soát.
-- Một tác vụ biên dịch có thể có nhiều file output, gồm inner class như `Outer$Inner.class`; file manager nên lưu theo **tên binary đầy đủ**, không chỉ theo tên source ban đầu.
+Settings worth pinning down:
+- `--release 17` (or the application's target release) to constrain language/bytecode/JDK APIs.
+- Compile classpath/module path from a resolved dependency list with stable versions.
+- Non-conflicting source lists, binary names, and packages.
+- Explicit encoding (`StandardCharsets.UTF_8` on the file manager).
+- Explicit annotation processing: the demo uses `-proc:none` to avoid running processors from the classpath; production may need vetted processors under control.
+- One compilation task can emit multiple output files, including inner classes such as `Outer$Inner.class`; the file manager should store them by **full binary name**, not just the initial source name.
 
-Nếu API bytes dùng lại từ cache, key của cache nên xét **source content + compiler/release/options + dependency versions**. Cache chỉ theo tên class có thể cấp bytecode stale hoặc không tương thích khi kiểu phụ thuộc đổi chữ ký.
+If API bytes are reused from a cache, cache keys should include **source content + compiler/release/options + dependency versions**. Caching solely by class name can serve stale or incompatible bytecode when a dependent type changes signature.
 
-## 12. Bảng lỗi thường gặp
+## 12. Common Error Table
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Possible cause | How to check/fix |
 | --- | --- | --- |
-| `package lesson.api does not exist` | Compiler không thấy source/classfile của API | Cung cấp API cùng compilation task, hoặc classpath/file manager input hợp lệ. |
-| `cannot find symbol: class Greeter` | Tên/package sai, thiếu dependency, hoặc symbol không truy cập được | Đọc diagnostics, kiểm tra FQCN/visibility/module exports. |
-| Compile lượt 1 pass, lượt 2 fail | Bytecode lượt 1 chỉ nằm trong output Map | Truyền bytes vào file manager **đầu vào** của lượt 2. |
-| Override `getJavaFileForInput` nhưng vẫn không tìm thấy | Compiler còn cần liệt kê package/class | Bổ sung `list` và `inferBinaryName` phù hợp file manager của bạn. |
-| Compile pass, `ClassNotFoundException` khi gọi `loadClass` | Runtime loader không tìm thấy class theo tên | Xác minh map bytes/JAR và parent delegation. |
-| Compile pass, `NoClassDefFoundError` khi link | Dependency không có lúc runtime, hoặc class không thể được định nghĩa | Đưa đúng dependency vào loader/runtime, kiểm tra cause. |
-| `ClassCastException` giữa hai interface cùng FQCN | Interface được định nghĩa bởi hai class loader khác nhau | Chia sẻ contract từ loader thống nhất; tránh copy API. |
-| `IllegalAccessError` hoặc access problem | Thành viên/package không cho phép truy cập trong runtime | Kiểm tra Java access control và JPMS export/open phù hợp. |
-| `UnsupportedClassVersionError` | Bytes được compile cho Java release cao hơn JVM chạy | Đặt `--release` đúng target; chạy test với JVM target. |
-| Lỗi thất thường sau khi thay source | Cache bytecode cũ/loader cũ được giữ lại | Phiên bản hóa cache, tạo loader/layer mới theo vòng đời, không giả định JVM redefine class hiện có. |
-| `ToolProvider.getSystemJavaCompiler() == null` | Runtime image không có module compiler | Dùng JDK hoặc image có `jdk.compiler`, hoặc thiết kế compiler service riêng. |
-| Hai task dùng chung mutable manager và lỗi race | Trạng thái output/dependency bị thay đổi đồng thời | Tạo manager/task riêng cho mỗi compilation; đồng bộ map/cache đúng cách. |
+| `package lesson.api does not exist` | Compiler cannot see the API's source/classfile | Supply API in the same compilation task, or via valid classpath/input file manager. |
+| `cannot find symbol: class Greeter` | Wrong name/package, missing dependency, or inaccessible symbol | Read diagnostics; check FQCN/visibility/module exports. |
+| Pass 1 compiles, pass 2 fails | Pass 1 bytecode exists only in the output Map | Pass bytes into pass 2's **input** file manager. |
+| Overrode `getJavaFileForInput` yet still not found | Compiler also needs to list packages/classes | Implement `list` and `inferBinaryName` properly on your file manager. |
+| Compilation passes, `ClassNotFoundException` on `loadClass` | Runtime loader cannot find the class by name | Verify byte map/JAR and parent delegation. |
+| Compilation passes, `NoClassDefFoundError` during linking | Dependency missing at runtime, or class could not be defined | Provide the right dependency to loader/runtime and inspect cause. |
+| `ClassCastException` between two interfaces with the same FQCN | Interface defined by two different class loaders | Share contract from a single parent loader; avoid duplicating API. |
+| `IllegalAccessError` or access failure | Member/package disallows runtime access | Check Java access control and proper JPMS `exports`/`opens`. |
+| `UnsupportedClassVersionError` | Bytes compiled for a newer Java release than the running JVM | Set `--release` to the target; test on the target JVM. |
+| Intermittent failures after source updates | Stale bytecode cache or old loader retained | Version caches, create new loaders/layers per lifecycle, do not assume JVM redefines existing classes. |
+| `ToolProvider.getSystemJavaCompiler() == null` | Runtime image lacks the compiler module | Use a JDK or image containing `jdk.compiler`, or design an external compiler service. |
+| Two tasks share a mutable manager and hit races | Output/dependency state mutated concurrently | Create separate manager/task instances per compilation; synchronize shared maps/caches properly. |
 
-## 13. Checklist tích hợp production
+## 13. Production Integration Checklist
 
-1. **Xác định graph kiểu phụ thuộc:** các class sinh dùng interface/DTO nào, nguồn API là Java source, JAR hay RAM?
-2. **Quyết định compilation batches:** gộp source phụ thuộc nhau vào cùng task khi đơn giản; khi compile nhiều đợt, xuất bản snapshot dependency bytes sau mỗi lần thành công.
-3. **Xây file manager đọc và ghi rõ ràng:** phân biệt source input, classfile input, output; giữ đúng binary names/package/module locations.
-4. **Khóa target và dependency versions:** compiler version, `--release`, classpath/module path, encoding, processor config; chống cache stale.
-5. **Kiểm soát lỗi:** thu diagnostics; xử lý missing type, access lỗi, configuration failure; không dùng class outputs chưa hoàn chỉnh sau compile fail.
-6. **Chuẩn bị runtime loader:** cho generated code thấy cùng API contract như host; quản lý cache/loader lifetime, tránh rò rỉ memory.
-7. **Chạy smoke test thực sự:** compile các class có dependency, load chúng bằng loader dự kiến, khởi tạo và gọi một method; kiểm tra trường hợp thiếu dependency và class trùng.
-8. **Giới hạn code không tin cậy:** compile không tương đương sandbox. Annotation processor có thể thực thi trong compilation; tải/chạy generated bytecode có quyền process. Cần môi trường cách ly nếu source không đáng tin.
-9. **Lưu ý đa luồng:** không mặc định `JavaCompiler.CompilationTask` hay custom file manager giữ mutable maps là thread-safe; tách vòng đời task và đồng bộ dữ liệu chia sẻ.
-10. **Giữ mức trừu tượng hợp lý:** với plugin ổn định có thể dùng JAR trên classpath/module path; chỉ phát triển in-memory compiler/file manager khi có lợi ích thật về động học, latency hoặc vòng đời nội dung.
+1. **Map the dependency type graph:** which interfaces/DTOs do generated classes use, and are APIs sourced from Java source, JARs, or RAM?
+2. **Decide compilation batches:** combine interdependent sources into one task when simple; when compiling in stages, publish dependency byte snapshots after each successful pass.
+3. **Build a clean read/write file manager:** separate source input, classfile input, and output; preserve accurate binary names, packages, and module locations.
+4. **Pin target and dependency versions:** compiler version, `--release`, classpath/module path, encoding, and processor config; prevent stale caching.
+5. **Handle errors properly:** collect diagnostics; handle missing types, access errors, and configuration failures; discard incomplete class outputs after compile failure.
+6. **Prepare the runtime loader:** let generated code see the exact same API contract as the host; manage cache/loader lifetimes to avoid memory leaks.
+7. **Run real smoke tests:** compile classes with dependencies, load them with the intended loader, instantiate them, and invoke a method; test missing-dependency and duplicate-class cases.
+8. **Contain untrusted code:** compilation is not a sandbox. Annotation processors can execute during compilation; loaded/executed bytecode runs with process permissions. Use an isolated environment if source is untrusted.
+9. **Mind concurrency:** never assume `JavaCompiler.CompilationTask` or a custom file manager holding mutable maps is thread-safe; isolate task lifecycles and synchronize shared data.
+10. **Keep the right level of abstraction:** for stable plugins, use JARs on the classpath/module path; build an in-memory compiler/file manager only when dynamism, latency, or content lifecycle genuinely benefits.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Đã biên dịch `A` ra `byte[]` và cất trong `Map`. Khi biên dịch `B extends A` bằng `JavaCompiler` task mới, `B` sẽ tự tìm thấy `A` chứ?
+**Question 1.** You compiled `A` to `byte[]` and stored it in a `Map`. When compiling `B extends A` in a new `JavaCompiler` task, will `B` automatically find `A`?
 
-**Đáp án:** Không. Phải cấp `A` như source trong task hoặc classfile input từ `JavaFileManager`/classpath/module path.
+**Answer:** No. You must supply `A` as source in the task or as classfile input via `JavaFileManager`/classpath/module path.
 
-**Câu 2.** Chỉ override `getJavaFileForOutput` của `ForwardingJavaFileManager` đủ để compiler sau nhìn thấy output trước không?
+**Question 2.** Is overriding only `getJavaFileForOutput` on `ForwardingJavaFileManager` enough for a later compiler pass to see earlier output?
 
-**Đáp án:** Không. Nó quản lý output. Để cung cấp input class ở RAM, cần hỗ trợ truy vấn tìm kiếm phù hợp như `getJavaFileForInput`, `list`, `inferBinaryName`.
+**Answer:** No. That manages output. To provide in-RAM class inputs, support lookup queries such as `getJavaFileForInput`, `list`, and `inferBinaryName`.
 
-**Câu 3.** Compiler thấy `Greeter.class` qua file manager và biên dịch `Hello` thành công. Tại sao chạy có thể còn lỗi?
+**Question 3.** The compiler sees `Greeter.class` via the file manager and compiles `Hello` successfully. Why can runtime execution still fail?
 
-**Đáp án:** Runtime loader có thể thiếu bytes của `Greeter`/`Hello`, dùng sai API identity hoặc thiếu dependency khác. Compile-time visibility không đảm bảo runtime visibility.
+**Answer:** The runtime loader might lack `Greeter`/`Hello` bytes, use a conflicting API identity, or lack another dependency. Compile-time visibility does not guarantee runtime visibility.
 
-**Câu 4.** Hai classloader định nghĩa riêng class có cùng tên `lesson.api.Greeter`. Có thể coi đó là cùng kiểu vì tên như nhau không?
+**Question 4.** Two classloaders independently define a class named `lesson.api.Greeter`. Can they be treated as the same type because the names match?
 
-**Đáp án:** Không. JVM phân biệt theo tên binary và defining loader; cần dùng chung service/API contract khi giao tiếp.
+**Answer:** No. The JVM distinguishes types by binary name and defining loader; use a shared service/API contract when communicating.
 
-**Câu 5.** Khi có `module-info.java` và dependency named module, chỉ thêm bytes vào `CLASS_PATH` có đủ không?
+**Question 5.** When using `module-info.java` and named module dependencies, is adding bytes only to `CLASS_PATH` sufficient?
 
-**Đáp án:** Không nhất thiết. Compiler và runtime còn phải tuân thủ module path, `requires`, `exports` và module layer phù hợp.
+**Answer:** Not necessarily. Both compiler and runtime must also respect module path, `requires`, `exports`, and appropriate module layers.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, source units, diagnostics và file manager.
-- [Java SE 17 — JavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaFileManager.html): các API tìm `JavaFileObject` và class input/output.
-- [Java SE 17 — ForwardingJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): decorator cho manager chuẩn.
-- [Java SE 17 — StandardJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): đường tìm kiếm classpath/module path và các input file.
-- [Java SE 17 — ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): compiler hệ thống.
-- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): nạp class, parent delegation và định nghĩa runtime type.
+- [Java SE 17 — JavaCompiler](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, source units, diagnostics, and file managers.
+- [Java SE 17 — JavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/JavaFileManager.html): APIs for finding `JavaFileObject` instances and class input/output.
+- [Java SE 17 — ForwardingJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): decorator for the standard manager.
+- [Java SE 17 — StandardJavaFileManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): classpath/module path search locations and input files.
+- [Java SE 17 — ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/tools/ToolProvider.html): system compiler.
+- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): class loading, parent delegation, and runtime type definition.

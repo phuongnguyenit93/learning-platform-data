@@ -1,20 +1,20 @@
-# Tạo JAR, manifest và executable JAR trong Java 27
+# Creating JARs, manifests, and executable JARs in Java 27
 
-Khi phát triển bằng Java 27, mã nguồn `.java` được biên dịch thành các tệp `.class`. Để phân phối ứng dụng hoặc thư viện, cách thông dụng là **đóng gói các class và tài nguyên vào tệp Java Archive (JAR)**. Một JAR có thể là thư viện được ứng dụng khác sử dụng, hoặc là **executable JAR** có điểm vào để chạy bằng `java -jar`.
+When developing with Java 27, `.java` source code is compiled into `.class` files. To distribute an application or library, the standard approach is **packaging classes and resources into a Java Archive (JAR) file**. A JAR can be a library used by other applications, or an **executable JAR** with an entry point runnable via `java -jar`.
 
-Bài thuộc chương **Module và đóng gói thư viện**, tập trung vào công cụ `jar`, tệp manifest `META-INF/MANIFEST.MF`, cách tạo executable JAR, tổ chức dependency và phân biệt JAR chạy trên **class path** với **modular JAR** trên **module path**. Các hướng dẫn ưu tiên API và công cụ còn phù hợp với Java SE 27, tránh những cách triển khai đã lỗi thời.
+This lesson belongs to the **Modules and Library Packaging** chapter, focusing on the `jar` tool, the `META-INF/MANIFEST.MF` manifest file, creating executable JARs, organizing dependencies, and distinguishing JARs run on the **class path** from **modular JARs** on the **module path**. Guidelines prefer APIs and tools current in Java SE 27, avoiding outdated deployment practices.
 
-## 1. JAR là gì và dùng khi nào?
+## 1. What is a JAR and when is it used?
 
-JAR là định dạng lưu trữ dựa trên ZIP. Nó có thể chứa:
+A JAR is a ZIP-based archive format. It can contain:
 
-- Các tệp `.class` đã biên dịch.
-- Tài nguyên như `.properties`, `.txt`, biểu tượng, mẫu văn bản.
-- Metadata trong `META-INF/MANIFEST.MF`.
-- Metadata dịch vụ trong `META-INF/services/` khi dùng cơ chế `ServiceLoader` trên class path.
-- `module-info.class` nếu đây là modular JAR được tạo từ module có mô tả tường minh.
+- Compiled `.class` files.
+- Resources such as `.properties`, `.txt`, icons, and text templates.
+- Metadata in `META-INF/MANIFEST.MF`.
+- Service metadata in `META-INF/services/` when using `ServiceLoader` on the class path.
+- `module-info.class` if it is a modular JAR built from a module with an explicit descriptor.
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ~~~text
 hello.jar
@@ -28,32 +28,32 @@ hello.jar
     └── banner.txt
 ~~~
 
-JAR tiện hơn phân phối nhiều class rời vì ứng dụng, thư viện và tài nguyên liên quan được gom trong cùng archive. Tuy nhiên, **JAR không tự động bao gồm thư viện phụ thuộc** và **JAR không phải tệp thực thi native** của Windows, Linux hoặc macOS. Executable JAR vẫn cần một môi trường Java phù hợp để khởi chạy.
+A JAR is more convenient than distributing many loose class files because the application, library, and related resources are bundled into a single archive. However, **a JAR does not automatically include dependency libraries** and **a JAR is not a native executable** on Windows, Linux, or macOS. An executable JAR still needs an appropriate Java runtime environment to launch.
 
-### 1.1. Phân biệt các loại JAR
+### 1.1. Distinguishing JAR types
 
-| Khái niệm | Ý nghĩa | Cách sử dụng thường gặp |
+| Concept | Meaning | Common usage |
 |---|---|---|
-| Library JAR | Chứa mã thư viện cho dự án khác gọi | Thêm vào class path hoặc module path phù hợp |
-| Executable JAR | Có metadata chọn class khởi động, nhất là `Main-Class` | `java -jar app.jar` |
-| Modular JAR | Có `module-info.class` tại gốc archive theo quy tắc module | `java --module-path ... --module ...` |
-| Automatic module | JAR không có mô tả module tường minh nhưng được đặt trên module path | Dùng tên automatic module; là bước tích hợp với JPMS |
-| Multi-release JAR | Chứa phiên bản class theo mức Java dưới `META-INF/versions/N` | Dùng khi thư viện phải thích nghi với nhiều mức Java |
+| Library JAR | Contains library code called by other projects | Added to the appropriate class path or module path |
+| Executable JAR | Has metadata selecting a startup class, especially `Main-Class` | `java -jar app.jar` |
+| Modular JAR | Has `module-info.class` at archive root per module rules | `java --module-path ... --module ...` |
+| Automatic module | JAR without explicit module descriptor placed on the module path | Uses automatic module name; integration step for JPMS |
+| Multi-release JAR | Contains Java-version-specific classes under `META-INF/versions/N` | Used when a library must adapt to multiple Java levels |
 
-Một JAR **có thể đồng thời** mang nhiều thuộc tính; ví dụ một modular JAR vẫn có thể có main class. Không nên coi “executable” và “modular” là hai định dạng file loại trừ lẫn nhau.
+A single JAR **can simultaneously** carry multiple properties; for instance, a modular JAR can also have a main class. Do not treat "executable" and "modular" as mutually exclusive file formats.
 
-### 1.2. Công cụ hiện hành
+### 1.2. Current tools
 
-| Công cụ | Công dụng |
+| Tool | Purpose |
 |---|---|
-| `javac` | Biên dịch Java source sang class |
-| `jar` | Tạo, cập nhật, liệt kê, giải nén, kiểm tra và mô tả JAR |
-| `java` | Khởi chạy class, executable JAR hoặc module |
-| `jdeps` | Phân tích dependency ở mức class/package/module |
-| `jlink` | Tạo runtime image chuyên biệt từ các module phù hợp |
-| `jpackage` | Tạo gói phân phối ứng dụng cho hệ điều hành |
+| `javac` | Compiles Java source into classes |
+| `jar` | Creates, updates, lists, extracts, validates, and describes JARs |
+| `java` | Launches classes, executable JARs, or modules |
+| `jdeps` | Analyzes dependencies at class/package/module level |
+| `jlink` | Creates custom runtime images from eligible modules |
+| `jpackage` | Creates OS-specific application distribution packages |
 
-Để làm bài này, cần **JDK 27** có `javac`, `jar` và `java` trên command line. Có thể kiểm tra:
+To follow this lesson, you need **JDK 27** with `javac`, `jar`, and `java` on the command line. You can verify:
 
 ~~~shell
 java --version
@@ -61,11 +61,11 @@ javac --version
 jar --version
 ~~~
 
-Các ví dụ giả định đang đứng tại thư mục gốc dự án và các lệnh biên dịch chạy trên JDK 27. Nếu ứng dụng chỉ dùng tính năng thuộc mức Java thấp hơn, hãy lựa chọn `--release` tương ứng theo chính sách hỗ trợ của sản phẩm.
+Examples assume you are at the project root directory and compilation commands run on JDK 27. If an application only uses features from an earlier Java level, choose `--release` accordingly per your product's support policy.
 
-## 2. Cấu trúc dự án mẫu: mã nguồn và tài nguyên
+## 2. Sample project layout: source code and resources
 
-Tạo một ứng dụng rất nhỏ theo cấu trúc:
+Create a minimal application with the structure:
 
 ~~~text
 hello-project/
@@ -78,8 +78,8 @@ hello-project/
 │   └── app/
 │       └── banner.txt
 ├── build/
-│   └── classes/         (sinh sau khi biên dịch)
-└── dist/                (chứa JAR đầu ra)
+│   └── classes/         (generated after compile)
+└── dist/                (holds output JARs)
 ~~~
 
 File `src/com/example/app/Main.java`:
@@ -115,41 +115,41 @@ public class Main {
 }
 ~~~
 
-File `resources/app/banner.txt` (lưu bằng UTF-8):
+File `resources/app/banner.txt` (saved as UTF-8):
 
 ~~~text
 Xin chào Java 27
 ~~~
 
-Trong ví dụ này, `Main` chỉ đọc một tài nguyên nhỏ đã biết. Trong ứng dụng thật, không nên dùng `readAllBytes()` trên nội dung rất lớn hoặc từ nguồn không kiểm soát mà không có giới hạn kích thước.
+In this example, `Main` only reads a small known resource. In real applications, do not call `readAllBytes()` on very large content or uncontrolled sources without size limits.
 
-### 2.1. Vì sao cần đường dẫn class và tài nguyên đúng?
+### 2.1. Why do class and resource paths need to match?
 
-Từ khai báo:
+From the declaration:
 
 ~~~java
 package com.example.app;
 ~~~
 
-class sau biên dịch phải có đường dẫn tương ứng:
+the compiled class must have the corresponding path:
 
 ~~~text
 com/example/app/Main.class
 ~~~
 
-Điều này độc lập với vị trí tệp nguồn lúc viết; Java class loader tìm class theo tên đầy đủ và cấu trúc bên trong class path hoặc module.
+This is independent of where the source file was stored when authored; the Java class loader locates classes by qualified name and the directory structure inside the class path or module.
 
-Tương tự, lệnh:
+Similarly, the call:
 
 ~~~java
 Main.class.getResourceAsStream("/app/banner.txt")
 ~~~
 
-tìm tài nguyên `app/banner.txt` tại **gốc đường dẫn tài nguyên**, không tìm theo thư mục làm việc của hệ điều hành. Vì vậy, khi tạo JAR phải đóng gói thêm thư mục `resources` với nội dung ở đúng vị trí.
+looks for `app/banner.txt` at the **root of the resource path**, not relative to the OS working directory. Therefore, when creating the JAR, the `resources` directory must be packaged so its contents sit at the right location.
 
-## 3. Biên dịch trước khi tạo JAR
+## 3. Compiling before creating a JAR
 
-Từ thư mục `hello-project`, tạo hai thư mục đầu ra:
+From the `hello-project` directory, create the two output directories:
 
 **Linux/macOS:**
 
@@ -163,104 +163,104 @@ mkdir -p build/classes dist
 New-Item -ItemType Directory -Force build/classes, dist
 ~~~
 
-Biên dịch bằng lệnh hoàn chỉnh trên một dòng (dùng được trong PowerShell, Bash hoặc Zsh):
+Compile with a complete single-line command (works in PowerShell, Bash, or Zsh):
 
 ~~~shell
 javac --release 27 -encoding UTF-8 -d build/classes src/com/example/app/Main.java
 ~~~
 
-Các thành phần:
+Components:
 
-- `--release 27`: nhắm tới API, ngôn ngữ và định dạng class của Java 27.
-- `-encoding UTF-8`: diễn giải nội dung source code theo UTF-8.
-- `-d build/classes`: đặt class biên dịch trong thư mục đích, giữ cấu trúc package.
+- `--release 27`: targets Java 27 APIs, language rules, and class-file format.
+- `-encoding UTF-8`: interprets source file contents as UTF-8.
+- `-d build/classes`: places compiled classes in the destination directory, preserving package structure.
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 build/classes/com/example/app/Main.class
 ~~~
 
-### 3.1. Kiểm tra trước khi đóng gói
+### 3.1. Testing before packaging
 
-Trên **Linux/macOS**, có thể chạy khi tài nguyên nằm trên class path:
+On **Linux/macOS**, you can run with resources on the class path:
 
 ~~~shell
 java --class-path "build/classes:resources" com.example.app.Main An
 ~~~
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ~~~powershell
 java --class-path "build/classes;resources" com.example.app.Main An
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào Java 27, An!
 ~~~
 
-Dấu phân tách **nhiều đường dẫn** trong class path là `:` trên Linux/macOS và `;` trên Windows. Đây là khác biệt của **tùy chọn class path**, không phải cú pháp bên trong file JAR.
+The separator for **multiple paths** on the class path is `:` on Linux/macOS and `;` on Windows. This is a difference in the **class path option**, not the syntax inside a JAR file.
 
-Nếu thử chạy chỉ với `build/classes`, chương trình sẽ không tìm được `/app/banner.txt`. Đây là lỗi thiếu resource trên class path, không phải lỗi biên dịch Java.
+If you try running with only `build/classes`, the program will fail to find `/app/banner.txt`. That is a missing resource on the class path, not a Java compilation error.
 
-## 4. Công cụ jar và các thao tác cơ bản
+## 4. The `jar` tool and basic operations
 
-`jar` là công cụ đi kèm JDK để tạo và quản lý archive. Các option dạng dài thường dễ đọc và tránh nhầm lẫn hơn tổ hợp ký tự ngắn.
+`jar` is the JDK tool for creating and managing archives. Long-form options are generally easier to read and less error-prone than short-letter combinations.
 
-| Tác vụ | Cú pháp |
+| Task | Syntax |
 |---|---|
-| Tạo archive | `jar --create --file app.jar ...` |
-| Liệt kê | `jar --list --file app.jar` |
-| Cập nhật | `jar --update --file app.jar ...` |
-| Giải nén | `jar --extract --file app.jar ...` |
-| Mô tả module | `jar --describe-module --file app.jar` |
-| Kiểm tra cấu trúc archive | `jar --validate --file app.jar` |
-| Xem trợ giúp | `jar --help` |
+| Create archive | `jar --create --file app.jar ...` |
+| List contents | `jar --list --file app.jar` |
+| Update | `jar --update --file app.jar ...` |
+| Extract | `jar --extract --file app.jar ...` |
+| Describe module | `jar --describe-module --file app.jar` |
+| Validate archive structure | `jar --validate --file app.jar` |
+| View help | `jar --help` |
 
-Các option dạng ngắn `-c`, `-t`, `-u`, `-x`, `-f` vẫn tồn tại, nhưng ví dụ này sử dụng dạng dài để trình bày rõ tác vụ.
+Short options `-c`, `-t`, `-u`, `-x`, `-f` still exist, though these examples use long options to show tasks clearly.
 
-### 4.1. Tạo library JAR cơ bản
+### 4.1. Creating a basic library JAR
 
-Nếu chỉ muốn đóng gói class:
+If you only want to package classes:
 
 ~~~shell
 jar --create --file dist/hello-library.jar -C build/classes .
 ~~~
 
-Ý nghĩa `-C build/classes .`:
+Meaning of `-C build/classes .`:
 
-1. Dùng `build/classes` làm thư mục gốc tạm thời cho các file được đóng gói.
-2. Thêm mọi nội dung của thư mục đó vào JAR.
-3. Tạo tên entry dựa trên đường dẫn tương đối, ví dụ `com/example/app/Main.class`.
+1. Temporarily change directory to `build/classes` as the root for packaged files.
+2. Add all contents of that directory into the JAR.
+3. Create entry names based on relative paths, e.g., `com/example/app/Main.class`.
 
-Không viết:
+Do not write:
 
 ~~~shell
-# Không nên: dễ đưa cả tiền tố build/classes vào archive.
+# Avoid: easily puts the build/classes prefix inside the archive.
 jar --create --file dist/wrong.jar build/classes
 ~~~
 
-Vì archive kiểu này có thể chứa:
+Because an archive built that way can contain:
 
 ~~~text
 build/classes/com/example/app/Main.class
 ~~~
 
-trong khi class loader cần:
+whereas the class loader expects:
 
 ~~~text
 com/example/app/Main.class
 ~~~
 
-### 4.2. Liệt kê các entry trong JAR
+### 4.2. Listing entries in a JAR
 
 ~~~shell
 jar --list --file dist/hello-library.jar
 ~~~
 
-Đầu ra thường có:
+Typical output includes:
 
 ~~~text
 META-INF/
@@ -271,41 +271,41 @@ com/example/app/
 com/example/app/Main.class
 ~~~
 
-Lệnh `--list` xem cấu trúc archive mà không yêu cầu giải nén.
+`--list` inspects archive structure without requiring extraction.
 
-### 4.3. Giải nén vào thư mục được kiểm soát
+### 4.3. Extracting into a controlled directory
 
-Trên JDK 27:
+On JDK 27:
 
 ~~~shell
 jar --extract --file dist/hello-library.jar --dir extracted
 ~~~
 
-Khi thao tác với archive từ nguồn không tin cậy, cần đánh giá rủi ro path traversal, overwrite, số lượng entry và ZIP bomb trước khi tự động giải nén. `jar --validate` cung cấp một số kiểm tra cấu trúc nhưng **không thay thế** chính sách bảo mật khi xử lý nội dung không tin cậy.
+When working with archives from untrusted sources, evaluate risks of path traversal, overwrites, entry counts, and ZIP bombs before automating extraction. `jar --validate` provides some structural checks, but **does not replace** security policies when handling untrusted content.
 
-## 5. Tạo executable JAR bằng --main-class
+## 5. Creating an executable JAR with `--main-class`
 
-Bây giờ tạo JAR vừa có class vừa có resource và khai báo main class:
+Now create a JAR containing both classes and resources and declare the main class:
 
 ~~~shell
 jar --create --file dist/hello.jar --main-class com.example.app.Main -C build/classes . -C resources .
 ~~~
 
-Với cú pháp trên:
+In this command:
 
-- `--create`: tạo JAR.
-- `--file dist/hello.jar`: chọn đường dẫn đầu ra.
-- `--main-class com.example.app.Main`: khai báo class điểm vào.
-- `-C build/classes .`: đóng gói toàn bộ class theo đúng package.
-- `-C resources .`: đóng gói resource `app/banner.txt`.
+- `--create`: creates the JAR.
+- `--file dist/hello.jar`: selects the output path.
+- `--main-class com.example.app.Main`: declares the entry-point class.
+- `-C build/classes .`: packages all classes under proper package paths.
+- `-C resources .`: packages resource `app/banner.txt`.
 
-Liệt kê:
+List contents:
 
 ~~~shell
 jar --list --file dist/hello.jar
 ~~~
 
-Nội dung chính dự kiến:
+Expected key entries:
 
 ~~~text
 META-INF/
@@ -314,62 +314,62 @@ com/example/app/Main.class
 app/banner.txt
 ~~~
 
-Thứ tự và sự hiện diện của các entry thư mục có thể khác nhau; phần quan trọng là tên class và resource nằm đúng vị trí.
+The order and presence of directory entries may vary; what matters is that class and resource names sit in the right locations.
 
-### 5.1. Chạy executable JAR
+### 5.1. Running an executable JAR
 
 ~~~shell
 java -jar dist/hello.jar An
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào Java 27, An!
 ~~~
 
-Đây là **executable JAR** vì JAR có metadata chỉ ra điểm vào phù hợp và chứa class/tài nguyên cần thiết cho ví dụ.
+This is an **executable JAR** because the JAR has metadata pointing to an appropriate entry point and contains the classes/resources needed by the example.
 
-**Tham số sau tên JAR** như `An` được truyền vào mảng `String[] args` của `main`. Còn tùy chọn JVM nên đặt trước `-jar` khi cần cấu hình runtime:
+**Arguments after the JAR name**, such as `An`, are passed into `main`'s `String[] args` array. JVM options should be placed before `-jar` when configuring the runtime:
 
 ~~~shell
 java -Dapp.mode=demo -jar dist/hello.jar An
 ~~~
 
-### 5.2. Main-Class phải là tên class đầy đủ
+### 5.2. `Main-Class` must be the fully qualified class name
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 Main-Class: com.example.app.Main
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~text
 Main-Class: Main.class
 Main-Class: com/example/app/Main.class
 ~~~
 
-Giá trị cần là **binary name của class**, dùng dấu chấm phân cách package và không có phần mở rộng `.class`.
+The value must be the **binary name of the class**, using dots to separate package components and omitting the `.class` extension.
 
-Để ví dụ dễ tương thích, điểm vào sử dụng chữ ký truyền thống:
+For broad compatibility in the example, the entry point uses the traditional signature:
 
 ~~~java
 public static void main(String[] args)
 ~~~
 
-Đây vẫn là một cách hợp lệ và rõ ràng để xác định điểm vào cho ứng dụng Java 27.
+This remains a valid and clear way to define the entry point for Java 27 applications.
 
-## 6. Manifest: metadata nằm trong META-INF/MANIFEST.MF
+## 6. Manifest: metadata inside `META-INF/MANIFEST.MF`
 
-Manifest là tệp metadata đặt trong archive theo tên:
+The manifest is a metadata file stored in the archive at:
 
 ~~~text
 META-INF/MANIFEST.MF
 ~~~
 
-Một manifest cho ví dụ `hello.jar` có thể chứa:
+A manifest for `hello.jar` might contain:
 
 ~~~text
 Manifest-Version: 1.0
@@ -378,37 +378,37 @@ Main-Class: com.example.app.Main
 
 ~~~
 
-Dòng `Created-By` chỉ là ví dụ metadata; giá trị thực có thể do công cụ `jar` tạo và không cần giống nội dung minh họa.
+The `Created-By` line is just example metadata; the actual value generated by `jar` may vary and does not need to match the illustration.
 
-### 6.1. Một số thuộc tính quan trọng
+### 6.1. Several important attributes
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `Manifest-Version` | Phiên bản định dạng manifest, thường là `1.0` |
-| `Main-Class` | Class có điểm vào khi chạy `java -jar` |
-| `Class-Path` | Danh sách relative URL đến thư viện hoặc thư mục phụ thuộc trên class path |
-| `Automatic-Module-Name` | Gợi ý tên automatic module nếu JAR không có module descriptor được đặt trên module path |
-| `Multi-Release` | Đánh dấu JAR có các phiên bản class/resource theo mức Java khi giá trị là `true` |
-| `Implementation-Title` | Thông tin mô tả implementation |
-| `Implementation-Version` | Phiên bản implementation trong metadata |
-| `Implementation-Vendor` | Thông tin đơn vị phát triển implementation |
+| `Manifest-Version` | Manifest format version, typically `1.0` |
+| `Main-Class` | Entry-point class when running `java -jar` |
+| `Class-Path` | Space-separated list of relative URLs to dependent libraries or directories on the class path |
+| `Automatic-Module-Name` | Suggests the automatic module name if a descriptorless JAR is placed on the module path |
+| `Multi-Release` | Marks a JAR as containing Java-level-specific classes/resources when set to `true` |
+| `Implementation-Title` | Descriptive implementation title |
+| `Implementation-Version` | Implementation version in metadata |
+| `Implementation-Vendor` | Implementation vendor/publisher info |
 
-Các thuộc tính này không phải toàn bộ thuộc tính được hỗ trợ bởi JAR spec. Nhiều mục đích như ký số, service provider và package sealing có quy tắc riêng.
+These are not all attributes supported by the JAR specification. Purposes such as digital signing, service providers, and package sealing have their own rules.
 
-### 6.2. Cú pháp manifest có quy tắc riêng
+### 6.2. Manifest syntax has its own rules
 
-Manifest **không phải** một tệp `.properties` thông thường, dù cùng có cặp tên–giá trị.
+A manifest is **not** an ordinary `.properties` file, even though both contain name–value pairs.
 
-Một manifest chính xác cần chú ý:
+A valid manifest requires attention to:
 
-1. Dùng mẫu `Tên-Thuộc-Tính: giá trị`, có **dấu cách sau dấu hai chấm**.
-2. `Manifest-Version: 1.0` nên đứng ở đầu manifest do ứng dụng tự tạo.
-3. Phần main section được kết thúc bởi **một dòng trống**.
-4. Tên thuộc tính không được lặp lại trong cùng section.
-5. Mỗi dòng vật lý tối đa **72 byte UTF-8**, không phải 72 ký tự Unicode.
-6. Khi giá trị dài phải xuống dòng, dòng nối tiếp phải bắt đầu bằng **một dấu cách** theo quy tắc của JAR manifest.
+1. Use `Attribute-Name: value`, with a **space after the colon**.
+2. `Manifest-Version: 1.0` should appear at the top of manually authored manifests.
+3. The main section ends with **a blank line**.
+4. Attribute names must not repeat within the same section.
+5. Each physical line is at most **72 UTF-8 bytes**, not 72 Unicode characters.
+6. When a long value wraps, continuation lines must begin with **a single space** per JAR manifest rules.
 
-Ví dụ nội dung manifest tự viết cho chương trình:
+Example of a hand-written manifest for a program:
 
 ~~~text
 Manifest-Version: 1.0
@@ -416,19 +416,19 @@ Main-Class: com.example.app.Main
 
 ~~~
 
-Nếu tạo file thủ công, đảm bảo file thực sự có ký tự xuống dòng kết thúc các thuộc tính và một dòng trống sau main section. Không dựa vào việc một trình soạn thảo hiển thị dòng trống như thế nào để suy luận nội dung byte; khi nghi ngờ, dùng API `java.util.jar.Manifest` hoặc công cụ build phù hợp để tạo metadata chuẩn.
+If creating the file manually, verify that the file actually ends attributes with a newline and has a blank line after the main section. Do not rely on how a text editor visually renders blank lines to infer byte contents; when in doubt, use the `java.util.jar.Manifest` API or an appropriate build tool to generate compliant metadata.
 
-### 6.3. Cảnh báo với UTF-8 BOM và dòng quá dài
+### 6.3. Warning about UTF-8 BOM and overly long lines
 
-Manifest sử dụng quy tắc UTF-8 cụ thể; phần mềm tạo manifest không nên thêm **BOM** trước `Manifest-Version`. Một BOM không mong muốn có thể khiến parser nhận sai tên thuộc tính đầu tiên.
+Manifests follow specific UTF-8 rules; authoring software must not prepend a **BOM** before `Manifest-Version`. An unwanted BOM can cause the parser to misread the first attribute name.
 
-Khi giá trị thuộc tính chứa nội dung dài hoặc ký tự Unicode, quy tắc 72 **byte** cần được áp dụng sau khi mã hóa UTF-8. Việc chia chuỗi theo số ký tự có thể sai đối với chữ tiếng Việt và các ký tự nhiều byte.
+When an attribute value contains long text or Unicode characters, the 72-**byte** limit must be applied after UTF-8 encoding. Splitting strings by character count can be wrong for Vietnamese text and other multi-byte characters.
 
-Với manifest có nhiều thuộc tính động, nên để công cụ `jar` hoặc thư viện build đảm nhiệm việc tạo định dạng hợp lệ.
+For manifests with many dynamic attributes, let the `jar` tool or build libraries handle valid formatting.
 
-## 7. Chỉ định manifest thủ công bằng --manifest
+## 7. Specifying a custom manifest with `--manifest`
 
-Nếu muốn kiểm soát các thuộc tính, tạo file manifest ở ngoài archive trước, ví dụ `app.mf`:
+To control attributes, create an external manifest file first, e.g., `app.mf`:
 
 ~~~text
 Manifest-Version: 1.0
@@ -438,67 +438,67 @@ Implementation-Version: 1.0.0
 
 ~~~
 
-Sau đó dùng:
+Then run:
 
 ~~~shell
 jar --create --file dist/hello-with-manifest.jar --manifest app.mf -C build/classes . -C resources .
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java -jar dist/hello-with-manifest.jar An
 ~~~
 
-Khi dùng `--manifest app.mf`, công cụ `jar` thêm/ghép metadata manifest theo cú pháp mà nó hỗ trợ. Đừng ghi trực tiếp một `META-INF/MANIFEST.MF` bất kỳ vào archive đồng thời lại chỉ định metadata mâu thuẫn trên command line mà không kiểm tra kết quả.
+When `--manifest app.mf` is used, `jar` adds/merges manifest metadata per its supported syntax. Do not directly insert an arbitrary `META-INF/MANIFEST.MF` file into the archive while also passing conflicting metadata options on the command line without checking the result.
 
-### 7.1. Khi nào chọn --main-class, khi nào chọn --manifest?
+### 7.1. When to choose `--main-class` vs. `--manifest`?
 
-Dùng `--main-class` khi chỉ cần nhanh chóng tạo executable JAR với một class điểm vào:
+Use `--main-class` when you just need a quick executable JAR with an entry-point class:
 
 ~~~shell
 jar --create --file dist/hello.jar --main-class com.example.app.Main -C build/classes . -C resources .
 ~~~
 
-Dùng `--manifest` khi cần khai báo thêm `Class-Path` hoặc metadata khác:
+Use `--manifest` when you need to declare `Class-Path` or additional metadata:
 
 ~~~shell
 jar --create --file dist/hello.jar --manifest app.mf -C build/classes . -C resources .
 ~~~
 
-Thông thường, không cần khai báo đồng thời `Main-Class` bằng cả option và file manifest. Một nguồn cấu hình nhất quán sẽ dễ kiểm tra và bảo trì hơn.
+Normally, there is no need to declare `Main-Class` in both the CLI option and the manifest file simultaneously. A single consistent source of configuration is easier to verify and maintain.
 
-## 8. Xem và kiểm tra manifest đã đóng gói
+## 8. Viewing and inspecting a packaged manifest
 
-Liệt kê archive:
+List the archive:
 
 ~~~shell
 jar --list --file dist/hello.jar
 ~~~
 
-Tìm entry:
+Find the entry:
 
 ~~~text
 META-INF/MANIFEST.MF
 ~~~
 
-Để kiểm tra nội dung, có thể giải nén manifest vào một thư mục kiểm tra riêng:
+To inspect the contents, extract the manifest into a separate inspection directory:
 
 ~~~shell
 jar --extract --file dist/hello.jar --dir inspection META-INF/MANIFEST.MF
 ~~~
 
-Sau đó mở:
+Then open:
 
 ~~~text
 inspection/META-INF/MANIFEST.MF
 ~~~
 
-Tránh giải nén trực tiếp vào thư mục source hoặc build đang dùng nếu việc ghi đè có thể làm thay đổi file công việc.
+Avoid extracting directly into active source or build directories where overwriting could alter working files.
 
-### 8.1. Đọc manifest bằng API Java
+### 8.1. Reading a manifest with Java APIs
 
-Java cung cấp `java.util.jar.JarFile` và `java.util.jar.Manifest` để truy cập metadata trực tiếp mà không phải giải nén toàn bộ JAR:
+Java provides `java.util.jar.JarFile` and `java.util.jar.Manifest` to access metadata directly without extracting the entire JAR:
 
 ~~~java
 import java.io.IOException;
@@ -531,29 +531,29 @@ public class InspectManifest {
 }
 ~~~
 
-Đối với JAR từ nguồn không tin cậy, không xem việc đọc được manifest là dấu hiệu nội dung đã an toàn. Manifest là metadata do bên tạo archive kiểm soát.
+For JARs from untrusted sources, do not treat successfully reading a manifest as proof that the contents are safe. The manifest is metadata controlled by the archive creator.
 
-### 8.2. Kiểm tra cấu trúc với jar --validate
+### 8.2. Validating structure with `jar --validate`
 
-JDK 27 hỗ trợ:
+JDK 27 supports:
 
 ~~~shell
 jar --validate --file dist/hello.jar
 ~~~
 
-Lệnh này thực hiện các kiểm tra tính toàn vẹn/cấu trúc đã được tài liệu hóa, ví dụ tên entry trùng, đường dẫn entry không hợp lệ và tính nhất quán của một số multi-release JAR. Đây **không phải** kiểm tra chữ ký số, scan mã độc hoặc kiểm định toàn bộ hành vi của ứng dụng.
+This command performs documented structural/integrity checks, such as duplicate entry names, invalid entry paths, and consistency checks on certain multi-release JARs. It is **not** a digital signature verification, malware scan, or validation of the application's full runtime behavior.
 
-## 9. java -jar hoạt động như thế nào?
+## 9. How does `java -jar` work?
 
-Lệnh:
+The command:
 
 ~~~shell
 java -jar dist/hello.jar An
 ~~~
 
-yêu cầu Java launcher tìm manifest của JAR, đọc `Main-Class` rồi nạp class khởi động theo cơ chế chạy JAR.
+tells the Java launcher to read the JAR's manifest, look up `Main-Class`, and load the startup class under JAR launch mode.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 java -jar dist/hello.jar
@@ -571,41 +571,41 @@ java -jar dist/hello.jar
       main(String[] args)
 ~~~
 
-**Điều quan trọng:** chạy bằng `java -jar` là chế độ khởi chạy ứng dụng theo JAR. Nó khác với việc dùng `-cp` và chỉ định main class tường minh.
+**Important:** running via `java -jar` is JAR-launch mode. It differs from using `-cp` and specifying the main class explicitly.
 
-| Cách chạy | Điểm vào được chọn bằng | Phụ thuộc |
+| Launch mode | Entry point selected by | Dependencies |
 |---|---|---|
-| `java -cp dist/hello.jar com.example.app.Main` | Tên class sau tùy chọn | Class path được truyền |
-| `java -jar dist/hello.jar` | `Main-Class` trong manifest | JAR được chỉ định và `Class-Path` trong manifest |
-| `java --module-path dist/m.jar --module module.name` | Module và main class được chỉ định/ghi trong descriptor | Module path và module graph |
+| `java -cp dist/hello.jar com.example.app.Main` | Class name after options | Supplied class path |
+| `java -jar dist/hello.jar` | `Main-Class` in manifest | Specified JAR and `Class-Path` in manifest |
+| `java --module-path dist/m.jar --module module.name` | Specified module and main class / descriptor | Module path and module graph |
 
-### 9.1. Vì sao -cp không giải quyết dependency khi dùng -jar?
+### 9.1. Why does `-cp` not resolve dependencies when using `-jar`?
 
-Theo tài liệu launcher Java, khi sử dụng `-jar`, JAR chỉ định làm nguồn chính cho user classes; các thiết lập class path khác từ `-cp` hoặc biến môi trường `CLASSPATH` bị bỏ qua trong chế độ này.
+Per the Java launcher documentation, when `-jar` is used, the specified JAR becomes the sole source of user classes; other class path settings from `-cp` or the `CLASSPATH` environment variable are ignored in this mode.
 
-Ví dụ **không nên trông đợi**:
+For example, **do not expect**:
 
 ~~~shell
 java -cp extra.jar -jar dist/hello.jar
 ~~~
 
-để thêm `extra.jar` vào class path của ứng dụng đang chạy bằng `-jar`.
+to add `extra.jar` to the class path of an application launched with `-jar`.
 
-Nếu executable JAR cần các thư viện khác, các chiến lược hợp lệ thường là:
+If an executable JAR requires other libraries, valid strategies typically include:
 
-- Khai báo các thư viện trên manifest `Class-Path` với relative URL hợp lệ.
-- Chạy bằng `java -cp ... MainClass` thay vì `-jar`.
-- Dùng công cụ build tạo một gói ứng dụng có đầy đủ dependency theo cấu trúc phù hợp.
-- Với ứng dụng module, dùng module path và `java --module ...` theo module graph.
-- Khi cần gói triển khai thân thiện cho người dùng, cân nhắc `jpackage` hoặc runtime image phù hợp.
+- Declaring the libraries in the manifest's `Class-Path` using valid relative URLs.
+- Running via `java -cp ... MainClass` instead of `-jar`.
+- Using a build tool to produce an application package with all dependencies in a proper structure.
+- For modular applications, using the module path and `java --module ...` per the module graph.
+- When a user-friendly deployment bundle is desired, considering `jpackage` or an appropriate runtime image.
 
-Không nhầm một file `app.jar` chứa **file `dependency.jar` nằm bên trong** với việc các class của dependency đó được nạp tự động. Java launcher chuẩn không tự coi các nested JAR thông thường là class path.
+Do not confuse an `app.jar` containing **`dependency.jar` files nested inside it** with those dependency classes being loaded automatically. The standard Java launcher does not treat ordinary nested JARs as part of the class path.
 
-## 10. Manifest Class-Path: khai báo thư viện phụ thuộc
+## 10. Manifest `Class-Path`: declaring library dependencies
 
-`Class-Path` trong manifest liệt kê các relative URL đến JAR hoặc thư mục tài nguyên phụ thuộc.
+`Class-Path` in the manifest lists relative URLs to dependent JARs or resource directories.
 
-Ví dụ ứng dụng phân phối như sau:
+Example application distribution layout:
 
 ~~~text
 dist/
@@ -615,7 +615,7 @@ dist/
     └── more-utils.jar
 ~~~
 
-Manifest của `dist/app.jar`:
+Manifest of `dist/app.jar`:
 
 ~~~text
 Manifest-Version: 1.0
@@ -624,18 +624,18 @@ Class-Path: lib/greetings.jar lib/more-utils.jar
 
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Hai giá trị được phân cách bằng **dấu cách** trong manifest, không phải `:` hoặc `;` như command-line class path.
-- Đường dẫn là URL **tương đối từ vị trí chứa JAR ngữ cảnh**, trong ví dụ là `dist/app.jar`.
-- File `dist/lib/greetings.jar` và `dist/lib/more-utils.jar` phải hiện diện khi chạy.
-- `Class-Path` không tải dependency từ Maven Central và cũng không định nghĩa phiên bản/thỏa mãn dependency tự động.
+- Multiple values are separated by **spaces** in the manifest, not `:` or `;` as on the command-line class path.
+- Paths are URLs **relative to the directory containing the JAR itself**, here `dist/app.jar`.
+- Both `dist/lib/greetings.jar` and `dist/lib/more-utils.jar` must be present at runtime.
+- `Class-Path` does not download dependencies from Maven Central, nor does it define versions or resolve dependencies automatically.
 
-Để dùng đúng quy tắc, không viết đường dẫn tuyệt đối hoặc dẫn sang một vị trí không nằm trong phạm vi hợp lệ của manifest Class-Path. Với thư viện bên cạnh ứng dụng, cấu trúc thư mục `lib/` là một cách triển khai dễ hiểu.
+To follow the rules properly, avoid absolute paths or paths pointing outside the valid scope of manifest `Class-Path`. Placing libraries in a `lib/` directory alongside the application is a straightforward layout.
 
-### 10.1. Ví dụ hoàn chỉnh: hai JAR liên kết qua manifest
+### 10.1. Complete example: two JARs linked via manifest
 
-Dự án:
+Project layout:
 
 ~~~text
 with-dependency/
@@ -695,7 +695,7 @@ Class-Path: lib/greeter.jar
 
 ~~~
 
-Tạo thư mục đầu ra.
+Create output directories.
 
 **Linux/macOS:**
 
@@ -709,47 +709,47 @@ mkdir -p build/lib build/app dist/lib
 New-Item -ItemType Directory -Force build/lib, build/app, dist/lib
 ~~~
 
-Biên dịch thư viện:
+Compile the library:
 
 ~~~shell
 javac --release 27 -encoding UTF-8 -d build/lib src/com/example/lib/Greeter.java
 ~~~
 
-Đóng gói thư viện:
+Package the library:
 
 ~~~shell
 jar --create --file dist/lib/greeter.jar -C build/lib .
 ~~~
 
-Biên dịch ứng dụng với thư viện trên class path:
+Compile the application with the library on the class path:
 
 ~~~shell
 javac --release 27 -encoding UTF-8 --class-path dist/lib/greeter.jar -d build/app src/com/example/cli/Runner.java
 ~~~
 
-Đóng gói ứng dụng, dùng manifest:
+Package the application using the manifest:
 
 ~~~shell
 jar --create --file dist/app.jar --manifest app.mf -C build/app .
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java -jar dist/app.jar An
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Xin chào, An!
 ~~~
 
-Nếu xóa hoặc di chuyển `dist/lib/greeter.jar` nhưng vẫn giữ `app.jar`, chương trình có thể gặp `NoClassDefFoundError` khi sử dụng `Greeter`. Vì vậy, **executable JAR không phải lúc nào cũng là một file duy nhất có thể sao chép đi bất kỳ đâu**.
+If you delete or move `dist/lib/greeter.jar` while keeping `app.jar`, the program can throw `NoClassDefFoundError` when accessing `Greeter`. Therefore, **an executable JAR is not always a single self-contained file you can copy anywhere on its own**.
 
-### 10.2. Chạy bằng class path thay cho manifest Class-Path
+### 10.2. Running with explicit class path instead of manifest `Class-Path`
 
-Có thể bỏ `Class-Path` trong manifest và dùng `-cp` khi khởi chạy tường minh.
+You can omit `Class-Path` in the manifest and pass `-cp` explicitly at launch.
 
 Linux/macOS:
 
@@ -763,15 +763,15 @@ Windows PowerShell:
 java -cp "dist/app.jar;dist/lib/greeter.jar" com.example.cli.Runner An
 ~~~
 
-Trong ví dụ này, `Main-Class` không còn bắt buộc vì tên class điểm vào đã được ghi trực tiếp sau `-cp`.
+In this case, `Main-Class` is no longer required because the entry-point class name is passed directly after `-cp`.
 
-## 11. Thin JAR, fat JAR và cách đóng gói dependency
+## 11. Thin JAR, fat JAR, and packaging dependencies
 
-Khi một ứng dụng dùng nhiều thư viện, cần chọn mô hình phân phối.
+When an application uses multiple libraries, you must choose a distribution model.
 
 ### 11.1. Thin JAR
 
-Một **thin JAR** chứa class và tài nguyên của chính ứng dụng nhưng để dependency thành các JAR riêng.
+A **thin JAR** contains only the application's own classes and resources, keeping dependencies as separate JARs.
 
 ~~~text
 release/
@@ -782,119 +782,119 @@ release/
     └── library-c.jar
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ kiểm tra và thay dependency độc lập.
-- Các thành phần rõ ràng, dễ kiểm tra giấy phép và nguồn gốc.
-- Không trộn lẫn các resource cùng tên từ nhiều dependency.
+- Easy to inspect and swap dependencies independently.
+- Clear components, easy to audit licenses and provenance.
+- Does not merge identically named resources from multiple dependencies.
 
-Hạn chế:
+Limitations:
 
-- Cần mang theo đủ cây thư mục phân phối.
-- Phải cấu hình class path hoặc manifest `Class-Path` chính xác.
+- Must carry the entire distribution directory tree.
+- Must configure the class path or manifest `Class-Path` accurately.
 
 ### 11.2. Uber JAR / shaded JAR
 
-Một **uber JAR** hoặc **shaded JAR** thường chứa class và resource của ứng dụng cùng dependency dưới một archive để chạy thuận tiện.
+An **uber JAR** or **shaded JAR** typically combines the application's classes and resources together with its dependencies in a single archive for convenience.
 
-Nhưng chỉ chạy:
+However, merely running:
 
 ~~~shell
 jar --create --file app.jar lib/a.jar lib/b.jar
 ~~~
 
-**không** biến hai thư viện đó thành class có thể được Java launcher nạp trực tiếp; lệnh trên chỉ đặt hai file `a.jar` và `b.jar` làm entry bên trong archive.
+**does not** turn those two libraries into classes the Java launcher can load directly; that command simply stores `a.jar` and `b.jar` as entries inside the archive.
 
-Để tạo executable archive có dependency, hệ thống build thường cần hợp nhất class/resource và xử lý các xung đột:
+To create an executable archive with dependencies, a build system generally needs to merge classes/resources and resolve conflicts:
 
-- Nhiều thư viện có cùng path `META-INF/services/...`.
-- Manifest hoặc file chữ ký của dependency cũ.
-- Class cùng tên hoặc package xung đột.
-- License và metadata bắt buộc giữ lại.
-- Trùng tên cấu hình/resource và thứ tự ưu tiên.
-- Phạm vi dependency cần thiết lúc chạy.
+- Multiple libraries sharing the same `META-INF/services/...` paths.
+- Legacy dependency manifests or signature files.
+- Colliding class names or conflicting packages.
+- Required licenses and metadata that must be preserved.
+- Colliding configuration/resource filenames and precedence order.
+- Runtime dependency scopes actually needed at execution time.
 
-Đối với dự án thật, nên dùng plugin đóng gói phù hợp của Maven/Gradle thay vì tự giải nén nhiều JAR và trộn tùy tiện. Khái niệm fat/uber/shaded JAR là cách tổ chức phân phối, **không phải một định dạng JAR mới do JDK tự quy định**.
+For real projects, use an appropriate Maven/Gradle packaging plugin rather than manually unpacking and arbitrarily merging JARs. The fat/uber/shaded JAR concept is a distribution convention, **not a distinct JAR format defined by the JDK**.
 
-### 11.3. Nested JAR và custom launcher
+### 11.3. Nested JARs and custom launchers
 
-Một số framework phân phối executable archive có thư viện JAR lồng bên trong và dùng một launcher hoặc class loader riêng để đọc các nested JAR đó.
+Some frameworks distribute executable archives containing nested library JARs and use a custom launcher or class loader to read those nested JARs.
 
-Không lấy cấu trúc của một framework rồi kết luận rằng **mọi** lệnh `java -jar` đều tự hỗ trợ nested JAR. Hỗ trợ phụ thuộc vào cách launcher và framework được triển khai.
+Do not take one framework's archive structure and assume **every** `java -jar` command natively supports nested JARs. Support depends on how the launcher and framework are implemented.
 
-## 12. Resource trong JAR: cần nằm đúng class path
+## 12. Resources in a JAR: must match the class path
 
-Với ví dụ `Main.class.getResourceAsStream("/app/banner.txt")`, tài nguyên phải là entry:
+For `Main.class.getResourceAsStream("/app/banner.txt")`, the resource must exist as entry:
 
 ~~~text
 app/banner.txt
 ~~~
 
-Câu lệnh đóng gói đúng:
+Correct packaging command:
 
 ~~~shell
 jar --create --file dist/hello.jar --main-class com.example.app.Main -C build/classes . -C resources .
 ~~~
 
-Nếu bỏ `-C resources .`:
+If you omit `-C resources .`:
 
 ~~~shell
 jar --create --file dist/without-resource.jar --main-class com.example.app.Main -C build/classes .
 ~~~
 
-ứng dụng sẽ ném ngoại lệ do resource không tồn tại.
+the application will throw an exception because the resource does not exist.
 
-### 12.1. Phân biệt nguồn tài nguyên và tệp trên đĩa
+### 12.1. Distinguishing resource lookups from files on disk
 
-Đoạn mã:
+The code:
 
 ~~~java
 Path.of("app/banner.txt")
 ~~~
 
-tạo đường dẫn **trên hệ thống tệp của hệ điều hành** tương đối với thư mục làm việc; nó không mặc nhiên chỉ vào resource nằm trong JAR.
+creates a path **on the operating system's filesystem** relative to the working directory; it does not automatically point to a resource inside the JAR.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 Main.class.getResourceAsStream("/app/banner.txt")
 ~~~
 
-truy cập thông qua hệ thống tải class/resource.
+accesses the resource through the class/resource loading mechanism.
 
-Trong chương trình chạy từ JAR, URL của tài nguyên có thể dùng scheme `jar:`; không nên giả định nó có thể được chuyển trực tiếp sang `Path` trên hệ thống tệp mặc định.
+When running from a JAR, a resource URL may use the `jar:` scheme; do not assume it can be converted directly into a `Path` on the default filesystem.
 
-Nếu cần thao tác như filesystem bên trong một archive, Java còn có ZIP FileSystem Provider, nhưng việc dùng nó là thiết kế riêng. Đối với tệp cấu hình/văn bản đi kèm ứng dụng, `getResourceAsStream` thường phù hợp.
+If you need filesystem-like operations inside an archive, Java has the ZIP FileSystem Provider, though using it is a separate design choice. For bundled configuration/text files, `getResourceAsStream` is typically appropriate.
 
-### 12.2. Quy tắc tương đối và tuyệt đối của getResourceAsStream
+### 12.2. Relative vs. absolute rules for `getResourceAsStream`
 
 ~~~java
 Main.class.getResourceAsStream("local.txt");
 ~~~
 
-tìm `local.txt` tương đối với package `com.example.app`.
+searches for `local.txt` relative to package `com.example.app`.
 
 ~~~java
 Main.class.getResourceAsStream("/app/banner.txt");
 ~~~
 
-tìm `app/banner.txt` từ gốc tài nguyên trong trường hợp class path thông thường.
+searches for `app/banner.txt` from the resource root on a normal class path.
 
-Trong named module, truy cập tài nguyên qua class loader và `Class.getResourceAsStream` còn chịu các quy tắc module encapsulation cho resource trong package. Khi đóng gói ứng dụng module, hãy đọc hợp đồng resource lookup của API tương ứng và kiểm tra mô hình truy cập thay vì giả định mọi resource đều luôn công khai.
+In a named module, accessing resources via class loaders and `Class.getResourceAsStream` is also subject to module encapsulation rules for resources inside packages. When packaging modular applications, consult the corresponding API's resource lookup contract and test access patterns instead of assuming all resources are always open.
 
-## 13. Cập nhật JAR có sẵn
+## 13. Updating an existing JAR
 
-Công cụ `jar` hỗ trợ cập nhật archive.
+The `jar` tool supports updating an archive.
 
-Ví dụ đã sửa `resources/app/banner.txt` và muốn thay entry tương ứng:
+For example, after editing `resources/app/banner.txt`, to replace the entry:
 
 ~~~shell
 jar --update --file dist/hello.jar -C resources app/banner.txt
 ~~~
 
-Với `-C resources app/banner.txt`, entry được cập nhật theo tên tương đối `app/banner.txt`. Không vô tình đặt entry thành `resources/app/banner.txt`, vì khi đó chương trình tra cứu `/app/banner.txt` sẽ không tìm thấy.
+With `-C resources app/banner.txt`, the entry is updated under the relative name `app/banner.txt`. Do not accidentally store the entry as `resources/app/banner.txt`, or the program's `/app/banner.txt` lookup will fail.
 
-Sau cập nhật:
+After updating:
 
 ~~~shell
 jar --list --file dist/hello.jar
@@ -902,34 +902,34 @@ jar --validate --file dist/hello.jar
 java -jar dist/hello.jar An
 ~~~
 
-### 13.1. Khi nào không nên cập nhật trực tiếp archive?
+### 13.1. When should you avoid updating an archive in place?
 
-Đối với gói phát hành chính thức, nhiều hệ thống có quy trình:
+For official releases, many systems follow a pipeline:
 
-1. Biên dịch lại từ một phiên bản source xác định.
-2. Đóng gói JAR mới.
-3. Chạy kiểm thử và kiểm tra dependency.
-4. Tính checksum/ký số và công bố artifact đã kiểm thử.
+1. Recompile from an identified source revision.
+2. Package a fresh JAR.
+3. Run tests and dependency checks.
+4. Compute checksums/digital signatures and publish the verified artifact.
 
-Sửa trực tiếp JAR đã ký hoặc artifact đã phát hành có thể làm hỏng chữ ký, làm lệch checksum hoặc khiến nội dung không còn khớp với mã nguồn và pipeline build.
+Modifying a signed JAR or released artifact in place can break signatures, invalidate checksums, or cause contents to diverge from source code and build pipelines.
 
-Trong môi trường triển khai nghiêm ngặt, thường nên **rebuild** và tạo artifact phát hành mới thay vì chắp vá JAR ngay tại nơi chạy.
+In strict deployment environments, it is usually better to **rebuild** and produce a new release artifact rather than patching a JAR directly in production.
 
-## 14. JAR và Java Platform Module System (JPMS)
+## 14. JARs and the Java Platform Module System (JPMS)
 
-Java hỗ trợ mô hình module để khai báo tên module, dependency và khả năng truy cập package.
+Java supports the module model for declaring module names, dependencies, and package accessibility.
 
-Điểm phân biệt:
+Key distinctions:
 
-- **JAR không có `module-info.class`**: là JAR thông thường trên class path; khi đặt trên module path, có thể trở thành **automatic module**.
-- **JAR có `module-info.class` ở gốc**: là **modular JAR**; khi đặt trên module path, được xem như explicit named module.
-- **JAR có modular metadata nhưng đặt trên class path**: mã của nó hoạt động theo cơ chế class path, không trở thành explicit named module chỉ vì file bên trong có `module-info.class`.
+- **JAR without `module-info.class`**: an ordinary JAR on the class path; when placed on the module path, it can become an **automatic module**.
+- **JAR with `module-info.class` at root**: a **modular JAR**; when placed on the module path, it is treated as an explicit named module.
+- **JAR with modular metadata placed on the class path**: its code operates under class-path rules and does not become an explicit named module just because `module-info.class` is inside.
 
-Manifest `Main-Class` và module descriptor giải quyết các vấn đề có liên quan nhưng khác nhau. Không xem `Automatic-Module-Name` là thay thế hoàn chỉnh cho `module-info.java`.
+Manifest `Main-Class` and module descriptors solve related yet distinct problems. Do not treat `Automatic-Module-Name` as a complete replacement for `module-info.java`.
 
-### 14.1. Ví dụ tạo modular JAR
+### 14.1. Example creating a modular JAR
 
-Cấu trúc:
+Layout:
 
 ~~~text
 modular-demo/
@@ -949,7 +949,7 @@ module com.example.greeting {
 }
 ~~~
 
-Module trên không khai báo dependency bên ngoài `java.base`. Các type trong `java.base` được module Java đọc mặc định.
+This module declares no dependencies beyond `java.base`. Types in `java.base` are read by Java modules by default.
 
 File `modsrc/com.example.greeting/com/example/greeting/Main.java`:
 
@@ -963,7 +963,7 @@ public class Main {
 }
 ~~~
 
-Tạo thư mục đích.
+Create target directories.
 
 Linux/macOS:
 
@@ -977,51 +977,51 @@ Windows PowerShell:
 New-Item -ItemType Directory -Force build/mods/com.example.greeting, dist
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~shell
 javac --release 27 -encoding UTF-8 -d build/mods/com.example.greeting modsrc/com.example.greeting/module-info.java modsrc/com.example.greeting/com/example/greeting/Main.java
 ~~~
 
-Tạo modular JAR, đồng thời khai báo main class trong metadata module:
+Create the modular JAR while declaring the main class in module metadata:
 
 ~~~shell
 jar --create --file dist/com.example.greeting.jar --main-class com.example.greeting.Main -C build/mods/com.example.greeting .
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~shell
 jar --describe-module --file dist/com.example.greeting.jar
 ~~~
 
-Lệnh trên cho biết module tường minh `com.example.greeting` và metadata chính liên quan.
+This command shows the explicit module `com.example.greeting` and its primary metadata.
 
-Khởi chạy theo **module path**:
+Launch via the **module path**:
 
 ~~~shell
 java --module-path dist/com.example.greeting.jar --module com.example.greeting
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào từ modular JAR!
 ~~~
 
-Có thể chỉ định class điểm vào nếu cần:
+You can also specify the entry-point class explicitly if needed:
 
 ~~~shell
 java --module-path dist/com.example.greeting.jar --module com.example.greeting/com.example.greeting.Main
 ~~~
 
-Đây là cơ chế chạy module, khác với `java -jar`. Khi sử dụng `java -jar`, điểm vào của archive phải được khai báo theo cách launcher yêu cầu bằng manifest `Main-Class`; trong khi `java --module` có thể dùng main class được ghi trong module descriptor.
+This is module-launch mode, distinct from `java -jar`. When using `java -jar`, the archive's entry point must be declared as the launcher expects via manifest `Main-Class`; whereas `java --module` can use the main class recorded in the module descriptor.
 
-### 14.2. Cần exports trong module-info.java không?
+### 14.2. Is `exports` needed in `module-info.java`?
 
-Một ứng dụng chỉ có main class và không cung cấp API cho module khác không nhất thiết phải `exports` package chứa main class.
+An application that only has a main class and provides no API to other modules does not necessarily need to `exports` the package containing its main class.
 
-Với thư viện modular JAR cung cấp API cho module khác, cần xuất package cần dùng:
+For a modular JAR library providing an API to other modules, you must export the packages meant to be consumed:
 
 ~~~java
 module com.example.library {
@@ -1029,15 +1029,15 @@ module com.example.library {
 }
 ~~~
 
-Một module khác muốn truy cập API đó có thể khai báo `requires com.example.library;`, sau khi các module được đặt đúng trên module path.
+Another module wanting to access that API can declare `requires com.example.library;`, once the modules are placed appropriately on the module path.
 
-`exports` không biến mọi class trong module thành public, và `opens` (dành cho khả năng truy cập phản chiếu) có ý nghĩa khác. Không dùng `opens` đại trà chỉ để xử lý vấn đề đóng gói thiếu class.
+`exports` does not make every class in the module public, and `opens` (for reflective access) has a different meaning. Do not use `opens` broadly just to work around missing class-packaging structure.
 
-## 15. Automatic-Module-Name và tên JAR
+## 15. `Automatic-Module-Name` and JAR naming
 
-Một JAR không có module descriptor có thể được sử dụng trên module path như **automatic module**.
+A JAR without a module descriptor can be used on the module path as an **automatic module**.
 
-Nếu muốn tên automatic module ổn định và chủ động, có thể đặt trong manifest:
+To make the automatic module name stable and deliberate, set it in the manifest:
 
 ~~~text
 Manifest-Version: 1.0
@@ -1045,17 +1045,17 @@ Automatic-Module-Name: com.example.greeter
 
 ~~~
 
-Khi JAR như vậy không có `module-info.class` và được đặt trên module path, tên này được ưu tiên theo quy tắc automatic module.
+When such a JAR lacks `module-info.class` and is placed on the module path, this name takes precedence under automatic module rules.
 
-Nếu không có `Automatic-Module-Name`, tên automatic module có thể được suy từ tên tệp JAR theo quy tắc module finder. Đừng dựa vào tên tự suy nếu thư viện được đổi tên hoặc phiên bản artifact có thể thay đổi.
+Without `Automatic-Module-Name`, the automatic module name can be derived from the JAR filename by module finder rules. Do not rely on derived names if the library may be renamed or artifact versioning can shift.
 
-`Automatic-Module-Name` **không** khai báo `requires`, `exports` hoặc mô hình dịch vụ tường minh như một module descriptor. Nếu cần ranh giới module rõ ràng, nên tạo `module-info.java` và xuất bản modular JAR phù hợp.
+`Automatic-Module-Name` **does not** declare `requires`, `exports`, or explicit service bindings like a module descriptor. If clear module boundaries are needed, create `module-info.java` and publish a proper modular JAR.
 
-## 16. Multi-release JAR: lựa chọn khi hỗ trợ nhiều mức Java
+## 16. Multi-release JARs: an option when supporting multiple Java levels
 
-Một **multi-release JAR** cho phép một JAR cung cấp phiên bản class/resource phù hợp với nhiều mức Java.
+A **multi-release JAR** allows a single JAR to provide class/resource versions tailored to multiple Java levels.
 
-Cấu trúc khái quát:
+General structure:
 
 ~~~text
 library.jar
@@ -1067,56 +1067,56 @@ library.jar
 └── com/example/lib/Feature.class
 ~~~
 
-Manifest có:
+Manifest includes:
 
 ~~~text
 Multi-Release: true
 ~~~
 
-Khi chạy trên Java phù hợp, runtime chọn phiên bản class cao nhất không vượt quá mức Java hiện tại, theo thứ tự và quy tắc của JAR spec.
+When running on a compatible Java runtime, the runtime selects the highest class version not exceeding the current Java version, according to the ordering and rules of the JAR specification.
 
-JDK `jar` hỗ trợ `--release N` khi đóng gói các class riêng theo mức Java:
+JDK `jar` supports `--release N` when packaging classes for specific Java versions:
 
 ~~~shell
 jar --create --file dist/lib-mr.jar -C build/base . --release 21 -C build/java21 .
 ~~~
 
-Lệnh này chỉ có ý nghĩa khi `build/base` và `build/java21` đã chứa các class được biên dịch với `--release` phù hợp và cùng thiết kế API hợp lệ. Các class phiên bản cao cần thỏa quy tắc tương thích API mà JAR spec yêu cầu.
+This command only makes sense when `build/base` and `build/java21` already contain classes compiled with appropriate `--release` targets and compatible API designs. Higher-version classes must satisfy the API compatibility rules required by the JAR specification.
 
-**Không cần multi-release JAR** nếu dự án chỉ chạy trên Java 27 và không phải phân phối chung cho các mức Java cũ hơn. Tránh tăng độ phức tạp đóng gói khi không có yêu cầu hỗ trợ nhiều runtime.
+**A multi-release JAR is unnecessary** if the project runs solely on Java 27 and does not have to be distributed broadly for older Java releases. Avoid adding packaging complexity without a multi-runtime requirement.
 
-## 17. Version của JAR và tính tương thích runtime
+## 17. JAR version and runtime compatibility
 
-Có hai khái niệm dễ bị nhầm:
+Two concepts are easily confused:
 
-- **Phiên bản artifact/thư viện**, ví dụ `1.2.3` trong metadata build hoặc manifest.
-- **Phiên bản class file và Java API mục tiêu**, quyết định runtime nào có thể nạp và thực thi class.
+- **Artifact/library version**, such as `1.2.3` in build metadata or the manifest.
+- **Class file and target Java API version**, which determines which runtimes can load and execute the classes.
 
-Ví dụ:
+Example:
 
 ~~~shell
 javac --release 27 -d build/classes src/com/example/app/Main.java
 ~~~
 
-tạo class cho mức Java 27. Một runtime Java cũ hơn có thể ném `UnsupportedClassVersionError` khi gặp class có phiên bản bytecode cao hơn khả năng hỗ trợ.
+produces classes targeting Java 27. An older Java runtime may throw `UnsupportedClassVersionError` when encountering classes whose bytecode version exceeds what it supports.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 Implementation-Version: 1.2.3
 ~~~
 
-chỉ biểu diễn phiên bản implementation trong metadata; giá trị này **không tự khiến bytecode tương thích** với runtime thấp hơn.
+merely records an implementation version in metadata; this value **does not make bytecode compatible** with older runtimes.
 
-Nếu cần hỗ trợ nhiều mức JDK, hãy xác định yêu cầu tối thiểu, biên dịch bằng `--release` phù hợp, kiểm tra dependency tương thích và chạy thử trên các runtime được hỗ trợ.
+If you must support multiple JDK levels, define the minimum requirement, compile with the corresponding `--release`, verify compatible dependencies, and test on the supported runtimes.
 
-## 18. Tái lập build và tính toàn vẹn artifact
+## 18. Reproducible builds and artifact integrity
 
-Một JAR không chỉ cần “chạy được trên máy người viết”. Khi phát hành, cần xác nhận nội dung và nguồn gốc.
+A JAR must not only "work on the author's machine." Before releasing, verify its contents and provenance.
 
-### 18.1. Quy tắc kiểm tra tối thiểu
+### 18.1. Minimum verification rules
 
-Sau khi tạo JAR:
+After creating a JAR:
 
 ~~~shell
 jar --list --file dist/hello.jar
@@ -1124,168 +1124,168 @@ jar --validate --file dist/hello.jar
 java -jar dist/hello.jar An
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. `META-INF/MANIFEST.MF` tồn tại và có `Main-Class` đúng.
-2. Class của điểm vào nằm đúng package.
-3. Tài nguyên được đặt đúng vị trí được dùng bởi `getResourceAsStream`.
-4. Dependency thực sự có mặt trên class path/module path theo cách chạy.
-5. Ứng dụng chạy trên runtime được phát hành/hỗ trợ.
-6. Không có entry trùng tên hoặc tên archive bất thường.
-7. Các file kết quả được tạo từ source và phiên bản dependency đã được kiểm soát.
+1. `META-INF/MANIFEST.MF` exists and has the correct `Main-Class`.
+2. The entry-point class sits in the right package path.
+3. Resources are packaged at the paths used by `getResourceAsStream`.
+4. Dependencies are actually present on the class path/module path per launch mode.
+5. The application runs on the released/supported runtime.
+6. No duplicate entry names or abnormal archive names exist.
+7. Output files are built from controlled source revisions and dependency versions.
 
-### 18.2. Timestamp và reproducible build
+### 18.2. Timestamps and reproducible builds
 
-Khi tạo archive, timestamp của entry và cách sắp xếp/nén có thể ảnh hưởng đến byte đầu ra. Công cụ `jar` hỗ trợ `--date` để chỉ định timestamp cho entry khi tạo hoặc cập nhật:
+When creating archives, entry timestamps and ordering/compression can affect output bytes. The `jar` tool supports `--date` to specify a timestamp for entries during creation or update:
 
 ~~~shell
 jar --create --date=2026-11-01T00:00:00Z --file dist/hello.jar --main-class com.example.app.Main -C build/classes . -C resources .
 ~~~
 
-Đây **chỉ là một yếu tố** hỗ trợ tính tái lập. Để tạo artifact giống byte trên nhiều máy, còn cần cố định phiên bản JDK, dependency, cách sinh class/resource, metadata và công cụ build. Không tuyên bố rằng chỉ đặt `--date` thì mọi build sẽ cho checksum giống nhau.
+This is **only one factor** supporting reproducibility. Producing byte-identical artifacts across machines also requires pinning JDK versions, dependencies, class/resource generation, metadata, and build tools. Do not claim that merely setting `--date` guarantees identical checksums across every build.
 
-### 18.3. JAR và chữ ký số
+### 18.3. JARs and digital signatures
 
-Một JAR có thể chứa các entry chữ ký trong `META-INF`. Chữ ký số dùng để xác thực nguồn gốc/tính toàn vẹn theo cơ chế tương ứng, **khác** việc chỉ kiểm tra ZIP hay chạy `jar --validate`.
+A JAR can contain signature entries under `META-INF`. Digital signatures authenticate provenance and integrity under the corresponding signing mechanism, which is **different** from merely checking ZIP structure or running `jar --validate`.
 
-Nếu phân phối artifact cần xác thực, hãy có quy trình ký và kiểm tra chữ ký phù hợp, đồng thời bảo vệ khóa ký. Khi cập nhật entry trong một JAR đã ký, phải xem xét ký lại artifact theo quy trình phát hành; không coi chữ ký cũ vẫn có hiệu lực.
+If distribution requires verifiable artifacts, establish proper signing and verification processes and protect signing keys. When updating entries inside a signed JAR, re-sign the artifact per release procedures; do not assume old signatures remain valid.
 
-## 19. Lỗi thường gặp khi tạo executable JAR
+## 19. Common errors when creating executable JARs
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 |---|---|---|
-| `no main manifest attribute, in app.jar` | Thiếu `Main-Class` trong manifest | Tạo lại bằng `--main-class` hoặc manifest hợp lệ |
-| `Could not find or load main class ...` | Tên class sai, thiếu class, cấu trúc package sai | Kiểm tra `jar --list` và tên `Main-Class` |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu dependency trên class path khi chạy | Đặt thư viện đúng chỗ, cấu hình `Class-Path` hoặc dùng module path |
-| Tài nguyên trả `null` | Không đóng gói resource hoặc đường dẫn sai | Thêm `-C resources .`, kiểm tra tên entry |
-| `UnsupportedClassVersionError` | Chạy class build cho mức Java mới hơn runtime | Chọn runtime tương thích hoặc biên dịch bằng `--release` thích hợp |
-| Chạy bằng `-jar` nhưng `-cp` không có tác dụng | Chế độ `-jar` bỏ qua class path do `-cp` cung cấp | Dùng manifest `Class-Path` hoặc `java -cp ... MainClass` |
-| Manifest có `Main-Class` nhưng JVM vẫn không đọc được | Sai tên/encoding/cú pháp manifest hoặc thiếu dòng kết thúc | Kiểm tra manifest thực và tạo bằng công cụ chuẩn |
-| JAR không chứa tài nguyên mặc dù build/classes có class | Tài nguyên không được copy vào archive | Thêm resource root vào lệnh jar |
-| `InvalidModuleDescriptorException` | Module descriptor/package/module graph không hợp lệ | Kiểm tra `module-info.java`, biên dịch và tạo lại |
-| `FindException` khi chạy module | Không tìm được module hoặc dependency trên module path | Kiểm tra `--module-path` và `jar --describe-module` |
-| Runtime không có Java phù hợp | Máy đích thiếu runtime, JDK/JRE không tương thích | Phát hành hướng dẫn runtime hoặc đóng gói bằng jpackage/jlink |
-| JAR chạy trên máy phát triển nhưng không chạy trên máy khác | Thiếu thư viện, resource, tùy chọn runtime hoặc khác biệt hệ điều hành | Kiểm thử gói phân phối như một đơn vị độc lập |
-| JAR chứa thư viện con nhưng không nạp được class | Nested JAR không tự vào class path | Dùng launcher chuyên dụng, thin JAR hay uber JAR đúng cách |
-| `jar --validate` báo lỗi | Entry bất thường, trùng tên hoặc vấn đề liên quan multi-release | Xác định nguyên nhân và build lại artifact |
+| `no main manifest attribute, in app.jar` | Missing `Main-Class` in manifest | Rebuild with `--main-class` or valid manifest |
+| `Could not find or load main class ...` | Wrong class name, missing class, wrong package structure | Check `jar --list` and `Main-Class` name |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing dependency on runtime class path | Place libraries properly, configure `Class-Path`, or use module path |
+| Resource returns `null` | Resource not packaged or wrong path | Add `-C resources .`, verify entry path |
+| `UnsupportedClassVersionError` | Running classes built for a newer Java version than the runtime | Pick compatible runtime or compile with appropriate `--release` |
+| Running with `-jar` ignores `-cp` | `-jar` mode ignores class path provided by `-cp` | Use manifest `Class-Path` or `java -cp ... MainClass` |
+| Manifest has `Main-Class` yet JVM fails to read it | Wrong name/encoding/manifest syntax or missing trailing newline | Inspect actual manifest and generate via standard tools |
+| JAR lacks resources even though `build/classes` has classes | Resources were not copied/packaged into archive | Add resource root to `jar` command |
+| `InvalidModuleDescriptorException` | Invalid module descriptor/package/module graph | Inspect `module-info.java`, recompile, and repackage |
+| `FindException` when running module | Module or dependency not found on module path | Check `--module-path` and `jar --describe-module` |
+| Runtime lacks compatible Java | Target machine missing runtime, incompatible JDK/JRE | Document runtime requirements or package via `jpackage`/`jlink` |
+| JAR works on dev machine but fails elsewhere | Missing library, resource, runtime option, or OS difference | Test distribution bundle as an independent unit |
+| JAR contains nested library JARs yet fails to load classes | Nested JARs are not automatically on the class path | Use a dedicated launcher, thin JAR, or proper uber JAR |
+| `jar --validate` reports error | Abnormal entry, duplicate name, or multi-release issue | Identify root cause and rebuild artifact |
 
-### 19.1. Quy trình gỡ lỗi nhanh
+### 19.1. Quick debugging workflow
 
-Khi `java -jar app.jar` thất bại, kiểm tra theo trình tự:
+When `java -jar app.jar` fails, check in sequence:
 
 ~~~text
-Có thể mở JAR?
+Can the JAR be opened?
     |
     v
 jar --list --file app.jar
     |
     v
-META-INF/MANIFEST.MF có tồn tại?
+Does META-INF/MANIFEST.MF exist?
     |
     v
-Main-Class có đúng tên đầy đủ?
+Does Main-Class have the exact full name?
     |
     v
-Class tương ứng có trong archive?
+Is the corresponding class inside the archive?
     |
     v
-Resource và dependency có sẵn?
+Are resources and dependencies available?
     |
     v
-Runtime có hỗ trợ class/API?
+Does the runtime support the classes/APIs?
     |
     v
-Chạy với java -jar và xem stack trace thực tế
+Run with java -jar and read the actual stack trace
 ~~~
 
-Nên ưu tiên sửa nguyên nhân theo mô hình đóng gói, thay vì thêm ngẫu nhiên nhiều đường dẫn class path hoặc bỏ các kiểm tra của JDK.
+Prefer fixing the root cause according to the packaging model, rather than randomly adding class path entries or bypassing JDK checks.
 
-## 20. Lựa chọn mô hình phân phối phù hợp
+## 20. Choosing an appropriate distribution model
 
-| Yêu cầu | Hướng làm phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Thư viện nhỏ cho ứng dụng khác | Library JAR có API/package rõ ràng |
-| CLI đơn giản, không có dependency ngoài | Executable JAR bằng `jar --main-class` |
-| CLI cần vài JAR phụ thuộc | Thin JAR + manifest `Class-Path` hoặc class path tường minh |
-| Muốn một artifact chứa lớp ứng dụng và dependency | Uber/shaded JAR với plugin build phù hợp |
-| Ứng dụng có dependency theo JPMS | Modular JAR và `java --module-path --module` |
-| Muốn bản phân phối có runtime đi kèm | `jlink` / `jpackage` tùy loại ứng dụng |
-| Thư viện cần chạy trên nhiều mức JDK | `--release` phù hợp; multi-release JAR nếu thực sự cần |
-| Cần phân phối có thể xác thực | Kiểm soát dependency, checksum và ký số theo chính sách phát hành |
+| Small library for other applications | Library JAR with clear API/packages |
+| Simple CLI with no external dependencies | Executable JAR using `jar --main-class` |
+| CLI needing a few dependent JARs | Thin JAR + manifest `Class-Path` or explicit class path |
+| Want one artifact containing app and dependency classes | Uber/shaded JAR via an appropriate build plugin |
+| Application with JPMS dependencies | Modular JAR and `java --module-path --module` |
+| Want a bundle with an embedded runtime | `jlink` / `jpackage` depending on application type |
+| Library needing to run on multiple JDK versions | Appropriate `--release`; multi-release JAR if truly required |
+| Need verifiable distribution | Control dependencies, checksums, and digital signatures per release policy |
 
-**Điểm cốt lõi:** Một executable JAR chỉ giải quyết vấn đề chọn class khởi động. Việc cung cấp runtime, thư viện phụ thuộc, cấu hình, tài nguyên, quyền truy cập hệ điều hành và kiểm soát phiên bản vẫn cần được thiết kế riêng.
+**Core takeaway:** An executable JAR only solves selecting the startup class. Supplying the runtime, dependency libraries, configuration, resources, OS permissions, and version control still must be designed deliberately.
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-### Bài tập 1: Tạo JAR thư viện
+### Exercise 1: Create a library JAR
 
-Từ ví dụ `hello-project`:
+From the `hello-project` example:
 
-1. Biên dịch class vào `build/classes`.
-2. Tạo `dist/hello-library.jar` **không cần** main class.
-3. Liệt kê và xác nhận tồn tại `com/example/app/Main.class`.
-4. Chạy bằng `java -cp ... com.example.app.Main` với tài nguyên ở class path.
+1. Compile classes into `build/classes`.
+2. Create `dist/hello-library.jar` **without** a main class.
+3. List contents and confirm `com/example/app/Main.class` exists.
+4. Run using `java -cp ... com.example.app.Main` with resources on the class path.
 
-**Câu hỏi:** Vì sao `java -jar dist/hello-library.jar` không chạy được nếu manifest không có `Main-Class`?
+**Question:** Why can `java -jar dist/hello-library.jar` not run if the manifest has no `Main-Class`?
 
-### Bài tập 2: Tạo executable JAR
+### Exercise 2: Create an executable JAR
 
-1. Đóng gói class và `app/banner.txt` vào JAR.
-2. Khai báo `--main-class com.example.app.Main`.
-3. Chạy `java -jar dist/hello.jar An`.
-4. Thay nội dung resource, đóng gói lại và xem output.
+1. Package the classes and `app/banner.txt` into a JAR.
+2. Specify `--main-class com.example.app.Main`.
+3. Run `java -jar dist/hello.jar An`.
+4. Edit the resource contents, repackage, and observe the output.
 
-**Câu hỏi:** Nếu JAR chỉ chứa class mà không chứa `banner.txt`, lỗi xảy ra ở compile time hay runtime? Vì sao?
+**Question:** If the JAR contains classes without `banner.txt`, does the error occur at compile time or runtime? Why?
 
-### Bài tập 3: Dependency ở ngoài JAR
+### Exercise 3: Dependencies outside the JAR
 
-1. Tạo `greeter.jar` như ví dụ phần `Class-Path`.
-2. Biên dịch `Runner` với `--class-path`.
-3. Đóng gói `app.jar` và khai báo `Class-Path: lib/greeter.jar`.
-4. Chạy và xác nhận kết quả.
-5. Đổi tên hoặc tạm di chuyển thư viện phụ thuộc và quan sát lỗi.
+1. Create `greeter.jar` as in the `Class-Path` section example.
+2. Compile `Runner` with `--class-path`.
+3. Package `app.jar` and declare `Class-Path: lib/greeter.jar`.
+4. Run and verify output.
+5. Rename or temporarily move the dependency library and observe the error.
 
-**Câu hỏi:** Khi thay bằng `java -cp ... com.example.cli.Runner`, giá trị `Main-Class` trong manifest còn được dùng để chọn điểm vào không?
+**Question:** When switching to `java -cp ... com.example.cli.Runner`, is the `Main-Class` value in the manifest still used to pick the entry point?
 
-### Bài tập 4: Modular JAR
+### Exercise 4: Modular JAR
 
-1. Tạo `module-info.java` và class `Main`.
-2. Biên dịch và tạo modular JAR.
-3. Chạy `jar --describe-module` để kiểm tra metadata.
-4. Chạy `java --module-path ... --module ...`.
+1. Create `module-info.java` and class `Main`.
+2. Compile and create a modular JAR.
+3. Run `jar --describe-module` to inspect metadata.
+4. Run `java --module-path ... --module ...`.
 
-**Câu hỏi:** Điểm khác giữa `Main-Class` trong manifest và main class gắn với module là gì? Một JAR không có `module-info.class` có thể xuất hiện trên module path theo cơ chế nào?
+**Question:** What is the difference between `Main-Class` in a manifest and a main class recorded for a module? By what mechanism can a JAR without `module-info.class` appear on the module path?
 
-## 22. Checklist trước khi công bố JAR
+## 22. Pre-release JAR checklist
 
-- [ ] JAR chứa class ở đường dẫn package đúng.
-- [ ] Resource được đóng gói theo đường dẫn mà mã Java sử dụng.
-- [ ] Điểm vào `Main-Class` đúng nếu phát hành executable JAR theo `-jar`.
-- [ ] Manifest đúng định dạng, có dòng kết thúc và không bị lỗi encoding.
-- [ ] Dependency được cung cấp đầy đủ, không phụ thuộc ngẫu nhiên vào máy phát triển.
-- [ ] Đã phân biệt `-jar`, `-cp` và `--module-path`.
-- [ ] Nếu là modular JAR, `module-info.class` ở vị trí và có metadata đúng.
-- [ ] Nếu hỗ trợ nhiều runtime, cấu hình `--release` và dependency tương thích.
-- [ ] Đã kiểm tra archive bằng `jar --list` và `jar --validate`.
-- [ ] Đã chạy thử trên một môi trường giống máy đích.
-- [ ] Có kiểm soát phiên bản artifact, thông tin dependency và nguồn gốc.
-- [ ] Có chiến lược kiểm tra chữ ký/checksum nếu phạm vi phát hành yêu cầu.
+- [ ] JAR contains classes at the correct package paths.
+- [ ] Resources are packaged at the paths expected by Java code.
+- [ ] `Main-Class` entry point is accurate if distributing an executable JAR for `-jar`.
+- [ ] Manifest is properly formatted, has a trailing newline, and has no encoding errors.
+- [ ] Dependencies are completely supplied, not accidentally relying on the dev machine.
+- [ ] `-jar`, `-cp`, and `--module-path` are clearly distinguished.
+- [ ] If a modular JAR, `module-info.class` is in place with accurate metadata.
+- [ ] If supporting multiple runtimes, `--release` and compatible dependencies are configured.
+- [ ] Archive has been checked with `jar --list` and `jar --validate`.
+- [ ] Tested on an environment matching the target machine.
+- [ ] Artifact versions, dependency information, and provenance are controlled.
+- [ ] Signature/checksum verification strategy exists if required by release scope.
 
-## 23. Tóm tắt
+## 23. Summary
 
-- **JAR là ZIP dành cho việc đóng gói class, resource và metadata Java.**
-- Lệnh `jar --create --file ... -C directory .` đóng gói class theo đúng đường dẫn package.
-- `--main-class` giúp tạo executable JAR; `java -jar` dựa vào manifest `Main-Class` để khởi động.
-- Manifest nằm tại `META-INF/MANIFEST.MF` và có cú pháp riêng, bao gồm quy tắc xuống dòng và giới hạn 72 byte UTF-8 mỗi dòng.
-- `Class-Path` trong manifest tham chiếu các thư viện phụ thuộc bằng relative URL, không có chức năng tải dependency tự động.
-- Khi chạy `java -jar`, không trông đợi `-cp` bổ sung dependency cho ứng dụng; phải chọn chiến lược class path thích hợp.
-- **Library JAR, executable JAR và modular JAR** là những khái niệm có thể giao nhau nhưng không đồng nghĩa.
-- `module-info.class` giúp định nghĩa explicit module; `Automatic-Module-Name` chỉ giúp đặt tên automatic module khi phù hợp.
-- Không nhầm một nested JAR với dependency đã được Java launcher tự nạp.
-- Đảm bảo bytecode, tài nguyên và dependency phù hợp với runtime được hỗ trợ.
-- Kiểm tra và phát hành JAR như một artifact có thể tái lập, có nguồn gốc và được kiểm thử.
+- **A JAR is a ZIP archive for packaging Java classes, resources, and metadata.**
+- `jar --create --file ... -C directory .` packages classes under the proper package directory structure.
+- `--main-class` creates an executable JAR; `java -jar` relies on manifest `Main-Class` to launch.
+- The manifest resides at `META-INF/MANIFEST.MF` and has its own syntax, including continuation lines and a 72-UTF-8-byte line limit.
+- Manifest `Class-Path` references dependent libraries via relative URLs and does not download dependencies automatically.
+- When running `java -jar`, do not expect `-cp` to add application dependencies; pick an appropriate class-path strategy.
+- **Library JAR, executable JAR, and modular JAR** are overlapping concepts rather than mutually exclusive ones.
+- `module-info.class` defines an explicit module; `Automatic-Module-Name` only names an automatic module when appropriate.
+- Do not mistake a nested JAR for a dependency automatically loaded by the Java launcher.
+- Ensure bytecode, resources, and dependencies match supported runtimes.
+- Verify and release JARs as reproducible, provenance-tracked, and tested artifacts.
 
-## Tài liệu chính thức Java SE 27
+## Official Java SE 27 documentation
 
 - [The jar Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html)
 - [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)

@@ -1,39 +1,39 @@
-# requires, khả năng đọc module và quy tắc giả định readability riêng của core reflection
+# requires, Module Readability, and Core Reflection's Special Assume-Readability Rule
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong Java Platform Module System (JPMS), một mô-đun được phép sử dụng API của mô-đun khác không chỉ vì class có modifier `public`. Kiểm soát truy cập gồm **readability** (mô-đun gọi có đọc mô-đun đích không?), **exports** (package có được công khai cho mô-đun gọi không?) và **opens** (package có cho phép deep reflection không?).
+In the Java Platform Module System (JPMS), a module is permitted to use another module's API not solely because a class has the `public` modifier. Access control involves **readability** (does the calling module read the target module?), **exports** (is the package exposed to the calling module?), and **opens** (does the package permit deep reflection?).
 
-Một chi tiết dễ gây hiểu lầm khi học phần *quyền reflection* là: code không khai báo `requires target.module;`, `Module.canRead(target)` trả `false`, nhưng `Method.invoke` trên phương thức `public` thuộc package `exports` vẫn chạy thành công. Đây không phải lỗi kiểm soát quyền, mà là **quy tắc riêng có chủ đích của core reflection**: khi sử dụng các reflected objects `Field`, `Method`, `Constructor`, bước kiểm tra quyền **giả định module chứa caller đọc module khai báo thành viên**. Quy tắc này tiếp tục tồn tại trong Javadoc Java SE 25.
+A detail that easily causes confusion when studying *reflection access control* is: code does not declare `requires target.module;`, `Module.canRead(target)` returns `false`, yet `Method.invoke` on a `public` method in an `exports`ed package still succeeds. This is not an access-control bug, but a **deliberate special rule of core reflection**: when using reflected objects `Field`, `Method`, and `Constructor`, the access check **assumes the module containing the caller reads the module declaring the member**. This rule continues to exist in the Java SE 25 Javadoc.
 
-Bài học thuộc phạm vi Java 18 và các hợp đồng JPMS còn áp dụng trên JDK hiện đại. Không sử dụng mẹo phụ thuộc implementation, `--illegal-access`, xóa encapsulation bằng reflection nội bộ hay các API đã lỗi thời.
+This lesson falls within the scope of Java 18 and JPMS contracts that still apply on modern JDKs. It does not use implementation-dependent tricks, `--illegal-access`, breaking encapsulation via internal reflection, or deprecated APIs.
 
-**Kết quả cần đạt:**
+**Expected outcomes:**
 
-- Giải thích `requires` ảnh hưởng thế nào đến biên dịch và đồ thị readability.
-- Phân biệt module **có mặt trong module layer** với việc caller **có cạnh đọc** module đó.
-- Chỉ ra vì sao `Class.forName(Module, String)` lấy được `Class<?>` nhưng bản thân nó không cấp quyền sử dụng các thành viên.
-- Chứng minh core reflection cho phép gọi **public member của public class trong package exported** dù `canRead` vẫn `false`.
-- Chứng minh giả định readability **không vượt qua encapsulation**: package không exported/opened và private member vẫn bị giới hạn.
-- Phân biệt `requires`, `exports`, `opens`, `--add-modules`, `--add-reads`, `--add-exports` và `--add-opens`.
-- Tự chạy ma trận kiểm chứng bằng hai named modules, trên JDK 18 trở lên.
+- Explain how `requires` affects compilation and the readability graph.
+- Distinguish a module **being present in a module layer** from a caller **having a read edge** to that module.
+- Show why `Class.forName(Module, String)` obtains `Class<?>` yet does not by itself grant permission to use members.
+- Demonstrate that core reflection allows invoking **a public member of a public class in an exported package** even when `canRead` remains `false`.
+- Demonstrate that assumed readability **does not bypass encapsulation**: non-exported/unopened packages and private members remain restricted.
+- Distinguish `requires`, `exports`, `opens`, `--add-modules`, `--add-reads`, `--add-exports`, and `--add-opens`.
+- Run a verification matrix yourself using two named modules on JDK 18 or later.
 
-## 2. Ba điều kiện khác nhau của module system
+## 2. Three Distinct Conditions of the Module System
 
-Xét mô-đun `sample.consumer` muốn truy cập class trong `sample.target`.
+Consider module `sample.consumer` wanting to access a class in `sample.target`.
 
-| Khái niệm | Nguồn cấu hình | Ý nghĩa | Cách quan sát |
+| Concept | Configuration Source | Meaning | How to Observe |
 | --- | --- | --- | --- |
-| Module resolution | Các root modules, dependency trong module path | `sample.target` đã được đưa vào module graph/layer hay chưa | `ModuleLayer.boot().findModule("sample.target")` |
-| Readability | `requires`, `requires transitive`, `--add-reads` | `sample.consumer` có cạnh đọc `sample.target` không | `consumer.canRead(target)` |
-| Exports | `exports package;` hoặc `exports ... to ...;` | Cho phép truy cập các public types/public members theo quy tắc module | `target.isExported(packageName, consumer)` |
-| Opens | `opens package;` hoặc `opens ... to ...;` | Cho phép deep reflection vào thành viên không public bằng `trySetAccessible`/`setAccessible` | `target.isOpen(packageName, consumer)` |
+| Module resolution | Root modules, dependencies on the module path | Whether `sample.target` has been brought into the module graph/layer | `ModuleLayer.boot().findModule("sample.target")` |
+| Readability | `requires`, `requires transitive`, `--add-reads` | Whether `sample.consumer` has a read edge to `sample.target` | `consumer.canRead(target)` |
+| Exports | `exports package;` or `exports ... to ...;` | Permits access to public types/public members under module rules | `target.isExported(packageName, consumer)` |
+| Opens | `opens package;` or `opens ... to ...;` | Permits deep reflection into non-public members via `trySetAccessible`/`setAccessible` | `target.isOpen(packageName, consumer)` |
 
-**`requires` không phải `opens`.** Một mô-đun có thể đọc mô-đun khác, nhưng vẫn không được truy cập private field, constructor hay method của module đích. Ngược lại, riêng core reflection có thể gọi public method của exported package mà không cần caller có cạnh đọc ở runtime.
+**`requires` is not `opens`.** A module can read another module yet still not be allowed to access private fields, constructors, or methods of the target module. Conversely, core reflection specifically can invoke a public method in an exported package without requiring the caller to hold a runtime read edge.
 
-Một mô-đun **không có `requires`** đến target vẫn có thể quan sát target nếu target đã được **resolved** trong cùng module layer, ví dụ target là một root bổ sung do `--add-modules`. Nhưng việc target đã resolved **không tự làm `consumer.canRead(target)` thành `true`**.
+A module **without `requires`** to the target can still observe the target if the target has already been **resolved** in the same module layer—for instance, the target is an additional root via `--add-modules`. However, the target being resolved **does not automatically make `consumer.canRead(target)` become `true`**.
 
-### 2.1. `requires` là cạnh đọc thực
+### 2.1. `requires` Is a Real Read Edge
 
 ```java
 module sample.consumer {
@@ -41,35 +41,35 @@ module sample.consumer {
 }
 ```
 
-Khi khai báo như trên, `sample.consumer` có dependency tới `sample.target`. Mô-đun target được đưa vào quá trình resolution, và `sample.consumer.canRead(sample.target)` sẽ là `true` trong đồ thị bình thường. Nếu package đích `exports` phù hợp, code Java có thể sử dụng public type của nó trực tiếp lúc biên dịch.
+When declared like this, `sample.consumer` has a dependency on `sample.target`. The target module is included during resolution, and `sample.consumer.canRead(sample.target)` will be `true` in a normal graph. If the target package is appropriately `exports`ed, Java code can use its public types directly at compile time.
 
-Nếu không khai báo `requires`, biên dịch một `import sample.target.api.ExportedApi;` từ named module `sample.consumer` sẽ bị từ chối (trừ khi có cấu hình bù như `--add-reads` trong môi trường biên dịch). Nhưng việc biên dịch lớp chỉ sử dụng tên kiểu dưới dạng chuỗi và API reflection **không cần** import kiểu đích.
+Without declaring `requires`, compiling an `import sample.target.api.ExportedApi;` from named module `sample.consumer` will be rejected (unless compensated by a compile-time configuration like `--add-reads`). However, compiling a class that only uses type names as strings and the reflection API **does not need** to import the target type.
 
-### 2.2. Quy tắc giả định readability của core reflection
+### 2.2. Core Reflection's Assume-Readability Rule
 
-Trong `java.lang.reflect.AccessibleObject`, Javadoc quy định khi reflected object `Method`, `Field` hoặc `Constructor` được sử dụng, kiểm tra quyền truy cập **giả định module của caller đọc module chứa thành viên**. Vì vậy, so sánh sau không mâu thuẫn:
+In `java.lang.reflect.AccessibleObject`, the Javadoc specifies that when a reflected `Method`, `Field`, or `Constructor` object is used, access checks **assume the caller's module reads the module containing the member**. Therefore, the following comparison is not contradictory:
 
 ```text
 consumer.canRead(target) == false
 
 target exports "sample.target.api"
-ExportedApi là public class; greeting() là public method
+ExportedApi is a public class; greeting() is a public method
 
-Constructor.newInstance() -> có thể thành công
-Method.invoke(...)       -> có thể thành công
+Constructor.newInstance() -> can succeed
+Method.invoke(...)        -> can succeed
 
-consumer.canRead(target) vẫn false
+consumer.canRead(target) is still false
 ```
 
-Điều này là **một giả định trong access check**, không phải thao tác `consumer.addReads(target)`. Nó không tạo cạnh đọc mới, không chỉnh `module-info.class`, không biến một package private thành exported và không thay đổi khả năng biên dịch các import Java thông thường.
+This is **an assumption during the access check**, not a `consumer.addReads(target)` operation. It does not create a new read edge, does not edit `module-info.class`, does not turn a private package into an exported one, and does not change the ability to compile ordinary Java imports.
 
-Lưu ý: phạm vi phát biểu trên là **core reflection khi sử dụng reflected objects**, không phải mọi cách gọi API động. Đừng suy rộng tự động sang mọi cơ chế khác như `MethodHandles.Lookup`, symbol resolution hoặc truy cập bytecode thông thường.
+Note: the scope of the statement above is **core reflection when using reflected objects**, not every dynamic API call. Do not automatically generalize it to other mechanisms such as `MethodHandles.Lookup`, symbol resolution, or normal bytecode access.
 
-### 2.3. Có `Class<?>` không đồng nghĩa có quyền truy cập
+### 2.3. Having `Class<?>` Does Not Mean Having Access Permission
 
-`Class.forName(Module module, String name)` thử tìm class trong module chỉ định, **không kiểm tra class đó có accessible với caller không**, không chạy class initializer và trả `null` khi không tìm thấy.
+`Class.forName(Module module, String name)` attempts to look up a class in the specified module, **does not check whether that class is accessible to the caller**, does not run class initializers, and returns `null` when not found.
 
-Ví dụ:
+Example:
 
 ```java
 Module target = ModuleLayer.boot()
@@ -80,29 +80,29 @@ Class<?> type = Class.forName(
         target, "sample.target.internal.InternalApi");
 ```
 
-`type` có thể khác `null` dù package `sample.target.internal` không được exported. Nhưng việc lấy được `Class<?>` hoặc gọi `getDeclaredMethods()` chỉ là **khám phá metadata**. Khi dùng `Constructor.newInstance` hay `Method.invoke`, các kiểm tra quyền thực tế mới được áp dụng.
+`type` can be non-`null` even when package `sample.target.internal` is not exported. Yet obtaining `Class<?>` or calling `getDeclaredMethods()` is only **metadata discovery**. When using `Constructor.newInstance` or `Method.invoke`, actual access checks are enforced.
 
-## 3. Ma trận dự kiến trước khi chạy code
+## 3. Expected Matrix Before Running Code
 
-Mô-đun `sample.target` trong ví dụ sẽ có ba package:
+Module `sample.target` in the example will have three packages:
 
-| Package | Module descriptor | Trạng thái khi gọi từ `sample.consumer` |
+| Package | Module Descriptor | Status When Called from `sample.consumer` |
 | --- | --- | --- |
-| `sample.target.api` | `exports sample.target.api;` | Public class/constructor/method được gọi qua reflection, dù caller chưa đọc target |
-| `sample.target.internal` | Không `exports` và không `opens` | Có thể lấy metadata bằng `Class.forName`, nhưng không dùng constructor public từ module khác; private cũng không thể bật access |
-| `sample.target.opened` | `opens sample.target.opened;` | Deep reflection được phép, kể cả private method sau `trySetAccessible()` |
+| `sample.target.api` | `exports sample.target.api;` | Public class/constructor/method can be invoked via reflection, even if caller does not read target |
+| `sample.target.internal` | Neither `exports` nor `opens` | Metadata can be retrieved via `Class.forName`, yet public constructor cannot be used from another module; private access cannot be enabled either |
+| `sample.target.opened` | `opens sample.target.opened;` | Deep reflection is allowed, including private methods after `trySetAccessible()` |
 
-Chú ý một chi tiết của API `Module`: **package đã `opens` được xem là exported tại runtime đối với mô-đun được mở tới**. Vì vậy, `target.isExported("sample.target.opened", consumer)` có thể trả `true`, dù descriptor **không có** chỉ thị `exports` cho package đó. Điều này không có nghĩa `opens` thay thế `exports` khi kiểm tra `import` lúc biên dịch. Muốn biết một package mở cho deep reflection, dùng `isOpen`; muốn kiểm tra xuất package theo ngữ nghĩa khai báo, xem `ModuleDescriptor.exports()`.
+Note a detail of the `Module` API: **a package that is `opens`ed is considered exported at runtime for the module it is opened to**. Therefore, `target.isExported("sample.target.opened", consumer)` can return `true`, even though the descriptor **has no** `exports` directive for that package. This does not mean `opens` replaces `exports` when checking `import` at compile time. To know whether a package is open for deep reflection, use `isOpen`; to check package exports in the declared sense, inspect `ModuleDescriptor.exports()`.
 
-Điểm quan trọng nhất là phải tách ba câu hỏi:
+The most important point is to separate three questions:
 
-1. Module target **đã được resolved** chưa?
-2. Caller có cạnh **đọc thực** qua `Module.canRead` chưa?
-3. Access check đang xét **compile-time direct access**, **public core reflection**, hay **deep reflection**?
+1. Has the target module **been resolved**?
+2. Does the caller have a **real read edge** via `Module.canRead`?
+3. Is the access check evaluating **compile-time direct access**, **public core reflection**, or **deep reflection**?
 
-## 4. Hai named modules: target và consumer
+## 4. Two Named Modules: target and consumer
 
-Thiết lập thư mục minh họa dưới đây **chỉ là ví dụ trong bài học**; worker không tạo các file này trong repository. Khi tự thực hành, hãy đặt chúng trong một thư mục lab riêng.
+The directory layout illustrated below is **only an example in the lesson**; the worker does not create these files in the repository. When practicing yourself, place them in a separate lab directory.
 
 ```text
 reflection-readability-lab/
@@ -115,12 +115,12 @@ reflection-readability-lab/
     sample.consumer/
       module-info.java
       app/ReflectProbe.java
-  mods/                     # output sau khi javac
+  mods/                     # output after javac
 ```
 
-### 4.1. Descriptor của target
+### 4.1. Target's Descriptor
 
-Tệp `src/sample.target/module-info.java`:
+File `src/sample.target/module-info.java`:
 
 ```java
 module sample.target {
@@ -129,13 +129,13 @@ module sample.target {
 }
 ```
 
-- `sample.target.api` được exported để các public types/members là API công khai.
-- `sample.target.internal` không có chỉ thị nào: package bị đóng với module khác.
-- `sample.target.opened` mở cho deep reflection, nhưng không có `exports` trong module descriptor.
+- `sample.target.api` is exported so public types/members form the public API.
+- `sample.target.internal` has no directives: the package is closed to other modules.
+- `sample.target.opened` is opened for deep reflection, yet has no `exports` in the module descriptor.
 
-### 4.2. Ba class có hành vi quan sát được
+### 4.2. Three Classes with Observable Behavior
 
-Tệp `src/sample.target/sample/target/api/ExportedApi.java`:
+File `src/sample.target/sample/target/api/ExportedApi.java`:
 
 ```java
 package sample.target.api;
@@ -156,7 +156,7 @@ public final class ExportedApi {
 }
 ```
 
-Tệp `src/sample.target/sample/target/internal/InternalApi.java`:
+File `src/sample.target/sample/target/internal/InternalApi.java`:
 
 ```java
 package sample.target.internal;
@@ -171,7 +171,7 @@ public final class InternalApi {
 }
 ```
 
-Tệp `src/sample.target/sample/target/opened/DeepApi.java`:
+File `src/sample.target/sample/target/opened/DeepApi.java`:
 
 ```java
 package sample.target.opened;
@@ -186,25 +186,25 @@ public final class DeepApi {
 }
 ```
 
-Cả ba class đều có modifier `public`, vì mục đích bài học là **cách JPMS kiểm soát package**, không phải phân biệt modifier public/private của class. Riêng `secret()` là private để chứng minh export không cấp deep reflection.
+All three classes have the `public` modifier, because the lesson's goal is **how JPMS controls packages**, not distinguishing public/private class modifiers. Only `secret()` is private to prove `exports` does not grant deep reflection.
 
-### 4.3. Descriptor của consumer không requires target
+### 4.3. Consumer's Descriptor Without requires target
 
-Tệp `src/sample.consumer/module-info.java`:
+File `src/sample.consumer/module-info.java`:
 
 ```java
 module sample.consumer {
-    // Không khai báo: requires sample.target;
+    // Not declared: requires sample.target;
 }
 ```
 
-Named module `sample.consumer` vẫn đọc `java.base` như mọi named module bình thường, nhưng **không đọc `sample.target`**. Mã consumer ở phần tiếp theo không sử dụng `import sample.target...` và không tham chiếu kiểu đích trực tiếp khi biên dịch.
+Named module `sample.consumer` still reads `java.base` like any normal named module, yet **does not read `sample.target`**. The consumer code in the next section does not use `import sample.target...` and does not directly reference target types at compile time.
 
-**Điểm cần kiểm chứng:** khi target được nạp vào boot layer bằng `--add-modules sample.target`, consumer có thể tìm `Class<?>` rồi thực hiện core reflection trên API đã exported, trong khi `consumer.canRead(target)` vẫn bằng `false`.
+**Point to verify:** when target is loaded into the boot layer via `--add-modules sample.target`, consumer can find `Class<?>` and perform core reflection on the exported API while `consumer.canRead(target)` remains `false`.
 
-## 5. Chương trình kiểm thử core reflection
+## 5. Program Testing Core Reflection
 
-Tạo `src/sample.consumer/app/ReflectProbe.java`:
+Create `src/sample.consumer/app/ReflectProbe.java`:
 
 ```java
 package app;
@@ -226,114 +226,114 @@ public final class ReflectProbe {
 
     private static Class<?> load(Module module, String binaryName) {
         Class<?> result = Class.forName(module, binaryName);
-        check(result != null, "Không tìm được " + binaryName);
+        check(result != null, "Could not find " + binaryName);
         check(result.getModule() == module,
-                "Class không nằm trong module được chỉ định");
+                "Class is not in the specified module");
         return result;
     }
 
     public static void main(String[] args) throws Exception {
         check(args.length <= 1
                 && (args.length == 0 || "reads".equals(args[0])),
-                "Chỉ chấp nhận không có arg hoặc arg reads");
+                "Only accepts no args or arg reads");
 
         boolean expectReadEdge = args.length == 1;
         Module consumer = ReflectProbe.class.getModule();
         Module target = ModuleLayer.boot()
                 .findModule("sample.target")
                 .orElseThrow(() -> new AssertionError(
-                        "Chưa resolve sample.target: cần --add-modules"));
+                        "sample.target not resolved: need --add-modules"));
 
         check("sample.consumer".equals(consumer.getName()),
-                "Chương trình phải chạy dưới named module sample.consumer");
+                "Program must run under named module sample.consumer");
         check(consumer.canRead(target) == expectReadEdge,
-                "Trạng thái readability không đúng với mode đang chạy");
+                "Readability state does not match running mode");
 
-        // Package exported và opened có trạng thái khác nhau.
+        // Exported and opened packages have different states.
         check(target.isExported("sample.target.api", consumer),
-                "Package api phải được exported tới consumer");
+                "Package api must be exported to consumer");
         check(!target.isOpen("sample.target.api", consumer),
-                "Package api không được opens");
+                "Package api must not be opened");
         check(!target.isExported("sample.target.internal", consumer),
-                "Package internal không được exported");
+                "Package internal must not be exported");
         check(!target.isOpen("sample.target.internal", consumer),
-                "Package internal không được opens");
+                "Package internal must not be opened");
         check(target.isOpen("sample.target.opened", consumer),
-                "Package opened phải mở cho consumer");
+                "Package opened must be open to consumer");
         check(target.isExported("sample.target.opened", consumer),
-                "Package opened được xem là exported tại runtime");
+                "Package opened is considered exported at runtime");
         check(target.getDescriptor().exports().stream()
                 .noneMatch(e -> e.source().equals("sample.target.opened")),
-                "Descriptor không được có exports cho package opened");
+                "Descriptor must not have exports for package opened");
 
-        // A. Public core reflection thành công dù không có requires.
+        // A. Public core reflection succeeds even without requires.
         Class<?> exported = load(
                 target, "sample.target.api.ExportedApi");
 
         Constructor<?> publicConstructor = exported.getConstructor();
         check(publicConstructor.canAccess(null),
-                "Public constructor trong exported package phải accessible");
+                "Public constructor in exported package must be accessible");
         Object object = publicConstructor.newInstance();
 
         Method publicMethod = exported.getMethod("greet");
         check(publicMethod.canAccess(object),
-                "Public method trong exported package phải accessible");
+                "Public method in exported package must be accessible");
         check(Objects.equals(
                 "hello-from-exported", publicMethod.invoke(object)),
-                "Method.invoke không trả đúng kết quả");
+                "Method.invoke did not return expected result");
 
         Field publicField = exported.getField("CATEGORY");
         check(Objects.equals(
                 "public-api", publicField.get(null)),
-                "Field.get không đọc được public field");
+                "Field.get could not read public field");
 
-        // B. Exports KHÔNG cho phép mở private method.
+        // B. Exports does NOT permit opening a private method.
         Method privateMethod = exported.getDeclaredMethod("secret");
         check(!privateMethod.trySetAccessible(),
-                "Exports không tương đương opens khi truy cập private");
+                "Exports is not equivalent to opens for private access");
 
         try {
             privateMethod.setAccessible(true);
             throw new AssertionError(
-                    "setAccessible phải bị từ chối với private member");
+                    "setAccessible must be denied for private member");
         } catch (InaccessibleObjectException expected) {
-            // Truy cập deep reflection bị chặn đúng hợp đồng.
+            // Deep reflection access blocked per contract.
         }
 
-        // C. Lấy được Class metadata KHÔNG cấp quyền khởi tạo class.
+        // C. Obtaining Class metadata does NOT grant permission to instantiate the class.
         Class<?> internal = load(
                 target, "sample.target.internal.InternalApi");
         Constructor<?> internalConstructor = internal.getConstructor();
         check(!internalConstructor.canAccess(null),
-                "Public constructor trong non-exported package bị chặn");
+                "Public constructor in non-exported package is blocked");
         check(!internalConstructor.trySetAccessible(),
-                "Non-exported, non-open package không được override access");
+                "Non-exported, non-open package cannot override access");
 
         try {
             internalConstructor.newInstance();
             throw new AssertionError(
-                    "Phải từ chối constructor trong package bị đóng");
+                    "Must deny constructor in closed package");
         } catch (IllegalAccessException expected) {
-            // Kiểm tra Java language access không vượt qua exports.
+            // Java language access check does not bypass exports.
         }
 
-        // D. Opens hỗ trợ deep reflection dù không khai báo requires.
+        // D. Opens supports deep reflection even without declaring requires.
         Class<?> deep = load(
                 target, "sample.target.opened.DeepApi");
         Constructor<?> deepConstructor = deep.getDeclaredConstructor();
         check(deepConstructor.trySetAccessible(),
-                "Opened package phải cho phép constructor access");
+                "Opened package must permit constructor access");
         Object opened = deepConstructor.newInstance();
 
         Method secret = deep.getDeclaredMethod("secret");
         check(secret.trySetAccessible(),
-                "Opened package phải cho phép private method access");
+                "Opened package must permit private method access");
         check(Objects.equals("opened-private", secret.invoke(opened)),
-                "Deep reflection qua opens không đúng");
+                "Deep reflection via opens returned wrong result");
 
-        // E. Core reflection không sửa module readability graph.
+        // E. Core reflection does not modify the module readability graph.
         check(consumer.canRead(target) == expectReadEdge,
-                "Reflection không được thêm một read edge thực");
+                "Reflection must not add an actual read edge");
 
         System.out.println("mode=" +
                 (expectReadEdge ? "explicit read edge" : "no read edge"));
@@ -348,11 +348,11 @@ public final class ReflectProbe {
 }
 ```
 
-Chương trình không sử dụng API nội bộ, không yêu cầu `--add-opens java.base/...` và không cần `setAccessible` thành công trên package mà target không mở. Nó minh họa một luồng xử lý có thể tái lập: **module resolution → `Class<?>` discovery → public access → deep-access rejection/permission → kiểm tra `canRead` không đổi**.
+The program uses no internal APIs, requires no `--add-opens java.base/...`, and does not rely on `setAccessible` succeeding on packages the target did not open. It illustrates a reproducible workflow: **module resolution → `Class<?>` discovery → public access → deep-access rejection/permission → verifying `canRead` unchanged**.
 
-## 6. Biên dịch và chạy hai trạng thái readability
+## 6. Compiling and Running Two Readability States
 
-Từ thư mục `reflection-readability-lab`, biên dịch **cả hai named modules**. Không chuyển `sample.consumer` sang classpath, vì unnamed module có quy tắc đọc khác và không phù hợp với thí nghiệm `canRead=false` của named module.
+From the `reflection-readability-lab` directory, compile **both named modules**. Do not move `sample.consumer` onto the classpath, because the unnamed module has different read rules and does not fit the named-module `canRead=false` experiment.
 
 ### 6.1. Windows PowerShell
 
@@ -360,10 +360,10 @@ Từ thư mục `reflection-readability-lab`, biên dịch **cả hai named modu
 New-Item -ItemType Directory -Force -Path mods | Out-Null
 javac --release 18 --module-source-path src -d mods src/sample.target/module-info.java src/sample.target/sample/target/api/ExportedApi.java src/sample.target/sample/target/internal/InternalApi.java src/sample.target/sample/target/opened/DeepApi.java src/sample.consumer/module-info.java src/sample.consumer/app/ReflectProbe.java
 
-# A: target đã resolved, consumer KHÔNG có read edge.
+# A: target resolved, consumer has NO read edge.
 java --module-path mods --add-modules sample.target --module sample.consumer/app.ReflectProbe
 
-# B: thêm read edge runtime, không sửa source.
+# B: add runtime read edge without editing source.
 java --module-path mods --add-modules sample.target --add-reads sample.consumer=sample.target --module sample.consumer/app.ReflectProbe reads
 ```
 
@@ -377,11 +377,11 @@ java --module-path mods --add-modules sample.target --module sample.consumer/app
 java --module-path mods --add-modules sample.target --add-reads sample.consumer=sample.target --module sample.consumer/app.ReflectProbe reads
 ```
 
-`--add-modules sample.target` yêu cầu launcher **resolve** target như một root bổ sung. Nó không tự cấp quyền đọc target cho `sample.consumer`. Chỉ `--add-reads sample.consumer=sample.target` trong trường hợp B mới thêm cạnh đọc runtime; chương trình nhận argument `reads` để xác nhận đúng mode.
+`--add-modules sample.target` tells the launcher to **resolve** target as an additional root. It does not grant `sample.consumer` permission to read target. Only `--add-reads sample.consumer=sample.target` in case B adds a runtime read edge; the program accepts argument `reads` to verify the active mode.
 
-### 6.3. Kết quả dự kiến
+### 6.3. Expected Output
 
-Lần chạy A:
+Run A:
 
 ```text
 mode=no read edge
@@ -393,7 +393,7 @@ PASS: private reflection on opened package
 PASS: reflection did not modify readability
 ```
 
-Lần chạy B:
+Run B:
 
 ```text
 mode=explicit read edge
@@ -405,22 +405,22 @@ PASS: private reflection on opened package
 PASS: reflection did not modify readability
 ```
 
-| Điều quan sát | Không có read edge | Có `--add-reads` |
+| Observation | Without Read Edge | With `--add-reads` |
 | --- | --- | --- |
-| Target hiện diện trong boot layer | Có | Có |
+| Target present in boot layer | Yes | Yes |
 | `consumer.canRead(target)` | `false` | `true` |
-| `Constructor.newInstance` trên exported public class | Thành công | Thành công |
-| `Method.invoke` trên exported public method | Thành công | Thành công |
-| `Field.get` trên exported public field | Thành công | Thành công |
-| `trySetAccessible` trên private method trong exported-only package | `false` | `false` |
-| Public constructor trong package không exported/opened | `IllegalAccessException` | `IllegalAccessException` |
-| Private method trong opened package sau `trySetAccessible` | Thành công | Thành công |
+| `Constructor.newInstance` on exported public class | Succeeds | Succeeds |
+| `Method.invoke` on exported public method | Succeeds | Succeeds |
+| `Field.get` on exported public field | Succeeds | Succeeds |
+| `trySetAccessible` on private method in exported-only package | `false` | `false` |
+| Public constructor in non-exported/non-opened package | `IllegalAccessException` | `IllegalAccessException` |
+| Private method in opened package after `trySetAccessible` | Succeeds | Succeeds |
 
-**Kết luận từ thí nghiệm:** thêm readability không tự làm thay đổi exports/opens. Public core reflection thành công ngay cả khi thiếu read edge bởi hợp đồng assume readability; private reflection vẫn phụ thuộc opens.
+**Conclusion from the experiment:** adding readability does not alter exports/opens. Public core reflection succeeds even when a read edge is absent due to the assume-readability contract; private reflection still depends on opens.
 
-### 6.4. Thay bằng requires khi phát triển ứng dụng thật
+### 6.4. Replacing with requires When Developing a Real Application
 
-Nếu sửa `src/sample.consumer/module-info.java` trong thư mục thực hành thành:
+If you edit `src/sample.consumer/module-info.java` in the practice directory to:
 
 ```java
 module sample.consumer {
@@ -428,24 +428,24 @@ module sample.consumer {
 }
 ```
 
-Sau khi biên dịch lại, có thể chạy:
+After recompiling, you can run:
 
 ```bash
 java --module-path mods --module sample.consumer/app.ReflectProbe reads
 ```
 
-Lúc này `sample.target` được resolve theo dependency `requires` và consumer thực sự có quyền đọc target. Không cần `--add-modules`; còn public/private reflection vẫn tuân theo quyền exports/opens.
+Now `sample.target` is resolved via the `requires` dependency and the consumer genuinely has permission to read target. `--add-modules` is unnecessary; public/private reflection still obeys exports/opens permissions.
 
-**`requires` không tự biến `sample.target.internal` thành API công khai**, và cũng không cho phép truy cập private member của exported-only package.
+**`requires` does not turn `sample.target.internal` into a public API**, nor does it permit accessing private members of an exported-only package.
 
-## 7. Vì sao compile-time access khác runtime reflection?
+## 7. Why Does Compile-Time Access Differ from Runtime Reflection?
 
-### 7.1. Import không hợp lệ khi thiếu requires
+### 7.1. Invalid Import When requires Is Missing
 
-Đây là đoạn mã **cố ý không biên dịch** nếu đặt trong named module `sample.consumer` và không thêm `requires sample.target;`:
+Here is a snippet that **intentionally does not compile** if placed in named module `sample.consumer` without adding `requires sample.target;`:
 
 ```java
-// Phản ví dụ ở phía consumer: module thiếu requires sample.target.
+// Counterexample on the consumer side: module lacks requires sample.target.
 import sample.target.api.ExportedApi;
 
 public class DirectUse {
@@ -455,44 +455,44 @@ public class DirectUse {
 }
 ```
 
-Target dù có `exports sample.target.api;` thì javac vẫn cần consumer **đọc target** để dùng kiểu đó trực tiếp. Thêm `--add-modules` **chỉ ở lệnh chạy** không sửa được lỗi biên dịch. Với dependency thật trong ứng dụng, cách thông thường là khai báo `requires sample.target;` và bảo đảm package đích exported.
+Even when target has `exports sample.target.api;`, `javac` still needs the consumer to **read target** in order to use that type directly. Adding `--add-modules` **only on the run command** does not fix the compile error. For a real dependency in an application, the standard way is declaring `requires sample.target;` and ensuring the target package is exported.
 
-Trong công cụ đặc biệt hay white-box test, `javac --add-reads sample.consumer=sample.target` có thể là một lựa chọn cấu hình; không nên lạm dụng để che thiếu dependency trong module descriptor.
+In special tooling or white-box tests, `javac --add-reads sample.consumer=sample.target` can be a configuration option; do not abuse it to hide missing dependencies in the module descriptor.
 
-Ngược lại, `ReflectProbe.java` chỉ tham chiếu `Class<?>`, `Method`, `Field`, `Constructor` và tên binary dưới dạng chuỗi. Không có kiểu từ target trong chữ ký Java được biên dịch, nên consumer không cần `requires sample.target;` để biên dịch.
+Conversely, `ReflectProbe.java` only references `Class<?>`, `Method`, `Field`, `Constructor`, and binary names as strings. There are no types from target in compiled Java signatures, so the consumer does not need `requires sample.target;` to compile.
 
-### 7.2. Lấy metadata khác gọi được thành viên
+### 7.2. Obtaining Metadata Differs from Invoking Members
 
-`Class.forName(Module, String)` không kiểm tra access. Vì vậy:
+`Class.forName(Module, String)` does not check access. Therefore:
 
 ```java
 Class<?> internal = Class.forName(
         target, "sample.target.internal.InternalApi");
 
-// Có thể lấy tên và metadata, dù package không exported.
+// Name and metadata can be retrieved even though the package is not exported.
 System.out.println(internal.getName());
 System.out.println(internal.getDeclaredConstructors().length);
 ```
 
-Tuy nhiên `internal.getConstructor().newInstance()` vẫn bị chặn bởi `IllegalAccessException`. Đây là khác biệt giữa **class discovery** và **quyền sử dụng member**. `Module.canRead()` cũng chỉ cho biết trạng thái graph; nó không phải một phương thức truy cập vào class.
+However, `internal.getConstructor().newInstance()` is still blocked by `IllegalAccessException`. This is the difference between **class discovery** and **permission to use a member**. `Module.canRead()` likewise only reports graph state; it is not a mechanism for accessing a class.
 
-### 7.3. Public visibility và deep reflection là hai mức riêng
+### 7.3. Public Visibility and Deep Reflection Are Two Separate Levels
 
-- `getMethod("greet")` tìm public method; `invoke` thực thi sau khi access check.
-- `getDeclaredMethod("secret")` có thể lấy metadata của private method, nhưng không có nghĩa caller được gọi nó.
-- `trySetAccessible()` kiểm tra khả năng bỏ qua Java language access checks; trả `false` nếu module không cho phép.
-- `setAccessible(true)` có thể ném `InaccessibleObjectException` thay vì âm thầm vượt qua JPMS.
-- `canAccess(receiver)` kiểm tra caller có thể sử dụng reflected object tại thời điểm gọi hay không; **không phải** cách kiểm tra chỉ riêng read edge.
+- `getMethod("greet")` finds a public method; `invoke` executes after access checks.
+- `getDeclaredMethod("secret")` can retrieve metadata for a private method, yet does not mean the caller can invoke it.
+- `trySetAccessible()` checks whether Java language access checks can be suppressed; returns `false` if the module does not permit it.
+- `setAccessible(true)` can throw `InaccessibleObjectException` instead of silently bypassing JPMS.
+- `canAccess(receiver)` checks whether the caller can use the reflected object at the time of calling; it is **not** a check of only the read edge.
 
-Trong bài, exported-only package cho phép public reflection nhưng không cho phép `secret()`. Opened package cho phép deep reflection, kể cả private member. Đừng suy luận rằng `public class` đồng nghĩa `private field` sẽ truy cập được.
+In this lesson, an exported-only package allows public reflection but does not allow `secret()`. An opened package allows deep reflection, including private members. Do not infer that `public class` implies `private field` will be accessible.
 
-### 7.4. Đặc biệt: opens được xem là exported tại runtime
+### 7.4. Special Detail: opens Is Considered Exported at Runtime
 
-Theo Javadoc `Module.isExported(package, other)`, **package open cho một module được xem là exported cho module đó tại runtime**. Vì vậy:
+According to the `Module.isExported(package, other)` Javadoc, **a package open to a module is considered exported to that module at runtime**. Thus:
 
 ```text
 module-info.java:
-    opens sample.target.opened;          # không có exports
+    opens sample.target.opened;          # no exports
 
 Runtime:
     target.isOpen("sample.target.opened", consumer)      -> true
@@ -500,131 +500,131 @@ Runtime:
 
 Descriptor:
     target.getDescriptor().exports()
-        không liệt kê sample.target.opened
+        does not list sample.target.opened
 ```
 
-Điều này giải thích tại sao kết quả `Module.isExported` ở runtime không nên được dùng để suy ra nguyên văn `exports` trong descriptor. Compile-time direct reference vẫn phải đáp ứng quy tắc `requires` và `exports`, còn core reflection dựa vào các kiểm tra runtime.
+This explains why a `true` result from `Module.isExported` at runtime should not be used to infer a literal `exports` directive in the descriptor. Compile-time direct references must still satisfy `requires` and `exports` rules, while core reflection relies on runtime checks.
 
-## 8. Cấu hình module: thay đổi cái gì, không thay đổi cái gì?
+## 8. Module Configuration: What Changes, What Does Not?
 
-| Công cụ/chỉ thị | Tác động chính | Không tự động làm được |
+| Tool / Directive | Primary Effect | Does Not Automatically Do |
 | --- | --- | --- |
-| `requires sample.target;` | Thêm dependency/read edge giữa named modules | Không mở package private |
-| `requires transitive sample.target;` | Cho các module đọc module khai báo cũng có thể đọc target theo tính bắc cầu | Không cho deep reflection nếu thiếu opens |
-| `--add-modules sample.target` | Đưa target vào tập root modules runtime | Không cấp read edge cho consumer |
-| `--add-reads sample.consumer=sample.target` | Bổ sung read edge runtime từ consumer sang target | Không export hoặc open package |
-| `exports sample.target.api;` | Cho phép API public trong package đối với module đọc target khi biên dịch | Không cho truy cập private member |
-| `exports sample.target.api to sample.consumer;` | Export có điều kiện tới module nhận | Không mở private member |
-| `opens sample.target.opened;` | Cho phép deep reflection từ các module khác | Không thêm `requires` trong source |
-| `opens sample.target.opened to sample.consumer;` | Cho phép deep reflection giới hạn tới consumer | Không cho module khác quyền mở tương tự |
-| `--add-exports sample.target/sample.target.internal=sample.consumer` | Bổ sung export runtime cho public API của một package | Không mở private member |
-| `--add-opens sample.target/sample.target.api=sample.consumer` | Mở package cho deep reflection runtime | Không thêm dependency compile-time trong descriptor |
+| `requires sample.target;` | Adds dependency/read edge between named modules | Does not open private packages |
+| `requires transitive sample.target;` | Lets modules reading the declaring module also read target transitively | Does not grant deep reflection without opens |
+| `--add-modules sample.target` | Adds target to the runtime root modules set | Does not grant a read edge to consumer |
+| `--add-reads sample.consumer=sample.target` | Adds a runtime read edge from consumer to target | Does not export or open packages |
+| `exports sample.target.api;` | Permits public APIs in the package for modules reading target at compile time | Does not grant access to private members |
+| `exports sample.target.api to sample.consumer;` | Qualified export to the receiving module | Does not open private members |
+| `opens sample.target.opened;` | Permits deep reflection from other modules | Does not add `requires` in source |
+| `opens sample.target.opened to sample.consumer;` | Permits deep reflection restricted to consumer | Does not grant other modules the same opening right |
+| `--add-exports sample.target/sample.target.internal=sample.consumer` | Adds runtime export for a package's public API | Does not open private members |
+| `--add-opens sample.target/sample.target.api=sample.consumer` | Opens package for runtime deep reflection | Does not add a compile-time dependency in descriptor |
 
-`--add-exports`, `--add-opens` và `--add-reads` hữu ích khi chẩn đoán hoặc làm white-box test, nhưng nên cân nhắc hợp đồng module thay vì mặc định đưa mọi tham số mở quyền vào production.
+`--add-exports`, `--add-opens`, and `--add-reads` are useful during diagnostics or white-box tests, yet module contracts should be considered instead of defaulting to putting all permission-opening flags into production.
 
-**Lưu ý về bài test:** nếu bật `--add-exports` hoặc `--add-opens` bổ sung trên chính ba package của ví dụ, một số assertion của `ReflectProbe` sẽ thay đổi kết quả vì trạng thái module đã khác so với fixture. Đó là hành vi đúng, không phải Java phản hồi không nhất quán. Hãy xây một mode test riêng nếu muốn đo tác động của các option này.
+**Note about the tests:** if you enable extra `--add-exports` or `--add-opens` on the example's three packages themselves, some assertions in `ReflectProbe` will change outcomes because the module state differs from the fixture. That is expected behavior, not Java responding inconsistently. Build a separate test mode if you want to measure the effect of those options.
 
-### 8.1. Core reflection không đại diện mọi API truy cập động
+### 8.1. Core Reflection Does Not Represent All Dynamic Access APIs
 
-`AccessibleObject` xác định quy tắc assume readability cho **reflected objects**. Không thể suy luận rằng `MethodHandles.Lookup` hoặc mọi bytecode được link động sẽ tự bỏ qua readability. Các cơ chế này có hợp đồng access riêng, và một số thao tác của `MethodHandles` yêu cầu caller có read edge thật.
+`AccessibleObject` defines the assume-readability rule for **reflected objects**. One cannot infer that `MethodHandles.Lookup` or all dynamically linked bytecode will automatically ignore readability. Those mechanisms have their own access contracts, and certain `MethodHandles` operations require the caller to have a real read edge.
 
-Khi viết công cụ framework, đừng dùng một phép thử `Method.invoke` thành công để bảo đảm `MethodHandles.privateLookupIn` sẽ thành công. Hãy đánh giá riêng readability, exports, opens và quyền `Lookup` theo API thực tế.
+When writing framework tooling, do not use a successful `Method.invoke` check to guarantee `MethodHandles.privateLookupIn` will succeed. Evaluate readability, exports, opens, and `Lookup` permissions separately for the actual API used.
 
-## 9. Chẩn đoán lỗi trong dự án modular thực tế
+## 9. Diagnosing Errors in Real Modular Projects
 
-| Hiện tượng | Điều cần xác minh | Hướng xử lý |
+| Symptom | What to Verify | Resolution |
 | --- | --- | --- |
-| `ModuleLayer.boot().findModule("sample.target")` rỗng | Target chỉ nằm trên module path nhưng không được resolved | Bổ sung `requires` hợp lệ hoặc `--add-modules` khi chạy |
-| Java source `import` public class thất bại | Consumer thiếu readability, hoặc target không exports package | Sửa `module-info.java` theo dependency thực |
-| `Class.forName(Module, name)` trả `null` | Tên binary sai, class không thuộc module chỉ định, module chưa chứa class | Kiểm tra module, package, binary name và output biên dịch |
-| Lấy được `Class<?>` nhưng `newInstance()` ném `IllegalAccessException` | Class/constructor không accessible qua package export | Kiểm tra `Module.isExported`, modifier của class và constructor |
-| `getDeclaredMethod` tìm thấy method nhưng `trySetAccessible` trả `false` | Package không opened cho caller hoặc member không thể mở theo hợp đồng | Xem `opens`/`--add-opens`, hạn chế deep reflection |
-| `setAccessible(true)` ném `InaccessibleObjectException` | Module không cho suppression access check | Dùng API public được export hoặc mở có chủ đích |
-| `canRead(target)` trả `false` nhưng `invoke` thành công | Đúng quy tắc assume readability của core reflection | Không thêm `requires` chỉ để hợp thức hóa reflection nếu không có dependency tĩnh |
-| `canRead(target)` vẫn `false` sau reflection | Access check không thay đổi module graph | Dùng `requires`/`--add-reads` nếu thật sự cần cạnh đọc |
-| Package `opens` nhưng `isExported` trả `true` | Runtime xem open package là exported tới module được mở | Xem `isOpen` hoặc `ModuleDescriptor.exports()` để phân biệt |
-| Test chạy trên classpath không tái hiện lỗi | Caller nằm trong unnamed module, có luật readability khác | Chạy consumer như **named module** trên module path |
+| `ModuleLayer.boot().findModule("sample.target")` is empty | Target is only on the module path but was not resolved | Add valid `requires` or `--add-modules` at launch |
+| Java source `import` of public class fails | Consumer lacks readability, or target does not export the package | Fix `module-info.java` per real dependencies |
+| `Class.forName(Module, name)` returns `null` | Wrong binary name, class not in specified module, or module does not contain the class | Check module, package, binary name, and compilation output |
+| Obtained `Class<?>` yet `newInstance()` throws `IllegalAccessException` | Class/constructor not accessible via package export | Check `Module.isExported`, class modifiers, and constructor modifiers |
+| `getDeclaredMethod` finds method yet `trySetAccessible` returns `false` | Package not opened to caller or member cannot be opened per contract | Check `opens`/`--add-opens`, minimize deep reflection |
+| `setAccessible(true)` throws `InaccessibleObjectException` | Module does not permit access-check suppression | Use exported public APIs or open intentionally |
+| `canRead(target)` returns `false` yet `invoke` succeeds | Follows core reflection's assume-readability rule | Do not add `requires` solely to justify reflection if there is no static dependency |
+| `canRead(target)` stays `false` after reflection | Access checks do not mutate the module graph | Use `requires`/`--add-reads` if a read edge is genuinely required |
+| Package is `opens`ed yet `isExported` returns `true` | Runtime treats an open package as exported to the opened module | Check `isOpen` or `ModuleDescriptor.exports()` to distinguish |
+| Test run on classpath does not reproduce the error | Caller resides in the unnamed module with different readability rules | Run consumer as a **named module** on the module path |
 
-### 9.1. Trình tự điều tra khuyến nghị
+### 9.1. Recommended Investigation Order
 
-Khi gặp lỗi reflection, kiểm tra lần lượt:
+When encountering a reflection error, check in order:
 
-1. **Đúng module graph?** Target nằm ở module layer nào? Có `--add-modules` hoặc `requires` chưa?
-2. **Cạnh đọc thực?** Kiểm tra `consumer.canRead(target)`, nhưng nhớ core reflection chỉ giả định cạnh đọc khi access check.
-3. **Đúng package?** Dùng `Class.getPackageName()` và `Class.getModule()` để tìm class nằm trong module/package nào.
-4. **Package exported hay opened?** Kiểm tra `target.isExported(p, consumer)` và `target.isOpen(p, consumer)`; đọc descriptor nếu cần phân biệt compile-time và runtime.
-5. **Member public hay private?** Kiểm tra modifier và quyền suppression; dùng `canAccess`/`trySetAccessible` thay cho suy đoán.
-6. **Đúng API đang gọi?** `Method.invoke` là core reflection; `MethodHandles.Lookup` hoặc một framework tạo bytecode có thể kiểm tra quyền khác.
+1. **Right module graph?** Which module layer is target in? Are `--add-modules` or `requires` present?
+2. **Real read edge?** Check `consumer.canRead(target)`, remembering that core reflection only assumes a read edge during access checks.
+3. **Right package?** Use `Class.getPackageName()` and `Class.getModule()` to find which module/package the class belongs to.
+4. **Package exported or opened?** Check `target.isExported(p, consumer)` and `target.isOpen(p, consumer)`; inspect the descriptor if you need to distinguish compile time from runtime.
+5. **Public or private member?** Check modifiers and suppression permissions; use `canAccess`/`trySetAccessible` instead of guessing.
+6. **Right API being called?** `Method.invoke` is core reflection; `MethodHandles.Lookup` or a bytecode-generating framework may check permissions differently.
 
-Không chữa mọi lỗi bằng `--add-opens java.base/...`. Việc mở rộng quyền bừa bãi vừa khó tái lập vừa che cấu hình module sai; với ứng dụng thông thường, sửa `requires`/`exports`/`opens` ở đúng module có chủ đích sẽ rõ ràng và dễ bảo trì hơn.
+Do not fix every error with `--add-opens java.base/...`. Broadly widening permissions is hard to reproduce and masks broken module configurations; for normal applications, fixing `requires`/`exports`/`opens` on the intended module is clearer and easier to maintain.
 
-### 9.2. Vì sao không nên dùng isAccessible()?
+### 9.2. Why Should isAccessible() Not Be Used?
 
-`AccessibleObject.isAccessible()` đã bị deprecated vì tên dễ tạo hiểu nhầm: nó chỉ báo trạng thái cờ **suppression of access checks**, không thực sự đánh giá quyền truy cập của caller. Với JDK hiện đại, dùng:
+`AccessibleObject.isAccessible()` is deprecated because its name is misleading: it only reports the state of the **suppression of access checks** flag, without actually evaluating the caller's access rights. On modern JDKs, use:
 
-- `canAccess(receiver)` để hỏi caller hiện có quyền truy cập reflected object hay không.
-- `trySetAccessible()` để thử bật suppression khi cần, trả về boolean.
-- `setAccessible(true)` nếu muốn thao tác thất bại bằng exception khi không thể mở quyền, và chủ động xử lý `InaccessibleObjectException`.
+- `canAccess(receiver)` to ask whether the current caller has permission to access the reflected object.
+- `trySetAccessible()` to attempt enabling suppression when needed, returning a boolean.
+- `setAccessible(true)` if you want the operation to fail with an exception when access cannot be opened, and actively handle `InaccessibleObjectException`.
 
-Cần tránh việc bắt `Exception` chung rồi tiếp tục gọi `invoke`, vì sẽ che nguyên nhân thật: lỗi class discovery, module access hay lỗi do method đích ném ra.
+Avoid catching generic `Exception` and proceeding to call `invoke`, as that masks the true root cause: class discovery error, module access error, or an exception thrown by the target method.
 
-## 10. Các câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** `sample.consumer` không khai báo `requires sample.target;`, nhưng runtime bổ sung `--add-modules sample.target`. `consumer.canRead(target)` có nhất thiết bằng `true` không?
+**Question 1.** `sample.consumer` does not declare `requires sample.target;`, yet runtime adds `--add-modules sample.target`. Is `consumer.canRead(target)` necessarily `true`?
 
-Không. `--add-modules` bảo đảm target được resolve; nó không tự cấp read edge cho consumer.
+No. `--add-modules` ensures target is resolved; it does not automatically grant consumer a read edge.
 
-**Câu 2.** Tại sao `Method.invoke` thành công trên `ExportedApi.greet()` dù `canRead(target) == false`?
+**Question 2.** Why does `Method.invoke` succeed on `ExportedApi.greet()` even when `canRead(target) == false`?
 
-Vì core reflection giả định readability khi kiểm tra access cho `Method`. `ExportedApi` và `greet()` đều public, package được exported, nên quyền truy cập public vẫn hợp lệ. Module graph không bị sửa.
+Because core reflection assumes readability when checking access for `Method`. Both `ExportedApi` and `greet()` are public, and the package is exported, so public access remains valid. The module graph is not modified.
 
-**Câu 3.** Có được gọi `InternalApi` bằng reflection chỉ vì `Class.forName(target, name)` tìm được class?
+**Question 3.** Can `InternalApi` be called via reflection merely because `Class.forName(target, name)` finds the class?
 
-Không. Discovery không đồng nghĩa access. Package `internal` không exported/opened; `Constructor.newInstance` bị từ chối.
+No. Discovery does not equal access. The `internal` package is neither exported nor opened; `Constructor.newInstance` is denied.
 
-**Câu 4.** Nếu module consumer thêm `requires sample.target;`, private `ExportedApi.secret()` tự trở nên truy cập được không?
+**Question 4.** If the consumer module adds `requires sample.target;`, does private `ExportedApi.secret()` automatically become accessible?
 
-Không. `requires` chỉ tạo dependency/readability; private access giữa modules vẫn cần package mở hoặc điều kiện quyền phù hợp theo hợp đồng Java.
+No. `requires` only creates a dependency/readability edge; private access across modules still requires an opened package or eligible permission conditions under Java's contract.
 
-**Câu 5.** Vì sao package chỉ có `opens` nhưng `Module.isExported(package, consumer)` vẫn có thể trả `true`?
+**Question 5.** Why can `Module.isExported(package, consumer)` still return `true` for a package that only has `opens`?
 
-Javadoc `Module` xem package opened là exported tới module được mở **ở runtime**. Điều đó không phải chỉ thị `exports` trong source, cũng không tạo `requires`.
+The `Module` Javadoc treats a package opened to a module as exported to that module **at runtime**. That is neither an `exports` directive in source nor does it create a `requires` edge.
 
-**Câu 6.** Tại sao không thể suy từ `Method.invoke` thành công rằng `MethodHandles.privateLookupIn` sẽ thành công?
+**Question 6.** Why can you not infer from `Method.invoke` succeeding that `MethodHandles.privateLookupIn` will succeed?
 
-Hai API có hợp đồng access khác nhau. Quy tắc giả định readability được mô tả cụ thể cho core reflection; không tự áp dụng cho mọi `Lookup` của method handles.
+The two APIs have different access contracts. The assume-readability rule is specified specifically for core reflection; it does not automatically apply to every method-handle `Lookup`.
 
-## 11. Checklist và bài tập mở rộng
+## 11. Checklist and Extended Exercises
 
-- [ ] Có hai named modules `sample.target` và `sample.consumer`, không dùng unnamed module.
-- [ ] Consumer ban đầu không khai báo `requires sample.target;`.
-- [ ] Target được resolve trong boot layer bằng `--add-modules sample.target`.
-- [ ] `consumer.canRead(target)` là `false` trước và sau khi dùng reflected objects.
-- [ ] Public constructor, public method, public field trong exported package truy cập thành công bằng core reflection.
-- [ ] Private method của exported-only package không bật được `trySetAccessible`.
-- [ ] `setAccessible(true)` trên private method đó ném `InaccessibleObjectException`.
-- [ ] `Class.forName(Module, name)` lấy được class trong non-exported package, nhưng tạo instance bị `IllegalAccessException`.
-- [ ] Private method trong opened package gọi được khi `trySetAccessible` thành công.
-- [ ] Hiểu vì sao `isExported` ở runtime có thể trả `true` cho opened-only package.
-- [ ] Thêm `--add-reads` hoặc `requires` khiến `canRead` trở thành `true` mà không tự mở quyền private.
-- [ ] Chạy được cùng ví dụ trên JDK 18+ bằng `javac --release 18` và `java --module-path`.
+- [ ] Two named modules `sample.target` and `sample.consumer`, without using the unnamed module.
+- [ ] Consumer initially does not declare `requires sample.target;`.
+- [ ] Target is resolved in the boot layer via `--add-modules sample.target`.
+- [ ] `consumer.canRead(target)` is `false` before and after using reflected objects.
+- [ ] Public constructor, public method, and public field in the exported package are accessed successfully via core reflection.
+- [ ] Private method in the exported-only package cannot enable `trySetAccessible`.
+- [ ] `setAccessible(true)` on that private method throws `InaccessibleObjectException`.
+- [ ] `Class.forName(Module, name)` retrieves the class in the non-exported package, yet instantiation fails with `IllegalAccessException`.
+- [ ] Private method in the opened package can be invoked once `trySetAccessible` succeeds.
+- [ ] Understand why `isExported` at runtime can return `true` for an opened-only package.
+- [ ] Adding `--add-reads` or `requires` makes `canRead` become `true` without automatically opening private permissions.
+- [ ] Can run the same example on JDK 18+ using `javac --release 18` and `java --module-path`.
 
-**Bài tập 1 — thay đổi khả năng đọc:** Chạy thí nghiệm ở hai mode không có read edge và có `--add-reads`. Ghi lại `canRead` và từng dòng PASS. Giải thích tại sao kết quả core reflection không đổi trong khi read edge đổi.
+**Exercise 1 — changing readability:** Run the experiment in both modes: without a read edge and with `--add-reads`. Record `canRead` and each `PASS` line. Explain why core reflection outcomes stay unchanged while the read edge changes.
 
-**Bài tập 2 — qualified exports:** Đổi `exports sample.target.api;` thành `exports sample.target.api to sample.consumer;`. Xác minh consumer vẫn gọi được public member qua reflection, nhưng một named module khác không nằm trong danh sách nhận export không có cùng quyền.
+**Exercise 2 — qualified exports:** Change `exports sample.target.api;` to `exports sample.target.api to sample.consumer;`. Verify consumer can still call public members via reflection, while another named module not in the export recipient list does not have the same right.
 
-**Bài tập 3 — qualified opens:** Đổi `opens sample.target.opened;` thành `opens sample.target.opened to sample.consumer;`. Dùng thêm một caller module trong thư mục lab để chứng minh quyền deep reflection được cấp theo module nhận.
+**Exercise 3 — qualified opens:** Change `opens sample.target.opened;` to `opens sample.target.opened to sample.consumer;`. Add another caller module in the lab directory to prove deep reflection permission is granted per recipient module.
 
-**Bài tập 4 — API ranh giới khác:** Thử `MethodHandles.publicLookup()` hoặc `MethodHandles.privateLookupIn(...)` trong một ví dụ riêng, đối chiếu yêu cầu `requires`/`exports`/`opens` của nó với core reflection. Đừng mặc định hai API có cùng quy tắc assume readability.
+**Exercise 4 — another boundary API:** Try `MethodHandles.publicLookup()` or `MethodHandles.privateLookupIn(...)` in a separate example, comparing its `requires`/`exports`/`opens` requirements with core reflection. Do not assume both APIs share the same assume-readability rule.
 
-**Tiêu chí hoàn thành:** Có thể giải thích chính xác khi nào `requires` cần cho code Java thông thường, khi nào core reflection giả định readability, và vì sao điều đó **không** phá ranh giới encapsulation của module đích.
+**Completion criteria:** You can accurately explain when `requires` is needed for normal Java code, when core reflection assumes readability, and why that **does not** break the target module's encapsulation boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [AccessibleObject — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): quy tắc assume readability của `Field`, `Method` và `Constructor`, `canAccess`, `trySetAccessible` và `setAccessible`.
-- [Module — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `canRead`, `isExported`, `isOpen` và các thay đổi read/export/open ở runtime.
-- [Class — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `Class.forName(Module, String)` không kiểm tra accessibility của class.
-- [java.lang.module — Module Resolution](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): cách tính đồ thị readability và dependency `requires`.
+- [AccessibleObject — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): assume-readability rule for `Field`, `Method`, and `Constructor`, `canAccess`, `trySetAccessible`, and `setAccessible`.
+- [Module — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `canRead`, `isExported`, `isOpen`, and runtime read/export/open updates.
+- [Class — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `Class.forName(Module, String)` does not check class accessibility.
+- [java.lang.module — Module Resolution](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): how the readability graph and `requires` dependencies are computed.
 - [java launcher — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--add-modules`, `--add-reads`, `--add-exports`, `--add-opens`.
-- [javac — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--release` và options khi biên dịch modular code.
-- [The Java Language Specification, Chapter 7 — Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): khai báo mô-đun, `requires`, `exports` và `opens`.
+- [javac — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--release`, and options when compiling modular code.
+- [The Java Language Specification, Chapter 7 — Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): module declarations, `requires`, `exports`, and `opens`.

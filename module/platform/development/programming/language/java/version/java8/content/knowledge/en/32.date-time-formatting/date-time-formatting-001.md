@@ -1,8 +1,8 @@
-# DateTimeFormatter và các hằng định dạng ISO trong Java
+# DateTimeFormatter and ISO Format Constants in Java
 
-Trong `java.time`, **`DateTimeFormatter`** dùng để chuyển một giá trị ngày giờ thành chuỗi (**format**) hoặc đọc chuỗi về giá trị ngày giờ (**parse**). Từ **Java 8**, thư viện có các hằng định dạng ISO dùng ngay như `ISO_LOCAL_DATE`, `ISO_LOCAL_DATE_TIME`, `ISO_OFFSET_DATE_TIME`, `ISO_ZONED_DATE_TIME` và `ISO_INSTANT`. Chúng giúp ứng dụng mô tả rõ kiểu dữ liệu ngày giờ được trao đổi, thay vì tự ghép chuỗi hoặc tự cắt ký tự.
+In `java.time`, **`DateTimeFormatter`** is used to convert a date-time value into a string (**format**) or read a string back into a date-time value (**parse**). Since **Java 8**, the library provides ready-to-use ISO format constants such as `ISO_LOCAL_DATE`, `ISO_LOCAL_DATE_TIME`, `ISO_OFFSET_DATE_TIME`, `ISO_ZONED_DATE_TIME`, and `ISO_INSTANT`. They help applications clearly describe the date-time data type being exchanged, instead of concatenating strings or slicing characters manually.
 
-Ví dụ:
+Example:
 
 ~~~java
 LocalDate day = LocalDate.of(2024, 2, 29);
@@ -14,18 +14,18 @@ LocalDate parsed =
 // parsed.equals(day) == true
 ~~~
 
-Đoạn trên là **mã minh họa**, cần import `LocalDate` và `DateTimeFormatter` trong lớp Java hoàn chỉnh.
+The snippet above is **illustrative code**, requiring imports for `LocalDate` and `DateTimeFormatter` in a complete Java class.
 
-**Điểm cốt lõi:** formatter chỉ quyết định **cách biểu diễn/đọc các trường thời gian**. Nó không tự bổ sung múi giờ vào `LocalDateTime`, không biến một ngày lịch thành một `Instant` nếu thiếu offset/zone, và không giải quyết mọi quy tắc DST theo ý định nghiệp vụ. Chọn đúng formatter phải đi cùng **chọn đúng kiểu temporal**.
+**Key takeaway:** a formatter only determines **how temporal fields are represented or parsed**. It does not automatically add a time zone to a `LocalDateTime`, does not turn a calendar date into an `Instant` if an offset/zone is missing, and does not resolve all DST rules according to business intent. Choosing the right formatter must go hand in hand with **choosing the right temporal type**.
 
-Các API trình bày trong bài **vẫn được hỗ trợ trong các JDK hiện đại**. Ví dụ chính sử dụng API có từ Java 8 và chạy được trên JDK 17+, đồng thời lưu ý những điểm dễ nhầm giữa ISO-8601, ISO-like của Java, formatter có sẵn và formatter tùy chỉnh.
+The APIs presented in this article **remain supported in modern JDKs**. The main examples use APIs available since Java 8 and run on JDK 17+, while also highlighting common points of confusion between ISO-8601, Java's ISO-like formats, built-in formatters, and custom formatters.
 
-## 1. Phân biệt format, parse và kiểu giá trị
+## 1. Distinguishing format, parse, and value types
 
-`DateTimeFormatter` có hai nhóm thao tác:
+`DateTimeFormatter` has two groups of operations:
 
-1. **Format:** nhận `TemporalAccessor` hoặc kiểu ngày giờ tương ứng, trả một `String`. Ví dụ `formatter.format(instant)`.
-2. **Parse:** nhận một chuỗi và tạo dữ liệu temporal; sau đó có thể dùng `LocalDate.parse`, `OffsetDateTime.parse`, `Instant.from` hoặc một `TemporalQuery` để chuyển thành kiểu ứng dụng cần.
+1. **Format:** takes a `TemporalAccessor` or corresponding date-time type and returns a `String`. For example, `formatter.format(instant)`.
+2. **Parse:** takes a string and produces temporal data; afterwards, `LocalDate.parse`, `OffsetDateTime.parse`, `Instant.from`, or a `TemporalQuery` can be used to convert it into the type the application needs.
 
 ~~~java
 LocalDateTime local =
@@ -40,53 +40,53 @@ LocalDateTime decoded =
         encoded, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 ~~~
 
-Đoạn trên là mã minh họa. `LocalDateTime` có **ngày và đồng hồ địa phương**, nhưng **không có offset hay ZoneId**. Chuỗi `2024-02-29T09:30:45` chưa nói đó là 09:30 ở Việt Nam, Nhật Bản hay UTC.
+The snippet above is illustrative code. `LocalDateTime` has **a date and a local wall-clock time**, but **no offset or `ZoneId`**. The string `2024-02-29T09:30:45` does not state whether it is 09:30 in Vietnam, Japan, or UTC.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 2024-02-29T09:30:45+07:00
 2024-02-29T02:30:45Z
 ~~~
 
-Hai chuỗi này có thể biểu diễn **cùng một instant**: 09:30:45 ở offset `+07:00` tương ứng 02:30:45 UTC. Dùng `OffsetDateTime` hoặc `Instant` để thể hiện đầy đủ thông tin cần so thời điểm thực, không chỉ chọn một formatter có chữ “ISO”.
+These two strings can represent **the exact same instant**: 09:30:45 at offset `+07:00` corresponds to 02:30:45 UTC. Use `OffsetDateTime` or `Instant` to express the full information needed to compare actual moments in time, rather than just picking any formatter with "ISO" in its name.
 
-## 2. Bảng các hằng `DateTimeFormatter` ISO được dùng nhiều
+## 2. Table of commonly used ISO `DateTimeFormatter` constants
 
-Các hằng sau thuộc `java.time.format.DateTimeFormatter` và đã có từ Java 8:
+The following constants belong to `java.time.format.DateTimeFormatter` and have been available since Java 8:
 
-| Hằng | Ví dụ văn bản | Ý nghĩa và kiểu thường dùng |
+| Constant | Text example | Meaning and typical type |
 | --- | --- | --- |
-| `ISO_LOCAL_DATE` | `2024-02-29` | Ngày ISO không có offset, dùng với `LocalDate` |
-| `ISO_LOCAL_TIME` | `09:30:45` | Đồng hồ địa phương không có offset, dùng với `LocalTime` |
-| `ISO_LOCAL_DATE_TIME` | `2024-02-29T09:30:45` | Ngày và giờ địa phương, dùng với `LocalDateTime` |
-| `ISO_OFFSET_DATE` | `2024-02-29+07:00` | Ngày có offset; lưu ý **không có giờ cụ thể** |
-| `ISO_OFFSET_TIME` | `09:30:45+07:00` | Giờ trong ngày + offset, dùng với `OffsetTime` |
-| `ISO_OFFSET_DATE_TIME` | `2024-02-29T09:30:45+07:00` | Ngày giờ + offset, dùng với `OffsetDateTime` |
-| `ISO_ZONED_DATE_TIME` | `2024-02-29T09:30:45+07:00[Asia/Ho_Chi_Minh]` | Dạng ISO-like có region zone, dùng với `ZonedDateTime` |
-| `ISO_INSTANT` | `2024-02-29T02:30:45Z` | Một instant theo UTC, dùng với `Instant` |
-| `ISO_DATE` | `2024-02-29` hoặc kèm offset | Ngày ISO có phần offset **tùy chọn** |
-| `ISO_TIME` | `09:30:45` hoặc kèm offset | Giờ ISO có phần offset **tùy chọn** |
-| `ISO_DATE_TIME` | `2024-02-29T09:30:45` hoặc có offset/zone | Dạng tổng quát với các trường tùy chọn, có thể cần `parseBest` |
-| `ISO_ORDINAL_DATE` | `2024-060` | Năm và **ngày thứ 60 trong năm** (29/2 năm nhuận) |
-| `ISO_WEEK_DATE` | `2024-W09-4` | Năm theo ISO week-based-year, tuần thứ 9, thứ Năm |
-| `BASIC_ISO_DATE` | `20240229` | Dạng compact không có dấu gạch nối; có thể có offset tùy chọn |
+| `ISO_LOCAL_DATE` | `2024-02-29` | ISO date without offset, used with `LocalDate` |
+| `ISO_LOCAL_TIME` | `09:30:45` | Local wall-clock time without offset, used with `LocalTime` |
+| `ISO_LOCAL_DATE_TIME` | `2024-02-29T09:30:45` | Local date and time, used with `LocalDateTime` |
+| `ISO_OFFSET_DATE` | `2024-02-29+07:00` | Date with offset; note **no specific time-of-day** |
+| `ISO_OFFSET_TIME` | `09:30:45+07:00` | Time of day + offset, used with `OffsetTime` |
+| `ISO_OFFSET_DATE_TIME` | `2024-02-29T09:30:45+07:00` | Date-time + offset, used with `OffsetDateTime` |
+| `ISO_ZONED_DATE_TIME` | `2024-02-29T09:30:45+07:00[Asia/Ho_Chi_Minh]` | ISO-like format with region zone, used with `ZonedDateTime` |
+| `ISO_INSTANT` | `2024-02-29T02:30:45Z` | An instant in UTC, used with `Instant` |
+| `ISO_DATE` | `2024-02-29` or with offset | ISO date with an **optional** offset part |
+| `ISO_TIME` | `09:30:45` or with offset | ISO time with an **optional** offset part |
+| `ISO_DATE_TIME` | `2024-02-29T09:30:45` or with offset/zone | General form with optional fields; may need `parseBest` |
+| `ISO_ORDINAL_DATE` | `2024-060` | Year and **60th day of the year** (Feb 29 in a leap year) |
+| `ISO_WEEK_DATE` | `2024-W09-4` | ISO week-based year, week 9, Thursday |
+| `BASIC_ISO_DATE` | `20240229` | Compact form without hyphens; may include an optional offset |
 
-**`RFC_1123_DATE_TIME` cũng là hằng hiện hành**, nhưng **không phải hằng ISO**: nó phục vụ định dạng theo RFC 1123, thường gặp trong một số header/protocol internet. Không xếp nó nhầm thành ISO-8601.
+**`RFC_1123_DATE_TIME` is also a current constant**, but it is **not an ISO constant**: it formats according to RFC 1123, commonly seen in certain internet headers/protocols. Do not misclassify it as ISO-8601.
 
-### Những điều bảng này không có nghĩa
+### What this table does not mean
 
-- Không phải tất cả hằng ISO đều chấp nhận cùng một kiểu `TemporalAccessor`.
-- Không phải `ISO_DATE` luôn có offset; phần offset là **optional**.
-- Không phải `ISO_DATE_TIME` có đủ thông tin để suy ra một instant; bản local date-time không có offset.
-- `ISO_ZONED_DATE_TIME` thêm phần `[Region/City]`, **đây là phần mở rộng ISO-like của Java, không thuộc cú pháp ISO-8601 thuần**. Nếu giao thức đối tác chỉ chấp nhận ISO-8601 chuẩn, cần thống nhất schema trước khi gửi.
-- `ISO_WEEK_DATE` dùng **week-based-year**; tại ranh giới tháng 12/tháng 1, năm của tuần ISO có thể khác năm lịch `YEAR`.
+- Not all ISO constants accept the same `TemporalAccessor` type.
+- `ISO_DATE` does not always have an offset; the offset part is **optional**.
+- `ISO_DATE_TIME` does not always have enough information to infer an instant; the local date-time form has no offset.
+- `ISO_ZONED_DATE_TIME` appends `[Region/City]`, **which is Java's ISO-like extension and not part of standard ISO-8601 syntax**. If a partner protocol only accepts standard ISO-8601, align on the schema before sending.
+- `ISO_WEEK_DATE` uses **week-based-year**; around the December/January boundary, the ISO week year can differ from the calendar `YEAR`.
 
-Các formatter ISO dựng sẵn chủ yếu dùng **`ResolverStyle.STRICT`**: khi parse, chúng đòi các trường ngày/giờ hợp lệ theo tiêu chuẩn tương ứng. Điều này khác với `ofPattern(...)` mặc định dùng `ResolverStyle.SMART`, sẽ được phân tích kỹ ở phần sau.
+Built-in ISO formatters primarily use **`ResolverStyle.STRICT`**: when parsing, they require date/time fields to be valid according to the corresponding standard. This differs from `ofPattern(...)`, which defaults to `ResolverStyle.SMART`, as analyzed in a later section.
 
-## 3. `ISO_LOCAL_DATE`, `ISO_LOCAL_TIME` và `ISO_LOCAL_DATE_TIME`
+## 3. `ISO_LOCAL_DATE`, `ISO_LOCAL_TIME`, and `ISO_LOCAL_DATE_TIME`
 
-### 3.1. Ngày địa phương
+### 3.1. Local date
 
 ~~~java
 LocalDate leapDay = LocalDate.of(2024, 2, 29);
@@ -99,11 +99,11 @@ LocalDate roundTrip =
     LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE);
 ~~~
 
-Dạng `yyyy-MM-dd` nhìn giống ngày ISO thông thường, nhưng khi tự viết pattern cho parsing strict cần hiểu sự khác nhau giữa ký hiệu `yyyy` (year-of-era) và `uuuu` (proleptic year). Hằng ISO của JDK đã được thiết kế chuẩn xác; đừng thay bằng pattern tự viết chỉ vì ký tự hiển thị trông tương tự.
+The `yyyy-MM-dd` format looks like a regular ISO date, but when writing custom patterns for strict parsing, you must understand the difference between the `yyyy` symbol (year-of-era) and `uuuu` (proleptic year). The JDK's ISO constants are already designed accurately; do not replace them with custom patterns just because the displayed characters look similar.
 
-`ISO_LOCAL_DATE` không kèm múi giờ; lưu **ngày sinh**, **ngày đến hạn**, **ngày nghỉ** dạng lịch thường hợp lý, còn log một giao dịch tại instant cụ thể thì chưa đủ.
+`ISO_LOCAL_DATE` has no time zone; storing **birth dates**, **due dates**, or calendar **holidays** is usually appropriate, whereas logging a transaction at a specific instant is insufficient.
 
-### 3.2. Giờ địa phương
+### 3.2. Local time
 
 ~~~java
 LocalTime time = LocalTime.of(9, 30, 45);
@@ -111,9 +111,9 @@ String value = DateTimeFormatter.ISO_LOCAL_TIME.format(time);
 // "09:30:45"
 ~~~
 
-`LocalTime` không có năm-tháng-ngày hoặc offset. Nếu một thiết bị ghi “09:30:45” mà không ghi thêm date/offset, không thể suy ra duy nhất một `Instant`.
+`LocalTime` has no year-month-day or offset. If a device logs `"09:30:45"` without recording a date/offset, a unique `Instant` cannot be inferred.
 
-Với phần giây bằng 0, định dạng ISO có thể bỏ giây:
+When seconds are 0, the ISO format may omit seconds:
 
 ~~~java
 LocalTime t = LocalTime.of(9, 30);
@@ -121,9 +121,9 @@ String value = DateTimeFormatter.ISO_LOCAL_TIME.format(t);
 // "09:30"
 ~~~
 
-Không mặc định ISO_LOCAL_TIME luôn có đúng tám ký tự `HH:mm:ss`; biểu diễn có thể có giây và phần nano khi cần. Nếu giao thức bắt buộc đúng sáu chữ số `HHmmss` hoặc luôn có giây, thiết kế pattern cố định thay vì suy từ hằng ISO có tính linh hoạt.
+Do not assume `ISO_LOCAL_TIME` is always exactly eight characters `HH:mm:ss`; the representation can include seconds and nanoseconds when needed. If a protocol mandates exactly six digits `HHmmss` or always requires seconds, design a fixed pattern instead of assuming it from a flexible ISO constant.
 
-### 3.3. Ngày giờ địa phương
+### 3.3. Local date-time
 
 ~~~java
 LocalDateTime meeting =
@@ -134,11 +134,11 @@ String value =
 // "2024-02-29T09:30:45"
 ~~~
 
-Chữ `T` phân tách phần date và time. Cặp `LocalDateTime` + `ISO_LOCAL_DATE_TIME` rất phù hợp khi ứng dụng thực sự muốn **giờ theo lịch địa phương** (ví dụ lịch mở cửa hoặc lựa chọn 09:30 từ giao diện). Nhưng nếu dữ liệu phải thể hiện một sự kiện đã xảy ra trên dòng thời gian toàn cầu, cần biết thêm zone/offset.
+The letter `T` separates the date and time parts. The pair `LocalDateTime` + `ISO_LOCAL_DATE_TIME` fits well when an application genuinely wants **local calendar wall-clock time** (for example, opening hours or a 09:30 selection from a UI). However, if the data must represent an event that occurred on the global timeline, you also need a zone/offset.
 
-## 4. `ISO_OFFSET_DATE_TIME` và sự khác nhau giữa offset với zone
+## 4. `ISO_OFFSET_DATE_TIME` and the difference between offset and zone
 
-Một `OffsetDateTime` gồm local date-time và offset cụ thể so với UTC:
+An `OffsetDateTime` consists of a local date-time and a specific offset from UTC:
 
 ~~~java
 OffsetDateTime event =
@@ -151,9 +151,9 @@ Instant moment = event.toInstant();
 // 2024-02-29T02:30:45Z
 ~~~
 
-Bởi vì đã có offset `+07:00`, ánh xạ sang instant không mơ hồ. Đây là lựa chọn phù hợp cho trao đổi timestamp giữa dịch vụ nếu giao thức cần giữ **local fields + offset**.
+Because the `+07:00` offset is present, mapping to an instant is unambiguous. This is an appropriate choice for exchanging timestamps between services if the protocol needs to preserve **local fields + offset**.
 
-### 4.1. Một instant, nhiều biểu diễn offset
+### 4.1. One instant, multiple offset representations
 
 ~~~java
 Instant moment =
@@ -166,17 +166,17 @@ OffsetDateTime utc =
     moment.atOffset(ZoneOffset.UTC);
 ~~~
 
-Hai giá trị có thể hiển thị khác nhau nhưng `plusSeven.isEqual(utc)` là `true` vì cùng một instant; `plusSeven.equals(utc)` có thể là `false` do local fields/offset khác. Formatter chỉ viết ra representation mà object đang chứa, không quyết định **hai event cùng thời điểm hay không**.
+Two values can display differently, yet `plusSeven.isEqual(utc)` is `true` because they represent the same instant; `plusSeven.equals(utc)` may be `false` due to different local fields/offsets. A formatter only writes out the representation the object holds—it does not decide **whether two events happened at the same time**.
 
-### 4.2. Chỉ offset không đủ cho lịch vùng trong tương lai
+### 4.2. Offset alone is not enough for future regional schedules
 
-`+07:00` và `Europe/Paris` là hai loại thông tin khác nhau. `ZoneOffset` là độ lệch **cố định**. `ZoneId` vùng có bộ quy tắc có thể đổi offset theo mùa hoặc theo luật quốc gia. Nếu cuộc họp tương lai phải diễn ra lúc “09:30 giờ Paris” qua các kỳ DST, cần giữ region zone, không thay thế bằng offset lấy từ một ngày bất kỳ.
+`+07:00` and `Europe/Paris` are two different kinds of information. A `ZoneOffset` is a **fixed** offset. A regional `ZoneId` has a set of rules where the offset can change seasonally or by national law. If a future meeting must take place at "09:30 Paris time" across DST transitions, you must store the region zone rather than substituting an offset taken from an arbitrary date.
 
-**Hãy chọn dữ liệu theo nghiệp vụ:** event đã xảy ra → `Instant` hoặc `OffsetDateTime`; cuộc hẹn theo giờ vùng → `LocalDateTime + ZoneId` và quy tắc DST/`ZonedDateTime` khi đã giải quyết.
+**Choose the data type based on business semantics:** an event that already happened -> `Instant` or `OffsetDateTime`; an appointment in regional wall time -> `LocalDateTime + ZoneId` and DST rules/`ZonedDateTime` once resolved.
 
-## 5. `ISO_ZONED_DATE_TIME`: chuỗi có `[ZoneId]` của Java
+## 5. `ISO_ZONED_DATE_TIME`: strings with Java's `[ZoneId]`
 
-`ZonedDateTime` gắn ngày-giờ địa phương với offset đã được xác định và region zone:
+`ZonedDateTime` pairs a local date-time with a resolved offset and a region zone:
 
 ~~~java
 ZonedDateTime inHcm =
@@ -190,14 +190,14 @@ String text =
 // 2024-02-29T09:30:45+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Lưu ý:
+Note:
 
-- Phần `+07:00` là **offset tại instant đó**.
-- Phần `[Asia/Ho_Chi_Minh]` là **region ZoneId**, mang ngữ nghĩa về rules theo vùng.
-- `[Region/City]` là phần mở rộng **ISO-like** của định dạng Java, **không phải thành phần tiêu chuẩn của ISO-8601**.
-- Đối tác nhận dữ liệu có thể chỉ hiểu `2024-02-29T09:30:45+07:00`; khi trao đổi qua JSON/protocol, cần thỏa thuận định dạng và việc mang zone riêng thành field khác nếu cần.
+- The `+07:00` part is the **offset at that instant**.
+- The `[Asia/Ho_Chi_Minh]` part is the **region `ZoneId`**, carrying regional rule semantics.
+- `[Region/City]` is Java's **ISO-like** format extension, **not a standard ISO-8601 component**.
+- A receiving partner might only understand `2024-02-29T09:30:45+07:00`; when exchanging over JSON/protocols, agree on the format and carry the zone separately in another field if needed.
 
-Parse rõ kiểu:
+Typed parsing:
 
 ~~~java
 ZonedDateTime restored = ZonedDateTime.parse(
@@ -205,11 +205,11 @@ ZonedDateTime restored = ZonedDateTime.parse(
 );
 ~~~
 
-Đoạn này dùng biến `text` ở ví dụ trên, không độc lập. Nếu có phần `ZoneId` thuộc một vùng có DST, việc xác định local date-time có thể gặp **gap** hoặc **overlap**; chính sách giải quyết mơ hồ thuộc `ZonedDateTime`/`ZoneRules` và nghiệp vụ, không chỉ thuộc formatter.
+This snippet uses the `text` variable from the example above and is not standalone. If the `ZoneId` belongs to a region with DST, resolving a local date-time can encounter a **gap** or **overlap**; the ambiguity resolution policy belongs to `ZonedDateTime`/`ZoneRules` and business rules, not solely to the formatter.
 
-## 6. `ISO_INSTANT`: biểu diễn thời điểm UTC bằng `Z`
+## 6. `ISO_INSTANT`: representing a UTC instant with `Z`
 
-`ISO_INSTANT` làm việc với một `Instant` và xuất dạng UTC có ký tự `Z`:
+`ISO_INSTANT` works with an `Instant` and outputs a UTC representation with the `Z` character:
 
 ~~~java
 Instant instant =
@@ -220,9 +220,9 @@ String encoded =
 // "2024-02-29T02:30:45Z"
 ~~~
 
-`Z` thể hiện offset 0 so với UTC. Khi parse, `ISO_INSTANT` có thể chuyển chuỗi có offset hợp lệ về cùng instant UTC theo hợp đồng formatter.
+`Z` denotes offset 0 from UTC. When parsing, `ISO_INSTANT` can convert strings with a valid offset into the corresponding UTC instant according to the formatter's contract.
 
-**Độ chính xác:** formatter xuất giây và phần nanosecond theo nhu cầu, với **0, 3, 6 hoặc 9 chữ số thập phân** khi format:
+**Precision:** the formatter outputs seconds and nanoseconds as needed, with **0, 3, 6, or 9 fractional digits** when formatting:
 
 ~~~java
 Instant precise =
@@ -233,9 +233,9 @@ String encoded =
 // "2024-02-29T02:30:45.123456789Z"
 ~~~
 
-Vì phần nano có thể được biểu diễn với độ dài phù hợp, đừng giả định mọi chuỗi ISO_INSTANT đều đúng 20 ký tự hoặc luôn có `.000`.
+Because the nanosecond fraction can be rendered with varying length, do not assume every `ISO_INSTANT` string is always 20 characters or always includes `.000`.
 
-### 6.1. Hằng ISO_INSTANT và API của Instant
+### 6.1. `ISO_INSTANT` constant and `Instant` API
 
 ~~~java
 Instant moment =
@@ -246,11 +246,11 @@ String viaFormatter =
     DateTimeFormatter.ISO_INSTANT.format(moment);
 ~~~
 
-Cả hai cung cấp dạng ISO UTC phù hợp cho trường hợp này. Việc dùng `Instant`/`ISO_INSTANT` tốt hơn kiểu dữ liệu chỉ có `LocalDateTime` nếu mục tiêu là lưu **mốc sự kiện toàn cầu**, bởi một local date-time không chứa offset.
+Both provide the appropriate UTC ISO form for this case. Using `Instant`/`ISO_INSTANT` is better than a type that only has `LocalDateTime` when the goal is to store **a global event timestamp**, because a local date-time contains no offset.
 
-### 6.2. Khi format một Instant sang giờ địa phương
+### 6.2. When formatting an `Instant` to local time
 
-`DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")` **không tự có zone** khi format một `Instant` vì `Instant` không mang các trường lịch địa phương như tháng/ngày/giờ. Cách đúng là gắn ZoneId thông qua `withZone` hoặc chuyển sang `ZonedDateTime`:
+`DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")` **does not have a zone of its own** when formatting an `Instant` because `Instant` does not carry local calendar fields such as month/day/hour. The right way is to attach a `ZoneId` via `withZone` or convert to a `ZonedDateTime`:
 
 ~~~java
 Instant moment =
@@ -265,13 +265,13 @@ String text = inHcm.format(moment);
 // "2024-02-29 09:30 +07:00"
 ~~~
 
-Đoạn trên là minh họa, cần import `Locale` cùng các kiểu java.time. Việc chọn ZoneId phải rõ ràng và có chủ ý; đừng để kết quả phụ thuộc vào timezone mặc định của server nếu đây là hợp đồng API cần tái lập.
+The snippet above is illustrative and requires importing `Locale` along with the `java.time` types. Choosing the `ZoneId` must be explicit and intentional; do not let the output depend on the server's default time zone if this is an API contract that must be reproducible.
 
-## 7. Các hằng ISO tổng quát và khi cần `parseBest`
+## 7. General ISO constants and when `parseBest` is needed
 
 ### 7.1. `ISO_DATE`, `ISO_TIME`
 
-`ISO_DATE` có ngày ISO và **có thể có offset**; `ISO_TIME` có giờ ISO và **có thể có offset**. Không nên dùng tên “DATE” hay “TIME” để suy rằng tất cả thông tin đủ cho một instant.
+`ISO_DATE` contains an ISO date and **optionally an offset**; `ISO_TIME` contains an ISO time and **optionally an offset**. Do not use the word "DATE" or "TIME" to assume all information is sufficient for an instant.
 
 ~~~java
 LocalDate day = LocalDate.parse(
@@ -283,11 +283,11 @@ OffsetTime withOffset = OffsetTime.parse(
 );
 ~~~
 
-Chọn kiểu `OffsetTime` khi muốn giữ offset cùng giờ, `LocalTime` khi cố ý bỏ offset. `OffsetTime` vẫn **không có ngày**, nên không đại diện đầy đủ cho một event duy nhất trên lịch.
+Choose `OffsetTime` when you want to keep the offset alongside the time, and `LocalTime` when intentionally discarding the offset. `OffsetTime` still **has no date**, so it does not fully represent a single event on a calendar.
 
-### 7.2. `ISO_DATE_TIME` có thành phần tùy chọn
+### 7.2. `ISO_DATE_TIME` has optional components
 
-`ISO_DATE_TIME` chấp nhận các dạng local, offset hoặc có zone:
+`ISO_DATE_TIME` accepts local, offset, or zoned forms:
 
 ~~~text
 2024-02-29T09:30:45
@@ -295,7 +295,7 @@ Chọn kiểu `OffsetTime` khi muốn giữ offset cùng giờ, `LocalTime` khi 
 2024-02-29T09:30:45+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Nếu không biết trước biến thể mà input chứa, có thể dùng `parseBest` để thử các kiểu từ **cụ thể nhất đến ít thông tin nhất**:
+If you do not know in advance which variant the input contains, you can use `parseBest` to try types from **most specific to least specific**:
 
 ~~~java
 TemporalAccessor parsed =
@@ -307,13 +307,13 @@ TemporalAccessor parsed =
     );
 ~~~
 
-Đây là **mã minh họa**, biến `input` đến từ nơi gọi và cần import `TemporalAccessor`/các kiểu java.time. Dữ liệu parse sẽ được truy vấn lần lượt theo thứ tự phương thức được đưa vào. Thứ tự query có ý nghĩa vì một đối tượng đã parse chứa offset có thể đủ thông tin cho nhiều kiểu.
+This is **illustrative code**; `input` comes from the caller and requires importing `TemporalAccessor`/`java.time` types. The parsed data will be queried sequentially in the order the methods are provided. The query order matters because a parsed object containing an offset can have enough information for multiple types.
 
-**Khuyến nghị thiết kế API mới:** thường nên **chọn một schema rõ ràng** thay vì cho phép mọi biến thể tùy ý. Nếu bắt buộc có instant, yêu cầu offset/UTC trong input và parse sang `OffsetDateTime`/`Instant`; đừng nhận text thiếu offset rồi âm thầm suy từ zone mặc định của hệ điều hành.
+**Recommendation for designing new APIs:** it is usually better to **pick a single explicit schema** instead of allowing arbitrary variants. If an instant is mandatory, require an offset/UTC in the input and parse into `OffsetDateTime`/`Instant`; do not accept text missing an offset and silently infer it from the OS default zone.
 
-### 7.3. ISO week date và ordinal date
+### 7.3. ISO week date and ordinal date
 
-`ISO_ORDINAL_DATE` viết **năm và ngày thứ N trong năm**:
+`ISO_ORDINAL_DATE` writes **the year and the Nth day of the year**:
 
 ~~~java
 LocalDate leapDay = LocalDate.of(2024, 2, 29);
@@ -323,7 +323,7 @@ String ordinal =
 // "2024-060"
 ~~~
 
-`ISO_WEEK_DATE` viết **ISO week-based-year, số tuần và ngày trong tuần**:
+`ISO_WEEK_DATE` writes **the ISO week-based year, week number, and day of week**:
 
 ~~~java
 String week =
@@ -331,11 +331,11 @@ String week =
 // "2024-W09-4"
 ~~~
 
-Năm theo tuần ISO đôi khi khác **năm lịch** gần đầu/cuối năm. Không dùng `yyyy`/`uuuu` một cách máy móc khi hệ thống muốn báo cáo theo ISO week-based-year. Với dữ liệu báo cáo tuần, xác định rõ bộ quy tắc tuần và locale, tránh nhầm “tuần thứ 1” của lịch ISO với tuần theo ngôn ngữ/địa phương khác.
+The ISO week-based year sometimes differs from the **calendar year** near the start/end of the year. Do not mechanically use `yyyy`/`uuuu` when a system intends to report by ISO week-based year. For weekly reporting data, explicitly specify the week rules and locale, avoiding confusing ISO "week 1" with weeks defined by other languages/regions.
 
-### 7.4. BASIC_ISO_DATE
+### 7.4. `BASIC_ISO_DATE`
 
-`BASIC_ISO_DATE` là cách viết compact:
+`BASIC_ISO_DATE` is the compact representation:
 
 ~~~java
 LocalDate day = LocalDate.of(2024, 2, 29);
@@ -345,11 +345,11 @@ String basic =
 // "20240229"
 ~~~
 
-Dạng này phù hợp khi giao thức quy định tám chữ số liền nhau, nhưng **đừng tự đoán** rằng chuỗi `20240229` có thể parse bằng `ISO_LOCAL_DATE`. Chọn formatter khớp schema dữ liệu.
+This form fits when a protocol specifies eight consecutive digits, but **do not assume** that the string `20240229` can be parsed by `ISO_LOCAL_DATE`. Choose the formatter that matches the data schema.
 
-## 8. `ofPattern` và các hằng ISO: khác nhau ở đâu?
+## 8. `ofPattern` vs. ISO constants: where do they differ?
 
-Một khi hằng dựng sẵn khớp hợp đồng, thường **ưu tiên dùng hằng ISO** vì nhất quán, dễ nhận diện, xử lý các trường và resolver style được định nghĩa trong tài liệu. Khi cần văn bản hiển thị cho người dùng hoặc định dạng riêng của đối tác, dùng `DateTimeFormatter.ofPattern(...)`:
+When a built-in constant matches the contract, **prefer the ISO constant** because it is consistent, recognizable, and its field handling and resolver style are documented. When user-facing display text or a partner-specific format is needed, use `DateTimeFormatter.ofPattern(...)`:
 
 ~~~java
 DateTimeFormatter custom =
@@ -361,33 +361,33 @@ String shown = custom.format(
 // "29/02/2024 09:30"
 ~~~
 
-**Hai mục tiêu khác nhau:** dữ liệu trao đổi giữa service thường dùng ISO-8601 có schema rõ ràng; dữ liệu hiển thị cho người dùng có thể dùng locale và format riêng. Không nên dùng tùy ý một chuỗi hiển thị để làm timestamp chuẩn toàn hệ thống.
+**Two different goals:** data exchanged between services typically uses ISO-8601 with an explicit schema; user-facing display data can use custom locales and formats. Do not arbitrarily use a display string as a system-wide standard timestamp.
 
-### 8.1. Bảng ký hiệu pattern thường gặp
+### 8.1. Table of common pattern symbols
 
-| Ký hiệu | Ý nghĩa | Lưu ý |
+| Symbol | Meaning | Notes |
 | --- | --- | --- |
-| `u` / `uuuu` | Proleptic year | Thường thích hợp khi tự parse ngày ISO với STRICT |
-| `y` / `yyyy` | Year-of-era | Dưới STRICT có thể cần thêm thông tin era |
-| `Y` | Week-based-year | **Không** thay cho năm lịch `u` trong ngày thông thường |
-| `M` / `MM` / `MMM` | Tháng dạng số hoặc chữ | `MMM` phụ thuộc locale |
-| `d` / `dd` | Ngày trong tháng | Không phải day-of-year |
-| `D` | Ngày thứ N trong năm | Không nhầm với `d` |
-| `H` / `HH` | Giờ 0–23 | Thích hợp với giờ kiểu 24h |
-| `h` / `hh` | Giờ 1–12 | Thường cần `a` (AM/PM) để rõ nghĩa |
-| `m` | Phút trong giờ | Chữ **m thường**; `M` lớn là tháng |
-| `s` | Giây trong phút | Không phải instant epoch-second |
-| `S` | Fraction-of-second | Độ dài chữ S quy định số chữ số phần giây |
-| `X` / `XX` / `XXX` | Offset dạng ISO có `Z` khi zero | Số chữ X quyết định cách viết dấu hai chấm/độ rộng |
-| `x` | Offset có dạng số khi zero | Khác `X` ở cách hiển thị offset zero |
-| `V` (thường `VV`) | Zone ID | Chỉ dùng khi temporal/formatter có ZoneId |
-| `z` | Tên múi giờ dạng văn bản | Phụ thuộc locale/dữ liệu vùng |
+| `u` / `uuuu` | Proleptic year | Usually appropriate when manually parsing ISO dates with STRICT |
+| `y` / `yyyy` | Year-of-era | Under STRICT, may require additional era information |
+| `Y` | Week-based-year | **Do not** substitute for calendar year `u` in ordinary dates |
+| `M` / `MM` / `MMM` | Month as number or text | `MMM` depends on locale |
+| `d` / `dd` | Day of month | Not day-of-year |
+| `D` | Day of year (Nth day) | Do not confuse with `d` |
+| `H` / `HH` | Hour 0–23 | Suitable for 24-hour clock |
+| `h` / `hh` | Hour 1–12 | Usually needs `a` (AM/PM) to be unambiguous |
+| `m` | Minute of hour | **Lowercase `m`**; uppercase `M` is month |
+| `s` | Second of minute | Not instant epoch-second |
+| `S` | Fraction-of-second | Number of `S` letters determines fractional digits |
+| `X` / `XX` / `XXX` | ISO-style offset with `Z` for zero | Number of `X` letters controls colon/width |
+| `x` | Offset using numeric form for zero | Differs from `X` in how zero offset is displayed |
+| `V` (usually `VV`) | Zone ID | Only use when temporal/formatter has a `ZoneId` |
+| `z` | Textual time-zone name | Depends on locale/region data |
 
-Một lỗi phổ biến là viết `YYYY-MM-dd` thay cho `uuuu-MM-dd`. `YYYY` là **week-based-year**, có thể khác năm lịch ở ranh giới tháng 12/1. Ngày format thành năm khác với năm lịch có thể dẫn tới phân vùng dữ liệu sai.
+A common mistake is writing `YYYY-MM-dd` instead of `uuuu-MM-dd`. `YYYY` is **week-based-year**, which can differ from the calendar year at the December/January boundary. Formatting a date into a different year than its calendar year can cause incorrect data partitioning.
 
-### 8.2. `uuuu` và `yyyy` trong strict parsing
+### 8.2. `uuuu` and `yyyy` in strict parsing
 
-`ofPattern("yyyy-MM-dd")` dùng `year-of-era`; khi thiết lập `ResolverStyle.STRICT`, thiếu thông tin era có thể làm parse thất bại. `ofPattern("uuuu-MM-dd")` dùng proleptic year và thường rõ ràng hơn khi dữ liệu là ngày ISO không có era:
+`ofPattern("yyyy-MM-dd")` uses `year-of-era`; when configured with `ResolverStyle.STRICT`, missing era information can cause parsing to fail. `ofPattern("uuuu-MM-dd")` uses the proleptic year and is usually clearer when the data is an ISO date without an era:
 
 ~~~java
 DateTimeFormatter strict =
@@ -399,22 +399,22 @@ LocalDate valid = LocalDate.parse("2024-02-29", strict);
 // 2024-02-29
 ~~~
 
-Điều này **không có nghĩa `yyyy` luôn sai**: trong các định dạng có era hoặc giao diện hiển thị theo hệ lịch phù hợp, `y` là ký hiệu đúng. Điểm quan trọng là biết ngữ nghĩa từng ký tự và resolver style.
+This **does not mean `yyyy` is always wrong**: in formats that include an era or UI displays using an appropriate calendar system, `y` is the right symbol. The important point is knowing the semantics of each letter and the resolver style.
 
-## 9. ResolverStyle: ISO dựng sẵn STRICT, custom thường SMART
+## 9. `ResolverStyle`: built-in ISO uses STRICT, custom usually uses SMART
 
-Phân tích parsing gồm hai bước:
+Parsing analysis consists of two steps:
 
-1. Nhận diện cấu trúc văn bản và trích các trường `YEAR`/`MONTH`/`DAY`/... theo formatter.
-2. **Resolve** các trường đó thành một ngày giờ thực sự có hợp lệ hay không, theo `ResolverStyle`.
+1. Recognize the text structure and extract fields such as `YEAR`/`MONTH`/`DAY`/... according to the formatter.
+2. **Resolve** those fields into whether they form a valid actual date/time, according to `ResolverStyle`.
 
-Các kiểu:
+Styles:
 
-- **`STRICT`:** yêu cầu ngày giờ hợp lệ, không tự chấp nhận “30/02”.
-- **`SMART`:** có thể điều chỉnh một số trường ngày đến giá trị hợp lý tùy trường hợp, ví dụ khi ngày tháng vượt quá số ngày của tháng.
-- **`LENIENT`:** cho phép một số phép chuẩn hóa giá trị trường ngoài phạm vi bằng toán lịch; không phù hợp khi input cần được kiểm tra nghiêm ngặt.
+- **`STRICT`:** requires valid date/time, does not automatically accept `"30/02"`.
+- **`SMART`:** may adjust some date fields to a sensible value depending on the case, for example when the day of month exceeds the number of days in that month.
+- **`LENIENT`:** allows certain out-of-range field values to be normalized using calendar arithmetic; unsuitable when input must be strictly validated.
 
-Các hằng ISO dựng sẵn chủ yếu dùng `STRICT`. `DateTimeFormatter.ofPattern(...)` theo mặc định dùng `SMART`. Ví dụ:
+Built-in ISO constants primarily use `STRICT`. `DateTimeFormatter.ofPattern(...)` defaults to `SMART`. Example:
 
 ~~~java
 DateTimeFormatter smart =
@@ -429,14 +429,14 @@ LocalDate adjusted =
 // 2024-02-29
 
 // LocalDate.parse("2024-02-30", strict);
-// ném DateTimeParseException
+// throws DateTimeParseException
 ~~~
 
-Đây là minh họa của behavior `SMART` trong trường hợp ngày 30/2, không phải quy tắc “mọi dữ liệu sai đều được chữa”. `withResolverStyle` trả **formatter mới**, không sửa `smart` vì `DateTimeFormatter` immutable.
+This illustrates `SMART` behavior in the case of February 30, not a rule that "all invalid data gets fixed." `withResolverStyle` returns **a new formatter**, without modifying `smart`, because `DateTimeFormatter` is immutable.
 
-**Khi parse dữ liệu từ API, giao dịch hay đăng ký lịch:** thường nên chọn `STRICT` để bắt lỗi ở biên, ghi nhận input sai và yêu cầu sửa, thay vì âm thầm chỉnh ngày mà người dùng không biết. Nếu quy tắc nghiệp vụ cố ý chấp nhận ngày vượt giới hạn và tự điều chỉnh, thiết kế/test policy đó rõ ràng.
+**When parsing data from APIs, transactions, or schedule registrations:** usually choose `STRICT` to catch errors at the boundary, record invalid input, and request correction, rather than silently adjusting the date without the user knowing. If business rules intentionally accept out-of-range days and adjust them automatically, design and test that policy explicitly.
 
-### 9.1. Parse lỗi ném `DateTimeParseException`
+### 9.1. Parse failure throws `DateTimeParseException`
 
 ~~~java
 try {
@@ -445,17 +445,17 @@ try {
         DateTimeFormatter.ISO_LOCAL_DATE
     );
 } catch (DateTimeParseException ex) {
-    System.out.println("Ngày không hợp lệ");
+    System.out.println("Invalid date");
 }
 ~~~
 
-`2023` không phải năm nhuận. Khi nhận input từ người dùng, nên chỉ ra trường không hợp lệ, lưu log đúng mức độ nhạy cảm và trả lỗi có thể xử lý; không bắt mọi ngoại lệ rồi thay bằng một ngày tùy tiện.
+`2023` is not a leap year. When receiving user input, indicate the invalid field, log at an appropriate sensitivity level, and return an actionable error; do not catch all exceptions and substitute an arbitrary date.
 
-Một lỗi format khác: dùng formatter yêu cầu **offset** với `LocalDateTime` chỉ có ngày/giờ. Nó có thể ném `DateTimeException` hoặc subtype liên quan vì thiếu trường cần thiết. Giải pháp là chọn formatter phù hợp kiểu, hoặc cung cấp offset/zone có ngữ nghĩa thực sự.
+Another formatting error: using a formatter that requires an **offset** with a `LocalDateTime` that only has date/time. It may throw `DateTimeException` or a related subtype due to missing required fields. The solution is to pick a formatter matching the type, or supply a semantically meaningful offset/zone.
 
-## 10. Locale, chữ tháng và định dạng ISO
+## 10. Locale, month names, and ISO format
 
-Các hằng ISO không nên bị thay đổi ngữ nghĩa chỉ vì máy chạy có locale khác. Dạng ISO cho trao đổi máy–máy cần ổn định về schema. Ngược lại, định dạng thân thiện với người dùng nên chọn locale có chủ đích:
+ISO constants should not change their semantics just because the machine runs with a different locale. ISO formats for machine-to-machine exchange need schema stability. Conversely, user-friendly formats should explicitly select a locale:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -468,7 +468,7 @@ String shown = english.format(date);
 // "29 Feb 2024"
 ~~~
 
-Với `ofLocalizedDate` hoặc `ofLocalizedDateTime`, mẫu hiển thị có thể **phụ thuộc locale, dữ liệu CLDR/runtime và lựa chọn format style**. Đừng hardcode output của `FormatStyle.LONG` cho mọi máy mà không cố định locale và môi trường test.
+With `ofLocalizedDate` or `ofLocalizedDateTime`, the display pattern can **depend on the locale, CLDR/runtime data, and chosen format style**. Do not hardcode the output of `FormatStyle.LONG` across all machines without fixing the locale and test environment.
 
 ~~~java
 DateTimeFormatter localized =
@@ -477,29 +477,29 @@ DateTimeFormatter localized =
         .withLocale(Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Đây là đoạn minh họa; output chính xác phụ thuộc dữ liệu locale của môi trường. Không dùng `ofLocalizedDate` làm định dạng lưu trữ máy–máy chỉ vì nó trông dễ đọc trong một địa phương.
+This is an illustrative snippet; the exact output depends on the environment's locale data. Do not use `ofLocalizedDate` as a machine-to-machine storage format just because it looks readable in one region.
 
-### `RFC_1123_DATE_TIME` là một lựa chọn khác, không phải ISO
+### `RFC_1123_DATE_TIME` is another option, not ISO
 
-Một số protocol như HTTP dùng ngày giờ theo RFC 1123:
+Some protocols like HTTP use RFC 1123 date-times:
 
 ~~~java
 DateTimeFormatter httpStyle =
     DateTimeFormatter.RFC_1123_DATE_TIME;
 ~~~
 
-Hằng này vẫn có giá trị khi giao thức **quy định** RFC 1123, nhưng không nên dùng thay `ISO_INSTANT` để thiết kế schema JSON ISO mới. Ngược lại, nếu đối tác yêu cầu RFC 1123, không nên gửi ISO vì “ISO hiện đại hơn”; phải tuân thủ protocol đã được thống nhất.
+This constant remains valuable when a protocol **specifies** RFC 1123, but should not be used in place of `ISO_INSTANT` when designing a new ISO JSON schema. Conversely, if a partner requires RFC 1123, do not send ISO because "ISO is more modern"; adhere to the agreed protocol.
 
-## 11. DateTimeFormatter là immutable và dùng được giữa nhiều luồng
+## 11. `DateTimeFormatter` is immutable and safe across multiple threads
 
-`DateTimeFormatter` được tài liệu Java xác định **immutable và thread-safe**. Có thể dùng một formatter cho nhiều request/thread sau khi cấu hình xong, chẳng hạn:
+`DateTimeFormatter` is defined by Java documentation as **immutable and thread-safe**. You can reuse one formatter across multiple requests/threads once configured, for example:
 
 ~~~java
 private static final DateTimeFormatter API_FORMAT =
     DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 ~~~
 
-Phương thức `format` và `parse` không sửa cấu hình của formatter dùng chung. `withZone`, `withLocale`, `withResolverStyle`, `withChronology` trả **một formatter mới về mặt ngữ nghĩa**:
+The `format` and `parse` methods do not mutate the shared formatter's configuration. `withZone`, `withLocale`, `withResolverStyle`, and `withChronology` return **a semantically new formatter**:
 
 ~~~java
 DateTimeFormatter utc =
@@ -508,9 +508,9 @@ DateTimeFormatter utc =
     );
 ~~~
 
-Đoạn này minh họa việc tạo biến thể cấu hình, không đòi hỏi luôn phải gọi `withZone` cho `ISO_INSTANT` (vốn đã biểu diễn UTC). Với formatter tùy chỉnh, bạn có thể dùng `withZone` để cung cấp zone khi format `Instant` ra các trường lịch địa phương.
+This snippet illustrates creating a configuration variant; it does not require always calling `withZone` on `ISO_INSTANT` (which already represents UTC). With a custom formatter, you can use `withZone` to supply a zone when formatting an `Instant` into local calendar fields.
 
-**Phân biệt `DateTimeFormatterBuilder`:** builder là đối tượng cấu hình **mutable**, được dùng để tạo formatter:
+**Distinguishing `DateTimeFormatterBuilder`:** the builder is a **mutable** configuration object used to construct a formatter:
 
 ~~~java
 DateTimeFormatter format =
@@ -519,18 +519,18 @@ DateTimeFormatter format =
         .toFormatter();
 ~~~
 
-Không chia sẻ cùng builder cho nhiều thread cùng sửa cấu hình rồi suy nó an toàn chỉ vì thuộc package `java.time.format`. Sau khi `toFormatter` trả `DateTimeFormatter`, giá trị formatter được tạo mới có thể chia sẻ.
+Do not share the same builder across multiple threads mutating its configuration and assume it is safe just because it belongs to the `java.time.format` package. After `toFormatter` returns a `DateTimeFormatter`, the newly created formatter value can be shared.
 
-### Những điều thread-safe không có nghĩa
+### What thread-safety does not mean
 
-- Nếu nhiều thread cùng sửa một `ArrayList` lưu kết quả parse, formatter không làm `ArrayList` thread-safe.
-- Nếu ứng dụng lấy `ZoneId.systemDefault()` từ môi trường có cấu hình thay đổi, sự khác biệt output có thể đến từ **cấu hình nguồn**, không phải formatter bị mutate.
-- Nếu code parse từ một `StringBuilder` mutable đang bị thread khác sửa không đồng bộ, formatter không bảo vệ dữ liệu đầu vào.
-- Nếu một service cần snapshot giữa nhiều trường thời gian và database, formatter không tạo transaction cho các tác vụ đó.
+- If multiple threads concurrently modify an `ArrayList` storing parsed results, the formatter does not make `ArrayList` thread-safe.
+- If an application reads `ZoneId.systemDefault()` from an environment whose configuration changes, output differences can come from the **source configuration**, not from the formatter being mutated.
+- If code parses from a mutable `StringBuilder` that another thread is unsynchronizedly modifying, the formatter does not protect the input data.
+- If a service needs a consistent snapshot across multiple time fields and a database, the formatter does not create a transaction for those operations.
 
-## 12. Chương trình Java đầy đủ: hằng ISO, parser, resolver và formatter chia sẻ
+## 12. Complete Java program: ISO constants, parser, resolver, and shared formatter
 
-Lưu chương trình dưới đây thành **`IsoDateTimeFormatterDemo.java`**. Mã chỉ sử dụng API có từ Java 8, biên dịch/chạy bằng JDK 17+ không cần thư viện ngoài.
+Save the program below as **`IsoDateTimeFormatterDemo.java`**. The code uses only APIs available since Java 8 and compiles/runs on JDK 17+ with no external libraries.
 
 ~~~java
 import java.time.*;
@@ -688,14 +688,14 @@ public class IsoDateTimeFormatterDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac -encoding UTF-8 IsoDateTimeFormatterDemo.java
 java IsoDateTimeFormatterDemo
 ~~~
 
-**Đầu ra dự kiến với rules vùng `Asia/Ho_Chi_Minh` áp dụng cho ngày năm 2024:**
+**Expected output with `Asia/Ho_Chi_Minh` zone rules applied to the 2024 date:**
 
 ~~~text
 date=2024-02-29
@@ -725,134 +725,134 @@ nanoseconds=2024-02-29T02:30:45.123456789Z
 sharedFormatterRoundTrips=1000
 ~~~
 
-### Giải thích đầu ra quan trọng
+### Key output explanations
 
-1. **`date/time/localDateTime`:** các hằng local có trường ngày/giờ tương ứng mà không thêm offset.
-2. **`offsetDateTime` và `zonedDateTime`:** cả hai có `+07:00`, nhưng bản zoned còn giữ `[Asia/Ho_Chi_Minh]`.
-3. **`instant` và `offsetToInstant`:** cùng `02:30:45Z` sau khi trừ offset bảy tiếng.
-4. **`basic/ordinal/week`:** cùng ngày nhuận 29/2 được biểu diễn bằng ba schema khác nhau; các phép parse đưa cả ba về cùng `LocalDate`.
-5. **`parseBestType=LocalDateTime`:** input không chứa offset hoặc zone nên các truy vấn yêu cầu chúng không đủ trường; truy vấn `LocalDateTime::from` thành công.
-6. **`formattedZone`:** `withZone` cho phép format một `Instant` bằng các trường lịch địa phương trong HCM, thay vì giả định timezone mặc định của JVM.
-7. **`smartAdjusted`:** custom `ofPattern` mặc định SMART có thể điều chỉnh 30/2 thành ngày cuối tháng; `strictRejected` chứng minh cấu hình STRICT từ chối.
-8. **`missingOffset`:** `LocalDateTime` không có trường offset để format bằng hằng ISO_OFFSET_DATE_TIME. Bắt ngoại lệ ở ranh giới, không tự tưởng formatter sẽ chọn `+00:00`.
-9. **`nanoseconds`:** formatter ISO_INSTANT giữ phần lẻ tới 9 chữ số trong ví dụ.
-10. **`sharedFormatterRoundTrips=1000`:** bốn worker, mỗi worker 250 lượt format/parse bằng cùng một `SHARED` immutable. Không có state mutable chung để formatter phải khóa. Kết quả chỉ được in sau `Future.get()`, nên không lệ thuộc thứ tự task hoàn tất.
+1. **`date/time/localDateTime`:** local constants contain the corresponding date/time fields without adding an offset.
+2. **`offsetDateTime` and `zonedDateTime`:** both have `+07:00`, while the zoned version also preserves `[Asia/Ho_Chi_Minh]`.
+3. **`instant` and `offsetToInstant`:** both yield `02:30:45Z` after subtracting the seven-hour offset.
+4. **`basic/ordinal/week`:** the same leap day Feb 29 is represented in three different schemas; parsing brings all three back to the same `LocalDate`.
+5. **`parseBestType=LocalDateTime`:** the input has neither offset nor zone, so the queries requiring them lack sufficient fields; the `LocalDateTime::from` query succeeds.
+6. **`formattedZone`:** `withZone` allows formatting an `Instant` using local calendar fields in Ho Chi Minh City, rather than assuming the JVM's default time zone.
+7. **`smartAdjusted`:** a custom `ofPattern` defaults to SMART and can adjust Feb 30 to the end of the month; `strictRejected` proves the STRICT configuration rejects it.
+8. **`missingOffset`:** `LocalDateTime` lacks an offset field to format with `ISO_OFFSET_DATE_TIME`. Catch the exception at the boundary rather than assuming the formatter will pick `+00:00`.
+9. **`nanoseconds`:** the `ISO_INSTANT` formatter preserves fractional seconds up to 9 digits in the example.
+10. **`sharedFormatterRoundTrips=1000`:** four workers, 250 format/parse iterations each using the same immutable `SHARED`. There is no shared mutable state requiring the formatter to lock. Results are printed only after `Future.get()`, so they do not depend on task completion order.
 
-Chương trình không dùng `LocalDateTime.now()`, locale mặc định hoặc timezone mặc định. Ngoại trừ dữ liệu region zone cần rules tương ứng, đầu ra của nó được xác định rõ theo input cố định.
+The program does not use `LocalDateTime.now()`, the default locale, or the default time zone. Aside from region zone data requiring corresponding rules, its output is deterministic for fixed inputs.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common mistakes and fixes
 
-### Lỗi 1 — Dùng formatter của một kiểu với temporal thiếu trường
+### Mistake 1 — Using one type's formatter with a temporal missing fields
 
 ~~~java
 LocalDateTime local =
     LocalDateTime.of(2024, 2, 29, 9, 30);
 
-// Phản ví dụ: yêu cầu offset nhưng local không có.
+// Counter-example: requires offset, but local does not have one.
 DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(local);
 ~~~
 
-Khi cần timestamp có offset, hãy có thông tin offset/zone **thật**, tạo `OffsetDateTime`/`ZonedDateTime` rồi format. Không tự gắn UTC cho một local datetime không xác định vùng.
+When you need a timestamp with an offset, obtain the **real** offset/zone information, construct an `OffsetDateTime`/`ZonedDateTime`, and then format it. Do not arbitrarily attach UTC to a local datetime with an unknown region.
 
-### Lỗi 2 — Nhầm ISO_ZONED_DATE_TIME với ISO-8601 thuần
+### Mistake 2 — Confusing `ISO_ZONED_DATE_TIME` with pure ISO-8601
 
-Chuỗi có `[Asia/Ho_Chi_Minh]` là tiện ích ISO-like của Java, không phải mọi parser ISO bên ngoài đều đọc được. Trong REST/JSON, thường có thể trao đổi `ISO_OFFSET_DATE_TIME` cho timestamp và một field `zoneId` riêng khi thật sự cần region.
+Strings with `[Asia/Ho_Chi_Minh]` are a Java ISO-like convenience; not every external ISO parser can read them. In REST/JSON, it is often cleaner to exchange `ISO_OFFSET_DATE_TIME` for the timestamp and a separate `zoneId` field when the region is genuinely needed.
 
-### Lỗi 3 — Lấy `LocalDateTime` làm timestamp duy nhất
+### Mistake 3 — Treating `LocalDateTime` as a unique timestamp
 
-`2024-02-29T09:30:45` thiếu offset, không có một instant duy nhất. Nếu dữ liệu đến từ nhiều vùng, so thứ tự event phải dựa vào `Instant` hoặc thông tin đủ để quy đổi.
+`2024-02-29T09:30:45` lacks an offset and does not identify a single instant. If data comes from multiple regions, ordering events must rely on `Instant` or enough information to convert to one.
 
-### Lỗi 4 — Dùng pattern `YYYY-MM-dd` khi muốn năm lịch
+### Mistake 4 — Using the `YYYY-MM-dd` pattern when wanting calendar year
 
-`Y` là **week-based-year**, có thể làm ngày cuối tháng 12 được ghi thuộc “năm mới” theo tuần. Dùng `uuuu-MM-dd` cho năm lịch ISO; test các ngày gần 31/12 và 01/01.
+`Y` is **week-based-year**, which can cause late December dates to be written as belonging to the "new year" by week. Use `uuuu-MM-dd` for the ISO calendar year; test dates near Dec 31 and Jan 01.
 
-### Lỗi 5 — Dùng `yyyy` với STRICT mà thiếu era
+### Mistake 5 — Using `yyyy` with STRICT while omitting era
 
-`yyyy` là `YEAR_OF_ERA`. Trong strict parsing, thiếu era có thể khiến không resolve thành `LocalDate`. Chọn `uuuu` hoặc thiết kế pattern có era khi cần.
+`yyyy` is `YEAR_OF_ERA`. In strict parsing, a missing era can prevent resolving into `LocalDate`. Choose `uuuu`, or design a pattern that includes the era when needed.
 
-### Lỗi 6 — Tin mọi custom pattern mặc định strict
+### Mistake 6 — Believing every custom pattern is strict by default
 
-`ofPattern` mặc định SMART. Nếu hệ thống phải từ chối 30/2, cấu hình `withResolverStyle(ResolverStyle.STRICT)` và unit test ngày không hợp lệ.
+`ofPattern` defaults to SMART. If the system must reject Feb 30, configure `withResolverStyle(ResolverStyle.STRICT)` and unit-test invalid dates.
 
-### Lỗi 7 — Giả định ISO_LOCAL_TIME và ISO_INSTANT luôn có fixed-length
+### Mistake 7 — Assuming `ISO_LOCAL_TIME` and `ISO_INSTANT` are always fixed-length
 
-Phần giây/fraction được trình bày tùy giá trị; ISO_INSTANT có thể không có fraction hoặc có 3/6/9 chữ số. Nếu lưu trong cột CHAR cố định, phải cân nhắc độ dài biến thiên hoặc schema precision xác định.
+Seconds/fractional parts are printed depending on the value; `ISO_INSTANT` can have no fraction or 3/6/9 digits. If storing in a fixed `CHAR` column, account for variable length or an explicit precision schema.
 
-### Lỗi 8 — Nhầm `MM` và `mm`, `HH` và `hh`
+### Mistake 8 — Confusing `MM` and `mm`, `HH` and `hh`
 
-`MM` = tháng; `mm` = phút. `HH` = giờ 24h; `hh` = giờ 12h cần AM/PM để rõ nghĩa. Sai một chữ hoa/thường có thể khiến schema sai hoặc parse thất bại.
+`MM` = month; `mm` = minute. `HH` = 24-hour clock; `hh` = 12-hour clock needing AM/PM to be unambiguous. One wrong uppercase/lowercase letter can break the schema or fail parsing.
 
-### Lỗi 9 — Dùng hằng ISO để format theo văn hóa người dùng
+### Mistake 9 — Using ISO constants to format for user culture
 
-Hằng ISO thích hợp cho schema trao đổi kỹ thuật; giao diện người dùng có thể cần `Locale` và `FormatStyle` rõ ràng. Đừng dùng `ISO_LOCAL_DATE` rồi cho rằng nó sẽ thành `dd/MM/yyyy` chỉ vì locale vi-VN.
+ISO constants are meant for technical exchange schemas; user interfaces may need an explicit `Locale` and `FormatStyle`. Do not use `ISO_LOCAL_DATE` expecting it to become `dd/MM/yyyy` just because of a `vi-VN` locale.
 
-### Lỗi 10 — Dùng formatter không có ZoneId để format Instant thành giờ địa phương
+### Mistake 10 — Using a formatter without `ZoneId` to format an `Instant` as local time
 
-`Instant` có mốc thời gian, chưa có trường ngày-giờ theo một zone địa phương. Dùng `instant.atZone(zone)` hoặc formatter tùy chỉnh `withZone(zone)`.
+An `Instant` represents a point in time, not date-time fields in a local zone. Use `instant.atZone(zone)` or a custom formatter with `withZone(zone)`.
 
-### Lỗi 11 — Coi parsing thành công là dữ liệu nghiệp vụ đã hợp lệ
+### Mistake 11 — Treating successful parsing as business-valid data
 
-Một timestamp được parse đúng cú pháp vẫn có thể ngoài khoảng cho phép, từ vùng sai, hoặc thuộc DST overlap mơ hồ khi người dùng nhập local time. Cần validate **nghiệp vụ** riêng sau bước parse; formatter không tự biết quy định hạn giao hàng, giờ mở cửa hay chính sách DST.
+A syntactically parsed timestamp can still be out of allowed range, from the wrong region, or fall in an ambiguous DST overlap when a user enters local time. Validate **business rules** separately after parsing; a formatter does not know delivery cutoff rules, opening hours, or DST policies.
 
-### Lỗi 12 — Chia sẻ mutable `DateTimeFormatterBuilder` giữa worker
+### Mistake 12 — Sharing a mutable `DateTimeFormatterBuilder` across workers
 
-`DateTimeFormatter` immutable/thread-safe; builder dùng để lắp cấu hình lại mutable. Chỉ chia sẻ formatter **sau khi hoàn tất** `toFormatter()`, không chia sẻ builder đang sửa.
+`DateTimeFormatter` is immutable/thread-safe; the builder used to assemble configuration is mutable. Only share the formatter **after calling** `toFormatter()`, never share a builder while it is being modified.
 
-### Lỗi 13 — Trông chờ mọi hằng ISO chứa timezone/offset
+### Mistake 13 — Expecting every ISO constant to contain a time zone/offset
 
-`ISO_LOCAL_DATE_TIME` chỉ local. `ISO_DATE_TIME` có offset/zone **tùy chọn**. Nếu bên nhận cần một instant, đừng cho phép thiếu offset rồi tự suy đoán vùng; schema cần ghi “offset bắt buộc” hoặc “UTC Instant”.
+`ISO_LOCAL_DATE_TIME` is local only. `ISO_DATE_TIME` has **optional** offset/zone. If the receiver needs an instant, do not allow a missing offset and guess the zone; the schema should state "offset required" or "UTC Instant."
 
-### Lỗi 14 — Dùng `parseBest` không kiểm tra kiểu trả về
+### Mistake 14 — Using `parseBest` without checking the returned type
 
-`parseBest` trả `TemporalAccessor` được chọn theo thứ tự các query. Nếu một hệ thống nhận nhiều biến thể, cần phân nhánh hoặc chuyển đổi có kiểm tra để tránh dùng local time như instant. Trong API có thể kiểm soát input, một formatter và kiểu parse cụ thể thường dễ bảo trì hơn.
+`parseBest` returns a `TemporalAccessor` chosen by query order. If a system accepts multiple variants, branch or convert with checks to avoid treating local time as an instant. In APIs where input can be controlled, a single formatter and specific parsed type are usually easier to maintain.
 
-### Lỗi 15 — Cho rằng formatter tự nhận thay đổi timezone rules
+### Mistake 15 — Assuming a formatter picks up time-zone rule changes by itself
 
-`ZoneId` region có quy tắc tzdb có thể được cập nhật qua phiên bản JDK/runtime. Việc formatter immutable không có nghĩa mọi bản JDK sẽ hiển thị một local time giống nhau cho các vùng/ngày bị thay luật. Với test timestamp quan trọng, dùng Instant và ZoneId cố định, kiểm chứng version/rules thực tế.
+Region `ZoneId` values have tzdb rules that can update across JDK/runtime versions. An immutable formatter does not guarantee every JDK release will display the same local time for regions/dates affected by rule changes. For critical timestamp tests, use fixed `Instant` and `ZoneId` values and verify the actual tzdb version/rules.
 
-## 14. So sánh nhanh: chọn formatter cho yêu cầu nào?
+## 14. Quick comparison: which formatter for which requirement?
 
-| Yêu cầu | Kiểu dữ liệu | Formatter thường phù hợp |
+| Requirement | Data type | Typically suitable formatter |
 | --- | --- | --- |
-| Lưu ngày sinh không có giờ | `LocalDate` | `ISO_LOCAL_DATE` |
-| Lưu giờ mở cửa trong ngày | `LocalTime` | `ISO_LOCAL_TIME` |
-| Đọc một lịch hẹn 09:30 theo giờ địa phương | `LocalDateTime` + ZoneId riêng khi cần | `ISO_LOCAL_DATE_TIME` |
-| Giao tiếp timestamp có offset | `OffsetDateTime` | `ISO_OFFSET_DATE_TIME` |
-| Giữ cả region zone theo định dạng dành cho Java | `ZonedDateTime` | `ISO_ZONED_DATE_TIME`, kiểm tra khả năng tương thích bên nhận |
-| Lưu/log timestamp UTC duy nhất | `Instant` | `ISO_INSTANT` |
-| Đọc ngày compact từ hệ thống quy định `yyyyMMdd` | `LocalDate` | `BASIC_ISO_DATE` |
-| Báo cáo ngày thứ N trong năm | `LocalDate` | `ISO_ORDINAL_DATE` |
-| Lịch báo cáo dựa vào tuần ISO | `LocalDate` | `ISO_WEEK_DATE` |
-| Định dạng tùy chỉnh cho giao diện | `LocalDate`/`LocalDateTime` theo yêu cầu | `ofPattern(..., Locale)` hoặc `ofLocalizedDate` |
-| Protocol yêu cầu RFC 1123 | Kiểu có đủ ngày/giờ/offset hoặc zone | `RFC_1123_DATE_TIME` |
-| Input có/không có offset tùy nguồn | `TemporalAccessor` rồi query cụ thể | `ISO_DATE_TIME.parseBest`; ưu tiên schema rõ nếu có thể |
+| Store birth date without time | `LocalDate` | `ISO_LOCAL_DATE` |
+| Store daily opening hours | `LocalTime` | `ISO_LOCAL_TIME` |
+| Read an appointment 09:30 in local wall time | `LocalDateTime` + separate `ZoneId` when needed | `ISO_LOCAL_DATE_TIME` |
+| Exchange timestamps with offset | `OffsetDateTime` | `ISO_OFFSET_DATE_TIME` |
+| Keep region zone in a Java-oriented format | `ZonedDateTime` | `ISO_ZONED_DATE_TIME`; verify receiver compatibility |
+| Store/log a unique UTC timestamp | `Instant` | `ISO_INSTANT` |
+| Read compact dates from a system specifying `yyyyMMdd` | `LocalDate` | `BASIC_ISO_DATE` |
+| Report the Nth day of the year | `LocalDate` | `ISO_ORDINAL_DATE` |
+| Reporting schedule based on ISO weeks | `LocalDate` | `ISO_WEEK_DATE` |
+| Custom formatting for UI | `LocalDate`/`LocalDateTime` as required | `ofPattern(..., Locale)` or `ofLocalizedDate` |
+| Protocol requiring RFC 1123 | Type with date/time and offset or zone | `RFC_1123_DATE_TIME` |
+| Input with/without offset depending on source | `TemporalAccessor` then specific query | `ISO_DATE_TIME.parseBest`; prefer explicit schema if possible |
 
-## 15. Checklist khi làm việc với DateTimeFormatter
+## 15. Checklist when working with `DateTimeFormatter`
 
-1. **Mục đích là format hay parse?** Xác định chuỗi đầu ra và kiểu temporal đích.
-2. **Có đúng hằng ISO không?** Phân biệt `ISO_LOCAL_DATE_TIME`, `ISO_OFFSET_DATE_TIME`, `ISO_ZONED_DATE_TIME`, `ISO_INSTANT`.
-3. **Cần instant thật không?** Nếu có, input phải mang offset/zone hoặc có quy tắc chuyển đổi được cung cấp rõ ràng.
-4. **Bên nhận có hiểu `[ZoneId]` không?** Đây là phần mở rộng ISO-like của Java.
-5. **Đã chú ý optional parts?** `ISO_DATE`/`ISO_TIME`/`ISO_DATE_TIME` có thể thiếu offset; `parseBest` cần xử lý kiểu.
-6. **Có yêu cầu ngày hợp lệ nghiêm ngặt không?** Dùng ISO STRICT hoặc custom `withResolverStyle(STRICT)`.
-7. **Pattern có nhầm `u/y/Y` hoặc `M/m` không?** Test cả ranh giới năm và năm nhuận.
-8. **Locale là gì?** ISO machine schema khác văn bản thân thiện người dùng.
-9. **Múi giờ rõ ràng chưa?** Khi format `Instant` thành giờ địa phương, dùng `withZone` hoặc `atZone`.
-10. **Đã xử lý precision chưa?** Phần giây có thể thay đổi độ dài; database/API phải bảo toàn mức chính xác cần thiết.
-11. **Dùng formatter ở nhiều thread?** `DateTimeFormatter` dùng chung được; không chia sẻ builder mutable đang lắp.
-12. **Đã kiểm thử dữ liệu sai?** 30/2, timezone thiếu, offset sai, giờ 25:00, DST gap/overlap nếu dùng region.
-13. **Có phụ thuộc tzdb hoặc locale data của runtime không?** Với kết quả nhạy cảm, xác nhận môi trường đang chạy.
-14. **Có round-trip test không?** Kiểm tra `parse(format(x))` ra đúng giá trị/các trường cần bảo toàn; đừng mặc định formatter local sẽ giữ instant chưa từng có.
-15. **Cùng instant nhưng khác local?** Nếu cần so thời điểm, so `Instant`/`isEqual`, không so chuỗi hiển thị.
+1. **Is the goal formatting or parsing?** Identify the output string and target temporal type.
+2. **Is it the right ISO constant?** Distinguish `ISO_LOCAL_DATE_TIME`, `ISO_OFFSET_DATE_TIME`, `ISO_ZONED_DATE_TIME`, `ISO_INSTANT`.
+3. **Is a true instant needed?** If so, input must carry an offset/zone or have explicitly provided conversion rules.
+4. **Does the receiver understand `[ZoneId]`?** This is Java's ISO-like extension.
+5. **Have you accounted for optional parts?** `ISO_DATE`/`ISO_TIME`/`ISO_DATE_TIME` can omit offset; `parseBest` must handle the resulting type.
+6. **Is strict date validity required?** Use strict ISO constants or custom `withResolverStyle(STRICT)`.
+7. **Does the pattern confuse `u/y/Y` or `M/m`?** Test both year boundaries and leap years.
+8. **What is the Locale?** ISO machine schemas differ from human-friendly text.
+9. **Is the time zone explicit?** When formatting an `Instant` to local time, use `withZone` or `atZone`.
+10. **Is precision handled?** Fractional seconds can vary in length; databases/APIs must preserve the required precision.
+11. **Using a formatter across multiple threads?** `DateTimeFormatter` can be shared; do not share a mutable builder being assembled.
+12. **Have invalid inputs been tested?** Feb 30, missing time zone, wrong offset, hour 25:00, DST gap/overlap if using regions.
+13. **Is there a dependency on runtime tzdb or locale data?** For sensitive results, verify the runtime environment.
+14. **Are there round-trip tests?** Check that `parse(format(x))` yields the expected value/preserved fields; do not assume a local formatter preserves an instant that was never there.
+15. **Same instant but different local representation?** If comparing points in time, compare `Instant`/`isEqual`, not formatted display strings.
 
-**Kết luận:** `DateTimeFormatter` và các hằng ISO là API hiện hành, bất biến, an toàn luồng và hữu ích để tạo schema ngày giờ rõ ràng. Chọn `ISO_LOCAL_*` cho giá trị **không có offset**, `ISO_OFFSET_*` cho giá trị **có offset**, `ISO_ZONED_DATE_TIME` khi cần mang thêm **ZoneId trong định dạng ISO-like**, và `ISO_INSTANT` cho **một thời điểm UTC**. Khi cần định dạng tùy chỉnh, hãy hiểu đúng ký hiệu pattern, locale và `ResolverStyle`; formatter không thay thế quyết định nghiệp vụ về múi giờ hoặc DST.
+**Conclusion:** `DateTimeFormatter` and the ISO constants are current, immutable, thread-safe APIs useful for defining clear date-time schemas. Choose `ISO_LOCAL_*` for values **without an offset**, `ISO_OFFSET_*` for values **with an offset**, `ISO_ZONED_DATE_TIME` when you need to carry **`ZoneId` in an ISO-like format**, and `ISO_INSTANT` for **a UTC instant**. When custom formatting is needed, understand pattern letters, locale, and `ResolverStyle` properly; a formatter is no substitute for business decisions regarding time zones or DST.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Oracle Java SE 26 — DateTimeFormatter: tất cả hằng ISO, pattern, parsing và thread-safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
-- [Oracle Java SE 26 — DateTimeFormatterBuilder: cấu hình formatter và optional sections](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)
-- [Oracle Java SE 26 — ResolverStyle: STRICT, SMART và LENIENT](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html)
-- [Oracle Java SE 26 — LocalDate và LocalDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html)
+- [Oracle Java SE 26 — DateTimeFormatter: all ISO constants, patterns, parsing, and thread-safety](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
+- [Oracle Java SE 26 — DateTimeFormatterBuilder: configuring formatters and optional sections](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)
+- [Oracle Java SE 26 — ResolverStyle: STRICT, SMART, and LENIENT](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html)
+- [Oracle Java SE 26 — LocalDate and LocalDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html)
 - [Oracle Java SE 26 — OffsetDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/OffsetDateTime.html)
 - [Oracle Java SE 26 — ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
 - [Oracle Java SE 26 — Instant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)

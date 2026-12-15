@@ -1,65 +1,65 @@
-# Xử lý `null` và dữ liệu không được nhận diện khi dùng `switch` với `String` trong Java
+# Handling `null` and Unrecognized Data When Using `switch` with `String` in Java
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Khi dùng `switch` để xử lý lệnh, trạng thái hoặc loại thông điệp dưới dạng `String`, dữ liệu nhận được có thể hợp lệ, `null`, rỗng, chỉ chứa khoảng trắng hoặc có giá trị không thuộc danh sách được hỗ trợ. Một chương trình cần **phân biệt những trường hợp đó** trước khi quyết định hành động. Mặc định chạy nhầm một lệnh hoặc phát sinh `NullPointerException` ngoài ý muốn đều là biểu hiện xử lý đầu vào chưa rõ ràng.
+When using `switch` to process commands, states, or message types as `String`, incoming data may be valid, `null`, empty, whitespace-only, or hold a value outside the supported list. A program must **distinguish those cases** before deciding an action. Accidentally running a default command or throwing an unexpected `NullPointerException` are both signs of unclear input handling.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Phân biệt `null`, chuỗi rỗng `""`, chuỗi trắng, chuỗi chữ `"null"` và chuỗi không được nhận diện.
-- Hiểu chính xác cách `switch` so khớp `String` và vai trò của `case`, `default`.
-- Chọn một trong hai cách xử lý `null`: kiểm tra ở biên đầu vào hoặc sử dụng `case null` từ **Java 21**.
-- Quyết định lúc nào nên chuẩn hóa chữ hoa/thường và khoảng trắng, lúc nào phải so khớp nguyên văn.
-- Trả về kết quả rõ nghĩa cho dữ liệu không hợp lệ thay vì vô tình thực hiện một hành động khác.
+- Distinguish `null`, the empty string `""`, blank strings, the literal string `"null"`, and unrecognized strings.
+- Understand accurately how `switch` matches `String` and the roles of `case` and `default`.
+- Choose between two ways to handle `null`: checking at the input boundary or using `case null` from **Java 21**.
+- Decide when to normalize case and whitespace and when to match verbatim.
+- Return meaningful results for invalid data rather than accidentally executing another action.
 
-**Phạm vi phiên bản:** `switch` nhận `String` từ **Java 7** và vẫn hữu ích trong Java hiện đại; cú pháp `case null` trở thành tính năng chuẩn từ **Java 21** (JEP 441). Ví dụ chạy được bên dưới sử dụng **JDK hỗ trợ `--release 21`**; không cần Java 7 cũ, thư viện lỗi thời hay chế độ preview.
+**Version scope:** `switch` has accepted `String` since **Java 7** and remains useful in modern Java; `case null` syntax became a standard feature in **Java 21** (JEP 441). The runnable example below uses a **JDK supporting `--release 21`**; no legacy Java 7, outdated libraries, or preview mode are needed.
 
-## 2. Phân loại dữ liệu trước khi chọn nhánh
+## 2. Classifying data before branching
 
-Hãy hình dung chương trình nhận một lệnh văn bản: `"start"`, `"stop"` hoặc `"status"`. Những đầu vào sau có ý nghĩa khác nhau:
+Imagine a program receiving a text command: `"start"`, `"stop"`, or `"status"`. The following inputs have different meanings:
 
-| Đầu vào | Ý nghĩa có thể có | Xử lý đề xuất trong ví dụ |
+| Input | Possible Meaning | Suggested Handling in Example |
 | --- | --- | --- |
-| `"start"` | Lệnh hợp lệ | `START` |
-| `"stop"` | Lệnh hợp lệ | `STOP` |
-| `"status"` | Lệnh hợp lệ | `STATUS` |
-| `null` | Không có đối tượng chuỗi; ví dụ trường đầu vào vắng mặt | `MISSING` |
-| `""` | Có chuỗi nhưng không chứa ký tự | `EMPTY` |
-| `"   "` | Có chuỗi nhưng chỉ là khoảng trắng | `EMPTY` nếu chính sách cho phép bỏ khoảng trắng |
-| `"pause"` | Có dữ liệu, nhưng lệnh chưa được hỗ trợ | `UNKNOWN` |
-| `"START"` | Khác chữ hoa/thường so với `"start"` | Hợp lệ chỉ khi quy tắc cho phép chuẩn hóa |
-| `"null"` | Bốn chữ cái `n`, `u`, `l`, `l` | Là một chuỗi bình thường; không phải giá trị `null` |
+| `"start"` | Valid command | `START` |
+| `"stop"` | Valid command | `STOP` |
+| `"status"` | Valid command | `STATUS` |
+| `null` | No string object; e.g., input field is absent | `MISSING` |
+| `""` | String exists but contains zero characters | `EMPTY` |
+| `"   "` | String exists but contains only whitespace | `EMPTY` if policy allows trimming whitespace |
+| `"pause"` | Data is present, but command is not yet supported | `UNKNOWN` |
+| `"START"` | Differs in case from `"start"` | Valid only if rules allow normalization |
+| `"null"` | Four letters `n`, `u`, `l`, `l` | A normal string; not the `null` value |
 
-Đó là **quy tắc xử lý đầu vào của ví dụ**, không phải quy tắc tự động do `switch` thiết lập. Ứng dụng thực tế có thể phân biệt thêm “không gửi trường”, “gửi `null`” và “gửi chuỗi rỗng” ở lớp kiểm tra request; thông tin này có thể mất nếu đã ép tất cả về một biến `String`.
+Those are the **example's input-handling rules**, not automatic rules established by `switch`. Real applications may further distinguish "field not sent", "sent `null`", and "sent empty string" at the request validation layer; this information can be lost if everything has already been collapsed into a single `String` variable.
 
-Lưu ý: `null` không phải chuỗi rỗng. Đối tượng `String` có thể chứa không ký tự nào, còn biến tham chiếu `null` không trỏ đến đối tượng nào. Không gọi `raw.strip()`, `raw.isEmpty()` hay phương thức khác trước khi đã xử lý `raw == null`.
+Note: `null` is not an empty string. A `String` object can contain zero characters, whereas a `null` reference points to no object at all. Do not call `raw.strip()`, `raw.isEmpty()`, or other methods before handling `raw == null`.
 
-## 3. `switch` với `String` thực sự so khớp như thế nào?
+## 3. How does `switch` with `String` actually match?
 
-Với một chuỗi hợp lệ, `case` so khớp **nội dung chuỗi**, phân biệt chữ hoa/thường. Hai đối tượng `String` khác nhau nhưng có nội dung giống nhau vẫn được đưa vào cùng nhánh; không phụ thuộc việc chuỗi có được intern hay không.
+For a valid string, `case` matches **string content**, case-sensitively. Two distinct `String` objects with identical content are still routed to the same branch; this does not depend on whether the strings are interned.
 
 ~~~java
 String command = new String("start");
 
 switch (command) {
-    case "start" -> System.out.println("Đã nhận START");
-    default -> System.out.println("Lệnh không được hỗ trợ");
+    case "start" -> System.out.println("Received START");
+    default -> System.out.println("Unsupported command");
 }
 ~~~
 
-Đoạn trên chỉ minh họa cơ chế và có thể đặt trong một phương thức; nó không phải một file chương trình độc lập. Kết quả khi chạy đoạn code là `Đã nhận START`. `switch` không tự bỏ khoảng trắng, không tự đổi `"START"` thành `"start"` và không tự nhận dạng bí danh như `"run"`.
+The snippet above only illustrates the mechanism and can be placed inside a method; it is not a standalone program file. The output when running the snippet is `Received START`. `switch` does not strip whitespace automatically, does not turn `"START"` into `"start"`, and does not automatically recognize aliases like `"run"`.
 
-Các nhãn `case` kiểu chuỗi phải là **hằng biên dịch** (`"start"` hoặc một `static final String` được khởi tạo bằng biểu thức hằng hợp lệ). Không thể đặt một biến `String` thay đổi tại runtime sau `case`. Nếu giá trị cấu hình hoặc danh sách lệnh có thể thay đổi lúc chạy, cách ánh xạ bằng `Map` hoặc bộ xử lý riêng có thể phù hợp hơn.
+String `case` labels must be **compile-time constants** (`"start"` or a `static final String` initialized with a valid constant expression). You cannot place a runtime-varying `String` variable after `case`. If configuration values or the command list can change at runtime, mapping with a `Map` or a dedicated processor may be more suitable.
 
-`default` dành cho **giá trị không khớp các `case`**, chẳng hạn `"pause"`. Điểm dễ sai nhất: `default` **không tự bắt `null`**. Nếu không có nhánh `case null` hợp lệ, `switch` trên tham chiếu `null` ném `NullPointerException` trước khi chọn `default`.
+`default` is for **values that match none of the `case` labels**, such as `"pause"`. The easiest mistake to make: `default` **does not catch `null` automatically**. Without a valid `case null` branch, a `switch` on a `null` reference throws `NullPointerException` before selecting `default`.
 
-Cú pháp mũi tên `case "start" -> ...` giúp từng nhánh không vô ý chạy tiếp sang nhánh sau; khi cần trả về một kết quả thì `switch` **expression** (biểu thức `switch`) rất phù hợp. Với kiểu selector `String`, biểu thức `switch` phải có nhánh bao phủ các giá trị không nhận diện, thường là `default`.
+The arrow syntax `case "start" -> ...` prevents each branch from accidentally falling through into the next branch; when returning a result is needed, a `switch` **expression** fits very well. With selector type `String`, a `switch` expression must have a branch covering unrecognized values, usually `default`.
 
-## 4. Hai phương án xử lý `null` còn áp dụng hiện nay
+## 4. Two current approaches for handling `null`
 
-### Phương án A: kiểm tra `null` trước khi `switch`
+### Option A: check `null` before `switch`
 
-Đây là cách rõ ràng, dùng được ngay cả khi mức Java đích chưa có `case null`:
+This is clear and works even when the target Java level lacks `case null`:
 
 ~~~java
 static String classify(String command) {
@@ -75,9 +75,9 @@ static String classify(String command) {
 }
 ~~~
 
-Đoạn này là **phương thức minh họa**, cần được đặt trong lớp Java thích hợp để chạy. Sau kiểm tra `null`, chương trình bảo đảm selector không null. Nó cố ý so khớp nguyên văn: `"START"`, `" status "`, `""` và `"pause"` đều vào `default`. Nếu cần phân biệt chuỗi rỗng với lệnh không hỗ trợ, hãy kiểm tra chuỗi rỗng trước `switch`.
+This is an **illustrative method** and must be placed inside a suitable Java class to run. After the `null` check, the program guarantees a non-null selector. It intentionally matches verbatim: `"START"`, `" status "`, `""`, and `"pause"` all enter `default`. If you need to distinguish empty strings from unsupported commands, check for empty strings before `switch`.
 
-### Phương án B: khai báo `case null` trực tiếp (Java 21 trở lên)
+### Option B: declare `case null` directly (Java 21 and later)
 
 ~~~java
 static String classifyExact(String command) {
@@ -91,15 +91,15 @@ static String classifyExact(String command) {
 }
 ~~~
 
-Phương thức minh họa này có thể biên dịch với `javac --release 21` và **không cần `--enable-preview`**. Khi selector `null`, `case null` chạy. Khi chuỗi khác tất cả lệnh hợp lệ, `default` chạy. Đó là hai nhánh có mục đích khác nhau.
+This illustrative method compiles with `javac --release 21` and **does not need `--enable-preview`**. When the selector is `null`, `case null` runs. When the string differs from all valid commands, `default` runs. Those are two branches with distinct purposes.
 
-**Ranh giới phiên bản:** Có `switch` trên `String` từ Java 7 **không đồng nghĩa** với có `case null` từ Java 7. Nếu dự án chọn mức ngôn ngữ trước Java 21, dùng kiểm tra `null` bên ngoài như phương án A. Không copy `case null` vào code biên dịch với `--release 17` rồi kỳ vọng cú pháp đó được hỗ trợ như tính năng chuẩn của Java 17.
+**Version boundary:** Having `switch` on `String` since Java 7 **does not mean** having `case null` since Java 7. If a project targets a language level earlier than Java 21, use an external `null` check as in Option A. Do not copy `case null` into code compiled with `--release 17` expecting that syntax to be supported as a standard Java 17 feature.
 
-## 5. Ví dụ hoàn chỉnh: chuẩn hóa có kiểm soát, phân biệt đầu vào lỗi
+## 5. Complete example: controlled normalization, distinguishing invalid inputs
 
-Ví dụ sau minh họa **hai chính sách xử lý khác nhau**. Hàm `normalizeAndRoute` chấp nhận khoảng trắng bao quanh và khác biệt chữ hoa/thường theo quy tắc bài học. Hàm `exactRoute` giữ nguyên nội dung để chứng minh `switch` vốn phân biệt chính xác từng chuỗi.
+The following example illustrates **two different processing policies**. `normalizeAndRoute` accepts surrounding whitespace and case differences per the lesson's rules. `exactRoute` keeps content intact to prove that `switch` inherently distinguishes each string precisely.
 
-Tạo file `src/main/java/demo/StringCommandExample.java` trong thư mục ví dụ:
+Create the file `src/main/java/demo/StringCommandExample.java` in the example directory:
 
 ~~~java
 package demo;
@@ -153,14 +153,14 @@ public final class StringCommandExample {
 }
 ~~~
 
-Từ thư mục chứa `src/`, chạy bằng JDK có trình biên dịch hỗ trợ Java 21:
+From the directory containing `src/`, run using a JDK whose compiler supports Java 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/StringCommandExample.java
 java -cp out demo.StringCommandExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 <null> => MISSING
@@ -175,96 +175,96 @@ exact STATUS => UNKNOWN
 exact start => START
 ~~~
 
-**Phân tích các bước:**
+**Step-by-step analysis:**
 
-1. `normalizeAndRoute(null)` trả `MISSING` ngay ở đầu. Không gọi phương thức nào trên `null`.
-2. `raw.strip()` (API có từ Java 11) loại bỏ ký tự khoảng trắng đầu/cuối theo định nghĩa Java; `toLowerCase(Locale.ROOT)` chuyển chữ theo locale trung lập với dữ liệu lệnh nội bộ. Vì vậy `" STATUS "` thành `"status"` và được nhận.
-3. Sau chuẩn hóa, `isEmpty()` giúp phân biệt chuỗi trắng với chuỗi không thuộc danh sách được phép: chuỗi `""` thành `EMPTY`, còn `"pause"` thành `UNKNOWN`.
-4. `switch` expression trả trực tiếp một hằng `Decision`; `default` không thực hiện bất kỳ hành động nào, chỉ trả `UNKNOWN`.
-5. Trong `exactRoute`, `case null` bảo vệ selector null; `"STATUS"` không bằng `"status"`, nên kết quả là `UNKNOWN`.
-6. `"null"` gồm bốn ký tự, khác hoàn toàn tham chiếu `null`. Bài không coi một chuỗi văn bản đặc biệt là tín hiệu thiếu dữ liệu.
+1. `normalizeAndRoute(null)` returns `MISSING` right at the start. No methods are called on `null`.
+2. `raw.strip()` (an API available since Java 11) removes leading/trailing whitespace characters per Java's definition; `toLowerCase(Locale.ROOT)` converts case using a neutral locale for internal command data. Thus `" STATUS "` becomes `"status"` and is accepted.
+3. After normalization, `isEmpty()` distinguishes blank strings from strings outside the allowed list: `""` becomes `EMPTY`, while `"pause"` becomes `UNKNOWN`.
+4. The `switch` expression returns a `Decision` constant directly; `default` performs no action, only returning `UNKNOWN`.
+5. In `exactRoute`, `case null` guards a null selector; `"STATUS"` does not equal `"status"`, so the result is `UNKNOWN`.
+6. `"null"` consists of four characters, completely distinct from the `null` reference. This lesson does not treat a special text string as a missing-data signal.
 
-**Lưu ý:** `Decision` ở đây là kiểu kết quả minh họa để chương trình chạy độc lập. Trong ứng dụng lớn, có thể dùng kiểu kết quả phân tích riêng (ví dụ kết quả thành công kèm `Command` hoặc lỗi có mã cụ thể) để không trộn lệnh được phép với lỗi đầu vào.
+**Note:** `Decision` here is an illustrative result type so the program runs standalone. In larger applications, you can use a dedicated parsing result type (such as a success result carrying `Command` or an error with a specific code) so allowed commands are not mixed with input errors.
 
-## 6. Lúc nào nên chuẩn hóa, lúc nào phải giữ nguyên?
+## 6. When to normalize, when to preserve verbatim?
 
-### 6.1. Chuẩn hóa khi giao diện đầu vào quy định cho phép
+### 6.1. Normalize when the input interface explicitly allows it
 
-Đối với lệnh do người dùng nhập tự do, có thể chấp nhận `" START "` như `"start"` để thuận tiện. Khi đó cần ghi **quy tắc đầu vào** rõ ràng: có bỏ khoảng trắng hai đầu không, có phân biệt hoa/thường không, và có chấp nhận bí danh không.
+For free-form user commands, you may accept `" START "` as `"start"` for convenience. When doing so, document explicit **input rules**: whether leading/trailing whitespace is stripped, whether matching is case-sensitive, and whether aliases are accepted.
 
-- Dùng `strip()` nếu chấp nhận bỏ các ký tự khoảng trắng được Java nhận diện ở hai đầu; `strip()` không xóa mọi ký tự vô hình theo mọi định nghĩa Unicode.
-- Dùng `toLowerCase(Locale.ROOT)` cho token kỹ thuật không phụ thuộc ngôn ngữ giao diện; tránh để quy tắc của locale máy chủ làm thay đổi cách khớp.
-- Không tự động xóa khoảng trắng **ở giữa** hoặc đổi ký tự nếu giao thức không quy định. `"st art"` không phải `"start"`.
-- Nếu cần chặn đầu vào quá dài, thực hiện giới hạn độ dài phù hợp trước công việc chuẩn hóa hoặc phân tích tốn kém.
+- Use `strip()` if removing Java-recognized whitespace characters at both ends is acceptable; `strip()` does not remove every invisible character under all Unicode definitions.
+- Use `toLowerCase(Locale.ROOT)` for technical tokens independent of UI language; avoid letting server locale rules alter matching behavior.
+- Do not automatically delete **internal** whitespace or alter characters unless specified by the protocol. `"st art"` is not `"start"`.
+- If overly long inputs must be blocked, enforce an appropriate length limit before expensive normalization or parsing work.
 
-### 6.2. Không chuẩn hóa vô điều kiện
+### 6.2. Do not normalize unconditionally
 
-Với mã truy cập, khóa, token bảo mật, chữ ký, định danh phân biệt hoa/thường, giá trị cấu hình có cú pháp xác định hoặc trường dữ liệu giao thức, một phép `strip()` hay `toLowerCase(...)` có thể **thay đổi ý nghĩa**. Giữ nguyên văn bản và so khớp theo đặc tả hệ thống.
+For access codes, keys, security tokens, signatures, case-sensitive identifiers, configuration values with strict syntax, or protocol data fields, a `strip()` or `toLowerCase(...)` call can **change meaning**. Keep the text intact and match according to the system specification.
 
-Nếu ứng dụng phải chấp nhận nhiều cách viết, nên tạo bảng ánh xạ rõ ràng và kiểm thử từng cách; đừng ngầm suy luận rằng hai dạng trông giống nhau luôn tương đương về Unicode hoặc về ý nghĩa nghiệp vụ.
+If the application must accept multiple spellings, build an explicit mapping table and test each form; never implicitly assume that two visually similar forms are always Unicode-equivalent or business-equivalent.
 
-## 7. Chính sách cho dữ liệu không được nhận diện
+## 7. Policy for unrecognized data
 
-`default` chỉ báo rằng không có `case` nào tương ứng; **hành động** cần làm khi gặp một lệnh không nhận diện là quyết định thiết kế.
+`default` only indicates that no `case` matched; **what action** to take upon encountering an unrecognized command is a design decision.
 
-| Bối cảnh | Phản ứng phù hợp | Lý do |
+| Context | Appropriate Response | Reason |
 | --- | --- | --- |
-| Dữ liệu đầu vào bắt buộc mà bị `null` | Báo lỗi thiếu dữ liệu | Giúp phân biệt thiếu với sai giá trị |
-| Chuỗi rỗng hoặc trắng | Báo lỗi trống theo quy tắc giao diện | Người gửi có thể sửa cụ thể |
-| Giá trị lạ, như `"pause"` | Trả `UNKNOWN`/lỗi validation, ghi nhận giá trị an toàn | Tránh chọn một lệnh không liên quan |
-| Trường không bắt buộc, có mặc định được quy định rõ | Áp dụng mặc định **chỉ** cho trường hợp được phép | Không tự biến giá trị sai thành giá trị hợp lệ |
-| Lệnh ảnh hưởng quyền truy cập, thay đổi dữ liệu hoặc công việc nhạy cảm | Từ chối lệnh không nhận diện | Không mở ra hành vi ngoài danh sách cho phép |
+| Required input that is `null` | Report missing-data error | Helps distinguish missing data from invalid values |
+| Empty or blank string | Report blank-input error per interface rules | Sender can fix specifically |
+| Unknown value, such as `"pause"` | Return `UNKNOWN` / validation error, log safely | Avoids picking an unrelated command |
+| Optional field with a clearly specified default | Apply default **only** where permitted | Does not silently turn an invalid value into a valid one |
+| Command affecting permissions, data mutation, or sensitive work | Reject unrecognized commands | Does not open behavior outside the allowlist |
 
-Trong API HTTP, lớp validation có thể ánh xạ đầu vào thiếu hoặc sai sang phản hồi lỗi phía client (thường là nhóm `4xx` theo hợp đồng API), còn bộ phân nhánh chỉ làm việc với lệnh hợp lệ đã được xác nhận. Không nên để `default` gọi nhánh “cho phép”, tạo tài nguyên hoặc thực thi lệnh ngẫu nhiên.
+In HTTP APIs, the validation layer can map missing or invalid inputs to client error responses (typically the `4xx` range per API contract), while the dispatcher works only with validated commands. Never let `default` invoke an "allow" branch, create resources, or run an arbitrary command.
 
-Nếu cần nhật ký, ghi **mã phân loại lỗi** hoặc giá trị đã được kiểm soát; không đưa thông tin nhạy cảm từ đầu vào trực tiếp vào log chỉ để gỡ lỗi. Với danh sách lệnh cố định, `enum` thường phù hợp sau bước parse, vì phần xử lý nghiệp vụ không phải tiếp tục so khớp các chuỗi tùy ý.
+If logging is needed, record an **error classification code** or controlled value; do not dump sensitive raw input directly into logs just for debugging. For a fixed command list, `enum` is often appropriate after parsing so business logic does not have to keep matching arbitrary strings.
 
-## 8. Các lỗi dễ gặp và cách sửa
+## 8. Common pitfalls and fixes
 
-| Lỗi | Điều xảy ra | Cách khắc phục |
+| Error | What Happens | Fix |
 | --- | --- | --- |
-| Tưởng `default` bắt mọi trường hợp, kể cả `null` | Có thể nhận `NullPointerException` khi selector null | Kiểm tra `null` trước hoặc dùng `case null` ở mức Java 21+ |
-| Gọi `raw.strip()` trước `raw == null` | Ném `NullPointerException` ngay tại bước chuẩn hóa | Kiểm tra tham chiếu trước khi gọi phương thức |
-| Dùng `case "start"` và mong khớp `"START"` | Không khớp vì phân biệt chữ hoa/thường | Xác định chính sách phân biệt chữ; chuẩn hóa nếu được phép |
-| Gộp `null`, `""` và giá trị lạ vào một mặc định | Không thể báo lỗi chính xác, khó phân tích sự cố | Phân biệt `MISSING`, `EMPTY`, `UNKNOWN` |
-| `default` mặc định làm hành động có quyền | Đầu vào lạ có thể gây tác dụng phụ nguy hiểm | Trả lỗi hoặc từ chối; chỉ thực thi lệnh đã được nhận diện |
-| Copy `case null` vào `--release 17` | Cú pháp chưa là tính năng chuẩn của Java 17 | Chọn `--release 21` hoặc kiểm tra `null` ở bên ngoài |
-| Chuẩn hóa mọi String nhận được | Có thể biến đổi token/định danh phân biệt hoa/thường | Chỉ chuẩn hóa khi đặc tả đầu vào cho phép |
-| Dùng `==` để tự so sánh hai `String` | So sánh tham chiếu, không so nội dung | Dùng `equals`/`Objects.equals` khi so sánh thủ công; `switch` với `String` đã so khớp nội dung |
-| Bỏ `default` khỏi `switch` expression kiểu `String` | Không bao phủ hết các giá trị có thể gặp | Thêm nhánh `default` và quy định rõ lỗi không nhận diện |
+| Thinking `default` catches every case, including `null` | Can throw `NullPointerException` when selector is null | Check `null` beforehand or use `case null` on Java 21+ |
+| Calling `raw.strip()` before `raw == null` | Throws `NullPointerException` right at normalization | Check reference before invoking methods |
+| Writing `case "start"` and expecting `"START"` to match | Does not match due to case sensitivity | Define case-sensitivity policy; normalize if permitted |
+| Merging `null`, `""`, and unknown values into one default | Cannot report accurate errors, hard to troubleshoot | Distinguish `MISSING`, `EMPTY`, and `UNKNOWN` |
+| Letting `default` run a privileged action by default | Unknown input can trigger dangerous side effects | Return an error or reject; execute only recognized commands |
+| Copying `case null` into `--release 17` | Syntax is not yet a standard Java 17 feature | Choose `--release 21` or check `null` externally |
+| Normalizing every incoming String | Can alter case-sensitive tokens/identifiers | Normalize only when the input spec allows it |
+| Using `==` to compare two `String` values manually | Compares references, not content | Use `equals`/`Objects.equals` for manual comparisons; `switch` on `String` already matches content |
+| Omitting `default` from a `String` `switch` expression | Fails to cover all possible values | Add `default` and define unrecognized-input error clearly |
 
-Đối với phương án so sánh thủ công, `"start".equals(raw)` là cách so sánh nội dung an toàn với `null`; `raw.equals("start")` không an toàn nếu `raw` có thể null. Điều này hữu ích khi chỉ có một hoặc hai giá trị; khi có nhiều lệnh, `switch` rõ ràng hơn nếu danh sách trường hợp cố định.
+For manual comparison alternatives, `"start".equals(raw)` is a `null`-safe way to compare content; `raw.equals("start")` is unsafe if `raw` can be null. This is useful for just one or two values; when there are many commands, `switch` is clearer if the case list is fixed.
 
-## 9. Tự luyện và kiểm tra hiểu đúng
+## 9. Self-practice and comprehension check
 
-**Bài 1.** Hàm `exactRoute` ở ví dụ trả gì với `null`, `"start"`, `"START"` và `"pause"`?
+**Exercise 1.** What does `exactRoute` in the example return for `null`, `"start"`, `"START"`, and `"pause"`?
 
-**Đáp án:** `MISSING`, `START`, `UNKNOWN`, `UNKNOWN` theo thứ tự. `case null` xử lý thiếu dữ liệu; `default` xử lý chuỗi có nội dung nhưng không khớp.
+**Answer:** `MISSING`, `START`, `UNKNOWN`, `UNKNOWN` respectively. `case null` handles missing data; `default` handles non-null strings that do not match.
 
-**Bài 2.** Hàm `normalizeAndRoute` trả gì với `"  stop  "`, `"   "` và `"unknown"`?
+**Exercise 2.** What does `normalizeAndRoute` return for `"  stop  "`, `"   "`, and `"unknown"`?
 
-**Đáp án:** `STOP`, `EMPTY`, `UNKNOWN`. Kết quả này phụ thuộc vào quy tắc chuẩn hóa đã được khai báo trong hàm.
+**Answer:** `STOP`, `EMPTY`, `UNKNOWN`. This result depends on the normalization rules declared in the method.
 
-**Bài 3.** Vì sao chỉ có `default -> "UNKNOWN"` không bảo đảm an toàn với selector `null`?
+**Exercise 3.** Why does having only `default -> "UNKNOWN"` not guarantee safety for a `null` selector?
 
-**Đáp án:** `default` dành cho giá trị không khớp nhãn `case`. Nếu selector null mà không có nhánh cho null, `switch` phát sinh `NullPointerException`.
+**Answer:** `default` is for values matching no `case` label. If the selector is null and there is no branch for null, `switch` throws `NullPointerException`.
 
-**Bài 4.** Một giao thức định nghĩa `"Start"` và `"start"` là hai mã khác nhau. Có nên gọi `toLowerCase(Locale.ROOT)` trước `switch`?
+**Exercise 4.** A protocol defines `"Start"` and `"start"` as two distinct codes. Should you call `toLowerCase(Locale.ROOT)` before `switch`?
 
-**Đáp án:** Không; làm vậy đánh mất sự khác nhau do giao thức quy định. Giữ nguyên dữ liệu và viết các nhánh chính xác.
+**Answer:** No; doing so loses the distinction defined by the protocol. Keep the data intact and write exact branches.
 
-**Bài 5.** Một chương trình định chạy `START` trong nhánh `default` để người dùng “không cần nhớ lệnh”. Rủi ro là gì?
+**Exercise 5.** A program plans to run `START` in the `default` branch so users "do not have to remember commands". What is the risk?
 
-**Đáp án:** Mọi lỗi gõ, chuỗi lạ hoặc dữ liệu hỏng có thể vô tình kích hoạt `START`. Chỉ áp dụng giá trị mặc định khi hợp đồng đầu vào cho phép rõ ràng, còn lệnh không nhận diện nên bị từ chối hoặc báo lỗi.
+**Answer:** Any typo, unknown string, or corrupted input could accidentally trigger `START`. Apply a default value only when explicitly permitted by the input contract; unrecognized commands should be rejected or report an error.
 
-## 10. Checklist khi triển khai
+## 10. Implementation checklist
 
-- [ ] Xác định `null` có nghĩa “vắng mặt” và chuỗi rỗng có cần phân biệt hay không.
-- [ ] Đảm bảo xử lý `null` trước khi gọi phương thức trên chuỗi hoặc đã có `case null` với mức Java phù hợp.
-- [ ] Có `default` cho dữ liệu ngoài danh sách, không âm thầm biến đầu vào sai thành hành động có tác dụng phụ.
-- [ ] Xác định chính sách khoảng trắng, chữ hoa/thường và alias trước khi chuẩn hóa; không đổi dữ liệu khi đặc tả yêu cầu so khớp nguyên văn.
-- [ ] Trả kết quả có nghĩa và giữ phần thực thi nghiệp vụ sau bước nhận diện/validation.
-- [ ] Kiểm thử ít nhất: `null`, `""`, chuỗi trắng, giá trị đúng, khác hoa/thường, không nhận diện và chuỗi chữ `"null"`.
-- [ ] Chọn mức Java mục tiêu và biên dịch thật; kiểm tra stdout thực tế thay vì chỉ dự đoán.
+- [ ] Determine whether `null` means "absent" and whether empty strings must be distinguished.
+- [ ] Ensure `null` is handled before calling string methods or use `case null` at an appropriate Java level.
+- [ ] Provide `default` for out-of-list data without silently turning invalid input into a side-effecting action.
+- [ ] Define whitespace, casing, and alias policies before normalizing; do not alter data when the spec requires verbatim matching.
+- [ ] Return meaningful results and keep business execution after recognition/validation.
+- [ ] Test at least: `null`, `""`, blank string, valid values, different case, unrecognized values, and the literal string `"null"`.
+- [ ] Pick the target Java level and compile for real; verify actual stdout rather than only predicting.
 
-**Tài liệu chính thức:** [Java SE 21 Language Specification — `switch` statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11), [`switch` expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28) và [JEP 441 — Pattern Matching for `switch`](https://openjdk.org/jeps/441). Các tài liệu này xác nhận việc dùng `case null` từ Java 21, còn ví dụ trong bài sử dụng các API và cú pháp vẫn được hỗ trợ hiện nay.
+**Official documentation:** [Java SE 21 Language Specification — `switch` statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11), [`switch` expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28), and [JEP 441 — Pattern Matching for `switch`](https://openjdk.org/jeps/441). These documents confirm `case null` starting in Java 21, while the lesson's examples use APIs and syntax supported today.

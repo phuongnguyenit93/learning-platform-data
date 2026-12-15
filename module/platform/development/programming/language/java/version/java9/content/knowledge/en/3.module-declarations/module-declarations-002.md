@@ -1,22 +1,22 @@
-# Quy tắc đặt tên mô-đun và tổ chức thư mục trong Java (JPMS)
+# Module Naming Rules and Directory Layout in Java (JPMS)
 
-Java Platform Module System (JPMS) được đưa vào Java 9 và vẫn là cơ chế mô-đun chuẩn của các JDK hiện hành. Một named module được khai báo bằng tệp `module-info.java`; tên trong khai báo này là định danh mà các module khác dùng trong `requires` và công cụ Java dùng khi phân giải module. Vì vậy, tên module và cấu trúc thư mục cần rõ ràng, ổn định và nhất quán.
+The Java Platform Module System (JPMS) was introduced in Java 9 and remains the standard module mechanism of current JDKs. A named module is declared via a `module-info.java` file; the name in this declaration is the identifier other modules use in `requires` and Java tools use when resolving modules. Therefore, module names and directory structures need to be clear, stable, and consistent.
 
-## 1. Phân biệt module, package và module của build tool
+## 1. Distinguishing modules, packages, and build tool modules
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| JPMS module | Nhóm package có ranh giới phụ thuộc và truy cập được khai báo trong `module-info.java`. | `com.acme.catalog.api` |
-| Java package | Namespace chứa class/interface; tên package được ánh xạ thành các thư mục con. | `com.acme.catalog.api.Book` |
-| Maven/Gradle subproject | Đơn vị cấu hình và xây dựng trong một build nhiều dự án. | `catalog-api`, `:catalog-api` |
+| JPMS module | A group of packages with dependency and access boundaries declared in `module-info.java`. | `com.acme.catalog.api` |
+| Java package | A namespace containing classes/interfaces; package names map to subdirectories. | `com.acme.catalog.api.Book` |
+| Maven/Gradle subproject | A configuration and build unit in a multi-project build. | `catalog-api`, `:catalog-api` |
 
-Ba khái niệm có thể liên quan nhưng không đồng nhất. Một Maven artifact có `artifactId` là `catalog-api`, thư mục dự án tên `catalog-api`, còn JPMS module có thể tên `com.acme.catalog.api`. Tên JPMS được khai báo trong `module-info.java`; tên thư mục, tên project và tên JAR không tự quyết định tên đó. Một subproject chỉ trở thành named module khi đầu ra của nó có module descriptor phù hợp.
+The three concepts can be related, but they are not identical. A Maven artifact can have `artifactId` `catalog-api`, a project directory named `catalog-api`, while the JPMS module can be named `com.acme.catalog.api`. The JPMS name is declared in `module-info.java`; directory names, project names, and JAR names do not automatically determine it. A subproject only becomes a named module when its output contains a valid module descriptor.
 
-## 2. Quy tắc đặt tên JPMS module
+## 2. JPMS module naming rules
 
-### Cú pháp và cách chọn tên
+### Syntax and choosing a name
 
-Tên module là một tên định danh gồm một hoặc nhiều thành phần, phân cách bằng dấu chấm. Mỗi thành phần phải là một Java identifier hợp lệ. Ví dụ:
+A module name is an identifier consisting of one or more components separated by dots. Each component must be a valid Java identifier. For example:
 
 ```java
 module com.acme.catalog.api {
@@ -24,43 +24,43 @@ module com.acme.catalog.api {
 }
 ```
 
-JLS khuyến nghị tên module tương ứng với tên package chính mà module export. Nếu module không có một package export chính, hãy bắt đầu tên bằng dạng đảo ngược của tên miền Internet gắn với tổ chức hoặc tác giả. Quy ước reverse-DNS giúp giảm xung đột tên giữa các thư viện độc lập:
+The JLS recommends that a module name correspond to the main package name exported by the module. If a module does not have a single primary exported package, start the name with the reverse form of the Internet domain associated with the organization or author. The reverse-DNS convention reduces name collisions between independent libraries:
 
-- `com.acme.catalog.api` — API của hệ thống catalog thuộc `acme.com`.
-- `com.acme.catalog.persistence` — phần lưu trữ nếu được tách thành một module riêng.
-- `org.example.reporting` — module báo cáo của tổ chức dùng miền `example.org`.
+- `com.acme.catalog.api` — the API of the catalog system belonging to `acme.com`.
+- `com.acme.catalog.persistence` — the persistence layer if separated into its own module.
+- `org.example.reporting` — a reporting module from an organization using the `example.org` domain.
 
-### Các quy tắc nên tuân theo
+### Rules to follow
 
-1. **Dùng chữ thường cho các thành phần tên.** Tên package và module thường dùng chữ thường; tên class/interface dùng `UpperCamelCase`. Ví dụ `com.acme.orders.api` và `OrderService`.
-2. **Chọn tên duy nhất và có ý nghĩa.** Ưu tiên reverse-DNS, sau đó là tên sản phẩm hoặc trách nhiệm. Tránh tên quá chung như `common`, `utils` hoặc `core` nếu chúng không đủ phân biệt trong hệ thống.
-3. **Không dùng `java` làm thành phần đầu tiên.** Các tên package/module bắt đầu bằng `java` được dành riêng cho nền tảng Java SE. Module ứng dụng nên dùng namespace của tổ chức, chẳng hạn `com.acme...` hoặc `org.example...`.
-4. **Không dùng dấu gạch ngang, khoảng trắng hoặc dấu phân cách của đường dẫn.** Dấu chấm phân tách thành phần tên; `com.acme.order-service` không phải tên module hợp lệ. Dùng `com.acme.order_service` hoặc, tốt hơn, một tên thành phần ngắn gọn không cần dấu gạch dưới.
-5. **Chuẩn hóa thành phần lấy từ tên miền khi cần.** Nếu thành phần có dấu gạch ngang hoặc ký tự không hợp lệ, đổi thành dấu gạch dưới; nếu trùng từ khóa Java, thêm dấu gạch dưới; nếu bắt đầu bằng chữ số, thêm dấu gạch dưới ở đầu. Ví dụ miền `my-company.example` có thể tạo prefix `example.my_company`.
-6. **Giữ tên module ổn định và không gắn phiên bản phát hành vào tên.** Tránh các tên như `com.acme.catalog.v2` chỉ để biểu thị bản phát hành. Quản lý phiên bản trong cấu hình build và phiên bản artifact; tên module nên tiếp tục mô tả API hoặc trách nhiệm của nó.
-7. **Đặt tên theo ranh giới trách nhiệm.** Tách module khi có ranh giới API, quyền truy cập, phụ thuộc hoặc vòng đời phát hành rõ ràng. Không tạo nhiều module nhỏ chỉ để chia thư mục.
+1. **Use lowercase for name components.** Package and module names typically use lowercase; class/interface names use `UpperCamelCase`. For example, `com.acme.orders.api` and `OrderService`.
+2. **Choose unique and meaningful names.** Prefer reverse-DNS followed by the product or responsibility name. Avoid overly generic names such as `common`, `utils`, or `core` if they are not sufficiently distinct within the system.
+3. **Do not use `java` as the first component.** Package/module names starting with `java` are reserved for the Java SE platform. Application modules should use the organization's namespace, such as `com.acme...` or `org.example...`.
+4. **Do not use hyphens, spaces, or path separators.** Dots separate name components; `com.acme.order-service` is not a valid module name. Use `com.acme.order_service` or, better yet, a concise component name without underscores.
+5. **Normalize domain-derived components when needed.** If a component contains a hyphen or invalid character, replace it with an underscore; if it collides with a Java keyword, append or add an underscore; if it starts with a digit, prepend an underscore. For example, the domain `my-company.example` can yield the prefix `example.my_company`.
+6. **Keep module names stable and do not embed release versions in the name.** Avoid names like `com.acme.catalog.v2` solely to indicate a release. Manage versions in build configuration and artifact versions; the module name should continue describing its API or responsibility.
+7. **Name along responsibility boundaries.** Split modules when there are clear API, access, dependency, or release lifecycle boundaries. Do not create many small modules merely to split directories.
 
-Tên module không bắt buộc phải giống tên thư mục chứa mã nguồn. Thư mục mang tên module là quy ước hữu ích khi dùng `javac --module-source-path`, nhưng build tool có thể tổ chức source root theo cấu trúc riêng.
+A module name is not required to match the directory name containing its source code. Naming the directory after the module is a helpful convention when using `javac --module-source-path`, while build tools can organize source roots using their own structures.
 
-## 3. Quy tắc đặt tên package và ánh xạ sang thư mục
+## 3. Package naming rules and directory mapping
 
-Package nên dùng chữ thường và thường bắt đầu bằng reverse-DNS giống namespace của module. Mỗi thành phần sau dấu chấm tương ứng với một thư mục con. Ví dụ:
+Packages should use lowercase and typically start with the same reverse-DNS namespace as the module. Each component after a dot corresponds to a subdirectory. For example:
 
-| Khai báo package | Đường dẫn bên dưới source root |
+| Package declaration | Path under source root |
 |---|---|
 | `com.acme.catalog` | `com/acme/catalog/` |
 | `com.acme.catalog.api` | `com/acme/catalog/api/` |
 | `com.acme.catalog.internal` | `com/acme/catalog/internal/` |
 
-Nếu tệp khai báo `package com.acme.catalog.api;`, tệp `Book.java` nên nằm tại `com/acme/catalog/api/Book.java` bên dưới source root. Tên thư mục phải khớp chính xác với package, bao gồm chữ hoa/chữ thường; điều này đặc biệt quan trọng khi dự án chạy trên hệ điều hành có phân biệt hoa thường.
+If a file declares `package com.acme.catalog.api;`, the file `Book.java` should reside at `com/acme/catalog/api/Book.java` under the source root. Directory names must match the package name exactly, including uppercase/lowercase; this is especially important when a project runs on case-sensitive operating systems.
 
-Không đặt class của named module trong default package. Cũng không chia cùng một package đầy đủ cho nhiều named module trong cùng ứng dụng/module layer; cách tổ chức đó tạo split package và gây lỗi hoặc xung đột khi JPMS phân giải module.
+Do not place classes of a named module in the default package. Likewise, do not share the exact same full package across multiple named modules in the same application/module layer; such a layout creates a split package and causes errors or conflicts when JPMS resolves modules.
 
-Package con là package độc lập. Export `com.acme.catalog.api` không tự động export `com.acme.catalog.api.internal` hoặc các package con khác. Hãy khai báo rõ package nào là API công khai.
+Subpackages are independent packages. Exporting `com.acme.catalog.api` does not automatically export `com.acme.catalog.api.internal` or other subpackages. Explicitly declare which packages form the public API.
 
-## 4. Cấu trúc source cho nhiều JPMS module
+## 4. Source structure for multiple JPMS modules
 
-Với `javac`, một cách tổ chức dễ hiểu là đặt mỗi module trong một thư mục riêng dưới module source root. Tên thư mục thường trùng tên module, bên trong có `module-info.java` và cây thư mục package:
+With `javac`, a straightforward organization is placing each module in a separate directory under a module source root. The directory name typically matches the module name, containing `module-info.java` and the package directory tree:
 
 ```text
 workspace/
@@ -74,7 +74,7 @@ workspace/
 └── out/
 ```
 
-`module-info.java` nằm ở module source root, cùng cấp với thư mục package đầu tiên; không đặt nó bên trong `com/acme/...`. Tệp này khai báo tên module và các package/phụ thuộc cần thiết. Cách đặt thư mục module trong ví dụ là quy ước cho module source hierarchy, không phải yêu cầu rằng mọi dự án Java đều phải có thư mục mang đúng tên module.
+`module-info.java` resides at the module source root, at the same level as the first package directory; do not place it inside `com/acme/...`. This file declares the module name and required packages/dependencies. Placing module directories this way in the example is a convention for the module source hierarchy, not a requirement that every Java project must have directories named identically to the modules.
 
 **Module `com.acme.greeting` — `src/com.acme.greeting/module-info.java`:**
 
@@ -84,7 +84,7 @@ module com.acme.greeting {
 }
 ```
 
-**Package được export — `src/com.acme.greeting/com/acme/greeting/GreetingService.java`:**
+**Exported package — `src/com.acme.greeting/com/acme/greeting/GreetingService.java`:**
 
 ```java
 package com.acme.greeting;
@@ -96,7 +96,7 @@ public final class GreetingService {
 }
 ```
 
-**Module ứng dụng — `src/com.acme.app/module-info.java`:**
+**Application module — `src/com.acme.app/module-info.java`:**
 
 ```java
 module com.acme.app {
@@ -104,7 +104,7 @@ module com.acme.app {
 }
 ```
 
-**Lớp chạy — `src/com.acme.app/com/acme/app/Main.java`:**
+**Runnable class — `src/com.acme.app/com/acme/app/Main.java`:**
 
 ```java
 package com.acme.app;
@@ -118,24 +118,24 @@ public class Main {
 }
 ```
 
-Chạy các lệnh sau từ thư mục `workspace/` bằng JDK 17 trở lên:
+Run the following commands from the `workspace/` directory using JDK 17 or later:
 
 ```shell
 javac --module-source-path src -d out -m com.acme.greeting,com.acme.app
 java --module-path out -m com.acme.app/com.acme.app.Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Hello from JPMS
 ```
 
-`--module-source-path` chỉ vị trí source của các module; `-d out` chỉ thư mục đầu ra; `-m` chọn các module cần biên dịch. Khi chạy, `--module-path out` cung cấp các module đã biên dịch và `-m module/class` chỉ định module cùng lớp main. Thư mục `out/` là sản phẩm build, không phải source.
+`--module-source-path` specifies the location of the modules' source code; `-d out` specifies the output directory; `-m` selects the modules to compile. At runtime, `--module-path out` provides the compiled modules and `-m module/class` specifies the module and main class. The `out/` directory is a build product, not source code.
 
-## 5. Cấu trúc dự án với Maven và Gradle
+## 5. Project layout with Maven and Gradle
 
-Maven và Gradle thường đặt source code trong `src/main/java`, tài nguyên trong `src/main/resources`, kiểm thử trong `src/test/java` và `src/test/resources`. Với một subproject tạo named module, đặt `module-info.java` trực tiếp trong `src/main/java`, còn package nằm bên dưới:
+Maven and Gradle typically place source code in `src/main/java`, resources in `src/main/resources`, and tests in `src/test/java` and `src/test/resources`. For a subproject producing a named module, place `module-info.java` directly in `src/main/java`, with packages underneath:
 
 ```text
 catalog-platform/
@@ -160,26 +160,26 @@ catalog-platform/
                 └── com/acme/catalog/app/
 ```
 
-Trong ví dụ Maven, `pom.xml` ở gốc có thể khai báo các subproject; mỗi subproject có `pom.xml` riêng. Với Gradle, file gốc tương ứng thường là `settings.gradle.kts`, mỗi subproject có `build.gradle.kts`. Cấu trúc source của từng subproject vẫn theo quy ước `src/main/java` và `src/test/java`.
+In the Maven example, the root `pom.xml` can declare the subprojects; each subproject has its own `pom.xml`. With Gradle, the corresponding root file is typically `settings.gradle.kts`, and each subproject has a `build.gradle.kts`. The source structure of each subproject still follows the `src/main/java` and `src/test/java` conventions.
 
-Đừng nhầm tên subproject với tên JPMS module: `catalog-api` có thể là tên thư mục và `artifactId`, trong khi `module-info.java` khai báo `com.acme.catalog.api`. Nếu subproject không có module descriptor, việc nó là một Maven/Gradle subproject không tự biến nó thành named module.
+Do not confuse the subproject name with the JPMS module name: `catalog-api` may be the directory name and `artifactId`, while `module-info.java` declares `com.acme.catalog.api`. If a subproject has no module descriptor, merely being a Maven/Gradle subproject does not make it a named module.
 
-Thư mục `target/` của Maven và `build/` của Gradle chứa đầu ra do build tool tạo. Không đặt mã nguồn thủ công trong các thư mục này và không đưa file `.class` hoặc output build vào source tree.
+Maven's `target/` directory and Gradle's `build/` directory contain build-tool-generated outputs. Do not manually place source code in these directories and do not commit `.class` files or build outputs into the source tree.
 
-## 6. Tổ chức package theo API và phần triển khai
+## 6. Organizing packages by API and implementation
 
-Trong một module, hãy nhóm package theo trách nhiệm và giữ API công khai nhỏ, ổn định. Ví dụ:
+Within a module, group packages by responsibility and keep the public API small and stable. For example:
 
 ```text
-com.acme.catalog.api/          # kiểu dữ liệu và dịch vụ công khai
-com.acme.catalog.application/  # điều phối use case
-com.acme.catalog.persistence/  # triển khai lưu trữ
-com.acme.catalog.internal/     # chi tiết nội bộ
+com.acme.catalog.api/          # public data types and services
+com.acme.catalog.application/  # use case orchestration
+com.acme.catalog.persistence/  # persistence implementation
+com.acme.catalog.internal/     # internal details
 ```
 
-Trong `module-info.java`, `exports` công bố package cho module khác; chỉ export package mà người dùng module thực sự cần. Package triển khai hoặc `internal` thường không export. Dùng `opens` khi một thư viện cần reflection truy cập sâu vào package ở runtime; chỉ mở đúng package và đúng module cần thiết. Không dùng `open module` cho toàn bộ module nếu không có yêu cầu cụ thể.
+In `module-info.java`, `exports` exposes packages to other modules; only export packages that module consumers actually need. Implementation or `internal` packages are usually not exported. Use `opens` when a library needs deep reflection access to a package at runtime; open only the exact packages and target modules needed. Do not use `open module` for the whole module without a specific requirement.
 
-Ví dụ, nếu API chính là `com.acme.catalog.api`, module có thể khai báo:
+For example, if the primary API is `com.acme.catalog.api`, the module can declare:
 
 ```java
 module com.acme.catalog.api {
@@ -187,33 +187,33 @@ module com.acme.catalog.api {
 }
 ```
 
-`exports` nhận tên package; `requires` nhận tên module. Nhầm hai loại tên này là lỗi cấu hình phổ biến. Việc đặt class trong một thư mục tên `internal` không tự làm package trở thành nội bộ; ranh giới truy cập do module descriptor quyết định.
+`exports` takes a package name; `requires` takes a module name. Mixing up these two kinds of names is a common configuration error. Placing classes in a directory named `internal` does not automatically make the package internal; access boundaries are enforced by the module descriptor.
 
-## 7. Lỗi tổ chức thường gặp
+## 7. Common organizational mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `module-info.java` bên trong thư mục package. | Công cụ không nhận diện đúng module source root. | Đưa tệp lên root của source set/module. |
-| Tên package không khớp đường dẫn thư mục. | Compiler không tìm thấy hoặc phân loại source không đúng. | Đồng bộ `package` với từng thư mục từ source root. |
-| Dùng dấu `-` trong tên module. | Tên không phải chuỗi Java identifier hợp lệ. | Dùng dấu chấm giữa các thành phần và tên thành phần hợp lệ. |
-| Đặt module ứng dụng dưới namespace `java.*`. | Vi phạm namespace dành riêng cho Java SE. | Dùng reverse-DNS của tổ chức. |
-| Nghĩ rằng export package cha sẽ export cả package con. | Module khác không truy cập được package con. | Export riêng từng package cần công khai. |
-| Chia một package cho nhiều named module. | Phát sinh split package khi phân giải module. | Đưa toàn bộ package về một module hoặc đổi ranh giới package. |
-| Dùng tên thư mục hoặc `artifactId` làm căn cứ duy nhất để tìm JPMS name. | `requires` trỏ sai module. | Đọc tên trong `module-info.java` hoặc descriptor của artifact. |
-| Đặt class vào default package trong named module. | Không phù hợp với cấu trúc package của named module. | Khai báo package có tên và tạo đúng cây thư mục. |
+| Placing `module-info.java` inside a package directory. | Tools fail to recognize the module source root properly. | Move the file to the root of the source set/module. |
+| Package name does not match directory path. | Compiler cannot find or properly classify sources. | Synchronize `package` with each directory from the source root. |
+| Using `-` in a module name. | The name is not a valid sequence of Java identifiers. | Use dots between components and valid component identifiers. |
+| Placing an application module under the `java.*` namespace. | Violates the namespace reserved for Java SE. | Use the organization's reverse-DNS namespace. |
+| Assuming exporting a parent package exports subpackages. | Other modules cannot access subpackages. | Export each package that needs to be public individually. |
+| Splitting one package across multiple named modules. | Causes split package errors during module resolution. | Consolidate the entire package into one module or adjust package boundaries. |
+| Relying solely on directory name or `artifactId` to determine JPMS name. | `requires` points to the wrong module. | Read the name in `module-info.java` or the artifact's descriptor. |
+| Placing classes in the default package inside a named module. | Incompatible with the package structure of a named module. | Declare a named package and create the matching directory tree. |
 
-## 8. Checklist trước khi hoàn tất
+## 8. Pre-completion checklist
 
-- Tên module là các Java identifier phân cách bằng dấu chấm, viết chữ thường và có namespace đủ duy nhất.
-- Thành phần đầu tiên của tên không phải `java`; tên module không chứa phiên bản phát hành.
-- Tên module phù hợp với package export chính hoặc dùng reverse-DNS khi không có package export chính.
-- Mỗi named module có `module-info.java` tại module source root.
-- Đường dẫn package khớp chính xác với khai báo `package` trong mã nguồn.
-- `requires` tham chiếu tên module; `exports` và `opens` tham chiếu tên package.
-- Không chia cùng package giữa các named module và không dựa vào việc export package cha để mở package con.
-- Source, test, resources và output build nằm ở các thư mục đúng vai trò của build tool.
+- Module names are dot-separated Java identifiers, written in lowercase, with a sufficiently unique namespace.
+- The first component of the name is not `java`; the module name does not contain a release version.
+- The module name matches the primary exported package or uses reverse-DNS when there is no primary exported package.
+- Every named module has `module-info.java` at the module source root.
+- Package directory paths match the `package` declarations in source code exactly.
+- `requires` references module names; `exports` and `opens` reference package names.
+- The same package is not shared across named modules, and subpackages do not rely on parent package exports.
+- Sources, tests, resources, and build outputs reside in the proper build-tool directories.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Names, Package Names and Module Names (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-6.html)
 - [The `javac` Command — Arrangement of Source Code and Module Source Path (JDK 26)](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)

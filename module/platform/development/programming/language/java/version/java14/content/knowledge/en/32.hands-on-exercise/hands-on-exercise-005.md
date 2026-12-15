@@ -1,38 +1,38 @@
-# Tái cấu trúc kiểm tra kiểu bằng mẫu `instanceof` — thực hành tổng hợp
+# Refactoring Type Checks with `instanceof` Pattern Matching — Hands-On Practice
 
-> **Module Java 14 · Thực hành tổng hợp.** Bài này hướng dẫn chuyển mã Java kiểu cũ `if (value instanceof Type) { Type x = (Type) value; ... }` sang **type pattern** `if (value instanceof Type x) { ... }`, đồng thời bảo toàn hành vi của ứng dụng. **Mốc phiên bản cần phân biệt:** pattern matching for `instanceof` được giới thiệu ở dạng **preview từ Java 14**, thử nghiệm tiếp ở Java 15, rồi **chính thức từ Java 16 (JEP 394)**. Vì ghi chú module yêu cầu chỉ dùng kiến thức còn áp dụng, toàn bộ mã chạy của bài dùng **cú pháp chính thức Java 17+**, biên dịch bằng `javac --release 17`, **không dùng `--enable-preview`, không dựng lại cú pháp preview Java 14**.
+> **Module Java 14 · Hands-On Practice.** This lesson guides refactoring legacy Java code `if (value instanceof Type) { Type x = (Type) value; ... }` to a **type pattern** `if (value instanceof Type x) { ... }`, while preserving application behavior. **Version milestone to distinguish:** pattern matching for `instanceof` was introduced as a **preview in Java 14**, continued in preview in Java 15, and became **standard in Java 16 (JEP 394)**. Because module guidelines require using only still-applicable knowledge, all runnable code in this lesson uses **standard Java 17+ syntax**, compiled with `javac --release 17`, **without `--enable-preview` and without reproducing Java 14 preview syntax**.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện cặp thao tác lặp `instanceof` + cast và thay bằng **`instanceof Type variable`**.
-2. Giải thích pattern match gồm **kiểm tra kiểu, chuyển kiểu an toàn và gán biến pattern** trong một phép thử.
-3. Giữ nguyên logic kinh doanh khi refactor: thứ tự kiểm tra, `null`, trường hợp không khớp, exception, short-circuit và số lần đánh giá biểu thức.
-4. Sử dụng đúng **flow scoping** của pattern variable trong nhánh `if`, chuỗi `&&`, phủ định `!` và guard clause.
-5. Biết vì sao `if (x instanceof String s || s.isEmpty())` **không biên dịch**, nhưng điều kiện phủ định với `||` có thể hợp lệ.
-6. Refactor nhánh kiểm tra nhiều kiểu, collection `List<?>`, override `equals(Object)` và một bộ phân loại thông điệp thực tế.
-7. Viết kiểm thử hành vi **trước/sau** với dữ liệu bình thường, rỗng, sai kiểu và `null`.
-8. Tránh các trường hợp không hợp lệ khi compile: kiểm tra một type pattern vốn đã đúng theo kiểu tĩnh, generic không reifiable, dùng biến ngoài phạm vi.
-9. Hiểu phạm vi tính năng: **type pattern cho `instanceof`** khác **record pattern** và **pattern matching for `switch`** được chính thức hóa sau này.
-10. Biết khi nào không nên thay cả hệ thống bằng nhiều nhánh `instanceof`, mà nên thiết kế **polymorphism**, sealed hierarchy hoặc pattern switch phù hợp.
+1. Identify repetitive `instanceof` + cast pairs and replace them with **`instanceof Type variable`**.
+2. Explain that a pattern match combines **type test, safe conversion, and pattern variable assignment** in a single test.
+3. Preserve business logic when refactoring: check ordering, `null`, non-matching cases, exceptions, short-circuiting, and expression evaluation count.
+4. Properly use **flow scoping** of a pattern variable in `if` branches, `&&` chains, `!` negations, and guard clauses.
+5. Know why `if (x instanceof String s || s.isEmpty())` **does not compile**, whereas a negated condition with `||` can be valid.
+6. Refactor multi-type checks, `List<?>` collections, `equals(Object)` overrides, and a realistic message classifier.
+7. Write **before/after** behavioral tests covering normal, empty, wrong-type, and `null` inputs.
+8. Avoid compile-time errors: testing a type pattern already guaranteed by the static type, non-reifiable generics, and out-of-scope variable usage.
+9. Understand feature scope: **type patterns for `instanceof`** differ from **record patterns** and **pattern matching for `switch`** standardized later.
+10. Know when not to replace an entire system with many `instanceof` branches, opting instead for **polymorphism**, sealed hierarchies, or pattern switches where appropriate.
 
-## 2. Bối cảnh và phiên bản — chỉ dùng cách viết hiện hành
+## 2. Context and Versions — Using Only Current Syntax
 
-| Phiên bản | Trạng thái liên quan | Ý nghĩa khi thực hành hôm nay |
+| Version | Relevant status | Meaning for practicing today |
 | --- | --- | --- |
-| Java 14 | `instanceof` type patterns **preview** (JEP 305) | Mốc lịch sử của module, **không dùng `--enable-preview` của Java 14 để học cú pháp hiện hành**. |
-| Java 15 | Second preview (JEP 375) | Không phải target khuyến nghị của bài. |
-| **Java 16** | **Tính năng chính thức** (JEP 394) | `instanceof Type variable` dùng không cần preview; pattern variables không còn mặc nhiên `final`. |
-| Java 17 | Ngôn ngữ có type patterns chính thức; bản LTS phổ biến | **Target của các ví dụ độc lập**, `javac --release 17`. |
-| Java 21 | Pattern matching for `switch` và record patterns chính thức (JEP 441/440) | Có thể dùng cho bài toán khác, **không cần để refactor `instanceof` trong bài này**. |
-| JDK 25 | Tài liệu ngôn ngữ hiện hành tiếp tục mô tả `instanceof` type patterns | Có thể tham khảo API/JLS, nhưng các ví dụ dùng **subset đã chính thức ở Java 17**. |
+| Java 14 | `instanceof` type patterns **preview** (JEP 305) | Historical milestone of this module; **do not use Java 14 `--enable-preview` to learn current syntax**. |
+| Java 15 | Second preview (JEP 375) | Not the recommended target for this lesson. |
+| **Java 16** | **Standard feature** (JEP 394) | `instanceof Type variable` works without preview; pattern variables are no longer implicitly `final`. |
+| Java 17 | Language with standard type patterns; common LTS release | **Target of standalone examples**, `javac --release 17`. |
+| Java 21 | Pattern matching for `switch` and record patterns standard (JEP 441/440) | Useful for other problems, **not needed to refactor `instanceof` in this lesson**. |
+| JDK 25 | Current language docs continue describing `instanceof` type patterns | Can be referenced for API/JLS, while examples use the **subset already standard in Java 17**. |
 
-`instanceof` cũ và type-pattern `instanceof` **đều tiếp tục hợp lệ**. “Mã cũ” trong bài chỉ có nghĩa là **cách viết cần cast thủ công, dài và dễ lệch giữa kiểm tra/cast**, không phải Java cấm dùng `instanceof Type` truyền thống.
+Both classic `instanceof` and type-pattern `instanceof` **remain valid**. "Legacy code" in this lesson merely means **verbose style requiring manual casting, prone to check/cast mismatch**, not that Java prohibits traditional `instanceof Type`.
 
-### Ví dụ ba bước so với một bước
+### Three-step vs. one-step example
 
-Trước:
+Before:
 
 ~~~java
 if (candidate instanceof String) {
@@ -41,7 +41,7 @@ if (candidate instanceof String) {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~java
 if (candidate instanceof String text) {
@@ -49,48 +49,48 @@ if (candidate instanceof String text) {
 }
 ~~~
 
-Đây là **mảnh code**, giả định `candidate` có kiểu `Object` hoặc một kiểu tham chiếu phù hợp. Ở bản sau:
+This is a **code snippet**, assuming `candidate` has type `Object` or an appropriate reference type. In the refactored version:
 
-- `String` là **type** được kiểm tra.
-- `text` là **pattern variable** có kiểu `String`.
-- Nếu target là một `String` không null, phép thử thành công và biến `text` được gán đối tượng đã kiểm tra.
-- Nếu không khớp, nhánh không chạy và `text` không nằm trong scope nơi chưa chắc chắn pattern thành công.
-- Không phải viết cast thủ công, vì compiler đã có bằng chứng kiểu của `text`.
+- `String` is the **type** being tested.
+- `text` is the **pattern variable** of type `String`.
+- If the target is a non-null `String`, the test succeeds and `text` is assigned the checked object.
+- If it does not match, the branch does not execute and `text` is not in scope where the pattern is not guaranteed to have matched.
+- No manual cast is needed, as the compiler already has proof of `text`'s type.
 
-Không có “magic conversion” từ `Integer` sang chuỗi: `candidate instanceof String text` chỉ kiểm tra **quan hệ kiểu runtime**, không gọi `toString()` hay parser để tạo chuỗi mới.
+There is no "magic conversion" from `Integer` to string: `candidate instanceof String text` only tests **runtime type relationship**; it does not call `toString()` or parse to create a new string.
 
-## 3. Quy trình refactor an toàn theo từng bước
+## 3. Step-by-Step Safe Refactoring Workflow
 
-Một migration đáng tin không chỉ là tìm và thay token:
+A reliable migration is more than find-and-replace on tokens:
 
-1. **Ghi nhận contract trước khi sửa:** input có thể `null` không? Các kiểu con nào đang được chấp nhận? Thứ tự `if/else if` có ý nghĩa không?
-2. **Tìm cặp kiểu tương ứng:** `if (x instanceof T) { T value = (T) x; ... }`. Kiểm tra `x` ở hai vị trí có thực sự là **cùng giá trị/biểu thức**.
-3. **Chọn tên pattern variable mô tả vai trò**: `text`, `order`, `items`, `amount`; tránh đặt `o`/`t` tùy tiện trong mã nghiệp vụ.
-4. **Thay một nhánh trước:** `if (x instanceof T value)`, bỏ declaration/cast cũ, không đổi logic business.
-5. **Di chuyển điều kiện phụ cẩn thận:** có thể ghép bằng `&&` khi scope bảo đảm; không đổi các biểu thức có side effect hoặc thứ tự đánh giá.
-6. **Kiểm tra flow scoping:** pattern variable chỉ dùng nơi compiler chứng minh match đã xảy ra; xử lý guard `return` đúng.
-7. **Kiểm tra generics:** dùng reifiable pattern như `List<?>`, không dùng `List<String>` để kiểm tra kiểu tham số đã bị type erasure.
-8. **So kết quả trước/sau** trên đủ tập dữ liệu có `null`, kiểu không khớp, collection rỗng, điều kiện biên.
-9. **Chạy compile/tests ở minimum supported JDK** của sản phẩm, không chỉ trên máy dùng JDK mới nhất.
-10. **Review diff:** loại cast thừa nhưng không vô tình thay exception, thứ tự nhánh, log, giá trị trả về hoặc số lần gọi hàm.
+1. **Document the contract before editing:** can input be `null`? Which subtypes are currently accepted? Does `if/else if` ordering matter?
+2. **Locate matching type pairs:** `if (x instanceof T) { T value = (T) x; ... }`. Verify that `x` in both places is truly **the same value/expression**.
+3. **Choose role-descriptive pattern variable names:** `text`, `order`, `items`, `amount`; avoid arbitrary `o`/`t` in business code.
+4. **Replace one branch first:** `if (x instanceof T value)`, remove the old declaration/cast, and do not change business logic.
+5. **Move secondary conditions carefully:** combine with `&&` when scope guarantees safety; do not alter side-effecting expressions or evaluation order.
+6. **Check flow scoping:** pattern variables are only valid where the compiler proves a match occurred; handle `return` guards properly.
+7. **Check generics:** use reifiable patterns like `List<?>`, never `List<String>` to test type parameters erased by type erasure.
+8. **Compare before/after results** across a full test set including `null`, non-matching types, empty collections, and boundary conditions.
+9. **Compile and run tests on the minimum supported JDK** of the product, not just on a machine running the newest JDK.
+10. **Review the diff:** remove redundant casts without accidentally changing exceptions, branch ordering, logging, return values, or call counts.
 
-**Mục tiêu:** cải thiện sự rõ ràng và an toàn kiểu, **không mặc định có lợi ích hiệu năng**. Chỉ có benchmark/profiler mới chứng minh được chênh lệch runtime trên workload cụ thể.
+**Goal:** improve clarity and type safety, **not assuming automatic performance gains**. Only benchmarks/profilers can prove runtime differences on a specific workload.
 
-## 4. Bài thực hành chính — phân loại payload trước/sau refactor
+## 4. Main Hands-On Exercise — Classifying Payloads Before/After Refactoring
 
-Giả sử một service nhận payload dạng `Object`: một chuỗi văn bản, một số nguyên, danh sách chứa nhiều kiểu, `null` hoặc loại không hỗ trợ. Contract hiện tại:
+Suppose a service receives an `Object` payload: a text string, an integer, a heterogeneous list, `null`, or an unsupported type. Current contract:
 
-- `String` không trắng: trả `text:` cùng văn bản đã `strip()`.
-- `Integer >= 0`: trả `count:` cùng số nguyên.
-- `List<?>`: trả `list:N:nonBlank=M`, đếm các phần tử là `String` không blank.
-- `null`: trả `null`.
-- Các trường hợp còn lại: `unsupported:` cộng tên lớp runtime.
+- Non-blank `String`: return `text:` plus `strip()`ped text.
+- `Integer >= 0`: return `count:` plus the integer.
+- `List<?>`: return `list:N:nonBlank=M`, counting elements that are non-blank `String`s.
+- `null`: return `null`.
+- All other cases: `unsupported:` plus the runtime class simple name.
 
-Đây là bài toán tốt để **chỉ refactor cast**, không thay bất cứ policy nào. Đặc biệt: chuỗi toàn khoảng trắng và Integer âm sẽ đi vào fallback; **đó là contract đang xét**, không phải tính năng của pattern.
+This is a good exercise for **refactoring only casts** without changing any policy. Specifically, whitespace-only strings and negative `Integer`s fall through to fallback; **that is the contract under test**, not a pattern feature.
 
-### Ví dụ độc lập 1 — Hai phiên bản, đối chiếu kết quả tự động
+### Standalone Example 1 — Two Versions, Automatically Comparing Results
 
-Tạo file **`PayloadRefactorDemo.java`**:
+Create **`PayloadRefactorDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -177,14 +177,14 @@ public class PayloadRefactorDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~bash
 javac --release 17 PayloadRefactorDemo.java
 java PayloadRefactorDemo
 ~~~
 
-**Stdout dự kiến, không phụ thuộc môi trường:**
+**Expected stdout, environment-independent:**
 
 ~~~text
 text:Java | same=true
@@ -194,46 +194,46 @@ null | same=true
 unsupported:Integer | same=true
 ~~~
 
-### Phân tích từng thay đổi
+### Analyzing Each Change
 
-**Nhánh String:** bản cũ kiểm tra `payload instanceof String`, cast sang `String text`, rồi kiểm tra `!text.isBlank()`. Bản mới gộp thành `payload instanceof String text && !text.isBlank()`. `&&` đánh giá vế phải **chỉ khi vế trái true**, vì thế `text` đã được gán trước khi dùng `isBlank()`.
+**String branch:** the old version checked `payload instanceof String`, cast to `String text`, then checked `!text.isBlank()`. The new version combines them into `payload instanceof String text && !text.isBlank()`. `&&` evaluates the right-hand side **only when the left-hand side is true**, so `text` is already assigned before `isBlank()` is called.
 
-**Nhánh Integer:** `number` ở mẫu mới có kiểu `Integer`. So sánh `number >= 0` thực hiện unboxing một giá trị không null đã match kiểu; hợp đồng giống bản cũ.
+**Integer branch:** `number` in the new form has type `Integer`. Comparing `number >= 0` unboxes a guaranteed non-null matched value; the contract matches the old version.
 
-**Nhánh List:** `payload instanceof List<?> items` chỉ chứng minh payload là một `List` runtime; nó **không xác nhận mỗi phần tử là String**. Vòng `for` vẫn cần kiểm tra từng `Object item instanceof String text` trước khi gọi `isBlank()`.
+**List branch:** `payload instanceof List<?> items` only proves the payload is a runtime `List`; it **does not verify every element is a String**. The `for` loop still checks each `Object item instanceof String text` before calling `isBlank()`.
 
-**Null:** cả cách cũ và mới đều có `instanceof` trả `false` với `null`. Không branch nào dereference `null`; sau đó trả chuỗi `"null"`.
+**Null:** in both old and new versions, `instanceof` returns `false` for `null`. Neither branch dereferences `null`; execution proceeds to return `"null"`.
 
-**Fallback:** giữ nguyên tên lớp và thứ tự điều kiện. Nếu định đổi policy cho số âm hoặc chuỗi blank, hãy coi đó là **thay đổi nghiệp vụ riêng**, không “lén” đưa vào commit refactor.
+**Fallback:** keeps the exact class name and condition order. If you intend to change policy for negative numbers or blank strings, treat that as a **separate business change**, not sneaked into a refactor commit.
 
-### Vì sao không nên đổi `if` thành `else if` tùy tiện?
+### Why shouldn't `if` be arbitrarily changed to `else if`?
 
-Trong ví dụ này, do mỗi nhánh thành công đều `return` và những kiểu cơ bản không chồng lấn giữa `String`/`Integer`/`List`, bạn có thể dùng `else if` mà không đổi kết quả. Nhưng một codebase khác có thể cho phép **nhiều nhánh xử lý trên cùng đối tượng** (ví dụ các interfaces giao nhau) hoặc có side effects. Không chuyển toàn bộ các `if` thành `else if` nếu chưa kiểm chứng semantics.
+In this example, because every successful branch `return`s and the basic types (`String`/`Integer`/`List`) are disjoint, you could use `else if` without changing the result. However, another codebase might allow **multiple branches to process the same object** (e.g., overlapping interfaces) or have side effects. Do not convert every `if` to `else if` without verifying semantics.
 
-### Vì sao bài tập không dùng `case String text -> ...`?
+### Why doesn't the exercise use `case String text -> ...`?
 
-Pattern switch đã chính thức trong Java 21; đây là **bài riêng**. Nhiệm vụ ở hàng này là **tái cấu trúc các phép kiểm tra kiểu bằng type pattern của `instanceof`** đã chính thức Java 16. Giữ trọng tâm `instanceof` làm bài chạy được trên Java 17 mà không cần source level 21.
+Pattern switch became standard in Java 21; that is a **separate topic**. The task here is **refactoring type checks using `instanceof` type patterns**, which became standard in Java 16. Keeping the focus on `instanceof` keeps the code runnable on Java 17 without needing source level 21.
 
-## 5. Flow scoping: biến pattern có hiệu lực ở đâu?
+## 5. Flow Scoping: Where Is a Pattern Variable in Scope?
 
-Biến thông thường có phạm vi từ khai báo theo lexical scope; với pattern variable, compiler còn xét **khả năng nhánh điều khiển đã chứng minh phép match thành công** (*flow scoping*).
+Ordinary variables have lexical scope from their declaration; for a pattern variable, the compiler also considers **whether control flow has proved the match succeeded** (*flow scoping*).
 
 ~~~java
 Object candidate = "hello";
 
 if (candidate instanceof String text) {
-    System.out.println(text.length()); // Hợp lệ.
+    System.out.println(text.length()); // Valid.
 } else {
-    // text KHÔNG ở trong scope này.
+    // text is NOT in scope here.
 }
-// text cũng không luôn ở trong scope sau if.
+// text is also not unconditionally in scope after the if.
 ~~~
 
-Đây là mảnh code. Bản chất không phải compiler “tự cast mọi nơi”, mà là biến `text` chỉ được dùng nơi phép match đã thành công và biến được gán chắc chắn.
+This is a code snippet. The essence is not that the compiler "casts everywhere", but that `text` can only be used where the match succeeded and the variable is definitely assigned.
 
-### Flow scoping với `&&`
+### Flow scoping with `&&`
 
-Hợp lệ:
+Valid:
 
 ~~~java
 if (candidate instanceof String text && text.length() > 3) {
@@ -241,34 +241,34 @@ if (candidate instanceof String text && text.length() > 3) {
 }
 ~~~
 
-Khi vế phải của `&&` được đánh giá, vế trái chắc chắn true; pattern variable tồn tại. Với `&` (toán tử AND không short-circuit), không suy diễn y hệt; hãy dùng `&&` cho kiểu guard này.
+When the right-hand side of `&&` is evaluated, the left-hand side is definitely true; the pattern variable exists. Do not assume the same for `&` (non-short-circuit AND); use `&&` for this kind of guard.
 
-### Guard clause với phủ định
+### Guard clause with negation
 
-Hợp lệ và thường làm code phẳng hơn:
+Valid and often makes code flatter:
 
 ~~~java
 static int lengthOrMinusOne(Object input) {
     if (!(input instanceof String text)) {
         return -1;
     }
-    return text.length(); // Đến đây pattern chắc chắn match.
+    return text.length(); // Here the pattern definitely matched.
 }
 ~~~
 
-Mảnh phương thức trên cho thấy `text` vẫn dùng được **sau `if`**, vì nhánh không match đã kết thúc bằng `return`. Nếu nhánh thất bại vẫn có thể tiếp tục chạy, compiler không thể cho bạn dùng `text` ngoài phạm vi được bảo đảm.
+The method snippet above shows `text` remains usable **after the `if`**, because the non-matching branch terminates with `return`. If the failing branch could fall through normally, the compiler cannot allow using `text` outside the guaranteed scope.
 
-### Với `||`: vấn đề không phải dấu OR, mà là điều kiện flow
+### With `||`: the issue is not the OR operator, but flow conditions
 
-**Sai, không biên dịch:**
+**Invalid, does not compile:**
 
 ~~~java
 if (candidate instanceof String text || text.isEmpty()) {
-    // Lỗi: ở vế phải, pattern có thể không match.
+    // Error: on the right-hand side, the pattern may not have matched.
 }
 ~~~
 
-`||` đánh giá vế phải khi vế trái **false**, lúc đó không có `text` được gán. Nhưng phủ định có thể tạo điều kiện hợp lệ:
+`||` evaluates its right-hand side when the left-hand side is **false**, at which point no `text` is assigned. However, negation can create a valid condition:
 
 ~~~java
 if (!(candidate instanceof String text) || text.isBlank()) {
@@ -277,11 +277,11 @@ if (!(candidate instanceof String text) || text.isBlank()) {
 return text.strip();
 ~~~
 
-Đây là **mảnh phương thức trả String**, giả định `candidate` được khai báo. Trong vế phải của `||` ở phiên bản phủ định, vế trái là **false**, nghĩa là `candidate instanceof String text` đã **true**, nên `text` hợp lệ. Sau `if`, mọi đường đi tiếp tục đều có text đã match. Dù đúng, với code nhiều người bảo trì, có thể chọn hai guard clauses riêng nếu dễ đọc hơn.
+This is a **method snippet returning `String`**, assuming `candidate` is declared. On the right-hand side of `||` in the negated version, the left-hand side is **false**, meaning `candidate instanceof String text` was **true**, so `text` is valid. After the `if`, every continuing path has a matched `text`. Although valid, for multi-maintainer codebases, two separate guard clauses may be chosen if clearer.
 
-## 6. Ví dụ độc lập 2 — Guard clause, null và scope
+## 6. Standalone Example 2 — Guard Clause, Null, and Scope
 
-Tạo **`GuardScopeDemo.java`**:
+Create **`GuardScopeDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -308,14 +308,14 @@ public class GuardScopeDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 GuardScopeDemo.java
 java GuardScopeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 text:HI
@@ -324,13 +324,13 @@ not-text
 not-text
 ~~~
 
-- `null` không match `String`, nên `describe(null)` trả `not-text` mà không ném `NullPointerException`.
-- Input `"  "` match kiểu String, nhưng bị từ chối ở validation nội dung; **type check không thay thế validation**.
-- `normalized` là biến thường tạo ra giá trị đã biến đổi; `text` giữ nguyên đối tượng đã match. Pattern variable có thể được gán lại ở Java 16+, nhưng không nhất thiết nên làm vậy trong refactor.
+- `null` does not match `String`, so `describe(null)` returns `not-text` without throwing `NullPointerException`.
+- Input `"  "` matches type `String`, but is rejected by content validation; **type checking does not replace validation**.
+- `normalized` is a regular variable holding the transformed value; `text` retains the matched object. Pattern variables can be reassigned in Java 16+, though doing so in a refactor is not necessarily advisable.
 
-## 7. Ví dụ độc lập 3 — `&&` và `||` hợp lệ
+## 7. Standalone Example 3 — Valid `&&` and `||`
 
-Tạo **`BooleanScopeDemo.java`**:
+Create **`BooleanScopeDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -364,14 +364,14 @@ public class BooleanScopeDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 BooleanScopeDemo.java
 java BooleanScopeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 validate1=ok:hi
@@ -382,11 +382,11 @@ describe2=int:5
 describe3=other
 ~~~
 
-Ở `validate`, vế phải `text.isBlank()` của `||` chỉ được thực thi khi **`!(input instanceof String text)` là false**; tức input đã match `String` và biến `text` chắc chắn được gán. Ở `describe`, cả hai phép `&&` chỉ gọi method trên biến pattern sau khi match true.
+In `validate`, the right-hand side `text.isBlank()` of `||` executes only when **`!(input instanceof String text)` is false**; that is, input matched `String` and `text` is definitely assigned. In `describe`, both `&&` expressions invoke methods on the pattern variable only after a true match.
 
-### Cảnh báo đổi logic khi ghép điều kiện
+### Warning about altering logic when combining conditions
 
-Trước:
+Before:
 
 ~~~java
 if (value instanceof String) {
@@ -397,7 +397,7 @@ if (value instanceof String) {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~java
 if (value instanceof String text && text.length() > 3) {
@@ -405,35 +405,35 @@ if (value instanceof String text && text.length() > 3) {
 }
 ~~~
 
-Đây là hai **mảnh code**, giả định có `value` và `use`. Chúng có thể tương đương nếu không có side effect ẩn và không có `else` gắn với `if` bên trong. Nếu bản cũ có `else` để xử lý String ngắn, chuyển thành một `if` mới có thể đánh mất nhánh đó. **Tái cấu trúc phải bảo toàn toàn bộ control flow, không chỉ nhánh true.**
+These are two **code snippets**, assuming `value` and `use` exist. They can be equivalent if there are no hidden side effects and no `else` attached to the inner `if`. If the old code had an `else` handling short `String`s, collapsing into one `if` could drop that branch. **Refactoring must preserve the entire control flow, not just the true branch.**
 
-## 8. Biểu thức bên trái chỉ được đánh giá một lần
+## 8. The Left-Hand Expression Is Evaluated Only Once
 
-Một lỗi trong mã cast thủ công thường xảy ra khi programmer **gọi lại một phương thức** thay vì cast cùng giá trị đã kiểm tra.
+A common bug in manual-cast code happens when a programmer **calls a method again** instead of casting the already-checked value.
 
-**Rủi ro trong code cũ:**
+**Risk in legacy code:**
 
 ~~~java
 if (nextValue() instanceof String) {
     String text = (String) nextValue();
-    // nextValue() được gọi lần thứ hai!
+    // nextValue() is called a second time!
 }
 ~~~
 
-Đây là **mảnh code cố ý minh họa lỗi**. Nếu `nextValue()` đọc queue, tăng counter, lấy item khác hoặc trạng thái thay đổi, lần gọi thứ hai có thể trả **một loại khác**, dẫn tới `ClassCastException` hoặc dữ liệu sai.
+This is an **intentionally buggy illustrative snippet**. If `nextValue()` reads a queue, increments a counter, fetches another item, or state changes, the second call may return **a different type**, causing `ClassCastException` or wrong data.
 
-**Cách an toàn với pattern** (hoặc lưu một local snapshot trước khi kiểm tra):
+**Safe approach with a pattern** (or storing a local snapshot before checking):
 
 ~~~java
 if (nextValue() instanceof String text) {
-    // text được gán từ chính kết quả của lần gọi đã kiểm tra.
+    // text is assigned the exact result of the tested invocation.
     System.out.println(text);
 }
 ~~~
 
-### Ví dụ độc lập 4 — Kiểm chứng đánh giá một lần
+### Standalone Example 4 — Verifying Single Evaluation
 
-Tạo **`SingleEvaluationDemo.java`**:
+Create **`SingleEvaluationDemo.java`**:
 
 ~~~java
 public class SingleEvaluationDemo {
@@ -453,21 +453,21 @@ public class SingleEvaluationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 SingleEvaluationDemo.java
 java SingleEvaluationDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 matched=first
 reads=1
 ~~~
 
-Pattern matching không “gọi lại” expression để cast. Với code cũ, giải pháp bảo toàn nghĩa cũng có thể là:
+Pattern matching does not "re-evaluate" the expression to cast it. In legacy code, a meaning-preserving solution could also be:
 
 ~~~java
 Object snapshot = nextValue();
@@ -476,26 +476,26 @@ if (snapshot instanceof String) {
 }
 ~~~
 
-Đây là **mảnh code**. Khi refactor một biểu thức có side effects, hãy bảo đảm hành vi mong muốn là **chỉ đọc một lần**; đừng tự viết thêm một lần gọi ở chỗ khác khi di chuyển code.
+This is a **code snippet**. When refactoring an expression with side effects, ensure the intended behavior is **single read**; do not accidentally introduce another call elsewhere while moving code around.
 
-### Biến pattern không làm đối tượng bất biến
+### Pattern variables do not make objects immutable
 
-`String text` là một tham chiếu kiểu String, nhưng với pattern như `List<?> items` hoặc kiểu mutable tự định nghĩa, bạn vẫn có thể sửa trạng thái bên trong đối tượng thông qua các method của nó. Pattern variable **không tự sao chép object**, không cung cấp snapshot deep copy hoặc thread safety.
+`String text` is a `String` reference, whereas with patterns like `List<?> items` or a custom mutable type, you can still mutate the object's internal state through its methods. A pattern variable **does not clone the object**, nor does it provide a deep-copy snapshot or thread safety.
 
-## 9. Generic collections và type erasure
+## 9. Generic Collections and Type Erasure
 
-**Không hợp lệ:**
+**Invalid:**
 
 ~~~java
 Object value = java.util.List.of("a", "b");
 if (value instanceof java.util.List<String> texts) {
-    // Lỗi: List<String> không reifiable.
+    // Error: List<String> is not reifiable.
 }
 ~~~
 
-Đây là **code cố ý không biên dịch**. Java generics sử dụng **type erasure**, runtime không đủ thông tin để xác nhận mọi element có đúng type parameter `String` chỉ bằng `instanceof List<String>`.
+This is **code that intentionally fails to compile**. Java generics use **type erasure**; at runtime there is insufficient information to verify every element has type parameter `String` via `instanceof List<String>`.
 
-**Hợp lệ:**
+**Valid:**
 
 ~~~java
 if (value instanceof java.util.List<?> items) {
@@ -507,11 +507,11 @@ if (value instanceof java.util.List<?> items) {
 }
 ~~~
 
-Đây là **mảnh code hợp lệ**, với `value` kiểu `Object`. `List<?>` kiểm tra **raw container runtime type** với wildcard reifiable; sau đó cần kiểm tra từng element trước khi sử dụng như String.
+This is a **valid code snippet**, with `value` of type `Object`. `List<?>` tests the **raw container runtime type** with a reifiable wildcard; afterward, each element must be checked before using it as a `String`.
 
-### Ví dụ độc lập 5 — Duyệt list nhiều kiểu
+### Standalone Example 5 — Iterating a Mixed-Type List
 
-Tạo **`GenericItemsDemo.java`**:
+Create **`GenericItemsDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -540,14 +540,14 @@ public class GenericItemsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 GenericItemsDemo.java
 java GenericItemsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [A, B]
@@ -555,15 +555,15 @@ java GenericItemsDemo
 not-list
 ~~~
 
-Một `List<?>` có thể chứa Integer, null, String hoặc các đối tượng khác tùy implementation; ví dụ `List.of(...)` không nhận null, nhưng phương thức `stringsIn` vẫn phải coi collection từ bên ngoài là không đồng nhất. `instanceof String text` tự động bỏ qua element `null` vì phép thử false.
+A `List<?>` may contain `Integer`, `null`, `String`, or other objects depending on the implementation; for instance, `List.of(...)` rejects `null`, yet `stringsIn` must still treat external collections as potentially heterogeneous. `instanceof String text` automatically skips `null` elements because the test evaluates to `false`.
 
-**Chú ý:** dùng `List<?>` chỉ xác minh runtime instance implements List. Nếu nghiệp vụ đòi danh sách chỉ chứa String, phải **validate tất cả phần tử** hoặc định nghĩa data contract/type-safe boundary từ trước, không chỉ lọc phần tử String như demo.
+**Note:** `List<?>` only verifies the runtime instance implements `List`. If business rules require a list containing only `String`s, **validate all elements** or enforce a type-safe data contract at the boundary rather than merely filtering `String` elements as in the demo.
 
-## 10. Refactor `equals(Object)` gọn và an toàn
+## 10. Refactoring `equals(Object)` Concisely and Safely
 
-`equals(Object)` là một use case kinh điển vì tham số có kiểu `Object`, ta thường kiểm tra kiểu trước khi so fields.
+`equals(Object)` is a classic use case because the parameter has type `Object`, and we routinely check its type before comparing fields.
 
-**Trước:**
+**Before:**
 
 ~~~java
 @Override
@@ -579,7 +579,7 @@ public boolean equals(Object other) {
 }
 ~~~
 
-**Sau:**
+**After:**
 
 ~~~java
 @Override
@@ -590,11 +590,11 @@ public boolean equals(Object other) {
 }
 ~~~
 
-Đây là hai mảnh method cùng contract khi được đặt trong một class `Token` có field `value` kiểu String. `this == other` xử lý cùng instance; nếu khác instance thì `instanceof Token token` kiểm tra/giữ biến kiểu Token. `other == null` -> false, không ném exception.
+These are two method snippets with identical contracts when placed inside a `Token` class having a `String` field `value`. `this == other` handles identity equality; otherwise `instanceof Token token` checks and binds the `Token` variable. `other == null` evaluates to `false` without throwing an exception.
 
-### Ví dụ độc lập 6 — `equals` và `hashCode`
+### Standalone Example 6 — `equals` and `hashCode`
 
-Tạo **`TokenEqualsDemo.java`**:
+Create **`TokenEqualsDemo.java`**:
 
 ~~~java
 import java.util.Objects;
@@ -635,14 +635,14 @@ public class TokenEqualsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 TokenEqualsDemo.java
 java TokenEqualsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 equal=true
@@ -652,17 +652,17 @@ self=true
 hashEqual=true
 ~~~
 
-**Quan trọng:** refactor `equals` không được thay định nghĩa equality giữa các classes. Với inheritance, `getClass() == other.getClass()` và `instanceof` có semantics khác nhau; thay `getClass` bằng `instanceof` có thể phá tính đối xứng/transitivity của equals. Demo dùng **`final class Token`**, nên những rủi ro subtype phức tạp không xuất hiện. Nếu original code bắt buộc đúng runtime class, đừng tùy tiện đổi behavior.
+**Important:** refactoring `equals` must not alter equality semantics between classes. With inheritance, `getClass() == other.getClass()` and `instanceof` have different semantics; replacing `getClass` with `instanceof` can break symmetry/transitivity of `equals`. The demo uses **`final class Token`**, so complex subtype risks do not arise. If the original code requires exact runtime class matching, do not casually change that behavior.
 
-Khi override `equals`, vẫn phải tuân thủ hợp đồng `hashCode`: các object equal phải có hash code bằng nhau. Pattern matching không tự tạo `hashCode`. Nếu entity có nhiều fields, kiểm tra null-safe equality và hash phù hợp.
+When overriding `equals`, you must still obey the `hashCode` contract: equal objects must have equal hash codes. Pattern matching does not generate `hashCode`. If an entity has multiple fields, ensure null-safe equality and matching hashing.
 
-## 11. Kiểm tra kiểu trong một hierarchy hiện đại
+## 11. Type Checking in a Modern Hierarchy
 
-Trong một mô hình dữ liệu rõ ràng, pattern variables giúp xử lý nhánh type-specific mà không cần cast tay. Có thể áp dụng với **record** (chính thức từ Java 16) và **sealed interface** (chính thức từ Java 17), đều là tính năng ổn định trên target bài này.
+In a well-defined data model, pattern variables let you handle type-specific branches without manual casts. They can be combined with **record** (standard since Java 16) and **sealed interface** (standard since Java 17), both stable features at this lesson's target.
 
-### Ví dụ độc lập 7 — Điều phối event với type patterns
+### Standalone Example 7 — Dispatching Events with Type Patterns
 
-Tạo **`EventRouterDemo.java`**:
+Create **`EventRouterDemo.java`**:
 
 ~~~java
 public class EventRouterDemo {
@@ -690,14 +690,14 @@ public class EventRouterDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 EventRouterDemo.java
 java EventRouterDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 text:hello
@@ -705,13 +705,13 @@ count:4
 none
 ~~~
 
-Mặc dù `TextEvent` và `CountEvent` là **record**, các pattern trên vẫn chỉ là **type patterns** (`instanceof TextEvent textEvent`), **không phải record deconstruction patterns** như cú pháp `instanceof TextEvent(String text)` được chính thức trong Java 21.
+Even though `TextEvent` and `CountEvent` are **records**, the patterns above are still only **type patterns** (`instanceof TextEvent textEvent`), **not record deconstruction patterns** like `instanceof TextEvent(String text)` standardized in Java 21.
 
-**Giới hạn:** sealed hierarchy có tập subtype xác định, nhưng chuỗi `if` trong ví dụ **không được compiler kiểm tra exhaustiveness theo cùng cách một số pattern switch expressions được kiểm tra**. Nhánh `return "none"` vẫn xử lý `null` hoặc trường hợp không khớp. Với logic dispatch lớn, cân nhắc **polymorphism** hoặc pattern switch Java 21+ ở bước thiết kế riêng; đừng đưa vào refactor chỉ vì muốn xóa cast.
+**Limitation:** a sealed hierarchy has a fixed set of subtypes, yet the `if` chain in this example **is not checked by the compiler for exhaustiveness in the same way certain pattern switch expressions are**. The `return "none"` branch still handles `null` or unmatched cases. For large dispatch logic, consider **polymorphism** or Java 21+ pattern switches in a separate design step; do not mix them into a cast-removal refactor.
 
-## 12. Biến pattern không còn mặc nhiên `final` — nhưng có nên gán lại?
+## 12. Pattern Variables Are No Longer Implicitly `final` — But Should You Reassign Them?
 
-Trong preview ban đầu, pattern variables có hạn chế khác. **Java 16** khi chuẩn hóa JEP 394 đã bỏ quy tắc **“pattern variable luôn implicitly final”**. Vì vậy với Java 17, ví dụ:
+In early previews, pattern variables had stricter limits. When **Java 16** standardized JEP 394, it removed the rule that **"pattern variables are always implicitly final"**. Thus, in Java 17, the example:
 
 ~~~java
 if (value instanceof String text) {
@@ -720,7 +720,7 @@ if (value instanceof String text) {
 }
 ~~~
 
-là mảnh code có thể biên dịch (giả định `value` có kiểu tham chiếu thích hợp). Nhưng khi review một refactor, việc gán lại pattern variable có thể làm khó phân biệt giữa **giá trị được kiểm tra** và **giá trị đã chuyển đổi**. Thường nên giữ:
+is a compilable snippet (assuming `value` has an appropriate reference type). However, when reviewing a refactor, reassigning a pattern variable can blur the line between **the tested value** and **the transformed value**. It is usually cleaner to keep:
 
 ~~~java
 if (value instanceof String text) {
@@ -729,22 +729,22 @@ if (value instanceof String text) {
 }
 ~~~
 
-Nếu pattern variable được capture bởi lambda, quy tắc **effectively final** của Java vẫn áp dụng như với local variables. Một pattern variable bị gán lại sẽ không còn effectively final; đừng dựa vào mô tả cũ “pattern variables luôn final” hoặc tuyên bố từ Java 16 có thể thay đổi nó tùy ý trong lambda.
+If a pattern variable is captured by a lambda, Java's **effectively final** rule still applies just as with local variables. A reassigned pattern variable is no longer effectively final; do not rely on outdated descriptions claiming "pattern variables are always final" or claim Java 16 allows mutating them freely inside lambdas.
 
-### Nên đặt tên biến pattern thế nào?
+### How should pattern variables be named?
 
-- Tốt: `input instanceof Customer customer`, `node instanceof BlockTree block`, `payload instanceof String text`.
-- Cần cân nhắc: `input instanceof Customer c` trong hàm nhiều nhánh, vì tên `c` kém rõ nghĩa.
-- Không dùng tên đã có variable trong scope gây xung đột; compiler còn áp dụng quy tắc shadowing/flow-scoping.
-- Các nhánh `if/else if` có thể tái sử dụng tên pattern khi scopes không giao nhau, nhưng tên thể hiện domain thường làm code dễ hiểu hơn.
+- Good: `input instanceof Customer customer`, `node instanceof BlockTree block`, `payload instanceof String text`.
+- Reconsider: `input instanceof Customer c` in a multi-branch method, as `c` is unclear.
+- Avoid names that clash with variables already in scope; the compiler also enforces shadowing and flow-scoping rules.
+- Mutually exclusive `if/else if` branches may reuse a pattern variable name when scopes do not overlap, though domain-meaningful names usually improve readability.
 
-## 13. Các giới hạn compile-time cần nhận diện
+## 13. Compile-Time Restrictions to Recognize
 
-### 13.1. Biểu thức có kiểu tĩnh đã là subtype của pattern type
+### 13.1. Expression whose static type is already a subtype of the pattern type
 
-JEP 394 đưa vào lỗi compile-time cho phép thử type pattern vô nghĩa khi biểu thức tĩnh `S` đã là subtype của pattern type `T`.
+JEP 394 introduced a compile-time error for pointless type pattern tests where the static type `S` of the expression is already a subtype of the pattern type `T`.
 
-**Sai trên Java 17:**
+**Invalid in Java 17:**
 
 ~~~java
 String alreadyString = "hello";
@@ -753,14 +753,14 @@ if (alreadyString instanceof String text) {
 }
 ~~~
 
-Đây là **mảnh code cố ý không biên dịch** vì kiểm tra `String` → `String` với pattern không cung cấp thông tin kiểu mới. Nếu đã có biến `String`, dùng trực tiếp:
+This is an **intentionally non-compilable snippet** because testing `String` → `String` with a pattern provides no new type information. If you already have a `String` variable, use it directly:
 
 ~~~java
 String text = "hello";
 System.out.println(text);
 ~~~
 
-Nếu input thực sự thuộc kiểu rộng hơn như `Object` hoặc interface cha, pattern test có ý nghĩa:
+If the input genuinely has a broader type like `Object` or a parent interface, a pattern test makes sense:
 
 ~~~java
 Object candidate = "hello";
@@ -769,65 +769,65 @@ if (candidate instanceof String text) {
 }
 ~~~
 
-**Không sửa lỗi bằng cách cast lên `Object` chỉ để ép compiler chấp nhận pattern** nếu bài toán không cần kiểm tra kiểu: đó là thêm mã thừa, che giấu vấn đề thiết kế.
+**Do not "fix" the error by casting up to `Object` just to force the compiler to accept a pattern** if the problem needs no type check: that adds dead code and hides a design flaw.
 
-### 13.2. Generic type parameter bị xóa
+### 13.2. Erased generic type parameters
 
-**Sai:**
+**Invalid:**
 
 ~~~java
 Object candidate = java.util.List.of("x");
 if (candidate instanceof java.util.List<String> items) {
-    // Type parameter String không được runtime xác minh.
+    // Type parameter String cannot be verified at runtime.
 }
 ~~~
 
-Dùng `List<?>` rồi kiểm tra từng element, hoặc kiểm soát type ở boundary trước khi chuyển sang `Object`.
+Use `List<?>` and validate each element, or enforce types at the boundary before widening to `Object`.
 
-### 13.3. Sử dụng biến pattern ở nhánh có thể chưa match
+### 13.3. Using a pattern variable in a branch where it might not have matched
 
-**Sai:**
+**Invalid:**
 
 ~~~java
 if (value instanceof String text || text.isEmpty()) {
-    // text có thể chưa tồn tại ở vế phải.
+    // text may not exist on the right-hand side.
 }
 ~~~
 
-**Sai:**
+**Invalid:**
 
 ~~~java
 if (value instanceof String text) {
     use(text);
 }
-use(text); // Không chắc pattern matched.
+use(text); // Not guaranteed that the pattern matched.
 ~~~
 
-Đây là các mảnh code **cố ý không compile**. Đặt sử dụng trong vùng compiler chứng minh `instanceof` đã true, hoặc dùng guard clause kết thúc khi không match.
+These are **intentionally non-compilable snippets**. Place usages only where the compiler proves `instanceof` succeeded, or use a guard clause that terminates on mismatch.
 
-### 13.4. Không có pattern `instanceof int n` trong target Java 17
+### 13.4. No `instanceof int n` pattern in Java 17 target
 
-Type pattern của `instanceof` chính thức trong Java 17 dùng kiểu tham chiếu. Ví dụ `Object value = 5` thực tế chứa `Integer` do boxing; hãy kiểm tra `value instanceof Integer n`. Không thay vào đó bằng cú pháp primitive pattern thuộc các đề xuất/giai đoạn preview của các JDK muộn hơn; bài này chỉ dùng tính năng đã chính thức và ổn định.
+Standard `instanceof` type patterns in Java 17 require reference types. For instance, `Object value = 5` actually holds a boxed `Integer`; check `value instanceof Integer n`. Do not substitute primitive pattern syntax from later JDK proposals/previews; this lesson uses only finalized, stable features.
 
-### 13.5. `instanceof` không giải quyết subtype dominance trong chains
+### 13.5. `instanceof` does not resolve subtype dominance in chains
 
-Nếu input có kiểu `Object`, cả `Integer` và `Number` có thể match khi object thực sự là Integer. Vì vậy:
+If input has type `Object`, both `Integer` and `Number` match when the object is actually an `Integer`. Hence:
 
 ~~~java
 if (value instanceof Number number) {
-    // Integer cũng vào đây.
+    // Integer also enters here.
 } else if (value instanceof Integer integer) {
-    // Nhánh này không chạy đối với Integer.
+    // This branch never executes for Integer.
 }
 ~~~
 
-Đây là mảnh code có thể gây **dead branch về mặt logic**. Hãy xếp điều kiện từ **kiểu cụ thể hơn** đến **kiểu bao quát hơn** khi đó là ý định của domain, hoặc thay bằng polymorphism nếu nhiều kiểu con.
+This is a snippet that can cause a **logical dead branch**. Order conditions from **more specific types** to **more general types** when that matches domain intent, or replace with polymorphism if there are many subtypes.
 
-Không cần thay order trong một refactor “chỉ bỏ cast” nếu việc đổi thứ tự làm thay đổi kết quả; tách việc tối ưu branch order thành thay đổi có test riêng.
+Do not change branch order inside a "cast-removal-only" refactor if reordering changes results; isolate branch-order optimizations into a separate change with dedicated tests.
 
-## 14. Refactor phải bảo toàn ngoại lệ, side effects và số lần đánh giá
+## 14. Refactoring Must Preserve Exceptions, Side Effects, and Evaluation Count
 
-Một phép biến đổi an toàn thông thường:
+A typical safe transformation:
 
 ~~~java
 Object snapshot = source.read();
@@ -837,7 +837,7 @@ if (snapshot instanceof Customer) {
 }
 ~~~
 
-thành:
+becomes:
 
 ~~~java
 Object snapshot = source.read();
@@ -846,9 +846,9 @@ if (snapshot instanceof Customer customer) {
 }
 ~~~
 
-Hai đoạn đều là mảnh code giả định `source`, `Customer`, `process` đã được định nghĩa. Chúng đánh giá `source.read()` **một lần**. Nhưng nếu bạn gộp và di chuyển thêm calls hoặc logging, có thể vô ý đổi flow.
+Both snippets assume `source`, `Customer`, and `process` are defined. Both evaluate `source.read()` **once**. However, if you merge and move calls or logging, you may accidentally alter flow.
 
-Đừng tự động biến:
+Do not blindly transform:
 
 ~~~java
 if (source.read() instanceof Customer) {
@@ -857,75 +857,75 @@ if (source.read() instanceof Customer) {
 }
 ~~~
 
-thành pattern matching rồi tuyên bố behavior hoàn toàn tương đương **trong mọi trường hợp**: bản cũ đánh giá `source.read()` **hai lần**, còn bản mới một lần. Đây thường là **sửa bug đáng mong muốn**, nhưng phải được ghi nhận như behavior change và test với các nguồn dữ liệu có side effects.
+into pattern matching and claim behavior is identical **in all cases**: the old code evaluated `source.read()` **twice**, whereas the new version evaluates it once. That is usually a **desirable bug fix**, but it must be documented as a behavior change and tested with side-effecting data sources.
 
-### Những yếu tố cần so trước/sau
+### Factors to compare before/after
 
-| Điều kiện | Rủi ro nếu đổi thiếu kiểm chứng |
+| Condition | Risk if changed without verification |
 | --- | --- |
-| Input `null` | Nhánh fallback hoặc exception behavior thay đổi. |
-| Biểu thức được gọi lặp | Số lần thực thi side effects khác nhau. |
-| Order giữa `String`, `CharSequence`, `Object` | Nhánh được chọn thay đổi khi kiểu chồng lấn. |
-| `if` độc lập vs `else if` | Một đối tượng có thể/không thể xử lý nhiều nhánh. |
-| Kết hợp `&&`/`||` | Short-circuit và scope bị thay đổi. |
-| Biến mutable hoặc concurrent access | Snapshot và giá trị tại thời điểm check khác nhau. |
-| Early `return`/`throw` | Đường điều khiển và lỗi được quan sát khác nhau. |
-| Cast và kiểm tra khác biểu thức | Dễ bỏ sót lỗi hoặc thay hành vi ngoại lệ. |
-| Logging/metrics side effects | Số lần ghi log/counter có thể thay. |
-| Domain validation | Type match **không** xác nhận giá trị hợp lệ. |
+| `null` input | Fallback branch or exception behavior changes. |
+| Repeatedly called expression | Number of side-effect executions differs. |
+| Order among `String`, `CharSequence`, `Object` | Selected branch changes when types overlap. |
+| Independent `if` vs. `else if` | An object may/may not be handled by multiple branches. |
+| Combining `&&`/`||` | Short-circuiting and scope change. |
+| Mutable variables or concurrent access | Snapshot and value at check time differ. |
+| Early `return`/`throw` | Control flow paths and observed errors differ. |
+| Check and cast on different expressions | Easy to miss bugs or alter exception behavior. |
+| Logging/metrics side effects | Log/counter increments may shift. |
+| Domain validation | Type match **does not** prove value validity. |
 
-Một refactor chuyên nghiệp cần **test characterization** trước, thực hiện thay đổi cơ học, rồi test lại; nếu chủ động sửa behavior, nói rõ trong mô tả thay đổi.
+A professional refactor starts with **characterization tests** first, applies mechanical edits, and re-tests; if intentionally fixing behavior, state so clearly in the change description.
 
-## 15. Khi nào không nên thêm quá nhiều `instanceof`?
+## 15. When Should You Avoid Adding Too Many `instanceof` Checks?
 
-Type patterns giúp code hiện có ngắn và an toàn hơn, nhưng một chuỗi dài 30 nhánh `instanceof` không nhất thiết là kiến trúc tốt.
+Type patterns make existing code shorter and safer, but a 30-branch `instanceof` chain is not necessarily good architecture.
 
-**Cân nhắc polymorphism nếu:**
+**Consider polymorphism if:**
 
-- Các class cùng một interface cung cấp cùng hành vi, ví dụ `Event.handle()`.
-- Mỗi lần thêm subtype lại phải sửa nhiều chỗ.
-- Quy tắc xử lý là trách nhiệm tự nhiên của từng object.
-- Có thể tránh được central type-dispatch mà không làm interface phình to.
+- Classes sharing an interface provide the same operation, e.g., `Event.handle()`.
+- Every new subtype forces edits in many places.
+- Processing rules naturally belong to each object.
+- Central type-dispatch can be avoided without bloating the interface.
 
-**Cân nhắc pattern switch Java 21+ nếu:**
+**Consider Java 21+ pattern `switch` if:**
 
-- Mọi case được xử lý theo một taxonomy rõ (sealed types, records).
-- Bạn cần match nhiều dạng dữ liệu với cấu trúc case dễ đọc và exhaustiveness khi áp dụng.
-- Minimum Java của ứng dụng **thực sự >= 21**.
-- Bài toán yêu cầu các tính năng đã chính thức ở Java 21, không preview.
+- All cases fit a clear taxonomy (sealed types, records).
+- You need to match multiple data shapes with readable case structure and exhaustiveness where applicable.
+- The application's minimum Java version is **genuinely >= 21**.
+- The problem calls for features already standard in Java 21, not previews.
 
-**Giữ `instanceof` type patterns nếu:**
+**Keep `instanceof` type patterns if:**
 
-- Đang sửa một method nhỏ có vài nhánh type checks.
-- Đối tượng đến từ API tổng quát `Object`/third-party mà bạn không kiểm soát hierarchy.
-- Kiểm tra/điều kiện tại boundary như `equals(Object)` hoặc parser/adapter.
-- Việc nâng minimum JDK lên 21 không nằm trong phạm vi dự án.
+- Fixing a small method with a few type checks.
+- Objects arrive from a generic `Object` or third-party API whose hierarchy you do not control.
+- Performing boundary checks such as `equals(Object)` or parser/adapter logic.
+- Raising the minimum JDK to 21 is outside project scope.
 
-Không nên đổi mọi thứ sang visitor/pattern switch chỉ vì có cú pháp mới: **lựa chọn cấu trúc phải dựa vào độ phức tạp và contract của domain**.
+Do not rewrite everything into visitors or pattern switches merely because new syntax exists: **structural choices should follow domain complexity and contracts**.
 
-## 16. Kiểm thử hồi quy có hệ thống
+## 16. Systematic Regression Testing
 
-### Bộ ca bắt buộc khi refactor
+### Mandatory test cases when refactoring
 
-| Nhóm | Input | Điều cần so |
+| Group | Input | What to compare |
 | --- | --- | --- |
-| Null | `null` | Không lỗi bất ngờ; fallback đúng. |
-| Type match | `"Java"` với `String` | Vào đúng nhánh, giá trị không đổi. |
-| Type mismatch | `Integer.valueOf(1)` với `String` | Không cast; fallback đúng. |
-| Empty/blank | `""`, `"   "` | Không gộp type check với validation sai cách. |
-| Generic list | `List.of("A", 1)` | Chỉ String elements được xử lý nếu contract yêu cầu. |
-| List rỗng | `List.of()` | Không tạo lỗi hoặc giả định phần tử đầu tiên. |
-| Subtype | `Integer` khi có nhánh `Number` | Branch order không đổi. |
-| Side-effect source | Getter/iterator sinh giá trị mới | Giữ đúng số lần đánh giá, trừ khi chủ động sửa bug. |
-| Exception | Unsupported type/domain error | Giữ loại lỗi và nội dung nghiệp vụ khi cần. |
-| Equals | Cùng instance, equal instance, khác instance, null | Symmetry/reflexivity/hash contract. |
-| Concurrent mutation | Input có thể thay giữa các calls | Chụp snapshot/đồng bộ đúng nếu cần. |
+| Null | `null` | No unexpected error; proper fallback. |
+| Type match | `"Java"` with `String` | Enters right branch, value unchanged. |
+| Type mismatch | `Integer.valueOf(1)` with `String` | No cast; proper fallback. |
+| Empty/blank | `""`, `"   "` | Do not conflate type check with validation. |
+| Generic list | `List.of("A", 1)` | Only `String` elements processed if contract specifies. |
+| Empty list | `List.of()` | No error or assumption of a first element. |
+| Subtype | `Integer` when a `Number` branch exists | Branch ordering unchanged. |
+| Side-effect source | Getter/iterator yielding fresh values | Preserve evaluation count unless intentionally fixing a bug. |
+| Exception | Unsupported type/domain error | Preserve error type and business message when required. |
+| Equals | Same instance, equal instance, unequal instance, null | Symmetry/reflexivity/hash contract. |
+| Concurrent mutation | Input can change between calls | Snapshot/synchronize properly if needed. |
 
-### Tự kiểm tra without JUnit
+### Self-checking without JUnit
 
-Trong `PayloadRefactorDemo`, lặp qua `Object[] samples`, gọi `before` và `after` rồi so `oldResult.equals(newResult)`. Nếu một sample in `same=false`, đây là tín hiệu **không được xem refactor là behavior-preserving**. Trong một CI test thật, hãy thay việc in bằng assertions ném `AssertionError` nếu khác nhau.
+In `PayloadRefactorDemo`, iterating over `Object[] samples` calls `before` and `after` and compares `oldResult.equals(newResult)`. If any sample prints `same=false`, that signals the **refactor cannot be considered behavior-preserving**. In a real CI test, replace printing with assertions that throw `AssertionError` on mismatch.
 
-Ví dụ mảnh test:
+Example test helper snippet:
 
 ~~~java
 static void assertSame(Object input) {
@@ -938,27 +938,27 @@ static void assertSame(Object input) {
 }
 ~~~
 
-Hàm trên là **mảnh code** dùng trong cùng class có `before`/`after`. Dùng `Objects.equals` để so an toàn cả khi một implementation có thể trả `null`; bản demo chính trả String không null.
+This function is a **snippet** inside the same class containing `before`/`after`. Using `Objects.equals` safely handles cases where an implementation might return `null`; the main demo returns non-null `String`s.
 
-### Nếu dự án dùng JUnit 5
+### If the project uses JUnit 5
 
-Kiểm thử với `org.junit.jupiter.api.Assertions.assertEquals` có thể dạng:
+Testing with `org.junit.jupiter.api.Assertions.assertEquals` can look like:
 
 ~~~java
 assertEquals(before(sample), after(sample));
 ~~~
 
-Đây là **mảnh test**, cần thêm JUnit Jupiter dependency và imports riêng. Không phải chương trình độc lập chỉ với `javac`/`java`; bài đã có các demo dùng toàn JDK chuẩn để chạy ngay.
+This is a **test snippet** requiring the JUnit Jupiter dependency and separate imports. It is not a standalone program runnable with just `javac`/`java`; the lesson already provides standard-JDK demos that run immediately.
 
-### Kiểm tra compile-time như thế nào?
+### How to verify compile-time restrictions?
 
-Những đoạn **cố ý sai** trong phần giới hạn compile-time không đặt chung với các file demo hợp lệ. Nếu muốn khảo sát, tạo file riêng để xem compiler error; không coi lỗi compiler này là lỗi của bài. Các class trong mục chạy độc lập **không chứa các đoạn sai**.
+The **intentionally invalid** snippets in the compile-time restrictions section are not placed inside valid demo files. To inspect them, create separate files to observe the compiler errors; do not mistake those expected compiler errors for bugs in the lesson. The classes in the standalone runnable sections **contain no invalid snippets**.
 
-## 17. Luyện tập nâng cao
+## 17. Advanced Practice Exercises
 
-### Bài 1 — Đổi cặp check + cast
+### Exercise 1 — Replace a check + cast pair
 
-Đầu vào:
+Input:
 
 ~~~java
 Object input = "abc";
@@ -968,7 +968,7 @@ if (input instanceof String) {
 }
 ~~~
 
-**Đáp án:**
+**Solution:**
 
 ~~~java
 Object input = "abc";
@@ -977,13 +977,13 @@ if (input instanceof String s) {
 }
 ~~~
 
-Cả hai in `3`. Pattern variable `s` chỉ tồn tại khi match.
+Both print `3`. Pattern variable `s` exists only when matched.
 
-### Bài 2 — Guard clause
+### Exercise 2 — Guard clause
 
-Có phương thức trả `-1` nếu input không phải `String`, ngược lại trả độ dài. Hãy dùng negated pattern.
+Write a method returning `-1` if input is not a `String`, otherwise returning its length. Use a negated pattern.
 
-**Đáp án:**
+**Solution:**
 
 ~~~java
 static int length(Object input) {
@@ -994,7 +994,7 @@ static int length(Object input) {
 }
 ~~~
 
-### Bài 3 — Vì sao `||` bên dưới lỗi?
+### Exercise 3 — Why does `||` below fail?
 
 ~~~java
 if (input instanceof String s || s.length() > 3) {
@@ -1002,9 +1002,9 @@ if (input instanceof String s || s.length() > 3) {
 }
 ~~~
 
-**Đáp án:** RHS được đánh giá khi pattern ở LHS **false**; biến `s` không được gán. Sửa bằng `&&` nếu ý định là “String và dài hơn 3”, hoặc guard phủ định/nhánh logic khác nếu policy khác.
+**Solution:** The RHS is evaluated when the pattern on the LHS is **false**; variable `s` is unassigned. Fix with `&&` if the intent is "String and longer than 3", or use a negated guard/different logic if policy differs.
 
-### Bài 4 — Tình huống `||` hợp lệ
+### Exercise 4 — Valid `||` scenario
 
 ~~~java
 if (!(input instanceof String s) || s.isBlank()) {
@@ -1013,21 +1013,21 @@ if (!(input instanceof String s) || s.isBlank()) {
 return s.strip();
 ~~~
 
-**Đáp án:** RHS chỉ chạy khi phủ định `!(input instanceof String s)` false, tức pattern match đã true. Sau nhánh `return`, đường tiếp tục cũng được bảo đảm match.
+**Solution:** The RHS runs only when the negation `!(input instanceof String s)` is false, meaning the pattern match succeeded. After the `return` branch, the continuing path is also guaranteed to have matched.
 
-### Bài 5 — Null
+### Exercise 5 — Null
 
-`Object input = null;`, điều gì xảy ra với `input instanceof String s`?
+Given `Object input = null;`, what happens with `input instanceof String s`?
 
-**Đáp án:** `false`, không ném `NullPointerException` và không có `s` được gán. Xử lý null/unsupported cases theo domain.
+**Solution:** `false`, without throwing `NullPointerException` and without assigning `s`. Handle null/unsupported cases per domain rules.
 
-### Bài 6 — List generic
+### Exercise 6 — Generic list
 
-Vì sao `input instanceof List<String> values` không biên dịch?
+Why does `input instanceof List<String> values` fail to compile?
 
-**Đáp án:** tham số generic `String` không được xác minh tại runtime do erasure; dùng `List<?> values` rồi validate elements nếu phải bảo đảm là String.
+**Solution:** The generic parameter `String` cannot be verified at runtime due to erasure; use `List<?> values` and then validate elements if they must be guaranteed `String`s.
 
-### Bài 7 — Kiểu tĩnh đã là String
+### Exercise 7 — Static type is already `String`
 
 ~~~java
 String text = "hello";
@@ -1036,9 +1036,9 @@ if (text instanceof String s) {
 }
 ~~~
 
-**Đáp án:** Java 17 báo lỗi compile-time cho type pattern redundant vì kiểu tĩnh của operand đã là subtype của pattern type. Dùng trực tiếp `text`.
+**Solution:** Java 17 reports a compile-time error for a redundant type pattern because the operand's static type is already a subtype of the pattern type. Use `text` directly.
 
-### Bài 8 — Một getter có side effect
+### Exercise 8 — A side-effecting getter
 
 ~~~java
 if (nextValue() instanceof String) {
@@ -1046,21 +1046,21 @@ if (nextValue() instanceof String) {
 }
 ~~~
 
-**Đáp án:** hai lần gọi có thể cho hai giá trị khác; lưu snapshot hoặc dùng `if (nextValue() instanceof String s)` nếu yêu cầu là kiểm tra/xử lý **cùng kết quả một lần gọi**. Ghi nhận nếu sửa đổi số lần gọi là thay đổi hành vi.
+**Solution:** Two calls can yield two different values; save a snapshot or use `if (nextValue() instanceof String s)` if the requirement is to check and process **the same single-call result**. Document if changing the call count alters behavior.
 
-### Bài 9 — Equals và inheritance
+### Exercise 9 — `equals` and inheritance
 
-Tại sao không được mặc định thay mọi `getClass() == other.getClass()` trong `equals` bằng `instanceof`?
+Why shouldn't you blindly replace every `getClass() == other.getClass()` in `equals` with `instanceof`?
 
-**Đáp án:** với class cho phép kế thừa, hai kiểm tra có semantics khác nhau; phép thay có thể làm thay đổi equality và vi phạm tính đối xứng/transitivity. Cần giữ chính sách equality cũ hoặc thiết kế lại có test.
+**Solution:** For inheritable classes, the two checks have different semantics; substituting `instanceof` can alter equality and violate symmetry/transitivity. Preserve the existing equality policy or redesign with tests.
 
-### Bài 10 — Chọn refactor hay redesign
+### Exercise 10 — Choosing refactor vs. redesign
 
-Một adapter có 2 nhánh `instanceof` và cast thừa: pattern matching thích hợp. Một lớp xử lý 40 subtype, mỗi subtype có business operation riêng: cân nhắc polymorphism hoặc pattern switch Java21+ nếu đáp ứng target, không chỉ thay mọi cast bằng pattern variables.
+An adapter has 2 `instanceof` branches and redundant casts: pattern matching is appropriate. A class handling 40 subtypes, each with its own business operation: consider polymorphism or Java 21+ pattern switch if the target supports it, rather than merely replacing every cast with pattern variables.
 
-## 18. Lệnh chạy toàn bộ ví dụ độc lập
+## 18. Commands to Run All Standalone Examples
 
-Bảy chương trình đều chỉ sử dụng API/cú pháp có trong **Java 17**. Mỗi `public class` phải nằm trong file có tên trùng, không chứa các mảnh code cố ý sai.
+All seven programs use only APIs and syntax present in **Java 17**. Each `public class` must live in a file with the matching name and contain no intentionally invalid snippets.
 
 ~~~bash
 javac --release 17 PayloadRefactorDemo.java
@@ -1085,51 +1085,51 @@ javac --release 17 EventRouterDemo.java
 java EventRouterDemo
 ~~~
 
-Có thể dùng JDK hiện đại hơn, miễn compiler hỗ trợ `--release 17` và môi trường chứa Java SE APIs chuẩn. Không cần `--enable-preview`. Bất kỳ chênh lệch output nào so với bảng trong bài là dấu hiệu cần kiểm tra lại input hoặc source đã sửa; các chương trình không phụ thuộc timing, random, locale mặc định hoặc network.
+A newer JDK can be used as long as the compiler supports `--release 17` and the environment provides standard Java SE APIs. `--enable-preview` is not needed. Any discrepancy in output from the tables in this lesson indicates you should check the inputs or modified source; the programs do not depend on timing, randomness, default locale, or network.
 
-### Checklist output
+### Output checklist
 
-| File | Kết quả cần thấy |
+| File | Expected output |
 | --- | --- |
-| `PayloadRefactorDemo` | 5 dòng, tất cả `same=true`. |
+| `PayloadRefactorDemo` | 5 lines, all `same=true`. |
 | `GuardScopeDemo` | `text:HI`, `blank`, `not-text`, `not-text`. |
-| `BooleanScopeDemo` | Xác minh điều kiện phủ định `||` và `&&` với String/Integer. |
+| `BooleanScopeDemo` | Verifies negated `||` and `&&` with String/Integer. |
 | `SingleEvaluationDemo` | `matched=first`, `reads=1`. |
 | `GenericItemsDemo` | `[A, B]`, `[]`, `not-list`. |
-| `TokenEqualsDemo` | Equality/hashing đúng cho final class. |
+| `TokenEqualsDemo` | Correct equality/hashing for a final class. |
 | `EventRouterDemo` | `text:hello`, `count:4`, `none`. |
 
-## 19. Checklist code review cho một pull request refactor
+## 19. Code Review Checklist for a Refactoring Pull Request
 
-- [ ] Cặp `instanceof` và cast cũ kiểm tra **cùng target value**?
-- [ ] Type pattern đã được đặt đúng trong điều kiện?
-- [ ] Tên pattern variable rõ nghĩa và không xung đột scope?
-- [ ] Nếu ghép điều kiện, có dùng `&&` đúng short-circuit?
-- [ ] Có hiểu dạng `!(... instanceof ... ) || ...` nếu dùng?
-- [ ] Mọi lần sử dụng pattern variable đều ở scope compiler đảm bảo match?
-- [ ] Có bảo toàn thứ tự kiểm tra các kiểu chồng lấn (subtype/interfaces)?
-- [ ] Có bảo toàn case `null`, type mismatch, blank/invalid domain values?
-- [ ] Không đổi `if` thành `else if` hoặc dời `return` một cách vô tình?
-- [ ] Biểu thức có side effect chỉ bị đánh giá theo số lần mong muốn?
-- [ ] Không dùng `instanceof List<String>` do type erasure?
-- [ ] Không thêm pattern check redundant với kiểu tĩnh đã biết?
-- [ ] Không nhầm type pattern `instanceof` với record pattern hoặc switch patterns Java21+?
-- [ ] Nếu có `equals`, có giữ contract với `hashCode` và inheritance?
-- [ ] Mỗi demo/test được biên dịch với `javac --release 17` và không có preview flags?
-- [ ] Kiểm thử trước/sau đã có `null`, kiểu không match, collection rỗng, nested cases?
-- [ ] Nếu thay đổi logic ngoài việc bỏ cast, đã tách thành commit/test riêng và ghi rõ?
-- [ ] Có lý do kiến trúc cho việc giữ type-dispatch thay vì polymorphism nếu nhiều subtype?
+- [ ] Do the old `instanceof` and cast check **the same target value**?
+- [ ] Is the type pattern placed correctly inside the condition?
+- [ ] Is the pattern variable name clear and free of scope conflicts?
+- [ ] If combining conditions, is `&&` used with proper short-circuiting?
+- [ ] If using `!(... instanceof ... ) || ...`, is the flow clearly understood?
+- [ ] Are all uses of the pattern variable within scopes where the compiler guarantees a match?
+- [ ] Is the check order preserved for overlapping types (subtypes/interfaces)?
+- [ ] Are `null`, type mismatch, and blank/invalid domain values preserved?
+- [ ] Were `if` statements not accidentally converted to `else if` or `return`s moved?
+- [ ] Are side-effecting expressions evaluated only the intended number of times?
+- [ ] Is `instanceof List<String>` avoided due to type erasure?
+- [ ] Were no redundant pattern checks added when static types are already known?
+- [ ] Are `instanceof` type patterns not confused with record patterns or Java 21+ switch patterns?
+- [ ] If `equals` was modified, are the `hashCode` and inheritance contracts preserved?
+- [ ] Was every demo/test compiled with `javac --release 17` without preview flags?
+- [ ] Do before/after tests cover `null`, non-matching types, empty collections, and nested cases?
+- [ ] If logic changed beyond removing casts, was it separated into its own commit/test and documented?
+- [ ] Is there an architectural reason for keeping type-dispatch instead of polymorphism if there are many subtypes?
 
-## 20. Tài liệu chính thức còn áp dụng
+## 20. Current Official Documentation
 
-1. [Oracle Java SE 25 — Pattern Matching with `instanceof`](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-instanceof.html): cú pháp, flow scoping, guard clauses, `&&` và trường hợp `||` không hợp lệ.
-2. [Oracle Java SE 17 — Pattern Matching for `instanceof`](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): hướng dẫn trên target JDK17, không dùng preview.
-3. [OpenJDK JEP 394 — Pattern Matching for `instanceof`](https://openjdk.org/jeps/394): tính năng chính thức ở Java 16, quy tắc compile-time redundant pattern và pattern variable không còn mặc nhiên `final`.
-4. [OpenJDK JEP 305 — Pattern Matching for `instanceof` (Preview)](https://openjdk.org/jeps/305): **chỉ là bối cảnh lịch sử** Java 14; không dùng preview làm cách viết mới.
-5. [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): xác nhận mốc preview 14/15 và final ở Java 16.
-6. [JLS Java SE 25 — `6.3 Scope of a Declaration`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): flow scoping/definitely matched, `&&`, `||`, phủ định và guard clauses.
-7. [JLS Java SE 25 — `15.20.2 The `instanceof` Operator`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): type comparison vs pattern match, behavior với null và compile-time applicability.
-8. [OpenJDK JEP 440 — Record Patterns](https://openjdk.org/jeps/440) và [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): những tính năng Java 21 **khác** type patterns của `instanceof`, chỉ xem khi cần redesign.
-9. [Oracle JDK 17 — `List`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) và [`Objects`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): API chuẩn dùng trong các ví dụ collection/equality.
+1. [Oracle Java SE 25 — Pattern Matching with `instanceof`](https://docs.oracle.com/en/java/javase/25/language/pattern-matching-instanceof.html): syntax, flow scoping, guard clauses, `&&`, and invalid `||` cases.
+2. [Oracle Java SE 17 — Pattern Matching for `instanceof`](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): guide targeting JDK 17 without preview flags.
+3. [OpenJDK JEP 394 — Pattern Matching for `instanceof`](https://openjdk.org/jeps/394): standard feature in Java 16, compile-time redundant pattern rules, and pattern variables no longer implicitly `final`.
+4. [OpenJDK JEP 305 — Pattern Matching for `instanceof` (Preview)](https://openjdk.org/jeps/305): **historical context only** for Java 14; do not use preview as modern syntax.
+5. [Oracle Java SE 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): confirms Java 14/15 preview milestones and finalization in Java 16.
+6. [JLS Java SE 25 — §6.3 Scope of a Declaration](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): flow scoping/definitely matched, `&&`, `||`, negation, and guard clauses.
+7. [JLS Java SE 25 — §15.20.2 The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): type comparison vs. pattern matching, behavior with null, and compile-time applicability.
+8. [OpenJDK JEP 440 — Record Patterns](https://openjdk.org/jeps/440) and [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): Java 21 features **distinct** from `instanceof` type patterns, consulted only when redesigning.
+9. [Oracle JDK 17 — `List`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) and [`Objects`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): standard APIs used in the collection and equality examples.
 
-**Ghi nhớ:** refactor `instanceof` là cách loại bỏ **cast thừa có kiểm tra**, đồng thời để compiler quản lý scope của biến chỉ khi match thành công. Tính năng đã chính thức từ Java 16; trên Java 17+ không cần preview. Thành công của bài thực hành không nằm ở số dòng code rút ngắn, mà ở việc **giữ đúng kết quả, xử lý `null`/type mismatch, không làm sai short-circuit hoặc số lần đánh giá**, và có test chứng minh hành vi trước/sau nhất quán.
+**Takeaway:** refactoring `instanceof` eliminates **redundant checked casts** while letting the compiler restrict variable scope strictly to where the match succeeded. The feature has been standard since Java 16; on Java 17+ no preview flags are needed. Success in this exercise is measured not by fewer lines of code, but by **preserving results, handling `null`/type mismatches, keeping short-circuiting and evaluation counts intact**, and backing the refactor with tests proving consistent before/after behavior.

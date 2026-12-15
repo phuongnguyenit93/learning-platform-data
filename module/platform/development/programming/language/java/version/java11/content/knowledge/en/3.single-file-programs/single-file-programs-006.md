@@ -1,50 +1,50 @@
-# Chọn mức ngôn ngữ nguồn theo compiler đang dùng
+# Selecting the Source Language Level Based on the Active Compiler
 
-## 1. Bối cảnh: chạy chương trình Java trực tiếp từ tệp nguồn
+## 1. Context: Running a Java Program Directly from a Source File
 
-Từ **Java 11** (JEP 330), lệnh `java` có thể **biên dịch tệp nguồn trong bộ nhớ rồi chạy ngay** (*source-file mode*):
+Starting in **Java 11** (JEP 330), the `java` command can **compile a source file in memory and run it immediately** (*source-file mode*):
 
 ```bash
 java Hello.java
 ```
 
-Đây là cách chạy thuận tiện cho ví dụ, bài thực hành, công cụ dòng lệnh nhỏ và chương trình có tệp nguồn đầu vào. Với tệp `.java`, launcher tự nhận diện chế độ chạy nguồn. Bạn không cần gọi `javac` trước và thông thường không có tệp `.class` được xuất ra đĩa từ lần chạy trực tiếp này.
+This is a convenient way to run examples, exercises, small command-line utilities, and source-file-based programs. Given a `.java` file, the launcher automatically recognizes source-file mode. You do not need to run `javac` first, and normally no `.class` files are written to disk from this direct run.
 
-Tuy nhiên, **cú pháp và API được phép dùng phụ thuộc mức nguồn mà compiler của JDK đang chạy hỗ trợ**. Nếu để mặc định, launcher dùng mức ngôn ngữ của JDK hiện tại; nếu muốn kiểm tra hoặc giới hạn theo một bản Java cụ thể, hãy chỉ định `--source N`:
+However, **the syntax and APIs allowed depend on the source level supported by the active JDK's compiler**. By default, the launcher uses the language level of the current JDK; if you want to check or restrict compilation to a specific Java version, specify `--source N`:
 
 ```bash
 java --source 11 Hello.java
 ```
 
-Mục tiêu bài học: biết xác định JDK đang thực sự được gọi, chọn `N` phù hợp, đọc lỗi khi mã dùng tính năng mới hơn, và phân biệt thao tác chạy trực tiếp với tạo sản phẩm biên dịch để phân phối.
+Lesson objectives: know how to identify the JDK actually being invoked, choose an appropriate `N`, interpret errors when code uses newer features, and distinguish direct execution from producing compiled artifacts for distribution.
 
-## 2. `--source N` có nghĩa gì trong source-file mode?
+## 2. What Does `--source N` Mean in Source-File Mode?
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
-java [các_tùy_chọn] --source N ĐườngDẫn/TênTệp.java [tham_số_chương_trình...]
+java [options] --source N Path/To/FileName.java [program_arguments...]
 ```
 
-- `java` là **launcher** có cơ chế gọi compiler tích hợp để biên dịch tệp nguồn trước khi chạy. Phiên bản launcher đang dùng là phiên bản được in bởi `java -version`.
-- `--source N` chọn **phiên bản ngôn ngữ nguồn** để phân tích/biên dịch mã; trong **source-file mode**, nó còn khiến compiler sử dụng cơ chế tương đương `--release N` để **giới hạn API công khai theo JDK N**.
-- `N` là **số phiên bản Java** (chẳng hạn `11`, `17`, `21`), không phải tên tệp, phiên bản hệ điều hành hoặc tham số của `main`.
-- `N` **phải thuộc các mức phiên bản mà JDK hiện tại hỗ trợ**. Không thể chạy launcher Java 11 rồi đòi biên dịch cú pháp Java 17 bằng `--source 17`. Ngược lại, JDK mới hơn có thể bỏ hỗ trợ một số mức rất cũ; luôn kiểm tra trên JDK cụ thể.
-- `ĐườngDẫn/TênTệp.java` là tệp nguồn sẽ được chạy; các đối số **sau tệp** được chuyển vào `main(String[] args)`. Tùy chọn của launcher như `--source` phải đứng **trước tệp**.
+- `java` is the **launcher** that invokes an integrated compiler to compile the source file before executing it. The launcher version in use is the one printed by `java -version`.
+- `--source N` selects the **source language version** for parsing/compiling the code; in **source-file mode**, it also makes the compiler apply behavior equivalent to `--release N` to **restrict public APIs to JDK N**.
+- `N` is the **Java version number** (such as `11`, `17`, `21`), not a file name, operating system version, or argument to `main`.
+- `N` **must be among the version levels supported by the current JDK**. You cannot run a Java 11 launcher and expect it to compile Java 17 syntax with `--source 17`. Conversely, newer JDKs may drop support for certain very old levels; always verify on the specific JDK.
+- `Path/To/FileName.java` is the source file to run; arguments **after the file** are passed to `main(String[] args)`. Launcher options such as `--source` must precede **the file**.
 
-Lệnh `java --source 11 Hello.java` có thể được chạy bằng launcher JDK mới hơn 11, nếu JDK đó vẫn hỗ trợ mức 11. Nó **không biến runtime đang chạy thành JDK 11**: quá trình thực thi vẫn diễn ra trên JVM của lệnh `java` vừa gọi. Việc mã biên dịch theo API/mức nguồn 11 là kiểm tra tương thích tại thời điểm biên dịch; nếu sản phẩm phải chạy thực tế trên JDK 11, hãy kiểm thử trên môi trường JDK 11.
+The command `java --source 11 Hello.java` can be executed by a launcher newer than JDK 11 if that JDK still supports level 11. It **does not turn the running runtime into JDK 11**: execution still happens on the JVM of the `java` command you invoked. Compiling against Java 11 APIs/source level is a compile-time compatibility check; if the product must actually run on JDK 11, test it on a JDK 11 environment.
 
-Khi bỏ `--source`:
+When `--source` is omitted:
 
 ```bash
 java Hello.java
 ```
 
-launcher chọn mặc định theo **phiên bản JDK đang chạy**, chứ không tự đọc dự định tương thích của dự án. Vì thế câu lệnh ngắn gọn này phù hợp với mã chỉ cần chạy trên JDK hiện tại, nhưng thiếu tính tường minh khi bài học hoặc dự án yêu cầu mức ngôn ngữ cụ thể.
+the launcher defaults to the **version of the running JDK**, rather than inferring the project's intended compatibility target. Thus, this shorter command works for code that only needs to run on the current JDK, but lacks explicitness when a lesson or project requires a specific language level.
 
-## 3. Xác định compiler/launcher mà môi trường thực sự dùng
+## 3. Identifying the Compiler/Launcher Your Environment Actually Uses
 
-Mở terminal và chạy:
+Open a terminal and run:
 
 ```bash
 java -version
@@ -52,33 +52,33 @@ javac -version
 javac --help
 ```
 
-- `java -version`: cho biết launcher/JVM đang gọi. **Đây là lệnh quan trọng nhất khi dùng `java --source N ...`**, vì launcher này thực hiện biên dịch trong source-file mode.
-- `javac -version`: cho biết compiler riêng dùng với `javac ...`; có thể khác bản `java` nếu cấu hình `PATH`/`JAVA_HOME` chưa nhất quán.
-- `javac --help`: xem giá trị được hỗ trợ ở các tùy chọn `--source` và `--release` trên bộ công cụ hiện có. Các giá trị hợp lệ phụ thuộc phiên bản JDK, không nên ghi nhớ một danh sách cố định cho mọi máy.
+- `java -version`: tells you which launcher/JVM is being invoked. **This is the most important command when using `java --source N ...`**, because this launcher performs the compilation in source-file mode.
+- `javac -version`: tells you the standalone compiler used by `javac ...`; it may differ from `java` if `PATH`/`JAVA_HOME` is inconsistent.
+- `javac --help`: shows supported values for `--source` and `--release` on the available toolchain. Valid values depend on the JDK version; do not memorize a fixed list for every machine.
 
-Nếu có nhiều JDK được cài, kiểm tra đường dẫn thực thi: trong Windows PowerShell có thể dùng `Get-Command java` và `Get-Command javac`; trong Command Prompt dùng `where.exe java` / `where.exe javac`; trên Linux/macOS dùng `command -v java` / `command -v javac`. Khi cần độ chắc chắn, gọi trực tiếp đường dẫn tuyệt đối đến `bin/java` và `bin/javac` của JDK mong muốn.
+If multiple JDKs are installed, check the executable paths: in Windows PowerShell you can run `Get-Command java` and `Get-Command javac`; in Command Prompt use `where.exe java` / `where.exe javac`; on Linux/macOS use `command -v java` / `command -v javac`. When certainty is needed, invoke the absolute path to `bin/java` and `bin/javac` of the desired JDK directly.
 
-**Không suy luận rằng `java` và `javac` luôn trỏ đến cùng JDK.** Ví dụ một terminal có thể dùng launcher Java 17 nhưng compiler lệnh `javac` của Java 21. Chọn `--source` cho **lệnh thực sự chạy**, không chỉ dựa trên JDK đang cài trong máy hoặc cấu hình IDE.
+**Do not assume `java` and `javac` always point to the same JDK.** For example, a terminal could use a Java 17 launcher while `javac` invokes Java 21. Choose `--source` for the **command actually being executed**, not merely based on which JDKs are installed or configured in your IDE.
 
-## 4. Quy trình chọn mức nguồn N
+## 4. Workflow for Choosing Source Level N
 
-1. **Xác định yêu cầu tương thích.** Nếu bài thực hành cần sử dụng Java 11, chọn `11`; nếu chương trình được phép dùng tính năng Java 17, có thể chọn `17` với JDK hỗ trợ. Đừng tự tăng lên phiên bản cao nhất chỉ vì đã cài JDK mới.
-2. **Kiểm tra JDK đang thực hiện lệnh.** Đối với `java --source`, kiểm tra `java -version`; khi dùng `javac --release`, kiểm tra `javac -version`.
-3. **Đảm bảo mức N được hỗ trợ.** Compiler không thể hiểu cú pháp của phiên bản mới hơn chính nó, và có thể không còn hỗ trợ một mức quá cũ. Nếu mức yêu cầu không còn được hỗ trợ, hãy chọn JDK phù hợp với mức đó; không thay đổi yêu cầu tương thích một cách âm thầm.
-4. **Kiểm tra cả cú pháp và API.** Một tệp có thể dùng cú pháp Java 11 nhưng vẫn gọi API chỉ xuất hiện ở Java 17. Với source-file mode, `--source 11` kiểm tra đồng thời giới hạn ngôn ngữ và API của Java 11.
-5. **Chạy trên runtime dự kiến khi cần đảm bảo khả năng vận hành.** Mức nguồn thành công không thay thế kiểm thử về môi trường, thư viện, cấu hình và hành vi thực thi.
+1. **Identify compatibility requirements.** If an exercise requires Java 11, choose `11`; if the program is allowed to use Java 17 features, you can choose `17` on a supporting JDK. Do not bump to the highest version just because a newer JDK is installed.
+2. **Check the JDK executing the command.** For `java --source`, check `java -version`; when using `javac --release`, check `javac -version`.
+3. **Ensure level N is supported.** A compiler cannot understand syntax from a version newer than itself, and may no longer support a very old level. If the required level is unsupported, select a JDK compatible with that level; do not silently alter the compatibility requirement.
+4. **Check both syntax and APIs.** A file might use Java 11 syntax yet call an API introduced only in Java 17. In source-file mode, `--source 11` enforces both Java 11 language rules and Java 11 API boundaries.
+5. **Run on the target runtime when operational readiness matters.** Passing a source-level check does not replace testing the environment, libraries, configuration, and runtime behavior.
 
-| Nhu cầu | Cách thường dùng | Ý nghĩa |
+| Need | Common Command | Meaning |
 | --- | --- | --- |
-| Thử nhanh tệp nguồn với khả năng của JDK hiện tại | `java Demo.java` | Dùng mức mặc định của launcher hiện tại. |
-| Chạy tệp nguồn với ràng buộc Java 11 | `java --source 11 Demo.java` | Biên dịch trong bộ nhớ theo ngôn ngữ/API Java 11 rồi chạy bằng JVM của launcher đang dùng. |
-| Chạy tệp nguồn với ràng buộc Java 17 | `java --source 17 Demo.java` | Cần JDK hỗ trợ mức 17; cho phép tính năng/API Java 17. |
-| Xuất `.class` tương thích Java 11 để dùng về sau | `javac --release 11 Demo.java` | Biên dịch ra tệp `.class` với ngôn ngữ, API và đích bytecode của Java 11. |
-| Chạy lớp đã được biên dịch | `java Demo` | Chạy lớp `Demo` trên classpath, **không** chọn source-file mode. |
+| Quickly test a source file with the current JDK's capabilities | `java Demo.java` | Uses the default level of the active launcher. |
+| Run a source file constrained to Java 11 | `java --source 11 Demo.java` | Compiles in memory against Java 11 language/API and runs on the active launcher's JVM. |
+| Run a source file constrained to Java 17 | `java --source 17 Demo.java` | Requires a JDK supporting level 17; allows Java 17 features/APIs. |
+| Emit Java 11-compatible `.class` files for later use | `javac --release 11 Demo.java` | Compiles `.class` files with Java 11 language, API, and bytecode target. |
+| Run an already compiled class | `java Demo` | Runs class `Demo` from the classpath; does **not** select source-file mode. |
 
-## 5. Ví dụ hoàn chỉnh: chạy một tệp nguồn theo Java 11
+## 5. Complete Example: Running a Source File Under Java 11
 
-Tạo tệp **`SourceChoiceDemo.java`** với nội dung:
+Create **`SourceChoiceDemo.java`** with the following content:
 
 ```java
 public class SourceChoiceDemo {
@@ -90,45 +90,45 @@ public class SourceChoiceDemo {
 }
 ```
 
-Chương trình sử dụng `var` cho biến cục bộ (hợp lệ từ Java 10) và `String.repeat(int)` (có từ Java 11), do đó phù hợp với mức **Java 11**. `args` nhận các tham số được đặt sau tên tệp nguồn.
+The program uses `var` for a local variable (valid since Java 10) and `String.repeat(int)` (available since Java 11), making it suitable for the **Java 11** level. `args` receives arguments placed after the source file name.
 
-Chạy trực tiếp bằng một JDK có hỗ trợ mức nguồn 11:
+Run directly using a JDK that supports source level 11:
 
 ```bash
 java --source 11 SourceChoiceDemo.java one two
 ```
 
-**Kết quả chuẩn:**
+**Expected output:**
 
 ```text
 JavaJava
 args=2
 ```
 
-Giải thích:
-- `--source 11` yêu cầu compiler sử dụng nguồn và API Java 11.
-- `SourceChoiceDemo.java` là tệp để launcher biên dịch trong bộ nhớ và chạy.
-- `one` và `two` là hai đối số truyền cho `main`; vì thế `args.length` bằng `2`.
-- Mã chạy được từ tệp nguồn trực tiếp; không có bước `javac` thủ công.
+Explanation:
+- `--source 11` instructs the compiler to use Java 11 source and APIs.
+- `SourceChoiceDemo.java` is the file for the launcher to compile in memory and run.
+- `one` and `two` are two arguments passed to `main`; hence `args.length` equals `2`.
+- The code runs directly from the source file; there is no manual `javac` step.
 
-Có thể chạy `java SourceChoiceDemo.java one two` nếu muốn dùng khả năng mặc định của JDK hiện tại, nhưng lệnh đó **không khẳng định** mã tương thích với Java 11.
+You can run `java SourceChoiceDemo.java one two` if you want the current JDK's default level, but that command **does not verify** that the code is compatible with Java 11.
 
-Nếu muốn lưu class file để chạy lại, biên dịch riêng:
+If you want to save class files to run again later, compile separately:
 
 ```bash
 javac --release 11 SourceChoiceDemo.java
 java SourceChoiceDemo one two
 ```
 
-Hai lệnh trên xuất `SourceChoiceDemo.class` rồi chạy lớp đã biên dịch. Khi chạy trong thư mục khác, cần cấu hình classpath (ví dụ `java -cp out SourceChoiceDemo` nếu đã biên dịch với `javac -d out ...`). Với trường hợp tối giản cùng thư mục, không cần `-cp` tường minh. Đầu ra chương trình vẫn là hai dòng trên. Muốn kiểm tra chạy thật trên Java 11, hãy dùng JVM Java 11 trong môi trường kiểm thử.
+Those two commands produce `SourceChoiceDemo.class` and then run the compiled class. When running from another directory, configure the classpath (e.g., `java -cp out SourceChoiceDemo` if compiled with `javac -d out ...`). In the minimal same-directory case, no explicit `-cp` is required. The program output remains the two lines above. To verify real execution on Java 11, use a Java 11 JVM in your test environment.
 
-## 6. Nếu chọn mức nguồn thấp hơn mã đang dùng
+## 6. If You Select a Source Level Lower Than What the Code Uses
 
-Compiler có **hai nhóm điều kiện** cần thỏa: cú pháp ngôn ngữ của phiên bản đã chọn, và những API công khai có ở phiên bản đó. Chúng có thể gây lỗi khác nhau.
+The compiler enforces **two groups of constraints**: the language syntax of the selected version, and the public APIs present in that version. They can produce different errors.
 
-### 6.1. Cú pháp ngôn ngữ mới hơn không được chấp nhận
+### 6.1. Newer Language Syntax Is Rejected
 
-Tạo tệp **`SwitchDemo.java`**:
+Create **`SwitchDemo.java`**:
 
 ```java
 public class SwitchDemo {
@@ -144,29 +144,29 @@ public class SwitchDemo {
 }
 ```
 
-*Switch expression* theo hình thức trên là tính năng ngôn ngữ ổn định từ **Java 14**, nên Java 11 không hiểu cú pháp này. Trên JDK hỗ trợ mức 17, lệnh sau chạy thành công:
+A *switch expression* in this form has been a stable language feature since **Java 14**, so Java 11 does not recognize this syntax. On a JDK supporting level 17, the following command succeeds:
 
 ```bash
 java --source 17 SwitchDemo.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Tue
 ```
 
-Nhưng:
+However:
 
 ```bash
 java --source 11 SwitchDemo.java
 ```
 
-sẽ **lỗi biên dịch**, với nội dung tương tự `switch expressions are not supported in -source 11`; thông báo chính xác có thể thay đổi theo JDK. Đây không phải lỗi khi thực thi `switch`; chương trình bị từ chối **trước khi chạy**. Nếu mục tiêu vẫn là Java 11, phải viết lại bằng cú pháp Java 11, chẳng hạn `switch` dạng câu lệnh truyền thống; nếu chấp nhận Java 17, chọn mức 17 và JDK tương ứng.
+will fail with a **compilation error**, with a message similar to `switch expressions are not supported in -source 11`; the exact wording may vary by JDK. This is not a runtime `switch` error; the program is rejected **before running**. If Java 11 remains the target, rewrite it using Java 11 syntax such as a traditional `switch` statement; if Java 17 is acceptable, choose level 17 and a corresponding JDK.
 
-### 6.2. Cú pháp hợp lệ nhưng API chưa tồn tại ở mức đã chọn
+### 6.2. Valid Syntax, but API Does Not Yet Exist at the Selected Level
 
-Tạo tệp **`ApiDemo.java`**:
+Create **`ApiDemo.java`**:
 
 ```java
 public class ApiDemo {
@@ -179,121 +179,121 @@ public class ApiDemo {
 }
 ```
 
-`java.util.HexFormat` là API xuất hiện ở **Java 17**. Trên JDK hỗ trợ mức 17:
+`java.util.HexFormat` is an API introduced in **Java 17**. On a JDK supporting level 17:
 
 ```bash
 java --source 17 ApiDemo.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 0a0b
 ```
 
-Nhưng `java --source 11 ApiDemo.java` sẽ từ chối biên dịch vì không tìm thấy kiểu `java.util.HexFormat` trong bộ API của Java 11. Dù trình biên dịch thực tế nằm trong JDK mới hơn, source-file mode với `--source 11` vẫn giới hạn API theo mức 11.
+However, `java --source 11 ApiDemo.java` will refuse to compile because `java.util.HexFormat` is not found in Java 11's API surface. Even though the underlying compiler belongs to a newer JDK, source-file mode with `--source 11` still restricts APIs to level 11.
 
-Đây là lý do không nên chỉ kiểm tra xem code có dùng `var`, lambda hay `switch` đời mới hay không. **Khả năng tương thích còn phụ thuộc thư viện Java SE/JDK mà chương trình gọi.**
+This is why you should not check only whether the code uses `var`, lambdas, or newer `switch` syntax. **Compatibility also depends on which Java SE/JDK libraries the program calls.**
 
-## 7. Phân biệt `java --source`, `javac --source` và `javac --release`
+## 7. Distinguishing `java --source`, `javac --source`, and `javac --release`
 
-Từ `--source` xuất hiện trong hai lệnh, nhưng **không được hiểu chúng là cùng một quy trình**:
+The flag `--source` appears in both commands, but **they must not be treated as identical workflows**:
 
-| Lệnh | Phạm vi điều khiển | Kết quả |
+| Command | Scope of Control | Result |
 | --- | --- | --- |
-| `java --source 11 Demo.java` | Source-file mode: chọn nguồn 11; compiler ngầm áp dụng các hạn chế tương đương `--release 11` trong bước biên dịch nguồn. | Biên dịch trong bộ nhớ và chạy ngay bằng JVM hiện có. |
-| `javac --source 11 Demo.java` | Chọn **quy tắc cú pháp** Java 11 cho compiler `javac`. | Tạo `.class`; **chỉ `--source` không đủ để cam kết** API và bytecode tương thích Java 11. |
-| `javac --release 11 Demo.java` | Chọn cú pháp, phiên bản API và đích bytecode của Java 11. | Tạo `.class` phù hợp mục tiêu phát hành Java 11. |
-| `javac Demo.java` | Dùng mặc định của `javac` hiện tại. | Tạo `.class` theo mặc định của compiler hiện tại. |
-| `java Demo` | Chạy lớp đã biên dịch có tên `Demo`. | Không biên dịch `Demo.java` theo source-file mode. |
+| `java --source 11 Demo.java` | Source-file mode: selects source 11; the compiler implicitly applies constraints equivalent to `--release 11` during source compilation. | Compiles in memory and runs immediately on the current JVM. |
+| `javac --source 11 Demo.java` | Selects Java 11 **syntax rules** for the `javac` compiler. | Produces `.class`; **`--source` alone does not guarantee** Java 11-compatible APIs and bytecode. |
+| `javac --release 11 Demo.java` | Selects Java 11 syntax, API version, and bytecode target. | Produces `.class` suited for a Java 11 release target. |
+| `javac Demo.java` | Uses the current `javac` defaults. | Produces `.class` at the current compiler's default target. |
+| `java Demo` | Runs the compiled class named `Demo`. | Does not compile `Demo.java` in source-file mode. |
 
-Đối với công việc **phát hành phần mềm chạy trên JDK cũ hơn JDK biên dịch**, ưu tiên `javac --release N` hoặc cấu hình tương đương trong Maven/Gradle. Chỉ `-source N -target N` có thể không giới hạn đúng API của bản Java đích; `--release` tránh vấn đề này.
+When **releasing software to run on an older JDK than the build JDK**, prefer `javac --release N` or the equivalent configuration in Maven/Gradle. Using only `-source N -target N` may fail to restrict APIs to the target Java version; `--release` avoids that pitfall.
 
-Đối với **chạy nhanh tệp nguồn**, dùng `java --source N file.java`. Dù chữ `--source` giống nhau, ở đây launcher tự thực hiện biên dịch theo release tương ứng. Không lấy sự khác biệt ở `javac` để suy ra rằng `java --source 11` vẫn thoải mái dùng API mới của JDK hiện tại.
+For **quick execution of a source file**, use `java --source N file.java`. Even though the `--source` spelling matches, here the launcher compiles according to the corresponding release. Do not generalize the `javac` difference to assume `java --source 11` still freely allows newer APIs from the active JDK.
 
-## 8. Tương thích không đồng nghĩa với đổi phiên bản JVM
+## 8. Compatibility Does Not Mean Switching the JVM Version
 
-Giả sử máy đang dùng **launcher Java 21**, mã ví dụ Java 11 có thể chạy bằng `java --source 11 SourceChoiceDemo.java`. Khi đó:
+Suppose your machine uses a **Java 21 launcher**, and the Java 11 sample runs with `java --source 11 SourceChoiceDemo.java`. In that case:
 
-- Compiler chạy ở chế độ chấp nhận cú pháp/API Java 11 trong bước biên dịch nguồn.
-- JVM thực thi vẫn là **Java 21**, vì `--source` không cài, tải hoặc chuyển launcher sang Java 11.
-- Việc chạy thành công trên JVM 21 **không chứng minh độc lập** ứng dụng vận hành đúng trên JVM 11 với toàn bộ môi trường của nó.
-- Với tệp `.class` được tạo bằng `javac --release 11`, bytecode được thiết kế cho đích Java 11; tuy nhiên vẫn cần xem xét thư viện phụ thuộc, cấu hình và kiểm thử thực tế.
+- The compiler runs in a mode accepting Java 11 syntax/APIs during source compilation.
+- The executing JVM is still **Java 21**, because `--source` does not install, download, or switch the launcher to Java 11.
+- Running successfully on JVM 21 **does not independently prove** the application behaves identically on JVM 11 with its full environment.
+- For `.class` files built with `javac --release 11`, the bytecode targets Java 11; however, dependent libraries, configuration, and actual runtime testing still matter.
 
-Nếu dùng launcher Java 11 và cần cú pháp của Java 17, `--source 17` không thể nâng cấp compiler. Hãy sử dụng một JDK đủ mới rồi lựa chọn mức nguồn tương ứng. Nếu quy định tương thích bắt buộc là Java 11, thay vì tăng `N` để qua lỗi cú pháp/API, hãy sửa mã về những khả năng có sẵn ở Java 11.
+If you are using a Java 11 launcher and need Java 17 syntax, `--source 17` cannot upgrade the compiler. Use a sufficiently new JDK and choose the matching source level. If compatibility with Java 11 is mandatory, instead of bumping `N` to silence syntax/API errors, adjust the code to capabilities available in Java 11.
 
-## 9. Cách đặt tham số lệnh và lỗi thường gặp
+## 9. Argument Ordering and Common Errors
 
-### Tùy chọn launcher phải nằm trước tên tệp
+### Launcher Options Must Precede the File Name
 
-**Đúng:**
+**Correct:**
 
 ```bash
 java --source 11 SourceChoiceDemo.java one two
 ```
 
-**Sai về mục đích chọn nguồn:**
+**Wrong for selecting the source level:**
 
 ```bash
 java SourceChoiceDemo.java --source 11
 ```
 
-Ở lệnh thứ hai, phần `--source` và `11` đứng **sau tên tệp**, nên được đưa cho `main(String[] args)` như đối số chương trình; chúng **không thiết lập** mức nguồn. Với ví dụ `SourceChoiceDemo`, chương trình vẫn thấy hai đối số và in `args=2`, điều này dễ đánh lừa người mới.
+In the second command, `--source` and `11` appear **after the file name**, so they are passed to `main(String[] args)` as program arguments; they **do not set** the source level. With `SourceChoiceDemo`, the program still sees two arguments and prints `args=2`, which easily misleads beginners.
 
-### Phân biệt đường dẫn tệp với tên lớp
+### Distinguishing File Paths from Class Names
 
-`java Demo.java` là source-file mode; `java Demo` tìm lớp đã biên dịch `Demo`. Nếu chưa có `Demo.class` (hoặc classpath không đúng), lệnh `java Demo` có thể báo không tìm thấy lớp chính. Hãy quyết định rõ bạn muốn **chạy nguồn** hay **chạy lớp**.
+`java Demo.java` is source-file mode; `java Demo` looks for the compiled class `Demo`. Without `Demo.class` (or with the wrong classpath), `java Demo` can report that the main class could not be found. Decide clearly whether you want to **run source** or **run a compiled class**.
 
-Với tệp không có đuôi `.java`, dạng `java --source N ten-script` cũng có thể kích hoạt source-file mode, miễn `ten-script` là tệp nguồn hợp lệ và JDK hỗ trợ mức `N`. Đây là tình huống dùng tệp nguồn như một script; không cần đổi tên tệp trong những trường hợp thông thường chỉ để học `--source`.
+For files without a `.java` extension, the form `java --source N script-name` also activates source-file mode, provided `script-name` is a valid source file and the JDK supports level `N`. This is used when treating a source file like a script; there is no need to rename files in normal cases just to practice `--source`.
 
-### Đọc thông báo lỗi để chọn hướng xử lý
+### Reading Error Messages to Choose the Right Fix
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Mức `N` bị báo không hỗ trợ | `N` cao hơn hoặc đã nằm ngoài danh sách phiên bản mà compiler hiện tại hỗ trợ. | Kiểm tra `java -version`, `javac --help`; dùng JDK có hỗ trợ mức yêu cầu. |
-| `switch expressions are not supported in -source 11` | Mã dùng cú pháp mới hơn Java 11. | Viết lại bằng cú pháp Java 11 hoặc nâng mức nguồn/điều kiện môi trường nếu được phép. |
-| `cannot find symbol: HexFormat` khi chọn 11 | API Java 17 không thuộc API Java 11. | Chọn API thay thế có ở Java 11 hoặc thay đổi yêu cầu phiên bản một cách có chủ đích. |
-| `Could not find or load main class Demo` | Gọi `java Demo` khi chưa có class đúng tên/classpath. | Dùng `java Demo.java` để chạy nguồn hoặc biên dịch rồi dùng `java Demo`. |
-| `java -version` và `javac -version` khác nhau | `PATH`/`JAVA_HOME`/cấu hình terminal trỏ đến các JDK khác nhau. | Xác định đường dẫn lệnh thực tế và dùng JDK mong muốn. |
-| Chạy được trên JDK mới nhưng không chạy trên JDK đích | Chưa đảm bảo API, bytecode, thư viện hoặc môi trường runtime tương ứng. | Dùng `javac --release N` khi build và kiểm thử trên JDK đích. |
+| Level `N` reported as unsupported | `N` is higher than or outside the list of versions supported by the active compiler. | Check `java -version`, `javac --help`; use a JDK that supports the required level. |
+| `switch expressions are not supported in -source 11` | Code uses syntax newer than Java 11. | Rewrite using Java 11 syntax or raise the source level/environment if permitted. |
+| `cannot find symbol: HexFormat` when selecting 11 | Java 17 API is not part of Java 11 APIs. | Choose an alternative API present in Java 11 or intentionally update the version requirement. |
+| `Could not find or load main class Demo` | Invoked `java Demo` without a matching class/classpath. | Use `java Demo.java` to run source or compile first and then run `java Demo`. |
+| `java -version` and `javac -version` differ | `PATH`/`JAVA_HOME`/terminal configuration points to different JDKs. | Check the actual executable paths and invoke the intended JDK. |
+| Runs on a new JDK but fails on the target JDK | Target APIs, bytecode, libraries, or runtime environment were not fully verified. | Use `javac --release N` when building and test on the target JDK. |
 
-Không gán cho `--source` nhiệm vụ tự quản lý dependency, classpath, đóng gói JAR hay cấu hình dự án. Nếu bài toán cần build phát hành hay nhiều module, dùng quy trình build thích hợp; `java --source` chủ yếu giúp vận hành và kiểm thử nhanh mã nguồn theo mức đã chọn.
+Do not expect `--source` to manage dependencies, classpath, JAR packaging, or project configuration. When a task requires release builds or multiple modules, use a proper build process; `java --source` is primarily for quick execution and checking source code against a chosen level.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Tình huống A.** Bạn đang dùng launcher Java 21 nhưng bài tập phải tuân thủ Java 11. Nên chạy như thế nào?
+**Scenario A.** You are using a Java 21 launcher, but your assignment must comply with Java 11. How should you run it?
 
 ```bash
 java --source 11 SourceChoiceDemo.java
 ```
 
-Giải thích: bạn yêu cầu mức ngôn ngữ/API Java 11 trong bước biên dịch nguồn. JVM chạy vẫn là Java 21; nếu cần chứng minh chạy trên Java 11, hãy kiểm thử riêng với runtime Java 11.
+Explanation: you request the Java 11 language/API level during source compilation. The running JVM is still Java 21; if you need proof of execution on Java 11, test separately on a Java 11 runtime.
 
-**Tình huống B.** Bạn muốn viết một công cụ Java 17 dùng `HexFormat` và đang dùng launcher Java 11. Chỉ thêm `--source 17` có đủ không?
+**Scenario B.** You want to write a Java 17 tool using `HexFormat` while running a Java 11 launcher. Is adding `--source 17` enough?
 
-**Không.** Compiler của JDK 11 không hỗ trợ mức Java 17. Cần JDK hỗ trợ Java 17; nếu yêu cầu Java 11 là bắt buộc thì phải chọn API đã có từ Java 11.
+**No.** A JDK 11 compiler does not support Java 17. You need a JDK supporting Java 17; if Java 11 is mandatory, you must choose an API already available in Java 11.
 
-**Tình huống C.** Đoạn `ApiDemo.java` không dùng cú pháp mới hơn Java 11. Tại sao `java --source 11 ApiDemo.java` vẫn lỗi?
+**Scenario C.** `ApiDemo.java` uses no syntax newer than Java 11. Why does `java --source 11 ApiDemo.java` still fail?
 
-Vì ngoài cú pháp, `--source 11` trong source-file mode giới hạn **API** theo Java 11. `HexFormat` không nằm trong Java 11.
+Because beyond syntax, `--source 11` in source-file mode restricts **APIs** to Java 11. `HexFormat` does not exist in Java 11.
 
-**Tình huống D.** Bạn cần tạo file `.class` để ứng dụng chạy trên Java 11. Chọn `java --source 11` hay `javac --release 11`?
+**Scenario D.** You need to generate `.class` files for an application running on Java 11. Should you choose `java --source 11` or `javac --release 11`?
 
-Chọn **`javac --release 11`** để tạo bytecode và kiểm soát cú pháp/API của Java 11; tiếp tục kiểm thử trên runtime thực tế khi cần. `java --source 11` là lệnh biên dịch trong bộ nhớ và chạy ngay, không phải bước đóng gói.
+Choose **`javac --release 11`** to produce bytecode and enforce Java 11 syntax/APIs; follow up with testing on the real runtime as needed. `java --source 11` compiles in memory and runs immediately rather than performing a packaging step.
 
-**Tình huống E.** Chạy `java SourceChoiceDemo.java --source 11`, chương trình báo có hai đối số. Tại sao mức nguồn không đổi?
+**Scenario E.** Running `java SourceChoiceDemo.java --source 11`, the program reports two arguments. Why didn't the source level change?
 
-Vì mọi token sau tên tệp nguồn được chuyển vào `main`, nên `--source 11` đã trở thành hai đối số chương trình. Cần đặt trước tên tệp.
+Because all tokens after the source file name are passed to `main`, so `--source 11` became two program arguments. It must be placed before the file name.
 
-## 11. Ghi nhớ và tài liệu chính thức
+## 11. Key Takeaways and Official Documentation
 
-- `java Hello.java`: chạy mã nguồn trực tiếp; mặc định theo JDK thực hiện lệnh.
-- `java --source N Hello.java`: ép mức ngôn ngữ/API trong source-file mode, với `N` thuộc phạm vi hỗ trợ của JDK đang chạy.
-- `javac --release N Hello.java`: tạo class file tương thích phiên bản mục tiêu, bao gồm cả giới hạn API, cú pháp và bytecode.
-- `java Hello`: chạy lớp đã biên dịch. `--source` không chọn JVM có phiên bản `N`.
-- Muốn biết phiên bản thực tế: xem `java -version`, `javac -version`; muốn biết mức hỗ trợ: đọc `javac --help` của JDK đó.
+- `java Hello.java`: runs source code directly; defaults to the JDK executing the command.
+- `java --source N Hello.java`: enforces language/API level in source-file mode, provided `N` is within the active JDK's supported range.
+- `javac --release N Hello.java`: creates class files compatible with the target version, covering API, syntax, and bytecode limits.
+- `java Hello`: runs a compiled class. `--source` does not select a JVM of version `N`.
+- To check actual versions: inspect `java -version` and `javac -version`; to check supported levels: read `javac --help` for that JDK.
 
-Tài liệu có hiệu lực cho cách sử dụng Java hiện đại:
+Applicable documentation for modern Java usage:
 - [OpenJDK JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330).
 - [Oracle Java launcher — Using Source-File Mode to Launch Source-Code Programs](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
-- [Oracle `javac` command — `--source`, `--release` và `--target`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
+- [Oracle `javac` command — `--source`, `--release`, and `--target`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).

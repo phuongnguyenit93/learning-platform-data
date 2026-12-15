@@ -1,38 +1,38 @@
-# Những nền tảng từ Java 7 vẫn được sử dụng trong Java hiện đại
+# Foundations from Java 7 Still Used in Modern Java
 
-> **Định hướng:** Nhìn Java 7 như một cột mốc hình thành nhiều cách viết Java hiện đại: quản lý tài nguyên an toàn, thao tác file theo `Path`, xử lý ngoại lệ rõ ràng, suy luận kiểu generic và một số API tiện ích/đồng thời. Bài tập trung **chỉ vào những nền tảng còn có giá trị trong code Java hiện nay**, với ví dụ chạy trên **JDK 17+**. Những cú pháp hoặc API được bổ sung sau Java 7 sẽ được ghi rõ để tránh nhầm nguồn gốc.
+> **Direction:** View Java 7 as a milestone that shaped many ways of writing modern Java: safe resource management, `Path`-based file operations, clear exception handling, generic type inference, and several utility/concurrency APIs. This lesson focuses **only on the foundations that remain valuable in today's Java code**, with examples running on **JDK 17+**. Syntax or APIs added after Java 7 will be clearly noted to avoid misattributing their origin.
 
-## 1. Java 7 để lại những gì cho Java hiện đại?
+## 1. What Did Java 7 Leave Behind for Modern Java?
 
-| Nền tảng có từ Java 7 | Vì sao vẫn quan trọng? | Cách dùng trong dự án hiện nay |
+| Foundation from Java 7 | Why does it still matter? | Usage in modern projects |
 | --- | --- | --- |
-| `try-with-resources` và `AutoCloseable` | Đóng tài nguyên tự động, kể cả khi phát sinh lỗi | File, stream, kết nối JDBC, tài nguyên tự quản lý |
-| NIO.2: `Path`, `Files`, `FileSystem` | API thao tác đường dẫn/file rõ nghĩa, hỗ trợ nhiều filesystem | Đọc/ghi/copy/move file, duyệt thư mục, xử lý file tạm |
-| Multi-catch, precise rethrow | Tránh lặp logic xử lý và giữ kiểu ngoại lệ chính xác | Xử lý những lỗi có cùng phương án phục hồi |
-| Diamond operator `<>` | Giảm lặp khai báo kiểu generic | Collections, repositories, DTO mappings |
-| `switch` với `String` | Phân nhánh trực tiếp theo chuỗi | Chọn định dạng file, trạng thái, lệnh; dùng cú pháp `switch` mới khi phù hợp |
-| Binary literal và dấu `_` trong số | Biểu diễn bitmask và hằng số dễ đọc | Quyền bit, giao thức nhị phân, số lớn |
-| `Objects`, `StandardCharsets` | Kiểm tra null có chủ đích, mã hóa ký tự tường minh | Biên API, dữ liệu văn bản, UTF-8 |
-| `ForkJoinPool`, `RecursiveTask`, `ThreadLocalRandom` | Công cụ chia việc CPU và tạo số ngẫu nhiên theo luồng | Tính toán song song phù hợp, thuật toán và kiểm thử |
-| `MethodHandle` và `invokedynamic` | Nền tảng liên kết lời gọi động của JVM | Hiểu cơ chế JVM/framework; phần lớn ứng dụng không cần gọi trực tiếp |
+| `try-with-resources` and `AutoCloseable` | Closes resources automatically, even when errors occur | Files, streams, JDBC connections, self-managed resources |
+| NIO.2: `Path`, `Files`, `FileSystem` | Expressive path/file manipulation API supporting multiple filesystems | Reading/writing/copying/moving files, traversing directories, handling temporary files |
+| Multi-catch, precise rethrow | Avoids duplicating handling logic and preserves exact exception types | Handling errors that share the same recovery strategy |
+| Diamond operator `<>` | Reduces repetitive generic type declarations | Collections, repositories, DTO mappings |
+| `switch` with `String` | Branching directly on strings | Choosing file formats, states, commands; using modern `switch` syntax when appropriate |
+| Binary literals and `_` in numbers | Expresses bitmasks and constants in a readable way | Bit permissions, binary protocols, large numbers |
+| `Objects`, `StandardCharsets` | Intentional null checks, explicit character encoding | API boundaries, text data, UTF-8 |
+| `ForkJoinPool`, `RecursiveTask`, `ThreadLocalRandom` | Tools for splitting CPU work and generating per-thread random numbers | Suitable parallel computation, algorithms, and testing |
+| `MethodHandle` and `invokedynamic` | Foundation for dynamic call linkage on the JVM | Understanding JVM/framework internals; most applications do not need to call them directly |
 
-**Điểm mấu chốt:** “Có từ Java 7” không đồng nghĩa “phải viết code theo phong cách năm 2011”. Ta giữ lại mô hình, cú pháp và API còn hữu ích, đồng thời tận dụng cải tiến của JDK mới.
+**Key takeaway:** "Available since Java 7" does not mean "having to write code in 2011 style." We retain the models, syntax, and APIs that remain useful while leveraging improvements from newer JDKs.
 
-## 2. Quản lý tài nguyên bằng try-with-resources
+## 2. Resource Management with try-with-resources
 
-### 2.1. Cơ chế cần hiểu
+### 2.1. Mechanism to Understand
 
-`try-with-resources` tự gọi `close()` trên tài nguyên implements `AutoCloseable` sau khi rời khối `try`, dù hoàn tất bình thường, `return` hay có ngoại lệ. Nếu khai báo nhiều tài nguyên, chúng được khởi tạo từ trái sang phải và đóng theo **thứ tự ngược lại**. Không cần viết `finally` chỉ để đóng từng stream.
+`try-with-resources` automatically calls `close()` on resources implementing `AutoCloseable` upon exiting the `try` block, whether it completes normally, returns via `return`, or throws an exception. If multiple resources are declared, they are initialized from left to right and closed in **reverse order**. There is no need to write a `finally` block just to close each stream.
 
-`AutoCloseable.close()` có thể ném `Exception`; `java.io.Closeable` là trường hợp chuyên biệt dùng `IOException`. Không phải mọi tài nguyên đều có thể sử dụng lại sau khi đóng. Chỉ đưa những đối tượng có vòng đời cần kết thúc vào phần khai báo tài nguyên.
+`AutoCloseable.close()` may throw `Exception`; `java.io.Closeable` is a specialized case using `IOException`. Not every resource can be reused after closing. Only place objects whose lifecycle needs to be terminated in the resource declaration.
 
-Từ **Java 9**, một biến tài nguyên đã khai báo bên ngoài và là `final` hoặc *effectively final* cũng có thể được đặt trực tiếp trong `try (...)`. Khi viết code hiện đại, cách này hợp lệ, nhưng không phải cú pháp của Java 7 gốc.
+Since **Java 9**, an already-declared external resource variable that is `final` or *effectively final* can also be placed directly inside `try (...)`. When writing modern code, this is valid, though it is not part of the original Java 7 syntax.
 
-### 2.2. Lỗi chính và suppressed exception
+### 2.2. Primary Error and Suppressed Exceptions
 
-Nếu phần xử lý ném ngoại lệ và `close()` cũng thất bại, ngoại lệ **trong phần xử lý vẫn là lỗi chính**; lỗi khi đóng được lưu qua `getSuppressed()`. Điều này giúp không mất nguyên nhân gốc.
+If the processing body throws an exception and `close()` also fails, the exception **in the processing body remains the primary error**; the error during closing is recorded via `getSuppressed()`. This prevents losing the root cause.
 
-Lưu thành `ResourceDemo.java`:
+Save as `ResourceDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -41,55 +41,55 @@ public class ResourceDemo {
     static final class FaultyResource implements AutoCloseable {
         @Override
         public void close() throws IOException {
-            throw new IOException("đóng thất bại");
+            throw new IOException("close failed");
         }
     }
 
     public static void main(String[] args) {
         try (FaultyResource resource = new FaultyResource()) {
-            throw new IllegalStateException("thao tác thất bại");
+            throw new IllegalStateException("operation failed");
         } catch (Exception error) {
-            System.out.println("Lỗi chính: " + error.getMessage());
+            System.out.println("Primary error: " + error.getMessage());
             for (Throwable suppressed : error.getSuppressed()) {
-                System.out.println("Lỗi khi đóng: " + suppressed.getMessage());
+                System.out.println("Error on close: " + suppressed.getMessage());
             }
         }
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ResourceDemo.java
 java ResourceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Lỗi chính: thao tác thất bại
-Lỗi khi đóng: đóng thất bại
+Primary error: operation failed
+Error on close: close failed
 ```
 
-**Áp dụng:** dùng `try-with-resources` với `InputStream`, `Reader`, `Writer`, `java.sql.Connection`, `PreparedStatement`, `ResultSet` hoặc bất kỳ tài nguyên nào thực sự sở hữu. Đối với `Stream` trả về từ `Files.list` / `Files.walk`, phải đóng stream sau khi duyệt vì chúng nắm tài nguyên thư mục bên dưới.
+**In practice:** use `try-with-resources` with `InputStream`, `Reader`, `Writer`, `java.sql.Connection`, `PreparedStatement`, `ResultSet`, or any resource you actually own. For a `Stream` returned from `Files.list` / `Files.walk`, you must close the stream after traversal because it holds underlying directory resources.
 
-**Lỗi phổ biến:** bỏ qua lỗi đóng hoặc chỉ đọc `getCause()` rồi quên `getSuppressed()` khi điều tra thất bại I/O; tạo stream trong một method rồi trả ra ngoài mà không xác định rõ bên nào có trách nhiệm đóng.
+**Common mistakes:** ignoring close errors or only inspecting `getCause()` while forgetting `getSuppressed()` when investigating I/O failures; creating a stream inside a method and returning it without clearly defining which side is responsible for closing it.
 
-## 3. NIO.2: Path và Files vẫn là nền tảng xử lý file
+## 3. NIO.2: Path and Files Remain the Foundation of File Handling
 
-### 3.1. Phân biệt đường dẫn và thao tác I/O
+### 3.1. Distinguishing Paths from I/O Operations
 
-- `Path` biểu diễn vị trí trong một filesystem, hỗ trợ `resolve`, `getFileName`, `normalize`, `startsWith`...; tạo `Path` không đồng nghĩa file đã tồn tại.
-- `Files` thực hiện I/O như `copy`, `move`, `deleteIfExists`, `createDirectories`, `newBufferedReader`, `readAttributes`. Các thao tác có thể ném `IOException` và phải xử lý thật.
-- `FileSystem` / `FileSystems` cho phép làm việc với filesystem không chỉ là đĩa mặc định (ví dụ ZIP filesystem khi provider phù hợp).
-- `WatchService` quan sát sự kiện thư mục khi có nhu cầu; sự kiện có thể bị gộp hoặc mất trong tình huống tràn hàng đợi, và hành vi khác nhau giữa hệ điều hành. Đừng coi nó là cam kết nhận đầy đủ mọi thay đổi.
+- `Path` represents a location in a filesystem, supporting `resolve`, `getFileName`, `normalize`, `startsWith`, and more; creating a `Path` does not mean the file already exists.
+- `Files` performs I/O such as `copy`, `move`, `deleteIfExists`, `createDirectories`, `newBufferedReader`, and `readAttributes`. These operations can throw `IOException` and must be properly handled.
+- `FileSystem` / `FileSystems` allow working with filesystems beyond the default disk (such as a ZIP filesystem when an appropriate provider is present).
+- `WatchService` observes directory events when needed; events may be coalesced or lost during queue overflow, and behavior differs across operating systems. Do not treat it as a guarantee of receiving every single change.
 
-Java 7 giới thiệu `Path` / `Files` và `Paths.get(...)`. **Java 11** bổ sung `Path.of(...)`, `Files.readString(...)` và `Files.writeString(...)`; dùng các cách tiện lợi này trên JDK 17+ là hợp lý, nhưng đừng ghi nhầm chúng là tính năng Java 7.
+Java 7 introduced `Path` / `Files` and `Paths.get(...)`. **Java 11** added `Path.of(...)`, `Files.readString(...)`, and `Files.writeString(...)`; using these conveniences on JDK 17+ is appropriate, but do not mistakenly attribute them as Java 7 features.
 
-### 3.2. Ví dụ file tạm, copy và đóng luồng duyệt thư mục
+### 3.2. Example of Temporary Files, Copying, and Closing Directory Streams
 
-Lưu thành `FilesDemo.java`:
+Save as `FilesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -105,7 +105,7 @@ public class FilesDemo {
         Path copy = directory.resolve("copy.txt");
 
         try {
-            Files.writeString(source, "Xin chào Java\n", StandardCharsets.UTF_8);
+            Files.writeString(source, "Hello Java\n", StandardCharsets.UTF_8);
             Files.copy(source, copy);
 
             System.out.println(Files.readString(copy, StandardCharsets.UTF_8).trim());
@@ -126,36 +126,36 @@ public class FilesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 FilesDemo.java
 java FilesDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xin chào Java
+Hello Java
 [copy.txt, data.txt]
 ```
 
-Trong ví dụ này, **`Path` và `Files` là nền tảng từ Java 7**; `Files.list` thuộc Java 8, `readString`/`writeString` thuộc Java 11 và `Stream.toList` thuộc Java 16. Khối `finally` vẫn cần thiết để **xóa** các file tạm sau khi thao tác; `try-with-resources` dùng để **đóng** stream duyệt thư mục.
+In this example, **`Path` and `Files` are foundations from Java 7**; `Files.list` belongs to Java 8, `readString`/`writeString` belong to Java 11, and `Stream.toList` belongs to Java 16. The `finally` block is still needed to **delete** the temporary files after operations complete; `try-with-resources` is used to **close** the directory traversal stream.
 
-### 3.3. Quy tắc an toàn và tính đúng đắn
+### 3.3. Safety and Correctness Rules
 
-1. **Không đoán separator:** dùng `resolve` và `Path` thay vì nối chuỗi với `"/"` hoặc `"\\"` cho các thành phần đường dẫn.
-2. **Không xem `exists` + thao tác kế tiếp là giao dịch nguyên tử:** file có thể thay đổi giữa lúc kiểm tra và sử dụng (TOCTOU). Hãy thực hiện thao tác thật và xử lý `IOException`.
-3. **Không mặc định mọi phép move đều atomic:** `Files.move(..., StandardCopyOption.ATOMIC_MOVE)` có thể không được hỗ trợ giữa các filesystem; phải xử lý `AtomicMoveNotSupportedException` khi cần.
-4. **Không giả định `normalize()` ngăn được path traversal:** đây là chuẩn hóa cú pháp; symbolic link và race vẫn có thể thoát khỏi thư mục dự kiến. Với input không tin cậy, phải kiểm soát phạm vi truy cập thực tế, symlink và quyền file; cân nhắc `toRealPath`/`SecureDirectoryStream` theo ngữ cảnh.
-5. **Đọc nhiều file lớn nên dùng stream/buffer thích hợp:** `readString` và `readAllBytes` tải dữ liệu vào bộ nhớ. Khi kích thước không kiểm soát được, ưu tiên `newBufferedReader`, `newInputStream` hoặc kênh thích hợp và đóng đúng vòng đời.
-6. **File I/O không đồng nhất giữa các máy:** quyền truy cập, case sensitivity, symlink, encoding tên file và độ hỗ trợ metadata phụ thuộc filesystem/provider. Không áp đặt một quy tắc của riêng Windows hoặc Linux cho mọi nơi.
+1. **Do not guess separators:** use `resolve` and `Path` instead of concatenating strings with `"/"` or `"\\"` for path segments.
+2. **Do not treat `exists` + a subsequent operation as an atomic transaction:** the file may change between checking and using (TOCTOU). Perform the actual operation and handle `IOException`.
+3. **Do not assume every move is atomic:** `Files.move(..., StandardCopyOption.ATOMIC_MOVE)` may not be supported across filesystems; handle `AtomicMoveNotSupportedException` when needed.
+4. **Do not assume `normalize()` prevents path traversal:** it is syntactic normalization; symbolic links and race conditions can still escape the intended directory. For untrusted input, control the actual access scope, symlinks, and file permissions; consider `toRealPath`/`SecureDirectoryStream` depending on context.
+5. **Reading large files should use appropriate streams/buffers:** `readString` and `readAllBytes` load data into memory. When size is unbounded, prefer `newBufferedReader`, `newInputStream`, or an appropriate channel and close its lifecycle properly.
+6. **File I/O is not uniform across machines:** access permissions, case sensitivity, symlinks, filename encoding, and metadata support depend on the filesystem/provider. Do not impose Windows-only or Linux-only assumptions everywhere.
 
-## 4. Xử lý ngoại lệ bằng multi-catch và precise rethrow
+## 4. Exception Handling with Multi-Catch and Precise Rethrow
 
-Java 7 thêm cú pháp `catch (A | B e)` để gom những ngoại lệ **không có quan hệ cha–con với nhau** khi cần cùng một chính sách xử lý. Biến `e` trong multi-catch không thể gán lại. Nếu lỗi cần retry, log hoặc chuyển thành lỗi domain theo cách khác nhau, hãy tách catch cho rõ.
+Java 7 added the `catch (A | B e)` syntax to group exceptions **that have no parent–child relationship** when they require the same handling policy. The variable `e` in a multi-catch cannot be reassigned. If errors require different retry logic, logging, or translation into domain errors, split them into separate `catch` blocks for clarity.
 
-Ví dụ Java 17+, method xử lý cả lỗi đọc file và dữ liệu số không hợp lệ:
+Java 17+ example of a method handling both file reading errors and invalid numeric data:
 
 ```java
 import java.io.IOException;
@@ -170,24 +170,24 @@ public class ParseConfig {
                 Files.readString(file, StandardCharsets.UTF_8).trim()
             );
         } catch (IOException | NumberFormatException error) {
-            System.err.println("Không đọc được cổng: " + error.getClass().getSimpleName());
+            System.err.println("Failed to read port: " + error.getClass().getSimpleName());
             return -1;
         }
     }
 }
 ```
 
-Đây là **method minh họa, không có `main`**. `Files.readString` được thêm từ Java 11, còn multi-catch là tính năng Java 7. Trong ứng dụng thật, trả `-1` chỉ hợp lệ nếu đã định nghĩa rõ đó là sentinel; nhiều hệ thống nên ném exception riêng hoặc trả một kết quả biểu thị lỗi để không che giấu nguyên nhân.
+This is an **illustrative method with no `main`**. `Files.readString` was added in Java 11, whereas multi-catch is a Java 7 feature. In real applications, returning `-1` is only valid if explicitly defined as a sentinel; many systems should throw a dedicated exception or return a result representing failure so the root cause is not hidden.
 
-**Precise rethrow:** khi bắt một ngoại lệ chung rồi `throw` lại chính biến bắt mà không gán lại, trình biên dịch có thể suy ra tập ngoại lệ checked cụ thể từ khối `try` thay vì bắt caller phải khai báo `throws Exception` chung chung. Đây là cơ chế kiểm tra kiểu compile-time, không thay đổi đối tượng ngoại lệ tại runtime.
+**Precise rethrow:** when catching a general exception and rethrowing that same caught variable without reassigning it, the compiler can infer the specific set of checked exceptions from the `try` block instead of forcing the caller to declare a broad `throws Exception`. This is a compile-time type-checking mechanism and does not alter the exception object at runtime.
 
-**Tránh:** `catch (Exception e)` rộng và bỏ qua lỗi; multi-catch nhóm những lỗi đòi hỏi xử lý khác nhau; khai báo `IOException | FileNotFoundException` (không hợp lệ vì `FileNotFoundException` kế thừa `IOException`).
+**Avoid:** broad `catch (Exception e)` blocks that swallow errors; multi-catch grouping errors that require different handling; declaring `IOException | FileNotFoundException` (invalid because `FileNotFoundException` extends `IOException`).
 
-## 5. Diamond operator, generic và cú pháp số dễ đọc
+## 5. Diamond Operator, Generics, and Readable Numeric Syntax
 
-### 5.1. Diamond operator
+### 5.1. Diamond Operator
 
-`<>` cho phép compiler suy ra đối số kiểu generic ở biểu thức khởi tạo từ ngữ cảnh, giúp code bớt lặp mà vẫn có kiểm tra kiểu lúc biên dịch.
+`<>` lets the compiler infer generic type arguments in an instantiation expression from context, making code less repetitive while retaining compile-time type checking.
 
 ```java
 import java.util.ArrayList;
@@ -214,11 +214,11 @@ java CollectionsDemo
 [7]
 ```
 
-**Nguồn gốc:** diamond `new HashMap<>()` / `new ArrayList<>()` là Java 7; `computeIfAbsent` và lambda `key -> ...` là Java 8. Generic **không tự làm collection type-safe ở runtime**; type erasure vẫn tồn tại, và dùng raw type/cast sai vẫn có thể tạo lỗi.
+**Origin:** diamond `new HashMap<>()` / `new ArrayList<>()` is from Java 7; `computeIfAbsent` and the lambda `key -> ...` are from Java 8. Generics **do not automatically make collections type-safe at runtime**; type erasure still exists, and using raw types or bad casts can still cause errors.
 
-### 5.2. Binary literal và dấu gạch dưới
+### 5.2. Binary Literals and Underscores
 
-`0b`/`0B` biểu diễn số nguyên nhị phân; `_` có thể phân tách chữ số để dễ đọc. Đều là cú pháp Java 7, vẫn thích hợp cho bitmask, giao thức và hằng số:
+`0b`/`0B` represents binary integer literals; `_` can separate digits for readability. Both are Java 7 syntax and remain well suited for bitmasks, protocols, and constants:
 
 ```java
 int permissionMask = 0b1100_0000;  // 192
@@ -226,22 +226,22 @@ long maxRecords = 1_000_000L;
 boolean highestBitSet = (permissionMask & 0b1000_0000) != 0;
 ```
 
-Dấu `_` **không hợp lệ** ở đầu/cuối literal, sát dấu chấm thập phân hoặc ngay sau tiền tố `0b`/`0x`. Đừng dùng bitmask khi mô hình dữ liệu rõ ràng hơn bằng enum hoặc kiểu domain.
+Underscores `_` are **invalid** at the beginning/end of a literal, adjacent to a decimal point, or immediately after a `0b`/`0x` prefix. Do not use bitmasks when a data model is clearer with an enum or domain type.
 
-## 6. switch với String và cách viết switch hiện đại
+## 6. `switch` with `String` and Modern `switch` Style
 
-Java 7 cho phép `switch` trên `String` (so sánh theo nội dung chuỗi). Tính năng này còn hiệu lực, nhưng **switch expression** và nhãn `case ... ->` là cải tiến từ các phiên bản sau; switch expression được chuẩn hóa từ **Java 14**.
+Java 7 allowed `switch` on `String` (comparing by string content). This feature remains valid, while **switch expressions** and `case ... ->` labels are improvements from later releases; switch expressions were standardized in **Java 14**.
 
-Ví dụ chạy trên Java 17+:
+Example running on Java 17+:
 
 ```java
 public class StringSwitchDemo {
     static String category(String extension) {
         return switch (extension) {
-            case "json", "yaml" -> "Cấu hình";
-            case "csv" -> "Dữ liệu bảng";
-            case "txt" -> "Văn bản";
-            default -> "Khác";
+            case "json", "yaml" -> "Configuration";
+            case "csv" -> "Tabular data";
+            case "txt" -> "Text";
+            default -> "Other";
         };
     }
 
@@ -259,18 +259,18 @@ java StringSwitchDemo
 ```
 
 ```text
-Cấu hình
-Văn bản
-Khác
+Configuration
+Text
+Other
 ```
 
-**Lưu ý:** nhánh `String` phân biệt hoa/thường; dữ liệu `null` phải được xử lý có chủ đích theo phiên bản Java và cú pháp switch đang dùng. Đừng mặc định mọi switch đều nhận `null`. Cú pháp arrow `->` giúp tránh lỗi fall-through vô tình của switch statement cổ điển.
+**Note:** `String` branches are case-sensitive; `null` values must be handled intentionally according to the Java version and switch syntax in use. Do not assume every `switch` accepts `null`. The arrow syntax `->` prevents accidental fall-through bugs of classic switch statements.
 
-## 7. Objects và StandardCharsets: nền tảng nhỏ, tác động lớn
+## 7. `Objects` and `StandardCharsets`: Small Foundations, Big Impact
 
-### 7.1. Kiểm tra null rõ ràng
+### 7.1. Explicit Null Checks
 
-`java.util.Objects` có từ Java 7, với các tiện ích như `requireNonNull`, `equals`, `hash`, `toString`. Ví dụ:
+`java.util.Objects` has existed since Java 7, providing utilities such as `requireNonNull`, `equals`, `hash`, and `toString`. Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -284,21 +284,21 @@ public class EncodingUtil {
 }
 ```
 
-Đây là **class thư viện**, không có `main`. `requireNonNull` giúp báo lỗi sớm tại ranh giới API khi null là không hợp lệ; không thay thế validation về định dạng, độ dài, quyền truy cập hay các ràng buộc nghiệp vụ. `Objects.equals(a, b)` hữu ích khi một trong hai tham chiếu có thể null.
+This is a **library class** with no `main`. `requireNonNull` helps fail fast at API boundaries when null is invalid; it does not replace validation for format, length, permissions, or business rules. `Objects.equals(a, b)` is useful when either reference may be null.
 
-### 7.2. Mã hóa ký tự nhất quán
+### 7.2. Consistent Character Encoding
 
-`StandardCharsets.UTF_8`, `US_ASCII`, `ISO_8859_1`, `UTF_16`... là hằng `Charset` chuẩn có từ Java 7. Chỉ định charset rõ trong file, giao thức, serialization và integration để kết quả dễ dự đoán giữa môi trường chạy. UTF-8 là lựa chọn phổ biến cho văn bản hiện đại, nhưng **đừng thay đổi encoding của dữ liệu/protocol đã có hợp đồng khác**.
+`StandardCharsets.UTF_8`, `US_ASCII`, `ISO_8859_1`, `UTF_16`, etc. are standard `Charset` constants introduced in Java 7. Specify the charset explicitly in files, protocols, serialization, and integrations so results are predictable across runtime environments. UTF-8 is a common choice for modern text, but **do not change the encoding of data/protocols that already have a different contract**.
 
-Java 18 chuẩn hóa mặc định UTF-8 trên nhiều API trong JDK, nhưng code xử lý dữ liệu có hợp đồng encoding vẫn nên ghi charset tường minh khi có thể. Khi thao tác dữ liệu nhị phân, dùng byte stream thay vì tự ép sang chuỗi.
+Java 18 standardized UTF-8 as the default across many JDK APIs, yet code handling data with an encoding contract should still state the charset explicitly whenever possible. When working with binary data, use byte streams instead of forcing conversion to strings.
 
-## 8. Đồng thời: Fork/Join và ThreadLocalRandom vẫn hữu ích
+## 8. Concurrency: Fork/Join and `ThreadLocalRandom` Remain Useful
 
-### 8.1. ForkJoinPool cho bài toán CPU có thể chia nhỏ
+### 8.1. `ForkJoinPool` for Divisible CPU Workloads
 
-`ForkJoinPool`, `RecursiveTask` / `RecursiveAction` xuất hiện từ Java 7. Mô hình *fork/join* tách bài toán thành phần nhỏ, cho các worker xử lý song song rồi kết hợp kết quả. Work-stealing cho phép worker rảnh lấy bớt việc của worker khác.
+`ForkJoinPool`, `RecursiveTask` / `RecursiveAction` appeared in Java 7. The *fork/join* model splits a problem into smaller parts, lets workers process them in parallel, and then combines the results. Work-stealing allows idle workers to pick up work from other workers.
 
-Lưu thành `ForkJoinDemo.java`:
+Save as `ForkJoinDemo.java`:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -352,13 +352,13 @@ java ForkJoinDemo
 5050
 ```
 
-`RecursiveTask<Long>` trả giá trị; `RecursiveAction` dùng khi không cần kết quả. Ví dụ rất nhỏ nên **không có lợi thế hiệu năng** so với vòng lặp tuần tự: chỉ phân việc khi kích thước bài toán, overhead và cách kết hợp kết quả cho phép. Giám sát contention và lựa chọn ngưỡng tách hợp lý.
+`RecursiveTask<Long>` returns a value; `RecursiveAction` is used when no result is needed. This example is very small and therefore **has no performance advantage** over a sequential loop: only parallelize work when problem size, overhead, and result combination justify it. Monitor contention and choose a sensible split threshold.
 
-**Giới hạn:** Fork/Join phù hợp nhất với tính toán CPU chia nhỏ; không lấy nó làm mặc định cho mọi yêu cầu chờ mạng/database. Các lựa chọn hiện đại như `ExecutorService`, `CompletableFuture` (Java 8) hoặc virtual threads (Java 21) phục vụ các bài toán khác nhau; chọn theo đặc tính tác vụ thay vì theo “mới nhất”.
+**Limitations:** Fork/Join is best suited for divisible CPU computation; do not make it the default for every network/database waiting request. Modern options like `ExecutorService`, `CompletableFuture` (Java 8), or virtual threads (Java 21) serve different workloads; choose based on task characteristics rather than "newest."
 
-### 8.2. ThreadLocalRandom
+### 8.2. `ThreadLocalRandom`
 
-`ThreadLocalRandom` (Java 7) tạo số ngẫu nhiên tiện dụng trong môi trường nhiều luồng, giảm cạnh tranh trên nguồn sinh số dùng chung:
+`ThreadLocalRandom` (Java 7) generates random numbers conveniently in multithreaded environments, reducing contention on a shared random generator:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -366,58 +366,58 @@ import java.util.concurrent.ThreadLocalRandom;
 int dice = ThreadLocalRandom.current().nextInt(1, 7); // 1..6
 ```
 
-Đây là **snippet minh họa đặt bên trong method**; kết quả mỗi lần chạy khác nhau. Không dùng `ThreadLocalRandom` để tạo token, mật khẩu, mã OTP hay khóa bí mật: các mục đích bảo mật phải dùng nguồn ngẫu nhiên mật mã phù hợp, như `SecureRandom`.
+This is an **illustrative snippet placed inside a method**; the output differs on each run. Do not use `ThreadLocalRandom` to generate tokens, passwords, OTP codes, or secret keys: security-sensitive purposes must use an appropriate cryptographic random source, such as `SecureRandom`.
 
-### 8.3. MethodHandle và invokedynamic: biết để đọc tài liệu JVM
+### 8.3. `MethodHandle` and `invokedynamic`: Know Them to Read JVM Documentation
 
-Java 7 đưa vào `java.lang.invoke.MethodHandle` và bytecode `invokedynamic`, mở đường cho cơ chế liên kết lời gọi linh hoạt của JVM. Từ Java 8, nhiều biểu thức lambda được triển khai thông qua hạ tầng `invokedynamic`. Đây là **kiến thức nền cho người tìm hiểu JVM, thư viện và framework**, không phải yêu cầu phải tự viết `MethodHandle` để thay lời gọi method thông thường.
+Java 7 introduced `java.lang.invoke.MethodHandle` and the `invokedynamic` bytecode, paving the way for flexible dynamic call linkage on the JVM. Starting in Java 8, many lambda expressions are implemented via the `invokedynamic` infrastructure. This is **background knowledge for understanding the JVM, libraries, and frameworks**, not a requirement to manually write `MethodHandle` instead of normal method calls.
 
-## 9. Phân biệt phần Java 7 và các lớp tiện ích được bổ sung sau
+## 9. Distinguishing Java 7 Parts from Later Utility Additions
 
-| Thành phần / cách viết | Từ phiên bản | Ý nghĩa khi đọc source code hôm nay |
+| Component / Idiom | Since version | Meaning when reading source code today |
 | --- | --- | --- |
-| `try (Resource r = ...)`, `AutoCloseable` | 7 | Cơ chế gốc quản lý tài nguyên |
-| `Path` / `Files` / `StandardCharsets` / `Objects` | 7 | API nền tảng còn dùng |
-| `new HashMap<>()`, `catch (A \| B e)`, `switch` trên String | 7 | Cú pháp vẫn hợp lệ |
-| `ForkJoinPool`, `ThreadLocalRandom` | 7 | Công cụ concurrency phù hợp tình huống |
-| Lambda, Stream, `Map.computeIfAbsent`, `Files.list` | 8 | Có thể kết hợp trên nền Java 7 |
-| Dùng biến effectively final trực tiếp trong `try (resource)` | 9 | Cú pháp TWR mở rộng |
-| `Path.of`, `Files.readString` / `writeString` | 11 | Convenience API trên nền NIO.2 |
-| Switch expression `return switch (...)` | 14 | Cách viết rõ ràng cho switch có kết quả |
-| `Stream.toList` | 16 | Thu thập stream thành danh sách không sửa được |
-| Virtual threads | 21 | Giải pháp khác cho nhiều tác vụ chờ I/O |
+| `try (Resource r = ...)`, `AutoCloseable` | 7 | Core resource management mechanism |
+| `Path` / `Files` / `StandardCharsets` / `Objects` | 7 | Foundational APIs still in use |
+| `new HashMap<>()`, `catch (A \| B e)`, `switch` on String | 7 | Syntax remains valid |
+| `ForkJoinPool`, `ThreadLocalRandom` | 7 | Situation-appropriate concurrency tools |
+| Lambdas, Streams, `Map.computeIfAbsent`, `Files.list` | 8 | Can be combined on top of the Java 7 foundation |
+| Using effectively final variables directly in `try (resource)` | 9 | Extended TWR syntax |
+| `Path.of`, `Files.readString` / `writeString` | 11 | Convenience APIs built on NIO.2 |
+| Switch expression `return switch (...)` | 14 | Clearer style for switches returning a value |
+| `Stream.toList` | 16 | Collects a stream into an unmodifiable list |
+| Virtual threads | 21 | Another solution for many I/O-waiting tasks |
 
-Cột phiên bản chỉ nói **lúc tính năng/API được đưa vào**; việc chọn API cần xét phiên bản JDK của project, hợp đồng dữ liệu, hiệu năng và khả năng bảo trì. Không nên sao chép nguyên một ví dụ JDK 17 rồi kỳ vọng chạy trên `--release 7`.
+The version column only states **when the feature/API was introduced**; choosing an API requires considering the project's JDK version, data contracts, performance, and maintainability. Do not copy a JDK 17 example verbatim and expect it to run on `--release 7`.
 
-## 10. Tình huống thực tế và nguyên tắc chọn giải pháp
+## 10. Practical Scenarios and Solution Selection Principles
 
-**Tình huống A — nhập file cấu hình:** Biểu diễn vị trí bằng `Path`, đọc với `Files` và UTF-8 chỉ định rõ, dùng `try-with-resources` nếu mở reader/stream, xử lý `IOException` riêng với lỗi cú pháp. Với file lớn, xử lý tuần tự thay vì đọc hết vào RAM.
+**Scenario A — importing configuration files:** Represent the location with `Path`, read with `Files` and an explicit UTF-8 charset, use `try-with-resources` if opening a reader/stream, and handle `IOException` separately from syntax errors. For large files, process sequentially instead of loading everything into RAM.
 
-**Tình huống B — xuất báo cáo tạm:** Tạo file tạm bằng `Files.createTempFile`, dùng stream/writer trong `try-with-resources`, dọn file tạm đúng trách nhiệm trong `finally`. Nếu cần thay file đích, xem xét phương án ghi file tạm và move, đồng thời tính đến khả năng move không atomic.
+**Scenario B — exporting temporary reports:** Create a temporary file with `Files.createTempFile`, use the stream/writer inside `try-with-resources`, and clean up the temporary file responsibly in `finally`. If replacing a target file, consider writing to a temporary file and moving it, while accounting for the possibility that the move is not atomic.
 
-**Tình huống C — phân nhóm dữ liệu:** Giữ kiểu `Map<String, List<Item>>` cụ thể, khởi tạo bằng diamond. Dùng `computeIfAbsent` khi JDK hỗ trợ; tránh raw type và unchecked cast nếu có cách giữ generic đầy đủ.
+**Scenario C — grouping data:** Keep concrete types like `Map<String, List<Item>>` and instantiate with diamond syntax. Use `computeIfAbsent` when supported by the JDK; avoid raw types and unchecked casts whenever full generics can be preserved.
 
-**Tình huống D — tính toán nặng:** Đo profile trước; chỉ áp dụng `ForkJoinPool` khi thuật toán thật sự chia nhỏ hiệu quả. Không chọn thread pool cho file/network I/O chỉ vì “xử lý song song” nghe có vẻ nhanh.
+**Scenario D — heavy computation:** Profile first; only apply `ForkJoinPool` when the algorithm actually decomposes effectively. Do not pick a thread pool for file/network I/O simply because "parallel processing" sounds fast.
 
-## 11. Các nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-- **“Java 7 = API lỗi thời”:** sai. Nhiều API từ Java 7 vẫn là nền móng cho ứng dụng Java hiện đại; điều quan trọng là chọn mô hình còn phù hợp.
-- **“try-with-resources bắt hết lỗi”:** sai. Nó quản lý đóng tài nguyên; lỗi đọc/ghi vẫn cần được xử lý hoặc truyền đi, và lỗi đóng có thể nằm trong `getSuppressed()`.
-- **“Path luôn trỏ tới file có thật”:** sai. `Path` có thể chỉ là một đường dẫn chưa tồn tại.
-- **“Files.exists trước rồi write là an toàn”:** sai vì race condition.
-- **“Diamond biến generic thành kiểm tra kiểu runtime”:** sai; generic Java vẫn chịu type erasure.
-- **“Tất cả switch String an toàn với null”:** sai; cần xác định rõ semantic theo ngôn ngữ và JDK sử dụng.
-- **“Mọi API trong ví dụ đều có từ Java 7”:** sai. Ví dụ hiện đại thường kết hợp nền Java 7 với API từ Java 8, 11, 14, 16 trở đi.
-- **“ForkJoinPool phù hợp mọi việc bất đồng bộ”:** sai; nó chủ yếu hữu ích cho chia nhỏ công việc tính toán.
+- **"Java 7 = obsolete APIs":** false. Many APIs from Java 7 remain the backbone of modern Java applications; what matters is choosing models that still fit.
+- **"`try-with-resources` catches all errors":** false. It manages resource closing; read/write errors still need to be handled or propagated, and closing errors may appear in `getSuppressed()`.
+- **"`Path` always points to an existing file":** false. A `Path` can simply represent a path that does not exist yet.
+- **"`Files.exists` before writing is safe":** false due to race conditions.
+- **"Diamond turns generics into runtime type checks":** false; Java generics still undergo type erasure.
+- **"All `String` switches are null-safe":** false; exact semantics must be determined by the language rules and JDK in use.
+- **"Every API in the examples has been around since Java 7":** false. Modern examples frequently combine Java 7 foundations with APIs from Java 8, 11, 14, 16, and beyond.
+- **"`ForkJoinPool` fits every asynchronous task":** false; it is primarily useful for splitting computational workloads.
 
-## 12. Tự kiểm tra và luyện tập
+## 12. Self-Check and Practice
 
-1. Một lỗi xảy ra trong thân `try`, lỗi khác xảy ra trong `close()`: lỗi nào là chính, tìm lỗi còn lại bằng method nào? **Đáp án:** lỗi trong thân `try` là chính; lỗi đóng ở `getSuppressed()`.
-2. `Path.of("logs", "app.log")` có tạo file không? **Đáp án:** không; nó chỉ tạo đối tượng đường dẫn. `Path.of` là API từ Java 11.
-3. `new HashMap<>()` và `map.computeIfAbsent(...)` có xuất hiện cùng phiên bản không? **Đáp án:** không; diamond có từ Java 7, `computeIfAbsent` từ Java 8.
-4. Khi nào dùng `ThreadLocalRandom`, khi nào dùng `SecureRandom`? **Đáp án:** `ThreadLocalRandom` cho giá trị ngẫu nhiên thông thường trong code nhiều luồng; `SecureRandom` cho yêu cầu ngẫu nhiên mật mã.
-5. Tại sao `Files.list(directory)` nên nằm trong `try-with-resources`? **Đáp án:** stream kết quả dùng tài nguyên thư mục cần được đóng.
-6. **Bài thực hành:** Viết chương trình nhận tên file từ tham số dòng lệnh, dùng `Path` và UTF-8 để đếm số dòng, in thông báo rõ khi file vắng mặt hoặc không được đọc; dùng API stream/file reader có vòng đời tài nguyên đúng.
-7. **Bài thực hành:** Viết chương trình phân loại phần mở rộng `"json"` / `"yaml"` / `"txt"` bằng switch expression; thử input viết hoa và `null`, rồi thiết kế quy tắc normalize/validation có chủ ý.
+1. An error occurs inside the `try` body, and another error occurs in `close()`: which error is primary, and which method retrieves the other? **Answer:** the error in the `try` body is primary; the close error is in `getSuppressed()`.
+2. Does `Path.of("logs", "app.log")` create a file? **Answer:** no; it only creates a path object. `Path.of` is an API from Java 11.
+3. Did `new HashMap<>()` and `map.computeIfAbsent(...)` appear in the same version? **Answer:** no; diamond is from Java 7, and `computeIfAbsent` is from Java 8.
+4. When should you use `ThreadLocalRandom`, and when should you use `SecureRandom`? **Answer:** `ThreadLocalRandom` for general random values in multithreaded code; `SecureRandom` for cryptographic randomness requirements.
+5. Why should `Files.list(directory)` be placed inside `try-with-resources`? **Answer:** the resulting stream holds underlying directory resources that must be closed.
+6. **Practice exercise:** Write a program that accepts a filename from command-line arguments, uses `Path` and UTF-8 to count the number of lines, prints a clear message when the file is missing or unreadable, and uses stream/file reader APIs with proper resource lifecycles.
+7. **Practice exercise:** Write a program that classifies `"json"` / `"yaml"` / `"txt"` extensions using a switch expression; test uppercase inputs and `null`, then design deliberate normalization/validation rules.
 
-**Ghi nhớ:** Giá trị lâu dài của Java 7 nằm ở nguyên tắc **đóng tài nguyên đúng vòng đời, thao tác filesystem qua Path/Files, xử lý ngoại lệ có nghĩa, giữ generic rõ ràng và chọn công cụ concurrency đúng bài toán**. Khi dùng JDK hiện đại, tiếp tục kế thừa các nguyên tắc đó với cú pháp/API mới đã được ghi rõ phiên bản.
+**Remember:** The lasting value of Java 7 lies in the principles of **closing resources with proper lifecycles, operating on filesystems via `Path`/`Files`, handling exceptions meaningfully, keeping generics clear, and choosing the right concurrency tool for the problem**. When using a modern JDK, continue carrying forward those principles with newer syntax/APIs whose versions are clearly understood.

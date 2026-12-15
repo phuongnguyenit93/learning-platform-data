@@ -1,115 +1,115 @@
-# Phân biệt hàm băm dữ liệu với lưu mật khẩu (Java 9+)
+# Distinguishing Data Hashing from Password Storage (Java 9+)
 
-Cả việc kiểm tra dữ liệu và xác thực mật khẩu đều có thể dùng các phép toán được gọi chung là “hash”, nhưng **mục tiêu bảo mật khác nhau dẫn đến thuật toán, dữ liệu cần lưu và cách kiểm tra khác nhau**. Với dữ liệu thông thường, ta thường cần hàm băm mật mã nhanh như SHA-256 để tạo một dấu vân tay. Với mật khẩu của người dùng, ta cần **hệ thống băm mật khẩu chuyên dụng** có salt riêng và chi phí tính toán có thể điều chỉnh để làm chậm việc đoán mật khẩu khi cơ sở dữ liệu bị lộ.
+Both data verification and password authentication can involve operations loosely referred to as “hashing”, yet **different security goals lead to different algorithms, stored metadata, and verification steps**. For ordinary data, you typically need a fast cryptographic hash such as SHA-256 to compute a fingerprint. For user passwords, you need a **dedicated password-hashing system** with per-record salts and tunable computational cost to slow down password guessing if the database is leaked.
 
-Bài này thuộc chủ đề **Mật mã chuẩn**. Ví dụ dùng các API JDK hiện hành trong `java.security` và `javax.crypto`; chương trình thực hành yêu cầu Java 17+ vì dùng `HexFormat`, còn các khái niệm và API `MessageDigest`, `SecureRandom`, `SecretKeyFactory`, `PBEKeySpec` áp dụng cho Java 9 và Java hiện đại. Nội dung sử dụng những phương án vẫn được khuyến nghị cho hệ thống mới.
+This lesson belongs to **Standard Cryptography**. Examples use current JDK APIs in `java.security` and `javax.crypto`; the hands-on program requires Java 17+ because it uses `HexFormat`, while the concepts and `MessageDigest`, `SecureRandom`, `SecretKeyFactory`, and `PBEKeySpec` APIs apply to Java 9 and modern Java. The content uses approaches still recommended for new systems.
 
-## 1. Phân biệt hai bài toán trước khi chọn thuật toán
+## 1. Distinguish the Two Problems Before Choosing an Algorithm
 
-**Bài toán A — băm dữ liệu:** Ứng dụng tải một tệp, đồng bộ một payload, kiểm tra nội dung cache hoặc so sánh dữ liệu trước–sau. Nó cần trả lời “hai đầu vào có cùng dấu vân tay mật mã không?”. Dùng `SHA-256(data)` để tính **digest 256 bit**, là 32 byte thường biểu diễn bằng 64 ký tự hexadecimal. Cùng dữ liệu byte cho cùng digest; đổi dù chỉ một byte thường làm digest thay đổi hoàn toàn.
+**Problem A — data hashing:** An application downloads a file, syncs a payload, checks cache content, or compares before-and-after data. It needs to answer: “Do two inputs share the same cryptographic fingerprint?” Use `SHA-256(data)` to compute a **256-bit digest**, which is 32 bytes usually represented as 64 hexadecimal characters. Identical byte inputs produce identical digests; changing even a single byte typically changes the digest completely.
 
-**Bài toán B — lưu mật khẩu:** Ứng dụng cần xác minh người đăng nhập biết bí mật ban đầu mà **không giữ mật khẩu dạng rõ**. Mật khẩu do con người đặt thường dễ đoán hơn khóa ngẫu nhiên. Nếu database bị đánh cắp, kẻ tấn công có thể thử rất nhiều ứng viên offline. Thuật toán SHA-256 vốn được tối ưu chạy nhanh, nên `SHA-256(password)` hoặc `SHA-256(salt || password)` **vẫn không phù hợp** để lưu mật khẩu.
+**Problem B — password storage:** An application needs to verify that a logging-in user knows the original secret **without storing the plaintext password**. Human-chosen passwords are far more predictable than random cryptographic keys. If a database is stolen, an attacker can test enormous candidate lists offline. SHA-256 is intentionally optimized for speed, so `SHA-256(password)` or `SHA-256(salt || password)` **remains unsuitable** for storing passwords.
 
-| Tiêu chí | Hash dữ liệu | Lưu mật khẩu |
+| Criterion | Data Hashing | Password Storage |
 | --- | --- | --- |
-| Đầu vào | Byte của file, thông điệp, bản ghi | Mật khẩu người dùng và salt ngẫu nhiên |
-| Mục tiêu | Nhận biết dữ liệu thay đổi, tạo digest | Xác thực mà không lưu mật khẩu gốc; tăng chi phí đoán offline |
-| Tính toán | **Nhanh** để xử lý được nhiều dữ liệu | **Cố ý tốn CPU/bộ nhớ**, có tham số chi phí |
-| Lựa chọn thông dụng | `SHA-256` qua `MessageDigest` | `Argon2id`; hoặc `PBKDF2-HMAC-SHA256` khi cần giải pháp chuẩn có sẵn trong JDK |
-| Giá trị lưu | Digest (và ngữ cảnh/thuật toán khi cần) | Thuật toán, phiên bản, cost, salt, kết quả dẫn xuất |
-| Khi cần kiểm tra | Hash dữ liệu mới rồi so digest | Đọc salt/cost đã lưu, dẫn xuất lại từ mật khẩu nhập và so kết quả |
-| Có “giải mã” được không? | Không | Không; chỉ tính lại để xác minh |
+| Input | Bytes of a file, message, or record | User password and random salt |
+| Goal | Detect data changes, compute a fingerprint | Authenticate without storing plaintext password; raise offline guessing cost |
+| Computation | **Fast** to handle large volumes of data | **Intentionally CPU/memory expensive**, with a cost parameter |
+| Common choices | `SHA-256` via `MessageDigest` | `Argon2id`; or `PBKDF2-HMAC-SHA256` when a standard built-in JDK option is needed |
+| Stored value | Digest (plus context/algorithm when needed) | Algorithm, version, cost, salt, derived output |
+| Verification | Hash new data and compare digests | Read stored salt/cost, re-derive from entered password, and compare |
+| Reversible / “decryptable”? | No | No; only recomputed for verification |
 
-Hash là phép biến đổi một chiều, **không phải mã hóa**. Không có “khóa giải mã SHA-256”. Tuy nhiên, một chiều không có nghĩa dữ liệu đầu vào ngắn/yếu là an toàn: kẻ tấn công có thể đoán đầu vào, tự hash rồi so kết quả.
+Hashing is a one-way transformation, **not encryption**. There is no “SHA-256 decryption key”. However, being one-way does not make short or weak inputs safe: an attacker can guess inputs, hash them locally, and compare outputs.
 
-## 2. SHA-256 dùng đúng ở đâu?
+## 2. Where Is SHA-256 Used Correctly?
 
-Dạng khái niệm:
+Conceptual model:
 
 ```text
-data bytes ── SHA-256 (nhanh) ──> 32-byte digest
-new bytes  ── SHA-256 (nhanh) ──> 32-byte digest ── so với digest ban đầu
+data bytes ── SHA-256 (fast) ──> 32-byte digest
+new bytes  ── SHA-256 (fast) ──> 32-byte digest ── compare against original digest
 ```
 
-Ví dụ băm chuỗi ASCII `abc` bằng SHA-256:
+Example of hashing the ASCII string `abc` with SHA-256:
 
 ```text
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
 
-Đây là **64 chữ số hex = 256 bit**. Giá trị đó cố định cho cùng chuỗi byte `abc`; khác biệt trong encoding văn bản hoặc ký tự xuống dòng sẽ tạo một đầu vào byte khác. SHA-256 được thiết kế để chống va chạm và khó tìm đầu vào phù hợp từ digest, nhưng đó không thay thế yêu cầu chống thử mật khẩu hàng loạt.
+This is **64 hex digits = 256 bits**. That value is fixed for the byte sequence `abc`; differences in text encoding or line endings produce a different byte input. SHA-256 is designed for collision resistance and preimage resistance, but that does not substitute for defending against bulk password guessing.
 
-Trong Java:
+In Java:
 
 ```java
 byte[] digest = MessageDigest.getInstance("SHA-256").digest(dataBytes);
 ```
 
-Đoạn mã này **chỉ là mảnh tích hợp**: `dataBytes` là mảng byte do ứng dụng cung cấp; cần `import java.security.MessageDigest;`. Đối với file lớn, có thể đọc theo từng buffer và gọi `MessageDigest.update(...)` rồi `digest()` để không cần nạp toàn bộ file vào RAM.
+This code is **only an integration snippet**: `dataBytes` is a byte array supplied by the application, and requires `import java.security.MessageDigest;`. For large files, read in buffered chunks and call `MessageDigest.update(...)` followed by `digest()` so the entire file need not be loaded into RAM.
 
-**Ranh giới an toàn:** SHA-256 thuần không chứng minh ai đã tạo dữ liệu. Nếu đối thủ có thể thay cả file lẫn digest đi kèm, họ chỉ cần tính lại digest mới. Để xác minh *nguồn gốc* hoặc chống giả mạo bởi người không có khóa, dùng **HMAC-SHA-256** với khóa bí mật qua `javax.crypto.Mac`, hoặc dùng **chữ ký số** khi cần xác thực bằng khóa công khai. Đây là bài toán xác thực thông điệp, khác với cả kiểm tra checksum lẫn lưu mật khẩu.
+**Security boundary:** Plain SHA-256 does not prove who created the data. If an adversary can modify both the file and its accompanying digest, they can simply recompute a new digest. To verify *origin* or prevent forgery by anyone without a key, use **HMAC-SHA-256** with a secret key via `javax.crypto.Mac`, or **digital signatures** when public-key verification is required. That is message authentication, distinct from both checksum checking and password storage.
 
-## 3. Vì sao không thể lấy SHA-256 trực tiếp để lưu mật khẩu?
+## 3. Why Can't SHA-256 Be Used Directly for Passwords?
 
-Giả sử hệ thống lưu:
+Suppose a system stores:
 
 ```text
 username = alice
 hash     = SHA-256("MatKhauDeDoan!")
 ```
 
-Nếu database lộ, kẻ tấn công có thể thử danh sách mật khẩu trên GPU/CPU và đối chiếu SHA-256 rất nhanh. Thêm một salt duy nhất ngăn việc tra bảng hash dựng sẵn hoặc dùng chung một kết quả giữa tài khoản, **nhưng SHA-256 vẫn là hàm băm nhanh**. Vì vậy “salt + SHA-256 một lần” không đủ cho kho mật khẩu.
+If the database leaks, an attacker can test password lists on GPUs/CPUs and compute SHA-256 comparisons very rapidly. Adding a unique salt prevents precomputed lookup tables or sharing an identical output across accounts, **but SHA-256 is still a fast hash**. Therefore, “salt + single-pass SHA-256” is insufficient for a password store.
 
-Mục tiêu đúng là:
+The proper target flow is:
 
 ```text
-Đăng ký:
+Registration:
 password + random salt + cost ── password hashing/KDF ──> verifier
-Lưu vào DB: algorithm + cost + salt + verifier
-Không lưu: mật khẩu rõ; khóa/secret không cần thiết cho việc xác minh
+Store in DB: algorithm + cost + salt + verifier
+Do not store: plaintext password; keys/secrets not needed for verification
 
-Đăng nhập:
-password nhập + salt/cost đã lưu ── cùng KDF ──> verifier mới
-so verifier mới với verifier đã lưu ──> hợp lệ / không hợp lệ
+Login:
+entered password + stored salt/cost ── same KDF ──> new verifier
+compare new verifier with stored verifier ──> valid / invalid
 ```
 
-Trong mô hình này:
+In this model:
 
-- **Salt** là chuỗi byte ngẫu nhiên mới cho **mỗi bản ghi mật khẩu**, thường 16 byte (128 bit) trở lên từ `SecureRandom`. Salt **không phải bí mật** và được lưu cạnh verifier. Hai tài khoản dùng cùng mật khẩu vẫn phải có salt khác nhau.
-- **Cost/work factor** tăng lượng tài nguyên cần dùng **cho mỗi lần đoán**. Argon2id còn yêu cầu bộ nhớ đáng kể, gây khó khăn hơn cho kiểu bẻ khóa song song quy mô lớn. PBKDF2 làm chậm bằng nhiều lượt lặp.
-- **Verifier/hash dẫn xuất** là kết quả lưu trong database để so sánh sau này; việc lưu salt và cost không tiết lộ mật khẩu gốc.
-- **Pepper** là bí mật cấp ứng dụng được quản lý tách biệt với kho hash, có thể thêm một lớp phòng vệ nếu cơ sở dữ liệu bị lộ. Pepper không thay thế salt hay KDF, và phải có kế hoạch quản lý khóa, luân chuyển và khôi phục phù hợp.
-- **Mật khẩu mạnh, giới hạn số lần đăng nhập sai, kiểm tra mật khẩu bị lộ, MFA khi phù hợp và TLS** vẫn quan trọng. Hashing chậm chủ yếu giảm tốc tấn công **offline** sau khi DB lộ; giới hạn tốc độ xử lý đăng nhập giảm thử đoán **online**.
+- **Salt** is a fresh random byte sequence generated for **each password record**, typically 16 bytes (128 bits) or more from `SecureRandom`. A salt **is not a secret** and is stored alongside the verifier. Two accounts using the same password must still have different salts.
+- **Cost/work factor** increases the resources required **for each guess**. Argon2id also demands substantial memory, making large-scale parallel cracking much harder. PBKDF2 slows cracking through many iterations.
+- **Verifier/derived hash** is the result saved in the database for later comparison; storing salt and cost does not reveal the original password.
+- **Pepper** is an application-level secret managed separately from the hash store, which can add another layer of defense if the database is compromised. A pepper does not replace a salt or KDF, and requires proper key management, rotation, and recovery planning.
+- **Strong passwords, login-attempt rate limiting, breached-password checks, MFA where appropriate, and TLS** remain essential. Slow hashing primarily slows **offline** attacks after a DB leak; login rate limiting curbs **online** guessing.
 
-Cùng một mật khẩu, cùng thuật toán và cost nhưng **salt khác nhau** sẽ cho hai verifier khác nhau. Khi đăng nhập, **không sinh salt mới** để kiểm tra: phải dùng lại salt nằm trong bản ghi đã lưu. Salt mới chỉ dùng lúc tạo/đổi mật khẩu hoặc khi cần tạo bản ghi mới.
+The same password, algorithm, and cost with **different salts** produce two different verifiers. During login, **never generate a new salt** to verify: you must reuse the salt stored in the existing record. A new salt is generated only when creating/changing a password or creating a new record.
 
-## 4. Chọn cơ chế hiện hành
+## 4. Choosing Modern Mechanisms
 
-| Nhu cầu | Lựa chọn | Lưu ý |
+| Need | Choice | Notes |
 | --- | --- | --- |
-| Hệ thống mới và dùng được thư viện mật mã đã kiểm chứng | **Argon2id** | Ưu tiên cơ chế tốn bộ nhớ; cần thư viện/framework đáng tin cậy vì JDK tiêu chuẩn không cung cấp `Argon2id` như một thuật toán `SecretKeyFactory` phổ quát |
-| Cần API thuần JDK, hoặc giải pháp được phép dùng trong môi trường yêu cầu FIPS phù hợp | **PBKDF2-HMAC-SHA256** | Có sẵn qua `SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")`; đặt iterations đủ cao, đánh giá trên hạ tầng thực |
-| Khó triển khai Argon2id nhưng có thư viện phù hợp | **scrypt** | Lựa chọn memory-hard thay thế; phải cấu hình CPU/bộ nhớ đúng |
-| Băm nội dung để phát hiện khác biệt | **SHA-256** | Tính nhanh; không dùng trực tiếp cho mật khẩu |
-| Kiểm tra tính xác thực thông điệp bằng bí mật chia sẻ | **HMAC-SHA256** | MAC có khóa bí mật; không thay thế password KDF |
+| New system able to use a vetted cryptographic library | **Argon2id** | Prefer a memory-hard scheme; requires a trusted library/framework since the standard JDK does not expose `Argon2id` as a universal `SecretKeyFactory` algorithm |
+| Need pure JDK APIs, or a solution allowed in relevant FIPS environments | **PBKDF2-HMAC-SHA256** | Available via `SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")`; set iterations sufficiently high and benchmark on target infrastructure |
+| Difficult to deploy Argon2id but suitable library available | **scrypt** | Alternative memory-hard option; CPU/memory parameters must be configured properly |
+| Hash content to detect differences | **SHA-256** | Fast computation; never use directly for passwords |
+| Verify message authenticity with a shared secret | **HMAC-SHA256** | Secret-keyed MAC; does not replace a password KDF |
 
-Theo [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), các cấu hình khởi điểm được khuyến nghị khi soạn bài gồm:
+According to the [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), recommended starting configurations at the time of writing include:
 
-- Argon2id: `m=19456 KiB` (19 MiB), `t=2`, `p=1`, hoặc cấu hình tương đương phù hợp máy chủ.
-- PBKDF2-HMAC-SHA256: **ít nhất 600.000 lượt lặp** trong kịch bản dùng PBKDF2, đặc biệt khi cần FIPS-140.
-- Salt: phát sinh ngẫu nhiên riêng cho từng bản ghi; chọn số byte đủ lớn, ví dụ 16 byte.
+- Argon2id: `m=19456 KiB` (19 MiB), `t=2`, `p=1`, or an equivalent server-appropriate configuration.
+- PBKDF2-HMAC-SHA256: **at least 600,000 iterations** in scenarios using PBKDF2, especially where FIPS-140 is required.
+- Salt: generated randomly per record with sufficient byte length, e.g., 16 bytes.
 
-**Đó là điểm khởi đầu, không phải con số bất biến.** Cần benchmark độ trễ đăng nhập, số request đồng thời và giới hạn tài nguyên trên phần cứng thực tế; đánh giá, cập nhật chi phí theo thời gian. Với cấu hình Argon2id, cần tính cả RAM tiêu thụ khi nhiều yêu cầu xác thực chạy song song.
+**These are starting baselines, not immutable constants.** Benchmark login latency, concurrent request volume, and resource limits on real hardware; review and adjust cost parameters over time. With Argon2id, also account for total RAM consumption during concurrent authentication requests.
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) (bản chính thức 2025) cũng yêu cầu mật khẩu lưu dưới dạng salted hash sử dụng một **password hashing scheme phù hợp** và cost được chọn đủ cao để cản đoán offline. Đừng nhầm “HMAC-SHA256” bên trong PBKDF2 với việc gọi HMAC một lần rồi lưu kết quả: **PBKDF2 có vòng lặp và salt riêng**.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) (official 2025 edition) likewise requires passwords to be stored as salted hashes using an **appropriate password hashing scheme** with a cost chosen high enough to resist offline guessing. Do not confuse the “HMAC-SHA256” inside PBKDF2 with calling HMAC once and storing the result: **PBKDF2 uses many iterations and a dedicated salt**.
 
-## 5. Ví dụ Java 17+: hai đầu vào, hai cách băm
+## 5. Java 17+ Example: Two Inputs, Two Hashing Approaches
 
-Ví dụ độc lập dưới đây cho thấy **SHA-256 tạo digest giống nhau với cùng dữ liệu**, trong khi **PBKDF2 với salt mới tạo hai bản ghi khác nhau cho cùng mật khẩu**. Chương trình chỉ in trạng thái boolean và digest của chuỗi công khai `abc`; nó không in mật khẩu, salt, verifier hoặc dữ liệu nhạy cảm.
+The standalone example below demonstrates that **SHA-256 produces identical digests for identical data**, whereas **PBKDF2 with fresh salts produces two distinct records for the same password**. The program prints only boolean statuses and the digest of the public string `abc`; it never prints passwords, salts, verifiers, or sensitive data.
 
-Vì JDK chuẩn có sẵn PBKDF2 nhưng không có Argon2id mặc định, ví dụ dùng `PBKDF2WithHmacSHA256` để thực hành **không cần thư viện ngoài**. Khi xây dựng sản phẩm mới có thể dùng thư viện Argon2id đáng tin cậy theo chính sách hệ thống.
+Because the standard JDK includes PBKDF2 out of the box but not Argon2id by default, the example uses `PBKDF2WithHmacSHA256` so it runs **without external libraries**. New production systems can adopt a trusted Argon2id library per system policy.
 
-Lưu tệp `DataHashVsPasswordDemo.java`:
+Save as `DataHashVsPasswordDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -200,14 +200,14 @@ public class DataHashVsPasswordDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the file's directory:
 
 ```bash
 javac -encoding UTF-8 DataHashVsPasswordDemo.java
 java DataHashVsPasswordDemo
 ```
 
-**Stdout chính xác** (đã kiểm tra bằng JDK 24; kết quả hiển thị giống nhau trên JDK 17+ dù salt ngẫu nhiên):
+**Exact stdout** (tested on JDK 24; output is identical on JDK 17+ despite the random salt):
 
 ```text
 sha256(abc)=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
@@ -218,101 +218,101 @@ passwordWrong=false
 samePasswordNewSalt=true
 ```
 
-Giải thích từng kết quả:
+Explanation of each result:
 
-1. `sha256(abc)` cố định; cùng chuỗi byte luôn tạo một digest giống nhau.
-2. `sameData=true` vì hai thông điệp hoàn toàn giống nhau. `modifiedData=false` vì đổi nội dung từ `invoice=42` thành `invoice=43` đã đổi digest.
-3. `passwordCorrect=true` vì lúc xác minh dùng **salt và iterations lấy từ bản ghi**, dẫn xuất lại ra cùng kết quả.
-4. `passwordWrong=false` vì mật khẩu nhập sai dẫn xuất ra kết quả khác.
-5. `samePasswordNewSalt=true` vì mỗi lần lưu gọi `SecureRandom` tạo salt mới; **không lưu cùng một verifier cố định cho mọi tài khoản cùng mật khẩu**.
+1. `sha256(abc)` is fixed; the same byte sequence always produces the same digest.
+2. `sameData=true` because both messages are identical. `modifiedData=false` because changing the content from `invoice=42` to `invoice=43` changed the digest.
+3. `passwordCorrect=true` because verification used the **salt and iterations read from the record**, deriving the same output.
+4. `passwordWrong=false` because an incorrect password derives a different result.
+5. `samePasswordNewSalt=true` because each save calls `SecureRandom` to create a fresh salt; **never store the same fixed verifier across accounts sharing a password**.
 
-Trong `storePassword`, record có cấu trúc:
+In `storePassword`, the record has the structure:
 
 ```text
 pbkdf2-sha256$600000$<base64-salt>$<base64-verifier>
           │       │              │
-       thuật toán  cost       dữ liệu dẫn xuất
+      algorithm  cost       derived data
 ```
 
-Trong cấu trúc thực tế, nên dùng một chuẩn record/encoder được framework hoặc thư viện hỗ trợ nếu có, thay vì tự đưa format thử nghiệm vào dịch vụ production. **Base64 chỉ là encoding**, không phải mã hóa hay kỹ thuật bảo vệ bí mật. Salt và verifier có thể nằm trong cột text hoặc các trường byte/binary tương ứng của DB. Nên lưu đầy đủ tên thuật toán/phiên bản và tham số để có thể thay đổi thuật toán/cost có kiểm soát.
+In production, prefer a standard record format/encoder supported by your framework or library rather than inventing an ad-hoc format. **Base64 is only an encoding**, not encryption or secret protection. Salt and verifier can be stored in text columns or corresponding byte/binary DB fields. Store full algorithm/version identifiers and parameters so algorithms and costs can be upgraded in a controlled manner.
 
-### Giải thích các API trong ví dụ
+### Explaining the APIs in the Example
 
-- `MessageDigest.getInstance("SHA-256")`: tạo **digest nhanh của dữ liệu**, không được thiết kế để lưu mật khẩu.
-- `SecureRandom.nextBytes(salt)`: tạo salt khó dự đoán, khác nhau ở các lần lưu. Không dùng `Random` hay thời gian hiện tại để tạo salt.
-- `PBEKeySpec(char[], salt, iterations, 256)`: gói mật khẩu, salt, cost và độ dài đầu ra 256 bit cho thao tác derivation.
-- `SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")`: triển khai PBKDF2-HMAC-SHA256 do JDK cung cấp. Khi dùng làm password verifier, lưu giá trị dẫn xuất; **không dùng giá trị này làm khóa mã hóa dữ liệu một cách tùy tiện**.
-- `PBEKeySpec.clearPassword()`: xóa bản sao mật khẩu do spec quản lý sau khi derive. `Arrays.fill(password, '\0')` xóa mảng do ứng dụng sở hữu sau khi dùng; không đảm bảo xóa mọi bản sao do runtime hoặc thư viện khác từng tạo.
-- `Base64`: mã hóa byte thành text an toàn cho lưu trữ; khi verify thì giải mã lại byte.
-- `MessageDigest.isEqual(expected, actual)`: so mảng kết quả dẫn xuất theo cách tránh so sánh byte bằng vòng lặp thông thường; với độ dài verifier đã được kiểm soát, phù hợp cho bước so kết quả. Nó không tự giải quyết rò rỉ thời gian ở toàn bộ luồng đăng nhập.
+- `MessageDigest.getInstance("SHA-256")`: computes a **fast data digest**, not designed for password storage.
+- `SecureRandom.nextBytes(salt)`: generates an unpredictable salt that differs on each save. Never use `Random` or current time to generate salts.
+- `PBEKeySpec(char[], salt, iterations, 256)`: packages password, salt, cost, and 256-bit output length for derivation.
+- `SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")`: JDK-provided PBKDF2-HMAC-SHA256 implementation. When used as a password verifier, store the derived value; **do not casually reuse this value as a data-encryption key**.
+- `PBEKeySpec.clearPassword()`: clears the password copy managed by the spec after derivation. `Arrays.fill(password, '\0')` clears the application-owned array after use; it does not guarantee erasing every copy created by the runtime or other libraries.
+- `Base64`: encodes bytes into storage-safe text; decode back to bytes during verification.
+- `MessageDigest.isEqual(expected, actual)`: compares derived arrays in a way designed to avoid early-exit byte-loop timing differences; with controlled verifier lengths, this is suitable for the comparison step. It does not by itself eliminate timing leaks across the entire login flow.
 
-**Lưu ý về dữ liệu test:** mật khẩu tạo từ chuỗi literal trong `main` chỉ để demo có thể chạy và kiểm thử. Trong ứng dụng thật, nhận mật khẩu từ luồng nhập an toàn; không hardcode, không ghi log và hạn chế giữ mật khẩu dưới dạng `String` bất biến lâu trong bộ nhớ.
+**Note on test data:** creating passwords from string literals in `main` is strictly for runnable demos and tests. In real applications, receive passwords over secure input channels; never hardcode, log, or retain passwords as immutable `String` objects in memory longer than necessary.
 
-## 6. Triển khai vào luồng đăng ký và đăng nhập
+## 6. Implementing Registration and Login Flows
 
-Tách rõ **hai thời điểm**:
+Separate **two distinct phases**:
 
-**Khi đăng ký hoặc đổi mật khẩu:**
+**During registration or password change:**
 
-1. Nhận mật khẩu qua kết nối được bảo vệ; áp dụng chính sách mật khẩu hiện hành và kiểm tra mật khẩu bị lộ khi có khả năng.
-2. Chọn thuật toán đã được phê duyệt. Với Argon2id, dùng implementation được kiểm chứng; với JDK-only PBKDF2, áp dụng cost đã benchmark.
-3. Sinh salt ngẫu nhiên mới **mỗi lần đặt mật khẩu**. Derive verifier bằng mật khẩu, salt và cost.
-4. Lưu `algorithm/version + cost + salt + verifier` cho tài khoản; không lưu password rõ và không dùng một salt toàn ứng dụng.
-5. Hủy hoặc hạn chế vòng đời các buffer nhạy cảm sau khi xử lý; không trả record hash về API client.
+1. Receive the password over a protected connection; enforce current password policy and check against breached passwords when possible.
+2. Select an approved algorithm. For Argon2id, use a vetted implementation; for JDK-only PBKDF2, apply a benchmarked cost.
+3. Generate a fresh random salt **every time a password is set**. Derive the verifier from the password, salt, and cost.
+4. Store `algorithm/version + cost + salt + verifier` for the account; never store plaintext passwords or use an application-wide salt.
+5. Clear or limit the lifetime of sensitive buffers after processing; never return hash records in API responses.
 
-**Khi đăng nhập:**
+**During login:**
 
-1. Lấy record hash của tài khoản qua kênh truy cập DB được bảo vệ.
-2. Parse và **giới hạn giá trị cost và kích thước input** từ record để tránh thao tác quá tốn tài nguyên do dữ liệu sai hoặc bị thao túng.
-3. Dùng đúng salt/cost đã lưu để derive từ mật khẩu đang nhập. **Không sinh salt mới** trong verify.
-4. So hai verifier với API có hành vi thời gian phù hợp, kiểm tra cả đường đi tài khoản không tồn tại và sai mật khẩu để hạn chế side channel; kết hợp rate limit và bảo vệ chống account enumeration.
-5. Nếu xác minh thành công nhưng record còn dùng tham số không còn phù hợp với chính sách hiện hành, tạo lại record bằng salt mới và cost/thuật toán mới theo **kế hoạch migration riêng**. Code demo ở trên chỉ nhận bản ghi PBKDF2 mới có iterations ít nhất 600.000; không triển khai xử lý bản ghi cũ.
+1. Fetch the account's hash record over a protected DB access channel.
+2. Parse and **bound the cost values and input sizes** from the record to prevent excessive resource consumption caused by malformed or tampered records.
+3. Use the stored salt and cost to derive from the submitted password. **Never generate a new salt** during verification.
+4. Compare both verifiers with an API having appropriate timing behavior, and audit both nonexistent-account and wrong-password paths to reduce side channels; combine with rate limiting and account-enumeration protections.
+5. If verification succeeds but the record uses parameters below current policy, regenerate the record with a new salt and updated cost/algorithm under a **dedicated migration plan**. The demo code above only accepts new PBKDF2 records with at least 600,000 iterations and does not implement legacy record migration.
 
-Các giới hạn chi phí trên mỗi phép derive phải cân bằng được hai rủi ro: quá thấp làm attacker đoán offline nhanh; quá cao có thể gây quá tải hệ thống khi nhiều lượt đăng nhập đồng thời. Để tránh DoS, kiểm soát đồng thời, timeout và giới hạn size/cost trong lúc verify theo yêu cầu hệ thống.
+Cost bounds per derivation must balance two risks: too low lets attackers guess offline faster; too high can overload the system during concurrent logins. To prevent DoS, enforce concurrency limits, timeouts, and size/cost bounds during verification according to system requirements.
 
-## 7. Những lỗi thường gặp và cách nhận biết
+## 7. Common Mistakes and How to Spot Them
 
-| Cách làm sai | Vấn đề | Cách đúng |
+| Wrong Practice | Problem | Correct Practice |
 | --- | --- | --- |
-| Lưu `SHA-256(password)` | Hàm băm quá nhanh cho việc chống thử mật khẩu offline | Dùng Argon2id hoặc PBKDF2-HMAC-SHA256 với salt/cost đúng |
-| Chỉ thêm salt vào SHA-256 một lần | Có salt nhưng phép thử vẫn rất rẻ | Dùng thuật toán password hashing/KDF chuyên dụng |
-| Dùng cùng một salt cho mọi người dùng | Hai người cùng mật khẩu có thể tạo dấu vết giống nhau | Salt ngẫu nhiên khác nhau cho từng record |
-| Mỗi lần login lại tạo salt mới | Không khớp verifier cũ nên xác minh luôn thất bại | Đọc salt từ record đã lưu |
-| Hash mật khẩu nhiều lần bằng SHA-256 tự viết vòng lặp | Không có đầy đủ đặc tính/định nghĩa được chuẩn hóa của password KDF | Dùng thư viện/algorithm chuẩn, không tự chế |
-| Lưu `Base64(password)` | Có thể đảo ngược thành password gốc ngay | Chỉ lưu password verifier dẫn xuất |
-| Lưu mật khẩu bằng mã hóa hai chiều để so | Cần giữ khóa giải mã; thêm rủi ro lộ password rõ | Lưu verifier một chiều |
-| Tin rằng SHA-256 của file chứng minh file do bên tin cậy gửi | Kẻ thay file có thể tạo digest mới | HMAC có khóa hoặc chữ ký số |
-| So sánh hash bằng thuật toán tự viết ngắt ngay ở byte đầu khác | Có thể để lộ tín hiệu thời gian | Dùng API so sánh phù hợp; kiểm soát toàn bộ luồng xác thực |
-| Chọn cost theo bản demo rồi dùng vĩnh viễn | Chi phí phần cứng thay đổi và tải production khác môi trường dev | Benchmark, theo dõi và nâng cost định kỳ |
-| Tự viết Argon2id, PBKDF2 hoặc quy tắc kết hợp hash | Khó đánh giá tính đúng và các lỗi bảo mật tinh vi | Dùng JDK provider hoặc thư viện đã được kiểm chứng |
+| Storing `SHA-256(password)` | Hash is too fast to resist offline password guessing | Use Argon2id or PBKDF2-HMAC-SHA256 with proper salt/cost |
+| Adding a salt to single-pass SHA-256 | Salted, yet each guess remains very cheap | Use a dedicated password hashing/KDF algorithm |
+| Using the same salt for all users | Two users with the same password leave identical fingerprints | Generate a distinct random salt per record |
+| Generating a new salt on every login | Never matches the stored verifier, so verification always fails | Read the salt from the stored record |
+| Hashing a password in a hand-rolled SHA-256 loop | Lacks standardized properties and formal definition of a password KDF | Use a standard library/algorithm, never roll your own |
+| Storing `Base64(password)` | Immediately reversible back to the original password | Store only a derived password verifier |
+| Storing passwords with two-way encryption | Requires keeping a decryption key; adds risk of plaintext exposure | Store a one-way verifier |
+| Believing a file's SHA-256 proves a trusted sender | Anyone replacing the file can compute a new digest | Use keyed HMAC or digital signatures |
+| Comparing hashes with a hand-written early-exit loop | Can leak timing signals | Use a proper comparison API and audit the entire auth flow |
+| Picking a demo cost and leaving it unchanged forever | Hardware speeds improve and production load differs from dev | Benchmark, monitor, and raise costs periodically |
+| Implementing Argon2id, PBKDF2, or hash combinations manually | Hard to verify correctness and prone to subtle security bugs | Use a JDK provider or vetted library |
 
-**Không đánh đồng salt và pepper:** salt không bí mật và phải riêng cho từng record; pepper là bí mật ứng dụng, nếu dùng phải nằm ngoài DB hash. Không được thay salt bằng pepper. Khi ứng dụng thực hiện hashing ở server, bảo vệ password trên đường truyền bằng TLS và bảo vệ server, log và backup là các lớp cần thiết khác.
+**Do not conflate salt and pepper:** a salt is non-secret and must be unique per record; a pepper is an application secret and, if used, must live outside the hash database. Never substitute a pepper for a salt. When an application hashes passwords on the server, protecting passwords in transit via TLS and securing servers, logs, and backups remain essential defense layers.
 
-### Trường hợp dữ liệu là mật khẩu nhưng cần hash file?
+### What If the Data Contains Passwords and You Need to Hash a File?
 
-Ví dụ, một chương trình chứa **file cấu hình mật khẩu đã được người dùng tạo**. Nếu chỉ cần biết file có thay đổi so với bản trước, SHA-256 có thể dùng để tính digest toàn bộ **file**; nhưng nếu file bị lộ, nội dung mật khẩu trong đó vẫn có thể bị đọc. Hash nội dung của file **không mã hóa file**. Khi cần bảo vệ tính bí mật của file, phải áp dụng kiểm soát truy cập và mã hóa phù hợp; khi cần lưu giá trị để xác thực người dùng, vẫn phải dùng password hashing.
+For example, suppose a program manages a **user-created password configuration file**. If you only need to detect whether the file changed relative to a previous version, SHA-256 can compute a digest of the entire **file**; however, if the file is exposed, the passwords inside can still be read. Hashing a file's content **does not encrypt the file**. To protect file confidentiality, apply proper access control and encryption; to store credentials for user authentication, you still must use password hashing.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-**Câu 1.** Hai tài khoản cùng mật khẩu có nên lưu cùng chuỗi `SHA-256(password)` không? **Đáp án:** Không. Mỗi password record phải có salt ngẫu nhiên riêng và được dẫn xuất bởi password hashing scheme có cost.
+**Question 1.** Should two accounts with the same password store the same `SHA-256(password)` string? **Answer:** No. Every password record must have its own random salt and be derived using a costed password-hashing scheme.
 
-**Câu 2.** Đã dùng `SHA-256(salt || password)` thì đã đủ an toàn chưa? **Đáp án:** Chưa. Salt giảm lợi thế của bảng tính sẵn nhưng SHA-256 vẫn chạy quá nhanh để cản đoán offline.
+**Question 2.** Is `SHA-256(salt || password)` secure enough? **Answer:** No. A salt defeats precomputed tables, but SHA-256 still runs too fast to resist offline guessing.
 
-**Câu 3.** Khi đăng nhập, có cần tạo salt mới không? **Đáp án:** Không. Dùng lại salt và cost của record đã lưu, tính lại verifier, rồi so kết quả. Salt mới chỉ sinh khi tạo record mới.
+**Question 3.** Do you generate a new salt during login? **Answer:** No. Reuse the salt and cost from the stored record, recompute the verifier, and compare. Fresh salts are generated only when creating a new record.
 
-**Câu 4.** Hệ thống mới muốn dùng thuật toán có khả năng chống đoán bằng GPU tốt hơn thì chọn gì? **Đáp án:** Ưu tiên Argon2id được triển khai qua thư viện uy tín, cấu hình memory/cost theo OWASP và benchmark thực tế.
+**Question 4.** For a new system wanting stronger resistance to GPU cracking, what should you pick? **Answer:** Prefer Argon2id via a reputable library, configuring memory/cost per OWASP guidelines and real benchmarks.
 
-**Câu 5.** Vì sao ví dụ Java dùng PBKDF2 dù Argon2id thường được ưu tiên? **Đáp án:** `PBKDF2WithHmacSHA256` có sẵn trong JDK để demo độc lập; Argon2id cần thư viện ngoài đáng tin cậy. Cả hai là password hashing/KDF có cost, khác với SHA-256 dữ liệu.
+**Question 5.** Why does the Java example use PBKDF2 even though Argon2id is generally preferred? **Answer:** `PBKDF2WithHmacSHA256` is built into the JDK for a standalone demo; Argon2id requires a trusted external library. Both are costed password-hashing/KDF schemes, distinct from SHA-256 data hashing.
 
-**Câu 6.** Một nhà cung cấp gửi file và chuỗi SHA-256 cùng lúc. Chỉ so SHA-256 đã đảm bảo file là của nhà cung cấp chưa? **Đáp án:** Chưa, nếu đối thủ có thể sửa cả file và digest. Cần kênh phân phối digest tin cậy, HMAC hoặc chữ ký số tùy mô hình tin cậy.
+**Question 6.** A vendor sends a file and a SHA-256 string together. Does checking SHA-256 alone guarantee the file came from the vendor? **Answer:** No, if an adversary can alter both the file and the digest. You need a trusted digest distribution channel, HMAC, or a digital signature depending on the trust model.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): lựa chọn Argon2id/scrypt/PBKDF2, salt, pepper, tham số chi phí và nâng cấp.
-- [NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): lưu password chống tấn công offline, salt + cost, thực hành xác thực.
-- [Java SE 21 — `MessageDigest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html): digest và `isEqual`.
-- [Java SE 21 — `SecretKeyFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/SecretKeyFactory.html): API tạo khóa dẫn xuất qua provider.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): selecting Argon2id/scrypt/PBKDF2, salts, peppers, cost parameters, and upgrades.
+- [NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): storing passwords against offline attacks, salt + cost, authentication practices.
+- [Java SE 21 — `MessageDigest`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html): digests and `isEqual`.
+- [Java SE 21 — `SecretKeyFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/SecretKeyFactory.html): provider-based key-derivation API.
 - [Java SE 21 — `PBEKeySpec`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/spec/PBEKeySpec.html): password/salt/iterations/key length.
-- [Java SE 21 — `SecureRandom`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): nguồn salt ngẫu nhiên mật mã.
+- [Java SE 21 — `SecureRandom`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): cryptographic random salt source.
 
-Ghi nhớ để chọn đúng: **SHA-256 trả lời “dữ liệu có cùng dấu vân tay không?”; password hashing trả lời “người đăng nhập có biết đúng mật khẩu không?” trong khi khiến mỗi lần đoán offline tốn chi phí.** Chọn công cụ theo mục tiêu, quản lý salt và cost đúng cách, và luôn kiểm tra bảo mật của toàn bộ luồng xử lý.
+Rule of thumb for choosing correctly: **SHA-256 answers “does the data have the same fingerprint?”; password hashing answers “does the user know the right password?” while making every offline guess expensive.** Pick the tool for the goal, manage salts and costs properly, and always review the security of the entire flow.

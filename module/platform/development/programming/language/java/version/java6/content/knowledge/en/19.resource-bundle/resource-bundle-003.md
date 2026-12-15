@@ -1,50 +1,50 @@
-# Fallback và lựa chọn locale mặc định với ResourceBundle trong Java
+# Fallback and Default Locale Selection with ResourceBundle in Java
 
-## 1. Bài toán: yêu cầu một ngôn ngữ nhưng tài nguyên không đầy đủ
+## 1. The Problem: Requesting a Language with Incomplete Resources
 
-`java.util.ResourceBundle` là API Java SE hiện hành để chọn thông điệp/tài nguyên theo `Locale`. Ứng dụng có thể lưu lời chào, nhãn nút, lỗi kiểm tra dữ liệu hoặc nội dung tương tác trong nhiều bundle thuộc cùng một **family**. Khi người dùng chọn `fr-CA`, ứng dụng nên hiển thị tài nguyên Canada tiếng Pháp nếu có; những key chưa được dịch có thể lấy từ bundle tiếng Pháp chung rồi từ bundle gốc.
+`java.util.ResourceBundle` is the current Java SE API for selecting messages and resources by `Locale`. An application can store greetings, button labels, validation errors, or interactive content across multiple bundles belonging to the same **family**. When a user selects `fr-CA`, the application should display Canadian French resources if available; untranslated keys can fall back to the general French bundle and then to the root bundle.
 
-Nhưng chuyện gì xảy ra khi **không có bất kỳ bundle tiếng Đức nào** cho yêu cầu `de-DE` và JVM đang dùng locale mặc định `en-US`? Theo cơ chế tra cứu thông thường, `ResourceBundle` có thể **chọn bundle tiếng Anh** trước khi trả về bundle gốc. Đây là một fallback hoàn toàn khác với chuyện **một key bị thiếu** trong bundle tiếng Pháp đang chọn.
+But what happens when there is **no German bundle at all** for a `de-DE` request and the JVM is using default locale `en-US`? Under standard lookup rules, `ResourceBundle` may **select the English bundle** before falling back to the root bundle. This is a completely different fallback from **a missing key** inside an already selected French bundle.
 
-Để tránh nhầm lẫn, bài học tách bốn khái niệm:
+To avoid confusion, this lesson separates four concepts:
 
-- **Target/requested locale:** `Locale` mà code truyền cho `ResourceBundle.getBundle(baseName, locale)`, ví dụ `Locale.CANADA_FRENCH`.
-- **JVM default locale:** giá trị `Locale.getDefault()`, thường được JVM lấy từ môi trường lúc khởi động; `getBundle(baseName)` sử dụng giá trị này khi không có đối số `Locale`.
-- **Selected/actual bundle locale:** locale thực của bundle tìm được; xem bằng `bundle.getLocale()`. Nó **có thể khác cả requested lẫn default**.
-- **Parent bundle chain:** chuỗi bundle dùng **để tìm một key** còn thiếu trong bundle đã chọn; ví dụ `Messages_fr_CA → Messages_fr → Messages`.
+- **Target/requested locale:** the `Locale` passed by code to `ResourceBundle.getBundle(baseName, locale)`, e.g., `Locale.CANADA_FRENCH`.
+- **JVM default locale:** the value of `Locale.getDefault()`, typically obtained by the JVM from the environment at startup; `getBundle(baseName)` uses this value when no `Locale` argument is provided.
+- **Selected/actual bundle locale:** the actual locale of the resolved bundle; inspected via `bundle.getLocale()`. It **can differ from both requested and default**.
+- **Parent bundle chain:** the chain of bundles used **to look up a key** missing in the selected bundle; e.g., `Messages_fr_CA → Messages_fr → Messages`.
 
-Hai kiểu fallback quan trọng không giống nhau:
+Two important types of fallback are not the same:
 
-1. **Fallback khi *chọn* bundle:** tìm các tên phù hợp target locale; nếu không có localized bundle, có thể tìm theo JVM default locale, và sau cùng mới dùng root bundle.
-2. **Fallback khi *tra một key*:** sau khi có bundle, `getString(key)` tìm ở bundle ấy và các **parent** của nó; nó **không tự nhảy sang JVM default locale** chỉ vì key không tồn tại trong nhánh đã chọn.
+1. **Fallback when *selecting* a bundle:** searches names matching the target locale; if no localized bundle exists, it may search the JVM default locale, and finally use the root bundle.
+2. **Fallback when *looking up a key*:** once a bundle is selected, `getString(key)` searches that bundle and its **parents**; it **does not jump to the JVM default locale** merely because a key does not exist in the selected branch.
 
-Mục tiêu của một ứng dụng đa ngôn ngữ là lựa chọn target locale có chủ ý, có baseline root bundle rõ ràng và dự đoán được cả hai đường fallback.
+The goal of a multilingual application is deliberate target locale selection, a clear baseline root bundle, and predictable behavior along both fallback paths.
 
-## 2. Các API chính
+## 2. Key APIs
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `Locale.getDefault()` | Lấy default locale chung của JVM |
-| `Locale.setDefault(locale)` | Thay default locale chung của JVM; nên hạn chế dùng trong server nhiều user |
-| `Locale.forLanguageTag("fr-CA")` | Tạo locale từ nhãn BCP 47 |
-| `ResourceBundle.getBundle(baseName)` | Tra family theo default locale hiện tại |
-| `ResourceBundle.getBundle(baseName, locale)` | Tra family theo target locale do caller chọn |
-| `ResourceBundle.getBundle(baseName, locale, loader)` | Tra theo class loader chỉ định khi có lý do quản lý visibility |
-| `ResourceBundle.getBundle(baseName, locale, module)` | Tra bundle nhân danh module chỉ định trong hệ thống JPMS |
-| `ResourceBundle.getBundle(baseName, locale, control)` | Điều khiển cách chọn bundle trên **classpath/unnamed module** |
-| `ResourceBundle.Control.getNoFallbackControl(formats)` | Ngăn fallback sang default locale, không bỏ các bundle cha/root |
-| `ResourceBundle.getLocale()` | Cho biết **locale của bundle được chọn thực tế** |
-| `ResourceBundle.getString(key)` | Lấy string bằng cơ chế tìm key trong bundle và parent chain |
-| `ResourceBundle.containsKey(key)` | Kiểm tra key có thể tìm được trong bundle hoặc parent |
-| `ResourceBundle.keySet()` | Tập các key có thể truy xuất, kể cả inherited keys |
+| `Locale.getDefault()` | Retrieves the JVM-wide default locale |
+| `Locale.setDefault(locale)` | Changes the JVM-wide default locale; should be avoided in multi-user servers |
+| `Locale.forLanguageTag("fr-CA")` | Creates a locale from a BCP 47 tag |
+| `ResourceBundle.getBundle(baseName)` | Looks up a family using the current default locale |
+| `ResourceBundle.getBundle(baseName, locale)` | Looks up a family using the caller-chosen target locale |
+| `ResourceBundle.getBundle(baseName, locale, loader)` | Looks up using a specified class loader when visibility management is needed |
+| `ResourceBundle.getBundle(baseName, locale, module)` | Looks up a bundle on behalf of a specified module in JPMS |
+| `ResourceBundle.getBundle(baseName, locale, control)` | Controls bundle selection on **classpath/unnamed module** |
+| `ResourceBundle.Control.getNoFallbackControl(formats)` | Prevents fallback to the default locale without omitting parent/root bundles |
+| `ResourceBundle.getLocale()` | Reports **the locale of the actually selected bundle** |
+| `ResourceBundle.getString(key)` | Retrieves a string by searching the bundle and its parent chain |
+| `ResourceBundle.containsKey(key)` | Checks whether a key can be found in the bundle or its parents |
+| `ResourceBundle.keySet()` | Set of all retrievable keys, including inherited keys |
 
-Tất cả ví dụ chạy được dưới đây sử dụng **Java 17+** và các API vẫn tồn tại trong Java SE hiện hành. `ResourceBundle`, `Locale`, `PropertyResourceBundle` và `ResourceBundle.Control` đều thuộc module `java.base`; không cần dependency thư viện ngoài để chạy ví dụ classpath.
+All runnable examples below use **Java 17+** and APIs that still exist in modern Java SE. `ResourceBundle`, `Locale`, `PropertyResourceBundle`, and `ResourceBundle.Control` all belong to module `java.base`; no external library dependencies are required to run classpath examples.
 
-**Lưu ý tên package:** `java.util.ResourceBundle` chứa cơ chế lựa chọn bundle; `java.util.Locale` chứa định danh locale; `java.text.MessageFormat` hoặc `NumberFormat` giải quyết các bài toán **định dạng** nội dung khác, không thay thế công việc chọn bundle.
+**Package note:** `java.util.ResourceBundle` handles bundle selection; `java.util.Locale` represents locale identifiers; `java.text.MessageFormat` or `NumberFormat` solves other **formatting** problems and does not replace bundle selection.
 
-## 3. Một family có những file nào?
+## 3. What Files Belong to a Family?
 
-Ví dụ family `Messages` trên classpath:
+Example family `Messages` on the classpath:
 
 ~~~text
 bundle-demo/
@@ -55,35 +55,35 @@ bundle-demo/
 └── Messages_fr_CA.properties
 ~~~
 
-Những file này cùng có **base name** `Messages`; hậu tố thể hiện các locale có bản dịch:
+These files share the **base name** `Messages`; the suffixes indicate the locales that have translations:
 
-| File | Locale của bundle | Chức năng |
+| File | Bundle Locale | Purpose |
 | --- | --- | --- |
-| `Messages.properties` | `Locale.ROOT` | Root bundle, tài nguyên chung/baseline |
-| `Messages_en.properties` | `en` | Bản dịch tiếng Anh |
-| `Messages_fr.properties` | `fr` | Bản dịch tiếng Pháp |
-| `Messages_fr_CA.properties` | `fr-CA` | Bản dịch tiếng Pháp dùng tại Canada |
-| `Messages_de.properties` | Không có trong demo | Dùng để kiểm thử fallback khỏi tiếng Đức |
-| `Messages_en_US.properties` | Không có trong demo | Để thấy `en-US` chọn parent `en` |
+| `Messages.properties` | `Locale.ROOT` | Root bundle, shared/baseline resources |
+| `Messages_en.properties` | `en` | English translation |
+| `Messages_fr.properties` | `fr` | French translation |
+| `Messages_fr_CA.properties` | `fr-CA` | Canadian French translation |
+| `Messages_de.properties` | Absent in demo | Used to test fallback away from German |
+| `Messages_en_US.properties` | Absent in demo | Demonstrates `en-US` selecting parent `en` |
 
-Với bundle trong package `com.example.i18n`, base name là `com.example.i18n.Messages` và các file thường nằm trong đường dẫn classpath `com/example/i18n/Messages*.properties`. Tên bundle **không phải tên file gồm đuôi `.properties`**; phương thức `getBundle(...)` nhận tên family.
+For a bundle in package `com.example.i18n`, the base name is `com.example.i18n.Messages` and files typically reside on the classpath at `com/example/i18n/Messages*.properties`. A bundle name **is not a filename with the `.properties` extension**; `getBundle(...)` takes the family name.
 
-Không có yêu cầu phải tạo đủ mọi ngôn ngữ/quốc gia. Thực tế nên có root bundle chứa **toàn bộ key mặc định** và bổ sung những file locale-specific chỉ chứa phần bản dịch khác baseline. Đây là mẫu giúp giảm lặp, nhưng policy về ngôn ngữ dùng làm baseline phải rõ ràng.
+There is no requirement to create files for every language/country. In practice, you should have a root bundle containing **all default keys** and add locale-specific files containing only translations that differ from the baseline. This pattern reduces duplication, though the policy on which language serves as the baseline must be explicit.
 
-Trong Java hiện đại, file `PropertyResourceBundle` được đọc theo UTF-8 mặc định (với hành vi tương thích encoding được JavaDoc mô tả). Ví dụ dùng giá trị ASCII để đầu ra có thể kiểm thử nhất quán. Khi lưu bản dịch tiếng Việt hoặc tiếng Pháp có dấu, nên sử dụng file UTF-8 và kiểm tra toolchain build không thay encoding.
+In modern Java, `PropertyResourceBundle` files are read as UTF-8 by default (with encoding compatibility behavior described in the Javadoc). Examples use ASCII values so output can be tested consistently. When storing accented Vietnamese or French translations, use UTF-8 files and verify the build toolchain does not alter encoding.
 
-## 4. Cơ chế thứ nhất: tìm bundle ứng với target locale
+## 4. First Mechanism: Finding a Bundle for the Target Locale
 
-### 4.1. Candidate locales cho `fr-CA`
+### 4.1. Candidate Locales for `fr-CA`
 
-Khi gọi:
+When calling:
 
 ~~~java
 ResourceBundle bundle =
         ResourceBundle.getBundle("Messages", Locale.CANADA_FRENCH);
 ~~~
 
-Đây là **snippet trong chương trình** với import `ResourceBundle` và `Locale`. Với family/tập locale demo, các candidate điển hình theo thứ tự:
+This is an **in-program snippet** importing `ResourceBundle` and `Locale`. For the demo family/locale set, typical candidates in order are:
 
 ~~~text
 Messages_fr_CA
@@ -91,65 +91,65 @@ Messages_fr
 Messages
 ~~~
 
-Các candidate này tương ứng:
+These candidates correspond to:
 
 ~~~text
 fr-CA -> fr -> root
 ~~~
 
-Nếu `Messages_fr_CA.properties` tồn tại, nó được chọn làm **bundle chính**. `Messages_fr.properties` và `Messages.properties` có thể được liên kết làm **parent chain** để tìm key chưa có.
+If `Messages_fr_CA.properties` exists, it is selected as the **primary bundle**. `Messages_fr.properties` and `Messages.properties` may be linked as the **parent chain** to resolve missing keys.
 
-Nếu không có `Messages_fr_CA.properties` nhưng có `Messages_fr.properties`, `getBundle(...)` chọn `fr` và trả `bundle.getLocale()` tương ứng `fr`. Không cần sửa requested locale ở ứng dụng để đạt ngôn ngữ chung.
+If `Messages_fr_CA.properties` does not exist but `Messages_fr.properties` does, `getBundle(...)` selects `fr` and returns `bundle.getLocale()` corresponding to `fr`. The application does not need to modify the requested locale to reach the general language.
 
-Thứ tự candidate không phải lúc nào cũng chỉ có dạng `language_country → language → root`. Đối với locale có script, variant hoặc một số locale đặc biệt, `ResourceBundle.Control.getCandidateLocales(...)` có quy tắc thứ tự chi tiết hơn, ví dụ tên có `language_script_country`. Khi cần kiểm tra trường hợp phức tạp như `zh-Hant-TW`, dùng API và JavaDoc thay vì tự ghép chuỗi bằng một quy tắc đơn giản.
+Candidate order is not always simply `language_country → language → root`. For locales with scripts, variants, or special locales, `ResourceBundle.Control.getCandidateLocales(...)` follows more detailed ordering rules, such as names with `language_script_country`. When checking complex cases like `zh-Hant-TW`, use the API and Javadoc rather than manually concatenating strings with a naive rule.
 
-### 4.2. Thấy root bundle chưa chắc đã kết thúc việc chọn bundle
+### 4.2. Finding the Root Bundle May Not End Bundle Selection
 
-Một chi tiết dễ nhầm: nếu không có localized bundle cho target nhưng có `Messages.properties`, mặc định Java **có thể giữ root làm lựa chọn dự phòng** rồi thử các localized bundle của JVM default locale **trước khi** quyết định dùng root.
+An easily overlooked detail: if no localized bundle exists for the target but `Messages.properties` exists, Java by default **may hold root as a fallback option** and then try localized bundles for the JVM default locale **before** deciding to use root.
 
-Ví dụ:
+Example:
 
 ~~~text
 Target locale  = de-DE
 JVM default    = en-US
 
-Có: Messages.properties
-Có: Messages_en.properties
-Không: Messages_de_DE.properties
-Không: Messages_de.properties
-Không: Messages_en_US.properties
+Present: Messages.properties
+Present: Messages_en.properties
+Absent:  Messages_de_DE.properties
+Absent:  Messages_de.properties
+Absent:  Messages_en_US.properties
 ~~~
 
-Đường tìm kiếm mặc định tương đương:
+The default search path is equivalent to:
 
 ~~~text
-Lượt target:
-  Messages_de_DE -> không có
-  Messages_de    -> không có
-  Messages       -> có root, giữ dự phòng
+Target pass:
+  Messages_de_DE -> absent
+  Messages_de    -> absent
+  Messages       -> root found, held in reserve
 
-Lượt fallback sang JVM default en-US:
-  Messages_en_US -> không có
-  Messages_en    -> có -> chọn bundle en
-  Parent của en  -> Messages root
+Fallback pass to JVM default en-US:
+  Messages_en_US -> absent
+  Messages_en    -> found -> select en bundle
+  Parent of en   -> Messages root
 
-Kết quả:
+Result:
   bundle.getLocale() = en
 ~~~
 
-Do đó **`getBundle("Messages", Locale.GERMANY)` không bảo đảm chọn root chỉ vì thiếu file tiếng Đức**. Nếu JVM default `en-US` và có `Messages_en.properties`, tiếng Anh có thể là bundle được chọn.
+Therefore, **`getBundle("Messages", Locale.GERMANY)` does not guarantee selecting root just because German files are missing**. If the JVM default is `en-US` and `Messages_en.properties` exists, English may be the selected bundle.
 
-Điều này hợp lý cho nhiều ứng dụng desktop có default locale được kiểm soát, nhưng có thể gây bất ngờ cho server nhiều tenant khi default locale của host không trùng ngôn ngữ dự phòng của từng user.
+This makes sense for many desktop applications with a controlled default locale, but it can surprise multi-tenant servers when the host's default locale does not match each user's fallback language.
 
-### 4.3. Khi đã tìm thấy localized bundle cho target
+### 4.3. Once a Localized Bundle Is Found for the Target
 
-Nếu request `fr-CA` có `Messages_fr_CA` hoặc chí ít có `Messages_fr`, Java dùng nhánh phù hợp target và parent chain của nhánh ấy. Nó **không cần fallback sang locale mặc định `en-US`** chỉ vì một vài key trong nhánh `fr` không tồn tại.
+If a `fr-CA` request finds `Messages_fr_CA` or at least `Messages_fr`, Java uses the target-matching branch and its parent chain. It **does not fall back to the default locale `en-US`** just because a few keys are missing in the `fr` branch.
 
-Chính khác biệt này giải thích vì sao một bundle `fr-CA` vẫn có thể thiếu key `only_en` dù file `Messages_en.properties` có key ấy. Cơ chế tìm key được mô tả chi tiết ở mục 5.
+This exact distinction explains why a `fr-CA` bundle can still lack the key `only_en` even though `Messages_en.properties` contains it. Key lookup is detailed in Section 5.
 
-## 5. Cơ chế thứ hai: tìm key trong parent chain
+## 5. Second Mechanism: Looking Up Keys in the Parent Chain
 
-Giả sử nội dung file của ví dụ:
+Suppose the example files contain:
 
 ~~~properties
 # Messages.properties
@@ -167,105 +167,105 @@ greeting=Bonjour
 region=Quebec
 ~~~
 
-Khi chương trình gọi `getBundle("Messages", Locale.CANADA_FRENCH)`, bundle đã chọn là `fr-CA`. Những lời gọi tiếp theo có nguồn dữ liệu khác nhau:
+When the program calls `getBundle("Messages", Locale.CANADA_FRENCH)`, the selected bundle is `fr-CA`. Subsequent calls draw from different sources:
 
-| Lời gọi | Giá trị | Lấy từ |
+| Call | Value | Retrieved From |
 | --- | --- | --- |
 | `bundle.getString("region")` | `Quebec` | `Messages_fr_CA` |
 | `bundle.getString("greeting")` | `Bonjour` | `Messages_fr` (parent) |
 | `bundle.getString("shared")` | `Base shared` | `Messages` (root parent) |
 
-Theo JavaDoc, `ResourceBundle.getObject(key)` (và `getString`) tra bundle hiện tại; nếu key không có, nó tìm tiếp các **parent bundle**. Đó là **fallback theo key**.
+Per the Javadoc, `ResourceBundle.getObject(key)` (and `getString`) searches the current bundle; if the key is absent, it continues searching **parent bundles**. That is **per-key fallback**.
 
-Giờ giả sử file `Messages_en.properties` có:
+Now suppose `Messages_en.properties` has:
 
 ~~~properties
 greeting=Hello
 only_en=English only
 ~~~
 
-`fr-CA` không có `only_en`, `fr` cũng không có và root cũng không có. Khi gọi `frCa.getString("only_en")`, Java ném **`MissingResourceException`**. Nó **không tự chạy sang bundle `en`** vì `en` không thuộc parent chain của `fr-CA`.
+`fr-CA` lacks `only_en`, `fr` lacks it, and root lacks it as well. Calling `frCa.getString("only_en")` throws **`MissingResourceException`**. Java **does not jump over to the `en` bundle** because `en` is not in the parent chain of `fr-CA`.
 
-**Kết luận:** “Tôi đã cấu hình default locale tiếng Anh” không đồng nghĩa “mọi key thiếu của tiếng Pháp sẽ tự động lấy bản tiếng Anh”. Muốn fallback **theo key** về một ngôn ngữ cụ thể, bạn phải thiết kế baseline root bundle hoặc một tầng lookup nghiệp vụ bổ sung.
+**Conclusion:** "I configured the default locale to English" does not mean "every missing French key will automatically fall back to English." To fall back **per key** to a specific language, you must design a baseline root bundle or an additional application lookup layer.
 
-### 5.1. Root bundle là fallback theo key dễ dự đoán nhất
+### 5.1. Root Bundle Is the Most Predictable Per-Key Fallback
 
-Nếu root chứa mọi key bắt buộc và mỗi locale-specific file chỉ chứa những bản dịch riêng, việc tìm key tự động đi qua parent chain:
+If root contains every required key and each locale-specific file contains only its own translations, key lookup naturally traverses the parent chain:
 
 ~~~text
-locale-specific value (nếu có)
+locale-specific value (if present)
      |
      v
-language-level value (nếu có)
+language-level value (if present)
      |
      v
 root/default text
 ~~~
 
-Không nên phân phối các key bắt buộc **chỉ** trong `Messages_en.properties` rồi mong ứng dụng tiếng Pháp lấy được chúng khi thiếu. Nếu fallback chuẩn của sản phẩm là tiếng Anh, một cách đơn giản là lưu nội dung baseline tiếng Anh ngay trong `Messages.properties`, hoặc xác định cơ chế fallback ứng dụng riêng và kiểm thử nó.
+Do not place required keys **only** in `Messages_en.properties` and expect a French application to find them when missing. If your product's standard fallback is English, a simple approach is to store the English baseline content directly in `Messages.properties`, or define and test a custom application fallback mechanism.
 
-### 5.2. Kiểm tra sự tồn tại của key
+### 5.2. Checking Key Existence
 
-`bundle.containsKey("greeting")` tính cả các bundle cha, không chỉ key khai báo trực tiếp tại file được chọn. `bundle.keySet()` cũng bao gồm key của parent chain.
+`bundle.containsKey("greeting")` includes parent bundles, not just keys declared directly in the selected file. `bundle.keySet()` also includes keys from the parent chain.
 
-Vì vậy, `containsKey(...)` **không chứng minh một bản dịch dành riêng cho locale này đã tồn tại**. Nếu muốn audit tỷ lệ dịch, cần đọc dữ liệu nguồn hoặc xây công cụ kiểm tra bản dịch theo từng file; việc đếm `keySet()` của bundle đã fallback sẽ đánh giá sai mức hoàn thiện bản địa hóa.
+Therefore, `containsKey(...)` **does not prove that a translation specific to this locale exists**. To audit translation coverage, read the source data directly or build a per-file translation checker; counting `keySet()` on a fallback-enabled bundle misrepresents localization completeness.
 
-Nếu biết key có thể không tồn tại, xử lý `MissingResourceException` (hoặc `containsKey`) một cách rõ ràng; không catch chung mọi `RuntimeException` rồi im lặng trả chuỗi rỗng.
+If you expect a key might not exist, handle `MissingResourceException` (or `containsKey`) explicitly; do not broadly catch `RuntimeException` and silently return an empty string.
 
-## 6. Locale mặc định của JVM: nó được lấy từ đâu và khi nào dùng?
+## 6. JVM Default Locale: Where It Comes From and When It Is Used
 
-### 6.1. `Locale.getDefault()` khác target locale tường minh
+### 6.1. `Locale.getDefault()` Differs from an Explicit Target Locale
 
-Java cung cấp:
+Java provides:
 
 ~~~java
 Locale defaultLocale = Locale.getDefault();
 ResourceBundle automatic = ResourceBundle.getBundle("Messages");
 ~~~
 
-`getBundle(baseName)` tương đương việc yêu cầu family bằng **default locale của JVM hiện tại**, về logic là `ResourceBundle.getBundle(baseName, Locale.getDefault())` trong caller module tương ứng. Default locale thường được xác định từ cấu hình hệ điều hành/môi trường khi JVM khởi động, và có thể thay đổi bởi code gọi `Locale.setDefault(...)`.
+`getBundle(baseName)` is equivalent to requesting the family with the **JVM's current default locale**, logically `ResourceBundle.getBundle(baseName, Locale.getDefault())` in the corresponding caller module. The default locale is typically determined from OS/environment settings when the JVM starts, and can be changed by code calling `Locale.setDefault(...)`.
 
-Mặt khác:
+On the other hand:
 
 ~~~java
 Locale preferred = Locale.forLanguageTag("fr-CA");
 ResourceBundle explicit = ResourceBundle.getBundle("Messages", preferred);
 ~~~
 
-truyền thẳng preference của caller. **Tuy nhiên**, nếu preference này không có localized bundle, mặc định Java **vẫn có thể fallback tới JVM default locale**; truyền target locale không đồng nghĩa vô hiệu hóa fallback mặc định.
+passes the caller's preference directly. **However**, if this preference has no localized bundle, Java by default **can still fall back to the JVM default locale**; passing a target locale does not disable default fallback.
 
-**Khuyến nghị:** Trong backend nhiều user, không dựa vào `Locale.getDefault()` để quyết định ngôn ngữ giao diện của mọi user. Chọn `Locale` cho từng request/session/user trước khi gọi `getBundle(...)`. Đồng thời phải định nghĩa rõ chính sách khi ngôn ngữ đó không có bundle.
+**Recommendation:** In multi-user backends, do not rely on `Locale.getDefault()` to determine the UI language for every user. Choose a `Locale` per request/session/user before calling `getBundle(...)`, and explicitly define the policy when that language has no bundle.
 
-### 6.2. Không sử dụng `Locale.setDefault(...)` để chuyển ngôn ngữ riêng từng request
+### 6.2. Do Not Use `Locale.setDefault(...)` to Switch Language per Request
 
-`Locale.setDefault(locale)` **thay đổi trạng thái toàn cục trong JVM**, có thể ảnh hưởng các thread và library khác. Nếu hai request đồng thời gọi `setDefault(fr)` và `setDefault(en)`, nội dung có thể bị trộn hoặc format thay đổi ngoài ý muốn.
+`Locale.setDefault(locale)` **mutates global state across the JVM**, which can affect other threads and libraries. If two concurrent requests call `setDefault(fr)` and `setDefault(en)`, content may get mixed up or formatting may change unexpectedly.
 
-Ví dụ bài học dùng `setDefault(Locale.US)` **chỉ để làm đầu ra kiểm thử độc lập với thiết lập của máy**. Chương trình lưu default ban đầu và restore trong `finally`; nó là một ví dụ chạy đơn giản, **không phải mẫu code nên đặt trong web service sản xuất**. Trong ứng dụng thật, xác định default product policy bằng cấu hình và truyền locale tường minh; tránh thay global state trong request handler.
+The lesson's example uses `setDefault(Locale.US)` **only to make test output independent of machine settings**. The program saves the original default and restores it in `finally`; it is a simple runnable example, **not a code pattern for a production web service**. In real applications, define the default product policy via configuration and pass locales explicitly; avoid mutating global state in request handlers.
 
-### 6.3. Locale theo `DISPLAY` và `FORMAT` không phải cùng phép chọn
+### 6.3. `DISPLAY` and `FORMAT` Locales Are Not the Same Selection
 
-Java hỗ trợ `Locale.Category.DISPLAY` (cho chuỗi hiển thị giao diện) và `Locale.Category.FORMAT` (ngày, số, tiền tệ...). Có thể gọi `Locale.getDefault(Locale.Category.DISPLAY)` hoặc `Locale.getDefault(Locale.Category.FORMAT)` khi thiết kế một ứng dụng i18n có tách hai yêu cầu.
+Java supports `Locale.Category.DISPLAY` (for UI display strings) and `Locale.Category.FORMAT` (dates, numbers, currencies, etc.). You can call `Locale.getDefault(Locale.Category.DISPLAY)` or `Locale.getDefault(Locale.Category.FORMAT)` when designing an i18n application that separates the two concerns.
 
-**Nhưng `ResourceBundle.getBundle(baseName)` được tài liệu mô tả là dùng `Locale.getDefault()`**, không tự động suy luận toàn bộ chính sách UI từ một category khác. Nếu sản phẩm muốn UI dùng DISPLAY preference, hãy **lấy hoặc cấu hình locale đó và truyền tường minh** vào `getBundle(baseName, locale)`.
+**However, `ResourceBundle.getBundle(baseName)` is documented to use `Locale.getDefault()`**, and does not automatically infer all UI policies from another category. If a product wants UI text to use the DISPLAY preference, **retrieve or configure that locale and pass it explicitly** to `getBundle(baseName, locale)`.
 
-Ví dụ: menu có thể dùng tiếng Pháp trong khi số tiền ở định dạng phù hợp `en-US`. `ResourceBundle` chọn message text; `NumberFormat`/`DateTimeFormatter` format dữ liệu theo locale được truyền riêng.
+For example, menus might use French while currency amounts are formatted for `en-US`. `ResourceBundle` selects message text; `NumberFormat`/`DateTimeFormatter` formats data according to the separately supplied locale.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: chọn bundle, fallback sang default và lookup parent key
+## 7. Complete Java 17+ Example: Bundle Selection, Default Fallback, and Parent Key Lookup
 
-Ví dụ này bao gồm **một file Java và bốn file `.properties`**, không cần Maven/Gradle hay thư viện bên ngoài. Nó minh họa chính xác:
+This example includes **one Java file and four `.properties` files**, requiring no Maven/Gradle or external libraries. It demonstrates precisely:
 
-1. JVM default được đặt tạm thành `en-US` để kết quả kiểm thử cố định.
-2. Yêu cầu `fr-CA` chọn `fr-CA`, key `region` đến từ `fr-CA`, `greeting` từ `fr`, `shared` từ root.
-3. Key `only_en` chỉ có trong tiếng Anh **vẫn thiếu** trong nhánh `fr-CA`.
-4. Yêu cầu `fr-FR` chọn bundle `fr` khi không có bản `fr-FR`.
-5. Yêu cầu `de-DE` chọn tiếng Anh `en` do **fallback default locale**.
-6. Với `ResourceBundle.Control.getNoFallbackControl(...)`, yêu cầu `de-DE` dùng root thay vì `en`.
-7. `getBundle(BASE)` không truyền locale chọn theo default `en-US`, thực tế chọn bundle `en`.
-8. Lấy danh sách candidate locales cho `fr-CA`.
+1. The JVM default is temporarily set to `en-US` so test results are deterministic.
+2. Requesting `fr-CA` selects `fr-CA`; key `region` comes from `fr-CA`, `greeting` from `fr`, and `shared` from root.
+3. Key `only_en`, present only in English, **remains missing** in the `fr-CA` branch.
+4. Requesting `fr-FR` selects bundle `fr` when `fr-FR` is absent.
+5. Requesting `de-DE` selects English `en` due to **default-locale fallback**.
+6. With `ResourceBundle.Control.getNoFallbackControl(...)`, requesting `de-DE` uses root instead of `en`.
+7. `getBundle(BASE)` without a locale uses the default `en-US`, actually selecting bundle `en`.
+8. Retrieving the candidate locale list for `fr-CA`.
 
-Ví dụ chạy ở **classpath/unnamed module** để sử dụng overload có `ResourceBundle.Control`. Phần khác biệt với named modules được giải thích ở mục 9.
+The example runs in the **classpath/unnamed module** to use the `ResourceBundle.Control` overload. Differences with named modules are explained in Section 9.
 
-### 7.1. Tạo đúng cấu trúc file
+### 7.1. Create the Exact File Structure
 
 ~~~text
 bundle-demo/
@@ -302,9 +302,9 @@ greeting=Bonjour
 region=Quebec
 ~~~
 
-**Không tạo `Messages_de.properties`, `Messages_de_DE.properties`, `Messages_fr_FR.properties` hoặc `Messages_en_US.properties`** trong bài demo; việc cố tình thiếu các file ấy tạo ra những trường hợp fallback cần kiểm thử.
+**Do not create `Messages_de.properties`, `Messages_de_DE.properties`, `Messages_fr_FR.properties`, or `Messages_en_US.properties`** in the demo; intentionally omitting those files creates the fallback scenarios being tested.
 
-### 7.2. File Java hoàn chỉnh: `BundleFallbackDemo.java`
+### 7.2. Complete Java File: `BundleFallbackDemo.java`
 
 ~~~java
 import java.util.List;
@@ -378,27 +378,27 @@ public class BundleFallbackDemo {
 }
 ~~~
 
-**Giải thích những phần không hiển nhiên:**
+**Explanation of non-obvious parts:**
 
-- `label(Locale.ROOT)` trả chuỗi `root` để trình bày dễ đọc. `Locale.ROOT.toLanguageTag()` có thể hiển thị khác tên “root” trong console, nên code tách riêng.
-- `optional(...)` bắt đúng `MissingResourceException` cho **một key cố ý không tồn tại** và chuyển thành `<missing>` để demo không dừng. Đây là policy hiển thị riêng của ví dụ, không phải giá trị mặc định của `ResourceBundle`.
-- `try/finally` hoàn lại default locale lúc kết thúc. Điều này chỉ phù hợp với demo single-process; một server không được đổi default locale giữa các request.
-- `ResourceBundle.Control.FORMAT_PROPERTIES` chỉ yêu cầu các file `.properties` ở nhánh kiểm thử no-fallback. Các lời gọi `getBundle(...)` mặc định có thể tìm class-based bundle trước property bundle nếu cả hai cùng tồn tại.
-- `getCandidateLocales(...)` trả danh sách `Locale`; code in ra BCP 47 tags để minh họa thứ tự.
-- Phần giá trị ví dụ đều là ASCII nhằm tránh khác biệt về encoding/console khi copy và chạy, nhưng cơ chế `ResourceBundle` hoạt động với Unicode.
+- `label(Locale.ROOT)` returns the string `root` for readability. `Locale.ROOT.toLanguageTag()` may display differently from "root" in the console, so the code handles it explicitly.
+- `optional(...)` catches specifically `MissingResourceException` for **an intentionally nonexistent key** and maps it to `<missing>` so the demo does not abort. This is an example-specific display policy, not a default behavior of `ResourceBundle`.
+- `try/finally` restores the default locale at the end. This is only suitable for a single-process demo; a server must not mutate the default locale between requests.
+- `ResourceBundle.Control.FORMAT_PROPERTIES` restricts lookup to `.properties` files in the no-fallback test branch. Default `getBundle(...)` calls can search class-based bundles before property bundles if both exist.
+- `getCandidateLocales(...)` returns a list of `Locale`s; the code prints BCP 47 tags to illustrate the order.
+- Example values are all ASCII to avoid encoding/console differences when copying and running, though `ResourceBundle` supports Unicode.
 
-### 7.3. Lệnh biên dịch và chạy
+### 7.3. Compile and Run Commands
 
-Mở terminal trong thư mục `bundle-demo` chứa cả năm file:
+Open a terminal in the `bundle-demo` directory containing all five files:
 
 ~~~sh
 javac --release 17 BundleFallbackDemo.java
 java BundleFallbackDemo
 ~~~
 
-Không thêm package vào class Java trong ví dụ này; file `.properties` và `BundleFallbackDemo.class` cùng nằm ở **classpath hiện tại** khi chạy lệnh từ thư mục đã nêu. Nếu chạy ở một thư mục khác, chỉ rõ `-cp` để cả class và resource file đều nằm trong classpath.
+Do not add a `package` declaration to the Java class in this example; the `.properties` files and `BundleFallbackDemo.class` sit together on the **current classpath** when run from that directory. If running from another directory, specify `-cp` so both class and resource files are on the classpath.
 
-**Stdout chính xác** (đã biên dịch bằng `javac --release 17` và chạy trên JDK 24):
+**Exact stdout** (compiled with `javac --release 17` and run on JDK 24):
 
 ~~~text
 Default: en-US
@@ -416,31 +416,31 @@ No locale selected: en
 fr-CA candidates: [fr-CA, fr, root]
 ~~~
 
-Kết quả có thể tái tạo với các file nguồn **chính xác** đã liệt kê và môi trường Java 17+ tương thích. Không phụ thuộc default locale trước khi chạy vì `main` đặt tạm `Locale.US` và restore sau thử nghiệm.
+The output is reproducible with the **exact** source files listed and a compatible Java 17+ environment. It does not depend on the prior default locale because `main` temporarily sets `Locale.US` and restores it afterward.
 
-### 7.4. Đọc kết quả theo ba tình huống
+### 7.4. Reading the Results Across Three Scenarios
 
-**Tình huống A — target có localized bundle:** `fr-CA` chọn `Messages_fr_CA`. `getLocale()` trả `fr-CA`. Key `greeting` không có ở Canada thì đi tới `Messages_fr`; key `shared` tiếp tục tới root; key `only_en` vẫn thiếu vì `Messages_en` không nằm trên nhánh `fr-CA`.
+**Scenario A — target has a localized bundle:** `fr-CA` selects `Messages_fr_CA`. `getLocale()` returns `fr-CA`. Key `greeting`, absent in Canada, resolves to `Messages_fr`; key `shared` continues to root; key `only_en` remains missing because `Messages_en` is not on the `fr-CA` branch.
 
-**Tình huống B — target không có bản vùng nhưng có bản ngôn ngữ:** `fr-FR` không có file `Messages_fr_FR`, nhưng có `Messages_fr`, nên selected locale là `fr` thay vì `fr-FR`. Đây là fallback **trong chuỗi candidate của target**, không phải chuyển sang JVM default.
+**Scenario B — target lacks regional bundle but has language bundle:** `fr-FR` lacks `Messages_fr_FR`, but `Messages_fr` exists, so the selected locale is `fr` instead of `fr-FR`. This is fallback **within the target's candidate chain**, not switching to the JVM default.
 
-**Tình huống C — không có localized bundle của target:** `de-DE` không có cả `de-DE` lẫn `de`, còn JVM default là `en-US` và có `Messages_en`. Kết quả mặc định chọn `en`, nhưng khi dùng `getNoFallbackControl(FORMAT_PROPERTIES)` thì JVM bỏ bước tìm default `en-US` và dùng root `Messages.properties`.
+**Scenario C — no localized bundle exists for the target:** `de-DE` has neither `de-DE` nor `de`, while the JVM default is `en-US` and `Messages_en` exists. The default lookup picks `en`, whereas using `getNoFallbackControl(FORMAT_PROPERTIES)` skips searching the `en-US` default and uses root `Messages.properties`.
 
-## 8. `getNoFallbackControl`: kiểm soát việc chuyển sang JVM default locale
+## 8. `getNoFallbackControl`: Controlling Fallback to the JVM Default Locale
 
-Trong nhiều sản phẩm, fallback mong muốn là:
+In many products, the desired fallback is:
 
 ~~~text
 requested locale -> requested language -> root baseline
 ~~~
 
-chứ **không phải**:
+rather than:
 
 ~~~text
 requested locale -> requested language -> JVM default language -> root
 ~~~
 
-Trên classpath/unnamed module, có thể dùng `ResourceBundle.Control`:
+On the classpath/unnamed module, you can use `ResourceBundle.Control`:
 
 ~~~java
 ResourceBundle.Control noFallback =
@@ -451,36 +451,36 @@ ResourceBundle bundle = ResourceBundle.getBundle(
         "Messages", requestedLocale, noFallback);
 ~~~
 
-Đây là **snippet** với `requestedLocale` là `Locale` hợp lệ, sử dụng các import `java.util.ResourceBundle` và `java.util.Locale` trong method. `getNoFallbackControl(...)` tạo control mà `getFallbackLocale(...)` trả `null`, từ đó **không thử ngôn ngữ mặc định của JVM** khi thiếu localized bundle được yêu cầu.
+This is a **snippet** with `requestedLocale` as a valid `Locale`, importing `java.util.ResourceBundle` and `java.util.Locale` in the method. `getNoFallbackControl(...)` creates a control whose `getFallbackLocale(...)` returns `null`, thereby **not trying the JVM's default language** when a localized bundle is missing for the request.
 
-**Nó không vô hiệu hóa tất cả fallback.** `getCandidateLocales(...)` vẫn có thể thử `fr-CA → fr → root`. Các key trong bundle đã chọn vẫn có thể đến từ parent chain. Tên API “NoFallback” nói về **bước chuyển từ target locale sang JVM default locale**, không có nghĩa chỉ chấp nhận file exact `Messages_fr_CA`.
+**It does not disable all fallback.** `getCandidateLocales(...)` can still try `fr-CA → fr → root`. Keys in the selected bundle can still come from the parent chain. The API name "NoFallback" refers to **falling back from the target locale to the JVM default locale**, not accepting only the exact `Messages_fr_CA` file.
 
-`FORMAT_PROPERTIES` ở đây làm control chỉ tìm property-based bundle; nếu ứng dụng có cả `ListResourceBundle` bằng class và `.properties`, việc hạn chế format có thể thay đổi bundle được chọn. Muốn hỗ trợ cả hai dạng theo thứ tự mặc định, xem `ResourceBundle.Control.FORMAT_DEFAULT` trong môi trường cho phép control. Không tùy tiện đổi formats khi triển khai logic ứng dụng.
+`FORMAT_PROPERTIES` here restricts the control to property-based bundles; if an application has both `ListResourceBundle` classes and `.properties` files, restricting the format can change which bundle is selected. To support both in default order, see `ResourceBundle.Control.FORMAT_DEFAULT` in environments that allow Control. Do not arbitrarily switch formats when implementing application logic.
 
-### 8.1. Nếu root bundle cũng không có thì sao?
+### 8.1. What If the Root Bundle Is Also Missing?
 
-Khi không có localized bundle phù hợp target, fallback sang default đã bị tắt và root không tồn tại, `getBundle(...)` sẽ **ném `MissingResourceException`**. Đó có thể là hành vi đúng cho cấu hình bắt buộc; không nên bắt lỗi rồi lặng lẽ in nội dung rỗng.
+When no localized bundle matches the target, fallback to default is disabled, and root does not exist, `getBundle(...)` will **throw `MissingResourceException`**. That may be the right behavior for required configuration; do not catch it and silently print empty text.
 
-Với ứng dụng cần luôn hiển thị message, root bundle chứa đủ key thiết yếu là một quyết định tốt. Nhưng muốn tránh việc lộ nội dung chưa được dịch, một số sản phẩm chọn fail-fast trong test/CI thay vì chấp nhận root không điều kiện. Tùy policy, ta có thể kiểm tra `getLocale()` và chặn những fallback không được phép.
+For applications that must always display a message, having a root bundle with all essential keys is a sound choice. However, to prevent exposing untranslated content, some products choose to fail fast in tests/CI rather than accepting root unconditionally. Depending on policy, you can inspect `getLocale()` and block disallowed fallbacks.
 
-### 8.2. Named module: không dùng overload `Control` như classpath demo
+### 8.2. Named Modules: Do Not Use the `Control` Overload Like the Classpath Demo
 
-Các overload `ResourceBundle.getBundle(...)` nhận `ResourceBundle.Control` sẽ ném **`UnsupportedOperationException` khi gọi từ named module**. Vì vậy **đừng bê nguyên snippet no-fallback ở trên vào một class thuộc named module rồi mong hoạt động**.
+`ResourceBundle.getBundle(...)` overloads accepting `ResourceBundle.Control` throw **`UnsupportedOperationException` when called from a named module**. Therefore, **do not copy the no-fallback snippet above directly into a class inside a named module and expect it to work**.
 
-Với JPMS hiện đại:
+In modern JPMS:
 
-- Dùng `getBundle(baseName, locale)` trong caller module hoặc `getBundle(baseName, locale, module)` khi có một module cụ thể.
-- Tổ chức resource bundle trong module hoặc dưới dạng **`ResourceBundleProvider`** service theo hợp đồng module.
-- Quy tắc encapsulation/visibility của resource trong module có thể ảnh hưởng tìm kiếm bundle; cần kiểm tra JavaDoc của `ResourceBundle` về resource access và module path.
-- Nếu sản phẩm cần một fallback policy đặc biệt, triển khai ở **application/service layer** hoặc cơ chế provider phù hợp thay vì phụ thuộc vào `Control` trong named module.
+- Use `getBundle(baseName, locale)` in the caller module or `getBundle(baseName, locale, module)` when targeting a specific module.
+- Organize resource bundles inside modules or via a **`ResourceBundleProvider`** service per the module contract.
+- Resource encapsulation/visibility rules in modules can affect bundle lookup; check the `ResourceBundle` Javadoc on resource access and the module path.
+- If the product requires a special fallback policy, implement it at the **application/service layer** or via an appropriate provider mechanism rather than relying on `Control` in a named module.
 
-`ResourceBundle.Control` vẫn là API hiện hành cho các trường hợp được hỗ trợ như classpath/unnamed module, không phải “API lỗi thời” — chỉ có giới hạn sử dụng theo môi trường JPMS.
+`ResourceBundle.Control` remains a current API for supported contexts like the classpath/unnamed module, not a "legacy API"—it simply has usage boundaries under JPMS.
 
-## 9. Locale mặc định trong ứng dụng đa người dùng: lựa chọn có chủ đích
+## 9. Default Locale in Multi-User Applications: Deliberate Selection
 
-### 9.1. Target locale nên đến từ user preference/session/request
+### 9.1. Target Locale Should Come from User Preference/Session/Request
 
-Một cách chọn locale rõ ràng:
+An explicit way to select a locale:
 
 ~~~java
 Locale requested = Locale.forLanguageTag("vi-VN");
@@ -488,27 +488,27 @@ ResourceBundle messages = ResourceBundle.getBundle(
         "com.example.i18n.Messages", requested);
 ~~~
 
-Đây là **snippet**, giả sử family `com.example.i18n.Messages` được đóng gói trong classpath/module của ứng dụng. Thực tế, preference có thể đến từ cấu hình tài khoản, phiên làm việc hoặc thông tin request đã được xác thực/kiểm tra.
+This is a **snippet**, assuming the `com.example.i18n.Messages` family is packaged on the application's classpath/module. In practice, preferences can come from account settings, user sessions, or validated request attributes.
 
-Nếu ứng dụng nhận HTTP `Accept-Language`, nó phải **parse và chọn locale hỗ trợ** theo policy của ứng dụng trước khi dùng `getBundle(...)`. `ResourceBundle` không phải một máy tự động giải toàn bộ bài toán content negotiation và không tự kết luận những locale product hỗ trợ.
+If an application receives an HTTP `Accept-Language` header, it must **parse and choose a supported locale** per application policy before calling `getBundle(...)`. `ResourceBundle` is not an engine that automatically solves full HTTP content negotiation or infers which locales a product supports.
 
-Ví dụ người dùng muốn `es-MX` nhưng sản phẩm chỉ có `en` và `fr`. Có thể thiết kế bước chọn supported locale thành `en`, thay vì giao thẳng `es-MX` và vô tình phụ thuộc vào JVM default khác nhau trên các server. Sự lựa chọn của product cần được test và log rõ ràng.
+For example, a user wants `es-MX` while the product only supports `en` and `fr`. You can design the supported-locale resolution step to pick `en`, rather than passing `es-MX` directly and accidentally depending on differing JVM defaults across servers. Product choices should be explicitly tested and logged.
 
-### 9.2. Quy ước một fallback cố định của sản phẩm
+### 9.2. Establish a Fixed Product Fallback Convention
 
-Có hai tầng chính sách thường thấy:
+There are two common policy layers:
 
-**Cách 1 — root baseline:** đặt bản nội dung mặc định đã duyệt trong `Messages.properties`. Khi thiếu key ở localized bundle, parent chain tìm tới root. Nếu không muốn fallback sang JVM default khi chọn bundle, dùng no-fallback Control **chỉ khi caller ở unnamed module** hoặc dùng cơ chế ứng dụng phù hợp trong named module.
+**Approach 1 — root baseline:** place vetted default content in `Messages.properties`. When a key is missing in a localized bundle, the parent chain resolves to root. To avoid falling back to the JVM default during bundle selection, use the no-fallback Control **only when the caller is in the unnamed module** or use an appropriate application mechanism in named modules.
 
-**Cách 2 — explicit fallback policy:** khi target không phù hợp, code chọn locale hỗ trợ theo một danh sách ưu tiên do sản phẩm kiểm soát (ví dụ `vi-VN → vi → en-US`). Sau đó tải bundle có target đã chọn. Cần phân biệt “không có bundle được hỗ trợ” với “bundle có nhưng thiếu key”, và có unit test cho từng nhánh.
+**Approach 2 — explicit fallback policy:** when the target has no match, code selects a supported locale from a product-controlled priority list (e.g., `vi-VN → vi → en-US`), then loads the bundle for that selected target. Distinguish "no supported bundle" from "bundle exists but key is missing", and write unit tests for each branch.
 
-Đừng coi `Locale.getDefault()` của server là policy sản phẩm bất biến. Khi tăng số máy, chạy container hoặc thay OS locale, cùng request có thể hiển thị ngôn ngữ khác nếu phụ thuộc trạng thái JVM.
+Do not treat the server's `Locale.getDefault()` as an immutable product policy. Scaling out instances, running containers, or changing OS locales can cause the same request to render a different language if you rely on JVM global state.
 
-### 9.3. Khi nào `getBundle(baseName)` vẫn phù hợp?
+### 9.3. When Is `getBundle(baseName)` Still Appropriate?
 
-Ứng dụng desktop một người dùng, công cụ CLI chạy theo ngôn ngữ môi trường hoặc một tác vụ được cấu hình rõ default locale có thể dùng `getBundle(baseName)` rất tự nhiên. Chỉ cần biết nó **ngầm chọn locale từ JVM**, không phải luôn `Locale.ENGLISH`.
+Single-user desktop applications, CLI tools following the environment's language, or jobs with an explicitly configured default locale can use `getBundle(baseName)` naturally. Just remember it **implicitly selects the JVM locale**, which is not always `Locale.ENGLISH`.
 
-Nếu sản phẩm cần log/metric để debug, ghi nhận cả:
+If the product needs logs/metrics for debugging, record all three:
 
 ~~~text
 requestedLocale = fr-CA
@@ -516,7 +516,7 @@ defaultLocale   = en-US
 selectedLocale  = fr-CA
 ~~~
 
-và khi default fallback xảy ra:
+and when default fallback occurs:
 
 ~~~text
 requestedLocale = de-DE
@@ -524,11 +524,11 @@ defaultLocale   = en-US
 selectedLocale  = en
 ~~~
 
-Đây là **giá trị minh họa từ demo**, không phải một chuẩn log bắt buộc. Thông tin này đặc biệt hữu ích khi điều tra tại sao một user nhìn thấy tiếng Anh trong khi request của họ là tiếng Đức.
+These are **illustrative values from the demo**, not a mandatory logging format. This information is especially helpful when investigating why a user sees English when their request was German.
 
-## 10. Chọn resource bundle và format ngày/số là hai việc độc lập
+## 10. Selecting a Resource Bundle and Formatting Dates/Numbers Are Independent
 
-Giả sử người dùng muốn UI tiếng Pháp nhưng format tiền theo US. Có thể lấy:
+Suppose a user wants a French UI while formatting currency in US dollars. You can obtain:
 
 ~~~java
 ResourceBundle ui = ResourceBundle.getBundle(
@@ -536,49 +536,49 @@ ResourceBundle ui = ResourceBundle.getBundle(
 NumberFormat amounts = NumberFormat.getCurrencyInstance(Locale.US);
 ~~~
 
-Đây là **snippet** trong code có cả `java.util.ResourceBundle` và `java.text.NumberFormat`, với file `Messages*` trên classpath. Một bên chọn **template/nhãn**, bên kia format **số tiền**. Không giả định `ui.getLocale()` sẽ tự biến default locale của `NumberFormat`.
+This is a **snippet** in code having both `java.util.ResourceBundle` and `java.text.NumberFormat`, with `Messages*` files on the classpath. One side selects **templates/labels**, while the other formats **monetary amounts**. Do not assume `ui.getLocale()` automatically changes `NumberFormat`'s default locale.
 
-Tương tự, nếu message chứa tham số, `String.format(...)` hay `MessageFormat` nên có locale **tường minh** khi kết quả ảnh hưởng định dạng số/ngày. `ResourceBundle` không tự động nội địa hóa tất cả argument chỉ vì nó đã chọn bản dịch tiếng Pháp.
+Similarly, if a message contains parameters, `String.format(...)` or `MessageFormat` should receive an **explicit** locale whenever the output affects number/date formatting. `ResourceBundle` does not automatically localize every argument just because it selected a French translation.
 
-Một lưu ý về dữ liệu: nếu muốn format số/ngày theo một locale khác với ngôn ngữ UI, truyền hai locale riêng biệt một cách có chủ đích. Điều này tránh việc bản dịch ngôn ngữ bị ràng buộc ngầm vào một định dạng tiền tệ.
+A data note: if you want to format numbers/dates using a locale different from the UI language, pass two separate locales intentionally. This prevents language translations from being implicitly tied to a currency format.
 
-## 11. Xử lý `MissingResourceException` đúng cách
+## 11. Handling `MissingResourceException` Properly
 
-Có hai lỗi thường bị gọi nhầm là “fallback không hoạt động”:
+Two errors are often mislabeled as "fallback isn't working":
 
-1. **Không tìm thấy bundle family:** sai base name, resource không nằm trên classpath/module path, hoặc không có bất kỳ candidate/root nào phù hợp. `getBundle(...)` có thể ném `MissingResourceException` ngay khi tải.
-2. **Tìm thấy bundle nhưng thiếu key trong toàn bộ parent chain:** `bundle.getString(key)` hoặc `getObject(key)` ném `MissingResourceException` cho key ấy.
+1. **Bundle family not found:** wrong base name, resources missing from classpath/module path, or no matching candidate/root exists. `getBundle(...)` may throw `MissingResourceException` immediately on load.
+2. **Bundle found, but key missing across the entire parent chain:** `bundle.getString(key)` or `getObject(key)` throws `MissingResourceException` for that key.
 
-Để debug, ghi rõ giai đoạn:
+To debug, separate the stages clearly:
 
 ~~~java
 try {
     ResourceBundle b = ResourceBundle.getBundle("Messages", requested);
     String label = b.getString("greeting");
 } catch (MissingResourceException e) {
-    // Phân loại/log lỗi và xử lý theo chính sách sản phẩm.
+    // Classify/log the error and handle according to product policy.
 }
 ~~~
 
-Đây là **snippet** với biến `requested` là `Locale` hợp lệ, không phải chương trình độc lập. Nếu ứng dụng cần hiển thị fallback placeholder, chỉ tạo placeholder ở tầng UI phù hợp. Không catch tất cả `Exception` rồi trả mặc định im lặng: lỗi key thiếu thường phản ánh **chất lượng bản dịch hoặc đóng gói resources**.
+This is a **snippet** with `requested` as a valid `Locale`, not a standalone program. If the application needs to display a fallback placeholder, generate the placeholder only at the appropriate UI layer. Do not catch all `Exception`s and silently return a default: missing-key errors usually indicate **translation quality or resource packaging defects**.
 
-**Kiểm tra `containsKey(...)` cũng không phân biệt key direct với inherited key.** Nếu chính sách sản phẩm bắt buộc mọi locale có đủ 100% key và không fallback, test nên duyệt nguồn resource trực tiếp để kiểm tra completeness, không chỉ gọi `bundle.containsKey(key)`.
+**Checking `containsKey(...)` also does not distinguish direct keys from inherited keys.** If product policy mandates 100% key coverage per locale with no fallback, tests should inspect the raw resource files directly for completeness rather than merely calling `bundle.containsKey(key)`.
 
-### 11.1. `getLocale()` phát hiện fallback khi chọn bundle, không chỉ ra nguồn của từng key
+### 11.1. `getLocale()` Detects Bundle-Selection Fallback, Not Per-Key Origins
 
-Trong demo, `frCa.getLocale()` là `fr-CA`, dù `getString("greeting")` lấy từ `fr` và `getString("shared")` lấy từ root. `getLocale()` chỉ nói về **bundle được chọn chính**, không trả “bundle nguồn của key vừa lookup”.
+In the demo, `frCa.getLocale()` is `fr-CA`, even though `getString("greeting")` comes from `fr` and `getString("shared")` comes from root. `getLocale()` only identifies the **primary selected bundle**, not "the source bundle of the key just looked up."
 
-Nếu cần telemetry “key này được dịch ở cấp nào”, phải thêm kiểm tra ở dữ liệu nguồn hoặc xây một bundle abstraction có metadata riêng. Đừng suy ra mọi key trong `frCa` đều được dịch đặc thù Canada vì `getLocale() == fr-CA`.
+If you need telemetry on "which level translated this key," you must inspect the source data or build a bundle abstraction with dedicated metadata. Do not infer that every key in `frCa` has a Canadian-specific translation just because `getLocale() == fr-CA`.
 
-## 12. File resource, charset và deployment
+## 12. Resource Files, Charsets, and Deployment
 
-### 12.1. UTF-8 trên Java 17+
+### 12.1. UTF-8 on Java 17+
 
-Từ Java SE 9, property resource bundles được đọc theo UTF-8 mặc định; với một số byte sequence không hợp lệ theo UTF-8 có hành vi fallback decoding theo đặc tả `PropertyResourceBundle`. **Không cần ép mọi chữ Unicode thành chuỗi `\uXXXX` chỉ để dùng với Java 17+**. Tuy nhiên khi dùng build tools lọc/merge resource files, cần xác minh charset không bị đổi.
+Since Java SE 9, property resource bundles are read as UTF-8 by default; for invalid UTF-8 byte sequences, fallback decoding behavior applies per the `PropertyResourceBundle` specification. **You do not need to escape every Unicode character as `\uXXXX` just to use Java 17+**. However, when using build tools that filter or merge resource files, verify that the charset is not altered.
 
-Đừng lẫn `PropertyResourceBundle` với hành vi **`Properties.load(InputStream)`** của `java.util.Properties`: những API này có hợp đồng encoding khác nhau. Với dữ liệu trong project, sử dụng cơ chế mà `ResourceBundle` hỗ trợ và test một file tiếng Việt có dấu để đảm bảo toolchain encode/decode đúng.
+Do not confuse `PropertyResourceBundle` with **`Properties.load(InputStream)`** in `java.util.Properties`: those APIs have different encoding contracts. For project data, use the mechanism supported by `ResourceBundle` and test an accented Vietnamese file to verify the toolchain encodes and decodes correctly.
 
-Ví dụ một bundle UTF-8 có thể chứa:
+For example, a UTF-8 bundle can contain:
 
 ~~~properties
 greeting=Xin chào
@@ -586,131 +586,131 @@ button.save=Lưu
 validation.required=Trường này là bắt buộc
 ~~~
 
-Đây là **ví dụ resource minh họa**, không nằm trong năm file của chương trình demo, vì thay file `Messages.properties` sẽ thay output đã kiểm thử.
+This is an **illustrative resource example**, not one of the demo program's five files, because changing `Messages.properties` would alter the verified output.
 
-### 12.2. Classpath versus module path
+### 12.2. Classpath Versus Module Path
 
-Trong classpath, file resource được đặt tại đường dẫn tương ứng base name. Với JAR, các file `com/example/i18n/Messages*.properties` phải thật sự nằm trong JAR dưới thư mục ấy; một path sai hoặc file chưa được đóng gói sẽ dẫn đến missing bundle.
+On the classpath, resource files are placed at paths matching the base name. With JARs, `com/example/i18n/Messages*.properties` must actually reside inside the JAR under that directory; a wrong path or unpackaged file leads to a missing bundle.
 
-Trong named module, bundle còn chịu **quy tắc encapsulation**, module/resource visibility và cách đăng ký provider theo JavaDoc. `getBundle(baseName, locale)` tìm từ caller module, trong khi `getBundle(baseName, locale, module)` cho phép chỉ định module target. Không mặc định rằng một resource được tìm bằng class loader từ bất kỳ module nào cũng đọc được nếu package bị encapsulate.
+In named modules, bundles are also subject to **encapsulation rules**, module/resource visibility, and provider registration per the Javadoc. `getBundle(baseName, locale)` searches from the caller module, whereas `getBundle(baseName, locale, module)` lets you specify a target module. Do not assume a resource accessible via a class loader from any module can be read if its package is encapsulated.
 
-### 12.3. Class-based bundle và properties-based bundle
+### 12.3. Class-Based Bundles and Properties-Based Bundles
 
-`ResourceBundle` có thể sử dụng class-based resource bundle (chẳng hạn subclass của `ListResourceBundle`) hoặc property-based bundle. Trong cơ chế default trên classpath, nếu cùng tên candidate tồn tại cả class và file property, thứ tự formats có thể khiến class-based bundle được chọn trước.
+`ResourceBundle` can use class-based resource bundles (such as `ListResourceBundle` subclasses) or property-based bundles. Under the default classpath mechanism, if both a class and a property file exist for the same candidate name, the format order can cause the class-based bundle to be chosen first.
 
-Ví dụ dùng các file `.properties` và không cung cấp class-based `Messages_xx`, nên kết quả chỉ liên quan những file đã liệt kê. Khi debug một bundle “đọc file nhưng giá trị không như file”, kiểm tra có class-based bundle trùng tên trong classpath hay không.
+The example uses `.properties` files and provides no class-based `Messages_xx`, so results depend only on the listed files. When debugging a bundle that "reads a file yet returns values different from the file," check whether a same-named class-based bundle exists on the classpath.
 
-## 13. Caching, sửa bản dịch và vòng đời
+## 13. Caching, Editing Translations, and Lifecycle
 
-`ResourceBundle.getBundle(...)` **có cache** để tránh tạo lại bundle liên tục. Một số lời gọi có thể dùng lại bundle instance đã được load; cũng có cache cho kết quả tìm kiếm không có bundle. Do đó:
+`ResourceBundle.getBundle(...)` **caches bundles** to avoid repeatedly recreating them. Repeated calls can reuse an already loaded bundle instance; negative lookup results (no bundle found) may also be cached. Consequently:
 
-- **Đừng kỳ vọng chỉ sửa file `Messages_fr.properties` trên đĩa là mọi request đang chạy thấy bản dịch mới ngay**.
-- Với deployment thông thường, phát hành bản dịch mới như một phần artifact, test và restart/redeploy theo workflow.
-- Nếu cần reload động, xem `ResourceBundle.clearCache()` hoặc `clearCache(loader)` trong đúng class loader/context và cân nhắc tính nhất quán của request đang dùng object cũ.
-- Trong môi trường classpath hỗ trợ `Control`, `getTimeToLive` và `needsReload` có thể phục vụ policy cache nâng cao, nhưng cần implementation và test cẩn thận; không dùng như cách khắc phục thiếu file trong deployment.
-- Trong named modules, cơ chế provider/module và cache có những quy tắc riêng; không chuyển nguyên một `Control` từ classpath sang mà bỏ qua `UnsupportedOperationException`.
+- **Do not expect editing `Messages_fr.properties` on disk to make every running request see the new translation immediately.**
+- In typical deployments, ship updated translations as part of the artifact, test them, and restart/redeploy per your workflow.
+- If dynamic reloading is needed, look into `ResourceBundle.clearCache()` or `clearCache(loader)` in the proper class loader/context, and consider consistency for in-flight requests holding older objects.
+- In classpath environments supporting `Control`, `getTimeToLive` and `needsReload` can support advanced cache policies, but require careful implementation and testing; do not treat them as a workaround for missing files in deployment.
+- In named modules, provider/module mechanisms and caching have their own rules; do not port a classpath `Control` verbatim and ignore `UnsupportedOperationException`.
 
-**Không gọi `clearCache()` sau mỗi message lookup**. Việc này làm mất lợi ích cache và có thể tăng tải I/O đáng kể; với app bình thường các resource bundle có lifecycle gắn với artifact/deployment.
+**Do not call `clearCache()` after every message lookup.** Doing so defeats caching and can significantly increase I/O load; in normal apps, resource bundle lifecycles align with artifact/deployment lifecycles.
 
-### 13.1. Cache không có nghĩa fallback locale là một kết quả cố định mãi mãi
+### 13.1. Caching Does Not Mean Fallback Locale Is Permanently Fixed
 
-Kết quả chọn bundle phụ thuộc base name, requested locale, default locale và visibility/loader. Khi thay default locale toàn cục, kết quả tra cứu khác có thể xuất hiện. Tuy nhiên bộ nhớ đệm và các object đã được lấy trước đó vẫn tồn tại trong phạm vi của chúng.
+Bundle selection depends on base name, requested locale, default locale, and visibility/loader. When the global default locale changes, later lookups can yield different results. However, cached entries and previously retrieved objects persist within their respective scopes.
 
-Điều an toàn cho ứng dụng multi-user là **đưa locale vào API nghiệp vụ**, chứ không dựa vào thứ tự các request đã làm thay đổi default locale hay cache.
+The safe approach for multi-user applications is to **pass the locale through business APIs**, rather than relying on the order in which requests happened to alter the default locale or cache.
 
-## 14. Kiểm thử fallback theo ma trận, không chỉ một ngôn ngữ
+## 14. Test Fallback with a Matrix, Not Just One Language
 
-Với bộ resource của demo và default `en-US`:
+With the demo's resources and default `en-US`:
 
-| Requested locale | Bundle được chọn theo lookup mặc định | Một ví dụ giá trị | Lý do |
+| Requested Locale | Bundle Selected by Default Lookup | Sample Value | Reason |
 | --- | --- | --- | --- |
-| `fr-CA` | `fr-CA` | `region=Quebec` | Có file riêng của Canada |
-| `fr-FR` | `fr` | `greeting=Bonjour` | Không có `fr-FR`, có `fr` |
-| `de-DE` | `en` | `greeting=Hello` | Không có `de`, fallback sang JVM default `en-US` rồi tìm `en` |
-| `de-DE` + no-fallback Control | `root` | `greeting=Base hello` | Không thử default locale, còn root |
-| Không truyền locale | `en` | `greeting=Hello` | `Locale.getDefault()` là `en-US`, có parent `en` |
-| `fr-CA`, key `only_en` | **Missing key** | `<missing>` trong wrapper demo | `only_en` không có ở nhánh `fr-CA → fr → root` |
+| `fr-CA` | `fr-CA` | `region=Quebec` | Dedicated Canadian file exists |
+| `fr-FR` | `fr` | `greeting=Bonjour` | No `fr-FR`, `fr` exists |
+| `de-DE` | `en` | `greeting=Hello` | No `de`, falls back to JVM default `en-US` and finds `en` |
+| `de-DE` + no-fallback Control | `root` | `greeting=Base hello` | Does not try default locale; root remains |
+| No locale passed | `en` | `greeting=Hello` | `Locale.getDefault()` is `en-US`, parent `en` exists |
+| `fr-CA`, key `only_en` | **Missing key** | `<missing>` in demo wrapper | `only_en` is not on the `fr-CA → fr → root` branch |
 
-Không đánh đồng việc **fallback sang bundle khác** với **fallback sang key của parent**. Một ma trận test tốt cần kiểm tra cả `getLocale()`, giá trị key, và trường hợp `MissingResourceException`.
+Do not equate **falling back to another bundle** with **falling back to a parent's key**. A good test matrix verifies `getLocale()`, key values, and `MissingResourceException` cases.
 
-Nếu dự án có script hoặc variant, thêm các trường hợp:
+If your project involves scripts or variants, add cases for:
 
-- `zh-Hant-TW` với bundle cho script `Hant` và country `TW`.
-- `sr-Latn` đối với nhóm ngôn ngữ có nhiều hệ chữ.
-- `pt-BR` và `pt-PT` nếu muốn áp dụng ngôn ngữ chung `pt`.
-- `es-MX` khi chỉ có `es`/root, và khi default locale là ngôn ngữ khác.
-- `Locale.ROOT` khi chủ ý muốn baseline bundle.
+- `zh-Hant-TW` with bundles for script `Hant` and country `TW`.
+- `sr-Latn` for language groups with multiple writing systems.
+- `pt-BR` and `pt-PT` when sharing a common `pt` language bundle.
+- `es-MX` when only `es`/root exist and the default locale is a different language.
+- `Locale.ROOT` when intentionally targeting the baseline bundle.
 
-Đừng tự khẳng định chính xác thứ tự candidate cho mọi tổ hợp script/variant khi chưa kiểm tra `Control.getCandidateLocales(...)` theo runtime/Javadoc. Trên named module, dùng kiểm thử tích hợp tài nguyên thật thay vì giả định mọi tính năng của `Control` được hỗ trợ.
+Do not assert exact candidate ordering for every script/variant combination without checking `Control.getCandidateLocales(...)` against the runtime/Javadoc. In named modules, write integration tests with real resources rather than assuming all `Control` features are supported.
 
-## 15. Lỗi phổ biến và cách sửa
+## 15. Common Pitfalls and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `getBundle(baseName)` trong server nhiều user | Mọi request chịu JVM default locale | Truyền locale của user/session/request tường minh |
-| Nghĩ `getBundle(baseName, locale)` không bao giờ fallback tới default | Bất ngờ nhận bundle tiếng khác | Kiểm tra `getLocale()`; định nghĩa fallback policy |
-| Nghĩ root luôn được chọn trước default locale khi target vắng mặt | Đoán sai ngôn ngữ hiển thị | Hiểu root có thể được giữ dự phòng trước khi thử default |
-| Nghĩ thiếu key ở `fr` sẽ tự tìm `en` vì default là `en-US` | `MissingResourceException` | Cung cấp key ở parent/root hoặc policy lookup ứng dụng |
-| Chỉ xem `getLocale()` để đo tỷ lệ dịch đủ | Bỏ sót key lấy từ parent | Audit từng nguồn translation, test keys |
-| Dùng `getNoFallbackControl` và tưởng bỏ cả root/parent chain | Hiểu sai fallback của `ResourceBundle` | Phân biệt default-locale fallback và parent lookup |
-| Gọi overload `Control` từ named module | `UnsupportedOperationException` | API module/provider hoặc service-layer fallback |
-| Dùng `Locale.setDefault` mỗi request | Race condition, ảnh hưởng thread khác | Truyền locale tường minh, tránh global mutable state |
-| Bỏ file `Messages.properties`, không kiểm tra completeness | Lỗi khi không có locale/thiếu key | Tạo baseline bundle và kiểm thử fallback |
-| Dùng đường dẫn `com/foo/Messages` làm baseName tùy tiện | Lookup không đúng cơ chế đặt tên | Dùng tên family đầy đủ dạng `com.foo.Messages` |
-| Sửa file properties trong runtime và kỳ vọng tự reload | Cache trả bundle đã load | Có chiến lược reload/redeploy phù hợp |
-| Phụ thuộc vào system default máy phát triển | CI/container chạy ra ngôn ngữ khác | Test trên locale xác định; config product fallback |
-| Quên kiểm tra package encapsulation trong JPMS | Không tìm được resource | Kiểm tra module boundary/provider, API getBundle đúng |
-| Lấy text bundle rồi tự mặc định format số cùng locale | UI và format không nhất quán | Chọn locale formatting rõ ràng |
-| Đổi encoding file khi build | Text Unicode bị lỗi | UTF-8 theo Java hiện hành, test resource thật |
+| Calling `getBundle(baseName)` in a multi-user server | Every request uses the JVM default locale | Pass the user/session/request locale explicitly |
+| Assuming `getBundle(baseName, locale)` never falls back to default | Unexpectedly receiving another language's bundle | Inspect `getLocale()`; define an explicit fallback policy |
+| Assuming root is always picked before default locale when target is absent | Wrong guess at displayed language | Understand that root can be held provisionally before trying default |
+| Assuming missing keys in `fr` automatically check `en` because default is `en-US` | `MissingResourceException` | Provide keys in parent/root or an app-level lookup policy |
+| Checking only `getLocale()` to measure translation completeness | Overlooking keys inherited from parents | Audit each translation source and test keys |
+| Using `getNoFallbackControl` and thinking it omits root/parent chain | Misunderstanding `ResourceBundle` fallback | Distinguish default-locale fallback from parent lookup |
+| Calling a `Control` overload from a named module | `UnsupportedOperationException` | Use module/provider APIs or service-layer fallback |
+| Calling `Locale.setDefault` per request | Race conditions affecting other threads | Pass locales explicitly; avoid global mutable state |
+| Omitting `Messages.properties` without completeness checks | Errors when locale is missing or keys are absent | Create a baseline bundle and test fallback |
+| Passing path `com/foo/Messages` as baseName arbitrarily | Lookup mismatches naming conventions | Use full family name like `com.foo.Messages` |
+| Editing `.properties` files at runtime and expecting auto-reload | Cache returns already-loaded bundle | Implement a proper reload or redeploy strategy |
+| Relying on dev machine system default | CI/containers run in a different language | Test with fixed locales; configure product fallback |
+| Forgetting to check package encapsulation in JPMS | Resources cannot be found | Check module boundaries/providers and proper `getBundle` API |
+| Taking a text bundle and assuming numbers format in the same locale | Inconsistent UI and formatting | Choose formatting locales explicitly |
+| Altering file encoding during build | Corrupted Unicode text | Use UTF-8 per modern Java; test real resources |
 
-## 16. Câu hỏi và bài tập tự kiểm tra
+## 16. Self-Check Questions and Exercises
 
-**Câu 1.** JVM default `en-US`, có root bundle và `Messages_en.properties`. Nếu yêu cầu `de-DE` nhưng không có file tiếng Đức, bundle nào được chọn theo cơ chế mặc định?
+**Question 1.** The JVM default is `en-US`, and both root and `Messages_en.properties` exist. If `de-DE` is requested with no German files, which bundle is selected by the default mechanism?
 
-**Trả lời:** Có thể chọn `Messages_en`, vì sau khi không tìm thấy localized candidate tiếng Đức, lookup thử **default locale `en-US`** trước khi dùng root đã tìm thấy. Trong bộ file demo, `getLocale()` là `en`.
+**Answer:** `Messages_en` may be selected, because after finding no localized German candidates, lookup tries the **default locale `en-US`** before falling back to the root bundle that was found. In the demo files, `getLocale()` is `en`.
 
-**Câu 2.** `fr-CA` đã chọn `Messages_fr_CA`. Key `greeting` chỉ có trong `Messages_fr`, vậy `getString("greeting")` có trả `Bonjour` không?
+**Question 2.** `fr-CA` selected `Messages_fr_CA`. Key `greeting` exists only in `Messages_fr`; does `getString("greeting")` return `Bonjour`?
 
-**Trả lời:** Có. `Messages_fr` là parent của `Messages_fr_CA` theo candidate chain, nên key được tìm từ parent.
+**Answer:** Yes. `Messages_fr` is the parent of `Messages_fr_CA` in the candidate chain, so the key is resolved from the parent.
 
-**Câu 3.** Key `only_en` chỉ nằm trong `Messages_en.properties`. `fr-CA` có nhận `English only` không, nếu JVM default là `en-US`?
+**Question 3.** Key `only_en` exists only in `Messages_en.properties`. Will `fr-CA` receive `English only` if the JVM default is `en-US`?
 
-**Trả lời:** Không. Sau khi bundle `fr-CA` đã được chọn, key lookup chỉ đi trong `fr-CA → fr → root`. Kết quả là `MissingResourceException` nếu cả ba không có key.
+**Answer:** No. Once the `fr-CA` bundle is selected, key lookup only traverses `fr-CA → fr → root`. The result is `MissingResourceException` if none of the three has the key.
 
-**Câu 4.** `getNoFallbackControl(FORMAT_PROPERTIES)` có bỏ cơ chế parent key lookup hay không?
+**Question 4.** Does `getNoFallbackControl(FORMAT_PROPERTIES)` disable parent-key lookup?
 
-**Trả lời:** Không. Nó bỏ bước **chuyển sang JVM default locale khi chọn bundle**, còn candidate locales và parent chain vẫn hoạt động. Trong demo, `de-DE` dùng root bundle thay vì tiếng Anh.
+**Answer:** No. It disables **falling back to the JVM default locale during bundle selection**, while candidate locales and the parent chain still work. In the demo, `de-DE` uses the root bundle instead of English.
 
-**Câu 5.** Một application chạy dưới named module có thể dùng y nguyên `getBundle(baseName, requested, noFallback)` không?
+**Question 5.** Can an application running in a named module use `getBundle(baseName, requested, noFallback)` as-is?
 
-**Trả lời:** Không. Overload nhận `ResourceBundle.Control` không được hỗ trợ khi caller thuộc named module và có thể ném `UnsupportedOperationException`. Cần dùng API module/resource provider hoặc xây fallback policy của ứng dụng.
+**Answer:** No. Overloads taking `ResourceBundle.Control` are unsupported when the caller is in a named module and may throw `UnsupportedOperationException`. Use module/resource provider APIs or build an application-level fallback policy.
 
-**Câu 6.** `bundle.getLocale()` là `fr-CA`. Có thể kết luận mọi key đã được dịch theo tiếng Pháp Canada không?
+**Question 6.** `bundle.getLocale()` is `fr-CA`. Can you conclude every key has been translated into Canadian French?
 
-**Trả lời:** Không. `getLocale()` cho biết **bundle được chọn**. Key còn có thể đến từ `fr` hoặc root; kiểm tra completeness bằng audit dữ liệu nguồn và test.
+**Answer:** No. `getLocale()` reports the **selected bundle**. Keys may still come from `fr` or root; verify completeness by auditing source data and writing tests.
 
-**Câu 7.** Có nên đổi `Locale.setDefault(Locale.US)` mỗi khi user chuyển trang để buộc fallback về tiếng Anh?
+**Question 7.** Should you call `Locale.setDefault(Locale.US)` whenever a user switches pages to force English fallback?
 
-**Trả lời:** Không trong server nhiều request. `setDefault` thay trạng thái chung toàn JVM, ảnh hưởng request khác. Chọn target locale tường minh và định nghĩa default product policy ở tầng ứng dụng.
+**Answer:** Not in a multi-request server. `setDefault` changes JVM-wide global state and affects other requests. Select the target locale explicitly and define the default product policy at the application layer.
 
-**Câu 8.** Nếu chỉ có `Messages.properties` và không có bản dịch theo locale, sẽ luôn có lỗi?
+**Question 8.** If only `Messages.properties` exists and no locale-specific translations are present, will an error always occur?
 
-**Trả lời:** Không. Root có thể được dùng làm bundle fallback và cung cấp key mặc định. Lỗi xảy ra khi không tìm được bundle cần thiết hoặc key không tồn tại trong root/parent chain, tùy lời gọi.
+**Answer:** No. Root can serve as a fallback bundle and provide default keys. Errors occur when a required bundle cannot be found or a key does not exist in the root/parent chain, depending on the call.
 
-**Câu 9.** ResourceBundle đã chọn tiếng Pháp, số tiền có tự động được format theo `fr-CA` không?
+**Question 9.** ResourceBundle selected French; are monetary amounts automatically formatted for `fr-CA`?
 
-**Trả lời:** Không. Bundle chọn message text, còn số/ngày/tiền tệ được định dạng bởi API chuyên trách với locale được truyền/đặt riêng.
+**Answer:** No. Bundles select message text, whereas numbers, dates, and currencies are formatted by dedicated APIs with explicitly passed/configured locales.
 
-**Câu 10.** Vì sao phải test cả `fr-FR` và `de-DE`?
+**Question 10.** Why test both `fr-FR` and `de-DE`?
 
-**Trả lời:** `fr-FR` kiểm tra fallback **trong target candidate chain** (từ region xuống language), còn `de-DE` kiểm tra fallback **sang JVM default locale** khi không có localized candidate của target. Hai cơ chế khác nhau dễ gây bug nếu chỉ test một locale.
+**Answer:** `fr-FR` tests fallback **within the target candidate chain** (from region to language), while `de-DE` tests fallback **to the JVM default locale** when no localized candidate exists for the target. The two mechanisms differ and easily hide bugs if only one locale is tested.
 
-**Ghi nhớ:** Với `ResourceBundle`, hãy xác định rõ **requested locale**, **JVM default locale**, **selected bundle locale** và **parent chain**. Việc chọn bundle có thể fallback sang default locale nếu thiếu localized candidate; việc tìm key thì chỉ theo parent chain của bundle đã chọn. Sử dụng `getLocale()` để quan sát kết quả, cung cấp root baseline đủ key, tránh dùng `setDefault(...)` cho từng user và lưu ý giới hạn `Control` trong named modules. Đây là cơ chế Java SE hiện hành áp dụng cho hệ thống đa ngôn ngữ.
+**Takeaway:** With `ResourceBundle`, keep **requested locale**, **JVM default locale**, **selected bundle locale**, and **parent chain** clearly distinct. Bundle selection may fall back to the default locale when localized candidates are missing; key lookup only follows the selected bundle's parent chain. Use `getLocale()` to observe results, provide a complete root baseline, avoid `setDefault(...)` per user, and watch the `Control` restriction in named modules. These are the current Java SE mechanisms for multilingual systems.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Oracle Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): default-locale fallback, parent key lookup, cache và named module.
-- [Oracle Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): candidate locales, `getFallbackLocale`, `getNoFallbackControl` và formats.
-- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): `getDefault`, `setDefault`, language tags và locale categories.
-- [Oracle Java SE 26 — `PropertyResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): thuộc tính và decoding của property bundles.
-- [Oracle Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): service provider khi đóng gói các bundle trong JPMS.
+- [Oracle Java SE 26 — `ResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): default-locale fallback, parent key lookup, caching, and named modules.
+- [Oracle Java SE 26 — `ResourceBundle.Control`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): candidate locales, `getFallbackLocale`, `getNoFallbackControl`, and formats.
+- [Oracle Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): `getDefault`, `setDefault`, language tags, and locale categories.
+- [Oracle Java SE 26 — `PropertyResourceBundle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): properties and decoding of property bundles.
+- [Oracle Java SE 26 — `ResourceBundleProvider`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): service provider when packaging bundles in JPMS.

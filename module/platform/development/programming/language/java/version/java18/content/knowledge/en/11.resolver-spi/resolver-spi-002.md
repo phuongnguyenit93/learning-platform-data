@@ -1,12 +1,12 @@
-# `lookupByName(host, policy)`: hợp đồng trả `Stream` địa chỉ và báo `UnknownHostException`
+# `lookupByName(host, policy)`: Returning an Address `Stream` and Reporting `UnknownHostException`
 
-> **Phạm vi:** Bài thuộc chương **Resolver SPI** của Java 18 (JEP 418). API `java.net.spi.InetAddressResolver` vẫn hữu ích trên JDK hiện đại để ứng dụng tùy biến cách phân giải hostname thành IP. Trọng tâm là hợp đồng **forward lookup** của `lookupByName(String, LookupPolicy)`, cách lọc/sắp xếp địa chỉ, và cách báo lỗi chính xác. Ví dụ chỉ dùng API đã có từ JDK 18, tránh cơ chế nội bộ hoặc lỗi thời.
+> **Scope:** This lesson belongs to the **Resolver SPI** chapter of Java 18 (JEP 418). The `java.net.spi.InetAddressResolver` API remains useful on modern JDKs for applications to customize how hostnames are resolved into IPs. The focus is on the **forward lookup** contract of `lookupByName(String, LookupPolicy)`, how to filter/order addresses, and how to report errors accurately. Examples use only APIs available since JDK 18, avoiding internal or deprecated mechanisms.
 
-## 1. `lookupByName` nằm ở đâu trong quá trình phân giải tên?
+## 1. Where Does `lookupByName` Fit in Name Resolution?
 
-Khi mã ứng dụng gọi `InetAddress.getByName("api.example.com")` hoặc `InetAddress.getAllByName("api.example.com")`, JDK có thể sử dụng resolver cấp JVM để tìm các địa chỉ IP phù hợp. JEP 418 mở rộng `InetAddress` bằng service-provider interface (SPI), cho phép đăng ký `InetAddressResolverProvider` để cung cấp một triển khai `InetAddressResolver` riêng.
+When application code calls `InetAddress.getByName("api.example.com")` or `InetAddress.getAllByName("api.example.com")`, the JDK may use the JVM-level resolver to find matching IP addresses. JEP 418 extends `InetAddress` with a service-provider interface (SPI), allowing you to register an `InetAddressResolverProvider` to supply a custom `InetAddressResolver` implementation.
 
-Trong interface `java.net.spi.InetAddressResolver`, phương thức phân giải thuận có chữ ký:
+In the `java.net.spi.InetAddressResolver` interface, the forward resolution method has the signature:
 
 ~~~java
 Stream<InetAddress> lookupByName(
@@ -15,101 +15,101 @@ Stream<InetAddress> lookupByName(
         throws UnknownHostException;
 ~~~
 
-Ví dụ tình huống: một hệ thống chạy thử cần ánh xạ hostname `api.lab.invalid` đến địa chỉ IP kiểm thử do ứng dụng kiểm soát. Resolver có thể trả về bản ghi IPv4/IPv6 từ dữ liệu nội bộ, nhưng phải tuân thủ đúng hợp đồng mà `InetAddress` mong đợi.
+Example scenario: a staging system needs to map the hostname `api.lab.invalid` to a test IP address controlled by the application. The resolver can return IPv4/IPv6 records from internal data, but must strictly adhere to the contract `InetAddress` expects.
 
 ~~~text
-Mã ứng dụng
+Application code
     │ InetAddress.getAllByName("api.lab.invalid")
     ▼
-InetAddress (cache và cơ chế phân giải của JDK)
+InetAddress (JDK cache and resolution mechanism)
     │
     ▼
 InetAddressResolver.lookupByName(host, policy)
     │
-    ├── Có IP phù hợp → Stream<InetAddress> theo policy
-    └── Không có IP phù hợp → UnknownHostException
+    ├── Matching IPs exist → Stream<InetAddress> per policy
+    └── No matching IPs → UnknownHostException
 ~~~
 
-**Phân biệt:** `lookupByName` là phương thức của SPI, không phải phương thức public trên `InetAddress` cho ứng dụng gọi hàng ngày. Muốn `InetAddress` sử dụng resolver riêng, cần đăng ký provider phù hợp. Bài này minh họa trực tiếp hợp đồng của resolver để dễ kiểm thử; cách đăng ký provider là một bước tích hợp riêng.
+**Distinction:** `lookupByName` is an SPI method, not a public method on `InetAddress` for everyday application calls. To have `InetAddress` use a custom resolver, you must register an appropriate provider. This lesson demonstrates the resolver contract directly for ease of testing; registering a provider is a separate integration step.
 
-## 2. Hợp đồng đầu vào và đầu ra
+## 2. Input and Output Contract
 
-| Phần | Yêu cầu của API | Cách hiện thực an toàn |
+| Part | API Requirement | Safe Implementation |
 |---|---|---|
-| `host` | Tên máy cần tra cứu; không được `null`. | Kiểm tra `Objects.requireNonNull(host)`; dùng quy tắc so khớp hostname thống nhất. |
-| `lookupPolicy` | Chính sách họ IP và thứ tự kết quả; không được `null`. | Đọc `lookupPolicy.characteristics()`, rồi áp dụng các bit cờ liên quan. |
-| Kết quả | `Stream<InetAddress>` chứa IP của hostname thuộc các họ IP được yêu cầu, theo thứ tự thích hợp. | Trả stream các `InetAddress` hợp lệ; tránh phần tử `null`, sai họ IP hoặc thứ tự. |
-| Không có địa chỉ | Ném `UnknownHostException`. | Kiểm tra kết quả sau lọc; nếu không có IP phù hợp thì ném exception. |
-| Đối số `null` | Ném `NullPointerException` nếu một trong hai đối số là `null`. | Kiểm tra sớm cả hai đối số, trước khi tra cứu hay mở tài nguyên. |
+| `host` | Hostname to look up; must not be `null`. | Check `Objects.requireNonNull(host)`; use consistent hostname matching rules. |
+| `lookupPolicy` | IP family and result ordering policy; must not be `null`. | Read `lookupPolicy.characteristics()`, then apply the relevant flag bits. |
+| Result | `Stream<InetAddress>` containing IPs for the hostname belonging to the requested families, in the appropriate order. | Return a stream of valid `InetAddress` instances; avoid `null` elements, wrong IP families, or wrong ordering. |
+| No addresses | Throw `UnknownHostException`. | Check the filtered result; if no matching IP exists, throw the exception. |
+| `null` arguments | Throw `NullPointerException` if either argument is `null`. | Validate both arguments early, before performing lookups or opening resources. |
 
-### `host` là tên máy, không phải chuỗi IP
+### `host` Is a Hostname, Not an IP String
 
-Javadoc yêu cầu `host` là hostname như `"www.example.com"`, không phải biểu diễn văn bản của một địa chỉ IP. API **không tự kiểm tra tên được truyền vào**; nếu nhận chuỗi như `"192.0.2.10"`, resolver có thể không tìm thấy mapping và ném `UnknownHostException`. Điều này khác với `InetAddress.getByName("192.0.2.10")`: API cấp cao có khả năng nhận IP literal và xử lý mà không cần phân giải tên qua SPI.
+The Javadoc requires `host` to be a hostname such as `"www.example.com"`, not the textual representation of an IP address. The API **does not validate the passed name itself**; if it receives a string like `"192.0.2.10"`, the resolver might not find a mapping and throw `UnknownHostException`. This differs from `InetAddress.getByName("192.0.2.10")`: the high-level API recognizes IP literals and handles them without going through SPI name resolution.
 
-Một điểm dễ nhầm khác: `InetAddress.getByName(null)` có hợp đồng riêng, có thể trả địa chỉ loopback; còn gọi **trực tiếp** `InetAddressResolver.lookupByName(null, policy)` vi phạm hợp đồng SPI và phải ném `NullPointerException`.
+Another common point of confusion: `InetAddress.getByName(null)` has its own contract and may return the loopback address; whereas calling `InetAddressResolver.lookupByName(null, policy)` **directly** violates the SPI contract and must throw `NullPointerException`.
 
-### Vì sao trả `Stream` nhưng vẫn phải kiểm tra kết quả?
+### Why Return a `Stream` Yet Still Validate the Result?
 
-`Stream<InetAddress>` cho phép biểu diễn danh sách địa chỉ IP theo thứ tự và chỉ tiêu thụ một lần, chẳng hạn khi hostname có cả A (IPv4) và AAAA (IPv6). Một resolver có thể thu thập các địa chỉ trong danh sách rồi trả `list.stream()`. Đây là cách dễ bảo đảm điều kiện lỗi và thứ tự.
+`Stream<InetAddress>` represents an ordered sequence of IP addresses that is consumed once, such as when a hostname has both A (IPv4) and AAAA (IPv6) records. A resolver can collect the addresses into a list and return `list.stream()`. This is an easy way to guarantee error conditions and ordering.
 
-**Không dùng `Stream.empty()` như tín hiệu “không tìm thấy hostname”.** Hợp đồng phương thức quy định ném `UnknownHostException` khi không tìm thấy IP. Việc trả stream rỗng có thể khiến lỗi xuất hiện muộn hơn ở lớp gọi, mất thông tin nguyên nhân. Tương tự, không trả `null` hoặc một stream chứa phần tử `null`.
+**Do not use `Stream.empty()` as a "hostname not found" signal.** The method contract specifies throwing `UnknownHostException` when no IP is found. Returning an empty stream can cause errors to surface later in the caller layer, losing cause information. Likewise, do not return `null` or a stream containing `null` elements.
 
-Nên xác định lỗi **trước khi trả stream** thay vì thiết kế một pipeline lazy sẽ đợi đến lúc tiêu thụ mới phát hiện lỗi. `UnknownHostException` là checked exception; xử lý muộn trong các phép toán trên stream dễ dẫn đến việc gói lỗi thành unchecked exception khó theo dõi.
+Determine errors **before returning the stream** rather than designing a lazy pipeline that waits until consumption to detect failures. `UnknownHostException` is a checked exception; handling it lazily inside stream operations easily leads to wrapping the error in an unchecked exception that is hard to trace.
 
-## 3. Hiểu và áp dụng `LookupPolicy`
+## 3. Understanding and Applying `LookupPolicy`
 
-`InetAddressResolver.LookupPolicy` là đối tượng mô tả họ IP cần truy vấn và ưu tiên thứ tự. Gọi `characteristics()` để lấy tập cờ bitmask.
+`InetAddressResolver.LookupPolicy` describes which IP families to query and the ordering preference. Call `characteristics()` to retrieve the bitmask flags.
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `LookupPolicy.IPV4` | Yêu cầu địa chỉ IPv4. |
-| `LookupPolicy.IPV6` | Yêu cầu địa chỉ IPv6. |
-| `LookupPolicy.IPV4_FIRST` | Khi trả cả hai họ IP, đưa IPv4 lên trước IPv6. |
-| `LookupPolicy.IPV6_FIRST` | Khi trả cả hai họ IP, đưa IPv6 lên trước IPv4. |
+| `LookupPolicy.IPV4` | Request IPv4 addresses. |
+| `LookupPolicy.IPV6` | Request IPv6 addresses. |
+| `LookupPolicy.IPV4_FIRST` | When returning both IP families, place IPv4 before IPv6. |
+| `LookupPolicy.IPV6_FIRST` | When returning both IP families, place IPv6 before IPv4. |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.net.spi.InetAddressResolver.LookupPolicy;
 
-// Chỉ lấy IPv4
+// IPv4 only
 LookupPolicy ipv4Only = LookupPolicy.of(LookupPolicy.IPV4);
 
-// Cho phép cả IPv4/IPv6, ưu tiên IPv6
+// Allow both IPv4/IPv6, prefer IPv6
 LookupPolicy dualStackV6First = LookupPolicy.of(
         LookupPolicy.IPV4 | LookupPolicy.IPV6 | LookupPolicy.IPV6_FIRST);
 ~~~
 
-`LookupPolicy.of(int)` từ chối cấu hình không hợp lệ bằng `IllegalArgumentException`:
+`LookupPolicy.of(int)` rejects invalid configurations with `IllegalArgumentException`:
 
-- Phải chọn ít nhất một trong hai cờ `IPV4` hoặc `IPV6`.
-- Không được chọn đồng thời `IPV4_FIRST` và `IPV6_FIRST`.
-- Các bit cờ khác ngoài những cờ hợp lệ cũng không được chấp nhận.
+- At least one of `IPV4` or `IPV6` must be selected.
+- `IPV4_FIRST` and `IPV6_FIRST` cannot be selected simultaneously.
+- Bits other than the valid flags are also rejected.
 
-Nếu không có cờ `_FIRST`, chính sách yêu cầu giữ thứ tự “system”; nguồn dữ liệu hoặc resolver nền tảng quyết định thứ tự thích hợp, không nên tự khẳng định mọi máy đều ưu tiên cùng một họ IP. Trong ví dụ dữ liệu tĩnh ở phần sau, trường hợp này giữ thứ tự bản ghi đầu vào.
+If no `_FIRST` flag is set, the policy requests "system" order; the data source or platform resolver determines the appropriate order, and you should not assume all machines prefer the same IP family. In the static-data example below, this case preserves the input record order.
 
-Một số tình huống cần phân biệt:
+Several scenarios to distinguish:
 
-| Dữ liệu hostname | Chính sách | Kết quả hợp lệ |
+| Hostname Data | Policy | Valid Result |
 |---|---|---|
-| Có IPv4 và IPv6 | `IPV4` | Chỉ các `Inet4Address`. |
-| Có IPv4 và IPv6 | `IPV6` | Chỉ các `Inet6Address`. |
-| Có IPv4 và IPv6 | `IPV4 | IPV6 | IPV6_FIRST` | Các địa chỉ IPv6 đứng trước IPv4. |
-| Chỉ có IPv4 | `IPV6` | Ném `UnknownHostException` do không có IP thuộc họ được yêu cầu. |
-| Không tồn tại hostname | Bất kỳ policy hợp lệ nào | Ném `UnknownHostException`. |
+| Has IPv4 and IPv6 | `IPV4` | Only `Inet4Address` instances. |
+| Has IPv4 and IPv6 | `IPV6` | Only `Inet6Address` instances. |
+| Has IPv4 and IPv6 | `IPV4 | IPV6 | IPV6_FIRST` | IPv6 addresses before IPv4 addresses. |
+| Only IPv4 | `IPV6` | Throws `UnknownHostException` since no IP of the requested family exists. |
+| Hostname does not exist | Any valid policy | Throws `UnknownHostException`. |
 
-**Không suy luận họ IP bằng độ dài của chuỗi** (dấu `:` hay dấu `.`), vì dữ liệu từ resolver nên là `InetAddress`. Có thể dùng `instanceof Inet4Address` và `instanceof Inet6Address` để lọc chính xác.
+**Do not infer IP family from string characters** (colons `:` or dots `.`), since resolver data should already be `InetAddress` objects. Use `instanceof Inet4Address` and `instanceof Inet6Address` to filter accurately.
 
-## 4. Ví dụ Java 18+: một resolver có thể kiểm thử độc lập
+## 4. Java 18+ Example: An Independently Testable Resolver
 
-Đoạn mã dưới tạo resolver có hai hostname giả lập:
+The snippet below creates a resolver with two simulated hostnames:
 
-- `dual.lab.invalid` có IPv4 `192.0.2.10` và IPv6 `2001:db8::10`.
-- `v4only.lab.invalid` chỉ có IPv4 `192.0.2.20`.
+- `dual.lab.invalid` has IPv4 `192.0.2.10` and IPv6 `2001:db8::10`.
+- `v4only.lab.invalid` has only IPv4 `192.0.2.20`.
 
-Các địa chỉ thuộc dải dành cho tài liệu. Chương trình không truy vấn DNS bên ngoài: `InetAddress.getByAddress(host, byte[])` **tạo đối tượng địa chỉ từ byte đã biết**, không xác minh bằng lookup. Điều này giúp việc kiểm tra hợp đồng có kết quả xác định.
+The addresses belong to ranges reserved for documentation. The program performs no external DNS queries: `InetAddress.getByAddress(host, byte[])` **creates an address object from known bytes**, without verifying via lookup. This makes contract testing deterministic.
 
-Lưu vào `ResolverLookupExample.java`:
+Save as `ResolverLookupExample.java`:
 
 ~~~java
 import java.net.Inet4Address;
@@ -130,7 +130,7 @@ public final class ResolverLookupExample {
 
     private static InetAddress address(String host, byte[] raw) {
         try {
-            // Không gọi DNS: chỉ tạo InetAddress từ byte.
+            // Does not call DNS: only creates InetAddress from bytes.
             return InetAddress.getByAddress(host, raw);
         } catch (UnknownHostException e) {
             throw new AssertionError("Invalid test IP bytes", e);
@@ -156,7 +156,7 @@ public final class ResolverLookupExample {
             Objects.requireNonNull(host, "host");
             Objects.requireNonNull(policy, "policy");
 
-            // 1. Lấy các địa chỉ đã biết cho hostname.
+            // 1. Retrieve known addresses for the hostname.
             List<InetAddress> candidates;
             if (DUAL_HOST.equalsIgnoreCase(host)) {
                 candidates = List.of(DUAL_V4, DUAL_V6);
@@ -166,7 +166,7 @@ public final class ResolverLookupExample {
                 throw new UnknownHostException("Unknown host: " + host);
             }
 
-            // 2. Lọc theo họ IP do caller yêu cầu.
+            // 2. Filter by the IP families requested by the caller.
             int flags = policy.characteristics();
             List<InetAddress> matches = new ArrayList<>();
             for (InetAddress candidate : candidates) {
@@ -179,13 +179,13 @@ public final class ResolverLookupExample {
                 }
             }
 
-            // 3. Hết địa chỉ sau lọc cũng là lỗi lookup.
+            // 3. No addresses remaining after filtering is also a lookup failure.
             if (matches.isEmpty()) {
                 throw new UnknownHostException(
                         "No address of requested family for " + host);
             }
 
-            // 4. Tôn trọng ưu tiên họ IP; sort ổn định trong mỗi họ.
+            // 4. Honor IP family preference; stable sort within each family.
             if ((flags & LookupPolicy.IPV4_FIRST) != 0) {
                 matches.sort(Comparator.comparingInt(
                         a -> a instanceof Inet4Address ? 0 : 1));
@@ -194,7 +194,7 @@ public final class ResolverLookupExample {
                         a -> a instanceof Inet6Address ? 0 : 1));
             }
 
-            // 5. Trả stream không rỗng, chứa các địa chỉ đã lọc.
+            // 5. Return a non-empty stream containing the filtered addresses.
             return matches.stream();
         }
 
@@ -205,7 +205,7 @@ public final class ResolverLookupExample {
             if (addr.length != 4 && addr.length != 16) {
                 throw new IllegalArgumentException("Invalid IP length");
             }
-            // Ví dụ chỉ triển khai lookup thuận.
+            // Example only implements forward lookup.
             throw new UnknownHostException("Reverse lookup not configured");
         }
     }
@@ -239,52 +239,52 @@ public final class ResolverLookupExample {
 }
 ~~~
 
-Biên dịch và chạy với JDK 18 hoặc mới hơn:
+Compile and run with JDK 18 or newer:
 
 ~~~shell
 javac ResolverLookupExample.java
 java ResolverLookupExample
 ~~~
 
-Các nhận xét cần thấy trong kết quả:
+Observations to look for in the output:
 
-1. Với `IPV4`, hostname dual chỉ trả `192.0.2.10`.
-2. Với `IPV6`, hostname dual chỉ trả địa chỉ bắt đầu bằng `2001:db8:`.
-3. Với `IPV6_FIRST` và hai họ IP được yêu cầu, địa chỉ IPv6 phải xuất hiện trước IPv4.
-4. Với hostname chỉ có IPv4 nhưng yêu cầu `IPV6`, chương trình bắt `UnknownHostException`.
-5. Với hostname không có mapping, chương trình cũng bắt `UnknownHostException`.
+1. With `IPV4`, the dual host returns only `192.0.2.10`.
+2. With `IPV6`, the dual host returns only the address starting with `2001:db8:`.
+3. With `IPV6_FIRST` and both IP families requested, the IPv6 address must appear before the IPv4 address.
+4. With an IPv4-only hostname when `IPV6` is requested, the program catches `UnknownHostException`.
+5. With an unmapped hostname, the program also catches `UnknownHostException`.
 
-Định dạng văn bản IPv6 do `getHostAddress()` tạo có thể khác cách viết rút gọn ban đầu; hãy xác minh bằng đối tượng/byte địa chỉ nếu cần kiểm thử chặt chẽ.
+The IPv6 textual formatting produced by `getHostAddress()` may differ from the original shortened notation; verify using address objects/bytes when strict testing is needed.
 
-Ví dụ gọi **trực tiếp** `DemoResolver.lookupByName(...)`. Nó chứng minh cách viết và thử hợp đồng SPI, không tự cài resolver vào `InetAddress` của JVM. Muốn dùng toàn JVM, hãy đặt implementation sau một `InetAddressResolverProvider` và đăng ký qua JPMS `provides ... with ...` hoặc service configuration của `ServiceLoader`.
+The example calls `DemoResolver.lookupByName(...)` **directly**. It demonstrates how to write and test the SPI contract, and does not automatically install the resolver into the JVM's `InetAddress`. To use it JVM-wide, place the implementation behind an `InetAddressResolverProvider` and register it via JPMS `provides ... with ...` or `ServiceLoader` service configuration.
 
-## 5. Xử lý lỗi đúng: khi nào ném `UnknownHostException`?
+## 5. Proper Error Handling: When to Throw `UnknownHostException`?
 
-`UnknownHostException` là checked exception thông báo không thể tìm được địa chỉ IP cho hostname theo chính sách yêu cầu. Đây là hành vi bình thường của một bộ phân giải tên, không tự động đồng nghĩa DNS hoặc mạng đã hỏng.
+`UnknownHostException` is a checked exception indicating that an IP address could not be found for the hostname under the requested policy. This is normal behavior for a name resolver, and does not automatically imply DNS or the network is broken.
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| Tên không tồn tại trong dữ liệu resolver | `throw new UnknownHostException(host)` hoặc thêm thông tin phù hợp. |
-| Có bản ghi nhưng không có họ IP mà policy yêu cầu | `UnknownHostException`; không trả sai họ IP. |
-| Cả hệ thống nguồn dữ liệu không cung cấp IP hợp lệ | `UnknownHostException` với nguyên nhân ngắn gọn; cân nhắc gắn cause nếu có lỗi bên dưới. |
-| `host == null` hoặc `policy == null` | `NullPointerException` theo hợp đồng API. |
-| `LookupPolicy.of(...)` nhận cờ không hợp lệ | `IllegalArgumentException` ngay khi tạo policy. |
-| Tìm được IP phù hợp | Stream có phần tử, đúng họ IP và thứ tự; không ném exception. |
+| Name does not exist in resolver data | `throw new UnknownHostException(host)` or add relevant details. |
+| Record exists, but not for the IP family requested by the policy | `UnknownHostException`; do not return the wrong IP family. |
+| Entire data source fails to provide a valid IP | `UnknownHostException` with a concise reason; consider attaching a cause if there is an underlying error. |
+| `host == null` or `policy == null` | `NullPointerException` per the API contract. |
+| `LookupPolicy.of(...)` receives invalid flags | `IllegalArgumentException` immediately when creating the policy. |
+| Matching IP found | Non-empty stream, correct IP family and ordering; no exception thrown. |
 
-Ví dụ sai:
+Incorrect examples:
 
 ~~~java
-// Sai hợp đồng: không có địa chỉ nhưng trả stream rỗng.
+// Contract violation: no address, yet returns an empty stream.
 return Stream.empty();
 
-// Sai hợp đồng: bỏ qua yêu cầu chỉ IPv6.
+// Contract violation: ignores IPv6-only requirement.
 return Stream.of(ipv4Address);
 
-// Sai cách báo lỗi: biến "không tìm thấy" thành null.
+// Incorrect error reporting: turns "not found" into null.
 return null;
 ~~~
 
-Ví dụ đúng:
+Correct example:
 
 ~~~java
 if (matchingAddresses.isEmpty()) {
@@ -294,62 +294,62 @@ if (matchingAddresses.isEmpty()) {
 return matchingAddresses.stream();
 ~~~
 
-Lưu ý: một lỗi hạ tầng như timeout hoặc không truy cập được nguồn dữ liệu cũng có thể làm việc phân giải thất bại. Resolver nên cung cấp ngữ cảnh đủ để chẩn đoán, tránh ghi trực tiếp bí mật cấu hình hoặc dữ liệu nhạy cảm vào thông báo exception.
+Note: infrastructure errors such as timeouts or unreachable data sources can also cause resolution to fail. The resolver should provide enough context for diagnostics while avoiding writing configuration secrets or sensitive data directly into exception messages.
 
-## 6. Tích hợp với provider, fallback và cache
+## 6. Integration with Provider, Fallback, and Cache
 
-Nếu một resolver tùy biến chỉ quản lý một tập hostname nội bộ, có thể **ủy quyền tên còn lại** cho resolver tích hợp mà JDK cung cấp qua `InetAddressResolverProvider.Configuration.builtinResolver()`:
+If a custom resolver only manages a set of internal hostnames, it can **delegate remaining names** to the built-in resolver supplied by the JDK via `InetAddressResolverProvider.Configuration.builtinResolver()`:
 
 ~~~java
-// Trong implementation của InetAddressResolverProvider.get(configuration):
+// Inside InetAddressResolverProvider.get(configuration) implementation:
 InetAddressResolver builtin = configuration.builtinResolver();
 
-// Trong implementation InetAddressResolver.lookupByName(...):
+// Inside InetAddressResolver.lookupByName(...) implementation:
 if (isManagedHost(host)) {
     return customResolver.lookupByName(host, policy);
 }
 return builtin.lookupByName(host, policy);
 ~~~
 
-Đây là **đoạn minh họa**, giả định đã có `isManagedHost` và `customResolver`; đoạn hoàn chỉnh có thể chạy độc lập nằm ở phần 4.
+This is an **illustrative snippet**, assuming `isManagedHost` and `customResolver` already exist; a complete standalone runnable example is in Section 4.
 
-Không dùng `InetAddress.getAllByName(host)` từ bên trong `lookupByName(...)` để làm fallback. Khi provider tùy chỉnh đang hoạt động, lệnh ấy có thể quay lại chính resolver hiện tại, gây đệ quy và có thể lặp vô hạn.
+Do not call `InetAddress.getAllByName(host)` from inside `lookupByName(...)` as a fallback. When the custom provider is active, that call can route back to the current resolver, causing recursion and potentially an infinite loop.
 
-Cơ chế cache của `InetAddress` có thể giữ kết quả tra cứu thành công hoặc thất bại trong một khoảng thời gian. Do đó sửa dữ liệu của custom resolver không bảo đảm kết quả của các lời gọi `InetAddress.getByName(...)` thay đổi ngay. Kiểm thử trực tiếp `lookupByName(...)` xác minh hợp đồng của implementation; kiểm thử qua `InetAddress` xác minh cả tích hợp provider và hành vi cache. Nên tách hai mục tiêu này.
+`InetAddress`'s caching mechanism can hold successful or failed lookup results for a period of time. Consequently, modifying a custom resolver's data does not guarantee that results from `InetAddress.getByName(...)` calls will change immediately. Testing `lookupByName(...)` directly verifies the implementation's contract; testing through `InetAddress` verifies both provider integration and caching behavior. Keep these two goals separate.
 
-Việc lựa chọn provider áp dụng ở cấp JVM; không nên giả định mỗi lệnh `getByName` sẽ chọn lại một provider. Nếu chạy nhiều provider, thứ tự chọn không phải cơ chế fallback đáng tin cậy.
+Provider selection applies at the JVM level; do not assume each `getByName` call re-selects a provider. If multiple providers are present, selection order is not a reliable fallback mechanism.
 
-## 7. Checklist kiểm thử hợp đồng
+## 7. Contract Testing Checklist
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Có cả IPv4 và IPv6; policy chỉ IPv4 | Không có `Inet6Address` trong stream. |
-| Có cả IPv4 và IPv6; policy chỉ IPv6 | Không có `Inet4Address` trong stream. |
-| Cả hai họ; `IPV4_FIRST` | Mọi IPv4 xuất hiện trước IPv6. |
-| Cả hai họ; `IPV6_FIRST` | Mọi IPv6 xuất hiện trước IPv4. |
-| Hostname không tồn tại | Ném `UnknownHostException`. |
-| Chỉ có IPv4; yêu cầu chỉ IPv6 | Ném `UnknownHostException`. |
-| `host == null` | Ném `NullPointerException`. |
-| `policy == null` | Ném `NullPointerException`. |
-| Không có policy ưu tiên | Không áp đặt quy tắc IPv4-first hoặc IPv6-first vô điều kiện. |
-| Tích hợp qua provider | Kiểm tra trong JVM mới để tránh provider/cache đã khởi tạo từ lần trước. |
+| Both IPv4 and IPv6 present; IPv4-only policy | No `Inet6Address` in the stream. |
+| Both IPv4 and IPv6 present; IPv6-only policy | No `Inet4Address` in the stream. |
+| Both families; `IPV4_FIRST` | All IPv4 addresses appear before IPv6 addresses. |
+| Both families; `IPV6_FIRST` | All IPv6 addresses appear before IPv4 addresses. |
+| Nonexistent hostname | Throws `UnknownHostException`. |
+| IPv4 only; IPv6-only requested | Throws `UnknownHostException`. |
+| `host == null` | Throws `NullPointerException`. |
+| `policy == null` | Throws `NullPointerException`. |
+| No ordering preference policy | Does not unconditionally enforce IPv4-first or IPv6-first. |
+| Integration via provider | Test in a fresh JVM to avoid providers/cache initialized from previous runs. |
 
-Có thể kiểm tra thứ tự bằng `toList()` và kiểm tra kiểu bằng `instanceof`. Không nên so sánh chuỗi IPv6 nguyên văn vì nhiều dạng viết biểu diễn cùng một địa chỉ.
+You can verify ordering using `toList()` and verify types using `instanceof`. Avoid comparing literal IPv6 strings because multiple textual forms represent the same address.
 
-## 8. Câu hỏi tự đánh giá
+## 8. Self-Assessment Questions
 
-1. Vì sao `lookupByName` trả `Stream<InetAddress>` thay vì một `InetAddress` duy nhất?
-2. Một hostname có bản ghi A nhưng không có AAAA. Với policy `IPV6`, trả `Stream.empty()` hay ném `UnknownHostException`? Vì sao?
-3. `LookupPolicy.IPV6_FIRST` có làm thay đổi kết quả khi caller chỉ yêu cầu IPv4 hay không?
-4. Tại sao dùng `InetAddress.getByName(...)` làm fallback bên trong resolver tùy biến dễ tạo vòng đệ quy?
-5. Vì sao kiểm thử gọi trực tiếp custom resolver và kiểm thử `InetAddress.getAllByName(...)` có thể quan sát kết quả khác nhau khi cache được bật?
+1. Why does `lookupByName` return `Stream<InetAddress>` instead of a single `InetAddress`?
+2. A hostname has an A record but no AAAA record. With an `IPV6` policy, should it return `Stream.empty()` or throw `UnknownHostException`? Why?
+3. Does `LookupPolicy.IPV6_FIRST` change the result when the caller only requests IPv4?
+4. Why does using `InetAddress.getByName(...)` as a fallback inside a custom resolver risk creating a recursive loop?
+5. Why might tests calling the custom resolver directly and tests calling `InetAddress.getAllByName(...)` observe different results when caching is enabled?
 
-**Ghi nhớ:** triển khai `lookupByName(host, policy)` đúng nghĩa là: **nhận hostname hợp lệ về mặt đối số; phân giải địa chỉ theo nguồn dữ liệu; lọc họ IP; tôn trọng thứ tự; trả một stream có kết quả; hoặc ném `UnknownHostException` khi không tìm thấy IP thích hợp**. Các điều kiện này vẫn là nền tảng khi sử dụng Resolver SPI trên các JDK hiện đại.
+**Takeaway:** Implementing `lookupByName(host, policy)` properly means: **accept valid hostname arguments; resolve addresses from the data source; filter IP families; honor ordering; return a non-empty stream; or throw `UnknownHostException` when no suitable IP is found**. These conditions remain the foundation for using the Resolver SPI on modern JDKs.
 
-## Tài liệu chính thức
+## Official References
 
 - [OpenJDK JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 25: `InetAddressResolver` — hợp đồng `lookupByName`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 25: `InetAddressResolver` — `lookupByName` contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html).
 - [Java SE 25: `InetAddressResolver.LookupPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html).
 - [Java SE 25: `InetAddressResolverProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
-- [Java SE 25: `InetAddress` — getByName/getAllByName, cache](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html).
+- [Java SE 25: `InetAddress` — getByName/getAllByName, caching](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html).

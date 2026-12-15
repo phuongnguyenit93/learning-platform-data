@@ -1,25 +1,25 @@
-# Tạo bản phân phối ứng dụng có CI, runtime image và tài liệu vận hành
+# Creating an Application Distribution with CI, a Runtime Image, and Operational Documentation
 
-Một ứng dụng Java có mã nguồn đúng và chạy được bằng IDE vẫn chưa phải là **bản phân phối** có thể giao cho người vận hành. Khi đưa ứng dụng lên máy mới, còn phải trả lời những câu hỏi thực tế: dùng JDK nào, artifact nào tương thích hệ điều hành, cách khởi động, kiểm tra hoạt động, lấy log, quản lý cấu hình, cập nhật khi có bản vá bảo mật, rollback nếu phát hành lỗi và xác minh artifact đến từ pipeline đáng tin cậy ra sao?
+A Java application with valid source code that runs in an IDE is still not a **distribution** ready to hand over to operators. When deploying the application to a new machine, practical questions must be answered: which JDK is used, which artifact matches the operating system, how to start it, verify health, collect logs, manage configuration, apply security patches, roll back a faulty release, and verify that the artifact came from a trusted pipeline?
 
-Bài học trong chương **Thực hành tích hợp**, thuộc module **Java 27 và các kiến thức liên quan**, xây dựng một ví dụ xuyên suốt từ source code đến bản phân phối. Phạm vi tập trung vào các công cụ **đang được JDK 27 hỗ trợ**: `javac`, `jar`, `jdeps`, `jlink`, `jpackage`, JPMS, API I/O hiện hành và workflow CI. Không dùng Java Web Start, `jre` cài sẵn trên máy đích, mô hình Applet hay những cơ chế phát hành đã lỗi thời.
+This lesson in the **Integration Projects** chapter, under the **Java 27 and Related Topics** module, walks through a complete pipeline from source code to distribution. The scope focuses on tools **currently supported by JDK 27**: `javac`, `jar`, `jdeps`, `jlink`, `jpackage`, JPMS, modern I/O APIs, and CI workflows. Java Web Start, pre-installed system `jre` assumptions, the Applet model, and obsolete release mechanisms are not used.
 
-**Lưu ý vòng đời:** Java 27 là bản phát hành tính năng, **không phải LTS**. Khi chọn Java 27 để triển khai, đội vận hành cần có lịch nâng cấp theo bản phát hành kế tiếp, theo dõi thông báo bảo mật của JDK vendor và kiểm tra chính sách hỗ trợ. Đối với sản phẩm đòi hỏi nhịp nâng cấp chậm, có thể cân nhắc một bản JDK LTS phù hợp; nhưng toàn bộ bài này minh họa Java 27 đúng yêu cầu module.
+**Lifecycle note:** Java 27 is a feature release, **not an LTS**. When choosing Java 27 for deployment, operations teams need an upgrade schedule to the subsequent release, must track JDK vendor security advisories, and verify support policies. For products requiring a slower upgrade cadence, consider an appropriate LTS JDK; however, this entire lesson illustrates Java 27 as required by the module.
 
-## 1. Kết quả cần tạo ra
+## 1. Deliverables to Produce
 
-Sau bài học, một dự án thực tế có thể có:
+After this lesson, a real project can produce:
 
-1. **Mã nguồn Java modular** với `module-info.java` và entry point ổn định.
-2. **Build artifact**: modular JAR đã compile, có version và checksum.
-3. **Automated checks**: compile, kiểm tra đầu vào/đầu ra, negative tests và smoke test trên runtime image.
-4. **Custom runtime image** được tạo bằng `jlink`, chứa các module cần thiết thay vì yêu cầu người dùng cài một JDK bên ngoài.
-5. **Application image** được tạo bằng `jpackage`, có launcher và runtime đã đóng gói; có thể phát triển thành installer theo OS.
-6. **CI pipeline** chạy trên Linux, Windows và macOS theo build matrix; chỉ phát hành khi các kiểm tra bắt buộc qua.
-7. **Tài liệu vận hành (runbook)**: cài, chạy, cấu hình, chẩn đoán, cập nhật, rollback và gỡ cài đặt.
-8. **Release metadata**: version, JDK vendor/build, OS/architecture, hash, nguồn build và những điều kiện tương thích.
+1. **Modular Java source code** with `module-info.java` and a stable entry point.
+2. **Build artifact**: compiled modular JAR with versioning and checksums.
+3. **Automated checks**: compilation, input/output checks, negative tests, and smoke tests against the runtime image.
+4. **Custom runtime image** built with `jlink`, bundling only required modules instead of expecting users to install an external JDK.
+5. **Application image** built with `jpackage`, bundling a launcher and runtime; extendable into OS-specific installers.
+6. **CI pipeline** running on Linux, Windows, and macOS via a build matrix; releasing only after mandatory checks pass.
+7. **Operational documentation (runbook)**: installation, execution, configuration, diagnostics, upgrades, rollbacks, and uninstallation.
+8. **Release metadata**: version, JDK vendor/build, OS/architecture, hash, build provenance, and compatibility requirements.
 
-### 1.1. Luồng tổng thể
+### 1.1. End-to-End Flow
 
 ~~~mermaid
 flowchart LR
@@ -34,28 +34,28 @@ flowchart LR
     A --> O[Install, operate, monitor, rollback]
 ~~~
 
-**Quy tắc chất lượng:** nếu application image chưa từng được chạy thử trên hệ điều hành mục tiêu, thì việc `javac` thành công mới chứng minh tính đúng đắn ở mức compile, chưa chứng minh gói phát hành sử dụng được.
+**Quality rule:** if the application image has never been executed on the target operating system, a successful `javac` run only proves compile-time correctness, not that the packaged release works.
 
-## 2. Các artifact phải phân biệt
+## 2. Artifacts to Distinguish
 
-| Thành phần | Ví dụ | Cấu trúc/chức năng | Có chạy ngay trên mọi hệ điều hành? |
+| Component | Example | Structure / Purpose | Runs Directly on Every OS? |
 |---|---|---|---|
-| **Source** | `.java` và `module-info.java` | Dùng khi phát triển và kiểm tra | Không, cần compiler/runtime |
-| **Modular JAR** | `com.example.ship.jar` | Classes/resources + module descriptor | Có thể cần Java 27 đúng và dependencies |
-| **Custom runtime image** | `build/runtime/` | Runtime được `jlink` tạo cho một OS/CPU/JDK build | Không cross-platform |
-| **Application image** | `ShipCli/` hoặc `ShipCli.app/` | Launcher + runtime + payload | Đặc thù hệ điều hành và kiến trúc |
-| **Native installer** | `.msi`, `.dmg`, `.deb`, ... | Cơ chế cài đặt theo OS | Đặc thù host và công cụ đóng gói |
-| **Release archive** | `.tar.gz`, `.zip` | Phương tiện truyền app image | Phải bảo toàn permissions/metadata phù hợp |
-| **Runbook** | `RUNBOOK.md` | Chỉ dẫn vận hành, sự cố và khôi phục | Mang tính logic, cần điều chỉnh theo OS |
-| **Manifest/hash** | `SHA256SUMS`, metadata release | Kiểm chứng nguồn/phiên bản/tính toàn vẹn | Cần được tin cậy theo kênh phân phối |
+| **Source** | `.java` and `module-info.java` | Used during development and testing | No, requires compiler/runtime |
+| **Modular JAR** | `com.example.ship.jar` | Classes/resources + module descriptor | May require matching Java 27 and dependencies |
+| **Custom runtime image** | `build/runtime/` | Runtime linked by `jlink` for one OS/CPU/JDK build | Not cross-platform |
+| **Application image** | `ShipCli/` or `ShipCli.app/` | Launcher + runtime + payload | Specific to OS and architecture |
+| **Native installer** | `.msi`, `.dmg`, `.deb`, ... | OS-native installation mechanism | Specific to host and packaging tools |
+| **Release archive** | `.tar.gz`, `.zip` | Transport format for app image | Must preserve appropriate permissions/metadata |
+| **Runbook** | `RUNBOOK.md` | Guidance for operations, incidents, and recovery | Logical steps, adapted per OS |
+| **Manifest/hash** | `SHA256SUMS`, release metadata | Verify provenance/version/integrity | Must be trusted via the distribution channel |
 
-Một **runtime image** không đồng nghĩa **native-image executable** của một toolchain AOT khác. `jlink` tạo một Java runtime theo module graph; HotSpot, GC, class loading và các đặc trưng JVM vẫn tồn tại theo runtime image tương ứng.
+A **runtime image** is not the same as a **native-image executable** from an AOT toolchain. `jlink` builds a Java runtime from the module graph; HotSpot, GC, class loading, and JVM features remain active in that runtime image.
 
-## 3. Ví dụ dự án: ShipCli xử lý đơn hàng TSV
+## 3. Sample Project: ShipCli for Processing TSV Orders
 
-Chúng ta dùng một ứng dụng dòng lệnh giả định tên **ShipCli**. Nó đọc một file TSV chứa mã hàng và số lượng, tính tổng, ghi báo cáo UTF-8, có chế độ tự kiểm tra và xuất version. TSV được chọn để bài tập tập trung vào **quy trình phát hành** chứ không phải viết một CSV parser đầy đủ.
+We use a hypothetical command-line application named **ShipCli**. It reads a TSV file of item SKUs and quantities, sums them, writes a UTF-8 report, supports a self-check mode, and prints its version. TSV is chosen so the exercise focuses on the **release pipeline** rather than writing a full CSV parser.
 
-### 3.1. Các lệnh công khai
+### 3.1. Public Commands
 
 ~~~text
 ShipCli --health
@@ -63,17 +63,17 @@ ShipCli --version
 ShipCli --report <input.tsv> <output.txt>
 ~~~
 
-Quy ước exit code:
+Exit code convention:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| `0` | Thành công |
-| `2` | Cú pháp hoặc dữ liệu đầu vào không hợp lệ |
-| `3` | Lỗi I/O khi đọc/ghi dữ liệu |
+| `0` | Success |
+| `2` | Invalid syntax or input data |
+| `3` | I/O error reading/writing data |
 
-**Contract:** đầu vào TSV có header chính xác `sku<TAB>quantity`, một mã hàng ASCII an toàn và số lượng nguyên dương trên mỗi dòng. Đây không phải giao thức CSV chuẩn đầy đủ; nếu nghiệp vụ có quoted fields, Unicode SKU hoặc trường rỗng hợp lệ, cần định nghĩa parser/schema và tests riêng.
+**Contract:** TSV input must have the exact header `sku<TAB>quantity`, a safe ASCII SKU, and a positive integer quantity on each row. This is not a full standard CSV protocol; if the business requires quoted fields, Unicode SKUs, or valid empty fields, define a dedicated parser/schema and tests.
 
-### 3.2. Cây thư mục đề xuất
+### 3.2. Suggested Directory Tree
 
 ~~~text
 ship-cli/
@@ -89,7 +89,7 @@ ship-cli/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
-└── build/                 (được tạo trong build; không commit)
+└── build/                 (generated during build; not committed)
     ├── classes/
     ├── mods/
     ├── checks/
@@ -98,39 +98,39 @@ ship-cli/
     └── dist/
 ~~~
 
-Những file trong cây là **mẫu tổ chức** của dự án thực hành. Trong bài này, mã nguồn, workflow và runbook được trình bày đầy đủ để có thể tự tạo chúng trong dự án riêng. Chúng không được tự ghi ra repository khác trong quá trình biên soạn bài Knowledge.
+The files in this tree serve as an **organizational template** for the practice project. In this lesson, the source code, workflow, and runbook are presented in full so you can create them in your own project. They are not automatically written out to another repository while authoring this Knowledge article.
 
-## 4. module-info.java và lựa chọn modular project
+## 4. `module-info.java` and Modular Project Choices
 
-### 4.1. Mô tả module
+### 4.1. Module Descriptor
 
-Nội dung `src/module-info.java`:
+Contents of `src/module-info.java`:
 
 ~~~java
 module com.example.ship {
-    // Ứng dụng chỉ dùng các API thuộc java.base.
-    // Không cần requires java.base vì đây là module mặc định.
+    // The application uses only APIs from java.base.
+    // No need to declare requires java.base as it is the default module.
 }
 ~~~
 
-Module có tên rõ giúp:
+An explicit named module helps:
 
-- Kiểm soát dependency qua `requires` khi dự án phát triển.
-- Đưa artifact vào module graph có thể phân tích bằng `jdeps`.
-- Sử dụng `jlink --add-modules com.example.ship` để đóng gói chính module ứng dụng cùng runtime.
-- Tạo launcher bằng tên module/main class, không phụ thuộc vào classpath ngẫu nhiên.
+- Control dependencies via `requires` as the project grows.
+- Put the artifact into a module graph analyzable by `jdeps`.
+- Use `jlink --add-modules com.example.ship` to bundle the application module with the runtime.
+- Create a launcher by module/main-class name without relying on ad-hoc classpaths.
 
-Nếu một thư viện bên thứ ba chỉ có **automatic module**, nó có thể không link được thành image bằng `jlink` như một explicit module. Khi đó cần giải quyết module descriptor/provider, dùng dependency có module support hoặc chọn chiến lược đóng gói khác. Không thêm `--add-opens` hàng loạt chỉ để che sai module graph.
+If a third-party library is only an **automatic module**, `jlink` may fail to link it into an image like an explicit module. In that case, resolve the module descriptor/provider, switch to modular dependencies, or choose another packaging strategy. Never sprinkle `--add-opens` everywhere just to mask broken module graphs.
 
-### 4.2. Không cần module opens cho CLI này
+### 4.2. No Module `opens` Needed for This CLI
 
-`Main` không cần export package và không dùng reflection framework. Vì vậy module descriptor tối giản là đủ. Khi ứng dụng tích hợp JSON mapping framework/DI cần reflective access, `opens` phải được đánh giá **theo package và module framework thực sự**.
+`Main` does not need to export packages or use reflection frameworks. Thus, a minimal module descriptor suffices. When an application integrates a JSON mapping/DI framework requiring reflective access, `opens` should be evaluated **per package and actual framework module**.
 
-Không tự động thêm `open module ...` hoặc `--add-opens ALL-UNNAMED` vào mọi sản phẩm, vì điều đó làm yếu encapsulation mà không có lợi ích nếu không cần.
+Do not blindly add `open module ...` or `--add-opens ALL-UNNAMED` to every product, as that weakens encapsulation for no benefit when unneeded.
 
-## 5. Mã nguồn Java hoàn chỉnh: Main.java
+## 5. Complete Java Source Code: `Main.java`
 
-Lưu dưới `src/com/example/ship/Main.java`:
+Save under `src/com/example/ship/Main.java`:
 
 ~~~java
 package com.example.ship;
@@ -277,7 +277,7 @@ public final class Main {
             throw new IOException("Output directory is missing");
         }
 
-        // Temp file nằm cùng thư mục đích để hỗ trợ atomic rename.
+        // Temp file lives in the destination directory to support atomic rename.
         Path temporary =
                 Files.createTempFile(parent, ".ship-", ".tmp");
 
@@ -299,26 +299,26 @@ public final class Main {
 }
 ~~~
 
-### 5.1. Những quyết định thiết kế cần lưu ý
+### 5.1. Key Design Decisions to Note
 
-- **UTF-8 tường minh:** không phụ thuộc default charset của hệ điều hành.
-- **Định dạng TSV tối giản:** chỉ hai cột, không có quoted tabs; parser này chỉ phù hợp contract đã định nghĩa.
-- **Kiểm tra input:** SKU có tập ký tự rõ, quantity dương, `Math.addExact` phát hiện overflow thay vì trả tổng sai.
-- **Exit codes:** thuận tiện cho shell, monitoring và automation.
-- **Resource ownership:** `BufferedReader` được đóng bởi `try`-with-resources.
-- **Ghi qua temp file:** hạn chế trường hợp tạo report nửa chừng. `ATOMIC_MOVE` chỉ hoạt động khi filesystem/OS hỗ trợ; nếu không, method thất bại và dọn file tạm, **không âm thầm hạ xuống ghi trực tiếp không nguyên tử**.
-- **Report hiện có:** ví dụ cho phép ghi đè target vì người gọi đã chỉ rõ output; sản phẩm thật cần contract phù hợp khi overwrite, locking, backup và độ an toàn trước symlink.
-- **Không giữ dữ liệu vào List:** xử lý theo dòng, phù hợp với file lớn hơn demo, nhưng vẫn phải áp dụng giới hạn file size/row count theo nghiệp vụ thật.
+- **Explicit UTF-8:** avoids relying on the OS default charset.
+- **Minimal TSV format:** two columns only, no quoted tabs; this parser only fits the defined contract.
+- **Input validation:** SKUs have a well-defined character set, quantities are positive, and `Math.addExact` catches overflow instead of returning wrong totals.
+- **Exit codes:** convenient for shells, monitoring, and automation.
+- **Resource ownership:** `BufferedReader` is closed via `try`-with-resources.
+- **Writing via temp file:** reduces partial-report risks. `ATOMIC_MOVE` works only when supported by the filesystem/OS; otherwise the method fails and cleans up the temp file, **without silently falling back to a non-atomic direct write**.
+- **Existing report:** the example permits overwriting the target because the caller specifies the output; real products need explicit overwrite, locking, backup, and symlink-safety contracts.
+- **No loading into a `List`:** processes line by line, suitable for larger files than the demo, though real business rules still need file-size/row-count limits.
 
-### 5.2. Giới hạn security của ví dụ
+### 5.2. Security Limits of the Example
 
-Đây là CLI dùng với file do **người vận hành tin cậy** chỉ định. Không nên mở nó thành HTTP API nhận đường dẫn tùy ý rồi dùng quyền của service để ghi report, vì sẽ có nguy cơ path traversal, overwrite, symlink attack và lộ file.
+This CLI is intended for files specified by **trusted operators**. Never expose it as an HTTP API accepting arbitrary paths and writing reports under service privileges, as that introduces path traversal, arbitrary overwrite, symlink attack, and file disclosure risks.
 
-Nếu output đến từ dữ liệu không tin cậy, phải giới hạn vào một data directory được phép, kiểm tra permissions, xử lý symlink/race và tránh ghi đè file ngoài scope.
+If outputs come from untrusted input, confine paths to an allowed data directory, verify permissions, handle symlinks/races, and prevent out-of-scope overwrites.
 
-## 6. Định nghĩa input/output và test cases
+## 6. Defining Input/Output and Test Cases
 
-File `fixtures/valid.tsv` chứa hai cột, phân cách bằng **ký tự tab thật**:
+File `fixtures/valid.tsv` has two columns separated by an **actual tab character**:
 
 ~~~text
 sku	quantity
@@ -326,7 +326,7 @@ book-01	2
 pen-02	5
 ~~~
 
-Kỳ vọng output `report.txt`:
+Expected output `report.txt`:
 
 ~~~text
 records=2
@@ -340,30 +340,30 @@ sku	quantity
 book-01	-1
 ~~~
 
-Kỳ vọng: exit code `2` và không tạo report mới.
+Expected: exit code `2` and no new report created.
 
-### 6.1. Các ca kiểm tra cơ bản
+### 6.1. Basic Test Cases
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected Outcome |
 |---|---|---|
 | Health | `--health` | `status=UP`, exit `0` |
-| Version | `--version` | App version và JDK feature |
-| Report chuẩn | TSV hợp lệ | `records=2`, `total_units=7` |
-| Header sai | Không phải `sku<TAB>quantity` | Exit `2` |
-| Quantity âm/không phải số | `-1`, `abc` | Exit `2` |
-| TSV dư cột | Hai tab trên một dòng | Exit `2` |
-| Không có dòng dữ liệu | Chỉ có header | Exit `2` |
-| Source thiếu | Đường dẫn không tồn tại | Exit `3` |
-| Output directory thiếu | Thư mục đích không tồn tại | Exit `3` |
-| Input trùng output | Cùng path chuẩn hóa | Exit `2` |
-| Tổng số vượt giới hạn `long` | Nhiều quantity rất lớn | Exit `2` |
-| Filesystem không hỗ trợ atomic move | Target không hỗ trợ `ATOMIC_MOVE` | Exit `3`, không hoàn thành báo cáo |
+| Version | `--version` | App version and JDK feature |
+| Standard report | Valid TSV | `records=2`, `total_units=7` |
+| Bad header | Not `sku<TAB>quantity` | Exit `2` |
+| Negative/non-numeric quantity | `-1`, `abc` | Exit `2` |
+| Extra TSV columns | Two tabs on one line | Exit `2` |
+| No data rows | Header only | Exit `2` |
+| Missing source | Non-existent path | Exit `3` |
+| Missing output directory | Non-existent target directory | Exit `3` |
+| Input equals output | Same normalized path | Exit `2` |
+| Total exceeds `long` range | Very large quantities | Exit `2` |
+| Filesystem lacks atomic move | Target does not support `ATOMIC_MOVE` | Exit `3`, report not finalized |
 
-**Lưu ý:** `--health` ở ví dụ chỉ kiểm tra entry point/khả năng chạy của CLI, không chứng minh database hay external services của một hệ thống server đang sẵn sàng. Khi chuyển thành dịch vụ thực, liveness và readiness phải có semantics riêng.
+**Note:** `--health` in the example only checks the CLI's entry point/ability to start, not whether a server system's database or external services are ready. When turning this into a live service, liveness and readiness must carry distinct semantics.
 
-## 7. Biên dịch thành modular JAR với JDK 27
+## 7. Compiling into a Modular JAR with JDK 27
 
-Các lệnh dưới đây minh họa trên shell Bash của Linux/macOS, hoặc Bash có sẵn trên GitHub-hosted Windows runner. Chúng giả định đang ở **thư mục gốc dự án**, và JDK 27 có trong `PATH`.
+The commands below illustrate Bash on Linux/macOS or Bash available on GitHub-hosted Windows runners. They assume you are at the **project root** and JDK 27 is on `PATH`.
 
 ~~~bash
 java --version
@@ -384,9 +384,9 @@ jar --create \
     -C build/classes .
 ~~~
 
-`javac --release 27` yêu cầu JDK compiler có khả năng compile Java 27 và đảm bảo source/class API phù hợp target 27. `--release 27` không có nghĩa JAR này chạy trên Java 21 hay tự chứa một JVM.
+`javac --release 27` requires a JDK compiler capable of Java 27 compilation and targets Java 27 source/class APIs. `--release 27` does not mean this JAR runs on Java 21 or bundles a JVM.
 
-Sau khi tạo JAR, xác minh:
+After creating the JAR, verify:
 
 ~~~bash
 jar --describe-module \
@@ -397,19 +397,19 @@ java --module-path build/mods \
      --health
 ~~~
 
-Vì `jar --main-class` đặt module main class, ở một số lệnh có thể rút gọn sang `--module com.example.ship`; bài vẫn dùng `module/main-class` tường minh cho dễ đọc.
+Because `jar --main-class` records the module's main class, some commands can be shortened to `--module com.example.ship`; this lesson spells out `module/main-class` for clarity.
 
-### 7.1. Không hardcode JAVA_HOME của máy dev
+### 7.1. Do Not Hardcode a Developer Machine's `JAVA_HOME`
 
-Pipeline phải thiết lập JDK được yêu cầu và in `java --version` / `javac --version` vào log. Trên CI hoặc máy developer nhiều JDK, `JAVA_HOME` và `PATH` có thể trỏ tới phiên bản khác nhau; kiểm tra trước khi build để tránh artifact không đúng release.
+The pipeline must provision the required JDK and print `java --version` / `javac --version` to logs. On CI or multi-JDK developer machines, `JAVA_HOME` and `PATH` can point to different versions; verify before building to avoid mis-targeted artifacts.
 
-### 7.2. Test khả năng load trước khi link
+### 7.2. Test Loadability Before Linking
 
-Modular JAR compile xong phải chạy được trên JDK thường, trước khi xây runtime image. Nếu lỗi `FindException` hoặc `NoClassDefFoundError`, chẩn đoán module graph/dependency đầu tiên; không đổ lỗi cho `jlink` khi ngay cả app gốc chưa chạy được.
+A compiled modular JAR must run on a regular JDK before building a runtime image. On `FindException` or `NoClassDefFoundError`, diagnose the module graph and dependencies first; do not blame `jlink` when the base app itself cannot run yet.
 
-## 8. Tự động hóa smoke tests không cần thư viện test bên ngoài
+## 8. Automating Smoke Tests Without External Test Libraries
 
-Trong ví dụ tích hợp này, có thể dùng các phép kiểm tra black-box để giữ project nhỏ và độc lập build tool.
+In this integration example, black-box checks keep the project small and independent of build tools.
 
 ~~~bash
 mkdir -p build/checks
@@ -433,7 +433,7 @@ grep -Fx 'records=2' build/checks/report.txt
 grep -Fx 'total_units=7' build/checks/report.txt
 ~~~
 
-Để kiểm tra mã lỗi, shell phải **thật sự kiểm tra exit status**:
+To check error codes, the shell must **actually verify the exit status**:
 
 ~~~bash
 printf 'sku\tquantity\nbad\t-1\n' \
@@ -454,17 +454,17 @@ if test -e build/checks/invalid-report.txt; then
 fi
 ~~~
 
-Lệnh `if ...; then` ở đây chỉ kiểm tra **bất kỳ nonzero exit code**. Với một CI production-quality, nên kiểm tra **chính xác exit code 2**, diagnostic message và file output không bị thay đổi nếu đã tồn tại.
+The `if ...; then` check here only verifies **any nonzero exit code**. For production-quality CI, verify the **exact exit code 2**, diagnostic message, and that an existing output file remains untouched.
 
-### 8.1. Kiểm thử thật vẫn cần JUnit
+### 8.1. Real Testing Still Needs JUnit
 
-Black-box smoke tests không thay unit tests cho parser, overflow, symlink race, cancellation hoặc error paths. Khi dự án phát triển, bổ sung **JUnit Jupiter phiên bản hiện hành**, integration tests có dữ liệu riêng và kiểm thử regression ở boundaries.
+Black-box smoke tests do not replace unit tests for parsing, overflow, symlink races, cancellation, or error paths. As the project grows, add **a current JUnit Jupiter release**, isolated integration tests, and boundary regression tests.
 
-Không nên dùng `Thread.sleep`, retry mù hoặc tăng timeout để biến một test không ổn định thành pass.
+Avoid `Thread.sleep`, blind retries, or inflating timeouts to make flaky tests pass.
 
-## 9. Kiểm tra module graph bằng jdeps
+## 9. Inspecting the Module Graph with `jdeps`
 
-`jdeps` phân tích dependencies từ bytecode. Với modular JAR:
+`jdeps` analyzes dependencies from bytecode. For a modular JAR:
 
 ~~~bash
 jdeps --module-path build/mods \
@@ -472,7 +472,7 @@ jdeps --module-path build/mods \
       --list-deps
 ~~~
 
-Với ứng dụng đơn giản này, dependency chính dự kiến là `java.base`. Để tìm module list đưa vào `jlink` trong trường hợp classpath/dependency phức tạp:
+For this simple app, the main expected dependency is `java.base`. To obtain a module list for `jlink` in more complex classpath/dependency scenarios:
 
 ~~~bash
 jdeps --print-module-deps \
@@ -480,23 +480,23 @@ jdeps --print-module-deps \
       build/mods/com.example.ship.jar
 ~~~
 
-**Không coi kết quả static analysis là bảo đảm đầy đủ mọi runtime dependency.** Reflection, `ServiceLoader`, JDBC driver, locale data, TLS provider, agent và plugin load động có thể yêu cầu những module mà `jdeps` không thấy.
+**Do not treat static analysis results as a complete guarantee of all runtime dependencies.** Reflection, `ServiceLoader`, JDBC drivers, locale data, TLS providers, agents, and dynamically loaded plugins can require modules that `jdeps` cannot see.
 
-Nếu ứng dụng sử dụng service providers được phát hiện động, xem xét `jlink --bind-services` hoặc liệt kê provider modules có chủ đích và **đo kích thước image** sau thay đổi. `--bind-services` có thể kéo thêm module không cần, nên không bật theo phản xạ.
+If the application uses dynamically discovered service providers, evaluate `jlink --bind-services` or explicitly list provider modules and **measure the image size** afterward. `--bind-services` can pull in unneeded modules, so do not enable it reflexively.
 
-### 9.1. Kiểm tra modules có trong runtime
+### 9.1. Inspecting Modules Inside the Runtime
 
-Sau khi link:
+After linking:
 
 ~~~bash
 build/runtime/bin/java --list-modules
 ~~~
 
-Module list chứng minh image có những module đã link, **không** tự chứng minh mọi nhánh ứng dụng đều chạy. Phải có smoke/integration tests trên runtime image thật.
+The module list proves the image contains those linked modules, **not** that every application branch executes cleanly. Run smoke/integration tests against the real runtime image.
 
-## 10. Tạo custom runtime image bằng jlink
+## 10. Creating a Custom Runtime Image with `jlink`
 
-Từ modular JAR đã build:
+From the built modular JAR:
 
 ~~~bash
 jlink \
@@ -510,17 +510,17 @@ jlink \
     --compress=zip-6
 ~~~
 
-Lệnh trên sử dụng các option `jlink` hiện hành được JDK 27 hỗ trợ. `--compress=zip-6` dùng cú pháp mới, không dùng các giá trị `--compress=1`/`2` đã deprecated. Các lệnh này giả định thư mục `build/runtime` **chưa tồn tại** hoặc đã được pipeline dọn hợp lệ trước khi chạy; `jlink` không ghi đè một image có sẵn theo cách tùy ý.
+This command uses current `jlink` options supported in JDK 27. `--compress=zip-6` uses the modern syntax rather than the deprecated `--compress=1`/`2` values. These commands assume `build/runtime` **does not exist yet** or was properly cleaned by the pipeline beforehand; `jlink` will not arbitrarily overwrite an existing image.
 
-### 10.1. Những gì jlink làm
+### 10.1. What `jlink` Does
 
-- Xây image từ `com.example.ship` và các module transitively required.
-- Đặt JDK runtime components và launcher ở `build/runtime`.
-- Loại bỏ debug metadata/header/manual files theo option đã chọn.
-- Chỉ tạo image cho **OS và CPU architecture của JDK đang dùng**; nó không cross-compile thành runtime Windows khi chạy trên Linux.
-- Không tự xử lý mọi file dữ liệu, thư viện native, license, cấu hình hoặc service scripts của ứng dụng.
+- Builds an image from `com.example.ship` and transitively required modules.
+- Places JDK runtime components and the launcher under `build/runtime`.
+- Strips debug metadata, header files, and man pages per the selected options.
+- Builds an image solely for the **OS and CPU architecture of the JDK being run**; it does not cross-compile a Windows runtime on Linux.
+- Does not automatically handle arbitrary data files, native libraries, licenses, configs, or service scripts.
 
-### 10.2. Smoke test trực tiếp launcher mới
+### 10.2. Smoke Testing the New Launcher Directly
 
 ~~~bash
 build/runtime/bin/ship-cli --health
@@ -533,37 +533,37 @@ build/runtime/bin/ship-cli \
 grep -Fx 'total_units=7' build/checks/linked-report.txt
 ~~~
 
-Trên Windows, launcher có hậu tố `.exe` và đường dẫn có thể dùng slash/backslash theo shell. Không kiểm tra thành công chỉ bằng sự tồn tại của `build/runtime/bin/java`; cần chạy **chính entry point của ứng dụng**.
+On Windows, the launcher carries a `.exe` suffix and paths can use slashes or backslashes depending on the shell. Do not declare success merely because `build/runtime/bin/java` exists; execute the **application's actual entry point**.
 
-### 10.3. Vì sao không chỉ phát JAR?
+### 10.3. Why Not Distribute Just a JAR?
 
-Phát JAR vẫn hợp lý khi môi trường vận hành có JDK/JRE do đội platform quản lý tập trung. Custom runtime image phù hợp khi muốn:
+Distributing a JAR still makes sense when operations environments provide a centrally managed JDK/JRE. A custom runtime image fits when you want to:
 
-- Bớt giả định người dùng cuối đã cài Java đúng version.
-- Kiểm soát chính xác bộ modules/JDK build đi kèm.
-- Tạo installation dễ sao chép và chạy.
-- Giảm footprint so với full JDK trong nhiều trường hợp.
+- Avoid assuming end users installed the right Java version.
+- Control the exact module set and bundled JDK build.
+- Create an installation easy to copy and run.
+- Reduce footprint compared to a full JDK in many cases.
 
-Đổi lại, image phải được build và cập nhật cho từng target, bao gồm **các security patches của JDK**. Dùng image tự đóng gói nghĩa là đội phát hành chịu trách nhiệm đưa các bản vá runtime đến người dùng.
+In exchange, the image must be built and updated per target, including **JDK security patches**. Bundling a runtime image means the release team owns delivering runtime patches to users.
 
-## 11. jpackage: tạo application image có launcher
+## 11. `jpackage`: Building an Application Image with a Launcher
 
-### 11.1. App image so với native installer
+### 11.1. App Image vs. Native Installer
 
-`jpackage --type app-image` tạo một thư mục ứng dụng có launcher và runtime/payload. Nó **không phải** một installer `.deb`, `.msi` hay `.dmg`.
+`jpackage --type app-image` creates an application directory containing a launcher and runtime/payload. It is **not** a `.deb`, `.msi`, or `.dmg` installer.
 
-Các định dạng native installer mà `jpackage` hỗ trợ phụ thuộc OS:
+The native installer formats `jpackage` supports depend on the OS:
 
-| OS build | Định dạng thường dùng |
+| Build OS | Common Formats |
 |---|---|
 | Windows | `exe`, `msi` |
 | macOS | `dmg`, `pkg` |
 | Linux | `deb`, `rpm` |
-| Tất cả OS được hỗ trợ | `app-image` |
+| All supported OSes | `app-image` |
 
-Oracle mô tả rõ: **jpackage không hỗ trợ cross-platform packaging**. Tạo gói dành cho Windows trên Windows, macOS trên macOS, Linux trên Linux. Việc ký/notarize/gắn metadata installer còn phụ thuộc toolchain và chứng chỉ nền tảng.
+Oracle explicitly documents: **jpackage does not support cross-platform packaging**. Build Windows packages on Windows, macOS on macOS, and Linux on Linux. Signing, notarization, and installer metadata also depend on platform toolchains and certificates.
 
-### 11.2. Đóng gói từ runtime đã tạo
+### 11.2. Packaging from the Linked Runtime
 
 ~~~bash
 mkdir -p build/packages
@@ -577,11 +577,11 @@ jpackage \
     --dest build/packages
 ~~~
 
-Ở đây custom runtime `build/runtime` đã chứa module ứng dụng, nên `jpackage` có thể dùng `--module` và `--runtime-image` mà không cần tạo lại image qua jlink.
+Here, the custom runtime `build/runtime` already contains the application module, so `jpackage` can use `--module` and `--runtime-image` without re-invoking `jlink`.
 
-**Không đồng thời trộn** `--main-jar` và `--module`: một cái cho launch classpath/non-modular, cái còn lại cho ứng dụng modular. Cũng không nhầm `--input` (payload files) với `--runtime-image` (JVM runtime đã link).
+**Do not mix** `--main-jar` and `--module` at the same time: one launches classpath/non-modular apps, the other modular apps. Also do not confuse `--input` (payload files) with `--runtime-image` (the linked JVM runtime).
 
-### 11.3. Ví dụ đường dẫn launcher dự kiến
+### 11.3. Expected Launcher Path Examples
 
 ~~~text
 Linux:
@@ -594,11 +594,11 @@ macOS:
   build/packages/ShipCli.app/Contents/MacOS/ShipCli
 ~~~
 
-Đây là layout phổ biến cho `jpackage` app image; cần xác minh output thật của bản JDK/OS đang build. Nếu muốn ứng dụng luôn chạy headless ở Windows và có console phù hợp, xem xét `--win-console` cho launcher theo yêu cầu. Một app CLI trên macOS có thể cần hình thức phân phối phù hợp hơn `.app` nếu người dùng muốn chạy trong terminal.
+This is the common layout for a `jpackage` app image; verify the actual output of your JDK/OS. If a Windows app needs a proper console attached rather than running headless/GUI, evaluate `--win-console` for the launcher as needed. A macOS CLI tool may need a distribution form other than `.app` if users expect to invoke it in a terminal.
 
-### 11.4. Cho jpackage tự link runtime
+### 11.4. Letting `jpackage` Link the Runtime Automatically
 
-Nếu không cần tự kiểm soát `jlink`, có thể đơn giản hóa:
+If manual control over `jlink` is unnecessary, you can simplify:
 
 ~~~bash
 jpackage \
@@ -610,17 +610,17 @@ jpackage \
     --dest build/packages
 ~~~
 
-Khi không truyền `--runtime-image`, `jpackage` có thể gọi `jlink` và dùng các `--jlink-options` đã cấu hình.
+When `--runtime-image` is omitted, `jpackage` invokes `jlink` automatically using any configured `--jlink-options`.
 
-**Chọn một trong hai:** (a) tự tạo runtime rồi pass vào `jpackage`, hoặc (b) để `jpackage` tự tạo runtime. Không cần tạo hai runtime vô ích trong một build chỉ để được xem là “đã dùng cả hai công cụ”.
+**Pick one approach:** either (a) build the runtime yourself and pass it to `jpackage`, or (b) let `jpackage` create the runtime. Do not redundantly generate two runtimes in a single build just to say "both tools were used."
 
-## 12. Kiểm tra bản phân phối hoàn chỉnh
+## 12. Verifying the Complete Distribution
 
-### 12.1. Kiểm tra khác với source build
+### 12.1. Testing Differently from a Source Build
 
-Sau khi `jpackage` chạy thành công, smoke test phải dùng **launcher từ app image**, không phải `java -cp` từ JDK build.
+Once `jpackage` succeeds, smoke tests must invoke the **launcher from the app image**, not `java -cp` from the build JDK.
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 build/packages/ShipCli/bin/ShipCli --health
@@ -634,48 +634,48 @@ grep -Fx 'total_units=7' \
     build/checks/packaged-report.txt
 ~~~
 
-Windows và macOS dùng launcher tương ứng. Bản có GUI/installer nên có automation kiểm tra launch sau cài đặt, quyền và khả năng gỡ bỏ riêng.
+Windows and macOS use their respective launchers. GUI/installer builds should also have automated checks for post-install launch, permissions, and uninstallation.
 
-### 12.2. Kiểm tra cả lỗi
+### 12.2. Testing Failure Modes Too
 
-Thử các trường hợp quan trọng:
+Test key scenarios:
 
-- Chạy ở working directory khác thư mục cài đặt.
-- Chạy khi `JAVA_HOME` không trỏ tới JDK 27 (vì app image có runtime riêng).
-- Tên đường dẫn chứa khoảng trắng và Unicode.
-- File nguồn không tồn tại, output directory không writable.
-- User không có quyền ghi vào thư mục cài đặt.
-- File output cũ tồn tại, overwrite được cho phép hoặc bị cấm theo contract.
-- Ứng dụng bị dừng giữa quá trình ghi report.
-- Máy cài cùng lúc hai phiên bản, muốn rollback.
-- JDK/OS security policy, Gatekeeper/SmartScreen/signature nếu phát installer.
+- Running from a working directory other than the installation directory.
+- Running when `JAVA_HOME` does not point to JDK 27 (because the app image embeds its own runtime).
+- Paths containing spaces and Unicode characters.
+- Missing source file, non-writable output directory.
+- User lacking write access to the installation directory.
+- Pre-existing output file, with overwrite allowed or disallowed per contract.
+- Application terminated mid-write of the report.
+- Machine having two versions installed side by side, needing rollback.
+- JDK/OS security policies, Gatekeeper/SmartScreen/signatures when distributing installers.
 
-Một smoke test `--health` duy nhất là điểm bắt đầu, không đủ để khẳng định toàn bộ gói hoạt động trong production.
+A single `--health` smoke test is a starting point, not sufficient to assert the whole package is production-ready.
 
-## 13. CI pipeline: tách verify và packaging
+## 13. CI Pipeline: Separating Verification and Packaging
 
-### 13.1. Các quality gates tối thiểu
+### 13.1. Minimum Quality Gates
 
-Một workflow CI đáng tin nên:
+A reliable CI workflow should:
 
-1. Tải source từ commit xác định.
-2. Cài **JDK 27** từ distribution được chọn và in version.
-3. Compile với cảnh báo phù hợp.
-4. Tạo modular JAR.
-5. Chạy test đầu vào hợp lệ và đầu vào không hợp lệ.
-6. Link runtime image và chạy launcher test.
-7. Package app image theo host OS.
-8. Smoke test launcher từ gói.
-9. Archive artifact và lưu metadata/version/checksum.
-10. Chỉ chạy bước publish/release trên branch/tag được bảo vệ và có quyền hợp lệ.
+1. Check out source from a specific commit.
+2. Install **JDK 27** from the chosen distribution and log its version.
+3. Compile with appropriate warnings enabled.
+4. Package the modular JAR.
+5. Run valid-input and invalid-input tests.
+6. Link the runtime image and run launcher tests.
+7. Package the app image per host OS.
+8. Smoke-test the packaged launcher.
+9. Archive artifacts and record metadata/version/checksums.
+10. Run publish/release steps only on protected branches/tags with proper approvals.
 
-CI **không đồng nghĩa CD**. Build artifact từ pull request không tự được publish cho người dùng cuối. Quyền release cần tách khỏi quyền chạy test của untrusted contributions.
+CI **does not equal CD**. Build artifacts from pull requests must never be automatically published to end users. Release permissions must be isolated from test execution of untrusted contributions.
 
-### 13.2. Workflow GitHub Actions ví dụ
+### 13.2. Example GitHub Actions Workflow
 
-Tài liệu hiện hành của GitHub hỗ trợ `actions/checkout@v7`, `actions/setup-java@v6` và `actions/upload-artifact@v7` trên hosted runners tương thích. Khi áp dụng vào hệ thống công ty, nên **pin immutable commit SHA** theo security policy thay vì chỉ dùng floating major tag. Workflow mẫu dưới đây chỉ chạy build/đóng gói, **không publish release**.
+Current GitHub documentation supports `actions/checkout@v7`, `actions/setup-java@v6`, and `actions/upload-artifact@v7` on compatible hosted runners. In enterprise environments, **pin immutable commit SHAs** per security policy rather than relying solely on floating major tags. The sample workflow below only builds and packages; it **does not publish releases**.
 
-Giả sử lưu thành `.github/workflows/ci.yml`:
+Save as `.github/workflows/ci.yml`:
 
 ~~~yaml
 name: Java 27 build and package
@@ -832,22 +832,22 @@ jobs:
           if-no-files-found: error
 ~~~
 
-### 13.3. Giới hạn và điều kiện của workflow mẫu
+### 13.3. Limitations and Conditions of the Sample Workflow
 
-- Workflow cần **JDK 27 distribution đã công bố** cho OS/architecture của runner; nếu distribution chưa có cho target, job phải fail rõ ràng và đội build chọn distribution khác có hỗ trợ.
-- Các hosted runners cần phiên bản runner tương thích với action Node.js hiện hành, đặc biệt khi dùng self-hosted runners.
-- `shell: bash` trên Windows-hosted runner sử dụng Bash đi kèm môi trường Git for Windows, không phải mặc định PowerShell.
-- `jpackage` app image trên macOS có layout `.app`; installer cho người dùng cuối có thể yêu cầu signing/notarization riêng.
-- `Compress-Archive` là công cụ PowerShell trên Windows runner; tarballs ở Unix-like giúp bảo toàn mode bit của launcher tốt hơn upload raw folder.
-- App image chưa được kiểm tra **sau cài đặt installer** và chưa có mã ký. Không dùng kết quả pipeline này làm bằng chứng “đã sẵn sàng phân phối public” nếu môi trường yêu cầu installer/codesigning/SBOM.
-- CI mẫu biên dịch lại trên từng OS để tạo artifact riêng; Java bytecode về nguyên tắc đa nền tảng, nhưng runtime image và native launcher **không** đa nền tảng.
-- Build lại JAR trên từng host có thể khác metadata/timestamp. **Reproducible build** cần thiết lập riêng về timestamp, input ordering và toolchain pinning.
+- The workflow requires a **published JDK 27 distribution** for the runner's OS/architecture; if unavailable for a target, the job should fail clearly so the build team selects a supported distribution.
+- Hosted runners require a runner version compatible with current Node.js actions, especially on self-hosted runners.
+- `shell: bash` on Windows-hosted runners uses Git for Windows Bash, not PowerShell by default.
+- The `jpackage` app image on macOS has a `.app` layout; end-user installers may require separate signing/notarization.
+- `Compress-Archive` is a PowerShell cmdlet on Windows runners; Unix-like tarballs preserve launcher executable bits better than raw folder uploads.
+- The app image has not been tested **post-installer execution** and is unsigned. Do not treat this pipeline's output as "ready for public distribution" if installers, code signing, or SBOMs are required.
+- The sample CI recompiles on each OS to produce native artifacts; while Java bytecode is generally cross-platform, runtime images and native launchers are **not**.
+- Rebuilding JARs on separate hosts can vary in metadata/timestamps. **Reproducible builds** require explicit controls on timestamps, input ordering, and toolchain pinning.
 
-## 14. Vì sao CI phải package trên từng hệ điều hành?
+## 14. Why Must CI Package Separately on Each Operating System?
 
-### 14.1. Không dùng jpackage Linux tạo Windows MSI
+### 14.1. Never Use Linux `jpackage` to Build a Windows MSI
 
-`jpackage` tạo package theo cơ chế native host; không hỗ trợ cross-platform output. `jlink` cũng tạo runtime image theo target OS/architecture của JDK đang sử dụng.
+`jpackage` produces native host packages; cross-platform output is unsupported. `jlink` likewise creates runtime images matching the OS/architecture of the JDK executing it.
 
 ~~~mermaid
 flowchart TD
@@ -859,19 +859,19 @@ flowchart TD
     M --> MA[macOS runtime + .app]
 ~~~
 
-Nếu phải hỗ trợ `linux-aarch64` bên cạnh `linux-x86_64`, cần thêm runner/môi trường build cho architecture đó. **Không gán nhãn artifact chỉ dựa trên OS** khi sản phẩm thật hỗ trợ nhiều kiến trúc.
+If `linux-aarch64` must be supported alongside `linux-x86_64`, add runners/build environments for that architecture. **Do not label artifacts by OS alone** when the product supports multiple architectures.
 
-### 14.2. Khi nào chỉ cần một build target?
+### 14.2. When Is a Single Build Target Enough?
 
-Nếu sản phẩm chỉ triển khai trên Linux x86_64 trong một container chuẩn hóa, build matrix Windows/macOS có thể là chi phí không cần thiết. Chọn matrix theo **supported platforms contract**, không theo danh sách OS dài nhất có thể.
+If a product deploys solely on Linux x86_64 inside a standardized container, a Windows/macOS matrix adds unnecessary cost. Choose the matrix based on your **supported platforms contract**, not the longest possible list of OSes.
 
-Ngược lại, một app desktop bán cho người dùng nhiều hệ điều hành cần kiểm thử packaging, permissions, UX và update/uninstall trên từng hệ.
+Conversely, a desktop app shipped to users across multiple OSes must test packaging, permissions, UX, and install/uninstall on each platform.
 
-## 15. Tạo installer cho hệ điều hành mục tiêu
+## 15. Building Installers for Target Operating Systems
 
-### 15.1. Các ví dụ độc lập với app-image
+### 15.1. Standalone Examples Alongside `app-image`
 
-Trên **Windows** đã có toolchain cần thiết:
+On **Windows** with the required toolchain installed:
 
 ~~~bash
 jpackage --type msi \
@@ -882,7 +882,7 @@ jpackage --type msi \
     --dest build/installers
 ~~~
 
-Trên **macOS**:
+On **macOS**:
 
 ~~~bash
 jpackage --type dmg \
@@ -893,7 +893,7 @@ jpackage --type dmg \
     --dest build/installers
 ~~~
 
-Trên **Linux** có công cụ `deb` tương ứng:
+On **Linux** with the matching `deb` tooling installed:
 
 ~~~bash
 jpackage --type deb \
@@ -904,30 +904,30 @@ jpackage --type deb \
     --dest build/installers
 ~~~
 
-Các ví dụ trên cho `jpackage` **tự link runtime**. Nếu muốn installer dùng chính runtime đã link và smoke-test trước đó, có thể dùng `--runtime-image build/runtime`, `--module ...` và các option installer thích hợp theo tài liệu target OS.
+The examples above let `jpackage` **link the runtime itself**. To build an installer from a pre-linked and smoke-tested runtime, pass `--runtime-image build/runtime`, `--module ...`, and appropriate installer options per target OS documentation.
 
-Không chạy lệnh Windows MSI trên Linux rồi xem đó là tình huống tool “không tương thích Java 27”: vấn đề là host OS và native packaging prerequisites.
+Do not run a Windows MSI command on Linux and claim the tool is "incompatible with Java 27": the constraint is the host OS and native packaging prerequisites.
 
-### 15.2. Signing và notarization là bước riêng
+### 15.2. Signing and Notarization Are Separate Steps
 
-Một ứng dụng macOS phân phối rộng thường cần codesigning/notarization theo chính sách Apple. Windows installer có thể cần mã ký để xây niềm tin và giảm cảnh báo SmartScreen; Linux package repositories có cơ chế ký và xác thực metadata riêng.
+Widely distributed macOS apps typically require code signing and notarization per Apple policies. Windows installers may require signing to establish trust and reduce SmartScreen warnings; Linux package repositories rely on repository signing and metadata verification.
 
-**Không đưa private signing key vào mã nguồn hoặc artifact pull request.** CI release nên dùng secret store, protected environments, quyền hạn tối thiểu và approval khi cần. Không chạy signing step chứa secrets trên untrusted fork PR.
+**Never place private signing keys in source code or pull-request artifacts.** Release CI should use secret stores, protected environments, least privilege, and approvals. Never run signing steps with access to secrets on untrusted fork PRs.
 
-## 16. Đóng gói cấu hình, dữ liệu và native dependencies
+## 16. Packaging Configuration, Data, and Native Dependencies
 
-### 16.1. Tách immutable app và mutable data
+### 16.1. Separating Immutable App from Mutable Data
 
-Một installation nên có ranh giới:
+An installation should enforce a clear boundary:
 
 ~~~text
-Application image (immutable theo release):
+Application image (immutable per release):
   runtime/
   launcher/
   application modules/
   static resources/
 
-Operator-owned data (không ghi đè khi update):
+Operator-owned data (never overwritten on upgrade):
   config/
   input/
   output/
@@ -935,30 +935,30 @@ Operator-owned data (không ghi đè khi update):
   state/
 ~~~
 
-Ứng dụng ví dụ nhận đường dẫn input/output qua tham số; nó không ghi dữ liệu vào thư mục runtime. Đây là lựa chọn tốt cho khả năng cập nhật và rollback, vì app image có thể được thay mà không đụng dữ liệu nghiệp vụ.
+The sample app takes input/output paths as arguments and never writes data into the runtime directory. This supports clean upgrades and rollbacks because the app image can be replaced without touching business data.
 
-### 16.2. Cấu hình nên truyền thế nào?
+### 16.2. How Should Configuration Be Supplied?
 
-Ứng dụng có thể nhận:
+The application can accept:
 
-- CLI arguments cho mỗi lần chạy.
-- Environment variables cho đường dẫn, feature switches không nhạy cảm.
-- Config file nằm ngoài app image do người vận hành sở hữu.
-- Secret manager cho tokens/passwords, không lưu secret trong JAR hoặc runtime image.
+- CLI arguments per invocation.
+- Environment variables for paths and non-sensitive feature switches.
+- Config files owned by operators outside the app image.
+- A secret manager for tokens/passwords, never storing secrets in JARs or runtime images.
 
-Tránh ghi toàn bộ environment hoặc command line có thể chứa secret ra log. Nếu ứng dụng có cấu hình bắt buộc, fail fast với thông báo **không rò giá trị nhạy cảm**.
+Avoid dumping full environments or command lines that might contain secrets into logs. If required configuration is missing, fail fast with a message that **does not leak sensitive values**.
 
-### 16.3. Native libraries
+### 16.3. Native Libraries
 
-Nếu ứng dụng có JNI/FFM, phải đóng gói binary phù hợp OS/CPU/ABI và cấp native access theo chính sách runtime khi dùng restricted operations. `jlink` không biến `.so` thành `.dll` hay tự xử lý phụ thuộc OS loader.
+If an application uses JNI/FFM, bundle binaries matching the OS/CPU/ABI and grant native access per runtime policies when using restricted operations. `jlink` does not turn `.so` into `.dll` or resolve OS loader dependencies automatically.
 
-Bản phân phối nên kiểm tra tính toàn vẹn native dependencies, licence và file permissions. Những ứng dụng Java-only như ShipCli tránh được một phần độ phức tạp này.
+Distributions must verify native dependency integrity, licenses, and file permissions. Pure-Java apps like ShipCli avoid part of this complexity.
 
-## 17. Release metadata, checksum và artifact provenance
+## 17. Release Metadata, Checksums, and Artifact Provenance
 
-### 17.1. Thông tin tối thiểu của một release
+### 17.1. Minimum Information for a Release
 
-Một metadata record nên ghi:
+A metadata record should capture:
 
 ~~~yaml
 application: ShipCli
@@ -976,20 +976,20 @@ buildTimestampUtc: "<ISO-8601 timestamp>"
 buildWorkflowRun: "<CI-run-id>"
 ~~~
 
-Đây là **schema đề xuất** cho release metadata; các placeholder chỉ được thay bằng giá trị thực của pipeline. Không thêm field vào YAML Knowledge mà Prime giao: metadata minh họa này dành cho hệ thống phát hành riêng.
+This is a **proposed schema** for release metadata; placeholders should only be filled with actual values from the pipeline. Do not add extra fields to the Knowledge YAML assigned by Prime: this illustrative metadata belongs to a dedicated release system.
 
-### 17.2. Checksum không đồng nghĩa chữ ký số
+### 17.2. Checksums Do Not Equal Digital Signatures
 
-- **SHA-256 hash**: phát hiện artifact bị thay đổi so với giá trị đã biết.
-- **Digital signature**: giúp kiểm chứng artifact/metadata do chủ thể được tin cậy phát hành (nếu key và chain-of-trust được bảo vệ).
-- **Artifact attestation / provenance**: bổ sung thông tin artifact được build từ source/workflow nào.
-- **SBOM**: liệt kê dependency components để theo dõi licenses/vulnerabilities.
+- **SHA-256 hash**: detects whether an artifact has been altered compared to a known value.
+- **Digital signature**: helps verify the artifact/metadata was issued by a trusted party (provided keys and chains of trust are protected).
+- **Artifact attestation / provenance**: documents which source and workflow produced the artifact.
+- **SBOM**: inventories dependency components to track licenses and vulnerabilities.
 
-Nếu attacker có thể sửa cả artifact lẫn file SHA256SUMS trong cùng kênh chưa được bảo vệ, checksum riêng không chống giả mạo. Cần kiểm tra checksum qua kênh tin cậy hoặc xác minh chữ ký.
+If an attacker can tamper with both the artifact and the `SHA256SUMS` file on an unprotected channel, a checksum alone cannot prevent tampering. Verify checksums over a trusted channel or verify signatures.
 
-### 17.3. Đo hash theo OS
+### 17.3. Computing Hashes by OS
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 sha256sum build/dist/ShipCli-linux.tar.gz
@@ -1007,112 +1007,112 @@ Windows PowerShell:
 Get-FileHash build/dist/ShipCli-windows.zip -Algorithm SHA256
 ~~~
 
-Không ghi một chuỗi hash giả vào runbook rồi yêu cầu người dùng tin theo. Release thật phải ghi giá trị do pipeline tính cho **đúng artifact được upload**, sau khi archive đã hoàn tất.
+Never write a dummy hash string into a runbook and tell users to trust it. Real releases must record hashes computed by the pipeline for the **exact uploaded artifact** after archiving completes.
 
-## 18. Tạo tài liệu vận hành (RUNBOOK.md)
+## 18. Writing Operational Documentation (`RUNBOOK.md`)
 
-Một bản phân phối có thể chạy tốt ở CI nhưng khó vận hành nếu không có hướng dẫn. Runbook nên dễ đọc tại thời điểm sự cố, với lệnh **copy/paste được khi đã thay các placeholder** và điều kiện tương ứng OS.
+A distribution can pass CI cleanly yet remain hard to operate without instructions. A runbook should be easy to read during an incident, with **copy/pasteable commands once placeholders are filled** and OS-specific instructions.
 
-### 18.1. Runbook mẫu: thông tin release
+### 18.1. Sample Runbook: Release Details
 
 ~~~markdown
 # ShipCli — Runbook
 
-## Phiên bản và nền tảng
-- Ứng dụng: ShipCli 1.0.0
-- Java: Runtime image tích hợp từ JDK 27
-- OS/architecture: dùng artifact phù hợp máy nhận
-- Đầu vào: TSV UTF-8, header sku<TAB>quantity
-- Đầu ra: TXT UTF-8, hai dòng records và total_units
-- Thư mục data: thư mục do operator chọn, ngoài app image
+## Version and Platform
+- Application: ShipCli 1.0.0
+- Java: Bundled runtime image from JDK 27
+- OS/architecture: use the artifact matching the target host
+- Input: UTF-8 TSV, header sku<TAB>quantity
+- Output: UTF-8 TXT, two lines: records and total_units
+- Data directory: operator-chosen directory outside the app image
 
-## Điều kiện trước khi cài
-1. Kiểm tra OS và architecture của máy.
-2. Kiểm tra checksum/signature của archive qua metadata release tin cậy.
-3. Đảm bảo có quyền execute launcher và quyền đọc/ghi thư mục data.
-4. Chọn nơi đặt app image không bị ứng dụng thường xuyên ghi đè.
+## Prerequisites Before Installing
+1. Verify host OS and architecture.
+2. Verify archive checksum/signature against trusted release metadata.
+3. Ensure execute permission on the launcher and read/write permissions on the data directory.
+4. Place the app image where the application does not routinely overwrite it.
 
-## Chạy thử
+## Verification Run
 - Linux: ./ShipCli/bin/ShipCli --health
 - Windows: .\ShipCli\ShipCli.exe --health
 - macOS: ./ShipCli.app/Contents/MacOS/ShipCli --health
 
-Kết quả mong đợi: status=UP và exit code 0.
+Expected output: status=UP and exit code 0.
 ~~~
 
-### 18.2. Runbook mẫu: tạo báo cáo
+### 18.2. Sample Runbook: Generating a Report
 
 ~~~markdown
-## Tạo báo cáo
-1. Chuẩn bị file input.tsv ở một đường dẫn có quyền đọc.
-2. Tạo trước thư mục output (ví dụ data/out/).
-3. Chạy launcher của hệ điều hành với:
+## Generating a Report
+1. Prepare input.tsv at a readable path.
+2. Pre-create the output directory (e.g., data/out/).
+3. Run the OS-specific launcher with:
    --report <path-to-input.tsv> <path-to-output.txt>
-4. Kiểm tra exit code, output file và tổng đơn vị.
+4. Verify exit code, output file, and total units.
 
-Mã lỗi:
-- 0: thành công
-- 2: tham số hoặc dữ liệu không hợp lệ
-- 3: lỗi I/O
+Exit codes:
+- 0: success
+- 2: invalid arguments or data
+- 3: I/O error
 
-Không chạy CLI với đặc quyền quản trị chỉ để ghi được vào thư mục cài.
-Kiểm tra quyền của thư mục dữ liệu trước.
+Do not run the CLI with administrator privileges merely to write into the install directory.
+Check data directory permissions first.
 ~~~
 
-### 18.3. Runbook mẫu: cập nhật và rollback
+### 18.3. Sample Runbook: Updates and Rollbacks
 
 ~~~markdown
 ## Update
-1. Tải bản phân phối mới từ kênh chính thức.
-2. Kiểm tra chữ ký/hash và nền tảng.
-3. Chạy smoke test trong staging.
-4. Lưu bản phát hành cũ để rollback.
-5. Dừng công việc đang xử lý trước khi thay launcher/image.
-6. Cài bản mới ở một versioned directory riêng.
-7. Kiểm tra --version, --health và report thử với fixture.
-8. Chuyển alias/symlink hoặc đường dẫn vận hành sang phiên bản mới.
-9. Theo dõi mã lỗi/log/metrics trong khoảng giám sát quy định.
+1. Download the new distribution from the official channel.
+2. Verify signature/hash and platform.
+3. Run smoke tests in staging.
+4. Keep the previous release available for rollback.
+5. Drain/stop in-flight work before swapping the launcher/image.
+6. Install the new release into a separate versioned directory.
+7. Verify --version, --health, and a sample report against a fixture.
+8. Switch the alias/symlink or operational path to the new version.
+9. Monitor error codes/logs/metrics for the defined observation window.
 
 ## Rollback
-1. Ngừng nhận công việc mới và kết thúc tác vụ đang chạy an toàn.
-2. Trả alias/path sang bản cũ còn được hỗ trợ.
-3. Kiểm tra app version và chạy smoke test.
-4. Kiểm tra dữ liệu/định dạng output có còn tương thích không.
-5. Ghi nhận sự cố và mở bản điều tra nguyên nhân gốc.
+1. Stop accepting new work and drain active tasks safely.
+2. Repoint the alias/path back to the still-supported previous version.
+3. Verify app version and run smoke tests.
+4. Verify data/output formats remain compatible.
+5. Record the incident and open a root-cause investigation.
 ~~~
 
-Không mặc định rollback ứng dụng kéo theo **rollback dữ liệu**. Nếu release mới có thay đổi schema hoặc ghi dữ liệu không tương thích, cần rollback plan có backward compatibility và migration/data recovery riêng.
+Never assume an application rollback automatically **rolls back data**. If a new release introduced schema changes or incompatible output formats, the rollback plan must address backward compatibility and data migration/recovery separately.
 
-## 19. Quy trình khởi động, dừng và mã lỗi
+## 19. Startup, Shutdown, and Exit Code Procedures
 
-### 19.1. Quyền sở hữu process
+### 19.1. Process Ownership
 
-Đối với CLI chạy theo lô, runbook phải xác định:
+For a batch CLI, the runbook must define:
 
-- Người chạy hoặc scheduler sở hữu process.
-- Input đến từ đâu, output được lưu ở đâu.
-- Khi nào một run được xem là thành công.
-- Retry có an toàn/idempotent không.
-- Nếu nhận SIGTERM hoặc stop request, dữ liệu đang ghi cần xử lý ra sao.
+- Which user or scheduler owns the process.
+- Where input arrives from and where output is stored.
+- When a run is considered successful.
+- Whether retries are safe/idempotent.
+- How in-flight writes should be handled on SIGTERM or stop requests.
 
-Ở ví dụ ShipCli, ghi output qua temp file và atomic move giúp tránh một số trường hợp output bị cắt giữa chừng, nhưng không bảo đảm **end-to-end exactly-once processing**. Một scheduled job retry nhiều lần có thể vẫn ghi đè file output theo contract hiện tại.
+In ShipCli, writing output via a temp file and atomic move prevents some truncated-output cases, though it does not guarantee **end-to-end exactly-once processing**. Retrying a scheduled job multiple times may still overwrite the output file under the current contract.
 
-### 19.2. Không dùng health check giả cho dependency thật
+### 19.2. Do Not Mistake a Trivial Health Check for Dependency Readiness
 
-`--health` trong ShipCli có nghĩa “entry point hoạt động”. Với service có database, queue hoặc external API, cần phân biệt:
+`--health` in ShipCli means "the entry point works." For services with databases, queues, or external APIs, distinguish:
 
-- **Liveness:** tiến trình có nên được restart hay không.
-- **Readiness:** tiến trình có thể nhận workload mới hay không.
-- **Startup probe:** cho phép thời gian khởi động, tránh restart vòng lặp.
-- **Business smoke:** một giao dịch thực hoặc synthetic transaction có thể hoàn tất không.
+- **Liveness:** whether the process should be restarted.
+- **Readiness:** whether the process can accept new traffic.
+- **Startup probe:** allows startup time without premature restart loops.
+- **Business smoke:** whether a real or synthetic transaction can complete.
 
-Một API trả HTTP 200 ở `/health` không phải bằng chứng mọi dependency đã sẵn sàng hoặc mọi chức năng hoạt động.
+An API returning HTTP 200 on `/health` does not prove every dependency is ready or all features work.
 
-## 20. Observability và diagnostics khi bản phân phối lỗi
+## 20. Observability and Diagnostics When a Distribution Fails
 
-### 20.1. Bộ thông tin sự cố tối thiểu
+### 20.1. Minimum Incident Information Set
 
-Một incident report có thể gồm:
+An incident report can include:
 
 ~~~text
 Application version:
@@ -1131,215 +1131,215 @@ Relevant logs:
 Rollback attempted?:
 ~~~
 
-Không ghi mật khẩu, token, PII hoặc dữ liệu nội bộ không cần thiết vào issue tracker.
+Never record passwords, tokens, PII, or unnecessary internal data in issue trackers.
 
-### 20.2. Lệnh chẩn đoán JDK runtime image
+### 20.2. JDK Runtime Image Diagnostic Tools
 
-Nếu image được tạo bằng `jlink`, một số developer tools như `jcmd`, `jfr`, `jstack` **có thể không được đưa vào image** tùy lựa chọn modules/flags. Đừng yêu cầu operator chạy `jcmd` trong image tối giản rồi mặc định nó có sẵn.
+When an image is built with `jlink`, developer tools like `jcmd`, `jfr`, or `jstack` **may be omitted from the image** depending on selected modules/flags. Do not tell operators to run `jcmd` inside a minimal image assuming it is present.
 
-Có thể dùng JDK 27 riêng của đội vận hành trên máy chẩn đoán phù hợp nếu attach được, hoặc cấu hình image bổ sung tool cần thiết một cách có chủ đích. Trong môi trường container, giới hạn process attach và permissions có thể ngăn chẩn đoán.
+Operators can use a separate JDK 27 on a diagnostic host where attaching is possible, or intentionally bundle required diagnostic tools into the image. In container environments, process attach restrictions and permissions may still block diagnostics.
 
-### 20.3. Log có cấu trúc hơn in stacktrace tràn lan
+### 20.3. Structured Logging Over Sprawling Stack Traces
 
-ShipCli demo dùng stdout/stderr. Trong ứng dụng thật:
+The ShipCli demo uses stdout/stderr. In real applications:
 
-- Log sự kiện có timestamp UTC, level, error code và correlation/run ID.
-- Phân biệt lỗi người dùng (tham số sai) với lỗi hệ thống (disk full, permissions).
-- Giới hạn dữ liệu nhạy cảm trong log.
-- Định nghĩa nơi tập trung log và thời gian lưu trữ.
-- Tránh log spam trong vòng lặp xử lý file hàng triệu dòng.
+- Log events with UTC timestamps, severity levels, error codes, and correlation/run IDs.
+- Distinguish user errors (bad arguments) from system errors (disk full, permissions).
+- Restrict sensitive data in logs.
+- Define log aggregation destinations and retention periods.
+- Avoid log spam inside loops processing millions of rows.
 
-Đối với lỗi mở file, chỉ viết “I/O failure” thường chưa đủ; log có thể gồm path đã được redact theo policy và cause của exception ở kênh diagnostics dành cho operator.
+For file-open failures, printing only "I/O failure" is rarely enough; logs can include a policy-redacted path and exception cause on operator diagnostic channels.
 
-## 21. Quản lý bản vá runtime và vòng đời Java 27
+## 21. Runtime Patch Management and the Java 27 Lifecycle
 
-### 21.1. Runtime image cần được rebuild khi cập nhật JDK
+### 21.1. Runtime Images Must Be Rebuilt When Updating the JDK
 
-Khi đóng gói runtime cùng ứng dụng, không chỉ update `JAVA_HOME` trên máy người dùng là đủ. Một bản runtime image cũ vẫn chứa binaries/libraries của JDK build cũ.
+When bundling the runtime with the app, updating `JAVA_HOME` on a user machine is not enough. An old runtime image still contains binaries and libraries from the old JDK build.
 
-Quy trình khi có bản vá bảo mật:
+Process when a security patch arrives:
 
-1. Nâng JDK vendor/build mà CI dùng.
-2. Rebuild modular JAR nếu phù hợp và tạo runtime image mới.
-3. Tạo lại app image/installer trên từng target.
-4. Chạy smoke/regression/security tests.
-5. Tạo checksum/metadata mới và phát hành theo quy trình.
-6. Xác minh người dùng hoặc hệ thống vận hành đã nhận image mới.
+1. Update the JDK vendor/build used in CI.
+2. Rebuild the modular JAR if appropriate and generate a new runtime image.
+3. Rebuild app images/installers for each target.
+4. Run smoke, regression, and security tests.
+5. Generate fresh checksums/metadata and release per policy.
+6. Verify users or operations systems received the updated image.
 
-### 21.2. Java 27 không phải LTS
+### 21.2. Java 27 Is Not an LTS
 
-Khi chọn Java 27 cho production, cần tính trước mốc nâng lên phiên bản feature tiếp theo hoặc chính sách hỗ trợ phù hợp. Không khóa runtime image JDK 27 trong một package rồi mặc định nó sẽ được vá lâu dài giống bản LTS.
+When selecting Java 27 for production, plan ahead for upgrading to the next feature release or matching support policies. Do not lock a JDK 27 runtime image into a package assuming it will receive long-term patches like an LTS release.
 
-Mỗi release cần xác định **JDK build cụ thể** và ngày đánh giá cập nhật. Điều này càng quan trọng khi ứng dụng nhúng TLS/crypto/runtime libraries đi kèm JDK.
+Every release should specify the **exact JDK build** and next patch-review date. This is especially important because the application embeds TLS/crypto/runtime libraries shipped with the JDK.
 
-## 22. Reproducible builds và supply-chain security
+## 22. Reproducible Builds and Supply-Chain Security
 
-### 22.1. Những yếu tố làm artifact khác giữa hai lần build
+### 22.1. Factors That Make Artifacts Differ Across Two Builds
 
-Dù source giống nhau, bytes của JAR/runtime image có thể khác do:
+Even with identical source, JAR/runtime image bytes can differ due to:
 
-- Timestamp và entry metadata trong ZIP/JAR.
-- Thứ tự các resource và dependency.
-- Compiler flags và JDK vendor/build.
-- OS/architecture của runtime image.
-- Native packaging metadata, generated installer IDs.
-- Nguồn dữ liệu download và các action/tool không pin.
+- Timestamps and entry metadata inside ZIP/JAR files.
+- Resource and dependency ordering.
+- Compiler flags and JDK vendor/build.
+- OS/architecture of the runtime image.
+- Native packaging metadata and generated installer IDs.
+- Downloaded inputs and unpinned actions/tools.
 
-Do đó, **hash khác không tự động chứng minh artifact bị thay mã nguồn**. Muốn reproducible build phải điều khiển đầu vào và metadata theo build tool tương ứng.
+Thus, **a differing hash does not automatically prove source tampering**. Achieving reproducible builds requires controlling inputs and metadata per your build tool.
 
-### 22.2. Pin dependencies và quyền CI
+### 22.2. Pinning Dependencies and CI Permissions
 
-- Pin library versions và lock/checksum dependencies.
-- Với GitHub Actions, pin commit SHA khi policy yêu cầu để tránh tag trôi.
-- Dùng `permissions: contents: read` cho build/test thông thường.
-- Tách quyền tạo release/publish khỏi PR builds.
-- Không phát hành artifact từ fork PR bằng token có quyền ghi.
-- Kiểm soát self-hosted runner không dùng lại workspace/secrets giữa code tin cậy và untrusted code.
-- Đánh giá SBOM, provenance/attestation và signature theo môi trường triển khai.
+- Pin library versions and lock/checksum dependencies.
+- On GitHub Actions, pin commit SHAs where policy requires to prevent tag drift.
+- Use `permissions: contents: read` for ordinary build/test jobs.
+- Isolate release/publish permissions from PR builds.
+- Never publish artifacts from fork PRs using write-scoped tokens.
+- Ensure self-hosted runners do not share workspaces/secrets between trusted and untrusted code.
+- Evaluate SBOMs, provenance/attestation, and signatures per deployment policy.
 
-### 22.3. Quyền ứng dụng tại máy đích
+### 22.3. Application Privileges on Target Machines
 
-Không chạy ứng dụng với root/Administrator nếu không cần. Cho dữ liệu vào một data directory riêng, hạn chế quyền ghi vào app image, bảo vệ thư mục chứa binary và tránh cho attacker thay executable/library trước khi load.
+Never run the application as root/Administrator unless required. Place data in a separate data directory, restrict write access to the app image, protect binary directories, and prevent attackers from swapping executables/libraries before loading.
 
-## 23. Thiết kế phát hành theo từng giai đoạn
+## 23. Staged Release Design
 
-### 23.1. Chỉ build và upload
+### 23.1. Build and Upload Only
 
-Bước đầu, chạy CI cho mỗi pull request và branch nhưng **chỉ tạo artifact thử nghiệm**. Chưa ký/publish ra public package repositories.
+Initially, run CI for every pull request and branch while **producing only test artifacts**. Do not sign or publish to public package repositories.
 
-### 23.2. Release candidate
+### 23.2. Release Candidate
 
-Khi tạo tag release candidate:
+When tagging a release candidate:
 
-- Build từ commit/tag cố định.
-- Kiểm tra đúng JDK vendor/version.
-- Chạy integration tests theo target OS.
-- Tính hash và phát hành bản kiểm thử cho staging/pilot group.
-- Ghi nhận version/changelog/known issues.
+- Build from a fixed commit/tag.
+- Verify the exact JDK vendor/version.
+- Run integration tests per target OS.
+- Compute hashes and distribute test builds to a staging/pilot group.
+- Record version, changelog, and known issues.
 
-### 23.3. Chính thức phát hành
+### 23.3. Official Release
 
-Chỉ release sau approval/quality gates theo tổ chức. Phát hành đúng artifact đã kiểm tra, đừng rebuild âm thầm bằng toolchain khác ngay trước khi publish mà không test lại.
+Release only after organizational approvals/quality gates pass. Publish the exact tested artifact—never silently rebuild with a different toolchain right before publishing without retesting.
 
-### 23.4. Sau phát hành
+### 23.4. Post-Release
 
-Theo dõi error rate, startup failures, reports, installer failures và số client cập nhật thành công. Khi phát hiện lỗi, có rollback procedure và khả năng giữ artifact cũ trong phạm vi chính sách bảo mật.
+Monitor error rates, startup failures, reports, installer failures, and client update adoption. When faults arise, execute the rollback procedure and keep prior artifacts available within security policy limits.
 
-## 24. Bài tập mở rộng sau bản CLI đơn giản
+## 24. Extension Exercises Beyond the Simple CLI
 
-Để nâng cấp dự án thực hành từ demo lên sản phẩm tích hợp:
+To evolve the exercise from a demo into an integrated product:
 
-1. **JUnit tests:** tách parser/formatter thành các class độc lập, thêm parameterized tests, property-based inputs và giới hạn file.
-2. **Configuration:** config file có schema và validation, secrets lấy từ secret manager.
-3. **Observability:** structured logging, metrics và correlation IDs.
-4. **Persistence:** dùng JDBC DataSource và transaction ownership nếu cần DB, không giữ kết nối trong vòng xử lý dài vô hạn.
-5. **REST API:** nếu cần HTTP, dùng một server framework hiện hành có module graph/dependency được đóng gói đúng.
-6. **Scheduling:** chạy qua scheduler/service manager thay vì viết vòng lặp vô hạn trong CLI.
-7. **Delivery:** build native installers và ký theo platform.
-8. **SBOM:** tạo component inventory và scan CVEs trong CI.
-9. **Upgrade:** chuyển dữ liệu và config theo versioned migration có rollback rules.
-10. **Multi-architecture:** bổ sung ARM64 runners/build targets và kiểm tra binary dependencies.
-11. **Performance:** đo startup/memory/cpu của custom image so với full JDK; không giả định image nhỏ sẽ chạy nhanh hơn mọi trường hợp.
-12. **Reliability:** tạo test fault injection cho disk-full, permissions, unavailable dependency và termination signal.
+1. **JUnit tests:** extract parser/formatter into standalone classes, adding parameterized tests, property-based inputs, and file-size bounds.
+2. **Configuration:** schema-validated config files, with secrets pulled from a secret manager.
+3. **Observability:** structured logging, metrics, and correlation IDs.
+4. **Persistence:** use a JDBC DataSource with explicit transaction ownership if a DB is added, avoiding holding connections open across long loops.
+5. **REST API:** if HTTP is needed, adopt a modern server framework with properly packaged module graphs/dependencies.
+6. **Scheduling:** invoke via an OS scheduler/service manager instead of writing an infinite loop inside the CLI.
+7. **Delivery:** build native installers and sign them per platform.
+8. **SBOM:** generate a component inventory and scan for CVEs in CI.
+9. **Upgrade:** migrate data and configs via versioned migrations with rollback rules.
+10. **Multi-architecture:** add ARM64 runners/build targets and audit native dependencies.
+11. **Performance:** measure startup/memory/CPU of custom images vs. full JDKs; do not assume a smaller image is always faster.
+12. **Reliability:** add fault-injection tests for disk-full, permission errors, unavailable dependencies, and termination signals.
 
-## 25. Các sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ phát JAR rồi yêu cầu người dùng tự tìm JDK | Lỗi version và support | Nêu rõ runtime requirement hoặc đóng gói image |
-| Xem `jlink` là native compiler | Hiểu sai định dạng sản phẩm | `jlink` tạo custom Java runtime |
-| Tưởng `jpackage` build Windows installer trên Linux | Không có cross-platform support | Build matrix theo OS |
-| Dùng automatic modules không link được | `jlink` lỗi ở module graph | Kiểm tra explicit modules/packaging strategy |
-| Chạy smoke test chỉ bằng `java -cp` | Bỏ sót lỗi launcher/image | Test `build/runtime/bin/...` và app image |
-| Tưởng có `app-image` là đã có installer ký số | Thiếu cài đặt/signature/notarization | Tạo installer và kiểm tra signing riêng |
-| Đưa mutable data vào app image | Update làm mất hoặc ghi đè dữ liệu | Tách data/config/log khỏi installation |
-| Ghi secrets vào JAR/config tĩnh trong release | Rò bí mật khó thu hồi | Secret manager và quyền tối thiểu |
-| Chọn `jdeps` output làm bảo đảm đủ module | Lỡ reflection/service provider | Integration tests và `jlink --bind-services` có kiểm soát |
-| Không pin JDK build | Artifact/behavior khác nhau | Ghi exact vendor/build và kiểm tra release |
-| Upload raw executable folder không bảo toàn mode | Linux/macOS launcher mất executable bit | Dùng tar/package giữ quyền hoặc installer |
-| Chỉ kiểm tra file archive tồn tại | Artifact có thể không chạy | Test launcher và hash/checksum |
-| Dùng checksum từ file không thuộc artifact cuối | Hash sai | Hash **sau** archive cuối cùng |
-| Dùng floating CI action tags không đánh giá risk | Supply-chain drift | Pin immutable SHA theo security policy |
-| CI có secrets trên untrusted PR | Lộ credentials | Separate release pipeline, permissions tối thiểu |
-| Tạo runtime image một lần rồi không cập nhật | Không nhận security patch JDK | Rebuild khi JDK update |
-| Chỉ thử Linux nhưng quảng cáo hỗ trợ 3 OS | Gói có thể lỗi ở nền tảng khác | Smoke/integration matrix đúng contract |
-| Không có runbook rollback | Khó phục hồi khi release lỗi | Versioned installs, hướng dẫn rollback rõ |
-| Dựa vào `--health` demo cho readiness DB | Báo khỏe giả | Thiết kế liveness/readiness/business checks riêng |
-| Coi demo parser TSV là CSV parser đầy đủ | Đọc sai quoted fields/Unicode | Dùng parser/schema phù hợp nghiệp vụ |
-| Không giới hạn quyền file/output | Có thể ghi đè tài nguyên ngoài ý muốn | Whitelist directories, filesystem permissions |
-| Tự nhận Maven/Gradle/JUnit đã chạy | Báo cáo kiểm thử sai | Phân biệt lệnh mẫu, test thực và QA downstream |
+| Shipping only a JAR and expecting users to find a JDK | Version mismatches and support burden | Document runtime requirements or bundle an image |
+| Treating `jlink` as a native compiler | Misunderstands output format | `jlink` produces a custom Java runtime |
+| Thinking Linux `jpackage` builds Windows installers | No cross-platform support | Use a per-OS build matrix |
+| Relying on unlinkable automatic modules | `jlink` fails on module graph | Audit explicit modules / packaging strategy |
+| Running smoke tests only with `java -cp` | Misses launcher/image bugs | Test `build/runtime/bin/...` and the app image |
+| Assuming `app-image` equals a signed installer | Missing install flow/signature/notarization | Build installers and verify signing separately |
+| Storing mutable data inside the app image | Upgrades overwrite or wipe data | Separate data/config/logs from installation |
+| Embedding secrets in JARs/static release configs | Leaked secrets hard to revoke | Use a secret manager and least privilege |
+| Treating `jdeps` output as full runtime module proof | Misses reflection/service providers | Run integration tests and controlled `jlink --bind-services` |
+| Not pinning the JDK build | Artifact/behavior drift | Record exact vendor/build and verify on release |
+| Uploading raw executable folders without mode bits | Linux/macOS launchers lose execute bit | Use permission-preserving tar/packages or installers |
+| Checking only that an archive file exists | Artifact may fail to execute | Test the launcher and verify hashes/checksums |
+| Using checksums from non-final files | Hash mismatch | Hash **after** building the final archive |
+| Using floating CI action tags without risk review | Supply-chain drift | Pin immutable SHAs per security policy |
+| Exposing CI secrets on untrusted PRs | Credential leak | Separate release pipelines, least privilege |
+| Building a runtime image once and never updating | Misses JDK security patches | Rebuild whenever the JDK updates |
+| Testing only Linux while claiming 3-OS support | Packages fail on other platforms | Match smoke/integration matrix to contract |
+| Lacking a rollback runbook | Slow recovery on bad releases | Versioned installs, clear rollback steps |
+| Relying on demo `--health` for DB readiness | False healthy reports | Design separate liveness/readiness/business checks |
+| Treating the demo TSV parser as full CSV | Breaks on quoted fields/Unicode | Use a business-appropriate parser and schema |
+| Not restricting file/output permissions | Risk of unintended overwrites | Allowlist directories, enforce OS permissions |
+| Claiming Maven/Gradle/JUnit already ran | Inaccurate test reporting | Distinguish sample commands, real tests, and downstream QA |
 
-## 26. Checklist trước khi bàn giao một release
+## 26. Pre-Release Handoff Checklist
 
-- [ ] Module descriptor, main class và app version nhất quán?
-- [ ] JDK 27 vendor/build ghi lại, không dùng JDK ngẫu nhiên?
-- [ ] Build thành modular JAR, `jar --describe-module` hợp lệ?
-- [ ] `jdeps` không báo dependency bất ngờ, module graph đầy đủ?
-- [ ] Test hợp lệ/không hợp lệ/exit codes đều qua?
-- [ ] Runtime `jlink` được tạo cho đúng OS/CPU?
-- [ ] Runtime launcher đã chạy qua smoke test?
-- [ ] App image `jpackage` được tạo đúng host?
-- [ ] Launcher **trong app image** được chạy thử?
-- [ ] Artifact giữ permissions cần thiết sau archive/upload/download?
-- [ ] Hash được tính trên **artifact cuối** và lưu ở kênh tin cậy?
-- [ ] Source commit, version, JDK build, CI run ID có trong release metadata?
-- [ ] Signing/notarization/attestation phù hợp target?
-- [ ] Third-party dependency licenses/SBOM/CVE checks hoàn tất?
-- [ ] Không chứa password/token/secret trong image hoặc log?
-- [ ] Config và data có vị trí tách khỏi installation?
-- [ ] Runbook nêu đủ install, run, status, logs, errors, backup, update, rollback?
-- [ ] Production không dùng `root`/Admin nếu không cần?
-- [ ] Có kế hoạch vá runtime image khi JDK phát hành security update?
-- [ ] Có release approval và rollback owner rõ ràng?
-- [ ] Có kiểm thử sau cài đặt thực tế trên supported platforms?
-- [ ] Có kết quả đo startup/footprint thay vì tuyên bố không có bằng chứng?
+- [ ] Are module descriptor, main class, and app version consistent?
+- [ ] Is the JDK 27 vendor/build recorded rather than picked arbitrarily?
+- [ ] Built into a modular JAR with valid `jar --describe-module` output?
+- [ ] Does `jdeps` show no unexpected dependencies and a complete module graph?
+- [ ] Do valid/invalid/exit-code tests all pass?
+- [ ] Was the `jlink` runtime built for the exact target OS/CPU?
+- [ ] Did the runtime launcher pass smoke tests?
+- [ ] Was the `jpackage` app image built on the right host?
+- [ ] Was the launcher **inside the app image** executed?
+- [ ] Does the artifact preserve required permissions across archive/upload/download?
+- [ ] Was the hash computed on the **final artifact** and published on a trusted channel?
+- [ ] Are source commit, version, JDK build, and CI run ID in release metadata?
+- [ ] Are signing/notarization/attestation configured per target?
+- [ ] Are third-party dependency licenses/SBOM/CVE checks complete?
+- [ ] Are passwords/tokens/secrets absent from images and logs?
+- [ ] Are configs and data located outside the installation directory?
+- [ ] Does the runbook cover install, run, status, logs, errors, backup, update, and rollback?
+- [ ] Does production avoid `root`/Admin unless strictly needed?
+- [ ] Is there a plan to patch the runtime image when JDK security updates ship?
+- [ ] Are release approval and rollback ownership clearly assigned?
+- [ ] Were real post-install tests executed on supported platforms?
+- [ ] Are startup/footprint claims backed by measurements rather than assumptions?
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Modular JAR, custom runtime image và app image khác nhau như thế nào?
-2. Vì sao dùng `jlink` không tạo ra executable native độc lập JVM?
-3. `module-info.java` giúp ích gì cho phân phối ứng dụng?
-4. Vì sao một automatic module có thể không phù hợp khi link bằng `jlink`?
-5. Kết quả `jdeps --print-module-deps` có bảo đảm mọi runtime dependency được đóng gói không?
-6. `--launcher ship-cli=com.example.ship/com.example.ship.Main` tạo điều gì?
-7. Khi nào nên dùng `jpackage --runtime-image` thay vì để `jpackage` tự gọi `jlink`?
-8. `jpackage --type app-image` khác `--type msi` hoặc `--type dmg` ra sao?
-9. Vì sao cần matrix OS/architecture thay vì copy cùng runtime image sang các OS?
-10. Vì sao CI phải chạy launcher đóng gói chứ không chỉ `java --module-path`?
-11. Bản CLI demo `--health` xác minh điều gì và **không** xác minh điều gì?
-12. `ATOMIC_MOVE` có bảo đảm hoạt động trên mọi filesystem không?
-13. Nếu output directory không có quyền ghi, exit code nào được định nghĩa?
-14. Vì sao nên tách config/data/log khỏi app image?
-15. Tại sao upload raw folder trên CI có thể làm mất executable mode bits?
-16. Vì sao SHA-256 checksum không thay chữ ký số?
-17. Metadata release cần ghi những thông tin gì để tái hiện/rollback?
-18. Java 27 là LTS hay feature release? Điều này ảnh hưởng lịch nâng cấp như thế nào?
-19. Vì sao phải rebuild runtime image khi có security patch JDK?
-20. CI khác CD ở đâu? Vì sao workflow cho PR không nên có quyền ký phát hành?
-21. Nếu ứng dụng dùng reflection hoặc ServiceLoader, vì sao jdeps có thể bỏ sót module?
-22. Có thể phát hành một installer Linux tạo từ Windows runner bằng jpackage không?
-23. Khi ứng dụng chuyển từ Java-only sang JNI/FFM, cần bổ sung những kiểm tra gì?
-24. Một runbook hỗ trợ xử lý incident cần những thông tin gì?
-25. Khi rollback app, tại sao không mặc định dữ liệu/schema cũng rollback được?
-26. Những chỉ số thực tế nào chứng minh custom runtime image mang lại lợi ích?
+1. How do a modular JAR, custom runtime image, and app image differ?
+2. Why does `jlink` not produce a JVM-free native executable?
+3. How does `module-info.java` help application distribution?
+4. Why can an automatic module be unsuitable when linking with `jlink`?
+5. Does `jdeps --print-module-deps` guarantee every runtime dependency is packaged?
+6. What does `--launcher ship-cli=com.example.ship/com.example.ship.Main` generate?
+7. When should you pass `jpackage --runtime-image` instead of letting `jpackage` invoke `jlink`?
+8. How does `jpackage --type app-image` differ from `--type msi` or `--type dmg`?
+9. Why is an OS/architecture matrix needed instead of copying one runtime image across OSes?
+10. Why must CI run the packaged launcher rather than only `java --module-path`?
+11. What does the demo CLI's `--health` verify, and what does it **not** verify?
+12. Is `ATOMIC_MOVE` guaranteed to work on every filesystem?
+13. If the output directory lacks write permission, which exit code is defined?
+14. Why should config/data/logs be separated from the app image?
+15. Why can uploading raw folders in CI strip executable mode bits?
+16. Why does a SHA-256 checksum not replace a digital signature?
+17. What details must release metadata capture for reproducibility and rollback?
+18. Is Java 27 an LTS or a feature release? How does that affect the upgrade schedule?
+19. Why must the runtime image be rebuilt when a JDK security patch is released?
+20. How does CI differ from CD? Why should PR workflows lack release-signing permissions?
+21. If an app uses reflection or ServiceLoader, why might `jdeps` miss modules?
+22. Can you release a Linux installer built from a Windows runner using `jpackage`?
+23. When moving from pure Java to JNI/FFM, what extra checks are required?
+24. What details does an incident-response runbook require?
+25. When rolling back an app, why can you not assume data/schemas roll back automatically?
+26. Which real metrics prove a custom runtime image provides benefits?
 
-## 28. Nguồn tham khảo chính thức và hiện hành
+## 28. Official and Current References
 
-- [Java SE 27 — jlink Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): `--module-path`, `--add-modules`, `--launcher`, `--compress=zip-6`, `--bind-services` và custom runtime images.
-- [Java SE 27 — jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): app image, host-specific installer, `--runtime-image`, `--module`, `--module-path` và launcher options.
-- [Java SE 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): `--list-deps`, `--print-module-deps` và phân tích dependency.
-- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `-encoding` và compiler diagnostics.
-- [Java SE 27 — jar Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JAR, `--main-class` và `--describe-module`.
-- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--module-path`, `--module`, runtime options và module resolution.
-- [Java SE 27 API — Module](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): runtime module identity và JPMS.
-- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): UTF-8 I/O, temporary files, atomic moves và filesystem exceptions.
-- [Java SE 27 API — Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): filesystem paths và normalization.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): mốc phát hành, cập nhật và phân biệt LTS/feature release.
-- [GitHub — actions/setup-java](https://github.com/actions/setup-java): JDK distribution/version management trên CI; ví dụ `actions/setup-java@v6`.
-- [GitHub — actions/checkout](https://github.com/actions/checkout): lấy source vào workflow.
-- [GitHub — actions/upload-artifact](https://github.com/actions/upload-artifact): lưu build outputs; ví dụ `actions/upload-artifact@v7`.
-- [GitHub Docs — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): matrix, runner, permissions, shells và workflow conditions.
-- [GitHub Docs — Artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/use-artifact-attestations): provenance cho artifact xuất từ pipeline.
-- [OpenSSF — SLSA](https://slsa.dev/): mô hình đánh giá độ tin cậy của quy trình build và provenance.
+- [Java SE 27 — jlink Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): `--module-path`, `--add-modules`, `--launcher`, `--compress=zip-6`, `--bind-services`, and custom runtime images.
+- [Java SE 27 — jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): app image, host-specific installers, `--runtime-image`, `--module`, `--module-path`, and launcher options.
+- [Java SE 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): `--list-deps`, `--print-module-deps`, and dependency analysis.
+- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--release`, `-encoding`, and compiler diagnostics.
+- [Java SE 27 — jar Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): modular JARs, `--main-class`, and `--describe-module`.
+- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--module-path`, `--module`, runtime options, and module resolution.
+- [Java SE 27 API — Module](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): runtime module identity and JPMS.
+- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): UTF-8 I/O, temporary files, atomic moves, and filesystem exceptions.
+- [Java SE 27 API — Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): filesystem paths and normalization.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): release milestones, updates, and LTS vs. feature release distinctions.
+- [GitHub — actions/setup-java](https://github.com/actions/setup-java): JDK distribution/version setup in CI; e.g., `actions/setup-java@v6`.
+- [GitHub — actions/checkout](https://github.com/actions/checkout): checking out source into workflows.
+- [GitHub — actions/upload-artifact](https://github.com/actions/upload-artifact): archiving build outputs; e.g., `actions/upload-artifact@v7`.
+- [GitHub Docs — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): matrix, runners, permissions, shells, and workflow conditions.
+- [GitHub Docs — Artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/use-artifact-attestations): provenance for pipeline-built artifacts.
+- [OpenSSF — SLSA](https://slsa.dev/): framework for evaluating build-process integrity and provenance.
 
-**Ranh giới bước viết Knowledge:** ví dụ trong bài là một thiết kế và bộ lệnh để người học đưa vào dự án thực hành. Chưa có file code, workflow CI hay installer thật nào được tạo bên ngoài hai đường dẫn bài Knowledge đã được giao; việc build, chạy tests, kiểm chứng installer và vòng QA chuyên môn tiếp theo thuộc các bước sau của quy trình module.
+**Knowledge-authoring step boundary:** the example in this article provides a design and command set for learners to implement in a practice project. No actual code files, CI workflows, or installers were created outside the two assigned Knowledge article paths; building, running tests, verifying installers, and the subsequent specialist QA pass belong to later stages of the module workflow.

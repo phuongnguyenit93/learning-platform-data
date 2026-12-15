@@ -1,49 +1,49 @@
-# getDeclaredConstructor() và Constructor.newInstance(): chữ ký, đối số và ngoại lệ được bọc
+# getDeclaredConstructor() and Constructor.newInstance(): Signatures, Arguments, and Wrapped Exceptions
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and objectives
 
-Trong mô-đun **JAVA_VERSION_JAVA18**, chúng ta kiểm chứng hợp đồng của các API Java vẫn có giá trị trên JDK hiện đại. Bên cạnh UTF-8 mặc định, simple web server, snippet trong Javadoc và các API phân giải tên, chương **Hợp đồng reflection** tập trung vào việc tìm và gọi thành viên Java thông qua reflection. Hai thao tác cần phân biệt ở bài này là:
+In the **JAVA_VERSION_JAVA18** module, we verify contracts of Java APIs that remain valid on modern JDKs. Alongside default UTF-8, the simple web server, Javadoc snippets, and name-resolution APIs, the **Reflection Contracts** chapter focuses on finding and invoking Java members via reflection. Two operations to distinguish in this lesson are:
 
-1. `Class.getDeclaredConstructor(Class<?>... parameterTypes)`: **tìm hàm tạo theo chữ ký khai báo** và trả về đối tượng `Constructor<T>`.
-2. `Constructor<T>.newInstance(Object... initargs)`: **thực sự khởi tạo đối tượng** bằng hàm tạo đã tìm được, với các giá trị đối số tại thời điểm gọi.
+1. `Class.getDeclaredConstructor(Class<?>... parameterTypes)`: **finds a constructor by declared signature** and returns a `Constructor<T>` object.
+2. `Constructor<T>.newInstance(Object... initargs)`: **actually instantiates an object** using the located constructor, with argument values at call time.
 
-Một đoạn mã reflection có thể thất bại vì **không tìm thấy đúng chữ ký**, **không có quyền gọi**, **đối số không hợp lệ**, hoặc **chính mã bên trong constructor ném ngoại lệ**. Các trường hợp đó có loại ngoại lệ khác nhau; phân biệt đúng giúp chẩn đoán lỗi và xây dựng thư viện sử dụng reflection an toàn hơn.
+A reflection snippet can fail because **the exact signature is not found**, **permission to invoke is lacking**, **arguments are invalid**, or **code inside the constructor itself throws an exception**. Those cases produce different exception types; distinguishing them properly aids error diagnosis and makes reflection-using libraries safer.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Viết danh sách `Class<?>` khớp chính xác các kiểu tham số trong khai báo, kể cả kiểu nguyên thủy, mảng và constructor varargs.
-- Phân biệt kiểm tra chữ ký tại `getDeclaredConstructor` với chuyển đổi giá trị đối số tại `newInstance`.
-- Xác định vì sao `NoSuchMethodException`, `IllegalArgumentException`, `IllegalAccessException`, `InvocationTargetException` và `ExceptionInInitializerError` có ý nghĩa khác nhau.
-- Lấy **nguyên nhân gốc** bằng `InvocationTargetException.getCause()`, kể cả khi constructor tự ném `IllegalArgumentException`.
-- Nhận diện giới hạn quyền truy cập do khai báo `private` và hệ thống module Java (JPMS) trên JDK hiện đại.
-- Viết phép kiểm chứng có thể chạy trên JDK 18 trở lên, chỉ dùng API vẫn được hỗ trợ.
+- Write a `Class<?>` list matching declared parameter types exactly, including primitives, arrays, and varargs constructors.
+- Distinguish signature checking at `getDeclaredConstructor` from argument value conversion at `newInstance`.
+- Determine why `NoSuchMethodException`, `IllegalArgumentException`, `IllegalAccessException`, `InvocationTargetException`, and `ExceptionInInitializerError` carry different meanings.
+- Extract the **root cause** via `InvocationTargetException.getCause()`, even when the constructor itself throws `IllegalArgumentException`.
+- Identify access limits imposed by `private` declarations and the Java module system (JPMS) on modern JDKs.
+- Write runnable verification checks on JDK 18 and later using only supported APIs.
 
-## 2. Mô hình hai giai đoạn: tra cứu rồi mới gọi
+## 2. Two-stage model: lookup first, then invoke
 
 ```text
-Lớp cần tạo: Report.class
+Class to instantiate: Report.class
         |
         | getDeclaredConstructor(String.class, int.class)
         v
-Constructor<Report>  (đại diện cho đúng một khai báo)
+Constructor<Report>  (represents one exact declaration)
         |
         | newInstance("job-7", 3)
         v
-Report instance, hoặc ngoại lệ từ tầng reflection / mã constructor
+Report instance, or exception from reflection layer / constructor code
 ```
 
-| Giai đoạn | Đầu vào | Quy tắc quan trọng | Kiểu lỗi điển hình |
+| Stage | Input | Key rule | Typical error type |
 | --- | --- | --- | --- |
-| Tra cứu constructor | Các đối tượng `Class<?>` biểu thị kiểu tham số | So khớp **đúng chữ ký khai báo**, theo số lượng và thứ tự tham số | `NoSuchMethodException` |
-| Kiểm tra khả năng truy cập | Constructor đã tìm được, ngữ cảnh người gọi | Tìm thấy không đồng nghĩa được phép gọi; `private` và JPMS vẫn có hiệu lực | `IllegalAccessException` khi gọi |
-| Gọi constructor | Các giá trị `Object...` tại thời điểm chạy | Kiểm tra số lượng, kiểu và chuyển đổi cho phép; có thể unbox và nới rộng kiểu số nguyên thủy | `IllegalArgumentException` trực tiếp |
-| Chạy thân constructor | Các đối số đã hợp lệ và có quyền truy cập | Ngoại lệ do **thân hàm tạo ném ra** được phản chiếu bằng ngoại lệ bọc | `InvocationTargetException` |
+| Lookup constructor | `Class<?>` objects representing parameter types | Matches **exact declared signature**, by parameter count and order | `NoSuchMethodException` |
+| Check accessibility | Found constructor, caller context | Finding does not mean permission to call; `private` and JPMS still apply | `IllegalAccessException` when invoking |
+| Invoke constructor | Runtime `Object...` values | Checks count, types, and allowed conversions; can unbox and widen primitive integers | Direct `IllegalArgumentException` |
+| Run constructor body | Valid arguments and permitted access | Exceptions **thrown by constructor body** are reflected via a wrapper exception | `InvocationTargetException` |
 
-**Không thể dùng các giá trị như `"abc"` hoặc `42` để tra cứu chữ ký.** `getDeclaredConstructor` nhận kiểu tham số thông qua `String.class`, `int.class`, v.v. Ngược lại, `newInstance` nhận chính các giá trị đó.
+**You cannot pass values like `"abc"` or `42` to look up a signature.** `getDeclaredConstructor` accepts parameter types via `String.class`, `int.class`, etc. Conversely, `newInstance` accepts the actual values.
 
-### 2.1. Chữ ký phải khớp chính xác
+### 2.1. Signature must match exactly
 
-Cho lớp:
+Given class:
 
 ```java
 public class Ticket {
@@ -53,7 +53,7 @@ public class Ticket {
 }
 ```
 
-Các truy vấn hợp lệ:
+Valid queries:
 
 ```java
 Constructor<Ticket> a =
@@ -65,32 +65,32 @@ Constructor<Ticket> c =
         Ticket.class.getDeclaredConstructor();
 ```
 
-Những truy vấn dưới đây **không tìm thấy** constructor tương ứng:
+The queries below **will not find** a matching constructor:
 
 ```java
-// Sai kiểu: Integer.class khác int.class ở giai đoạn tra cứu.
+// Wrong type: Integer.class differs from int.class during lookup.
 Ticket.class.getDeclaredConstructor(String.class, Integer.class);
 
-// Sai thứ tự: (int, String) không phải (String, int).
+// Wrong order: (int, String) is not (String, int).
 Ticket.class.getDeclaredConstructor(int.class, String.class);
 
-// Sai số lượng: khai báo có (String, int), không có (String).
+// Wrong count: declared has (String, int), not (String).
 Ticket.class.getDeclaredConstructor(String.class);
 ```
 
-Mỗi dòng ở khối cuối đều có thể ném `NoSuchMethodException`. Sự khác biệt giữa `int.class` và `Integer.class` đặc biệt quan trọng: **autoboxing không được áp dụng khi tìm chữ ký**. Dấu `throws` của constructor cũng không tham gia so khớp chữ ký.
+Every line in the last block can throw `NoSuchMethodException`. The distinction between `int.class` and `Integer.class` is especially important: **autoboxing is not applied during signature lookup**. Constructor `throws` clauses do not participate in signature matching either.
 
-`getDeclaredConstructor()` không tham số tìm hàm tạo **không nhận tham số**. Nếu lớp chỉ khai báo constructor có tham số, Java không tự sinh thêm constructor mặc định không tham số để reflection có thể tìm thấy.
+Zero-argument `getDeclaredConstructor()` looks for a **no-argument** constructor. If a class declares only parameterized constructors, Java does not synthesize an extra default no-arg constructor for reflection to find.
 
-### 2.2. “Declared” không có nghĩa “được phép gọi”
+### 2.2. "Declared" does not mean "permitted to invoke"
 
-`getDeclaredConstructor` tìm constructor **được khai báo trong chính lớp đích**, gồm `public`, `protected`, package-private và `private`. Constructor không được kế thừa từ lớp cha.
+`getDeclaredConstructor` searches constructors **declared in the target class itself**, including `public`, `protected`, package-private, and `private`. Constructors are not inherited from superclasses.
 
-Khả năng **nhìn thấy metadata** và quyền **thực thi** là hai việc khác nhau. Một constructor `private` có thể được tìm thấy nhưng `newInstance` vẫn ném `IllegalAccessException` nếu không đủ quyền truy cập tại ngữ cảnh gọi. Đây là điều cần kiểm chứng riêng, nhất là giữa các module.
+Being able to **see metadata** and having permission to **execute** are two different things. A `private` constructor can be found yet `newInstance` still throws `IllegalAccessException` if the calling context lacks access permission. This must be verified separately, especially across modules.
 
-Trong trường hợp chỉ cần constructor công khai, `Class.getConstructor(...)` cho phép tìm hàm tạo `public`. Khi cần metadata của tất cả hàm tạo được khai báo, `getDeclaredConstructors()` trả về danh sách để khảo sát; không dựa vào thứ tự phần tử như một hợp đồng sắp xếp.
+When only public constructors are needed, `Class.getConstructor(...)` finds `public` constructors. When metadata of all declared constructors is needed, `getDeclaredConstructors()` returns a list for inspection; do not rely on element order as a sorting contract.
 
-### 2.3. Kiểm tra chữ ký thực tế của `Constructor`
+### 2.3. Inspecting actual `Constructor` signature
 
 ```java
 Constructor<Ticket> constructor =
@@ -103,11 +103,11 @@ System.out.println(Arrays.toString(constructor.getExceptionTypes()));
 System.out.println(constructor.isVarArgs());
 ```
 
-`getParameterTypes()` là các kiểu tham số theo biểu diễn JVM. `getExceptionTypes()` cho biết ngoại lệ được **khai báo** trong `throws`, không có nghĩa runtime chỉ ném những ngoại lệ đó. Khi tham số có generic như `List<String>`, kiểu dùng để tra cứu là `List.class` do cơ chế type erasure; có thể dùng `getGenericParameterTypes()` nếu cần khảo sát metadata generic riêng.
+`getParameterTypes()` gives parameter types in JVM representation. `getExceptionTypes()` reports exceptions **declared** in `throws`, which does not mean runtime can throw only those exceptions. When a parameter is generic like `List<String>`, the lookup type is `List.class` due to type erasure; use `getGenericParameterTypes()` when generic metadata needs separate inspection.
 
-## 3. Quy tắc đối số khi gọi `newInstance`
+## 3. Argument rules when calling `newInstance`
 
-Chữ ký của phương thức là:
+The method's signature is:
 
 ```java
 public T newInstance(Object... initargs)
@@ -117,31 +117,31 @@ public T newInstance(Object... initargs)
                InvocationTargetException
 ```
 
-`Object...` là cơ chế varargs **của phương thức reflection**, không chứng minh constructor đích chấp nhận số lượng tham số tùy ý. Trước khi gọi thân constructor, reflection kiểm tra danh sách đối số và các phép chuyển đổi được cho phép.
+`Object...` is the varargs mechanism **of the reflection method itself**, not evidence that the target constructor accepts an arbitrary number of parameters. Before executing the constructor body, reflection checks the argument list and allowed conversions.
 
-### 3.1. Giai đoạn gọi có thể unbox và widening
+### 3.1. Invocation stage can unbox and widen
 
-Ví dụ constructor khai báo `Ticket(String, int)`:
+Example constructor declared `Ticket(String, int)`:
 
 ```java
 Constructor<Ticket> ctor =
         Ticket.class.getDeclaredConstructor(String.class, int.class);
 
-// Java đóng gói literal 3 thành Integer khi truyền qua Object...
-// Reflection có thể mở hộp Integer thành int để gọi Ticket(String, int).
+// Java boxes literal 3 to Integer when passing through Object...
+// Reflection can unbox Integer to int to call Ticket(String, int).
 Ticket ok = ctor.newInstance("T-17", 3);
 
-// Sai: String "3" không chuyển thành số int bằng reflection.
-ctor.newInstance("T-17", "3"); // IllegalArgumentException trực tiếp
+// Wrong: String "3" is not converted to int by reflection.
+ctor.newInstance("T-17", "3"); // direct IllegalArgumentException
 ```
 
-Khi một đối số chứa giá trị primitive đã được đóng gói, reflection có thể **unbox** và thực hiện chuyển đổi **widening primitive** nếu tương thích. Nhưng nó không tự phân tích chuỗi số và không hỗ trợ các chuyển đổi narrowing tùy ý. `null` không thể được truyền vào tham số primitive như `int`.
+When an argument holds a boxed primitive value, reflection can **unbox** it and apply **widening primitive conversion** if compatible. However, it does not automatically parse numeric strings and does not support arbitrary narrowing conversions. `null` cannot be passed to a primitive parameter like `int`.
 
-Điểm dễ nhầm: ở bước tra cứu, `getDeclaredConstructor(String.class, Integer.class)` vẫn **không khớp** constructor `Ticket(String, int)`, dù ở bước gọi có thể truyền đối tượng `Integer` tới tham số `int`.
+Common pitfall: at the lookup step, `getDeclaredConstructor(String.class, Integer.class)` still **does not match** constructor `Ticket(String, int)`, even though at the invocation step an `Integer` object can be passed to the `int` parameter.
 
-### 3.2. Constructor có varargs được phản chiếu thành tham số mảng
+### 3.2. Varargs constructors are reflected as array parameters
 
-Cho:
+Given:
 
 ```java
 public class Labels {
@@ -149,27 +149,27 @@ public class Labels {
 }
 ```
 
-Chữ ký thực tế của constructor là **một tham số `String[]`**:
+The actual constructor signature is **one `String[]` parameter**:
 
 ```java
 Constructor<Labels> ctor =
         Labels.class.getDeclaredConstructor(String[].class);
 
-// Truyền một String[] làm một đối số reflection:
+// Pass one String[] as one reflection argument:
 Labels labels = ctor.newInstance((Object) new String[] {"red", "blue"});
 
-// Không được kỳ vọng reflection tự đóng gói hai String
-// thành một String[] để khớp constructor:
+// Do not expect reflection to pack two Strings
+// into a String[] to match the constructor:
 ctor.newInstance("red", "blue"); // IllegalArgumentException
 ```
 
-Ép kiểu `(Object)` rất quan trọng: nó yêu cầu Java truyền nguyên mảng `String[]` như **một phần tử** của `Object...`. Nếu bỏ ép kiểu, trình biên dịch có thể hiểu mảng đầu vào là mảng varargs của chính lời gọi `Constructor.newInstance`, dẫn đến danh sách đối số reflection không như mong đợi.
+The `(Object)` cast is crucial: it tells Java to pass the entire `String[]` array as **one element** of `Object...`. Without the cast, the compiler can interpret the input array as the varargs array for `Constructor.newInstance` itself, yielding an unexpected reflection argument list.
 
-Trong reflection, `isVarArgs()` trả lời constructor có được khai báo varargs hay không; nhưng bạn vẫn phải chủ động đưa vào đối tượng mảng phù hợp với chữ ký `getParameterTypes()`.
+In reflection, `isVarArgs()` tells whether the constructor was declared varargs; yet you still must explicitly pass an array object matching the `getParameterTypes()` signature.
 
-### 3.3. Lớp thành viên không static có tham số ngầm
+### 3.3. Non-static member classes have an implicit parameter
 
-Một inner class không `static` mang liên kết với đối tượng lớp ngoài; constructor ở cấp bytecode có thể có tham số bổ sung cho đối tượng lớp ngoài:
+A non-`static` inner class carries a link to its outer class instance; its bytecode-level constructor can have an extra parameter for the enclosing instance:
 
 ```java
 public class Container {
@@ -179,7 +179,7 @@ public class Container {
 }
 ```
 
-Khi tra cứu bằng reflection:
+When looking up via reflection:
 
 ```java
 Constructor<Container.Entry> ctor =
@@ -189,25 +189,25 @@ Constructor<Container.Entry> ctor =
 Container.Entry entry = ctor.newInstance(new Container(), "E-1");
 ```
 
-Ở ví dụ này, truyền duy nhất `"E-1"` sẽ không đủ đối số. Để tránh suy đoán các tham số do trình biên dịch tạo, hãy khảo sát `getParameterTypes()` và `getParameters()` trên lớp thực tế đang chạy.
+In this example, passing `"E-1"` alone will be short an argument. To avoid guessing compiler-generated parameters, inspect `getParameterTypes()` and `getParameters()` on the actual running class.
 
-## 4. Những ngoại lệ cần phân loại đúng
+## 4. Exceptions to classify accurately
 
-| Thao tác | Ngoại lệ hoặc lỗi | Ý nghĩa cần ghi nhận |
+| Operation | Exception or error | Meaning to record |
 | --- | --- | --- |
-| `getDeclaredConstructor(...)` | `NoSuchMethodException` | Không tìm thấy constructor khai báo với **đúng** danh sách kiểu tham số yêu cầu |
-| `newInstance(...)` | `IllegalArgumentException` **trực tiếp** | Số lượng hoặc kiểu đối số không phù hợp, chuyển đổi không hợp lệ; việc tạo enum bằng reflection cũng bị từ chối |
-| `newInstance(...)` | `IllegalAccessException` | Không có quyền thực thi constructor tại ngữ cảnh gọi |
-| `newInstance(...)` | `InstantiationException` | Không thể tạo đối tượng vì lớp khai báo không thể khởi tạo theo cách đó, chẳng hạn lớp trừu tượng |
-| `newInstance(...)` | `InvocationTargetException` | **Mã constructor được gọi** đã ném một `Throwable`; đối tượng ngoại lệ gốc nằm ở `getCause()` |
-| Khởi tạo lớp do `newInstance(...)` kích hoạt | `ExceptionInInitializerError` | Quá trình khởi tạo lớp tĩnh thất bại; tách khỏi ngoại lệ do thân constructor chủ động ném |
-| Cố mở quyền truy cập sâu | `InaccessibleObjectException` có thể phát sinh với `setAccessible(true)` | Module không cho phép thao tác mở truy cập theo yêu cầu |
+| `getDeclaredConstructor(...)` | `NoSuchMethodException` | No declared constructor found with the **exact** requested parameter type list |
+| `newInstance(...)` | Direct `IllegalArgumentException` | Wrong argument count or types, invalid conversion; instantiating enums via reflection is also rejected |
+| `newInstance(...)` | `IllegalAccessException` | No permission to execute the constructor in the calling context |
+| `newInstance(...)` | `InstantiationException` | Cannot instantiate because declaring class cannot be instantiated this way, e.g., abstract class |
+| `newInstance(...)` | `InvocationTargetException` | **Invoked constructor code** threw a `Throwable`; original exception object is in `getCause()` |
+| Class initialization triggered by `newInstance(...)` | `ExceptionInInitializerError` | Static class initialization failed; separate from exceptions intentionally thrown by constructor body |
+| Attempting deep access | `InaccessibleObjectException` may occur with `setAccessible(true)` | Module does not permit the requested access-opening operation |
 
-Bảng nêu các nhánh đặc trưng để xử lý, không phải danh sách mọi `RuntimeException` hay `Error` có thể xuất hiện trong chương trình Java.
+This table lists characteristic branches to handle, not every `RuntimeException` or `Error` that can occur in a Java program.
 
-### 4.1. `InvocationTargetException`: lớp vỏ và nguyên nhân gốc
+### 4.1. `InvocationTargetException`: wrapper and root cause
 
-Giả sử có:
+Suppose we have:
 
 ```java
 public Order(String id) {
@@ -217,37 +217,37 @@ public Order(String id) {
 }
 ```
 
-Nếu gọi `newInstance("")` với **chữ ký đúng**, ngoại lệ `IllegalArgumentException` do **thân constructor** ném sẽ được bọc trong `InvocationTargetException`. Ngược lại, gọi sai số lượng đối số như `newInstance("A", 2)` có thể ném `IllegalArgumentException` **trực tiếp từ reflection** trước khi constructor được chạy.
+If you call `newInstance("")` with the **exact signature**, the `IllegalArgumentException` thrown by the **constructor body** is wrapped inside `InvocationTargetException`. By contrast, calling with the wrong argument count such as `newInstance("A", 2)` throws `IllegalArgumentException` **directly from reflection** before the constructor runs.
 
-Cách xử lý:
+Handling:
 
 ```java
 try {
     constructor.newInstance("");
 } catch (InvocationTargetException wrapped) {
     Throwable original = wrapped.getCause();
-    // Chẩn đoán theo loại và thông điệp của original.
+    // Diagnose by type and message of original.
 }
 ```
 
-`getCause()` cho biết nguyên nhân do constructor ném, có thể là ngoại lệ checked, ngoại lệ unchecked hoặc một `Error`. Khi thiết kế ứng dụng, không tự ý nuốt nguyên nhân, không chỉ in mỗi thông điệp của `InvocationTargetException`; cần lưu lại cause/stack trace để tìm được vị trí ném thực sự.
+`getCause()` gives the cause thrown by the constructor, which can be a checked exception, an unchecked exception, or an `Error`. When designing applications, never swallow the cause or print only `InvocationTargetException`'s own message; preserve cause/stack trace to locate the actual throw site.
 
-### 4.2. Ngoại lệ của constructor khác với thất bại khởi tạo lớp tĩnh
+### 4.2. Constructor exceptions differ from static class initialization failures
 
-Nếu lời gọi lần đầu kích hoạt khởi tạo một lớp và khối khởi tạo tĩnh thất bại, JVM có thể phát sinh `ExceptionInInitializerError` trước khi thân constructor thực sự chạy. Không nên quy lỗi này thành “constructor nhận sai tham số”.
+If a first-time call triggers initialization of a class and its static initialization block fails, the JVM can throw `ExceptionInInitializerError` before the constructor body actually runs. Do not misreport this as "constructor received wrong arguments."
 
-Sau khi một lớp đã thất bại trong quá trình khởi tạo, các lần sử dụng tiếp theo còn có thể gặp `NoClassDefFoundError` liên quan đến trạng thái khởi tạo lỗi. Vì vậy khi phân tích log cần giữ thời điểm và stack trace của **lỗi đầu tiên**.
+Once a class has failed initialization, subsequent uses can also hit `NoClassDefFoundError` related to the erroneous initialization state. Therefore, when analyzing logs, preserve the timestamp and stack trace of the **first error**.
 
-## 5. Ví dụ Java đầy đủ: kiểm chứng cả hai giai đoạn
+## 5. Complete Java example: verifying both stages
 
-Chương trình dưới đây chạy bằng JDK 18 trở lên. Nó minh họa:
+The program below runs on JDK 18 or later. It demonstrates:
 
-- Tìm đúng constructor `(String, int)` và khởi tạo thành công.
-- Lỗi **tra cứu sai chữ ký** với `Integer.class`.
-- Lỗi **gọi với giá trị sai kiểu** (chuỗi `"three"`) trước khi vào thân constructor.
-- Constructor ném `IOException` checked hoặc `IllegalArgumentException` unchecked; **cả hai** đều được bao trong `InvocationTargetException` khi gọi qua reflection.
+- Finding the exact `(String, int)` constructor and instantiating successfully.
+- Error **looking up wrong signature** with `Integer.class`.
+- Error **calling with wrong-typed value** (string `"three"`) before entering constructor body.
+- Constructor throwing checked `IOException` or unchecked `IllegalArgumentException`; **both** are wrapped in `InvocationTargetException` when called via reflection.
 
-Lưu thành `ConstructorContractsDemo.java`:
+Save as `ConstructorContractsDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -308,8 +308,8 @@ public class ConstructorContractsDemo {
         System.out.println("Declared throws: "
                 + Arrays.toString(ctor.getExceptionTypes()));
 
-        // int 3 được đóng gói khi truyền qua Object..., rồi
-        // được reflection mở hộp để khớp int trong constructor.
+        // int 3 is boxed when passed through Object..., then
+        // unboxed by reflection to match int in the constructor.
         Report good = ctor.newInstance("job-7", 3);
         System.out.println("Created: " + good);
 
@@ -328,25 +328,25 @@ public class ConstructorContractsDemo {
             System.out.println("Call: IllegalArgumentException (direct)");
         }
 
-        // Checked exception do thân constructor ném.
+        // Checked exception thrown by constructor body.
         expectConstructorFailure(ctor, "", 3, IOException.class);
 
-        // Unchecked exception do thân constructor ném.
-        // Nó vẫn được bọc, KHÁC IllegalArgumentException trực tiếp bên trên.
+        // Unchecked exception thrown by constructor body.
+        // Still wrapped, DIFFERENT from direct IllegalArgumentException above.
         expectConstructorFailure(
                 ctor, "job-7", -1, IllegalArgumentException.class);
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConstructorContractsDemo.java
 java ConstructorContractsDemo
 ```
 
-Kết quả điển hình (đã rút gọn tên lớp trong dòng metadata):
+Typical output (class names shortened in metadata lines):
 
 ```text
 Parameters: [class java.lang.String, int]
@@ -358,49 +358,49 @@ Constructor threw: IOException - id is required
 Constructor threw: IllegalArgumentException - retries must be >= 0
 ```
 
-Đây là kết quả của chính ví dụ khi sử dụng các lớp cục bộ và public constructor như đã viết; không phụ thuộc máy chủ, DNS, hay thư viện thứ ba. Nếu sửa kiểu tham số hoặc quyền truy cập, loại lỗi và đường xử lý sẽ thay đổi.
+This is the output of the example itself using local classes and a public constructor as written; it does not depend on servers, DNS, or third-party libraries. Changing parameter types or access permissions alters the error types and handling path.
 
-### Bóc tách bằng chứng từ từng thử nghiệm
+### Breaking down evidence from each test
 
-| Thử nghiệm | Bằng chứng trong log | Kết luận hợp lệ |
+| Test | Log evidence | Valid conclusion |
 | --- | --- | --- |
-| `getDeclaredConstructor(String.class, int.class)` | Nhận `Constructor<Report>` và in `[String, int]` | Tìm thấy đúng chữ ký đã khai báo |
-| `newInstance("job-7", 3)` | Có `Report` mới | Đối số chuyển đổi hợp lệ, constructor chạy thành công |
-| `getDeclaredConstructor(String.class, Integer.class)` | `NoSuchMethodException` | Không có constructor với cặp kiểu khai báo tương ứng |
-| `newInstance("job-7", "three")` | `IllegalArgumentException` trực tiếp | Mismatch đối số ở tầng gọi reflection |
-| `newInstance("", 3)` | `InvocationTargetException` có cause `IOException` | Constructor được gọi và chủ động ném `IOException` |
-| `newInstance("job-7", -1)` | `InvocationTargetException` có cause `IllegalArgumentException` | Chính logic kiểm tra của constructor ném ngoại lệ runtime |
+| `getDeclaredConstructor(String.class, int.class)` | Receives `Constructor<Report>` and prints `[String, int]` | Found the exact declared signature |
+| `newInstance("job-7", 3)` | New `Report` created | Argument converted validly; constructor succeeded |
+| `getDeclaredConstructor(String.class, Integer.class)` | `NoSuchMethodException` | No constructor with matching declared type pair |
+| `newInstance("job-7", "three")` | Direct `IllegalArgumentException` | Argument mismatch at reflection invocation layer |
+| `newInstance("", 3)` | `InvocationTargetException` with cause `IOException` | Constructor ran and explicitly threw `IOException` |
+| `newInstance("job-7", -1)` | `InvocationTargetException` with cause `IllegalArgumentException` | Constructor's own validation logic threw runtime exception |
 
-**Sai lầm phổ biến:** đặt `catch (IllegalArgumentException)` duy nhất rồi tin rằng đã bắt được mọi `IllegalArgumentException` có thể xuất hiện. Nếu ngoại lệ được ném **từ bên trong** constructor, khi gọi qua reflection phải kiểm tra `InvocationTargetException.getCause()`.
+**Common mistake:** placing a single `catch (IllegalArgumentException)` and believing it catches every `IllegalArgumentException` that can occur. When the exception is thrown **from inside** the constructor, invoking via reflection requires inspecting `InvocationTargetException.getCause()`.
 
-## 6. Constructor không public và giới hạn module
+## 6. Non-public constructors and module boundaries
 
-Ví dụ:
+Example:
 
 ```java
 public class SecretKeyBox {
     private SecretKeyBox(String key) {
-        // Kiểm soát việc khởi tạo ở lớp này.
+        // Control instantiation inside this class.
     }
 }
 ```
 
-Có thể nhận metadata:
+You can retrieve metadata:
 
 ```java
 Constructor<SecretKeyBox> ctor =
         SecretKeyBox.class.getDeclaredConstructor(String.class);
 ```
 
-Nhưng việc gọi:
+Yet calling:
 
 ```java
 SecretKeyBox value = ctor.newInstance("demo");
 ```
 
-chỉ thành công khi ngữ cảnh gọi có đủ quyền truy cập. `getDeclaredConstructor` **không tự nâng quyền** cho constructor. Trong cùng một nest (ví dụ lớp ngoài và lớp lồng nhau), quy tắc truy cập private có thể cho phép gọi; vì vậy cũng không được khẳng định cứ gặp `private` là `newInstance` luôn ném `IllegalAccessException`.
+succeeds only if the calling context has sufficient access permission. `getDeclaredConstructor` **does not automatically elevate permissions** for the constructor. Within the same nest (e.g., outer class and nested class), private access rules may permit the call; therefore, never assert that encountering `private` always makes `newInstance` throw `IllegalAccessException`.
 
-Khi thật sự cần quyền truy cập sâu và hợp đồng/module cho phép, có thể kiểm tra:
+When deep access is genuinely needed and permitted by the contract/module, check:
 
 ```java
 Constructor<SecretKeyBox> ctor =
@@ -410,27 +410,27 @@ if (ctor.trySetAccessible()) {
     SecretKeyBox value = ctor.newInstance("demo");
     System.out.println(value);
 } else {
-    System.out.println("Không được phép mở quyền truy cập");
+    System.out.println("Not permitted to open access");
 }
 ```
 
-`trySetAccessible()` cho biết có bật được khả năng bỏ qua các kiểm tra truy cập Java thông thường hay không. Trong môi trường JPMS, package thuộc module khác có thể cần được **open** thích hợp cho module gọi; việc `export` chỉ dành cho truy cập các thành viên public không tương đương với quyền reflection sâu trên thành viên private. Không giả định `trySetAccessible` luôn trả về `true`.
+`trySetAccessible()` reports whether suppressing normal Java access checks could be enabled. In a JPMS environment, a package in another module may need to be appropriately **opened** to the calling module; `export` alone only grants access to public members and is not equivalent to deep reflection rights on private members. Never assume `trySetAccessible` always returns `true`.
 
-Bật quyền truy cập sâu có tác động đến đóng gói và bảo trì. Nếu bạn sở hữu API, một factory hoặc constructor public có hợp đồng rõ ràng thường thuận lợi hơn cho người sử dụng. Khi không sở hữu lớp/module đích, hãy tôn trọng ranh giới module thay vì cố ép truy cập bằng các tùy chọn cấu hình thiếu kiểm soát.
+Enabling deep access affects encapsulation and maintainability. If you own the API, a factory or public constructor with a clear contract is usually better for consumers. When you do not own the target class/module, respect module boundaries instead of forcing access with uncontrolled configuration flags.
 
-## 7. Các trường hợp biên còn áp dụng trên JDK hiện đại
+## 7. Edge cases that still apply on modern JDKs
 
-### 7.1. Constructor của enum không thể được gọi theo cách này
+### 7.1. Enum constructors cannot be invoked this way
 
-JVM hạn chế việc khởi tạo thêm hằng enum ngoài các hằng đã khai báo. Dù reflection có thể nhìn thấy metadata của constructor enum, `Constructor.newInstance` không cho tạo enum instance mới và có thể ném `IllegalArgumentException`. Không dùng reflection để tự tạo giá trị enum.
+The JVM restricts instantiating additional enum constants beyond declared ones. Even though reflection can inspect enum constructor metadata, `Constructor.newInstance` does not permit creating new enum instances and can throw `IllegalArgumentException`. Do not use reflection to construct enum values.
 
-### 7.2. Không khởi tạo được lớp abstract
+### 7.2. Abstract classes cannot be instantiated
 
-Một lớp trừu tượng có thể khai báo constructor để lớp con gọi, và `getDeclaredConstructor` có thể tìm thấy constructor đó. Tuy nhiên `Constructor.newInstance` không thể trực tiếp tạo đối tượng từ lớp abstract; `InstantiationException` là một nhánh thất bại tương ứng.
+An abstract class can declare a constructor for subclasses to call, and `getDeclaredConstructor` can find it. However, `Constructor.newInstance` cannot directly instantiate an abstract class; `InstantiationException` is the corresponding failure branch.
 
-### 7.3. Records cũng cần đúng chữ ký
+### 7.3. Records also require exact signatures
 
-Record là kiểu Java còn được hỗ trợ. Với record:
+Records are a supported Java type. For a record:
 
 ```java
 record Point(int x, int y) {}
@@ -440,45 +440,45 @@ Constructor<Point> ctor =
 Point point = ctor.newInstance(2, 5);
 ```
 
-Constructor canonical của record nhận đúng các kiểu và thứ tự thành phần record. Nếu constructor hoặc quá trình kiểm tra tính hợp lệ ném ngoại lệ, quy tắc `InvocationTargetException` vẫn được áp dụng khi gọi bằng reflection.
+A record's canonical constructor takes the exact types and order of record components. If the constructor or validation checks throw an exception, the `InvocationTargetException` rule still applies when invoked reflectively.
 
-### 7.4. Tham số generic và overload
+### 7.4. Generic parameters and overloads
 
-Chữ ký runtime dựa trên kiểu sau erasure; ví dụ constructor `Store(List<String>)` được tìm bằng `List.class`, không có token `List<String>.class`. Nếu một lớp có nhiều overload, hãy xác định chính xác constructor cần gọi trước khi truyền dữ liệu. Không suy đoán rằng reflection sẽ tự chọn overload “gần nhất” như cách trình biên dịch xử lý một lời gọi Java trong mã nguồn.
+Runtime signatures are based on erased types; for example, constructor `Store(List<String>)` is looked up with `List.class`, as there is no `List<String>.class` token. If a class has multiple overloads, identify the exact constructor to invoke before passing data. Do not assume reflection picks the "closest" overload the way the compiler resolves a Java source call.
 
-### 7.5. Phản xạ có chi phí và ảnh hưởng đến thiết kế
+### 7.5. Reflection has overhead and design implications
 
-Reflection hữu ích cho framework, thư viện mapping, serializer hoặc công cụ kiểm tra runtime, nhưng làm giảm khả năng trình biên dịch xác minh trước kiểu tham số. Với tuyến xử lý gọi lặp lại, nên tìm và kiểm tra `Constructor<?>` tại thời điểm cấu hình, sau đó tái sử dụng metadata phù hợp, thay vì liên tục dò tên và chữ ký mỗi lần tạo đối tượng. Tuy nhiên hiệu năng cụ thể phải được đo trên JDK và workload thật; bản thân việc dùng reflection không đủ để khẳng định một mức chậm cố định.
+Reflection is useful for frameworks, mapping libraries, serializers, or runtime inspection tools, yet it reduces the compiler's ability to verify parameter types ahead of time. For repeated call paths, locate and verify `Constructor<?>` at configuration time and reuse the metadata appropriately, rather than repeatedly scanning names and signatures on every instantiation. Specific performance must be measured on the actual JDK and workload; using reflection alone is not enough to claim a fixed slowdown factor.
 
-Khi cần liên kết lời gọi động với hợp đồng kiểu mạnh hơn, Java cũng có API `java.lang.invoke.MethodHandle`; đó là một cơ chế riêng với quy tắc kiểu và lỗi khác, không nên lấy hành vi `MethodHandle` để suy diễn cho `Constructor.newInstance`.
+When dynamic calls need a stronger type contract, Java also provides the `java.lang.invoke.MethodHandle` API; that is a separate mechanism with different type and exception rules, so do not extrapolate `MethodHandle` behavior to `Constructor.newInstance`.
 
-## 8. Bài tập kiểm chứng có hướng dẫn
+## 8. Guided verification exercises
 
-**Bài 1 — Chữ ký và boxing.** Cho constructor `Account(long id, String owner)`. Viết câu lệnh tra cứu chính xác; dự đoán sự khác nhau giữa:
+**Exercise 1 — Signatures and boxing.** Given constructor `Account(long id, String owner)`. Write the exact lookup statement; predict the difference between:
 
 ```java
 Account.class.getDeclaredConstructor(long.class, String.class);
 Account.class.getDeclaredConstructor(Long.class, String.class);
 ```
 
-Kỳ vọng: biểu thức đầu tìm được constructor; biểu thức sau ném `NoSuchMethodException` nếu lớp không có thêm overload `(Long, String)`. Trong khi đó, ở giai đoạn gọi constructor `(long, String)`, một giá trị `Long` có thể được unbox phù hợp.
+Expectation: the first expression finds the constructor; the second throws `NoSuchMethodException` unless the class has another `(Long, String)` overload. Meanwhile, when invoking the `(long, String)` constructor, a `Long` value can be unboxed appropriately.
 
-**Bài 2 — Ngoại lệ cùng tên ở hai tầng.** Sửa `Report` để khi `retries > 10` thì constructor ném `IllegalArgumentException("too many retries")`. Thử gọi `ctor.newInstance("ok", "11")` và `ctor.newInstance("ok", 11)`. Cần ghi hai loại đường xử lý: trường hợp đầu sai kiểu đối số nên ném `IllegalArgumentException` trực tiếp; trường hợp sau vào thân constructor rồi ném `InvocationTargetException` có cause `IllegalArgumentException`.
+**Exercise 2 — Same-named exception at two layers.** Modify `Report` so that when `retries > 10` the constructor throws `IllegalArgumentException("too many retries")`. Test calling `ctor.newInstance("ok", "11")` and `ctor.newInstance("ok", 11)`. Record the two handling paths: the first has an argument type mismatch and throws `IllegalArgumentException` directly; the second enters the constructor body and throws `InvocationTargetException` with cause `IllegalArgumentException`.
 
-**Bài 3 — Varargs và mảng.** Tạo class có constructor `Tags(String... tags)`. Kiểm tra `getParameterCount()`, `getParameterTypes()`, `isVarArgs()`; so sánh `newInstance((Object) new String[]{"a", "b"})` với `newInstance("a", "b")`. Giải thích lý do phương thức Java `newInstance(Object...)` không tự làm thay thao tác đóng gói varargs cho constructor đích.
+**Exercise 3 — Varargs and arrays.** Create a class with constructor `Tags(String... tags)`. Inspect `getParameterCount()`, `getParameterTypes()`, and `isVarArgs()`; compare `newInstance((Object) new String[]{"a", "b"})` with `newInstance("a", "b")`. Explain why Java's `newInstance(Object...)` does not perform varargs packing on behalf of the target constructor.
 
-**Bài 4 — Quyền truy cập.** Đặt lớp có constructor private ở một module/package khác, dùng `getDeclaredConstructor` để lấy metadata và kiểm tra kết quả gọi cùng `trySetAccessible()` trong bối cảnh module thực tế. Ghi rõ package có `opens` hay không; không suy đoán mọi JDK đều cho truy cập chỉ vì metadata đã được tìm thấy.
+**Exercise 4 — Access permissions.** Place a class with a private constructor in another module/package, use `getDeclaredConstructor` to fetch metadata, and check invocation along with `trySetAccessible()` in an actual module context. Document whether the package is `opens`-ed; do not assume every JDK grants access merely because metadata was found.
 
-**Bài 5 — Phân tích stack trace.** Một hệ thống báo `InvocationTargetException` ở tầng framework. Xác định cause, loại `Throwable` gốc, stack trace và dữ liệu đầu vào của constructor. Nếu cause là `IOException` hoặc `IllegalArgumentException`, nhận diện nó thuộc logic ứng dụng nào thay vì nhầm với lỗi tra cứu `NoSuchMethodException`.
+**Exercise 5 — Stack trace analysis.** A system reports `InvocationTargetException` at the framework layer. Identify the cause, underlying `Throwable` type, stack trace, and constructor inputs. If the cause is `IOException` or `IllegalArgumentException`, identify which application logic it belongs to rather than confusing it with lookup error `NoSuchMethodException`.
 
-## 9. Ghi nhớ hợp đồng API
+## 9. API contract takeaways
 
-1. `getDeclaredConstructor(Class<?>...)` **tìm chữ ký khai báo chính xác**, bao gồm kiểu nguyên thủy, thứ tự, số lượng tham số; không áp dụng boxing như khi gọi.
-2. `Constructor.newInstance(Object...)` **nhận giá trị đối số**, thực hiện kiểm tra và các chuyển đổi reflection cho phép, rồi mới chạy constructor.
-3. `NoSuchMethodException` xảy ra ở bước **tra cứu**; `IllegalArgumentException` trực tiếp thường cho thấy vấn đề ở bước **truyền đối số**; `IllegalAccessException` liên quan quyền thực thi.
-4. Ngoại lệ do **thân constructor** ném được bọc trong `InvocationTargetException`; dùng `getCause()` để phân tích nguyên nhân gốc, kể cả khi đó là `IllegalArgumentException`.
-5. `getDeclaredConstructor` trả metadata cho cả constructor private nhưng không cam kết quyền gọi. Quy tắc truy cập Java và hệ thống module vẫn có hiệu lực.
-6. Constructor varargs thể hiện bằng kiểu mảng trong chữ ký phản xạ; non-static inner class có thể có tham số đối tượng lớp ngoài; record cũng cần chữ ký đúng.
-7. Kiểm chứng hành vi trên chính JDK đang chạy, xử lý ngoại lệ theo tầng phát sinh và giữ lại cause/stack trace để chẩn đoán.
+1. `getDeclaredConstructor(Class<?>...)` **finds the exact declared signature**, including primitive types, parameter order, and count; no boxing applies as during invocation.
+2. `Constructor.newInstance(Object...)` **takes argument values**, performs checks and allowed reflection conversions, and then executes the constructor.
+3. `NoSuchMethodException` occurs at **lookup**; direct `IllegalArgumentException` usually signals an **argument-passing** issue; `IllegalAccessException` relates to execution permission.
+4. Exceptions thrown by the **constructor body** are wrapped in `InvocationTargetException`; use `getCause()` to analyze the root cause, even when it is `IllegalArgumentException`.
+5. `getDeclaredConstructor` returns metadata even for private constructors without promising permission to invoke. Java access rules and the module system still enforce access.
+6. Varargs constructors appear as array types in reflective signatures; non-static inner classes may have an enclosing instance parameter; records also require exact signatures.
+7. Verify behavior on the actual JDK you run, handle exceptions by stage of origin, and preserve causes/stack traces for diagnostics.
 
-Các nguyên tắc trên tiếp tục phù hợp trên JDK hiện đại và giúp kiểm chứng hợp đồng reflection mà không phụ thuộc API lỗi thời hoặc giả định về chi tiết nội bộ của JVM.
+These principles continue to apply on modern JDKs and help verify reflection contracts without relying on deprecated APIs or assumptions about internal JVM details.

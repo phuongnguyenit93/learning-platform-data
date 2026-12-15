@@ -1,30 +1,30 @@
-# exports và opens: phân biệt quyền dùng API công khai với quyền reflection vào member không public
+# exports and opens: Distinguishing Public API Access from Reflection on Non-Public Members
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-Trong Java Platform Module System (JPMS), một class được khai báo `public` **không có nghĩa** mọi module khác đều có thể dùng class đó. Tương tự, Reflection tìm được một `private field` **không có nghĩa** có thể đọc field đó. Từ khi Java có named module, việc truy cập phụ thuộc đồng thời vào modifier của class/member, quan hệ giữa các module và các directive `exports`/`opens`.
+In the Java Platform Module System (JPMS), a class declared `public` **does not mean** every other module can use that class. Similarly, Reflection finding a `private field` **does not mean** it can read that field. Since Java introduced named modules, access depends simultaneously on class/member modifiers, relationships between modules, and `exports`/`opens` directives.
 
-Bài thuộc chương **Quyền reflection** trong module `JAVA_VERSION_JAVA18`. Mục tiêu là nắm những hợp đồng Java 18 vẫn áp dụng trên JDK hiện đại: gọi API công khai, kiểm soát truy cập bằng Reflection, xử lý chẩn đoán và xác minh quyền trên chính JDK đang chạy. Các quy tắc JPMS và strong encapsulation dưới đây vẫn là nền tảng của Java hiện nay.
+This lesson belongs to the **Reflection Access Control** chapter in module `JAVA_VERSION_JAVA18`. The goal is to grasp the Java 18 contracts that still apply on modern JDKs: calling public APIs, controlling access with Reflection, handling diagnostics, and verifying permissions on the running JDK itself. The JPMS and strong encapsulation rules below remain foundational in Java today.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `requires`, `exports` và `opens` giải quyết ba yêu cầu khác nhau.
-- Phân biệt **public API access** và **deep reflection** đối với `private`, package-private và `protected` member.
-- Dự đoán hành vi của `getDeclaredField()`, `canAccess()`, `trySetAccessible()` và `setAccessible(true)`.
-- Thiết kế module với qualified `exports ... to ...` và `opens ... to ...` theo nguyên tắc cấp quyền tối thiểu.
-- Dùng `Module.isExported(...)` và `Module.isOpen(...)` để kiểm chứng cấu hình runtime.
-- Phân biệt tác dụng của `--add-exports` và `--add-opens`, không dùng flag như giải pháp dài hạn tùy tiện.
-- Nhận biết điều kiện tương ứng khi dùng `MethodHandles.privateLookupIn`.
+- Explain how `requires`, `exports`, and `opens` address three different requirements.
+- Distinguish **public API access** from **deep reflection** on `private`, package-private, and `protected` members.
+- Predict the behavior of `getDeclaredField()`, `canAccess()`, `trySetAccessible()`, and `setAccessible(true)`.
+- Design modules with qualified `exports ... to ...` and `opens ... to ...` under the principle of least privilege.
+- Use `Module.isExported(...)` and `Module.isOpen(...)` to verify runtime configuration.
+- Distinguish the effects of `--add-exports` and `--add-opens`, without arbitrarily treating flags as long-term solutions.
+- Recognize the corresponding conditions when using `MethodHandles.privateLookupIn`.
 
-## 2. Ba câu hỏi trước khi truy cập một class
+## 2. Three Questions Before Accessing a Class
 
-Đừng trộn lẫn các câu hỏi sau:
+Do not mix up the following questions:
 
-1. **Module của caller có đọc module chứa API không?** Quan hệ đọc được khai báo thường bằng `requires` trong `module-info.java`.
-2. **Package có xuất API công khai cho caller không?** `exports` cho phép code khác module tham chiếu kiểu public của package trong Java source và gọi thành viên public theo quy tắc truy cập của ngôn ngữ.
-3. **Package có mở cho deep reflection không?** `opens` cho phép module được cấp quyền dùng Reflection để yêu cầu suppress kiểm tra truy cập Java đối với member không public.
+1. **Does the caller's module read the module containing the API?** Read relationships are normally declared with `requires` in `module-info.java`.
+2. **Does the package expose a public API to the caller?** `exports` allows code in other modules to reference public types of the package in Java source and call public members under Java language access rules.
+3. **Is the package opened for deep reflection?** `opens` allows authorized modules to use Reflection to request suppression of Java access checks for non-public members.
 
-Cú pháp rút gọn:
+Concise syntax:
 
 ~~~java
 module org.example.library {
@@ -37,33 +37,33 @@ module org.example.inspector {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `org.example.inspector` đọc `org.example.library` nhờ `requires`.
-- `org.example.api` được **exported**: consumer có thể import các public type và sử dụng public API.
-- `org.example.internal` được **opened** riêng cho `org.example.inspector`: inspector có thể dùng deep reflection, nhưng không được tự động import type internal trong source.
-- Những module khác không được cấp quyền deep reflection vào `org.example.internal` chỉ vì đã biết tên class.
+- `org.example.inspector` reads `org.example.library` via `requires`.
+- `org.example.api` is **exported**: consumers can import public types and use the public API.
+- `org.example.internal` is **opened** specifically to `org.example.inspector`: the inspector can use deep reflection, yet cannot automatically import internal types in source.
+- Other modules are not granted deep reflection access to `org.example.internal` merely by knowing class names.
 
-Tóm tắt: **`requires` là quan hệ đọc; `exports` là giao diện lập trình công khai; `opens` là quyền phản chiếu sâu tại runtime.**
+Summary: **`requires` is a read relationship; `exports` is the public programming interface; `opens` is runtime deep reflection permission.**
 
-## 3. Bảng so sánh exports và opens
+## 3. Comparison Table of exports and opens
 
-Xét **caller thuộc một named module khác**, đã đọc module cung cấp API và không có đặc quyền bổ sung:
+Consider a **caller belonging to another named module** that already reads the API-providing module and has no extra privileges:
 
-| Khai báo package trong module cung cấp | Import public type từ source caller | Gọi public API theo Java language access | Deep reflection vào private field/method |
+| Package Declaration in Providing Module | Import Public Type in Caller Source | Call Public API per Java Language Access | Deep Reflection into Private Field/Method |
 | --- | --- | --- | --- |
-| Chỉ `exports p;` | Có | Có | Không |
-| Chỉ `opens p;` | Không | Không có quyền source-level; public type có thể được truy cập ở runtime theo quy tắc mở package | Có |
-| `exports p;` và `opens p;` | Có | Có | Có |
-| Không `exports`, không `opens` | Không | Không | Không |
-| `exports p to m;` | Chỉ module `m` | Chỉ module `m` theo quy tắc export | Không |
-| `opens p to m;` | Không | Không có quyền import theo `opens` | Chỉ module `m` |
+| Only `exports p;` | Yes | Yes | No |
+| Only `opens p;` | No | No source-level permission; public types can be accessed at runtime under package-opening rules | Yes |
+| `exports p;` and `opens p;` | Yes | Yes | Yes |
+| Neither `exports` nor `opens` | No | No | No |
+| `exports p to m;` | Only module `m` | Only module `m` per export rules | No |
+| `opens p to m;` | No | No import permission from `opens` | Only module `m` |
 
-Bảng này mô tả quyền được cấp ở mức module. Nó **không bỏ qua** modifier ở mức Java: ví dụ `public` của member không làm class package-private trở thành public, và `protected` vẫn có điều kiện truy cập riêng.
+This table describes permissions granted at the module level. It **does not bypass** Java-level modifiers: for example, a `public` member does not make a package-private class public, and `protected` still has its own access conditions.
 
-Một package có thể đồng thời được `exports` và `opens`, hoặc chỉ dùng một directive. Hai directive không tương đương và không thể thay bằng nhau khi ứng dụng có yêu cầu bảo mật rõ ràng.
+A package can be both `exports`ed and `opens`ed, or use only one directive. The two directives are not equivalent and cannot substitute for each other when an application has clear security requirements.
 
-### exports cấp quyền gì?
+### What Does exports Grant?
 
 ~~~java
 module org.example.library {
@@ -71,14 +71,14 @@ module org.example.library {
 }
 ~~~
 
-Một module khác có `requires org.example.library;` có thể:
+Another module with `requires org.example.library;` can:
 
-- Import `org.example.api.PublicService` nếu class là `public`.
-- Gọi public constructor và public method nếu thỏa quy tắc truy cập Java.
-- Dùng Reflection trên public members của public type trong exported package.
-- **Không tự động** dùng `setAccessible(true)` để đọc private field ở module khác.
+- Import `org.example.api.PublicService` if the class is `public`.
+- Invoke public constructors and public methods if Java access rules are satisfied.
+- Use Reflection on public members of public types in the exported package.
+- **Not automatically** use `setAccessible(true)` to read private fields from another module.
 
-### opens cấp quyền gì?
+### What Does opens Grant?
 
 ~~~java
 module org.example.library {
@@ -86,13 +86,13 @@ module org.example.library {
 }
 ~~~
 
-Trong module `org.example.inspector`, Reflection có thể suppress kiểm tra truy cập Java đối với member trong package `org.example.internal`. Quyền này bao gồm đọc private field hoặc gọi private method theo các quy tắc Reflection tương ứng. `opens` **không** cho phép source code import các type từ package chưa exported.
+Inside module `org.example.inspector`, Reflection can suppress Java access checks for members in package `org.example.internal`. This permission covers reading private fields or invoking private methods under the corresponding Reflection rules. `opens` **does not** allow source code to import types from an unexported package.
 
-Đây là quyền rộng và mạnh hơn việc chỉ công bố public API. Khi không cần deep reflection, đừng mở package một cách vô điều kiện.
+This is broader and stronger permission than merely publishing a public API. When deep reflection is unnecessary, do not open a package unconditionally.
 
-## 4. Ví dụ hoàn chỉnh: một module cung cấp, một module kiểm tra
+## 4. Complete Example: One Providing Module, One Inspecting Module
 
-Ví dụ sử dụng hai named module và một cấu trúc mã nguồn đơn giản:
+The example uses two named modules and a simple source layout:
 
 ~~~text
 project/
@@ -110,9 +110,9 @@ project/
             └── Main.java
 ~~~
 
-### 4.1. module-info của thư viện
+### 4.1. Library's module-info
 
-Tệp `src/org.example.library/module-info.java`:
+File `src/org.example.library/module-info.java`:
 
 ~~~java
 module org.example.library {
@@ -121,11 +121,11 @@ module org.example.library {
 }
 ~~~
 
-Package `api` được xuất cho mọi module; package `internal` không exported nhưng được mở có điều kiện cho inspector.
+Package `api` is exported to all modules; package `internal` is not exported, yet is conditionally opened to the inspector.
 
-### 4.2. API công khai với một private field
+### 4.2. Public API with a Private Field
 
-Tệp `src/org.example.library/org/example/api/Greeting.java`:
+File `src/org.example.library/org/example/api/Greeting.java`:
 
 ~~~java
 package org.example.api;
@@ -139,11 +139,11 @@ public final class Greeting {
 }
 ~~~
 
-Class `Greeting` là public trong package exported. Caller khác module có quyền sử dụng `hello()`, nhưng không được đọc `internalCode` bằng deep reflection nếu chỉ có `exports`.
+Class `Greeting` is public in an exported package. Callers in other modules have permission to use `hello()`, yet cannot read `internalCode` via deep reflection with `exports` alone.
 
-### 4.3. Class thuộc package chỉ được opens
+### 4.3. Class in an opens-Only Package
 
-Tệp `src/org.example.library/org/example/internal/Settings.java`:
+File `src/org.example.library/org/example/internal/Settings.java`:
 
 ~~~java
 package org.example.internal;
@@ -156,13 +156,13 @@ public final class Settings {
 }
 ~~~
 
-`Settings` được khai báo public để dễ quan sát, nhưng package `org.example.internal` **không exported**. Vì vậy inspector không thể viết import `org.example.internal.Settings` trong source, dù package đã mở cho Reflection.
+`Settings` is declared public for easy observation, yet package `org.example.internal` is **not exported**. Therefore, the inspector cannot write `import org.example.internal.Settings` in source, even though the package is opened for Reflection.
 
-Chỉ dùng dữ liệu `demo-only` để minh họa. Không in token, mật khẩu hoặc thông tin nhạy cảm thật khi kiểm tra deep reflection.
+Use only `demo-only` data for illustration. Never print real tokens, passwords, or sensitive data when verifying deep reflection.
 
-### 4.4. module-info của inspector
+### 4.4. Inspector's module-info
 
-Tệp `src/org.example.inspector/module-info.java`:
+File `src/org.example.inspector/module-info.java`:
 
 ~~~java
 module org.example.inspector {
@@ -170,11 +170,11 @@ module org.example.inspector {
 }
 ~~~
 
-`requires` cho phép inspector đọc module thư viện. Nó không tự động cấp quyền mở mọi package của thư viện.
+`requires` lets the inspector read the library module. It does not automatically grant permission to open all packages of the library.
 
-### 4.5. Chương trình dùng cả public và private reflection
+### 4.5. Program Using Both Public and Private Reflection
 
-Tệp `src/org.example.inspector/org/example/inspector/Main.java`:
+File `src/org.example.inspector/org/example/inspector/Main.java`:
 
 ~~~java
 package org.example.inspector;
@@ -188,13 +188,13 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         Greeting greeting = new Greeting();
 
-        // 1. Public API trong exported package: hoạt động bình thường.
+        // 1. Public API in exported package: works normally.
         System.out.println(greeting.hello());
 
         Method publicMethod = Greeting.class.getMethod("hello");
         System.out.println(publicMethod.invoke(greeting));
 
-        // 2. Tìm thấy private field không có nghĩa được phép đọc.
+        // 2. Finding a private field does not mean permission to read it.
         Field internalCode =
                 Greeting.class.getDeclaredField("internalCode");
         System.out.println(
@@ -203,7 +203,7 @@ public final class Main {
         System.out.println(
                 "canAccess? " + internalCode.canAccess(greeting));
 
-        // 3. Class nằm trong package opened, không exported.
+        // 3. Class resides in an opened, non-exported package.
         Class<?> settingsClass =
                 Class.forName("org.example.internal.Settings");
 
@@ -231,23 +231,25 @@ public final class Main {
 }
 ~~~
 
-Chương trình không import `Settings`. Thay vào đó, `Class.forName(...)` lấy `Class<?>` theo tên, sau đó Reflection truy cập constructor/field khi quyền `opens` cho phép.
+The program does not import `Settings`. Instead, `Class.forName(...)` retrieves `Class<?>` by name, and Reflection then accesses the constructor/field when `opens` permits it.
 
-Chú ý rằng `Class.forName(...)` hoặc `getDeclaredField(...)` có thể định vị đối tượng Reflection nhưng **không tự chứng minh quyền invoke/get**. Đây là hai bước khác nhau: *khám phá member* và *được phép dùng member*.
+Note that `Class.forName(...)` or `getDeclaredField(...)` can locate Reflection objects yet **does not by itself prove permission to invoke/get**. These are two separate steps: *discovering a member* and *having permission to use the member*.
 
-## 5. Biên dịch và chạy ví dụ
+## 5. Compiling and Running the Example
 
-Từ thư mục `project`:
+From the `project` directory:
 
 ~~~sh
-javac -d mods --module-source-path src     -m org.example.library,org.example.inspector
+javac -d mods --module-source-path src \
+    -m org.example.library,org.example.inspector
 
-java --module-path mods     -m org.example.inspector/org.example.inspector.Main
+java --module-path mods \
+    -m org.example.inspector/org.example.inspector.Main
 ~~~
 
-Các lệnh trên minh họa terminal Linux/macOS. Với PowerShell hoặc CMD, đặt lệnh thành một dòng hoặc dùng ký tự nối dòng phù hợp shell.
+The commands above illustrate a Linux/macOS terminal. For PowerShell or CMD, put the command on one line or use the shell's line-continuation character.
 
-Kết quả điển hình:
+Typical output:
 
 ~~~text
 Xin chào
@@ -258,27 +260,27 @@ opened constructor? true
 demo-only
 ~~~
 
-Giải thích:
+Explanation:
 
-- `Greeting.hello()` hoạt động vì class public nằm trong package exported.
-- `Greeting.internalCode` là private và package `org.example.api` **chưa opened** cho inspector: `trySetAccessible()` trả `false`.
-- `Settings` nằm trong package `org.example.internal` đã `opens ... to org.example.inspector`: Reflection có thể suppress access check để tạo instance và đọc private field.
-- Việc đọc private field trong ví dụ chỉ để chứng minh hợp đồng; không nên lấy deep reflection làm lối tắt API thiết kế kém.
+- `Greeting.hello()` works because the public class lies in an exported package.
+- `Greeting.internalCode` is private and package `org.example.api` is **not yet opened** to the inspector: `trySetAccessible()` returns `false`.
+- `Settings` lies in package `org.example.internal` which has `opens ... to org.example.inspector`: Reflection can suppress access checks to instantiate it and read the private field.
+- Reading the private field in the example is solely to prove the contract; deep reflection should not be used as a shortcut for poorly designed APIs.
 
-### Thay đổi cấu hình và dự đoán kết quả
+### Changing the Configuration and Predicting Results
 
-Thử đổi thư viện thành:
+Try changing the library to:
 
 ~~~java
 module org.example.library {
     exports org.example.api;
-    // Không còn opens org.example.internal to org.example.inspector;
+    // Removed opens org.example.internal to org.example.inspector;
 }
 ~~~
 
-Chạy lại sau khi biên dịch. `Greeting` vẫn dùng được, nhưng `constructor.trySetAccessible()` của `Settings` trả `false`. Nếu gọi `setAccessible(true)` thay vì `trySetAccessible()`, thao tác có thể ném `InaccessibleObjectException` vì module không mở package cho caller.
+Re-run after compiling. `Greeting` still works, but `Settings`'s `constructor.trySetAccessible()` returns `false`. If `setAccessible(true)` is called instead of `trySetAccessible()`, the call can throw `InaccessibleObjectException` because the module does not open the package to the caller.
 
-Đổi lại thành:
+Change back to:
 
 ~~~java
 module org.example.library {
@@ -288,57 +290,57 @@ module org.example.library {
 }
 ~~~
 
-Giờ inspector có thể suppress access check trên cả private field `Greeting.internalCode`. Điều này minh họa một package vừa **exported** cho người dùng API, vừa **opened** có điều kiện cho framework hoặc công cụ được tin cậy.
+Now the inspector can suppress access checks on the private field `Greeting.internalCode` as well. This illustrates a package that is both **exported** for API consumers and **conditionally opened** to a trusted framework or tool.
 
-## 6. Khám phá member khác với quyền truy cập member
+## 6. Discovering a Member Differs from Accessing a Member
 
-Một số API Reflection dễ gây hiểu nhầm:
+Several Reflection APIs are easily misunderstood:
 
-| API | Mục đích | Điều không được suy ra |
+| API | Purpose | What Must Not Be Inferred |
 | --- | --- | --- |
-| `Class.getMethod(...)` | Tìm public method theo quy tắc Reflection. | Không chứng minh caller được invoke ở mọi cấu hình module. |
-| `Class.getDeclaredMethod(...)` | Tìm method khai báo trực tiếp, kể cả nonpublic. | Không tự cấp quyền invoke method private. |
-| `Class.getDeclaredField(...)` | Tìm field khai báo trực tiếp, kể cả private. | Không tự cấp quyền `Field.get`/`set`. |
-| `Field.canAccess(instance)` | Kiểm tra caller hiện có được dùng reflected field với instance này không. | Không làm thay đổi quyền. |
-| `Field.trySetAccessible()` | Thử bật khả năng suppress access check. | Không bảo đảm thành công; trả `false` nếu module chặn. |
-| `Field.setAccessible(true)` | Yêu cầu suppress access check. | Có thể ném `InaccessibleObjectException` khi không được phép. |
+| `Class.getMethod(...)` | Finds a public method per Reflection rules. | Does not prove the caller can invoke it in every module configuration. |
+| `Class.getDeclaredMethod(...)` | Finds a directly declared method, including nonpublic ones. | Does not automatically grant permission to invoke a private method. |
+| `Class.getDeclaredField(...)` | Finds a directly declared field, including private ones. | Does not automatically grant `Field.get`/`set` permission. |
+| `Field.canAccess(instance)` | Checks whether the current caller can use the reflected field with this instance. | Does not alter permissions. |
+| `Field.trySetAccessible()` | Attempts to enable access-check suppression. | Does not guarantee success; returns `false` if blocked by module. |
+| `Field.setAccessible(true)` | Requests access-check suppression. | Can throw `InaccessibleObjectException` when unpermitted. |
 
-`canAccess` cần tham số thích hợp:
+`canAccess` requires an appropriate argument:
 
-- Với instance field/method: truyền instance thuộc declaring class hoặc subtype phù hợp.
-- Với static field/method và constructor: truyền `null`.
-- Tham số sai loại có thể làm `canAccess` ném `IllegalArgumentException`, không đơn thuần trả `false`.
+- For instance fields/methods: pass an instance of the declaring class or a compatible subtype.
+- For static fields/methods and constructors: pass `null`.
+- An argument of the wrong kind can cause `canAccess` to throw `IllegalArgumentException`, rather than simply returning `false`.
 
-Ví dụ chẩn đoán an toàn:
+Safe diagnostic example:
 
 ~~~java
 Field field = Greeting.class.getDeclaredField("internalCode");
 
 boolean before = field.canAccess(new Greeting()); // false
-boolean enabled = field.trySetAccessible();        // false: chỉ exports
+boolean enabled = field.trySetAccessible();        // false: exports only
 
 System.out.printf("before=%s, enabled=%s%n", before, enabled);
 ~~~
 
-Đối với method public trong exported package, một caller có quyền truy cập có thể gọi thẳng hoặc `Method.invoke`; không cần bật suppress access. `setAccessible(true)` không phải bước bắt buộc cho mọi Reflection.
+For a public method in an exported package, a caller with access can invoke it directly or via `Method.invoke`; enabling access suppression is unnecessary. `setAccessible(true)` is not a mandatory step for all Reflection.
 
-### Những điều kiện setAccessible có thể thành công
+### Conditions Under Which setAccessible Can Succeed
 
-Theo hợp đồng `AccessibleObject`, giữa hai named module khác nhau, việc bật suppress access được phép trong những trường hợp như:
+According to the `AccessibleObject` contract, across two different named modules, enabling access suppression is allowed in cases such as:
 
-- Member public thuộc public class trong package exported tới caller.
-- Một trường hợp `protected static` ở public class trong exported package và caller là subclass phù hợp.
-- Declaring class nằm trong package opened tới module caller: có thể deep-reflect vào member không public.
+- A public member of a public class in a package exported to the caller.
+- A `protected static` case on a public class in an exported package where the caller is a compatible subclass.
+- The declaring class lies in a package opened to the caller module: non-public members can be deep-reflected.
 
-Nếu caller và declaring class thuộc **cùng module**, quyền suppress có thể được bật mà không cần exports/opens giữa hai module. Đây là điểm khác biệt lớn giữa thư viện tự phản chiếu các lớp của chính mình và framework bên ngoài phản chiếu vào thư viện.
+If the caller and declaring class belong to **the same module**, suppression can be enabled without needing cross-module exports/opens. This is a major difference between a library reflecting its own classes and an external framework reflecting into a library.
 
-Chính sách `exports`/`opens` không thay thế toàn bộ quy tắc `public`, `protected`, package-private và `private` trong Java source.
+The `exports`/`opens` policy does not replace all `public`, `protected`, package-private, and `private` rules in Java source.
 
-## 7. Qualified exports và qualified opens
+## 7. Qualified exports and Qualified opens
 
-Cả hai directive hỗ trợ hình thức `to` để chỉ định danh sách named module được cấp quyền.
+Both directives support the `to` form to specify a list of named modules granted permission.
 
-Ví dụ:
+Example:
 
 ~~~java
 module org.example.library {
@@ -350,31 +352,31 @@ module org.example.library {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `org.example.api` được exported cho mọi module đọc thư viện.
-- `org.example.spi` chỉ exported cho `org.example.plugin`.
-- `org.example.model` chỉ opened cho `org.example.json`, ví dụ một thư viện serialization cần đọc/ghi field.
-- `org.example.internal` chỉ opened cho `org.example.inspector`, không cho các module khác.
+- `org.example.api` is exported to all modules that read the library.
+- `org.example.spi` is exported only to `org.example.plugin`.
+- `org.example.model` is opened only to `org.example.json`, for example a serialization library needing to read/write fields.
+- `org.example.internal` is opened only to `org.example.inspector`, not to other modules.
 
-Qualified `opens` thường hợp lý hơn `opens package;` khi chỉ một framework cụ thể cần truy cập private member. Nếu framework cần nhiều package thì cân nhắc mở từng package, không tự động dùng `open module`.
+Qualified `opens` is usually preferable to `opens package;` when only one specific framework needs access to private members. If a framework needs multiple packages, consider opening each package individually rather than automatically switching to `open module`.
 
-### opens không phải exports
+### opens Is Not exports
 
-Đoạn import sau **không hợp lệ** trong inspector nếu package chỉ được mở mà không exported:
+The following import is **invalid** in the inspector if the package is only opened and not exported:
 
 ~~~java
-// Ví dụ cố ý sai trong module org.example.inspector:
+// Intentionally invalid example in module org.example.inspector:
 import org.example.internal.Settings;
 ~~~
 
-Compiler không cấp quyền import vì `opens`. Việc chương trình ví dụ trước đó dùng `Class.forName` và Reflection thành công là kết quả của **runtime deep reflection**, không có nghĩa package đã trở thành API source-level.
+The compiler does not grant import permission from `opens`. The fact that the earlier example program succeeded using `Class.forName` and Reflection is the result of **runtime deep reflection**, not an indication that the package has become a source-level API.
 
-Ngược lại, chỉ `exports org.example.api;` không cho inspector đặt `setAccessible(true)` lên mọi private field của API class.
+Conversely, `exports org.example.api;` alone does not let the inspector call `setAccessible(true)` on every private field of the API class.
 
-## 8. Kiểm chứng module bằng Module API
+## 8. Verifying Modules with the Module API
 
-Ngoài quan sát exception, ứng dụng có thể xem quyền của module tại runtime:
+Besides observing exceptions, an application can inspect module permissions at runtime:
 
 ~~~java
 Module library = Greeting.class.getModule();
@@ -386,64 +388,64 @@ System.out.println(
         library.isExported("org.example.api", inspector)); // true
 
 System.out.println(
-        library.isOpen("org.example.api", inspector)); // false nếu chỉ exports
+        library.isOpen("org.example.api", inspector)); // false if exports only
 
 System.out.println(
         library.isOpen("org.example.internal", inspector)); // true
 
 System.out.println(
-        inspector.canRead(library)); // true nhờ requires
+        inspector.canRead(library)); // true via requires
 ~~~
 
-Dùng dạng `isExported(packageName, otherModule)` và `isOpen(packageName, otherModule)` khi kiểm tra qualified directives. Dạng không nhận `otherModule` hỏi liệu quyền được cấp **vô điều kiện** cho tất cả module hay không, không thay thế được kiểm tra quyền dành riêng cho inspector.
+Use the `isExported(packageName, otherModule)` and `isOpen(packageName, otherModule)` forms when checking qualified directives. The forms without `otherModule` ask whether permission is granted **unconditionally** to all modules, and cannot replace checking permissions dedicated to the inspector.
 
-Các giá trị trả về mô tả cấu hình module **tại runtime**; launcher flag hoặc cập nhật module hợp lệ có thể làm kết quả khác cấu hình `module-info.java` ban đầu.
+The returned values describe the module configuration **at runtime**; launcher flags or valid module updates can make results differ from the original `module-info.java` configuration.
 
-Đừng dùng `isExported(...)` để kết luận một private field đọc được. Cần kiểm tra `isOpen(...)` cho đúng package, kết hợp quy tắc caller và trạng thái access của member.
+Do not use `isExported(...)` to conclude a private field is readable. You must check `isOpen(...)` for the right package, combined with caller rules and the member's access state.
 
-## 9. --add-exports khác --add-opens thế nào?
+## 9. How Does --add-exports Differ from --add-opens?
 
-Trong quá trình chẩn đoán hoặc tích hợp công cụ khi chưa sửa được `module-info.java`, launcher có thể mở rộng quyền module bằng flag.
+During diagnostics or tool integration when `module-info.java` cannot yet be edited, the launcher can extend module permissions using flags.
 
-| Tùy chọn | Tác dụng chính | Không thay thế cho |
+| Option | Primary Effect | Does Not Substitute For |
 | --- | --- | --- |
-| `--add-exports module/package=target` | Cấp thêm quyền dùng public API của package cho target module. | Quyền deep reflection vào private member. |
-| `--add-opens module/package=target` | Mở package cho target module để Reflection có thể suppress access check. | Quyền import API công khai tại compile time. |
-| `--add-reads source=target` | Bổ sung quan hệ đọc module. | Không tự exports/opens package. |
+| `--add-exports module/package=target` | Grants additional permission to use the package's public API to the target module. | Deep reflection permission on private members. |
+| `--add-opens module/package=target` | Opens the package to the target module so Reflection can suppress access checks. | Compile-time permission to import public APIs. |
+| `--add-reads source=target` | Adds a module read edge. | Does not export or open packages by itself. |
 
-Ví dụ: chỉ mở thêm private reflection vào `org.example.api` cho inspector khi chạy:
+Example: adding private reflection access into `org.example.api` only for the inspector at runtime:
 
 ~~~sh
 java --module-path mods   --add-opens org.example.library/org.example.api=org.example.inspector   -m org.example.inspector/org.example.inspector.Main
 ~~~
 
-Với flag đó, lời gọi `trySetAccessible()` trên `Greeting.internalCode` có thể trả `true`, dù `module-info.java` của thư viện chưa khai báo `opens org.example.api`. Lưu ý output chính của ví dụ có thể thay đổi theo flag runtime.
+With that flag, calling `trySetAccessible()` on `Greeting.internalCode` can return `true`, even though the library's `module-info.java` has not declared `opens org.example.api`. Note that the example's main output can change depending on runtime flags.
 
-Cấp quyền cho ứng dụng chạy trên classpath (unnamed modules) có cú pháp đích `ALL-UNNAMED`:
+Granting permission to an application running on the classpath (unnamed modules) uses the `ALL-UNNAMED` target syntax:
 
 ~~~sh
 java --add-opens org.example.library/org.example.internal=ALL-UNNAMED ...
 ~~~
 
-Đây là cấu hình mở rộng quyền truy cập, **không phải** cách nên mặc định dùng cho mọi package. Trong ứng dụng modular có quyền chỉnh module descriptor, ưu tiên `opens ... to ...` với đúng target named module.
+This is an access-widening configuration, **not** something to apply by default to every package. In modular applications where you control the module descriptor, prefer `opens ... to ...` with the exact target named module.
 
-### Tại sao không dùng add-exports để mở private field?
+### Why Not Use add-exports to Open a Private Field?
 
-Giả sử đã **bỏ** directive `opens org.example.internal to org.example.inspector;` khỏi module thư viện và biên dịch lại. Khi đó, nếu chỉ chạy với flag sau:
+Suppose the `opens org.example.internal to org.example.inspector;` directive was **removed** from the library module and recompiled. Then, if you run only with the following flag:
 
 ~~~sh
 java --module-path mods   --add-exports org.example.library/org.example.internal=org.example.inspector   -m org.example.inspector/org.example.inspector.Main
 ~~~
 
-Inspector được cấp thêm quyền sử dụng **public** API của package `internal` theo quy tắc runtime. Tuy nhiên, trong cấu hình **không có `opens`**, `--add-exports` **không** biến private field thành truy cập được bằng `setAccessible(true)`. Muốn deep reflection vượt giới hạn module, cần package opened đúng mục tiêu.
+The inspector receives additional permission to use the **public** API of package `internal` under runtime rules. However, in a configuration **without `opens`**, `--add-exports` **does not** make private fields accessible via `setAccessible(true)`. To perform deep reflection across module boundaries, a specifically targeted opened package is required.
 
-Đừng dùng launcher flag để bỏ qua mọi ranh giới thư viện mà không có lý do thiết kế và bảo mật. Nếu API public đủ dùng, giải pháp đúng thường là gọi API đó.
+Do not use launcher flags to bypass every library boundary without design and security justification. If the public API suffices, the right solution is usually to call that API.
 
-## 10. MethodHandles.privateLookupIn cũng cần opens
+## 10. MethodHandles.privateLookupIn Also Needs opens
 
-Ngoài Core Reflection (`Field`/`Method`/`Constructor`), `MethodHandles.Lookup` cũng tuân theo quyền module.
+Besides Core Reflection (`Field`/`Method`/`Constructor`), `MethodHandles.Lookup` also obeys module permissions.
 
-Ví dụ lấy lookup có thể truy cập private member của `Settings`:
+Example obtaining a lookup able to access private members of `Settings`:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -457,36 +459,36 @@ MethodHandles.Lookup lookup =
                 MethodHandles.lookup());
 ~~~
 
-Để `privateLookupIn` hoạt động **giữa hai module khác nhau**:
+For `privateLookupIn` to work **across two different modules**:
 
-1. Caller lookup cần đủ quyền `PRIVATE` và `MODULE`.
-2. Module caller phải **đọc** module của target.
-3. Module target phải **mở package** của target cho module caller.
+1. The caller lookup needs sufficient `PRIVATE` and `MODULE` access modes.
+2. The caller module must **read** the target's module.
+3. The target module must **open** the target's package to the caller module.
 
-Vì thế `exports` public API **không đủ** để tạo một private lookup xuyên module. Với cấu hình ví dụ, `org.example.internal` được opened cho inspector nên yêu cầu deep lookup có thể thành công.
+Thus, `exports` of a public API is **insufficient** to create a cross-module private lookup. In our example configuration, `org.example.internal` is opened to the inspector, so the deep lookup request can succeed.
 
-Không nhầm `MethodHandles.lookup()` với `publicLookup()`. `publicLookup()` chỉ có quyền rất hạn chế đối với public types/public members trong packages exported vô điều kiện và không thể tự nâng quyền thành private lookup của module khác.
+Do not confuse `MethodHandles.lookup()` with `publicLookup()`. `publicLookup()` only has very limited access to public types/public members in unconditionally exported packages and cannot elevate itself into a private lookup for another module.
 
-Cảnh báo: deep lookup có thể tạo ra nhiều năng lực truy cập ngoài việc đọc field; chỉ trao quyền `opens` cho module thật sự đáng tin và cần thiết.
+Warning: a deep lookup can grant broad access capabilities beyond reading a field; only grant `opens` to modules that are truly trusted and necessary.
 
-## 11. opens không đồng nghĩa quyền sửa mọi final field
+## 11. opens Does Not Mean Permission to Modify Every final Field
 
-Một trường hợp cần tránh suy diễn là field `final`. Mở package và bật accessible flag không có nghĩa bất kỳ final field nào cũng có thể ghi lại hợp lệ.
+One case where unwarranted extrapolation must be avoided is `final` fields. Opening a package and enabling the accessible flag does not mean any `final` field can be validly overwritten.
 
-Các quy tắc hiện đại giới hạn mạnh việc thay đổi `final`, đặc biệt đối với:
+Modern rules strongly restrict mutating `final`, especially for:
 
 - `static final` fields.
-- `final` fields trong record.
-- `final` fields trong hidden class.
-- Những trường hợp khác chịu chính sách final-field mutation của JDK hiện đại.
+- `final` fields in records.
+- `final` fields in hidden classes.
+- Other cases governed by modern JDK final-field mutation policies.
 
-Một framework có thể đọc private field hợp pháp sau `opens`, nhưng thao tác `Field.set(...)` lên final field vẫn có thể bị từ chối hoặc bị hạn chế riêng. **Hãy dùng constructor, public API, factory hoặc thiết kế dữ liệu phù hợp thay vì dựa vào thay đổi final field bằng Reflection.**
+A framework can legally read a private field after `opens`, yet `Field.set(...)` on a `final` field can still be denied or separately restricted. **Use constructors, public APIs, factories, or suitable data designs instead of relying on modifying `final` fields via Reflection.**
 
-Điểm này rất quan trọng với thư viện serialization, dependency injection và mapping object: *mở package cho Reflection* không phải hợp đồng cho phép phá mọi ràng buộc bất biến của object.
+This point is critical for serialization, dependency injection, and object-mapping libraries: *opening a package for Reflection* is not a contract permitting every immutability invariant of an object to be broken.
 
-## 12. open module và unnamed module: bối cảnh đặc biệt
+## 12. open module and unnamed module: Special Contexts
 
-Ngoài `opens p;` của một normal named module, Java còn có:
+Besides `opens p;` in a normal named module, Java also has:
 
 ~~~java
 open module org.example.legacyintegration {
@@ -494,91 +496,91 @@ open module org.example.legacyintegration {
 }
 ~~~
 
-`open module` mở mọi package của module đó cho deep reflection. Tuy nhiên nó **không tự export tất cả package thành API có thể import từ source**. Muốn public API để module khác dùng trong source, vẫn cần `exports` phù hợp. Một `open module` không viết thêm các `opens` directive riêng.
+`open module` opens every package of that module for deep reflection. However, it **does not automatically export all packages as APIs importable from source**. To expose a public API for other modules to use in source, appropriate `exports` directives are still needed. An `open module` cannot declare separate `opens` directives.
 
-Một **unnamed module** (thường là code trên classpath) có các quy tắc mở/exports khác named module. Do đó, ví dụ Reflection chạy được khi cả hai class ở classpath có thể thất bại khi tách chúng thành named modules với `module-info.java`. Hãy kiểm chứng bằng cấu hình module thực tế khi phân tích lỗi.
+An **unnamed module** (typically code on the classpath) has different open/export rules than a named module. Therefore, a Reflection example that works when both classes are on the classpath may fail when separated into named modules with `module-info.java`. Verify against an actual module configuration when analyzing issues.
 
-Không chọn `open module` chỉ vì một framework cần truy cập một package. Ưu tiên mở có điều kiện những package thực sự cần thiết.
+Do not choose `open module` merely because a framework needs access to one package. Prefer conditionally opening only the packages truly needed.
 
-## 13. Chẩn đoán lỗi truy cập Reflection
+## 13. Diagnosing Reflection Access Errors
 
-Khi truy cập thất bại, phân biệt ba giai đoạn:
+When access fails, distinguish three stages:
 
-| Giai đoạn | Biểu hiện | Hướng xử lý |
+| Stage | Symptom | Resolution |
 | --- | --- | --- |
-| **Compile** | `package ... is not visible`, import không thành công | Kiểm tra `requires`, `exports` và module source/module path. `opens` không cấp quyền import. |
-| **Discovery** | `ClassNotFoundException`, `NoSuchFieldException`, `NoSuchMethodException` | Kiểm tra tên binary class, tên member, module resolution và chữ ký thực tế. |
-| **Access** | `trySetAccessible() == false`, `InaccessibleObjectException` hoặc `IllegalAccessException` | Kiểm tra declaring module/package, module caller, exports/opens và modifier của member. |
+| **Compile** | `package ... is not visible`, import fails | Check `requires`, `exports`, and module source/module path. `opens` does not grant import rights. |
+| **Discovery** | `ClassNotFoundException`, `NoSuchFieldException`, `NoSuchMethodException` | Check binary class name, member name, module resolution, and exact signature. |
+| **Access** | `trySetAccessible() == false`, `InaccessibleObjectException`, or `IllegalAccessException` | Check declaring module/package, caller module, exports/opens, and member modifiers. |
 
-Hai trường hợp thường gặp:
+Two common cases:
 
-### Trường hợp A: public API hoạt động, private field bị chặn
+### Case A: Public API Works, Private Field Is Blocked
 
 ~~~java
 Method publicMethod = Greeting.class.getMethod("hello");
 System.out.println(publicMethod.invoke(new Greeting())); // OK
 
 Field hidden = Greeting.class.getDeclaredField("internalCode");
-System.out.println(hidden.trySetAccessible()); // false: api chưa opened
+System.out.println(hidden.trySetAccessible()); // false: api not opened
 ~~~
 
-Đây là hành vi đúng khi package chỉ được `exports`. Không nên xem đây là lỗi của Reflection hay cố sửa bằng `--add-exports`.
+This is correct behavior when the package is only `exports`ed. Do not treat this as a Reflection bug or try to fix it with `--add-exports`.
 
-### Trường hợp B: package mở, nhưng code không import được class
+### Case B: Package Is Opened, Yet Code Cannot Import the Class
 
 ~~~java
-// Không compile từ module inspector nếu chỉ có opens internal:
+// Does not compile from module inspector if only opens internal is present:
 import org.example.internal.Settings;
 ~~~
 
-Đây cũng là hành vi đúng. Package được mở cho Reflection, không được công bố là public source API. Nếu thật sự cần import, thư viện phải quyết định có nên `exports` một API phù hợp hay không.
+This is also correct behavior. The package is opened for Reflection, not published as a public source API. If importing is genuinely needed, the library must decide whether to `exports` an appropriate API.
 
-### Checklist chẩn đoán
+### Diagnostic Checklist
 
-1. Đọc `Class.getModule()` của class đích và caller.
-2. Xác định package của declaring class, không nhầm với package của receiver hoặc của một class con.
-3. Kiểm tra caller có quan hệ đọc module đích hay không.
-4. Kiểm tra `isExported(package, callerModule)` cho public API access.
-5. Kiểm tra `isOpen(package, callerModule)` cho deep reflection.
-6. Xác định member có `public`/`protected`/package-private/`private`.
-7. Dùng `canAccess(...)` hoặc `trySetAccessible()` thay vì giả định thành công.
-8. Nếu bắt buộc dùng `setAccessible(true)`, xử lý `InaccessibleObjectException` và thông báo rõ yêu cầu quyền.
-9. Đối chiếu launcher flags và `module-info.java` với môi trường CI/production.
-10. Ưu tiên sửa API/module descriptor hoặc cấu hình framework theo cách cấp ít quyền nhất.
+1. Read `Class.getModule()` of the target class and caller.
+2. Identify the declaring class's package, without confusing it with the receiver's package or a subclass's package.
+3. Check whether the caller has a read edge to the target module.
+4. Check `isExported(package, callerModule)` for public API access.
+5. Check `isOpen(package, callerModule)` for deep reflection.
+6. Identify whether the member is `public`/`protected`/package-private/`private`.
+7. Use `canAccess(...)` or `trySetAccessible()` instead of assuming success.
+8. If `setAccessible(true)` must be used, handle `InaccessibleObjectException` and clearly report the required permission.
+9. Cross-check launcher flags and `module-info.java` against CI/production environments.
+10. Prefer updating the API/module descriptor or framework configuration in the least-privileged way.
 
-## 14. Nguyên tắc thiết kế thư viện và framework
+## 14. Library and Framework Design Principles
 
-Khi thiết kế API modular:
+When designing modular APIs:
 
-- **Export package API ổn định** để ứng dụng khác sử dụng trực tiếp.
-- **Giữ implementation package không exported** nếu nó không phải hợp đồng người dùng.
-- **Chỉ mở package cần reflection** cho framework cụ thể bằng `opens ... to ...`.
-- **Tránh public hóa implementation chỉ vì framework muốn khởi tạo object**; cân nhắc factory, service provider hoặc cấu hình framework.
-- **Không dùng `open module` hoặc `--add-opens ...=ALL-UNNAMED` theo thói quen** khi có thể cấp quyền hẹp hơn.
-- **Không coi `setAccessible(true)` là khả năng vượt giới hạn module**: JPMS có ranh giới truy cập không thể bỏ qua tùy ý.
-- **Giữ test chạy ở named-module mode** nếu production chạy ở named-module mode; đừng chỉ kiểm thử trên classpath.
-- **Không để thông báo lỗi hoặc ví dụ học tập in dữ liệu nhạy cảm thật** khi thể hiện khả năng Reflection đọc private field.
+- **Export stable API packages** for direct use by other applications.
+- **Keep implementation packages unexported** if they are not part of the user contract.
+- **Open only packages requiring reflection** to specific frameworks via `opens ... to ...`.
+- **Avoid making implementations public merely so a framework can instantiate objects**; consider factories, service providers, or framework configuration.
+- **Do not habitually use `open module` or `--add-opens ...=ALL-UNNAMED`** when narrower permissions are possible.
+- **Do not treat `setAccessible(true)` as an ability to bypass module limits**: JPMS enforces access boundaries that cannot be arbitrarily overridden.
+- **Keep tests running in named-module mode** if production runs in named-module mode; do not test solely on the classpath.
+- **Do not let error messages or educational examples print real sensitive data** when demonstrating Reflection reading private fields.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1: Điền bảng quyền
+### Exercise 1: Fill in the Permission Table
 
-Giả sử module `com.acme.app` đọc `com.acme.lib`. Với từng cấu hình bên dưới, dự đoán ba kết quả: import public type, Reflection gọi public method, và `trySetAccessible` trên private field.
+Suppose module `com.acme.app` reads `com.acme.lib`. For each configuration below, predict three outcomes: importing a public type, Reflection calling a public method, and `trySetAccessible` on a private field.
 
-1. Chỉ `exports com.acme.api;`.
-2. Chỉ `opens com.acme.api to com.acme.app;`.
-3. Cả `exports` và `opens`.
-4. Không có directive nào cho package.
+1. Only `exports com.acme.api;`.
+2. Only `opens com.acme.api to com.acme.app;`.
+3. Both `exports` and `opens`.
+4. No directive for the package.
 
-**Tự kiểm:** chỉ `exports` không cấp quyền vào private member; chỉ `opens` không cấp quyền import type trong source.
+**Self-check:** `exports` alone does not grant access to private members; `opens` alone does not grant permission to import types in source.
 
-### Bài tập 2: Chạy ví dụ hai module
+### Exercise 2: Run the Two-Module Example
 
-Tạo cấu trúc ở mục 4, biên dịch và chạy. Ghi lại kết quả của `trySetAccessible` trên field private ở `api` và `internal`. Xóa directive `opens` cho internal, biên dịch lại và so sánh.
+Create the structure in Section 4, compile, and run. Record the `trySetAccessible` results on the private fields in `api` and `internal`. Remove the `opens` directive for internal, recompile, and compare.
 
-### Bài tập 3: Kiểm chứng bằng Module API
+### Exercise 3: Verify Using the Module API
 
-Thêm logging:
+Add logging:
 
 ~~~java
 Module target = Greeting.class.getModule();
@@ -590,55 +592,54 @@ System.out.println(
         target.isOpen("org.example.internal", caller));
 ~~~
 
-Giải thích vì sao phải dùng overload có `caller` khi module descriptor có qualified `opens`.
+Explain why you must use the overload taking `caller` when the module descriptor has qualified `opens`.
 
-### Bài tập 4: So sánh trySetAccessible và setAccessible
+### Exercise 4: Compare trySetAccessible and setAccessible
 
-Với private field `Greeting.internalCode` khi package chỉ exported:
+For private field `Greeting.internalCode` when the package is only exported:
 
-- Gọi `trySetAccessible()` và ghi kết quả.
-- Gọi `setAccessible(true)` trong `try/catch` riêng.
-- Xác định khác biệt giữa giá trị `false` và `InaccessibleObjectException`.
+- Call `trySetAccessible()` and record the result.
+- Call `setAccessible(true)` inside a separate `try/catch`.
+- Identify the difference between the `false` value and `InaccessibleObjectException`.
 
-Sau đó thêm `opens org.example.api to org.example.inspector;` và thử lại.
+Then add `opens org.example.api to org.example.inspector;` and retry.
 
-### Bài tập 5: Thử --add-opens
+### Exercise 5: Try --add-opens
 
-Giữ module descriptor ban đầu, chạy với:
+Keep the original module descriptor, and run with:
 
 ~~~sh
 java --module-path mods --add-opens org.example.library/org.example.api=org.example.inspector -m org.example.inspector/org.example.inspector.Main
 ~~~
 
-So sánh kết quả private reflection trước/sau flag. Giải thích vì sao cấu hình launcher có thể đổi quyền runtime nhưng không đồng nghĩa `org.example.api` chứa public API mới.
+Compare the private reflection result before/after the flag. Explain why launcher configuration can alter runtime permissions yet does not mean `org.example.api` gained a new public API.
 
-### Bài tập 6: privateLookupIn
+### Exercise 6: privateLookupIn
 
-Dùng `Class.forName("org.example.internal.Settings")` để lấy `Class<?>` mà không import package chưa exported, rồi gọi `MethodHandles.privateLookupIn(settingsClass, MethodHandles.lookup())` ở module được cấp quyền opened. Lặp lại khi bỏ `opens`. Dự đoán vì sao `IllegalAccessException` xuất hiện dù caller có `requires` và target class là public.
+Use `Class.forName("org.example.internal.Settings")` to obtain `Class<?>` without importing the unexported package, then call `MethodHandles.privateLookupIn(settingsClass, MethodHandles.lookup())` in the module granted opened permission. Repeat after removing `opens`. Predict why `IllegalAccessException` appears even though the caller has `requires` and the target class is public.
 
-### Bài tập 7: Quyết định thiết kế module
+### Exercise 7: Module Design Decision
 
-Một framework serialization cần đọc field private của `com.acme.model`, còn ứng dụng cần import API từ `com.acme.api`. Hãy đề xuất `module-info.java` theo nguyên tắc quyền tối thiểu. Giải thích vì sao không mở toàn bộ module nếu framework chỉ cần một package.
+A serialization framework needs to read private fields of `com.acme.model`, while the application needs to import APIs from `com.acme.api`. Propose a `module-info.java` following the principle of least privilege. Explain why you should not open the entire module if the framework only needs one package.
 
-## 16. Ghi nhớ
+## 16. Remember
 
-- **`requires` khai báo module đọc module khác; `exports` công bố public API; `opens` cho phép deep reflection tại runtime.**
-- **Public class trong package chưa exported không tự trở thành public API cho module khác.**
-- **`exports` cho phép truy cập public API nhưng không cho phép Reflection đọc private field ở module khác chỉ nhờ `setAccessible(true)`.**
-- **`opens` cho phép caller được chỉ định suppress access check vào nonpublic members, nhưng không cho phép import package chưa exported trong source.**
-- **`getDeclaredField()`/`getDeclaredMethod()` là tìm kiếm member, không phải cấp quyền đọc, gọi hoặc ghi member.**
-- **`trySetAccessible()` trả `false` nếu không thể bật; `setAccessible(true)` có thể ném `InaccessibleObjectException`.**
-- **Qualified `opens ... to module` thường an toàn hơn mở package cho mọi module.**
-- **`--add-opens` không tương đương `--add-exports`.** Dùng launcher flags có chủ đích, ưu tiên hợp đồng module rõ ràng.
-- **`MethodHandles.privateLookupIn` cũng yêu cầu package opened và điều kiện lookup/readability phù hợp.**
-- **Mở package không xóa mọi hạn chế khác**, chẳng hạn quy tắc đối với final fields; hãy giữ ranh giới bất biến và nguyên tắc cấp quyền tối thiểu.
+- **`requires` declares that a module reads another module; `exports` publishes public APIs; `opens` permits deep reflection at runtime.**
+- **A public class in an unexported package does not automatically become a public API for other modules.**
+- **`exports` allows public API access but does not allow Reflection to read private fields across modules via `setAccessible(true)` alone.**
+- **`opens` allows specified callers to suppress access checks on nonpublic members, yet does not allow importing unexported packages in source.**
+- **`getDeclaredField()`/`getDeclaredMethod()` searches for a member, not grants permission to read, invoke, or write the member.**
+- **`trySetAccessible()` returns `false` if it cannot be enabled; `setAccessible(true)` can throw `InaccessibleObjectException`.**
+- **Qualified `opens ... to module` is generally safer than opening a package to every module.**
+- **`--add-opens` is not equivalent to `--add-exports`.** Use launcher flags intentionally, preferring clear module contracts.
+- **`MethodHandles.privateLookupIn` also requires an opened package and appropriate lookup/readability conditions.**
+- **Opening a package does not remove all other restrictions**, such as rules for `final` fields; maintain immutability boundaries and least privilege.
 
-## Tài liệu chính thống
+## Official Documentation
 
-- [JLS JDK 26 — mục 7.7.2 Exported and Opened Packages](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.2).
+- [JLS JDK 26 — Section 7.7.2 Exported and Opened Packages](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.2).
 - [Java SE 26 — AccessibleObject: setAccessible, trySetAccessible, canAccess](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
 - [Java SE 26 — Module: isExported, isOpen, canRead](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html).
 - [Java SE 26 — MethodHandles.privateLookupIn](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html#privateLookupIn(java.lang.Class,java.lang.invoke.MethodHandles.Lookup)).
-- [Java SE 26 — Field và các hạn chế truy cập final field](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html).
+- [Java SE 26 — Field and final field access restrictions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html).
 - [Oracle JDK 26 Migration Guide — --add-opens](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html).
-

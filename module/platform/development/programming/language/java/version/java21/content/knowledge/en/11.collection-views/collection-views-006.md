@@ -1,12 +1,12 @@
-# Tạo sequenced set bằng `Collections.newSequencedSetFromMap`
+# Creating a Sequenced Set with `Collections.newSequencedSetFromMap`
 
-## 1. Mục đích của `newSequencedSetFromMap`
+## 1. Purpose of `newSequencedSetFromMap`
 
-Java 21 bổ sung `Collections.newSequencedSetFromMap(SequencedMap<E, Boolean> map)` để tạo một **`SequencedSet` được backing bởi một `SequencedMap`**. Set sử dụng key của map làm phần tử và lưu `Boolean.TRUE` làm value tương ứng. Thứ tự encounter của set được lấy từ thứ tự của các key trong map.
+Java 21 adds `Collections.newSequencedSetFromMap(SequencedMap<E, Boolean> map)` to create a **`SequencedSet` backed by a `SequencedMap`**. The set uses the map's keys as elements and stores `Boolean.TRUE` as the corresponding value. The set's encounter order is derived from the order of the keys in the map.
 
-Factory này hữu ích khi ứng dụng cần các đặc tính của set (không chứa phần tử trùng lặp theo quy tắc key của map) đồng thời muốn kiểm soát thứ tự phần tử thông qua một sequenced map.
+This factory is useful when an application needs the properties of a set (no duplicate elements according to the map's key rules) while wanting to control element ordering through a sequenced map.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 import java.util.Collections;
@@ -20,19 +20,19 @@ static SequencedSet<String> createTags() {
 }
 ```
 
-`LinkedHashMap` duy trì encounter order và hỗ trợ các thao tác định vị entry ở đầu/cuối. Set được trả về vì vậy có thể dùng các method của `SequencedSet`, bao gồm `addFirst`, `addLast`, `getFirst`, `getLast` và `reversed`.
+`LinkedHashMap` maintains encounter order and supports operations that position entries at the front or back. The returned set can therefore use `SequencedSet` methods, including `addFirst`, `addLast`, `getFirst`, `getLast`, and `reversed`.
 
-## 2. Hợp đồng của backing map
+## 2. Backing Map Contract
 
-`newSequencedSetFromMap` có một số yêu cầu quan trọng:
+`newSequencedSetFromMap` has several important requirements:
 
-1. Tham số phải là một `SequencedMap<E, Boolean>` khác `null`.
-2. Map phải rỗng tại thời điểm gọi factory. Nếu map không rỗng, factory ném `IllegalArgumentException`.
-3. Set được trả về dùng map đã truyền vào làm backing storage; factory không tạo một bản sao độc lập của map.
-4. Các phần tử set được lưu làm key, với value tương ứng là `Boolean.TRUE`.
-5. Sau khi factory trả về, không nên truy cập trực tiếp backing map. Hãy thao tác thông qua `SequencedSet` để giữ nhất quán giữa hợp đồng của set và map.
+1. The argument must be a non-null `SequencedMap<E, Boolean>`.
+2. The map must be empty at the time the factory is called. If the map is not empty, the factory throws `IllegalArgumentException`.
+3. The returned set uses the passed-in map as backing storage; the factory does not create an independent copy of the map.
+4. Set elements are stored as keys, with the corresponding value `Boolean.TRUE`.
+5. After the factory returns, you should not access the backing map directly. Operate through the `SequencedSet` to keep the set and map contracts consistent.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 SequencedMap<String, Boolean> backing = new LinkedHashMap<>();
@@ -43,7 +43,7 @@ tags.add("java");
 tags.add("collections");
 ```
 
-Ví dụ không hợp lệ vì map đã có entry:
+Invalid example because the map already contains an entry:
 
 ```java
 SequencedMap<String, Boolean> backing = new LinkedHashMap<>();
@@ -53,23 +53,23 @@ SequencedSet<String> tags =
         Collections.newSequencedSetFromMap(backing); // IllegalArgumentException
 ```
 
-Factory yêu cầu map rỗng để bắt đầu với một set rỗng và kiểm soát toàn bộ các mapping được tạo ra sau đó. Không dùng factory như cách chuyển đổi một map đã có dữ liệu thành set; nếu cần chuyển dữ liệu, hãy tạo backing map mới rồi thêm các key mong muốn thông qua set.
+The factory requires an empty map so it starts with an empty set and controls all mappings created afterward. Do not use the factory as a way to convert a map that already contains data into a set; if data needs to be transferred, create a new backing map and add the desired keys through the set.
 
-### 2.1. Không sử dụng backing map sau khi tạo set
+### 2.1. Do Not Use the Backing Map After Creating the Set
 
-Mặc dù biến map vẫn có thể còn trong scope, tài liệu API khuyến nghị không truy cập map trực tiếp sau khi đã truyền nó vào factory. Nếu sửa map qua alias, các mapping có thể không còn tuân thủ quy ước mà set sử dụng.
+Even though the map variable may still remain in scope, the API documentation recommends not accessing the map directly after passing it into the factory. Modifying the map through an alias can cause mappings to violate the conventions used by the set.
 
-Ví dụ, không nên viết:
+For example, do not write:
 
 ```java
 SequencedMap<String, Boolean> backing = new LinkedHashMap<>();
 SequencedSet<String> tags =
         Collections.newSequencedSetFromMap(backing);
 
-backing.put("manual", Boolean.FALSE); // Không thao tác backing map trực tiếp
+backing.put("manual", Boolean.FALSE); // Do not manipulate the backing map directly
 ```
 
-Hãy chỉ giữ và chia sẻ tham chiếu `SequencedSet` sau khi tạo. Nếu cần đóng gói việc tạo set, có thể đặt factory trong một method riêng và không để backing map thoát ra ngoài:
+Only retain and share the `SequencedSet` reference after creation. If you need to encapsulate set creation, place the factory call in a dedicated method and do not let the backing map escape:
 
 ```java
 static SequencedSet<String> newOrderedTags() {
@@ -78,9 +78,9 @@ static SequencedSet<String> newOrderedTags() {
 }
 ```
 
-## 3. Thứ tự encounter của set
+## 3. Encounter Order of the Set
 
-Set được tạo từ map kế thừa thứ tự key của backing map. Vì vậy, lựa chọn implementation cho map quyết định cách set duy trì thứ tự.
+A set created from a map inherits the key ordering of the backing map. Therefore, choosing the map implementation determines how the set maintains its order.
 
 ```java
 SequencedSet<String> tags = newOrderedTags();
@@ -95,13 +95,13 @@ System.out.println(tags.getFirst()); // important
 System.out.println(tags.getLast());  // java
 ```
 
-Với backing map là `LinkedHashMap`, thứ tự có thể được điều khiển theo thao tác thêm ở đầu/cuối. `add` thông thường thêm phần tử mới theo chính sách encounter order của map; `addFirst` và `addLast` thể hiện rõ vị trí cần đặt.
+With `LinkedHashMap` as the backing map, order can be controlled via front/back addition operations. Ordinary `add` adds a new element according to the map's encounter order policy; `addFirst` and `addLast` explicitly express the target position.
 
-`SequencedSet` vẫn là một `Set`. Vì vậy, thứ tự ảnh hưởng đến việc duyệt và các thao tác đầu/cuối, nhưng quy tắc equality của Set không biến thành so sánh theo thứ tự. Hai set có cùng phần tử vẫn có thể bằng nhau dù encounter order khác nhau.
+`SequencedSet` is still a `Set`. Therefore, ordering affects iteration and front/back operations, but `Set` equality rules do not turn into order-based comparison. Two sets with the same elements can still be equal even if their encounter orders differ.
 
-## 4. `reversed()` tạo view có thứ tự ngược
+## 4. `reversed()` Creates a Reverse-Ordered View
 
-Vì factory trả về `SequencedSet`, ta có thể gọi `reversed()` để lấy view có encounter order ngược với set gốc:
+Because the factory returns a `SequencedSet`, you can call `reversed()` to obtain a view with an encounter order reversed relative to the original set:
 
 ```java
 SequencedSet<String> tags = newOrderedTags();
@@ -116,23 +116,23 @@ reverseView.addFirst("D");
 System.out.println(tags);        // [A, B, C, D]
 ```
 
-`reversed()` trả về view liên kết với set gốc, không phải bản sao. Thao tác trên view được phản ánh vào set ban đầu theo góc nhìn thứ tự tương ứng. Trong ví dụ, thêm `D` vào đầu view đảo ngược tương ứng với thêm `D` vào cuối set gốc.
+`reversed()` returns a view linked to the original set, not a copy. Operations on the view are reflected in the original set according to the corresponding ordering perspective. In the example, adding `D` to the front of the reversed view corresponds to adding `D` to the end of the original set.
 
-Nếu cần một set độc lập, hãy tạo một backing map mới và thêm các phần tử từ view vào set mới. Không nhầm reversed view với snapshot.
+If an independent set is needed, create a new backing map and add elements from the view into the new set. Do not confuse a reversed view with a snapshot.
 
-## 5. Lựa chọn backing map
+## 5. Choosing a Backing Map
 
-Không phải mọi `SequencedMap` đều cho phép thay đổi encounter order. Hãy chọn map theo yêu cầu của set.
+Not every `SequencedMap` allows changing its encounter order. Choose the map according to the set's requirements.
 
-| Backing map | Thứ tự set nhận được | Hành vi với thao tác đầu/cuối |
+| Backing map | Resulting set order | Behavior with front/back operations |
 |---|---|---|
-| `LinkedHashMap` | Thứ tự duy trì theo insertion/access và các thao tác định vị | Hỗ trợ `addFirst`/`addLast` thông qua map backing |
-| `TreeMap` | Thứ tự theo key tự nhiên hoặc comparator | `addFirst`/`addLast` không được hỗ trợ; ném `UnsupportedOperationException` |
-| Unmodifiable `SequencedMap` | Giữ thứ tự của map nguồn | Các thao tác thay đổi set không được hỗ trợ |
+| `LinkedHashMap` | Order maintained by insertion/access and positioning operations | Supports `addFirst`/`addLast` via the backing map |
+| `TreeMap` | Order by natural key ordering or comparator | `addFirst`/`addLast` are not supported; throws `UnsupportedOperationException` |
+| Unmodifiable `SequencedMap` | Preserves order of source map | Mutating set operations are not supported |
 
-### 5.1. Dùng `LinkedHashMap` khi cần thứ tự tùy chỉnh
+### 5.1. Using `LinkedHashMap` When Custom Ordering Is Needed
 
-Đây là lựa chọn phù hợp khi ứng dụng cần điều khiển thứ tự phần tử:
+This is the appropriate choice when the application needs to control element ordering:
 
 ```java
 static SequencedSet<String> newLinkedSequencedSet() {
@@ -145,9 +145,9 @@ recent.addLast("file-b");
 recent.addFirst("pinned-file");
 ```
 
-### 5.2. Dùng `TreeMap` khi thứ tự phải được sắp xếp
+### 5.2. Using `TreeMap` When Order Must Be Sorted
 
-`TreeMap` cũng triển khai `SequencedMap`, vì `SortedMap` trong Java 21 có thứ tự encounter được xác định bởi comparator. Tuy nhiên, thứ tự này do key quyết định. Các thao tác `putFirst` và `putLast` của `SortedMap` không được hỗ trợ, do đó các thao tác `addFirst` và `addLast` của set backing bởi `TreeMap` cũng không thể dùng để ép vị trí.
+`TreeMap` also implements `SequencedMap`, because `SortedMap` in Java 21 has an encounter order determined by its comparator. However, this order is determined by the keys. `SortedMap`'s `putFirst` and `putLast` operations are not supported, so `addFirst` and `addLast` on a set backed by `TreeMap` also cannot be used to force positions.
 
 ```java
 SequencedSet<String> sortedNames =
@@ -162,17 +162,17 @@ System.out.println(sortedNames); // [An, Binh, Charlie]
 sortedNames.addFirst("Duy"); // UnsupportedOperationException
 ```
 
-Thao tác `add` thông thường vẫn hoạt động và thứ tự được duy trì theo key. Nếu cần vị trí đầu/cuối do ứng dụng quyết định, dùng `LinkedHashMap` thay vì map sắp xếp.
+Ordinary `add` continues to work and order is maintained by key. If front/back positions need to be decided by the application, use `LinkedHashMap` instead of a sorted map.
 
-## 6. Khả năng thay đổi và `UnsupportedOperationException`
+## 6. Mutability and `UnsupportedOperationException`
 
-Factory không tự làm cho backing map có thể thay đổi. Các thao tác của set được hỗ trợ hay không phụ thuộc vào map được truyền vào.
+The factory does not automatically make the backing map mutable. Whether set operations are supported depends on the map passed in.
 
-- Với backing map mutable như `LinkedHashMap`, thêm và xóa phần tử được hỗ trợ; các thao tác định vị đầu/cuối cũng được hỗ trợ.
-- Với backing map có thứ tự sắp xếp như `TreeMap`, thêm/xóa thông thường được hỗ trợ nhưng định vị đầu/cuối không được hỗ trợ.
-- Với backing map unmodifiable, các thao tác làm thay đổi set có thể ném `UnsupportedOperationException`.
+- With a mutable backing map like `LinkedHashMap`, adding and removing elements are supported; front/back positioning operations are also supported.
+- With a sorted backing map like `TreeMap`, normal adding/removing are supported, while front/back positioning is unsupported.
+- With an unmodifiable backing map, operations that mutate the set can throw `UnsupportedOperationException`.
 
-Ví dụ dùng unmodifiable backing map:
+Example using an unmodifiable backing map:
 
 ```java
 SequencedMap<String, Boolean> readOnlyMap =
@@ -185,17 +185,17 @@ System.out.println(readOnlySet.isEmpty()); // true
 readOnlySet.add("java");                  // UnsupportedOperationException
 ```
 
-Set có thể được tạo vì backing map đang rỗng và có kiểu phù hợp, nhưng không thể thêm phần tử qua set vì map không cho phép thay đổi.
+The set can be created because the backing map is empty and has the right type, yet elements cannot be added through the set because the map disallows modification.
 
-## 7. Ràng buộc về key và tính duy nhất
+## 7. Key Constraints and Uniqueness
 
-Vì set dùng key của map để lưu phần tử, các quy tắc về key của backing map cũng áp dụng cho set:
+Because the set uses map keys to store elements, the key rules of the backing map also apply to the set:
 
-- Khả năng chấp nhận `null` phụ thuộc map. `LinkedHashMap` cho phép một key `null`; `TreeMap` với natural ordering không chấp nhận key `null`.
-- Quy tắc xác định key trùng lặp phụ thuộc vào cách map xác định hai key tương đương. Với map hash-based, điều đó dựa trên `equals` và `hashCode`; với sorted map, comparator hoặc thứ tự tự nhiên quyết định vị trí và tính tương đương.
-- Nếu dùng comparator, nên bảo đảm comparator nhất quán với `equals` để giữ đúng kỳ vọng chung của hợp đồng `Set`.
+- Whether `null` is accepted depends on the map. `LinkedHashMap` allows one `null` key; `TreeMap` with natural ordering does not accept `null` keys.
+- Duplicate key rules depend on how the map determines whether two keys are equivalent. For hash-based maps, this is based on `equals` and `hashCode`; for sorted maps, the comparator or natural ordering determines position and equivalence.
+- If using a comparator, ensure the comparator is consistent with `equals` to preserve the general expectations of the `Set` contract.
 
-Ví dụ với `LinkedHashMap`, thêm cùng một phần tử lần thứ hai không tạo thêm một phần tử thứ hai:
+For example, with `LinkedHashMap`, adding the same element a second time does not create a second element:
 
 ```java
 SequencedSet<String> values = newOrderedTags();
@@ -208,36 +208,36 @@ System.out.println(second); // false
 System.out.println(values); // [java]
 ```
 
-Factory không thay đổi quy tắc equality của key. Hãy chọn backing map có semantics phù hợp với cách ứng dụng định nghĩa hai phần tử là giống nhau.
+The factory does not alter key equality rules. Choose a backing map with semantics matching how the application defines two elements as equal.
 
-## 8. So sánh với `newSetFromMap`
+## 8. Comparison with `newSetFromMap`
 
-`Collections.newSetFromMap(Map<E, Boolean>)` là factory đã có từ các phiên bản Java trước để tạo `Set` backed bởi một `Map`. Factory mới `newSequencedSetFromMap(SequencedMap<E, Boolean>)` phục vụ trường hợp cần thêm hợp đồng encounter order và API `SequencedSet`.
+`Collections.newSetFromMap(Map<E, Boolean>)` is a factory available since earlier Java versions for creating a `Set` backed by a `Map`. The new factory `newSequencedSetFromMap(SequencedMap<E, Boolean>)` serves cases that also require an encounter order contract and the `SequencedSet` API.
 
-| Factory | Kiểu đầu vào | Kiểu kết quả | Khi nên dùng |
+| Factory | Input type | Result type | When to use |
 |---|---|---|---|
-| `Collections.newSetFromMap(map)` | `Map<E, Boolean>` | `Set<E>` | Cần set backed bởi map nhưng không cần API sequenced |
-| `Collections.newSequencedSetFromMap(map)` | `SequencedMap<E, Boolean>` | `SequencedSet<E>` | Cần set backed bởi map và cần encounter order cùng thao tác đầu/cuối |
+| `Collections.newSetFromMap(map)` | `Map<E, Boolean>` | `Set<E>` | Need a map-backed set without needing the sequenced API |
+| `Collections.newSequencedSetFromMap(map)` | `SequencedMap<E, Boolean>` | `SequencedSet<E>` | Need a map-backed set and need encounter order plus front/back operations |
 
-`newSetFromMap` vẫn là API hợp lệ; nó không bị deprecated. Khi yêu cầu của ứng dụng là sequenced set, hãy dùng factory mới để kiểu trả về thể hiện đúng khả năng cần thiết.
+`newSetFromMap` remains a valid API; it is not deprecated. When the application requires a sequenced set, use the new factory so the return type accurately expresses the required capability.
 
-## 9. Các lưu ý khi thiết kế
+## 9. Design Considerations
 
-1. **Truyền map rỗng**: không dùng backing map đã chứa dữ liệu.
-2. **Không truy cập map trực tiếp sau factory**: thao tác qua set để giữ quy ước lưu trữ.
-3. **Chọn implementation đúng thứ tự**: dùng `LinkedHashMap` khi cần điều khiển encounter order; dùng `TreeMap` khi thứ tự sắp xếp là yêu cầu chính.
-4. **Kiểm tra khả năng thay đổi**: factory không đảm bảo backing map mutable.
-5. **Hiểu view**: `reversed()` trả về view liên kết, không tạo bản sao.
-6. **Xác định semantics của key**: null, equality và comparator đến từ map backing.
-7. **Đừng nhầm set với map**: caller làm việc với phần tử; `Boolean.TRUE` chỉ là chi tiết biểu diễn nội bộ.
+1. **Pass an empty map**: do not use a backing map that already contains data.
+2. **Do not access the map directly after calling the factory**: operate through the set to preserve storage conventions.
+3. **Choose the implementation with the right ordering**: use `LinkedHashMap` when encounter order control is needed; use `TreeMap` when sorted order is the primary requirement.
+4. **Check mutability**: the factory does not guarantee that the backing map is mutable.
+5. **Understand views**: `reversed()` returns a linked view, not a copy.
+6. **Verify key semantics**: nullability, equality, and comparator behavior come from the backing map.
+7. **Do not confuse the set with a map**: callers work with elements; `Boolean.TRUE` is strictly an internal representation detail.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [Java SE 21 API — `Collections.newSequencedSetFromMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#newSequencedSetFromMap(java.util.SequencedMap)): hợp đồng factory, yêu cầu map rỗng và quan hệ backing.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): encounter order, thao tác đầu/cuối và reversed view.
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): thứ tự entry và thao tác định vị map.
-- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): implementation map duy trì encounter order.
-- [Java SE 21 API — `TreeMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html): map sắp xếp theo key và giới hạn thao tác định vị.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): mục tiêu và thiết kế các sequenced collection được đưa vào Java 21.
+- [Java SE 21 API — `Collections.newSequencedSetFromMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#newSequencedSetFromMap(java.util.SequencedMap)): factory contract, empty-map requirement, and backing relationship.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): encounter order, front/back operations, and reversed view.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): entry ordering and map positioning operations.
+- [Java SE 21 API — `LinkedHashMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html): map implementation maintaining encounter order.
+- [Java SE 21 API — `TreeMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html): key-sorted map and positioning operation restrictions.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): goals and design of sequenced collections introduced in Java 21.
 
-`Collections.newSequencedSetFromMap` tạo một set có thứ tự bằng cách dùng key của một sequenced map làm phần tử. Map phải rỗng khi gọi factory và không nên được truy cập trực tiếp sau đó. Muốn điều khiển vị trí đầu/cuối, chọn backing map như `LinkedHashMap`; nếu dùng map sắp xếp hoặc unmodifiable map, các thao tác định vị hoặc thay đổi tương ứng sẽ không được hỗ trợ.
+`Collections.newSequencedSetFromMap` creates an ordered set by using the keys of a sequenced map as elements. The map must be empty when calling the factory and should not be accessed directly afterward. To control front/back positions, choose a backing map like `LinkedHashMap`; if using a sorted map or an unmodifiable map, the corresponding positioning or mutation operations will not be supported.

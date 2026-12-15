@@ -1,122 +1,122 @@
-# `InetSocketAddress`: chọn loopback tường minh và tránh vô tình bind mọi giao diện
+# `InetSocketAddress`: Choosing Loopback Explicitly and Avoiding Accidental All-Interface Binding
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` được bổ sung từ Java 18 và nhận `InetSocketAddress`; bản thân `InetSocketAddress`/`InetAddress` là các API nền tảng có từ những JDK trước đó, vẫn còn áp dụng trên JDK hiện đại.  
-> **Mục tiêu:** Biết chọn địa chỉ bind cho `SimpleFileServer.createFileServer(...)`, phân biệt loopback với wildcard address, hiểu hệ quả của IPv4/IPv6 và xác minh địa chỉ/cổng mà server thực sự lắng nghe.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` was added in Java 18 and accepts an `InetSocketAddress`; `InetSocketAddress`/`InetAddress` themselves are foundational APIs from earlier JDKs that remain applicable on modern JDKs.  
+> **Goal:** Know how to choose a bind address for `SimpleFileServer.createFileServer(...)`, distinguish loopback from wildcard addresses, understand IPv4/IPv6 implications, and verify the address/port the server actually listens on.
 
-## 1. Địa chỉ bind quyết định phạm vi truy cập
+## 1. The bind address determines access scope
 
-Khi tạo HTTP server, ngoài việc chọn cổng, ứng dụng cần chọn **địa chỉ IP cục bộ** mà server sẽ lắng nghe. Hai server cùng dùng cổng `8080` nhưng bind vào địa chỉ khác nhau có thể có phạm vi truy cập rất khác:
+When creating an HTTP server, beyond choosing a port, the application must choose the **local IP address** on which the server will listen. Two servers using the same port `8080` but bound to different addresses can have very different access scopes:
 
-- Bind vào **loopback**: client trên chính máy (cùng network namespace) có thể kết nối qua giao diện loopback. Máy khác trong mạng không kết nối trực tiếp tới địa chỉ loopback của máy này.
-- Bind vào **wildcard/any-local**: server lắng nghe trên mọi địa chỉ giao diện mạng phù hợp của máy, thay vì giới hạn vào một địa chỉ cụ thể.
+- Binding to **loopback**: clients on the same machine (same network namespace) can connect via the loopback interface. Other machines on the network cannot connect directly to this machine's loopback address.
+- Binding to **wildcard/any-local**: the server listens on all applicable local network interface addresses of the machine, rather than restricting to one specific address.
 
-Điểm này đặc biệt quan trọng khi dùng `SimpleFileServer`: Javadoc xác định công cụ này dành cho **testing, development và debugging**. Nếu chỉ muốn xem tệp trên máy đang phát triển, hãy chọn loopback tường minh để tránh vô tình mở thư mục ra mạng.
+This distinction is especially important when using `SimpleFileServer`: the Javadoc states this tool is for **testing, development, and debugging**. If you only want to view files on your development machine, choose loopback explicitly to avoid accidentally exposing the directory to the network.
 
-`InetSocketAddress` biểu diễn một cặp **địa chỉ IP (hoặc hostname) + cổng**. Đối tượng này được truyền vào `SimpleFileServer.createFileServer(addr, rootDirectory, outputLevel)`; server được bind theo địa chỉ đó.
+`InetSocketAddress` represents an **IP address (or hostname) + port** pair. This object is passed to `SimpleFileServer.createFileServer(addr, rootDirectory, outputLevel)`; the server is bound to that address.
 
-## 2. Cách tạo địa chỉ: loopback và wildcard
+## 2. Creating addresses: loopback and wildcard
 
-### 2.1. Constructor dễ gây bất ngờ: `new InetSocketAddress(port)`
+### 2.1. A surprising constructor: `new InetSocketAddress(port)`
 
-Đoạn code rất ngắn sau thường xuất hiện trong ví dụ:
+This very short snippet frequently appears in examples:
 
 ```java
 InetSocketAddress address = new InetSocketAddress(8080);
 ```
 
-Constructor này tạo địa chỉ với **wildcard address**. Nó không có nghĩa là chỉ lắng nghe ở `localhost`. Khi dùng làm địa chỉ bind, wildcard cho phép server nhận kết nối trên mọi giao diện mạng cục bộ phù hợp.
+This constructor creates an address with the **wildcard address**. It does **not** mean listen only on `localhost`. When used as a bind address, wildcard allows the server to accept connections on all suitable local network interfaces.
 
-Tương tự, overload nhận `InetAddress` mà truyền `null` cũng chọn wildcard:
+Similarly, the overload taking `InetAddress` when passed `null` also selects wildcard:
 
 ```java
 InetSocketAddress address =
         new InetSocketAddress((InetAddress) null, 8080);
 ```
 
-Phép ép kiểu `(InetAddress)` cần thiết nếu viết `null`, vì constructor có overload nhận `String` và overload nhận `InetAddress`. Cả hai ví dụ trên **không phải lựa chọn phù hợp** nếu yêu cầu chỉ truy cập từ máy hiện tại.
+The cast `(InetAddress)` is needed when writing `null` because constructors exist taking `String` and `InetAddress`. Neither example above is an **appropriate choice** if access must be restricted to the local machine.
 
-### 2.2. Chọn loopback tường minh
+### 2.2. Choosing loopback explicitly
 
-API `InetAddress.getLoopbackAddress()` trả về một địa chỉ loopback. Theo Javadoc, địa chỉ này có thể là IPv4 `127.0.0.1` hoặc IPv6 `::1`, tùy môi trường:
+The `InetAddress.getLoopbackAddress()` API returns a loopback address. According to the Javadoc, this address can be IPv4 `127.0.0.1` or IPv6 `::1`, depending on the environment:
 
 ```java
 InetAddress loopback = InetAddress.getLoopbackAddress();
 InetSocketAddress address = new InetSocketAddress(loopback, 8080);
 ```
 
-Đây là lựa chọn gọn và không phụ thuộc vào việc hostname `localhost` được phân giải theo thứ tự IPv4/IPv6 nào. Nếu ứng dụng cần cố định một họ địa chỉ:
+This is a clean choice that does not depend on how the `localhost` hostname resolves between IPv4 and IPv6. If the application needs to pin a specific address family:
 
 ```java
-// Cố định IPv4 loopback:
+// Pin IPv4 loopback:
 InetAddress ipv4Loopback = InetAddress.getByName("127.0.0.1");
 InetSocketAddress ipv4Address =
         new InetSocketAddress(ipv4Loopback, 8080);
 
-// Cố định IPv6 loopback:
+// Pin IPv6 loopback:
 InetAddress ipv6Loopback = InetAddress.getByName("::1");
 InetSocketAddress ipv6Address =
         new InetSocketAddress(ipv6Loopback, 8080);
 ```
 
-`getByName` khai báo `UnknownHostException`; trong ví dụ trên, chuỗi là IP literal nên không cần truy vấn DNS. Cách dùng `InetAddress.getLoopbackAddress()` phù hợp khi không cần ép ứng dụng sang riêng IPv4 hoặc IPv6.
+`getByName` declares `UnknownHostException`; in the snippets above, the strings are IP literals so no DNS query is needed. Using `InetAddress.getLoopbackAddress()` is suitable when you do not need to force the application onto IPv4 or IPv6 specifically.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick comparison
 
-| Cách tạo | Ý nghĩa địa chỉ | Phạm vi dự kiến khi bind server |
+| Construction | Address meaning | Expected scope when binding server |
 | --- | --- | --- |
-| `new InetSocketAddress(8080)` | Wildcard/any-local | Mọi giao diện mạng cục bộ phù hợp; không giới hạn ở localhost. |
-| `new InetSocketAddress((InetAddress) null, 8080)` | Wildcard/any-local | Tương tự constructor chỉ có cổng. |
-| `new InetSocketAddress(InetAddress.getLoopbackAddress(), 8080)` | Loopback IPv4 hoặc IPv6 | Chỉ client trên cùng máy có thể kết nối trực tiếp qua loopback. |
-| `new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 8080)` | IPv4 loopback | Chỉ lắng nghe tại địa chỉ loopback IPv4. |
-| `new InetSocketAddress(InetAddress.getByName("::1"), 8080)` | IPv6 loopback | Chỉ lắng nghe tại địa chỉ loopback IPv6. |
-| `new InetSocketAddress("localhost", 8080)` | Hostname cần phân giải | Thường là loopback theo cấu hình máy, nhưng phụ thuộc kết quả phân giải hostname. |
-| `new InetSocketAddress(InetAddress.getLocalHost(), 8080)` | Địa chỉ của máy theo cấu hình hostname | Có thể là IP LAN; không đồng nghĩa loopback. |
+| `new InetSocketAddress(8080)` | Wildcard/any-local | All applicable local network interfaces; not restricted to localhost. |
+| `new InetSocketAddress((InetAddress) null, 8080)` | Wildcard/any-local | Same as the port-only constructor. |
+| `new InetSocketAddress(InetAddress.getLoopbackAddress(), 8080)` | IPv4 or IPv6 loopback | Only clients on the same machine can connect directly via loopback. |
+| `new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 8080)` | IPv4 loopback | Listens only on the IPv4 loopback address. |
+| `new InetSocketAddress(InetAddress.getByName("::1"), 8080)` | IPv6 loopback | Listens only on the IPv6 loopback address. |
+| `new InetSocketAddress("localhost", 8080)` | Hostname to resolve | Usually loopback per machine config, but depends on hostname resolution. |
+| `new InetSocketAddress(InetAddress.getLocalHost(), 8080)` | Host address per machine config | May be a LAN IP; not synonymous with loopback. |
 
-**Quy tắc thực hành:** nếu muốn giới hạn server vào máy phát triển, dùng `InetAddress.getLoopbackAddress()` hoặc một loopback literal đã chọn rõ. Đừng mặc định constructor chỉ nhận port là an toàn cho local-only.
+**Rule of thumb:** if you want to restrict the server to the development machine, use `InetAddress.getLoopbackAddress()` or an explicitly chosen loopback literal. Never assume the port-only constructor is safe for local-only use.
 
-## 3. Wildcard address và loopback khác nhau như thế nào?
+## 3. How do wildcard and loopback addresses differ?
 
 ### Wildcard / any-local
 
-Wildcard là địa chỉ đặc biệt thể hiện **không chỉ định một địa chỉ giao diện cụ thể**. Khi dùng làm đích bind, nó yêu cầu hệ điều hành nhận kết nối đến server qua các giao diện cục bộ phù hợp. Biểu diễn thường gặp là:
+Wildcard is a special address indicating **no specific interface address is specified**. When used as a bind target, it asks the OS to accept connections to the server across applicable local interfaces. Common representations are:
 
 - IPv4: `0.0.0.0`.
-- IPv6: `::` (địa chỉ unspecified).
+- IPv6: `::` (unspecified address).
 
-Không nên hiểu wildcard như một địa chỉ mà client có thể truy cập trực tiếp từ xa. Client thường phải kết nối tới một IP cụ thể của máy server, ví dụ IP LAN; wildcard là chỉ thị cho thao tác bind.
+Do not think of wildcard as an address that remote clients can connect to directly. Clients typically connect to a specific IP of the server machine, such as a LAN IP; wildcard is an instruction for the bind operation.
 
 ### Loopback
 
-Loopback là giao diện mạng nội bộ của chính host:
+Loopback is the host's internal network interface:
 
-- IPv4 loopback: `127.0.0.1` (thuộc dải `127.0.0.0/8`).
+- IPv4 loopback: `127.0.0.1` (within the `127.0.0.0/8` range).
 - IPv6 loopback: `::1`.
 
-Gói tin gửi đến loopback quay trở lại ngăn xếp mạng của máy cục bộ. Máy khác không thể dùng `127.0.0.1` hoặc `::1` để truy cập server trên máy của bạn; các địa chỉ này luôn chỉ chính máy đang gửi request.
+Packets sent to loopback return within the local machine's network stack. Other machines cannot use `127.0.0.1` or `::1` to reach a server on your machine; these addresses always refer to whichever machine is sending the request.
 
 ```text
-Chỉ máy hiện tại:
+Local machine only:
 
-Client local ───────► 127.0.0.1:8080 / [::1]:8080
+Local client ───────► 127.0.0.1:8080 / [::1]:8080
                            │
                            ▼
                     HTTP server
 
-Bind wildcard:
+Wildcard bind:
 
-Client local ───────► IP loopback ───────┐
-Client trong LAN ───► IP LAN ────────────┼──► HTTP server :8080
-Client qua mạng ────► IP phù hợp ────────┘    (nếu định tuyến/firewall cho phép)
+Local client ───────► loopback IP ───────┐
+LAN client ─────────► LAN IP ────────────┼──► HTTP server :8080
+Network client ─────► matching IP ───────┘    (if routing/firewall permits)
 ```
 
-Sơ đồ chỉ minh họa phạm vi bind. Khả năng kết nối thực tế còn phụ thuộc cấu hình interface, định tuyến, firewall, chính sách mạng và cấu hình socket của hệ điều hành.
+The diagram only illustrates bind scope. Actual reachability also depends on interface configuration, routing, firewalls, network policies, and OS socket settings.
 
-## 4. Ví dụ Java: SimpleFileServer chỉ lắng nghe loopback
+## 4. Java example: SimpleFileServer listening only on loopback
 
-Ví dụ này dùng `InetAddress.getLoopbackAddress()` để không vô tình bind wildcard. Cổng `0` cho phép hệ điều hành chọn cổng khả dụng; sau khi factory tạo server, `getAddress()` cho biết địa chỉ bind và cổng thực tế. Server vẫn cần gọi `start()` tường minh.
+This example uses `InetAddress.getLoopbackAddress()` to avoid accidentally binding wildcard. Port `0` lets the OS pick an available port; after the factory creates the server, `getAddress()` reveals the bound address and actual port. The server still requires calling `start()` explicitly.
 
-Tạo thư mục `public` và đặt một tệp `hello.txt` vào đó trước khi chạy. Lưu chương trình dưới tên `LoopbackFileServer.java`:
+Create a `public` directory and place a `hello.txt` file inside it before running. Save the program as `LoopbackFileServer.java`:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -135,35 +135,35 @@ public class LoopbackFileServer {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
             throw new IllegalArgumentException(
-                    "Thư mục public không tồn tại hoặc không đọc được: " + root);
+                    "public directory does not exist or is not readable: " + root);
         }
 
-        // Chọn rõ loopback, không dùng new InetSocketAddress(port).
+        // Explicitly choose loopback, not new InetSocketAddress(port).
         InetAddress loopback = InetAddress.getLoopbackAddress();
         InetSocketAddress address = new InetSocketAddress(loopback, 0);
 
         HttpServer server = SimpleFileServer.createFileServer(
                 address, root, OutputLevel.INFO);
 
-        // Xác minh địa chỉ/cổng thực tế mà server đã bind.
+        // Verify the actual address/port the server bound to.
         InetSocketAddress bound = server.getAddress();
         InetAddress boundIp = bound.getAddress();
         if (boundIp == null || !boundIp.isLoopbackAddress()
                 || boundIp.isAnyLocalAddress()) {
             throw new IllegalStateException(
-                    "Server không bind vào loopback: " + bound);
+                    "Server did not bind to loopback: " + bound);
         }
 
         server.start();
 
-        // In URL đúng cú pháp cho IPv4 hoặc IPv6 loopback.
+        // Print syntactically valid URL for IPv4 or IPv6 loopback.
         String host = boundIp.getHostAddress();
         if (boundIp instanceof Inet6Address) {
             host = "[" + host + "]";
         }
-        System.out.println("Đang phục vụ thư mục: " + root);
+        System.out.println("Serving directory: " + root);
         System.out.println("URL: http://" + host + ":" + bound.getPort() + "/");
-        System.out.println("Nhấn Enter để dừng...");
+        System.out.println("Press Enter to stop...");
 
         try {
             System.in.read();
@@ -174,41 +174,41 @@ public class LoopbackFileServer {
 }
 ```
 
-Biên dịch và chạy trên JDK 18 trở lên:
+Compile and run on JDK 18 or later:
 
 ```bash
 javac LoopbackFileServer.java
 java LoopbackFileServer
 ```
 
-Chương trình sẽ in một URL, ví dụ:
+The program prints a URL, for example:
 
 ```text
 URL: http://127.0.0.1:54321/
 ```
 
-Hoặc nếu JDK chọn IPv6:
+Or if the JDK picks IPv6:
 
 ```text
 URL: http://[0:0:0:0:0:0:0:1]:54321/
 ```
 
-Dùng đúng URL được in ra để thử:
+Use the exact printed URL to test:
 
 ```bash
 curl -i http://127.0.0.1:54321/hello.txt
 curl -I http://127.0.0.1:54321/hello.txt
 ```
 
-Thay địa chỉ và cổng trong lệnh bằng giá trị chương trình in ra. Với IPv6, giữ dấu ngoặc vuông quanh địa chỉ, ví dụ `curl -i "http://[::1]:54321/hello.txt"`. Nhấn Enter ở terminal Java để gọi `server.stop(1)`.
+Replace the address and port in the command with the values printed by the program. For IPv6, keep square brackets around the address, e.g. `curl -i "http://[::1]:54321/hello.txt"`. Press Enter in the Java terminal to call `server.stop(1)`.
 
-**Vì sao cần in địa chỉ đã bind?** `InetAddress.getLoopbackAddress()` có thể chọn IPv4 hoặc IPv6. Một client cố kết nối tới `127.0.0.1` sẽ không truy cập được socket chỉ bind vào `::1` trong môi trường không ánh xạ hai họ địa chỉ. Dùng literal mà server báo ra giúp tránh nhầm lẫn giữa hai họ.
+**Why print the bound address?** `InetAddress.getLoopbackAddress()` can return IPv4 or IPv6. A client attempting to connect to `127.0.0.1` will not reach a socket bound only to `::1` in an environment that does not map the two address families. Using the literal reported by the server avoids confusion between the two families.
 
-## 5. Cấu hình địa chỉ theo nhu cầu
+## 5. Configuring the address according to your needs
 
-### 5.1. Chỉ cho phép máy hiện tại
+### 5.1. Allow only the current machine
 
-Đây là lựa chọn nên dùng cho demo, kiểm thử giao diện hoặc chia sẻ tạm thời một thư mục phát triển:
+This is the recommended choice for demos, UI testing, or temporarily sharing a development directory:
 
 ```java
 InetSocketAddress address = new InetSocketAddress(
@@ -218,57 +218,57 @@ HttpServer server = SimpleFileServer.createFileServer(
 server.start();
 ```
 
-Nếu muốn kết quả nhất quán là IPv4, dùng:
+If you want consistent IPv4 results, use:
 
 ```java
 InetSocketAddress address = new InetSocketAddress(
         InetAddress.getByName("127.0.0.1"), 8080);
 ```
 
-Nếu muốn chỉ IPv6 loopback, thay bằng `InetAddress.getByName("::1")`. Khi cố định một họ địa chỉ, client phải kết nối bằng cùng họ và hệ điều hành cần hỗ trợ loopback tương ứng.
+If you want IPv6 loopback only, replace it with `InetAddress.getByName("::1")`. When pinning one address family, clients must connect using the same family and the OS must support the corresponding loopback.
 
-### 5.2. Cho phép thiết bị trong mạng LAN truy cập
+### 5.2. Allow devices on the LAN to connect
 
-Nếu thật sự cần một thiết bị khác trong mạng nội bộ truy cập, hãy bind vào **địa chỉ LAN cụ thể** của máy chủ thay vì mặc định wildcard:
+If another device on the local network genuinely needs access, bind to a **specific LAN address** of the server machine rather than defaulting to wildcard:
 
 ```java
-InetAddress lanAddress = InetAddress.getByName("192.168.1.20"); // Ví dụ; thay bằng IP thật
+InetAddress lanAddress = InetAddress.getByName("192.168.1.20"); // Example; replace with real IP
 InetSocketAddress address = new InetSocketAddress(lanAddress, 8080);
 HttpServer server = SimpleFileServer.createFileServer(
         address, root, OutputLevel.INFO);
 server.start();
 ```
 
-Địa chỉ `192.168.1.20` chỉ là ví dụ. Hãy xác định địa chỉ IPv4/IPv6 đang được gán cho interface cần phục vụ trên máy chủ; nếu địa chỉ thay đổi theo DHCP, cấu hình cần được cập nhật. Firewall cũng cần cho phép kết nối vào cổng đã chọn.
+`192.168.1.20` is just an example. Determine the IPv4/IPv6 address assigned to the interface you intend to serve on the host; if the address changes via DHCP, update the configuration. The firewall must also allow connections on the chosen port.
 
-Bind vào IP LAN giới hạn server ở interface/address đó, nhưng **mọi thiết bị có đường mạng tới IP ấy** có thể thử kết nối nếu firewall và chính sách mạng cho phép. Điều này không tự tạo xác thực hoặc phân quyền cho file server.
+Binding to a LAN IP restricts the server to that interface/address, but **any device with a network path to that IP** can attempt to connect if firewall and network policies permit. This does not automatically add authentication or authorization to the file server.
 
-### 5.3. Khi nào mới dùng wildcard?
+### 5.3. When should wildcard be used?
 
-Chỉ dùng wildcard khi yêu cầu thực sự là lắng nghe trên mọi interface phù hợp:
+Use wildcard only when the requirement is genuinely to listen on all suitable interfaces:
 
 ```java
-// Tương đương ý nghĩa wildcard của constructor chỉ có port:
+// Equivalent wildcard meaning of the port-only constructor:
 InetSocketAddress address = new InetSocketAddress(8080);
 ```
 
-Ví dụ tài liệu JDK về `SimpleFileServer` có thể dùng `new InetSocketAddress(8080)` để rút gọn minh họa. Đó là lựa chọn phù hợp cho ví dụ cần bind mặc định, nhưng người học phải hiểu đây là **wildcard**, không phải loopback. Khi copy vào công cụ phát triển cục bộ, hãy thay bằng địa chỉ loopback nếu không có nhu cầu chia sẻ qua mạng.
+JDK documentation examples for `SimpleFileServer` may use `new InetSocketAddress(8080)` for brevity. That is fine for an example wanting default binding, but learners must understand this is **wildcard**, not loopback. When copying into a local development tool, replace it with a loopback address if network sharing is not needed.
 
-## 6. Các nhầm lẫn thường gặp
+## 6. Common misconceptions
 
-| Cách viết / giả định | Vấn đề | Cách chọn đúng |
+| Code / assumption | Problem | Correct choice |
 | --- | --- | --- |
-| `new InetSocketAddress(8080)` được hiểu là localhost | Constructor chỉ có port dùng wildcard address. | Truyền `InetAddress.getLoopbackAddress()` khi chỉ truy cập cục bộ. |
-| `new InetSocketAddress((InetAddress) null, 8080)` | `null` cũng được diễn giải là wildcard. | Không truyền null nếu cần giới hạn interface. |
-| `InetAddress.getLocalHost()` được xem là loopback | Địa chỉ local host thường là IP của interface LAN hoặc hostname đã phân giải. | Dùng `getLoopbackAddress()` để lấy loopback. |
-| `localhost` luôn là IPv4 | Hostname có thể phân giải sang IPv4 hoặc IPv6 theo resolver/cấu hình máy. | Dùng `InetAddress.getLoopbackAddress()` hoặc literal cụ thể; in địa chỉ server thực tế. |
-| Bind `0.0.0.0` rồi dùng URL `http://0.0.0.0:8080` từ client | Wildcard là chỉ thị bind, không phải địa chỉ đích thông thường để client truy cập. | Dùng loopback hoặc IP cụ thể của interface làm URL đích. |
-| Firewall đang bật nên wildcard không sao | Firewall có thể chặn một số kết nối, nhưng không đổi phạm vi địa chỉ mà socket bind. | Chọn bind address phù hợp trước, sau đó cấu hình firewall theo nhu cầu. |
-| Bind loopback nghĩa là không ai truy cập được | Các tiến trình/người dùng khác trên cùng host vẫn có thể kết nối đến loopback service. | Giới hạn dữ liệu phục vụ; thêm xác thực nếu ứng dụng cần bảo vệ ngay cả truy cập local. |
+| `new InetSocketAddress(8080)` is assumed to be localhost | The port-only constructor uses the wildcard address. | Pass `InetAddress.getLoopbackAddress()` for local-only access. |
+| `new InetSocketAddress((InetAddress) null, 8080)` | `null` is also interpreted as wildcard. | Do not pass null when interface restriction is needed. |
+| `InetAddress.getLocalHost()` is treated as loopback | The local host address is often a LAN interface IP or resolved hostname. | Use `getLoopbackAddress()` to get loopback. |
+| `localhost` is always IPv4 | The hostname may resolve to IPv4 or IPv6 depending on resolver/machine configuration. | Use `InetAddress.getLoopbackAddress()` or a specific literal; print the actual server address. |
+| Bind `0.0.0.0` then use URL `http://0.0.0.0:8080` from a client | Wildcard is a bind directive, not a standard destination address for clients. | Use loopback or a specific interface IP as the target URL. |
+| Firewall is enabled so wildcard is fine | A firewall may block some connections, but does not change the scope of addresses the socket binds to. | Choose the right bind address first, then configure firewall rules as needed. |
+| Binding loopback means nobody else can connect | Other processes/users on the same host can still connect to a loopback service. | Limit served data; add authentication if the app needs protection even from local access. |
 
-### Kiểm tra địa chỉ trước khi start
+### Checking the address before start
 
-`InetAddress` cung cấp các phương thức kiểm tra hữu ích:
+`InetAddress` provides useful inspection methods:
 
 ```java
 InetAddress ip = address.getAddress();
@@ -277,7 +277,7 @@ System.out.println("Loopback = " + ip.isLoopbackAddress());
 System.out.println("Wildcard = " + ip.isAnyLocalAddress());
 ```
 
-Với cấu hình local-only, kỳ vọng `isLoopbackAddress()` là `true` và `isAnyLocalAddress()` là `false`. Có thể kiểm tra lại sau khi factory bind:
+For a local-only setup, expect `isLoopbackAddress()` to be `true` and `isAnyLocalAddress()` to be `false`. You can re-verify after the factory binds:
 
 ```java
 InetSocketAddress bound = server.getAddress();
@@ -288,34 +288,34 @@ if (actual == null || !actual.isLoopbackAddress()
 }
 ```
 
-Kiểm tra này giúp phát hiện cấu hình sai sớm. Nó không thay thế việc chọn đúng địa chỉ ngay từ đầu, cũng không thay thế kiểm tra firewall hoặc quyền truy cập nội dung.
+This check catches misconfigurations early. It does not replace choosing the right address from the start, nor does it replace firewall checks or content access controls.
 
-## 7. Môi trường container và máy ảo
+## 7. Containers and virtual machines
 
-Khái niệm loopback luôn gắn với **network namespace/host đang chạy tiến trình**:
+Loopback is always tied to the **network namespace/host running the process**:
 
-- Nếu Java chạy trực tiếp trên laptop, `127.0.0.1` là loopback của laptop.
-- Nếu Java chạy trong Docker container với network namespace riêng, `127.0.0.1` là loopback của **container**, không phải địa chỉ loopback của host.
-- Nếu Java chạy trong máy ảo, loopback là loopback bên trong máy ảo.
+- If Java runs directly on a laptop, `127.0.0.1` is the laptop's loopback.
+- If Java runs inside a Docker container with its own network namespace, `127.0.0.1` is the **container's** loopback, not the host's loopback address.
+- If Java runs inside a virtual machine, loopback is the loopback inside that VM.
 
-Vì vậy, ứng dụng bind loopback trong container có thể không được truy cập từ host qua cơ chế publish port thông thường, tùy cấu hình container/network. Nếu cần host hoặc container khác truy cập, phải thiết kế bind address và port mapping rõ ràng. Đừng đổi sang wildcard một cách máy móc khi gặp lỗi kết nối; hãy xác định client nằm trong network namespace nào và địa chỉ cần phục vụ.
+Therefore, an application binding loopback inside a container might not be reachable from the host via typical port publishing, depending on container/network configuration. If the host or another container needs access, design the bind address and port mapping explicitly. Do not switch blindly to wildcard when hitting a connection error; determine which network namespace the client resides in and which address must be served.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercises
 
-1. `new InetSocketAddress(8080)` tạo wildcard hay loopback? Javadoc mô tả constructor này thế nào?
-2. Vì sao `new InetSocketAddress(InetAddress.getLoopbackAddress(), 8080)` phù hợp cho file server chỉ phục vụ trên máy cá nhân?
-3. `InetAddress.getLoopbackAddress()` có luôn trả `127.0.0.1` không? Khi nào client cần dùng URL IPv6 có dấu ngoặc vuông?
-4. Khác biệt giữa `InetAddress.getLocalHost()` và `InetAddress.getLoopbackAddress()` là gì?
-5. Tại sao bật firewall không thay thế việc bind đúng địa chỉ?
-6. Nếu muốn một điện thoại trong LAN truy cập máy chủ, nên bind loopback, wildcard hay IP LAN cụ thể? Cần kiểm tra thêm điều gì?
-7. `InetSocketAddress((InetAddress) null, port)` có ý nghĩa gì?
-8. Vì sao loopback không đồng nghĩa với xác thực người dùng trên cùng máy?
+1. Does `new InetSocketAddress(8080)` create a wildcard or a loopback address? How does the Javadoc describe this constructor?
+2. Why is `new InetSocketAddress(InetAddress.getLoopbackAddress(), 8080)` suitable for a file server serving only on a personal machine?
+3. Does `InetAddress.getLoopbackAddress()` always return `127.0.0.1`? When does a client need an IPv6 URL with square brackets?
+4. What is the difference between `InetAddress.getLocalHost()` and `InetAddress.getLoopbackAddress()`?
+5. Why does enabling a firewall not replace binding to the right address?
+6. If you want a phone on the LAN to reach the server, should you bind loopback, wildcard, or a specific LAN IP? What else must be checked?
+7. What does `InetSocketAddress((InetAddress) null, port)` mean?
+8. Why is loopback not synonymous with authenticating users on the same machine?
 
-**Bài thực hành:** chạy ví dụ `LoopbackFileServer` với cổng `0`; dùng URL in ra để truy cập `hello.txt`. Sau đó thay địa chỉ bằng `new InetSocketAddress(8080)`, in `server.getAddress()`, quan sát `isAnyLocalAddress()` và so sánh phạm vi bind. Khôi phục loopback sau khi thử. Nếu muốn kiểm tra từ thiết bị LAN, chỉ thực hiện trong mạng thử nghiệm được kiểm soát và dùng IP LAN cụ thể.
+**Hands-on exercise:** run the `LoopbackFileServer` example with port `0`; use the printed URL to access `hello.txt`. Then replace the address with `new InetSocketAddress(8080)`, print `server.getAddress()`, observe `isAnyLocalAddress()`, and compare bind scopes. Restore loopback afterward. If testing from a LAN device, do so only on a controlled test network and use the specific LAN IP.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `InetSocketAddress`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetSocketAddress.html): các constructor, wildcard address, port `0`, hostname resolution và `getAddress()`.
-- [Oracle JDK 27 — `InetAddress`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): wildcard/any-local, loopback, `getLoopbackAddress()`, `isAnyLocalAddress()` và `isLoopbackAddress()`.
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): server được bind vào địa chỉ truyền vào, factory method và phạm vi sử dụng testing/development/debugging.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): địa chỉ bind, `getAddress()`, `start()` và `stop(delay)`.
+- [Oracle JDK 27 — `InetSocketAddress`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetSocketAddress.html): constructors, wildcard address, port `0`, hostname resolution, and `getAddress()`.
+- [Oracle JDK 27 — `InetAddress`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): wildcard/any-local, loopback, `getLoopbackAddress()`, `isAnyLocalAddress()`, and `isLoopbackAddress()`.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): server bound to the supplied address, factory methods, and testing/development/debugging scope.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): bind address, `getAddress()`, `start()`, and `stop(delay)`.

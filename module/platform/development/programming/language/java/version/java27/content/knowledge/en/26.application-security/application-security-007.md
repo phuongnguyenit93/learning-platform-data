@@ -1,26 +1,26 @@
-# Phòng tránh path traversal, XXE và giải tuần tự dữ liệu không tin cậy trong Java 27
+# Preventing Path Traversal, XXE, and Untrusted Deserialization in Java 27
 
-Một ứng dụng Java xử lý đường dẫn do người dùng gửi, đọc XML từ API bên ngoài hoặc nhận dữ liệu tuần tự hóa từ mạng đang đưa **dữ liệu không tin cậy vượt qua ranh giới bảo mật**. Nếu coi dữ liệu đó là một phần của đường dẫn, một chỉ thị tải tài nguyên XML hoặc một đối tượng Java tùy ý, ứng dụng có thể vô tình đọc dữ liệu ngoài phạm vi được phép, gọi ra hệ thống nội bộ hoặc thực thi hành vi nguy hiểm khi tái tạo đối tượng.
+A Java application handling user-supplied paths, parsing XML from external APIs, or accepting serialized bytes over the network is bringing **untrusted data across a security boundary**. If that data is treated as part of a filesystem path, a directive to fetch XML resources, or an arbitrary Java object, the application may inadvertently read files outside allowed scope, reach internal systems, or trigger dangerous behavior while reconstructing objects.
 
-Bài học thuộc chương **Bảo mật ứng dụng Java**, tập trung vào ba nhóm lỗi thường liên quan đến **nhầm lẫn giữa dữ liệu và quyền thực hiện thao tác**:
+This lesson belongs to the **Java Application Security** chapter and focuses on three vulnerability classes often rooted in **confusing data with authority to perform actions**:
 
-1. **Path traversal (CWE-22):** một giá trị đầu vào thay đổi vị trí tệp mà chương trình mở, kể cả qua `..`, đường dẫn tuyệt đối hay symbolic link.
-2. **XML External Entity – XXE (CWE-611):** bộ xử lý XML truy cập DTD, entity, schema hoặc tài nguyên ngoài không được phép.
-3. **Unsafe deserialization (CWE-502):** tái tạo object từ dòng byte không tin cậy, có thể kích hoạt logic của lớp trước khi ứng dụng kiểm tra kiểu kết quả.
+1. **Path traversal (CWE-22):** an input alters the file location a program opens, including via `..`, absolute paths, or symbolic links.
+2. **XML External Entity – XXE (CWE-611):** an XML processor accesses unauthorized DTDs, entities, schemas, or external resources.
+3. **Unsafe deserialization (CWE-502):** reconstructing objects from untrusted byte streams, potentially triggering class logic before the application checks the resulting type.
 
-Các ví dụ dùng những API còn hiện hành trong **Java 27**: `Path`, `Files`, `SecureDirectoryStream`, JAXP, `ObjectInputFilter` và các API quản lý tài nguyên. Không sử dụng `SecurityManager` làm giải pháp: Java đã vô hiệu hóa vĩnh viễn cơ chế Security Manager theo **JEP 486 (JDK 24)**. Mục tiêu là thiết kế **không cấp quyền cho dữ liệu đầu vào**, không vá lỗi bằng một danh sách chặn ký tự đơn giản.
+Examples use APIs current in **Java 27**: `Path`, `Files`, `SecureDirectoryStream`, JAXP, `ObjectInputFilter`, and resource-bounding APIs. Do not rely on `SecurityManager` as a solution: Java permanently disabled the Security Manager under **JEP 486 (JDK 24)**. The goal is designing **without granting authority to input data**, rather than patching flaws with a simple character denylist.
 
-> **Nguyên tắc chung:** xác định rõ **tài nguyên được phép**, **thành phần có quyền mở tài nguyên**, **cấu hình parser/filter**, và **giới hạn kích thước/thời gian**. Khi không thể cấu hình biện pháp bảo mật bắt buộc, nên **fail closed** thay vì tiếp tục với mặc định không rõ.
+> **General principle:** explicitly define **permitted resources**, **which components may open resources**, **parser/filter configuration**, and **size/time limits**. When a required security control cannot be configured, **fail closed** rather than continuing with unclear defaults.
 
-## 1. Ba bề mặt tấn công và ranh giới tin cậy
+## 1. Three Attack Surfaces and Trust Boundaries
 
-| Điểm vào | Dữ liệu không tin cậy | Thao tác nguy hiểm nếu xử lý sai | Chiến lược chính |
+| Entry Point | Untrusted Data | Dangerous Action if Mishandled | Primary Strategy |
 | --- | --- | --- | --- |
-| API tải tệp | Tên tệp/đường dẫn từ URL, form, message | `Files.readAllBytes`, `Files.newInputStream`, xóa/ghi tệp ngoài thư mục cho phép | Không chấp nhận đường dẫn tùy ý; giới hạn tên, dùng `Path` và thao tác chống race |
-| API nhận XML | XML, DTD, `xsi:schemaLocation`, chỉ thị XSLT | Parser/transformer đọc tệp nội bộ hoặc truy cập URL không được phép | Từ chối DTD khi không cần; khóa external access ở từng loại JAXP factory |
-| API nhận bytes/object | Java Serialization stream, XMLDecoder hoặc binding tự động | Tạo object/đồ thị object ngoài dự kiến, gọi hook giải tuần tự | Tránh native deserialization; khi bất khả kháng mới dùng allowlist + giới hạn resource + filter |
+| File download/access APIs | Filenames/paths from URLs, forms, messages | `Files.readAllBytes`, `Files.newInputStream`, deleting/writing outside allowed directory | Reject arbitrary paths; constrain names, use `Path` and race-resistant operations |
+| XML ingestion APIs | XML, DTD, `xsi:schemaLocation`, XSLT directives | Parser/transformer reads local files or calls disallowed URLs | Disallow DTDs when unneeded; lock down external access on every JAXP factory type |
+| Bytes/object ingestion APIs | Java Serialization streams, `XMLDecoder`, or automatic bindings | Instantiating unexpected objects/graphs, invoking deserialization hooks | Avoid native deserialization; when unavoidable, use allowlists + resource limits + filters |
 
-Ví dụ luồng dữ liệu:
+Example data flow:
 
 ```text
 HTTP request / upload / queue message
@@ -30,22 +30,22 @@ HTTP request / upload / queue message
        │
        ├─ path parameter ───> resolver ───> OS file system
        │                         ▲
-       │                 phải kiểm tra phạm vi và link
+       │                 must validate scope and links
        │
        ├─ XML document ────> JAXP parser/validator/transformer
        │                         ▲
-       │                 chặn DTD, external resources
+       │                 block DTDs, external resources
        │
        └─ serialized bytes ─> ObjectInputStream / binding
                                  ▲
-                         ưu tiên không dùng Java serialization
+                         prefer avoiding Java serialization
 ```
 
-**Input validation** chỉ là một phần. Một tên tệp hợp lệ về cú pháp vẫn có thể chỉ tới symbolic link; một XML có cấu trúc hợp lệ vẫn có thể chứa chỉ thị truy cập ngoài; một dòng serialization có header hợp lệ vẫn có thể tạo lớp không được phép.
+**Input validation** is only part of the defense. A syntactically valid filename can still point to a symbolic link; well-formed XML can still carry external-access directives; a serialization stream with a valid header can still instantiate disallowed classes.
 
-## 2. Path traversal: cơ chế và điều kiện có thể xảy ra
+## 2. Path Traversal: Mechanism and Enabling Conditions
 
-Giả sử ứng dụng cho tải tài liệu trong thư mục cấu hình:
+Suppose an application serves documents from a configured directory:
 
 ```text
 /opt/app/documents/
@@ -56,29 +56,29 @@ Giả sử ứng dụng cho tải tài liệu trong thư mục cấu hình:
   credentials.txt
 ```
 
-Một implementation nguy hiểm:
+An unsafe implementation:
 
 ```java
-// KHÔNG DÙNG: trực tiếp ghép dữ liệu người dùng thành đường dẫn.
+// DO NOT USE: concatenating/resolving user data directly into a path.
 Path root = Path.of("/opt/app/documents");
 Path requested = root.resolve(userProvidedPath);
 byte[] content = Files.readAllBytes(requested);
 ```
 
-Nếu `userProvidedPath` là `../secrets/credentials.txt`, phép `resolve` có thể tạo đường dẫn ra ngoài tài liệu. Đây chỉ là ví dụ minh họa lỗi đường dẫn; khi thử nghiệm nên dùng tệp giả và không truy cập dữ liệu thật.
+If `userProvidedPath` is `../secrets/credentials.txt`, `resolve` can produce a path escaping the documents directory. This is purely an illustration of the path bug; when testing, use dummy files and never access real sensitive data.
 
-Những biến thể khác cần cân nhắc:
+Other variants to consider:
 
-- Đường dẫn tuyệt đối có thể khiến `resolve` **bỏ qua base** tùy provider.
-- Trên Windows, có dấu phân cách `\`, ổ đĩa, UNC path và các quy tắc tên riêng.
-- Có thể có nhiều lớp decode URL: `%2e%2e%2f` có thể trở thành `../` ở một tầng xử lý; không kiểm tra trước decode rồi mở sau decode.
-- Symbolic link bên trong thư mục hợp lệ có thể trỏ ra ngoài thư mục được phép.
-- Tệp/thư mục có thể bị thay đổi **giữa lúc kiểm tra và lúc mở** (*time-of-check-to-time-of-use*, TOCTOU).
-- Hard link, mount point và file-system provider có thể tạo quan hệ ngoài phạm vi chỉ kiểm tra bằng cách so sánh chuỗi.
+- Absolute paths can make `resolve` **discard `base`** depending on the provider.
+- On Windows, there are `\` separators, drive letters, UNC paths, and special naming rules.
+- Multiple URL-decoding layers may exist: `%2e%2e%2f` can turn into `../` at one processing layer; never validate before decoding and open after decoding.
+- Symbolic links inside a valid directory can point outside the allowed directory.
+- Files/directories can be swapped **between check time and open time** (*time-of-check-to-time-of-use*, TOCTOU).
+- Hard links, mount points, and filesystem providers can create relationships beyond what string comparison alone sees.
 
-Bảo mật không dựa trên một biểu thức `input.contains("..")`. Quy tắc này dễ bỏ sót biểu diễn đường dẫn khác, đồng thời có thể chặn nhầm tên hợp lệ.
+Security cannot rest on `input.contains("..")`. That check easily misses alternative path encodings while accidentally rejecting valid names.
 
-### 2.1. normalize và startsWith: quan trọng nhưng chưa đủ
+### 2.1. `normalize` and `startsWith`: Important, Yet Insufficient
 
 ```java
 Path base = Path.of("/opt/app/documents").toAbsolutePath().normalize();
@@ -89,18 +89,18 @@ if (!candidate.startsWith(base)) {
 }
 ```
 
-Đoạn trên **kiểm tra quan hệ đường dẫn theo từ vựng (*lexical*)**, giúp chặn `..` vượt base trong nhiều trường hợp. Nhưng:
+The snippet above **checks lexical path containment**, blocking `..` escapes beyond `base` in many cases. However:
 
-- `normalize()` **không truy cập hệ thống tệp**; nó không giải quyết symbolic links.
-- `Path.startsWith(Path)` kiểm tra theo **thành phần đường dẫn** (phù hợp hơn kiểm tra prefix chuỗi), nhưng cũng không tự chặn race hoặc hard links.
-- `candidate.startsWith(base)` có thể đúng **trước** khi một entry thuộc base bị thay thành symlink; thao tác mở sau đó có thể theo link.
-- Đường dẫn của các provider khác nhau không nhất thiết có cùng quy tắc so sánh/case sensitivity.
+- `normalize()` **does not touch the filesystem**; it does not resolve symbolic links.
+- `Path.startsWith(Path)` checks by **path components** (better than string prefix matching), yet still does not stop races or hard links.
+- `candidate.startsWith(base)` can pass **before** an entry inside `base` is swapped for a symlink; the subsequent open can then follow the link.
+- Paths across different providers do not necessarily share identical comparison or case-sensitivity rules.
 
-Do đó, đoạn trên là **một bước phòng vệ, không phải bằng chứng an toàn đầy đủ**.
+Therefore, the snippet above is **one defensive layer, not complete proof of safety**.
 
-### 2.2. toRealPath: đối chiếu với filesystem đang tồn tại
+### 2.2. `toRealPath`: Checking Against the Live Filesystem
 
-Với các tệp **đã tồn tại**, ta có thể so sánh đường dẫn thực:
+For files that **already exist**, you can compare resolved real paths:
 
 ```java
 Path baseReal = configuredRoot.toRealPath();
@@ -111,21 +111,21 @@ if (!fileReal.startsWith(baseReal)) {
 }
 ```
 
-`toRealPath()` mặc định giải quyết symbolic links tới đích, nên có thể phát hiện link trỏ ra ngoài **tại thời điểm kiểm tra**. Tuy nhiên, các entry vẫn có thể bị thay thế trước khi gọi `Files.newInputStream(fileReal)`. `toRealPath(LinkOption.NOFOLLOW_LINKS)` cũng **không đồng nghĩa** “có một sandbox”: tùy hệ thống tệp, nó có thể không giải quyết links, vì vậy không thể dùng nó thay cho chính sách quyền truy cập.
+`toRealPath()` resolves symbolic links to their targets by default, so it can catch outward-pointing links **at check time**. Still, entries can be swapped before `Files.newInputStream(fileReal)` runs. `toRealPath(LinkOption.NOFOLLOW_LINKS)` also **does not equal** “having a sandbox”: depending on the filesystem, it may leave links unresolved, so it cannot replace access-control policies.
 
-**Kết luận:** dùng canonical/real-path checks khi phù hợp để phát hiện đường dẫn vượt ranh giới, nhưng với thư mục có thể bị attacker chỉnh sửa, cần thao tác dựa trên **directory handle** hoặc ranh giới OS/FS chặt hơn để đối phó race.
+**Conclusion:** use canonical/real-path checks where appropriate to detect boundary escapes, but for directories modifiable by attackers, use **directory-handle** operations or stricter OS/FS boundaries to address races.
 
-## 3. Thiết kế phòng thủ path traversal cho endpoint tải một tệp
+## 3. Designing Path Traversal Defenses for Single-File Download Endpoints
 
-Nếu API chỉ có nhiệm vụ tải **một tệp theo tên** chứ không phải truy cập cây thư mục tùy ý, cách đơn giản nhất là **không cho client cung cấp một đường dẫn**.
+If an API only needs to serve **a single file by name** rather than traversing arbitrary directory trees, the simplest design is **never letting the client supply a path**.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```http
 GET /documents/handbook.pdf
 ```
 
-Controller nhận **leaf filename**, không nhận đường dẫn chứa dấu phân cách. Một chính sách mẫu:
+The controller accepts a **leaf filename**, never paths containing separators. Sample policy:
 
 ```java
 import java.util.regex.Pattern;
@@ -141,36 +141,36 @@ static String validateLeaf(String userValue) {
 }
 ```
 
-Quy tắc trên:
+These rules:
 
-- Chỉ nhận một tập ký tự được phép và độ dài có giới hạn.
-- Không cho phép `/`, `\`, dấu hai chấm hay chuỗi chỉ có `..`.
-- Không dùng nội dung đầu vào làm absolute path hoặc tự chọn thư mục.
-- Có thể chưa đủ cho mọi file system (ví dụ tên thiết bị đặc biệt trên Windows), nên cần thiết kế contract theo môi trường triển khai.
+- Accept only an allowed character set and bounded length.
+- Disallow `/`, `\`, colons, or strings consisting solely of `..`.
+- Never use input as an absolute path or to pick directories.
+- May still not cover every filesystem quirk (such as special device names on Windows), so tailor the contract to the deployment environment.
 
-Thậm chí an toàn hơn là **không đưa tên tệp nội bộ ra API**: nhận document ID dạng UUID, truy vấn metadata/ACL ở server rồi map nó đến đường dẫn do server kiểm soát.
+Even safer is **never exposing internal filenames in the API**: accept a UUID document ID, look up metadata/ACL on the server, and map it to a server-controlled path.
 
-### 3.1. Kiểm tra quyền truy cập là bắt buộc
+### 3.1. Access Control Checks Are Mandatory
 
-Một tên tệp an toàn về mặt đường dẫn **không có nghĩa người dùng được quyền đọc tệp đó**. Endpoint còn phải kiểm tra:
+A path-safe filename **does not mean the user is authorized to read that file**. The endpoint must also verify:
 
-1. User/tenant đã được xác thực hay chưa.
-2. Tài liệu có thuộc tenant hiện tại không.
-3. User có quyền đọc hoặc tải tài liệu này không.
-4. Kết quả metadata có còn hợp lệ tại thời điểm thực hiện thao tác không.
-5. Lỗi quyền và lỗi tồn tại có được trả về theo chính sách tránh lộ thông tin không.
+1. Is the user/tenant authenticated?
+2. Does the document belong to the current tenant?
+3. Does the user have permission to read or download this document?
+4. Is the metadata result still valid at execution time?
+5. Are permission errors vs. not-found errors returned under an anti-disclosure policy?
 
-**Path traversal** và **broken object-level authorization** là hai rủi ro khác nhau. Phòng tránh một lỗi không tự động xử lý lỗi còn lại.
+**Path traversal** and **broken object-level authorization** are two separate risks. Fixing one does not automatically resolve the other.
 
-## 4. SecureDirectoryStream: chống thay thế đường dẫn trong lúc mở
+## 4. `SecureDirectoryStream`: Preventing Path Swaps During Open
 
-`java.nio.file.SecureDirectoryStream<Path>` cho phép thao tác tương đối với **directory handle đã mở**. Nó được thiết kế cho những ứng dụng bảo mật cần giảm race khi các phần của đường dẫn bị đổi/di chuyển bởi tiến trình khác.
+`java.nio.file.SecureDirectoryStream<Path>` enables operations relative to an **open directory handle**. It is designed for security-critical applications that must reduce races when path components are swapped or moved by another process.
 
-**Điều kiện quan trọng:** API chỉ hoạt động khi file-system provider và hệ điều hành hỗ trợ. Kết quả `Files.newDirectoryStream(...)` **không phải lúc nào** cũng là `SecureDirectoryStream`. Với dữ liệu không tin cậy nằm trong một thư mục attacker có quyền sửa, không nên rơi về cách mở đường dẫn thông thường rồi giả định an toàn tương đương.
+**Critical condition:** the API works only when supported by the filesystem provider and OS. The result of `Files.newDirectoryStream(...)` is **not always** a `SecureDirectoryStream`. For untrusted data inside a directory an attacker can modify, never silently fall back to normal path-opening and assume equivalent safety.
 
-### 4.1. Ví dụ độc lập: đọc tệp thông qua directory handle
+### 4.1. Standalone Example: Reading a File Through a Directory Handle
 
-Ví dụ dưới đây chỉ nhận tên tệp một cấp, từ chối final symbolic link, giới hạn kích thước dữ liệu (1 MiB), và **fail closed** nếu provider không có `SecureDirectoryStream`. Giả định `configuredRoot` là thư mục cố định, được cấu hình bởi server, **không** lấy từ request.
+The example below accepts only a single-level filename, rejects a final symbolic link, caps data size (1 MiB), and **fails closed** if the provider lacks `SecureDirectoryStream`. It assumes `configuredRoot` is a fixed, server-configured directory, **not** taken from the request.
 
 ```java
 // File: SecureDocumentReaderDemo.java
@@ -201,7 +201,7 @@ public final class SecureDocumentReaderDemo {
             throw new IllegalArgumentException("Invalid file name");
         }
 
-        // Root do server cấu hình, không đến từ client.
+        // Root configured by the server, never from the client.
         Path root = configuredRoot.toRealPath();
 
         try (DirectoryStream<Path> directory = Files.newDirectoryStream(root)) {
@@ -213,7 +213,7 @@ public final class SecureDocumentReaderDemo {
             SecureDirectoryStream<Path> secure =
                     (SecureDirectoryStream<Path>) directory;
 
-            // Tên file chỉ có một thành phần, mở tương đối với handle.
+            // Single-component filename, opened relative to the directory handle.
             try (SeekableByteChannel channel = secure.newByteChannel(
                     Path.of(fileName),
                     Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
@@ -250,38 +250,38 @@ public final class SecureDocumentReaderDemo {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `root.toRealPath()` xác định root đã tồn tại, nhưng việc an toàn vẫn phụ thuộc **root thuộc phạm vi cấu hình đáng tin cậy**.
-- `Files.newDirectoryStream(root)` mở handle cho thư mục; code yêu cầu capability `SecureDirectoryStream` thay vì âm thầm giảm mức bảo vệ.
-- `secure.newByteChannel(Path.of(fileName), Set.of(READ, NOFOLLOW_LINKS))` mở entry tương đối với **directory handle**, và không theo symlink ở entry cuối.
-- `MAX_BYTES` chặn đọc tệp quá lớn vào RAM. Trong sản phẩm, nên ưu tiên **streaming response** có hạn mức và chính sách timeout nếu kích thước tệp lớn.
-- `try-with-resources` đóng cả channel lẫn directory handle khi hoàn tất hoặc có exception.
-- `main` chỉ in kích thước, không hiển thị nội dung tệp.
+- `root.toRealPath()` verifies `root` exists, though safety still relies on **`root` coming from trusted configuration**.
+- `Files.newDirectoryStream(root)` opens a handle to the directory; the code requires `SecureDirectoryStream` capability rather than silently degrading protection.
+- `secure.newByteChannel(Path.of(fileName), Set.of(READ, NOFOLLOW_LINKS))` opens the entry relative to the **directory handle** and refuses to follow a symlink on the final entry.
+- `MAX_BYTES` prevents reading oversized files into RAM. In production, prefer **bounded streaming responses** with timeout policies for large files.
+- `try-with-resources` closes both the channel and directory handle on completion or exception.
+- `main` prints only the byte count, never the file contents.
 
-**Giới hạn:** một directory handle không tự cấp quyền đọc nếu OS từ chối; `SecureDirectoryStream` không thay thế kiểm tra ACL/tenant. Hard link và mount points có thể cần chính sách riêng. Nếu root được di chuyển trong lúc xử lý, thao tác tương đối với handle vẫn áp dụng cho đối tượng thư mục đã mở; hành vi đó có thể cần cân nhắc trong chính sách vận hành.
+**Limitations:** a directory handle does not grant read access if the OS denies it; `SecureDirectoryStream` does not replace ACL/tenant checks. Hard links and mount points may require separate policies. If `root` is moved during processing, operations relative to the handle still apply to the already-open directory object; that behavior may need operational consideration.
 
-### 4.2. Nếu filesystem không hỗ trợ SecureDirectoryStream?
+### 4.2. What If the Filesystem Does Not Support `SecureDirectoryStream`?
 
-Đừng chuyển sang cách yếu hơn **một cách ngầm định** khi attacker có thể ghi vào thư mục. Hãy lựa chọn một trong các hướng có bằng chứng phù hợp:
+Never fall back **silently** to a weaker method when attackers can write to the directory. Choose one of these defensible approaches:
 
-- Chuyển nội dung cần bảo vệ vào thư mục **không cho đối tượng không tin cậy sửa tên/đổi symlink**, và dùng quyền OS thích hợp.
-- Sử dụng storage service có object IDs, quyền truy cập và thao tác nguyên tử được cung cấp rõ.
-- Dùng provider/API của OS hỗ trợ thao tác theo directory handle.
-- Từ chối chức năng có mức bảo vệ không đạt yêu cầu trên môi trường đó.
+- Move protected content into a directory where **untrusted actors cannot rename entries or swap symlinks**, enforced by proper OS permissions.
+- Use a storage service providing explicit object IDs, access control, and atomic operations.
+- Use an OS-backed provider/API supporting directory-handle operations.
+- Reject functionality whose required protection guarantees cannot be met on that environment.
 
-Đối với **upload**, không tin vào filename gốc để ghi file. Tạo tên nội bộ ngẫu nhiên, lưu metadata tên gốc riêng để hiển thị sau khi escape phù hợp, và dùng `CREATE_NEW`/quyền file thích hợp để tránh overwrite không mong muốn. Chặn path traversal **không** giải quyết vấn đề file upload chứa malware hoặc thực thi nội dung, nên còn cần policy loại tệp, quét nội dung và nơi lưu ngoài executable web root.
+For **uploads**, never trust the original filename to write files. Generate a random internal name, store original-name metadata separately for display after appropriate escaping, and use `CREATE_NEW`/appropriate permissions to prevent unintended overwrites. Preventing path traversal **does not** solve malware uploads or content execution, so you also need file-type policies, content scanning, and storage outside executable web roots.
 
-## 5. XML External Entity (XXE) là gì?
+## 5. What Is XML External Entity (XXE)?
 
-XML có thể chứa `DOCTYPE`, định nghĩa entity và tham chiếu tới tài nguyên ngoài. Khi parser cho phép tải external DTD/entity, dữ liệu XML do người ngoài cung cấp có thể khiến server:
+XML can contain `DOCTYPE`, entity definitions, and references to external resources. When a parser allows loading external DTDs/entities, externally supplied XML can cause the server to:
 
-- Đọc tệp cục bộ ngoài ý muốn.
-- Gửi request tới địa chỉ nội bộ hoặc bên ngoài (*server-side request forgery – SSRF*).
-- Tốn nhiều CPU/bộ nhớ do entity expansion hoặc XML quá sâu.
-- Làm lộ dữ liệu qua kết quả parse, log hoặc lỗi chi tiết.
+- Unintentionally read local files.
+- Issue requests to internal or external addresses (*server-side request forgery – SSRF*).
+- Exhaust CPU/memory via entity expansion or deeply nested XML.
+- Leak data via parse outputs, logs, or verbose errors.
 
-Một ví dụ XML **chỉ dùng entity nội bộ** để minh họa cấu trúc (không truy cập tệp hay URL):
+An XML example **using only an internal entity** to illustrate syntax (accessing no files or URLs):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -291,23 +291,23 @@ Một ví dụ XML **chỉ dùng entity nội bộ** để minh họa cấu trú
 <note><from>&author;</from></note>
 ```
 
-Với những API **không cần DTD**, nên **từ chối toàn bộ DOCTYPE**, không chỉ tắt riêng external entities. Việc cho phép một phần DTD đôi khi vẫn để lại rủi ro expansion/DoS hoặc các tính năng khác của parser.
+For APIs that **do not need DTDs**, **reject `DOCTYPE` altogether** rather than disabling only external entities. Allowing partial DTD support can still leave expansion/DoS risks or other parser features exposed.
 
-**XXE không chỉ nằm ở DOM**: SAX, StAX, XSLT, schema validator, XPath (nếu parse XML trước đó), JAXB/unmarshaller và các thư viện XML bên thứ ba có thể có bề mặt khác nhau. Mỗi thành phần tạo parser/transformer phải được cấu hình phù hợp.
+**XXE is not limited to DOM**: SAX, StAX, XSLT, schema validators, XPath (if parsing XML beforehand), JAXB/unmarshallers, and third-party XML libraries can expose different surfaces. Every component instantiating a parser or transformer must be configured appropriately.
 
-## 6. Cấu hình DOM parser chống XXE trong Java 27
+## 6. Hardening the DOM Parser Against XXE in Java 27
 
-`DocumentBuilderFactory` và `DocumentBuilder` thuộc JAXP (`javax.xml.parsers`). Cấu hình bảo mật **trước khi tạo builder**:
+`DocumentBuilderFactory` and `DocumentBuilder` belong to JAXP (`javax.xml.parsers`). Configure security **before creating the builder**:
 
-1. Chọn implementation JAXP đáng tin cậy.
-2. **Từ chối DOCTYPE**.
-3. Bật `FEATURE_SECURE_PROCESSING`.
-4. Đặt external DTD/schema access thành **chuỗi rỗng**.
-5. Không bật XInclude.
-6. Đặt giới hạn kích thước input cho hợp đồng API.
-7. Dừng xử lý nếu một cài đặt bắt buộc không được hỗ trợ.
+1. Select a trusted JAXP implementation.
+2. **Disallow `DOCTYPE`**.
+3. Enable `FEATURE_SECURE_PROCESSING`.
+4. Set external DTD/schema access to the **empty string**.
+5. Do not enable XInclude.
+6. Bound input size per API contract.
+7. Halt processing if any mandatory setting is unsupported.
 
-### 6.1. Chương trình đầy đủ: parse XML an toàn
+### 6.1. Complete Program: Safe XML Parsing
 
 ```java
 // File: SecureXmlDemo.java
@@ -331,7 +331,7 @@ public final class SecureXmlDemo {
     static Document parseUntrustedXml(InputStream source)
             throws IOException, ParserConfigurationException, SAXException {
 
-        // Giới hạn byte trước khi tạo DOM; caller vẫn sở hữu InputStream.
+        // Bound bytes before building DOM; caller still owns InputStream.
         byte[] xml = source.readNBytes(MAX_XML_BYTES + 1);
         if (xml.length > MAX_XML_BYTES) {
             throw new IOException("XML body exceeds limit");
@@ -349,7 +349,7 @@ public final class SecureXmlDemo {
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-        // Không dùng setExpandEntityReferences(false) để thay thế chặn DTD.
+        // Do not use setExpandEntityReferences(false) as a substitute for blocking DTD.
         try (ByteArrayInputStream input = new ByteArrayInputStream(xml)) {
             return factory.newDocumentBuilder().parse(input);
         }
@@ -381,29 +381,29 @@ public final class SecureXmlDemo {
 }
 ```
 
-**Ý nghĩa bảo mật của ví dụ:**
+**Security significance of the example:**
 
-- `newDefaultInstance()` sử dụng JAXP implementation mặc định được JDK cung cấp, thay vì để provider lookup tùy ý chọn một parser bên thứ ba. Nếu ứng dụng chủ đích dùng provider khác, cần kiểm tra tương thích và kiểm thử lại toàn bộ cài đặt.
-- `disallow-doctype-decl` làm parser ném lỗi khi gặp DOCTYPE; ví dụ test bằng một DTD nội bộ vô hại.
-- `FEATURE_SECURE_PROCESSING` bật các giới hạn xử lý thích hợp theo JAXP. Không coi nó là lớp bảo vệ **duy nhất**.
-- `ACCESS_EXTERNAL_DTD = ""` và `ACCESS_EXTERNAL_SCHEMA = ""` chặn quyền truy cập tài nguyên ngoài thuộc các loại đó.
-- `setXIncludeAware(false)` tránh tải tài nguyên qua XInclude.
-- Giới hạn số byte giúp ngăn input quá lớn; còn cần giới hạn chiều sâu/độ phức tạp XML hoặc các giới hạn JAXP khi tiếp nhận đầu vào không tin cậy.
-- Lỗi cấu hình (`ParserConfigurationException`, `IllegalArgumentException` từ provider khi đặt thuộc tính) **không bị nuốt**. Khi không đủ bảo vệ, không tiếp tục parse bằng một factory mặc định yếu hơn.
+- `newDefaultInstance()` uses the JDK-provided default JAXP implementation rather than letting provider lookup pick an arbitrary third-party parser. If an application intentionally uses another provider, verify compatibility and retest all settings.
+- `disallow-doctype-decl` makes the parser throw when encountering `DOCTYPE`; the example tests with a harmless internal DTD.
+- `FEATURE_SECURE_PROCESSING` enables appropriate processing limits per JAXP. Do not treat it as the **sole** layer of defense.
+- `ACCESS_EXTERNAL_DTD = ""` and `ACCESS_EXTERNAL_SCHEMA = ""` block external resource access of those types.
+- `setXIncludeAware(false)` prevents loading resources via XInclude.
+- Bounding byte count stops oversized input; you should also cap XML depth/complexity or JAXP limits when accepting untrusted input.
+- Configuration failures (`ParserConfigurationException`, `IllegalArgumentException` from a provider when setting attributes) **are not swallowed**. Never fall back to parsing with a weaker default factory when protections are missing.
 
-`InputStream` do **caller** cung cấp vẫn thuộc quyền sở hữu của caller; ví dụ gọi sử dụng try-with-resources. Việc chặn external entity **không hạn chế một URI/tệp nguồn mà ứng dụng đã tự chọn mở trước khi parse**. Vì vậy, cần kiểm soát nguồn XML ở tầng gọi, không chỉ cấu hình parser.
+The `InputStream` supplied by the **caller** remains owned by the caller; `main` uses `try-with-resources`. Blocking external entities **does not restrict a source URI/file the application itself chose to open before parsing**. Control XML sources at the call site as well, not only parser settings.
 
-### 6.2. Vì sao chỉ setExpandEntityReferences(false) không đủ?
+### 6.2. Why `setExpandEntityReferences(false)` Alone Is Not Enough
 
-`factory.setExpandEntityReferences(false)` điều khiển cách entity references xuất hiện trong DOM. Nó **không phải** một hợp đồng tổng quát để từ chối external DTD, cấm kết nối mạng hoặc chống mọi dạng XXE.
+`factory.setExpandEntityReferences(false)` controls how entity references appear in the DOM. It **is not** a general contract to reject external DTDs, forbid network connections, or prevent all forms of XXE.
 
-Ưu tiên **cấm DOCTYPE**. Nếu quy định nghiệp vụ bắt buộc dùng DTD, cần một chính sách riêng về nguồn DTD đáng tin cậy, `EntityResolver`/catalog allowlist, external access restriction và các giới hạn entity expansion; không nên mặc định mở `file` hoặc `http` cho tất cả tài liệu.
+Prefer **forbidding `DOCTYPE`**. If business requirements strictly mandate DTDs, establish a dedicated policy for trusted DTD sources, an `EntityResolver`/catalog allowlist, external access restrictions, and entity expansion limits; never leave `file` or `http` open by default for all documents.
 
-## 7. Bảo vệ SAX, StAX, XSLT và Schema validation
+## 7. Protecting SAX, StAX, XSLT, and Schema Validation
 
-Mỗi công cụ XML có những điểm kích hoạt tải tài nguyên khác nhau. Cài đặt an toàn cho DOM **không tự áp dụng** cho một `TransformerFactory` hoặc `XMLInputFactory` khác trong cùng ứng dụng.
+Each XML tool has different triggers for loading external resources. Secure DOM settings **do not automatically apply** to a separate `TransformerFactory` or `XMLInputFactory` in the same application.
 
-### 7.1. SAX: từ chối DOCTYPE trước khi tạo XMLReader
+### 7.1. SAX: Reject `DOCTYPE` Before Creating the `XMLReader`
 
 ```java
 import java.io.InputStream;
@@ -428,9 +428,9 @@ static void parseSax(InputStream untrusted)
 }
 ```
 
-Đây là mảnh method đặt trong class; **caller chịu trách nhiệm đóng `untrusted`**. `newDefaultInstance()` chọn parser mặc định của JDK. Với provider khác, đặt thêm external entity/DTD restrictions phù hợp và fail closed khi không hỗ trợ.
+This is a method fragment inside a class; **the caller is responsible for closing `untrusted`**. `newDefaultInstance()` selects the JDK's default parser. For other providers, add appropriate external entity/DTD restrictions and fail closed if unsupported.
 
-### 7.2. StAX: tắt DTD và external entities
+### 7.2. StAX: Disable DTDs and External Entities
 
 ```java
 import java.io.InputStream;
@@ -461,13 +461,13 @@ static void parseStax(InputStream untrusted) throws XMLStreamException {
 }
 ```
 
-Ở StAX, tắt `SUPPORT_DTD` có thể khiến DTD bị **bỏ qua** chứ không nhất thiết ném lỗi chỉ vì DOCTYPE tồn tại. Nếu chính sách yêu cầu **từ chối tuyệt đối mọi DOCTYPE**, phải kiểm thử parser và bổ sung kiểm soát phù hợp, thay vì giả định StAX có cùng semantics với DOM `disallow-doctype-decl`.
+In StAX, disabling `SUPPORT_DTD` may cause DTDs to be **ignored** rather than throwing an error merely because `DOCTYPE` is present. If policy requires **strictly rejecting every `DOCTYPE`**, test the parser and add appropriate checks instead of assuming StAX has the same semantics as DOM's `disallow-doctype-decl`.
 
-`XMLStreamReader` có method `close()` nhưng **không được xem như một `AutoCloseable` chung trong ví dụ này**, nên dùng `finally`. Chú ý `reader.close()` không tự đảm bảo đóng input stream do caller truyền vào; caller cần quản lý `InputStream`.
+`XMLStreamReader` has a `close()` method but **is not treated as a general `AutoCloseable` in this example**, so `finally` is used. Note that `reader.close()` does not guarantee closing the caller's underlying input stream; the caller must manage the `InputStream`.
 
-### 7.3. XSLT: không tin stylesheet và document() bên ngoài
+### 7.3. XSLT: Do Not Trust External Stylesheets and `document()`
 
-`TransformerFactory` có thể tải stylesheet thông qua `xsl:include`, `xsl:import` hoặc hàm `document()`, độc lập với DTD. Khi dùng stylesheet cố định do ứng dụng sở hữu:
+`TransformerFactory` can load stylesheets via `xsl:include`, `xsl:import`, or the `document()` function, independently of DTDs. When using fixed, application-owned stylesheets:
 
 ```java
 import javax.xml.XMLConstants;
@@ -479,11 +479,11 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
 ```
 
-Sau đó mới biên dịch stylesheet tin cậy bằng `factory.newTransformer(...)`; **không nhận stylesheet từ người dùng rồi coi hai thuộc tính trên là sandbox thực thi XSLT**. Khi input XML của phép transform là không tin cậy, nên cung cấp một `SAXSource` dùng XMLReader đã khóa XXE hoặc cơ chế nhập tài liệu tương đương.
+Only then compile the trusted stylesheet via `factory.newTransformer(...)`; **never accept user-supplied stylesheets and treat those two attributes as an XSLT execution sandbox**. When the XML input to the transform is untrusted, supply a `SAXSource` backed by an XXE-hardened `XMLReader` or an equivalent safe document ingestion mechanism.
 
-### 7.4. SchemaFactory và Validator
+### 7.4. `SchemaFactory` and `Validator`
 
-XSD có thể dùng `xs:import` và `xs:include` để nạp tài nguyên khác. Cần cấu hình cả tại **schema factory** lẫn nơi validate theo chính sách:
+XSDs can use `xs:import` and `xs:include` to load other resources. Configure both the **schema factory** and the validator per policy:
 
 ```java
 import javax.xml.XMLConstants;
@@ -496,27 +496,27 @@ factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-// Tạo Schema bằng XSD đáng tin cậy do ứng dụng chọn.
-// Nếu Validator cần cấu hình riêng, đặt external access và resolver
-// của Validator trước khi validate.
+// Build Schema using a trusted XSD chosen by the application.
+// If Validator needs its own configuration, set external access and resolver
+// on the Validator before validating.
 ```
 
-Nếu schema cần dependencies hợp lệ, dùng **catalog hoặc resolver allowlist** ánh xạ identifier đến tài nguyên kiểm soát được, không đơn giản cho phép mọi URL `https://...`. Cho phép một **protocol** không tương đương cho phép một danh sách **host/resource** an toàn.
+If schemas require legitimate dependencies, use a **catalog or resolver allowlist** mapping identifiers to controlled resources rather than allowing any `https://...` URL. Allowing a **protocol** is not equivalent to allowing a safe list of **hosts/resources**.
 
-### 7.5. Kiểm soát chung bằng cấu hình JAXP
+### 7.5. Global Controls via JAXP Configuration
 
-JDK cung cấp các thuộc tính cấu hình toàn cục, chẳng hạn `jdk.xml.dtd.support=deny` để từ chối DTD khi các loại parser/processor phù hợp. Đây là **defense in depth** hữu ích ở tầng runtime/JAXP config nhưng **không** thay thế cấu hình bảo mật cụ thể cho các parser do application tạo.
+The JDK offers global configuration properties, such as `jdk.xml.dtd.support=deny` to reject DTDs across applicable parsers/processors. This is useful **defense in depth** at the runtime/JAXP config layer, but **does not** replace explicit security configuration on application-created parsers.
 
-Khi có nhiều provider hoặc thư viện wrapper XML, cần kiểm tra liệu nó có **thay thế parser/reader/resolver** đã được cấu hình hay không. Bật một cờ “secure XML” ở một nơi **không bảo vệ** mọi thư viện XML khác trong ứng dụng.
+When multiple providers or XML wrapper libraries are present, check whether they **override the configured parser, reader, or resolver**. Turning on a “secure XML” flag in one place **does not protect** every other XML library in the application.
 
-## 8. Giải tuần tự dữ liệu không tin cậy: rủi ro nằm trước khi cast
+## 8. Untrusted Deserialization: The Risk Happens Before the Cast
 
-`java.io.ObjectInputStream.readObject()` dựng lại một object graph từ định dạng **Java Serialization**. Quá trình này có thể gọi những hook theo serialization contract như `readObject`, `readResolve`, constructor của các superclass không Serializable và logic của một số class liên quan.
+`java.io.ObjectInputStream.readObject()` reconstructs an object graph from the **Java Serialization** format. This process can invoke serialization-contract hooks such as `readObject`, `readResolve`, constructors of non-`Serializable` superclasses, and logic inside related classes.
 
-Xem ví dụ không an toàn:
+Consider an unsafe example:
 
 ```java
-// KHÔNG DÙNG với bytes do client/đối tác bất kỳ cung cấp.
+// DO NOT USE with bytes supplied by arbitrary clients or partners.
 try (ObjectInputStream input =
         new ObjectInputStream(networkInputStream)) {
 
@@ -524,21 +524,21 @@ try (ObjectInputStream input =
 }
 ```
 
-**Đặt cast sau `readObject()` không bảo vệ được quá trình dựng object.** Trước khi cast chạy, runtime đã phải đọc mô tả lớp, xử lý dữ liệu và có thể khởi tạo nhiều đối tượng.
+**Casting after `readObject()` does not protect object construction.** Before the cast executes, the runtime has already read class descriptors, processed data, and potentially instantiated numerous objects.
 
-Các rủi ro gồm:
+Risks include:
 
-- Khởi tạo lớp ngoài dự kiến, có thể liên quan đến **gadget chains** trên classpath.
-- Nhiều đối tượng tham chiếu lẫn nhau, độ sâu, array hoặc chuỗi dữ liệu lớn gây cạn bộ nhớ/CPU.
-- Logic được gọi trong quá trình deserialization có tác dụng phụ mà application chưa cho phép.
-- Dữ liệu đầu vào tạo ra object graph khác với kiểu mà business code chờ đợi.
-- Các giao thức cũ có thể thiếu ranh giới versioning, validation và quyền cập nhật object.
+- Instantiating unexpected classes, potentially involving **gadget chains** on the classpath.
+- Deeply nested or cyclic object references, large arrays, or long data strings exhausting memory/CPU.
+- Logic triggered during deserialization causing side effects the application never authorized.
+- Input producing an object graph of a different type than business code expects.
+- Legacy protocols lacking versioning, validation, and object update boundaries.
 
-> **Khuyến nghị đầu tiên cho thiết kế mới:** không dùng `ObjectInputStream` hoặc `XMLDecoder` để nhận nội dung không tin cậy. Ưu tiên định dạng dữ liệu thuần với **schema rõ ràng**, chuyển thành DTO đã biết và kiểm tra input. JSON/CBOR/Protocol Buffers cũng vẫn cần giới hạn kích thước, độ sâu và tránh cơ chế tự tạo lớp tùy ý qua tên kiểu trong payload.
+> **Primary recommendation for new designs:** never use `ObjectInputStream` or `XMLDecoder` to receive untrusted content. Prefer plain data formats with an **explicit schema**, deserialize into known DTOs, and validate inputs. JSON/CBOR/Protocol Buffers still require size limits, depth limits, and avoiding arbitrary class instantiation via type names in payloads.
 
-## 9. Thay Java native deserialization bằng dữ liệu có schema
+## 9. Replacing Native Java Deserialization with Schema-Defined Data
 
-Ví dụ một request ứng dụng chỉ cần ba trường:
+Suppose an application request only needs three fields:
 
 ```json
 {
@@ -548,7 +548,7 @@ Ví dụ một request ứng dụng chỉ cần ba trường:
 }
 ```
 
-Định nghĩa DTO với contract rõ ràng:
+Define a DTO with an explicit contract:
 
 ```java
 record OrderInput(String orderId, int quantity, String note) {
@@ -566,47 +566,47 @@ record OrderInput(String orderId, int quantity, String note) {
 }
 ```
 
-Ứng dụng cấu hình JSON library để ánh xạ **đúng DTO `OrderInput`**, giới hạn kích thước/depth, từ chối các kiểu/dữ liệu không mong muốn, rồi mới dùng object trong nghiệp vụ. Java SE **không cung cấp sẵn một API JSON binding tổng quát** tương đương `ObjectInputStream`; chọn thư viện và version được bảo trì, cấu hình theo tài liệu hiện hành.
+Configure the JSON library to bind **strictly to the `OrderInput` DTO**, cap size/depth, reject unexpected types/data, and only then pass the object to business logic. Java SE **does not ship a general-purpose JSON binding API** equivalent to `ObjectInputStream`; pick a maintained library and version, and configure it per current documentation.
 
-Các nguyên tắc:
+Principles:
 
-1. **Schema/DTO allowlist**: caller không được đưa một Java class name vào payload và ép runtime instantiate class đó.
-2. **Không bật polymorphic default typing cho input không tin cậy** trừ khi có allowlist kiểu được kiểm soát chặt chẽ và cần thiết thực sự.
-3. **Validation sau parse**: enum/range/length/required fields, authorization và consistency business.
-4. **Giới hạn tài nguyên trước và trong parse**: kích thước message, độ sâu object, số phần tử collection, timeout.
-5. **Không dựa vào tên định dạng**: “JSON” không tự động an toàn khi có auto-instantiation, reflection hoặc custom deserializer nguy hiểm.
+1. **Schema/DTO allowlist:** callers must never supply a Java class name in the payload and force the runtime to instantiate that class.
+2. **Never enable polymorphic default typing for untrusted input** unless strictly needed and backed by a tightly controlled type allowlist.
+3. **Post-parse validation:** enums/ranges/lengths/required fields, authorization, and business consistency.
+4. **Resource limits before and during parsing:** message size, object depth, collection element counts, timeouts.
+5. **Do not trust a format name:** “JSON” is not automatically safe if auto-instantiation, reflection, or dangerous custom deserializers are enabled.
 
-## 10. Khi buộc phải đọc Java Serialization: ObjectInputFilter
+## 10. When Reading Java Serialization Is Unavoidable: `ObjectInputFilter`
 
-Trong một hệ thống đang phụ thuộc vào Java native serialization, `java.io.ObjectInputFilter` có thể kiểm soát:
+In systems still tied to Java native serialization, `java.io.ObjectInputFilter` can constrain:
 
-- Các lớp/kiểu array được phép hoặc bị từ chối khi deserializing.
-- Độ sâu object graph (`maxdepth`).
-- Số lượng tham chiếu (`maxrefs`).
-- Chiều dài array (`maxarray`).
-- Số byte stream đã đọc (`maxbytes`).
+- Classes and array types allowed or rejected during deserialization.
+- Object graph depth (`maxdepth`).
+- Reference count (`maxrefs`).
+- Array length (`maxarray`).
+- Stream bytes read (`maxbytes`).
 
-Theo JEP 290 và JEP 415, có cả **per-stream filters** và cấu hình **JVM-wide/context-specific filter factory**. Đây là **giảm thiểu rủi ro**, không phải bằng chứng native deserialization từ nguồn không tin cậy đã an toàn tuyệt đối.
+Under JEP 290 and JEP 415, there are both **per-stream filters** and **JVM-wide/context-specific filter factories**. This is **risk mitigation**, not proof that native deserialization from untrusted sources is completely safe.
 
-### 10.1. Pattern filter: cú pháp và chính sách
+### 10.1. Filter Patterns: Syntax and Policy
 
 ```text
 maxdepth=8;maxrefs=64;maxbytes=16384;maxarray=256;com.example.dto.*;!*
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Giới hạn độ sâu, references, input bytes và array length.
-- Cho phép những class ở package `com.example.dto` theo pattern.
-- `!*` từ chối những class khác nếu chúng được filter xét đến.
+- Limits depth, references, input bytes, and array length.
+- Allows classes in package `com.example.dto` per the pattern.
+- `!*` rejects other classes when evaluated by the filter.
 
-**Đây chỉ là minh họa cấu hình**, phải thay package bằng những class/kiểu thực sự cần của protocol. Một allowlist rộng cho mọi class “có vẻ thuộc ứng dụng” vẫn có thể cho phép gadget hoặc dữ liệu nguy hiểm nếu những class đó có deserialization hooks không an toàn.
+**This is only a configuration illustration**—replace the package with the exact classes/types required by your protocol. A broad allowlist permitting every class “that looks like it belongs to the application” can still allow dangerous gadgets or inputs if those classes contain unsafe deserialization hooks.
 
-**Đặc biệt:** không phải mọi giá trị primitive, String hoặc giá trị nested đều được gọi filter dưới dạng một lần kiểm tra class. Filter có giới hạn phạm vi và thời điểm áp dụng theo Javadoc. Cần kiểm soát kích thước dữ liệu **ngay tại tầng nhận bytes**, thay vì cho client gửi luồng vô hạn rồi trông vào filter.
+**Specifically:** not every primitive, `String`, or nested value triggers the filter as a class check. Filters have scope and invocation timing limits documented in the Javadoc. Cap payload size **at the byte-ingestion layer** rather than letting a client send an unbounded stream and hoping the filter stops it.
 
-### 10.2. Chương trình hoàn chỉnh: lọc kiểu cho một format nội bộ có sẵn
+### 10.2. Complete Program: Type Filtering for a Known Internal Format
 
-Ví dụ sau tạo một serialized record **nội bộ** bằng chính chương trình, rồi đọc lại bằng filter. Nó **không** khuyến nghị nhận stream tùy ý từ Internet.
+The example below serializes an **internal** record itself, then reads it back with a filter. It **does not** recommend accepting arbitrary streams from the Internet.
 
 ```java
 // File: FilteredObjectDemo.java
@@ -640,7 +640,7 @@ public final class FilteredObjectDemo {
         try (ObjectInputStream input = new ObjectInputStream(
                 new ByteArrayInputStream(data))) {
 
-            // Phải cấu hình TRƯỚC lần readObject() đầu tiên.
+            // Must be configured BEFORE the first readObject() call.
             input.setObjectInputFilter(filter);
 
             Object value = input.readObject();
@@ -668,147 +668,147 @@ public final class FilteredObjectDemo {
 }
 ```
 
-**Các giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- Chỉ dùng cho **format nội bộ đã biết**, không phải endpoint tiếp nhận object stream công khai.
-- Pattern cho phép **chính xác** nested record `FilteredObjectDemo$Envelope` và từ chối các class khác mà filter kiểm tra. Trên protocol thật, phải bao quát chính xác các class cần thiết và toàn bộ schema.
-- Kiểm tra `data.length` trước khi xây `ObjectInputStream`. Với dữ liệu nhận qua mạng, giới hạn lượng byte được đọc từ socket/body **trước khi cấp phát `byte[]`**.
-- `ObjectInputFilter` không tự kiểm tra tất cả giá trị `String`, nên phải kiểm tra giới hạn chiều dài và các điều kiện dữ liệu ở tầng nghiệp vụ.
-- Nếu luồng đã mang cấu hình filter JVM-wide, **không tự giả định** gọi `setObjectInputFilter` sẽ kết hợp cả hai filter. Hành vi phụ thuộc **filter factory** được cài đặt; phải xem policy tổng thể.
-- Cả một filter đúng cú pháp cũng **không phải sandbox** để thực thi các hook của class được allowlist. Không đưa class nguy hiểm vào allowlist.
+- Intended only for a **known internal format**, not a public endpoint accepting object streams.
+- The pattern allows **strictly** the nested record `FilteredObjectDemo$Envelope` and rejects other classes checked by the filter. In a real protocol, cover the exact required classes and full schema.
+- Checks `data.length` before constructing `ObjectInputStream`. For network data, cap bytes read from the socket/body **before allocating `byte[]`**.
+- `ObjectInputFilter` does not automatically validate all `String` values, so length limits and field rules must be enforced in business logic.
+- If a JVM-wide filter is already configured, **do not assume** calling `setObjectInputFilter` combines both filters. Behavior depends on the installed **filter factory**; inspect the overall policy.
+- Even a syntactically sound filter **is not a sandbox** for executing hooks inside allowlisted classes. Never place dangerous classes on the allowlist.
 
-### 10.3. Filter JVM-wide và filter factory
+### 10.3. JVM-Wide Filters and Filter Factories
 
-Có thể cấu hình filter khi **khởi động JVM**:
+You can configure a filter at **JVM startup**:
 
 ```text
 -Djdk.serialFilter=maxdepth=8;maxrefs=64;maxarray=256;maxbytes=16384;!*
 ```
 
-Dòng trên là **tham số JVM minh họa**, không phải lệnh shell hoàn chỉnh; khi chạy trong shell, chuỗi chứa dấu `;` phải được quote/escape theo quy tắc của shell. Pattern `!*` là deny-all đối với những class filter có thể kiểm tra, nên **không dùng nguyên xi cho hệ thống cần deserialize các class khác**.
+The line above is an **illustrative JVM argument**, not a complete shell command; when run in a shell, strings containing `;` must be quoted/escaped per shell rules. Pattern `!*` denies all classes that the filter checks, so **do not use it verbatim in systems that legitimately need to deserialize other classes**.
 
-Các điểm quản trị:
+Governance points:
 
-- `jdk.serialFilter` là property được đọc khi cấu hình filter khởi tạo; gọi `System.setProperty("jdk.serialFilter", ...)` sau khi runtime đã bắt đầu sử dụng serialization **không phải** cách đáng tin cậy để thay đổi global filter.
-- `ObjectInputFilter.Config.setSerialFilter(...)` chỉ cài global filter khi chưa được cài; không dùng tùy tiện giữa lúc app đã phục vụ request.
-- `jdk.serialFilterFactory` / `setSerialFilterFactory(...)` (JEP 415) cho phép điều khiển cách gán/gộp filter khi tạo `ObjectInputStream` hay đặt per-stream filter. Cần thiết kế sao cho filter mới **không vô hiệu hóa các ràng buộc toàn JVM** ngoài ý muốn.
-- `ObjectInputFilter.Status.UNDECIDED` không tương đương `REJECTED`; khi cần chính sách allowlist chặt, phải xét đúng kết quả của filter và class chưa có quyết định. `ObjectInputFilter.rejectUndecidedClass(...)` hữu ích trong ngữ cảnh phù hợp.
-- Không bật native deserialization cho dữ liệu Internet chỉ vì đã thêm một chuỗi pattern filter.
+- `jdk.serialFilter` is read when filter configuration initializes; calling `System.setProperty("jdk.serialFilter", ...)` after serialization has already started **is not** a reliable way to change the global filter.
+- `ObjectInputFilter.Config.setSerialFilter(...)` sets the global filter only when none is installed yet; do not invoke it ad hoc mid-request.
+- `jdk.serialFilterFactory` / `setSerialFilterFactory(...)` (JEP 415) controls how filters are assigned or merged when creating an `ObjectInputStream` or setting a per-stream filter. Design it so per-stream filters **never unintentionally weaken JVM-wide constraints**.
+- `ObjectInputFilter.Status.UNDECIDED` is not equivalent to `REJECTED`; for strict allowlist policies, account for filter outcomes and undecided classes properly. `ObjectInputFilter.rejectUndecidedClass(...)` is useful in appropriate contexts.
+- Never enable native deserialization for Internet inputs merely because you added a filter pattern string.
 
-## 11. XMLDecoder và các dạng “deserialization” khác
+## 11. `XMLDecoder` and Other Forms of “Deserialization”
 
-`java.beans.XMLDecoder` dùng XML mô tả các bean/biểu thức để tạo object; dù đầu vào có tên XML, nó **không phải parser dữ liệu XML thông thường**. Không dùng `XMLDecoder` với dữ liệu không tin cậy. Việc khóa XXE ở parser XML **không** triệt tiêu rủi ro tạo object hoặc thực thi thao tác của XMLDecoder.
+`java.beans.XMLDecoder` uses XML describing beans/expressions to instantiate objects; despite its XML name, it **is not an ordinary XML data parser**. Never use `XMLDecoder` on untrusted data. Hardening an XML parser against XXE **does not** eliminate the object-instantiation or execution surface of `XMLDecoder`.
 
-Tương tự, các thư viện binding dữ liệu có thể cho phép metadata chỉ định class/constructor hoặc thực hiện **custom deserializer**. Khi một API nhận JSON/XML/YAML từ người dùng, cần:
+Similarly, data-binding libraries can allow metadata specifying classes/constructors or invoke **custom deserializers**. When an API accepts JSON/XML/YAML from users:
 
-- Chỉ định kiểu đích ở application, không chấp nhận tên lớp tùy ý từ input.
-- Kiểm soát subclass/polymorphism và extension points.
-- Giới hạn độ sâu, kích thước mảng, số trường và tổng byte.
-- Không dùng dữ liệu vừa parse làm câu lệnh SQL, template, đường dẫn hoặc shell command mà không qua ranh giới bảo vệ tương ứng.
-- Áp dụng authorization sau khi đã xác định danh tính/tenant và đối tượng được phép xử lý.
+- Specify the target type in application code rather than accepting arbitrary class names from input.
+- Control subclassing/polymorphism and extension points.
+- Limit depth, array size, field count, and total bytes.
+- Never feed parsed data directly into SQL statements, templates, paths, or shell commands without crossing the appropriate protective boundary.
+- Enforce authorization after identifying the principal/tenant and target objects.
 
-**Deserialization an toàn** không chỉ là chọn format; quan trọng là **không cho dữ liệu đầu vào quyết định những đối tượng/capability nguy hiểm nào được tạo**.
+**Safe deserialization** is not just about format choice; what matters is **preventing input data from deciding which dangerous objects or capabilities get created**.
 
-## 12. Phòng thủ theo lớp và lỗi thường gặp
+## 12. Defense in Depth and Common Mistakes
 
-| Lỗi hoặc niềm tin sai | Vì sao không đúng | Hướng xử lý |
+| Mistake or Misconception | Why It Is Wrong | Proper Approach |
 | --- | --- | --- |
-| “Chặn chuỗi `../` là đủ” | Bỏ sót đường dẫn tuyệt đối, Windows separator, encoding, link | Chấp nhận ID/leaf name, giới hạn grammar và thao tác theo handle |
-| “`normalize()` là sandbox” | Chỉ là phép lexical, không chặn symlink/race | Giới hạn quyền OS, kiểm tra real path và dùng `SecureDirectoryStream` khi threat model yêu cầu |
-| “`startsWith` chuỗi bảo vệ root” | Prefix chuỗi có thể khớp tên thư mục khác | Dùng `Path.startsWith(Path)`, nhưng vẫn phải chống link/TOCTOU |
-| “Đã `toRealPath()` nên mở tệp sau đó luôn an toàn” | File có thể bị đổi giữa check và open | Dùng directory-handle operations hoặc ranh giới lưu trữ không thể bị attacker sửa |
-| “Chỉ cần xác thực người dùng là tải được mọi file” | Authentication khác authorization | Kiểm tra ownership/tenant/ACL với từng tài liệu |
-| “Parser XML mặc định đã chắc chặn XXE” | Cấu hình phụ thuộc JAXP/provider và thao tác | Từ chối DOCTYPE, cấm external DTD/schema, giới hạn parse và fail closed |
-| “`setExpandEntityReferences(false)` chặn XXE” | Chỉ điều khiển mô hình entity reference trong DOM | Chặn DTD/external access ngay tại factory |
-| “DOM an toàn thì XSLT/Validator cũng an toàn” | Các factory khác có đường nạp tài nguyên riêng | Cấu hình cả `TransformerFactory`/`SchemaFactory`/`XMLInputFactory` |
-| “Chặn HTTP trong XML là đủ” | `file`, `jar` hoặc resolver khác vẫn có thể truy cập | Dùng chuỗi rỗng cho external access, allowlist resource nghiêm ngặt khi bắt buộc |
-| “Cứ parse XML rồi bắt Exception là đủ” | Parser có thể đã đọc tài nguyên ngoài trước khi lỗi | Cấu hình trước khi parse, chặn input quá lớn |
-| “Cast sau `readObject()` sẽ ngăn class lạ” | Hook có thể đã chạy trong deserialization | Tránh native deserialization; nếu bất khả kháng dùng filter trước read |
-| “Có `ObjectInputFilter` là deserialize dữ liệu Internet an toàn” | Filter có blind spots và allowlisted classes vẫn có side effects | Tránh Java native serialized input; dùng DTO/schema và giới hạn tầng đọc |
-| “Pattern allowlist của package bất kỳ là an toàn” | Có thể cho phép class có hook nguy hiểm | Allowlist tối thiểu theo protocol, phân tích class graph |
-| “Đã có global serialFilter nên per-stream filter luôn cộng thêm” | Built-in filter factory có thể **thay thế** theo ngữ cảnh | Đọc Javadoc và thiết kế factory/composition có chủ đích |
-| “Chặn serialization có thể thay SecurityManager” | Hai cơ chế giải quyết threat model khác nhau; SecurityManager không còn là sandbox | Dùng OS isolation, least privilege và kiểm soát đầu vào |
+| “Blocking `../` is enough” | Misses absolute paths, Windows separators, encodings, links | Accept IDs/leaf names, enforce tight grammar, use handle-based ops |
+| “`normalize()` is a sandbox” | Purely lexical; does not stop symlinks or races | Restrict OS permissions, verify real paths, use `SecureDirectoryStream` when required by threat model |
+| “String `startsWith` protects the root” | String prefixes can match sibling directory names | Use `Path.startsWith(Path)`, while still guarding links/TOCTOU |
+| “After `toRealPath()`, opening the file is always safe” | File can be swapped between check and open | Use directory-handle ops or storage boundaries attackers cannot alter |
+| “Authenticating the user lets them download any file” | Authentication is not authorization | Check ownership/tenant/ACL per document |
+| “Default XML parsers always block XXE” | Depends on JAXP/provider config and usage | Disallow `DOCTYPE`, disable external DTD/schema, limit parsing, fail closed |
+| “`setExpandEntityReferences(false)` stops XXE” | Only controls entity reference representation in DOM | Block DTD/external access directly on the factory |
+| “If DOM is safe, XSLT/Validator are safe too” | Other factories have separate resource-loading paths | Configure `TransformerFactory`/`SchemaFactory`/`XMLInputFactory` explicitly |
+| “Blocking HTTP in XML is enough” | `file`, `jar`, or other resolvers may still work | Use empty string for external access; strict resource allowlist when mandatory |
+| “Just parse XML and catch Exceptions” | Parser may already have read external resources before throwing | Configure before parsing and cap oversized input |
+| “Casting after `readObject()` blocks strange classes” | Hooks may already have run during deserialization | Avoid native deserialization; when unavoidable, filter before reading |
+| “`ObjectInputFilter` makes Internet deserialization safe” | Filters have blind spots and allowlisted classes can still have side effects | Avoid Java native serialized input; use DTOs/schemas and cap ingestion bytes |
+| “Allowlisting an arbitrary package pattern is safe” | May permit classes with dangerous hooks | Minimal per-protocol allowlist, inspect full class graph |
+| “With a global `serialFilter`, per-stream filters always add onto it” | Built-in filter factory may **replace** depending on context | Read Javadoc and design intentional factory composition |
+| “Filtering serialization replaces `SecurityManager`” | Different threat models; `SecurityManager` is no longer a sandbox | Use OS isolation, least privilege, and input controls |
 
-## 13. Cách kiểm thử phòng thủ mà không dùng dữ liệu nhạy cảm
+## 13. How to Test Defenses Without Sensitive Data
 
-Sử dụng môi trường test riêng với tệp/XML giả. Không cần truy cập secret thật hoặc host nội bộ.
+Use an isolated test environment with dummy files and XML. There is no need to access real secrets or internal hosts.
 
-### 13.1. Test path traversal
+### 13.1. Path Traversal Tests
 
-Với một root test chỉ có dữ liệu giả, thử:
+With a test root containing only dummy data, test:
 
-- Tên hợp lệ: `report-27.txt`.
-- Path có parent: `../example.txt`.
-- Path có separator: `subfolder/data.txt`, `subfolder\data.txt`.
-- Absolute/drive path: `/tmp/example.txt`, `C:\test\example.txt` (tùy OS).
-- Path sau URL decoding: kiểm thử tại **đúng tầng decode được framework sử dụng**.
-- Symbolic link final entry chỉ sang một tệp giả bên ngoài root.
-- Thư mục bị thay/rename giữa lúc code kiểm tra và mở, nếu hệ thống hỗ trợ test concurrency có kiểm soát.
-- Trên provider không hỗ trợ `SecureDirectoryStream`, xác nhận API **từ chối** thay vì silently downgrade.
+- Valid name: `report-27.txt`.
+- Parent path: `../example.txt`.
+- Paths with separators: `subfolder/data.txt`, `subfolder\data.txt`.
+- Absolute/drive paths: `/tmp/example.txt`, `C:\test\example.txt` (OS-dependent).
+- Post-URL-decoding paths: test at the **exact decoding layer used by the framework**.
+- A final symbolic link pointing to a dummy file outside the root.
+- Swapping/renaming a directory between check and open, if your harness supports controlled concurrency tests.
+- On providers lacking `SecureDirectoryStream`, verify the API **rejects** instead of silently downgrading.
 
-Kết quả kỳ vọng: input vi phạm không dẫn tới thao tác ngoài phạm vi; lỗi được trả về mà không tiết lộ đường dẫn máy chủ hoặc stack trace cho client. Test truy cập hợp lệ phải vẫn hoạt động trên provider được hỗ trợ.
+Expected outcome: violating inputs never trigger out-of-scope operations; errors return without leaking server paths or stack traces to clients. Legitimate access tests must still pass on supported providers.
 
-### 13.2. Test XXE
+### 13.2. XXE Tests
 
-Với parser DOM/SAX đã cấu hình, thử:
+With configured DOM/SAX parsers, test:
 
-- XML hợp lệ không có DOCTYPE → parse thành công.
-- XML có DOCTYPE/entity **nội bộ vô hại** → **bị từ chối** nếu chính sách là cấm toàn bộ DTD.
-- XML quá dung lượng → bị từ chối trước khi tạo DOM.
-- Schema/XSLT có external dependency chưa được allowlist → parser/transformer không tự truy cập tài nguyên đó.
-- Khi cố tình dùng JAXP provider khác trong môi trường test, nếu thiếu feature/attribute bảo vệ bắt buộc, factory setup phải fail closed.
+- Valid XML without `DOCTYPE` → parses successfully.
+- XML with a **harmless internal** `DOCTYPE`/entity → **rejected** when policy forbids all DTDs.
+- Oversized XML → rejected before building DOM.
+- Schemas/XSLTs with non-allowlisted external dependencies → parser/transformer never fetches those resources.
+- Intentionally switching to another JAXP provider in tests: if mandatory security features/attributes are missing, factory setup must fail closed.
 
-Không cần sử dụng payload truy xuất tệp thật hoặc URL hệ thống nội bộ để chứng minh việc từ chối DOCTYPE.
+No real file-exfiltration payloads or internal URLs are needed to prove `DOCTYPE` rejection.
 
-### 13.3. Test deserialization
+### 13.3. Deserialization Tests
 
-Trong giao thức nội bộ đã kiểm soát:
+In a controlled internal protocol:
 
-- Byte stream đúng schema/đủ nhỏ → có thể đọc và validate.
-- Đồ thị quá sâu, quá nhiều references, array quá dài → filter từ chối.
-- Class nằm ngoài allowlist → filter từ chối.
-- Root object sai loại → kiểm tra loại sau parse từ chối (không dùng nó làm bảo vệ chính).
-- Field vi phạm rule (`null`, chuỗi quá dài, số âm) → business validation từ chối.
-- Filter toàn JVM và per-stream hoạt động đồng thời đúng **policy composition**; không làm yếu filter chung.
-- Input quá kích thước bị từ chối **trước khi** nạp vào bộ nhớ hoặc tạo `ObjectInputStream`.
+- Valid schema and small byte stream → reads and validates cleanly.
+- Deep graph, too many references, or oversized array → rejected by filter.
+- Class outside allowlist → rejected by filter.
+- Wrong root object type → rejected by post-parse type check (not relied upon as primary defense).
+- Fields violating rules (`null`, overlong strings, negative numbers) → rejected by business validation.
+- Both JVM-wide and per-stream filters work together under the intended **policy composition**, never weakening the global filter.
+- Oversized input is rejected **before** buffering into memory or creating `ObjectInputStream`.
 
-Nếu hệ thống đã có phụ thuộc cần Java serialization, nên đánh giá kế hoạch **loại bỏ dữ liệu native serial từ biên không tin cậy**, thay vì mở rộng allowlist để sửa lỗi test.
+If a system currently depends on Java serialization, evaluate a plan to **eliminate native serialized data from untrusted boundaries**, rather than widening allowlists to make tests pass.
 
-## 14. Checklist bảo mật cho Java 27
+## 14. Java 27 Security Checklist
 
-1. **Xác định ranh giới tin cậy:** path, XML, serialized bytes đến từ đâu, ai có thể điều khiển?
-2. **Giảm quyền dữ liệu:** client chỉ gửi resource ID/leaf name, không gửi đường dẫn filesystem tùy ý.
-3. **Kiểm tra access control:** quyền đọc/ghi theo user và tenant, tách khỏi path validation.
-4. **Dùng `Path` đúng cách:** tránh ghép chuỗi tùy tiện; hiểu `normalize`, `startsWith` và `toRealPath` là các lớp kiểm tra khác nhau.
-5. **Kiểm soát symlink và TOCTOU:** dùng `SecureDirectoryStream`/OS-backed capability khi cần; nếu không hỗ trợ, fail closed hoặc thay kiến trúc lưu trữ.
-6. **Không xem upload filename là tên lưu nội bộ:** tạo internal ID, giới hạn vị trí ghi và quyền filesystem.
-7. **Khóa JAXP trước khi parse:** cấm DOCTYPE khi không cần; `FEATURE_SECURE_PROCESSING`; external access rỗng.
-8. **Cấu hình mọi chỗ dùng XML:** DOM, SAX, StAX, XSLT, XSD/Validator và wrapper libraries.
-9. **Giới hạn XML resource use:** byte size, depth/complexity, time/cost theo threat model; fail closed nếu không hỗ trợ setting.
-10. **Tránh Java ObjectInputStream ở ranh giới Internet:** dùng DTO có schema và giới hạn input.
-11. **Nếu buộc dùng native serialization:** `ObjectInputFilter` tối thiểu, giới hạn số byte/depth/ref/array, kiểm soát filter factory và validate fields.
-12. **Không dùng `XMLDecoder` với untrusted XML:** đây là bề mặt tạo object khác với parse dữ liệu thông thường.
-13. **Không dựa vào SecurityManager:** thiết kế least privilege, sandbox hệ điều hành/container và network egress policies.
-14. **Đóng tài nguyên:** directory streams, channels, input streams và XML readers được giải phóng theo vòng đời rõ.
-15. **Kiểm thử các trường hợp biên:** link swap, path encoding, provider không hỗ trợ feature, DTD, array/graph quá lớn.
-16. **Theo dõi vận hành:** log lý do từ chối có redaction; không lộ secret, path nhạy cảm hoặc nội dung payload đầy đủ.
+1. **Identify trust boundaries:** where do paths, XML, and serialized bytes originate, and who controls them?
+2. **Minimize data authority:** clients send resource IDs or leaf names, never arbitrary filesystem paths.
+3. **Check access control:** read/write permissions per user and tenant, separate from path validation.
+4. **Use `Path` carefully:** avoid arbitrary string concatenation; treat `normalize`, `startsWith`, and `toRealPath` as distinct check layers.
+5. **Control symlinks and TOCTOU:** use `SecureDirectoryStream`/OS-backed capabilities where needed; if unsupported, fail closed or change storage architecture.
+6. **Never treat uploaded filenames as internal storage names:** generate internal IDs, restrict write destinations and filesystem permissions.
+7. **Lock down JAXP before parsing:** disallow `DOCTYPE` when unneeded; enable `FEATURE_SECURE_PROCESSING`; set external access to empty.
+8. **Configure every XML site:** DOM, SAX, StAX, XSLT, XSD/`Validator`, and wrapper libraries.
+9. **Bound XML resource consumption:** byte size, depth/complexity, time/cost per threat model; fail closed if settings are unsupported.
+10. **Avoid Java `ObjectInputStream` at Internet boundaries:** use schema-driven DTOs with input limits.
+11. **If native serialization is unavoidable:** minimal `ObjectInputFilter`, byte/depth/ref/array limits, controlled filter factory, and field validation.
+12. **Never use `XMLDecoder` on untrusted XML:** it is an object-creation surface distinct from ordinary data parsing.
+13. **Do not rely on `SecurityManager`:** design least privilege, OS/container sandboxing, and network egress policies.
+14. **Close resources:** directory streams, channels, input streams, and XML readers must have clear lifecycles.
+15. **Test boundary cases:** link swaps, path encodings, providers missing features, DTDs, and oversized arrays/graphs.
+16. **Monitor operations:** log rejection reasons with redaction; never leak secrets, sensitive paths, or full payload contents.
 
-## Tài liệu tham khảo chính thức và hướng dẫn phòng thủ
+## Official References and Defensive Guides
 
-- [`Path` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html) — `resolve`, `normalize`, `startsWith` và `toRealPath`.
-- [`Files` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — mở tệp, đọc nội dung, directory streams và xử lý symbolic link.
-- [`SecureDirectoryStream` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html) — thao tác tương đối với directory handle, `newByteChannel` và `NOFOLLOW_LINKS`.
-- [`DocumentBuilderFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html) — cấu hình DOM parser và `setFeature`/`setAttribute`.
-- [`XMLConstants` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/XMLConstants.html) — `FEATURE_SECURE_PROCESSING` và external access restrictions.
-- [`XMLInputFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — vô hiệu hóa DTD và external entity resolution trong StAX.
-- [`TransformerFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/TransformerFactory.html) — kiểm soát external stylesheet và DTD của XSLT.
-- [`SchemaFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/SchemaFactory.html) — giới hạn truy cập DTD/schema khi validate XML.
-- [`ObjectInputFilter` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.html) — class filtering, resource limits và filter composition.
-- [`ObjectInputFilter.Config` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html) — per-stream/JVM-wide filter, pattern syntax và filter factory.
-- [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — các cấu hình chống XXE cho JAXP và thư viện bao.
-- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal) — threat model của đường dẫn không tin cậy.
-- [OWASP Deserialization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html) — tránh deserialization không tin cậy và phòng thủ theo lớp.
-- [Oracle JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html) — cấu hình DTD, JAXP limits, external access và catalog (hướng dẫn vẫn áp dụng).
+- [`Path` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html) — `resolve`, `normalize`, `startsWith`, and `toRealPath`.
+- [`Files` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html) — opening files, reading contents, directory streams, and symbolic link handling.
+- [`SecureDirectoryStream` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html) — directory-handle-relative operations, `newByteChannel`, and `NOFOLLOW_LINKS`.
+- [`DocumentBuilderFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html) — DOM parser configuration and `setFeature`/`setAttribute`.
+- [`XMLConstants` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/XMLConstants.html) — `FEATURE_SECURE_PROCESSING` and external access restrictions.
+- [`XMLInputFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — disabling DTD and external entity resolution in StAX.
+- [`TransformerFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/TransformerFactory.html) — controlling XSLT external stylesheets and DTDs.
+- [`SchemaFactory` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/SchemaFactory.html) — restricting DTD/schema access during XML validation.
+- [`ObjectInputFilter` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.html) — class filtering, resource limits, and filter composition.
+- [`ObjectInputFilter.Config` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.Config.html) — per-stream/JVM-wide filters, pattern syntax, and filter factories.
+- [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — XXE defenses for JAXP and wrapper libraries.
+- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal) — threat model for untrusted paths.
+- [OWASP Deserialization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html) — avoiding untrusted deserialization and defense in depth.
+- [Oracle JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html) — DTD configuration, JAXP limits, external access, and catalogs (guidance still applies).
 - [JEP 290 — Filter Incoming Serialization Data](https://openjdk.org/jeps/290) — serial filters.
-- [JEP 415 — Context-Specific Deserialization Filters](https://openjdk.org/jeps/415) — filter factory tùy ngữ cảnh.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — xác nhận SecurityManager không còn là cơ chế sandbox cho Java hiện hành.
+- [JEP 415 — Context-Specific Deserialization Filters](https://openjdk.org/jeps/415) — context-specific filter factories.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — confirms `SecurityManager` is no longer a sandbox mechanism in current Java.

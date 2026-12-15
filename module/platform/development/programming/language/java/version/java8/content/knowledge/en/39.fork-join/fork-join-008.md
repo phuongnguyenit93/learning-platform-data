@@ -1,80 +1,80 @@
-# Kiểm thử kết thúc, ngoại lệ và không bỏ sót công việc trong Fork/Join
+# Testing Termination, Exceptions, and No Missed Work in Fork/Join
 
-## 1. Ba điều cần chứng minh khi kiểm thử Fork/Join
+## 1. Three Things to Prove When Testing Fork/Join
 
-Trong Java, `ForkJoinPool` cùng `ForkJoinTask`, `RecursiveTask<V>` và `RecursiveAction` cho phép chia công việc thành nhánh nhỏ rồi phối hợp kết quả. Cách này có ích cho bài toán CPU-bound chia để trị, nhưng kết quả “task đã xong” có thể che ba loại lỗi khác nhau:
+In Java, `ForkJoinPool` together with `ForkJoinTask`, `RecursiveTask<V>`, and `RecursiveAction` lets you split work into smaller branches and coordinate results. This helps CPU-bound divide-and-conquer problems, yet a "task finished" status can hide three distinct kinds of bugs:
 
-- **Hoàn tất:** Có chờ đúng root và mọi task con chưa? Một tác vụ có thể `fork()` child rồi trả về mà không `join()`.
-- **Ngoại lệ:** Task hoàn thành bình thường, thất bại hay bị cancel? `isDone()` vẫn là `true` nếu task ném exception hoặc bị hủy.
-- **Độ bao phủ:** Từng phần tử dự kiến có được xử lý **đúng một lần** không? Một tổng kết quả đúng chưa đủ chứng minh không thiếu/trùng.
+- **Completion:** Were the root and every child task properly awaited? A task can `fork()` a child and return without calling `join()`.
+- **Exceptions:** Did the task finish normally, fail, or get cancelled? `isDone()` is still `true` if a task threw an exception or was cancelled.
+- **Coverage:** Was every intended element processed **exactly once**? A matching aggregate sum alone does not prove nothing was skipped or duplicated.
 
-Bài học dùng **Java 8 và những API Fork/Join vẫn được áp dụng trong Java hiện đại**, với mã ví dụ tương thích **JDK 17+**. Không dựa vào cách làm legacy. Trọng tâm là cách xây dựng các bất biến kiểm thử và một quy trình thu thập exception/coverage đủ tin cậy, không lệ thuộc lịch thực thi ngẫu nhiên của thread.
+This lesson uses **Java 8 and Fork/Join APIs still applicable in modern Java**, with examples compatible with **JDK 17+**. It avoids legacy approaches. The focus is building test invariants and reliable exception/coverage collection independent of arbitrary thread scheduling.
 
-Các ví dụ được kiểm thử bằng JDK và có stdout xác định. Những ví dụ cố tình chặn task hoặc thiếu `join()` là **thử nghiệm minh họa lỗi**, không phải mẫu production.
+Examples are JDK-tested with deterministic stdout. Examples that intentionally block tasks or omit `join()` are **bug-demonstrating experiments**, not production patterns.
 
-## 2. Phân biệt trạng thái task và trạng thái pool
+## 2. Distinguishing Task State and Pool State
 
-| API | Bảo đảm/ý nghĩa | Không được suy diễn |
+| API | Guarantee / Meaning | Do Not Infer |
 | --- | --- | --- |
-| `task.fork()` | Đưa task vào cơ chế Fork/Join để có thể chạy | Không bảo đảm task đã xong |
-| `task.join()` | Chờ task hoàn thành, nhận kết quả hoặc lỗi | Không có timeout |
-| `task.invoke()` | Thực thi/chờ task | Không chờ child bị bỏ quên trong code |
-| `pool.invoke(root)` | Gửi task gốc và chờ result/exception của root | Không tự join tất cả descendant |
-| `pool.execute(task)` | Gửi task vào pool | Không chờ task |
-| `pool.submit(task)` | Gửi task và nhận handle/future | Caller phải chờ nếu cần result |
-| `task.get()` | Chờ theo contract `Future` | Lỗi computation bọc bằng `ExecutionException` |
-| `task.get(timeout,u)` | Giới hạn thời gian caller chờ | Timeout không tự dừng task |
-| `task.isDone()` | Task kết thúc theo bất kỳ trạng thái | Bao gồm success/failure/cancelled |
-| `task.isCompletedNormally()` | Task xong không exception/cancellation | Chỉ áp dụng task đó |
-| `task.isCompletedAbnormally()` | Task lỗi hoặc bị hủy | Không xác định output đã rollback |
-| `task.isCancelled()` | Task có trạng thái cancellation | Compute có thể chưa từng chạy |
-| `task.getException()` | Throwable hoặc CancellationException khi có | Có thể null |
-| `pool.shutdown()` | Bắt đầu orderly shutdown của pool riêng | Không tự chờ |
-| `pool.awaitTermination(...)` | Chờ pool riêng kết thúc sau shutdown | Không bảo đảm đã submit đủ item |
-| `pool.awaitQuiescence(...)` | Chờ/hỗ trợ tới trạng thái quiescent | Không phải proof business coverage |
+| `task.fork()` | Schedules task into Fork/Join so it can run | Does not guarantee task finished |
+| `task.join()` | Waits for task completion; returns result or throws error | Has no timeout |
+| `task.invoke()` | Executes/awaits task | Does not wait for forgotten children in code |
+| `pool.invoke(root)` | Submits root task and awaits root's result/exception | Does not auto-join all descendants |
+| `pool.execute(task)` | Submits task to pool | Does not wait for task |
+| `pool.submit(task)` | Submits task and returns handle/future | Caller must wait if result is needed |
+| `task.get()` | Waits per `Future` contract | Computation errors wrapped in `ExecutionException` |
+| `task.get(timeout,u)` | Caps caller wait time | Timeout does not stop the task |
+| `task.isDone()` | Task ended in any state | Includes success/failure/cancelled |
+| `task.isCompletedNormally()` | Task finished without exception/cancellation | Applies to that task only |
+| `task.isCompletedAbnormally()` | Task failed or was cancelled | Does not imply outputs were rolled back |
+| `task.isCancelled()` | Task is in cancelled state | `compute` may never have run |
+| `task.getException()` | `Throwable` or `CancellationException` if any | May be `null` |
+| `pool.shutdown()` | Starts orderly shutdown of a private pool | Does not wait |
+| `pool.awaitTermination(...)` | Waits for private pool termination after shutdown | Does not guarantee all items were submitted |
+| `pool.awaitQuiescence(...)` | Waits/helps until quiescent state | Not proof of business coverage |
 
-**Kết luận quan trọng:** `isDone() == true` không tương đương `isCompletedNormally() == true`. Và `root.isCompletedNormally() == true` vẫn có thể xảy ra khi root **fork child mà không join**, vì trạng thái chỉ phản ánh computation của root.
+**Key takeaway:** `isDone() == true` is not equivalent to `isCompletedNormally() == true`. And `root.isCompletedNormally() == true` can still occur when the root **forks a child without joining**, because the status reflects only the root's own computation.
 
-Đối với exception:
+Regarding exceptions:
 
-- `join()` hoặc `invoke()` ném unchecked exception của task (có thể có stack trace bổ sung).
-- `get()` ném `ExecutionException` bao quanh lỗi computation; đọc `getCause()`.
-- Cancellation có `CancellationException` riêng.
-- `getException()` có thể null nếu không có lỗi hoặc task chưa hoàn tất, nên đừng dereference vô điều kiện.
+- `join()` or `invoke()` throws the task's unchecked exception (possibly with added stack trace frames).
+- `get()` throws `ExecutionException` wrapping the computation error; inspect `getCause()`.
+- Cancellation produces a `CancellationException`.
+- `getException()` can be `null` if no error occurred or the task has not finished, so never dereference unconditionally.
 
-## 3. Bất biến phân hoạch dữ liệu để không bỏ sót
+## 3. Data-Partitioning Invariants to Avoid Missing Work
 
-Một chiến lược dễ kiểm tra là dùng khoảng nửa mở `[lo,hi)`. Tại mỗi bước:
-
-```text
-Khoảng cha:   [lo,                  hi)
-Khoảng trái:  [lo,         mid)
-Khoảng phải:               [mid, hi)
-```
-
-Chọn `mid = lo + (hi-lo)/2` khi cần chia. Các điều kiện:
-
-1. Hai khoảng con rời nhau.
-2. Hợp của chúng đúng bằng khoảng cha.
-3. Mỗi khoảng nhỏ hơn khoảng cha khi thực hiện chia.
-4. Có điều kiện dừng `hi-lo <= THRESHOLD`.
-5. Mỗi index `i` trong `[lo,hi)` được leaf xử lý **một lần**.
-
-Các lỗi quen thuộc:
+An easily verifiable strategy uses half-open intervals `[lo,hi)`. At each step:
 
 ```text
-left=[lo,mid); right=[mid+1,hi)   -> bỏ sót mid
-left=[lo,mid+1); right=[mid,hi)   -> xử lý mid 2 lần
-mid=lo; right=[lo,hi)             -> không giảm bài toán
+Parent range: [lo,                  hi)
+Left range:   [lo,         mid)
+Right range:               [mid, hi)
 ```
 
-Đoạn trên là ký pháp toán học, không phải Java.
+Pick `mid = lo + (hi-lo)/2` when splitting. Requirements:
 
-**Để kiểm thử chính xác**, dùng cấu trúc theo index như `AtomicIntegerArray visits` và assert mọi `visits[i]==1`. Chỉ dùng tổng hoặc số leaf task không đủ: một phần tử bị bỏ, phần tử khác chạy hai lần vẫn có thể tạo cùng tổng đếm hoặc cùng giá trị kết quả.
+1. The two subranges are disjoint.
+2. Their union equals the parent range.
+3. Each subrange is strictly smaller than the parent when splitting occurs.
+4. There is a base condition `hi-lo <= THRESHOLD`.
+5. Every index `i` in `[lo,hi)` is processed by a leaf **once**.
 
-## 4. Ví dụ 1 — SumCoverageDemo: tổng đúng và mỗi index đúng một lần
+Common bugs:
 
-Tạo file **SumCoverageDemo.java**:
+```text
+left=[lo,mid); right=[mid+1,hi)   -> skips mid
+left=[lo,mid+1); right=[mid,hi)   -> processes mid twice
+mid=lo; right=[lo,hi)             -> fails to shrink problem
+```
+
+The lines above are mathematical notation, not Java.
+
+**To test accurately**, use an index-based structure such as `AtomicIntegerArray visits` and assert every `visits[i]==1`. Checking only a sum or leaf task count is insufficient: one skipped element and another run twice can yield the exact same count or sum.
+
+## 4. Example 1 — `SumCoverageDemo`: Right Sum and Exactly-Once Index Visits
+
+Create **`SumCoverageDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -170,15 +170,15 @@ duplicate=0
 exactlyOnce=true
 ```
 
-Phép tính tổng độc lập dùng công thức `n*(n-1)/2`, ép `n` sang long trước khi nhân. Phần `AtomicIntegerArray` là instrumentation test an toàn dưới nhiều thread. `pool.invoke` chờ root, root gọi `left.join()` nên không trả về trước khi các nhánh của cấu trúc đệ quy hợp lệ hoàn tất.
+An independent formula computes `n*(n-1)/2`, casting `n` to `long` before multiplying. `AtomicIntegerArray` provides thread-safe test instrumentation. `pool.invoke` waits for the root, and the root calls `left.join()`, so it never returns before all valid recursive branches finish.
 
-Nếu quên `join()` hoặc chia sai ranh giới, ít nhất một kiểm tra **kết quả**, **missing** hoặc **duplicate** có thể thất bại. Tuy nhiên, vẫn cần test exception/cancellation vì một phép xử lý có thể bị dừng giữa chừng do lỗi.
+If `join()` is forgotten or boundaries are wrong, at least one of **result**, **missing**, or **duplicate** checks can fail. Still, exception/cancellation tests remain necessary because processing can abort mid-way due to errors.
 
-## 5. Ví dụ 2 — RecursiveAction có side effect lên mảng kết quả
+## 5. Example 2 — `RecursiveAction` with Side Effects on a Result Array
 
-`RecursiveAction` không trả kết quả từ `compute()`. Nó có thể ghi vào những phần **không giao nhau** của một mảng, nhưng caller phải chờ đầy đủ và kiểm tra output.
+`RecursiveAction` returns nothing from `compute()`. It can write to **disjoint** parts of an array, yet the caller must still wait completely and verify outputs.
 
-Tạo file **ActionCoverageDemo.java**:
+Create **`ActionCoverageDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -273,21 +273,21 @@ missing=0
 duplicates=0
 ```
 
-Đây là tổng bình phương từ 0 tới 99, kiểm tra đồng thời root normal và coverage. `invokeAll` tiện để fork/join các child **trong nhánh bình thường**. Tuy nhiên, nếu một child ném exception, `invokeAll` có thể ném lỗi và các child khác có thể bị cancel/chưa hoàn tất bình thường. Vì thế kết quả `invokeAll` thất bại **không phải bằng chứng mọi phần tử đã được chạy**.
+This computes the sum of squares from 0 to 99 while checking both normal root status and coverage. `invokeAll` conveniently forks/joins children **on normal paths**. However, if one child throws an exception, `invokeAll` can throw and other children may be cancelled or fail to finish normally. Therefore, a failing `invokeAll` **is not proof that every element ran**.
 
-## 6. submit/execute bất đồng bộ: phải có điểm chờ đúng
+## 6. Asynchronous `submit`/`execute`: Must Have a Proper Wait Point
 
-Ví dụ sai khi cần output đã được hoàn thiện:
+Wrong example when finalized output is required:
 
 ```java
-// Phản ví dụ:
+// Anti-pattern:
 pool.execute(task);
-publishResult(output); // Có thể chạy trước compute().
+publishResult(output); // May run before compute().
 ```
 
-Dùng `pool.invoke(task)` nếu muốn gửi/chờ một lần, hoặc `pool.execute(task); task.join();` nếu đã gửi bất đồng bộ. `join` là điểm đồng bộ completion của task; nếu cần deadline của caller, sử dụng `get(timeout,unit)` và xử lý riêng trường hợp hết thời gian.
+Use `pool.invoke(task)` to submit and wait in one step, or `pool.execute(task); task.join();` when submitted asynchronously. `join` is the task-completion synchronization point; if a caller deadline is needed, use `get(timeout,unit)` and handle timeouts explicitly.
 
-### Ví dụ 3 — SubmitJoinDemo.java
+### Example 3 — `SubmitJoinDemo.java`
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -378,13 +378,13 @@ afterJoinDone=true
 normal=true
 ```
 
-`CountDownLatch` ở đây chỉ để **điều phối thời điểm trong test**. Đừng dùng `sleep` hoặc chờ latch dài trong Fork/Join computation production; pool tối ưu cho phép chia tính toán CPU và không cam kết bù mọi dạng blocking không được quản lý.
+`CountDownLatch` here is solely for **coordinating timing in tests**. Do not use `sleep` or long latch waits in production Fork/Join computations; the pool is optimized for splitting CPU math and does not guarantee compensating for arbitrary unmanaged blocking.
 
-## 7. Ngoại lệ của task phải được quan sát
+## 7. Task Exceptions Must Be Observed
 
-Khi một leaf ném `IllegalStateException`, task không kết thúc bình thường, nhưng `isDone()` vẫn true. Một caller chỉ kiểm tra `isDone` sẽ bỏ qua lỗi.
+When a leaf throws `IllegalStateException`, the task does not finish normally, yet `isDone()` is still `true`. A caller checking only `isDone` misses the failure.
 
-### Ví dụ 4 — ForkExceptionDemo.java
+### Example 4 — `ForkExceptionDemo.java`
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -469,22 +469,22 @@ getType=ExecutionException
 causeType=IllegalStateException
 ```
 
-Đây là bằng chứng rõ rằng **done không đồng nghĩa success**. Với `getException()` trong code tổng quát, cần kiểm tra `null` khi task chưa xong hoặc hoàn thành bình thường; ví dụ này biết trước task thất bại nên có thể truy cập Throwable.
+This clearly proves **done does not mean success**. For `getException()` in general code, check for `null` when a task has not finished or finished normally; this example knows the task failed and safely reads the `Throwable`.
 
-## 8. Một task lỗi không nên làm bỏ qua việc kiểm tra task khác
+## 8. One Failing Task Should Not Skip Inspecting Other Tasks
 
-Cách này có thể bỏ sót task nếu cần báo cáo đầy đủ:
+This pattern can skip inspecting remaining tasks when full reporting is required:
 
 ```java
-// Phản ví dụ nếu yêu cầu collect-all:
+// Anti-pattern if collect-all is required:
 for (ForkJoinTask<?> task : tasks) {
-    task.join(); // Một exception sẽ thoát vòng lặp.
+    task.join(); // One exception exits the loop.
 }
 ```
 
-Với chính sách **collect-all**, kiểm tra từng task độc lập, tiếp tục join các task còn lại, rồi tổng hợp lỗi. Với chính sách **fail-fast**, có thể hủy task khác nhưng phải ghi rõ trạng thái **PARTIAL/CANCELLED** thay vì full success.
+Under a **collect-all** policy, inspect each task independently, keep joining remaining tasks, and aggregate errors. Under a **fail-fast** policy, other tasks can be cancelled, while clearly recording **PARTIAL/CANCELLED** status instead of full success.
 
-### Ví dụ 5 — JoinEveryTaskDemo.java
+### Example 5 — `JoinEveryTaskDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -581,11 +581,11 @@ successSideEffects=2
 allDone=true
 ```
 
-Cả ba task được join/quan sát nhưng có **một lỗi**. Do đó `allDone=true` và `failureCount=1` cùng đúng. Nếu output business yêu cầu cả ba task thành công thì job phải được đánh dấu **FAILED**, hoặc công bố **PARTIAL** theo hợp đồng, không tự biến partial thành success.
+All three tasks were joined/observed with **one failure**. Thus `allDone=true` and `failureCount=1` are both true. If business output requires all three tasks to succeed, the job must be marked **FAILED**, or reported **PARTIAL** per contract, never silently promoted to success.
 
-### 8.1. Exception xảy ra giữa fork và join
+### 8.1. Exception Occurring Between `fork` and `join`
 
-Pattern thường dùng:
+Common pattern:
 
 ```java
 left.fork();
@@ -593,15 +593,15 @@ long right = rightTask.compute();
 return left.join() + right;
 ```
 
-Nếu `rightTask.compute()` ném exception, lệnh `left.join()` chưa được chạy. Nhánh left có thể vẫn đang chạy hoặc có lỗi không được quan sát.
+If `rightTask.compute()` throws an exception, `left.join()` never runs. The left branch may still be running or fail unobserved.
 
-Để giải quyết cần **exception-safe ownership**: ghi rõ ai chờ/cancel left khi right thất bại, có giữ primary exception và các secondary exception hay không. `try/finally` có thể hỗ trợ, nhưng `left.join()` trong finally cũng có thể ném và **che lỗi ban đầu**, nên phải xử lý và ghi `addSuppressed` nếu chính sách cần thu thập cả hai.
+Solving this requires **exception-safe ownership**: explicitly define who waits for/cancels `left` when `right` fails, and whether both primary and secondary exceptions are preserved. `try/finally` can help, though `left.join()` inside `finally` may also throw and **mask the original exception**, so handle it and attach via `addSuppressed` if policy requires collecting both.
 
-## 9. Parent hoàn tất nhưng child chưa: lỗi thiếu join
+## 9. Parent Finishes Before Child: Missing-Join Bug
 
-`pool.invoke(parent)` chỉ chờ task parent. Nếu parent fork child rồi trả về mà không join, parent có thể **normal** trong lúc child còn chưa thực thi xong.
+`pool.invoke(parent)` waits only for `parent`. If `parent` forks a child and returns without joining, `parent` can report **normal** while the child has not even finished executing.
 
-### Ví dụ 6 — OrphanTaskDemo.java
+### Example 6 — `OrphanTaskDemo.java`
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -652,7 +652,7 @@ public class OrphanTaskDemo {
 
         @Override
         protected void compute() {
-            child.fork(); // LỖI CỐ Ý: thiếu child.join().
+            child.fork(); // INTENTIONAL BUG: missing child.join().
         }
     }
 
@@ -726,15 +726,15 @@ childNormal=true
 visitedAfterJoin=1
 ```
 
-Bài test chứng minh parent đã báo xong **trước** child. Sau khi release và `child.join()`, công việc mới được xác nhận. Latch được dùng có chủ đích để tái hiện lỗi; đây không phải cách lập trình Fork/Join production.
+The test proves `parent` reported done **before** `child`. Only after releasing and calling `child.join()` is the work confirmed. Latches are used intentionally to reproduce the bug; this is not a production Fork/Join pattern.
 
-## 10. Cancellation có thể đánh dấu task done mà chưa chạy compute
+## 10. Cancellation Can Mark a Task Done Without Running `compute`
 
-`ForkJoinTask.cancel(...)` cho phép đánh dấu task là cancelled. `isDone()` có thể true, `isCancelled()` true, `isCompletedAbnormally()` true, và `join()` ném `CancellationException`.
+`ForkJoinTask.cancel(...)` marks a task as cancelled. `isDone()` can be `true`, `isCancelled()` `true`, `isCompletedAbnormally()` `true`, and `join()` throws `CancellationException`.
 
-Theo contract hiện hành của `ForkJoinTask`, đối số `mayInterruptIfRunning` **không có tác dụng trong triển khai mặc định**, vì việc ngắt không là cơ chế điều khiển cancellation của lớp này. Đừng giả định `cancel(true)` làm mọi worker lập tức dừng/rollback.
+Per the current `ForkJoinTask` contract, the `mayInterruptIfRunning` argument **has no effect in the default implementation**, because interruption is not how this class controls cancellation. Never assume `cancel(true)` immediately halts or rolls back every worker.
 
-### Ví dụ 7 — ForkCancellationDemo.java
+### Example 7 — `ForkCancellationDemo.java`
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -854,13 +854,13 @@ cancelStatus=true
 abnormal=true
 ```
 
-Đây là bằng chứng task có thể **done/cancelled** mà chưa làm việc. Nếu một business job có cancellation, phần chưa xử lý phải được phân loại rõ và có chính sách retry/reconcile.
+This proves a task can be **done/cancelled** without ever doing work. If a business job experiences cancellation, unprocessed items must be clearly classified with a retry/reconcile policy.
 
-## 11. get(timeout) không tự hủy task
+## 11. `get(timeout)` Does Not Automatically Cancel the Task
 
-`Future.get(timeout,unit)` giới hạn thời gian caller chờ. Sau `TimeoutException`, task **có thể tiếp tục chạy** và sau đó vẫn có kết quả.
+`Future.get(timeout,unit)` limits how long the caller waits. After `TimeoutException`, the task **can keep running** and still produce a result later.
 
-### Ví dụ 8 — ForkTimeoutDemo.java
+### Example 8 — `ForkTimeoutDemo.java`
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -957,15 +957,15 @@ doneAfterTimeout=false
 eventually=17
 ```
 
-Lệnh `get(100ms)` timeout nhưng task vẫn tồn tại và sau khi release có kết quả 17. Trong sản xuất, không giả định `isDone=false` luôn đúng sau mọi timeout vì task có thể kết thúc ngay thời điểm sau đó; demo dùng latch để tạo thứ tự kiểm thử rõ ràng.
+`get(100ms)` times out, yet the task stays alive and yields `17` after `release`. In production, do not assume `isDone=false` always holds after every timeout because a task may finish moments later; the demo uses latches to enforce deterministic test ordering.
 
-Khi timeout làm caller không còn muốn nhận output, cần chính sách cancellation/deadline và kiểm tra version trước khi publish kết quả muộn.
+When a timeout means the caller no longer wants output, establish cancellation/deadline policies and version checks before publishing late results.
 
-## 12. Kết thúc pool riêng đúng cách
+## 12. Properly Terminating a Private Pool
 
-`shutdown()` yêu cầu pool ngừng nhận task mới và hoàn tất task đã nhận. `awaitTermination(timeout,unit)` chờ pool thật sự kết thúc; `isTerminated()` phản ánh trạng thái cuối. `awaitQuiescence` chỉ nói pool tạm không có việc đang chạy/chờ theo semantics quiescence, **không chứng minh tất cả dữ liệu dự kiến đã được submit**.
+`shutdown()` tells the pool to stop accepting new tasks and finish accepted ones. `awaitTermination(timeout,unit)` waits for full pool termination; `isTerminated()` reflects final state. `awaitQuiescence` only means the pool temporarily has no running/waiting tasks per quiescence semantics; **it does not prove all expected data was submitted**.
 
-### Ví dụ 9 — PoolTerminationDemo.java
+### Example 9 — `PoolTerminationDemo.java`
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1042,15 +1042,15 @@ isTerminated=true
 rejectAfterShutdown=true
 ```
 
-**Giới hạn quan trọng:** `ForkJoinPool.commonPool()` không bị shutdown bởi `shutdown()` hay `shutdownNow()`; `awaitTermination` trên common pool không phải bằng chứng pool đã terminate. Nếu cần lifecycle kiểm soát, dùng pool riêng và chờ termination.
+**Important limitation:** `ForkJoinPool.commonPool()` is not shut down by `shutdown()` or `shutdownNow()`; `awaitTermination` on the common pool is not proof that the pool terminated. When lifecycle control is needed, use a private pool and await termination.
 
-`shutdownNow()` cố hủy/dừng task; nó không hoàn tác dữ liệu đã ghi ra file, DB hoặc service. Với công việc business quan trọng, thiết kế trạng thái **FAILED/PARTIAL/CANCELLED**, checkpoint và recovery theo hợp đồng.
+`shutdownNow()` attempts to cancel/stop tasks; it does not undo data already written to files, DBs, or services. For critical business work, design **FAILED/PARTIAL/CANCELLED** states, checkpoints, and contract-driven recovery.
 
-## 13. Stress test 201 kích thước để bắt lỗi biên
+## 13. Stress-Testing 201 Sizes to Catch Boundary Bugs
 
-Test một mảng lớn chưa đủ. Cần thử `n=0`, `n=1`, `THRESHOLD-1`, `THRESHOLD`, `THRESHOLD+1`, n lẻ, n không chia hết, và các mức parallelism.
+Testing a single large array is not enough. Test `n=0`, `n=1`, `THRESHOLD-1`, `THRESHOLD`, `THRESHOLD+1`, odd `n`, non-divisible `n`, and multiple parallelism levels.
 
-### Ví dụ 10 — StressCoverageDemo.java
+### Example 10 — `StressCoverageDemo.java`
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1149,17 +1149,17 @@ cases=201
 failedCases=0
 ```
 
-Đã kiểm tra 201 kích thước, không phát hiện sai kết quả hoặc index thiếu/trùng. Đây không phải chứng minh hình thức cho mọi input: nên phối hợp test nhiều ngưỡng, nhiều parallelism, error injection và kiểm tra bất biến phân hoạch.
+201 sizes were tested with zero wrong results or missing/duplicate indices. This is not a formal proof for all inputs: combine tests across multiple thresholds, multiple parallelism levels, error injection, and partition-invariant checks.
 
-## 14. Exception policy: fail-fast hay collect-all?
+## 14. Exception Policy: Fail-Fast or Collect-All?
 
-Nếu một child ném lỗi, phải xác định **chính sách của job**:
+When a child throws an error, define the **job's policy**:
 
-**Fail-fast:** Thoát với lỗi, có thể cancel các công việc còn lại. Không được trả SUCCESS cho output chỉ xử lý một phần. Cancellation không đảm bảo mọi task đang chạy bị ngắt hoặc side effect được rollback.
+**Fail-fast:** Exit with an error, optionally cancelling remaining work. Never return `SUCCESS` for partially processed output. Cancellation does not guarantee all running tasks are interrupted or side effects rolled back.
 
-**Collect-all:** Mỗi item có kết quả `SUCCESS`/`FAILED`, các task đều được chờ/quan sát, sau đó trả thống kê lỗi và những item chưa hoàn thành. Nếu một phần dữ liệu không đủ điều kiện để công bố, không publish nó chỉ vì một số leaf thành công.
+**Collect-all:** Every item gets a `SUCCESS`/`FAILED` outcome, all tasks are awaited/observed, and error statistics plus unfinished items are returned. If partial data is ineligible for publication, never publish it merely because some leaves succeeded.
 
-Đầu ra ví dụ ứng dụng:
+Example application output:
 
 ```text
 ItemResult:
@@ -1169,212 +1169,212 @@ ItemResult:
   errorCode
 ```
 
-Đây là schema do ứng dụng tự định nghĩa, không phải class Java dựng sẵn.
+This is an application-defined schema, not a built-in Java class.
 
-Khi một nhánh compute ném lỗi **trước khi chờ sibling** đã fork, có nguy cơ child chưa được join. Dùng thiết kế exception-safe completion ownership; nếu join trong finally thì chú ý exception từ join có thể che exception ban đầu, nên cần bảo toàn primary/secondary error theo policy.
+When one branch's `compute` throws **before awaiting a forked sibling**, there is a risk the child remains unjoined. Use exception-safe completion ownership; if joining inside `finally`, note that an exception from `join` can mask the initial exception, so preserve primary/secondary errors per policy.
 
-## 15. Những cách test đồng thời nên tránh
+## 15. Concurrency Testing Practices to Avoid
 
-### 15.1. Dùng Thread.sleep rồi đoán task đã xong
+### 15.1. Using `Thread.sleep` and Guessing a Task Finished
 
-`Thread.sleep(100)` không phải synchronization; tốc độ CPU, GC và lịch luồng làm test flaky. Dùng `join()` hoặc `get(timeout)`, đồng thời dùng `CountDownLatch`/barrier trong test tái hiện race.
+`Thread.sleep(100)` is not synchronization; CPU speed, GC, and thread scheduling make tests flaky. Use `join()` or `get(timeout)`, and `CountDownLatch`/barriers in tests reproducing races.
 
-### 15.2. So thứ tự System.out.println của các leaf
+### 15.2. Comparing `System.out.println` Order Across Leaves
 
-Fork/Join dùng work stealing, nên thứ tự chạy không cố định. Hãy lưu output theo ID/index và kiểm tra tập kết quả; không hardcode thứ tự log làm expected.
+Fork/Join uses work stealing, so execution order is non-deterministic. Store outputs by ID/index and verify the result set; never hardcode log ordering as expected output.
 
-### 15.3. Đếm số leaf nhưng không biết leaf nào
+### 15.3. Counting Leaves Without Knowing Which Leaves Ran
 
-Một leaf chạy hai lần và một leaf khác không chạy có thể tạo cùng tổng số leaf callbacks. Cần instrumentation theo từng ID/item.
+One leaf running twice and another skipped can yield the same total leaf-callback count. Instrument per ID/item.
 
-### 15.4. Dùng getQueuedTaskCount như business coverage
+### 15.4. Using `getQueuedTaskCount` as Business Coverage
 
-`getQueuedTaskCount`/`getStealCount` là thông tin vận hành/scheduler, không phải danh sách các item đã xử lý. Không dùng chúng để chứng minh “không bỏ sót”.
+`getQueuedTaskCount`/`getStealCount` are operational/scheduler metrics, not lists of processed items. Never use them to prove "nothing was missed."
 
-### 15.5. Dùng RecursiveAction cùng ghi ArrayList không đồng bộ
+### 15.5. Having `RecursiveAction` Write to an Unsynchronized `ArrayList`
 
-`ArrayList` không thread-safe. Nếu leaf cùng ghi một collection, phải dùng cấu trúc đồng thời hoặc cơ chế đồng bộ thích hợp; tốt hơn là mỗi leaf xử lý phần output rời nhau khi có thể.
+`ArrayList` is not thread-safe. If leaves write to a shared collection, use a concurrent structure or proper synchronization; even better, have each leaf write to disjoint output regions whenever possible.
 
-### 15.6. ForkJoinTask lồng I/O chậm hoặc chờ khóa lâu
+### 15.6. Nesting Slow I/O or Long Lock Waits Inside `ForkJoinTask`
 
-Fork/Join phù hợp với công việc có thể chia nhỏ và hợp nhất, không bảo đảm bù mọi blocking ngoài cơ chế. Nếu bắt buộc block, cần nghiên cứu `ForkJoinPool.ManagedBlocker` và lựa chọn executor thích hợp. Những latch trong demo chỉ là công cụ kiểm thử có timeout/finally, không là pattern production.
+Fork/Join suits splittable and mergeable work, and does not guarantee compensating for arbitrary external blocking. If blocking is unavoidable, study `ForkJoinPool.ManagedBlocker` and choose appropriate executors. Latches in demos are merely test-coordination tools with timeouts/`finally`, not production patterns.
 
-## 16. CountedCompleter và completion phức tạp
+## 16. `CountedCompleter` and Complex Completion
 
-`CountedCompleter` hỗ trợ mô hình task có **pending completion counts**. Nếu dùng:
+`CountedCompleter` supports task graphs with **pending completion counts**. If used:
 
-- Kiểm tra pending count có đúng số nhánh cần hoàn thành không.
-- Đảm bảo mọi nhánh áp dụng cơ chế completion đúng.
-- Truyền hoặc ghi nhận exception theo contract.
-- Đừng dùng root completion thay cho coverage dữ liệu.
-- Test từng task/item ID và trường hợp lỗi giữa quá trình giảm pending.
+- Verify pending count matches the exact number of branches needing completion.
+- Ensure every branch follows the completion protocol properly.
+- Propagate or record exceptions per contract.
+- Never substitute root completion for data coverage.
+- Test individual task/item IDs and failures occurring mid-decrement.
 
-Nếu bài toán có thể mô tả bằng `RecursiveTask` và fork một nhánh, compute nhánh kia, join nhánh đã fork, mẫu đơn giản thường dễ kiểm tra hơn. Không chọn CountedCompleter chỉ để tránh viết join.
+If a problem can be written using `RecursiveTask` by forking one branch, computing the other, and joining the forked branch, the simpler pattern is easier to verify. Do not pick `CountedCompleter` merely to avoid writing `join`.
 
-## 17. Ma trận kiểm thử tối thiểu
+## 17. Minimum Testing Matrix
 
-| Bài test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Input rỗng | Không xử lý item nào, không lỗi index |
-| Input một phần tử | Item duy nhất xử lý một lần |
-| THRESHOLD±1 | Phân chia tiến triển đúng |
-| Kích thước lẻ | Không bỏ sót/trùng midpoint |
-| Parallelism 1, 2, 4 | Output và coverage nhất quán |
-| RecursiveTask bình thường | `isCompletedNormally=true` và result đúng |
-| RecursiveAction bình thường | Các vùng output được ghi đủ |
-| execute async | Chưa chờ không được coi là finished |
-| join | Chờ hoàn tất và trả đúng result |
-| Task ném exception | `isDone=true`, `isCompletedAbnormally=true` |
-| join/get exception | Unchecked vs ExecutionException |
-| Nhiều task một lỗi | Quan sát đủ 3 task, không che lỗi |
-| Parent quên join | Parent done trước child |
-| Cancellation queued | Done/cancelled nhưng compute chưa chạy |
-| get(timeout) | Caller timeout, task có thể vẫn chạy |
-| shutdown + awaitTermination | Pool riêng đã dừng |
-| Stress n=0..200 | Không có item thiếu/trùng |
-| Exception giữa fork và join | Sibling được xử lý theo policy |
-| Output partial | Không nhầm thành full success |
+| Empty input | Zero items processed, no index errors |
+| Single-element input | Single item processed once |
+| `THRESHOLD±1` | Splitting progresses properly |
+| Odd sizes | No skipped or duplicated midpoint |
+| Parallelism 1, 2, 4 | Consistent output and coverage |
+| Normal `RecursiveTask` | `isCompletedNormally=true` and correct result |
+| Normal `RecursiveAction` | All output regions completely written |
+| Async `execute` | Not considered finished before waiting |
+| `join` | Awaits completion and returns right result |
+| Task throws exception | `isDone=true`, `isCompletedAbnormally=true` |
+| `join`/`get` exception | Unchecked vs `ExecutionException` |
+| Multiple tasks, one failure | Observe all 3 tasks without hiding errors |
+| Parent forgets `join` | Parent done before child |
+| Queued cancellation | Done/cancelled without running `compute` |
+| `get(timeout)` | Caller times out; task may keep running |
+| `shutdown` + `awaitTermination` | Private pool stopped |
+| Stress `n=0..200` | No missing/duplicate items |
+| Exception between `fork` and `join` | Sibling handled per policy |
+| Partial output | Never mistaken for full success |
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-1. **Quên join child:** Parent có thể kết thúc khi child còn chạy. Sửa bằng ownership rõ cho mỗi fork.
-2. **Dùng `isDone` như success:** Lỗi và cancel cũng done. Kiểm tra `isCompletedNormally`.
-3. **Tin `pool.invoke(root)` luôn chờ mọi descendant:** Không nếu root viết sai và bỏ quên child.
-4. **Chỉ so tổng:** Dùng per-item coverage để bắt thiếu/trùng.
-5. **Sai ranh giới `mid`:** Dùng `[lo,mid)` và `[mid,hi)`, test biên.
-6. **Không có base case:** Recursion không dừng hoặc chia không nhỏ hơn.
-7. **Nuốt exception trong leaf:** Job có thể trả partial như success.
-8. **Lỗi đầu làm dừng vòng join:** Các task khác chưa được chờ/quan sát.
-9. **Coi `invokeAll` khi lỗi là hoàn tất mọi child:** API không hứa tất cả child thành công.
-10. **Đồng nhất cancelled với completed work:** Task có thể bị cancel trước compute.
-11. **Đồng nhất timeout với cancellation:** `get(timeout)` không tự dừng task.
-12. **Gọi shutdown rồi không awaitTermination:** Pool riêng có thể còn chạy.
-13. **Gọi commonPool.shutdown để đợi:** Common pool không shutdown theo cách đó.
-14. **Dùng quiescence làm chứng cứ đủ input:** Không chứng minh đã submit đủ.
-15. **Dùng sleep để test:** Không bảo đảm scheduling; dùng latch/join.
-16. **Dựa vào thứ tự log của worker:** Work stealing không hứa thứ tự.
-17. **Dùng counter leaf tổng:** Không cho biết leaf/index nào bị bỏ.
-18. **Ghi mảng/collection trùng vùng giữa workers:** Có thể race và mất dữ liệu.
-19. **Exception trước sibling.join:** Forked sibling có thể không được chờ.
-20. **Dùng shutdownNow như rollback:** Side effects trước đó không được undo.
-21. **Tái sử dụng task đã hoàn thành như task mới:** Tạo task mới cho mỗi phép xử lý.
-22. **Dùng scheduler metrics thay invariant:** Đo đúng item IDs.
-23. **Đặt I/O dài trong Fork/Join worker:** Có thể làm giảm hiệu năng và liveness.
-24. **Chỉ kiểm tra root normal:** Vẫn phải xác minh output và coverage nghiệp vụ.
+1. **Forgetting to join a child:** Parent can finish while child still runs. Fix with explicit ownership for every fork.
+2. **Treating `isDone` as success:** Failures and cancellations are also done. Check `isCompletedNormally`.
+3. **Believing `pool.invoke(root)` always waits for all descendants:** Not if the root has a bug forgetting children.
+4. **Checking only a sum:** Use per-item coverage to catch skips/duplicates.
+5. **Wrong `mid` boundaries:** Use `[lo,mid)` and `[mid,hi)`, and test boundaries.
+6. **Missing base case:** Recursion never stops or fails to shrink.
+7. **Swallowing exceptions in leaves:** Job may return partial results as success.
+8. **First error halting the join loop:** Other tasks go unawaited/unobserved.
+9. **Assuming `invokeAll` on error means all children finished:** The API does not promise every child succeeded.
+10. **Equating cancelled with completed work:** A task can be cancelled before `compute` runs.
+11. **Equating timeout with cancellation:** `get(timeout)` does not automatically stop the task.
+12. **Calling `shutdown` without `awaitTermination`:** Private pools may still be running.
+13. **Calling `commonPool.shutdown` to wait:** The common pool does not shut down that way.
+14. **Using quiescence as proof of complete input:** Does not prove all items were submitted.
+15. **Using `sleep` in tests:** Gives no scheduling guarantees; use latches/joins.
+16. **Relying on worker log order:** Work stealing makes no ordering promises.
+17. **Counting total leaves only:** Does not reveal which leaf/index was skipped.
+18. **Overlapping writes to arrays/collections across workers:** Causes races and lost data.
+19. **Exception before `sibling.join`:** Forked sibling may remain unawaited.
+20. **Treating `shutdownNow` as rollback:** Prior side effects are not undone.
+21. **Reusing a completed task as a fresh task:** Create a new task for each execution.
+22. **Substituting scheduler metrics for invariants:** Measure exact item IDs.
+23. **Putting long I/O inside Fork/Join workers:** Degrades performance and liveness.
+24. **Checking only root normal status:** Still verify business outputs and coverage.
 
-## 19. Checklist review
+## 19. Review Checklist
 
-1. Có biết input dự kiến gồm bao nhiêu item/ID không?
-2. Có đúng base case cho n=0 và n=1 không?
-3. Hai khoảng con rời nhau và phủ đúng khoảng cha không?
-4. Mỗi nhánh được fork có owner join hoặc completion không?
-5. Exception giữa fork và join được xử lý thế nào?
-6. Caller đã chờ root bằng invoke/join/get phù hợp chưa?
-7. Có phân biệt done, normal, abnormal, cancelled không?
-8. Có propagate/collect mọi exception cần thiết không?
-9. Có phân biệt fail-fast với collect-all không?
-10. Có assert per-ID visits chính xác không?
-11. Có so result với nguồn tham chiếu độc lập không?
-12. Có test n lẻ và threshold±1 không?
-13. Có test parallelism=1 và >1 không?
-14. Có tránh flaky tests bằng latch/join thay sleep không?
-15. Có xử lý timeout caller mà không coi task stopped không?
-16. Có quản lý pool riêng bằng shutdown/awaitTermination không?
-17. Có tránh hiểu sai common pool shutdown không?
-18. Có xử lý dữ liệu partial và side effect khi lỗi/hủy không?
-19. Nếu dùng CountedCompleter, pending count được kiểm thử không?
-20. Có tránh dùng scheduler counters để kết luận business success không?
+1. Is the expected number of input items/IDs known?
+2. Are there proper base cases for `n=0` and `n=1`?
+3. Are the two subranges disjoint and covering the exact parent range?
+4. Does every forked branch have a clear join or completion owner?
+5. How are exceptions occurring between `fork` and `join` handled?
+6. Does the caller await the root via appropriate `invoke`/`join`/`get`?
+7. Are `done`, `normal`, `abnormal`, and `cancelled` distinguished?
+8. Are all necessary exceptions propagated/collected?
+9. Are fail-fast and collect-all policies clearly distinguished?
+10. Are per-ID visit counts asserted accurately?
+11. Are results compared against an independent reference?
+12. Are odd `n` and `threshold±1` tested?
+13. Are `parallelism=1` and `>1` tested?
+14. Are flaky tests avoided by using latches/joins instead of `sleep`?
+15. Are caller timeouts handled without assuming the task stopped?
+16. Are private pools managed with `shutdown`/`awaitTermination`?
+17. Are misunderstandings around common pool shutdown avoided?
+18. Are partial data and side effects handled upon error/cancellation?
+19. If using `CountedCompleter`, is the pending count tested?
+20. Is using scheduler counters to claim business success avoided?
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-**1.** `root.isDone()` true có đồng nghĩa mọi child xong không?
+**1.** Does `root.isDone()` being `true` guarantee every child finished?
 
-**Đáp án:** Không, nếu root quên join task con.
+**Answer:** No, if the root forgot to join child tasks.
 
-**2.** `task.isDone()` true có bảo đảm thành công không?
+**2.** Does `task.isDone()` being `true` guarantee success?
 
-**Đáp án:** Không; có thể lỗi hoặc cancelled.
+**Answer:** No; it may have failed or been cancelled.
 
-**3.** Dùng gì để biết task kết thúc bình thường?
+**3.** What tells you whether a task finished normally?
 
-**Đáp án:** `isCompletedNormally()`.
+**Answer:** `isCompletedNormally()`.
 
-**4.** `join` và `get` khác thế nào khi task ném unchecked exception?
+**4.** How do `join` and `get` differ when a task throws an unchecked exception?
 
-**Đáp án:** `join` ném unchecked exception, `get` thường bọc trong `ExecutionException`.
+**Answer:** `join` throws the unchecked exception directly, while `get` typically wraps it in `ExecutionException`.
 
-**5.** Vì sao không chỉ so sum?
+**5.** Why not compare only a sum?
 
-**Đáp án:** Thiếu và trùng phần tử có thể triệt tiêu ở một số bài toán.
+**Answer:** Missing and duplicate elements can cancel out in some problems.
 
-**6.** Phân hoạch đúng `[lo,hi)` thế nào?
+**6.** How do you properly partition `[lo,hi)`?
 
-**Đáp án:** `[lo,mid)` và `[mid,hi)`.
+**Answer:** `[lo,mid)` and `[mid,hi)`.
 
-**7.** Khi một nhánh tính lỗi trước khi join sibling, có nguy cơ gì?
+**7.** When one branch throws before joining its sibling, what is the risk?
 
-**Đáp án:** Sibling có thể chưa được chờ và lỗi của nó bị bỏ sót.
+**Answer:** The sibling may remain unawaited and its error missed.
 
-**8.** `invokeAll` ném lỗi có đồng nghĩa mọi child đã chạy thành công không?
+**8.** Does `invokeAll` throwing an error mean every child ran successfully?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**9.** Task bị cancel trước khi chạy có thể isDone=true không?
+**9.** Can a task cancelled before running have `isDone=true`?
 
-**Đáp án:** Có.
+**Answer:** Yes.
 
-**10.** `get(timeout)` có tự dừng task không?
+**10.** Does `get(timeout)` stop the task automatically?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**11.** `shutdown()` có chờ pool dừng hẳn không?
+**11.** Does `shutdown()` wait until the pool has completely stopped?
 
-**Đáp án:** Không, dùng `awaitTermination` sau shutdown với pool riêng.
+**Answer:** No; follow `shutdown` with `awaitTermination` for private pools.
 
-**12.** commonPool.shutdown có hiệu lực như pool riêng không?
+**12.** Does `commonPool.shutdown` work like on a private pool?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**13.** `isQuiescent` có chứng minh đủ item đã submit không?
+**13.** Does `isQuiescent` prove enough items were submitted?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**14.** Vì sao CountDownLatch tốt hơn sleep cho test race?
+**14.** Why is `CountDownLatch` better than `sleep` for testing races?
 
-**Đáp án:** Nó điều phối thời điểm quan sát có chủ đích.
+**Answer:** It intentionally coordinates the exact observation point.
 
-**15.** Làm sao chứng minh từng item được xử lý đúng một lần?
+**15.** How do you prove each item was processed exactly once?
 
-**Đáp án:** Kiểm tra `visits[i]==1` cho mọi index/ID.
+**Answer:** Check `visits[i]==1` for every index/ID.
 
-**16.** Vì sao log order của leaf không nên là expected output?
+**16.** Why should leaf log order not be an expected test output?
 
-**Đáp án:** Work-stealing không cam kết thứ tự thực thi.
+**Answer:** Work-stealing does not guarantee execution order.
 
-**17.** Một task normal nhưng output thiếu item có được báo SUCCESS không?
+**17.** If a task finishes normally yet its output is missing items, may it report `SUCCESS`?
 
-**Đáp án:** Không, phải kiểm tra invariant business.
+**Answer:** No; business invariants must be verified.
 
-**18.** Vì sao không dùng `getQueuedTaskCount` thay kiểm tra coverage?
+**18.** Why not use `getQueuedTaskCount` instead of coverage checks?
 
-**Đáp án:** Đó là metric scheduler, không phải danh sách item đã làm.
+**Answer:** That is a scheduler metric, not a record of processed items.
 
-**19.** Khi một leaf lỗi, hai chính sách chính là gì?
+**19.** When a leaf fails, what are the two primary policies?
 
-**Đáp án:** Fail-fast hoặc collect-all với trạng thái partial/error rõ ràng.
+**Answer:** Fail-fast or collect-all with explicit partial/error status.
 
-**20.** Vì sao phải test các kích thước quanh threshold?
+**20.** Why test sizes around the threshold?
 
-**Đáp án:** Để bắt lỗi chia miền, midpoint và base case.
+**Answer:** To catch range-splitting, midpoint, and base-case bugs.
 
-## 21. Tài liệu Oracle chính thức, còn áp dụng
+## 21. Official, Currently Applicable Oracle Documentation
 
-- [ForkJoinTask — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork`, `join`, `invoke`, `get`, `isDone`, `isCompletedNormally`, `isCompletedAbnormally`, `cancel`.
-- [ForkJoinPool — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): `invoke`, `execute`, `submit`, `shutdown`, `awaitTermination`, `awaitQuiescence` và common pool.
-- [RecursiveTask — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): task đệ quy trả kết quả.
-- [RecursiveAction — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): task đệ quy trả void.
-- [CountedCompleter — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountedCompleter.html): pending count, quy tắc completion.
-- [Future — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): timeout, cancellation và lỗi.
-- [AtomicIntegerArray — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html): instrumentation theo index an toàn dưới concurrency.
+- [`ForkJoinTask` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): `fork`, `join`, `invoke`, `get`, `isDone`, `isCompletedNormally`, `isCompletedAbnormally`, `cancel`.
+- [`ForkJoinPool` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): `invoke`, `execute`, `submit`, `shutdown`, `awaitTermination`, `awaitQuiescence`, and the common pool.
+- [`RecursiveTask` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html): recursive tasks returning results.
+- [`RecursiveAction` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html): recursive tasks returning `void`.
+- [`CountedCompleter` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountedCompleter.html): pending counts and completion rules.
+- [`Future` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): timeouts, cancellation, and errors.
+- [`AtomicIntegerArray` — Oracle Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html): concurrency-safe index instrumentation.
 
-**Ghi nhớ:** Ba điều phải kiểm tra trong Fork/Join là **kết thúc đúng**, **ngoại lệ/hủy được quan sát**, và **không bỏ sót/trùng item**. Một root done, pool terminated hay pool quiescent không tự chứng minh ba điều ấy. Sử dụng phân hoạch rời nhau, joins có ownership, error policy minh bạch, và kiểm thử coverage theo từng item để biết kết quả thật sự hoàn chỉnh.
+**Remember:** The three things to verify in Fork/Join are **proper termination**, **observed exceptions/cancellations**, and **no missed or duplicate items**. A done root, terminated pool, or quiescent pool does not prove those three by itself. Use disjoint partitions, clear join ownership, transparent error policies, and per-item coverage tests to know results are truly complete.

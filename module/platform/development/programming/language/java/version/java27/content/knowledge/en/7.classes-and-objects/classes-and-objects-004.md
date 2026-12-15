@@ -1,55 +1,55 @@
-# Đóng gói trạng thái và kiểm soát phạm vi truy cập
+# State Encapsulation and Access Control
 
-Trong lập trình hướng đối tượng với **Java 27**, một đối tượng thường có **trạng thái** (state) và các **hành vi** (behavior) tác động lên trạng thái đó. Chẳng hạn, một ví điện tử có số dư, nhưng không phải mã nguồn nào cũng được phép tự ý sửa số dư. Các thao tác nạp hoặc trừ tiền phải kiểm tra điều kiện hợp lệ trước khi thay đổi dữ liệu.
+In object-oriented programming with **Java 27**, an object typically has **state** and **behaviors** that act upon that state. For example, an e-wallet has a balance, yet not every piece of code should be allowed to arbitrarily modify that balance. Deposit or withdrawal operations must verify validity conditions before mutating data.
 
-**Đóng gói (encapsulation)** là thiết kế để đối tượng tự quản lý trạng thái và những quy tắc bảo đảm trạng thái luôn hợp lệ. **Kiểm soát phạm vi truy cập (access control)** là cơ chế của ngôn ngữ giúp xác định mã nào được phép nhìn thấy hoặc gọi một lớp, constructor, field hay method. Hai khái niệm liên quan chặt chẽ, nhưng không hoàn toàn đồng nhất: chỉ gắn `private` cho field vẫn chưa đủ nếu một phương thức công khai làm lộ đối tượng có thể sửa đổi bên trong.
+**Encapsulation** is a design in which an object manages its own state and the rules ensuring that state always remains valid. **Access control** is the language mechanism that determines which code is allowed to see or invoke a class, constructor, field, or method. These two concepts are closely related, though not identical: merely marking a field `private` is insufficient if a public method exposes a mutable internal object.
 
-Trong module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**, bài này sử dụng cú pháp, API và quy tắc đang áp dụng ở Java SE 27; ví dụ tập trung vào class, record, collection bất biến và module Java hiện hành.
+Within the **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge** module, this article uses syntax, APIs, and rules applicable in Java SE 27; examples focus on classes, records, immutable collections, and modern Java modules.
 
-## 1. Trạng thái, bất biến và ranh giới của đối tượng
+## 1. State, invariants, and object boundaries
 
-**Trạng thái** là dữ liệu mà đối tượng nắm giữ tại một thời điểm, thường được lưu bằng instance fields. **Bất biến nghiệp vụ (invariant)** là điều kiện phải luôn đúng trong mọi trạng thái hợp lệ của đối tượng.
+**State** is the data an object holds at a point in time, usually stored in instance fields. A **business invariant** (invariant) is a condition that must always hold true across every valid state of an object.
 
-Ví dụ, với một ví lưu số tiền bằng đơn vị nhỏ nhất (cent):
+For instance, for a wallet storing amounts in the smallest currency unit (cents):
 
-- Số dư không âm.
-- Số tiền nạp hoặc rút phải lớn hơn 0.
-- Rút tiền không được khiến số dư âm.
-- Phép cộng phải được kiểm tra để tránh tràn kiểu `long`.
+- The balance is non-negative.
+- Deposit or withdrawal amounts must be greater than 0.
+- Withdrawing funds must not cause the balance to become negative.
+- Addition must be checked to prevent `long` overflow.
 
-Nếu nhiều thành phần bên ngoài có thể trực tiếp sửa field `balanceCents`, lớp `Wallet` không thể bảo đảm các điều kiện này. Để duy trì bất biến, mọi thay đổi trạng thái cần đi qua một điểm kiểm soát rõ ràng.
+If multiple external components could directly mutate the `balanceCents` field, the `Wallet` class could not guarantee these conditions. To preserve invariants, every state transition must pass through a clear point of control.
 
-Sơ đồ tư duy:
+Conceptual diagram:
 
 ```text
-Mã gọi bên ngoài
+External caller code
       |
       v
   Public API: credit(), debit(), balanceCents()
       |
       v
-  Kiểm tra đầu vào + bất biến nghiệp vụ
+  Input validation + business invariants
       |
       v
   Private state: balanceCents
 ```
 
-Đóng gói đem lại lợi ích thực tế: giảm sự phụ thuộc vào cấu trúc lưu trữ nội bộ, giúp thay đổi cách triển khai mà ít ảnh hưởng người dùng của lớp, tập trung xử lý lỗi, và cho phép kiểm thử hành vi thông qua API có chủ đích.
+Encapsulation provides practical benefits: reducing coupling to internal storage structures, enabling implementation changes with minimal impact on class consumers, centralizing error handling, and allowing behavior to be tested through an intentional API.
 
-## 2. Bốn mức truy cập trong Java
+## 2. Four access levels in Java
 
-Java cung cấp ba từ khóa access modifier và một mức mặc định không viết từ khóa:
+Java provides three access modifier keywords and one default level written with no keyword:
 
-| Mức truy cập | Khai báo | Phạm vi truy cập điển hình |
+| Access level | Declaration | Typical access scope |
 | --- | --- | --- |
-| **Private** | `private` | Bên trong lớp khai báo và các trường hợp truy cập của lớp bao/nested class theo quy tắc Java |
-| **Package access** (package-private) | Không ghi access modifier | Các kiểu mã trong cùng package theo quy tắc truy cập của Java |
-| **Protected** | `protected` | Cùng package; ngoài package thì mã của subclass có thể truy cập theo những điều kiện chặt chẽ hơn |
-| **Public** | `public` | Mã bên ngoài nếu bản thân kiểu cũng truy cập được; giữa các named modules còn phải xét `requires` và `exports` |
+| **Private** | `private` | Inside the declaring class and enclosing/nested class cases under Java rules |
+| **Package access** (package-private) | No access modifier written | Code in types within the same package per Java access rules |
+| **Protected** | `protected` | Same package; outside the package, subclass code may access under stricter rules |
+| **Public** | `public` | External code if the type itself is accessible; across named modules, `requires` and `exports` also apply |
 
-### 2.1. `private`: bảo vệ chi tiết triển khai
+### 2.1. `private`: protecting implementation details
 
-Fields dùng để duy trì invariant thường nên là `private`. Các method kiểm tra đầu vào, tính toán nội bộ và helper không cần xuất hiện trong hợp đồng bên ngoài cũng nên có mức truy cập nhỏ nhất đủ dùng.
+Fields used to maintain invariants should normally be `private`. Input validation methods, internal computations, and helpers that do not need to appear in the external contract should also carry the narrowest sufficient access level.
 
 ```java
 public final class Counter {
@@ -65,13 +65,13 @@ public final class Counter {
 }
 ```
 
-Mã bên ngoài không thể viết `counter.count = -100;` vì field không thể truy cập trực tiếp. Nó chỉ có thể gọi phương thức mà `Counter` công khai.
+External code cannot write `counter.count = -100;` because the field is not directly accessible. It can only call methods that `Counter` exposes publicly.
 
-`private` không có nghĩa chỉ từng instance được truy cập field của chính nó. Code trong cùng class có thể truy cập field private của **instance khác thuộc cùng class**. Trong Java, các nested class và kiểu bao quanh cũng có các quyền truy cập private được ngôn ngữ quy định; không nên suy rằng nested class luôn bị ngăn như một lớp độc lập ở package khác.
+`private` does not mean only each individual instance can access its own fields. Code within the same class can access `private` fields of **another instance of the same class**. In Java, nested classes and enclosing types also share language-defined private access privileges; do not assume a nested class is always restricted like a standalone class in another package.
 
-### 2.2. Package-private: API nội bộ của package
+### 2.2. Package-private: internal package API
 
-Nếu bỏ access modifier khỏi một field, method hoặc constructor thì thành viên đó có **package access**. Đây là lựa chọn phù hợp cho helper hoặc những thành phần chỉ nên được dùng bởi các lớp trong cùng package.
+Omitting an access modifier on a field, method, or constructor gives that member **package access**. This is a fitting choice for helpers or components intended for use only by classes in the same package.
 
 ```java
 package example.billing;
@@ -85,15 +85,15 @@ final class PriceRules {
 }
 ```
 
-`PriceRules` là top-level class package-private. Một class ở package khác không thể import và sử dụng nó trực tiếp, kể cả khi các method bên trong được khai báo `public`. **Khả năng truy cập của một thành viên phụ thuộc cả khả năng truy cập của kiểu chứa thành viên đó.**
+`PriceRules` is a package-private top-level class. A class in another package cannot import and use it directly, even if its internal methods are declared `public`. **The accessibility of a member also depends on the accessibility of its containing type.**
 
-Tại top level, class/interface/record chỉ có thể khai báo `public` hoặc không khai báo access modifier (package-private). Không thể khai báo top-level class là `private` hoặc `protected`; các mức này được dùng cho thành viên, constructor và một số nested type thích hợp.
+At the top level, a class/interface/record can only be declared `public` or with no access modifier (package-private). A top-level class cannot be declared `private` or `protected`; those levels apply to members, constructors, and appropriate nested types.
 
-### 2.3. `protected`: thiết kế cho kế thừa có kiểm soát
+### 2.3. `protected`: designing for controlled inheritance
 
-Một thành viên `protected` được truy cập từ cùng package. Trong subclass ở package khác, quyền truy cập còn phụ thuộc ngữ cảnh và kiểu của đối tượng nhận truy cập, chứ không phải mọi object của lớp cha đều có thể bị truy cập.
+A `protected` member is accessible from within the same package. In a subclass in another package, access also depends on context and the type of the target object being accessed—not every superclass object can be accessed.
 
-Ví dụ hai class thuộc hai package khác nhau:
+Example of two classes in different packages:
 
 ```java
 // File: api/Base.java
@@ -110,18 +110,18 @@ package client;
 
 public class Derived extends api.Base {
     void update(Derived other, api.Base base) {
-        count++;       // Hợp lệ: thành viên kế thừa của this
-        other.count++; // Hợp lệ: đối tượng có kiểu Derived
-        // base.count++; // Lỗi biên dịch ở package khác
+        count++;       // Valid: inherited member of this
+        other.count++; // Valid: object has type Derived
+        // base.count++; // Compile error in a different package
     }
 }
 ```
 
-`protected` mở rộng phần bề mặt mà subclass có thể dựa vào. Vì vậy, tránh để subclass sửa trực tiếp mutable fields nếu hành động đó có thể phá invariant. Khi thật sự cần extension point, cân nhắc `protected` method có hợp đồng rõ ràng, trong khi state vẫn `private`.
+`protected` widens the surface area that subclasses can rely on. Therefore, avoid letting subclasses directly mutate mutable fields if doing so could break invariants. When an extension point is truly needed, consider a `protected` method with a clear contract while keeping state `private`.
 
-### 2.4. `public`: hợp đồng đối với mã gọi
+### 2.4. `public`: the contract with callers
 
-Khai báo `public` chỉ nên dùng cho những type, constructor và method thực sự thuộc API cần cung cấp:
+`public` declarations should be used only for types, constructors, and methods that genuinely belong to the API being provided:
 
 ```java
 public long balanceCents() {
@@ -129,11 +129,11 @@ public long balanceCents() {
 }
 ```
 
-`public` không bắt buộc các field cũng phải public. Một lớp có thể hoàn toàn public trong khi toàn bộ fields vẫn private. Các API ổn định thường công khai **hành vi** hoặc **giá trị chỉ đọc** thay vì công khai chi tiết dữ liệu có thể sửa trực tiếp.
+`public` does not require fields to be public as well. A class can be completely public while all of its fields remain private. Stable APIs typically expose **behavior** or **read-only values** rather than exposing directly mutable data details.
 
-## 3. Ví dụ đầy đủ: Wallet tự bảo vệ số dư
+## 3. Complete example: a self-protecting Wallet
 
-Lớp sau giữ `balanceCents` ở phạm vi `private` và chỉ cho phép thay đổi qua hai thao tác nghiệp vụ. Mỗi thao tác xác thực dữ liệu trước khi cập nhật.
+The following class keeps `balanceCents` `private` and allows changes only through two business operations. Each operation validates inputs before updating.
 
 ```java
 public final class Wallet {
@@ -171,7 +171,7 @@ public final class Wallet {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 Wallet wallet = new Wallet(10_000);
@@ -179,23 +179,23 @@ wallet.credit(2_500);
 wallet.debit(1_200);
 System.out.println(wallet.balanceCents()); // 11300
 
-// wallet.balanceCents = -1; // Lỗi biên dịch: field private
-// wallet.debit(-50);        // IllegalArgumentException nếu thực thi
+// wallet.balanceCents = -1; // Compile error: private field
+// wallet.debit(-50);        // IllegalArgumentException at runtime
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. **Constructor kiểm tra trạng thái ban đầu:** không thể tạo ví có số dư âm qua public constructor.
-2. **Không có setter tùy ý:** mã gọi không thể ghi trực tiếp `balanceCents`.
-3. **Method diễn đạt nghiệp vụ:** `credit` và `debit` nói rõ việc đang thực hiện, thay vì một method mơ hồ như `setBalance`.
-4. **Kiểm soát lỗi số học:** `Math.addExact` ném `ArithmeticException` nếu phép cộng `long` bị tràn. Do việc gán chỉ diễn ra khi phép cộng thành công, số dư cũ được giữ khi phép cộng lỗi.
-5. **Dấu hiệu giới hạn thiết kế:** lớp trên **chưa thread-safe** nếu nhiều luồng cập nhật cùng lúc. Phạm vi `private` không tự giải quyết truy cập đồng thời; phần sau sẽ giải thích.
+1. **Constructor validates initial state:** a wallet cannot be created with a negative balance through the public constructor.
+2. **No arbitrary setter:** callers cannot directly write `balanceCents`.
+3. **Domain-expressive methods:** `credit` and `debit` clearly communicate what is occurring, rather than an ambiguous method like `setBalance`.
+4. **Arithmetic error control:** `Math.addExact` throws `ArithmeticException` if `long` addition overflows. Because assignment happens only if addition succeeds, the old balance is preserved on overflow.
+5. **Design limitation notice:** the class above is **not thread-safe** if multiple threads update it concurrently. `private` scope does not automatically solve concurrent access; a later section explains this.
 
-Dùng `long` để lưu cent chỉ nhằm minh họa tránh sai số dấu phẩy động. Hệ thống tài chính thực tế còn phải quy định loại tiền, độ lớn cho phép, cách làm tròn, đối soát, giao dịch và tính nhất quán giữa các tài khoản.
+Using `long` to store cents is solely for illustrating how to avoid floating-point inaccuracy. Real financial systems must also define currency types, permitted magnitudes, rounding rules, reconciliation, transactions, and cross-account consistency.
 
-## 4. Đóng gói hướng vào invariant, không phải việc tạo getter/setter tự động
+## 4. Invariant-driven encapsulation, not auto-generating getters/setters
 
-Một cách thiết kế thiếu chặt chẽ là khai báo tất cả fields `private` rồi sinh getter và setter công khai cho mọi field:
+A loose design pattern is declaring all fields `private` and then generating public getters and setters for every field:
 
 ```java
 public class Order {
@@ -211,60 +211,60 @@ public class Order {
 }
 ```
 
-Ở đây, bất kỳ mã gọi nào cũng có thể đưa `status` thành một giá trị tùy ý. Việc đổi field từ public sang private đã giảm quyền truy cập trực tiếp, nhưng **vẫn chưa bảo vệ invariant** nếu setter không kiểm soát giá trị và các bước chuyển trạng thái.
+Here, any caller can set `status` to an arbitrary value. Changing a field from public to private reduces direct field access, yet **still fails to protect invariants** if the setter does not constrain values and state transitions.
 
-Nếu đơn hàng chỉ được chuyển từ `NEW` sang `PAID` rồi `SHIPPED`, các method như `markPaid()` và `markShipped()` có thể phù hợp hơn. Mỗi method có trách nhiệm xác minh bước chuyển được phép và các điều kiện đi kèm.
+If an order may only transition from `NEW` to `PAID` and then `SHIPPED`, methods like `markPaid()` and `markShipped()` may be much more appropriate. Each method is responsible for verifying the permitted transition and accompanying preconditions.
 
-Nguyên tắc lựa chọn:
+Selection guidelines:
 
-- Không cung cấp setter khi không có nhu cầu nghiệp vụ thực sự.
-- Nếu cần setter, xác thực đầu vào và toàn bộ invariant liên quan trước khi ghi.
-- Xác thực ngay tại ranh giới của đối tượng, dù tầng giao diện hoặc controller đã xác thực trước đó.
-- Ưu tiên API nói rõ **ý nghĩa thao tác**, thay vì chỉ lộ tên field lưu trữ.
-- Hạn chế trả ra cấu trúc mutable dùng để duy trì invariant nội bộ.
+- Do not provide a setter unless there is a genuine business need.
+- If a setter is needed, validate the input and all related invariants before writing.
+- Validate right at the object's boundary, even if a UI or controller layer already validated earlier.
+- Prefer APIs that express the **meaning of operations** rather than merely exposing storage field names.
+- Avoid returning mutable structures used to maintain internal invariants.
 
-## 5. `final` và bất biến: hai khái niệm cần phân biệt
+## 5. `final` and immutability: two concepts to distinguish
 
-`final` với field có nghĩa là biến đó chỉ được gán theo các quy tắc khởi tạo của Java, không thể gán lại sau khi khởi tạo. Điều này **không làm cho đối tượng mà field trỏ tới trở nên bất biến**.
+`final` on a field means that the variable can only be assigned according to Java's initialization rules and cannot be reassigned after initialization. It **does not make the object the field points to immutable**.
 
 ```java
 private final java.util.List<String> names = new java.util.ArrayList<>();
 
 public void addName(String name) {
-    names.add(name); // Hợp lệ: thay đổi nội dung List, không gán lại field
+    names.add(name); // Valid: mutates the List contents without reassigning the field
 }
 ```
 
-Tương tự, class `final` ngăn kế thừa nhưng không ngăn thay đổi các mutable fields của chính class. Một đối tượng có trạng thái bất biến thực sự cần được thiết kế sao cho không có đường nào có thể làm thay đổi những giá trị đã cam kết.
+Similarly, a `final` class prevents inheritance but does not prevent modifying the class's own mutable fields. An object with truly immutable state must be designed so there is no path capable of changing committed values.
 
-Đối tượng **immutable** thường có các đặc điểm:
+**Immutable** objects typically share these characteristics:
 
-- Các giá trị thành phần được khởi tạo và xác thực ngay khi tạo.
-- Không cung cấp thao tác làm thay đổi trạng thái sau khi tạo.
-- Không để mã gọi giữ hay nhận được tham chiếu có thể sửa các thành phần bên trong.
-- Nếu chứa đối tượng mutable, thực hiện defensive copy phù hợp.
+- Component values are initialized and validated upon creation.
+- No operations are provided that mutate state after creation.
+- Callers are neither allowed to retain nor receive references that can mutate internal parts.
+- If holding mutable objects, appropriate defensive copies are performed.
 
-Một object immutable thường dễ chia sẻ giữa nhiều luồng hơn vì không có thay đổi trạng thái cần phối hợp. Dù vậy, tính immutable của object không tự động khiến mọi quy trình dùng nó đều thread-safe.
+An immutable object is generally easier to share across multiple threads because there are no state mutations requiring coordination. Even so, an object's immutability does not automatically make every workflow using it thread-safe.
 
-## 6. Nguy cơ lộ mutable state và cách sao chép phòng vệ
+## 6. Risks of exposing mutable state and defensive copying
 
-### 6.1. Getter trả về collection mutable
+### 6.1. Getters returning mutable collections
 
-Ví dụ rò rỉ trạng thái:
+State leakage example:
 
 ```java
 public final class TaskBoard {
     private final java.util.List<String> tasks = new java.util.ArrayList<>();
 
     public java.util.List<String> tasks() {
-        return tasks; // Trả về chính List nội bộ: mã gọi có thể sửa
+        return tasks; // Returns the internal List itself: caller can mutate it
     }
 }
 ```
 
-Mã ngoài có thể chạy `board.tasks().clear()` và thay đổi dữ liệu mà không qua method kiểm tra của `TaskBoard`. Access modifier `private` của field đã bị vượt qua về mặt thiết kế vì tham chiếu đến object mutable được công khai.
+External code can run `board.tasks().clear()` and modify data without going through `TaskBoard`'s validation methods. The field's `private` access modifier has been bypassed by design because a reference to the mutable object was exposed.
 
-Có thể trả về **bản chụp (snapshot) không sửa đổi được**:
+You can return an **unmodifiable snapshot**:
 
 ```java
 public java.util.List<String> tasks() {
@@ -272,20 +272,20 @@ public java.util.List<String> tasks() {
 }
 ```
 
-Với `tasks` là `ArrayList` nội bộ có thể sửa, `List.copyOf` tạo ra list kết quả không cho thêm, xóa hay thay phần tử. Các thay đổi tiếp theo trên `tasks` không tự động làm bản snapshot đã trả thay đổi. Phương thức từ chối phần tử `null`; cần có chính sách về null trước khi dùng.
+With `tasks` being a mutable internal `ArrayList`, `List.copyOf` produces a resulting list that forbids adding, removing, or replacing elements. Subsequent changes to `tasks` do not automatically alter the returned snapshot. The method rejects `null` elements; a null policy is needed before using it.
 
-Phân biệt hai cách thường gặp:
+Distinguishing two common approaches:
 
-| Cách trả về | Hành vi quan trọng |
+| Return approach | Key behavior |
 | --- | --- |
-| `Collections.unmodifiableList(tasks)` | Trả về **view** không cho mã gọi sửa qua view, nhưng nếu list gốc đổi thì dữ liệu quan sát qua view cũng đổi |
-| `List.copyOf(tasks)` | Với list gốc mutable, trả về **snapshot** không sửa đổi được; thay đổi cấu trúc list gốc sau đó không làm snapshot đổi |
+| `Collections.unmodifiableList(tasks)` | Returns a **view** preventing callers from mutating through the view, yet if the underlying list changes, data observed through the view also changes |
+| `List.copyOf(tasks)` | For a mutable backing list, returns an unmodifiable **snapshot**; subsequent structural changes to the original list do not alter the snapshot |
 
-Hai phương pháp đều chỉ bảo vệ ở **mức cấu trúc collection**. Nếu phần tử bên trong là object mutable, mã gọi có thể vẫn thay đổi trạng thái của phần tử đó. Để bảo vệ đầy đủ, cần sử dụng phần tử immutable hoặc sao chép sâu có chủ đích.
+Both approaches only protect at the **collection structure level**. If elements inside are mutable objects, callers may still mutate the state of those elements. For full protection, use immutable elements or intentional deep copies.
 
-### 6.2. Sao chép dữ liệu đầu vào
+### 6.2. Copying input data
 
-Đóng gói cũng bị phá vỡ nếu constructor giữ nguyên tham chiếu tới collection mà người gọi cung cấp:
+Encapsulation is also broken if a constructor retains the reference to a collection supplied by the caller:
 
 ```java
 import java.util.List;
@@ -304,11 +304,11 @@ public final class CourseCatalog {
 }
 ```
 
-Vì các phần tử là `String` bất biến và list lưu trữ không sửa được, caller không thể sửa danh sách nội bộ bằng cách thay đổi list đã truyền vào hoặc gọi method mutating trên list được trả về.
+Because the elements are immutable `String`s and the stored list is unmodifiable, callers cannot modify the internal list by altering the passed-in list or invoking mutating methods on the returned list.
 
-### 6.3. Array cần sao chép ở cả đầu vào lẫn đầu ra
+### 6.3. Arrays require copying on both input and output
 
-Array luôn có thể thay đổi phần tử, nên chỉ dùng `final` cho field array không đủ:
+Array elements can always be mutated, so marking an array field `final` is not enough:
 
 ```java
 import java.util.Objects;
@@ -326,13 +326,13 @@ public final class DocumentDigest {
 }
 ```
 
-`clone()` ở đây tạo bản sao của mảng một chiều gồm primitive `byte`, đủ để ngăn người gọi sửa nội dung mảng nội bộ. Với mảng chứa các object mutable hoặc mảng lồng nhau, cần cân nhắc sao chép sâu hơn.
+`clone()` here creates a copy of a one-dimensional primitive `byte` array, which suffices to prevent callers from altering the internal array's contents. For arrays holding mutable objects or nested arrays, consider deeper copying.
 
-## 7. Record trong Java 27: đóng gói dữ liệu dạng giá trị
+## 7. Records in Java 27: value-based data encapsulation
 
-**Record** là tính năng Java ổn định, phù hợp khi một kiểu có mục tiêu chính là mang một tập giá trị cố định. Java sinh các field `private final` tương ứng với record components, accessor công khai, canonical constructor, `equals`, `hashCode` và `toString` theo quy tắc của record.
+**Record** is a stable Java feature suited for types whose primary goal is carrying a fixed set of values. Java generates `private final` fields corresponding to record components, public accessors, a canonical constructor, `equals`, `hashCode`, and `toString` according to record rules.
 
-Ví dụ record kiểm tra dữ liệu và tạo bản sao phòng vệ:
+Example of a record performing validation and defensive copying:
 
 ```java
 import java.util.List;
@@ -349,15 +349,15 @@ public record CoursePlan(String code, List<String> topics) {
 }
 ```
 
-Trong compact canonical constructor, tham số `topics` được thay bằng bản sao không sửa đổi được trước khi Java tự gán nó vào field tương ứng. Vì `String` bất biến, phương thức truy cập `topics()` mặc định không làm lộ mutable elements.
+In the compact canonical constructor, the `topics` parameter is replaced with an unmodifiable copy before Java automatically assigns it to the corresponding field. Since `String` is immutable, the default `topics()` accessor does not expose mutable elements.
 
-**Record chỉ bảo đảm bất biến nông (shallow immutability).** Một record nhận trực tiếp array hoặc một object mutable vẫn có thể bị thay đổi gián tiếp thông qua tham chiếu đã chia sẻ. Nếu component là array, việc sao chép trong constructor mà không kiểm soát accessor cũng chưa đủ vì accessor mặc định trả về tham chiếu array; cần cân nhắc override accessor để trả bản sao.
+**Records guarantee only shallow immutability.** A record that directly accepts an array or a mutable object can still be modified indirectly through the shared reference. If a component is an array, copying in the constructor without controlling the accessor is also insufficient because the default accessor returns the array reference; consider overriding the accessor to return a copy.
 
-Không bắt buộc thay mọi class bằng record. Với đối tượng cần thay đổi trạng thái có kiểm soát theo thời gian, như `Wallet`, class có private fields và methods nghiệp vụ thường rõ ràng hơn. Record phù hợp với dữ liệu dạng giá trị, thông điệp, cấu hình và snapshot đã được xác thực.
+You do not have to replace every class with a record. For objects requiring controlled state changes over time, such as `Wallet`, a class with private fields and business methods is usually clearer. Records fit value-based data, messages, configurations, and validated snapshots.
 
-## 8. Giới hạn constructor và quyền tạo đối tượng
+## 8. Restricting constructors and object creation rights
 
-Access modifier cũng áp dụng cho constructor. Constructor `private` có thể ngăn mã bên ngoài tạo instance trực tiếp, từ đó buộc người gọi dùng static factory:
+Access modifiers also apply to constructors. A `private` constructor can prevent external code from instantiating directly, thereby forcing callers to use a static factory:
 
 ```java
 public final class CustomerCode {
@@ -380,26 +380,26 @@ public final class CustomerCode {
 }
 ```
 
-Mã gọi dùng `CustomerCode.of("AB12")` và không thể gọi `new CustomerCode("AB12")` từ bên ngoài class. Factory giúp tập trung quy tắc khởi tạo và có thể hỗ trợ cách đặt tên mang ý nghĩa nghiệp vụ.
+Callers use `CustomerCode.of("AB12")` and cannot invoke `new CustomerCode("AB12")` from outside the class. Factories centralize initialization rules and can support domain-meaningful naming.
 
-Tuy nhiên, private constructor không tự ngăn mọi cơ chế tạo/khôi phục đối tượng của runtime hoặc framework. Không dùng nó như biện pháp bảo mật dữ liệu; mục tiêu chính là giới hạn API tạo đối tượng ở mã Java thông thường.
+However, a private constructor does not automatically block every runtime or framework object creation/reconstruction mechanism. Do not treat it as a data security measure; its main purpose is constraining object creation APIs in normal Java code.
 
-## 9. Đóng gói ở cấp package và module
+## 9. Encapsulation at the package and module levels
 
-Java có các ranh giới thiết kế từ nhỏ đến lớn:
+Java provides design boundaries from small to large:
 
-1. **Class:** private fields và methods giúp giữ chi tiết triển khai bên trong type.
-2. **Package:** package-private cho phép các class trong cùng package cộng tác mà không công khai toàn bộ helper cho package khác.
-3. **Module (JPMS):** một named module có thể chỉ công khai các package được chỉ định bằng `exports`. Các package không export tiếp tục là chi tiết triển khai ở ranh giới module.
+1. **Class:** private fields and methods keep implementation details inside the type.
+2. **Package:** package-private allows classes in the same package to collaborate without exposing all helpers to other packages.
+3. **Module (JPMS):** a named module can expose only designated packages via `exports`. Unexported packages remain implementation details at the module boundary.
 
-Ví dụ một thư viện có hai package:
+Example of a library with two packages:
 
 ```text
-example.wallet.api       // API công khai
-example.wallet.internal  // Triển khai nội bộ
+example.wallet.api       // Public API
+example.wallet.internal  // Internal implementation
 ```
 
-File `module-info.java` của thư viện:
+The library's `module-info.java` file:
 
 ```java
 module example.wallet {
@@ -407,7 +407,7 @@ module example.wallet {
 }
 ```
 
-Module sử dụng:
+Consumer module:
 
 ```java
 module example.client {
@@ -415,43 +415,43 @@ module example.client {
 }
 ```
 
-Mã trong `example.client` có thể truy cập các **public types và public members phù hợp** thuộc `example.wallet.api`. Nó không thể trực tiếp dùng `example.wallet.internal` khi package đó không được export, dù class nội bộ có khai báo `public`.
+Code in `example.client` can access appropriate **public types and public members** belonging to `example.wallet.api`. It cannot directly use `example.wallet.internal` when that package is not exported, even if internal classes are declared `public`.
 
-Hai khai báo khác nhau cần phân biệt:
+Two distinct declarations to distinguish:
 
-- `exports example.wallet.api;`: cho các module đọc được module này truy cập public API của package ở mức biên dịch và sử dụng thông thường.
-- `opens example.wallet.model;`: cho phép deep reflection vào package ở runtime theo quy tắc module. `opens` không thay thế `exports` cho truy cập source code thông thường.
+- `exports example.wallet.api;`: grants modules that read this module access to the package's public API at compile time and for regular usage.
+- `opens example.wallet.model;`: permits deep reflection into the package at runtime under module rules. `opens` does not replace `exports` for normal source code access.
 
-Có thể dùng dạng giới hạn `exports ... to ...` hoặc `opens ... to ...` khi chỉ muốn cấp quyền cho các named modules chỉ định. Không nên tự động mở toàn bộ package chỉ để một framework hoạt động; hãy công khai đúng phần mà framework cần theo tài liệu của nó.
+Qualified forms `exports ... to ...` or `opens ... to ...` can be used when granting access only to specified named modules. Do not blindly open every package just to make a framework work; expose precisely what the framework requires according to its documentation.
 
-JPMS bổ sung cơ chế đóng gói mạnh ở ranh giới module, nhưng access modifier và module declaration vẫn không phải hệ thống **xác thực và phân quyền người dùng**. Việc một method được gọi hợp lệ trong Java không đồng nghĩa người gọi có quyền xem hoặc sửa dữ liệu nghiệp vụ.
+JPMS adds strong encapsulation at module boundaries, yet access modifiers and module declarations are still not a **user authentication and authorization** system. That a method can be validly called in Java does not mean the caller has business permission to view or modify domain data.
 
-## 10. Kế thừa, subclass và bề mặt mở rộng
+## 10. Inheritance, subclasses, and extension surfaces
 
-Một class không khai báo `final` có thể được kế thừa nếu các quy tắc khác cho phép. Một method được phép override có thể được subclass thay đổi hành vi. Điều này ảnh hưởng đến việc duy trì invariant:
+A class not declared `final` can be subclassed if other rules permit. An overridable method can have its behavior altered by a subclass. This affects maintaining invariants:
 
-- Mã của subclass có thể tận dụng `protected` members; nếu chúng cho phép thay đổi mutable state trực tiếp, invariant của lớp cha có thể bị phá.
-- Khi thiết kế class để kế thừa, cần tài liệu hóa rõ các method được phép override và hợp đồng phải giữ.
-- Nếu không có nhu cầu extension bằng subclass, `final class` thường giảm rủi ro do subclass thay đổi hành vi.
-- Các cơ chế `sealed` hoặc `final` quyết định ai được kế thừa, không phải là access modifier tương đương `private` hoặc `protected`.
+- Subclass code can leverage `protected` members; if those permit mutating mutable state directly, superclass invariants can be broken.
+- When designing a class for inheritance, clearly document which methods may be overridden and the contracts that must be upheld.
+- If there is no need for extension via subclassing, a `final class` generally reduces the risk of subclasses altering behavior.
+- Mechanisms like `sealed` or `final` govern who may inherit, not acting as access modifiers equivalent to `private` or `protected`.
 
-Trong Java, một method override không được giảm visibility của method mà nó override. Ví dụ, method `public` ở lớp cha phải vẫn là `public` trong bản override hợp lệ; không thể đổi nó thành `private`.
+In Java, an overriding method cannot reduce the visibility of the method it overrides. For example, a `public` method in a superclass must remain `public` in a valid override; it cannot be changed to `private`.
 
-Một trường hợp cần chú ý là **không gọi method có thể bị override từ constructor** nếu subclass có thể làm thay đổi hành vi của method đó trước khi object khởi tạo hoàn tất. Việc xác thực và thiết lập invariant trong constructor nên dựa vào code mà class kiểm soát.
+One important caution is **not calling overridable methods from a constructor** if a subclass could change that method's behavior before the object finishes initializing. Validation and invariant setup in a constructor should rely on code controlled by the class itself.
 
-## 11. Đóng gói không tự bảo đảm thread safety
+## 11. Encapsulation does not automatically guarantee thread safety
 
-Field `private` ngăn mã ngoài truy cập trực tiếp theo quy tắc ngôn ngữ, nhưng không bảo đảm nhiều luồng sử dụng các public methods một cách an toàn.
+`private` fields prevent direct external access under language rules, but do not ensure multiple threads use public methods safely.
 
-Với ví `Wallet` ở mục 3, hai luồng có thể cùng đọc số dư cũ rồi ghi số dư mới; cập nhật của một luồng có thể bị ghi đè. Ngay cả việc cập nhật `long` bằng cách cộng một lượng cũng không tự trở thành thao tác nguyên tử.
+In the `Wallet` example in section 3, two threads could read the same old balance and then write new balances; one thread's update could be overwritten. Even updating a `long` by adding an amount does not automatically become atomic.
 
-Nếu `Wallet` cần được truy cập đồng thời, có thể chọn một chiến lược đồng bộ phù hợp:
+If `Wallet` needs concurrent access, an appropriate synchronization strategy can be chosen:
 
-- Sử dụng cùng một khóa `synchronized` cho cả method đọc và các method cập nhật số dư.
-- Bảo đảm các bước **kiểm tra invariant và thay đổi state** nằm trong cùng vùng đồng bộ.
-- Hoặc thiết kế dùng `Lock`, `AtomicLong` hay actor/message-passing phù hợp với cấu trúc ứng dụng và yêu cầu nhất quán.
+- Use the same `synchronized` lock for both read methods and balance-updating methods.
+- Ensure that **invariant checking and state mutation** steps sit inside the same synchronized region.
+- Or design using `Lock`, `AtomicLong`, or actor/message-passing suited to the application's architecture and consistency requirements.
 
-Ví dụ, nếu dùng monitor của đối tượng, những method đọc/ghi liên quan có thể cùng mang `synchronized`:
+For example, if using the object's intrinsic monitor, related read/write methods can all carry `synchronized`:
 
 ```java
 public synchronized long balanceCents() {
@@ -472,56 +472,56 @@ public synchronized void debit(long amountCents) {
 }
 ```
 
-Đây là cách thay thế ba method tương ứng trong class `Wallet`, không phải ba method độc lập có thể biên dịch ngoài class. Khi tất cả truy cập liên quan dùng cùng monitor, thao tác kiểm tra rồi ghi được bảo vệ khỏi các luồng khác dùng cùng cơ chế.
+This replaces the three corresponding methods inside the `Wallet` class, rather than being three standalone methods compilable outside a class. When all related accesses share the same monitor, the check-then-write operations are protected against other threads using the same mechanism.
 
-`volatile` giúp về **visibility** và thứ tự bộ nhớ đối với field tương ứng, nhưng không khiến chuỗi thao tác đọc–sửa–ghi như `count++` trở thành nguyên tử. Tương tự, `final` không biến collection mutable thành thread-safe.
+`volatile` helps with **visibility** and memory ordering for the corresponding field, but does not make read–modify–write sequences like `count++` atomic. Similarly, `final` does not make a mutable collection thread-safe.
 
-## 12. Những sai lầm thiết kế thường gặp
+## 12. Common design mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Resolution |
 | --- | --- | --- |
-| `public long balance;` | Mọi mã gọi có thể ghi số dư trái quy tắc | `private` field, public method kiểm soát thay đổi |
-| Tạo setter cho mọi field | Cho phép thao tác không gắn với invariant | Ưu tiên method diễn đạt hành vi nghiệp vụ |
-| Getter trả `ArrayList` nội bộ | Mã ngoài có thể xóa/sửa state | Snapshot bằng `List.copyOf` khi phù hợp |
-| Constructor giữ nguyên `List` được truyền vào | Caller vẫn có thể sửa state sau khi tạo | Defensive copy ngay khi nhận dữ liệu |
-| `private final List` rồi cho rằng immutable | `final` không khóa nội dung List | Thiết kế bất biến ở cấp đối tượng và phần tử |
-| Public mutable static field | Tạo trạng thái dùng chung khó kiểm soát | Private state, API rõ ràng, phối hợp đồng bộ nếu cần |
-| Dùng `protected` cho mutable field | Subclass có thể bỏ qua kiểm tra của lớp cha | State `private`; extension qua method có hợp đồng |
-| Public type trong package không export | Module khác không dùng trực tiếp được | Export đúng package API cần công khai |
-| Dùng `opens` thay `exports` | Mở quyền reflection nhưng không cấp truy cập source-level thông thường | Dùng đúng khai báo theo mục đích |
-| Cho rằng `private` bảo đảm thread safety | Race condition vẫn xảy ra qua public methods | Đồng bộ toàn bộ bước kiểm tra và cập nhật |
-| Dùng access control làm phân quyền người dùng | Không giải quyết authentication/authorization | Kiểm tra quyền nghiệp vụ ở ranh giới dịch vụ phù hợp |
+| `public long balance;` | Any caller can write a balance violating rules | `private` field, public methods controlling changes |
+| Creating setters for every field | Enables operations decoupled from invariants | Prefer methods expressing business behavior |
+| Getter returning internal `ArrayList` | External code can clear/modify state | Snapshot via `List.copyOf` when appropriate |
+| Constructor retaining passed-in `List` | Caller can still mutate state after creation | Defensive copy immediately upon receiving data |
+| `private final List` assumed immutable | `final` does not lock List contents | Design immutability at object and element levels |
+| Public mutable static field | Creates hard-to-control shared state | Private state, clear API, coordinate synchronization if needed |
+| Using `protected` on mutable fields | Subclasses can bypass superclass checks | `private` state; extension via contracted methods |
+| Public type in an unexported package | Other modules cannot use it directly | Export the exact API packages meant to be public |
+| Using `opens` instead of `exports` | Opens reflection permission but grants no regular source-level access | Use the proper declaration for the intended purpose |
+| Assuming `private` guarantees thread safety | Race conditions still happen through public methods | Synchronize the entire check and update steps |
+| Using access control as user authorization | Does not address authentication/authorization | Check business permissions at appropriate service boundaries |
 
-## 13. Kiểm tra đóng gói trong code review và kiểm thử
+## 13. Reviewing encapsulation in code reviews and testing
 
-Khi review một class có mutable state, có thể đặt các câu hỏi sau:
+When reviewing a class with mutable state, ask the following questions:
 
-1. **Invariant của đối tượng là gì?** Mỗi field có điều kiện hợp lệ cụ thể hay không?
-2. **Có đường ghi nào bỏ qua xác thực không?** Bao gồm public/protected fields, setters, constructors, callback và mutable references đã bị lộ.
-3. **Đầu vào có được sao chép khi cần không?** Đặc biệt với arrays, collections và object mutable.
-4. **Đầu ra có làm lộ state không?** Getter trả reference sống, view của collection hay snapshot? Các phần tử bên trong có mutable không?
-5. **Mức truy cập đã nhỏ nhất đủ dùng chưa?** Tránh xuất các helper và member không thuộc API ổn định.
-6. **Package và module exports có hợp lý không?** Thư viện chỉ công khai những package được hỗ trợ chính thức.
-7. **Lớp có được thiết kế cho subclass không?** Nếu có, protected API và các override points có bảo toàn invariant không?
-8. **Trạng thái có được chia sẻ giữa nhiều luồng không?** Các bước kiểm tra và cập nhật có atomic theo nhu cầu nghiệp vụ không?
-9. **Có kiểm tra các trường hợp lỗi không?** Giá trị âm, null, dữ liệu không hợp lệ, overflow, thao tác sai trạng thái và các tình huống tranh chấp đồng thời.
+1. **What are the object's invariants?** Does each field have specific validity conditions?
+2. **Are there any write paths bypassing validation?** Including public/protected fields, setters, constructors, callbacks, and exposed mutable references.
+3. **Are inputs copied when necessary?** Especially for arrays, collections, and mutable objects.
+4. **Do outputs leak state?** Do getters return live references, collection views, or snapshots? Are the inner elements mutable?
+5. **Are access levels as narrow as practical?** Avoid exposing helpers and members outside the stable API.
+6. **Are package and module exports reasonable?** Libraries should expose only officially supported packages.
+7. **Is the class designed for subclassing?** If so, do protected APIs and override points preserve invariants?
+8. **Is state shared across multiple threads?** Are check and update steps atomic according to business needs?
+9. **Are failure cases tested?** Negative values, nulls, invalid data, overflow, invalid state transitions, and concurrent contention scenarios.
 
-Để kiểm tra `Wallet`, nên có những trường hợp: không tạo được số dư đầu âm; không nạp/rút số tiền không dương; không rút vượt số dư; số dư sau chuỗi thao tác đúng; nạp gây tràn `long` phải ném lỗi mà không sửa số dư. Các trường hợp truy cập private field từ lớp khác được trình biên dịch kiểm tra, còn invariant runtime cần kiểm thử hành vi.
+To test `Wallet`, include cases for: cannot create with negative opening balance; cannot deposit/withdraw non-positive amounts; cannot withdraw beyond balance; balance is accurate after a sequence of operations; and a deposit causing `long` overflow must throw an error without altering the balance. Attempts to access private fields from another class are caught by the compiler, while runtime invariants require behavioral tests.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Đóng gói hiệu quả bắt đầu từ **invariant của đối tượng**. Access modifiers giúp kiểm soát mã Java nào nhìn thấy type/member, còn phương thức nghiệp vụ, kiểm tra đầu vào và defensive copy giúp trạng thái không bị sửa trái phép qua các API hợp lệ.
+Effective encapsulation starts with **object invariants**. Access modifiers govern which Java code can see types/members, while business methods, input validation, and defensive copies prevent state from being illegally mutated through valid APIs.
 
-Trong Java 27, hãy ưu tiên `private` cho mutable fields, package-private cho helper nội bộ, `protected` khi có nhu cầu thiết kế kế thừa rõ ràng và `public` cho hợp đồng cần hỗ trợ. Kết hợp `final`, class bất biến hoặc record khi phù hợp, đồng thời nhớ rằng bất biến nông và thread safety là các vấn đề riêng. Với ứng dụng theo JPMS, `exports` và `opens` bổ sung ranh giới giữa các module.
+In Java 27, prefer `private` for mutable fields, package-private for internal helpers, `protected` when there is a clear inheritance design need, and `public` for supported contracts. Combine `final`, immutable classes, or records when fitting, while remembering that shallow immutability and thread safety are separate concerns. For JPMS-based applications, `exports` and `opens` add boundaries between modules.
 
-Mục tiêu của encapsulation là khiến **mọi trạng thái có thể quan sát được đều được tạo ra qua những chuyển đổi hợp lệ**, đồng thời giữ đủ tự do thay đổi cách triển khai mà không phá vỡ hợp đồng với mã gọi.
+The goal of encapsulation is to ensure **every observable state is produced only through valid transitions**, while retaining enough freedom to change internal implementations without breaking caller contracts.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — Chapter 6: Names, mục 6.6 Access Control](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.6) — các mức truy cập, package-private và giới hạn `protected`.
-- [Java Language Specification, Java SE 27 — Chapter 8: Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html) — class modifiers, fields, constructors, inheritance, nested classes và record.
-- [Java Language Specification, Java SE 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html) — khai báo và khả năng truy cập package/module.
-- [List (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html) — `List.copyOf`, unmodifiable collections và giới hạn shallow immutability.
-- [Record (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html) — record components, constructor, accessors và shallow immutability.
+- [Java Language Specification, Java SE 27 — Chapter 6: Names, Section 6.6 Access Control](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.6) — access levels, package-private, and `protected` limits.
+- [Java Language Specification, Java SE 27 — Chapter 8: Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html) — class modifiers, fields, constructors, inheritance, nested classes, and records.
+- [Java Language Specification, Java SE 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html) — package/module declarations and accessibility.
+- [List (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html) — `List.copyOf`, unmodifiable collections, and shallow immutability limits.
+- [Record (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html) — record components, constructors, accessors, and shallow immutability.
 - [Objects (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html) — `Objects.requireNonNull`.
-- [Math (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — phép toán kiểm tra overflow bằng `Math.addExact`.
+- [Math (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — overflow-checked arithmetic via `Math.addExact`.

@@ -1,23 +1,23 @@
-# Giá trị `String`, tính bất biến và cơ chế `intern` (Java 15+)
+# `String` Values, Immutability, and the `intern` Mechanism (Java 15+)
 
-> **Ngữ cảnh:** Bài học thuộc chủ đề **Cú pháp text block**. Text block làm cho chuỗi nhiều dòng dễ đọc hơn, nhưng giá trị tạo ra vẫn là `java.lang.String` thông thường. Nội dung dưới đây tập trung vào ngữ nghĩa giá trị, tính bất biến và string pool; các quy tắc này vẫn áp dụng trên Java hiện đại.
+> **Context:** This lesson belongs to the **Text block syntax** topic. Text blocks make multi-line strings easier to read, yet the value produced is still an ordinary `java.lang.String`. The content below focuses on value semantics, immutability, and the string pool; these rules continue to apply in modern Java.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích giá trị của một `String`, kể cả khoảng trắng và ký tự xuống dòng trong text block.
-2. Phân biệt so sánh **nội dung** bằng `equals()` với so sánh **tham chiếu** bằng `==`.
-3. Hiểu tại sao một `String` bất biến dù biến chứa nó có thể nhận giá trị mới.
-4. Giải thích string pool, chuỗi hằng tại thời điểm biên dịch và kết quả của `intern()`.
-5. Tránh các lỗi thường gặp khi xử lý text block, so sánh chuỗi hoặc cố gắng tối ưu bằng `intern()`.
+After this lesson, you will be able to:
+1. Explain the value of a `String`, including whitespace and newline characters in a text block.
+2. Distinguish **content** comparison using `equals()` from **reference** comparison using `==`.
+3. Understand why a `String` is immutable even though a variable holding it can receive a new value.
+4. Explain the string pool, compile-time constant strings, and the result of `intern()`.
+5. Avoid common mistakes when working with text blocks, comparing strings, or trying to optimize with `intern()`.
 
-## 1. Giá trị `String` là gì?
+## 1. What Is a `String` Value?
 
-`String` biểu diễn một **chuỗi ký tự bất biến**. Về mặt API, độ dài và các phương thức như `charAt()` được xác định theo các *đơn vị mã UTF-16* (UTF-16 code units). Điều này mô tả cách API biểu diễn chuỗi, không buộc một JVM phải lưu đối tượng trong bộ nhớ theo một cấu trúc nội bộ cố định.
+`String` represents an **immutable sequence of characters**. At the API level, length and methods such as `charAt()` are defined in terms of *UTF-16 code units*. This describes how the API models strings and does not force a JVM to store objects in memory using one fixed internal representation.
 
-Giá trị chuỗi bao gồm **từng ký tự chính xác**: chữ cái, dấu cách, tab, dấu tiếng Việt và ký tự xuống dòng. Vì vậy, hai chuỗi trông giống nhau trong giao diện vẫn có thể khác giá trị nếu một chuỗi có khoảng trắng hoặc newline thừa.
+A string value includes **every exact character**: letters, spaces, tabs, Vietnamese diacritics, and newline characters. Thus, two strings that look identical in a UI can still differ in value if one has extra whitespace or newlines.
 
-Trong Java 15 trở lên, hai cú pháp dưới đây đều có kiểu `String`:
+In Java 15 and later, both syntaxes below have type `String`:
 
 ~~~java
 String oneLine = "Xin chào";
@@ -27,13 +27,13 @@ String manyLines = """
     """;
 ~~~
 
-Text block **không phải** một kiểu dữ liệu hay đối tượng đặc biệt. Nó là một cách viết literal `String`, tiện cho SQL, JSON, HTML, thông báo nhiều dòng và các văn bản nhiều dòng khác. Các phương thức `equals()`, `length()`, `replace()`, `intern()` hoạt động trên text block như với chuỗi viết bằng dấu ngoặc kép thông thường.
+A text block is **not** a special data type or object. It is a form of `String` literal, convenient for SQL, JSON, HTML, multi-line messages, and other multi-line text. Methods such as `equals()`, `length()`, `replace()`, and `intern()` operate on text blocks just as they do on strings written with regular double quotes.
 
-### 1.1. Text block và giá trị ký tự chính xác
+### 1.1. Text Blocks and Exact Character Values
 
-Ví dụ độc lập sau chạy trên **Java 17+** và vẫn đúng với Java hiện đại.
+The following standalone example runs on **Java 17+** and remains valid in modern Java.
 
-**Tệp `TextBlockValueDemo.java`**
+**File `TextBlockValueDemo.java`**
 
 ~~~java
 public class TextBlockValueDemo {
@@ -59,14 +59,14 @@ public class TextBlockValueDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 TextBlockValueDemo.java
 java TextBlockValueDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 true
@@ -75,15 +75,15 @@ true
 true
 ~~~
 
-Giải thích:
-- Dấu mở `"""` phải được theo sau bởi dấu xuống dòng trong mã nguồn. Dấu xuống dòng ngay sau dấu mở **không tự trở thành ký tự đầu tiên** của giá trị.
-- Với dấu đóng nằm trên một dòng riêng như `block`, giá trị chứa newline cuối cùng, tương đương `"user=Lan\nlevel=15\n"`.
-- Với dấu đóng ngay sau `level=15`, giá trị không có newline cuối cùng.
-- Kết quả `block == escaped` là `true` vì **cả hai đều là literal `String`** có cùng nội dung và được intern. Đây là quy tắc dành cho literal, **không phải** lý do để dùng `==` so sánh chuỗi nói chung.
+Explanation:
+- The opening delimiter `"""` must be followed by a line terminator in source code. The newline immediately after the opening delimiter **does not become the first character** of the value.
+- With the closing delimiter on its own line as in `block`, the value contains a trailing newline, equivalent to `"user=Lan\nlevel=15\n"`.
+- With the closing delimiter immediately after `level=15`, the value has no trailing newline.
+- `block == escaped` evaluates to `true` because **both are `String` literals** with identical content and are interned. This is a rule for literals, **not** a reason to use `==` for string comparison in general.
 
-Khi xác định giá trị text block, Java xử lý theo thứ tự: **chuẩn hóa CR/CRLF thành LF (`\n`)**, **bỏ khoảng trắng thụt lề phụ và trailing whitespace không cần thiết**, sau đó **diễn giải escape sequence**. Vì thế không nên suy ra giá trị bằng cách nhìn các khoảng trắng trong editor mà bỏ qua quy tắc text block.
+When determining a text block's value, Java processes it in order: **normalize CR/CRLF to LF (`\n`)**, **strip incidental indentation and unnecessary trailing whitespace**, and then **interpret escape sequences**. Therefore, do not deduce the value simply by looking at spaces in your editor while ignoring text block rules.
 
-Nếu cần giữ **dấu cách cuối dòng** trong text block, có thể dùng `\s` (escape biểu diễn một space). Ví dụ dưới đây là một đoạn mã nằm trong phương thức Java:
+If you need to preserve a **trailing space** in a text block, you can use `\s` (an escape representing a single space). The snippet below is a code fragment inside a Java method:
 
 ~~~java
 String withTrailingSpace = """
@@ -94,13 +94,13 @@ String withTrailingSpace = """
 System.out.println(withTrailingSpace.equals("A \nB\n")); // true
 ~~~
 
-Dấu `\s` được diễn giải sau bước loại bỏ trailing whitespace nên space đó được giữ lại. Nếu cần giữ chính xác khoảng trắng hoặc cách xuống dòng vì yêu cầu giao thức, hãy kiểm tra giá trị bằng `equals()` hay test thay vì chỉ đọc mã nguồn.
+`\s` is interpreted after the trailing-whitespace stripping step, so that space is preserved. When exact whitespace or line breaks must be preserved for protocol requirements, verify the value with `equals()` or tests rather than just reading the source code.
 
-## 2. Tính bất biến (*immutability*) của `String`
+## 2. `String` Immutability
 
-Một khi đối tượng `String` đã được tạo, **nội dung của đối tượng không thể bị sửa tại chỗ** qua API công khai. Các thao tác thay đổi nội dung như `concat()`, `replace()`, `substring()`, `strip()` hay `toUpperCase()` trả về một giá trị `String`; đối tượng ban đầu vẫn giữ nguyên. Tùy đầu vào, một phương thức có thể trả về chính đối tượng cũ nếu giá trị không đổi; vì vậy cũng không nên khẳng định mọi lần gọi đều cấp phát đối tượng mới.
+Once a `String` object is created, **the object's content cannot be modified in place** through the public API. Operations that alter content—such as `concat()`, `replace()`, `substring()`, `strip()`, or `toUpperCase()`—return a `String` value; the original object remains unchanged. Depending on the input, a method may return the existing object itself if the value does not change; thus, you should not claim every call allocates a new object.
 
-**Tệp `ImmutableStringDemo.java`**
+**File `ImmutableStringDemo.java`**
 
 ~~~java
 import java.util.Locale;
@@ -126,14 +126,14 @@ public class ImmutableStringDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 ImmutableStringDemo.java
 java ImmutableStringDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 Java
@@ -143,54 +143,54 @@ true
 true
 ~~~
 
-`formatted()` thay thế tham số trong **chuỗi kết quả**, không sửa text block `template`. Đây là lý do có thể tái sử dụng một template an toàn cho nhiều dữ liệu.
+`formatted()` substitutes arguments in the **resulting string**, without modifying the `template` text block. This is why a single template can be safely reused across different data.
 
-**Phân biệt đối tượng và biến tham chiếu:**
+**Distinguishing objects from reference variables:**
 
 ~~~java
 String name = "Lan";
-name = name + " Anh"; // biến name trỏ sang giá trị mới
+name = name + " Anh"; // variable name now points to a new value
 ~~~
 
-Biến `name` được gán lại, nhưng đối tượng `String` chứa `"Lan"` không bị chỉnh sửa. Từ khóa `final` chỉ hạn chế **gán lại biến** (nếu có); tính bất biến là đặc tính của **đối tượng `String`**, kể cả khi biến không có `final`.
+The variable `name` is reassigned, but the `String` object containing `"Lan"` is not modified. The `final` keyword (if used) only restricts **reassigning the variable**; immutability is a property of the **`String` object**, even when the variable is not `final`.
 
-Tính bất biến giúp chuỗi dễ chia sẻ giữa nhiều nơi dùng, thích hợp làm khóa `HashMap` hoặc `HashSet` (với `equals()`/`hashCode()` ổn định), đồng thời làm cho việc dùng literal chung trong string pool an toàn.
+Immutability makes strings easy to share across many places, suitable as keys in `HashMap` or `HashSet` (with stable `equals()`/`hashCode()`), and makes sharing literals in the string pool safe.
 
-Khi xây dựng một chuỗi từ rất nhiều mảnh trong vòng lặp, `StringBuilder` là lựa chọn phù hợp để tích lũy nội dung có thể thay đổi, rồi gọi `toString()` để lấy `String` cuối cùng. Không cần thay mọi phép nối `+` đơn giản bằng `StringBuilder`; trình biên dịch/JVM hiện đại có các tối ưu cho nối chuỗi thông thường.
+When building a string from many pieces in a loop, `StringBuilder` is the right choice for accumulating mutable content, then calling `toString()` to obtain the final `String`. There is no need to replace every simple `+` concatenation with `StringBuilder`; modern compilers and JVMs optimize ordinary string concatenation.
 
-## 3. So sánh **giá trị** khác so sánh **tham chiếu**
+## 3. Comparing **Values** vs. Comparing **References**
 
-| Cách so sánh | Câu hỏi được trả lời | Dùng khi nào |
+| Comparison | Question Answered | When to Use |
 | --- | --- | --- |
-| `a.equals(b)` | Hai chuỗi có **cùng nội dung** không? | Mặc định khi kiểm tra dữ liệu chuỗi; `a` phải khác `null`. |
-| `java.util.Objects.equals(a, b)` | Nội dung bằng nhau, và xử lý được `null`? | Khi một hoặc cả hai biến có thể `null`. |
-| `a == b` | Hai tham chiếu có trỏ tới **đúng cùng đối tượng** không? | Khi thực sự cần biết danh tính đối tượng, hoặc đang minh họa cơ chế intern. |
+| `a.equals(b)` | Do the two strings have the **same content**? | Default when checking string data; `a` must not be `null`. |
+| `java.util.Objects.equals(a, b)` | Is the content equal, while handling `null`? | When one or both variables might be `null`. |
+| `a == b` | Do the two references point to the **exact same object**? | When you genuinely need object identity, or when demonstrating interning. |
 
-Ví dụ `new String("Java")` tạo ra một đối tượng `String` mới có **cùng nội dung** với literal `"Java"`. Vì vậy `equals()` có thể là `true` trong khi `==` là `false`.
+For example, `new String("Java")` creates a new `String` object with the **same content** as the literal `"Java"`. Therefore, `equals()` can be `true` while `==` is `false`.
 
-**Quy tắc thực hành:** So sánh tên, mã, câu lệnh SQL, nội dung JSON hay kết quả text block bằng `equals()` (hoặc `Objects.equals()` khi có thể `null`). Việc `==` ngẫu nhiên cho kết quả mong muốn trên hai literal không khiến nó trở thành phép so sánh nội dung.
+**Practical rule:** Compare names, codes, SQL statements, JSON content, or text block results using `equals()` (or `Objects.equals()` when `null` is possible). The fact that `==` happens to give the expected result on two literals does not make it a content-comparison operator.
 
-### Lưu ý về Unicode
+### Note on Unicode
 
-`length()` trả về số *UTF-16 code units*, không nhất thiết là số ký tự người dùng nhìn thấy. Ví dụ `"🙂".length()` bằng `2` trong khi `"🙂".codePointCount(0, "🙂".length())` bằng `1`. Ngoài ra, ký tự dựng sẵn và tổ hợp dấu có thể trông giống nhau nhưng khác chuỗi đơn vị mã; `equals()` không tự chuẩn hóa Unicode. Nếu ứng dụng cần so sánh các dạng Unicode tương đương, hãy xác định quy tắc chuẩn hóa phù hợp trước khi so sánh.
+`length()` returns the number of *UTF-16 code units*, which is not necessarily the number of user-perceived characters. For instance, `"🙂".length()` is `2`, whereas `"🙂".codePointCount(0, "🙂".length())` is `1`. Furthermore, precomposed characters and combining mark sequences can look identical while having different sequences of code units; `equals()` does not perform Unicode normalization automatically. If an application needs to compare canonically equivalent Unicode forms, define an appropriate normalization step before comparing.
 
-## 4. String pool và `intern()`
+## 4. The String Pool and `intern()`
 
-Java duy trì một **pool các chuỗi chuẩn hóa theo nội dung** (canonical strings). Các chuỗi literal và các biểu thức chuỗi hằng tại thời điểm biên dịch được intern tự động. Gọi `s.intern()` sẽ trả về tham chiếu đến đối tượng đại diện cho **giá trị** `s` trong pool:
-- Nếu pool đã chứa một chuỗi bằng `s` theo `equals()`, trả về tham chiếu trong pool.
-- Nếu chưa có, một chuỗi cùng giá trị được đưa vào pool theo hợp đồng API của `intern()`, rồi trả về tham chiếu chuẩn đó.
-- Với hai chuỗi khác `null`, `s.intern() == t.intern()` đúng khi và chỉ khi `s.equals(t)` đúng.
-- Gọi `intern()` **không thay đổi nội dung** chuỗi và không tự gán lại biến; muốn dùng tham chiếu chuẩn phải lưu giá trị trả về khi cần.
+Java maintains a **pool of strings canonicalized by content** (canonical strings). String literals and compile-time constant string expressions are interned automatically. Calling `s.intern()` returns a reference to the object representing the **value** `s` in the pool:
+- If the pool already contains a string equal to `s` according to `equals()`, the reference from the pool is returned.
+- Otherwise, a string with that value is added to the pool according to the `intern()` API contract, and that canonical reference is returned.
+- For any two non-`null` strings, `s.intern() == t.intern()` is true if and only if `s.equals(t)` is true.
+- Calling `intern()` **does not alter the content** of the string and does not automatically reassign the variable; to use the canonical reference, store the return value where needed.
 
-Phân biệt:
-- **Literal:** `"Java"` hay text block `"""..."""`; được intern theo quy tắc ngôn ngữ.
-- **Biểu thức hằng lúc biên dịch:** `"Ja" + "va"` được gộp thành giá trị hằng `"Java"` và intern.
-- **Giá trị tạo lúc chạy:** Nối một biến thường, gọi `formatted()`, `substring()` hoặc đọc dữ liệu đầu vào; **không có bảo đảm** chúng tự dùng cùng tham chiếu với literal có cùng nội dung.
-- **`new String("Java")`:** yêu cầu tạo đối tượng riêng, dù nội dung trùng literal trong pool.
+Distinctions:
+- **Literals:** `"Java"` or a text block `"""..."""`; interned per language rules.
+- **Compile-time constant expressions:** `"Ja" + "va"` is folded into the constant value `"Java"` and interned.
+- **Runtime-created values:** Concatenating a non-constant variable, calling `formatted()`, `substring()`, or reading input; there is **no guarantee** they share a reference with a literal of the same content.
+- **`new String("Java")`:** explicitly requests a separate object, even when its content matches a literal in the pool.
 
-### 4.1. Ví dụ kiểm tra danh tính và `intern()`
+### 4.1. Example Checking Identity and `intern()`
 
-**Tệp `StringInternDemo.java`**
+**File `StringInternDemo.java`**
 
 ~~~java
 public class StringInternDemo {
@@ -199,7 +199,7 @@ public class StringInternDemo {
         String sameLiteral = "Java";
         String compileTime = "Ja" + "va";
 
-        String suffix = "va"; // không phải biến hằng final
+        String suffix = "va"; // not a final constant variable
         String runtime = "Ja" + suffix;
         String created = new String("Java");
 
@@ -214,14 +214,14 @@ public class StringInternDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 StringInternDemo.java
 java StringInternDemo
 ~~~
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ~~~text
 true
@@ -233,47 +233,47 @@ true
 true
 ~~~
 
-Giải thích từng nhóm:
-1. `literal` và `sameLiteral` cùng tham chiếu vì đều là literal `"Java"` đã intern.
-2. `compileTime` cũng dùng tham chiếu chuẩn vì `"Ja" + "va"` là biểu thức hằng tại thời điểm biên dịch.
-3. `runtime` được tạo từ phép nối lúc chạy do `suffix` là biến thường: cùng giá trị nhưng khác tham chiếu với `literal`. `created` cũng là đối tượng riêng do có `new String(...)`.
-4. `created.intern()` và `runtime.intern()` trả về chuỗi chuẩn của giá trị `"Java"`; vì vậy so sánh `==` giữa **các kết quả intern** có thể đúng. Tuy nhiên trong nghiệp vụ, chỉ cần `literal.equals(runtime)`.
+Group-by-group explanation:
+1. `literal` and `sameLiteral` share the same reference because both are the interned literal `"Java"`.
+2. `compileTime` also uses the canonical reference because `"Ja" + "va"` is a compile-time constant expression.
+3. `runtime` is created by runtime concatenation because `suffix` is a regular variable: same value, different reference from `literal`. `created` is also a separate object due to `new String(...)`.
+4. `created.intern()` and `runtime.intern()` return the canonical string for `"Java"`; hence `==` between **interned results** can be true. In business logic, however, `literal.equals(runtime)` is all you need.
 
-**Chi tiết dễ nhầm:** Nếu viết `final String suffix = "va";` và dùng `"Ja" + suffix` thì `suffix` có thể là một *constant variable* theo quy tắc Java, khiến cả biểu thức được tính lúc biên dịch. Từ khóa `final` riêng lẻ chưa đủ cho mọi giá trị; điều kiện là kiểu nguyên thủy hoặc `String`, có khởi tạo bằng biểu thức hằng và đáp ứng định nghĩa constant variable.
+**Subtle detail:** If you write `final String suffix = "va";` and use `"Ja" + suffix`, `suffix` can qualify as a *constant variable* under Java rules, causing the whole expression to be evaluated at compile time. The `final` keyword alone is not sufficient for every value; the requirement is a primitive type or `String`, initialized with a constant expression, satisfying the definition of a constant variable.
 
-### 4.2. Text block có được intern không?
+### 4.2. Are Text Blocks Interned?
 
-**Có.** Text block là một `String` literal nên cùng tuân theo quy tắc interning như literal trong ngoặc kép. Sau khi Java chuẩn hóa xuống dòng, loại bỏ khoảng trắng phụ và diễn giải escape, **giá trị thực sự** mới quyết định hai literal có cùng nội dung hay không.
+**Yes.** A text block is a `String` literal, so it follows the same interning rules as double-quoted literals. After Java normalizes line endings, strips incidental whitespace, and interprets escapes, the **actual resulting value** determines whether two literals have identical content.
 
-Ví dụ `block == escaped` trong `TextBlockValueDemo` là `true` vì giá trị chính xác của cả hai literal giống nhau. Nếu text block thiếu hoặc thêm một `\n`, một dấu cách, hoặc khác ký tự Unicode, giá trị không còn bằng nhau. Ngược lại, việc gọi `formatted()` trên text block là một **phép xử lý lúc chạy**; kết quả có thể bằng một literal về nội dung nhưng **không có bảo đảm** cùng tham chiếu nếu chưa gọi `intern()`.
+In `TextBlockValueDemo`, `block == escaped` is `true` because the exact values of both literals are identical. If the text block adds or omits even one `\n`, one space, or a Unicode character, the values are no longer equal. Conversely, calling `formatted()` on a text block is a **runtime operation**; the result may equal a literal in content, but there is **no guarantee** of sharing the same reference without calling `intern()`.
 
-Phân biệt thêm: **constant pool trong tệp `.class`** là cấu trúc mô tả hằng và tham chiếu của class; **string pool/interning** là cơ chế cung cấp các tham chiếu `String` chuẩn tại runtime. Chúng liên quan nhau nhưng không phải cùng một khái niệm, và cách JVM lưu trữ nội bộ có thể thay đổi giữa các bản triển khai.
+Further distinction: the **constant pool in a `.class` file** is the structure describing a class's constants and symbolic references; the **string pool/interning** is the mechanism providing canonical `String` references at runtime. They are related, but they are not the same concept, and internal JVM storage details may vary across implementations.
 
-## 5. Có nên tự gọi `intern()` để tiết kiệm bộ nhớ?
+## 5. Should You Manually Call `intern()` to Save Memory?
 
-Không dùng `intern()` như một thói quen cho mọi chuỗi:
-- Intern có chi phí tra cứu/quản lý pool và có thể ảnh hưởng đến thời gian chạy hoặc bộ nhớ.
-- Nó chỉ đáng cân nhắc nếu chương trình xử lý số lượng lớn **giá trị lặp lại**, và đo đạc thực tế chứng minh chi phí tổng thể được cải thiện.
-- Pool không thay thế cấu trúc dữ liệu chuyên dụng, cache có giới hạn, hay các chiến lược quản lý vòng đời dữ liệu.
-- Không dựa vào địa chỉ bộ nhớ, chi tiết vùng heap, hay cách thu gom chuỗi của một JVM cụ thể để chứng minh tính đúng đắn của ứng dụng.
+Do not call `intern()` habitually for every string:
+- Interning incurs pool lookup/management overhead and can affect runtime performance or memory usage.
+- It is only worth considering if a program processes a large volume of **repeated values** and real profiling proves overall cost improves.
+- The pool is not a substitute for dedicated data structures, bounded caches, or lifecycle management strategies.
+- Do not rely on memory addresses, heap regions, or how a specific JVM garbage-collects strings to prove application correctness.
 
-Trong hầu hết mã ứng dụng, hãy ưu tiên `equals()` và các collection có hợp đồng so sánh giá trị. `intern()` chủ yếu hữu ích khi hiểu/điều tra danh tính literal, hoặc trong một tối ưu đã được đo kiểm.
+In most application code, prefer `equals()` and collections with value-based equality contracts. `intern()` is mainly useful when understanding or investigating literal identity, or in a measured optimization.
 
-## 6. Những lỗi phổ biến và cách sửa
+## 6. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| Dùng `input == "yes"` để kiểm tra giá trị | `input` có thể được tạo lúc chạy, khác đối tượng literal | `"yes".equals(input)` |
-| Nghĩ `text.replace("a", "b")` sửa `text` | `String` bất biến; kết quả có thể bị bỏ qua | `text = text.replace("a", "b");` |
-| Dùng text block và quên newline cuối | Dấu đóng nằm trên dòng riêng thường tạo `\n` cuối | Dự đoán/kiểm tra chính xác bằng `equals()` |
-| Giả định thụt lề trong source được giữ nguyên | Text block loại bỏ thụt lề phụ | Viết test hoặc điều chỉnh text block theo giá trị cần lưu |
-| Nghĩ `intern()` làm biến gốc tự trỏ vào pool | Nó trả về một tham chiếu, không tự gán lại biến | `String canonical = value.intern();` khi có lý do rõ ràng |
-| Gọi `intern()` để thay thế `equals()` | Pool có chi phí và không cần cho kiểm tra nội dung | Dùng `equals()` cho logic ứng dụng |
-| Cho rằng `length()` là số ký tự hiển thị | `length()` tính UTF-16 code units | Dùng API code point khi bài toán cần, lưu ý grapheme phức tạp hơn |
+| Using `input == "yes"` to check a value | `input` may be created at runtime, a different object from the literal | `"yes".equals(input)` |
+| Thinking `text.replace("a", "b")` mutates `text` | `String` is immutable; the returned result is ignored | `text = text.replace("a", "b");` |
+| Using a text block and forgetting the trailing newline | A closing delimiter on its own line usually produces a trailing `\n` | Predict and verify accurately with `equals()` |
+| Assuming source indentation is preserved | Text blocks strip incidental indentation | Write tests or adjust the text block to match the desired value |
+| Thinking `intern()` makes the original variable point into the pool | It returns a reference; it does not reassign the variable | `String canonical = value.intern();` when there is a clear reason |
+| Calling `intern()` instead of `equals()` | The pool has overhead and is unnecessary for content checks | Use `equals()` for application logic |
+| Assuming `length()` is the number of visible characters | `length()` counts UTF-16 code units | Use code point APIs when needed, noting grapheme clusters are more complex |
 
-## 7. Tự kiểm tra hiểu bài
+## 7. Self-Check
 
-**Câu 1.** Hai giá trị dưới đây có bằng nhau không?
+**Question 1.** Are the two values below equal?
 
 ~~~java
 String a = """
@@ -283,34 +283,34 @@ String a = """
 String b = "A\nB";
 ~~~
 
-**Đáp án:** Không. `a` là `"A\nB\n"`; `b` là `"A\nB"`. Dùng `a.equals(b)` nhận `false`.
+**Answer:** No. `a` is `"A\nB\n"`; `b` is `"A\nB"`. `a.equals(b)` returns `false`.
 
-**Câu 2.** Vì sao `"ab" == "a" + "b"` là `true` trong ví dụ literal, nhưng không nên dùng `==` cho hai chuỗi người dùng nhập?
+**Question 2.** Why is `"ab" == "a" + "b"` `true` in a literal example, yet you should not use `==` for two strings entered by a user?
 
-**Đáp án:** `"a" + "b"` là biểu thức hằng được gộp lúc biên dịch và intern; đầu vào tại runtime không có bảo đảm tham chiếu tới cùng đối tượng dù cùng giá trị. Dùng `equals()`.
+**Answer:** `"a" + "b"` is a constant expression folded at compile time and interned; runtime input has no guarantee of referencing the same object even when values match. Use `equals()`.
 
-**Câu 3.** Sau đoạn dưới, `s` có còn giá trị `"Java"` không?
+**Question 3.** After the snippet below, does `s` still have the value `"Java"`?
 
 ~~~java
 String s = "Java";
 s.toUpperCase(java.util.Locale.ROOT);
 ~~~
 
-**Đáp án:** Có. Giá trị trả về của `toUpperCase()` bị bỏ qua; `s` vẫn tham chiếu giá trị `"Java"`.
+**Answer:** Yes. The return value of `toUpperCase()` is discarded; `s` still references the value `"Java"`.
 
-**Câu 4.** Với `String x = new String("ok");`, điều gì khác nhau giữa `x.equals("ok")` và `x.intern() == "ok"`?
+**Question 4.** Given `String x = new String("ok");`, what is the difference between `x.equals("ok")` and `x.intern() == "ok"`?
 
-**Đáp án:** Cả hai đều `true` trong trường hợp này, nhưng phép đầu kiểm tra giá trị trực tiếp, phép sau so sánh hai tham chiếu chuẩn sau khi interning. Ưu tiên phép đầu trong nghiệp vụ.
+**Answer:** Both evaluate to `true` here, but the first checks content directly, while the second compares two canonical references after interning. Prefer the first in application code.
 
-## 8. Ghi nhớ khi áp dụng
+## 8. Key Takeaways
 
-1. Text block và chuỗi trong ngoặc kép tạo ra cùng kiểu **`String`**; giá trị gồm chính xác các ký tự sau xử lý khoảng trắng, newline và escape.
-2. **`String` bất biến**; các phép biến đổi tạo ra giá trị kết quả, không thay đổi nội dung đối tượng cũ.
-3. **`equals()`** là lựa chọn mặc định để so sánh nội dung. **`==`** so sánh danh tính tham chiếu.
-4. Literal và biểu thức hằng được **intern tự động**; `intern()` cung cấp tham chiếu chuẩn theo giá trị nhưng không nên lạm dụng cho ứng dụng.
-5. Với text block, **newline cuối và thụt lề** có thể làm thay đổi kết quả `equals()` và cả sự trùng tham chiếu sau intern.
+1. Both text blocks and double-quoted strings produce the same type **`String`**; the value consists of the exact characters after whitespace, newline, and escape processing.
+2. **`String` is immutable**; transformations return a resulting value without altering the original object's content.
+3. **`equals()`** is the default choice for content comparison. **`==`** compares reference identity.
+4. Literals and constant expressions are **interned automatically**; `intern()` provides a canonical reference by value, but should not be overused in applications.
+5. With text blocks, **trailing newlines and indentation** can change both `equals()` results and reference sharing after interning.
 
-**Tài liệu chính thức để tra cứu:**
+**Official reference documentation:**
 - [Java Language Specification – Text Blocks (`3.10.6)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6)
 - [Oracle – Text Blocks](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html)
-- [Java API – String, equals và intern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html)
+- [Java API – String, equals, and intern](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html)

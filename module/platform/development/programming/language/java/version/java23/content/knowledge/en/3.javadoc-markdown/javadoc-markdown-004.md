@@ -1,179 +1,179 @@
-# Loại bỏ thụt lề chung và giữ khoảng trắng có ý nghĩa
+# Stripping Common Indentation and Preserving Meaningful Whitespace
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Bài này thuộc chương **Javadoc Markdown** của module `JAVA_VERSION_JAVA23`, tập trung vào **cách công cụ `javadoc` chuẩn hóa khoảng trắng đầu dòng nhưng vẫn bảo toàn khoảng trắng có ngữ nghĩa** trong documentation comments bắt đầu bằng `///`. Đây không đơn thuần là chỉnh cho đẹp: indentation và trailing spaces có thể biến một đoạn văn thành code block, thay đổi cấp danh sách hoặc tạo ngắt dòng trong HTML.
+This lesson belongs to the **Javadoc Markdown** chapter of module `JAVA_VERSION_JAVA23`, focusing on **how the `javadoc` tool normalizes leading whitespace while preserving semantically meaningful whitespace** in documentation comments beginning with `///`. This is not merely cosmetic: indentation and trailing spaces can turn a paragraph into a code block, alter list nesting levels, or create line breaks in HTML.
 
-Sau bài học bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **ba bước xử lý** nội dung chú thích `///` và xác định lề chung trên **những dòng không rỗng**.
-2. Phân biệt **lề Java trước dấu `///`** với **lề Markdown sau dấu `///`**.
-3. Chứng minh việc bỏ lề chung vẫn giữ các lề **tương đối** để hiển thị code block, danh sách con và phần diễn giải tiếp dòng.
-4. Hiểu vì sao **hai dấu cách cuối dòng** (trailing spaces) có thể có nghĩa trong CommonMark và vì sao `trim()` có thể phá tài liệu.
-5. Viết các dòng trống đúng cú pháp `///` để không tách documentation comment thành hai nhóm độc lập.
-6. Tạo Javadoc HTML bằng JDK 23 hoặc JDK mới được hỗ trợ, kiểm chứng kết quả hiển thị, và đưa kiểm tra whitespace vào code review/CI.
+1. Explain the **three processing steps** for `///` comment content and determine the common indentation across **non-empty lines**.
+2. Distinguish **Java indentation before `///`** from **Markdown indentation after `///`**.
+3. Demonstrate how stripping common indentation still preserves **relative** indentation for displaying code blocks, sublists, and list continuation text.
+4. Understand why **two trailing spaces** can carry meaning in CommonMark and why `trim()` can break documentation.
+5. Write blank lines using proper `///` syntax so a documentation comment is not split into two independent groups.
+6. Generate Javadoc HTML using JDK 23 or a supported newer JDK, verify the rendered output, and incorporate whitespace checks into code review/CI.
 
-> **Kiến thức còn áp dụng đến 29/11/2026:** **JEP 467 — Markdown Documentation Comments** được phát hành trong **JDK 23**, vẫn có trên JDK mới, **không phải preview** và **không cần `--enable-preview`**. Các quy tắc khử thụt lề/giữ khoảng trắng được mô tả nhất quán trong **Oracle JDK 23 Javadoc Specification** và **JDK 27 Specification**. JDK 23 là bản non-LTS đã hết chu kỳ cập nhật phổ biến; dùng nó để học trong môi trường kiểm soát, còn khi build tài liệu dự án nên ưu tiên **JDK được vendor hỗ trợ** và thử công cụ trên đúng bản được triển khai.
+> **Knowledge still valid as of 29/11/2026:** **JEP 467 — Markdown Documentation Comments** was released in **JDK 23**, remains present in newer JDKs, is **not preview**, and **does not require `--enable-preview`**. The rules for stripping common indentation and preserving whitespace are documented consistently in both the **Oracle JDK 23 Javadoc Specification** and the **JDK 27 Specification**. JDK 23 is a non-LTS release past its regular update cycle; use it for learning in a controlled environment, while for project doc builds prefer a **vendor-supported JDK** and verify tools on the exact deployed version.
 
-**Phạm vi kiến thức:** Markdown trong Javadoc dựa trên **CommonMark**, cộng hỗ trợ Javadoc tags/links và simple GFM tables. Đừng giả định mọi extension của GitHub Markdown đều được hỗ trợ hoặc mọi trình hiển thị Markdown ngoài Javadoc đều xử lý y hệt.
+**Scope of knowledge:** Markdown in Javadoc is based on **CommonMark**, plus support for Javadoc tags/links and simple GFM tables. Do not assume every GitHub Markdown extension is supported or that external Markdown viewers behave identically.
 
-## 2. Ba bước chuẩn hóa theo đặc tả
+## 2. Three Normalization Steps per the Specification
 
-Markdown documentation comment là một chuỗi **các dòng liên tiếp**, mỗi dòng bắt đầu bằng một số khoảng trắng tùy chọn rồi tới `///`. Nội dung được xác định theo thứ tự:
+A Markdown documentation comment is a sequence of **consecutive lines**, each starting with optional whitespace followed by `///`. Its content is determined in order:
 
-1. **Loại bỏ khoảng trắng trước `///` và ba dấu `/`** trên từng dòng. Đây là phần thụt lề mã nguồn Java, không phải lề văn bản.
-2. **Dịch nội dung sang trái**, xóa phần indentation **chung** cho đến khi **dòng không rỗng ít thụt lề nhất** không còn lề ở đầu. Dòng rỗng không được dùng để tìm độ lề tối thiểu.
-3. **Giữ lại khoảng trắng đầu dòng vượt lề chung và tất cả khoảng trắng cuối dòng**. Những khoảng trắng ấy có thể có ngữ nghĩa Markdown, đặc biệt code block và hard line break.
+1. **Strip whitespace before `///` and the three `/` characters** on each line. This is Java source indentation, not text indentation.
+2. **Shift content left**, removing **common** indentation until the **least-indented non-empty line** has no leading indentation. Empty lines are excluded when finding the minimum indentation.
+3. **Preserve leading whitespace beyond the common indentation and all trailing whitespace**. Those spaces can have Markdown semantics, especially code blocks and hard line breaks.
 
 ```text
-Dòng mã Java:
-  [indent của Java][///][indent của nội dung Markdown][text][trailing]
-            |        |                 |                |
-            +--------+--> bỏ ở bước 1  |                |
-                                       +-- trừ common --+
-                                               indent
-                     => giữ indent TƯƠNG ĐỐI + trailing whitespace
-                                      |
-                                      v
-                         CommonMark / Javadoc render
+Java source line:
+  [Java indent][///][Markdown content indent][text][trailing]
+        |        |               |               |
+        +--------+--> stripped   |               |
+                      in step 1  +-- minus common-+
+                                       indent
+                 => keep RELATIVE indent + trailing whitespace
+                                  |
+                                  v
+                     CommonMark / Javadoc render
 ```
 
-**Không được triển khai bằng cách `trim()` hoặc `strip()` từng dòng.** Hai phương thức đó xóa cả khoảng trắng còn mang ý nghĩa; đặc tả không yêu cầu mọi dòng sau chuẩn hóa phải dồn về cột 0.
+**Do not implement this by calling `trim()` or `strip()` on every line.** Those two methods remove spaces that still carry meaning; the specification does not require every line after normalization to be pushed to column 0.
 
-### 2.1. Lề Java khác lề nội dung
+### 2.1. Java Indentation Differs from Content Indentation
 
 ```java
 public class Receipt {
-    /// Giải thích cho field.
+    /// Explanation for the field.
     ///
     ///     int total = 42;
     int total;
 }
 ```
 
-Trên hai dòng có chữ:
+On the two lines with text:
 
-- Trước `///` có **4 dấu cách** do nằm trong class: **bỏ hết** ở bước 1.
-- Sau `///` có **1 dấu cách** ở câu giải thích và **5 dấu cách** ở câu `int total = 42;`.
-- Lề chung là **1 dấu cách**, nên nội dung sau chuẩn hóa có 0 và 4 dấu cách tương ứng.
-- Nhờ dòng `///` rỗng ở giữa, phần bốn dấu cách có thể tạo **indented code block** thay vì bị gắn vào paragraph.
+- Before `///` there are **4 spaces** from being inside the class: **all stripped** in step 1.
+- After `///` there is **1 space** on the explanation line and **5 spaces** on `int total = 42;`.
+- The common indentation is **1 space**, so normalized content has 0 and 4 spaces respectively.
+- Thanks to the empty `///` line in between, the four-space section can form an **indented code block** rather than joining the paragraph.
 
-**Không cộng 4 dấu cách lề Java với 5 dấu cách nội dung rồi cho rằng lề Markdown là 9.**
+**Do not add the 4 spaces of Java indent to the 5 spaces of content and claim Markdown indentation is 9.**
 
-### 2.2. Có thể bỏ dấu cách sau `///` nhưng đừng trộn tùy tiện
+### 2.2. Omitting the Space After `///` Is Allowed, but Avoid Arbitrary Mixing
 
 ```java
-///Không có dấu cách sau dấu slash.
+///No space after the slashes.
 class First {}
 
-/// Có một dấu cách sau dấu slash.
+/// One space after the slashes.
 class Second {}
 ```
 
-Trong nhóm một dòng, cả hai đều là documentation comments hợp lệ. Tuy nhiên, trong **một nhóm nhiều dòng**, trộn `///Text` với `/// Text` khiến độ lề ít nhất có thể thành 0, làm thay đổi phần lề còn lại của các dòng khác. Quy ước dễ review: **một dấu cách sau `///` cho dòng có chữ**, và **chỉ `///` cho dòng trống**.
+In a single-line group, both are valid documentation comments. However, in a **multi-line group**, mixing `///Text` with `/// Text` can drop the minimum indentation to 0, altering the remaining indentation of other lines. An easy-to-review convention: **one space after `///` for lines with text**, and **only `///` for blank lines**.
 
-## 3. Tính lề chung bằng ví dụ có ký hiệu trực quan
+## 3. Computing Common Indentation with Visual Markers
 
-Trong phần này, ký hiệu `·` chỉ đại diện cho **một dấu cách ASCII**, **không** dán ký hiệu ấy vào file Java thật.
+In this section, `·` represents **one ASCII space**; **do not** paste that symbol into real Java files.
 
-### 3.1. Trường hợp common indent bằng 5
+### 3.1. Case Where Common Indent Equals 5
 
-Source Java:
+Java source:
 
 ```java
 public final class Example {
-    ///     Mô tả giá trị.
+    ///     Value description.
     ///
     ///         int value = 42;
     int value;
 }
 ```
 
-Sau bước 1, loại bỏ lề Java và ba dấu slash:
+After step 1, stripping Java indentation and the three slashes:
 
 ```text
-·····Mô tả giá trị.
-<dòng trống>
+·····Value description.
+<blank line>
 ·········int value = 42;
 ```
 
-Trong những dòng **không rỗng**, lề tối thiểu là **5**. Bỏ 5 dấu cách chung, kết quả:
+Among **non-empty** lines, the minimum indent is **5**. Removing 5 common spaces yields:
 
 ```text
-Mô tả giá trị.
-<dòng trống>
+Value description.
+<blank line>
 ····int value = 42;
 ```
 
-Bốn dấu cách còn lại **không bị xóa**, vì chúng biểu thị indentation **có chủ đích**. Khi có dòng trống ngăn cách như ví dụ, CommonMark nhận diện dòng `int value = 42;` là một đoạn mã thụt lề.
+The remaining four spaces **are not removed**, because they represent **intentional** indentation. With the blank separator line as shown, CommonMark recognizes `int value = 42;` as an indented code snippet.
 
-**Điểm dễ sai:** một indented code block không thể tự chen vào và chấm dứt paragraph đang tiếp diễn. Nếu viết liền hai dòng không có ranh giới block, bốn dấu cách chưa chắc cho kết quả như mong muốn.
+**Easy mistake:** an indented code block cannot interrupt and terminate an ongoing paragraph on its own. If two lines are written consecutively without a block boundary, four spaces might not produce the expected result.
 
-### 3.2. Trường hợp lề chung bằng 0
+### 3.2. Case Where Common Indent Equals 0
 
 ```java
 public final class Mixed {
-    ///Dòng này có zero whitespace sau slash.
-    ///    Dòng này có bốn dấu cách.
+    ///This line has zero whitespace after the slashes.
+    ///    This line has four spaces.
     int n;
 }
 ```
 
-Dòng ít lề nhất có độ lề 0; vì vậy **không loại bỏ thêm dấu cách** ở bước 2. Dòng thứ hai còn đủ bốn dấu cách, nhưng việc nó là indented code hay tiếp paragraph vẫn phụ thuộc cấu trúc CommonMark.
+The least-indented line has indent 0; therefore **no additional spaces are stripped** in step 2. The second line keeps all four spaces, though whether it becomes indented code or continues the paragraph depends on CommonMark structure.
 
-### 3.3. Không xóa lề độc lập từng dòng
+### 3.3. Do Not Strip Indentation Line-by-Line Independently
 
-Nếu sau bước 1 một nhóm có các lề sau:
+Suppose after step 1 a group has these indentations:
 
-| Dòng nội dung | Lề ban đầu | Lề còn lại với common indent = 2 |
+| Content Line | Initial Indent | Remaining Indent with Common Indent = 2 |
 |---|---:|---:|
-| Câu mô tả | 2 | **0** |
-| Mục danh sách con | 4 | **2** |
-| Dòng mã | 6 | **4** |
-| Một dòng khác | 3 | **1** |
-| Dòng rỗng `///` | Không tính | Không làm giảm min |
+| Description sentence | 2 | **0** |
+| Sublist item | 4 | **2** |
+| Code line | 6 | **4** |
+| Another line | 3 | **1** |
+| Empty `///` line | Excluded | Does not lower min |
 
-Nếu dùng `line.stripLeading()` cho từng dòng, tất cả về 0, làm phẳng cấu trúc danh sách/code. Nếu dùng `line.strip()` thì còn làm biến mất trailing spaces.
+Calling `line.stripLeading()` per line reduces all of them to 0, flattening list/code hierarchy. Calling `line.strip()` also destroys trailing spaces.
 
-## 4. Khoảng trắng đầu dòng sau chuẩn hóa mang ý nghĩa gì?
+## 4. What Meaning Does Leading Whitespace Carry After Normalization?
 
-| Cấu trúc Markdown | Lề còn lại có thể quyết định điều gì? | Lưu ý |
+| Markdown Construct | What Can Remaining Indent Determine? | Notes |
 |---|---|---|
-| **Paragraph** | Newline đơn thường được xử lý thành *soft line break* | Không mặc định là xuống dòng HTML |
-| **Indented code block** | 4 dấu cách đầu dòng có thể tạo code block | Cần ranh giới block hợp lệ |
-| **List** | Số dấu cách xác định nested item và continuation | Cần xét độ rộng marker của list |
-| **Fenced code block** | Giữ indentation của mã bên trong fences | Phải mở/đóng fences đúng |
-| **Blockquote** | Lề và ký hiệu `>` xác định cấu trúc trích dẫn | Không xóa tùy tiện |
-| **Simple GFM table** | Ký tự `|` cấu trúc bảng; spaces giúp căn chỉnh source | Có giới hạn theo Javadoc |
-| **Javadoc tags** | `@param`, `@return` vẫn là tags ngoài code spans/blocks | Không dùng spaces để escape tags |
+| **Paragraph** | A single newline is normally treated as a *soft line break* | Not an automatic HTML line break |
+| **Indented code block** | 4 leading spaces can form a code block | Requires a valid block boundary |
+| **List** | Space count determines nested items and continuations | Must account for list marker width |
+| **Fenced code block** | Preserves code indentation inside fences | Must open/close fences properly |
+| **Blockquote** | Indent and `>` marker define quote structure | Do not strip arbitrarily |
+| **Simple GFM table** | `\|` characters structure the table; spaces align source | Subject to Javadoc limits |
+| **Javadoc tags** | `@param`, `@return` remain tags outside code spans/blocks | Do not use spaces to escape tags |
 
-Nếu chép một đoạn code nhiều dòng vào Javadoc, **fenced code block thường dễ bảo trì hơn việc đếm 4 dấu cách**. Nhưng với một indented code block có chủ đích, chuẩn hóa lề chung vẫn phải giữ đủ bốn dấu cách khác biệt.
+When pasting multi-line code into Javadoc, a **fenced code block is usually easier to maintain than counting 4 spaces**. Still, for an intentional indented code block, common-indent normalization must preserve the four-space difference.
 
-### 4.1. Code block thụt lề có dòng trắng phân tách
+### 4.1. Indented Code Block with Blank Separator Lines
 
 ```java
 public final class Total {
-    /// Ví dụ đơn giản:
+    /// Simple example:
     ///
     ///     int total = 4;
     ///     total += 2;
     ///
-    /// Kết quả dự kiến là 6.
+    /// Expected result is 6.
     public static int value() {
         return 6;
     }
 }
 ```
 
-Sau khi bỏ lề chung, phần mã vẫn bắt đầu bằng bốn dấu cách; đoạn code được ngăn bằng các dòng `///`. Nếu thiếu dòng trống phía trước, CommonMark có thể coi dòng thụt lề là phần tiếp của paragraph.
+After stripping common indentation, the code lines still start with four spaces; the snippet is separated by `///` lines. Without the preceding blank line, CommonMark may treat the indented line as a continuation of the paragraph.
 
-### 4.2. Fenced code block bảo vệ lề thân chương trình
+### 4.2. Fenced Code Block Preserves Program Body Indentation
 
-Để hiển thị source Java **có chứa ba backticks**, bài học dùng **bốn backticks ở hàng rào bên ngoài**; khi chép vào file `.java`, chỉ giữ các dòng bắt đầu `///`.
+To display Java source **containing triple backticks**, this lesson uses **four backticks on the outer fence**; when copying into a `.java` file, keep only the lines starting with `///`.
 
 ````java
 public final class ExampleFence {
-    /// Cách tính tổng:
+    /// How to compute the sum:
     ///
     /// ```java
     /// int sum = 0;
@@ -182,203 +182,203 @@ public final class ExampleFence {
     /// }
     /// ```
     ///
-    /// Tham khảo thêm [Integer].
+    /// See also [Integer].
     public static int next(int value) {
         return value + 1;
     }
 }
 ````
 
-Trong nội dung được render, phần thân `if` giữ nguyên indentation, vì đó là **literal code trong fence**. Những JavaDoc tags như `{@link String}` nếu nằm **trong code fence** là text literal, không được diễn giải thành link Javadoc.
+In the rendered content, the `if` body preserves its indentation because it is **literal code inside the fence**. JavaDoc tags like `{@link String}` if placed **inside a code fence** are literal text, not interpreted as Javadoc links.
 
-Không cần bật preview để dùng Javadoc Markdown; không nhầm với `{@snippet ...}`, một tính năng Javadoc khác dành cho ví dụ code có khả năng chú thích/kiểm soát sâu hơn.
+No preview flag is needed for Javadoc Markdown; do not confuse it with `{@snippet ...}`, another Javadoc feature for code examples with deeper annotation/control capabilities.
 
-## 5. Giữ trailing whitespace: soft break và hard line break
+## 5. Preserving Trailing Whitespace: Soft Breaks and Hard Line Breaks
 
-Theo CommonMark, **newline trong một paragraph không phải lúc nào cũng là ngắt dòng HTML**. Nội dung dạng:
+In CommonMark, **a newline inside a paragraph is not always an HTML line break**. Content like:
 
 ```java
 public final class LineBreaks {
-    /// Dòng văn bản thứ nhất.
-    /// Dòng văn bản thứ hai.
+    /// First line of text.
+    /// Second line of text.
     public static void example() {}
 }
 ```
 
-thường được xem là **một paragraph** với *soft line break*. Trình duyệt có thể hiển thị hai dòng thành một dòng văn bản có khoảng trắng, tùy CSS/rendering. Không được suy “hai dòng `///` = hai dòng bắt buộc trong trang HTML”.
+is usually treated as **one paragraph** with a *soft line break*. Browsers may render both lines as one text line with a space, depending on CSS/rendering. Do not infer “two `///` lines = two forced lines on the HTML page.”
 
-### 5.1. Hai dấu cách cuối dòng là hard break
+### 5.1. Two Trailing Spaces Create a Hard Break
 
-Trong CommonMark, **ít nhất hai dấu cách ở cuối dòng** trước newline tạo một **hard line break** (thường được render thành một phần tử break tương đương `<br>`). **Javadoc giữ nguyên trailing whitespace** trong bước chuẩn hóa, vì vậy quy tắc này vẫn có ý nghĩa.
+In CommonMark, **at least two spaces at the end of a line** before a newline create a **hard line break** (typically rendered as a break element equivalent to `<br>`). **Javadoc preserves trailing whitespace** during normalization, so this rule remains meaningful.
 
-Mẫu Java dưới đây có **hai dấu cách ASCII thật sau dấu chấm** ở dòng `Bước một.`:
+The Java sample below has **two real ASCII spaces after the period** on `Step one.`:
 
 ```java
 public final class TwoSpaceBreak {
-    /// Bước một.  
-    /// Bước hai.
+    /// Step one.  
+    /// Step two.
     public static void run() {}
 }
 ```
 
-Để nhìn thấy hai dấu cách vô hình, biểu diễn cùng nội dung bằng dấu `·` **chỉ trong sơ đồ**:
+To see the two invisible spaces, represent the same content with `·` **only in the diagram**:
 
 ```text
-///·Bước·một.··
-///·Bước·hai.
-             ^^ hai dấu cách SAU dấu chấm, TRƯỚC newline
+///·Step·one.··
+///·Step·two.
+              ^^ two spaces AFTER period, BEFORE newline
 ```
 
-Kết quả mong đợi là **hai dòng trong cùng đoạn văn**, không phải hai paragraph khác nhau. Đây chính là lý do **không chạy thao tác tự động `trimTrailingWhitespace`** lên mọi dòng `///` khi dự án chủ đích dùng two-space breaks.
+The expected result is **two lines in the same paragraph**, not two distinct paragraphs. This is why you should **not run automatic `trimTrailingWhitespace`** over every `///` line when a project intentionally uses two-space breaks.
 
-### 5.2. Các lựa chọn dễ review hơn
+### 5.2. Alternatives Easier to Review
 
-Nếu công cụ format của nhóm luôn xóa trailing spaces, bạn có thể chọn cách không phụ thuộc khoảng trắng vô hình:
+If your team's formatter always strips trailing spaces, you can choose options that do not rely on invisible whitespace:
 
-**Ngắt dòng CommonMark bằng backslash ở cuối dòng:**
+**CommonMark line break using a trailing backslash:**
 
 ```java
 public final class BackslashBreak {
-    /// Bước một.\
-    /// Bước hai.
+    /// Step one.\
+    /// Step two.
     public static void run() {}
 }
 ```
 
-**Tạo đoạn văn mới bằng dòng trống `///`:**
+**Create a new paragraph with an empty `///` line:**
 
 ```java
 public final class ParagraphBreak {
-    /// Đoạn văn thứ nhất.
+    /// First paragraph.
     ///
-    /// Đoạn văn thứ hai.
+    /// Second paragraph.
     public static void run() {}
 }
 ```
 
-Hai cách khác nhau:
+The two approaches differ:
 
-- Dấu backslash ở cuối dòng (hoặc hai trailing spaces) tạo **hard break trong cùng paragraph**.
-- Một dòng trống `///` tạo **ranh giới giữa hai paragraphs**, thường có khoảng cách bố cục khác.
-- Inline HTML `<br>` cũng có thể tạo line break, nhưng hãy ưu tiên cú pháp Markdown rõ ràng và tránh lạm dụng HTML khi không cần.
+- A trailing backslash (or two trailing spaces) creates a **hard break inside the same paragraph**.
+- An empty `///` line creates a **boundary between two paragraphs**, usually with different layout spacing.
+- Inline HTML `<br>` can also create a line break, but prefer clear Markdown syntax and avoid overusing HTML when unnecessary.
 
-**Đừng cố tình thêm dấu cách cuối dòng để căn cột trong paragraph.** Việc giữ trailing spaces có chủ đích chỉ phù hợp nơi quy tắc Markdown quy định ý nghĩa. Nếu muốn giữ nguyên nhiều dấu cách *ở giữa* văn bản, dùng code span/block hoặc HTML/CSS phù hợp: paragraph HTML thông thường có thể gộp các khoảng trắng liên tiếp.
+**Do not intentionally add trailing spaces to align columns in a paragraph.** Preserving trailing spaces deliberately is only appropriate where Markdown rules define a meaning. To preserve multiple spaces *in the middle* of text, use code spans/blocks or appropriate HTML/CSS: normal HTML paragraphs collapse consecutive spaces.
 
-### 5.3. Thêm line break không phải thêm khoảng trắng trước `///`
+### 5.3. Adding a Line Break Is Not Adding Spaces Before `///`
 
-So sánh:
+Comparison:
 
-| Source editor thay đổi | Có khả năng làm gì? |
+| Source Editor Change | What Can It Do? |
 |---|---|
-| Bỏ bốn spaces **trước** `///` mà vẫn giữ Java syntax hợp lệ | Chỉ thay lề mã nguồn, nội dung Markdown sau bước 1 có thể giữ nguyên |
-| Bỏ bốn spaces **sau** `///` ở dòng code | Thay đổi indented code/list nesting |
-| Bỏ **hai spaces cuối dòng** trước newline | Hard break chuyển thành soft break |
-| Thêm một dòng thật sự trống giữa hai dòng `///` | Tách thành **hai nhóm documentation comments**, nguy cơ mất phần đầu |
-| Thay dòng `///` bằng dòng `/// ` | Vẫn là dòng documentation comment rỗng; xử lý lề dựa trên các dòng không rỗng |
+| Remove four spaces **before** `///` while keeping valid Java syntax | Only changes source indentation; Markdown content after step 1 can remain identical |
+| Remove four spaces **after** `///` on a code line | Alters indented code / list nesting |
+| Remove **two trailing spaces** before newline | Hard break turns into a soft break |
+| Insert a truly blank line between two `///` lines | Splits into **two documentation comment groups**, risking losing the first part |
+| Replace `///` line with `/// ` line | Still an empty documentation comment line; indent computation relies on non-empty lines |
 
-**Quy tắc review:** hãy bật hiển thị whitespace ở IDE khi debug, nhưng không bắt buộc giữ mọi trailing spaces; chỉ giữ những trường hợp cần thiết cho tài liệu và có phép thử render tương ứng.
+**Review rule:** enable visible whitespace in the IDE when debugging, without requiring preserving all trailing spaces; preserve only those needed for documentation with corresponding render tests.
 
-## 6. Giữ lề của danh sách và nội dung tiếp dòng
+## 6. Preserving Indentation of Lists and Continuation Content
 
-### 6.1. List và nested list
+### 6.1. Lists and Nested Lists
 
 ```java
 public final class ListDoc {
-    /// Quy trình:
+    /// Workflow:
     ///
-    /// - Khởi tạo dữ liệu.
-    ///   - Tạo một danh sách rỗng.
-    ///   - Thêm hai mục.
-    /// - Kiểm tra kết quả.
-    ///   Mô tả thêm cho bước kiểm tra.
+    /// - Initialize data.
+    ///   - Create an empty list.
+    ///   - Add two items.
+    /// - Verify results.
+    ///   Additional note for the verification step.
     public static void execute() {}
 }
 ```
 
-Để cấu trúc tương đối sau bước bỏ lề chung vẫn đúng:
+So that the relative structure after stripping common indentation remains accurate:
 
-- Dấu `-` của các mục cấp 1 bắt đầu từ cột Markdown 0.
-- Dấu `-` của hai mục cấp 2 còn **2 dấu cách** trước marker.
-- Dòng `Mô tả thêm...` có **2 dấu cách** để nằm trong nội dung continuation của mục trước.
-- Không dùng một script “normalize” loại bỏ mọi leading spaces sau dấu `///`, vì kết quả có thể làm các mục cùng cấp hoặc tách phần diễn giải ra khỏi list.
+- The `-` of level-1 items starts at Markdown column 0.
+- The `-` of the two level-2 items retains **2 spaces** before the marker.
+- The `Additional note...` line retains **2 spaces** to stay within the continuation content of the preceding item.
+- Do not run a “normalize” script that strips all leading spaces after `///`, because that can flatten items to the same level or detach continuation prose from the list.
 
-Tính lề list dựa vào **độ rộng list marker và content indent**, không dựa vào quy tắc “cứ hai dấu cách là list con” cho mọi trường hợp. Với các marker `10.` hoặc checkbox, content indent cần điều chỉnh tương ứng để tránh lệch khi thay số thứ tự.
+Compute list indentation based on **list marker width and content indent**, not a blanket “every two spaces is a sublist” rule. With markers like `10.` or checkboxes, content indentation must adjust accordingly to avoid misalignment when numbers change.
 
-### 6.2. Nội dung code trong một list
+### 6.2. Code Content Inside a List
 
-Fenced code thường dễ ổn định hơn khi nhúng trong danh sách dài:
+Fenced code is usually more stable when nested inside long lists:
 
 ````java
 public final class ListWithCode {
-    /// Các bước chạy:
+    /// Execution steps:
     ///
-    /// 1. Khởi tạo số đếm.
-    /// 2. Tăng số đếm:
+    /// 1. Initialize counter.
+    /// 2. Increment counter:
     ///
     ///    ```java
     ///    int count = 1;
     ///    count += 2;
     ///    ```
     ///
-    /// 3. Kiểm tra kết quả.
+    /// 3. Verify results.
     public static void example() {}
 }
 ````
 
-Để fence thuộc đúng list item, bạn phải giữ **lề của code fence và các dòng liên quan** theo quy tắc CommonMark; đây là lý do lề tương đối cần được bảo toàn. Nếu HTML render đặt code block bên ngoài list, hãy kiểm kết quả và điều chỉnh lề/source chứ không đếm dấu cách trước `///`.
+For the fence to belong to the right list item, you must preserve the **indentation of the code fence and related lines** per CommonMark rules; this is why relative indentation must be kept. If HTML rendering places the code block outside the list, inspect the output and adjust indentation/source rather than counting spaces before `///`.
 
-**Không dùng thụt lề quá mức ở đầu một paragraph để “làm cho đẹp”.** CommonMark có quy tắc block container cụ thể; lề vô tình 4 dấu cách có thể làm nội dung thành code.
+**Do not over-indent the start of a paragraph to “make it look pretty.”** CommonMark has strict block container rules; accidental 4-space indentation can turn prose into code.
 
-## 7. Dòng trắng `///` liên tiếp khác một dòng source trống
+## 7. Consecutive Empty `///` Lines vs. an Empty Source Line
 
-Một chuỗi documentation comment cần các dòng `///` **nằm liền nhau**.
+A documentation comment sequence requires `///` lines to be **adjacent**.
 
-### 7.1. Đúng: dòng trắng là một phần của comment
+### 7.1. Correct: The Blank Line Is Part of the Comment
 
 ```java
 public final class GoodGap {
-    /// Đoạn mô tả thứ nhất.
+    /// First description paragraph.
     ///
-    /// Đoạn mô tả thứ hai.
+    /// Second description paragraph.
     public static void run() {}
 }
 ```
 
-Dòng `///` giữa hai câu **vẫn là documentation comment**, nội dung của nó rỗng. Công cụ Javadoc nhìn thấy **một chuỗi ba dòng**, nên có thể render hai paragraphs.
+The `///` line between the two sentences **is still a documentation comment**, with empty content. Javadoc sees **one three-line sequence**, so it can render two paragraphs.
 
-### 7.2. Sai: dòng source trống chấm dứt chuỗi
+### 7.2. Wrong: Empty Source Line Terminates the Sequence
 
 ```java
 public final class BrokenGap {
-    /// Đoạn thứ nhất sẽ không phải phần mô tả của method.
+    /// First paragraph will not be part of the method description.
 
-    /// Đoạn thứ hai là comment gần method hơn.
+    /// Second paragraph is the comment closer to the method.
     public static void run() {}
 }
 ```
 
-Một **dòng source hoàn toàn trống** ở giữa khiến hai chuỗi `///` bị tách rời; khi có nhiều documentation comments gần một declaration, **chỉ comment gần declaration nhất được chọn**, phần trước là dangling comment và không trở thành mô tả method.
+A **completely empty source line** in between splits the two `///` sequences; when multiple documentation comments precede a declaration, **only the comment closest to the declaration is chosen**, and the earlier part is a dangling comment that does not describe the method.
 
-Đó là lỗi dễ xảy ra khi IDE tự chèn dòng trắng hoặc khi người dùng xóa `///` để “làm code thoáng hơn”.
+This mistake happens easily when an IDE inserts blank lines automatically or when someone deletes `///` to “give code breathing room.”
 
-### 7.3. Sai: chèn comment kiểu khác vào chuỗi
+### 7.3. Wrong: Inserting Another Comment Style into the Sequence
 
 ```java
 public final class InterruptedDoc {
-    /// Phần A sẽ bị ngắt bởi comment thường.
-    // Ghi chú dành cho developer, không phải doc comment.
-    /// Phần B ở gần method hơn.
+    /// Part A will be broken by an ordinary comment.
+    // Note for developers, not a doc comment.
+    /// Part B is closer to the method.
     public static void run() {}
 }
 ```
 
-Một comment `//` bình thường cũng cắt chuỗi `///`. Nếu muốn viết giải thích **trong tài liệu**, dùng tiếp `///`. Nếu chỉ muốn ghi chú developer, đặt ngoài nhóm documentation comment đúng vị trí, tránh chia nhầm tài liệu công khai.
+An ordinary `//` comment also cuts a `///` sequence. If writing an explanation **for documentation**, continue with `///`. If writing only a developer note, place it outside the documentation comment group properly so public docs are not split accidentally.
 
-### 7.4. Dòng trắng không hạ common indent về 0
+### 7.4. Empty Lines Do Not Drop Common Indent to 0
 
 ```java
 public final class GapAndIndent {
-    ///    Một đoạn có lề chung lớn.
+    ///    A paragraph with large common indent.
     ///
     ///        int n = 7;
     public static int value() {
@@ -387,74 +387,74 @@ public final class GapAndIndent {
 }
 ```
 
-Dòng `///` rỗng **không buộc common indent bằng 0**; chỉ các **dòng không rỗng** dùng để tìm lề nhỏ nhất. Vì vậy sau chuẩn hóa, đoạn `int n = 7;` vẫn có thêm bốn dấu cách.
+The empty `///` line **does not force common indent to 0**; only **non-empty lines** are used to find the minimum indent. Thus after normalization, `int n = 7;` still retains four extra spaces.
 
-## 8. Tabs, khoảng trắng không hiển thị và formatter
+## 8. Tabs, Invisible Spaces, and Formatters
 
-Đặc tả nói đến **whitespace characters**, nhưng tabs có **độ rộng hiển thị khác nhau** giữa editor và các thuật toán đo cột. Trộn tabs/spaces làm khó dự đoán list/code indentation khi render.
+The specification mentions **whitespace characters**, yet tabs have **varying visual widths** across editors and column-measuring algorithms. Mixing tabs and spaces makes list/code indentation hard to predict when rendered.
 
-**Quy ước dự án có ích:**
+**Helpful project conventions:**
 
-1. **Dùng spaces trong nội dung Markdown sau `///`**; không dựa vào tab width của một IDE cụ thể.
-2. Cho phép lề Java đứng trước `///` theo style guide, vì vùng ấy bị bỏ trước khi xử lý Markdown.
-3. Dùng một khoảng trắng sau `///` với text thông thường; dùng thêm spaces chỉ khi có mục đích.
-4. Giữ line endings nhất quán theo repo (LF hoặc CRLF) và encoding UTF-8; đừng thêm invisible non-breaking spaces để giả vờ là indentation bình thường.
-5. Khi muốn hard break, cân nhắc **backslash ở cuối dòng** nếu team bắt buộc xóa trailing whitespace.
-6. Review HTML được sinh ra, vì lề nhìn “đẹp” trong Java source **không đủ để chứng minh output đúng**.
+1. **Use spaces in Markdown content after `///`**; do not rely on one IDE's tab width.
+2. Allow Java indentation before `///` per the style guide, since that region is stripped before Markdown processing.
+3. Use one space after `///` for normal prose; use extra spaces only intentionally.
+4. Keep line endings consistent across the repo (LF or CRLF) and UTF-8 encoding; do not insert invisible non-breaking spaces pretending to be ordinary indentation.
+5. When wanting a hard break, consider a **trailing backslash** if the team enforces stripping trailing whitespace.
+6. Review generated HTML, because indentation that looks “clean” in Java source **is not enough to prove correct output**.
 
-**Không dùng `String.stripIndent()` làm quy tắc chuẩn hóa thứ hai trên nội dung Javadoc.** Đặc tả ghi quy tắc bỏ lề chung **tương tự** `String.stripIndent` nhưng **không cần xử lý đặc biệt trailing blank line**; dùng API này để mô phỏng mọi tình huống 1:1 có thể tạo kết quả khác. Với parser/renderer thực, công cụ `javadoc` mới là nguồn kết quả chuẩn.
+**Do not treat `String.stripIndent()` as an exact second normalization rule for Javadoc content.** The specification states common-indent removal is **similar** to `String.stripIndent` except **without special handling of trailing blank lines**; using that API to emulate every case 1:1 can diverge. For real parsing/rendering, the `javadoc` tool itself is the canonical source of truth.
 
-## 9. Bài thực hành đầy đủ: `MarkdownSpacing23.java`
+## 9. Complete Lab: `MarkdownSpacing23.java`
 
-Tạo file **`MarkdownSpacing23.java`** với nội dung sau. Ví dụ không yêu cầu dependency, không dùng preview, không phụ thuộc JVM implementation cụ thể.
+Create **`MarkdownSpacing23.java`** with the following content. The example requires no dependencies, uses no preview features, and does not depend on a specific JVM implementation.
 
 ````java
-/// Minh họa quy tắc khoảng trắng của **Javadoc Markdown** từ JDK 23.
+/// Demonstrates whitespace rules of **Javadoc Markdown** since JDK 23.
 ///
-/// # Cách dùng
+/// # Usage
 ///
-/// Gọi [MarkdownSpacing23#increment(int)] để tăng một số nguyên.
-/// Các mô tả code/list bên dưới được giữ lề **tương đối**.
+/// Call [MarkdownSpacing23#increment(int)] to increment an integer.
+/// The code/list descriptions below keep **relative** indentation.
 public final class MarkdownSpacing23 {
 
     private MarkdownSpacing23() {
         // Utility class.
     }
 
-    /// Tăng giá trị đầu vào lên một.
+    /// Increments the input value by one.
     ///
-    /// - Nhận giá trị hiện tại.
-    ///   - Trong ví dụ không có I/O hoặc shared state.
-    /// - Trả về kết quả mới.
+    /// - Receives the current value.
+    ///   - In this example there is no I/O or shared state.
+    /// - Returns the new result.
     ///
-    /// Minh họa mã thụt lề:
+    /// Indented code illustration:
     ///
     ///     int total = 3;
     ///     total += 1;
     ///
-    /// Minh họa fenced code:
+    /// Fenced code illustration:
     ///
     /// ```java
     /// int result = increment(3);
     /// System.out.println(result); // 4
     /// ```
     ///
-    /// Bước chuẩn bị.  
-    /// Bước thực hiện.
+    /// Preparation step.  
+    /// Execution step.
     ///
-    /// @param value giá trị sẽ tăng
-    /// @return giá trị đầu vào cộng một
+    /// @param value value to increment
+    /// @return input value plus one
     public static int increment(int value) {
         return value + 1;
     }
 }
 ````
 
-**Quan trọng:** ở dòng `Bước chuẩn bị.` có **hai dấu cách ASCII thật ở cuối dòng, trước newline**. Một số giao diện sao chép hoặc formatter có thể xóa chúng; nếu không còn, dòng này trở thành soft break. Cách kiểm tra là **bật hiển thị whitespace** trong IDE hoặc xem nội dung ký tự thô của dòng trong editor. Nếu team không giữ được trailing spaces, đổi ví dụ thành dấu backslash cuối dòng hoặc dùng các paragraph riêng.
+**Important:** on the line `Preparation step.` there are **two real ASCII spaces at the end of the line, before the newline**. Some copy-paste interfaces or formatters may strip them; if missing, this becomes a soft break. Check by **turning on whitespace visibility** in your IDE or inspecting raw characters on the line in your editor. If your team cannot retain trailing spaces, change the example to a trailing backslash or use separate paragraphs.
 
-### 9.1. Biên dịch và sinh tài liệu
+### 9.1. Compiling and Generating Documentation
 
-Trong terminal mà cả `java`, `javac` và `javadoc` đều trỏ đúng JDK 23 hoặc JDK mới phù hợp:
+In a terminal where `java`, `javac`, and `javadoc` all point to JDK 23 or a suitable newer JDK:
 
 ```bash
 java --version
@@ -469,48 +469,48 @@ javadoc -encoding UTF-8 -docencoding UTF-8 \
     MarkdownSpacing23.java
 ```
 
-**Windows PowerShell:** chạy lệnh `javadoc` trên **một dòng**, hoặc dùng ký tự nối dòng PowerShell là backtick (khác với backslash `\` trong shell POSIX):
+**Windows PowerShell:** run the `javadoc` command on **one line**, or use PowerShell's line continuation character, the backtick (unlike `\` in POSIX shells):
 
 ```powershell
 javadoc -encoding UTF-8 -docencoding UTF-8 -Xdoclint:all -d docs MarkdownSpacing23.java
 ```
 
-**Kết quả mong đợi:** tạo được thư mục `docs/` và trang tài liệu class, thường là `docs/MarkdownSpacing23.html` trong default package. Nội dung có class description, danh sách lồng, hai đoạn code và mô tả `@param`/`@return` cho phương thức.
+**Expected result:** creates the `docs/` directory and the class documentation page, typically `docs/MarkdownSpacing23.html` in the default package. Content includes the class description, nested list, two code snippets, and `@param`/`@return` descriptions for the method.
 
-**Không dựa duy nhất vào exit code của `javac`.** Việc biên dịch Java thành công không chứng minh phần Markdown đã được render đúng: cần chạy **chính `javadoc`** và mở HTML.
+**Do not rely solely on `javac`'s exit code.** Successful Java compilation does not prove the Markdown rendered accurately: run **`javadoc` itself** and open the HTML.
 
-### 9.2. Kiểm kết quả trong HTML
+### 9.2. Checking Results in HTML
 
-Hãy mở trang HTML được tạo bằng trình duyệt hoặc HTML viewer an toàn, đối chiếu:
+Open the generated HTML page in a browser or safe HTML viewer and verify:
 
-| Thành phần | Mong đợi | Dấu hiệu lỗi |
+| Component | Expected | Error Sign |
 |---|---|---|
-| Class description | Có heading và link tới phương thức `increment(int)` | Doc comment không gắn với class hoặc link không giải quyết được |
-| Danh sách chính | Hai mục cấp 1, một mục con phía dưới mục đầu | Formatter làm mất 2 spaces thụt lề |
-| Indented code | Hai dòng `int total...` trong code block | Thiếu `///` rỗng hoặc mất 4 spaces |
-| Fenced code | Giữ dấu ngoặc và thứ tự lệnh | Thiếu backtick mở/đóng hoặc mất prefix `///` |
-| Hard break | `Bước chuẩn bị.` và `Bước thực hiện.` xuất hiện ở hai dòng của cùng paragraph | Hai trailing spaces đã bị xóa |
-| Method tags | Có văn bản của `@param value` và `@return` | Tag bị đưa vào code block hoặc comment bị ngắt |
+| Class description | Has heading and link to `increment(int)` | Doc comment did not attach to class or link failed to resolve |
+| Main list | Two level-1 items, one sub-item under the first | Formatter stripped 2 indentation spaces |
+| Indented code | Two `int total...` lines inside a code block | Missing empty `///` or lost 4 spaces |
+| Fenced code | Preserves braces and statement order | Missing opening/closing backticks or missing `///` prefix |
+| Hard break | `Preparation step.` and `Execution step.` appear on two lines of the same paragraph | Two trailing spaces were stripped |
+| Method tags | Contains text for `@param value` and `@return` | Tag got swallowed into code block or comment split |
 
-**Không kiểm bằng cách đếm số dòng của HTML.** Doclet có quyền điều chỉnh layout, CSS và cấu trúc phần tử giữa JDK updates. Hãy kiểm **ngữ nghĩa hiển thị** và những phần tử có tính quyết định, ví dụ code block/list/break/anchor.
+**Do not verify by counting lines of HTML.** The doclet may adjust layout, CSS, and element structure across JDK updates. Verify **visual/semantic meaning** and decisive elements such as code blocks/lists/breaks/anchors.
 
-### 9.3. So sánh với phép thử âm tính
+### 9.3. Comparing with Negative Tests
 
-Sao chép file **trong thư mục lab của riêng bạn** thành các phiên bản thử nghiệm (không ghi vào module knowledge):
+Copy the file **inside your own lab directory** into experimental versions (do not write to the knowledge module):
 
-1. **Bỏ dòng `///`** giữa `Minh họa mã thụt lề:` và `int total`. Chạy lại Javadoc; quan sát đoạn code có còn là code block hay không.
-2. **Xóa bốn spaces sau `///`** trước các dòng `int total`. Code block có thể thành văn bản thường.
-3. **Xóa hai spaces cuối dòng** tại `Bước chuẩn bị.`. Hard break có thể thành soft break.
-4. **Thay dòng `///` bằng một dòng thực sự rỗng** giữa các mô tả. Javadoc có thể chỉ lấy nhóm comment gần declaration nhất.
-5. **Dịch cả cụm `///` của method sang phải 4 spaces trước slash**, không đổi spaces sau slash. Kết quả Markdown **nên giữ cùng cấu trúc** vì lề trước slash bị bỏ.
+1. **Remove the `///` line** between `Indented code illustration:` and `int total`. Rerun Javadoc; observe whether the code lines remain a code block.
+2. **Delete four spaces after `///`** before the `int total` lines. The code block may become plain text.
+3. **Delete the two trailing spaces** on `Preparation step.`. The hard break may become a soft break.
+4. **Replace a `///` line with a truly blank line** between descriptions. Javadoc may take only the comment group closest to the declaration.
+5. **Shift the method's entire `///` block 4 spaces right before the slashes**, without changing spaces after the slashes. Markdown output **should keep the same structure** because indentation before the slashes is stripped.
 
-Sau mỗi phép thử, **tạo output vào một thư mục mới** hoặc xóa đúng thư mục `docs` trong thư mục lab của bạn rồi sinh lại, tránh nhìn nhầm HTML cũ. Bài này chỉ yêu cầu hiểu sự thay đổi, **không khuyến nghị intentionally làm hỏng Javadoc của dự án thật**.
+After each test, **output to a new directory** or delete the `docs` directory inside your lab directory and regenerate, avoiding viewing stale HTML. This exercise is meant to observe behavioral changes, **not to recommend intentionally breaking real project Javadoc**.
 
-## 10. Bài thực hành đo lề với Java SE thuần
+## 10. Measuring Indentation Lab with Plain Java SE
 
-Có thể tạo một chương trình nhỏ **mô phỏng** bước bỏ common indent để thấy rõ phép tính. Đây **không phải parser Javadoc đầy đủ**: nó giả định người học đã loại prefix `///` và chỉ dùng **spaces ASCII**, không xử lý đầy đủ tabs/unicode hoặc mọi block rules của CommonMark.
+You can write a small program **simulating** the common-indent removal step to see the calculation clearly. This is **not a full Javadoc parser**: it assumes the learner already stripped the `///` prefix and uses only **ASCII spaces**, without full handling of tabs/Unicode or all CommonMark block rules.
 
-Tạo file **`IndentTrace23.java`**:
+Create **`IndentTrace23.java`**:
 
 ```java
 import java.util.List;
@@ -527,13 +527,13 @@ public final class IndentTrace23 {
     }
 
     public static void main(String[] args) {
-        // Đây là nội dung SAU khi bỏ phần lề Java và prefix "///".
+        // Content AFTER stripping Java indent and the "///"" prefix.
         List<String> lines = List.of(
-                "     Mô tả giá trị.",
+                "     Value description.",
                 "",
                 "         int value = 42;",
-                "     Dòng đầu.  ",
-                "     Dòng sau.");
+                "     First line.  ",
+                "     Second line.");
 
         int common = Integer.MAX_VALUE;
         for (String line : lines) {
@@ -548,7 +548,7 @@ public final class IndentTrace23 {
         System.out.println("Common indent: " + common);
 
         for (String line : lines) {
-            // Chỉ thao tác trên ví dụ ASCII spaces, không trim end.
+            // Operates only on ASCII space example, does not trim end.
             int remove = Math.min(common, leadingSpaces(line));
             String result = line.substring(remove);
 
@@ -562,52 +562,52 @@ public final class IndentTrace23 {
 }
 ```
 
-Biên dịch/chạy trên JDK 23 hoặc JDK hiện đại:
+Compile/run on JDK 23 or a modern JDK:
 
 ```bash
 javac -encoding UTF-8 --release 23 IndentTrace23.java
 java IndentTrace23
 ```
 
-Kết quả mong đợi (dấu `·` biểu diễn khoảng trắng):
+Expected output (`·` represents a space):
 
 ```text
 Common indent: 5
-Mô·tả·giá·trị.
+Value·description.
 <empty>
 ····int·value·=·42;
-Dòng·đầu.··
-Dòng·sau.
+First·line.··
+Second·line.
 ```
 
-**Tại sao `Dòng đầu.··` giữ hai dấu cách?** Bởi vì code chỉ loại bỏ phần lề chung **ở đầu dòng**, không gọi `trim` ở cuối. Chương trình được thiết kế để giúp hình dung bước tiền xử lý; **không dùng nó làm công cụ thay Javadoc** cho tài liệu thật. Những khác biệt do tabs, whitespace Unicode, CommonMark và tag parsing vẫn cần kiểm bằng `javadoc`.
+**Why does `First·line.··` keep two spaces?** Because the code only strips common indentation **at the start of lines**, without calling `trim` at the end. The program is designed to help visualize the preprocessing step; **do not use it as a replacement for Javadoc** on real documentation. Differences due to tabs, Unicode whitespace, CommonMark, and tag parsing must still be checked with `javadoc`.
 
-### 10.1. Ranh giới với `String.stripIndent()`
+### 10.1. Boundary with `String.stripIndent()`
 
-Tài liệu Javadoc nêu quy tắc tương tự `String.stripIndent()` nhưng **không phải một phép gọi tương đương 1:1** trong mọi trường hợp, nhất là cách xử lý dòng rỗng cuối. `IndentTrace23` cố ý chỉ làm rõ lề chung trên chuỗi mẫu và **giữ nguyên trailing spaces**, chứ không dạy viết một công cụ tái hiện toàn bộ implementation của `javadoc`.
+Javadoc documentation notes a rule similar to `String.stripIndent()` yet **not a 1:1 equivalent call** in all cases, especially regarding trailing blank lines. `IndentTrace23` intentionally illustrates common indentation on sample strings and **preserves trailing spaces**, rather than teaching how to replicate `javadoc`'s entire implementation.
 
-Nếu parser của bạn có mục tiêu đọc Java source và diễn giải documentation comments, **đừng** tự viết một regex thay mọi `///` rồi gọi `stripIndent()` và coi kết quả luôn đúng; hãy dựa trên compiler/doclet API phù hợp hoặc xác minh theo Javadoc spec và test cases.
+If your parser reads Java source and interprets documentation comments, **do not** write a regex stripping every `///` and calling `stripIndent()` assuming the result is always right; rely on the appropriate compiler/doclet API or verify against the Javadoc spec and test cases.
 
-## 11. Các trường hợp dễ gây bất ngờ
+## 11. Surprising Edge Cases
 
-### 11.1. Dòng chứa mỗi `///` không phải comment “không có tác dụng”
+### 11.1. A Line with Only `///` Is Not a “No-Op” Comment
 
-Dòng này có thể **nối hai khối nội dung thành hai paragraph** mà vẫn giữ chung một documentation comment. Dòng blank được tính là **nội dung của chuỗi**, nhưng **không quyết định mức lề chung**.
+This line can **connect two blocks of content into two paragraphs** while staying in the same documentation comment. The blank line counts as **content of the sequence**, yet **does not determine common indentation**.
 
-### 11.2. Dấu `///` giữa một dòng code thường không phải prefix tài liệu
+### 11.2. `///` in the Middle of a Code Line Is Not a Doc Prefix
 
-Để là Markdown documentation comment, dòng phải bắt đầu bằng **khoảng trắng tùy chọn rồi `///`** và xuất hiện ở nơi được Javadoc công nhận để gắn với một declaration. Đặt `///` vào một string literal hoặc cuối dòng có Java code không biến nó thành documentation comment.
+To be a Markdown documentation comment, a line must begin with **optional whitespace followed by `///`** and appear where Javadoc recognizes attachment to a declaration. Putting `///` inside a string literal or at the end of a line containing Java code does not make it a documentation comment.
 
-### 11.3. `///` cho phép ví dụ chứa các chuỗi khó viết trong block comment
+### 11.3. `///` Allows Examples Containing Sequences Hard to Write in Block Comments
 
-Một lợi thế của syntax line-comment là có thể minh họa các ký tự như dấu kết thúc block comment `*/` mà không vô tình kết thúc documentation comment, miễn văn bản nằm **trong nội dung dòng `///`**. Ví dụ trong một fenced code block:
+One advantage of line-comment syntax is illustrating characters such as the block-comment terminator `*/` without accidentally closing the documentation comment, as long as the text sits **inside a `///` line's content**. For example, inside a fenced code block:
 
 ````java
 public final class ParserExample {
-    /// Mã mẫu có cú pháp comment:
+    /// Sample code with comment syntax:
     ///
     /// ```java
-    /// /* mô tả bên trong ví dụ */
+    /// /* internal description inside example */
     /// int value = 7;
     /// ```
     public static int sample() {
@@ -616,104 +616,104 @@ public final class ParserExample {
 }
 ````
 
-Không cần escape bất thường để trình bày comment trong example. Điều này **khác** việc bạn dùng chính cú pháp `/** ... */` để bao toàn bộ nội dung Javadoc truyền thống.
+No unusual escaping is needed to present comments in examples. This **differs** from using `/** ... */` itself to wrap traditional Javadoc content.
 
-### 11.4. `@param` và `{@link}` vẫn được nhận diện đúng ngữ cảnh
+### 11.4. `@param` and `{@link}` Still Recognized in Context
 
-- Trong main description, `{@link String}` là inline Javadoc tag; Javadoc còn hỗ trợ reference links Markdown như `[String]`.
-- `@param` ở đầu dòng nội dung có thể mở một **block tag**; indentation không phải phương án chắc chắn để làm nó thành text literal.
-- Trong code span hoặc code block, các chuỗi `{@link ...}` và `@param` được xử lý như **text**, không phải tags.
-- Một Markdown comment có main description và block tags: **main description không tiếp tục sau block tags**. Đừng dùng một khoảng trắng hoặc dòng trống để mong nội dung sau `@param` quay về phần mô tả chính.
+- In the main description, `{@link String}` is an inline Javadoc tag; Javadoc also supports Markdown reference links such as `[String]`.
+- `@param` at the start of a content line can open a **block tag**; indentation is not a reliable way to turn it into literal text.
+- Inside a code span or code block, strings like `{@link ...}` and `@param` are treated as **text**, not tags.
+- A Markdown comment has a main description and block tags: **the main description does not resume after block tags**. Do not use whitespace or blank lines expecting content after `@param` to return to the main description.
 
-### 11.5. Javadoc vẫn có thể tạo HTML dù Markdown chưa đúng ý
+### 11.5. Javadoc May Still Generate HTML Even When Markdown Is Unintended
 
-Theo đặc tả, CommonMark có thể diễn giải một số cú pháp “tưởng là sai” thành **văn bản thường** mà không báo lỗi. Chạy `javadoc` xong với exit code 0 **không chứng minh indentation, hard breaks hoặc danh sách đã đúng**. Vì vậy review phải kiểm trang HTML thật hoặc có snapshot/HTML assertions phù hợp.
+Per the specification, CommonMark can interpret certain “seemingly wrong” syntax as **plain text** without reporting an error. `javadoc` exiting with code 0 **does not prove indentation, hard breaks, or lists are right**. Hence review must inspect real HTML pages or have suitable snapshot/HTML assertions.
 
-## 12. Bảng lỗi và cách xác minh
+## 12. Troubleshooting and Verification Table
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Code ví dụ hiển thị như paragraph | Thiếu dòng `///` phân tách trước **indented code block** | Thêm dòng `///`, giữ bốn spaces sau common indent; hoặc dùng fenced code |
-| Một code line bị dồn sang trái | Formatter xóa spaces **sau `///`** | Khôi phục thụt lề tương đối trong nội dung comment |
-| Dòng mô tả bị render thành code block | Một dòng giữ lại 4 spaces không có chủ đích | Tính lại common indent của toàn chuỗi; kiểm dòng có mức lề nhỏ nhất |
-| List item con hóa thành item ngang cấp | Đã xóa spaces trước bullet con | Giữ mức indent đúng theo CommonMark marker |
-| Phần diễn giải rời khỏi list | Continuation text bị giảm indent | Dịch lại theo content indent của list item |
-| Hai câu không xuống dòng như mong đợi | Trailing spaces bị xóa, chỉ còn *soft break* | Dùng 2 spaces cuối dòng, backslash hard break hoặc tách paragraph |
-| HTML có khoảng cách giữa hai paragraphs quá lớn | Đã thêm dòng `///` thay cho hard break | Dùng hard break nếu mong muốn cùng paragraph |
-| Nửa đầu documentation comment biến mất | Có dòng source trống giữa hai nhóm `///` | Thay bằng một dòng `///` để giữ chuỗi liên tiếp |
-| Javadoc báo thiếu mô tả cho method | `///` không đứng ngay trước declaration hoặc bị comment khác chèn | Chuyển chú thích sát declaration, không ngắt nhóm |
-| `@param` hiển thị sai hoặc mở section ngoài ý muốn | Đặt `@param` ngoài code literal / sai cấu trúc block tags | Đưa tag vào vị trí mô tả thích hợp, dùng code span/fence khi muốn ký tự literal |
-| Fenced code thiếu nửa sau | Thiếu fence đóng, sai số backticks hoặc xóa `///` | Giữ hai fence phù hợp, review HTML |
-| Trong source chỉ còn ký hiệu `·`, nội dung có dấu chấm lạ | Lấy ví dụ minh họa khoảng trắng làm source thật | Thay `·` bằng **spaces ASCII**, không dùng ký hiệu trong mã |
-| Tabs khiến lề hiển thị khác giữa IDE và HTML | Trộn tabs/spaces, khác tab stops | Dùng spaces nhất quán trong comment content |
-| `javadoc` không nhận `///` như documentation comment | Đang dùng Javadoc của JDK trước 23 hoặc comment đặt sai chỗ | Kiểm `javadoc --version`, chuyển sang JDK 23+ được hỗ trợ |
-| JDK mới có Javadoc nhưng HTML layout khác | Doclet/CSS thay đổi theo bản vá | So ngữ nghĩa block/line break và links, không phụ thuộc byte-for-byte HTML |
-| Test `javac` PASS nhưng tài liệu vẫn sai | Compile không đánh giá toàn bộ CommonMark rendering | Chạy `javadoc`, mở HTML, kiểm cấu trúc và doclint |
-| `trim()` trên từng dòng cho output khác | Xóa lề tương đối/trailing spaces | Chỉ xóa common indent theo spec; để `javadoc` thực hiện |
+| Example code renders as a paragraph | Missing separator `///` line before **indented code block** | Add `///` line, keep four spaces beyond common indent; or use fenced code |
+| One code line shifts left | Formatter stripped spaces **after `///`** | Restore relative indentation inside comment content |
+| Description line renders as a code block | A line unintentionally kept 4 spaces | Recompute common indent of the sequence; check least-indented line |
+| Sublist item becomes a top-level item | Spaces before child bullet were deleted | Keep proper indentation per CommonMark marker rules |
+| Continuation prose leaves list | Continuation text lost indentation | Indent to match the list item's content indent |
+| Two sentences fail to wrap onto separate lines as expected | Trailing spaces were stripped, leaving a *soft break* | Use 2 trailing spaces, trailing backslash hard break, or split paragraphs |
+| HTML has too much vertical gap between paragraphs | Added `///` line instead of a hard break | Use a hard break if intending the same paragraph |
+| First half of documentation comment vanishes | Blank source line exists between two `///` groups | Replace with a `///` line to keep the sequence contiguous |
+| Javadoc warns of missing method description | `///` is not immediately before declaration or another comment intervened | Move comment right before declaration without breaking the group |
+| `@param` renders weirdly or opens unintended section | Placed `@param` outside code literal / wrong block tag structure | Put tag in proper description spot; use code span/fence for literal text |
+| Fenced code loses second half | Missing closing fence, mismatched backticks, or dropped `///` | Keep matching fences, review HTML |
+| Source has literal `·` dots in content | Used whitespace visualization symbol as real source | Replace `·` with **ASCII spaces**; never put symbols in code |
+| Tabs render differently between IDE and HTML | Mixed tabs/spaces, differing tab stops | Use spaces consistently in comment content |
+| `javadoc` does not recognize `///` as doc comment | Running Javadoc older than JDK 23 or misplaced comment | Check `javadoc --version`, switch to supported JDK 23+ |
+| Newer JDK Javadoc produces different HTML layout | Doclet/CSS evolved across updates | Compare block/line-break semantics and links, do not rely on byte-for-byte HTML |
+| `javac` PASSES yet documentation is wrong | Compiling does not evaluate CommonMark rendering | Run `javadoc`, open HTML, inspect structure and doclint |
+| `trim()` per line gives wrong output | Strips relative indentation / trailing spaces | Strip only common indent per spec; let `javadoc` perform it |
 
-### 12.1. Cách chẩn đoán có thứ tự
+### 12.1. Ordered Diagnostic Steps
 
-Khi output khác mong đợi, tiến hành theo chuỗi:
+When output differs from expectations, proceed in sequence:
 
-1. **Xác nhận công cụ:** `javadoc --version` của JDK 23 hoặc mới hơn, và đúng source file đang được xử lý.
-2. **Kiểm chuỗi `///`:** mọi dòng có nằm liền nhau không, có blank source line hoặc `//` thường chen ngang không?
-3. **Bỏ prefix bằng mắt:** xác định chính xác phần lề Java đứng trước dấu slash và phần indent của Markdown đứng sau slash.
-4. **Tìm common indent:** chỉ xét những dòng không rỗng; tìm dòng ít lề nhất.
-5. **Tính phần còn lại:** với từng dòng, lấy indent ban đầu trừ common indent; **không trim trailing spaces**.
-6. **Xác định block:** paragraph, list, nested list, indented/fenced code, block tags hay raw HTML.
-7. **Đọc trang HTML:** kiểm bằng mắt/trình duyệt và logs `javadoc`, bổ sung phép thử có tính quyết định.
-8. **Sửa ít nhất:** khôi phục spaces hoặc thêm `///`/fence ở đúng nơi; chạy lại Javadoc.
+1. **Verify tools:** `javadoc --version` is JDK 23 or newer, processing the exact source file.
+2. **Check `///` continuity:** are all lines adjacent, with no blank source lines or ordinary `//` comments intervening?
+3. **Mentally strip prefix:** distinguish exact Java indentation before the slashes from Markdown indentation after the slashes.
+4. **Find common indent:** consider only non-empty lines; locate the least-indented line.
+5. **Compute remainder:** for each line, subtract common indent from initial indent; **do not trim trailing spaces**.
+6. **Identify blocks:** paragraph, list, nested list, indented/fenced code, block tags, or raw HTML.
+7. **Inspect HTML page:** check visually/in browser and check `javadoc` logs, adding decisive tests.
+8. **Minimal fix:** restore spaces or add `///`/fences in the right spot; rerun Javadoc.
 
-**Không cần và không nên** sửa compiler flags preview, Java module opens hoặc cài một Markdown parser khác chỉ để “giải quyết” lỗi thụt lề trong Javadoc chuẩn.
+**Do not and should not** alter preview compiler flags, Java module opens, or install a different Markdown parser just to “solve” indentation issues in standard Javadoc.
 
-## 13. Quy trình kiểm tra trong dự án/CI
+## 13. Verification Workflow in Projects/CI
 
-### 13.1. Checklist cho code review
+### 13.1. Code Review Checklist
 
-Người review một thay đổi có thêm hoặc sửa `///` nên tự hỏi:
+A reviewer inspecting a change that adds or edits `///` should ask:
 
-- Dòng nào sau `///` có mức thụt lề nhỏ nhất? Nó có vô tình làm thay đổi common indent không?
-- Các code blocks được ngăn đúng bằng dòng `///` hoặc dùng fences?
-- Dòng có hai trailing spaces có phải hard break **có chủ đích**? Nếu có, formatter của dự án có giữ được không?
-- Danh sách con/continuation text vẫn nằm dưới mục cha sau khi tính lề?
-- Documentation comments có **liên tiếp** và đứng ngay trước declaration?
-- Block tags như `@param`/`@return` có nằm trong section đúng, không bị nhầm với code literal?
-- Các reference links có trỏ tới phần tử Java hợp lệ, không tạo broken links?
-- Nội dung HTML render có dễ tiếp cận (đặc biệt code blocks, headings, lists) và đúng nghĩa?
+- Which line after `///` has the smallest indentation? Did it accidentally change the common indent?
+- Are code blocks properly separated by `///` lines or using fences?
+- Is a line with two trailing spaces an **intentional** hard break? If so, does the project formatter preserve it?
+- Do sublists/continuation text stay under their parent item after indentation calculation?
+- Are documentation comments **contiguous** and placed immediately before the declaration?
+- Are block tags like `@param`/`@return` in the right section rather than mistaken for literal code?
+- Do reference links point to valid Java elements without broken links?
+- Is rendered HTML accessible (especially code blocks, headings, lists) and accurate?
 
-**Đừng thiết lập một quy tắc “mọi trailing spaces đều là lỗi” mà không có ngoại lệ hoặc thay thế an toàn** cho Markdown hard breaks. Nếu repo bắt buộc xóa trailing spaces, hãy **chọn backslash hard break** trong source để tuân thủ cả hai chính sách.
+**Do not set a blanket rule “all trailing spaces are errors” without exceptions or a safe replacement** for Markdown hard breaks. If the repo mandates stripping trailing spaces, **choose backslash hard breaks** in source to comply with both policies.
 
-### 13.2. Tự động hóa nên kiểm điều gì?
+### 13.2. What Should Automation Check?
 
-Một pipeline tài liệu có thể dùng các bước:
+A documentation pipeline can follow these steps:
 
 ```text
-Lấy đúng commit và JDK vendor/build được hỗ trợ
+Fetch exact commit and supported JDK vendor/build
                     |
                     v
-Xác nhận javadoc --version và encoding UTF-8
+Verify javadoc --version and UTF-8 encoding
                     |
                     v
-Biên dịch source/kiểm Java language level nếu cần
+Compile source / verify Java language level if needed
                     |
                     v
-Chạy javadoc với -Xdoclint:all
+Run javadoc with -Xdoclint:all
                     |
                     v
-Thu diagnostics và kiểm các Javadoc tags/links
+Collect diagnostics and check Javadoc tags/links
                     |
                     v
-Kiểm HTML output hoặc snapshot có chủ đích:
+Check HTML output or intentional snapshot:
   - paragraph vs code block
   - nested list
   - hard break
-  - comment không bị split
+  - non-split comment
                     |
                     v
-Chấp nhận merge hoặc sửa đúng source whitespace
+Approve merge or fix source whitespace properly
 ```
 
-Ví dụ build docs trong project đơn giản:
+Simple project docs build example:
 
 ```bash
 javadoc -encoding UTF-8 -docencoding UTF-8 \
@@ -722,144 +722,144 @@ javadoc -encoding UTF-8 -docencoding UTF-8 \
     MarkdownSpacing23.java
 ```
 
-Trong project thật, Maven Javadoc Plugin hoặc Gradle `javadoc` task có thể chọn **toolchain/doclet riêng**. Cần kiểm **JDK thực sự chạy Javadoc**, không chỉ JDK trong terminal. Không assume một `README.md` đã render được Markdown đồng nghĩa `///` ở source sẽ được xử lý như trong Javadoc.
+In real projects, the Maven Javadoc Plugin or Gradle `javadoc` task may select a **separate toolchain/doclet**. Verify the **JDK actually running Javadoc**, not just the terminal's JDK. Do not assume a `README.md` rendering Markdown means `///` in source will be handled identically in Javadoc.
 
-**Giới hạn của automation:** `-Xdoclint:all` bắt được các lỗi Javadoc/HTML/tag phù hợp, nhưng không thể biết **ý định** của một hard break bị xóa nếu kết quả vẫn là Markdown hợp lệ. Test ngữ nghĩa HTML hoặc review bằng mắt vẫn cần thiết với tài liệu quan trọng.
+**Automation limit:** `-Xdoclint:all` catches valid Javadoc/HTML/tag mistakes, yet cannot know the **intent** behind a deleted hard break if the result remains valid Markdown. Semantic HTML tests or visual review remain necessary for critical docs.
 
-### 13.3. Gợi ý kiểm tra diff
+### 13.3. Diff Review Tips
 
-Khi review tài liệu Markdown Javadoc:
+When reviewing Markdown Javadoc documentation:
 
-- Dùng chế độ **show whitespace changes** hoặc diff không bỏ qua whitespace. Một số tùy chọn “ignore whitespace” có thể giấu đúng thay đổi làm hỏng code block.
-- Trên IDE, mở **Render/Preview Javadoc** nếu tool hỗ trợ, nhưng lấy **trình Javadoc của target JDK** làm tham chiếu cuối.
-- Nếu source định nghĩa public API, có thể giữ một doc-generation job chạy tự động trên PR.
-- Tránh đặt secrets, tokens, credentials hay dữ liệu người dùng vào code examples được xuất ra API docs.
-- Đặt quyền publish phù hợp, vì Javadoc có thể sinh trang HTML công khai từ comment nội bộ.
+- Use **show whitespace changes** mode or diffs that do not ignore whitespace. “Ignore whitespace” options can hide the exact change that broke a code block.
+- In an IDE, open **Render/Preview Javadoc** if supported, while treating the **target JDK's Javadoc tool** as the final reference.
+- If source defines a public API, keep an automated doc-generation job running on PRs.
+- Avoid putting secrets, tokens, credentials, or user data in code examples exported to API docs.
+- Set appropriate publishing permissions, since Javadoc can generate public HTML pages from internal comments.
 
-## 14. Bài tập vận dụng kèm lời giải
+## 14. Practice Exercises with Solutions
 
-### Bài 1 — Tính common indent
+### Exercise 1 — Compute Common Indent
 
-Cho nội dung sau bước bỏ prefix:
+Given content after stripping prefixes:
 
 ```text
-····Dòng A
-········Dòng B
+····Line A
+········Line B
 <empty>
-·····Dòng C
+·····Line C
 ```
 
-Hỏi common indent bằng bao nhiêu và còn bao nhiêu dấu cách trước mỗi dòng không rỗng?
+What is the common indent and how many spaces remain before each non-empty line?
 
-**Đáp án:** common indent = **4**; dòng A còn **0**, dòng B còn **4**, dòng C còn **1**. Dòng rỗng không quyết định lề tối thiểu. Đây là phép toán trừ cùng một lượng cho các dòng, không phải `stripLeading()` từng dòng.
+**Answer:** common indent = **4**; line A has **0**, line B has **4**, line C has **1**. Empty lines do not determine minimum indent. This is subtracting the same amount across lines, not calling `stripLeading()` per line.
 
-### Bài 2 — Vì sao một dòng mã không thành code block?
+### Exercise 2 — Why Doesn't a Code Line Become a Code Block?
 
 ```java
-/// Đây là một ví dụ:
+/// Here is an example:
 ///     int n = 1;
 public class MissingGap {}
 ```
 
-Giải thích vì sao vẫn có thể là paragraph tiếp diễn, và sửa thế nào.
+Explain why it can still be a continuing paragraph, and how to fix it.
 
-**Đáp án:** CommonMark không để indented code block tự ngắt paragraph đang tiếp diễn; thêm `///` dòng trống trước dòng mã hoặc dùng fence.
+**Answer:** CommonMark does not allow an indented code block to interrupt an ongoing paragraph; add an empty `///` line before the code line or use a fence.
 
-### Bài 3 — Lề nào bị loại bỏ?
+### Exercise 3 — Which Indentation Is Removed?
 
 ```java
 public class Alignment {
-        /// Tài liệu được canh vào bên trong.
-        ///   Dòng này có thêm hai spaces.
+        /// Documentation indented inward.
+        ///   This line has two extra spaces.
         public void run() {}
 }
 ```
 
-**Đáp án:** lề Java (8 spaces trước `///`) **bị bỏ toàn bộ**. Lề nội dung sau slash là 1 và 3, nên common indent 1; dòng hai **còn hai spaces**. Đừng cộng 8 vào phép tính.
+**Answer:** Java indentation (8 spaces before `///`) is **completely removed**. Content indentation after the slashes is 1 and 3, so common indent is 1; the second line **retains two spaces**. Do not add 8 into the calculation.
 
-### Bài 4 — Hard break bị mất
+### Exercise 4 — Lost Hard Break
 
-Hai dòng `///` từng hiển thị xuống dòng riêng nhưng bỗng dồn thành một dòng sau khi bật formatter “trim trailing whitespace”. Hãy nêu **ít nhất hai cách sửa**.
+Two `///` lines previously rendered on separate lines, then merged onto one line after enabling a “trim trailing whitespace” formatter. Name **at least two fixes**.
 
-**Đáp án:** giữ có chủ đích **ít nhất hai trailing spaces** và đặt ngoại lệ formatter phù hợp; hoặc dùng **backslash hard break** ở cuối dòng. Nếu muốn hai paragraphs riêng thay vì hai dòng trong cùng paragraph, dùng một dòng `///` rỗng. Luôn chạy lại Javadoc để kiểm output thực.
+**Answer:** intentionally retain **at least two trailing spaces** and configure a suitable formatter exception; or use a **trailing backslash hard break** at the end of the line. If two separate paragraphs are desired instead of two lines in the same paragraph, use an empty `///` line. Always rerun Javadoc to check actual output.
 
-### Bài 5 — Chuỗi comments bị ngắt
+### Exercise 5 — Broken Comment Sequence
 
 ```java
-/// Giải thích thứ nhất.
+/// First explanation.
 
-/// Giải thích thứ hai.
+/// Second explanation.
 public class Split {}
 ```
 
-Câu nào sẽ gắn với class?
+Which sentence attaches to the class?
 
-**Đáp án:** chỉ **nhóm comment gần declaration hơn** (nhóm thứ hai). Thay dòng hoàn toàn rỗng bằng `///` để hai phần cùng thuộc một documentation comment.
+**Answer:** only the **comment group closer to the declaration** (the second group). Replace the completely blank line with `///` so both belong to one documentation comment.
 
-### Bài 6 — Danh sách lồng nhau
+### Exercise 6 — Nested Lists
 
-Cho:
+Given:
 
 ```java
-/// - Bước 1
-///   - Bước 1.1
-/// - Bước 2
+/// - Step 1
+///   - Step 1.1
+/// - Step 2
 public class Steps {}
 ```
 
-Nếu bỏ hai spaces sau slash trước `- Bước 1.1`, tác động có thể là gì?
+If two spaces after the slash before `- Step 1.1` are removed, what can happen?
 
-**Đáp án:** item 1.1 có thể chuyển thành **cùng cấp** với các mục lớn thay vì là mục con. Không dựa vào indentation của Java trước `///` để phục hồi cấp danh sách.
+**Answer:** item 1.1 can shift to the **same level** as the main items instead of being a sub-item. Do not rely on Java indentation before `///` to restore list nesting.
 
-### Bài 7 — Fenced code và Javadoc tags
+### Exercise 7 — Fenced Code and Javadoc Tags
 
-Trong một fence, văn bản có `@Override` và `{@link String}`. JavaDoc có nên diễn giải những ký tự ấy thành tags/links?
+Inside a fence, the text contains `@Override` and `{@link String}`. Should JavaDoc interpret those characters as tags/links?
 
-**Đáp án:** **Không**. Trong fenced/indented code blocks hoặc inline code spans, nội dung là text literal. Bên ngoài các vùng ấy, các Javadoc tags có thể được xử lý bình thường.
+**Answer:** **No**. Inside fenced/indented code blocks or inline code spans, content is literal text. Outside those regions, Javadoc tags are processed normally.
 
-### Bài 8 — Thực hành end-to-end
+### Exercise 8 — End-to-End Practice
 
-Tự tạo `MarkdownSpacing23.java`, chạy `javac` và `javadoc`, xác minh:
+Create `MarkdownSpacing23.java` yourself, run `javac` and `javadoc`, and verify:
 
-- Đúng 2 cấp danh sách.
-- Có indented và fenced code blocks.
-- Có hard break giữa `Bước chuẩn bị` và `Bước thực hiện`.
-- Có `@param` và `@return` hợp lệ.
-- Không thấy một đoạn documentation bị bỏ quên do tách nhóm `///`.
+- Exactly 2 list levels.
+- Both indented and fenced code blocks present.
+- A hard break between `Preparation step.` and `Execution step.`.
+- Valid `@param` and `@return`.
+- No forgotten documentation paragraph caused by splitting the `///` group.
 
-**Đáp án tự chấm:** chỉ báo “đạt” khi có output HTML và kiểm được năm điều trên. Nếu chỉ compile thành công, bài chưa hoàn tất.
+**Self-grading answer:** mark “pass” only once you have HTML output and verified all five items above. Compiling alone does not complete the exercise.
 
-## 15. Checklist ghi nhớ
+## 15. Retention Checklist
 
-- [ ] Biết JEP 467 Javadoc Markdown có từ JDK 23 và còn được hỗ trợ trên JDK hiện đại; **không cần preview**.
-- [ ] Nhận diện comment hợp lệ là các dòng **liên tiếp**, mỗi dòng có thể thụt lề trước `///`.
-- [ ] Biết phần lề Java trước `///` bị loại bỏ trước khi xử lý nội dung Markdown.
-- [ ] Tìm **min indent chỉ trong các dòng không rỗng** sau khi bỏ prefix.
-- [ ] Chỉ trừ **common indent**, giữ lề vượt mức của code/list.
-- [ ] Không dùng `trim`/`strip`/`stripLeading` cho từng dòng như thuật toán thay thế.
-- [ ] Hiểu code block thụt lề 4 spaces cần ranh giới block phù hợp.
-- [ ] Biết dùng fenced code và giữ indentation bên trong.
-- [ ] Biết hai trailing spaces hoặc backslash cuối dòng có thể tạo **hard line break**.
-- [ ] Biết newline thường trong paragraph có thể chỉ là **soft break**.
-- [ ] Biết dòng `///` giữ một dòng rỗng **bên trong comment**, khác blank source line.
-- [ ] Không xen `//` hoặc một dòng source trống vào chuỗi `///` đang gắn với declaration.
-- [ ] Dùng spaces nhất quán sau `///`, hạn chế tabs trộn.
-- [ ] Không coi `@param` là text literal ngoài code block/span.
-- [ ] Đã chạy `javadoc` trên JDK 23+ phù hợp, đọc warnings và kiểm HTML.
-- [ ] Có phương án xử lý khi formatter xóa trailing whitespace hoặc đổi list indentation.
-- [ ] Chọn JDK còn được vendor cập nhật để sinh tài liệu production; ghi rõ JDK/toolchain dùng cho CI.
+- [ ] Know JEP 467 Javadoc Markdown exists since JDK 23 and remains supported on modern JDKs; **no preview required**.
+- [ ] Recognize valid comments as **consecutive** lines, each optionally indented before `///`.
+- [ ] Know Java indentation before `///` is stripped before processing Markdown content.
+- [ ] Find **min indent only across non-empty lines** after prefix removal.
+- [ ] Subtract only **common indent**, keeping excess indentation of code/lists.
+- [ ] Do not substitute `trim`/`strip`/`stripLeading` per line as the algorithm.
+- [ ] Understand 4-space indented code blocks require a proper block boundary.
+- [ ] Know how to use fenced code and preserve internal indentation.
+- [ ] Know two trailing spaces or a trailing backslash can create a **hard line break**.
+- [ ] Know an ordinary newline inside a paragraph may just be a **soft break**.
+- [ ] Know a `///` line keeps a blank line **inside the comment**, unlike a blank source line.
+- [ ] Do not insert `//` or a blank source line inside a `///` sequence attached to a declaration.
+- [ ] Use spaces consistently after `///`, avoiding mixed tabs.
+- [ ] Do not treat `@param` as literal text outside code blocks/spans.
+- [ ] Ran `javadoc` on an appropriate JDK 23+, read warnings, and inspected HTML.
+- [ ] Have a plan when formatters strip trailing whitespace or change list indentation.
+- [ ] Choose a vendor-updated JDK for production doc builds; record exact JDK/toolchain used in CI.
 
-## 16. Nguồn chính thức và tham khảo còn hiệu lực
+## 16. Official Sources and Active References
 
-1. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — nguồn gốc `///`, thuật toán khử lề chung và bảo toàn trailing whitespace; delivered từ JDK 23.
-2. [Oracle — JavaDoc Documentation Comment Specification, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — đặc tả tại thời điểm feature được giới thiệu; mục **Markdown Content** và **Markdown Documentation Comments**.
-3. [Oracle — Markdown in Documentation Comments, JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — hướng dẫn `///`, common indent, code blocks, Javadoc tags, GFM tables, links và HTML.
-4. [Oracle — JavaDoc Documentation Comment Specification, JDK 27](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html) — xác nhận quy tắc lề/khoảng trắng tiếp tục hiện diện trong tài liệu JDK mới; khi triển khai kiểm tra tài liệu bản chính thức tương ứng vendor/build.
-5. [Oracle — The `javadoc` Command, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — `-d`, encoding, doclint và cách sinh tài liệu.
-6. [Oracle — The `javac` Command, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release` và compile Java source, phân biệt compiler với doclet.
-7. [CommonMark Specification](https://spec.commonmark.org/) — indented/fenced code blocks, whitespace, soft/hard line breaks và lists.
-8. [GitHub Flavored Markdown Specification — Tables](https://github.github.com/gfm/#tables-extension-) — nền tảng cho simple pipe tables được Javadoc hỗ trợ.
-9. [Oracle — Javadoc DocLint](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — hỗ trợ `-Xdoclint`, nhưng output hợp lệ vẫn cần review ngữ nghĩa.
-10. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — ví dụ phân biệt tính năng API đã chuẩn từ JDK 24 với Javadoc Markdown đã chuẩn từ JDK 23; không dùng preview flag để xử lý indentation.
+1. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — origin of `///`, common-indent stripping algorithm, and trailing whitespace preservation; delivered in JDK 23.
+2. [Oracle — JavaDoc Documentation Comment Specification, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — specification at feature introduction; sections **Markdown Content** and **Markdown Documentation Comments**.
+3. [Oracle — Markdown in Documentation Comments, JDK 24](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — guide to `///`, common indent, code blocks, Javadoc tags, GFM tables, links, and HTML.
+4. [Oracle — JavaDoc Documentation Comment Specification, JDK 27](https://download.java.net/java/early_access/jdk27/docs/specs/javadoc/doc-comment-spec.html) — confirms indentation/whitespace rules continue in newer JDK docs; check official release docs matching your vendor/build when deploying.
+5. [Oracle — The `javadoc` Command, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — `-d`, encoding, doclint, and generating docs.
+6. [Oracle — The `javac` Command, JDK 23](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `--release` and compiling Java source, distinguishing compiler from doclet.
+7. [CommonMark Specification](https://spec.commonmark.org/) — indented/fenced code blocks, whitespace, soft/hard line breaks, and lists.
+8. [GitHub Flavored Markdown Specification — Tables](https://github.github.com/gfm/#tables-extension-) — basis for simple pipe tables supported by Javadoc.
+9. [Oracle — Javadoc DocLint](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — `-Xdoclint` support, though valid output still needs semantic review.
+10. [OpenJDK — JEP 484: Class-File API](https://openjdk.org/jeps/484) — example distinguishing an API feature standardized in JDK 24 from Javadoc Markdown standardized in JDK 23; do not use preview flags to handle indentation.
 
-**Tóm tắt hành động:** Bỏ **chỉ lề chung**, giữ **lề khác biệt và trailing spaces**, viết dòng trống dưới dạng **`///`**, sau đó **xem HTML** được `javadoc` sinh ra. Đó là cách kiểm tra còn đúng trên Java hiện đại.
+**Action summary:** Strip **only common indentation**, keep **differential indentation and trailing spaces**, write blank lines as **`///`**, then **inspect the HTML** generated by `javadoc`. That verification approach remains accurate on modern Java.

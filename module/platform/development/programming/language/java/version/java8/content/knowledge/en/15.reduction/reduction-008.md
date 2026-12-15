@@ -1,17 +1,17 @@
-# Tràn số nguyên và sai số số thực trong Reduction
+# Integer Overflow and Floating-Point Rounding Error in Reduction
 
-**Chủ đề:** Java 8 → Reduction → Tràn số nguyên và sai số số thực.
+**Topic:** Java 8 → Reduction → Integer overflow and floating-point rounding error.
 
-Trong Java Stream, **reduction** gộp nhiều phần tử thành một kết quả, ví dụ tổng, tích, trung bình hoặc giá trị lớn nhất. Một phép tính nhìn có vẻ đúng về mặt toán học có thể cho kết quả sai khi biểu diễn bằng **int**, **long**, **float** hoặc **double**. Hai nhóm vấn đề khác nhau phải nhận diện là:
+In Java Stream, **reduction** combines multiple elements into a single result, such as a sum, product, average, or maximum value. A calculation that looks mathematically sound can produce the wrong result when represented with **int**, **long**, **float**, or **double**. Two distinct categories of issues must be recognized:
 
-- **Tràn số nguyên (integer overflow):** giá trị toán học vượt phạm vi mà kiểu nguyên cố định biểu diễn được; phép cộng/nhân nguyên thông thường không tự phát lỗi và có thể quay vòng sang giá trị khác.
-- **Sai số số thực (floating-point rounding error):** một số thập phân hoặc kết quả trung gian không biểu diễn chính xác trong hệ nhị phân, nên phép tính làm tròn và thứ tự tính ảnh hưởng kết quả.
+- **Integer overflow:** the mathematical value exceeds the range representable by a fixed-width integer type; ordinary integer addition/multiplication does not automatically throw an error and can wrap around to a different value.
+- **Floating-point rounding error:** a decimal number or intermediate result cannot be represented exactly in binary, so operations round and evaluation order affects the result.
 
-Đây vẫn là các vấn đề của Java hiện đại. Các phương thức Stream và thư viện số được trình bày ở đây vẫn đang được hỗ trợ. Ví dụ độc lập chạy với **Java 17+**.
+These remain issues in modern Java. The Stream methods and numeric libraries presented here remain supported. Standalone examples run on **Java 17+**.
 
-## 1. Reduction tính tổng diễn ra thế nào?
+## 1. How Does a Summing Reduction Work?
 
-Ba cách dưới đây cùng mang ý định cộng các phần tử của một Stream **int**:
+The three approaches below share the same intent of summing the elements of an **int** Stream:
 
 ~~~java
 int a = java.util.stream.IntStream.of(2, 3, 5).sum();
@@ -21,33 +21,33 @@ int c = java.util.stream.IntStream.of(2, 3, 5)
         .reduce(0, (left, right) -> left + right);
 ~~~
 
-Đây là các đoạn minh họa (không phải ba chương trình độc lập); cả ba biến đều bằng **10**. **sum()** là terminal operation chuyên dụng, còn **reduce(identity, accumulator)** là biến thể tổng quát:
+These are illustrative snippets (not three standalone programs); all three variables equal **10**. **sum()** is a specialized terminal operation, whereas **reduce(identity, accumulator)** is the general variant:
 
 ~~~text
-Nguồn → các intermediate operation → terminal reduction
-2, 3, 5                       → ((0 + 2) + 3) + 5 = 10
-        identity = 0             accumulator = cộng hai giá trị
+Source → intermediate operations → terminal reduction
+2, 3, 5                           → ((0 + 2) + 3) + 5 = 10
+        identity = 0                 accumulator = add two values
 ~~~
 
-Với kiểu nguyên, giá trị **0** là identity của cộng, **1** là identity của nhân. Với **Stream.reduce(...)** dùng song song, phép kết hợp phải **associative** (tính kết hợp), **stateless** (không phụ thuộc trạng thái ngoài) và **non-interfering** (không sửa nguồn). Hệ thống có thể chia dữ liệu ra nhiều nhánh và ghép kết quả trung gian theo nhóm khác với thứ tự nhìn thấy trong code.
+For integer types, **0** is the identity for addition, and **1** is the identity for multiplication. With **Stream.reduce(...)** used in parallel, the combining operation must be **associative**, **stateless** (independent of external state), and **non-interfering** (not modifying the source). The system can split data into multiple branches and merge intermediate results in groupings different from the order visible in code.
 
-Điểm cần ghi nhớ: **reduce không tự làm phép toán trở nên an toàn về phạm vi số hoặc chính xác hơn về sai số.** Kết quả bị chi phối bởi kiểu dữ liệu và phép cộng thật sự sử dụng.
+Key point to remember: **reduce does not automatically make operations safe from numeric range limits or more accurate against rounding error.** Results are governed by the data type and the actual addition operation used.
 
-## 2. Tràn số nguyên: kết quả vượt phạm vi int/long
+## 2. Integer Overflow: Results Exceeding int/long Range
 
-| Kiểu Java | Số bit | Phạm vi |
+| Java type | Bits | Range |
 |---|---:|---|
-| **int** | 32 | -2.147.483.648 đến 2.147.483.647 |
-| **long** | 64 | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 |
+| **int** | 32 | -2,147,483,648 to 2,147,483,647 |
+| **long** | 64 | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
 
-Ví dụ, phép toán học **2.147.483.647 + 1 = 2.147.483.648** không còn nằm trong phạm vi **int**. Java dùng số nguyên bù hai: với phép cộng nguyên thông thường, các bit vượt ra ngoài phạm vi bị bỏ, nên kết quả **int** trở thành **-2.147.483.648**.
+For example, the mathematical operation **2,147,483,647 + 1 = 2,147,483,648** no longer fits in the **int** range. Java uses two's complement integers: in ordinary integer addition, bits beyond the range are discarded, so the **int** result becomes **-2,147,483,648**.
 
 ~~~java
 int wrapped = Integer.MAX_VALUE + 1;
 // wrapped == Integer.MIN_VALUE (-2147483648)
 ~~~
 
-Hành vi này cũng xảy ra trong các reduction sử dụng phép cộng nguyên thông thường:
+This behavior also occurs in reductions using ordinary integer addition:
 
 ~~~java
 int wrong = java.util.stream.IntStream
@@ -56,13 +56,13 @@ int wrong = java.util.stream.IntStream
 // wrong == -2147483648
 ~~~
 
-**IntStream.sum()**, **IntStream.reduce(0, Integer::sum)** và **Collectors.summingInt(...)** không có cơ chế tự kiểm tra overflow cho tổng nguyên. **LongStream.sum()** và phép cộng **long** thông thường cũng có nguy cơ tràn nếu tổng thực sự quá lớn đối với **long**. Việc đổi từ **int** sang **long** làm tăng phạm vi, nhưng không mang lại độ chính xác nguyên không giới hạn.
+**IntStream.sum()**, **IntStream.reduce(0, Integer::sum)**, and **Collectors.summingInt(...)** have no built-in overflow checking for integer sums. **LongStream.sum()** and ordinary **long** addition also risk overflow if the sum is genuinely too large for **long**. Switching from **int** to **long** widens the range, but does not provide arbitrary-precision integers.
 
-Điều nguy hiểm là chương trình **vẫn chạy**, thường không có ngoại lệ. Giá trị bị sai có thể tiếp tục đi vào thống kê, giới hạn ngân sách hoặc quy tắc nghiệp vụ.
+The danger is that the program **keeps running**, usually without an exception. The corrupted value can flow onward into statistics, budget limits, or business rules.
 
-### 2.1. Mở rộng kiểu trước khi tính
+### 2.1. Widen the Type Before Computing
 
-Nếu đầu vào là **int**, nhưng biết tổng kết quả có thể vượt **int** và vẫn nằm trong **long**, chuyển các phần tử sang **long trước phép cộng**:
+If the inputs are **int**, yet you know the resulting sum may exceed **int** while still fitting in **long**, convert elements to **long before adding**:
 
 ~~~java
 long total = java.util.stream.IntStream
@@ -72,42 +72,42 @@ long total = java.util.stream.IntStream
 // total == 2147483648L
 ~~~
 
-Với danh sách đối tượng, có thể dùng **mapToLong(...)** để xác lập kiểu tính tổng:
+With a list of objects, you can use **mapToLong(...)** to establish the summation type:
 
 ~~~java
-// Giả sử quantities có kiểu List<Integer>
+// Assume quantities has type List<Integer>
 long total = quantities.stream()
         .mapToLong(Integer::longValue)
         .sum();
 ~~~
 
-Đoạn trên là minh họa phụ thuộc biến **quantities** được khai báo ở nơi gọi.
+The snippet above is an illustration depending on the variable **quantities** declared at the call site.
 
-**Cẩn thận với thời điểm ép kiểu khi tính trung gian:**
+**Be careful when casting during intermediate calculations:**
 
 ~~~java
 int x = 1_500_000_000;
 int y = 2;
 
-// Sai mục đích: phép nhân int đã tràn trước khi ép lên long.
+// Wrong intent: int multiplication already overflowed before casting to long.
 long tooLate = (long) (x * y);
 
-// Đúng: thực hiện phép nhân bằng long.
+// Correct: perform the multiplication in long.
 long widened = (long) x * y;
 // widened == 3000000000L
 ~~~
 
-Nguyên tắc chung: **ép sang kiểu đủ rộng trước phép tính có nguy cơ tràn**, kể cả trong **map**, **filter**, **reduce** hoặc biểu thức tính tiền từng dòng. Nếu bản thân giá trị tổng có thể vượt **long**, chọn **BigInteger** hoặc thiết kế lại miền dữ liệu.
+General rule: **cast to a sufficiently wide type before any operation at risk of overflow**, including inside **map**, **filter**, **reduce**, or per-line monetary expressions. If the sum itself may exceed **long**, choose **BigInteger** or redesign the data domain.
 
-### 2.2. Phát hiện overflow bằng Math.*Exact
+### 2.2. Detecting Overflow with Math.*Exact
 
-Thư viện **Math** có các phương thức kiểm tra phạm vi, như:
+The **Math** library provides range-checking methods, such as:
 
-- **Math.addExact(int, int)** và **Math.addExact(long, long)**.
+- **Math.addExact(int, int)** and **Math.addExact(long, long)**.
 - **Math.subtractExact(...)**, **Math.multiplyExact(...)**.
-- **Math.toIntExact(long)** khi thu hẹp một **long** về **int**.
+- **Math.toIntExact(long)** when narrowing a **long** to **int**.
 
-Khi vượt phạm vi, các hàm tương ứng ném **ArithmeticException**. Với tổng nguyên, dùng:
+When out of range, these methods throw **ArithmeticException**. For integer sums, use:
 
 ~~~java
 int checked = java.util.stream.IntStream
@@ -116,13 +116,13 @@ int checked = java.util.stream.IntStream
 // checked == 2000000000
 ~~~
 
-Nếu cộng thêm **1_000_000_000** nữa, reduction có thể ném **ArithmeticException** thay vì trả một tổng âm không mong đợi. Đây là lựa chọn phù hợp khi **tràn phải được coi là lỗi**, cần hiển thị hoặc xử lý rõ ràng tại tầng nghiệp vụ.
+If **1,000,000,000** is added again, the reduction can throw **ArithmeticException** rather than returning an unexpected negative sum. This is appropriate when **overflow must be treated as an error**, to be surfaced or handled explicitly at the business layer.
 
-**Giới hạn quan trọng:** **Math.addExact** kiểm tra **mỗi lần cộng trung gian**, không chỉ kiểm tra tổng cuối. Với dãy **[Integer.MAX_VALUE, 1, -1]**, tổng toán học cuối cùng bằng **Integer.MAX_VALUE** và vừa phạm vi **int**. Tuy vậy, reduction tuần tự tính từ trái sang phải sẽ ném ngoại lệ ngay tại bước cộng **MAX_VALUE + 1**. Khi chạy song song, cách chia nhóm cũng có thể thay đổi nơi xuất hiện lỗi. Vì thế đừng dùng **Math.addExact** như một phép kiểm tra duy nhất rằng *tổng cuối* có nằm trong phạm vi hay không nếu các tổng trung gian có thể vượt giới hạn; hãy tính trong kiểu đủ rộng hoặc **BigInteger** rồi kiểm tra khi chuyển về kiểu đích.
+**Important limitation:** **Math.addExact** checks **every intermediate addition**, not only the final sum. Given the sequence **[Integer.MAX_VALUE, 1, -1]**, the final mathematical sum equals **Integer.MAX_VALUE** and fits within **int**. Yet a sequential left-to-right reduction will throw an exception right at the step **MAX_VALUE + 1**. When running in parallel, different grouping can also change where the error appears. Therefore, do not use **Math.addExact** as the sole check for whether the *final sum* fits in range if intermediate sums can exceed bounds; compute in a sufficiently wide type or **BigInteger** and check when converting back to the target type.
 
-### 2.3. BigInteger cho tổng nguyên lớn hoặc không biết giới hạn
+### 2.3. BigInteger for Large or Unbounded Integer Sums
 
-**BigInteger** là số nguyên có độ chính xác tùy ý, chỉ bị giới hạn thực tế bởi tài nguyên hệ thống. Với dữ liệu có khả năng vượt **long**:
+**BigInteger** is an arbitrary-precision integer, limited in practice only by system resources. For data capable of exceeding **long**:
 
 ~~~java
 java.math.BigInteger total = java.util.stream.Stream
@@ -133,15 +133,15 @@ java.math.BigInteger total = java.util.stream.Stream
 // total.toString() == "9223372036854775808"
 ~~~
 
-**BigInteger.ZERO** là identity; **BigInteger::add** cộng số nguyên chính xác, không tràn kiểu cố định. **BigInteger** là immutable nên phù hợp với dạng reduction thuần hàm, kể cả khi chia nhóm xử lý song song.
+**BigInteger.ZERO** is the identity; **BigInteger::add** adds integers accurately without fixed-width overflow. **BigInteger** is immutable, making it well suited to pure functional reductions, including when partitioned for parallel processing.
 
-Nếu cần thu hẹp kết quả trở lại **int** hoặc **long**, dùng **intValueExact()** hoặc **longValueExact()** để kiểm tra phạm vi. **intValue()** và **longValue()** có thể làm mất các bit cao; tránh dùng chúng khi dữ liệu phải chính xác.
+If you need to narrow the result back to **int** or **long**, use **intValueExact()** or **longValueExact()** to verify range. **intValue()** and **longValue()** can silently drop high-order bits; avoid them when data must remain exact.
 
-Chỉ dùng **BigInteger** khi thực sự cần: đối tượng và phép toán số lớn có chi phí bộ nhớ/CPU cao hơn kiểu nguyên thủy.
+Use **BigInteger** only when truly needed: objects and arbitrary-precision arithmetic have higher memory/CPU costs than primitive types.
 
-## 3. Sai số số thực: vì sao 0.1 + 0.2 không đúng bằng 0.3?
+## 3. Floating-Point Error: Why 0.1 + 0.2 Does Not Exactly Equal 0.3
 
-**float** và **double** dùng biểu diễn dấu chấm động nhị phân theo IEEE 754. **double** có 53 bit độ chính xác phần định trị (xấp xỉ 15–17 chữ số thập phân có nghĩa), nhưng **không thể lưu chính xác mọi phân số thập phân**, chẳng hạn **0.1** và **0.2**.
+**float** and **double** use IEEE 754 binary floating-point representation. **double** has 53 bits of significand precision (approximately 15–17 significant decimal digits), yet **cannot store every decimal fraction exactly**, such as **0.1** and **0.2**.
 
 ~~~java
 double result = 0.1 + 0.2;
@@ -149,26 +149,26 @@ System.out.println(result);
 // 0.30000000000000004
 ~~~
 
-Giá trị này không phải lỗi riêng của Stream; nó xuất hiện ngay ở phép cộng thông thường. Một reduction cộng nhiều số có thể **tích lũy sai số làm tròn**. Điều này quan trọng khi tính số liệu khoa học, tỷ lệ, tổng lượng đo hoặc số tiền.
+This value is not a Stream-specific bug; it appears in ordinary addition. A reduction summing many numbers can **accumulate rounding error**. This matters when computing scientific figures, ratios, measured totals, or monetary amounts.
 
-Các tính chất cần phân biệt:
+Properties to distinguish:
 
-1. **Overflow số nguyên:** kết quả nhảy sang giá trị khác trong phạm vi kiểu nguyên do bỏ bit cao.
-2. **Sai số số thực:** kết quả vẫn có thể hữu hạn nhưng khác kết quả toán học do làm tròn.
-3. **Overflow số thực:** kết quả có thể trở thành **Infinity** hoặc **-Infinity** khi độ lớn vượt khả năng biểu diễn.
-4. **NaN:** giá trị đặc biệt "Not a Number" có thể lan truyền khi tính toán (ví dụ **Infinity + -Infinity**).
+1. **Integer overflow:** the result wraps to another value within the integer type's range due to discarding high bits.
+2. **Floating-point rounding error:** the result may still be finite yet differ from the mathematical result due to rounding.
+3. **Floating-point overflow:** the result can become **Infinity** or **-Infinity** when magnitude exceeds representable range.
+4. **NaN:** the special "Not a Number" value can propagate during computation (e.g., **Infinity + -Infinity**).
 
-**double** không dùng cơ chế wraparound như **int** khi vượt biên. **Math.addExact** cũng không có overload **double** để biến phép cộng số thực thành phép cộng thập phân chính xác.
+**double** does not wrap around like **int** when exceeding bounds. **Math.addExact** also has no **double** overload to turn floating-point addition into exact decimal addition.
 
-### 3.1. Tính cộng không còn kết hợp tuyệt đối với double
+### 3.1. Addition Is No Longer Strictly Associative with double
 
-Trong toán học thực, phép cộng kết hợp:
+In real mathematics, addition is associative:
 
 ~~~text
 (a + b) + c = a + (b + c)
 ~~~
 
-Nhưng với phép toán **double** đã làm tròn sau mỗi bước, hai cách nhóm có thể khác nhau:
+However, with **double** operations rounded after each step, two groupings can differ:
 
 ~~~java
 double firstOrder = java.util.stream.DoubleStream
@@ -183,15 +183,15 @@ double secondOrder = java.util.stream.DoubleStream
 // secondOrder == 1.0
 ~~~
 
-Ở thứ tự đầu, khi cộng **1e16 + 1.0**, số **1.0** quá nhỏ so với đơn vị làm tròn gần **1e16** nên bị mất. Sau đó trừ **1e16** cho kết quả **0.0**. Ở thứ tự thứ hai, hai số lớn triệt tiêu trước, nên **1.0** còn lại.
+In the first order, when adding **1e16 + 1.0**, the number **1.0** is too small relative to the unit in the last place near **1e16** and is lost. Subtracting **1e16** afterwards yields **0.0**. In the second order, the two large numbers cancel first, so **1.0** remains.
 
-Vì phép cộng dấu chấm động không có tính kết hợp chính xác, **reduce(0.0, Double::sum)** không đáp ứng hoàn toàn điều kiện toán học của một reducer associative. Trên stream song song, cách chia nhóm và gộp các phần có thể thay đổi các bước làm tròn. Do đó **đừng hứa số liệu double reduction bất biến từng bit chỉ vì đầu vào giống nhau**.
+Because floating-point addition is not strictly associative, **reduce(0.0, Double::sum)** does not completely satisfy the mathematical condition of an associative reducer. On parallel streams, partitioning and merging can alter rounding steps. Therefore, **never promise bitwise invariance for double reductions simply because the inputs are identical**.
 
-### 3.2. DoubleStream.sum() khác reduce(0.0, Double::sum)
+### 3.2. DoubleStream.sum() Differs from reduce(0.0, Double::sum)
 
-**DoubleStream.sum()** là thao tác chuyên dụng để cộng các phần tử **double**. Theo Java API, việc thực hiện phép cộng **không được ràng buộc vào một thứ tự cố định**. Java có thể sử dụng kỹ thuật **compensated summation** hoặc thuật toán khác để giảm sai số so với cộng **double** tuần tự đơn giản.
+**DoubleStream.sum()** is a specialized operation for summing **double** elements. Per the Java API, the summation execution **is not bound to a fixed order**. Java may use **compensated summation** or other algorithms to reduce error compared to naive sequential **double** addition.
 
-Vì vậy, trong code thông thường muốn tính tổng **double**, **ưu tiên DoubleStream.sum()** để thư viện có cơ hội dùng thuật toán cải thiện độ chính xác:
+Thus, in ordinary code wanting to sum **double** values, **prefer DoubleStream.sum()** so the library has the opportunity to use accuracy-improving algorithms:
 
 ~~~java
 double estimate = java.util.stream.DoubleStream
@@ -199,21 +199,21 @@ double estimate = java.util.stream.DoubleStream
         .sum();
 ~~~
 
-Không khẳng định **estimate** có biểu diễn thập phân chính xác bằng **0.6** trong mọi triển khai, cũng không khẳng định bằng kết quả của **reduce(0.0, Double::sum)**. **DoubleStream.sum()** có thể trả kết quả khác nhau nếu thứ tự cộng hoặc thuật toán thực thi thay đổi, ngay với cùng đầu vào.
+Do not claim **estimate** has an exact decimal representation of **0.6** in every implementation, nor claim it equals the result of **reduce(0.0, Double::sum)**. **DoubleStream.sum()** can return different results if summation order or execution algorithm changes, even for identical inputs.
 
-Nếu tổng các số hữu hạn rất lớn, kết quả hoặc các tổng trung gian có thể thành vô cực; nếu đầu vào chứa **NaN**, tổng trả **NaN**. Khi tổng có giá trị vô cực trái dấu, kết quả có thể thành **NaN**. Kiểm tra miền đầu vào và ý nghĩa của các giá trị không hữu hạn trong nghiệp vụ, thay vì coi mọi **double** đều là số đo thông thường.
+If a sum of very large finite numbers overflows, the result or intermediate sums can become infinite; if the input contains **NaN**, the sum returns **NaN**. When summing opposite-signed infinities, the result can become **NaN**. Check the input domain and the business meaning of non-finite values, rather than treating every **double** as an ordinary measurement.
 
-### 3.3. Khác biệt giữa độ chính xác và tính tái lập
+### 3.3. Difference Between Accuracy and Reproducibility
 
-- **Độ chính xác số học:** kết quả gần tổng toán học thực đến mức nào.
-- **Tính tái lập:** chạy lại với cùng dữ liệu có cho đúng cùng bit kết quả hay không.
-- **Tính đúng nghiệp vụ:** sai số có chấp nhận được theo đơn vị, mức dung sai hoặc quy định của lĩnh vực hay không.
+- **Numerical accuracy:** how close the result is to the true mathematical sum.
+- **Reproducibility:** whether re-running with the same data produces the exact same result bits.
+- **Business correctness:** whether the error is acceptable under the domain's units, tolerance, or regulations.
 
-Một thuật toán có thể có sai số nhỏ hơn nhưng không đảm bảo cùng thứ tự cộng; một reduction tuần tự với thứ tự cố định có thể dễ tái lập hơn nhưng vẫn sai số đáng kể. Nếu cần giá trị thập phân **chính xác theo đơn vị nghiệp vụ**, thường chọn **BigDecimal** hoặc số nguyên biểu diễn đơn vị nhỏ nhất thay vì dựa vào một thuật toán tổng **double**.
+One algorithm may have lower error yet not guarantee the same summation order; a sequential reduction with a fixed order may be more reproducible yet still have significant error. If you need decimal values **exact to business units**, usually choose **BigDecimal** or integers representing the smallest unit instead of relying on a **double** summation algorithm.
 
-## 4. BigDecimal: phép tính thập phân đúng theo giá trị đầu vào
+## 4. BigDecimal: Exact Decimal Arithmetic Matching Input Values
 
-**BigDecimal** là kiểu thập phân có độ chính xác tùy ý; có thể biểu diễn chính xác **0.1**, **0.2** và tổng **0.3** nếu tạo từ văn bản thập phân:
+**BigDecimal** is an arbitrary-precision decimal type; it can represent **0.1**, **0.2**, and their sum **0.3** exactly if constructed from decimal text:
 
 ~~~java
 java.math.BigDecimal decimalTotal = java.util.stream.Stream
@@ -224,22 +224,22 @@ java.math.BigDecimal decimalTotal = java.util.stream.Stream
 // decimalTotal.toPlainString() == "0.3"
 ~~~
 
-**Chọn cách khởi tạo đúng là then chốt:**
+**Choosing the right construction method is key:**
 
-| Cách tạo | Ý nghĩa |
+| Construction | Meaning |
 |---|---|
-| **new BigDecimal("0.1")** | Chính xác số thập phân 0.1 |
-| **BigDecimal.valueOf(0.1)** | Chuyển từ biểu diễn chuỗi chuẩn của double 0.1 thành BigDecimal; ở ví dụ này là 0.1 |
-| **new BigDecimal(0.1)** | Giữ chính xác giá trị nhị phân gần 0.1 đã được lưu trong double, không phải thập phân 0.1 |
-| **new BigDecimal(0.1 + 0.2)** | Giữ kết quả double đã bị làm tròn trước đó; không sửa lại phép cộng sai |
+| **new BigDecimal("0.1")** | Exact decimal number 0.1 |
+| **BigDecimal.valueOf(0.1)** | Converts from the canonical string representation of double 0.1 to BigDecimal; in this case 0.1 |
+| **new BigDecimal(0.1)** | Preserves the exact binary value close to 0.1 stored in double, not decimal 0.1 |
+| **new BigDecimal(0.1 + 0.2)** | Preserves the previously rounded double result; does not repair the inaccurate addition |
 
-Khi đầu vào vốn là số thập phân từ API/database (ví dụ hóa đơn), nên chuyển từ **String** hay kiểu decimal thích hợp ngay từ nguồn. **Đổi sang BigDecimal sau khi đã cộng sai bằng double không khôi phục được độ chính xác bị mất.**
+When inputs are inherently decimal numbers from an API/database (such as invoices), convert directly from **String** or an appropriate decimal type at the source. **Converting to BigDecimal after already adding inaccurately with double cannot recover lost precision.**
 
-Với **BigDecimal::add** không truyền **MathContext** làm tròn, việc cộng các giá trị decimal có thể xem là phép cộng chính xác và phù hợp reduction. Tuy nhiên, nếu đặt chế độ làm tròn ở **mỗi lần cộng** bằng **add(other, mathContext)**, thứ tự cộng có thể ảnh hưởng kết quả; cần thiết kế quy tắc rounding nhất quán.
+With **BigDecimal::add** without passing a rounding **MathContext**, adding decimal values can be treated as exact addition suitable for reduction. However, if you apply a rounding mode on **every addition** via **add(other, mathContext)**, addition order can affect the result; design a consistent rounding rule.
 
-**BigDecimal không tự quyết định số chữ số sau dấu phẩy cho tiền.** Hãy áp dụng **setScale(...)** hoặc quy tắc làm tròn theo miền nghiệp vụ tại bước phù hợp; phép chia decimal không có kết quả hữu hạn có thể cần chỉ rõ **scale** và **RoundingMode**.
+**BigDecimal does not automatically decide the number of decimal places for money.** Apply **setScale(...)** or domain rounding rules at the appropriate step; decimal division without a finite expansion may require specifying **scale** and **RoundingMode**.
 
-Một lưu ý khi đối chiếu kết quả:
+A note when comparing results:
 
 ~~~java
 new java.math.BigDecimal("0.30")
@@ -249,11 +249,11 @@ new java.math.BigDecimal("0.30")
         .equals(new java.math.BigDecimal("0.3")); // false
 ~~~
 
-**equals** phân biệt scale, còn **compareTo** đối chiếu giá trị số học. Không dùng **equals** cho hai decimal khác scale nếu nghiệp vụ chỉ quan tâm giá trị số.
+**equals** distinguishes scale, whereas **compareTo** compares numerical value. Do not use **equals** for two decimals of different scales if business logic only cares about numeric value.
 
-## 5. Ví dụ chạy đầy đủ: nhận diện, phát hiện và sửa lỗi
+## 5. Complete Runnable Example: Identifying, Detecting, and Fixing Bugs
 
-Lưu toàn bộ mã thành **ReductionPitfalls.java**:
+Save the full code as **ReductionPitfalls.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -302,14 +302,14 @@ public class ReductionPitfalls {
 }
 ~~~
 
-Tại thư mục chứa tệp:
+In the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 ReductionPitfalls.java
 java ReductionPitfalls
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 int sum = -2147483648
@@ -322,20 +322,20 @@ order B = 1.0
 decimal = 0.3
 ~~~
 
-Phân tích các điểm trong output:
+Breakdown of the points in the output:
 
-1. **int sum** bị tràn, âm mặc dù cả hai đầu vào đều dương.
-2. **checked overflow** xuất hiện do **Math.addExact** bắt lỗi tại phép cộng vượt phạm vi.
-3. **long sum** và **big sum** đều biểu diễn đúng giá trị toán học **2.147.483.648**.
-4. **0.1 + 0.2** cho thấy sai số biểu diễn nhị phân.
-5. **order A/B** cho thấy thứ tự cộng trong reduction số thực có thể làm mất hoặc giữ lại số nhỏ.
-6. **decimal** biểu diễn chính xác phép cộng thập phân vì đầu vào được tạo trực tiếp từ chuỗi.
+1. **int sum** overflowed, turning negative even though both inputs were positive.
+2. **checked overflow** appeared because **Math.addExact** caught the out-of-range addition.
+3. **long sum** and **big sum** both accurately represent the mathematical value **2,147,483,648**.
+4. **0.1 + 0.2** illustrates binary representation error.
+5. **order A/B** shows how addition order in a floating-point reduction can lose or retain a small number.
+6. **decimal** represents decimal addition accurately because inputs were constructed directly from strings.
 
-Mỗi phép thử tạo **một Stream mới**. Stream đã chạy terminal operation như **sum()** hoặc **reduce()** không thể được tiêu thụ lần hai.
+Each test creates **a new Stream**. A Stream that has already run a terminal operation like **sum()** or **reduce()** cannot be consumed a second time.
 
-## 6. Ví dụ nghiệp vụ: tổng số tiền theo đơn vị nhỏ nhất
+## 6. Business Example: Monetary Total in Smallest Units
 
-Một phương án hiệu quả khi đơn vị nghiệp vụ có số chữ số thập phân cố định là dùng **long** biểu diễn **đơn vị nhỏ nhất** (ví dụ cent), tính và kiểm tra overflow, rồi chỉ đổi định dạng khi hiển thị. Ví dụ Java 17+, lưu thành **MoneyReductionExample.java**:
+An effective approach when business units have a fixed number of decimal places is to use **long** representing **the smallest unit** (e.g., cents), compute and check for overflow, and only format when displaying. Java 17+ example, saved as **MoneyReductionExample.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -372,48 +372,48 @@ cents = 4448
 amount = 44.48
 ~~~
 
-- **Math.multiplyExact** bảo vệ phép nhân giá đơn vị với số lượng.
-- **Math.addExact** bảo vệ cộng tổng tích lũy.
-- **BigDecimal.valueOf(totalCents, 2)** biểu diễn giá trị với hai chữ số thập phân, không qua **double**.
-- **record** trong ví dụ là cú pháp Java 16+; việc chọn số nguyên đơn vị nhỏ nhất và các phương thức kiểm tra overflow vẫn phù hợp với Java hiện đại.
+- **Math.multiplyExact** guards multiplying unit price by quantity.
+- **Math.addExact** guards accumulating the running total.
+- **BigDecimal.valueOf(totalCents, 2)** represents the value with two decimal places, bypassing **double**.
+- **record** in the example is Java 16+ syntax; choosing smallest-unit integers and overflow-checking methods remains relevant in modern Java.
 
-Cách này phù hợp khi đã định nghĩa rõ hệ đơn vị và miền giá trị nằm trong **long**. Nếu có tỷ giá, thuế, lãi, phần lẻ nhỏ hơn đơn vị được lưu hoặc quy tắc làm tròn phức tạp, cần mô hình **BigDecimal**, scale và **RoundingMode** theo yêu cầu nghiệp vụ. Nếu số lượng hoặc tiền trung gian có thể vượt **long**, dùng số lớn hoặc xử lý riêng.
+This approach works well when the unit system is clearly defined and the value domain fits in **long**. If there are exchange rates, taxes, interest, fractions smaller than the stored unit, or complex rounding rules, you need a **BigDecimal** model with scale and **RoundingMode** per business requirements. If quantities or intermediate amounts may exceed **long**, use arbitrary-precision numbers or handle separately.
 
-## 7. Chọn kiểu số và chiến lược reduction
+## 7. Choosing Numeric Types and Reduction Strategies
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Điều kiện/cảnh báo |
+| Need | Option to consider | Conditions/warnings |
 |---|---|---|
-| Tổng **int** chắc chắn vừa phạm vi | **IntStream.sum()** | Phải có giới hạn đầu vào đáng tin; không phát hiện tràn |
-| Tổng các **int** có thể vượt int nhưng vừa long | **asLongStream().sum()**, **mapToLong(...).sum()** | Mở rộng kiểu trước phép toán; tổng vẫn phải vừa long |
-| Phát hiện tràn khi cộng/nhân | **Math.addExact**, **Math.multiplyExact** | Bắt cả overflow trung gian; có thể ném dù tổng cuối vừa phạm vi |
-| Tổng nguyên vượt cả long | **BigInteger::add** | Chính xác, tốn tài nguyên hơn |
-| Số thực đo đạc, chấp nhận dung sai | **DoubleStream.sum()** | Không chính xác tuyệt đối; thứ tự/thuật toán có thể thay đổi kết quả |
-| Số tiền hoặc số decimal cần chính xác | **BigDecimal** từ nguồn decimal hoặc **long** đơn vị nhỏ nhất | Xác lập scale, rounding và giới hạn dữ liệu |
-| Kiểm tra tổng trong một khoảng số học | **long/BigInteger/BigDecimal** tùy miền | Không kiểm tra trên tổng đã bị tràn hoặc sai số quá lớn |
+| **int** sum guaranteed within range | **IntStream.sum()** | Must have trustworthy input bounds; does not detect overflow |
+| Sum of **int**s that may exceed int but fit in long | **asLongStream().sum()**, **mapToLong(...).sum()** | Widen type before operation; sum must still fit in long |
+| Detect overflow on addition/multiplication | **Math.addExact**, **Math.multiplyExact** | Catches intermediate overflow too; may throw even if final sum fits in range |
+| Integer sum exceeding even long | **BigInteger::add** | Exact, higher resource cost |
+| Measured floats, tolerance acceptable | **DoubleStream.sum()** | Not exact; order/algorithm may change result |
+| Monetary or decimal values requiring exactness | **BigDecimal** from decimal source or smallest-unit **long** | Establish scale, rounding, and data limits |
+| Check if sum is within an arithmetic range | **long/BigInteger/BigDecimal** per domain | Do not check on an already overflowed or heavily rounded sum |
 
-**Không có một kiểu tối ưu cho mọi bài toán.** Đầu tiên xác định đơn vị, cận giá trị đầu vào, số lượng phần tử, độ chính xác, dung sai và quy tắc làm tròn. Sau đó mới chọn **sum()**, **reduce()**, **BigInteger** hoặc **BigDecimal**.
+**No single type is optimal for every problem.** First determine units, input bounds, element count, precision, tolerance, and rounding rules. Only then choose **sum()**, **reduce()**, **BigInteger**, or **BigDecimal**.
 
-## 8. Sai lầm dễ gặp trong Stream và reduction
+## 8. Common Mistakes in Stream and Reduction
 
-### Sai lầm 1: Nghĩ sum() tự kiểm tra tràn
+### Mistake 1: Assuming sum() Automatically Checks for Overflow
 
 ~~~java
 int total = records.stream().mapToInt(Record::amount).sum();
 ~~~
 
-Đoạn trên chỉ là minh họa khi có kiểu **Record** và danh sách **records** tương ứng. Nếu một phần tổng vượt phạm vi **int**, tổng có thể sai mà không có ngoại lệ. Kiểm soát miền dữ liệu hoặc chuyển kiểu thích hợp, rồi dùng **Math.*Exact** nếu cần kiểm tra.
+The snippet above is illustrative assuming a **Record** type and corresponding **records** list. If a partial sum exceeds the **int** range, the sum can be wrong with no exception. Constrain the data domain or switch to a wider type, and use **Math.*Exact** if checking is required.
 
-### Sai lầm 2: Tính bằng int rồi mới gán long
+### Mistake 2: Summing in int Before Assigning to long
 
 ~~~java
 long total = quantities.stream()
         .mapToInt(Integer::intValue)
-        .sum(); // sum() trả int; gán long sau đó không sửa overflow
+        .sum(); // sum() returns int; assigning to long afterwards does not fix overflow
 ~~~
 
-Thay bằng **mapToLong(Integer::longValue).sum()** hoặc **mapToInt(...).asLongStream().sum()** để cộng trực tiếp bằng **long**.
+Replace with **mapToLong(Integer::longValue).sum()** or **mapToInt(...).asLongStream().sum()** to sum directly in **long**.
 
-### Sai lầm 3: Cho rằng stream song song luôn cho cùng tổng double
+### Mistake 3: Assuming Parallel Streams Always Produce the Same double Sum
 
 ~~~java
 double total = values.parallelStream()
@@ -421,16 +421,16 @@ double total = values.parallelStream()
         .reduce(0.0, Double::sum);
 ~~~
 
-Đoạn này là minh họa khi **values** có kiểu **List<Double>**. Phép cộng **double** không associative chính xác; việc nhóm các phép tính có thể khiến bit kết quả khác. Không viết test chỉ dựa vào **==** với một giá trị decimal mong đợi nếu không có yêu cầu bảo đảm chính xác từng bit.
+This snippet is illustrative when **values** has type **List<Double>**. **double** addition is not strictly associative; regrouping operations can alter result bits. Do not write tests relying solely on **==** against an expected decimal value unless bit-exactness is guaranteed and required.
 
-### Sai lầm 4: Đối chiếu double với == cho kỳ vọng thập phân
+### Mistake 4: Comparing double with == for Decimal Expectations
 
 ~~~java
 double actual = 0.1 + 0.2;
 boolean exactMatch = (actual == 0.3); // false
 ~~~
 
-Nếu phép đo được chấp nhận trong sai số, dùng một **tolerance** được định nghĩa theo nghiệp vụ, có xét đến độ lớn của số và kiểm tra **Double.isFinite(...)** khi cần. Ví dụ đơn giản với các số hữu hạn có độ lớn vừa phải:
+If a measurement is acceptable within error bounds, use a business-defined **tolerance**, accounting for magnitude and checking **Double.isFinite(...)** when needed. Simple example with finite numbers of moderate magnitude:
 
 ~~~java
 double expected = 0.3;
@@ -439,29 +439,29 @@ boolean approximatelyEqual =
         Math.abs(actual - expected) <= tolerance; // true
 ~~~
 
-Giá trị **1e-12** chỉ để minh họa, không phải dung sai dùng chung cho tài chính, đo lường và mọi độ lớn số. Đối với tiền cần khớp chính xác, dùng **BigDecimal** hoặc đơn vị nhỏ nhất.
+The value **1e-12** is purely illustrative, not a universal tolerance for finance, metrology, and all magnitudes. For money requiring exact matching, use **BigDecimal** or smallest units.
 
-### Sai lầm 5: Dùng BigDecimal(double) để sửa sai số
+### Mistake 5: Using BigDecimal(double) to Fix Rounding Error
 
 ~~~java
 java.math.BigDecimal unexpected = new java.math.BigDecimal(0.1);
 java.math.BigDecimal intended = new java.math.BigDecimal("0.1");
 ~~~
 
-Hai giá trị này không hoàn toàn bằng nhau: **unexpected** chứa giá trị chính xác của số **double** gần 0.1, còn **intended** chứa chính xác số decimal 0.1. Chọn cách khởi tạo theo nguồn dữ liệu, không giả định chuyển kiểu có thể đảo ngược mọi sai số đã phát sinh.
+These two values are not identical: **unexpected** holds the exact value of the **double** close to 0.1, whereas **intended** holds the exact decimal 0.1. Choose the constructor according to the data source; do not assume type conversion can undo errors that have already occurred.
 
-### Sai lầm 6: Dùng container mutable tùy ý trong reduce
+### Mistake 6: Using Arbitrary Mutable Containers in reduce
 
 ~~~java
-// Không dùng một List/array/shared mutable object làm identity của
-// reduce() rồi sửa nó trong accumulator khi tính song song.
+// Do not use a List/array/shared mutable object as the identity of
+// reduce() and mutate it inside accumulator during parallel computation.
 ~~~
 
-**reduce** dành cho kết hợp theo phép toán phù hợp với các luật identity/associativity. Với đối tượng tích lũy mutable, nên sử dụng **collect()** với supplier, accumulator và combiner phù hợp; đừng dùng biến tổng ngoài pipeline rồi cộng trong **forEach** song song mà thiếu cơ chế đồng bộ. Kể cả khi tránh được race condition, sai số **double** vẫn có thể tồn tại.
+**reduce** is for combining via operations satisfying identity/associativity laws. For mutable accumulation objects, use **collect()** with appropriate supplier, accumulator, and combiner; do not use an external total variable and add inside parallel **forEach** without synchronization. Even when race conditions are avoided, **double** rounding error can still occur.
 
-### Sai lầm 7: Quên kết quả của nguồn rỗng
+### Mistake 7: Forgetting the Result on an Empty Source
 
-Với **IntStream.sum()**, tổng stream rỗng là **0**. Với **IntStream.reduce(0, Integer::sum)** cũng là **0**, trong khi **IntStream.reduce(Integer::sum)** (không truyền identity) trả **OptionalInt.empty()** nếu nguồn trống.
+With **IntStream.sum()**, the sum of an empty stream is **0**. With **IntStream.reduce(0, Integer::sum)** it is also **0**, whereas **IntStream.reduce(Integer::sum)** (no identity) returns **OptionalInt.empty()** if the source is empty.
 
 ~~~java
 int emptySum = java.util.stream.IntStream.empty().sum(); // 0
@@ -470,41 +470,41 @@ java.util.OptionalInt emptyReduction =
 // emptyReduction.isEmpty() == true (Java 11+)
 ~~~
 
-Hãy phân biệt **"tổng bằng 0"** với **"không có phần tử để tính"** nếu nghiệp vụ cần biết nguồn có dữ liệu hay không.
+Distinguish **"sum equals 0"** from **"no elements to compute"** if business logic needs to know whether the source contained data.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Hai giá trị **1_600_000_000** được cộng bằng **IntStream.sum()**. Tổng có chính xác là **3_200_000_000** không?
+**Question 1.** Two values of **1,600,000,000** are added with **IntStream.sum()**. Is the sum accurately **3,200,000,000**?
 
-**Câu 2.** Vì sao **long total = intStream.sum()** không phòng được overflow? Cách sửa khi tổng vẫn vừa **long**?
+**Question 2.** Why does **long total = intStream.sum()** fail to prevent overflow? How do you fix it when the sum still fits in **long**?
 
-**Câu 3.** Tổng toán học của dãy **Integer.MAX_VALUE, 1, -1** vừa phạm vi **int**. Vì sao **reduce(0, Math::addExact)** tuần tự vẫn có thể ném ngoại lệ?
+**Question 3.** The mathematical sum of **Integer.MAX_VALUE, 1, -1** fits in the **int** range. Why can sequential **reduce(0, Math::addExact)** still throw an exception?
 
-**Câu 4.** **DoubleStream.sum()** có bảo đảm chính xác tuyệt đối hay kết quả không đổi từng bit giữa mọi lần chạy không?
+**Question 4.** Does **DoubleStream.sum()** guarantee exactness or bitwise-identical results across all runs?
 
-**Câu 5.** Với các giá trị tiền thập phân **"0.10", "0.20", "0.30"**, nên tạo **BigDecimal** thế nào và dùng reduction nào?
+**Question 5.** For monetary decimal values **"0.10", "0.20", "0.30"**, how should **BigDecimal** instances be created and which reduction should be used?
 
-**Đáp án:**
+**Answers:**
 
-1. **Không.** Tổng vượt **Integer.MAX_VALUE** và **int** bị tràn. Dùng kiểu đủ rộng trước khi cộng.
-2. **sum() đã thực hiện phép cộng bằng int**; ép giá trị kết quả sang long xảy ra quá muộn. Dùng **intStream.asLongStream().sum()** hoặc **mapToLong(...).sum()**.
-3. Phép cộng trung gian **MAX_VALUE + 1** vượt giới hạn dù các số về sau làm tổng trở lại phạm vi hợp lệ. **Math.addExact** kiểm tra ở từng bước.
-4. **Không.** API cho phép thay đổi thứ tự và kỹ thuật cộng để tối ưu độ chính xác/hiệu năng; bản chất **double** có làm tròn.
-5. Tạo từ chuỗi bằng **new BigDecimal("0.10")** (tương tự hai giá trị còn lại), rồi dùng **reduce(BigDecimal.ZERO, BigDecimal::add)**; áp dụng rounding theo chính sách miền nghiệp vụ nếu cần.
+1. **No.** The sum exceeds **Integer.MAX_VALUE** and **int** overflows. Use a wider type before adding.
+2. **sum() already performed the addition in int**; casting the result to long happens too late. Use **intStream.asLongStream().sum()** or **mapToLong(...).sum()**.
+3. The intermediate addition **MAX_VALUE + 1** exceeds the limit even though later numbers bring the sum back within range. **Math.addExact** checks at every step.
+4. **No.** The API permits varying summation order and techniques to optimize accuracy/performance; **double** inherently rounds.
+5. Construct from strings with **new BigDecimal("0.10")** (and similarly for the other two), then use **reduce(BigDecimal.ZERO, BigDecimal::add)**; apply rounding per domain policy if needed.
 
-## 10. Ghi nhớ và tài liệu chính thức
+## 10. Takeaways and Official Documentation
 
-- Xác định **giới hạn miền số trước reduction**. Nếu tổng nguyên có nguy cơ vượt **int**, mở rộng kiểu trước khi cộng; nếu vượt **long**, dùng **BigInteger**.
-- Dùng **Math.addExact/multiplyExact** khi overflow của phép toán trung gian phải được phát hiện; đừng dùng chúng để suy luận duy nhất về phạm vi tổng toán học cuối cùng.
-- **double** phù hợp cho tính gần đúng có dung sai, nhưng **không phải thập phân chính xác**. **DoubleStream.sum()** có thể giảm sai số mà không bảo đảm chính xác tuyệt đối hoặc thứ tự cố định.
-- Dùng **BigDecimal** hoặc integer theo đơn vị nhỏ nhất khi giá trị thập phân phải chính xác; quyết định **rounding** theo nghiệp vụ.
-- Với parallel reduction, hiểu tính **associativity** và thứ tự kết hợp; không dùng shared mutable state trong accumulator.
+- Determine **numeric domain bounds before reduction**. If an integer sum risks exceeding **int**, widen the type before adding; if it exceeds **long**, use **BigInteger**.
+- Use **Math.addExact/multiplyExact** when intermediate operation overflow must be detected; do not use them as the sole test for whether the final mathematical sum fits in range.
+- **double** is suited to approximate calculations with tolerance, **not exact decimals**. **DoubleStream.sum()** can reduce error without guaranteeing exactness or fixed order.
+- Use **BigDecimal** or smallest-unit integers when decimal values must be exact; define **rounding** according to business rules.
+- For parallel reduction, understand **associativity** and combination order; never use shared mutable state in the accumulator.
 
-Nguồn tham khảo (Java API hiện hành):
+References (current Java APIs):
 
-- [Stream.reduce và hợp đồng phép kết hợp — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [IntStream.sum và reduce — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html)
-- [DoubleStream.sum và độ chính xác số thực — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html)
+- [Stream.reduce and combining contract — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [IntStream.sum and reduce — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html)
+- [DoubleStream.sum and floating-point accuracy — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/DoubleStream.html)
 - [Math.addExact, multiplyExact — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html)
 - [BigInteger — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigInteger.html)
 - [BigDecimal — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html)

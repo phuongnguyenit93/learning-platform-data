@@ -1,44 +1,44 @@
-# Đánh giá giới hạn CPU cùng độ trễ, thông lượng và hàng đợi trong container Java (Java 10+)
+# Evaluating CPU Limits Alongside Latency, Throughput, and Queues in Java Containers (Java 10+)
 
-## 1. Mục tiêu và kết luận chính
+## 1. Objectives and Key Takeaways
 
-Khi chạy một ứng dụng Java trong Docker, Kubernetes hoặc môi trường container Linux dùng **cgroups**, số CPU mà JVM **nhìn thấy**, lượng **CPU time được Linux cho phép sử dụng**, tốc độ **request đi vào ứng dụng**, khả năng **xử lý request** và độ dài **hàng đợi** là những đại lượng **khác nhau**.
+When running a Java application in Docker, Kubernetes, or a Linux container environment using **cgroups**, the number of CPUs the JVM **sees**, the amount of **CPU time Linux allows**, the rate at which **requests enter the application**, the **request processing capacity**, and **queue depth** are **different** quantities.
 
-Từ **Java 10**, HotSpot hỗ trợ nhận biết giới hạn tài nguyên container (JDK-8146115). Các JDK hiện hành tiếp tục có **`-XX:+UseContainerSupport`**, `Runtime.getRuntime().availableProcessors()` và công cụ logging để quan sát cấu hình này. Nhưng **container awareness không có nghĩa Java tự đảm bảo latency thấp hoặc tự giới hạn hàng đợi đúng với năng lực CPU**.
+Starting in **Java 10**, HotSpot supports detecting container resource limits (JDK-8146115). Current JDKs continue to provide **`-XX:+UseContainerSupport`**, `Runtime.getRuntime().availableProcessors()`, and logging tools to observe this configuration. However, **container awareness does not mean Java automatically guarantees low latency or caps queues to match CPU capacity**.
 
-Một chuỗi nhân quả thường gặp khi workload bị CPU giới hạn:
+A common causal chain when a workload is CPU-constrained:
 
 ~~~text
 CPU quota / CPU affinity / CPU contention
                 |
                 v
-CPU time thực sự có thể dùng cho container
+CPU time actually usable by the container
                 |
                 v
-Năng lực phục vụ request (service capacity)
+Request serving capacity (service capacity)
                 |
-         arrival rate tăng
+         arrival rate rises
                 |
                 v
 CPU saturation / throttling / scheduling wait
                 |
                 v
-Thời gian thực thi + thời gian chờ tăng
+Execution time + wait time increase
                 |
                 v
-Hàng đợi, in-flight requests, timeouts tăng
+Queues, in-flight requests, timeouts increase
                 |
                 v
-p95/p99 latency xấu đi, goodput không tăng tương ứng
+p95/p99 latency degrades, goodput fails to rise proportionally
 ~~~
 
-**Đừng dùng một số duy nhất, ví dụ `availableProcessors() == 2` hoặc CPU utilization 70%, để kết luận hệ thống xử lý được bao nhiêu request/giây.** Cần kết hợp **quota thực tế, demand CPU trên một request, throttling, throughput, latency phân vị và queue depth** qua phép đo có tải.
+**Do not use a single number—such as `availableProcessors() == 2` or 70% CPU utilization—to conclude how many requests/second the system can handle.** Combine **actual quota, CPU demand per request, throttling, throughput, latency percentiles, and queue depth** through load-tested measurements.
 
-## 2. Bốn thứ rất dễ nhầm: requests, limits, cpuset và active processors
+## 2. Four Easily Confused Things: Requests, Limits, Cpuset, and Active Processors
 
-### 2.1. CPU request trong Kubernetes
+### 2.1. CPU Request in Kubernetes
 
-Ví dụ một container:
+Example container:
 
 ~~~yaml
 resources:
@@ -48,250 +48,250 @@ resources:
     cpu: "1500m"
 ~~~
 
-- `500m` = **0,5 CPU** được khai báo dưới dạng **CPU request** phục vụ scheduler và cơ chế phân chia trọng số khi có tranh chấp.
-- `1500m` = **1,5 CPU** là **CPU limit** nếu cluster/runtime thực thi bằng CFS bandwidth quota.
-- Các giá trị này tính theo **CPU core-equivalent**, không phải số Java threads.
-- CPU request **không bảo đảm container có riêng 0,5 core vật lý mọi thời điểm**; CPU limit **không tự khóa container vào đúng 1,5 core cố định**.
+- `500m` = **0.5 CPU** declared as a **CPU request** for the scheduler and weight-sharing under contention.
+- `1500m` = **1.5 CPUs** as a **CPU limit** if the cluster/runtime enforces it via CFS bandwidth quota.
+- These values are in **CPU core-equivalents**, not Java thread counts.
+- CPU request **does not guarantee the container has 0.5 exclusive physical core at all times**; CPU limit **does not lock the container onto 1.5 fixed cores**.
 
-Ở Kubernetes Linux cấu hình thông thường, CPU limits được kubelet thực thi qua **CFS quota**. Một workload có thể chạy trên nhiều logical CPUs trong một khoảng ngắn rồi bị hạn chế CPU time trong chu kỳ quota.
+In typical Linux Kubernetes setups, CPU limits are enforced by kubelet via **CFS quota**. A workload can run across multiple logical CPUs briefly and then have its CPU time capped within the quota period.
 
-### 2.2. CPU quota trong cgroups v2
+### 2.2. CPU Quota in cgroups v2
 
-Trên Linux cgroups v2, file `cpu.max` biểu diễn giới hạn CPU bandwidth theo hai giá trị:
+On Linux cgroups v2, `cpu.max` expresses CPU bandwidth limits with two values:
 
 ~~~text
 $MAX $PERIOD
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 150000 100000
 ~~~
 
-Nghĩa là nhóm được sử dụng tối đa **150.000 microseconds CPU time** trong mỗi chu kỳ **100.000 microseconds**. Đây là **1,5 CPU-equivalent** trung bình theo quota/period, không phải “một CPU rưỡi vật lý được đặt riêng”.
+This means the group may consume up to **150,000 microseconds of CPU time** per **100,000-microsecond** period. That is **1.5 CPU-equivalents** on average per quota/period, not "one and a half dedicated physical CPUs."
 
-Công thức:
+Formula:
 
 \[
 \text{quota cores} = \frac{\text{quota time}}{\text{period time}}
 \]
 
-Với `150000/100000`, kết quả là **1,5**.
+With `150000/100000`, the result is **1.5**.
 
-Nếu là:
+If it is:
 
 ~~~text
 max 100000
 ~~~
 
-thì **cgroup này không đặt CPU bandwidth cap tại `cpu.max`**, nhưng vẫn có thể bị giới hạn bởi cpuset, node contention hoặc **cgroup cha**. “Không có limit ở file này” **không bảo đảm CPU vô hạn**.
+then **this cgroup sets no CPU bandwidth cap at `cpu.max`**, yet it may still be constrained by cpuset, node contention, or a **parent cgroup**. "No limit in this file" **does not guarantee unlimited CPU**.
 
-### 2.3. CPU affinity / cpuset
+### 2.3. CPU Affinity / Cpuset
 
-`cpuset.cpus.effective` và Linux CPU affinity quyết định **những logical CPUs nào** tiến trình được phép chạy trên đó. Ví dụ:
+`cpuset.cpus.effective` and Linux CPU affinity decide **which logical CPUs** the process is allowed to run on. Example:
 
 ~~~text
 0-3
 ~~~
 
-biểu thị bốn logical CPU IDs được phép, nhưng nếu `cpu.max` đặt quota 1,5 thì **long-term CPU budget vẫn là 1,5 CPU-equivalent**, không phải 4 CPU-equivalent.
+denotes four permitted logical CPU IDs, yet if `cpu.max` sets a 1.5 quota, the **long-term CPU budget remains 1.5 CPU-equivalents**, not 4 CPU-equivalents.
 
-Phân biệt:
+Distinguish:
 
-- **cpuset/affinity**: được phép chạy **ở đâu**.
-- **quota/period**: có bao nhiêu **CPU time** trước khi phải chờ cấp tiếp.
-- **request/weight**: ưu tiên tương đối khi **tranh chấp tài nguyên**.
-- **CPU utilization**: thực tế dùng bao nhiêu, theo **định nghĩa mẫu số** của công cụ quan sát.
+- **cpuset/affinity**: **where** execution is allowed.
+- **quota/period**: how much **CPU time** is available before waiting for the next allocation.
+- **request/weight**: relative priority under **resource contention**.
+- **CPU utilization**: how much is actually used, per the observation tool's **denominator definition**.
 
 ### 2.4. `Runtime.availableProcessors()`
 
-Trong Java:
+In Java:
 
 ~~~java
 int processors = Runtime.getRuntime().availableProcessors();
 System.out.println(processors);
 ~~~
 
-Đây là **số nguyên báo cáo cho JVM**, được dùng bởi một số heuristics khi chọn kích thước GC workers, ForkJoinPool hoặc thread pools mặc định. Nó **không trực tiếp biểu thị độ dài quota cgroup dưới dạng số thực**.
+This is an **integer reported to the JVM**, used by certain heuristics when sizing GC workers, `ForkJoinPool`, or default thread pools. It **does not directly represent cgroup quota length as a floating-point number**.
 
-Ví dụ container có quota **1,5 CPU**: một HotSpot hiện hành có thể báo **2 active processors** do làm tròn và áp dụng affinity/cgroup rules. Con số 2 **không có nghĩa container được đảm bảo 2 CPU time liên tục**.
+For example, a container with a **1.5 CPU** quota: a modern HotSpot may report **2 active processors** due to rounding and applying affinity/cgroup rules. The number 2 **does not mean the container is guaranteed 2 continuous CPU times**.
 
-Bạn cũng có thể ép một giá trị cho JVM:
+You can also force a value on the JVM:
 
 ~~~bash
 java -XX:ActiveProcessorCount=2 -jar app.jar
 ~~~
 
-**`-XX:ActiveProcessorCount=2` không cấp thêm CPU cho container và cũng không áp quota cho Linux.** Nó chỉ override số processors mà HotSpot dùng/đưa ra cho những quyết định liên quan. Nếu container bị giới hạn 1,5 CPU, đặt flag bằng 4 cũng **không nâng limit** thành 4 CPU.
+**`-XX:ActiveProcessorCount=2` grants no extra CPU to the container and sets no Linux quota.** It only overrides the processor count HotSpot uses/exposes for related decisions. If a container is limited to 1.5 CPUs, setting the flag to 4 **does not raise the limit** to 4 CPUs.
 
-## 3. Điều gì còn áp dụng ở JDK hiện hành?
+## 3. What Still Applies in Current JDKs?
 
-Bài này học trong bối cảnh **Java 10**, nhưng phải dùng những hiểu biết **vẫn đúng hiện nay**:
+This lesson is studied in the context of **Java 10**, yet must apply insights **that remain accurate today**:
 
-- Java 10 đưa container-awareness vào HotSpot, để lựa chọn tài nguyên phù hợp thay vì luôn dùng thông số host.
-- Trên HotSpot Linux hiện đại, container support **được bật mặc định** nếu được hỗ trợ; `-XX:-UseContainerSupport` là cách tắt khi có chủ đích, **không nên dùng như cấu hình mặc định**.
-- Trên hệ thống cgroups v2, đọc `cpu.max`, `cpu.stat`, `cpuset.cpus.effective` và `cpu.pressure` khi file/cgroup controller hỗ trợ.
-- **Từ JDK 19**, HotSpot **không dùng `cpu.shares` mặc định để tính active processor count** nữa; CPU shares/weights là chỉ báo ưu tiên tương đối, **không phải hard CPU quota**. Không dựa vào hướng dẫn Java 10/11 cũ nói rằng CPU shares luôn biến thành giới hạn số CPU của JVM.
-- JVM versions, cách đọc container metrics và các tunables có thể thay đổi giữa HotSpot releases và Linux cgroup versions; **kiểm tra JDK thực tế** trước khi giải thích số đo.
+- Java 10 introduced container-awareness into HotSpot to choose appropriate resources instead of always using host specs.
+- On modern Linux HotSpot, container support **is enabled by default** when supported; `-XX:-UseContainerSupport` disables it intentionally and **should not be used as a default configuration**.
+- On cgroups v2 systems, read `cpu.max`, `cpu.stat`, `cpuset.cpus.effective`, and `cpu.pressure` when files/cgroup controllers support them.
+- **Since JDK 19**, HotSpot **no longer uses `cpu.shares` by default to compute active processor count**; CPU shares/weights are relative priority hints, **not hard CPU quotas**. Do not rely on old Java 10/11 guides stating CPU shares always turn into a JVM CPU count cap.
+- JVM versions, container metric reading, and tunables can vary across HotSpot releases and Linux cgroup versions; **verify the actual JDK** before explaining measurements.
 
-**Không gợi ý dùng flags deprecated để khôi phục cách diễn giải CPU shares cũ** chỉ nhằm “tương thích” nếu kiến trúc hiện tại không yêu cầu. Hãy định nghĩa rõ CPU request, limit và loại workload.
+**Do not suggest deprecated flags to restore old CPU shares interpretation** purely for "compatibility" if current architecture does not require it. Clearly define CPU requests, limits, and workload types.
 
-## 4. Ba phép đo trọng tâm: throughput, latency và queue
+## 4. Three Core Metrics: Throughput, Latency, and Queues
 
-### 4.1. Throughput — tốc độ hoàn thành
+### 4.1. Throughput — Completion Rate
 
-**Throughput** là số công việc được xử lý xong trong một khoảng thời gian, ví dụ **request/giây (RPS)**, **message/giây** hoặc **batch/giây**.
+**Throughput** is the amount of work completed over a time interval, such as **requests/second (RPS)**, **messages/second**, or **batches/second**.
 
 \[
-\text{throughput} = \frac{\text{số request hoàn thành}}{\text{thời gian đo (giây)}}
+\text{throughput} = \frac{\text{completed requests}}{\text{measurement duration (seconds)}}
 \]
 
-Cần phân biệt:
+Distinguish:
 
-- **Arrivals / offered load**: số request **đi vào**.
-- **Completions**: số request xử lý **xong**.
-- **Goodput**: số request **thành công, hợp lệ, đáp ứng tiêu chí nghiệp vụ** trong mỗi giây.
-- **Rejected / failed / timed out**: có thể không được tính vào goodput dù vẫn xuất hiện trong các counters HTTP.
+- **Arrivals / offered load**: requests **entering**.
+- **Completions**: requests **finished**.
+- **Goodput**: **successful, valid requests meeting business criteria** per second.
+- **Rejected / failed / timed out**: may not count toward goodput even if appearing in HTTP counters.
 
-Một hệ thống có thể tiếp nhận **100 RPS**, thực sự hoàn thành **60 RPS**, còn **40 RPS đang đợi, thất bại hoặc bị từ chối**. Báo cáo “throughput 100 RPS” lúc ấy là dễ gây hiểu lầm nếu công cụ đang đo **arrivals**.
+A system may receive **100 RPS**, actually complete **60 RPS**, while **40 RPS wait, fail, or get rejected**. Reporting "100 RPS throughput" then is misleading if the tool is measuring **arrivals**.
 
-### 4.2. Latency — thời gian một request phải chờ
+### 4.2. Latency — How Long a Request Waits
 
-Một request có thể trải qua:
+A request may pass through:
 
 ~~~text
 queue wait → scheduling wait → service/CPU work → I/O wait → response
 ~~~
 
-Đo các phân vị từ **phía client/load generator**:
+Measure percentiles from the **client/load-generator side**:
 
-- **p50**: độ trễ trung vị.
-- **p95**: 95% quan sát không lớn hơn ngưỡng p95.
-- **p99**: 99% quan sát không lớn hơn ngưỡng p99.
+- **p50**: median latency.
+- **p95**: 95% of observations do not exceed the p95 threshold.
+- **p99**: 99% of observations do not exceed the p99 threshold.
 
-**p99 = 500 ms không có nghĩa mọi request đều dưới 500 ms.** Một số request vẫn có thể chậm hơn; các phân vị chỉ mô tả phân phối quan sát tại một cửa sổ đo nhất định.
+**p99 = 500 ms does not mean every request is under 500 ms.** Some requests can still be slower; percentiles only describe the observed distribution over a specific measurement window.
 
-Thông thường **p95/p99 tăng rất sớm khi queueing hoặc throttling xảy ra**, ngay cả khi p50 vẫn tương đối tốt.
+Typically, **p95/p99 rise early when queueing or throttling occurs**, even while p50 remains relatively good.
 
-### 4.3. Queue depth và queue wait
+### 4.3. Queue Depth and Queue Wait
 
-- **Queue depth**: có bao nhiêu công việc đang đợi trong executor, broker, socket accept queue hoặc hàng đợi nghiệp vụ.
-- **Queue wait time**: thời gian từ lúc công việc vào queue đến lúc thực sự được worker bắt đầu xử lý.
-- **In-flight**: số request đang ở trong hệ thống (bao gồm queue + đang xử lý, theo định nghĩa metric).
-- **Queue capacity**: giới hạn số task đợi nếu queue có bound.
+- **Queue depth**: how many work items are waiting in an executor, broker, socket accept queue, or business queue.
+- **Queue wait time**: time from when work enters the queue until a worker actually starts processing it.
+- **In-flight**: requests currently inside the system (queued + actively processing, depending on metric definition).
+- **Queue capacity**: cap on waiting tasks if the queue is bounded.
 
-**Queue depth = 0 không tự chứng minh hệ thống đủ CPU**, vì request có thể đang xếp hàng **ở upstream**, chờ ở kernel, trong client hoặc đã bị từ chối trước khi vào queue.
+**Queue depth = 0 does not prove the system has enough CPU**, because requests may be queueing **upstream**, waiting in the kernel, at the client, or already rejected before entering the queue.
 
-Muốn đánh giá đúng, phải biết **queue nào** được đo và ranh giới công việc của nó.
+To evaluate properly, know **which queue** is measured and its work boundary.
 
-## 5. Mô hình công suất CPU: giới hạn trên, không phải benchmark
+## 5. CPU Capacity Model: An Upper Bound, Not a Benchmark
 
-Giả sử mỗi request CPU-bound thực sự cần trung bình `S_CPU` milliseconds CPU time và container có ngân sách `C` CPU-equivalent.
+Suppose each CPU-bound request truly needs an average of `S_CPU` milliseconds of CPU time and the container has a budget of `C` CPU-equivalents.
 
-Một **giới hạn lý tưởng để tính nháp**:
+An **idealized back-of-the-envelope upper bound**:
 
 \[
 \text{capacity RPS (ideal)} \approx \frac{C \times 1000}{S_{\mathrm{CPU,ms}}}
 \]
 
-Ví dụ:
+Example:
 
-- CPU quota: **1,5 CPU**.
-- CPU time cần cho một request: **30 ms**.
-- Công suất lý tưởng: **1,5 × 1000 / 30 = 50 request/giây**.
+- CPU quota: **1.5 CPUs**.
+- CPU time needed per request: **30 ms**.
+- Ideal capacity: **1.5 × 1000 / 30 = 50 requests/second**.
 
-Đây là **mô hình đơn giản**, giả định CPU time/request tương đối ổn định, không có nhiều overhead GC/JIT/context switching và đủ parallelism. **Không công bố “50 RPS” như SLA thực tế** nếu chưa load test.
+This is a **simplified model**, assuming relatively steady CPU time/request, minimal GC/JIT/context-switching overhead, and sufficient parallelism. **Do not publish "50 RPS" as a real SLA** without load testing.
 
-### Trường hợp A — arrivals 40 RPS
+### Case A — Arrivals 40 RPS
 
 \[
 \rho = \frac{\lambda}{\mu} = \frac{40}{50} = 0.8
 \]
 
-- Nhu cầu tương đương **80% công suất lý tưởng**.
-- Về mặt công suất trung bình, hệ thống có thể ổn định nếu phân phối tải và overhead cho phép.
-- Nhưng vẫn có bursts, queueing và p99 spikes; **80% không đảm bảo p99 tốt**.
+- Demand equals **80% of ideal capacity**.
+- On average capacity terms, the system can be stable if load distribution and overhead permit.
+- Yet bursts, queueing, and p99 spikes still exist; **80% does not guarantee good p99**.
 
-### Trường hợp B — arrivals 70 RPS
+### Case B — Arrivals 70 RPS
 
 \[
 \rho = \frac{70}{50} = 1.4
 \]
 
-- Nhu cầu là **140% công suất lý tưởng**.
-- Nếu arrivals liên tục 70 RPS, công suất tối đa khoảng 50 RPS và **không drop/reject**, backlog có xu hướng tăng:
-  
+- Demand is **140% of ideal capacity**.
+- If arrivals stay at 70 RPS, max capacity is around 50 RPS, and **without dropping/rejecting**, backlog tends to grow:
+
 \[
 \Delta Q \approx (70 - 50) \times t
 \]
 
-- Sau **10 giây**, backlog **xấp xỉ 200 requests** theo mô hình lý tưởng.
-- Nếu queue có bound, hệ thống sẽ bắt đầu **từ chối, timeout hoặc áp backpressure** thay vì tăng hàng đợi vô hạn.
+- After **10 seconds**, backlog is **roughly 200 requests** per the ideal model.
+- If the queue is bounded, the system will start **rejecting, timing out, or applying backpressure** instead of growing the queue indefinitely.
 
-**Lưu ý kỹ thuật:** ở trường hợp quá tải kéo dài, hệ thống **không ở steady state**. Không dùng các công thức steady-state như Little's Law một cách vô điều kiện để đoán latency khi queue đang tăng mãi.
+**Technical note:** under sustained overload, the system is **not in steady state**. Do not apply steady-state formulas such as Little's Law unconditionally to predict latency while queues grow without bound.
 
-## 6. Little's Law và mối liên hệ giữa concurrency, latency và throughput
+## 6. Little's Law and the Relationship Between Concurrency, Latency, and Throughput
 
-**Little's Law** là công cụ hữu ích để liên hệ số lượng công việc trung bình trong hệ thống, tốc độ hoàn thành và thời gian trung bình:
+**Little's Law** is a useful tool relating average work items in the system, completion rate, and average residence time:
 
 \[
 L = \lambda W
 \]
 
-Ở điều kiện ổn định và cùng ranh giới đo:
+Under steady-state conditions and identical measurement boundaries:
 
-- `L`: trung bình số request **in-flight**.
-- `λ`: tốc độ request **đi qua hệ thống** (request/giây).
-- `W`: **thời gian trung bình** một request ở trong hệ thống (giây).
+- `L`: average number of **in-flight** requests.
+- `λ`: rate of requests **passing through the system** (requests/second).
+- `W`: **average time** a request spends in the system (seconds).
 
-Ví dụ tại trạng thái ổn định:
+Example at steady state:
 
 - Throughput: **40 RPS**.
-- Mean response time: **0,1 giây (100 ms)**.
+- Mean response time: **0.1 seconds (100 ms)**.
 
-Khi đó:
+Then:
 
 \[
 L = 40 \times 0.1 = 4
 \]
 
-Trung bình khoảng **4 request đang trong hệ thống**.
+On average, about **4 requests are inside the system**.
 
-**Không thay W bằng p95 hoặc p99** rồi gọi đó là Little's Law chuẩn: công thức dùng **mean**, không phải phân vị. Cũng không dùng offered load 70 RPS như throughput ổn định khi server chỉ hoàn thành 50 RPS và queue ngày càng tăng.
+**Do not replace W with p95 or p99** and call it standard Little's Law: the formula uses the **mean**, not a percentile. Nor should you plug offered load 70 RPS in as steady-state throughput when the server completes only 50 RPS and queues are growing.
 
-### Vì sao hàng đợi làm latency xấu?
+### Why Do Queues Degrade Latency?
 
-Khi arrivals gần bằng service capacity, những dao động ngắn trong thời gian phục vụ và bursts có thể khiến nhiều request phải đợi. Với workload thực, khi `ρ` tiến tới 1, **queue wait có thể tăng phi tuyến**; p95/p99 thường tăng mạnh trước khi throughput suy giảm rõ ràng.
+When arrivals approach service capacity, brief fluctuations in service time and bursts force many requests to wait. In real workloads, as `ρ` approaches 1, **queue wait can grow nonlinearly**; p95/p99 often surge sharply before throughput visibly drops.
 
-Điều này giải thích hiện tượng thường gặp:
+This explains a commonly observed pattern:
 
 ~~~text
-Tăng offered load từ 30 → 40 → 50 → 70 RPS
+Increase offered load from 30 → 40 → 50 → 70 RPS
 
-Throughput completed: tăng dần rồi bắt đầu phẳng
-Queue depth:         nhỏ rồi tăng nhanh
-p95/p99 latency:     tăng rõ
-Timeouts/rejections: có thể xuất hiện khi vượt năng lực
+Completed throughput: rises steadily then begins to flatten
+Queue depth:          small then rises rapidly
+p95/p99 latency:      rises sharply
+Timeouts/rejections:  may appear once capacity is exceeded
 ~~~
 
-Đây là **mẫu hành vi định tính**, không phải số đo thực tế của một ứng dụng cụ thể.
+This is a **qualitative behavioral pattern**, not measured data from a specific application.
 
-## 7. CPU throttling: tại sao CPU chưa 100% vẫn có p99 tệ?
+## 7. CPU Throttling: Why Can p99 Be Bad Below 100% CPU?
 
-Trên Linux CFS, khi một cgroup đã dùng hết **quota CPU time** được cấp cho một **period**, kernel có thể **throttle** việc chạy thêm cho đến khi quota được làm mới.
+On Linux CFS, once a cgroup exhausts its allocated **CPU time quota** for a **period**, the kernel can **throttle** further execution until the quota is replenished.
 
-Ví dụ với `cpu.max = 150000 100000`:
+Example with `cpu.max = 150000 100000`:
 
-- Trong một chu kỳ 100 ms, container có tổng ngân sách 150 ms CPU time tính trên các CPUs đang chạy.
-- Nhiều worker có thể tiêu dùng quota **đồng thời trên nhiều logical CPUs**, hết ngân sách sớm trong chu kỳ.
-- Sau đó, các tasks có thể phải chờ quota tiếp theo. Với request latency-sensitive, phần chờ này làm tăng **scheduler wait** và **tail latency**.
+- In a 100 ms period, the container has a total budget of 150 ms CPU time summed across running CPUs.
+- Multiple workers can consume quota **simultaneously across multiple logical CPUs**, exhausting the budget early in the period.
+- Afterward, tasks must wait for the next quota. For latency-sensitive requests, this wait increases **scheduler wait** and **tail latency**.
 
-**Điều này không giống CPU pinning.** Container có thể chạy ngắn hạn trên một số logical CPUs lớn hơn quota cores rồi bị throttled.
+**This is not CPU pinning.** A container can run briefly across more logical CPUs than its quota cores and then get throttled.
 
-### Số liệu cần quan sát
+### Metrics to Observe
 
-Trên cgroups v2:
+On cgroups v2:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -300,9 +300,9 @@ cat /sys/fs/cgroup/cpuset.cpus.effective
 cat /sys/fs/cgroup/cpu.pressure
 ~~~
 
-**Các đường dẫn giả định** tiến trình nhìn thấy cgroup v2 files ở mount root thông thường. Trong namespace/container khác, mount path hoặc file hiện diện có thể khác; có thể xem thêm `/proc/self/cgroup` và mount configuration khi cần. **Không mở đường dẫn này trên Windows như thể đó là cgroup của một Linux container**.
+**Paths assume** the process sees cgroup v2 files at the standard mount root. In different namespaces/containers, mount paths or present files may differ; inspect `/proc/self/cgroup` and mount configs when needed. **Do not open these paths on Windows as if they were a Linux container's cgroups**.
 
-Ví dụ nội dung `cpu.stat`:
+Sample `cpu.stat` contents:
 
 ~~~text
 usage_usec 125000000
@@ -313,19 +313,19 @@ nr_throttled 1500
 throttled_usec 8000000
 ~~~
 
-**Đây là số ví dụ giả định, không phải mẫu đo từ một cluster.**
+**These are hypothetical example numbers, not a sample measured from a cluster.**
 
-Giải thích:
+Explanation:
 
-- `usage_usec`: CPU time đã sử dụng theo định nghĩa file.
-- `user_usec` và `system_usec`: phân chia CPU user/kernel.
-- `nr_periods`: số periods của bộ điều khiển CPU bandwidth.
-- `nr_throttled`: số periods xảy ra throttling.
-- `throttled_usec`: thời gian throttle tích lũy theo cơ chế kernel; đọc bằng **độ chênh theo khoảng đo**.
+- `usage_usec`: CPU time used per file definition.
+- `user_usec` and `system_usec`: user/kernel CPU split.
+- `nr_periods`: number of CPU bandwidth controller periods.
+- `nr_throttled`: number of periods where throttling occurred.
+- `throttled_usec`: cumulative throttle duration per kernel mechanism; read as **deltas over a measurement interval**.
 
-### Tính tỷ lệ periods bị throttled
+### Computing the Ratio of Throttled Periods
 
-Đo tại hai thời điểm `t0, t1`:
+Measure at two timestamps `t0, t1`:
 
 \[
 \mathrm{throttledPeriodRatio}
@@ -333,31 +333,31 @@ Giải thích:
 {\Delta \mathrm{nr\_periods}}
 \]
 
-Ví dụ trong 60 giây có **600 periods** và **120 periods bị throttled**:
+Example: over 60 seconds there are **600 periods** and **120 throttled periods**:
 
 ~~~text
 throttled-period ratio = 120 / 600 = 20%
 ~~~
 
-**Không được báo “CPU throttled 20% thời gian”** chỉ từ phép chia này. Đây là tỷ lệ **periods có xảy ra throttling**, không phải phần trăm thời gian CPU bị ngừng hoặc phần trăm request chậm.
+**Do not report "CPU throttled 20% of the time"** from this division alone. It is the ratio of **periods that experienced throttling**, not the percentage of stopped CPU time or percentage of slow requests.
 
-Tương tự, đừng đọc `throttled_usec` như thời gian chờ của **một request cụ thể**. Cần xem đặc tính kernel/cgroup, có thể có ảnh hưởng từ cgroup cha, và tương quan với latency metrics.
+Similarly, do not read `throttled_usec` as the wait time of **a single specific request**. Consider kernel/cgroup traits, possible ancestor cgroup effects, and correlation with latency metrics.
 
-### CPU usage percentage cần mẫu số đúng
+### CPU Usage Percentage Needs the Right Denominator
 
-Một metric kiểu:
+A metric like:
 
 ~~~text
 rate(container_cpu_usage_seconds_total[5m])
 ~~~
 
-thường thể hiện **CPU cores đang sử dụng** (CPU-seconds/second), không tự là phần trăm của quota. Để chuẩn hóa theo CPU limit, phải lấy CPU usage cores **chia cho quota cores**; với CPU request lại là mẫu số khác.
+typically represents **CPU cores in use** (CPU-seconds/second), not automatically a percentage of quota. To normalize against CPU limit, divide CPU usage cores **by quota cores**; against CPU request uses yet another denominator.
 
-Không so trực tiếp “70% CPU” giữa hai dashboard nếu một bên là **% node**, bên kia là **% container limit**, bên khác là **% CPU request**.
+Do not directly compare "70% CPU" between two dashboards if one is **% of node**, another is **% of container limit**, and another is **% of CPU request**.
 
-## 8. Requests, limits và CPU pressure trong Kubernetes
+## 8. Requests, Limits, and CPU Pressure in Kubernetes
 
-Kubernetes thường dùng:
+Kubernetes commonly uses:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -386,72 +386,72 @@ spec:
               memory: "1Gi"
 ~~~
 
-**Đây là cấu hình minh họa**, sử dụng **image placeholder không có thật**; không áp dụng nguyên file để deploy. Những giá trị CPU chỉ minh họa:
+**This is an illustrative configuration**, using a **non-existent placeholder image**; do not apply the file directly for deployment. The CPU values merely illustrate:
 
-- **Request 500m** giúp scheduler tính tài nguyên và định hướng weight/shares.
-- **Limit 1500m** tạo giới hạn CPU bandwidth nếu được enforcement.
-- **Replica count 2** có thể phân phối tổng lưu lượng, nhưng cân bằng tải và năng lực backend vẫn quyết định hiệu quả.
+- **Request 500m** helps the scheduler compute resources and guides weight/shares.
+- **Limit 1500m** sets a CPU bandwidth cap if enforced.
+- **Replica count 2** can distribute total traffic, though load balancing and backend capacity still determine effectiveness.
 
-Khi node có tranh chấp CPU, request có thể ảnh hưởng **ưu tiên tương đối**, còn limit là **trần**. CPU usage thấp hơn limit nhưng latency cao **cũng có thể do I/O, locks, GC, upstream, network hoặc queueing**, không phải lúc nào cũng do CPU throttling.
+When the node faces CPU contention, request can affect **relative priority**, whereas limit is the **ceiling**. CPU usage below limit yet high latency **can also be caused by I/O, locks, GC, upstream, network, or queueing**, not always CPU throttling.
 
-### Kiểm tra cấu hình trên cluster
+### Checking Configuration on the Cluster
 
 ~~~bash
 kubectl describe pod POD_NAME
 kubectl top pod POD_NAME --containers
 ~~~
 
-Thay `POD_NAME` bằng pod cần kiểm tra. `kubectl top` cho metrics tại một thời điểm (nếu có Metrics Server), **không thay thế** time-series từ Prometheus/JFR/tracing.
+Replace `POD_NAME` with the pod to inspect. `kubectl top` gives point-in-time metrics (if Metrics Server is installed), **not replacing** time series from Prometheus/JFR/tracing.
 
-### Khi dùng HPA
+### When Using HPA
 
-CPU-based HPA thường tính utilization dựa trên **CPU requests**, không phải giới hạn CPU limit. Nếu CPU request cấu hình thấp bất thường, HPA có thể thấy utilization cao; nếu thiếu request ở container liên quan, phép tính scaling theo CPU có thể không hoạt động như mong đợi. Vì vậy không dùng HPA target như chứng cứ duy nhất rằng container còn đủ năng lực phục vụ latency SLO.
+CPU-based HPA typically computes utilization against **CPU requests**, not CPU limits. If CPU request is configured abnormally low, HPA may see high utilization; if a relevant container lacks a request, CPU-based scaling may not work as expected. Therefore, do not treat an HPA target as sole proof that a container still has capacity to meet latency SLOs.
 
-**Scale-out** có thể tăng tổng capacity khi workload phân tán và phụ thuộc downstream cho phép. Nhưng nếu bottleneck nằm ở **một database chung**, tăng replicas không đảm bảo giảm latency.
+**Scale-out** can increase total capacity when workloads are distributed and downstream dependencies allow. Yet if the bottleneck lies in **a shared database**, adding replicas is not guaranteed to reduce latency.
 
-## 9. JVM container awareness và kích thước thread pools
+## 9. JVM Container Awareness and Thread Pool Sizing
 
-JVM có thể sử dụng số processors hiệu dụng để chọn:
+The JVM can use effective processor count to select:
 
-- Số worker GC theo mặc định.
-- Một số heuristics của JIT compiler.
+- Default GC worker counts.
+- Certain JIT compiler heuristics.
 - `ForkJoinPool.commonPool()` parallelism.
-- Thread pool hoặc thư viện tự thiết kế theo `availableProcessors()`.
+- Thread pools or libraries self-designed from `availableProcessors()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 int cpuCount = Runtime.getRuntime().availableProcessors();
 int workers = Math.max(1, cpuCount);
 ~~~
 
-Đây là **mảnh mã minh họa**, không nên áp dụng mù quáng để tạo pool cho mọi workload.
+This is an **illustrative code snippet**, which should not be applied blindly to size pools for every workload.
 
-### `ActiveProcessorCount` không thay CPU quota
+### `ActiveProcessorCount` Does Not Change CPU Quota
 
 ~~~bash
 java -XX:ActiveProcessorCount=2 -jar app.jar
 ~~~
 
-Flag có thể làm `Runtime.availableProcessors()` in ra 2 và thay đổi cách HotSpot chọn thread counts. Nhưng nó **không sửa `cpu.max`**, không cấp thêm CPU time từ kernel, không bảo đảm có hai physical cores riêng.
+This flag can make `Runtime.availableProcessors()` print 2 and alter how HotSpot chooses thread counts. Yet it **does not edit `cpu.max`**, grants no extra CPU time from the kernel, and guarantees no two dedicated physical cores.
 
-Ngược lại, nếu container có quota 1,5 CPU và HotSpot báo 2, điều đó **không chắc là bug**. JVM báo **một số nguyên dùng cho heuristics**; quota là ngân sách **số thực theo thời gian**.
+Conversely, if a container has a 1.5 CPU quota and HotSpot reports 2, that **is probably not a bug**. The JVM reports **an integer used for heuristics**; quota is a **real-numbered time budget**.
 
-### CPU-bound pool
+### CPU-Bound Pools
 
-Với tác vụ gần như chỉ tính toán CPU, quá nhiều platform threads thường **không tăng throughput** qua mức CPU quota, thậm chí tăng context switches, bộ nhớ stack và scheduler overhead.
+For tasks doing almost purely CPU computation, too many platform threads usually **do not raise throughput** past the CPU quota, and even add context switches, stack memory, and scheduler overhead.
 
-### I/O-bound pool
+### I/O-Bound Pools
 
-Nếu task chủ yếu đợi I/O, số concurrency phù hợp có thể **lớn hơn CPU count**. Nhưng vẫn phải giới hạn nguồn lực downstream (DB connections, sockets), và đặc biệt phải theo dõi **queueing và backpressure**.
+If tasks mostly wait on I/O, appropriate concurrency can **exceed CPU count**. Yet you must still bound downstream resources (DB connections, sockets), and especially monitor **queueing and backpressure**.
 
-### Virtual threads
+### Virtual Threads
 
-Java 21 có **virtual threads**, hữu ích với nhiều tác vụ chờ I/O. Nhưng **virtual threads không tạo thêm CPU quota** và không thay đổi công suất CPU-bound tối đa. Nếu hàng nghìn virtual threads cùng chạy tính toán CPU-bound dưới quota nhỏ, contention và latency vẫn có thể xấu.
+Java 21 provides **virtual threads**, useful for many I/O-waiting tasks. However, **virtual threads create no extra CPU quota** and do not change maximum CPU-bound capacity. If thousands of virtual threads execute CPU-bound computation concurrently under a small quota, contention and latency can still degrade.
 
-## 10. Hàng đợi: nơi CPU bottleneck biến thành độ trễ
+## 10. Queues: Where CPU Bottlenecks Turn into Latency
 
-Một sơ đồ request pipeline:
+A request pipeline diagram:
 
 ~~~text
 Client → Load Balancer → HTTP server → Executor queue → Worker CPU
@@ -461,49 +461,49 @@ Client → Load Balancer → HTTP server → Executor queue → Worker CPU
                                +----> response / error
 ~~~
 
-Trong nhiều hệ thống Java, **executor queue** là nơi có thể quan sát rõ áp lực.
+In many Java systems, the **executor queue** is where pressure becomes clearly observable.
 
-Với `ThreadPoolExecutor`:
+With `ThreadPoolExecutor`:
 
-- `corePoolSize`: số worker lõi.
-- `maximumPoolSize`: trần worker theo chính sách pool.
-- `BlockingQueue<Runnable>`: nơi giữ những tasks đang chờ.
-- `RejectedExecutionHandler`: xử lý khi bị từ chối do pool shutdown hoặc bão hòa.
-- `getQueue().size()`: độ dài queue hiện tại, **snapshot** chứ không phải lịch sử/percentile.
+- `corePoolSize`: core worker count.
+- `maximumPoolSize`: worker ceiling per pool policy.
+- `BlockingQueue<Runnable>`: holds waiting tasks.
+- `RejectedExecutionHandler`: handles rejections due to pool shutdown or saturation.
+- `getQueue().size()`: current queue depth, a **snapshot**, not history/percentiles.
 
-### Unbounded queue dễ giấu quá tải
+### Unbounded Queues Easily Hide Overload
 
-`new LinkedBlockingQueue<>()` không có capacity cụ thể có thể nhận rất nhiều tasks. Với core threads bận, queue tăng thay vì tự mở rộng tới `maximumPoolSize` theo cách nhiều người tưởng.
+`new LinkedBlockingQueue<>()` without an explicit capacity can accept vast numbers of tasks. When core threads are busy, the queue grows instead of expanding toward `maximumPoolSize` the way many people expect.
 
-Javadoc `ThreadPoolExecutor` nêu rõ: **unbounded queue khiến `maximumPoolSize` gần như không có tác dụng** khi các core workers luôn bận.
+`ThreadPoolExecutor` Javadoc states clearly: **an unbounded queue effectively neutralizes `maximumPoolSize`** when all core workers are busy.
 
-Hệ quả:
+Consequences:
 
-- Thông lượng xử lý không tự tăng.
-- Latency tăng vì tasks chờ.
-- Heap retention tăng theo độ dài queue.
-- Những request đã timeout phía client có thể vẫn tiêu tốn tài nguyên để xử lý về sau nếu không cancel đúng.
+- Processing throughput does not increase automatically.
+- Latency rises because tasks wait.
+- Heap retention grows with queue length.
+- Requests already timed out on the client side may still consume resources to process later unless properly canceled.
 
-### Bounded queue + rejection + backpressure
+### Bounded Queue + Rejection + Backpressure
 
-Một `ArrayBlockingQueue<>(N)` tạo giới hạn cho số tasks đợi. Khi đầy và pool không thể thêm worker:
+An `ArrayBlockingQueue<>(N)` caps waiting tasks. When full and the pool cannot add workers:
 
-- `AbortPolicy` ném `RejectedExecutionException`.
-- `CallerRunsPolicy` có thể cho caller thực thi task, tạo hiệu ứng làm chậm nguồn phát; nhưng cần cân nhắc nếu caller là event loop hoặc latency-sensitive.
-- Các chính sách drop khác có thể gây mất công việc, **không được dùng vô điều kiện cho nhiệm vụ nghiệp vụ quan trọng**.
+- `AbortPolicy` throws `RejectedExecutionException`.
+- `CallerRunsPolicy` lets the caller run the task, creating a throttling effect on the producer; however, be careful if the caller is an event loop or latency-sensitive.
+- Other drop policies can lose work, **and must not be used unconditionally for critical business tasks**.
 
-**Không có một queue size đúng cho mọi hệ thống.** Phải chọn theo arrival bursts, service-time variance, latency budget và khả năng làm lại/retry của client.
+**There is no single queue size right for every system.** Choose according to arrival bursts, service-time variance, latency budget, and client retry capability.
 
-## 11. Chương trình Java 17+ minh họa mô hình công suất và hàng đợi có giới hạn
+## 11. Java 17+ Program Illustrating the Capacity Model and Bounded Queue
 
-Chương trình này có **hai phần độc lập về mục đích**:
+This program has **two independent parts in purpose**:
 
-1. **Capacity model lý tưởng**: lấy quota 1,5 CPU, CPU time 30 ms/request để tính throughput và backlog dự kiến. Nó **không phải benchmark CPU thực tế**.
-2. **Bounded queue test**: dùng một `ThreadPoolExecutor` có một worker và queue capacity hai tasks. Một `CountDownLatch` cố ý giữ worker để kiểm tra chắc chắn hàng đợi đầy và một request bị từ chối.
+1. **Ideal capacity model**: takes a 1.5 CPU quota and 30 ms CPU time/request to compute expected throughput and backlog. It is **not a real CPU benchmark**.
+2. **Bounded queue test**: uses a `ThreadPoolExecutor` with one worker and queue capacity of two tasks. A `CountDownLatch` intentionally holds the worker so we deterministically verify the queue fills up and one request gets rejected.
 
-**Đặc biệt:** `-XX:ActiveProcessorCount=2` trong lệnh chạy chỉ giúp output CPU count **ổn định khi test trên JDK 24**; nó **không giả lập cgroup quota 1,5 CPU**. Quota 1,5 ở phần model là **input giả định**, không phải quota thật của máy.
+**Specifically:** `-XX:ActiveProcessorCount=2` in the run command simply keeps the CPU count output **stable when testing on JDK 24**; it **does not simulate a 1.5 CPU cgroup quota**. The 1.5 quota in the model section is a **hypothetical input**, not the machine's real quota.
 
-Lưu thành **`CpuQuotaQueueDemo.java`**:
+Save as **`CpuQuotaQueueDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -522,7 +522,7 @@ public final class CpuQuotaQueueDemo {
         System.out.println("activeProcessors="
                 + Runtime.getRuntime().availableProcessors());
 
-        // Mô hình công suất giả định; không đo CPU quota thực.
+        // Hypothetical capacity model; does not measure real CPU quota.
         double quotaCores = 1.5;
         double cpuMillisPerRequest = 30.0;
         double idealCapacity =
@@ -548,7 +548,7 @@ public final class CpuQuotaQueueDemo {
         System.out.printf(Locale.ROOT,
                 "littleLawL=%.1f%n", lowArrival * 0.1);
 
-        // Bài test queue độc lập với mô hình CPU ở trên.
+        // Queue test independent of the CPU model above.
         CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch releaseWorker = new CountDownLatch(1);
         AtomicInteger completed = new AtomicInteger();
@@ -560,7 +560,7 @@ public final class CpuQuotaQueueDemo {
         );
 
         try {
-            // Task đầu giữ worker bận cho đến khi main giải phóng.
+            // First task keeps worker busy until main releases it.
             pool.execute(() -> {
                 workerStarted.countDown();
                 try {
@@ -573,7 +573,7 @@ public final class CpuQuotaQueueDemo {
 
             workerStarted.await();
 
-            // Worker đã bận; hai task tiếp theo nằm trong queue.
+            // Worker is busy; next two tasks sit in the queue.
             pool.execute(completed::incrementAndGet);
             pool.execute(completed::incrementAndGet);
 
@@ -603,14 +603,14 @@ public final class CpuQuotaQueueDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac CpuQuotaQueueDemo.java
 java -XX:ActiveProcessorCount=2 CpuQuotaQueueDemo
 ~~~
 
-**`stdout` đã được kiểm thử hai lần trên HotSpot JDK 24:**
+**`stdout` tested twice on HotSpot JDK 24:**
 
 ~~~text
 activeProcessors=2
@@ -626,339 +626,339 @@ terminated=true
 completed=3
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `activeProcessors=2` đến từ flag JVM; **không phải bằng chứng container có hard quota 2 CPUs**.
-2. `idealCapacityRps=50.0` = 1,5 × 1000 / 30, là **giới hạn lý tưởng CPU**.
-3. `lowDemandRatio=80%` và `highDemandRatio=140%` so arrivals với công suất giả định.
-4. `backlogGrowthRps=20.0` và `backlogAfter10s=200` chỉ đúng theo **mô hình overload liên tục, không drop/reject, capacity không đổi**.
-5. `littleLawL=4.0` dùng 40 RPS và **mean latency 100 ms** trong **một ví dụ steady state riêng**.
-6. `queuedBeforeRelease=2`: worker bị giữ bởi latch, hai tasks đợi trong queue có capacity 2.
-7. `rejected=1`: lần gửi task thứ tư bị `AbortPolicy` từ chối.
-8. `terminated=true`, `completed=3`: sau khi giải phóng worker, ba task đã được nhận chạy xong và pool tắt trong thời hạn của thí nghiệm.
+1. `activeProcessors=2` comes from the JVM flag; **not proof the container has a hard quota of 2 CPUs**.
+2. `idealCapacityRps=50.0` = 1.5 × 1000 / 30, the **ideal CPU upper bound**.
+3. `lowDemandRatio=80%` and `highDemandRatio=140%` compare arrivals against hypothetical capacity.
+4. `backlogGrowthRps=20.0` and `backlogAfter10s=200` hold only under the **continuous overload model, no drops/rejections, constant capacity**.
+5. `littleLawL=4.0` uses 40 RPS and **100 ms mean latency** in **a separate steady-state example**.
+6. `queuedBeforeRelease=2`: worker is held by latch, two tasks wait in the queue of capacity 2.
+7. `rejected=1`: submitting the fourth task is rejected by `AbortPolicy`.
+8. `terminated=true`, `completed=3`: after releasing the worker, the three accepted tasks finish and the pool shuts down within the experiment timeout.
 
-**Không được diễn giải phần queue test như phép đo CPU throttling.** Ở đây task đầu chờ latch để tạo trạng thái queue xác định, không phải “đang tiêu thụ CPU thật”. Muốn đo CPU giới hạn và tail latency thực tế cần load generator, container cấu hình quota và metrics theo thời gian.
+**Do not interpret the queue test as a CPU throttling measurement.** Here the first task waits on a latch to create deterministic queue state, not "consuming real CPU." Measuring real CPU constraints and tail latency requires a load generator, a quota-configured container, and time-series metrics.
 
-### Nếu không có `ActiveProcessorCount`
+### Without `ActiveProcessorCount`
 
-Chạy:
+Run:
 
 ~~~bash
 java CpuQuotaQueueDemo
 ~~~
 
-Dòng `activeProcessors=...` sẽ phụ thuộc JVM, OS affinity/cgroup và runtime configuration. Các dòng khác của model/queue test vẫn nhằm có kết quả xác định, nhưng không dùng số active processor đó làm phép đo quota thật.
+The `activeProcessors=...` line will depend on the JVM, OS affinity/cgroups, and runtime configuration. Other model/queue-test lines still aim for deterministic output, yet do not use that active processor count as a real quota measurement.
 
-## 12. Load test đúng để thấy tác động quota lên latency/throughput
+## 12. Proper Load Testing to See Quota Impact on Latency/Throughput
 
-Một thí nghiệm hiệu quả cần **nhiều mức offered load** và **nhiều mức CPU limit**.
+An effective experiment needs **multiple offered load levels** and **multiple CPU limit levels**.
 
-### Giữ những gì cố định?
+### What to Keep Fixed?
 
-- **Cùng JDK build**, GC và các thông số quan trọng.
-- Cùng version ứng dụng, classpath, dependency.
-- Cùng máy/node class, network route và downstream.
-- Cùng payload mix, tỷ lệ read/write, dữ liệu và tỷ lệ cache hit.
-- Cùng cách warm-up để JIT, caches và connection pools đã vào trạng thái đại diện.
-- Dùng load generator độc lập, đủ mạnh để nó **không** là bottleneck.
+- **Same JDK build**, GC, and critical parameters.
+- Same application version, classpath, dependencies.
+- Same machine/node class, network route, and downstream.
+- Same payload mix, read/write ratio, data, and cache hit rate.
+- Same warm-up procedure so JIT, caches, and connection pools reach a representative state.
+- Independent load generator powerful enough that **it** is not the bottleneck.
 
-### Thay đổi tham số nào?
+### Which Parameters to Vary?
 
-Một ma trận thí nghiệm gợi ý:
+Suggested experiment matrix:
 
-| Nhóm thử | CPU limit (ví dụ) | Offered load | Quan sát |
+| Test group | CPU limit (example) | Offered load | What to observe |
 | --- | --- | --- | --- |
-| A | 500m | Tăng dần từ thấp lên cao | Ngưỡng throughput phẳng và bắt đầu throttling |
-| B | 1000m | Cùng pattern tải | Chênh lệch throughput/p95/p99/queue |
-| C | 1500m | Cùng pattern tải | Có cải thiện tuyến tính hoặc giới hạn khác? |
-| D | 2000m | Cùng pattern tải | CPU không còn là bottleneck? |
+| A | 500m | Ramp up from low to high | Throughput flattening point and onset of throttling |
+| B | 1000m | Same load pattern | Differences in throughput/p95/p99/queue |
+| C | 1500m | Same load pattern | Linear improvement or another limit? |
+| D | 2000m | Same load pattern | Is CPU no longer the bottleneck? |
 
-**Đây là kế hoạch minh họa, không phải báo cáo kết quả đo.** Tại mỗi cấu hình, nên chạy đủ lâu để ghi nhận giai đoạn ổn định và giai đoạn overload, lặp lại thí nghiệm để tránh kết luận từ một lần chạy.
+**This is an illustrative plan, not a measurement report.** For each config, run long enough to capture both steady-state and overload phases, and repeat experiments to avoid concluding from a single run.
 
-### Các bước nên thực hiện
+### Steps to Follow
 
-1. **Baseline**: kiểm tra CPU requests/limits, JVM active processors, container cgroup, memory và GC.
-2. **Warm-up**: chạy một khoảng đủ để giảm nhiễu class loading/JIT chưa ổn định.
-3. **Load step**: tăng offered load theo nấc, giữ mỗi nấc đủ lâu.
-4. **Measure**: ghi arrivals, completions, goodput, errors, timeouts, p50/p95/p99, queue depth/wait, in-flight, active threads, CPU usage, throttling và GC.
-5. **Find knee**: điểm throughput bắt đầu phẳng trong khi tail latency/queue tăng.
-6. **Overload short test**: kiểm tra queue bounds, 429/503, timeout, retry, circuit breaker; không để hệ thống mất dữ liệu hay sập database.
-7. **Recovery**: giảm tải và quan sát queue có rút, latency có phục hồi trong SLO hay không.
-8. **Compare**: lặp với các CPU limits và worker settings khác, giữ môi trường tương đương.
+1. **Baseline**: check CPU requests/limits, JVM active processors, container cgroups, memory, and GC.
+2. **Warm-up**: run long enough to reduce cold class-loading/JIT noise.
+3. **Load step**: increase offered load in steps, holding each step long enough.
+4. **Measure**: record arrivals, completions, goodput, errors, timeouts, p50/p95/p99, queue depth/wait, in-flight, active threads, CPU usage, throttling, and GC.
+5. **Find knee**: the point where throughput starts flattening while tail latency/queues surge.
+6. **Overload short test**: verify queue bounds, 429/503, timeouts, retries, circuit breakers; avoid losing data or crashing the database.
+7. **Recovery**: reduce load and observe whether queues drain and latency recovers within SLO.
+8. **Compare**: repeat with different CPU limits and worker settings, keeping the environment comparable.
 
-**Không nhất thiết phải đẩy production tới khi sập** để tìm saturation. Dùng staging hoặc load test có kiểm soát; giới hạn mức quá tải và đặt điều kiện dừng.
+**You do not need to push production until it crashes** to find saturation. Use staging or controlled load tests; bound overload levels and set stop conditions.
 
-## 13. Open-loop, closed-loop và coordinated omission
+## 13. Open-Loop, Closed-Loop, and Coordinated Omission
 
-Hai cách sinh tải thường thấy:
+Two common ways to generate load:
 
-**Closed-loop**: một client gửi request mới **sau khi request trước hoàn thành**, với một lượng client threads/concurrency cố định.
+**Closed-loop**: a client sends a new request **after the previous request completes**, with a fixed number of client threads/concurrency.
 
-- Dễ thực hiện.
-- Nhưng khi server chậm, tốc độ gửi **tự giảm**.
-- Có thể **che giấu độ trễ tail** vì load generator ngừng gửi khi đang đợi.
+- Easy to implement.
+- Yet when the server slows down, the sending rate **automatically drops**.
+- Can **hide tail latency** because the load generator pauses sending while waiting.
 
-**Open-loop / constant arrival rate**: phát request theo một lịch arrivals tương đối độc lập với thời gian trả lời server.
+**Open-loop / constant arrival rate**: dispatches requests on an arrival schedule relatively independent of server response time.
 
-- Hữu ích để thấy chuyện gì xảy ra khi người dùng vẫn tiếp tục gửi **70 RPS** trong khi server chỉ xử lý được khoảng **50 RPS**.
-- Cần đủ concurrency phía client để không tự nghẽn.
-- Đo timeout, queueing và **coordinated omission** cẩn thận.
+- Useful for seeing what happens when users keep sending **70 RPS** while the server handles only about **50 RPS**.
+- Needs enough client-side concurrency to avoid self-throttling.
+- Measure timeouts, queueing, and **coordinated omission** carefully.
 
-**Coordinated omission** xảy ra khi công cụ đo bỏ sót những khoảng thời gian hệ thống chậm vì nó không phát thêm công việc trong lúc đang đợi. Kết quả latency có thể đẹp hơn thực tế của offered load.
+**Coordinated omission** occurs when a measurement tool omits periods where the system stalled because it stops issuing new work while waiting. Latency results can look prettier than the true experience under offered load.
 
-Khi đánh giá **p95/p99 dưới CPU throttling**, cần ghi rõ load generation model và đo từ phía client/edge để không bỏ sót tác động của backpressure, timeout và queue trước server.
+When evaluating **p95/p99 under CPU throttling**, document the load generation model and measure from the client/edge side so backpressure, timeouts, and pre-server queueing impacts are not missed.
 
-## 14. Đo CPU time/request: vì sao quan trọng?
+## 14. Measuring CPU Time/Request: Why Does It Matter?
 
-Công thức công suất CPU ở phần 5 chỉ có ích khi biết `S_CPU`.
+The CPU capacity formula in section 5 is useful only when `S_CPU` is known.
 
-Cần phân biệt:
+Distinguish:
 
-- **Wall-clock response time**: ví dụ 100 ms, có thể gồm 30 ms CPU và 70 ms chờ I/O/queue.
-- **CPU time**: số mili giây CPU thực tế mà hệ thống tiêu thụ cho request.
-- **CPU utilization**: tổng CPU time được dùng trên một khoảng thời gian.
+- **Wall-clock response time**: e.g., 100 ms, which may comprise 30 ms of CPU and 70 ms waiting on I/O/queues.
+- **CPU time**: actual CPU milliseconds consumed by the system for the request.
+- **CPU utilization**: total CPU time consumed over a time interval.
 
-Nếu lấy 100 ms wall-clock để thay vào `S_CPU` cho workload I/O-bound, công suất dự đoán có thể **bị đánh giá thấp nghiêm trọng**. Ngược lại, nếu bỏ qua CPU GC, logging, encryption, serialization hoặc downstream processing trong chính container, ước tính công suất có thể quá lạc quan.
+If you plug 100 ms wall-clock into `S_CPU` for an I/O-bound workload, predicted capacity can be **severely underestimated**. Conversely, ignoring CPU spent on GC, logging, encryption, serialization, or downstream processing inside the same container makes capacity estimates overly optimistic.
 
-### Cách đo thực tế
+### How to Measure in Practice
 
-- APM distributed tracing để phân tách thời gian ở queue, app và downstream.
-- JFR / profiler theo khả năng môi trường để tìm CPU hotspots, allocation và GC.
-- Process/container CPU usage theo thời gian, chia theo số request hoàn thành làm **ước lượng CPU seconds/request** khi steady state và không có nhiều background jobs.
-- CPU profiles cho code paths quan trọng, đo cả serialize/parse, TLS hoặc compression nếu làm trong process.
+- APM distributed tracing to break down time across queues, app, and downstreams.
+- JFR / profilers as permitted by the environment to locate CPU hotspots, allocations, and GC.
+- Process/container CPU usage over time, divided by completed requests as an **estimate of CPU seconds/request** during steady state without heavy background jobs.
+- CPU profiles on critical code paths, measuring serialization/parsing, TLS, or compression if executed in-process.
 
-**Không dùng một sample ngắn để kết luận chính xác CPU time/request** khi hệ thống đang warm up, có background jobs hoặc nhiều class công việc với demand rất khác nhau.
+**Do not use a short sample to conclude exact CPU time/request** while the system is warming up, running background jobs, or mixing request classes with vastly different demands.
 
-## 15. Throttling, queueing và GC: tách nguyên nhân
+## 15. Throttling, Queueing, and GC: Separating Causes
 
-Khi p99 tăng, có thể có nhiều đường nguyên nhân:
+When p99 rises, multiple causal paths are possible:
 
 ~~~text
-(a) CPU quota → throttling → worker chờ CPU → queue wait ↑
-(b) Request surge → queue depth ↑ → timeout ↑ dù không throttle
-(c) GC pause → worker bị dừng → latency ↑
-(d) DB/network slowdown → I/O wait ↑ → queue/in-flight ↑
-(e) Lock contention → blocked threads ↑ → throughput giảm
-(f) Retries storm → offered load tăng → hệ thống càng quá tải
+(a) CPU quota → throttling → workers wait for CPU → queue wait ↑
+(b) Request surge → queue depth ↑ → timeouts ↑ even without throttling
+(c) GC pause → workers paused → latency ↑
+(d) DB/network slowdown → I/O wait ↑ → queues/in-flight ↑
+(e) Lock contention → blocked threads ↑ → throughput drops
+(f) Retry storm → offered load rises → system increasingly overloaded
 ~~~
 
-**Cách đối chiếu metrics:**
+**How to cross-reference metrics:**
 
-| Tín hiệu | Hướng giải thích |
+| Signal | Direction of explanation |
 | --- | --- |
-| CPU usage gần quota + throttling tăng + p99 tăng | CPU budget/parallel bursts có thể là bottleneck |
-| CPU thấp + queue tăng + DB latency cao | Có thể bị nghẽn downstream/connection pool |
-| GC pause trùng p99 spikes | Điều tra allocation/heap/GC |
-| Queue tăng và throughput phẳng | Service capacity đã tiệm cận trần hoặc worker bị kẹt |
-| Requests được nhận vẫn tăng nhưng goodput giảm | Overload/retries/errors, cần backpressure |
-| Rejections tăng, queue bounded | Hệ thống đã áp chính sách overload; kiểm tra client retry và SLO |
-| CPU count JVM thay đổi sau flag nhưng throttling không giảm | Flag thay heuristics, không thay kernel quota |
+| CPU usage near quota + rising throttling + rising p99 | CPU budget/parallel bursts may be the bottleneck |
+| Low CPU + growing queue + high DB latency | Possible downstream/connection pool bottleneck |
+| GC pauses coinciding with p99 spikes | Investigate allocation/heap/GC |
+| Growing queue and flat throughput | Service capacity near ceiling or workers stuck |
+| Accepted requests keep rising while goodput drops | Overload/retries/errors; backpressure needed |
+| Rising rejections, bounded queue | System is enforcing overload policy; check client retries and SLO |
+| JVM CPU count changed after flag yet throttling didn't drop | Flag changes heuristics, not kernel quota |
 
-**Không dùng tương quan đơn giản để khẳng định nguyên nhân duy nhất.** Ví dụ p99 cao và throttling tăng có thể cùng xuất hiện vì một đợt burst; cần xem timeline, CPU demand, queue và các dấu hiệu khác.
+**Do not use simple correlation to assert a single root cause.** High p99 and rising throttling might appear together because of a traffic burst; examine the timeline, CPU demand, queues, and other signals.
 
-## 16. Thiết kế backpressure và timeouts
+## 16. Designing Backpressure and Timeouts
 
-Khi arrivals vượt capacity, **hàng đợi vô hạn chỉ chuyển overload thành latency và memory pressure**.
+When arrivals exceed capacity, **unbounded queues simply turn overload into latency and memory pressure**.
 
-Một hướng thiết kế có kiểm soát:
+A controlled design approach:
 
-1. **Bounded concurrency**: giới hạn số work items đang thực thi song song theo CPU/IO budget và downstream capacity.
-2. **Bounded queue**: giới hạn số request có thể đợi, tính theo latency budget.
-3. **Request deadline**: không tiếp tục làm công việc đã hết giá trị sau timeout/cancellation.
-4. **Rejection semantics**: trả 429/503 hoặc tín hiệu retry phù hợp, thay vì để client đợi vô hạn.
-5. **Retry budgets**: tránh retry storm tự tạo arrivals mới khi service đang bão hòa.
-6. **Load shedding**: ưu tiên công việc quan trọng nếu nghiệp vụ có phân loại.
-7. **Autoscaling**: bổ sung capacity trước khi queue đã tăng quá lớn, nhưng đánh giá thời gian startup và giới hạn backend.
+1. **Bounded concurrency**: cap work items executing concurrently per CPU/IO budget and downstream capacity.
+2. **Bounded queue**: cap waiting requests, calculated from the latency budget.
+3. **Request deadlines**: stop doing work that has lost value after timeout/cancellation.
+4. **Rejection semantics**: return 429/503 or appropriate retry signals instead of letting clients wait indefinitely.
+5. **Retry budgets**: prevent retry storms from creating new arrivals while the service is saturated.
+6. **Load shedding**: prioritize critical work if business tiers exist.
+7. **Autoscaling**: add capacity before queues grow huge, while evaluating startup time and backend limits.
 
-### Chọn kích thước queue theo latency budget
+### Choosing Queue Size from Latency Budget
 
-Giả sử server tối đa hoàn thành `µ = 50 RPS` và bạn muốn **thời gian đợi queue lý tưởng** không quá 200 ms. Một ước lượng thô:
+Suppose a server completes at most `µ = 50 RPS` and you want **ideal queue wait time** not to exceed 200 ms. A rough estimate:
 
 \[
 Q_\text{max} \approx \mu \times W_\text{queue,target}
 = 50 \times 0.2 = 10
 \]
 
-Con số **10 tasks** là điểm khởi đầu để thảo luận, **không phải bảo đảm p99 dưới 200 ms**. Queue scheduling, nhiều worker, service-time distribution, prioritized tasks và bursts đều ảnh hưởng latency. Cần load test và đặt deadline thực.
+The figure **10 tasks** is a starting point for discussion, **not a guarantee of p99 under 200 ms**. Queue scheduling, multiple workers, service-time distribution, prioritized tasks, and bursts all affect latency. Load testing and real deadlines are required.
 
-Một queue lớn đôi khi giúp hấp thụ burst ngắn, nhưng nếu mức arrivals cao hơn capacity **liên tục**, queue lớn chỉ kéo dài thời gian trước khi failure và tăng response time.
+A larger queue can occasionally absorb short bursts, yet if arrival rate exceeds capacity **continuously**, a large queue merely prolongs the time before failure and increases response time.
 
-## 17. HPA, scale-up và scale-out dưới CPU quota
+## 17. HPA, Scale-Up, and Scale-Out Under CPU Quota
 
-**Scale-up CPU limit** có thể giảm throttling và tăng capacity CPU-bound khi node có tài nguyên, nhưng:
+**Scaling up CPU limit** can reduce throttling and raise CPU-bound capacity when the node has resources, yet:
 
-- Không vượt được bottleneck ở database/cache/network.
-- Không tự sửa queue unbounded hoặc retry storm.
-- Tăng limit có thể thay đổi JVM heuristics và GC thread counts trên một lần khởi động mới.
-- Kết quả có thể không tuyến tính do memory bandwidth, lock contention và cache behavior.
+- Cannot overcome bottlenecks in databases/caches/networks.
+- Does not automatically fix unbounded queues or retry storms.
+- Raising the limit may change JVM heuristics and GC thread counts on a fresh startup.
+- Gains may be nonlinear due to memory bandwidth, lock contention, and cache behavior.
 
-**Scale-out replicas** có thể tăng tổng capacity nếu requests được phân phối và workloads phần lớn độc lập. Nhưng cần xem:
+**Scaling out replicas** can increase total capacity if requests are distributed and workloads are largely independent. However, examine:
 
-- Thời gian pod startup/warmup.
-- Readiness checks và traffic routing.
+- Pod startup/warmup time.
+- Readiness checks and traffic routing.
 - Downstream connection quotas.
 - Shared database bottlenecks.
-- Autoscaler cooldown và metric lag.
-- HPA CPU target dựa trên requests; nên cân nhắc scale theo **queue length, in-flight, RPS per pod** hoặc latency có SLO phù hợp khi CPU không đại diện cho bottleneck.
+- Autoscaler cooldown and metric lag.
+- HPA CPU targets rely on requests; consider scaling on **queue length, in-flight, RPS per pod**, or SLO-aligned latency when CPU does not represent the bottleneck.
 
-**Cảnh báo:** P99 là metric đích quan trọng nhưng không phải lúc nào là tín hiệu trực tiếp lý tưởng để HPA scale nhanh. Sử dụng các chỉ báo dẫn đường ổn định hơn kết hợp đánh giá SLO có thể hữu ích.
+**Warning:** P99 is a crucial target metric, yet not always an ideal direct signal for fast HPA scaling. Using steadier leading indicators combined with SLO evaluation can help.
 
-## 18. Những hiểu nhầm phổ biến
+## 18. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Container limit 1,5 CPU nghĩa là có riêng 1,5 core vật lý.” | Đó là CPU-time budget theo CFS period, không phải pinning. |
-| “`availableProcessors()=2` nghĩa là được sử dụng đủ 2 CPUs liên tục.” | Đây là số nguyên JVM dùng cho heuristics, có thể làm tròn từ quota 1,5. |
-| “`ActiveProcessorCount` tăng CPU quota.” | Flag chỉ override active processor count, không chỉnh cgroup. |
-| “Request 500m và limit 1500m giống nhau.” | Request ảnh hưởng scheduling/weight; limit là hard cap khi được áp. |
-| “CPU shares luôn là hard limit và luôn quyết định processor count trên JDK mới.” | Từ JDK 19 không còn mặc định tính active CPUs từ shares; weight không phải quota. |
-| “CPU usage dưới 100% nghĩa là p99 chắc chắn tốt.” | Mẫu số có thể sai; bursts/throttling/IO/GC/queue vẫn gây latency. |
-| “Throttle periods 20% nghĩa là 20% request bị chậm.” | Đó là tỷ lệ periods có throttling, không phải request percentile. |
-| “Throughput bằng arrivals.” | Nếu backlog/rejections, completed goodput có thể thấp hơn. |
-| “Tăng thread pool gấp đôi thì RPS gấp đôi.” | CPU quota không tăng; context-switching có thể làm xấu hơn. |
-| “Unbounded queue giải quyết overload.” | Nó thường chỉ tích lũy latency và memory pressure. |
-| “Khi `maximumPoolSize` lớn, ThreadPoolExecutor sẽ luôn tạo thêm threads.” | Với unbounded queue, khi core threads bận, task có thể được queue thay vì mở rộng. |
-| “Little's Law dùng p99 latency.” | Công thức chuẩn dùng **mean W** ở steady state. |
-| “Lambda > service capacity nhưng vẫn có steady state nếu queue vô hạn.” | Queue tăng không giới hạn; không ổn định nếu overload kéo dài. |
-| “Virtual threads làm CPU quota biến mất.” | Chúng không tạo thêm CPU time. |
-| “CPU cao là lỗi JVM.” | Có thể là workload bình thường; cần phân tích demand, SLO và pressure. |
-| “Tăng CPU limit luôn cải thiện nếu DB là bottleneck.” | Không giải quyết được bottleneck downstream. |
-| “Một benchmark 30 giây với cold JIT đủ cho mọi quyết định.” | Cần warm-up, tải đại diện, lặp lại và đo percentiles. |
-| “Quá tải cứ tăng HPA là xong.” | Startup lag, requests/limits, queues và bottlenecks chung có thể cản trở. |
+| "Container limit 1.5 CPU means 1.5 dedicated physical cores." | It is a CPU-time budget per CFS period, not pinning. |
+| "`availableProcessors()=2` means 2 full CPUs continuously." | It is an integer the JVM uses for heuristics, possibly rounded from a 1.5 quota. |
+| "`ActiveProcessorCount` increases CPU quota." | The flag only overrides active processor count, not cgroups. |
+| "Request 500m and limit 1500m are the same." | Request affects scheduling/weight; limit is the hard cap when enforced. |
+| "CPU shares are always a hard limit and always decide processor count in new JDKs." | Since JDK 19, active CPUs are no longer derived from shares by default; weight is not quota. |
+| "CPU usage below 100% means p99 is definitely good." | Denominator may be misleading; bursts/throttling/IO/GC/queues still cause latency. |
+| "20% throttled periods means 20% of requests were slowed." | That is the ratio of periods with throttling, not a request percentile. |
+| "Throughput equals arrivals." | With backlog/rejections, completed goodput can be lower. |
+| "Doubling thread pool doubles RPS." | CPU quota does not grow; context switching can make it worse. |
+| "Unbounded queues solve overload." | They usually just accumulate latency and memory pressure. |
+| "When `maximumPoolSize` is large, `ThreadPoolExecutor` will always create more threads." | With an unbounded queue, when core threads are busy, tasks queue up instead of expanding the pool. |
+| "Little's Law uses p99 latency." | The standard formula uses **mean W** at steady state. |
+| "Lambda > service capacity still has a steady state if the queue is infinite." | Queue grows without bound; unstable under sustained overload. |
+| "Virtual threads make CPU quota vanish." | They create no extra CPU time. |
+| "High CPU is a JVM bug." | May be normal workload; analyze demand, SLO, and pressure. |
+| "Raising CPU limit always improves performance if DB is the bottleneck." | Does not solve downstream bottlenecks. |
+| "A 30-second benchmark with cold JIT suffices for every decision." | Needs warm-up, representative load, repetition, and percentile measurements. |
+| "For overload, just turn up HPA and you're done." | Startup lag, requests/limits, queues, and shared bottlenecks can block gains. |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài 1 — quota cores
+### Exercise 1 — quota cores
 
-`cpu.max` có giá trị `150000 100000`. Quota tương đương bao nhiêu CPU?
+`cpu.max` has value `150000 100000`. How many CPUs does the quota equal?
 
-**Đáp án:** `150000 / 100000 = 1.5` CPU-equivalent.
+**Answer:** `150000 / 100000 = 1.5` CPU-equivalents.
 
-### Bài 2 — cpuset và quota
+### Exercise 2 — cpuset and quota
 
-Container được phép chạy trên logical CPUs `0-3` nhưng quota chỉ 1,5 CPU. Có được tiêu thụ liên tục 4 CPU-equivalent không?
+A container may run on logical CPUs `0-3` yet has only a 1.5 CPU quota. Can it consume 4 CPU-equivalents continuously?
 
-**Đáp án:** Không theo quota; cpuset cho biết nơi chạy, quota giới hạn CPU time tổng.
+**Answer:** Not under the quota; cpuset states where it can run, quota caps total CPU time.
 
-### Bài 3 — CPU request
+### Exercise 3 — CPU request
 
-`requests.cpu = 500m`, `limits.cpu = 1500m`. Request có phải trần CPU 0,5 không?
+`requests.cpu = 500m`, `limits.cpu = 1500m`. Is request a 0.5 CPU ceiling?
 
-**Đáp án:** Không. Request và limit phục vụ các mục đích khác nhau; limit mới đặt trần CPU khi được enforcement.
+**Answer:** No. Request and limit serve different purposes; limit sets the CPU ceiling when enforced.
 
-### Bài 4 — active processors
+### Exercise 4 — active processors
 
-JVM báo 2 active processors nhưng quota thật là 1,5 CPU. Hai số này có mâu thuẫn không?
+The JVM reports 2 active processors while the real quota is 1.5 CPUs. Do these two numbers contradict?
 
-**Đáp án:** Không bắt buộc. JVM phải báo số nguyên cho heuristics, trong khi quota là CPU-time budget số thực.
+**Answer:** Not necessarily. The JVM must report an integer for heuristics, whereas quota is a real-valued CPU-time budget.
 
-### Bài 5 — capacity model
+### Exercise 5 — capacity model
 
-CPU quota 1,5, CPU time/request 30 ms. Ideal capacity?
+CPU quota 1.5, CPU time/request 30 ms. Ideal capacity?
 
-**Đáp án:** `1.5 * 1000 / 30 = 50 RPS`, trước overhead và không phải SLA.
+**Answer:** `1.5 * 1000 / 30 = 50 RPS`, before overhead and not an SLA.
 
-### Bài 6 — overload
+### Exercise 6 — overload
 
-Offered load 70 RPS, ideal throughput 50 RPS, không drop. Backlog tăng xấp xỉ bao nhiêu sau 10 giây?
+Offered load 70 RPS, ideal throughput 50 RPS, no drops. Roughly how much does backlog grow after 10 seconds?
 
-**Đáp án:** `(70 - 50) * 10 = 200 requests` trong mô hình giả định liên tục.
+**Answer:** `(70 - 50) * 10 = 200 requests` in the continuous hypothetical model.
 
-### Bài 7 — Little's Law
+### Exercise 7 — Little's Law
 
-Steady-state throughput 40 RPS, **mean response time** 100 ms. Trung bình số in-flight?
+Steady-state throughput 40 RPS, **mean response time** 100 ms. Average in-flight count?
 
-**Đáp án:** `L = 40 * 0.1 = 4` requests.
+**Answer:** `L = 40 * 0.1 = 4` requests.
 
-### Bài 8 — phân vị
+### Exercise 8 — percentiles
 
-Vì sao không thay W bằng p99 trong Little's Law?
+Why not substitute p99 for W in Little's Law?
 
-**Đáp án:** Công thức dùng **thời gian trung bình**, còn p99 là phân vị, không phải mean.
+**Answer:** The formula uses **mean time**, whereas p99 is a percentile, not a mean.
 
-### Bài 9 — throttling ratio
+### Exercise 9 — throttling ratio
 
-Trong một khoảng có 600 CPU periods và 120 periods bị throttled. Có thể kết luận gì?
+In an interval there are 600 CPU periods and 120 throttled periods. What can be concluded?
 
-**Đáp án:** 20% periods có throttling; không được suy 20% CPU time hay 20% requests bị ảnh hưởng.
+**Answer:** 20% of periods experienced throttling; you cannot infer 20% of CPU time or 20% of requests were affected.
 
-### Bài 10 — queue bounded
+### Exercise 10 — bounded queue
 
-Một `ThreadPoolExecutor` có một worker đang bận, queue capacity 2, `AbortPolicy`. Gửi thêm 2 tasks, rồi task thứ ba khi worker chưa giải phóng sẽ ra sao?
+A `ThreadPoolExecutor` has one busy worker, queue capacity 2, `AbortPolicy`. Submit 2 more tasks, then a third task before the worker is released—what happens?
 
-**Đáp án:** Hai tasks đợi trong queue; task tiếp theo bị `RejectedExecutionException` khi pool saturated.
+**Answer:** Two tasks wait in the queue; the next task throws `RejectedExecutionException` when the pool is saturated.
 
-### Bài 11 — CPU throttling và p99
+### Exercise 11 — CPU throttling and p99
 
-Server có p99 tăng và `nr_throttled` tăng; có thể khẳng định nguyên nhân chỉ là CPU limit không?
+A server has rising p99 and rising `nr_throttled`; can you assert the cause is solely CPU limit?
 
-**Đáp án:** Chưa. Cần đối chiếu CPU usage/quota, queue wait, GC, I/O, lock contention và timeline.
+**Answer:** Not yet. Cross-check CPU usage/quota, queue wait, GC, I/O, lock contention, and timeline.
 
-### Bài 12 — sizing threads
+### Exercise 12 — sizing threads
 
-Có nên tạo 100 platform threads CPU-bound trong container 1 CPU để mong throughput tăng 100 lần?
+Should you create 100 CPU-bound platform threads in a 1-CPU container hoping for 100x throughput?
 
-**Đáp án:** Không. CPU quota vẫn giới hạn; có thể tăng context switching và latency.
+**Answer:** No. CPU quota still caps it; this can increase context switching and latency.
 
-### Bài 13 — unbounded queue
+### Exercise 13 — unbounded queue
 
-Tại sao `LinkedBlockingQueue<>()` mặc định có thể nguy hiểm khi load liên tục cao hơn capacity?
+Why can default `LinkedBlockingQueue<>()` be dangerous when sustained load exceeds capacity?
 
-**Đáp án:** Tasks tiếp tục được xếp hàng, làm queue wait và memory retention tăng. `maximumPoolSize` cũng có thể không mở rộng như mong đợi với unbounded queue.
+**Answer:** Tasks keep queueing, increasing queue wait and memory retention. `maximumPoolSize` may also fail to scale as expected with an unbounded queue.
 
-### Bài 14 — HPA
+### Exercise 14 — HPA
 
-HPA dựa trên CPU requests hay CPU limits khi tính CPU utilization mục tiêu?
+Does HPA base target CPU utilization on CPU requests or CPU limits?
 
-**Đáp án:** Thông thường sử dụng **CPU requests** làm mẫu số cho CPU utilization; phải kiểm tra cấu hình HPA/metrics thực tế.
+**Answer:** Typically **CPU requests** are used as the denominator for CPU utilization; check actual HPA/metrics configurations.
 
-### Bài 15 — kiểm thử đúng
+### Exercise 15 — proper testing
 
-Cần ghi metric nào tối thiểu khi đổi CPU limit từ 500m lên 1500m?
+Which minimum metrics should be recorded when changing CPU limit from 500m to 1500m?
 
-**Đáp án:** Offered load, completions/goodput, errors/timeouts, p50/p95/p99 latency, queue depth/wait, CPU usage, throttle deltas và GC. Giữ payload/môi trường tương đương.
+**Answer:** Offered load, completions/goodput, errors/timeouts, p50/p95/p99 latency, queue depth/wait, CPU usage, throttle deltas, and GC. Keep payload/environment comparable.
 
-## 20. Checklist chẩn đoán ứng dụng Java trong container
+## 20. Diagnostic Checklist for Java Applications in Containers
 
-1. **Xác định môi trường**: JDK build, container runtime, Kubernetes version, Linux cgroups mode.
-2. **Đọc resources.requests/limits** từ pod/container specification, không suy từ Java processor count.
-3. **Xác nhận JVM container support** với `-XshowSettings:system`/`-Xlog:os+container` trên HotSpot Linux.
-4. **Đọc quota/period** ở `cpu.max` hoặc endpoint phù hợp; xác định quota cores.
-5. **Đọc cpuset/affinity** và kiểm tra có parent cgroup constraints không.
-6. **Đo CPU usage theo cores**, không trộn với phần trăm host/limit/request.
-7. **Đo throttle deltas**: `nr_periods`, `nr_throttled`, `throttled_usec`.
-8. **Đo offered load, completed goodput, error/timeout/retry rate**.
-9. **Đo p50/p95/p99 latency** từ phía client và từng stage trong trace.
-10. **Đo queue length, queue wait, in-flight và active worker counts**.
-11. **Đo CPU time/request** nếu muốn ước lượng upper bound capacity.
-12. **Đối chiếu GC/JFR/tracing** để tách GC, lock, I/O và CPU throttling.
-13. **Load test nhiều nấc** để tìm điểm throughput phẳng và p99 tăng nhanh.
-14. **Kiểm tra queue bounds và rejection policy**; không mặc định queue vô hạn.
-15. **Kiểm soát retry storm, deadline và load shedding**.
-16. **Đánh giá scaling** sau khi biết bottleneck nằm ở CPU hay downstream.
-17. **Kiểm tra hiệu ứng `ActiveProcessorCount`**, nhưng không nhầm với thay đổi CPU limit của Linux.
-18. **Lặp lại đo và theo dõi SLO** sau mỗi thay đổi.
+1. **Identify environment**: JDK build, container runtime, Kubernetes version, Linux cgroups mode.
+2. **Read `resources.requests/limits`** from the pod/container specification, without inferring from Java processor count.
+3. **Confirm JVM container support** via `-XshowSettings:system`/`-Xlog:os+container` on Linux HotSpot.
+4. **Read quota/period** in `cpu.max` or appropriate endpoint; determine quota cores.
+5. **Read cpuset/affinity** and check for parent cgroup constraints.
+6. **Measure CPU usage in cores**, without mixing with host/limit/request percentages.
+7. **Measure throttle deltas**: `nr_periods`, `nr_throttled`, `throttled_usec`.
+8. **Measure offered load, completed goodput, error/timeout/retry rate**.
+9. **Measure p50/p95/p99 latency** from client side and per stage in traces.
+10. **Measure queue length, queue wait, in-flight, and active worker counts**.
+11. **Measure CPU time/request** if estimating an upper capacity bound.
+12. **Cross-reference GC/JFR/tracing** to separate GC, locks, I/O, and CPU throttling.
+13. **Step-load test** to find where throughput flattens and p99 rises rapidly.
+14. **Verify queue bounds and rejection policy**; avoid defaulting to unbounded queues.
+15. **Control retry storms, deadlines, and load shedding**.
+16. **Evaluate scaling** once you know whether the bottleneck is CPU or downstream.
+17. **Check the effect of `ActiveProcessorCount`**, without mistaking it for changing Linux CPU limits.
+18. **Re-measure and monitor SLOs** after every change.
 
-## 21. Tổng kết
+## 21. Summary
 
-- **Java 10+ HotSpot container-aware** giúp JVM nhận biết các giới hạn tài nguyên Linux phù hợp, nhưng **không tự giải quyết mọi vấn đề hiệu năng**.
-- **Quota, cpuset, requests, JVM active processor count, CPU utilization** là **năm khái niệm cần đo/diễn giải riêng**.
-- Với CPU-bound workload, công suất lý tưởng có thể ước lượng bằng **quota CPU-equivalent / CPU time per request**; cần benchmark để biết capacity thật.
-- Khi **arrival rate vượt service capacity**, **queue sẽ tăng** nếu không có bound/rejection; throughput hoàn thành không thể tiếp tục tăng vô hạn.
-- **Latency p95/p99, queue wait và throttling** có thể xấu đi ngay khi throughput bắt đầu phẳng. Không dùng mỗi CPU%.
-- **Little's Law** giúp liên hệ **mean concurrency = throughput × mean latency** ở steady state, không dùng p99 thay mean.
-- **ThreadPoolExecutor bounded queues, deadlines, rejection/backpressure** giúp hệ thống xử lý overload có kiểm soát.
-- **Tăng số Java threads hoặc `-XX:ActiveProcessorCount` không tăng CPU quota**. Virtual threads cũng không tạo thêm năng lực CPU-bound.
-- **Đánh giá bằng tải thực tế**, nhiều mức CPU limit và nhiều mức offered load, đồng thời kiểm soát GC, I/O và downstream.
+- **Java 10+ container-aware HotSpot** helps the JVM detect eligible Linux resource limits, yet **does not automatically solve every performance issue**.
+- **Quota, cpuset, requests, JVM active processor count, and CPU utilization** are **five concepts that must be measured/interpreted separately**.
+- For CPU-bound workloads, ideal capacity can be estimated as **CPU-equivalent quota / CPU time per request**; benchmarking is needed to know real capacity.
+- When **arrival rate exceeds service capacity**, **queues grow** without bounds/rejection; completed throughput cannot keep rising indefinitely.
+- **p95/p99 latency, queue wait, and throttling** can deteriorate right as throughput starts flattening. Do not rely solely on CPU%.
+- **Little's Law** relates **mean concurrency = throughput × mean latency** at steady state; do not substitute p99 for mean.
+- **`ThreadPoolExecutor` bounded queues, deadlines, and rejection/backpressure** help the system handle overload gracefully.
+- **Increasing Java threads or `-XX:ActiveProcessorCount` does not raise CPU quota**. Virtual threads do not create extra CPU-bound capacity either.
+- **Evaluate with real load**, across multiple CPU limit levels and offered load levels, while controlling for GC, I/O, and downstreams.
 
-### Tài liệu chính thức và hiện hành
+### Official and Current References
 
-1. [Oracle Java SE 26 — Java launcher, `-XX:ActiveProcessorCount`, `-XX:-UseContainerSupport`, `-XshowSettings:system` và `-Xlog:os+container`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — khả năng nhận biết container và cờ quan sát/tuning.
-2. [OpenJDK — JDK-8146115: Docker container resource configuration](https://bugs.openjdk.org/browse/JDK-8146115) — bối cảnh phát triển container awareness có từ Java 10.
-3. [Oracle JDK 19 Release Notes — CPU Shares Ignored When Computing Active Processor Count](https://www.oracle.com/java/technologies/javase/19-relnote-issues.html) — thay đổi quan trọng để không lấy cpu.shares làm hard CPU count ở JDK hiện đại.
-4. [Linux Kernel — Control Group v2 CPU interface](https://docs.kernel.org/admin-guide/cgroup-v2.html) — `cpu.max`, `cpu.stat`, `cpu.weight`, `cpu.pressure` và quota/period.
-5. [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU requests và limits.
-6. [Kubernetes — Control CPU Management Policies on the Node](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/) — quota enforcement và CPU affinity/pinning.
-7. [Java SE 26 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — unbounded/bounded queues, maximumPoolSize, rejection handlers.
-8. [Java SE 26 — `Runtime.availableProcessors()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html#availableProcessors()) — số processors JVM báo cho ứng dụng.
-9. [OpenJDK — Current Linux active_processor_count implementation](https://github.com/openjdk/jdk/blob/master/src/hotspot/os/linux/os_linux.cpp) — cách HotSpot xét explicit override, affinity và cgroup quota.
+1. [Oracle Java SE 26 — Java launcher, `-XX:ActiveProcessorCount`, `-XX:-UseContainerSupport`, `-XshowSettings:system`, and `-Xlog:os+container`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — container awareness and observation/tuning flags.
+2. [OpenJDK — JDK-8146115: Docker container resource configuration](https://bugs.openjdk.org/browse/JDK-8146115) — background on container awareness introduced in Java 10.
+3. [Oracle JDK 19 Release Notes — CPU Shares Ignored When Computing Active Processor Count](https://www.oracle.com/java/technologies/javase/19-relnote-issues.html) — critical change so `cpu.shares` is not treated as a hard CPU count on modern JDKs.
+4. [Linux Kernel — Control Group v2 CPU interface](https://docs.kernel.org/admin-guide/cgroup-v2.html) — `cpu.max`, `cpu.stat`, `cpu.weight`, `cpu.pressure`, and quota/period.
+5. [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU requests and limits.
+6. [Kubernetes — Control CPU Management Policies on the Node](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/) — quota enforcement and CPU affinity/pinning.
+7. [Java SE 26 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — unbounded/bounded queues, `maximumPoolSize`, rejection handlers.
+8. [Java SE 26 — `Runtime.availableProcessors()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html#availableProcessors()) — processor count reported by the JVM to the application.
+9. [OpenJDK — Current Linux `active_processor_count` implementation](https://github.com/openjdk/jdk/blob/master/src/hotspot/os/linux/os_linux.cpp) — how HotSpot evaluates explicit overrides, affinity, and cgroup quotas.

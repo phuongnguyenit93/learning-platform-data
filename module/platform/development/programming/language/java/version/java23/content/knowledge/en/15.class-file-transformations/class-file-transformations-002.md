@@ -1,62 +1,62 @@
-# Tạo lớp, phương thức và mã lệnh đơn giản
+# Creating Simple Classes, Methods, and Instructions
 
-**Class-File API** là API chuẩn của Java để đọc, tạo và biến đổi Java class file trực tiếp từ chương trình Java. API nằm trong package **java.lang.classfile** thuộc module **java.base**, được chuẩn hóa từ Java 24 theo JEP 484. Với JDK 24 trở lên, có thể dùng API này mà không cần bật preview hoặc thêm thư viện bytecode bên ngoài.
+The **Class-File API** is Java's standard API for reading, generating, and transforming Java class files directly from a Java program. The API resides in the **java.lang.classfile** package of the **java.base** module and was standardized in Java 24 via JEP 484. With JDK 24 and later, you can use this API without enabling preview features or adding external bytecode libraries.
 
-Java 22 giới thiệu API dưới dạng preview lần đầu (JEP 457), Java 23 là preview lần hai (JEP 466), và Java 24 hoàn thiện API. Vì vậy, mã thử nghiệm viết theo preview của Java 22/23 cần được chuyển sang chữ ký API cuối cùng trước khi dùng trong ứng dụng hiện đại. Bài này tập trung vào việc tạo một class file có field, constructor, method và một số lệnh bytecode cơ bản.
+Java 22 introduced the API as a first preview (JEP 457), Java 23 delivered a second preview (JEP 466), and Java 24 finalized the API. Therefore, experimental code written against the Java 22/23 preview must be updated to the final API signatures before being used in modern applications. This lesson focuses on creating a class file containing fields, a constructor, methods, and basic bytecode instructions.
 
-## 1. Class file là gì?
+## 1. What Is a Class File?
 
-Trình biên dịch javac chuyển mã nguồn Java thành class file. JVM đọc class file để nạp lớp, liên kết kiểu và thực thi bytecode.
+The javac compiler translates Java source code into class files. The JVM reads class files to load classes, link types, and execute bytecode.
 
-Một class file chứa nhiều phần:
+A class file contains several sections:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Magic number | Nhận diện định dạng class file bằng giá trị 0xCAFEBABE |
-| Version | Major/minor version, xác định phiên bản định dạng class file |
-| Constant pool | Chứa hằng số, tên lớp, tên field, tên method, descriptor và các tham chiếu |
-| Access flags | Mô tả lớp là public, final, interface, abstract... |
-| This class / super class | Tên lớp hiện tại và lớp cha |
-| Fields | Khai báo field cùng kiểu và access flags |
-| Methods | Khai báo constructor và method |
-| Attributes | Metadata như Code, Signature, SourceFile, annotation và debug information |
+| Magic number | Identifies the class file format with the value 0xCAFEBABE |
+| Version | Major/minor version, specifying the class file format version |
+| Constant pool | Stores constants, class names, field names, method names, descriptors, and references |
+| Access flags | Describes whether the class is public, final, an interface, abstract, etc. |
+| This class / super class | Name of the current class and its superclass |
+| Fields | Field declarations along with their types and access flags |
+| Methods | Constructor and method declarations |
+| Attributes | Metadata such as Code, Signature, SourceFile, annotations, and debug information |
 
-Phần Code của một method chứa các instruction mà JVM thực thi. Ví dụ, phép cộng hai số nguyên thường được biểu diễn bằng các lệnh tải biến cục bộ, iadd và ireturn.
+The Code section of a method contains the instructions executed by the JVM. For example, adding two integers is typically represented by instructions that load local variables, iadd, and ireturn.
 
-Class-File API thao tác trên cấu trúc class file này. Nó không biên dịch mã nguồn Java và cũng không tự động nạp class vào JVM. Sau khi tạo byte array hoặc ghi file .class, chương trình có thể kiểm tra, lưu trữ, biến đổi hoặc nạp lớp bằng class loader.
+The Class-File API operates on this class file structure. It does not compile Java source code, nor does it automatically load classes into the JVM. After generating a byte array or writing a `.class` file, your program can inspect, store, transform, or load the class using a class loader.
 
-## 2. Trạng thái phiên bản và package
+## 2. Version Status and Package
 
-| JDK | JEP | Trạng thái Class-File API |
+| JDK | JEP | Class-File API Status |
 |---|---|---|
-| Java 22 | JEP 457 | Preview lần đầu |
-| Java 23 | JEP 466 | Preview lần hai |
-| Java 24 | JEP 484 | API chính thức, ổn định |
-| Java 25–27 | — | Tiếp tục là API ổn định trong java.lang.classfile |
+| Java 22 | JEP 457 | First preview |
+| Java 23 | JEP 466 | Second preview |
+| Java 24 | JEP 484 | Official, stable API |
+| Java 25–27 | — | Continues as a stable API in java.lang.classfile |
 
-Từ Java 24, các kiểu ClassFile, ClassBuilder, MethodBuilder, CodeBuilder và những model liên quan không còn là preview API. Không cần --enable-preview, --add-exports hoặc module incubator để sử dụng.
+Since Java 24, ClassFile, ClassBuilder, MethodBuilder, CodeBuilder, and the related models are no longer preview APIs. You do not need --enable-preview, --add-exports, or an incubator module to use them.
 
-Ví dụ trong bài dùng JDK 24+ và API cuối cùng. Không sao chép nguyên mã nguồn preview từ JDK 22/23 vì trong quá trình hoàn thiện, một số kiểu và phương thức đã được đổi tên, di chuyển hoặc loại bỏ.
+The examples in this lesson use JDK 24+ and the final API. Do not copy preview source code verbatim from JDK 22/23 because several types and methods were renamed, moved, or removed during finalization.
 
-## 3. Mô hình chính: ClassFile, Builder và Model
+## 3. Core Models: ClassFile, Builders, and Models
 
-Class-File API có hai nhóm abstraction chính:
+The Class-File API has two main abstraction groups:
 
-- **Builder** dùng để tạo class file hoặc một phần của nó.
-- **Model** dùng để đọc và duyệt một class file đã tồn tại.
+- **Builders** are used to create a class file or parts of one.
+- **Models** are used to read and traverse an existing class file.
 
-| Kiểu API | Nhiệm vụ |
+| API Type | Responsibility |
 |---|---|
-| ClassFile | Context để build, parse, verify và transform class file |
-| ClassBuilder | Khai báo flags, superclass, field và method của lớp |
-| FieldBuilder | Tạo field và metadata liên quan |
-| MethodBuilder | Tạo method, flags và các attribute của method |
-| CodeBuilder | Tạo các instruction theo thứ tự để hình thành method body |
-| ClassModel | Mô hình đọc của toàn bộ class file |
-| MethodModel | Mô hình đọc của một method |
-| CodeModel | Mô hình đọc các instruction trong Code attribute |
+| ClassFile | Context for building, parsing, verifying, and transforming class files |
+| ClassBuilder | Declares the class flags, superclass, fields, and methods |
+| FieldBuilder | Creates fields and related metadata |
+| MethodBuilder | Creates methods, flags, and method attributes |
+| CodeBuilder | Emits instructions in order to form a method body |
+| ClassModel | Read model of an entire class file |
+| MethodModel | Read model of a method |
+| CodeModel | Read model of the instructions in a Code attribute |
 
-Các builder được API cung cấp qua callback. Không cần tự khởi tạo ClassBuilder, MethodBuilder hoặc CodeBuilder:
+Builders are supplied by the API via callbacks. You do not need to instantiate ClassBuilder, MethodBuilder, or CodeBuilder yourself:
 
     ClassFile classFile = ClassFile.of();
 
@@ -66,19 +66,19 @@ Các builder được API cung cấp qua callback. Không cần tự khởi tạ
                 classBuilder.withFlags(ClassFile.ACC_PUBLIC);
             });
 
-ClassFile.of() tạo context với các option mặc định. build(...) nhận tên lớp dưới dạng ClassDesc và callback để cấu hình ClassBuilder; kết quả là byte array chứa class file.
+ClassFile.of() creates a context with default options. build(...) takes a class name as a ClassDesc and a callback to configure the ClassBuilder; the result is a byte array containing the class file.
 
-Nếu muốn ghi trực tiếp ra file, dùng buildTo(Path, ClassDesc, Consumer<ClassBuilder>). Nếu đã có byte array, có thể dùng Files.write(...).
+If you want to write directly to a file, use buildTo(Path, ClassDesc, Consumer<ClassBuilder>). If you already have a byte array, you can use Files.write(...).
 
-## 4. Dùng descriptor thay cho chuỗi mô tả thô
+## 4. Using Descriptors Instead of Raw Descriptor Strings
 
-Class file lưu tên kiểu và method descriptor theo định dạng JVM. Thay vì tự nối chuỗi descriptor, API dùng các kiểu trong java.lang.constant:
+Class files store type names and method descriptors in JVM format. Rather than concatenating descriptor strings manually, the API uses types from java.lang.constant:
 
-- ClassDesc mô tả một kiểu class hoặc primitive.
-- MethodTypeDesc mô tả kiểu trả về và danh sách tham số của method.
-- ConstantDescs cung cấp các descriptor có sẵn như CD_int, CD_void, CD_Object, INIT_NAME và MTD_void.
+- ClassDesc describes a class or primitive type.
+- MethodTypeDesc describes a method's return type and parameter list.
+- ConstantDescs provides predefined descriptors such as CD_int, CD_void, CD_Object, INIT_NAME, and MTD_void.
 
-Ví dụ:
+Example:
 
     ClassDesc className = ClassDesc.of("demo.GeneratedMath");
     ClassDesc intType = ConstantDescs.CD_int;
@@ -92,13 +92,13 @@ Ví dụ:
                     ConstantDescs.CD_int,
                     ConstantDescs.CD_int);
 
-MethodTypeDesc.of(returnType, parameterTypes...) nhận kiểu trả về trước, sau đó là các kiểu tham số. Descriptor của method có hai tham số int và trả về int tương ứng với dạng JVM (II)I.
+MethodTypeDesc.of(returnType, parameterTypes...) takes the return type first, followed by the parameter types. The descriptor for a method taking two int parameters and returning int corresponds to the JVM representation (II)I.
 
-Sử dụng descriptor giúp API kiểm tra kiểu ngay khi tạo cấu trúc, giảm lỗi do gõ sai tên hoặc descriptor.
+Using descriptors lets the API validate types when building structures, reducing errors from typos in names or descriptors.
 
-## 5. Ví dụ hoàn chỉnh: tạo lớp có field, constructor và method
+## 5. Complete Example: Creating a Class with a Field, Constructor, and Methods
 
-Ta sẽ tạo class demo.GeneratedMath có cấu trúc tương đương mã Java:
+We will generate the class demo.GeneratedMath with a structure equivalent to the following Java code:
 
     package demo;
 
@@ -122,7 +122,7 @@ Ta sẽ tạo class demo.GeneratedMath có cấu trúc tương đương mã Java
         }
     }
 
-Class file được tạo trực tiếp bằng Class-File API:
+The class file is generated directly using the Class-File API:
 
     import java.lang.classfile.ClassFile;
     import java.lang.classfile.ClassModel;
@@ -254,47 +254,47 @@ Class file được tạo trực tiếp bằng Class-File API:
         }
     }
 
-Kết quả mong đợi:
+Expected output:
 
     value = 21
     twice(21) = 42
     add(21, 5) = 26
 
-Đây là một ví dụ dùng JDK 24+; class file được đặt phiên bản Java 24 bằng JAVA_24_VERSION (major version 68). Khi cần chạy trên runtime cũ hơn, phải chọn major version phù hợp với runtime đích và chỉ dùng các cấu trúc bytecode mà phiên bản đó hỗ trợ.
+This example uses JDK 24+; the class file is set to the Java 24 version using JAVA_24_VERSION (major version 68). When targeting an older runtime, you must choose a major version suitable for the target runtime and only use bytecode structures supported by that version.
 
-## 6. Đọc từng phần của ví dụ
+## 6. Walking Through Each Part of the Example
 
-### Tạo context và tên lớp
+### Creating the Context and Class Name
 
     ClassFile classFile = ClassFile.of();
     ClassDesc className = ClassDesc.of("demo.GeneratedMath");
 
-ClassFile giữ các option liên quan tới quá trình đọc và tạo class file. ClassDesc mô tả tên lớp theo dạng tên nhị phân có package; API tự chuyển đổi sang dạng nội bộ trong constant pool khi ghi.
+ClassFile holds options related to reading and generating class files. ClassDesc describes the class name in packaged binary form; the API automatically converts it to internal form in the constant pool when writing.
 
-### Thiết lập version và access flags
+### Setting Version and Access Flags
 
     .withVersion(ClassFile.JAVA_24_VERSION, 0)
     .withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_SUPER)
     .withSuperclass(ConstantDescs.CD_Object)
 
-withVersion(major, minor) chọn phiên bản định dạng class file. Ví dụ chọn major version của Java 24 để lớp sinh ra không yêu cầu định dạng mới hơn.
+withVersion(major, minor) selects the class file format version. The example chooses the Java 24 major version so the generated class does not require a newer format.
 
-withFlags(...) đặt access flags cho lớp. ACC_PUBLIC cho phép truy cập công khai; ACC_SUPER là flag thông dụng trên class file hiện đại. withSuperclass(...) khai báo lớp cha là java.lang.Object.
+withFlags(...) sets the class access flags. ACC_PUBLIC allows public access; ACC_SUPER is a standard flag on modern class files. withSuperclass(...) declares java.lang.Object as the superclass.
 
-Không nên nhầm class file version với phiên bản API dùng để sinh class. Chương trình có thể chạy Class-File API trên JDK 27 nhưng tạo class file ở version Java 24 để tương thích với runtime Java 24.
+Do not confuse the class file version with the API version used to generate the class. A program can run the Class-File API on JDK 27 yet emit a class file at Java 24 version to remain compatible with a Java 24 runtime.
 
-### Tạo field
+### Creating a Field
 
     .withField(
             "value",
             ConstantDescs.CD_int,
             ClassFile.ACC_PRIVATE)
 
-withField(name, descriptor, flags) tạo field có tên value, kiểu int và access private. Với field cần thêm annotation, constant value hoặc attribute khác, dùng overload nhận callback FieldBuilder.
+withField(name, descriptor, flags) creates a field named value of type int with private access. For a field that needs annotations, a constant value, or other attributes, use the overload taking a FieldBuilder callback.
 
-### Tạo constructor
+### Creating a Constructor
 
-Constructor trong class file là một method đặc biệt tên <init>. Nó không có kiểu trả về theo nghĩa Java source; descriptor JVM của constructor có tham số int là (I)V.
+In a class file, a constructor is a special method named `<init>`. It has no return type in the Java source sense; the JVM descriptor for a constructor taking an int parameter is `(I)V`.
 
     .withMethodBody(
             ConstantDescs.INIT_NAME,
@@ -316,19 +316,19 @@ Constructor trong class file là một method đặc biệt tên <init>. Nó kh�
                             ConstantDescs.CD_int)
                     .return_())
 
-Trong constructor instance:
+In an instance constructor:
 
-- Slot 0 chứa this.
-- Slot 1 chứa tham số value.
-- aload(0) đẩy tham chiếu this lên operand stack.
-- invokespecial(Object, <init>, ()V) gọi constructor của lớp cha.
-- aload(0) và iload(1) chuẩn bị object reference và giá trị field.
-- putfield(...) gán giá trị cho field value.
-- return_() kết thúc constructor không trả kết quả.
+- Slot 0 holds this.
+- Slot 1 holds the value parameter.
+- aload(0) pushes the this reference onto the operand stack.
+- invokespecial(Object, `<init>`, ()V) calls the superclass constructor.
+- aload(0) and iload(1) prepare the object reference and the field value.
+- putfield(...) assigns the value to the value field.
+- return_() terminates the constructor without returning a value.
 
-Thứ tự instruction rất quan trọng. CodeBuilder ghi bytecode theo thứ tự các lời gọi; nó không tự hiểu ý định Java source để sắp xếp lại biểu thức.
+Instruction order is critical. CodeBuilder emits bytecode in the exact order of your calls; it does not infer Java source intent to reorder expressions.
 
-### Tạo getter
+### Creating a Getter
 
     .withMethodBody(
             "value",
@@ -342,9 +342,9 @@ Thứ tự instruction rất quan trọng. CodeBuilder ghi bytecode theo thứ t
                             ConstantDescs.CD_int)
                     .ireturn())
 
-Method value() không có tham số và trả về int. aload(0) tải this, getfield(...) đọc field, còn ireturn() trả giá trị int đang nằm trên operand stack.
+The method value() takes no parameters and returns int. aload(0) loads this, getfield(...) reads the field, and ireturn() returns the int value sitting on top of the operand stack.
 
-### Tạo method static
+### Creating a Static Method
 
     .withMethodBody(
             "twice",
@@ -358,33 +358,33 @@ Method value() không có tham số và trả về int. aload(0) tải this, get
                     .imul()
                     .ireturn())
 
-Method twice(int) là static nên slot 0 là tham số đầu tiên, không có this. Chuỗi lệnh:
+The method twice(int) is static, so slot 0 is the first parameter with no this reference. Instruction sequence:
 
-| Instruction | Tác dụng |
+| Instruction | Effect |
 |---|---|
-| iload(0) | Đẩy tham số int lên operand stack |
-| iconst_2() | Đẩy hằng số 2 lên stack |
-| imul() | Lấy hai int ở đỉnh stack, nhân chúng và đẩy kết quả |
-| ireturn() | Trả kết quả int |
+| iload(0) | Pushes the int parameter onto the operand stack |
+| iconst_2() | Pushes the constant 2 onto the stack |
+| imul() | Pops two ints from the top of the stack, multiplies them, and pushes the result |
+| ireturn() | Returns the int result |
 
-Tương tự, add(int, int) tải hai tham số bằng iload(0) và iload(1), dùng iadd() rồi trả bằng ireturn().
+Similarly, add(int, int) loads both parameters with iload(0) and iload(1), executes iadd(), and returns with ireturn().
 
-## 7. Hai cách tạo method: withMethod và withMethodBody
+## 7. Two Ways to Create a Method: withMethod and withMethodBody
 
-ClassBuilder cung cấp hai cách thường dùng:
+ClassBuilder provides two common ways:
 
-| API | Dùng khi |
+| API | When to Use |
 |---|---|
-| withMethod(name, methodType, flags, handler) | Cần cấu hình method builder và các attribute bổ sung như annotation hoặc exception metadata |
-| withMethodBody(name, methodType, flags, codeHandler) | Chỉ cần access flags và bytecode body; API tạo CodeBuilder trực tiếp |
+| withMethod(name, methodType, flags, handler) | When you need to configure the method builder and extra attributes such as annotations or exception metadata |
+| withMethodBody(name, methodType, flags, codeHandler) | When you only need access flags and the bytecode body; the API creates a CodeBuilder directly |
 
-Với method đơn giản chỉ có mã lệnh, withMethodBody(...) ngắn gọn hơn. Nếu cần cấu hình thêm thông tin của method, dùng withMethod(...), sau đó gọi MethodBuilder.withCode(...).
+For simple methods that only contain instructions, withMethodBody(...) is more concise. If you need to configure additional method metadata, use withMethod(...) and then call MethodBuilder.withCode(...).
 
-## 8. Lưu class file ra đĩa
+## 8. Saving the Class File to Disk
 
-Nếu muốn ghi class file thay vì nạp trực tiếp từ byte array, có thể dùng:
+If you want to write the class file instead of loading it directly from a byte array, you can do the following:
 
-Đoạn mã lưu file cần import java.nio.file.Files và java.nio.file.Path.
+The file-saving snippet needs imports for java.nio.file.Files and java.nio.file.Path.
 
     Path output = Path.of("out/demo/GeneratedMath.class");
     Files.createDirectories(output.getParent());
@@ -393,20 +393,20 @@ Nếu muốn ghi class file thay vì nạp trực tiếp từ byte array, có th
             output,
             GENERATED_MATH,
             classBuilder -> {
-                // Cấu hình ClassBuilder giống ví dụ build(...)
+                // Configure ClassBuilder as in the build(...) example
             });
 
-Hoặc dùng Files.write(output, classBytes) sau khi gọi build(...). Đường dẫn lưu nên khớp với tên nhị phân của lớp khi đặt file vào classpath, ví dụ demo/GeneratedMath.class.
+Or use Files.write(output, classBytes) after calling build(...). The output path should match the binary name of the class when placed on the classpath, such as demo/GeneratedMath.class.
 
-Sau đó có thể kiểm tra bằng công cụ JDK:
+Afterward, you can inspect it using the JDK tool:
 
     javap -v -c out/demo/GeneratedMath.class
 
-javap -v hiển thị metadata và constant pool; javap -c hiển thị bytecode đã sinh. Đây là cách hữu ích để so sánh chuỗi instruction trong CodeBuilder với bytecode cuối cùng.
+javap -v displays metadata and the constant pool; javap -c displays the generated bytecode. This is a useful way to compare the instruction sequence in CodeBuilder with the final bytecode.
 
-## 9. Đọc lại class file bằng ClassModel
+## 9. Reading Back a Class File with ClassModel
 
-Class-File API có thể đọc class file từ byte array hoặc từ Path:
+The Class-File API can read a class file from a byte array or a Path:
 
     ClassModel model = classFile.parse(classBytes);
 
@@ -422,9 +422,9 @@ Class-File API có thể đọc class file từ byte array hoặc từ Path:
                         + method.methodType().stringValue());
     }
 
-ClassModel là mô hình bất biến mô tả class file. Có thể truy cập các thành phần bằng fields(), methods(), attributes() hoặc duyệt theo chuỗi ClassElement.
+ClassModel is an immutable model describing a class file. You can access its members via fields(), methods(), attributes(), or iterate over the stream of ClassElement items.
 
-Method có body cung cấp Optional<CodeModel>:
+Methods that have a body provide an Optional<CodeModel>:
 
     for (MethodModel method : model.methods()) {
         method.code().ifPresent(code -> {
@@ -433,15 +433,15 @@ Method có body cung cấp Optional<CodeModel>:
         });
     }
 
-CodeModel chứa các CodeElement theo đúng thứ tự bytecode. Một số phần tử là instruction; một số phần tử khác là metadata hoặc pseudo-instruction liên quan tới debug information và label.
+CodeModel contains CodeElement items in bytecode order. Some elements are instructions; others are metadata or pseudo-instructions related to debug information and labels.
 
-Class-File API đọc theo kiểu lazy: model có thể chưa giải mã toàn bộ nội dung class file ngay khi parse. Khi truy cập một phần tử, API mới phân tích phần cần thiết. Vì vậy, lỗi dữ liệu class file hỏng có thể xuất hiện ở accessor thay vì ngay tại lời gọi parse(...). Model lazy cũng không nên mặc định được chia sẻ đồng thời giữa các thread.
+The Class-File API reads lazily: the model may not decode the entire class file contents immediately upon parse. When an element is accessed, the API parses the required portion. Consequently, errors from corrupted class file data may surface on an accessor call rather than directly at the parse(...) call. Lazy models should also not be assumed safe for concurrent sharing across threads.
 
-## 10. Kiểm tra class file trước khi sử dụng
+## 10. Verifying a Class File Before Use
 
-Builder kiểm tra các giới hạn biểu diễn của định dạng, chẳng hạn kích thước bảng hoặc giá trị không nằm trong miền mà class file hỗ trợ. Tuy nhiên, không nên xem việc build(...) trả về byte array là bằng chứng rằng mọi chuỗi instruction đều đúng về mặt ngữ nghĩa.
+Builders validate format representation limits, such as table sizes or values outside the range supported by the class file format. However, you should not treat build(...) returning a byte array as proof that every instruction sequence is semantically valid.
 
-ClassFile.verify(...) trả về danh sách lỗi xác minh:
+ClassFile.verify(...) returns a list of verification errors:
 
     List<VerifyError> errors = classFile.verify(classBytes);
 
@@ -451,30 +451,30 @@ ClassFile.verify(...) trả về danh sách lỗi xác minh:
         errors.forEach(System.err::println);
     }
 
-Ngoài API verify, hãy nạp lớp trong môi trường kiểm thử và gọi các method được tạo. JVM thực hiện kiểm tra bytecode khi nạp/liên kết lớp. Kiểm tra thực thi giúp phát hiện những lỗi mà việc đọc metadata hoặc kiểm tra cấu trúc chưa thể xác nhận.
+In addition to the verify API, load the class in a test environment and invoke the generated methods. The JVM performs bytecode verification when loading and linking classes. Execution testing catches issues that metadata inspection or structural checks cannot confirm.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| VerifyError | Operand stack, kiểu dữ liệu hoặc luồng điều khiển không hợp lệ | Kiểm tra thứ tự load/operator/return và các nhánh |
-| NoSuchMethodError hoặc lỗi liên kết | Method reference trỏ tới tên hoặc descriptor không tồn tại | Đối chiếu MethodTypeDesc và chủ sở hữu method |
-| NoSuchFieldError | getfield/putfield tham chiếu field sai | Kiểm tra tên, kiểu và class owner |
-| ClassFormatError | Cấu trúc class file hoặc version không hợp lệ | Kiểm tra class version, flags và dữ liệu được tạo |
-| IllegalArgumentException từ API | Đầu vào không biểu diễn được hoặc thao tác build gặp cấu trúc lỗi | Xem lại descriptor, flags, label và instruction |
-| UnsupportedClassVersionError | Runtime thấp hơn class file version | Sinh class file ở version phù hợp với runtime đích |
+| VerifyError | Invalid operand stack, data types, or control flow | Check load/operator/return ordering and branches |
+| NoSuchMethodError or linkage error | Method reference points to a nonexistent name or descriptor | Cross-check MethodTypeDesc and the owning class |
+| NoSuchFieldError | getfield/putfield references the wrong field | Check the name, type, and owner class |
+| ClassFormatError | Invalid class file structure or version | Check class version, flags, and emitted data |
+| IllegalArgumentException from the API | Unrepresentable input or malformed structure during build | Review descriptors, flags, labels, and instructions |
+| UnsupportedClassVersionError | Runtime is older than the class file version | Generate the class file at a version compatible with the target runtime |
 
-## 11. Những điều cần nhớ khi viết bytecode
+## 11. Things to Remember When Writing Bytecode
 
-**Operand stack và local variable slots**
+**Operand stack and local variable slots**
 
-Bytecode thao tác trên operand stack. Trước khi gọi instruction, cần biết instruction sẽ lấy bao nhiêu giá trị và kiểu gì từ stack, rồi đẩy kết quả nào trở lại. Với instance method, slot 0 dành cho this; với static method, slot 0 là tham số đầu tiên.
+Bytecode operates on the operand stack. Before calling an instruction, know how many values and what types it will pop from the stack, and what result it will push back. For instance methods, slot 0 is reserved for this; for static methods, slot 0 is the first parameter.
 
-**Opcode phải khớp với kiểu dữ liệu**
+**Opcodes must match the data type**
 
-Một số ví dụ:
+Some examples:
 
-| Kiểu | Load | Return |
+| Type | Load | Return |
 |---|---|---|
 | int / boolean / byte / short / char | iload | ireturn |
 | long | lload | lreturn |
@@ -483,19 +483,19 @@ Một số ví dụ:
 | object/reference | aload | areturn |
 | void | — | return_ |
 
-Không thể dùng ireturn() cho method có descriptor trả về String. Kiểu trong descriptor, opcode và giá trị trên operand stack phải tương thích.
+You cannot use ireturn() for a method whose descriptor returns String. The type in the descriptor, the opcode, and the value on the operand stack must all be compatible.
 
-**Method flags phải đặt đúng lúc tạo method**
+**Method flags must be set when creating the method**
 
-ACC_STATIC quyết định slot tham số và cách gọi method. Với overload withMethod(...), bit static phải được đặt trong methodFlags; không thể thay đổi bit này trong callback của MethodBuilder.
+ACC_STATIC determines parameter slots and how the method is invoked. With the withMethod(...) overload, the static bit must be set in methodFlags; it cannot be changed inside the MethodBuilder callback.
 
-**Constructor phải gọi constructor lớp cha**
+**Constructors must call a superclass constructor**
 
-Với constructor thông thường, cần gọi constructor lớp cha bằng invokespecial trước khi sử dụng các field instance. Nếu tạo constructor cho một lớp có superclass khác Object, tham chiếu owner và descriptor phải trỏ đúng constructor của superclass đó.
+For normal constructors, you must call the superclass constructor via invokespecial before using instance fields. If you generate a constructor for a class whose superclass is not Object, the owner and descriptor references must point to the appropriate constructor of that superclass.
 
-**Class file version phải phù hợp**
+**The class file version must be appropriate**
 
-Một số major version phổ biến:
+Some common major versions:
 
 | Java | Major version |
 |---|---:|
@@ -505,52 +505,52 @@ Một số major version phổ biến:
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Ví dụ withVersion(ClassFile.JAVA_24_VERSION, 0) tạo class file major version 68. Không nên tạo version mới hơn runtime đích nếu cần nạp lớp trên runtime đó.
+For example, withVersion(ClassFile.JAVA_24_VERSION, 0) produces a class file with major version 68. Do not generate a version newer than the target runtime if the class needs to be loaded on that runtime.
 
-## 12. Khi nào nên dùng Class-File API?
+## 12. When Should You Use the Class-File API?
 
-| Công cụ | Vai trò phù hợp |
+| Tool | Appropriate Role |
 |---|---|
-| javap | Xem cấu trúc class file và bytecode; chủ yếu phục vụ kiểm tra thủ công |
-| Reflection | Làm việc với class đã được nạp; không đọc hoặc sửa tùy ý class file độc lập |
-| Class-File API | Đọc, tạo và biến đổi class file bằng API chuẩn đi cùng JDK |
-| ASM hoặc thư viện bytecode khác | Phù hợp khi cần hỗ trợ JDK cũ hơn Java 24 hoặc các tính năng chuyên biệt trong hệ sinh thái thư viện đó |
+| javap | Inspecting class file structure and bytecode; mainly for manual inspection |
+| Reflection | Working with already-loaded classes; does not read or arbitrarily modify standalone class files |
+| Class-File API | Reading, generating, and transforming class files using the standard API shipped with the JDK |
+| ASM or other bytecode libraries | Suitable when you need to support JDKs older than Java 24 or specialized features in that library's ecosystem |
 
-Class-File API đặc biệt hữu ích cho công cụ build, agent, framework, bộ phân tích bytecode, instrumentation và code generator muốn sử dụng API công khai được JDK duy trì. Với thao tác tạo lớp hoặc method đơn giản, không cần tự ghi byte array theo định dạng class file.
+The Class-File API is especially useful for build tools, agents, frameworks, bytecode analyzers, instrumentation, and code generators that want a public API maintained by the JDK. For simple class or method generation, there is no need to serialize byte arrays manually in the class file format.
 
-ASM vẫn là thư viện bên thứ ba hợp lệ và được sử dụng rộng rãi. Class-File API không có nghĩa mọi dự án phải thay ASM ngay lập tức; hãy chọn theo JDK tối thiểu mà sản phẩm hỗ trợ, yêu cầu transform và hệ sinh thái hiện tại.
+ASM remains a valid, widely used third-party library. The existence of the Class-File API does not mean every project must replace ASM immediately; choose based on the minimum JDK your product supports, transformation requirements, and existing ecosystem.
 
-## 13. Quy trình tạo một class file
+## 13. Workflow for Creating a Class File
 
-1. Chọn tên lớp và version đích bằng ClassDesc cùng version phù hợp.
-2. Tạo context bằng ClassFile.of().
-3. Dùng build(...) hoặc buildTo(...) để nhận ClassBuilder.
-4. Đặt class flags, superclass và các field.
-5. Tạo constructor và method bằng withMethodBody(...) hoặc withMethod(...).
-6. Viết từng instruction theo đúng thứ tự bằng CodeBuilder.
-7. Gọi verify(...) để nhận các lỗi xác minh.
-8. Parse lại bằng ClassFile.parse(...) để đọc metadata nếu cần.
-9. Nạp và chạy lớp trong kiểm thử; dùng javap -v -c để quan sát bytecode khi cần.
+1. Choose the class name and target version using ClassDesc and an appropriate version.
+2. Create a context with ClassFile.of().
+3. Use build(...) or buildTo(...) to obtain a ClassBuilder.
+4. Set class flags, superclass, and fields.
+5. Create constructors and methods with withMethodBody(...) or withMethod(...).
+6. Write each instruction in the exact order using CodeBuilder.
+7. Call verify(...) to retrieve any verification errors.
+8. Re-parse with ClassFile.parse(...) to inspect metadata if needed.
+9. Load and run the class in tests; use javap -v -c to observe the bytecode when needed.
 
-## 14. Lịch sử và khả năng tương thích
+## 14. History and Compatibility
 
-- Java 22: Class-File API xuất hiện ở dạng preview theo JEP 457.
-- Java 23: API được cập nhật trong preview lần hai theo JEP 466.
-- Java 24: JEP 484 chuẩn hóa API.
-- Java 25–27: dùng package ổn định java.lang.classfile; không bật preview.
+- Java 22: Class-File API appeared in preview under JEP 457.
+- Java 23: API updated in a second preview under JEP 466.
+- Java 24: JEP 484 standardized the API.
+- Java 25–27: uses the stable java.lang.classfile package; no preview flag required.
 
-Nếu dự án còn chạy JDK 23, API trong JDK đó vẫn là preview và yêu cầu --enable-preview cả khi biên dịch lẫn chạy. Đối với mã sản phẩm mới, nên nhắm JDK 24+ và dùng chữ ký API cuối cùng.
+If a project still runs on JDK 23, the API in that JDK remains a preview feature and requires --enable-preview for both compilation and execution. For new production code, target JDK 24+ and use the final API signatures.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-1. [JEP 484: Class-File API](https://openjdk.org/jeps/484) — chuẩn hóa Class-File API trong Java 24.
-2. [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — vòng preview của Java 23.
-3. [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — preview đầu tiên trong Java 22.
-4. [Oracle Java SE 27 — java.lang.classfile package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — mô hình, builder, đọc, tạo, transform và verify class file.
-5. [Oracle Java SE 27 — ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — build, buildTo, parse, verify và các option.
-6. [Oracle Java SE 27 — ClassBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassBuilder.html) — class flags, fields, methods, superclass và version.
-7. [Oracle Java SE 27 — CodeBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) — các factory tạo bytecode instruction.
-8. [Oracle Java SE 27 — MethodBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodBuilder.html) — tạo method body và method metadata.
-9. [Oracle Java SE 27 — MethodModel](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — đọc method descriptor, flags và CodeModel.
-10. [Oracle Java SE 27 — CodeModel](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — duyệt instruction và thành phần trong Code attribute.
-11. [Oracle Java SE 27 — ConstantDescs](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/constant/ConstantDescs.html) và [MethodTypeDesc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/constant/MethodTypeDesc.html) — descriptor biểu tượng cho class, primitive và method.
+1. [JEP 484: Class-File API](https://openjdk.org/jeps/484) — standardization of the Class-File API in Java 24.
+2. [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — Java 23 preview round.
+3. [JEP 457: Class-File API (Preview)](https://openjdk.org/jeps/457) — first preview in Java 22.
+4. [Oracle Java SE 27 — java.lang.classfile package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — models, builders, reading, generating, transforming, and verifying class files.
+5. [Oracle Java SE 27 — ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — build, buildTo, parse, verify, and options.
+6. [Oracle Java SE 27 — ClassBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassBuilder.html) — class flags, fields, methods, superclass, and version.
+7. [Oracle Java SE 27 — CodeBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) — factories for emitting bytecode instructions.
+8. [Oracle Java SE 27 — MethodBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodBuilder.html) — creating method bodies and method metadata.
+9. [Oracle Java SE 27 — MethodModel](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — reading method descriptors, flags, and CodeModel.
+10. [Oracle Java SE 27 — CodeModel](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — traversing instructions and elements in the Code attribute.
+11. [Oracle Java SE 27 — ConstantDescs](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/constant/ConstantDescs.html) and [MethodTypeDesc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/constant/MethodTypeDesc.html) — symbolic descriptors for classes, primitives, and methods.

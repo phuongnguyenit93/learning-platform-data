@@ -1,39 +1,39 @@
-# Java 10 — `Runtime.Version.compareTo()` và quy tắc so sánh phiên bản
+# Java 10 — `Runtime.Version.compareTo()` and Version Comparison Rules
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Ứng dụng Java đôi khi phải kiểm tra JDK hiện tại có đáp ứng một ngưỡng phiên bản, sắp xếp danh sách runtime để triển khai, chọn bản cập nhật mới hơn hoặc so sánh các build cùng một release. Chỉ so sánh **chuỗi** như `"17.0.10".compareTo("17.0.2")` là sai vì so sánh ký tự không hiểu các thành phần phiên bản là số.
+A Java application sometimes needs to check whether the current JDK meets a version threshold, sort a list of runtimes for deployment, pick a newer update, or compare builds within the same release. Comparing plain **strings** like `"17.0.10".compareTo("17.0.2")` is wrong because character comparison does not understand that version components are numeric.
 
-Java cung cấp `java.lang.Runtime.Version` để biểu diễn và so sánh **chuỗi phiên bản của Java SE/JDK**. Phương thức chính là:
+Java provides `java.lang.Runtime.Version` to represent and compare **Java SE/JDK version strings**. The primary method is:
 
 ```java
 int result = left.compareTo(right);
 ```
 
-Đây là mảnh code trong phương thức, hai biến có kiểu `Runtime.Version`. Kết quả:
-- `result < 0`: `left` đứng **trước** `right` theo quy tắc phiên bản;
-- `result == 0`: hai phiên bản tương đương theo phép so sánh đầy đủ;
-- `result > 0`: `left` đứng **sau** `right`.
+This is a code snippet inside a method, with both variables of type `Runtime.Version`. Result:
+- `result < 0`: `left` comes **before** `right` according to version rules;
+- `result == 0`: the two versions are equivalent under full comparison;
+- `result > 0`: `left` comes **after** `right`.
 
-**Không suy ra `compareTo()` luôn trả đúng `-1`, `0` hoặc `1`**. Hợp đồng `Comparable` chỉ quy định dấu. Nếu muốn in ra `-1/0/1` trong ví dụ, dùng `Integer.signum(result)`.
+**Do not assume `compareTo()` always returns exactly `-1`, `0`, or `1`**. The `Comparable` contract only specifies the sign. If you want to print `-1/0/1` in examples, use `Integer.signum(result)`.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Nắm lịch sử: `Runtime.Version` có từ **Java 9**, còn mô hình tên các thành phần **FEATURE/INTERIM/UPDATE/PATCH** và các accessor mới được làm rõ ở **Java 10** theo JEP 322.
-2. Hiểu cấu trúc `$VNUM`, `$PRE`, `$BUILD`, `$OPT`.
-3. Áp dụng **đúng thứ tự ưu tiên** của `compareTo()`, gồm pre-release, build number và thông tin build tùy chọn.
-4. Phân biệt `compareTo()` với `compareToIgnoreOptional()` và `equals()` với `equalsIgnoreOptional()`.
-5. Sắp xếp đúng, dùng `TreeSet`/`TreeMap` cẩn thận khi comparator không nhất quán với `equals`.
-6. Parse hợp lệ và từ chối các chuỗi sai dạng, đặc biệt hậu tố số 0 và phiên bản kiểu Java 8 cũ.
-7. Viết chương trình Java chạy được để kiểm thử phiên bản thật, ngưỡng yêu cầu, dữ liệu pre-release và build.
+1. Understand the history: `Runtime.Version` originated in **Java 9**, while the **FEATURE/INTERIM/UPDATE/PATCH** component naming model and new accessors were clarified in **Java 10** under JEP 322.
+2. Understand the structure of `$VNUM`, `$PRE`, `$BUILD`, and `$OPT`.
+3. Apply the **exact precedence order** of `compareTo()`, including pre-release, build number, and optional build info.
+4. Distinguish `compareTo()` from `compareToIgnoreOptional()`, and `equals()` from `equalsIgnoreOptional()`.
+5. Sort accurately and use `TreeSet`/`TreeMap` carefully when a comparator is inconsistent with `equals`.
+6. Parse valid strings and reject malformed ones, especially trailing zeros and legacy Java 8-style versions.
+7. Write runnable Java programs to test real runtime versions, required thresholds, pre-release data, and build data.
 
-**Special Note:** chỉ dùng API và quy tắc vẫn áp dụng trên Java hiện đại. Không khuyến khích các accessor `major()/minor()/security()` đã deprecated; thay bằng `feature()/interim()/update()/patch()`.
+**Special Note:** only use APIs and rules that still apply in modern Java. Avoid the deprecated `major()/minor()/security()` accessors; use `feature()/interim()/update()/patch()` instead.
 
-## 2. Phân biệt phiên bản JDK với kiểu version bất kỳ
+## 2. Distinguishing JDK Versions from Arbitrary Version Formats
 
-`Runtime.Version` là **mô hình phiên bản dành cho Java SE Platform/JDK**, theo phiên bản cấu trúc được JDK quy định. Nó **không** phải một thư viện so sánh Semantic Versioning (SemVer) bất kỳ, không phải Maven `ComparableVersion` và cũng không phải công cụ so sánh mọi nhãn release của hệ điều hành hoặc sản phẩm.
+`Runtime.Version` is a **versioning model for the Java SE Platform/JDK**, following the structured versioning defined by the JDK. It is **not** a general Semantic Versioning (SemVer) comparison library, not Maven `ComparableVersion`, and not a tool for comparing arbitrary OS or product release labels.
 
-Ví dụ có ý nghĩa trong lớp này:
+Meaningful examples in this class:
 
 ```text
 10
@@ -45,11 +45,11 @@ Ví dụ có ý nghĩa trong lớp này:
 21+-vendor
 ```
 
-**Không giả định** một chuỗi sản phẩm tùy ý như `1.8.0_202`, `v21.0.1`, `21.0.0` hay `21.0.1-rc.1+meta` được `Runtime.Version.parse` chấp nhận hoặc có ý nghĩa tương đương phiên bản của JDK.
+**Do not assume** arbitrary product strings like `1.8.0_202`, `v21.0.1`, `21.0.0`, or `21.0.1-rc.1+meta` are accepted by `Runtime.Version.parse` or carry equivalent JDK version semantics.
 
-### 2.1. Vì sao cần API riêng?
+### 2.1. Why Is a Dedicated API Needed?
 
-So sánh chuỗi thuần có thể cho kết quả sai:
+Pure string comparison can produce wrong results:
 
 ```java
 boolean wrong =
@@ -60,45 +60,45 @@ boolean correct =
             .compareTo(Runtime.Version.parse("17.0.2")) > 0; // true
 ```
 
-Đây là mảnh code đặt trong method. `String.compareTo` so sánh lexicographic: ký tự `'1'` trong `"10"` xuất hiện trước `'2'`, nên chuỗi `"17.0.10"` nhỏ hơn `"17.0.2"`. `Runtime.Version` thì hiểu từng thành phần numeric, do đó `10 > 2`.
+This is a snippet placed inside a method. `String.compareTo` compares lexicographically: `'1'` in `"10"` comes before `'2'`, so the string `"17.0.10"` is less than `"17.0.2"`. `Runtime.Version` understands each numeric component, so `10 > 2`.
 
-Thêm vấn đề: chữ `ea` đánh dấu *early access*, build `+7`, thông tin `-LTS`... đều có quy tắc so sánh riêng; không thể xử lý đúng bằng `split("\\.")` rồi so sánh toàn bộ chuỗi còn lại như text.
+Additionally, markers like `ea` (*early access*), build `+7`, and `-LTS` info all have dedicated comparison rules; they cannot be handled properly via `split("\\.")` followed by text comparison of the remainder.
 
-## 3. Bối cảnh Java 9 và Java 10
+## 3. Java 9 and Java 10 Context
 
-Lớp `Runtime.Version` và `Runtime.Version.parse(String)` được giới thiệu cùng mô hình phiên bản JDK 9 (JEP 223). Java 10 tinh chỉnh thành mô hình dựa trên nhịp phát hành (JEP 322), thay tên gọi các số đầu thành:
+The `Runtime.Version` class and `Runtime.Version.parse(String)` were introduced alongside the JDK 9 version-string scheme (JEP 223). Java 10 refined this into a time-based release model (JEP 322), renaming the leading numbers to:
 
 ```text
 $FEATURE.$INTERIM.$UPDATE.$PATCH
 ```
 
-| Thành phần | Ý nghĩa trong mô hình Java 10+ | API |
+| Component | Meaning in Java 10+ Model | API |
 |---|---|---|
-| `FEATURE` | Số tăng ở mỗi feature release | `feature()` |
-| `INTERIM` | Số cho interim release, thường là 0 theo lịch phát hành sáu tháng | `interim()` |
-| `UPDATE` | Số tăng ở update release | `update()` |
-| `PATCH` | Số cho emergency patch release | `patch()` |
-| Các phần tử thứ năm trở đi | Có thể dành cho bản vá đặc thù của downstream implementor | `version()` |
+| `FEATURE` | Number incremented on each feature release | `feature()` |
+| `INTERIM` | Number for interim releases, typically 0 under the six-month schedule | `interim()` |
+| `UPDATE` | Number incremented on update releases | `update()` |
+| `PATCH` | Number for emergency patch releases | `patch()` |
+| Fifth element onward | May be reserved for downstream implementor-specific patches | `version()` |
 
-Ví dụ `17.0.10` có `FEATURE=17`, `INTERIM=0`, `UPDATE=10` và `PATCH=0` vì thành phần cuối không có trong chuỗi. `patch()` trả 0 nếu vắng mặt.
+For example, `17.0.10` has `FEATURE=17`, `INTERIM=0`, `UPDATE=10`, and `PATCH=0` because the last component is absent from the string. `patch()` returns 0 when absent.
 
-Các API kiểu `major()`, `minor()`, `security()` được giữ để tương thích nhưng **deprecated từ Java 10**, vì tên gọi cũ không còn phản ánh chuẩn phát hành. Trong mã mới, hãy đọc `feature()`, `interim()`, `update()` và `patch()`.
+APIs like `major()`, `minor()`, and `security()` were kept for compatibility yet **deprecated in Java 10**, because the old names no longer reflected the release standard. In new code, read `feature()`, `interim()`, `update()`, and `patch()`.
 
-**Quan trọng:** `Runtime.Version` là class có từ Java 9; bài học không khẳng định Java 10 mới tạo ra `compareTo()`. Ý nghĩa trong phạm vi Java 10 là hiểu đúng mô hình phiên bản đã được tinh chỉnh và áp dụng `compareTo` với các thành phần đúng.
+**Important:** `Runtime.Version` has existed since Java 9; this lesson does not claim Java 10 invented `compareTo()`. Its significance in the Java 10 scope is understanding the refined version model and applying `compareTo` with the right components.
 
-## 4. Cấu trúc một chuỗi phiên bản hợp lệ
+## 4. Structure of a Valid Version String
 
-Theo Javadoc, chuỗi phiên bản gồm **version number** và các phần thông tin tùy chọn:
+According to the Javadoc, a version string consists of a **version number** and optional parts:
 
 ```text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
 $VNUM-$PRE(-$OPT)?
-$VNUM(+- $OPT)  // xem lưu ý ngay dưới
+$VNUM(+- $OPT)  // see note below
 ```
 
-Dòng cuối trong sơ đồ được đặt khoảng trắng để dễ thấy các token. **Cú pháp thật, không có khoảng trắng** của trường hợp chỉ có optional metadata là `$VNUM+-$OPT`, ví dụ `17+-vendor`.
+The last line in the schematic includes a space to make the tokens easy to see. **The actual syntax without whitespace** for optional-metadata-only is `$VNUM+-$OPT`, e.g., `17+-vendor`.
 
-Trong thực tế:
+In practice:
 
 ```text
 17.0.10+7-LTS
@@ -112,36 +112,36 @@ VNUM PRE BUILD
 
 21+-vendor
 |_|  |_____|
-VNUM   OPT (không có BUILD)
+VNUM   OPT (no BUILD)
 ```
 
-### 4.1. `$VNUM` — dãy các số có dấu chấm
+### 4.1. `$VNUM` — Dot-Separated Sequence of Numbers
 
-Một số phiên bản là dãy **không rỗng** của các số nguyên không âm ngăn bởi dấu chấm:
-- Phần tử đầu **không bằng 0**;
-- Không cho phép số có **leading zeros** kiểu `01`;
-- **Phần tử cuối không được là 0**;
-- Những số 0 ở giữa vẫn được phép khi cần bước tới thành phần phía sau.
+A version number is a **non-empty** sequence of non-negative integers separated by dots:
+- The first element **cannot be 0**;
+- Numbers with **leading zeros** like `01` are disallowed;
+- **The last element cannot be 0**;
+- Intermediate 0s are allowed when needed to reach subsequent components.
 
-Ví dụ:
+Examples:
 
-| Chuỗi | Hợp lệ? | Giải thích |
+| String | Valid? | Explanation |
 |---|---|---|
-| `17` | Có | Chỉ một FEATURE |
-| `17.0.1` | Có | INTERIM=0, UPDATE=1 |
-| `17.0.10` | Có | UPDATE=10 |
-| `17.0.10.1` | Có | PATCH=1 |
-| `17.0` | **Không** | Phần tử cuối là 0 |
-| `17.0.0` | **Không** | Phần tử cuối là 0 |
-| `17.01` | **Không** | Leading zero |
-| `0` | **Không** | FEATURE phải bắt đầu khác 0 |
-| `17.0.0.1` | Có | Số 0 nằm ở giữa, PATCH=1 |
+| `17` | Yes | FEATURE only |
+| `17.0.1` | Yes | INTERIM=0, UPDATE=1 |
+| `17.0.10` | Yes | UPDATE=10 |
+| `17.0.10.1` | Yes | PATCH=1 |
+| `17.0` | **No** | Last element is 0 |
+| `17.0.0` | **No** | Last element is 0 |
+| `17.01` | **No** | Leading zero |
+| `0` | **No** | FEATURE must start non-zero |
+| `17.0.0.1` | Yes | Zeros are in the middle, PATCH=1 |
 
-Không nên tạo phiên bản `17.0.0` theo thói quen SemVer, vì JDK version scheme yêu cầu **bỏ các thành phần zero ở cuối**. Đây là khác biệt quan trọng khi viết parser hoặc nhận phiên bản từ cấu hình.
+Do not construct `17.0.0` out of SemVer habit, because the JDK version scheme requires **omitting trailing zero components**. This is a critical distinction when writing parsers or accepting versions from configuration.
 
-### 4.2. `$PRE` — pre-release identifier
+### 4.2. `$PRE` — Pre-Release Identifier
 
-`$PRE` thường là `ea` (early access) hoặc `internal`, nhưng cú pháp cho phép chữ/số theo Javadoc. Ví dụ:
+`$PRE` is commonly `ea` (early access) or `internal`, though the syntax permits alphanumeric characters per Javadoc. Examples:
 
 ```text
 21-ea
@@ -150,11 +150,11 @@ Không nên tạo phiên bản `17.0.0` theo thói quen SemVer, vì JDK version 
 21-10
 ```
 
-`21-ea` là phiên bản **trước** bản không có PRE là `21`. Số `2` và `10` trong PRE được so sánh **theo số**. Cách so sánh pre-release **không** phải chỉ đơn giản gọi `String.compareTo` cho mọi trường hợp.
+`21-ea` comes **before** the non-PRE release `21`. The numbers `2` and `10` in PRE are compared **numerically**. Pre-release comparison is **not** simply calling `String.compareTo` in every case.
 
-### 4.3. `$BUILD` — build number
+### 4.3. `$BUILD` — Build Number
 
-`$BUILD` là số build không âm; ví dụ:
+`$BUILD` is a non-negative build number; for example:
 
 ```text
 21+1
@@ -163,13 +163,13 @@ Không nên tạo phiên bản `17.0.0` theo thói quen SemVer, vì JDK version 
 21.0.1+10
 ```
 
-Khi cùng phiên bản số và cùng PRE, build lớn hơn đứng sau build nhỏ hơn. Khi **chỉ một phía có BUILD**, phía có BUILD được coi **lớn hơn** phía không có BUILD theo `compareTo`.
+Given the same numeric version and PRE, a higher build sorts after a lower build. When **only one side has BUILD**, the side with BUILD is considered **greater** than the side without BUILD under `compareTo`.
 
-Đây là một điểm dễ nhầm với **SemVer 2.0**: SemVer thường không dùng build metadata để thay đổi precedence, nhưng `Runtime.Version.compareTo` **có so sánh BUILD**.
+This is an easy point of confusion with **SemVer 2.0**: SemVer generally ignores build metadata for precedence, whereas `Runtime.Version.compareTo` **does compare BUILD**.
 
-### 4.4. `$OPT` — thông tin build bổ sung
+### 4.4. `$OPT` — Additional Build Information
 
-`$OPT` là thông tin nhận diện bổ sung như `LTS`, `vendor` hoặc nhãn build theo implementor:
+`$OPT` is additional identifying info such as `LTS`, `vendor`, or implementor build labels:
 
 ```text
 17.0.10+7-LTS
@@ -177,90 +177,90 @@ Khi cùng phiên bản số và cùng PRE, build lớn hơn đứng sau build nh
 17+-vendor
 ```
 
-`optional()` trả `Optional<String>` tương ứng. `OPT` được so sánh **lexicographically** khi sử dụng `compareTo()` và các thành phần trước đó bằng nhau.
+`optional()` returns the corresponding `Optional<String>`. `OPT` is compared **lexicographically** when using `compareTo()` and all preceding components are equal.
 
-Cần hiểu `LTS` trong `OPT` là **nhãn**, không phải cam kết tự động rằng binary đang chạy chắc chắn có một gói hỗ trợ dài hạn hoặc cập nhật bảo mật từ nhà cung cấp. Quyền hỗ trợ và vòng đời sản phẩm phải được xác minh theo vendor/distribution.
+Understand that `LTS` in `OPT` is a **label**, not an automatic guarantee that the running binary holds a long-term support contract or vendor security updates. Support entitlement and product lifecycle must be verified per vendor/distribution.
 
-## 5. Quy tắc `compareTo()` — thứ tự ưu tiên từ cao xuống thấp
+## 5. `compareTo()` Rules — Precedence from Highest to Lowest
 
-Theo hợp đồng `Runtime.Version.compareTo(Runtime.Version)`, thứ tự so sánh là:
+Under the `Runtime.Version.compareTo(Runtime.Version)` contract, comparison order is:
 
-1. **Dãy các thành phần số (`VNUM`)**;
+1. **Numeric component sequence (`VNUM`)**;
 2. **Pre-release identifier (`PRE`)**;
 3. **Build number (`BUILD`)**;
-4. **Thông tin build bổ sung (`OPT`)**.
+4. **Additional build info (`OPT`)**.
 
-Khi tìm được thành phần **khác nhau đầu tiên**, kết quả được quyết định tại đó. Các phần sau **không thể đảo ngược** sự khác biệt ở phần ưu tiên cao hơn.
+Once the **first differing** component is found, the result is decided right there. Later parts **cannot override** a difference in a higher-precedence part.
 
-| Ưu tiên | Cặp ví dụ | Kết quả | Lý do |
+| Precedence | Example Pair | Result | Reason |
 |---|---|---|---|
-| 1 — VNUM | `17.0.2` vs `17.0.10` | `17.0.2 < 17.0.10` | So sánh 2 và 10 theo số |
-| 1 — VNUM | `17+999` vs `17.0.1` | `17+999 < 17.0.1` | Update 1 ưu tiên hơn BUILD 999 |
-| 2 — PRE | `17-ea` vs `17` | `17-ea < 17` | Có PRE thì nhỏ hơn bản GA không có PRE |
-| 2 — PRE | `17-2` vs `17-10` | `17-2 < 17-10` | PRE toàn chữ số được so sánh theo số |
-| 2 — PRE | `17-10` vs `17-ea` | `17-10 < 17-ea` | PRE dạng số nhỏ hơn PRE không phải số |
-| 3 — BUILD | `17` vs `17+1` | `17 < 17+1` | Không BUILD được coi nhỏ hơn có BUILD |
-| 3 — BUILD | `17+1` vs `17+2` | `17+1 < 17+2` | BUILD so sánh theo số |
-| 4 — OPT | `17+1` vs `17+1-LTS` | `17+1 < 17+1-LTS` | Không OPT được coi nhỏ hơn có OPT |
-| 4 — OPT | `17+1-LTS` vs `17+1-vendor` | `17+1-LTS < 17+1-vendor` | OPT so sánh từ điển, có phân biệt chữ hoa/thường |
+| 1 — VNUM | `17.0.2` vs `17.0.10` | `17.0.2 < 17.0.10` | Numeric comparison of 2 and 10 |
+| 1 — VNUM | `17+999` vs `17.0.1` | `17+999 < 17.0.1` | Update 1 takes precedence over BUILD 999 |
+| 2 — PRE | `17-ea` vs `17` | `17-ea < 17` | Having PRE is less than GA without PRE |
+| 2 — PRE | `17-2` vs `17-10` | `17-2 < 17-10` | All-digit PRE is compared numerically |
+| 2 — PRE | `17-10` vs `17-ea` | `17-10 < 17-ea` | Numeric PRE is less than non-numeric PRE |
+| 3 — BUILD | `17` vs `17+1` | `17 < 17+1` | Absent BUILD is less than present BUILD |
+| 3 — BUILD | `17+1` vs `17+2` | `17+1 < 17+2` | BUILD is compared numerically |
+| 4 — OPT | `17+1` vs `17+1-LTS` | `17+1 < 17+1-LTS` | Absent OPT is less than present OPT |
+| 4 — OPT | `17+1-LTS` vs `17+1-vendor` | `17+1-LTS < 17+1-vendor` | OPT is compared lexicographically, case-sensitively |
 
-Những kết luận trên nói về **thứ tự theo cấu trúc phiên bản JDK**, không phải độ an toàn, bảo mật hay mức khuyến nghị dùng của từng binary. Chẳng hạn một nhãn `LTS` lexicographically lớn hơn nhãn khác **không có nghĩa** binary được hỗ trợ tốt hơn.
+These conclusions describe **ordering under JDK version string structure**, not the safety, security, or recommended adoption of individual binaries. For instance, one `LTS` label sorting lexicographically higher than another **does not mean** that binary is better supported.
 
-### 5.1. So sánh số thành phần `VNUM`
+### 5.1. Comparing `VNUM` Numeric Components
 
-Các thành phần số được so sánh theo từng vị trí **từ trái sang phải**. Ví dụ:
+Numeric components are compared position by position **from left to right**. Example:
 
 ```text
 17.0.2  <  17.0.10
       2 <       10
 
 17.0.10 < 17.1
-    0   <    1      (INTERIM quyết định trước UPDATE)
+    0   <    1      (INTERIM decides before UPDATE)
 ```
 
-Nếu một dãy ngắn hơn một dãy khác, các thành phần còn thiếu của dãy ngắn hơn được coi là **nhỏ hơn** các thành phần tương ứng của dãy dài hơn, theo Javadoc.
+If one sequence is shorter than another, the missing components of the shorter sequence are treated as **less than** the corresponding components of the longer sequence, per the Javadoc.
 
-**Không thêm các số 0 cuối** để “làm đẹp” trước khi parse; JDK version scheme cấm `17.0` và `17.0.0`. Nếu muốn lấy bốn trường cố định cho logic khác, đọc `feature()`/`interim()`/`update()`/`patch()` sau khi đã parse hợp lệ.
+**Do not append trailing zeros** to "pretty-print" before parsing; the JDK version scheme forbids `17.0` and `17.0.0`. If you want four fixed fields for other logic, read `feature()`/`interim()`/`update()`/`patch()` after valid parsing.
 
-### 5.2. So sánh `PRE`
+### 5.2. Comparing `PRE`
 
-Có ba trường hợp:
+There are four cases:
 
-1. Một phiên bản có `PRE`, phiên bản kia không có: phiên bản **có PRE nhỏ hơn**.
-2. Cả hai PRE chỉ chứa chữ số: so sánh **numerically**.
-3. Một PRE số, một PRE không phải số: PRE **số nhỏ hơn**.
-4. Cả hai không phải số: so sánh **lexicographically**.
+1. One version has `PRE`, the other does not: the version **with PRE is smaller**.
+2. Both PREs contain only digits: compared **numerically**.
+3. One numeric PRE, one non-numeric PRE: the **numeric PRE is smaller**.
+4. Both non-numeric: compared **lexicographically**.
 
-Thứ tự này không phải thứ tự ngữ nghĩa của mọi nhãn alpha/beta/rc theo SemVer. Nếu ứng dụng cần quy tắc độc lập kiểu `alpha < beta < rc` cho phiên bản sản phẩm, `Runtime.Version` có thể không phải công cụ phù hợp.
+This ordering does not match semantic orderings for arbitrary `alpha < beta < rc` labels in SemVer. If an application needs independent rules like `alpha < beta < rc` for product versions, `Runtime.Version` may not be the right tool.
 
-### 5.3. So sánh `BUILD`
+### 5.3. Comparing `BUILD`
 
-Nếu các phần trước bằng nhau:
-- Không BUILD < có BUILD;
-- Cùng có BUILD → so sánh số build;
-- Không nên suy `+999` có thể làm một `VNUM` thấp hơn vượt qua một `VNUM` cao hơn.
+If preceding parts are equal:
+- Absent BUILD < present BUILD;
+- Both have BUILD → compare build numbers numerically;
+- Do not assume `+999` can make a lower `VNUM` surpass a higher `VNUM`.
 
-Ví dụ `17+999` vẫn nhỏ hơn `17.0.1` dù 999 > 1, vì so sánh **VNUM trước BUILD**.
+For example, `17+999` is still less than `17.0.1` even though 999 > 1, because **`VNUM` is compared before BUILD**.
 
-### 5.4. So sánh `OPT`
+### 5.4. Comparing `OPT`
 
-Nếu `VNUM`, `PRE` và `BUILD` bằng nhau:
-- Không OPT < có OPT;
-- Hai chuỗi OPT được so sánh **lexicographically**;
-- `compareToIgnoreOptional()` **bỏ qua đúng trường OPT**, không bỏ qua BUILD.
+If `VNUM`, `PRE`, and `BUILD` are equal:
+- Absent OPT < present OPT;
+- Two OPT strings are compared **lexicographically**;
+- `compareToIgnoreOptional()` **ignores only the OPT field**, not BUILD.
 
-Ví dụ:
+Example:
 
 ```text
 17.0.10+7-LTS
 17.0.10+7-Vendor
 ```
 
-`compareTo` phân biệt hai version do `OPT` khác nhau. `compareToIgnoreOptional` trả 0 vì phần cấu trúc khác nhau duy nhất đã bị bỏ qua.
+`compareTo` distinguishes the two versions due to differing `OPT`. `compareToIgnoreOptional` returns 0 because the only structural difference was ignored.
 
-## 6. Chương trình đầy đủ 1 — kiểm tra từng quy tắc so sánh
+## 6. Complete Program 1 — Testing Every Comparison Rule
 
-Lưu tệp **`VersionOrderDemo.java`**:
+Save the file **`VersionOrderDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -269,7 +269,7 @@ import java.util.List;
 
 public class VersionOrderDemo {
 
-    // In ra -1, 0, +1; không phụ thuộc trị tuyệt đối của compareTo().
+    // Print -1, 0, +1; independent of the absolute magnitude of compareTo().
     static int sign(String left, String right) {
         return Integer.signum(Runtime.Version.parse(left)
                 .compareTo(Runtime.Version.parse(right)));
@@ -307,21 +307,21 @@ public class VersionOrderDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK có hỗ trợ target Java 10:
+Compile and run with a JDK supporting target Java 10:
 
 ```bash
 javac --release 10 VersionOrderDemo.java
 java VersionOrderDemo
 ```
 
-Hoặc trong dự án Java 17+:
+Or in a Java 17+ project:
 
 ```bash
 javac --release 17 VersionOrderDemo.java
 java VersionOrderDemo
 ```
 
-**Stdout chính xác đã kiểm thử:**
+**Exact verified stdout:**
 
 ```text
 numeric=-1
@@ -335,82 +335,82 @@ optionalLexical=-1
 sorted=[17-ea, 17, 17+-vendor, 17+1, 17+1-LTS, 17.0.1, 18]
 ```
 
-### 6.1. Đọc kết quả
+### 6.1. Reading the Output
 
-- `numeric=-1`: update 2 trước update 10, dù thứ tự chuỗi `String.compareTo` có thể sai.
-- `preVsGA=-1`: bản `17-ea` đứng trước `17` không có PRE.
-- `numericPre=-1`: identifier `2` nhỏ hơn `10` theo số.
-- `numericVsAlphaPre=-1`: identifier toàn chữ số đứng trước identifier chữ `ea`.
-- `buildAbsent=-1`: `17` đứng trước `17+1` nếu so sánh đầy đủ.
-- `optionalAbsent=-1`: `17+1` đứng trước `17+1-LTS`.
-- `versionBeforeBuild=1`: phía `17.0.1` **lớn hơn** `17+999`; thứ tự `VNUM` quyết định trước BUILD.
-- `optionalLexical=-1`: `LTS` đứng trước `vendor` theo lexical ordering.
-- Danh sách `sorted` cho thấy kết quả **tổng thể** trên một tập có PRE, OPT, BUILD và UPDATE khác nhau.
+- `numeric=-1`: update 2 precedes update 10, even though `String.compareTo` would get it wrong.
+- `preVsGA=-1`: `17-ea` comes before `17` without PRE.
+- `numericPre=-1`: identifier `2` is less than `10` numerically.
+- `numericVsAlphaPre=-1`: all-digit identifier precedes alphabetic identifier `ea`.
+- `buildAbsent=-1`: `17` precedes `17+1` under full comparison.
+- `optionalAbsent=-1`: `17+1` precedes `17+1-LTS`.
+- `versionBeforeBuild=1`: `17.0.1` is **greater** than `17+999`; `VNUM` order decides before BUILD.
+- `optionalLexical=-1`: `LTS` precedes `vendor` in lexical ordering.
+- `sorted` shows the **overall** result on a set containing varied PRE, OPT, BUILD, and UPDATE values.
 
-**Tại sao có `17+-vendor` trong danh sách?** Đây là cú pháp hợp lệ để có **OPT nhưng không có BUILD**. Nó đứng sau `17` (do có OPT), nhưng trước `17+1` (do không có BUILD). Không nhầm `17+-vendor` với `17-ea`: ký tự `+` có ý nghĩa cấu trúc riêng.
+**Why is `17+-vendor` in the list?** This is valid syntax for having **OPT without BUILD**. It comes after `17` (due to OPT), yet before `17+1` (due to having no BUILD). Do not confuse `17+-vendor` with `17-ea`: the `+` character has a distinct structural meaning.
 
-## 7. `compareToIgnoreOptional()` bỏ qua chính xác điều gì?
+## 7. What Exactly Does `compareToIgnoreOptional()` Ignore?
 
-Phương thức:
+The method:
 
 ```java
 int result = left.compareToIgnoreOptional(right);
 ```
 
-bỏ qua **thành phần `$OPT`**, tức chuỗi thông tin build bổ sung từ `optional()`. Nó **vẫn so sánh**:
-- Dãy `VNUM`;
+ignores **the `$OPT` component**, i.e., the additional build info string from `optional()`. It **still compares**:
+- The `VNUM` sequence;
 - `PRE`;
-- **BUILD number**.
+- **The BUILD number**.
 
-Ví dụ:
+Examples:
 
-| Vế trái | Vế phải | `compareTo` | `compareToIgnoreOptional` |
+| Left | Right | `compareTo` | `compareToIgnoreOptional` |
 |---|---|---|---|
-| `17+7-LTS` | `17+7-Vendor` | Khác 0 | **0** |
-| `17+7-LTS` | `17+8-Vendor` | Nhỏ hơn 0 | Nhỏ hơn 0 |
-| `17-ea+7-LTS` | `17+7-LTS` | Nhỏ hơn 0 | Nhỏ hơn 0 |
-| `17+-foo` | `17` | Lớn hơn 0 | **0** |
-| `17.0.1+7-LTS` | `17+7-LTS` | Lớn hơn 0 | Lớn hơn 0 |
+| `17+7-LTS` | `17+7-Vendor` | Non-zero | **0** |
+| `17+7-LTS` | `17+8-Vendor` | Less than 0 | Less than 0 |
+| `17-ea+7-LTS` | `17+7-LTS` | Less than 0 | Less than 0 |
+| `17+-foo` | `17` | Greater than 0 | **0** |
+| `17.0.1+7-LTS` | `17+7-LTS` | Greater than 0 | Greater than 0 |
 
-**Không được hiểu** `compareToIgnoreOptional()` là “so sánh chỉ FEATURE”, “bỏ qua mọi build” hoặc “bỏ qua pre-release”. Tên `Optional` ở đây là thành phần `$OPT`, không phải kiểu `java.util.Optional` hay toàn bộ các phần tùy chọn của chuỗi.
+**Do not misunderstand** `compareToIgnoreOptional()` as "compare FEATURE only," "ignore all builds," or "ignore pre-release." `Optional` here refers to the `$OPT` component, not `java.util.Optional` or all optional parts of the string.
 
-### 7.1. Dùng khi nào?
+### 7.1. When to Use It?
 
-- Muốn so sánh hai bản JDK có cùng version number, PRE và BUILD nhưng nhãn vendor khác nhau;
-- Muốn sắp xếp release theo một hợp đồng **không quan tâm nhãn build bổ sung**;
-- Muốn so khớp một ngưỡng phiên bản đã được phê duyệt mà không muốn `$OPT` tạo khác biệt.
+- Comparing two JDKs that share the same version number, PRE, and BUILD, differing only in vendor label;
+- Sorting releases under a contract that **does not care about extra build labels**;
+- Matching an approved version threshold without letting `$OPT` create a difference.
 
-Ngược lại, nếu đang quản lý bản cài của nhiều nhà cung cấp và cần phân biệt chính xác cả build metadata để truy vết hoặc rollback, `compareTo()` có thể thích hợp hơn.
+Conversely, if you manage installations from multiple vendors and need to distinguish full build metadata for auditing or rollback, `compareTo()` may be more appropriate.
 
-**Quan trọng:** cả hai phương thức chỉ cung cấp một **thứ tự kỹ thuật**. Chúng không quyết định binary nào an toàn hơn, có hỗ trợ LTS thật, có patch bảo mật được backport hoặc tương thích với một thư viện cụ thể.
+**Important:** both methods only provide a **technical ordering**. They do not determine which binary is safer, truly has LTS support, has backported security patches, or is compatible with a given library.
 
-## 8. `equals()` và `equalsIgnoreOptional()`
+## 8. `equals()` and `equalsIgnoreOptional()`
 
-Cặp phương thức equality tương ứng:
+The corresponding equality method pair:
 
 ```java
 boolean exact = left.equals(right);
 boolean withoutOptional = left.equalsIgnoreOptional(right);
 ```
 
-- `equals` phân biệt phiên bản đầy đủ, gồm `$OPT`;
-- `equalsIgnoreOptional` xem hai phiên bản bằng nhau khi bỏ qua `$OPT`;
-- `compareTo` và `equals` nên được sử dụng **cùng một chính sách**;
-- `compareToIgnoreOptional` và `equalsIgnoreOptional` là cặp nhất quán với nhau.
+- `equals` distinguishes full versions, including `$OPT`;
+- `equalsIgnoreOptional` treats two versions as equal when ignoring `$OPT`;
+- `compareTo` and `equals` should be used under the **same policy**;
+- `compareToIgnoreOptional` and `equalsIgnoreOptional` form a consistent pair.
 
-**Không** dùng `equalsIgnoreOptional` để suy rằng hash code của hai instance nhất định bằng nhau. `hashCode()` tuân theo `equals` đầy đủ, không phải theo mọi phép so sánh tùy biến bỏ qua metadata.
+**Do not** infer from `equalsIgnoreOptional` that two instances necessarily have equal hash codes. `hashCode()` follows full `equals`, not custom comparisons that omit metadata.
 
-### 8.1. Quy tắc quan trọng cho `TreeSet` và `TreeMap`
+### 8.1. Important Rule for `TreeSet` and `TreeMap`
 
-Với các collection có thứ tự như `TreeSet` và `TreeMap`, **comparator quyết định tính tương đương của key/phần tử**. Nếu chọn comparator `Runtime.Version::compareToIgnoreOptional`, các phiên bản chỉ khác `$OPT` có thể **bị coi là trùng** trong những collection đó.
+For ordered collections such as `TreeSet` and `TreeMap`, the **comparator determines equivalence of keys/elements**. If you supply the comparator `Runtime.Version::compareToIgnoreOptional`, versions differing only in `$OPT` will **be treated as duplicates** in those collections.
 
-Đây có thể là yêu cầu đúng (gom các nhãn vendor), nhưng cũng có thể làm mất bản ghi cần quản lý riêng.
+This might be the desired requirement (coalescing vendor labels), or it might drop records that needed separate tracking.
 
-Với `HashSet`/`HashMap`, phép trùng key dựa trên `equals` và `hashCode`, nên **không** có cơ chế tự động bỏ qua `$OPT` chỉ vì bạn đã từng gọi `equalsIgnoreOptional`. Không trộn chính sách giữa hai loại collection mà không hiểu hệ quả.
+For `HashSet`/`HashMap`, key uniqueness is based on `equals` and `hashCode`, so there is **no** automatic mechanism to ignore `$OPT` simply because you called `equalsIgnoreOptional` elsewhere. Do not mix policies across collection types without understanding the consequences.
 
-## 9. Chương trình đầy đủ 2 — equality, BUILD/OPT và sorted set
+## 9. Complete Program 2 — Equality, BUILD/OPT, and Sorted Sets
 
-Lưu tệp **`VersionOptionalDemo.java`**:
+Save the file **`VersionOptionalDemo.java`**:
 
 ```java
 import java.util.Comparator;
@@ -460,14 +460,14 @@ public class VersionOptionalDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 10 VersionOptionalDemo.java
 java VersionOptionalDemo
 ```
 
-**Stdout trên JDK hiện đại có FEATURE ít nhất 10:**
+**Stdout on modern JDK with FEATURE at least 10:**
 
 ```text
 fullCompare=-1
@@ -487,42 +487,42 @@ ignoreOptionalSetSize=1
 runtimeApiFeatureAtLeast10=true
 ```
 
-Dòng cuối phụ thuộc vào **runtime đang chạy**; khi dùng Java 10 hoặc mới hơn, nó là `true`. Nếu chạy trên JDK khác không đáp ứng điều kiện, code cần xử lý theo yêu cầu thực tế; không coi số 17 ở ví dụ đã parse là phiên bản thật của JVM.
+The final line depends on the **running runtime**; on Java 10 or newer, it is `true`. If running on another JDK that does not meet a requirement, code should handle actual requirements; do not treat the parsed 17 in the example as the JVM's real version.
 
-### 9.1. Giải thích kết quả equality
+### 9.1. Explanation of Equality Output
 
-- `a` và `b` cùng `17.0.10`, cùng BUILD `7`, chỉ khác OPT `LTS` và `Vendor`.
-- `compareTo`: `LTS` nhỏ hơn `Vendor` trong lexical ordering nên `fullCompare=-1`.
-- `compareToIgnoreOptional`: bỏ phần khác biệt OPT nên bằng 0.
-- `equals`: `false` vì phiên bản đầy đủ khác nhau.
-- `equalsIgnoreOptional`: `true` vì bỏ qua OPT thì giống nhau.
+- `a` and `b` share `17.0.10`, share BUILD `7`, and differ only in OPT `LTS` vs `Vendor`.
+- `compareTo`: `LTS` is less than `Vendor` in lexical ordering, so `fullCompare=-1`.
+- `compareToIgnoreOptional`: ignores the OPT difference, so it equals 0.
+- `equals`: `false` because the full versions differ.
+- `equalsIgnoreOptional`: `true` because they match when ignoring OPT.
 
-### 9.2. Giải thích các getter
+### 9.2. Explanation of Getters
 
-- `feature=17` là phần đầu;
-- `interim=0` là phần thứ hai;
-- `update=10` là phần thứ ba;
-- `patch=0` vì không có patch element;
-- `versionComponents=[17, 0, 10]` là dãy **thực có trong số phiên bản**, không tự bổ sung zero cuối thành phần thứ tư.
-- `prePresent=false` vì không có `-ea` hoặc pre-release identifier khác.
-- `build=7` là số lấy qua `Optional<Integer>`;
-- `optional=LTS` là chuỗi metadata lấy qua `Optional<String>`.
+- `feature=17` is the first part;
+- `interim=0` is the second part;
+- `update=10` is the third part;
+- `patch=0` because there is no patch element;
+- `versionComponents=[17, 0, 10]` is the sequence **actually present in the version number**, without appending a trailing zero as a fourth element.
+- `prePresent=false` because there is no `-ea` or other pre-release identifier.
+- `build=7` is the number read via `Optional<Integer>`;
+- `optional=LTS` is the metadata string read via `Optional<String>`.
 
-`version()` trả một `List<Integer>` **unmodifiable**. Không sửa trực tiếp danh sách đó để thay phiên bản; tạo/parse một `Runtime.Version` mới từ version string hợp lệ nếu cần.
+`version()` returns an **unmodifiable** `List<Integer>`. Do not mutate that list directly to change the version; create/parse a new `Runtime.Version` from a valid version string if needed.
 
-### 9.3. Vì sao TreeSet còn một phần tử?
+### 9.3. Why Does TreeSet Have Only One Element?
 
-`naturalSetSize=2`: theo `compareTo` đầy đủ, hai giá trị khác nhau.
+`naturalSetSize=2`: under full `compareTo`, the two values differ.
 
-`ignoreOptionalSetSize=1`: comparator xem chúng bằng nhau khi chỉ khác OPT; `TreeSet` giữ một phần tử đại diện. **Không coi đây là bug Java**. Đây là hệ quả của việc chọn thứ tự tương đương với `equalsIgnoreOptional`, nhưng **không đồng nhất** với `equals` đầy đủ.
+`ignoreOptionalSetSize=1`: the comparator treats them as equal when differing only in OPT; `TreeSet` retains one representative element. **Do not consider this a Java bug**. It is the consequence of choosing an ordering equivalent to `equalsIgnoreOptional`, which is **not consistent** with full `equals`.
 
-Nếu ứng dụng quản lý nhiều bản build của nhiều vendor và không được phép mất bản, hãy giữ `compareTo` tự nhiên hoặc một key rõ ràng chứa vendor/build metadata. Nếu ứng dụng chỉ muốn một bản đại diện cho mỗi release/build cơ bản, phải xác định policy chọn đại diện và báo trùng có chủ đích, thay vì dựa vào phần tử được thêm đầu tiên mà không ghi nhận.
+If the application tracks multiple vendor builds and must not lose any, keep natural `compareTo` or an explicit key containing vendor/build metadata. If the application only wants one representative per base release/build, define a clear selection policy and report duplicates intentionally rather than silently relying on insertion order.
 
-### 9.4. Vì sao phải tránh tính hash từ `equalsIgnoreOptional`?
+### 9.4. Why Avoid Hashing Based on `equalsIgnoreOptional`?
 
-Một hash key phải dùng chính sách equality/hash nhất quán. `Runtime.Version.hashCode()` được thiết kế cho `equals` đầy đủ. Nếu muốn tra cứu theo phiên bản **bỏ qua OPT**, hãy định nghĩa một key canonical riêng phản ánh VNUM/PRE/BUILD hoặc một comparator/collection phù hợp, thay vì hy vọng `HashSet` tự dùng `equalsIgnoreOptional`.
+A hash key must use a consistent equality/hash policy. `Runtime.Version.hashCode()` is designed for full `equals`. If you need lookup by version **ignoring OPT**, define a separate canonical key reflecting VNUM/PRE/BUILD or an appropriate comparator/collection, instead of expecting `HashSet` to use `equalsIgnoreOptional` automatically.
 
-## 10. Parse và validate phiên bản trước khi so sánh
+## 10. Parsing and Validating Versions Before Comparison
 
 API:
 
@@ -530,20 +530,20 @@ API:
 Runtime.Version version = Runtime.Version.parse(text);
 ```
 
-`parse` đòi chuỗi tuân theo định dạng phiên bản JDK. Nếu không hợp lệ, nó ném `IllegalArgumentException`. Khi input là `null`, cần xử lý `NullPointerException` theo hợp đồng API/thư viện thay vì để input không được xác thực đi qua.
+`parse` requires a string matching the JDK version format. If invalid, it throws `IllegalArgumentException`. When input is `null`, handle `NullPointerException` per API/library contract instead of letting unvalidated input pass through.
 
-Những lỗi thường gặp:
+Common errors:
 
-1. **Hậu tố 0:** `17.0`, `17.0.0` không hợp lệ.
-2. **Tên Java 8 cũ:** `1.8.0_202` không phải chuỗi kiểu JEP 322.
-3. **Thêm tiền tố chữ tùy ý:** `v17.0.10` không tự động là một JDK version string.
-4. **Build/metadata sai cấu trúc:** `+BUILD` phải là số hợp lệ; không phải mọi chuỗi SemVer `+metadata` có thể dùng trực tiếp.
-5. **Số quá lớn/không parse được:** các phần tử có giới hạn biểu diễn của API; cần báo lỗi cấu hình thay vì ép về một số bất kỳ.
-6. **Dùng `split("\\.")` để parse mọi phần:** sẽ làm sai trường hợp có `-ea`, `+7` hoặc `-LTS`.
+1. **Trailing 0:** `17.0`, `17.0.0` are invalid.
+2. **Legacy Java 8 naming:** `1.8.0_202` is not a JEP 322-style string.
+3. **Arbitrary letter prefixes:** `v17.0.10` is not automatically a JDK version string.
+4. **Malformed build/metadata:** `+BUILD` must be a valid number; not every SemVer `+metadata` string works directly.
+5. **Overly large / unparseable numbers:** elements have API representation limits; report configuration errors instead of coercing to an arbitrary number.
+6. **Using `split("\\.")` to parse everything:** fails on `-ea`, `+7`, or `-LTS`.
 
-### 10.1. Không đổi dữ liệu không hợp lệ thành phiên bản giả
+### 10.1. Do Not Turn Invalid Data into a Fake Version
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ```java
 try {
@@ -553,13 +553,13 @@ try {
 }
 ```
 
-Đây là mảnh code giả định method trả `Runtime.Version`. Nếu lỗi cấu hình là vấn đề nghiêm trọng, fallback về `1` có thể che nguyên nhân và khiến bộ kiểm tra tương thích hành xử sai. Hãy báo rõ input nào không hợp lệ và yêu cầu cấu hình theo version scheme thực sự được chấp nhận.
+This is a snippet assuming a method returning `Runtime.Version`. If a configuration error is serious, falling back to `1` hides the cause and causes compatibility checks to misbehave. Report clearly which input was invalid and require configuration in an actually accepted version scheme.
 
-Nếu một hệ thống cần hỗ trợ cả legacy `1.8.0_202`, có thể xây **adapter chuyển đổi được kiểm thử theo quy tắc rõ ràng** hoặc dùng một version parser hỗ trợ format đó, nhưng **không** ép `Runtime.Version.parse` phải hiểu tất cả.
+If a system must support legacy `1.8.0_202` as well, build a **conversion adapter tested with explicit rules** or use a version parser supporting that format, rather than forcing `Runtime.Version.parse` to understand everything.
 
-## 11. Chương trình đầy đủ 3 — kiểm tra parse và ngưỡng tối thiểu
+## 11. Complete Program 3 — Testing Parsing and Minimum Thresholds
 
-Lưu tệp **`VersionValidationDemo.java`**:
+Save the file **`VersionValidationDemo.java`**:
 
 ```java
 import java.util.List;
@@ -619,7 +619,7 @@ javac --release 10 VersionValidationDemo.java
 java VersionValidationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 valid17Update=true
@@ -634,62 +634,62 @@ stringCompareWrong=true
 versionCompareCorrect=true
 ```
 
-### 11.1. Ý nghĩa
+### 11.1. Meaning
 
-- `valid17Update=true` vì `17.0.10+7` đúng format.
-- `valid17Ea=true` vì `17-ea+3` có pre-release và build đúng cú pháp.
-- `trailingZeroRejected=true`, `allTrailingZeroRejected=true` vì `17.0` và `17.0.0` vi phạm quy tắc `VNUM`.
-- `legacyFormatRejected=true` vì `1.8.0_202` là dạng phiên bản Java cũ, không phải một `VSTR` JDK 10+.
-- `eaBelowGa=true` vì `17-ea` có PRE, đứng trước bản `17` không có PRE.
-- `updateAboveGa=true` và `stable17=true` vì những phiên bản này không thấp hơn ngưỡng `17`.
-- Hai dòng cuối nhấn mạnh lỗi so sánh chuỗi và cách `Runtime.Version` xử lý đúng numeric components.
+- `valid17Update=true` because `17.0.10+7` is properly formatted.
+- `valid17Ea=true` because `17-ea+3` has syntactically valid pre-release and build.
+- `trailingZeroRejected=true`, `allTrailingZeroRejected=true` because `17.0` and `17.0.0` violate `VNUM` rules.
+- `legacyFormatRejected=true` because `1.8.0_202` is an old Java version format, not a JDK 10+ `VSTR`.
+- `eaBelowGa=true` because `17-ea` has PRE, sorting before `17` without PRE.
+- `updateAboveGa=true` and `stable17=true` because those versions are not below the `17` threshold.
+- The last two lines highlight the string-comparison mistake and how `Runtime.Version` handles numeric components properly.
 
-### 11.2. Khi nào dùng `minimum(...)` như ví dụ?
+### 11.2. When to Use `minimum(...)` as Shown?
 
-Hàm `minimum` là một ví dụ chính sách: kiểm tra **thứ tự release đầy đủ nhưng bỏ nhãn OPT**. Nó có thể dùng khi hệ thống có ngưỡng chính xác như `17.0.10+7` và không quan tâm chuỗi nhãn bổ sung.
+The `minimum` function is a policy example: checking **full release order while ignoring OPT labels**. It works when the system has an exact threshold such as `17.0.10+7` and does not care about extra label strings.
 
-Nhưng nếu yêu cầu **“JDK feature 17 hoặc mới hơn để dùng một Java API”**, thường việc kiểm tra:
+However, if the requirement is **"JDK feature 17 or newer to use a Java API"**, then checking:
 
 ```java
 boolean featureAtLeast17 =
         Runtime.version().feature() >= 17;
 ```
 
-lại rõ hơn vì nó nêu trực tiếp điều kiện **FEATURE**. Dù vậy, cần xét preview APIs, module có mặt hay không, policy hỗ trợ early-access, và yêu cầu thật của phần mềm: chỉ số FEATURE **không** bảo đảm mọi tính năng tùy chọn, native component hoặc capability của vendor được cài đặt.
+is clearer because it states the **FEATURE** condition directly. Still, consider preview APIs, module presence, early-access support policy, and true software requirements: the FEATURE number does **not** guarantee every optional feature, native component, or vendor capability is installed.
 
-Nếu yêu cầu **không được chạy trên early-access release của chính FEATURE đó**, cần thêm điều kiện release policy dựa trên `pre()` và so sánh ngưỡng GA tương ứng. `Runtime.version().feature() >= 17` có thể đúng trên `17-ea`, nhưng phiên bản `17-ea` đứng **trước** `17` theo `compareTo`.
+If the requirement is **not to run on an early-access release of that same FEATURE**, add a release-policy check based on `pre()` and compare against the corresponding GA threshold. `Runtime.version().feature() >= 17` can be true on `17-ea`, yet `17-ea` sorts **before** `17` under `compareTo`.
 
-## 12. `Runtime.version()` khác `Runtime.Version.parse(...)`
+## 12. `Runtime.version()` Differs from `Runtime.Version.parse(...)`
 
-`Runtime.Version.parse("17")` tạo một đối tượng đại diện cho **chuỗi được cung cấp**, không phụ thuộc JVM nào đang chạy.
+`Runtime.Version.parse("17")` creates an object representing the **supplied string**, independent of whichever JVM is running.
 
-`Runtime.version()` trả phiên bản **của runtime Java hiện tại**. Ví dụ:
+`Runtime.version()` returns the version **of the current Java runtime**. Example:
 
 ```java
 Runtime.Version actualRuntime = Runtime.version();
 System.out.println(actualRuntime.feature());
 ```
 
-Đây là mảnh code độc lập trong method. **Không hard-code stdout** vì kết quả phải phù hợp JDK thực tế của máy.
+This is a standalone code snippet inside a method. **Do not hardcode stdout** because the result must match the machine's actual JDK.
 
-Trường hợp sử dụng:
-- Feature gating có chủ đích;
-- Ghi diagnostic runtime để hỗ trợ điều tra lỗi;
-- Kiểm tra ngưỡng tối thiểu của chương trình;
-- Chọn nhánh xử lý khi thực sự phải tương thích nhiều JDK.
+Use cases:
+- Intentional feature gating;
+- Logging runtime diagnostics to aid incident investigation;
+- Checking the program's minimum threshold;
+- Selecting code paths when genuinely supporting multiple JDKs.
 
-**Lưu ý:** `javac --release 10` ảnh hưởng API/language target ở **thời điểm biên dịch**, không khiến chương trình chạy trên JDK 24 tự nhận `Runtime.version().feature() == 10`. Biên dịch target 10 và runtime thực tế là hai thứ khác nhau.
+**Note:** `javac --release 10` affects the API/language target at **compile time**; it does not make a program running on JDK 24 report `Runtime.version().feature() == 10`. Compilation target 10 and actual runtime are two separate things.
 
-Cần phân biệt:
-- **Build target:** phiên bản ngôn ngữ/API được công cụ biên dịch cho phép.
-- **Runtime version:** JVM thực tế chạy bytecode.
-- **Dependency requirements:** thư viện/module bên ngoài cần phiên bản và capability cụ thể.
+Distinguish:
+- **Build target:** language/API version permitted by the compiler.
+- **Runtime version:** actual JVM executing the bytecode.
+- **Dependency requirements:** external libraries/modules requiring specific versions and capabilities.
 
-Đừng dùng một trong ba thông tin để suy ra hai thông tin còn lại mà không kiểm tra.
+Do not use any one of the three to infer the other two without verification.
 
-## 13. Sắp xếp phiên bản và chọn bản mới nhất
+## 13. Sorting Versions and Selecting the Latest
 
-`Runtime.Version` implements `Comparable<Runtime.Version>`, do đó có thể dùng:
+`Runtime.Version` implements `Comparable<Runtime.Version>`, so you can use:
 
 ```java
 var versions = new java.util.ArrayList<Runtime.Version>();
@@ -700,64 +700,64 @@ versions.add(Runtime.Version.parse("17-ea"));
 versions.sort(java.util.Comparator.naturalOrder());
 ```
 
-Đây là mảnh code trong phương thức. Danh sách theo comparator tự nhiên sẽ là `[17-ea, 17.0.2, 17.0.10]`, vì `PRE` và UPDATE được so sánh đúng thứ tự.
+This is a snippet inside a method. Under the natural comparator, the list becomes `[17-ea, 17.0.2, 17.0.10]`, because `PRE` and UPDATE are compared in the proper order.
 
-Khi muốn lấy phần tử cuối của danh sách đã sắp xếp, cần làm rõ “mới nhất” là:
-- Lớn nhất theo **version ordering**;
-- Hay **bản có bản vá bảo mật được backport mới nhất**;
-- Hay **bản được vendor hỗ trợ**;
-- Hay **build mới nhất của cùng nhánh LTS**.
+When grabbing the last element of the sorted list, clarify what "latest" means:
+- Greatest by **version ordering**;
+- Or **the version with the newest backported security patches**;
+- Or **a vendor-supported release**;
+- Or **the newest build on the same LTS branch**.
 
-`compareTo` chỉ trả lời câu hỏi thứ nhất. Nó **không** đọc dữ liệu bảo mật, ngày phát hành thật, chính sách vendor hoặc trạng thái support.
+`compareTo` only answers the first question. It **does not** read security data, actual release dates, vendor policies, or support status.
 
-### 13.1. Lưu ý comparator trong Map/Set
+### 13.1. Comparator Notes in Map/Set
 
-`TreeSet<Runtime.Version>` dùng comparator để xác định phần tử trùng. Nếu dùng:
+`TreeSet<Runtime.Version>` uses its comparator to determine duplicate elements. If you use:
 
 ```java
 var set = new java.util.TreeSet<Runtime.Version>(
         Runtime.Version::compareToIgnoreOptional);
 ```
 
-hai phiên bản chỉ khác OPT có thể bị coi là một. Đối với `TreeMap` cũng vậy: key mà comparator trả 0 được xem là key tương đương, có nguy cơ ghi đè bản ghi.
+two versions differing only in OPT may be treated as one. The same holds for `TreeMap`: keys for which the comparator returns 0 are considered equivalent keys, risking overwriting entries.
 
-Nếu cần vừa giữ tất cả vendor builds vừa nhóm theo VNUM/PRE/BUILD:
-- Giữ full version làm key chính;
-- Dùng một **group key** riêng cho policy bỏ OPT;
-- Hoặc dùng cấu trúc `Map<GroupKey, List<BuildInfo>>` theo domain.
+If you need both to preserve all vendor builds and to group by VNUM/PRE/BUILD:
+- Keep the full version as the primary key;
+- Use a separate **group key** for the ignore-OPT policy;
+- Or use a domain-appropriate `Map<GroupKey, List<BuildInfo>>` structure.
 
-Đừng dựa vào thứ tự thêm ngẫu nhiên để chọn một bản đại diện. Nếu cần một bản duy nhất, hãy xác định policy ưu tiên vendor/build rõ ràng.
+Do not rely on arbitrary insertion order to pick a representative. If a single version is needed, define an explicit vendor/build priority policy.
 
-### 13.2. Không lấy `compareTo` làm ID định danh nhà cung cấp
+### 13.2. Do Not Use `compareTo` as a Vendor Identification ID
 
-Hai binary cùng version number/build string vẫn có thể được đóng gói bởi các nhà cung cấp khác nhau và có thành phần khác nhau. `Runtime.Version` không chứa đầy đủ mọi metadata về vendor, hệ điều hành, kiến trúc, flag biên dịch hoặc module. Khi quản lý cài đặt, hãy dùng thêm những thông tin cần thiết; version ordering chỉ là một phần của identity.
+Two binaries with identical version number/build strings can still be packaged by different vendors and contain different components. `Runtime.Version` does not hold all metadata about vendor, OS, architecture, build flags, or modules. When managing installations, record the additional necessary info; version ordering is only one piece of identity.
 
-## 14. Vì sao SemVer không hoàn toàn giống Java Runtime.Version?
+## 14. Why Is SemVer Not Completely Identical to Java Runtime.Version?
 
-Mặc dù cả hai có các thành phần số, pre-release và metadata, **quy tắc không hoàn toàn giống nhau**:
+Even though both have numeric parts, pre-release, and metadata, **the rules are not completely identical**:
 
-| Nội dung | `Runtime.Version` cho JDK | SemVer 2.0 |
+| Aspect | `Runtime.Version` for JDK | SemVer 2.0 |
 |---|---|---|
-| Các số chính | `FEATURE.INTERIM.UPDATE.PATCH` và có thể hơn bốn thành phần | `MAJOR.MINOR.PATCH` |
-| Số 0 cuối | Không cho `17.0`, `17.0.0` là `VNUM` hợp lệ | SemVer cần đủ ba số chính, ví dụ `17.0.0` |
-| Pre-release | PRE là một identifier; số so sánh numeric, số nhỏ hơn nonnumeric | Có dãy dot-separated pre-release identifiers với quy tắc riêng |
-| Build | `+BUILD` là **số** và được so sánh trong `compareTo` | Build metadata sau `+` không ảnh hưởng precedence |
-| Optional metadata | `$OPT` có thể theo sau build hoặc ở dạng `+-OPT` | Build metadata khác theo cú pháp và semantics |
-| Mục tiêu | Version strings của Java SE/JDK | Versioning sản phẩm/phần mềm theo SemVer |
+| Main numbers | `FEATURE.INTERIM.UPDATE.PATCH` and possibly more than four components | `MAJOR.MINOR.PATCH` |
+| Trailing zeros | Disallows `17.0`, `17.0.0` as valid `VNUM` | SemVer requires all three main numbers, e.g., `17.0.0` |
+| Pre-release | PRE is a single identifier; numeric compares numerically, numeric < non-numeric | Has dot-separated pre-release identifiers with distinct rules |
+| Build | `+BUILD` is **numeric** and compared in `compareTo` | Build metadata after `+` does not affect precedence |
+| Optional metadata | `$OPT` can follow build or take form `+-OPT` | Build metadata differs in syntax and semantics |
+| Purpose | Java SE/JDK version strings | Product/software versioning under SemVer |
 
-Vì vậy không nên parse mọi chuỗi `"1.2.3-rc.1+meta"` bằng `Runtime.Version.parse` hoặc lấy comparator này áp dụng cho dependency versions tùy ý.
+Therefore, you should not parse arbitrary `"1.2.3-rc.1+meta"` strings with `Runtime.Version.parse` or apply this comparator to arbitrary dependency versions.
 
-Đặc biệt, trong SemVer `1.2.3+build.7` và `1.2.3+build.8` có **precedence như nhau**. Trong `Runtime.Version`, `17+7` và `17+8` **khác thứ tự**, vì BUILD là số được so sánh.
+In particular, in SemVer `1.2.3+build.7` and `1.2.3+build.8` have **equal precedence**. In `Runtime.Version`, `17+7` and `17+8` **have different ordering**, because BUILD is a compared number.
 
-**Đúng công cụ cho đúng hệ phiên bản:** dùng `Runtime.Version` cho chuỗi JDK theo chuẩn, dùng comparator/version library được định nghĩa cho Maven/Gradle/SemVer hoặc hệ sản phẩm khi đó mới là yêu cầu.
+**Right tool for the right version scheme:** use `Runtime.Version` for standard JDK strings, and use the comparator/version library defined for Maven/Gradle/SemVer or product versioning when that is the requirement.
 
-## 15. Các vấn đề biên cần kiểm tra
+## 15. Edge Cases to Verify
 
-### 15.1. `null` và ngoại lệ
+### 15.1. `null` and Exceptions
 
-`compareTo(null)` hoặc `compareToIgnoreOptional(null)` ném `NullPointerException` theo Javadoc. Không coi null là một phiên bản thấp nhất hoặc chuỗi rỗng trừ khi ứng dụng đã định nghĩa quy tắc rõ ràng.
+`compareTo(null)` or `compareToIgnoreOptional(null)` throws `NullPointerException` per Javadoc. Do not treat null as a lowest version or empty string unless the application has defined an explicit rule.
 
-Ví dụ trong method:
+Example inside a method:
 
 ```java
 Runtime.Version current = Runtime.version();
@@ -768,67 +768,67 @@ boolean compatible =
         current.compareToIgnoreOptional(requiredVersion) >= 0;
 ```
 
-Đây là mảnh code giả định `requiredVersion` kiểu `Runtime.Version`. Việc validate input trước khi gọi giúp thông điệp nghiệp vụ rõ ràng hơn.
+This snippet assumes `requiredVersion` is of type `Runtime.Version`. Validating inputs before calling yields clearer business error messages.
 
-### 15.2. Giá trị trả về của `compareTo()`
+### 15.2. Return Value of `compareTo()`
 
-Đừng viết:
+Do not write:
 
 ```java
 if (a.compareTo(b) == 1) {
-    // Sai khi coi +1 là mọi trường hợp "greater".
+    // Wrong if assuming +1 covers every "greater" case.
 }
 ```
 
-Thay bằng:
+Replace with:
 
 ```java
 if (a.compareTo(b) > 0) {
-    // a đứng sau b theo version ordering.
+    // a comes after b under version ordering.
 }
 ```
 
-Các mảnh code giả định `a`, `b` là `Runtime.Version`. Nếu cần số cố định cho test/demo, `Integer.signum(a.compareTo(b))`.
+These snippets assume `a` and `b` are `Runtime.Version`. If you need a fixed number for tests/demos, use `Integer.signum(a.compareTo(b))`.
 
-### 15.3. Bản pre-release không phải GA
+### 15.3. Pre-Release Is Not GA
 
-`17-ea` nhỏ hơn `17`, dù cả hai có `feature() == 17`. Nếu hệ thống không cho phép EA, hãy kiểm tra `pre()` hoặc dùng phép so sánh với bản GA ngưỡng theo policy.
+`17-ea` is less than `17`, even though both have `feature() == 17`. If the system disallows EA, check `pre()` or compare against the policy's GA threshold.
 
-### 15.4. Build number là con số, không phải bản cập nhật bảo mật
+### 15.4. Build Number Is a Number, Not a Security Update
 
-`17+40` không tự động “an toàn hơn” `17.0.10+7`, chỉ vì build 40 lớn hơn 7. `VNUM` được so sánh trước. Build number thường mô tả build trong một chuỗi phát hành; đánh giá CVE/backport/security patches đòi hỏi dữ liệu vendor/distribution riêng.
+`17+40` is not automatically "safer than" `17.0.10+7` merely because build 40 is larger than 7. `VNUM` is compared first. Build numbers typically describe builds within a release series; assessing CVEs, backports, and security patches requires separate vendor/distribution data.
 
-### 15.5. `LTS` và các chuỗi OPT không phải phép xác minh support
+### 15.5. `LTS` and OPT Strings Are Not Support Verification
 
-`optional().orElse("none")` có thể trả `LTS`. Nhưng không dùng riêng chuỗi đó để quyết định hợp đồng hỗ trợ, cấp giấy phép hoặc tần suất cập nhật, vì vendor có thể áp dụng cách ghi metadata khác nhau.
+`optional().orElse("none")` may return `LTS`. Do not rely on that string alone to determine support contracts, licensing, or update cadence, as vendors may format metadata differently.
 
-### 15.6. Version là value-based class
+### 15.6. Version Is a Value-Based Class
 
-`Runtime.Version` được Javadoc mô tả là **value-based**. Không dùng identity-sensitive operations như `==` để thay `equals`, không đồng bộ `synchronized(version)` và không dựa vào `System.identityHashCode(version)`. Sử dụng các phép so sánh/equality do API cung cấp.
+`Runtime.Version` is described in the Javadoc as **value-based**. Do not use identity-sensitive operations like `==` in place of `equals`, do not synchronize with `synchronized(version)`, and do not rely on `System.identityHashCode(version)`. Use the comparison/equality methods provided by the API.
 
-## 16. Kiểm thử các quy tắc so sánh
+## 16. Testing the Comparison Rules
 
-Một bộ test phù hợp cần cover **mọi tầng ưu tiên**:
+A proper test suite should cover **every precedence tier**:
 
-| Trường hợp | Điều cần assert |
+| Case | What to Assert |
 |---|---|
-| Numeric update `17.0.2` vs `17.0.10` | Kết quả âm |
-| PRE vs GA `17-ea` vs `17` | Kết quả âm |
-| PRE numeric `17-2` vs `17-10` | Kết quả âm |
-| PRE numeric vs alpha `17-10` vs `17-ea` | Kết quả âm |
+| Numeric update `17.0.2` vs `17.0.10` | Negative result |
+| PRE vs GA `17-ea` vs `17` | Negative result |
+| PRE numeric `17-2` vs `17-10` | Negative result |
+| PRE numeric vs alpha `17-10` vs `17-ea` | Negative result |
 | BUILD absent vs present | `17 < 17+1` |
 | OPT absent vs present | `17+1 < 17+1-LTS` |
 | VNUM dominates build | `17.0.1 > 17+999` |
-| Full vs ignore OPT | Một phép khác 0, một phép bằng 0 |
-| `equals` vs `equalsIgnoreOptional` | Khác nhau khi chỉ OPT khác |
-| Invalid trailing zeros | `parse("17.0")` ném `IllegalArgumentException` |
-| Legacy format | `parse("1.8.0_202")` bị từ chối |
-| Null compare | `compareTo(null)` ném `NullPointerException` |
-| Sorted collection | Comparator bỏ OPT có thể thu gọn key |
+| Full vs ignore OPT | One non-zero, one zero |
+| `equals` vs `equalsIgnoreOptional` | Differ when only OPT differs |
+| Invalid trailing zeros | `parse("17.0")` throws `IllegalArgumentException` |
+| Legacy format | `parse("1.8.0_202")` is rejected |
+| Null compare | `compareTo(null)` throws `NullPointerException` |
+| Sorted collection | Ignore-OPT comparator can collapse keys |
 
-### 16.1. Test Java thuần, không cần JUnit
+### 16.1. Pure Java Tests, Without JUnit
 
-Ví dụ method kiểm tra dấu (mảnh code trong class):
+Example sign-checking method (snippet inside a class):
 
 ```java
 static void assertLess(String a, String b) {
@@ -840,7 +840,7 @@ static void assertLess(String a, String b) {
 }
 ```
 
-Gọi:
+Calls:
 
 ```java
 assertLess("17.0.2", "17.0.10");
@@ -848,160 +848,160 @@ assertLess("17-ea", "17");
 assertLess("17+1", "17+1-LTS");
 ```
 
-Đây là mảnh code cần đặt trong class cùng method; không phải file độc lập. Với JUnit 5, có thể sử dụng `assertTrue(left.compareTo(right) < 0)`, `assertEquals(0, left.compareToIgnoreOptional(right))`, hoặc `assertThrows(IllegalArgumentException.class, () -> Runtime.Version.parse("17.0"))`.
+This is a snippet to place inside a class along with the method; not a standalone file. With JUnit 5, you can use `assertTrue(left.compareTo(right) < 0)`, `assertEquals(0, left.compareToIgnoreOptional(right))`, or `assertThrows(IllegalArgumentException.class, () -> Runtime.Version.parse("17.0"))`.
 
-Đừng kiểm tra **nguyên chuỗi message** của exception mặc định, vì đó không phải phần bắt buộc giữ nguyên qua mọi bản JDK.
+Do not assert **the exact message string** of default exceptions, as that is not guaranteed to remain unchanged across all JDK releases.
 
-### 16.2. Kiểm tra comparator có tính nhất quán
+### 16.2. Testing Comparator Consistency
 
-Nếu tự viết comparator để ưu tiên nhãn vendor, pre-release hoặc capability, cần kiểm thử:
-- Tính phản đối xứng của dấu;
-- Tính bắc cầu;
-- Quy tắc nhận diện bản bằng nhau;
-- Không phụ thuộc dữ liệu mutable;
-- Có hay không nhất quán với `equals` nếu dùng trong sorted set/map.
+If you write a custom comparator prioritizing vendor labels, pre-releases, or capabilities, test:
+- Antisymmetry of sign;
+- Transitivity;
+- Equivalence rules;
+- No reliance on mutable data;
+- Whether or not it is consistent with `equals` if used in sorted sets/maps.
 
-Nếu comparator trả 0 cho hai object mà `equals` thấy khác, hãy chấp nhận có chủ đích hệ quả trong `TreeSet/TreeMap`, hoặc dùng một key khác.
+If a comparator returns 0 for two objects that `equals` distinguishes, intentionally accept the effect in `TreeSet/TreeMap` or use a different key.
 
-## 17. Lỗi phổ biến và cách sửa
+## 17. Common Mistakes and Fixes
 
-| Lỗi | Cách làm đúng |
+| Mistake | Correct Practice |
 |---|---|
-| So sánh `String.compareTo` với `"17.0.10"` và `"17.0.2"` | Parse và dùng `Runtime.Version.compareTo` |
-| Nghĩ `compareTo` chỉ trả `-1/0/1` | Kiểm tra `<0`/`==0`/`>0` hoặc dùng `Integer.signum` |
-| Cho rằng `17-ea` bằng `17` do cùng FEATURE | PRE đứng trước GA; so sánh đầy đủ |
-| Cho rằng PRE numeric `10` nhỏ hơn `2` do chữ cái | PRE toàn chữ số so sánh numerically |
-| Nghĩ `+BUILD` không tham gia thứ tự như SemVer | BUILD được so sánh, sau VNUM và PRE |
-| Nghĩ `compareToIgnoreOptional` bỏ cả BUILD | Chỉ bỏ OPT, vẫn so sánh BUILD |
-| Nghĩ `17.0` hoặc `17.0.0` là định dạng hợp lệ | Không. VNUM không cho zero cuối |
-| Parse `1.8.0_202` như Java10+ VSTR | Cần adapter hoặc parser riêng cho legacy version |
-| Dùng `major()/minor()/security()` cho code mới | Dùng `feature()/interim()/update()/patch()` |
-| Để `TreeSet` bỏ OPT mà không nhận ra số lượng giảm | Chọn comparator/key theo policy rõ ràng |
-| Dùng `equalsIgnoreOptional` nhưng trông chờ `HashSet` cũng bỏ OPT | Hash-based collection dùng `equals/hashCode` đầy đủ |
-| Coi `LTS` trong OPT là bảo đảm hỗ trợ thực tế | Xác minh vendor/support policy ngoài chuỗi |
-| Dùng `feature() >= 17` rồi cho rằng đó nhất định là GA | Cần xem `pre()` nếu yêu cầu không cho EA |
-| Coi số BUILD lớn hơn là patch bảo mật mới hơn | So đúng VNUM trước, bảo mật cần dữ liệu riêng |
-| Dùng `Runtime.Version` cho SemVer bất kỳ | Chọn parser/comparator đúng version scheme |
-| Dùng `==` với Runtime.Version | Value-based class; dùng `equals` hoặc comparator |
-| Gọi `Runtime.version()` và kỳ vọng phụ thuộc `javac --release` | Nó là version của JVM **đang chạy**, không phải target biên dịch |
+| Comparing `"17.0.10"` and `"17.0.2"` with `String.compareTo` | Parse and use `Runtime.Version.compareTo` |
+| Thinking `compareTo` only returns `-1/0/1` | Check `<0`/`==0`/`>0` or use `Integer.signum` |
+| Assuming `17-ea` equals `17` due to same FEATURE | PRE comes before GA; do a full comparison |
+| Thinking numeric PRE `10` is less than `2` alphabetically | All-digit PRE compares numerically |
+| Thinking `+BUILD` does not affect order like SemVer | BUILD is compared, after VNUM and PRE |
+| Thinking `compareToIgnoreOptional` ignores BUILD too | Only ignores OPT; still compares BUILD |
+| Thinking `17.0` or `17.0.0` is valid format | No. VNUM forbids trailing zeros |
+| Parsing `1.8.0_202` as Java 10+ VSTR | Need an adapter or dedicated parser for legacy versions |
+| Using `major()/minor()/security()` in new code | Use `feature()/interim()/update()/patch()` |
+| Putting ignore-OPT in `TreeSet` without noticing count drops | Choose comparator/key per explicit policy |
+| Using `equalsIgnoreOptional` expecting `HashSet` to ignore OPT too | Hash-based collections use full `equals/hashCode` |
+| Treating `LTS` in OPT as guaranteed real support | Verify vendor/support policy outside the string |
+| Using `feature() >= 17` and assuming it is definitely GA | Check `pre()` if EA is disallowed |
+| Treating a higher BUILD number as a newer security patch | Compare VNUM first; security requires separate data |
+| Using `Runtime.Version` for arbitrary SemVer | Pick parser/comparator matching the version scheme |
+| Using `==` with `Runtime.Version` | Value-based class; use `equals` or comparator |
+| Calling `Runtime.version()` expecting it to depend on `javac --release` | It is the **running** JVM version, not compile target |
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-- [ ] Dữ liệu thực sự là chuỗi phiên bản JDK/Java SE theo JEP 322?
-- [ ] Có dùng `Runtime.Version.parse` thay vì so sánh String thuần?
-- [ ] Có xử lý `IllegalArgumentException` cho input sai format?
-- [ ] Có kiểm tra null nếu dữ liệu đến từ cấu hình/HTTP?
-- [ ] Đã phân biệt FEATURE, INTERIM, UPDATE, PATCH và các phần build?
-- [ ] Đã tránh accessor deprecated `major/minor/security`?
-- [ ] Có hiểu `PRE` đứng trước bản không PRE?
-- [ ] Có dùng numeric ordering cho dãy số và numeric PRE?
-- [ ] BUILD được so sánh sau PRE chứ không bị bỏ qua?
-- [ ] Nếu dùng `compareToIgnoreOptional`, đã ghi rõ chỉ bỏ phần OPT?
-- [ ] Nếu làm key trong `TreeSet`/`TreeMap`, comparator có làm các bản khác vendor trở thành trùng?
-- [ ] Có khớp chính sách equality với comparator đã chọn?
-- [ ] Nếu cần kiểm tra ngưỡng FEATURE, có phù hợp hơn khi dùng `feature()`?
-- [ ] Có kiểm tra early-access khi policy yêu cầu GA?
-- [ ] Có phân biệt bản runtime thực tế với build target và phiên bản đã parse từ file?
-- [ ] Có dựa nhầm vào nhãn `LTS` để khẳng định support/security?
-- [ ] Các test có bao gồm trailing zero, pre-release, build, optional và thứ tự numeric?
+- [ ] Is the data truly a JDK/Java SE version string under JEP 322?
+- [ ] Is `Runtime.Version.parse` used instead of plain String comparison?
+- [ ] Is `IllegalArgumentException` handled for malformed input?
+- [ ] Is null checked if data comes from config/HTTP?
+- [ ] Are FEATURE, INTERIM, UPDATE, PATCH, and build parts distinguished?
+- [ ] Are deprecated accessors `major/minor/security` avoided?
+- [ ] Is it understood that `PRE` precedes non-PRE releases?
+- [ ] Is numeric ordering used for numeric sequences and numeric PRE?
+- [ ] Is BUILD compared after PRE rather than ignored?
+- [ ] When using `compareToIgnoreOptional`, is it explicitly noted that only OPT is ignored?
+- [ ] When used as keys in `TreeSet`/`TreeMap`, could the comparator merge builds from different vendors?
+- [ ] Does the equality policy match the chosen comparator?
+- [ ] If checking a FEATURE threshold, is `feature()` clearer and more appropriate?
+- [ ] Is early-access checked when policy requires GA?
+- [ ] Is the actual runtime version distinguished from build target and config-parsed versions?
+- [ ] Is reliance on the `LTS` label to assert support/security avoided?
+- [ ] Do tests cover trailing zeros, pre-release, build, optional, and numeric ordering?
 
-Gợi ý review có cơ sở:
+Constructive review suggestion:
 
-> “Logic đang so sánh `String`, nên `17.0.10` có thể bị xếp thấp hơn `17.0.2`. Hãy dùng `Runtime.Version.parse` và `compareTo`; nếu muốn không tính nhãn vendor trong OPT thì dùng `compareToIgnoreOptional` có chủ đích.”
+> "This logic compares `String`s, so `17.0.10` can rank lower than `17.0.2`. Use `Runtime.Version.parse` and `compareTo`; if you want to disregard vendor labels in OPT, use `compareToIgnoreOptional` deliberately."
 
-Một nhận xét khác:
+Another comment:
 
-> “`compareToIgnoreOptional` được dùng trong `TreeSet`, nên hai JDK chỉ khác `-LTS`/`-Vendor` sẽ bị coi là cùng key. Nếu cần theo dõi cả hai build, nên giữ comparator đầy đủ hoặc bổ sung key vendor.”
+> "`compareToIgnoreOptional` is used in `TreeSet`, so two JDKs differing only by `-LTS`/`-Vendor` will be treated as the same key. If both builds must be tracked, keep the full comparator or add a vendor key."
 
-Không nên đề xuất:
+Avoid suggesting:
 
-> “Cứ cắt chuỗi tại dấu cộng rồi so sánh lexicographically cho đơn giản.”
+> "Just split the string at the plus sign and compare lexicographically for simplicity."
 
-Cách đó bỏ BUILD, dễ hiểu nhầm PRE và làm sai numeric ordering.
+That drops BUILD, misinterprets PRE, and breaks numeric ordering.
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-**Câu 1.** `"17.0.10".compareTo("17.0.2")` và `Runtime.Version.compareTo` cho cùng hướng kết quả không?
+**Question 1.** Do `"17.0.10".compareTo("17.0.2")` and `Runtime.Version.compareTo` give the same direction?
 
-**Đáp án:** Không. So sánh chuỗi có thể cho `17.0.10 < 17.0.2`, còn version ordering đúng là `17.0.10 > 17.0.2`.
+**Answer:** No. String comparison gives `17.0.10 < 17.0.2`, whereas proper version ordering is `17.0.10 > 17.0.2`.
 
-**Câu 2.** `17-ea` hay `17` lớn hơn?
+**Question 2.** Which is greater: `17-ea` or `17`?
 
-**Đáp án:** `17` lớn hơn vì bản không PRE đứng sau bản có PRE.
+**Answer:** `17` is greater because a version without PRE comes after a version with PRE.
 
-**Câu 3.** `17-2` hay `17-10` lớn hơn?
+**Question 3.** Which is greater: `17-2` or `17-10`?
 
-**Đáp án:** `17-10` lớn hơn vì PRE toàn chữ số so sánh theo số.
+**Answer:** `17-10` is greater because all-digit PREs are compared numerically.
 
-**Câu 4.** `17-10` hay `17-ea` lớn hơn?
+**Question 4.** Which is greater: `17-10` or `17-ea`?
 
-**Đáp án:** `17-ea` lớn hơn vì PRE dạng số được coi nhỏ hơn PRE dạng không phải số.
+**Answer:** `17-ea` is greater because numeric PRE is considered smaller than non-numeric PRE.
 
-**Câu 5.** `17` hay `17+1` lớn hơn theo `compareTo`?
+**Question 5.** Which is greater under `compareTo`: `17` or `17+1`?
 
-**Đáp án:** `17+1` lớn hơn; bản có BUILD đứng sau bản không BUILD khi VNUM/PRE bằng nhau.
+**Answer:** `17+1` is greater; a version with BUILD comes after one without BUILD when VNUM/PRE match.
 
-**Câu 6.** `17.0.1` hay `17+999` lớn hơn?
+**Question 6.** Which is greater: `17.0.1` or `17+999`?
 
-**Đáp án:** `17.0.1` lớn hơn. `VNUM` được so sánh trước BUILD.
+**Answer:** `17.0.1` is greater. `VNUM` is compared before BUILD.
 
-**Câu 7.** `17+7-LTS` và `17+7-Vendor` có bằng nhau theo `compareToIgnoreOptional` không?
+**Question 7.** Are `17+7-LTS` and `17+7-Vendor` equal under `compareToIgnoreOptional`?
 
-**Đáp án:** Có, kết quả bằng 0 vì chỉ khác OPT. Theo `compareTo` đầy đủ thì khác.
+**Answer:** Yes, the result is 0 because only OPT differs. Under full `compareTo`, they differ.
 
-**Câu 8.** Nếu `17+7-LTS` và `17+8-LTS` khác BUILD, `compareToIgnoreOptional` có trả 0 không?
+**Question 8.** If `17+7-LTS` and `17+8-LTS` differ in BUILD, does `compareToIgnoreOptional` return 0?
 
-**Đáp án:** Không. Nó **vẫn** xét BUILD.
+**Answer:** No. It **still** evaluates BUILD.
 
-**Câu 9.** `Runtime.Version.parse("17.0")` hợp lệ không?
+**Question 9.** Is `Runtime.Version.parse("17.0")` valid?
 
-**Đáp án:** Không, vì version number không được có trailing zero element.
+**Answer:** No, because a version number cannot have a trailing zero element.
 
-**Câu 10.** `Runtime.Version.parse("1.8.0_202")` có dùng được để so bản Java 8 theo chuẩn JDK 10 không?
+**Question 10.** Can `Runtime.Version.parse("1.8.0_202")` be used to compare Java 8 versions under JDK 10 rules?
 
-**Đáp án:** Không. Đây là chuỗi kiểu cũ; cần adapter/version parser có hợp đồng riêng.
+**Answer:** No. That is a legacy-style string; you need an adapter or version parser with its own contract.
 
-**Câu 11.** `Runtime.Version.parse("17.0.10+7-LTS").update()` trả gì?
+**Question 11.** What does `Runtime.Version.parse("17.0.10+7-LTS").update()` return?
 
-**Đáp án:** `10`.
+**Answer:** `10`.
 
-**Câu 12.** `Runtime.Version.parse("17.0.10+7-LTS").patch()` trả gì?
+**Question 12.** What does `Runtime.Version.parse("17.0.10+7-LTS").patch()` return?
 
-**Đáp án:** `0` vì PATCH vắng mặt.
+**Answer:** `0` because PATCH is absent.
 
-**Câu 13.** Vì sao `TreeSet` dùng `Runtime.Version::compareToIgnoreOptional` có thể giảm số phần tử?
+**Question 13.** Why can a `TreeSet` using `Runtime.Version::compareToIgnoreOptional` reduce the element count?
 
-**Đáp án:** Vì comparator trả 0 cho các phiên bản chỉ khác OPT và `TreeSet` coi chúng là cùng một phần tử.
+**Answer:** Because the comparator returns 0 for versions differing only in OPT and `TreeSet` treats them as the same element.
 
-**Câu 14.** `equalsIgnoreOptional` có làm `HashSet` tự bỏ nhãn vendor không?
+**Question 14.** Does `equalsIgnoreOptional` make `HashSet` automatically ignore vendor labels?
 
-**Đáp án:** Không; `HashSet` dựa trên `equals/hashCode` mặc định của key.
+**Answer:** No; `HashSet` relies on the key's default `equals/hashCode`.
 
-**Câu 15.** `Runtime.version()` có phụ thuộc vào giá trị truyền cho `javac --release` lúc compile không?
+**Question 15.** Does `Runtime.version()` depend on the value passed to `javac --release` at compile time?
 
-**Đáp án:** Nó trả version của runtime đang chạy, không phải của build target.
+**Answer:** It returns the version of the running runtime, not the build target.
 
-**Câu 16.** Nếu muốn đảm bảo FEATURE ít nhất 17, dùng `current.feature() >= 17` có đủ để chắc chắn GA không?
+**Question 16.** To ensure FEATURE is at least 17, is `current.feature() >= 17` enough to guarantee GA?
 
-**Đáp án:** Chưa. Nếu policy cấm early access, cần xem `pre()` hoặc chính sách so sánh với bản GA.
+**Answer:** Not yet. If policy forbids early access, check `pre()` or compare against the GA release.
 
-**Câu 17.** `LTS` trong OPT có chứng minh bản đó được vendor hỗ trợ trong một khoảng thời gian cụ thể không?
+**Question 17.** Does `LTS` in OPT prove a release is supported by the vendor for a specific period?
 
-**Đáp án:** Không. Đây là metadata; cần kiểm tra thông tin hỗ trợ của vendor/distribution.
+**Answer:** No. It is metadata; verify support information from the vendor/distribution.
 
-**Câu 18.** Có nên dùng `Runtime.Version` để so sánh `1.2.3-rc.1+meta` theo SemVer 2.0 không?
+**Question 18.** Should `Runtime.Version` be used to compare `1.2.3-rc.1+meta` under SemVer 2.0?
 
-**Đáp án:** Không mặc định. Version scheme và comparator của Java JDK khác SemVer; dùng công cụ đúng scheme.
+**Answer:** Not by default. Java JDK version schemes and comparators differ from SemVer; use a tool matching the scheme.
 
-## 20. Tài liệu chính thức
+## 20. Official Documentation
 
-- [Oracle JDK 10 — `Runtime.Version`](https://docs.oracle.com/javase/10/docs/api/java/lang/Runtime.Version.html): class, cú pháp phiên bản, toàn bộ thứ tự `compareTo`, `compareToIgnoreOptional`, equality và ý nghĩa các thành phần.
-- [Oracle Java SE 21 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.Version.html): xác nhận các API và semantics còn áp dụng trong Java hiện đại.
-- [OpenJDK JEP 223 — New Version-String Scheme](https://openjdk.org/jeps/223): cơ sở mô hình version strings được đưa vào từ Java 9.
-- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình FEATURE/INTERIM/UPDATE/PATCH của Java 10 và cách so sánh, naming accessors.
-- [Oracle Java SE 21 — `Runtime`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html): `Runtime.version()` lấy phiên bản Java Runtime đang chạy.
-- [Oracle Java SE 21 — `Comparable`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Comparable.html): hợp đồng dấu của `compareTo` và tính nhất quán với equality.
-- [Oracle Java SE 21 — `TreeSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html): tác động của comparator đến tính duy nhất của phần tử.
-- [Semantic Versioning 2.0.0](https://semver.org/): chuẩn so sánh phiên bản sản phẩm cần phân biệt với JDK version scheme.
+- [Oracle JDK 10 — `Runtime.Version`](https://docs.oracle.com/javase/10/docs/api/java/lang/Runtime.Version.html): class, version syntax, full `compareTo` ordering, `compareToIgnoreOptional`, equality, and component meanings.
+- [Oracle Java SE 21 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.Version.html): confirms the APIs and semantics remain applicable in modern Java.
+- [OpenJDK JEP 223 — New Version-String Scheme](https://openjdk.org/jeps/223): foundation of the version-string model introduced in Java 9.
+- [OpenJDK JEP 322 — Time-Based Release Versioning](https://openjdk.org/jeps/322): Java 10's FEATURE/INTERIM/UPDATE/PATCH model, comparison, and accessor naming.
+- [Oracle Java SE 21 — `Runtime`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html): `Runtime.version()` to obtain the running Java Runtime version.
+- [Oracle Java SE 21 — `Comparable`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Comparable.html): sign contract of `compareTo` and consistency with equality.
+- [Oracle Java SE 21 — `TreeSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html): impact of the comparator on element uniqueness.
+- [Semantic Versioning 2.0.0](https://semver.org/): software versioning standard to distinguish from the JDK version scheme.
 
-**Ghi nhớ:** `Runtime.Version.compareTo()` so sánh **VNUM → PRE → BUILD → OPT**, không so sánh chuỗi Java theo ký tự. `compareToIgnoreOptional()` **chỉ bỏ qua OPT**, không bỏ BUILD. Trong Java 10+, nên đọc `feature()/interim()/update()/patch()` thay cho accessor deprecated. Khi sử dụng sorted collections, ngưỡng tương thích hoặc metadata vendor, hãy chọn rõ chính sách so sánh và viết test cho các trường hợp biên; **version ordering không tự xác nhận bảo mật, hỗ trợ LTS hay tương thích thực tế**.
+**Takeaway:** `Runtime.Version.compareTo()` compares **VNUM → PRE → BUILD → OPT**, rather than comparing Java strings character by character. `compareToIgnoreOptional()` **only ignores OPT**, not BUILD. In Java 10+, read `feature()/interim()/update()/patch()` instead of deprecated accessors. When using sorted collections, compatibility thresholds, or vendor metadata, choose your comparison policy explicitly and write tests for edge cases; **version ordering does not by itself verify security, LTS support, or real-world compatibility**.

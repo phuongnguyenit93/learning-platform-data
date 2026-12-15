@@ -1,26 +1,26 @@
-# DiagnosticCollector và thông tin lỗi, cảnh báo trong Java Compiler API
+# DiagnosticCollector and Error and Warning Information in the Java Compiler API
 
-`javax.tools.DiagnosticCollector<S>` là một lớp chuẩn của Java Compiler API để **thu thập lỗi, cảnh báo và các thông báo chẩn đoán thành dữ liệu có cấu trúc**. API này xuất hiện từ Java 6 nhưng vẫn được hỗ trợ và sử dụng trên Java 17+.
+`javax.tools.DiagnosticCollector<S>` is a standard class of the Java Compiler API for **collecting errors, warnings, and diagnostic messages as structured data**. This API was introduced in Java 6 and remains supported and used on Java 17+.
 
-Khi ứng dụng gọi compiler bằng `JavaCompiler`, kết quả không chỉ là một chuỗi log từ terminal. Mỗi `Diagnostic` có thể cung cấp loại thông báo (`ERROR`, `WARNING`...), vị trí dòng/cột, nguồn, mã diagnostic và message. Đây là cơ sở để làm IDE, trình chấm bài, công cụ kiểm tra Java source và báo cáo CI.
+When an application invokes the compiler via `JavaCompiler`, the result is not merely a terminal log string. Each `Diagnostic` can provide the message kind (`ERROR`, `WARNING`...), line/column location, source, diagnostic code, and message. This forms the foundation for building IDEs, online judges, Java source checkers, and CI reports.
 
-**Điểm cốt lõi:** `DiagnosticCollector` thu thông báo, còn `CompilationTask.call()` quyết định thành bại của lần biên dịch. Có warning chưa chắc compile thất bại; compile thất bại cũng có thể liên quan đến cấu hình hoặc output không được biểu diễn đầy đủ bằng một diagnostic ở dòng source.
+**Core point:** `DiagnosticCollector` collects messages, whereas `CompilationTask.call()` determines the success or failure of the compilation run. Having warnings does not necessarily mean compilation failed; compilation failure can also relate to configuration or output issues not fully represented by a diagnostic on a source line.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn cần biết:
+After this lesson, you should be able to:
 
-1. Gắn `DiagnosticCollector<JavaFileObject>` vào `JavaCompiler.getTask(...)` và gọi `call()`.
-2. Đọc `Diagnostic.Kind`, dòng/cột và message mà không giả định mọi diagnostic có vị trí source.
-3. Phân biệt `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE` và `OTHER`.
-4. Dùng `-Xlint` và `-Werror` đúng mục đích; giải thích tại sao kết quả biên dịch có thể khác số lượng lỗi.
-5. Chuyển diagnostics thành dữ liệu dành cho giao diện hoặc CI một cách an toàn, không phụ thuộc vào câu chữ của message.
-6. Sử dụng nguồn Java trên disk hoặc trong bộ nhớ, quản lý `StandardJavaFileManager` và compiler runtime.
+1. Attach `DiagnosticCollector<JavaFileObject>` to `JavaCompiler.getTask(...)` and invoke `call()`.
+2. Read `Diagnostic.Kind`, line/column, and message without assuming every diagnostic has a source location.
+3. Distinguish `ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, and `OTHER`.
+4. Use `-Xlint` and `-Werror` intentionally; explain why the compilation outcome can differ from the error count.
+5. Safely transform diagnostics into data for UI or CI without depending on exact message wording.
+6. Use Java sources on disk or in memory, and manage `StandardJavaFileManager` and the compiler runtime.
 
-## 2. Các thành phần tham gia
+## 2. Participating Components
 
 ```text
-JavaFileObject (source file hoặc source trong bộ nhớ)
+JavaFileObject (source file or in-memory source)
             |
             v
 JavaCompiler -> CompilationTask.call() -> Boolean success
@@ -36,88 +36,88 @@ getDiagnostics() -> List<Diagnostic<? extends JavaFileObject>>
             +-- source, line, column, start/end/position
             |
             v
-Log / UI / trình chấm bài / báo cáo CI
+Log / UI / Online Judge / CI Report
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ToolProvider.getSystemJavaCompiler()` | Lấy compiler của Java runtime. Có thể trả `null` nếu runtime không cung cấp `jdk.compiler`. |
-| `JavaCompiler` | API biên dịch source từ chương trình Java. |
-| `JavaCompiler.CompilationTask` | Đại diện một tác vụ biên dịch; `call()` chạy task và trả Boolean kết quả. |
-| `JavaFileObject` | Biểu diễn source/class file, có thể là file thật hoặc object chứa mã nguồn trong bộ nhớ. |
-| `StandardJavaFileManager` | Đọc source, tìm dependencies và quản lý output; nên đóng bằng `try-with-resources`. |
-| `DiagnosticListener<S>` | Interface nhận thông báo khi compiler gọi `report(Diagnostic<? extends S>)`. |
-| `DiagnosticCollector<S>` | Listener có sẵn để thu diagnostic vào list rồi đọc lại. |
-| `Diagnostic<S>` | Một thông báo lỗi/cảnh báo với dữ liệu có cấu trúc. |
+| `ToolProvider.getSystemJavaCompiler()` | Obtains the Java runtime's compiler. May return `null` if the runtime does not provide `jdk.compiler`. |
+| `JavaCompiler` | API to compile sources from a Java program. |
+| `JavaCompiler.CompilationTask` | Represents a compilation task; `call()` runs the task and returns a `Boolean` result. |
+| `JavaFileObject` | Represents a source/class file, either a real file or an object holding in-memory source code. |
+| `StandardJavaFileManager` | Reads sources, locates dependencies, and manages outputs; should be closed via `try-with-resources`. |
+| `DiagnosticListener<S>` | Interface receiving notifications when the compiler calls `report(Diagnostic<? extends S>)`. |
+| `DiagnosticCollector<S>` | Built-in listener that captures diagnostics into a list for later reading. |
+| `Diagnostic<S>` | A structured error/warning notification. |
 
-Các interface Compiler API thuộc module chuẩn `java.compiler`. Compiler hệ thống được cung cấp qua module `jdk.compiler` trong bản JDK thông dụng. Nếu dùng runtime image tối giản, cần kiểm tra `getSystemJavaCompiler() != null` trước khi gọi các phương thức khác.
+The Compiler API interfaces belong to the standard `java.compiler` module. The system compiler is provided via the `jdk.compiler` module in common JDK distributions. When using a minimal runtime image, check `getSystemJavaCompiler() != null` before calling other methods.
 
-### Luồng gọi cơ bản
+### Basic Invocation Flow
 
 ```java
-// Đoạn API minh họa, chưa phải chương trình độc lập:
-// compiler, compilationUnits cần được khởi tạo/kiểm tra trước.
+// Illustrative API snippet, not a standalone program:
+// compiler and compilationUnits must be initialized/checked beforehand.
 DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
 
 try (StandardJavaFileManager manager =
              compiler.getStandardFileManager(collector, null, null)) {
     JavaCompiler.CompilationTask task = compiler.getTask(
-            null,              // Writer nhận output khác (nếu có)
+            null,              // Writer for other output (if any)
             manager,           // JavaFileManager
-            collector,         // listener nhận diagnostic
-            null,              // danh sách compiler options
-            null,              // class names cho annotation processing
-            compilationUnits); // các JavaFileObject cần biên dịch
+            collector,         // listener receiving diagnostics
+            null,              // list of compiler options
+            null,              // class names for annotation processing
+            compilationUnits); // JavaFileObjects to compile
 
     Boolean success = task.call();
     for (Diagnostic<? extends JavaFileObject> d
             : collector.getDiagnostics()) {
-        // Chuyển d thành báo cáo.
+        // Convert d into a report.
     }
 }
 ```
 
-Có thể truyền cùng collector cho `getStandardFileManager` và `getTask`. Một số thông báo file manager và compiler sẽ được chuyển tới listener. **Không bảo đảm mọi vấn đề đều có Diagnostic:** một số thông báo vẫn có thể được ghi qua `Writer` hoặc output mặc định, và lỗi nghiêm trọng có thể phát sinh exception.
+The same collector can be passed to both `getStandardFileManager` and `getTask`. Some file manager and compiler messages will be routed to the listener. **There is no guarantee that every issue produces a `Diagnostic`:** some messages may still be written to the `Writer` or default output, and severe failures can raise exceptions.
 
-## 3. `Diagnostic.Kind`: lỗi, cảnh báo và ghi chú
+## 3. `Diagnostic.Kind`: Errors, Warnings, and Notes
 
-| Kind | Ý nghĩa |
+| Kind | Meaning |
 | --- | --- |
-| `ERROR` | Lỗi ngăn compiler hoàn thành bình thường, chẳng hạn gán chuỗi cho biến `int`. |
-| `WARNING` | Cảnh báo không nhất thiết ngăn biên dịch thành công. |
-| `MANDATORY_WARNING` | Cảnh báo phải được công cụ báo trong những trường hợp đặc tả yêu cầu. |
-| `NOTE` | Thông báo bổ sung, thường để giải thích hoặc cung cấp ngữ cảnh. |
-| `OTHER` | Diagnostic không thuộc các nhóm kể trên. |
+| `ERROR` | Error preventing the compiler from completing normally, such as assigning a string to an `int` variable. |
+| `WARNING` | Warning that does not necessarily prevent compilation from succeeding. |
+| `MANDATORY_WARNING` | Warning that the tool is required to report in cases mandated by the specification. |
+| `NOTE` | Supplementary notice, typically to explain or provide context. |
+| `OTHER` | Diagnostic not belonging to the categories above. |
 
-Cần xử lý cả hai nhóm warning khi thống kê:
+Both warning categories should be handled when collecting statistics:
 
 ```java
-// Đoạn biểu thức minh họa, biến d có kiểu Diagnostic<?>.
+// Illustrative expression snippet; variable d has type Diagnostic<?>.
 boolean isWarning = d.getKind() == Diagnostic.Kind.WARNING
         || d.getKind() == Diagnostic.Kind.MANDATORY_WARNING;
 ```
 
-`WARNING` thông thường cho phép compilation task hoàn thành, nên `success=true` vẫn có thể đi cùng warning. Nhưng tùy chọn `-Werror` của `javac` có thể khiến cảnh báo làm compile thất bại. Vì vậy không thay thế `task.call()` bằng phép tính `errorCount == 0`.
+An ordinary `WARNING` allows the compilation task to finish, so `success=true` can still occur alongside warnings. However, the `javac` `-Werror` option can cause warnings to fail compilation. Therefore, do not replace `task.call()` with `errorCount == 0`.
 
-## 4. Trích xuất thông tin từ mỗi `Diagnostic`
+## 4. Extracting Information from Each `Diagnostic`
 
-| API | Ý nghĩa, giới hạn |
+| API | Meaning and limitations |
 | --- | --- |
-| `getKind()` | Phân loại diagnostic, dùng để quyết định severity. |
-| `getSource()` | Source object, có thể `null` nếu thông báo không gắn với file. |
-| `getLineNumber()` | Dòng **bắt đầu từ 1**, hoặc `Diagnostic.NOPOS` khi không có vị trí. |
-| `getColumnNumber()` | Cột **bắt đầu từ 1**, hoặc `Diagnostic.NOPOS`. |
-| `getPosition()` | Offset ký tự tính từ đầu source, **bắt đầu từ 0**; có thể `NOPOS`. |
-| `getStartPosition()` | Offset đầu vùng liên quan đến lỗi; có thể `NOPOS`. |
-| `getEndPosition()` | Offset cuối vùng liên quan đến lỗi; có thể `NOPOS`. |
-| `getCode()` | Mã diagnostic phụ thuộc implementation; có thể `null`, không nên coi là định danh phổ quát. |
-| `getMessage(Locale)` | Message theo locale được yêu cầu; nội dung phụ thuộc compiler/version/locale. |
+| `getKind()` | Classifies the diagnostic, used to determine severity. |
+| `getSource()` | Source object; may be `null` if the message is not tied to a file. |
+| `getLineNumber()` | **1-based** line number, or `Diagnostic.NOPOS` when no position is available. |
+| `getColumnNumber()` | **1-based** column number, or `Diagnostic.NOPOS`. |
+| `getPosition()` | Character offset from the start of the source, **0-based**; may be `NOPOS`. |
+| `getStartPosition()` | Start offset of the region related to the error; may be `NOPOS`. |
+| `getEndPosition()` | End offset of the region related to the error; may be `NOPOS`. |
+| `getCode()` | Implementation-dependent diagnostic code; may be `null` and should not be treated as a universal identifier. |
+| `getMessage(Locale)` | Message in the requested locale; wording depends on compiler/version/locale. |
 
-`Diagnostic.NOPOS` biểu diễn vị trí không xác định (thường có giá trị `-1`). Đừng dùng `line == 0` để phát hiện “không có dòng”: với API này dòng/cột hợp lệ bắt đầu từ **1**. Không biến offset source thành byte offset UTF-8 hoặc áp dụng vị trí lên source đã thay đổi kể từ lúc biên dịch.
+`Diagnostic.NOPOS` represents an unknown position (typically `-1`). Do not check `line == 0` to detect "no line": in this API, valid line/column numbers start at **1**. Do not treat source character offsets as UTF-8 byte offsets or apply positions to source text modified since compilation.
 
-### Helper định vị an toàn
+### Safe Location Helper
 
-Đây là **method minh họa**, có thể đặt vào một class sau khi import `javax.tools.Diagnostic` và `javax.tools.JavaFileObject`:
+This is an **illustrative method** that can be placed in a class after importing `javax.tools.Diagnostic` and `javax.tools.JavaFileObject`:
 
 ```java
 static String location(Diagnostic<? extends JavaFileObject> d) {
@@ -136,13 +136,13 @@ static String location(Diagnostic<? extends JavaFileObject> d) {
 }
 ```
 
-Không nên gọi `d.getSource().toUri()` trước khi kiểm tra `getSource()!=null`. Với lỗi cấu hình compiler hoặc cảnh báo không gắn file, hãy hiển thị thông báo toàn cục và bỏ thông tin vị trí thay vì tự điền một dòng giả.
+Do not call `d.getSource().toUri()` before checking `getSource()!=null`. For compiler configuration errors or warnings not tied to a file, display a global message and omit position info rather than fabricating a dummy line number.
 
-## 5. Ví dụ hoàn chỉnh: thu thập ERROR từ source trong bộ nhớ
+## 5. Complete Example: Collecting `ERROR`s from In-Memory Source
 
-Ví dụ Java 17+ dưới đây biên dịch một class `Broken` *cố ý có lỗi kiểu dữ liệu*. Chương trình `CollectDiagnosticsDemo` itself hợp lệ và chạy bình thường; source được compiler xử lý trong chương trình mới bị lỗi.
+The Java 17+ example below compiles a `Broken` class that *intentionally contains a data-type error*. The `CollectDiagnosticsDemo` program itself is valid and runs normally; only the source processed by the compiler inside the program has the error.
 
-Tạo tệp **`CollectDiagnosticsDemo.java`**:
+Create the file **`CollectDiagnosticsDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -204,14 +204,14 @@ public final class CollectDiagnosticsDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 CollectDiagnosticsDemo.java
 java CollectDiagnosticsDemo
 ```
 
-**Stdout được kiểm chứng trên JDK 24:**
+**Stdout verified on JDK 24:**
 
 ```text
 compiled=false
@@ -219,22 +219,22 @@ errors=1
 ERROR line=2
 ```
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `SimpleJavaFileObject` mô tả source dưới URI `string:///Broken.java` với `Kind.SOURCE`. Phương thức `getCharContent` trả chuỗi source cần kiểm tra.
-2. `String source` có ba dòng, trong đó dòng 2 gán `"wrong"` cho `int count`; compiler phát hiện sai kiểu.
-3. `DiagnosticCollector<JavaFileObject>` nhận lỗi qua `DiagnosticListener`.
-4. `-proc:none` vô hiệu annotation processing trong lần compile thử này.
-5. `call()` trả `false` và collector có một diagnostic `ERROR` tại dòng 2.
-6. Chương trình in kind/line thay vì in nguyên văn `getMessage()` vì thông báo chi tiết không được bảo đảm giống nhau trên mọi phiên bản JDK.
+1. `SimpleJavaFileObject` describes the source under URI `string:///Broken.java` with `Kind.SOURCE`. `getCharContent` returns the source string to check.
+2. `String source` has three lines, with line 2 assigning `"wrong"` to `int count`; the compiler detects the type mismatch.
+3. `DiagnosticCollector<JavaFileObject>` receives the error via `DiagnosticListener`.
+4. `-proc:none` disables annotation processing during this test compilation.
+5. `call()` returns `false` and the collector holds one `ERROR` diagnostic at line 2.
+6. The program prints kind/line instead of verbatim `getMessage()` because detailed message wording is not guaranteed to be identical across JDK versions.
 
-Ví dụ không tạo `Broken.class` vì compilation task của `Broken` thất bại. Lệnh `javac` chạy trước đó chỉ biên dịch chương trình demo hợp lệ.
+The example does not produce `Broken.class` because the compilation task for `Broken` failed. The earlier `javac` command only compiled the valid demo program.
 
-## 6. Ví dụ hoàn chỉnh: thu thập WARNING dù compile thành công
+## 6. Complete Example: Collecting `WARNING`s Even When Compilation Succeeds
 
-Mã sau cố ý dùng một raw generic type để compiler phát cảnh báo khi bật `-Xlint:rawtypes`. Đây là **tình huống để phát hiện cách dùng cần cải tiến**, không phải khuyến nghị viết code raw generic.
+The following code intentionally uses a raw generic type so the compiler emits a warning when `-Xlint:rawtypes` is enabled. This is a **scenario for detecting usage that needs improvement**, not a recommendation to write raw generic code.
 
-Tạo tệp **`WarningDiagnosticsDemo.java`**:
+Create the file **`WarningDiagnosticsDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -305,40 +305,40 @@ public final class WarningDiagnosticsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 WarningDiagnosticsDemo.java
 java WarningDiagnosticsDemo
 ```
 
-**Stdout được kiểm chứng trên JDK 24:**
+**Stdout verified on JDK 24:**
 
 ```text
 compiled=true
 hasWarning=true
 ```
 
-Lý do: source `RawExample` hợp lệ nên `call()` trả `true`, nhưng `List names` dùng raw type nên collector nhận warning khi bật `-Xlint:rawtypes`. Output class được tạo ở thư mục tạm rồi xóa trong `finally`. Ví dụ chủ động không assert exact warning count/message, vì nội dung và số lượng có thể thay đổi theo compiler.
+Reason: `RawExample` is valid source so `call()` returns `true`, yet `List names` uses a raw type so the collector receives a warning when `-Xlint:rawtypes` is enabled. Class output is generated in a temporary directory and deleted in `finally`. The example deliberately does not assert exact warning counts or messages, as wording and counts can vary across compilers.
 
-## 7. Các tùy chọn hiện hành ảnh hưởng lỗi và cảnh báo
+## 7. Current Options Affecting Errors and Warnings
 
-| Tùy chọn `javac` | Ý nghĩa |
+| `javac` Option | Meaning |
 | --- | --- |
-| `-Xlint:rawtypes` | Cảnh báo sử dụng raw types. |
-| `-Xlint:unchecked` | Cảnh báo thao tác generic không được kiểm tra đầy đủ. |
-| `-Xlint:deprecation` | Cảnh báo truy cập các API đã đánh dấu deprecation. |
-| `-Xlint:all` | Bật các nhóm lint theo triển khai compiler. |
-| `-Werror` | Yêu cầu compiler coi warning là lý do thất bại. |
-| `-Xdiags:verbose` | Yêu cầu javac cung cấp thông tin chẩn đoán chi tiết hơn. |
-| `--release 17` | Biên dịch theo mức Java release được hỗ trợ cùng các public API của release mục tiêu. |
-| `-proc:none` | Tắt annotation processing trong tác vụ biên dịch. |
-| `-d <path>` | Chỉ định thư mục chứa class file đầu ra. |
+| `-Xlint:rawtypes` | Warns on raw type usage. |
+| `-Xlint:unchecked` | Warns on unchecked generic operations. |
+| `-Xlint:deprecation` | Warns on access to APIs marked deprecated. |
+| `-Xlint:all` | Enables lint categories per compiler implementation. |
+| `-Werror` | Instructs the compiler to treat warnings as failure reasons. |
+| `-Xdiags:verbose` | Requests more detailed diagnostic information from `javac`. |
+| `--release 17` | Compiles against a supported Java release level and the public APIs of that target release. |
+| `-proc:none` | Disables annotation processing in the compilation task. |
+| `-d <path>` | Specifies the directory for output class files. |
 
-Khi truyền vào `JavaCompiler.getTask`, options là một `Iterable<String>`, ví dụ:
+When passed to `JavaCompiler.getTask`, options are an `Iterable<String>`, for example:
 
 ```java
-// Đoạn code minh họa trong một chương trình đã có outputDirectory:
+// Illustrative snippet in a program that already has outputDirectory:
 List<String> options = List.of(
         "--release", "17",
         "-Xlint:unchecked",
@@ -346,16 +346,16 @@ List<String> options = List.of(
         "-d", outputDirectory.toString());
 ```
 
-Nếu bật `-Werror`, compilation task có thể trả `false` do warning, kể cả khi code không chứa lỗi cú pháp hay kiểu dữ liệu. Vì vậy logic kiểm tra build phải đọc kết quả từ `call()` và phân tích diagnostics riêng. Có thể khóa JDK toolchain trong CI để tránh biến động cảnh báo khi nâng cấp compiler.
+If `-Werror` is enabled, the compilation task can return `false` due to warnings even when the code contains no syntax or type errors. Therefore, build verification logic must inspect the result of `call()` and analyze diagnostics separately. Pinning the JDK toolchain in CI can prevent warning fluctuations when upgrading compilers.
 
-Đừng cố parse text từ stdout/stderr để đếm ERROR/WARNING. Nội dung message tùy compiler/locale; `Kind` được API thiết kế cho việc phân loại đó.
+Do not attempt to parse stdout/stderr text to count `ERROR`/`WARNING`. Message text varies by compiler/locale; `Kind` is provided by the API specifically for that classification.
 
-## 8. Sử dụng danh sách diagnostics an toàn
+## 8. Using the Diagnostics List Safely
 
-`DiagnosticCollector.getDiagnostics()` trả **list view** các diagnostic đã thu thập. Để tạo snapshot danh sách sau khi compiler hoàn thành:
+`DiagnosticCollector.getDiagnostics()` returns a **list view** of the collected diagnostics. To take a snapshot after the compiler finishes:
 
 ```java
-// Đoạn tích hợp, giả định compiler/fileManager/options/units đã có.
+// Integration snippet, assuming compiler/fileManager/options/units exist.
 DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
 Boolean success = compiler.getTask(
         null, fileManager, collector, options, null, units).call();
@@ -364,12 +364,12 @@ List<Diagnostic<? extends JavaFileObject>> snapshot =
         List.copyOf(collector.getDiagnostics());
 ```
 
-Đây không phải chương trình độc lập; nó minh họa ý tưởng chụp lại danh sách. Không tái sử dụng cùng collector vô hạn cho nhiều compilation task nếu không muốn thông báo cũ lẫn với thông báo mới. Mẫu dễ quản lý là **một collector cho một task**.
+This is not a standalone program; it illustrates capturing a snapshot of the list. Do not reuse the same collector indefinitely across multiple compilation tasks unless you want old messages mixed with new ones. The easy-to-manage pattern is **one collector per task**.
 
-Nếu chỉ muốn xử lý mỗi thông báo ngay khi được phát hiện mà không cần lưu list, tự triển khai `DiagnosticListener<JavaFileObject>`:
+If you only want to process each message as soon as it is reported without storing a list, implement `DiagnosticListener<JavaFileObject>` directly:
 
 ```java
-// Đoạn minh họa, cần import javax.tools.* và java.util.Locale.
+// Illustrative snippet, requires importing javax.tools.* and java.util.Locale.
 DiagnosticListener<JavaFileObject> listener = diagnostic -> {
     if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
         System.err.println(diagnostic.getMessage(Locale.ENGLISH));
@@ -377,11 +377,11 @@ DiagnosticListener<JavaFileObject> listener = diagnostic -> {
 };
 ```
 
-`DiagnosticCollector` chính là một implementation của interface listener này. Lựa chọn tùy nhu cầu: collector tiện cho báo cáo sau task; listener tùy biến tiện để chuyển sự kiện trực tiếp vào logging hoặc pipeline khác.
+`DiagnosticCollector` is itself an implementation of this listener interface. Choose based on your needs: a collector is convenient for reporting after the task completes; a custom listener is convenient for forwarding events directly into logging or another pipeline.
 
-### Không coi message là API ổn định
+### Do Not Treat Messages as a Stable API
 
-`getMessage(Locale.ENGLISH)` trả thông điệp dành cho người đọc, nhưng wording có thể thay đổi giữa các bản JDK. `getCode()` cũng phụ thuộc implementation và có thể null. Với UI hoặc JSON API, hãy lưu riêng các trường dạng:
+`getMessage(Locale.ENGLISH)` returns a human-readable message, but the wording can change between JDK releases. `getCode()` is also implementation-dependent and may be `null`. For UIs or JSON APIs, store separate fields such as:
 
 ```json
 {
@@ -394,15 +394,15 @@ DiagnosticListener<JavaFileObject> listener = diagnostic -> {
 }
 ```
 
-Đây là **mô hình payload**, không phải output thực tế đã kiểm chứng: cột/mã/message đã để dạng minh họa. Khi trả payload thật, dùng `getColumnNumber()` nếu có vị trí; thay `Diagnostic.NOPOS` bằng `null` hoặc biểu diễn thiếu vị trí nhất quán với API của bạn.
+This is a **payload model**, not verified actual output: column/code/message are shown in illustrative form. When returning a real payload, use `getColumnNumber()` if a position exists; replace `Diagnostic.NOPOS` with `null` or a representation of missing position consistent with your API.
 
-### Nguồn không phải lúc nào cũng là tệp trên disk
+### Sources Are Not Always Files on Disk
 
-`JavaFileObject` có thể là file thật, một entry trong archive hoặc dữ liệu bộ nhớ. `getSource().toUri()` vì thế có thể có scheme khác `file`. Với đường dẫn cho UI, chuẩn hóa URI có kiểm soát, tránh giả định mọi source đều là một path của máy người dùng.
+A `JavaFileObject` can be a real file, an archive entry, or in-memory data. `getSource().toUri()` may therefore have a scheme other than `file`. For paths displayed in a UI, normalize URIs in a controlled way and avoid assuming every source is a path on the user's machine.
 
-## 9. Biên dịch nguồn Java trên ổ đĩa
+## 9. Compiling Java Sources on Disk
 
-Với ứng dụng dùng source file thực, `StandardJavaFileManager` cung cấp cách tạo units từ `Path`. Đoạn sau là **mảnh code để đặt trong chương trình có manager**, không phải ví dụ độc lập:
+For applications working with real source files, `StandardJavaFileManager` provides a way to create units from `Path`. The following is a **code fragment to place inside a program that has `manager`**, not a standalone example:
 
 ```java
 Iterable<? extends JavaFileObject> units =
@@ -410,71 +410,71 @@ Iterable<? extends JavaFileObject> units =
                 List.of(Path.of("src", "Example.java")));
 ```
 
-Truyền `units` vào `getTask(...)`. Hãy cấu hình classpath/module path, output directory, encoding và `--release` theo dự án. Với ứng dụng modular, compiler có thể cần `--module-path` hoặc `--module-source-path`. Không tự giả định công cụ sẽ hiểu dependencies của build system.
+Pass `units` into `getTask(...)`. Configure the classpath/module path, output directory, encoding, and `--release` according to the project. For modular applications, the compiler may need `--module-path` or `--module-source-path`. Do not assume the tool automatically understands your build system's dependencies.
 
-Khi xây IDE hoặc công cụ build, dùng `Diagnostic` để định vị vấn đề và `JavaCompiler` để xử lý task; `JavaFileManager` có thể được tùy biến qua forwarding wrappers nếu cần đọc source/output từ môi trường khác. Đối với tác vụ thông thường, `StandardJavaFileManager` là lựa chọn phù hợp và dễ duy trì.
+When building an IDE or build tool, use `Diagnostic` to locate issues and `JavaCompiler` to run tasks; `JavaFileManager` can be customized via forwarding wrappers if sources/outputs need to be read/written in another environment. For standard tasks, `StandardJavaFileManager` is a suitable and maintainable choice.
 
-## 10. Phân biệt diagnostics, exceptions và độ an toàn
+## 10. Distinguishing Diagnostics, Exceptions, and Safety
 
-- **Compile thất bại**: `call()` có thể trả `false`. Đọc các `ERROR` và thông báo bổ sung, nhưng không giả định tất cả nguyên nhân đều được biểu diễn dưới dạng diagnostic có dòng nguồn.
-- **Tùy chọn không hợp lệ**: `JavaCompiler.getTask` có thể ném `IllegalArgumentException`. Đây là lỗi cấu hình API, cần bắt/đưa ra thông báo riêng, không thay thế bằng việc đếm diagnostics.
-- **File manager hoặc plugin gặp lỗi**: có thể phát sinh exception. Kiểm tra stack trace/cause, đóng tài nguyên và đừng nuốt lỗi một cách im lặng.
-- **Mã nguồn chưa tin cậy**: Compiler API không tự cung cấp sandbox. `-proc:none` tắt annotation processing, nhưng một môi trường biên dịch không tin cậy vẫn cần cách cô lập và giới hạn tài nguyên thích hợp.
-- **Khả năng tái sử dụng**: mỗi `CompilationTask` là một lần biên dịch; để chạy lại, tạo task mới. Có thể tái dùng file manager cho các lần biên dịch tuần tự với vòng đời được quản lý, nhưng nên có collector riêng để tách báo cáo.
-- **Dữ liệu Unicode**: offset ký tự của diagnostic không phải offset byte; source đã thay đổi cũng làm vị trí cũ mất nghĩa. Dùng đúng bản source mà compiler đã kiểm tra.
+- **Compilation failure**: `call()` may return `false`. Inspect `ERROR`s and additional messages, but do not assume every cause is represented as a diagnostic with a source line.
+- **Invalid options**: `JavaCompiler.getTask` may throw `IllegalArgumentException`. This is an API configuration error that should be caught and reported separately, not replaced by counting diagnostics.
+- **File manager or plugin failure**: may raise exceptions. Inspect the stack trace/cause, close resources, and never swallow errors silently.
+- **Untrusted source code**: the Compiler API does not provide a sandbox on its own. `-proc:none` disables annotation processing, yet an untrusted compilation environment still needs appropriate isolation and resource limits.
+- **Reusability**: each `CompilationTask` represents a single compilation; to run again, create a new task. A file manager can be reused for sequential compilations with a managed lifecycle, but each task should have its own collector to separate reports.
+- **Unicode data**: a diagnostic's character offset is not a byte offset; modifying source text also invalidates earlier positions. Use the exact source version that the compiler checked.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Vấn đề | Nguyên nhân và cách sửa |
+| Issue | Cause and fix |
 | --- | --- |
-| `getSystemJavaCompiler()` trả `null` | Runtime thiếu system compiler. Sử dụng JDK hoặc runtime image chứa `jdk.compiler` và kiểm tra null trước khi dùng. |
-| Không thấy lỗi trong collector | Quên truyền listener vào `getTask`, đang đọc sai collector hoặc vấn đề xuất hiện qua Writer/exception. |
-| Gọi `getSource().toUri()` bị NPE | Diagnostic không gắn source; kiểm tra `getSource()!=null` trước khi lấy tên hoặc URI. |
-| Dòng/cột có giá trị `-1` | Đây là `Diagnostic.NOPOS`; trình bày như vị trí không xác định. |
-| Cảnh báo không hiện | Chưa bật nhóm `-Xlint` tương ứng, hoặc source không gây warning; kiểm tra compiler options. |
-| Có warning nhưng `success=true` | Warning thường không ngăn task hoàn thành. Dùng chính sách `-Werror` nếu nhóm phát triển yêu cầu fail build do warning. |
-| `success=false` nhưng không đếm thấy ERROR tương ứng | Xem options như `-Werror`, Writer, exceptions và lỗi môi trường; không suy ra success chỉ từ error count. |
-| Test fail sau nâng cấp JDK | Assert nguyên văn `getMessage()` hoặc số lượng warning cố định; thay bằng kind, vị trí và kiểm tra kết quả trong môi trường kiểm soát. |
-| Diagnostic của lần trước lẫn lần sau | Collector bị tái sử dụng; tạo mới theo task. |
-| Compiler tạo file ở thư mục không mong muốn | Không cấu hình `-d`; chọn output directory rõ và dọn artifact sau test. |
-| UI trỏ tới vị trí sai | Dùng byte offsets hoặc source mới hơn source được compile; giữ phiên bản source tương ứng và kiểm tra NOPOS. |
+| `getSystemJavaCompiler()` returns `null` | The runtime lacks a system compiler. Use a JDK or runtime image containing `jdk.compiler` and check for `null` before using. |
+| No errors appear in collector | Forgot to pass the listener to `getTask`, reading the wrong collector, or the issue appeared through `Writer`/exception. |
+| Calling `getSource().toUri()` throws NPE | Diagnostic is not tied to a source; check `getSource()!=null` before retrieving its name or URI. |
+| Line/column has value `-1` | That is `Diagnostic.NOPOS`; present it as an unknown location. |
+| Warnings do not appear | Appropriate `-Xlint` group not enabled, or source produces no warnings; check compiler options. |
+| Warnings exist yet `success=true` | Warnings normally do not prevent task completion. Use `-Werror` if your team wants warnings to fail the build. |
+| `success=false` yet no matching `ERROR` counted | Check options like `-Werror`, `Writer`, exceptions, and environment errors; do not infer success from error count alone. |
+| Tests fail after JDK upgrade | Asserting verbatim `getMessage()` or a fixed warning count; switch to checking kind, position, and outcomes in a controlled environment. |
+| Diagnostics from previous run mix into the next | Collector was reused; create a fresh one per task. |
+| Compiler writes files to unexpected directory | `-d` not configured; pick an explicit output directory and clean artifacts after tests. |
+| UI points to wrong position | Using byte offsets or source newer than what was compiled; keep the matching source version and check `NOPOS`. |
 
-## 12. Checklist khi tích hợp Compiler API vào hệ thống
+## 12. Checklist When Integrating the Compiler API
 
-1. **Môi trường:** xác nhận compiler hiện diện và JDK phiên bản phù hợp.
-2. **Nguồn:** chuẩn bị `JavaFileObject` với content, URI, encoding đúng.
-3. **Listener:** cấp `DiagnosticCollector<JavaFileObject>` cho tác vụ và file manager khi phù hợp.
-4. **Options:** đặt `-Xlint`, `--release`, `-d` và classpath/module path phù hợp với mục tiêu.
-5. **Thực thi:** gọi `CompilationTask.call()` đúng một lần cho task.
-6. **Báo cáo:** lấy diagnostics; đếm ERROR và hai nhóm WARNING, đồng thời giữ riêng giá trị `success`.
-7. **Vị trí:** kiểm tra `getSource()==null` và `Diagnostic.NOPOS` trước khi tạo liên kết tới mã nguồn.
-8. **Thông điệp:** dùng `getMessage(Locale)` cho người đọc; tránh phụ thuộc vào exact text/code.
-9. **Vòng đời:** đóng file manager, phân tách collector giữa các lần compile, dọn output tạm.
-10. **QA:** kiểm thử tình huống source hợp lệ, source có error, source có warning và runtime không có compiler nếu sản phẩm cần hỗ trợ.
+1. **Environment:** verify compiler availability and appropriate JDK version.
+2. **Sources:** prepare `JavaFileObject`s with correct content, URI, and encoding.
+3. **Listener:** supply `DiagnosticCollector<JavaFileObject>` to the task and to the file manager where appropriate.
+4. **Options:** set `-Xlint`, `--release`, `-d`, and classpath/module path matching your target.
+5. **Execution:** invoke `CompilationTask.call()` once per task.
+6. **Reporting:** retrieve diagnostics; count `ERROR`s and both `WARNING` kinds while tracking `success` separately.
+7. **Positions:** check `getSource()==null` and `Diagnostic.NOPOS` before linking back to source code.
+8. **Messages:** use `getMessage(Locale)` for human readers; avoid depending on exact text/code.
+9. **Lifecycle:** close the file manager, isolate collectors across compilations, and clean up temporary outputs.
+10. **QA:** test valid source, source with errors, source with warnings, and a compiler-less runtime if the product must support it.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**Câu 1.** `DiagnosticCollector` có tự chạy compiler không?
+**Question 1.** Does `DiagnosticCollector` run the compiler itself?
 
-**Đáp án:** Không. Nó triển khai `DiagnosticListener` để lưu thông báo. Ứng dụng phải tạo `JavaCompiler.CompilationTask` và gọi `call()`.
+**Answer:** No. It implements `DiagnosticListener` to record messages. The application must create a `JavaCompiler.CompilationTask` and call `call()`.
 
-**Câu 2.** Vì sao `compiled=true` vẫn có thể đi cùng warning?
+**Question 2.** Why can `compiled=true` occur alongside warnings?
 
-**Đáp án:** WARNING và MANDATORY_WARNING thường không làm compilation task thất bại. Chính sách của compiler, như `-Werror`, có thể thay đổi kết quả.
+**Answer:** `WARNING` and `MANDATORY_WARNING` normally do not cause a compilation task to fail. Compiler policies such as `-Werror` can change the outcome.
 
-**Câu 3.** Cần kiểm tra gì trước khi lấy tên file và số dòng?
+**Question 3.** What must you check before reading the file name and line number?
 
-**Đáp án:** `getSource()` có thể null; `getLineNumber()` và `getColumnNumber()` có thể bằng `Diagnostic.NOPOS`. Không tạo vị trí giả nếu thiếu dữ liệu.
+**Answer:** `getSource()` may be `null`; `getLineNumber()` and `getColumnNumber()` may equal `Diagnostic.NOPOS`. Do not fabricate a fake position when data is missing.
 
-**Câu 4.** Vì sao không dùng chuỗi `getMessage(Locale)` làm khóa cố định cho bài test?
+**Question 4.** Why shouldn't `getMessage(Locale)` strings be used as fixed assertions in tests?
 
-**Đáp án:** Message phụ thuộc compiler, JDK và locale. `Diagnostic.Kind` và kết quả `call()` là đầu vào có cấu trúc thích hợp hơn.
+**Answer:** Messages depend on compiler, JDK, and locale. `Diagnostic.Kind` and the result of `call()` are more suitable structured inputs.
 
-**Câu 5.** Khi nào tự viết `DiagnosticListener`?
+**Question 5.** When should you write a custom `DiagnosticListener`?
 
-**Đáp án:** Khi cần xử lý từng diagnostic theo thời gian thực, ví dụ gửi đến pipeline log; nếu cần list để đọc sau khi compile, `DiagnosticCollector` tiện hơn.
+**Answer:** When you need to process each diagnostic in real time, such as sending it to a logging pipeline; if you need a list to inspect after compilation, `DiagnosticCollector` is more convenient.
 
-## Nguồn chính thức còn phù hợp
+## Current Official Sources
 
 - [DiagnosticCollector — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/DiagnosticCollector.html)
 - [Diagnostic — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html)
@@ -482,4 +482,4 @@ Khi xây IDE hoặc công cụ build, dùng `Diagnostic` để định vị vấ
 - [ToolProvider — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html)
 - [javac Command — Java SE 25 Tool Reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
 
-**Ghi nhớ:** `DiagnosticCollector` thu thập thông báo biên dịch thành dữ liệu có cấu trúc; `CompilationTask.call()` cung cấp kết quả task. Muốn báo cáo chính xác, hãy xử lý `Kind`, source, line/column và `NOPOS`, đồng thời không phụ thuộc vào văn bản diagnostic thay đổi theo compiler.
+**Key takeaway:** `DiagnosticCollector` gathers compilation notifications into structured data; `CompilationTask.call()` provides the task result. For accurate reporting, handle `Kind`, source, line/column, and `NOPOS`, while avoiding dependence on diagnostic wording that varies across compilers.

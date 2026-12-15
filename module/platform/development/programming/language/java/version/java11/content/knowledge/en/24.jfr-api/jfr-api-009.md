@@ -1,16 +1,16 @@
-# isEnabled, shouldCommit và tránh tính dữ liệu không cần (JFR API — Java 11)
+# `isEnabled`, `shouldCommit`, and Avoiding Unnecessary Data Computation (JFR API — Java 11)
 
-**Java Flight Recorder (JFR)** là cơ chế thu thập sự kiện vận hành, hiệu năng và dữ liệu chẩn đoán ngay trong JVM. Từ Java 11, API JFR công khai thuộc module **`jdk.jfr`** cho phép ứng dụng tự định nghĩa event, đo duration, ghi field và đọc lại file `.jfr`. JFR được thiết kế có overhead thấp, nhưng **đoạn mã ứng dụng tự tạo dữ liệu cho event vẫn có thể rất tốn kém**: serialize DTO lớn, định dạng JSON, dựng stack trace, đọc thông tin bổ sung, chuyển bytes sang hex hoặc tính chuỗi debug ở đường nóng.
+**Java Flight Recorder (JFR)** is a mechanism for collecting operational, performance, and diagnostic events right inside the JVM. Since Java 11, the public JFR API belongs to the **`jdk.jfr`** module, allowing applications to define custom events, measure durations, record fields, and read back `.jfr` files. JFR is designed for low overhead, yet **application code constructing event data can still be very expensive**: serializing large DTOs, formatting JSON, building stack traces, fetching extra context, converting bytes to hex, or formatting debug strings on hot paths.
 
-Hai guard quan trọng:
+Two important guards:
 
-- **`event.isEnabled()`**: loại event này có **đang được bật ở ít nhất một recording chạy trong JVM** không? Dùng ở đầu instrumentation để tránh làm các việc chỉ phục vụ JFR khi event bị tắt.
-- **`event.shouldCommit()`**: instance này **có đủ điều kiện được ghi ở thời điểm kiểm tra** không? Với duration event, kết quả còn phụ thuộc **threshold**. Gọi sau `end()`, trước khi tạo field chẩn đoán đắt tiền.
+- **`event.isEnabled()`**: is this event type **currently enabled in at least one running recording in the JVM**? Use at the start of instrumentation to skip JFR-only work when the event is disabled.
+- **`event.shouldCommit()`**: is this instance **eligible to be recorded at the time of inspection**? For duration events, the result also depends on the **threshold**. Call after `end()`, before constructing expensive diagnostic fields.
 
-**Thứ tự hữu ích nhất cho một duration event:**
+**The most useful order for a duration event:**
 
 ```text
-Tạo một instance event
+Create an event instance
          |
      isEnabled() ?
       |         |
@@ -18,7 +18,7 @@ Tạo một instance event
       |         |
       |       begin()
       |         |
-      +---- chạy công việc nghiệp vụ bình thường
+      +---- run normal business work
                 |
               end()
                 |
@@ -26,47 +26,47 @@ Tạo một instance event
              |       |
             false   true
              |       |
-          bỏ qua   tính chi tiết chẩn đoán
-                    gán event fields
-                    commit()
+           skip    compute diagnostic details
+                   assign event fields
+                   commit()
 ```
 
-**Không dùng hai guard này để quyết định có chạy nghiệp vụ hay không.** Chúng chỉ kiểm soát chi phí **instrumentation**; xác thực quyền, ghi transaction, thực hiện request hoặc tính kết quả nghiệp vụ phải giữ nguyên.
+**Never use these two guards to decide whether to run business logic.** They control only **instrumentation** cost; authorization, transactions, request execution, and business calculations must remain unchanged.
 
-Bài học thuộc nhóm **JFR API** của Java 11, chỉ sử dụng những API vẫn có trên các JDK hiện đại. Các chương trình đầy đủ được kiểm tra bằng **`javac --release 11`**; không dựa vào API Flight Recorder cũ hoặc package nội bộ không được hỗ trợ.
+This lesson belongs to Java 11's **JFR API** series, using only APIs still present on modern JDKs. All complete programs are verified with **`javac --release 11`**; they do not rely on legacy Flight Recorder APIs or unsupported internal packages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt enabled state, duration threshold và actual recording output.
-2. Hiểu chính xác `Event.isEnabled()`, `Event.shouldCommit()`, `begin()`, `end()`, `commit()`.
-3. Chọn vị trí kiểm tra guard để tránh tính dữ liệu chẩn đoán khi recording tắt hoặc event bị lọc.
-4. Đo duration chỉ của nghiệp vụ, không để chi phí formatting/serialization làm kết quả đo bị phình.
-5. Cấu hình `Recording.enable(Class).withThreshold(Duration)`, `withoutThreshold()`, `withoutStackTrace()`.
-6. Biết xử lý `try/finally` cho success và failure, không nuốt lỗi nghiệp vụ.
-7. Đọc file `.jfr` qua `RecordingFile`, lọc custom event và kiểm tra fields.
-8. Hiểu ngưỡng tối thiểu khi **nhiều recording đồng thời** trong cùng JVM; không nhầm `shouldCommit` thành bộ lọc riêng của một file.
-9. Tránh tạo payload lớn, lộ thông tin nhạy cảm và những chi phí đo đạc không cần thiết.
-10. Chạy ba ví dụ Java 11, biết đối chiếu stdout và giới hạn tính ổn định của thử nghiệm duration.
+1. Distinguish enabled state, duration thresholds, and actual recording output.
+2. Understand `Event.isEnabled()`, `Event.shouldCommit()`, `begin()`, `end()`, and `commit()` accurately.
+3. Choose guard placement to avoid computing diagnostic data when recordings are off or events are filtered.
+4. Measure duration of business work alone, preventing formatting/serialization cost from inflating measurements.
+5. Configure `Recording.enable(Class).withThreshold(Duration)`, `withoutThreshold()`, and `withoutStackTrace()`.
+6. Handle `try/finally` for both success and failure without swallowing business exceptions.
+7. Read `.jfr` files via `RecordingFile`, filtering custom events and inspecting fields.
+8. Understand the minimum threshold across **multiple concurrent recordings** in the same JVM; do not mistake `shouldCommit` for a per-file filter.
+9. Avoid large payloads, exposing sensitive information, and unnecessary measurement overhead.
+10. Run three Java 11 examples, verify stdout, and understand stability limits of duration tests.
 
-## 2. Hiểu đúng hai phương thức
+## 2. Understanding Both Methods Properly
 
-| Tình huống | `isEnabled()` | `shouldCommit()` (sau `end()`) | Quyết định |
+| Scenario | `isEnabled()` | `shouldCommit()` (after `end()`) | Decision |
 | --- | --- | --- | --- |
-| Không có recording nào chạy | `false` | `false` | Không tạo metadata cho JFR |
-| Recording chạy nhưng loại event bị disable | `false` nếu không có recording khác bật | `false` | Không tạo metadata |
-| Loại event bật, duration **nhỏ hơn threshold** | **`true`** | **`false`** | Đã đo duration, không làm enrichment |
-| Loại event bật, duration **đạt threshold** | **`true`** | **`true`** | Có thể gán field và commit |
-| Loại event bật, threshold `0` | `true` | Thường `true` với event hợp lệ | Event ngắn cũng được xét ghi |
-| Recording start/stop hoặc đổi settings lúc công việc chạy | Có thể đổi giữa các thời điểm | Có thể đổi | Không được coi một guard là kết quả bất biến |
-| Nhiều recording bật cùng event với threshold khác nhau | `true` | Dùng **threshold nhỏ nhất** trong các recording đang chạy | Không suy ra từng file chắc chắn có/không event |
+| No recording running | `false` | `false` | Do not build JFR metadata |
+| Recording running, event type disabled | `false` if no other recording enables it | `false` | Do not build metadata |
+| Event type enabled, duration **below threshold** | **`true`** | **`false`** | Timed duration, skip enrichment |
+| Event type enabled, duration **meets threshold** | **`true`** | **`true`** | Assign fields and commit |
+| Event type enabled, threshold `0` | `true` | Typically `true` for valid events | Short events are considered for recording |
+| Recording starts/stops or settings change mid-work | Can change between checks | Can change | Do not treat a guard result as immutable |
+| Multiple recordings enable the same event with different thresholds | `true` | Uses the **minimum threshold** among running recordings | Do not infer each file definitely has or lacks the event |
 
-### `isEnabled()` kiểm tra điều gì?
+### What Does `isEnabled()` Check?
 
-Javadoc Java SE 11: `isEnabled()` trả `true` nếu **ít nhất một recording đang chạy** và setting `enabled` của event là `true`; ngược lại `false`. Nó **không kiểm tra duration threshold**.
+Java SE 11 Javadoc: `isEnabled()` returns `true` if **at least one recording is running** and the event's `enabled` setting is `true`; otherwise `false`. It **does not check duration thresholds**.
 
-Do đó, ghi:
+Therefore, writing:
 
 ```java
 if (event.isEnabled()) {
@@ -74,24 +74,24 @@ if (event.isEnabled()) {
 }
 ```
 
-là chưa tối ưu nếu event có ngưỡng duration và phần lớn request nhanh. Bạn vẫn serialize dữ liệu cho các event sẽ không được giữ.
+is suboptimal if the event has a duration threshold and most requests are fast. You still serialize data for events that will not be retained.
 
-### `shouldCommit()` kiểm tra điều gì?
+### What Does `shouldCommit()` Check?
 
-Javadoc Java SE 11: `shouldCommit()` xét enabled setting và **duration đủ threshold**, trong đó threshold được lấy là **minimum threshold giữa các recording đang chạy**. Đây là lời gợi ý chính thức để bỏ các thao tác thu thập dữ liệu đắt tiền nếu event không thể ghi.
+Java SE 11 Javadoc: `shouldCommit()` evaluates the enabled setting and whether **duration meets the threshold**, using the **minimum threshold across running recordings**. It is the official hint for skipping expensive data-gathering when an event would not be recorded.
 
-Không được hiểu `shouldCommit() == true` là xác nhận file `.jfr` đã có event. Có thể có thay đổi setting, giới hạn retention, recording lifecycle hoặc nhiều recording cùng chia sẻ việc thu thập.
+Do not interpret `shouldCommit() == true` as confirmation that the `.jfr` file contains the event. Settings changes, retention limits, recording lifecycle, or multiple recordings sharing collection can still affect output.
 
-### Vì sao cần cả hai?
+### Why Are Both Needed?
 
-- `isEnabled()` có thể được gọi **trước nghiệp vụ**, giúp bỏ hẳn một số công tác instrument khi JFR tắt.
-- `shouldCommit()` có ý nghĩa hơn **sau khi có duration hoàn chỉnh**, tránh làm detail cho event ngắn hơn threshold.
-- Nếu dùng chỉ `isEnabled`: bỏ qua được trường hợp tắt event, nhưng vẫn tốn chi phí cho event bị lọc bởi threshold.
-- Nếu dùng chỉ `shouldCommit` ở đầu: duration chưa phản ánh công việc, việc quyết định có thể sai mục đích.
+- `isEnabled()` can be called **before business work**, skipping initial instrumentation overhead when JFR is off.
+- `shouldCommit()` is more meaningful **after the complete duration is known**, avoiding building details for events shorter than the threshold.
+- Using only `isEnabled`: skips disabled cases, but still pays enrichment cost for threshold-filtered events.
+- Using only `shouldCommit` at the start: duration does not yet reflect the work, so decisions miss the purpose.
 
-## 3. Vòng đời của một JFR duration event
+## 3. Lifecycle of a JFR Duration Event
 
-Custom event đơn giản:
+A simple custom event:
 
 ```java
 import jdk.jfr.Event;
@@ -106,33 +106,33 @@ class OperationEvent extends Event {
 }
 ```
 
-Đây là **class snippet**, chưa có `main`.
+This is a **class snippet**, without `main`.
 
-Các phương thức chính:
+Key methods:
 
-| API Java 11 | Ý nghĩa | Lưu ý |
+| Java 11 API | Meaning | Notes |
 | --- | --- | --- |
-| `begin()` | Bắt đầu đo thời gian | Gọi trước operation |
-| `end()` | Kết thúc đo thời gian | Gọi sau `begin()`; nên dùng `finally` |
-| `isEnabled()` | Kiểm tra có recording enable event hay không | Không xét ngưỡng thời gian |
-| `shouldCommit()` | Kiểm tra event có đủ điều kiện để ghi | Tốt nhất sau `end()` |
-| `commit()` | Ghi values, timestamp, duration vào JFR | Nếu đã `begin` nhưng chưa `end`, nó tự end |
-| `set(int,Object)` | Gán field trong event được tạo động bằng `EventFactory` | Không phải setter thường dùng cho subclass |
+| `begin()` | Start timing | Call before the operation |
+| `end()` | Stop timing | Call after `begin()`; prefer `finally` |
+| `isEnabled()` | Check whether any recording enables the event | Ignores time threshold |
+| `shouldCommit()` | Check whether event is eligible to be recorded | Best called after `end()` |
+| `commit()` | Submit values, timestamp, and duration to JFR | Auto-ends if `begin` was called without `end` |
+| `set(int,Object)` | Set field in dynamically created `EventFactory` events | Not a standard setter for subclasses |
 
-### Tại sao explicit `end()` quan trọng?
+### Why Is Explicit `end()` Important?
 
-Giả sử nghiệp vụ thực tế mất 3 ms, còn chuyển một object graph thành JSON chẩn đoán mất 50 ms. Nếu bạn gọi:
+Suppose business work actually takes 3 ms, while serializing an object graph to diagnostic JSON takes 50 ms. If you call:
 
 ```java
 event.begin();
 doBusinessWork();
 event.details = expensiveJson(); 
-event.commit(); // Tự end nếu chưa end().
+event.commit(); // Auto-ends if end() was not called.
 ```
 
-thì **thời gian tạo JSON cũng bị tính vào duration**. Một thao tác nhanh có thể bị đánh dấu chậm *chỉ vì instrumentation đắt tiền*.
+then **JSON generation time gets included in the duration**. A fast operation can be flagged as slow *solely due to expensive instrumentation*.
 
-Đúng hơn:
+Better:
 
 ```java
 event.begin();
@@ -147,11 +147,11 @@ if (event.shouldCommit()) {
 }
 ```
 
-Đây là hai **snippet**, với các hàm và event tự định nghĩa. Snippet thứ hai chỉ có đường commit khi business work hoàn thành bình thường; nếu cần ghi cả lỗi, xem ví dụ thứ ba bên dưới.
+These are two **snippets** using custom functions and events. The second snippet commits only on normal completion of business work; to capture failures as well, see Example 3 below.
 
-**Nguyên tắc đo:** đặt `end()` **trước enrichment**. Nếu `shouldCommit() == false`, không gọi formatter, không tạo payload và thường không cần `commit()`. Nếu đủ điều kiện, gán fields rồi `commit()`.
+**Measurement rule:** place `end()` **before enrichment**. If `shouldCommit() == false`, skip formatters, payload allocation, and normally `commit()`. If eligible, assign fields and `commit()`.
 
-### Bảo vệ phần nghiệp vụ bằng `try/finally`
+### Protecting Business Execution with `try/finally`
 
 ```java
 WorkEvent event = new WorkEvent();
@@ -160,7 +160,7 @@ if (enabled) {
     event.begin();
 }
 try {
-    runBusinessOperation(); // Luôn chạy dù JFR tắt.
+    runBusinessOperation(); // Always runs even if JFR is off.
 } finally {
     if (enabled) {
         event.end();
@@ -168,11 +168,11 @@ try {
 }
 ```
 
-Đây là snippet với `WorkEvent`/`runBusinessOperation` đã được khai báo. Khi business code ném ngoại lệ, `finally` vẫn bảo đảm thời gian được kết thúc. Muốn ghi event lỗi, cần đặt phần `shouldCommit`/`commit` vào flow bao phủ cả đường exception.
+This is a snippet assuming `WorkEvent`/`runBusinessOperation` are declared. When business code throws an exception, `finally` ensures timing still ends. To record failure events, place `shouldCommit`/`commit` in a flow covering the exception path.
 
-## 4. Cấu hình event và threshold trong `Recording`
+## 4. Configuring Events and Thresholds in `Recording`
 
-`jdk.jfr.Recording` của Java 11 cho phép bắt đầu, dừng và lưu recording:
+Java 11's `jdk.jfr.Recording` lets you start, stop, and save recordings:
 
 ```java
 try (Recording recording = new Recording()) {
@@ -181,29 +181,29 @@ try (Recording recording = new Recording()) {
             .withoutStackTrace();
     recording.start();
 
-    // Công việc ứng dụng được instrument ở đây.
+    // Application work is instrumented here.
 
     recording.stop();
     recording.dump(Path.of("work.jfr"));
 }
 ```
 
-Đây là snippet trong phương thức xử lý ngoại lệ, có imports `Recording`, `Duration`, `Path`; `WorkEvent` là custom event đã định nghĩa. Trong ứng dụng thật, tracing được bật hoặc cấu hình bởi bên vận hành/agent, không nhất thiết do business code tự tạo mỗi request.
+This is a snippet inside an exception-handling method importing `Recording`, `Duration`, `Path`, with `WorkEvent` defined. In real applications, tracing is enabled or configured by operations/agents rather than created per request inside business code.
 
-| Setting | Ý nghĩa |
+| Setting | Meaning |
 | --- | --- |
-| `recording.enable(WorkEvent.class)` | Bật loại event cho recording |
-| `recording.disable(WorkEvent.class)` | Tắt loại event trong recording này |
-| `withThreshold(Duration.ofMillis(100))` | Đòi duration đạt khoảng 100 ms |
-| `withoutThreshold()` | Bỏ duration threshold, tương đương ngưỡng 0 |
-| `withoutStackTrace()` | Không thu stack trace cho loại event |
-| `recording.start()` / `stop()` | Quản lý vòng đời thu |
-| `recording.dump(Path)` | Ghi file `.jfr` để phân tích |
-| `recording.close()` | Giải phóng tài nguyên recording |
+| `recording.enable(WorkEvent.class)` | Enables the event type for the recording |
+| `recording.disable(WorkEvent.class)` | Disables the event type in this recording |
+| `withThreshold(Duration.ofMillis(100))` | Requires duration to reach ~100 ms |
+| `withoutThreshold()` | Removes duration threshold, equivalent to 0 |
+| `withoutStackTrace()` | Disables stack trace capture for the event type |
+| `recording.start()` / `stop()` | Manages capture lifecycle |
+| `recording.dump(Path)` | Writes `.jfr` file for analysis |
+| `recording.close()` | Releases recording resources |
 
-`@Threshold("20 ms")` trên class event định nghĩa **threshold mặc định**, còn EventSettings có thể override. `@Enabled(false)` là mặc định tắt, nhưng vẫn có thể bật bằng recording configuration. **Không đọc annotation rồi suy luận event đang enabled**: hãy dùng `isEnabled()` tại runtime.
+`@Threshold("20 ms")` on an event class sets the **default threshold**, which `EventSettings` can override. `@Enabled(false)` defaults to off, yet recording configuration can still enable it. **Do not read annotations to infer whether an event is currently enabled**: use `isEnabled()` at runtime.
 
-Ví dụ:
+Example:
 
 ```java
 @Name("demo.SlowQuery")
@@ -213,15 +213,15 @@ class SlowQueryEvent extends Event {
 }
 ```
 
-Đây là class snippet, cần imports `Name`, `Threshold`, `Event`.
+This is a class snippet requiring imports `Name`, `Threshold`, `Event`.
 
-**Không coi ngưỡng 100 ms là chuẩn chung.** Nó chỉ phục vụ bài thực hành. Giá trị production phải dựa trên tần suất event, mục tiêu profiling, latency SLO, disk budget, overhead, stack trace nhu cầu và lượng dữ liệu nhạy cảm.
+**Do not treat 100 ms as a universal standard.** It only serves the exercise. Production values must reflect event frequency, profiling goals, latency SLOs, disk budgets, overhead, stack trace needs, and sensitive data exposure.
 
-## 5. Ví dụ 1 — `isEnabled`/`shouldCommit` loại bỏ enrichment thừa
+## 5. Example 1 — `isEnabled`/`shouldCommit` Eliminating Unnecessary Enrichment
 
-Chương trình độc lập **`JfrGuardDemo.java`** gồm ba tình huống: recording tắt; recording bật nhưng event nhanh; recording bật và event vượt ngưỡng 100 ms. Phép tạo `expensiveDetail` chỉ được gọi sau `shouldCommit`.
+The standalone program **`JfrGuardDemo.java`** covers three scenarios: recording disabled; recording enabled with a fast event; recording enabled with an event exceeding the 100 ms threshold. `expensiveDetail` is invoked only after `shouldCommit`.
 
-`Thread.sleep(250)` mô phỏng slow operation; không phải benchmark đo performance. Trên hệ thống chịu tải nặng, một công việc “fast” có thể bị treo bởi scheduler lâu bất thường; stdout bên dưới là kết quả đã kiểm chứng trên môi trường thử nghiệm thông thường, không phải bảo đảm mọi máy luôn có scheduler giống nhau.
+`Thread.sleep(250)` simulates a slow operation, not a performance benchmark. Under heavy system load, a "fast" task could stall unusually on the scheduler; the stdout below was verified in a normal test environment, not a guarantee that every machine has identical scheduling.
 
 ```java
 import java.nio.file.Files;
@@ -343,14 +343,14 @@ public class JfrGuardDemo {
 }
 ```
 
-Biên dịch và chạy trên một JDK hỗ trợ `jdk.jfr`:
+Compile and run on a JDK supporting `jdk.jfr`:
 
 ```sh
 javac --release 11 -encoding UTF-8 JfrGuardDemo.java
 java JfrGuardDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 Disabled isEnabled: false
@@ -365,35 +365,35 @@ Recorded job ID: slow
 Recorded detail: diagnostic-for-slow
 ```
 
-### Giải thích
+### Explanation
 
-**Disabled:** recording duy nhất tắt event, `isEnabled()` là `false`. Business code vẫn chạy nhưng không tạo metadata JFR.
+**Disabled:** the only recording disables the event, so `isEnabled()` is `false`. Business code runs without generating JFR metadata.
 
-**Fast:** event được bật, nhưng duration chưa qua threshold, `shouldCommit()` là `false`. `expensiveDetail` **không** chạy. Đây chính là khác biệt giữa hai guard.
+**Fast:** the event is enabled, yet duration does not exceed threshold, so `shouldCommit()` is `false`. `expensiveDetail` **does not** run. This is the key difference between the two guards.
 
-**Slow:** duration mô phỏng 250 ms vượt threshold 100 ms. `shouldCommit()` là `true`, code tính `diagnostic-for-slow`, gán fields và gọi `commit()`.
+**Slow:** simulated 250 ms duration exceeds the 100 ms threshold. `shouldCommit()` is `true`; code builds `diagnostic-for-slow`, sets fields, and calls `commit()`.
 
-**Counter:** `Expensive detail builds: 1` chứng minh hàm chỉ chạy một lần dù có ba operation. Đây là giá trị ổn định trong điều kiện test đã kiểm chứng.
+**Counter:** `Expensive detail builds: 1` proves the function ran only once across three operations. This is stable under tested conditions.
 
-**Readback:** `RecordingFile.readAllEvents` trả cả những event khác của JVM nếu có. Vì thế code lọc **`demo.WorkEvent`** trước khi đếm và đọc `getString("jobId")`/`getString("detail")`. Dữ liệu có thể tồn tại trong file cho tới khi bị xóa theo lifecycle.
+**Readback:** `RecordingFile.readAllEvents` also returns other JVM events if present. Therefore the code filters **`demo.WorkEvent`** before counting and calling `getString("jobId")`/`getString("detail")`. Data can persist in files until deleted per lifecycle.
 
-**Lưu ý exception path:** chương trình này gọi `end()` trong `finally` nhưng phần commit nằm **sau** finally. Nếu nghiệp vụ ném ngoại lệ, method thoát trước đoạn ghi event; đó là giới hạn của ví dụ tập trung vào guard. Phần sau có chương trình ghi được event khi thất bại.
+**Exception path note:** this program calls `end()` in `finally`, while commit occurs **after** finally. If business work throws an exception, the method exits before recording the event; that is a deliberate scope limit for focusing on guards. A later section shows recording events on failure.
 
-## 6. Nhiều recording đồng thời — ngưỡng nhỏ nhất có hiệu lực
+## 6. Multiple Concurrent Recordings — Minimum Threshold Takes Effect
 
-Một JVM có thể có **nhiều JFR recordings chạy cùng lúc**: recording liên tục của APM, recording phục vụ điều tra, hoặc session được tạo bởi người vận hành.
+One JVM can have **multiple JFR recordings running simultaneously**: a continuous APM recording, an investigative recording, or operator-created sessions.
 
-Ví dụ:
-- Recording A enable `ProbeEvent` **không có threshold**.
-- Recording B enable cùng loại `ProbeEvent` với threshold **5 giây**.
+For example:
+- Recording A enables `ProbeEvent` **with no threshold**.
+- Recording B enables the same `ProbeEvent` with a **5-second** threshold.
 
-`Event.shouldCommit()` dùng **minimum threshold across running recordings** theo Javadoc Java 11. Vì vậy, một event chỉ mất vài microseconds vẫn có thể được `shouldCommit() == true` khi A và B cùng chạy.
+`Event.shouldCommit()` uses the **minimum threshold across running recordings** per Java 11 Javadoc. Thus, an event lasting only microseconds can still yield `shouldCommit() == true` when A and B run concurrently.
 
-**Chi tiết dễ hiểu sai:** JFR có thể thu các sự kiện theo chính sách tổng hợp để phục vụ nhiều recording. Một file cấu hình threshold 5 giây **không được bảo đảm chỉ chứa event >= 5 giây** nếu JVM đồng thời có recording khác đặt ngưỡng thấp hơn. Đã có trường hợp thực nghiệm file của cả hai recording đều có sự kiện ngắn.
+**Commonly misunderstood detail:** JFR can capture events under an aggregated policy to serve multiple recordings. A file configured with a 5-second threshold **is not guaranteed to contain only events >= 5 seconds** if another recording in the JVM specifies a lower threshold. Empirically, both recording files have been observed to include the short event.
 
-### Ví dụ 2 — đối chiếu threshold khi chỉ có một recording và khi có hai
+### Example 2 — Comparing Thresholds with One Recording vs Two
 
-Tạo file **`JfrMultipleRecordingDemo.java`**:
+Create file **`JfrMultipleRecordingDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -473,14 +473,14 @@ public class JfrMultipleRecordingDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 JfrMultipleRecordingDemo.java
 java JfrMultipleRecordingDemo
 ```
 
-**Stdout đã kiểm chứng trong môi trường JFR thử nghiệm:**
+**Verified stdout in test JFR environment:**
 
 ```text
 Only high-threshold isEnabled: true
@@ -491,29 +491,29 @@ Low-threshold recording events: 1
 High-threshold recording events: 1
 ```
 
-### Diễn giải
+### Interpretation
 
-- Với **chỉ một recording** threshold 5 giây, event tức thời là enabled nhưng **không đủ duration**.
-- Khi có recording thứ hai **không threshold**, minimum threshold bằng 0: `shouldCommit` thành true.
-- Hai file trên runtime đã kiểm thử đều chứa custom event ngắn, dù B yêu cầu 5 giây.
-- Không suy diễn rằng file recording thứ B sẽ **luôn luôn** nhận đúng 1 event ở mọi JDK/provider/retention policy. Kết luận bền vững là **setting tổng hợp có thể khiến mỗi recording ghi nhiều dữ liệu hơn cấu hình riêng** và `shouldCommit` không trả quyết định cho từng file.
-- Nếu muốn đánh giá một ngưỡng riêng trong QA, hãy quản lý/ghi nhận **tất cả recording đồng thời**, không chỉ một Recording do test tự tạo.
+- With **only one recording** at a 5-second threshold, the instantaneous event is enabled yet **fails duration check**.
+- With a second recording having **no threshold**, the minimum threshold is 0: `shouldCommit` becomes true.
+- Both files on the tested runtime contained the short custom event, even though B asked for 5 seconds.
+- Do not infer that recording B's file will **always** receive 1 event across every JDK/provider/retention policy. The reliable conclusion is that **aggregated settings can cause individual recordings to capture more data than their own settings**, and `shouldCommit` does not decide per-file inclusion.
+- To evaluate a single threshold cleanly in QA, track/manage **all concurrent recordings**, not just the single Recording created by the test.
 
-## 7. Chạy khi business code có exception: đo cả thành công và thất bại
+## 7. Running When Business Code Throws: Recording Both Success and Failure
 
-Một instrumenter cần giữ nguyên ngữ nghĩa nghiệp vụ:
+An instrumenter must preserve business semantics:
 
-1. Khi thành công, trả kết quả bình thường.
-2. Khi thất bại, giữ nguyên exception cho caller.
-3. Nếu JFR enabled và event qua threshold, có thể ghi `outcome` của cả success/failure.
-4. Không tính diagnostics đắt tiền khi event không đủ điều kiện.
-5. Không để lỗi tạo diagnostics **che mất lỗi nghiệp vụ**.
+1. On success, return the normal result.
+2. On failure, propagate the original exception to the caller.
+3. If JFR is enabled and the event passes the threshold, record `outcome` for both success and failure.
+4. Do not compute expensive diagnostics when the event is ineligible.
+5. Do not let errors building diagnostics **mask the business error**.
 
-Ví dụ 1 bỏ qua event lỗi vì commit đặt sau `finally`. Ví dụ 3 đưa phần `shouldCommit`/`commit` vào `finally`.
+Example 1 skipped failure events because commit sat after `finally`. Example 3 places `shouldCommit`/`commit` inside `finally`.
 
-### Ví dụ 3 — chương trình Java hoàn chỉnh
+### Example 3 — Complete Java Program
 
-Tạo file **`JfrFailurePathDemo.java`**:
+Create file **`JfrFailurePathDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -595,14 +595,14 @@ public class JfrFailurePathDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 JfrFailurePathDemo.java
 java JfrFailurePathDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 Business result: 10
@@ -611,197 +611,197 @@ Recorded outcomes: IllegalArgumentException, OK
 Diagnostic builds: 2
 ```
 
-Ở đây exception từ `execute(-1)` vẫn đi về `main`; JFR không nuốt nó. `finally` tạo event với outcome `IllegalArgumentException` khi event đủ điều kiện. Kết quả được **sort** trước khi in để không dựa vào thứ tự các events trong file.
+Here the exception from `execute(-1)` still propagates to `main`; JFR does not swallow it. `finally` produces an event with outcome `IllegalArgumentException` when eligible. Results are **sorted** before printing so output does not depend on event order in the file.
 
-**Đối với production**, phần instrumentation trong `finally` nên là **best-effort**: không blocking I/O, không khởi phát tác vụ quan trọng, không ném exception mới che mất exception nghiệp vụ. Nếu formatter có thể throw, phải cô lập lỗi diagnostics; có thể dùng một safe summary đã có sẵn thay vì serialize dữ liệu lớn. Ví dụ trên cố ý nối chuỗi đơn giản để phần tạo fields không phát sinh lỗi phụ.
+**For production**, instrumentation inside `finally` should be **best-effort**: no blocking I/O, no launching critical tasks, and never throwing new exceptions that obscure the business exception. If a formatter can throw, isolate diagnostic errors; consider precomputed safe summaries rather than serializing large objects. The example deliberately uses simple string concatenation so field construction cannot raise secondary errors.
 
-## 8. Những dữ liệu nên và không nên đưa vào JFR
+## 8. What Data Should and Should Not Enter JFR
 
-`jdk.jfr.Event` hỗ trợ các loại field phù hợp như Java primitive, `String`, `Thread` và `Class`. Các field `static` và `transient` không được ghi; arrays, enum và arbitrary object reference không trở thành field được ghi như bạn có thể kỳ vọng.
+`jdk.jfr.Event` supports appropriate field types including Java primitives, `String`, `Thread`, and `Class`. `static` and `transient` fields are not recorded; arrays, enums, and arbitrary object references do not become recorded fields as you might expect.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Name("demo.Inventory")
 class InventoryEvent extends Event {
-    int count;             // Primitive được hỗ trợ.
-    long bytes;            // Primitive được hỗ trợ.
-    String status;         // String được hỗ trợ.
-    Class<?> handlerType;  // Class được hỗ trợ.
-    Thread currentThread;  // Thread được hỗ trợ.
-    transient Object raw;  // Không được lưu.
-    static int global;     // Không được lưu.
+    int count;             // Supported primitive.
+    long bytes;            // Supported primitive.
+    String status;         // Supported String.
+    Class<?> handlerType;  // Supported Class.
+    Thread currentThread;  // Supported Thread.
+    transient Object raw;  // Not stored.
+    static int global;     // Not stored.
 }
 ```
 
-Đây là class snippet, cần imports `Name`/`Event`.
+This is a class snippet requiring `Name`/`Event` imports.
 
-**Có ích và ít tốn chi phí:** operation type, result count, status code, bytes processed, loại lỗi, duration, correlation ID được tổ chức cho phép.
+**Useful and low-cost:** operation types, result counts, status codes, bytes processed, error categories, durations, and organization-approved correlation IDs.
 
-**Nên tránh hoặc chỉ tính có điều kiện:** JSON lớn, recursive `toString`, request/response payload, hex dump, secondary DB lookup, stack trace tự tạo, string joining trên list khổng lồ.
+**Avoid or compute conditionally:** large JSON, recursive `toString`, request/response payloads, hex dumps, secondary DB lookups, manually captured stack traces, and string joining over huge lists.
 
-**Không bao giờ ghi bừa bãi:** password, access token, cookie, khóa API, thông tin định danh nhạy cảm, raw body có PII, thông tin thanh toán. File `.jfr` có thể được lưu lâu hơn execution time và được chuyển tới hệ thống phân tích khác; phải có permission, retention và redaction policy.
+**Never record indiscriminately:** passwords, access tokens, cookies, API keys, sensitive identifiers, raw bodies with PII, or payment details. `.jfr` files can outlive execution and be transferred to other analysis systems; enforce permissions, retention, and redaction policies.
 
-### JFR không phải transaction/audit log
+### JFR Is Not a Transaction/Audit Log
 
-- JFR có thể lọc event theo threshold.
-- Recording có thể bị tắt, thay cấu hình, stop hoặc bị giới hạn retention.
-- JFR không bảo đảm event xuất hiện trong một file cụ thể khi `shouldCommit` true.
-- Không sử dụng JFR event để thay các audit records bắt buộc theo quy định, transaction journal hoặc metric có cam kết vận hành.
+- JFR can filter events by threshold.
+- Recordings can be disabled, reconfigured, stopped, or bounded by retention.
+- JFR does not guarantee an event appears in a specific file when `shouldCommit` is true.
+- Never use JFR events to replace regulatory audit records, transaction journals, or guaranteed operational metrics.
 
-Instrumentation chỉ để **quan sát**, không được làm thay đổi độ đúng của business workflow.
+Instrumentation exists strictly to **observe**, never to change the correctness of business workflows.
 
-## 9. Chi phí của `isEnabled` và cách đặt guard trong hot path
+## 9. Cost of `isEnabled` and Placing Guards on Hot Paths
 
-`new WorkEvent()` vẫn là thao tác tạo object theo Java source, dù event tắt. JIT có thể tối ưu một số đường chạy, nhưng **không cam kết zero-allocation hoặc zero-overhead**. Lợi ích lớn hơn của `isEnabled` là tránh:
+`new WorkEvent()` is still an object creation in Java source even when disabled. The JIT can optimize some paths, yet **zero allocation or zero overhead is not guaranteed**. The larger benefit of `isEnabled` is avoiding:
 
-- Dựng chuỗi chỉ phục vụ observability.
-- Tạo object chẩn đoán không dùng đến.
-- Tìm metadata phức tạp khi recording tắt.
-- Thu thập deep stack/extra context không cần.
-- Chiếm CPU/memory ở các request có tần suất cao.
+- building strings solely for observability;
+- allocating unused diagnostic objects;
+- looking up complex metadata when recording is off;
+- gathering deep stacks/extra context unnecessarily;
+- consuming CPU/memory on high-frequency requests.
 
-Nếu công việc tạo field rất rẻ và event ít xảy ra, code đơn giản `event.commit()` có thể đủ. Khi event gọi hàng triệu lần, benchmark có kiểm soát sẽ giúp quyết định có cần `isEnabled`/`shouldCommit` hay sampling/threshold.
+If field creation is very cheap and the event is rare, simple `event.commit()` can suffice. When called millions of times, controlled benchmarks clarify whether `isEnabled`/`shouldCommit`, sampling, or thresholds are warranted.
 
-**Không cache kết quả `isEnabled` vào static final boolean tính lúc khởi động**, vì JFR có thể được bật/tắt trong khi process đang chạy. Một snapshot cũ sẽ khiến chương trình bỏ mất events khi operator start recording sau đó.
+**Never cache `isEnabled` in a `static final boolean` at startup**, because JFR can be enabled or disabled while the process runs. A stale snapshot would drop events if an operator later starts a recording.
 
-**Không dùng `shouldCommit` làm thay thế `isEnabled` ở điểm rất sớm của duration event**. Chỉ khi duration đã được đo thì nó mới diễn đạt đủ ý định về threshold.
+**Do not use `shouldCommit` instead of `isEnabled` at the very start of a duration event.** Only once duration has been measured does it accurately express threshold intent.
 
-### Event instance và thread
+### Event Instances and Threads
 
-Mỗi operation nên có **một event instance riêng**. Đừng share một instance qua nhiều thread hoặc request rồi dùng `begin/end` như counter toàn cục; fields của event là mutable state. Với asynchronous code, cần định nghĩa rõ thời điểm bắt đầu/kết thúc của logical operation và nơi commit hợp lệ, tránh cross-thread race.
+Each operation should have **its own event instance**. Do not share one instance across multiple threads or requests using `begin/end` like a global counter; event fields hold mutable state. With asynchronous code, clearly define the start/end of the logical operation and where commit safely runs, preventing cross-thread races.
 
-Một event duration có thể đo các tác vụ đang chờ async nếu bạn thiết kế lifecycle tương ứng, nhưng việc gắn thời điểm vào đúng logical operation là trách nhiệm của ứng dụng. `isEnabled` vẫn chỉ là guard cho data collection, không điều khiển scheduling/cancellation của nghiệp vụ.
+A duration event can span async waiting tasks if you design its lifecycle properly, though aligning timestamps with the right logical operation is the application's responsibility. `isEnabled` remains purely a collection guard, never controlling business scheduling or cancellation.
 
-### Stack trace và threshold
+### Stack Traces and Thresholds
 
-`EventSettings.withoutStackTrace()` giúp giảm chi phí thu stack khi chỉ cần duration/status. Nhưng nếu sự cố cần biết call path, tắt stack sẽ mất thông tin. Không áp đặt `withoutStackTrace()` lên mọi event chỉ vì muốn performance; chọn theo use case và chính sách môi trường.
+`EventSettings.withoutStackTrace()` reduces stack collection cost when only duration/status matters. However, if incidents require call paths, disabling stacks omits that info. Do not force `withoutStackTrace()` on every event blindly for performance; choose per use case and environment policy.
 
-## 10. Đọc dữ liệu .jfr bằng API Java 11
+## 10. Reading `.jfr` Data via the Java 11 API
 
-Trong lab:
-- `Recording.dump(Path)` ghi file.
-- `RecordingFile.readAllEvents(Path)` tải tất cả events ra List.
-- `RecordedEvent.getEventType().getName()` cho tên event.
-- `RecordedEvent.getDuration()` cho duration.
-- `RecordedEvent.getString("field")` đọc field kiểu `String`.
+In the lab:
+- `Recording.dump(Path)` writes the file.
+- `RecordingFile.readAllEvents(Path)` loads all events into a List.
+- `RecordedEvent.getEventType().getName()` gets the event name.
+- `RecordedEvent.getDuration()` gets the duration.
+- `RecordedEvent.getString("field")` reads a `String` field.
 
-**Với recording lớn, không nên dùng `readAllEvents`** vì nó có thể giữ lượng dữ liệu lớn trong RAM. Đọc lần lượt:
+**For large recordings, avoid `readAllEvents`** because it can hold huge datasets in RAM. Read sequentially:
 
 ```java
 try (RecordingFile reader = new RecordingFile(path)) {
     while (reader.hasMoreEvents()) {
         RecordedEvent event = reader.readEvent();
         if ("demo.WorkEvent".equals(event.getEventType().getName())) {
-            // Xử lý từng event, không giữ cả file trong memory.
+            // Process one event at a time without holding the full file in memory.
         }
     }
 }
 ```
 
-Đây là **snippet trong method**, cần `Path path`, imports `RecordingFile`/`RecordedEvent`, xử lý IOException. Theo Javadoc, chỉ nên đọc `RecordingFile` từ **nguồn đáng tin cậy**; đừng đưa file nhị phân không tin cậy vào process có quyền cao mà không có kiểm soát.
+This is a **snippet inside a method** requiring `Path path`, `RecordingFile`/`RecordedEvent` imports, and `IOException` handling. Per the Javadoc, open `RecordingFile` only on **trusted sources**; never feed untrusted binary files into a privileged process without controls.
 
-### Dùng công cụ `jfr` của JDK
+### Using the JDK's `jfr` Tool
 
-Có thể kiểm tra file đã lưu bằng:
+Saved files can be inspected with:
 
 ```sh
 jfr print --events demo.WorkEvent work.jfr
 ```
 
-Lệnh này chỉ chạy khi `work.jfr` **thực sự tồn tại**. Ba demo ở trên cố ý xóa file tạm trong `finally`; nếu muốn thực hành với `jfr print`, bạn có thể giữ file trong một thư mục lab có kiểm soát rồi xóa thủ công sau khi đọc. Đừng lưu file JFR chứa dữ liệu nhạy cảm trong một folder công khai.
+This command only works when `work.jfr` **actually exists**. The three demos above intentionally delete temp files in `finally`; to practice with `jfr print`, retain the file in a controlled lab directory and delete it manually after inspection. Never store JFR files with sensitive data in a public folder.
 
-## 11. Sự khác nhau giữa JFR, logging và metrics
+## 11. Differences Between JFR, Logging, and Metrics
 
-| Cơ chế | Mục đích | Ghi chú |
+| Mechanism | Purpose | Notes |
 | --- | --- | --- |
-| **JFR custom event** | Điều tra performance/behavior, duration, thread/stack tùy settings | Có thể enable/disable/threshold |
-| Application log | Ghi sự kiện vận hành và lỗi có ngữ nghĩa | Có log level, retention, redaction riêng |
-| Metric | Counters, gauges, histograms cho SLO/alerts | Quản lý cardinality và sampling |
-| Distributed trace | Theo dõi một request xuyên hệ thống | Có context propagation và sampling |
+| **JFR custom event** | Investigating performance/behavior, duration, thread/stack per settings | Can enable/disable/threshold |
+| Application log | Recording operational events and semantic errors | Own log levels, retention, redaction |
+| Metric | Counters, gauges, histograms for SLOs/alerts | Manages cardinality and sampling |
+| Distributed trace | Following a single request across systems | Context propagation and sampling |
 
-Không dùng `isEnabled` để quyết định có tăng một metric giao dịch bắt buộc hay không; nó là trạng thái JFR, không phải business configuration. Không coi `shouldCommit(false)` có nghĩa nghiệp vụ chưa chạy hoặc hoạt động nhanh chắc chắn thành công.
+Never use `isEnabled` to decide whether to increment a mandatory business metric; it reflects JFR state, not business configuration. Never treat `shouldCommit` returning `false` as meaning the operation did not run or that fast operations definitely succeeded.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng `isEnabled` cho event có threshold | Vẫn tính detail cho event quá ngắn | Dùng `shouldCommit` sau `end` |
-| Dùng `shouldCommit` trước `end` | Duration chưa hoàn chỉnh | Kết thúc timing rồi mới kiểm tra |
-| Gán expensive fields trước `end` | Tăng duration giả tạo | Enrichment sau `end` |
-| Gọi `commit` trước khi gán fields | Recorded fields thiếu giá trị | Gán trước commit |
-| Chỉ commit sau `try/finally` dù cần lỗi | Exception path không tạo event | Dùng mẫu với commit trong `finally` |
-| Instrumentation ném exception mới trong `finally` | Che mất business exception | Thiết kế best-effort và fault isolation |
-| Dùng guard để không chạy business code | Kết quả thay đổi khi JFR bật/tắt | Guard chỉ instrument |
-| Coi `isEnabled` true nghĩa event chắc chắn được ghi | Bỏ qua threshold/recording lifecycle | Quan sát file, hiểu `shouldCommit` |
-| Coi `shouldCommit` true nghĩa mỗi recording đều có | Phụ thuộc settings tổng hợp/retention | Không coi là per-file guarantee |
-| Một recording threshold cao đang chạy cùng recording threshold thấp | File high threshold có thể chứa event ngắn | Hiểu minimum threshold/thu thập chung |
-| Không có recording mà vẫn serialize DTO lớn | Mất CPU/memory vô ích | Guard `isEnabled` trước formatter |
-| `@Enabled(true)` nên luôn ghi event | Khi recording không chạy vẫn có thể disabled | Kiểm tra state runtime |
-| Cache `isEnabled` khi JVM start | Bỏ events khi settings đổi | Kiểm tra đúng thời điểm |
-| Tạo event rất lớn cho mọi request | Làm tăng overhead và kích thước JFR | Giới hạn field schema/length |
-| Dùng enum/array/DTO làm field bất kỳ | Dữ liệu không được ghi như mong đợi | Dùng kiểu JFR hỗ trợ |
-| Ghi secrets trong diagnostics | Rò rỉ qua file JFR | Redact/minimize |
-| Đọc file JFR lớn bằng `readAllEvents` | OOM/GC overhead | Duyệt `RecordingFile` từng event |
-| Áp `withoutThreshold()` cho hot event suốt ngày | Tăng lượng event | Đặt threshold phù hợp |
+| Using only `isEnabled` for a thresholded event | Still computes details for too-short events | Use `shouldCommit` after `end` |
+| Using `shouldCommit` before `end` | Duration not finalized yet | Finish timing before checking |
+| Assigning expensive fields before `end` | Artificially inflates duration | Enrich after `end` |
+| Calling `commit` before assigning fields | Recorded fields lack values | Assign before commit |
+| Committing only after `try/finally` when errors are needed | Exception path emits no event | Use pattern committing inside `finally` |
+| Instrumentation throws a new exception in `finally` | Masks business exception | Use best-effort fault isolation |
+| Using guards to skip business code | Behavior changes when JFR toggles | Guards wrap instrumentation only |
+| Treating `isEnabled` true as guaranteed recording | Ignores threshold/recording lifecycle | Check file; understand `shouldCommit` |
+| Treating `shouldCommit` true as guaranteed in every file | Depends on aggregated settings/retention | Not a per-file guarantee |
+| High-threshold recording running alongside low-threshold recording | High-threshold file can contain short events | Understand minimum threshold/shared collection |
+| Serializing large DTOs with no recording active | Wasted CPU/memory | Guard with `isEnabled` before formatting |
+| Thinking `@Enabled(true)` always records events | Still disabled if no recording runs | Check runtime state |
+| Caching `isEnabled` at JVM startup | Misses events when settings change | Check at operation time |
+| Creating huge events for every request | Increases overhead and JFR size | Bound field schema/length |
+| Putting enums/arrays/DTOs into arbitrary fields | Data not recorded as expected | Use JFR-supported types |
+| Putting secrets into diagnostics | Leaks via `.jfr` files | Redact/minimize |
+| Reading huge JFR files with `readAllEvents` | OOM/GC overhead | Stream `RecordingFile` event by event |
+| Applying `withoutThreshold()` to hot events permanently | Massive event volume | Set appropriate thresholds |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài 1 — dự đoán hai guard
+### Exercise 1 — Predict Both Guards
 
-Xét ba trường hợp: không recording; recording bật threshold 100 ms và operation 5 ms; recording bật threshold 100 ms và operation 200 ms. Nêu `isEnabled`/`shouldCommit` và quyết định có dựng expensive JSON không. Tại sao `isEnabled(true)` chưa đủ?
+Consider three cases: no recording; recording enabled with 100 ms threshold and 5 ms operation; recording enabled with 100 ms threshold and 200 ms operation. State `isEnabled`/`shouldCommit` and whether expensive JSON is constructed. Why is `isEnabled() == true` insufficient?
 
-### Bài 2 — thay đổi threshold
+### Exercise 2 — Change the Threshold
 
-Chạy `JfrGuardDemo.java` với threshold 100 ms và đọc counter. Đổi sang `withoutThreshold()`, dự đoán số events và lần tạo detail. Lưu ý test có thể khác khi JVM có recording khác chạy đồng thời.
+Run `JfrGuardDemo.java` with the 100 ms threshold and read the counter. Change to `withoutThreshold()`, and predict the event count and detail build count. Note that results can differ if another recording runs concurrently in the JVM.
 
-### Bài 3 — duration bị phình
+### Exercise 3 — Inflated Duration
 
-Đưa `expensiveDetail(jobId)` lên trước `end()`. Dự đoán duration có thể tăng ra sao và vì sao threshold có thể cho kết quả sai ý định. Sửa về `end → shouldCommit → enrich → commit`.
+Move `expensiveDetail(jobId)` before `end()`. Predict how duration can increase and why thresholds can give unintended results. Fix back to `end → shouldCommit → enrich → commit`.
 
-### Bài 4 — hai recording
+### Exercise 4 — Two Recordings
 
-Chạy `JfrMultipleRecordingDemo.java`. Giải thích vì sao chỉ có recording high threshold thì `shouldCommit=false`, nhưng khi thêm recording low threshold thì thành `true`. Vì sao file high vẫn có thể chứa event ngắn?
+Run `JfrMultipleRecordingDemo.java`. Explain why with only the high-threshold recording `shouldCommit=false`, yet adding a low-threshold recording turns it `true`. Why can the high-threshold file still contain the short event?
 
-### Bài 5 — exception path
+### Exercise 5 — Exception Path
 
-Chạy `JfrFailurePathDemo.java`. Phân tích tại sao exception `IllegalArgumentException` được rethrow mà event thất bại vẫn ghi. Viết kế hoạch xử lý nếu formatter trong `finally` ném một exception khác.
+Run `JfrFailurePathDemo.java`. Analyze why `IllegalArgumentException` is rethrown while the failure event is still recorded. Design a handling plan if the formatter inside `finally` throws another exception.
 
-### Bài 6 — bảo vệ dữ liệu
+### Exercise 6 — Protecting Data
 
-Một class event có field `request.toString()` chứa cookie, token và raw body. Thiết kế schema mới chỉ gồm operation type, result count, outcome, duration và correlation ID được phép; field nào phải redact?
+An event class has a field `request.toString()` containing cookies, tokens, and raw bodies. Design a new schema with only operation type, result count, outcome, duration, and an approved correlation ID; which fields must be redacted?
 
-### Bài 7 — đọc recording lớn
+### Exercise 7 — Reading Large Recordings
 
-Viết lại bộ lọc `demo.WorkEvent` bằng `RecordingFile.hasMoreEvents`/`readEvent` và không giữ tất cả events trong một list. Khi nào nên dùng `readAllEvents`?
+Rewrite the `demo.WorkEvent` filter using `RecordingFile.hasMoreEvents`/`readEvent` without holding all events in a list. When should `readAllEvents` be used?
 
-### Bài 8 — benchmark instrumentation
+### Exercise 8 — Instrumentation Benchmark
 
-So sánh ba trạng thái: JFR tắt; JFR bật threshold cao; JFR bật threshold thấp. Đo CPU, allocations, throughput, GC và kích thước file. Chỉ kết luận khi có đủ mẫu và môi trường đo ổn định.
+Compare three states: JFR off; JFR enabled with high threshold; JFR enabled with low threshold. Measure CPU, allocations, throughput, GC, and file size. Draw conclusions only with sufficient samples and a stable test environment.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt enabled event, event qua threshold và event đã nằm trong một file.
-- [ ] Biết `isEnabled()` dùng guard sớm.
-- [ ] Biết `shouldCommit()` dùng sau `end()` để tránh enrichment tốn chi phí.
-- [ ] Không để formatter làm tăng duration nghiệp vụ.
-- [ ] Không bỏ business logic khi JFR disabled.
-- [ ] Biết `Recording.enable/disable`, `withThreshold/withoutThreshold` và `withoutStackTrace`.
-- [ ] Chạy được ba chương trình Java 11 và đối chiếu stdout.
-- [ ] Hiểu minimum threshold khi có nhiều recording trong một JVM.
-- [ ] Giữ exception nghiệp vụ khi ghi JFR ở `finally`.
-- [ ] Tránh dữ liệu nhạy cảm và file JFR quá lớn.
+- [ ] Distinguish enabled events, events passing thresholds, and events persisted in a file.
+- [ ] Know how to use `isEnabled()` as an early guard.
+- [ ] Know how to use `shouldCommit()` after `end()` to skip expensive enrichment.
+- [ ] Prevent formatters from inflating business duration.
+- [ ] Never skip business logic when JFR is disabled.
+- [ ] Know `Recording.enable/disable`, `withThreshold/withoutThreshold`, and `withoutStackTrace`.
+- [ ] Run the three Java 11 programs and verify stdout.
+- [ ] Understand minimum threshold across multiple recordings in one JVM.
+- [ ] Preserve business exceptions when recording JFR in `finally`.
+- [ ] Avoid sensitive data and oversized JFR files.
 
-## 14. Tài liệu chính thức vẫn áp dụng
+## 14. Official Still-Applicable Documentation
 
-1. [Java SE 11 — jdk.jfr.Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): `isEnabled`, `shouldCommit`, `begin`, `end`, `commit`, field types và minimum threshold.
-2. [Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): bật/tắt event, start/stop/dump recording.
+1. [Java SE 11 — jdk.jfr.Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): `isEnabled`, `shouldCommit`, `begin`, `end`, `commit`, field types, and minimum threshold.
+2. [Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): enabling/disabling events, start/stop/dump recording.
 3. [Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withThreshold`, `withoutThreshold`, `withoutStackTrace`.
-4. [Java SE 11 — Threshold annotation](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Threshold.html): mặc định `@Threshold("20 ms")`.
-5. [Java SE 11 — JFR package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): settings và các annotations.
-6. [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc file JFR tuần tự hoặc nhỏ bằng `readAllEvents`.
-7. [Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): event type, duration và field access.
-8. [Oracle JFR API Programmer’s Guide — Event Threshold](https://docs.oracle.com/en/java/javase/26/jfapi/event-threshold.html): ngưỡng thu events và cách vận hành.
-9. [Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): xác nhận API được duy trì trên JDK LTS hiện đại.
+4. [Java SE 11 — Threshold annotation](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Threshold.html): default `@Threshold("20 ms")`.
+5. [Java SE 11 — JFR package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): settings and annotations.
+6. [Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading JFR files sequentially or small files with `readAllEvents`.
+7. [Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): event type, duration, and field access.
+8. [Oracle JFR API Programmer’s Guide — Event Threshold](https://docs.oracle.com/en/java/javase/26/jfapi/event-threshold.html): event capture thresholds and how they operate.
+9. [Java SE 25 — Event](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Event.html): confirms the API is maintained on modern LTS JDKs.
 
-**Kết luận:** `isEnabled()` tránh đo đạc/enrichment không cần khi event bị tắt; `shouldCommit()` sau `end()` tránh tạo dữ liệu đắt tiền cho duration events bị lọc. Đặt guard đúng chỗ, giữ business logic độc lập, quản lý exception và metadata an toàn, đồng thời hiểu rằng **nhiều JFR recordings đồng thời có thể dùng threshold tối thiểu và cùng thu những sự kiện ngắn**.
+**Conclusion:** `isEnabled()` avoids unnecessary timing/enrichment when an event is disabled; `shouldCommit()` after `end()` avoids constructing expensive data for filtered duration events. Place guards correctly, keep business logic independent, handle exceptions and metadata safely, and remember that **multiple concurrent JFR recordings can use the minimum threshold and capture short events together**.

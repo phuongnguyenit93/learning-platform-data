@@ -1,25 +1,25 @@
-# Phân biệt ngôn ngữ hiển thị với vùng quy ước trong `Locale` (Java 10+)
+# Distinguishing Display Language from Formatting Region in `Locale` (Java 10+)
 
-*Ngữ cảnh: Java 10 — Mở rộng Locale. Bài học giải thích cách Java phân biệt **ngôn ngữ để hiển thị văn bản** với **vùng văn hóa/địa lý áp dụng quy ước định dạng**, cách dùng hai loại default locale `DISPLAY` và `FORMAT`, và những Unicode locale extension được Java 10 hỗ trợ thêm. Các API và khuyến nghị dưới đây vẫn phù hợp với Java 17+ và các JDK hiện hành.*
+*Context: Java 10 — Locale Extensions. This lesson explains how Java separates **display language for text** from **cultural/geographic region for formatting conventions**, how to use the two default locale categories `DISPLAY` and `FORMAT`, and which Unicode locale extensions Java 10 added support for. The APIs and recommendations below remain appropriate for Java 17+ and current JDKs.*
 
-## 1. Vấn đề thực tế
+## 1. The Practical Problem
 
-Một ứng dụng hiển thị cho người dùng bằng **tiếng Việt**, nhưng người ấy muốn **định dạng số kiểu Đức** và làm việc với **tiền tệ USD**. Cần biểu diễn các lựa chọn này ra sao?
+An application displays its interface to a user in **Vietnamese**, yet that user wants **German number formatting** and works with **USD currency**. How should these choices be represented?
 
-Đừng mặc định rằng một chuỗi như `"vi-VN"` sẽ giải quyết mọi nhu cầu: 
+Do not assume a single string like `"vi-VN"` handles every requirement: 
 
-- **Ngôn ngữ của giao diện**: thông báo “Lưu thành công”, tên quốc gia, tên ngôn ngữ, tiêu đề và các bản dịch khác.
-- **Vùng quy ước**: dấu phân cách hàng nghìn/thập phân, dạng ngày tháng, quy tắc tuần, một số lựa chọn tiền tệ mặc định.
-- **Đơn vị tiền tệ của giao dịch**: phải xuất phát từ dữ liệu nghiệp vụ, không đơn thuần suy từ quốc gia trên `Locale`.
-- **Múi giờ**: lựa chọn riêng như `Asia/Ho_Chi_Minh` hoặc `Europe/Berlin`, không được suy rằng `Locale` luôn xác định chính xác múi giờ.
-- **Hệ chữ số/lịch hoặc vùng ghi đè**: có thể được thể hiện bởi các Unicode locale extensions trong language tag.
+- **Interface language**: messages such as "Saved successfully," country names, language names, headings, and other translations.
+- **Formatting region**: thousands/decimal separators, date formats, week rules, and certain default currency choices.
+- **Transaction currency**: must come from business data, not merely inferred from the country on `Locale`.
+- **Time zone**: a separate choice such as `Asia/Ho_Chi_Minh` or `Europe/Berlin`; do not assume `Locale` uniquely identifies a time zone.
+- **Numbering system, calendar, or region override**: can be expressed via Unicode locale extensions in a language tag.
 
-Java có những API giúp **tách biệt** các lớp thông tin ấy. Có hai nguyên tắc quan trọng:
+Java provides APIs to **separate** these layers of information. There are two key principles:
 
-1. `Locale.getLanguage()`, `Locale.getCountry()`, `getDisplayLanguage(...)` và `getDisplayCountry(...)` **không trả cùng loại thông tin**.
-2. Các hoạt động cần tên hiển thị có thể dùng default `Locale.Category.DISPLAY`, còn những factory định dạng số/ngày thường dùng default `Locale.Category.FORMAT` hoặc một `Locale` được truyền tường minh.
+1. `Locale.getLanguage()`, `Locale.getCountry()`, `getDisplayLanguage(...)`, and `getDisplayCountry(...)` **do not return the same kind of information**.
+2. Operations requiring display names can use the `Locale.Category.DISPLAY` default, whereas number/date formatting factories typically use the `Locale.Category.FORMAT` default or an explicitly passed `Locale`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale preferredLabels = Locale.forLanguageTag("vi-VN");
@@ -30,25 +30,25 @@ String amountForUi =
         NumberFormat.getNumberInstance(numberConventions).format(12345.67);
 ~~~
 
-Hai dòng tạo dữ liệu **cho hai mục đích khác nhau**: `countryNameForUi` biểu thị tên gọi vùng US theo ngôn ngữ hiển thị tiếng Việt; `amountForUi` biểu thị số theo quy ước số Đức (trên JDK thử nghiệm là `12.345,67`). Đoạn này giả định có import `Locale` và `NumberFormat`, nằm trong một phương thức.
+The two lines produce data **for two different purposes**: `countryNameForUi` expresses the US region's name in the Vietnamese display language; `amountForUi` formats the number according to German numeric conventions (on the tested JDK, `12.345,67`). This snippet assumes `import Locale` and `NumberFormat` inside a method.
 
-## 2. `Locale` chứa những gì?
+## 2. What Does `Locale` Contain?
 
-`java.util.Locale` mô tả tập hợp thông tin về **language**, **script**, **country/region**, **variant** và những extension tùy chọn. Nó thực hiện quy tắc language tag theo BCP 47 và các Unicode locale extensions tương ứng.
+`java.util.Locale` encapsulates information about **language**, **script**, **country/region**, **variant**, and optional extensions. It implements BCP 47 language-tag rules and the corresponding Unicode locale extensions.
 
-Ví dụ:
+Examples:
 
-| Language tag | Language | Region | Ý nghĩa cơ bản |
+| Language tag | Language | Region | Basic Meaning |
 | --- | --- | --- | --- |
-| `en-US` | `en` | `US` | Tiếng Anh với ngữ cảnh vùng Hoa Kỳ |
-| `en-GB` | `en` | `GB` | Tiếng Anh với ngữ cảnh vùng Anh |
-| `en-DE` | `en` | `DE` | Tiếng Anh với ngữ cảnh vùng Đức |
-| `de-DE` | `de` | `DE` | Tiếng Đức với ngữ cảnh vùng Đức |
-| `vi-VN` | `vi` | `VN` | Tiếng Việt với ngữ cảnh vùng Việt Nam |
-| `fr-CA` | `fr` | `CA` | Tiếng Pháp với ngữ cảnh vùng Canada |
-| `zh-Hant-TW` | `zh` | `TW` | Tiếng Trung, script phồn thể, vùng Đài Loan |
+| `en-US` | `en` | `US` | English with United States regional context |
+| `en-GB` | `en` | `GB` | English with United Kingdom regional context |
+| `en-DE` | `en` | `DE` | English with Germany regional context |
+| `de-DE` | `de` | `DE` | German with Germany regional context |
+| `vi-VN` | `vi` | `VN` | Vietnamese with Vietnam regional context |
+| `fr-CA` | `fr` | `CA` | French with Canada regional context |
+| `zh-Hant-TW` | `zh` | `TW` | Chinese, Traditional script, Taiwan region |
 
-Tạo locale bằng API hiện hành, dùng được trên Java 17:
+Creating locales with current APIs that work on Java 17:
 
 ~~~java
 Locale us = Locale.forLanguageTag("en-US");
@@ -61,9 +61,9 @@ System.out.println(englishInGermany.getLanguage()); // en
 System.out.println(englishInGermany.getCountry());  // DE
 ~~~
 
-Ở `en-DE`, phần `en` và `DE` là hai thành phần riêng. Từ ngôn ngữ `en` không suy ra quốc gia phải là `US` hoặc `GB`; từ vùng `DE` cũng không suy ra mọi văn bản phải dùng tiếng Đức.
+In `en-DE`, `en` and `DE` are two independent components. From language `en` you cannot deduce the country must be `US` or `GB`; from region `DE` you cannot deduce all UI text must be German.
 
-### 2.1. Mã ngôn ngữ khác với tên ngôn ngữ hiển thị
+### 2.1. Language Code Differs from Display Language Name
 
 ~~~java
 Locale german = Locale.GERMAN;
@@ -73,13 +73,13 @@ String inVietnamese = german.getDisplayLanguage(
         Locale.forLanguageTag("vi-VN"));
 ~~~
 
-- `getLanguage()` là **mã** ngôn ngữ, thích hợp lưu trong cấu hình, dữ liệu hoặc language tag.
-- `getDisplayLanguage(displayLocale)` là **nhãn đã bản địa hóa**, thích hợp cho menu chọn ngôn ngữ. Nhãn đó được hiển thị theo `displayLocale`.
-- Độ chính xác/diễn đạt của tên hiển thị phụ thuộc dữ liệu locale mà JDK cung cấp; không nên hardcode giá trị một ngôn ngữ dịch trong unit test portable.
+- `getLanguage()` is the language **code**, suitable for storage in configuration, data, or language tags.
+- `getDisplayLanguage(displayLocale)` is the **localized label**, suitable for a language-selection menu. That label is rendered in `displayLocale`.
+- The exact wording/phrasing of display names depends on the locale data provided by the JDK; do not hardcode a translated language string in portable unit tests.
 
-Không dùng `getDisplayLanguage()` để lấy mã `"de"`; không dùng `getLanguage()` để trực tiếp hiện chữ “German” hay “Tiếng Đức” cho người dùng.
+Do not call `getDisplayLanguage()` to obtain the code `"de"`; do not use `getLanguage()` to display "German" or "Tiếng Đức" directly to users.
 
-### 2.2. Mã quốc gia khác với tên quốc gia hiển thị
+### 2.2. Country Code Differs from Display Country Name
 
 ~~~java
 Locale us = Locale.US;
@@ -90,17 +90,17 @@ String nameVietnamese = us.getDisplayCountry(
         Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Cả `nameEnglish` và `nameVietnamese` đều nói về **cùng vùng US**. Khác biệt nằm ở **ngôn ngữ dùng để gọi tên vùng ấy**, không phải vùng đang được thay đổi.
+Both `nameEnglish` and `nameVietnamese` refer to **the same US region**. The difference lies in **the language used to name that region**, not that the region itself changed.
 
-Đừng dùng chuỗi tên quốc gia đã bản địa hóa để làm khóa dữ liệu. Sử dụng mã vùng như `US`, `DE`, `VN` theo quy ước phù hợp; tên hiển thị chỉ để phục vụ UI. Nếu dữ liệu thực tế đòi mã quốc gia ISO 3166 hoặc mã vùng M.49, hãy xác định hợp đồng trước.
+Do not use localized country-name strings as database keys. Use region codes like `US`, `DE`, or `VN` per appropriate conventions; display names are solely for UI presentation. If actual data requires ISO 3166 country codes or UN M.49 region codes, define that contract upfront.
 
-### 2.3. Không nhầm `Locale` với vị trí địa lý thật
+### 2.3. Do Not Confuse `Locale` with Physical Geographic Location
 
-`getCountry() == "VN"` chỉ nói **locale được đặt vùng VN**. Nó không chứng minh thiết bị đang ở Việt Nam, không chứng minh người dùng có quốc tịch Việt Nam và không chứng minh họ dùng VND. Ngôn ngữ giao diện, định dạng số, múi giờ, địa chỉ giao hàng, quốc tịch và tiền tệ giao dịch là các loại dữ liệu khác nhau.
+`getCountry() == "VN"` only says **the locale's region is set to VN**. It does not prove the device is in Vietnam, does not prove the user holds Vietnamese citizenship, and does not prove they pay in VND. UI language, number formatting, time zone, shipping address, nationality, and transaction currency are distinct data categories.
 
-## 3. Hai default locale trong Java: `DISPLAY` và `FORMAT`
+## 3. Two Default Locales in Java: `DISPLAY` and `FORMAT`
 
-Java cho phép duy trì các giá trị mặc định theo **`Locale.Category`**:
+Java maintains separate defaults per **`Locale.Category`**:
 
 ~~~java
 Locale displayDefault = Locale.getDefault(Locale.Category.DISPLAY);
@@ -109,7 +109,7 @@ Locale formatDefault = Locale.getDefault(Locale.Category.FORMAT);
 
 ### 3.1. `Locale.Category.DISPLAY`
 
-Dùng cho các thao tác lấy **tên hiển thị được địa phương hóa**, ví dụ:
+Used for operations obtaining **localized display names**, for example:
 
 ~~~java
 Locale.US.getDisplayCountry()
@@ -117,20 +117,20 @@ Locale.GERMANY.getDisplayLanguage()
 Locale.getDefault(Locale.Category.DISPLAY)
 ~~~
 
-Trong các lời gọi `getDisplayXXX()` **không có tham số locale**, implementation dùng default DISPLAY. Vì vậy:
+In `getDisplayXXX()` calls **without a locale argument**, the implementation uses the `DISPLAY` default. Therefore:
 
 ~~~java
 Locale.US.getDisplayCountry();
 ~~~
 
-tương ứng về ý nghĩa với:
+corresponds semantically to:
 
 ~~~java
 Locale.US.getDisplayCountry(
     Locale.getDefault(Locale.Category.DISPLAY));
 ~~~
 
-Nếu ứng dụng cần tên quốc gia bằng một ngôn ngữ **cụ thể cho từng người dùng**, cách chắc chắn hơn là truyền `displayLocale` tường minh:
+If an application needs country names in a **user-specific language**, passing `displayLocale` explicitly is safer:
 
 ~~~java
 Locale.US.getDisplayCountry(Locale.forLanguageTag("vi-VN"));
@@ -138,7 +138,7 @@ Locale.US.getDisplayCountry(Locale.forLanguageTag("vi-VN"));
 
 ### 3.2. `Locale.Category.FORMAT`
 
-Được dùng làm default cho nhiều API định dạng số/ngày khi người gọi không truyền locale:
+Used as the default for many number/date formatting APIs when the caller omits a locale:
 
 ~~~java
 NumberFormat.getNumberInstance();
@@ -146,13 +146,13 @@ NumberFormat.getCurrencyInstance();
 Locale.getDefault(Locale.Category.FORMAT);
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~java
 NumberFormat.getNumberInstance().format(12345.67);
 ~~~
 
-sẽ dùng quy ước phù hợp với default FORMAT của JVM trong môi trường đó. Về nguyên tắc nó tương ứng với:
+uses conventions matching the JVM's `FORMAT` default in that environment. In principle, it corresponds to:
 
 ~~~java
 NumberFormat.getNumberInstance(
@@ -160,9 +160,9 @@ NumberFormat.getNumberInstance(
     .format(12345.67);
 ~~~
 
-Vì vậy, **default DISPLAY và default FORMAT có thể khác nhau**. Một máy hoặc tiến trình có thể hiển thị tên quốc gia bằng tiếng Việt, trong khi dùng dấu thập phân và phân nhóm theo quy ước Đức.
+Consequently, **the `DISPLAY` default and `FORMAT` default can differ**. A machine or process may display country names in Vietnamese while using German decimal and grouping separators.
 
-### 3.3. Không suy ra `Locale.getDefault()` luôn bằng cả hai category
+### 3.3. Do Not Assume `Locale.getDefault()` Always Equals Both Categories
 
 ~~~java
 Locale generic = Locale.getDefault();
@@ -170,18 +170,18 @@ Locale display = Locale.getDefault(Locale.Category.DISPLAY);
 Locale format = Locale.getDefault(Locale.Category.FORMAT);
 ~~~
 
-Ba kết quả có thể cùng hoặc khác nhau, tùy cấu hình JVM và các thao tác thay đổi default. Không dùng `Locale.getDefault()` thay cho `Locale.getDefault(DISPLAY/FORMAT)` khi API yêu cầu phân biệt. Càng không dùng “locale của server” làm thay cho lựa chọn người dùng trong hệ thống nhiều tài khoản.
+These three results may match or differ depending on JVM configuration and calls that modify defaults. Do not use `Locale.getDefault()` in place of `Locale.getDefault(DISPLAY/FORMAT)` when an API requires the distinction. Above all, do not use the "server locale" as a stand-in for user selections in multi-account systems.
 
-## 4. Cấu hình thử hai default category đúng cách
+## 4. Configuring the Two Default Categories Properly in Tests/Demos
 
-Chương trình Java có API:
+Java provides the API:
 
 ~~~java
 Locale.setDefault(Locale.Category.DISPLAY, displayLocale);
 Locale.setDefault(Locale.Category.FORMAT, formatLocale);
 ~~~
 
-Ví dụ trong một chương trình thử nghiệm **một tiến trình độc lập**:
+Example in a **standalone single-process** demo program:
 
 ~~~java
 Locale previousDisplay =
@@ -203,11 +203,11 @@ try {
 }
 ~~~
 
-Đoạn code này giả định import `Locale`, `NumberFormat` và nằm trong một method. Các giá trị default cần được lưu và phục hồi để test không làm bẩn môi trường sau khi chạy.
+This snippet assumes importing `Locale` and `NumberFormat` inside a method. Previous defaults must be saved and restored so tests do not pollute the environment afterward.
 
-**Cảnh báo quan trọng:** `setDefault` thay đổi cấu hình **cấp JVM**, không phải riêng một user hay một request. Trong web server nhiều luồng, đổi global default giữa hai request có thể ảnh hưởng những người dùng khác, tạo race và gây lỗi khó tái lập. Không sử dụng `Locale.setDefault(...)` để thay ngôn ngữ/định dạng cho từng request.
+**Important warning:** `setDefault` changes **JVM-wide** configuration, not a single user or request. In a multithreaded web server, mutating global defaults between requests affects other users, creates race conditions, and causes hard-to-reproduce bugs. Never use `Locale.setDefault(...)` to switch language/formatting per request.
 
-Trong ứng dụng nhiều người dùng, hãy giữ các `Locale` như dữ liệu của user/request và truyền chúng tường minh:
+In multi-user applications, keep `Locale` values as user/request data and pass them explicitly:
 
 ~~~java
 String label = region.getDisplayCountry(userDisplayLocale);
@@ -215,18 +215,18 @@ String number = NumberFormat.getNumberInstance(userFormatLocale)
         .format(amount);
 ~~~
 
-Cách đó tránh phụ thuộc vào global state. Những formatter/format object mutable như `NumberFormat` cũng không nên dùng chung bất cẩn giữa threads.
+That avoids global state dependency. Mutable formatter objects like `NumberFormat` should also never be shared carelessly across threads.
 
-## 5. Language quyết định ngôn ngữ nhãn, region góp phần quyết định quy ước
+## 5. Language Determines Label Language; Region Contributes to Conventions
 
-`Locale` có cả language và region, và **các locale-sensitive service xét tổ hợp ấy**, cùng những extension nếu có. Vì thế không thể phát biểu đơn giản “format number chỉ xem country, bỏ language”. Cách thiết kế đúng:
+A `Locale` has both language and region, and **locale-sensitive services consider that combination**, along with any extensions. Therefore, you cannot simply say "number formatting only checks country and ignores language." Proper design:
 
-- Xác định ngôn ngữ của UI bằng **display locale** và resource bản dịch.
-- Xác định **format locale** của số/ngày theo sở thích vùng quy ước của người dùng, không nhất thiết trùng display locale.
-- Nếu cần một định dạng cụ thể theo protocol, truyền đúng format locale hoặc dùng định dạng máy-máy được quy định, thay vì lấy default locale.
-- Không suy rằng country trong locale hoàn toàn quyết định tất cả các quy tắc formatting ở mọi phiên bản JDK.
+- Determine UI language via the **display locale** and translation resources.
+- Determine the **format locale** for numbers/dates via the user's regional convention preference, which does not have to match the display locale.
+- If a specific protocol format is needed, pass the exact format locale or use a specified machine-to-machine format instead of relying on the default locale.
+- Do not assume the country in a locale completely dictates all formatting rules across every JDK version.
 
-Ví dụ đã kiểm chứng trên JDK chạy thử:
+Example verified on the tested JDK:
 
 ~~~java
 double amount = 12345.67;
@@ -239,16 +239,16 @@ NumberFormat.getNumberInstance(Locale.GERMANY).format(amount);
 
 NumberFormat.getNumberInstance(Locale.forLanguageTag("en-DE"))
         .format(amount);
-// "12.345,67" trong JDK được thử, dù language vẫn là "en".
+// "12.345,67" on the tested JDK, even though language is still "en".
 ~~~
 
-Điểm cần rút ra là `en-DE` **không đồng nghĩa** với `en-US` về mọi quy ước định dạng; ngôn ngữ giao diện và quy tắc vùng có thể tách.
+The key takeaway is that `en-DE` **is not synonymous** with `en-US` for all formatting conventions; interface language and regional rules can be separated.
 
-**Lưu ý về tính portable:** cách biểu diễn cụ thể của số/ngày/tên vùng chịu ảnh hưởng dữ liệu locale và provider hiện có. Java không cam kết mọi provider/JDK phát ra chính xác cùng chuỗi hiển thị ở mọi phiên bản. Ở test quan trọng, hãy so sánh với hành vi cùng một formatter locale được truyền tường minh hoặc cô lập test theo runtime đã được chọn.
+**Portability note:** exact representations of numbers/dates/region names are affected by available locale data and providers. Java does not promise that every provider/JDK emits the exact same display strings across all versions. In critical tests, compare behavior with an explicitly passed formatter locale or isolate tests to the chosen runtime.
 
-## 6. Ví dụ giao diện tiếng Việt, định dạng số Đức
+## 6. Example: Vietnamese UI, German Number Formatting
 
-Giả sử dữ liệu cấu hình của một người dùng gồm:
+Suppose a user's configuration consists of:
 
 ~~~java
 record UiPreferences(
@@ -262,9 +262,9 @@ record UiPreferences(
 }
 ~~~
 
-Đây là record minh họa, cần import `java.util.Locale` và `java.util.Objects`. Nó làm rõ ý định lưu hai lựa chọn độc lập.
+This is an illustrative record, requiring `import java.util.Locale` and `java.util.Objects`. It makes explicit the intent to store two independent preferences.
 
-Sử dụng:
+Usage:
 
 ~~~java
 var prefs = new UiPreferences(
@@ -279,13 +279,13 @@ String amountLabel =
                 .format(12345.67);
 ~~~
 
-Kết quả:
+Results:
 
-- `selectedRegionLabel` là nhãn vùng US theo **ngôn ngữ hiển thị** được chọn.
-- `amountLabel` là số theo **quy ước định dạng** được chọn.
-- Việc có `displayLocale=vi-VN` không có nghĩa mọi chuỗi được tự động dịch sang tiếng Việt. Muốn dịch `"Save"` thành `"Lưu"` cần quản lý bản dịch của ứng dụng, chẳng hạn `ResourceBundle`, dịch vụ i18n hoặc giải pháp framework tương ứng.
+- `selectedRegionLabel` is the US region label in the chosen **display language**.
+- `amountLabel` is the number formatted in the chosen **formatting conventions**.
+- Having `displayLocale=vi-VN` does not mean every string is automatically translated into Vietnamese. Translating `"Save"` to `"Lưu"` requires application-managed translations, such as `ResourceBundle`, an i18n service, or a framework solution.
 
-Một ứng dụng thương mại điện tử có thể có các lựa chọn riêng:
+An e-commerce application might hold separate preferences:
 
 ~~~text
 UI language:      vi-VN
@@ -294,25 +294,25 @@ Transaction money: USD (explicit business field)
 Time zone:        Asia/Ho_Chi_Minh (explicit ZoneId)
 ~~~
 
-Đó là một cấu hình **hợp lệ về mặt mô hình**, không phải một tổ hợp quốc gia/ngôn ngữ “sai”. Đừng cố sửa tự động mọi giá trị về cùng một mã quốc gia nếu yêu cầu sản phẩm cho phép độc lập.
+That is a **valid configuration by design**, not a "mismatched" country/language combination. Do not force all settings to the same country code if product requirements allow them to vary independently.
 
-## 7. Bài Java 10 liên quan trực tiếp: JEP 314 mở rộng Unicode locale extensions
+## 7. Directly Related Java 10 Topic: JEP 314 Expands Unicode Locale Extensions
 
-Ngoài việc có `Locale.Category.DISPLAY` và `FORMAT` (hai category **đã tồn tại trước Java 10**), Java 10 triển khai **JEP 314 — Additional Unicode Language-Tag Extensions**.
+Beyond `Locale.Category.DISPLAY` and `FORMAT` (which **existed before Java 10**), Java 10 implemented **JEP 314 — Additional Unicode Language-Tag Extensions**.
 
-Đừng gán nhầm toàn bộ class `Locale` hoặc hai category cho Java 10. Các extension có từ trước gồm:
+Do not attribute the entire `Locale` class or the two categories to Java 10. Previously existing extensions include:
 
-- `ca` — loại calendar.
+- `ca` — calendar type.
 - `nu` — numbering system.
 
-Java 10 tăng hỗ trợ trong các API i18n tương ứng cho bốn key:
+Java 10 expanded support in corresponding i18n APIs for four keys:
 
-- `cu` — **currency type**, ví dụ chọn EUR dù locale cơ sở là `en-US`.
-- `fw` — **first day of week**, ví dụ tuần bắt đầu thứ Hai.
-- `rg` — **region override**, dùng quy ước của vùng được chỉ định khác với region cơ sở.
-- `tz` — **time zone**, được một số API thời gian/định dạng hỗ trợ.
+- `cu` — **currency type**, e.g., selecting EUR even when the base locale is `en-US`.
+- `fw` — **first day of week**, e.g., week starting on Monday.
+- `rg` — **region override**, applying conventions of a specified region different from the base region.
+- `tz` — **time zone**, supported in certain time/formatting APIs.
 
-Cấu trúc Unicode locale extension:
+Unicode locale extension structure:
 
 ~~~text
 language-region-u-key-type[-key-type...]
@@ -324,9 +324,9 @@ en-US-u-tz-uslax
 en-US-u-nu-arab
 ~~~
 
-`-u-` là singleton Unicode extension; mã key có hai ký tự, sau đó là type của key. Không phải một chuỗi tùy ý được đảm bảo tác động đến mọi API: **mỗi provider và API có tập key/type được hỗ trợ riêng**. Kiểm tra contract của API thực sự đang dùng.
+`-u-` is the Unicode extension singleton; keys are two characters, followed by the key's type. An arbitrary string is not guaranteed to affect every API: **each provider and API has its own set of supported keys/types**. Check the contract of the API you actually call.
 
-### 7.1. `cu`: chọn loại tiền tệ, không đổi ngôn ngữ
+### 7.1. `cu`: Selecting Currency Type Without Changing Language
 
 ~~~java
 Locale base = Locale.forLanguageTag("en-US");
@@ -338,27 +338,27 @@ System.out.println(Currency.getInstance(withEuro).getCurrencyCode());
 // EUR
 ~~~
 
-Trong ví dụ đã kiểm thử, `Currency.getInstance(withEuro)` nhận key `cu=eur` từ locale, trả Currency EUR. Base language `en` và country `US` **không đổi**.
+In the tested example, `Currency.getInstance(withEuro)` reads `cu=eur` from the locale and returns the EUR `Currency`. Base language `en` and country `US` **do not change**.
 
-Không suy rằng thay `cu` là chuyển đổi tỷ giá, cũng không có nghĩa một giá USD trong database đã biến thành EUR. `Currency` là metadata về đơn vị tiền; đổi tiền thật yêu cầu giá trị giao dịch, tỷ giá áp dụng, làm tròn và quy tắc nghiệp vụ.
+Do not infer that changing `cu` converts exchange rates, nor that a USD price in a database became EUR. `Currency` is metadata about the currency unit; real money conversion requires the transaction amount, applicable exchange rate, rounding, and business rules.
 
-### 7.2. `fw`: ngày đầu tuần khác với ngôn ngữ hiển thị
+### 7.2. `fw`: First Day of Week Separate from Display Language
 
 ~~~java
 Locale base = Locale.forLanguageTag("en-US");
 Locale mondayStart = Locale.forLanguageTag("en-US-u-fw-mon");
 
 System.out.println(WeekFields.of(base).getFirstDayOfWeek());
-// SUNDAY trong JDK được thử
+// SUNDAY on the tested JDK
 System.out.println(WeekFields.of(mondayStart).getFirstDayOfWeek());
 // MONDAY
 ~~~
 
-`WeekFields.of(Locale)` trong `java.time.temporal` hỗ trợ quy tắc về ngày bắt đầu tuần. `en-US-u-fw-mon` vẫn là tiếng Anh và vùng US trong các trường cơ sở, nhưng yêu cầu ngày đầu tuần là Monday ở những API hỗ trợ extension.
+`WeekFields.of(Locale)` in `java.time.temporal` supports first-day-of-week rules. `en-US-u-fw-mon` stays English and region US in its base fields while requesting Monday as the first day of the week in APIs supporting the extension.
 
-Không nhầm `fw` với thứ tự hiển thị chữ trên lịch. Ngày đầu tuần ảnh hưởng **cách tính tuần/hiển thị lịch**, trong khi tên “Monday/Thứ Hai” là dữ liệu hiển thị tùy ngôn ngữ.
+Do not confuse `fw` with the language of weekday names on the calendar. First day of week affects **week calculations and calendar column order**, whereas names like "Monday/Thứ Hai" are language-dependent display data.
 
-### 7.3. `rg`: vùng quy ước ghi đè không sửa country cơ sở
+### 7.3. `rg`: Region Convention Override Does Not Modify Base Country
 
 ~~~java
 Locale overridden = Locale.forLanguageTag(
@@ -369,11 +369,11 @@ System.out.println(
         Currency.getInstance(overridden).getCurrencyCode()); // GBP
 ~~~
 
-`getCountry()` vẫn là `US` vì thành phần region cơ sở của tag vẫn US. Nhưng các API có hỗ trợ `rg=gbzzzz` có thể lấy **quy ước vùng GB** như lựa chọn override; trong thử nghiệm `Currency.getInstance` cho GBP.
+`getCountry()` remains `US` because the tag's base region component is still US. However, APIs supporting `rg=gbzzzz` can fetch **GB regional conventions** as the override preference; in testing, `Currency.getInstance` returns GBP.
 
-**Không nhầm `rg` là sửa country của người dùng.** Nó là một chỉ dẫn điều chỉnh dữ liệu locale cho service phù hợp. Với các yêu cầu địa lý, billing, thuế, vận chuyển hoặc timezone, hãy dùng thuộc tính nghiệp vụ thực tế. Một extension trong format locale không phải bằng chứng địa điểm giao hàng hay pháp lý.
+**Do not mistake `rg` for changing the user's country.** It is a hint adjusting locale data for supporting services. For geographic requirements, billing, taxes, shipping, or time zones, use actual business attributes. An extension on a format locale is not proof of shipping address or legal jurisdiction.
 
-### 7.4. `tz`: extension múi giờ cho API phù hợp, không thay cho `ZoneId` rõ ràng
+### 7.4. `tz`: Time-Zone Extension for Suitable APIs, Not a Replacement for Explicit `ZoneId`
 
 ~~~java
 Locale withZone = Locale.forLanguageTag(
@@ -386,10 +386,10 @@ DateTimeFormatter formatter =
 System.out.println(withZone.getUnicodeLocaleType("tz"));
 // uslax
 System.out.println(formatter.getZone());
-// America/Los_Angeles trên JDK được thử
+// America/Los_Angeles on the tested JDK
 ~~~
 
-Ở đây `localizedBy` của `DateTimeFormatter` xem xét các extension thích hợp, bao gồm time zone. Điều này khác với:
+Here `DateTimeFormatter.localizedBy` examines relevant extensions, including time zone. This differs from:
 
 ~~~java
 DateTimeFormatter formatter =
@@ -397,14 +397,14 @@ DateTimeFormatter formatter =
                 .withLocale(withZone);
 
 System.out.println(formatter.getZone());
-// null khi không có override zone nào khác, theo JDK được thử
+// null when no other override zone is set, on the tested JDK
 ~~~
 
-`withLocale` thay locale dùng cho phần text, còn `localizedBy` có thể áp dụng các phần mở rộng như lịch và múi giờ. Không coi hai method là đồng nghĩa tuyệt đối.
+`withLocale` changes the locale used for text, whereas `localizedBy` can apply extensions such as calendar and time zone. Do not treat the two methods as strict aliases.
 
-Với ứng dụng cần xác định múi giờ nghiệp vụ của một sự kiện hoặc người dùng, dùng `ZoneId.of("America/Los_Angeles")` hoặc một `ZoneId` đã được người dùng/chính sách chọn một cách tường minh và gắn nó vào tính toán/format phù hợp. Locale extension không phải một thay thế tổng quát cho mô hình thời gian.
+When an application must determine the business time zone of an event or user, use `ZoneId.of("America/Los_Angeles")` or a `ZoneId` explicitly selected by user/policy and attach it to the relevant calculations/formatting. Locale extensions are not a general replacement for a time model.
 
-### 7.5. `nu`: hệ chữ số, khác language và region
+### 7.5. `nu`: Numbering System, Distinct from Language and Region
 
 ~~~java
 Locale arabDigits = Locale.forLanguageTag("en-US-u-nu-arab");
@@ -412,13 +412,13 @@ System.out.println(arabDigits.getUnicodeLocaleType("nu"));
 // arab
 ~~~
 
-Extension `nu` chọn numbering system ở các API định dạng có hỗ trợ. Người dùng có thể xem ngôn ngữ tiếng Anh nhưng muốn hệ chữ số khác chữ số Latin. Điều này **không** thay `getLanguage()` hay `getCountry()`.
+The `nu` extension selects a numbering system in supporting formatting APIs. A user may read English text while preferring a non-Latin numbering system. This **does not** alter `getLanguage()` or `getCountry()`.
 
-Cách ký tự số xuất hiện còn phụ thuộc provider hỗ trợ, dữ liệu locale và formatter. Muốn kiểm thử một hệ chữ số cụ thể, dùng `NumberFormat`/`DecimalStyle` thích hợp trong runtime đích; không giả định mọi locale extension được mọi API hiểu.
+How digits appear also depends on provider support, locale data, and the formatter. To test a specific numbering system, use an appropriate `NumberFormat`/`DecimalStyle` on the target runtime; do not assume every locale extension is honored by every API.
 
-## 8. Chương trình Java 17+ hoàn chỉnh — ngôn ngữ, vùng, hai category, và extension Java 10
+## 8. Complete Java 17+ Program — Language, Region, Two Categories, and Java 10 Extensions
 
-Chương trình sau chạy được trên Java 17+, không dựa vào tên quốc gia tiếng Việt cố định trong stdout. Những nhãn hiển thị có thể thay theo dữ liệu CLDR/JDK, vì vậy test so sánh **hành vi**: tên nước thay đổi khi đổi ngôn ngữ hiển thị, và default DISPLAY/FORMAT điều khiển các API tương ứng.
+The following program runs on Java 17+ without relying on fixed Vietnamese country names in stdout. Display labels can vary across CLDR/JDK datasets, so the checks compare **behavior**: country names differ when display language changes, and `DISPLAY`/`FORMAT` defaults govern the corresponding APIs.
 
 ~~~java
 // File: DisplayLanguageRegionDemo.java
@@ -518,14 +518,14 @@ public class DisplayLanguageRegionDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 DisplayLanguageRegionDemo.java
 java DisplayLanguageRegionDemo
 ~~~
 
-Stdout đã kiểm chứng trên JDK thử nghiệm:
+Verified stdout on the tested JDK:
 
 ~~~text
 en-US language = en
@@ -552,39 +552,39 @@ vi-VN label available = true
 date text differs by locale = true
 ~~~
 
-### 8.1. Giải thích kết quả
+### 8.1. Result Explanation
 
-1. `en-US` và `en-DE` đều có `getLanguage() == "en"`, nhưng có `getCountry()` là `US` và `DE` khác nhau. Đó là ví dụ trực tiếp của việc **ngôn ngữ và vùng là hai thành phần độc lập**.
-2. `getDisplayCountry(Locale.ENGLISH)` so với `getDisplayCountry(vi-VN)` cho tên cùng một vùng US nhưng theo hai ngôn ngữ hiển thị. Chương trình chỉ in boolean “localized”, không khóa chặt unit test vào một bản dịch cụ thể.
-3. `NumberFormat` cho `12,345.67` (US) và `12.345,67` (Đức) trên môi trường thử nghiệm. `en-DE` giữ language `en` nhưng nhận định dạng số theo ngữ cảnh locale vùng DE ở môi trường đó.
-4. Tạm thiết lập `DISPLAY=vi-VN` và `FORMAT=de-DE`: `getDisplayCountry()` không có tham số đi theo DISPLAY, còn `NumberFormat.getNumberInstance()` không có tham số đi theo FORMAT. Sau đó `finally` khôi phục hai default của JVM.
-5. Extension `cu=eur` khiến `Currency.getInstance(...)` cho EUR trong ví dụ. `rg=gbzzzz` khiến Currency dùng GBP, nhưng `getCountry()` trên locale ấy vẫn là US.
-6. `fw=mon` làm `WeekFields.of(locale).getFirstDayOfWeek()` cho Monday, trong khi locale cơ sở US ở môi trường thử nghiệm có Sunday.
-7. `nu=arab` được giữ trong Locale và đọc ra bằng `getUnicodeLocaleType("nu")`. Chương trình không giả định ký tự số cụ thể được hỗ trợ ở mọi runtime.
-8. `DateTimeFormatter.ofLocalizedDate(...).withLocale(...)` tạo văn bản ngày khác nhau giữa US và Germany; test so sánh sự khác biệt thay vì gắn một bản dịch hoặc pattern cố định.
+1. `en-US` and `en-DE` both have `getLanguage() == "en"`, yet have different `getCountry()` values `US` and `DE`. That directly illustrates that **language and region are independent components**.
+2. `getDisplayCountry(Locale.ENGLISH)` vs. `getDisplayCountry(vi-VN)` renders the same US region in two display languages. The program prints only a "localized" boolean instead of locking unit tests onto a specific translation string.
+3. `NumberFormat` yields `12,345.67` (US) and `12.345,67` (Germany) in the test environment. `en-DE` retains language `en` while receiving German regional number formatting there.
+4. Temporarily setting `DISPLAY=vi-VN` and `FORMAT=de-DE`: no-argument `getDisplayCountry()` follows `DISPLAY`, while no-argument `NumberFormat.getNumberInstance()` follows `FORMAT`. The `finally` block then restores both JVM defaults.
+5. Extension `cu=eur` makes `Currency.getInstance(...)` return EUR in the example. `rg=gbzzzz` makes Currency use GBP, while `getCountry()` on that locale stays US.
+6. `fw=mon` makes `WeekFields.of(locale).getFirstDayOfWeek()` return Monday, whereas the base US locale in the test environment yields Sunday.
+7. `nu=arab` is preserved in the Locale and read back via `getUnicodeLocaleType("nu")`. The program does not assume specific digit glyphs are supported on every runtime.
+8. `DateTimeFormatter.ofLocalizedDate(...).withLocale(...)` produces different date text between US and Germany; the check compares the difference rather than pinning a specific translation or pattern.
 
-**Giới hạn của thử nghiệm:** Các giá trị ở đây được xác minh trên một JDK có dữ liệu locale thông dụng. Một runtime tối giản hoặc provider khác có thể thiếu dữ liệu địa phương hóa hoặc đổi cách thể hiện; API không nên được dùng như nguồn duy nhất của các chuỗi UI đã dịch sẵn. Đặc biệt, ví dụ thay `setDefault` chỉ phù hợp demo/test đơn luồng, **không phải kiến trúc server đa người dùng**.
+**Scope of the test:** Values here were verified on a JDK with common locale data. A minimal runtime or different provider may lack localization data or alter presentation; the API should not be treated as the sole source of pre-translated UI strings. In particular, the `setDefault` example suits single-threaded demos/tests, **not multi-user server architecture**.
 
-## 9. Những sai lầm thường gặp khi dùng default category
+## 9. Common Mistakes When Using Default Categories
 
-### 9.1. Dùng default FORMAT để chọn ngôn ngữ menu
+### 9.1. Using the `FORMAT` Default to Choose Menu Language
 
 ~~~java
-// Ý định cần nhãn tiếng Việt, nhưng lại lấy nhầm FORMAT locale:
+// Intent is Vietnamese labels, but mistakenly reads the FORMAT locale:
 Locale selected = Locale.getDefault(Locale.Category.FORMAT);
 String label = Locale.US.getDisplayCountry(selected);
 ~~~
 
-Nếu default FORMAT là `de-DE`, nhãn có thể xuất hiện bằng tiếng Đức dù UI là tiếng Việt. Đúng hơn là dùng display locale được chọn cho UI:
+If the `FORMAT` default is `de-DE`, the label may appear in German even though the UI is Vietnamese. Properly, use the display locale chosen for the UI:
 
 ~~~java
 String label =
         Locale.US.getDisplayCountry(userDisplayLocale);
 ~~~
 
-Trong ứng dụng không có user-specific locale, `Locale.getDefault(Locale.Category.DISPLAY)` có thể được dùng làm default phù hợp cho nhãn hiển thị.
+In applications without user-specific locales, `Locale.getDefault(Locale.Category.DISPLAY)` can serve as an appropriate default for display labels.
 
-### 9.2. Dùng default DISPLAY để format số giao dịch
+### 9.2. Using the `DISPLAY` Default to Format Transaction Numbers
 
 ~~~java
 Locale uiLocale = Locale.getDefault(Locale.Category.DISPLAY);
@@ -592,63 +592,63 @@ String number = NumberFormat.getNumberInstance(uiLocale)
         .format(12345.67);
 ~~~
 
-Nếu người dùng chọn UI tiếng Việt nhưng đã chọn định dạng số Đức, đoạn trên **bỏ qua lựa chọn FORMAT**. Hãy truyền đúng `userFormatLocale` hoặc sử dụng default FORMAT khi đó là contract mong muốn.
+If the user chose a Vietnamese UI with German number formatting, the snippet above **ignores the `FORMAT` preference**. Pass the proper `userFormatLocale`, or use the `FORMAT` default when that is the intended contract.
 
-### 9.3. Thay global default cho mỗi request
+### 9.3. Changing the Global Default per Request
 
 ~~~java
-// Thiết kế không phù hợp trong web server nhiều user:
+// Unsuitable design in a multi-user web server:
 Locale.setDefault(Locale.Category.FORMAT, requestLocale);
 String amount = NumberFormat.getNumberInstance().format(12345.67);
 ~~~
 
-Một request khác có thể đổi default cùng lúc, làm giá trị bị format theo locale không mong muốn. Sử dụng tham số tường minh thay vì thay global state.
+Another request may overwrite the default concurrently, formatting values with an unintended locale. Pass explicit arguments instead of mutating global state.
 
-### 9.4. Coi tên vùng hiển thị là mã chuẩn
+### 9.4. Treating Localized Region Names as Canonical Codes
 
-Không dùng `getDisplayCountry()` làm database key hoặc gửi nó như country code trong API. Tên dịch có thể thay giữa các ngôn ngữ hoặc JDK; `getCountry()` hoặc trường địa chỉ chuẩn phù hợp mới là mã dữ liệu.
+Do not use `getDisplayCountry()` as a database key or send it as a country code in an API. Translated names vary across languages and JDKs; `getCountry()` or a canonical address field is the data code.
 
-## 10. Ngôn ngữ bản dịch không tự động được xác định bởi việc format số
+## 10. Translation Language Is Not Automatically Determined by Number Formatting
 
-Bộ chọn “Language: Vietnamese” thường điều khiển:
+A "Language: Vietnamese" setting normally controls:
 
-- Thông điệp UI, button, error descriptions.
-- Tên ngôn ngữ và quốc gia hiển thị.
-- Cách sắp xếp/dấu câu và ngữ pháp khi ứng dụng đã có tài nguyên i18n phù hợp.
+- UI messages, buttons, error descriptions.
+- Display language and country names.
+- Sorting/punctuation and grammar when the application provides appropriate i18n resources.
 
-Bộ chọn “Regional format: Germany” thường điều khiển:
+A "Regional format: Germany" setting normally controls:
 
-- Dấu nhóm/thập phân trong số.
-- Thứ tự/tháng/ngày trong chuỗi ngày được format theo locale.
-- Thứ tự ngày đầu tuần và những convention khác.
-- Một số mặc định định dạng tiền tệ nếu ứng dụng chủ đích sử dụng dịch vụ locale.
+- Grouping/decimal separators in numbers.
+- Month/day ordering in locale-formatted date strings.
+- First day of week and similar conventions.
+- Certain currency formatting defaults if the application intentionally relies on locale services.
 
-**Không có nghĩa rằng Java tự dịch nội dung tùy ý.** Ví dụ:
+**This does not mean Java translates arbitrary content automatically.** For example:
 
 ~~~java
 String literal = "Save changes";
 String result = String.format(
         Locale.forLanguageTag("vi-VN"), "%s", literal);
 
-// result vẫn là "Save changes".
+// result is still "Save changes".
 ~~~
 
-`String.format` xử lý format specifier, không dịch chuỗi tiếng Anh thành tiếng Việt. Nếu cần lời nhắn tiếng Việt, hệ thống cần thông điệp đã được bản địa hóa riêng (ví dụ `ResourceBundle` với bundle thích hợp).
+`String.format` processes format specifiers; it does not translate English strings into Vietnamese. If Vietnamese messages are needed, the system needs localized message resources (such as `ResourceBundle` with appropriate bundles).
 
-### 10.1. Chọn bản dịch bằng language tag
+### 10.1. Selecting Translations Using a Language Tag
 
-Có thể lưu preference `"vi-VN"` hoặc `"en-US"` rồi tải bundle theo locale. Tuy nhiên:
+You can store preferences `"vi-VN"` or `"en-US"` and load bundles by locale. However:
 
-- Không giả định `ResourceBundle.getBundle(...)` sẽ tìm thấy một bản dịch chỉ vì có locale đó.
-- Java có cơ chế fallback và candidate locales; cần khai báo resource thực sự tồn tại.
-- Ngôn ngữ UI có thể được người dùng chọn riêng với định dạng số; tổ hợp này cần được lưu trong model request/user.
-- Đầu vào language tag phải được kiểm tra/giới hạn theo những ngôn ngữ ứng dụng hỗ trợ, không tự tin rằng mọi chuỗi hợp cú pháp đều có bản dịch.
+- Do not assume `ResourceBundle.getBundle(...)` will find a translation simply because that locale exists.
+- Java uses fallback and candidate-locale rules; you must supply actual resource files.
+- UI language can be chosen independently of number format; this pair must be stored in the request/user model.
+- Language-tag input must be validated/constrained to languages actually supported by the application rather than assuming every syntactically valid tag has translations.
 
-Khi có fallback, hiển thị tiếng Anh cho những message chưa dịch có thể là lựa chọn sản phẩm; nhưng phải là policy rõ, không phải kết quả vô tình của country code.
+When falling back, displaying English for untranslated messages can be a product choice, but it must be an explicit policy rather than an accidental side effect of a country code.
 
-## 11. Chọn vùng định dạng cho ngày tháng và thời gian
+## 11. Selecting Formatting Regions for Dates and Times
 
-Các API java.time hiện đại có hỗ trợ format theo locale:
+Modern `java.time` APIs support locale-based formatting:
 
 ~~~java
 LocalDate date = LocalDate.of(2026, 11, 7);
@@ -664,26 +664,26 @@ String de = DateTimeFormatter
         .format(date);
 ~~~
 
-Đoạn này cần import `LocalDate`, `DateTimeFormatter`, `FormatStyle` và `Locale`. Cùng một `LocalDate` nhưng cách trình bày khác nhau theo locale. Nếu bài toán cần **thời điểm thực** (instant) thay vì ngày lịch không có giờ, còn phải chọn `ZoneId` để chuyển đổi sang thời gian địa phương trước khi hiển thị.
+This snippet requires importing `LocalDate`, `DateTimeFormatter`, `FormatStyle`, and `Locale`. The same `LocalDate` renders differently depending on the locale. If the task requires a **real point in time** (an instant) rather than a time-less calendar date, you must also pick a `ZoneId` to convert to local time before displaying.
 
-Phân biệt:
+Distinguish clearly:
 
-| Thông tin | API hoặc loại dữ liệu gợi ý |
+| Information | Recommended API or Data Type |
 | --- | --- |
-| Ngôn ngữ tên ngày/tháng | `Locale` truyền vào formatter |
-| Quy tắc trình bày ngày | `DateTimeFormatter` localized pattern |
-| Múi giờ | `ZoneId`, `ZonedDateTime` hoặc cấu hình zone rõ ràng |
-| Ngày đầu tuần | `WeekFields.of(locale)` hoặc cấu hình tương đương |
-| Hệ lịch/numbering | Unicode locale extensions thích hợp trong API có hỗ trợ |
-| Timestamp lưu trữ | `Instant`/kiểu thời gian phù hợp, không lưu chuỗi hiển thị theo locale làm giá trị chuẩn |
+| Language of day/month names | `Locale` passed to formatter |
+| Date presentation rules | `DateTimeFormatter` localized pattern |
+| Time zone | `ZoneId`, `ZonedDateTime`, or explicit zone configuration |
+| First day of week | `WeekFields.of(locale)` or equivalent configuration |
+| Calendar/numbering system | Appropriate Unicode locale extensions in supporting APIs |
+| Stored timestamp | `Instant`/appropriate time type; never store locale-formatted display strings as canonical values |
 
-Có thể hiển thị thời gian ở múi giờ Berlin bằng ngôn ngữ tiếng Việt; đây không phải dữ liệu mâu thuẫn. `Locale` và `ZoneId` phục vụ các trục thông tin khác nhau.
+You can display a time in the Berlin time zone in Vietnamese; there is no contradiction in that data. `Locale` and `ZoneId` serve orthogonal axes of information.
 
-### 11.1. Khi dùng `tz` extension
+### 11.1. When Using the `tz` Extension
 
-`DateTimeFormatter.localizedBy(locale)` có thể áp dụng Unicode locale extension `tz`, như ví dụ `uslax` cho Los Angeles. Nhưng `withLocale(locale)` chủ yếu thay locale cho phần text và không nên được coi là alias với `localizedBy` khi cần tác động đến chronology/zone.
+`DateTimeFormatter.localizedBy(locale)` can apply the Unicode locale extension `tz`, such as `uslax` for Los Angeles. However, `withLocale(locale)` mainly swaps the locale for text and should not be treated as equivalent to `localizedBy` when chronology/zone adjustments are required.
 
-Nếu dịch vụ có yêu cầu múi giờ chính xác và áp dụng DST, cung cấp `ZoneId` tường minh, ví dụ:
+If a service needs an exact time zone and DST handling, supply an explicit `ZoneId`, for example:
 
 ~~~java
 ZoneId zone = ZoneId.of("Europe/Berlin");
@@ -691,46 +691,46 @@ ZonedDateTime timestamp =
         instant.atZone(zone);
 ~~~
 
-Đây là đoạn minh họa giả định `instant` là `Instant`, import `ZoneId`/`ZonedDateTime`. Một country code như `US` không xác định duy nhất một time zone.
+This illustrative snippet assumes `instant` is an `Instant` and imports `ZoneId`/`ZonedDateTime`. A country code like `US` does not uniquely identify a time zone.
 
-## 12. Extension và compatibility giữa JDK/runtime
+## 12. Extensions and Compatibility Across JDKs/Runtimes
 
-BCP 47 language tag có thể mang nhiều loại Unicode extension. Nhưng **việc parse một extension** không đồng nghĩa **mọi locale-sensitive service** sẽ áp dụng nó.
+A BCP 47 language tag can carry many types of Unicode extensions. However, **parsing an extension** does not guarantee **every locale-sensitive service** will apply it.
 
-Ví dụ:
+For example:
 
 ~~~java
 Locale custom = Locale.forLanguageTag("en-US-u-nu-arab");
 System.out.println(custom.getUnicodeLocaleType("nu")); // arab
 ~~~
 
-`getUnicodeLocaleType("nu")` trả type đã lưu trong tag. `NumberFormat` chỉ áp dụng hệ chữ số đó nếu provider hỗ trợ; không có bảo đảm Java phải nhận mọi type trong mọi runtime.
+`getUnicodeLocaleType("nu")` returns the type stored in the tag. `NumberFormat` applies that numbering system only if the provider supports it; Java does not guarantee every type is recognized in every runtime.
 
-### 12.1. Extension không nhất thiết thay đổi mọi API
+### 12.1. Extensions Do Not Automatically Alter Every API
 
-- `cu` được Java 10 bổ sung hỗ trợ ở `Currency.getInstance(locale)`. Không vì thế giả định tất cả API dùng currency đều tự đổi mọi giá trị hoặc biểu tượng theo chính sách mong muốn.
-- `fw` được hỗ trợ ở logic tuần như `WeekFields.of(locale)`; không tự thay lịch làm việc của doanh nghiệp.
-- `rg` có thể được xét bởi các factory định dạng hoặc currency thích hợp, **không sửa** thành phần country cơ sở.
-- `tz` có ý nghĩa ở API thời gian được hỗ trợ, **không tự cấu hình hệ thống timezone của tiến trình hoặc kết nối bên ngoài**.
-- `nu` và `ca` ảnh hưởng một số formatter/data provider, không phải toàn bộ Java runtime.
+- `cu` gained Java 10 support in `Currency.getInstance(locale)`. That does not imply every currency-related API updates all values or symbols according to a desired policy.
+- `fw` is supported in week logic such as `WeekFields.of(locale)`; it does not automatically change an enterprise work schedule.
+- `rg` can be consulted by appropriate formatting or currency factories, **without modifying** the base country component.
+- `tz` has effect in supporting time APIs, **without configuring the process time zone or external connections**.
+- `nu` and `ca` affect certain formatters/data providers, not the entire Java runtime.
 
-Đọc Javadoc của service thực sự thay vì chỉ thấy một key nằm trong language tag.
+Consult the Javadoc of the actual service rather than assuming a key in a language tag suffices.
 
-### 12.2. Dữ liệu CLDR và locale provider
+### 12.2. CLDR Data and Locale Providers
 
-Dữ liệu ngôn ngữ, format, biểu tượng tiền tệ, tên vùng... có thể thay đổi theo phiên bản Unicode/CLDR và cấu hình runtime. Tập locale khả dụng còn có thể bị giới hạn bởi một runtime image được đóng gói tối giản.
+Language data, formats, currency symbols, region names, and the like can vary across Unicode/CLDR versions and runtime configurations. Available locales may also be restricted in a minimized runtime image.
 
-Bởi vậy:
+Therefore:
 
-- Đừng lưu chính tên nước đã dịch thành mã chuẩn.
-- Đừng hardcode một bản dịch từ provider thành kỳ vọng bất biến giữa các JDK.
-- Với dữ liệu máy đọc, dùng format có quy định tường minh thay vì output địa phương hóa.
-- Đối với UI quan trọng, test bộ JDK/provider thực tế triển khai và các language tag được hỗ trợ.
-- Nếu extension không được một provider hỗ trợ, cần có fallback/policy sản phẩm rõ ràng.
+- Do not store translated country names as canonical codes.
+- Do not hardcode a provider translation as an invariant across JDKs.
+- For machine-readable data, use explicitly specified formats instead of localized output.
+- For critical UI, test against the actual target JDK/provider and supported language tags.
+- If an extension is unsupported by a provider, have an explicit product fallback/policy.
 
-## 13. Thiết kế cấu hình: tách `uiLocale`, `formatLocale`, `currency` và `zone`
+## 13. Configuration Design: Separating `uiLocale`, `formatLocale`, `currency`, and `zone`
 
-Một model rõ ràng:
+A clean model:
 
 ~~~java
 record UserPresentationOptions(
@@ -748,9 +748,9 @@ record UserPresentationOptions(
 }
 ~~~
 
-Đoạn này cần import `Locale`, `Currency`, `ZoneId`, `Objects`. Mỗi trường đại diện cho một lựa chọn khác nhau. Dùng `record` (Java 16+) để tiện tạo kiểu dữ liệu không tự thay đổi trường tham chiếu; `Locale`, `Currency`, `ZoneId` đều là các giá trị phù hợp. Nếu thêm object mutable vào record trong thực tế, vẫn cần xét defensive copy.
+This snippet requires importing `Locale`, `Currency`, `ZoneId`, and `Objects`. Each field represents a distinct preference. Using `record` (Java 16+) conveniently creates a data carrier whose fields cannot be reassigned; `Locale`, `Currency`, and `ZoneId` are all suitable value types. If mutable objects are ever added to a record in practice, defensive copying should still be considered.
 
-Ví dụ lấy thông tin đã cấu hình:
+Example reading the configured options:
 
 ~~~java
 var prefs = new UserPresentationOptions(
@@ -767,17 +767,17 @@ String amountText = NumberFormat
         .format(12345.67);
 ~~~
 
-Đây chỉ là cách trình bày. Không dùng `NumberFormat.getCurrencyInstance(Locale.GERMANY)` rồi mặc nhiên coi giao dịch là EUR nếu dữ liệu hợp đồng ghi USD. Nếu cần hiển thị số **bằng loại tiền cụ thể**, có thể lấy currency formatter theo format locale, sau đó gọi `setCurrency(prefs.currency())` cho formatter riêng đó, và kiểm soát số chữ số thập phân/rounding theo nghiệp vụ.
+This is strictly for presentation. Do not use `NumberFormat.getCurrencyInstance(Locale.GERMANY)` and assume the transaction is in EUR when the contract specifies USD. When formatting an amount **in a specific currency**, obtain a currency formatter for the format locale, then call `setCurrency(prefs.currency())` on that dedicated formatter instance and manage fraction digits/rounding per business rules.
 
-### 13.1. Đừng gắn kết vùng quy ước với quyền truy cập
+### 13.1. Do Not Tie Formatting Region to Access Permissions
 
-Không quyết định quyền sử dụng tính năng dựa trên `Locale.getCountry()`. Country của locale chỉ là lựa chọn ngữ cảnh định dạng, không phải nguồn xác thực về pháp lý, địa chỉ người dùng hoặc quyền hạn.
+Do not make feature-access decisions based on `Locale.getCountry()`. A locale's country is merely a formatting context preference, not a verified source of legal jurisdiction, user address, or authorization.
 
-Một người có thể dùng `en-US` cho UI nhưng đang ở quốc gia khác; điều đó bình thường. Tách riêng các dữ liệu nhạy cảm và logic authorization từ user preferences.
+A user might choose `en-US` for the UI while residing in another country; that is normal. Keep sensitive data and authorization logic separate from user preferences.
 
-## 14. Mã language tag và validation
+## 14. Language-Tag Codes and Validation
 
-`Locale.forLanguageTag(String)` thích hợp để nhận một language tag BCP 47 phổ biến:
+`Locale.forLanguageTag(String)` is suitable for accepting common BCP 47 language tags:
 
 ~~~java
 Locale a = Locale.forLanguageTag("vi-VN");
@@ -785,7 +785,7 @@ Locale b = Locale.forLanguageTag("en-US-u-fw-mon");
 Locale c = Locale.forLanguageTag("zh-Hant-TW");
 ~~~
 
-Nếu hệ thống muốn kiểm tra **cú pháp** chặt chẽ hơn, cân nhắc `Locale.Builder`:
+If the system needs stricter **syntax** validation, consider `Locale.Builder`:
 
 ~~~java
 Locale supported = new Locale.Builder()
@@ -793,78 +793,78 @@ Locale supported = new Locale.Builder()
         .build();
 ~~~
 
-`Locale.Builder` có thể ném `IllformedLocaleException` nếu một trường/tag không hợp cú pháp. Nhưng **hợp cú pháp** không đồng nghĩa **có bản dịch** hoặc mọi extension được hỗ trợ: cần kiểm tra tập locale sản phẩm cho phép.
+`Locale.Builder` can throw `IllformedLocaleException` if a field or tag is syntactically invalid. Yet **valid syntax** does not guarantee **translations exist** or every extension is supported: validate against the set of locales permitted by your product.
 
-### 14.1. Language tag không phải free-text mô tả tên nước
+### 14.1. A Language Tag Is Not Free-Text Describing a Country Name
 
-Không đưa thẳng `"Vietnamese in Germany"` vào `Locale.forLanguageTag` rồi chờ nó hiểu mong muốn. Language tag có grammar cụ thể; dùng `vi-DE` hoặc hai locale riêng nếu yêu cầu thực tế là UI tiếng Việt và định dạng kiểu Đức. Không encode quá nhiều lựa chọn nghiệp vụ vào một tag khi chúng độc lập.
+Do not pass `"Vietnamese in Germany"` straight into `Locale.forLanguageTag` expecting it to understand your intent. Language tags follow a formal grammar; use `vi-DE` or two separate locales when the actual requirement is Vietnamese UI and German formatting. Do not overload too many independent business choices into a single tag when they are orthogonal.
 
-### 14.2. Lưu mã, không lưu tên dịch
+### 14.2. Store Codes, Not Translated Names
 
-Trong database/config nên lưu `"vi-VN"`, `"de-DE"` hoặc các mã được sản phẩm hỗ trợ. Tên hiển thị như “Tiếng Việt” hoặc “Deutsch” được tạo **khi render UI** theo display locale hiện hành, thay vì được xem là ID bất biến.
+In databases/configs, store `"vi-VN"`, `"de-DE"`, or product-supported codes. Display names like "Tiếng Việt" or "Deutsch" are generated **at UI render time** from the current display locale, rather than treated as immutable IDs.
 
-### 14.3. Đầu vào thiếu hoặc không được hỗ trợ
+### 14.3. Missing or Unsupported Inputs
 
-Cần chính sách fallback có thứ tự: locale user chọn → locale tổ chức → locale ứng dụng. Tránh phụ thuộc ngầm default của server, đặc biệt với môi trường triển khai nhiều vùng. Với yêu cầu formatting cho máy, nên dùng format chuẩn được chỉ định trong protocol, không tự lấy từ preference của user.
+Maintain an ordered fallback policy: user-selected locale → organization locale → application locale. Avoid relying implicitly on the server default, especially in multi-region deployments. For machine-facing formatting, use protocol-specified canonical formats rather than user preferences.
 
-## 15. Bài toán chọn ngôn ngữ UI và format locale trong HTTP
+## 15. Choosing UI Language and Format Locale in HTTP
 
-Header `Accept-Language` có thể giúp **gợi ý** ngôn ngữ người dùng muốn nhận nội dung. Nhưng không nên suy thẳng từ header này thành:
+The `Accept-Language` header can **hint** at which language the user prefers for content. However, do not directly infer from this header:
 
-- Quốc gia hiện tại.
-- Loại tiền tệ của đơn hàng.
-- Địa chỉ thuế hoặc giao hàng.
-- Múi giờ.
-- Ngôn ngữ UI đã được user cố định trong tài khoản.
+- Current physical country.
+- Order currency.
+- Tax or shipping address.
+- Time zone.
+- An account-pinned UI language explicitly saved by the user.
 
-Ứng dụng có thể đưa ra lựa chọn ngôn ngữ và quy tắc vùng riêng. Một chính sách thường hợp lý:
+An application can offer separate language and regional format settings. A sensible policy:
 
-1. Khi user đã đặt ngôn ngữ UI, ưu tiên setting đó.
-2. Nếu chưa đặt, đàm phán với tập ngôn ngữ **thực sự hỗ trợ**, có thể dựa vào `Accept-Language`.
-3. Khi user có lựa chọn vùng format riêng, dùng nó cho số/ngày.
-4. Khi không có lựa chọn vùng, dùng một default sản phẩm đã xác định.
-5. Currency và timezone phải được xác định từ dữ liệu/hợp đồng hoặc lựa chọn riêng.
+1. If the user has saved a UI language, prioritize that setting.
+2. Otherwise, negotiate against the set of **genuinely supported** languages, optionally using `Accept-Language`.
+3. If the user has a separate regional format preference, use it for numbers/dates.
+4. Otherwise, use a well-defined product default.
+5. Currency and time zone must come from business data/contracts or dedicated selections.
 
-Java có `Locale.LanguageRange` và `Locale.lookup`/`filter` cho việc matching language tags, nhưng cách sử dụng phải phù hợp với danh sách locale của ứng dụng. Matching một tag không sinh ra một bản dịch mới khi tài nguyên dịch chưa tồn tại.
+Java provides `Locale.LanguageRange` and `Locale.lookup`/`filter` for matching language tags, though usage must align with the application's supported locale list. Matching a tag does not conjure translations if resource bundles do not exist.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| “`getLanguage()` trả tên ngôn ngữ đã dịch.” | Nó trả mã như `en`, `vi`, `de`. Dùng `getDisplayLanguage(displayLocale)` để tạo tên. |
-| “`getCountry()` trả tên quốc gia người dùng nhìn thấy.” | Nó trả mã vùng như `US`, `DE`; dùng `getDisplayCountry(displayLocale)` để lấy tên đã địa phương hóa. |
-| “Mã quốc gia trên Locale cho biết vị trí địa lý hiện tại.” | Không; đó là thành phần cấu hình locale. |
-| “Ngôn ngữ UI và cách hiển thị số bắt buộc cùng locale.” | Không. Có thể tách `uiLocale` và `formatLocale`. |
-| “`Locale.Category.DISPLAY` và `FORMAT` là tính năng mới từ Java 10.” | Không; category đã có trước. Java 10 mở rộng một số **Unicode language-tag extensions** qua JEP 314. |
-| “`getDisplayCountry()` không có tham số dùng default FORMAT.” | Không; nó dùng default DISPLAY. |
-| “`NumberFormat.getNumberInstance()` không có tham số dùng default DISPLAY.” | Không; nó dùng default FORMAT. |
-| “`Locale.getDefault()` chắc chắn bằng cả DISPLAY và FORMAT.” | Không khi category defaults được cấu hình khác. |
-| “Dùng `Locale.setDefault` mỗi request là cách tạo cá nhân hóa an toàn.” | Không; thay global JVM state và có thể ảnh hưởng người dùng khác. |
-| “`en-DE` đồng nghĩa với `en-US` vì đều language en.” | Không; region khác và có thể tạo quy ước định dạng khác. |
-| “`Locale.GERMANY` tự dịch mọi chữ tiếng Anh thành tiếng Đức.” | Không. Phải có tài nguyên dịch riêng. |
-| “`rg` tự thay `getCountry()` của tag.” | Không. Region override ảnh hưởng API có hỗ trợ, country cơ sở giữ nguyên. |
-| “`cu` đổi tiền và tỷ giá của giao dịch.” | Không. Đây là extension chọn metadata currency ở API thích hợp. |
-| “`fw` luôn đồng nghĩa đổi ngôn ngữ của tên ngày.” | Không; nó ảnh hưởng ngày đầu tuần ở API hỗ trợ. |
-| “`tz` sẽ tự đặt timezone hệ thống cho mọi tác vụ.” | Không; chỉ một số service i18n/time áp dụng extension. |
-| “`DateTimeFormatter.withLocale` giống hệt `localizedBy` với tz/calendar extensions.” | Không nên coi là tương đương. |
-| “Một tag hợp cú pháp bảo đảm JDK có dữ liệu bản địa hóa đầy đủ.” | Không; còn phụ thuộc provider và locale data. |
-| “Output localized từ NumberFormat có thể lưu như giao thức số bất biến.” | Không; dùng protocol format/serializer phù hợp để trao đổi máy-máy. |
-| “Dùng tên nước đã dịch làm database key là ổn định.” | Không; lưu mã vùng chuẩn phù hợp. |
-| “Locale cũng quyết định currency của mọi giá trị tiền nghiệp vụ.” | Không; mã tiền và giá trị giao dịch nên tách riêng. |
+| “`getLanguage()` returns the translated language name.” | It returns a code like `en`, `vi`, `de`. Use `getDisplayLanguage(displayLocale)` for display names. |
+| “`getCountry()` returns the user-visible country name.” | It returns a region code like `US`, `DE`; use `getDisplayCountry(displayLocale)` for localized names. |
+| “The country code on `Locale` tells you the current geographic location.” | No; it is a locale configuration component. |
+| “UI language and number formatting must share the same locale.” | No. You can separate `uiLocale` and `formatLocale`. |
+| “`Locale.Category.DISPLAY` and `FORMAT` were introduced in Java 10.” | No; categories existed earlier. Java 10 expanded certain **Unicode language-tag extensions** via JEP 314. |
+| “No-argument `getDisplayCountry()` uses the `FORMAT` default.” | No; it uses the `DISPLAY` default. |
+| “No-argument `NumberFormat.getNumberInstance()` uses the `DISPLAY` default.” | No; it uses the `FORMAT` default. |
+| “`Locale.getDefault()` is guaranteed to equal both `DISPLAY` and `FORMAT`.” | Not when category defaults are configured differently. |
+| “Calling `Locale.setDefault` per request is a safe personalization approach.” | No; it mutates global JVM state and can affect other users. |
+| “`en-DE` is equivalent to `en-US` because both have language `en`.” | No; regions differ and can produce different formatting conventions. |
+| “`Locale.GERMANY` automatically translates all English text to German.” | No. Separate translation resources are required. |
+| “`rg` automatically changes `getCountry()` on the tag.” | No. Region override affects supporting APIs while the base country remains unchanged. |
+| “`cu` exchanges money and applies FX rates for a transaction.” | No. It is an extension selecting currency metadata in appropriate APIs. |
+| “`fw` always changes the language of weekday names.” | No; it affects the first day of week in supporting APIs. |
+| “`tz` sets the system time zone for all operations.” | No; only certain i18n/time services apply the extension. |
+| “`DateTimeFormatter.withLocale` is identical to `localizedBy` for `tz`/calendar extensions.” | They must not be treated as equivalent. |
+| “A syntactically valid tag guarantees the JDK has full localization data.” | No; it depends on providers and locale data. |
+| “Localized output from `NumberFormat` can be stored as an invariant numeric protocol.” | No; use proper protocol formats/serializers for machine-to-machine exchange. |
+| “Using translated country names as database keys is stable.” | No; store appropriate standard region codes. |
+| “`Locale` also determines the currency of every business monetary amount.” | No; currency code and transaction amount should be kept separate. |
 
-## 17. Câu hỏi thực hành và đáp án
+## 17. Practice Questions and Answers
 
-### Câu 1 — Nhận biết language và region
+### Question 1 — Identifying Language and Region
 
 ~~~java
 Locale locale = Locale.forLanguageTag("en-DE");
 ~~~
 
-**Hỏi:** `getLanguage()` và `getCountry()` trả gì?
+**Question:** What do `getLanguage()` and `getCountry()` return?
 
-**Đáp án:** Lần lượt `"en"` và `"DE"`. Tiếng Anh vẫn được giữ trong language field; region là Đức.
+**Answer:** `"en"` and `"DE"`, respectively. English is preserved in the language field; region is Germany.
 
-### Câu 2 — Tên quốc gia theo ngôn ngữ khác
+### Question 2 — Country Name in Different Languages
 
 ~~~java
 Locale target = Locale.US;
@@ -873,15 +873,15 @@ var name2 = target.getDisplayCountry(
         Locale.forLanguageTag("vi-VN"));
 ~~~
 
-**Đáp án:** Cả hai cùng mô tả vùng US; cách hiển thị tên theo hai ngôn ngữ có thể khác. `target.getCountry()` vẫn là `US`.
+**Answer:** Both describe the US region; the displayed names in the two languages can differ. `target.getCountry()` remains `US`.
 
-### Câu 3 — Dùng sai default category
+### Question 3 — Using the Wrong Default Category
 
-Ứng dụng muốn tên quốc gia theo UI tiếng Việt, nhưng lấy `Locale.getDefault(Locale.Category.FORMAT)` (đang là `de-DE`) để truyền vào `getDisplayCountry(...)`.
+An application wants country names in Vietnamese UI language, but retrieves `Locale.getDefault(Locale.Category.FORMAT)` (currently `de-DE`) and passes it to `getDisplayCountry(...)`.
 
-**Đáp án:** Có thể nhận tên theo tiếng Đức, không phù hợp UI. Hãy dùng display locale của user hoặc default DISPLAY.
+**Answer:** It may receive German names, unsuitable for the UI. Use the user's display locale or the `DISPLAY` default.
 
-### Câu 4 — Định dạng số kiểu Đức
+### Question 4 — German Number Formatting
 
 ~~~java
 var amount = NumberFormat
@@ -889,43 +889,43 @@ var amount = NumberFormat
         .format(12345.67);
 ~~~
 
-**Đáp án:** Kết quả trong JDK thử nghiệm là `12.345,67`. Quy tắc format được chọn bởi locale truyền tường minh.
+**Answer:** The result on the tested JDK is `12.345,67`. Formatting rules are selected by the explicitly passed locale.
 
-### Câu 5 — Chọn độc lập hai category
+### Question 5 — Setting Both Categories Independently
 
-Muốn `Locale.US.getDisplayCountry()` dùng ngôn ngữ Việt và `NumberFormat.getNumberInstance()` dùng quy ước Đức thì cần gì?
+How can `Locale.US.getDisplayCountry()` use Vietnamese while `NumberFormat.getNumberInstance()` uses German conventions?
 
-**Đáp án:** Có thể cấu hình default DISPLAY là `vi-VN`, default FORMAT là `de-DE` trong **demo/JVM do bạn kiểm soát**, hoặc tốt hơn ở application nhiều user là truyền hai locale tường minh cho từng API. Không thay global default mỗi request.
+**Answer:** You can set the `DISPLAY` default to `vi-VN` and the `FORMAT` default to `de-DE` in a **demo/JVM you control**, or better yet in multi-user applications pass the two locales explicitly to each API. Do not mutate global defaults per request.
 
-### Câu 6 — Extension tiền tệ
+### Question 6 — Currency Extension
 
 ~~~java
 Locale loc = Locale.forLanguageTag("en-US-u-cu-eur");
 Currency currency = Currency.getInstance(loc);
 ~~~
 
-**Đáp án:** `currency.getCurrencyCode()` là `EUR` trên JDK hỗ trợ JEP 314 như môi trường thử. Ngôn ngữ và vùng cơ sở vẫn `en` và `US`; không có phép chuyển tỷ giá.
+**Answer:** `currency.getCurrencyCode()` is `EUR` on JDKs supporting JEP 314 as in the test environment. Base language and region remain `en` and `US`; no exchange-rate conversion takes place.
 
-### Câu 7 — Region override
+### Question 7 — Region Override
 
 ~~~java
 Locale loc = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ~~~
 
-**Hỏi:** `loc.getCountry()` có phải `GB` không?
+**Question:** Is `loc.getCountry()` equal to `GB`?
 
-**Đáp án:** Không, nó vẫn `US`. `rg=gbzzzz` là extension hướng dẫn một số API dùng quy ước vùng GB. Với `Currency.getInstance(loc)` trong môi trường đã thử, kết quả là GBP.
+**Answer:** No, it stays `US`. `rg=gbzzzz` is an extension directing certain APIs to use GB regional conventions. With `Currency.getInstance(loc)` in the tested environment, the result is GBP.
 
-### Câu 8 — Ngày đầu tuần
+### Question 8 — First Day of Week
 
 ~~~java
 var loc = Locale.forLanguageTag("en-US-u-fw-mon");
 var day = WeekFields.of(loc).getFirstDayOfWeek();
 ~~~
 
-**Đáp án:** `MONDAY` với API hỗ trợ extension `fw`. Điều này không đổi language field thành một ngôn ngữ khác.
+**Answer:** `MONDAY` on APIs supporting the `fw` extension. This does not change the language field to another language.
 
-### Câu 9 — Múi giờ và formatter
+### Question 9 — Time Zone and Formatter
 
 ~~~java
 var tz = Locale.forLanguageTag("en-US-u-tz-uslax");
@@ -934,80 +934,80 @@ var f = DateTimeFormatter
         .localizedBy(tz);
 ~~~
 
-**Đáp án:** Trên JDK thử, `f.getZone()` là `America/Los_Angeles`. `withLocale(tz)` không tự tương đương hoàn toàn với `localizedBy(tz)` về timezone override.
+**Answer:** On the tested JDK, `f.getZone()` is `America/Los_Angeles`. `withLocale(tz)` is not completely equivalent to `localizedBy(tz)` regarding time-zone overrides.
 
-### Câu 10 — `nu` không tự dịch nội dung
+### Question 10 — `nu` Does Not Translate Content
 
 ~~~java
 Locale loc = Locale.forLanguageTag("en-US-u-nu-arab");
 ~~~
 
-**Đáp án:** Language vẫn `en`, country vẫn `US`; extension `nu=arab` chỉ là chỉ dẫn hệ chữ số cho API định dạng có hỗ trợ. Nó không tự dịch nhãn “Save”.
+**Answer:** Language remains `en` and country remains `US`; the `nu=arab` extension is only a numbering-system hint for supporting formatting APIs. It does not translate the label "Save."
 
-### Câu 11 — Chọn timezone từ country
+### Question 11 — Choosing Time Zone from Country
 
-Một người dùng có locale `en-US`. Có thể khẳng định timezone của họ là New York không?
+A user has locale `en-US`. Can you assert their time zone is New York?
 
-**Đáp án:** Không. Hoa Kỳ có nhiều vùng múi giờ và `Locale` chỉ là cấu hình locale. Hãy dùng `ZoneId` được xác định riêng.
+**Answer:** No. The United States spans multiple time zones and `Locale` is only a locale preference. Use an explicitly determined `ZoneId`.
 
-### Câu 12 — Tên nước làm khóa dữ liệu
+### Question 12 — Country Name as a Data Key
 
-Bạn muốn lưu vùng US vào database nhưng đang có chuỗi từ `getDisplayCountry(vi-VN)`.
+You want to store the US region in a database, and currently hold the string from `getDisplayCountry(vi-VN)`.
 
-**Đáp án:** Lưu **mã** vùng `US` hoặc mã chuẩn nghiệp vụ thích hợp, không lưu tên nước đã dịch vì nó có thể đổi theo ngôn ngữ/provider.
+**Answer:** Store the region **code** `US` or an appropriate standard business code, not the translated country name, because translated names can change across languages and providers.
 
-### Câu 13 — Định dạng số cho parser
+### Question 13 — Number Formatting for a Parser
 
-Service A gửi số cho service B theo protocol yêu cầu dấu thập phân `.`. Có nên để `NumberFormat` tự chọn locale của user?
+Service A sends numbers to Service B using a protocol requiring `.` as the decimal point. Should you let `NumberFormat` pick the user's locale?
 
-**Đáp án:** Không. Dùng định dạng được protocol quy định và serializer đúng chuẩn; locale người dùng chỉ áp dụng khi **trình bày**.
+**Answer:** No. Use the protocol-specified format and an appropriate serializer; the user's locale applies only to **presentation**.
 
-### Câu 14 — Language tag được parse nhưng thiếu hỗ trợ
+### Question 14 — Language Tag Parsed, Yet Support Missing
 
-`Locale.forLanguageTag("...")` tạo object, nhưng service không thay đổi định dạng như mong đợi. Có phải Java bỏ qua toàn bộ Locale?
+`Locale.forLanguageTag("...")` constructs an object, yet the service does not change formatting as expected. Is Java ignoring the entire Locale?
 
-**Đáp án:** Không nhất thiết. Một số extension/type có thể không được API/provider đó hỗ trợ; kiểm tra contract service, dữ liệu locale có sẵn và fallback. Việc parse tag là một việc khác với áp dụng tất cả extensions.
+**Answer:** Not necessarily. Certain extensions/types may be unsupported by that API/provider; check the service contract, available locale data, and fallbacks. Parsing a tag is distinct from applying all extensions.
 
-### Câu 15 — Khả năng thay đổi global default
+### Question 15 — Risks of Mutating Global Defaults
 
-Một endpoint gọi `Locale.setDefault(Locale.Category.FORMAT,...)` cho mỗi request, rồi chạy `NumberFormat.getNumberInstance()`.
+An endpoint calls `Locale.setDefault(Locale.Category.FORMAT,...)` for every request, then executes `NumberFormat.getNumberInstance()`.
 
-**Đáp án:** Đây là cách thiết kế không an toàn với nhiều request đồng thời. Lưu locale theo request/user rồi truyền vào `NumberFormat.getNumberInstance(locale)`; không sửa global JVM state cho nhu cầu cá nhân hóa.
+**Answer:** This design is unsafe under concurrent requests. Store the locale per request/user and pass it to `NumberFormat.getNumberInstance(locale)`; do not mutate global JVM state for per-user personalization.
 
-## 18. Checklist khi xây UI hỗ trợ nhiều ngôn ngữ và vùng
+## 18. Checklist When Building Multi-Language and Multi-Region UIs
 
-- [ ] **Ngôn ngữ UI** có được lưu riêng (`uiLocale`) và dùng để chọn resource bản dịch không?
-- [ ] **Quy ước format** có được lưu riêng (`formatLocale`) và truyền vào formatter số/ngày không?
-- [ ] Có phân biệt rõ `getLanguage()` với `getDisplayLanguage(...)` không?
-- [ ] Có phân biệt rõ `getCountry()` với `getDisplayCountry(...)` không?
-- [ ] Nếu API không nhận locale, có biết nó dựa default `DISPLAY` hay `FORMAT` không?
-- [ ] Có tránh `Locale.setDefault` cho từng request không?
-- [ ] Có dùng `Locale.forLanguageTag` hoặc `Locale.Builder` với language tags được hỗ trợ không?
-- [ ] Có hiểu `en-US` và `en-DE` cùng language nhưng khác vùng không?
-- [ ] Có tránh suy region thành geolocation, địa chỉ hoặc quốc tịch không?
-- [ ] Có tách `Currency` và giá trị tiền giao dịch ra khỏi format locale không?
-- [ ] Có lưu `ZoneId` riêng cho dữ liệu thời gian không?
-- [ ] Có cân nhắc `nu`, `ca` và extensions Java 10 `cu`, `fw`, `rg`, `tz` khi thực sự cần không?
-- [ ] Có kiểm tra API i18n cụ thể có hỗ trợ extension được chọn không?
-- [ ] Có kiểm tra dữ liệu CLDR/provider trong các runtime thực tế (đặc biệt runtime image tối giản) không?
-- [ ] Có tránh hardcode display names làm mã/tên cột trong dữ liệu lưu trữ không?
-- [ ] Có giới hạn tập locale/ngôn ngữ ứng dụng thực sự dịch được không?
-- [ ] Có định dạng giao thức máy-máy theo chuẩn, không phụ thuộc UI locale không?
-- [ ] Có kiểm thử locale độc lập với global defaults trên server nhiều luồng không?
-- [ ] Có test cặp display vi-VN + format de-DE hoặc tổ hợp khác để phát hiện việc gán nhầm locale không?
+- [ ] Is **UI language** stored separately (`uiLocale`) and used to select translation resources?
+- [ ] Are **formatting conventions** stored separately (`formatLocale`) and passed to number/date formatters?
+- [ ] Are `getLanguage()` and `getDisplayLanguage(...)` clearly distinguished?
+- [ ] Are `getCountry()` and `getDisplayCountry(...)` clearly distinguished?
+- [ ] When an API takes no locale, do you know whether it reads the `DISPLAY` or `FORMAT` default?
+- [ ] Is `Locale.setDefault` avoided for individual requests?
+- [ ] Are `Locale.forLanguageTag` or `Locale.Builder` used with supported language tags?
+- [ ] Is it clear that `en-US` and `en-DE` share a language but differ in region?
+- [ ] Do you avoid inferring geolocation, address, or citizenship from region?
+- [ ] Are `Currency` and transaction monetary values separated from format locales?
+- [ ] Is `ZoneId` stored separately for time data?
+- [ ] Are `nu`, `ca`, and Java 10 extensions `cu`, `fw`, `rg`, `tz` considered only where genuinely needed?
+- [ ] Have you verified that the specific i18n API supports the chosen extension?
+- [ ] Has CLDR/provider data been checked in actual target runtimes (especially minimized runtime images)?
+- [ ] Have you avoided hardcoding display names as database codes or column values?
+- [ ] Is the set of locales/languages restricted to those the application actually translates?
+- [ ] Are machine-to-machine protocols formatted canonically, independent of UI locale?
+- [ ] Are locale tests isolated from global defaults in multithreaded servers?
+- [ ] Are combinations like `vi-VN` display + `de-DE` format tested to catch swapped locales?
 
-## 19. Tài liệu chính thức còn hiệu lực
+## 19. Official Still-Applicable Documentation
 
-- [Java SE API — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): cấu trúc language tag, `getLanguage`, `getCountry`, `getDisplayLanguage`, `getDisplayCountry`, hai `Locale.Category`, default theo category và Unicode extension.
-- [JEP 314 — Additional Unicode Language-Tag Extensions (Java 10)](https://openjdk.org/jeps/314): các key `cu`, `fw`, `rg`, `tz` và API được mở rộng hỗ trợ từ Java 10.
-- [Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): tài liệu quốc tế hóa chính thức theo release.
-- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): format locale, default FORMAT, và các Unicode locale extensions phù hợp.
-- [Java SE API — `Currency`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): lấy mã tiền tệ theo locale và extension `cu`/`rg` khi hỗ trợ.
-- [Java SE API — `WeekFields`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): ngày bắt đầu tuần, quy tắc tuần và locale extensions liên quan.
-- [Java SE API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): `withLocale`, `localizedBy`, format ngày/thời gian theo locale và extension.
-- [Java SE API — `ZoneId`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): timezone ID độc lập với display locale và country code.
-- [Java SE API — `ResourceBundle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html): tìm tài nguyên bản dịch theo locale và fallback.
-- [BCP 47 — IETF Language Tags](https://www.rfc-editor.org/rfc/rfc5646.html): chuẩn language tag phù hợp với `Locale.forLanguageTag`.
-- [Unicode LDML / UTS #35](https://unicode.org/reports/tr35/): Unicode locale extension keywords và dữ liệu định dạng, phạm vi hỗ trợ tùy JDK/provider.
+- [Java SE API — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): language tag structure, `getLanguage`, `getCountry`, `getDisplayLanguage`, `getDisplayCountry`, the two `Locale.Category` values, category defaults, and Unicode extensions.
+- [JEP 314 — Additional Unicode Language-Tag Extensions (Java 10)](https://openjdk.org/jeps/314): the `cu`, `fw`, `rg`, `tz` keys and APIs expanded in Java 10.
+- [Internationalization Enhancements in JDK 10](https://docs.oracle.com/javase/10/intl/internationalization-enhancements-jdk-10.htm): official release-specific internationalization guide.
+- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): format locale, `FORMAT` default, and relevant Unicode locale extensions.
+- [Java SE API — `Currency`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): resolving currency code by locale and `cu`/`rg` extensions when supported.
+- [Java SE API — `WeekFields`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): first day of week, week rules, and relevant locale extensions.
+- [Java SE API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): `withLocale`, `localizedBy`, and locale/extension-aware date/time formatting.
+- [Java SE API — `ZoneId`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): time-zone IDs independent of display locale and country code.
+- [Java SE API — `ResourceBundle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ResourceBundle.html): resolving translation resources by locale and fallbacks.
+- [BCP 47 — IETF Language Tags](https://www.rfc-editor.org/rfc/rfc5646.html): language tag standard compatible with `Locale.forLanguageTag`.
+- [Unicode LDML / UTS #35](https://unicode.org/reports/tr35/): Unicode locale extension keywords and formatting data, with support varying by JDK/provider.
 
-**Ghi nhớ cuối cùng:** **Language** cho biết ngôn ngữ hoặc ngữ cảnh bản dịch; **region** góp phần xác định những quy ước văn hóa và định dạng; **display locale** quyết định cách gọi tên ngôn ngữ/quốc gia cho người dùng; **format locale** quyết định cách biểu diễn số/ngày ở API phù hợp. Java có hai default category `DISPLAY`/`FORMAT` để phân biệt mục đích, và Java 10 mở rộng khả năng sử dụng `cu`, `fw`, `rg`, `tz`. Hãy truyền locale tường minh trong ứng dụng nhiều người dùng, kiểm soát tiền tệ và múi giờ riêng, và không nhầm nhãn đã dịch với mã dữ liệu hoặc địa điểm thực tế.
+**Final takeaway:** **Language** indicates the language or translation context; **region** contributes to cultural and formatting conventions; **display locale** governs how language/country names are rendered to users; **format locale** governs how numbers/dates are represented in appropriate APIs. Java provides two default categories `DISPLAY`/`FORMAT` to separate purposes, and Java 10 expanded usability of `cu`, `fw`, `rg`, and `tz`. Pass locales explicitly in multi-user applications, manage currency and time zones separately, and never confuse translated labels with data codes or physical location.

@@ -1,12 +1,12 @@
-# Tìm symbol trong thư viện nạp theo đường dẫn, thư viện của class loader và thư viện nền tảng
+# Looking Up Symbols in Path-Loaded Libraries, Class Loader Libraries, and Platform Libraries
 
-Để gọi một hàm native bằng Foreign Function & Memory API (FFM API), Java cần biết địa chỉ của hàm đó trong tiến trình. Tên hàm được export từ thư viện native được gọi là **symbol**. `SymbolLookup` cung cấp cách tìm symbol từ các nguồn khác nhau: thư viện được nạp trực tiếp từ đường dẫn hoặc tên, thư viện đã được nạp bởi class loader, và các thư viện nền tảng mà hệ điều hành cung cấp cho tiến trình.
+To call a native function using the Foreign Function & Memory API (FFM API), Java needs to know the address of that function in the process. A function name exported from a native library is called a **symbol**. `SymbolLookup` provides ways to find symbols from different sources: libraries loaded directly by path or name, libraries already loaded by a class loader, and platform libraries provided to the process by the operating system.
 
-FFM API trở thành API chính thức từ Java 22 và hiện nằm trong package `java.lang.foreign` của module `java.base`. Các ví dụ trong bài sử dụng `SymbolLookup`, `Linker`, `MemorySegment` và `MethodHandle` của API chuẩn hiện hành. Không cần dùng các lớp incubator hoặc preview cũ.
+The FFM API became a standard API in Java 22 and now resides in the `java.lang.foreign` package of the `java.base` module. The examples in this lesson use `SymbolLookup`, `Linker`, `MemorySegment`, and `MethodHandle` from the current standard API. There is no need to use old incubator or preview classes.
 
-## 1. Symbol và `SymbolLookup` là gì?
+## 1. What Are Symbols and `SymbolLookup`?
 
-Một hàm native được export từ thư viện có thể được tìm bằng tên symbol. Ví dụ, thư viện C có thể cung cấp hàm:
+A native function exported from a library can be looked up by its symbol name. For example, a C library might provide the function:
 
 ```c
 int add(int left, int right) {
@@ -14,34 +14,34 @@ int add(int left, int right) {
 }
 ```
 
-Khi thư viện được nạp vào tiến trình, dynamic loader của hệ điều hành quản lý các symbol mà thư viện export. Java cần tìm địa chỉ symbol `add` trước khi tạo lời gọi native.
+When the library is loaded into the process, the operating system's dynamic loader manages the symbols exported by the library. Java needs to look up the address of the `add` symbol before creating a native call.
 
-`SymbolLookup` là interface trong `java.lang.foreign` dùng để tìm symbol theo tên:
+`SymbolLookup` is an interface in `java.lang.foreign` used to look up symbols by name:
 
 ```java
 Optional<MemorySegment> address = lookup.find("add");
 ```
 
-Phương thức `find(String name)` trả về `Optional<MemorySegment>`:
+The `find(String name)` method returns an `Optional<MemorySegment>`:
 
-- Có giá trị nếu lookup tìm thấy symbol.
-- Rỗng nếu symbol không tồn tại trong nguồn lookup đó.
+- Present if the lookup finds the symbol.
+- Empty if the symbol does not exist in that lookup source.
 
-`MemorySegment` trả về đại diện cho địa chỉ symbol. Khi symbol là hàm native, segment này được truyền cho `Linker.downcallHandle(...)` để tạo `MethodHandle`. Bản thân `SymbolLookup` chỉ tìm địa chỉ; nó không mô tả chữ ký hàm. Chữ ký vẫn phải được mô tả chính xác bằng `FunctionDescriptor`.
+The returned `MemorySegment` represents the symbol's address. When the symbol is a native function, this segment is passed to `Linker.downcallHandle(...)` to create a `MethodHandle`. `SymbolLookup` itself only finds the address; it does not describe the function signature. The signature must still be accurately described using a `FunctionDescriptor`.
 
-Ba nguồn lookup chính được dùng trong bài:
+Three main lookup sources are used in this lesson:
 
-| Nguồn symbol | API | Vai trò |
+| Symbol source | API | Role |
 | --- | --- | --- |
-| Thư viện nạp theo đường dẫn hoặc tên | `SymbolLookup.libraryLookup(...)` | Nạp một thư viện native và tìm symbol trong thư viện đó. |
-| Thư viện đã nạp bởi class loader | `SymbolLookup.loaderLookup()` | Tìm symbol trong các thư viện native được nạp bởi class loader của nơi gọi lookup. |
-| Thư viện nền tảng | `Linker.defaultLookup()` | Tìm symbol trong tập thư viện nền tảng mà hệ điều hành cung cấp sẵn cho tiến trình. |
+| Library loaded by path or name | `SymbolLookup.libraryLookup(...)` | Loads a native library and looks up symbols within that library. |
+| Library loaded by class loader | `SymbolLookup.loaderLookup()` | Looks up symbols in native libraries already loaded by the caller's class loader. |
+| Platform libraries | `Linker.defaultLookup()` | Looks up symbols in the set of platform libraries provided to the process by the operating system. |
 
-## 2. Tìm symbol trong thư viện nạp theo đường dẫn
+## 2. Looking Up Symbols in a Library Loaded by Path
 
-### 2.1. Dùng `SymbolLookup.libraryLookup(Path, Arena)`
+### 2.1. Using `SymbolLookup.libraryLookup(Path, Arena)`
 
-Khi biết chính xác vị trí file thư viện native, dùng overload nhận `Path`:
+When the exact location of the native library file is known, use the overload taking a `Path`:
 
 ```java
 SymbolLookup lookup = SymbolLookup.libraryLookup(
@@ -50,13 +50,13 @@ SymbolLookup lookup = SymbolLookup.libraryLookup(
 );
 ```
 
-Đường dẫn phải trỏ đến file thư viện native phù hợp với hệ điều hành và kiến trúc đang chạy. Với API này, nên truyền đường dẫn tuyệt đối để xác định rõ file cần nạp. Phần mở rộng file thay đổi theo nền tảng, ví dụ `.so` trên Linux, `.dylib` trên macOS và `.dll` trên Windows.
+The path must point to a native library file compatible with the running operating system and architecture. With this API, you should pass an absolute path to unambiguously identify the file to load. The file extension varies by platform, such as `.so` on Linux, `.dylib` on macOS, and `.dll` on Windows.
 
-Thư viện được nạp thông qua dynamic loader của hệ điều hành. `Arena` truyền vào quản lý vòng đời của lookup và thư viện được nạp. Khi arena đóng, các segment đại diện cho symbol từ lookup đó hết hiệu lực và tài nguyên thư viện được giải phóng theo cơ chế của FFM API. Vì vậy, mọi lời gọi dùng hàm trong thư viện phải hoàn tất trước khi đóng arena.
+The library is loaded via the operating system's dynamic loader. The passed `Arena` manages the lifetime of the lookup and the loaded library. When the arena is closed, the segments representing symbols from that lookup become invalid and library resources are released according to the FFM API mechanism. Therefore, all calls using functions from the library must complete before closing the arena.
 
-### 2.2. Ví dụ tìm và gọi hàm `add`
+### 2.2. Example: Finding and Calling the `add` Function
 
-Giả sử thư viện native đã export hàm C `add(int, int)` và file thư viện có đường dẫn phù hợp với nền tảng. Chương trình Java có thể tìm symbol và tạo downcall như sau:
+Suppose the native library exports the C function `add(int, int)` and the library file is at a platform-appropriate path. A Java program can find the symbol and create a downcall as follows:
 
 ```java
 import java.lang.foreign.Arena;
@@ -80,7 +80,7 @@ public class PathLookupExample {
 
             MemorySegment addAddress = lookup.find("add")
                 .orElseThrow(() -> new IllegalArgumentException(
-                    "Không tìm thấy symbol add trong libmathops"
+                    "Symbol add not found in libmathops"
                 ));
 
             MemoryLayout cInt = linker.canonicalLayouts().get("int");
@@ -100,44 +100,44 @@ public class PathLookupExample {
 }
 ```
 
-`FunctionDescriptor.of(...)` mô tả hàm trả về `int` và nhận hai tham số `int`. Descriptor phải khớp chữ ký thật của hàm native. `invokeExact` gọi hàm theo đúng kiểu đã mô tả; ví dụ khai báo `throws Throwable` để xử lý các lỗi mà `MethodHandle` có thể ném.
+`FunctionDescriptor.of(...)` describes a function returning `int` and taking two `int` parameters. The descriptor must match the real signature of the native function. `invokeExact` invokes the function with the exact described types; the example declares `throws Throwable` to handle any throwables `MethodHandle` may throw.
 
-Ví dụ lấy layout của kiểu C `int` từ `linker.canonicalLayouts()` để dùng kích thước và alignment theo ABI hiện tại. Cách này giúp mô tả kiểu C native trực tiếp thay vì mặc định mọi kiểu C đều tương đương layout Java trên tất cả nền tảng.
+The example retrieves the layout of the C `int` type from `linker.canonicalLayouts()` to use the size and alignment matching the current ABI. This approach describes native C types directly rather than assuming every C type matches a Java layout across all platforms.
 
-Đường dẫn trong ví dụ là đường dẫn Linux minh họa. Khi chạy trên Windows hoặc macOS, hãy thay bằng đường dẫn tuyệt đối tới file thư viện tương ứng. Thư viện cũng phải được biên dịch cho đúng kiến trúc và ABI của JVM.
+The path in the example is an illustrative Linux path. When running on Windows or macOS, replace it with the absolute path to the corresponding library file. The library must also be compiled for the same architecture and ABI as the JVM.
 
-### 2.3. Dùng tên thư viện thay cho đường dẫn
+### 2.3. Using a Library Name Instead of a Path
 
-Nếu muốn dynamic loader tìm thư viện theo tên và cấu hình tìm kiếm của nền tảng, có thể dùng overload nhận `String`:
+If you want the dynamic loader to locate the library by name using the platform's search configuration, you can use the overload taking a `String`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
     SymbolLookup lookup = SymbolLookup.libraryLookup("mathops", arena);
 
     MemorySegment addAddress = lookup.find("add")
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy add"));
+        .orElseThrow(() -> new IllegalArgumentException("add not found"));
 
-    // Dùng addAddress để tạo downcall handle như ví dụ trước.
+    // Use addAddress to create a downcall handle as in the previous example.
 }
 ```
 
-Tên thư viện được ánh xạ theo quy ước đặt tên của nền tảng và được nạp thông qua cơ chế tìm thư viện của hệ thống. Chẳng hạn, tên logic `mathops` thường tương ứng với `libmathops.so` trên Linux hoặc `mathops.dll` trên Windows. Vị trí thư viện phải nằm trong đường dẫn tìm kiếm mà dynamic loader của nền tảng sử dụng.
+The library name is mapped according to the platform's naming conventions and loaded via the system's library search mechanism. For instance, the logical name `mathops` typically corresponds to `libmathops.so` on Linux or `mathops.dll` on Windows. The library location must be on the search path used by the platform's dynamic loader.
 
-Chọn overload `Path` khi ứng dụng cần chỉ rõ file cần nạp. Chọn overload `String` khi thư viện được triển khai theo cơ chế tìm kiếm thư viện chuẩn của môi trường chạy.
+Choose the `Path` overload when the application needs to specify the exact file to load. Choose the `String` overload when the library is deployed using the runtime environment's standard library search mechanism.
 
-## 3. Tìm symbol trong thư viện đã nạp bởi class loader
+## 3. Looking Up Symbols in Libraries Loaded by a Class Loader
 
 ### 3.1. `SymbolLookup.loaderLookup()`
 
-Một ứng dụng có thể đã nạp thư viện native bằng `System.load(...)` hoặc `System.loadLibrary(...)`, ví dụ để tích hợp với JNI hoặc một thành phần khác trong ứng dụng. Nếu thư viện được nạp bởi class loader của lớp đang gọi lookup, FFM API có thể tìm symbol trong thư viện đó bằng:
+An application might already have loaded a native library using `System.load(...)` or `System.loadLibrary(...)`, for instance to integrate with JNI or another component in the application. If the library was loaded by the class loader of the class performing the lookup, the FFM API can look up symbols in that library via:
 
 ```java
 SymbolLookup lookup = SymbolLookup.loaderLookup();
 ```
 
-`loaderLookup()` không nạp thêm file thư viện. Nó cung cấp lookup đối với các thư viện native đã được nạp bởi class loader của caller. Do đó, lookup này hữu ích khi ứng dụng muốn sử dụng symbol từ thư viện đã có sẵn trong môi trường chạy.
+`loaderLookup()` does not load any additional library file. It provides a lookup over the native libraries already loaded by the caller's class loader. Thus, this lookup is useful when the application wants to use symbols from a library already present in the runtime environment.
 
-### 3.2. Ví dụ dùng thư viện đã nạp bằng `System.load`
+### 3.2. Example: Using a Library Loaded with `System.load`
 
 ```java
 import java.lang.foreign.FunctionDescriptor;
@@ -149,13 +149,13 @@ import java.lang.invoke.MethodHandle;
 
 public class LoaderLookupExample {
     public static void main(String[] args) throws Throwable {
-        // System.load yêu cầu đường dẫn tuyệt đối.
+        // System.load requires an absolute path.
         System.load("/opt/myapp/native/libmathops.so");
 
-        // Tìm symbol trong thư viện đã được class loader của lớp này nạp.
+        // Look up symbols in libraries loaded by this class's class loader.
         SymbolLookup lookup = SymbolLookup.loaderLookup();
         MemorySegment addAddress = lookup.find("add")
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy add"));
+            .orElseThrow(() -> new IllegalArgumentException("add not found"));
 
         Linker linker = Linker.nativeLinker();
         MemoryLayout cInt = linker.canonicalLayouts().get("int");
@@ -174,34 +174,34 @@ public class LoaderLookupExample {
 }
 ```
 
-Có thể dùng `System.loadLibrary("mathops")` khi thư viện được cài đặt trong đường dẫn tìm kiếm thư viện của môi trường chạy. Cả `System.load` và `System.loadLibrary` vẫn là API Java hiện hành để nạp thư viện native; `loaderLookup()` cho phép FFM tìm symbol trong các thư viện đã được nạp theo class loader.
+`System.loadLibrary("mathops")` can be used when the library is installed in the runtime environment's library search path. Both `System.load` and `System.loadLibrary` remain current Java APIs for loading native libraries; `loaderLookup()` enables FFM to look up symbols in libraries loaded per class loader.
 
-### 3.3. Phạm vi của class loader
+### 3.3. Class Loader Scope
 
-Lookup này phụ thuộc class loader đã nạp thư viện:
+This lookup depends on the class loader that loaded the library:
 
-- Thư viện được nạp bởi class loader của caller có thể được tìm qua `loaderLookup()` từ caller đó.
-- Thư viện được nạp bởi một class loader khác không tự động trở thành thư viện của class loader hiện tại.
-- Lookup không thay thế thao tác nạp thư viện. Nếu thư viện chưa được nạp, cần nạp nó bằng cơ chế phù hợp trước.
+- Libraries loaded by the caller's class loader can be found via `loaderLookup()` from that caller.
+- A library loaded by a different class loader does not automatically become visible to the current class loader.
+- The lookup does not replace the library loading step. If the library has not been loaded yet, it must be loaded using an appropriate mechanism first.
 
-Vòng đời của thư viện được nạp bằng `System.load` hoặc `System.loadLibrary` gắn với cơ chế quản lý native library của class loader. Khi thiết kế ứng dụng nhiều class loader hoặc plugin, cần xác định class loader nào sở hữu thư viện và class loader nào thực hiện lookup.
+The lifetime of a library loaded with `System.load` or `System.loadLibrary` is tied to the class loader's native library management mechanism. When designing applications with multiple class loaders or plugins, identify which class loader owns the library and which class loader performs the lookup.
 
-## 4. Tìm symbol trong thư viện nền tảng
+## 4. Looking Up Symbols in Platform Libraries
 
 ### 4.1. `Linker.defaultLookup()`
 
-Một số symbol thuộc thư viện nền tảng được hệ điều hành nạp hoặc cung cấp sẵn cho tiến trình. FFM API cung cấp lookup mặc định của linker thông qua `Linker.defaultLookup()`:
+Some symbols belong to platform libraries that are loaded or provided to the process by the operating system. The FFM API provides the linker's default lookup via `Linker.defaultLookup()`:
 
 ```java
 Linker linker = Linker.nativeLinker();
 SymbolLookup platformLookup = linker.defaultLookup();
 ```
 
-Lookup này tìm symbol trong tập thư viện nền tảng mà linker xác định cho hệ điều hành hiện tại. Ví dụ, trên nhiều nền tảng, hàm C tiêu chuẩn như `strlen` có thể được tìm qua lookup mặc định.
+This lookup searches for symbols in the set of platform libraries that the linker resolves for the current operating system. For example, on many platforms, standard C functions such as `strlen` can be found via the default lookup.
 
-`defaultLookup()` không nhận `Arena` vì ứng dụng không trực tiếp nạp một file thư viện mới qua lookup này. Các symbol có sẵn theo môi trường native của tiến trình. Tập symbol cụ thể phụ thuộc hệ điều hành, kiến trúc và linker; không nên giả định mọi hàm của mọi thư viện hệ thống đều có thể tìm thấy.
+`defaultLookup()` does not take an `Arena` because the application is not directly loading a new library file through this lookup. The symbols are available from the process's native environment. The exact set of symbols depends on the operating system, architecture, and linker; do not assume every function from every system library can be found.
 
-### 4.2. Ví dụ tìm `strlen`
+### 4.2. Example: Looking Up `strlen`
 
 ```java
 import java.lang.foreign.Arena;
@@ -220,7 +220,7 @@ public class PlatformLookupExample {
 
         MemorySegment strlenAddress = platformLookup.find("strlen")
             .orElseThrow(() -> new IllegalArgumentException(
-                "Nền tảng hiện tại không cung cấp symbol strlen qua defaultLookup"
+                "The current platform does not provide symbol strlen via defaultLookup"
             ));
 
         MemoryLayout sizeT = linker.canonicalLayouts().get("size_t");
@@ -232,78 +232,78 @@ public class PlatformLookupExample {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment text = arena.allocateFrom("Java FFM");
             long length = (long) strlen.invoke(text);
-            System.out.println(length); // 8 byte ASCII
+            System.out.println(length); // 8 ASCII bytes
         }
     }
 }
 ```
 
-`strlen` nhận địa chỉ chuỗi C kết thúc bằng byte `\0` và trả về `size_t`. Ví dụ lấy layout `size_t` từ `Linker.canonicalLayouts()` để phù hợp với ABI hiện tại, thay vì giả định kiểu này luôn có cùng kích thước trên mọi nền tảng. `Arena` chỉ quản lý chuỗi native được cấp phát; symbol `strlen` được tìm từ lookup nền tảng.
+`strlen` takes the address of a C string terminated by a `\0` byte and returns `size_t`. The example retrieves the `size_t` layout from `Linker.canonicalLayouts()` to match the current ABI, rather than assuming this type always has the same size on every platform. `Arena` only manages the allocated native string; the `strlen` symbol is found from the platform lookup.
 
-## 5. So sánh và chọn nguồn lookup
+## 5. Comparing and Choosing a Lookup Source
 
-| Tình huống | API nên dùng | Vòng đời và lưu ý |
+| Scenario | Recommended API | Lifetime and notes |
 | --- | --- | --- |
-| Ứng dụng biết chính xác file thư viện cần nạp | `SymbolLookup.libraryLookup(Path, arena)` | Lookup và thư viện gắn với arena; đóng arena sau khi mọi lời gọi hoàn tất. |
-| Thư viện nằm trong đường dẫn tìm kiếm chuẩn của hệ thống | `SymbolLookup.libraryLookup(String, arena)` | Tên được ánh xạ theo quy ước nền tảng; kết quả phụ thuộc cấu hình dynamic loader. |
-| Thư viện đã được nạp bằng `System.load` hoặc `System.loadLibrary` bởi class loader hiện tại | `SymbolLookup.loaderLookup()` | Không nạp lại thư viện; phạm vi lookup phụ thuộc class loader của caller. |
-| Hàm có sẵn trong thư viện nền tảng của tiến trình | `Linker.defaultLookup()` | Không nạp thư viện tùy chỉnh; symbol phụ thuộc nền tảng. |
+| The application knows the exact library file to load | `SymbolLookup.libraryLookup(Path, arena)` | The lookup and library are tied to the arena; close the arena after all calls finish. |
+| The library resides in the system's standard search path | `SymbolLookup.libraryLookup(String, arena)` | The name is mapped according to platform conventions; results depend on the dynamic loader configuration. |
+| The library was already loaded with `System.load` or `System.loadLibrary` by the current class loader | `SymbolLookup.loaderLookup()` | Does not reload the library; lookup scope depends on the caller's class loader. |
+| Functions available in the process's platform libraries | `Linker.defaultLookup()` | Does not load custom libraries; symbols are platform-dependent. |
 
-Nên chọn nguồn lookup theo nơi sở hữu thư viện. Khi ứng dụng trực tiếp quản lý một thư viện native, `libraryLookup` cùng `Arena` giúp vòng đời thư viện gắn với phạm vi công việc. Khi thư viện đã được một class loader nạp, `loaderLookup` cho phép tái sử dụng. Với symbol nền tảng, dùng `defaultLookup` và kiểm tra symbol có thực sự tồn tại trên nền tảng đích.
+Choose the lookup source based on where library ownership lies. When the application directly manages a native library, `libraryLookup` paired with `Arena` ties the library's lifetime to the scope of work. When a library has already been loaded by a class loader, `loaderLookup` allows reusing it. For platform symbols, use `defaultLookup` and verify that the symbol actually exists on the target platform.
 
-## 6. Xử lý trường hợp không tìm thấy symbol
+## 6. Handling Missing Symbols
 
-`find` trả về `Optional<MemorySegment>`, do đó cần xử lý trường hợp symbol không tồn tại. Có thể dùng `orElseThrow` để dừng sớm với thông báo rõ ràng:
+`find` returns an `Optional<MemorySegment>`, so you must handle the case where the symbol does not exist. You can use `orElseThrow` to fail fast with a clear message:
 
 ```java
 MemorySegment address = lookup.find("calculate")
     .orElseThrow(() -> new IllegalStateException(
-        "Thư viện không export symbol calculate"
+        "The library does not export symbol calculate"
     ));
 ```
 
-Nếu symbol không tìm thấy, hãy kiểm tra lần lượt:
+If a symbol is not found, check the following in order:
 
-1. Thư viện đúng file, đúng phiên bản và đúng kiến trúc chưa.
-2. Thư viện đã được nạp thành công và còn trong vòng đời hợp lệ chưa.
-3. Tên symbol có chính xác, bao gồm chữ hoa/chữ thường và quy tắc export của compiler không.
-4. Symbol có được export ra dynamic symbol table hay bị ẩn bởi cấu hình visibility không.
-5. Lookup có đang dùng đúng nguồn không: `libraryLookup`, `loaderLookup` hay `defaultLookup`.
+1. Whether the library is the right file, version, and architecture.
+2. Whether the library was loaded successfully and is still within a valid lifetime.
+3. Whether the symbol name is exact, including case sensitivity and compiler export rules.
+4. Whether the symbol is exported to the dynamic symbol table or hidden by visibility settings.
+5. Whether the lookup is using the right source: `libraryLookup`, `loaderLookup`, or `defaultLookup`.
 
-Với thư viện C++, tên hàm có thể bị compiler biến đổi theo quy tắc name mangling. Nếu muốn tìm bằng tên đơn giản như `add`, hãy cung cấp hàm wrapper có C linkage, chẳng hạn khai báo `extern "C"` trong mã C++ và cấu hình export phù hợp trên nền tảng.
+With C++ libraries, function names may be altered by the compiler according to name mangling rules. If you want to look them up by a simple name like `add`, provide a wrapper function with C linkage, such as declaring `extern "C"` in C++ code along with appropriate platform export directives.
 
-## 7. Native access và vòng đời symbol
+## 7. Native Access and Symbol Lifetime
 
-Các thao tác nạp thư viện native và gọi hàm native thuộc vùng quyền truy cập native của JVM. Những phương thức restricted của FFM cần native access được cấp rõ ràng. Với ứng dụng trên classpath, có thể khởi chạy:
+Loading native libraries and calling native functions belong to the JVM's native access domain. Restricted FFM methods require native access to be explicitly granted. For applications on the classpath, you can launch with:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp out PathLookupExample
 ```
 
-Với ứng dụng dạng module, chỉ bật quyền cho module thực sự cần sử dụng native access:
+For modular applications, only enable permission for modules that actually need to use native access:
 
 ```bash
 java --enable-native-access=com.example.app -m com.example.app/com.example.PathLookupExample
 ```
 
-Từ JDK 24, JVM cảnh báo khi ứng dụng sử dụng native access mà không được bật tường minh theo mặc định hiện hành. Ứng dụng nên cấu hình rõ module cần quyền này để hành vi ổn định qua các phiên bản JDK.
+Starting in JDK 24, the JVM warns when an application uses native access without having it explicitly enabled under the current default policy. Applications should explicitly configure the modules requiring this permission for consistent behavior across JDK versions.
 
-Đặc biệt chú ý vòng đời của symbol và thư viện:
+Pay special attention to the lifetime of symbols and libraries:
 
-- Với `libraryLookup`, giữ arena mở trong toàn bộ thời gian dùng symbol và downcall handle được tạo từ thư viện đó. Không tiếp tục gọi handle sau khi arena đóng và thư viện hết vòng đời.
-- Với `loaderLookup`, bảo đảm class loader sở hữu thư viện còn sống và thư viện chưa bị giải phóng theo vòng đời class loader.
-- Với `defaultLookup`, symbol thuộc tập thư viện nền tảng của tiến trình; vẫn phải xác minh symbol có trên hệ điều hành đích.
-- Không giữ địa chỉ native hoặc method handle rồi sử dụng sau khi thư viện chứa hàm đã hết vòng đời.
+- With `libraryLookup`, keep the arena open for the entire time you use symbols and downcall handles created from that library. Do not continue invoking handles after the arena closes and the library's lifetime ends.
+- With `loaderLookup`, ensure the class loader owning the library remains alive and the library has not been unloaded with the class loader's lifecycle.
+- With `defaultLookup`, symbols belong to the process's platform library set; you must still verify the symbol exists on the target operating system.
+- Do not retain a native address or method handle and use it after the library containing the function has reached the end of its lifetime.
 
-Ngoài ra, tìm thấy symbol không có nghĩa là Java đã biết chữ ký thật của hàm. `FunctionDescriptor` sai kiểu trả về, thứ tự tham số, kích thước con trỏ hoặc quy tắc ABI có thể dẫn đến dữ liệu sai, hỏng bộ nhớ hoặc làm JVM dừng bất thường. Hãy đối chiếu header native và tài liệu thư viện trước khi tạo downcall handle.
+Furthermore, finding a symbol does not mean Java knows the function's true signature. A `FunctionDescriptor` with the wrong return type, parameter order, pointer size, or ABI rules can lead to corrupted data, memory corruption, or abnormal JVM termination. Cross-check the native header and library documentation before creating a downcall handle.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-`SymbolLookup` tìm địa chỉ symbol từ một nguồn cụ thể. Dùng `libraryLookup(Path, Arena)` khi cần nạp file thư viện theo đường dẫn, `libraryLookup(String, Arena)` khi muốn nạp theo tên qua cơ chế tìm kiếm của hệ thống, `loaderLookup()` khi thư viện đã được class loader của caller nạp, và `Linker.defaultLookup()` khi tìm symbol từ các thư viện nền tảng của tiến trình.
+`SymbolLookup` locates a symbol's address from a specific source. Use `libraryLookup(Path, Arena)` when you need to load a library file by path, `libraryLookup(String, Arena)` when you want to load by name via the system search mechanism, `loaderLookup()` when the library has already been loaded by the caller's class loader, and `Linker.defaultLookup()` when looking up symbols from the process's platform libraries.
 
-`find()` trả về `Optional<MemorySegment>`, vì vậy luôn xử lý trường hợp symbol không tồn tại. Sau khi tìm được địa chỉ, dùng `FunctionDescriptor` và `Linker.downcallHandle(...)` để mô tả và tạo lời gọi native. Luôn giữ thư viện, symbol và handle trong vòng đời hợp lệ; xác nhận ABI và native access trước khi chạy.
+`find()` returns an `Optional<MemorySegment>`, so always handle missing symbols. Once the address is found, use `FunctionDescriptor` and `Linker.downcallHandle(...)` to describe and create the native call. Always keep libraries, symbols, and handles within valid lifetimes; verify the ABI and native access before running.
 
-## Tài liệu tham khảo
+## References
 
 - [SymbolLookup — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/SymbolLookup.html)
 - [Linker — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Linker.html)

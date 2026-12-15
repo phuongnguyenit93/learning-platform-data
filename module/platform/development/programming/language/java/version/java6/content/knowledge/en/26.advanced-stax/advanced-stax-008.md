@@ -1,35 +1,35 @@
-# Tắt DTD hoặc thực thể ngoài khi không cần trong StAX (Java)
+# Disabling DTDs or External Entities When Unneeded in StAX (Java)
 
-## 1. Mục tiêu và trường hợp sử dụng
+## 1. Purpose and Use Cases
 
-Khi một ứng dụng Java nhận XML từ HTTP upload, message queue, dịch vụ tích hợp, file do khách hàng gửi hoặc một nguồn chưa được tin cậy, chỉ việc chọn parser StAX không có nghĩa là XML tự động an toàn. Tài liệu XML có thể chứa **DOCTYPE/DTD**, khai báo **entity nội bộ**, **entity ngoài** trỏ đến file hoặc URL và các cấu trúc khiến parser tiêu thụ quá nhiều tài nguyên.
+When a Java application receives XML from HTTP uploads, message queues, integration services, customer-submitted files, or any untrusted source, merely choosing a StAX parser does not make the XML automatically safe. XML documents can contain **`DOCTYPE`/DTDs**, **internal entity** declarations, **external entities** pointing to files or URLs, and structures that force the parser to consume excessive resources.
 
-Trong nhiều hệ thống, nghiệp vụ chỉ cần đọc các phần tử, thuộc tính và text của XML. **Không có yêu cầu hợp lệ nào phải tải DTD hoặc mở entity từ hệ thống file/network**. Khi đó nguyên tắc an toàn là:
+In many systems, business logic only needs to read XML elements, attributes, and text. **There is no legitimate requirement to load DTDs or open entities from the filesystem or network.** In that case, the security principle is:
 
-> **Tắt xử lý DTD và tắt phân giải external entities trước khi tạo bất kỳ XML reader nào. Nếu chính sách cấm DOCTYPE hoàn toàn, phải có cơ chế thực sự từ chối DOCTYPE, không chỉ bỏ qua nội dung DTD.**
+> **Disable DTD processing and external entity resolution before creating any XML reader. If policy forbids `DOCTYPE` altogether, enforce a mechanism that actually rejects `DOCTYPE`, rather than merely ignoring DTD contents.**
 
-Đó là trọng tâm bài **“Tắt DTD hoặc thực thể ngoài khi không cần”**, thuộc **StAX nâng cao**.
+That is the focus of **"Disabling DTDs or External Entities When Unneeded,"** part of **Advanced StAX**.
 
-Sau bài, bạn có thể:
+After this article, you will be able to:
 
-1. Phân biệt `DOCTYPE`, DTD nội bộ/ngoài, general entity, parameter entity và năm predefined XML entities.
-2. Hiểu các nguy cơ **XXE**, SSRF, đọc file cục bộ và XML entity expansion.
-3. Cấu hình đúng `XMLInputFactory.SUPPORT_DTD=false` và `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES=false`.
-4. Dùng `XMLConstants.ACCESS_EXTERNAL_DTD=""` trên implementation hỗ trợ và `XMLResolver` từ chối tài nguyên ngoài theo nguyên tắc fail closed.
-5. Phân biệt **ignore DTD** với **reject DTD**; biết tùy chọn JDK 22+ `jdk.xml.dtd.support=deny`.
-6. Áp dụng cấu hình bảo mật cho **cả `XMLStreamReader` và `XMLEventReader`**.
-7. Nhận diện lỗi cấu hình có thể khiến parser chạy thiếu bảo vệ; không đánh đồng các property có tên gần giống.
-8. Bổ sung giới hạn bytes, độ sâu, events, text và thời gian vì tắt DTD chưa chặn hết XML denial of service.
-9. Phân biệt việc đóng StAX reader với ownership của `Reader/InputStream` đầu vào.
-10. Chạy chương trình Java 17+ với parser StAX thật, kiểm thử tài liệu hợp lệ và các mẫu DTD/entity nguy hiểm.
+1. Distinguish `DOCTYPE`, internal/external DTDs, general entities, parameter entities, and the five predefined XML entities.
+2. Understand the risks of **XXE**, SSRF, local file disclosure, and XML entity expansion.
+3. Properly configure `XMLInputFactory.SUPPORT_DTD=false` and `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES=false`.
+4. Use `XMLConstants.ACCESS_EXTERNAL_DTD=""` on supporting implementations and a fail-closed `XMLResolver` that rejects external resources.
+5. Distinguish **ignoring DTDs** from **rejecting DTDs**; understand the JDK 22+ `jdk.xml.dtd.support=deny` option.
+6. Apply security configuration to **both `XMLStreamReader` and `XMLEventReader`**.
+7. Identify misconfigurations that can leave parsers unprotected; avoid conflating similarly named properties.
+8. Add limits on bytes, depth, events, text, and time because disabling DTDs alone does not block every XML denial-of-service vector.
+9. Distinguish closing a StAX reader from ownership of the input `Reader`/`InputStream`.
+10. Run a Java 17+ program against a real StAX parser, testing valid documents alongside dangerous DTD/entity payloads.
 
-**Phạm vi hiện hành:** Những API trong `javax.xml.stream` thuộc module `java.xml` vẫn được dùng trên Java SE 26. Ví dụ chạy với `--release 17`, đã được biên dịch và thực thi bằng OpenJDK 24. Hai cách chạy, bình thường và với `-Djdk.xml.dtd.support=deny`, đều vượt qua **29/29 kiểm thử**.
+**Current scope:** The APIs in `javax.xml.stream` inside the `java.xml` module remain current in Java SE 26. The example targets `--release 17` and was compiled and executed on OpenJDK 24. Both execution modes—default and with `-Djdk.xml.dtd.support=deny`—passed **29/29 checks**.
 
-## 2. DTD và entities là gì?
+## 2. What Are DTDs and Entities?
 
-### 2.1. DOCTYPE và DTD
+### 2.1. DOCTYPE and DTD
 
-Một XML có thể có khai báo DOCTYPE ở phần đầu:
+An XML document can begin with a `DOCTYPE` declaration:
 
 ```xml
 <?xml version="1.0"?>
@@ -42,20 +42,20 @@ Một XML có thể có khai báo DOCTYPE ở phần đầu:
 </invoice>
 ```
 
-`<!DOCTYPE ...>` có thể mang một **internal subset** gồm các khai báo như `<!ELEMENT>`, `<!ATTLIST>` và `<!ENTITY>`. Nó cũng có thể tham chiếu **external subset** bằng `SYSTEM` hoặc `PUBLIC`.
+`<!DOCTYPE ...>` can carry an **internal subset** with declarations like `<!ELEMENT>`, `<!ATTLIST>`, and `<!ENTITY>`. It can also reference an **external subset** via `SYSTEM` or `PUBLIC`.
 
-Ví dụ DTD bên ngoài:
+External DTD example:
 
 ```xml
 <!DOCTYPE invoice SYSTEM "https://example.invalid/invoice.dtd">
 <invoice><number>INV-001</number></invoice>
 ```
 
-Nếu ứng dụng **không cần DTD** để làm nhiệm vụ, việc cho parser xử lý DTD sẽ mở ra một nhóm khả năng không cần thiết. Đó là lý do nên tắt nó ngay từ cấu hình factory.
+If an application **does not need DTDs** to do its job, allowing the parser to process DTDs opens up unnecessary attack surface. That is why it should be turned off directly in factory configuration.
 
-### 2.2. General entity nội bộ
+### 2.2. Internal General Entities
 
-Một DTD có thể khai báo entity rồi tham chiếu bằng `&name;`:
+A DTD can declare an entity and reference it with `&name;`:
 
 ```xml
 <!DOCTYPE root [
@@ -64,11 +64,11 @@ Một DTD có thể khai báo entity rồi tham chiếu bằng `&name;`:
 <root>&greet;</root>
 ```
 
-Khi DTD processing được bật, parser có thể biến `&greet;` thành chuỗi `Xin chào`. Với input không đáng tin và không cần DTD, tốt nhất là **không xử lý kiểu khai báo này**.
+When DTD processing is enabled, the parser can expand `&greet;` into `Xin chào`. For untrusted input where DTDs are unneeded, it is best **not to process declarations of this kind**.
 
-### 2.3. External entity
+### 2.3. External Entities
 
-Entity ngoài trỏ đến một tài nguyên khác:
+An external entity points to another resource:
 
 ```xml
 <!DOCTYPE root [
@@ -77,38 +77,38 @@ Entity ngoài trỏ đến một tài nguyên khác:
 <root>&ext;</root>
 ```
 
-Đây là **mẫu minh họa bị từ chối**, không phải một resource có thật. Nếu parser tự lấy nội dung từ file hoặc URL theo identifier do người dùng kiểm soát, nó có thể tạo rủi ro **đọc file cục bộ**, **SSRF** hoặc rò rỉ dữ liệu.
+This is an **illustrative rejected sample**, not a real resource. If a parser fetches content from files or URLs supplied by user-controlled identifiers, it can cause **local file disclosure**, **SSRF**, or data leaks.
 
-Một DOCTYPE cũng có thể trỏ thẳng đến DTD ở URL:
+A `DOCTYPE` can also point straight to a DTD at a URL:
 
 ```xml
 <!DOCTYPE root SYSTEM "https://example.invalid/not-fetched.dtd">
 <root/>
 ```
 
-Với source không tin cậy, ứng dụng không nên tự mở URL chỉ vì nó xuất hiện trong XML.
+With untrusted sources, the application should never automatically open a URL simply because it appears in XML.
 
-### 2.4. Parameter entity và external subset
+### 2.4. Parameter Entities and External Subsets
 
-DTD còn có **parameter entities** được biểu diễn bằng ký hiệu `%name;` bên trong DTD. Chúng có thể tham chiếu những khai báo hoặc tài nguyên khác; chỉ chặn general external entity mà bỏ qua external DTD/parameter entities là chưa đủ cho một cấu hình bảo vệ tổng thể.
+DTDs also support **parameter entities**, written `%name;` inside a DTD. They can reference other declarations or external resources; blocking only general external entities while ignoring external DTDs/parameter entities is insufficient for comprehensive protection.
 
-**Chính sách đơn giản khi không cần DTD:** không cho DTD processing, không cho external entity resolution, không cho external DTD access và (nếu cần reject tuyệt đối) từ chối DOCTYPE.
+**Simple policy when DTDs are unneeded:** disallow DTD processing, disallow external entity resolution, disallow external DTD access, and (if strict rejection is required) reject `DOCTYPE`.
 
-### 2.5. Năm predefined XML entities vẫn nên dùng được
+### 2.5. The Five Predefined XML Entities Should Still Work
 
-XML có năm predefined entities:
+XML has five predefined entities:
 
-| Entity | Ký tự tương ứng |
+| Entity | Corresponding Character |
 | --- | --- |
 | `&amp;` | `&` |
-| `&lt;` | dấu nhỏ hơn |
-| `&gt;` | dấu lớn hơn |
-| `&quot;` | dấu nháy kép |
-| `&apos;` | dấu nháy đơn |
+| `&lt;` | less-than sign |
+| `&gt;` | greater-than sign |
+| `&quot;` | double quote |
+| `&apos;` | single quote |
 
-Đây là các thực thể có sẵn theo XML, **không cần DTD do người dùng khai báo**. Tắt DTD hoặc external entities **không có nghĩa** phải từ chối các biểu diễn escape text hợp lệ như `&amp;`.
+These are built-in XML entities that **do not require a user-declared DTD**. Disabling DTDs or external entities **does not mean** rejecting valid text escapes like `&amp;`.
 
-Ví dụ XML hợp lệ:
+Valid XML example:
 
 ```xml
 <root>
@@ -116,9 +116,9 @@ Ví dụ XML hợp lệ:
 </root>
 ```
 
-Sau parsing, text có thể là `Xin chào & Java 🌿`.
+After parsing, the text is `Xin chào & Java 🌿`.
 
-Cần phân biệt entity references với văn bản nằm trong CDATA:
+Distinguish entity references from text inside CDATA:
 
 ```xml
 <root>
@@ -126,41 +126,41 @@ Cần phân biệt entity references với văn bản nằm trong CDATA:
 </root>
 ```
 
-`<![CDATA[...]]>` không phải khai báo DTD và nội dung bên trong là text. Cấu hình an toàn của bài vẫn đọc được CDATA.
+`<![CDATA[...]]>` is not a DTD declaration, and its content is plain text. The article's secure configuration still reads CDATA properly.
 
-## 3. Tại sao tắt DTD và external entity quan trọng?
+## 3. Why Disabling DTDs and External Entities Matters
 
 ### 3.1. XXE: XML External Entity Injection
 
-**XXE** xảy ra khi một XML processor cho tài liệu không đáng tin điều khiển việc giải tham chiếu entity ngoài. Rủi ro gồm:
+**XXE** occurs when an XML processor lets an untrusted document drive resolution of external entities. Risks include:
 
-- Đọc file hoặc metadata mà tiến trình Java có quyền truy cập.
-- Mở kết nối đến địa chỉ nội bộ ngoài ý muốn (**SSRF**).
-- Gửi request đến host không được phép.
-- Rò rỉ nội dung qua lỗi, output hay các side effects khác.
-- Đẩy parser hoặc hệ thống vào tình trạng quá tải.
+- Reading files or metadata accessible to the Java process.
+- Opening unintended connections to internal addresses (**SSRF**).
+- Sending requests to unauthorized hosts.
+- Exfiltrating content via errors, output, or other side effects.
+- Pushing the parser or system into resource exhaustion.
 
-Không phải parser nào cũng tự truy cập tài nguyên trong mọi cấu hình; vấn đề ở đây là **không nên dựa vào default của provider**. Java SE 26 `XMLInputFactory` ghi default của `IS_SUPPORTING_EXTERNAL_ENTITIES` là *unspecified*, còn `SUPPORT_DTD` mặc định cho phép DTD. Cần đặt các giá trị bảo mật **tường minh**.
+Not every parser accesses external resources in every default setup; the core rule is **never rely on provider defaults**. Java SE 26 `XMLInputFactory` documents the default of `IS_SUPPORTING_EXTERNAL_ENTITIES` as *unspecified*, while `SUPPORT_DTD` defaults to allowing DTDs. Always set security values **explicitly**.
 
-### 3.2. Entity expansion và XML bomb
+### 3.2. Entity Expansion and XML Bombs
 
-DTD nội bộ có thể khai báo entity được lồng nhiều cấp và khiến việc mở rộng text tăng rất nhanh. Một bộ mở rộng entity không có limits có thể dùng nhiều CPU/RAM. Mẫu “billion laughs” là tên thường gặp của nhóm kỹ thuật này.
+An internal DTD can declare nested entities that cause text expansion to grow exponentially. An entity expander without limits can exhaust CPU and RAM. The "billion laughs" pattern is the best-known example of this family.
 
-Bài **không chạy payload tấn công thực tế**. Ví dụ kiểm thử chỉ có một entity nhỏ để xác nhận rằng chính sách từ chối DTD được áp dụng ngay từ đầu, chứ không đợi đến khi parser mở rộng entity.
+This article **does not execute actual attack payloads**. Test examples use a single tiny entity to confirm the DTD-denial policy applies immediately rather than waiting for entity expansion.
 
-### 3.3. Tắt DTD không giải quyết mọi DoS
+### 3.3. Disabling DTDs Does Not Prevent Every DoS
 
-Vẫn còn các loại input nguy hiểm không cần DTD:
-- XML với **độ sâu** rất lớn.
-- Vô số phần tử/sự kiện.
-- Một text node khổng lồ.
-- Tài liệu rất lớn hoặc nén có tỷ lệ giải nén lớn.
-- Nguồn mạng đọc không kết thúc, không có deadline.
-- Các attributes, names hoặc structures có kích thước vượt budget.
+Dangerous inputs still exist without any DTD:
+- XML with extreme **nesting depth**.
+- Millions of elements/events.
+- A gigantic text node.
+- Huge documents or compressed payloads with high decompression ratios.
+- Stalled network streams with no deadline.
+- Oversized attributes, names, or structures exceeding budgets.
 
-Do đó cần kết hợp **input byte budget**, **processing time budget** và **giới hạn sự kiện/độ sâu/nội dung**, không chỉ hai flags StAX.
+Hence you must combine **input byte budgets**, **processing time budgets**, and **event/depth/content limits**, not merely two StAX flags.
 
-## 4. Hai property StAX cốt lõi
+## 4. Two Core StAX Properties
 
 ### 4.1. `XMLInputFactory.SUPPORT_DTD`
 
@@ -168,9 +168,9 @@ Do đó cần kết hợp **input byte budget**, **processing time budget** và 
 factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 ```
 
-Property tương ứng với tên chuẩn `javax.xml.stream.supportDTD`. Giá trị `false` yêu cầu parser không xử lý DTD. Đây là setting đầu tiên nên chọn khi ứng dụng không cần DTD.
+This property corresponds to standard name `javax.xml.stream.supportDTD`. Setting `false` requests that the parser not process DTDs. It is the first setting to apply when the application does not need DTDs.
 
-**Cảnh báo:** “Không xử lý” **không đồng nghĩa** “nhìn thấy DOCTYPE là ném exception” trong mọi StAX implementation. Một parser có thể **bỏ qua DTD** và vẫn tiếp tục xử lý phần XML còn lại. Nếu business/security policy yêu cầu **từ chối tài liệu chứa DOCTYPE**, cần một lớp kiểm tra bổ sung phù hợp với JDK/provider đang dùng.
+**Warning:** "Not processing" **does not equal** "throwing an exception upon seeing `DOCTYPE`" across every StAX implementation. A parser may **skip the DTD** and keep parsing the remaining XML. If business/security policy demands **rejecting documents containing `DOCTYPE`**, add a verification layer suited to your JDK/provider.
 
 ### 4.2. `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES`
 
@@ -180,13 +180,13 @@ factory.setProperty(
         false);
 ```
 
-Property tương ứng tên chuẩn `javax.xml.stream.isSupportingExternalEntities`, điều khiển hỗ trợ **external parsed entities**.
+This property corresponds to standard name `javax.xml.stream.isSupportingExternalEntities`, controlling support for **external parsed entities**.
 
-**Không được coi đây là sự thay thế hoàn toàn cho `SUPPORT_DTD=false`.** Nếu vẫn cho DTD nội bộ, parser có thể xử lý các internal entities hoặc khai báo khác. Đối với một ứng dụng **không cần DTD**, đặt **cả hai property thành false**.
+**Do not treat this as a complete replacement for `SUPPORT_DTD=false`.** If internal DTDs remain enabled, the parser can still process internal entities or other declarations. For an application that **does not need DTDs**, set **both properties to `false`**.
 
-### 4.3. Tại sao phải thiết lập trước khi tạo reader?
+### 4.3. Why Set These Before Creating Readers?
 
-`XMLInputFactory` dùng configuration hiện tại để tạo `XMLStreamReader` hoặc `XMLEventReader`. Cần:
+`XMLInputFactory` uses its current configuration to create `XMLStreamReader` or `XMLEventReader`. Follow this sequence:
 
 ```text
 Create XMLInputFactory
@@ -207,36 +207,36 @@ Create XMLStreamReader / XMLEventReader
 Read events with DOCTYPE policy
 ```
 
-Không cấu hình factory **sau** khi reader đã tạo rồi kỳ vọng reader cũ nhận tất cả các thay đổi. Hãy tạo factory đã harden trước, sau đó sinh reader từ nó.
+Do not configure a factory **after** a reader has been created and expect existing readers to pick up all changes. Build the hardened factory first, then construct readers from it.
 
-### 4.4. `getProperty` và `isPropertySupported`
+### 4.4. `getProperty` and `isPropertySupported`
 
-Bạn có thể dùng `factory.getProperty(name)` để xác nhận trạng thái đã cấu hình, hoặc `factory.isPropertySupported(name)` để kiểm tra implementation.
+You can call `factory.getProperty(name)` to verify configured state, or `factory.isPropertySupported(name)` to probe implementation support.
 
-Tuy nhiên:
-- `isPropertySupported(...)` chỉ cho biết property được nhận diện, **không chứng minh parser đang bị tấn công sẽ không tải tài nguyên**.
-- `getProperty(...)` là một kiểm tra cấu hình tốt, nhưng **không thay thế test với XML nguy hiểm**.
-- Một provider không hỗ trợ security setting có thể ném `IllegalArgumentException` khi `setProperty`. **Fail closed**: đừng catch rồi tiếp tục parsing.
+However:
+- `isPropertySupported(...)` only indicates the property is recognized; **it does not prove the parser under attack will avoid fetching resources**.
+- `getProperty(...)` is a good configuration sanity check, yet **does not substitute for testing with hostile XML**.
+- A provider that does not support a security setting can throw `IllegalArgumentException` on `setProperty`. **Fail closed**: never catch and keep parsing.
 
-## 5. Bổ sung hạn chế external DTD access và deny resolver
+## 5. Adding External DTD Access Restrictions and a Denying Resolver
 
 ### 5.1. `XMLConstants.ACCESS_EXTERNAL_DTD`
 
-Trên JDK built-in JAXP provider, bạn có thể đặt:
+On the JDK's built-in JAXP provider, you can set:
 
 ```java
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 ```
 
-Giá trị chuỗi rỗng có nghĩa không cho phép external DTD access theo cơ chế external-access property. Trong chương trình đã kiểm thử trên OpenJDK 24, `getProperty(XMLConstants.ACCESS_EXTERNAL_DTD)` trả đúng chuỗi rỗng.
+The empty string forbids external DTD access per the external-access property mechanism. In tests on OpenJDK 24, `getProperty(XMLConstants.ACCESS_EXTERNAL_DTD)` returns the exact empty string.
 
-**Tính tương thích:** Đây là JAXP external-access property, không phải một trong hai constants cốt lõi được định nghĩa trực tiếp trên `XMLInputFactory`. Hãy kiểm tra provider thực tế và **đừng bỏ qua lỗi unsupported**; không mặc định mọi StAX provider đều hỗ trợ nó như JDK built-in implementation.
+**Compatibility:** This is a JAXP external-access property, not one of the two core constants defined directly on `XMLInputFactory`. Check your real provider and **never ignore unsupported-property errors**; do not assume every StAX provider supports it identically to the JDK's built-in implementation.
 
-Không nhầm `ACCESS_EXTERNAL_DTD` với `ACCESS_EXTERNAL_SCHEMA` hoặc `ACCESS_EXTERNAL_STYLESHEET`. Schema validation và XSLT transformation có các API/cài đặt security **riêng**, không tự được bảo vệ hoàn toàn chỉ vì StAX reader an toàn.
+Do not confuse `ACCESS_EXTERNAL_DTD` with `ACCESS_EXTERNAL_SCHEMA` or `ACCESS_EXTERNAL_STYLESHEET`. Schema validation and XSLT transformation have **separate** security APIs/settings and are not automatically protected merely because the StAX reader is hardened.
 
-### 5.2. `XMLResolver` từ chối mọi external resource
+### 5.2. `XMLResolver` Denying Every External Resource
 
-`javax.xml.stream.XMLResolver` cho phép StAX processor yêu cầu một tài nguyên ngoài qua:
+`javax.xml.stream.XMLResolver` lets the StAX processor request an external resource via:
 
 ```java
 Object resolveEntity(
@@ -247,7 +247,7 @@ Object resolveEntity(
         throws XMLStreamException;
 ```
 
-Đây là chữ ký của interface minh họa. Nếu ứng dụng không cho phép tải external resources, resolver có thể ném exception:
+This is an illustrative interface signature. If the application forbids loading external resources, the resolver can throw an exception:
 
 ```java
 factory.setXMLResolver(
@@ -257,38 +257,38 @@ factory.setXMLResolver(
         });
 ```
 
-**Vì sao throw thay vì return null?** Theo cơ chế resolver, trả `null` có thể khiến parser dùng cách giải quyết mặc định. Trả `null` **không phải deny-all policy**. Ném `XMLStreamException` đảm bảo request giải tham chiếu bị từ chối trong code này.
+**Why throw instead of returning `null`?** Under the resolver contract, returning `null` can let the parser use its default resolution mechanism. Returning `null` **is not a deny-all policy**. Throwing `XMLStreamException` guarantees the dereference request is denied in this code.
 
-**Lưu ý:** Một resolver không được gọi không nhất thiết là bằng chứng độc lập rằng mọi tài nguyên đã được chặn: parser có thể không cố resolve do DTD đã bị disable. Cần kiểm thử kết hợp policy, provider và input. Trong fixture, không có bất kỳ callback resolver nào được gọi cho các mẫu kiểm thử.
+**Note:** A resolver never being called is not standalone proof that all resources were blocked: the parser may simply not attempt resolution because DTDs were disabled. Test policy, provider, and inputs together. In the fixture, zero resolver callbacks occur across the test samples.
 
-### 5.3. Resolver không chặn nguồn đầu vào ban đầu
+### 5.3. Resolvers Do Not Block the Initial Input Source
 
-Nếu ứng dụng chủ động mở:
+If the application itself opens:
 
 ```java
 InputStream input = url.openStream();
 XMLStreamReader reader = factory.createXMLStreamReader(input);
 ```
 
-thì **yêu cầu network ban đầu đã xảy ra trước khi XML parser xử lý**. External entity controls không ngăn hành động mở URL đầu vào đó. Đây là snippet minh họa một nguy cơ thiết kế: dùng source do caller sở hữu và áp dụng URL allowlist, network policies hoặc đường dẫn storage hợp lệ **trước khi** truyền stream vào parser.
+then **the initial network request already happened before the XML parser ran**. External entity controls do not stop the application from opening that initial URL. This snippet illustrates a design hazard: use caller-owned sources and enforce URL allowlists, network policies, or valid storage paths **before** handing streams to the parser.
 
-Với XML upload, ưu tiên lấy `InputStream` được framework cấp từ request đã qua giới hạn kích thước, thay vì tin một `systemId` có thể là đường dẫn/URL do client cung cấp.
+For XML uploads, prefer obtaining an `InputStream` from the framework's size-bounded request rather than trusting a `systemId` that could be a client-supplied path or URL.
 
-## 6. Ignore DTD khác reject DOCTYPE
+## 6. Ignoring DTDs vs. Rejecting DOCTYPE
 
-Đây là phân biệt quan trọng nhất của bài.
+This is the single most important distinction in this article.
 
-| Chính sách | Ý nghĩa | Hành động |
+| Policy | Meaning | Action |
 | --- | --- | --- |
-| **Disable DTD processing** | Không xử lý declaration/subset | `SUPPORT_DTD=false` |
-| **Disable external entities** | Không phân giải external parsed entities | `IS_SUPPORTING_EXTERNAL_ENTITIES=false` |
-| **Deny external DTD access** | Không cho các external protocols | `ACCESS_EXTERNAL_DTD=""` nếu provider hỗ trợ |
-| **Deny resolver** | Từ chối mọi resolver callback | `setXMLResolver` với exception |
-| **Reject DOCTYPE** | Tài liệu có DOCTYPE phải fail | JDK 22+ `jdk.xml.dtd.support=deny`, hoặc cơ chế reject có bảo đảm theo provider/pipeline |
+| **Disable DTD processing** | Do not process declarations/subsets | `SUPPORT_DTD=false` |
+| **Disable external entities** | Do not resolve external parsed entities | `IS_SUPPORTING_EXTERNAL_ENTITIES=false` |
+| **Deny external DTD access** | Disallow external protocols | `ACCESS_EXTERNAL_DTD=""` if supported by provider |
+| **Deny resolver** | Reject every resolver callback | `setXMLResolver` throwing an exception |
+| **Reject `DOCTYPE`** | Documents containing `DOCTYPE` must fail | JDK 22+ `jdk.xml.dtd.support=deny`, or guaranteed provider/pipeline rejection mechanism |
 
-### 6.1. Kiểm tra event `DTD`
+### 6.1. Checking the `DTD` Event
 
-StAX cung cấp `XMLStreamConstants.DTD`. Với cursor:
+StAX provides `XMLStreamConstants.DTD`. With the cursor API:
 
 ```java
 int event = reader.next();
@@ -299,7 +299,7 @@ if (event == XMLStreamConstants.DTD) {
 }
 ```
 
-Với event API:
+With the event API:
 
 ```java
 XMLEvent event = events.nextEvent();
@@ -310,64 +310,64 @@ if (event.getEventType() == XMLStreamConstants.DTD) {
 }
 ```
 
-Hai đoạn là snippets đặt trong loop và trong phạm vi readers đã tạo.
+Both are snippets placed inside loops within the scope of already-created readers.
 
-**Giới hạn cần nói rõ:** Một provider có thể **bỏ qua DTD mà không cung cấp event `DTD`** khi `SUPPORT_DTD=false`. Kiểm tra DTD event là *defense in depth*, nhưng **không phải một cơ chế reject DOCTYPE portable tuyệt đối** cho mọi provider. Nếu contract nghiệp vụ bắt buộc reject trên mọi XML, hãy kiểm tra provider thực tế hoặc dùng một bước parser/validation riêng có chính sách reject DOCTYPE rõ.
+**Limitation to note explicitly:** A provider may **ignore the DTD without emitting a `DTD` event** when `SUPPORT_DTD=false`. Checking for the `DTD` event is *defense in depth*, not an **absolute portable `DOCTYPE` rejection mechanism** across every provider. If business contracts mandate rejecting `DOCTYPE` on every XML input, test your actual provider or add a dedicated parser/validation step with guaranteed `DOCTYPE` rejection.
 
-### 6.2. JDK 22+ có `jdk.xml.dtd.support=deny`
+### 6.2. JDK 22+ Offers `jdk.xml.dtd.support=deny`
 
-JAXP Security Guide hiện hành mô tả property `jdk.xml.dtd.support` với ba giá trị:
+The current JAXP Security Guide describes the `jdk.xml.dtd.support` property with three values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `allow` | Cho phép DTD processing (giá trị mặc định của setting này) |
-| `ignore` | Bỏ qua DTD |
-| `deny` | **Từ chối DTD như một lỗi** |
+| `allow` | Permits DTD processing (default of this setting) |
+| `ignore` | Ignores DTDs |
+| `deny` | **Rejects DTDs as an error** |
 
-Trên **JDK 22 trở lên**, có thể cấu hình JDK system property, ví dụ:
+On **JDK 22 or newer**, you can configure the JDK system property, for example:
 
 ```bash
 java -Djdk.xml.dtd.support=deny StaxDtdGuardDemo
 ```
 
-Lệnh này đã được kiểm thử trên OpenJDK 24. Nó là **JDK-specific setting**, không phải `XMLInputFactory` constant portable được bảo đảm trên mọi provider. Nếu dự án biên dịch target Java 17 và chạy Java 17, **không được dựa vào `jdk.xml.dtd.support`** như thể nó đã tồn tại và hoạt động từ bản 17.
+This command was verified on OpenJDK 24. It is a **JDK-specific setting**, not a portable `XMLInputFactory` constant guaranteed across all providers. If a project compiles targeting Java 17 and runs on Java 17, **do not rely on `jdk.xml.dtd.support`** as though it existed and worked in Java 17.
 
-Cần phân biệt:
-- `SUPPORT_DTD=false`: API StAX portable, không xử lý DTD.
-- `jdk.xml.dtd.support=deny`: JDK property mới hơn, từ chối DTD ở tầng JAXP processor hỗ trợ property.
-- Event-level rejection: additional check khi reader phát DTD event.
+Keep these distinct:
+- `SUPPORT_DTD=false`: portable StAX API, disables DTD processing.
+- `jdk.xml.dtd.support=deny`: newer JDK property, rejects DTDs at the supporting JAXP processor layer.
+- Event-level rejection: additional check when the reader emits a `DTD` event.
 
-**Đừng viết** một regex kiểu `xml.contains("<!DOCTYPE")` để coi đó là parser security policy: chuỗi đó có thể xuất hiện hợp lệ trong comment/CDATA; lexical variants và input encodings khác nhau làm regex filter dễ sai. Fixture sẽ cho thấy `<!DOCTYPE` trong comment không phải DTD declaration.
+**Never write** a regex like `xml.contains("<!DOCTYPE")` and treat it as a parser security policy: that string can appear legitimately inside comments or CDATA, and lexical variants or different input encodings easily break regex filters. The fixture shows that `<!DOCTYPE` inside a comment is not a DTD declaration.
 
-## 7. Phân biệt các security settings có tên gần giống
+## 7. Distinguishing Similarly Named Security Settings
 
-| Setting | Có phải lựa chọn phù hợp cho StAX? | Vì sao |
+| Setting | Appropriate for StAX? | Why |
 | --- | --- | --- |
-| `XMLInputFactory.SUPPORT_DTD=false` | **Có** | Không xử lý DTD |
-| `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES=false` | **Có** | Không resolve external parsed entities |
-| `XMLConstants.ACCESS_EXTERNAL_DTD=""` | **Có trên provider hỗ trợ** | Hạn chế external DTD access protocols |
-| `XMLResolver` reject-all | **Có** | Fail closed khi yêu cầu resolution |
-| `jdk.xml.dtd.support=deny` | **Có trên JDK hỗ trợ (22+)** | Reject DTD thay vì ignore |
-| `XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES=false` | **Không dùng làm kiểm soát XXE chính** | Điều khiển cách entity references được báo/thay thế, không tự chặn external DTD |
-| `XMLConstants.FEATURE_SECURE_PROCESSING` | **Không phải property StAX chuẩn để set trên `XMLInputFactory`** | DOM/SAX/Schema/Transformer có cấu hình riêng |
-| `SAXParserFactory` feature `disallow-doctype-decl` | **Không đặt trực tiếp trên XMLInputFactory** | Thuộc SAX/DOM parser configuration |
-| `TransformerFactory` external stylesheet restriction | **Cần ở XSLT layer, không thay StAX settings** | Stylesheet imports/includes và `document()` có đường tải riêng |
-| `SchemaFactory` external schema restriction | **Cần ở validation layer, không thay StAX settings** | Validator/schema loading riêng |
+| `XMLInputFactory.SUPPORT_DTD=false` | **Yes** | Disables DTD processing |
+| `XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES=false` | **Yes** | Disables external parsed entity resolution |
+| `XMLConstants.ACCESS_EXTERNAL_DTD=""` | **Yes on supporting providers** | Restricts external DTD access protocols |
+| Reject-all `XMLResolver` | **Yes** | Fails closed if resolution is requested |
+| `jdk.xml.dtd.support=deny` | **Yes on supporting JDKs (22+)** | Rejects DTDs instead of ignoring them |
+| `XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES=false` | **Do not use as primary XXE control** | Controls how entity references are reported/replaced, does not block external DTDs on its own |
+| `XMLConstants.FEATURE_SECURE_PROCESSING` | **Not a standard StAX property to set on `XMLInputFactory`** | DOM/SAX/Schema/Transformer have their own configurations |
+| `SAXParserFactory` feature `disallow-doctype-decl` | **Do not set directly on `XMLInputFactory`** | Belongs to SAX/DOM parser configuration |
+| `TransformerFactory` external stylesheet restriction | **Needed at XSLT layer, does not replace StAX settings** | Stylesheet imports/includes and `document()` use separate loading paths |
+| `SchemaFactory` external schema restriction | **Needed at validation layer, does not replace StAX settings** | Validator/schema loading is separate |
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```java
 factory.setProperty(
         XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES,
         false);
-// Sai nếu coi dòng này là biện pháp chặn XXE đầy đủ.
+// Wrong if treated as complete XXE protection.
 ```
 
-Property này không thay được việc tắt DTD, external entities, external access và resolver.
+This property does not replace disabling DTDs, external entities, external access, and resolvers.
 
-## 8. Cấu hình an toàn có thể dùng lại
+## 8. Reusable Secure Configuration
 
-Trong Java 17+ và JDK default provider, một factory cấu hình rõ là:
+In Java 17+ with the JDK default provider, a clearly configured factory looks like:
 
 ```java
 static XMLInputFactory secureFactory() {
@@ -393,34 +393,34 @@ static XMLInputFactory secureFactory() {
 }
 ```
 
-Đây là method Java minh họa sử dụng imports `javax.xml.stream.*` và `javax.xml.XMLConstants`. Nó giả định dùng JDK built-in provider. Trong ứng dụng thực tế:
+This is an illustrative Java method using imports `javax.xml.stream.*` and `javax.xml.XMLConstants`. It assumes the JDK built-in provider. In real applications:
 
-1. Tạo factory trước khi nhận input.
-2. Set **tất cả** các controls cần thiết.
-3. Không catch `IllegalArgumentException` rồi bỏ qua.
-4. Tạo readers từ factory đã kiểm soát.
-5. Nếu policy là reject DOCTYPE, bổ sung một rejection mechanism có bảo đảm cho provider (JDK 22+ property hoặc pipeline phù hợp).
-6. Dùng parser theo trust boundary: đừng chia sẻ một factory đang bị thay đổi properties đồng thời giữa nhiều threads mà không kiểm soát.
-7. Đóng reader và nguồn đầu vào theo ownership.
-8. Giới hạn bytes, thời gian, độ sâu, event count và text.
+1. Create the factory before receiving input.
+2. Set **all** required controls.
+3. Never catch `IllegalArgumentException` and ignore it.
+4. Create readers from the controlled factory.
+5. If policy requires rejecting `DOCTYPE`, add a rejection mechanism guaranteed by your provider (JDK 22+ property or suitable pipeline).
+6. Use parsers along trust boundaries: never share a factory whose properties are mutated concurrently across threads without synchronization.
+7. Close readers and input sources according to ownership.
+8. Cap bytes, time, depth, event count, and text.
 
-### 8.1. Vì sao `newDefaultFactory()`?
+### 8.1. Why `newDefaultFactory()`?
 
-`XMLInputFactory.newDefaultFactory()` chọn **built-in system-default implementation** của JDK, thích hợp cho ví dụ có thể tái lập trên JDK. `XMLInputFactory.newFactory()`/`newInstance()` có thể chịu cơ chế JAXP provider lookup và chọn third-party provider.
+`XMLInputFactory.newDefaultFactory()` chooses the JDK's **built-in system-default implementation**, ideal for reproducible JDK examples. `XMLInputFactory.newFactory()`/`newInstance()` undergoes JAXP provider lookup and may select a third-party provider.
 
-Nếu production dùng Woodstox, Aalto hoặc một provider khác, hãy kiểm tra tài liệu và integration tests của **đúng version**. Chỉ compile thành công không đủ chứng minh provider sẽ chặn mọi external access như mong đợi.
+If production uses Woodstox, Aalto, or another provider, verify the documentation and integration tests for that **exact version**. Compiling cleanly does not prove a provider blocks all external access as intended.
 
-### 8.2. Giới hạn của `ACCESS_EXTERNAL_DTD`
+### 8.2. Limitations of `ACCESS_EXTERNAL_DTD`
 
-Theo JAXP security guidance, external-access properties điều khiển **protocol access** và không tự là allowlist cho từng host/path. Nếu hệ thống cần cho phép một vài resources hợp lệ, cân nhắc XML catalog/resolver strict với **nguồn local đã được phê duyệt** thay vì bật chung `http`, `https` hoặc `file`. Trường hợp này phải có threat-model riêng.
+Per JAXP security guidance, external-access properties control **protocol access** and are not per-host or per-path allowlists. If a system needs a few valid resources, prefer an XML Catalog or strict resolver pointing to **approved local resources** rather than broadly enabling `http`, `https`, or `file`. Any such case requires its own threat model.
 
-Nếu bạn **không cần DTD**, không có lý do bật lại external protocols; hướng đơn giản nhất là **deny all**.
+If you **do not need DTDs**, there is no reason to re-enable external protocols; the simplest direction is **deny all**.
 
-## 9. Đọc XML với `XMLStreamReader` và `XMLEventReader`
+## 9. Reading XML with `XMLStreamReader` and `XMLEventReader`
 
 ### 9.1. Cursor API
 
-`XMLStreamReader` đọc XML theo `next()` và trả constants như `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, `DTD`. Đoạn xử lý nên kiểm tra:
+`XMLStreamReader` reads XML via `next()` and returns constants such as `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, and `DTD`. Processing loops should check:
 
 ```java
 while (reader.hasNext()) {
@@ -436,15 +436,15 @@ while (reader.hasNext()) {
                 "Unexpected entity reference", reader.getLocation());
     }
 
-    // Xử lý start/end/text trong limits.
+    // Process start/end/text within limits.
 }
 ```
 
-Phần `ENTITY_REFERENCE` là một bước kiểm tra bổ sung cho policy cụ thể; nó không thể thay các factory settings. Với mặc định thay thế predefined entities, `&amp;` sẽ đi vào text bình thường. Đừng từ chối toàn bộ ký tự `&` đã được escape hợp lệ trong XML.
+The `ENTITY_REFERENCE` check is an extra safeguard for specific policies; it cannot replace factory settings. With default replacement of predefined entities enabled, `&amp;` enters text normally. Never reject valid XML-escaped `&` characters.
 
 ### 9.2. Event API
 
-`XMLEventReader` trả các event objects có `event.getEventType()` và `event.getLocation()`:
+`XMLEventReader` returns event objects exposing `event.getEventType()` and `event.getLocation()`:
 
 ```java
 while (events.hasNext()) {
@@ -462,23 +462,23 @@ while (events.hasNext()) {
 }
 ```
 
-Dùng **chính factory đã harden** để tạo event reader. Nếu application sử dụng một wrapper khác tự tạo StAX provider mới, hãy xác minh wrapper nhận reader đã cấu hình thay vì âm thầm parse raw InputStream theo default.
+Use the **same hardened factory** to create the event reader. If the application uses another wrapper that instantiates its own StAX provider, verify that the wrapper accepts a pre-configured reader instead of silently parsing raw `InputStream`s with defaults.
 
-### 9.3. Không nên parse lại để xử lý XML lỗi
+### 9.3. Never Re-Parse to Recover Failed XML
 
-Nếu XML bị từ chối vì DTD, không thử parse lần hai bằng cách bật `SUPPORT_DTD=true` để “cứu dữ liệu” từ nguồn chưa tin cậy. Bật cấu hình yếu đi làm mất mục tiêu bảo vệ.
+If XML is rejected because of a DTD, never attempt a second parse with `SUPPORT_DTD=true` to "salvage data" from an untrusted source. Weakening configuration defeats the defense.
 
-Khi nhận `XMLStreamException`, lấy Location nếu có, ghi diagnostic an toàn và **fail closed**.
+Upon catching `XMLStreamException`, capture `Location` if available, log sanitized diagnostics, and **fail closed**.
 
-## 10. Kiểm soát tài nguyên ngoài DTD
+## 10. Controlling Resources Beyond DTDs
 
-### 10.1. Giới hạn bytes trước parser
+### 10.1. Capping Bytes Before the Parser
 
-XMLReader dạng streaming **không tự** giới hạn số bytes của request. Với upload, đặt hard byte limit ở ingress layer hoặc wrapper của `InputStream` trước khi tạo reader. Nếu input nén, cần giới hạn **cả dữ liệu nén và dữ liệu sau giải nén**. Không chỉ tin header `Content-Length` do client cung cấp.
+A streaming `XMLReader` **does not automatically** bound a request's byte count. For uploads, enforce a hard byte limit at the ingress layer or in an `InputStream` wrapper before creating the reader. For compressed inputs, limit **both compressed and decompressed data**. Never trust a client-supplied `Content-Length` header alone.
 
-### 10.2. Giới hạn độ sâu
+### 10.2. Capping Depth
 
-Trong cursor loop:
+Inside the cursor loop:
 
 ```java
 if (event == XMLStreamConstants.START_ELEMENT) {
@@ -493,44 +493,44 @@ if (event == XMLStreamConstants.START_ELEMENT) {
 }
 ```
 
-Ví dụ này cần `depth/MAX_DEPTH/reader` được định nghĩa trong method. Dùng nó để tránh input với cây lồng quá sâu.
+This example assumes `depth`/`MAX_DEPTH`/`reader` are defined in the method. Use it to prevent deeply nested input trees.
 
-### 10.3. Giới hạn số events
+### 10.3. Capping Event Count
 
-Một XML có thể có rất nhiều thẻ ngắn dù tổng text nhỏ. Đếm events sau mỗi `next()` và từ chối nếu vượt budget. Count **không thay thế** bytes limit; nó chỉ bảo vệ phần xử lý từng event ở tầng ứng dụng.
+An XML document can pack vast numbers of short tags even when total text is small. Count events after each `next()` and reject if the budget is exceeded. Event counts **do not replace** byte limits; they protect application-layer per-event processing.
 
-### 10.4. Giới hạn text/attributes
+### 10.4. Capping Text and Attributes
 
-`XMLStreamReader.getText()` có thể tạo hoặc trả text chunk lớn. Kiểm tra tổng chars được xử lý; với input byte stream lớn, byte budget ở tầng trước vẫn cần để tránh cấp phát quá sớm.
+`XMLStreamReader.getText()` can allocate or return large text chunks. Track total characters processed; for large byte streams, an upstream byte budget is still needed to avoid premature allocation.
 
-Đặc biệt, attributes và tag names có thể rất lớn; cần tài liệu limits của provider/JDK và request bounds. Các JDK có JAXP processing limit properties, nhưng không nên suy cấu hình của mọi third-party provider từ setting JDK-specific.
+Attributes and tag names can also be huge; check provider/JDK limits and request bounds. JDKs provide JAXP processing limit properties, though you should not extrapolate JDK-specific settings to third-party providers.
 
-### 10.5. Giới hạn thời gian và concurrency
+### 10.5. Time and Concurrency Limits
 
-Parser có thể chờ Reader/InputStream từ mạng. Cấu hình network read timeout/HTTP request deadline ở tầng kết nối và tránh vô hạn retries. Các tài liệu nhỏ nhưng rất nhiều request đồng thời cũng có thể làm tăng RAM/CPU.
+A parser may block waiting on a network `Reader`/`InputStream`. Configure network read timeouts and HTTP request deadlines at the transport layer and avoid unbounded retries. Many small concurrent documents can also spike RAM and CPU.
 
-**Không** tuyên bố rằng tắt DTD làm parser hoàn toàn miễn nhiễm XML DoS. Đây chỉ là một lớp phòng thủ thiết yếu.
+**Never** claim disabling DTDs makes a parser completely immune to XML DoS. It is one essential defensive layer among several.
 
-## 11. Chương trình Java 17+ hoàn chỉnh: `StaxDtdGuardDemo.java`
+## 11. Complete Java 17+ Program: `StaxDtdGuardDemo.java`
 
-### 11.1. Mô hình
+### 11.1. Design
 
-Đây là chương trình **StAX thật**, không mock XML parser. Nó có:
+This program uses a **real StAX parser**, not a mocked XML parser. It includes:
 
-- `Guard.factory()` tạo `XMLInputFactory.newDefaultFactory()` đã cấu hình.
-- `XMLStreamReader` đọc XML hợp lệ, tiền xử lý các sự kiện và áp budget.
-- `XMLEventReader` đọc các events từ **cùng security configuration**.
-- `XMLResolver` đếm callback và ném nếu có yêu cầu resource ngoài.
+- `Guard.factory()` creating a configured `XMLInputFactory.newDefaultFactory()`.
+- `XMLStreamReader` reading valid XML, inspecting events, and enforcing budgets.
+- `XMLEventReader` reading events under **the same security configuration**.
+- `XMLResolver` counting callbacks and throwing on external resource requests.
 - `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""`.
-- Test `&amp;`/Unicode, CDATA, DTD nội bộ, external entity, external DTD, comment chứa literal DOCTYPE, malformed XML.
-- Test giới hạn depth/events/text với payload nhỏ, không dùng XML bomb thực.
-- Test `XMLStreamException` mang Location khi budget bị vượt và nguồn input vẫn do caller sở hữu.
+- Tests for `&amp;`/Unicode, CDATA, internal DTD, external entity, external DTD, comments containing literal `DOCTYPE`, and malformed XML.
+- Tests for depth/event/text limits using small payloads rather than real XML bombs.
+- Tests verifying `XMLStreamException` carries `Location` on budget violations and that the input source remains caller-owned.
 
-Các test cases cố ý không sử dụng file bí mật có thật và không gửi request ra ngoài. URL `example.invalid` là một tên minh họa, còn đường dẫn `file:///not-a-real-secret` không trỏ vào file mà chương trình cần đọc.
+Test cases intentionally avoid real secret files and make zero outbound requests. The URL `example.invalid` is an illustrative name, and `file:///not-a-real-secret` points to no file the program needs to read.
 
-### 11.2. Mã nguồn đầy đủ
+### 11.2. Full Source Code
 
-Lưu thành **`StaxDtdGuardDemo.java`**:
+Save as **`StaxDtdGuardDemo.java`**:
 
 ```java
 import java.io.Reader;
@@ -887,26 +887,26 @@ public final class StaxDtdGuardDemo {
 }
 ```
 
-### 11.3. Biên dịch và chạy
+### 11.3. Compiling and Running
 
-Trong thư mục chứa `StaxDtdGuardDemo.java`:
+In the directory containing `StaxDtdGuardDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 StaxDtdGuardDemo.java
 java StaxDtdGuardDemo
 ```
 
-Lệnh sau cũng đã được kiểm thử thành công với OpenJDK 24:
+The following command also passed verification on OpenJDK 24:
 
 ```bash
 java -Djdk.xml.dtd.support=deny StaxDtdGuardDemo
 ```
 
-**Lưu ý:** Nếu runtime Java 17, đừng suy rằng JDK-specific `jdk.xml.dtd.support` đã được hỗ trợ; code Java17 vẫn cần `SUPPORT_DTD=false`, external entity policy và kiểm thử provider. Các lệnh không cần thư viện ngoài, không mở file/URL chứa tài nguyên nhạy cảm.
+**Note:** On a Java 17 runtime, do not assume JDK-specific `jdk.xml.dtd.support` is supported; Java 17 code still needs `SUPPORT_DTD=false`, external entity policies, and provider testing. The commands require no external libraries and open no files/URLs containing sensitive resources.
 
-### 11.4. Stdout thực tế đã xác minh
+### 11.4. Verified Actual Stdout
 
-Cả hai chế độ chạy trên OpenJDK 24 đều in đúng các dòng sau (chỉ khác marker do người chạy thêm khi so sánh hai lệnh):
+Both execution modes on OpenJDK 24 printed the exact lines below (differing only by a runner-added marker when comparing the two runs):
 
 ```text
 PASS dtd-support-disabled
@@ -941,27 +941,27 @@ PASS no-external-resolver-calls-throughout
 passed=29
 ```
 
-**Kết quả QA:** `javac --release 17` trên JDK 24 PASS. Chạy bình thường **29/29 PASS**. Chạy cùng `-Djdk.xml.dtd.support=deny` **29/29 PASS**. Không cần database, không dùng XML bomb lớn, không cố truy cập tài nguyên ngoài thật.
+**QA results:** `javac --release 17` on JDK 24 PASS. Normal run **29/29 PASS**. Run with `-Djdk.xml.dtd.support=deny` **29/29 PASS**. No database needed, no huge XML bomb used, and no attempt to access real external resources.
 
-### 11.5. Ý nghĩa kết quả
+### 11.5. Meaning of Results
 
-| Nhóm kiểm thử | Điều xác minh | Giới hạn của kết luận |
+| Test Group | What Was Verified | Limitations of Conclusion |
 | --- | --- | --- |
-| Factory properties | DTD và external entities tắt, external DTD protocols bị deny | Chỉ xác minh JDK provider đã chạy |
-| Resolver | Resolver deny được cài đặt, không được gọi trong mẫu XML | Không chứng minh mọi provider có cùng internal resolution behavior |
-| XML bình thường | Đọc được Unicode, `&amp;`, CDATA | Không có DTD nên không đánh đổi tính năng thiết yếu |
-| XML có external entity | Tài liệu bị từ chối | Không mở file thật; test không đo network |
-| Event API | Reader theo event cũng từ chối DTD | Không chỉ harden cursor path |
-| Internal DTD | Entity nội bộ cũng bị từ chối theo policy | Không chạy expansion DoS |
-| External subset | DOCTYPE SYSTEM URI bị từ chối | Không gửi HTTP request đến URI |
-| Comment | Literal `<!DOCTYPE` trong comment không bị nhầm với declaration | Regex string scan không thể thay parser |
-| Malformed XML | Vẫn ném `XMLStreamException` | Không bỏ qua well-formedness validation |
-| Depth/events/text limits | Logic app dừng khi vượt budgets | Không thay byte limit và provider resource limits |
-| Input ownership | Caller chủ động close Reader | Không phụ thuộc provider tự close tại EOF |
+| Factory properties | DTDs and external entities off, external DTD protocols denied | Verified only on the tested JDK provider |
+| Resolver | Denying resolver installed, never invoked on test XML | Does not prove every provider has identical internal resolution behavior |
+| Plain XML | Reads Unicode, `&amp;`, CDATA | No DTD present, so no essential feature traded off |
+| XML with external entity | Document rejected | Does not open a real file; test does not measure network |
+| Event API | Event reader also rejects DTDs | Does not harden only the cursor path |
+| Internal DTD | Internal entity also rejected per policy | Does not execute an expansion DoS |
+| External subset | `DOCTYPE SYSTEM` URI rejected | Sends no HTTP request to URI |
+| Comment | Literal `<!DOCTYPE` inside comment not mistaken for declaration | Regex string scans cannot replace a parser |
+| Malformed XML | Still throws `XMLStreamException` | Does not bypass well-formedness validation |
+| Depth/events/text limits | App logic stops when budgets are exceeded | Does not replace byte limits or provider resource limits |
+| Input ownership | Caller proactively closes `Reader` | Does not rely on the provider auto-closing at EOF |
 
-## 12. Một phát hiện thực tế về đóng Reader
+## 12. A Practical Observation About Closing the Reader
 
-Javadoc của `XMLStreamReader.close()` nói method này giải phóng resources của reader, **không có contract đóng underlying input source**. Vì vậy caller phải sở hữu/đóng `InputStream` hoặc `Reader` mà nó đã mở, ví dụ:
+The Javadoc of `XMLStreamReader.close()` states that it frees resources owned by the reader and **has no contract to close the underlying input source**. Therefore, the caller must own and close the `InputStream` or `Reader` it opened, for example:
 
 ```java
 try (InputStream in = Files.newInputStream(path)) {
@@ -975,15 +975,15 @@ try (InputStream in = Files.newInputStream(path)) {
 }
 ```
 
-Đây là **snippet cần imports `java.io.InputStream`, `java.nio.file.Files/Path`**, method `secureFactory` và biến `path`. Mẫu này giữ ownership rõ ràng.
+This is a **snippet requiring imports `java.io.InputStream`, `java.nio.file.Files`/`Path`**, the `secureFactory` method, and variable `path`. This pattern keeps ownership clear.
 
-Một sắc thái triển khai: trong quá trình thử fixture với `StringReader`, JDK provider đã khiến reader nguồn được đóng khi parse tới cuối tài liệu. **Không được dựa vào quan sát này như một lời hứa portable rằng `parser.close()` luôn đóng input.** Vì thế code cuối cùng luôn cho caller gọi `input.close()` theo quyền sở hữu, dù một provider có thể đã chủ động đóng trước đó.
+An implementation nuance: during fixture runs with `StringReader`, the JDK provider caused the source reader to close upon reaching the end of the document. **Never rely on this observation as a portable promise that `parser.close()` always closes the input.** Therefore, the final code always has the caller invoke `input.close()` per ownership, even if a provider closed it earlier.
 
-**Đừng** viết code xử lý XML an toàn nhưng quên đóng file/socket stream. Việc deny DTD không thay việc quản lý resources.
+**Do not** write secure XML handling while forgetting to close file/socket streams. Denying DTDs does not replace resource management.
 
-## 13. DTD không phải lớp duy nhất có thể tải tài nguyên ngoài
+## 13. DTD Is Not the Only Layer Capable of Loading External Resources
 
-Một pipeline XML có thể gồm:
+An XML pipeline may include:
 
 ```text
 Untrusted InputStream
@@ -993,41 +993,41 @@ Hardened StAX reader
        |
        +--> Business parsing / data extraction
        |
-       +--> JAXB unmarshal (nếu được cung cấp reader đã harden)
+       +--> JAXB unmarshal (if handed a hardened reader)
        |
-       +--> Schema validation (cần kiểm soát SchemaFactory/Validator riêng)
+       +--> Schema validation (needs separate SchemaFactory/Validator controls)
        |
-       +--> XSLT transformation (cần kiểm soát TransformerFactory riêng)
+       +--> XSLT transformation (needs separate TransformerFactory controls)
 ```
 
-Các lưu ý:
+Notes:
 
-- **JAXB**: Nếu wrapper tự nhận raw InputStream rồi tự tạo parser, StAX factory settings của bạn có thể **không được áp dụng**. Hãy cung cấp hardened `XMLStreamReader`/`XMLEventReader` nếu API hỗ trợ, và kiểm thử wrapper.
-- **SchemaFactory/Validator**: External schema loading có cài đặt `ACCESS_EXTERNAL_SCHEMA`, `ACCESS_EXTERNAL_DTD` và resolver riêng. Không coi `SUPPORT_DTD=false` trên StAX là đủ cho schema validation.
-- **TransformerFactory**: XSLT có `xsl:include`, `xsl:import` và `document()`, cần `ACCESS_EXTERNAL_STYLESHEET`, `ACCESS_EXTERNAL_DTD` và `URIResolver` phù hợp. Một hardened StAX reader không tự kiểm soát network fetch do stylesheet.
-- **DOM/SAX**: Có các factory/features riêng. Không copy `XMLInputFactory.SUPPORT_DTD` sang DOM parser rồi nghĩ API giống nhau.
-- **XInclude**: Một số XML processors khác có thể nạp tài nguyên ngoài qua XInclude; StAX settings không phải security sandbox chung cho mọi bước.
+- **JAXB**: If a wrapper accepts a raw `InputStream` and creates its own parser, your StAX factory settings may **not be applied**. Pass a hardened `XMLStreamReader`/`XMLEventReader` where supported by the API, and test the wrapper.
+- **`SchemaFactory`/`Validator`**: External schema loading has separate `ACCESS_EXTERNAL_SCHEMA`, `ACCESS_EXTERNAL_DTD`, and resolvers. Do not treat `SUPPORT_DTD=false` on StAX as sufficient for schema validation.
+- **`TransformerFactory`**: XSLT has `xsl:include`, `xsl:import`, and `document()`, requiring `ACCESS_EXTERNAL_STYLESHEET`, `ACCESS_EXTERNAL_DTD`, and a suitable `URIResolver`. A hardened StAX reader does not restrict network fetches initiated by a stylesheet.
+- **DOM/SAX**: Have their own factories and features. Do not copy `XMLInputFactory.SUPPORT_DTD` to a DOM parser assuming identical APIs.
+- **XInclude**: Some other XML processors can load external resources via XInclude; StAX settings are not a universal security sandbox across every step.
 
-Bài này chỉ dạy **StAX**; không dùng một cấu hình để khẳng định toàn bộ XML stack đã an toàn.
+This article teaches **StAX** only; never use one configuration to claim the entire XML stack is secure.
 
-## 14. Nếu nghiệp vụ bắt buộc cần DTD thì sao?
+## 14. What If Business Logic Strictly Requires a DTD?
 
-Trong nhiều ứng dụng, câu trả lời tốt nhất vẫn là **không cần DTD**, dùng XML Schema hoặc một schema/bộ quy tắc ứng dụng do service kiểm soát. Nhưng nếu một định dạng XML đáng tin thực sự dùng DTD:
+In many applications, the best answer remains **not needing a DTD**—using XML Schema or a service-controlled rule set instead. Yet if a trusted XML format genuinely uses a DTD:
 
-1. Xác định *vì sao* DTD cần thiết và đâu là trust boundary.
-2. Phân biệt internal DTD có thể dùng với external subsets/parameter entities.
-3. Không mở external protocols rộng rãi chỉ để tương thích một file.
-4. Dùng **allowlisting resolver** hoặc XML Catalog với strict resolution tới những resources do hệ thống phê duyệt.
-5. Giữ quyền truy cập network/file và resource budgets ở mức thấp nhất cần thiết.
-6. Áp giới hạn entity expansion, entity size, total entity size, depth, memory và thời gian theo provider.
-7. Kiểm thử với dữ liệu xấu và cấu hình production giống nhau.
-8. Có versioned configuration và review bảo mật cho các exceptions policy.
+1. Identify *why* the DTD is needed and where the trust boundary lies.
+2. Distinguish usable internal DTDs from external subsets/parameter entities.
+3. Never open external protocols broadly just to accept one file.
+4. Use an **allowlisting resolver** or XML Catalog with strict resolution to system-approved resources.
+5. Keep network/file permissions and resource budgets as tight as required.
+6. Enforce limits on entity expansion, entity size, total entity size, depth, memory, and time per provider.
+7. Test with hostile data under identical production configurations.
+8. Maintain versioned configuration and security reviews for policy exceptions.
 
-**Không** khuyên chuyển `IS_SUPPORTING_EXTERNAL_ENTITIES=true` tùy tiện. Cấu hình có DTD là một trust-policy đặc biệt, không phải phương án mặc định cho XML bên ngoài.
+**Never** advise flipping `IS_SUPPORTING_EXTERNAL_ENTITIES=true` casually. A DTD-enabled configuration is a special trust policy, never the default for external XML.
 
-### 14.1. Fail closed với unsupported properties
+### 14.1. Fail Closed on Unsupported Properties
 
-Nếu dùng provider không hỗ trợ setting:
+If a provider rejects a setting:
 
 ```java
 try {
@@ -1042,208 +1042,208 @@ try {
 }
 ```
 
-Đây là snippet trong method có `factory`. **Đừng** chỉ log warning rồi tiếp tục parse XML untrusted. Cũng đừng dùng `isPropertySupported` như “giấy chứng nhận an toàn”: cần test end-to-end bằng malformed/XXE-shaped inputs.
+This is an in-method snippet with `factory`. **Never** merely log a warning and keep parsing untrusted XML. Also never treat `isPropertySupported` as a "safety certificate": test end-to-end with malformed/XXE-shaped inputs.
 
-## 15. Test integration trên parser/provider của production
+## 15. Integration Testing on the Production Parser/Provider
 
-Fixture đã kiểm tra JDK default provider. Với production nên xây ma trận:
+The fixture tested the JDK default provider. For production, build a matrix:
 
-| Test | Dữ liệu | Kỳ vọng |
+| Test | Data | Expected |
 | --- | --- | --- |
-| XML cơ bản | Elements/attributes/text | Parse thành công |
-| Escape text | `&amp;`, `&lt;`, Unicode | Decode đúng |
-| CDATA | `<![CDATA[...]]>` | Giữ nội dung như text |
-| DOCTYPE trống | `<!DOCTYPE root>` | Từ chối nếu policy reject DOCTYPE |
-| Internal DTD | Internal entity nhỏ | Không xử lý DTD nếu không được phép |
-| External entity | SYSTEM file URI giả | Không đọc file, reject theo policy |
-| External DTD | SYSTEM HTTP URI giả | Không gửi request, reject/deny access |
-| Parameter entity | DTD có parameter entity | Không tải hoặc mở rộng |
-| XML bomb shape | Payload nhỏ có khai báo lồng | Chặn sớm, không cần khai thác resource exhaustion thật |
-| DOCTYPE in comment | Literal trong XML comment | Không nhầm thành declaration |
-| Namespace | Prefix hợp lệ/không hợp lệ | Hành vi theo namespace-aware parser |
-| Malformed XML | Sai thẻ đóng | Báo XMLStreamException |
-| Deep nesting | Độ sâu vượt giới hạn | Dừng theo budget |
-| Event count | Quá nhiều tags | Dừng theo budget |
-| Long text | Text vượt chars budget | Dừng; vẫn có byte cap từ input layer |
-| Unsupported property | Provider thiếu security setting | Fail closed |
-| XMLEventReader | Event API riêng | Không bypass policy |
-| Parser provider change | Chuyển JDK/third-party | Không regression chặn DTD/entity |
-| Source ownership | File/HTTP stream | Source được caller đóng |
-| Schema/XSLT integration | Transformer/validator | Có restrictions riêng |
+| Basic XML | Elements/attributes/text | Parses successfully |
+| Escaped text | `&amp;`, `&lt;`, Unicode | Decodes properly |
+| CDATA | `<![CDATA[...]]>` | Preserves content as text |
+| Empty `DOCTYPE` | `<!DOCTYPE root>` | Rejects if policy forbids `DOCTYPE` |
+| Internal DTD | Small internal entity | Does not process DTD if disallowed |
+| External entity | Mock `SYSTEM` file URI | No file read; rejects per policy |
+| External DTD | Mock `SYSTEM` HTTP URI | No request sent; rejects/denies access |
+| Parameter entity | DTD with parameter entity | Neither fetched nor expanded |
+| XML-bomb shape | Small payload with nested declarations | Blocked early without triggering real resource exhaustion |
+| `DOCTYPE` in comment | Literal inside XML comment | Not mistaken for declaration |
+| Namespaces | Valid/invalid prefixes | Behaves per namespace-aware parser |
+| Malformed XML | Mismatched closing tag | Throws `XMLStreamException` |
+| Deep nesting | Depth exceeds limit | Stops per budget |
+| Event count | Excessive tags | Stops per budget |
+| Long text | Text exceeds char budget | Stops; byte cap still enforced at input layer |
+| Unsupported property | Provider lacks security setting | Fails closed |
+| `XMLEventReader` | Separate event API | Does not bypass policy |
+| Parser provider change | Switching JDK/third-party | No regression blocking DTD/entities |
+| Source ownership | File/HTTP stream | Caller closes source |
+| Schema/XSLT integration | Transformer/validator | Separate restrictions enforced |
 
-Với test external access, dùng môi trường test đã cách ly mạng và file identifiers vô hại. Không kiểm thử XXE bằng cách cố đọc file mật hay thực hiện SSRF trên môi trường production.
+For external-access tests, use a network-isolated test environment and harmless file identifiers. Never test XXE by attempting to read real secret files or performing SSRF in production.
 
-**Điều quan trọng:** Nếu provider không phát sự kiện `DTD` khi `SUPPORT_DTD=false`, integration test phải xem policy thực tế: nó chỉ ignore hay thật sự reject? Nếu yêu cầu sản phẩm là strict reject, phải dùng cơ chế khác có bảo đảm theo runtime/provider, chẳng hạn JDK 22+ DTD deny property hoặc một parser validation layer rõ ràng.
+**Crucial point:** If a provider emits no `DTD` event when `SUPPORT_DTD=false`, integration tests must verify the actual policy: does it merely ignore or genuinely reject? If the product requires strict rejection, use another mechanism guaranteed by the runtime/provider, such as the JDK 22+ DTD deny property or an explicit parser validation layer.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-**1. Chỉ dùng `newFactory()` rồi parse XML không tin cậy.**  
-Không đảm bảo defaults an toàn. Đặt explicit security controls.
+**1. Calling only `newFactory()` and parsing untrusted XML.**  
+Defaults are not guaranteed safe. Set explicit security controls.
 
-**2. Chỉ đặt `SUPPORT_DTD=false` rồi nghĩ mọi external access bị loại bỏ ở mọi provider.**  
-Đặt thêm `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, deny external DTD protocols và resolver.
+**2. Setting only `SUPPORT_DTD=false` and assuming every external access is eliminated across all providers.**  
+Also set `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, deny external DTD protocols, and install a denying resolver.
 
-**3. Chỉ đặt `IS_SUPPORTING_EXTERNAL_ENTITIES=false` nhưng để DTD processing bật.**  
-Internal DTD/entities vẫn có thể được xử lý. Khi không cần DTD, tắt DTD luôn.
+**3. Setting only `IS_SUPPORTING_EXTERNAL_ENTITIES=false` while leaving DTD processing enabled.**  
+Internal DTDs/entities can still be processed. When DTDs are unneeded, disable DTDs completely.
 
-**4. Nhầm bỏ qua DTD với từ chối DOCTYPE.**  
-Một parser có thể tiếp tục đọc XML; strict reject cần cơ chế có bảo đảm.
+**4. Confusing ignoring DTDs with rejecting `DOCTYPE`.**  
+A parser may keep reading the XML; strict rejection requires a guaranteed mechanism.
 
-**5. Tin rằng kiểm tra event `DTD` một mình luôn bắt được mọi DOCTYPE.**  
-Provider có thể bỏ qua DTD mà không phát event.
+**5. Trusting a `DTD` event check alone to catch every `DOCTYPE`.**  
+A provider can skip the DTD without emitting the event.
 
-**6. Dùng regex `contains("<!DOCTYPE")` làm security filter.**  
-Sẽ sai với comments/CDATA/encodings; dùng parser policy đúng.
+**6. Using a `contains("<!DOCTYPE")` regex as a security filter.**  
+It breaks on comments/CDATA/encodings; use proper parser policies.
 
-**7. Dùng `IS_REPLACING_ENTITY_REFERENCES=false` như biện pháp chặn XXE duy nhất.**  
-Không. Nó kiểm soát event representation, không thay disable external resolution.
+**7. Using `IS_REPLACING_ENTITY_REFERENCES=false` as the sole XXE mitigation.**  
+No. It controls event representation, not disabling external resolution.
 
-**8. Dùng `XMLConstants.FEATURE_SECURE_PROCESSING` như property chung trên StAX factory.**  
-StAX không có hợp đồng này như DOM/SAX/Transformer; dùng StAX settings được hỗ trợ.
+**8. Using `XMLConstants.FEATURE_SECURE_PROCESSING` as a generic property on a StAX factory.**  
+StAX lacks this contract compared to DOM/SAX/Transformer; use supported StAX settings.
 
-**9. Return null từ XMLResolver với ý định deny.**  
-Có thể trả quyền giải tham chiếu về parser default. Deny bằng exception.
+**9. Returning `null` from `XMLResolver` intending to deny.**  
+It can hand resolution back to the parser default. Deny by throwing an exception.
 
-**10. Đặt settings sau khi đã tạo XMLStreamReader.**  
-Không có bảo đảm reader cũ nhận cấu hình mới.
+**10. Setting properties after creating `XMLStreamReader`.**  
+There is no guarantee an existing reader picks up new settings.
 
-**11. Catch `IllegalArgumentException` do unsupported setting rồi vẫn parse.**  
-Fail open nguy hiểm. Thất bại cấu hình phải ngăn nhận untrusted XML.
+**11. Catching `IllegalArgumentException` from unsupported settings and still parsing.**  
+Dangerous fail-open behavior. Configuration failure must stop untrusted XML intake.
 
-**12. Cho rằng `ACCESS_EXTERNAL_DTD=""` thay thế mọi protections khác.**  
-External access property là một lớp, không thay DTD disable, resolver hay limits.
+**12. Assuming `ACCESS_EXTERNAL_DTD=""` replaces all other protections.**  
+The external-access property is one layer, not a substitute for disabling DTDs, resolvers, or limits.
 
-**13. Bật `http`, `https`, `file` vì một DTD duy nhất cần tải.**  
-Protocol allowlist không phải per-host/per-file allowlist. Dùng catalog/resolver có kiểm soát.
+**13. Enabling `http`, `https`, `file` because a single DTD needs fetching.**  
+Protocol allowlists are not per-host/per-file allowlists. Use a controlled catalog/resolver.
 
-**14. Giả định `jdk.xml.dtd.support=deny` có trên Java 17.**  
-Đây là JDK-specific mechanism xuất hiện trong JDK 22+; version-target matters.
+**14. Assuming `jdk.xml.dtd.support=deny` exists on Java 17.**  
+That is a JDK-specific mechanism introduced in JDK 22+; target versions matter.
 
-**15. Tin rằng StAX đã an toàn nên TransformerFactory cũng an toàn.**  
-XSLT có external dependencies riêng, cần harden pipeline.
+**15. Believing `TransformerFactory` is safe just because StAX is hardened.**  
+XSLT has its own external dependencies; harden the full pipeline.
 
-**16. Tin rằng XMLEventReader dùng default policy khác và không cần cấu hình.**  
-Reader nào cũng phải được tạo từ factory đã harden.
+**16. Believing `XMLEventReader` uses a different default policy and needs no configuration.**  
+Every reader must come from a hardened factory.
 
-**17. Không quản lý InputStream/Reader ownership.**  
-Parser.close không có nghĩa caller được quên nguồn vào.
+**17. Neglecting `InputStream`/`Reader` ownership.**  
+`parser.close()` does not excuse the caller from closing the input source.
 
-**18. Tin rằng parser.close luôn hoặc không bao giờ đóng source ở mọi provider/runtime.**  
-Contract và implementation có thể khác trong thực tế. Caller nên quản lý source scope rõ.
+**18. Assuming `parser.close()` always or never closes the source across every provider/runtime.**  
+Contract and implementation can diverge in practice. The caller should manage source scope explicitly.
 
-**19. Chạy payload XML bomb khổng lồ trên production để “test”.**  
-Không cần. Kiểm thử rejection sớm bằng mẫu nhỏ.
+**19. Running huge XML-bomb payloads in production to "test."**  
+Unnecessary. Verify early rejection with small samples.
 
-**20. Không giới hạn độ sâu và số events.**  
-XML không có DTD vẫn có thể gây DoS.
+**20. Not capping depth and event counts.**  
+XML without DTDs can still cause DoS.
 
-**21. Không giới hạn số bytes đầu vào và dữ liệu sau giải nén.**  
-Event budgets không thay thế hard ingress byte bounds.
+**21. Not capping input bytes and decompressed sizes.**  
+Event budgets do not replace hard ingress byte bounds.
 
-**22. Tự mở URL do user cung cấp rồi nghĩ XMLResolver sẽ chặn.**  
-Initial URL opening xảy ra bên ngoài parser.
+**22. Opening user-supplied URLs yourself and assuming `XMLResolver` will block them.**  
+Initial URL opening happens outside the parser.
 
-**23. Log nguyên XML hoặc systemId chứa secrets khi bắt lỗi.**  
-Chỉ log dữ liệu tối thiểu cần thiết, có redact.
+**23. Logging full raw XML or `systemId`s containing secrets on error.**  
+Log only the minimum needed data, redacted.
 
-**24. Chỉ test valid XML, không test external entity và internal DTD.**  
-Không đủ để chứng minh security controls hoạt động.
+**24. Testing only valid XML without testing external entities and internal DTDs.**  
+Insufficient to prove security controls work.
 
-**25. Coi callback resolver không được gọi là bảo đảm an toàn tuyệt đối.**  
-Phải kết hợp settings, chính sách network/file, test provider và resource bounds.
+**25. Treating zero resolver callbacks as an absolute safety guarantee.**  
+Must combine settings, network/file policies, provider tests, and resource bounds.
 
-**26. Dùng raw source `String` để xử lý tài liệu nhiều GB.**  
-StAX có thể stream, nhưng bạn đã materialize cả input trước khi parser đọc. Dùng bounded streams theo thiết kế.
+**26. Using a raw source `String` to process multi-GB documents.**  
+StAX can stream, yet you already materialized the entire input before the parser reads it. Use bounded streams by design.
 
-**27. Không kiểm soát provider lookup khi có third-party parser.**  
-`newFactory()` có thể chọn provider khác, cần kiểm thử tương thích và security settings.
+**27. Not controlling provider lookup when third-party parsers are present.**  
+`newFactory()` may pick another provider; test compatibility and security settings.
 
-**28. Dùng cùng mutable factory và thay đổi properties giữa các requests đồng thời.**  
-Không có bảo đảm cấu hình thay đổi trong lúc tạo readers là an toàn. Tạo/configure ở startup, quản lý lifecycle.
+**28. Reusing one mutable factory while changing properties concurrently across requests.**  
+Mutating settings while creating readers is not guaranteed safe. Create/configure at startup and manage lifecycle.
 
-## 17. Checklist áp dụng
+## 17. Adoption Checklist
 
-- [ ] Xác định nguồn XML có thể không tin cậy.
-- [ ] Khẳng định nghiệp vụ **không cần DTD**, hoặc có chính sách riêng nếu cần.
-- [ ] Set `XMLInputFactory.SUPPORT_DTD=false` **trước khi tạo reader**.
+- [ ] Identify XML sources that may be untrusted.
+- [ ] Confirm business logic **does not need DTDs**, or define an explicit policy if needed.
+- [ ] Set `XMLInputFactory.SUPPORT_DTD=false` **before creating readers**.
 - [ ] Set `IS_SUPPORTING_EXTERNAL_ENTITIES=false`.
-- [ ] Hạn chế external DTD access bằng property phù hợp với provider.
-- [ ] Cài `XMLResolver` deny-all nếu không cần external references.
-- [ ] Không bỏ qua lỗi unsupported security configuration.
-- [ ] Nếu phải reject DOCTYPE, chọn cơ chế có bảo đảm; cân nhắc JDK 22+ `jdk.xml.dtd.support=deny`.
-- [ ] Kiểm tra DTD events bổ sung, nhưng không tin event check là universal reject.
-- [ ] Áp cấu hình với cả cursor và event reader paths.
-- [ ] Dùng giới hạn bytes/depth/event count/text/time.
-- [ ] InputStream/Reader được sở hữu và đóng rõ ràng.
-- [ ] Xử lý XMLStreamException có Location an toàn; không hiển thị secrets.
-- [ ] Hệ thống downstream (JAXB/schema/XSLT) có cấu hình riêng.
-- [ ] Test external/internal DTD/entity, malformed XML, predefined entities và CDATA.
-- [ ] Thử trên đúng JDK và provider sẽ chạy production.
-- [ ] Giám sát XML parsing failures/security violations và memory/CPU usage.
+- [ ] Restrict external DTD access using a provider-supported property.
+- [ ] Install a deny-all `XMLResolver` when external references are unneeded.
+- [ ] Never ignore unsupported security configuration errors.
+- [ ] If `DOCTYPE` must be rejected, choose a guaranteed mechanism; consider JDK 22+ `jdk.xml.dtd.support=deny`.
+- [ ] Add `DTD` event checks as defense in depth, without treating them as universal rejection.
+- [ ] Apply configuration to both cursor and event reader paths.
+- [ ] Enforce limits on bytes, depth, event count, text, and time.
+- [ ] Keep `InputStream`/`Reader` ownership and closing explicit.
+- [ ] Handle `XMLStreamException` with `Location` safely; never expose secrets.
+- [ ] Configure downstream systems (JAXB/schema/XSLT) independently.
+- [ ] Test external/internal DTDs/entities, malformed XML, predefined entities, and CDATA.
+- [ ] Test on the exact JDK and provider running in production.
+- [ ] Monitor XML parsing failures, security violations, and memory/CPU usage.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**1. Khi không cần DTD, nên đặt property nào đầu tiên?**  
+**1. When DTDs are unneeded, which property should be set first?**  
 `XMLInputFactory.SUPPORT_DTD=false`.
 
-**2. Tại sao còn đặt `IS_SUPPORTING_EXTERNAL_ENTITIES=false`?**  
-Để tắt khả năng phân giải external parsed entities.
+**2. Why also set `IS_SUPPORTING_EXTERNAL_ENTITIES=false`?**  
+To disable external parsed entity resolution.
 
-**3. `SUPPORT_DTD=false` có chắc chắn từ chối mọi tài liệu chứa DOCTYPE?**  
-Không. Một provider có thể ignore DTD và parse tiếp.
+**3. Does `SUPPORT_DTD=false` guarantee every document containing `DOCTYPE` is rejected?**  
+No. A provider may ignore the DTD and keep parsing.
 
-**4. Khi cần strict DOCTYPE rejection trên JDK 22+, có property gì?**  
-`jdk.xml.dtd.support=deny` theo JAXP Security Guide.
+**4. When strict `DOCTYPE` rejection is needed on JDK 22+, which property exists?**  
+`jdk.xml.dtd.support=deny` per the JAXP Security Guide.
 
-**5. Property này có thể được code target Java 17 tin dùng trên Java 17 không?**  
-Không nên: đây là JDK-specific mechanism của JDK mới hơn, không phải contract Java 17.
+**5. Can code targeting Java 17 rely on this property on Java 17?**  
+No: it is a JDK-specific mechanism of newer JDKs, not part of the Java 17 contract.
 
-**6. Vì sao dùng resolver ném `XMLStreamException` thay vì return null?**  
-Vì null có thể để parser tiếp tục dùng default resolver.
+**6. Why use a resolver that throws `XMLStreamException` instead of returning `null`?**  
+Because `null` can allow the parser to fall back to the default resolver.
 
-**7. `ACCESS_EXTERNAL_DTD=""` có ý nghĩa gì?**  
-Từ chối các external DTD access protocols trên provider hỗ trợ property.
+**7. What does `ACCESS_EXTERNAL_DTD=""` mean?**  
+Denies external DTD access protocols on providers supporting the property.
 
-**8. Vì sao `&amp;` vẫn phải parse được?**  
-Đó là predefined XML entity, không cần user-defined DTD.
+**8. Why must `&amp;` still parse properly?**  
+It is a predefined XML entity requiring no user-defined DTD.
 
-**9. CDATA có phải DTD không?**  
-Không. CDATA biểu diễn text literal.
+**9. Is CDATA a DTD?**  
+No. CDATA represents literal text.
 
-**10. Vì sao regex tìm `<!DOCTYPE` có thể sai?**  
-Vì chuỗi đó có thể là text trong comment hoặc CDATA và còn các vấn đề lexical/encoding.
+**10. Why can a regex searching for `<!DOCTYPE` be wrong?**  
+Because that string may appear as text inside comments or CDATA, aside from lexical and encoding issues.
 
-**11. Tắt DTD có ngăn toàn bộ DoS từ XML không?**  
-Không. Vẫn cần giới hạn input bytes, depth, events, text và thời gian.
+**11. Does disabling DTDs prevent all XML-based DoS?**  
+No. You still need limits on input bytes, depth, events, text, and time.
 
-**12. `XMLStreamReader.close()` có thay thế việc đóng InputStream/Reader của caller không?**  
-Không được dựa vào điều đó. Quản lý ownership riêng cho nguồn.
+**12. Does `XMLStreamReader.close()` replace the caller closing `InputStream`/`Reader`?**  
+Do not rely on it. Manage source ownership separately.
 
-**13. Nếu provider không hỗ trợ security setting, nên làm gì?**  
-Fail closed và không xử lý untrusted XML.
+**13. If a provider does not support a security setting, what should happen?**  
+Fail closed and refuse to process untrusted XML.
 
-**14. Nếu XML được đưa qua JAXB hoặc XSLT thì sao?**  
-Phải bảo đảm wrapper nhận hardened parser và harden riêng transformation/validation layers.
+**14. What if XML is passed to JAXB or XSLT?**  
+Ensure wrappers receive hardened parsers and harden transformation/validation layers independently.
 
-**15. Có thể dựa vào `getXMLResolver() != null` để kết luận an toàn?**  
-Không. Cần policy đúng, behavior tests và resource bounds.
+**15. Can `getXMLResolver() != null` alone prove safety?**  
+No. Proper policies, behavioral tests, and resource bounds are required.
 
-**16. Vì sao cả XMLStreamReader và XMLEventReader phải được thử?**  
-Vì ứng dụng có thể sử dụng một trong hai API; không muốn đường event bypass security settings.
+**16. Why must both `XMLStreamReader` and `XMLEventReader` be tested?**  
+Because an application might use either API; the event path must not bypass security settings.
 
-**17. 29/29 PASS có chứng minh mọi provider khác cũng an toàn?**  
-Không. Đó là kết quả với JDK provider và các inputs đã test; cần production-specific tests.
+**17. Does 29/29 PASS prove every other provider is equally safe?**  
+No. It reflects results on the tested JDK provider and test inputs; production-specific tests are still needed.
 
-## 19. Tài liệu hiện hành
+## 19. Current Documentation
 
-- [Java SE 26 — `XMLInputFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): bảng properties chuẩn, default behavior, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và factory methods.
-- [Java SE 26 — `XMLResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLResolver.html): giao diện giải quyết external resources.
+- [Java SE 26 — `XMLInputFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): standard property table, default behavior, `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and factory methods.
+- [Java SE 26 — `XMLResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLResolver.html): external-resource resolution interface.
 - [Java SE 26 — `XMLStreamReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): cursor events, `next()`, `getLocation()`, `close()`.
-- [Java SE 26 — `XMLEventReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): event API và cleanup.
-- [Java SE 26 — `XMLStreamConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): `DTD`, `ENTITY_REFERENCE`, `START_ELEMENT` và các event codes.
-- [Java SE 26 — `XMLStreamException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): thông báo lỗi, Location và nguyên nhân.
+- [Java SE 26 — `XMLEventReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): event API and cleanup.
+- [Java SE 26 — `XMLStreamConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): `DTD`, `ENTITY_REFERENCE`, `START_ELEMENT`, and event codes.
+- [Java SE 26 — `XMLStreamException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): error messages, `Location`, and cause.
 - [Java SE 26 — `XMLConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): external-access properties.
-- [Oracle Java SE 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): DTD policy `allow/ignore/deny`, giới hạn external resources và bảo vệ XML processor.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): cấu hình StAX hiện hành, disable DTD/external entities, resolver deny và fail-closed guidance.
+- [Oracle Java SE 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): DTD `allow`/`ignore`/`deny` policies, external resource limits, and XML processor protection.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): current StAX configuration, disabling DTDs/external entities, denying resolvers, and fail-closed guidance.
 
-**Kết luận:** Với XML không tin cậy và nghiệp vụ không cần DTD, hãy **tắt cả DTD processing và external entity resolution**, hạn chế external DTD access, dùng resolver từ chối external references và fail closed nếu cấu hình không được hỗ trợ. Phân biệt **ignore DTD** với **reject DOCTYPE**; khi cần reject nghiêm ngặt, áp dụng cơ chế có bảo đảm trên đúng JDK/provider. Đồng thời giới hạn bytes, độ sâu, số events, text và thời gian, kiểm thử cả cursor/event paths và giữ ownership nguồn đầu vào rõ ràng.
+**Conclusion:** For untrusted XML where business logic does not need DTDs, **disable both DTD processing and external entity resolution**, restrict external DTD access, use a resolver that denies external references, and fail closed if configuration is unsupported. Distinguish **ignoring DTDs** from **rejecting `DOCTYPE`**; when strict rejection is required, apply a mechanism guaranteed on your exact JDK/provider. At the same time, cap bytes, depth, event count, text, and time, test both cursor and event paths, and keep input-source ownership explicit.

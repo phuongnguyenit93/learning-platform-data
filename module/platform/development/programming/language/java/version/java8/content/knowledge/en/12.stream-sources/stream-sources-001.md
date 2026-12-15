@@ -1,21 +1,21 @@
-# Collection.stream() và Collection.parallelStream() trong Java
+# Collection.stream() and Collection.parallelStream() in Java
 
-## 1. Hai cách tạo Stream từ Collection
+## 1. Two Ways to Create a Stream from a Collection
 
-Từ Java 8, interface `java.util.Collection<E>` có hai phương thức mặc định quan trọng để chuyển một **nguồn Collection** thành pipeline Stream:
+Since Java 8, the `java.util.Collection<E>` interface has two important default methods to turn a **Collection source** into a Stream pipeline:
 
 ```java
 Stream<E> stream()
 Stream<E> parallelStream()
 ```
 
-- `collection.stream()` trả một **sequential Stream**: pipeline được thiết lập để xử lý tuần tự khi terminal operation được gọi, trừ khi bạn chủ động thay đổi chế độ.
-- `collection.parallelStream()` trả một **possibly parallel Stream**: pipeline được đặt ở chế độ song song và có thể chia công việc thành các phần để xử lý đồng thời khi có terminal operation.
-- Cả hai **không sao chép Collection** thành một danh sách mới chỉ vì bạn gọi phương thức. Chúng tạo Stream có **Collection là nguồn**.
-- Cả hai đều dùng mô hình **intermediate operations lazy** như `filter`, `map`, `sorted`, `distinct`; công việc duyệt dữ liệu thường bắt đầu khi gọi terminal như `collect`, `sum`, `reduce` hoặc `forEach`.
-- Cả hai đều cho phép viết pipeline cùng kiểu. **Chế độ song song là chiến lược thực thi**, không phải một kiểu dữ liệu đầu ra khác, cũng không tự bảo đảm chương trình chạy nhanh hơn hoặc an toàn cho mọi side effect.
+- `collection.stream()` returns a **sequential Stream**: the pipeline is configured to process sequentially when a terminal operation is called, unless you explicitly change the mode.
+- `collection.parallelStream()` returns a **possibly parallel Stream**: the pipeline is placed in parallel mode and can split work into parts for concurrent processing when a terminal operation is present.
+- Neither **copies the Collection** into a new list just because you call the method. They create a Stream with the **Collection as its source**.
+- Both use a model of **lazy intermediate operations** such as `filter`, `map`, `sorted`, and `distinct`; data traversal work typically starts when a terminal operation such as `collect`, `sum`, `reduce`, or `forEach` is invoked.
+- Both allow writing the same style of pipeline. **Parallel mode is an execution strategy**, not a different output data type, nor does it automatically guarantee faster execution or safety for arbitrary side effects.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -38,13 +38,13 @@ System.out.println(sequential); // [4, 16, 36]
 System.out.println(parallel);   // [4, 16, 36]
 ```
 
-`numbers` là một `List` có **encounter order** xác định; `filter` và `map` là những phép biến đổi thuần, còn collector `toList()` giữ encounter order khi stream có thứ tự. Vì vậy kết quả ở cả hai trường hợp là cùng một danh sách theo thứ tự. Tuy nhiên, khi chạy parallel, **thứ tự callback thực sự được gọi và thread thực hiện từng callback không được bảo đảm giống sequential**.
+`numbers` is a `List` with a defined **encounter order**; `filter` and `map` are pure transformations, and the `toList()` collector preserves encounter order when the stream is ordered. Therefore, the result in both cases is the same ordered list. However, when running in parallel, **the actual order in which callbacks are invoked and which thread executes each callback are not guaranteed to match sequential execution**.
 
-**Quy tắc nền tảng:** trước khi chọn `parallelStream()`, hãy chắc chắn code đã **đúng về kết quả, độc lập giữa các phần tử và không can thiệp nguồn**. Chỉ sau đó mới đo xem chế độ song song có giúp cải thiện hiệu năng thực tế không.
+**Foundational rule:** before choosing `parallelStream()`, make sure the code is **correct in its results, independent across elements, and non-interfering with the source**. Only then measure whether parallel mode yields real performance improvements.
 
-## 2. `Collection.stream()` nằm ở đâu trong Collection Framework?
+## 2. Where Does `Collection.stream()` Sit in the Collection Framework?
 
-`Collection<E>` là interface cha của các loại collection như `List<E>`, `Set<E>`, `Queue<E>`, `Deque<E>`. Những loại này có thể dùng `stream()`/`parallelStream()` nếu triển khai hỗ trợ đúng hợp đồng.
+`Collection<E>` is the parent interface of collection types such as `List<E>`, `Set<E>`, `Queue<E>`, and `Deque<E>`. These types can use `stream()`/`parallelStream()` provided the implementation honors the contract.
 
 ```java
 List<String> list = Arrays.asList("Java", "Kotlin");
@@ -55,7 +55,7 @@ java.util.Set<String> set =
 long setCount = set.parallelStream().count(); // 2
 ```
 
-Không nhầm **Collection** với **Map**:
+Do not confuse **Collection** with **Map**:
 
 ```java
 java.util.Map<String, Integer> points =
@@ -64,18 +64,18 @@ java.util.Map<String, Integer> points =
 points.put("A", 10);
 points.put("B", 20);
 
-// Map không trực tiếp extends Collection:
-// points.stream(); // KHÔNG BIÊN DỊCH
+// Map does not directly extend Collection:
+// points.stream(); // DOES NOT COMPILE
 
-// Chọn view phù hợp:
+// Choose the appropriate view:
 long entries = points.entrySet().stream().count();
 long keys = points.keySet().parallelStream().count();
 long values = points.values().stream().count();
 ```
 
-`Map.entrySet()`, `keySet()` và `values()` trả các Collection views của Map. Việc chọn view nói lên **bạn muốn duyệt entry, key hay value**, chứ không chỉ chọn xử lý tuần tự/song song.
+`Map.entrySet()`, `keySet()`, and `values()` return Collection views of the Map. Choosing a view expresses **whether you want to traverse entries, keys, or values**, not just sequential vs. parallel processing.
 
-### 2.1. Stream là *view xử lý*, không phải Collection mới
+### 2.1. A Stream Is a *Processing View*, Not a New Collection
 
 ```java
 List<String> names = new java.util.ArrayList<>(
@@ -84,24 +84,24 @@ List<String> names = new java.util.ArrayList<>(
 java.util.stream.Stream<String> stream = names.stream();
 ```
 
-Lúc này `stream` không phải là một `List` thứ hai có sẵn ba phần tử. Nó mô tả nguồn và kế hoạch duyệt. Không gọi `stream.add(...)` như một Collection. Nếu cần kết quả được lưu trữ độc lập, dùng terminal:
+At this point, `stream` is not a second `List` pre-populated with three elements. It describes the source and traversal plan. You do not call `stream.add(...)` as on a Collection. If you need independently stored results, use a terminal operation:
 
 ```java
 List<String> copy = names.stream()
         .collect(Collectors.toList());
 ```
 
-`copy` là một List do collector tạo ra. Tuy nhiên, đây là **shallow copy** của các phần tử; các đối tượng phần tử mutable không tự được deep-copy.
+`copy` is a List created by the collector. However, this is a **shallow copy** of the elements; mutable element objects are not automatically deep-copied.
 
-### 2.2. Tên phương thức không quyết định kiểu phần tử cụ thể
+### 2.2. The Method Name Does Not Determine the Specific Element Type
 
-`Collection<E>.stream()` trả `Stream<E>`. Ví dụ:
+`Collection<E>.stream()` returns `Stream<E>`. For example:
 
 - `List<String>` → `Stream<String>`.
 - `Set<Integer>` → `Stream<Integer>`.
 - `Collection<Order>` → `Stream<Order>`.
 
-Không thể cast một `Stream<Order>` thành `Stream<String>` để biến đổi dữ liệu. Muốn đổi kiểu phần tử, dùng `map` đúng hợp đồng:
+You cannot cast a `Stream<Order>` to `Stream<String>` to transform data. To change the element type, use `map` according to the contract:
 
 ```java
 List<Integer> sizes = Arrays.asList("Java", "Go").stream()
@@ -109,11 +109,11 @@ List<Integer> sizes = Arrays.asList("Java", "Go").stream()
         .collect(Collectors.toList()); // [4, 2]
 ```
 
-Nếu cần xử lý lượng lớn số nguyên, `mapToInt` và `IntStream` có thể tránh boxing trung gian trong những phép tính cụ thể.
+If you need to process large numbers of integers, `mapToInt` and `IntStream` can avoid intermediate boxing in specific computations.
 
-## 3. Sequential Stream: mặc định dễ hiểu và dự đoán hơn
+## 3. Sequential Stream: Easier to Understand and More Predictable by Default
 
-Với `stream()` trên `List` có encounter order, khi xử lý tuần tự, pipeline thường đi qua phần tử theo thứ tự của nguồn:
+With `stream()` on a `List` that has an encounter order, when processing sequentially, the pipeline normally passes through elements in the source's order:
 
 ```java
 List<String> items = Arrays.asList("a", "b", "c");
@@ -123,7 +123,7 @@ items.stream()
         .forEach(System.out::println);
 ```
 
-Với nguồn List ở ví dụ, đầu ra theo thứ tự là:
+With the List source in the example, the output in order is:
 
 ```text
 A
@@ -131,37 +131,37 @@ B
 C
 ```
 
-`forEach` trên sequential pipeline có thể dùng để minh họa hoạt động đơn giản. Nhưng với nguồn **không có encounter order**, ngay cả khi xử lý sequential bạn cũng không thể suy luận một thứ tự nghiệp vụ nếu collection không hứa cung cấp nó.
+`forEach` on a sequential pipeline can be used to illustrate simple behavior. However, with a source that **has no encounter order**, even during sequential processing you cannot infer a business order if the collection does not promise to provide one.
 
-### 3.1. Không phải Set nào cũng giống List về thứ tự
+### 3.1. Not Every Set Is Like a List in Ordering
 
-- `ArrayList` và `LinkedList` có thứ tự phần tử theo List.
-- `LinkedHashSet` duy trì thứ tự gặp/phần tử thêm vào theo hợp đồng của nó.
-- `TreeSet` duy trì thứ tự sắp xếp theo comparator/natural ordering.
-- `HashSet` **không bảo đảm encounter order** thích hợp cho logic yêu cầu thứ tự.
-- Concurrent collections có thể có các đặc tính spliterator và quy tắc nhất quán khác nhau.
+- `ArrayList` and `LinkedList` have element order according to the List.
+- `LinkedHashSet` maintains encounter/insertion order per its contract.
+- `TreeSet` maintains sorted order according to its comparator/natural ordering.
+- `HashSet` **does not guarantee an encounter order** suitable for logic that requires ordering.
+- Concurrent collections may have different spliterator characteristics and consistency rules.
 
-Nếu cần kết quả ổn định theo thứ tự, hãy **chọn collection có hợp đồng thứ tự**, dùng `sorted` với comparator thích hợp hoặc collector có kết quả theo thứ tự rõ ràng. Đừng phụ thuộc thứ tự quan sát tình cờ của `HashSet`.
+If you need stably ordered results, **choose a collection with an ordering contract**, use `sorted` with an appropriate comparator, or use a collector with a well-defined ordered result. Do not rely on the incidental observed order of a `HashSet`.
 
-### 3.2. Sequential không có nghĩa có thể can thiệp vào Collection
+### 3.2. Sequential Does Not Mean You Can Interfere with the Collection
 
-Đoạn sau là anti-pattern:
+The following snippet is an anti-pattern:
 
 ```java
 List<Integer> source = new java.util.ArrayList<>(
         Arrays.asList(1, 2, 3, 4));
 
-// KHÔNG NÊN: sửa nguồn từ callback đang duyệt.
+// DO NOT: mutate the source from a callback during traversal.
 // source.stream()
 //       .peek(source::remove)
 //       .collect(Collectors.toList());
 ```
 
-Với nguồn Collection không concurrent, việc thay đổi nguồn trong khi terminal đang thực thi có thể gây lỗi hoặc kết quả sai. **Non-interference** áp dụng cho cả sequential và parallel, không chỉ khi nhiều thread.
+With a non-concurrent Collection source, modifying the source while a terminal operation is executing can cause errors or incorrect results. **Non-interference** applies to both sequential and parallel streams, not just when multiple threads are involved.
 
-## 4. Parallel Stream: khai báo chế độ song song, không khai báo thread
+## 4. Parallel Stream: Declares Parallel Mode, Not Threads
 
-`parallelStream()` tạo Stream có **parallel execution mode**. Khi chạy terminal, implementation có thể chia dữ liệu thành nhiều phần, xử lý/ghép kết quả theo cơ chế phù hợp với `Spliterator` và operation trong pipeline.
+`parallelStream()` creates a Stream with **parallel execution mode**. When a terminal operation runs, the implementation may partition data into multiple chunks and process/combine results using a mechanism suited to the `Spliterator` and the operations in the pipeline.
 
 ```java
 List<Integer> numbers = Arrays.asList(1, 2, 3, 4, 5);
@@ -173,11 +173,11 @@ boolean sequentialMode = numbers.stream().isParallel();
 // sequentialMode == false
 ```
 
-`isParallel()` chỉ báo **chế độ đã chọn**. Nó **không đo** số thread đang thực tế xử lý, cũng không chứng minh pipeline có lợi về tốc độ.
+`isParallel()` only reports **the selected mode**. It **does not measure** how many threads are actually processing, nor does it prove the pipeline has a speed advantage.
 
-### 4.1. Parallel không đồng nghĩa chạy bất đồng bộ
+### 4.1. Parallel Does Not Mean Asynchronous
 
-`parallelStream()` không phải API `CompletableFuture` và không mặc nhiên trả một background job để bạn nhận kết quả sau. Với terminal thông thường như `sum()` hoặc `collect()`, lời gọi vẫn hoàn thành trước khi trả giá trị cho caller:
+`parallelStream()` is not a `CompletableFuture` API and does not by default return a background job for you to retrieve results later. With ordinary terminal operations like `sum()` or `collect()`, the call still completes before returning a value to the caller:
 
 ```java
 long total = numbers.parallelStream()
@@ -187,13 +187,13 @@ long total = numbers.parallelStream()
 System.out.println(total); // 15
 ```
 
-JDK thường thực thi parallel stream bằng cơ chế fork/join phù hợp với runtime, có thể dùng thread của caller và các worker. Không nên xây logic phụ thuộc một số lượng thread cụ thể, tên worker, thứ tự lịch hoặc một thread pool chính xác trong mọi ngữ cảnh triển khai.
+The JDK typically executes parallel streams using a fork/join mechanism suited to the runtime, which may use the caller's thread and worker threads. You should not build logic that depends on a specific thread count, worker names, scheduling order, or an exact thread pool in every deployment context.
 
-### 4.2. Parallel không đồng nghĩa phải có nhiều CPU đang hoạt động
+### 4.2. Parallel Does Not Mean Multiple CPUs Must Be Active
 
-Một stream ở chế độ parallel có thể xử lý một phần công việc theo cách rất gần tuần tự, đặc biệt với nguồn nhỏ, operation nhanh hoặc tài nguyên xử lý hạn chế. Không dùng `isParallel()` làm thước đo tốc độ.
+A stream in parallel mode may process part of the work in a nearly sequential manner, especially with small sources, fast operations, or constrained processing resources. Do not use `isParallel()` as a measure of speed.
 
-### 4.3. Thực thi song song được phép khác thứ tự callback
+### 4.3. Parallel Execution Is Allowed to Differ in Callback Order
 
 ```java
 numbers.parallelStream()
@@ -204,30 +204,30 @@ numbers.parallelStream()
         .collect(Collectors.toList());
 ```
 
-Đây là ví dụ để quan sát, **không có stdout xác định cho các dòng `mapping`**. Ngay cả khi danh sách kết quả vẫn theo encounter order, log có thể xuất hiện không theo thứ tự. Trong code thực tế, side effect trong `map`/`peek` thường không phải thiết kế phù hợp.
+This is an example for observation; **there is no deterministic stdout for the `mapping` lines**. Even though the result list still follows encounter order, logs may appear out of order. In real code, side effects inside `map`/`peek` are usually not an appropriate design.
 
-## 5. `stream()` và `parallelStream()` khác nhau chính xác ở đâu?
+## 5. Where Exactly Do `stream()` and `parallelStream()` Differ?
 
-| Thuộc tính | `collection.stream()` | `collection.parallelStream()` |
+| Property | `collection.stream()` | `collection.parallelStream()` |
 | --- | --- | --- |
-| Chế độ ban đầu | Sequential | Parallel |
-| Kiểu kết quả | `Stream<E>` | `Stream<E>` |
-| Nguồn | Cùng Collection | Cùng Collection |
+| Initial mode | Sequential | Parallel |
+| Result type | `Stream<E>` | `Stream<E>` |
+| Source | Same Collection | Same Collection |
 | Intermediate operations | Lazy | Lazy |
-| Khi nào đánh giá phần tử? | Khi có terminal phù hợp | Khi có terminal phù hợp |
-| Có luôn giữ encounter order của kết quả? | Theo hợp đồng nguồn và operation | Theo hợp đồng nguồn và operation, dù callback chạy khác thứ tự |
-| Thread thực thi callback | Thường cùng thread duyệt tuần tự | Có thể nhiều thread |
-| Có tự làm Collection thread-safe? | Không | **Không** |
-| Có tự deep-copy dữ liệu? | Không | Không |
-| Có bảo đảm nhanh hơn? | Không đặt vấn đề | **Không** |
-| Có thể gọi `filter/map/reduce/collect`? | Có | Có |
-| Có thể chuyển chế độ sau khi tạo? | `parallel()` | `sequential()` |
+| When are elements evaluated? | When an appropriate terminal operation is invoked | When an appropriate terminal operation is invoked |
+| Always preserves result encounter order? | Per source and operation contract | Per source and operation contract, even if callbacks run in a different order |
+| Thread executing callbacks | Typically the same thread traversing sequentially | May be multiple threads |
+| Automatically makes Collection thread-safe? | No | **No** |
+| Automatically deep-copies data? | No | No |
+| Guaranteed to be faster? | Not claimed | **No** |
+| Can call `filter/map/reduce/collect`? | Yes | Yes |
+| Can switch mode after creation? | `parallel()` | `sequential()` |
 
-Trọng tâm là **hai entry points cùng mô hình Stream**. Đổi cách tạo Stream không làm thay đổi ý nghĩa nghiệp vụ của `filter`, `map` hoặc `reduce`, nhưng nó có thể làm lộ những lỗi trong callback dùng shared mutable state.
+The key point is that **these are two entry points to the same Stream model**. Changing how the Stream is created does not change the business semantics of `filter`, `map`, or `reduce`, but it can expose bugs in callbacks that use shared mutable state.
 
-## 6. Thay đổi chế độ bằng `parallel()` và `sequential()`
+## 6. Switching Mode with `parallel()` and `sequential()`
 
-Bạn không bắt buộc chọn chế độ chỉ ở phương thức tạo Stream. `BaseStream` còn có:
+You are not forced to choose the mode only at the Stream creation method. `BaseStream` also provides:
 
 ```java
 Stream<T> parallel()
@@ -235,7 +235,7 @@ Stream<T> sequential()
 boolean isParallel()
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Integer> numbers = Arrays.asList(1, 2, 3, 4);
@@ -254,9 +254,9 @@ boolean c = numbers.stream()
         .isParallel(); // false
 ```
 
-**Quy tắc quan trọng:** mode được dùng khi thực thi pipeline được quyết định theo cấu hình cuối cùng phù hợp; Java không cam kết pipeline chạy nửa đầu sequential, nửa sau parallel chỉ vì bạn viết `stream().map(...).parallel().filter(...)`.
+**Important rule:** the mode used when executing the pipeline is determined by the last relevant configuration; Java does not promise that a pipeline runs the first half sequentially and the second half in parallel just because you wrote `stream().map(...).parallel().filter(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 long sum = numbers.stream()
@@ -267,32 +267,32 @@ long sum = numbers.stream()
         .sum();
 ```
 
-`parallel()` thay đổi chế độ pipeline, **không chèn một stage xử lý được dùng như hàng rào rõ ràng tách hai nhóm callback**. Nếu bạn muốn một giai đoạn bắt buộc tuần tự rồi một giai đoạn song song trên dữ liệu đã materialize, phải **tạo ranh giới rõ ràng bằng terminal operation + nguồn mới** và đánh giá chi phí bộ nhớ/vòng đời.
+`parallel()` changes the pipeline's mode; it **does not insert a processing stage that acts as an explicit barrier separating two groups of callbacks**. If you want a mandatory sequential phase followed by a parallel phase on materialized data, you must **create an explicit boundary with a terminal operation + new source** and evaluate the memory/lifecycle cost.
 
-### 6.1. Không dùng lại cùng Stream sau terminal
+### 6.1. Do Not Reuse the Same Stream After a Terminal Operation
 
 ```java
 Stream<Integer> stream = numbers.stream();
 long count = stream.count();
 
-// KHÔNG HỢP LỆ theo mô hình single-use:
+// INVALID under the single-use model:
 // stream.parallel().reduce(0, Integer::sum);
 ```
 
-Cách đúng là tạo Stream mới:
+The right way is to create a new Stream:
 
 ```java
 long count = numbers.stream().count();
 int sum = numbers.parallelStream().reduce(0, Integer::sum);
 ```
 
-Collection có thể dùng làm nguồn cho nhiều Stream mới khi phù hợp, nhưng **mỗi đối tượng Stream chỉ dùng một pipeline tiêu thụ**.
+A Collection can serve as the source for multiple new Streams when appropriate, but **each Stream object is consumed by only one pipeline**.
 
-## 7. Encounter order và thứ tự của kết quả
+## 7. Encounter Order and Result Ordering
 
-**Encounter order** là thứ tự hợp đồng mà nguồn Stream cung cấp. Nó khác với **thứ tự thực thi callback**.
+**Encounter order** is the contractual order provided by the Stream source. It is distinct from **callback execution order**.
 
-### 7.1. Parallel `collect(toList())` có thể giữ thứ tự nguồn
+### 7.1. Parallel `collect(toList())` Can Preserve Source Order
 
 ```java
 List<Integer> input = Arrays.asList(5, 1, 4, 2, 3);
@@ -304,25 +304,25 @@ List<Integer> result = input.parallelStream()
 // result = [50, 10, 40, 20, 30]
 ```
 
-`List` có encounter order; `map` giữ thứ tự logic; collector `toList()` của Java 8 tôn trọng encounter order của ordered stream. Nhưng việc mapper xử lý `5` trước hay sau `1` không phải thứ tự đã được bảo đảm.
+`List` has an encounter order; `map` preserves logical order; Java 8's `toList()` collector respects the encounter order of an ordered stream. However, whether the mapper processes `5` before or after `1` is not a guaranteed order.
 
-### 7.2. `forEach` có thể phá vỡ thứ tự quan sát
+### 7.2. `forEach` Can Break Observed Order
 
 ```java
 input.parallelStream()
         .forEach(System.out::println);
 ```
 
-Đầu ra gồm các phần tử cần xử lý, nhưng **không bảo đảm thứ tự in**. Không viết expected stdout cố định cho đoạn này.
+The output contains the processed elements, but **print order is not guaranteed**. Do not write a fixed expected stdout for this snippet.
 
-Nếu cần side effect theo encounter order:
+If you need side effects in encounter order:
 
 ```java
 input.parallelStream()
         .forEachOrdered(n -> System.out.println("item=" + n));
 ```
 
-Khi nguồn là `List` trên, thứ tự các dòng sẽ là:
+When the source is the `List` above, the line order will be:
 
 ```text
 item=5
@@ -332,11 +332,11 @@ item=2
 item=3
 ```
 
-`forEachOrdered` bảo đảm hành động theo encounter order (nếu stream có thứ tự), nhưng **có thể làm giảm lợi ích song song**. Nó không biến mọi callback upstream thành chạy theo thứ tự hoặc cùng một thread.
+`forEachOrdered` guarantees actions follow encounter order (if the stream is ordered), but **may reduce parallelism benefits**. It does not turn all upstream callbacks into sequential or single-thread execution.
 
-### 7.3. `unordered()` cho phép bỏ ràng buộc thứ tự
+### 7.3. `unordered()` Allows Dropping Order Constraints
 
-Khi thứ tự **thực sự không quan trọng**, bạn có thể gọi:
+When order **truly does not matter**, you can call:
 
 ```java
 long unique = input.parallelStream()
@@ -345,11 +345,11 @@ long unique = input.parallelStream()
         .count();
 ```
 
-`unordered()` cho phép pipeline không cần duy trì encounter order ở các stage tiếp theo. Trong một số trường hợp, việc này có thể giảm chi phí của `distinct`, `limit` hoặc các operation nhạy với thứ tự. Nhưng `unordered()` **không tự thay đổi nội dung Collection**, không tự tạo hiệu năng tốt hơn trong mọi trường hợp, và có thể thay đổi ngữ nghĩa nếu bạn đang trông đợi `findFirst` hay một prefix cụ thể.
+`unordered()` allows the pipeline to avoid maintaining encounter order in subsequent stages. In some cases, this can reduce the cost of `distinct`, `limit`, or order-sensitive operations. However, `unordered()` **does not alter the Collection's contents**, does not automatically yield better performance in every case, and can change semantics if you expect `findFirst` or a specific prefix.
 
-**Không dùng `unordered()` chỉ để “làm nhanh hơn” khi kết quả nghiệp vụ thực chất có thứ tự.**
+**Do not use `unordered()` just to "make it faster" when the business result actually requires ordering.**
 
-### 7.4. `findFirst` so với `findAny`
+### 7.4. `findFirst` vs. `findAny`
 
 ```java
 Optional<Integer> first = input.parallelStream()
@@ -361,105 +361,105 @@ Optional<Integer> any = input.parallelStream()
         .findAny();
 ```
 
-`findFirst` phải trả phần tử phù hợp đầu theo encounter order của `input` — ở đây là 5. `findAny` cho phép trả **một phần tử phù hợp bất kỳ**, nên không kết luận đó là 5, 4 hay 3 ở mọi lần chạy.
+`findFirst` must return the first matching element in `input`'s encounter order — here, 5. `findAny` is allowed to return **any matching element**, so you cannot conclude it will be 5, 4, or 3 on every run.
 
-Khi không yêu cầu phần tử đầu, `findAny` có thể tạo thêm cơ hội tối ưu cho parallel execution. Không dùng `findFirst` và `findAny` như các từ đồng nghĩa.
+When the first element is not required, `findAny` can give parallel execution more room to optimize. Do not treat `findFirst` and `findAny` as synonyms.
 
-## 8. Vì sao parallel Stream có thể nhanh hơn?
+## 8. Why Can a Parallel Stream Be Faster?
 
-Chia một phép tính độc lập thành các phần có thể làm giảm thời gian hoàn thành **nếu** lượng công việc đủ lớn, nguồn chia được hiệu quả, tài nguyên CPU có sẵn và chi phí phân chia/ghép nhỏ hơn lợi ích.
+Splitting an independent computation into parts can reduce completion time **if** the workload is large enough, the source splits efficiently, CPU resources are available, and splitting/combining overhead is smaller than the gain.
 
-Có thể hình dung một phép tổng:
+You can picture a sum as:
 
 ```text
-Nguồn: [1, 2, 3, 4, 5, 6, 7, 8]
+Source: [1, 2, 3, 4, 5, 6, 7, 8]
 
-Phần A: [1, 2] -> tổng cục bộ 3
-Phần B: [3, 4] -> tổng cục bộ 7
-Phần C: [5, 6] -> tổng cục bộ 11
-Phần D: [7, 8] -> tổng cục bộ 15
+Part A: [1, 2] -> partial sum 3
+Part B: [3, 4] -> partial sum 7
+Part C: [5, 6] -> partial sum 11
+Part D: [7, 8] -> partial sum 15
 
-Ghép: 3 + 7 + 11 + 15 = 36
+Combine: 3 + 7 + 11 + 15 = 36
 ```
 
-Đây là sơ đồ **khái niệm**, không phải cam kết một implementation sẽ phân chia thành đúng bốn nhóm. Parallel Stream dùng `Spliterator` và các chiến lược scheduling của implementation để chia dữ liệu.
+This is a **conceptual** diagram, not a guarantee that an implementation splits into exactly four groups. Parallel Streams use `Spliterator` and the implementation's scheduling strategies to partition data.
 
-Các điều kiện thuận lợi thường gồm:
+Favorable conditions generally include:
 
-- Nguồn có nhiều phần tử, có thể phân chia tương đối đều.
-- Mỗi phần tử có công việc tính toán **độc lập, không có tác dụng phụ** và đủ nặng để bù overhead.
-- Terminal hỗ trợ phép **associative reduction** hoặc collector ghép kết quả an toàn.
-- Không có quá nhiều stateful/ordered bottlenecks.
-- Máy có tài nguyên CPU thực sự dành cho công việc, không bị tranh chấp nặng bởi tác vụ khác.
-- Ứng dụng không bắt buộc thứ tự xử lý callback.
+- A source with many elements that can be split relatively evenly.
+- Per-element computation that is **independent, side-effect-free**, and heavy enough to outweigh overhead.
+- A terminal operation supporting **associative reduction** or a collector that combines results safely.
+- Not too many stateful/ordered bottlenecks.
+- The machine has real CPU resources available for the work, without heavy contention from other tasks.
+- The application does not require a specific callback execution order.
 
-Tuy nhiên, **không có ngưỡng số lượng phần tử phổ quát** để quyết định dùng parallel. Một triệu phép cộng rất rẻ có thể khác hoàn toàn một nghìn phép tính nặng CPU; kích thước nguồn chỉ là một yếu tố.
+However, **there is no universal element-count threshold** for deciding to use parallel. One million very cheap additions can behave completely differently from one thousand CPU-heavy computations; source size is only one factor.
 
-### 8.1. Overhead nào khiến parallel chậm hơn?
+### 8.1. What Overhead Can Make Parallel Slower?
 
-- Chia tách công việc (`splitting`).
-- Lên lịch các task và phối hợp worker.
-- Kết hợp kết quả trung gian (`combining`).
-- Buffer để giữ encounter order, nhất là với `sorted`, `distinct` hoặc ordered `limit`.
-- Contention khi nhiều callback cùng khóa/chạm vào state dùng chung.
-- Áp lực GC hoặc băng thông bộ nhớ khi materialize những kết quả trung gian.
-- Khối lượng công việc thiếu cân bằng giữa các phần được chia.
+- Splitting work (`splitting`).
+- Task scheduling and worker coordination.
+- Combining intermediate results (`combining`).
+- Buffering to preserve encounter order, especially with `sorted`, `distinct`, or ordered `limit`.
+- Contention when multiple callbacks lock or touch shared state.
+- GC pressure or memory bandwidth when materializing intermediate results.
+- Unbalanced workload across split chunks.
 
-Vì vậy, không tự động thay mọi `stream()` bằng `parallelStream()`.
+Therefore, do not automatically replace every `stream()` with `parallelStream()`.
 
-## 9. Vai trò của `Spliterator` trong hiệu năng
+## 9. The Role of `Spliterator` in Performance
 
-Một Stream lấy nguồn từ Collection được điều khiển bởi `Spliterator` hoặc cơ chế tương ứng do implementation cung cấp. `Spliterator` mô tả cách tiến qua phần tử và khả năng **chia nguồn thành những phần độc lập**.
+A Stream backed by a Collection is driven by a `Spliterator` or equivalent mechanism provided by the implementation. `Spliterator` describes how to traverse elements and the ability to **split the source into independent parts**.
 
-Những đặc tính có thể hỗ trợ tối ưu:
+Characteristics that can assist optimization:
 
-| `Spliterator` characteristic | Ý nghĩa khái quát |
+| `Spliterator` characteristic | General meaning |
 | --- | --- |
-| `SIZED` | Nguồn biết chính xác số lượng phần tử còn lại theo hợp đồng |
-| `SUBSIZED` | Các phần được chia có thông tin kích thước thích hợp |
-| `ORDERED` | Nguồn có encounter order |
-| `DISTINCT` | Nguồn có các phần tử khác nhau theo hợp đồng |
-| `SORTED` | Nguồn có thứ tự sắp xếp |
-| `IMMUTABLE` | Nguồn phù hợp đặc tính bất biến trong khi duyệt |
-| `CONCURRENT` | Nguồn hỗ trợ cơ chế concurrent modification theo hợp đồng |
-| `NONNULL` | Nguồn khẳng định phần tử không null |
+| `SIZED` | The source knows the exact number of remaining elements per contract |
+| `SUBSIZED` | Split parts carry accurate size information |
+| `ORDERED` | The source has an encounter order |
+| `DISTINCT` | The source has distinct elements per contract |
+| `SORTED` | The source has a sorted order |
+| `IMMUTABLE` | The source conforms to immutability characteristics during traversal |
+| `CONCURRENT` | The source supports concurrent modification per contract |
+| `NONNULL` | The source guarantees elements are non-null |
 
-`ArrayList` thường thuận lợi để chia theo vùng chỉ số. Một số cấu trúc liên kết hoặc nguồn có Spliterator khó chia cân bằng có thể không đạt lợi ích parallel tương tự. Dù vậy, hiệu năng còn phụ thuộc thao tác tính toán, kích thước dữ liệu, bộ nhớ, implementation và môi trường CPU.
+`ArrayList` is typically favorable for splitting by index ranges. Some linked structures or sources whose Spliterators are hard to split evenly may not achieve similar parallel gains. Even so, performance also depends on the computation, data size, memory, implementation, and CPU environment.
 
-**Không dùng tên collection để kết luận tuyệt đối “parallel sẽ nhanh” hoặc “không thể parallel”.** Benchmark và đặc tính nguồn cụ thể mới quyết định.
+**Do not use a collection's name alone to conclude absolutely that "parallel will be fast" or "cannot be parallelized."** Concrete benchmarks and source characteristics determine the outcome.
 
-### 9.1. `spliterator()` không phải cách xem “một bản sao dữ liệu”
+### 9.1. `spliterator()` Is Not a Way to View "a Copy of the Data"
 
 ```java
 Spliterator<Integer> splitter = input.spliterator();
 boolean sized = splitter.hasCharacteristics(Spliterator.SIZED);
 ```
 
-Đoạn này cần import `java.util.Spliterator`. Spliterator là cơ chế duyệt/chia nguồn, không phải List sao chép. Với Collection mutable, không cố sửa nguồn trong lúc một spliterator đã bắt đầu duyệt nếu không có hợp đồng concurrency phù hợp.
+This snippet requires importing `java.util.Spliterator`. A Spliterator is a traversal/splitting mechanism, not a copied List. With a mutable Collection, do not attempt to modify the source once a spliterator has started traversing unless there is an appropriate concurrency contract.
 
-### 9.2. Nguồn concurrent và non-concurrent khác nhau
+### 9.2. Concurrent and Non-Concurrent Sources Differ
 
-`ConcurrentHashMap`/các concurrent collections có các hợp đồng chuyên biệt về tương tác đồng thời và visibility. Nhưng việc **nguồn là concurrent** không làm các callback sử dụng **biến ngoài không đồng bộ** trở nên thread-safe.
+`ConcurrentHashMap` and concurrent collections have specialized contracts for concurrent interaction and visibility. However, **having a concurrent source** does not make callbacks that access **unsynchronized external variables** thread-safe.
 
-Ngược lại, `ArrayList.parallelStream()` vẫn có thể chạy an toàn khi **không sửa ArrayList trong lúc duyệt** và callback độc lập/stateless. Không cần chuyển mọi List thành một concurrent collection chỉ để gọi `parallelStream()`.
+Conversely, `ArrayList.parallelStream()` can still run safely when **the ArrayList is not modified during traversal** and callbacks are independent/stateless. You do not need to convert every List into a concurrent collection just to call `parallelStream()`.
 
-## 10. Rủi ro lớn nhất: side effects và shared mutable state
+## 10. The Biggest Risk: Side Effects and Shared Mutable State
 
-### 10.1. Anti-pattern: thêm vào cùng một ArrayList từ parallel forEach
+### 10.1. Anti-Pattern: Adding to the Same ArrayList from Parallel forEach
 
 ```java
 List<Integer> source = Arrays.asList(1, 2, 3, 4, 5, 6);
 List<Integer> results = new ArrayList<>();
 
-// KHÔNG NÊN:
+// DO NOT:
 // source.parallelStream()
 //       .map(n -> n * 2)
 //       .forEach(results::add);
 ```
 
-`ArrayList` không hỗ trợ nhiều thread cùng cập nhật như vậy. Kết quả có thể mất phần tử, sai cấu trúc hoặc phát sinh lỗi. Ngay cả khi một lần chạy “đúng”, đó không phải bằng chứng code an toàn.
+`ArrayList` does not support concurrent updates from multiple threads like this. Results may drop elements, corrupt structure, or throw errors. Even if a single run looks "right," that is not proof the code is safe.
 
-**Cách đúng khi muốn tạo danh sách kết quả:**
+**The right way when you want to build a result list:**
 
 ```java
 List<Integer> results = source.parallelStream()
@@ -467,9 +467,9 @@ List<Integer> results = source.parallelStream()
         .collect(Collectors.toList());
 ```
 
-Collector được thiết kế để tích lũy và ghép các kết quả phù hợp với mô hình Stream; bạn không cần tự điều phối một `ArrayList` dùng chung trong callback.
+Collectors are designed to accumulate and combine results in line with the Stream model; you do not need to manually coordinate a shared `ArrayList` inside callbacks.
 
-`Collectors.toList()` không hứa một implementation List cụ thể hoặc khả năng chỉnh sửa cụ thể theo hợp đồng API. Nếu thật sự yêu cầu một `ArrayList`, có thể dùng collector `toCollection(ArrayList::new)`:
+`Collectors.toList()` does not promise a specific List implementation or specific mutability in the API contract. If an `ArrayList` is truly required, you can use `toCollection(ArrayList::new)`:
 
 ```java
 List<Integer> results = source.parallelStream()
@@ -477,26 +477,26 @@ List<Integer> results = source.parallelStream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Collector có thể tạo các container cục bộ và ghép chúng đúng cách, thay vì cho các callback đồng thời truy cập cùng một biến `results` không đồng bộ.
+The collector can create local containers and combine them properly, instead of letting concurrent callbacks access the same unsynchronized `results` variable.
 
-### 10.2. Anti-pattern: mutable counter dùng chung
+### 10.2. Anti-Pattern: Shared Mutable Counter
 
 ```java
 int[] counter = {0};
 
-// KHÔNG NÊN:
+// DO NOT:
 // source.parallelStream().forEach(n -> counter[0]++);
 ```
 
-`counter[0]++` không phải thao tác atomic. Nếu nhiều worker chạy đồng thời, giá trị cuối có thể nhỏ hơn số phần tử. Với pipeline có thể tối ưu, một side effect đặt trong intermediate operation còn có thể bị bỏ qua.
+`counter[0]++` is not an atomic operation. If multiple workers run concurrently, the final value can be smaller than the element count. In an optimizable pipeline, a side effect placed inside an intermediate operation may even be elided.
 
-**Cách đúng để đếm:**
+**The right way to count:**
 
 ```java
 long count = source.parallelStream().count();
 ```
 
-Muốn tính tổng:
+To compute a sum:
 
 ```java
 int sum = source.parallelStream()
@@ -504,15 +504,15 @@ int sum = source.parallelStream()
         .sum();
 ```
 
-Hoặc dùng `reduce(0, Integer::sum)`. Đừng tạo một `AtomicInteger` chỉ để thay thế đơn giản cho `sum()` nếu mục tiêu là aggregate; atomics có thể thêm contention không cần thiết.
+Or use `reduce(0, Integer::sum)`. Do not create an `AtomicInteger` just as a simple replacement for `sum()` when the goal is aggregation; atomics can add unnecessary contention.
 
-### 10.3. Thêm `synchronized` không biến thiết kế thành tốt
+### 10.3. Adding `synchronized` Does Not Turn a Bad Design into a Good One
 
-Bạn có thể khóa một List hoặc dùng concurrent collection cho side effects, nhưng contention có thể xóa lợi thế parallel; kết quả vẫn có thể không có thứ tự như nghiệp vụ muốn. **Tái cấu trúc thành phép tính không side effect + collector/reduction** thường rõ và hiệu quả hơn.
+You could lock a List or use a concurrent collection for side effects, but contention can erase any parallel advantage, and results may still lack the order the business logic expects. **Refactoring into a side-effect-free computation + collector/reduction** is usually clearer and more efficient.
 
-### 10.4. Thực thi không bảo đảm mọi callback được gọi
+### 10.4. Execution Does Not Guarantee Every Callback Is Called
 
-Một số phép tối ưu hóa có thể bỏ những stage không ảnh hưởng terminal result:
+Certain optimizations can skip stages that do not affect the terminal result:
 
 ```java
 long count = source.parallelStream()
@@ -520,15 +520,15 @@ long count = source.parallelStream()
         .count();
 ```
 
-`peek` có thể không in gì nếu kích thước nguồn đã biết và `count()` được tính trực tiếp. Điều này **hợp lệ** theo Stream API. Không dùng `peek` làm cơ chế ghi log bắt buộc, audit, cập nhật database hoặc gửi thông báo nghiệp vụ.
+`peek` might print nothing if the source size is known and `count()` is computed directly. This is **valid** under the Stream API. Do not use `peek` as a mandatory logging mechanism, audit trail, database update, or business notification.
 
-**Quy tắc an toàn:** predicate/mapper nên **non-interfering** và hầu hết là **stateless**. Không xây correctness dựa vào thứ tự, số lần hoặc thread gọi từng callback trừ khi operation cụ thể có hợp đồng đó.
+**Safety rule:** predicates and mappers should be **non-interfering** and mostly **stateless**. Do not build correctness on the order, count, or thread invoking each callback unless the specific operation has that contract.
 
-## 11. Reduction an toàn cho cả sequential và parallel
+## 11. Safe Reduction for Both Sequential and Parallel
 
-`reduce` rất hợp với những phép tổng hợp có toán tử **associative** và phần tử đơn vị phù hợp.
+`reduce` fits aggregations well when the operator is **associative** and has an appropriate identity element.
 
-### 11.1. Ví dụ đúng: tổng các số nguyên
+### 11.1. Correct Example: Sum of Integers
 
 ```java
 int seqSum = Arrays.asList(1, 2, 3, 4)
@@ -542,9 +542,9 @@ int parSum = Arrays.asList(1, 2, 3, 4)
 // seqSum = 10, parSum = 10.
 ```
 
-Với phép cộng số nguyên trong phạm vi ví dụ, thứ tự nhóm các số không thay đổi kết quả. `0` là identity phù hợp.
+For integer addition within the example's range, how numbers are grouped does not change the result. `0` is a valid identity.
 
-### 11.2. Ví dụ sai: dùng phép trừ làm reduction kết hợp
+### 11.2. Incorrect Example: Using Subtraction as an Associative Reduction
 
 ```java
 int questionable = Arrays.asList(1, 2, 3, 4)
@@ -552,7 +552,7 @@ int questionable = Arrays.asList(1, 2, 3, 4)
         .reduce(0, (left, right) -> left - right);
 ```
 
-Phép trừ **không associative**: `(a - b) - c` thường không bằng `a - (b - c)`. Parallel reduction có thể nhóm các phần theo cách khác với sequential; **không nên kỳ vọng một đáp án cố định theo cách gộp tuần tự**. Thay cách tính theo nghiệp vụ; nếu muốn trừ tổng, hãy lấy tổng rồi đổi dấu:
+Subtraction is **not associative**: `(a - b) - c` is generally not equal to `a - (b - c)`. A parallel reduction may group parts differently from sequential execution; **you should not expect a fixed answer matching sequential folding**. Change the computation to match the intent; if you want the negated sum, compute the sum and negate it:
 
 ```java
 int negativeSum = -Arrays.asList(1, 2, 3, 4)
@@ -561,9 +561,9 @@ int negativeSum = -Arrays.asList(1, 2, 3, 4)
         .sum(); // -10
 ```
 
-Ví dụ này minh họa tính cần thiết của associativity. Với số thực dấu phẩy động, kết quả cộng nhiều số còn có thể khác đôi chút khi nhóm thứ tự khác vì vấn đề làm tròn; cần xác định yêu cầu số học trước khi parallelize.
+This example illustrates why associativity is required. For floating-point numbers, summing many values can also differ slightly when grouped in different orders due to rounding; determine numerical requirements before parallelizing.
 
-### 11.3. Reduce ba tham số đòi hỏi combiner phù hợp
+### 11.3. Three-Argument Reduce Requires a Consistent Combiner
 
 ```java
 int totalLength = Arrays.asList("a", "bb", "ccc")
@@ -576,11 +576,11 @@ int totalLength = Arrays.asList("a", "bb", "ccc")
 // totalLength = 6
 ```
 
-`accumulator` cộng độ dài phần tử vào kết quả cục bộ; `combiner` ghép các tổng cục bộ. Chúng phải nhất quán với identity và hành vi kết hợp. Không bỏ qua `combiner` hoặc dùng nó cho một nghiệp vụ khác với accumulator.
+`accumulator` adds the element's length to a partial result; `combiner` merges partial sums. They must be consistent with the identity and associative behavior. Do not omit `combiner` or use it for a different operation from the accumulator.
 
-## 12. Collectors, grouping và concurrent reductions
+## 12. Collectors, Grouping, and Concurrent Reductions
 
-### 12.1. `groupingBy` không cần map dùng chung thủ công
+### 12.1. `groupingBy` Without a Manually Shared Map
 
 ```java
 List<String> words = Arrays.asList(
@@ -590,9 +590,9 @@ Map<Character, List<String>> grouped = words.parallelStream()
         .collect(Collectors.groupingBy(s -> s.charAt(0)));
 ```
 
-`groupingBy` có thể tạo các kết quả trung gian và merge chúng khi thực thi parallel. Bạn không cần tạo `HashMap` dùng chung rồi thêm phần tử trong `forEach`. Thứ tự duyệt `Map` kết quả không được bảo đảm là thứ tự key đã gặp nếu Map implementation không hứa điều đó; hãy sắp key khi trình bày.
+`groupingBy` can create intermediate results and merge them during parallel execution. You do not need to create a shared `HashMap` and add elements inside `forEach`. Iteration order of the resulting `Map` is not guaranteed to match key encounter order unless the Map implementation promises it; sort keys when presenting output.
 
-### 12.2. `groupingByConcurrent` khi ngữ nghĩa cho phép
+### 12.2. `groupingByConcurrent` When Semantics Allow
 
 ```java
 ConcurrentMap<Character, List<String>> grouped =
@@ -602,19 +602,19 @@ ConcurrentMap<Character, List<String>> grouped =
                         s -> s.charAt(0)));
 ```
 
-Đoạn này cần import `java.util.concurrent.ConcurrentMap` hoặc tên đầy đủ. `groupingByConcurrent` cung cấp concurrent, unordered collector theo hợp đồng. Thứ tự phần tử trong danh sách của mỗi nhóm **không nên được giả định giống encounter order** khi pipeline hoạt động song song.
+This snippet requires importing `java.util.concurrent.ConcurrentMap` or using the fully qualified name. `groupingByConcurrent` provides a concurrent, unordered collector per its contract. The order of elements in each group's list **should not be assumed to match encounter order** when the pipeline operates in parallel.
 
-Chỉ dùng khi kết quả nghiệp vụ **không đòi hỏi thứ tự** và khi benchmark chứng minh lợi ích. Một collector concurrent không tự làm mọi tác vụ hiệu quả hơn; nó có thể gặp contention hoặc chi phí khác.
+Use it only when the business result **does not require ordering** and benchmarks prove a benefit. A concurrent collector does not automatically make every task more efficient; it can still face contention or other overhead.
 
-### 12.3. Không đồng nhất “parallel” với “collector chạy concurrently vào một container”
+### 12.3. Do Not Equate "Parallel" with "Collector Running Concurrently into One Container"
 
-Một parallel stream có thể tích lũy vào nhiều result containers riêng rồi **combine** chúng, kể cả khi container như `ArrayList` không thread-safe. Vì vậy, `parallelStream().collect(Collectors.toList())` là một cách dùng hợp lệ; không cần `Collections.synchronizedList` trong callback.
+A parallel stream can accumulate into multiple separate result containers and then **combine** them, even when a container like `ArrayList` is not thread-safe. Thus, `parallelStream().collect(Collectors.toList())` is valid usage; you do not need `Collections.synchronizedList` inside callbacks.
 
-Concurrent reduction vào một container chung có những điều kiện riêng liên quan `Collector.Characteristics.CONCURRENT` và encounter order. Chỉ chọn đúng collector là bạn đã ủy thác logic phối hợp cần thiết cho Stream API.
+Concurrent reduction into a single shared container has specific conditions involving `Collector.Characteristics.CONCURRENT` and encounter order. Simply choosing the right collector delegates the necessary coordination logic to the Stream API.
 
-## 13. Lazy evaluation và thời điểm thay đổi Collection
+## 13. Lazy Evaluation and When the Collection Is Modified
 
-`Collection.stream()` và `parallelStream()` thường là **lazy**: các intermediate operations không chạy khi được khai báo. Với những nguồn Collection chuẩn có spliterator phù hợp, thay đổi nguồn **trước khi bắt đầu terminal** có thể được phản ánh trong kết quả.
+`Collection.stream()` and `parallelStream()` are typically **lazy**: intermediate operations do not execute when declared. With standard Collection sources that have an appropriate spliterator, modifying the source **before the terminal operation begins** can be reflected in the result.
 
 ```java
 List<String> source = new ArrayList<>(
@@ -622,99 +622,99 @@ List<String> source = new ArrayList<>(
 
 Stream<String> stream = source.stream();
 
-source.add("c"); // Thay đổi trước terminal.
+source.add("c"); // Modified before terminal operation.
 
 List<String> result = stream.collect(Collectors.toList());
-// Với ArrayList chuẩn: [a, b, c]
+// With standard ArrayList: [a, b, c]
 ```
 
-Đây là minh họa **late-binding** trên nguồn well-behaved, không phải lời hứa “stream đã chụp snapshot”. Nhưng cũng không được tổng quát rằng mọi custom Collection có binding giống `ArrayList`.
+This illustrates **late-binding** on a well-behaved source, not a promise that "the stream took a snapshot." Nor should you generalize that every custom Collection has the same binding as `ArrayList`.
 
-### 13.1. Sửa nguồn trong lúc terminal đang chạy là chuyện khác
+### 13.1. Mutating the Source While a Terminal Operation Is Running Is Different
 
 ```java
 List<Integer> numbers = new ArrayList<>(
         Arrays.asList(1, 2, 3, 4));
 
-// KHÔNG NÊN: sửa chính nguồn trong callback.
+// DO NOT: mutate the source itself inside a callback.
 // numbers.parallelStream()
 //        .forEach(numbers::remove);
 ```
 
-Đây là **interference** trên non-concurrent Collection. Kết quả có thể sai hoặc phát sinh exception. Việc dùng `parallelStream` không tự biến nguồn thành concurrent.
+This is **interference** on a non-concurrent Collection. Results may be wrong or throw an exception. Using `parallelStream` does not automatically turn the source into a concurrent collection.
 
-### 13.2. Concurrent Collection có hợp đồng khác nhưng không miễn trừ mọi kiểm tra
+### 13.2. Concurrent Collections Have Different Contracts, but Are Not Exempt from Checks
 
-Concurrent collections thường có cơ chế duyệt thích hợp khi có thay đổi đồng thời, nhưng **semantics phải được đọc theo từng implementation**. Có thể thấy dữ liệu trước hoặc sau một cập nhật đồng thời tùy loại collection; không vì “concurrent” mà một phép tổng trên dữ liệu đang bị sửa trở thành snapshot nhất quán.
+Concurrent collections typically have traversal mechanisms suited to concurrent updates, but **semantics must be read per implementation**. You may observe data before or after a concurrent update depending on the collection type; "concurrent" does not make an aggregation over mutating data a consistent snapshot.
 
-Nếu yêu cầu một bộ dữ liệu cố định, hãy thiết kế **snapshot rõ ràng** hoặc đồng bộ hóa truy cập theo một hợp đồng cụ thể. Nếu chỉ cần throughput cao trên dữ liệu được phép biến đổi, có thể chọn concurrent collection phù hợp và kiểm thử kỹ.
+If a fixed dataset is required, design an **explicit snapshot** or synchronize access under a specific contract. If you only need high throughput over data allowed to mutate, you can choose an appropriate concurrent collection and test thoroughly.
 
-### 13.3. `-parallel` không làm stream gắn với Collection an toàn trước cập nhật khác thread
+### 13.3. Parallel Does Not Protect a Collection-Backed Stream from Updates by Other Threads
 
-Đừng chia sẻ một `ArrayList` mutable giữa các producer đang thêm/xóa và một pipeline `parallelStream()` đang duyệt nếu không có chính sách đồng bộ/tái cấu trúc dữ liệu phù hợp. **Dùng nhiều worker không chữa được race condition của nguồn.**
+Do not share a mutable `ArrayList` between producers adding/removing elements and a `parallelStream()` pipeline traversing it without an appropriate synchronization or data-restructuring policy. **Using multiple workers does not fix source race conditions.**
 
-## 14. `parallelStream()` và xử lý blocking I/O
+## 14. `parallelStream()` and Blocking I/O
 
-Một phép tính CPU-bound như biến đổi số học thuần có thể phù hợp với parallel stream sau khi đo hiệu năng. Ngược lại, **blocking I/O** hoặc việc gọi HTTP/database trong mỗi callback dễ tạo vấn đề:
+A CPU-bound computation such as pure arithmetic transformations can fit a parallel stream after measuring performance. Conversely, **blocking I/O** or calling HTTP/databases inside each callback easily creates issues:
 
-- Phần việc có thời gian chờ không đều, khó chia cân bằng.
-- Những worker dùng chung có thể bị chiếm khi chờ I/O.
-- Cần giới hạn đồng thời, timeout, retry và chính sách backpressure rõ ràng.
-- Khi có lỗi giữa nhiều phần việc, propagation/cancellation không tự biến thành mô hình orchestration đầy đủ.
-- Side effects như ghi database không tự idempotent chỉ nhờ dùng Stream.
+- Work units have uneven wait times, making balanced splitting difficult.
+- Shared workers can be occupied while waiting on I/O.
+- Explicit concurrency limits, timeouts, retries, and backpressure policies are needed.
+- When errors occur across multiple items, propagation/cancellation does not automatically become a full orchestration model.
+- Side effects such as database writes do not become idempotent merely by using a Stream.
 
-Ví dụ cần cân nhắc kỹ:
+An example requiring careful consideration:
 
 ```java
-// KHÔNG PHẢI LỰA CHỌN MẶC ĐỊNH TỐT CHO I/O:
+// NOT A GOOD DEFAULT FOR I/O:
 // urls.parallelStream()
 //     .map(url -> httpClient.fetch(url))
 //     .collect(Collectors.toList());
 ```
 
-Đoạn này mang tính khái niệm; `httpClient.fetch` là API giả định của ứng dụng, **không phải phương thức Java SE đã được định nghĩa**. Khi xử lý số lượng lớn request I/O, thường nên chọn cơ chế concurrency có **giới hạn tài nguyên và cancellation/timeout phù hợp** thay vì mặc nhiên dùng parallelStream.
+This snippet is conceptual; `httpClient.fetch` is a hypothetical application API, **not a defined Java SE method**. When handling large numbers of I/O requests, you should typically choose a concurrency mechanism with **appropriate resource bounds and cancellation/timeouts** instead of defaulting to `parallelStream`.
 
-Không cần áp dụng các API đã lỗi thời để xử lý song song. Mục tiêu là chọn cơ chế hiện đại có hợp đồng điều phối đúng với hệ thống, không phải thay mọi vòng lặp bằng một Stream.
+There is no need to adopt obsolete APIs for parallel processing. The goal is to choose a modern mechanism whose coordination contract fits the system, not to replace every loop with a Stream.
 
-## 15. Khi nào nên dùng `stream()`, khi nào cân nhắc `parallelStream()`?
+## 15. When to Use `stream()`, When to Consider `parallelStream()`?
 
-**Ưu tiên `stream()`** khi:
+**Prefer `stream()`** when:
 
-- Dữ liệu ít hoặc công việc trên mỗi phần tử rất nhanh.
-- Thứ tự xử lý có ý nghĩa, đặc biệt với side effects.
-- Pipeline có nhiều stage stateful hoặc chi phí duy trì thứ tự cao.
-- Workload có nhiều I/O/blocking hoặc phụ thuộc trạng thái dùng chung.
-- Muốn code đơn giản, dễ debug và có latency ổn định.
-- Chưa có đo đạc chứng minh parallel mang lại lợi ích.
+- Data is small or per-element work is very fast.
+- Processing order matters, especially with side effects.
+- The pipeline has many stateful stages or high order-maintenance cost.
+- The workload involves heavy I/O/blocking or depends on shared state.
+- You want simple, easy-to-debug code with stable latency.
+- Measurements have not yet proved parallel yields a benefit.
 
-**Cân nhắc `parallelStream()`** khi:
+**Consider `parallelStream()`** when:
 
-- Nguồn có nhiều phần tử và tách tốt.
-- Công việc CPU-bound tương đối nặng, độc lập và có thể chia cân bằng.
-- Callback stateless, non-interfering, thread-safe theo thiết kế.
-- Reduction/collector có hợp đồng hỗ trợ ghép kết quả.
-- Thứ tự không bị buộc chặt hoặc chi phí duy trì thứ tự chấp nhận được.
-- Có CPU rảnh và benchmark thực tế cho thấy throughput/latency cải thiện.
+- The source has many elements and splits well.
+- Per-element work is relatively heavy, CPU-bound, independent, and evenly splittable.
+- Callbacks are stateless, non-interfering, and thread-safe by design.
+- Reductions/collectors have contracts supporting result merging.
+- Ordering is not strictly constrained or order-maintenance cost is acceptable.
+- Spare CPU capacity exists and real benchmarks show improved throughput/latency.
 
-**Không dùng parallel như giải pháp che lỗi:** nếu sequential cho kết quả đúng nhưng parallel cho kết quả ngẫu nhiên, thường cần sửa shared mutable state, associativity hoặc ngữ nghĩa thứ tự; không phải chỉ tăng số thread.
+**Do not use parallel as a workaround to mask bugs:** if sequential gives the right result while parallel gives random results, you usually need to fix shared mutable state, associativity, or ordering semantics — not just add more threads.
 
-### 15.1. Benchmark đúng cách
+### 15.1. Benchmarking Properly
 
-So sánh thời gian trên **tập dữ liệu thực tế**, đo ít nhất:
+Compare timings on **realistic datasets**, ensuring at least:
 
-1. Pipeline sequential và parallel có **cùng ngữ nghĩa kết quả**.
-2. Dữ liệu có kích thước và phân bố đại diện.
-3. Runtime được warm-up; JIT/GC và nhiễu môi trường được tính đến.
-4. Có nhiều lần đo, thống kê trung vị/phân bố, không chọn một lần chạy ngẫu nhiên.
-5. Xem cả latency, CPU utilization, allocation và tác động lên những request khác.
-6. Không benchmark bằng `System.out.println` trong callback vì I/O và lock của console làm sai tương quan chi phí xử lý.
-7. Với công việc phức tạp, cân nhắc công cụ benchmark chuyên dụng cho JVM như **JMH**, thay vì tự so hai giá trị `System.nanoTime()` trong một lần chạy.
+1. Sequential and parallel pipelines have **the same result semantics**.
+2. Data has representative size and distribution.
+3. The runtime is warmed up; JIT/GC and environmental noise are accounted for.
+4. Multiple measurements are taken with median/distribution statistics, not picking a single random run.
+5. Latency, CPU utilization, allocation, and impact on other requests are also examined.
+6. Never benchmark with `System.out.println` inside callbacks because console I/O and locking distort processing-cost ratios.
+7. For complex workloads, consider a dedicated JVM benchmarking tool such as **JMH** instead of comparing two `System.nanoTime()` readings in a single run.
 
-JMH là công cụ benchmark phổ biến của hệ sinh thái OpenJDK, **không bắt buộc** để dùng Stream và không thay thế việc test correctness.
+JMH is a popular benchmarking tool in the OpenJDK ecosystem; it is **not required** to use Streams and does not replace correctness testing.
 
-## 16. Chương trình Java hoàn chỉnh: so sánh sequential và parallel
+## 16. Complete Java Program: Comparing Sequential and Parallel
 
-Tạo tệp **`CollectionStreamModesDemo.java`**. Chương trình sử dụng API Java 8-compatible, biên dịch/chạy trên JDK 17+ và **chỉ in kết quả có thứ tự xác định**, không in tên thread hoặc thứ tự callback có thể khác nhau.
+Create **`CollectionStreamModesDemo.java`**. The program uses Java 8-compatible APIs, compiles/runs on JDK 17+, and **only prints deterministically ordered results**, without printing thread names or callback orders that could vary.
 
 ```java
 import java.util.ArrayList;
@@ -802,14 +802,14 @@ public class CollectionStreamModesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CollectionStreamModesDemo.java
 java CollectionStreamModesDemo
 ```
 
-**Stdout dự kiến theo hợp đồng các Collection/Stream được dùng:**
+**Expected stdout per the contracts of the Collections/Streams used:**
 
 ```text
 Sequential mode: false
@@ -833,23 +833,23 @@ LinkedHashSet order: [A, B, C]
 Late binding: [x, y, z]
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `numbers.stream()` đặt mode sequential; `numbers.parallelStream()` đặt mode parallel. `isParallel()` quan sát mode, không đo số worker.
-2. Các phần tử chẵn trong List nguồn `[5,1,4,2,3,6]` là `4,2,6`. Sau `map(n -> n*n)`, cả hai pipeline tạo `[16,4,36]` theo encounter order.
-3. `reduce(0,Integer::sum)` cho cùng tổng 21 nhờ identity/associative operation phù hợp.
-4. `stream().parallel().sequential()` có mode cuối là sequential, nên `isParallel()` trả false.
-5. `forEachOrdered` in 5,1,4,2,3,6 theo encounter order của List dù pipeline ở mode parallel. **Không suy ra callback trước đó đã được chạy cùng thứ tự**.
-6. `findFirst` sau bộ lọc `n > 2` trả 5 vì 5 là phần tử đầu tiên đạt điều kiện trong List.
-7. `groupingBy`/`counting` đếm hai từ bắt đầu bằng a và ba từ bắt đầu bằng b; bọc Map kết quả bằng `TreeMap` khi in để có thứ tự key xác định.
-8. `LinkedHashSet` có encounter order theo thứ tự thêm A,B,C; collector `toList` của ordered stream giữ thứ tự đó.
-9. `ArrayList` nguồn được thêm `"z"` trước terminal, và pipeline lấy các phần tử của Collection hiện tại theo quy tắc late-binding phù hợp, nên có `[x,y,z]`.
+1. `numbers.stream()` sets sequential mode; `numbers.parallelStream()` sets parallel mode. `isParallel()` observes the mode, not the worker count.
+2. The even elements in source List `[5,1,4,2,3,6]` are `4,2,6`. After `map(n -> n*n)`, both pipelines produce `[16,4,36]` in encounter order.
+3. `reduce(0,Integer::sum)` gives the same sum 21 thanks to an appropriate identity and associative operation.
+4. `stream().parallel().sequential()` has sequential as its final mode, so `isParallel()` returns false.
+5. `forEachOrdered` prints 5,1,4,2,3,6 in the List's encounter order even though the pipeline is in parallel mode. **Do not infer that earlier callbacks ran in the same order**.
+6. `findFirst` after the filter `n > 2` returns 5 because 5 is the first element matching the condition in the List.
+7. `groupingBy`/`counting` counts two words starting with `a` and three words starting with `b`; wrapping the resulting Map in a `TreeMap` when printing ensures deterministic key order.
+8. `LinkedHashSet` has an encounter order matching the insertion order A,B,C; the `toList` collector on an ordered stream preserves that order.
+9. The source `ArrayList` has `"z"` added before the terminal operation, and the pipeline retrieves the Collection's current elements under the appropriate late-binding rules, yielding `[x,y,z]`.
 
-Chương trình cố ý **không in** thread ID, thứ tự `parallel forEach`, kết quả `findAny` hoặc thời gian thực thi, vì các giá trị đó không có một stdout bắt buộc cố định.
+The program intentionally **does not print** thread IDs, `parallel forEach` order, `findAny` results, or execution times, because those values do not have a fixed mandatory stdout.
 
-## 17. Một số tình huống ứng dụng
+## 17. Practical Application Scenarios
 
-### 17.1. Tạo báo cáo tổng hợp đơn giản
+### 17.1. Creating a Simple Summary Report
 
 ```java
 List<Integer> prices = Arrays.asList(10, 20, 30);
@@ -858,9 +858,9 @@ int total = prices.stream()
         .sum(); // 60
 ```
 
-Cách sequential đủ rõ và thường phù hợp với dữ liệu nhỏ.
+The sequential approach is clear enough and usually appropriate for small datasets.
 
-### 17.2. Tính toán số học trên số lượng lớn phần tử
+### 17.2. Arithmetic Computation Over a Large Number of Elements
 
 ```java
 long energy = largeNumbers.parallelStream()
@@ -868,24 +868,24 @@ long energy = largeNumbers.parallelStream()
         .sum();
 ```
 
-Ví dụ này là **đoạn minh họa trong ngữ cảnh `largeNumbers` là `Collection<Integer>` phù hợp**, không phải file chạy độc lập. Nếu cần tránh tràn số, phải kiểm tra phạm vi dữ liệu và dùng kiểu/thuật toán số học tương ứng; `long` không bảo đảm không overflow với mọi đầu vào. Chọn parallel chỉ sau khi benchmark.
+This example is an **illustrative snippet in a context where `largeNumbers` is an appropriate `Collection<Integer>`**, not a standalone runnable file. If overflow must be avoided, you must check the data range and use appropriate numeric types/algorithms; `long` does not guarantee freedom from overflow for all inputs. Choose parallel only after benchmarking.
 
-### 17.3. Xử lý nghiệp vụ cần thứ tự
+### 17.3. Business Processing That Requires Ordering
 
 ```java
 List<String> steps = Arrays.asList(
         "validate", "reserve", "charge");
 
-// Nếu mỗi bước có side effect bắt buộc theo thứ tự,
-// đừng dùng parallelStream().forEach(...).
+// If each step has mandatory ordered side effects,
+// do not use parallelStream().forEach(...).
 for (String step : steps) {
-    // Thực hiện bước nghiệp vụ có kiểm soát.
+    // Perform controlled business step.
 }
 ```
 
-Một quy trình phụ thuộc trạng thái trước–sau thường phù hợp với sequential code rõ ràng hơn là cố parallelize và hy vọng giữ thứ tự.
+A workflow with sequential state dependencies usually fits clear sequential code better than trying to parallelize and hoping order is preserved.
 
-### 17.4. Dữ liệu từ Map
+### 17.4. Data from a Map
 
 ```java
 Map<String, Integer> quantities = new java.util.HashMap<>();
@@ -897,60 +897,60 @@ int total = quantities.entrySet().stream()
         .sum(); // 5
 ```
 
-Dùng `entrySet()` khi cần cả key và value; `values()` nếu chỉ cần giá trị. Không gọi `Map.stream()` vì `Map` không triển khai `Collection`.
+Use `entrySet()` when you need both key and value; `values()` when you only need values. Do not call `Map.stream()` because `Map` does not implement `Collection`.
 
-## 18. Các lỗi phổ biến và cách sửa
+## 18. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “`parallelStream()` luôn nhanh hơn” | Splitting/scheduling/combining có overhead | Benchmark workload thật |
-| “Parallel luôn dùng đúng N thread” | Implementation/scheduler không hứa số thread | Không phụ thuộc thread count |
-| “Parallel là async” | Terminal thường hoàn tất trước khi trả kết quả | Dùng API async khi cần orchestration async |
-| “Parallel làm List thread-safe” | Nguồn/callback vẫn phải non-interfering | Không sửa List trong traversal |
-| “Dùng `ArrayList.add` trong parallel forEach là ổn” | Có data race | Dùng `collect` |
-| “Map có `stream()` trực tiếp” | Map không extends Collection | Dùng `entrySet`/`keySet`/`values` |
-| “Ordered result tức mapper gọi theo thứ tự” | Encounter order khác execution order | Không phụ thuộc callback scheduling |
-| “`forEach` giữ thứ tự trên parallel List” | `forEach` không hứa encounter order | Dùng `forEachOrdered` khi cần side effects có thứ tự |
-| “`unordered()` luôn tối ưu được” | Phụ thuộc pipeline và nguồn | Chỉ bỏ order khi nghiệp vụ cho phép |
-| “`findAny` là phần tử đầu” | Có thể chọn bất kỳ phần tử phù hợp | Dùng `findFirst` nếu cần đầu |
-| “`reduce` nào cũng parallel được” | Toán tử phải associative và identity đúng | Kiểm tra hợp đồng reduction |
-| “`count()` buộc chạy `peek`” | Có thể bỏ qua xử lý phần tử | Không dùng `peek` làm logic bắt buộc |
-| “Stream là collection copy” | Stream chỉ biểu diễn pipeline | Dùng terminal để materialize |
-| “Một Stream có thể chạy terminal nhiều lần” | Stream single-use | Tạo Stream mới từ Collection |
-| “`HashSet` giữ thứ tự như List” | HashSet không cam kết order | Chọn ordered source/sort nếu cần |
-| “Collector `toList()` luôn là ArrayList mutable” | Không có bảo đảm implementation cụ thể | Dùng `toCollection(ArrayList::new)` khi cần |
-| “Concurrency của source bảo vệ counter ngoài” | Thread safety của collection và callback khác nhau | Tránh shared mutable state |
-| “`stream()` luôn chụp snapshot” | Source có thể late-binding | Copy dữ liệu rõ ràng khi cần snapshot |
-| “Dữ liệu ít cũng nên parallel” | Overhead có thể lớn hơn work | Ưu tiên sequential |
-| “Parallel phù hợp mặc định cho HTTP/database” | Blocking và tài nguyên chung cần điều phối | Dùng concurrency có giới hạn/phù hợp |
+| "`parallelStream()` is always faster" | Splitting/scheduling/combining have overhead | Benchmark the real workload |
+| "Parallel always uses exactly N threads" | Implementation/scheduler does not promise thread count | Do not depend on thread count |
+| "Parallel is async" | Terminal operations typically finish before returning | Use async APIs when async orchestration is needed |
+| "Parallel makes List thread-safe" | Source/callbacks must still be non-interfering | Do not mutate List during traversal |
+| "Using `ArrayList.add` inside parallel forEach is fine" | Causes data races | Use `collect` |
+| "Map has `stream()` directly" | Map does not extend Collection | Use `entrySet`/`keySet`/`values` |
+| "Ordered result means mapper runs in order" | Encounter order differs from execution order | Do not rely on callback scheduling |
+| "`forEach` preserves order on a parallel List" | `forEach` does not promise encounter order | Use `forEachOrdered` when ordered side effects are needed |
+| "`unordered()` always optimizes" | Depends on pipeline and source | Drop ordering only when business logic permits |
+| "`findAny` is the first element" | Can pick any matching element | Use `findFirst` if the first is needed |
+| "Any `reduce` can be parallelized" | Operator must be associative with proper identity | Verify the reduction contract |
+| "`count()` forces `peek` to run" | Element processing may be elided | Do not put mandatory logic in `peek` |
+| "Stream is a collection copy" | Stream only represents a pipeline | Use a terminal operation to materialize |
+| "One Stream can run multiple terminal operations" | Stream is single-use | Create a new Stream from the Collection |
+| "`HashSet` preserves order like List" | HashSet does not commit to order | Choose an ordered source or sort if needed |
+| "Collector `toList()` is always a mutable ArrayList" | No specific implementation guarantee | Use `toCollection(ArrayList::new)` when needed |
+| "Source concurrency protects an external counter" | Collection thread safety and callback safety differ | Avoid shared mutable state |
+| "`stream()` always captures a snapshot" | Source may be late-binding | Copy data explicitly when a snapshot is needed |
+| "Small data should also be parallelized" | Overhead can exceed the work | Prefer sequential |
+| "Parallel is a good default for HTTP/database calls" | Blocking and shared resources need coordination | Use bounded/appropriate concurrency |
 
-## 19. Checklist trước khi chọn chế độ xử lý
+## 19. Checklist Before Choosing an Execution Mode
 
-1. Nguồn có thực sự là `Collection<E>` chưa? Với `Map` đã chọn đúng view?
-2. Collection có encounter order theo hợp đồng không? Thứ tự đó có quan trọng đối với kết quả?
-3. Pipeline chỉ chứa callbacks stateless/non-interfering chưa?
-4. Có shared mutable state hoặc thay đổi nguồn khi duyệt không? Nếu có, sửa thiết kế trước.
-5. Terminal có phép tổng hợp associative/identity đúng để parallelize không?
-6. Có cần short-circuit/ordered `limit`/`distinct`/`sorted` không? Chi phí parallel có thể lớn?
-7. Nguồn có thể chia thành các phần tương đối cân bằng nhờ `Spliterator` không?
-8. Công việc trên từng phần tử đủ nhiều để bù chi phí chia và ghép chưa?
-9. Có đủ CPU rảnh và không ảnh hưởng workload song song khác không?
-10. Có cần một **async job**, timeout, retry hoặc giới hạn I/O không? Parallel Stream không thay thế API orchestration.
-11. Có đang dựa vào thứ tự `forEach` hoặc `findAny` không? Nếu có, xác định yêu cầu order rõ.
-12. Có đang dùng `peek`/side effect để ghi dữ liệu nghiệp vụ không? Thay bằng collector/reduction.
-13. Có dùng đúng phiên bản Java không? `Collection.stream/parallelStream` có từ Java 8; `Stream.toList()` là Java 16+, nên ví dụ tương thích Java 8 sử dụng `Collectors.toList()`.
-14. Đã test sequential và parallel cho **cùng kết quả** trên các ca đầu vào phù hợp chưa?
-15. Đã benchmark có warm-up, nhiều lần đo và kích thước đại diện chưa?
-16. Có tạo Stream mới cho mỗi lượt duyệt thay vì reuse Stream đã tiêu thụ chưa?
-17. Nếu nguồn mutable, các thay đổi xảy ra trước hay **trong** terminal? Chính sách nhất quán của nguồn đã rõ chưa?
+1. Is the source actually a `Collection<E>`? For `Map`, did you pick the right view?
+2. Does the Collection have a contractual encounter order? Does that order matter to the result?
+3. Does the pipeline contain only stateless/non-interfering callbacks?
+4. Is there any shared mutable state or source mutation during traversal? If so, fix the design first.
+5. Does the terminal operation have an associative aggregation/proper identity to parallelize?
+6. Are there short-circuit/ordered `limit`/`distinct`/`sorted` stages? Could parallel costs be high?
+7. Can the source be split into relatively balanced parts via `Spliterator`?
+8. Is the per-element work heavy enough to offset splitting and combining costs?
+9. Are there enough free CPUs without hurting other concurrent workloads?
+10. Do you need an **async job**, timeouts, retries, or I/O bounds? Parallel Stream does not replace orchestration APIs.
+11. Are you relying on `forEach` order or `findAny`? If so, define ordering requirements explicitly.
+12. Are you using `peek`/side effects to write business data? Replace with a collector/reduction.
+13. Are you targeting the right Java version? `Collection.stream/parallelStream` are from Java 8; `Stream.toList()` is Java 16+, so Java 8-compatible examples use `Collectors.toList()`.
+14. Have you tested that sequential and parallel produce **the same result** on relevant inputs?
+15. Have you benchmarked with warm-up, multiple runs, and representative sizes?
+16. Are you creating a new Stream for each traversal instead of reusing a consumed Stream?
+17. If the source is mutable, do changes happen before or **during** the terminal operation? Is the source consistency policy clear?
 
-**Kết luận:** `Collection.stream()` là điểm bắt đầu mặc định cho một pipeline **sequential**, dễ hiểu và đủ hiệu quả trong nhiều tình huống. `Collection.parallelStream()` dùng cùng mô hình pipeline nhưng yêu cầu **parallel execution mode** để có thể khai thác việc chia công việc. Chúng không copy nguồn, không tự đồng bộ hóa dữ liệu, không sửa lỗi shared state và không hứa hiệu năng cao hơn. Viết đúng nghĩa phép tính trước, giữ callbacks thuần/non-interfering, hiểu encounter order và kiểm thử/benchmark — đó mới là cách sử dụng Stream từ Collection an toàn và hiệu quả trên Java hiện đại.
+**Conclusion:** `Collection.stream()` is the default starting point for a **sequential** pipeline, easy to understand and efficient enough in many situations. `Collection.parallelStream()` uses the same pipeline model but requests **parallel execution mode** to potentially leverage work splitting. Neither copies the source, automatically synchronizes data, fixes shared state bugs, nor guarantees higher performance. Get the computation semantics right first, keep callbacks pure/non-interfering, understand encounter order, and test/benchmark — that is the safe and effective way to use Streams from Collections in modern Java.
 
-## Tài liệu chuẩn
+## Standard References
 
-- Java SE 25 API, **`java.util.Collection`** — định nghĩa `stream()` và `parallelStream()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
-- Java SE 25, **`java.util.stream` package summary** — mô hình pipeline, mode sequential/parallel, nguồn, non-interference, side effects, reduction: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
-- Java SE 25 API, **`Stream`** — các intermediate/terminal operations và thứ tự: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
+- Java SE 25 API, **`java.util.Collection`** — definition of `stream()` and `parallelStream()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
+- Java SE 25, **`java.util.stream` package summary** — pipeline model, sequential/parallel modes, sources, non-interference, side effects, reduction: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+- Java SE 25 API, **`Stream`** — intermediate/terminal operations and ordering: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
 - Java SE 25 API, **`BaseStream`** — `isParallel()`, `parallel()`, `sequential()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html
-- Java SE 25 API, **`Spliterator`** — đặc tính nguồn và khả năng phân chia: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html
-- OpenJDK, **JMH — Java Microbenchmark Harness** (khi cần benchmark chuyên dụng): https://openjdk.org/projects/code-tools/jmh/
+- Java SE 25 API, **`Spliterator`** — source characteristics and splittability: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html
+- OpenJDK, **JMH — Java Microbenchmark Harness** (when dedicated benchmarking is needed): https://openjdk.org/projects/code-tools/jmh/

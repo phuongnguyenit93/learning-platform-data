@@ -1,87 +1,87 @@
-# Thử nghiệm nhanh API trong JShell rồi đưa vào chương trình kiểm chứng (Java 9+)
+# Rapid API Prototyping in JShell and Promoting It to a Verified Program (Java 9+)
 
-**JShell** là công cụ REPL (Read–Eval–Print Loop) của JDK, được đưa vào từ **Java 9**. Nó nhận một biểu thức, câu lệnh hoặc khai báo Java, biên dịch và thực thi ngay trong một phiên tương tác, rồi cho phép người học thay đổi cách gọi API mà chưa cần dựng cả dự án. Nhưng việc một vài câu lệnh chạy được trong JShell **không đồng nghĩa** hành vi đã được kiểm chứng, chương trình đã quản lý đầu vào đúng, hoặc thay đổi sau này sẽ không làm hỏng kết quả.
+**JShell** is the JDK's REPL (Read–Eval–Print Loop) tool introduced in **Java 9**. It takes a Java expression, statement, or declaration, compiles and evaluates it immediately in an interactive session, and lets learners experiment with API calls without scaffolding an entire project. However, getting a few lines to run in JShell **does not mean** the behavior is verified, inputs are validated properly, or future edits will not break results.
 
-Bài thực hành này xây một quy trình hoàn chỉnh:
+This practice builds a complete workflow:
 
-**Nêu kỳ vọng → thăm dò API trong JShell → tái hiện bằng script → tách thành phương thức Java có hợp đồng rõ ràng → viết kiểm tra tự động → biên dịch/chạy lại khi sửa → đưa vào quy trình phát triển.**
+**State expectations → explore the API in JShell → reproduce via script → extract into a Java method with a clear contract → write automated checks → recompile and re-run on edits → integrate into the development pipeline.**
 
-Ví dụ minh họa dùng **`List.of`, `Stream.takeWhile` và `Stream.dropWhile` (có từ Java 9)**, đồng thời dùng `var` (Java 10) và `Stream.toList()` (Java 16) để viết code gọn trên **JDK 17 trở lên**. Đây là bài thuộc nhóm **Thực hành tổng hợp**, nên trọng tâm là kỹ năng chuyển từ thử nhanh sang phần mềm có thể kiểm chứng, không chỉ ghi nhớ lệnh JShell. Các API và thực hành dưới đây vẫn còn áp dụng cho Java hiện đại.
+Examples use **`List.of`, `Stream.takeWhile`, and `Stream.dropWhile` (introduced in Java 9)** alongside `var` (Java 10) and `Stream.toList()` (Java 16) for concise code on **JDK 17 and newer**. Because this belongs to the **Integrated Practice** series, the focus is the skill of turning quick exploration into verifiable software rather than merely memorizing JShell commands. All APIs and practices shown remain applicable in modern Java.
 
-## 1. Khi nào JShell giúp ích và khi nào chưa đủ?
+## 1. When Does JShell Help, and When Is It Not Enough?
 
-Trong dự án thật, mỗi lần cần hiểu một API mới, ta có thể phải tạo class, viết phương thức `main`, sửa imports, biên dịch rồi chạy. JShell cho phép thử những giả thuyết nhỏ bằng vòng lặp ngắn:
+In real projects, understanding a new API can otherwise require creating a class, writing `main`, fixing imports, compiling, and running. JShell lets you test small hypotheses in a tight feedback loop:
 
 ```text
-Giả thuyết về API
+API hypothesis
     ↓
-Nhập một snippet trong JShell
+Enter a snippet in JShell
     ↓
-Đọc giá trị hoặc lỗi compiler/runtime
+Read the result or compiler/runtime error
     ↓
-Thử đầu vào/điều kiện khác
+Try different inputs or conditions
     ↓
-Giữ lại hành vi đã hiểu
+Keep the understood behavior
     ↓
-Đưa vào mã nguồn + test độc lập
+Promote into source code + standalone tests
 ```
 
-JShell hữu ích cho **khám phá chữ ký phương thức, thử biến đổi dữ liệu nhỏ, kiểm tra kiểu trả về, thao tác với Collections/Stream/Optional, và xây nguyên mẫu**. Nó không thay thế unit tests, build, kiểm tra tài nguyên, kiểm tra đồng thời, security review hoặc CI.
+JShell shines for **discovering method signatures, testing small data transformations, checking return types, experimenting with Collections/Stream/Optional, and prototyping**. It does not replace unit tests, builds, resource management checks, concurrency verification, security reviews, or CI.
 
-| Khía cạnh | JShell | Chương trình Java và test |
+| Aspect | JShell | Java Program and Tests |
 | --- | --- | --- |
-| Đơn vị làm việc | Một snippet/biểu thức/khai báo, được đánh giá ngay | Một hoặc nhiều file nguồn với package/class/method cụ thể |
-| Trạng thái | Phiên REPL giữ các biến và khai báo đã nhập, có thể thay đổi | Mỗi lần chạy `java` khởi tạo tiến trình và trạng thái theo mã nguồn |
-| Imports | Có sẵn một số startup imports, người dùng có thể thêm | Phải khai báo imports hoặc tên đầy đủ trong file |
-| Kiểm tra hành vi | Quan sát thủ công, dễ quên edge cases | Assertions/kiểm tra tự động, tái chạy được, báo lỗi khi sai |
-| Hệ quả lỗi | Snippet lỗi không nhất thiết ngăn ta nhập snippet sau | Build/test có thể thất bại và chặn phát hành |
-| Kết quả cần lưu | Kết luận và snippet có ý nghĩa, script khi cần | Code đã được kiểm tra, test và cấu hình build được quản lý phiên bản |
+| Unit of work | Individual snippet, expression, or declaration evaluated immediately | One or more source files with explicit packages, classes, and methods |
+| State | Interactive REPL retains mutable variables and declarations | Each `java` run initializes a fresh process and state from source code |
+| Imports | Includes default startup imports; users can add more | Must explicitly declare imports or fully qualified names in files |
+| Behavior checks | Manual observation; easy to miss edge cases | Automated assertions, repeatable runs, fails loudly on regressions |
+| Impact of errors | A failing snippet does not necessarily block subsequent snippets | Build or test failures halt the pipeline and block release |
+| Artifacts to keep | Findings, useful snippets, and reproducible scripts when needed | Version-controlled source code, tests, and build configuration |
 
-**Quy tắc:** dùng JShell để khám phá, **không lấy output cuối cùng của phiên tương tác làm bằng chứng duy nhất**. Hành vi cần bảo vệ phải trở thành bài kiểm tra có đầu vào và kết quả kỳ vọng xác định.
+**Rule:** use JShell to explore; **never treat the final output of an interactive session as sufficient proof**. Any behavior worth protecting must become an automated test with defined inputs and expected outputs.
 
-## 2. Bài toán thực hành: tìm khoảng độ trễ trước cảnh báo đầu tiên
+## 2. Practice Problem: Finding the Latency Prefix Before the First Alert
 
-Giả sử có log độ trễ (mili-giây) của các lần gọi API **theo thứ tự thời gian**:
+Suppose we have a chronological log of API call latencies (in milliseconds):
 
 ```text
 [85, 92, 180, 75]
 ```
 
-Chọn ngưỡng cảnh báo `150 ms`. Hai câu hỏi nghiệp vụ khác nhau:
+Choose an alert threshold of `150 ms`. Two distinct business questions arise:
 
-1. **Khoảng liên tiếp trước cảnh báo đầu tiên** có những độ trễ nào? Mong đợi `[85, 92]`; khi gặp `180` thì dừng, không nhận `75` ở phía sau.
-2. **Giá trị cảnh báo đầu tiên** là gì? Mong đợi `180`; nếu không có lần nào đạt ngưỡng, trả về không có kết quả (`Optional.empty()`).
+1. **What latencies occurred in the contiguous prefix before the first alert?** Expected: `[85, 92]`; stop upon encountering `180` without including the trailing `75`.
+2. **What was the first alert value?** Expected: `180`; if no reading reached the threshold, return no result (`Optional.empty()`).
 
-Dùng ca này để thử hai API Java 9:
+Use this scenario to exercise two Java 9 APIs:
 
-- `Stream.takeWhile(predicate)` giữ **tiền tố liên tiếp dài nhất** còn thỏa điều kiện trên **ordered stream**.
-- `Stream.dropWhile(predicate)` bỏ tiền tố liên tiếp còn thỏa điều kiện, giữ phần từ lần không thỏa đầu tiên trở đi.
-- `Stream.filter(predicate)` là phép lọc **mọi phần tử** thỏa điều kiện, **không** dừng ở cảnh báo đầu tiên.
+- `Stream.takeWhile(predicate)` keeps the **longest contiguous prefix** satisfying the predicate on an **ordered stream**.
+- `Stream.dropWhile(predicate)` discards the contiguous prefix satisfying the predicate, keeping everything from the first non-matching element onward.
+- `Stream.filter(predicate)` keeps **every element** matching the predicate, **without** stopping at the first alert.
 
-Ba lời gọi trông giống nhau nhưng có ngữ nghĩa rất khác. Với dữ liệu trong ví dụ:
+These three calls look similar yet carry completely different semantics. On the sample data:
 
-| Biểu thức | Kết quả | Ý nghĩa |
+| Expression | Result | Meaning |
 | --- | --- | --- |
-| `takeWhile(ms -> ms < 150)` | `[85, 92]` | Những lần đạt yêu cầu **trước** cảnh báo đầu tiên |
-| `dropWhile(ms -> ms < 150)` | `[180, 75]` | Phần còn lại bắt đầu tại cảnh báo đầu tiên |
-| `dropWhile(...).findFirst()` | `Optional[180]` | Cảnh báo đầu tiên, nếu có |
-| `filter(ms -> ms < 150)` | `[85, 92, 75]` | Mọi lần dưới ngưỡng trên toàn bộ log |
+| `takeWhile(ms -> ms < 150)` | `[85, 92]` | Compliant readings **before** the first alert |
+| `dropWhile(ms -> ms < 150)` | `[180, 75]` | Remainder starting at the first alert |
+| `dropWhile(...).findFirst()` | `Optional[180]` | The first alert, if any |
+| `filter(ms -> ms < 150)` | `[85, 92, 75]` | Every reading below threshold across the entire log |
 
-**Đừng đánh đồng prefix với filter.** Việc chọn `takeWhile` chỉ đúng nếu thứ tự có ý nghĩa và câu hỏi là “trước sự kiện đầu tiên”. Nếu bài toán là “tất cả lần đáp ứng SLA”, `filter` mới là lựa chọn.
+**Never equate a prefix with a filter.** Choosing `takeWhile` is only valid when order is meaningful and the question asks "up to the first event". If the question asks for "all calls meeting the SLA", `filter` is the right choice.
 
-Để triển khai chắc chắn, ta cũng đặt hợp đồng đầu vào:
+To make the implementation rock-solid, define the input contract explicitly:
 
-- Danh sách không được `null`.
-- Mỗi độ trễ phải là số nguyên **không âm**, không có phần tử `null`.
-- Ngưỡng phải là số nguyên **dương**.
-- Độ trễ **bằng** ngưỡng cũng được tính là cảnh báo: điều kiện nhanh là `ms < threshold`, không phải `ms <= threshold`.
-- Kết quả tiền tố là danh sách không chỉnh sửa được; method không thay đổi danh sách nguồn.
+- The list must not be `null`.
+- Every latency reading must be a **nonnegative** integer, with no `null` elements.
+- The threshold must be a **positive** integer.
+- A latency **equal to** the threshold counts as an alert: the fast condition is `ms < threshold`, not `ms <= threshold`.
+- The returned prefix list is unmodifiable; the method never mutates the source list.
 
-Đây là những điểm phải kiểm thử sau khi thăm dò thành công, thay vì chỉ thử dữ liệu “đẹp”.
+These are the exact invariants to verify after prototyping, rather than testing only "happy" sample inputs.
 
-## 3. Bắt đầu JShell và quan sát một API
+## 3. Starting JShell and Observing an API
 
-Kiểm tra đang dùng đúng JDK:
+Verify you are on the right JDK:
 
 ```bash
 java -version
@@ -89,13 +89,13 @@ javac -version
 jshell --version
 ```
 
-Chạy:
+Start the REPL:
 
 ```bash
 jshell
 ```
 
-Lời nhắc thường có dạng `jshell>`; phiên bản JDK, prompt và các dòng phản hồi khi khai báo biến có thể khác nhau. Tại lời nhắc, nhập lần lượt:
+The prompt usually looks like `jshell>`; exact prompts, JDK versions, and variable feedback lines vary. At the prompt, enter sequentially:
 
 ```java
 import java.util.*;
@@ -105,9 +105,9 @@ readings.stream().dropWhile(ms -> ms < 150).findFirst()
 readings.stream().filter(ms -> ms < 150).toList()
 ```
 
-Đoạn trên là **các snippet nhập trong JShell**, không phải file Java có `main`. Các biểu thức cuối **không cần dấu chấm phẩy** khi nhập tương tác; tuy nhiên khi chuyển sang Java source, hãy dùng cú pháp Java đầy đủ phù hợp với vị trí. JShell có thể hiển thị tên biến tạm như `$3`, `$4` tùy số snippet và startup environment; **không dựa vào tên/ID tự sinh đó trong test**.
+These are **JShell snippets**, not a Java file with `main`. Standalone expressions do **not need semicolons** interactively; when moving to Java source files, use full standard Java syntax. JShell may also display synthetic scratch variables like `$3` or `$4` depending on snippet count and startup environment; **never rely on auto-generated scratch variable names in tests**.
 
-Kết quả có ý nghĩa:
+Meaningful results:
 
 ```text
 [85, 92]
@@ -115,7 +115,7 @@ Optional[180]
 [85, 92, 75]
 ```
 
-Để tránh phụ thuộc định dạng phản hồi do JShell tự tạo, có thể in có nhãn:
+To avoid depending on JShell's automatic feedback formatting, print labeled lines:
 
 ```java
 System.out.println("prefix=" + readings.stream().takeWhile(ms -> ms < 150).toList());
@@ -123,34 +123,34 @@ System.out.println("firstAlert=" + readings.stream().dropWhile(ms -> ms < 150).f
 System.out.println("filtered=" + readings.stream().filter(ms -> ms < 150).toList());
 ```
 
-Khi đã thử xong, nhập `/exit` để thoát.
+Once finished exploring, type `/exit` to quit.
 
-### Lệnh điều khiển JShell khác với Java code
+### JShell control commands differ from Java code
 
-Những lệnh bắt đầu bằng `/` thuộc **công cụ JShell**, không phải Java:
+Commands starting with `/` belong to the **JShell tool**, not the Java language:
 
-| Lệnh | Dùng khi nào? |
+| Command | When to Use |
 | --- | --- |
-| `/help` hoặc `/help <command>` | Học cú pháp lệnh và cách cấu hình |
-| `/list` | Xem snippets trong phiên, giúp biết trạng thái đang có |
-| `/vars` | Xem các biến và giá trị hiện hành |
-| `/methods` | Xem các method đã khai báo |
-| `/types` | Xem class/interface/enum/record do phiên đang giữ |
-| `/edit <name>` | Mở editor chỉnh snippet (tùy môi trường) |
-| `/drop <name>` | Bỏ một khai báo/snippet đang hoạt động |
-| `/save snippets.jsh` | Lưu các snippets đang hoạt động ra script |
-| `/save -history session.jsh` | Lưu lịch sử trong phiên để nghiên cứu lại |
-| `/open snippets.jsh` | Đọc và thực thi script trong phiên |
-| `/reset` | Xóa trạng thái snippet để thử lại từ đầu |
-| `/exit` | Thoát JShell |
+| `/help` or `/help <command>` | Learn command syntax and configuration options |
+| `/list` | View active snippets in the session to see current state |
+| `/vars` | Inspect active variables and their current values |
+| `/methods` | List declared methods |
+| `/types` | View classes, interfaces, enums, or records defined in the session |
+| `/edit <name>` | Open an editor to modify a snippet (environment-dependent) |
+| `/drop <name>` | Delete an active declaration or snippet |
+| `/save snippets.jsh` | Save active snippets to a script file |
+| `/save -history session.jsh` | Save session history for later review |
+| `/open snippets.jsh` | Load and execute a script inside the session |
+| `/reset` | Clear session snippet state to start fresh |
+| `/exit` | Exit JShell |
 
-JShell cho phép khai báo biến và method từng phần; do vậy một snippet có thể **vô tình dùng lại khai báo cũ**. Trước khi xem một thử nghiệm là tái lập được, hãy tạo phiên sạch rồi chạy lại tất cả imports và các snippet liên quan. Dùng `/list` để phân biệt code thực sự đang được đánh giá với code chỉ có trong lịch sử.
+JShell permits incremental variable and method declarations, so a snippet can **accidentally reuse stale definitions**. Before treating an experiment as reproducible, start a clean session and replay all imports and relevant snippets. Use `/list` to distinguish active definitions from commands merely sitting in history.
 
-Một khác biệt cần nhớ: `/save` không phải “xuất class Java chạy được”. File `.jsh` là **script dành cho JShell**; muốn đóng gói thành ứng dụng, cần tổ chức lại thành class, method, imports, package và test phù hợp. Với script lưu từ phiên REPL, hãy kiểm tra các biến/phương thức tự sinh và phần phụ thuộc vào startup imports trước khi dùng lại.
+Another crucial distinction: `/save` does not "export a runnable Java class". A `.jsh` file is a **JShell script**; to ship an application, reorganize the code into proper classes, methods, imports, packages, and tests. When reviewing scripts saved from a REPL session, check for synthetic variables and implicit startup imports before reusing them.
 
-## 4. Đưa thử nghiệm thành script JShell tái lập được
+## 4. Turning Exploration into a Reproducible JShell Script
 
-Tạo thư mục `jshell-to-program`. Trong đó tạo tệp `explore.jsh` với **nội dung hoàn chỉnh** sau:
+Create directory `jshell-to-program`. Inside it, create `explore.jsh` with this **complete content**:
 
 ```java
 import java.util.*;
@@ -161,15 +161,15 @@ System.out.println("filtered=" + readings.stream().filter(ms -> ms < 150).toList
 /exit
 ```
 
-Khối này có ngôn ngữ `java` vì những dòng chính là Java snippets, nhưng **dòng `/exit` là lệnh JShell** chứ không phải cú pháp Java. File `.jsh` không được đưa cho `javac` để biên dịch như class. Nó cũng không phải một chương trình Java độc lập.
+This block uses `java` syntax highlighting because the main lines are Java snippets, yet **the `/exit` line is a JShell command**, not Java syntax. Never pass a `.jsh` file to `javac` as a class, and do not treat it as a standalone Java program.
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```bash
 jshell --feedback silent explore.jsh
 ```
 
-**Stdout thực tế của các lệnh in trong script** (đã thử trên OpenJDK 21):
+**Actual stdout from the print statements in the script** (verified on OpenJDK 21):
 
 ```text
 prefix=[85, 92]
@@ -177,32 +177,32 @@ firstAlert=180
 filtered=[85, 92, 75]
 ```
 
-Chế độ `--feedback silent` giảm phản hồi tự động của JShell, nhờ vậy kết quả có nhãn dễ đối chiếu. Script kết thúc bằng `/exit` để tool kết thúc khi chạy theo lô; nếu muốn dùng `/open explore.jsh` trong một phiên tương tác **mà không thoát**, hãy tạo bản script không có dòng `/exit`.
+`--feedback silent` suppresses JShell's prompt chatter so labeled results are clean to inspect. The script ends with `/exit` so the tool terminates in batch runs; if you want to `/open explore.jsh` inside an interactive session **without exiting**, create a variant without `/exit`.
 
-**Vì sao script hữu ích nhưng vẫn chưa phải automated test?** Nó cho thấy ba kết quả trên một bộ dữ liệu duy nhất, nhưng không tự định nghĩa rằng output sai sẽ khiến quá trình build thất bại. Nó cũng chưa kiểm tra danh sách rỗng, giá trị bằng ngưỡng, dữ liệu sai hoặc tính bất biến. Giai đoạn tiếp theo phải viết hợp đồng và test trong chương trình Java.
+**Why is a script helpful yet still not an automated test?** It demonstrates three results on one fixed input, without asserting anything that would fail a build on wrong output. Nor does it test empty lists, threshold boundaries, invalid inputs, or immutability. Next, we encode the contract and tests in Java.
 
-## 5. Chọn phiên bản Java chính xác trước khi chép code
+## 5. Verifying Exact Java Version Requirements Before Copying Code
 
-Dù JShell và các API cốt lõi có từ Java 9, không phải mọi cú pháp trong snippet đều được Java 9 hỗ trợ:
+Although JShell and the core APIs arrived in Java 9, not every construct in our snippet is supported on Java 9:
 
-| Thành phần | Phiên bản có từ | Vai trò trong ví dụ |
+| Feature | Available Since | Role in Example |
 | --- | --- | --- |
-| `jshell` | JDK 9 | REPL khám phá Java |
-| `List.of(...)` | Java 9 | Tạo danh sách có thứ tự, **không chỉnh sửa được**, không nhận null |
-| `Stream.takeWhile(...)` | Java 9 | Lấy tiền tố ordered stream thỏa điều kiện |
-| `Stream.dropWhile(...)` | Java 9 | Bỏ tiền tố ordered stream thỏa điều kiện |
-| `var` cho local variable | Java 10 | Để compiler suy luận kiểu local của `readings` |
-| `Stream.toList()` | Java 16 | Gom kết quả thành danh sách **unmodifiable** |
-| `Stream.findFirst()` | `Stream.findFirst()` từ Java 8 | Biểu diễn trường hợp tìm thấy/không tìm thấy |
-| `Objects.requireNonNull(...)` | Java 7 | Kiểm tra danh sách không null |
+| `jshell` | JDK 9 | Interactive Java REPL |
+| `List.of(...)` | Java 9 | Creates an ordered, **unmodifiable**, null-rejecting list |
+| `Stream.takeWhile(...)` | Java 9 | Takes matching prefix of an ordered stream |
+| `Stream.dropWhile(...)` | Java 9 | Drops matching prefix of an ordered stream |
+| `var` for local variables | Java 10 | Infers local variable type for `readings` |
+| `Stream.toList()` | Java 16 | Collects results into an **unmodifiable** list |
+| `Stream.findFirst()` | `Stream.findFirst()` since Java 8 | Represents found vs. absent alert |
+| `Objects.requireNonNull(...)` | Java 7 | Checks non-null list argument |
 
-Các tệp chương trình và test ở phần sau yêu cầu **Java 17+**, nên chúng không được quảng cáo là chạy bằng `--release 9`. Nếu dự án thực sự cần hỗ trợ runtime Java 9, phải loại bỏ cú pháp/API mới hơn và kiểm thử lại bằng build với `javac --release 9`; không chỉ thay chữ trong tài liệu.
+The program and tests below require **Java 17+**, so they must not be claimed compatible with `--release 9`. If a project truly targets Java 9 at runtime, remove post-Java-9 syntax/APIs and verify with `javac --release 9` rather than merely editing documentation notes.
 
-Cũng đừng nhầm `List.of` với `Arrays.asList` hay `new ArrayList`. `List.of` trả về danh sách không chỉnh sửa được và loại trừ null; `Stream.toList()` cũng trả danh sách không chỉnh sửa được. Nếu bài toán đòi danh sách mutable, chủ động tạo `new ArrayList<>(...)` thay vì gọi `add` vào một kết quả unmodifiable.
+Also avoid confusing `List.of` with `Arrays.asList` or `new ArrayList`. `List.of` creates an unmodifiable list that rejects `null`; `Stream.toList()` likewise returns an unmodifiable list. When callers need a mutable list, explicitly wrap with `new ArrayList<>(...)` instead of calling `add` on an unmodifiable result.
 
-## 6. Chuyển từ snippet sang API Java có hợp đồng
+## 6. Moving from Snippets to a Java API with a Clear Contract
 
-Lưu tệp **`ApiFromShell.java`** trong thư mục `jshell-to-program`, cùng cấp với `explore.jsh`. Toàn bộ code dưới đây là **chương trình biên dịch độc lập**, không phụ thuộc biến tạm của JShell:
+Save **`ApiFromShell.java`** inside `jshell-to-program` alongside `explore.jsh`. The code below is a **standalone compilable program** free of JShell scratch state:
 
 ```java
 import java.util.List;
@@ -247,30 +247,30 @@ public final class ApiFromShell {
 }
 ```
 
-Ở đây ta chuyển **một thao tác thử** thành **hai hàm có ý nghĩa và hợp đồng**:
+Here we transform **one exploratory snippet** into **two well-named functions with explicit contracts**:
 
-- `leadingFast(readings, threshold)` nhận dữ liệu và ngưỡng qua tham số, không lấy biến global từ JShell. Với `List.of(85,92,180,75)` và ngưỡng `150`, trả `[85,92]`.
-- `firstAlert(readings, threshold)` trả `Optional<Integer>` thay vì mã `-1` trong API. Khi không tìm thấy cảnh báo, `Optional.empty()` mô tả rõ trạng thái không có kết quả.
-- `validate` chịu trách nhiệm xử lý ranh giới dữ liệu, tránh đặt các kiểm tra lặp trong mọi caller. Số độ trễ âm bị từ chối thay vì âm thầm được xem là “nhanh”.
-- `main` chỉ là **demo chạy tay** để hiển thị kết quả. Logic thực sự có thể được gọi trực tiếp từ các test và từ chương trình khác.
+- `leadingFast(readings, threshold)` receives readings and threshold as parameters rather than reading a global JShell variable. Given `List.of(85,92,180,75)` and threshold `150`, it returns `[85,92]`.
+- `firstAlert(readings, threshold)` returns `Optional<Integer>` instead of a sentinel `-1` in the API. When no alert exists, `Optional.empty()` explicitly models absence.
+- `validate` centralizes boundary validation instead of scattering duplicate checks across callers. Negative latencies are rejected rather than silently treated as "fast".
+- `main` acts solely as a **manual demo** displaying sample output. The core methods are directly callable from tests and application code.
 
-Trong `main`, lời gọi `.orElse(-1)` chỉ dùng để in số dễ đọc trong demo; **không đổi** chữ ký `firstAlert` từ `Optional<Integer>` sang int. Nếu ứng dụng thật sử dụng `-1` như sentinel ở mọi nơi, nó có thể làm người dùng quên xử lý trường hợp không có dữ liệu.
+In `main`, `.orElse(-1)` only formats a readable demo integer; **do not** change `firstAlert`'s return type from `Optional<Integer>` to `int`. Returning a sentinel `-1` across a real codebase makes it easy for callers to overlook the missing-value case.
 
-### Tại sao `takeWhile` chứ không phải `filter`?
+### Why `takeWhile` instead of `filter`?
 
-Hãy đọc bằng ngôn ngữ miền:
+Read both in domain terms:
 
-- `takeWhile(ms -> ms < threshold)`: “lấy các lần đo vẫn đạt mục tiêu **cho đến ngay trước lỗi đầu tiên**”.
-- `filter(ms -> ms < threshold)`: “lấy **mọi** lần đo đạt mục tiêu trong toàn bộ lịch sử”.
-- `dropWhile(ms -> ms < threshold).findFirst()`: “bỏ các lần đạt mục tiêu ban đầu; trả về sự kiện đầu tiên không đạt”.
+- `takeWhile(ms -> ms < threshold)`: "keep readings still meeting the goal **up until just before the first failure**".
+- `filter(ms -> ms < threshold)`: "keep **every** reading meeting the goal across the entire history".
+- `dropWhile(ms -> ms < threshold).findFirst()`: "skip initially compliant readings; return the first non-compliant event".
 
-Sự khác biệt trở nên rõ khi sau một cảnh báo có một giá trị tốt như `75`. Nếu dữ liệu bị đưa vào `HashSet` hoặc nguồn stream **không ordered**, hợp đồng tiền tố không còn giống `List.stream()`; `takeWhile`/`dropWhile` trên unordered stream có semantics khác và có thể không cho kết quả bạn hình dung theo thời gian. **Đầu vào phải giữ encounter order**; ở đây dùng `List`.
+The contrast becomes obvious whenever a healthy value like `75` follows an alert. If inputs were stored in a `HashSet` or any **unordered stream**, the prefix contract no longer matches `List.stream()`; `takeWhile`/`dropWhile` on unordered streams have different semantics and will not yield chronological prefixes. **Inputs must preserve encounter order**; here we use `List`.
 
-Hai phép toán `takeWhile`/`dropWhile` trên **ordered parallel stream** cũng có thể tốn kém hơn do phải giữ thứ tự; khi bài toán là prefix theo thời gian, ưu tiên đầu vào có thứ tự rõ và pipeline sequential trừ khi có benchmark đủ mạnh.
+`takeWhile`/`dropWhile` on **ordered parallel streams** can also incur synchronization overhead to preserve encounter order; for chronological prefix checks, prefer ordered sources with sequential pipelines unless benchmarks justify parallelizing.
 
-## 7. Viết chương trình kiểm chứng tự động không cần thư viện ngoài
+## 7. Writing Automated Verification Without External Libraries
 
-Một ví dụ tốt không chỉ thử “happy path” rồi in `OK`. Tạo tệp thứ hai **`ApiFromShellTest.java`** cạnh `ApiFromShell.java`. Đây là một **test harness Java chạy độc lập**, dùng `AssertionError` khi kỳ vọng sai; có thể dùng ngay trên JDK 17+ mà không tải JUnit.
+A solid lab tests more than the happy path printing `OK`. Create a second file **`ApiFromShellTest.java`** beside `ApiFromShell.java`. This is a **standalone Java test harness** throwing `AssertionError` on mismatch; it runs out of the box on JDK 17+ without downloading JUnit.
 
 ```java
 import java.util.Arrays;
@@ -332,28 +332,28 @@ public final class ApiFromShellTest {
 }
 ```
 
-**Đây là 10 phép kiểm độc lập**, được chia theo mục tiêu:
+**These are 10 independent checks**, grouped by intent:
 
-| Nhóm | Phép thử | Bảo vệ điều gì? |
+| Category | Check | What It Protects |
 | --- | --- | --- |
-| Đường đi bình thường | Lấy prefix `[85,92]` | Dừng ở cảnh báo đầu tiên |
-| Đường đi bình thường | Lấy `Optional.of(180)` | Trả đúng sự kiện cảnh báo |
-| Cực biên | Danh sách rỗng | Không xảy ra lỗi khi không có dữ liệu |
-| Cực biên | Tất cả dưới ngưỡng | Kết quả cảnh báo là `Optional.empty()` |
-| Ranh giới | `150` bằng ngưỡng, prefix rỗng | Điều kiện là `<`, không phải `<=` |
-| Ranh giới | `150` bằng ngưỡng, cảnh báo là 150 | Điểm chạm ngưỡng tính là cảnh báo |
-| Input sai | Ngưỡng bằng 0 | Bị từ chối bằng `IllegalArgumentException` |
-| Input sai | Danh sách `null` | Bị từ chối bằng `NullPointerException` |
-| Input sai | Phần tử `null` | Không được xử lý như số đo hợp lệ |
-| Hợp đồng kết quả | Thử gọi `add(10)` vào list trả về | List của `Stream.toList()` không chỉnh sửa được |
+| Normal path | Prefix `[85,92]` | Stops at first alert |
+| Normal path | Returns `Optional.of(180)` | Returns exact alert event |
+| Edge case | Empty list | No failure when data is empty |
+| Edge case | All below threshold | Alert result is `Optional.empty()` |
+| Boundary | `150` equals threshold, empty prefix | Condition is `<`, not `<=` |
+| Boundary | `150` equals threshold, alert is 150 | Value at threshold counts as alert |
+| Invalid input | Zero threshold | Rejected via `IllegalArgumentException` |
+| Invalid input | `null` list | Rejected via `NullPointerException` |
+| Invalid input | `null` element | Rejected instead of treated as valid reading |
+| Return contract | Calling `add(10)` on returned list | List returned by `Stream.toList()` is unmodifiable |
 
-Các helper trong test dùng `Objects.equals` để so giá trị nội dung, **không dùng `==` để so hai danh sách**. `throwsType` kiểm tra exception **có đúng loại được kỳ vọng** hay không. Nếu test sai, `AssertionError` được ném ra, chương trình kết thúc với lỗi thay vì âm thầm in thành công.
+The test helpers compare values with `Objects.equals`, **never `==` on two lists**. `throwsType` checks that the exception **matches the expected type**. On any failure, `AssertionError` aborts execution with a non-zero exit status instead of silently reporting success.
 
-Sở dĩ import `Arrays` là để tạo đầu vào chứa `null` bằng `Arrays.asList(1, null)`. Không dùng `List.of(1, null)` cho tình huống đó vì **`List.of` tự ném `NullPointerException` ngay tại lúc xây danh sách**, tức là test chưa hề đi vào API cần kiểm tra.
+We import `Arrays` specifically to construct a list containing `null` via `Arrays.asList(1, null)`. We cannot use `List.of(1, null)` there because **`List.of` throws `NullPointerException` during list creation**, before the target API is even invoked.
 
-## 8. Biên dịch, chạy và đối chiếu stdout
+## 8. Compiling, Running, and Comparing Stdout
 
-Từ thư mục `jshell-to-program` chứa đủ ba tệp `explore.jsh`, `ApiFromShell.java` và `ApiFromShellTest.java`, chạy lần lượt:
+From `jshell-to-program` containing `explore.jsh`, `ApiFromShell.java`, and `ApiFromShellTest.java`, run:
 
 ```bash
 javac -encoding UTF-8 ApiFromShell.java ApiFromShellTest.java
@@ -361,7 +361,7 @@ java ApiFromShell
 java ApiFromShellTest
 ```
 
-**Stdout của `java ApiFromShell` (đã biên dịch/chạy trên OpenJDK 21):**
+**Stdout from `java ApiFromShell` (compiled and run on OpenJDK 21):**
 
 ```text
 prefix=[85, 92]
@@ -369,95 +369,95 @@ firstAlert=180
 filtered=[85, 92, 75]
 ```
 
-**Stdout của `java ApiFromShellTest`:**
+**Stdout from `java ApiFromShellTest`:**
 
 ```text
 testsPassed=10
 ```
 
-Cả ba kết quả trong JShell trùng với chương trình Java, nhưng điều mới và quan trọng nhất là **test xác nhận thêm các trường hợp biên, input sai và đặc tính của giá trị trả về**. Khi sửa method sau này, chạy lại tệp test để phát hiện thay đổi ngoài ý muốn.
+All three JShell findings match the Java program, and even more importantly, **the automated tests lock down edge cases, invalid inputs, and return-value guarantees**. Whenever you modify the methods later, re-run the test suite to catch unintended regressions.
 
-**Kiểm tra trạng thái thất bại:** nếu `javac` báo lỗi, không tiếp tục chạy class cũ rồi kết luận bản mới đã qua QA. Nên dùng build tool/CI có bước `compile → test` theo thứ tự và dừng khi bước trước thất bại. Với command shell có hỗ trợ, có thể nối bằng điều kiện `&&`; trên **Windows PowerShell 5.1**, chạy từng lệnh và kiểm tra `$LASTEXITCODE`, vì shell đó không có toán tử `&&` giống Bash hoặc PowerShell mới. Trong ứng dụng thật, Maven/Gradle hoặc CI cung cấp hành vi fail-fast rõ hơn.
+**Handling failure status:** if `javac` fails, never run stale `.class` files and assume the new edit passed QA. Configure your build tool or CI pipeline with ordered `compile → test` stages that halt on failure. In shells supporting it, chain with `&&`; in **Windows PowerShell 5.1**, run commands sequentially and inspect `$LASTEXITCODE`, since that shell lacks `&&` chaining found in Bash or newer PowerShell. In real projects, Maven, Gradle, or CI handles fail-fast execution cleanly.
 
-Trong ví dụ, các phép kiểm ném `AssertionError` **trực tiếp**, khác với câu lệnh Java `assert expression;`. `assert` thường bị tắt mặc định nếu chạy `java` mà không có `-ea`. Nếu dùng Java `assert`, phải chủ động bật assertions trong test runner; tránh viết test mà thực ra không chạy các assertion. Một framework hiện hành như **JUnit Jupiter** thường thuận tiện hơn cho CI, báo cáo từng test, fixtures và parameterized tests, nhưng phần thực hành này chỉ cần JDK chuẩn.
+Notice that our test harness throws `AssertionError` **directly**, unlike Java's `assert expression;` statement. `assert` is disabled by default unless `java` is invoked with `-ea`. When using `assert`, make sure assertions are explicitly enabled in your test runner so checks aren't skipped silently. Production frameworks like **JUnit Jupiter** add CI reporting, test fixtures, and parameterized tests, though this lab requires only the standard JDK.
 
-### Kiểm chứng test có khả năng bắt lỗi
+### Verifying that tests actually catch bugs
 
-Một kỹ thuật nhỏ nhưng hữu ích: **cố ý làm sai rồi hoàn tác** trong bản làm việc tạm thời. Chẳng hạn đổi điều kiện `ms < threshold` thành `ms <= threshold`, sau đó biên dịch và chạy test. Hai bài kiểm tra giá trị biên `150` phải thất bại. Đổi lại thành `<` rồi chạy test thêm lần nữa để khẳng định mọi kiểm tra đều PASS. Không commit thay đổi sai này.
+A helpful discipline: **introduce a temporary fault and revert it**. Change `ms < threshold` to `ms <= threshold`, recompile, and run the tests. Both boundary checks at `150` must fail. Restore `<`, re-run, and confirm all 10 checks pass again. Never commit the temporary fault.
 
-Tương tự, nếu vô tình đổi `takeWhile` thành `filter`, phép thử `[85,92,180,75]` sẽ phát hiện vì kết quả không còn là `[85,92]`. Đó là lý do chọn một bộ dữ liệu có **giá trị tốt sau cảnh báo** — nếu chỉ dùng dữ liệu `[85,92,180]` thì cả `filter` và `takeWhile` có thể cùng trả `[85,92]`, che giấu lỗi chọn API.
+Likewise, if `takeWhile` were accidentally replaced with `filter`, the `[85,92,180,75]` test immediately catches it because `[85,92,75]` does not equal `[85,92]`. That is why our sample intentionally places a **healthy value after the alert**—testing only `[85,92,180]` would let both `filter` and `takeWhile` return `[85,92]`, hiding the wrong API choice.
 
-## 9. Từ kết quả thử tay đến kiểm chứng có chất lượng
+## 9. From Manual Experiments to High-Quality Verification
 
-Áp dụng một checklist ngắn cho mỗi API mới:
+Apply this short checklist to every newly explored API:
 
-1. **Viết giả thuyết bằng ngôn ngữ nghiệp vụ.** Ví dụ “lấy độ trễ trước cảnh báo đầu tiên”, không chỉ “dùng stream”.
-2. **Tạo ví dụ nhỏ có thể hiểu bằng mắt.** Chọn cả một trường hợp phân biệt được hai API gần giống nhau.
-3. **Thử trong JShell.** Ghi nhận signature, giá trị, kiểu trả về và các điều kiện bất ngờ.
-4. **Thử ranh giới trong JShell.** Input rỗng, null, bằng ngưỡng, số âm, thứ tự thay đổi.
-5. **Chọn phiên bản JDK.** Xác định API có từ Java mấy; đừng dùng code Java 16 rồi tuyên bố phù hợp `--release 9`.
-6. **Đưa logic vào method có tên/hợp đồng rõ.** Tránh phụ thuộc biến tạm `$1`, global mutable session hoặc auto-imports.
-7. **Viết unit tests có expected result.** Kiểm tra thành công, không có kết quả, input sai và bảo vệ các semantics quan trọng.
-8. **Biên dịch và chạy từ môi trường sạch.** Dùng `javac`/build tool, chạy app và tests riêng; bảo đảm lỗi khiến quá trình không thành công.
-9. **Chạy lại trong CI.** Quản lý source/test và phiên bản dependency; không coi script REPL là regression suite duy nhất.
-10. **Lưu bài học về API gần code.** Với điều kiện khó nhầm như `takeWhile` khác `filter`, viết comment/Javadoc và test nêu rõ lý do.
+1. **State the hypothesis in domain terms.** E.g., "collect latencies prior to the first alert", not merely "use streams".
+2. **Design a minimal readable example.** Include a case that distinguishes closely related APIs.
+3. **Probe in JShell.** Observe signatures, values, return types, and edge behaviors.
+4. **Test boundaries in JShell.** Empty inputs, `null`, exact thresholds, negative numbers, altered ordering.
+5. **Confirm the JDK version.** Note which Java release introduced each API; never use Java 16 code while advertising `--release 9`.
+6. **Move logic into methods with clear names and contracts.** Eliminate `$1` scratch vars, mutable REPL state, and implicit imports.
+7. **Write unit tests with expected outputs.** Verify happy paths, absence, invalid inputs, and key semantic invariants.
+8. **Compile and run cleanly.** Use `javac` or your build tool, run app and tests separately, and fail fast on build errors.
+9. **Automate in CI.** Version-control sources, tests, and dependencies; never rely on REPL scripts as your regression suite.
+10. **Document subtle API choices near the code.** Where APIs are easily confused (such as `takeWhile` vs. `filter`), explain why in Javadoc/comments and tests.
 
-Mô hình này cũng áp dụng khi khám phá các API khác: `Map.of`, `Optional.stream()`, `Objects.requireNonNullElse`, `CompletableFuture` hoặc những kiểu dữ liệu trong Java library. Trước khi phát hành, luôn kiểm tra hành vi ở **JDK và dependency versions mà sản phẩm thực sự chạy**, không chỉ bản đang dùng trong REPL.
+This workflow applies equally when exploring `Map.of`, `Optional.stream()`, `Objects.requireNonNullElse`, `CompletableFuture`, or other JDK APIs. Prior to release, always test against the **actual JDK and dependency versions used in production**, not just your interactive REPL environment.
 
-## 10. Những lỗi dễ mắc khi dùng JShell và chuyển sang code thật
+## 10. Common Pitfalls When Using JShell and Moving to Production Code
 
-| Lỗi | Triệu chứng | Cách tránh |
+| Pitfall | Symptom | How to Avoid |
 | --- | --- | --- |
-| Nghĩ JShell là test suite | Chạy tay một trường hợp thành công nên tin API đúng | Viết assertions có đầu vào/expected kết quả và chạy tự động |
-| Dựa vào biến `$1` hoặc imports ngầm | Chép code sang file `.java` không biên dịch | Khai báo imports, kiểu, tên method và class đầy đủ |
-| Tái sử dụng state cũ | Snippet “chạy được” nhưng thực chất gọi method từ lần thử trước | `/list`, `/reset` hoặc khởi động JShell mới rồi tái chạy |
-| Nhầm `takeWhile` với `filter` | Nhận cả giá trị `75` sau cảnh báo `180` | Test dữ liệu có phần tử đạt ngưỡng **sau** phần tử vi phạm |
-| Dùng stream không có thứ tự | Prefix kết quả không có ý nghĩa theo thời gian | Dùng ordered source như `List`; nêu hợp đồng thứ tự |
-| Dùng `>=` thay cho `>`, hoặc `<=` thay `<` | Sai tại giá trị đúng bằng ngưỡng | Thêm test dữ liệu `150` |
-| Dùng `List.of(null)` để test hàm xử lý null | Lỗi xảy ra ngay trước khi gọi API | Tạo dữ liệu null bằng collection cho phép null |
-| Gọi `add` trên kết quả `Stream.toList()` | `UnsupportedOperationException` | Chọn hợp đồng immutable hoặc tạo bản `ArrayList` |
-| Nghĩ `var` và `Stream.toList()` đã có từ Java 9 | `javac --release 9` báo lỗi | Phân biệt version của từng feature, yêu cầu JDK 17+ cho bài mẫu |
-| Dùng `/open` trên script có `/exit` | Phiên tương tác đóng ngay sau khi chạy script | Bỏ `/exit` trong script dành cho `/open`; giữ trong script chạy batch |
-| Quên `-encoding UTF-8` | Một số môi trường đọc sai source có dấu | Đồng nhất encoding khi lưu và biên dịch |
-| Chạy file `.jsh` bằng `javac` | Báo lỗi syntax ở các lệnh JShell | Chạy script bằng `jshell`, code production bằng `javac` |
-| `javac` lỗi nhưng vẫn chạy class cũ | Output giống cũ, khiến tưởng bản mới đã PASS | Dừng khi compile lỗi và dùng output directory/build sạch |
-| Dùng `assert` nhưng không bật `-ea` | Các điều kiện test không được thực thi | Dùng framework test hoặc kiểm tra/throw tường minh |
-| Chỉ nhìn stdout mà không nhìn exit code | Tool có thể đã in lỗi ở stderr và thất bại | Xem cả stderr, exit code và tình trạng test runner |
-| Dán mã chứa token, password, dữ liệu thật vào REPL | Lịch sử/script có thể lưu dữ liệu nhạy cảm | Dùng dữ liệu giả, không lưu secrets trong lịch sử/script |
+| Treating JShell as a test suite | One manual run worked, so assuming the API is covered | Write repeatable assertions with explicit inputs and expected outputs |
+| Relying on `$1` scratch vars or implicit imports | Pasted code fails to compile in `.java` files | Declare full imports, types, method signatures, and classes |
+| Reusing stale REPL state | Snippet "works" only by calling an old leftover method | Use `/list`, `/reset`, or a clean JShell session to re-verify |
+| Confusing `takeWhile` with `filter` | Trailing `75` leaks in after alert `180` | Test datasets containing matching values **after** a failing element |
+| Using unordered streams for prefixes | Prefix output lacks chronological meaning | Require ordered sources like `List` and document the ordering contract |
+| Using `>=` instead of `>`, or `<=` instead of `<` | Off-by-one bug right at the threshold | Add an exact-boundary test (`150`) |
+| Using `List.of(null)` to test null-element handling | Fails during list construction before calling your API | Build inputs using a null-tolerant collection like `Arrays.asList` |
+| Calling `add` on `Stream.toList()` results | `UnsupportedOperationException` | Enforce an unmodifiable contract or copy into `ArrayList` |
+| Assuming `var` and `Stream.toList()` came from Java 9 | `javac --release 9` fails compilation | Track per-feature Java versions; require JDK 17+ for this sample |
+| Using `/open` on a script containing `/exit` | Interactive session closes right after running the script | Omit `/exit` in scripts meant for `/open`; keep it for batch scripts |
+| Omitting `-encoding UTF-8` | Non-ASCII text gets misread on some platforms | Match encoding between editor saves and compiler flags |
+| Passing a `.jsh` file to `javac` | Syntax errors on `/` JShell commands | Run `.jsh` scripts with `jshell`, production code with `javac` |
+| Running stale classes after `javac` fails | Old output prints, creating false confidence | Stop immediately on compile errors and use clean output directories |
+| Using `assert` without `-ea` | Assertions are skipped at runtime | Use explicit throws or a test framework |
+| Checking only stdout without exit code | Tool wrote errors to stderr and exited non-zero | Check stderr, exit codes, and test runner status |
+| Pasting tokens, passwords, or real data into REPL | History/scripts may persist sensitive data | Use synthetic dummy data; never store secrets in REPL history/scripts |
 
-**Bảo vệ dữ liệu trong REPL:** JShell là môi trường thực thi Java thực sự, không phải sandbox bảo mật cho đoạn mã không tin cậy. Một snippet có thể truy cập file, mạng và API của JVM trong phạm vi quyền tiến trình. Không chạy code lạ chỉ vì nó ngắn; không thử với dữ liệu production hoặc secret nếu không có quyền/quy trình bảo vệ phù hợp. Khi thao tác với API có side effects (ghi file, database, gửi HTTP), tạo dữ liệu giả, mock hoặc môi trường thử được kiểm soát.
+**Protecting data in the REPL:** JShell runs real Java code inside a normal JVM process—it is not a security sandbox for untrusted snippets. Any snippet can access files, networks, and JVM APIs within process permissions. Do not run untrusted snippets just because they are short, and avoid testing against production data or secrets without proper authorization and safeguards. When exercising APIs with side effects (file writes, databases, HTTP calls), use synthetic test data, mocks, or isolated sandboxes.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-**Bài 1 — Giới hạn khác.** Trong JShell thử `[30, 70, 100]` với ngưỡng `100`; đoán kết quả trước khi chạy.  
-**Đáp án gợi ý:** `leadingFast = [30,70]`; `firstAlert = Optional[100]` vì đạt ngưỡng cũng là cảnh báo.
+**Exercise 1 — Another boundary.** In JShell, test `[30, 70, 100]` with threshold `100`; predict the outcome before running.  
+**Suggested answer:** `leadingFast = [30,70]`; `firstAlert = Optional[100]` because hitting the threshold counts as an alert.
 
-**Bài 2 — Tất cả tốt.** Dùng `List.of(10, 20, 30)`, ngưỡng `100`.  
-**Đáp án:** prefix có cả ba phần tử; cảnh báo là `Optional.empty()`. Hãy thêm test kiểm tra cả hai method.
+**Exercise 2 — All healthy readings.** Use `List.of(10, 20, 30)` with threshold `100`.  
+**Answer:** prefix contains all three items; alert is `Optional.empty()`. Add automated tests for both methods.
 
-**Bài 3 — Viết nhầm hàm.** Đổi `takeWhile` sang `filter`, chạy test.  
-**Đáp án:** test prefix với sample `[85,92,180,75]` thất bại vì filter giữ `75`.
+**Exercise 3 — Wrong stream operator.** Temporarily swap `takeWhile` for `filter` and run the tests.  
+**Answer:** the `[85,92,180,75]` prefix test fails because `filter` retains `75`.
 
-**Bài 4 — Tách phần kiểm tra đầu vào.** Thêm test cho số âm `List.of(10, -2, 5)`.  
-**Đáp án:** API hiện có phải ném `IllegalArgumentException`. Đừng thử tạo dữ liệu âm rồi cho đó là hợp lệ; theo hợp đồng đây là input lỗi.
+**Exercise 4 — Input validation.** Add a test with negative input `List.of(10, -2, 5)`.  
+**Answer:** the current API must throw `IllegalArgumentException`. Never treat negative latency as valid test data; per contract it is invalid input.
 
-**Bài 5 — Tránh mã kết quả sentinel.** Tại sao API `firstAlert` trả `Optional<Integer>` chứ không trả `-1`?  
-**Đáp án:** `Optional.empty()` diễn đạt rõ “không tìm thấy”; caller phải quyết định cách xử lý tình huống đó. `-1` chỉ được dùng tại ranh giới hiển thị demo, không phải hợp đồng dữ liệu của method.
+**Exercise 5 — Avoiding sentinel return codes.** Why does `firstAlert` return `Optional<Integer>` instead of `-1`?  
+**Answer:** `Optional.empty()` explicitly signals "not found", forcing callers to handle absence. `-1` is used solely at the demo display boundary, never as the method's data contract.
 
-**Bài 6 — Phiên bản Java.** Có thể biên dịch nguyên văn bộ ví dụ bằng Java 9 không?  
-**Đáp án:** Không. `var` xuất hiện ở Java 10, `Stream.toList()` ở Java 16. Bộ ví dụ dùng Java 17+ dù phần JShell và ba API cốt lõi xuất hiện từ Java 9.
+**Exercise 6 — Java version compatibility.** Can the exact sample programs compile targeting Java 9?  
+**Answer:** No. `var` arrived in Java 10 and `Stream.toList()` in Java 16. The code requires Java 17+, even though JShell and the three core APIs (`List.of`, `takeWhile`, `dropWhile`) debuted in Java 9.
 
-**Bài 7 — Tự động hóa.** Bổ sung một bước trong build để chạy `java ApiFromShellTest` sau compile, kiểm tra exit code và thất bại nếu test fail.  
-**Đáp án gợi ý:** dùng task/phases của công cụ build hoặc CI, không chỉ xem thủ công rằng terminal có in chữ “passed”.
+**Exercise 7 — Build automation.** Add a build step executing `java ApiFromShellTest` after compilation, checking the exit code and failing the build on test failure.  
+**Suggested answer:** use build-tool phases/tasks or CI steps rather than visually checking whether the terminal printed "passed".
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Oracle JDK 25 — Introduction to JShell](https://docs.oracle.com/en/java/javase/25/jshell/introduction-jshell.html): JShell là REPL từ Java 9, mục đích và cách khởi động.
-- [Oracle JDK 25 — JShell Scripts](https://docs.oracle.com/en/java/javase/25/jshell/scripts.html): tạo, lưu, `/open` và chạy các file `.jsh`.
-- [Oracle JDK 25 — The jshell Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jshell.html): các tùy chọn chạy, phản hồi, startup scripts và commands.
-- [Oracle JDK 25 — Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `takeWhile`, `dropWhile`, `filter`, `findFirst` và `toList`.
-- [Oracle JDK 25 — List API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.of`, thứ tự, tính bất biến và xử lý null.
-- [Oracle JDK 25 — Optional API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): biểu diễn giá trị có thể vắng mặt, `orElse` và `isPresent`.
-- [Dev.java — JShell Tool](https://dev.java/learn/jshell-tool/): hướng dẫn thực hành công cụ JShell trong workflow Java hiện đại.
+- [Oracle JDK 25 — Introduction to JShell](https://docs.oracle.com/en/java/javase/25/jshell/introduction-jshell.html): JShell as Java 9's REPL, purpose, and startup.
+- [Oracle JDK 25 — JShell Scripts](https://docs.oracle.com/en/java/javase/25/jshell/scripts.html): creating, saving, `/open`, and executing `.jsh` files.
+- [Oracle JDK 25 — The jshell Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jshell.html): execution options, feedback modes, startup scripts, and commands.
+- [Oracle JDK 25 — Stream API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `takeWhile`, `dropWhile`, `filter`, `findFirst`, and `toList`.
+- [Oracle JDK 25 — List API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): `List.of`, ordering, immutability, and null handling.
+- [Oracle JDK 25 — Optional API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): modeling optional results, `orElse`, and `isPresent`.
+- [Dev.java — JShell Tool](https://dev.java/learn/jshell-tool/): practical guide to JShell in modern Java workflows.
 
-**Ghi nhớ:** JShell trả lời “API này có thể vận hành thế nào trên một ví dụ nhỏ?”; một chương trình Java có test trả lời “hành vi nào chúng ta cam kết và có thể xác minh lại sau mỗi thay đổi?”. Bước quan trọng nhất không phải copy snippet thành công, mà là **chuyển phát hiện từ REPL thành hợp đồng, xử lý đầu vào và kiểm chứng tự động tái lập được**.
+**Key takeaway:** JShell answers "how might this API behave on a small example?", whereas a Java program with tests answers "what behavior do we commit to and re-verify after every change?". The vital step is not copying a working snippet, but **turning REPL discoveries into clear contracts, input validation, and repeatable automated checks**.

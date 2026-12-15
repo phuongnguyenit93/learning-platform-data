@@ -1,32 +1,32 @@
-# `var` trong thân phương thức, hàm tạo và khối khởi tạo (Java 10+)
+# `var` in Method Bodies, Constructors, and Initializer Blocks (Java 10+)
 
-## Mục tiêu
+## Goal
 
-Trong Java, `var` giúp trình biên dịch **suy luận kiểu của biến cục bộ từ biểu thức khởi tạo**. Tính năng Local-Variable Type Inference được giới thiệu ở Java 10 và vẫn được hỗ trợ trong các phiên bản Java hiện đại. Nó giúp giảm phần khai báo kiểu lặp lại, nhưng **không biến Java thành ngôn ngữ có kiểu động**.
+In Java, `var` enables the compiler to **infer the type of a local variable from its initializer expression**. Local-Variable Type Inference was introduced in Java 10 and remains supported in modern Java versions. It reduces repetitive type declarations, yet it **does not turn Java into a dynamically typed language**.
 
-Bài này tập trung vào ba vị trí đặt câu lệnh khai báo biến cục bộ hợp lệ:
+This lesson focuses on three valid locations for local variable declaration statements:
 
-1. **Trong thân phương thức**: phương thức thường, phương thức `static`, `main` và các khối lệnh lồng trong chúng.
-2. **Trong thân hàm tạo (constructor)**: biến dùng tạm để kiểm tra, chuẩn hóa và chuyển đổi đầu vào trước khi gán vào field.
-3. **Trong khối khởi tạo của lớp**: khối khởi tạo đối tượng `{ ... }` và khối khởi tạo tĩnh `static { ... }`.
+1. **Inside method bodies**: instance methods, `static` methods, `main`, and nested blocks within them.
+2. **Inside constructor bodies**: temporary variables used to validate, normalize, and convert inputs before assigning them to fields.
+3. **Inside class initializer blocks**: instance initializer blocks `{ ... }` and static initializer blocks `static { ... }`.
 
-Điểm chung: `var` xuất hiện **bên trong một khối lệnh thực thi**, khai báo một **biến cục bộ**. Không thể thay kiểu khai báo của field, tham số phương thức/hàm tạo hay kiểu trả về bằng `var`.
+Common ground: `var` appears **inside an executable block**, declaring a **local variable**. You cannot replace the declared type of a field, a method/constructor parameter, or a return type with `var`.
 
-## 1. Hiểu chính xác `var` suy luận điều gì
+## 1. Understanding Precisely What `var` Infers
 
-So sánh hai câu lệnh tương đương về kiểu:
+Compare these two type-equivalent statements:
 
 ```java
-String greeting = "Xin chào";
-var message = "Xin chào"; // compiler suy luận String
+String greeting = "Hello";
+var message = "Hello"; // compiler infers String
 ```
 
-`message` có kiểu **`String` cố định ngay lúc biên dịch**. Sau đó `message = "Hello";` hợp lệ, nhưng `message = 42;` là lỗi biên dịch. Trình biên dịch dựa vào **kiểu của biểu thức khởi tạo ngay tại câu khai báo**, không quan sát các phép gán ở những dòng phía sau.
+`message` has a **fixed `String` type at compile time**. Subsequently, `message = "Hi";` is valid, whereas `message = 42;` is a compile-time error. The compiler relies on **the type of the initializer expression right at the declaration**, without looking at assignments on later lines.
 
-Một số ví dụ:
+Several examples:
 
 ```java
-var attempts = 3;                  // int (kiểu nguyên thủy)
+var attempts = 3;                  // int (primitive type)
 var ratio = 0.5;                   // double
 var title = "Java";                // String
 var tags = java.util.List.of("a", "b"); // List<String>
@@ -34,13 +34,13 @@ var sample = new int[] {1, 2, 3}; // int[]
 final var timeoutSeconds = 30;    // final int
 ```
 
-`var` **không tự đồng nghĩa với `final`** và không thay đổi khả năng sửa nội dung của đối tượng. `final var timeoutSeconds` chỉ chặn việc gán lại biến; với biến tham chiếu tới một đối tượng mutable, `final` vẫn không đóng băng trạng thái đối tượng ấy.
+`var` **does not automatically imply `final`** and does not alter the mutability of an object's contents. `final var timeoutSeconds` only prevents reassigning the variable; for a variable referencing a mutable object, `final` still does not freeze that object's state.
 
-Điểm cần nhớ: đây là tính năng của **ngôn ngữ và compiler**; không có một kiểu runtime tên `var` được tạo ra cho biến. Khi đọc mã, có thể thay chữ `var` bằng kiểu được suy luận để hiểu các phép gán và lời gọi phương thức có hợp lệ hay không.
+Key takeaway: this is a **language and compiler** feature; no runtime type named `var` is created for the variable. When reading code, you can mentally substitute `var` with the inferred type to determine whether assignments and method calls are valid.
 
-## 2. Trong thân phương thức: xử lý dữ liệu ngắn gọn, vẫn kiểm tra kiểu tĩnh
+## 2. Inside Method Bodies: Concise Data Processing with Static Type Checking Intact
 
-`var` hợp lệ với biến cục bộ có biểu thức khởi tạo trong thân phương thức instance hoặc `static`:
+`var` is valid for local variables with an initializer expression inside instance or `static` method bodies:
 
 ```java
 import java.util.Locale;
@@ -56,13 +56,13 @@ public class LabelFormatter {
 }
 ```
 
-Ở đây `String` và `int` được xác định tại thời điểm biên dịch. Biến `trimmed`, `normalized` và `length` chỉ có phạm vi sử dụng trong phương thức `format`, từ câu khai báo đến hết khối phù hợp. Chúng **không phải field** và không trở thành thuộc tính của đối tượng `LabelFormatter` sau khi phương thức kết thúc.
+Here, `String` and `int` are determined at compile time. The variables `trimmed`, `normalized`, and `length` are scoped strictly to the `format` method, from their declaration to the end of the enclosing block. They are **not fields** and do not become properties of the `LabelFormatter` object after the method returns.
 
-Cũng có thể khai báo `var` trong các khối lệnh lồng bên trong phương thức:
+You can also declare `var` inside nested blocks within a method:
 
 ```java
 void printUppercase(java.util.List<String> words) {
-    for (var word : words) { // kiểu của phần tử: String
+    for (var word : words) { // element type: String
         var upper = word.toUpperCase(java.util.Locale.ROOT);
         System.out.println(upper);
     }
@@ -72,19 +72,19 @@ void printUppercase(java.util.List<String> words) {
     }
 
     if (!words.isEmpty()) {
-        var first = words.get(0); // String; chỉ trong khối if
+        var first = words.get(0); // String; only inside the if block
         System.out.println("First: " + first);
     }
 }
 ```
 
-Đây là **đoạn phương thức minh họa để đặt trong một class**, không phải tệp Java tự chạy. `var word` trong `for-each` suy luận từ kiểu phần tử của `words`; nó không có `= initializer` riêng ở phần khai báo, vì nguồn duyệt cung cấp kiểu. `var index = 0` trong vòng `for` thường suy luận `int` từ `0`. Biến `first` không còn trong phạm vi sau dấu `}` của khối `if`.
+This is an **illustrative method snippet meant to be placed inside a class**, not a standalone runnable Java file. `var word` in the `for-each` loop infers its type from the element type of `words`; it has no separate `= initializer` in the declaration because the iteration source supplies the type. `var index = 0` in a standard `for` loop infers `int` from `0`. The variable `first` is no longer in scope after the closing `}` of the `if` block.
 
-Ngoài ra, trong phương thức, cú pháp khai báo tài nguyên `try (var resource = ...)` cũng dùng suy luận kiểu cục bộ (chẳng hạn biến reader tạo bởi `Files.newBufferedReader(...)`); tài nguyên vẫn phải đáp ứng các quy tắc của `try-with-resources`. Đây là những vị trí **bổ sung cho biến cục bộ trong thân phương thức**, không phải một khả năng khai báo field mới.
+Additionally, inside a method, the `try (var resource = ...)` resource declaration syntax also uses local type inference (for instance, a reader variable created by `Files.newBufferedReader(...)`); the resource must still satisfy `try-with-resources` rules. These are **additional locations for local variables inside method bodies**, not a new capability for declaring fields.
 
-## 3. Trong thân hàm tạo: biến tạm để chuẩn hóa đầu vào
+## 3. Inside Constructor Bodies: Temporary Variables to Normalize Input
 
-Tham số constructor có kiểu khai báo rõ ràng, nhưng biến tạo **bên trong thân constructor** có thể dùng `var`:
+Constructor parameters must have explicit types, whereas variables created **inside the constructor body** can use `var`:
 
 ```java
 import java.util.List;
@@ -113,51 +113,51 @@ public final class LessonConfig {
 }
 ```
 
-Đây là một class độc lập có thể biên dịch, nhưng không có `main` nên không tự chạy qua lệnh `java LessonConfig`. Phần quan trọng nằm ở sự tách biệt giữa:
+This is a standalone compilable class, though it lacks `main` so it cannot be executed directly via `java LessonConfig`. The key lies in the distinction between:
 
-- **Field** `name`, `topics`: bắt buộc khai báo kiểu rõ ràng, tồn tại như trạng thái của object.
-- **Tham số** `String rawName`: phải có kiểu rõ ràng trong khai báo constructor.
-- **Biến cục bộ** `cleaned`, `normalized`, `selectedTopics`: được `var` suy luận kiểu trong thân constructor và chỉ phục vụ quá trình khởi tạo.
+- **Fields** `name`, `topics`: must be declared with explicit types and persist as object state.
+- **Parameter** `String rawName`: must have an explicit type in the constructor declaration.
+- **Local variables** `cleaned`, `normalized`, `selectedTopics`: have their types inferred by `var` inside the constructor body and serve only the initialization process.
 
-`this.name = normalized;` là phép gán từ một biến cục bộ vào field, không biến biến `normalized` thành field. Khi constructor kết thúc, field `name` và `topics` còn thuộc về object; các biến cục bộ không còn trong phạm vi.
+`this.name = normalized;` is an assignment from a local variable to a field; it does not turn `normalized` into a field. Once the constructor finishes, the fields `name` and `topics` remain part of the object, while the local variables go out of scope.
 
-Thực tế, constructor thường là nơi tốt để dùng `var` cho các kết quả rõ kiểu như `trim()`, `toLowerCase(...)`, thao tác parse và việc tạo collection. Với biểu thức trả về kiểu khó đoán hoặc có ý nghĩa API quan trọng, nên cân nhắc ghi kiểu cụ thể để mã dễ đọc.
+In practice, constructors are often a good place to use `var` for results with obvious types such as `trim()`, `toLowerCase(...)`, parsing operations, and collection creation. For expressions returning hard-to-guess types or carrying significant API meaning, consider writing the explicit type for readability.
 
-## 4. Trong khối khởi tạo: phân biệt `static { }` và `{ }`
+## 4. Inside Initializer Blocks: Distinguishing `static { }` and `{ }`
 
-Trong thân một class, Java có **hai loại initializer block**. Cả hai đều chứa các câu lệnh thực thi và có thể khai báo biến cục bộ bằng `var`.
+Inside a class body, Java supports **two kinds of initializer blocks**. Both contain executable statements and can declare local variables using `var`.
 
-### 4.1. Khối tĩnh `static { ... }`
+### 4.1. Static Block `static { ... }`
 
 ```java
 public class Limits {
     private static final int MAX_ITEMS;
 
     static {
-        var base = 2;   // int, biến cục bộ của static block
+        var base = 2;   // int, local variable of the static block
         var extra = 1;  // int
         MAX_ITEMS = base + extra;
     }
 }
 ```
 
-Khối `static` chạy khi lớp được khởi tạo theo quy tắc của JVM, thường trước khi lớp được sử dụng tích cực lần đầu. Nó không chạy lại mỗi lần tạo object mới. `base` và `extra` chỉ dùng trong khối tĩnh; `MAX_ITEMS` mới là **field static** tồn tại để các phương thức khác sử dụng.
+A `static` block runs when the class is initialized according to JVM rules, typically before the class is first actively used. It does not run again each time a new object is created. `base` and `extra` are used only inside the static block; `MAX_ITEMS` is the **`static` field** that persists for other methods to use.
 
-Vì đang ở ngữ cảnh `static`, mã trong khối này không thể dùng `this` hoặc trực tiếp truy cập field instance không thông qua đối tượng. `var` không thay đổi quy tắc ấy.
+Because this is a `static` context, code inside this block cannot use `this` or directly access instance fields without an object reference. `var` does not change that rule.
 
-### 4.2. Khối khởi tạo đối tượng `{ ... }`
+### 4.2. Instance Initializer Block `{ ... }`
 
 ```java
 public class DisplaySettings {
     private String prefix;
 
     {
-        var fallback = "Course"; // String, biến cục bộ
-        prefix = fallback;       // gán vào instance field
+        var fallback = "Course"; // String, local variable
+        prefix = fallback;       // assign to instance field
     }
 
     public DisplaySettings() {
-        // Khối khởi tạo instance chạy trước thân constructor này.
+        // The instance initializer block runs before this constructor body.
     }
 
     public String prefix() {
@@ -166,35 +166,35 @@ public class DisplaySettings {
 }
 ```
 
-Khối không có chữ `static` là **instance initializer**. Nó được thực hiện khi mỗi đối tượng được tạo, trong giai đoạn khởi tạo instance trước phần thân constructor tương ứng. Nó thường dùng để chia sẻ một phần logic khởi tạo giữa nhiều constructor, nhưng với trường hợp đơn giản, gán ngay tại khai báo field hoặc khởi tạo trong constructor thường dễ hiểu hơn.
+A block without the `static` keyword is an **instance initializer**. It executes whenever an object is created, during instance initialization prior to the corresponding constructor body. It is typically used to share initialization logic across multiple constructors, though in simple cases assigning directly at the field declaration or initializing inside constructors is usually easier to understand.
 
-Các điểm quan trọng về thứ tự:
+Important ordering points:
 
-1. Việc khởi tạo class (bao gồm các field/khối `static` tương ứng) xảy ra theo quy tắc class initialization; không phụ thuộc vào mỗi lần gọi constructor.
-2. Khi tạo instance, quá trình khởi tạo của superclass được xử lý trước các field initializer và instance initializer của chính class này.
-3. Các field initializer và instance initializer của class được thực hiện theo **thứ tự xuất hiện trong mã nguồn**, trước phần thân constructor của class.
-4. Biến `var fallback` chỉ có phạm vi trong instance initializer; field `prefix` mới còn tồn tại sau khi khối kết thúc.
+1. Class initialization (including the corresponding `static` fields/blocks) occurs according to class initialization rules, independent of each constructor call.
+2. When creating an instance, superclass initialization is handled before this class's own field initializers and instance initializers.
+3. Field initializers and instance initializers of the class execute in **source order**, before the class's constructor body.
+4. The variable `var fallback` is scoped only to the instance initializer; the field `prefix` is what persists after the block finishes.
 
-Không được nhầm:
+Do not confuse them:
 
 ```java
 class Example {
-    // var count = 1;    // SAI: khai báo field bằng var
-    int count = 1;       // ĐÚNG: kiểu field tường minh
+    // var count = 1;    // WRONG: field declaration using var
+    int count = 1;       // RIGHT: explicit field type
 
     static {
-        var local = 1;   // ĐÚNG: biến cục bộ trong static block
+        var local = 1;   // RIGHT: local variable in static block
     }
 
     {
-        var local = 2;   // ĐÚNG: biến cục bộ trong instance block
+        var local = 2;   // RIGHT: local variable in instance block
     }
 }
 ```
 
-## 5. Ví dụ hoàn chỉnh: cả ba vị trí trong cùng một chương trình
+## 5. Complete Example: All Three Locations in One Program
 
-Tạo tệp tên **`VarScopeDemo.java`** với nội dung sau; mã dùng API và cú pháp phù hợp từ Java 10, đồng thời chạy được trên Java 17+:
+Create a file named **`VarScopeDemo.java`** with the following content; the code uses APIs and syntax valid since Java 10 and runs on Java 17+ as well:
 
 ```java
 import java.util.List;
@@ -203,7 +203,7 @@ import java.util.Locale;
 public final class VarScopeDemo {
     private static final int MAX_ITEMS;
 
-    // Khối khởi tạo tĩnh: local var, chạy khi class khởi tạo.
+    // Static initializer block: local var, runs when the class is initialized.
     static {
         var base = 2;
         var extra = 1;
@@ -213,19 +213,19 @@ public final class VarScopeDemo {
     private String prefix;
     private final List<String> tags;
 
-    // Khối khởi tạo instance: local var, chạy khi tạo từng object.
+    // Instance initializer block: local var, runs when each object is created.
     {
         var defaultPrefix = "Course";
         prefix = defaultPrefix;
     }
 
-    // Thân constructor: local var để chuẩn hóa dữ liệu đầu vào.
+    // Constructor body: local var to normalize input data.
     public VarScopeDemo(String raw) {
         var normalized = raw.trim().toLowerCase(Locale.ROOT);
         tags = List.of(normalized, "java");
     }
 
-    // Thân phương thức: local var lưu kết quả trung gian.
+    // Method body: local var storing intermediate results.
     public String describe() {
         var joined = String.join(", ", tags);
         var description = prefix + ": " + joined + " | max=" + MAX_ITEMS;
@@ -243,193 +243,193 @@ public final class VarScopeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 10 VarScopeDemo.java
 java VarScopeDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 Course: var, java | max=3
 count=3
 ```
 
-Giải thích theo tiến trình:
+Step-by-step explanation:
 
-- Khi khởi tạo class `VarScopeDemo`, khối `static` dùng hai biến cục bộ kiểu `int` để tính `MAX_ITEMS = 3`. Field `MAX_ITEMS` có kiểu tường minh `int`.
-- Khi `new VarScopeDemo("  VAR  ")` tạo instance, instance initializer gán `prefix = "Course"`. Sau đó constructor chuẩn hóa đối số thành `"var"` và gán field `tags` thành `["var", "java"]`.
-- Trong `describe()`, `joined` và `description` được suy luận là `String`, rồi trả về thông điệp.
-- Trong `main()`, `example` được suy luận là `VarScopeDemo`, `count` là `int`. Dòng `count++` hợp lệ vì `var` không mặc định làm biến `final`.
+- When the `VarScopeDemo` class initializes, the `static` block uses two local `int` variables to compute `MAX_ITEMS = 3`. The field `MAX_ITEMS` has the explicit type `int`.
+- When `new VarScopeDemo("  VAR  ")` creates an instance, the instance initializer sets `prefix = "Course"`. Then the constructor normalizes the argument to `"var"` and assigns the `tags` field to `["var", "java"]`.
+- Inside `describe()`, `joined` and `description` are inferred as `String`, and the message is returned.
+- Inside `main()`, `example` is inferred as `VarScopeDemo`, and `count` as `int`. The line `count++` is valid because `var` does not make a variable `final` by default.
 
-Lưu ý: ví dụ cố ý dùng đủ ba vị trí để minh họa. Trong ứng dụng thực tế, khối `static` hoặc instance initializer chỉ nên tồn tại khi có lý do thiết kế rõ ràng; `var` tự nó **không tạo ra nhu cầu dùng initializer block**.
+Note: this example intentionally uses all three locations for illustration. In real applications, `static` or instance initializer blocks should only exist when there is a clear design reason; `var` itself **does not create a need for initializer blocks**.
 
-## 6. Ranh giới cú pháp: cái gì hợp lệ, cái gì bị compiler từ chối?
+## 6. Syntax Boundaries: What Is Valid vs. Rejected by the Compiler?
 
-| Vị trí khai báo | Dùng `var`? | Lý do |
+| Declaration Location | Use `var`? | Reason |
 | --- | --- | --- |
-| Biến trong phương thức thường/`static`/`main` | Có | Biến cục bộ, có dữ liệu để suy luận kiểu. |
-| Biến trong constructor | Có | Biến cục bộ nằm trong thân constructor. |
-| Biến trong `static { ... }` | Có | Biến cục bộ của static initializer. |
-| Biến trong `{ ... }` của instance | Có | Biến cục bộ của instance initializer. |
-| Biến đếm trong `for`, phần tử trong `for-each` | Có | Cả hai là biến cục bộ với ngữ cảnh suy luận kiểu phù hợp. |
-| Biến tài nguyên khai báo trong `try-with-resources` | Có | Kiểu được suy luận từ biểu thức tạo tài nguyên. |
-| Instance field hoặc `static` field | Không | Field là thành viên class, cần kiểu khai báo. |
-| Tham số phương thức và tham số constructor | Không | Chữ ký phương thức/constructor cần kiểu rõ ràng. |
-| Kiểu trả về của phương thức | Không | Không được suy luận return type của phương thức bằng `var`. |
+| Variable in instance/`static`/`main` method | Yes | Local variable with data available to infer its type. |
+| Variable in constructor | Yes | Local variable inside the constructor body. |
+| Variable in `static { ... }` | Yes | Local variable of the static initializer. |
+| Variable in instance `{ ... }` | Yes | Local variable of the instance initializer. |
+| Counter in `for`, element in `for-each` | Yes | Both are local variables with a suitable type inference context. |
+| Resource variable declared in `try-with-resources` | Yes | Type is inferred from the resource-creation expression. |
+| Instance field or `static` field | No | Fields are class members and require declared types. |
+| Method parameters and constructor parameters | No | Method/constructor signatures require explicit types. |
+| Method return type | No | Method return types cannot be inferred with `var`. |
 
-Đoạn sau **cố ý minh họa cú pháp không hợp lệ, không phải tệp để biên dịch**:
+The following snippet **intentionally demonstrates invalid syntax and is not a compilable file**:
 
 ```java
 class InvalidLocations {
-    // var name = "Java";                   // SAI: var không dành cho field
-    // InvalidLocations(var input) {}        // SAI: tham số constructor
-    // void setName(var input) {}            // SAI: tham số phương thức
-    // var getName() { return "Java"; }      // SAI: kiểu trả về
+    // var name = "Java";                   // WRONG: var is not for fields
+    // InvalidLocations(var input) {}        // WRONG: constructor parameter
+    // void setName(var input) {}            // WRONG: method parameter
+    // var getName() { return "Java"; }      // WRONG: return type
 
     InvalidLocations(String input) {
-        var name = input.trim();            // ĐÚNG: biến trong constructor
+        var name = input.trim();            // RIGHT: variable in constructor
     }
 
     void run() {
-        var count = 1;                      // ĐÚNG: biến trong method
+        var count = 1;                      // RIGHT: variable in method
     }
 }
 ```
 
-**Ngoại lệ khác phiên bản:** từ Java 11, `var` còn được phép trong cú pháp **tham số lambda kiểu suy luận** theo JEP 323, ví dụ `(var left, var right) -> left + right` khi có target functional interface phù hợp. Điều này **không** làm `var` hợp lệ trong danh sách tham số khai báo của phương thức hoặc constructor, và không thuộc tính năng nguyên bản của Java 10. Phần cốt lõi của bài này vẫn là biến cục bộ trong các khối thực thi.
+**Cross-version exception:** starting in Java 11, `var` is also allowed in **inferred-type lambda parameters** per JEP 323, such as `(var left, var right) -> left + right` when a suitable target functional interface exists. This does **not** make `var` valid in method or constructor parameter lists, and it is not part of the original Java 10 feature. The core focus of this lesson remains local variables inside executable blocks.
 
-## 7. Quy tắc khởi tạo và các lỗi cú pháp dễ mắc
+## 7. Initialization Rules and Common Syntax Errors
 
-Trong một câu khai báo biến cục bộ thông thường, `var` cần biểu thức khởi tạo đủ để compiler xác định kiểu **ngay tại chỗ**:
+In a standard local variable declaration statement, `var` needs an initializer expression sufficient for the compiler to determine the type **on the spot**:
 
 ```java
-var score = 10;                     // ĐÚNG: int
-var words = new String[] {"a", "b"}; // ĐÚNG: String[]
-var label = (String) null;          // HỢP LỆ về kiểu, nhưng ít khi cần thiết
+var score = 10;                     // RIGHT: int
+var words = new String[] {"a", "b"}; // RIGHT: String[]
+var label = (String) null;          // TYPE-VALID, though rarely necessary
 
-// Các dòng dưới đều SAI nếu bỏ dấu //:
-// var pending;                      // Không có initializer để suy luận kiểu.
-// var unknown = null;               // null thuần túy không xác định được kiểu.
-// var values = {"a", "b"};           // Array initializer cần target type.
-// var a = 1, b = 2;                 // var không dùng để khai báo nhiều biến một câu.
-// var transform = x -> x + 1;       // Lambda chưa có target functional interface.
-// var ref = String::valueOf;        // Method reference cũng cần target type.
+// All lines below are WRONG if uncommented:
+// var pending;                      // No initializer to infer type from.
+// var unknown = null;               // Plain null cannot determine a type.
+// var values = {"a", "b"};           // Array initializer requires a target type.
+// var a = 1, b = 2;                 // var cannot declare multiple variables in one statement.
+// var transform = x -> x + 1;       // Lambda lacks a target functional interface.
+// var ref = String::valueOf;        // Method reference also requires a target type.
 ```
 
-Nếu cần lambda/method reference, hãy khai báo functional interface rõ kiểu:
+If you need a lambda or method reference, declare an explicitly typed functional interface:
 
 ```java
 java.util.function.Function<String, Integer> length = String::length;
 ```
 
-Nếu dữ liệu có thể `null`, hãy quyết định kiểu một cách tường minh và xử lý null theo hợp đồng của API. `var label = (String) null` có thể biên dịch nhưng không phải chiến lược khởi tạo tốt cho biến tạm; khi cần biến chưa có giá trị, khai báo kiểu tường minh giúp ý định rõ hơn.
+If a value can be `null`, choose the type explicitly and handle null according to the API contract. `var label = (String) null` compiles, but it is not a good initialization strategy for a temporary variable; when you need an uninitialized or nullable variable, an explicit type declaration communicates intent more clearly.
 
-**Chú ý phân biệt với `for-each`:** `for (var element : elements)` là cú pháp hợp lệ dù không có dấu `=`, vì iterable/array ở vế phải dấu `:` cung cấp kiểu phần tử. Nó không phải một `var element;` đứng độc lập.
+**Note the distinction with `for-each`:** `for (var element : elements)` is valid syntax even without `=`, because the iterable/array on the right-hand side of `:` supplies the element type. It is not a standalone `var element;`.
 
-## 8. Suy luận kiểu từ initializer: các bẫy có ảnh hưởng đến thiết kế mã
+## 8. Type Inference from Initializers: Pitfalls Affecting Code Design
 
-### 8.1. Kiểu của biến không biến đổi theo lần gán sau
+### 8.1. A Variable's Type Does Not Change on Later Assignments
 
 ```java
 var total = 1; // int
-total = 2;     // ĐÚNG
+total = 2;     // RIGHT
 
-// total = 2.5;  // SAI: double không gán trực tiếp vào int.
-// total = "2";  // SAI: String không phải int.
+// total = 2.5;  // WRONG: double cannot be assigned directly to int.
+// total = "2";  // WRONG: String is not an int.
 ```
 
-Compiler suy luận `int` ngay khi thấy literal `1`. Nếu bài toán thật sự cần `double`, viết `var total = 1.0;` hoặc `double total = 1;`. Đừng trông chờ compiler đổi kiểu vì phép gán về sau.
+The compiler infers `int` as soon as it sees the literal `1`. If the problem actually requires `double`, write `var total = 1.0;` or `double total = 1;`. Do not expect the compiler to change the type based on subsequent assignments.
 
-### 8.2. `var` có thể suy luận implementation cụ thể thay cho interface
+### 8.2. `var` Can Infer a Concrete Implementation Instead of an Interface
 
 ```java
 var names = new java.util.ArrayList<String>(); // ArrayList<String>
 java.util.List<String> otherNames = new java.util.ArrayList<>();
 ```
 
-Trong câu thứ nhất, kiểu khai báo là `ArrayList<String>`, **không tự được nâng thành `List<String>`**. Khi cần biểu thị rõ hợp đồng interface trong mã, khai báo `List<String>` hoặc `Collection<String>` đôi khi tốt hơn, kể cả khi dài hơn.
+In the first statement, the declared type is `ArrayList<String>`; it is **not automatically widened to `List<String>`**. When you want to clearly express an interface contract in code, declaring `List<String>` or `Collection<String>` is sometimes better, even if it is longer.
 
-### 8.3. `var` kết hợp với diamond `<>` có thể làm mất kiểu phần tử mong muốn
+### 8.3. Combining `var` with Diamond `<>` Can Lose the Desired Element Type
 
 ```java
 var mixed = new java.util.ArrayList<>(); // ArrayList<Object>
 mixed.add("java");
-mixed.add(42);                            // Hợp lệ: Object
+mixed.add(42);                            // Valid: Object
 
 var names = new java.util.ArrayList<String>(); // ArrayList<String>
 names.add("java");
-// names.add(42);                         // SAI: không phải String
+// names.add(42);                         // WRONG: not a String
 ```
 
-Với `new ArrayList<>()` không có kiểu đích cụ thể ở bên trái, compiler có thể suy luận tham số kiểu là `Object`. Nếu cần `List<String>`, nên ghi kiểu phần tử ở constructor như ví dụ, hoặc giữ kiểu tường minh bên trái:
+With `new ArrayList<>()` and no specific target type on the left, the compiler may infer the type argument as `Object`. If you need a `List<String>`, specify the element type in the constructor as shown, or keep an explicit type on the left-hand side:
 
 ```java
 java.util.List<String> names = new java.util.ArrayList<>();
 ```
 
-Đây là một trong những trường hợp **ghi thêm kiểu làm API nội bộ an toàn và dễ hiểu hơn**. Không xem `var` là lựa chọn bắt buộc cho mọi local variable.
+This is one of the cases where **writing the extra type makes the internal API safer and clearer**. Do not treat `var` as mandatory for every local variable.
 
-### 8.4. Dữ liệu đầu vào và sự rõ ràng quan trọng hơn tiết kiệm ký tự
+### 8.4. Input Data and Clarity Matter More Than Saving Keystrokes
 
 ```java
-var result = service.fetch(id); // Nếu không biết fetch trả về gì, khó đọc.
-UserProfile profile = service.fetch(id); // Nêu hợp đồng rõ hơn.
+var result = service.fetch(id); // Hard to read if you do not know what fetch returns.
+UserProfile profile = service.fetch(id); // States the contract more clearly.
 ```
 
-Hai dòng trên chỉ minh họa cách trình bày trong một ứng dụng **giả định đã định nghĩa `service`, `id` và `UserProfile`**; không phải chương trình Java độc lập. Có thể dùng `var` khi biểu thức khởi tạo tự thể hiện kiểu, ví dụ `var user = new UserProfile(...);`; khi cần biết kiểu mà phải lục tìm API khác, khai báo tường minh thường giúp người bảo trì hơn.
+The two lines above merely illustrate code presentation within an application **assuming `service`, `id`, and `UserProfile` are already defined**; they are not a standalone Java program. You can use `var` when the initializer makes the type self-evident, such as `var user = new UserProfile(...);`; when knowing the type requires digging into another API, an explicit declaration generally helps maintainers more.
 
-## 9. Phạm vi (scope), vòng đời và luồng khởi tạo
+## 9. Scope, Lifetime, and Initialization Flow
 
-Cùng một chữ `var` nhưng vòng đời của biến vẫn tuân theo **vị trí khai báo**:
+Despite using the same `var` keyword, a variable's lifetime still follows **its declaration location**:
 
-- **Trong method:** biến tồn tại về mặt phạm vi trong khối tương ứng và chỉ dùng khi phương thức đang thực thi. Sau khi return, không thể truy cập biến đó từ nơi gọi.
-- **Trong constructor:** biến được dùng trong quá trình tạo object; các giá trị cần giữ lại phải được gán vào field hoặc đưa vào một đối tượng được lưu trữ.
-- **Trong `static initializer`:** biến chỉ có phạm vi trong khối `static { }`. Khối được thực hiện khi class được khởi tạo; field static được gán trong khối mới có thể được dùng ở nơi khác.
-- **Trong instance initializer:** biến chỉ có phạm vi trong khối `{ }`. Khối chạy cho từng instance trước thân constructor; field instance được cập nhật trong khối là trạng thái của đối tượng.
-- **Trong `if`/`for`/`try` lồng nhau:** các biến cục bộ tuân theo phạm vi block, vòng lặp và try-resource tương ứng; không thể dùng ngoài phạm vi ấy.
+- **In a method:** the variable is in scope within its enclosing block and exists only while the method is executing. After returning, the caller cannot access that variable.
+- **In a constructor:** the variable is used during object creation; values that must persist have to be assigned to fields or stored in a retained object.
+- **In a `static` initializer:** the variable is scoped only to the `static { }` block. The block executes when the class initializes; only static fields assigned inside the block can be used elsewhere.
+- **In an instance initializer:** the variable is scoped only to the `{ }` block. The block runs for each instance before the constructor body; instance fields updated in the block form the object's state.
+- **In nested `if`/`for`/`try`:** local variables follow their respective block, loop, and try-resource scopes and cannot be accessed outside those scopes.
 
-Không nên cố biến `var` thành field để chia sẻ một biến local giữa các phương thức. Nếu cần giữ trạng thái, thiết kế field có kiểu tường minh; nếu chỉ cần giá trị tính toán ngắn hạn, dùng local variable đúng vị trí.
+Do not try to turn `var` into a field just to share a local variable across methods. If state needs to be retained, design a field with an explicit type; if only a short-lived computed value is needed, use a local variable in the appropriate location.
 
-## 10. Chọn `var` hay kiểu tường minh?
+## 10. Choosing `var` or an Explicit Type?
 
-Một quy tắc thực dụng:
+A practical rule of thumb:
 
-1. Dùng `var` khi **initializer cho biết rõ kiểu**: `var list = new ArrayList<String>();`, `var count = 0;`, `var normalized = text.trim();`.
-2. Giữ **kiểu khai báo tường minh ở API và field** vì Java bắt buộc và vì đó là hợp đồng giữa các phần của chương trình.
-3. Trong method hoặc constructor, giữ kiểu tường minh khi kiểu có ý nghĩa nghiệp vụ, kiểu trả về của lời gọi chưa rõ, hoặc cần mở rộng từ implementation sang interface.
-4. Với `static`/instance initializer, ưu tiên mã khởi tạo ngắn, dễ kiểm tra; dùng initializer block khi có lợi ích thật sự, không lập block chỉ để viết `var`.
-5. Để tăng khả năng đọc, đặt tên biến thể hiện nội dung như `normalizedName`, `totalCount`, `customerIds`. `var` lược bỏ chữ tên kiểu, nên tên biến và biểu thức khởi tạo càng quan trọng.
+1. Use `var` when **the initializer clearly indicates the type**: `var list = new ArrayList<String>();`, `var count = 0;`, `var normalized = text.trim();`.
+2. Keep **explicit declared types on APIs and fields** because Java requires them and because they define the contract between parts of a program.
+3. Inside methods or constructors, keep explicit types when the type carries domain significance, when a call's return type is unclear, or when you want to widen from an implementation to an interface.
+4. For `static`/instance initializers, prefer short, easy-to-verify initialization code; use initializer blocks only when there is a real benefit, never creating a block just to write `var`.
+5. To improve readability, choose descriptive variable names like `normalizedName`, `totalCount`, and `customerIds`. Since `var` omits the type name, variable names and initializer expressions become even more important.
 
-Trong mã production hiện nay, `var` không phải tính năng lỗi thời hay đã bị thay thế. Nó vẫn là một công cụ phổ biến cho **local variable type inference**; giá trị của nó nằm ở việc giúp mã gọn mà vẫn giữ được khả năng hiểu kiểu và kiểm tra biên dịch.
+In modern production code, `var` is neither obsolete nor deprecated. It remains a widely used tool for **local variable type inference**; its value lies in keeping code concise while preserving type clarity and compile-time checking.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Trong `public Order(String code) { var normalized = code.trim(); }`, `var` hợp lệ không? `normalized` có tồn tại như field sau khi constructor hoàn tất không?
+**Question 1.** In `public Order(String code) { var normalized = code.trim(); }`, is `var` valid? Does `normalized` exist as a field after the constructor completes?
 
-**Đáp án:** Hợp lệ vì là biến cục bộ trong thân constructor; compiler suy luận `String`. Nó không phải field. Nếu muốn lưu giá trị, phải gán vào một field hoặc lưu trong object khác.
+**Answer:** Valid, because it is a local variable inside the constructor body; the compiler infers `String`. It is not a field. To retain the value, you must assign it to a field or store it inside another object.
 
-**Câu 2.** `static { var threshold = 10; }` chạy mỗi khi tạo một object mới hay khi class được khởi tạo?
+**Question 2.** Does `static { var threshold = 10; }` run every time a new object is created, or when the class is initialized?
 
-**Đáp án:** Khi class được khởi tạo theo quy tắc JVM, không phải mỗi lần tạo instance. Biến `threshold` chỉ có phạm vi trong khối tĩnh.
+**Answer:** When the class is initialized according to JVM rules, not on every instance creation. The variable `threshold` is scoped only to the static block.
 
-**Câu 3.** `{ var fallback = "N/A"; }` nằm trực tiếp trong class có hợp lệ không? `fallback` có thể được gọi từ phương thức khác không?
+**Question 3.** Is `{ var fallback = "N/A"; }` directly inside a class valid? Can `fallback` be accessed from another method?
 
-**Đáp án:** Hợp lệ: đây là biến cục bộ của **instance initializer**. Không thể truy cập `fallback` từ phương thức khác; chỉ có field được gán trong khối mới lưu lại trạng thái.
+**Answer:** Valid: it is a local variable of an **instance initializer**. `fallback` cannot be accessed from another method; only a field assigned inside the block retains state.
 
-**Câu 4.** Vì sao `var labels = new ArrayList<>();` có nguy cơ suy luận `ArrayList<Object>`?
+**Question 4.** Why does `var labels = new ArrayList<>();` risk inferring `ArrayList<Object>`?
 
-**Đáp án:** Không có thông tin kiểu phần tử rõ ràng ở constructor hoặc kiểu đích phía trái. Dùng `new ArrayList<String>()` hoặc khai báo `List<String> labels = new ArrayList<>();` để bảo đảm danh sách chỉ nhận `String`.
+**Answer:** There is no explicit element type information on the constructor or a target type on the left-hand side. Use `new ArrayList<String>()` or declare `List<String> labels = new ArrayList<>();` to ensure the list only accepts `String`.
 
-**Câu 5.** `var answer = 1; answer = "one";` có hợp lệ không?
+**Question 5.** Is `var answer = 1; answer = "one";` valid?
 
-**Đáp án:** Không. `answer` được suy luận kiểu `int` từ `1`, và việc gán `String` sẽ bị compiler từ chối.
+**Answer:** No. `answer` is inferred as `int` from `1`, and assigning a `String` will be rejected by the compiler.
 
-## Tham khảo chính thức, vẫn có hiệu lực
+## Official, Still-Valid References
 
-- [Dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): phạm vi sử dụng, suy luận kiểu và các giới hạn của `var`.
-- [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): đặc tả tính năng được đưa vào từ Java 10.
-- [OpenJDK — Local Variable Type Inference: Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): các nguyên tắc giữ khả năng đọc mã khi dùng `var`.
-- [Oracle — Java Language Changes](https://docs.oracle.com/en/java/javase/11/language/java-language-changes-release.html): phân biệt tính năng local inference Java 10 với cú pháp tham số lambda từ Java 11.
+- [Dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): scope of use, type inference, and limitations of `var`.
+- [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): specification of the feature introduced in Java 10.
+- [OpenJDK — Local Variable Type Inference: Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): principles for preserving code readability when using `var`.
+- [Oracle — Java Language Changes](https://docs.oracle.com/en/java/javase/11/language/java-language-changes-release.html): distinguishing Java 10 local inference from Java 11 lambda parameter syntax.

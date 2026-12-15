@@ -1,45 +1,45 @@
-# Giới hạn kế thừa và triển khai interface của Java record
+# Inheritance Restrictions and Interface Implementation of Java Records
 
-## 1. Record là một class, nhưng có hợp đồng kế thừa cố định
+## 1. A Record Is a Class, But with a Fixed Inheritance Contract
 
-Một `record` là **một dạng class đặc biệt** dành cho dữ liệu được xác định rõ bằng danh sách *record components*. Ví dụ:
+A `record` is **a special kind of class** tailored for data explicitly defined by a list of *record components*. Example:
 
 ~~~java
 record Product(String id, long priceCents) {}
 ~~~
 
-Java tự tạo các thành phần thiết yếu: field `private final` cho `id` và `priceCents`, các accessor `public id()` và `public priceCents()`, constructor tương ứng, cùng `equals`, `hashCode` và `toString`. Về mặt mô hình kiểu, `record` vẫn là class, vẫn có thể chứa phương thức instance, khai báo phương thức `static` và **triển khai interface**. Tuy nhiên, nó **không tham gia kế thừa class thông thường**.
+Java automatically generates the essential members: `private final` fields for `id` and `priceCents`, accessors `public id()` and `public priceCents()`, a matching constructor, along with `equals`, `hashCode`, and `toString`. In the type model, a `record` is still a class—it can contain instance methods, declare `static` methods, and **implement interfaces**. However, it **does not participate in regular class inheritance**.
 
-Các quy tắc đang áp dụng trong Java hiện đại:
+Rules that apply in modern Java:
 
-- Mỗi record class có **superclass trực tiếp, cố định** là `java.lang.Record`; `java.lang.Record` kế thừa `java.lang.Object`. Đây là quan hệ được Java tự thiết lập.
-- Cú pháp khai báo record **không có mệnh đề `extends`**. Không thể tự viết `extends BaseClass`, `extends Record` hay `extends Object`.
-- Mỗi record class **ngầm là `final`**. Không một class hay record nào được phép kế thừa từ record đó. Có thể viết `final record ...` nhưng từ khóa `final` là thừa.
-- Một record **không được khai báo `abstract`, `sealed` hoặc `non-sealed`**. Lý do thực tế: bản thân record là class cụ thể, không có subclass để hoàn thành các phương thức chưa triển khai hay mở rộng trạng thái.
-- Record **được viết `implements`** để triển khai một hoặc nhiều interface, kể cả interface generic hoặc sealed interface nếu thỏa điều kiện `permits`.
+- Every record class has a **fixed direct superclass**, `java.lang.Record`; `java.lang.Record` extends `java.lang.Object`. This relationship is established automatically by Java.
+- Record declaration syntax **has no `extends` clause**. You cannot write `extends BaseClass`, `extends Record`, or `extends Object`.
+- Every record class is **implicitly `final`**. No class or record is allowed to extend it. You can write `final record ...`, though the `final` keyword is redundant.
+- A record **cannot be declared `abstract`, `sealed`, or `non-sealed`**. The practical reason: a record itself is a concrete class with no subclasses to complete unimplemented methods or extend state.
+- A record **can use `implements`** to implement one or more interfaces, including generic interfaces or sealed interfaces when `permits` conditions are satisfied.
 
-Record trở thành tính năng ổn định từ **Java 16**; các ví dụ thực hành bên dưới dùng **Java 17+**, không phụ thuộc cú pháp preview cũ. Mặc dù chương học nằm trong module Java 14, các quy tắc được trình bày là quy tắc còn áp dụng hiện nay.
+Records became a stable feature in **Java 16**; the hands-on examples below use **Java 17+**, without relying on old preview syntax. Although this chapter sits in the Java 14 module, the rules presented are those currently applicable.
 
-Bảng quyết định nhanh:
+Quick decision table:
 
-| Khai báo hoặc quan hệ | Hợp lệ? | Giải thích |
+| Declaration or Relationship | Valid? | Explanation |
 | --- | --- | --- |
-| `record Point(int x, int y) {}` | Có | Record class thông thường |
-| `final record Point(int x, int y) {}` | Có | `final` được phép ghi tường minh nhưng không cần |
-| `record Point(int x, int y) implements Printable {}` | Có, nếu đáp ứng giao diện | Record có thể triển khai interface |
-| `record Point(int x, int y) implements A, B {}` | Có, nếu đáp ứng cả A và B | Java cho phép nhiều interface |
-| `record Child(int x) extends Parent {}` | Không | Cú pháp record không có `extends` |
-| `record Child(int x) extends Record {}` | Không | Superclass `Record` đã được cố định ngầm, không khai báo tường minh |
-| `class Child extends Point {}` | Không | `Point` là `final` |
-| `abstract record Point(int x) {}` | Không | Record không được `abstract` |
-| `sealed record Point(int x) {}` | Không | Record không được `sealed` |
-| `record Success(String id) implements Result {}` với `sealed interface Result permits Success` | Có | Record là kiểu triển khai cuối nhánh, ngầm `final` |
+| `record Point(int x, int y) {}` | Yes | Normal record class |
+| `final record Point(int x, int y) {}` | Yes | Explicit `final` is allowed but unnecessary |
+| `record Point(int x, int y) implements Printable {}` | Yes, if interface is satisfied | Records can implement interfaces |
+| `record Point(int x, int y) implements A, B {}` | Yes, if both A and B are satisfied | Java permits multiple interfaces |
+| `record Child(int x) extends Parent {}` | No | Record syntax has no `extends` |
+| `record Child(int x) extends Record {}` | No | Superclass `Record` is implicitly fixed and cannot be declared explicitly |
+| `class Child extends Point {}` | No | `Point` is `final` |
+| `abstract record Point(int x) {}` | No | Records cannot be `abstract` |
+| `sealed record Point(int x) {}` | No | Records cannot be `sealed` |
+| `record Success(String id) implements Result {}` with `sealed interface Result permits Success` | Yes | A record is a leaf implementation type, implicitly `final` |
 
-Các ví dụ tên `Printable`, `A`, `B` và `Result` trong bảng giả định đã có khai báo interface tương ứng.
+Examples named `Printable`, `A`, `B`, and `Result` in the table assume corresponding interface declarations exist.
 
-## 2. Phân biệt superclass với superinterface
+## 2. Distinguishing Superclass from Superinterface
 
-Giả sử có khai báo:
+Suppose we have the declarations:
 
 ~~~java
 interface Coded {
@@ -55,30 +55,30 @@ interface Displayable extends Coded {
 record Ticket(String code) implements Displayable {}
 ~~~
 
-Ở đây:
+Here:
 
-1. `Ticket` có **superclass trực tiếp `java.lang.Record`**, không phải `Displayable`.
-2. `Ticket implements Displayable`; vì `Displayable extends Coded`, một đối tượng `Ticket` đồng thời là `Displayable` và `Coded`.
-3. Record tự sinh accessor `public String code()`. Phương thức này đáp ứng hợp đồng `String code()` của `Coded` mà không cần khai báo lại.
-4. `label()` là phương thức `default` trong interface `Displayable`, được record kế thừa và có thể gọi `code()`.
-5. `Ticket` vẫn là subtype của `Record` và `Object`. Có thể dùng `instanceof Record`, `getClass()` và các phương thức kế thừa thích hợp từ `Object`.
+1. `Ticket` has **direct superclass `java.lang.Record`**, not `Displayable`.
+2. `Ticket implements Displayable`; since `Displayable extends Coded`, a `Ticket` object is simultaneously a `Displayable` and a `Coded`.
+3. The record auto-generates the `public String code()` accessor. This method satisfies `Coded`'s `String code()` contract without redeclaration.
+4. `label()` is a `default` method in interface `Displayable`, inherited by the record and able to call `code()`.
+5. `Ticket` remains a subtype of `Record` and `Object`. You can use `instanceof Record`, `getClass()`, and appropriate methods inherited from `Object`.
 
-Có thể mô tả quan hệ kiểu như sau:
+The type relationships can be depicted as:
 
 ~~~text
 java.lang.Object
     ↑ superclass
 java.lang.Record
-    ↑ superclass (ngầm, cố định)
+    ↑ superclass (implicit, fixed)
 Ticket  —— implements ——> Displayable —— extends ——> Coded
     (final)
 ~~~
 
-Mũi tên `implements` mô tả hợp đồng interface và không làm thay đổi superclass. Đừng nhầm “không được `extends` một class” với “không có quan hệ subtype”: record có thể sử dụng tính đa hình qua interface bình thường.
+The `implements` arrow describes an interface contract and does not change the superclass. Do not confuse “cannot `extends` a class” with “has no subtype relationships”: records can use polymorphism through interfaces normally.
 
-## 3. Record có thể triển khai nhiều interface
+## 3. A Record Can Implement Multiple Interfaces
 
-Java cho phép record khai báo nhiều interface bằng dấu phẩy trong `implements`, ví dụ:
+Java allows a record to list multiple interfaces separated by commas in `implements`, for example:
 
 ~~~java
 record Purchase(String code, int priceCents)
@@ -90,15 +90,15 @@ record Purchase(String code, int priceCents)
 }
 ~~~
 
-Đây là **một khai báo minh họa**, với điều kiện `Displayable` và `Priced` đã được định nghĩa phù hợp; chương trình đầy đủ xuất hiện ở phần 5.
+This is an **illustrative declaration**, assuming `Displayable` and `Priced` are suitably defined; the complete program appears in Section 5.
 
-Mỗi interface yêu cầu một điều khác nhau:
+Each interface requires something different:
 
-- `Displayable` yêu cầu `code()` thông qua `Coded`, và có sẵn `default label()`. Record component `String code` đã tạo accessor đáp ứng yêu cầu.
-- `Priced` yêu cầu `int priceCents()`. Component `int priceCents` tạo đúng accessor nên không cần viết lại.
-- `Comparable<Purchase>` đòi hỏi `compareTo(Purchase)`. Không có record component nào tự tạo `compareTo`, vì vậy phải cài đặt cụ thể, ví dụ dùng `Integer.compare` tránh phép trừ so sánh có thể tràn số.
+- `Displayable` requires `code()` via `Coded`, and brings `default label()`. The `String code` record component already produces a matching accessor.
+- `Priced` requires `int priceCents()`. The `int priceCents` component produces the exact accessor, so no extra code is needed.
+- `Comparable<Purchase>` requires `compareTo(Purchase)`. No record component generates `compareTo`, so it must be implemented explicitly—for example, using `Integer.compare` to avoid overflow bugs in subtraction comparisons.
 
-Dù record ngầm `final`, biến kiểu interface vẫn có thể trỏ đến đối tượng record:
+Even though a record is implicitly `final`, interface-typed variables can still reference record objects:
 
 ~~~java
 Displayable display = new Purchase("P-01", 1200);
@@ -106,21 +106,21 @@ Priced priced = (Priced) display;
 Comparable<Purchase> order = (Comparable<Purchase>) display;
 ~~~
 
-Đoạn này là ví dụ đặt trong cùng phạm vi có các interface và record đã định nghĩa, **không phải chương trình độc lập**. Cast hợp lệ khi đối tượng thực sự triển khai interface đích. Trong chương trình thực tế, chọn khai báo biến trực tiếp với interface phù hợp khi có thể, tránh cast không cần thiết.
+This snippet illustrates usage within a scope where those interfaces and records are already defined; it is **not a standalone program**. Casts succeed when the runtime object actually implements the target interface. In real code, prefer declaring variables directly with the appropriate interface type when possible, avoiding unnecessary casts.
 
-Không có giới hạn “chỉ một interface” cho record. Giới hạn là các hợp đồng interface phải đồng thời tương thích: chữ ký phương thức, kiểu trả về, phương thức trừu tượng, và xung đột giữa các phương thức `default` đều phải được giải quyết.
+There is no “single interface only” limit for records. The constraint is that the interface contracts must be mutually compatible: method signatures, return types, abstract methods, and conflicts between `default` methods must all be resolved.
 
-## 4. Generated accessor có thể đáp ứng interface, nhưng không đoán tên hộ bạn
+## 4. Generated Accessors Can Satisfy Interfaces, But Won't Guess Names for You
 
-Mỗi record component `T property` sinh ra accessor `public T property()`, ví dụ:
+Each record component `T property` generates accessor `public T property()`, for example:
 
 ~~~java
 record User(String name, int age) {}
 ~~~
 
-Record này tự có `name()` và `age()`. Nếu interface khai báo `String name()`, thì `User` chỉ cần `implements HasName` là đủ (giả sử `HasName` chỉ yêu cầu phương thức này).
+This record automatically has `name()` and `age()`. If an interface declares `String name()`, then `User` only needs `implements HasName` (assuming `HasName` requires only that method).
 
-Nhưng nếu interface yêu cầu `String getName()`, accessor `name()` **không phải cùng chữ ký**. Record phải tự bổ sung `getName()`:
+However, if the interface requires `String getName()`, the `name()` accessor **does not share the same signature**. The record must explicitly add `getName()`:
 
 ~~~java
 interface HasDisplayName {
@@ -135,15 +135,15 @@ record User(String name, int age) implements HasDisplayName {
 }
 ~~~
 
-Đây là đoạn mã độc lập về mặt khai báo kiểu, không có phương thức `main`. `@Override` giúp compiler kiểm tra chính xác rằng phương thức thật sự cài đặt hợp đồng. Java không tự động suy ra `getName()` từ component `name`.
+This is a self-contained type-declaration snippet without a `main` method. `@Override` lets the compiler verify that the method genuinely implements the contract. Java does not automatically infer `getName()` from a `name` component.
 
-Nếu interface yêu cầu kiểu trả về không tương thích, record sẽ lỗi biên dịch. Ví dụ `interface Named { String name(); }` không thể được đáp ứng bằng `record WrongAccessor(int name) implements Named {}` vì accessor được sinh là `int name()`. Không thể tự định nghĩa thêm một `String name()` khác chỉ để khác kiểu trả về, vì Java không overload phương thức bằng return type. Cần thiết kế lại component hoặc hợp đồng interface.
+If an interface requires an incompatible return type, the record fails to compile. For example, `interface Named { String name(); }` cannot be satisfied by `record WrongAccessor(int name) implements Named {}` because the generated accessor is `int name()`. You cannot define another `String name()` alongside it just to have a different return type, because Java does not overload methods by return type. Redesign the component or the interface contract instead.
 
-Cũng cần lưu ý: một record có thể **tự khai báo accessor** cho component, nhưng accessor đó vẫn phải tuân theo các quy tắc của record (ví dụ kiểu trả về phải đúng kiểu component, phạm vi truy cập phù hợp). Record không được tự tạo instance field mới để “hỗ trợ” việc implement một interface; state của từng instance phải được mô tả bằng component.
+Also note: a record can **explicitly declare an accessor** for a component, yet that accessor must still obey record rules (e.g., return type must match the component type, appropriate access level). A record cannot add new instance fields to “support” implementing an interface; per-instance state must be modeled via components.
 
-## 5. Chương trình chạy được: interface thường, interface generic và sealed interface
+## 5. Runnable Program: Regular, Generic, and Sealed Interfaces
 
-Tạo tệp **`RecordInterfaceDemo.java`**. Chương trình dùng các kiểu nested bên trong lớp `RecordInterfaceDemo` để chỉ cần một tệp; các record nested là `static` ngầm định.
+Create the file **`RecordInterfaceDemo.java`**. The program uses nested types inside `RecordInterfaceDemo` to fit in a single file; nested records are implicitly `static`.
 
 ~~~java
 import java.util.Objects;
@@ -220,14 +220,14 @@ public class RecordInterfaceDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordInterfaceDemo.java
 java RecordInterfaceDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Code=P-01
@@ -241,32 +241,32 @@ outcome=OK
 outcomeIsRecord=true
 ~~~
 
-Phân tích:
+Analysis:
 
-- `description.label()` gọi phương thức `default` của interface, phương thức này dùng accessor `code()` được record tạo ngầm.
-- `price.priceCents()` gọi accessor phù hợp với `Priced`.
-- `compareTo(second)` được record triển khai tường minh; `Integer.compare(1200, 900)` trả `1`.
-- `first instanceof Record` là `true`; `getSuperclass().getSimpleName()` cho `Record`, chứng minh superclass trực tiếp là `java.lang.Record`.
-- `toString()` có biểu diễn record mặc định bao gồm tên record và component. Đây là một hành vi do class record cung cấp, không phải do interface `Displayable`.
-- `Outcome` là **sealed interface**, chỉ cho các kiểu trong `permits` triển khai trực tiếp. Hai record `Accepted` và `Declined` là các kiểu triển khai được phép. Mỗi record vốn `final` nên không cần và không được tự khai báo `non-sealed`.
-- `Purchase` có compact constructor kiểm tra đầu vào và thêm phương thức `compareTo`; việc có phương thức và logic kiểm tra không làm cho record trở thành class có thể được kế thừa.
+- `description.label()` calls the interface's `default` method, which invokes the `code()` accessor implicitly generated by the record.
+- `price.priceCents()` calls the accessor satisfying `Priced`.
+- `compareTo(second)` is explicitly implemented by the record; `Integer.compare(1200, 900)` returns `1`.
+- `first instanceof Record` is `true`; `getSuperclass().getSimpleName()` yields `Record`, proving the direct superclass is `java.lang.Record`.
+- `toString()` provides the default record representation including record name and components. This behavior is provided by the record class, not by the `Displayable` interface.
+- `Outcome` is a **sealed interface**, allowing only the types in `permits` to implement it directly. Both records `Accepted` and `Declined` are permitted implementations. Since each record is already `final`, neither needs nor can declare `non-sealed`.
+- `Purchase` has a compact constructor validating inputs and adds `compareTo`; having methods and validation logic does not make the record extendable.
 
-### Sealed interface không làm record trở thành sealed record
+### A Sealed Interface Does Not Turn a Record into a Sealed Record
 
-Cần phân biệt hai khai báo:
+Distinguish these two declarations:
 
-- **Đúng:** `sealed interface Outcome permits Accepted, Declined`; các record `Accepted` và `Declined` triển khai interface này theo danh sách được phép.
-- **Sai:** `sealed record Accepted(String reference) {}`; một record không được mang modifier `sealed`.
+- **Valid:** `sealed interface Outcome permits Accepted, Declined`; records `Accepted` and `Declined` implement this interface as listed in `permits`.
+- **Invalid:** `sealed record Accepted(String reference) {}`; a record cannot carry the `sealed` modifier.
 
-Record phù hợp để làm **lá của một phân cấp interface có kiểm soát**. Nếu cần phân cấp cho các nhóm kết quả, dùng sealed interface làm kiểu cha và nhiều record cụ thể làm các phương án dữ liệu. Java 17 hỗ trợ cả records và sealed interfaces ở trạng thái ổn định, không bật preview.
+Records fit naturally as **leaves of a controlled interface hierarchy**. When you need a hierarchy for result variants, use a sealed interface as the parent type and concrete records as the data variants. Java 17 supports both records and sealed interfaces as stable features, without preview flags.
 
-## 6. Interface generic, phương thức default và composition
+## 6. Generic Interfaces, Default Methods, and Composition
 
-Khi interface có hợp đồng trừu tượng không trùng tên component, record phải bổ sung phương thức đó. Với `Supplier<T>`, một component `value` sinh `value()`, không sinh `get()`; record phải triển khai `get()`. Nếu hai interface cung cấp hai phương thức `default` có cùng chữ ký và không có quan hệ giải quyết ưu tiên, record phải override để loại xung đột.
+When an interface has an abstract contract method whose name does not match any component, the record must implement that method. With `Supplier<T>`, a component named `value` generates `value()`, not `get()`; the record must implement `get()`. If two interfaces provide two `default` methods with the same signature and no precedence relationship resolves them, the record must override the method to eliminate the conflict.
 
-Vì record không thể kế thừa một class nghiệp vụ để tái sử dụng state và hành vi, hướng thiết kế thường phù hợp là **composition**: giữ đối tượng dữ liệu chung trong một record component, rồi ủy nhiệm khi cần.
+Because a record cannot extend a domain class to reuse state and behavior, the typical design approach is **composition**: hold a shared data object in a record component and delegate when needed.
 
-Chương trình sau minh họa cả ba khả năng. Tạo tệp **`RecordAdditionalExamples.java`**:
+The following program illustrates all three capabilities. Create the file **`RecordAdditionalExamples.java`**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -336,7 +336,7 @@ javac --release 17 -encoding UTF-8 RecordAdditionalExamples.java
 java RecordAdditionalExamples
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 name=Mai
@@ -346,38 +346,38 @@ composition=A-01
 defaults=Left+Right
 ~~~
 
-Những gì ví dụ chứng minh:
+What the example demonstrates:
 
-- `HasName.name()` được đáp ứng bằng accessor sinh tự động từ component `name`, còn `HasDisplayName.getName()` được implement tường minh.
-- `Box<T>` là record generic và triển khai `Supplier<T>` hợp lệ. Java không tự tạo `get()` từ `value()`.
-- `Details` **chứa** `BaseInfo` làm component; nó không `extends BaseInfo`. Hai record vẫn có thể tổ chức dữ liệu phân tầng mà không cần class inheritance.
-- `Left` và `Right` đều có `default label()`. `Both` phải override, và có thể gọi cụ thể từng phương thức bằng `Left.super.label()` và `Right.super.label()`.
+- `HasName.name()` is satisfied by the accessor auto-generated from component `name`, whereas `HasDisplayName.getName()` is explicitly implemented.
+- `Box<T>` is a generic record and validly implements `Supplier<T>`. Java does not generate `get()` from `value()`.
+- `Details` **contains** `BaseInfo` as a component; it does not `extends BaseInfo`. Two records can still organize layered data without class inheritance.
+- `Left` and `Right` both define `default label()`. `Both` must override it and can explicitly invoke each interface's method using `Left.super.label()` and `Right.super.label()`.
 
-Composition không tạo quan hệ subtype: `Details` **không phải** một `BaseInfo`, dù nó có component `BaseInfo base`. Nếu cần các kiểu cùng tuân theo giao diện, cho cả hai `implements` cùng interface, rồi dùng đa hình theo interface.
+Composition does not create a subtype relationship: `Details` **is not** a `BaseInfo`, even though it holds a `BaseInfo base` component. If two types need to conform to a shared contract, have both `implements` the same interface and use interface polymorphism.
 
-## 7. Các trường hợp lỗi biên dịch cần nhận biết
+## 7. Compile-Time Error Cases to Recognize
 
-Dưới đây là **các ví dụ cố ý sai**, không ghép vào các chương trình runnable ở phần 5 và 6.
+Below are **intentionally invalid examples**; do not merge them into the runnable programs from Sections 5 and 6.
 
-### Không được ghi `extends` khi khai báo record
+### Cannot Write `extends` in a Record Declaration
 
 ~~~java
 class Parent {}
 record WrongExtends(int id) extends Parent {} // compile error
 ~~~
 
-`javac` không chấp nhận cú pháp `extends` sau phần header `record WrongExtends(int id)`. Kể cả thay `Parent` bằng `java.lang.Record` cũng không hợp lệ.
+`javac` rejects the `extends` syntax after the header `record WrongExtends(int id)`. Even replacing `Parent` with `java.lang.Record` is invalid.
 
-### Không được tạo subclass của record
+### Cannot Subclass a Record
 
 ~~~java
 record BaseRecord(int id) {}
 class ChildRecord extends BaseRecord {} // compile error
 ~~~
 
-Thông báo trọng tâm của `javac` là không thể kế thừa từ `final BaseRecord`. Record luôn là lá trong phân cấp class, mặc dù có thể là subtype của các interface.
+The core `javac` message is that you cannot inherit from `final BaseRecord`. Records are always leaves in the class hierarchy, even though they can be subtypes of interfaces.
 
-### Không được để thiếu phương thức abstract của interface
+### Cannot Omit an Interface's Abstract Method
 
 ~~~java
 interface Action {
@@ -386,7 +386,7 @@ interface Action {
 record MissingMethod(int id) implements Action {} // compile error
 ~~~
 
-Record không thể `abstract` để dành `act()` cho subclass, nên phải tự cài đặt phương thức hoặc không triển khai interface đó:
+A record cannot be `abstract` to defer `act()` to a subclass, so it must implement the method itself or not implement that interface:
 
 ~~~java
 record CompletedAction(int id) implements Action {
@@ -397,9 +397,9 @@ record CompletedAction(int id) implements Action {
 }
 ~~~
 
-Đoạn thứ hai hợp lệ về mặt khai báo kiểu; khi gọi `act()` trên instance `CompletedAction(3)`, nó in `Action id=3`.
+The second snippet is a valid type declaration; calling `act()` on `CompletedAction(3)` prints `Action id=3`.
 
-### Interface yêu cầu kiểu trả về khác accessor được sinh
+### Interface Requires a Different Return Type from the Generated Accessor
 
 ~~~java
 interface Named {
@@ -408,56 +408,56 @@ interface Named {
 record WrongAccessor(int name) implements Named {} // compile error
 ~~~
 
-Record tạo `int name()` nhưng hợp đồng interface cần `String name()`. Hai kiểu trả về này không tương thích. Chọn component `String name`, thay đổi hợp đồng interface, hoặc dùng tên phương thức riêng biệt với cách chuyển đổi rõ ràng.
+The record generates `int name()`, whereas the interface contract requires `String name()`. Those return types are incompatible. Either choose component `String name`, adjust the interface contract, or use a separate method name with explicit conversion.
 
-### Không được đánh dấu record là abstract hay sealed
+### Cannot Mark a Record as `abstract` or `sealed`
 
 ~~~java
 abstract record AbstractRecord(int id) {} // compile error
 sealed record SealedRecord(int id) {}     // compile error
 ~~~
 
-Nếu cần một **kiểu gốc trừu tượng** với nhiều implementation cố định, sử dụng interface (có thể `sealed`) và các record cụ thể. Nếu cần **một superclass chứa state chung** mà các class con thực sự phải kế thừa, chọn class thông thường: record không dành cho quan hệ này.
+If you need an **abstract root type** with a fixed set of implementations, use an interface (optionally `sealed`) and concrete records. If you need a **superclass holding shared state** that subclasses genuinely must inherit, choose a regular class: records are not designed for that relationship.
 
-## 8. Thiết kế đúng: khi nào nên dùng record + interface?
+## 8. Sound Design: When to Use Records + Interfaces?
 
-**Phù hợp với record** khi kiểu mang tập giá trị cố định, có danh tính dữ liệu rõ ràng qua components và bạn muốn nhiều đối tượng tuân theo cùng interface. Ví dụ một API có `Outcome` gồm `Accepted` và `Declined`, cùng được thao tác qua `Outcome.status()`. Record mặc định giữ các component ở field `private final`, giúp mô hình hóa dữ liệu ít biến đổi.
+**Fit for records** when a type carries a fixed set of values, has clear data identity via components, and you want multiple objects to conform to a shared interface. For example, an API has `Outcome` comprising `Accepted` and `Declined`, both handled through `Outcome.status()`. Records keep components in `private final` fields by default, helping model mostly unchanging data.
 
-**Chọn class thường** nếu thiết kế thực sự yêu cầu kế thừa từ một superclass cụ thể, bổ sung state instance riêng ngoài các components, hoặc xây dựng phân cấp class có hành vi được override ở subclass. Không cố tạo một record làm base class rồi tìm cách `extends` nó ở các kiểu khác.
+**Choose a regular class** if the design genuinely requires extending a concrete superclass, adding separate instance state outside components, or building a class hierarchy where behavior is overridden in subclasses. Do not try to make a record serve as a base class and then attempt to `extends` it elsewhere.
 
-Một vài điểm cần phân biệt:
+A few distinctions to keep in mind:
 
-1. **`final` không đồng nghĩa với bất biến sâu.** Nếu component là `List`, `Map` hay đối tượng mutable, tham chiếu field của record là `final` nhưng đối tượng bên trong vẫn có thể đổi. Khi hợp đồng yêu cầu dữ liệu không đổi, cần copy/phòng vệ dữ liệu mutable trong constructor hoặc accessor.
-2. **Interface không thêm instance fields vào record.** Các phương thức `default` có thể cung cấp hành vi chung dựa trên accessor; nhưng các interface không phải nơi lưu trạng thái riêng cho từng instance.
-3. **Không suy luận tự động tên accessor theo phong cách getter.** Component `id` tạo `id()`; interface yêu cầu `getId()` thì phải triển khai `getId()` nếu muốn giữ hợp đồng đó.
-4. **Đừng đặt phép tính nghiệp vụ dài trong phương thức accessor nếu điều đó làm thay đổi ngữ nghĩa component.** Có thể viết phương thức riêng để diễn đạt hành vi, còn accessor nên thể hiện giá trị thành phần nhất quán với mô hình record.
-5. **Thư viện/framework cần superclass riêng có thể không phù hợp với record.** Hãy kiểm tra hợp đồng tích hợp thực tế: record không thể `extends` một abstract base class, kể cả khi framework yêu cầu.
-6. **Thứ tự thiết kế tốt:** định nghĩa hợp đồng interface → chọn components đáp ứng dữ liệu cần công khai → xem accessor có tự thỏa phương thức interface không → bổ sung phương thức còn thiếu → giải quyết xung đột default → chọn `sealed interface` khi tập biến thể cần đóng.
+1. **`final` does not mean deep immutability.** If a component is a `List`, `Map`, or mutable object, the record's field reference is `final` while the object inside can still change. When the contract requires unchanging data, copy/defend mutable data in the constructor or accessor.
+2. **Interfaces do not add instance fields to a record.** `default` methods can provide shared behavior based on accessors; however, interfaces are not places to store per-instance state.
+3. **Getter-style accessor names are not inferred automatically.** Component `id` generates `id()`; an interface requiring `getId()` forces you to implement `getId()` if you want to keep that contract.
+4. **Do not place long business calculations inside an accessor if it alters component semantics.** Write a dedicated method to express behavior, while keeping accessors consistent with the stored component values under the record model.
+5. **Libraries/frameworks requiring a custom superclass may not work with records.** Check actual integration contracts: a record cannot `extends` an abstract base class, even if a framework expects it.
+6. **Good design order:** define interface contracts → choose components matching exposed data → check if accessors naturally satisfy interface methods → add missing methods → resolve default conflicts → pick a `sealed interface` when the set of variants should be closed.
 
-## 9. Bài tự kiểm tra nhanh
+## 9. Quick Self-Check
 
-**Câu 1.** Tại sao `record B(int n) extends A {}` không biên dịch dù `A` là `java.lang.Record`?  
-Vì grammar của record không có `extends`; superclass `Record` được gán ngầm.
+**Question 1.** Why does `record B(int n) extends A {}` fail to compile even if `A` were `java.lang.Record`?  
+Because record grammar has no `extends` clause; the `Record` superclass is assigned implicitly.
 
-**Câu 2.** `record User(String id) implements Identified {}` với `interface Identified { String id(); }` có cần viết lại `id()` không?  
-Không. Accessor `public String id()` được compiler sinh và đáp ứng đúng hợp đồng interface.
+**Question 2.** With `record User(String id) implements Identified {}` where `interface Identified { String id(); }`, do you need to rewrite `id()`?  
+No. The `public String id()` accessor is generated by the compiler and directly satisfies the interface contract.
 
-**Câu 3.** `record User(String id) implements Identified {}` với `interface Identified { String getId(); }` có tự hợp lệ không?  
-Không. `id()` và `getId()` là hai tên phương thức khác nhau; cần cài đặt `getId()`.
+**Question 3.** Does `record User(String id) implements Identified {}` work automatically when `interface Identified { String getId(); }`?  
+No. `id()` and `getId()` are different method names; you must implement `getId()`.
 
-**Câu 4.** Một record được `implements Comparable<RecordType>` không?  
-Được, nếu record cài đặt `compareTo(RecordType)` với đúng chữ ký.
+**Question 4.** Can a record implement `Comparable<RecordType>`?  
+Yes, provided the record implements `compareTo(RecordType)` with the matching signature.
 
-**Câu 5.** Một record được `implements sealed interface` không?  
-Được, nếu là implementation trực tiếp được `permits` cho phép (hoặc thỏa quy tắc khai báo các subtype được phép trong cùng compilation unit). Record vẫn `final`; không được khai báo record `sealed`.
+**Question 5.** Can a record implement a `sealed interface`?  
+Yes, provided it is a direct implementation permitted by `permits` (or satisfies permitted subtype rules in the same compilation unit). The record remains `final`; you cannot declare the record `sealed`.
 
-**Câu 6.** Muốn tái sử dụng dữ liệu từ một record khác, nên dùng `extends` hay một component chứa đối tượng đó?  
-Dùng **composition** bằng component hoặc giao diện chung tùy quan hệ thực tế. Chứa dữ liệu không tạo quan hệ kế thừa class.
+**Question 6.** To reuse data from another record, should you use `extends` or a component holding that object?  
+Use **composition** via a component or a shared interface depending on the actual relationship. Holding data as a component does not create class inheritance.
 
-## Tài liệu đặc tả chính thức
+## Official Specification Documentation
 
-- Java Language Specification (JLS) 26, §8.10 *Record Classes*: giới hạn modifiers, superclass cố định, implement interfaces, components và accessors: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10
-- JLS 26, §9.4 *Interface Member Declarations*: phương thức trừu tượng, `default` và quy tắc override: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4
-- JLS 26, §8.1.6 *Permitted Direct Subclasses*: quy tắc lớp triển khai và sealed type: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.6
-- OpenJDK JEP 395 *Records* (tính năng ổn định từ Java 16): https://openjdk.org/jeps/395
-- OpenJDK JEP 409 *Sealed Classes* (tính năng ổn định từ Java 17): https://openjdk.org/jeps/409
+- Java Language Specification (JLS) 26, §8.10 *Record Classes*: modifier restrictions, fixed superclass, implementing interfaces, components, and accessors: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10
+- JLS 26, §9.4 *Interface Member Declarations*: abstract methods, `default` methods, and overriding rules: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4
+- JLS 26, §8.1.6 *Permitted Direct Subclasses*: implementing classes and sealed type rules: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.6
+- OpenJDK JEP 395 *Records* (stable feature since Java 16): https://openjdk.org/jeps/395
+- OpenJDK JEP 409 *Sealed Classes* (stable feature since Java 17): https://openjdk.org/jeps/409

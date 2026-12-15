@@ -1,50 +1,50 @@
-# Đường dẫn tương đối, tuyệt đối và File System Provider trong Java 11+
+# Relative Paths, Absolute Paths, and File System Providers in Java 11+
 
-## 1. Vì sao phải hiểu đúng đường dẫn khi thao tác tệp văn bản?
+## 1. Why Must You Understand Paths Properly When Working with Text Files?
 
-Khi chương trình đọc hoặc ghi tệp, chuỗi `"notes.txt"` chưa đủ để xác định tệp nằm ở đâu: kết quả còn phụ thuộc vào **hệ thống tệp**, **thư mục làm việc** và cách đường dẫn được diễn giải. Java NIO.2 biểu diễn đường dẫn bằng `java.nio.file.Path`, cung cấp các thao tác như `resolve`, `normalize`, `toAbsolutePath` và `toRealPath`.
+When a program reads or writes a file, the string `"notes.txt"` is not enough to determine where the file is located: the result also depends on the **file system**, the **working directory**, and how the path is interpreted. Java NIO.2 represents paths with `java.nio.file.Path`, providing operations such as `resolve`, `normalize`, `toAbsolutePath`, and `toRealPath`.
 
-Ba khái niệm cốt lõi:
+Three core concepts:
 
-- **Đường dẫn tương đối (relative path):** Chưa có gốc đầy đủ; cần kết hợp với một vị trí cơ sở để tìm tệp.
-- **Đường dẫn tuyệt đối (absolute path):** Có gốc theo quy tắc của hệ thống tệp tương ứng. Nó mô tả một vị trí mà không cần ghép thêm đường dẫn cơ sở, nhưng **không đảm bảo tệp tồn tại**.
-- **File System Provider:** Thành phần cung cấp cách Java tạo, hiểu và thao tác với hệ thống tệp. Ví dụ, hệ thống tệp mặc định thường dùng scheme `file`; nhà cung cấp ZIP/JAR có scheme `jar` và cho phép xem nội dung tệp ZIP/JAR dưới dạng một cây thư mục.
+- **Relative path:** Does not have a complete root; must be combined with a base location to locate the file.
+- **Absolute path:** Has a root according to the rules of the corresponding file system. It describes a location without needing to append a base path, but **does not guarantee the file exists**.
+- **File System Provider:** The component that provides how Java creates, understands, and operates on a file system. For example, the default file system typically uses the `file` scheme; the ZIP/JAR provider has the `jar` scheme and allows viewing the contents of a ZIP/JAR file as a directory tree.
 
-Trong Java 11, ưu tiên `Path.of(...)` để tạo đường dẫn trên hệ thống tệp mặc định, `Files` để thực hiện I/O. Các API này vẫn được duy trì trên các phiên bản Java hiện đại; không cần ghép thủ công toàn bộ đường dẫn bằng chuỗi.
+In Java 11, prefer `Path.of(...)` to create paths on the default file system, and `Files` to perform I/O. These APIs remain maintained in modern Java versions; there is no need to manually concatenate entire paths with strings.
 
-## 2. Phân biệt đường dẫn tương đối và tuyệt đối
+## 2. Distinguishing Relative and Absolute Paths
 
-Ví dụ trên hệ thống Unix-like:
-
-~~~text
-Tương đối:  docs/readme.txt
-Tuyệt đối: /home/app/project/docs/readme.txt
-~~~
-
-Ví dụ trên một hệ thống Windows:
+Example on a Unix-like system:
 
 ~~~text
-Tương đối:  docs\readme.txt
-Tuyệt đối: C:\work\project\docs\readme.txt
+Relative:  docs/readme.txt
+Absolute: /home/app/project/docs/readme.txt
 ~~~
 
-Hai đường dẫn tuyệt đối trên chỉ là **ví dụ về cú pháp**, không phải đường dẫn chắc chắn có trên máy. Quy tắc phân biệt gốc, dấu phân cách, ổ đĩa, đường dẫn mạng và phân biệt chữ hoa/thường tùy file-system provider và nền tảng. Trên Windows còn có các dạng như `C:notes.txt` mang tính tương đối theo ổ đĩa; **không suy đoán tính tuyệt đối chỉ bằng việc nhìn thấy dấu `:` hoặc `/`**.
+Example on a Windows system:
 
-Dùng API để kiểm tra:
+~~~text
+Relative:  docs\readme.txt
+Absolute: C:\work\project\docs\readme.txt
+~~~
+
+The two absolute paths above are only **syntax examples**, not paths guaranteed to exist on your machine. Rules for distinguishing roots, separators, drives, network paths, and case sensitivity depend on the file-system provider and platform. On Windows there are also forms like `C:notes.txt` that are drive-relative; **do not infer absoluteness merely by seeing `:` or `/`**.
+
+Use the API to check:
 
 ~~~java
 Path relative = Path.of("docs", "readme.txt");
-System.out.println(relative.isAbsolute());  // false trên default FS thông thường
+System.out.println(relative.isAbsolute());  // false on a typical default FS
 
 Path absolute = relative.toAbsolutePath();
 System.out.println(absolute.isAbsolute());  // true
 ~~~
 
-Đây là **đoạn minh họa**, cần đặt trong một lớp/phương thức Java và import `java.nio.file.Path` để chạy độc lập.
+This is an **illustrative snippet** and must be placed inside a Java class/method with `import java.nio.file.Path` to run standalone.
 
-### Thư mục làm việc không phải thư mục mã nguồn
+### The working directory is not the source code directory
 
-Với `Path.of("docs", "readme.txt")`, Java hiểu đường dẫn tương đối theo ngữ cảnh của **file system mặc định và tiến trình đang chạy**. Trong tình huống thông dụng, nó liên hệ với thư mục làm việc (`user.dir`), nơi chương trình được khởi chạy.
+With `Path.of("docs", "readme.txt")`, Java interprets the relative path in the context of the **default file system and the running process**. In common situations, it relates to the working directory (`user.dir`), where the program was launched.
 
 ~~~java
 System.out.println(System.getProperty("user.dir"));
@@ -52,119 +52,119 @@ Path file = Path.of("docs", "readme.txt");
 System.out.println(file.toAbsolutePath());
 ~~~
 
-Kết quả phụ thuộc máy chạy, cấu hình IDE, terminal, container hoặc service. Thư mục tương đối **không mặc nhiên là thư mục có tệp `.java`, `.class` hoặc `.jar`**. Chạy cùng chương trình từ hai working directory khác nhau có thể làm nó tìm hai tệp khác nhau.
+The result depends on the host machine, IDE configuration, terminal, container, or service. A relative directory **is not implicitly the directory containing the `.java`, `.class`, or `.jar` file**. Running the same program from two different working directories can make it look for two different files.
 
-**Cách thiết kế dễ kiểm soát:** Nhận một `Path baseDir` từ cấu hình hoặc tham số chương trình rồi tính `baseDir.resolve("docs").resolve("readme.txt")`. Nếu làm thư viện, nhận `Path` từ caller giúp giữ đúng hệ thống tệp mà caller đang dùng, thay vì âm thầm gọi `Path.of(String)` và mặc định chuyển sang file system của máy.
+**A controllable design:** Receive a `Path baseDir` from configuration or program arguments and compute `baseDir.resolve("docs").resolve("readme.txt")`. When building a library, accepting a `Path` from the caller preserves the exact file system the caller is using, instead of silently calling `Path.of(String)` and defaulting to the host machine's file system.
 
-## 3. Các thao tác `Path` cần nắm
+## 3. `Path` Operations to Master
 
-| API | Ý nghĩa | Có truy cập tệp thật không? |
+| API | Meaning | Accesses the real file? |
 | --- | --- | --- |
-| `Path.of("docs", "readme.txt")` | Tạo `Path` trên default file system (Java 11+) | Không |
-| `path.isAbsolute()` | Kiểm tra đường dẫn có gốc đầy đủ theo provider | Không |
-| `base.resolve(child)` | Ghép đường dẫn con vào một đường dẫn cơ sở | Không |
-| `base.relativize(target)` | Tính đường dẫn từ base đến target (nếu tương thích) | Không |
-| `path.normalize()` | Loại thành phần `.`/`..` dư thừa theo quy tắc đường dẫn | Không |
-| `path.toAbsolutePath()` | Chuyển thành đường dẫn tuyệt đối theo file system | Thường không kiểm tra tệp tồn tại |
-| `path.toRealPath()` | Tìm đường dẫn thực của **tệp đang tồn tại** | Có; có thể ném `IOException` |
-| `path.getFileSystem()` | Trả về `FileSystem` đã tạo `Path` | Không |
-| `path.toUri()` | Biểu diễn địa chỉ bằng URI do provider quy định | Tùy provider |
+| `Path.of("docs", "readme.txt")` | Creates a `Path` on the default file system (Java 11+) | No |
+| `path.isAbsolute()` | Checks whether the path has a complete root according to the provider | No |
+| `base.resolve(child)` | Appends a child path onto a base path | No |
+| `base.relativize(target)` | Computes a path from base to target (if compatible) | No |
+| `path.normalize()` | Removes redundant `.`/`..` components according to path rules | No |
+| `path.toAbsolutePath()` | Converts to an absolute path according to the file system | Usually does not check file existence |
+| `path.toRealPath()` | Finds the real path of an **existing file** | Yes; can throw `IOException` |
+| `path.getFileSystem()` | Returns the `FileSystem` that created the `Path` | No |
+| `path.toUri()` | Represents the address as a provider-defined URI | Provider-dependent |
 
-### `resolve`: ghép đường dẫn với vị trí cơ sở
+### `resolve`: combining a path with a base location
 
 ~~~java
 Path base = Path.of("workspace");
 Path file = base.resolve(Path.of("docs", "notes.txt"));
-// Đường dẫn logic: workspace/docs/notes.txt (dấu phân cách tùy OS)
+// Logical path: workspace/docs/notes.txt (separator depends on OS)
 ~~~
 
-Nếu đối số đưa vào `resolve` **là đường dẫn tuyệt đối**, API có thể trả lại chính đường dẫn tuyệt đối đó, bỏ qua base; vì thế không được dùng `resolve` như phép bảo đảm rằng kết quả luôn nằm dưới base. Cần kiểm tra, xử lý đầu vào theo chính sách truy cập tệp.
+If the argument passed to `resolve` **is an absolute path**, the API may return that absolute path itself, ignoring `base`; therefore, never use `resolve` as a guarantee that the result always stays under `base`. You must validate and handle inputs according to file access policy.
 
-### `normalize`: biến đổi từ vựng, không kiểm tra hiện trạng
+### `normalize`: lexical transformation, not a live state check
 
 ~~~java
 Path path = Path.of("docs", "..", "docs", ".", "notes.txt");
 Path normalized = path.normalize();
-// Đường dẫn logic: docs/notes.txt
+// Logical path: docs/notes.txt
 ~~~
 
-`normalize()` loại các đoạn dư thừa **theo cú pháp**, không truy cập đĩa, không xác nhận tồn tại, không “sửa” liên kết tượng trưng và không xác thực quyền truy cập. Nếu `docs` hoặc thư mục trung gian là symbolic link, bỏ `..` có thể dẫn đến một vị trí khác với cách hệ thống tệp thực tế diễn giải đường dẫn ban đầu.
+`normalize()` removes redundant segments **syntactically**, does not access disk, does not confirm existence, does not "fix" symbolic links, and does not verify access permissions. If `docs` or an intermediate directory is a symbolic link, dropping `..` can lead to a different location than how the real file system interprets the original path.
 
-Đừng nhầm `Path.normalize()` với **chuẩn hóa Unicode của nội dung tệp** (ví dụ `java.text.Normalizer`). Một hàm xử lý **cấu trúc đường dẫn**, hàm kia xử lý **chuỗi văn bản**.
+Do not confuse `Path.normalize()` with **Unicode normalization of file contents** (for example `java.text.Normalizer`). One operates on **path structure**, while the other operates on **text strings**.
 
-### `toAbsolutePath` và `toRealPath` khác nhau ở đâu?
+### How do `toAbsolutePath` and `toRealPath` differ?
 
 ~~~java
 Path candidate = Path.of("docs", "notes.txt");
-Path absolute = candidate.toAbsolutePath();  // Không bắt buộc tồn tại.
-Path real = candidate.toRealPath();          // Phải tồn tại; có thể IOException.
+Path absolute = candidate.toAbsolutePath();  // Existence not required.
+Path real = candidate.toRealPath();          // Must exist; may throw IOException.
 ~~~
 
-Đoạn trên là **mã minh họa**: muốn chạy không lỗi với `toRealPath()`, phải tạo tệp trước hoặc chỉ ra một tệp thực sự tồn tại.
+The snippet above is **illustrative code**: to run without error on `toRealPath()`, you must create the file first or point to a file that actually exists.
 
-- `toAbsolutePath()` chuyển đường dẫn sang dạng tuyệt đối, thường dựa vào working directory của default file system. Nó **không đảm bảo** vị trí đó có tệp.
-- `toRealPath()` yêu cầu truy cập hệ thống tệp, chuẩn hóa đường dẫn thực và mặc định **theo symbolic link** để xác định đích cuối; có thể báo `NoSuchFileException`, `AccessDeniedException` hoặc `IOException` khác.
-- Nếu gọi `toRealPath(LinkOption.NOFOLLOW_LINKS)`, Java được yêu cầu **không theo symbolic link** khi xác định đường dẫn thực. Ngữ nghĩa chính xác còn phụ thuộc provider; đây không phải cách tự động giải quyết mọi rủi ro liên quan symlink.
-- `Path.equals` so sánh đối tượng đường dẫn theo quy tắc provider; hai đường dẫn khác cách viết vẫn có thể trỏ cùng một tệp. Khi tệp thực sự tồn tại và cần kiểm tra nhận dạng thực, cân nhắc `Files.isSameFile(a, b)` và xử lý `IOException`.
+- `toAbsolutePath()` converts the path to an absolute form, usually based on the default file system's working directory. It **does not guarantee** that a file exists at that location.
+- `toRealPath()` requires accessing the file system, normalizes the real path, and by default **follows symbolic links** to determine the final target; it can report `NoSuchFileException`, `AccessDeniedException`, or another `IOException`.
+- If you call `toRealPath(LinkOption.NOFOLLOW_LINKS)`, Java is instructed **not to follow symbolic links** when determining the real path. Exact semantics still depend on the provider; this is not an automatic solution to all symlink-related risks.
+- `Path.equals` compares path objects according to provider rules; two differently written paths may still point to the same file. When the file actually exists and you need to check real identity, consider `Files.isSameFile(a, b)` and handle `IOException`.
 
-### `relativize`: lấy đường đi từ một vị trí đến vị trí khác
+### `relativize`: deriving a path from one location to another
 
 ~~~java
 Path base = Path.of("workspace", "docs");
 Path target = Path.of("workspace", "images", "logo.png");
 Path rel = base.relativize(target);
-// Kết quả về mặt thành phần: ../images/logo.png
+// Component-wise result: ../images/logo.png
 ~~~
 
-`relativize` là phép tính đường dẫn, không yêu cầu tệp tồn tại. Nó cần hai `Path` tương thích về provider và loại gốc. Không thể tùy tiện gọi giữa một path tương đối và một path tuyệt đối hoặc giữa default file system với ZIP file system; các trường hợp không tương thích có thể ném `IllegalArgumentException` hoặc lỗi provider tương ứng.
+`relativize` is a path computation and does not require the file to exist. It requires two `Path` objects compatible in provider and root type. You cannot arbitrarily invoke it between a relative path and an absolute path, or between the default file system and a ZIP file system; incompatible cases can throw `IllegalArgumentException` or a corresponding provider error.
 
-## 4. File System Provider: đường dẫn thuộc về hệ thống tệp nào?
+## 4. File System Provider: Which File System Does a Path Belong To?
 
-Trong Java NIO.2:
+In Java NIO.2:
 
 ~~~text
-FileSystemProvider (triển khai thao tác file system)
+FileSystemProvider (implements file system operations)
         |
         v
-FileSystem (hệ thống tệp cụ thể, vòng đời riêng)
+FileSystem (specific file system, with its own lifecycle)
         |
         v
-Path (địa chỉ trong hệ thống tệp đó)
+Path (address within that file system)
         |
         v
 Files.readString / writeString / copy / move / ...
         |
         v
-Provider thực hiện thao tác phù hợp
+Provider executes the appropriate operation
 ~~~
 
-Các lớp/kiểu quan trọng:
+Important classes/types:
 
-- `java.nio.file.spi.FileSystemProvider`: lớp SPI (*Service Provider Interface*) đại diện cách truy cập hệ thống tệp, được định danh bằng **URI scheme** như `file` hoặc `jar`.
-- `java.nio.file.FileSystem`: không gian đường dẫn với root, separator, thuộc tính, hỗ trợ read/write và vòng đời; một provider có thể cung cấp một hoặc nhiều `FileSystem`.
-- `java.nio.file.Path`: đối tượng đường dẫn do một `FileSystem` tạo ra; `path.getFileSystem().provider()` cho biết provider tương ứng.
-- `java.nio.file.Files`: các thao tác I/O cấp cao. Nhiều thao tác được ủy quyền cho provider của `Path`. Provider có thể có giới hạn riêng về thuộc tính hoặc hoạt động hỗ trợ.
+- `java.nio.file.spi.FileSystemProvider`: the SPI (*Service Provider Interface*) class representing how a file system is accessed, identified by a **URI scheme** such as `file` or `jar`.
+- `java.nio.file.FileSystem`: a path namespace with roots, separators, attributes, read/write support, and a lifecycle; one provider can supply one or more `FileSystem` instances.
+- `java.nio.file.Path`: a path object created by a `FileSystem`; `path.getFileSystem().provider()` identifies the corresponding provider.
+- `java.nio.file.Files`: high-level I/O operations. Many operations are delegated to the `Path`'s provider. Providers may have their own restrictions on supported attributes or operations.
 
-Ví dụ hai scheme hữu ích:
+Examples of two useful schemes:
 
-| Provider/file system | Scheme thường gặp | Cách tạo `Path` | Mục đích |
+| Provider/file system | Common scheme | How to create a `Path` | Purpose |
 | --- | --- | --- | --- |
-| Default provider của hệ điều hành | `file` | `Path.of("docs", "notes.txt")` hoặc `FileSystems.getDefault().getPath(...)` | Thư mục/tệp trên ổ đĩa hệ điều hành |
-| ZIP/JAR file system của JDK (module `jdk.zipfs`) | `jar` | Mở `FileSystem` bằng `FileSystems.newFileSystem(...)`, rồi `zipfs.getPath("/docs/notes.txt")` | Đọc/ghi nội dung ZIP/JAR qua API `Files` |
+| Operating system's default provider | `file` | `Path.of("docs", "notes.txt")` or `FileSystems.getDefault().getPath(...)` | Directories/files on the OS disk |
+| JDK's ZIP/JAR file system (`jdk.zipfs` module) | `jar` | Open a `FileSystem` via `FileSystems.newFileSystem(...)`, then `zipfs.getPath("/docs/notes.txt")` | Read/write ZIP/JAR contents via the `Files` API |
 
-**Đường dẫn kiểu `/docs/notes.txt` trong ZIP thuộc về ZIP file system, không phải root `/docs` ngoài ổ đĩa.** Hai `Path` có thể có tên hiển thị tương tự nhau nhưng thuộc những không gian tệp khác nhau. Luôn giữ đúng `FileSystem` khi thao tác tệp.
+**A path like `/docs/notes.txt` inside a ZIP belongs to the ZIP file system, not the `/docs` root on disk.** Two `Path` instances can have similar display names yet belong to different file namespaces. Always keep the right `FileSystem` when operating on files.
 
-Đối với code thư viện cần hoạt động với nhiều provider, hãy nhận một `Path` đầu vào và dùng `basePath.resolve("child")` hoặc `basePath.getFileSystem().getPath(...)`. Cách này giữ context của provider. `Path.of(String)` mặc định dùng default provider nên **không** tự nhảy vào ZIP file system mà bạn đang mở.
+For library code that needs to work across multiple providers, accept an input `Path` and use `basePath.resolve("child")` or `basePath.getFileSystem().getPath(...)`. This preserves the provider context. `Path.of(String)` uses the default provider and **does not** automatically jump into an open ZIP file system.
 
-Đừng cố chuyển tùy tiện mọi `Path` sang `java.io.File`: `Path.toFile()` phù hợp với default provider nhưng có thể **không được hỗ trợ** với provider như ZIP/JAR.
+Do not arbitrarily convert every `Path` to `java.io.File`: `Path.toFile()` is suitable for the default provider, but may **not be supported** by providers such as ZIP/JAR.
 
-## 5. Ví dụ chạy độc lập: đọc/ghi UTF-8 qua hai provider
+## 5. Standalone Runnable Example: Reading/Writing UTF-8 Across Two Providers
 
-Ví dụ sau tự tạo một thư mục tạm, ghi một tệp văn bản ở default file system, tạo một ZIP file system bằng provider `jar`, đọc lại dữ liệu từ cả hai rồi dọn đúng các tệp tạm đã tạo.
+The following example creates a temporary directory, writes a text file on the default file system, creates a ZIP file system using the `jar` provider, reads back data from both, and then cleans up the exact temporary files it created.
 
-**Yêu cầu:** JDK 11 trở lên, có module `jdk.zipfs` (thường có trong bản JDK đầy đủ; một runtime tạo bằng `jlink` có thể không chứa module này). Hệ thống tệp tạm cần cho phép tạo, đọc và xóa tệp.
+**Requirements:** JDK 11 or later, with the `jdk.zipfs` module (normally included in a full JDK; a runtime built with `jlink` might omit this module). The temporary file system must permit creating, reading, and deleting files.
 
-Tạo tệp **PathProviderLesson.java**:
+Create the file **PathProviderLesson.java**:
 
 ~~~java
 import java.io.IOException;
@@ -224,14 +224,14 @@ public class PathProviderLesson {
 }
 ~~~
 
-Biên dịch bằng JDK hỗ trợ Java 11, rồi chạy:
+Compile with a JDK supporting Java 11, then run:
 
 ~~~bash
 javac --release 11 PathProviderLesson.java
 java PathProviderLesson
 ~~~
 
-**stdout chính xác khi các điều kiện ở trên được đáp ứng:**
+**Exact stdout when the conditions above are met:**
 
 ~~~text
 relative=true
@@ -246,29 +246,29 @@ differentFS=true
 zipAbsolute=true
 ~~~
 
-Mã trên đã được kiểm chứng bằng JDK hiện đại với tùy chọn biên dịch `--release 11`. Kết quả chỉ in ra các phép kiểm tra đúng/sai và URI scheme, không in đường dẫn thư mục tạm (vốn thay đổi theo máy).
+The code above has been verified with a modern JDK using the `--release 11` compiler option. The output only prints boolean checks and URI schemes, not the temporary directory path (which varies by machine).
 
-**Điểm cần chú ý trong ví dụ:**
+**Key points to note in the example:**
 
-1. `relative` chưa mang gốc; `relative.normalize()` loại đoạn `docs/..` và cho tên `docs/note.txt`. Hàm này không truy cập đĩa.
-2. `Files.createTempDirectory(...)` cấp một thư mục làm việc tạm trong default file system; dùng `root.resolve(...)` để có đường dẫn rõ ràng và tránh phụ thuộc vào thư mục khởi chạy cho tệp được viết.
-3. `Files.createDirectories(note.getParent())` tạo các thư mục cha cần thiết; nếu thư mục đã tồn tại, API vẫn có thể dùng theo hợp đồng của nó.
-4. `Files.writeString(..., StandardCharsets.UTF_8)` và `Files.readString(..., StandardCharsets.UTF_8)` ghi/đọc văn bản một cách rõ ràng với UTF-8; không nên dựa vào charset mặc định khi hợp đồng dữ liệu yêu cầu UTF-8.
-5. `note.toRealPath()` chạy được vì đã tạo tệp. `Files.isSameFile(...)` xác nhận hai đường dẫn trong ví dụ trỏ cùng tệp.
-6. `URI.create("jar:" + archive.toUri())` tạo URI cho ZIP provider; `Map.of("create", "true")` yêu cầu tạo ZIP mới. Cú pháp ZIP URI và tùy chọn này thuộc `jdk.zipfs`.
-7. `zipfs.getPath("/docs/note.txt")` tạo đường dẫn **bên trong ZIP**. `Files.writeString` và `readString` vẫn hoạt động nhờ provider của ZIP.
-8. `try (FileSystem zipfs = ...)` đảm bảo đóng ZIP file system. Việc đóng giúp giải phóng tài nguyên và hoàn tất các thao tác mà provider cần thực hiện trên archive.
-9. Khối `finally` xóa các tên tệp tạm mà ví dụ tạo ra; trong ứng dụng thực tế cần quản lý cleanup và xử lý lỗi theo yêu cầu của hệ thống, không tự ý xóa dữ liệu người dùng.
+1. `relative` has no root; `relative.normalize()` removes the `docs/..` segment and yields the name `docs/note.txt`. This method does not access disk.
+2. `Files.createTempDirectory(...)` allocates a temporary working directory on the default file system; using `root.resolve(...)` provides an explicit path and avoids depending on the launch directory for the written file.
+3. `Files.createDirectories(note.getParent())` creates the required parent directories; if a directory already exists, the API remains safe to use per its contract.
+4. `Files.writeString(..., StandardCharsets.UTF_8)` and `Files.readString(..., StandardCharsets.UTF_8)` write/read text explicitly with UTF-8; you should not rely on the default charset when the data contract requires UTF-8.
+5. `note.toRealPath()` succeeds because the file has already been created. `Files.isSameFile(...)` confirms that the two paths in the example point to the same file.
+6. `URI.create("jar:" + archive.toUri())` creates a URI for the ZIP provider; `Map.of("create", "true")` requests creating a new ZIP. This ZIP URI syntax and option belong to `jdk.zipfs`.
+7. `zipfs.getPath("/docs/note.txt")` creates a path **inside the ZIP**. `Files.writeString` and `readString` still work thanks to the ZIP provider.
+8. `try (FileSystem zipfs = ...)` ensures the ZIP file system is closed. Closing frees resources and completes operations the provider needs to perform on the archive.
+9. The `finally` block deletes the temporary file names created by the example; in real applications, manage cleanup and error handling according to system requirements, and do not arbitrarily delete user data.
 
-**Cảnh báo về ghi đè:** `Files.writeString(path, text, charset)` mặc định tạo tệp nếu chưa có, còn nếu đã tồn tại thì **mở để ghi đè/truncate nội dung**. Khi dữ liệu sẵn có phải được bảo toàn, hãy chọn các `OpenOption` phù hợp (ví dụ `StandardOpenOption.CREATE_NEW` để từ chối nếu tệp đã tồn tại), đồng thời thiết kế cơ chế ghi an toàn với lỗi và đồng thời truy cập.
+**Overwrite warning:** `Files.writeString(path, text, charset)` creates the file by default if it does not exist, and if it already exists, **opens it to overwrite/truncate its contents**. When existing data must be preserved, choose appropriate `OpenOption` values (for example `StandardOpenOption.CREATE_NEW` to reject if the file already exists), and design error-safe and concurrency-safe writing mechanisms.
 
-## 6. Đường dẫn, URI và provider khác nhau như thế nào?
+## 6. How Do Paths, URIs, and Providers Differ?
 
-- **Đường dẫn (`Path`):** đối tượng Java diễn giải theo một file system cụ thể, có thể tương đối hoặc tuyệt đối.
-- **URI (`java.net.URI`):** địa chỉ có scheme, ví dụ `file:///...` hoặc `jar:file:///...!/docs/note.txt`; chuỗi URI không phải cú pháp đường dẫn OS thông thường.
-- **Provider:** thành phần gắn scheme với cách tạo file system và thao tác trên `Path`.
+- **Path (`Path`):** a Java object interpreted according to a specific file system, which can be relative or absolute.
+- **URI (`java.net.URI`):** an address with a scheme, such as `file:///...` or `jar:file:///...!/docs/note.txt`; a URI string is not ordinary OS path syntax.
+- **Provider:** the component that binds a scheme to how file systems are created and how operations on `Path` are performed.
 
-Với default provider, Java hỗ trợ:
+With the default provider, Java supports:
 
 ~~~java
 Path p = Path.of("docs", "notes.txt");
@@ -276,38 +276,38 @@ URI uri = p.toUri();
 Path q = Path.of(uri);
 ~~~
 
-Đây là đoạn minh họa (cần `import java.net.URI;` và `import java.nio.file.Path;`). `p` có thể tương đối trong khi URI thường là tuyệt đối; `q` vì vậy có thể là đường dẫn tuyệt đối. Đừng mặc định `p.equals(q)` sẽ là `true`.
+This is an illustrative snippet (requires `import java.net.URI;` and `import java.nio.file.Path;`). `p` can be relative while the URI is typically absolute; `q` can therefore be an absolute path. Do not assume `p.equals(q)` will be `true`.
 
-Đối với URI kiểu `jar:...`, provider tương ứng thường cần **ZIP file system đang được mở** trước khi tạo path đến một entry. Nếu chưa có file system hoặc provider không được cài, `Path.of(uri)` có thể ném `FileSystemNotFoundException`; các thao tác mở có thể báo thiếu provider hoặc tùy chọn không hỗ trợ. Đối với các file system tùy biến, cấu trúc URI và quy tắc hoạt động là **provider-specific**.
+For `jar:...` URIs, the corresponding provider generally requires an **open ZIP file system** before creating a path to an entry. If no file system is open or the provider is not installed, `Path.of(uri)` may throw `FileSystemNotFoundException`; open operations may report a missing provider or unsupported options. For custom file systems, URI structure and operational rules are **provider-specific**.
 
-## 7. Lỗi thường gặp, cách nhận biết và sửa
+## 7. Common Errors, How to Identify and Fix Them
 
-| Hiện tượng | Nguyên nhân phổ biến | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchFileException` | Ghép đường dẫn sai base, tệp không tồn tại | Log đường dẫn đã xác định, kiểm tra working directory và đầu vào |
-| `AccessDeniedException` | Quyền truy cập của tiến trình không đủ | Kiểm tra quyền trên tệp/thư mục và môi trường chạy |
-| `Path.of("notes.txt")` hoạt động trong IDE nhưng lỗi khi chạy service | Working directory khác nhau | Truyền baseDir từ cấu hình; `resolve` theo baseDir |
-| `toAbsolutePath()` trả về đường dẫn nhưng đọc vẫn lỗi | Absolute không đảm bảo tồn tại/quyền | Dùng `Files` để truy cập và xử lý IOException |
-| `normalize()` không “sửa” file thực tế | Đây là biến đổi cú pháp, không thực hiện I/O | Chỉ dùng normalize để thao tác tên; dùng `toRealPath` khi cần kiểm tra tệp tồn tại |
-| `zipfs.getPath(...)` bị hiểu nhầm là đường dẫn máy | `Path` thuộc ZIP provider | Giữ path theo đúng file system |
-| `Path.of(String)` trỏ ngoài ZIP | `Path.of(String)` sử dụng default file system | Dùng `zipfs.getPath(...)` hoặc `pathTrongZip.resolve(...)` |
-| `ProviderNotFoundException` / `FileSystemNotFoundException` | Chưa cài/mở provider tương ứng | Kiểm tra `jdk.zipfs` hoặc runtime, mở file system trước |
-| Không xóa hoặc sửa được tệp ZIP khi đang dùng | ZIP file system còn mở hoặc tệp đang bị giữ | Dùng try-with-resources đóng ZIP file system và quản lý luồng/tài nguyên |
-| `ProviderMismatchException` hay lỗi khi `relativize` | Dùng `Path` từ các provider khác nhau hoặc đường dẫn không tương thích | Không trộn hệ thống tệp; chuyển dữ liệu qua `Files` nếu muốn sao chép |
+| `NoSuchFileException` | Path joined with wrong base, file does not exist | Log the resolved path, check working directory and inputs |
+| `AccessDeniedException` | Insufficient process permissions | Check file/directory permissions and runtime environment |
+| `Path.of("notes.txt")` works in IDE but fails as a service | Different working directories | Pass `baseDir` from configuration; `resolve` against `baseDir` |
+| `toAbsolutePath()` returns a path but reading still fails | Absolute does not guarantee existence or permissions | Use `Files` to access and handle `IOException` |
+| `normalize()` does not "fix" the real file | It is a syntactic transformation, performing no I/O | Use `normalize` only for name operations; use `toRealPath` when checking existing files |
+| `zipfs.getPath(...)` mistaken for a host machine path | The `Path` belongs to the ZIP provider | Keep paths within their proper file system |
+| `Path.of(String)` points outside the ZIP | `Path.of(String)` uses the default file system | Use `zipfs.getPath(...)` or `pathInsideZip.resolve(...)` |
+| `ProviderNotFoundException` / `FileSystemNotFoundException` | Corresponding provider not installed/opened | Check `jdk.zipfs` or runtime, open the file system first |
+| Cannot delete or modify a ZIP file while in use | ZIP file system still open or file handle held | Use try-with-resources to close the ZIP file system and manage streams/resources |
+| `ProviderMismatchException` or error on `relativize` | Using `Path`s from different providers or incompatible paths | Do not mix file systems; transfer data via `Files` if copying is intended |
 
-Thông báo cụ thể và cơ chế quyền truy cập thay đổi theo hệ điều hành và provider; không dựa vào một chuỗi lỗi duy nhất để suy ra nguyên nhân tuyệt đối.
+Specific error messages and permission mechanisms vary by operating system and provider; do not rely on a single error string to deduce an absolute cause.
 
-## 8. Tránh path traversal và hiểu đúng liên kết tượng trưng
+## 8. Avoiding Path Traversal and Understanding Symbolic Links Properly
 
-Nếu đường dẫn con được lấy từ người dùng, tuyệt đối không mặc định rằng:
+If a child path comes from a user, never assume that:
 
 ~~~java
 Path requested = base.resolve(userInput).normalize();
 ~~~
 
-sẽ luôn nằm dưới `base`. Các đầu vào như `../private.txt` hoặc một đường dẫn tuyệt đối có thể thoát khỏi vị trí dự định. Thêm nữa, **symlink** có thể dẫn ra ngoài ngay cả khi chuỗi đường dẫn nhìn có vẻ còn trong base.
+will always stay under `base`. Inputs like `../private.txt` or an absolute path can escape the intended location. Moreover, a **symlink** can lead outside even when the path string looks like it remains inside `base`.
 
-Với **tệp đã tồn tại**, có thể minh họa hai bước kiểm tra sau, với `base` là thư mục có thật và `userInput` là đầu vào:
+For **existing files**, the following two-step check can be illustrated, where `base` is an existing directory and `userInput` is the input:
 
 ~~~java
 Path rootReal = base.toRealPath();
@@ -317,59 +317,59 @@ if (!requested.startsWith(rootReal)) {
     throw new IllegalArgumentException("path outside base");
 }
 
-Path actual = requested.toRealPath(); // Kiểm tra tồn tại; theo symlink.
+Path actual = requested.toRealPath(); // Checks existence; follows symlinks.
 if (!actual.startsWith(rootReal)) {
     throw new IllegalArgumentException("symlink outside base");
 }
 ~~~
 
-Đây chỉ là **mã minh họa cách phát hiện các trường hợp thoát khỏi thư mục ở thời điểm kiểm tra**. Nó **không đủ để bảo đảm an toàn khi có tiến trình khác sửa symbolic link/thư mục đồng thời** (rủi ro *time-of-check/time-of-use*). Với I/O thực sự dựa vào đường dẫn không đáng tin, thiết kế cần giới hạn quyền hệ điều hành, giảm quyền của tiến trình, áp dụng cơ chế mở tệp phù hợp, và cân nhắc `SecureDirectoryStream` khi provider hỗ trợ. Với **tệp chuẩn bị tạo mới**, `toRealPath()` của tệp chưa tồn tại sẽ báo lỗi, cần một chiến lược khác xử lý thư mục cha và điều kiện race.
+This is only **illustrative code showing how to detect directory-escape cases at check time**. It is **not enough to guarantee safety when another process modifies symbolic links/directories concurrently** (*time-of-check/time-of-use* risk). For real I/O driven by untrusted paths, the design must restrict OS permissions, drop process privileges, apply appropriate file-opening mechanisms, and consider `SecureDirectoryStream` where supported by the provider. For **files about to be newly created**, `toRealPath()` on a non-existent file will fail, requiring a different strategy handling the parent directory and race conditions.
 
-**Đừng so sánh đường dẫn bằng tiền tố chuỗi** như `requested.toString().startsWith(base.toString())`: `/data/users` cũng là tiền tố của `/data/users2`. Khi cần so sánh cấu trúc đường dẫn, dùng `Path.startsWith(Path)` cùng file system, rồi vẫn giải quyết symlink/race theo nhu cầu bảo mật.
+**Do not compare paths by string prefix** such as `requested.toString().startsWith(base.toString())`: `/data/users` is also a string prefix of `/data/users2`. When you need to compare path structure, use `Path.startsWith(Path)` on the same file system, and still address symlinks/races according to security requirements.
 
-## 9. Tình huống thực tế khi đọc tệp văn bản
+## 9. Practical Scenario When Reading a Text File
 
-Giả sử chương trình phải đọc `config/settings.txt` trong thư mục do ứng dụng quản lý. Tránh viết:
+Suppose a program must read `config/settings.txt` inside a directory managed by the application. Avoid writing:
 
 ~~~java
 String text = Files.readString(Path.of("config/settings.txt"));
 ~~~
 
-nếu không biết working directory của tiến trình lúc chạy. Thay bằng một root rõ ràng:
+if you do not know the process's working directory at runtime. Replace it with an explicit root:
 
 ~~~java
-Path appDataRoot = Path.of("/path/to/app-data"); // Cần cấu hình cho từng OS.
+Path appDataRoot = Path.of("/path/to/app-data"); // Must be configured per OS.
 Path file = appDataRoot.resolve("config").resolve("settings.txt");
 String text = Files.readString(file, StandardCharsets.UTF_8);
 ~~~
 
-Đây là **mẫu minh họa**, không phải chương trình độc lập. `/path/to/app-data` là placeholder đường dẫn ví dụ; trong ứng dụng thực tế phải truyền đường dẫn thư mục từ cấu hình và kiểm tra quyền truy cập. Trên Windows, thay root bằng đường dẫn hợp lệ của Windows.
+This is an **illustrative pattern**, not a standalone program. `/path/to/app-data` is an example path placeholder; in a real application, you must pass the directory path from configuration and verify access permissions. On Windows, replace the root with a valid Windows path.
 
-Nếu chỉ cần đọc classpath resource được đóng gói bên trong JAR, `Path.of("...")` trên máy không có nghĩa là entry trong JAR; hãy dùng cơ chế đọc resource của class loader (`getResourceAsStream`) khi phù hợp. Việc đọc ZIP file system qua `jdk.zipfs` là lựa chọn khi cần coi archive như hệ thống tệp, không phải điều kiện bắt buộc cho mọi lần đọc tài nguyên đóng gói.
+If you only need to read a classpath resource packaged inside a JAR, `Path.of("...")` on the host machine does not mean an entry inside the JAR; use the class loader's resource reading mechanism (`getResourceAsStream`) when appropriate. Reading a ZIP file system via `jdk.zipfs` is an option when you need to treat an archive as a file system, not a requirement for every read of packaged resources.
 
-Một quy trình đọc tệp văn bản có thể thực hiện theo thứ tự: nhận baseDir rõ ràng → xây `Path` đúng provider → xác thực đầu vào/giới hạn truy cập nếu cần → đọc bằng `Files.readString(..., UTF_8)` → xử lý lỗi I/O → đóng mọi resource mở thủ công. Với file lớn, đừng dùng `readString` để nạp toàn bộ vào RAM nếu không cần; sử dụng streaming reader (`Files.newBufferedReader`) hoặc luồng xử lý phù hợp.
+A text file reading workflow can proceed in order: receive an explicit `baseDir` → construct a `Path` with the right provider → validate input/restrict access if needed → read with `Files.readString(..., UTF_8)` → handle I/O errors → close any manually opened resources. For large files, do not use `readString` to load the whole file into RAM unnecessarily; use a streaming reader (`Files.newBufferedReader`) or an appropriate processing stream.
 
-## 10. Checklist kiến thức cần nhớ
+## 10. Knowledge Checklist to Remember
 
-1. **`Path` là địa chỉ trong một `FileSystem` cụ thể**, không chỉ là chuỗi ký tự.
-2. **Relative** cần cơ sở để xác định vị trí; **absolute** đủ gốc nhưng không chứng minh tồn tại.
-3. Với Java 11+, `Path.of(...)` tạo path theo default file system; muốn giữ context provider khác, dùng `fileSystem.getPath(...)` hoặc `existingPath.resolve(...)`.
-4. `resolve` ghép path, `relativize` tạo đường đi tương đối, `normalize` xử lý cấu trúc từ vựng.
-5. `toAbsolutePath` không kiểm tra sự tồn tại; `toRealPath` truy cập hệ thống tệp và thường theo symlink mặc định.
-6. `path.getFileSystem().provider().getScheme()` cho biết provider (ví dụ `file` và `jar`).
-7. `Files.readString/writeString` hỗ trợ văn bản UTF-8; chú ý chính sách ghi đè, lỗi I/O và tệp lớn.
-8. Path bên trong ZIP/JAR không thuộc default file system; cần `jdk.zipfs` khi dùng ZIP provider.
-9. Không dùng `normalize` hoặc `startsWith` đơn độc như biện pháp chống path traversal đáng tin cậy dưới điều kiện có symlink/race.
-10. Cấu hình thư mục cơ sở rõ ràng, dùng dấu phân cách qua `Path`, đóng `FileSystem`/stream đúng vòng đời.
+1. **A `Path` is an address within a specific `FileSystem`**, not merely a character string.
+2. **Relative** paths need a base to determine location; **absolute** paths have a full root but do not prove existence.
+3. With Java 11+, `Path.of(...)` creates a path on the default file system; to keep another provider's context, use `fileSystem.getPath(...)` or `existingPath.resolve(...)`.
+4. `resolve` joins paths, `relativize` computes a relative path, and `normalize` processes lexical structure.
+5. `toAbsolutePath` does not check existence; `toRealPath` accesses the file system and usually follows symlinks by default.
+6. `path.getFileSystem().provider().getScheme()` identifies the provider (for example `file` and `jar`).
+7. `Files.readString/writeString` support UTF-8 text; pay attention to overwrite policy, I/O errors, and large files.
+8. Paths inside a ZIP/JAR do not belong to the default file system; `jdk.zipfs` is needed when using the ZIP provider.
+9. Do not rely on `normalize` or `startsWith` alone as a trustworthy anti-path-traversal measure under symlink/race conditions.
+10. Configure base directories explicitly, handle separators via `Path`, and close `FileSystem`/streams properly over their lifecycle.
 
-**Kết luận:** Trong Java 11 và các bản Java hiện hành, hãy mô hình hóa vị trí tệp bằng `Path`, phân biệt thao tác cú pháp với kiểm tra tệp tồn tại, và giữ nguyên file-system provider của đường dẫn khi đọc/ghi văn bản. Nhờ đó chương trình rõ ràng hơn về vị trí tệp, dùng được cả default file system và provider chuyên biệt, đồng thời giảm những lỗi do working directory hoặc chuyển đổi đường dẫn tùy tiện.
+**Conclusion:** In Java 11 and current Java versions, model file locations with `Path`, distinguish syntactic operations from existence checks, and preserve the path's file-system provider when reading/writing text. Doing so makes programs clearer about file locations, supports both the default file system and specialized providers, and reduces errors caused by working directories or arbitrary path conversions.
 
-## Tài liệu chuẩn hiện hành
+## Current Official Documentation
 
 - [Oracle Java SE 25 — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `Path.of`, `resolve`, `normalize`, `toAbsolutePath`, `toRealPath`, `getFileSystem`.
-- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): thao tác đọc/ghi/copy/di chuyển, xử lý I/O.
-- [Oracle Java SE 25 — `FileSystems`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileSystems.html): file system mặc định, nạp provider và tạo `FileSystem`.
-- [Oracle Java SE 25 — `FileSystemProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): vai trò SPI và scheme `file`.
-- [Oracle Java SE 25 — module `jdk.zipfs`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.zipfs/module-summary.html): ZIP/JAR file system và scheme `jar`.
+- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): read/write/copy/move operations, I/O handling.
+- [Oracle Java SE 25 — `FileSystems`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileSystems.html): default file system, loading providers, and creating a `FileSystem`.
+- [Oracle Java SE 25 — `FileSystemProvider`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): SPI role and the `file` scheme.
+- [Oracle Java SE 25 — `jdk.zipfs` module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.zipfs/module-summary.html): ZIP/JAR file system and the `jar` scheme.
 
-Tất cả ví dụ sử dụng API còn được hỗ trợ, ưu tiên `Path.of` (Java 11+) và tính năng NIO.2 hiện hành; không yêu cầu công nghệ legacy hay API bị loại bỏ.
+All examples use still-supported APIs, preferring `Path.of` (Java 11+) and current NIO.2 features; no legacy technology or removed APIs are required.

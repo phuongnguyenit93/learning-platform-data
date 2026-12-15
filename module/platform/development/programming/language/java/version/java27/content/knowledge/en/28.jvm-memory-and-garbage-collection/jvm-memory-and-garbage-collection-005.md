@@ -1,27 +1,27 @@
-# Reachability, weak reference và vòng đời đối tượng
+# Reachability, weak references, and object lifecycles
 
-Trong Java 27, **garbage collector (GC)** tự động quản lý phần lớn bộ nhớ dành cho đối tượng. Lập trình viên thường không phải tự gọi một hàm để giải phóng từng đối tượng như trong những hệ thống quản lý bộ nhớ thủ công. Tuy nhiên, **GC không thể đoán được một đối tượng còn có ích về mặt nghiệp vụ hay không**: nó chủ yếu phân tích đối tượng còn có thể được truy cập từ những nguồn tham chiếu đang sống (*reachability*) hay không.
+In Java 27, the **garbage collector (GC)** automatically manages most memory for objects. Developers usually do not have to call a function to free each object individually as in manual memory-management systems. However, **the GC cannot guess whether an object is still useful to business logic**: it primarily checks whether the object is still reachable from live reference sources (*reachability*).
 
-Sự khác biệt giữa **một đối tượng vẫn được tham chiếu** và **một đối tượng thực sự cần thiết** tạo ra nhiều lỗi khó phát hiện, chẳng hạn cache giữ dữ liệu vô hạn, listener không được hủy đăng ký, task giữ lại dữ liệu request, hoặc tài nguyên ngoài heap không được đóng. Java cung cấp nhóm **java.lang.ref** để thể hiện các mức độ tham chiếu khác nhau, trong đó **WeakReference**, **ReferenceQueue**, **PhantomReference** và **Cleaner** là các công cụ quan trọng.
+The gap between **an object still being referenced** and **an object actually being needed** produces many subtle bugs, such as unbounded caches, unregistered listeners, tasks holding onto request data, or off-heap resources left unclosed. Java provides the **java.lang.ref** package to express different reference strengths, among which **WeakReference**, **ReferenceQueue**, **PhantomReference**, and **Cleaner** are key tools.
 
-Bài học thuộc chương **JVM, bộ nhớ và thu gom rác** của mô-đun **Java 27 và các kiến thức liên quan**, tập trung vào những cơ chế **vẫn áp dụng trong Java 27**. Không khuyến nghị xây dựng cleanup dựa trên **finalize()**, vì finalization đã bị đánh dấu *deprecated for removal*. Ví dụ sử dụng API chuẩn, không cần preview feature.
+This lesson belongs to the **JVM, memory, and garbage collection** chapter of **Java 27 and related topics**, focusing on mechanisms that **remain applicable in Java 27**. Building cleanup around **finalize()** is not recommended, as finalization is marked *deprecated for removal*. Examples use standard APIs without preview features.
 
-## 1. Trước hết: GC quản lý bộ nhớ, không quản lý mọi loại tài nguyên
+## 1. First: GC manages memory, not every kind of resource
 
-Đối tượng Java có thể chứa dữ liệu trong heap, chẳng hạn **String**, **byte[]**, **List**, **Map** hoặc một record. Khi không còn cần thiết theo mô hình reachability của JVM, bộ nhớ dành cho đối tượng có thể được GC thu hồi.
+A Java object can hold data on the heap, such as a **String**, **byte[]**, **List**, **Map**, or a record. When no longer needed under the JVM's reachability model, the object's memory can be reclaimed by GC.
 
-Nhưng một đối tượng Java cũng có thể đại diện cho tài nguyên bên ngoài heap:
+Yet a Java object may also represent a resource outside the heap:
 
-- File descriptor, socket, kết nối tới cơ sở dữ liệu.
-- Native memory hoặc vùng bộ nhớ được cấp phát bên ngoài Java heap.
-- Handle tới thiết bị hay thư viện native.
-- Lock hoặc giấy phép truy cập tài nguyên cần được giải phóng theo hợp đồng ứng dụng.
+- File descriptors, sockets, database connections.
+- Native memory or memory regions allocated outside the Java heap.
+- Handles to devices or native libraries.
+- Locks or resource permits that must be released per application contract.
 
-GC không bảo đảm việc đóng những tài nguyên này vào đúng thời điểm bạn muốn. Vì thế, nguyên tắc thiết kế là:
+The GC does not guarantee closing these resources at the exact time you need. Therefore, the design principle is:
 
-**Đối tượng không còn reachable** và **tài nguyên đã được đóng an toàn** là **hai vấn đề khác nhau**.
+**An object becoming unreachable** and **a resource being safely closed** are **two separate concerns**.
 
-Với tài nguyên có thể đóng, ưu tiên **AutoCloseable** và **try-with-resources**:
+For closeable resources, prefer **AutoCloseable** and **try-with-resources**:
 
 ~~~java
 import java.nio.file.Files;
@@ -32,41 +32,41 @@ try (var reader = Files.newBufferedReader(Path.of("data.txt"))) {
 }
 ~~~
 
-Khối **try-with-resources** gọi **close()** khi rời phạm vi, kể cả khi xảy ra ngoại lệ. Không phải chờ GC để đóng file.
+A **try-with-resources** block calls **close()** upon leaving scope, even when an exception occurs. You do not wait for GC to close the file.
 
-## 2. Reachability: đối tượng còn có thể được truy cập hay không?
+## 2. Reachability: can an object still be accessed?
 
-Hãy hình dung các đối tượng trong heap như một **đồ thị**:
+Picture objects on the heap as a **graph**:
 
-- Mỗi đối tượng là một nút.
-- Một field, phần tử mảng hoặc biến có thể giữ tham chiếu tới đối tượng khác.
-- JVM có những nguồn tham chiếu ban đầu (*GC roots*) dùng để xác định các đối tượng còn có thể truy cập.
+- Each object is a node.
+- A field, array element, or variable can hold a reference to another object.
+- The JVM has starting reference sources (*GC roots*) used to trace live reachable objects.
 
 ~~~mermaid
 flowchart TD
-    R["GC root (ví dụ biến/stack đang sống)"] --> A["Service"]
+    R["GC root (e.g. live stack/variable)"] --> A["Service"]
     A --> B["Cache"]
     B --> C["Entry #1"]
-    C --> D["byte[] dữ liệu"]
-    X["Đối tượng rời rạc"] --> Y["Đối tượng con"]
+    C --> D["byte[] data"]
+    X["Detached object"] --> Y["Child object"]
 ~~~
 
-Trong sơ đồ, nhóm **Service → Cache → Entry → byte[]** còn có đường đi từ root bằng các tham chiếu thông thường. Ngược lại, nếu **X → Y** không còn đường đi từ root và không có cơ chế tham chiếu đặc biệt khác giữ chúng, hai đối tượng có thể trở thành ứng viên để thu hồi.
+In the diagram, **Service → Cache → Entry → byte[]** still has a path from a root through ordinary references. Conversely, if **X → Y** has no path from any root and no special reference mechanism retains them, both objects become candidates for reclamation.
 
-### 2.1. GC roots gồm những gì?
+### 2.1. What makes up GC roots?
 
-Danh sách cụ thể phụ thuộc JVM và bộ thu gom rác, nhưng có thể hiểu về mặt khái niệm rằng GC bắt đầu từ các nguồn như:
+The exact set depends on the JVM and collector, though conceptually GC starts from sources such as:
 
-- Những tham chiếu còn sống trong các luồng thực thi.
-- Những field static còn được JVM xem là reachable.
-- Các tham chiếu do runtime và native/JNI giữ.
-- Các cấu trúc cần thiết để JVM quản lý hoạt động hiện tại.
+- Live references in executing threads.
+- Static fields currently considered reachable by the JVM.
+- References held by the runtime and native/JNI code.
+- Structures required by the JVM to manage active execution.
 
-Không nên xem đây là một danh sách cố định áp dụng giống hệt cho mọi JVM implementation. **Reachability là quan hệ có thể truy cập trong các phép tính còn tiếp diễn**, chứ không đơn giản là “một biến đã được khai báo trong method”.
+Do not treat this as a fixed list identical across every JVM implementation. **Reachability is the ability to be accessed in ongoing computations**, not simply "a variable declared in a method."
 
-### 2.2. Một đối tượng có thể trở thành unreachable trước khi method kết thúc
+### 2.2. An object can become unreachable before a method ends
 
-JIT có thể phân tích rằng chương trình **không còn sử dụng** một tham chiếu nữa, dù phạm vi cú pháp của biến vẫn chưa kết thúc.
+The JIT can determine that the program **no longer uses** a reference, even before the variable's lexical scope finishes.
 
 ~~~java
 byte[] buffer = new byte[1024 * 1024];
@@ -74,19 +74,19 @@ int size = buffer.length;
 
 System.out.println(size);
 
-// Không còn thao tác nào cần buffer.
-// JVM có thể xác định buffer không còn thiết yếu ở đây.
+// No further operation needs buffer.
+// The JVM may treat buffer as no longer essential here.
 ~~~
 
-Vì vậy:
+Therefore:
 
-- Không thể khẳng định một đối tượng luôn sống đến cuối block/method.
-- Gán biến về **null** không phải điều kiện bắt buộc để GC nhận ra đối tượng không còn cần thiết.
-- Với các tài nguyên có cleanup quan sát được, đôi khi cần **Reference.reachabilityFence(...)** để xác định mốc cuối của strong reachability; nội dung này được giải thích ở phần sau.
+- You cannot assume an object always stays alive until the end of the block/method.
+- Setting a variable to **null** is not mandatory for GC to recognize an object is no longer needed.
+- For resources with observable cleanup, **Reference.reachabilityFence(...)** is sometimes needed to mark the end of strong reachability; this is explained later.
 
-## 3. Strong reference: tham chiếu thông thường
+## 3. Strong references: ordinary references
 
-Tham chiếu strong là kiểu bạn dùng hằng ngày trong Java:
+Strong references are what you use every day in Java:
 
 ~~~java
 class Payload {
@@ -101,9 +101,9 @@ Payload payload = new Payload();
 System.out.println(payload.size());
 ~~~
 
-Khi **payload** còn được dùng như một strong reference, GC không được thu hồi đối tượng **Payload** chỉ vì bộ nhớ đang thiếu.
+While **payload** remains in use as a strong reference, GC is not permitted to reclaim the **Payload** object simply because memory is tight.
 
-Tương tự, một field trong object reachable sẽ tiếp tục giữ những object mà field đó tham chiếu:
+Likewise, a field inside a reachable object continues keeping whatever that field references alive:
 
 ~~~java
 import java.util.ArrayList;
@@ -118,37 +118,37 @@ final class Repository {
 }
 ~~~
 
-Nếu **Repository** còn sống trong suốt vòng đời server và **history** không có cơ chế xóa/giới hạn, các mảng byte được lưu sẽ tiếp tục **strongly reachable**, dù ứng dụng không còn dùng tới từng mảng.
+If **Repository** lives for the lifetime of the server and **history** has no removal/size limit, stored byte arrays stay **strongly reachable**, even if the app never touches individual arrays again.
 
-**Đây là một dạng giữ bộ nhớ không cần thiết về mặt ứng dụng**, không phải lỗi GC. JVM đang làm đúng khi giữ lại dữ liệu mà ứng dụng vẫn có thể truy cập.
+**This is unnecessary application-level memory retention**, not a GC bug. The JVM is doing its job by keeping data the application can still reach.
 
-### 3.1. “Memory leak” trong ngôn ngữ có GC
+### 3.1. "Memory leaks" in a garbage-collected language
 
-Trong Java, memory leak thường có nghĩa là **đối tượng không còn hữu ích nhưng vẫn bị giữ reachable**.
+In Java, a memory leak usually means **objects that are no longer useful yet remain reachable**.
 
-| Nguyên nhân | Đường giữ strong reference |
+| Cause | Strong reference path |
 |---|---|
-| Cache không có giới hạn | Static cache → Map → value |
-| Listener không được unregister | Publisher → listener → service |
-| Task hoàn thành nhưng vẫn giữ | Collection → Future → dữ liệu task |
-| ThreadLocal không được dọn | Thread → ThreadLocal value |
-| Callback/lambda capture object lớn | Callback còn sống → object bị capture |
-| ClassLoader không được giải phóng | Registry → classloader / class / object plugin |
-| Collection tăng mãi | Root → List/Map → mọi phần tử đã thêm |
+| Unbounded cache | Static cache → Map → value |
+| Unregistered listener | Publisher → listener → service |
+| Completed task still retained | Collection → Future → task data |
+| Uncleaned ThreadLocal | Thread → ThreadLocal value |
+| Callback/lambda capturing large object | Live callback → captured object |
+| Unreleased ClassLoader | Registry → classloader / class / plugin objects |
+| Ever-growing collection | Root → List/Map → every added element |
 
-Cách sửa thường là **thiết kế lại vòng đời và chính sách loại bỏ**, chứ không phải cố ép GC chạy nhiều hơn.
+The fix is usually **redesigning lifecycles and eviction policies**, not trying to force GC to run more often.
 
-## 4. Các mức reachability trong java.lang.ref
+## 4. Reachability levels in java.lang.ref
 
-Java định nghĩa nhiều mức reachability cho đối tượng, xét từ mạnh tới yếu:
+Java defines multiple reachability strengths from strongest to weakest:
 
-1. **Strongly reachable**: còn đường đi từ root mà không phải đi qua referent của một Reference object.
-2. **Softly reachable**: không còn strong path, nhưng còn đường đi qua soft reference.
-3. **Weakly reachable**: không strong/soft reachable, nhưng còn đường đi qua weak reference.
-4. **Phantom reachable**: không còn các dạng trên và được quan sát bằng phantom reference theo quy tắc của reference processing.
-5. **Unreachable**: không còn reachable theo những quan hệ nói trên.
+1. **Strongly reachable**: reachable from a root without passing through any Reference object's referent.
+2. **Softly reachable**: no strong path remains, but a path exists through a soft reference.
+3. **Weakly reachable**: neither strongly nor softly reachable, yet reachable through a weak reference.
+4. **Phantom reachable**: none of the above, and observed via a phantom reference under reference-processing rules.
+5. **Unreachable**: no longer reachable via any of the relations above.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart LR
@@ -156,27 +156,27 @@ flowchart LR
     B --> C["Weak"]
     C --> D["Phantom"]
     D --> E["Unreachable"]
-    E --> F["Bộ nhớ có thể được GC thu hồi"]
+    E --> F["Memory eligible for GC reclamation"]
 ~~~
 
-Sơ đồ **không phải máy trạng thái bắt buộc** mà mọi đối tượng đều lần lượt đi qua. Một đối tượng chỉ từng được tham chiếu strong có thể chuyển thẳng tới trạng thái unreachable khi không còn đường tham chiếu cần thiết.
+This diagram **is not a mandatory state machine** every object traverses sequentially. An object referenced only strongly can transition straight to unreachable once those references are dropped.
 
-| Loại tham chiếu | API tiêu biểu | Ý nghĩa |
+| Reference kind | Representative API | Meaning |
 |---|---|---|
-| **Strong** | Tham chiếu Java thông thường | Giữ object sống khi còn đường reachable |
-| **Soft** | **SoftReference<T>** | GC có thể xóa để đáp ứng nhu cầu bộ nhớ |
-| **Weak** | **WeakReference<T>** | Không ngăn GC loại bỏ referent khi nó chỉ còn weakly reachable |
-| **Phantom** | **PhantomReference<T>** | Theo dõi giai đoạn cuối vòng đời, không dùng để lấy lại referent |
-| **Queue** | **ReferenceQueue<T>** | Nhận thông báo về thay đổi reachability khi reference được enqueue |
-| **Cleaner** | **Cleaner** | Quản lý cleaning action dựa trên phantom reachability |
+| **Strong** | Standard Java reference | Keeps object alive while a reachable path exists |
+| **Soft** | **SoftReference<T>** | GC may clear in response to memory demand |
+| **Weak** | **WeakReference<T>** | Does not prevent GC from clearing referent once only weakly reachable |
+| **Phantom** | **PhantomReference<T>** | Tracks final lifecycle stage; cannot retrieve referent |
+| **Queue** | **ReferenceQueue<T>** | Receives notification of reachability changes when reference is enqueued |
+| **Cleaner** | **Cleaner** | Manages cleaning actions based on phantom reachability |
 
-**Lưu ý về finalization:** Một số mô tả chi tiết trong Javadoc/JLS nhắc tới giai đoạn *finalization* như một phần định nghĩa lịch sử của vòng đời. Điều đó **không** có nghĩa nên viết **finalize()** mới. Java 27 xem finalization là cơ chế cần loại bỏ; hãy sử dụng vòng đời tài nguyên tường minh và Cleaner/PhantomReference khi có nhu cầu phù hợp.
+**Note on finalization:** Some detailed descriptions in Javadoc/JLS mention *finalization* as a historical part of lifecycle definitions. That **does not** mean you should write new **finalize()** methods. Java 27 treats finalization as a mechanism slated for removal; use explicit resource lifecycles and Cleaner/PhantomReference where appropriate.
 
-## 5. WeakReference<T>: giữ đường truy cập yếu tới một object
+## 5. WeakReference<T>: holding weak access to an object
 
-**java.lang.ref.WeakReference<T>** là đối tượng wrapper chứa một tham chiếu yếu tới *referent*.
+**java.lang.ref.WeakReference<T>** is a wrapper object holding a weak reference to a *referent*.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.ref.WeakReference;
@@ -189,43 +189,43 @@ System.out.println(weak.get() == value); // true
 
 value = null;
 
-// Sau thời điểm này, nếu không còn strong/soft path nào khác,
-// referent có thể được GC nhận diện là weakly reachable.
+// After this point, if no other strong/soft path exists,
+// GC may identify the referent as weakly reachable.
 ~~~
 
-Lệnh **new WeakReference<>(value)** không tạo bản sao của **value**. Nó tạo một đối tượng **WeakReference** độc lập chứa quan hệ tham chiếu yếu.
+**new WeakReference<>(value)** does not copy **value**. It creates an independent **WeakReference** object holding a weak reference relationship.
 
-### 5.1. get() có thể trả null bất kỳ khi nào referent được clear
+### 5.1. get() can return null whenever the referent is cleared
 
 ~~~java
 Object strong = weak.get();
 
 if (strong != null) {
-    // Trong block này, strong là tham chiếu mạnh tới object lấy được.
+    // Within this block, strong holds a strong reference to the retrieved object.
     System.out.println(strong.getClass().getSimpleName());
 } else {
-    System.out.println("Referent đã được clear");
+    System.out.println("Referent was cleared");
 }
 ~~~
 
-**weak.get()** có thể trả **null** khi referent đã bị xóa bởi GC hoặc bởi **weak.clear()** do chương trình gọi.
+**weak.get()** can return **null** once the referent has been cleared by GC or via **weak.clear()** called by the program.
 
-Không dựa vào việc nó sẽ trở thành **null** sau một khoảng chờ cố định. GC chọn thời điểm thực thi dựa trên áp lực bộ nhớ, collector, cấu hình và lịch chạy.
+Do not rely on it becoming **null** after a fixed wait time. The GC decides when to run based on memory pressure, collector, configuration, and scheduling.
 
-### 5.2. Dùng kết quả get() một lần rồi giữ strong reference cục bộ
+### 5.2. Call get() once and keep a local strong reference
 
-Cách dễ gây race về mặt ý tưởng:
+Conceptually racy pattern:
 
 ~~~java
-// Tránh gọi get() hai lần rồi cho rằng kết quả không đổi.
+// Avoid calling get() twice and assuming the result cannot change.
 if (weak.get() != null) {
     System.out.println(weak.get().toString());
 }
 ~~~
 
-Giữa hai lần gọi, referent có thể bị clear nếu không còn strong reference nào khác giữ nó.
+Between the two calls, the referent could be cleared if no other strong reference holds it.
 
-Cách đúng:
+Correct pattern:
 
 ~~~java
 Object object = weak.get();
@@ -235,11 +235,11 @@ if (object != null) {
 }
 ~~~
 
-Khi **get()** trả về đối tượng không null, biến **object** giữ strong reference trong phần sử dụng tiếp theo, nhờ đó object không bị thu hồi giữa chừng trong lúc thực sự cần nó.
+Once **get()** returns a non-null object, the variable **object** holds a strong reference for subsequent operations, preventing mid-use reclamation while it is actually needed.
 
-### 5.3. WeakReference không phải weak field
+### 5.3. A WeakReference is not a weak field
 
-Ví dụ:
+Example:
 
 ~~~java
 final class Holder {
@@ -251,9 +251,9 @@ final class Holder {
 }
 ~~~
 
-**Holder** có thể sống lâu, nhưng field **payload** chỉ giữ mạnh **WeakReference object**, **không giữ mạnh referent** nằm bên trong.
+**Holder** itself may live long, while field **payload** strongly retains only the **WeakReference object**, **not the referent** inside it.
 
-Nếu **Holder** có thêm một field mạnh tới cùng referent:
+If **Holder** also has a strong field pointing to the same referent:
 
 ~~~java
 final class AccidentalRetention {
@@ -267,13 +267,13 @@ final class AccidentalRetention {
 }
 ~~~
 
-Thì **weakValue** gần như không giúp gì về khả năng thu hồi khi **strongValue** vẫn còn reachable.
+Then **weakValue** provides virtually no reclamation benefit while **strongValue** stays reachable.
 
-## 6. Ví dụ chạy được: hiểu weak.get() và clear()
+## 6. Runnable example: understanding weak.get() and clear()
 
-Để kiểm thử hành vi **WeakReference.get()** một cách xác định, hãy dùng **clear()** chủ động. Ví dụ này **không cố chứng minh GC đã chạy**.
+To test **WeakReference.get()** deterministically, call **clear()** explicitly. This example **does not try to prove GC ran**.
 
-Tạo file **WeakReferenceDemo.java**:
+Create **WeakReferenceDemo.java**:
 
 ~~~java
 import java.lang.ref.WeakReference;
@@ -306,14 +306,14 @@ public class WeakReferenceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac WeakReferenceDemo.java
 java WeakReferenceDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -322,18 +322,18 @@ true
 cover
 ~~~
 
-**Giải thích quan trọng:**
+**Key explanation:**
 
-- **clear()** làm wrapper **WeakReference** không còn trỏ tới referent.
-- Nó **không hủy object** đang được biến **image** hoặc **firstRead** giữ mạnh.
-- Lệnh **weak.clear()** không báo rằng GC đã thu hồi bộ nhớ.
-- Khi **firstRead** còn giữ dữ liệu, dòng cuối vẫn truy cập được **name()** bình thường.
+- **clear()** makes the **WeakReference** wrapper stop pointing to its referent.
+- It **does not destroy the object** strongly held by **image** or **firstRead**.
+- Calling **weak.clear()** does not signal that GC reclaimed memory.
+- While **firstRead** retains the data, the final line still accesses **name()** normally.
 
-Đây là ví dụ thích hợp để kiểm thử **API semantics**. Không nên biến kiểm thử này thành một giả thuyết về thời điểm GC.
+This is a suitable test for **API semantics**. Do not turn this test into a hypothesis about GC timing.
 
-## 7. Vì sao không kiểm thử bằng System.gc()?
+## 7. Why not test using System.gc()?
 
-Một ví dụ trên Internet thường viết:
+Online examples often write:
 
 ~~~java
 Object value = new Object();
@@ -342,25 +342,25 @@ WeakReference<Object> weak = new WeakReference<>(value);
 value = null;
 
 System.gc();
-System.out.println(weak.get()); // Không có cam kết là null.
+System.out.println(weak.get()); // No guarantee this is null.
 ~~~
 
-**System.gc()** chỉ gửi yêu cầu/hint để JVM cân nhắc thực hiện GC. Nó có thể bị bỏ qua hoặc hành xử khác nhau tùy JVM options và collector.
+**System.gc()** only sends a request/hint to the JVM to consider running GC. It may be ignored or behave differently depending on JVM options and the collector.
 
-Ngay cả khi GC xảy ra, các tham chiếu khác hoặc tối ưu hóa của JVM có thể khiến kết quả không đúng với phỏng đoán đơn giản.
+Even when GC runs, other references or JVM optimizations can make results diverge from naive guesses.
 
-**Nguyên tắc:**
+**Principles:**
 
-- Unit test kiểm tra logic weak reference bằng cách điều khiển **clear()** và trạng thái ứng dụng.
-- Khi cần quan sát GC thực tế, thực hiện phép thử tích hợp riêng và chấp nhận tính không xác định của thời điểm.
-- Không dùng **Thread.sleep(1000)** hay số lần gọi **System.gc()** để biến một bất định thành điều kiện pass/fail trong CI.
-- Không dùng **Runtime.freeMemory()** đơn lẻ để kết luận một object cụ thể đã được thu hồi.
+- Unit-test weak reference logic by controlling **clear()** and application state.
+- When observing actual GC, use dedicated integration tests and accept non-deterministic timing.
+- Never use **Thread.sleep(1000)** or repeated **System.gc()** calls to turn non-determinism into a CI pass/fail condition.
+- Never use **Runtime.freeMemory()** alone to conclude a specific object was collected.
 
-## 8. ReferenceQueue<T>: quan sát thời điểm reference được enqueue
+## 8. ReferenceQueue<T>: observing when a reference is enqueued
 
-**ReferenceQueue<T>** cho phép chương trình nhận các Reference object mà GC đã xử lý theo quy tắc của từng loại reference.
+**ReferenceQueue<T>** lets a program receive Reference objects processed by GC according to each reference type's rules.
 
-Một **WeakReference** có thể được đăng ký với queue:
+A **WeakReference** can be registered with a queue:
 
 ~~~java
 import java.lang.ref.ReferenceQueue;
@@ -373,46 +373,46 @@ WeakReference<Object> reference =
     new WeakReference<>(value, queue);
 ~~~
 
-Khi referent trở thành weakly reachable và được xử lý:
+When the referent becomes weakly reachable and is processed:
 
-1. GC có thể clear weak reference.
-2. Reference đã được đăng ký có thể được đưa vào queue.
-3. Code ứng dụng có thể lấy Reference object bằng **queue.poll()**, hoặc chờ bằng **queue.remove()**.
+1. GC can clear the weak reference.
+2. The registered reference can be enqueued into the queue.
+3. Application code can retrieve Reference objects via **queue.poll()**, or block via **queue.remove()**.
 
-### 8.1. poll() và remove()
+### 8.1. poll() and remove()
 
-| API | Hành vi |
+| API | Behavior |
 |---|---|
-| **queue.poll()** | Trả Reference đang có trong queue, hoặc **null** nếu chưa có |
-| **queue.remove()** | Chờ cho đến khi có Reference |
-| **queue.remove(timeoutMillis)** | Chờ tối đa một thời hạn tính bằng mili giây theo API |
-| **reference.get()** | Với WeakReference, trả referent nếu chưa bị clear, ngược lại **null** |
-| **reference.clear()** | Xóa tham chiếu, **không tự enqueue** Reference |
+| **queue.poll()** | Returns an enqueued Reference if available, or **null** if none |
+| **queue.remove()** | Waits until a Reference is available |
+| **queue.remove(timeoutMillis)** | Waits up to the specified millisecond timeout per API |
+| **reference.get()** | For WeakReference, returns referent if not cleared, otherwise **null** |
+| **reference.clear()** | Clears the reference; **does not enqueue** the Reference automatically |
 
-Nếu muốn tránh việc chờ vô hạn, ưu tiên **poll()** tại điểm xử lý phù hợp hoặc **remove(timeout)** khi có chính sách lifecycle rõ ràng.
+To avoid blocking indefinitely, prefer **poll()** at appropriate processing points or **remove(timeout)** under an explicit lifecycle policy.
 
-### 8.2. Queue không tự giữ mọi Reference object đã đăng ký
+### 8.2. A queue does not keep every registered Reference object alive
 
-Một điều dễ bỏ sót: **ReferenceQueue không mạnh tay giữ toàn bộ WeakReference đăng ký với nó** để bảo đảm chúng được enqueue sau này.
+An easily overlooked detail: **ReferenceQueue does not strongly retain every WeakReference registered with it** to guarantee later enqueueing.
 
 ~~~java
 ReferenceQueue<Object> queue = new ReferenceQueue<>();
 
 new WeakReference<>(new Object(), queue);
 
-// Không giữ WeakReference object trong biến/collection nào.
-// Wrapper này cũng có thể trở thành unreachable.
+// WeakReference object is not held in any variable/collection.
+// This wrapper itself can also become unreachable.
 ~~~
 
-Nếu muốn chắc chắn chương trình còn cơ hội nhận và xử lý một Reference object, hãy **giữ mạnh chính Reference object đó** trong một cấu trúc riêng cho tới khi công việc quan sát kết thúc.
+If you want to ensure the program still has the chance to receive and process a Reference object, **strongly retain the Reference object itself** in a separate structure until tracking finishes.
 
-Đây cũng là lý do những cấu trúc như cache/registry có thể cần map từ WeakReference wrapper tới metadata phục vụ cleanup.
+This is also why caches/registries often map from the WeakReference wrapper to cleanup metadata.
 
-## 9. Ví dụ ReferenceQueue có metadata được giữ riêng
+## 9. ReferenceQueue example with separately retained metadata
 
-Một bộ theo dõi đơn giản muốn ghi nhãn cho những object đã bị clear, nhưng không được để metadata vô tình giữ object sống mãi.
+A simple tracker wants to label cleared objects without letting metadata accidentally keep those objects alive forever.
 
-Lưu file **WeakQueueDemo.java**:
+Save as **WeakQueueDemo.java**:
 
 ~~~java
 import java.lang.ref.Reference;
@@ -445,7 +445,7 @@ public class WeakQueueDemo {
 
                 if (label != null) {
                     System.out.println(
-                        "Tham chiếu đã được enqueue: " + label
+                        "Reference enqueued: " + label
                     );
                 }
             }
@@ -468,38 +468,38 @@ public class WeakQueueDemo {
         tracker.drainQueue();
 
         System.out.println(
-            "Remaining (phụ thuộc GC): " + tracker.trackedCount()
+            "Remaining (GC-dependent): " + tracker.trackedCount()
         );
     }
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac WeakQueueDemo.java
 java WeakQueueDemo
 ~~~
 
-**Không có cam kết** rằng chương trình sẽ in dòng **“Tham chiếu đã được enqueue”** trong lần chạy ngắn này. Một đối tượng mới chỉ được bỏ strong reference có thể chưa được GC xử lý.
+**There is no guarantee** this short run will print **"Reference enqueued"**. An object whose strong reference was just dropped may not yet be processed by GC.
 
-### 9.1. Vì sao dùng IdentityHashMap?
+### 9.1. Why use IdentityHashMap?
 
-**Reference object** trong ví dụ được dùng làm khóa, với nhận dạng dựa trên **chính wrapper instance**. **IdentityHashMap** thể hiện trực tiếp mục đích đó.
+The **Reference object** serves as the key here, with identity based on **the wrapper instance itself**. **IdentityHashMap** expresses that intent directly.
 
-**labels** giữ mạnh Reference wrapper để nó vẫn còn tồn tại và được nhận từ queue. Giá trị **String label** không chứa strong reference tới referent, nên nó không cản trở việc referent được GC thu hồi.
+**labels** strongly retains the Reference wrapper so it stays alive to be retrieved from the queue. The **String label** holds no strong reference to the referent, so it does not prevent GC from reclaiming the referent.
 
-Tracker này là **mẫu học tập không thread-safe**. Nếu nhiều thread cùng gọi **track** và **drainQueue**, phải đồng bộ hoặc dùng cấu trúc phù hợp. Khi một ứng dụng không phát sinh GC trong thời gian dài, tracker cũng có thể giữ nhiều metadata/reference wrapper lâu hơn mong đợi; cần chính sách xóa, đóng hoặc giới hạn vòng đời.
+This tracker is a **non-thread-safe educational sample**. If multiple threads invoke **track** and **drainQueue**, synchronize or use an appropriate concurrent structure. If an app runs a long time without GC, the tracker can also retain wrappers/metadata longer than expected; establish removal, closing, or lifecycle limits.
 
-### 9.2. Queue có phải callback được thực thi đúng lúc GC không?
+### 9.2. Is a queue a callback executed right at GC time?
 
-**Không.** ReferenceQueue chỉ cung cấp nơi quan sát các Reference object đã được enqueue. Nó không bảo đảm thời điểm sự kiện đến, và không tự chạy code nghiệp vụ thay cho bạn.
+**No.** ReferenceQueue only provides a place to observe Reference objects that have been enqueued. It does not guarantee arrival timing and runs no business code on your behalf.
 
-Không dùng ReferenceQueue làm scheduler có deadline chính xác hoặc cơ chế đóng socket/bảo toàn giao dịch quan trọng.
+Never use ReferenceQueue as a deadline scheduler or to close sockets/preserve critical transactions.
 
-## 10. WeakHashMap: weak keys, nhưng không phải weak values
+## 10. WeakHashMap: weak keys, not weak values
 
-**java.util.WeakHashMap<K,V>** là Map có **khóa (keys) được giữ theo quan hệ yếu**. Khi một key không còn được giữ mạnh ở nơi khác, GC có thể thu hồi key và entry tương ứng có thể biến mất khỏi map.
+**java.util.WeakHashMap<K,V>** is a Map whose **keys are held weakly**. Once a key is no longer strongly held elsewhere, GC may reclaim the key and its entry can disappear from the map.
 
 ~~~java
 import java.util.Map;
@@ -509,28 +509,28 @@ Map<Object, String> descriptions = new WeakHashMap<>();
 
 Object key = new Object();
 
-descriptions.put(key, "Tạm thời");
+descriptions.put(key, "Temporary");
 
-System.out.println(descriptions.get(key)); // Tạm thời
+System.out.println(descriptions.get(key)); // Temporary
 
 key = null;
 
-// Entry có thể bị loại bỏ về sau khi GC xử lý key.
+// Entry may be removed later after GC processes the key.
 ~~~
 
-**Không dựa vào descriptions.size() giảm ngay sau khi gán key = null.** WeakHashMap có sự thay đổi do GC và xử lý queue; kích thước được quan sát có thể thay đổi không theo các thao tác put/remove trực tiếp.
+**Do not rely on descriptions.size() dropping right after key = null.** WeakHashMap reacts to GC and queue processing; observed size can change independently of direct put/remove calls.
 
-### 10.1. Trường hợp phù hợp
+### 10.1. Suitable use cases
 
-- Gắn metadata phụ vào một object nhưng không muốn metadata giữ object sống mãi.
-- Một số kiểu canonicalization hoặc registry mà key có vòng đời do thành phần khác quản lý.
-- Các trường hợp có thể chấp nhận entry biến mất không xác định thời điểm.
+- Attaching auxiliary metadata to an object without wanting that metadata to keep the object alive forever.
+- Certain canonicalization or registry patterns where key lifecycles are managed elsewhere.
+- Cases that tolerate entries disappearing at non-deterministic times.
 
-Không dùng WeakHashMap để giữ dữ liệu **bắt buộc phải còn tồn tại** tới khi hoàn thành giao dịch hoặc thanh toán.
+Do not use WeakHashMap to store data that **must remain present** until a transaction or payment completes.
 
-### 10.2. Bẫy lớn: value có thể giữ lại key
+### 10.2. Big trap: the value can retain the key
 
-WeakHashMap chỉ yếu ở **khóa**. Nó giữ **value** bằng strong reference thông thường.
+WeakHashMap is weak only on **keys**. It holds **values** via ordinary strong references.
 
 ~~~java
 import java.util.Map;
@@ -547,10 +547,10 @@ map.put(key, new Value(key));
 key = null;
 ~~~
 
-Đường giữ tham chiếu vẫn có thể là:
+The retaining path remains:
 
 ~~~text
-Strong reference tới map
+Strong reference to map
     |
     v
 Map entry --strong--> Value
@@ -558,33 +558,33 @@ Map entry --strong--> Value
                       +--strong--> key
 ~~~
 
-Dù map dùng weak key, **Value(owner)** đang giữ **key** bằng strong reference, nên key vẫn còn reachable qua chính value. Entry có thể không bao giờ tự biến mất khi map vẫn còn sống.
+Even though the map uses weak keys, **Value(owner)** holds a strong reference to **key**, keeping key reachable via the value itself. The entry may never vanish as long as the map lives.
 
-Cách sửa là **không để value tham chiếu mạnh lại key**, trực tiếp hoặc qua chuỗi object khác. Cần xem toàn bộ đồ thị tham chiếu, không chỉ kiểu Map được khai báo.
+The fix is **never letting the value strongly reference the key**, directly or through another object chain. Inspect the full reference graph, not only the declared Map type.
 
-### 10.3. Những giới hạn khác của WeakHashMap
+### 10.3. Other limitations of WeakHashMap
 
-- **WeakHashMap không thread-safe**.
-- Entry có thể biến mất khi GC chạy, vì vậy không sử dụng để làm nơi lưu dữ liệu nghiệp vụ bắt buộc.
-- Key được so sánh theo quy tắc **equals/hashCode** của Map, không nhất thiết là đồng nhất object.
-- Nếu dùng key như **String interned**, enum hoặc những object được JVM/ứng dụng giữ mạnh lâu dài, key có thể không bị thu hồi như bạn mong đợi.
-- Khi cần cache có giới hạn dung lượng, thời gian hết hạn, thống kê và chính sách loại bỏ ổn định, thường cần một **bounded cache** với eviction rõ ràng, không nên trông đợi riêng GC và weak keys.
+- **WeakHashMap is not thread-safe**.
+- Entries may disappear when GC runs, so never store mandatory business data there.
+- Keys are compared by Map **equals/hashCode** rules, not necessarily object identity.
+- Using keys such as **interned Strings**, enums, or objects long retained by the JVM/app can prevent reclamation as expected.
+- When you need bounded capacity, expiration times, stats, and predictable eviction policies, use an explicit **bounded cache** rather than relying solely on GC and weak keys.
 
-### 10.4. Vì sao không dùng WeakHashMap làm cache mọi trường hợp?
+### 10.4. Why not use WeakHashMap for every cache?
 
-Với cache bình thường, bạn có thể muốn:
+For an ordinary cache, you might want to:
 
-- Giữ dữ liệu trong 5 phút.
-- Giữ tối đa 10.000 entry.
-- Ưu tiên loại bỏ entry ít dùng.
-- Theo dõi hit/miss và footprint.
-- Không đánh mất một kết quả đang được nhiều request sử dụng.
+- Keep data for 5 minutes.
+- Keep at most 10,000 entries.
+- Prefer evicting least-used entries.
+- Track hit/miss rates and footprint.
+- Avoid losing a result actively shared across requests.
 
-WeakHashMap không tự bảo đảm các chính sách đó. Nó chỉ giải quyết một quan hệ reachability đặc biệt dành cho key.
+WeakHashMap provides none of those policies. It solves only a specific key-reachability relationship.
 
-## 11. SoftReference: liên hệ với cache và áp lực bộ nhớ
+## 11. SoftReference: caching and memory pressure
 
-**SoftReference<T>** là tham chiếu mềm. Nó cho phép GC giữ lại referent một thời gian khi nguồn lực còn phù hợp, và clear tham chiếu khi có nhu cầu bộ nhớ.
+**SoftReference<T>** is a soft reference. It allows GC to retain the referent for a while when resources permit, and clear it when memory demand requires.
 
 ~~~java
 import java.lang.ref.SoftReference;
@@ -599,26 +599,26 @@ decoded = null;
 byte[] candidate = cached.get();
 
 if (candidate == null) {
-    // Cần tái tạo dữ liệu khi cache entry đã bị clear.
+    // Must recompute data once cache entry is cleared.
 }
 ~~~
 
-### 11.1. Không có cam kết về thời hạn sống
+### 11.1. No guarantee on survival duration
 
-Bạn **không thể** nói:
+You **cannot** claim:
 
-- SoftReference chắc chắn sống tối thiểu 10 giây.
-- GC chỉ clear soft references khi gần đầy heap.
-- SoftReference bảo đảm tránh mọi **OutOfMemoryError**.
-- Tất cả collectors/JDK options xử lý soft references bằng cùng thời điểm và thứ tự.
+- SoftReference will definitely survive at least 10 seconds.
+- GC clears soft references only when the heap is nearly full.
+- SoftReference guarantees avoiding every **OutOfMemoryError**.
+- Every collector/JDK option clears soft references at the same time and order.
 
-Đây là các giả định quá mức. Chính sách clear soft reference phụ thuộc GC và áp lực bộ nhớ; chúng có thể bị clear theo quyết định của JVM.
+These are over-assumptions. Soft-reference clearing depends on the GC and memory pressure; the JVM clears them at its discretion.
 
-Vì vậy, **SoftReference** không phải công cụ tốt để triển khai TTL hoặc dung lượng cache một cách xác định. Nó vẫn là API hiện hành và có mục đích sử dụng phù hợp cho dữ liệu có thể tái tạo, nhưng nên ưu tiên **cache có giới hạn rõ ràng** khi yêu cầu nghiệp vụ cần tính dự đoán được.
+Thus, **SoftReference** is a poor tool for deterministic TTLs or cache capacities. It remains a supported API suited for recomputable data, yet **explicitly bounded caches** are preferable when business logic demands predictability.
 
-## 12. PhantomReference: quan sát giai đoạn cuối của một object
+## 12. PhantomReference: observing an object's final stage
 
-**PhantomReference<T>** là tham chiếu có mức độ yếu hơn, hướng tới theo dõi quá trình xử lý tham chiếu/vòng đời thay vì cho phép ứng dụng lấy lại referent.
+**PhantomReference<T>** is a weaker reference aimed at tracking reference processing/lifecycle completion rather than letting the application retrieve the referent.
 
 ~~~java
 import java.lang.ref.PhantomReference;
@@ -634,46 +634,46 @@ PhantomReference<Object> phantom =
 System.out.println(phantom.get() == null); // true
 ~~~
 
-Khác với **WeakReference**, **PhantomReference.get()** **luôn trả về null**, kể cả ngay sau khi tạo phantom reference.
+Unlike **WeakReference**, **PhantomReference.get()** **always returns null**, even right after creation.
 
-Khi GC nhận diện referent ở trạng thái thích hợp, phantom reference có thể được đưa vào **ReferenceQueue**.
+When GC detects the referent in the appropriate state, the phantom reference can be placed onto the **ReferenceQueue**.
 
-### 12.1. Không dùng PhantomReference để gọi method trên referent
+### 12.1. Never use PhantomReference to invoke methods on the referent
 
-Không có đường đi như sau:
+This path does not exist:
 
 ~~~java
-Object value = phantom.get(); // luôn null
+Object value = phantom.get(); // always null
 value.toString();              // NullPointerException
 ~~~
 
-Điểm của PhantomReference **không phải** “giữ object thêm một chút để dùng nốt”. Nó dùng để nhận tín hiệu cho các hành động quản lý liên quan khi object đã vượt qua giai đoạn có thể sử dụng thông thường.
+The point of PhantomReference is **not** "keep the object around a bit longer to finish using it." It delivers a signal for management actions after the object has passed normal usability.
 
-### 12.2. Phân biệt weak và phantom
+### 12.2. Comparing weak and phantom references
 
-| Tiêu chí | WeakReference | PhantomReference |
+| Criterion | WeakReference | PhantomReference |
 |---|---|---|
-| **get()** khi chưa clear | Có thể trả referent | Luôn **null** |
-| Mục tiêu chính | Truy cập object nếu vẫn còn; weak-key/canonicalizing | Theo dõi giai đoạn cuối để phối hợp cleanup |
-| ReferenceQueue | Có thể dùng | Thường dùng |
-| Lấy lại object để thực hiện nghiệp vụ | Có thể, nếu **get() != null** | Không |
-| Thời điểm GC xử lý | Không xác định | Không xác định |
-| Thích hợp làm scheduler chính xác | Không | Không |
+| **get()** before clearing | May return referent | Always **null** |
+| Primary purpose | Access object if still alive; weak-key/canonicalizing | Track final stage to coordinate cleanup |
+| ReferenceQueue | Optional | Typical |
+| Retrieve object for business logic | Possible, if **get() != null** | No |
+| GC processing time | Non-deterministic | Non-deterministic |
+| Suitable as exact scheduler | No | No |
 
-Với nhu cầu cleanup thông thường, **Cleaner** cung cấp abstraction cao hơn và tránh việc phải tự viết quản lý phantom reference và queue.
+For ordinary cleanup needs, **Cleaner** offers a higher-level abstraction that avoids managing phantom references and queues manually.
 
-## 13. Cleaner: cleanup dự phòng dựa trên phantom reachability
+## 13. Cleaner: fallback cleanup based on phantom reachability
 
-**java.lang.ref.Cleaner** quản lý những cặp:
+**java.lang.ref.Cleaner** manages pairs of:
 
-- Một object được theo dõi.
-- Một **Runnable cleaning action** sẽ được gọi tối đa một lần, sau khi object trở thành phantom reachable, hoặc khi ứng dụng gọi **Cleanable.clean()** chủ động.
+- A tracked object.
+- A **Runnable cleaning action** invoked at most once after the object becomes phantom reachable, or when the application calls **Cleanable.clean()** explicitly.
 
-**Cleaner** sử dụng PhantomReference và ReferenceQueue ở bên dưới.
+**Cleaner** uses PhantomReference and ReferenceQueue under the hood.
 
-### 13.1. Quan trọng nhất: cleaning action không được giữ object cần dọn
+### 13.1. Most important rule: the cleaning action must not retain the object
 
-Sai về thiết kế:
+Broken design:
 
 ~~~java
 Cleaner.Cleanable cleanable = cleaner.register(
@@ -682,15 +682,15 @@ Cleaner.Cleanable cleanable = cleaner.register(
 );
 ~~~
 
-Lambda trên capture **this**, nghĩa là action giữ **strong reference** tới object được đăng ký. Khi Cleaner còn giữ action, object có thể **không bao giờ trở thành phantom reachable**, nên cleanup tự động không xảy ra.
+The lambda captures **this**, meaning the action holds a **strong reference** to the registered object. While Cleaner holds the action, the object may **never become phantom reachable**, so automatic cleanup never triggers.
 
-Đây là một trong những lỗi vòng đời quan trọng nhất khi dùng Cleaner.
+This is one of the most critical lifecycle bugs when using Cleaner.
 
-Giải pháp: đưa trạng thái cần dọn vào **một đối tượng riêng**, ví dụ một **static nested class** triển khai **Runnable**, không giữ tham chiếu ngược về object chủ.
+Solution: put the state needing cleanup into **a separate object**, such as a **static nested class** implementing **Runnable** with no back-reference to the owner object.
 
-### 13.2. Ví dụ chạy được: Cleaner + AutoCloseable
+### 13.2. Runnable example: Cleaner + AutoCloseable
 
-Lưu vào **CleanerResourceDemo.java**:
+Save to **CleanerResourceDemo.java**:
 
 ~~~java
 import java.lang.ref.Cleaner;
@@ -701,7 +701,7 @@ public class CleanerResourceDemo {
     static final class SimulatedResource implements AutoCloseable {
         private static final Cleaner CLEANER = Cleaner.create();
 
-        // State không giữ tham chiếu tới SimulatedResource.
+        // State holds no reference to SimulatedResource.
         private static final class State implements Runnable {
             private final AtomicBoolean released =
                 new AtomicBoolean();
@@ -709,7 +709,7 @@ public class CleanerResourceDemo {
             @Override
             public void run() {
                 if (released.compareAndSet(false, true)) {
-                    // Demo: giả lập hành động trả tài nguyên.
+                    // Demo: simulate releasing a handle.
                     System.out.println("Release simulated handle");
                 }
             }
@@ -727,7 +727,7 @@ public class CleanerResourceDemo {
         void use() {
             if (state.isReleased()) {
                 throw new IllegalStateException(
-                    "Resource đã được đóng"
+                    "Resource has already been closed"
                 );
             }
 
@@ -750,14 +750,14 @@ public class CleanerResourceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac CleanerResourceDemo.java
 java CleanerResourceDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Using simulated handle
@@ -765,88 +765,88 @@ Release simulated handle
 Closed explicitly
 ~~~
 
-### 13.3. Vì sao ví dụ này xác định được?
+### 13.3. Why is this example deterministic?
 
-Ví dụ dùng **try-with-resources**, nên **close()** chắc chắn được gọi khi rời khối theo hợp đồng ngôn ngữ; **cleanable.clean()** chạy action một cách chủ động.
+The example uses **try-with-resources**, so **close()** is guaranteed by the language contract when exiting the block; **cleanable.clean()** executes the action immediately.
 
-Chúng ta **không** đang dựa vào GC để làm cho output đúng.
+We are **not** relying on GC to produce the right output.
 
-Nếu lập trình viên quên **close()**, Cleaner có thể chạy action **về sau** nếu object trở thành phantom reachable và chương trình còn có điều kiện để xử lý. **Không có cam kết thời điểm hoặc bảo đảm action sẽ chạy trước khi JVM kết thúc**.
+If a developer forgets **close()**, Cleaner may invoke the action **later** if the object becomes phantom reachable and the program has a chance to process it. **There is no timing guarantee or promise that the action runs before JVM exit.**
 
-### 13.4. Lưu ý khi áp dụng Cleaner cho tài nguyên thật
+### 13.4. Notes when applying Cleaner to real resources
 
-- Action **không tham chiếu ngược** tới referent.
-- Action phải được thiết kế để **không thực hiện cleanup lặp lại** hoặc tác động sai khi được yêu cầu nhiều lần.
-- Nên thực hiện nhanh và không block lâu, vì một Cleaner có thể xử lý các action trên một thread.
-- Ngoại lệ từ cleaning action không phải cơ chế trả lỗi tin cậy về thread nghiệp vụ.
-- Không trông đợi Cleaner đóng socket, commit dữ liệu hoặc giải phóng lock tại deadline bắt buộc.
-- Với tài nguyên thực như file/socket, **close()** chủ động phải là đường xử lý chính; Cleaner chỉ là safety net nếu thư viện thực sự cần.
+- The action **must not reference** the referent.
+- The action must be **idempotent** so repeated calls cause no duplicate cleanup or corruption.
+- Keep it fast and non-blocking, since a Cleaner may run actions on a single thread.
+- Exceptions thrown from a cleaning action are not a reliable mechanism for reporting errors to business threads.
+- Never depend on Cleaner to close sockets, commit data, or release locks by a hard deadline.
+- For real resources like files/sockets, explicit **close()** must be the primary path; Cleaner is only a safety net if a library truly needs one.
 
-### 13.5. Cleaner có phải là finalize() phiên bản mới không?
+### 13.5. Is Cleaner just a new version of finalize()?
 
-Không nên hiểu như vậy.
+Do not think of it that way.
 
-**finalize()** cho phép object tự thực thi logic cleanup không xác định thời điểm và có nhiều vấn đề về độ an toàn, hiệu năng, khả năng hồi sinh object và lifecycle.
+**finalize()** allowed objects to run arbitrary cleanup logic at unspecified times, bringing severe issues in safety, performance, object resurrection, and lifecycle complexity.
 
-**Cleaner** tách cleaning action ra khỏi object cần dọn và sử dụng cơ chế reference processing hiện hành. Dù an toàn hơn trong những mục đích thích hợp, Cleaner **không** thay thế **AutoCloseable** và không cung cấp deadline đóng tài nguyên.
+**Cleaner** separates the cleaning action from the object being cleaned and uses modern reference processing. Even though safer when used appropriately, Cleaner **does not** replace **AutoCloseable** and offers no resource-closing deadlines.
 
-## 14. Vòng đời object và vòng đời resource: hai trục khác nhau
+## 14. Object lifecycle and resource lifecycle: two distinct axes
 
-Xét một file reader:
+Consider a file reader:
 
 ~~~java
 var reader = java.nio.file.Files.newBufferedReader(path);
 ~~~
 
-Nó có thể ở những trạng thái nghiệp vụ:
+It can pass through business states:
 
-1. Được tạo và đang mở.
-2. Đang đọc dữ liệu.
-3. Đã đọc xong, không còn cần thiết.
-4. Đã đóng bằng **close()**.
-5. Sau đó, object wrapper có thể trở thành unreachable.
-6. Một GC tương lai có thể thu hồi bộ nhớ của wrapper.
+1. Created and open.
+2. Reading data.
+3. Done reading, no longer needed.
+4. Closed via **close()**.
+5. Later, the wrapper object becomes unreachable.
+6. A future GC may reclaim the wrapper's memory.
 
-Ở đây, **bước 4 không phụ thuộc bước 6**. Wrapper vẫn có thể còn reachable sau khi đã đóng. Điều đó bình thường.
+Here, **step 4 does not depend on step 6**. The wrapper may remain reachable even after being closed. That is normal.
 
-Với **try-with-resources**, Java xử lý đóng tài nguyên ở một thời điểm xác định theo luồng chương trình:
+With **try-with-resources**, Java handles closing resources deterministically along the program flow:
 
 ~~~java
 try (var reader = java.nio.file.Files.newBufferedReader(path)) {
-    // Có thể ném IOException trong lúc đọc.
+    // May throw IOException during read.
     System.out.println(reader.readLine());
-} // reader.close() được gọi khi thoát phạm vi.
+} // reader.close() is invoked on scope exit.
 ~~~
 
-Việc **close()** ném lỗi cũng cần được xử lý; **try-with-resources** có cơ chế giữ **suppressed exceptions** khi cả thân try và close cùng thất bại.
+Exceptions thrown by **close()** must also be handled; **try-with-resources** preserves **suppressed exceptions** when both the try body and close fail.
 
-### 14.1. Có nên gọi System.gc() trong close()?
+### 14.1. Should close() call System.gc()?
 
-Không. **close()** phải giải phóng tài nguyên theo hợp đồng API, chứ không phải yêu cầu toàn JVM thực thi GC.
+No. **close()** must release resources per the API contract, not ask the entire JVM to run GC.
 
 ~~~java
 @Override
 public void close() {
-    // Giải phóng handle/connection/file thuộc đối tượng này.
-    // Không gọi System.gc() làm chiến lược cleanup.
+    // Release handle/connection/file owned by this object.
+    // Do not call System.gc() as a cleanup strategy.
 }
 ~~~
 
-## 15. Reference.reachabilityFence: giữ object sống đến một điểm xác định
+## 15. Reference.reachabilityFence: keeping an object alive until a defined point
 
-Một API quan trọng của Java hiện hành là **Reference.reachabilityFence(Object)**.
+An important current Java API is **Reference.reachabilityFence(Object)**.
 
-Nó đảm bảo object được truyền vẫn **strongly reachable ít nhất cho tới sau lời gọi này**, bất kể JIT có thể tối ưu hóa việc sử dụng object thế nào.
+It ensures the passed object stays **strongly reachable at least until after this call**, regardless of how the JIT optimizes object usage.
 
-Mẫu khái niệm:
+Conceptual pattern:
 
 ~~~java
 import java.lang.ref.Reference;
 
 static void useExternalHandle(NativeWrapper wrapper) {
     try {
-        // Hàm giả định thực hiện thao tác native qua handle
-        // mà NativeWrapper sở hữu.
+        // Hypothetical function performing native work via the handle
+        // owned by NativeWrapper.
         NativeApi.use(wrapper.nativeHandle());
     } finally {
         Reference.reachabilityFence(wrapper);
@@ -854,33 +854,33 @@ static void useExternalHandle(NativeWrapper wrapper) {
 }
 ~~~
 
-**NativeWrapper** và **NativeApi** là lớp giả định của ứng dụng/native integration, không phải class của JDK. Ví dụ minh họa vị trí đặt fence khi cleanup của wrapper có thể chạy độc lập với thao tác native.
+**NativeWrapper** and **NativeApi** are hypothetical application/native integration classes, not JDK classes. The example illustrates fence placement when wrapper cleanup can run independently of native operations.
 
-### 15.1. Vì sao fence quan trọng?
+### 15.1. Why does the fence matter?
 
-Giả sử:
+Suppose:
 
-- Wrapper A sở hữu một native handle.
-- Cleaner được đăng ký để đóng handle khi wrapper A trở thành phantom reachable.
-- Method chỉ trích xuất **long handle** rồi đưa nó cho native API.
-- Sau khi trích xuất, JIT có thể thấy không cần giữ wrapper A thêm.
+- Wrapper A owns a native handle.
+- A Cleaner is registered to close the handle once wrapper A becomes phantom reachable.
+- A method extracts the **long handle** and passes it to a native API.
+- After extraction, the JIT sees no further need to keep wrapper A alive.
 
-Nếu Cleaner nhận diện A không còn reachable và đóng handle **trước khi native operation hoàn tất**, chương trình có thể dùng một handle đã bị giải phóng.
+If Cleaner observes A as unreachable and closes the handle **before the native operation finishes**, the program could use a freed handle.
 
-Đặt **Reference.reachabilityFence(wrapper)** tại điểm cuối thích hợp ngăn việc wrapper bị xem là reclaimable quá sớm trong phạm vi sử dụng đó.
+Placing **Reference.reachabilityFence(wrapper)** at the appropriate endpoint prevents the wrapper from being deemed reclaimable prematurely within that scope.
 
-### 15.2. Fence không làm những việc gì?
+### 15.2. What does a fence NOT do?
 
-- Không khởi động GC.
-- Không giải phóng object.
-- Không ép tất cả object khác còn sống.
-- Không thay thế khóa đồng bộ, memory ordering tổng quát hoặc quản lý concurrency.
-- Không thay thế **close()**.
-- Không cứu được một thiết kế native handle bị dùng đồng thời sai hợp đồng.
+- Does not trigger GC.
+- Does not free an object.
+- Does not force all other objects to remain alive.
+- Does not replace synchronization locks, general memory ordering, or concurrency control.
+- Does not replace **close()**.
+- Does not rescue a native handle design with broken concurrent access contracts.
 
-Chỉ dùng fence khi có lý do reachability cụ thể, đặc biệt với **native resources/Cleaner/reference processing**. Không cần thêm **reachabilityFence** vào mọi method thông thường.
+Use a fence only when a concrete reachability requirement exists, especially with **native resources/Cleaner/reference processing**. Do not sprinkle **reachabilityFence** into ordinary methods.
 
-## 16. Một số thao tác API cần hiểu đúng
+## 16. API operations to understand accurately
 
 ### 16.1. Reference.clear()
 
@@ -893,11 +893,11 @@ weak.clear();
 System.out.println(weak.get() == null); // true
 ~~~
 
-**clear()** xóa referent khỏi Reference wrapper. Nó **không enqueue** wrapper vào ReferenceQueue và không có nghĩa bộ nhớ của object vừa được giải phóng ngay.
+**clear()** removes the referent from the Reference wrapper. It **does not enqueue** the wrapper into its ReferenceQueue and does not mean the object's memory is immediately freed.
 
 ### 16.2. Reference.refersTo(Object)
 
-Từ Java 16, **refersTo** là cách kiểm tra referent identity mà không yêu cầu lấy referent ra rồi sử dụng.
+Since Java 16, **refersTo** tests referent identity without extracting and strongly referencing the referent.
 
 ~~~java
 Object a = new Object();
@@ -909,39 +909,39 @@ System.out.println(weak.refersTo(a)); // true
 System.out.println(weak.refersTo(b)); // false
 ~~~
 
-Khi bạn đã có **a** làm strong reference và chỉ cần kiểm tra một Reference có đang trỏ tới **a** hay không, **refersTo** giúp biểu đạt trực tiếp ý định.
+When you already hold **a** strongly and simply need to test whether a Reference currently points to **a**, **refersTo** states that intent cleanly.
 
-### 16.3. isEnqueued() không phải lựa chọn mới
+### 16.3. isEnqueued() is no longer the modern choice
 
-**Reference.isEnqueued()** đã bị đánh dấu deprecated từ Java 16 vì API này không phù hợp để kiểm tra trạng thái theo cách tên method gợi ý. Không nên xây cơ chế điều phối mới dựa trên nó.
+**Reference.isEnqueued()** was deprecated in Java 16 because it is unsuitable for reliably checking state as its name suggests. Do not build new coordination logic on it.
 
-Khi muốn xử lý queue, hãy dùng **ReferenceQueue.poll()** hoặc **remove(...)** theo thiết kế và lifecycle phù hợp.
+To process queues, use **ReferenceQueue.poll()** or **remove(...)** with an appropriate design and lifecycle.
 
-### 16.4. Không phụ thuộc identity của weak/soft reference làm định danh nghiệp vụ
+### 16.4. Do not depend on weak/soft reference presence as a business identifier
 
-Một WeakReference có thể bị clear và object từng là referent có thể mất khỏi hệ thống. Nếu ứng dụng cần ID ổn định để tra cứu người dùng/đơn hàng, hãy dùng một **business identifier** bền vững, không dùng sự tồn tại của WeakReference làm bằng chứng nghiệp vụ.
+A WeakReference can be cleared and its referent can vanish from the system. If the application needs a stable ID to look up users/orders, use a persistent **business identifier**, not the survival of a WeakReference as proof of business state.
 
-## 17. Khi nào nên dùng loại reference nào?
+## 17. When should you use which reference type?
 
-| Nhu cầu | Lựa chọn phù hợp | Vì sao |
+| Need | Suitable choice | Why |
 |---|---|---|
-| Đối tượng phải tồn tại trong suốt giao dịch | **Strong reference** trong phạm vi hợp lý | Bảo đảm dữ liệu còn dùng được |
-| Metadata phụ gắn theo vòng đời object key | **WeakHashMap** hoặc cấu trúc tương tự | Metadata không giữ key sống mãi |
-| Dữ liệu tính toán lại được, có thể bị bỏ bất kỳ lúc nào | **SoftReference** trong trường hợp được đánh giá kỹ | Cho GC quyền clear khi phù hợp |
-| Cần thông báo lúc referent được GC xử lý | **WeakReference + ReferenceQueue** | Quan sát queue không có deadline |
-| Cần theo dõi giai đoạn cuối của object | **PhantomReference + ReferenceQueue** | Không lấy lại object, chỉ nhận tín hiệu |
-| Cần safety-net cleanup dựa vào reachability | **Cleaner** | Abstraction trên phantom references |
-| File, socket, database resource có close() | **AutoCloseable + try-with-resources** | Đóng chính xác theo phạm vi |
-| Cache có TTL, size limit, eviction policy | **Bounded cache với chính sách rõ ràng** | Tính dự đoán được |
-| Một wrapper có Cleaner và native operation dài | **reachabilityFence** khi phù hợp | Ngăn cleanup quá sớm |
+| Object must survive throughout a transaction | **Strong reference** within proper scope | Guarantees data stays usable |
+| Auxiliary metadata tied to an object key's lifetime | **WeakHashMap** or similar structure | Metadata does not keep key alive forever |
+| Recomputable data droppable at any time | **SoftReference** when carefully evaluated | Lets GC clear when memory demand calls for it |
+| Notification when referent is processed by GC | **WeakReference + ReferenceQueue** | Deadline-free queue observation |
+| Tracking final object lifecycle stage | **PhantomReference + ReferenceQueue** | Never revives object; signal only |
+| Safety-net cleanup driven by reachability | **Cleaner** | Abstraction over phantom references |
+| File, socket, database resource with close() | **AutoCloseable + try-with-resources** | Deterministic scope-based closing |
+| Cache with TTL, size cap, eviction policy | **Bounded cache with explicit policies** | Predictable behavior |
+| Wrapper combining Cleaner and long native work | **reachabilityFence** where appropriate | Prevents premature cleanup |
 
-Không tồn tại một loại Reference tốt nhất cho mọi bài toán. Chọn theo **vòng đời dữ liệu** và **điều kiện ứng dụng phải bảo đảm**.
+No single Reference type fits every problem. Choose based on **data lifecycle** and **the guarantees the application must uphold**.
 
-## 18. Weak references và concurrency
+## 18. Weak references and concurrency
 
-Trong chương trình đa luồng, GC có thể clear WeakReference giữa các thời điểm quan sát.
+In multithreaded programs, GC can clear a WeakReference between two observations.
 
-### 18.1. Truy cập an toàn vào referent
+### 18.1. Accessing the referent safely
 
 ~~~java
 WeakReference<Session> weakSession = obtainWeakReference();
@@ -953,35 +953,35 @@ if (session != null) {
 }
 ~~~
 
-**Session** và **obtainWeakReference** trong ví dụ này là những thành phần ứng dụng giả định. Mục đích là nhấn mạnh biến **session** giữ strong reference trong quá trình sử dụng.
+**Session** and **obtainWeakReference** here are hypothetical application components. The point is that **session** holds a strong reference throughout its use.
 
-Nếu gọi **weakSession.get()** mỗi lần cần đối tượng, bạn có thể nhận null ở lần gọi tiếp theo dù lần trước khác null.
+Calling **weakSession.get()** repeatedly can yield null on the second call even after returning non-null on the first.
 
-### 18.2. WeakHashMap không đồng bộ
+### 18.2. WeakHashMap is not synchronized
 
-Một **WeakHashMap** thông thường **không thread-safe**. Nếu nhiều thread cập nhật map, bạn cần cơ chế đồng bộ hoặc cấu trúc phù hợp.
+An ordinary **WeakHashMap** is **not thread-safe**. If multiple threads update the map, you need synchronization or an appropriate concurrent structure.
 
-Ngay cả với **Collections.synchronizedMap(new WeakHashMap<>())**, việc duyệt iterator phải tuân theo hợp đồng đồng bộ của wrapper. GC cũng có thể khiến entry biến mất giữa các lần quan sát.
+Even with **Collections.synchronizedMap(new WeakHashMap<>())**, iteration must obey the wrapper's synchronization contract. GC can also cause entries to vanish between observations.
 
-Nếu cần cache thread-safe, có giới hạn và semantics ổn định, thường nên dùng cache concurrent có eviction được thiết kế rõ ràng, thay vì kết hợp weak references với những giả định concurrency tự phát.
+When you need a thread-safe, bounded cache with stable semantics, usually prefer a purpose-built concurrent cache with explicit eviction rather than combining weak references with ad-hoc concurrency assumptions.
 
-### 18.3. Không dùng cleanup callback như event nghiệp vụ
+### 18.3. Never use cleanup callbacks as business events
 
-Một ReferenceQueue/Cleaner callback không phải nơi tin cậy để:
+A ReferenceQueue/Cleaner callback is not a reliable place to:
 
-- Xác nhận người dùng đã đăng xuất.
-- Trừ tiền, commit hoặc rollback giao dịch.
-- Gia hạn lease có deadline.
-- Giải phóng permit của semaphore phải có thời điểm cụ thể.
-- Cập nhật dữ liệu cần đảm bảo tính nhất quán.
+- Confirm a user has logged out.
+- Debit funds, commit, or roll back a transaction.
+- Renew a lease with a deadline.
+- Release a semaphore permit needed at a specific time.
+- Update data requiring consistency guarantees.
 
-Những hành động trên phải được điều phối theo **lifecycle nghiệp vụ**, độc lập với việc GC có xảy ra hay không.
+Those actions must follow **business lifecycle orchestration**, independent of whether GC runs.
 
-## 19. Phân biệt heap usage, GC và retained size
+## 19. Distinguishing heap usage, GC, and retained size
 
-Một object có kích thước nhỏ nhưng có thể **giữ sống cả đồ thị object lớn**.
+A tiny object can **keep an entire huge object graph alive**.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.HashMap;
@@ -997,94 +997,94 @@ final class CacheOwner {
 }
 ~~~
 
-Dù một entry của HashMap chỉ gồm vài field, nó có thể giữ mảng **byte[]** hàng chục MB. Phân tích sự cố phải xem **retained size**: lượng bộ nhớ chỉ còn reachable vì một đối tượng/đường giữ tham chiếu nhất định, không chỉ shallow size của chính entry.
+Although one HashMap entry holds only a few fields, it can retain a tens-of-MB **byte[]**. Incident analysis must inspect **retained size**: memory kept reachable solely because of a specific object/retaining path, not just the shallow size of the entry itself.
 
-### 19.1. Những câu hỏi cần điều tra
+### 19.1. Questions to investigate
 
-- GC có thực sự chạy, nhưng heap sau GC vẫn tăng không?
-- Đối tượng nào chiếm nhiều memory/instances?
-- Đường giữ từ GC roots tới object lớn là gì?
-- Có static map, listener list, callback queue hoặc ThreadLocal giữ dữ liệu không?
-- Có leak ngoài heap không, chẳng hạn direct buffers, native handles hoặc tài nguyên hệ điều hành?
-- Tăng heap là nhu cầu tải hợp lệ hay là dữ liệu không được giải phóng đúng vòng đời?
+- Is GC actually running, yet post-GC heap still climbs?
+- Which objects consume the most memory/instances?
+- What is the path from GC roots to large objects?
+- Is a static map, listener list, callback queue, or ThreadLocal retaining data?
+- Is there an off-heap leak, such as direct buffers, native handles, or OS resources?
+- Is heap growth legitimate load demand or data failing to release on lifecycle completion?
 
-Đừng kết luận “GC lỗi” chỉ vì heap tăng. Một bộ đệm hợp lý có thể tăng tới mức ổn định; một leak thường thể hiện đồ thị retained objects lớn dần ngoài mong đợi.
+Do not conclude "GC is buggy" just because the heap grows. A valid cache grows up to a stable plateau; a leak typically exhibits a growing retained graph beyond expectations.
 
-### 19.2. Memory leak và memory pressure khác nhau
+### 19.2. Memory leak vs. memory pressure
 
-- **Memory pressure**: lượng đối tượng đang cần thiết lớn, GC phải làm việc nhiều hoặc không đủ heap.
-- **Memory leak**: đối tượng không còn cần thiết nhưng vẫn bị giữ reachable do logic hoặc cấu trúc dữ liệu.
+- **Memory pressure**: the volume of genuinely needed objects is large; GC works hard or heap is insufficient.
+- **Memory leak**: objects are no longer needed yet remain reachable due to logic or data structures.
 
-Tăng **-Xmx** có thể làm giảm triệu chứng trong một thời gian, nhưng không thay thế việc sửa retention logic.
+Raising **-Xmx** can ease symptoms temporarily, without replacing a fix to retention logic.
 
-## 20. Quan sát và chẩn đoán trên Java 27
+## 20. Observation and diagnostics on Java 27
 
-Những công cụ hiện hành của JDK có thể giúp xác định lỗi retention trước khi thay đổi code.
+Current JDK tools help pinpoint retention bugs before changing code.
 
 ### 20.1. GC logging
 
-Ví dụ bật Unified Logging khi chạy ứng dụng:
+Example enabling Unified Logging when running an app:
 
 ~~~bash
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags MyApplication
 ~~~
 
-**MyApplication** là tên lớp main của chương trình thật. Tệp log này có thể cho biết tần suất và một số thống kê GC, nhưng **không tự chỉ ra chính xác field nào đang giữ object**.
+**MyApplication** is the main class of a real program. This log reveals GC frequency and statistics, but **does not pinpoint which Java field retains an object**.
 
-Nếu cần log chi tiết reference processing, có thể tham khảo các tag Unified Logging được JVM đang chạy hỗ trợ:
+If detailed reference-processing logs are needed, inspect the Unified Logging tags supported by your JVM:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Không bật log cực chi tiết liên tục ở production mà chưa đánh giá dung lượng lưu, overhead và dữ liệu có thể lộ trong log.
+Do not enable extreme logging continuously in production without assessing storage, overhead, and sensitive details exposed in logs.
 
-### 20.2. jcmd và class histogram
+### 20.2. jcmd and class histograms
 
-Với một tiến trình Java cho phép chẩn đoán:
+For a Java process authorized for diagnostics:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 jcmd <pid> GC.class_histogram
 ~~~
 
-Thay **<pid>** bằng PID thật của chương trình. Một class histogram giúp xem số instance và lượng byte theo loại đối tượng, nhưng chưa chỉ ra **đường giữ từ GC root**.
+Replace **<pid>** with the actual program PID. A class histogram shows instance counts and byte totals per class, though not **retaining paths from GC roots**.
 
-Tùy tình huống, heap dump có thể giúp phân tích retained objects/GC roots trong một công cụ như Eclipse Memory Analyzer:
+Depending on the situation, a heap dump lets tools like Eclipse Memory Analyzer trace retained objects/GC roots:
 
 ~~~bash
 jcmd <pid> GC.heap_dump heap.hprof
 ~~~
 
-**Lưu ý vận hành:** heap dump có thể rất lớn, gây pause/áp lực I/O, và có thể chứa **mật khẩu, token, dữ liệu cá nhân hoặc thông tin khách hàng**. Chỉ tạo khi được phép, ở vị trí bảo mật và theo quy trình xử lý dữ liệu nhạy cảm của tổ chức.
+**Operational note:** heap dumps can be huge, trigger pauses/I/O pressure, and contain **passwords, tokens, personal data, or customer records**. Capture only when authorized, in a secure location, and under your organization's sensitive-data handling procedures.
 
 ### 20.3. Java Flight Recorder
 
-Một lựa chọn quan sát với JFR:
+A JFR observation option:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=recording.jfr,dumponexit=true MyApplication
 ~~~
 
-JFR có thể giúp phân tích allocation, hoạt động GC và một số số liệu runtime khác. Cần đối chiếu sự kiện có sẵn và cấu hình đang dùng, không suy từ một biểu đồ đơn lẻ rằng có memory leak.
+JFR helps analyze allocations, GC activity, and runtime metrics. Cross-check enabled events and recording settings rather than inferring a memory leak from a single chart.
 
-### 20.4. Không chạy GC cưỡng bức trong sản phẩm để “kiểm tra leak”
+### 20.4. Do not force GC in production to "check for leaks"
 
-Chèn **System.gc()** trong luồng request không phải giải pháp chẩn đoán bền vững. Nếu vấn đề là một static map vẫn giữ strong references, GC dù chạy cũng không được phép thu hồi các object đó.
+Inserting **System.gc()** on request paths is not a sustainable diagnostic strategy. If a static map still holds strong references, GC cannot reclaim those objects even when triggered.
 
-Hãy tìm **retaining references** và sửa nơi giữ, hoặc điều chỉnh capacity/eviction.
+Find the **retaining references** and fix the holder, or configure capacity/eviction.
 
-## 21. Thiết kế cache an toàn hơn
+## 21. Safer cache design
 
-Thay vì để GC tùy ý quyết định khi nào dữ liệu cache biến mất, nhiều trường hợp phù hợp với chính sách:
+Instead of letting GC arbitrarily decide when cached entries vanish, many scenarios call for explicit policies:
 
-- **Maximum size/weight**: không giữ quá dung lượng được cấp phép.
-- **Time to live (TTL)**: giá trị hết hiệu lực theo thời gian.
-- **Explicit invalidation**: xóa khi thay đổi dữ liệu nguồn.
-- **Concurrency policy**: kiểm soát tải đồng thời và tránh tái tạo lặp.
-- **Monitoring**: hit rate, miss rate, eviction và footprint.
+- **Maximum size/weight**: stay within allocated capacity.
+- **Time to live (TTL)**: expire values over time.
+- **Explicit invalidation**: remove when source data changes.
+- **Concurrency policy**: manage concurrent loads and avoid duplicate recomputation.
+- **Monitoring**: hit rate, miss rate, eviction, and footprint.
 
-Một ví dụ cực đơn giản với Map có giới hạn theo số mục (chỉ để minh họa chính sách, **không thread-safe**):
+A very simple Map bounded by entry count (illustrative of policy only, **not thread-safe**):
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -1114,7 +1114,7 @@ final class BoundedCache<K, V>
 }
 ~~~
 
-Ví dụ áp dụng:
+Usage example:
 
 ~~~java
 BoundedCache<String, byte[]> cache =
@@ -1124,54 +1124,54 @@ cache.put("img-1", new byte[1024]);
 cache.put("img-2", new byte[2048]);
 ~~~
 
-Cache này dùng strong references và chỉ giới hạn **số entry**, không giới hạn tổng số byte. Nhưng chính sách xóa khi vượt 100 mục **có thể dự đoán**, khác với việc chờ GC clear SoftReference/WeakReference.
+This cache uses strong references and bounds only **entry count**, not total byte size. Yet the policy evicting past 100 entries is **predictable**, unlike waiting for GC to clear SoftReference/WeakReference.
 
-Trong ứng dụng production, nếu values có kích thước khác nhau đáng kể, cần giới hạn theo **weight/bytes**, thêm expiry và cơ chế concurrent thích hợp.
+In production apps where value sizes vary widely, bound by **weight/bytes**, add expiration, and use proper concurrency mechanisms.
 
-## 22. Những lỗi thường gặp khi dùng weak references và Cleaner
+## 22. Common pitfalls when using weak references and Cleaner
 
-| Lỗi/hiểu nhầm | Hậu quả | Hướng xử lý |
+| Error/misconception | Consequence | Fix |
 |---|---|---|
-| “Gán biến = null thì object được thu hồi ngay” | Sai mô hình GC | Hiểu reachability và lịch GC |
-| “GC dựa trên việc method đã kết thúc” | Không chính xác khi JIT tối ưu | Dựa vào last use và reachabilityFence nếu cần |
-| Chỉ dùng WeakReference nhưng vẫn có field strong tới referent | Referent vẫn sống | Kiểm tra toàn bộ đồ thị |
-| Gọi **weak.get()** hai lần rồi giả định kết quả giống nhau | Có thể gặp null ở lần hai | Lưu vào local strong reference |
-| Dùng **System.gc()** làm điều kiện unit test | Test flakiness | Test semantics bằng clear(), dùng GC tests riêng |
-| Nhầm **clear()** là “đã GC object” | Phân tích sai vòng đời | clear chỉ xóa quan hệ reference |
-| Nghĩ ReferenceQueue tự giữ wrapper mãi | Không nhận được notification | Giữ mạnh Reference wrapper đang theo dõi |
-| Đọc queue và chờ sự kiện tại một deadline chính xác | Sự kiện có thể đến rất muộn hoặc không đến | Không dùng GC làm scheduler |
-| WeakHashMap value giữ lại key | Key không thể thu hồi | Loại strong back-reference từ value |
-| Dùng WeakHashMap làm storage dữ liệu bắt buộc | Entry có thể biến mất | Lưu bằng strong references có lifecycle rõ |
-| Dùng SoftReference như TTL 5 phút | Không có hạn sống cố định | Bounded TTL cache |
-| Dùng PhantomReference.get() để lấy object | Luôn null | Dùng để quan sát giai đoạn cuối |
-| Cleaner action capture **this** | Object không trở thành phantom reachable | Dùng static nested State không giữ referent |
-| Coi Cleaner như close() chắc chắn | Resource đóng quá trễ hoặc không đóng | AutoCloseable + try-with-resources |
-| Dùng **finalize()** để giải phóng tài nguyên | Dựa vào API deprecated for removal | Loại bỏ finalization; dùng close/Cleaner khi cần |
-| Tin rằng memory leak chứng minh GC lỗi | Sai nguyên nhân | Tìm retaining path và retention policy |
-| Tạo heap dump production không kiểm soát | Nguy cơ lộ dữ liệu bí mật, pause lớn | Quy trình bảo mật/điều tra có kiểm soát |
+| "Setting var = null frees the object immediately" | Wrong GC model | Understand reachability and GC scheduling |
+| "GC waits until the method returns" | Inaccurate under JIT optimizations | Understand last use and reachabilityFence if needed |
+| Using WeakReference while keeping a strong field to referent | Referent stays alive | Audit the full reference graph |
+| Calling **weak.get()** twice assuming same result | Second call may return null | Store in a local strong reference |
+| Using **System.gc()** as a unit test condition | Flaky tests | Test semantics via clear(); isolate GC tests |
+| Confusing **clear()** with "object GC'd" | Misread lifecycle | clear only severs the reference link |
+| Assuming ReferenceQueue retains wrappers forever | Missing notifications | Strongly retain tracked Reference wrappers |
+| Polling queue expecting events by an exact deadline | Events may arrive late or never | Never use GC as a scheduler |
+| WeakHashMap value retains its key | Key cannot be reclaimed | Remove strong back-references from values |
+| Using WeakHashMap for mandatory data storage | Entries can disappear | Use strong references with explicit lifecycles |
+| Using SoftReference as a 5-minute TTL | No fixed lifetime | Bounded TTL cache |
+| Calling PhantomReference.get() to retrieve object | Always null | Use solely to observe final stage |
+| Cleaner action captures **this** | Object never becomes phantom reachable | Use static nested State holding no referent ref |
+| Treating Cleaner as a guaranteed close() | Resources close too late or never | AutoCloseable + try-with-resources |
+| Overriding **finalize()** to release resources | Relies on API deprecated for removal | Drop finalization; use close/Cleaner if needed |
+| Believing a memory leak proves GC is broken | Misdiagnosed root cause | Find retaining paths and retention policies |
+| Taking production heap dumps carelessly | Risk of exposing secrets, long pauses | Follow controlled security/diagnostic procedures |
 
-## 23. Bài thực hành
+## 23. Hands-on exercises
 
-### Bài A — Quan sát strong reference và weak reference
+### Exercise A — Observing strong references and weak references
 
-Tạo record:
+Create a record:
 
 ~~~java
 record Thumbnail(String id, byte[] data) {}
 ~~~
 
-Viết chương trình:
+Write a program that:
 
-1. Tạo **Thumbnail** có mảng 1 MiB.
-2. Tạo **WeakReference<Thumbnail>**.
-3. Xác nhận **get()** chưa null ngay khi object còn strong reference.
-4. Gọi **weak.clear()** rồi xác nhận **get() == null**.
-5. Xác nhận bản thân **Thumbnail** vẫn dùng được qua biến strong đã giữ.
-6. Giải thích vì sao chương trình không chứng minh thời điểm GC.
+1. Creates a **Thumbnail** with a 1 MiB array.
+2. Creates a **WeakReference<Thumbnail>**.
+3. Verifies **get()** is non-null while a strong reference exists.
+4. Calls **weak.clear()** and verifies **get() == null**.
+5. Verifies the **Thumbnail** itself remains usable via the retained strong variable.
+6. Explains why this program does not prove GC timing.
 
-### Bài B — Cấu trúc WeakHashMap bị giữ ngược
+### Exercise B — Inverted retention in WeakHashMap
 
-Viết:
+Write:
 
 ~~~java
 Map<Object, Object> map = new WeakHashMap<>();
@@ -1183,67 +1183,67 @@ map.put(key, new Object() {
 });
 ~~~
 
-Lưu ý: khi viết thành chương trình thực tế, biến **key** được capture trong anonymous class phải là effectively final. Nếu muốn mô phỏng bỏ strong reference của key từ phía caller, dùng một kiểu value riêng nhận key qua constructor như record **Value(Object owner)** ở phần 10.2.
+Note: in a real program, a **key** variable captured by an anonymous class must be effectively final. To simulate dropping the caller's strong reference to key, use a dedicated value type taking key via constructor, such as record **Value(Object owner)** in section 10.2.
 
-Hãy vẽ đường giữ từ **map → value → key**, sau đó sửa thiết kế để value không giữ lại key.
+Trace the retention path **map → value → key**, then redesign so the value no longer retains the key.
 
-### Bài C — Cleanup có chủ đích
+### Exercise C — Intentional cleanup
 
-Sửa **CleanerResourceDemo**:
+Modify **CleanerResourceDemo**:
 
-- Gọi **close()** hai lần và kiểm tra action chỉ in “Release” một lần.
-- Gọi **use()** sau **close()** và kiểm tra **IllegalStateException**.
-- Đặt logic resource release vào **State** không tham chiếu tới **SimulatedResource**.
-- Giải thích vì sao output test phải phụ thuộc **close()**, không phụ thuộc GC.
+- Call **close()** twice and verify the action prints "Release" only once.
+- Call **use()** after **close()** and verify **IllegalStateException**.
+- Keep resource release logic inside **State** without referencing **SimulatedResource**.
+- Explain why test output must depend on **close()**, not GC.
 
-### Bài D — Tìm retained objects
+### Exercise D — Tracing retained objects
 
-Giả sử một service thêm 500 object vào static Map mỗi phút nhưng không có cơ chế xóa.
+Suppose a service adds 500 objects per minute to a static Map with no removal mechanism.
 
-Trả lời:
+Answer:
 
-1. Sau một ngày, số entries khoảng bao nhiêu nếu không có key trùng?
-2. Những object nào tạo thành retaining path?
-3. Vì sao gọi **System.gc()** không giải quyết vấn đề?
-4. Nên dùng TTL, max weight, explicit invalidation hay WeakHashMap?
-5. Những chỉ số/JFR/heap dump nào giúp xác nhận giả thuyết?
+1. After one day, roughly how many entries accumulate if keys never collide?
+2. Which objects form the retaining path?
+3. Why does calling **System.gc()** not fix the issue?
+4. Should you use TTL, max weight, explicit invalidation, or WeakHashMap?
+5. Which metrics/JFR events/heap dump views help confirm your hypothesis?
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-check questions
 
-1. Tại sao object “không còn hữu ích” vẫn có thể strongly reachable?
-2. Sự khác nhau giữa một **WeakReference** được giữ mạnh và referent được giữ mạnh là gì?
-3. Khi **weak.get()** trả về một object, phải làm gì để sử dụng object an toàn?
-4. Vì sao **weak.clear()** không có nghĩa GC đã giải phóng bộ nhớ?
-5. **ReferenceQueue.poll()** có chờ đến khi GC xử lý reference không?
-6. Vì sao ReferenceQueue một mình không bảo đảm giữ wrapper Reference?
-7. Trường hợp nào WeakHashMap không giải phóng key như mong đợi?
-8. **SoftReference** có bảo đảm TTL hoặc tránh mọi OOME không?
-9. Vì sao **PhantomReference.get()** luôn trả null?
-10. Cleaner action capture **this** gây vấn đề gì?
-11. Khi nào **Reference.reachabilityFence** cần thiết?
-12. Vì sao **AutoCloseable** tốt hơn GC-based cleanup đối với socket và file?
-13. Tại sao tăng **-Xmx** không phải cách sửa retention leak?
-14. Cần bảo vệ dữ liệu gì khi thu thập heap dump?
-15. Vì sao không nên tạo code mới override **finalize()** trong Java 27?
+1. Why can an object that is "no longer useful" still be strongly reachable?
+2. What is the difference between strongly retaining a **WeakReference** and strongly retaining its referent?
+3. When **weak.get()** returns an object, what must you do to use it safely?
+4. Why does **weak.clear()** not mean GC has freed memory?
+5. Does **ReferenceQueue.poll()** block until GC processes a reference?
+6. Why does ReferenceQueue alone not guarantee keeping Reference wrappers alive?
+7. Under what circumstances does WeakHashMap fail to release a key as expected?
+8. Does **SoftReference** guarantee a TTL or prevent all OOMEs?
+9. Why does **PhantomReference.get()** always return null?
+10. What problem arises when a Cleaner action captures **this**?
+11. When is **Reference.reachabilityFence** necessary?
+12. Why is **AutoCloseable** better than GC-based cleanup for sockets and files?
+13. Why is raising **-Xmx** not a fix for a retention leak?
+14. What data must be protected when capturing heap dumps?
+15. Why should new Java 27 code never override **finalize()**?
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-- **Reachability** nói về khả năng truy cập object từ các nguồn tham chiếu còn sống; nó không nói object còn có ích hay không.
-- **Strong references** giữ object reachable. Collection/static field giữ dữ liệu ngoài nhu cầu là nguyên nhân memory leak phổ biến trong Java.
-- **WeakReference** không giữ mạnh referent; **get()** có thể trả null khi referent được clear.
-- Khi **get()** trả non-null, hãy giữ kết quả trong một local strong reference trong suốt thao tác cần sử dụng.
-- Không dùng **System.gc()**, **Thread.sleep()** hoặc thời gian cố định để kiểm thử GC đã clear weak reference.
-- **ReferenceQueue** giúp quan sát Reference được enqueue, không bảo đảm thời điểm và không tự giữ mạnh mọi wrapper đăng ký.
-- **WeakHashMap** giữ key yếu nhưng value mạnh; value tham chiếu ngược về key có thể làm entry không bao giờ biến mất.
-- **SoftReference** không có TTL; **PhantomReference.get()** luôn trả null.
-- **Cleaner** là safety net dựa trên phantom reachability; cleaning action không được capture object đang được dọn.
-- **AutoCloseable/try-with-resources** là cách ưu tiên để đóng tài nguyên đúng thời điểm.
-- **Reference.reachabilityFence** hữu ích trong những trường hợp native/Cleaner khi cần giữ wrapper sống cho đến cuối thao tác.
-- **finalize()** đã deprecated for removal, không dùng trong thiết kế Java 27 mới.
-- Khi nghi ngờ memory leak, hãy phân tích **retained objects và đường đi từ GC roots**, thay vì tự động tăng heap hoặc ép GC.
-- Chọn cấu trúc cache bằng **chính sách dung lượng, TTL và eviction rõ ràng** khi ứng dụng cần hành vi dự đoán được.
+- **Reachability** describes accessibility from live reference sources; it does not tell whether an object is still useful.
+- **Strong references** keep objects reachable. Unbounded collections/static fields retaining unneeded data are the classic Java memory leak.
+- **WeakReference** does not strongly retain its referent; **get()** can return null once cleared.
+- When **get()** returns non-null, store the result in a local strong reference throughout the operation.
+- Never use **System.gc()**, **Thread.sleep()**, or fixed delays to test whether GC cleared a weak reference.
+- **ReferenceQueue** lets you observe enqueued References without timing guarantees and without strongly retaining registered wrappers.
+- **WeakHashMap** holds keys weakly and values strongly; a value pointing back to its key prevents the entry from disappearing.
+- **SoftReference** has no TTL; **PhantomReference.get()** always returns null.
+- **Cleaner** is a safety net built on phantom reachability; cleaning actions must never capture the object being cleaned.
+- **AutoCloseable/try-with-resources** is the preferred way to close resources on time.
+- **Reference.reachabilityFence** helps in native/Cleaner scenarios where a wrapper must stay alive until an operation finishes.
+- **finalize()** is deprecated for removal; avoid it in new Java 27 designs.
+- When suspecting a memory leak, analyze **retained objects and paths from GC roots** instead of blindly raising heap or forcing GC.
+- Choose cache structures with **explicit capacity, TTL, and eviction policies** whenever predictable behavior is required.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — java.lang.ref](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ref/package-summary.html)
 - [Java SE 27 API — Reference](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ref/Reference.html)

@@ -1,19 +1,19 @@
-# Ranh giới giữa mô hình dữ liệu bằng record và đối tượng có hành vi, vòng đời
+# Boundary between record-based data models and objects with behavior and lifecycle
 
-Trong Java 21, `record` và `class` đều định nghĩa kiểu tham chiếu, đều có thể chứa dữ liệu và phương thức. Điểm khác nhau nằm ở ý nghĩa mà kiểu đó muốn thể hiện: `record` mô tả một giá trị được xác định bởi các thành phần dữ liệu của nó; `class` phù hợp khi đối tượng cần kiểm soát trạng thái, bảo vệ bất biến và quản lý các chuyển đổi trong suốt vòng đời.
+In Java 21, both `record` and `class` define reference types, and both can contain data and methods. The difference lies in the meaning the type is meant to express: `record` describes a value defined by its data components; `class` is appropriate when an object needs to control state, protect invariants, and manage transitions throughout its lifecycle.
 
-Đây không phải quy tắc “record chỉ có dữ liệu, class mới có hành vi”. Record vẫn có thể kiểm tra dữ liệu và cung cấp phương thức nghiệp vụ. Class cũng có thể bất biến và chỉ chứa dữ liệu. Khi thiết kế, hãy quyết định dựa trên identity, equality, khả năng thay đổi trạng thái và trách nhiệm quản lý vòng đời.
+This is not a rule that “records only hold data, and only classes have behavior.” A record can still validate data and provide business methods. A class can also be immutable and hold only data. When designing, decide based on identity, equality, state mutability, and lifecycle management responsibilities.
 
-## 1. Record biểu diễn một giá trị dữ liệu
+## 1. Records represent a data value
 
-Một record khai báo rõ các thành phần tạo nên giá trị. Java tự sinh các thành phần cơ bản dựa trên khai báo đó:
+A record explicitly declares the components that constitute its value. Java automatically generates basic members from that declaration:
 
-- Trường thành phần tương ứng với mỗi record component; các trường này là `private final`.
-- Accessor cùng tên component, ví dụ `quantity()`.
-- Constructor chuẩn (canonical constructor) nhận các component.
-- `equals()`, `hashCode()` và `toString()` dựa trên các component.
+- Component fields corresponding to each record component; these fields are `private final`.
+- Accessors with the same names as the components, for example `quantity()`.
+- A canonical constructor accepting the components.
+- `equals()`, `hashCode()`, and `toString()` based on the components.
 
-Ví dụ một dòng hàng trong đơn hàng:
+Example of a line item in an order:
 
 ```java
 import java.math.BigDecimal;
@@ -46,13 +46,13 @@ public record OrderLine(
 }
 ```
 
-Constructor rút gọn (compact constructor) cho phép kiểm tra hoặc chuẩn hóa tham số. Java tự gán tham số vào các trường component sau khi phần thân constructor kết thúc bình thường. Record vì vậy vẫn có thể bảo vệ điều kiện hợp lệ của dữ liệu và cung cấp hành vi tính toán gắn trực tiếp với giá trị đó.
+A compact constructor lets you validate or normalize parameters. Java automatically assigns parameters to component fields after the constructor body finishes normally. Thus, a record can still enforce data validity conditions and provide computation behavior directly tied to that value.
 
-Hai `OrderLine` có cùng `productCode`, `quantity` và `unitPrice` sẽ được xem là bằng nhau theo `equals()` mặc định của record, dựa trên quy tắc `equals()` của từng component. Đây là equality theo giá trị, phù hợp khi hai đối tượng mang cùng thông tin thì có thể thay thế cho nhau trong nghiệp vụ. Chú ý rằng `BigDecimal.equals()` phân biệt scale, nên `10.0` và `10.00` không bằng nhau; nếu nghiệp vụ xem chúng là cùng một giá trị tiền, hãy chuẩn hóa scale hoặc xác định chính sách equality phù hợp trước khi dùng record.
+Two `OrderLine` instances with the same `productCode`, `quantity`, and `unitPrice` are considered equal under the record's default `equals()`, which relies on each component's `equals()` rules. This is value-based equality, appropriate when two objects carrying the same information are interchangeable in the business domain. Note that `BigDecimal.equals()` distinguishes scale, so `10.0` and `10.00` are not equal; if the business domain treats them as the same monetary value, normalize scale or define an appropriate equality policy before using a record.
 
-## 2. Class quản lý identity, trạng thái và chuyển đổi vòng đời
+## 2. Classes manage identity, state, and lifecycle transitions
 
-Khi đối tượng đại diện cho một thực thể có danh tính riêng và thay đổi theo thời gian, một class thường thể hiện ý nghĩa đó rõ hơn. Ví dụ, một đơn hàng có mã định danh, tập dòng hàng, trạng thái và thời điểm gửi. Các thao tác thay đổi phải tuân thủ quy tắc nghiệp vụ.
+When an object represents an entity with its own identity that changes over time, a class usually expresses that meaning more clearly. For example, an order has an identifier, a set of line items, a status, and a submission timestamp. State-changing operations must comply with business rules.
 
 ```java
 import java.time.Instant;
@@ -114,27 +114,27 @@ final class Order {
 }
 ```
 
-Class `Order` kiểm soát cách trạng thái thay đổi. Người gọi không thể lấy danh sách nội bộ rồi tự thêm dòng hàng hoặc thay đổi trạng thái tùy ý. `addLine()` và `submit()` kiểm tra trạng thái trước khi thực hiện; `lines()` trả về bản sao không thể sửa đổi của danh sách. Các quy tắc này giúp đối tượng duy trì invariant của chính nó.
+The `Order` class controls how its state changes. Callers cannot obtain the internal list and arbitrarily add line items or alter status. `addLine()` and `submit()` verify the status before executing; `lines()` returns an unmodifiable copy of the list. These rules enable the object to maintain its own invariants.
 
-Ví dụ chỉ minh họa một vòng đời đơn hàng tối giản. Ứng dụng thực tế cần xác định các chuyển đổi hợp lệ theo nghiệp vụ như hủy đơn đã gửi, thanh toán, hoàn tất hoặc hoàn tiền. Điều quan trọng là các chuyển đổi đó được biểu diễn qua hành vi có kiểm soát, thay vì cho phép mã bên ngoài sửa từng field độc lập.
+This example illustrates only a minimal order lifecycle. A real application needs to define valid business transitions such as cancelling a submitted order, payment, completion, or refund. What matters is that those transitions are expressed through controlled behavior, rather than letting external code mutate individual fields independently.
 
-## 3. So sánh theo ý nghĩa mô hình
+## 3. Comparison by modeling semantics
 
-| Tiêu chí | `record` | `class` đại diện thực thể có vòng đời |
+| Criterion | `record` | `class` representing a lifecycle entity |
 |---|---|---|
-| Ý nghĩa chính | Một giá trị được mô tả bởi các component | Một đối tượng có identity và trạng thái cần quản lý |
-| Equality mặc định | Theo giá trị các component | `Object.equals()` dùng identity tham chiếu nếu không override |
-| Dữ liệu | Component field là `private final` | Tự quyết định field nào bất biến hoặc thay đổi |
-| Thay đổi | Không thể gán lại component sau khi khởi tạo | Có thể cung cấp thao tác chuyển trạng thái có kiểm soát |
-| Bất biến nghiệp vụ | Có thể kiểm tra trong constructor và phương thức | Có thể bảo vệ xuyên suốt các thao tác của đối tượng |
-| Kế thừa | Record là `final`, không thể kế thừa class khác; có thể implement interface | Có thể kế thừa class hoặc implement interface theo thiết kế |
-| Ví dụ | `OrderLine`, `Address`, `Money`, snapshot, kết quả truy vấn | `Order`, `Account`, `Subscription`, phiên làm việc |
+| Primary meaning | A value described by its components | An object with identity and state to manage |
+| Default equality | By component values | `Object.equals()` uses reference identity unless overridden |
+| Data | Component fields are `private final` | Freely decides which fields are immutable or mutable |
+| Mutability | Cannot reassign components after initialization | Can provide controlled state-transition operations |
+| Business invariants | Can be validated in constructors and methods | Can be protected across all object operations |
+| Inheritance | Records are `final`, cannot extend another class; can implement interfaces | Can extend classes or implement interfaces by design |
+| Examples | `OrderLine`, `Address`, `Money`, snapshots, query results | `Order`, `Account`, `Subscription`, user sessions |
 
-Bảng mô tả hai lựa chọn phổ biến, không phải giới hạn tuyệt đối. Class có thể là value object bất biến; record có thể có phương thức và quy tắc xác thực. Hãy chọn kiểu diễn đạt đúng ngữ nghĩa và cách sử dụng của dữ liệu trong miền nghiệp vụ.
+The table describes two common options, not an absolute boundary. A class can be an immutable value object; a record can have methods and validation rules. Choose the type that accurately expresses the semantics and usage of the data in the business domain.
 
-## 4. Kết hợp record và class trong cùng mô hình
+## 4. Combining records and classes in the same model
 
-Thông thường không cần chọn một trong hai cho toàn bộ mô hình. Một thực thể có vòng đời có thể chứa các giá trị record bất biến, rồi xuất bản trạng thái hiện tại dưới dạng snapshot record.
+Usually, you do not need to pick only one for the entire model. A lifecycle entity can hold immutable record values and publish its current state as a snapshot record.
 
 ```java
 import java.time.Instant;
@@ -154,7 +154,7 @@ record OrderSnapshot(
 }
 ```
 
-Trong class `Order`, có thể thêm phương thức tạo snapshot:
+Inside the `Order` class, you can add a method to create a snapshot:
 
 ```java
 OrderSnapshot snapshot() {
@@ -163,11 +163,11 @@ OrderSnapshot snapshot() {
 }
 ```
 
-`Order` chịu trách nhiệm thay đổi trạng thái theo nghiệp vụ. `OrderLine` biểu diễn từng dòng hàng như một giá trị. `OrderSnapshot` là ảnh chụp dữ liệu tại một thời điểm để trả về cho tầng đọc, ghi log hoặc gửi sang thành phần khác. Cách chia này giữ cho đối tượng quản lý vòng đời không bị biến thành một cấu trúc dữ liệu có thể bị sửa tùy tiện.
+`Order` is responsible for transitioning state according to business rules. `OrderLine` represents each line item as a value. `OrderSnapshot` is a point-in-time data snapshot returned to read layers, logged, or sent to other components. This separation keeps the lifecycle-managing object from turning into a data structure that can be modified arbitrarily.
 
-## 5. Chú ý về tính bất biến của record
+## 5. Caution regarding record immutability
 
-Các component field của record là `final`, nhưng điều đó chỉ ngăn việc gán lại tham chiếu. Nó không tự làm cho đối tượng được tham chiếu trở nên bất biến.
+A record's component fields are `final`, yet that only prevents reassigning the reference. It does not automatically make the referenced object immutable.
 
 ```java
 import java.util.List;
@@ -175,9 +175,9 @@ import java.util.List;
 record UnsafeSnapshot(List<String> tags) {}
 ```
 
-Đoạn khai báo trên không ngăn người tạo record sửa list ban đầu sau khi truyền vào, nếu list đó có thể thay đổi. Cũng không ngăn người nhận gọi `tags().add(...)` nếu component trỏ đến một list mutable.
+The declaration above does not prevent the record creator from modifying the original list after passing it in, if that list is mutable. Nor does it prevent consumers from calling `tags().add(...)` if the component points to a mutable list.
 
-Có thể tạo bản sao không thể sửa đổi của collection ngay trong constructor:
+You can create an unmodifiable copy of the collection directly in the constructor:
 
 ```java
 record SafeSnapshot(List<String> tags) {
@@ -187,42 +187,42 @@ record SafeSnapshot(List<String> tags) {
 }
 ```
 
-`List.copyOf()` tạo collection không thể sửa đổi và từ chối phần tử `null`. Đây là bản sao nông: nếu phần tử bên trong là object mutable, trạng thái của các object đó vẫn có thể thay đổi. Muốn snapshot bất biến thực sự, các phần tử cũng cần bất biến hoặc phải được sao chép theo chính sách phù hợp.
+`List.copyOf()` creates an unmodifiable collection and rejects `null` elements. This is a shallow copy: if the elements inside are mutable objects, the state of those objects can still change. For a truly immutable snapshot, the elements must also be immutable or copied according to an appropriate policy.
 
-Equality do record sinh ra cũng không tự động thực hiện so sánh sâu cho mọi cấu trúc. Chẳng hạn, array dùng equality mặc định theo identity của array. Với component mutable hoặc có quy tắc so sánh đặc biệt, hãy cân nhắc chuyển sang kiểu giá trị bất biến phù hợp hoặc tự định nghĩa chính sách equality một cách rõ ràng.
+Record-generated equality likewise does not automatically perform deep comparison for every structure. For example, arrays use default equality based on array identity. For mutable components or those with special comparison rules, consider switching to an appropriate immutable value type or defining an explicit equality policy.
 
-## 6. Chọn kiểu nào cho một yêu cầu cụ thể?
+## 6. Choosing the right type for a specific requirement
 
-Có thể dùng các câu hỏi sau để đưa ra quyết định:
+You can use the following questions to guide the decision:
 
-1. **Hai đối tượng có cùng dữ liệu có được xem là cùng một giá trị không?** Nếu có, record thường phù hợp. Nếu mỗi đối tượng có danh tính riêng dù dữ liệu hiện tại giống nhau, hãy xem xét class và xác định equality theo identity hoặc mã định danh nghiệp vụ.
-2. **Đối tượng có thay đổi qua nhiều bước nghiệp vụ không?** Nếu có, class giúp đóng gói các thao tác và kiểm soát thứ tự chuyển trạng thái.
-3. **Các thành phần có thể bất biến sau khi tạo không?** Nếu có, record là lựa chọn gọn và thể hiện rõ hợp đồng dữ liệu. Nếu trạng thái phải thay đổi, class thường phù hợp hơn.
-4. **Quy tắc hợp lệ chỉ cần kiểm tra lúc tạo hay phải bảo vệ trong suốt vòng đời?** Record có thể kiểm tra điều kiện lúc khởi tạo; class có thể bảo vệ invariant qua mọi phương thức làm thay đổi trạng thái.
-5. **Dữ liệu được chia sẻ ra bên ngoài theo cách nào?** Record thuận tiện cho dữ liệu đầu vào/đầu ra và snapshot, nhưng vẫn cần kiểm tra tính bất biến sâu và hợp đồng của framework serialization hoặc persistence đang sử dụng.
+1. **Are two objects with the same data considered the same value?** If yes, a record is usually appropriate. If each object has its own identity even when current data matches, consider a class and define equality by identity or business identifier.
+2. **Does the object evolve through multiple business steps?** If yes, a class helps encapsulate operations and control state transition order.
+3. **Can the components remain immutable after creation?** If yes, a record is a concise choice that clearly states the data contract. If state must change, a class is usually more suitable.
+4. **Do validity rules only need to be checked at creation or enforced throughout the lifecycle?** A record can validate conditions at initialization; a class can protect invariants across every state-changing method.
+5. **How is the data shared externally?** Records are convenient for input/output data and snapshots, though you still need to check deep immutability and the contracts of any serialization or persistence frameworks in use.
 
-| Nhu cầu | Hướng thiết kế thường phù hợp |
+| Need | Typically appropriate design direction |
 |---|---|
-| Giá trị địa chỉ gồm đường, thành phố, mã bưu chính | Record |
-| Dòng hàng gồm mã sản phẩm, số lượng, đơn giá | Record |
-| Yêu cầu tạo đơn hàng gửi qua API | Record làm request model nếu hợp đồng API phù hợp |
-| Đơn hàng cần thêm dòng, gửi, hủy theo quy tắc | Class |
-| Snapshot đơn hàng để hiển thị hoặc phát sự kiện | Record |
-| Tài khoản có số dư và các giao dịch làm thay đổi số dư | Class |
+| Address value containing street, city, postal code | Record |
+| Line item containing product code, quantity, unit price | Record |
+| Order creation request sent over an API | Record as request model if the API contract fits |
+| Order requiring adding lines, submitting, cancelling by rules | Class |
+| Order snapshot for display or publishing events | Record |
+| Account with a balance and transactions modifying the balance | Class |
 
-## 7. Phân biệt vòng đời nghiệp vụ với vòng đời bộ nhớ
+## 7. Distinguishing business lifecycle from memory lifetime
 
-“Vòng đời” trong thiết kế mô hình ở đây là vòng đời nghiệp vụ: ví dụ đơn hàng đi từ `DRAFT` sang `SUBMITTED`, rồi có thể sang `CANCELLED`. Đây là các trạng thái mà ứng dụng chủ động quản lý.
+“Lifecycle” in modeling design here refers to the business lifecycle: for example, an order moving from `DRAFT` to `SUBMITTED`, and possibly to `CANCELLED`. These are states actively managed by the application.
 
-Vòng đời bộ nhớ là chuyện khác. Cả record lẫn class đều là object Java và đều được quản lý bộ nhớ bởi JVM. Dùng record không làm object tự tồn tại lâu hơn, được giải phóng sớm hơn hoặc có cơ chế garbage collection riêng. Việc một object còn được tham chiếu hay không không quyết định trạng thái nghiệp vụ của nó.
+Memory lifetime is a different matter. Both records and classes are Java objects and both have memory managed by the JVM. Using a record does not make an object live longer, get freed earlier, or use a separate garbage collection mechanism. Whether an object is still referenced does not determine its business state.
 
-## 8. Kết luận thiết kế
+## 8. Design conclusions
 
-Ưu tiên record khi muốn khai báo một giá trị dữ liệu có cấu trúc rõ, equality theo component và trạng thái không cần thay đổi sau khi tạo. Ưu tiên class khi đối tượng có identity, trạng thái thay đổi, quy tắc chuyển trạng thái hoặc trách nhiệm duy trì invariant trong suốt vòng đời.
+Prefer a record when you want to declare a data value with a clear structure, component-based equality, and state that does not need to change after creation. Prefer a class when an object has identity, mutable state, state transition rules, or responsibility for maintaining invariants throughout its lifecycle.
 
-Đừng loại bỏ hành vi khỏi record một cách máy móc: xác thực và phép tính gắn với chính giá trị vẫn có thể đặt trong record. Cũng đừng chọn class chỉ vì nghĩ rằng class mới có thể bất biến. Ranh giới tốt nằm ở ngữ nghĩa của đối tượng và quyền kiểm soát trạng thái mà thiết kế cần cung cấp.
+Do not mechanically strip behavior from records: validation and calculations tied directly to the value itself still belong in a record. Nor should you choose a class merely out of thinking only classes can be immutable. A good boundary lies in the object's semantics and the state control the design needs to provide.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
 - [Java Language Specification — Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html)
 - [Java Language Specification — Records](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)

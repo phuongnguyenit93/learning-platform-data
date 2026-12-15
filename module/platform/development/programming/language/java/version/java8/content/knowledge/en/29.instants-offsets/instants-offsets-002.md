@@ -1,27 +1,27 @@
-# Epoch second, epoch milli và phần nanosecond trong Java Instant
+# Epoch Second, Epoch Milli, and the Nanosecond Part in Java Instant
 
-## Mục tiêu
+## Objectives
 
-Cùng một mốc thời gian có thể được mô tả bằng số giây từ epoch, số mili giây từ epoch, hoặc cặp epoch-second + nano-of-second. Tuy nhiên, chúng **khác đơn vị và độ chính xác**. Nếu hiểu một giá trị mili giây là giây, thời điểm bị lệch rất lớn; nếu chỉ giữ mili giây, ta có thể làm mất dữ liệu dưới một mili giây.
+The same point in time can be described by seconds since the epoch, milliseconds since the epoch, or an epoch-second + nano-of-second pair. However, they **differ in units and precision**. If a millisecond value is interpreted as seconds, the time will be drastically off; if only milliseconds are kept, sub-millisecond data may be lost.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Giải thích epoch Java là 1970-01-01T00:00:00Z.
-2. Dùng đúng Instant.ofEpochSecond, Instant.ofEpochMilli, getEpochSecond, getNano và toEpochMilli.
-3. Hiểu cấu trúc Instant là một long epoch-second và một int nano-of-second không âm.
-4. Chuẩn hóa nanoAdjustment âm hoặc lớn hơn một tỷ.
-5. Xử lý dữ liệu trước 1970 bằng Math.floorDiv/floorMod thay vì phép chia nguyên thiếu chính xác về ý nghĩa.
-6. Phát hiện mất precision và overflow khi chuyển đổi timestamp.
-7. Chọn cách lưu JSON/DB có hợp đồng về đơn vị và độ phân giải.
-8. Không nhầm Instant với offset, System.nanoTime hoặc độ chính xác của clock vật lý.
+1. Explain the Java epoch as 1970-01-01T00:00:00Z.
+2. Correctly use Instant.ofEpochSecond, Instant.ofEpochMilli, getEpochSecond, getNano, and toEpochMilli.
+3. Understand the structure of Instant as a `long` epoch-second and a non-negative `int` nano-of-second.
+4. Normalize a negative nanoAdjustment or one greater than one billion.
+5. Handle pre-1970 data using Math.floorDiv/floorMod rather than semantically inaccurate integer division.
+6. Detect precision loss and overflow when converting timestamps.
+7. Choose JSON/DB storage approaches with an explicit contract for units and resolution.
+8. Avoid confusing Instant with offsets, System.nanoTime, or physical clock accuracy.
 
-**Phiên bản và Special Note:** java.time.Instant được giới thiệu từ Java 8 và vẫn còn áp dụng trong JDK hiện đại. Toàn bộ ví dụ độc lập bên dưới chạy trên Java 17+; khi dùng record (Java 16+), bài ghi rõ phiên bản. Không sử dụng API hay thói quen đã legacy.
+**Version and Special Note:** java.time.Instant was introduced in Java 8 and remains applicable in modern JDKs. All standalone examples below run on Java 17+; where `record` (Java 16+) is used, the lesson notes the version. Legacy APIs and habits are not used.
 
-## 1. Epoch và các đơn vị
+## 1. Epoch and Units
 
-Epoch là mốc 1970-01-01T00:00:00Z. Trong biểu diễn Java Instant, các mốc sau epoch có số dương, trước epoch có số âm.
+The epoch is the reference point 1970-01-01T00:00:00Z. In Java's Instant representation, points after the epoch are positive, and points before the epoch are negative.
 
-| Thời điểm | Epoch-second | Epoch-milli |
+| Point in Time | Epoch-second | Epoch-milli |
 |---|---:|---:|
 | 1969-12-31T23:59:59Z | -1 | -1000 |
 | 1969-12-31T23:59:59.999Z | -1 | -1 |
@@ -29,18 +29,18 @@ Epoch là mốc 1970-01-01T00:00:00Z. Trong biểu diễn Java Instant, các m�
 | 1970-01-01T00:00:00.001Z | 0 | 1 |
 | 1970-01-01T00:00:01Z | 1 | 1000 |
 
-Các hệ số cần nhớ: **1 giây = 1000 mili giây = 1.000.000 micro giây = 1.000.000.000 nano giây**. Một mili giây bằng một triệu nanosecond; một microsecond bằng một nghìn nanosecond.
+Factors to remember: **1 second = 1000 milliseconds = 1,000,000 microseconds = 1,000,000,000 nanoseconds**. One millisecond equals one million nanoseconds; one microsecond equals one thousand nanoseconds.
 
-Một con số như 1700000000 không tự nói nó là seconds hay milliseconds. Chỉ dựa vào số chữ số để đoán đơn vị không đáng tin, đặc biệt với dữ liệu lịch sử hoặc timestamp nhỏ trong unit test. Contract của nguồn phải định nghĩa đơn vị.
+A number such as 1700000000 does not declare whether it is seconds or milliseconds. Guessing the unit based solely on the number of digits is unreliable, especially with historical data or small timestamps in unit tests. The source contract must define the unit.
 
-Epoch là mốc timeline, **không phải đồng hồ địa phương**. Khi đổi ZoneId/ZoneOffset để hiển thị, Instant và số epoch của nó không thay đổi.
+The epoch is a timeline milestone, **not a local clock**. Changing ZoneId/ZoneOffset for display does not alter the Instant or its epoch numbers.
 
-## 2. Instant lưu hai thành phần
+## 2. Instant Stores Two Components
 
-Theo JavaDoc, mô hình java.time.Instant gồm:
+According to the Javadoc, the `java.time.Instant` model consists of:
 
-- **epochSecond**, kiểu long: số giây tính từ epoch.
-- **nanoOfSecond**, kiểu int: số nano kể từ đầu giây, trong khoảng 0..999999999.
+- **epochSecond**, type `long`: whole seconds from the epoch.
+- **nanoOfSecond**, type `int`: nanoseconds since the start of the second, in the range 0..999999999.
 
 ~~~text
 Instant = (epochSecond: long, nanoOfSecond: int)
@@ -55,41 +55,41 @@ Instant = (epochSecond: long, nanoOfSecond: int)
   nanoOfSecond=999999999
 ~~~
 
-Thời điểm thứ hai **chỉ trước epoch 1 nanosecond**, dù epochSecond=-1. Thành phần nano-of-second vẫn không âm. Nó không phải tổng số nanosecond từ 1970, cũng không phải phần nanosecond có dấu.
+The second point in time is **only 1 nanosecond before the epoch**, even though epochSecond=-1. The nano-of-second component remains non-negative. It is neither the total nanoseconds since 1970 nor a signed nanosecond part.
 
-Công thức ý nghĩa toán học là epochSecond + nanoOfSecond/1.000.000.000 giây. **Đừng dùng double để lưu công thức ấy** khi cần độ chính xác tới nano, vì số thực dấu phẩy động không thể biểu diễn chính xác mọi nanosecond ở epoch lớn.
+The mathematical formula for its meaning is `epochSecond + nanoOfSecond/1,000,000,000` seconds. **Do not use double to store that formula** when nanosecond accuracy is required, because floating-point numbers cannot accurately represent every nanosecond at large epoch values.
 
-Instant là immutable, thread-safe và value-based. Sử dụng equals/compareTo để so hai Instant; không dựa vào reference identity hay synchronized trên một instance Instant.
+Instant is immutable, thread-safe, and value-based. Use equals/compareTo to compare two Instants; do not rely on reference identity or `synchronized` on an Instant instance.
 
-## 3. Những API quan trọng
+## 3. Important APIs
 
-| API | Kiểu dữ liệu | Ý nghĩa |
+| API | Data Type | Meaning |
 |---|---|---|
-| Instant.EPOCH | Instant | Mốc 1970-01-01T00:00:00Z |
-| Instant.ofEpochSecond(s) | long giây | Tạo thời điểm tại s giây, nano=0 |
-| Instant.ofEpochSecond(s, nanoAdjustment) | hai long | Chuẩn hóa giây và phần nano điều chỉnh |
-| Instant.ofEpochMilli(ms) | long mili giây | Tạo thời điểm theo epoch-millis |
-| instant.getEpochSecond() | long giây | Thành phần giây chuẩn hóa |
-| instant.getNano() | int nano | Thành phần nano từ 0 tới 999999999 |
-| instant.toEpochMilli() | long mili giây | Có thể mất phần dưới 1 ms và overflow |
-| instant.plusNanos(n) | Instant | Tạo thời điểm mới sau thêm n nano |
-| instant.truncatedTo(MILLIS) | Instant | Cắt precision xuống milli |
-| instant.atOffset(offset) | OffsetDateTime | Biểu diễn cùng timeline theo offset |
-| instant.atZone(zone) | ZonedDateTime | Biểu diễn cùng timeline theo zone |
+| Instant.EPOCH | Instant | Reference point 1970-01-01T00:00:00Z |
+| Instant.ofEpochSecond(s) | long seconds | Creates point at `s` seconds, nano=0 |
+| Instant.ofEpochSecond(s, nanoAdjustment) | two longs | Normalizes seconds and nanosecond adjustment |
+| Instant.ofEpochMilli(ms) | long milliseconds | Creates point from epoch-millis |
+| instant.getEpochSecond() | long seconds | Normalized seconds component |
+| instant.getNano() | int nanos | Nanosecond component from 0 to 999999999 |
+| instant.toEpochMilli() | long milliseconds | May drop sub-1 ms fraction and overflow |
+| instant.plusNanos(n) | Instant | Creates a new point after adding `n` nanoseconds |
+| instant.truncatedTo(MILLIS) | Instant | Truncates precision down to milliseconds |
+| instant.atOffset(offset) | OffsetDateTime | Represents the same timeline point at an offset |
+| instant.atZone(zone) | ZonedDateTime | Represents the same timeline point in a zone |
 
-Hai dòng dưới có **cùng con số đầu vào nhưng khác thời điểm**:
+The two lines below have **the same input number but represent different points in time**:
 
 ~~~java
-// Mảnh mã; cần import java.time.Instant.
+// Code snippet; requires import java.time.Instant.
 Instant fromSeconds = Instant.ofEpochSecond(1_700_000_000L);
 Instant fromMillis = Instant.ofEpochMilli(1_700_000_000L);
 ~~~
 
-Factory không đoán đơn vị. Không truyền epoch seconds vào ofEpochMilli hoặc ngược lại.
+Factories do not guess units. Do not pass epoch seconds into `ofEpochMilli` or vice versa.
 
-## 4. Ví dụ đầy đủ 1 — so sánh seconds, millis và nanos
+## 4. Complete Example 1 — Comparing Seconds, Millis, and Nanos
 
-Tạo tệp **EpochUnitsDemo.java**:
+Create file **EpochUnitsDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -118,14 +118,14 @@ public class EpochUnitsDemo {
 }
 ~~~
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ~~~text
 javac --release 17 EpochUnitsDemo.java
 java EpochUnitsDemo
 ~~~
 
-Stdout dự kiến:
+Expected stdout:
 
 ~~~text
 precise=2023-11-14T22:13:20.123456789Z
@@ -138,19 +138,19 @@ preciseEqualsMillis=false
 milliRoundTrip=true
 ~~~
 
-precise có phần nano 123456789, trong khi millisOnly chỉ có 123000000 nano. Hai Instant có thể có cùng epoch-milli mà vẫn khác nhau. Khi một Instant vốn đã chính xác tới mili giây, ofEpochMilli(toEpochMilli(...)) khôi phục được nó; điều này **không đúng với mọi Instant có fraction nano**.
-## 5. NanoAdjustment: có thể âm hoặc vượt một tỷ
+`precise` has a nano part of 123456789, whereas `millisOnly` only has 123000000 nanoseconds. Two Instants can share the same epoch-milli and still be different. When an Instant is already accurate only to milliseconds, `ofEpochMilli(toEpochMilli(...))` recovers it; this **does not hold for any Instant with a sub-millisecond nanosecond fraction**.
+## 5. NanoAdjustment: Can Be Negative or Exceed One Billion
 
-Tham số thứ hai của Instant.ofEpochSecond(long epochSecond, long nanoAdjustment) là **lượng điều chỉnh nanosecond**, không phải field nano-of-second cuối cùng. JDK cho phép nanoAdjustment âm hoặc lớn hơn 999999999, sau đó chuẩn hóa cả giây và nano.
+The second parameter of `Instant.ofEpochSecond(long epochSecond, long nanoAdjustment)` is a **nanosecond adjustment amount**, not the final nano-of-second field. The JDK allows `nanoAdjustment` to be negative or greater than 999999999, normalizing both seconds and nanoseconds afterward.
 
 ~~~java
-// Mảnh mã: cùng Instant, 3 giây và 1 nanosecond sau epoch.
+// Code snippet: same Instant, 3 seconds and 1 nanosecond after epoch.
 Instant.ofEpochSecond(3, 1);
 Instant.ofEpochSecond(4, -999_999_999);
 Instant.ofEpochSecond(2, 1_000_000_001);
 ~~~
 
-Ý tưởng chuẩn hóa:
+Normalization logic:
 
 ~~~text
 secondNormalized = s + floorDiv(n, 1_000_000_000)
@@ -159,11 +159,11 @@ nanoNormalized   = floorMod(n, 1_000_000_000)
 0 <= nanoNormalized < 1_000_000_000
 ~~~
 
-Dùng factory Java Time để kiểm tra phạm vi và overflow thay vì tự cộng long thiếu kiểm soát. Muốn tăng Instant 500 ns, dùng instant.plusNanos(500); còn with(ChronoField.NANO_OF_SECOND, value) là **thay field nano trong giới hạn hợp lệ**, không phải cộng nanosecond vượt ranh giới giây.
+Use Java Time factories to check range and overflow instead of doing unchecked `long` addition yourself. To advance an Instant by 500 ns, use `instant.plusNanos(500)`; meanwhile, `with(ChronoField.NANO_OF_SECOND, value)` **replaces the nano field within the valid bounds**, rather than adding nanoseconds across second boundaries.
 
-## 6. Epoch âm: vì sao phần nano vẫn không âm?
+## 6. Negative Epoch: Why Is the Nanosecond Part Still Non-Negative?
 
-Một thời điểm trước epoch chỉ 1 ns:
+A point just 1 ns before the epoch:
 
 ~~~text
 Instant.ofEpochSecond(0, -1)
@@ -174,9 +174,9 @@ getNano() = 999999999
 toEpochMilli() = -1
 ~~~
 
-Cặp giây+nano đã chuẩn hóa là (-1, 999999999), **không phải** (0, -1). getNano không phải số nano có dấu.
+The normalized seconds+nanos pair is (-1, 999999999), **not** (0, -1). `getNano` is not a signed nanosecond count.
 
-Với epoch-milli âm, phép chia nguyên Java bằng / làm tròn **về 0**. Ví dụ:
+For negative epoch-millis, Java integer division with `/` rounds **toward 0**. For example:
 
 ~~~text
 -1001 / 1000 = -1
@@ -187,21 +187,21 @@ Math.floorMod(-1001, 1000) = 999
           = epochSecond=-2, nanoOfSecond=999000000
 ~~~
 
-Khi cần tách milli âm thành cặp giây+nano, dùng floorDiv và floorMod:
+When you need to split negative milliseconds into a seconds+nanos pair, use `floorDiv` and `floorMod`:
 
 ~~~java
-// Mảnh mã: epochMillis kiểu long.
+// Code snippet: epochMillis of type long.
 long s = Math.floorDiv(epochMillis, 1000L);
 long remainder = Math.floorMod(epochMillis, 1000L);
 Instant restored = Instant.ofEpochSecond(
         s, remainder * 1_000_000L);
 ~~~
 
-Nếu chỉ cần tạo Instant, gọi Instant.ofEpochMilli(epochMillis) trực tiếp. Không thay getEpochSecond bằng toEpochMilli()/1000 trong mọi trường hợp: với -1 ms, getEpochSecond=-1 nhưng phép chia long -1/1000=0.
+If you only need to create an Instant, call `Instant.ofEpochMilli(epochMillis)` directly. Never replace `getEpochSecond` with `toEpochMilli()/1000` in general: for -1 ms, `getEpochSecond=-1`, whereas `long` division `-1/1000=0`.
 
-## 7. Ví dụ đầy đủ 2 — chuẩn hóa và mốc trước epoch
+## 7. Complete Example 2 — Normalization and Pre-Epoch Points
 
-Tạo file **NegativeEpochDemo.java**:
+Create file **NegativeEpochDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -242,7 +242,7 @@ public class NegativeEpochDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 NegativeEpochDemo.java
@@ -267,45 +267,45 @@ rebuiltEquals=true
 integerDiv=-1
 ~~~
 
-Ví dụ xác minh tham số nanoAdjustment có thể âm, nhưng phần getNano luôn không âm. Phần -1001 ms cần floorDiv=-2 để khớp cặp chuẩn hóa.
-## 8. toEpochMilli làm mất độ phân giải dưới một mili giây
+The example verifies that `nanoAdjustment` can be negative, while `getNano` is always non-negative. The -1001 ms value requires `floorDiv=-2` to match the normalized pair.
+## 8. toEpochMilli Loses Sub-Millisecond Resolution
 
-Một Instant có thể có phần nano tới 9 chữ số. Nhưng toEpochMilli trả long đơn vị mili giây, nên bỏ phần nhỏ hơn milli:
+An Instant can have up to 9 digits in its nanosecond part. However, `toEpochMilli` returns a `long` in milliseconds, thereby discarding anything smaller than a millisecond:
 
 ~~~text
 2024-04-05T06:07:08.123456789Z
-                  123 ms + 456789 ns dư
+                  123 ms + 456789 ns remainder
 
-toEpochMilli() -> chỉ có tới 123 ms trong giây
+toEpochMilli() -> only preserves up to 123 ms in the second
 ofEpochMilli(...) -> 2024-04-05T06:07:08.123Z
 ~~~
 
-Độ chênh so với nguồn là **456789 ns**. Đây không phải cách làm tròn tới mili giây gần nhất.
+The difference from the source is **456789 ns**. This is not rounding to the nearest millisecond.
 
-### Timestamp âm: đừng làm tròn về 0 theo kiểu số thực
+### Negative Timestamps: Do Not Round Toward 0 Like Floating-Point
 
-Với một Instant chỉ trước epoch 1 ns:
+For an Instant just 1 ns before the epoch:
 
 ~~~text
-Trước: 1969-12-31T23:59:59.999999999Z (-1 ns)
+Before: 1969-12-31T23:59:59.999999999Z (-1 ns)
 toEpochMilli() = -1
-Sau:   1969-12-31T23:59:59.999Z (-1 ms)
+After:  1969-12-31T23:59:59.999Z (-1 ms)
 ~~~
 
-Instant phục hồi sớm hơn nguồn **999999 ns**. Không giả lập toEpochMilli bằng ép kiểu double hoặc chia long theo hướng về 0; dùng API chuẩn và test riêng mốc âm.
+The restored Instant is **999999 ns** earlier than the source. Do not simulate `toEpochMilli` by casting to `double` or dividing `long` toward 0; use standard APIs and test negative milestones explicitly.
 
-### Khi cần cố ý hạ precision
+### When Intentionally Reducing Precision
 
-- instant.truncatedTo(ChronoUnit.MILLIS) trả **Instant** được cắt phần dưới milli.
-- instant.toEpochMilli() trả **long** với đơn vị milli.
-- Instant.ofEpochMilli(ms) khôi phục mốc milli, không thể tái tạo phần nano đã mất.
-- Muốn làm tròn theo quy tắc nghiệp vụ, viết rõ round-half-up, ceil hoặc floor theo contract thay vì mặc định toEpochMilli làm tròn gần nhất.
+- `instant.truncatedTo(ChronoUnit.MILLIS)` returns an **Instant** with sub-millisecond parts stripped.
+- `instant.toEpochMilli()` returns a **long** in milliseconds.
+- `Instant.ofEpochMilli(ms)` restores the millisecond point; it cannot reconstruct lost nanoseconds.
+- To round according to business rules, explicitly implement round-half-up, ceil, or floor per contract rather than assuming `toEpochMilli` rounds to the nearest millisecond.
 
-Hai Instant có cùng số epoch-milli vẫn có thể khác nhau, vì chúng có các phần nano dưới mili khác nhau.
+Two Instants with the same epoch-milli count can still be unequal, because they differ in their sub-millisecond nanosecond parts.
 
-## 9. Ví dụ đầy đủ 3 — mất nano và thay đổi thời điểm
+## 9. Complete Example 3 — Losing Nanoseconds and Shifting the Point in Time
 
-Tạo file **PrecisionLossDemo.java**:
+Create file **PrecisionLossDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -343,7 +343,7 @@ public class PrecisionLossDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 PrecisionLossDemo.java
@@ -364,46 +364,46 @@ tinyNegative.milli=-1
 tinyNegative.roundTrip=1969-12-31T23:59:59.999Z
 ~~~
 
-Phần .123456789 trở thành .123 sau khi qua milli; plusNanos tạo Instant mới, không sửa original. Với timestamp âm, chuyển thành milli có thể làm mốc khôi phục lệch về quá khứ gần một milli.
+The `.123456789` part becomes `.123` after going through millis; `plusNanos` creates a new Instant without modifying `original`. For negative timestamps, converting to millis can shift the restored point nearly one millisecond into the past.
 
-## 10. Epoch nanoseconds không phải getNano
+## 10. Epoch Nanoseconds Are Not getNano
 
-getNano chỉ là số nano **bên trong giây**, lặp lại 0..999999999 ở mỗi giây. Ví dụ epochSecond=100 và nano=250000000 thì tổng epoch nanosecond là 100250000000, không phải 250000000.
+`getNano` is only the nanoseconds **within the second**, repeating `0..999999999` each second. For example, if `epochSecond=100` and `nano=250000000`, the total epoch nanoseconds is 100250000000, not 250000000.
 
-Không lấy getNano riêng làm ID timestamp hoặc để so toàn bộ timeline. Cần giữ epochSecond.
+Do not take `getNano` alone as a timestamp ID or to compare across the full timeline. You must keep `epochSecond`.
 
-Một long epoch-nanos có **miền thời gian ngắn hơn rất nhiều so với Instant**. Instant trong API cơ bản không cung cấp toEpochNano() trả long. Nếu tự tính:
+A `long` epoch-nanos value has a **much shorter time span than Instant**. Instant in the core API does not provide a `toEpochNano()` returning `long`. If you compute it manually:
 
 ~~~java
-// PHẢN VÍ DỤ: phép toán long có thể overflow.
+// ANTI-EXAMPLE: long arithmetic can overflow.
 long total = instant.getEpochSecond() * 1_000_000_000L
         + instant.getNano();
 ~~~
 
-thì số rất lớn có thể tràn im lặng. Với phạm vi long đã giới hạn, dùng Math.multiplyExact/Math.addExact để phát hiện overflow. Nếu cần số lớn hơn, dùng BigInteger hoặc lưu cặp seconds+nanos.
+very large numbers can overflow silently. Within the bounded `long` range, use `Math.multiplyExact`/`Math.addExact` to detect overflow. If larger numbers are needed, use `BigInteger` or store the `seconds+nanos` pair.
 
 ~~~java
-// Mảnh mã, với import java.math.BigInteger.
+// Code snippet, with import java.math.BigInteger.
 BigInteger total = BigInteger.valueOf(
         instant.getEpochSecond())
         .multiply(BigInteger.valueOf(1_000_000_000L))
         .add(BigInteger.valueOf(instant.getNano()));
 ~~~
 
-BigInteger cho phép tổng epoch nanos âm trước 1970 và không overflow như long. Đừng lẫn tổng epoch nanos với nanoAdjustment mà Instant.ofEpochSecond chấp nhận.
-## 11. Khi cần round-trip chính xác, lưu seconds + nanos
+`BigInteger` supports negative total epoch nanos before 1970 and does not overflow like `long`. Do not confuse total epoch nanos with the `nanoAdjustment` accepted by `Instant.ofEpochSecond`.
+## 11. When an Exact Round-Trip Is Needed, Store Seconds + Nanos
 
-Một cấu trúc dữ liệu minh bạch là:
+A transparent data structure is:
 
 ~~~text
 epochSecond: long
 nanoOfSecond: int (0..999999999)
 ~~~
 
-Nó giữ đủ phần fraction và không làm mất thời điểm âm. Đối với Java 17+, record là một kiểu DTO gọn:
+It preserves the full fractional part and does not lose pre-epoch points. For Java 17+, a `record` is a concise DTO type:
 
 ~~~java
-// Mảnh mã Java 17+; cần import java.time.Instant.
+// Java 17+ snippet; requires import java.time.Instant.
 record EpochParts(long seconds, int nanos) {
     EpochParts {
         if (nanos < 0 || nanos >= 1_000_000_000) {
@@ -419,28 +419,28 @@ record EpochParts(long seconds, int nanos) {
 }
 ~~~
 
-**Nanos của DTO là nano-of-second đã chuẩn hóa**, không phải nanoAdjustment có dấu. Nếu nguồn gửi nanoAdjustment âm, tạo Instant qua ofEpochSecond rồi lấy getEpochSecond/getNano để đưa về chuẩn trước khi lưu.
+**The DTO's `nanos` field is a normalized nano-of-second**, not a signed `nanoAdjustment`. If a source sends a negative `nanoAdjustment`, create an Instant via `ofEpochSecond` and then extract `getEpochSecond`/`getNano` to normalize before storing.
 
-| Tiêu chí | Cặp seconds+nanos | Một long epoch-millis |
+| Criterion | seconds+nanos Pair | Single `long` epoch-millis |
 |---|---|---|
-| Độ phân giải | Nanosecond | Millisecond |
-| Số field | 2 | 1 |
-| Khôi phục Instant có phần dưới milli | Có | Không |
-| Thời điểm trước 1970 | Seconds âm, nanos không âm | Số milli có dấu |
-| Phạm vi | Miền Instant | Bị giới hạn long milli |
-| Lỗi thường gặp | Nanos âm/không chuẩn hóa | Nhầm seconds/millis, mất precision |
+| Resolution | Nanosecond | Millisecond |
+| Number of fields | 2 | 1 |
+| Recovers sub-millisecond Instant | Yes | No |
+| Pre-1970 points | Negative seconds, non-negative nanos | Signed millis |
+| Range | Instant domain | Bounded by `long` millis |
+| Common errors | Negative/unnormalized nanos | Confusing seconds/millis, precision loss |
 
-Khi một giao thức khác cũng dùng hai field seconds+nanos, vẫn phải kiểm tra hợp đồng về giới hạn năm, phạm vi số, leap seconds và định nghĩa field. Không mặc định mọi kiểu Timestamp giống hệt java.time.Instant.
+When another protocol also uses two `seconds+nanos` fields, you still must verify its contract regarding year limits, numeric ranges, leap seconds, and field definitions. Do not assume every Timestamp type matches `java.time.Instant` identically.
 
-### Khi cần đặt dữ liệu vào DB hoặc JSON
+### When Putting Data into a DB or JSON
 
-Đừng lưu cả seconds, nanos và millis như ba nguồn sự thật độc lập nếu thiếu quy tắc đồng bộ hóa; millis có thể không khớp do mất phần fraction. Chọn một dạng canonical và tạo dạng khác khi cần.
+Do not store `seconds`, `nanos`, and `millis` as three independent sources of truth without synchronization rules; `millis` may mismatch due to losing the sub-millisecond fraction. Choose one canonical form and derive others when needed.
 
-Khi một backend yêu cầu timestamp chính xác tới nano nhưng database chỉ có độ phân giải microsecond, cần chọn schema/encoding phù hợp hoặc chấp nhận mất precision theo hợp đồng rõ ràng. Test round-trip với fraction .123456789 và các mốc âm, thay vì chỉ test thời điểm tròn giây.
+When a backend requires nanosecond-accurate timestamps but the database only has microsecond resolution, you must choose an appropriate schema/encoding or accept precision loss under an explicit contract. Test round-trips with a `.123456789` fraction and negative milestones, rather than testing only whole-second timestamps.
 
-## 12. Ví dụ đầy đủ 4 — record và BigInteger
+## 12. Complete Example 4 — record and BigInteger
 
-Tạo file **EpochPartsDemo.java**:
+Create file **EpochPartsDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -494,7 +494,7 @@ public class EpochPartsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 EpochPartsDemo.java
@@ -512,53 +512,53 @@ positiveNanos=100250000000
 invalidParts=IllegalArgumentException
 ~~~
 
-Dù total epoch nanos là -1, phần nanos trong DTO vẫn không âm. Record validate dữ liệu trước khi lưu; BigInteger giúp tính tổng nanos chính xác mà không phụ thuộc vào giới hạn 64-bit cho toàn bộ miền Instant.
+Even though total epoch nanos is -1, the `nanos` part in the DTO remains non-negative. The record validates data before storing; `BigInteger` computes total nanos accurately without relying on 64-bit limits across the entire Instant domain.
 
-## 13. Overflow và giới hạn miền thời gian
+## 13. Overflow and Time Range Limits
 
-Java Instant có miền ngày giờ rất rộng nhưng **không phải mọi Instant đều biểu diễn được bằng long epoch-milli**. Cần phân biệt:
+Java Instant has a very wide date-time range, yet **not every Instant can be represented as a `long` epoch-milli**. Distinguish:
 
-- **Instant.ofEpochSecond(Long.MAX_VALUE)**: đầu vào có kiểu long hợp lệ nhưng nằm ngoài phạm vi Instant, ném DateTimeException.
-- **Instant.ofEpochSecond(s, nanoAdjustment)**: có thể ném DateTimeException khi vượt miền Instant hoặc ArithmeticException nếu tính toán số học overflow.
-- **Instant.MAX.toEpochMilli()**: số milli không vừa long, ném ArithmeticException.
-- Phép nhân seconds * 1000 hoặc seconds * 1_000_000_000 trong long có thể **tràn mà không báo lỗi**.
-- **Math.multiplyExact** và **Math.addExact** phát hiện overflow nếu bạn cần làm số học trong long.
+- **Instant.ofEpochSecond(Long.MAX_VALUE)**: the input is a valid `long` but outside Instant's range, throwing `DateTimeException`.
+- **Instant.ofEpochSecond(s, nanoAdjustment)**: can throw `DateTimeException` when exceeding Instant's domain or `ArithmeticException` if arithmetic overflows.
+- **Instant.MAX.toEpochMilli()**: the millisecond count does not fit in a `long`, throwing `ArithmeticException`.
+- Multiplying `seconds * 1000` or `seconds * 1_000_000_000` in `long` can **overflow silently**.
+- **Math.multiplyExact** and **Math.addExact** detect overflow if you must do arithmetic in `long`.
 
-Đừng dùng Instant.MAX.toEpochMilli() như cách tìm milli tối đa hợp lệ. Đừng cho rằng parser chấp nhận một long epochSecond là đủ chứng minh giá trị đó tạo được Instant; phải validate bằng factory Java Time.
+Do not use `Instant.MAX.toEpochMilli()` to find the maximum valid millisecond value. Do not assume that because a parser accepts a `long epochSecond`, the value creates a valid Instant; validate through Java Time factories.
 
-Đối với thuật toán tính thời lượng giữa hai mốc xa nhau, các API trả long nanos cũng có thể không chứa hết phạm vi. Cần xem contract Duration/ChronoUnit và sử dụng BigInteger hoặc thay cách biểu diễn khi cần.
-## 14. Clock, precision và đo thời lượng
+For algorithms calculating duration between two distant points, APIs returning `long` nanos may also fail to fit the range. Check the `Duration`/`ChronoUnit` contract and use `BigInteger` or change representation when needed.
+## 14. Clock, Precision, and Duration Measurement
 
-Instant có thành phần nanosecond, nhưng **khả năng biểu diễn đến nano không đồng nghĩa đồng hồ vật lý chính xác 1 ns**. Clock.systemUTC và Instant.now có thể dựa trên nguồn hệ thống có độ phân giải hữu hạn hoặc bị điều chỉnh.
+Instant has a nanosecond component, yet **the ability to represent down to a nanosecond does not mean the physical clock is accurate to 1 ns**. `Clock.systemUTC` and `Instant.now` can rely on system sources with finite resolution or clock adjustments.
 
-Trong unit test, dùng Clock.fixed để có timestamp xác định:
+In unit tests, use `Clock.fixed` for deterministic timestamps:
 
 ~~~java
-// Mảnh mã, cần import java.time.*.
+// Code snippet, requires import java.time.*.
 Clock clock = Clock.fixed(
         Instant.parse("2024-01-01T00:00:00.123456789Z"),
         ZoneOffset.UTC);
 Instant now = Instant.now(clock);
 ~~~
 
-Clock.fixed trả cùng một Instant trong mọi lần gọi. ZoneOffset.UTC chỉ là cách diễn giải ngày giờ khi dùng Clock với LocalDate/LocalTime; bản thân Instant không lưu múi giờ.
+`Clock.fixed` returns the same Instant on every call. `ZoneOffset.UTC` only dictates how date-time is interpreted when using Clock with `LocalDate`/`LocalTime`; Instant itself stores no time zone.
 
-### currentTimeMillis và nanoTime không giống nhau
+### currentTimeMillis and nanoTime Are Not the Same
 
-| API | Kết quả | Dùng khi nào |
+| API | Result | When to Use |
 |---|---|---|
-| System.currentTimeMillis() | Long mili giây từ epoch theo clock hệ thống | Timestamp milli thô |
-| Instant.now(clock) | Một Instant, có seconds + nanos | Mốc event/deadline |
-| System.nanoTime() | Nano tính từ mốc **tùy ý**, không phải epoch | Đo elapsed time giữa hai lần gọi |
-| Duration.between(a,b) | Thời lượng giữa hai mốc | Khi hai Instant phản ánh đúng timeline |
+| System.currentTimeMillis() | `long` milliseconds from epoch per system clock | Raw millisecond timestamp |
+| Instant.now(clock) | An Instant, with seconds + nanos | Event/deadline milestones |
+| System.nanoTime() | Nanoseconds from an **arbitrary** origin, not epoch | Measuring elapsed time between two calls |
+| Duration.between(a,b) | Duration between two points | When two Instants reflect the timeline accurately |
 
-Dù tên có chữ nano, **System.nanoTime không phải Unix nanoseconds**. Không truyền nó vào API chờ một timestamp UTC. Khi đo thời gian chạy chương trình trong một tiến trình, dùng hiệu hai lần nanoTime, không diễn giải một giá trị riêng thành ngày tháng.
+Despite having "nano" in its name, **System.nanoTime is not Unix nanoseconds**. Do not pass it into APIs expecting a UTC timestamp. When measuring program execution time within a process, use the difference between two `nanoTime` calls; never interpret a single value as a calendar date.
 
-System.nanoTime phù hợp đo elapsed time; Instant.now dựa trên wall clock không được bảo đảm monotonic. Clock vật lý có thể bị điều chỉnh, và độ chính xác thực còn phụ thuộc hệ điều hành, NTP, phần cứng.
+`System.nanoTime` is suitable for measuring elapsed time; `Instant.now` relies on a wall clock that is not guaranteed to be monotonic. Physical clocks can be adjusted, and actual accuracy depends on the OS, NTP, and hardware.
 
-## 15. Ví dụ đầy đủ 5 — kiểm tra Clock và overflow
+## 15. Complete Example 5 — Testing Clock and Overflow
 
-Tạo file **EpochRangeAndClockDemo.java**:
+Create file **EpochRangeAndClockDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -598,7 +598,7 @@ public class EpochRangeAndClockDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 EpochRangeAndClockDemo.java
@@ -616,27 +616,27 @@ hugeSeconds=DateTimeException
 multiply=ArithmeticException
 ~~~
 
-Clock.fixed giúp stdout xác định; bài không hứa một đồng hồ thật có 9 chữ số nano chính xác. Ví dụ cũng chứng minh một long hợp lệ chưa chắc là epoch-second hợp lệ và một Instant hợp lệ chưa chắc chuyển được sang epoch-milli.
+`Clock.fixed` makes stdout deterministic; this lesson does not promise that a real clock has 9 accurate nanosecond digits. The example also proves that a valid `long` is not necessarily a valid epoch-second, and a valid Instant is not necessarily convertible to epoch-milli.
 
-## 16. Epoch second không đổi khi thay offset hoặc zone
+## 16. Epoch Second Does Not Change When Changing Offset or Zone
 
-Instant đại diện một thời điểm trên timeline. Muốn hiển thị nó theo Việt Nam hay Paris, dùng **atOffset** hoặc **atZone**:
+Instant represents a point on the timeline. To display it in Vietnam or Paris time, use **atOffset** or **atZone**:
 
 ~~~java
-// Mảnh mã.
+// Code snippet.
 Instant event = Instant.parse("2024-06-01T02:30:15.123456789Z");
 OffsetDateTime vietnam = event.atOffset(ZoneOffset.ofHours(7));
 ZonedDateTime paris = event.atZone(ZoneId.of("Europe/Paris"));
 ~~~
 
-Hai cách hiển thị có cùng **toInstant()**, **getEpochSecond** và **getNano** như event. Chỉ phần ngày giờ địa phương và offset khác nhau.
+Both views have the same **toInstant()**, **getEpochSecond**, and **getNano** as `event`. Only the local date-time and offset differ.
 
-**Phản ví dụ:** event.plusSeconds(7 * 3600) **không** phải là cách đổi hiển thị sang UTC+07. Nó tạo một Instant mới muộn hơn bảy giờ, thay đổi chính sự kiện.
+**Anti-example:** `event.plusSeconds(7 * 3600)` is **not** how you convert the display to UTC+07. It creates a new Instant seven hours later, changing the event itself.
 
-Nếu chỉ có LocalDateTime, chưa thể suy ra epoch-second vì thiếu offset/zone:
+If you only have a `LocalDateTime`, you cannot yet derive an epoch-second because the offset/zone is missing:
 
 ~~~java
-// Mảnh mã.
+// Code snippet.
 LocalDateTime local =
         LocalDateTime.of(2024, 6, 1, 9, 30, 15, 123_456_789);
 ZoneOffset offset = ZoneOffset.ofHours(7);
@@ -645,11 +645,11 @@ long seconds = local.toEpochSecond(offset);
 Instant instant = local.toInstant(offset);
 ~~~
 
-toEpochSecond(offset) trả long **chỉ đến đơn vị giây**, không mang theo nanos. toInstant(offset) giữ fraction. Nếu ngữ cảnh là một khu vực địa lý có DST, cần dùng ZoneId và chọn quy tắc cho gap/overlap thay vì gắn một offset đoán mò.
+`toEpochSecond(offset)` returns a `long` **only to second granularity**, without carrying nanos. `toInstant(offset)` preserves the fraction. If the context is a geographic region with DST, you must use `ZoneId` and choose a policy for gaps/overlaps instead of attaching a guessed offset.
 
-## 17. Ví dụ đầy đủ 6 — cùng epoch, khác đồng hồ
+## 17. Complete Example 6 — Same Epoch, Different Clocks
 
-Tạo file **OffsetAndEpochDemo.java**:
+Create file **OffsetAndEpochDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -691,7 +691,7 @@ public class OffsetAndEpochDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 OffsetAndEpochDemo.java
@@ -710,10 +710,10 @@ secondsEqual=true
 nanosPreserved=true
 ~~~
 
-Một Instant có thể được thể hiện dưới nhiều offset/zone mà không đổi epoch-second và nano-of-second. LocalDateTime cần offset hợp lệ mới chuyển thành Instant; với offset đó, phần nano vẫn được toInstant bảo toàn.
-## 18. Chuỗi ISO có phần fraction: đọc đúng 3, 6 và 9 chữ số
+An Instant can be expressed under multiple offsets/zones without changing its epoch-second and nano-of-second. `LocalDateTime` needs a valid offset to convert into an Instant; with that offset, the nanosecond part is preserved by `toInstant`.
+## 18. ISO Strings with Fractions: Reading 3, 6, and 9 Digits Correctly
 
-Các chuỗi sau đều có dạng ISO-8601 của một Instant nhưng khác fraction:
+The following strings are all ISO-8601 representations of an Instant, differing in their fraction:
 
 ~~~text
 2024-01-01T00:00:00Z
@@ -722,24 +722,24 @@ Các chuỗi sau đều có dạng ISO-8601 của một Instant nhưng khác fra
 2024-01-01T00:00:00.123456789Z
 ~~~
 
-| Fraction trong chuỗi | getNano() |
+| Fraction in String | getNano() |
 |---|---:|
-| Không có | 0 |
+| None | 0 |
 | .123 | 123000000 |
 | .123456 | 123456000 |
 | .123456789 | 123456789 |
 
-**Chuỗi .123 nghĩa là 123 mili giây, không phải 123 nanosecond.** Số chữ số của fraction xác định trọng số của phần thập phân. Instant.toString có thể in 0, 3, 6 hoặc 9 chữ số fraction tùy dữ liệu, không hứa luôn có đủ 9 số. Độ dài chuỗi in ra không chứng minh độ phân giải vật lý của clock.
+**The string `.123` means 123 milliseconds, not 123 nanoseconds.** The number of fractional digits determines the place value of the decimal part. `Instant.toString` can print 0, 3, 6, or 9 fractional digits depending on the data, without promising all 9 digits every time. The length of the printed string does not prove the physical resolution of a clock.
 
-Khi format timestamp chỉ tới milli, dữ liệu micro/nano có thể bị cắt. Nếu cần round-trip giữ chính xác, sử dụng chuỗi ISO có đầy đủ fraction hoặc cặp seconds+nanos. Không truyền timestamp epoch seconds với phần fraction thông qua double khi bài toán yêu cầu chính xác đến nano: IEEE-754 double có giới hạn precision.
+When formatting timestamps only down to milliseconds, micro/nanosecond data can be truncated. If an accurate round-trip is required, use ISO strings with the full fraction or a `seconds+nanos` pair. Do not pass epoch seconds with a fractional part via `double` when the problem demands nanosecond precision: IEEE-754 `double` has precision limits.
 
-### So sánh với Duration
+### Comparison with Duration
 
-Duration.between(a,b) giúp tính elapsed time giữa hai Instant. Nhưng phép đổi toàn bộ Duration sang long nanos có thể overflow nếu thời lượng quá lớn; không dùng nó thay một BigInteger epoch-nanos không giới hạn. Lưu ý Duration và Instant có kiểu dữ liệu khác nhau: Duration là **khoảng thời gian**, Instant là **một mốc**.
+`Duration.between(a,b)` computes elapsed time between two Instants. However, converting an entire Duration to `long` nanos can overflow if the duration is too large; do not use it in place of an unbounded `BigInteger` epoch-nanos value. Note that Duration and Instant are different data types: Duration is a **time span**, whereas Instant is a **point in time**.
 
-## 19. Hợp đồng JSON và database
+## 19. JSON and Database Contracts
 
-Các payload sau có precision khác nhau:
+The following payloads have different precision:
 
 ~~~json
 {
@@ -754,137 +754,137 @@ Các payload sau có precision khác nhau:
 }
 ~~~
 
-Payload đầu đủ phần nano; payload thứ hai chỉ giữ milli. Khi thiết kế API, phải quy định:
+The first payload retains full nanoseconds; the second only retains milliseconds. When designing an API, specify:
 
-1. Field đo theo seconds, milliseconds, microseconds hay nanoseconds?
-2. Mốc bắt đầu là Unix epoch 1970-01-01T00:00:00Z hay mốc khác?
-3. Có chấp nhận timestamp âm và khoảng giá trị nào?
-4. nanoOfSecond là field **0..999999999**, hay một nanoAdjustment tùy ý cần chuẩn hóa?
-5. Có cắt, làm tròn hoặc từ chối fraction không đúng precision?
-6. Client có thể đọc/ghi toàn bộ số long mà không mất chữ số không?
+1. Are fields measured in seconds, milliseconds, microseconds, or nanoseconds?
+2. Is the reference point the Unix epoch 1970-01-01T00:00:00Z or another epoch?
+3. Are negative timestamps accepted, and what is the value range?
+4. Is `nanoOfSecond` a **0..999999999** field, or an arbitrary `nanoAdjustment` that must be normalized?
+5. Should unsupported fractional precision be truncated, rounded, or rejected?
+6. Can clients read/write the full `long` without losing digits?
 
-Ví dụ frontend dùng JavaScript Number chỉ biểu diễn chính xác số nguyên trong một miền hữu hạn; một long quá lớn có thể mất bit thấp. Khi cần full 64-bit, chọn chuỗi số hoặc cơ chế serialization có contract phù hợp.
+For example, frontends using JavaScript `Number` only represent integers accurately within a finite range; a very large `long` can lose low-order bits. When full 64-bit fidelity is needed, choose numeric strings or a serialization mechanism with a suitable contract.
 
-### Kiểu cột thời gian không tự bảo đảm nanosecond
+### A Time Column Type Does Not Automatically Guarantee Nanoseconds
 
-Một cột SQL tên TIMESTAMP không cho biết chắc nó lưu Instant hay LocalDateTime, lưu milli, micro hay nano, hoặc giữ ZoneId ban đầu. Nhiều database và driver chỉ hỗ trợ một phần fraction. Nếu ghi giá trị .123456789 rồi đọc lại .123456, bạn đã mất 789 ns.
+A SQL column named `TIMESTAMP` does not clearly tell whether it stores an `Instant` or `LocalDateTime`, whether it stores millis, micros, or nanos, or whether it retains the original `ZoneId`. Many databases and drivers only support partial fractional seconds. If you write `.123456789` and read back `.123456`, you have lost 789 ns.
 
-Hãy kiểm tra schema/driver thật và viết test round-trip với mốc âm cùng timestamp 9 chữ số fraction. Một số ứng dụng có thể **chấp nhận** độ phân giải milli/micro, nhưng đó phải là quyết định có chủ đích, không phải tác dụng phụ của việc chọn toEpochMilli.
+Verify the real schema/driver and write round-trip tests with negative milestones and 9-digit fractional timestamps. Some applications can **accept** milli/micro resolution, but that should be an intentional decision rather than a side effect of calling `toEpochMilli`.
 
-### Log và event ordering
+### Logs and Event Ordering
 
-Hai event khác nhau có thể cùng số epoch-milli. Ngay cả hai lần Instant.now() cũng có thể trả cùng timestamp nếu clock không đủ độ phân giải. Nếu cần một thứ tự tuyệt đối của sự kiện, có thể cần sequence ID, monotonic sequence hoặc protocol ordering riêng, chứ không chỉ dựa vào timestamp.
+Two distinct events can share the same epoch-milli. Even two calls to `Instant.now()` can return the same timestamp if the clock lacks sufficient resolution. If strict event ordering is required, you may need a sequence ID, monotonic sequence, or separate protocol ordering rather than relying on timestamps alone.
 
-Đừng dùng getNano() làm ID độc nhất: giá trị 0..999999999 lặp lại mỗi giây.
+Do not use `getNano()` as a unique ID: values `0..999999999` repeat every second.
 
-## 20. Lỗi phổ biến cần tránh
+## 20. Common Mistakes to Avoid
 
-### 20.1. Trộn giây và mili giây
+### 20.1. Mixing Up Seconds and Milliseconds
 
 ~~~java
-// PHẢN VÍ DỤ: biến epochSeconds thật ra là đơn vị giây.
+// ANTI-EXAMPLE: the epochSeconds variable is actually in seconds.
 Instant wrong = Instant.ofEpochMilli(epochSeconds);
 ~~~
 
-Đúng là Instant.ofEpochSecond(epochSeconds). Đặt tên biến có đơn vị để giảm lỗi.
+Correct is `Instant.ofEpochSecond(epochSeconds)`. Include units in variable names to reduce errors.
 
-### 20.2. Làm mất nano khi cần round-trip
+### 20.2. Losing Nanoseconds When a Round-Trip Is Needed
 
 ~~~java
-// PHẢN VÍ DỤ khi original chứa sub-milli.
+// ANTI-EXAMPLE when original contains sub-millisecond data.
 Instant restored = Instant.ofEpochMilli(original.toEpochMilli());
 ~~~
 
-Nếu cần giữ đủ precision, dùng cặp seconds+nanos hoặc encoding ISO giữ đủ fraction.
+If full precision must be preserved, use a `seconds+nanos` pair or an ISO encoding that retains the full fraction.
 
-### 20.3. Gán nanos âm vào DTO đã chuẩn hóa
+### 20.3. Assigning Negative Nanos to a Normalized DTO
 
-Instant.ofEpochSecond(0,-1) nhận nanoAdjustment âm, nhưng cặp dữ liệu trả ra là (-1,999999999). Không lưu nanos=-1 dưới tên nanoOfSecond.
+`Instant.ofEpochSecond(0,-1)` accepts a negative `nanoAdjustment`, but the returned data pair is `(-1,999999999)`. Do not store `nanos=-1` under the name `nanoOfSecond`.
 
-### 20.4. Chia epoch milli âm bằng toán tử /
+### 20.4. Dividing Negative Epoch Millis Using the `/` Operator
 
-Phép chia nguyên Java làm tròn về 0; không luôn khớp getEpochSecond. Sử dụng floorDiv/floorMod hoặc factory Instant.ofEpochMilli.
+Java integer division rounds toward 0; it does not always match `getEpochSecond`. Use `floorDiv`/`floorMod` or the `Instant.ofEpochMilli` factory.
 
-### 20.5. Cho rằng toEpochMilli làm tròn gần nhất
+### 20.5. Assuming toEpochMilli Rounds to the Nearest Millisecond
 
-Nó bỏ phần nhỏ hơn 1 ms theo contract. Test timestamp âm như -1 ns, nơi số milli là -1 thay vì 0.
+It drops fractions smaller than 1 ms per its contract. Test negative timestamps like `-1 ns`, where the millisecond value is `-1` rather than `0`.
 
-### 20.6. Tự nhân seconds với một tỷ không kiểm tra overflow
+### 20.6. Multiplying Seconds by One Billion Without Checking Overflow
 
-Không có long nào lưu toàn bộ miền epoch-nanos của Instant. Dùng Math.multiplyExact/BigInteger nếu cần tính tổng nano.
+No `long` can store the entire epoch-nanos range of Instant. Use `Math.multiplyExact`/`BigInteger` if you need to compute total nanos.
 
-### 20.7. Dùng System.nanoTime như timestamp Unix
+### 20.7. Using System.nanoTime as a Unix Timestamp
 
-System.nanoTime dành cho elapsed time tương đối; nó không chứa epoch date. Dùng Instant.now(clock) hoặc API cung cấp epoch milli khi cần mốc tuyệt đối.
+`System.nanoTime` is for relative elapsed time; it contains no epoch date. Use `Instant.now(clock)` or an API providing epoch millis when an absolute point in time is needed.
 
-### 20.8. Cộng offset vào Instant khi chỉ muốn hiển thị giờ địa phương
+### 20.8. Adding an Offset to an Instant Just to Display Local Time
 
-Cộng offset làm thay đổi Instant. Dùng atOffset/atZone để giữ nguyên mốc timeline.
+Adding an offset alters the Instant. Use `atOffset`/`atZone` to keep the timeline point unchanged.
 
-### 20.9. Coi 9 chữ số nano là bằng chứng đồng hồ có precision 1 ns
+### 20.9. Treating 9 Nanosecond Digits as Proof of 1 ns Clock Precision
 
-Instant biểu diễn được nano, nhưng clock thật có giới hạn độ phân giải và độ chính xác. Sử dụng Clock.fixed để test.
+Instant can represent nanoseconds, but real clocks have resolution and accuracy limits. Use `Clock.fixed` for tests.
 
-### 20.10. Gọi Instant.MAX.toEpochMilli rồi kỳ vọng long hợp lệ
+### 20.10. Calling Instant.MAX.toEpochMilli and Expecting a Valid long
 
-Miền Instant rộng hơn miền epoch milli 64-bit. toEpochMilli có thể ném ArithmeticException.
+Instant's domain is wider than 64-bit epoch millis. `toEpochMilli` can throw `ArithmeticException`.
 
-## 21. Checklist thực hành
+## 21. Practical Checklist
 
-- Field có ghi rõ unit seconds/millis/micros/nanos?
-- Nghiệp vụ có cần phân biệt các event cách nhau dưới 1 ms?
-- Timestamp có thể âm trước 1970 không?
-- nanos là nano-of-second không âm hay nanoAdjustment cần chuẩn hóa?
-- Đã dùng floorDiv/floorMod khi phân tách epoch milli âm?
-- Có phát hiện overflow khi nhân đơn vị hoặc chuyển Instant rất xa thành epoch milli?
-- Có hiểu System.nanoTime khác epoch time?
-- Khi hiển thị vùng khác, có giữ cùng Instant không?
-- JSON/DB serializer có giữ 9 chữ số fraction nếu cần không?
-- Test có kiểm tra đồng thời trường hợp ngay trước epoch, fraction 9 số và phạm vi lớn không?
+- Does the field explicitly specify the unit: seconds/millis/micros/nanos?
+- Does business logic need to distinguish events less than 1 ms apart?
+- Can timestamps be negative (before 1970)?
+- Is `nanos` a non-negative nano-of-second or a `nanoAdjustment` that needs normalization?
+- Are `floorDiv`/`floorMod` used when splitting negative epoch millis?
+- Is overflow detected when multiplying units or converting very distant Instants to epoch millis?
+- Is the distinction between `System.nanoTime` and epoch time clear?
+- When displaying in another region, is the same Instant preserved?
+- Do JSON/DB serializers retain 9 fractional digits if needed?
+- Do tests cover cases right before the epoch, 9-digit fractions, and large ranges?
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Epoch-second 1 và epoch-milli 1 có khác nhau không?
+**Question 1.** Are epoch-second 1 and epoch-milli 1 different?
 
-*Đáp án:* Có. Thứ nhất là 1 giây sau epoch; thứ hai là 1 mili giây sau epoch.
+*Answer:* Yes. The first is 1 second after the epoch; the second is 1 millisecond after the epoch.
 
-**Câu 2.** Instant.ofEpochSecond(1,500000000) biểu diễn gì?
+**Question 2.** What does `Instant.ofEpochSecond(1,500000000)` represent?
 
-*Đáp án:* 1970-01-01T00:00:01.500Z.
+*Answer:* 1970-01-01T00:00:01.500Z.
 
-**Câu 3.** ofEpochSecond(0,-1) có getEpochSecond và getNano bao nhiêu?
+**Question 3.** What are `getEpochSecond` and `getNano` of `ofEpochSecond(0,-1)`?
 
-*Đáp án:* -1 và 999999999, dù chỉ trước epoch một nanosecond.
+*Answer:* -1 and 999999999, even though it is only one nanosecond before the epoch.
 
-**Câu 4.** ofEpochMilli(-1) có nano âm không?
+**Question 4.** Does `ofEpochMilli(-1)` have negative nanos?
 
-*Đáp án:* Không. epochSecond=-1 và nanoOfSecond=999000000.
+*Answer:* No. `epochSecond=-1` and `nanoOfSecond=999000000`.
 
-**Câu 5.** Hai Instant có cùng epoch-milli có chắc equals không?
+**Question 5.** Are two Instants with the same epoch-milli guaranteed to be `equals`?
 
-*Đáp án:* Không. Chúng có thể khác phần sub-milli.
+*Answer:* No. They can differ in their sub-millisecond parts.
 
-**Câu 6.** Vì sao Math.floorDiv cần thiết khi tách epoch-milli âm?
+**Question 6.** Why is `Math.floorDiv` necessary when splitting negative epoch-millis?
 
-*Đáp án:* Vì chia long thông thường làm tròn về 0, còn cặp seconds/nanos của Instant được chuẩn hóa với nanos không âm.
+*Answer:* Because normal `long` division rounds toward 0, whereas Instant's seconds/nanos pair is normalized with non-negative nanos.
 
-**Câu 7.** Instant.ofEpochSecond(3,1) và Instant.ofEpochSecond(2,1000000001) có bằng nhau không?
+**Question 7.** Are `Instant.ofEpochSecond(3,1)` and `Instant.ofEpochSecond(2,1000000001)` equal?
 
-*Đáp án:* Có, nanoAdjustment được chuẩn hóa.
+*Answer:* Yes, `nanoAdjustment` is normalized.
 
-**Câu 8.** System.nanoTime dùng làm Unix nanoseconds trong JSON được không?
+**Question 8.** Can `System.nanoTime` be used as Unix nanoseconds in JSON?
 
-*Đáp án:* Không. Nó là bộ đếm tương đối dành cho đo thời lượng.
+*Answer:* No. It is a relative counter meant for measuring duration.
 
-**Câu 9.** Nếu lưu một Instant chính xác tới nano vào long epoch-milli, làm thế nào khôi phục đầy đủ?
+**Question 9.** If a nanosecond-precise Instant is stored in a `long` epoch-milli, how can the full value be recovered?
 
-*Đáp án:* Không thể nếu đã bỏ sub-milli. Phải lưu thêm nano hoặc giữ một biểu diễn chính xác khác từ đầu.
+*Answer:* It cannot be recovered once sub-millisecond data is dropped. You must store the extra nanos or keep another exact representation from the start.
 
-**Câu 10.** Cộng 7 giờ vào Instant có phải đổi hiển thị sang giờ Việt Nam không?
+**Question 10.** Does adding 7 hours to an Instant convert its display to Vietnam time?
 
-*Đáp án:* Không. Nó làm thay đổi sự kiện trên timeline. Dùng atOffset(+07:00) hoặc atZone.
+*Answer:* No. It shifts the event on the timeline. Use `atOffset(+07:00)` or `atZone`.
 
-## Tài liệu chính thức hiện hành
+## Current Official Documentation
 
 - Oracle Java SE 25 — Instant: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
 - Oracle Java SE 25 — Clock: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
@@ -894,4 +894,4 @@ Miền Instant rộng hơn miền epoch milli 64-bit. toEpochMilli có thể né
 - Oracle Java SE 25 — ChronoField: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoField.html
 - Oracle Java SE 25 — ChronoUnit: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/ChronoUnit.html
 
-**Kết luận:** Instant là mốc trên timeline với cặp **epochSecond và nanoOfSecond không âm**. Một long epoch-milli thuận tiện nhưng có thể làm mất phần dưới milli và có giới hạn phạm vi. Với timestamp âm, cần chuẩn hóa bằng floorDiv/floorMod; với độ chính xác cao, lưu đủ seconds+nanos. Ghi rõ đơn vị/precision trong mọi API và tránh nhầm offset hiển thị với phép cộng thời gian.
+**Conclusion:** Instant is a point on the timeline with an **epochSecond and non-negative nanoOfSecond** pair. A `long` epoch-milli is convenient, yet can drop sub-millisecond fractions and has range limits. For negative timestamps, normalize with `floorDiv`/`floorMod`; for high precision, store full `seconds+nanos`. Document units/precision in every API and avoid confusing display offsets with time addition.

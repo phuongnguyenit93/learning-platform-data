@@ -1,138 +1,138 @@
-# ServiceConfigurationError và chẩn đoán cấu hình lỗi trong Java ServiceLoader
+# ServiceConfigurationError and Diagnosing Misconfigurations in Java ServiceLoader
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu **java.util.ServiceConfigurationError** báo điều gì, nó khác với việc không có provider và khác với lỗi nghiệp vụ của một provider như thế nào.
-2. Xác định lỗi xuất hiện ở bước **phát hiện (discovery)**, **nạp lớp (loading)** hay **tạo instance (instantiation)** khi dùng **ServiceLoader**.
-3. Chẩn đoán cấu hình Service Provider Interface (SPI) trong **classpath/JAR** và **Java Platform Module System (JPMS)**.
-4. Dùng thông điệp, **cause**, stack trace, kiểm tra nội dung artifact và class loader để tìm nguyên nhân thay vì che lỗi.
-5. Thiết kế cách xử lý phù hợp với dịch vụ bắt buộc hoặc plugin tùy chọn và viết kiểm thử ngăn lỗi cấu hình tái xuất hiện.
+1. Understand what **java.util.ServiceConfigurationError** reports, and how it differs from having no providers and from a provider's business logic errors.
+2. Identify whether an error occurred during **discovery**, **loading**, or **instantiation** when using **ServiceLoader**.
+3. Diagnose Service Provider Interface (SPI) configurations on the **classpath/JAR** and in the **Java Platform Module System (JPMS)**.
+4. Use messages, **cause**, stack traces, artifact inspection, and class loaders to find root causes rather than masking errors.
+5. Design appropriate handling for required services or optional plugins and write tests preventing configuration errors from recurring.
 
-**Phạm vi:** API chuẩn của JDK còn được hỗ trợ trong các phiên bản Java hiện đại; ví dụ chạy bằng **JDK 17+**. Những tình huống dựa vào classpath vẫn có giá trị trong dự án Java hiện nay. Không cần thư viện lỗi thời hoặc API nội bộ của JDK.
+**Scope:** Standard JDK APIs still supported in modern Java versions; examples run on **JDK 17+**. Classpath-based scenarios remain valid in modern Java projects. No deprecated libraries or internal JDK APIs are needed.
 
-## 1. ServiceConfigurationError là gì?
+## 1. What is ServiceConfigurationError?
 
-**java.util.ServiceConfigurationError** là một lớp **kế thừa java.lang.Error**. ServiceLoader sử dụng nó khi có vấn đề trong quá trình **tìm kiếm, nạp hoặc khởi tạo provider** của một dịch vụ. Nó không phải **Exception** và cũng không phải tín hiệu thông thường rằng danh sách provider trống.
+**java.util.ServiceConfigurationError** is a class **extending java.lang.Error**. ServiceLoader uses it when a problem occurs while **locating, loading, or instantiating a provider** for a service. It is not an **Exception**, nor is it a normal signal that the provider list is empty.
 
-Một consumer thường chỉ biết hợp đồng **Service/SPI**, ví dụ **GreetingService**. Các provider tự đăng ký qua **META-INF/services/** khi dùng classpath hoặc **provides ... with ...** trong **module-info.java** khi dùng named modules. ServiceLoader đọc đăng ký đó rồi cung cấp các triển khai cho consumer.
+A consumer typically only knows the **Service/SPI** contract, such as **GreetingService**. Providers register themselves via **META-INF/services/** on the classpath or **provides ... with ...** in **module-info.java** in named modules. ServiceLoader reads that registration and supplies implementations to the consumer.
 
 ~~~text
 Consumer
   │
   ├── ServiceLoader.load(Service.class)
   │
-  └── duyệt iterator()/stream()
+  └── iterate iterator()/stream()
         │
-        ├── phát hiện khai báo provider
-        ├── nạp, kiểm tra lớp/phương thức provider
-        ├── tạo instance khi được yêu cầu
-        └── trả instance triển khai Service
+        ├── discover provider declarations
+        ├── load and check provider class/method
+        ├── create instance on demand
+        └── return instance implementing Service
                   │
-                  └── consumer mới gọi phương thức nghiệp vụ
+                  └── only then does consumer invoke business methods
 ~~~
 
-Nếu chuỗi này gặp một đăng ký sai hoặc provider không tạo được, **ServiceConfigurationError** có thể xuất hiện. Nhưng cần phân biệt ba kết quả:
+If this pipeline hits an invalid registration or a provider cannot be created, **ServiceConfigurationError** can arise. However, three outcomes must be distinguished:
 
-| Kết quả | Ý nghĩa | Cách ứng xử |
+| Outcome | Meaning | How to handle |
 | --- | --- | --- |
-| **Không có provider** (iterator/stream không có phần tử) | Chưa khám phá được provider nào trong phạm vi đang xét | Nếu provider là bắt buộc, báo lỗi thiếu cấu hình ở tầng ứng dụng; nếu tùy chọn, có thể tiếp tục theo chính sách |
-| **ServiceConfigurationError** | Đã có lỗi khi ServiceLoader tìm/nạp/tạo provider hoặc khi kiểm tra điều kiện sử dụng ServiceLoader | Báo lỗi cấu hình rõ ràng, giữ cause/stack trace để sửa artifact hoặc triển khai |
-| **Lỗi trong phương thức nghiệp vụ** sau khi đã nhận instance | Provider đang thực hiện một thao tác cụ thể và thao tác đó thất bại | Xử lý theo contract của nghiệp vụ; không mặc định coi là lỗi đăng ký SPI |
+| **No providers** (empty iterator/stream) | No provider was discovered within the active scope | If the provider is required, report missing configuration at the application layer; if optional, proceed per policy |
+| **ServiceConfigurationError** | An error occurred while ServiceLoader located/loaded/created a provider or checked ServiceLoader usage preconditions | Report a clear configuration error, preserving cause/stack trace to fix the artifact or deployment |
+| **Error in a business method** after obtaining an instance | The provider is executing a specific operation and that operation failed | Handle per business contract; do not assume by default it is an SPI registration error |
 
-**Quan trọng:** Không có provider **không tự động** làm ServiceLoader ném ServiceConfigurationError. Ví dụ, **findFirst()** có thể trả **Optional.empty()** nếu không có provider hợp lệ nào được tìm thấy và không phát sinh lỗi khi khám phá.
+**Important:** Having no providers does **not automatically** make ServiceLoader throw ServiceConfigurationError. For example, **findFirst()** can return **Optional.empty()** if no valid provider is found and no error occurred during discovery.
 
-### Vì sao lớp này kế thừa Error?
+### Why does this class extend Error?
 
-Lỗi cấu hình SPI thể hiện vấn đề nghiêm trọng về cấu hình runtime hoặc khả năng nạp provider. Do đó, không nên mặc định coi nó là lỗi người dùng có thể thử lại vô hạn. Tuy nhiên, tại ranh giới khởi tạo plugin, ứng dụng **có thể bắt riêng ServiceConfigurationError** để bổ sung thông tin chẩn đoán, đóng gói thông báo rõ ràng hoặc dừng khởi động có kiểm soát. Tránh **catch (Throwable)** hoặc **catch (Error)** rộng vì có thể che các lỗi JVM nghiêm trọng khác.
+An SPI configuration error indicates a serious problem with runtime configuration or the ability to load providers. Therefore, it should not be treated by default as a user error that can be retried indefinitely. However, at a plugin initialization boundary, an application **may catch ServiceConfigurationError specifically** to add diagnostic information, wrap a clear message, or perform a controlled startup failure. Avoid broad **catch (Throwable)** or **catch (Error)** blocks that could mask other severe JVM errors.
 
-## 2. Thời điểm phát sinh lỗi: tính lazy của ServiceLoader
+## 2. When errors occur: ServiceLoader's laziness
 
-ServiceLoader **tìm và tạo provider theo nhu cầu**. Vì vậy, việc tạo đối tượng loader không đồng nghĩa đã nạp thành công toàn bộ provider.
+ServiceLoader **locates and instantiates providers on demand**. Therefore, creating a loader object does not mean all providers have loaded successfully.
 
-Các API cần biết:
+APIs to know:
 
-| API | Điều xảy ra | Vị trí nên kiểm tra lỗi |
+| API | What happens | Where to check for errors |
 | --- | --- | --- |
-| **ServiceLoader.load(Service.class)** | Tạo loader dùng thread context class loader; trong named module còn kiểm tra điều kiện module khai báo dịch vụ | Có thể lỗi ngay tại lời gọi nếu module caller không có **uses** phù hợp hoặc service không truy cập được |
-| **loader.iterator()** | Lấy iterator phục vụ việc duyệt lazy | Khi gọi **hasNext()**, **next()** hoặc vòng **for-each** |
-| **loader.stream()** | Tạo stream các **ServiceLoader.Provider<S>** | Trong thao tác terminal/duyệt khiến provider được tìm hoặc nạp |
-| **Provider.type()** | Lấy kiểu provider để xem metadata mà chưa yêu cầu tạo instance | Quá trình duyệt để có Provider có thể đã thất bại ở bước nạp |
-| **Provider.get()** | Lấy/tạo instance thông qua constructor hoặc provider method | Có thể lỗi tại đây do constructor/factory |
-| **loader.reload()** | Xóa cache provider của loader để lần duyệt tiếp theo tải lại theo phạm vi hiện tại | Không tự tải JAR từ đĩa vào class loader cũ, không sửa metadata và không phải giải pháp hot deployment |
+| **ServiceLoader.load(Service.class)** | Creates a loader using the thread context class loader; in named modules also checks module service-declaration preconditions | May fail right at the call if the caller module lacks appropriate **uses** or the service is inaccessible |
+| **loader.iterator()** | Obtains an iterator for lazy traversal | When calling **hasNext()**, **next()**, or a **for-each** loop |
+| **loader.stream()** | Creates a stream of **ServiceLoader.Provider<S>** | During a terminal/traversal operation that causes providers to be located or loaded |
+| **Provider.type()** | Gets the provider type to inspect metadata without requesting instantiation yet | Traversing to obtain the Provider may already fail during loading |
+| **Provider.get()** | Gets/instantiates an instance via constructor or provider method | May fail here due to constructor/factory |
+| **loader.reload()** | Clears the loader's provider cache so the next traversal reloads within the current scope | Does not load JARs from disk into an old class loader, does not fix metadata, and is not a hot-deployment solution |
 
-Ví dụ minh họa, **không phải chương trình Java độc lập**:
+Illustrative example, **not a standalone Java program**:
 
 ~~~java
 ServiceLoader<MyService> loader = ServiceLoader.load(MyService.class);
 
-// Nếu có provider cấu hình sai, lỗi có thể xuất hiện khi duyệt:
+// If a provider is misconfigured, the error can appear during iteration:
 try {
     for (MyService service : loader) {
-        // Consumer đã có instance tại đây.
+        // Consumer already has an instance here.
         use(service);
     }
 } catch (ServiceConfigurationError error) {
-    // Báo lỗi kèm stack trace/cause ở đúng ranh giới bootstrap.
-    throw new IllegalStateException("Không khởi tạo được SPI MyService", error);
+    // Report the error with stack trace/cause at the right bootstrap boundary.
+    throw new IllegalStateException("Failed to initialize MyService SPI", error);
 }
 ~~~
 
-**use(service)** và **MyService** trong đoạn trên là ký hiệu của ứng dụng, không phải API có sẵn của JDK. Cách bắt trong ví dụ mang tính định hướng; nếu phương thức **use** cũng tự ném ServiceConfigurationError thì ranh giới bắt sẽ bao gồm cả lỗi đó. Trong code thực tế, nên **tách pha khám phá/khởi tạo khỏi pha gọi nghiệp vụ** như ví dụ chạy được ở mục 4.
+**use(service)** and **MyService** above are application placeholders, not built-in JDK APIs. The catch style in the example is directional; if **use** itself throws ServiceConfigurationError, the catch boundary would encompass that error too. In real code, **separate the discovery/instantiation phase from the business invocation phase**, as shown in the runnable example in Section 4.
 
-### Iterator và stream không hoàn toàn giống nhau
+### Iterator and stream are not identical
 
-- **Iterator<S>** trả về trực tiếp instance loại **S**; lỗi tạo instance thường xảy ra trong **hasNext()/next()**.
-- **Stream<Provider<S>>** cho phép đọc **type()** và lọc provider trước khi **get()**; quá trình tìm/nạp provider vẫn có thể thất bại trong lúc stream được tiêu thụ.
-- Sau khi đã gặp lỗi duyệt, Java chỉ có thể cố gắng tìm provider tiếp theo theo cách **best effort**; không có bảo đảm mọi lỗi đều có thể bỏ qua an toàn. Nếu cấu hình bắt buộc bị hỏng, nên sửa cấu hình thay vì tiếp tục duyệt vô hạn.
+- **Iterator<S>** returns instances of type **S** directly; instantiation failures typically occur in **hasNext()/next()**.
+- **Stream<Provider<S>>** lets you read **type()** and filter providers before **get()**; locating/loading providers can still fail while the stream is consumed.
+- After encountering an iteration error, Java can only attempt to find the next provider on a **best-effort** basis; there is no guarantee every error can be skipped safely. If a required configuration is broken, fix the configuration rather than continuing to iterate indefinitely.
 
-## 3. Những nguyên nhân còn gặp trong Java hiện đại
+## 3. Common causes still seen in modern Java
 
-### 3.1. Khi chạy bằng classpath và META-INF/services
+### 3.1. When running with classpath and META-INF/services
 
-Classpath là cơ chế triển khai vẫn được hỗ trợ. Provider JAR hoặc thư mục output cần chứa tệp:
+The classpath remains a supported deployment mechanism. The provider JAR or output directory must contain the file:
 
 ~~~text
-META-INF/services/<tên nhị phân đầy đủ của service>
+META-INF/services/<fully-qualified binary name of the service>
 ~~~
 
-Ví dụ, với service **demo.spi.GreetingService**, tên tệp phải là:
+For example, for service **demo.spi.GreetingService**, the file name must be:
 
 ~~~text
 META-INF/services/demo.spi.GreetingService
 ~~~
 
-Nội dung tệp là danh sách **tên nhị phân đầy đủ của provider**, mỗi tên một dòng:
+The file content is a list of **fully qualified binary names of providers**, one per line:
 
 ~~~text
 demo.providers.HelloProvider
 demo.providers.OtherProvider
 ~~~
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng hoặc nguyên nhân | Vì sao xảy ra | Cách xác minh |
+| Symptom or cause | Why it happens | How to verify |
 | --- | --- | --- |
-| Sai đường dẫn hoặc sai tên file dịch vụ | ServiceLoader không tìm đúng resource | Xem nội dung JAR và đường dẫn **META-INF/services/**, đối chiếu với **Service.class.getName()** |
-| Tệp có provider **demo.providers.MissingProvider** nhưng runtime không có class | ServiceLoader đọc được đăng ký nhưng không nạp được class | Kiểm tra tên package/class, artifact được triển khai và runtime classpath |
-| Provider không **implements/extends** service | Kiểu đăng ký không tương thích với contract | Kiểm tra implements và bản contract thực tế trên runtime |
-| Provider class không public hoặc không có **public no-arg constructor** cần thiết trong cấu hình classpath | ServiceLoader không thể tạo provider theo contract | Kiểm tra access modifier và constructor của class thực tế trong JAR |
-| Constructor hoặc static initialization thất bại | Không tạo được provider; cause thường chỉ rõ lý do sâu hơn | Đọc chuỗi **getCause()** và toàn bộ stack trace, kiểm tra dependency/config bắt buộc |
-| Dependency của provider thiếu hoặc sai phiên bản | Provider có thể tìm thấy nhưng không liên kết/nạp/khởi tạo được | Kiểm tra classpath thực tế, cause như **NoClassDefFoundError** hoặc lỗi liên kết tương thích |
-| Nội dung service file sai cú pháp hoặc không đọc được | Tệp phải đúng định dạng, mã hóa **UTF-8** | Kiểm tra tài nguyên thực tế trong artifact, ký tự lạ, comment và quy tắc đặt tên |
-| Fat/shaded JAR đóng gói sai resource | Khi hợp nhất JAR, một tệp **META-INF/services/** có thể bị mất hoặc ghi đè | Kiểm tra artifact **cuối cùng** đã triển khai; cấu hình cơ chế gộp service files của build tool |
+| Wrong path or wrong service file name | ServiceLoader cannot find the right resource | Inspect JAR contents and **META-INF/services/** path; compare with **Service.class.getName()** |
+| File lists **demo.providers.MissingProvider**, but class is absent at runtime | ServiceLoader reads the registration but cannot load the class | Verify package/class name, deployed artifacts, and runtime classpath |
+| Provider does not **implements/extends** service | Registered type is incompatible with the contract | Check `implements` and the actual contract copy at runtime |
+| Provider class is not public or lacks the **public no-arg constructor** required for classpath configs | ServiceLoader cannot instantiate the provider per contract | Inspect access modifiers and constructors of the actual class in the JAR |
+| Constructor or static initialization fails | Cannot create provider; cause usually pinpoints the deeper reason | Read the **getCause()** chain and full stack trace; check required dependencies/config |
+| Provider dependency missing or wrong version | Provider is found but cannot be linked/loaded/initialized | Check actual classpath; look for causes like **NoClassDefFoundError** or linkage compatibility errors |
+| Service file has syntax errors or is unreadable | File must be properly formatted and **UTF-8** encoded | Inspect the actual resource in the artifact for stray characters, comments, and naming rules |
+| Fat/shaded JAR packages resources incorrectly | When merging JARs, a **META-INF/services/** file can be lost or overwritten | Inspect the **final** deployed artifact; configure the build tool's service-file merging |
 
-Tệp service cho phép dòng trống, khoảng trắng ở hai đầu và phần chú thích bắt đầu bằng **#**. Các tên provider bị lặp sẽ được bỏ qua; **lặp cùng một tên không tự nó là lỗi cấu hình**. Tuy nhiên, nhiều provider khác nhau có thể cùng hiện diện và cần chính sách lựa chọn rõ ràng.
+Service files allow blank lines, leading/trailing whitespace, and comments starting with **#**. Duplicate provider names are ignored; **repeating the same name is not itself a configuration error**. However, multiple distinct providers may coexist and require an explicit selection policy.
 
-Với classpath, không dùng **public static provider()** của JPMS như một cách thay thế constructor. Provider được khai báo trong tệp **META-INF/services/** phải đáp ứng quy tắc tạo instance dành cho provider kiểu classpath.
+On the classpath, do not use JPMS's **public static provider()** as a substitute for a constructor. Providers declared in **META-INF/services/** must satisfy classpath-provider instantiation rules.
 
-### 3.2. Khi chạy bằng named modules (JPMS)
+### 3.2. When running with named modules (JPMS)
 
-Với named modules, khai báo ở **module-info.java**:
+With named modules, declarations live in **module-info.java**:
 
 ~~~java
-// Trong consumer module (minh họa, giả sử com.example.spi là module của API):
+// In the consumer module (illustrative, assuming com.example.spi is the API module):
 module com.example.app {
     requires com.example.spi;
     uses demo.spi.GreetingService;
@@ -140,7 +140,7 @@ module com.example.app {
 ~~~
 
 ~~~java
-// Trong provider module:
+// In the provider module:
 module com.example.provider {
     requires com.example.spi;
     provides demo.spi.GreetingService
@@ -148,23 +148,23 @@ module com.example.provider {
 }
 ~~~
 
-Đây là **hai module descriptors minh họa**, không phải hai tệp cùng tên trong một thư mục. Module chứa contract phải export package API tương ứng. Provider module phải được runtime **resolve** trong module graph/layer thích hợp.
+These are **two illustrative module descriptors**, not two files with the same name in one directory. The module containing the contract must export the corresponding API package. The provider module must be **resolved** by the runtime in the appropriate module graph/layer.
 
-Các vấn đề đặc trưng:
+Characteristic issues:
 
-- **Thiếu uses**: module consumer gọi ServiceLoader cho service nhưng không khai báo **uses**; điều này có thể gây **ServiceConfigurationError ngay ở load(...)**.
-- **Thiếu provides**: provider module có class triển khai nhưng không công bố nó qua **provides ... with ...**; khi đó consumer thường không thấy provider (không nhất thiết ném ServiceConfigurationError).
-- **Provider module chưa được resolve**: JAR hiện diện trên module path chưa bảo đảm mọi provider đều tham gia module graph. Kiểm tra cách khởi động, root modules, service binding và module layer. Không giải quyết bằng cách thêm **requires** từ consumer trực tiếp đến provider khi mục tiêu là tách SPI.
-- **Khai báo provides sai**: provider class không tồn tại, không đúng contract, thiếu constructor/factory phù hợp hoặc quá trình tạo instance thất bại.
-- **Lẫn classpath và module path**: khai báo dùng cho named module không tương đương hoàn toàn với service resource của classpath. Xác nhận đường đi runtime thật sự của JAR.
+- **Missing uses**: a consumer module calls ServiceLoader for a service without declaring **uses**; this can cause **ServiceConfigurationError immediately at load(...)**.
+- **Missing provides**: a provider module has an implementation class but does not publish it via **provides ... with ...**; then the consumer typically sees no provider (not necessarily throwing ServiceConfigurationError).
+- **Provider module unresolved**: having the JAR on the module path does not guarantee every provider joins the module graph. Check launch options, root modules, service binding, and module layers. Do not fix this by adding a direct **requires** from consumer to provider when the goal is SPI decoupling.
+- **Invalid provides declaration**: provider class does not exist, does not match the contract, lacks a valid constructor/factory, or instantiation fails.
+- **Mixing up classpath and module path**: named-module declarations are not fully equivalent to classpath service resources. Confirm the JAR's actual runtime path.
 
-Trong **named modules**, ServiceLoader còn hỗ trợ **provider method** dạng **public static** không tham số, tên chính xác là **provider**, có kiểu trả về tương thích service. Một provider module có thể đăng ký class factory có phương thức này mà class factory không trực tiếp implements service. Cách này **không áp dụng** cho provider đóng gói trên classpath hoặc automatic module, vốn cần provider constructor phù hợp. Đây là cơ chế JPMS vẫn được hỗ trợ, không phải lỗi thời.
+In **named modules**, ServiceLoader also supports a **public static** no-arg **provider method** named exactly **provider**, returning a type compatible with the service. A provider module can register a factory class with this method without the factory class directly implementing the service. This approach **does not apply** to providers packaged on the classpath or in automatic modules, which require an appropriate provider constructor. This is a currently supported JPMS mechanism, not deprecated.
 
-## 4. Ví dụ chạy được: chẩn đoán provider hợp lệ, cấu hình lỗi và không có provider
+## 4. Runnable example: diagnosing valid providers, broken config, and no providers
 
-Ví dụ dùng **JDK 17+** ở chế độ **classpath**, không cần thư viện ngoài. Nó tách ba pha: **khám phá/khởi tạo**, **xử lý cấu hình hỏng**, và **thực hiện nghiệp vụ**. Điều đó ngăn catch của pha khởi tạo che nhầm lỗi nghiệp vụ.
+This example uses **JDK 17+** in **classpath** mode without external libraries. It separates three phases: **discovery/instantiation**, **broken-configuration handling**, and **business execution**. That prevents the initialization catch from accidentally masking business errors.
 
-### 4.1. Cấu trúc dự án
+### 4.1. Project structure
 
 ~~~text
 spi-diagnostics/
@@ -252,12 +252,12 @@ public final class DiagnoseService {
 }
 ~~~
 
-Để code xử lý minh bạch:
+To keep the handling transparent:
 
-- **try/catch** chỉ bao phần **ServiceLoader.load** và vòng duyệt lấy instance; khi cấu hình SPI hỏng, chương trình in token lỗi và thoát với mã 2.
-- Chỉ khi bật **-Dservice.diagnostics=true**, chương trình mới in stack trace chi tiết. Ở sản phẩm thật, nên ghi log có ngữ cảnh và giới hạn dữ liệu nhạy cảm; đừng log token, mật khẩu hoặc nội dung cấu hình bí mật.
-- Sau khi khám phá xong, việc gọi **greeting()** diễn ra **ngoài catch** của lỗi ServiceLoader. Nếu nghiệp vụ thất bại, nó được xử lý theo chính sách riêng.
-- Token **NO_PROVIDER** diễn tả danh sách trống, không phải ServiceConfigurationError.
+- **try/catch** wraps only **ServiceLoader.load** and the loop retrieving instances; when the SPI configuration is broken, the program prints an error token and exits with code 2.
+- Only when **-Dservice.diagnostics=true** is enabled does the program print the detailed stack trace. In production, log with context and redact sensitive data; never log tokens, passwords, or secret config contents.
+- Once discovery finishes, calling **greeting()** happens **outside the catch** for ServiceLoader errors. If business logic fails, it is handled according to its own policy.
+- The **NO_PROVIDER** token represents an empty list, not a ServiceConfigurationError.
 
 **resources/META-INF/services/demo.spi.GreetingService**
 
@@ -265,11 +265,11 @@ public final class DiagnoseService {
 demo.providers.HelloProvider
 ~~~
 
-Tệp này cần được giữ ở **UTF-8** khi đóng gói. Với bài chạy trong thư mục output đơn giản, hãy copy nó vào cùng classpath root với các file **.class**.
+This file must remain **UTF-8** when packaged. For a simple run from an output directory, copy it to the same classpath root as the **.class** files.
 
-### 4.2. Biên dịch và chạy thành công
+### 4.2. Compiling and running successfully
 
-Lệnh dưới đây dùng shell Bash (Linux/macOS, Git Bash hoặc môi trường tương đương) tại thư mục **spi-diagnostics**:
+The commands below use a Bash shell (Linux/macOS, Git Bash, or equivalent) in the **spi-diagnostics** directory:
 
 ~~~bash
 mkdir -p out/META-INF/services
@@ -282,17 +282,17 @@ cp resources/META-INF/services/demo.spi.GreetingService \
 java -cp out demo.app.DiagnoseService
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 demo.providers.HelloProvider: Hello Java
 ~~~
 
-Trên PowerShell, có thể thay **mkdir -p** và **cp** bằng **New-Item -ItemType Directory -Force** và **Copy-Item** tương ứng. Các lệnh **javac** và **java** giữ nguyên, nhưng cú pháp nối dòng của shell sẽ khác.
+On PowerShell, replace **mkdir -p** and **cp** with **New-Item -ItemType Directory -Force** and **Copy-Item** respectively. The **javac** and **java** commands stay the same, though shell line-continuation syntax differs.
 
-### 4.3. Tạo cấu hình sai có chủ đích
+### 4.3. Intentionally creating a broken configuration
 
-Thay **duy nhất tài nguyên trong thư mục out** bằng một class provider không tồn tại:
+Replace **only the resource in the out directory** with a non-existent provider class:
 
 ~~~bash
 printf '%s\n' 'demo.providers.MissingProvider' \
@@ -300,56 +300,56 @@ printf '%s\n' 'demo.providers.MissingProvider' \
 java -cp out demo.app.DiagnoseService
 ~~~
 
-**Stderr chính xác** của code bắt lỗi ở trên:
+**Exact stderr** from the error-handling code above:
 
 ~~~text
 INVALID_PROVIDER_CONFIGURATION
 ~~~
 
-Chương trình trả **exit code 2**. Provider được khai báo nhưng class không tồn tại, nên khi duyệt ServiceLoader phát sinh ServiceConfigurationError. Ở lần chạy này, Java không tự in thêm stack trace vì cờ diagnostic chưa bật.
+The program returns **exit code 2**. A provider is declared, yet the class does not exist, so iterating ServiceLoader throws ServiceConfigurationError. On this run, Java does not print an additional stack trace because the diagnostic flag is off.
 
-Muốn xem lỗi gốc, chạy:
+To view the underlying error, run:
 
 ~~~bash
 java -Dservice.diagnostics=true -cp out demo.app.DiagnoseService
 ~~~
 
-Bạn vẫn thấy dòng **INVALID_PROVIDER_CONFIGURATION**, sau đó là stack trace có **ServiceConfigurationError** cùng chi tiết về provider. **Nội dung và số dòng stack trace tùy phiên bản JDK/đường dẫn chạy**, vì vậy không nên kiểm thử bằng cách so sánh toàn bộ stack trace thành một chuỗi cố định.
+You will still see **INVALID_PROVIDER_CONFIGURATION**, followed by a stack trace showing **ServiceConfigurationError** and details about the provider. **Stack trace text and line numbers vary across JDK versions/execution paths**, so do not test by comparing the entire stack trace as a fixed string.
 
-### 4.4. So sánh với trường hợp không đăng ký provider
+### 4.4. Comparing with no registered provider
 
-Xóa **tệp đăng ký chỉ trong out** rồi chạy lại:
+Delete the **registration file only inside out** and run again:
 
 ~~~bash
 rm out/META-INF/services/demo.spi.GreetingService
 java -cp out demo.app.DiagnoseService
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 NO_PROVIDER
 ~~~
 
-Điểm khác biệt: không có tài nguyên đăng ký nên loader trả danh sách trống; ứng dụng tự quyết định in **NO_PROVIDER**. Khi tài nguyên tồn tại nhưng khai báo một class sai, loader báo **ServiceConfigurationError**.
+The difference: with no registration resource, the loader returns an empty list; the application explicitly prints **NO_PROVIDER**. When the resource exists but declares an invalid class, the loader throws **ServiceConfigurationError**.
 
-Các lệnh xóa/sửa ở mục này chỉ thao tác trên **artifact output để thử nghiệm**; tệp nguồn ở **resources/** vẫn giữ cấu hình hợp lệ.
+The delete/edit commands in this section modify only **output artifacts for testing**; the source file under **resources/** keeps its valid configuration.
 
-## 5. Quy trình chẩn đoán lỗi trong dự án thực tế
+## 5. Error diagnosis workflow in real projects
 
-Khi thấy **java.util.ServiceConfigurationError**, hãy kiểm tra theo thứ tự từ runtime đang chạy tới khai báo nguồn. Mục tiêu là tìm **lỗi đầu tiên có nguyên nhân cụ thể**, thay vì thay đổi mù quáng toàn bộ dependency.
+When seeing **java.util.ServiceConfigurationError**, inspect from the active runtime back to source declarations in order. The goal is finding the **first error with a concrete cause**, rather than blindly changing all dependencies.
 
-### Bước 1: Ghi lại dấu vết đủ để đối chiếu
+### Step 1: Capture enough trace data to compare
 
-Lưu:
+Record:
 
-- Thời điểm và thao tác gây lỗi: lúc **ServiceLoader.load**, khi **iterator.hasNext()/next()**, khi consume **stream()** hay tại **Provider.get()**.
-- **Tên đầy đủ của service** và **provider** mà thông điệp nêu ra, nếu có.
-- **exception class**, **message**, **getCause()**, các nguyên nhân lồng nhau và phần stack trace thuộc ứng dụng; JDK thường chứa ngữ cảnh có ích ngay trong thông điệp.
-- Phiên bản JDK, cách chạy **classpath/module path**, danh sách artifact thực sự deploy và cơ chế class loader hoặc module layer.
-- Lỗi có xảy ra chỉ ở một môi trường, khi build fat JAR hay khi chạy bằng IDE không.
+- Timing and operation that failed: during **ServiceLoader.load**, at **iterator.hasNext()/next()**, while consuming **stream()**, or at **Provider.get()**.
+- **Fully qualified service name** and **provider** mentioned in the message, if any.
+- **exception class**, **message**, **getCause()**, nested causes, and application stack frames; the JDK often includes helpful context right inside the message.
+- JDK version, how **classpath/module path** is launched, the list of actually deployed artifacts, and the class loader or module layer mechanism.
+- Whether the error occurs only in one environment, when building a fat JAR, or when running from an IDE.
 
-Ví dụ chẩn đoán, **đặt trong catch đã có ở ranh giới bootstrap**:
+Diagnostic example, **placed inside an existing catch at the bootstrap boundary**:
 
 ~~~java
 System.err.println("Service load failed: " + error.getMessage());
@@ -361,11 +361,11 @@ while (cause != null) {
 }
 ~~~
 
-Đoạn này là **minh họa để nhúng vào chương trình**, không phải file Java độc lập. Trong môi trường production, dùng logger, correlation ID và lọc thông tin nhạy cảm; chỉ in stack trace đầy đủ trong kênh chẩn đoán được kiểm soát. **Cause có thể null** nên không tự suy đoán nguyên nhân nếu không có dữ liệu.
+This snippet is an **illustration to embed in a program**, not a standalone Java file. In production, use a logger, correlation IDs, and sensitive-data filtering; print full stack traces only in controlled diagnostic channels. **Cause may be null**, so do not guess causes without data.
 
-### Bước 2: Đối chiếu service thực tế với resource trong artifact
+### Step 2: Compare actual service with resources in the artifact
 
-Với classpath, kiểm tra chính xác:
+For the classpath, check exact matches:
 
 ~~~text
 SERVICE = demo.spi.GreetingService
@@ -373,22 +373,22 @@ RESOURCE = META-INF/services/demo.spi.GreetingService
 PROVIDER = demo.providers.HelloProvider
 ~~~
 
-Các thao tác hữu ích:
+Useful commands:
 
 ~~~bash
 jar --list --file app.jar
 jar --list --file provider.jar
 ~~~
 
-Tìm tệp **META-INF/services/demo.spi.GreetingService** và **demo/providers/HelloProvider.class** trong JAR liên quan. **jar --list** không sửa artifact; tên file trong JAR phân biệt chữ hoa/chữ thường. Nếu muốn đọc trực tiếp nội dung service file, dùng công cụ giải nén phù hợp trong thư mục kiểm tra riêng. So sánh **artifact đang chạy**, không chỉ thư mục **src/main/resources** trước build.
+Look for **META-INF/services/demo.spi.GreetingService** and **demo/providers/HelloProvider.class** in the relevant JARs. **jar --list** does not modify artifacts; file names inside JARs are case-sensitive. To inspect the service file contents directly, extract with a suitable archive tool into a separate inspection folder. Compare the **running artifact**, not just **src/main/resources** before the build.
 
-Với Maven/Gradle, kiểm tra bước copy resource, đóng gói JAR, đóng gói dependency và cơ chế hợp nhất **META-INF/services/** nếu tạo fat/shaded JAR. Không suy luận rằng file tồn tại trong source thì chắc chắn có trong artifact cuối.
+With Maven/Gradle, check resource copying, JAR packaging, dependency packaging, and **META-INF/services/** merging if producing a fat/shaded JAR. Never assume a file present in sources is guaranteed to exist in the final artifact.
 
-### Bước 3: Kiểm tra class loader và phạm vi tìm kiếm
+### Step 3: Check the class loader and search scope
 
-**ServiceLoader.load(Service.class)** mặc định sử dụng **thread context class loader**. Trong container, ứng dụng plugin, application server hoặc môi trường có nhiều class loader, class/resource có thể tồn tại nhưng không nhìn thấy từ loader đang dùng.
+**ServiceLoader.load(Service.class)** defaults to the **thread context class loader**. In containers, plugin apps, application servers, or multi-class-loader environments, classes/resources may exist yet be invisible to the active loader.
 
-Đoạn debug sau **chỉ phục vụ trường hợp classpath/unnamed modules**:
+The debug snippet below **serves classpath/unnamed-module cases only**:
 
 ~~~java
 ClassLoader cl = Thread.currentThread().getContextClassLoader();
@@ -403,124 +403,124 @@ if (cl != null) {
 }
 ~~~
 
-**MyService** là interface của ứng dụng; đoạn trên phải được đặt trong phương thức có thể ném hoặc xử lý **IOException**. Việc tìm resource như vậy **không thay thế** kiểm tra khai báo **provides** của named modules. Chỉ in URL/tên loader ở môi trường chẩn đoán; không để lộ đường dẫn nhạy cảm trong log công khai.
+**MyService** is the application interface; this snippet must be inside a method that throws or handles **IOException**. Such resource lookup **does not replace** checking **provides** declarations in named modules. Print URLs/loader names only in diagnostic environments; avoid exposing sensitive paths in public logs.
 
-Nếu cần chỉ định class loader rõ ràng, API hiện hành hỗ trợ:
+If you need to specify a class loader explicitly, the current API supports:
 
 ~~~java
 ServiceLoader<MyService> loader =
         ServiceLoader.load(MyService.class, chosenClassLoader);
 ~~~
 
-Đây là đoạn minh họa; **chosenClassLoader** phải là class loader phù hợp thực sự của ứng dụng. Đừng đổi bừa sang **ServiceLoader.loadInstalled(...)**: API đó dùng platform class loader và có thể không nhìn thấy provider trên application classpath/module path.
+This is an illustrative snippet; **chosenClassLoader** must be the appropriate application class loader. Do not blindly switch to **ServiceLoader.loadInstalled(...)**: that API uses the platform class loader and will likely miss providers on the application classpath/module path.
 
-### Bước 4: Kiểm tra điều kiện JPMS nếu dùng named modules
+### Step 4: Check JPMS requirements when using named modules
 
-- Consumer module có **requires** module export contract và **uses** service chưa?
-- Provider module có **provides Service with Provider** đúng tên chưa? **provider()**/constructor có đúng quy tắc chưa?
-- Provider module đã nằm trong module graph/layer mà lời gọi ServiceLoader đang xét chưa?
-- Có bản contract trùng hoặc lỗi phân tách class/module làm provider không thực sự assignable với service không?
-- Nếu tạo **ModuleLayer** riêng, có dùng phạm vi load phù hợp, ví dụ **ServiceLoader.load(layer, Service.class)** khi cần khám phá provider của layer đó không?
+- Does the consumer module declare **requires** on the contract-exporting module and **uses** for the service?
+- Does the provider module declare **provides Service with Provider** with exact names? Do **provider()**/constructors meet the rules?
+- Is the provider module already present in the module graph/layer queried by the ServiceLoader call?
+- Are there duplicate copies of the contract or class/module split issues preventing the provider from being assignable to the service?
+- If building a custom **ModuleLayer**, are you using the matching load scope, such as **ServiceLoader.load(layer, Service.class)** when discovering providers in that layer?
 
-Sự khác nhau giữa **không resolve module** và **resolve rồi nhưng provider không tạo được** quyết định hướng điều tra. Thêm module path không tự bảo đảm mọi provider được chọn để khởi chạy.
+The difference between **module not resolved** and **resolved, yet provider could not be instantiated** dictates the investigation path. Adding to the module path does not automatically ensure every provider is selected for activation.
 
-### Bước 5: Điều tra lỗi tạo instance và dependency
+### Step 5: Investigate instantiation and dependency failures
 
-Nếu provider class hiện diện nhưng vẫn lỗi:
+If the provider class is present yet still fails:
 
-1. Kiểm tra provider có **public constructor không tham số** phù hợp với cách đăng ký, hoặc **provider()** public static trả đúng service đối với named module.
-2. Đọc **root cause**: lỗi file cấu hình, thiếu dependency, quyền tài nguyên, biến môi trường bắt buộc, static initialization, lỗi phiên bản binary.
-3. Thử khởi tạo provider trong kiểm thử riêng **với cùng runtime dependency** để xác định lỗi thuộc bản thân provider hay bước khám phá.
-4. Đảm bảo không làm side effect nặng trong constructor nếu có thể; ưu tiên factory/lifecycle rõ ràng khi provider cần mạng, credential hoặc tài nguyên tốn kém.
+1. Verify the provider has a **public no-argument constructor** matching its registration, or a public static **provider()** returning the right service in a named module.
+2. Read the **root cause**: missing config files, missing dependencies, resource permissions, required environment variables, static initialization errors, or binary version mismatches.
+3. Try instantiating the provider in an isolated test **with the exact same runtime dependencies** to tell whether the error lies in the provider itself or in discovery.
+4. Avoid heavy side effects in constructors when possible; prefer explicit factories/lifecycles when providers need network, credentials, or expensive resources.
 
-**ClassNotFoundException/NoClassDefFoundError/LinkageError** và lỗi constructor có thể xuất hiện trong cause chain, nhưng không có một chuỗi message duy nhất cho mọi JDK. Ưu tiên kiểu lỗi, vị trí và dependency thực tế.
+**ClassNotFoundException/NoClassDefFoundError/LinkageError** and constructor errors can appear in the cause chain, though there is no single message string across all JDKs. Focus on error type, location, and actual dependencies.
 
-## 6. Xử lý lỗi đúng tại ranh giới ứng dụng
+## 6. Proper error handling at application boundaries
 
-### Provider bắt buộc: fail fast, có thông điệp rõ
+### Required providers: fail fast with a clear message
 
-Nếu ứng dụng không thể chạy đúng khi thiếu provider, hãy kiểm tra sớm lúc startup. Có thể chuyển **ServiceConfigurationError** thành một lỗi khởi tạo có nghĩa nghiệp vụ, nhưng **giữ nguyên cause**:
+If the application cannot function properly without a provider, check early at startup. You can translate **ServiceConfigurationError** into a meaningful startup error while **preserving the cause**:
 
 ~~~java
 try {
     ServiceLoader<MyService> loader = ServiceLoader.load(MyService.class);
     MyService service = loader.findFirst().orElseThrow(
-            () -> new IllegalStateException("Chưa cấu hình MyService provider"));
+            () -> new IllegalStateException("No MyService provider configured"));
     register(service);
 } catch (ServiceConfigurationError error) {
     throw new IllegalStateException(
-            "Cấu hình MyService provider bị lỗi; kiểm tra module/JAR", error);
+            "MyService provider configuration is broken; check modules/JARs", error);
 }
 ~~~
 
-Đây là mã minh họa nhúng vào bootstrap; **MyService** và **register** do ứng dụng định nghĩa. Nếu contract yêu cầu đúng **một** provider, **findFirst()** chưa đủ để kiểm tra xung đột: cần liệt kê toàn bộ provider và kiểm tra số lượng/ID. Đừng coi provider đầu tiên là ưu tiên nghiệp vụ mặc định.
+This is illustrative code embedded in bootstrap; **MyService** and **register** are application-defined. If the contract requires **exactly one** provider, **findFirst()** is not enough to catch conflicts: enumerate all providers and validate count/IDs. Do not treat the first provider as the default business priority.
 
-### Plugin tùy chọn: chỉ bỏ qua khi có chính sách rõ ràng
+### Optional plugins: skip only under an explicit policy
 
-Nếu một plugin là tùy chọn, ứng dụng có thể:
+If a plugin is optional, the application can:
 
-- Phát hiện từng plugin, kiểm tra và cô lập trạng thái bật/tắt theo chính sách.
-- Log tên service, provider, nguyên nhân và trạng thái vô hiệu hóa plugin.
-- Tiếp tục **chỉ khi** ứng dụng không phụ thuộc vào khả năng của plugin lỗi; nếu plugin tham gia vào bảo mật, dữ liệu, thanh toán hoặc đường xử lý bắt buộc, việc bỏ qua có thể nguy hiểm.
-- Chủ động chọn fallback được cấu hình và kiểm thử; không dựa vào việc lặp lại ngẫu nhiên sau khi gặp ServiceConfigurationError.
+- Discover plugins individually, inspect them, and isolate enabled/disabled state per policy.
+- Log the service name, provider, cause, and plugin disabled status.
+- Continue **only when** the application does not depend on the failing plugin's capabilities; if a plugin participates in security, data integrity, payments, or mandatory paths, skipping it can be dangerous.
+- Proactively pick a configured, tested fallback; never rely on random retries after hitting ServiceConfigurationError.
 
-Khi một lần duyệt thất bại, khả năng tiếp tục của iterator là **best effort**, không phải bảo đảm phục hồi. **Không viết vòng while retry vô hạn** hoặc catch lỗi rồi bỏ qua mặc định để khiến hệ thống “xanh” giả.
+Once a traversal fails, the iterator's ability to continue is **best effort**, not guaranteed recovery. **Do not write infinite retry loops** or catch errors and ignore them by default just to make the system appear falsely healthy.
 
-### Giới hạn của reload và concurrency
+### Limits of reload and concurrency
 
-**reload()** làm loader xóa cache đã tìm/tạo, nhưng:
+**reload()** makes the loader clear its discovered/created cache, but:
 
-- Không sửa tệp **META-INF/services/** đã đóng gói sai.
-- Không bảo đảm class loader có thể nhìn thấy thư viện vừa thay trên đĩa.
-- Không tự hủy hoặc đóng instance cũ mà consumer đang giữ.
-- Không biến ServiceLoader thành cơ chế hot swap hay plugin deployment đầy đủ.
+- It does not fix a mispackaged **META-INF/services/** file.
+- It does not guarantee the class loader can see libraries just replaced on disk.
+- It does not destroy or close old instances already held by consumers.
+- It does not turn ServiceLoader into a full hot-swap or plugin deployment mechanism.
 
-**ServiceLoader không thread-safe**. Nếu nhiều thread duyệt hoặc gọi **reload()** trên cùng loader, cần đồng bộ hoặc thực hiện khám phá một lần trong pha startup rồi phân phối kết quả bất biến thích hợp. Mỗi provider có thread safety/lifecycle riêng, phải xét theo contract của nó.
+**ServiceLoader is not thread-safe**. If multiple threads iterate or call **reload()** on the same loader, synchronize access or run discovery once at startup and distribute an appropriate immutable result. Each provider has its own thread safety and lifecycle, which must be evaluated per its contract.
 
-## 7. Kiểm thử giúp phát hiện lỗi cấu hình trước triển khai
+## 7. Tests that catch configuration errors before deployment
 
-Đừng chỉ kiểm tra lớp provider có biên dịch. Cần kiểm tra **artifact runtime thực sự**, vì lỗi SPI thường nằm ở ranh giới packaging:
+Do not only test whether the provider class compiles. Test the **actual runtime artifact**, because SPI bugs often sit at packaging boundaries:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Service file đúng, provider load được | Phát hiện và tạo provider thành công; contract tests pass |
-| Không có provider | Nhận danh sách rỗng hoặc lỗi thiếu provider do ứng dụng quyết định; không gán nhầm cho ServiceConfigurationError |
-| Service file trỏ tới tên class không tồn tại | Gặp ServiceConfigurationError tại bước khám phá/nạp khi duyệt |
-| Provider có kiểu không tương thích service | Gặp lỗi cấu hình; sửa bản contract hoặc class triển khai |
-| Constructor/factory ném ngoại lệ | Gặp lỗi khi tạo instance; cause giúp xác định lỗi gốc |
-| Named module thiếu **uses** | Consumer module không thể dùng ServiceLoader đúng contract; phát hiện ở thử nghiệm khởi chạy module |
-| Provider module thiếu **provides** hoặc không resolve | Provider không được phát hiện; xác nhận module graph/layer |
-| Fat JAR hoặc bản phát hành cuối | Service resource và provider class còn nguyên sau đóng gói |
-| Đa provider | Xác nhận chính sách chọn/ID trùng; không phụ thuộc ngầm vào thứ tự loader |
+| Valid service file, loadable provider | Provider discovered and instantiated successfully; contract tests pass |
+| No provider | Empty list or application-defined missing-provider error; not misclassified as ServiceConfigurationError |
+| Service file points to non-existent class name | ServiceConfigurationError thrown during discovery/loading when iterating |
+| Provider has type incompatible with service | Configuration error thrown; fix contract copy or implementation class |
+| Constructor/factory throws exception | Failure during instantiation; cause helps pinpoint original bug |
+| Named module lacks **uses** | Consumer module cannot use ServiceLoader per contract; caught in modular launch tests |
+| Provider module lacks **provides** or is unresolved | Provider not discovered; verify module graph/layer |
+| Fat JAR or final distribution | Service resources and provider classes remain intact after packaging |
+| Multiple providers | Verify selection policy/duplicate IDs; no implicit dependency on loader order |
 
-Trong CI, thực hiện smoke test chạy bằng **chính cách đóng gói production** (module path hoặc classpath) và chỉ dùng dependency chính thức được phép deploy. Việc unit test trực tiếp **new Provider()** là cần thiết nhưng **không đủ** chứng minh ServiceLoader sẽ tìm được provider.
+In CI, run smoke tests using the **exact production packaging** (module path or classpath) with only officially deployable dependencies. Unit-testing **new Provider()** directly is necessary but **not sufficient** to prove ServiceLoader will discover the provider.
 
-### Những nhầm lẫn phổ biến
+### Common misconceptions
 
-1. **“Không tìm thấy provider” = “ServiceConfigurationError”**: sai. Danh sách trống và đăng ký hỏng là hai trạng thái khác nhau.
-2. **“ServiceLoader.load(...) chạy không lỗi là cấu hình đã đúng”**: sai. Nhiều lỗi chỉ xuất hiện khi iterator/stream thực sự được tiêu thụ hoặc **Provider.get()** được gọi.
-3. **“Cứ reload() là nhận được plugin JAR mới”**: sai. Class loader/module layer và artifact runtime vẫn quyết định phạm vi nhìn thấy.
-4. **“Có class Provider.class là đủ”**: sai. Cần đăng ký resource hoặc **provides**, đúng contract, đúng constructor/factory và dependency.
-5. **“Bắt mọi Error để ứng dụng chạy tiếp”**: không an toàn. Nếu cần chẩn đoán lỗi SPI, chỉ bắt **ServiceConfigurationError** tại điểm được thiết kế, ghi rõ ngữ cảnh và quyết định fail-fast/fallback theo nghiệp vụ.
-6. **“Chỉ kiểm tra file nguồn”**: thiếu. Build hoặc công cụ đóng gói có thể làm mất metadata SPI; luôn kiểm tra artifact đã triển khai.
-7. **“Mọi thứ ném ra khi gọi provider đều là lỗi ServiceLoader”**: sai. Lỗi trong phương thức nghiệp vụ sau khi có instance không tự động chuyển thành ServiceConfigurationError.
+1. **"No provider found" = "ServiceConfigurationError"**: false. An empty list and a broken registration are two distinct states.
+2. **"ServiceLoader.load(...) succeeded with no error, so config is valid"**: false. Many errors surface only when the iterator/stream is actually consumed or **Provider.get()** is called.
+3. **"Calling reload() picks up a new plugin JAR"**: false. The class loader/module layer and runtime artifacts still determine visibility.
+4. **"Having Provider.class is enough"**: false. You need resource or **provides** registration, matching contract, valid constructor/factory, and dependencies.
+5. **"Catch every Error so the app keeps running"**: unsafe. To diagnose SPI errors, catch only **ServiceConfigurationError** at a designed boundary, log clear context, and fail fast or fall back per business rules.
+6. **"Only checking source files"**: insufficient. Builds or packaging tools can drop SPI metadata; always verify deployed artifacts.
+7. **"Everything thrown when calling a provider is a ServiceLoader error"**: false. Errors inside business methods after obtaining an instance do not automatically become ServiceConfigurationError.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-check questions
 
-1. Điều gì khác nhau khi service không có provider và khi tệp đăng ký ghi sai tên provider? Nêu vị trí phát hiện từng trường hợp.
-2. Vì sao **ServiceLoader.load(...)** có thể thành công nhưng **iterator.next()** hoặc **Provider.get()** mới báo lỗi?
-3. Trong classpath, cần kiểm tra chính xác những đường dẫn nào trong JAR để xác nhận SPI đã được đóng gói?
-4. Khi dùng named modules, vai trò khác nhau của **requires**, **uses** và **provides ... with ...** là gì?
-5. Một provider không tạo được instance do thiếu dependency. Bạn sẽ thu thập message/cause và kiểm tra artifact theo thứ tự nào?
-6. Khi nào một plugin lỗi được phép bị vô hiệu hóa, và khi nào phải dừng khởi động?
-7. Vì sao không nên đặt tất cả lời gọi nghiệp vụ vào cùng catch block dành cho ServiceConfigurationError?
+1. What differs between a service having no providers and a registration file listing a wrong provider name? State where each is detected.
+2. Why can **ServiceLoader.load(...)** succeed while **iterator.next()** or **Provider.get()** throws an error?
+3. On the classpath, which exact paths inside a JAR must you check to verify SPI packaging?
+4. With named modules, what are the distinct roles of **requires**, **uses**, and **provides ... with ...**?
+5. A provider fails to instantiate due to a missing dependency. In what order will you collect the message/cause and inspect artifacts?
+6. When is it acceptable to disable a failing plugin, and when must startup fail?
+7. Why should all business calls not be placed inside the same catch block meant for ServiceConfigurationError?
 
-## Ghi nhớ
+## Key takeaways
 
-**ServiceConfigurationError** là tín hiệu lỗi **cấu hình/khám phá/nạp/khởi tạo provider** của ServiceLoader. Cách chẩn đoán đáng tin cậy là phân biệt **không có provider** với **provider cấu hình hỏng**, quan sát **thời điểm lỗi được ném**, đọc **message/cause**, kiểm tra **META-INF/services hoặc module-info.java**, đối chiếu **class loader/module layer** và kiểm thử **artifact runtime cuối cùng**. Sau khi sửa cấu hình, xác minh lại bằng một smoke test khởi chạy thực tế.
+**ServiceConfigurationError** signals a **provider configuration/discovery/loading/instantiation** failure in ServiceLoader. Reliable diagnostics distinguish **no provider** from **misconfigured provider**, observe **when the error is thrown**, inspect **message/cause**, verify **META-INF/services or module-info.java**, check the **class loader/module layer**, and test the **final runtime artifact**. After fixing a configuration, re-verify with a real startup smoke test.
 
-**Tài liệu JDK chính thức:**
+**Official JDK documentation:**
 
-- [ServiceLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): API, provider deployment, quy tắc lỗi, cache và concurrency.
-- [ServiceLoader.Provider — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html): **type()**, **get()**, quy tắc tạo instance và lỗi.
-- [ServiceConfigurationError — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceConfigurationError.html): quan hệ kế thừa **Error** và ý nghĩa ngoại lệ.
+- [ServiceLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): API, provider deployment, error rules, caching, and concurrency.
+- [ServiceLoader.Provider — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.Provider.html): **type()**, **get()**, instantiation rules, and errors.
+- [ServiceConfigurationError — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceConfigurationError.html): **Error** inheritance and exception semantics.

@@ -1,18 +1,18 @@
-# Type pattern với instanceof và phạm vi biến theo luồng điều khiển
+# Type patterns with instanceof and control-flow variable scoping
 
-Type pattern với toán tử `instanceof` cho phép kiểm tra kiểu của một đối tượng và khai báo biến đại diện cho giá trị đã được xác nhận thuộc kiểu đó trong cùng một biểu thức. Java 21 hỗ trợ tính năng này như một phần chính thức của ngôn ngữ; không cần bật preview. Khi kết hợp với flow scoping (phạm vi biến theo luồng điều khiển), trình biên dịch xác định chính xác đoạn mã nào có thể sử dụng biến pattern một cách an toàn.
+Type patterns with the `instanceof` operator let you test an object's type and declare a variable representing the value confirmed to belong to that type in a single expression. Java 21 supports this feature as a standard part of the language; preview does not need to be enabled. Combined with flow scoping (variable scoping by control flow), the compiler determines precisely which segments of code can safely use the pattern variable.
 
-Kỹ thuật này đặc biệt hữu ích khi xử lý dữ liệu có kiểu tổng quát như `Object`, đầu vào từ API, cấu trúc dữ liệu không đồng nhất hoặc kết quả trả về có thể thuộc nhiều kiểu. Thay vì kiểm tra kiểu rồi ép kiểu thủ công, mã nguồn có thể thực hiện cả hai bước trong một biểu thức và để trình biên dịch kiểm tra phạm vi sử dụng biến.
+This technique is especially useful when processing data of a general type such as `Object`, inputs from APIs, heterogeneous data structures, or return values that can take multiple types. Instead of checking the type and casting manually, code can perform both steps in one expression and let the compiler verify variable scope.
 
-## 1. Cú pháp và cách hoạt động
+## 1. Syntax and how it works
 
-Cú pháp type pattern cơ bản:
+Basic type pattern syntax:
 
 ```java
 expression instanceof ReferenceType variableName
 ```
 
-Ví dụ:
+Example:
 
 ```java
 static String display(Object value) {
@@ -23,22 +23,22 @@ static String display(Object value) {
 }
 ```
 
-Trong biểu thức `value instanceof String text`, Java thực hiện các bước sau:
+In the expression `value instanceof String text`, Java performs the following steps:
 
-1. Đánh giá giá trị của `value`.
-2. Kiểm tra giá trị có khác `null` và có thể được xem là một `String` tại runtime hay không.
-3. Nếu phép kiểm tra thành công, tạo binding cho biến pattern `text` với kiểu khai báo là `String`.
-4. Nếu phép kiểm tra thất bại, biểu thức cho kết quả `false` và biến `text` không được xem là đã khớp.
+1. Evaluates the value of `value`.
+2. Checks whether the value is non-`null` and can be treated as a `String` at runtime.
+3. If the check succeeds, binds the pattern variable `text` with declared type `String`.
+4. If the check fails, the expression evaluates to `false` and the variable `text` is not considered matched.
 
-Biến `text` có kiểu tĩnh là `String`, vì vậy có thể gọi trực tiếp các method của `String` mà không cần cast. Type pattern không tạo một đối tượng String mới; nó đặt tên cho giá trị đã được kiểm tra kiểu.
+The variable `text` has static type `String`, so `String` methods can be called directly without casting. A type pattern does not create a new `String` object; it binds a name to the type-checked value.
 
-Cách viết này gộp phép kiểm tra kiểu và binding biến trong cùng một biểu thức. Trình biên dịch cũng kiểm soát rằng biến chỉ được sử dụng ở nơi pattern chắc chắn đã khớp.
+This style combines type testing and variable binding in one expression. The compiler also enforces that the variable is used only where the pattern is guaranteed to have matched.
 
-### 1.1. Type pattern khác phép kiểm tra kiểu thông thường như thế nào?
+### 1.1. How does a type pattern differ from a regular type check?
 
-Biểu thức `value instanceof String` chỉ trả về kết quả boolean. Khi dùng type pattern, `value instanceof String text` vẫn thực hiện phép kiểm tra đó nhưng đồng thời cung cấp biến `text` đã có kiểu `String` trên nhánh mà phép kiểm tra thành công.
+The expression `value instanceof String` only returns a boolean result. When using a type pattern, `value instanceof String text` performs the same check while also providing the variable `text` typed as `String` in the branch where the check succeeds.
 
-Ví dụ:
+Example:
 
 ```java
 static int lengthOf(Object value) {
@@ -49,39 +49,39 @@ static int lengthOf(Object value) {
 }
 ```
 
-Ở đây kiểu pattern là `CharSequence`, không phải `String`. Vì vậy, biến `sequence` chỉ cho phép sử dụng các thao tác được khai báo trong `CharSequence`, dù đối tượng thực tế có thể là `String` hoặc một lớp triển khai khác.
+Here the pattern type is `CharSequence`, not `String`. Therefore, the variable `sequence` only allows calling operations declared on `CharSequence`, even though the actual runtime object may be a `String` or another implementing class.
 
-Kiểu được khai báo trong pattern quyết định các thao tác mà mã nguồn được phép gọi. Hãy chọn kiểu đủ cụ thể cho công việc, đồng thời tránh giả định rằng kiểu runtime luôn là một lớp triển khai duy nhất.
+The type declared in the pattern determines which operations the code is allowed to invoke. Choose a type specific enough for the task while avoiding assumptions that the runtime type is always a single concrete implementation class.
 
-### 1.2. Giá trị null và khả năng khớp kiểu
+### 1.2. Null values and pattern matching
 
-Với `instanceof`, giá trị `null` luôn làm phép kiểm tra trả về `false`. Vì vậy, pattern không khớp và biến pattern không được binding:
+With `instanceof`, a `null` value always causes the check to evaluate to `false`. Consequently, the pattern does not match and the pattern variable is not bound:
 
 ```java
 Object value = null;
 
 if (value instanceof String text) {
-    // Nhánh này không được thực hiện khi value là null.
+    // This branch does not execute when value is null.
     System.out.println(text.length());
 }
 ```
 
-Không cần kiểm tra `value != null` riêng khi mục đích duy nhất là xác định giá trị có thuộc một kiểu tham chiếu hay không. Phép kiểm tra `instanceof` đã xử lý trường hợp null.
+There is no need for a separate `value != null` check when the sole purpose is determining whether the value belongs to a reference type. The `instanceof` test already handles the `null` case.
 
-### 1.3. Khả năng áp dụng của kiểu pattern
+### 1.3. Applicability of the pattern type
 
-Kiểu trong pattern phải có khả năng tương thích với kiểu tĩnh của biểu thức. Ví dụ, khi biến đã có kiểu `String`, kiểm tra lại chính kiểu `String` là dư thừa và bị trình biên dịch từ chối vì pattern luôn đúng:
+The type in the pattern must be compatible with the static type of the expression. For example, when a variable already has type `String`, testing `String` again is redundant and rejected by the compiler because the pattern would always succeed:
 
 ```java
 String name = "Lan";
 
-// Không hợp lệ: kiểu của name đã là String.
+// Invalid: the type of name is already String.
 // if (name instanceof String text) { ... }
 ```
 
-Ngược lại, khi giá trị có kiểu tổng quát như `Object`, kiểm tra `instanceof String text` có ý nghĩa vì giá trị runtime có thể là String hoặc một kiểu khác.
+Conversely, when a value has a general type like `Object`, checking `instanceof String text` is meaningful because the runtime value may be a `String` or another type.
 
-Với generic, thông tin tham số kiểu thường bị xóa ở runtime (type erasure). Khi kiểm tra một giá trị có kiểu tổng quát như `Object`, dùng kiểu có thể kiểm tra tại runtime, chẳng hạn `List<?>`, rồi kiểm tra từng phần tử nếu cần xác định kiểu phần tử:
+With generics, type argument information is typically erased at runtime (type erasure). When testing a value of a general type such as `Object`, use a type checkable at runtime, such as `List<?>`, and then check individual elements if you need to determine element types:
 
 ```java
 if (value instanceof java.util.List<?> items) {
@@ -93,13 +93,13 @@ if (value instanceof java.util.List<?> items) {
 }
 ```
 
-Không thể dựa vào type pattern để kiểm tra tùy ý tham số generic đã bị xóa, chẳng hạn kiểm tra một giá trị `Object` có phải là `List<String>` hay không. Runtime không lưu đầy đủ thông tin đó cho phép kiểm tra kiểu như vậy.
+You cannot rely on a type pattern to arbitrarily check erased generic type arguments, such as testing whether an `Object` value is a `List<String>`. The runtime does not retain sufficient information for such a type check.
 
-## 2. Flow scoping là gì?
+## 2. What is flow scoping?
 
-Flow scoping là cơ chế xác định phạm vi sử dụng biến pattern dựa trên luồng thực thi và kết quả khớp pattern. Phạm vi của biến không chỉ phụ thuộc vào cặp dấu ngoặc nhọn; trình biên dịch phân tích điều kiện để biết tại mỗi vị trí, pattern đã chắc chắn khớp hay chưa.
+Flow scoping is the mechanism that determines the usage scope of a pattern variable based on execution flow and pattern match outcomes. A variable's scope does not depend solely on curly braces; the compiler analyzes conditions to know at each location whether the pattern is guaranteed to have matched.
 
-Với cấu trúc đơn giản:
+With a simple structure:
 
 ```java
 if (value instanceof String text) {
@@ -107,26 +107,26 @@ if (value instanceof String text) {
 }
 ```
 
-Biến `text` được dùng trong thân nhánh `if`, bởi thân nhánh chỉ được thực hiện khi phép kiểm tra thành công.
+The variable `text` is usable in the `if` body because that body executes only when the check succeeds.
 
-Ở nhánh `else`, pattern không được bảo đảm đã khớp, do đó không thể sử dụng `text`:
+In the `else` branch, the pattern is not guaranteed to have matched, so `text` cannot be used:
 
 ```java
 if (value instanceof String text) {
     System.out.println(text.length());
 } else {
-    // text không nằm trong phạm vi sử dụng tại đây.
-    System.out.println("Giá trị không phải String");
+    // text is not in scope here.
+    System.out.println("Value is not a String");
 }
 ```
 
-Sau toàn bộ câu lệnh `if`, biến `text` cũng không được dùng trong trường hợp tổng quát, vì luồng có thể đi qua nhánh điều kiện sai mà không khớp pattern.
+After the entire `if` statement, `text` is likewise unavailable in the general case, because control flow could have taken the false branch without matching the pattern.
 
-Điều này khác với một biến cục bộ được khai báo ở phạm vi bao quanh và gán giá trị sau đó. Biến pattern chỉ khả dụng ở nơi trình biên dịch chứng minh được rằng nó đã được binding.
+This differs from a local variable declared in an enclosing scope and assigned later. A pattern variable is available only where the compiler can prove it has been bound.
 
-## 3. Flow scoping với toán tử &&
+## 3. Flow scoping with the && operator
 
-Toán tử `&&` chỉ đánh giá vế phải khi vế trái có kết quả `true`. Vì vậy, nếu pattern ở vế trái khớp khi điều kiện đúng, biến pattern có thể được sử dụng trong vế phải.
+The `&&` operator evaluates its right-hand side only when the left-hand side evaluates to `true`. Therefore, if a pattern on the left-hand side matches when the condition is true, the pattern variable can be used on the right-hand side.
 
 ```java
 static boolean isNonBlankText(Object value) {
@@ -134,63 +134,63 @@ static boolean isNonBlankText(Object value) {
 }
 ```
 
-Trong biểu thức trên:
+In the expression above:
 
-- Nếu `value` không phải String hoặc là `null`, vế trái là `false`; vế phải không được đánh giá.
-- Nếu vế trái là `true`, biến `text` đã được binding và có thể gọi `isBlank()`.
-- Toàn bộ biểu thức chỉ trả về `true` khi giá trị là String và nội dung không blank.
+- If `value` is not a `String` or is `null`, the left-hand side is `false`; the right-hand side is not evaluated.
+- If the left-hand side is `true`, the variable `text` has been bound and `isBlank()` can be called.
+- The entire expression returns `true` only when the value is a `String` and its content is not blank.
 
-Biến pattern cũng có thể được dùng trong thân nhánh:
+The pattern variable can also be used inside the branch body:
 
 ```java
 if (value instanceof String text && text.length() >= 3) {
-    System.out.println("Mã hợp lệ: " + text);
+    System.out.println("Valid code: " + text);
 }
 ```
 
-Nếu điều kiện đầu tiên không khớp, Java không đánh giá điều kiện thứ hai. Nếu điều kiện đầu tiên khớp, `text` chắc chắn là String khi điều kiện thứ hai được đánh giá.
+If the first condition does not match, Java does not evaluate the second condition. If the first condition matches, `text` is guaranteed to be a `String` when the second condition is evaluated.
 
-Không thể dùng biến pattern ở vế phải của `&&` nếu luồng đi đến vế phải không bảo đảm pattern đã khớp. Ví dụ sau không hợp lệ:
+You cannot use a pattern variable on the right-hand side of `&&` if the path reaching the right-hand side does not guarantee the pattern matched. The following example is invalid:
 
 ```java
-// Không hợp lệ: vế phải được đánh giá khi pattern không khớp.
+// Invalid: the right-hand side is evaluated when the pattern did not match.
 // if (!(value instanceof String text) && text.isBlank()) { ... }
 ```
 
-Khi vế trái của biểu thức trên là `true`, điều đó có nghĩa là phép kiểm tra `instanceof` thất bại. Do vậy, không có binding hợp lệ cho `text` ở vế phải.
+When the left-hand side of that expression is `true`, it means the `instanceof` check failed. Thus, there is no valid binding for `text` on the right-hand side.
 
-## 4. Flow scoping với toán tử || và phủ định !
+## 4. Flow scoping with the || operator and negation !
 
-Toán tử `||` chỉ đánh giá vế phải khi vế trái là `false`. Vì vậy, biến pattern có thể nằm trong phạm vi của vế phải nếu kết quả `false` ở vế trái chứng minh pattern đã khớp.
+The `||` operator evaluates its right-hand side only when the left-hand side is `false`. Therefore, a pattern variable can be in scope on the right-hand side if a `false` outcome on the left-hand side proves the pattern matched.
 
-Ví dụ:
+Example:
 
 ```java
 static String requireText(Object value) {
     if (!(value instanceof String text) || text.isBlank()) {
-        throw new IllegalArgumentException("Cần một chuỗi không rỗng");
+        throw new IllegalArgumentException("A non-empty string is required");
     }
     return text.strip();
 }
 ```
 
-Đây là một cách viết guard clause hữu ích:
+This is a useful way to write a guard clause:
 
-1. Nếu `value` không phải String, biểu thức phủ định trả về `true`; vế phải của `||` không chạy và phương thức ném ngoại lệ.
-2. Nếu `value` là String, biểu thức phủ định trả về `false`; pattern đã khớp nên vế phải được phép sử dụng `text`.
-3. Nếu chuỗi blank, phương thức ném ngoại lệ.
-4. Nếu câu lệnh `if` kết thúc bình thường, điều kiện đã phải là `false`; do đó `text` chắc chắn đã được binding và có thể dùng sau câu lệnh.
+1. If `value` is not a `String`, the negated expression returns `true`; the right-hand side of `||` does not run and the method throws an exception.
+2. If `value` is a `String`, the negated expression returns `false`; the pattern has matched, so the right-hand side is allowed to use `text`.
+3. If the string is blank, the method throws an exception.
+4. If the `if` statement completes normally, the condition must have been `false`; hence `text` is definitely bound and can be used after the statement.
 
-Ngược lại, pattern ở vế trái của `||` không làm biến khả dụng ở vế phải trong trường hợp thông thường:
+Conversely, a pattern on the left-hand side of `||` does not make the variable available on the right-hand side in the normal case:
 
 ```java
-// Không hợp lệ: vế phải chạy khi phép kiểm tra ở vế trái là false.
+// Invalid: the right-hand side runs when the check on the left-hand side is false.
 // if (value instanceof String text || text.isBlank()) { ... }
 ```
 
-Khi vế phải được đánh giá, `value instanceof String text` đã trả về `false`; biến `text` chưa được binding.
+When the right-hand side is evaluated, `value instanceof String text` has returned `false`; the variable `text` has not been bound.
 
-Phủ định `!` đảo kết quả boolean và cũng đảo nhánh mà pattern được bảo đảm đã khớp. Có thể dùng điều này để kiểm tra lỗi sớm rồi tiếp tục xử lý:
+Negation `!` inverts the boolean result and also inverts which branch guarantees the pattern matched. You can use this to fail early and then continue processing:
 
 ```java
 static int countCharacters(Object value) {
@@ -198,44 +198,44 @@ static int countCharacters(Object value) {
         return 0;
     }
 
-    // Nếu luồng chạy tới đây, pattern đã khớp.
+    // If execution reaches here, the pattern has matched.
     return text.length();
 }
 ```
 
-Câu lệnh `return` trong nhánh không khớp làm cho luồng không thể đi tiếp từ nhánh đó. Mọi luồng đi tới câu lệnh `return text.length()` đều đã vượt qua phép kiểm tra thành công, vì thế biến `text` hợp lệ tại vị trí này.
+The `return` statement in the non-matching branch prevents flow from continuing past that branch. Every execution path reaching `return text.length()` has passed the check successfully, so `text` is valid at that point.
 
-Nếu thân nhánh kiểm tra vẫn có thể kết thúc bình thường, trình biên dịch không thể kết luận rằng pattern đã khớp ở câu lệnh sau:
+If the body of the check branch can still complete normally, the compiler cannot conclude that the pattern matched in the subsequent statement:
 
 ```java
 if (!(value instanceof String text)) {
-    System.out.println("Không phải String");
+    System.out.println("Not a String");
 }
 
-// Không hợp lệ: nhánh trên có thể kết thúc bình thường khi pattern chưa khớp.
+// Invalid: the branch above can complete normally when the pattern has not matched.
 // System.out.println(text.length());
 ```
 
-## 5. Flow scoping trong biểu thức điều kiện và vòng lặp
+## 5. Flow scoping in conditional expressions and loops
 
-### 5.1. Toán tử điều kiện ba ngôi
+### 5.1. Ternary conditional operator
 
-Trong biểu thức điều kiện ba ngôi, nhánh thứ hai chỉ được đánh giá khi điều kiện là `true`. Vì vậy, biến pattern có thể dùng trong nhánh này:
+In a ternary conditional expression, the second branch is evaluated only when the condition is `true`. Therefore, the pattern variable can be used in that branch:
 
 ```java
 String label = value instanceof String text
         ? text.strip()
-        : "Giá trị không phải chuỗi";
+        : "Value is not a string";
 ```
 
-Biến `text` không được dùng trong nhánh sau dấu `:`, vì nhánh đó được chọn khi pattern không khớp.
+The variable `text` cannot be used in the branch after `:`, because that branch is chosen when the pattern does not match.
 
-### 5.2. Câu lệnh while và for
+### 5.2. while and for statements
 
-Điều kiện của vòng lặp được kiểm tra trước mỗi lần thực hiện thân vòng lặp. Nếu pattern nằm trong điều kiện, biến pattern có thể dùng trong thân vòng lặp vì thân chỉ chạy khi điều kiện là `true`.
+A loop's condition is evaluated before each execution of the loop body. If a pattern appears in the condition, the pattern variable can be used inside the loop body because the body runs only when the condition is `true`.
 
 ```java
-Object current = "bản ghi thứ nhất";
+Object current = "first record";
 
 while (current instanceof String text && !text.isBlank()) {
     System.out.println(text.strip());
@@ -243,54 +243,54 @@ while (current instanceof String text && !text.isBlank()) {
 }
 ```
 
-Ở mỗi lần kiểm tra điều kiện, Java đánh giá lại biểu thức và tạo binding cho biến pattern nếu giá trị hiện tại khớp kiểu. Biến `text` chỉ dùng trong điều kiện phía sau nơi pattern đã khớp và trong thân vòng lặp tương ứng.
+On each condition evaluation, Java re-evaluates the expression and binds the pattern variable if the current value matches the type. The variable `text` is usable only in the remainder of the condition after the pattern matches and inside the corresponding loop body.
 
-Cách hiểu tương tự áp dụng cho điều kiện của vòng lặp `for`. Khi vòng lặp kết thúc do điều kiện sai, không thể mặc định biến pattern đã khớp; vì vậy không sử dụng biến đó sau vòng lặp nếu luồng không chứng minh được điều kiện cần thiết.
+The same reasoning applies to the condition of a `for` loop. When a loop terminates because its condition is false, you cannot assume the pattern variable matched; therefore, do not use that variable after the loop unless control flow proves the necessary condition.
 
-## 6. Quy tắc đối với biến pattern
+## 6. Rules for pattern variables
 
-Biến được khai báo trong type pattern có một số đặc điểm cần ghi nhớ:
+A variable declared in a type pattern has several characteristics to remember:
 
-- **Có kiểu tĩnh rõ ràng:** kiểu khai báo trong pattern quyết định các thành viên có thể truy cập.
-- **Chỉ khả dụng khi đã khớp:** flow scoping giới hạn biến vào những vùng mà pattern chắc chắn thành công.
-- **Không thể gán lại:** pattern variable là biến cục bộ ngầm định `final`; không thể gán một giá trị mới cho nó.
-- **Không tạo bản sao đối tượng:** biến tham chiếu tới chính giá trị đã được kiểm tra.
-- **Không bảo đảm kiểu generic tại runtime:** type erasure giới hạn những tham số kiểu có thể kiểm tra bằng `instanceof`.
+- **Clear static type:** the type declared in the pattern determines which members can be accessed.
+- **Available only when matched:** flow scoping restricts the variable to regions where the pattern definitely succeeded.
+- **Cannot be reassigned:** a pattern variable is an implicitly `final` local variable; a new value cannot be assigned to it.
+- **Does not copy the object:** the variable references the exact value that was tested.
+- **Does not guarantee generic types at runtime:** type erasure limits which type arguments can be tested with `instanceof`.
 
-Ví dụ về tính chất không thể gán lại:
+Example of non-reassignability:
 
 ```java
 if (value instanceof String text) {
     System.out.println(text);
-    // text = "giá trị mới"; // Không hợp lệ: pattern variable là final.
+    // text = "new value"; // Invalid: pattern variable is final.
 }
 ```
 
-Vì biến pattern không thể gán lại, nó cũng phù hợp để được sử dụng trong lambda bên trong phạm vi hợp lệ, miễn là các quy tắc capture của Java được đáp ứng.
+Because a pattern variable cannot be reassigned, it is also suitable for use inside lambdas within its valid scope, provided Java's capture rules are met.
 
-Tên biến pattern nên thể hiện ý nghĩa của kiểu sau khi kiểm tra, ví dụ `text`, `sequence`, `number` hoặc `items`. Tránh tái sử dụng một tên đã có biến cục bộ khác trong phạm vi giao nhau, vì điều đó có thể gây lỗi khai báo trùng hoặc làm mã khó đọc.
+A pattern variable name should reflect the meaning of the type after checking, such as `text`, `sequence`, `number`, or `items`. Avoid reusing a name already occupied by another local variable in an overlapping scope, as that can cause duplicate declaration errors or make code harder to read.
 
-## 7. Các lỗi thường gặp và cách xử lý
+## 7. Common errors and how to resolve them
 
-| Lỗi hoặc cách viết | Nguyên nhân | Cách xử lý |
+| Error or usage | Cause | Resolution |
 |---|---|---|
-| Dùng biến pattern trong nhánh `else` của phép kiểm tra trực tiếp | Nhánh này chạy khi pattern không khớp | Chuyển thao tác cần biến vào nhánh khớp |
-| Dùng biến ở vế phải của `&&` sau một điều kiện phủ định không phù hợp | Vế phải có thể chạy khi pattern chưa khớp | Sắp xếp điều kiện để vế phải chỉ chạy sau khi pattern khớp |
-| Dùng biến ở vế phải của `||` dù vế trái có thể `true` khi pattern khớp | Vế phải chỉ chạy khi vế trái `false`; trạng thái binding có thể không được bảo đảm | Phân tích điều kiện false của vế trái hoặc đổi cấu trúc điều kiện |
-| Dùng biến sau câu lệnh `if` mà nhánh không khớp vẫn có thể tiếp tục | Có luồng đi tới vị trí đó mà không khớp pattern | Kết thúc nhánh không khớp bằng `return`, `throw` hoặc cấu trúc điều khiển phù hợp |
-| Kiểm tra một kiểu mà kiểu tĩnh đã bảo đảm | Pattern luôn đúng và không cần thiết | Dùng trực tiếp biến đã có kiểu hoặc kiểm tra một kiểu tổng quát phù hợp |
-| Cố kiểm tra tham số generic đã bị xóa | Runtime không có đủ thông tin kiểu để thực hiện phép kiểm tra đó | Dùng wildcard có thể kiểm tra như `List<?>`, rồi kiểm tra phần tử riêng |
+| Using a pattern variable in the `else` branch of a direct check | That branch runs when the pattern does not match | Move operations needing the variable into the matching branch |
+| Using the variable on the right-hand side of `&&` after an unsuitable negated condition | The right-hand side can run when the pattern has not matched | Rearrange conditions so the right-hand side runs only after the pattern matches |
+| Using the variable on the right-hand side of `||` even though the left-hand side can be `true` when the pattern matches | The right-hand side runs only when the left-hand side is `false`; binding state may not be guaranteed | Analyze the false condition of the left-hand side or restructure the condition |
+| Using the variable after an `if` statement whose non-matching branch can continue | There is an execution path reaching that point without matching the pattern | Terminate the non-matching branch with `return`, `throw`, or appropriate control flow |
+| Testing a type already guaranteed by the static type | The pattern is always true and unnecessary | Use the already-typed variable directly or test an appropriate more specific type |
+| Attempting to check an erased generic type argument | The runtime lacks enough type information to perform that check | Use a checkable wildcard like `List<?>`, then check elements individually |
 
-Khi gặp lỗi về phạm vi biến pattern, hãy lần theo các đường đi có thể xảy ra thay vì chỉ nhìn vị trí dấu ngoặc nhọn. Câu hỏi cần trả lời là: tại mọi đường đi đến vị trí sử dụng biến, phép kiểm tra pattern có chắc chắn thành công hay không?
+When encountering a pattern variable scope error, trace the possible execution paths rather than looking only at curly brace positions. The question to answer is: on every path reaching the point where the variable is used, is the pattern test guaranteed to have succeeded?
 
-## 8. Cách áp dụng trong thiết kế và xử lý dữ liệu
+## 8. Applying type patterns in design and data processing
 
-Type pattern phù hợp khi một phương thức nhận dữ liệu tổng quát nhưng cần xử lý theo kiểu thực tế của từng giá trị. Ví dụ, một hàm định dạng có thể nhận nhiều loại dữ liệu:
+Type patterns are appropriate when a method accepts general data but needs to process each value according to its actual runtime type. For example, a formatting function might accept multiple data types:
 
 ```java
 static String formatValue(Object value) {
     if (value == null) {
-        return "(trống)";
+        return "(empty)";
     }
 
     if (value instanceof String text) {
@@ -309,18 +309,18 @@ static String formatValue(Object value) {
 }
 ```
 
-Mỗi nhánh xác định một kiểu dữ liệu và dùng biến pattern với kiểu tương ứng. Nhờ đó, phần xử lý của từng loại dữ liệu được kiểm tra kiểu tại compile time và không cần cast riêng.
+Each branch identifies a data type and uses a pattern variable with the corresponding type. As a result, the handling for each data type is type-checked at compile time and needs no separate cast.
 
-Tuy vậy, không nên lạm dụng `Object` rồi kiểm tra kiểu ở nhiều nơi nếu mô hình miền nghiệp vụ đã có thể biểu diễn bằng interface, sealed hierarchy hoặc các kiểu dữ liệu cụ thể. Type pattern hữu ích tại ranh giới xử lý dữ liệu không đồng nhất; còn trong phần lõi của thiết kế, kiểu tĩnh rõ ràng thường giúp thể hiện hợp đồng và giới hạn trạng thái tốt hơn.
+Even so, avoid overusing `Object` and checking types in many places if the business domain model can be expressed with interfaces, sealed hierarchies, or concrete data types. Type patterns are useful at boundaries handling heterogeneous data; in the core of a design, explicit static types usually express contracts and state constraints better.
 
-## 9. Phạm vi sử dụng trong Java 21
+## 9. Scope of use in Java 21
 
-Pattern matching for `instanceof` đã là tính năng chính thức của Java từ Java 16 và tiếp tục được hỗ trợ trong Java 21. Khi viết ứng dụng Java 21, có thể sử dụng type pattern và flow scoping trực tiếp mà không bật `--enable-preview`.
+Pattern matching for `instanceof` has been a standard Java feature since Java 16 and continues to be supported in Java 21. When writing Java 21 applications, you can use type patterns and flow scoping directly without enabling `--enable-preview`.
 
-Để áp dụng đúng, cần nhớ ba điểm:
+To apply it properly, remember three points:
 
-1. Type pattern vừa kiểm tra kiểu runtime vừa binding một biến có kiểu tĩnh cụ thể.
-2. Flow scoping cho phép dùng biến ở nơi luồng điều khiển chứng minh pattern đã khớp, bao gồm các biểu thức `&&`, `||`, phủ định, nhánh điều kiện và vòng lặp.
-3. Một biến pattern không khả dụng trên mọi đường đi; trình biên dịch từ chối mã có thể sử dụng biến trước khi pattern chắc chắn thành công.
+1. A type pattern both checks the runtime type and binds a variable with a concrete static type.
+2. Flow scoping allows using the variable wherever control flow proves the pattern matched, including `&&` expressions, `||` expressions, negation, conditional branches, and loops.
+3. A pattern variable is not available along every path; the compiler rejects code that might use the variable before the pattern is guaranteed to have succeeded.
 
-Hiểu các quy tắc này giúp viết mã Java 21 ngắn gọn, an toàn kiểu và dễ đọc hơn khi xử lý dữ liệu có nhiều kiểu runtime.
+Understanding these rules helps write Java 21 code that is more concise, type-safe, and readable when processing data with multiple runtime types.

@@ -1,42 +1,42 @@
-# Default method và lời gọi ở mức bytecode trong Java 8+
+# Default Methods and Bytecode-Level Invocation in Java 8+
 
-> **Chủ đề cha:** JVM và công cụ. *Default method* cho phép interface có một phương thức instance kèm phần thân mặc định để class triển khai có thể dùng hoặc override. Method body được lưu trong **class file của interface**; class triển khai không cần có bản copy. Khi gọi, JVM chọn implementation theo kiểu tĩnh của receiver, class hierarchy và superinterface hierarchy. Vì vậy cùng một method có thể được gọi bằng `invokeinterface`, `invokevirtual` hoặc `invokespecial`. Bài này dùng `javap` để quan sát bytecode Java 8 và giải thích sự khác nhau.
+> **Parent topic:** JVM and Tools. A *default method* allows an interface to have an instance method with a default body so implementing classes can use or override it. The method body is stored in the **interface's class file**; implementing classes do not need a copy. When invoked, the JVM selects an implementation based on the static type of the receiver, the class hierarchy, and the superinterface hierarchy. Therefore, the same method can be called using `invokeinterface`, `invokevirtual`, or `invokespecial`. This article uses `javap` to inspect Java 8 bytecode and explain the differences.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Bạn sẽ có thể:
-1. Giải thích vì sao Java 8 bổ sung default method và cách nó hỗ trợ tiến hóa interface.
-2. Viết đúng default method, phân biệt với abstract/static/private interface method.
-3. Áp dụng quy tắc chọn implementation: class/superclass, subinterface cụ thể hơn, và xử lý hai default độc lập.
-4. Dùng `InterfaceName.super.method()` để gọi default method của direct superinterface.
-5. Biết default method được lưu trong interface class file, không được copy vào class triển khai.
-6. Đọc method flags, `Code` attribute, constant pool, method descriptor và class-file major version.
-7. Phân biệt `invokeinterface`, `invokevirtual`, `invokespecial` và `invokestatic`.
-8. Dùng `javap -c -p -v` để kiểm tra instruction và symbolic reference thực tế.
-9. Hiểu trường hợp receiver kiểu class nhưng JVM vẫn chọn default method từ interface.
-10. Nhận biết rủi ro binary compatibility khi thêm default method vào interface đã phát hành.
+You will be able to:
+1. Explain why Java 8 added default methods and how they support interface evolution.
+2. Write default methods properly and distinguish them from abstract/static/private interface methods.
+3. Apply implementation selection rules: class/superclass, more specific subinterface, and resolving two independent defaults.
+4. Use `InterfaceName.super.method()` to call a default method of a direct superinterface.
+5. Know that default methods are stored in the interface class file, not copied into implementing classes.
+6. Read method flags, the `Code` attribute, constant pool, method descriptors, and class-file major version.
+7. Distinguish `invokeinterface`, `invokevirtual`, `invokespecial`, and `invokestatic`.
+8. Use `javap -c -p -v` to inspect actual instructions and symbolic references.
+9. Understand cases where the receiver has a class type yet the JVM still selects a default method from an interface.
+10. Recognize binary compatibility risks when adding a default method to a published interface.
 
-## 2. Default method giải quyết vấn đề gì?
+## 2. What problem do default methods solve?
 
-Trước Java 8, interface chủ yếu khai báo các method trừu tượng. Nếu thư viện thêm một abstract method vào interface đã có nhiều class bên thứ ba triển khai, các class đó có thể phải bổ sung implementation khi biên dịch lại.
+Before Java 8, interfaces primarily declared abstract methods. If a library added an abstract method to an interface already implemented by many third-party classes, those classes could be forced to add an implementation upon recompilation.
 
-Java 8 cho phép interface định nghĩa method có body:
+Java 8 allows interfaces to define methods with a body:
 
 ```java
 public interface Logger {
     void log(String message);
 
     default void flush() {
-        // Hành vi mặc định chung.
+        // Common default behavior.
     }
 }
 ```
 
-Class cũ có thể kế thừa `flush()` mà không cần override. Class cần hành vi riêng vẫn có thể khai báo `@Override public void flush()`.
+Older classes can inherit `flush()` without needing to override it. Classes needing custom behavior can still declare `@Override public void flush()`.
 
-**Default method là instance method có body trong interface.** Nó có receiver `this`, có thể gọi abstract instance method khác, nhưng không biến interface thành class: interface không có instance field, constructor hay state riêng của mỗi object.
+**A default method is an instance method with a body inside an interface.** It has a `this` receiver and can call other abstract instance methods, but it does not turn an interface into a class: interfaces have no instance fields, constructors, or per-object state.
 
-### 2.1. Cú pháp và đặc điểm
+### 2.1. Syntax and characteristics
 
 ```java
 public interface Greeter {
@@ -46,29 +46,29 @@ public interface Greeter {
 }
 
 class EnglishGreeter implements Greeter {
-    // Kế thừa greet() mà không cần viết lại.
+    // Inherits greet() without rewriting it.
 }
 ```
 
-- `default` là modifier dành cho method trong interface.
-- Method default là `public`; nếu bỏ chữ `public` thì nó vẫn được hiểu là public.
-- Method phải có body; không thể vừa `default` vừa `abstract`.
-- Class triển khai có thể kế thừa hoặc override method.
-- Khi override, không được giảm mức truy cập của method public.
-- Nên dùng `@Override` để compiler kiểm tra ý định override.
+- `default` is a modifier for methods in interfaces.
+- Default methods are `public`; if `public` is omitted, it is still implicitly public.
+- The method must have a body; it cannot be both `default` and `abstract`.
+- Implementing classes can inherit or override the method.
+- When overriding, the access level of a public method cannot be reduced.
+- `@Override` should be used so the compiler verifies override intent.
 
-Default method không phải một “method được tự động copy” vào mọi class triển khai. Đây là một implementation thuộc interface, được JVM tìm khi cần chọn method cho object.
+A default method is not a “method automatically copied” into every implementing class. It is an implementation belonging to the interface, which the JVM locates when selecting a method for an object.
 
-### 2.2. Default khác abstract, static và private interface method
+### 2.2. Default vs. abstract, static, and private interface methods
 
-| Loại method | Có body? | Có receiver object? | Class triển khai kế thừa như instance behavior? |
+| Method kind | Has body? | Has receiver object? | Inherited by implementing class as instance behavior? |
 | --- | --- | --- | --- |
-| Abstract interface method | Không | Có khi được gọi qua object | Concrete class phải cung cấp implementation |
-| Default interface method | Có | Có | Có, nếu không bị override/quy tắc ưu tiên khác chi phối |
-| Static interface method | Có | Không | Không kế thừa như instance method |
-| Private interface method | Có | Có hoặc static tùy khai báo | Không được class triển khai kế thừa |
+| Abstract interface method | No | Yes when called on an object | Concrete classes must provide an implementation |
+| Default interface method | Yes | Yes | Yes, unless overridden or governed by other precedence rules |
+| Static interface method | Yes | No | Not inherited as an instance method |
+| Private interface method | Yes | Yes or static depending on declaration | Not inherited by implementing classes |
 
-Static method trong interface đã có từ Java 8 nhưng không phải default method:
+Static methods in interfaces have existed since Java 8, but they are not default methods:
 
 ```java
 interface Texts {
@@ -80,15 +80,15 @@ interface Texts {
 String value = Texts.empty();
 ```
 
-Private interface methods chỉ có từ **Java 9**; chúng hỗ trợ chia sẻ code nội bộ giữa các method trong interface, không phải API để class triển khai gọi trực tiếp. Ví dụ Java 8 trong bài không dùng private interface method.
+Private interface methods were introduced only in **Java 9**; they help share internal code among methods within an interface, not as an API for implementing classes to call directly. The Java 8 examples in this article do not use private interface methods.
 
-Default method cũng không được khai báo method override-equivalent với các method public của `Object` như `toString()`, `equals(Object)` hoặc `hashCode()`. Các method đó đã có implementation trong class hierarchy và có quy tắc riêng.
+A default method also cannot declare a method override-equivalent to public methods of `Object` such as `toString()`, `equals(Object)`, or `hashCode()`. Those methods already have implementations in the class hierarchy and have separate rules.
 
-## 3. Quy tắc chọn implementation khi nhiều interface cùng khai báo method
+## 3. Selection rules when multiple interfaces declare the same method
 
-### 3.1. Method trong class hoặc superclass được ưu tiên
+### 3.1. Methods in a class or superclass take precedence
 
-Nếu class hierarchy có method instance trùng signature với default method của interface, method trong class hierarchy được ưu tiên:
+If the class hierarchy has an instance method with the same signature as an interface default method, the method in the class hierarchy takes precedence:
 
 ```java
 interface HasOrigin {
@@ -104,17 +104,17 @@ class Parent {
 }
 
 class Child extends Parent implements HasOrigin {
-    // Kế thừa Parent.origin().
+    // Inherits Parent.origin().
 }
 
-// new Child().origin() trả "class".
+// new Child().origin() returns "class".
 ```
 
-Nếu superclass khai báo method abstract, default method không tự động xóa nghĩa vụ implement abstract method của class hierarchy. Concrete subclass có thể vẫn phải override method đó.
+If a superclass declares the method abstract, a default method does not automatically remove the class hierarchy's obligation to implement the abstract method. Concrete subclasses may still have to override that method.
 
-### 3.2. Default từ subinterface cụ thể hơn được ưu tiên
+### 3.2. Default from a more specific subinterface takes precedence
 
-Nếu một interface con override default method của interface cha, implementation từ interface con cụ thể hơn sẽ được kế thừa:
+If a subinterface overrides a superinterface's default method, the implementation from the more specific subinterface is inherited:
 
 ```java
 interface Root {
@@ -127,19 +127,19 @@ interface Left extends Root {
 }
 
 interface Right extends Root {
-    // Kế thừa Root.label().
+    // Inherits Root.label().
 }
 
 interface Bottom extends Left, Right {
-    // Kế thừa Left.label(), vì Left cụ thể hơn Root.
+    // Inherits Left.label(), because Left is more specific than Root.
 }
 ```
 
-Nhiều đường kế thừa tới cùng một declaration không tự tạo ra nhiều implementation khác nhau.
+Multiple inheritance paths to the same declaration do not automatically create multiple distinct implementations.
 
-### 3.3. Hai default độc lập: class phải giải quyết xung đột
+### 3.3. Two independent defaults: the class must resolve the conflict
 
-Nếu hai superinterface không liên quan khai báo default method có cùng signature, compiler không tự chọn theo thứ tự `implements`:
+If two unrelated superinterfaces declare default methods with the same signature, the compiler does not choose automatically by the `implements` order:
 
 ```java
 interface A {
@@ -150,11 +150,11 @@ interface B {
     default String value() { return "B"; }
 }
 
-// Không hợp lệ nếu class concrete không override:
+// Invalid if a concrete class does not override:
 // class Broken implements A, B { }
 ```
 
-Class hoặc subinterface phải override và quyết định hành vi:
+The class or subinterface must override and decide the behavior:
 
 ```java
 class Combined implements A, B {
@@ -165,43 +165,43 @@ class Combined implements A, B {
 }
 ```
 
-Kết quả là `A+B`. `A.super.value()` và `B.super.value()` gọi rõ implementation của các direct superinterface tương ứng.
+The result is `A+B`. `A.super.value()` and `B.super.value()` explicitly invoke the implementations of the respective direct superinterfaces.
 
-Nếu `A` chỉ là superinterface gián tiếp thông qua `Combined`, class triển khai không thể tùy tiện viết `A.super.value()`; phải gọi `Combined.super.value()` nếu `Combined` cung cấp default method phù hợp. Cú pháp `InterfaceName.super.method()` dành cho **direct superinterface**.
+If `A` is only an indirect superinterface via `Combined`, the implementing class cannot arbitrarily write `A.super.value()`; it must call `Combined.super.value()` if `Combined` provides a suitable default method. The `InterfaceName.super.method()` syntax is for a **direct superinterface**.
 
-Một subinterface cũng có thể override để giải quyết xung đột. Khi có abstract/default declarations trùng signature, compiler áp dụng quy tắc inheritance/override của JLS; không giả định default bất kỳ luôn thắng abstract method.
+A subinterface can also override to resolve a conflict. When abstract/default declarations share a signature, the compiler applies the JLS inheritance/override rules; do not assume any arbitrary default always beats an abstract method.
 
-### 3.4. Hai cách dùng super khác nhau
+### 3.4. Two different uses of `super`
 
-- `super.method()` gọi implementation thuộc class superclass.
-- `InterfaceName.super.method()` gọi default method của direct superinterface.
-- `this.method()` hoặc `object.method()` là lời gọi instance thông thường, cho phép dynamic dispatch.
+- `super.method()` calls the implementation belonging to the class superclass.
+- `InterfaceName.super.method()` calls the default method of a direct superinterface.
+- `this.method()` or `object.method()` is a regular instance call, allowing dynamic dispatch.
 
-Không thay `InterfaceName.super.method()` bằng `super.method()` khi mục tiêu là chọn implementation của interface.
+Do not replace `InterfaceName.super.method()` with `super.method()` when the goal is to select an interface's implementation.
 
-## 4. Default method được lưu ở đâu trong class file?
+## 4. Where are default methods stored in the class file?
 
-Khi biên dịch interface có default method, compiler lưu method body trong file `InterfaceName.class`. Class triển khai chỉ khai báo interface trong metadata; **không có một bản copy method được compiler chèn vào class triển khai**.
+When compiling an interface with a default method, the compiler stores the method body in `InterfaceName.class`. Implementing classes only declare the interface in metadata; **no copy of the method is inserted into the implementing class by the compiler**.
 
-Với ví dụ `Greeting` trong phần thực hành:
-- `Greeting.class` khai báo `greet()` với body trong `Code` attribute.
-- `Inherited.class` chỉ khai báo constructor, không có method `greet()`.
-- Object của `Inherited` vẫn gọi được `greet()` vì JVM có thể tìm implementation thích hợp trong superinterface hierarchy.
+With the `Greeting` example in the hands-on section:
+- `Greeting.class` declares `greet()` with a body in the `Code` attribute.
+- `Inherited.class` only declares a constructor and has no `greet()` method.
+- An object of `Inherited` can still call `greet()` because the JVM can find the appropriate implementation in the superinterface hierarchy.
 
-Reflection cũng giúp kiểm tra:
+Reflection can also verify this:
 
 ```java
 Method method = Greeting.class.getDeclaredMethod("greet");
 System.out.println(method.isDefault());
 ```
 
-`Method.isDefault()` trả `true` cho method default được khai báo trong interface. `Inherited.class.getDeclaredMethods()` không chứa `greet()` vì class không tự khai báo method đó.
+`Method.isDefault()` returns `true` for a default method declared in an interface. `Inherited.class.getDeclaredMethods()` does not contain `greet()` because the class did not declare that method itself.
 
-### 4.1. Class-file version và method flags
+### 4.1. Class-file version and method flags
 
-Java 8 dùng class-file **major version 52**. Khi dùng JDK mới hơn với `javac --release 8`, compiler vẫn tạo class file version 52.
+Java 8 uses class-file **major version 52**. When using a newer JDK with `javac --release 8`, the compiler still produces class file version 52.
 
-Ví dụ output `javap -v Greeting`:
+Example `javap -v Greeting` output:
 
 ```text
 public default java.lang.String greet();
@@ -211,49 +211,49 @@ public default java.lang.String greet();
     ...
 ```
 
-Các chi tiết dễ nhầm:
-- `javap` hiển thị chữ `default` để người đọc nhận diện method.
-- Trong access flags của method, **không có flag riêng tên `ACC_DEFAULT`**.
-- Method có `ACC_PUBLIC` và body trong `Code`; nó không có `ACC_ABSTRACT`.
-- `descriptor: ()Ljava/lang/String;` nghĩa là method không có tham số và trả về `java.lang.String`.
+Easy-to-miss details:
+- `javap` displays the word `default` so readers can recognize the method.
+- Among method access flags, **there is no separate flag named `ACC_DEFAULT`**.
+- The method has `ACC_PUBLIC` and a body in `Code`; it does not have `ACC_ABSTRACT`.
+- `descriptor: ()Ljava/lang/String;` means the method takes no parameters and returns `java.lang.String`.
 
-### 4.2. Constant pool: Methodref và InterfaceMethodref
+### 4.2. Constant pool: Methodref and InterfaceMethodref
 
-Class file có constant pool chứa symbolic reference đến class, interface, field và method. Hai entry quan trọng:
+A class file has a constant pool containing symbolic references to classes, interfaces, fields, and methods. Two important entries:
 
-- `CONSTANT_Methodref`: tham chiếu method của class.
-- `CONSTANT_InterfaceMethodref`: tham chiếu method của interface.
+- `CONSTANT_Methodref`: reference to a class's method.
+- `CONSTANT_InterfaceMethodref`: reference to an interface's method.
 
-`javap` thường in ngắn thành `Methodref` và `InterfaceMethodref`. Entry cho biết owner, tên method và descriptor. Opcode dùng symbolic reference để resolve method, sau đó JVM chọn implementation theo quy tắc tương ứng.
+`javap` usually prints these shortened as `Methodref` and `InterfaceMethodref`. The entry specifies the owner, method name, and descriptor. The opcode uses the symbolic reference to resolve the method, and then the JVM selects the implementation according to the corresponding rules.
 
-## 5. Bốn opcode cần phân biệt
+## 5. Four opcodes to distinguish
 
-Default method không có một opcode duy nhất. Opcode phụ thuộc **dạng lời gọi và kiểu tĩnh của receiver**; implementation cuối cùng được JVM chọn theo quy tắc method resolution/selection.
+A default method does not have a single opcode. The opcode depends on **the call form and the static type of the receiver**; the final implementation is selected by the JVM according to method resolution/selection rules.
 
-| Opcode | Ý nghĩa chính | Ví dụ thường gặp |
+| Opcode | Primary meaning | Common example |
 | --- | --- | --- |
-| `invokeinterface` | Gọi method qua interface reference | `Greeting g; g.greet()` |
-| `invokevirtual` | Gọi instance method qua class method reference, dynamic dispatch theo object | `Child c; c.origin()` |
-| `invokespecial` | Lời gọi cần xử lý đặc biệt | Constructor, `super.method()`, `InterfaceName.super.method()` |
-| `invokestatic` | Gọi static method | `Texts.empty()` |
+| `invokeinterface` | Call method through an interface reference | `Greeting g; g.greet()` |
+| `invokevirtual` | Call instance method through a class method reference, dynamic dispatch by object | `Child c; c.origin()` |
+| `invokespecial` | Call requiring special handling | Constructor, `super.method()`, `InterfaceName.super.method()` |
+| `invokestatic` | Call static method | `Texts.empty()` |
 
 ### 5.1. `invokeinterface`
 
-Khi receiver có kiểu tĩnh là interface, javac thường tạo `invokeinterface` với symbolic reference đến interface method. JVM kiểm tra object có implement interface và chọn method phù hợp theo runtime class.
+When the receiver's static type is an interface, javac typically emits `invokeinterface` with a symbolic reference to the interface method. The JVM checks that the object implements the interface and selects the appropriate method based on the runtime class.
 
-Nếu class override method, implementation trong class hierarchy được chọn. Nếu không, JVM có thể chọn một default method cụ thể nhất trong superinterface hierarchy. Nếu có nhiều default không cái nào cụ thể hơn, lời gọi binary có thể thất bại bằng `IncompatibleClassChangeError`.
+If the class overrides the method, the implementation in the class hierarchy is chosen. Otherwise, the JVM can select a maximally-specific default method in the superinterface hierarchy. If there are multiple defaults with none more specific, the binary call may fail with `IncompatibleClassChangeError`.
 
 ### 5.2. `invokevirtual`
 
-`invokevirtual` thường được dùng cho lời gọi qua class reference. Nhưng JVM cho phép symbolic reference của `invokevirtual` resolve tới interface method. Nếu class hierarchy không có implementation phù hợp, JVM có thể chọn một default method non-abstract từ superinterface hierarchy.
+`invokevirtual` is normally used for calls through a class reference. However, the JVM allows the symbolic reference of `invokevirtual` to resolve to an interface method. If the class hierarchy has no matching implementation, the JVM can select a non-abstract default method from the superinterface hierarchy.
 
-Trong chương trình thực hành, lời gọi `value.greet()` với `value` có kiểu tĩnh `Inherited` được javac biên dịch thành `invokevirtual Inherited.greet`, dù `Inherited` không khai báo method `greet()`. JVM vẫn tìm được default method `Greeting.greet()`.
+In the hands-on program, the call `value.greet()` where `value` has static type `Inherited` is compiled by javac to `invokevirtual Inherited.greet`, even though `Inherited` does not declare a `greet()` method. The JVM still finds the default method `Greeting.greet()`.
 
-**Không thể chỉ nhìn tên opcode rồi kết luận method body được khai báo trong class hay interface.** Cần đọc cả symbolic reference, class hierarchy và superinterface metadata.
+**You cannot look only at the opcode name and conclude whether the method body is declared in a class or an interface.** You must read the symbolic reference, class hierarchy, and superinterface metadata.
 
 ### 5.3. `invokespecial`
 
-`invokespecial` dùng cho constructor, method của superclass và lời gọi trực tiếp default method của direct superinterface:
+`invokespecial` is used for constructors, superclass methods, and direct calls to a direct superinterface's default method:
 
 ```java
 class Resolved implements Combined {
@@ -267,13 +267,13 @@ class Resolved implements Combined {
 }
 ```
 
-`Combined.super.value()` được javac biên dịch thành `invokespecial` với symbolic reference tới interface method `Combined.value()`. Bên trong `Combined.value()`, các lời gọi `A.super.value()` và `B.super.value()` cũng dùng `invokespecial`.
+`Combined.super.value()` is compiled by javac into `invokespecial` with a symbolic reference to the interface method `Combined.value()`. Inside `Combined.value()`, the calls `A.super.value()` and `B.super.value()` also use `invokespecial`.
 
-Đây là lời gọi chọn implementation cụ thể, khác với `this.value()` có dynamic dispatch.
+This is a call selecting a specific implementation, unlike `this.value()` which uses dynamic dispatch.
 
 ### 5.4. `invokestatic`
 
-Static method trong interface không phải default method và được gọi qua tên interface:
+A static method in an interface is not a default method and is called via the interface name:
 
 ```java
 interface Numbers {
@@ -285,18 +285,18 @@ interface Numbers {
 int result = Numbers.twice(21);
 ```
 
-Lời gọi static interface method dùng `invokestatic` với symbolic reference tới interface method. Static method không được kế thừa như instance default method.
+Calling a static interface method uses `invokestatic` with a symbolic reference to the interface method. Static methods are not inherited like instance default methods.
 
-## 6. Chương trình Java 8 hoàn chỉnh để quan sát dispatch
+## 6. Complete Java 8 program to observe dispatch
 
-Chương trình sau kiểm tra:
-- Default method được khai báo trong interface, không phải class triển khai.
-- Lời gọi thông qua biến kiểu interface và biến kiểu class.
-- Method từ superclass được ưu tiên hơn interface default.
-- Hai default xung đột được giải quyết bằng override trong subinterface.
-- `InterfaceName.super` và `super.method()` có bytecode khác nhau.
+The following program tests:
+- Default methods are declared in the interface, not the implementing class.
+- Calls through an interface-typed variable and a class-typed variable.
+- A method from a superclass takes precedence over an interface default.
+- Two conflicting defaults are resolved by overriding in a subinterface.
+- `InterfaceName.super` and `super.method()` have different bytecode.
 
-Lưu source thành `DefaultMethodBytecodeDemo.java`:
+Save source as `DefaultMethodBytecodeDemo.java`:
 
 
 ```java
@@ -331,7 +331,7 @@ class Parent {
 }
 
 class Inherited extends Parent implements Greeting, ClassDefault {
-    // Kế thừa Greeting.greet() và Parent.origin().
+    // Inherits Greeting.greet() and Parent.origin().
 }
 
 class Resolved extends Parent implements Combined {
@@ -384,18 +384,18 @@ public class DefaultMethodBytecodeDemo {
 }
 ```
 
-## 7. Biên dịch, chạy và dùng javap
+## 7. Compiling, running, and using javap
 
-Trên JDK 9 trở lên, dùng `--release 8` để kiểm tra API/language target Java 8:
+On JDK 9 and later, use `--release 8` to verify Java 8 API/language target:
 
 ```bash
 javac --release 8 DefaultMethodBytecodeDemo.java
 java DefaultMethodBytecodeDemo
 ```
 
-Nếu dùng chính JDK 8, chỉ cần `javac DefaultMethodBytecodeDemo.java` rồi `java DefaultMethodBytecodeDemo`; compiler Java 8 đã tạo class file version 52.
+If using JDK 8 itself, just run `javac DefaultMethodBytecodeDemo.java` then `java DefaultMethodBytecodeDemo`; the Java 8 compiler already generates class file version 52.
 
-**Stdout thực tế đã kiểm thử:**
+**Actual verified stdout:**
 
 ```text
 default declared in interface: true
@@ -409,17 +409,17 @@ explicit class super: parent
 class receiver call: parent
 ```
 
-`javap` là công cụ JDK để disassemble class file:
+`javap` is the JDK tool for disassembling class files:
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 | --- | --- |
-| `javap Greeting` | Liệt kê interface và method cơ bản |
-| `javap -c Greeting` | In các JVM instruction trong `Code` attribute |
-| `javap -p Greeting` | Hiển thị cả member không public |
-| `javap -v Greeting` | In chi tiết version, constant pool, flags, descriptors và attributes |
-| `javap -c -p -v Greeting` | Kết hợp disassembly và thông tin class file đầy đủ |
+| `javap Greeting` | Lists basic interfaces and methods |
+| `javap -c Greeting` | Prints JVM instructions in the `Code` attribute |
+| `javap -p Greeting` | Also shows non-public members |
+| `javap -v Greeting` | Prints details: version, constant pool, flags, descriptors, and attributes |
+| `javap -c -p -v Greeting` | Combines disassembly and complete class-file information |
 
-Chạy trong cùng thư mục có các class files:
+Run in the same directory containing the class files:
 
 ```bash
 javap -c -p -v DefaultMethodBytecodeDemo
@@ -429,9 +429,9 @@ javap -c -p -v Resolved
 javap -c -p -v Inherited
 ```
 
-### 7.1. Gọi qua kiểu interface: `invokeinterface`
+### 7.1. Calling via interface type: `invokeinterface`
 
-Trong method `throughInterface(Greeting)`, javac tạo bytecode tương đương:
+In `throughInterface(Greeting)`, javac produces bytecode equivalent to:
 
 ```text
 static java.lang.String throughInterface(Greeting);
@@ -441,11 +441,11 @@ static java.lang.String throughInterface(Greeting);
   6: areturn
 ```
 
-`aload_0` đưa receiver từ local variable 0 lên operand stack. `invokeinterface` tham chiếu `Greeting.greet` qua constant pool entry kiểu `InterfaceMethodref`. JVM chọn implementation phù hợp cho object thực tế; `areturn` trả String về caller.
+`aload_0` pushes the receiver from local variable 0 onto the operand stack. `invokeinterface` references `Greeting.greet` via a constant pool entry of type `InterfaceMethodref`. The JVM selects the appropriate implementation for the actual object; `areturn` returns the String to the caller.
 
-### 7.2. Gọi qua kiểu class dù method nằm trong interface: `invokevirtual`
+### 7.2. Calling via class type even though the method is in an interface: `invokevirtual`
 
-Method `throughClass(Inherited)` trong cùng lần biên dịch cho kết quả:
+The method `throughClass(Inherited)` in the same compilation yields:
 
 ```text
 static java.lang.String throughClass(Inherited);
@@ -455,13 +455,13 @@ static java.lang.String throughClass(Inherited);
   4: areturn
 ```
 
-Constant pool ghi symbolic reference tới `Inherited.greet` dưới dạng `Methodref`, dù `Inherited.class` không khai báo method `greet()`. JVM resolve method reference và có thể tìm default method trong superinterface hierarchy.
+The constant pool records a symbolic reference to `Inherited.greet` as a `Methodref`, even though `Inherited.class` does not declare a `greet()` method. The JVM resolves the method reference and can locate the default method in the superinterface hierarchy.
 
-Đây là chi tiết quan trọng: **không thể nói gọi default method thì luôn dùng invokeinterface**. Kiểu tĩnh của receiver và symbolic reference do compiler tạo ra quyết định opcode; JVM vẫn có thể chọn implementation nằm trong interface.
+This is an important detail: **you cannot say calling a default method always uses invokeinterface**. The static type of the receiver and the symbolic reference generated by the compiler determine the opcode; the JVM can still select an implementation located in an interface.
 
-### 7.3. Gọi rõ default của interface: `invokespecial`
+### 7.3. Explicitly calling an interface default: `invokespecial`
 
-Trong class `Resolved`:
+In class `Resolved`:
 
 ```java
 String explicitInterfaceDefault() {
@@ -469,7 +469,7 @@ String explicitInterfaceDefault() {
 }
 ```
 
-`javap -c -p -v Resolved` cho thấy:
+`javap -c -p -v Resolved` shows:
 
 ```text
 java.lang.String explicitInterfaceDefault();
@@ -479,9 +479,9 @@ java.lang.String explicitInterfaceDefault();
   4: areturn
 ```
 
-`Combined.super.value()` được biên dịch thành `invokespecial` với symbolic reference tới **interface method** `Combined.value()`. Trong body `Combined.value()`, hai lời gọi `A.super.value()` và `B.super.value()` cũng được biên dịch thành `invokespecial` tới `A.value()` và `B.value()`.
+`Combined.super.value()` is compiled into `invokespecial` with a symbolic reference to **interface method** `Combined.value()`. Inside the body of `Combined.value()`, the two calls `A.super.value()` and `B.super.value()` are also compiled into `invokespecial` to `A.value()` and `B.value()`.
 
-### 7.4. Gọi superclass: `invokespecial` với Methodref
+### 7.4. Calling superclass: `invokespecial` with Methodref
 
 ```java
 String explicitClassSuper() {
@@ -499,127 +499,127 @@ java.lang.String explicitClassSuper();
   4: areturn
 ```
 
-Cùng mnemonic `invokespecial` nhưng symbolic reference ở đây là method của class `Parent`, kiểu `Methodref`. Vì vậy phải đọc cả opcode và owner/reference type, không chỉ đọc mnemonic.
+Same mnemonic `invokespecial`, but the symbolic reference here is a method of class `Parent`, of type `Methodref`. Therefore, you must read both the opcode and the owner/reference type, not just the mnemonic.
 
-Ngược lại, `value.parentOnly()` với receiver kiểu `Resolved` là lời gọi thông thường và dùng `invokevirtual`. Nó cho phép dispatch bình thường theo object, còn `super.parentOnly()` yêu cầu gọi implementation của superclass.
+Conversely, `value.parentOnly()` with a `Resolved`-typed receiver is a normal call and uses `invokevirtual`. It allows normal dispatch by object, whereas `super.parentOnly()` requires calling the superclass implementation.
 
-### 7.5. Những dòng khác cần kiểm tra
+### 7.5. Other lines to check
 
-`javap -v Greeting` cho thấy:
+`javap -v Greeting` shows:
 - `major version: 52`.
 - `public default java.lang.String greet()`.
-- `flags: ACC_PUBLIC` và có `Code` attribute.
-- Không có flag `ACC_DEFAULT` riêng.
+- `flags: ACC_PUBLIC` and has a `Code` attribute.
+- No separate `ACC_DEFAULT` flag.
 
-`javap -p Inherited` chỉ liệt kê constructor; không có method `greet()`. `javap -c -p -v Combined` cho thấy `Combined.value()` gọi `A.value()` và `B.value()` bằng `invokespecial` với các `InterfaceMethodref` tương ứng.
+`javap -p Inherited` lists only the constructor; there is no `greet()` method. `javap -c -p -v Combined` shows that `Combined.value()` calls `A.value()` and `B.value()` using `invokespecial` with their respective `InterfaceMethodref` entries.
 
-Các số offset và constant-pool index như `#7`, `#13` phụ thuộc class file/compiler. Hãy tập trung vào opcode, tên owner, method descriptor và loại symbolic reference; không hard-code các index đó trong tài liệu phân tích.
+Offsets and constant-pool indices like `#7`, `#13` depend on the class file/compiler. Focus on the opcode, owner name, method descriptor, and symbolic reference kind; do not hard-code those indices in analysis documents.
 
-## 8. JVM chọn default method như thế nào?
+## 8. How does the JVM select a default method?
 
-Với lời gọi `invokeinterface` hoặc `invokevirtual`, có thể tóm tắt quy tắc lựa chọn cho object như sau:
+For an `invokeinterface` or `invokevirtual` call, the selection rules for an object can be summarized as follows:
 
-1. Nếu runtime class khai báo method override phù hợp, dùng method đó.
-2. Nếu không, tìm từ direct superclass lên các superclass tiếp theo; method instance phù hợp trong class hierarchy được ưu tiên.
-3. Nếu class hierarchy không có implementation phù hợp, xét các **maximally-specific superinterface methods**.
-4. Nếu có đúng một method non-abstract phù hợp, JVM chọn method đó.
-5. Nếu có nhiều default không cái nào cụ thể hơn, lời gọi có thể thất bại bằng `IncompatibleClassChangeError`. Nếu không có implementation concrete phù hợp, có thể gặp `AbstractMethodError`.
+1. If the runtime class declares a matching overriding method, use that method.
+2. Otherwise, search from the direct superclass up through subsequent superclasses; a matching instance method in the class hierarchy takes precedence.
+3. If the class hierarchy has no matching implementation, examine **maximally-specific superinterface methods**.
+4. If there is exactly one matching non-abstract method, the JVM selects that method.
+5. If there are multiple defaults with none more specific, the call may fail with `IncompatibleClassChangeError`. If there is no matching concrete implementation, `AbstractMethodError` may occur.
 
-Đây là phần runtime. Trình biên dịch Java cũng phát hiện xung đột ở source level; class concrete không thể đơn giản kế thừa hai default không liên quan cùng signature mà không override.
+That is the runtime part. The Java compiler also detects conflicts at the source level; a concrete class cannot simply inherit two unrelated defaults with the same signature without overriding.
 
-`invokespecial` có quy tắc riêng vì nó gọi trực tiếp method của current class, superclass hoặc direct superinterface. Trong Java source, `InterfaceName.super.method()` chỉ được dùng với direct superinterface và default method hợp lệ.
+`invokespecial` has separate rules because it directly calls a method of the current class, superclass, or direct superinterface. In Java source, `InterfaceName.super.method()` may only be used with a direct superinterface and a valid default method.
 
-### 8.1. Class method wins không có nghĩa default bị xóa
+### 8.1. Class method wins does not mean the default is deleted
 
-Trong demo, `Parent.origin()` và `ClassDefault.origin()` có cùng signature. `Inherited.origin()` trả `"class"` vì method của superclass được ưu tiên. Default method vẫn được khai báo trong interface; chỉ là nó không được chọn cho lời gọi này.
+In the demo, `Parent.origin()` and `ClassDefault.origin()` have the same signature. `Inherited.origin()` returns `"class"` because the superclass method takes precedence. The default method is still declared in the interface; it is simply not selected for this call.
 
-### 8.2. Nhiều đường kế thừa không đồng nghĩa nhiều default
+### 8.2. Multiple inheritance paths do not mean multiple defaults
 
-Nếu một interface được kế thừa qua nhiều nhánh nhưng cuối cùng chỉ có một declaration phù hợp, compiler/JVM không coi các đường đi là nhiều implementation khác nhau. Xung đột thực sự xuất hiện khi có nhiều declaration default non-abstract độc lập cùng signature và không có quan hệ specificity giải quyết.
+If an interface is inherited through multiple branches but ultimately there is only one matching declaration, the compiler/JVM does not treat the paths as multiple different implementations. A true conflict occurs when there are multiple independent non-abstract default declarations with the same signature and no specificity relation resolves them.
 
-## 9. Binary compatibility khi thêm default method
+## 9. Binary compatibility when adding a default method
 
-Default method cho phép interface tiến hóa mà không bắt mọi class triển khai cũ phải viết method mới. Theo JLS, thêm một default method hoặc chuyển abstract method thành default method **không phá binary compatibility nói chung** đối với binary đã biên dịch trước đó.
+Default methods allow interfaces to evolve without forcing all old implementing classes to write a new method. According to the JLS, adding a default method or converting an abstract method into a default method **does not generally break binary compatibility** for previously compiled binaries.
 
-Tuy nhiên, một binary cũ có thể implement hai interface độc lập; sau khi thư viện cập nhật, cả hai interface có thể cùng khai báo default method trùng signature. Nếu binary cũ gọi method mà không có default nào cụ thể hơn, JVM có thể ném `IncompatibleClassChangeError` tại lời gọi.
+However, an old binary might implement two independent interfaces; after a library update, both interfaces might declare default methods with the same signature. If the old binary calls the method with no default more specific than the other, the JVM may throw `IncompatibleClassChangeError` at the call site.
 
-Khi thiết kế interface công khai:
-- Kiểm tra signature mới có đụng method trong superclass hoặc các interface phổ biến không.
-- Chọn implementation mặc định phù hợp với contract của các implementation cũ.
-- Tránh default method có side effect hoặc giả định state mà class triển khai không có.
-- Recompile/test các implementation quan trọng để phát hiện conflict ở source level.
-- Khi có conflict, yêu cầu class/subinterface override rõ ràng thay vì dựa vào thứ tự interface.
+When designing public interfaces:
+- Check whether the new signature collides with methods in superclasses or common interfaces.
+- Choose a default implementation compatible with the contract of old implementations.
+- Avoid default methods with side effects or assumptions about state that implementing classes do not have.
+- Recompile/test key implementations to catch source-level conflicts.
+- When there is a conflict, require the class/subinterface to override explicitly rather than relying on interface order.
 
-## 10. Lỗi thường gặp khi đọc default method và bytecode
+## 10. Common mistakes when reading default methods and bytecode
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| Nghĩ default method được copy vào mọi class triển khai | Body nằm trong interface class file; class có thể không khai báo method đó |
-| Nghĩ default method là static | Nó là instance method; static interface method là loại riêng |
-| Nghĩ default method luôn dùng `invokeinterface` | Receiver class-typed có thể dùng `invokevirtual` |
-| Nghĩ `invokevirtual` không thể chọn default method | JVM có thể resolve reference tới interface method và chọn default phù hợp |
-| Nghĩ `Interface.super.m()` giống `super.m()` | Một cái gọi direct superinterface, một cái gọi class superclass |
-| Gọi `A.super.m()` khi A chỉ là superinterface gián tiếp | Cú pháp này chỉ dùng với direct superinterface |
-| Nghĩ class phải override mọi default method | Class có thể kế thừa default nếu không có quy tắc ưu tiên/xung đột khác |
-| Nghĩ hai default không liên quan được chọn theo thứ tự implements | Cần override để giải quyết rõ ràng |
-| Nghĩ có flag `ACC_DEFAULT` trong class file | Không có flag đó; method public có Code và không abstract |
-| Chỉ đọc opcode, bỏ qua constant pool owner | Cần đọc cả `Methodref`/`InterfaceMethodref` và tên owner |
-| Nghĩ `javap` hiển thị machine code CPU | Nó disassemble JVM bytecode trong class file, không phải native code JIT |
-| Nghĩ bytecode của mọi compiler giống từng offset | Compiler có thể tạo sequence khác nhau nhưng vẫn giữ ngữ nghĩa Java/JVM |
-| Dùng private interface method trong Java 8 | Private interface method chỉ có từ Java 9 |
-| Nghĩ thêm default method luôn an toàn tuyệt đối cho mọi binary | Một số binary cũ có thể gặp `IncompatibleClassChangeError` khi invoke hai default độc lập |
+| Thinking default methods are copied into every implementing class | The body lives in the interface class file; the class may not declare that method |
+| Thinking default methods are static | They are instance methods; static interface methods are a separate kind |
+| Thinking default methods always use `invokeinterface` | Class-typed receivers can use `invokevirtual` |
+| Thinking `invokevirtual` cannot select a default method | The JVM can resolve the reference to an interface method and select a matching default |
+| Thinking `Interface.super.m()` is the same as `super.m()` | One calls a direct superinterface, the other calls the class superclass |
+| Calling `A.super.m()` when A is only an indirect superinterface | This syntax is only for direct superinterfaces |
+| Thinking classes must override every default method | Classes can inherit defaults if no other precedence/conflict rules apply |
+| Thinking two unrelated defaults are chosen by `implements` order | Must override to resolve explicitly |
+| Thinking there is an `ACC_DEFAULT` flag in the class file | There is no such flag; it is a public method with Code and not abstract |
+| Reading only the opcode and ignoring the constant pool owner | Must read both `Methodref`/`InterfaceMethodref` and owner name |
+| Thinking `javap` shows CPU machine code | It disassembles JVM bytecode in the class file, not JIT native code |
+| Thinking bytecode from all compilers matches offset-for-offset | Compilers may emit different sequences while preserving Java/JVM semantics |
+| Using private interface methods in Java 8 | Private interface methods only exist from Java 9 |
+| Thinking adding a default method is always 100% safe for all binaries | Some old binaries may hit `IncompatibleClassChangeError` when invoking two independent defaults |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**1.** Default method được khai báo ở đâu trong class file?  
-— Trong class file của interface, có method body/`Code` attribute.
+**1.** Where is a default method declared in class files?  
+— In the interface's class file, with a method body/`Code` attribute.
 
-**2.** Class triển khai không override default method có cần compiler copy method vào class không?  
-— Không. Class có thể kế thừa implementation thông qua interface hierarchy.
+**2.** If an implementing class does not override a default method, does the compiler need to copy the method into the class?  
+— No. The class can inherit the implementation through the interface hierarchy.
 
-**3.** Biến có kiểu tĩnh `Greeting` gọi `greet()` thường dùng opcode nào?  
+**3.** A variable of static type `Greeting` calls `greet()`: which opcode is normally used?  
 — `invokeinterface`.
 
-**4.** Biến có kiểu tĩnh `Inherited` gọi `greet()` trong ví dụ dùng opcode nào?  
-— `invokevirtual` với symbolic reference `Inherited.greet`; JVM vẫn có thể chọn default method của `Greeting`.
+**4.** A variable of static type `Inherited` calls `greet()` in the example: which opcode is used?  
+— `invokevirtual` with symbolic reference `Inherited.greet`; the JVM can still select `Greeting`'s default method.
 
-**5.** `Combined.super.value()` trong class triển khai dùng opcode nào?  
-— `invokespecial` với symbolic reference tới interface method `Combined.value`.
+**5.** Which opcode does `Combined.super.value()` in an implementing class use?  
+— `invokespecial` with a symbolic reference to the interface method `Combined.value`.
 
-**6.** `super.parentOnly()` dùng opcode nào?  
-— `invokespecial` với symbolic reference tới class method `Parent.parentOnly`.
+**6.** Which opcode does `super.parentOnly()` use?  
+— `invokespecial` with a symbolic reference to the class method `Parent.parentOnly`.
 
-**7.** Nếu superclass có method instance trùng signature với interface default thì implementation nào được ưu tiên?  
-— Method trong class hierarchy; nếu superclass declaration là abstract thì concrete subclass vẫn phải thực hiện nghĩa vụ override.
+**7.** If a superclass has an instance method with the same signature as an interface default, which implementation takes precedence?  
+— The method in the class hierarchy; if the superclass declaration is abstract, a concrete subclass must still fulfill the override obligation.
 
-**8.** Hai superinterface độc lập có default method trùng signature. Class concrete không override có biên dịch được không?  
-— Không. Cần override để giải quyết xung đột.
+**8.** Two independent superinterfaces have default methods with the same signature. Can a concrete class compile without overriding?  
+— No. It must override to resolve the conflict.
 
-**9.** Có flag `ACC_DEFAULT` trong method access flags không?  
-— Không. `javap` nhận diện từ ngữ cảnh interface và method flags/body.
+**9.** Is there an `ACC_DEFAULT` flag in method access flags?  
+— No. `javap` identifies it from the interface context and method flags/body.
 
-**10.** `javap -c -p -v` hiển thị gì?  
-— Disassembled bytecode, member non-public, constant pool, flags, descriptors, class version và attributes.
+**10.** What does `javap -c -p -v` display?  
+— Disassembled bytecode, non-public members, constant pool, flags, descriptors, class version, and attributes.
 
-**11.** Class-file major version 52 biểu thị phiên bản nào?  
+**11.** Which version does class-file major version 52 indicate?  
 — Java SE 8.
 
-**12.** Default method có làm interface mất khả năng là functional interface không?  
-— Không tự động. Functional interface vẫn có thể có default/static methods miễn chỉ còn một abstract method logic.
+**12.** Do default methods cause an interface to lose its eligibility to be a functional interface?  
+— Not automatically. A functional interface can still have default/static methods as long as only one logical abstract method remains.
 
-**13.** Có thể viết `A.super.m()` nếu class chỉ implements `Combined` và `Combined extends A` không?  
-— Không; `A` là superinterface gián tiếp. Gọi `Combined.super.m()` nếu Combined cung cấp default phù hợp.
+**13.** Can you write `A.super.m()` if a class only implements `Combined` and `Combined extends A`?  
+— No; `A` is an indirect superinterface. Call `Combined.super.m()` if Combined provides a matching default.
 
-**14.** Vì sao thêm default method có thể gây lỗi trên binary cũ?  
-— Binary cũ có thể implement hai interface độc lập mà sau này đều khai báo default method cùng signature; lúc invoke, JVM không tìm được một default duy nhất và có thể ném `IncompatibleClassChangeError`.
+**14.** Why can adding a default method cause an error on an old binary?  
+— An old binary might implement two independent interfaces that later both declare default methods with the same signature; at invocation, the JVM cannot find a unique default and may throw `IncompatibleClassChangeError`.
 
-## 12. Tài liệu chính thức còn áp dụng
+## 12. Official documentation still applicable
 
-- [Oracle Java SE 26 — JLS Chapter 9: Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html): khai báo default method, kế thừa, overriding và xung đột signature.
-- [Oracle Java SE 26 — JLS Chapter 13: Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se26/html/jls-13.html): `13.5.7 về thay đổi method declarations trong interface và thêm default method.
-- [Oracle Java SE 26 — JVMS Chapter 5](https://download.java.net/java/early_access/jdk26/docs/specs/jvms/jvms-5.html): method resolution, interface method resolution và `5.4.6 method selection.
-- [Oracle Java SE 26 — JVMS Chapter 6](https://download.java.net/java/early_access/jdk26/docs/specs/jvms/jvms-6.html): instruction semantics của `invokeinterface`, `invokevirtual`, `invokespecial` và `invokestatic`.
-- [Oracle JDK 27 — javap tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): disassemble class file và các option `-c`, `-p`, `-v`.
-- [Oracle Java 8 Compatibility Guide](https://www.oracle.com/java/technologies/javase/8-compatibility-guide.html): class-file major version 52 của Java 8.
+- [Oracle Java SE 26 — JLS Chapter 9: Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html): declaring default methods, inheritance, overriding, and signature conflicts.
+- [Oracle Java SE 26 — JLS Chapter 13: Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se26/html/jls-13.html): `13.5.7 on changing method declarations in interfaces and adding default methods.
+- [Oracle Java SE 26 — JVMS Chapter 5](https://download.java.net/java/early_access/jdk26/docs/specs/jvms/jvms-5.html): method resolution, interface method resolution, and `5.4.6 method selection.
+- [Oracle Java SE 26 — JVMS Chapter 6](https://download.java.net/java/early_access/jdk26/docs/specs/jvms/jvms-6.html): instruction semantics of `invokeinterface`, `invokevirtual`, `invokespecial`, and `invokestatic`.
+- [Oracle JDK 27 — javap tool](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html): disassembling class files and `-c`, `-p`, `-v` options.
+- [Oracle Java 8 Compatibility Guide](https://www.oracle.com/java/technologies/javase/8-compatibility-guide.html): class-file major version 52 of Java 8.
 
-**Tóm tắt:** Default method là instance method có body nằm trong interface class file. Class triển khai không cần có bản copy method. `invokeinterface` và `invokevirtual` đều có thể chọn default implementation theo runtime type; `invokespecial` được dùng khi gọi rõ implementation của superclass hoặc direct superinterface. Muốn hiểu lời gọi thực sự đi đâu, hãy đọc opcode, constant-pool reference và quy tắc method selection bằng `javap` cùng JVMS.
+**Summary:** A default method is an instance method with a body residing in the interface class file. Implementing classes do not need a copy of the method. Both `invokeinterface` and `invokevirtual` can select a default implementation based on runtime type; `invokespecial` is used when explicitly calling a superclass or direct superinterface implementation. To understand where a call actually goes, read the opcode, constant-pool reference, and method selection rules using `javap` alongside the JVMS.

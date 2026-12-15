@@ -1,27 +1,27 @@
-# Đọc kiểu generic và annotation của tham số trong Java
+# Reading Generic Types and Annotations of Parameters in Java
 
-Một tham số Java có thể mang nhiều lớp metadata: kiểu runtime sau *type erasure*, chữ ký generic trong source, annotation trên **khai báo tham số**, annotation trên **kiểu được sử dụng**, và tên tham số nếu compiler đã lưu. Java Reflection cung cấp API khác nhau cho từng lớp. Đọc sai lớp metadata dễ khiến framework mapper, validator hay công cụ phân tích API hiểu sai hợp đồng.
+A Java parameter can carry multiple layers of metadata: its runtime type after *type erasure*, its generic signature from source, annotations on the **parameter declaration**, annotations on the **used type**, and its parameter name if saved by the compiler. Java Reflection provides different APIs for each layer. Reading the wrong layer easily causes mapping frameworks, validators, or API analysis tools to misinterpret the contract.
 
-Từ Java 8, `java.lang.reflect.Parameter` kết hợp với `Type` và `AnnotatedType` cho phép truy vấn cấu trúc này. Bài tập trung các kỹ thuật vẫn phù hợp trong Java 17+ và JDK hiện đại.
+Since Java 8, `java.lang.reflect.Parameter` combined with `Type` and `AnnotatedType` lets you query this structure. This lesson focuses on techniques that remain relevant in Java 17+ and modern JDKs.
 
-## 1. Bản đồ API theo mục đích
+## 1. Purpose-Driven API Map
 
-| Thông tin muốn đọc | API | Ý nghĩa |
+| Information to Read | API | Meaning |
 | --- | --- | --- |
-| Các tham số của method/constructor | `Executable.getParameters()` | Mảng các `Parameter` |
-| Số tham số | `Executable.getParameterCount()` | Số phần tử trong chữ ký phản chiếu |
-| Kiểu runtime | `Parameter.getType()` | `Class<?>` sau erasure |
-| Kiểu generic được khai báo | `Parameter.getParameterizedType()` | `Type`, giữ thông tin generic khả dụng |
-| Annotation trên *khai báo tham số* | `Parameter.getAnnotation(...)` | Annotation với target `PARAMETER` |
-| Annotation trên *kiểu của tham số* | `Parameter.getAnnotatedType()` | `AnnotatedType` và các node lồng nhau |
-| Tên tham số | `Parameter.getName()` và `isNamePresent()` | Phụ thuộc metadata build |
-| Chữ ký generic theo method | `Executable.getGenericParameterTypes()` | `Type[]` |
-| Kiểu có annotation theo method | `Executable.getAnnotatedParameterTypes()` | `AnnotatedType[]` |
-| Annotation declarations theo method | `Executable.getParameterAnnotations()` | Mảng hai chiều `Annotation[][]` |
+| Method/constructor parameters | `Executable.getParameters()` | Array of `Parameter` objects |
+| Parameter count | `Executable.getParameterCount()` | Number of elements in the reflected signature |
+| Runtime type | `Parameter.getType()` | `Class<?>` after erasure |
+| Declared generic type | `Parameter.getParameterizedType()` | `Type`, retaining available generic information |
+| Annotation on *parameter declaration* | `Parameter.getAnnotation(...)` | Annotation targeting `PARAMETER` |
+| Annotation on *parameter's type* | `Parameter.getAnnotatedType()` | `AnnotatedType` and nested nodes |
+| Parameter name | `Parameter.getName()` and `isNamePresent()` | Depends on build metadata |
+| Generic signature by method | `Executable.getGenericParameterTypes()` | `Type[]` |
+| Annotated types by method | `Executable.getAnnotatedParameterTypes()` | `AnnotatedType[]` |
+| Declaration annotations by method | `Executable.getParameterAnnotations()` | Two-dimensional array `Annotation[][]` |
 
-Điều quan trọng nhất: `getType()`, `getParameterizedType()` và `getAnnotatedType()` không phải ba cách viết khác nhau cho cùng một giá trị. Chúng trả lời ba câu hỏi riêng.
+Most importantly: `getType()`, `getParameterizedType()`, and `getAnnotatedType()` are not three ways to write the same lookup. They answer three separate questions.
 
-### Ví dụ định hướng
+### Guiding Example
 
 ```java
 void save(
@@ -29,17 +29,17 @@ void save(
         List<@TypeTag("element") String> customers) {}
 ```
 
-Đây là **đoạn minh họa**, giả định `@InputName` target `PARAMETER` và `@TypeTag` target `TYPE_USE`, đều có retention `RUNTIME`.
+This is an **illustrative snippet**, assuming `@InputName` targets `PARAMETER` and `@TypeTag` targets `TYPE_USE`, both with `RUNTIME` retention.
 
-- `getType()` của tham số trả `List.class`.
-- `getParameterizedType()` mô tả `List<String>`.
-- `getAnnotation(InputName.class)` đọc metadata `customers` từ declaration.
-- `getAnnotatedType()` có thể dẫn đến `@TypeTag` trên **String** nằm trong `List`.
-- `getName()` phản ánh tên source `customers` chỉ khi compiler đã lưu thông tin tên thích hợp.
+- `getType()` of the parameter returns `List.class`.
+- `getParameterizedType()` describes `List<String>`.
+- `getAnnotation(InputName.class)` reads the `"customers"` metadata from the declaration.
+- `getAnnotatedType()` navigates to `@TypeTag` on **`String`** inside `List`.
+- `getName()` reflects the source name `customers` only if the compiler saved the corresponding name info.
 
-## 2. Chọn đúng Method hoặc Constructor
+## 2. Selecting the Right Method or Constructor
 
-Dùng erased parameter classes để tìm một overload cụ thể:
+Use erased parameter classes to look up a specific overload:
 
 ```java
 Method method = Service.class.getDeclaredMethod(
@@ -48,13 +48,13 @@ Method method = Service.class.getDeclaredMethod(
 Parameter[] params = method.getParameters();
 ```
 
-Đây là **đoạn minh họa**, cần import `java.lang.reflect.Method`, `Parameter` và class `Service` có chữ ký phù hợp. Nếu source khai báo `save(List<String>, int)`, reflection tra cứu bằng `List.class`, không phải `List<String>.class` vì Java không có class literal cho một parameterized type đầy đủ.
+This is an **illustrative snippet**, requiring imports of `java.lang.reflect.Method`, `Parameter`, and a `Service` class with a matching signature. If source declares `save(List<String>, int)`, reflection looks it up using `List.class`, not `List<String>.class`, because Java has no class literal for a full parameterized type.
 
-- `getDeclaredMethod` tìm method khai báo trực tiếp tại class/interface, kể cả non-public, nhưng không tự truy tìm methods kế thừa.
-- `getMethod` tìm public method phù hợp, có thể gồm public methods được kế thừa.
-- `getDeclaredMethods()` không bảo đảm thứ tự của mảng kết quả: **không chọn overload bằng index tùy ý**.
+- `getDeclaredMethod` searches methods declared directly on the class/interface, including non-public ones, without searching inherited methods automatically.
+- `getMethod` searches matching public methods, which can include inherited public methods.
+- `getDeclaredMethods()` does not guarantee the order of its returned array: **do not pick overloads by an arbitrary index**.
 
-Với constructor:
+For a constructor:
 
 ```java
 Constructor<?> constructor =
@@ -62,33 +62,33 @@ Constructor<?> constructor =
 Parameter[] ctorParams = constructor.getParameters();
 ```
 
-Đây là đoạn minh họa cần `java.lang.reflect.Constructor` và constructor thực sự tồn tại. `Method` và `Constructor` đều mở rộng `Executable`, nên có nhiều API metadata giống nhau.
+This is an illustrative snippet requiring `java.lang.reflect.Constructor` and an existing constructor. `Method` and `Constructor` both extend `Executable`, so they share many metadata APIs.
 
-## 3. getType(): erasure là gì?
+## 3. `getType()`: What Is Erasure?
 
-Giả sử:
+Suppose:
 
 ```java
 void collect(List<String> names, Map<String, Integer> values) {}
 ```
 
-`getType()` lần lượt trả `List.class` và `Map.class`. Java generic chủ yếu được kiểm tra lúc biên dịch; không tồn tại một runtime class riêng cho `List<String>` khác với `List<Integer>`.
+`getType()` returns `List.class` and `Map.class`, respectively. Java generics are primarily checked at compile time; there is no distinct runtime class for `List<String>` separate from `List<Integer>`.
 
-| Khai báo | `getType()` |
+| Declaration | `getType()` |
 | --- | --- |
 | `String text` | `String.class` |
 | `int count` | `int.class` |
 | `List<String> list` | `List.class` |
 | `Map<String,Integer> map` | `Map.class` |
 | `String[] tags` | `String[].class` |
-| `T value`, với `T extends Number` | `Number.class` |
-| `T value`, không có bound tường minh | `Object.class` |
+| `T value`, with `T extends Number` | `Number.class` |
+| `T value`, with no explicit bound | `Object.class` |
 
-Dùng `getType()` để xây lookup signature hay kiểm tra raw class là phù hợp. Nhưng nếu cần biết phần tử `List` là `String`, đừng chỉ xét `getType() == List.class`. Hãy đọc chữ ký generic.
+Using `getType()` to build lookup signatures or inspect raw classes is appropriate. However, if you need to know that the `List` element type is `String`, do not stop at `getType() == List.class`. Inspect the generic signature.
 
-## 4. getParameterizedType(): cấu trúc Type
+## 4. `getParameterizedType()`: The `Type` Structure
 
-`Parameter.getParameterizedType()` trả một `java.lang.reflect.Type`. Để kiểm tra `List<String>`:
+`Parameter.getParameterizedType()` returns a `java.lang.reflect.Type`. To inspect `List<String>`:
 
 ```java
 Type type = parameter.getParameterizedType();
@@ -98,48 +98,48 @@ if (type instanceof ParameterizedType p) {
 }
 ```
 
-Đây là đoạn minh họa cần import `Type`, `ParameterizedType`. Pattern matching for `instanceof` được hỗ trợ ổn định từ Java 16. Khi `type` là `List<String>`, `raw` biểu diễn `List` và `args[0]` là `String.class`.
+This is an illustrative snippet requiring imports for `Type` and `ParameterizedType`. Pattern matching for `instanceof` has been finalized since Java 16. When `type` is `List<String>`, `raw` represents `List` and `args[0]` is `String.class`.
 
-### Những dạng Type phải xử lý
+### `Type` Subtypes You Must Handle
 
-| Loại | Ví dụ khai báo | API cần biết |
+| Kind | Declaration Example | Key APIs |
 | --- | --- | --- |
 | `Class<?>` | `String`, `int`, raw `List` | `Class` |
 | `ParameterizedType` | `List<String>` | `getRawType`, `getActualTypeArguments` |
-| `TypeVariable` | `T` trong `<T extends Number>` | `getName`, `getBounds` |
+| `TypeVariable` | `T` in `<T extends Number>` | `getName`, `getBounds` |
 | `WildcardType` | `? extends Number`, `? super Integer` | `getUpperBounds`, `getLowerBounds` |
 | `GenericArrayType` | `T[]` | `getGenericComponentType` |
 
-Ví dụ `Map<String,List<Integer>>` có type arguments `String` và `List<Integer>`; type argument thứ hai lại là `ParameterizedType`. Muốn tới `Integer`, phải đi qua **hai tầng**.
+For example, `Map<String,List<Integer>>` has type arguments `String` and `List<Integer>`; the second type argument is itself a `ParameterizedType`. To reach `Integer`, you must traverse **two levels**.
 
-### Wildcard
+### Wildcards
 
 ```java
 void process(List<? extends Number> input) {}
 ```
 
-Type argument của `List` là `WildcardType`; upper bound `Number` được lấy qua `getUpperBounds()`. Với `? super Integer`, lower bound chứa `Integer`. Không được xem wildcard là class cụ thể của từng phần tử runtime.
+The type argument of `List` is a `WildcardType`; its upper bound `Number` is obtained via `getUpperBounds()`. For `? super Integer`, the lower bounds contain `Integer`. Do not treat a wildcard as the concrete class of every runtime element.
 
-### TypeVariable và multiple bounds
+### `TypeVariable` and Multiple Bounds
 
 ```java
 static <T extends Number & Comparable<T>>
 void compare(T input) {}
 ```
 
-`getParameterizedType()` của `input` biểu diễn type variable `T`; `getType()` là `Number.class` vì erasure dùng bound đầu tiên. `getBounds()` mô tả `Number` cùng `Comparable<T>`. Reflection đọc **khai báo**, không biết một lời gọi riêng đã suy luận `T=Integer` hay không.
+`getParameterizedType()` of `input` represents the type variable `T`; `getType()` is `Number.class` because erasure uses the first bound. `getBounds()` describes `Number` and `Comparable<T>`. Reflection reads the **declaration**, and does not know whether a specific call inferred `T=Integer`.
 
-### GenericArrayType
+### `GenericArrayType`
 
 ```java
 static <T> void load(T[] items) {}
 ```
 
-Generic type của `items` có thể là `GenericArrayType`, trong khi erased runtime type là `Object[].class`. Không ép mọi `Type` về `Class` hoặc `ParameterizedType`: cả hai kiểu cast đó đều có thể gây `ClassCastException`.
+The generic type of `items` may be `GenericArrayType`, while the erased runtime type is `Object[].class`. Do not cast every `Type` to `Class` or `ParameterizedType`: either cast can throw `ClassCastException`.
 
-## 5. @Target(PARAMETER): annotation của declaration
+## 5. `@Target(PARAMETER)`: Declaration Annotations
 
-Một annotation mô tả **tham số trong hợp đồng API**:
+An annotation describing **a parameter in an API contract**:
 
 ```java
 import java.lang.annotation.*;
@@ -151,26 +151,26 @@ import java.lang.annotation.*;
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 void register(@InputName("customer-id") String id) {}
 ```
 
-Để đọc, lấy `Parameter` tương ứng rồi gọi:
+To read it, retrieve the corresponding `Parameter` and call:
 
 ```java
 InputName info = parameter.getAnnotation(InputName.class);
 System.out.println(info.value()); // customer-id
 ```
 
-Các đoạn trên là minh họa cần cùng scope. `@InputName` chỉ có target `PARAMETER` nên không thể đặt nó trên `String` **bên trong** `List<String>`; muốn annotate một type argument, cần một annotation được phép dùng với `TYPE_USE`.
+These snippets are illustrative and belong in the same scope. `@InputName` targets only `PARAMETER`, so it cannot be placed on `String` **inside** `List<String>`; to annotate a type argument, you need an annotation permitted on `TYPE_USE`.
 
-`Parameter.getAnnotations()` trả declaration annotations mà runtime reflection có thể thấy. Nếu một annotation type là repeatable, dùng `getAnnotationsByType(MyAnnotation.class)` để không bỏ sót nhiều entries được lưu qua container.
+`Parameter.getAnnotations()` returns declaration annotations visible to runtime reflection. If an annotation type is repeatable, use `getAnnotationsByType(MyAnnotation.class)` so multiple entries stored via a container are not missed.
 
-## 6. @Target(TYPE_USE): annotation của kiểu
+## 6. `@Target(TYPE_USE)`: Type Annotations
 
-Type-use annotation có thể đặt trên nhiều node của một kiểu, kể cả phần tử generic hoặc chiều mảng:
+Type-use annotations can be placed on multiple nodes of a type, including generic elements or array dimensions:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -180,7 +180,7 @@ Type-use annotation có thể đặt trên nhiều node của một kiểu, kể
 }
 ```
 
-Các vị trí khác nhau:
+Different positions:
 
 ```java
 void inspect(
@@ -190,18 +190,18 @@ void inspect(
         String @TypeTag("array") [] tags) {}
 ```
 
-Đây là khai báo minh họa cần `List`. Bốn `@TypeTag` có ý nghĩa vị trí khác nhau:
+This is an illustrative declaration requiring `List`. The four `@TypeTag` annotations have different positional meanings:
 
-1. `top` thuộc kiểu `String` của `title`.
-2. `element` thuộc type argument `String` của `List`.
-3. `bound` thuộc `Number` trong upper bound của wildcard.
-4. `array` thuộc array level `String[]`.
+1. `top` belongs to the `String` type of `title`.
+2. `element` belongs to the `String` type argument of `List`.
+3. `bound` belongs to `Number` in the wildcard's upper bound.
+4. `array` belongs to the `String[]` array level.
 
-Đừng gọi `Parameter.getAnnotations()` rồi kết luận những type-use annotations không tồn tại. Hãy đi qua `getAnnotatedType()`. Nếu annotation chỉ target `TYPE_USE`, `parameter.getAnnotation(TypeTag.class)` trên **declaration** thường trả `null`, kể cả khi `parameter.getAnnotatedType().getAnnotation(TypeTag.class)` trả về một annotation ở top-level type.
+Do not call `Parameter.getAnnotations()` and conclude that type-use annotations do not exist. Go through `getAnnotatedType()`. If an annotation targets only `TYPE_USE`, `parameter.getAnnotation(TypeTag.class)` on the **declaration** typically returns `null`, even when `parameter.getAnnotatedType().getAnnotation(TypeTag.class)` returns an annotation on the top-level type.
 
-## 7. Đọc generic annotation bằng AnnotatedParameterizedType
+## 7. Reading Generic Annotations with `AnnotatedParameterizedType`
 
-Với `List<@TypeTag("element") String>`:
+For `List<@TypeTag("element") String>`:
 
 ```java
 AnnotatedParameterizedType listType =
@@ -214,21 +214,21 @@ TypeTag tag = elementType.getAnnotation(TypeTag.class);
 System.out.println(tag.value()); // element
 ```
 
-Đây là đoạn minh họa với `Parameter` của chữ ký phù hợp, cần imports từ `java.lang.reflect`.
+This is an illustrative snippet with a `Parameter` from a matching signature, requiring imports from `java.lang.reflect`.
 
-- `getAnnotatedType()` ở node `List` chưa chắc có annotation nào **trực tiếp**.
-- `getAnnotatedActualTypeArguments()[0]` là node `String` đã được annotate.
-- `elementType.getType()` có thể cho `String.class`, còn `getAnnotation` truy vấn annotation ở node đó.
+- `getAnnotatedType()` on the `List` node may have no **direct** annotation.
+- `getAnnotatedActualTypeArguments()[0]` is the annotated `String` node.
+- `elementType.getType()` can return `String.class`, while `getAnnotation` queries annotations on that node.
 
-**Không làm phẳng cây metadata:** `@Tag List<String>` khác `List<@Tag String>`. Framework validation có thể dùng annotation trên collection và phần tử cho hai chính sách khác nhau.
+**Do not flatten the metadata tree:** `@Tag List<String>` differs from `List<@Tag String>`. A validation framework can use annotations on the collection and on the element for two distinct policies.
 
-### Generic lồng nhau
+### Nested Generics
 
 ```java
 void update(Map<String, List<@TypeTag("inner") Integer>> values) {}
 ```
 
-Đây là minh họa cần `Map` và `List`. Đường đi:
+This is an illustration requiring `Map` and `List`. Navigation path:
 
 ```text
 Map<String, List<@TypeTag Integer>>
@@ -236,7 +236,7 @@ Map<String, List<@TypeTag Integer>>
       -> argument[0]: @TypeTag Integer
 ```
 
-Mã truy cập:
+Access code:
 
 ```java
 AnnotatedParameterizedType mapType =
@@ -248,17 +248,17 @@ TypeTag inner = listType.getAnnotatedActualTypeArguments()[0]
         .getAnnotation(TypeTag.class);
 ```
 
-Đây là đoạn minh họa; `inner.value()` là `"inner"`. Dùng interface phản chiếu có cấu trúc, không tách chuỗi `getTypeName()` bằng dấu phẩy hoặc dấu ngoặc nhọn.
+This is an illustrative snippet; `inner.value()` is `"inner"`. Use structured reflection interfaces rather than splitting `getTypeName()` strings by commas or angle brackets.
 
-## 8. Wildcard bounds và annotated arrays
+## 8. Wildcard Bounds and Annotated Arrays
 
-### Annotation trên upper bound
+### Annotation on an Upper Bound
 
 ```java
 void scores(List<? extends @TypeTag("upper") Number> values) {}
 ```
 
-Để tới node `Number`:
+To reach the `Number` node:
 
 ```java
 AnnotatedParameterizedType outer =
@@ -270,15 +270,15 @@ AnnotatedType upper = wildcard.getAnnotatedUpperBounds()[0];
 TypeTag tag = upper.getAnnotation(TypeTag.class);
 ```
 
-Đoạn minh họa này dùng `java.lang.reflect.AnnotatedWildcardType`. `tag.value()` là `"upper"`. Với `? super @TypeTag("lower") Integer`, truy cập lower bound bằng `getAnnotatedLowerBounds()`. Đừng nhầm wildcard bound với type-variable bound (`<T extends Number>`); chúng có cấu trúc reflection khác nhau.
+This illustrative snippet uses `java.lang.reflect.AnnotatedWildcardType`. `tag.value()` is `"upper"`. For `? super @TypeTag("lower") Integer`, access the lower bound with `getAnnotatedLowerBounds()`. Do not confuse wildcard bounds with type-variable bounds (`<T extends Number>`); they have different reflection structures.
 
-### Annotation trên chiều mảng
+### Annotation on an Array Dimension
 
 ```java
 void send(String @TypeTag("array") [] names) {}
 ```
 
-Để đọc:
+To read it:
 
 ```java
 AnnotatedArrayType arrayType =
@@ -286,20 +286,20 @@ AnnotatedArrayType arrayType =
 TypeTag tag = arrayType.getAnnotation(TypeTag.class);
 ```
 
-Đây là đoạn minh họa, cần `java.lang.reflect.AnnotatedArrayType`. Nếu annotation đặt trên **component String**, dùng `arrayType.getAnnotatedGenericComponentType()` rồi truy vấn annotation ở component. Với mảng nhiều chiều, cần duyệt từng cấp.
+This is an illustrative snippet requiring `java.lang.reflect.AnnotatedArrayType`. If the annotation is placed on the **`String` component**, use `arrayType.getAnnotatedGenericComponentType()` and query annotations on that component. For multi-dimensional arrays, traverse each level.
 
-`AnnotatedArrayType` khác `GenericArrayType`: loại thứ nhất cho biết annotation trên cây array type; loại thứ hai thuộc hệ `Type` và mô tả generic component.
+`AnnotatedArrayType` differs from `GenericArrayType`: the first represents annotations on an array type tree; the second belongs to the `Type` hierarchy and describes a generic component.
 
-## 9. Đọc annotated bounds của type variable
+## 9. Reading Annotated Bounds of a Type Variable
 
-Ví dụ generic method:
+Generic method example:
 
 ```java
 static <T extends @TypeTag("numeric") Number & Comparable<T>>
 void evaluate(T input) {}
 ```
 
-`@TypeTag("numeric")` nằm trên **bound Number**. Để đọc:
+`@TypeTag("numeric")` is on the **`Number` bound**. To read it:
 
 ```java
 TypeVariable<?> variable = (TypeVariable<?>)
@@ -308,59 +308,59 @@ AnnotatedType bound = variable.getAnnotatedBounds()[0];
 TypeTag tag = bound.getAnnotation(TypeTag.class);
 ```
 
-Đây là đoạn minh họa. `tag.value()` là `"numeric"`. `getType()` của `input` là `Number.class` sau erasure; `getParameterizedType()` vẫn là `TypeVariable` tên `T`.
+This is an illustrative snippet. `tag.value()` is `"numeric"`. `getType()` of `input` is `Number.class` after erasure; `getParameterizedType()` remains the `TypeVariable` named `T`.
 
-Với bound `Comparable<T>`, `getAnnotatedBounds()[1]` là một node kiểu được tham số hóa, có thể duyệt tiếp các actual type arguments nếu cần. Một type variable có thể có bound đệ quy như `T extends Comparable<T>`; trình duyệt metadata tổng quát nên ghi nhớ node đã xem hoặc giới hạn độ sâu để tránh đi vòng.
+For the `Comparable<T>` bound, `getAnnotatedBounds()[1]` is a parameterized type node whose actual type arguments can be traversed further if needed. A type variable can have recursive bounds such as `T extends Comparable<T>`; general-purpose metadata crawlers should track visited nodes or limit recursion depth to avoid infinite loops.
 
-## 10. Retention: vì sao annotation không xuất hiện?
+## 10. Retention: Why Do Annotations Fail to Appear?
 
-| Retention policy | Có trong source | Có trong class file | Core reflection đọc? |
+| Retention policy | Present in source | Present in class file | Readable by core reflection? |
 | --- | --- | --- | --- |
-| `SOURCE` | Có | Không | Không |
-| `CLASS` | Có | Có | Không |
-| `RUNTIME` | Có | Có | Có, khi API hỗ trợ vị trí |
+| `SOURCE` | Yes | No | No |
+| `CLASS` | Yes | Yes | No |
+| `RUNTIME` | Yes | Yes | Yes, where the API supports the location |
 
-Nếu **không có `@Retention`**, annotation mặc định là `RetentionPolicy.CLASS`. Vì vậy, một annotation `@Target(TYPE_USE)` đơn thuần chưa đủ để đọc bằng `getAnnotatedType().getAnnotation(...)` ở runtime.
+If **`@Retention` is omitted**, an annotation defaults to `RetentionPolicy.CLASS`. Thus, `@Target(TYPE_USE)` alone is insufficient to read the annotation via `getAnnotatedType().getAnnotation(...)` at runtime.
 
-`SOURCE` vẫn có thể được xử lý trong lúc compile bằng annotation processor/source analyzer. `CLASS` có thể được công cụ bytecode đọc từ `.class`. `RUNTIME` cho phép Java core reflection truy vấn những vị trí hỗ trợ; nhưng **không tự thực hiện validation** hoặc cho phép reflection đọc mọi local-variable annotation trong body method.
+`SOURCE` can still be processed at compile time by annotation processors or source analyzers. `CLASS` can be read from `.class` files by bytecode tools. `RUNTIME` allows Java core reflection to query supported locations; however, it **does not automatically perform validation** or allow reflection to read arbitrary local-variable annotations inside method bodies.
 
-Ví dụ Java SE không tự biến `@NonNull` do người dùng đặt thành kiểm tra cấm null. Muốn có hiệu lực, cần checker/framework hoặc code validation được cấu hình rõ.
+For example, Java SE does not automatically turn a user-defined `@NonNull` into a null-forbidding check. To enforce it, you need an explicitly configured checker, framework, or validation code.
 
-## 11. Tên tham số và javac -parameters
+## 11. Parameter Names and `javac -parameters`
 
-Tên source `customerId` chỉ được phản chiếu ổn định khi compiler lưu metadata tham số phù hợp. Dùng:
+The source name `customerId` is only reliably reflected when the compiler stores the appropriate parameter metadata. Use:
 
 ```bash
 javac -parameters ParameterMetadataDemo.java
 ```
 
-`Parameter.isNamePresent()` cho biết tên thật có được ghi hay không; nếu thiếu, `getName()` có thể trả tên tổng hợp như `arg0`. Đừng dùng `arg0` làm khóa JSON/HTTP hoặc phụ thuộc tên tham số khi chưa kiểm tra build.
+`Parameter.isNamePresent()` reports whether the real name was recorded; if missing, `getName()` may return a synthesized name such as `arg0`. Never use `arg0` as a JSON/HTTP key or rely on parameter names without verifying the build.
 
-`-parameters` **không** điều khiển generic type erasure hay retention của annotations. Tương tự, `javac -g` dành cho debugging information, không thay thế trực tiếp hợp đồng `-parameters` đối với `java.lang.reflect.Parameter`.
+`-parameters` **does not** control generic type erasure or annotation retention. Likewise, `javac -g` is for debugging information and does not directly replace the `-parameters` contract for `java.lang.reflect.Parameter`.
 
-Một framework cần tên logic ổn định có thể ưu tiên explicit annotation `@InputName("customer-id")`, rồi chỉ fallback sang source parameter name nếu `isNamePresent()` là `true`.
+A framework needing stable logical names can prefer an explicit annotation `@InputName("customer-id")` and fall back to the source parameter name only when `isNamePresent()` is `true`.
 
-### Tham số do compiler tạo
+### Compiler-Generated Parameters
 
-`Parameter` cung cấp `isImplicit()`, `isSynthetic()`, `isVarArgs()` và `getModifiers()`. Một số constructors của inner classes hoặc mã compiler-generated có tham số không tương ứng đơn giản với source parameters mà người lập trình nhìn thấy. Đừng luôn giả định index 0 là tham số nghiệp vụ đầu tiên trong mọi constructor.
+`Parameter` provides `isImplicit()`, `isSynthetic()`, `isVarArgs()`, and `getModifiers()`. Some constructors of inner classes or compiler-generated code contain parameters that do not map cleanly to the source parameters a programmer sees. Do not always assume index `0` is the first business parameter in every constructor.
 
-## 12. Method overrides không tự kế thừa parameter annotations
+## 12. Method Overrides Do Not Automatically Inherit Parameter Annotations
 
-Ví dụ method cha có `@InputName` trên một parameter nhưng class con override method mà không đặt lại annotation. Java không có cơ chế mặc định tự truyền parameter annotation của method cha sang parameter của override.
+Suppose a parent method has `@InputName` on a parameter, and a subclass overrides the method without repeating the annotation. Java has no default mechanism that automatically propagates a parent method's parameter annotations to the overriding method's parameters.
 
-Đối với framework cần inheritance của metadata, hãy định nghĩa chính sách tường minh: ưu tiên declaration tại subclass hay tìm từ superclass/interfaces, cách gộp nhiều annotation, xử lý conflicts. Không nhầm `@Inherited` với khả năng parameter annotations tự đi qua method override; `@Inherited` chủ yếu liên quan annotation trên class.
+For frameworks requiring metadata inheritance, define an explicit policy: whether to prefer declarations on the subclass or look up superclasses/interfaces, how to merge multiple annotations, and how to handle conflicts. Do not confuse `@Inherited` with automatic propagation of parameter annotations across method overrides; `@Inherited` primarily applies to class-level annotations.
 
-## 13. Chương trình Java 17+ hoàn chỉnh
+## 13. Complete Java 17+ Program
 
-Chương trình này tự khai báo annotations và methods, rồi đọc các vị trí:
+This program declares annotations and methods, then inspects these locations:
 
-- `@ParamLabel` trên parameter declaration;
-- `@TypeTag` trên generic argument, wildcard upper bound, array level và top-level parameter type;
-- `@ClassOnly` có retention `CLASS`;
-- tên tham số lưu bởi `-parameters`;
-- generic method `T extends Number & Comparable<T>` cùng annotated bound.
+- `@ParamLabel` on a parameter declaration;
+- `@TypeTag` on a generic argument, wildcard upper bound, array level, and top-level parameter type;
+- `@ClassOnly` with `CLASS` retention;
+- parameter name saved by `-parameters`;
+- generic method `T extends Number & Comparable<T>` with an annotated bound.
 
-Lưu thành **ParameterMetadataDemo.java**:
+Save as **`ParameterMetadataDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -469,14 +469,14 @@ public class ParameterMetadataDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -parameters ParameterMetadataDemo.java
 java ParameterMetadataDemo
 ```
 
-**Stdout khi thực hiện đúng lệnh trên:**
+**Stdout when running the exact command above:**
 
 ```text
 count=5
@@ -496,11 +496,11 @@ variableErasure=Number
 variableBound=numeric
 ```
 
-Giải thích: `List.class` là erasure, nhưng `getParameterizedType()` vẫn giữ `List<String>`. `@ParamLabel` trên declaration được lấy bằng `Parameter.getAnnotation`; các `@TypeTag` nằm ở những node khác nhau của cây `AnnotatedType`. Annotation retention `CLASS` không có trong Java core reflection. Với method generic, `getParameterizedType()` trả `TypeVariable` tên `T`, còn `getType()` là erasure `Number.class`. Hai dòng về `name` dựa vào cờ `-parameters`; nếu bỏ cờ, kết quả không được bảo đảm giống như trên.
+Explanation: `List.class` is erasure, yet `getParameterizedType()` preserves `List<String>`. `@ParamLabel` on the declaration is retrieved with `Parameter.getAnnotation`; the `@TypeTag` annotations reside on different nodes of the `AnnotatedType` tree. Annotations with `CLASS` retention do not appear in Java core reflection. For the generic method, `getParameterizedType()` returns the `TypeVariable` named `T`, while `getType()` is the erasure `Number.class`. The two lines regarding `name` depend on the `-parameters` flag; omitting the flag does not guarantee the same output.
 
-## 14. Thiết kế bộ đọc metadata tổng quát
+## 14. Designing a General Metadata Reader
 
-Khi không biết trước kiểu tham số, nên có một tầng traversal thay vì ép kiểu cố định:
+When parameter types are unknown beforehand, build a traversal layer rather than hard-coded casts:
 
 ```java
 static String kind(java.lang.reflect.Type type) {
@@ -517,77 +517,77 @@ static String kind(java.lang.reflect.Type type) {
 }
 ```
 
-Đây là **phương thức minh họa**. Đối với metadata annotation, viết nhánh riêng cho `AnnotatedParameterizedType`, `AnnotatedWildcardType`, `AnnotatedArrayType` và `AnnotatedTypeVariable`; đi qua các children thay vì đếm annotations trên node cha. Cần bảo vệ khỏi recursive bounds như `T extends Comparable<T>`.
+This is an **illustrative method**. For annotation metadata, write dedicated branches for `AnnotatedParameterizedType`, `AnnotatedWildcardType`, `AnnotatedArrayType`, and `AnnotatedTypeVariable`; traverse children rather than only counting annotations on the parent node. Protect against recursive bounds such as `T extends Comparable<T>`.
 
-Trong schema framework, nên tách thành ba tầng: **khai báo metadata** (reflection), **giải nghĩa domain** (quy tắc và lỗi), và **thực thi** (validation hoặc mapping). Annotation không tự thực thi chính sách chỉ vì có tên `NotNull` hoặc `Range`.
+In a schema framework, separate three layers: **metadata extraction** (reflection), **domain interpretation** (rules and errors), and **enforcement** (validation or mapping). An annotation does not enforce policies simply by being named `NotNull` or `Range`.
 
-### Generic signature có thể lỗi ở class từ bên ngoài
+### Generic Signatures Can Fail on External Classes
 
-Khi làm việc với class files không đồng nhất, reflection của chữ ký generic có thể gặp `GenericSignatureFormatError`, `TypeNotPresentException` hoặc `MalformedParameterizedTypeException` nếu metadata không hợp lệ hoặc type thiếu. Công cụ nên báo lỗi đúng ngữ cảnh method, parameter index và chữ ký gốc, thay vì coi mọi lỗi là dữ liệu ứng dụng sai.
+When working with heterogeneous class files, reflecting generic signatures can throw `GenericSignatureFormatError`, `TypeNotPresentException`, or `MalformedParameterizedTypeException` if metadata is invalid or a type is missing. Tools should report errors with method, parameter index, and original signature context rather than treating every error as invalid application data.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Nhận định/cách làm | Vấn đề | Cách sửa |
+| Assumption / Practice | Problem | Fix |
 | --- | --- | --- |
-| `getType()` cho ra `List<String>` | Chỉ trả raw/erased `List` | `getParameterizedType()` |
-| Cast mọi `Type` thành `Class` | TypeVariable, wildcard, generic array không phải Class | Kiểm tra `instanceof` |
-| `getAnnotations()` tìm được `List<@Tag String>` | Annotation ở type argument, không ở declaration | Duyệt `getAnnotatedType()` |
-| Không dùng `@Retention` mà muốn reflect | Mặc định `CLASS` | Chọn `RUNTIME` khi cần |
-| `-parameters` tự giữ annotation runtime | Tên và retention là hai cơ chế khác nhau | Cấu hình từng cơ chế |
-| `-g` giống `-parameters` | Debug info không bảo đảm `Parameter.getName` | Dùng `-parameters` |
-| Lấy overload theo index từ `getDeclaredMethods()` | Thứ tự không được bảo đảm | Chọn name + erased signature |
-| Runtime biết generic `T` của mọi lời gọi | Erasure không lưu mỗi type argument invocation | Đọc bounds và hợp đồng khai báo |
-| Annotation trên method cha tự đến parameter override | Không có inheritance mặc định như vậy | Chính sách hierarchy tường minh |
-| `TYPE_USE` annotation chỉ có ở node cha | Metadata có thể nằm trong generic, wildcard, array | Duyệt từng level |
-| Annotation `RUNTIME` tự kiểm tra hợp lệ | Annotation chỉ là metadata | Dùng checker/validator riêng |
+| `getType()` gives `List<String>` | Only returns raw/erased `List` | `getParameterizedType()` |
+| Casting every `Type` to `Class` | `TypeVariable`, wildcard, and generic array are not `Class` | Check `instanceof` |
+| `getAnnotations()` finds `List<@Tag String>` | Annotation is on the type argument, not the declaration | Traverse `getAnnotatedType()` |
+| Omitting `@Retention` and expecting reflection | Defaults to `CLASS` | Specify `RUNTIME` when needed |
+| `-parameters` preserves runtime annotations | Names and retention are two separate mechanisms | Configure each mechanism |
+| `-g` is the same as `-parameters` | Debug info does not guarantee `Parameter.getName` | Use `-parameters` |
+| Picking overloads by index from `getDeclaredMethods()` | Ordering is not guaranteed | Select by name + erased signature |
+| Runtime knows generic `T` for every call | Erasure does not retain per-invocation type arguments | Inspect bounds and declaration contracts |
+| Annotations on a parent method automatically apply to overrides | No such default inheritance exists | Define an explicit hierarchy policy |
+| `TYPE_USE` annotations only sit on the root node | Metadata can live inside generics, wildcards, arrays | Traverse every level |
+| `RUNTIME` annotations self-validate | Annotations are only metadata | Use a dedicated checker/validator |
 
-## 16. Checklist khi dùng trong framework
+## 16. Framework Implementation Checklist
 
-1. Đã tìm đúng `Executable` và overload bằng erased signature chưa?
-2. `getParameterCount()` có bao gồm tham số implicit/synthetic cần xử lý không?
-3. Có cần tên tham số thật? Nếu có, build bật `-parameters` và `isNamePresent()` đúng không?
-4. `Type` hiện tại là `Class`, `ParameterizedType`, `TypeVariable`, `WildcardType` hay `GenericArrayType`?
-5. Có duyệt đủ type arguments của generic lồng nhau không?
-6. Đã phân biệt `PARAMETER` declaration annotation với `TYPE_USE` annotation chưa?
-7. Với `AnnotatedType`, annotation gắn ở top-level, element, wildcard bound hay array level?
-8. Retention có là `RUNTIME` nếu công cụ đọc qua reflection không?
-9. Có xử lý multiple bounds và recursion của type variable không?
-10. Framework có định nghĩa rõ ý nghĩa/validation của annotation và cách báo lỗi không?
-11. Có test cùng một phương thức khi bật và tắt `-parameters`?
-12. Có test metadata generic, wildcard, array và một annotation `CLASS` không hiện qua reflection không?
+1. Have you resolved the exact `Executable` and overload using its erased signature?
+2. Does `getParameterCount()` include implicit/synthetic parameters that need handling?
+3. Are real parameter names required? If so, is the build using `-parameters` and is `isNamePresent()` true?
+4. Is the current `Type` a `Class`, `ParameterizedType`, `TypeVariable`, `WildcardType`, or `GenericArrayType`?
+5. Are you traversing all nested generic type arguments?
+6. Have you distinguished `PARAMETER` declaration annotations from `TYPE_USE` annotations?
+7. With `AnnotatedType`, is the annotation on the top-level type, an element, a wildcard bound, or an array level?
+8. Is the retention `RUNTIME` if the tool reads via reflection?
+9. Are multiple bounds and recursive type variables handled?
+10. Does the framework clearly define annotation semantics/validation and error reporting?
+11. Have you tested the same method with `-parameters` enabled and disabled?
+12. Have you tested generic, wildcard, and array metadata, plus a `CLASS`-retained annotation invisible to reflection?
 
-## 17. Bài tập và đáp án định hướng
+## 17. Exercises and Guided Answers
 
-**Bài 1.** Tham số `Map<String,Integer>`: `getType()` và `getParameterizedType()` khác gì? **Đáp án:** `Map.class` so với `ParameterizedType` có hai type arguments.
+**Exercise 1.** Parameter `Map<String,Integer>`: how do `getType()` and `getParameterizedType()` differ? **Answer:** `Map.class` versus a `ParameterizedType` with two type arguments.
 
-**Bài 2.** Với `List<@TypeTag String>`, API nào lấy annotation trên `String`? **Đáp án:** `getAnnotatedType()` → `AnnotatedParameterizedType` → argument index 0 → `getAnnotation`.
+**Exercise 2.** For `List<@TypeTag String>`, which API retrieves the annotation on `String`? **Answer:** `getAnnotatedType()` → `AnnotatedParameterizedType` → argument index 0 → `getAnnotation`.
 
-**Bài 3.** Với `List<? extends @TypeTag Number>`, annotation nằm trên wildcard hay upper bound? **Đáp án:** trên `Number` trong upper bound; dùng `getAnnotatedUpperBounds()`.
+**Exercise 3.** For `List<? extends @TypeTag Number>`, is the annotation on the wildcard or the upper bound? **Answer:** on `Number` in the upper bound; use `getAnnotatedUpperBounds()`.
 
-**Bài 4.** Với `String @TypeTag []` và `@TypeTag String[]`, đường truy vấn có giống nhau không? **Đáp án:** không; xem array level và component level trong `AnnotatedArrayType`.
+**Exercise 4.** For `String @TypeTag []` and `@TypeTag String[]`, is the query path the same? **Answer:** no; examine the array level vs. component level in `AnnotatedArrayType`.
 
-**Bài 5.** Với `<T extends Number & Comparable<T>> void use(T value)`, `getType()` là gì? **Đáp án:** `Number.class` do erasure của bound đầu tiên, trong khi generic view vẫn là `TypeVariable` `T`.
+**Exercise 5.** For `<T extends Number & Comparable<T>> void use(T value)`, what is `getType()`? **Answer:** `Number.class` due to erasure of the first bound, while the generic view remains `TypeVariable` `T`.
 
-**Bài 6.** Nếu `getName()` in `arg0`, có nên dùng nó làm tên JSON field không? **Đáp án:** không; kiểm tra `isNamePresent()` hoặc khai báo metadata tên logic rõ ràng.
+**Exercise 6.** If `getName()` prints `arg0`, should it be used as a JSON field name? **Answer:** no; check `isNamePresent()` or declare explicit logical name metadata.
 
-**Bài 7.** Vì sao annotation `@Retention(CLASS)` có thể xuất hiện trong class file nhưng `getAnnotation` trả `null`? **Đáp án:** core reflection chỉ truy xuất annotation retention `RUNTIME` tại các vị trí hỗ trợ.
+**Exercise 7.** Why can an `@Retention(CLASS)` annotation appear in the class file while `getAnnotation` returns `null`? **Answer:** core reflection only exposes annotations with `RUNTIME` retention at supported locations.
 
-**Bài 8.** Có thể khai báo hai overload `accept(List<String>)` và `accept(List<Integer>)` không? **Đáp án:** không, erasure khiến cả hai signature đều dùng `List`.
+**Exercise 8.** Can you declare two overloads `accept(List<String>)` and `accept(List<Integer>)`? **Answer:** no; erasure makes both signatures use `List`.
 
-**Bài 9.** Một tool duyệt `T extends Comparable<T>` đệ quy không có visited set có thể gặp gì? **Đáp án:** lặp lại cấu trúc bound; cần theo dõi node hoặc giới hạn độ sâu.
+**Exercise 9.** What can a tool traversing `T extends Comparable<T>` recursively without a visited set run into? **Answer:** repeating bound structure; track visited nodes or cap recursion depth.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Bốn khái niệm phải được giữ tách biệt:
+Four concepts must be kept distinct:
 
-- **Erasure:** `Parameter.getType()` trả `Class` runtime.
-- **Generic declaration:** `Parameter.getParameterizedType()` trả cây `Type`.
-- **Parameter declaration annotations:** `Parameter.getAnnotation(...)` đọc annotation của tham số.
-- **Type-use annotations:** `Parameter.getAnnotatedType()` và các subtype của `AnnotatedType` đọc annotation trên kiểu, generic argument, wildcard bound và array level.
+- **Erasure:** `Parameter.getType()` returns the runtime `Class`.
+- **Generic declaration:** `Parameter.getParameterizedType()` returns a `Type` tree.
+- **Parameter declaration annotations:** `Parameter.getAnnotation(...)` reads annotations on the parameter itself.
+- **Type-use annotations:** `Parameter.getAnnotatedType()` and `AnnotatedType` subtypes read annotations on types, generic arguments, wildcard bounds, and array levels.
 
-Tất cả là **metadata của khai báo**, không tự nói chính xác phần tử runtime của một collection có nguồn gốc không an toàn hay tự thực thi validation. Khi xây công cụ tổng quát, luôn kiểm tra loại node trước khi cast, giữ đúng vị trí annotation và viết test với các chữ ký phức tạp.
+All of these are **declaration metadata**; they neither guarantee the exact runtime elements of an unchecked collection nor automatically enforce validation. When building general-purpose tools, always verify node types before casting, target the exact annotation location, and write tests with complex signatures.
 
-### Tham khảo API và đặc tả
+### API and Specification References
 
 - [Java SE 25: Parameter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Parameter.html)
 - [Java SE 25: Executable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Executable.html)
@@ -595,5 +595,5 @@ Tất cả là **metadata của khai báo**, không tự nói chính xác phần
 - [Java SE 25: AnnotatedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html)
 - [Java SE 25: AnnotatedParameterizedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html)
 - [Java SE 25: AnnotatedWildcardType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedWildcardType.html)
-- [JLS `4.6: Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6)
-- [JLS `9.7.4: Annotation locations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.4)
+- [JLS `4.6`: Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6)
+- [JLS `9.7.4`: Annotation locations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.4)

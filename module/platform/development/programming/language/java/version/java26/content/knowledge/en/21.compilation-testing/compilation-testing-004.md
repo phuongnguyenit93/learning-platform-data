@@ -1,47 +1,47 @@
-# Kiểm thử hợp đồng API và các trường hợp lỗi
+# API Contract Testing and Error Cases
 
-Kiểm thử hợp đồng API xác nhận một API thực hiện đúng những gì tài liệu công bố cho người gọi: đầu vào nào hợp lệ, kết quả nào được trả về, trạng thái nào được thay đổi và lỗi nào xuất hiện khi yêu cầu không hợp lệ. Hợp đồng cần ổn định ở ranh giới công khai, dù implementation bên trong được thay bằng bộ nhớ, database, HTTP adapter hoặc một phiên bản mới.
+API contract testing verifies that an API fulfills what its documentation promises to callers: which inputs are valid, what outputs are returned, what state changes occur, and which errors are produced when requests are invalid. The contract must remain stable at the public boundary, even if the internal implementation is swapped between in-memory storage, a database, an HTTP adapter, or a newer version.
 
-Một bộ kiểm thử tốt phải kiểm tra cả đường thành công lẫn đường lỗi. Đặc biệt, khi thao tác thất bại, API phải giữ đúng các bất biến đã cam kết: không ghi dữ liệu dở dang, không tạo side effect ngoài dự kiến, trả đúng loại lỗi hoặc mã lỗi và không làm lộ chi tiết nội bộ.
+A good test suite must cover both success paths and failure paths. In particular, when an operation fails, the API must uphold its promised invariants: no partial data writes, no unintended side effects, the documented error type or error code returned, and no internal details leaked.
 
-Bài học dùng Java 26 cùng JUnit Jupiter 6.1.3 để minh họa. JUnit là thư viện kiểm thử ổn định, không phải preview feature của Java. Các ví dụ tập trung vào hành vi quan sát được, kiểm thử tham số, tái sử dụng contract suite và cách xác minh lỗi ở API Java hoặc HTTP.
+This lesson uses Java 26 with JUnit Jupiter 6.1.3 for illustration. JUnit is a stable testing library, not a Java preview feature. The examples focus on observable behavior, parameterized testing, reusable contract suites, and verifying errors in Java or HTTP APIs.
 
-## 1. Hợp đồng API gồm những gì?
+## 1. What Does an API Contract Consist Of?
 
-Một API contract là tập quy tắc mà caller có thể dựa vào khi tích hợp. Hợp đồng thường có các phần sau:
+An API contract is the set of rules callers can rely on when integrating. A contract typically includes the following parts:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Input contract | Tham số nào bắt buộc, giới hạn và định dạng ra sao? | amount phải lớn hơn 0; accountId không được null |
-| Output contract | Kết quả có cấu trúc và ý nghĩa gì? | transfer thành công trả receipt có mã giao dịch |
-| Preconditions | Điều kiện nào phải đúng trước khi gọi? | Hai tài khoản tồn tại và khác nhau |
-| Postconditions | Điều gì phải đúng sau khi gọi thành công? | Số dư nguồn giảm đúng amount, đích tăng đúng amount |
-| Invariants | Điều gì luôn phải đúng trước và sau thao tác? | Tổng số dư không đổi khi chuyển tiền nội bộ |
-| Error contract | Khi thất bại, loại lỗi và mã lỗi nào được công bố? | insufficient_funds, account_not_found |
-| Side-effect contract | API được phép thay đổi những gì? | Không tạo giao dịch nếu validation thất bại |
-| Compatibility contract | Caller cũ có tiếp tục hoạt động không? | Không đổi tên field JSON hoặc xóa method public |
+| Input contract | Which parameters are required, and what are their constraints and formats? | `amount` must be greater than 0; `accountId` must not be `null` |
+| Output contract | What structure and meaning does the result have? | A successful transfer returns a receipt with a transaction ID |
+| Preconditions | What must be true before calling? | Both accounts exist and are distinct |
+| Postconditions | What must be true after a successful call? | Source balance decreases by `amount`, target balance increases by `amount` |
+| Invariants | What must always remain true before and after the operation? | Total balance remains unchanged during an internal transfer |
+| Error contract | On failure, what error types and error codes are published? | `insufficient_funds`, `account_not_found` |
+| Side-effect contract | What is the API allowed to mutate? | Do not create a transaction if validation fails |
+| Compatibility contract | Do existing callers continue to work? | Do not rename JSON fields or remove public methods |
 
-Không cần biến mọi chi tiết implementation thành hợp đồng. Tên biến private, thứ tự gọi repository nội bộ hoặc cấu trúc class không công khai thường không phải điều caller được quyền dựa vào.
+You should not turn every implementation detail into part of the contract. Private variable names, internal repository call ordering, or non-public class structures are generally not things callers are entitled to depend on.
 
-Một contract test nên thất bại khi API phá vỡ hành vi đã công bố, và vẫn pass khi implementation được tối ưu hoặc tái cấu trúc mà hành vi không đổi.
+A contract test should fail when the API breaks published behavior, and continue to pass when the implementation is optimized or refactored without changing behavior.
 
-## 2. Phân biệt unit test, contract test và integration test
+## 2. Distinguishing Unit Tests, Contract Tests, and Integration Tests
 
-Ba loại kiểm thử bổ trợ nhau:
+These three test types complement each other:
 
-| Loại test | Phạm vi | Mục tiêu |
+| Test Type | Scope | Goal |
 |---|---|---|
-| Unit test | Một class hoặc một hàm | Kiểm tra logic nhỏ với fixture kiểm soát |
-| API contract test | Ranh giới public của interface hoặc endpoint | Kiểm tra hành vi mà mọi caller/implementation phải tuân thủ |
-| Integration test | Nhiều thành phần thật cùng hoạt động | Kiểm tra wiring, database, transaction, serialization, network và cấu hình |
+| Unit test | A single class or function | Verify small units of logic with controlled fixtures |
+| API contract test | Public boundary of an interface or endpoint | Verify behavior that every caller/implementation must obey |
+| Integration test | Multiple real components working together | Verify wiring, database, transactions, serialization, network, and configuration |
 
-Ví dụ, một implementation AccountLedger có thể dùng in-memory map, còn implementation khác dùng JDBC. Unit test riêng có thể kiểm tra cách từng class xử lý dữ liệu. Contract suite dùng chung xác nhận cả hai đều chuyển tiền chính xác, từ chối số tiền không hợp lệ và không làm thay đổi số dư khi giao dịch bị từ chối. Integration test với database thật kiểm tra transaction và constraint của hệ quản trị cơ sở dữ liệu.
+For example, one `AccountLedger` implementation might use an in-memory map while another uses JDBC. Dedicated unit tests can verify how each class processes data internally. A shared contract suite verifies that both transfer money accurately, reject invalid amounts, and leave balances untouched when a transfer is rejected. Integration tests against a real database verify database transactions and constraints.
 
-Đừng gọi một test là contract test chỉ vì nó kiểm tra một method public. Điểm cốt lõi là test xác nhận quy tắc chung mà caller hoặc nhiều implementation phải tuân thủ.
+Do not call a test a contract test merely because it calls a public method. The defining point is that the test verifies shared rules that callers or multiple implementations must satisfy.
 
-## 3. Viết hợp đồng trước khi viết test
+## 3. Write the Contract Before Writing Tests
 
-Hãy ghi rõ input, output, lỗi và side effect trước khi tạo test case. Ví dụ API chuyển tiền:
+Specify inputs, outputs, errors, and side effects clearly before writing test cases. Example transfer API:
 
 ~~~java
 public interface AccountLedger {
@@ -51,45 +51,45 @@ public interface AccountLedger {
 }
 ~~~
 
-Một hợp đồng mẫu cho transfer:
+A sample contract for `transfer`:
 
-| Điều kiện | Kết quả được cam kết |
+| Condition | Promised Outcome |
 |---|---|
-| sourceId hoặc targetId là null | Ném InvalidTransferException với code invalid_account |
-| Hai ID giống nhau | Ném InvalidTransferException với code same_account |
-| amount là null, bằng 0 hoặc âm | Ném InvalidTransferException với code invalid_amount |
-| Tài khoản không tồn tại | Ném AccountNotFoundException |
-| Số dư nguồn không đủ | Ném InsufficientFundsException |
-| Transfer thành công | Số dư nguồn giảm amount, đích tăng amount |
-| Bất kỳ lỗi từ chối nào | Không thay đổi số dư của cả hai tài khoản |
-| Transfer thành công | Tổng số dư của hai tài khoản được giữ nguyên |
+| `sourceId` or `targetId` is `null` | Throws `InvalidTransferException` with code `invalid_account` |
+| Both IDs are equal | Throws `InvalidTransferException` with code `same_account` |
+| `amount` is `null`, zero, or negative | Throws `InvalidTransferException` with code `invalid_amount` |
+| Account does not exist | Throws `AccountNotFoundException` |
+| Insufficient source balance | Throws `InsufficientFundsException` |
+| Transfer succeeds | Source balance decreases by `amount`, target increases by `amount` |
+| Any rejection error | Neither account's balance changes |
+| Transfer succeeds | Sum of the two account balances is preserved |
 
-Đây là chính sách ví dụ của API. Trong hệ thống thực tế, nhóm phát triển cần thống nhất các quy tắc này trong tài liệu API, mã lỗi, schema và thỏa thuận với caller.
+This is an example API policy. In real systems, the development team must agree on these rules in API documentation, error codes, schemas, and caller agreements.
 
-Hãy quyết định rõ những chi tiết sau:
+Decide these details explicitly:
 
-- API có chấp nhận null không? Nếu không, lỗi là NullPointerException hay lỗi miền nghiệp vụ?
-- API có phân biệt lỗi đầu vào với lỗi trạng thái nghiệp vụ không?
-- Exception nào là public contract và exception nào chỉ là chi tiết nội bộ?
-- Khi lỗi xảy ra, dữ liệu đã ghi trước đó có được rollback không?
-- Retry cùng một yêu cầu có thể tạo side effect lặp lại không?
-- Thứ tự kết quả, cách phân trang và quy tắc so sánh có ổn định không?
+- Does the API accept `null`? If not, is the error a `NullPointerException` or a domain exception?
+- Does the API distinguish input validation errors from business state errors?
+- Which exceptions are part of the public contract and which are internal details?
+- When an error occurs, are earlier writes rolled back?
+- Can retrying the same request produce duplicate side effects?
+- Are result ordering, pagination, and comparison rules deterministic?
 
-Không để test tự định nghĩa một hợp đồng khác với tài liệu API. Nếu test và tài liệu mâu thuẫn, hãy xác định đâu là hành vi được công bố và cập nhật bên còn lại có chủ đích.
+Do not let tests invent a contract different from the API documentation. If tests and documentation conflict, determine which reflects the published behavior and deliberately update the other.
 
-## 4. Kiểm tra kết quả thành công và các invariant
+## 4. Verifying Success Outcomes and Invariants
 
-Test thành công cần xác minh kết quả cuối cùng, không chỉ xác nhận method không ném exception.
+Success tests must verify final outcomes, not merely check that the method throws no exception.
 
-Với transfer, các assertion cần bao phủ:
+For `transfer`, assertions should cover:
 
-1. Số dư nguồn giảm đúng số tiền.
-2. Số dư đích tăng đúng số tiền.
-3. Tổng số dư không đổi.
-4. Không có tài khoản thứ ba bị thay đổi.
-5. Nếu API trả receipt, receipt có định danh và dữ liệu đúng hợp đồng.
+1. The source balance decreased by the exact amount.
+2. The target balance increased by the exact amount.
+3. The total balance is unchanged.
+4. No third account was modified.
+5. If the API returns a receipt, the receipt has the identifier and data promised by the contract.
 
-Ví dụ dùng JUnit:
+JUnit example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -134,25 +134,25 @@ abstract class AccountLedgerTest {
 }
 ~~~
 
-Trong ví dụ này, createLedger và openAccount là điểm nối fixture để minh họa. Test thực tế cần thay chúng bằng fixture của implementation đang kiểm tra.
+In this example, `createLedger` and `openAccount` act as fixture hooks for illustration. Real tests should implement them with the fixture of the implementation under test.
 
-Dùng BigDecimal.compareTo khi hợp đồng chỉ quan tâm giá trị tiền. BigDecimal.equals còn so sánh scale, vì vậy 30.0 và 30.00 không bằng nhau theo equals dù chúng biểu diễn cùng giá trị số. Nếu scale là một phần của hợp đồng dữ liệu, hãy kiểm tra scale riêng.
+Use `BigDecimal.compareTo` when the contract cares only about monetary value. `BigDecimal.equals` also compares scale, so `30.0` and `30.00` are not equal under `equals` even though they represent the same numeric value. If scale is part of the data contract, assert scale separately.
 
-assertAll giúp chạy tất cả assertion trong nhóm và báo nhiều sai lệch cùng lúc. Dùng nó cho các hậu điều kiện độc lập; không gom những assertion phụ thuộc vào một giá trị chưa được kiểm tra an toàn.
+`assertAll` executes every assertion in the group and reports multiple failures at once. Use it for independent postconditions; do not group assertions that depend on a value not yet safely checked.
 
-## 5. Kiểm tra exception đúng hợp đồng
+## 5. Verifying Exceptions Against the Contract
 
-Một test lỗi không nên chỉ xác nhận “có exception”. Hãy xác minh:
+An error test should not stop at "an exception was thrown." Verify:
 
-- Loại exception được công bố.
-- Mã lỗi ổn định nếu API có mã lỗi.
-- Trạng thái dữ liệu sau lỗi.
-- Không có side effect ngoài hợp đồng.
-- Thông tin lỗi không tiết lộ secret, SQL, stack trace hoặc chi tiết nội bộ.
+- The published exception type.
+- A stable error code, if the API exposes error codes.
+- Data state after the failure.
+- No out-of-contract side effects.
+- Error details do not leak secrets, SQL, stack traces, or internal details.
 
-Ví dụ:
+Example:
 
-Giả sử test fixture đã tạo ledger cùng hai tài khoản có số dư ban đầu; đoạn dưới đây tập trung vào phần gọi API và kiểm tra hợp đồng lỗi.
+Assume the test fixture has created a ledger with two accounts carrying initial balances; the snippet below focuses on invoking the API and verifying the error contract.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -183,23 +183,23 @@ void insufficientFundsDoesNotChangeEitherBalance() {
 }
 ~~~
 
-assertThrows trả về exception để kiểm tra thêm mã lỗi hoặc thuộc tính public. Nó chấp nhận exception thuộc lớp chỉ định hoặc lớp con. Nếu hợp đồng bắt buộc chính xác một loại exception và không cho subclass, dùng assertThrowsExactly.
+`assertThrows` returns the thrown exception so you can inspect its error code or public properties. It accepts the specified exception class or any subclass. If the contract mandates one exact exception class and forbids subclasses, use `assertThrowsExactly`.
 
-Không khóa test vào toàn bộ message nếu message không phải nội dung API cam kết. Message có thể được biên tập lại để rõ hơn hoặc dịch sang ngôn ngữ khác. Mã lỗi như invalid_amount hoặc insufficient_funds thường phù hợp hơn cho client xử lý.
+Do not couple tests to full error message text unless the exact wording is committed to by the API contract. Messages may be edited for clarity or localized. Stable error codes such as `invalid_amount` or `insufficient_funds` are far better suited for client handling.
 
-### 5.1. Exception kiểm tra và exception không kiểm tra
+### 5.1. Checked vs. Unchecked Exceptions
 
-Hợp đồng cần mô tả rõ exception có thể xuất hiện. Checked exception buộc caller xử lý hoặc khai báo trong throws; unchecked exception không tạo ràng buộc compile-time tương tự.
+The contract must document clearly which exceptions can occur. Checked exceptions force callers to catch or declare them in `throws`; unchecked exceptions do not impose the same compile-time constraint.
 
-Không thay đổi tùy tiện từ checked sang unchecked hoặc ngược lại nếu public API đã công bố loại lỗi cụ thể. Việc đổi có thể ảnh hưởng mã caller, dù tên method và kiểu trả về vẫn giữ nguyên.
+Do not arbitrarily change between checked and unchecked exceptions once a public API has published specific error types. Such changes can break caller code even when method names and return types remain unchanged.
 
-Cũng không bắt Throwable để biến mọi lỗi thành một response nghiệp vụ chung. OutOfMemoryError, linkage error và các lỗi nghiêm trọng của JVM không phải lỗi đầu vào bình thường mà API nên che giấu.
+Also do not catch `Throwable` to turn every failure into a generic business response. `OutOfMemoryError`, linkage errors, and serious JVM errors are not ordinary input errors that an API should swallow.
 
-## 6. Dùng parameterized test cho ma trận đầu vào
+## 6. Using Parameterized Tests for Input Matrices
 
-Nhiều lỗi có cùng quy tắc nhưng khác giá trị đầu vào. Parameterized test giúp chạy một test logic với nhiều trường hợp, đồng thời báo rõ bộ dữ liệu nào thất bại.
+Many error cases share the same rule with different input values. Parameterized tests let you run a single test logic across many cases while reporting clearly which input dataset failed.
 
-Ví dụ kiểm tra amount:
+Example checking `amount`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -250,33 +250,33 @@ class TransferValidationContractTest {
         );
     }
 
-    // Các helper fixture được triển khai trong test adapter.
+    // Fixture helpers implemented in the test adapter.
 }
 ~~~
 
-Ma trận đầu vào nên tập trung vào các nhóm có ý nghĩa với hợp đồng:
+Input matrices should focus on categories meaningful to the contract:
 
-| Nhóm | Giá trị nên kiểm tra |
+| Category | Values to Test |
 |---|---|
-| Nullability | null ở từng tham số được phép hoặc bị từ chối |
-| Empty | Chuỗi rỗng, collection rỗng, payload không có phần tử |
-| Whitespace | Chuỗi chỉ có khoảng trắng, tab, newline |
-| Numeric boundary | 0, số âm, giá trị tối thiểu/tối đa, sát ngưỡng |
-| Precision | Scale, rounding, overflow và giá trị vượt precision |
-| Text | Unicode, ký tự tổ hợp, độ dài tối đa, ký tự điều khiển |
-| Time | Ngày nhuận, cuối tháng, offset, daylight-saving transition |
-| Collection | Trùng phần tử, thứ tự, collection rất lớn |
-| Pagination | Page size bằng 0, âm, quá giới hạn, trang cuối và trang rỗng |
+| Nullability | `null` on each permitted or rejected parameter |
+| Empty | Empty strings, empty collections, empty payloads |
+| Whitespace | Strings containing only spaces, tabs, newlines |
+| Numeric boundary | 0, negative numbers, minimum/maximum values, right around thresholds |
+| Precision | Scale, rounding, overflow, and values exceeding precision |
+| Text | Unicode, combining characters, maximum length, control characters |
+| Time | Leap days, month-ends, offsets, daylight-saving transitions |
+| Collection | Duplicate elements, ordering, very large collections |
+| Pagination | Page size of 0, negative, over limit, last page, and empty page |
 
-Không cần kiểm tra mọi tổ hợp của mọi trường. Chọn các trường hợp đại diện cho từng quy tắc và các cặp có tương tác. Với dữ liệu biên, thêm trường hợp ngay dưới, đúng bằng và ngay trên giới hạn.
+You do not need to test every combination of every field. Choose representative cases for each rule and interacting pairs. For boundary data, include values just below, equal to, and just above the threshold.
 
-## 7. Kiểm tra null, định dạng và lỗi xác thực
+## 7. Testing Nulls, Formats, and Validation Errors
 
-Nếu API từ chối null, test phải xác minh hành vi được tài liệu hóa. Đừng mặc định mọi API đều nên ném NullPointerException; API miền nghiệp vụ có thể định nghĩa InvalidRequestException hoặc trả validation result.
+If an API rejects `null`, tests must verify the documented behavior. Do not assume every API should throw `NullPointerException`; domain APIs may define `InvalidRequestException` or return a validation result.
 
-Ví dụ:
+Example:
 
-Đoạn test sau dùng fixture tạo sẵn hai tài khoản và các helper trả về ID tương ứng.
+The following test uses a fixture with two pre-created accounts and helpers returning their IDs.
 
 ~~~java
 @Test
@@ -299,44 +299,44 @@ void nullAccountIdIsRejectedBeforeAnyMutation() {
 }
 ~~~
 
-Nếu API có chuẩn hóa dữ liệu, test cả hai mặt:
+If the API normalizes inputs, test both sides:
 
-- Giá trị được chấp nhận có được chuẩn hóa đúng không?
-- Giá trị không hợp lệ có bị từ chối nhất quán không?
-- Dữ liệu gốc có bị thay đổi ngoài ý muốn không?
-- Hai biểu diễn tương đương có được xử lý như nhau theo hợp đồng không?
+- Are accepted values normalized properly?
+- Are invalid values rejected consistently?
+- Is the caller's original data left unmodified unless mutation is intended?
+- Are equivalent representations handled identically per the contract?
 
-Không kiểm tra implementation nội bộ bằng reflection để xác nhận một biến private chứa giá trị đã trim. Hãy gọi API công khai và quan sát kết quả trả về hoặc side effect đã cam kết.
+Do not inspect internal implementation details via reflection to verify that a private field holds a trimmed value. Call the public API and observe the returned output or promised side effects.
 
-## 8. Kiểm tra lỗi mà không tạo side effect dở dang
+## 8. Testing Failures Without Partial Side Effects
 
-Một trong những lỗi nghiêm trọng nhất là thao tác thất bại sau khi đã ghi một phần dữ liệu.
+One of the most severe bugs is an operation failing after writing partial data.
 
-Với thao tác nhiều bước, hợp đồng cần xác định tính atomicity: hoặc toàn bộ thao tác thành công, hoặc không có thay đổi nghiệp vụ nào được lưu.
+For multi-step operations, the contract must define atomicity: either the entire operation succeeds, or no business state changes are persisted.
 
-Ví dụ transfer có thể gồm:
+For example, `transfer` might involve:
 
-1. Kiểm tra hai tài khoản.
-2. Kiểm tra số dư.
-3. Ghi giảm tài khoản nguồn.
-4. Ghi tăng tài khoản đích.
-5. Ghi lịch sử giao dịch.
+1. Validating both accounts.
+2. Checking the balance.
+3. Debiting the source account.
+4. Crediting the target account.
+5. Recording transaction history.
 
-Nếu bước 4 hoặc 5 thất bại, database transaction phải rollback những thay đổi trước đó theo hợp đồng. Test integration nên cố ý tạo lỗi tại một bước sau khi đã có thay đổi để xác nhận rollback thực sự.
+If step 4 or 5 fails, the database transaction must roll back earlier changes as promised by the contract. Integration tests should deliberately inject a failure at a step after writes have begun to prove rollback truly occurs.
 
-| Điểm lỗi giả lập | Kết quả cần xác minh |
+| Simulated Failure Point | Outcome to Verify |
 |---|---|
-| Validation thất bại trước khi ghi | Không có row hoặc event mới |
-| Ghi giảm nguồn thành công, ghi tăng đích thất bại | Số dư nguồn được khôi phục |
-| Ghi số dư thành công, ghi audit thất bại | Kết quả theo đúng chính sách atomicity đã công bố |
-| Timeout trước khi biết kết quả commit | API có quy tắc truy vấn trạng thái hoặc idempotency rõ ràng |
-| Retry cùng request | Không tạo giao dịch trùng nếu API cam kết idempotency |
+| Validation fails before writing | No new rows or events created |
+| Source debit succeeds, target credit fails | Source balance is restored |
+| Balance update succeeds, audit write fails | Outcome matches the published atomicity policy |
+| Timeout before commit status is known | API provides clear status lookup or idempotency rules |
+| Retrying the same request | No duplicate transaction created when API promises idempotency |
 
-Không giả lập lỗi bằng cách sửa private field của service. Dùng test seam ở ranh giới phụ thuộc, database constraint, transaction hook hoặc adapter có thể điều khiển được. Với transaction và locking, phải có integration test trên database thật hoặc môi trường tương đương; mock repository không chứng minh database rollback đúng.
+Do not simulate failures by mutating private service fields. Use test seams at dependency boundaries, database constraints, transaction hooks, or controllable adapters. For transactions and locking, write integration tests against a real database or equivalent environment; mocking a repository does not prove database rollback works.
 
-## 9. Kiểm thử hợp đồng dùng chung cho nhiều implementation
+## 9. Shared Contract Tests Across Multiple Implementations
 
-Khi nhiều implementation cùng thực hiện một interface, nên viết một contract suite dùng lại. Mỗi implementation chỉ cung cấp fixture và cách tạo dữ liệu ban đầu; các quy tắc chung được định nghĩa một lần.
+When multiple implementations satisfy the same interface, write a reusable contract suite. Each implementation provides only the fixture and initial data setup; shared rules are defined once.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -403,36 +403,36 @@ abstract class AccountLedgerContractTest {
 }
 ~~~
 
-Một lớp test cụ thể cho in-memory ledger và một lớp test cụ thể cho JDBC ledger có thể kế thừa contract suite này. JUnit Jupiter chạy các test method kế thừa từ lớp cha trên lớp test cụ thể.
+A concrete test class for the in-memory ledger and another concrete test class for the JDBC ledger can inherit from this contract suite. JUnit Jupiter executes inherited `@Test` methods on each concrete test subclass.
 
-Lưu ý khi tái sử dụng contract suite:
+Guidelines for reusing contract suites:
 
-- Mỗi test cần fixture mới hoặc dữ liệu được reset đáng tin cậy.
-- Test database phải cô lập dữ liệu theo test run, không dựa vào thứ tự chạy.
-- Không dùng chung account ID cố định giữa các test chạy song song.
-- Test adapter phải cung cấp đúng setup/cleanup mà implementation cần.
-- Nếu một implementation có giới hạn khác, xác định đó có phải khác biệt hợp đồng hay chỉ là khác biệt nội bộ.
+- Each test needs a fresh fixture or reliably reset data.
+- Database tests must isolate data per test run without depending on execution order.
+- Never share hardcoded account IDs across tests running in parallel.
+- Test adapters must supply the exact setup and cleanup each implementation requires.
+- If an implementation has different constraints, determine whether that is a contract difference or merely an internal difference.
 
-Không nới lỏng contract suite để che một implementation sai. Nếu một implementation không đáp ứng hợp đồng, sửa implementation hoặc thay đổi hợp đồng công khai có chủ đích và cập nhật tất cả caller.
+Never weaken a contract suite to hide a broken implementation. If an implementation violates the contract, fix the implementation or intentionally revise the public contract and update all callers.
 
-## 10. Kiểm thử hợp đồng của HTTP API
+## 10. HTTP API Contract Testing
 
-Với REST API, contract thường gồm HTTP method, path, request schema, response schema, status code, header và quy tắc lỗi. Test cần xác minh response thực tế phù hợp với tài liệu OpenAPI hoặc schema đã công bố.
+For REST APIs, contracts typically include HTTP methods, paths, request schemas, response schemas, status codes, headers, and error rules. Tests should verify that actual responses match the published OpenAPI specification or schema.
 
-| Thành phần HTTP | Điều cần kiểm tra |
+| HTTP Aspect | What to Verify |
 |---|---|
-| Method và path | Endpoint đúng method, path và version |
-| Request | Required fields, kiểu dữ liệu, giới hạn và định dạng |
-| Success status | Status code theo từng thao tác, ví dụ 200, 201 hoặc 204 |
-| Error status | Status cho validation, not found, conflict hoặc lỗi server theo hợp đồng |
-| Content-Type | Media type và charset phù hợp |
-| Response body | Field bắt buộc, kiểu dữ liệu, nullability và enum |
-| Headers | Location, ETag, Retry-After, request ID hoặc pagination links nếu được công bố |
-| Pagination | Quy tắc page token, sort order, page size và trang cuối |
-| Idempotency | Retry cùng idempotency key có hành vi được xác định |
-| Compatibility | Client cũ vẫn hiểu response và error schema mới |
+| Method and path | Endpoint uses the right method, path, and version |
+| Request | Required fields, data types, constraints, and formats |
+| Success status | Status code per operation, e.g., 200, 201, or 204 |
+| Error status | Status codes for validation, not found, conflict, or server errors per contract |
+| Content-Type | Appropriate media type and charset |
+| Response body | Required fields, data types, nullability, and enums |
+| Headers | `Location`, `ETag`, `Retry-After`, request ID, or pagination links if documented |
+| Pagination | Page token rules, sort order, page size, and last page behavior |
+| Idempotency | Retrying with the same idempotency key produces defined behavior |
+| Compatibility | Older clients can still parse new response and error schemas |
 
-Ví dụ nếu API sử dụng Problem Details theo RFC 9457, test có thể xác minh media type và mã lỗi mở rộng:
+For example, if the API uses RFC 9457 Problem Details, tests can verify the media type and extension error code:
 
 ~~~java
 assertEquals(422, response.statusCode());
@@ -443,93 +443,93 @@ assertEquals(
 assertEquals("invalid_amount", problem.code());
 ~~~
 
-Status 422 chỉ đúng nếu API contract chọn status đó cho lỗi này. Một API khác có thể quy định 400. Không áp đặt mã status tùy ý từ test; test phải theo hợp đồng được công bố.
+Status 422 is right only if the API contract assigns that status to this error. Another API might specify 400. Do not impose arbitrary status codes from tests; tests must follow the published contract.
 
-Nếu response có error message cho người dùng, test nội dung message chỉ khi câu chữ là một phần hợp đồng. Với machine client, thường nên ưu tiên mã lỗi ổn định và field có cấu trúc. Không để response 5xx chứa SQL query, stack trace, file path, token hoặc thông tin hệ thống nội bộ.
+If responses carry user-facing error messages, test message wording only when the wording is part of the contract. For machine clients, prefer stable error codes and structured fields. Never let 5xx responses expose SQL queries, stack traces, file paths, tokens, or internal system details.
 
-### 10.1. Contract giữa consumer và provider
+### 10.1. Consumer-Provider Contracts
 
-Trong hệ thống có nhiều service, consumer và provider cần thống nhất:
+In multi-service systems, consumers and providers must agree on:
 
-- Consumer chỉ gửi field và giá trị được provider hỗ trợ.
-- Provider giữ tương thích với field mà consumer đang sử dụng.
-- Field mới có quy tắc default rõ ràng.
-- Field bị loại bỏ phải có giai đoạn deprecation và lịch ngừng hỗ trợ.
-- Enum mới không làm client cũ lỗi nếu client được yêu cầu xử lý giá trị chưa biết.
-- Thay đổi status code hoặc error schema phải được xem là thay đổi contract.
+- Consumers send only fields and values supported by the provider.
+- Providers preserve compatibility with fields currently used by consumers.
+- New fields have clear default rules.
+- Removed fields go through a deprecation period and sunset schedule.
+- New enum values do not break existing clients if clients are expected to handle unknown values.
+- Changing status codes or error schemas counts as a breaking contract change.
 
-Có thể kiểm tra schema OpenAPI ở phía provider và chạy bộ test consumer trên response thật hoặc response được ghi lại. Nếu dùng consumer-driven contract tooling, cần kiểm tra trạng thái hỗ trợ, phiên bản và quy tắc quản lý contract của công cụ đó trước khi đưa vào pipeline. Tài liệu schema vẫn là nguồn hợp đồng chính thức.
+You can validate OpenAPI schemas on the provider side and run consumer test suites against real or recorded responses. If using consumer-driven contract tooling, verify the tool's support status, version, and contract management rules before adding it to your pipeline. Schema documentation remains the authoritative contract source.
 
-## 11. Kiểm thử thứ tự, phân trang và tính idempotent
+## 11. Testing Ordering, Pagination, and Idempotency
 
-API trả collection thường có nhiều quy tắc dễ bị bỏ sót:
+APIs returning collections often hide subtle rules that are easily overlooked:
 
-- Thứ tự mặc định có ổn định hay không?
-- Khi hai bản ghi có cùng sort key, có tie-breaker không?
-- Trang cuối trả danh sách rỗng hay lỗi?
-- Page size vượt giới hạn bị từ chối hay được giới hạn về maximum?
-- Token phân trang có dùng được sau khi dữ liệu thay đổi không?
-- Kết quả trùng lặp có được phép không?
+- Is the default ordering deterministic?
+- When two records share the same sort key, is there a tie-breaker?
+- Does the last page return an empty list or an error?
+- Is an oversized page size rejected or capped at a maximum?
+- Do pagination tokens remain valid after underlying data changes?
+- Are duplicate results allowed?
 
-Nếu API cam kết sort theo thời gian và ID, test phải xác minh cả hai khóa. Không chỉ kiểm tra danh sách có đúng các phần tử mà bỏ qua thứ tự.
+If an API commits to sorting by timestamp and ID, tests must verify both keys. Do not check only that the list contains the expected elements while ignoring order.
 
-Với thao tác tạo đơn hàng, thanh toán hoặc transfer, hãy kiểm tra idempotency nếu hợp đồng có cam kết. Cùng một idempotency key và cùng payload thường phải trả lại cùng kết quả nghiệp vụ hoặc cùng resource đã tạo, không tạo side effect lần thứ hai. Cùng key nhưng payload khác cần có hành vi lỗi được xác định.
+For operations like order creation, payment, or transfer, test idempotency if promised by the contract. Repeating the same idempotency key and payload must normally return the same business result or created resource without triggering a second side effect. Reusing the same key with a different payload must produce a defined error behavior.
 
-Không mặc định mọi POST đều idempotent. Hãy ghi rõ quy tắc retry ở API contract.
+Do not assume every `POST` is idempotent. State retry rules explicitly in the API contract.
 
-## 12. Kiểm thử concurrency khi API cam kết an toàn đồng thời
+## 12. Concurrency Testing When the API Promises Thread Safety
 
-Nếu API cho phép nhiều thread hoặc request cập nhật cùng một tài nguyên, hợp đồng có thể bao gồm tính nhất quán khi thao tác đồng thời.
+If an API allows multiple threads or requests to update the same resource, the contract may promise consistency under concurrent operations.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-- Hai transfer cùng đọc một số dư trước khi cập nhật.
-- Hai request cập nhật cùng version hoặc ETag.
-- Hai request cùng idempotency key đến gần như đồng thời.
-- Nhiều request cùng ghi một bản ghi duy nhất.
-- Retry xảy ra khi request đầu chưa rõ đã commit hay chưa.
+- Two transfers reading the same balance before updating.
+- Two requests updating the same version or ETag.
+- Two requests with the same idempotency key arriving nearly simultaneously.
+- Multiple requests writing to a single record.
+- A retry arriving while it is still unclear whether the first request committed.
 
-Test concurrency phải dùng latch, barrier hoặc cơ chế đồng bộ có kiểm soát. Không dùng Thread.sleep để hy vọng hai thread chạy đúng thời điểm. Kiểm tra hậu điều kiện sau khi tất cả task kết thúc và thu thập mọi exception từ Future.
+Concurrency tests must use latches, barriers, or controlled synchronization mechanisms. Never use `Thread.sleep` hoping two threads will align at the right moment. Verify postconditions after all tasks finish and collect any exceptions from `Future`s.
 
-Không chạy test đồng thời trên cùng một fixture mutable nếu test không được thiết kế cho việc chia sẻ. Nếu API không cam kết thứ tự hoặc tính đồng thời cụ thể, đừng biến một quan sát tình cờ của implementation thành contract.
+Do not run concurrent tests over the same mutable fixture unless the test is designed for shared access. If an API does not guarantee a specific ordering or concurrency behavior, do not turn an incidental observation of an implementation into a contract rule.
 
-## 13. Kiểm thử thời gian, môi trường và dữ liệu không xác định
+## 13. Testing Time, Environment, and Non-Deterministic Data
 
-Một contract test nên tái lập được. Những yếu tố như đồng hồ hệ thống, timezone mặc định, locale, random, file system và network có thể làm test chập chờn.
+A contract test should be reproducible. Factors such as the system clock, default timezone, locale, randomness, file system, and network can make tests flaky.
 
-| Yếu tố | Cách kiểm soát |
+| Factor | How to Control |
 |---|---|
-| Thời gian hiện tại | Inject Clock và dùng Clock.fixed trong unit/contract test |
-| Timezone | Truyền ZoneId rõ ràng; không phụ thuộc timezone máy chạy |
-| Locale | Dùng Locale cụ thể khi định dạng/parsing |
-| Random | Inject seed hoặc nguồn random xác định trong test |
-| File system | Dùng thư mục tạm riêng cho từng test |
-| Network | Dùng server thử nghiệm hoặc adapter kiểm soát được |
-| Environment variable | Đặt/khôi phục giá trị trong phạm vi test |
-| System property | Lưu giá trị cũ và khôi phục sau test |
+| Current time | Inject `Clock` and use `Clock.fixed` in unit/contract tests |
+| Timezone | Pass explicit `ZoneId`; do not rely on the runner's timezone |
+| Locale | Use an explicit `Locale` when formatting/parsing |
+| Randomness | Inject a seed or deterministic random source in tests |
+| File system | Use a dedicated temporary directory per test |
+| Network | Use a test server or controllable adapter |
+| Environment variables | Set and restore values within test scope |
+| System properties | Save old values and restore them after the test |
 
-Không đặt test phụ thuộc vào thời điểm chạy như “phải hoàn tất dưới 20 ms” trong unit suite thông thường. Hiệu năng cần benchmark hoặc performance test với môi trường được kiểm soát. Unit test có thể dùng timeout để phát hiện treo, nhưng timeout không phải cam kết latency production.
+Do not write timing assertions such as "must finish in under 20 ms" inside normal unit suites. Performance belongs in benchmarks or dedicated performance tests in a controlled environment. Unit tests may use timeouts to catch hangs, but a timeout is not a production latency SLA.
 
-Nếu test sử dụng JUnit parallel execution, không sửa system property hoặc timezone mặc định toàn cục trong nhiều test cùng lúc trừ khi dùng cơ chế resource lock phù hợp. JUnit 6 có hỗ trợ các extension quản lý môi trường như default locale/timezone và system properties; vẫn phải thiết kế test độc lập và khôi phục trạng thái.
+If tests use JUnit parallel execution, do not mutate global system properties or the default timezone/locale concurrently across tests without appropriate resource locks. JUnit 6 provides extensions to manage environment settings such as default locale/timezone and system properties; you still must design isolated tests that restore state.
 
-## 14. Không kiểm thử implementation detail
+## 14. Do Not Test Implementation Details
 
-Một test quá gắn với cách triển khai có thể thất bại dù API vẫn đúng. Ví dụ:
+Tests tightly coupled to internal implementation can fail even when the API remains correct. Examples:
 
-- Xác minh private field bằng reflection.
-- Bắt buộc một method nội bộ phải được gọi đúng số lần.
-- Kiểm tra SQL string nội bộ thay vì kết quả và transaction behavior.
-- Bắt buộc implementation phải dùng một class cụ thể.
-- Dựa vào thứ tự iteration của HashMap khi hợp đồng không cam kết.
-- Kiểm tra log debug nội bộ như thể đó là response API.
+- Inspecting private fields via reflection.
+- Asserting that an internal helper method was called an exact number of times.
+- Asserting exact internal SQL strings instead of outcomes and transactional behavior.
+- Forcing the implementation to use one specific concrete class.
+- Relying on `HashMap` iteration order when the contract makes no ordering promise.
+- Asserting internal debug log lines as if they were API responses.
 
-Hãy test qua public interface, public endpoint, database state hoặc event đã được công bố. Có thể dùng spy/mock để kiểm tra tương tác khi interaction là một phần hợp đồng, ví dụ không gọi payment provider khi validation thất bại. Nhưng nếu chỉ quan tâm trạng thái cuối, ưu tiên assertion vào trạng thái đó.
+Test through public interfaces, public endpoints, database state, or published events. You may use spies/mocks to verify interactions when an interaction itself is part of the contract—for example, not calling a payment provider when validation fails. But when only the final state matters, assert that final state.
 
-## 15. JUnit 6.1.3 trên JDK 26
+## 15. JUnit 6.1.3 on JDK 26
 
-Tại thời điểm JDK 26 được sử dụng trong module này, JUnit 6.1.3 là bản GA hiện hành được tài liệu JUnit công bố. JUnit 6 yêu cầu Java 17 trở lên ở runtime nên có thể chạy trên JDK 26.
+At the time JDK 26 is used in this module, JUnit 6.1.3 is the current GA release published in JUnit documentation. JUnit 6 requires Java 17 or later at runtime, so it runs on JDK 26.
 
-Ví dụ Maven dependency:
+Maven dependency example:
 
 ~~~xml
 <dependency>
@@ -540,7 +540,7 @@ Ví dụ Maven dependency:
 </dependency>
 ~~~
 
-Nếu biên dịch mã nguồn bằng JDK 26 và mục tiêu phát hành là Java 26, đặt release target:
+When compiling with JDK 26 and targeting Java 26, set the release target:
 
 ~~~xml
 <properties>
@@ -549,116 +549,115 @@ Nếu biên dịch mã nguồn bằng JDK 26 và mục tiêu phát hành là Jav
 </properties>
 ~~~
 
-Với Maven Surefire/Failsafe hỗ trợ JUnit Platform, chạy test bằng lệnh build thông thường:
+With Maven Surefire/Failsafe supporting JUnit Platform, run tests via the standard build command:
 
 ~~~sh
 mvn test
 ~~~
 
-Dùng phiên bản Maven Surefire/Failsafe có hỗ trợ JUnit Platform để chạy test; kiểm tra build tool và IDE đang dùng cùng JDK dự kiến. Dependency JUnit không tự bảo đảm compiler hoặc test runner đã chạy bằng JDK 26.
+Use Maven Surefire/Failsafe versions that support JUnit Platform; verify that both the build tool and IDE use the expected JDK. Declaring the JUnit dependency does not by itself guarantee that the compiler or test runner executes on JDK 26.
 
-Phân biệt các thành phần JUnit:
+Distinguish the JUnit components:
 
-| Thành phần | Vai trò | Trạng thái sử dụng |
+| Component | Role | Status |
 |---|---|---|
-| JUnit Platform | Nền tảng khám phá và chạy test engine | Thành phần nền tảng hiện hành |
-| JUnit Jupiter | API viết test và engine cho test hiện đại | Lựa chọn chính cho test mới |
-| JUnit Vintage | Chạy test JUnit 3/4 trên Platform | Deprecated; chỉ giữ tạm trong giai đoạn migration |
+| JUnit Platform | Foundation for discovering and running test engines | Current foundational component |
+| JUnit Jupiter | Test authoring API and engine for modern tests | Primary choice for new tests |
+| JUnit Vintage | Runs JUnit 3/4 tests on the Platform | Deprecated; keep only temporarily during migration |
 
-JUnit 6.2.0-M1 là milestone/pre-release, không nên dùng làm baseline production nếu mục tiêu là dependency GA ổn định. JUnit 6 không cần bật Java preview. Các annotation như @Test, @ParameterizedTest và assertion API là API thư viện, không phải tính năng preview của JDK.
+JUnit 6.2.0-M1 is a milestone/pre-release and should not be used as a production baseline if your goal is stable GA dependencies. JUnit 6 does not require enabling Java preview features. Annotations such as `@Test`, `@ParameterizedTest`, and the assertion API are library APIs, not JDK preview features.
 
-Nếu code được kiểm thử sử dụng preview language feature của JDK 26, việc biên dịch và chạy test phải bật preview theo đúng JDK 26. Preview feature gắn với release cụ thể; không giả định bytecode preview của JDK 26 có thể chạy như API ổn định trên JDK khác. Giữ preview code trong phạm vi thử nghiệm và đánh giá lại khi nâng JDK.
+If the code under test uses JDK 26 preview language features, both compilation and test execution must enable preview on JDK 26. Preview features are bound to a specific release; do not assume JDK 26 preview bytecode will run as stable API on other JDKs. Keep preview code scoped to experiments and re-evaluate on JDK upgrades.
 
-## 16. Chạy test trên nhiều JDK và nhiều môi trường
+## 16. Running Tests Across Multiple JDKs and Environments
 
-Nếu thư viện công bố hỗ trợ nhiều JDK, compile và test theo từng release mà thư viện cam kết. Với API sử dụng tính năng Java 26, ít nhất cần một job compile/test trên JDK 26. Nếu code phải chạy trên release thấp hơn, hãy biên dịch với --release tương ứng và tránh gọi API chỉ có ở JDK 26.
+If a library claims support for multiple JDKs, compile and test against every release it commits to. For APIs using Java 26 features, include at least one compile/test job on JDK 26. If code must run on older releases, compile with the corresponding `--release` flag and avoid JDK 26-only APIs.
 
-Một ma trận CI đơn giản:
+A simple CI matrix:
 
-| Job | JDK | Mục tiêu |
+| Job | JDK | Goal |
 |---|---|---|
-| Compile Java 26 | JDK 26 | Xác nhận source và API target biên dịch |
-| Unit/contract tests | JDK 26 | Xác nhận hành vi API trên runtime mục tiêu |
-| Integration tests | JDK 26 + database/service thử nghiệm | Xác nhận transaction, serialization và wiring |
-| Compatibility tests | Các JDK nằm trong support matrix | Xác nhận hành vi trên các runtime được công bố |
-| API schema check | Schema version đã phát hành | Phát hiện breaking change trong HTTP/event contract |
+| Compile Java 26 | JDK 26 | Verify source and target API compilation |
+| Unit/contract tests | JDK 26 | Verify API behavior on the target runtime |
+| Integration tests | JDK 26 + test database/services | Verify transactions, serialization, and wiring |
+| Compatibility tests | JDKs in the support matrix | Verify behavior across all published runtimes |
+| API schema check | Released schema version | Detect breaking changes in HTTP/event contracts |
 
-Không chạy test trên một JDK duy nhất rồi kết luận mọi runtime được hỗ trợ đều tương thích. Ngược lại, cũng không cần chạy mọi test trên mọi JDK nếu sản phẩm chỉ hỗ trợ một runtime; ma trận phải phản ánh cam kết thực tế.
+Do not test on a single JDK and assume every supported runtime is compatible. Conversely, there is no need to run every test on every JDK if the product supports only one runtime; the matrix should reflect actual support commitments.
 
-## 17. Tổ chức test suite để chẩn đoán lỗi nhanh
+## 17. Organizing Test Suites for Fast Diagnosis
 
-Tách test theo phạm vi và thời gian chạy:
+Separate tests by scope and execution time:
 
-- Unit tests: chạy thường xuyên, không cần network hoặc database ngoài.
-- Contract tests: chạy trên từng implementation hoặc adapter để xác nhận cùng một hành vi.
-- Integration tests: kiểm tra database, message broker, HTTP serialization và transaction.
-- End-to-end tests: xác nhận các luồng quan trọng qua nhiều service.
-- Compatibility tests: so sánh schema/API với phiên bản đã phát hành.
+- Unit tests: run frequently, requiring no external network or database.
+- Contract tests: run against each implementation or adapter to verify identical behavior.
+- Integration tests: verify databases, message brokers, HTTP serialization, and transactions.
+- End-to-end tests: verify critical flows spanning multiple services.
+- Compatibility tests: compare schemas/APIs against released versions.
 
-Tên test nên mô tả điều kiện và kết quả, ví dụ transferRejectsNonPositiveAmount hoặc duplicateIdempotencyKeyReturnsOriginalResult. Tránh tên chung như test1 hoặc testError.
+Test names should describe the condition and expected outcome, such as `transferRejectsNonPositiveAmount` or `duplicateIdempotencyKeyReturnsOriginalResult`. Avoid generic names like `test1` or `testError`.
 
-Khi test lỗi, failure message cần chỉ rõ input, expected contract và actual result nhưng không ghi dữ liệu nhạy cảm. Không log token, password, private key hoặc payload có dữ liệu cá nhân thật.
+When a test fails, failure messages should clearly show inputs, expected contract, and actual result without logging sensitive data. Never log tokens, passwords, private keys, or payloads with real personal data.
 
-## 18. Quy trình xây dựng contract suite
+## 18. Process for Building a Contract Suite
 
-1. Đọc tài liệu public API, OpenAPI/schema và error catalog.
-2. Viết bảng precondition, postcondition, invariant và lỗi.
-3. Chọn một luồng thành công đại diện và xác minh toàn bộ hậu điều kiện.
-4. Liệt kê input invalid, boundary và state conflict.
-5. Với mỗi lỗi, xác minh exception/status, error code và trạng thái sau lỗi.
-6. Tạo parameterized tests cho các nhóm input cùng quy tắc.
-7. Đóng gói contract suite để chạy trên mọi implementation.
-8. Bổ sung integration test cho transaction, persistence, HTTP và concurrency.
-9. Chạy compile/test trên JDK thuộc support matrix.
-10. Đưa schema/API compatibility check vào pipeline trước khi phát hành.
+1. Read public API documentation, OpenAPI/schemas, and error catalogs.
+2. Document preconditions, postconditions, invariants, and errors in a table.
+3. Choose a representative happy path and verify all postconditions.
+4. List invalid, boundary, and state-conflict inputs.
+5. For each error, verify the exception/status, error code, and post-failure state.
+6. Create parameterized tests for input groups sharing a rule.
+7. Package the contract suite to run across all implementations.
+8. Add integration tests for transactions, persistence, HTTP, and concurrency.
+9. Compile and run tests across JDKs in the support matrix.
+10. Gate releases with schema/API compatibility checks in the pipeline.
 
-Một contract suite chỉ có giá trị khi các test phản ánh quy tắc đã được caller chấp nhận. Khi thay đổi contract, hãy cập nhật tài liệu, test, client và versioning policy cùng nhau.
+A contract suite is valuable only when tests reflect rules agreed upon by callers. When changing a contract, update the documentation, tests, clients, and versioning policy together.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ test đường thành công | Lỗi validation và trạng thái lỗi không được phát hiện | Viết error matrix cho từng API operation |
-| Chỉ assert exception có xuất hiện | Có thể nhận sai loại lỗi hoặc sai code | Kiểm tra type, code và hậu điều kiện |
-| Không kiểm tra state sau lỗi | Giao dịch có thể ghi dở dang | Xác minh invariant và atomicity |
-| Khóa test vào message đầy đủ | Message đổi làm test hỏng dù contract không đổi | Ưu tiên error code và field công khai |
-| Chỉ test một implementation | Adapter khác có thể vi phạm cùng interface | Tái sử dụng contract suite |
-| Dùng mock để kết luận transaction đúng | Không xác nhận rollback của database thật | Bổ sung integration test với database |
-| Dùng Thread.sleep cho concurrency | Test chập chờn theo tải máy | Dùng latch, barrier và Future |
-| Test dựa vào thứ tự collection không cam kết | Test lỗi ngẫu nhiên hoặc khóa implementation | Công bố sort order hoặc không assert order |
-| Dùng dữ liệu production trong test | Rủi ro riêng tư và khó tái lập | Dùng dữ liệu giả lập/anonymized |
-| Chạy JUnit milestone trong production baseline | Có thể gặp API và behavior chưa ổn định | Dùng JUnit GA phù hợp |
-| Giữ JUnit Vintage lâu dài | Duy trì engine migration đã deprecated | Chuyển test sang Jupiter rồi loại Vintage |
-| Dùng --enable-preview cho test không cần thiết | Tăng phụ thuộc vào JDK release | Chỉ bật preview khi test thực sự sử dụng preview API |
-| Bỏ qua compile target | Test chạy trên JDK mới nhưng artifact dùng API ngoài target | Cấu hình --release và test trên runtime mục tiêu |
+| Testing only the happy path | Validation bugs and broken error states go undetected | Build an error matrix per API operation |
+| Asserting only that an exception occurred | Wrong exception type or wrong error code may slip through | Check exception type, error code, and postconditions |
+| Not checking state after failure | Transactions may leave partial writes | Verify invariants and atomicity |
+| Coupling tests to full message text | Reworded messages break tests even though contract is intact | Prefer error codes and public fields |
+| Testing only one implementation | Other adapters may violate the same interface | Reuse a shared contract suite |
+| Using mocks to conclude transactions work | Fails to prove real database rollback | Add database integration tests |
+| Using `Thread.sleep` for concurrency | Tests flake under varying machine load | Use latches, barriers, and `Future`s |
+| Depending on unpromised collection order | Random test failures or over-constrained implementations | Publish sort order or avoid asserting order |
+| Using production data in tests | Privacy risks and hard-to-reproduce tests | Use synthetic or anonymized data |
+| Running JUnit milestones as a production baseline | Unstable APIs and behaviors | Use an appropriate JUnit GA release |
+| Keeping JUnit Vintage long-term | Maintains a deprecated migration engine | Migrate tests to Jupiter and remove Vintage |
+| Enabling `--enable-preview` unnecessarily | Adds unwanted coupling to a specific JDK release | Enable preview only when tests genuinely use preview APIs |
+| Ignoring compile target | Tests run on a newer JDK while artifacts leak out-of-baseline APIs | Configure `--release` and test on target runtimes |
 
-## 20. Checklist kiểm thử hợp đồng API
+## 20. API Contract Testing Checklist
 
-- [ ] Hợp đồng input/output được mô tả rõ và có version.
-- [ ] Preconditions, postconditions và invariants được ghi thành quy tắc có thể kiểm tra.
-- [ ] Error type/status và machine-readable error code được xác định.
-- [ ] Test đường thành công xác minh toàn bộ hậu điều kiện.
-- [ ] Test null, empty, malformed, boundary và giá trị vượt giới hạn.
-- [ ] Test lỗi xác minh trạng thái dữ liệu không thay đổi ngoài hợp đồng.
-- [ ] Test exception không phụ thuộc message nội bộ nếu message không public.
-- [ ] Test idempotency, pagination, ordering và concurrency khi API cam kết.
-- [ ] Contract suite được chạy trên mọi implementation/adapter.
-- [ ] Integration test kiểm tra transaction, database và HTTP behavior thật.
-- [ ] HTTP test xác minh status, header, schema và error body.
-- [ ] Test độc lập, deterministic, không phụ thuộc thứ tự chạy.
-- [ ] Không test private implementation detail như public contract.
-- [ ] Dùng JUnit Jupiter GA tương thích với JDK mục tiêu.
-- [ ] Compile/test trên JDK 26 nếu API sử dụng Java 26.
-- [ ] Chỉ bật preview khi code thật sự dùng preview feature của đúng JDK.
-- [ ] CI chạy contract suite trước khi publish API hoặc artifact.
+- [ ] Input/output contracts are clearly documented and versioned.
+- [ ] Preconditions, postconditions, and invariants are written as verifiable rules.
+- [ ] Error types/statuses and machine-readable error codes are defined.
+- [ ] Happy-path tests verify all postconditions.
+- [ ] Tests cover `null`, empty, malformed, boundary, and out-of-range inputs.
+- [ ] Error tests verify data state remains unchanged outside the contract.
+- [ ] Exception assertions do not depend on internal messages unless messages are public contract.
+- [ ] Tests cover idempotency, pagination, ordering, and concurrency where promised.
+- [ ] The contract suite runs against all implementations and adapters.
+- [ ] Integration tests verify real transaction, database, and HTTP behavior.
+- [ ] HTTP tests verify status codes, headers, schemas, and error bodies.
+- [ ] Tests are independent, deterministic, and order-insensitive.
+- [ ] Private implementation details are not tested as public contracts.
+- [ ] A JUnit Jupiter GA release compatible with the target JDK is used.
+- [ ] Compilation and tests run on JDK 26 if the API uses Java 26 features.
+- [ ] Preview is enabled only when code genuinely uses preview features of that exact JDK.
+- [ ] CI runs the contract suite before publishing APIs or artifacts.
 
-## Tài liệu tham khảo
+## References
 
-- [JUnit 6.1.3 — User Guide Overview](https://docs.junit.org/6.1.3/overview.html): cấu trúc JUnit Platform/Jupiter/Vintage, Java runtime baseline và hỗ trợ build tool.
-- [JUnit 6.1.3 — Writing Tests](https://docs.junit.org/6.1.3/writing-tests/intro.html): test lifecycle, assertions, parameterized tests và test organization.
-- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes.html): các thay đổi của bản GA 6.1.3 và lịch sử release.
-- [Java SE 26 — Object API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html): hợp đồng equals và các tính chất equality.
-- [Java SE 26 — Comparator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): hợp đồng compare, tính bắc cầu, đối xứng và consistency with equals.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng response lỗi có cấu trúc cho HTTP API.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): mô tả operation, request, response, schema và contract của HTTP API.
-
+- [JUnit 6.1.3 — User Guide Overview](https://docs.junit.org/6.1.3/overview.html): JUnit Platform/Jupiter/Vintage structure, Java runtime baseline, and build tool support.
+- [JUnit 6.1.3 — Writing Tests](https://docs.junit.org/6.1.3/writing-tests/intro.html): test lifecycle, assertions, parameterized tests, and test organization.
+- [JUnit 6.1.3 — Release Notes](https://docs.junit.org/6.1.3/release-notes.html): changes in the 6.1.3 GA release and release history.
+- [Java SE 26 — Object API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html): `equals` contract and equality properties.
+- [Java SE 26 — Comparator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): `compare` contract, transitivity, symmetry, and consistency with `equals`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error response format for HTTP APIs.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): describing HTTP API operations, requests, responses, schemas, and contracts.

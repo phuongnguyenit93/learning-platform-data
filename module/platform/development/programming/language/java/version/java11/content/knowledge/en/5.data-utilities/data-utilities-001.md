@@ -1,87 +1,87 @@
-# Predicate.not và phủ định method reference (Java 11+)
+# Predicate.not and Negating Method References (Java 11+)
 
-**Chủ đề: Tiện ích dữ liệu.** Khi lọc dữ liệu bằng Stream hoặc xây dựng điều kiện kiểm tra, ta thường có một phương thức trả về `boolean`, chẳng hạn `String.isBlank()`, nhưng lại cần lấy phần tử **không thỏa** điều kiện. Java 11 bổ sung phương thức tĩnh `Predicate.not(...)` để diễn đạt phép phủ định gọn và rõ ngay quanh một method reference. Tính năng này tiếp tục được hỗ trợ trong Java hiện đại.
+**Topic: Data Utilities.** When filtering data with Streams or building validation conditions, we often have a method that returns a `boolean`, such as `String.isBlank()`, but need to keep the elements that **do not satisfy** the condition. Java 11 adds the static method `Predicate.not(...)` to express negation concisely and clearly right around a method reference. This feature continues to be supported in modern Java.
 
-Bài học giải thích bản chất, cách viết, suy luận kiểu, an toàn với `null`, khác biệt với `Predicate.negate()`, các phép kết hợp điều kiện và bộ test thực thi được với JDK 11 trở lên.
+This lesson explains its essence, syntax, type inference, `null` safety, differences from `Predicate.negate()`, condition composition, and an executable test suite for JDK 11 and later.
 
-## 1. Nền tảng: Predicate<T> và method reference
+## 1. Background: Predicate<T> and Method References
 
-`java.util.function.Predicate<T>` là functional interface có phương thức:
+`java.util.function.Predicate<T>` is a functional interface with the method:
 
 ```java
 boolean test(T value);
 ```
 
-Giá trị trả về của `test` là `true` nếu đối số thỏa điều kiện, và `false` trong trường hợp ngược lại. Ví dụ:
+The return value of `test` is `true` if the argument satisfies the condition, and `false` otherwise. For example:
 
 ```java
 java.util.function.Predicate<String> isBlank = String::isBlank;
 ```
 
-Đây là **đoạn minh họa**, có thể đặt bên trong một phương thức Java. `String::isBlank` là method reference trỏ đến **instance method không có tham số**: đối số kiểu `String` truyền cho `Predicate.test` được sử dụng như đối tượng nhận lời gọi (receiver).
+This is an **illustrative snippet** that can be placed inside a Java method. `String::isBlank` is a method reference pointing to an **instance method with no parameters**: the `String` argument passed to `Predicate.test` is used as the receiver of the call.
 
 ```text
 isBlank.test("   ")  -> true
 isBlank.test("Java") -> false
 ```
 
-Một `Stream.filter(predicate)` sẽ **giữ lại** phần tử khi `predicate.test(element) == true`. Vì thế:
+A `Stream.filter(predicate)` **retains** elements when `predicate.test(element) == true`. Therefore:
 
-- `filter(String::isBlank)` giữ chuỗi rỗng hoặc chỉ chứa whitespace Java.
-- `filter(Predicate.not(String::isBlank))` giữ chuỗi có ít nhất một code point không phải whitespace Java.
+- `filter(String::isBlank)` retains empty strings or strings containing only Java whitespace.
+- `filter(Predicate.not(String::isBlank))` retains strings with at least one code point that is not Java whitespace.
 
-Lưu ý rằng `filter` chỉ chọn phần tử; không làm sạch, đổi nội dung hay xóa phần tử khỏi collection gốc.
+Note that `filter` only selects elements; it does not sanitize, modify content, or remove elements from the source collection.
 
-## 2. API Predicate.not: chữ ký và hợp đồng
+## 2. The Predicate.not API: Signature and Contract
 
-Từ Java 11, `Predicate<T>` có phương thức tĩnh:
+Since Java 11, `Predicate<T>` has the static method:
 
 ```java
 static <T> Predicate<T> not(Predicate<? super T> target)
 ```
 
-Đây là **chữ ký API**, không phải một method cần tự định nghĩa lại. Hợp đồng của nó:
+This is an **API signature**, not a method you need to redefine yourself. Its contract:
 
-1. Nhận một predicate gốc có thể kiểm tra đối số kiểu `T` (hoặc kiểu cha của `T`).
-2. Trả về một predicate khác với **kết quả logic bị phủ định**: đúng chuyển thành sai, sai chuyển thành đúng.
-3. Theo Javadoc, kết quả được tạo bằng việc gọi `target.negate()`.
-4. Nếu đối số `target` chính nó là `null`, lời gọi `Predicate.not(null)` ném `NullPointerException`.
+1. Accepts a target predicate that can test arguments of type `T` (or a supertype of `T`).
+2. Returns another predicate with the **negated logical result**: true becomes false, false becomes true.
+3. According to the Javadoc, the result is produced by calling `target.negate()`.
+4. If the `target` argument itself is `null`, calling `Predicate.not(null)` throws `NullPointerException`.
 
 | `target.test(x)` | `Predicate.not(target).test(x)` |
 | :---: | :---: |
 | `true` | `false` |
 | `false` | `true` |
 
-`Predicate.not` không tự kiểm tra `null` của **dữ liệu** được đưa vào sau này, không bắt exception của predicate và không biến kết quả trả về thành giá trị mặc định nào khác.
+`Predicate.not` does not automatically check `null` for **data** passed in later, does not catch exceptions thrown by the predicate, and does not convert the return value into any other default value.
 
-## 3. Vì sao method reference cần Predicate.not?
+## 3. Why Do Method References Need Predicate.not?
 
-Một biểu thức method reference không phải là giá trị boolean có thể viết toán tử `!` ngay phía trước. Các cách viết sau sai cú pháp (chỉ minh họa lỗi, **không biên dịch**):
+A method reference expression is not a boolean value that can have the `!` operator written directly in front of it. The following forms are invalid syntax (shown only to illustrate errors, **do not compile**):
 
 ```java
 // stream.filter(!String::isBlank);
 // stream.filter(String::isBlank.negate());
 ```
 
-Ba cách phủ định hợp lệ sau tương đương với cùng đối số không null:
+The following three valid ways of negating are equivalent for the same non-null argument:
 
 ```java
-// Viết trực tiếp bằng lambda
+// Written directly with a lambda
 Predicate<String> a = s -> !s.isBlank();
 
-// Java 11+: phương thức tĩnh giúp dùng method reference tại chỗ
+// Java 11+: static method enables using a method reference inline
 Predicate<String> b = Predicate.not(String::isBlank);
 
-// Dùng negate trên một Predicate đã có tên
+// Calling negate on an already-named Predicate
 Predicate<String> isBlank = String::isBlank;
 Predicate<String> c = isBlank.negate();
 ```
 
-Đoạn trên giả định đã import `java.util.function.Predicate`; hãy đặt bên trong một phương thức khi thử.
+The snippet above assumes `java.util.function.Predicate` has been imported; place it inside a method when testing.
 
-**Khi nào dùng cách nào?** Với pipeline muốn ngắn gọn như `stream.filter(Predicate.not(String::isBlank))`, dùng `Predicate.not` giúp rõ ý. Khi đã có predicate tên `isBlank`, gọi `isBlank.negate()` tự nhiên và tương đương. Lambda `s -> !s.isBlank()` vẫn hợp lệ và có ích khi cần thêm xử lý; không có yêu cầu phải thay mọi lambda bằng method reference.
+**When to use which?** For a concise pipeline like `stream.filter(Predicate.not(String::isBlank))`, using `Predicate.not` makes the intent clear. When you already have a predicate named `isBlank`, calling `isBlank.negate()` is natural and equivalent. The lambda `s -> !s.isBlank()` remains valid and useful when extra processing is needed; there is no requirement to replace every lambda with a method reference.
 
-### Ví dụ chạy độc lập: PredicateNotBasics.java
+### Standalone Runnable Example: PredicateNotBasics.java
 
 ```java
 import java.util.List;
@@ -117,7 +117,7 @@ javac --release 11 -encoding UTF-8 PredicateNotBasics.java
 java PredicateNotBasics
 ```
 
-Kết quả:
+Output:
 
 ```text
 [Java, Spring, Kotlin]
@@ -126,13 +126,13 @@ true
 false
 ```
 
-Trong dữ liệu có năm chuỗi: ba chuỗi chứa chữ, một chuỗi rỗng và một chuỗi chỉ chứa SPACE/TAB. `String.isBlank()` trả về `true` cho hai chuỗi cuối, trong khi `String.isEmpty()` chỉ trả về `true` với chuỗi có độ dài 0. Do đó phủ định `isEmpty` giữ **4** phần tử, bao gồm `" \t "`; phủ định `isBlank` chỉ giữ **3** phần tử chứa chữ.
+In the data there are five strings: three containing letters, one empty string, and one containing only SPACE/TAB. `String.isBlank()` returns `true` for the last two strings, whereas `String.isEmpty()` only returns `true` for strings of length 0. Therefore, negating `isEmpty` keeps **4** elements, including `" \t "`; negating `isBlank` keeps only the **3** elements containing letters.
 
-Định nghĩa `isBlank` dùng `Character.isWhitespace`; với một số Unicode non-breaking spaces, ví dụ U+00A0, Java không xem đó là whitespace. Vì vậy `Predicate.not(String::isBlank).test("\u00A0")` là `true`. Nếu nghiệp vụ muốn coi NBSP là “trống”, cần định nghĩa predicate riêng và viết test rõ, không tự thay đổi ý nghĩa API.
+The definition of `isBlank` uses `Character.isWhitespace`; for some Unicode non-breaking spaces, such as U+00A0, Java does not consider them whitespace. Hence `Predicate.not(String::isBlank).test("\u00A0")` is `true`. If business logic needs to treat NBSP as "blank", define a custom predicate and write explicit tests rather than trying to alter the API semantics.
 
-## 4. Suy luận kiểu của Predicate.not
+## 4. Type Inference of Predicate.not
 
-`Predicate.not` là một **generic method**. Kiểu `T` được suy ra từ method reference, từ functional interface đích và ngữ cảnh.
+`Predicate.not` is a **generic method**. The type `T` is inferred from the method reference, the target functional interface, and the surrounding context.
 
 ```java
 Predicate<String> notBlank = Predicate.not(String::isBlank);
@@ -140,42 +140,42 @@ Predicate<String> blank = String::isBlank;
 Predicate<String> sameResult = blank.negate();
 ```
 
-Đây là các đoạn minh họa với `Predicate` đã import. Trong pipeline `Stream<String>`, phương thức `filter` nhận `Predicate<? super String>`, tạo ngữ cảnh để compiler kiểm tra method reference.
+These are illustrative snippets with `Predicate` already imported. In a `Stream<String>` pipeline, the `filter` method accepts `Predicate<? super String>`, providing the context for the compiler to type-check the method reference.
 
-Nếu một biểu thức generic quá phức tạp khiến compiler không xác định được kiểu mong muốn, hãy khai báo biến `Predicate<String>` như trên, hoặc ghi rõ *type witness*:
+If a generic expression is too complex for the compiler to determine the intended type, declare a `Predicate<String>` variable as above, or specify an explicit *type witness*:
 
 ```java
 var notBlank = Predicate.<String>not(String::isBlank);
 ```
 
-Kết quả vẫn là `Predicate<String>`. `var` ở đây chỉ suy luận kiểu của **biến cục bộ**; chương trình vẫn được kiểm tra kiểu tại lúc biên dịch.
+The result is still `Predicate<String>`. Here `var` only infers the type of the **local variable**; the program is still statically type-checked at compile time.
 
-### Method reference phải phù hợp chức năng kiểm tra một đối số
+### A Method Reference Must Match a Single-Argument Check
 
-| Biểu thức | Điều kiện kiểm tra |
+| Expression | Condition Checked |
 | --- | --- |
-| `String::isBlank` | Chuỗi rỗng hoặc chỉ gồm Java whitespace |
-| `String::isEmpty` | Độ dài chuỗi bằng 0 |
-| `Objects::isNull` | Đối số là `null` |
-| `Objects::nonNull` | Đối số khác `null` |
-| `s -> s.startsWith("tmp")` | Chuỗi bắt đầu bằng `tmp` |
-| `s -> s.length() >= 5` | Độ dài ít nhất 5 UTF-16 code units |
+| `String::isBlank` | String is empty or contains only Java whitespace |
+| `String::isEmpty` | String length is 0 |
+| `Objects::isNull` | Argument is `null` |
+| `Objects::nonNull` | Argument is not `null` |
+| `s -> s.startsWith("tmp")` | String starts with `tmp` |
+| `s -> s.length() >= 5` | Length is at least 5 UTF-16 code units |
 
-Không thể dùng `String::startsWith` trực tiếp như một `Predicate<String>` kiểm tra prefix `"tmp"`: lời gọi `startsWith` còn cần đối số prefix. Hãy cố định nó bằng `s -> s.startsWith("tmp")`.
+You cannot use `String::startsWith` directly as a `Predicate<String>` checking the `"tmp"` prefix: calling `startsWith` also requires the prefix argument. Fix it by writing `s -> s.startsWith("tmp")`.
 
-`Predicate.not` nhận `Predicate<? super T>`, không nhận trực tiếp một `Consumer<T>`, `Function<T,R>` hay `Supplier<Boolean>`. Method reference muốn sử dụng ở đây phải khớp chữ ký một predicate trả về boolean với một đối số.
+`Predicate.not` accepts `Predicate<? super T>`, not directly a `Consumer<T>`, `Function<T,R>`, or `Supplier<Boolean>`. Any method reference used here must match the signature of a predicate returning boolean with one argument.
 
-## 5. Null: phủ định không làm method reference trở nên an toàn
+## 5. Null: Negation Does Not Make a Method Reference Safe
 
-Ví dụ sau **có thể ném NullPointerException** nếu `values` chứa phần tử `null`:
+The following example **can throw a NullPointerException** if `values` contains a `null` element:
 
 ```java
 values.stream().filter(Predicate.not(String::isBlank));
 ```
 
-Vì `String::isBlank` là một instance method reference, khi receiver bằng `null`, chính lời gọi `isBlank()` thất bại. `Predicate.not` không có cơ chế thay receiver bằng chuỗi rỗng hoặc tự bỏ qua phần tử đó.
+Because `String::isBlank` is an instance method reference, when the receiver is `null`, the `isBlank()` call itself fails. `Predicate.not` has no mechanism to replace the receiver with an empty string or automatically skip that element.
 
-Cách lọc an toàn với danh sách có thể chứa null:
+Safe way to filter a list that may contain nulls:
 
 ```java
 values.stream()
@@ -184,9 +184,9 @@ values.stream()
         .filter(Predicate.not(String::isBlank));
 ```
 
-Đây là **một đoạn pipeline minh họa**; `values` phải là collection/stream nguồn phù hợp. Chú ý thứ tự: loại `null` trước khi gọi instance methods `strip` và `isBlank`.
+This is an **illustrative pipeline snippet**; `values` must be an appropriate source collection/stream. Pay attention to the order: eliminate `null` before calling the instance methods `strip` and `isBlank`.
 
-### Ví dụ chạy độc lập: PredicateNotNullSafety.java
+### Standalone Runnable Example: PredicateNotNullSafety.java
 
 ```java
 import java.util.Arrays;
@@ -241,20 +241,20 @@ true
 NPE: null input
 ```
 
-`Predicate.and` đánh giá vế sau **chỉ khi** vế trước trả về `true` (*short-circuit*). Do đó `safeNonBlank.test(null)` là `false` mà không gọi `String.isBlank()` trên `null`.
+`Predicate.and` evaluates the right-hand side **only when** the left-hand side returns `true` (*short-circuit*). Therefore `safeNonBlank.test(null)` evaluates to `false` without calling `String.isBlank()` on `null`.
 
-Phân biệt:
+Distinguish between:
 
-- `Predicate.not(null)`: tham số **predicate gốc** bị null; lỗi xảy ra **khi tạo predicate phủ định**.
-- `Predicate.not(String::isBlank).test(null)`: predicate gốc hợp lệ nhưng **dữ liệu** null; lỗi xảy ra **khi đánh giá**.
+- `Predicate.not(null)`: the **target predicate** argument is null; the error occurs **when creating the negated predicate**.
+- `Predicate.not(String::isBlank).test(null)`: the target predicate is valid, but the **data** is null; the error occurs **during evaluation**.
 
-Phủ định `Objects::nonNull` tương đương về logic với `Objects::isNull`; khi chỉ muốn kiểm tra null, thường dùng trực tiếp `Objects::isNull` để mã dễ đọc hơn.
+Negating `Objects::nonNull` is logically equivalent to `Objects::isNull`; when you only want to check for null, `Objects::isNull` is usually used directly for better readability.
 
-## 6. Ý nghĩa Predicate<? super T>: dùng predicate của kiểu cha
+## 6. Meaning of Predicate<? super T>: Using a Supertype Predicate
 
-Dấu `? super T` trong chữ ký cho phép dùng một predicate kiểm tra kiểu cha của `T` để xây dựng `Predicate<T>`.
+The `? super T` wildcard in the signature allows using a predicate that tests a supertype of `T` to build a `Predicate<T>`.
 
-### Ví dụ chạy độc lập: PredicateSuperType.java
+### Standalone Runnable Example: PredicateSuperType.java
 
 ```java
 import java.util.function.Predicate;
@@ -283,28 +283,28 @@ true
 false
 ```
 
-`String` triển khai `CharSequence`, nên predicate cho `CharSequence` có thể đánh giá một `String`. API cho phép sử dụng nó để tạo predicate phủ định dành cho chuỗi mà không phải ép kiểu.
+`String` implements `CharSequence`, so a predicate for `CharSequence` can evaluate a `String`. The API allows using it to create a negated predicate for strings without casting.
 
-## 7. Kết hợp and, or và phép phủ định
+## 7. Combining and, or, and Negation
 
-Các phương thức vẫn được hỗ trợ trên `Predicate<T>`:
+The following methods continue to be supported on `Predicate<T>`:
 
-- `p.and(q)` biểu diễn `p(x) && q(x)`, dừng sớm khi `p` trả `false`.
-- `p.or(q)` biểu diễn `p(x) || q(x)`, dừng sớm khi `p` trả `true`.
-- `p.negate()` hoặc `Predicate.not(p)` biểu diễn `!p(x)`.
+- `p.and(q)` represents `p(x) && q(x)`, short-circuiting when `p` returns `false`.
+- `p.or(q)` represents `p(x) || q(x)`, short-circuiting when `p` returns `true`.
+- `p.negate()` or `Predicate.not(p)` represents `!p(x)`.
 
-Vị trí đặt phủ định thay đổi kết quả:
+Where the negation is placed changes the result:
 
-| Biểu thức | Phép logic |
+| Expression | Logical Operation |
 | --- | --- |
 | `Predicate.not(p.and(q))` | `!(p && q) = !p || !q` |
 | `Predicate.not(p.or(q))` | `!(p || q) = !p && !q` |
 | `Predicate.not(p).and(q)` | `!p && q` |
 | `Predicate.not(p).and(Predicate.not(q))` | `!p && !q` |
 
-Hai hàng đầu áp dụng định luật De Morgan. Đặc biệt `!(p && q)` **không** tương đương với `!p && !q`.
+The first two rows apply De Morgan's laws. In particular, `!(p && q)` is **not** equivalent to `!p && !q`.
 
-### Ví dụ chạy độc lập: PredicateComposition.java
+### Standalone Runnable Example: PredicateComposition.java
 
 ```java
 import java.util.function.Predicate;
@@ -343,25 +343,25 @@ false
 true
 ```
 
-`"api"` thỏa prefix nhưng chưa đủ 5 ký tự: `notBoth` trả `true`, `neither` trả `false`. `"api42"` thỏa cả hai nên `notBoth` trả `false`. `"xy"` không thỏa cả hai điều kiện, nên `neither` trả `true`.
+`"api"` matches the prefix but is shorter than 5 characters: `notBoth` returns `true`, `neither` returns `false`. `"api42"` satisfies both, so `notBoth` returns `false`. `"xy"` satisfies neither condition, so `neither` returns `true`.
 
-Các predicate trong `and`/`or` được đánh giá theo thứ tự và dừng sớm theo hợp đồng API. Ngoại lệ từ predicate thực sự được gọi sẽ truyền ra ngoài. Khi có thể, giữ predicate không có side effect để logic không phụ thuộc vào số lần đánh giá hoặc cơ chế song song.
+Predicates in `and`/`or` are evaluated in order and short-circuit per the API contract. Exceptions from any predicate that is actually invoked propagate outward. Whenever possible, keep predicates free of side effects so logic does not depend on evaluation count or parallel execution.
 
-## 8. Cẩn thận: filter giữ phần tử, removeIf xóa phần tử
+## 8. Caution: filter Retains Elements, removeIf Removes Elements
 
-`Predicate.not` có thể dùng ở các API chấp nhận `Predicate<T>`, chẳng hạn `Stream.filter`, `Collection.removeIf`, `Stream.anyMatch`, `allMatch`, `noneMatch`. Tuy nhiên cách tiêu thụ predicate khác nhau.
+`Predicate.not` can be used in APIs that accept `Predicate<T>`, such as `Stream.filter`, `Collection.removeIf`, `Stream.anyMatch`, `allMatch`, `noneMatch`. However, how the predicate is consumed differs.
 
-Với danh sách `["", "Java", " "]`:
+Given the list `["", "Java", " "]`:
 
-| Cách dùng | Kết quả |
+| Usage | Result |
 | --- | --- |
-| `stream().filter(Predicate.not(String::isBlank))` | Giữ `"Java"` trong Stream kết quả |
-| `list.removeIf(String::isBlank)` | Xóa `""` và `" "` |
-| `list.removeIf(Predicate.not(String::isBlank))` | Xóa `"Java"`, giữ hai chuỗi blank |
+| `stream().filter(Predicate.not(String::isBlank))` | Retains `"Java"` in the resulting Stream |
+| `list.removeIf(String::isBlank)` | Removes `""` and `" "` |
+| `list.removeIf(Predicate.not(String::isBlank))` | Removes `"Java"`, keeps the two blank strings |
 
-Với `removeIf`, `true` nghĩa là **xóa**. Đây không phải một phép lọc không thay đổi dữ liệu. Nếu dùng danh sách bất biến tạo bằng `List.of(...)`, thao tác xóa không được hỗ trợ; dùng `ArrayList` nếu thật sự muốn sửa danh sách.
+With `removeIf`, `true` means **remove**. It is not a non-mutating filter operation. If using an unmodifiable list created with `List.of(...)`, removal operations are not supported; use `ArrayList` if you genuinely want to mutate the list.
 
-### Ví dụ chạy độc lập: PredicateCollectionUse.java
+### Standalone Runnable Example: PredicateCollectionUse.java
 
 ```java
 import java.util.ArrayList;
@@ -407,11 +407,11 @@ true
 4
 ```
 
-`filtered` và `mutable` cùng giữ “Java”, “Spring” theo hai cơ chế khác nhau. `opposite` còn hai phần tử blank, và danh sách `source` vẫn có bốn phần tử. Việc kiểm tra kích thước cùng `isEmpty`/`isBlank` tránh mơ hồ khi in những chuỗi trông giống khoảng trắng.
+`filtered` and `mutable` both retain `"Java"` and `"Spring"` through two different mechanisms. `opposite` retains the two blank elements, and `source` still has four elements. Checking the size together with `isEmpty`/`isBlank` avoids ambiguity when printing strings that look like spaces.
 
-## 9. Không nhầm Predicate<T> với các primitive predicates
+## 9. Do Not Confuse Predicate<T> with Primitive Predicates
 
-`IntPredicate`, `LongPredicate` và `DoublePredicate` là functional interfaces riêng cho các kiểu nguyên thủy. Không thể đưa chúng trực tiếp vào `Predicate.not` vì phương thức nhận `Predicate<? super T>`, không nhận `IntPredicate`.
+`IntPredicate`, `LongPredicate`, and `DoublePredicate` are separate functional interfaces for primitive types. They cannot be passed directly to `Predicate.not` because the method accepts `Predicate<? super T>`, not `IntPredicate`.
 
 ```java
 java.util.function.IntPredicate even = n -> n % 2 == 0;
@@ -419,19 +419,19 @@ java.util.function.IntPredicate odd = even.negate();
 System.out.println(odd.test(3)); // true
 ```
 
-Đây là đoạn minh họa hợp lệ trong một phương thức. Với `IntStream.filter(...)`, dùng `IntPredicate.negate()` hoặc lambda trả về boolean như `n -> n % 2 != 0`. Các API chuyên biệt giảm nhu cầu boxing, nhưng không có nghĩa `Predicate.not` tự chuyển đổi chúng.
+This is a valid illustrative snippet inside a method. For `IntStream.filter(...)`, use `IntPredicate.negate()` or a boolean-returning lambda such as `n -> n % 2 != 0`. Specialized APIs reduce the need for boxing, which does not mean `Predicate.not` automatically converts them.
 
-## 10. Thực thi Stream: lazy, null và side effect
+## 10. Stream Execution: Lazy, Null, and Side Effects
 
-- `Stream.filter(...)` là thao tác trung gian *lazy*; predicate thường được gọi khi có terminal operation như `collect`, `count` hoặc `forEach`.
-- Một đối tượng Stream được dùng cho một pipeline tiêu thụ; đừng tái sử dụng chính Stream đó sau terminal operation.
-- Method reference giữ nguyên hành vi của phương thức gốc; nếu phương thức ném ngoại lệ, việc phủ định không bắt ngoại lệ.
-- Với parallel stream, predicate nên không phụ thuộc vào trạng thái có thể thay đổi và không tạo side effect không được kiểm soát.
-- Nếu xử lý dữ liệu có thể null hoặc dữ liệu Unicode phức tạp, xác định hợp đồng kiểm tra riêng trước khi chọn `String::isBlank` hay predicate tùy chỉnh.
+- `Stream.filter(...)` is a *lazy* intermediate operation; the predicate is typically invoked when a terminal operation such as `collect`, `count`, or `forEach` runs.
+- A Stream object is consumed by a single pipeline; do not reuse the same Stream after a terminal operation.
+- A method reference preserves the behavior of the underlying method; if the method throws an exception, negation does not catch it.
+- With parallel streams, predicates should not depend on mutable state or produce uncontrolled side effects.
+- When handling potentially null data or complex Unicode data, define the validation contract explicitly before choosing `String::isBlank` or a custom predicate.
 
-## 11. Regression test: kiểm tra kết quả cụ thể
+## 11. Regression Tests: Verifying Concrete Results
 
-Ví dụ sau không cần thư viện ngoài, ném `AssertionError` nếu kết quả sai. Nó dùng hàm `check` vì từ khóa `assert` của Java có thể bị tắt nếu không bật `-ea`.
+The following example requires no external libraries and throws `AssertionError` if a result is wrong. It uses a `check` method because Java's `assert` keyword may be disabled unless `-ea` is enabled.
 
 ### PredicateNotRegression.java
 
@@ -494,37 +494,37 @@ java PredicateNotRegression
 PASS: 12 assertions
 ```
 
-Bộ test gồm 5 trường hợp blank, 1 trường hợp phân biệt empty/blank, 2 trường hợp prefix, 2 trường hợp null và 2 trường hợp kết hợp predicate: tổng 12 assertions. Khi đưa vào dự án, có thể chuyển các ca thành unit test JUnit theo phiên bản JUnit dự án đang hỗ trợ.
+The test suite consists of 5 blank cases, 1 case distinguishing empty/blank, 2 prefix cases, 2 null cases, and 2 predicate composition cases: 12 assertions in total. When bringing these into a project, you can convert the cases into JUnit unit tests matching the JUnit version supported by the project.
 
-## 12. Sai lầm thường gặp và cách tự kiểm tra
+## 12. Common Mistakes and Self-Check
 
-1. **Nghĩ rằng `Predicate.not` tự kiểm tra null.** Nó chỉ phủ định boolean. Đối số null cho một instance method reference như `String::isBlank` vẫn có thể gây NPE.
-2. **Dùng `isEmpty` thay `isBlank` tùy tiện.** Chuỗi `" \t"` khác rỗng nhưng blank; phủ định hai predicate cho kết quả khác.
-3. **Viết `!String::isBlank` hoặc `String::isBlank.negate()`.** Đây là cú pháp sai; sử dụng `Predicate.not(String::isBlank)` hoặc biến `Predicate<String>` rồi gọi `negate()`.
-4. **Nhầm nghĩa `true` trong `filter` và `removeIf`.** Một bên giữ phần tử, một bên xóa phần tử.
-5. **Dùng sai định luật De Morgan.** `!(p && q)` tương đương `!p || !q`, không phải `!p && !q`.
-6. **Đưa `IntPredicate` hoặc hàm không trả boolean vào `Predicate.not`.** Chọn đúng functional interface và phương thức phủ định.
-7. **Bỏ qua target type.** Nếu suy luận generic phức tạp, viết kiểu `Predicate<T>` tường minh hoặc `Predicate.<T>not(...)`.
-8. **Nghĩ rằng phủ định đã chuẩn hóa dữ liệu.** `Predicate.not` không trim, strip, thay đổi ký tự, đồng bộ dữ liệu hay xử lý ngoại lệ.
+1. **Thinking `Predicate.not` checks for null automatically.** It only negates the boolean. A null argument passed to an instance method reference like `String::isBlank` can still cause an NPE.
+2. **Using `isEmpty` instead of `isBlank` arbitrarily.** The string `" \t"` is non-empty yet blank; negating the two predicates yields different results.
+3. **Writing `!String::isBlank` or `String::isBlank.negate()`.** This is invalid syntax; use `Predicate.not(String::isBlank)` or assign to a `Predicate<String>` variable and call `negate()`.
+4. **Confusing the meaning of `true` in `filter` and `removeIf`.** One retains the element, the other removes it.
+5. **Misapplying De Morgan's laws.** `!(p && q)` is equivalent to `!p || !q`, not `!p && !q`.
+6. **Passing `IntPredicate` or a non-boolean-returning function to `Predicate.not`.** Choose the proper functional interface and negation method.
+7. **Ignoring the target type.** If generic inference is complex, write `Predicate<T>` explicitly or `Predicate.<T>not(...)`.
+8. **Assuming negation sanitizes data.** `Predicate.not` does not trim, strip, alter characters, synchronize data, or handle exceptions.
 
-### Tự luyện
+### Self-Practice
 
-**A.** `List.of("", "Java", "  ").stream().filter(Predicate.not(String::isBlank))` giữ phần tử nào?
+**A.** Which elements does `List.of("", "Java", "  ").stream().filter(Predicate.not(String::isBlank))` retain?
 
-**B.** `Predicate.not(String::isBlank).test(null)` trả về `true` hay `false`?
+**B.** Does `Predicate.not(String::isBlank).test(null)` return `true` or `false`?
 
-**C.** `list.removeIf(Predicate.not(String::isBlank))` xóa những phần tử nào?
+**C.** Which elements does `list.removeIf(Predicate.not(String::isBlank))` remove?
 
-**D.** Nếu đã có `Predicate<String> valid`, có thể dùng `valid.negate()` thay `Predicate.not(valid)` không?
+**D.** If you already have `Predicate<String> valid`, can you use `valid.negate()` instead of `Predicate.not(valid)`?
 
-**E.** `Predicate.not(p.or(q))` có tương đương `Predicate.not(p).or(Predicate.not(q))` không?
+**E.** Is `Predicate.not(p.or(q))` equivalent to `Predicate.not(p).or(Predicate.not(q))`?
 
-**Đáp án:** A: chỉ `"Java"`. B: ném `NullPointerException`; không trả boolean. C: xóa phần tử **không blank**. D: có, theo hợp đồng API. E: không; đúng là `!p && !q`.
+**Answers:** A: only `"Java"`. B: throws `NullPointerException`; it does not return a boolean. C: removes **non-blank** elements. D: yes, per the API contract. E: no; the correct equivalent is `!p && !q`.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 11 — Predicate<T>: not, negate, and, or](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/function/Predicate.html).
-- [Java SE 25 — Predicate<T> vẫn được hỗ trợ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Predicate.html).
-- [Java SE 11 — Stream.filter và các terminal operations](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/stream/Stream.html).
+- [Java SE 25 — Predicate<T> remains supported](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Predicate.html).
+- [Java SE 11 — Stream.filter and terminal operations](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/stream/Stream.html).
 - [Java SE 11 — String.isBlank, String.isEmpty, String.strip](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html).
 - [Java SE 11 — Collection.removeIf](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Collection.html).

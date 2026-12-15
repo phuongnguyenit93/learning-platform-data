@@ -1,26 +1,26 @@
-# Các chế độ HPKE và tham số tương ứng
+# HPKE Modes and Corresponding Parameters
 
-HPKE (Hybrid Public Key Encryption) kết hợp mật mã khóa công khai và mật mã khóa đối xứng để mã hóa dữ liệu có độ dài tùy ý cho khóa công khai của người nhận. Người gửi dùng KEM để tạo shared secret và gói encapsulation; KDF dẫn xuất khóa; AEAD mã hóa plaintext và xác thực dữ liệu bổ sung. RFC 9180 định nghĩa bốn chế độ: Base, PSK, Auth và AuthPSK. Mỗi chế độ quyết định người nhận có thể xác thực người gửi dựa trên một pre-shared key (PSK), khóa KEM của người gửi, cả hai hay không có cơ chế xác thực người gửi.
+HPKE (Hybrid Public Key Encryption) combines public-key cryptography and symmetric-key cryptography to encrypt data of arbitrary length for a recipient's public key. The sender uses a KEM to produce a shared secret and an encapsulation package; a KDF derives keys; and an AEAD encrypts the plaintext and authenticates additional data. RFC 9180 defines four modes: Base, PSK, Auth, and AuthPSK. Each mode determines whether the recipient can authenticate the sender via a pre-shared key (PSK), the sender's KEM key, both, or with no sender authentication mechanism.
 
-Từ Java 26, JCA cung cấp `Cipher` có tên thuật toán `HPKE` và `HPKEParameterSpec` để chọn ciphersuite cùng tham số của các chế độ. Đây là API Java SE chính thức, không phải preview hoặc incubator. Bài này tập trung vào cách chọn chế độ, ghép đúng tham số ở hai đầu và hiểu những thuộc tính bảo mật mà mỗi chế độ cung cấp.
+Starting in Java 26, JCA provides a `Cipher` with the algorithm name `HPKE` and `HPKEParameterSpec` to select a ciphersuite along with mode parameters. This is an official Java SE API, not a preview or incubator feature. This lesson focuses on choosing the mode, matching the right parameters on both ends, and understanding the security properties each mode provides.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt KEM, KDF và AEAD trong một HPKE ciphersuite.
-- Giải thích bốn chế độ Base, PSK, Auth và AuthPSK và mức xác thực người gửi của từng chế độ.
-- Chọn các ID KEM/KDF/AEAD phù hợp với loại khóa và provider.
-- Dùng `HPKEParameterSpec.of()`, `withInfo()`, `withPsk()`, `withAuthKey()` và `withEncapsulation()` đúng phía.
-- Phân biệt `info`, `psk`, `psk_id`, `encapsulation` và AAD.
-- Trao đổi đúng `enc` và ciphertext giữa sender và recipient.
-- Hiểu cách `Cipher` quản lý sequence number khi mã hóa nhiều thông điệp trong cùng một context.
-- Nhận biết giới hạn của HPKE về replay, ordering, forward secrecy, danh tính người gửi và định dạng wire.
-- Kiểm tra khả năng hỗ trợ HPKE trên JDK/provider đích.
+- Distinguish KEM, KDF, and AEAD within an HPKE ciphersuite.
+- Explain the four modes Base, PSK, Auth, and AuthPSK and the sender authentication guarantees of each.
+- Choose KEM/KDF/AEAD IDs compatible with the key type and provider.
+- Use `HPKEParameterSpec.of()`, `withInfo()`, `withPsk()`, `withAuthKey()`, and `withEncapsulation()` on the proper side.
+- Distinguish `info`, `psk`, `psk_id`, `encapsulation`, and AAD.
+- Exchange `enc` and ciphertext correctly between sender and recipient.
+- Understand how `Cipher` manages sequence numbers when encrypting multiple messages within the same context.
+- Recognize HPKE's limitations regarding replay, ordering, forward secrecy, sender identity, and wire format.
+- Verify HPKE support on the target JDK/provider.
 
-## 1. HPKE kết hợp ba thành phần mật mã
+## 1. HPKE combines three cryptographic components
 
-HPKE không phải một thuật toán mã hóa đơn lẻ. Một ciphersuite gồm ba thành phần:
+HPKE is not a single encryption algorithm. A ciphersuite consists of three components:
 
 ```text
 Recipient public key
@@ -37,102 +37,102 @@ Recipient public key
        plaintext + AAD ──┴──────> ciphertext
 ```
 
-- **KEM — Key Encapsulation Mechanism:** người gửi dùng public key của recipient để tạo shared secret và `enc` (encapsulated key message). Recipient dùng private key tương ứng cùng `enc` để khôi phục shared secret. `enc` là dữ liệu công khai cần gửi kèm ciphertext; nó không phải private key hay ciphertext của plaintext.
-- **KDF — Key Derivation Function:** kết hợp shared secret với các tham số của HPKE để tạo khóa AEAD, base nonce và exporter secret. RFC 9180 dùng HKDF trong các KDF được định nghĩa.
-- **AEAD — Authenticated Encryption with Associated Data:** mã hóa plaintext và xác thực AAD. AAD được xác thực nhưng không được mã hóa; bên nhận phải cung cấp đúng AAD để giải mã thành công.
+- **KEM — Key Encapsulation Mechanism:** the sender uses the recipient's public key to generate a shared secret and `enc` (encapsulated key message). The recipient uses the corresponding private key along with `enc` to recover the shared secret. `enc` is public data that must be sent alongside the ciphertext; it is neither a private key nor the encrypted plaintext.
+- **KDF — Key Derivation Function:** combines the shared secret with HPKE parameters to produce the AEAD key, base nonce, and exporter secret. RFC 9180 uses HKDF in the defined KDFs.
+- **AEAD — Authenticated Encryption with Associated Data:** encrypts plaintext and authenticates AAD. AAD is authenticated but not encrypted; the receiving side must supply the exact same AAD for decryption to succeed.
 
-Một thông điệp HPKE thường được truyền thành ít nhất cặp `(enc, ciphertext)`. Nếu ứng dụng có nhiều khóa recipient, nó còn phải biết khóa riêng nào tương ứng với thông điệp. RFC 9180 không định nghĩa một wire format hoàn chỉnh cho ứng dụng; giao thức tích hợp HPKE phải quy định rõ cách đóng gói các trường, phiên bản, ciphersuite và metadata cần thiết.
+An HPKE message is usually transmitted as at least the pair `(enc, ciphertext)`. If the application manages multiple recipient keys, it also needs to know which private key corresponds to the message. RFC 9180 does not define a complete application wire format; protocols integrating HPKE must explicitly specify how fields, versions, ciphersuites, and required metadata are packaged.
 
-RFC 9180 được công bố bởi IRTF/Crypto Forum Research Group dưới dạng Informational RFC, không phải Internet Standards Track RFC. Đây là đặc tả kỹ thuật của HPKE và các test vector liên quan; khi triển khai cần tuân theo chính xác RFC cùng tài liệu API của JDK/provider.
+RFC 9180 was published by the IRTF/Crypto Forum Research Group as an Informational RFC, not an Internet Standards Track RFC. It is the technical specification of HPKE and its associated test vectors; implementations must follow the RFC precisely alongside the JDK/provider API documentation.
 
-## 2. Bốn chế độ HPKE
+## 2. The four HPKE modes
 
-RFC 9180 định nghĩa bốn giá trị mode một byte:
+RFC 9180 defines four one-byte mode values:
 
-| Chế độ | Giá trị | PSK | Khóa xác thực sender | Người nhận xác thực được điều gì? |
+| Mode | Value | PSK | Sender auth key | What can the recipient verify? |
 |---|---:|---|---|---|
-| Base | `0x00` | Không | Không | Chỉ giải mã được nếu có private key recipient; không xác thực danh tính người gửi |
-| PSK | `0x01` | Có `psk` và `psk_id` | Không | Người gửi biết PSK tương ứng |
-| Auth | `0x02` | Không | Có khóa KEM riêng của sender | Người gửi chứng minh sở hữu private key KEM tương ứng với public key đã được recipient biết |
-| AuthPSK | `0x03` | Có `psk` và `psk_id` | Có khóa KEM riêng của sender | Người gửi chứng minh sở hữu cả PSK và private key KEM |
+| Base | `0x00` | No | No | Decryptable only with recipient's private key; does not authenticate sender identity |
+| PSK | `0x01` | Has `psk` and `psk_id` | No | Sender knows the corresponding PSK |
+| Auth | `0x02` | No | Has sender's private KEM key | Sender proves possession of the KEM private key matching the public key known to recipient |
+| AuthPSK | `0x03` | Has `psk` and `psk_id` | Has sender's private KEM key | Sender proves possession of both the PSK and the KEM private key |
 
-Trong Java, `HPKEParameterSpec.of(kemId, kdfId, aeadId)` tạo cấu hình Base mặc định. Không có tham số `mode` riêng trong factory này. Chế độ được xác định bởi các tham số được thêm vào:
+In Java, `HPKEParameterSpec.of(kemId, kdfId, aeadId)` creates a Base configuration by default. There is no separate `mode` argument in this factory. The mode is determined by which parameters are attached:
 
-- Không gọi `withPsk()` và không gọi `withAuthKey()` → Base.
-- Chỉ gọi `withPsk()` → PSK.
-- Chỉ gọi `withAuthKey()` → Auth.
-- Gọi cả `withPsk()` và `withAuthKey()` → AuthPSK.
+- Neither `withPsk()` nor `withAuthKey()` called → Base.
+- Only `withPsk()` called → PSK.
+- Only `withAuthKey()` called → Auth.
+- Both `withPsk()` and `withAuthKey()` called → AuthPSK.
 
-Không được cung cấp PSK trong Base hoặc Auth; cũng không được bỏ thiếu một trong hai giá trị `psk` và `psk_id` trong PSK/AuthPSK. RFC yêu cầu `psk` và `psk_id` phải xuất hiện cùng nhau hoặc cùng vắng mặt.
+You must not supply a PSK in Base or Auth; nor may you omit either `psk` or `psk_id` in PSK/AuthPSK. The RFC requires `psk` and `psk_id` to appear together or both be absent.
 
-### Base — mã hóa tới public key recipient
+### Base — encrypting to the recipient's public key
 
-Base là chế độ đơn giản nhất. Người gửi chỉ cần public key recipient. KEM tạo shared secret và encapsulation; KDF dẫn xuất khóa; AEAD mã hóa dữ liệu. Recipient dùng private key của mình và `enc` để tạo cùng context rồi giải mã.
+Base is the simplest mode. The sender only needs the recipient's public key. The KEM establishes the shared secret and encapsulation; the KDF derives keys; AEAD encrypts the data. The recipient uses its private key and `enc` to establish the same context and decrypt.
 
-Base cung cấp tính bí mật và xác thực toàn vẹn của ciphertext đối với người không có khóa recipient. Tuy nhiên, Base **không xác thực người gửi**. Bất kỳ ai biết public key recipient đều có thể tạo một thông điệp HPKE Base hợp lệ gửi cho recipient. Nếu ứng dụng cần xác thực nguồn gửi, phải dùng Auth/PSK/AuthPSK hoặc một cơ chế chữ ký/xác thực ở tầng giao thức.
+Base provides confidentiality and ciphertext integrity against anyone lacking the recipient's key. However, Base **does not authenticate the sender**. Anyone knowing the recipient's public key can craft a valid Base-mode HPKE message addressed to the recipient. If the application needs source authentication, it must use Auth/PSK/AuthPSK or a protocol-layer signature/authentication mechanism.
 
-### PSK — xác thực bằng khóa bí mật chia sẻ trước
+### PSK — authenticating with a pre-shared secret key
 
-PSK mode thêm `psk` và `psk_id` vào key schedule. Hai phía phải được provision cùng PSK và identifier. Recipient chỉ khôi phục được context tương ứng nếu dùng đúng PSK.
+PSK mode adds `psk` and `psk_id` to the key schedule. Both sides must be provisioned with the same PSK and identifier. The recipient recovers the matching context only when using the exact PSK.
 
-PSK mode xác thực rằng người gửi biết PSK. `psk_id` chỉ là định danh để chọn PSK; bản thân ID không phải bí mật và không chứng minh danh tính. Ứng dụng phải quản lý vòng đời, phân phối, luân chuyển và thu hồi PSK an toàn.
+PSK mode proves the sender knows the PSK. `psk_id` is merely an identifier to look up the PSK; the ID itself is not secret and does not prove identity. Applications must manage PSK lifecycle, distribution, rotation, and revocation securely.
 
-RFC 9180 yêu cầu PSK có ít nhất 32 byte entropy; độ dài nên bằng hoặc lớn hơn `Nh` của KDF khi có thể. Không dùng mật khẩu người dùng làm PSK trực tiếp: HKDF không phải password hashing/KDF chậm chống dictionary attack. Tạo PSK bằng nguồn ngẫu nhiên mật mã và quản lý bằng secret manager hoặc cơ chế provision an toàn.
+RFC 9180 requires a PSK to have at least 32 bytes of entropy; its length should be at least `Nh` of the KDF whenever possible. Never use a user password directly as a PSK: HKDF is not a slow password hashing/KDF designed to resist dictionary attacks. Generate PSKs from a cryptographic random source and manage them via a secret manager or secure provisioning mechanism.
 
-### Auth — xác thực bằng khóa KEM riêng của sender
+### Auth — authenticating with the sender's KEM private key
 
-Auth mode sử dụng cặp khóa KEM lâu dài của sender. Sender gọi KEM authenticated encapsulation bằng private key của mình; recipient dùng public key tương ứng của sender để authenticated decapsulation. Recipient chỉ tạo được shared secret phù hợp nếu `enc` được tạo bằng khóa riêng tương ứng.
+Auth mode uses the sender's long-lived KEM key pair. The sender performs KEM authenticated encapsulation using its own private key; the recipient uses the sender's corresponding public key for authenticated decapsulation. The recipient derives the matching shared secret only if `enc` was created using the matching private key.
 
-Khóa Auth phải là khóa bất đối xứng phù hợp với KEM đã chọn. Với DHKEM(X25519), ví dụ dùng khóa X25519; với DHKEM(P-256), dùng EC key trên secp256r1. Không lấy một khóa chữ ký bất kỳ như Ed25519 hoặc RSA rồi giả định nó dùng được làm khóa Auth của DHKEM.
+The Auth key must be an asymmetric key compatible with the chosen KEM. For DHKEM(X25519), for example, use an X25519 key; for DHKEM(P-256), use an EC key on secp256r1. Never take an arbitrary signing key such as Ed25519 or RSA and assume it works as a DHKEM Auth key.
 
-Auth xác thực việc sở hữu cặp khóa KEM, không tự xác thực tên người, email, tổ chức hay domain. Ứng dụng phải có cách tin cậy để gắn public key sender với danh tính, ví dụ provisioning, certificate hoặc một cơ chế xác minh khóa riêng. RFC khuyến nghị đưa định danh cần ràng buộc vào `info` để tránh identity misbinding.
+Auth proves possession of a KEM key pair; it does not inherently verify a person's name, email, organization, or domain. The application needs a trusted way to bind the sender's public key to an identity, such as provisioning, certificates, or a separate key verification mechanism. The RFC recommends placing the identity to bind inside `info` to prevent identity misbinding.
 
-### AuthPSK — kết hợp khóa KEM của sender và PSK
+### AuthPSK — combining the sender's KEM key and a PSK
 
-AuthPSK kết hợp Auth với PSK. Sender phải chứng minh sở hữu private key KEM và biết PSK; recipient cần public key sender và cùng PSK/PSK ID. Cấu hình này hữu ích khi ứng dụng cần hai yếu tố bí mật độc lập hoặc muốn tăng khả năng chống chịu trong một số mô hình tấn công.
+AuthPSK combines Auth with PSK. The sender must prove possession of the KEM private key and knowledge of the PSK; the recipient needs the sender's public key and the same PSK/PSK ID. This configuration is useful when an application requires two independent secret factors or wants stronger resilience under certain threat models.
 
-AuthPSK không thay thế việc xác thực và quản lý public key sender. Nếu khóa công khai bị gắn sai danh tính hoặc PSK bị chia sẻ quá rộng, chính sách ở tầng ứng dụng vẫn có thể sai. Cũng không được coi AuthPSK với DHKEM cổ điển là một giải pháp hậu lượng tử hoàn chỉnh; RFC thảo luận các thuộc tính hybrid-quantum trong những giả định cụ thể và không đưa ra bảo đảm PQ tổng quát cho mọi cấu hình.
+AuthPSK does not substitute for authenticating and managing the sender's public key. If a public key is bound to the wrong identity or a PSK is shared too broadly, application-layer policy can still break. Nor should AuthPSK with classical DHKEMs be treated as a complete post-quantum solution; the RFC discusses hybrid-quantum properties under specific assumptions and gives no blanket PQ guarantee across all configurations.
 
-## 3. Chọn KEM, KDF và AEAD
+## 3. Selecting KEM, KDF, and AEAD
 
-`HPKEParameterSpec.of()` nhận ba ID theo RFC 9180/IANA. Java 26 định nghĩa các hằng tương ứng trong `HPKEParameterSpec`:
+`HPKEParameterSpec.of()` takes three RFC 9180/IANA IDs. Java 26 defines matching constants in `HPKEParameterSpec`:
 
 ### KEM — Key Encapsulation Mechanism
 
-| Hằng Java | ID RFC | KEM | Kiểu khóa recipient/sender |
+| Java constant | RFC ID | KEM | Recipient/sender key type |
 |---|---:|---|---|
-| `KEM_DHKEM_P_256_HKDF_SHA256` | `0x0010` | DHKEM(P-256, HKDF-SHA256) | EC key trên secp256r1 |
-| `KEM_DHKEM_P_384_HKDF_SHA384` | `0x0011` | DHKEM(P-384, HKDF-SHA384) | EC key trên secp384r1 |
-| `KEM_DHKEM_P_521_HKDF_SHA512` | `0x0012` | DHKEM(P-521, HKDF-SHA512) | EC key trên secp521r1 |
+| `KEM_DHKEM_P_256_HKDF_SHA256` | `0x0010` | DHKEM(P-256, HKDF-SHA256) | EC key on secp256r1 |
+| `KEM_DHKEM_P_384_HKDF_SHA384` | `0x0011` | DHKEM(P-384, HKDF-SHA384) | EC key on secp384r1 |
+| `KEM_DHKEM_P_521_HKDF_SHA512` | `0x0012` | DHKEM(P-521, HKDF-SHA512) | EC key on secp521r1 |
 | `KEM_DHKEM_X25519_HKDF_SHA256` | `0x0020` | DHKEM(X25519, HKDF-SHA256) | XDH/X25519 key |
 | `KEM_DHKEM_X448_HKDF_SHA512` | `0x0021` | DHKEM(X448, HKDF-SHA512) | XDH/X448 key |
 
-KEM quyết định loại public/private key và authenticated KEM capability. Trong các DHKEM được RFC 9180 định nghĩa ở trên, các KEM có hỗ trợ `AuthEncap()`/`AuthDecap()`, nên phù hợp với Auth và AuthPSK. Một KEM mới hoặc KEM do provider mở rộng có thể không hỗ trợ authenticated mode; phải kiểm tra tài liệu KEM/provider.
+The KEM determines the public/private key type and authenticated KEM capability. Among the RFC 9180 DHKEMs listed above, the KEMs support `AuthEncap()`/`AuthDecap()`, making them suitable for Auth and AuthPSK. Newer or provider-extended KEMs may not support authenticated modes; check the KEM/provider documentation.
 
 ### KDF — Key Derivation Function
 
-| Hằng Java | ID RFC | KDF | `Nh` |
+| Java constant | RFC ID | KDF | `Nh` |
 |---|---:|---|---:|
-| `KDF_HKDF_SHA256` | `0x0001` | HKDF-SHA256 | 32 byte |
-| `KDF_HKDF_SHA384` | `0x0002` | HKDF-SHA384 | 48 byte |
-| `KDF_HKDF_SHA512` | `0x0003` | HKDF-SHA512 | 64 byte |
+| `KDF_HKDF_SHA256` | `0x0001` | HKDF-SHA256 | 32 bytes |
+| `KDF_HKDF_SHA384` | `0x0002` | HKDF-SHA384 | 48 bytes |
+| `KDF_HKDF_SHA512` | `0x0003` | HKDF-SHA512 | 64 bytes |
 
-Chọn KDF có mức an toàn phù hợp với KEM và PSK. RFC khuyến nghị KDF ít nhất có security level tương đương KEM và PSK. Không chọn KDF chỉ dựa trên tốc độ mà bỏ qua mức an toàn của toàn bộ ciphersuite.
+Select a KDF whose security level matches the KEM and PSK. The RFC recommends a KDF with at least the same security level as the KEM and PSK. Do not pick a KDF purely for speed while ignoring the security margin of the full ciphersuite.
 
 ### AEAD — Authenticated Encryption with Associated Data
 
-| Hằng Java | ID RFC | AEAD | Key length | Nonce | Tag |
+| Java constant | RFC ID | AEAD | Key length | Nonce | Tag |
 |---|---:|---|---:|---:|---:|
-| `AEAD_AES_128_GCM` | `0x0001` | AES-128-GCM | 16 byte | 12 byte | 16 byte |
-| `AEAD_AES_256_GCM` | `0x0002` | AES-256-GCM | 32 byte | 12 byte | 16 byte |
-| `AEAD_CHACHA20_POLY1305` | `0x0003` | ChaCha20-Poly1305 | 32 byte | 12 byte | 16 byte |
-| `EXPORT_ONLY` | `0xFFFF` | Export-only | Không có AEAD key | Không có nonce | Không có tag |
+| `AEAD_AES_128_GCM` | `0x0001` | AES-128-GCM | 16 bytes | 12 bytes | 16 bytes |
+| `AEAD_AES_256_GCM` | `0x0002` | AES-256-GCM | 32 bytes | 12 bytes | 16 bytes |
+| `AEAD_CHACHA20_POLY1305` | `0x0003` | ChaCha20-Poly1305 | 32 bytes | 12 bytes | 16 bytes |
+| `EXPORT_ONLY` | `0xFFFF` | Export-only | No AEAD key | No nonce | No tag |
 
-Các AEAD mã hóa plaintext và xác thực AAD. Tag được ghép vào ciphertext theo định dạng của AEAD; với các thuật toán trong RFC, tag dài 16 byte. Export-only là lựa chọn cho ứng dụng chỉ cần secret exporter, không dùng API mã hóa thông điệp thông thường. Nếu định dùng export-only, cần xác minh provider/API có cung cấp đúng exporter interface; không coi `0xFFFF` là một AEAD để mã hóa plaintext.
+AEADs encrypt plaintext and authenticate AAD. The tag is appended to the ciphertext per the AEAD format; for the algorithms in the RFC, the tag is 16 bytes long. Export-only is intended for applications that only need a secret exporter and do not use normal message encryption APIs. If planning to use export-only, verify that your provider/API supplies the proper exporter interface; never treat `0xFFFF` as an AEAD for plaintext encryption.
 
-### Ciphersuite ví dụ
+### Example ciphersuite
 
-Một cấu hình thường dùng để bắt đầu thử nghiệm là:
+A common configuration to start experimenting with is:
 
 ```java
 HPKEParameterSpec.KEM_DHKEM_X25519_HKDF_SHA256
@@ -140,33 +140,33 @@ HPKEParameterSpec.KDF_HKDF_SHA256
 HPKEParameterSpec.AEAD_AES_128_GCM
 ```
 
-Đây là một lựa chọn ciphersuite minh họa có test vectors trong RFC 9180. Môi trường triển khai cần xác nhận chính sách mật mã, yêu cầu bảo mật, hỗ trợ provider và khả năng tương tác với peer. Hai phía phải dùng cùng ba ID; khác một thành phần sẽ tạo key schedule khác và không giải mã được.
+This is an illustrative ciphersuite choice with test vectors in RFC 9180. Production environments must confirm cryptographic policies, security requirements, provider support, and peer interoperability. Both sides must use the exact same three IDs; differing in any single component produces a different key schedule and decryption will fail.
 
-## 4. Các tham số của `HPKEParameterSpec`
+## 4. Parameters of `HPKEParameterSpec`
 
-`HPKEParameterSpec` là immutable và triển khai `AlgorithmParameterSpec`. Factory:
+`HPKEParameterSpec` is immutable and implements `AlgorithmParameterSpec`. Factory:
 
 ```java
 HPKEParameterSpec spec = HPKEParameterSpec.of(kemId, kdfId, aeadId);
 ```
 
-Factory tạo cấu hình Base với `info` rỗng. Các phương thức `with...()` trả về một `HPKEParameterSpec` mới; chúng không sửa đối tượng cũ.
+The factory creates a Base configuration with an empty `info`. The `with...()` methods return a new `HPKEParameterSpec`; they do not mutate the existing object.
 
-| Tham số | Java API | Vai trò | Bên nào cung cấp? |
+| Parameter | Java API | Role | Which side supplies it? |
 |---|---|---|---|
-| KEM/KDF/AEAD IDs | `of(kemId, kdfId, aeadId)` | Chọn ciphersuite | Sender và recipient giống hệt |
-| `info` | `withInfo(byte[])` | Ràng buộc context ứng dụng vào key schedule | Cả hai bên giống hệt |
-| `psk` | `withPsk(SecretKey, byte[])` | Khóa bí mật chia sẻ trước cho PSK/AuthPSK | Cả hai bên cùng secret |
-| `psk_id` | `withPsk(SecretKey, byte[])` | Chọn PSK tương ứng; không phải secret | Cả hai bên giống hệt |
-| Auth key | `withAuthKey(AsymmetricKey)` | Chứng minh sender sở hữu private KEM key | Sender dùng private key; recipient dùng public key sender |
-| `encapsulation` | `withEncapsulation(byte[])` | KEM message để recipient khôi phục shared secret | Sender lấy qua `Cipher.getIV()`; recipient truyền vào spec |
-| AAD | `Cipher.updateAAD(byte[])` | Dữ liệu phụ được xác thực theo từng thông điệp | Cả hai bên giống hệt cho từng message |
+| KEM/KDF/AEAD IDs | `of(kemId, kdfId, aeadId)` | Selects ciphersuite | Identical on sender and recipient |
+| `info` | `withInfo(byte[])` | Binds application context into key schedule | Identical on both sides |
+| `psk` | `withPsk(SecretKey, byte[])` | Pre-shared secret key for PSK/AuthPSK | Same secret on both sides |
+| `psk_id` | `withPsk(SecretKey, byte[])` | Selects matching PSK; not a secret | Identical on both sides |
+| Auth key | `withAuthKey(AsymmetricKey)` | Proves sender possesses KEM private key | Sender uses private key; recipient uses sender's public key |
+| `encapsulation` | `withEncapsulation(byte[])` | KEM message for recipient to recover shared secret | Sender retrieves via `Cipher.getIV()`; recipient passes into spec |
+| AAD | `Cipher.updateAAD(byte[])` | Per-message auxiliary authenticated data | Identical on both sides per message |
 
-### `info` — context chung của phiên
+### `info` — shared session context
 
-`info` là byte string ứng dụng đưa vào key schedule. Dùng nó để domain-separate các mục đích hoặc giao thức, ví dụ tên giao thức, version, tenant hoặc loại dữ liệu. Nếu một context được dùng cho nhiều thông điệp, `info` có thể áp dụng chung cho toàn context.
+`info` is a byte string supplied by the application to the key schedule. Use it to domain-separate purposes or protocols, such as protocol name, version, tenant, or data type. If one context is used across multiple messages, `info` applies globally to the entire context.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] info = "com.example.invoice/v1".getBytes(StandardCharsets.UTF_8);
@@ -174,13 +174,13 @@ HPKEParameterSpec spec = HPKEParameterSpec.of(kemId, kdfId, aeadId)
         .withInfo(info);
 ```
 
-Hai phía phải cung cấp cùng byte sequence. Không dựa vào charset mặc định; dùng UTF-8 hoặc một encoding được giao thức quy định. `withInfo()` sao chép mảng đầu vào; API yêu cầu `info` khác rỗng nếu gọi phương thức này và khuyến nghị giới hạn tối đa 64 byte để tương thích. Nếu không có info, giữ giá trị mặc định rỗng của `of()` thay vì gọi `.withInfo(new byte[0])`.
+Both sides must provide the exact same byte sequence. Do not rely on the default charset; use UTF-8 or a protocol-specified encoding. `withInfo()` copies the input array; the API requires `info` to be non-empty when calling this method and recommends capping it at 64 bytes for interoperability. When no info is needed, keep the empty default from `of()` rather than calling `.withInfo(new byte[0])`.
 
-`info` không phải mật khẩu hoặc khóa bí mật. Đưa định danh vào `info` giúp ràng buộc context nhưng không tự chứng minh định danh đó đúng; ứng dụng vẫn cần xác thực nguồn của metadata.
+`info` is not a password or secret key. Placing an identifier in `info` binds the context, but does not by itself prove the identifier is genuine; the application must still authenticate the source of metadata.
 
-### `psk` và `psk_id`
+### `psk` and `psk_id`
 
-`withPsk(psk, pskId)` phải được gọi ở cả sender và recipient trong PSK/AuthPSK. Hai bên cần cùng secret key bytes và cùng `psk_id` bytes.
+`withPsk(psk, pskId)` must be called on both sender and recipient in PSK/AuthPSK. Both sides need the exact same secret key bytes and the exact same `psk_id` bytes.
 
 ```java
 HPKEParameterSpec spec = HPKEParameterSpec.of(kemId, kdfId, aeadId)
@@ -188,40 +188,40 @@ HPKEParameterSpec spec = HPKEParameterSpec.of(kemId, kdfId, aeadId)
         .withPsk(pskFromSecretStore, pskId);
 ```
 
-Các quy tắc quan trọng:
+Important rules:
 
-- PSK phải có ít nhất 32 byte entropy theo RFC 9180.
-- Java API ném `IllegalArgumentException` nếu PSK ngắn hơn 32 byte hoặc `psk_id` rỗng.
-- Kiểm tra độ dài không chứng minh entropy: ứng dụng phải tạo PSK bằng nguồn ngẫu nhiên mật mã hoặc lấy từ secret provisioning có chất lượng phù hợp.
-- RFC khuyến nghị độ dài `psk`, `psk_id` và `info` tối đa 64 byte để tăng khả năng tương thích.
-- Không dùng password người dùng làm PSK. HKDF không được thiết kế để làm chậm dictionary attack.
-- Không log PSK, không đưa PSK vào metadata gửi qua mạng và không dùng `psk_id` như một bằng chứng xác thực.
+- PSKs must have at least 32 bytes of entropy per RFC 9180.
+- The Java API throws `IllegalArgumentException` if the PSK is shorter than 32 bytes or `psk_id` is empty.
+- A length check does not prove entropy: the application must generate PSKs from a cryptographic random source or obtain them from quality secret provisioning.
+- The RFC recommends limiting `psk`, `psk_id`, and `info` lengths to at most 64 bytes for better interoperability.
+- Never use a user password as a PSK. HKDF is not designed to slow down dictionary attacks.
+- Never log PSKs, put PSKs into network metadata, or treat `psk_id` as proof of authentication.
 
-### `authKey` — khóa xác thực của sender
+### `authKey` — sender's authentication key
 
-Với Auth/AuthPSK, hai phía gọi `withAuthKey()` nhưng truyền hai thành phần khác nhau của cùng một cặp khóa KEM:
+With Auth/AuthPSK, both sides call `withAuthKey()` but pass the two different parts of the same KEM key pair:
 
 ```java
-// Sender: private KEM key của chính sender
+// Sender: sender's own KEM private key
 HPKEParameterSpec senderSpec = baseSpec.withAuthKey(senderKeyPair.getPrivate());
 
-// Recipient: public KEM key đã tin cậy của sender
+// Recipient: sender's trusted KEM public key
 HPKEParameterSpec recipientSpec = baseSpec.withAuthKey(senderKeyPair.getPublic());
 ```
 
-Không truyền private key sender sang recipient. Recipient cần public key sender đã được xác thực và liên kết với danh tính mà ứng dụng kỳ vọng. Nếu public key được nhận trực tiếp từ cùng một thông điệp không đáng tin mà không có cơ chế kiểm tra, ứng dụng có thể xác thực một khóa do kẻ tấn công tự chọn.
+Never transmit the sender's private key to the recipient. The recipient needs the sender's public key already authenticated and bound to the identity the application expects. If the public key is taken directly from the same untrusted message without verification, the application might authenticate an attacker-chosen key.
 
-`withAuthKey()` chỉ tạo spec; nó không kiểm tra KEM có hỗ trợ Auth mode hay không. Việc kiểm tra được thực hiện khi `Cipher.init()`. Nếu KEM không hỗ trợ authenticated encapsulation hoặc key không tương thích, init ném `InvalidAlgorithmParameterException` hoặc `InvalidKeyException`.
+`withAuthKey()` only builds the spec; it does not check whether the KEM supports Auth mode. Validation happens during `Cipher.init()`. If the KEM does not support authenticated encapsulation or the key is incompatible, init throws `InvalidAlgorithmParameterException` or `InvalidKeyException`.
 
-### `encapsulation` — dữ liệu KEM từ sender sang recipient
+### `encapsulation` — KEM data from sender to recipient
 
-Sau khi sender gọi `init(ENCRYPT_MODE, recipientPublicKey, spec)`, lấy KEM encapsulation message bằng:
+After the sender calls `init(ENCRYPT_MODE, recipientPublicKey, spec)`, retrieve the KEM encapsulation message with:
 
 ```java
 byte[] enc = senderCipher.getIV();
 ```
 
-Tên phương thức `getIV()` có thể gây nhầm lẫn: trong HPKE, giá trị này là KEM encapsulation `enc`, không phải nonce AEAD mà ứng dụng tự tạo. Không thay thế hoặc tự sửa bytes này. Truyền nguyên vẹn cho recipient:
+The method name `getIV()` can be misleading: in HPKE, this value is the KEM encapsulation `enc`, not an application-supplied AEAD nonce. Do not substitute or alter these bytes. Transmit them intact to the recipient:
 
 ```java
 HPKEParameterSpec recipientSpec = HPKEParameterSpec.of(kemId, kdfId, aeadId)
@@ -229,19 +229,19 @@ HPKEParameterSpec recipientSpec = HPKEParameterSpec.of(kemId, kdfId, aeadId)
         .withEncapsulation(enc);
 ```
 
-`withEncapsulation()` chỉ dành cho phía recipient. Sender không được truyền encapsulation vào spec khi khởi tạo encrypt mode; recipient bắt buộc phải cung cấp nó. API sao chép mảng đầu vào để tránh thay đổi ngoài ý muốn.
+`withEncapsulation()` is strictly for the recipient side. The sender must not pass an encapsulation in its spec when initializing encrypt mode; the recipient is required to provide it. The API copies the input array to guard against accidental mutation.
 
-## 5. Cấu hình sender và recipient trong Java 26
+## 5. Configuring sender and recipient in Java 26
 
-Java 26 dùng JCA `Cipher`:
+Java 26 uses JCA `Cipher`:
 
 ```java
 Cipher cipher = Cipher.getInstance("HPKE");
 ```
 
-Khác với AES/GCM, tên thuật toán là đúng một chuỗi `HPKE`, không phải transformation kiểu `HPKE/GCM/NoPadding`. Sender luôn khởi tạo bằng public key của recipient và `Cipher.ENCRYPT_MODE`; recipient luôn khởi tạo bằng private key của mình và `Cipher.DECRYPT_MODE`.
+Unlike AES/GCM, the algorithm name is the single string `HPKE`, not a transformation such as `HPKE/GCM/NoPadding`. The sender always initializes with the recipient's public key and `Cipher.ENCRYPT_MODE`; the recipient always initializes with its own private key and `Cipher.DECRYPT_MODE`.
 
-Ví dụ Base mode với X25519, HKDF-SHA256 và AES-128-GCM:
+Base mode example with X25519, HKDF-SHA256, and AES-128-GCM:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -261,18 +261,18 @@ byte[] info = "example-protocol/v1".getBytes(StandardCharsets.UTF_8);
 byte[] aad = "message-type:invoice".getBytes(StandardCharsets.UTF_8);
 byte[] plaintext = "Invoice #123".getBytes(StandardCharsets.UTF_8);
 
-// Sender khởi tạo bằng public key của recipient.
+// Sender initializes with the recipient's public key.
 Cipher sender = Cipher.getInstance("HPKE");
 HPKEParameterSpec senderSpec = HPKEParameterSpec.of(kem, kdf, aead)
         .withInfo(info);
 sender.init(Cipher.ENCRYPT_MODE, recipientKeyPair.getPublic(), senderSpec);
 
-// Gửi enc cùng ciphertext tới recipient.
+// Send enc along with ciphertext to the recipient.
 byte[] enc = sender.getIV();
 sender.updateAAD(aad);
 byte[] ciphertext = sender.doFinal(plaintext);
 
-// Recipient dùng private key của mình, cùng suite/info và enc nhận được.
+// Recipient uses its private key, the same suite/info, and received enc.
 Cipher recipient = Cipher.getInstance("HPKE");
 HPKEParameterSpec recipientSpec = HPKEParameterSpec.of(kem, kdf, aead)
         .withInfo(info)
@@ -284,11 +284,11 @@ byte[] recovered = recipient.doFinal(ciphertext);
 assert Arrays.equals(plaintext, recovered);
 ```
 
-Ví dụ thể hiện Base mode vì không gọi `withPsk()` hoặc `withAuthKey()`. Trong ứng dụng thật, `enc`, ciphertext, ciphersuite IDs, recipient key ID và metadata cần thiết phải được đóng gói theo wire format đã định nghĩa. Không gửi private key hoặc PSK trong gói tin.
+This example demonstrates Base mode because neither `withPsk()` nor `withAuthKey()` is called. In a real application, `enc`, ciphertext, ciphersuite IDs, recipient key ID, and required metadata must be packaged per a defined wire format. Never send private keys or PSKs inside the packet.
 
-## 6. Tham số tương ứng cho từng mode trong Java
+## 6. Matching parameters for each mode in Java
 
-Giả sử `base` là spec đã chọn ciphersuite và `info`, các cấu hình phía sender/recipient như sau:
+Assuming `base` is a spec with the chosen ciphersuite and `info`, the sender/recipient configurations are:
 
 | Mode | Sender spec | Recipient spec |
 |---|---|---|
@@ -297,12 +297,12 @@ Giả sử `base` là spec đã chọn ciphersuite và `info`, các cấu hình 
 | Auth | `base.withAuthKey(senderPrivateKey)` | `base.withAuthKey(senderPublicKey).withEncapsulation(enc)` |
 | AuthPSK | `base.withPsk(psk, pskId).withAuthKey(senderPrivateKey)` | `base.withPsk(psk, pskId).withAuthKey(senderPublicKey).withEncapsulation(enc)` |
 
-Trong bảng, `base` đã bao gồm cùng KEM/KDF/AEAD và cùng `info` ở hai phía. `enc` được tạo bởi sender sau khi init và truyền cho recipient. `senderPrivateKey` và `senderPublicKey` là hai thành phần của cùng cặp khóa KEM, được recipient tin cậy.
+In this table, `base` already includes identical KEM/KDF/AEAD and identical `info` on both sides. `enc` is produced by the sender after init and transmitted to the recipient. `senderPrivateKey` and `senderPublicKey` are the two halves of the same KEM key pair, trusted by the recipient.
 
-Ví dụ fragment PSK mode:
+PSK mode fragment example:
 
 ```java
-// psk là SecretKey được lấy từ secret manager; pskId là byte[] không rỗng.
+// psk is a SecretKey fetched from a secret manager; pskId is a non-empty byte[].
 HPKEParameterSpec senderPskSpec = HPKEParameterSpec.of(kem, kdf, aead)
         .withInfo(info)
         .withPsk(psk, pskId);
@@ -318,10 +318,10 @@ HPKEParameterSpec recipientPskSpec = HPKEParameterSpec.of(kem, kdf, aead)
 recipient.init(Cipher.DECRYPT_MODE, recipientPrivateKey, recipientPskSpec);
 ```
 
-Ví dụ fragment Auth mode:
+Auth mode fragment example:
 
 ```java
-// Sender dùng private key KEM của chính mình.
+// Sender uses its own KEM private key.
 HPKEParameterSpec senderAuthSpec = HPKEParameterSpec.of(kem, kdf, aead)
         .withInfo(info)
         .withAuthKey(senderKemKeyPair.getPrivate());
@@ -329,7 +329,7 @@ HPKEParameterSpec senderAuthSpec = HPKEParameterSpec.of(kem, kdf, aead)
 sender.init(Cipher.ENCRYPT_MODE, recipientPublicKey, senderAuthSpec);
 byte[] enc = sender.getIV();
 
-// Recipient dùng public key KEM đã tin cậy của sender.
+// Recipient uses the sender's trusted KEM public key.
 HPKEParameterSpec recipientAuthSpec = HPKEParameterSpec.of(kem, kdf, aead)
         .withInfo(info)
         .withAuthKey(senderKemKeyPair.getPublic())
@@ -338,20 +338,20 @@ HPKEParameterSpec recipientAuthSpec = HPKEParameterSpec.of(kem, kdf, aead)
 recipient.init(Cipher.DECRYPT_MODE, recipientPrivateKey, recipientAuthSpec);
 ```
 
-AuthPSK là kết hợp hai fragment: thêm cùng `.withPsk(psk, pskId)` vào spec ở cả hai phía. Phía sender vẫn dùng private KEM key; phía recipient vẫn dùng public KEM key sender.
+AuthPSK combines both fragments: add the same `.withPsk(psk, pskId)` to the spec on both sides. The sender side still uses its KEM private key; the recipient side still uses the sender's KEM public key.
 
-## 7. `info` khác AAD như thế nào?
+## 7. How does `info` differ from AAD?
 
-HPKE có hai nơi nhận dữ liệu phụ đã được ràng buộc mật mã:
+HPKE has two places for cryptographically bound auxiliary data:
 
-| Thuộc tính | Thời điểm áp dụng | Phạm vi | Java API |
+| Property | When applied | Scope | Java API |
 |---|---|---|---|
-| `info` | Khi tạo HPKE context/key schedule | Chung cho toàn context; phù hợp protocol/version/tenant/purpose | `HPKEParameterSpec.withInfo()` |
-| AAD | Mỗi lần mã hóa/giải mã thông điệp | Riêng cho từng message; phù hợp message type, sequence, routing metadata | `Cipher.updateAAD()` |
+| `info` | When creating the HPKE context/key schedule | Whole context; fits protocol/version/tenant/purpose | `HPKEParameterSpec.withInfo()` |
+| AAD | Each message encryption/decryption | Per message; fits message type, sequence, routing metadata | `Cipher.updateAAD()` |
 
-`info` tham gia dẫn xuất khóa. Nếu hai phía khác `info`, chúng tạo context khác và giải mã sẽ thất bại. AAD không được mã hóa nhưng được AEAD xác thực; nếu AAD khác, kiểm tra tag thất bại. AAD có thể chứa metadata công khai cần được bảo vệ tính toàn vẹn.
+`info` participates in key derivation. If the two sides differ on `info`, they derive different contexts and decryption fails. AAD is not encrypted, but is authenticated by AEAD; if AAD differs, tag verification fails. AAD can carry public metadata that needs integrity protection.
 
-Ví dụ nhiều message trong cùng context:
+Multiple-message example in the same context:
 
 ```java
 sender.updateAAD(aadForMessage1);
@@ -367,128 +367,128 @@ recipient.updateAAD(aadForMessage2);
 byte[] plaintext2Recovered = recipient.doFinal(ciphertext2);
 ```
 
-Mỗi `doFinal()` tạo hoặc giải mã đúng một thông điệp hoàn chỉnh. AAD của mỗi thông điệp phải giống nhau ở hai phía và phải được đặt trước `doFinal()` tương ứng. Không chuyển AAD của message này sang message khác.
+Each `doFinal()` produces or decrypts exactly one complete message. Each message's AAD must match on both sides and be set before its corresponding `doFinal()`. Never carry one message's AAD over to another message.
 
-## 8. Sequence number và dùng nhiều thông điệp
+## 8. Sequence numbers and multi-message usage
 
-Sau khi HPKE context được thiết lập, HPKE quản lý sequence number nội bộ. Mỗi message sử dụng nonce khác nhau được tính từ base nonce và sequence number. Điều này giúp tránh nonce reuse khi dùng cùng context nhiều lần.
+Once an HPKE context is established, HPKE manages an internal sequence number. Each message uses a distinct nonce computed from the base nonce and the sequence number. This avoids nonce reuse when reusing the same context multiple times.
 
-Java 26 `HPKE Cipher` cho phép gọi nhiều lần `doFinal()` sau một lần init. Theo API:
+The Java 26 `HPKE Cipher` allows calling `doFinal()` multiple times after a single init. Per the API:
 
-- Mỗi `doFinal()` phía sender thực hiện một lần HPKE encryption hoàn chỉnh và dùng sequence number tiếp theo.
-- Mỗi `doFinal()` phía recipient phải nhận đúng một ciphertext hoàn chỉnh.
-- Số lần gọi và thứ tự gọi ở recipient phải khớp với sender.
-- `updateAAD()` và `update()` có thể được gọi trước `doFinal()` của từng message.
+- Each `doFinal()` on the sender performs one complete HPKE encryption and consumes the next sequence number.
+- Each `doFinal()` on the recipient must receive exactly one complete ciphertext.
+- The call count and order on the recipient must match the sender.
+- `updateAAD()` and `update()` can be called before each message's `doFinal()`.
 
-Không gửi ciphertext thứ hai tới recipient trước ciphertext thứ nhất nếu chúng thuộc cùng context. Nếu message bị mất hoặc thứ tự bị đảo, context có thể không giải mã được đúng message tiếp theo. Giao thức ứng dụng phải đánh số hoặc kiểm soát thứ tự và đưa thông tin thứ tự vào AAD khi cần.
+Never send the second ciphertext to the recipient before the first if they belong to the same context. If a message is lost or reordered, the context may fail to decrypt subsequent messages properly. The application protocol must number or enforce ordering and place ordering information in AAD when needed.
 
-Không chia một ciphertext hoàn chỉnh thành nhiều lần `doFinal()` ở phía recipient. Có thể dùng `update()` để nạp các phần dữ liệu của một message, nhưng kết thúc bằng một lần `doFinal()` cho đúng ciphertext đó. Nếu cần xử lý độc lập, song song hoặc khôi phục sau mất message, hãy thiết kế context riêng cho từng luồng/record hoặc một giao thức framing có sequence và rekey rõ ràng.
+Never split a single complete ciphertext across multiple `doFinal()` calls on the recipient. You may use `update()` to feed chunks of a single message, finishing with a single `doFinal()` for that exact ciphertext. If independent, concurrent, or loss-tolerant processing is required, design separate contexts per stream/record or a framing protocol with explicit sequences and rekeying.
 
-## 9. Chọn mode theo yêu cầu xác thực
+## 9. Selecting a mode by authentication requirements
 
-| Yêu cầu | Mode thường phù hợp | Điều cần có |
+| Requirement | Commonly suited mode | Prerequisites |
 |---|---|---|
-| Mã hóa dữ liệu tới public key recipient; sender không cần được xác thực | Base | Public key recipient |
-| Sender và recipient đã provision cùng một secret ngẫu nhiên có entropy cao | PSK | Public key recipient, PSK, PSK ID |
-| Recipient cần xác thực sender bằng khóa KEM đã tin cậy | Auth | Public key recipient, private KEM key sender và public key tương ứng được provision ở recipient |
-| Cần đồng thời PSK và xác thực bằng khóa KEM sender | AuthPSK | Tất cả thành phần của PSK và Auth |
+| Encrypt data to recipient's public key; sender authentication not needed | Base | Recipient public key |
+| Sender and recipient already provisioned a shared high-entropy random secret | PSK | Recipient public key, PSK, PSK ID |
+| Recipient needs to authenticate sender using a trusted KEM key | Auth | Recipient public key, sender KEM private key, and matching public key provisioned on recipient |
+| Need both PSK and sender KEM key authentication simultaneously | AuthPSK | All components of PSK and Auth |
 
-Không chọn Base chỉ vì cấu hình ít tham số nếu ứng dụng thực tế cần xác thực người gửi. Ngược lại, không chọn PSK chỉ vì có mật khẩu người dùng; PSK phải là secret có entropy cao và được provision đúng cách.
+Never pick Base merely because it takes fewer parameters if the real application requires sender authentication. Conversely, never pick PSK merely because a user password exists; a PSK must be a high-entropy secret provisioned properly.
 
-## 10. Giới hạn bảo mật phải xử lý ở tầng ứng dụng
+## 10. Security limitations that must be handled at the application layer
 
-HPKE là một cơ chế mã hóa mức thấp, không phải một giao thức truyền tin hoàn chỉnh. Những thuộc tính sau không tự động được cung cấp:
+HPKE is a low-level encryption mechanism, not a complete messaging protocol. The following properties are not automatically provided:
 
-- **Replay protection:** HPKE chỉ có một mức bảo vệ replay trong cùng một stream context thông qua sequence/order. Không có replay protection tổng quát. Ứng dụng phải có message ID, sequence number, nonce nghiệp vụ hoặc trạng thái chống phát lại.
-- **Ordering và message loss:** recipient phải xử lý ciphertext đúng thứ tự sender đã tạo. Ứng dụng cần phát hiện message bị mất; khi không thể phục hồi, phải bỏ context liên quan và thiết lập context mới.
-- **Downgrade prevention:** HPKE giả định hai bên đã thống nhất thuật toán. Nếu kẻ trung gian có thể can thiệp vào việc thương lượng suite, ứng dụng phải có cơ chế chống downgrade và xác thực lựa chọn suite.
-- **Danh tính sender:** Base không xác thực sender. Auth chỉ xác thực possession của KEM key, không tự chứng minh tên hoặc tổ chức. PSK xác thực possession của secret, còn `psk_id` chỉ là ID.
-- **Key-compromise impersonation:** Auth có giới hạn KCI được RFC thảo luận. Nếu cần chống KCI mạnh hơn, ứng dụng có thể cần ký số trên cặp `(enc, ciphertext)` bằng khóa chữ ký độc lập và xác minh theo trust policy.
-- **Forward secrecy đối với recipient compromise:** RFC 9180 nêu ciphertext không forward-secret trước việc lộ recipient long-term private key; kẻ tấn công có private key recipient có thể giải mã ciphertext cũ đã thu thập.
-- **Độ dài plaintext:** AEAD ciphertext không che giấu độ dài plaintext. Nếu độ dài là thông tin nhạy cảm, ứng dụng cần padding theo giao thức.
-- **Metadata:** `enc`, PSK ID, sender public key và recipient key ID có thể tiết lộ metadata. Nếu cần che giấu, phải thiết kế thêm cơ chế bảo vệ metadata.
+- **Replay protection:** HPKE only provides a degree of replay resistance within a single stream context via sequence/order. There is no general replay protection. Applications must maintain message IDs, sequence numbers, business nonces, or anti-replay state.
+- **Ordering and message loss:** the recipient must process ciphertexts in the exact order the sender produced them. Applications must detect missing messages; when unrecoverable, discard the affected context and establish a new one.
+- **Downgrade prevention:** HPKE assumes both sides have already agreed on algorithms. If an intermediary can interfere with suite negotiation, the application needs anti-downgrade mechanisms and authenticated suite selection.
+- **Sender identity:** Base does not authenticate the sender. Auth only proves possession of a KEM key, not a name or organization by itself. PSK proves possession of a secret, while `psk_id` is just an ID.
+- **Key-compromise impersonation:** Auth has KCI limitations discussed in the RFC. If stronger KCI resistance is needed, the application may need an independent digital signature over `(enc, ciphertext)` verified per trust policy.
+- **Forward secrecy against recipient compromise:** RFC 9180 states that ciphertexts are not forward-secret against future compromise of the recipient's long-term private key; an attacker holding the recipient private key can decrypt previously captured ciphertexts.
+- **Plaintext length:** AEAD ciphertexts do not conceal plaintext length. If length is sensitive, the application must apply protocol-level padding.
+- **Metadata:** `enc`, PSK ID, sender public key, and recipient key ID can expose metadata. If concealment is required, design additional metadata protection.
 
-Không dùng HPKE để thay TLS hoặc giao thức xác thực toàn diện mà không phân tích các yêu cầu transport, identity, replay, ordering, forward secrecy và key lifecycle.
+Do not use HPKE to replace TLS or a comprehensive authentication protocol without analyzing transport, identity, replay, ordering, forward secrecy, and key lifecycle requirements.
 
-## 11. Wire format và dữ liệu cần trao đổi
+## 11. Wire format and data to exchange
 
-RFC 9180 không chỉ định định dạng serialization chung. Tối thiểu, ứng dụng phải đóng gói:
+RFC 9180 does not specify a universal serialization format. At minimum, the application must package:
 
-- `enc` — encapsulated key message do sender lấy từ `Cipher.getIV()`.
-- Ciphertext của từng message và thứ tự của chúng nếu dùng nhiều message trong cùng context.
-- Ciphersuite IDs (KEM, KDF, AEAD) hoặc một suite ID đã được protocol định nghĩa cố định.
-- Recipient key ID nếu recipient có nhiều cặp khóa.
-- PSK ID trong PSK/AuthPSK nếu cần chọn secret tương ứng.
-- Sender key ID hoặc certificate reference trong Auth/AuthPSK.
-- `info` nếu không được suy ra từ protocol; AAD và sequence metadata nếu giao thức dùng.
+- `enc` — encapsulated key message retrieved by the sender from `Cipher.getIV()`.
+- Ciphertext of each message and their order if sending multiple messages in one context.
+- Ciphersuite IDs (KEM, KDF, AEAD) or a fixed suite ID defined by the protocol.
+- Recipient key ID if the recipient holds multiple key pairs.
+- PSK ID in PSK/AuthPSK if needed to select the matching secret.
+- Sender key ID or certificate reference in Auth/AuthPSK.
+- `info` if not implied by the protocol; AAD and sequence metadata if used by the protocol.
 
-Không truyền PSK hoặc private key. `enc` không phải ciphertext; hai trường này phải được lưu/truyền riêng theo framing không nhập nhằng. Nếu metadata suite có thể bị thay đổi trên đường truyền, cần ràng buộc chúng vào AAD hoặc cơ chế xác thực thương lượng phù hợp.
+Never transmit PSKs or private keys. `enc` is not ciphertext; the two fields must be stored/transmitted separately with unambiguous framing. If suite metadata can be altered in transit, bind it into AAD or an authenticated negotiation mechanism.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common errors and resolutions
 
-| Lỗi | Nguyên nhân thường gặp | Cách xử lý |
+| Error | Common cause | Resolution |
 |---|---|---|
-| `NoSuchAlgorithmException` khi `Cipher.getInstance("HPKE")` | JDK/provider không triển khai HPKE | Kiểm tra JDK 26+, provider và danh sách dịch vụ được cài |
-| `InvalidKeyException` | Không có HPKE implementation hỗ trợ kiểu khóa hoặc init thiếu tham số | Kiểm tra loại khóa KEM, public/private role và truyền `HPKEParameterSpec` |
-| `InvalidAlgorithmParameterException` | ID không được hỗ trợ, KEM/key không tương thích, sai phía của `enc`, Auth mode không hỗ trợ | Đối chiếu suite, key type, sender/recipient spec và provider |
-| Recipient giải mã thất bại | Khác KEM/KDF/AEAD, info, PSK/PSK ID, auth key, AAD hoặc ciphertext bị sửa | Đảm bảo tất cả tham số hai phía giống nhau và metadata truyền nguyên vẹn |
-| PSK mode init thất bại | PSK dưới 32 byte hoặc PSK ID rỗng | Dùng secret ngẫu nhiên có entropy đủ và ID không rỗng |
-| Auth mode không hoạt động | Dùng nhầm signing key hoặc key không thuộc KEM đã chọn | Dùng private/public key pair đúng thuật toán KEM |
-| Recipient init thất bại | Quên `withEncapsulation(enc)` | Lấy `enc` từ sender `getIV()` và gắn vào spec recipient |
-| Sender init thất bại | Đưa `withEncapsulation()` vào spec encrypt mode | Chỉ truyền encapsulation ở phía decrypt/recipient |
-| Message thứ hai giải mã lỗi | Hai phía lệch số lần gọi hoặc thứ tự `doFinal()` | Đồng bộ framing, ordering và sequence; bỏ context nếu mất message không phục hồi được |
-| Auth thành công nhưng ứng dụng nhận sai danh tính | Public key sender không được liên kết với identity đáng tin | Provision/trust public key; ràng buộc identity vào `info` và policy |
+| `NoSuchAlgorithmException` on `Cipher.getInstance("HPKE")` | JDK/provider does not implement HPKE | Check JDK 26+, provider, and installed service list |
+| `InvalidKeyException` | No HPKE implementation supports the key type or init missing parameters | Verify KEM key type, public/private role, and pass `HPKEParameterSpec` |
+| `InvalidAlgorithmParameterException` | Unsupported ID, incompatible KEM/key, wrong side for `enc`, Auth mode unsupported | Cross-check suite, key type, sender/recipient specs, and provider |
+| Recipient decryption fails | Differing KEM/KDF/AEAD, info, PSK/PSK ID, auth key, AAD, or tampered ciphertext | Ensure all parameters match on both sides and metadata arrives intact |
+| PSK mode init fails | PSK under 32 bytes or empty PSK ID | Use a random secret with sufficient entropy and a non-empty ID |
+| Auth mode does not work | Wrongly used a signing key or key outside chosen KEM | Use private/public key pair matching the KEM algorithm |
+| Recipient init fails | Forgot `withEncapsulation(enc)` | Get `enc` from sender `getIV()` and attach to recipient spec |
+| Sender init fails | Passed `withEncapsulation()` in encrypt mode spec | Pass encapsulation only on the decrypt/recipient side |
+| Second message decryption fails | Sides out of sync on `doFinal()` count or order | Synchronize framing, ordering, and sequence; drop context on unrecoverable loss |
+| Auth succeeds but app accepts wrong identity | Sender public key is not bound to a trusted identity | Provision/trust public key; bind identity in `info` and policy |
 
-`HPKEParameterSpec` là immutable và các mảng `info`, `psk_id`, `encapsulation` được sao chép khi cấu hình. Tuy nhiên, ứng dụng vẫn phải bảo vệ PSK và private key, quản lý secret lifetime và không ghi nội dung nhạy cảm vào log.
+`HPKEParameterSpec` is immutable and the `info`, `psk_id`, and `encapsulation` arrays are copied on configuration. Still, the application must protect PSKs and private keys, manage secret lifetimes, and avoid logging sensitive material.
 
-## 13. Trạng thái API và tương thích JDK/provider
+## 13. API status and JDK/provider compatibility
 
-| Thành phần | Trạng thái |
+| Component | Status |
 |---|---|
-| `Cipher.getInstance("HPKE")` | API/algorithm chính thức trong JDK 26 |
+| `Cipher.getInstance("HPKE")` | Official API/algorithm in JDK 26 |
 | `javax.crypto.spec.HPKEParameterSpec` | Java SE API, `Since: 26` |
-| `HPKEParameterSpec.of()` và các `with...()` | API final; không cần `--enable-preview` |
-| HPKE protocol | RFC 9180; không phải tính năng preview của Java |
-| Java 25 trở xuống | Không có `HPKEParameterSpec` chuẩn của Java 26 |
-| Oracle JDK 26 SunJCE | Có cipher `HPKE`; release notes công bố hỗ trợ các KEM/KDF/AEAD IDs trong RFC 9180 |
+| `HPKEParameterSpec.of()` and `with...()` | Final API; `--enable-preview` not required |
+| HPKE protocol | RFC 9180; not a Java preview feature |
+| Java 25 and earlier | Lacks standard Java 26 `HPKEParameterSpec` |
+| Oracle JDK 26 SunJCE | Has `HPKE` cipher; release notes announce support for RFC 9180 KEM/KDF/AEAD IDs |
 
-Tài liệu `HPKEParameterSpec` lưu ý implementation có thể hỗ trợ tất cả, một phần hoặc không hỗ trợ các algorithm identifiers được liệt kê; implementation cũng có thể thêm ID riêng. Vì vậy, đừng giả định mọi vendor JDK hoặc provider thứ ba đều có cùng mức hỗ trợ. Với ứng dụng đa provider, kiểm tra `Cipher.getInstance("HPKE")` và chạy interoperability test bằng suite thực tế trên runtime đích. Thông thường không nên hard-code tên provider; để JCA chọn provider phù hợp trừ khi có yêu cầu vận hành cụ thể.
+The `HPKEParameterSpec` documentation notes that an implementation may support all, some, or none of the listed algorithm identifiers; implementations may also add custom IDs. Therefore, do not assume every JDK vendor or third-party provider offers identical coverage. For multi-provider applications, check `Cipher.getInstance("HPKE")` and run interoperability tests with actual suites on the target runtime. Normally, do not hard-code a provider name; let JCA pick an appropriate provider unless an operational requirement dictates otherwise.
 
-JDK 21 đã có API `javax.crypto.KEM` cho thao tác Key Encapsulation Mechanism riêng lẻ. API KEM không đồng nghĩa với HPKE: HPKE còn kết hợp KEM, KDF, AEAD, mode, key schedule, context và sequence management. Java 26 bổ sung `HPKEParameterSpec` cùng cipher `HPKE` để dùng cấu trúc HPKE theo RFC 9180.
+JDK 21 introduced `javax.crypto.KEM` for standalone Key Encapsulation Mechanism operations. The KEM API is not synonymous with HPKE: HPKE also integrates KEM, KDF, AEAD, modes, key schedules, contexts, and sequence management. Java 26 adds `HPKEParameterSpec` and the `HPKE` cipher to use the RFC 9180 HPKE construction.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Một dịch vụ gửi hóa đơn cho recipient qua một kênh lưu trữ không tin cậy. Recipient cần bảo đảm dữ liệu chỉ đọc được bằng private key của mình; ở một số tenant, sender và recipient còn có PSK chung hoặc khóa KEM sender đã được provision.
+A service sends invoices to a recipient over an untrusted storage channel. The recipient needs to ensure the data is readable only with its private key; for certain tenants, sender and recipient also have a shared PSK or a provisioned sender KEM key.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo X25519 key pair cho recipient và một X25519 key pair cho sender.
-2. Dùng `Cipher.getInstance("HPKE")` với ciphersuite X25519/HKDF-SHA256/AES-128-GCM.
-3. Viết luồng Base: lấy `enc` qua `getIV()`, mã hóa một hóa đơn và giải mã bằng private key recipient.
-4. Thêm `info` chứa protocol name/version và AAD chứa message type cùng sequence number.
-5. Viết PSK mode bằng PSK ngẫu nhiên có ít nhất 32 byte entropy và `psk_id` không rỗng; kiểm tra cả hai phía dùng cùng giá trị.
-6. Viết Auth mode: sender dùng private X25519 key, recipient dùng public X25519 key đã được tin cậy của sender.
-7. Viết AuthPSK bằng cách kết hợp cả hai tham số.
-8. Thử sai `info`, sai PSK, sai PSK ID, sai public key sender, sai AAD và ciphertext bị thay đổi; quan sát lỗi xác thực/decrypt.
-9. Gửi hai message trong cùng context, rồi thử đảo thứ tự và bỏ một message để thấy yêu cầu ordering.
-10. Kiểm tra cùng mã trên provider/JDK mục tiêu và ghi lại các suite được hỗ trợ.
+1. Generate an X25519 key pair for the recipient and an X25519 key pair for the sender.
+2. Use `Cipher.getInstance("HPKE")` with ciphersuite X25519/HKDF-SHA256/AES-128-GCM.
+3. Write the Base flow: retrieve `enc` via `getIV()`, encrypt an invoice, and decrypt with the recipient's private key.
+4. Add `info` containing protocol name/version and AAD containing message type and sequence number.
+5. Write PSK mode using a random PSK with at least 32 bytes of entropy and a non-empty `psk_id`; verify both sides use the same values.
+6. Write Auth mode: sender uses its X25519 private key, recipient uses the sender's trusted X25519 public key.
+7. Write AuthPSK by combining both parameters.
+8. Test wrong `info`, wrong PSK, wrong PSK ID, wrong sender public key, wrong AAD, and tampered ciphertext; observe authentication/decryption errors.
+9. Send two messages in the same context, then try reordering and dropping a message to observe the ordering requirement.
+10. Run the same code on the target provider/JDK and record supported suites.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Người học phân biệt được confidentiality với sender authentication.
-- Base không được mô tả nhầm là xác thực sender.
-- PSK/Auth/AuthPSK dùng đúng tham số và khóa ở hai phía.
-- `enc` được truyền cùng ciphertext; recipient không tự tạo encapsulation.
-- `info` và AAD được phân biệt theo phạm vi context/message.
-- Nhiều `doFinal()` dùng sequence nội bộ và phải giữ thứ tự.
-- Hệ thống có wire format và chính sách replay/downgrade/identity riêng.
-- Người học nhận biết HPKE API là final từ JDK 26, không cần preview flag.
+- Learners distinguish confidentiality from sender authentication.
+- Base mode is not mistakenly described as authenticating the sender.
+- PSK/Auth/AuthPSK use matching parameters and keys on both sides.
+- `enc` is transmitted alongside ciphertext; the recipient never invents an encapsulation.
+- `info` and AAD are distinguished by context vs. message scope.
+- Multiple `doFinal()` calls use internal sequences and must preserve order.
+- The system has its own wire format and replay/downgrade/identity policies.
+- Learners recognize the HPKE API is final since JDK 26, needing no preview flags.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9180: Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180.html): định nghĩa bốn mode, key schedule, KEM/KDF/AEAD identifiers, sequence, AAD và security considerations.
-- [HPKEParameterSpec — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): factory, algorithm ID constants, `withInfo`, `withPsk`, `withAuthKey`, `withEncapsulation` và các điều kiện kiểm tra.
-- [Java Cryptography Architecture Reference Guide — HPKE](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): ví dụ sender/recipient và cách trao đổi encapsulation trong JDK 26.
-- [JDK Providers Documentation — SunJCE](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): hỗ trợ cipher `HPKE` và lưu ý về tên transformation.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): bổ sung HPKE Cipher và `HPKEParameterSpec` trong JDK 26.
-- [IANA HPKE Registries](https://www.iana.org/assignments/hpke/hpke.xhtml): các KEM, KDF và AEAD identifiers hiện hành.
+- [RFC 9180: Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180.html): defines the four modes, key schedule, KEM/KDF/AEAD identifiers, sequences, AAD, and security considerations.
+- [HPKEParameterSpec — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): factory, algorithm ID constants, `withInfo`, `withPsk`, `withAuthKey`, `withEncapsulation`, and validation rules.
+- [Java Cryptography Architecture Reference Guide — HPKE](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): sender/recipient examples and encapsulation exchange in JDK 26.
+- [JDK Providers Documentation — SunJCE](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): `HPKE` cipher support and transformation naming notes.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): addition of HPKE Cipher and `HPKEParameterSpec` in JDK 26.
+- [IANA HPKE Registries](https://www.iana.org/assignments/hpke/hpke.xhtml): current KEM, KDF, and AEAD identifiers.

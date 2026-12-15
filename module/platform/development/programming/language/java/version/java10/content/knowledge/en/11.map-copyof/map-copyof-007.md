@@ -1,14 +1,14 @@
-# Giới hạn `put`, `remove`, `replace` và các thao tác cập nhật trên `Map.copyOf` (Java 10+)
+# Restrictions on `put`, `remove`, `replace`, and Update Operations on `Map.copyOf` (Java 10+)
 
-## 1. Hiểu đúng hợp đồng: `Map.copyOf` tạo map không sửa được
+## 1. Understanding the Contract Properly: `Map.copyOf` Creates an Unmodifiable Map
 
-`Map.copyOf(source)` được giới thiệu từ **Java 10** và vẫn là API tiêu chuẩn trong Java hiện đại. Nó nhận một `Map` nguồn, trả về một **unmodifiable Map** chứa các ánh xạ khóa–giá trị của nguồn tại thời điểm sao chép. Sau đó, các thay đổi cấu trúc hay thay giá trị ánh xạ trên **map nguồn** không làm bản sao tự cập nhật.
+`Map.copyOf(source)` was introduced in **Java 10** and remains a standard API in modern Java. It takes a source `Map` and returns an **unmodifiable Map** containing the source's key–value mappings at the time of copying. Afterward, structural changes or mapping-value replacements on the **source map** do not automatically update the copy.
 
 ~~~java
 import java.util.HashMap;
 import java.util.Map;
 
-// Đoạn minh họa đặt trong một phương thức:
+// Illustrative snippet placed inside a method:
 var source = new HashMap<String, Integer>();
 source.put("A", 1);
 source.put("B", 2);
@@ -18,69 +18,69 @@ var readOnly = Map.copyOf(source); // Map<String, Integer>
 System.out.println(readOnly.get("A")); // 1
 ~~~
 
-**Quy tắc trọng tâm:** `readOnly` có thể được **đọc** bằng `get`, `containsKey`, `containsValue`, `size`, `isEmpty`, `forEach`..., nhưng **không thể thay đổi tập ánh xạ** của nó bằng `put`, `remove`, `replace`, `clear`, `merge`, `compute...` hay các phương thức cập nhật khác.
+**Core rule:** `readOnly` can be **read** using `get`, `containsKey`, `containsValue`, `size`, `isEmpty`, `forEach`, etc., but **its mapping set cannot be altered** using `put`, `remove`, `replace`, `clear`, `merge`, `compute...`, or other update methods.
 
-Nếu cố thực hiện một thao tác cập nhật trên đối tượng do `Map.copyOf` trả về, API ném **`UnsupportedOperationException`**. Điều này xảy ra ở **thời điểm chạy**, không phải lỗi biên dịch: biến có kiểu giao diện `Map<K,V>`, mà giao diện vẫn khai báo các phương thức cập nhật.
+If you attempt an update operation on the object returned by `Map.copyOf`, the API throws **`UnsupportedOperationException`**. This happens at **runtime**, not as a compile error: the variable has interface type `Map<K,V>`, and that interface still declares the update methods.
 
-Đừng nhầm **không sửa được cấu trúc map** với **bất biến sâu** (*deep immutability*). Nếu giá trị hoặc khóa là đối tượng mutable, trạng thái bên trong những đối tượng ấy vẫn có thể đổi; phần 7 sẽ làm rõ.
+Do not confuse **unmodifiable map structure** with **deep immutability**. If a value or key is a mutable object, the internal state of those objects can still change; section 7 clarifies this.
 
-## 2. Chữ ký và kiểu dữ liệu
+## 2. Signature and Data Types
 
-Chữ ký rút gọn của API:
+Abbreviated API signature:
 
 ~~~java
 static <K, V> Map<K, V> copyOf(Map<? extends K, ? extends V> map)
 ~~~
 
-Đây là **chữ ký minh họa của thư viện**, không phải phương thức cần tự cài đặt. Khi dùng `Map.copyOf`, Java giữ kiểu generic phù hợp của khóa và giá trị.
+This is an **illustrative library signature**, not a method you need to implement yourself. When using `Map.copyOf`, Java preserves compatible generic types for keys and values.
 
 ~~~java
 Map<String, Integer> source = Map.of("A", 1, "B", 2);
 var snapshot = Map.copyOf(source); // Map<String, Integer>
 ~~~
 
-Giá trị `snapshot` không phải là một `HashMap` mutable chỉ vì `source` có thể là `HashMap`. Kiểu tĩnh được suy luận là `Map<String, Integer>`, và **bản thân đối tượng trả về không hỗ trợ cập nhật**, bất kể bạn khai báo bằng `var` hay kiểu `Map<String,Integer>` tường minh.
+The value `snapshot` is not a mutable `HashMap` simply because `source` might be a `HashMap`. The inferred static type is `Map<String, Integer>`, and **the returned object itself does not support updates**, whether declared with `var` or explicitly typed as `Map<String,Integer>`.
 
-`Map.copyOf` từ chối **nguồn `null`, khóa `null` hoặc giá trị `null`** bằng `NullPointerException`. Để các ví dụ bên dưới tập trung vào giới hạn mutator, nguồn luôn có khóa và giá trị khác `null`.
+`Map.copyOf` rejects a **`null` source, `null` keys, or `null` values** with `NullPointerException`. To keep the examples below focused on mutator restrictions, the sources always have non-`null` keys and values.
 
-## 3. `put` và `putAll`: không được thêm hoặc ghi đè
+## 3. `put` and `putAll`: No Adding or Overwriting
 
-### `put` không được thêm khóa mới
+### `put` cannot add a new key
 
 ~~~java
 var prices = Map.copyOf(Map.of("book", 100));
 
 // prices.put("pen", 20);
-// Ném UnsupportedOperationException nếu chạy.
+// Throws UnsupportedOperationException if executed.
 ~~~
 
-Không thể gán thêm `"pen" -> 20` vào map này. Hành vi khác `HashMap`, nơi `put` có thể thêm khóa mới.
+You cannot assign an additional `"pen" -> 20` into this map. This differs from `HashMap`, where `put` can insert a new key.
 
-### `put` cũng không được ghi đè giá trị của khóa cũ
+### `put` also cannot overwrite an existing key's value
 
 ~~~java
 var prices = Map.copyOf(Map.of("book", 100));
 
 // prices.put("book", 150);
-// Vẫn ném UnsupportedOperationException.
+// Still throws UnsupportedOperationException.
 ~~~
 
-Việc khóa `"book"` đã tồn tại **không tạo ngoại lệ cho phép cập nhật**. `put` vừa là phương thức thêm, vừa là phương thức thay giá trị; cả hai ý định đều trái hợp đồng của `Map.copyOf`.
+The fact that key `"book"` already exists **does not create an exception allowing updates**. `put` is both an add method and a value-replacement method; both intents violate the `Map.copyOf` contract.
 
-### `putAll` cũng bị chặn
+### `putAll` is also blocked
 
 ~~~java
 var prices = Map.copyOf(Map.of("book", 100));
 
 // prices.putAll(Map.of("pen", 20));
-// Ném UnsupportedOperationException.
+// Throws UnsupportedOperationException.
 ~~~
 
-`putAll` chỉ là một cách bổ sung/ghi đè nhiều ánh xạ; không phải đường vòng để sửa map không sửa được.
+`putAll` is merely a way to add/overwrite multiple mappings; it is not a workaround to modify an unmodifiable map.
 
-## 4. `remove`, `clear`: không được xóa ánh xạ
+## 4. `remove`, `clear`: No Deleting Mappings
 
-`Map` cung cấp cả biến thể xóa theo khóa và xóa có điều kiện:
+`Map` provides both key-based removal and conditional removal variants:
 
 ~~~java
 var statuses = Map.copyOf(Map.of("A", 1, "B", 2));
@@ -90,19 +90,19 @@ var statuses = Map.copyOf(Map.of("A", 1, "B", 2));
 // statuses.clear();         // UnsupportedOperationException
 ~~~
 
-- `remove(key)` yêu cầu bỏ ánh xạ theo khóa.
-- `remove(key, value)` yêu cầu bỏ ánh xạ **chỉ nếu** giá trị hiện tại khớp.
-- `clear()` yêu cầu xóa tất cả ánh xạ.
+- `remove(key)` requests removing the mapping for the key.
+- `remove(key, value)` requests removing the mapping **only if** the current value matches.
+- `clear()` requests removing all mappings.
 
-Đây đều là thao tác thay đổi nội dung map và không được hỗ trợ. Không dùng `remove(key, value)` để lách giới hạn chỉ vì nó có điều kiện.
+These are all operations that alter map contents and are unsupported. Do not use `remove(key, value)` to bypass the restriction just because it is conditional.
 
-**Với các map khác triển khai giao diện `Map`**, đặc tả có một sắc thái: một số thao tác phá hủy (*destructive operations*) có thể không ném `UnsupportedOperationException` nếu lần gọi **không gây thay đổi gì**. Vì vậy, **đừng viết logic nghiệp vụ dựa vào việc một lời gọi no-op có ném ngoại lệ hay không**; trường hợp cần xử lý ở đây là map do `Map.copyOf` trả về, mà hợp đồng của nhóm factory map không sửa được là không cho các mutator cập nhật.
+**For other maps implementing the `Map` interface**, the specification has a nuance: some *destructive operations* may not throw `UnsupportedOperationException` if the call **would have no effect**. Therefore, **do not write business logic depending on whether a no-op call throws an exception**; the case addressed here is the map returned by `Map.copyOf`, where the contract of the unmodifiable map factory family disallows update mutators.
 
-Để xác định có khóa, dùng `containsKey` hoặc `get` theo ngữ nghĩa ứng dụng, thay vì gọi `remove` như một phép kiểm tra.
+To check whether a key is present, use `containsKey` or `get` per application semantics, instead of calling `remove` as a check.
 
-## 5. `replace` và `replaceAll`: không được thay giá trị
+## 5. `replace` and `replaceAll`: No Replacing Values
 
-`Map` có ba cách thường gặp để thay giá trị:
+`Map` has three common ways to replace values:
 
 ~~~java
 var counts = Map.copyOf(Map.of("A", 1, "B", 2));
@@ -112,17 +112,17 @@ var counts = Map.copyOf(Map.of("A", 1, "B", 2));
 // counts.replaceAll((key, value) -> value + 1);
 ~~~
 
-Các lời gọi đều là mutator và bị từ chối bằng `UnsupportedOperationException` khi thực thi trên map không sửa được.
+All of these calls are mutators and are rejected with `UnsupportedOperationException` when executed on an unmodifiable map.
 
-| Phương thức | Mục đích với map mutable | Trên map `copyOf` |
+| Method | Purpose on a mutable map | On a `copyOf` map |
 | --- | --- | --- |
-| `replace(key, newValue)` | Thay giá trị nếu khóa tồn tại | Không hỗ trợ |
-| `replace(key, oldValue, newValue)` | Thay khi giá trị hiện tại khớp `oldValue` | Không hỗ trợ |
-| `replaceAll((k, v) -> ...)` | Tính và đặt lại giá trị cho các ánh xạ | Không hỗ trợ |
+| `replace(key, newValue)` | Replaces value if key exists | Unsupported |
+| `replace(key, oldValue, newValue)` | Replaces when current value matches `oldValue` | Unsupported |
+| `replaceAll((k, v) -> ...)` | Computes and reassigns values for mappings | Unsupported |
 
-Không phải vì `replaceAll` nhận lambda mà nó trở thành thao tác đọc: hàm được dùng để **tạo giá trị mới gán vào map**, nên nó mang ý nghĩa cập nhật.
+Just because `replaceAll` takes a lambda does not make it a read operation: the function is used to **produce new values assigned into the map**, so it has update semantics.
 
-Nếu cần tính giá trị mới để hiển thị nhưng **không sửa map**, hãy duyệt bằng `forEach` hoặc tạo một map kết quả mới:
+If you need to compute new values for display **without modifying the map**, iterate with `forEach` or build a new result map:
 
 ~~~java
 var original = Map.copyOf(Map.of("A", 1, "B", 2));
@@ -130,44 +130,44 @@ var original = Map.copyOf(Map.of("A", 1, "B", 2));
 original.forEach((key, value) ->
         System.out.println(key + ":" + (value + 1)));
 
-// Tạo một bản mutable mới nếu cần lưu giá trị đã biến đổi:
+// Create a new mutable copy if you need to store transformed values:
 var adjusted = new java.util.HashMap<>(original);
 adjusted.replaceAll((key, value) -> value + 1);
 
 var published = Map.copyOf(adjusted);
 ~~~
 
-Lưu ý: `forEach` ở trên có thứ tự in **không được bảo đảm** vì `Map.copyOf` không cam kết thứ tự duyệt. Đoạn này chỉ minh họa API, không dùng làm `stdout` cố định trong bài.
+Note: `forEach` above prints in **no guaranteed order** because `Map.copyOf` does not commit to an iteration order. This snippet only illustrates the API, not fixed `stdout` in the lesson.
 
-## 6. Các mutator khác: `putIfAbsent`, `compute*`, `merge`
+## 6. Other Mutators: `putIfAbsent`, `compute*`, `merge`
 
-Ngoài `put`/`remove`/`replace`, Java hiện đại còn các phương thức cập nhật theo điều kiện hoặc tính toán lại ánh xạ.
+Besides `put`/`remove`/`replace`, modern Java has methods that conditionally update or recompute mappings.
 
 ~~~java
 var stock = Map.copyOf(Map.of("A", 1, "B", 2));
 
-// stock.putIfAbsent("C", 3);                // Không hỗ trợ
-// stock.computeIfAbsent("C", key -> 3);    // Không hỗ trợ
-// stock.computeIfPresent("A", (k, v) -> v + 1); // Không hỗ trợ
-// stock.compute("A", (k, v) -> v + 1);     // Không hỗ trợ
-// stock.merge("A", 5, Integer::sum);       // Không hỗ trợ
+// stock.putIfAbsent("C", 3);                // Unsupported
+// stock.computeIfAbsent("C", key -> 3);    // Unsupported
+// stock.computeIfPresent("A", (k, v) -> v + 1); // Unsupported
+// stock.compute("A", (k, v) -> v + 1);     // Unsupported
+// stock.merge("A", 5, Integer::sum);       // Unsupported
 ~~~
 
-Ý nghĩa của các API khi dùng trên map mutable:
+Meaning of these APIs when used on a mutable map:
 
-- **`putIfAbsent`:** thêm khi chưa có ánh xạ thích hợp.
-- **`computeIfAbsent`:** tạo và đặt giá trị khi chưa có giá trị hiện hữu phù hợp.
-- **`computeIfPresent`:** tính lại và cập nhật giá trị khi khóa đang ánh xạ đến giá trị phù hợp.
-- **`compute`:** tính lại ánh xạ, có thể thêm, thay hoặc xóa tùy giá trị trả về.
-- **`merge`:** gộp một giá trị mới với giá trị hiện có; có thể thay hoặc xóa ánh xạ.
+- **`putIfAbsent`:** inserts when no suitable mapping is present yet.
+- **`computeIfAbsent`:** computes and sets a value when no suitable existing value is present.
+- **`computeIfPresent`:** recomputes and updates the value when the key currently maps to a suitable value.
+- **`compute`:** recomputes a mapping, potentially adding, replacing, or removing depending on the return value.
+- **`merge`:** combines a new value with an existing value; may replace or remove the mapping.
 
-Tất cả là **phương thức cập nhật**, dù trông giống phép tính. Không dùng `computeIfAbsent` trên một bản `Map.copyOf` với kỳ vọng nó sẽ trở thành bộ nhớ đệm có thể bổ sung dữ liệu. Để làm cache mutable, cần thiết kế dữ liệu khác, ví dụ một `HashMap`/`ConcurrentHashMap` tùy yêu cầu đồng thời, chứ không phải gỡ bỏ tính không sửa được của bản sao.
+All of them are **update methods**, even though they look like computations. Do not use `computeIfAbsent` on a `Map.copyOf` instance expecting it to serve as an appendable cache. To build a mutable cache, design a different data structure, such as a `HashMap`/`ConcurrentHashMap` depending on concurrency needs, rather than trying to strip unmodifiability from the copy.
 
-**Không suy luận rằng lambda luôn được thực thi trước khi lỗi xảy ra.** Trên một số cài đặt, thao tác có thể bị từ chối ngay tại lúc gọi, trước cả khi callback được chạy. Vì vậy không đặt side effect quan trọng vào hàm tính toán rồi mong nó chạy dù map không sửa được.
+**Do not assume the lambda always executes before the error occurs.** In some implementations, the operation may be rejected immediately upon invocation, before the callback even runs. Therefore, do not place important side effects inside the remapping function expecting them to run even on an unmodifiable map.
 
-## 7. Không thể sửa gián tiếp qua `entrySet`, `keySet`, `values`
+## 7. Cannot Modify Indirectly via `entrySet`, `keySet`, `values`
 
-Các phương thức truy cập theo view vẫn dùng được để **đọc**:
+The view accessor methods still work for **reading**:
 
 ~~~java
 var catalog = Map.copyOf(Map.of("A", 1, "B", 2));
@@ -177,17 +177,17 @@ System.out.println(catalog.values().contains(2));   // true
 System.out.println(catalog.entrySet().size());      // 2
 ~~~
 
-Nhưng không thể tìm đường vòng cập nhật qua các view:
+However, you cannot find a backdoor to update through the views:
 
 ~~~java
 var catalog = Map.copyOf(Map.of("A", 1, "B", 2));
 
-// catalog.keySet().remove("A"); // Không được xóa qua keySet
-// catalog.values().remove(1);   // Không được xóa qua values
-// catalog.entrySet().remove(Map.entry("A", 1)); // Không được xóa entry
+// catalog.keySet().remove("A"); // Cannot remove via keySet
+// catalog.values().remove(1);   // Cannot remove via values
+// catalog.entrySet().remove(Map.entry("A", 1)); // Cannot remove entry
 ~~~
 
-Một `Map.Entry<K,V>` đại diện cho cặp khóa–giá trị. Với map có thể sửa, một số entry có thể cho phép `setValue`. Với entry do `entrySet` của `Map.copyOf` cung cấp, hành vi sửa cũng bị từ chối:
+A `Map.Entry<K,V>` represents a key–value pair. On a modifiable map, some entries may allow `setValue`. On entries supplied by `entrySet` of `Map.copyOf`, modification is also rejected:
 
 ~~~java
 var catalog = Map.copyOf(Map.of("A", 1, "B", 2));
@@ -197,13 +197,13 @@ var firstEntry = catalog.entrySet().iterator().next();
 // firstEntry.setValue(99); // UnsupportedOperationException.
 ~~~
 
-Không dùng `Iterator.remove()` trên view của map không sửa được để loại một phần tử. Tập `keySet`, tập `entrySet` và collection `values` không cho thay đổi map mà chúng biểu diễn.
+Do not use `Iterator.remove()` on a view of an unmodifiable map to remove an element. The `keySet` set, `entrySet` set, and `values` collection do not allow altering the map they represent.
 
-**Phân biệt rõ:** `entry.getValue()` **trả về giá trị để đọc** và vẫn được hỗ trợ; `entry.setValue(...)` **thay giá trị ánh xạ** và bị từ chối. Với value là một đối tượng mutable, gọi phương thức sửa **trạng thái bên trong đối tượng** lại là chuyện khác — phần 9.
+**Distinguish clearly:** `entry.getValue()` **returns the value for reading** and remains supported; `entry.setValue(...)` **replaces the mapping's value** and is rejected. When the value is a mutable object, calling a method that mutates **the object's internal state** is a different matter — section 9.
 
-## 8. Chương trình đầy đủ: thử từng thao tác và quan sát `UnsupportedOperationException`
+## 8. Complete Program: Testing Each Operation and Observing `UnsupportedOperationException`
 
-Lưu tệp **`MapCopyOfMutatorsDemo.java`**:
+Save the file **`MapCopyOfMutatorsDemo.java`**:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -230,7 +230,7 @@ public class MapCopyOfMutatorsDemo {
         System.out.println("initialSize=" + snapshot.size());
         System.out.println("initialA=" + snapshot.get("A"));
 
-        // Các thao tác này sửa SOURCE, không sửa SNAPSHOT.
+        // These operations modify SOURCE, not SNAPSHOT.
         source.put("A", 10);
         source.remove("B");
         source.put("C", 3);
@@ -241,7 +241,7 @@ public class MapCopyOfMutatorsDemo {
         System.out.println("snapshotHasB=" + snapshot.containsKey("B"));
         System.out.println("snapshotHasC=" + snapshot.containsKey("C"));
 
-        // Thử các mutator trên snapshot.
+        // Try mutators on snapshot.
         attempt("put", () -> snapshot.put("C", 3));
         attempt("putIfAbsent", () -> snapshot.putIfAbsent("C", 3));
         attempt("putAll", () -> snapshot.putAll(Map.of("C", 3)));
@@ -263,7 +263,7 @@ public class MapCopyOfMutatorsDemo {
                 () -> snapshot.merge("A", 5, Integer::sum));
         attempt("clear", () -> snapshot.clear());
 
-        // Sửa qua view và Map.Entry cũng bị chặn.
+        // Modifying via views and Map.Entry is also blocked.
         attempt("entrySet.setValue",
                 () -> snapshot.entrySet().iterator().next().setValue(6));
         attempt("keySet.remove",
@@ -279,14 +279,14 @@ public class MapCopyOfMutatorsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**; các tính năng sử dụng trong ví dụ tương thích **Java 10 trở lên**:
+Compile and run with **JDK 17+**; the features used in the example are compatible with **Java 10 and later**:
 
 ~~~bash
 javac MapCopyOfMutatorsDemo.java
 java MapCopyOfMutatorsDemo
 ~~~
 
-`stdout` được kiểm chứng:
+Verified `stdout`:
 
 ~~~text
 initialSize=2
@@ -317,13 +317,13 @@ finalSize=2
 finalA=1
 ~~~
 
-Mỗi dòng `...=blocked` cho biết phương thức đã ném `UnsupportedOperationException` và được hàm `attempt` bắt lại. Không có dòng `...=unexpected` vì không có thao tác cập nhật nào được thực hiện thành công trong ví dụ.
+Each `...=blocked` line indicates the method threw `UnsupportedOperationException` and was caught by `attempt`. There is no `...=unexpected` line because no update operation succeeded in the example.
 
-Dữ liệu vẫn giữ nguyên tại thời điểm snapshot: `"A"` có giá trị `1`, `"B"` vẫn còn và `"C"` không có mặt. Chương trình **không in toàn bộ map** nên không phụ thuộc thứ tự duyệt không được bảo đảm của `Map.copyOf`.
+The data remains unchanged as of the snapshot time: `"A"` has value `1`, `"B"` is still present, and `"C"` is absent. The program **does not print the entire map**, so it does not depend on the unguaranteed iteration order of `Map.copyOf`.
 
-## 9. Thay đổi map nguồn và thay đổi trạng thái của value: hai vấn đề khác nhau
+## 9. Mutating the Source Map and Mutating Value State: Two Separate Issues
 
-### Sửa map nguồn sau khi sao chép không đổi ánh xạ trong snapshot
+### Modifying the source map after copying does not alter mappings in the snapshot
 
 ~~~java
 var source = new java.util.HashMap<String, Integer>();
@@ -339,9 +339,9 @@ System.out.println(snapshot.get("A"));          // 1
 System.out.println(snapshot.containsKey("B"));  // false
 ~~~
 
-`Map.copyOf` lưu **bản sao cấu trúc ánh xạ**. Các thao tác trên `source` có thể hợp lệ nếu nguồn mutable, nhưng không làm `snapshot` tự thay đổi. Để chụp trạng thái nguồn sau cập nhật, cần **gọi `Map.copyOf(source)` một lần nữa**.
+`Map.copyOf` stores a **structural copy of the mappings**. Operations on `source` may succeed if the source is mutable, but they do not make `snapshot` change on its own. To capture the source's state after updates, you must **call `Map.copyOf(source)` again**.
 
-### Bản sao không sửa được nhưng vẫn là sao chép nông
+### The copy is unmodifiable, yet still a shallow copy
 
 ~~~java
 var box = new StringBuilder("old");
@@ -354,18 +354,18 @@ box.append("!");
 System.out.println(snapshot.get("A")); // old!
 
 source.put("A", new StringBuilder("new"));
-System.out.println(snapshot.get("A")); // Vẫn old!
+System.out.println(snapshot.get("A")); // Still old!
 ~~~
 
-Ở dòng `box.append("!")`, cả source và snapshot đang tham chiếu đến **cùng một đối tượng `StringBuilder`**, nên trạng thái có thể được quan sát thông qua `snapshot` thay đổi. Đó **không** phải `Map.put` hoặc `Map.replace`, cũng không làm bộ cặp khóa–giá trị của snapshot đổi tham chiếu.
+At the `box.append("!")` line, both source and snapshot reference the **exact same `StringBuilder` object**, so state observable through `snapshot` changes. That is **not** `Map.put` or `Map.replace`, nor does it change the reference held by the snapshot's key–value pair.
 
-Sau `source.put("A", new StringBuilder("new"))`, nguồn giữ **tham chiếu mới**, nhưng snapshot vẫn giữ **tham chiếu cũ** với nội dung `old!`.
+After `source.put("A", new StringBuilder("new"))`, the source holds a **new reference**, while the snapshot still holds the **old reference** containing `old!`.
 
-**Với khóa mutable:** tuyệt đối tránh thay đổi trạng thái của khóa ảnh hưởng đến `equals` hoặc `hashCode` sau khi dùng làm khóa của map. Việc này có thể làm tra cứu sai hoặc vi phạm giả định của ứng dụng; `Map.copyOf` không tự khóa trạng thái của khóa.
+**For mutable keys:** strictly avoid mutating key state that affects `equals` or `hashCode` after using it as a map key. Doing so can break lookups or violate application assumptions; `Map.copyOf` does not lock key state itself.
 
-### Nếu cần bất biến sâu
+### If deep immutability is needed
 
-Với giá trị là `List<String>` mutable, có thể tạo bản sao không sửa được ở **mỗi cấp dữ liệu**:
+With mutable `List<String>` values, you can make unmodifiable copies at **each data level**:
 
 ~~~java
 var source = new java.util.HashMap<String, java.util.List<String>>();
@@ -380,17 +380,17 @@ source.forEach((key, value) ->
 var published = java.util.Map.copyOf(frozenValues);
 ~~~
 
-`published` không cho sửa các ánh xạ; mỗi `List` value cũng không cho sửa cấu trúc. Trong ví dụ, `String` bất biến nên hai cấp này đáp ứng nhu cầu phổ biến. Với các đối tượng con vẫn mutable, phải đánh giá nhu cầu sao chép sâu tiếp.
+`published` disallows modifying mappings; each `List` value also disallows structural modification. In this example, `String` is immutable, so these two levels meet common needs. For child objects that are still mutable, you must evaluate further deep-copy requirements.
 
-## 10. Cần cập nhật dữ liệu? Dùng bản mutable trung gian rồi tạo snapshot mới
+## 10. Need to Update Data? Use an Intermediate Mutable Copy and Create a New Snapshot
 
-Mẫu thiết kế phổ biến: **xây dựng/cập nhật trên map mutable**, sau đó công bố một bản đọc độc lập.
+Common design pattern: **build/update on a mutable map**, then publish an independent read-only copy.
 
 ~~~java
 import java.util.HashMap;
 import java.util.Map;
 
-// Giả sử published là Map<String, Integer> đã tạo bằng Map.copyOf:
+// Assume published is a Map<String, Integer> created with Map.copyOf:
 var editable = new HashMap<>(published);
 
 editable.put("C", 3);
@@ -400,22 +400,22 @@ editable.replace("A", 10);
 var nextSnapshot = Map.copyOf(editable);
 ~~~
 
-`published` vẫn là bản snapshot trước đó; `nextSnapshot` thể hiện các ánh xạ sau khi thay đổi. Điều này hữu ích khi muốn **đóng gói trạng thái mới** mà không để người đọc nắm tham chiếu có thể sửa tới bản dữ liệu đã công bố.
+`published` remains the previous snapshot; `nextSnapshot` reflects the mappings after edits. This is useful when you want to **encapsulate new state** without letting readers hold a mutable reference to published data.
 
-Điểm cần nhớ: `new HashMap<>(published)` tạo **bản sao mutable của cấu trúc ánh xạ**; nó cũng là **sao chép nông**, không clone sâu từng khóa/giá trị.
+Point to remember: `new HashMap<>(published)` creates a **mutable copy of the mapping structure**; it is also a **shallow copy**, not deep-cloning each key/value.
 
-Nếu nhu cầu của ứng dụng là cập nhật liên tục trong cùng một map, **đừng dùng `Map.copyOf` làm kho lưu trữ mutable**. Hãy giữ một `HashMap` hoặc map tương thích cho phần chịu trách nhiệm cập nhật; dùng `Map.copyOf` ở biên nơi cần bản đọc không cho sửa.
+If the application needs continuous updates within the same map, **do not use `Map.copyOf` as a mutable store**. Keep a `HashMap` or compatible map for the component responsible for updates; use `Map.copyOf` at the boundary where an unmodifiable read-only copy is needed.
 
-## 11. Phân biệt với unmodifiable view
+## 11. Distinguishing from an Unmodifiable View
 
-`Collections.unmodifiableMap(source)` cũng chặn sửa trực tiếp **qua view**, nhưng **phản ánh thay đổi của nguồn** vì nó bọc cùng map nguồn.
+`Collections.unmodifiableMap(source)` also blocks direct edits **through the view**, yet **reflects source changes** because it wraps the same source map.
 
 ~~~java
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
-// Đặt trong một phương thức:
+// Placed inside a method:
 var source = new HashMap<String, Integer>();
 source.put("A", 1);
 
@@ -431,34 +431,34 @@ System.out.println(view.containsKey("B"));        // true
 System.out.println(snapshot.containsKey("B"));    // false
 ~~~
 
-Cả `view.put(...)` và `snapshot.put(...)` đều không được hỗ trợ, nhưng cách dữ liệu **được quan sát sau khi nguồn thay đổi** là khác nhau.
+Both `view.put(...)` and `snapshot.put(...)` are unsupported, yet how data **is observed after the source changes** differs.
 
-**Chọn `Map.copyOf`** khi muốn snapshot dữ liệu tại một thời điểm. **Chọn `Collections.unmodifiableMap`** khi cố ý muốn bên nhận thấy trạng thái luôn đổi của nguồn mà không được sửa thông qua chính view đó.
+**Choose `Map.copyOf`** when you want a point-in-time data snapshot. **Choose `Collections.unmodifiableMap`** when you intentionally want recipients to see live source state changes without being able to mutate through the view itself.
 
-## 12. Lưu ý: `null`, thứ tự, identity và chạy đồng thời
+## 12. Notes: `null`, Ordering, Identity, and Concurrency
 
-- **`null`:** `Map.copyOf` không cho nguồn `null`, khóa `null` hoặc giá trị `null`. Trường hợp đó ném `NullPointerException` ngay trong quá trình tạo bản sao. Đừng dùng `Map.copyOf` để tự loại null; cần chuẩn hóa hoặc từ chối đầu vào có chủ đích.
-- **Thứ tự:** map trả về không cam kết thứ tự duyệt. Ngay cả nếu nguồn là `LinkedHashMap` hoặc `TreeMap`, không kiểm tra thứ tự `entrySet()` hay `toString()` của snapshot như một hợp đồng.
-- **Tham chiếu:** `Map.copyOf` có thể dùng lại một đối tượng map đã không sửa được và phù hợp; không đảm bảo luôn tạo instance mới. Không dựa vào `==` để suy luận ý nghĩa “copy”.
-- **Đồng thời:** `Map.copyOf` không tự cung cấp snapshot nguyên tử nếu có luồng khác sửa nguồn trong lúc đang sao chép. Khi yêu cầu nhất quán, hãy đồng bộ quy trình đọc/sao chép hoặc dùng kiến trúc dữ liệu có bảo đảm phù hợp.
-- **Đối tượng mutable:** không thể xem map đã sao chép là bất biến sâu hoặc tự động an toàn đa luồng chỉ vì không gọi được `put`; khóa/giá trị bên trong vẫn có thể bị sửa từ nơi khác.
+- **`null`:** `Map.copyOf` disallows a `null` source, `null` keys, or `null` values. Such cases throw `NullPointerException` during copying. Do not use `Map.copyOf` to filter out nulls automatically; normalize or reject inputs intentionally.
+- **Ordering:** the returned map makes no commitment to iteration order. Even if the source is a `LinkedHashMap` or `TreeMap`, do not assert the order of `entrySet()` or `toString()` on the snapshot as a contract.
+- **Reference:** `Map.copyOf` may reuse an already suitably unmodifiable map object; it does not guarantee always creating a new instance. Do not rely on `==` to infer "copy" semantics.
+- **Concurrency:** `Map.copyOf` does not automatically provide an atomic snapshot if another thread mutates the source while copying. When consistency is required, synchronize the read/copy process or use a data architecture with appropriate guarantees.
+- **Mutable objects:** you cannot treat a copied map as deeply immutable or automatically thread-safe just because `put` cannot be called; inner keys/values can still be mutated elsewhere.
 
-## 13. Sai lầm phổ biến
+## 13. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`Map.copyOf` trả về map mới để tiếp tục `put`.” | Nó trả về map **không sửa được**; muốn sửa dùng bản mutable trung gian. |
-| “`replace` có điều kiện thì được phép.” | Các mutator đều không được hỗ trợ trên map kết quả. |
-| “`computeIfAbsent` chỉ đọc nếu khóa có sẵn.” | Đây vẫn là một **phương thức cập nhật**, không phải API đọc chuyên dụng. |
-| “Không thể `put` nhưng có thể `entry.setValue`.” | `entrySet()` cũng không cho đổi ánh xạ. |
-| “`keySet().remove`/`values().remove` là đường vòng hợp lệ.” | Không thể xóa ánh xạ qua các view của map không sửa được. |
-| “Sửa `source.put` sẽ cập nhật bản copy.” | Không; snapshot không phản ánh thay đổi ánh xạ nguồn về sau. |
-| “Giá trị `StringBuilder` trong map không thể đổi nội dung.” | Có thể đổi trạng thái phần tử mutable; bản sao chỉ sao chép nông. |
-| “Không sửa được nghĩa là Java cấm gọi mutator ngay lúc biên dịch.” | Phương thức tồn tại trên giao diện `Map`; đối tượng ném `UnsupportedOperationException` lúc chạy. |
+| "`Map.copyOf` returns a new map to keep calling `put` on." | It returns an **unmodifiable** map; to edit, use an intermediate mutable copy. |
+| "Conditional `replace` is allowed." | All mutators are unsupported on the result map. |
+| "`computeIfAbsent` only reads if the key is already present." | It is still an **update method**, not a dedicated read API. |
+| "Cannot `put`, but can `entry.setValue`." | `entrySet()` also disallows changing mappings. |
+| "`keySet().remove`/`values().remove` is a valid workaround." | Cannot remove mappings through views of an unmodifiable map. |
+| "Calling `source.put` updates the copy." | No; the snapshot does not reflect subsequent source mapping changes. |
+| "A `StringBuilder` value inside the map cannot have its contents changed." | Mutable element state can change; the copy is only shallow. |
+| "Unmodifiable means Java forbids calling mutators at compile time." | The methods exist on the `Map` interface; the object throws `UnsupportedOperationException` at runtime. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-Cho map sau:
+Given the following map:
 
 ~~~java
 var source = new java.util.HashMap<String, Integer>();
@@ -468,11 +468,11 @@ source.put("Y", 20);
 var copy = java.util.Map.copyOf(source);
 ~~~
 
-**Câu A.** Sau khi chạy `source.put("X", 99); source.remove("Y");`, hai biểu thức `copy.get("X")` và `copy.containsKey("Y")` là gì?
+**Question A.** After running `source.put("X", 99); source.remove("Y");`, what are the two expressions `copy.get("X")` and `copy.containsKey("Y")`?
 
-**Đáp án:** `10` và `true`. Bản sao không phản ánh các thay đổi của nguồn sau lúc tạo.
+**Answer:** `10` and `true`. The copy does not reflect changes to the source after creation.
 
-**Câu B.** Trong các biểu thức dưới đây, biểu thức nào thay đổi map thành công?
+**Question B.** Among the expressions below, which ones modify the map successfully?
 
 ~~~java
 // copy.put("Z", 30);
@@ -483,9 +483,9 @@ var copy = java.util.Map.copyOf(source);
 // copy.entrySet().iterator().next().setValue(0);
 ~~~
 
-**Đáp án:** Không có thao tác cập nhật nào được phép. Khi thực thi trên map do `Map.copyOf` trả về, các thao tác thử này bị từ chối; không được dùng chúng để chỉnh sửa snapshot.
+**Answer:** None of the update operations are allowed. When executed on a map returned by `Map.copyOf`, these attempted operations are rejected; do not use them to edit a snapshot.
 
-**Câu C.** Muốn kết quả mới có `"X" -> 99`, `"Z" -> 30` và không còn `"Y"`, làm thế nào?
+**Question C.** To get a new result with `"X" -> 99`, `"Z" -> 30`, and without `"Y"`, how do you do it?
 
 ~~~java
 var editable = new java.util.HashMap<>(copy);
@@ -496,19 +496,19 @@ editable.remove("Y");
 var updated = java.util.Map.copyOf(editable);
 ~~~
 
-**Đáp án:** Dùng map mutable tách biệt và gọi `Map.copyOf` để công bố bản mới. Biến `copy` không bị sửa.
+**Answer:** Use a separate mutable map and call `Map.copyOf` to publish the new version. The `copy` variable is not modified.
 
-## 15. Tổng kết
+## 15. Summary
 
-- `Map.copyOf` (**Java 10+**) trả về **map không sửa được**.
-- **`put`, `putAll`, `putIfAbsent`, `remove`, `clear`, `replace`, `replaceAll`, `compute`, `computeIfAbsent`, `computeIfPresent` và `merge`** không dùng được để cập nhật bản sao.
-- Không thể lách giới hạn bằng `entrySet().iterator().next().setValue(...)`, `keySet().remove(...)` hay `values().remove(...)`.
-- Các lời gọi **đọc** như `get`, `containsKey`, `size`, `forEach` vẫn hợp lệ.
-- **Sửa nguồn sau lúc copy** không làm các ánh xạ trong snapshot thay đổi. **Sửa trạng thái của khóa hoặc giá trị mutable** là chuyện khác vì đây là sao chép nông.
-- Khi cần cập nhật, hãy **tạo một map mutable mới, sửa nó, rồi gọi `Map.copyOf` lần nữa** để tạo snapshot mới.
+- `Map.copyOf` (**Java 10+**) returns an **unmodifiable map**.
+- **`put`, `putAll`, `putIfAbsent`, `remove`, `clear`, `replace`, `replaceAll`, `compute`, `computeIfAbsent`, `computeIfPresent`, and `merge`** cannot be used to update the copy.
+- You cannot bypass the restriction via `entrySet().iterator().next().setValue(...)`, `keySet().remove(...)`, or `values().remove(...)`.
+- **Read** calls like `get`, `containsKey`, `size`, `forEach` remain valid.
+- **Modifying the source after copying** does not alter mappings in the snapshot. **Mutating the state of mutable keys or values** is a separate issue because this is a shallow copy.
+- When updates are needed, **create a new mutable map, modify it, and call `Map.copyOf` again** to produce a new snapshot.
 
-### Tham khảo chính thức
+### Official References
 
-- [Java SE 26 — `Map.copyOf(Map)` và Unmodifiable Maps](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): hợp đồng không sửa được, ngoại lệ của mutator và snapshot.
-- [Java SE 26 — `Map.Entry.setValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.Entry.html#setValue(V)): API thay giá trị và ngoại lệ khi không được hỗ trợ.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): hướng dẫn sử dụng factory và bản sao không sửa được.
+- [Java SE 26 — `Map.copyOf(Map)` and Unmodifiable Maps](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): unmodifiable contract, mutator exceptions, and snapshot semantics.
+- [Java SE 26 — `Map.Entry.setValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.Entry.html#setValue(V)): value replacement API and exception when unsupported.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): guide to using unmodifiable factories and copies.

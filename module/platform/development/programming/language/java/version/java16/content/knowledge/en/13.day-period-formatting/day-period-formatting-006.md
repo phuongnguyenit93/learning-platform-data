@@ -1,84 +1,84 @@
-# DateTimeFormatterBuilder.appendDayPeriodText và TextStyle
+# DateTimeFormatterBuilder.appendDayPeriodText and TextStyle
 
-> **Chương:** Định dạng day period  
-> **Phạm vi:** Dùng `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)` để thêm nhãn day period vào formatter theo locale. Bài học tập trung vào vai trò của builder, lựa chọn `TextStyle`, cách kết hợp với trường giờ/phút, parse và resolve. API này được bổ sung ở Java 16 và tiếp tục có trong JDK hiện đại.
+> **Chapter:** Day period formatting  
+> **Scope:** Using `DateTimeFormatterBuilder.appendDayPeriodText(TextStyle)` to add a locale-based day-period label to a formatter. This lesson focuses on the builder's role, choosing `TextStyle`, combining with hour/minute fields, parsing, and resolution. This API was added in Java 16 and continues to be available in modern JDKs.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích chức năng và thời điểm xuất hiện của `appendDayPeriodText`.
-2. Chọn `TextStyle.SHORT`, `FULL` hoặc `NARROW` cho day period.
-3. Tạo formatter bằng cách kết hợp builder với các trường giờ, phút và literal.
-4. Phân biệt `appendDayPeriodText` với `appendText` cho AM/PM hoặc các trường văn bản khác.
-5. Hiểu cách day period được ánh xạ khi format và kết hợp với giờ khi parse.
-6. Sử dụng builder an toàn, tái sử dụng formatter đã hoàn tất và kiểm thử theo locale.
+1. Explain the function and introduction version of `appendDayPeriodText`.
+2. Choose `TextStyle.SHORT`, `FULL`, or `NARROW` for a day period.
+3. Build formatters by combining the builder with hour, minute, and literal fields.
+4. Distinguish `appendDayPeriodText` from `appendText` for AM/PM or other text fields.
+5. Understand how day periods are mapped during formatting and combined with hours during parsing.
+6. Use the builder safely, reuse completed formatters, and test by locale.
 
-## 1. Vai trò của appendDayPeriodText
+## 1. The role of appendDayPeriodText
 
-`DateTimeFormatterBuilder` là API dựng formatter theo từng thành phần. Thay vì mô tả toàn bộ định dạng trong một pattern string, ta có thể lần lượt thêm trường số, văn bản, literal, múi giờ hoặc phần tùy chọn.
+`DateTimeFormatterBuilder` is an API for constructing formatters piece by piece. Instead of describing the entire format in a single pattern string, you can sequentially append numeric fields, text, literals, time zones, or optional sections.
 
-Java 16 bổ sung phương thức:
+Java 16 added the method:
 
 ```java
 DateTimeFormatterBuilder appendDayPeriodText(TextStyle style)
 ```
 
-Phương thức này thêm chỉ thị để định dạng hoặc phân tích tên day period. Day period được định nghĩa trong LDML (Locale Data Markup Language) và được ánh xạ theo locale của formatter.
+This method appends a directive to format or parse a day-period name. Day periods are defined in LDML (Locale Data Markup Language) and mapped according to the formatter's locale.
 
-Một số day period thường gặp là:
+Some common day periods are:
 
-- `morning1`: một khoảng buổi sáng.
-- `afternoon1`: một khoảng buổi chiều.
-- `evening1`: một khoảng buổi tối.
-- `night1`: một khoảng ban đêm.
+- `morning1`: a morning period.
+- `afternoon1`: an afternoon period.
+- `evening1`: an evening period.
+- `night1`: a night period.
 
-Đây là tên loại trong dữ liệu locale, không phải chuỗi hiển thị mà ứng dụng nên tự in ra. Formatter tra văn bản tương ứng theo locale.
+These are category names in locale data, not display strings that an application should print directly. The formatter looks up the corresponding text for the locale.
 
-### Vì sao cần phương thức riêng?
+### Why is a separate method needed?
 
-AM/PM là trường thời gian có thể biểu diễn bằng `ChronoField.AMPM_OF_DAY`, nên formatter có thể thêm văn bản trường đó bằng `appendText`.
+AM/PM is a temporal field that can be represented by `ChronoField.AMPM_OF_DAY`, so a formatter can append that field's text using `appendText`.
 
-Day period linh hoạt phức tạp hơn: loại khoảng được suy ra từ giờ địa phương, có thể cần cả phút và phụ thuộc quy tắc locale. `appendDayPeriodText` đóng gói logic ánh xạ và parse đó.
+Flexible day periods are more complex: the period type is derived from local hour, may also require minutes, and depends on locale rules. `appendDayPeriodText` encapsulates that mapping and parsing logic.
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 | --- | --- |
-| Thêm nhãn AM/PM | `appendText(ChronoField.AMPM_OF_DAY, TextStyle.SHORT)` |
-| Thêm tên day period linh hoạt | `appendDayPeriodText(TextStyle)` |
-| Thêm tên thứ/tháng từ một `TemporalField` | `appendText(field, TextStyle)` |
-| Thêm chuỗi cố định do ứng dụng định nghĩa | `appendLiteral(String)` |
+| Add an AM/PM label | `appendText(ChronoField.AMPM_OF_DAY, TextStyle.SHORT)` |
+| Add a flexible day-period name | `appendDayPeriodText(TextStyle)` |
+| Add day-of-week/month name from a `TemporalField` | `appendText(field, TextStyle)` |
+| Add a fixed application-defined string | `appendLiteral(String)` |
 
-Không dùng `appendText(AMPM_OF_DAY, ...)` để thay cho day period. Hai API biểu diễn hai khái niệm khác nhau.
+Do not use `appendText(AMPM_OF_DAY, ...)` as a substitute for day periods. The two APIs represent two different concepts.
 
-## 2. TextStyle điều khiển cách hiển thị
+## 2. TextStyle controls presentation
 
-`appendDayPeriodText` nhận một `TextStyle`. Ba style thông dụng cho day period là:
+`appendDayPeriodText` accepts a `TextStyle`. The three common styles for day periods are:
 
-| TextStyle | Ý nghĩa | Dùng khi |
+| TextStyle | Meaning | When to use |
 | --- | --- | --- |
-| `TextStyle.SHORT` | Văn bản ngắn | Nhãn gọn trong danh sách hoặc lịch |
-| `TextStyle.FULL` | Văn bản đầy đủ | Màn hình chi tiết hoặc câu hiển thị dễ đọc |
-| `TextStyle.NARROW` | Văn bản hẹp | Thành phần giao diện có chiều rộng hạn chế |
+| `TextStyle.SHORT` | Short text | Compact labels in lists or calendars |
+| `TextStyle.FULL` | Full text | Detail screens or readable display sentences |
+| `TextStyle.NARROW` | Narrow text | UI components with limited width |
 
-Các style tương ứng với pattern letter:
+The styles correspond to pattern letters:
 
-| Pattern | Builder tương đương |
+| Pattern | Builder equivalent |
 | --- | --- |
 | `B`, `BB`, `BBB` | `appendDayPeriodText(TextStyle.SHORT)` |
 | `BBBB` | `appendDayPeriodText(TextStyle.FULL)` |
 | `BBBBB` | `appendDayPeriodText(TextStyle.NARROW)` |
 
-`TextStyle` còn có các biến thể `*_STANDALONE` dành cho văn bản đứng độc lập trong một số ngữ cảnh ngôn ngữ. Pattern day period `B` được định nghĩa bằng các style `SHORT`, `FULL` và `NARROW`; khi dựng formatter cho day period, hãy dùng đúng ba style này theo mục tiêu trình bày.
+`TextStyle` also has `*_STANDALONE` variants intended for standalone text in certain linguistic contexts. Pattern letter `B` for day periods is defined using `SHORT`, `FULL`, and `NARROW` styles; when building a formatter for day periods, use these three styles according to the presentation goal.
 
-### Không đồng nhất style với độ dài chuỗi
+### Do not equate style with string length
 
-`SHORT`, `FULL` và `NARROW` là lựa chọn kiểu văn bản trong dữ liệu locale, không phải giới hạn số ký tự. Một locale có thể dùng cùng chuỗi cho nhiều style; một dạng `NARROW` cũng không nhất thiết luôn ngắn hơn `SHORT` ở mọi ngôn ngữ.
+`SHORT`, `FULL`, and `NARROW` are text style choices in locale data, not character-count limits. A locale may use the same string for multiple styles; a `NARROW` form is not necessarily shorter than `SHORT` in every language either.
 
-Vì vậy, không cắt văn bản theo số ký tự và không viết test yêu cầu `FULL` luôn dài hơn `SHORT`. Hãy kiểm tra kết quả trên các locale mà sản phẩm hỗ trợ.
+Therefore, do not truncate text by character count and do not write tests requiring `FULL` to always be longer than `SHORT`. Verify output on the locales supported by your product.
 
-## 3. Tạo formatter cơ bản
+## 3. Creating a basic formatter
 
-Ví dụ tạo formatter gồm giờ 12 tiếng, phút và day period đầy đủ:
+Example creating a formatter with 12-hour clock hour, minute, and full day period:
 
 ```java
 import java.time.LocalTime;
@@ -96,11 +96,11 @@ LocalTime time = LocalTime.of(15, 30);
 System.out.println(formatter.format(time));
 ```
 
-`appendPattern("h:mm ")` thêm giờ và phút. `appendDayPeriodText(TextStyle.FULL)` thêm nhãn khoảng trong ngày. `toFormatter(Locale.US)` hoàn tất builder và tạo formatter gắn với locale tiếng Anh Mỹ.
+`appendPattern("h:mm ")` appends the hour and minute. `appendDayPeriodText(TextStyle.FULL)` appends the day-period label. `toFormatter(Locale.US)` finishes the builder and creates a formatter bound to the US English locale.
 
-Kết quả có thể được diễn đạt theo dạng `3:30 in the afternoon`, tùy dữ liệu locale của JDK đang chạy.
+The output may be phrased as `3:30 in the afternoon`, depending on the running JDK's locale data.
 
-### Tạo ba formatter theo style
+### Creating three formatters by style
 
 ```java
 DateTimeFormatter shortPeriod = new DateTimeFormatterBuilder()
@@ -119,19 +119,19 @@ DateTimeFormatter narrowPeriod = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-Ba formatter dùng cùng cấu trúc giờ/phút và cùng locale. Chỉ style của day period thay đổi.
+All three formatters use the same hour/minute structure and the same locale. Only the day-period style changes.
 
-## 4. Kết hợp các thành phần trong builder
+## 4. Combining components in the builder
 
-Builder cho phép đặt day period cạnh các thành phần khác:
+The builder lets you place the day period alongside other components:
 
-- `appendValue(...)` hoặc `appendPattern(...)` để thêm giờ/phút.
-- `appendLiteral(...)` để thêm dấu cách hoặc dấu phân cách cố định.
-- `appendDayPeriodText(...)` để thêm nhãn day period.
-- `optionalStart()` và `optionalEnd()` để thêm phần tùy chọn.
-- `toFormatter(locale)` để tạo formatter hoàn chỉnh.
+- `appendValue(...)` or `appendPattern(...)` to add hours/minutes.
+- `appendLiteral(...)` to add spaces or fixed separators.
+- `appendDayPeriodText(...)` to add the day-period label.
+- `optionalStart()` and `optionalEnd()` to add optional sections.
+- `toFormatter(locale)` to create the finished formatter.
 
-Ví dụ không dùng pattern cho phần giờ:
+Example without using a pattern for the time fields:
 
 ```java
 import java.time.LocalTime;
@@ -152,9 +152,9 @@ DateTimeFormatter formatter = new DateTimeFormatterBuilder()
 System.out.println(formatter.format(LocalTime.of(15, 30)));
 ```
 
-Ví dụ này cho thấy builder có thể ghép các trường một cách tường minh. Với pattern quen thuộc, `appendPattern("h:mm ")` ngắn gọn hơn và thường dễ bảo trì hơn.
+This example shows that the builder can assemble fields explicitly. For familiar patterns, `appendPattern("h:mm ")` is more concise and usually easier to maintain.
 
-### Thêm giây tùy chọn
+### Adding optional seconds
 
 ```java
 DateTimeFormatter formatter = new DateTimeFormatterBuilder()
@@ -167,11 +167,11 @@ DateTimeFormatter formatter = new DateTimeFormatterBuilder()
         .toFormatter(Locale.US);
 ```
 
-Phần `:ss` có thể xuất hiện khi dữ liệu có giây. Khi parse, phần tùy chọn cũng có thể vắng mặt. Hãy kiểm tra round-trip theo độ chính xác mà ứng dụng yêu cầu.
+The `:ss` part can appear when seconds are present in the data. When parsing, the optional section can also be absent. Test round-trip behavior according to the precision your application requires.
 
-## 5. Locale quyết định ánh xạ và bản dịch
+## 5. Locale determines mapping and translation
 
-`appendDayPeriodText` không nhận locale trực tiếp. Locale được gắn khi builder hoàn tất bằng `toFormatter(Locale)`.
+`appendDayPeriodText` does not accept a locale directly. The locale is attached when finishing the builder with `toFormatter(Locale)`.
 
 ```java
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
@@ -188,26 +188,26 @@ DateTimeFormatter enFormatter = new DateTimeFormatterBuilder()
         .toFormatter(englishUS);
 ```
 
-Cùng một `LocalTime` có thể tạo day period và bản dịch khác nhau giữa hai formatter. Không suy ra locale từ `ZoneId`; ngôn ngữ hiển thị và múi giờ là hai lựa chọn độc lập.
+The same `LocalTime` can produce different day periods and translations between the two formatters. Do not infer the locale from `ZoneId`; display language and time zone are independent choices.
 
-### Vai trò của dữ liệu CLDR
+### Role of CLDR data
 
-CLDR định nghĩa các loại day period, ranh giới thời gian và tên văn bản theo locale. Trong lúc định dạng, Java lấy giờ trong ngày, có thể dùng thêm phút, ánh xạ thời gian sang loại day period rồi tra bản dịch.
+CLDR defines day-period types, time boundaries, and text names by locale. During formatting, Java takes the hour of day, may also use minutes, maps the time to a day-period type, and then looks up the translation.
 
-Điều này có nghĩa:
+This means:
 
-- Không tự hard-code ranh giới như 12:00 hoặc 18:00 để giả lập CLDR.
-- Không giả định mọi locale đều có đủ các nhãn morning, afternoon, evening và night.
-- Kết quả có thể thay đổi khi dữ liệu locale được cập nhật cùng JDK.
-- Test nên kiểm tra hợp đồng cần thiết, không khóa cứng bản dịch ngoài cam kết sản phẩm.
+- Do not hard-code boundaries like 12:00 or 18:00 to mimic CLDR.
+- Do not assume every locale has distinct labels for morning, afternoon, evening, and night.
+- Output can change when locale data is updated alongside the JDK.
+- Tests should verify the required contract rather than locking down translations beyond product commitments.
 
-## 6. Builder là mutable, formatter hoàn chỉnh là immutable
+## 6. Builder is mutable, completed formatter is immutable
 
-`DateTimeFormatterBuilder` là đối tượng mutable và được thiết kế để sử dụng từ một thread trong lúc dựng formatter. Không chia sẻ cùng một builder cho nhiều luồng cùng sửa đổi.
+`DateTimeFormatterBuilder` is a mutable object designed for single-threaded use while constructing a formatter. Do not share the same builder across multiple threads for concurrent modification.
 
-Sau khi gọi `toFormatter(locale)`, đối tượng `DateTimeFormatter` được tạo ra là immutable và thread-safe. Có thể lưu formatter đã hoàn tất trong cấu hình hoặc cache theo locale/style và tái sử dụng giữa các request.
+After calling `toFormatter(locale)`, the created `DateTimeFormatter` instance is immutable and thread-safe. You can store finished formatters in configuration or cache them by locale/style and reuse them across requests.
 
-Ví dụ:
+Example:
 
 ```java
 private static final DateTimeFormatter US_DAY_PERIOD =
@@ -217,22 +217,22 @@ private static final DateTimeFormatter US_DAY_PERIOD =
                 .toFormatter(Locale.US);
 ```
 
-Nếu ứng dụng hỗ trợ nhiều locale, hãy tạo formatter tương ứng với locale đã chọn. Không gọi `Locale.setDefault()` để thay đổi ngôn ngữ định dạng cho riêng một request.
+If the application supports multiple locales, create formatters corresponding to the selected locale. Do not call `Locale.setDefault()` to change the formatting language for a single request.
 
-### toFormatter() và toFormatter(Locale)
+### toFormatter() and toFormatter(Locale)
 
-| Phương thức | Locale sử dụng |
+| Method | Locale used |
 | --- | --- |
-| `toFormatter()` | Default FORMAT locale của tiến trình |
-| `toFormatter(locale)` | Locale được truyền rõ ràng |
+| `toFormatter()` | Process default FORMAT locale |
+| `toFormatter(locale)` | Explicitly passed locale |
 
-Với ứng dụng server hoặc ứng dụng đa ngôn ngữ, ưu tiên `toFormatter(locale)` để kết quả không phụ thuộc cấu hình máy chạy.
+For server or multilingual applications, prefer `toFormatter(locale)` so results do not depend on the host machine's configuration.
 
-## 7. Parse day period bằng builder
+## 7. Parsing day periods with the builder
 
-`appendDayPeriodText` hỗ trợ cả format và parse. Khi parse, văn bản được chuyển thành loại day period trước; ở giai đoạn resolve, loại này kết hợp với trường giờ/phút để tạo `LocalTime`.
+`appendDayPeriodText` supports both formatting and parsing. During parsing, the text is converted to a day-period type first; during resolution, this type is combined with hour/minute fields to produce a `LocalTime`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalTime;
@@ -254,31 +254,31 @@ LocalTime parsed =
 System.out.println(parsed);
 ```
 
-Nếu pattern có giờ 12 tiếng, parser kết hợp `HOUR_OF_AMPM` với day period để xác định `HOUR_OF_DAY`, có xét đến phút. Nếu pattern có `HOUR_OF_DAY`, parser kiểm tra giờ đó có thuộc day period đã parse không.
+If the pattern has a 12-hour clock hour, the parser combines `HOUR_OF_AMPM` with the day period to determine `HOUR_OF_DAY`, taking minutes into account. If the pattern has `HOUR_OF_DAY`, the parser checks whether that hour belongs to the parsed day period.
 
-### Chỉ parse tên day period
+### Parsing only the day-period name
 
-Nếu văn bản chỉ có day period và không có giờ, phút, giây hoặc nano giây, chế độ `SMART` và `LENIENT` resolve về điểm giữa của khoảng day period.
+If the text contains only a day period and no hour, minute, second, or nanosecond fields, `SMART` and `LENIENT` modes resolve to the midpoint of the day-period interval.
 
-Ví dụ, nếu locale định nghĩa khoảng `night1` từ 21:00 đến 06:00, midpoint là 01:30. Đây là giá trị đại diện để hoàn tất parse, không phải thời điểm chính xác do người dùng cung cấp.
+For example, if a locale defines the `night1` interval from 21:00 to 06:00, the midpoint is 01:30. This is a representative value to complete parsing, not an exact time provided by the user.
 
-### Xung đột giữa giờ và day period
+### Conflicts between hour and day period
 
-Nếu thời gian đã resolve không phù hợp với day period:
+If the resolved time does not match the day period:
 
-| ResolverStyle | Hành vi |
+| ResolverStyle | Behavior |
 | --- | --- |
-| `STRICT` | Ném `DateTimeException` |
-| `SMART` | Ném `DateTimeException` |
-| `LENIENT` | Bỏ qua day period đã parse và không ném lỗi do xung đột này |
+| `STRICT` | Throws `DateTimeException` |
+| `SMART` | Throws `DateTimeException` |
+| `LENIENT` | Ignores the parsed day period and does not throw an error for this conflict |
 
-`midnight` là loại đặc biệt cho phép cả 00:00 ở đầu ngày và 24:00 ở cuối ngày nếu phù hợp với trường giờ đã resolve.
+`midnight` is a special type that allows both 00:00 at the start of the day and 24:00 at the end of the day if consistent with the resolved hour fields.
 
-Khi xác thực dữ liệu nhập, chọn resolver style rõ ràng. Không dùng `LENIENT` chỉ để làm parser chấp nhận chuỗi mâu thuẫn.
+When validating input data, choose an explicit resolver style. Do not use `LENIENT` just to make the parser accept conflicting strings.
 
-## 8. Kiểm thử format và parse
+## 8. Testing formatting and parsing
 
-Test nên dùng cùng locale, formatter và thời gian đầu vào cố định:
+Tests should use the same locale, formatter, and fixed input times:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -309,80 +309,80 @@ class DayPeriodBuilderTest {
 }
 ```
 
-Test này xác nhận formatter có thể round-trip giờ khi pattern cung cấp đủ giờ và phút. Nó không yêu cầu một bản dịch cố định cho mọi JDK.
+This test confirms that the formatter can round-trip the time when the pattern provides sufficient hours and minutes. It does not require a fixed translation across all JDKs.
 
-### Kiểm thử ba TextStyle
+### Testing all three TextStyles
 
-Có thể chạy cùng một test với `SHORT`, `FULL` và `NARROW`. Mục tiêu là xác nhận cả ba formatter tạo được văn bản và parse lại được theo locale thử nghiệm. Không assertion rằng:
+You can run the same test with `SHORT`, `FULL`, and `NARROW`. The goal is to confirm that all three formatters produce text and can parse it back under the test locale. Do not assert that:
 
-- Ba kết quả luôn khác nhau.
-- `FULL` luôn dài hơn `SHORT`.
-- `NARROW` luôn chỉ có một ký tự.
+- All three outputs are always different.
+- `FULL` is always longer than `SHORT`.
+- `NARROW` is always a single character.
 
-### Kiểm thử locale sản phẩm hỗ trợ
+### Testing product-supported locales
 
-Lặp qua locale được sản phẩm cam kết, ví dụ `Locale.US`, `Locale.UK`, `vi-VN` và `fr-FR`. Nếu bản dịch cụ thể là yêu cầu sản phẩm, cố định JDK/vendor và locale provider trong môi trường test, rồi quản lý snapshot theo quy trình cập nhật dữ liệu locale.
+Iterate over locales committed to by the product, such as `Locale.US`, `Locale.UK`, `vi-VN`, and `fr-FR`. If specific translations are a product requirement, pin the JDK/vendor and locale provider in the test environment, then manage snapshots according to the locale-data update process.
 
-## 9. Những lỗi thường gặp
+## 9. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy `appendDayPeriodText` khi compile | Compiler hoặc API baseline trước Java 16 | Dùng JDK 16 trở lên và xác minh toolchain |
-| Chuỗi day period khác giữa máy | Formatter dùng default locale hoặc dữ liệu CLDR khác nhau | Gọi `toFormatter(locale)` và test trên JDK mục tiêu |
-| Gọi builder từ nhiều thread | Builder mutable, không an toàn khi cùng sửa đổi | Dựng formatter riêng rồi chia sẻ formatter hoàn chỉnh |
-| Parse chỉ có tên khoảng trả về giờ lạ | Resolver dùng midpoint của day period | Cung cấp cả giờ/phút nếu cần thời điểm cụ thể |
-| Parse báo `DateTimeException` | Giờ không thuộc day period đã đọc | Kiểm tra locale, pattern và resolver style |
-| Parse chấp nhận dữ liệu mâu thuẫn | Đang dùng `LENIENT` | Chuyển sang `STRICT` hoặc `SMART` nếu cần xác thực |
-| Dùng `appendText(AMPM_OF_DAY)` nhưng muốn buổi chiều/tối | AM/PM chỉ chia ngày thành hai nửa | Dùng `appendDayPeriodText` |
-| Pattern hoạt động khi compile nhưng lỗi trên runtime cũ | API/pattern day period chưa có trong runtime trước Java 16 | Kiểm tra JDK chạy ứng dụng, không chỉ JDK biên dịch |
+| `appendDayPeriodText` not found when compiling | Compiler or API baseline is older than Java 16 | Use JDK 16 or later and verify the toolchain |
+| Day-period string differs across machines | Formatter uses default locale or different CLDR data | Call `toFormatter(locale)` and test on the target JDK |
+| Calling builder from multiple threads | Builder is mutable, unsafe for concurrent modification | Build the formatter separately, then share the finished formatter |
+| Parsing period name only returns a strange hour | Resolver uses the day period's midpoint | Supply both hour and minute if a specific time is needed |
+| Parsing throws `DateTimeException` | Hour does not belong to the parsed day period | Check locale, pattern, and resolver style |
+| Parsing accepts conflicting data | Using `LENIENT` | Switch to `STRICT` or `SMART` if validation is required |
+| Used `appendText(AMPM_OF_DAY)` but wanted afternoon/evening | AM/PM only splits the day into two halves | Use `appendDayPeriodText` |
+| Pattern works at compile time but fails on older runtime | Day-period API/pattern is absent in runtimes prior to Java 16 | Check the runtime JDK running the app, not just the compiler JDK |
 
-## 10. Checklist áp dụng
+## 10. Adoption checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Question to confirm |
 | --- | --- |
-| API | Runtime có hỗ trợ `appendDayPeriodText` từ Java 16 không? |
-| Style | Đã chọn `SHORT`, `FULL` hoặc `NARROW` theo giao diện chưa? |
-| Locale | Có truyền locale rõ ràng vào `toFormatter(locale)` không? |
-| Thành phần giờ | Formatter có giờ/phút cần thiết để format và parse không? |
-| Builder | Builder có được giới hạn trong một thread khi dựng không? |
-| Formatter | Chỉ chia sẻ formatter sau khi đã hoàn tất bằng `toFormatter()` chưa? |
-| Parse | Có chọn resolver style theo yêu cầu xác thực không? |
-| Midpoint | Có tránh dùng parse chỉ day period để khôi phục thời điểm gốc không? |
-| Kiểm thử | Có test round-trip và locale sản phẩm hỗ trợ không? |
-| Nghiệp vụ | Day period có chỉ phục vụ hiển thị, không quyết định quy tắc nghiệp vụ không? |
+| API | Does the runtime support `appendDayPeriodText` from Java 16? |
+| Style | Are `SHORT`, `FULL`, or `NARROW` chosen according to the UI? |
+| Locale | Is the locale passed explicitly to `toFormatter(locale)`? |
+| Hour components | Does the formatter include the required hours/minutes for formatting and parsing? |
+| Builder | Is the builder confined to a single thread during construction? |
+| Formatter | Is the formatter shared only after completion via `toFormatter()`? |
+| Parsing | Is the resolver style chosen according to validation requirements? |
+| Midpoint | Have you avoided using period-only parsing to recover original timestamps? |
+| Testing | Are there round-trip tests and tests for product-supported locales? |
+| Business logic | Is the day period used strictly for display rather than driving business rules? |
 
-## 11. Bài tập thực hành
+## 11. Hands-on exercises
 
-### Bài 1 — Tạo formatter bằng builder
+### Exercise 1 — Build a formatter with the builder
 
-Tạo formatter gồm giờ, phút và day period đầy đủ bằng `appendPattern()` kết hợp `appendDayPeriodText(TextStyle.FULL)`. Định dạng một `LocalTime` buổi chiều.
+Create a formatter with hours, minutes, and full day period using `appendPattern()` combined with `appendDayPeriodText(TextStyle.FULL)`. Format an afternoon `LocalTime`.
 
-### Bài 2 — So sánh TextStyle
+### Exercise 2 — Compare TextStyles
 
-Tạo ba formatter với `SHORT`, `FULL` và `NARROW`. Dùng cùng thời gian và locale, ghi lại kết quả và giải thích vì sao không nên giả định độ dài chuỗi.
+Create three formatters with `SHORT`, `FULL`, and `NARROW`. Use the same time and locale, record the results, and explain why string lengths should not be assumed.
 
-### Bài 3 — So sánh appendText và appendDayPeriodText
+### Exercise 3 — Compare appendText and appendDayPeriodText
 
-Tạo một formatter dùng `appendText(ChronoField.AMPM_OF_DAY, TextStyle.SHORT)` và một formatter dùng `appendDayPeriodText(TextStyle.FULL)`. Định dạng cùng một giờ buổi chiều và giải thích khác biệt thông tin.
+Create one formatter using `appendText(ChronoField.AMPM_OF_DAY, TextStyle.SHORT)` and another using `appendDayPeriodText(TextStyle.FULL)`. Format the same afternoon hour and explain the difference in information.
 
-### Bài 4 — Parse và resolve
+### Exercise 4 — Parse and resolve
 
-Parse chuỗi có giờ/phút/day period bằng `STRICT`. Thử chuỗi mâu thuẫn và quan sát exception. Sau đó thử parse chỉ có day period trong `SMART`, ghi lại midpoint.
+Parse a string with hour/minute/day period using `STRICT`. Try a conflicting string and observe the exception. Then try parsing only a day period in `SMART` and record the midpoint.
 
-### Bài 5 — Nhiều locale
+### Exercise 5 — Multiple locales
 
-Tạo formatter bằng `toFormatter(locale)` cho `Locale.US`, `Locale.UK` và `vi-VN`. Định dạng cùng `LocalTime` và giải thích vì sao văn bản có thể khác.
+Create formatters using `toFormatter(locale)` for `Locale.US`, `Locale.UK`, and `vi-VN`. Format the same `LocalTime` and explain why the text can differ.
 
-### Bài 6 — Tái sử dụng formatter
+### Exercise 6 — Reuse formatters
 
-Tạo formatter một lần rồi dùng trong nhiều lời gọi format. Giải thích vì sao có thể chia sẻ `DateTimeFormatter`, nhưng không nên dùng chung một `DateTimeFormatterBuilder` mutable giữa nhiều thread.
+Create a formatter once and use it across multiple format calls. Explain why `DateTimeFormatter` can be shared, whereas a mutable `DateTimeFormatterBuilder` should not be shared across threads.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 16 — `DateTimeFormatterBuilder.appendDayPeriodText`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — hợp đồng API, mapping theo locale, parse/resolve và `Since: 16`.
-- [Java SE 16 — `TextStyle`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/TextStyle.html) — các style `SHORT`, `FULL`, `NARROW` và biến thể standalone.
-- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — formatter immutable, thread-safe và resolver style.
-- [Java SE 25 — `DateTimeFormatterBuilder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — xác nhận `appendDayPeriodText` vẫn được hỗ trợ trong JDK hiện đại.
-- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — định nghĩa LDML cho day period và dữ liệu locale.
+- [Java SE 16 — `DateTimeFormatterBuilder.appendDayPeriodText`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — API contract, locale mapping, parsing/resolution, and `Since: 16`.
+- [Java SE 16 — `TextStyle`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/TextStyle.html) — `SHORT`, `FULL`, `NARROW` styles and standalone variants.
+- [Java SE 16 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html) — immutable, thread-safe formatter and resolver styles.
+- [Java SE 25 — `DateTimeFormatterBuilder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html) — confirms `appendDayPeriodText` remains supported in modern JDKs.
+- [Unicode CLDR — Dates, Day Periods](https://www.unicode.org/reports/tr35/tr35-dates.html) — LDML definitions for day periods and locale data.
 
-**Nguyên tắc áp dụng:** Dùng `appendDayPeriodText(TextStyle)` khi cần thêm day period linh hoạt vào formatter tự dựng. Chọn `SHORT`, `FULL` hoặc `NARROW` theo giao diện, truyền locale tường minh, hiểu quy tắc parse/resolve và chỉ chia sẻ formatter sau khi builder đã hoàn tất.
+**Guiding principle:** Use `appendDayPeriodText(TextStyle)` when you need to add a flexible day period to a programmatically built formatter. Choose `SHORT`, `FULL`, or `NARROW` according to the UI, pass an explicit locale, understand parse/resolve rules, and share the formatter only after the builder has completed.

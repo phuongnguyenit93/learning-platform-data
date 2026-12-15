@@ -1,10 +1,10 @@
-# `AutoCloseable` trong Java: Tránh đóng ngoài ý muốn tài nguyên của bên gọi
+# `AutoCloseable` in Java: Avoiding Accidental Closure of Caller-Owned Resources
 
-## 1. Vấn đề: `close()` không đồng nghĩa với “đã dùng xong trong phương thức này”
+## 1. The problem: `close()` does not mean "done using it in this method"
 
-Trong Java, nhiều đối tượng triển khai `AutoCloseable`, ví dụ `InputStream`, `OutputStream`, `Reader`, `Writer`, tài nguyên JDBC hoặc các tài nguyên tự định nghĩa. `try-with-resources` sẽ tự động gọi `close()` khi thoát khối. Đây là cách tốt để tránh rò rỉ **khi mã hiện tại có trách nhiệm sở hữu và đóng tài nguyên**.
+In Java, many objects implement `AutoCloseable`, such as `InputStream`, `OutputStream`, `Reader`, `Writer`, JDBC resources, or custom-defined resources. `try-with-resources` automatically calls `close()` when exiting the block. This is a good way to prevent leaks **when the current code owns and is responsible for closing the resource**.
 
-Nhưng nếu phương thức **nhận một tài nguyên do bên gọi tạo ra và vẫn cần sử dụng sau lời gọi**, việc tự đóng nó có thể làm hỏng luồng xử lý.
+However, if a method **receives a resource created by the caller that still needs to be used after the call**, closing it automatically can break the processing flow.
 
 ```java
 static void writeReport(OutputStream output) throws IOException {
@@ -14,37 +14,37 @@ static void writeReport(OutputStream output) throws IOException {
 }
 ```
 
-Đây là **phương thức minh họa** trong lớp có import `java.io.OutputStream`, `java.io.IOException` và `java.nio.charset.StandardCharsets`. Cách viết này khiến `output.close()` được gọi khi rời khối, vì `managed` và `output` cùng tham chiếu **một đối tượng**. Nếu bên gọi muốn ghi thêm sau `writeReport`, tài nguyên có thể đã không còn sử dụng được.
+This is an **illustrative method** inside a class importing `java.io.OutputStream`, `java.io.IOException`, and `java.nio.charset.StandardCharsets`. Writing it this way causes `output.close()` to be called upon leaving the block, because `managed` and `output` refer to **the same object**. If the caller wants to write more after `writeReport`, the resource may no longer be usable.
 
-**Nguyên tắc quan trọng nhất: tài nguyên do bên nào sở hữu thì bên đó có trách nhiệm quyết định thời điểm đóng, trừ khi hợp đồng API nói rõ quyền sở hữu đã được chuyển giao.** Java không có cơ chế kiểm tra *ownership* kiểu tĩnh cho mọi `AutoCloseable`; người thiết kế API phải quy định và tuân thủ việc này.
+**The most important rule: whichever party owns a resource is responsible for deciding when to close it, unless the API contract explicitly states ownership has been transferred.** Java has no static *ownership*-checking mechanism for every `AutoCloseable`; API designers must specify and adhere to this.
 
-Bài tập trung vào thực hành còn đúng với Java 17+ và các phiên bản hiện đại. `AutoCloseable` cùng `try-with-resources` xuất hiện từ Java 7; dạng `try (existingVariable)` được bổ sung từ Java 9 và vẫn được hỗ trợ ngày nay.
+This lesson focuses on practices still valid for Java 17+ and modern versions. `AutoCloseable` and `try-with-resources` appeared in Java 7; the `try (existingVariable)` form was added in Java 9 and remains supported today.
 
-## 2. Phân biệt tài nguyên “mượn”, “sở hữu” và “đã chuyển quyền sở hữu”
+## 2. Distinguishing "borrowed", "owned", and "ownership transferred" resources
 
-| Quan hệ | Ai tạo hoặc quản lý vòng đời? | Phương thức nhận tài nguyên có được tự `close()`? |
+| Relationship | Who creates or manages the lifecycle? | May the receiving method call `close()` itself? |
 | --- | --- | --- |
-| **Borrowed / caller-owned**: mượn tài nguyên | Bên gọi vẫn sở hữu | **Không**, trừ khi hợp đồng nói khác |
-| **Callee-owned**: tự mở trong phương thức | Phương thức hiện tại | **Có**, và nên đóng bằng `try-with-resources` |
-| **Ownership transferred**: bên gọi bàn giao quyền sở hữu | Trách nhiệm được chuyển rõ ràng cho bên nhận | **Có**; tài nguyên được coi là hết quyền sử dụng ở bên gọi sau khi giao |
-| **Shared/framework-managed**: do framework, pool hoặc thành phần khác quản lý | Chủ sở hữu do API quy định | Chỉ đóng hoặc trả về theo **hợp đồng** của framework, không tự suy đoán |
+| **Borrowed / caller-owned**: borrowing a resource | The caller retains ownership | **No**, unless the contract states otherwise |
+| **Callee-owned**: opened inside the method | The current method | **Yes**, and should be closed via `try-with-resources` |
+| **Ownership transferred**: caller hands over ownership | Responsibility explicitly transferred to receiver | **Yes**; the resource is considered no longer usable by the caller after handoff |
+| **Shared/framework-managed**: managed by framework, pool, or another component | Owner defined by the API | Close or return only per the framework's **contract**, never guess |
 
-Ví dụ:
+Example:
 
 ```java
-// Bên gọi mở và vẫn cần stream sau thao tác:
+// Caller opens and still needs the stream after operations:
 OutputStream callerOwned = obtainOutput();
 appendText(callerOwned, "first");
 appendText(callerOwned, "second");
-callerOwned.close();  // bên gọi quyết định lúc kết thúc
+callerOwned.close();  // caller decides when to finish
 ```
 
-`obtainOutput()` và `appendText(...)` là các API minh họa. Với hợp đồng **borrowed**, `appendText` không được đóng `callerOwned`.
+`obtainOutput()` and `appendText(...)` are illustrative APIs. Under a **borrowed** contract, `appendText` must not close `callerOwned`.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Phương thức tự tạo, tự sở hữu:
+// Method creates and owns it itself:
 static void save(Path path, byte[] data) throws IOException {
     try (OutputStream output = Files.newOutputStream(path)) {
         output.write(data);
@@ -52,13 +52,13 @@ static void save(Path path, byte[] data) throws IOException {
 }
 ```
 
-Đây là **phương thức minh họa** có import `java.nio.file.Files`, `java.nio.file.Path`, `java.io.OutputStream` và `java.io.IOException`. `save` tự mở tài nguyên, nên nó **phải đóng tài nguyên dù ghi thành công hay thất bại**.
+This is an **illustrative method** importing `java.nio.file.Files`, `java.nio.file.Path`, `java.io.OutputStream`, and `java.io.IOException`. `save` opens the resource itself, so it **must close the resource whether writing succeeds or fails**.
 
-**Không xác định ownership theo cách “đối tượng có phải là `AutoCloseable` hay không”.** `AutoCloseable` nói đối tượng *có thể đóng*; nó không quy định **bên nào được phép đóng** trong một API cụ thể.
+**Do not determine ownership by asking "is the object an `AutoCloseable`?".** `AutoCloseable` says the object *can be closed*; it does not specify **which side is allowed to close it** in a given API.
 
-## 3. Vì sao `try-with-resources` có thể làm đóng tài nguyên của bên gọi?
+## 3. Why can `try-with-resources` close a caller's resource?
 
-### 3.1. Cơ chế của `try-with-resources`
+### 3.1. Mechanics of `try-with-resources`
 
 ```java
 try (OutputStream managed = providedOutput) {
@@ -66,52 +66,52 @@ try (OutputStream managed = providedOutput) {
 }
 ```
 
-Khi phần thân kết thúc, Java gọi `managed.close()` nếu tham chiếu khác `null`. Đây là việc đóng **đối tượng** chứ không chỉ “xóa tên biến managed”.
+When the body finishes, Java calls `managed.close()` if the reference is non-`null`. This closes the **object**, not merely "deleting the variable name `managed`".
 
-Biến `managed` chỉ là một tham chiếu khác tới `providedOutput`. Khối `try` không tạo một bản sao độc lập của stream. Hậu quả:
+The `managed` variable is simply another reference to `providedOutput`. The `try` block does not create an independent copy of the stream. Consequences:
 
-- `providedOutput` vẫn tồn tại ở scope bên gọi, nhưng có thể **đã đóng**.
-- Bên gọi gọi tiếp `write()` hoặc `flush()` có thể nhận `IOException` hoặc hành vi không được API hỗ trợ.
-- Nếu `close()` là thao tác commit, release connection, kết thúc frame hoặc trả connection về pool, tác động có thể lớn hơn việc “không ghi được nữa”.
-- Dù phần thân `try` ném exception hoặc có `return`, Java vẫn tiến hành đóng resource đã đăng ký theo ngữ nghĩa `try-with-resources`.
+- `providedOutput` still exists in the caller's scope, yet may **already be closed**.
+- The caller subsequently calling `write()` or `flush()` may receive an `IOException` or behavior unsupported by the API.
+- If `close()` performs a commit, releases a connection, ends a frame, or returns a connection to a pool, the impact can be far greater than "cannot write anymore".
+- Whether the `try` body throws an exception or hits `return`, Java still proceeds to close the registered resource per `try-with-resources` semantics.
 
-`close()` của mỗi implementation có hợp đồng riêng; không nên mặc định nó vô hại hay có thể gọi lặp an toàn.
+Each implementation's `close()` has its own contract; do not assume it is harmless or safe to call repeatedly.
 
-### 3.2. Java 9+ viết `try (providedOutput)` cũng sẽ đóng
+### 3.2. Java 9+ writing `try (providedOutput)` will also close it
 
 ```java
 static void wrong(OutputStream providedOutput) throws IOException {
-    try (providedOutput) {  // Java 9+; providedOutput là effectively final
+    try (providedOutput) {  // Java 9+; providedOutput is effectively final
         providedOutput.write(65);
     }
 }
 ```
 
-Dạng này không cần khai báo biến mới, nhưng **vẫn đăng ký chính đối tượng của bên gọi để tự đóng**. Nó không tự chuyển đổi hợp đồng borrowed thành owned.
+This form needs no new variable declaration, yet **still registers the caller's own object for automatic closing**. It does not convert a borrowed contract into an owned one.
 
-**Quy tắc:** Với tài nguyên được truyền vào, **đừng đưa nó trực tiếp vào resource specification** của `try-with-resources` nếu phương thức không được trao trách nhiệm đóng.
+**Rule:** For a resource passed in, **do not put it directly into the resource specification** of `try-with-resources` unless the method was given closing responsibility.
 
-### 3.3. Ngoại lệ bị ném không thay đổi ownership
+### 3.3. An exception being thrown does not change ownership
 
-Một người viết có thể nghĩ “chỉ cần `close()` trong `catch` để dọn khi lỗi”. Nhưng với tài nguyên borrowed, làm vậy vẫn xâm phạm quyền sở hữu:
+An author might think "just `close()` in `catch` to clean up on error". However, for a borrowed resource, doing so still violates ownership:
 
 ```java
-// Cách xử lý sai nếu output là tài nguyên do caller sở hữu:
+// Wrong handling if output is a caller-owned resource:
 try {
     output.write(data);
 } catch (IOException e) {
-    output.close(); // đóng dù caller vẫn có thể cần điều tra/thử lại
+    output.close(); // closes even though caller may still need to inspect/retry
     throw e;
 }
 ```
 
-Tình huống lỗi không tự trao quyền đóng. Phương thức nên giữ đúng hợp đồng borrowed trên **cả đường thành công lẫn đường thất bại**; việc đóng và chính sách thử lại thuộc về bên sở hữu.
+An error condition does not grant closing rights. A method must honor the borrowed contract on **both the success path and the failure path**; closing and retry policies belong to the owner.
 
-## 4. Lỗi đóng gián tiếp qua lớp wrapper
+## 4. Indirect closing bugs via wrapper classes
 
-Không chỉ `try (stream)` mới có nguy cơ. Nhiều wrapper cũng **đóng tài nguyên được bọc** khi wrapper bị đóng.
+It is not only `try (stream)` that poses a risk. Many wrappers also **close the wrapped resource** when the wrapper itself is closed.
 
-Ví dụ:
+Example:
 
 ```java
 static void accidentallyClose(OutputStream borrowed) throws IOException {
@@ -122,59 +122,59 @@ static void accidentallyClose(OutputStream borrowed) throws IOException {
 }
 ```
 
-Đây là **phương thức minh họa** có import `java.io.Writer`, `java.io.OutputStreamWriter`, `java.io.OutputStream` và `java.nio.charset.StandardCharsets`.
+This is an **illustrative method** importing `java.io.Writer`, `java.io.OutputStreamWriter`, `java.io.OutputStream`, and `java.nio.charset.StandardCharsets`.
 
-Tình huống thường xảy ra:
+What commonly happens:
 
-1. `borrowed` được bên gọi mở, quyền sở hữu vẫn ở bên gọi.
-2. Phương thức tạo một `OutputStreamWriter` để chuyển ký tự sang byte.
-3. `try-with-resources` đóng **writer**.
-4. `writer.close()` cũng dẫn tới đóng **underlying output stream**.
-5. Bên gọi bất ngờ nhận một stream đã đóng.
+1. `borrowed` was opened by the caller; ownership stays with the caller.
+2. The method creates an `OutputStreamWriter` to encode characters to bytes.
+3. `try-with-resources` closes the **writer**.
+4. `writer.close()` also leads to closing the **underlying output stream**.
+5. The caller unexpectedly receives a closed stream.
 
-Với các lớp như `FilterOutputStream`, API chuẩn của Java nêu rõ `close()` thông thường gọi `flush()` rồi đóng stream bên dưới. Các wrapper khác như `BufferedWriter`, `InputStreamReader`, `BufferedReader`, `Scanner` cũng cần xem **hợp đồng `close()` của từng lớp**; đừng mặc định chỉ wrapper được đóng còn đối tượng nền vẫn mở.
+For classes like `FilterOutputStream`, the standard Java API explicitly notes that `close()` typically calls `flush()` and then closes the underlying stream. Other wrappers like `BufferedWriter`, `InputStreamReader`, `BufferedReader`, and `Scanner` also require checking **each class's `close()` contract**; never assume only the wrapper gets closed while the underlying object stays open.
 
-Ví dụ đặc biệt đáng tránh:
+An especially avoidable example:
 
 ```java
-// CẢNH BÁO: Đừng làm như vậy nếu sau đó chương trình còn cần System.in.
+// WARNING: Do not do this if the program still needs System.in afterward.
 try (java.util.Scanner scanner = new java.util.Scanner(System.in)) {
     System.out.println(scanner.nextLine());
 }
-// Scanner.close() có thể đóng nguồn đọc bên dưới nếu nguồn đó Closeable.
+// Scanner.close() may close the underlying input source if that source is Closeable.
 ```
 
-Đây là ví dụ **minh họa rủi ro**, không phải gợi ý để chạy trong ứng dụng tương tác. `System.in` thường là nguồn nhập chia sẻ của cả tiến trình. Cũng nên tránh đóng `System.out` hoặc `System.err` từ một phương thức tiện ích không sở hữu chúng.
+This is a **risk-illustration example**, not a suggestion to run in an interactive application. `System.in` is normally a process-wide shared input source. You should also avoid closing `System.out` or `System.err` from a utility method that does not own them.
 
-**Điểm mấu chốt:** Quyền sở hữu cần được truy vết **xuyên qua chuỗi wrapper**, không chỉ dựa vào tham chiếu xuất hiện trực tiếp trong `try (...)`.
+**Key takeaway:** Ownership must be traced **all the way through wrapper chains**, not based solely on the reference appearing directly inside `try (...)`.
 
-## 5. Mẫu đúng khi phương thức chỉ mượn tài nguyên
+## 5. Correct patterns when a method only borrows a resource
 
-### 5.1. Dùng trực tiếp, không tự đóng
+### 5.1. Use directly, do not close
 
-Khi thao tác đơn giản và không cần wrapper sở hữu tài nguyên phụ trợ:
+When operations are simple and no wrapper owning auxiliary resources is needed:
 
 ```java
 static void appendText(OutputStream borrowed, String text)
         throws IOException {
     borrowed.write(text.getBytes(StandardCharsets.UTF_8));
-    // borrowed.flush(); // chỉ khi hợp đồng cho phép/yêu cầu flush
-    // Không gọi borrowed.close().
+    // borrowed.flush(); // only when contract permits/requires flush
+    // Do not call borrowed.close().
 }
 ```
 
-Đây là **phương thức minh họa** có các import Java tương ứng.
+This is an **illustrative method** with corresponding Java imports.
 
-- Phương thức viết dữ liệu, không đóng tài nguyên.
-- Nếu `write` ném `IOException`, phương thức truyền lỗi cho bên gọi; **không tự đóng** stream trong `catch` hoặc `finally`.
-- `flush()` và `close()` là hai thao tác khác nhau. Dù không đóng stream, `flush()` vẫn có thể ảnh hưởng buffering, hiệu năng và ranh giới giao thức, nên cần làm rõ hợp đồng API. Một API tiện ích có thể cho phép flush theo yêu cầu hoặc để bên gọi kiểm soát.
-- Đừng tự động gọi `close()` để "đảm bảo dữ liệu đã ghi" nếu trách nhiệm đóng thuộc về bên gọi.
+- The method writes data without closing the resource.
+- If `write` throws `IOException`, the method propagates the error to the caller; **never close** the stream inside `catch` or `finally`.
+- `flush()` and `close()` are distinct operations. Even without closing the stream, `flush()` can affect buffering, performance, and protocol boundaries, so clarify the API contract. A utility API may flush on demand or leave control to the caller.
+- Do not automatically call `close()` to "make sure data is written" if closing belongs to the caller.
 
-Đối với phương thức nhận `Reader`, `InputStream` hay `Writer`, nguyên tắc borrowed cũng tương tự: đọc/ghi theo hợp đồng, **không đóng resource do bên gọi sở hữu**.
+For methods receiving a `Reader`, `InputStream`, or `Writer`, the borrowed principle is identical: read/write per contract, **never close resources owned by the caller**.
 
-### 5.2. Chỉ đóng những tài nguyên phương thức thực sự sở hữu
+### 5.2. Close only the resources the method genuinely owns
 
-Một phương thức có thể nhận một stream borrowed, đồng thời tự mở một resource phụ khác. Khi đó, **chỉ đăng ký resource tự mở** trong `try-with-resources`:
+A method can receive a borrowed stream while opening another auxiliary resource itself. In that case, **register only the self-opened resource** in `try-with-resources`:
 
 ```java
 static void copyWithOwnedInput(Path file, OutputStream borrowedOutput)
@@ -182,16 +182,16 @@ static void copyWithOwnedInput(Path file, OutputStream borrowedOutput)
     try (InputStream input = Files.newInputStream(file)) {
         input.transferTo(borrowedOutput);
     }
-    // input do phương thức mở: đã đóng.
-    // borrowedOutput do caller sở hữu: vẫn để mở.
+    // input was opened by the method: closed.
+    // borrowedOutput is owned by the caller: left open.
 }
 ```
 
-Đây là **phương thức minh họa cho Java 17+** có import `java.nio.file.Files`, `java.nio.file.Path`, `java.io.InputStream`, `java.io.OutputStream` và `java.io.IOException`. `InputStream.transferTo(OutputStream)` không đóng các stream mà nó dùng; `try-with-resources` ở đây đóng **input** do phương thức mở. Bên gọi tự quyết định có flush/close `borrowedOutput` hay không.
+This is an **illustrative method for Java 17+** importing `java.nio.file.Files`, `java.nio.file.Path`, `java.io.InputStream`, `java.io.OutputStream`, and `java.io.IOException`. `InputStream.transferTo(OutputStream)` does not close the streams it uses; `try-with-resources` here closes **`input`** opened by the method. The caller decides whether to flush/close `borrowedOutput`.
 
-Khi copy, **không được nhầm quyền quản lý file input với quyền quản lý output của caller**.
+When copying, **do not confuse management rights over the input file with management rights over the caller's output**.
 
-### 5.3. Nếu muốn nhận quyền sở hữu, đặt tên và hợp đồng cho rõ
+### 5.3. If intending to take ownership, name and document the contract clearly
 
 ```java
 static void writeAndClose(OutputStream transferred, byte[] data)
@@ -202,22 +202,22 @@ static void writeAndClose(OutputStream transferred, byte[] data)
 }
 ```
 
-Phương thức này **chủ động đóng stream**, nên tên/hợp đồng phải thể hiện trách nhiệm ấy. Bên gọi không được kỳ vọng tiếp tục dùng stream sau khi phương thức hoàn tất.
+This method **actively closes the stream**, so its name/contract must express that responsibility. The caller must not expect to keep using the stream after the method completes.
 
-Một API “transfer ownership” nên ghi rõ:
+A "transfer ownership" API should explicitly document:
 
-- Bên nào đóng tài nguyên, kể cả khi có exception.
-- Bên gọi còn được phép truy cập tài nguyên sau khi chuyển quyền hay không.
-- Nếu thao tác thất bại, quyền sở hữu có được trả lại hay vẫn do bên nhận chịu trách nhiệm đóng.
-- Việc đóng có ảnh hưởng đến tài nguyên nền/connection pool/transaction hoặc những đối tượng khác không.
+- Which side closes the resource, including when an exception occurs.
+- Whether the caller is allowed to access the resource after transferring ownership.
+- If the operation fails, whether ownership reverts or remains the receiver's responsibility to close.
+- Whether closing affects underlying resources/connection pools/transactions or other objects.
 
-**Không nên chỉ dựa vào kiểu `OutputStream` hay `AutoCloseable` để làm người đọc đoán ra hợp đồng chuyển quyền.**
+**Do not rely on the `OutputStream` or `AutoCloseable` type alone and force readers to guess the ownership-transfer contract.**
 
-## 6. Khi cần wrapper: dùng “close shield” có kiểm soát
+## 6. When a wrapper is needed: use a controlled "close shield"
 
-Giả sử bạn muốn tận dụng `OutputStreamWriter` để mã hóa Unicode, nhưng vẫn phải giữ stream bên dưới cho caller. Một chiến lược là **wrapper chặn hành động đóng stream nền** (*non-closing wrapper* hoặc *close shield*).
+Suppose you want to leverage `OutputStreamWriter` for Unicode encoding while keeping the underlying stream open for the caller. One strategy is a **wrapper that blocks closing the underlying stream** (*non-closing wrapper* or *close shield*).
 
-Ví dụ lớp đơn giản:
+Simple class example:
 
 ```java
 static final class NonClosingOutputStream extends FilterOutputStream {
@@ -227,14 +227,14 @@ static final class NonClosingOutputStream extends FilterOutputStream {
 
     @Override
     public void close() throws IOException {
-        flush(); // chủ động flush, KHÔNG gọi super.close()
+        flush(); // proactively flush, DO NOT call super.close()
     }
 }
 ```
 
-Điểm khác với `FilterOutputStream` thông thường là `close()` **không gọi `super.close()` và không gọi `out.close()`**. Nó chỉ `flush()`, nên tài nguyên nền vẫn mở. **Việc flush cũng là một tác động lên stream của caller**; chỉ sử dụng chiến lược này khi hợp đồng cho phép flush khi wrapper kết thúc.
+The difference from an ordinary `FilterOutputStream` is that `close()` **does not call `super.close()` and does not call `out.close()`**. It only calls `flush()`, so the underlying resource stays open. **Flushing also affects the caller's stream**; use this strategy only when the contract allows flushing when the wrapper finishes.
 
-Cách dùng:
+Usage:
 
 ```java
 static void appendTextWithWrapper(OutputStream borrowed, String text)
@@ -244,36 +244,36 @@ static void appendTextWithWrapper(OutputStream borrowed, String text)
             StandardCharsets.UTF_8)) {
         writer.write(text);
     }
-    // writer được đóng đúng trách nhiệm của nó;
-    // NonClosingOutputStream không đóng borrowed.
+    // writer is closed per its responsibility;
+    // NonClosingOutputStream does not close borrowed.
 }
 ```
 
-Đây là các đoạn **thành phần/phương thức minh họa**, có định nghĩa hoàn chỉnh ở chương trình phần tiếp theo.
+These are **illustrative component/method snippets**, with complete definitions in the program in the next section.
 
-### Cần hiểu giới hạn của close shield
+### Understanding the limits of a close shield
 
-- Close shield giữ **việc đóng tài nguyên nền** khỏi lan truyền; nó không làm dữ liệu đã đọc/ghi được hoàn tác hoặc khôi phục vị trí stream.
-- Khi dùng wrapper có buffering, việc đóng wrapper có thể **flush dữ liệu đệm** để hoàn tất đầu ra. Không thể thay việc đóng wrapper bằng “không làm gì” trong mọi trường hợp, vì một số lớp cần hoàn tất mã hóa/định dạng khi đóng.
-- Wrapper tự định nghĩa chỉ phù hợp khi được kiểm thử kỹ. Nếu một thư viện đã cung cấp cơ chế close shield hoặc tùy chọn **leave-open** được hỗ trợ chính thức, nên dùng API đó và kiểm tra hợp đồng của nó.
-- Một số lớp tài nguyên cần hành vi đóng thật để hoàn tất cấu trúc dữ liệu (ví dụ kết thúc định dạng có footer hoặc đóng tài nguyên phụ). **Không vô hiệu hóa `close()` bừa bãi**; chỉ chặn đóng **delegate do caller sở hữu**, còn cho phép các lớp phía trên kết thúc đúng hợp đồng.
-- Close shield có thể cần thiết kế khác cho `InputStream`, `Reader`, `Writer` hoặc đối tượng không phải stream. Không nên dùng lớp minh họa `NonClosingOutputStream` như “giải pháp cho mọi `AutoCloseable`”.
+- A close shield prevents **closing the underlying resource** from propagating; it does not undo already read/written data or restore stream position.
+- When using buffering wrappers, closing the wrapper may **flush buffered data** to finalize output. You cannot replace closing the wrapper with "do nothing" in every case, because some classes need to finalize encoding/formatting upon close.
+- Custom wrappers are appropriate only when thoroughly tested. If a library already provides an officially supported close shield or **leave-open** option, use that API and inspect its contract.
+- Some resource classes require real closing behavior to finalize data structures (such as finishing a format with a footer or closing auxiliary resources). **Do not disable `close()` indiscriminately**; block closing only on the **caller-owned delegate**, while allowing upper layers to finish according to their contracts.
+- Close shields may need different designs for `InputStream`, `Reader`, `Writer`, or non-stream objects. Do not treat the illustrative `NonClosingOutputStream` class as a "solution for every `AutoCloseable`".
 
-### Lưu ý thêm với stream đầu vào
+### Additional note for input streams
 
-Đối với `BufferedReader` hoặc `BufferedInputStream`, giữ underlying stream mở **không bảo đảm** vị trí đọc được giữ nguyên: wrapper có thể đọc trước (*read-ahead*). Hãy ghi rõ phương thức sẽ tiêu thụ bao nhiêu dữ liệu và điều kiện caller có thể tiếp tục đọc, không chỉ ghi “không đóng”.
+For `BufferedReader` or `BufferedInputStream`, keeping the underlying stream open **does not guarantee** the read position is preserved: the wrapper may *read-ahead*. Document how much data the method consumes and under what conditions the caller can continue reading, rather than merely saying "does not close".
 
-## 7. Chương trình Java 17+ đầy đủ: có bảo vệ, có lỗi và có so sánh
+## 7. Complete Java 17+ program: shielded, buggy, and compared
 
-Chương trình sau chứng minh **ba hợp đồng**:
+The following program proves **three contracts**:
 
-1. Phương thức mượn stream ghi dữ liệu, hoặc đóng một wrapper có close shield, nhưng không đóng stream của caller.
-2. Phương thức được **chuyển quyền sở hữu** sẽ đóng stream.
-3. Phương thức **sai** đóng `OutputStreamWriter` trên stream borrowed sẽ làm đóng cả stream của caller.
+1. Methods borrowing a stream write data, or close a wrapper with a close shield, without closing the caller's stream.
+2. A method with **transferred ownership** closes the stream.
+3. An **erroneous** method closing `OutputStreamWriter` on a borrowed stream also closes the caller's stream.
 
-Tài nguyên giả `TrackingOutputStream` chủ động đếm số lần đóng và từ chối ghi sau khi bị đóng. Điều này quan trọng vì **không phải `OutputStream` cụ thể nào cũng ném lỗi khi ghi sau `close()`**; chẳng hạn một số stream trong bộ nhớ có hành vi đóng không tác động như tài nguyên hệ điều hành. Dùng test double có trạng thái giúp phát hiện lỗi ownership chính xác.
+The fake resource `TrackingOutputStream` actively counts close calls and rejects writes after being closed. This is important because **not every concrete `OutputStream` throws an error when written to after `close()`**; for example, some in-memory streams have a no-op close unlike OS resources. Using a stateful test double accurately catches ownership bugs.
 
-Lưu toàn bộ vào tệp **`CallerOwnedResourceDemo.java`**:
+Save everything into the file **`CallerOwnedResourceDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -333,7 +333,7 @@ public final class CallerOwnedResourceDemo {
 
         @Override
         public void close() throws IOException {
-            flush(); // KHÔNG gọi super.close() hoặc out.close()
+            flush(); // DO NOT call super.close() or out.close()
         }
     }
 
@@ -358,7 +358,7 @@ public final class CallerOwnedResourceDemo {
     static void appendBorrowed(OutputStream borrowed, String text)
             throws IOException {
         borrowed.write(text.getBytes(StandardCharsets.UTF_8));
-        borrowed.flush(); // Hợp đồng ví dụ cho phép flush; không close.
+        borrowed.flush(); // Example contract allows flush; does not close.
     }
 
     static void appendBorrowedWithWrapper(OutputStream borrowed, String text)
@@ -393,10 +393,10 @@ public final class CallerOwnedResourceDemo {
         System.out.println("borrowed.closed=" + caller.isClosed());
         System.out.println("borrowed.data=" + caller.text());
 
-        appendBorrowed(caller, "C"); // Bên gọi vẫn có thể dùng tiếp.
+        appendBorrowed(caller, "C"); // Caller can still continue using it.
         System.out.println("after.reuse=" + caller.text());
 
-        caller.close(); // Chủ sở hữu tự đóng.
+        caller.close(); // Owner closes it itself.
         System.out.println("caller.closeCalls=" + caller.closeCalls());
 
         FailingOutputStream failing = new FailingOutputStream();
@@ -408,12 +408,12 @@ public final class CallerOwnedResourceDemo {
         System.out.println("failure.closed=" + failing.isClosed());
 
         TrackingOutputStream owned = new TrackingOutputStream();
-        writeOwned(owned, "X"); // Quyền sở hữu đã chuyển cho hàm.
+        writeOwned(owned, "X"); // Ownership transferred to function.
         System.out.println("owned.closed=" + owned.isClosed());
         System.out.println("owned.closeCalls=" + owned.closeCalls());
 
         TrackingOutputStream accidental = new TrackingOutputStream();
-        writeWrongly(accidental); // Cố ý minh họa anti-pattern.
+        writeWrongly(accidental); // Intentionally illustrates anti-pattern.
         System.out.println("wrong.closed=" + accidental.isClosed());
         System.out.println("wrong.data=" + accidental.text());
 
@@ -426,14 +426,14 @@ public final class CallerOwnedResourceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac CallerOwnedResourceDemo.java
 java CallerOwnedResourceDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 borrowed.closed=false
@@ -449,35 +449,35 @@ wrong.data=Z
 wrong.reuse=already closed
 ```
 
-### 7.1. Đọc kết quả theo trách nhiệm sở hữu
+### 7.1. Reading the output by ownership responsibility
 
-- `borrowed.closed=false`: sau khi phương thức borrowed và wrapper có close shield chạy xong, stream của caller **chưa đóng**.
-- `borrowed.data=AB`: ghi trực tiếp và ghi qua `OutputStreamWriter` đều có dữ liệu.
-- `after.reuse=ABC`: caller ghi tiếp được chữ C, chứng minh quyền sử dụng stream chưa bị phương thức con chấm dứt.
-- `caller.closeCalls=1`: caller tự quyết định thời điểm đóng; trong test này chỉ một lần đóng xảy ra.
-- `failure=write failed` và `failure.closed=false`: khi thao tác mượn stream ném lỗi, phương thức **truyền lỗi ra nhưng không đóng stream của caller**.
-- `owned.closed=true` và `owned.closeCalls=1`: cách viết đúng khi hàm thực sự đã nhận quyền sở hữu.
-- `wrong.closed=true`: đóng `OutputStreamWriter` không có close shield làm đóng luôn stream borrowed.
-- `wrong.reuse=already closed`: test double từ chối dùng lại sau lần đóng ngoài ý muốn. Message này là **hành vi do `TrackingOutputStream` tự định nghĩa**, không phải thông báo bắt buộc cho mọi implementation `OutputStream`.
+- `borrowed.closed=false`: after the borrowed method and close-shielded wrapper finish, the caller's stream is **not closed**.
+- `borrowed.data=AB`: both direct writes and writes via `OutputStreamWriter` produced data.
+- `after.reuse=ABC`: the caller successfully wrote C afterward, proving stream usage rights were not terminated by the helper method.
+- `caller.closeCalls=1`: the caller decides when to close; in this test only one close occurred.
+- `failure=write failed` and `failure.closed=false`: when the stream-borrowing operation throws an error, the method **propagates the error without closing the caller's stream**.
+- `owned.closed=true` and `owned.closeCalls=1`: proper behavior when the function actually received ownership.
+- `wrong.closed=true`: closing `OutputStreamWriter` without a close shield also closed the borrowed stream.
+- `wrong.reuse=already closed`: the test double rejects reuse after accidental closure. This message is **behavior defined by `TrackingOutputStream` itself**, not a required message for every `OutputStream` implementation.
 
-Điểm quan trọng là bộ minh họa xác nhận **cả đường thành công và đường thất bại**, không chỉ nhìn thấy đúng chuỗi dữ liệu.
+The crucial point is that the demo suite verifies **both the success path and the failure path**, rather than just seeing the right data string.
 
-## 8. Kiểm thử hợp đồng ownership trong dự án
+## 8. Testing ownership contracts in projects
 
-### 8.1. Những kiểm tra nên có
+### 8.1. Checks to include
 
-| Tình huống | Nếu API nhận borrowed resource | Nếu API sở hữu resource |
+| Scenario | If API receives a borrowed resource | If API owns the resource |
 | --- | --- | --- |
-| Thành công | Resource vẫn mở; caller còn dùng được | Resource được đóng theo hợp đồng |
-| Phương thức ném lỗi | Không đóng resource của caller | Resource đã mở được cleanup, exception giữ đúng |
-| Có wrapper | Đóng wrapper **không đóng delegate** borrowed | Đóng wrapper và delegate nếu wrapper có quyền sở hữu delegate |
-| Bị gọi nhiều lần | Không biến resource của caller thành closed giữa các lần | Mỗi resource đã transfer được đóng đúng cách |
-| Có buffer | Flush theo hợp đồng, không tự quyết định đóng | Flush/close theo hợp đồng của resource |
-| Caller tự đóng sau cùng | Đúng một nơi có trách nhiệm chấm dứt sử dụng | Caller không cố dùng lại resource đã transfer |
+| Success | Resource remains open; caller can still use it | Resource is closed per contract |
+| Method throws error | Does not close caller's resource | Opened resources are cleaned up, exception preserved accurately |
+| With wrapper | Closing wrapper **does not close borrowed delegate** | Closes wrapper and delegate if wrapper owns delegate |
+| Called multiple times | Does not leave caller's resource closed between calls | Each transferred resource is closed properly |
+| With buffer | Flushes per contract, does not decide to close | Flushes/closes per resource contract |
+| Caller closes at the end | Exactly one place responsible for terminating use | Caller does not attempt to reuse transferred resource |
 
-Trong unit test, một đối tượng giả có `closeCalls`, `isClosed` và khả năng mô phỏng exception giúp chứng minh hành vi. Hãy kiểm tra cả việc **không đóng** khi nhận borrowed resource; thiếu assertion này là một lỗi phổ biến trong test chỉ quan tâm đến kết quả trả về.
+In unit tests, a mock object with `closeCalls`, `isClosed`, and exception-simulation capability helps prove behavior. Also assert **non-closure** when receiving borrowed resources; omitting this assertion is a common flaw in tests that only inspect return values.
 
-Ví dụ assertions minh họa:
+Illustrative assertions example:
 
 ```java
 TrackingOutputStream source = new TrackingOutputStream();
@@ -494,104 +494,104 @@ if (source.closeCalls() != 1) {
 }
 ```
 
-Đây là **đoạn minh họa trong phạm vi lớp `CallerOwnedResourceDemo`**, không phải một chương trình độc lập. Trong dự án có JUnit Jupiter, có thể dùng `assertEquals(0, source.closeCalls())`, `assertFalse(source.isClosed())`, `assertDoesNotThrow(...)`, sau đó kiểm tra caller tự đóng. Cần test thêm **đường lỗi của borrowed resource**, vì mã dọn dẹp trong `catch`/`finally` rất dễ vô tình xâm phạm ownership.
+This is an **illustrative snippet within the scope of class `CallerOwnedResourceDemo`**, not a standalone program. In projects with JUnit Jupiter, you can use `assertEquals(0, source.closeCalls())`, `assertFalse(source.isClosed())`, `assertDoesNotThrow(...)`, and then verify caller-side closing. You should also test **the failure path of borrowed resources**, because cleanup code in `catch`/`finally` easily violates ownership by accident.
 
-### 8.2. Với stream thật, chỉ assert những gì API đảm bảo
+### 8.2. With real streams, assert only what the API guarantees
 
-Đừng sử dụng `ByteArrayOutputStream` thuần túy để chứng minh tài nguyên **chưa bị đóng**: `close()` của lớp này không ảnh hưởng đến việc gọi phương thức tiếp theo theo hợp đồng lớp. Một bài test chỉ thử ghi tiếp vào `ByteArrayOutputStream` có thể không phát hiện việc đã có lời gọi `close()` ngoài ý muốn.
+Do not use plain `ByteArrayOutputStream` to prove a resource **was not closed**: by class contract, its `close()` does not affect subsequent method calls. A test that merely tries writing again to `ByteArrayOutputStream` may fail to detect an unintended `close()` call.
 
-Hãy dùng test double chủ động ghi nhận `close()`, hoặc kiểm tra trạng thái đã được API thật công bố. Khi kiểm thử tích hợp với file, socket hoặc connection, tránh phụ thuộc file người dùng, thời điểm tùy ý và chi tiết triển khai không được hợp đồng đảm bảo.
+Use a test double that actively records `close()`, or verify states published by the real API. When integration testing with files, sockets, or connections, avoid depending on user files, arbitrary timing, or implementation details not guaranteed by the contract.
 
-### 8.3. Đừng “để thử cho chắc” bằng cách đóng lần hai
+### 8.3. Do not close a second time "just to be sure"
 
-`AutoCloseable.close()` không bắt buộc mọi implementation đều idempotent. Để chứng minh bên gọi có quyền đóng, chỉ cần kiểm chứng resource vẫn mở và **bên gọi có thể thực hiện thao tác hợp lệ**, rồi đóng một lần theo hợp đồng. Việc gọi `close()` ở cả callee lẫn caller không phải cách xử lý an toàn mặc định.
+`AutoCloseable.close()` does not require every implementation to be idempotent. To prove the caller has closing rights, simply verify the resource is still open and **the caller can perform valid operations**, then close once per contract. Calling `close()` in both callee and caller is not a safe default practice.
 
-## 9. Các trường hợp đặc biệt cần quyết định rõ ownership
+## 9. Special cases needing clear ownership decisions
 
-### 9.1. Resource được dùng chung
+### 9.1. Shared resources
 
-Một kết nối, stream đầu vào chuẩn, logger, hoặc resource nằm trong pool có thể được nhiều thành phần sử dụng. Một phương thức tiện ích không nên tự gọi `close()` chỉ vì nó biết đối tượng triển khai `AutoCloseable`.
+A connection, standard input stream, logger, or pooled resource may be used by multiple components. A utility method should not automatically call `close()` merely because it knows the object implements `AutoCloseable`.
 
-Với kết nối do pool cung cấp, ý nghĩa của `close()` có thể là **trả kết nối về pool**, không phải đóng socket vật lý. Dù vậy, hành động này vẫn có thể làm tài nguyên **không còn được phép dùng từ tham chiếu của caller**. Phải theo hợp đồng sở hữu và thuê/trả của thư viện, không áp một quy tắc duy nhất cho mọi đối tượng.
+With pooled connections, `close()` may mean **returning the connection to the pool**, rather than closing the physical socket. Even so, that action can make the resource **no longer usable from the caller's reference**. Follow the library's ownership and lease/return contract instead of applying one uniform rule to all objects.
 
-### 9.2. Stream do framework cấp cho callback
+### 9.2. Streams supplied by a framework to callbacks
 
-Trong các callback web, job hoặc pipeline, framework có thể sở hữu request/response stream. Nếu một helper được truyền `OutputStream` của framework, helper thường nên xem nó là **borrowed** trừ khi framework yêu cầu ngược lại. Việc tự đóng stream có thể kết thúc response quá sớm, làm hỏng protocol framing hoặc cản trở thành phần khác ghi tiếp.
+In web callbacks, jobs, or pipelines, the framework may own the request/response stream. If a helper is passed a framework's `OutputStream`, the helper should normally treat it as **borrowed** unless the framework specifies otherwise. Closing the stream prematurely can terminate the response early, corrupt protocol framing, or prevent other components from writing further.
 
-Tương tự, đừng tự động đăng ký `System.in`, `System.out` hoặc `System.err` vào `try-with-resources` trong những helper được gọi giữa vòng đời chương trình.
+Similarly, never automatically register `System.in`, `System.out`, or `System.err` in `try-with-resources` inside helpers invoked mid-program lifecycle.
 
-### 9.3. Chuyển ownership là một phần thiết kế API
+### 9.3. Ownership transfer is part of API design
 
-Một API có thể quy định “sau khi gọi thành công, đối tượng này thuộc về thư viện”, nhưng cũng cần mô tả **tình huống thất bại**: nếu lời gọi ném exception trước khi nhận quyền sở hữu thì bên nào đóng? Nếu không quy định rõ, hai phía có thể cùng bỏ đóng (rò rỉ) hoặc cùng đóng (đóng lặp). Việc chuyển quyền sở hữu nên có một mốc và hậu quả dễ kiểm thử.
+An API may state "after a successful call, this object belongs to the library", yet must also describe **failure cases**: if the call throws an exception before accepting ownership, which side closes? Without clear rules, both sides might skip closing (leak) or both close (double close). Ownership transfer should have one clear milestone and testable consequences.
 
-### 9.4. `flush()` không thay `close()` và cũng không phải vô hại
+### 9.4. `flush()` does not replace `close()` and is not harmless either
 
-Đối với output stream, `flush()` thường đẩy dữ liệu đệm xuống tầng bên dưới, nhưng không nhất thiết đồng nghĩa dữ liệu đã bền vững trên đĩa. `close()` có thể thực hiện thêm cleanup và chấm dứt quyền sử dụng. Một phương thức borrowed có thể flush nếu hợp đồng cho phép, nhưng không nên gọi flush/close ở mọi nơi theo thói quen.
+For output streams, `flush()` typically pushes buffered data to lower layers, but does not necessarily mean data is durable on disk. `close()` may perform additional cleanup and terminate usage rights. A borrowed method may flush if the contract allows, but should not habitually call flush/close everywhere.
 
-Nếu wrapper có encoder hoặc formatter, `close()` của wrapper có thể hoàn tất trạng thái riêng của wrapper. Khi thiết kế close shield, cần **đóng wrapper đúng cách** và chỉ chặn đóng **delegate của caller**, không vô hiệu hóa mọi công việc kết thúc của lớp wrapper.
+If a wrapper has an encoder or formatter, the wrapper's `close()` may finalize the wrapper's internal state. When designing a close shield, **close the wrapper properly** and block closing only on the **caller's delegate**, without disabling all finishing work of the wrapper class.
 
-## 10. Lỗi phổ biến và cách sửa
+## 10. Common mistakes and fixes
 
-| Cách viết hoặc nhận định sai | Vấn đề | Cách đúng |
+| Wrong pattern or assumption | Problem | Right approach |
 | --- | --- | --- |
-| `try (OutputStream s = borrowed)` trong helper | Đăng ký borrowed để tự đóng | Chỉ dùng `try` với resource helper sở hữu |
-| `try (borrowed)` trên Java 9+ | Cũng đóng cùng object của caller | Không đưa borrowed vào resource specification |
-| `try (Writer w = new OutputStreamWriter(borrowed, UTF_8))` | `close()` của writer làm đóng stream nền | Dùng close shield hoặc API leave-open phù hợp |
-| `catch (IOException e) { borrowed.close(); throw e; }` | Lỗi không chuyển quyền sở hữu | Truyền lỗi và để caller xử lý resource |
-| `finally { borrowed.close(); }` | Đóng dù thành công hay thất bại | Chỉ đóng khi helper sở hữu/được transfer |
-| “Thêm `AutoCloseable` nghĩa là helper có quyền đóng” | Interface không biểu diễn ownership | Xác định contract riêng, rõ ràng |
-| “Đóng wrapper không bao giờ đóng delegate” | Nhiều wrapper có close cascading | Kiểm tra tài liệu `close()` của từng lớp |
-| “Đóng cùng stream hai lần luôn an toàn” | Không có bảo đảm idempotence chung | Một owner, một trách nhiệm đóng |
-| “Gọi `flush()` là tương đương `close()`” | Không giống nhau về lifecycle | Flush và close theo từng hợp đồng |
-| “Test ghi tiếp bằng `ByteArrayOutputStream` là đủ” | Lớp này có `close()` gần như không tác động | Test double theo dõi lời gọi close |
-| “Sau khi chuyển ownership, caller vẫn có quyền dùng lại” | Hợp đồng chuyển quyền đã thay đổi | Caller không dùng lại, trừ khi API cho phép |
+| `try (OutputStream s = borrowed)` in a helper | Registers borrowed resource for auto-close | Only use `try` on resources owned by the helper |
+| `try (borrowed)` on Java 9+ | Also closes the caller's same object | Do not put borrowed resources into resource specifications |
+| `try (Writer w = new OutputStreamWriter(borrowed, UTF_8))` | Writer's `close()` closes underlying stream | Use a close shield or appropriate leave-open API |
+| `catch (IOException e) { borrowed.close(); throw e; }` | Error does not transfer ownership | Propagate error and let caller handle the resource |
+| `finally { borrowed.close(); }` | Closes on both success and failure | Close only when helper owns/received transfer |
+| "Implementing `AutoCloseable` means helper has closing rights" | Interface does not express ownership | Define an explicit, separate contract |
+| "Closing a wrapper never closes the delegate" | Many wrappers cascade close | Check each class's `close()` documentation |
+| "Closing the same stream twice is always safe" | No universal idempotence guarantee | One owner, one closing responsibility |
+| "Calling `flush()` is equivalent to `close()`" | Different lifecycle meanings | Flush and close per individual contracts |
+| "Testing further writes on `ByteArrayOutputStream` is enough" | That class has a largely no-op `close()` | Use a test double tracking close calls |
+| "After transferring ownership, caller still has reuse rights" | Transfer contract changed ownership | Caller does not reuse, unless API allows |
 
-## 11. Bài tập và đáp án
+## 11. Exercises and answers
 
-**Câu 1.** Phương thức nhận `OutputStream out` của caller, caller cần tiếp tục ghi sau khi phương thức trả về. Có nên viết `try (out)` không?  
-**Đáp án:** Không. `try (out)` (Java 9+) gọi `out.close()` khi rời khối, trái hợp đồng borrowed.
+**Question 1.** A method receives the caller's `OutputStream out`, and the caller needs to keep writing after the method returns. Should you write `try (out)`?  
+**Answer:** No. `try (out)` (Java 9+) calls `out.close()` when exiting the block, violating the borrowed contract.
 
-**Câu 2.** Viết `try (OutputStream local = out)` có giải quyết được không?  
-**Đáp án:** Không. `local` và `out` cùng trỏ tới một object, nên đóng `local` vẫn đóng tài nguyên bên gọi.
+**Question 2.** Does writing `try (OutputStream local = out)` solve this?  
+**Answer:** No. `local` and `out` point to the exact same object, so closing `local` still closes the caller's resource.
 
-**Câu 3.** `OutputStreamWriter` đóng có thể ảnh hưởng tới underlying `OutputStream` không?  
-**Đáp án:** Có. Đóng writer thường đóng stream nền. Nếu muốn stream của caller vẫn mở, cần thiết kế wrapper hoặc API có hợp đồng leave-open.
+**Question 3.** Can closing `OutputStreamWriter` affect the underlying `OutputStream`?  
+**Answer:** Yes. Closing the writer typically closes the underlying stream. To keep the caller's stream open, design a wrapper or an API with a leave-open contract.
 
-**Câu 4.** Nếu helper tự gọi `Files.newOutputStream(path)`, ai chịu trách nhiệm đóng?  
-**Đáp án:** Helper, bởi nó đã tự mở và quản lý vòng đời resource đó, trừ khi chuyển ownership một cách tường minh sang thành phần khác.
+**Question 4.** If a helper calls `Files.newOutputStream(path)` itself, who is responsible for closing?  
+**Answer:** The helper, because it opened and manages that resource's lifecycle itself, unless ownership is explicitly transferred to another component.
 
-**Câu 5.** Vì sao nên kiểm thử helper borrowed cả khi `write()` ném `IOException`?  
-**Đáp án:** Vì `catch`/`finally` có thể chứa mã cleanup vô tình đóng tài nguyên của caller. Ngoại lệ không làm đổi hợp đồng ownership.
+**Question 5.** Why test a borrowed helper even when `write()` throws `IOException`?  
+**Answer:** Because `catch`/`finally` might contain cleanup code that accidentally closes the caller's resource. An exception does not alter the ownership contract.
 
-**Câu 6.** Non-closing wrapper luôn là cách giải quyết phù hợp cho mọi `AutoCloseable`?  
-**Đáp án:** Không. Cần hiểu tác dụng của `close()` trên wrapper và delegate; một số resource cần close để hoàn tất định dạng, transaction hoặc cleanup nội bộ. Chỉ chặn đóng delegate khi hợp đồng cho phép.
+**Question 6.** Is a non-closing wrapper always the right solution for every `AutoCloseable`?  
+**Answer:** No. You need to understand `close()`'s effect on both wrapper and delegate; some resources require close to finalize formatting, transactions, or internal cleanup. Only block closing the delegate when the contract allows.
 
-**Câu 7.** Nếu tài nguyên borrowed đã được một phần mã khác đóng, helper có đảm bảo vẫn dùng được không?  
-**Đáp án:** Không. Bảo đảm “helper không tự đóng” **không thay thế** việc caller và các thành phần khác phải quản lý vòng đời, đồng bộ sử dụng và tránh đóng khi còn tác vụ đang chạy.
+**Question 7.** If a borrowed resource was already closed by other code, does the helper guarantee it remains usable?  
+**Answer:** No. Guaranteeing "the helper will not close it" **does not replace** the caller's and other components' responsibility to manage lifecycles, synchronize usage, and avoid closing while tasks are still running.
 
-## 12. Checklist rà soát API
+## 12. API review checklist
 
-- [ ] Đã xác định rõ tài nguyên là borrowed, owned hay transferred.
-- [ ] Tên phương thức/tài liệu mô tả ai đóng tài nguyên và khi nào.
-- [ ] Bên không sở hữu **không** gọi `close()` trực tiếp, trong `catch` hoặc `finally`.
-- [ ] Không đưa borrowed resource vào `try-with-resources` dù bằng biến alias.
-- [ ] Đã kiểm tra cascade của `close()` qua mọi wrapper được tạo.
-- [ ] Nếu cần close shield, đã quyết định rõ chính sách flush và trách nhiệm đóng delegate.
-- [ ] Đã test đường thành công: caller vẫn dùng được borrowed resource.
-- [ ] Đã test đường lỗi: borrowed resource vẫn chưa bị helper đóng.
-- [ ] Đã test trường hợp transfer ownership: resource được cleanup đúng.
-- [ ] Đã tránh test giả tạo trên API có `close()` không quan sát được.
-- [ ] Đã ghi rõ hành vi với stream chia sẻ/framework/connection pool.
-- [ ] Không đóng lặp hoặc làm mất exception phục vụ chẩn đoán.
+- [ ] Clearly identified whether each resource is borrowed, owned, or transferred.
+- [ ] Method names/docs state who closes the resource and when.
+- [ ] Non-owners **never** call `close()` directly, in `catch`, or in `finally`.
+- [ ] Borrowed resources are never placed in `try-with-resources`, even via alias variables.
+- [ ] Checked `close()` cascading through all constructed wrappers.
+- [ ] If a close shield is needed, flush policy and delegate-closing responsibility are clearly decided.
+- [ ] Tested the success path: caller can still use the borrowed resource.
+- [ ] Tested the failure path: borrowed resource remains unclosed by the helper.
+- [ ] Tested ownership-transfer cases: resource is properly cleaned up.
+- [ ] Avoided misleading tests on APIs with unobservable `close()` behavior.
+- [ ] Documented behavior for shared/framework/connection-pool streams.
+- [ ] No duplicate closing or loss of diagnostic exceptions.
 
-## 13. Kết luận và tài liệu chính thức
+## 13. Conclusion and official documentation
 
-**Ghi nhớ:** `AutoCloseable` và `try-with-resources` là công cụ quản lý vòng đời tài nguyên, **không phải giấy phép để bất kỳ phương thức nào cũng đóng mọi tài nguyên nó nhận**. Hãy đóng resource mà mình sở hữu; chỉ đóng resource của caller khi **hợp đồng chuyển quyền sở hữu** nói rõ điều đó. Kiểm tra toàn bộ chuỗi wrapper vì `close()` của wrapper có thể đóng delegate, và kiểm thử **cả trường hợp thành công và thất bại** để bảo đảm helper không vô tình làm tài nguyên bên gọi hết hiệu lực.
+**Remember:** `AutoCloseable` and `try-with-resources` are tools for managing resource lifecycles, **not a license for any method to close every resource it receives**. Close resources you own; close a caller's resource only when an **ownership-transfer contract** explicitly says so. Check the entire wrapper chain because a wrapper's `close()` can close its delegate, and test **both success and failure cases** to ensure helpers never accidentally invalidate caller-owned resources.
 
-Nguồn chuẩn vẫn được sử dụng:
+Standard sources still in use:
 
-- [Java Language Specification 17, `14.20.3 — `try`-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): quy tắc tự đóng tài nguyên và thời điểm đóng.
-- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng đóng, exception và đặc điểm không bảo đảm idempotence.
-- [Java SE 17 API — `FilterOutputStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterOutputStream.html): `close()` mặc định flush và đóng stream bên dưới.
-- [Java SE 17 API — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStreamWriter.html): wrapper chuyển ký tự thành byte; thao tác đóng có thể ảnh hưởng underlying stream.
-- [Java SE 17 API — `InputStream.transferTo(OutputStream)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html#transferTo(java.io.OutputStream)): phương thức copy và quy tắc không tự đóng các stream sử dụng.
+- [Java Language Specification 17, §14.20.3 — `try`-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): rules for automatic resource closing and timing.
+- [Java SE 17 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): close contract, exceptions, and lack of idempotence guarantee.
+- [Java SE 17 API — `FilterOutputStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterOutputStream.html): default `close()` flushes and closes the underlying stream.
+- [Java SE 17 API — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/OutputStreamWriter.html): wrapper converting characters to bytes; closing can affect the underlying stream.
+- [Java SE 17 API — `InputStream.transferTo(OutputStream)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html#transferTo(java.io.OutputStream)): copy method and rule that it does not close the streams it uses.

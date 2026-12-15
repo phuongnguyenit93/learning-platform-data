@@ -1,12 +1,12 @@
-# Hủy task bằng Future.cancel và giới hạn của interruption
+# Cancelling Tasks with Future.cancel and the Limits of Interruption
 
-`Future.cancel()` cho phép yêu cầu hủy một tác vụ đã được gửi tới executor. Khi gọi `cancel(true)`, Future có thể interrupt thread đang thực thi tác vụ nếu tác vụ đã bắt đầu. Tuy nhiên, interruption là cơ chế hợp tác: nó gửi tín hiệu để mã đang chạy có cơ hội dừng, không cưỡng bức kết thúc thread hay hoàn tác những thay đổi đã thực hiện.
+`Future.cancel()` lets you request cancellation of a task already submitted to an executor. Calling `cancel(true)` allows the `Future` to interrupt the thread executing the task if the task has already started. However, interruption is a cooperative mechanism: it sends a signal giving running code the opportunity to stop, rather than forcibly killing the thread or rolling back changes already made.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần phân biệt trạng thái hủy của `Future` với việc mã tác vụ đã thực sự kết thúc. `Future` có thể báo đã hủy trong khi tác vụ vẫn đang chạy nếu tác vụ không phản hồi interruption. Điều này đặc biệt quan trọng với tác vụ CPU-bound, lời gọi I/O không hỗ trợ interruption và các tác vụ có bước giải phóng tài nguyên.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), you must distinguish the cancelled state of a `Future` from whether the task code has actually finished running. A `Future` can report itself cancelled while the task continues executing if the task does not respond to interruption. This is especially important for CPU-bound tasks, I/O calls that do not support interruption, and tasks with resource cleanup steps.
 
-## Future là handle để theo dõi và yêu cầu hủy task
+## Future Is a Handle to Track and Request Task Cancellation
 
-Khi gửi một tác vụ bằng `ExecutorService.submit()`, chương trình nhận lại một `Future`. Đối tượng này cho phép kiểm tra trạng thái, lấy kết quả và yêu cầu hủy:
+When submitting a task via `ExecutorService.submit()`, the program receives a `Future`. This object allows checking status, retrieving the result, and requesting cancellation:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -19,29 +19,29 @@ try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
         return "completed";
     });
 
-    // Có thể kiểm tra trạng thái hoặc yêu cầu hủy qua future.
+    // Can check status or request cancellation via future.
     boolean cancelled = future.cancel(true);
 }
 ```
 
-`Future` là handle của tác vụ được submit, không phải thread thực thi. Với executor, thread thực hiện công việc có thể do executor quản lý và không cần được gọi trực tiếp từ mã gửi tác vụ. Khi cần hủy, hãy dùng `Future.cancel()` hoặc cơ chế quản lý task tương ứng thay vì tìm thread bên trong executor.
+`Future` is a handle to the submitted task, not the executing thread itself. With an executor, the thread performing the work is managed by the executor and should not be manipulated directly by the submitting code. When cancellation is needed, use `Future.cancel()` or the appropriate task-management mechanism rather than hunting down threads inside the executor.
 
-## cancel(true) và cancel(false) khác nhau thế nào?
+## How Do cancel(true) and cancel(false) Differ?
 
-Phương thức có chữ ký `cancel(boolean mayInterruptIfRunning)`. Tham số quyết định có cho phép interrupt thread thực thi tác vụ đang chạy hay không:
+The method has the signature `cancel(boolean mayInterruptIfRunning)`. The parameter decides whether interrupting the thread executing a running task is permitted:
 
-| Lệnh | Tác vụ chưa bắt đầu | Tác vụ đang chạy |
+| Call | Task not yet started | Task currently running |
 | --- | --- | --- |
-| `cancel(true)` | Ngăn tác vụ bắt đầu nếu việc hủy thành công | Yêu cầu interrupt thread đang chạy tác vụ |
-| `cancel(false)` | Ngăn tác vụ bắt đầu nếu việc hủy thành công | Đánh dấu Future đã hủy nhưng không yêu cầu interrupt; mã tác vụ có thể tiếp tục chạy |
+| `cancel(true)` | Prevents task from starting if cancellation succeeds | Requests interrupting the thread running the task |
+| `cancel(false)` | Prevents task from starting if cancellation succeeds | Marks the `Future` cancelled without requesting interruption; task code may keep running |
 
-Nếu tác vụ đã hoàn tất hoặc đã bị hủy, lần gọi tiếp theo thường trả về `false`. Nếu hủy thành công, `cancel()` trả về `true` và Future chuyển sang trạng thái cancelled. Với tác vụ đang chạy, `cancel(true)` chỉ yêu cầu interrupt; kết quả cuối cùng phụ thuộc vào cách mã tác vụ và API mà nó gọi phản hồi tín hiệu đó.
+If the task has already completed or already been cancelled, subsequent calls normally return `false`. If cancellation succeeds, `cancel()` returns `true` and the `Future` transitions to the cancelled state. For a running task, `cancel(true)` only requests an interrupt; the final outcome depends on how the task code and the APIs it calls respond to that signal.
 
-Một điểm dễ nhầm: `future.isDone()` trả về `true` khi tác vụ hoàn tất bình thường, hoàn tất do lỗi hoặc đã bị hủy. Vì vậy, `isDone()` cùng với `isCancelled()` mô tả trạng thái của Future; chúng không chứng minh mã tác vụ đã chạy xong phần cleanup.
+One easy misconception: `future.isDone()` returns `true` when the task finishes normally, finishes with an error, or has been cancelled. Thus, `isDone()` together with `isCancelled()` describe the state of the `Future`; they do not prove the task code has finished running its cleanup.
 
-## Ví dụ hủy một tác vụ đang chạy
+## Example of Cancelling a Running Task
 
-Ví dụ sau dùng `CountDownLatch` để biết tác vụ đã bắt đầu trước khi gửi yêu cầu hủy. Tác vụ kiểm tra interrupt status trong vòng lặp và xử lý `InterruptedException` khi đang ngủ:
+The following example uses a `CountDownLatch` to ensure the task has started before sending the cancel request. The task checks the interrupt status in a loop and handles `InterruptedException` while sleeping:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -63,7 +63,7 @@ public class CancellationExample {
                         Thread.sleep(100);
                     }
                 } catch (InterruptedException e) {
-                    // Khôi phục trạng thái vì InterruptedException đã xóa cờ.
+                    // Restore status because InterruptedException cleared the flag.
                     Thread.currentThread().interrupt();
                 } finally {
                     releaseResources();
@@ -83,42 +83,42 @@ public class CancellationExample {
     }
 
     private static void doOneUnitOfWork() {
-        // Thực hiện một phần công việc hữu hạn.
+        // Perform a bounded unit of work.
     }
 
     private static void releaseResources() {
-        // Đóng hoặc giải phóng tài nguyên do task sở hữu.
+        // Close or release resources owned by the task.
     }
 }
 ```
 
-`cancel(true)` yêu cầu interrupt thread thực thi tác vụ. Nếu thread đang ở `Thread.sleep()`, thao tác này ném `InterruptedException`; khối `finally` vẫn chạy để giải phóng tài nguyên. Nếu interrupt đến trước khi tác vụ vào `sleep()`, vòng lặp cũng kiểm tra cờ interrupt và dừng.
+`cancel(true)` requests interrupting the thread executing the task. If the thread is inside `Thread.sleep()`, that operation throws `InterruptedException`; the `finally` block still executes to release resources. If the interrupt arrives before the task enters `sleep()`, the loop also sees the interrupt flag and stops.
 
-`future.get()` ném `CancellationException` vì Future đã chuyển sang trạng thái cancelled. Exception này không phải bằng chứng rằng cleanup đã hoàn tất tại đúng thời điểm `get()` ném lỗi. Trong ví dụ, `ExecutorService.close()` được gọi khi rời try-with-resources; nó thực hiện shutdown có trật tự và chờ các tác vụ đang chạy kết thúc. Vì tác vụ phản hồi interruption, nó có thể kết thúc và giải phóng tài nguyên.
+`future.get()` throws `CancellationException` because the `Future` transitioned to the cancelled state. This exception is not proof that cleanup has already finished at the exact instant `get()` throws. In the example, `ExecutorService.close()` is called upon exiting `try-with-resources`; it performs an orderly shutdown and waits for running tasks to finish. Because the task responds to interruption, it can terminate and release resources.
 
-Các hàm `doOneUnitOfWork()` và `releaseResources()` đại diện cho logic của ứng dụng. Trong mã thực tế, cleanup nên nằm trong `finally` hoặc dùng try-with-resources cho các tài nguyên có hỗ trợ `AutoCloseable`.
+`doOneUnitOfWork()` and `releaseResources()` represent application logic. In real code, cleanup should live in `finally` or use `try-with-resources` for resources supporting `AutoCloseable`.
 
-## Interruption là tín hiệu hợp tác, không phải lệnh kill
+## Interruption Is a Cooperative Signal, Not a Kill Command
 
-`Thread.interrupt()` thay đổi trạng thái interrupt của thread hoặc đánh thức thread khỏi một số thao tác blocking có thể bị interrupt. Nó không buộc JVM dừng thread ngay lập tức. Mã đang chạy cần kiểm tra tín hiệu hoặc gọi API có hỗ trợ interruption để có thể phản hồi.
+`Thread.interrupt()` sets the thread's interrupt status or wakes the thread from certain interruptible blocking operations. It does not force the JVM to terminate the thread immediately. Running code must check the signal or call APIs that support interruption in order to respond.
 
-Hành vi thường gặp trong Java:
+Typical behavior in Java:
 
-- Nếu thread đang ngủ trong `Thread.sleep()`, chờ bằng `Object.wait()` hoặc `Thread.join()`, interrupt làm thao tác ném `InterruptedException` và xóa interrupt status.
-- Nếu thread không nằm trong một thao tác blocking có hành vi ném exception như trên, interrupt status thường được đặt thành `true`.
-- Các API interruptible khác có quy tắc riêng. Ví dụ, thao tác trên interruptible channel có thể đóng channel và ném `ClosedByInterruptException`.
-- Một đoạn code tính toán hoặc thư viện không kiểm tra/không phản hồi interruption có thể tiếp tục chạy.
+- If a thread is sleeping in `Thread.sleep()`, or waiting via `Object.wait()` or `Thread.join()`, an interrupt causes the operation to throw `InterruptedException` and clears the interrupt status.
+- If a thread is not inside a blocking operation with that exception behavior, the interrupt status is normally set to `true`.
+- Other interruptible APIs follow their own rules. For example, operations on an interruptible channel may close the channel and throw `ClosedByInterruptException`.
+- Computational code or a library that neither checks nor responds to interruption may keep running.
 
-Do đó, `cancel(true)` có thể rất hiệu quả với tác vụ dùng `sleep`, `wait`, `join`, các API interruptible hoặc vòng lặp có kiểm tra cờ. Nó không đảm bảo dừng ngay một lời gọi native, một thư viện bỏ qua interruption hoặc một vòng lặp CPU vô hạn không kiểm tra trạng thái.
+Therefore, `cancel(true)` can be very effective for tasks using `sleep`, `wait`, `join`, interruptible APIs, or loops checking the flag. It does not guarantee immediately stopping a native call, a library that ignores interrupts, or an infinite CPU loop that never checks status.
 
-## Kiểm tra interrupt status đúng cách
+## Checking the Interrupt Status Correctly
 
-Java cung cấp hai cách kiểm tra thường gặp:
+Java provides two common inspection methods:
 
-- `Thread.currentThread().isInterrupted()` đọc trạng thái interrupt của thread hiện tại nhưng không xóa cờ.
-- `Thread.interrupted()` là phương thức static đọc trạng thái interrupt của thread hiện tại và đồng thời xóa cờ.
+- `Thread.currentThread().isInterrupted()` reads the current thread's interrupt status without clearing the flag.
+- `Thread.interrupted()` is a static method that reads the current thread's interrupt status and clears the flag at the same time.
 
-Trong vòng lặp xử lý tác vụ, `isInterrupted()` thường phù hợp hơn khi chỉ cần kiểm tra có nên dừng hay không:
+In a task-processing loop, `isInterrupted()` is usually better when you only need to check whether to stop:
 
 ```java
 while (!Thread.currentThread().isInterrupted()) {
@@ -126,9 +126,9 @@ while (!Thread.currentThread().isInterrupted()) {
 }
 ```
 
-Không gọi `Thread.interrupted()` chỉ để kiểm tra nếu chương trình cần giữ nguyên tín hiệu cho lớp gọi. Vì phương thức này xóa cờ, việc gọi nó có thể khiến đoạn mã phía sau không còn nhìn thấy yêu cầu hủy.
+Do not call `Thread.interrupted()` just to inspect status if the program needs to preserve the signal for outer layers. Because it clears the flag, calling it can prevent subsequent code from seeing the cancellation request.
 
-Nếu thao tác blocking ném `InterruptedException`, cờ interrupt thường đã được xóa. Nếu phương thức hiện tại có thể truyền `InterruptedException` lên, hãy khai báo `throws InterruptedException` và để tầng gọi quyết định. Nếu không thể truyền exception, thường cần khôi phục trạng thái rồi kết thúc hoặc chuyển sang đường xử lý hủy:
+If a blocking operation throws `InterruptedException`, the interrupt flag has typically been cleared. If the current method can propagate `InterruptedException`, declare `throws InterruptedException` and let the caller decide. If it cannot propagate the exception, you normally need to restore the status and then exit or transition to a cancellation path:
 
 ```java
 try {
@@ -139,11 +139,11 @@ try {
 }
 ```
 
-Không nên bắt `InterruptedException` rồi bỏ qua và tiếp tục như thể không có yêu cầu hủy. Cách đó làm mất tín hiệu và có thể khiến `Future.cancel(true)` không đạt mục tiêu.
+Do not catch `InterruptedException`, ignore it, and continue as if no cancellation was requested. Doing so loses the signal and can prevent `Future.cancel(true)` from achieving its purpose.
 
-## Tác vụ CPU-bound phải tự kiểm tra tín hiệu
+## CPU-Bound Tasks Must Check the Signal Themselves
 
-Một vòng lặp tính toán không gọi API blocking có thể không nhận `InterruptedException`. Nó cần chủ động kiểm tra interrupt status tại những điểm an toàn:
+A computation loop that never calls blocking APIs will not receive `InterruptedException`. It must proactively check the interrupt status at safe points:
 
 ```java
 static void calculate() {
@@ -153,82 +153,82 @@ static void calculate() {
 }
 ```
 
-`calculateOneBatch()` nên là phần công việc hữu hạn để chương trình có cơ hội kiểm tra lại cờ giữa các batch. Nếu một batch kéo dài nhiều phút và không thể ngắt, cancellation vẫn có thể bị trì hoãn trong toàn bộ thời gian đó.
+`calculateOneBatch()` should be a bounded chunk of work so the program gets a chance to recheck the flag between batches. If a single batch runs uninterruptibly for several minutes, cancellation can still be delayed for that entire duration.
 
-Không cần kiểm tra interrupt ở từng phép toán nhỏ nếu điều đó làm mã phức tạp hoặc tốn chi phí không cần thiết. Hãy chọn điểm kiểm tra phù hợp với yêu cầu về độ trễ hủy và tính nhất quán của dữ liệu.
+You do not need to check the interrupt flag on every tiny operation if doing so complicates code or adds unnecessary overhead. Choose checkpoints matching your cancellation latency and data consistency requirements.
 
-## Giới hạn khi tác vụ đang chờ I/O hoặc gọi thư viện bên ngoài
+## Limits When Tasks Wait on I/O or External Libraries
 
-Không phải mọi API I/O đều phản hồi interruption theo cùng một cách. Một số API blocking có hỗ trợ interrupt; một số lời gọi native hoặc thư viện bên thứ ba có thể tiếp tục chặn thread cho đến khi thao tác hoàn tất hoặc timeout. Khi đó, `cancel(true)` không đảm bảo giải phóng thread ngay.
+Not all I/O APIs respond to interruption in the same way. Some blocking APIs support interrupts; certain native calls or third-party libraries may keep blocking the thread until the operation completes or times out. In such cases, `cancel(true)` does not guarantee freeing the thread immediately.
 
-Với I/O và tài nguyên bên ngoài, nên kết hợp nhiều cơ chế:
+For I/O and external resources, combine multiple mechanisms:
 
-- Đặt connect timeout, read timeout hoặc deadline cho request.
-- Dùng API có hỗ trợ interruption/cancellation nếu thư viện cung cấp.
-- Đóng socket, channel hoặc tài nguyên do task sở hữu khi cần hủy, theo đúng hợp đồng của API.
-- Dùng cancellation token hoặc cờ dừng riêng nếu thư viện nghiệp vụ cần một cơ chế hợp tác ngoài interrupt.
-- Thiết kế retry và cleanup sao cho không lặp lại side effect khi tác vụ đã thực hiện một phần công việc.
+- Configure connect timeouts, read timeouts, or request deadlines.
+- Use APIs supporting interruption/cancellation when the library provides them.
+- Close task-owned sockets, channels, or resources when cancellation is needed, in accordance with the API contract.
+- Use a separate cancellation token or stop flag if business libraries require cooperative cancellation beyond interrupts.
+- Design retries and cleanup so partial side effects are not repeated after a task has done part of its work.
 
-Interrupt không tự động đóng mọi tài nguyên, rollback transaction hoặc hủy một yêu cầu đã gửi tới hệ thống từ xa. Ứng dụng phải định nghĩa rõ tác động của việc dừng giữa chừng.
+Interrupts do not automatically close every resource, roll back transactions, or cancel a request already sent to a remote system. The application must explicitly define the effects of stopping mid-flight.
 
-Interrupt cũng không tự động hủy các thread con mà task đã tự tạo. Nếu một task khởi chạy thêm công việc bất đồng bộ hoặc gửi yêu cầu tới dịch vụ từ xa, ứng dụng phải quản lý và truyền yêu cầu hủy tới các công việc đó theo API tương ứng.
+Interrupts also do not automatically cancel child threads spawned by the task itself. If a task launches additional asynchronous work or sends requests to remote services, the application must manage and propagate cancellation to that work via the appropriate APIs.
 
-## Hủy Future khác với interrupt thread đang chờ Future.get()
+## Cancelling a Future Differs from Interrupting a Thread Waiting on Future.get()
 
-Có hai thread và hai trạng thái khác nhau trong tình huống này:
+There are two distinct threads and two distinct states in this scenario:
 
-1. Thread A gửi task và nhận `Future`.
-2. Thread A gọi `future.get()` để chờ kết quả.
-3. Thread B đang thực thi task.
+1. Thread A submits a task and receives a `Future`.
+2. Thread A calls `future.get()` to wait for the result.
+3. Thread B is executing the task.
 
-Nếu Thread A bị interrupt trong lúc `get()` đang chờ, `get()` ném `InterruptedException`. Điều này chỉ báo rằng thread đang chờ bị interrupt; nó không tự động gọi `future.cancel()` và không có nghĩa Thread B đã dừng.
+If Thread A is interrupted while `get()` is waiting, `get()` throws `InterruptedException`. This only indicates that the waiting thread was interrupted; it does not automatically call `future.cancel()` and does not mean Thread B has stopped.
 
-Muốn hủy task, phải gọi `future.cancel(true)` hoặc một cơ chế hủy task tương ứng. Ví dụ xử lý interruption ở thread gọi:
+To cancel the task, you must call `future.cancel(true)` or an equivalent task-cancellation mechanism. Example of handling interruption on the calling thread:
 
 ```java
 try {
     return future.get();
 } catch (InterruptedException e) {
-    future.cancel(true); // Chủ động yêu cầu hủy task.
+    future.cancel(true); // Actively request task cancellation.
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Thread chờ bị interrupt", e);
+    throw new IllegalStateException("Waiting thread was interrupted", e);
 }
 ```
 
-Ví dụ trên chọn chính sách hủy task khi thread chờ bị interrupt. Ứng dụng có thể chọn chính sách khác, nhưng phải thể hiện rõ trong mã. Khôi phục interrupt status giúp tầng gọi cao hơn vẫn nhận biết thread đã bị interrupt.
+The example chooses a policy of cancelling the task when the waiting thread is interrupted. An application can choose a different policy, but it must be explicit in code. Restoring the interrupt status ensures higher-level callers still know the thread was interrupted.
 
-Ngoài `InterruptedException`, `Future.get()` có thể ném `ExecutionException` nếu task kết thúc do lỗi, hoặc `CancellationException` nếu Future đã bị hủy. Ba trường hợp này có ý nghĩa khác nhau và không nên gộp thành một lỗi chung mà không phân biệt.
+Besides `InterruptedException`, `Future.get()` can throw `ExecutionException` if the task fails with an error, or `CancellationException` if the `Future` was cancelled. These three cases mean different things and should not be collapsed into a single generic failure without distinguishing them.
 
-## cancel(false) có thể để task tiếp tục chạy
+## cancel(false) May Let the Task Keep Running
 
-`cancel(false)` không gửi interrupt tới thread đang thực thi task. Nếu task chưa bắt đầu, Future có thể được hủy trước khi executor chạy nó. Nếu task đã bắt đầu, Future chuyển sang trạng thái cancelled nhưng mã đang chạy có thể tiếp tục đến khi tự kết thúc.
+`cancel(false)` does not send an interrupt to the thread executing the task. If the task has not started yet, the `Future` can be cancelled before the executor runs it. If the task has already started, the `Future` transitions to the cancelled state, yet running code may continue until it finishes on its own.
 
-Điều này có nghĩa:
+This implies:
 
-- `future.isCancelled()` có thể là `true` trong khi task vẫn đang thực hiện side effect.
-- `future.get()` sẽ ném `CancellationException`, không trả kết quả cuối của task.
-- Executor vẫn phải chờ task thực sự kết thúc trước khi hoàn tất shutdown có trật tự.
+- `future.isCancelled()` can be `true` while the task is still performing side effects.
+- `future.get()` will throw `CancellationException` instead of returning the task's final result.
+- The executor must still wait for the task to actually finish before completing an orderly shutdown.
 
-Chỉ chọn `cancel(false)` khi không cần interrupt task đang chạy và chấp nhận rằng công việc có thể tiếp tục. Nếu mục tiêu là yêu cầu tác vụ đang chạy dừng sớm, `cancel(true)` thường phù hợp hơn, với điều kiện task có thiết kế phản hồi interruption.
+Only choose `cancel(false)` when you do not need to interrupt a running task and accept that the work may proceed. If the goal is to ask a running task to stop early, `cancel(true)` is usually more appropriate, provided the task is designed to respond to interruption.
 
-## Shutdown executor không cưỡng bức kết thúc task
+## Executor Shutdown Does Not Forcibly Terminate Tasks
 
-`ExecutorService` có hai thao tác shutdown chính:
+`ExecutorService` has two primary shutdown operations:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| `shutdown()` | Ngừng nhận task mới, cho phép task đã submit tiếp tục hoàn tất |
-| `shutdownNow()` | Cố gắng dừng task đang chạy bằng cách interrupt thread thực thi và trả về danh sách task chưa bắt đầu; không bảo đảm task đang chạy sẽ kết thúc |
+| `shutdown()` | Stops accepting new tasks; lets submitted tasks continue to completion |
+| `shutdownNow()` | Attempts to stop running tasks by interrupting their executing threads and returns a list of tasks that have not started; does not guarantee running tasks will terminate |
 
-`shutdownNow()` cũng dựa vào khả năng phản hồi interruption của task. Nếu task bỏ qua interrupt, executor có thể không kết thúc ngay. Nếu cần đợi executor chấm dứt, dùng `awaitTermination()` với thời hạn phù hợp và xử lý trường hợp hết thời gian chờ.
+`shutdownNow()` likewise relies on tasks responding to interruption. If a task ignores interrupts, the executor may not terminate immediately. When you need to wait for executor termination, use `awaitTermination()` with an appropriate timeout and handle timeout expiration.
 
-Trong Java 21, `ExecutorService` hỗ trợ `AutoCloseable`, nên có thể dùng try-with-resources. Khi đóng, executor thực hiện shutdown có trật tự và chờ các task đã submit kết thúc. Nếu task không phản hồi interruption hoặc không bao giờ kết thúc, việc đóng executor vẫn có thể chờ lâu. Try-with-resources quản lý vòng đời executor; nó không biến cancellation thành cơ chế kill.
+In Java 21, `ExecutorService` supports `AutoCloseable`, allowing `try-with-resources`. When closed, the executor performs an orderly shutdown and waits for submitted tasks to finish. If a task ignores interruption or never finishes, closing the executor can still wait for a long time. `try-with-resources` manages the executor lifecycle; it does not turn cancellation into a kill switch.
 
-## Áp dụng với virtual thread
+## Applying with Virtual Threads
 
-Virtual thread vẫn tuân theo mô hình interruption. Nếu `Future` đại diện cho tác vụ chạy trên virtual thread, `cancel(true)` yêu cầu interrupt virtual thread thực thi tác vụ đó. Với thao tác blocking được JDK hỗ trợ, virtual thread thường có thể được đánh thức và unmount khỏi carrier; mã tác vụ vẫn phải xử lý exception, dừng công việc và cleanup.
+Virtual threads follow the same interruption model. If a `Future` represents a task running on a virtual thread, `cancel(true)` requests interrupting that virtual thread. For JDK-supported blocking operations, the virtual thread can typically be awakened and unmounted from its carrier; task code must still handle the exception, stop work, and clean up.
 
-Ví dụ dùng executor tạo virtual thread cho từng task:
+Example using an executor that creates a virtual thread per task:
 
 ```java
 import java.util.concurrent.Executors;
@@ -245,23 +245,23 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
         }
     });
 
-    // Khi không còn cần kết quả:
+    // When the result is no longer needed:
     future.cancel(true);
 }
 ```
 
-`callRemoteService()` ở đây đại diện cho một API có thể ném `InterruptedException`; trong ứng dụng thật cần dùng client và timeout phù hợp. Việc chạy trên virtual thread không thay đổi bản chất hợp tác của interruption và không làm cho mọi thư viện I/O tự động có khả năng hủy.
-Trong ví dụ này, `return "cancelled"` chỉ là đường thoát của mã tác vụ; sau khi `cancel(true)` thành công, bên gọi vẫn nhận `CancellationException` từ Future thay vì đọc được chuỗi đó.
+`callRemoteService()` here represents an API capable of throwing `InterruptedException`; real applications should use an appropriate client and timeouts. Running on a virtual thread does not alter the cooperative nature of interruption and does not automatically make every I/O library cancellable.
+In this example, `return "cancelled"` is merely the exit path of the task code; once `cancel(true)` succeeds, the caller still receives `CancellationException` from the `Future` rather than reading that string.
 
-## Quy trình thiết kế cancellation đáng tin cậy
+## Workflow for Designing Reliable Cancellation
 
-1. **Giữ Future của task.** Dùng handle này để lấy kết quả, kiểm tra trạng thái và yêu cầu hủy.
-2. **Chọn chính sách interrupt.** Dùng `cancel(true)` khi muốn yêu cầu task đang chạy phản hồi; chỉ dùng `cancel(false)` khi chấp nhận task có thể tiếp tục.
-3. **Thiết kế task hợp tác.** Kiểm tra `isInterrupted()` trong vòng lặp CPU-bound và dùng API blocking có hỗ trợ interruption hoặc timeout.
-4. **Không nuốt InterruptedException.** Truyền exception lên nếu có thể; nếu không, khôi phục interrupt status và kết thúc hoặc chuyển sang đường hủy rõ ràng.
-5. **Giải phóng tài nguyên.** Đặt cleanup trong `finally` hoặc try-with-resources; xác định cách xử lý side effect đã thực hiện một phần.
-6. **Phân biệt trạng thái Future với kết thúc thực tế.** `isCancelled()` và `isDone()` không thay thế việc chờ task/executor hoàn tất cleanup.
-7. **Quản lý executor có thời hạn.** Chọn `shutdown()` hay `shutdownNow()` theo chính sách và dùng `awaitTermination()` nếu cần xác nhận executor đã kết thúc.
-8. **Kiểm thử các tình huống hủy.** Kiểm tra task chưa chạy, đang blocking, đang tính toán, đang I/O và đang cleanup; xác nhận thời gian phản hồi cùng trạng thái tài nguyên.
+1. **Keep the task's Future.** Use this handle to retrieve results, inspect state, and request cancellation.
+2. **Choose the interrupt policy.** Use `cancel(true)` when you want to ask a running task to respond; only use `cancel(false)` when you accept that the task may continue.
+3. **Design cooperative tasks.** Check `isInterrupted()` in CPU-bound loops and use blocking APIs that support interruption or timeouts.
+4. **Never swallow InterruptedException.** Propagate the exception if possible; otherwise, restore the interrupt status and exit or follow an explicit cancellation path.
+5. **Release resources.** Place cleanup in `finally` or `try-with-resources`; define how partially completed side effects are handled.
+6. **Distinguish Future status from actual termination.** `isCancelled()` and `isDone()` do not replace waiting for the task/executor to complete cleanup.
+7. **Manage executor bounds.** Choose `shutdown()` or `shutdownNow()` according to policy and use `awaitTermination()` when you need to confirm the executor terminated.
+8. **Test cancellation scenarios.** Verify unstarted, blocking, computing, I/O, and cleanup states; confirm response time alongside resource state.
 
-`Future.cancel()` thay đổi trạng thái của Future và, với `cancel(true)`, gửi tín hiệu interrupt tới thread thực thi task đang chạy. Việc task có thực sự dừng hay không phụ thuộc vào khả năng hợp tác của mã và các API nó sử dụng. Thiết kế cancellation tốt cần có điểm kiểm tra, timeout, xử lý interruption và cleanup rõ ràng thay vì dựa vào việc thread sẽ tự kết thúc ngay lập tức.
+`Future.cancel()` changes the state of the `Future` and, with `cancel(true)`, sends an interrupt signal to the thread executing a running task. Whether the task actually stops depends on the cooperativeness of its code and the APIs it invokes. Good cancellation design requires checkpoints, timeouts, interrupt handling, and explicit cleanup rather than relying on threads terminating instantly.

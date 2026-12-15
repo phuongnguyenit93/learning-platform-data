@@ -1,25 +1,25 @@
-# Phân biệt tham số `Charset` với tên bộ mã dạng `String` trong Java I/O
+# Distinguishing the `Charset` Parameter from a `String` Encoding Name in Java I/O
 
-*Chủ đề cha: Charset trong I/O (Java 10). Bài học giải thích đúng vai trò của đối tượng `java.nio.charset.Charset` so với chuỗi tên bộ mã `String` khi làm việc với `Reader`, `Writer`, `Files` và chuyển đổi `String` ↔ byte. Chỉ trình bày API và nguyên tắc còn được sử dụng trong Java hiện đại; các chương trình hoàn chỉnh chạy trên JDK 17 trở lên.*
+*Parent topic: Charsets in I/O (Java 10). This lesson explains the exact role of a `java.nio.charset.Charset` object versus a `String` encoding name when working with `Reader`, `Writer`, `Files`, and `String` ↔ byte conversions. Only APIs and principles still used in modern Java are covered; complete programs run on JDK 17 and above.*
 
-## 1. Tư duy cốt lõi: tên bộ mã không phải đối tượng Charset
+## 1. Core Mental Model: An Encoding Name Is Not a Charset Object
 
-Khi đọc hoặc ghi **văn bản dưới dạng byte**, Java cần biết bộ mã (charset) để chuyển đổi:
+When reading or writing **text as bytes**, Java needs to know the character encoding (charset) to convert:
 
 ```text
-bytes -- CharsetDecoder --> các đơn vị char Java
-các đơn vị char Java -- CharsetEncoder --> bytes
+bytes -- CharsetDecoder --> Java char units
+Java char units -- CharsetEncoder --> bytes
 ```
 
-Có hai hình thức thường gặp để **chỉ định** bộ mã cho API:
+There are two common ways to **specify** a charset to an API:
 
-1. **Đối tượng `Charset`**, ví dụ `StandardCharsets.UTF_8` hoặc kết quả `Charset.forName("UTF-8")`. Đây là một đối tượng thể hiện một bộ mã mà JVM hỗ trợ, được truyền trực tiếp vào API nhận tham số `Charset`.
-2. **Tên bộ mã dạng `String`**, ví dụ `"UTF-8"` hoặc `"ISO-8859-1"`. Đây chỉ là văn bản đặt tên bộ mã. Một số constructor/phương thức Java chấp nhận tên đó và sẽ tự tra cứu charset tương ứng; một số API khác **chỉ chấp nhận `Charset`**.
+1. **A `Charset` object**, such as `StandardCharsets.UTF_8` or the result of `Charset.forName("UTF-8")`. This is an object representing an encoding supported by the JVM, passed directly to APIs taking a `Charset` parameter.
+2. **An encoding name as a `String`**, such as `"UTF-8"` or `"ISO-8859-1"`. This is merely text naming an encoding. Some Java constructors/methods accept that name and look up the corresponding charset internally; other APIs **only accept `Charset`**.
 
-Đặt cạnh nhau:
+Side by side:
 
 ```java
-// Cùng yêu cầu giải mã theo UTF-8 nhưng khác kiểu tham số:
+// Both request UTF-8 decoding, yet differ in parameter type:
 var reader1 = new java.io.InputStreamReader(
         input, java.nio.charset.StandardCharsets.UTF_8); // Charset
 
@@ -27,59 +27,59 @@ var reader2 = new java.io.InputStreamReader(
         input, "UTF-8");                                  // String charsetName
 ```
 
-Đây là **đoạn minh họa** với `input` là `InputStream` đã có. Không được tự tạo cả hai Reader trên cùng một input đang được đọc rồi đọc đan xen: bộ đệm và vị trí nguồn có thể làm dữ liệu bị đọc sai. Mỗi lời gọi trên thể hiện **một cách lựa chọn riêng**.
+This is an **illustrative snippet** with an existing `input` `InputStream`. Never create both Readers on the same active input stream and interleave reads: buffering and stream position will corrupt reads. Each call above demonstrates **an independent option**.
 
-Sự khác biệt chính nằm ở **kiểu tham số, bước phân giải tên và loại ngoại lệ cần xử lý**, chứ không phải ở việc hai tên `UTF-8` có “bảng mã khác nhau”. Khi hai cách cùng chọn đúng UTF-8, quá trình decode tuân theo cùng bộ mã.
+The main difference lies in **parameter type, name-resolution step, and exception types to handle**, not that the two `"UTF-8"` forms use "different character tables". When both resolve to UTF-8, decoding follows the exact same encoding.
 
-**Khuyến nghị:** Với charset được cố định trong mã nguồn, ưu tiên `StandardCharsets.UTF_8` hoặc hằng `StandardCharsets` phù hợp. Với tên lấy từ cấu hình, chuyển tên thành `Charset` qua `Charset.forName(...)` tại một ranh giới rõ ràng, kiểm tra lỗi cấu hình, rồi truyền đối tượng `Charset` cho các API I/O.
+**Recommendation:** For charsets hardcoded in source, prefer `StandardCharsets.UTF_8` or the appropriate `StandardCharsets` constant. For names coming from configuration, resolve the name into a `Charset` via `Charset.forName(...)` at a clear boundary, handle configuration errors, and pass the `Charset` object to I/O APIs.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Charset` object với `String` chứa tên mã hóa, tránh gán và truyền nhầm kiểu.
-2. Biết những API I/O nào nhận `Charset`, những API nào còn hỗ trợ overload nhận tên `String`, và lúc nào không có overload `String`.
-3. Dùng `StandardCharsets` khi charset cố định, `Charset.forName` khi tên charset được cung cấp động.
-4. Hiểu tên **canonical**, **alias**, việc không phân biệt chữ hoa/thường và cách kiểm tra charset có được hỗ trợ.
-5. Phân biệt `UnsupportedEncodingException` (checked ở một số overload `String`) với `UnsupportedCharsetException` và `IllegalCharsetNameException` (unchecked khi phân giải `Charset`).
-6. Viết code đọc/ghi UTF-8 đúng ở hai ranh giới byte ↔ ký tự, xử lý file bằng `Files.newBufferedReader`/`newBufferedWriter`.
-7. Nhận diện lỗi chọn sai charset gây mojibake, lỗi dữ liệu byte không hợp lệ và giới hạn của việc kiểm tra tên bộ mã.
-8. Không suy luận số byte từ `String.length()` hoặc `Reader.transferTo`; kiểm thử cả văn bản có dấu và emoji.
-9. Tránh phụ thuộc vào charset mặc định của môi trường khi giao thức/định dạng đã chỉ rõ mã hóa.
+1. Distinguish a `Charset` object from a `String` containing an encoding name, avoiding type mismatches when assigning or passing arguments.
+2. Know which I/O APIs accept `Charset`, which still support `String`-name overloads, and when no `String` overload exists.
+3. Use `StandardCharsets` for fixed charsets and `Charset.forName` when the charset name is dynamically supplied.
+4. Understand **canonical** names, **aliases**, case-insensitivity, and how to check charset support.
+5. Distinguish `UnsupportedEncodingException` (checked on certain `String` overloads) from `UnsupportedCharsetException` and `IllegalCharsetNameException` (unchecked when resolving `Charset`).
+6. Write proper UTF-8 read/write code at both byte ↔ character boundaries, handling files via `Files.newBufferedReader`/`newBufferedWriter`.
+7. Identify wrong-charset selection causing mojibake, invalid byte data errors, and the limits of charset-name validation.
+8. Avoid inferring byte counts from `String.length()` or `Reader.transferTo`; test with accented text and emojis.
+9. Avoid relying on the environment's default charset when a protocol/format specifies the encoding explicitly.
 
-## 3. Các kiểu và giá trị liên quan
+## 3. Related Types and Values
 
-| Biểu thức | Kiểu Java | Vai trò |
+| Expression | Java Type | Role |
 | --- | --- | --- |
-| `"UTF-8"` | `String` | Tên bộ mã, chưa phải đối tượng charset |
-| `StandardCharsets.UTF_8` | `Charset` | Đối tượng UTF-8 chuẩn được Java SE cung cấp |
-| `Charset.forName("UTF-8")` | `Charset` | Phân giải tên được cung cấp thành đối tượng Charset |
-| `Charset.defaultCharset()` | `Charset` | Charset mặc định của JVM cho các API sử dụng mặc định |
-| `charset.name()` | `String` | Tên canonical của đối tượng Charset |
-| `charset.aliases()` | `Set<String>` | Các tên thay thế được implementation hỗ trợ |
-| `Charset.isSupported(name)` | `boolean` | Kiểm tra tên hợp lệ có charset được hỗ trợ không |
-| `String.getBytes(charset)` | `byte[]` | Mã hóa nội dung chuỗi ra byte |
-| `new String(bytes, charset)` | `String` | Giải mã các byte thành chuỗi |
+| `"UTF-8"` | `String` | Encoding name, not a charset object yet |
+| `StandardCharsets.UTF_8` | `Charset` | Standard UTF-8 object provided by Java SE |
+| `Charset.forName("UTF-8")` | `Charset` | Resolves a supplied name into a Charset object |
+| `Charset.defaultCharset()` | `Charset` | JVM's default charset for APIs using the default |
+| `charset.name()` | `String` | Canonical name of the Charset object |
+| `charset.aliases()` | `Set<String>` | Alternative names supported by the implementation |
+| `Charset.isSupported(name)` | `boolean` | Checks whether a valid name has a supported charset |
+| `String.getBytes(charset)` | `byte[]` | Encodes string content into bytes |
+| `new String(bytes, charset)` | `String` | Decodes bytes into a string |
 
-`Charset` thuộc package `java.nio.charset`. `StandardCharsets` là lớp chứa các đối tượng `Charset` được định nghĩa sẵn; **không** phải danh sách tên `String`. Ví dụ:
+`Charset` belongs to `java.nio.charset`. `StandardCharsets` is a class containing predefined `Charset` objects; it is **not** a list of `String` names. Example:
 
 ```java
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
-Charset chosen = StandardCharsets.UTF_8;      // Hợp lệ
+Charset chosen = StandardCharsets.UTF_8;      // Valid
 String name = chosen.name();                 // "UTF-8"
-Charset dynamic = Charset.forName(name);     // Hợp lệ
+Charset dynamic = Charset.forName(name);     // Valid
 
-// Charset invalid = "UTF-8";               // Không biên dịch
-// String invalidName = StandardCharsets.UTF_8; // Không biên dịch
+// Charset invalid = "UTF-8";               // Does not compile
+// String invalidName = StandardCharsets.UTF_8; // Does not compile
 ```
 
-Các đoạn trên là ví dụ khai báo trong phạm vi lớp/phương thức thích hợp, không cần tạo cả một chương trình riêng để hiểu kiểu. **`Charset` là đối tượng đại diện bộ mã**, còn `String` là chuỗi tên phải được giải quyết thành bộ mã tương ứng ở nơi API cần nó.
+These are illustrative declarations inside a suitable class/method scope; no standalone program is needed just to see the types. **`Charset` is an object representing an encoding**, whereas `String` is a name string that must be resolved to the corresponding encoding where an API expects it.
 
-### 3.1. Đối tượng Charset không tự encode/decode khi vừa được tạo
+### 3.1. A Charset Object Does Not Encode/Decode Upon Creation
 
-`Charset.forName("UTF-8")` chỉ tìm một đối tượng bộ mã được hỗ trợ. Nó **không** đọc file, không giải mã byte và không tự sửa chuỗi lỗi. Quá trình chuyển byte ↔ ký tự diễn ra khi bạn gọi một API mã hóa/giải mã, ví dụ:
+`Charset.forName("UTF-8")` merely looks up a supported encoding object. It **does not** read files, decode bytes, or fix corrupted strings. Byte ↔ character conversion occurs when you invoke an encode/decode API, for example:
 
 ```java
 var charset = java.nio.charset.Charset.forName("UTF-8");
@@ -87,22 +87,22 @@ var bytes = "Java".getBytes(charset);
 var decoded = new String(bytes, charset);
 ```
 
-Từ việc `charset` hợp lệ **không thể suy ra** dữ liệu byte nguồn thực sự được mã hóa UTF-8. Đầu vào và đích phải có hợp đồng định dạng riêng.
+A valid `charset` **never implies** that source byte data was actually encoded in UTF-8. Input and destination must have their own format contracts.
 
-## 4. Những bộ mã chuẩn: `StandardCharsets`
+## 4. Standard Encodings: `StandardCharsets`
 
-Java SE yêu cầu hỗ trợ một số bộ mã thông dụng; lớp `StandardCharsets` cung cấp các hằng đối tượng:
+Java SE guarantees support for several common encodings; the `StandardCharsets` class provides constant objects:
 
-| Hằng | Bộ mã | Ghi chú |
+| Constant | Encoding | Notes |
 | --- | --- | --- |
-| `StandardCharsets.UTF_8` | UTF-8 | Thông dụng cho văn bản hiện đại |
-| `StandardCharsets.US_ASCII` | US-ASCII | Phù hợp dữ liệu giới hạn đúng ASCII |
-| `StandardCharsets.ISO_8859_1` | ISO-8859-1 | Chỉ khi hợp đồng nguồn/đích yêu cầu |
-| `StandardCharsets.UTF_16` | UTF-16 | Có quy tắc byte order/BOM riêng |
-| `StandardCharsets.UTF_16LE` | UTF-16 little-endian | Hợp đồng không giống UTF-16 tổng quát |
-| `StandardCharsets.UTF_16BE` | UTF-16 big-endian | Hợp đồng không giống UTF-16 tổng quát |
+| `StandardCharsets.UTF_8` | UTF-8 | Standard choice for modern text |
+| `StandardCharsets.US_ASCII` | US-ASCII | Suitable for strictly ASCII data |
+| `StandardCharsets.ISO_8859_1` | ISO-8859-1 | Only when required by source/target contract |
+| `StandardCharsets.UTF_16` | UTF-16 | Has specific byte-order/BOM rules |
+| `StandardCharsets.UTF_16LE` | UTF-16 little-endian | Contract differs from general UTF-16 |
+| `StandardCharsets.UTF_16BE` | UTF-16 big-endian | Contract differs from general UTF-16 |
 
-Ví dụ khuyến nghị:
+Recommended example:
 
 ```java
 var bytes = text.getBytes(
@@ -111,31 +111,31 @@ var restored = new String(
         bytes, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đây là đoạn minh họa với biến `text` đã có. Hằng `StandardCharsets.UTF_8` không cần phân tích tên ở thời điểm chạy và không đòi caller tự bảo vệ khỏi lỗi “charset UTF-8 không được JVM hỗ trợ”, vì UTF-8 là charset chuẩn bắt buộc của Java SE.
+This snippet assumes an existing `text` variable. `StandardCharsets.UTF_8` avoids runtime name parsing and frees callers from guarding against "UTF-8 not supported by JVM", since UTF-8 is a mandatory standard charset in Java SE.
 
-**Không chọn UTF-8 chỉ vì đó là mặc định tiện lợi nếu định dạng nguồn quy định khác.** Với file ISO-8859-1 thực sự, phải giải mã theo ISO-8859-1; sau khi đã có ký tự Java đúng, có thể chọn UTF-8 ở phía ghi để chuyển mã.
+**Do not choose UTF-8 merely because it is convenient if the source format mandates another encoding.** For a genuine ISO-8859-1 file, decode as ISO-8859-1; once you have proper Java characters, you can choose UTF-8 on the write side to transcode.
 
-## 5. `Charset.forName(...)` dùng khi tên đến từ cấu hình
+## 5. `Charset.forName(...)` When the Name Comes from Configuration
 
-Một ứng dụng có thể nhận tên bộ mã từ một tệp cấu hình, tham số dòng lệnh hoặc metadata của giao thức. Khi đó tên ban đầu là `String`:
+An application may receive an encoding name from a config file, command-line argument, or protocol metadata. Initially that name is a `String`:
 
 ```java
-String charsetName = "UTF-8";            // Tên, chưa phân giải
+String charsetName = "UTF-8";            // Name, not yet resolved
 java.nio.charset.Charset charset =
         java.nio.charset.Charset.forName(charsetName);
 ```
 
-Cách này hữu ích vì:
+This approach helps because:
 
-- Bạn giải quyết tên **một lần** tại biên cấu hình thay vì truyền chuỗi đi qua nhiều lớp.
-- Các lớp xử lý dữ liệu dùng kiểu `Charset` rõ ràng và không phải tự quản lý tên bộ mã.
-- Bạn có nơi tập trung để trả thông báo khi tên sai hoặc JVM không hỗ trợ.
-- Sau khi đã chọn đối tượng Charset, cùng đối tượng có thể được truyền cho Reader, Writer và API chuyển đổi String ↔ byte.
+- You resolve the name **once** at the configuration boundary instead of passing raw strings across many layers.
+- Data-processing classes use a clear `Charset` type and do not manage encoding names themselves.
+- You have a single place to report errors if the name is malformed or unsupported by the JVM.
+- Once resolved, the same `Charset` object can be passed to Readers, Writers, and String ↔ byte conversion APIs.
 
-Ví dụ helper hiện đại:
+Modern helper example:
 
 ```java
-// Đoạn minh họa bên trong một lớp:
+// Illustrative snippet inside a class:
 static java.nio.charset.Charset resolveCharset(String requestedName) {
     java.util.Objects.requireNonNull(
             requestedName, "requestedName");
@@ -150,44 +150,44 @@ static java.nio.charset.Charset resolveCharset(String requestedName) {
 }
 ```
 
-`resolveCharset` không tự mở Reader/Writer. Nó chỉ chuyển một tên thành `Charset` hoặc báo lỗi rõ ở tầng cấu hình. Khi xử lý đầu vào từ người dùng/remote, cân nhắc **allowlist** charset mà hệ thống thật sự chấp nhận; việc JVM có hỗ trợ một charset không có nghĩa protocol hay format cho phép mọi charset.
+`resolveCharset` does not open any Reader/Writer itself. It merely converts a name to a `Charset` or reports a clear error at the config layer. When accepting user/remote input, consider an **allowlist** of charsets the system genuinely supports; just because the JVM supports an encoding does not mean your protocol or format permits all charsets.
 
-### 5.1. Tên canonical, alias và chữ hoa/chữ thường
+### 5.1. Canonical Names, Aliases, and Case Sensitivity
 
-Java cho phép tên charset ở dạng canonical hoặc alias. Việc so sánh tên khi tra cứu **không phân biệt chữ hoa/thường**:
+Java accepts charset names in either canonical or alias form. Name lookup is **case-insensitive**:
 
 ```java
 var charset = java.nio.charset.Charset.forName("uTf-8");
 System.out.println(charset.name()); // UTF-8
 ```
 
-`"uTf-8"` và `"UTF-8"` đều nhận diện cùng charset chuẩn. `charset.name()` trả tên canonical; `charset.aliases()` trả các alias được hỗ trợ. Các alias có thể phụ thuộc vào implementation/nhà cung cấp charset; **không nên xây hợp đồng ứng dụng dựa vào một alias không được bảo đảm**.
+`"uTf-8"` and `"UTF-8"` resolve to the same standard charset. `charset.name()` returns the canonical name; `charset.aliases()` returns supported aliases. Aliases can depend on the implementation/charset provider; **do not build application contracts around unguaranteed aliases**.
 
-Nếu cần kiểm tra hai giá trị charset có cùng ý nghĩa, dùng `charset.equals(StandardCharsets.UTF_8)` thay vì dựa vào `==` hoặc so sánh văn bản đầu vào có cùng kiểu chữ. Và không cố suy luận rằng việc so sánh chuỗi `"utf-8".equals("UTF-8")` sẽ tự bỏ qua khác biệt chữ hoa: đó chỉ là hai `String`.
+To check whether two charset values mean the same encoding, use `charset.equals(StandardCharsets.UTF_8)` instead of `==` or comparing input strings for matching casing. Nor should you assume `"utf-8".equals("UTF-8")` ignores case: those are plain `String` comparisons.
 
-### 5.2. `Charset.isSupported` không giải mã dữ liệu
+### 5.2. `Charset.isSupported` Does Not Decode Data
 
 ```java
 var ok = java.nio.charset.Charset.isSupported("UTF-8");
 ```
 
-`ok` bằng `true` với Java SE. Tuy nhiên:
+`ok` is `true` in Java SE. However:
 
-- `isSupported(name)` cho biết JVM có charset tương ứng hay không.
-- Nó **không** bảo đảm bytes đang có được mã hóa theo charset đó hoặc bytes không bị hỏng.
-- Với **tên sai cú pháp**, `isSupported` có thể ném `IllegalCharsetNameException` thay vì chỉ trả `false`. Không thay toàn bộ validation bằng `if (!Charset.isSupported(name))` mà bỏ qua ngoại lệ.
-- Nếu định dùng charset đó ngay, `Charset.forName(name)` trực tiếp tại một điểm có xử lý lỗi thường rõ hơn việc kiểm tra trước rồi lại tra cứu.
+- `isSupported(name)` indicates whether the JVM supports a charset under that name.
+- It **does not** guarantee existing bytes were encoded in that charset or are uncorrupted.
+- For **syntactically invalid names**, `isSupported` can throw `IllegalCharsetNameException` instead of returning `false`. Do not replace full validation with `if (!Charset.isSupported(name))` while ignoring exceptions.
+- If you intend to use the charset immediately, calling `Charset.forName(name)` directly in one error-handled place is clearer than checking first and looking up again.
 
-### 5.3. Không tự tiện dùng fallback khi tên bị lỗi
+### 5.3. Do Not Silently Fall Back on Invalid Names
 
-Khi cấu hình nói dữ liệu là `"ISO-8859-1"` nhưng thực tế tên không được hỗ trợ hoặc gõ sai, âm thầm dùng UTF-8 có thể làm hỏng dữ liệu. Hãy quyết định theo hợp đồng: báo lỗi cấu hình, dừng nhập, hoặc dùng fallback **nếu định dạng thật sự quy định** một fallback. Phần xử lý “tên không tồn tại” khác với việc gặp byte không hợp lệ trong quá trình giải mã.
+If configuration states data is `"ISO-8859-1"` yet the name is unsupported or misspelled, silently falling back to UTF-8 can corrupt data. Decide per contract: fail configuration, reject input, or apply a fallback **only if the format explicitly specifies one**. Handling "non-existent name" is distinct from encountering invalid bytes during decoding.
 
-## 6. Hai nhóm overload và ngoại lệ: khác biệt quan trọng
+## 6. Two Overload Groups and Exceptions: Key Differences
 
-Một số API cung cấp cả hai cách chỉ định charset:
+Some APIs offer both ways to specify a charset:
 
 ```java
-// Chữ ký của các constructor/method, chỉ để đọc API:
+// Constructor/method signatures for API reference only:
 InputStreamReader(InputStream in, String charsetName)
         throws UnsupportedEncodingException;
 
@@ -199,30 +199,30 @@ OutputStreamWriter(OutputStream out, String charsetName)
 OutputStreamWriter(OutputStream out, Charset charset);
 ```
 
-**Overload nhận `String charsetName` vẫn là API được hỗ trợ trong Java hiện đại**, không phải cú pháp đã bị xóa. Nhưng khi bạn biết charset hoặc đã phân giải nó, overload nhận đối tượng `Charset` giúp thiết kế an toàn kiểu và thường đơn giản hơn về checked exception.
+**Overloads taking `String charsetName` remain supported APIs in modern Java**, not removed syntax. However, once you know the charset or have resolved it, overloads taking a `Charset` object give type safety and usually simpler checked-exception handling.
 
-| Cách gọi | Khi tên/bộ mã hợp lệ | Khi charset không tồn tại | Exception cần lưu ý |
+| Call | When Name/Encoding Is Valid | When Charset Does Not Exist | Exception to Note |
 | --- | --- | --- | --- |
-| `new InputStreamReader(in, "UTF-8")` | Tạo Reader | Có thể thất bại ngay khi xây dựng | `UnsupportedEncodingException` (checked) |
-| `new InputStreamReader(in, StandardCharsets.UTF_8)` | Tạo Reader | UTF-8 luôn được hỗ trợ theo Java SE | Không có `UnsupportedEncodingException` do tên |
-| `new OutputStreamWriter(out, "UTF-8")` | Tạo Writer | Tên không được hỗ trợ | `UnsupportedEncodingException` (checked) |
-| `new OutputStreamWriter(out, charset)` | Tạo Writer | `charset` đã được chọn trước | Không có `UnsupportedEncodingException` do tên |
-| `Charset.forName(name)` | Trả đối tượng `Charset` | Tên hợp lệ nhưng không hỗ trợ | `UnsupportedCharsetException` (unchecked) |
-| `Charset.forName(illegalName)` | Không tạo Charset | Tên sai cú pháp | `IllegalCharsetNameException` (unchecked) |
+| `new InputStreamReader(in, "UTF-8")` | Creates Reader | Can fail right during construction | `UnsupportedEncodingException` (checked) |
+| `new InputStreamReader(in, StandardCharsets.UTF_8)` | Creates Reader | UTF-8 is always supported in Java SE | No `UnsupportedEncodingException` from name lookup |
+| `new OutputStreamWriter(out, "UTF-8")` | Creates Writer | Name unsupported | `UnsupportedEncodingException` (checked) |
+| `new OutputStreamWriter(out, charset)` | Creates Writer | `charset` already resolved | No `UnsupportedEncodingException` from name lookup |
+| `Charset.forName(name)` | Returns `Charset` object | Valid name syntax, yet unsupported | `UnsupportedCharsetException` (unchecked) |
+| `Charset.forName(illegalName)` | Does not create Charset | Invalid name syntax | `IllegalCharsetNameException` (unchecked) |
 
-**Lưu ý:** việc dùng tham số `Charset` không bảo đảm mọi hoạt động I/O sau đó sẽ thành công. Khi đọc/ghi dữ liệu thật, vẫn có thể có `IOException`, lỗi malformed/unmappable data hoặc lỗi đóng luồng. Khác biệt được nhấn mạnh ở đây là **phân giải tên và ngoại lệ từ lựa chọn bộ mã**.
+**Note:** using a `Charset` parameter does not guarantee all subsequent I/O operations succeed. During actual reading/writing, `IOException`, malformed/unmappable data errors, or close failures can still happen. The distinction emphasized here is **name resolution and exceptions arising from encoding selection**.
 
-### 6.1. Checked vs unchecked là khác biệt ở API
+### 6.1. Checked vs. Unchecked Is an API Difference
 
-`UnsupportedEncodingException` kế thừa `IOException`, là checked exception: code phải khai báo hoặc xử lý khi gọi overload `String` yêu cầu nó.
+`UnsupportedEncodingException` extends `IOException` and is a checked exception: code must declare or catch it when calling `String` overloads that require it.
 
-`UnsupportedCharsetException` và `IllegalCharsetNameException` là unchecked exception liên quan việc tra cứu `Charset`. Với `Charset.forName`, code có thể xử lý chúng tại **ranh giới cấu hình**, rồi mọi lớp xử lý I/O khác chỉ nhận `Charset` hợp lệ.
+`UnsupportedCharsetException` and `IllegalCharsetNameException` are unchecked exceptions related to `Charset` lookup. With `Charset.forName`, code can handle them at **the configuration boundary**, leaving all I/O-handling classes to accept a valid `Charset`.
 
-Đừng nói rằng “dùng Charset thì không còn exception” — điều đó không đúng. Ta chỉ chuyển việc nhận diện lỗi tên bộ mã sang một điểm có chủ đích, thay vì để mỗi lớp Reader/Writer tự xử lý tên chuỗi.
+Do not say "using Charset eliminates all exceptions"—that is false. We simply relocate encoding-name error handling to an intentional boundary rather than letting each Reader/Writer resolve string names itself.
 
-## 7. Chương trình Java 17+: cùng charset, hai dạng API
+## 7. Java 17+ Program: Same Charset, Two API Forms
 
-Tạo file **`CharsetVsNameDemo.java`**:
+Create file **`CharsetVsNameDemo.java`**:
 
 ```java
 import java.nio.charset.Charset;
@@ -230,7 +230,7 @@ import java.nio.charset.StandardCharsets;
 
 public class CharsetVsNameDemo {
     public static void main(String[] args) throws Exception {
-        // "Café 🌱" qua Unicode escape để mã nguồn có thể là ASCII.
+        // "Café 🌱" via Unicode escapes so the source file can remain ASCII.
         var text = "Caf\u00e9 \uD83C\uDF31";
 
         Charset expected = StandardCharsets.UTF_8;
@@ -251,14 +251,14 @@ public class CharsetVsNameDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CharsetVsNameDemo.java
 java CharsetVsNameDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 canonical=UTF-8
@@ -270,19 +270,19 @@ chars=7
 codePoints=6
 ```
 
-Giải thích:
+Explanation:
 
-- `fromName` là đối tượng `Charset` được phân giải từ `String "uTf-8"`; tên canonical trả về `UTF-8`.
-- `StandardCharsets.UTF_8` và kết quả `Charset.forName(...)` biểu diễn cùng bộ mã.
-- `new String(bytes, "UTF-8")` chọn overload nhận **tên dạng String**, hoạt động vì tên đúng và được hỗ trợ.
-- Trong Java, chuỗi `Café 🌱` có **7 đơn vị `char` UTF-16** và **6 Unicode code point**; dạng UTF-8 dùng **10 byte**.
-- `main` có `throws Exception` vì ví dụ gọi overload `new String(byte[], String charsetName)` có checked `UnsupportedEncodingException` trong chữ ký. Trong ứng dụng, có thể dùng `new String(bytes, StandardCharsets.UTF_8)` để tránh checked exception của **overload tên String**.
+- `fromName` is a `Charset` object resolved from `String "uTf-8"`; its canonical name is `UTF-8`.
+- `StandardCharsets.UTF_8` and the result of `Charset.forName(...)` represent the same encoding.
+- `new String(bytes, "UTF-8")` selects the overload taking a **`String` name**, working because the name is valid and supported.
+- In Java, the string `Café 🌱` has **7 UTF-16 `char` units** and **6 Unicode code points**; its UTF-8 form uses **10 bytes**.
+- `main` has `throws Exception` because the example calls `new String(byte[], String charsetName)`, which has checked `UnsupportedEncodingException` in its signature. In applications, you can use `new String(bytes, StandardCharsets.UTF_8)` to avoid the checked exception of **the String-name overload**.
 
-Không dựa vào việc console phải in chính ký tự emoji để kiểm tra: chương trình so sánh String và in các chỉ số ASCII, nên không phụ thuộc font/terminal encoding.
+Do not rely on the console printing the emoji glyph itself to verify: the program compares Strings and prints ASCII numbers, staying independent of terminal fonts/encodings.
 
-## 8. Chương trình Java 17+: lỗi khi tên bộ mã không hợp lệ
+## 8. Java 17+ Program: Errors When Encoding Name Is Invalid
 
-Tạo **`CharsetFailureDemo.java`**:
+Create **`CharsetFailureDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -322,7 +322,7 @@ public class CharsetFailureDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CharsetFailureDemo.java
@@ -337,18 +337,18 @@ object-lookup=UnsupportedCharsetException
 illegal-name=IllegalCharsetNameException
 ```
 
-Phân tích:
+Analysis:
 
-1. `"X-UNKNOWN-CHARSET"` có dạng tên hợp lệ nhưng không được hỗ trợ trong môi trường demo. Constructor nhận `String` của `InputStreamReader` báo `UnsupportedEncodingException`.
-2. Với cùng tên đó, `Charset.forName` báo `UnsupportedCharsetException`.
-3. `"BAD NAME!"` có khoảng trắng và dấu `!` không hợp lệ trong cú pháp tên Charset; `Charset.forName` báo `IllegalCharsetNameException`.
-4. Hai nhánh sau là ngoại lệ unchecked; nhánh đầu là checked. Không gộp chúng thành cùng loại exception hoặc bắt mọi `Exception` rồi coi như “mã hóa sai”.
+1. `"X-UNKNOWN-CHARSET"` is syntactically valid as a name yet unsupported in the demo environment. `InputStreamReader`'s `String` constructor throws `UnsupportedEncodingException`.
+2. For that same name, `Charset.forName` throws `UnsupportedCharsetException`.
+3. `"BAD NAME!"` has a space and `!`, which are illegal in Charset name syntax; `Charset.forName` throws `IllegalCharsetNameException`.
+4. The last two branches are unchecked exceptions; the first is checked. Do not lump them into the same exception type or catch every `Exception` and label it "wrong encoding".
 
-Chương trình minh họa hai **cách phân giải tên**, không cố giải mã dữ liệu byte nào vì input chỉ là mảng rỗng. Để kiểm tra bộ mã có thực sự dùng được cho dữ liệu hay không, cần bước đọc/ghi và kiểm thử byte/text thật.
+The program demonstrates two **name-resolution modes**, without attempting to decode any byte data since input is an empty array. To test whether an encoding actually works for data, real read/write and byte/text tests are needed.
 
-## 9. Chọn `Charset` ở nơi mở Reader/Writer, không tại `transferTo`
+## 9. Choose `Charset` When Opening Reader/Writer, Not at `transferTo`
 
-Với byte stream:
+With byte streams:
 
 ```java
 var charset = java.nio.charset.StandardCharsets.UTF_8;
@@ -361,24 +361,24 @@ try (var reader = new java.io.InputStreamReader(
 }
 ```
 
-Đây là **đoạn minh họa trong method** với `inputStream`, `outputStream` có sẵn. `Reader.transferTo(Writer)` (Java 10+) chỉ chuyển các đơn vị ký tự Java; **không có tham số charset**. Charset đã được đặt ở hai lớp bridge: `InputStreamReader` đọc bytes → chars và `OutputStreamWriter` ghi chars → bytes.
+This is an **illustrative snippet inside a method** with existing `inputStream`, `outputStream`. `Reader.transferTo(Writer)` (Java 10+) only transfers Java character units; it **has no charset parameter**. Charsets are already configured on the two bridge classes: `InputStreamReader` reads bytes → chars and `OutputStreamWriter` writes chars → bytes.
 
-So sánh:
+Compare:
 
 ```java
-// Tên bộ mã String, yêu cầu caller xử lý UnsupportedEncodingException:
+// String encoding name, requiring caller to handle UnsupportedEncodingException:
 new java.io.InputStreamReader(inputStream, "UTF-8");
 
-// Đối tượng Charset, không cần phân giải tên trong constructor:
+// Charset object, requiring no name resolution in the constructor:
 new java.io.InputStreamReader(
         inputStream, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Sự khác biệt không phải là `Reader.transferTo` với tham số String sẽ copy byte, còn Charset thì copy ký tự. **Cả hai tạo Reader làm việc với ký tự sau khi decode**. Nếu chọn cùng một bộ mã, nội dung ký tự đã giải mã tương ứng như nhau theo hợp đồng charset.
+The difference is not that `Reader.transferTo` with a String parameter copies bytes while Charset copies characters. **Both create a Reader operating on characters after decoding**. Given the same encoding, decoded character contents match per the charset contract.
 
-### 9.1. Ví dụ hoàn chỉnh: byte ↔ char ↔ byte
+### 9.1. Complete Example: byte ↔ char ↔ byte
 
-Tạo **`StreamCharsetDemo.java`**:
+Create **`StreamCharsetDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -416,7 +416,7 @@ public class StreamCharsetDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 StreamCharsetDemo.java
@@ -432,41 +432,41 @@ equalText=true
 equalBytes=true
 ```
 
-Ở ví dụ này, reader dùng hằng `StandardCharsets.UTF_8` còn writer dùng `Charset.forName("UTF-8")`. Hai cách cùng tạo đối tượng Charset mô tả UTF-8, nên nội dung text được giữ nguyên.
+In this example, reader uses `StandardCharsets.UTF_8` while writer uses `Charset.forName("UTF-8")`. Both produce `Charset` objects describing UTF-8, so text content is preserved.
 
-Lý do lấy `output.toByteArray()` **sau** khối try: Writer có bộ đệm/máy mã hóa; đóng/flush Writer giúp byte đầu ra được hoàn thành. `transferTo` không tự chịu trách nhiệm đóng Reader/Writer.
+Why read `output.toByteArray()` **after** the try block: Writer has buffers/encoders; closing/flushing Writer ensures output bytes are finalized. `transferTo` does not close Reader/Writer itself.
 
-**Số ký tự trả về là `7`, số byte UTF-8 là `10`**; charset không biến mỗi ký tự thành đúng một byte. Với các ký tự ngoài BMP, một Unicode code point có thể được biểu diễn bởi hai đơn vị `char` UTF-16.
+**The returned character count is `7`, while UTF-8 byte count is `10`**; a charset does not map every character to one byte. For characters outside the BMP, one Unicode code point can be represented by two UTF-16 `char` units.
 
-## 10. `Files.newBufferedReader`/`newBufferedWriter` nhận `Charset`, không nhận tên String
+## 10. `Files.newBufferedReader`/`newBufferedWriter` Accept `Charset`, Not String Names
 
-Đây là nguồn lỗi biên dịch rất thường gặp khi chuyển từ constructor `InputStreamReader` sang NIO. Các overload quan trọng:
+This is a very common compile error when switching from `InputStreamReader` constructors to NIO. Key overloads:
 
 ```java
-// Chữ ký đọc API, không phải chương trình độc lập:
+// API reference signatures, not a standalone program:
 Files.newBufferedReader(Path path, Charset cs);
 Files.newBufferedWriter(Path path, Charset cs, OpenOption... options);
 ```
 
-**Không có overload `Files.newBufferedReader(Path, String charsetName)`** hoặc `Files.newBufferedWriter(Path, String charsetName)` tương đương. Vì vậy:
+**There is no equivalent `Files.newBufferedReader(Path, String charsetName)`** or `Files.newBufferedWriter(Path, String charsetName)` overload. Therefore:
 
 ```java
-// Giả sử path là Path:
-// Files.newBufferedReader(path, "UTF-8"); // Lỗi biên dịch
+// Assuming path is a Path:
+// Files.newBufferedReader(path, "UTF-8"); // Compile error
 Files.newBufferedReader(path, java.nio.charset.StandardCharsets.UTF_8);
 
-// Với cấu hình dạng String:
+// With String configuration:
 var cs = java.nio.charset.Charset.forName("UTF-8");
-Files.newBufferedReader(path, cs); // Đúng
+Files.newBufferedReader(path, cs); // Correct
 ```
 
-Những dòng trên là ví dụ trong một phương thức có xử lý `IOException` và đóng Reader. Trong code thật, nên đặt Reader trong `try-with-resources` thay vì tạo rồi bỏ qua như đoạn minh họa.
+These lines are examples inside a method handling `IOException` and closing the Reader. In real code, put the Reader in `try-with-resources` rather than creating and discarding it as in the snippet.
 
-**Điểm cần biết:** `Files.newBufferedReader(path)` và `Files.newBufferedWriter(path)` không truyền `Charset` vẫn dùng **UTF-8 theo chính hợp đồng của Files API**. Do đó, một chương trình Java 17 dùng đúng hai overload này đã dùng UTF-8; không nên nói rằng chúng luôn theo charset mặc định nền tảng.
+**Key fact:** `Files.newBufferedReader(path)` and `Files.newBufferedWriter(path)` without a `Charset` parameter already use **UTF-8 per the Files API's own contract**. Thus, a Java 17 program calling those overloads already uses UTF-8; do not claim they always follow the platform default charset.
 
-### 10.1. Chương trình file đầy đủ
+### 10.1. Complete File Program
 
-Tạo **`FileCharsetDemo.java`**:
+Create **`FileCharsetDemo.java`**:
 
 ```java
 import java.nio.charset.Charset;
@@ -503,7 +503,7 @@ public class FileCharsetDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 FileCharsetDemo.java
@@ -517,36 +517,36 @@ fileChars=7
 fileEqual=true
 ```
 
-Ví dụ tạo thư mục/file tạm, copy nội dung văn bản UTF-8 qua Reader/Writer rồi xóa sau khi dùng. `Files.writeString`, `newBufferedReader`, `newBufferedWriter` và `readString` đều nhận đối tượng `Charset`.
+The example creates a temporary directory/files, copies UTF-8 text via Reader/Writer, and deletes them afterwards. `Files.writeString`, `newBufferedReader`, `newBufferedWriter`, and `readString` all accept a `Charset` object.
 
-Với file thực tế, hãy quyết định rõ có cho phép tạo mới, ghi đè hay thêm nội dung. `Files.newBufferedWriter` có các `OpenOption` để kiểm soát hành vi; điều này **khác** việc chọn bộ mã. Không vì tên charset đã đúng mà coi chính sách ghi đè file cũng đúng.
+With real files, explicitly decide whether creation, overwriting, or appending is allowed. `Files.newBufferedWriter` has `OpenOption` arguments to control write behavior; that is **distinct** from choosing an encoding. A valid charset name does not mean your file-overwrite policy is right.
 
-## 11. `String.getBytes` và `new String(byte[], ...)`: cũng có hai overload
+## 11. `String.getBytes` and `new String(byte[], ...)`: Also Have Two Overloads
 
-Hình thức truyền charset cho phép thực hiện chuyển byte ↔ ký tự ngay trong bộ nhớ:
+Both ways of passing charset let you convert bytes ↔ characters in memory:
 
 ```java
-// Đoạn minh họa:
+// Illustrative snippet:
 var text = "Caf\u00e9";
 
-// Charset object: không có checked UnsupportedEncodingException do tên.
+// Charset object: no checked UnsupportedEncodingException for name lookup.
 var bytes = text.getBytes(
         java.nio.charset.StandardCharsets.UTF_8);
 var decoded = new String(
         bytes, java.nio.charset.StandardCharsets.UTF_8);
 
-// String charset name: overload riêng, chữ ký có checked exception.
+// String charset name: separate overload, signature has checked exception.
 var bytes2 = text.getBytes("UTF-8");
 var decoded2 = new String(bytes2, "UTF-8");
 ```
 
-Hai dòng cuối cần nằm trong method khai báo `throws UnsupportedEncodingException`, hoặc trong khối xử lý thích hợp. Không nhầm `String.getBytes(Charset)` với `String.getBytes(String charsetName)` chỉ vì cùng có vẻ “UTF-8”.
+The last two lines must be inside a method declaring `throws UnsupportedEncodingException` or an appropriate catch block. Do not confuse `String.getBytes(Charset)` with `String.getBytes(String charsetName)` just because both look like `"UTF-8"`.
 
-**Không phải cứ viết tên charset dưới dạng String thì nội dung được mã hóa sai.** Khi tên được hỗ trợ và đúng với hợp đồng, kết quả có thể hoàn toàn chính xác. Sự khác nhau ở đây chủ yếu là **kiểu tham số, bước tra cứu tên và hành vi báo lỗi**.
+**It is not true that passing a charset name as a String encodes the content wrongly.** When the name is supported and matches the contract, results can be completely accurate. The differences lie primarily in **parameter type, name-lookup step, and error-reporting behavior**.
 
-### 11.1. `Charset` không phải `String` chứa byte UTF-8
+### 11.1. `Charset` Is Not a `String` Holding UTF-8 Bytes
 
-Chú ý ba đối tượng rất khác:
+Distinguish three very different objects:
 
 ```java
 var charsetName = "UTF-8";                         // String
@@ -554,15 +554,15 @@ var charset = java.nio.charset.StandardCharsets.UTF_8; // Charset
 var encodedData = "Hello".getBytes(charset);        // byte[]
 ```
 
-`charsetName` không chứa văn bản đang được mã hóa; nó chỉ là nhãn. `charset` không phải các byte đã mã hóa; nó là thông tin/logic bộ mã. `encodedData` mới là byte của chuỗi `"Hello"` theo charset được chọn.
+`charsetName` does not contain the encoded text; it is only a label. `charset` is not the encoded bytes; it is the encoding logic/definition. `encodedData` holds the actual bytes of `"Hello"` under the selected charset.
 
-Đây là lỗi tư duy dễ xảy ra khi biến tên `encoding` được dùng mơ hồ cho cả tên, đối tượng và dãy byte. Đặt tên `charsetName`, `charset` và `utf8Bytes` theo đúng vai trò sẽ giúp đọc code rõ ràng hơn.
+This mental slip easily happens when a variable named `encoding` is used ambiguously for names, objects, and byte arrays. Naming variables `charsetName`, `charset`, and `utf8Bytes` according to their roles keeps code clear.
 
-## 12. Chọn sai charset: tên đúng cú pháp vẫn có thể cho ký tự sai
+## 12. Wrong Charset Choice: Syntactically Valid Names Can Still Yield Wrong Characters
 
-`Charset.forName("ISO-8859-1")` là lời gọi **hợp lệ** và tạo một Charset được hỗ trợ. Nhưng nếu nguồn bytes là UTF-8, dùng ISO-8859-1 để giải mã có thể tạo **mojibake** — ký tự nhìn sai nhưng không nhất thiết có exception.
+`Charset.forName("ISO-8859-1")` is a **valid** call and returns a supported Charset. Yet if the source bytes are UTF-8, decoding with ISO-8859-1 produces **mojibake**—garbled characters without necessarily throwing an exception.
 
-Tạo **`WrongCharsetDemo.java`**:
+Create **`WrongCharsetDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -582,7 +582,7 @@ public class WrongCharsetDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 WrongCharsetDemo.java
@@ -597,30 +597,30 @@ wrong=false
 name=UTF-8
 ```
 
-Ở đây cả hai `Charset` đều tồn tại và tên hợp lệ. Khác biệt đến từ việc **bytes ban đầu được mã hóa bằng UTF-8**; đọc như ISO-8859-1 không khôi phục đúng String gốc. Do vậy:
+Here both `Charset` objects exist and have valid names. The difference arises because **the original bytes were encoded in UTF-8**; reading them as ISO-8859-1 does not restore the original String. Hence:
 
-- **Tên hợp lệ** chưa chứng minh bộ mã **đúng với dữ liệu**.
-- `Charset.isSupported(name) == true` chưa có nghĩa byte nguồn không bị hỏng.
-- Thay writer sang UTF-8 sau khi đã decode nhầm không tự sửa các ký tự sai.
-- Để kiểm thử encoding, dùng văn bản có dấu, emoji hoặc ký tự nằm ngoài ASCII thay vì chỉ `"ABC"`.
-- Nếu cần bảo toàn bytes nguyên gốc (ảnh, ZIP, file binary), dùng API byte-oriented như `Files.copy` hoặc `InputStream.transferTo(OutputStream)`, không bọc Reader/Writer để giải mã tùy tiện.
+- **A valid name** does not prove the encoding **matches the data**.
+- `Charset.isSupported(name) == true` does not mean source bytes are uncorrupted.
+- Switching the writer to UTF-8 after already mis-decoding does not repair wrong characters.
+- To test encoding, use accented text, emojis, or non-ASCII characters rather than only `"ABC"`.
+- When preserving exact bytes (images, ZIPs, binary files), use byte-oriented APIs like `Files.copy` or `InputStream.transferTo(OutputStream)`, without wrapping in Reader/Writer to decode arbitrarily.
 
-## 13. Charset và tên bộ mã không giống chính sách lỗi ký tự
+## 13. Charset and Encoding Names Differ from Character-Error Policies
 
-Ngay cả khi xác định đúng charset, input vẫn có thể chứa **byte malformed** theo charset đó, hoặc output chứa ký tự **không biểu diễn được** trong charset đích. Đây là lỗi dữ liệu/codec, **khác** “charset name không tồn tại”.
+Even when the right charset is selected, input may still contain **malformed bytes** for that charset, or output may contain characters **unrepresentable** in the target charset. Those are data/codec errors, **distinct** from "charset name does not exist".
 
-Cần phân biệt ba tầng:
+Distinguish three layers:
 
-| Tầng | Ví dụ lỗi | Cách xử lý |
+| Layer | Error Example | Handling |
 | --- | --- | --- |
-| Cú pháp tên mã | `"BAD NAME!"` | `IllegalCharsetNameException` khi gọi `Charset.forName` |
-| Tên hợp lệ nhưng không hỗ trợ | `"X-UNKNOWN-CHARSET"` | `UnsupportedCharsetException` hoặc `UnsupportedEncodingException` tùy API |
-| Dữ liệu thực tế không phù hợp | Byte UTF-8 malformed, ký tự không biểu diễn được bằng ISO-8859-1 | `CharsetDecoder`/`CharsetEncoder` với `CodingErrorAction` theo hợp đồng |
+| Encoding name syntax | `"BAD NAME!"` | `IllegalCharsetNameException` when calling `Charset.forName` |
+| Valid name syntax, unsupported | `"X-UNKNOWN-CHARSET"` | `UnsupportedCharsetException` or `UnsupportedEncodingException` depending on API |
+| Actual data mismatch | Malformed UTF-8 bytes, characters unrepresentable in ISO-8859-1 | `CharsetDecoder`/`CharsetEncoder` with `CodingErrorAction` per contract |
 
-Nếu ứng dụng cần **báo lỗi thay vì thay ký tự**, sử dụng `CharsetDecoder` hoặc `CharsetEncoder` với `CodingErrorAction.REPORT` ở nơi chuyển byte ↔ char:
+If the application needs to **report errors instead of replacing characters**, use `CharsetDecoder` or `CharsetEncoder` with `CodingErrorAction.REPORT` at the byte ↔ char conversion boundary:
 
 ```java
-// Đoạn minh họa:
+// Illustrative snippet:
 var decoder = java.nio.charset.StandardCharsets.UTF_8
         .newDecoder()
         .onMalformedInput(
@@ -629,45 +629,45 @@ var decoder = java.nio.charset.StandardCharsets.UTF_8
 var reader = new java.io.InputStreamReader(inputStream, decoder);
 ```
 
-`inputStream` là biến có sẵn và Reader cần được đóng theo quyền sở hữu tài nguyên. Một số constructor codec có thể thay các chuỗi lỗi bằng ký tự thay thế khi sử dụng mặc định, tùy API/cách cấu hình. **Không dùng khả năng phân giải tên String hay Charset object làm biện pháp bảo đảm mọi dữ liệu đều hợp lệ.**
+`inputStream` is an existing variable and the Reader must be closed per resource ownership. Certain codec constructors replace erroneous sequences with replacement characters by default, depending on the API/configuration. **Do not treat String name resolution or a `Charset` object as guaranteeing all input data is valid.**
 
-Tương tự, một encoder của ISO-8859-1 với `onUnmappableCharacter(CodingErrorAction.REPORT)` có thể từ chối emoji không có biểu diễn trong charset đích. Nếu cần chuyển mã không mất dữ liệu, hãy xác định charset nguồn và đích, kiểm soát malformed/unmappable input, rồi validate dữ liệu đầu ra.
+Likewise, an ISO-8859-1 encoder with `onUnmappableCharacter(CodingErrorAction.REPORT)` rejects emojis that have no representation in the target charset. For lossless transcoding, identify both source and target charsets, control malformed/unmappable input, and validate output data.
 
-## 14. UTF-8 mặc định trong Java hiện đại: không suy đoán
+## 14. Default UTF-8 in Modern Java: Do Not Guess
 
-Một vấn đề hay gây nhầm là “không truyền charset”:
+A common source of confusion is "omitting the charset":
 
 ```java
-// Đều không truyền charset, nhưng hợp đồng ở tầng API khác nhau:
+// Both omit charset, yet have different contracts at the API layer:
 new java.io.InputStreamReader(inputStream);
 
 java.nio.file.Files.newBufferedReader(path);
 ```
 
-- `InputStreamReader(InputStream)` dùng **default charset** của runtime. Trên **JDK 17 và trước đó**, default charset có thể phụ thuộc hệ điều hành/locale; **từ JDK 18**, JEP 400 xác định UTF-8 là default charset cho các Java SE API liên quan (có các cơ chế tương thích và quy tắc ngoại lệ được tài liệu hóa).
-- `Files.newBufferedReader(Path)` lại có hợp đồng riêng: **UTF-8**. Điều này đã đúng trên JDK 17; không phụ thuộc việc default charset của JVM ở runtime là gì.
-- Từ khóa `var` không quyết định charset. Nó chỉ suy luận kiểu của biến, chẳng hạn `InputStreamReader`, `BufferedReader` hoặc `Charset`.
-- Nếu file hoặc giao thức của bạn quy định mã hóa, hãy **chọn tường minh** thay vì dựa vào default không cần thiết.
+- `InputStreamReader(InputStream)` uses the runtime's **default charset**. On **JDK 17 and earlier**, the default charset can depend on OS/locale; **since JDK 18**, JEP 400 establishes UTF-8 as the default charset for affected Java SE APIs (with documented compatibility options and exceptions).
+- `Files.newBufferedReader(Path)` has its own contract: **UTF-8**. That was already true on JDK 17, independent of the JVM's runtime default charset.
+- The `var` keyword does not choose a charset. It only infers the variable's type, such as `InputStreamReader`, `BufferedReader`, or `Charset`.
+- If your file or protocol specifies an encoding, **choose it explicitly** rather than relying unnecessarily on defaults.
 
-`Charset.defaultCharset()` trả một đối tượng `Charset` cho default của JVM. Nó hữu ích khi ứng dụng **thật sự cần dùng default charset theo chính sách**, không phải khi format đã quy định UTF-8 hay một charset cụ thể. Trong các chương trình có yêu cầu tương thích đa môi trường, ghi rõ charset tại ranh giới I/O vẫn là cách dễ kiểm tra nhất.
+`Charset.defaultCharset()` returns a `Charset` object for the JVM default. It is useful when an application **genuinely intends to follow the JVM default per policy**, not when a format specifies UTF-8 or another concrete charset. In programs needing cross-environment consistency, stating the charset explicitly at I/O boundaries remains easiest to verify.
 
-Một lưu ý về console: cách terminal hiển thị Unicode còn phụ thuộc encoding của stdin/stdout, font và môi trường chạy. Nó **không nhất thiết** phản ánh charset bạn đã dùng để đọc/ghi file. Vì thế các chương trình trong bài ưu tiên kiểm tra String/byte và in giá trị boolean.
+One note on the console: how a terminal renders Unicode also depends on stdin/stdout encoding, fonts, and the execution environment. It **does not necessarily** reflect the charset you used to read/write files. Hence the programs in this lesson check Strings/bytes and print boolean values.
 
-## 15. Cách chọn `Charset` theo kiến trúc ứng dụng
+## 15. Choosing `Charset` in Application Architecture
 
-### 15.1. Charset cố định theo định dạng
+### 15.1. Format-Fixed Charset
 
-Nếu mọi file trong hệ thống đều được định nghĩa là UTF-8:
+If all files in a system are defined as UTF-8:
 
 ```java
 private static final java.nio.charset.Charset DATA_CHARSET =
         java.nio.charset.StandardCharsets.UTF_8;
 ```
 
-Đây là một trường ví dụ bên trong một class. Khi đọc và ghi:
+This is an example field inside a class. When reading and writing:
 
 ```java
-// Trong method có Path source và target:
+// Inside a method with Path source and target:
 try (var reader = java.nio.file.Files.newBufferedReader(
              source, DATA_CHARSET);
      var writer = java.nio.file.Files.newBufferedWriter(
@@ -676,11 +676,11 @@ try (var reader = java.nio.file.Files.newBufferedReader(
 }
 ```
 
-Ưu điểm là hợp đồng charset hiện rõ, chỉ chọn một nơi và các API nhận cùng đối tượng. Tên `DATA_CHARSET` không chứa byte của file; nó là cấu hình kiểu `Charset`.
+The advantage is a clear charset contract defined in one place, with APIs receiving the same object. `DATA_CHARSET` does not hold file bytes; it is a `Charset` configuration.
 
-### 15.2. Charset đến từ cấu hình
+### 15.2. Charset Coming from Configuration
 
-Giả sử cấu hình chứa `"UTF-8"`:
+Suppose config contains `"UTF-8"`:
 
 ```java
 var configuredName = "UTF-8";          // String
@@ -688,13 +688,13 @@ var configuredCharset =
         java.nio.charset.Charset.forName(configuredName); // Charset
 ```
 
-Dùng `configuredCharset` ở các lớp I/O. Nếu cấu hình bị gõ sai, xử lý lỗi ngay khi khởi động hoặc tại lúc đọc cấu hình. Tránh lưu chuỗi qua nhiều tầng rồi để các constructor khác nhau tự phân giải và ném ngoại lệ khác nhau.
+Use `configuredCharset` across I/O layers. If configuration has a typo, fail at startup or configuration load. Avoid passing raw strings through many layers and letting separate constructors resolve and throw differing exceptions.
 
-Với dữ liệu không tin cậy, chọn whitelist charset theo giao thức trước khi gọi `Charset.forName`, tránh việc cho phép những bộ mã hợp lệ với JVM nhưng không hợp lệ cho format của bạn.
+For untrusted input, check a protocol-approved charset allowlist before calling `Charset.forName`, preventing encodings that are valid in the JVM yet disallowed for your format.
 
-### 15.3. Charset nguồn và đích khác nhau
+### 15.3. Differing Source and Target Charsets
 
-Dữ liệu vào ISO-8859-1 và cần xuất UTF-8:
+Input is ISO-8859-1 and output must be UTF-8:
 
 ```java
 var sourceCharset =
@@ -710,68 +710,68 @@ try (var reader = new java.io.InputStreamReader(
 }
 ```
 
-Đây là code minh họa trong method với hai stream đã có. `Reader.transferTo` chuyển ký tự; lớp đọc/ghi bên ngoài quyết định charset hai đầu. Số byte đầu ra có thể khác số byte đầu vào, dù nội dung ký tự được bảo toàn nếu mọi ký tự biểu diễn được và dữ liệu hợp lệ.
+This illustrates code inside a method with two existing streams. `Reader.transferTo` transfers characters; the outer reader/writer classes govern the charsets at both ends. Output byte count may differ from input byte count even when character content is preserved—provided all characters are representable and data is valid.
 
-Đừng chọn một `Charset` duy nhất chỉ vì muốn “tránh nhầm” nếu hợp đồng thật có hai encoding khác nhau. Tên biến rõ như `sourceCharset` và `targetCharset` giúp biểu đạt ý định chuyển mã.
+Do not pick a single `Charset` just to "avoid confusion" when the real contract specifies two different encodings. Clear variable names like `sourceCharset` and `targetCharset` express transcoding intent.
 
-## 16. Cần truyền tham số `String` hay `Charset` trong API mới?
+## 16. Should New APIs Take `String` or `Charset` Parameters?
 
-Với code mới có thể lựa chọn:
+In new code where you can choose:
 
-- Ưu tiên **`Charset`** khi API cung cấp overload này; có kiểu rõ và xử lý việc tra cứu cấu hình ở một chỗ.
-- Ưu tiên **`StandardCharsets`** với các charset chuẩn được định nghĩa cố định.
-- Dùng **`Charset.forName(name)`** nếu tên thật sự đến từ cấu hình hoặc protocol; bắt lỗi tên sai/không hỗ trợ ở đúng ranh giới.
-- Dùng overload **`String charsetName`** khi codebase hoặc API cụ thể yêu cầu nó. Nó vẫn được hỗ trợ, nhưng cần xử lý checked `UnsupportedEncodingException` theo chữ ký.
-- Với `Files.newBufferedReader`/`newBufferedWriter`, **bắt buộc truyền `Charset`** nếu chỉ định mã hóa bằng đối số; tên `String` không khớp kiểu tham số.
-- Không tự viết mã chuyển đổi kiểu mơ hồ bằng cast. `(Charset) "UTF-8"` không hợp lệ; phải chọn hằng hoặc phân giải tên.
+- Prefer **`Charset`** when an API provides that overload; it gives strong typing and centralizes config resolution.
+- Prefer **`StandardCharsets`** for fixed standard charsets.
+- Use **`Charset.forName(name)`** when the name genuinely comes from configuration or a protocol; handle invalid/unsupported names at the right boundary.
+- Use **`String charsetName`** overloads when an existing codebase or specific API requires it. It remains supported, though you must handle checked `UnsupportedEncodingException` per signature.
+- With `Files.newBufferedReader`/`newBufferedWriter`, **you must pass `Charset`** when specifying an encoding argument; a `String` name does not match the parameter type.
+- Never write dubious type casts. `(Charset) "UTF-8"` is invalid; choose a constant or resolve the name.
 
-**Không có quy tắc “String luôn sai, Charset luôn đúng dữ liệu”.** Cả hai cách có thể chọn đúng UTF-8, nhưng việc chọn bộ mã phải dựa vào hợp đồng dữ liệu, và đối tượng `Charset` làm việc với API hiện đại gọn, rõ hơn.
+**There is no rule saying "String is always wrong, Charset always means valid data".** Both can select UTF-8 properly, yet encoding choice must follow the data contract, and `Charset` objects integrate more cleanly with modern APIs.
 
-## 17. Debug lỗi tên charset và lỗi encoding: đi theo từng lớp
+## 17. Debugging Charset Name and Encoding Errors Layer by Layer
 
-Nếu gặp dữ liệu có dấu bị biến thành ký tự lạ hoặc exception, kiểm tra theo thứ tự:
+If accented text turns into strange characters or exceptions occur, inspect in order:
 
-1. **Kiểm tra chữ ký API:** tham số là `Charset` hay `String charsetName`? Lỗi biên dịch vì `Files.newBufferedReader(path, "UTF-8")` không liên quan đến byte bị hỏng.
-2. **Xem tên đã được phân giải chưa:** cấu hình `"UTF-8"` là String, `Charset.forName(...)` mới tạo đối tượng.
-3. **Nhận diện ngoại lệ:** `UnsupportedEncodingException` ở overload String, `UnsupportedCharsetException` ở `Charset.forName` khi tên không hỗ trợ, `IllegalCharsetNameException` khi tên sai cú pháp.
-4. **Đọc hợp đồng byte nguồn:** file thực sự là UTF-8, ISO-8859-1 hay một encoding khác? Không suy ra từ `Charset.isSupported`.
-5. **Xác nhận Reader dùng charset nào:** đọc sai ở đây sẽ tạo mojibake trước khi Writer kịp ghi.
-6. **Xác nhận Writer dùng charset nào:** charset đích phải hỗ trợ các ký tự cần xuất, hoặc có chính sách xử lý lỗi rõ.
-7. **Kiểm tra bộ đệm và vòng đời:** Writer có thể cần flush/close để đưa hết bytes xuống output. `try-with-resources` phù hợp khi method sở hữu luồng.
-8. **Phân biệt char/byte:** `String.length()` và `Reader.transferTo` không phải kích thước tệp; đo byte từ mảng byte hoặc `Files.size`.
-9. **Có BOM, newline, Unicode normalization không?** Chúng liên quan định dạng/decoder và biến đổi nội dung, không phải lỗi do tên `Charset` đơn thuần.
-10. **Kiểm thử dữ liệu không ASCII:** mẫu chỉ có chữ cái cơ bản khó phát hiện charset mismatch.
-11. **Xem môi trường Java:** JDK 17 khác default charset của các API không truyền charset so với Java 18+ trong một số môi trường; `Files` có hợp đồng UTF-8 riêng.
-12. **Tách lỗi định dạng khỏi lỗi mã hóa:** CSV, JSON, XML còn có cú pháp và quy tắc riêng; UTF-8 hợp lệ không có nghĩa dữ liệu hợp lệ với parser.
-13. **Kiểm tra đầu ra bằng decode đúng charset**, không chỉ tin console hiển thị.
-14. **Không thử các charset ngẫu nhiên rồi chọn cái “nhìn giống đúng”** nếu có đặc tả hoặc metadata đáng tin cậy.
+1. **Check the API signature:** is the parameter `Charset` or `String charsetName`? A compile error on `Files.newBufferedReader(path, "UTF-8")` has nothing to do with corrupted bytes.
+2. **Check whether the name was resolved:** `"UTF-8"` from config is a String; `Charset.forName(...)` produces the object.
+3. **Identify the exception:** `UnsupportedEncodingException` on String overloads, `UnsupportedCharsetException` on `Charset.forName` for unsupported names, `IllegalCharsetNameException` for invalid syntax.
+4. **Check the source byte contract:** is the file genuinely UTF-8, ISO-8859-1, or another encoding? Do not infer from `Charset.isSupported`.
+5. **Confirm which charset the Reader uses:** misreading here creates mojibake before Writer even runs.
+6. **Confirm which charset the Writer uses:** the target charset must support all characters written, or have a clear error-handling policy.
+7. **Check buffers and lifecycles:** Writer may need flush/close to push all bytes out. `try-with-resources` fits when the method owns the streams.
+8. **Distinguish chars/bytes:** `String.length()` and `Reader.transferTo` are not file byte sizes; measure bytes from byte arrays or `Files.size`.
+9. **Are BOM, newlines, or Unicode normalization involved?** Those relate to format/decoder behavior and content transformations, not merely the `Charset` name.
+10. **Test with non-ASCII data:** samples with only basic letters rarely reveal charset mismatches.
+11. **Check the Java environment:** JDK 17 differs from Java 18+ on default charset for no-charset APIs in some setups; `Files` has its own UTF-8 contract.
+12. **Separate format errors from encoding errors:** CSV, JSON, and XML have their own syntax rules; valid UTF-8 does not mean parser-valid data.
+13. **Verify output by decoding with the matching charset**, rather than trusting console display alone.
+14. **Do not try random charsets and pick whichever "looks right"** when reliable specification or metadata exists.
 
-## 18. Nhầm lẫn thường gặp
+## 18. Common Confusions
 
-| Nhầm lẫn | Thực tế |
+| Confusion | Reality |
 | --- | --- |
-| “`"UTF-8"` là kiểu `Charset`.” | Đây là `String`; dùng `StandardCharsets.UTF_8` hoặc `Charset.forName("UTF-8")` để có `Charset` |
-| “`Charset.forName` sẽ giải mã file ngay lập tức.” | Nó chỉ phân giải bộ mã; decode diễn ra ở Reader/String decoder |
-| “Mọi API nhận tên charset dưới dạng String.” | Không; `Files.newBufferedReader(path, cs)` yêu cầu `Charset` |
-| “Mọi API chỉ nhận Charset.” | Không; `InputStreamReader`/`OutputStreamWriter` còn overload `String charsetName` |
-| “Tên sai luôn báo cùng một ngoại lệ.” | String overload có `UnsupportedEncodingException`; `Charset.forName` có `UnsupportedCharsetException`/`IllegalCharsetNameException` |
-| “Dùng Charset object thì không thể có `IOException`.” | I/O và lỗi dữ liệu vẫn xảy ra khi đọc/ghi |
-| “Tên `utf-8` khác tên `UTF-8` nên là hai bộ mã.” | Tra cứu Charset không phân biệt hoa/thường |
-| “Alias nào cũng được mọi JVM hỗ trợ như nhau.” | Hỗ trợ alias phụ thuộc quy tắc/implementation; dùng tên canonical khi cần hợp đồng rõ |
-| “`Charset.isSupported(name)` xác nhận dữ liệu byte đúng.” | Chỉ xác nhận JVM hỗ trợ bộ mã theo tên đó |
-| “Chỉ cần đặt Writer là UTF-8 thì input sẽ đúng.” | Decode sai ở Reader không được Writer tự sửa |
-| “`String.getBytes()` không tham số luôn UTF-8 trên Java 17.” | Default charset trên JDK 17 có thể phụ thuộc môi trường |
-| “`Files.newBufferedReader(path)` luôn lấy default locale.” | Không: overload không Charset của Files dùng UTF-8 |
-| “`Reader.transferTo` có tham số Charset.” | Không: Reader/Writer bao ngoài chọn encoding |
-| “`transferTo` trả số byte.” | Nó trả số đơn vị char đã chuyển; byte tính ở tầng I/O byte |
-| “UTF-8 cần đúng 1 byte cho mỗi ký tự.” | Sai với ký tự ngoài ASCII; emoji có thể dài nhiều byte |
-| “Dữ liệu không gây exception thì charset đã đúng.” | Chọn sai charset có thể tạo ký tự sai nhưng vẫn decode được |
-| “`Charset.defaultCharset()` phải dùng cho mọi file.” | Chỉ dùng nếu hợp đồng thực sự chọn default JVM |
-| “Dùng `var charset = "UTF-8"` sẽ tự thành Charset.” | `var` suy luận String, không chuyển đổi kiểu |
+| "`"UTF-8"` is of type `Charset`." | It is a `String`; use `StandardCharsets.UTF_8` or `Charset.forName("UTF-8")` to get a `Charset` |
+| "`Charset.forName` decodes the file immediately." | It only resolves the encoding; decoding happens in Reader/String decoders |
+| "Every API accepts charset names as String." | No; `Files.newBufferedReader(path, cs)` requires `Charset` |
+| "Every API only accepts Charset." | No; `InputStreamReader`/`OutputStreamWriter` still have `String charsetName` overloads |
+| "Invalid names always throw the same exception." | String overloads throw `UnsupportedEncodingException`; `Charset.forName` throws `UnsupportedCharsetException`/`IllegalCharsetNameException` |
+| "Using a Charset object makes `IOException` impossible." | I/O and data errors still occur when reading/writing |
+| "The name `utf-8` differs from `UTF-8`, so they are two encodings." | Charset lookup is case-insensitive |
+| "Every alias is identically supported on all JVMs." | Alias support depends on rules/implementations; use canonical names for clear contracts |
+| "`Charset.isSupported(name)` validates byte data." | It only checks whether the JVM supports an encoding under that name |
+| "Setting Writer to UTF-8 fixes input automatically." | Mis-decoding in Reader is not repaired by Writer |
+| "Parameterless `String.getBytes()` is always UTF-8 on Java 17." | Default charset on JDK 17 can depend on the environment |
+| "`Files.newBufferedReader(path)` always uses default locale." | No: the no-Charset overload of Files uses UTF-8 |
+| "`Reader.transferTo` has a Charset parameter." | No: the wrapping Reader/Writer select encodings |
+| "`transferTo` returns byte count." | It returns the number of `char` units transferred; bytes are counted at the byte I/O layer |
+| "UTF-8 takes exactly 1 byte per character." | False for non-ASCII characters; emojis can take multiple bytes |
+| "No exception means the charset was right." | Choosing the wrong charset can produce wrong characters while still decoding cleanly |
+| "`Charset.defaultCharset()` must be used for every file." | Only use it when the contract truly specifies the JVM default |
+| "Writing `var charset = "UTF-8"` automatically makes a Charset." | `var` infers String, performing no type conversion |
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-### Bài 1 — Xác định kiểu
+### Exercise 1 — Identify Types
 
 ```java
 var a = "UTF-8";
@@ -779,50 +779,50 @@ var b = java.nio.charset.StandardCharsets.UTF_8;
 var c = java.nio.charset.Charset.forName(a);
 ```
 
-**Đáp án:** `a` có kiểu `String`; `b` và `c` đều có kiểu `Charset`. `var` không tự chuyển `a` thành đối tượng charset.
+**Answer:** `a` has type `String`; `b` and `c` both have type `Charset`. `var` does not convert `a` into a charset object.
 
-### Bài 2 — Vì sao code không biên dịch?
+### Exercise 2 — Why Doesn't This Compile?
 
 ```java
-// Giả sử path là java.nio.file.Path:
+// Assuming path is java.nio.file.Path:
  // Files.newBufferedReader(path, "UTF-8");
 ```
 
-**Đáp án:** overload của `Files.newBufferedReader` nhận `Charset`, không nhận `String` ở vị trí tham số thứ hai. Sửa `Files.newBufferedReader(path, StandardCharsets.UTF_8)` hoặc `Files.newBufferedReader(path, Charset.forName("UTF-8"))`, đồng thời xử lý `IOException` và đóng Reader.
+**Answer:** `Files.newBufferedReader`'s overload expects `Charset`, not `String`, as its second parameter. Fix with `Files.newBufferedReader(path, StandardCharsets.UTF_8)` or `Files.newBufferedReader(path, Charset.forName("UTF-8"))`, while handling `IOException` and closing the Reader.
 
-### Bài 3 — Unsupported vs illegal name
+### Exercise 3 — Unsupported vs. Illegal Name
 
 ```java
 java.nio.charset.Charset.forName("X-UNKNOWN-CHARSET");
 java.nio.charset.Charset.forName("BAD NAME!");
 ```
 
-**Đáp án:** tên đầu có dạng hợp lệ nhưng không có charset tương ứng, nên `UnsupportedCharsetException` trong môi trường như ví dụ. Tên thứ hai sai cú pháp do khoảng trắng và `!`, nên `IllegalCharsetNameException`.
+**Answer:** the first name is syntactically valid yet has no matching charset, yielding `UnsupportedCharsetException` in environments like the demo. The second has invalid syntax due to the space and `!`, yielding `IllegalCharsetNameException`.
 
-### Bài 4 — Cùng charset, overload khác nhau
+### Exercise 4 — Same Charset, Different Overloads
 
-Hai cách:
+Two approaches:
 
 ```java
 new InputStreamReader(input, "UTF-8");
 new InputStreamReader(input, StandardCharsets.UTF_8);
 ```
 
-**Đáp án:** cả hai chọn UTF-8 khi tên được hỗ trợ và đúng; khác ở kiểu tham số và checked `UnsupportedEncodingException` của overload String. Các đoạn là minh họa độc lập, không nên tạo hai Reader cùng đọc đan xen trên một `InputStream` đã mở.
+**Answer:** both select UTF-8 when the name is supported and valid; they differ in parameter type and the `String` overload's checked `UnsupportedEncodingException`. These are independent snippets—never create two Readers interleaved on one open `InputStream`.
 
-### Bài 5 — Mã hóa từ cấu hình
+### Exercise 5 — Encoding from Configuration
 
-Bạn nhận chuỗi `charsetName` từ configuration. Nên làm gì trước khi mở file?
+You receive a `charsetName` string from configuration. What should you do before opening files?
 
-**Đáp án:** validate chính sách charset được phép, phân giải `Charset charset = Charset.forName(charsetName)` tại biên cấu hình, xử lý lỗi `IllegalCharsetNameException` và `UnsupportedCharsetException`, sau đó truyền `charset` vào Reader/Writer. Không cần lặp lại chuỗi tên qua mọi lớp I/O.
+**Answer:** validate against allowed charset policy, resolve `Charset charset = Charset.forName(charsetName)` at the configuration boundary, handle `IllegalCharsetNameException` and `UnsupportedCharsetException`, and pass `charset` to Reader/Writer. There is no need to pass the string name repeatedly across all I/O layers.
 
-### Bài 6 — Chữ có dấu bị sai
+### Exercise 6 — Corrupted Accents
 
-Một byte array là UTF-8 của chuỗi `"Café"`. Đọc bằng ISO-8859-1 có chắc tạo chuỗi gốc?
+A byte array holds UTF-8 bytes of `"Café"`. Will reading it with ISO-8859-1 produce the original string?
 
-**Đáp án:** không. ISO-8859-1 có thể giải mã byte thành ký tự, nhưng kết quả không giống văn bản gốc. Chỉ dùng charset theo đặc tả byte nguồn; chọn charset hợp lệ chưa đủ.
+**Answer:** no. ISO-8859-1 can decode the bytes into characters, yet the result does not match the original text. Only use the charset matching the source byte spec; picking any valid charset is insufficient.
 
-### Bài 7 — Dùng `Reader.transferTo`
+### Exercise 7 — Using `Reader.transferTo`
 
 ```java
 try (var reader = new InputStreamReader(input, StandardCharsets.UTF_8);
@@ -831,71 +831,71 @@ try (var reader = new InputStreamReader(input, StandardCharsets.UTF_8);
 }
 ```
 
-**Đáp án:** Reader chọn UTF-8 đầu vào; Writer chọn UTF-8 đầu ra; `transferTo` chuyển ký tự giữa hai đối tượng, trả số `char` được chuyển, không trả số byte.
+**Answer:** Reader sets UTF-8 on input; Writer sets UTF-8 on output; `transferTo` transfers characters between them and returns the count of `char` units transferred, not bytes.
 
-### Bài 8 — Charset không mặc định
+### Exercise 8 — Default vs. Specified Charset
 
-Vì sao `InputStreamReader(input)` và `Files.newBufferedReader(path)` có thể khác hợp đồng charset trên JDK 17?
+Why can `InputStreamReader(input)` and `Files.newBufferedReader(path)` differ in charset contract on JDK 17?
 
-**Đáp án:** `InputStreamReader` không tham số Charset dùng default JVM (có thể theo môi trường trên JDK 17). `Files.newBufferedReader(path)` dùng UTF-8 theo hợp đồng API. Khi nguồn được quy định mã hóa cụ thể, truyền Charset tường minh sẽ dễ kiểm tra.
+**Answer:** `InputStreamReader` without a Charset parameter uses the JVM default (which can be environment-dependent on JDK 17). `Files.newBufferedReader(path)` uses UTF-8 per API contract. When the source specifies an encoding, passing Charset explicitly is much easier to verify.
 
-### Bài 9 — Ký tự ngoài ASCII
+### Exercise 9 — Non-ASCII Characters
 
-Chuỗi `"Caf\u00e9 \uD83C\uDF31"` có bao nhiêu `char` Java và bao nhiêu byte UTF-8?
+How many Java `char` units and how many UTF-8 bytes are in `"Caf\u00e9 \uD83C\uDF31"`?
 
-**Đáp án:** 7 đơn vị `char`, 6 Unicode code point và 10 byte UTF-8. Tên bộ mã hay đối tượng Charset chỉ quy định cách mã hóa/giải mã, không làm ba khái niệm này đồng nhất.
+**Answer:** 7 `char` units, 6 Unicode code points, and 10 UTF-8 bytes. An encoding name or Charset object only specifies how encoding/decoding works; it does not make those three counts identical.
 
-### Bài 10 — Null và fallback
+### Exercise 10 — Null and Fallback
 
-Nếu `charsetName` đến từ cấu hình và bị sai, có nên tự dùng UTF-8 cho mọi trường hợp?
+If `charsetName` comes from configuration and is wrong, should you fall back to UTF-8 in all cases?
 
-**Đáp án:** không. Chỉ fallback nếu protocol/định dạng có hợp đồng fallback như vậy. Nếu không, báo lỗi cấu hình rõ ràng; việc dùng charset khác có thể âm thầm làm hỏng văn bản.
+**Answer:** no. Only fall back if the protocol/format contract explicitly defines such a fallback. Otherwise, report a clear configuration error; switching to another charset can silently corrupt text.
 
-### Bài 11 — Đọc file từ API nào?
+### Exercise 11 — Which API to Read a File?
 
-Bạn có `Path path` và charset chuẩn UTF-8. Viết cách đọc hiện đại, rõ nghĩa?
+You have `Path path` and standard charset UTF-8. Write a modern, clear way to read it.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 try (var reader = java.nio.file.Files.newBufferedReader(
         path, java.nio.charset.StandardCharsets.UTF_8)) {
-    // Xử lý ký tự ở đây.
+    // Process characters here.
 }
 ```
 
-Không cần chuyển `StandardCharsets.UTF_8` thành String `"UTF-8"` để truyền vào Files.
+No need to turn `StandardCharsets.UTF_8` into the String `"UTF-8"` to pass to Files.
 
-## 20. Checklist trước khi đưa vào production
+## 20. Pre-Production Checklist
 
-1. **Đầu vào là bytes hay ký tự?** Chỉ cần Charset khi đi qua ranh giới byte ↔ text.
-2. **Định dạng/protocol quy định charset gì?** Chọn theo hợp đồng, không theo thói quen.
-3. **Đã phân biệt `String` tên bộ mã với đối tượng `Charset` chưa?**
-4. **Có hằng `StandardCharsets` phù hợp không?** Nếu cố định, ưu tiên hằng thay vì String.
-5. **Tên đến từ config?** Gọi `Charset.forName` và xử lý lỗi tên sai/không hỗ trợ một lần.
-6. **API có overload nhận `String` không?** Không tự truyền String cho `Files.newBufferedReader`.
-7. **Có checked exception từ overload String không?** Xem chữ ký `UnsupportedEncodingException`.
-8. **Đã phân biệt lỗi tên với lỗi dữ liệu charset?** Một tên hợp lệ không bảo đảm bytes hợp lệ.
-9. **Cần nghiêm ngặt với malformed/unmappable data?** Dùng decoder/encoder có `CodingErrorAction.REPORT` nếu hợp đồng yêu cầu.
-10. **Nguồn và đích có cùng charset không?** Nếu không, cấu hình riêng `sourceCharset`/`targetCharset`.
-11. **Có phụ thuộc charset mặc định?** JDK 17/18+ và từng API có khác biệt quan trọng.
-12. **Có đóng/flush Reader, Writer đúng không?** Charset không giải quyết ownership tài nguyên.
-13. **Đang copy văn bản hay byte nguyên trạng?** Với binary chọn `Files.copy` hoặc I/O byte.
-14. **Có kiểm thử văn bản phi ASCII?** Ít nhất gồm chữ có dấu và ký tự ngoài BMP khi domain hỗ trợ.
-15. **Có định dùng `Charset.isSupported` để validate data?** Không: đó chỉ là kiểm tra hỗ trợ tên.
-16. **Tên biến có rõ vai trò?** `charsetName` khác `charset`, `sourceBytes` khác `decodedText`.
-17. **Có so sánh charset theo tên tùy tiện?** Dùng object `Charset`, `name()` và alias theo hợp đồng; tránh `==`.
-18. **Có xử lý đúng lỗi runtime?** Phân biệt tên sai, codec lỗi, `IOException` và input bất hợp lệ.
-19. **Có phụ thuộc stdout console để xác nhận dữ liệu?** Ưu tiên round-trip string/byte qua charset chỉ định.
-20. **Có ghi rõ policy fallback?** Đừng âm thầm chuyển sang UTF-8 khi tên config sai nếu không được cho phép.
+1. **Is input bytes or characters?** Charset is only needed across a byte ↔ text boundary.
+2. **What charset does the format/protocol specify?** Choose by contract, not habit.
+3. **Have you distinguished an encoding name `String` from a `Charset` object?**
+4. **Is there an appropriate `StandardCharsets` constant?** If fixed, prefer the constant over a String.
+5. **Name comes from config?** Call `Charset.forName` and handle invalid/unsupported names once.
+6. **Does the API have a `String` overload?** Do not pass a String blindly to `Files.newBufferedReader`.
+7. **Does a String overload throw a checked exception?** Check the signature for `UnsupportedEncodingException`.
+8. **Have you distinguished name errors from data charset errors?** A valid name does not guarantee valid bytes.
+9. **Need strict handling of malformed/unmappable data?** Use a decoder/encoder with `CodingErrorAction.REPORT` if required by contract.
+10. **Do source and target share the same charset?** If not, configure separate `sourceCharset`/`targetCharset`.
+11. **Are you relying on the default charset?** JDK 17/18+ and individual APIs have important differences.
+12. **Are Reader and Writer closed/flushed properly?** Charset does not manage resource ownership.
+13. **Are you copying text or raw bytes?** For binary data, choose `Files.copy` or byte I/O.
+14. **Have you tested non-ASCII text?** Include at least accented characters and non-BMP characters when supported by the domain.
+15. **Thinking of using `Charset.isSupported` to validate data?** Don't: it only checks name support.
+16. **Do variable names state their roles clearly?** `charsetName` differs from `charset`, `sourceBytes` differs from `decodedText`.
+17. **Comparing charsets casually by name?** Use `Charset` objects, `name()`, and aliases per contract; avoid `==`.
+18. **Handling runtime errors properly?** Distinguish bad names, codec failures, `IOException`, and invalid input.
+19. **Relying on console stdout to verify data?** Prefer string/byte round-trips using explicit charsets.
+20. **Documented fallback policy?** Never silently switch to UTF-8 on bad config names unless permitted.
 
-## 21. Tổng kết
+## 21. Summary
 
-Trong Java I/O, **`"UTF-8"` là một `String` đặt tên bộ mã**, còn **`StandardCharsets.UTF_8` và `Charset.forName("UTF-8")` là các đối tượng `Charset`**. Các overload nhận tên String còn được Java hỗ trợ, nhưng có bước tra cứu tên và một số chữ ký dùng checked `UnsupportedEncodingException`. Các API nhận đối tượng `Charset` giúp thể hiện kiểu rõ ràng; `Charset.forName` là công cụ phân giải cấu hình và có các lỗi tên không hợp lệ/không hỗ trợ riêng.
+In Java I/O, **`"UTF-8"` is a `String` naming an encoding**, while **`StandardCharsets.UTF_8` and `Charset.forName("UTF-8")` are `Charset` objects**. String-name overloads remain supported in Java, though they perform name lookup and some signatures use checked `UnsupportedEncodingException`. APIs accepting `Charset` objects provide clearer typing; `Charset.forName` is the tool for resolving configuration and has its own illegal/unsupported name exceptions.
 
-Đối tượng `Charset` chỉ đại diện bộ mã. Việc giải mã và mã hóa diễn ra khi `InputStreamReader`, `OutputStreamWriter`, `Files` hoặc phương thức chuyển đổi bytes/String được sử dụng; `Reader.transferTo` chỉ chuyển các đơn vị ký tự và không chọn encoding. **Hãy quyết định bộ mã theo hợp đồng nguồn và đích, ưu tiên `StandardCharsets` nếu cố định, dùng `Charset.forName` nếu cấu hình động, và kiểm thử dữ liệu thực tế** thay vì suy rằng một tên hợp lệ chắc chắn cho văn bản đúng.
+A `Charset` object only represents an encoding. Actual decoding and encoding happen when `InputStreamReader`, `OutputStreamWriter`, `Files`, or byte/String conversion methods execute; `Reader.transferTo` only transfers character units and does not pick an encoding. **Choose encodings per source and target contracts, prefer `StandardCharsets` when fixed, use `Charset.forName` for dynamic configuration, and test real data** instead of assuming a valid name guarantees valid text.
 
-### Tài liệu API tham khảo
+### API Reference Documentation
 
 - [Charset — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/Charset.html)
 - [StandardCharsets — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html)

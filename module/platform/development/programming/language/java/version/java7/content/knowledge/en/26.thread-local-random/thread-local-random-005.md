@@ -1,29 +1,29 @@
-# Java 7 — ThreadLocalRandom: Quản lý trạng thái theo luồng và giới hạn đặt seed
+# Java 7 — ThreadLocalRandom: Per-Thread State Management and Seed-Setting Restrictions
 
-## 1. Bài học giải quyết vấn đề gì?
+## 1. What problem does this lesson solve?
 
-`java.util.concurrent.ThreadLocalRandom` được thêm từ Java 7 và vẫn là API hiện hành trong Java 17+. Nó cung cấp một nguồn số giả ngẫu nhiên tiện dụng khi **nhiều threads cùng tạo số ngẫu nhiên**, đặc biệt khi không cần seed do ứng dụng tự kiểm soát. Điểm cốt lõi của bài này không chỉ là cú pháp `nextInt()`, mà là cơ chế **trạng thái sinh số gắn với thread**, tác động của **thread pool tái sử dụng threads**, và lý do **không được đặt seed thủ công** qua `ThreadLocalRandom.setSeed()`.
+`java.util.concurrent.ThreadLocalRandom` was added in Java 7 and remains a current API in Java 17+. It provides a convenient source of pseudorandom numbers when **multiple threads generate random numbers concurrently**, especially when application-controlled seeding is unnecessary. The crux of this lesson is not merely `nextInt()` syntax, but **per-thread number-generation state**, the impact of **thread pools reusing threads**, and why **manual seeding is disallowed** via `ThreadLocalRandom.setSeed()`.
 
-Sau bài này, bạn có thể giải thích và áp dụng:
+After this lesson, you will be able to explain and apply:
 
-1. Vì sao `ThreadLocalRandom.current()` là cách truy cập được khuyến nghị.
-2. Vì sao tránh chia sẻ một `Random` duy nhất chỉ để nhiều threads cùng sinh số.
-3. Ý nghĩa của **trạng thái theo thread**, khác với object `ThreadLocal<T>` do lập trình viên quản lý.
-4. Vì sao gọi `setSeed(long)` trên `ThreadLocalRandom` sẽ ném `UnsupportedOperationException`.
-5. Vì sao không có cách supported để yêu cầu ThreadLocalRandom sinh chính xác cùng chuỗi sau khi một task khởi chạy.
-6. Thread pool **tái sử dụng threads**, nên “một task mới” không tương đương “một RNG được reset”.
-7. Cách dùng bounded `nextInt(origin,bound)`, `nextLong`, `nextDouble` đúng khoảng.
-8. Cách viết tests cho random behavior bằng **bất biến/range**, không hardcode một số do ThreadLocalRandom trả ra.
-9. Cách viết test tái lập bằng `SplittableRandom(seed)` hoặc Java 17 `RandomGeneratorFactory`.
-10. Cách seed **theo định danh tác vụ** để kết quả không phụ thuộc vào thứ tự scheduling.
-11. Vì sao seeded PRNG dành cho simulation/test **không** trở thành nguồn random mật mã.
-12. Lưu ý thread safety, performance, thread-local leaks, lifecycle và giới hạn của reproducibility.
+1. Why `ThreadLocalRandom.current()` is the recommended access pattern.
+2. Why to avoid sharing a single `Random` solely so multiple threads can generate numbers.
+3. What **per-thread state** means, as opposed to a developer-managed `ThreadLocal<T>` object.
+4. Why calling `setSeed(long)` on `ThreadLocalRandom` throws `UnsupportedOperationException`.
+5. Why there is no supported way to ask `ThreadLocalRandom` to emit the exact same sequence once a task starts.
+6. That thread pools **reuse threads**, so "a new task" does not equate to "a reset RNG."
+7. How to use bounded `nextInt(origin,bound)`, `nextLong`, and `nextDouble` with valid ranges.
+8. How to write tests for random behavior using **invariants/ranges** instead of hardcoding a number returned by `ThreadLocalRandom`.
+9. How to write reproducible tests using `SplittableRandom(seed)` or Java 17 `RandomGeneratorFactory`.
+10. How to seed **by task identifier** so results do not depend on scheduling order.
+11. Why a seeded PRNG for simulation/testing **does not** become a cryptographic randomness source.
+12. Considerations around thread safety, performance, thread-local leaks, lifecycle, and limits of reproducibility.
 
-**Phạm vi:** “Quản lý trạng thái theo luồng và giới hạn đặt seed”, thuộc chủ đề cha `ThreadLocalRandom`. Các ví dụ biên dịch với `javac --release 17` và chỉ dùng các API còn được hỗ trợ; không hướng dẫn can thiệp fields private/internal hoặc dựa vào implementation details.
+**Scope:** "Per-thread state management and seed-setting restrictions," under the parent topic `ThreadLocalRandom`. Examples compile with `javac --release 17` and use only currently supported APIs; no instructions are given for tampering with private/internal fields or relying on implementation details.
 
-## 2. PRNG và trạng thái sinh số
+## 2. PRNGs and number-generation state
 
-Một pseudorandom number generator (**PRNG**) tiến qua một dãy trạng thái nội bộ; kết quả tiếp theo được tính từ trạng thái trước đó. Chẳng hạn ở mức khái niệm:
+A pseudorandom number generator (**PRNG**) steps through a sequence of internal states; the next output is computed from the previous state. Conceptually, for instance:
 
 ```text
                 next()           next()           next()
@@ -32,50 +32,50 @@ State S0  --------------> S1 --------------> S2 --------------> S3
  result r0                result r1          result r2
 ```
 
-Số nhìn có vẻ ngẫu nhiên, nhưng chuỗi thực chất được tạo bởi thuật toán. Tính phân phối thống kê tốt **không tự bảo đảm khó dự đoán trước đối thủ**. ThreadLocalRandom là PRNG **không dành cho mật mã**.
+Numbers look random, yet the sequence is actually produced by an algorithm. Good statistical distribution **does not automatically guarantee unpredictability against an adversary**. `ThreadLocalRandom` is a **non-cryptographic** PRNG.
 
-### 2.1. Một PRNG có seed nghĩa là gì?
+### 2.1. What does a seeded PRNG mean?
 
-Seed là dữ liệu khởi tạo trạng thái ban đầu. Với **thuật toán và môi trường triển khai phù hợp**, cùng seed có thể dẫn tới cùng chuỗi. Điều này có ích để:
+A seed is data initializing the starting state. With the **appropriate algorithm and runtime implementation**, the same seed can lead to the same sequence. This is useful to:
 
-- Debug một mô phỏng gặp lỗi.
-- So sánh hai lần chạy benchmark một cách kiểm soát.
-- Reproduce test case.
-- Sinh input có vẻ ngẫu nhiên nhưng được kiểm soát.
+- Debug a failing simulation.
+- Compare two benchmark runs in a controlled manner.
+- Reproduce a test case.
+- Generate random-looking yet controlled inputs.
 
-Không nên trộn mục đích tái lập này với **bí mật**: seed cố định là dự đoán được và không phù hợp làm token/khóa/session secret.
+Do not mix this reproducibility purpose with **secrets**: a fixed seed is predictable and unsuitable for tokens/keys/session secrets.
 
-### 2.2. Điều gì xảy ra khi một RNG dùng chung?
+### 2.2. What happens when one RNG is shared?
 
-Một `java.util.Random` chia sẻ giữa nhiều threads có các cơ chế an toàn thread theo API, nhưng các lời gọi có thể tranh chấp cập nhật trạng thái, và **thứ tự thread thực thi ảnh hưởng chuỗi thread nào lấy được số nào**. Một số use cases có thể chậm do contention.
+A `java.util.Random` shared across multiple threads has thread-safety mechanisms per the API, but calls can contend to update state, and **thread execution order affects which thread receives which numbers**. Some use cases may slow down due to contention.
 
-`ThreadLocalRandom` phục vụ tình huống nhiều threads cùng cần các giá trị không cần tái lập: không cần một shared mutable PRNG state để mọi thread tranh giành.
+`ThreadLocalRandom` serves situations where multiple threads need values without needing reproducibility: there is no shared mutable PRNG state for every thread to fight over.
 
-## 3. ThreadLocalRandom dùng current(), không tạo new
+## 3. ThreadLocalRandom uses current(), not new
 
-Cách gọi chuẩn:
+Standard call:
 
 ```java
 int dice = ThreadLocalRandom.current().nextInt(1, 7);
 ```
 
-Đây là **mảnh minh họa**, cần `import java.util.concurrent.ThreadLocalRandom;` và một method.
+This is an **illustrative snippet**, requiring `import java.util.concurrent.ThreadLocalRandom;` and a method.
 
-- `ThreadLocalRandom.current()` trả về đối tượng RNG dùng cho các lời gọi từ **thread hiện tại**.
-- Trong triển khai JDK, các threads có trạng thái PRNG riêng và tránh tranh chấp một seed shared giữa threads.
-- Không có API public để caller lấy/thiết lập seed của ThreadLocalRandom.
-- Class được thiết kế cho **các lời gọi từ thread hiện tại**, không cần lưu reference rồi chuyền qua threads khác.
-- Trạng thái nội bộ và thuật toán có thể thay đổi giữa Java versions/implementations; không lập trình dựa vào fields private.
+- `ThreadLocalRandom.current()` returns the RNG object for calls from **the current thread**.
+- In the JDK implementation, threads maintain separate PRNG state and avoid contending on a seed shared across threads.
+- There is no public API for callers to read or set `ThreadLocalRandom`'s seed.
+- The class is designed for **calls from the current thread**, rather than storing a reference and passing it across threads.
+- Internal state and algorithms may change across Java versions/implementations; do not program against private fields.
 
-### 3.1. current() không đồng nghĩa mỗi lần new một RNG
+### 3.1. current() does not mean constructing a new RNG every time
 
-`ThreadLocalRandom.current()` không phải constructor tạo một RNG mới, và không hứa mỗi task có sequence độc lập. Thread pool có thể chạy nhiều tasks liên tiếp trên cùng worker thread.
+`ThreadLocalRandom.current()` is not a constructor creating a fresh RNG, nor does it promise each task an independent sequence. A thread pool can run multiple consecutive tasks on the same worker thread.
 
-### 3.2. Không thể gọi constructor public
+### 3.2. No public constructor can be called
 
-`ThreadLocalRandom` không có public constructor cho ứng dụng tạo new như `new Random()`. Hãy dùng `current()`, không reflection/Unsafe để vượt API nhằm ép một internal state.
+`ThreadLocalRandom` has no public constructor for applications to call `new` as with `new Random()`. Use `current()`, not reflection/`Unsafe` to bypass the API and force an internal state.
 
-## 4. Cơ chế state theo thread và tác động scheduling
+## 4. Per-thread state mechanism and scheduling effects
 
 ```text
               Thread 1                         Thread 2
@@ -89,36 +89,36 @@ int dice = ThreadLocalRandom.current().nextInt(1, 7);
         No application-managed shared seed between two threads.
 ```
 
-Điều này giúp các threads không phải đồng bộ mỗi lần sinh giá trị qua một state chung.
+This keeps threads from synchronizing through a shared state on every value generation.
 
-**Giới hạn:** Không suy rằng:
-- Hai threads chắc chắn sinh ra hai giá trị khác nhau ở cùng lượt.
-- Thứ tự random values của từng task sẽ lặp lại sau khi restart.
-- Seed của mỗi thread do API public cho phép người dùng kiểm soát.
-- Mỗi request có RNG state riêng chỉ vì request là một tác vụ khác.
-- `current()` là một đối tượng riêng biệt theo `==` giữa các threads theo hợp đồng cần dựa vào. Hãy tập trung vào behavior thay vì identity implementation.
+**Limitations:** Do not assume:
+- Two threads are guaranteed to produce different values on the same step.
+- Each task's random value sequence will repeat after a restart.
+- Each thread's seed is controllable via public API.
+- Each request gets its own RNG state merely because a request is a distinct unit of work.
+- `current()` is a distinct object by `==` across threads as a contract to rely on. Focus on behavior rather than identity implementation.
 
-### 4.1. ThreadLocalRandom và ThreadLocal<T> khác nhau
+### 4.1. ThreadLocalRandom differs from ThreadLocal<T>
 
-`ThreadLocal<T>` là container để bạn lưu **dữ liệu ứng dụng theo thread**. Bạn gọi `get/set/remove`, cung cấp `initialValue`; cần cleanup khi threads sống lâu.
+`ThreadLocal<T>` is a container where you store **per-thread application data**. You call `get`/`set`/`remove` and supply `initialValue`; cleanup is required for long-lived threads.
 
-`ThreadLocalRandom` là PRNG tiện dụng với trạng thái theo thread do JDK quản lý. Nó không cho bạn một `setSeed` hay `remove` để reset state theo task.
+`ThreadLocalRandom` is a utility PRNG with per-thread state managed by the JDK. It does not give you `setSeed` or `remove` to reset state per task.
 
-| Khía cạnh | `ThreadLocal<T>` do bạn tạo | `ThreadLocalRandom` |
+| Aspect | Developer-created `ThreadLocal<T>` | `ThreadLocalRandom` |
 | --- | --- | --- |
-| Mục tiêu | Bất kỳ per-thread application state | Sinh giá trị ngẫu nhiên thông thường |
-| Truy cập | `threadLocal.get()` | `ThreadLocalRandom.current()` |
-| Tự đặt initial value | Có thể `withInitial(supplier)` | Không có public seed setter |
-| Set/replace value | `set(value)` | Không có set-state được hỗ trợ |
-| Xóa state theo thread | `remove()` | Không có API reset seed tương ứng |
-| Thread pool | Giá trị cũ còn nếu không remove | PRNG sequence tiếp tục theo thread |
-| Bảo mật | Tùy loại dữ liệu bạn lưu | Không phải CSPRNG |
+| Purpose | Any per-thread application state | Ordinary random value generation |
+| Access | `threadLocal.get()` | `ThreadLocalRandom.current()` |
+| Setting initial value | Can use `withInitial(supplier)` | No public seed setter |
+| Set/replace value | `set(value)` | No supported set-state |
+| Clear per-thread state | `remove()` | No equivalent seed-reset API |
+| Thread pool | Old value persists unless removed | PRNG sequence continues per thread |
+| Security | Depends on the data you store | Not a CSPRNG |
 
-**Không** tự tạo `ThreadLocal<Random>` để “sửa” giới hạn setSeed của ThreadLocalRandom nếu yêu cầu thực sự là reproducibility *theo job*. Khi đó một generator rõ ràng **per job** thường dễ kiểm soát và test hơn.
+Do **not** create `ThreadLocal<Random>` to "work around" `ThreadLocalRandom`'s `setSeed` restriction if the real requirement is *per-job* reproducibility. In that case, an explicit **per-job** generator is far easier to control and test.
 
-## 5. Thread pool reuse: task không phải thread
+## 5. Thread pool reuse: tasks are not threads
 
-Một `ExecutorService` với một worker có thể thực thi:
+An `ExecutorService` with one worker can execute:
 
 ```text
 Worker-thread-1:
@@ -129,17 +129,17 @@ Worker-thread-1:
 Three tasks. One worker thread reused. No per-task seed reset.
 ```
 
-Nếu cùng worker xử lý A rồi B, không có contract reset RNG về đầu chuỗi trước task B.
+If the same worker handles A then B, there is no contract resetting the RNG to the start of a sequence before task B.
 
-### 5.1. Tại sao bug “randomness thay đổi khi tăng parallelism” thường xảy ra?
+### 5.1. Why does the "randomness changes when increasing parallelism" bug happen?
 
-Khi thay số threads, scheduling thay đổi, dẫn đến các tasks được phân cho threads khác nhau. Nếu code dùng `ThreadLocalRandom.current()` bên trong từng task, task có thể lấy random values khác dù **input nghiệp vụ giống nhau**. Đó là hành vi bình thường, không phải data race của RNG.
+When thread counts change, scheduling changes, routing tasks to different threads. If code calls `ThreadLocalRandom.current()` inside each task, a task can draw different random values even with **identical business inputs**. That is normal behavior, not an RNG data race.
 
-Nếu yêu cầu tái lập theo task, phải dùng deterministic PRNG khởi tạo từ **stable job ID/seed**.
+If per-task reproducibility is required, use a deterministic PRNG initialized from a **stable job ID/seed**.
 
-## 6. Chương trình A — SeedUnsupportedDemo.java
+## 6. Program A — SeedUnsupportedDemo.java
 
-Một đặc điểm nổi bật nhất của `ThreadLocalRandom` là inherited `setSeed` không được hỗ trợ khi ứng dụng dùng đối tượng do `current()` trả về.
+One of the most prominent traits of `ThreadLocalRandom` is that the inherited `setSeed` is unsupported when applications use the object returned by `current()`.
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -159,44 +159,44 @@ public final class SeedUnsupportedDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SeedUnsupportedDemo.java
 java SeedUnsupportedDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 setSeedRejected=true
 rangeSupported=true
 ```
 
-**Lý do:** `ThreadLocalRandom` kế thừa API shape từ `Random`, nhưng việc tự ý đặt seed không phù hợp với cách JDK quản lý state theo thread. Vì vậy `setSeed(long)` ném `UnsupportedOperationException` theo public contract. Không có “mật khẩu”/JVM trick supported để biến nó thành một seeded RNG theo task.
+**Reason:** `ThreadLocalRandom` inherits its API shape from `Random`, yet letting callers arbitrarily set seeds conflicts with how the JDK manages per-thread state. Therefore `setSeed(long)` throws `UnsupportedOperationException` by public contract. There is no supported "backdoor" or JVM trick to turn it into a per-task seeded RNG.
 
-## 7. Giới hạn setSeed: điều gì chính xác không được hứa?
+## 7. setSeed restrictions: what specifically is not promised?
 
-- Không được `ThreadLocalRandom.current().setSeed(42)` để tái lập sequence.
-- Không được giả định seed ban đầu có thể đọc từ thread để logging/replay.
-- Không có public API `getSeed()` của ThreadLocalRandom.
-- Không được giả định `ThreadLocalRandom.current()` ở một worker vừa được reuse tự khởi tạo seed mới.
-- Không có constructor public nhận seed.
-- Không hứa cùng số thread và cùng workload sẽ cho cùng output giữa hai lần chạy.
-- Không cố truy cập private JDK classes/fields để sửa seed; Java module encapsulation và semantics nội bộ không đảm bảo.
-- Không sử dụng seed cố định để làm **security tokens**; cả seeded lẫn không seeded `ThreadLocalRandom` đều không phải CSPRNG.
+- You cannot call `ThreadLocalRandom.current().setSeed(42)` to replay a sequence.
+- You cannot assume the initial seed can be read from a thread for logging/replay.
+- `ThreadLocalRandom` has no public `getSeed()` API.
+- You cannot assume `ThreadLocalRandom.current()` on a freshly reused worker initializes a fresh seed.
+- There is no public constructor accepting a seed.
+- Same thread count and same workload are not promised to yield identical output across two runs.
+- Do not attempt to access private JDK classes/fields to overwrite the seed; Java module encapsulation and internal semantics offer no guarantees.
+- Do not use a fixed seed to make **security tokens**; neither seeded nor unseeded `ThreadLocalRandom` is a CSPRNG.
 
-### 7.1. Constructor và override setSeed không phải “lỗi Java”
+### 7.1. Constructor and setSeed override are not "a Java bug"
 
-`java.util.Random` có public `setSeed(long)`; `ThreadLocalRandom` purposely overrides behavior. JDK documentation công khai giới hạn này. Nên **chọn đúng API**, không gọi reflection để can thiệp internal state.
+`java.util.Random` has public `setSeed(long)`; `ThreadLocalRandom` purposely overrides that behavior. JDK documentation publicly documents this restriction. **Choose the right API** instead of using reflection to tamper with internal state.
 
-### 7.2. Không có một seed ứng dụng toàn cục được bảo đảm
+### 7.2. No guaranteed global application seed
 
-Chỉ gọi một lần `Random(seed)` trong main rồi sau đó dùng `ThreadLocalRandom` ở workers không biến chúng thành seeded streams tương ứng. Hai generators có state khác nhau và không chia sẻ seed contract.
+Calling `Random(seed)` once in `main` and then using `ThreadLocalRandom` in workers does not turn them into matching seeded streams. The two generators have distinct state and share no seed contract.
 
-## 8. Chương trình B — ThreadStateReuseDemo.java
+## 8. Program B — ThreadStateReuseDemo.java
 
-`Executors.newSingleThreadExecutor()` thực thi các tasks tuần tự trên một worker (trong điều kiện worker không chết/thay mới), giúp thấy task và thread là hai khái niệm khác nhau.
+`Executors.newSingleThreadExecutor()` executes tasks sequentially on one worker (provided the worker does not die/get replaced), making it clear that tasks and threads are separate concepts.
 
 ```java
 import java.util.concurrent.*;
@@ -228,25 +228,25 @@ public final class ThreadStateReuseDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ThreadStateReuseDemo.java
 java ThreadStateReuseDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 sameWorkerForBothTasks=true
 separateSeedPerTaskNotGuaranteed=true
 ```
 
-Demo kiểm **worker được reuse** và output range hợp lệ; nó không cố đọc internal seed. `sameWorkerForBothTasks=true` là kết quả trên executor một worker chạy bình thường, không nên biến thread name thành một định danh nghiệp vụ lâu dài hoặc giả định worker tuyệt đối không bao giờ được thay khi có lỗi.
+The demo verifies **worker reuse** and valid output range; it does not attempt to read internal seeds. `sameWorkerForBothTasks=true` is the outcome on a normally running single-worker executor; do not turn thread names into long-lived business identifiers or assume a worker can never be replaced upon failure.
 
-## 9. nextInt, nextLong, nextDouble: khoảng đóng/mở
+## 9. nextInt, nextLong, nextDouble: open/closed bounds
 
-Java 17 hỗ trợ những dạng hữu ích:
+Java 17 supports useful forms:
 
 ```java
 int a = ThreadLocalRandom.current().nextInt();       // arbitrary int
@@ -256,19 +256,19 @@ long d = ThreadLocalRandom.current().nextLong(100L,1000L);
 double e = ThreadLocalRandom.current().nextDouble(0.0,1.0);
 ```
 
-Đây là mảnh minh họa. Với bounds `origin/bound`, quy tắc chuẩn là **origin inclusive, bound exclusive**. Sai cặp bounds, ví dụ `nextInt(5,5)`, ném `IllegalArgumentException`.
+This is an illustrative snippet. With `origin`/`bound`, the standard rule is **origin inclusive, bound exclusive**. Invalid bound pairs, such as `nextInt(5,5)`, throw `IllegalArgumentException`.
 
-### 9.1. Công thức thường dùng
+### 9.1. Common formulas
 
-- Xúc xắc 1..6: `nextInt(1,7)`.
-- Chọn một chỉ số trong array length N>0: `nextInt(N)`.
-- Test một bucket từ 0..99: `nextInt(100)`.
-- Random timeout jitter trong [100,500): `nextLong(100L,500L)`.
-- Xác suất double trong [0,1): `nextDouble()`.
+- `1..6` die: `nextInt(1,7)`.
+- Pick an index in an array of length `N>0`: `nextInt(N)`.
+- Pick a bucket from `0..99`: `nextInt(100)`.
+- Random timeout jitter in `[100,500)`: `nextLong(100L,500L)`.
+- `double` probability in `[0,1)`: `nextDouble()`.
 
-Không áp đặt `Math.abs(r.nextInt()) % bound`: có overflow ở `Integer.MIN_VALUE` và phân phối có thể bị lệch. Dùng bounded API.
+Do not force `Math.abs(r.nextInt()) % bound`: it overflows at `Integer.MIN_VALUE` and distribution can be skewed. Use the bounded API.
 
-## 10. Chương trình C — RangeContractsDemo.java
+## 10. Program C — RangeContractsDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -295,14 +295,14 @@ public final class RangeContractsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RangeContractsDemo.java
 java RangeContractsDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 allRangesValid=true
@@ -310,20 +310,20 @@ upperBoundExclusive=true
 equalBoundsRejected=true
 ```
 
-Một test tốt cho `ThreadLocalRandom` là kiểm **contract** chứ không mong output thứ nhất sẽ là 42. Trường hợp bounds không hợp lệ phải được test bằng exception.
+A good test for `ThreadLocalRandom` checks the **contract** rather than expecting the first output to be 42. Invalid bounds must be tested via exceptions.
 
-## 11. Nhiều threads cùng gọi current()
+## 11. Multiple threads calling current() concurrently
 
-Các threads có thể dùng `ThreadLocalRandom.current()` trong mỗi task, không cần synchronized block bên ngoài chỉ để sinh số. Điều đó không có nghĩa **business state** dùng các số ấy tự thread-safe.
+Threads can use `ThreadLocalRandom.current()` in each task without needing an external `synchronized` block just to generate numbers. That does not mean **business state** using those numbers is automatically thread-safe.
 
-Ví dụ:
-- Random chọn số rồi ghi vào `ArrayList` chung **không đồng nghĩa** thao tác add tự thread-safe.
-- Random quyết định thử network call nhưng chính HTTP client/connection pool vẫn cần lifecycle riêng.
-- Random lấy index, sau đó array bị thread khác thay kích thước vẫn có thể xảy ra race.
+For example:
+- Picking a random number and adding to a shared `ArrayList` **does not mean** the `add` operation is thread-safe.
+- Randomly deciding to try a network call still leaves the HTTP client/connection pool needing its own lifecycle management.
+- Picking a random index while another thread resizes the collection can still race.
 
-`ThreadLocalRandom` bảo vệ/điều phối state RNG của nó; không bảo vệ dữ liệu ứng dụng.
+`ThreadLocalRandom` protects/coordinates its own RNG state; it does not protect application data.
 
-## 12. Chương trình D — ThreadIsolationDemo.java
+## 12. Program D — ThreadIsolationDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -356,29 +356,29 @@ public final class ThreadIsolationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ThreadIsolationDemo.java
 java ThreadIsolationDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 allWorkersWithinRange=true
 sampleCount=8000
 ```
 
-Không cần assert số random values khác nhau giữa threads; duplicates là hoàn toàn bình thường. Cũng không dùng thứ tự task execution để kỳ vọng một chuỗi cố định.
+There is no need to assert that random values differ across threads; duplicates are completely normal. Nor should you rely on task execution order to expect a fixed sequence.
 
-## 13. Deterministic tests: vì sao không seed ThreadLocalRandom?
+## 13. Deterministic tests: why not seed ThreadLocalRandom?
 
-Một unit test muốn tái lập lỗi cần **cùng chuỗi test inputs** giữa các lần chạy. Vì `ThreadLocalRandom` không cho đặt seed, nó không phù hợp làm nguồn test data cố định.
+A unit test trying to reproduce a bug needs **the exact same sequence of test inputs** across runs. Because `ThreadLocalRandom` disallows setting a seed, it is unsuitable as a source of fixed test data.
 
-### 13.1. Tách RNG khỏi business logic
+### 13.1. Decouple RNG from business logic
 
-Thay vì method tự gọi random cố định:
+Instead of a method calling randomness directly in a fixed way:
 
 ```java
 int choose() {
@@ -386,17 +386,17 @@ int choose() {
 }
 ```
 
-đây là mảnh minh họa, hãy thiết kế API nhận `RandomGenerator`/`SplittableRandom` hoặc một interface sampling nhỏ. Khi chạy production có thể dùng `ThreadLocalRandom.current()` cho random thông thường, khi test truyền seeded PRNG.
+this is an illustrative snippet; design the API to accept `RandomGenerator`/`SplittableRandom` or a small sampling interface. In production you can pass `ThreadLocalRandom.current()` for ordinary randomness, and in tests pass a seeded PRNG.
 
-Java 17 có interface `java.util.random.RandomGenerator`. Nên chọn một thuật toán **theo tên** hoặc object `SplittableRandom` seed rõ nếu việc tái lập là yêu cầu.
+Java 17 has the `java.util.random.RandomGenerator` interface. Choose an algorithm **by name** or an explicitly seeded `SplittableRandom` object when reproducibility is a requirement.
 
-### 13.2. Không dùng shared seeded generator không được thread-safe đúng cách
+### 13.2. Do not share a seeded generator that is not properly thread-safe
 
-`SplittableRandom` không được thiết kế để nhiều threads cùng gọi một instance một cách không đồng bộ. Muốn deterministic parallel results, dùng **một instance per task** hoặc chia nguồn một cách an toàn; không dùng một global `SplittableRandom(42)` trên mọi threads.
+`SplittableRandom` is not designed for multiple threads calling one instance concurrently without synchronization. For deterministic parallel results, use **one instance per task** or split the source safely; do not use a single global `SplittableRandom(42)` across all threads.
 
-## 14. Chương trình E — SeededSplittableDemo.java
+## 14. Program E — SeededSplittableDemo.java
 
-`SplittableRandom` là PRNG hiệu quả, hỗ trợ seed trong constructor, có thể `split()` để tạo streams. Nó **không** phải nguồn mật mã.
+`SplittableRandom` is an efficient PRNG supporting constructor seeding and `split()` to create child streams. It is **not** a cryptographic source.
 
 ```java
 import java.util.SplittableRandom;
@@ -420,14 +420,14 @@ public final class SeededSplittableDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SeededSplittableDemo.java
 java SeededSplittableDemo
 ```
 
-Stdout đã kiểm thử trên JDK Java 17-compatible:
+Verified stdout on a Java 17-compatible JDK:
 
 ```text
 sameSeedSameSequence=true
@@ -435,15 +435,15 @@ firstValue=31
 notCryptographic=true
 ```
 
-`firstValue=31` là một golden result đã kiểm chứng với JDK sử dụng cho bài. Với những thuật toán/generator có thay đổi implementation, nên xem liệu cần khóa thuật toán và runtime version hay chỉ assert hai generators cùng seed cho kết quả giống nhau.
+`firstValue=31` is a golden result verified against the JDK used for this lesson. For algorithms/generators whose implementations may evolve, decide whether to pin the algorithm and runtime version or simply assert that two generators with the same seed produce matching results.
 
-### 14.1. Lựa chọn seeded PRNG không biến nó thành CSPRNG
+### 14.1. Choosing a seeded PRNG does not make it a CSPRNG
 
-Seed biết trước hoặc thuật toán có thể suy đoán khiến output không phù hợp cho password reset/session tokens. **Khả năng tái lập có ích cho test nhưng trái mục tiêu bảo mật khi giá trị là secret.**
+A known seed or predictable algorithm makes output unsuitable for password reset/session tokens. **Reproducibility helps testing, yet works against security when values are secrets.**
 
-## 15. Java 17 RandomGeneratorFactory: chọn thuật toán rõ ràng
+## 15. Java 17 RandomGeneratorFactory: selecting an algorithm explicitly
 
-Java 17 giới thiệu `java.util.random.RandomGenerator` và factory cho nhiều thuật toán, ví dụ `L64X128MixRandom`. Ta có thể tạo hai generators **cùng thuật toán và seed** và so sánh output:
+Java 17 introduces `java.util.random.RandomGenerator` and factories for many algorithms, such as `L64X128MixRandom`. We can create two generators with **the same algorithm and seed** and compare outputs:
 
 ```java
 RandomGeneratorFactory<RandomGenerator> f =
@@ -452,17 +452,17 @@ RandomGenerator a = f.create(12345L);
 RandomGenerator b = f.create(12345L);
 ```
 
-Đây là mảnh minh họa; cần import `java.util.random.*;`.
+This is an illustrative snippet; `import java.util.random.*;` is required.
 
-### 15.1. Đừng dùng tên class mặc định nếu muốn repeatability
+### 15.1. Do not rely on the default class name if repeatability is desired
 
-“Generator mặc định” là một lựa chọn của môi trường/phiên bản; nếu test yêu cầu deterministic algorithm, chọn **tên thuật toán ổn định** và quản lý version.
+"Default generator" is an environment/version choice; if tests require a deterministic algorithm, pick a **stable algorithm name** and manage versions.
 
-### 15.2. isStochastic không đồng nghĩa isCryptographic
+### 15.2. isStochastic does not mean isCryptographic
 
-`RandomGeneratorFactory.isStochastic()` nói về loại thuật toán/nguồn ngẫu nhiên của factory, **không** là phương pháp chứng minh suitability cho cryptographic purposes. Không viết `if(factory.isStochastic()) useForPasswordReset();`.
+`RandomGeneratorFactory.isStochastic()` describes the factory's algorithm/randomness category, **not** proof of suitability for cryptographic purposes. Never write `if(factory.isStochastic()) useForPasswordReset();`.
 
-## 16. Chương trình F — NamedGeneratorDemo.java
+## 16. Program F — NamedGeneratorDemo.java
 
 ```java
 import java.util.random.*;
@@ -482,14 +482,14 @@ public final class NamedGeneratorDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 NamedGeneratorDemo.java
 java NamedGeneratorDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 namedAlgorithm=L64X128MixRandom
@@ -497,15 +497,15 @@ seededReproducible=true
 stochastic=false
 ```
 
-Output `stochastic=false` **không** tự nói “an toàn mật mã hay không” — Java 17 random-generation API mô tả category algorithm. Thuật toán LXM ở đây phù hợp sampling/simulation, **không** thay `SecureRandom` khi threat model đòi khó đoán.
+Output `stochastic=false` **does not** indicate "cryptographically secure or not" — the Java 17 random-generation API describes the algorithm category. The LXM algorithm here suits sampling/simulation, **not** replacing `SecureRandom` when the threat model demands unpredictability.
 
-## 17. ThreadLocal<T> trong thread pool: state dễ tồn tại lâu
+## 17. ThreadLocal<T> in thread pools: state easily outlives tasks
 
-Một vấn đề khác biệt nhưng liên quan: Nếu lập trình viên tự lưu state bằng `ThreadLocal<T>`, những giá trị đó **có thể sống tới khi worker thread được tái sử dụng**. Cần `remove()` sau request/task nếu dữ liệu không được giữ cho task sau, đặc biệt với user context hoặc dữ liệu nhạy cảm.
+A distinct yet related issue: if developers store state themselves with `ThreadLocal<T>`, those values **can survive when the worker thread is reused**. You must call `remove()` after a request/task if data must not persist to subsequent tasks, especially for user context or sensitive data.
 
-`ThreadLocalRandom` có internal state riêng, nhưng không có public `remove()` để reset như ThreadLocal do bạn tạo. Đây là thiết kế RNG, không phải lời khuyên tự giữ application context qua requests.
+`ThreadLocalRandom` has its own internal state, yet has no public `remove()` to reset it like a user-created `ThreadLocal`. That is an RNG design choice, not advice to retain application context across requests.
 
-## 18. Chương trình G — ThreadLocalVsThreadLocalRandomDemo.java
+## 18. Program G — ThreadLocalVsThreadLocalRandomDemo.java
 
 ```java
 import java.util.concurrent.*;
@@ -550,14 +550,14 @@ public final class ThreadLocalVsThreadLocalRandomDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ThreadLocalVsThreadLocalRandomDemo.java
 java ThreadLocalVsThreadLocalRandomDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 counterAfterFirstTask=1
@@ -566,30 +566,30 @@ afterRemove=0
 threadLocalRandomHasNoUserSetSeed=true
 ```
 
-Hai tasks chia sẻ một worker nên tự tạo `ThreadLocal COUNTER` lần lượt nhận 1 rồi 2; `remove` khôi phục giá trị khởi tạo 0 cho lần `get` kế. Không dùng kết quả này để kết luận `ThreadLocalRandom` cũng có một method `remove` tương tự.
+Two tasks share one worker, so the user-defined `ThreadLocal COUNTER` receives 1 then 2; `remove` restores the initial value 0 for the next `get`. Do not use this result to conclude `ThreadLocalRandom` has a similar `remove` method.
 
-**Lưu ý:** Trong demo, `COUNTER` được lưu static để minh họa; production code phải dọn thread-local context trong `finally` của **chính request/task**. Đừng để dữ liệu nhạy cảm từ request A xuất hiện trong request B.
+**Note:** In the demo, `COUNTER` is stored statically for illustration; production code must clean up thread-local context in a `finally` block of **the request/task itself**. Do not let sensitive data from request A leak into request B.
 
-## 19. Deterministic random cho parallel jobs
+## 19. Deterministic randomness for parallel jobs
 
-Muốn mỗi task có input random **ổn định** dù task chạy trên worker nào, một pattern đơn giản là:
+To give each task **stable** random input regardless of which worker runs it, a simple pattern is:
 
 ```java
 SplittableRandom local = new SplittableRandom(masterSeed + taskId);
 int choice = local.nextInt(bound);
 ```
 
-Đây là mảnh minh họa; `masterSeed`, `taskId`, `bound` do ứng dụng cung cấp. Từng task có generator **riêng**. Trong hệ thống nghiêm ngặt về độc lập thống kê, hãy dùng cơ chế derivation/splitting được thiết kế và kiểm tra thay vì tùy tiện cộng seed; công thức đơn giản này minh họa **reproducibility**, không chứng minh độc lập mạnh hay an toàn mật mã.
+This is an illustrative snippet; `masterSeed`, `taskId`, and `bound` are provided by the application. Each task has its **own** generator. In systems strict about statistical independence, use a designed and tested derivation/splitting mechanism rather than arbitrarily adding seeds; this simple formula illustrates **reproducibility**, not strong statistical independence or cryptographic security.
 
-### 19.1. Stable input là chìa khóa
+### 19.1. Stable inputs are the key
 
-- `taskId` không được dựa vào `Thread.currentThread().getId()` nếu scheduling có thể đổi.
-- Không seed từ `System.currentTimeMillis()` rồi mong reproducible.
-- Không phân phối seed bằng thứ tự một shared generator bị nhiều tasks race nhau.
-- Nếu task được retry, quyết định nó cần dùng lại seed gốc hay seed theo attempt.
-- Ghi algorithm name, master seed và task IDs khi cần reproduce chính xác simulation. Đừng ghi secrets vào logs nếu dùng cryptographic RNG.
+- `taskId` must not rely on `Thread.currentThread().getId()` if scheduling can change.
+- Do not seed from `System.currentTimeMillis()` and expect reproducibility.
+- Do not distribute seeds by the order in which tasks race on a shared generator.
+- If a task is retried, decide whether it should reuse the original seed or an attempt-specific seed.
+- Record algorithm name, master seed, and task IDs when exact simulation replay is needed. Never log secrets if using a cryptographic RNG.
 
-## 20. Chương trình H — PerTaskSeedDemo.java
+## 20. Program H — PerTaskSeedDemo.java
 
 ```java
 import java.util.*;
@@ -614,14 +614,14 @@ public final class PerTaskSeedDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PerTaskSeedDemo.java
 java PerTaskSeedDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 parallelResultsReproducible=true
@@ -629,23 +629,23 @@ taskCount=5
 results=[864, 257, 423, 515, 864]
 ```
 
-### 20.1. Tại sao hai kết quả có thể giống nhau?
+### 20.1. Why can two results be identical?
 
-`results` có hai phần tử cùng bằng 864. Đó **không** phải lỗi — PRNG không đảm bảo uniqueness. Nếu cần mã định danh không trùng, một RNG riêng không cung cấp guarantee; phải có cơ chế đảm bảo uniqueness ở tầng storage/id allocation.
+`results` has two elements equal to `864`. That is **not** a bug — a PRNG does not guarantee uniqueness. If non-duplicate identifiers are required, an RNG alone gives no guarantee; uniqueness must be enforced at the storage/ID-allocation layer.
 
-### 20.2. Vì sao thứ tự list vẫn theo task ID?
+### 20.2. Why is list order still aligned with task ID?
 
-`IntStream.range(0,5)` là **ordered stream**. `collect(Collectors.toList())` giữ encounter order mặc dù xử lý song song; mỗi kết quả tương ứng với task ID ổn định, không phải thứ tự thread chạy.
+`IntStream.range(0,5)` is an **ordered stream**. `collect(Collectors.toList())` preserves encounter order despite parallel execution; each result corresponds to a stable task ID, not thread execution order.
 
-### 20.3. Không dùng same global SplittableRandom trên parallel stream
+### 20.3. Do not use the same global SplittableRandom across a parallel stream
 
-Một `SplittableRandom` instance không dành cho concurrent access không đồng bộ. Pattern tạo một generator per task tránh shared mutable generator state. Trong ứng dụng lớn, có thể dùng `split()` một cách có kiểm soát và ghi mapping streams/tasks.
+A single `SplittableRandom` instance is not meant for unsynchronized concurrent access. Creating one generator per task avoids shared mutable generator state. In larger applications, `split()` can be used in a controlled way with stream/task mappings recorded.
 
-## 21. Khi nào dùng java.util.Random(seed)?
+## 21. When to use java.util.Random(seed)?
 
-`Random` vẫn là API được hỗ trợ. Với một thread test hoặc một generator seed rõ, nó có thể phục vụ reproducibility. Khi cần concurrency hiệu quả, lựa chọn `SplittableRandom` / `RandomGenerator` per task thường phù hợp hơn, vì một shared Random có thể tạo contention.
+`Random` remains a supported API. For a single test thread or an explicitly seeded generator, it can serve reproducibility. When efficient concurrency is needed, choosing per-task `SplittableRandom` / `RandomGenerator` is usually more suitable because a shared `Random` can create contention.
 
-### 21.1. Chương trình I — RandomSeedContrastDemo.java
+### 21.1. Program I — RandomSeedContrastDemo.java
 
 ```java
 import java.util.*;
@@ -666,46 +666,46 @@ public final class RandomSeedContrastDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RandomSeedContrastDemo.java
 java RandomSeedContrastDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 seededRandomReproducible=true
 threadLocalRandomSetSeedRejected=true
 ```
 
-`Random(seed)` cho reproducibility; `ThreadLocalRandom` purposely không expose seed setter. Không vì vậy mà dùng `Random(seed)` để tạo password-reset token: deterministic seeded generators **không** đủ bảo mật.
+`Random(seed)` gives reproducibility; `ThreadLocalRandom` purposely does not expose a seed setter. Do not use `Random(seed)` to generate password-reset tokens just because it takes a seed: deterministic seeded generators are **not** secure enough.
 
-## 22. Phân biệt random thông thường và crypto
+## 22. Distinguishing ordinary randomness from crypto
 
-`ThreadLocalRandom` **không** phải cryptographically secure PRNG. Nó hữu ích cho:
+`ThreadLocalRandom` is **not** a cryptographically secure PRNG. It is useful for:
 
-- Jitter không bảo mật, cân bằng randomized testing.
-- Mô phỏng ngẫu nhiên có thể thay đổi mỗi lần chạy.
-- Randomized work stealing / heuristic không quyết định quyền truy cập.
-- Sampling telemetry không mang yêu cầu bí mật.
-- Game logic không chống đối thủ dự đoán.
+- Non-security jitter and load balancing randomized tests.
+- Random simulations allowed to vary between runs.
+- Randomized work stealing / heuristics that do not decide access rights.
+- Telemetry sampling without secrecy requirements.
+- Game logic not defending against adversarial prediction.
 
-**Không dùng** `ThreadLocalRandom` cho:
+**Do not use** `ThreadLocalRandom` for:
 
 - Session identifiers, password-reset links.
 - CSRF tokens, API keys, invitation secrets.
-- OTP secrets/keys, encryption keys hoặc salts cần nguồn mật mã.
-- Giá trị dùng làm bằng chứng xác thực hoặc quyền truy cập.
-- Lottery/gambling có adversarial fairness / regulation.
-- Bất kỳ việc nào mà dự đoán đầu ra cho phép vượt kiểm soát an ninh.
+- OTP secrets/keys, encryption keys, or salts needing cryptographic sources.
+- Values used as proof of authentication or access rights.
+- Lotteries/gambling with adversarial fairness / regulation requirements.
+- Anything where predicting output allows bypassing security controls.
 
-Dùng `java.security.SecureRandom` khi threat model cần unpredictable output. Việc `SecureRandom` có API khác và seed management khác là **chủ đề riêng**; không gọi `setSeed` trên SecureRandom như cách bắt nó tạo reproducible test sequence.
+Use `java.security.SecureRandom` when the threat model demands unpredictable output. `SecureRandom`'s distinct API and seed management are a **separate topic**; do not call `setSeed` on `SecureRandom` to force it to emit a reproducible test sequence.
 
-## 23. Hiểu giới hạn random state trong thread pool
+## 23. Understanding random state limits in a thread pool
 
-Một thread pool có thể tái sử dụng worker hàng nghìn lần:
+A thread pool can reuse a worker thousands of times:
 
 ```text
 Worker #1:
@@ -718,157 +718,157 @@ Worker #2:
   request E -> ThreadLocalRandom.current()
 ```
 
-Trạng thái PRNG gắn với thread, nên nó không tự reset giữa requests. Đừng suy ra:
+PRNG state belongs to the thread, so it does not reset between requests. Do not infer:
 
-- Request B có seed riêng biệt do default.
-- Đổi kích thước worker pool không ảnh hưởng kết quả theo request.
-- Ngắt thread sẽ reset PRNG seed.
-- Task được retry sẽ dùng lại random sequence.
-- Cùng application input sẽ cho cùng random outputs sau restart.
+- Request B gets a distinct default seed.
+- Changing worker pool size does not affect per-request results.
+- Interrupting a thread resets the PRNG seed.
+- A retried task reuses the same random sequence.
+- Identical application inputs yield identical random outputs after a restart.
 
-Nếu cần kết quả ổn định theo business input, tạo **explicit PRNG per request/task** bằng seed dẫn xuất có kiểm soát.
+If stable results per business input are required, create an **explicit PRNG per request/task** with a controlled derived seed.
 
-## 24. Ranh giới về reproducibility và version
+## 24. Boundaries of reproducibility and versions
 
-Khả năng tái lập cần định nghĩa chính xác:
+Reproducibility needs precise definition:
 
-| Mục tiêu | Cách nên làm |
+| Goal | Recommended approach |
 | --- | --- |
-| Bảo đảm mỗi random value trong range | Assert bounds, không hardcode value |
-| Cùng algorithm/seed tạo sequence giống | Seeded Random/SplittableRandom/RandomGenerator named |
-| Đồng nhất trên mọi Java implementation trong mọi thời đại | Cần contract, pin algorithm/runtime và golden testing |
-| Cùng output dù thread scheduling khác | Seed/stream state **per stable task ID**, không dùng ThreadLocalRandom |
-| Replay một bug simulation | Ghi master seed, version, task mapping và dữ liệu đầu vào |
-| Random secret khó đoán | SecureRandom, không yêu cầu reproducible/public seed |
-| Bảo đảm IDs độc nhất tuyệt đối | Sequence/unique constraint/id allocator, không chỉ PRNG |
+| Ensure every random value is in range | Assert bounds, do not hardcode values |
+| Same algorithm/seed produces same sequence | Seeded `Random`/`SplittableRandom`/named `RandomGenerator` |
+| Identical across all Java implementations forever | Requires contract, pinning algorithm/runtime, and golden testing |
+| Same output despite different thread scheduling | Seed/stream state **per stable task ID**, not `ThreadLocalRandom` |
+| Replay a simulation bug | Record master seed, version, task mapping, and input data |
+| Unguessable random secret | `SecureRandom`, without requiring reproducible/public seeds |
+| Guarantee strictly unique IDs | Sequence/unique constraint/ID allocator, not just a PRNG |
 
-**Không mượn thread IDs làm task seeds** vì chúng có thể thay đổi khi executor được tái cấu hình.
+**Do not borrow thread IDs as task seeds** because they can change when the executor is reconfigured.
 
-## 25. Những sai lầm thường gặp
+## 25. Common mistakes
 
-1. Gọi `new ThreadLocalRandom()` — không phải cách khởi tạo public được hỗ trợ.
-2. Gọi `ThreadLocalRandom.current().setSeed(42)` — `UnsupportedOperationException`.
-3. Cho rằng `ThreadLocalRandom.current()` tạo RNG mới cho mỗi method call.
-4. Cho rằng trạng thái RNG mới được tạo cho từng HTTP request/task.
-5. Dựa vào thread ID/name để định seed reproducible per business job.
-6. Dùng ThreadLocalRandom với password reset/API token.
-7. Test `nextInt(10) == 5` — phụ thuộc random state.
-8. Test hai random values bắt buộc khác nhau — không có guarantee uniqueness.
-9. Quên bound exclusive ở `nextInt(origin,bound)`.
-10. Dùng `Math.abs(nextInt()) % bound` có rủi ro overflow/bias.
-11. Truyền bounds bằng nhau hoặc đảo ngược — `IllegalArgumentException`.
-12. Dùng một `SplittableRandom` shared qua nhiều threads không đồng bộ.
-13. Dùng single shared seeded Random để yêu cầu per-task replay bất biến dù scheduling khác.
-14. Nghĩ `setSeed` trên `SecureRandom` làm reset deterministic (không phải).
-15. Dựa vào internal seed fields của JDK bằng reflection/Unsafe.
-16. Dùng `ThreadLocal<T>` chứa user context trong pool mà quên `remove`.
-17. Hiểu `ThreadLocalRandom` và `ThreadLocal<Random>` là cùng API.
-18. Coi `RandomGeneratorFactory.isStochastic` là phép kiểm CSPRNG.
-19. Coi cùng seed trên các thuật toán khác nhau phải cho cùng output.
-20. Coi random jitter là cơ chế bảo mật chống replay.
-21. Coi random values phân phối đều nghĩa random khó đoán đối thủ.
-22. Dùng `System.currentTimeMillis()` làm seed rồi in/log như một secret.
-23. Dùng `SplittableRandom.split()` đồng thời từ một instance shared mà không có ownership.
-24. Hardcode thread scheduling order trong CI.
-25. Dùng `ThreadLocalRandom.current()` trong test cần golden results.
-26. Tự tạo quá nhiều PRNG object trong hot loops mà không đo performance.
-27. Chọn global RNG khi mục tiêu thật sự là business-specific reproducibility.
-28. Không phiên bản hóa thuật toán khi lưu simulation results lâu dài.
-29. Cho rằng random thread-safe làm shared collections cũng thread-safe.
-30. Không đặt chính sách xử lý seed/replay/logs phù hợp dữ liệu nhạy cảm.
+1. Calling `new ThreadLocalRandom()` — not a supported public instantiation method.
+2. Calling `ThreadLocalRandom.current().setSeed(42)` — throws `UnsupportedOperationException`.
+3. Assuming `ThreadLocalRandom.current()` creates a new RNG per method call.
+4. Assuming fresh RNG state is created for each HTTP request/task.
+5. Relying on thread ID/name for a reproducible seed per business job.
+6. Using `ThreadLocalRandom` for password reset/API tokens.
+7. Testing `nextInt(10) == 5` — depends on random state.
+8. Testing that two random values must differ — no uniqueness guarantee exists.
+9. Forgetting `bound` is exclusive in `nextInt(origin,bound)`.
+10. Using `Math.abs(nextInt()) % bound` with overflow/bias risks.
+11. Passing equal or reversed bounds — throws `IllegalArgumentException`.
+12. Sharing one `SplittableRandom` across threads without synchronization.
+13. Using a single shared seeded `Random` while expecting per-task replay invariant to scheduling.
+14. Thinking `setSeed` on `SecureRandom` resets it deterministically (it does not).
+15. Accessing internal JDK seed fields via reflection/`Unsafe`.
+16. Storing user context in `ThreadLocal<T>` inside a pool and forgetting `remove`.
+17. Treating `ThreadLocalRandom` and `ThreadLocal<Random>` as the same API.
+18. Treating `RandomGeneratorFactory.isStochastic` as a CSPRNG check.
+19. Expecting the same seed on different algorithms to produce the same output.
+20. Treating random jitter as a security mechanism against replay.
+21. Treating uniformly distributed random values as unpredictable to adversaries.
+22. Using `System.currentTimeMillis()` as a seed and printing/logging it as a secret.
+23. Calling `SplittableRandom.split()` concurrently from a shared instance without ownership.
+24. Hardcoding thread scheduling order in CI.
+25. Using `ThreadLocalRandom.current()` in tests requiring golden results.
+26. Allocating too many PRNG objects in hot loops without measuring performance.
+27. Picking a global RNG when the real goal is business-specific reproducibility.
+28. Failing to version the algorithm when archiving long-term simulation results.
+29. Assuming thread-safe randomness makes shared collections thread-safe too.
+30. Failing to set proper handling policies for seeds/replay/logs with sensitive data.
 
-## 26. Bài tập và đáp án
+## 26. Exercises and answers
 
-**1.** `ThreadLocalRandom.current()` dùng cho mục đích gì? **Random thông thường theo trạng thái thread hiện tại**.
+**1.** What is `ThreadLocalRandom.current()` used for? **Ordinary randomness using the current thread's state**.
 
-**2.** `new ThreadLocalRandom()` có public constructor không? **Không**.
+**2.** Does `ThreadLocalRandom` have a public constructor? **No**.
 
-**3.** `ThreadLocalRandom.current().setSeed(123)`? **UnsupportedOperationException**.
+**3.** `ThreadLocalRandom.current().setSeed(123)`? **`UnsupportedOperationException`**.
 
-**4.** ThreadLocalRandom có `getSeed()` public không? **Không**.
+**4.** Does `ThreadLocalRandom` have a public `getSeed()`? **No**.
 
-**5.** Có bảo đảm hai threads sinh số khác nhau ở cùng lượt không? **Không**.
+**5.** Is it guaranteed that two threads generate different numbers on the same step? **No**.
 
-**6.** Thread pool reuse có reset ThreadLocalRandom per task không? **Không có contract reset**.
+**6.** Does thread pool reuse reset `ThreadLocalRandom` per task? **There is no reset contract**.
 
-**7.** `nextInt(2,7)` trả các số nào? **2,3,4,5,6**.
+**7.** What numbers can `nextInt(2,7)` return? **2, 3, 4, 5, 6**.
 
-**8.** `nextInt(5,5)`? **IllegalArgumentException**.
+**8.** `nextInt(5,5)`? **`IllegalArgumentException`**.
 
-**9.** Test ThreadLocalRandom bằng output cố định nên không? **Không**.
+**9.** Should `ThreadLocalRandom` be tested using fixed outputs? **No**.
 
-**10.** Có thể test bất biến nào? **Range, bound exceptions, correct data structures**.
+**10.** What invariants can be tested? **Ranges, bound exceptions, correct data structures**.
 
-**11.** Muốn reproducible test, chọn gì? **Seeded SplittableRandom/Random hoặc named RandomGenerator**.
+**11.** For reproducible tests, what should you choose? **Seeded `SplittableRandom`/`Random` or a named `RandomGenerator`**.
 
-**12.** Muốn reproducible parallel jobs dù scheduling khác? **Per stable task ID PRNG**.
+**12.** For reproducible parallel jobs despite varying scheduling? **Per stable task ID PRNG**.
 
-**13.** Dùng thread name làm task ID có tốt không? **Không**.
+**13.** Is using thread name as task ID good? **No**.
 
-**14.** `ThreadLocal<T>` có `remove()` không? **Có**.
+**14.** Does `ThreadLocal<T>` have `remove()`? **Yes**.
 
-**15.** `ThreadLocalRandom` có `remove()` public giống vậy không? **Không**.
+**15.** Does `ThreadLocalRandom` have an equivalent public `remove()`? **No**.
 
-**16.** Dùng `ThreadLocal<Random>` thay cho seeded per task có bắt buộc đúng không? **Không**, state theo thread vẫn khó replay theo job.
+**16.** Is using `ThreadLocal<Random>` guaranteed right instead of per-task seeding? **No**, per-thread state is still hard to replay per job.
 
-**17.** `RandomGeneratorFactory.isStochastic` có đảm bảo cryptographically strong? **Không**.
+**17.** Does `RandomGeneratorFactory.isStochastic` guarantee cryptographically strong output? **No**.
 
-**18.** Một seeded `SplittableRandom` có tạo security token an toàn không? **Không**.
+**18.** Can a seeded `SplittableRandom` generate a secure token? **No**.
 
-**19.** `SecureRandom` có tạo reproducible test sequence bằng `setSeed` không? **Không nên giả định; SecureRandom có seed/entropy policy riêng**.
+**19.** Does `SecureRandom` produce reproducible test sequences via `setSeed`? **Do not assume so; `SecureRandom` has its own seed/entropy policies**.
 
-**20.** `ThreadLocalRandom` có được dùng cho exponential backoff jitter thông thường? **Có, nếu jitter không cần bí mật và không cần replay**.
+**20.** Can `ThreadLocalRandom` be used for ordinary exponential backoff jitter? **Yes, if jitter needs neither secrecy nor replay**.
 
-**21.** Số lần gọi nextInt trong một task ảnh hưởng state của thread không? **Có, nó tiêu thụ output/state**.
+**21.** Does the number of `nextInt` calls in one task affect the thread's state? **Yes, it consumes output/state**.
 
-**22.** Nếu task chạy trên worker khác có chắc cùng random output? **Không**.
+**22.** If a task runs on a different worker, is the random output guaranteed to match? **No**.
 
-**23.** Cùng seed nhưng dùng Random và SplittableRandom cho giống chuỗi không? **Không**.
+**23.** With the same seed, do `Random` and `SplittableRandom` produce the same sequence? **No**.
 
-**24.** Dùng `Math.abs(Integer.MIN_VALUE)` có ra số âm không? **Có**, cần tránh modulo tùy tiện.
+**24.** Can `Math.abs(Integer.MIN_VALUE)` produce a negative number? **Yes**, avoid arbitrary modulo.
 
-**25.** `nextDouble(0,1)` trả đúng 1.0 không? **Không, upper bound exclusive**.
+**25.** Can `nextDouble(0,1)` return exactly `1.0`? **No, upper bound is exclusive**.
 
-**26.** Random per-thread có tự bảo vệ array shared được ghi sau đó không? **Không**.
+**26.** Does per-thread randomness automatically protect a shared array written afterward? **No**.
 
-**27.** Có nên so sánh RNG object `==` giữa threads để xác định seed isolation? **Không**, đó không phải contract cần dựa vào.
+**27.** Should you compare RNG objects with `==` across threads to verify seed isolation? **No**, that is not a contract to rely on.
 
-**28.** ThreadLocalRandom có tránh một số contention của shared Random không? **Có, đó là một lý do dùng**.
+**28.** Does `ThreadLocalRandom` avoid some contention of a shared `Random`? **Yes, that is one reason to use it**.
 
-**29.** Muốn test chuỗi chính xác lâu dài, lưu gì? **Algorithm name/version, seed, task mapping và input**.
+**29.** To test an exact sequence long-term, what should be saved? **Algorithm name/version, seed, task mapping, and inputs**.
 
-**30.** Muốn một identifier bảo đảm không trùng, chỉ dùng RNG được không? **Không, cần uniqueness policy/constraint**.
+**30.** To get a guaranteed non-duplicate identifier, can you rely solely on an RNG? **No, a uniqueness policy/constraint is required**.
 
-## 27. Checklist triển khai
+## 27. Implementation checklist
 
-- [ ] Chỉ dùng ThreadLocalRandom cho **non-security** randomness.
-- [ ] Gọi `ThreadLocalRandom.current()` trong thread sử dụng.
-- [ ] Không gọi new hoặc setSeed trên ThreadLocalRandom.
-- [ ] Không giả định per-task state khi executor reuse workers.
-- [ ] Random values được kiểm bằng range/invariants thay vì exact samples.
-- [ ] Bounds origin inclusive, upper exclusive.
-- [ ] Không tạo modulo bias/overflow qua Math.abs.
-- [ ] Không dùng RNG làm khóa cho shared business state.
-- [ ] Nếu cần deterministic replay, dùng PRNG seed rõ **per task**.
-- [ ] Không chia sẻ SplittableRandom instance giữa threads không đồng bộ.
-- [ ] Pin algorithm/version khi golden tests quan trọng.
-- [ ] Không dùng thread IDs làm task seeds.
-- [ ] Nếu dùng ThreadLocal<T> cho application context, cleanup bằng remove().
-- [ ] Không lưu context người dùng sang task khác trong thread pool.
-- [ ] Không dùng isStochastic như crypto-strength check.
-- [ ] Mật mã dùng SecureRandom và threat modeling riêng.
-- [ ] Không log raw token/secret hoặc secret seed.
-- [ ] Bài test có thể chạy Java 17+ với output đáng tin.
+- [ ] Use `ThreadLocalRandom` only for **non-security** randomness.
+- [ ] Call `ThreadLocalRandom.current()` in the thread using it.
+- [ ] Never call `new` or `setSeed` on `ThreadLocalRandom`.
+- [ ] Never assume per-task state when an executor reuses workers.
+- [ ] Verify random values via ranges/invariants rather than exact samples.
+- [ ] Ensure `origin` is inclusive and upper bound is exclusive.
+- [ ] Never introduce modulo bias/overflow via `Math.abs`.
+- [ ] Never use an RNG as a lock for shared business state.
+- [ ] When deterministic replay is needed, use an explicitly seeded PRNG **per task**.
+- [ ] Never share a `SplittableRandom` instance across threads without synchronization.
+- [ ] Pin algorithm/version when golden tests matter.
+- [ ] Never use thread IDs as task seeds.
+- [ ] If using `ThreadLocal<T>` for application context, clean up with `remove()`.
+- [ ] Never retain user context into another task in a thread pool.
+- [ ] Never use `isStochastic` as a crypto-strength check.
+- [ ] Use `SecureRandom` and dedicated threat modeling for cryptography.
+- [ ] Never log raw tokens/secrets or secret seeds.
+- [ ] Ensure tests can run on Java 17+ with reliable output.
 
-## 28. Tài liệu Java chính thức
+## 28. Official Java documentation
 
-- [ThreadLocalRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current()`, per-thread random state, `setSeed` unsupported, bounds.
-- [Random — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): seeded Random, thread-safe usage, inherited APIs.
-- [ThreadLocal — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): per-thread application context, `withInitial` và `remove`.
-- [SplittableRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): seeded/splittable PRNG dùng cho parallel tasks, không crypto.
+- [ThreadLocalRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): `current()`, per-thread random state, unsupported `setSeed`, bounds.
+- [Random — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Random.html): seeded `Random`, thread-safe usage, inherited APIs.
+- [ThreadLocal — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): per-thread application context, `withInitial` and `remove`.
+- [SplittableRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/SplittableRandom.html): seeded/splittable PRNG for parallel tasks, non-crypto.
 - [RandomGenerator — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGenerator.html): RNG abstraction, Java 17.
-- [RandomGeneratorFactory — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGeneratorFactory.html): lựa chọn generator by name/seed, category info.
-- [ExecutorService — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): thread pools, Futures và shutdown.
-- [SecureRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): CSPRNG cho các bí mật và use cases có adversary.
+- [RandomGeneratorFactory — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/random/RandomGeneratorFactory.html): selecting generators by name/seed, category info.
+- [ExecutorService — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): thread pools, Futures, and shutdown.
+- [SecureRandom — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): CSPRNG for secrets and adversarial use cases.
 
-**Tóm tắt:** `ThreadLocalRandom.current()` là cách hiệu quả để sinh số giả ngẫu nhiên **theo trạng thái thread** mà không chia sẻ một seed mutable cho mọi threads. API **không cho đặt seed** và **không hứa tái lập theo từng task**, đặc biệt với thread pools tái sử dụng workers. Hãy test bằng bất biến; nếu cần replay, tạo `SplittableRandom(seed)` hoặc named `RandomGenerator` **per task với ID ổn định**. Tuyệt đối không dùng ThreadLocalRandom để tạo bí mật mật mã: cần `SecureRandom`.
+**Summary:** `ThreadLocalRandom.current()` is an efficient way to generate pseudorandom numbers **per thread state** without sharing one mutable seed across all threads. The API **does not allow setting a seed** and **does not promise per-task reproducibility**, especially with thread pools reusing workers. Test with invariants; when replay is required, create a `SplittableRandom(seed)` or named `RandomGenerator` **per task with a stable ID**. Never use `ThreadLocalRandom` to generate cryptographic secrets: use `SecureRandom`.

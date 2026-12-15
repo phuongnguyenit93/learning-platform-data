@@ -1,78 +1,78 @@
-# Chạy tiến trình JVM riêng để so sánh cấu hình charset khởi động một cách độc lập
+# Running Separate JVM Processes to Independently Compare Startup Charset Configurations
 
-## 1. Vì sao phải so sánh trong các JVM riêng?
+## 1. Why Compare in Separate JVMs?
 
-Trong module **JAVA_VERSION_JAVA18**, [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) đưa UTF-8 thành charset mặc định của nhiều API Java từ JDK 18. Một chương trình có thể cần xác minh hành vi khi JVM khởi động theo cấu hình mặc định, khi yêu cầu tương thích với charset native, và khi chỉ định UTF-8 rõ ràng.
+In the **JAVA_VERSION_JAVA18** module, [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) makes UTF-8 the default charset for many Java APIs starting in JDK 18. A program may need to verify behavior when the JVM starts under the default configuration, when requesting compatibility with the native charset, and when explicitly specifying UTF-8.
 
-Charset mặc định được thiết lập trong quá trình khởi động JVM. Thay đổi `System.setProperty("file.encoding", ...)` sau khi chương trình đã chạy không phải cách được hỗ trợ để khởi tạo lại `Charset.defaultCharset()` hay cấu hình lại các API đã tạo. Muốn so sánh các cấu hình khởi động, hãy chạy **mỗi cấu hình trong một tiến trình JVM mới**.
+The default charset is established during JVM startup. Calling `System.setProperty("file.encoding", ...)` after the program has started is not a supported way to reinitialize `Charset.defaultCharset()` or reconfigure already created APIs. To compare startup configurations, run **each configuration in a fresh JVM process**.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Ta sẽ dùng `ProcessBuilder` để chạy nhiều tiến trình con từ cùng một chương trình:
+This lesson belongs to the **Encoding Verification** chapter. We will use `ProcessBuilder` to launch multiple child processes from the same program:
 
-- JVM mặc định của JDK 18+: không truyền `file.encoding`, để kiểm tra giá trị mặc định UTF-8.
-- JVM có `-Dfile.encoding=UTF-8`: chỉ định rõ UTF-8 ngay khi khởi động.
-- JVM có `-Dfile.encoding=COMPAT`: yêu cầu charset mặc định tương thích với charset native của môi trường chạy.
+- Default JDK 18+ JVM: do not pass `file.encoding`, testing the default UTF-8 value.
+- JVM with `-Dfile.encoding=UTF-8`: explicitly specify UTF-8 at startup.
+- JVM with `-Dfile.encoding=COMPAT`: request a default charset compatible with the runtime environment's native charset.
 
-Mỗi tiến trình sẽ tự in `file.encoding`, `native.encoding`, `Charset.defaultCharset()` và kết quả đọc/ghi mẫu. Chương trình cha thu stdout dưới dạng byte và giải mã phần báo cáo ASCII bằng charset tường minh, để chính phép thử không phụ thuộc vào cách terminal hiển thị tiếng Việt.
+Each process prints `file.encoding`, `native.encoding`, `Charset.defaultCharset()`, and sample read/write results. The parent program captures stdout as raw bytes and decodes the ASCII report with an explicit charset so the test itself does not depend on how the terminal renders Vietnamese.
 
-## 2. Điều gì được thiết lập khi JVM khởi động?
+## 2. What Is Configured at JVM Startup?
 
-Trên JDK 18+:
+On JDK 18+:
 
-- Nếu không chỉ định chế độ khác, charset mặc định là `UTF-8`.
-- `-Dfile.encoding=COMPAT` yêu cầu JDK dùng hành vi charset mặc định tương thích với charset native của nền tảng.
-- `-Dfile.encoding=UTF-8` chỉ định rõ UTF-8.
-- `native.encoding` cung cấp tên charset native mà runtime nhận diện. Đây là thông tin môi trường; nó không mô tả charset của từng file hoặc giao thức.
-- Với mục đích cấu hình của JEP 400, `UTF-8` và `COMPAT` là hai giá trị được hỗ trợ. Đặt tên charset tùy ý như `-Dfile.encoding=windows-1252` không phải cách cấu hình được hỗ trợ trên JDK 18+.
+- Unless another mode is specified, the default charset is `UTF-8`.
+- `-Dfile.encoding=COMPAT` asks the JDK to use default charset behavior compatible with the platform's native charset.
+- `-Dfile.encoding=UTF-8` explicitly specifies UTF-8.
+- `native.encoding` reports the native charset name detected by the runtime. This is environment information; it does not describe the charset of individual files or protocols.
+- For JEP 400 configuration purposes, `UTF-8` and `COMPAT` are the two supported values. Passing an arbitrary charset name such as `-Dfile.encoding=windows-1252` is not a supported configuration on JDK 18+.
 
-Giá trị thực tế của `COMPAT` phụ thuộc nền tảng và cấu hình môi trường. Trên máy có charset native UTF-8, chế độ `COMPAT` có thể cho kết quả giống chế độ mặc định UTF-8. Phép thử phải in `native.encoding` và `Charset.defaultCharset()` để giải thích kết quả thay vì giả định hai chế độ luôn khác nhau.
+The actual value of `COMPAT` depends on the platform and environment configuration. On a machine whose native charset is UTF-8, `COMPAT` mode may yield the same result as default UTF-8. The test must print `native.encoding` and `Charset.defaultCharset()` to explain the outcome instead of assuming the two modes always differ.
 
-### 2.1. Vì sao không thể đổi default charset giữa chương trình?
+### 2.1. Why Can't the Default Charset Be Changed Mid-Program?
 
-Ví dụ sau không phải phép thử hợp lệ:
+The following is not a valid test:
 
 ```java
 System.setProperty("file.encoding", "COMPAT");
 
-// Không được bảo đảm sẽ làm Charset.defaultCharset() đổi theo.
+// Not guaranteed to change Charset.defaultCharset().
 System.out.println(Charset.defaultCharset());
 ```
 
-Các API và runtime có thể đã khởi tạo hoặc lưu charset mặc định trước khi thuộc tính bị thay đổi. Nếu cần kiểm tra `UTF-8` và `COMPAT`, hãy khởi chạy hai JVM độc lập với tùy chọn tương ứng.
+APIs and the runtime may have already initialized or cached the default charset before the property was modified. If you need to test both `UTF-8` and `COMPAT`, launch two independent JVMs with the corresponding options.
 
-### 2.2. System property của tiến trình cha không tự truyền sang tiến trình con
+### 2.2. Parent System Properties Are Not Automatically Propagated to Child Processes
 
-`ProcessBuilder` kế thừa môi trường của tiến trình cha, nhưng không tự sao chép toàn bộ system properties của JVM cha sang JVM con. Muốn đặt `file.encoding` cho tiến trình con, truyền tùy chọn `-Dfile.encoding=...` trong danh sách lệnh, trước tên lớp chính.
+`ProcessBuilder` inherits the parent process's environment, yet does not automatically copy all of the parent JVM's system properties into the child JVM. To set `file.encoding` for a child process, pass `-Dfile.encoding=...` in the command list before the main class name.
 
-Các biến môi trường `JAVA_TOOL_OPTIONS` và `JDK_JAVA_OPTIONS` có thể bổ sung tùy chọn cho JVM mới. Để phép thử có thể lặp lại, ví dụ dưới đây loại bỏ hai biến đó khỏi **môi trường bản sao của tiến trình con**. Môi trường của tiến trình cha không bị sửa đổi.
+The environment variables `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` can inject extra options into a new JVM. To keep the test reproducible, the example below removes those two variables from **the child process's copied environment**. The parent process's environment is left untouched.
 
-## 3. Thiết kế phép thử: cùng mã nguồn, ba lần khởi động
+## 3. Test Design: Same Source Code, Three Launches
 
-Ta sẽ tạo một lớp duy nhất có hai chế độ:
+We will create a single class with two modes:
 
-- Chạy bình thường: đóng vai trò tiến trình cha, khởi chạy ba JVM con.
-- Chạy với tham số `--probe`: đóng vai trò tiến trình con, đọc charset mặc định của chính nó và in kết quả.
+- Normal run: acts as the parent process and launches three child JVMs.
+- Run with `--probe`: acts as the child process, inspects its own default charset, and prints the results.
 
-Cả ba JVM con dùng cùng executable trong `java.home`, cùng classpath và cùng lớp chính. Điểm khác nhau duy nhất trong lệnh khởi chạy là tùy chọn `file.encoding`.
+All three child JVMs use the same executable under `java.home`, the same classpath, and the same main class. The only difference in the launch command is the `file.encoding` option.
 
 ```text
-Tiến trình cha
+Parent process
     |
     +-- java CharsetForkLab --probe
-    |       Không truyền file.encoding
-    |       -> JDK mặc định
+    |       No file.encoding passed
+    |       -> JDK default
     |
     +-- java -Dfile.encoding=UTF-8 CharsetForkLab --probe
-    |       -> UTF-8 tường minh
+    |       -> Explicit UTF-8
     |
     +-- java -Dfile.encoding=COMPAT CharsetForkLab --probe
-            -> charset native tương thích
+            -> Compatible native charset
 ```
 
-Để tránh nhầm kết quả do terminal, tiến trình con chỉ gửi báo cáo ASCII: tên charset, code point dạng `U+XXXX`, byte dạng hex và giá trị boolean. Tiến trình cha nhận byte stdout bằng `InputStream.readAllBytes()` rồi chuyển thành nội dung ASCII bằng `StandardCharsets.US_ASCII`.
+To avoid terminal misinterpretation, the child process emits only an ASCII report: charset names, `U+XXXX` code points, hex bytes, and boolean values. The parent receives stdout bytes via `InputStream.readAllBytes()` and decodes the ASCII content with `StandardCharsets.US_ASCII`.
 
-## 4. Chương trình Java chạy các JVM con
+## 4. Java Program Launching Child JVMs
 
-Lưu mã dưới đây thành **CharsetForkLab.java** bằng UTF-8. Mã dùng `ProcessBuilder`, `Charset.defaultCharset()`, `System.getProperty`, `System.out.charset()` và `StandardCharsets`; các API này đều có trên JDK hiện đại.
+Save the code below as **CharsetForkLab.java** in UTF-8. It uses `ProcessBuilder`, `Charset.defaultCharset()`, `System.getProperty`, `System.out.charset()`, and `StandardCharsets`; all of these APIs are available on modern JDKs.
 
 ```java
 import java.io.IOException;
@@ -100,7 +100,7 @@ public final class CharsetForkLab {
         String classPath = System.getProperty("java.class.path");
         if (classPath == null || classPath.isBlank()) {
             throw new IllegalStateException(
-                    "Ví dụ này cần chạy từ classpath không rỗng");
+                    "This example must be run with a non-empty classpath");
         }
 
         String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
@@ -118,7 +118,7 @@ public final class CharsetForkLab {
         List<String> command = new ArrayList<>();
         command.add(javaExecutable.toString());
 
-        // JVM option phải đứng trước tên lớp chính.
+        // JVM options must precede the main class name.
         if (fileEncoding != null) {
             command.add("-Dfile.encoding=" + fileEncoding);
         }
@@ -131,7 +131,7 @@ public final class CharsetForkLab {
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectErrorStream(true);
 
-        // Loại bỏ các biến có thể chèn JVM options vào tiến trình con.
+        // Remove variables that could inject JVM options into the child process.
         builder.environment().remove("JAVA_TOOL_OPTIONS");
         builder.environment().remove("JDK_JAVA_OPTIONS");
 
@@ -144,13 +144,13 @@ public final class CharsetForkLab {
         int exitCode = child.waitFor();
 
         writeAsciiLine("===== " + label + " =====");
-        // Báo cáo con chỉ chứa ASCII nên có thể chuyển tiếp nguyên byte.
+        // Child report contains only ASCII, so forward raw bytes directly.
         System.out.write(report);
         System.out.flush();
 
         if (exitCode != 0) {
             throw new IllegalStateException(
-                    label + " kết thúc với exit code " + exitCode);
+                    label + " exited with code " + exitCode);
         }
     }
 
@@ -209,129 +209,129 @@ public final class CharsetForkLab {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa file:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 CharsetForkLab.java
 java CharsetForkLab
 ```
 
-Ví dụ chạy trên Windows PowerShell:
+Example run on Windows PowerShell:
 
 ```powershell
 javac -encoding UTF-8 CharsetForkLab.java
 java CharsetForkLab
 ```
 
-Đây là ví dụ chạy từ classpath. Nếu dự án dùng Java module, cần thay cặp tùy chọn `-cp`/tên lớp bằng `--module-path` và `-m module/name` tương ứng; nguyên tắc truyền tùy chọn JVM trước entry point vẫn giữ nguyên.
+This example runs from the classpath. If your project uses Java modules, replace the `-cp`/class-name pair with `--module-path` and `-m module/name` accordingly; the rule of passing JVM options before the entry point still holds.
 
-## 5. Đọc kết quả của từng tiến trình
+## 5. Reading the Output of Each Process
 
-Mỗi khối báo cáo bắt đầu bằng một nhãn do tiến trình cha in ra:
+Each report block starts with a label printed by the parent process:
 
-| Nhãn | Cấu hình JVM con | Mục đích |
+| Label | Child JVM configuration | Purpose |
 | --- | --- | --- |
-| `JDK_DEFAULT` | Không truyền `-Dfile.encoding` | Xác nhận mặc định của JDK 18+ trong môi trường chạy. |
-| `EXPLICIT_UTF8` | `-Dfile.encoding=UTF-8` | Xác nhận cấu hình UTF-8 tường minh ngay khi khởi động. |
-| `COMPAT` | `-Dfile.encoding=COMPAT` | Xác nhận default charset tương thích với charset native. |
+| `JDK_DEFAULT` | No `-Dfile.encoding` passed | Verifies the JDK 18+ default in the runtime environment. |
+| `EXPLICIT_UTF8` | `-Dfile.encoding=UTF-8` | Verifies explicit UTF-8 configuration at startup. |
+| `COMPAT` | `-Dfile.encoding=COMPAT` | Verifies default charset compatibility with the native charset. |
 
-Trong từng báo cáo:
+Inside each report:
 
-- `file.encoding` cho biết giá trị cấu hình mà JVM con nhận lúc khởi động.
-- `native.encoding` cho biết charset native mà JDK nhận diện.
-- `defaultCharset` là kết quả thực tế của `Charset.defaultCharset()` trong chính tiến trình con.
-- `stdoutCharset` là charset của `PrintStream` stdout. Nó được in riêng vì charset của console/stream là một ranh giới khác với charset mặc định dùng cho các API.
-- `default.decode.utf8.codePoints` là kết quả khi dùng `new String(bytes)` và do đó phụ thuộc default charset.
-- `explicit.decode.utf8.codePoints` là kết quả khi dùng `new String(bytes, UTF_8)`, luôn giải mã byte mẫu theo UTF-8.
-- `default.encode.cafe.hex` là byte khi dùng `String.getBytes()` không truyền charset.
-- `explicit.encode.cafe.utf8.hex` là byte khi dùng `String.getBytes(UTF_8)`, luôn là `63 61 66 C3 A9`.
+- `file.encoding` shows the configuration value received by the child JVM at startup.
+- `native.encoding` shows the native charset detected by the JDK.
+- `defaultCharset` is the actual result of `Charset.defaultCharset()` inside the child process itself.
+- `stdoutCharset` is the charset of the stdout `PrintStream`. It is printed separately because the console/stream charset is a separate boundary from the default charset used by APIs.
+- `default.decode.utf8.codePoints` is the result of `new String(bytes)`, which depends on the default charset.
+- `explicit.decode.utf8.codePoints` is the result of `new String(bytes, UTF_8)`, which always decodes the sample bytes as UTF-8.
+- `default.encode.cafe.hex` shows the bytes produced by the no-arg `String.getBytes()`.
+- `explicit.encode.cafe.utf8.hex` shows the bytes produced by `String.getBytes(UTF_8)`, always `63 61 66 C3 A9`.
 
-Nếu charset native khác UTF-8, chế độ `COMPAT` có thể cho kết quả `default.decode` hoặc `default.encode` khác chế độ mặc định. Nếu charset native cũng là UTF-8, hai chế độ có thể cho kết quả giống nhau. Cả hai đều là kết quả hợp lệ; hãy căn cứ vào `native.encoding` và `defaultCharset` để giải thích.
+If the native charset differs from UTF-8, `COMPAT` mode can produce different `default.decode` or `default.encode` results from the default mode. If the native charset is also UTF-8, both modes can yield identical results. Both outcomes are valid; rely on `native.encoding` and `defaultCharset` to interpret them.
 
-### 5.1. Vì sao báo cáo dùng code point và hex?
+### 5.1. Why Does the Report Use Code Points and Hex?
 
-Nếu terminal hiển thị `café` thành mojibake hoặc ký tự thay thế, chỉ nhìn dòng text không đủ để biết chuỗi trong JVM đã sai hay font/terminal hiển thị sai. Mã báo cáo code point như `U+0063 U+0061 U+0066 U+00E9` và byte hex như `63 61 66 C3 A9`, đều chỉ chứa ký tự ASCII.
+If the terminal renders `café` as mojibake or replacement characters, looking at the text line alone cannot tell whether the in-JVM string was wrong or the font/terminal misrendered it. Code point representations like `U+0063 U+0061 U+0066 U+00E9` and hex bytes like `63 61 66 C3 A9` contain purely ASCII characters.
 
-Tiến trình con gửi báo cáo bằng `System.out.write()` với byte US-ASCII. Tiến trình cha chuyển tiếp nguyên byte nhận được thay vì giải mã bằng default charset của cha. Nhờ đó, việc so sánh cấu hình charset không bị nhiễu bởi một lần chuyển đổi ký tự ở kênh báo cáo.
+The child process emits its report via `System.out.write()` using US-ASCII bytes. The parent forwards the received bytes verbatim rather than decoding with the parent's default charset. This keeps charset configuration comparisons free from conversion noise in the reporting channel.
 
-## 6. Những điều phép thử chứng minh — và không chứng minh
+## 6. What the Test Proves — and What It Does Not Prove
 
-| Kết quả | Kết luận được phép |
+| Result | Valid conclusion |
 | --- | --- |
-| `defaultCharset=UTF-8` ở `JDK_DEFAULT` | JVM con dùng UTF-8 mặc định theo JEP 400. |
-| `defaultCharset` ở `COMPAT` bằng `native.encoding` | JVM con đã dùng chế độ tương thích với charset native. |
-| `explicit.decode.utf8.codePoints` giống nhau ở cả ba tiến trình | API nhận UTF-8 tường minh giữ nguyên cách giải mã bất kể default charset. |
-| `explicit.encode.cafe.utf8.hex` giống nhau ở cả ba tiến trình | API `getBytes(UTF_8)` tạo cùng byte UTF-8. |
-| `default.encode.cafe.hex` khác giữa các tiến trình | API dùng default charset chịu ảnh hưởng của cấu hình khởi động. |
-| Kết quả `COMPAT` giống `JDK_DEFAULT` | Charset native có thể là UTF-8; không có nghĩa `COMPAT` bị bỏ qua. |
+| `defaultCharset=UTF-8` in `JDK_DEFAULT` | Child JVM uses UTF-8 by default per JEP 400. |
+| `defaultCharset` in `COMPAT` equals `native.encoding` | Child JVM used compatibility mode matching the native charset. |
+| `explicit.decode.utf8.codePoints` identical across all three processes | Explicit UTF-8 APIs preserve decoding behavior regardless of default charset. |
+| `explicit.encode.cafe.utf8.hex` identical across all three processes | `getBytes(UTF_8)` produces identical UTF-8 bytes. |
+| `default.encode.cafe.hex` differs across processes | Default-charset APIs are affected by startup configuration. |
+| `COMPAT` output matches `JDK_DEFAULT` | Native charset may be UTF-8; it does not mean `COMPAT` was ignored. |
 
-Phép thử không chứng minh mọi API đều dùng `Charset.defaultCharset()`. Một số API có charset cố định trong hợp đồng; ví dụ `Files.readString(path)` và `Files.writeString(path, text)` dùng UTF-8 theo đặc tả. Một số API khác có charset riêng cho console. Luôn kiểm tra tài liệu của overload cụ thể.
+This test does not prove that every API uses `Charset.defaultCharset()`. Some APIs have a fixed charset in their contract; for example, `Files.readString(path)` and `Files.writeString(path, text)` use UTF-8 per their specification. Other APIs have console-specific charsets. Always check the documentation of the specific overload.
 
-Phép thử cũng không chứng minh một file có sẵn là UTF-8. Charset của file phải được xác định theo định dạng hoặc bên phát. Nếu dữ liệu được quy định là UTF-8, hãy truyền `StandardCharsets.UTF_8` rõ ràng thay vì trông chờ chế độ mặc định.
+Nor does the test prove that an existing file is UTF-8. A file's charset must be determined from its format or producer. When data is specified as UTF-8, pass `StandardCharsets.UTF_8` explicitly instead of counting on the default mode.
 
-## 7. Cách tránh kết quả sai lệch khi chạy tiến trình con
+## 7. Avoiding Skewed Results When Launching Child Processes
 
-### 7.1. Truyền từng đối số riêng trong ProcessBuilder
+### 7.1. Pass Each Argument Separately in ProcessBuilder
 
-Dùng danh sách đối số như ví dụ. Không ghép cả lệnh thành một chuỗi shell rồi tự xử lý dấu cách/escape. `ProcessBuilder` truyền từng phần tử thành đối số riêng, nên đường dẫn Java hoặc classpath có dấu cách vẫn được giữ nguyên.
+Use an argument list as shown in the example. Do not concatenate the entire command into a single shell string and handle spaces/escaping yourself. `ProcessBuilder` passes each element as a separate argument, preserving Java paths or classpaths containing spaces.
 
-### 7.2. Đặt JVM option trước lớp chính
+### 7.2. Place JVM Options Before the Main Class
 
-Lệnh đúng:
+Correct command:
 
 ```bash
 java -Dfile.encoding=COMPAT -cp . CharsetForkLab --probe
 ```
 
-Nếu đặt `-Dfile.encoding=COMPAT` sau `CharsetForkLab`, nó trở thành tham số cho `main(String[] args)`, không còn là tùy chọn khởi động JVM.
+If `-Dfile.encoding=COMPAT` is placed after `CharsetForkLab`, it becomes an argument to `main(String[] args)` rather than a JVM startup option.
 
-### 7.3. Dùng đúng Java executable
+### 7.3. Use the Right Java Executable
 
-Ví dụ lấy executable từ `java.home` của JVM cha để các tiến trình con dùng cùng bản JDK. Nếu mục tiêu là so sánh giữa các phiên bản JDK, hãy chủ động truyền đường dẫn executable cho từng bản JDK và in `java.version` trong mỗi tiến trình.
+The example locates the executable from the parent JVM's `java.home` so child processes run on the same JDK build. If the goal is comparing across JDK versions, pass each JDK's executable path explicitly and print `java.version` in each process.
 
-### 7.4. Không giả định system properties được kế thừa
+### 7.4. Do Not Assume System Properties Are Inherited
 
-Tiến trình con không tự nhận `System.setProperty` của cha. Các tùy chọn phải xuất hiện trong command line hoặc được cấu hình qua biến môi trường JVM. Ví dụ loại bỏ `JAVA_TOOL_OPTIONS` và `JDK_JAVA_OPTIONS` nhằm làm rõ ba cấu hình đang kiểm thử; nếu môi trường build bắt buộc các biến này cho agent hoặc công cụ giám sát, cần cân nhắc tác động trước khi loại bỏ chúng.
+Child processes do not inherit the parent's `System.setProperty` values. Options must appear on the command line or be configured via JVM environment variables. Removing `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` isolates the three configurations under test; if your build environment requires those variables for agents or monitoring tools, evaluate the impact before stripping them.
 
-### 7.5. Kiểm tra exit code và đọc hết output
+### 7.5. Check Exit Codes and Drain Output Completely
 
-Đọc stdout/stderr đến EOF trước khi kết luận tiến trình hoàn thành; ví dụ gộp stderr vào stdout và đọc toàn bộ byte báo cáo. Sau đó kiểm tra `waitFor()` và exit code. Một tiến trình con thất bại khi khởi động không được tính là phép thử charset thành công.
+Read stdout/stderr until EOF before concluding that the process finished; for example, merge stderr into stdout and read all report bytes. Then inspect `waitFor()` and the exit code. A child process that failed during startup does not count as a successful charset test.
 
-## 8. Biến thể: chạy nhiều JVM từ một bộ test
+## 8. Variant: Launching Multiple JVMs from a Test Suite
 
-Trong CI hoặc integration test, có thể tách chương trình probe thành một lớp riêng rồi dùng test runner khởi chạy từng JVM với tham số khác nhau. Điều quan trọng là mỗi cấu hình phải có **process boundary** thực sự:
+In CI or integration tests, you can extract the probe program into its own class and have the test runner launch each JVM with distinct arguments. Crucially, each configuration must have a genuine **process boundary**:
 
 ```text
 Test case: default
-    -> JVM mới, không có file.encoding override
+    -> New JVM, no file.encoding override
 
 Test case: explicit UTF-8
-    -> JVM mới, -Dfile.encoding=UTF-8
+    -> New JVM, -Dfile.encoding=UTF-8
 
 Test case: compatibility
-    -> JVM mới, -Dfile.encoding=COMPAT
+    -> New JVM, -Dfile.encoding=COMPAT
 ```
 
-Không dùng một test method để gọi `System.setProperty` nhiều lần rồi coi mỗi lần là một lần khởi động mới. Test đó chỉ thay đổi system property, không tái tạo quá trình khởi tạo charset của JVM.
+Do not have a single test method call `System.setProperty` repeatedly and treat each call as a fresh startup. That merely mutates a system property without reproducing JVM charset initialization.
 
-Nếu kiểm thử API có charset tường minh, chạy cùng test ở nhiều tiến trình giúp chứng minh tính ổn định của hợp đồng. Nếu kiểm thử API phụ thuộc default charset, hãy ghi lại cấu hình thực tế và đặt kỳ vọng theo `Charset.defaultCharset()` của từng tiến trình, thay vì hard-code rằng `COMPAT` phải khác UTF-8 trên mọi máy.
+When testing explicit-charset APIs, running the same test across multiple processes proves contract stability. When testing default-charset APIs, record the active configuration and base assertions on each process's `Charset.defaultCharset()`, rather than hard-coding that `COMPAT` must differ from UTF-8 on every machine.
 
-## 9. Bài thực hành và tiêu chí hoàn thành
+## 9. Exercises and Completion Criteria
 
-1. Biên dịch `CharsetForkLab` và chạy chương trình cha. Xác nhận có ba khối `JDK_DEFAULT`, `EXPLICIT_UTF8`, `COMPAT`.
-2. Ghi lại `file.encoding`, `native.encoding`, `defaultCharset` và `stdoutCharset` của từng JVM con.
-3. So sánh `default.decode.utf8.codePoints` với `explicit.decode.utf8.codePoints`; giải thích sự khác nhau nếu native charset không phải UTF-8.
-4. So sánh `default.encode.cafe.hex` và `explicit.encode.cafe.utf8.hex`; xác định API nào phụ thuộc default charset.
-5. Chạy chương trình cha từ một JVM đã khởi chạy với `-Dfile.encoding=COMPAT`. Xác nhận JVM con `JDK_DEFAULT` vẫn dùng cấu hình khởi động mặc định riêng vì system property của cha không tự truyền sang con.
-6. Chạy trên môi trường native UTF-8 và môi trường native khác UTF-8 nếu có. Giải thích vì sao kết quả `COMPAT` có thể trùng hoặc khác mặc định.
-7. Thử bỏ phần loại bỏ `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS` trong bản sao môi trường con và quan sát các tùy chọn được chèn có thể ảnh hưởng phép đo ra sao.
+1. Compile `CharsetForkLab` and run the parent program. Confirm all three blocks: `JDK_DEFAULT`, `EXPLICIT_UTF8`, and `COMPAT`.
+2. Record `file.encoding`, `native.encoding`, `defaultCharset`, and `stdoutCharset` for each child JVM.
+3. Compare `default.decode.utf8.codePoints` with `explicit.decode.utf8.codePoints`; explain the difference if the native charset is not UTF-8.
+4. Compare `default.encode.cafe.hex` and `explicit.encode.cafe.utf8.hex`; identify which API depends on the default charset.
+5. Run the parent program from a JVM already launched with `-Dfile.encoding=COMPAT`. Confirm that the `JDK_DEFAULT` child JVM still uses its own default startup configuration because parent system properties do not propagate automatically to children.
+6. Run in both a native UTF-8 environment and a non-UTF-8 native environment if available. Explain why `COMPAT` results may match or differ from default.
+7. Try omitting the removal of `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS` in the child environment copy and observe how injected options can affect measurements.
 
-**Tiêu chí hoàn thành:** bạn tạo được nhiều JVM độc lập từ một chương trình cha; truyền đúng `-Dfile.encoding` ở thời điểm khởi động; đọc được `file.encoding`, `native.encoding` và `Charset.defaultCharset()` của từng tiến trình; chứng minh API charset tường minh không đổi theo cấu hình mặc định; và giải thích được vì sao `COMPAT` phụ thuộc môi trường native. Đây là cách kiểm chứng còn áp dụng trên JDK hiện đại theo JEP 400.
+**Completion criteria:** you can spawn multiple independent JVMs from a parent program; pass `-Dfile.encoding` properly at startup; read `file.encoding`, `native.encoding`, and `Charset.defaultCharset()` per process; prove that explicit-charset APIs do not change with default settings; and explain why `COMPAT` depends on the native environment. This verification approach continues to apply on modern JDKs under JEP 400.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): UTF-8 mặc định, `COMPAT` và `native.encoding` từ Java 18.
-- [Java SE ProcessBuilder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ProcessBuilder.html): tạo tiến trình, truyền đối số và cấu hình môi trường.
-- [Java SE Process](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Process.html): đọc stream, chờ tiến trình và kiểm tra exit code.
-- [Java SE Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): `defaultCharset()` và charset mặc định của runtime.
-- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): `charset()` và encoding của output stream.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default UTF-8, `COMPAT`, and `native.encoding` since Java 18.
+- [Java SE ProcessBuilder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ProcessBuilder.html): spawning processes, passing arguments, and configuring the environment.
+- [Java SE Process](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Process.html): reading streams, waiting for processes, and checking exit codes.
+- [Java SE Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): `defaultCharset()` and runtime default charsets.
+- [Java SE PrintStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html): `charset()` and output stream encoding.

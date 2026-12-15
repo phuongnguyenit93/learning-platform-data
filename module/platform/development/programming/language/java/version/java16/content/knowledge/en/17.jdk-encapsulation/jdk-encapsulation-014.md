@@ -1,44 +1,44 @@
-# Phân biệt hiệu lực compile-time với runtime của tùy chọn truy cập
+# Distinguishing Compile-Time vs Runtime Effects of Access Options
 
-> **Chương:** Đóng gói JDK  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu các cơ chế đóng gói JDK vẫn áp dụng trong Java hiện đại. Bài này phân biệt quyền truy cập được kiểm tra khi biên dịch với quyền truy cập được thực thi khi chạy, tập trung vào `--add-exports`, `--add-opens` và module descriptor.
+> **Chapter:** JDK Encapsulation  
+> **Module:** `JAVA_VERSION_JAVA16` — exploring JDK encapsulation mechanisms that still apply in modern Java. This lesson distinguishes access permissions checked at compile time from access permissions enforced at runtime, focusing on `--add-exports`, `--add-opens`, and module descriptors.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi truy cập module tại compile-time và runtime.
-- Giải thích hiệu lực của `requires`, `exports` và `opens` trong `module-info.java`.
-- Dùng `--add-exports` ở bước biên dịch và bước chạy.
-- Hiểu vì sao `--add-opens` chỉ có ý nghĩa ở runtime.
-- Phân biệt `--add-exports`, `--add-opens` và `--add-reads`.
-- Hiểu sự khác nhau giữa named module và unnamed module.
-- Chẩn đoán trường hợp biên dịch thành công nhưng runtime vẫn ném lỗi truy cập.
-- Xử lý dependency cũ mà không dựa vào `--illegal-access` đã obsolete.
+- Distinguish module access errors at compile time and runtime.
+- Explain the effect of `requires`, `exports`, and `opens` in `module-info.java`.
+- Use `--add-exports` at the compile step and run step.
+- Understand why `--add-opens` only has effect at runtime.
+- Distinguish `--add-exports`, `--add-opens`, and `--add-reads`.
+- Understand the difference between named modules and unnamed modules.
+- Diagnose cases where compilation succeeds yet runtime still throws access errors.
+- Handle legacy dependencies without relying on the obsolete `--illegal-access`.
 
-## 1. Compile-time và runtime kiểm tra hai thời điểm khác nhau
+## 1. Compile-time and runtime check two different points
 
-Trong ứng dụng modular, quyền truy cập được kiểm tra ở nhiều giai đoạn.
+In modular applications, access permissions are verified across multiple stages.
 
-**Compile-time** là giai đoạn compiler kiểm tra mã nguồn. Compiler cần biết module hiện tại có đọc được dependency không, package có được export không và kiểu/thành viên được truy cập có hợp lệ theo quy tắc Java không.
+**Compile-time** is the stage where the compiler checks source code. The compiler needs to know whether the current module can read a dependency, whether the package is exported, and whether accessed types/members are valid under Java rules.
 
-**Runtime** là giai đoạn JVM nạp module và thực thi ứng dụng. JVM tiếp tục áp dụng module graph, quyền truy cập package và quy tắc reflection. Một chương trình biên dịch thành công vẫn có thể thất bại khi chạy nếu cấu hình module runtime không tương ứng hoặc mã thực hiện deep reflection vào package chưa được mở.
+**Runtime** is the stage where the JVM loads modules and executes the application. The JVM continues enforcing the module graph, package access permissions, and reflection rules. A program that compiles cleanly can still fail at runtime if the runtime module configuration does not match or code performs deep reflection into an unopened package.
 
-Ví dụ, ứng dụng có thể được biên dịch với quyền export bổ sung để dùng một package nội bộ của JDK. Nếu lúc chạy không có quyền tương ứng, JVM có thể chặn truy cập và ném `IllegalAccessError`.
+For example, an application can be compiled with supplemental export permission to use an internal JDK package. If matching permission is missing at runtime, the JVM can block access and throw `IllegalAccessError`.
 
-Ngược lại, reflection vào trường private thường không cần compiler nhìn thấy trường đó. Quyền truy cập sâu chỉ được kiểm tra khi mã reflection chạy; nếu package chưa được mở, thao tác có thể thất bại với `InaccessibleObjectException` hoặc không thể bật quyền truy cập sâu.
+Conversely, reflection into private fields normally does not require the compiler to see those fields. Deep access permissions are checked only when reflection code executes; if the package is not open, the operation may fail with `InaccessibleObjectException` or fail to enable deep access.
 
-| Thời điểm | Câu hỏi chính | Cấu hình thường liên quan |
+| Stage | Primary Question | Common Relevant Configuration |
 | --- | --- | --- |
-| Compile-time | Compiler có được đọc module và truy cập package/kiểu này không? | `requires`, `exports`, `--add-reads`, `--add-exports` |
-| Runtime, truy cập Java thông thường | JVM có cho phép mã đã biên dịch truy cập package/kiểu này không? | Module graph, `exports`, `--add-reads`, `--add-exports` |
-| Runtime, deep reflection | Mã reflection có được phép truy cập sâu vào package không? | `opens`, `--add-opens` |
+| Compile-time | Can the compiler read the module and access this package/type? | `requires`, `exports`, `--add-reads`, `--add-exports` |
+| Runtime, ordinary Java access | Does the JVM allow compiled bytecode to access this package/type? | Module graph, `exports`, `--add-reads`, `--add-exports` |
+| Runtime, deep reflection | Is reflection code allowed deep access into the package? | `opens`, `--add-opens` |
 
-## 2. Module descriptor có hiệu lực xuyên suốt vòng đời module
+## 2. Module descriptors take effect across the module lifecycle
 
-Các chỉ thị trong `module-info.java` là khai báo cấu trúc module. Compiler dùng chúng để kiểm tra mã nguồn; JVM dùng descriptor đã biên dịch khi phân giải và thực thi module.
+Directives in `module-info.java` are declarations of module structure. The compiler uses them to check source code; the JVM uses the compiled descriptor when resolving and executing modules.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.application {
@@ -49,85 +49,85 @@ module com.example.application {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `requires` khai báo dependency và readability.
-- `exports` công bố package để module đọc được có thể dùng API public.
-- `opens` cho phép deep reflection vào package ở runtime.
-- Qualified `opens` chỉ mở package cho module được chỉ định.
+- `requires` declares dependency and readability.
+- `exports` exposes packages so reading modules can use public APIs.
+- `opens` allows deep reflection into packages at runtime.
+- Qualified `opens` opens a package only to the specified module.
 
-Nếu package thuộc module do bạn sở hữu, khai báo đúng trong descriptor thường là giải pháp lâu dài. Các cờ dòng lệnh phù hợp hơn với tình huống cần hỗ trợ dependency cũ hoặc thử nghiệm quá trình chuyển đổi.
+If a package belongs to a module you own, declaring it accurately in the descriptor is usually the long-term solution. Command-line flags are better suited to situations needing support for legacy dependencies or testing migration.
 
-## 3. --add-exports có hiệu lực ở compile-time và runtime
+## 3. --add-exports takes effect at compile-time and runtime
 
-`--add-exports` bổ sung quyền export một package từ module nguồn sang module đích. Nó cho phép truy cập Java thông thường vào các kiểu và thành viên được ngôn ngữ cho phép truy cập trong package đó.
+`--add-exports` supplements permission to export a package from a source module to a target module. It enables ordinary Java access to types and members accessible under language rules in that package.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 --add-exports <module>/<package>=<target-module>
 ```
 
-Có thể chỉ định nhiều module đích, phân cách bằng dấu phẩy. Cờ này có thể dùng cho cả `javac` và launcher `java`.
+Multiple target modules can be specified, separated by commas. This flag can be used for both `javac` and the `java` launcher.
 
-Ví dụ giả định ứng dụng named module cần tạm thời tham chiếu package `sun.nio.ch` trong `java.base`. Đây là JDK internal API, chỉ dùng để minh họa cơ chế chuyển đổi; không nên xây API sản phẩm phụ thuộc vào package này.
+Hypothetical example of a named application module temporarily referencing package `sun.nio.ch` in `java.base`. This is a JDK internal API, used solely to illustrate migration mechanics; do not build production APIs depending on this package.
 
-### 3.1. Cấp quyền khi biên dịch
+### 3.1. Granting permission at compile time
 
 ```bash
 javac --module-path mods --add-exports java.base/sun.nio.ch=com.example.application -d mods/com.example.application src/com.example.application/module-info.java src/com.example.application/com/example/application/Main.java
 ```
 
-Cờ trên cho compiler biết module `com.example.application` được phép truy cập package đã chỉ định trong lần biên dịch này.
+The flag above tells the compiler that module `com.example.application` is allowed to access the specified package during this compilation.
 
-Nếu thiếu quyền compile-time, compiler có thể báo package không được export hoặc không visible. Cờ này không sửa module descriptor trên đĩa và không tự động lưu lại quyền cho những lần biên dịch sau.
+Without compile-time permission, the compiler may report the package is not exported or not visible. This flag does not edit the module descriptor on disk and does not automatically persist permissions for subsequent compilations.
 
-### 3.2. Cấp quyền tương ứng khi chạy
+### 3.2. Granting matching permission at runtime
 
 ```bash
 java --module-path mods --add-exports java.base/sun.nio.ch=com.example.application --module com.example.application/com.example.application.Main
 ```
 
-Nếu đã dùng `--add-exports` khi biên dịch nhưng quên ở runtime, chương trình có thể biên dịch thành công rồi thất bại khi thực thi đường mã truy cập package đó.
+If `--add-exports` was used at compile time yet forgotten at runtime, the program can compile cleanly and then fail when executing the code path accessing that package.
 
-Cần quản lý cờ ở cả cấu hình build và cấu hình launcher/service. Chỉ thêm cờ trong IDE không đảm bảo môi trường production có cùng quyền.
+Manage flags across both build configuration and launcher/service configuration. Adding a flag only in an IDE does not guarantee the production environment receives the same permission.
 
-## 4. --add-exports không mở private member cho reflection
+## 4. --add-exports does not open private members for reflection
 
-`--add-exports` cho phép truy cập Java thông thường đến package đã export. Nó không tương đương với việc mở package cho deep reflection.
+`--add-exports` permits ordinary Java access to the exported package. It is not equivalent to opening a package for deep reflection.
 
-Ví dụ, export package không tự cấp quyền để framework làm việc này với trường private:
+For instance, exporting a package does not automatically grant frameworks permission to do this on private fields:
 
 ```java
 Field field = target.getClass().getDeclaredField("internalState");
 field.setAccessible(true);
 ```
 
-Nếu package không được mở cho module gọi, thao tác deep reflection vẫn có thể bị từ chối.
+If the package is not open to the calling module, the deep reflection operation can still be denied.
 
-Để xử lý reflection, cần `opens` trong module descriptor hoặc `--add-opens` ở runtime, tùy module có thuộc quyền chỉnh sửa của ứng dụng hay không.
+To handle reflection, `opens` in the module descriptor or `--add-opens` at runtime is needed, depending on whether the module is within the application's control to edit.
 
-## 5. --add-opens chỉ có hiệu lực ở runtime
+## 5. --add-opens takes effect only at runtime
 
-`--add-opens` mở một package của module nguồn cho module đích thực hiện deep reflection. Nó không phải tùy chọn để compiler cho phép import một package chưa export.
+`--add-opens` opens a package of a source module to a target module for deep reflection. It is not an option for the compiler to allow importing an unexported package.
 
-Cú pháp:
+Syntax:
 
 ```text
 --add-opens <module>/<package>=<target-module>
 ```
 
-Ví dụ, một thư viện cũ trong module ứng dụng cần reflection sâu vào package `java.lang`:
+For example, a legacy library inside an application module needing deep reflection into package `java.lang`:
 
 ```bash
 java --add-opens java.base/java.lang=com.example.application --module-path mods --module com.example.application/com.example.application.Main
 ```
 
-Cờ này cho module `com.example.application` quyền deep reflection vào package `java.lang` của `java.base` trong lần chạy đó.
+This flag grants module `com.example.application` deep reflection permission into the `java.lang` package of `java.base` for that run.
 
-`javac` không dùng `--add-opens` để biên dịch mã nguồn. Deep reflection là thao tác runtime; compiler không cần quyền truy cập private member để biên dịch một lời gọi reflection thông qua API public như `Class` và `Field`.
+`javac` does not use `--add-opens` to compile source code. Deep reflection is a runtime operation; the compiler does not need permission to access private members in order to compile reflection calls through public APIs like `Class` and `Field`.
 
-Nếu ứng dụng cần mở package do chính nó sở hữu, ưu tiên khai báo:
+If an application needs to open a package it owns, prefer declaring:
 
 ```java
 module com.example.domain {
@@ -135,134 +135,134 @@ module com.example.domain {
 }
 ```
 
-Khai báo này đi cùng module artifact và không cần lặp cờ launcher ở mọi môi trường chạy.
+This declaration ships with the module artifact and avoids repeating launcher flags across every runtime environment.
 
-## 6. So sánh --add-exports và --add-opens
+## 6. Comparing --add-exports and --add-opens
 
-| Tiêu chí | `--add-exports` | `--add-opens` |
+| Criterion | `--add-exports` | `--add-opens` |
 | --- | --- | --- |
-| Mục đích | Cho phép truy cập Java thông thường đến package | Cho phép deep reflection vào package |
-| Compile-time | Có thể dùng với `javac` | Không; chỉ có ý nghĩa runtime |
-| Runtime | Có; cần cấp quyền tương ứng khi chạy | Có; đây là thời điểm cờ có hiệu lực |
-| Import kiểu public trong package | Có thể, nếu module đọc được module nguồn | Không cấp quyền import khi biên dịch |
-| Reflection vào private member | Không tự cấp quyền | Có thể cho phép |
-| Phạm vi | Một package và module đích được chỉ định | Một package và module đích được chỉ định |
+| Purpose | Permits ordinary Java access to a package | Permits deep reflection into a package |
+| Compile-time | Can be used with `javac` | No; meaningful only at runtime |
+| Runtime | Yes; matching permission must be granted when running | Yes; this is when the flag takes effect |
+| Importing public types in package | Possible, if module reads source module | Grants no import permission at compile time |
+| Reflection into private members | Does not automatically grant permission | Can permit |
+| Scope | One specified package and target module | One specified package and target module |
 
-Đừng chọn cờ chỉ dựa trên tên lỗi. Hãy xác định mã đang cần truy cập API public hay đang thực hiện deep reflection.
+Do not pick a flag solely based on an error name. Determine whether code needs to access public APIs or is performing deep reflection.
 
-## 7. --add-reads chỉ bổ sung readability
+## 7. --add-reads only supplements readability
 
-`--add-reads` bổ sung quan hệ readability giữa module nguồn và module đích:
+`--add-reads` adds a readability relationship between a source module and a target module:
 
 ```text
 --add-reads <module>=<target-module>
 ```
 
-Cờ này không export package và cũng không mở package cho reflection.
+This flag neither exports packages nor opens packages for reflection.
 
-Ví dụ:
+Example:
 
 ```bash
 java --add-reads com.example.application=com.example.optional --module-path mods --module com.example.application/com.example.application.Main
 ```
 
-Khi cần quan hệ phụ thuộc lâu dài, hãy khai báo `requires` trong module descriptor. `--add-reads` phù hợp với cấu hình chuyển tiếp, kiểm thử hoặc tình huống cần bổ sung readability ở launcher.
+When a long-term dependency relationship is needed, declare `requires` in the module descriptor. `--add-reads` fits transitional configurations, testing, or cases requiring readability supplemented at the launcher.
 
-Nếu module đọc được module khác nhưng package chưa export, vẫn cần xử lý export. Nếu package đã export nhưng reflection sâu bị chặn, vẫn cần xử lý opens. Ba quyền không thay thế lẫn nhau.
+If a module reads another module yet the package is not exported, exports still need handling. If a package is exported yet deep reflection is blocked, opens still need handling. The three permissions do not replace each other.
 
-## 8. Named module và ALL-UNNAMED
+## 8. Named modules and ALL-UNNAMED
 
-Module đích trong các cờ truy cập phải xác định đúng loại code cần được cấp quyền.
+Target modules in access flags must correctly identify the kind of code needing permission.
 
-- **Named module:** module có tên, thường được xác định từ `module-info.class` hoặc module name của artifact.
-- **Unnamed module:** code chạy trên classpath và không thuộc named module.
+- **Named module:** a module with a name, typically determined from `module-info.class` or the artifact's module name.
+- **Unnamed module:** code running on the classpath and not belonging to a named module.
 
-Với chương trình classpath, launcher có thể dùng `ALL-UNNAMED` để cấp quyền cho các unnamed module:
+For classpath programs, the launcher can use `ALL-UNNAMED` to grant permission to unnamed modules:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -cp "app.jar;lib/*" com.example.Main
 ```
 
-Ví dụ dùng dấu chấm phẩy cho classpath trên Windows. Trên hệ thống POSIX, dấu phân cách classpath thường là dấu hai chấm.
+The example uses a semicolon for the classpath on Windows. On POSIX systems, the classpath separator is typically a colon.
 
-`ALL-UNNAMED` áp dụng cho tất cả unnamed module trong phạm vi runtime, nên có thể rộng hơn module đích cụ thể. Nếu ứng dụng dùng named module, ưu tiên chỉ rõ tên module thay vì cấp quyền cho toàn bộ classpath code.
+`ALL-UNNAMED` applies to all unnamed modules in the runtime scope, so it can be broader than a specific target module. If the application uses named modules, prefer specifying the exact module name rather than granting permission to all classpath code.
 
-## 9. Cấu hình module descriptor hay dùng cờ dòng lệnh?
+## 9. Module descriptor configuration or command-line flags?
 
-Hãy chọn theo quyền sở hữu và mục tiêu sử dụng:
+Choose based on ownership and usage goal:
 
-| Tình huống | Cách ưu tiên |
+| Scenario | Preferred Approach |
 | --- | --- |
-| Module ứng dụng cần công bố API public | `exports` trong `module-info.java` |
-| Module ứng dụng cần framework reflection vào một package | Qualified `opens` trong `module-info.java` |
-| Module cần đọc dependency lâu dài | `requires` hoặc `requires transitive` |
-| Tạm thời truy cập package JDK internal khi chuyển đổi | `--add-exports` ở compile-time và runtime nếu cần truy cập Java thông thường |
-| Thư viện cũ cần deep reflection vào package JDK | `--add-opens` ở runtime như biện pháp tạm thời |
-| Thiếu readability do cấu hình module chuyển tiếp | `--add-reads` ở compile-time/runtime theo công cụ sử dụng |
-| Dependency không còn hỗ trợ JDK hiện tại | Nâng cấp hoặc thay thế dependency |
+| Application module needs to expose public APIs | `exports` in `module-info.java` |
+| Application module needs framework reflection into a package | Qualified `opens` in `module-info.java` |
+| Module needs to read a dependency long-term | `requires` or `requires transitive` |
+| Temporarily accessing a JDK internal package during migration | `--add-exports` at compile-time and runtime if ordinary Java access is needed |
+| Legacy library needs deep reflection into a JDK package | `--add-opens` at runtime as a temporary measure |
+| Missing readability due to transitional module configuration | `--add-reads` at compile-time/runtime per the tool used |
+| Dependency no longer supports the current JDK | Upgrade or replace the dependency |
 
-Module descriptor là hợp đồng đi cùng module. Cờ launcher là cấu hình bên ngoài, có thể khác nhau giữa môi trường dev, test và production. Nếu cần quyền truy cập để ứng dụng hoạt động ổn định, hãy đưa giải pháp về đúng module descriptor hoặc thay dependency gây ra nhu cầu truy cập nội bộ.
+The module descriptor is the contract traveling with the module. Launcher flags are external configuration that can drift across dev, test, and production environments. If access permission is required for the application to run reliably, bring the solution into the proper module descriptor or replace the dependency causing internal access.
 
-## 10. Vì sao biên dịch thành công vẫn có thể lỗi khi chạy?
+## 10. Why can compilation succeed yet runtime fail?
 
-Giả sử module ứng dụng được biên dịch với:
+Suppose an application module is compiled with:
 
 ```bash
 javac --module-path mods --add-exports java.base/sun.nio.ch=com.example.application -d mods/com.example.application src/com.example.application/module-info.java src/com.example.application/com/example/application/Main.java
 ```
 
-Nhưng launcher lại chạy mà thiếu cờ:
+Yet the launcher runs without the flag:
 
 ```bash
 java --module-path mods --module com.example.application/com.example.application.Main
 ```
 
-Compiler đã cho phép mã tham chiếu package, nhưng module graph runtime không có export bổ sung. Khi đường mã truy cập được thực thi, JVM có thể ném `IllegalAccessError`.
+The compiler permitted the code to reference the package, but the runtime module graph lacks the supplemental export. When the accessing code path executes, the JVM can throw `IllegalAccessError`.
 
-Vì thế, mọi cờ bổ sung dùng để biên dịch phải được đánh giá lại ở runtime. Không nên chỉ dựa vào kết quả compile để kết luận ứng dụng đã tương thích với strong encapsulation.
+Therefore, every supplemental flag used for compilation must be re-evaluated at runtime. Do not rely solely on compilation results to conclude an application is compatible with strong encapsulation.
 
-Một cách giảm sai lệch là lưu các cờ chuyển tiếp trong cấu hình build và launcher có quản lý, đồng thời thêm integration test chạy bằng đúng lệnh khởi động production.
+One way to reduce drift is keeping transitional flags in managed build and launcher configurations while adding integration tests that run with the exact production launch command.
 
-## 11. Vì sao --add-opens không sửa lỗi compile-time?
+## 11. Why does --add-opens not fix compile-time errors?
 
-Giả sử code nguồn cần import một lớp public trong package chưa export. Thêm `--add-opens` vào lệnh chạy không giúp compiler nhìn thấy package đó.
+Suppose source code needs to import a public class in an unexported package. Adding `--add-opens` to the run command does not help the compiler see that package.
 
-Cần export package cho module consumer, bằng module descriptor hoặc `--add-exports` ở bước biên dịch và runtime phù hợp.
+The package must be exported to the consumer module, either via the module descriptor or via `--add-exports` at the appropriate compile and runtime steps.
 
-Ngược lại, nếu code chỉ dùng reflection qua API public, compiler có thể biên dịch mà không cần biết lớp đích có trường private nào. Khi reflection chạy, JVM mới kiểm tra package có được mở cho caller hay không.
+Conversely, if code only uses reflection through public APIs, the compiler can compile without knowing what private fields the target class has. Only when reflection executes does the JVM check whether the package is open to the caller.
 
-| Triệu chứng | Quyền cần xem xét |
+| Symptom | Permission to Evaluate |
 | --- | --- |
-| Compiler không nhìn thấy module dependency | `requires` hoặc `--add-reads` |
-| Compiler không truy cập được package | `exports` hoặc `--add-exports` |
-| Runtime chặn truy cập Java thông thường | Runtime readability/export tương ứng |
-| Reflection không truy cập được private member | `opens` hoặc `--add-opens` |
-| Module hoặc class không được tìm thấy | Module path/classpath và cấu hình phân giải; không phải lỗi opens |
+| Compiler cannot see dependency module | `requires` or `--add-reads` |
+| Compiler cannot access package | `exports` or `--add-exports` |
+| Runtime blocks ordinary Java access | Matching runtime readability/export |
+| Reflection cannot access private member | `opens` or `--add-opens` |
+| Module or class cannot be found | Module path/classpath and resolution config; not an opens error |
 
-## 12. Strong encapsulation trên JDK hiện đại
+## 12. Strong encapsulation on modern JDKs
 
-JDK 16 đặt strong encapsulation làm mặc định cho phần lớn JDK internals theo JEP 396. JEP 403 hoàn thiện việc đóng gói mạnh các internals trong Java 17.
+JDK 16 made strong encapsulation the default for most JDK internals per JEP 396. JEP 403 completed strong encapsulation of internals in Java 17.
 
-Từ Java 17 trở lên, `--illegal-access` đã obsolete và không còn khôi phục cơ chế truy cập rộng như các bản Java chuyển tiếp trước đó. Không dùng `--illegal-access=permit` để xử lý lỗi trên JDK hiện đại.
+From Java 17 onward, `--illegal-access` is obsolete and no longer restores the broad access mechanism of earlier transitional Java releases. Do not use `--illegal-access=permit` to fix errors on modern JDKs.
 
-Các cờ `--add-exports` và `--add-opens` vẫn có vai trò cụ thể, nhưng chúng cấp quyền cho package/module được chỉ định. Chúng không phải công tắc tắt toàn bộ strong encapsulation.
+The `--add-exports` and `--add-opens` flags still have specific roles, yet they grant permission only to the specified package/module. They are not switches to turn off strong encapsulation globally.
 
-Với dependency cũ:
+For legacy dependencies:
 
-1. Xác định chính xác package và module gây lỗi.
-2. Kiểm tra phiên bản thư viện mới có hỗ trợ JDK hiện tại không.
-3. Tìm API Java SE công khai thay cho JDK internal.
-4. Nếu buộc phải chuyển tiếp, cấp quyền tối thiểu cho đúng module và package.
-5. Ghi lại lý do, môi trường và kế hoạch xóa cờ.
-6. Chạy integration test với đúng JDK và lệnh launcher production.
+1. Identify the exact package and module causing the error.
+2. Check whether a newer library version supports the current JDK.
+3. Look for public Java SE APIs to replace JDK internals.
+4. If forced to bridge temporarily, grant minimal permission to the exact module and package.
+5. Document the reason, environment, and flag removal plan.
+6. Run integration tests with the exact production JDK and launcher command.
 
-## 13. Ví dụ reflection: module của ứng dụng và module JDK
+## 13. Reflection examples: application module and JDK module
 
-### 13.1. Package thuộc module ứng dụng
+### 13.1. Package belonging to an application module
 
-Giả sử module domain có package model cần framework persistence truy cập sâu.
+Suppose the domain module has a model package needing deep access by the persistence framework.
 
-Khai báo trong domain:
+Declaration in domain:
 
 ```java
 module com.example.domain {
@@ -272,7 +272,7 @@ module com.example.domain {
 }
 ```
 
-Module persistence cần đọc domain:
+The persistence module needs to read domain:
 
 ```java
 module com.example.persistence {
@@ -280,121 +280,121 @@ module com.example.persistence {
 }
 ```
 
-Đây là cấu hình khai báo. Khi các module được đóng gói đúng module path, JVM có thông tin opens từ descriptor và không cần thêm `--add-opens` cho package này.
+This is declarative configuration. When modules are properly packaged on the module path, the JVM gets the opens information from the descriptor and no `--add-opens` is needed for this package.
 
-### 13.2. Package thuộc module JDK
+### 13.2. Package belonging to a JDK module
 
-Ứng dụng không thể sửa descriptor của `java.base`. Nếu dependency cũ cần deep reflection vào package `java.lang`, có thể dùng cờ runtime hẹp trong thời gian chuyển đổi:
+The application cannot edit the descriptor of `java.base`. If a legacy dependency needs deep reflection into package `java.lang`, a narrow runtime flag can be used during transition:
 
 ```bash
 java --add-opens java.base/java.lang=com.example.legacy.framework --module-path mods --module com.example.application/com.example.application.Main
 ```
 
-Nếu framework chạy trong unnamed module trên classpath, target có thể là `ALL-UNNAMED`. Hãy dùng đúng tên module của framework nếu có thể để tránh mở quyền rộng.
+If the framework runs in an unnamed module on the classpath, the target can be `ALL-UNNAMED`. Use the framework's exact module name whenever possible to avoid granting broad access.
 
-Đây chỉ là biện pháp tương thích tạm thời. Nếu framework yêu cầu truy cập sâu vào internals của JDK, cần kiểm tra hỗ trợ JDK và nâng cấp/thay thế framework.
+This is only a temporary compatibility measure. If a framework requires deep access into JDK internals, verify JDK support and upgrade/replace the framework.
 
-## 14. Quản lý cờ ở build, test và production
+## 14. Managing flags across build, test, and production
 
-Một nguyên nhân phổ biến của lỗi môi trường là cờ chỉ được cấu hình ở một nơi.
+A common source of environment bugs is configuring flags in only one place.
 
-| Môi trường | Điều cần đồng bộ |
+| Environment | What to Synchronize |
 | --- | --- |
-| IDE | Compiler arguments và VM options |
-| Build compile | Cờ `javac` như `--add-exports` nếu thật sự cần |
-| Unit/integration test | JVM test fork cần có runtime flags tương ứng |
-| Local run | Launcher arguments tương ứng với cấu hình module |
-| CI | Cùng JDK và flags như pipeline build/release |
-| Production | Service launcher/container command phải mang cờ runtime cần thiết |
+| IDE | Compiler arguments and VM options |
+| Build compile | `javac` flags such as `--add-exports` if genuinely needed |
+| Unit/integration tests | Forked test JVM needs matching runtime flags |
+| Local run | Launcher arguments matching module configuration |
+| CI | Same JDK and flags as build/release pipeline |
+| Production | Service launcher/container command must carry required runtime flags |
 
-Không sao chép cờ vào nhiều nơi một cách thủ công nếu build tool có thể quản lý một cấu hình chung. Nhưng phải nhớ compiler options và JVM options là hai nhóm khác nhau: cờ compile-time không tự động trở thành JVM option, và cờ runtime không giúp compiler biên dịch mã nguồn.
+Do not manually duplicate flags across many places if the build tool can manage a shared configuration. However, remember compiler options and JVM options are two separate groups: compile-time flags do not automatically become JVM options, and runtime flags do not help the compiler compile source code.
 
-Nếu cờ không còn cần sau khi nâng cấp dependency, xóa nó khỏi mọi cấu hình: build, IDE, test, script khởi chạy, service manager và container image.
+When a flag is no longer needed after upgrading dependencies, remove it from every configuration: build, IDE, tests, launch scripts, service managers, and container images.
 
-## 15. Dùng jdeps và log để tìm nguyên nhân
+## 15. Using jdeps and logs to find root causes
 
-`jdeps` có thể giúp phát hiện tham chiếu đến JDK internals:
+`jdeps` can help detect references to JDK internals:
 
 ```bash
 jdeps --jdk-internals application.jar
 ```
 
-Kết quả là đầu vào để tìm dependency cần nâng cấp. Công cụ phân tích bytecode không phát hiện đầy đủ mọi đường reflection được tạo động, vì vậy cần xem stack trace runtime và log của framework.
+Results serve as input to identify dependencies needing upgrades. Bytecode analysis tools do not fully detect dynamically constructed reflection paths, so inspect runtime stack traces and framework logs.
 
-Khi gặp lỗi:
+When encountering an error:
 
-- Ghi nhận exception đầy đủ và module/package được nêu trong thông báo.
-- Xác định lỗi xuất hiện lúc biên dịch, lúc khởi động hay khi một nhánh reflection chạy.
-- Xác định module gọi và module sở hữu package.
-- Kiểm tra descriptor và flags ở đúng giai đoạn.
-- Tạo test tái hiện với đúng JDK mục tiêu.
-- Loại bỏ cờ thử nghiệm sau khi đã sửa dependency hoặc descriptor.
+- Record the full exception and module/package named in the message.
+- Determine whether the error occurs at compile time, at startup, or when a reflection branch executes.
+- Identify the calling module and the module owning the package.
+- Check descriptors and flags at the right stage.
+- Create a reproducing test on the exact target JDK.
+- Remove experimental flags once the dependency or descriptor has been fixed.
 
-Không giải quyết mọi lỗi module bằng cách thêm một danh sách `--add-opens` rộng. Điều đó làm mất ý nghĩa của module boundary và khiến cấu hình khó duy trì.
+Do not resolve every module error by adding a broad list of `--add-opens`. Doing so defeats module boundaries and makes configuration hard to maintain.
 
-## 16. Bảng chẩn đoán compile-time và runtime
+## 16. Compile-time and runtime diagnostic table
 
-| Triệu chứng | Giai đoạn | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Stage | Common Cause | Resolution |
 | --- | --- | --- | --- |
-| `module not found` | Compile hoặc runtime resolution | Module path thiếu artifact hoặc sai tên module | Kiểm tra module path và tên module |
-| `package ... is not visible` | Compile-time | Thiếu readability hoặc package chưa export | Kiểm tra `requires`, `exports`, `--add-reads`, `--add-exports` |
-| Compiler báo package JDK internal không export | Compile-time | Package JDK không được export cho module ứng dụng | Ưu tiên API public; nếu chuyển tiếp, xem xét `javac --add-exports` |
-| `IllegalAccessError` | Runtime | Runtime không có quyền export/readability tương ứng với lúc biên dịch | Đồng bộ module descriptor hoặc runtime flags |
-| `InaccessibleObjectException` | Runtime | Deep reflection vào package chưa mở | `opens` hoặc `--add-opens` đúng caller module |
-| `trySetAccessible()` trả về `false` | Runtime | Caller không được mở package hoặc quyền reflection bị giới hạn | Kiểm tra qualified opens và module gọi |
-| `ClassNotFoundException` | Runtime | Class/dependency không có trong classpath/module path | Sửa đóng gói và module resolution |
-| `--illegal-access` không thay đổi kết quả | Runtime JDK 17+ | Tùy chọn đã obsolete và không còn tác dụng mở rộng | Nâng cấp dependency; dùng giải pháp module cụ thể nếu cần |
+| `module not found` | Compile or runtime resolution | Missing artifact on module path or wrong module name | Check module path and module name |
+| `package ... is not visible` | Compile-time | Missing readability or unexported package | Check `requires`, `exports`, `--add-reads`, `--add-exports` |
+| Compiler reports JDK internal package not exported | Compile-time | JDK package not exported to application module | Prefer public API; if transitional, evaluate `javac --add-exports` |
+| `IllegalAccessError` | Runtime | Runtime lacks export/readability permission matching compile time | Synchronize module descriptors or runtime flags |
+| `InaccessibleObjectException` | Runtime | Deep reflection into unopened package | `opens` or `--add-opens` to exact caller module |
+| `trySetAccessible()` returns `false` | Runtime | Caller lacks package open or reflection permission is restricted | Check qualified opens and calling module |
+| `ClassNotFoundException` | Runtime | Class/dependency missing from classpath/module path | Fix packaging and module resolution |
+| `--illegal-access` changes nothing | Runtime JDK 17+ | Option is obsolete and no longer expands access | Upgrade dependency; use specific module solution if needed |
 
-## 17. Quy trình lựa chọn tùy chọn truy cập
+## 17. Workflow for selecting access options
 
-Khi gặp lỗi, làm theo thứ tự:
+When encountering an error, proceed in order:
 
-1. Xác định lỗi xảy ra lúc compile-time hay runtime.
-2. Xác định cần readability, truy cập API public hay deep reflection.
-3. Nếu là module của ứng dụng, ưu tiên `requires`, `exports` hoặc `opens` trong descriptor.
-4. Nếu dependency cũ cần truy cập JDK internal, xác định cờ phù hợp: `--add-exports` cho truy cập Java thông thường; `--add-opens` cho deep reflection.
-5. Đặt cờ ở đúng giai đoạn: `javac` và `java` với `--add-exports`; chỉ runtime `java` với `--add-opens`.
-6. Dùng module đích cụ thể; chỉ dùng `ALL-UNNAMED` khi thật sự cần cấp quyền cho code classpath.
-7. Kiểm thử bằng đúng JDK, build và launcher của môi trường triển khai.
-8. Tạo công việc loại bỏ cờ sau khi dependency được nâng cấp.
+1. Determine whether the error occurs at compile time or runtime.
+2. Determine whether readability, public API access, or deep reflection is needed.
+3. If it is an application module, prefer `requires`, `exports`, or `opens` in the descriptor.
+4. If a legacy dependency needs JDK internal access, pick the right flag: `--add-exports` for ordinary Java access; `--add-opens` for deep reflection.
+5. Place flags at the right stage: `javac` and `java` for `--add-exports`; runtime `java` only for `--add-opens`.
+6. Use a specific target module; use `ALL-UNNAMED` only when permission for classpath code is truly needed.
+7. Test using the exact JDK, build, and launcher of the deployment environment.
+8. Create a task to remove flags after dependencies are upgraded.
 
-## 18. Bài tập tự luyện
+## 18. Self-practice exercises
 
-### Bài 1: Cờ nào có hiệu lực ở cả hai giai đoạn?
+### Exercise 1: Which flag takes effect at both stages?
 
-Một module cần truy cập kiểu public trong package JDK chưa export. Cờ nào có thể được dùng khi biên dịch và khi chạy?
+A module needs to access public types in an unexported JDK package. Which flag can be used at compile time and at runtime?
 
-**Đáp án:** `--add-exports`. Cần cấp quyền ở cả lệnh `javac` và lệnh `java` nếu muốn mã biên dịch và chạy với quyền đó. Ưu tiên API công khai thay thế nếu có.
+**Answer:** `--add-exports`. Permission must be granted on both the `javac` command and the `java` command if code is to compile and run with that permission. Prefer a replacement public API if available.
 
-### Bài 2: Cờ nào chỉ dành cho runtime?
+### Exercise 2: Which flag is strictly for runtime?
 
-Framework dùng reflection để đọc field private trong package chưa mở. Compiler không báo lỗi, nhưng runtime ném `InaccessibleObjectException`. Cờ nào có thể hỗ trợ chuyển tiếp?
+A framework uses reflection to read a private field in an unopened package. The compiler reports no errors, yet runtime throws `InaccessibleObjectException`. Which flag can assist transitionally?
 
-**Đáp án:** `--add-opens` ở runtime, với đúng module nguồn/package và module gọi. Nếu package thuộc module ứng dụng, ưu tiên qualified `opens` trong descriptor.
+**Answer:** `--add-opens` at runtime, with the exact source module/package and calling module. If the package belongs to an application module, prefer qualified `opens` in the descriptor.
 
-### Bài 3: Vì sao --add-opens không sửa lỗi import?
+### Exercise 3: Why doesn't --add-opens fix import errors?
 
-Compiler báo package không visible, nhóm phát triển thêm `--add-opens` vào lệnh chạy nhưng lỗi compile vẫn còn. Vì sao?
+The compiler reports a package is not visible, so the development team adds `--add-opens` to the run command, yet the compile error persists. Why?
 
-**Đáp án:** `--add-opens` chỉ mở package cho deep reflection tại runtime. Nó không export package cho truy cập Java thông thường và không cấp quyền import khi biên dịch. Cần `exports` hoặc `--add-exports`, cùng readability phù hợp.
+**Answer:** `--add-opens` only opens a package for deep reflection at runtime. It does not export the package for ordinary Java access and does not grant import permission during compilation. `exports` or `--add-exports`, along with proper readability, is needed.
 
-### Bài 4: Biên dịch thành công nhưng runtime IllegalAccessError
+### Exercise 4: Compilation succeeds yet runtime throws IllegalAccessError
 
-Một ứng dụng được biên dịch với `javac --add-exports ...` nhưng launcher không có cờ tương ứng. Điều gì có thể xảy ra?
+An application is compiled with `javac --add-exports ...` yet the launcher lacks the matching flag. What can happen?
 
-**Đáp án:** Compiler cho phép truy cập nhưng runtime không có export bổ sung. Khi đường mã truy cập package được thực thi, JVM có thể ném `IllegalAccessError`. Cần đồng bộ quyền ở runtime hoặc chuyển sang API/module descriptor phù hợp.
+**Answer:** The compiler allowed access, yet runtime lacks the supplemental export. When the package-accessing code path executes, the JVM may throw `IllegalAccessError`. Synchronize runtime permissions or move to an appropriate API/module descriptor.
 
-### Bài 5: Có nên dùng ALL-UNNAMED?
+### Exercise 5: Should ALL-UNNAMED be used?
 
-Một framework named module cần reflection vào một package JDK. Có nên dùng `ALL-UNNAMED` không?
+A named-module framework needs reflection into a JDK package. Should `ALL-UNNAMED` be used?
 
-**Đáp án:** Không cần nếu đã biết tên module framework. Dùng tên module cụ thể để giới hạn quyền. `ALL-UNNAMED` dành cho code trên classpath và có phạm vi rộng hơn.
+**Answer:** No need if the framework module name is already known. Use the exact module name to limit permission. `ALL-UNNAMED` is meant for code on the classpath and has a broader scope.
 
-## Ghi nhớ
+## Key takeaways
 
-Compile-time và runtime là hai giai đoạn kiểm tra khác nhau. `--add-exports` có thể được dùng ở cả `javac` và `java`; nếu cần quyền truy cập trong cả hai giai đoạn, phải cấu hình cả hai. `--add-opens` chỉ có hiệu lực lúc runtime để cho phép deep reflection, không giúp compiler import package. `requires`, `exports` và `opens` trong module descriptor là cấu hình khai báo đi cùng module; cờ dòng lệnh là cầu nối có phạm vi hẹp. Trên JDK 17 trở lên, không dựa vào `--illegal-access`. Hãy xác định đúng loại quyền, đúng module đích và đúng giai đoạn trước khi thay đổi cấu hình.
+Compile-time and runtime are two distinct verification stages. `--add-exports` can be used on both `javac` and `java`; if access is needed in both stages, both must be configured. `--add-opens` takes effect only at runtime to allow deep reflection, and does not help the compiler import packages. `requires`, `exports`, and `opens` in the module descriptor are declarative configurations shipped with the module; command-line flags are narrowly scoped bridges. On JDK 17 and later, do not rely on `--illegal-access`. Identify the right permission type, the right target module, and the right stage before changing configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Platform Module System — JEP 261](https://openjdk.org/jeps/261).
 - [JEP 396 — Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396).

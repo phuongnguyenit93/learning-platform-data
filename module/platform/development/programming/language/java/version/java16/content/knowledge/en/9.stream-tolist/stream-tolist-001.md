@@ -1,21 +1,21 @@
-# `Stream.toList()` trong Java 16 và Java hiện đại
+# `Stream.toList()` in Java 16 and Modern Java
 
-`Stream.toList()` là terminal operation được bổ sung vào Stream API từ Java 16. Phương thức này thu các phần tử của một stream thành `List<T>` không sửa đổi được. Nếu stream có encounter order, danh sách kết quả giữ nguyên thứ tự đó.
+`Stream.toList()` is a terminal operation added to the Stream API in Java 16. This method collects the elements of a stream into an unmodifiable `List<T>`. If the stream has an encounter order, the resulting list preserves that order.
 
-Đây là cách ngắn gọn để nhận kết quả sau các bước `filter`, `map`, `sorted` hoặc `flatMap`. Điểm cần nhớ khi dùng là danh sách trả về không cho phép sửa đổi; nếu chương trình cần thêm, xóa hoặc thay thế phần tử, hãy chủ động tạo một danh sách mutable.
+This is a concise way to obtain results after `filter`, `map`, `sorted`, or `flatMap` steps. The key point to remember when using it is that the returned list does not allow modification; if your program needs to add, remove, or replace elements, explicitly create a mutable list.
 
-## 1. Cú pháp và cách hoạt động
+## 1. Syntax and how it works
 
 ```java
 List<T> result = stream.toList();
 ```
 
-- `T` là kiểu phần tử của stream.
-- `toList()` trả về `List<T>` chứa các phần tử stream đã phát ra.
-- Đây là **terminal operation**: khi gọi, pipeline được thực thi và stream được tiêu thụ. Không thể tiếp tục dùng chính stream đó cho một terminal operation khác.
-- Phương thức có từ Java 16, vì vậy mã nguồn gọi phương thức này cần được biên dịch và chạy trên Java 16 trở lên.
+- `T` is the element type of the stream.
+- `toList()` returns a `List<T>` containing the elements emitted by the stream.
+- This is a **terminal operation**: when called, the pipeline is executed and the stream is consumed. You cannot reuse that same stream for another terminal operation.
+- The method has been available since Java 16, so source code calling it must be compiled and run on Java 16 or later.
 
-Ví dụ, dùng `record` để biểu diễn đơn hàng và chuyển kết quả lọc thành danh sách mã đơn:
+For example, using a `record` to represent an order and converting filtered results into a list of order codes:
 
 ```java
 import java.util.List;
@@ -37,11 +37,11 @@ System.out.println(highValueOrderCodes);
 // [DH-001, DH-003]
 ```
 
-Pipeline lọc đơn hàng có tổng tiền từ một triệu trở lên, ánh xạ mỗi đơn hàng thành mã đơn rồi thu kết quả thành `List<String>`. Vì nguồn là một `List` có encounter order, thứ tự mã đơn trong kết quả giống thứ tự các đơn hàng phù hợp ở nguồn.
+The pipeline filters orders with a total of one million or more, maps each order to its order code, and then collects the results into a `List<String>`. Because the source is a `List` with an encounter order, the order of order codes in the result matches the order of the matching orders in the source.
 
-## 2. Danh sách trả về không sửa đổi được
+## 2. The returned list is unmodifiable
 
-Hợp đồng quan trọng nhất của `Stream.toList()` là danh sách trả về **unmodifiable**. Các thao tác thay đổi danh sách như `add`, `remove`, `set`, `clear` hoặc `sort` sẽ ném `UnsupportedOperationException`.
+The most important contract of `Stream.toList()` is that the returned list is **unmodifiable**. Operations that modify the list—such as `add`, `remove`, `set`, `clear`, or `sort`—throw `UnsupportedOperationException`.
 
 ```java
 import java.util.List;
@@ -55,7 +55,7 @@ List<String> names = List.of("An", "Bình", "Chi").stream()
 // names.sort(String::compareTo); // UnsupportedOperationException
 ```
 
-Vì vậy, hãy hoàn thành việc lọc, ánh xạ và sắp xếp ngay trong pipeline trước khi gọi `toList()`:
+Therefore, complete any filtering, mapping, and sorting inside the pipeline before calling `toList()`:
 
 ```java
 import java.util.List;
@@ -69,22 +69,22 @@ List<String> sortedNames = namesSource.stream()
     .toList();
 ```
 
-Tên gọi *unmodifiable* mô tả cấu trúc danh sách, không đảm bảo các đối tượng nằm bên trong cũng bất biến. Nếu phần tử là đối tượng mutable, chương trình vẫn có thể thay đổi trạng thái của đối tượng đó:
+The term *unmodifiable* describes the structure of the list; it does not guarantee that the objects inside it are also immutable. If an element is a mutable object, the program can still modify that object's state:
 
 ```java
 import java.util.List;
 import java.util.stream.Stream;
 
 List<StringBuilder> values = Stream.of(new StringBuilder("A")).toList();
-values.get(0).append("B"); // Hợp lệ: thay đổi đối tượng StringBuilder
-// values.add(new StringBuilder("C")); // Không hợp lệ: thay đổi cấu trúc List
+values.get(0).append("B"); // Valid: modifies the StringBuilder object
+// values.add(new StringBuilder("C")); // Invalid: modifies the List structure
 ```
 
-Danh sách không sửa đổi được, nhưng điều đó không tạo ra bản sao bất biến sâu của toàn bộ object graph.
+The list is unmodifiable, but that does not create a deep immutable copy of the entire object graph.
 
-## 3. Giữ thứ tự phần tử
+## 3. Preserving element order
 
-Nếu stream có encounter order, `toList()` đưa các phần tử vào kết quả theo thứ tự đó. Ví dụ, stream từ `List`, sau các thao tác `filter` và `map`, vẫn giữ thứ tự tương đối của những phần tử còn lại.
+If the stream has an encounter order, `toList()` places elements into the result in that order. For example, a stream from a `List`, after `filter` and `map` operations, still preserves the relative order of the remaining elements.
 
 ```java
 import java.util.List;
@@ -97,20 +97,20 @@ System.out.println(oddNumbers);
 // [5, 7, 1]
 ```
 
-Việc dùng `parallelStream()` không tự làm mất encounter order. Tuy nhiên, nếu nguồn không có encounter order hoặc pipeline gọi `unordered()`, không nên dựa vào một thứ tự cụ thể trong danh sách kết quả.
+Using `parallelStream()` does not by itself discard encounter order. However, if the source has no encounter order or the pipeline calls `unordered()`, you should not rely on a specific order in the resulting list.
 
-## 4. Chọn `toList()` hay một collector khác?
+## 4. Choosing `toList()` or another collector?
 
-`Stream.toList()` và `Collectors.toList()` có tên gần giống nhau nhưng hợp đồng về khả năng sửa đổi khác nhau.
+`Stream.toList()` and `Collectors.toList()` have similar names, but their mutability contracts differ.
 
-| Cách thu thập | Hợp đồng về kết quả | Khi nên dùng |
+| Collection approach | Result contract | When to use |
 | --- | --- | --- |
-| `stream.toList()` | Trả về `List` không sửa đổi được; giữ encounter order nếu stream có thứ tự. | Khi chỉ cần đọc hoặc chuyển giao kết quả dưới dạng danh sách không sửa đổi được. |
-| `stream.collect(Collectors.toList())` | Không có bảo đảm về kiểu triển khai, khả năng sửa đổi, khả năng tuần tự hóa hoặc thread-safety của `List`. | Khi cần dùng collector `toList`; không dựa vào việc một JDK cụ thể hiện trả về `ArrayList`. |
-| `stream.collect(Collectors.toUnmodifiableList())` | Trả về danh sách không sửa đổi được và từ chối phần tử `null` bằng `NullPointerException`. | Khi muốn thể hiện rõ chính sách không nhận `null` trong collector. |
-| `stream.collect(Collectors.toCollection(ArrayList::new))` | Tạo đúng loại collection do factory chỉ định; với `ArrayList::new`, kết quả là `ArrayList` mutable. | Khi cần thêm, xóa, sắp xếp hoặc thay thế phần tử sau khi thu thập. |
+| `stream.toList()` | Returns an unmodifiable `List`; preserves encounter order if the stream is ordered. | When you only need to read or pass along the result as an unmodifiable list. |
+| `stream.collect(Collectors.toList())` | No guarantees on the implementation type, mutability, serializability, or thread-safety of the `List`. | When you need to use the `toList` collector; do not rely on a particular JDK currently returning `ArrayList`. |
+| `stream.collect(Collectors.toUnmodifiableList())` | Returns an unmodifiable list and rejects `null` elements with `NullPointerException`. | When you want to explicitly express a no-`null` policy in the collector. |
+| `stream.collect(Collectors.toCollection(ArrayList::new))` | Creates the exact collection type specified by the factory; with `ArrayList::new`, the result is a mutable `ArrayList`. | When you need to add, remove, sort, or replace elements after collecting. |
 
-Ví dụ tạo danh sách có thể chỉnh sửa:
+Example of creating a modifiable list:
 
 ```java
 import java.util.ArrayList;
@@ -124,10 +124,10 @@ List<String> mutableNames = source.stream()
     .map(String::trim)
     .collect(Collectors.toCollection(ArrayList::new));
 
-mutableNames.add("Dung"); // Hợp lệ
+mutableNames.add("Dung"); // Valid
 ```
 
-Nếu đã có kết quả từ `toList()` và chỉ muốn tạo một bản sao mutable, có thể dùng constructor của `ArrayList`:
+If you already have a result from `toList()` and only want to create a mutable copy, you can use the `ArrayList` constructor:
 
 ```java
 import java.util.ArrayList;
@@ -139,11 +139,11 @@ List<String> editableNames = new ArrayList<>(readOnlyNames);
 editableNames.add("Dung");
 ```
 
-`Collectors.toList()` không cam kết kết quả luôn mutable, dù một số triển khai JDK thường trả về `ArrayList`. Nếu tính mutable là yêu cầu của chương trình, hãy nói rõ loại collection bằng `toCollection(...)`.
+`Collectors.toList()` does not guarantee that the result is always mutable, even though some JDK implementations commonly return `ArrayList`. If mutability is a requirement of your program, state the collection type explicitly using `toCollection(...)`.
 
-## 5. Những điều không nên giả định
+## 5. What not to assume
 
-**Không giả định kiểu triển khai.** Kiểu trả về được khai báo là `List<T>`. Không ép kiểu kết quả thành `ArrayList` hoặc phụ thuộc vào một lớp triển khai cụ thể:
+**Do not assume the implementation type.** The declared return type is `List<T>`. Do not cast the result to `ArrayList` or depend on a specific implementation class:
 
 ```java
 import java.util.List;
@@ -151,11 +151,11 @@ import java.util.List;
 List<String> names = List.of("An", "Bình").stream().toList();
 ```
 
-**Không dựa vào identity của danh sách.** API cho biết kết quả có thể là value-based. Không dùng `==`, `System.identityHashCode()` hoặc khóa `synchronized` trên danh sách này để xây dựng logic. Nếu cần so sánh nội dung, dùng `equals()`.
+**Do not rely on list identity.** The API notes that the result may be value-based. Do not use `==`, `System.identityHashCode()`, or `synchronized` locks on this list to build logic. If you need to compare contents, use `equals()`.
 
-**Không xem đây là bản sao sâu.** Danh sách mới chứa các phần tử do stream phát ra; nếu các phần tử là object mutable, các tham chiếu trong danh sách vẫn trỏ tới những object đó.
+**Do not treat this as a deep copy.** The new list holds the elements emitted by the stream; if the elements are mutable objects, the references in the list still point to those objects.
 
-**Không thu thập stream không giới hạn mà không đặt giới hạn.** `toList()` phải thu toàn bộ phần tử kết quả trước khi trả về, nên cần bộ nhớ tương ứng với số phần tử. Với nguồn vô hạn hoặc rất lớn, hãy giới hạn dữ liệu trước khi thu thập hoặc xử lý theo cách không cần giữ toàn bộ kết quả trong bộ nhớ:
+**Do not collect an unbounded stream without setting a limit.** `toList()` must collect all resulting elements before returning, so it requires memory proportional to the number of elements. For infinite or very large sources, limit the data before collecting or process it in a way that avoids holding the entire result in memory:
 
 ```java
 import java.util.List;
@@ -166,15 +166,15 @@ List<Integer> firstHundred = Stream.iterate(1, number -> number + 1)
     .toList();
 ```
 
-## 6. Cách dùng trong mã nguồn hiện đại
+## 6. Usage in modern source code
 
-Ưu tiên `toList()` khi pipeline tạo ra một kết quả danh sách chỉ cần đọc, chẳng hạn danh sách DTO, mã định danh hoặc các mục đã lọc để trả về từ một phương thức. Điều này thể hiện rõ ý định rằng bên nhận không được sửa đổi danh sách kết quả.
+Prefer `toList()` when a pipeline produces a list result that only needs to be read—such as a list of DTOs, identifiers, or filtered items returned from a method. This clearly expresses the intent that the recipient must not modify the resulting list.
 
-Nếu hợp đồng của phương thức yêu cầu bên gọi được quyền chỉnh sửa danh sách, hãy tạo collection mutable có chủ đích bằng `Collectors.toCollection(...)` hoặc sao chép kết quả vào `ArrayList`. Đừng để hành vi của mã phụ thuộc vào lớp triển khai mà `Collectors.toList()` tình cờ trả về trên một phiên bản JDK.
+If the method's contract requires callers to be able to modify the list, deliberately create a mutable collection with `Collectors.toCollection(...)` or copy the result into an `ArrayList`. Do not let your code's behavior depend on the implementation class that `Collectors.toList()` happens to return on a given JDK version.
 
-`Stream.toList()` vẫn là API chuẩn trong các phiên bản Java hiện đại. Khi đọc hoặc viết code, hãy nhớ ba điểm: đây là terminal operation có từ Java 16, danh sách kết quả không sửa đổi được, và encounter order được giữ nếu stream có thứ tự.
+`Stream.toList()` remains the standard API in modern Java versions. When reading or writing code, remember three points: it is a terminal operation introduced in Java 16, the resulting list is unmodifiable, and encounter order is preserved if the stream is ordered.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
-- [Collectors.toList(), toUnmodifiableList() và toCollection() – Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Collectors.toList(), toUnmodifiableList(), and toCollection() – Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)

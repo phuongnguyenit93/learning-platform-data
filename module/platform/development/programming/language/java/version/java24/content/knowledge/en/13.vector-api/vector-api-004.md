@@ -1,26 +1,26 @@
-# Load, store và phép toán với IntVector, FloatVector hoặc DoubleVector
+# Load, Store, and Operations with IntVector, FloatVector, or DoubleVector
 
-> **Chương:** Vector API — thuộc module **JAVA_VERSION_JAVA24**. Bài học hướng dẫn nạp dữ liệu từ mảng (*load*), thực hiện phép toán trên nhiều lane và ghi kết quả về mảng (*store*) với `IntVector`, `FloatVector`, `DoubleVector`. Đây là một mảng kiến thức về tối ưu tính toán khi đánh giá JDK mới, bên cạnh Stream Gatherers, Class-File API, virtual threads, AOT và các API mật mã. Trọng tâm là **tính đúng đắn, xử lý phần dư, giới hạn hiệu năng và khả năng nâng cấp theo phiên bản**.
+> **Chapter:** Vector API — part of the **JAVA_VERSION_JAVA24** module. This lesson guides you through loading data from arrays (*load*), performing operations across multiple lanes, and writing results back to arrays (*store*) with `IntVector`, `FloatVector`, and `DoubleVector`. This is a computational optimization topic when evaluating newer JDKs, alongside Stream Gatherers, the Class-File API, virtual threads, AOT, and cryptographic APIs. The focus is on **correctness, remainder handling, performance limits, and version upgradeability**.
 
-**Trạng thái hiện hành — tháng 11/2026:** Vector API nằm trong module **`jdk.incubator.vector`** và **vẫn là API incubator**, không phải API Java SE đã chuẩn hóa. JDK 24 mang **JEP 489 (Ninth Incubator)**; JDK 25 là JEP 508 (Tenth), JDK 26 là JEP 529 (Eleventh), JDK 27 là JEP 537 (Twelfth). Các khái niệm load/store, species, lane-wise operation và mask tiếp tục hữu ích; tuy nhiên cần **`--add-modules jdk.incubator.vector`**, và API incubator có thể thay đổi hoặc bị loại bỏ ở các phiên bản sau. **Không dùng `--enable-preview` chỉ để chạy Vector API**.
+**Current status — November 2026:** The Vector API resides in the **`jdk.incubator.vector`** module and **remains an incubator API**, not a standardized Java SE API. JDK 24 carries **JEP 489 (Ninth Incubator)**; JDK 25 has JEP 508 (Tenth), JDK 26 has JEP 529 (Eleventh), and JDK 27 has JEP 537 (Twelfth). The concepts of load/store, species, lane-wise operations, and masks remain useful; however, **`--add-modules jdk.incubator.vector`** is required, and incubator APIs may change or be removed in later releases. **Do not use `--enable-preview` solely to run the Vector API.**
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau khi học, bạn sẽ có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vector, lane, SIMD và `VectorSpecies<T>`; biết vì sao không nên cố định số lane trên mọi CPU.
-2. Nạp từ `int[]`/`float[]`/`double[]` bằng `fromArray(...)` và ghi kết quả bằng `intoArray(...)`.
-3. Dùng `IntVector.add(...)`, `FloatVector.mul(...)`, `DoubleVector.mul(...).add(...)` và phân biệt phép toán vector với phép toán scalar.
-4. Xử lý mảng có độ dài **không chia hết** số lane bằng **`loopBound` + scalar tail** hoặc **`VectorMask`**.
-5. Biết cơ chế của masked load, masked store và masked arithmetic, không nhầm tác dụng của chúng.
-6. Biên dịch/chạy ví dụ trên JDK 24–27 với đúng tùy chọn module và đối chiếu kết quả bằng phiên bản scalar.
-7. Nhận diện giới hạn tính toán số nguyên, độ chính xác floating-point, chi phí tải/ghi bộ nhớ và việc tăng tốc không được đảm bảo.
+1. Explain vectors, lanes, SIMD, and `VectorSpecies<T>`; understand why lane counts should not be fixed across all CPUs.
+2. Load from `int[]`/`float[]`/`double[]` using `fromArray(...)` and write results using `intoArray(...)`.
+3. Use `IntVector.add(...)`, `FloatVector.mul(...)`, `DoubleVector.mul(...).add(...)` and distinguish vector operations from scalar operations.
+4. Handle arrays whose length is **not divisible** by the lane count using **`loopBound` + scalar tail** or **`VectorMask`**.
+5. Understand the mechanics of masked load, masked store, and masked arithmetic without confusing their effects.
+6. Compile/run examples on JDK 24–27 with the proper module options and verify results against a scalar version.
+7. Recognize integer arithmetic limits, floating-point precision, memory load/store costs, and the fact that speedup is not guaranteed.
 
-**Kiến thức cần có:** Mảng nguyên thủy Java, vòng lặp `for`, phép toán `+`, `*` và lệnh `javac`/`java`.
+**Prerequisites:** Java primitive arrays, `for` loops, `+`, `*` operators, and `javac`/`java` commands.
 
-## 2. Từ phép toán scalar tới SIMD
+## 2. From scalar operations to SIMD
 
-**Scalar:** Một lệnh trong Java biểu diễn một phép toán trên một cặp giá trị:
+**Scalar:** A Java statement expresses an operation on a single pair of values:
 
 ~~~java
 for (int i = 0; i < a.length; i++) {
@@ -28,7 +28,7 @@ for (int i = 0; i < a.length; i++) {
 }
 ~~~
 
-**Vector:** Một đối tượng vector biểu diễn **nhiều giá trị cùng kiểu nguyên thủy** ở các vị trí gọi là *lane*. Câu lệnh `va.add(vb)` biểu diễn phép cộng độc lập trên từng cặp lane.
+**Vector:** A vector object represents **multiple values of the same primitive type** in positions called *lanes*. The expression `va.add(vb)` expresses independent addition on each pair of lanes.
 
 ~~~text
 a:       [  1 |  2 |  3 |  4 ]
@@ -38,31 +38,31 @@ b:       [ 10 | 20 | 30 | 40 ]
 result:  [ 11 | 22 | 33 | 44 ]
 ~~~
 
-Sơ đồ chỉ dùng **4 lane để minh họa**, không khẳng định CPU nào cũng dùng 4 lane. Nếu JVM và phần cứng hỗ trợ, JIT compiler có thể ánh xạ các thao tác dạng này thành **SIMD instructions** (Single Instruction, Multiple Data). Khi không hỗ trợ một phép toán/hình dạng vector cụ thể, API vẫn có thể dùng cách thực hiện scalar, do đó **có API Vector không đồng nghĩa luôn nhanh hơn vòng lặp thông thường**.
+The diagram uses **4 lanes purely for illustration**; it does not claim every CPU uses 4 lanes. When supported by the JVM and hardware, the JIT compiler can map such operations to **SIMD instructions** (Single Instruction, Multiple Data). When a specific operation or vector shape is unsupported, the API can still use a scalar implementation, so **using the Vector API does not mean it is always faster than a regular loop**.
 
 ~~~mermaid
 flowchart LR
-    A["Mảng nguyên thủy"] --> B["fromArray<br/>LOAD"]
+    A["Primitive array"] --> B["fromArray<br/>LOAD"]
     B --> C["IntVector / FloatVector / DoubleVector"]
     C --> D["add, mul, div,<br/>lanewise, compare"]
-    D --> E["Vector kết quả"]
+    D --> E["Result vector"]
     E --> F["intoArray<br/>STORE"]
-    F --> G["Mảng kết quả"]
+    F --> G["Result array"]
 ~~~
 
-### Ba kiểu vector trong bài
+### The three vector types in this lesson
 
-| Kiểu vector | Kiểu lane | Nguồn thường dùng | Ví dụ thao tác |
+| Vector type | Lane type | Common source | Example operations |
 |---|---|---|---|
-| `IntVector` | `int` (32-bit có dấu) | `int[]` | Cộng số lượng, trừ, nhân, toán tử bit |
-| `FloatVector` | `float` (32-bit IEEE 754) | `float[]` | Nhân hệ số, cộng, chia, xử lý dữ liệu đo lường |
-| `DoubleVector` | `double` (64-bit IEEE 754) | `double[]` | Biến đổi tuyến tính, phép tính cần độ chính xác double |
+| `IntVector` | `int` (32-bit signed) | `int[]` | Add counts, subtract, multiply, bitwise ops |
+| `FloatVector` | `float` (32-bit IEEE 754) | `float[]` | Multiply coefficients, add, divide, process measurement data |
+| `DoubleVector` | `double` (64-bit IEEE 754) | `double[]` | Linear transforms, calculations needing double precision |
 
-Các loại vector khác như `ByteVector`, `ShortVector` và `LongVector` cũng có trong module, nhưng ba kiểu trên giúp làm rõ nguyên tắc load/store dùng chung cho các kiểu nguyên thủy.
+Other vector types such as `ByteVector`, `ShortVector`, and `LongVector` also exist in the module, but these three types clarify the shared load/store principles across primitive types.
 
-## 3. Cấu hình JDK và module incubator
+## 3. Configuring the JDK and incubator module
 
-Kiểm tra compiler và runtime đang sử dụng:
+Check the compiler and runtime in use:
 
 ~~~shell
 java --version
@@ -70,31 +70,31 @@ javac --version
 java --list-modules
 ~~~
 
-Trong danh sách module của JDK hỗ trợ Vector API, bạn sẽ thấy mục có tên `jdk.incubator.vector` (có kèm số phiên bản).
+In the module list of a JDK supporting the Vector API, you will see an entry named `jdk.incubator.vector` (with a version number).
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
 | Java 24 | **489** | Ninth Incubator |
 | Java 25 | **508** | Tenth Incubator |
 | Java 26 | **529** | Eleventh Incubator |
 | Java 27 | **537** | Twelfth Incubator |
 
-Trên JDK 24 trở lên, khi viết mã có import `jdk.incubator.vector.*` trong **unnamed module**, hãy thêm module này lúc biên dịch **và** chạy:
+On JDK 24 and later, when writing code that imports `jdk.incubator.vector.*` in the **unnamed module**, add this module at both compile **and** run time:
 
 ~~~shell
 javac --add-modules jdk.incubator.vector VectorArrayOps.java
 java --add-modules jdk.incubator.vector VectorArrayOps
 ~~~
 
-Nếu chạy mã nguồn trực tiếp:
+If launching source code directly:
 
 ~~~shell
 java --add-modules jdk.incubator.vector VectorArrayOps.java
 ~~~
 
-Thông báo `warning: using incubating module(s): jdk.incubator.vector` khi compile/run là **bình thường**: nhắc rằng API chưa phải hợp đồng ổn định. Không được khắc phục bằng cách xóa import hoặc dùng `--enable-preview`. Nếu `module not found`, cần kiểm tra **bản JDK, distribution và Java runtime image** đã cài.
+The message `warning: using incubating module(s): jdk.incubator.vector` during compile/run is **normal**: it reminds you that the API is not yet a stable contract. Do not try to fix it by removing imports or adding `--enable-preview`. If `module not found` occurs, check the installed **JDK version, distribution, and Java runtime image**.
 
-Với ứng dụng **named module**, `module-info.java` cần phụ thuộc:
+For **named module** applications, `module-info.java` needs the dependency:
 
 ~~~java
 module example.vector {
@@ -102,13 +102,13 @@ module example.vector {
 }
 ~~~
 
-Điều này là cấu hình **khác** với ví dụ một tệp không có `module-info.java`. Các ứng dụng dùng `jlink` cần kiểm tra module incubator có được bao gồm trong runtime image hay không.
+This is a **different** configuration from a single-file example without `module-info.java`. Applications using `jlink` must verify whether the incubator module is included in the runtime image.
 
-**Quyết định nâng cấp:** Java 25 LTS không biến Vector API thành chuẩn. Incubating API có thể bị thay đổi ở các bản phát hành sau, vì vậy chỉ nên phụ thuộc trực tiếp khi môi trường chạy được kiểm soát và có chính sách kiểm thử/migration rõ ràng.
+**Upgrade decision:** Java 25 LTS does not standardize the Vector API. Incubating APIs can change in later releases, so depend on it directly only when the runtime environment is controlled and a clear testing/migration policy is in place.
 
-## 4. VectorSpecies: chọn hình dạng thay vì hard-code số lane
+## 4. VectorSpecies: choosing a shape instead of hardcoding lane count
 
-Tạo một species cho mỗi kiểu:
+Create a species for each type:
 
 ~~~java
 import jdk.incubator.vector.*;
@@ -122,31 +122,31 @@ System.out.println("Float lanes: " + floats.length());
 System.out.println("Double lanes: " + doubles.length());
 ~~~
 
-Đây là **đoạn mã minh họa đặt bên trong một phương thức Java**, không phải một tệp `.java` độc lập.
+This is an **illustrative snippet placed inside a Java method**, not a standalone `.java` file.
 
-`VectorSpecies<T>` mô tả sự kết hợp giữa:
+`VectorSpecies<T>` describes a combination of:
 
-- **Kiểu phần tử** (`int`, `float`, `double`...).
-- **Hình dạng vector** (số bit/lane được JVM lựa chọn).
-- **Số lane**, qua `species.length()`.
+- **Element type** (`int`, `float`, `double`...).
+- **Vector shape** (number of bits/lanes chosen by the JVM).
+- **Lane count**, via `species.length()`.
 
-`SPECIES_PREFERRED` là lựa chọn gợi ý của JVM dựa vào nền tảng thực thi, giúp code thích ứng tốt hơn giữa các CPU. Ví dụ cùng một chương trình có thể dùng số lane khác nhau trên phần cứng khác nhau. Không nên đoán rằng `SPECIES_PREFERRED` là 128 hoặc 256 bit trong mọi môi trường.
+`SPECIES_PREFERRED` is the JVM's recommended choice based on the execution platform, helping code adapt well across CPUs. For example, the same program may use different lane counts on different hardware. You should not assume `SPECIES_PREFERRED` is 128 or 256 bits in every environment.
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `IntVector.SPECIES_PREFERRED` | Species được ưu tiên cho `int`. |
-| `FloatVector.SPECIES_PREFERRED` | Species được ưu tiên cho `float`. |
-| `DoubleVector.SPECIES_PREFERRED` | Species được ưu tiên cho `double`. |
-| `species.length()` | Số phần tử nguyên thủy của một vector. |
-| `species.loopBound(n)` | Điểm kết thúc của phần mảng xử lý trọn vector. |
-| `species.indexInRange(i, n)` | Mask xác định lane nào tương ứng chỉ số hợp lệ trong mảng. |
-| `species.vectorBitSize()` | Kích thước hình dạng vector tính bằng bit. |
+| `IntVector.SPECIES_PREFERRED` | Preferred species for `int`. |
+| `FloatVector.SPECIES_PREFERRED` | Preferred species for `float`. |
+| `DoubleVector.SPECIES_PREFERRED` | Preferred species for `double`. |
+| `species.length()` | Number of primitive elements in one vector. |
+| `species.loopBound(n)` | End boundary of the array portion processed in full vectors. |
+| `species.indexInRange(i, n)` | Mask indicating which lanes correspond to valid array indices. |
+| `species.vectorBitSize()` | Size of the vector shape in bits. |
 
-**Chú ý về `loopBound`:** Với `n` không âm, kết quả là **bội lớn nhất của số lane không vượt quá `n`**. Phần còn lại có thể xử lý bằng vòng lặp scalar. Cách này an toàn hơn việc tự viết công thức bit-mask và giả định mọi vector có số lane là lũy thừa của 2.
+**Note on `loopBound`:** For non-negative `n`, the result is the **largest multiple of the lane count not exceeding `n`**. The remainder can be handled with a scalar loop. This is safer than manually writing bit-mask formulas assuming every vector has a power-of-2 lane count.
 
-## 5. Load và store: từ mảng vào vector rồi quay lại
+## 5. Load and store: from array to vector and back
 
-Một vòng xử lý vector thường có ba bước:
+A vector processing loop typically has three steps:
 
 ~~~java
 IntVector va = IntVector.fromArray(species, a, i); // load
@@ -155,18 +155,18 @@ IntVector sum = va.add(vb);                         // compute
 sum.intoArray(result, i);                           // store
 ~~~
 
-Ý nghĩa chính xác:
+Exact semantics:
 
-- `fromArray(species, array, offset)` đọc **`species.length()` phần tử liên tiếp** từ mảng, bắt đầu tại `offset`, theo thứ tự lane.
-- `va.add(vb)` cộng từng lane; không thay trực tiếp mảng nguồn.
-- `intoArray(result, offset)` ghi **từng lane kết quả** vào mảng đích từ `offset`.
-- Các vector là **value-based/immutable** theo hợp đồng sử dụng; phép `add` trả về một vector kết quả mới, không sửa các lane của `va` hay `vb`.
+- `fromArray(species, array, offset)` reads **`species.length()` consecutive elements** from the array, starting at `offset`, in lane order.
+- `va.add(vb)` adds lane-wise; it does not directly mutate the source arrays.
+- `intoArray(result, offset)` writes **each result lane** to the destination array starting at `offset`.
+- Vectors are **value-based/immutable** by usage contract; `add` returns a new result vector without modifying the lanes of `va` or `vb`.
 
-**Điều kiện bắt buộc:** Với biến thể **không mask**, cả `offset` và toàn bộ `offset + lane` phải là chỉ số hợp lệ của mảng. Nếu thiếu phần tử cuối, Java ném `IndexOutOfBoundsException`; API không tự giảm số lane ở lượt cuối.
+**Mandatory condition:** For the **unmasked** variant, both `offset` and every `offset + lane` must be valid array indices. If trailing elements are missing, Java throws `IndexOutOfBoundsException`; the API does not automatically shrink the lane count on the final pass.
 
-## 6. IntVector: cộng hai mảng, scalar tail xử lý phần dư
+## 6. IntVector: adding two arrays with a scalar tail for the remainder
 
-Đây là cách phổ biến và dễ tối ưu: dùng vector đầy đủ cho phần thân, sau đó vòng lặp scalar xử lý ít phần tử còn lại.
+This is a common and optimization-friendly approach: use full vectors for the main body, then a scalar loop for the few remaining elements.
 
 ~~~java
 import jdk.incubator.vector.IntVector;
@@ -178,7 +178,7 @@ public class IntVectorAddition {
 
     static int[] add(int[] a, int[] b) {
         if (a.length != b.length) {
-            throw new IllegalArgumentException("Hai mảng khác độ dài");
+            throw new IllegalArgumentException("Arrays differ in length");
         }
 
         int[] result = new int[a.length];
@@ -199,23 +199,23 @@ public class IntVectorAddition {
 }
 ~~~
 
-Đoạn trên minh họa **phương thức trong một lớp**, không cần một tệp chạy riêng. Ở mục 9 sẽ có chương trình hoàn chỉnh chứa cả ba kiểu vector.
+The snippet above illustrates a **method inside a class**, without needing a separate runnable file. Section 9 provides a complete program covering all three vector types.
 
-### Tại sao không bỏ vòng lặp thứ hai?
+### Why can't we omit the second loop?
 
-Giả sử một CPU/JVM dùng `SPECIES.length() = 4` (chỉ để minh họa), còn mảng có 10 phần tử:
+Suppose a CPU/JVM uses `SPECIES.length() = 4` (for illustration only) and the array has 10 elements:
 
-| Lượt | Bắt đầu `i` | Xử lý |
+| Iteration | Start `i` | Processed |
 |---|---:|---|
-| Vector 1 | `0` | Chỉ số `0..3` |
-| Vector 2 | `4` | Chỉ số `4..7` |
-| Scalar tail | `8` và `9` | Hai phần tử còn lại |
+| Vector 1 | `0` | Indices `0..3` |
+| Vector 2 | `4` | Indices `4..7` |
+| Scalar tail | `8` and `9` | Two remaining elements |
 
-`SPECIES.loopBound(10)` là `8` khi length bằng `4`. Phần `[8, 9]` không được `fromArray` ở dạng unmasked truy cập, vì số phần tử còn lại không đủ một vector.
+`SPECIES.loopBound(10)` is `8` when length equals `4`. The segment `[8, 9]` is not accessed by unmasked `fromArray`, because the remaining element count is less than a full vector.
 
-### Semantics số nguyên
+### Integer semantics
 
-`IntVector.add` thực hiện phép cộng lane-wise của Java `int`. Tràn 32-bit **quấn vòng** giống `a[i] + b[i]`; không tự ném lỗi như `Math.addExact`.
+`IntVector.add` performs lane-wise Java `int` addition. 32-bit overflow **wraps around** just like `a[i] + b[i]`; it does not automatically throw an error like `Math.addExact`.
 
 ~~~java
 int a = Integer.MAX_VALUE;
@@ -223,11 +223,11 @@ int b = 1;
 System.out.println(a + b);  // -2147483648
 ~~~
 
-Nếu xử lý doanh thu, số lượng hoặc dữ liệu không cho phép overflow, cần thiết kế chiến lược kiểu dữ liệu/range checks, hoặc dùng `long`/`BigInteger` tùy bài toán. Không coi Vector API là giải pháp tự động phát hiện lỗi số học.
+When processing revenue, quantities, or data where overflow is unacceptable, you must design a data-type/range-checking strategy or use `long`/`BigInteger` as appropriate. Do not treat the Vector API as an automatic arithmetic error detector.
 
-## 7. FloatVector: load/store có mask cho mảng không tròn lane
+## 7. FloatVector: masked load/store for non-lane-aligned arrays
 
-Thay vì xử lý phần dư bằng scalar, ta có thể **tạo mask** cho mọi lượt, trong đó lượt cuối chỉ bật những lane tương ứng chỉ số mảng còn hợp lệ.
+Instead of handling the remainder in scalar code, you can **create a mask** for every iteration, where the last pass enables only lanes corresponding to valid array indices.
 
 ~~~java
 import jdk.incubator.vector.FloatVector;
@@ -240,7 +240,7 @@ public class FloatVectorMultiply {
 
     static float[] multiply(float[] a, float[] b) {
         if (a.length != b.length) {
-            throw new IllegalArgumentException("Hai mảng khác độ dài");
+            throw new IllegalArgumentException("Arrays differ in length");
         }
 
         float[] result = new float[a.length];
@@ -258,26 +258,26 @@ public class FloatVectorMultiply {
 }
 ~~~
 
-Ở phần cuối mảng, các lane có mask là `false` sẽ được xử lý đặc biệt:
+At the end of the array, lanes where the mask is `false` are handled specially:
 
-- **Masked load** `fromArray(..., mask)`: lane không bật nhận giá trị mặc định `0.0f`; không truy cập ô mảng ngoài phạm vi.
-- **`left.mul(right)`** ở ví dụ trên vẫn thực hiện phép toán trên các lane của vector, kể cả các lane được nạp bằng `0.0f`. Điều này an toàn ở đây vì kết quả lane không hợp lệ **không được store**.
-- **Masked store** `intoArray(..., mask)`: chỉ ghi lane được bật; lane tắt **không sửa** phần tử của mảng đích và không cần chỉ số mảng hợp lệ.
+- **Masked load** `fromArray(..., mask)`: disabled lanes receive the default value `0.0f`; out-of-bounds array slots are not accessed.
+- **`left.mul(right)`** in the example above still executes across the vector's lanes, including lanes loaded as `0.0f`. This is safe here because invalid lane results **are not stored**.
+- **Masked store** `intoArray(..., mask)`: writes only enabled lanes; disabled lanes **do not modify** destination array elements and do not require valid array indices.
 
-Ví dụ giả sử vector có 4 lane và chỉ còn 2 phần tử cần xử lý:
+Example assuming a 4-lane vector with only 2 elements left to process:
 
 ~~~text
-Dữ liệu còn lại: [ 5.0 | 6.0 ]
+Remaining data: [ 5.0 | 6.0 ]
 Mask:           [  T  |  T  |  F  |  F  ]
 Masked load:    [ 5.0 | 6.0 | 0.0 | 0.0 ]
-Store có mask:    ghi    ghi   bỏ    bỏ
+Masked store:    write write skip  skip
 ~~~
 
-**Đừng bỏ mask khi store cuối vòng**, dù đã mask khi load. Nếu dùng `intoArray(result, i)` không mask mà còn thiếu phần tử, bạn vẫn có thể gặp `IndexOutOfBoundsException`.
+**Do not omit the mask on store at the end of the loop**, even if you masked on load. If you call unmasked `intoArray(result, i)` when elements are missing, you can still get `IndexOutOfBoundsException`.
 
-## 8. DoubleVector: biến đổi tuyến tính với nhân và cộng
+## 8. DoubleVector: linear transformation with multiplication and addition
 
-Giả sử mỗi số đo `x` cần chuyển thành `y = 2*x + 1`. Với `DoubleVector`:
+Suppose each measurement `x` needs to be transformed into `y = 2*x + 1`. With `DoubleVector`:
 
 ~~~java
 import jdk.incubator.vector.DoubleVector;
@@ -305,35 +305,35 @@ public class DoubleVectorAffine {
 }
 ~~~
 
-Phép `mul(scale)` và `add(offset)` sử dụng **scalar broadcast**: hệ số `scale`/`offset` được áp dụng cho mọi lane. Không cần tự tạo `double[]` lặp lại cùng hệ số để nhân vector.
+`mul(scale)` and `add(offset)` use **scalar broadcast**: the `scale`/`offset` coefficient is applied to every lane. There is no need to manually create a `double[]` repeating the same coefficient for vector multiplication.
 
-Phép toán cũng có thể viết bằng operator tokens:
+The operation can also be written using operator tokens:
 
 ~~~java
 import jdk.incubator.vector.VectorOperators;
 
-// Trong một hàm đã có biến DoubleVector data:
+// Inside a method that already has DoubleVector data:
 DoubleVector result = data.lanewise(VectorOperators.MUL, 2.0)
                           .lanewise(VectorOperators.ADD, 1.0);
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải file Java độc lập. Các token `VectorOperators.ADD`, `MUL`, `DIV` và nhiều operator khác cho phép chọn phép tính lane-wise bằng API thống nhất.
+This is an **illustrative code snippet**, not a standalone Java file. Tokens like `VectorOperators.ADD`, `MUL`, `DIV`, and many other operators let you select lane-wise operations via a uniform API.
 
-### Floating-point cần được kiểm chứng riêng
+### Floating-point requires dedicated verification
 
-`FloatVector` và `DoubleVector` hoạt động trên số floating-point IEEE 754 của Java:
+`FloatVector` and `DoubleVector` operate on Java IEEE 754 floating-point numbers:
 
-- `+0.0` và `-0.0` khác dấu ở biểu diễn bit; cần thận trọng khi xử lý zero.
-- `NaN` và ±Infinity có thể xuất hiện trong phép chia hoặc khi dữ liệu đầu vào có giá trị đặc biệt.
-- `DoubleVector.div(...)` tuân theo phép chia floating-point: phép chia cho 0.0 thường sinh vô cực hoặc NaN, **không ném ArithmeticException** như chia nguyên cho 0.
-- `fma(...)` là fused multiply-add, **có thể cho kết quả khác một chút** so với tách `mul(...).add(...)` vì cách làm tròn. Không tự đổi biểu thức nếu hệ thống yêu cầu so khớp bitwise.
-- Việc sắp xếp lại thứ tự tính tổng nhiều số floating-point có thể gây khác biệt do làm tròn; vector hóa một phép giảm `sum` cần kiểm tra dung sai và tính tái lập.
+- `+0.0` and `-0.0` differ in sign bit representation; be careful when handling zero.
+- `NaN` and ±Infinity can arise in division or when input data contains special values.
+- `DoubleVector.div(...)` follows floating-point division: dividing by 0.0 typically produces infinity or NaN, **without throwing ArithmeticException** like integer division by 0.
+- `fma(...)` is fused multiply-add, which **can produce slightly different results** than separate `mul(...).add(...)` due to rounding. Do not rewrite expressions automatically if the system requires bitwise matching.
+- Reordering summation of many floating-point numbers can cause differences due to rounding; vectorizing a `sum` reduction requires checking tolerance and reproducibility.
 
-Các ví dụ chính dùng số đơn giản để dễ kiểm tra. Với dữ liệu khoa học hoặc phân tích tài chính, cần **định nghĩa tiêu chuẩn sai số** trước khi chấp nhận một tối ưu hiệu năng.
+The main examples use simple numbers for easy inspection. For scientific data or financial analytics, **define error tolerance criteria** before accepting a performance optimization.
 
-## 9. Chương trình hoàn chỉnh: IntVector, FloatVector, DoubleVector
+## 9. Complete program: IntVector, FloatVector, DoubleVector
 
-Tạo đúng một tệp **`VectorArrayOps.java`**. Ví dụ dưới đây có thể biên dịch với API incubator của **JDK 24–27** khi thêm `jdk.incubator.vector`:
+Create a single file **`VectorArrayOps.java`**. The example below compiles with the incubator API of **JDK 24–27** when adding `jdk.incubator.vector`:
 
 ~~~java
 import java.util.Arrays;
@@ -352,7 +352,7 @@ public class VectorArrayOps {
     private static final VectorSpecies<Double> DOUBLES =
             DoubleVector.SPECIES_PREFERRED;
 
-    // Chiến lược 1: vector đầy đủ, sau đó scalar tail.
+    // Strategy 1: full vectors, followed by a scalar tail.
     static int[] addInts(int[] a, int[] b) {
         if (a.length != b.length) {
             throw new IllegalArgumentException("int arrays differ in length");
@@ -373,7 +373,7 @@ public class VectorArrayOps {
         return result;
     }
 
-    // Chiến lược 2: dùng mask cho phần tử cuối mảng.
+    // Strategy 2: use a mask for trailing array elements.
     static float[] multiplyFloats(float[] a, float[] b) {
         if (a.length != b.length) {
             throw new IllegalArgumentException("float arrays differ in length");
@@ -390,7 +390,7 @@ public class VectorArrayOps {
         return result;
     }
 
-    // Chiến lược 3: DoubleVector với scalar broadcast và mask.
+    // Strategy 3: DoubleVector with scalar broadcast and mask.
     static double[] scaleAndShift(double[] a, double scale, double bias) {
         double[] result = new double[a.length];
 
@@ -421,14 +421,14 @@ public class VectorArrayOps {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 javac --add-modules jdk.incubator.vector VectorArrayOps.java
 java --add-modules jdk.incubator.vector VectorArrayOps
 ~~~
 
-Sau các thông báo incubator (nếu JDK in ra), phần kết quả chương trình sẽ là:
+After the incubator notices (if printed by the JDK), the program output will be:
 
 ~~~text
 IntVector    : [7, 22, 33, 44, 55, 66, 77, 88, 99]
@@ -436,21 +436,21 @@ FloatVector  : [2.0, -6.0, 2.0, 4.0, 2.5, -6.0, 14.0, 16.0, 27.0]
 DoubleVector : [3.0, 5.0, -5.0, 2.0, 9.0]
 ~~~
 
-Độ dài mảng trong ví dụ được chọn **không phụ thuộc vào số lane** trên máy người học. Nếu `SPECIES.length()` lớn hơn hoặc bằng độ dài mảng, phần `IntVector` có thể dùng **toàn scalar tail**, còn các phần dùng mask sẽ chạy một vector có số lane bật đúng bằng độ dài mảng. Trên các CPU khác, chương trình có thể đi qua nhiều lượt vector; **kết quả vẫn phải đúng**.
+The array lengths in the example were chosen **independently of the lane count** on the learner's machine. If `SPECIES.length()` is greater than or equal to the array length, the `IntVector` part may run **entirely through the scalar tail**, while the masked parts run a single vector with enabled lanes equal to the array length. On other CPUs, the program may iterate across multiple vector passes; **the result must still be right**.
 
-## 10. Phân biệt ba loại mask
+## 10. Distinguishing three mask uses
 
-Đây là chỗ dễ nhầm khi viết thao tác cuối mảng. Một mask là tập bit logic xác định lane bật/tắt:
+This is a common point of confusion when writing end-of-array operations. A mask is a logical bit set specifying enabled/disabled lanes:
 
-| Thao tác | Lane có mask = `true` | Lane có mask = `false` |
+| Operation | Lane with mask = `true` | Lane with mask = `false` |
 |---|---|---|
-| `FloatVector.fromArray(species, a, i, mask)` | Đọc phần tử mảng ở lane tương ứng. | Không đọc mảng; lane mới lấy giá trị mặc định `+0.0f`. |
-| `DoubleVector.fromArray(species, a, i, mask)` | Đọc phần tử mảng hợp lệ. | Không đọc mảng; lane mới lấy giá trị mặc định `+0.0d`. |
-| `vector.intoArray(a, i, mask)` | Ghi giá trị lane vào mảng. | **Không ghi**, giữ nguyên ô mảng nếu có. |
-| `left.add(right, mask)` | Thực hiện phép cộng trên lane. | Phép toán bị bỏ qua; kết quả giữ lane tương ứng của **left**. |
-| `left.mul(right, mask)` | Thực hiện phép nhân trên lane. | Kết quả giữ lane tương ứng của **left**. |
+| `FloatVector.fromArray(species, a, i, mask)` | Reads the array element at the corresponding lane. | Does not read the array; the new lane takes the default `+0.0f`. |
+| `DoubleVector.fromArray(species, a, i, mask)` | Reads the valid array element. | Does not read the array; the new lane takes the default `+0.0d`. |
+| `vector.intoArray(a, i, mask)` | Writes the lane value into the array. | **Does not write**, leaving any existing array element unchanged. |
+| `left.add(right, mask)` | Performs addition on the lane. | Operation is skipped; result keeps the corresponding lane of **`left`**. |
+| `left.mul(right, mask)` | Performs multiplication on the lane. | Result keeps the corresponding lane of **`left`**. |
 
-Ví dụ biểu diễn theo lane:
+Lane-wise illustration:
 
 ~~~text
 left:       [2,  4,  6,  8]
@@ -459,46 +459,46 @@ mask:       [T,  F,  T,  F]
 
 left.add(right, mask)
        =>   [3,  4,  7,  8]
-             +   giữ +   giữ
+             +  keep +  keep
 ~~~
 
-**Phân biệt hai mục tiêu:** Mask của load/store thường để **bảo vệ phần dư và chỉ số hợp lệ**. Mask của phép toán dùng để **chọn lane nào thực hiện phép toán**, có thể phục vụ xử lý điều kiện nghiệp vụ. Không thể dùng mask của một toán tử số học để tự động bảo vệ thao tác load/store trước đó.
+**Distinguish two goals:** Load/store masks are typically for **protecting remainders and valid indices**. Arithmetic operation masks are for **selecting which lanes perform the operation**, which can support conditional business logic. An arithmetic operator mask cannot automatically protect an earlier load/store operation.
 
-## 11. Khi nào dùng masked tail, khi nào dùng scalar tail?
+## 11. When to use a masked tail vs. a scalar tail?
 
-Hai chiến lược đều đúng và đều được Javadoc chính thức của `jdk.incubator.vector` mô tả.
+Both strategies are valid and documented in the official `jdk.incubator.vector` Javadoc.
 
-| Tiêu chí | `loopBound` + scalar tail | `indexInRange` + masked load/store |
+| Criterion | `loopBound` + scalar tail | `indexInRange` + masked load/store |
 |---|---|---|
-| Vòng xử lý chính | Không mask; mỗi lần là một vector đủ lane. | Thường dùng mask ở mỗi lượt (hoặc riêng lượt cuối). |
-| Phần dư cuối mảng | Vòng `for` scalar. | Mask chỉ bật số lane có dữ liệu. |
-| Mã nguồn | Nhiều đoạn loop nhưng dễ hiểu. | Một loop thống nhất cho cả mảng. |
-| Kiểm tra chỉ số | `loopBound` bảo đảm phần vector đủ dữ liệu. | Mask chặn lane không hợp lệ ở load/store. |
-| Hiệu năng | Có thể giảm overhead mask ở vòng chính. | Có thể gọn hơn; overhead/optimization tùy CPU/JIT. |
-| Dùng khi nào | Xử lý mảng lớn, phép toán đơn giản. | Muốn code thống nhất, nhiều điều kiện/mask hoặc phần dư linh hoạt. |
+| Main processing loop | Unmasked; each pass is a full-lane vector. | Typically uses a mask on every pass (or only the final pass). |
+| End-of-array remainder | Scalar `for` loop. | Mask enables only lanes with data. |
+| Source code | Multiple loop sections, easy to understand. | One uniform loop for the whole array. |
+| Index checks | `loopBound` guarantees the vector part has full data. | Mask blocks invalid lanes on load/store. |
+| Performance | Can reduce mask overhead in the main loop. | Can be more concise; overhead/optimization depends on CPU/JIT. |
+| When to use | Large arrays, simple operations. | Uniform code desired, lots of conditionals/masks, or flexible remainders. |
 
-Có thể tối ưu kiểu kết hợp:
+A hybrid optimization is possible:
 
 ~~~java
 int i = 0;
 int bound = species.loopBound(n);
 
 for (; i < bound; i += species.length()) {
-    // load, compute, store KHÔNG mask
+    // UNMASKED load, compute, store
 }
 
 if (i < n) {
-    // Dùng species.indexInRange(i, n) cho DUY NHẤT lượt cuối.
+    // Use species.indexInRange(i, n) for ONLY the final pass.
 }
 ~~~
 
-Đây là **mẫu cấu trúc**, không phải code biên dịch độc lập. Phải dùng `species` đúng kiểu vector đang xử lý và truyền mask tương ứng tới cả masked load/store.
+This is a **structural pattern**, not standalone compilable code. You must use the `species` matching the vector type being processed and pass the corresponding mask to both masked load and masked store.
 
-**Trường hợp mảng rỗng:** `n = 0`, cả loop vector và tail sẽ không chạy, kết quả là mảng rỗng. Không tự tạo một lượt vector ở vị trí `i=0` rồi gọi unmasked `fromArray` đối với mảng rỗng.
+**Empty array case:** `n = 0`; neither the vector loop nor the tail runs, and the result is an empty array. Do not manually run a vector iteration at `i=0` calling unmasked `fromArray` on an empty array.
 
-## 12. Kiểm tra tính đúng bằng phiên bản scalar
+## 12. Verifying correctness with a scalar version
 
-Vectorization chỉ có ích khi **kết quả đúng**. Đầu tiên cần viết hoặc giữ một đường scalar làm cơ sở kiểm thử:
+Vectorization is only useful when the **result is correct**. First write or keep a scalar path as a test baseline:
 
 ~~~java
 static int[] scalarAddInts(int[] a, int[] b) {
@@ -532,26 +532,26 @@ static double[] scalarScaleAndShift(double[] a, double scale, double bias) {
 }
 ~~~
 
-Đây là các **phương thức** có thể thêm vào class `VectorArrayOps`. Với bộ dữ liệu đơn giản trong ví dụ chính, có thể dùng `Arrays.equals` để đối chiếu mảng. Với bộ dữ liệu dấu phẩy động phức tạp, đặt tiêu chuẩn rõ ràng cho sai số, NaN, ±Infinity, signed zero và kết quả bitwise; không chỉ kiểm tra tổng quát kiểu “gần đúng” nếu nghiệp vụ cần chính xác tuyệt đối.
+These are **methods** that can be added to the `VectorArrayOps` class. For the simple datasets in the main example, `Arrays.equals` can compare arrays. For complex floating-point datasets, establish clear standards for tolerance, NaN, ±Infinity, signed zero, and bitwise outcomes; do not rely solely on vague "approximately equal" checks if business logic demands exactness.
 
-### Bộ ca kiểm thử bắt buộc
+### Mandatory test cases
 
-| Trường hợp | Mục tiêu |
+| Case | Objective |
 |---|---|
-| `n = 0` | Không truy cập mảng và trả kết quả rỗng. |
-| `n = 1` | Phần dư nhỏ nhất. |
-| `n = species.length() - 1` | Mask/tail có gần như một vector nhưng vẫn thiếu lane. |
-| `n = species.length()` | Đúng một vector trọn vẹn. |
-| `n = species.length() + 1` | Một vector đầy đủ + một phần dư. |
-| `n = 3*species.length() + 2` | Nhiều vòng và phần dư. |
-| Hai mảng khác độ dài | Ném lỗi kiểm tra đầu vào; không đọc quá giới hạn. |
-| `Integer.MAX_VALUE` cộng `1` | Xác nhận chính sách overflow kiểu `int`. |
-| `Float.NaN`, ±Infinity, `-0.0f` | Kiểm tra quy tắc floating-point. |
-| Dữ liệu lớn ngẫu nhiên và nhiều hạt giống | So sánh với bản scalar trên các cấu hình CPU/JVM khác nhau. |
+| `n = 0` | No array access and returns an empty result. |
+| `n = 1` | Smallest remainder. |
+| `n = species.length() - 1` | Mask/tail has nearly a full vector, still short of lanes. |
+| `n = species.length()` | Exactly one complete vector. |
+| `n = species.length() + 1` | One full vector + one remainder element. |
+| `n = 3*species.length() + 2` | Multiple passes and a remainder. |
+| Two arrays of different lengths | Throws input validation error; does not read out of bounds. |
+| `Integer.MAX_VALUE` plus `1` | Confirms `int` overflow policy. |
+| `Float.NaN`, ±Infinity, `-0.0f` | Checks floating-point rules. |
+| Large random data with multiple seeds | Compares against scalar across different CPU/JVM configurations. |
 
-Các test dùng `species.length()` khi chạy, thay vì hard-code `8` hay `16`. Điều này quan trọng vì **độ dài vector được JVM lựa chọn**.
+Tests use `species.length()` at runtime instead of hardcoding `8` or `16`. This is important because **the vector length is chosen by the JVM**.
 
-### Kiểm tra bằng một đoạn mã nhanh
+### Checking with a quick snippet
 
 ~~~java
 import java.util.Arrays;
@@ -559,7 +559,7 @@ import java.util.Arrays;
 int[] a = {1, 2, 3};
 int[] b = {10, 20, 30};
 
-// Đoạn nằm trong main/test; VectorArrayOps đã biên dịch:
+// Snippet inside main/test; VectorArrayOps already compiled:
 int[] expected = {11, 22, 33};
 int[] actual = VectorArrayOps.addInts(a, b);
 
@@ -568,47 +568,47 @@ if (!Arrays.equals(expected, actual)) {
 }
 ~~~
 
-Đối với `float`/`double`, không nhất thiết có thể so sánh mọi dữ liệu ngẫu nhiên bit-by-bit khi bạn thay đổi thứ tự phép toán hoặc dùng FMA. **Định nghĩa ngữ nghĩa cần giữ trước khi tối ưu**.
+For `float`/`double`, you cannot necessarily compare all random inputs bit-by-bit when changing operation order or using FMA. **Define the semantics to preserve before optimizing.**
 
-## 13. Những sai lầm khi load, store và tính toán
+## 13. Pitfalls during load, store, and computation
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `package jdk.incubator.vector is not visible` | Chưa thêm module vào quá trình compile. | `javac --add-modules jdk.incubator.vector ...`. |
-| `NoClassDefFoundError` hoặc module không được phân giải khi chạy | Thiếu module lúc runtime. | `java --add-modules jdk.incubator.vector ...`, kiểm tra JDK/runtime image. |
-| `warning: using incubating module(s)` | API chưa được chuẩn hóa. | Hiểu là cảnh báo có chủ ý; không thay bằng cờ preview. |
-| `IndexOutOfBoundsException` ở lượt cuối | Dùng `fromArray/intoArray` không mask khi mảng thiếu phần tử. | Dùng `loopBound` và scalar tail hoặc masked load/store. |
-| Kết quả cuối mảng sai/không được ghi | Mask store không bật đủ lane thực. | Sử dụng `species.indexInRange(i, n)`, không tạo mask cố định sai. |
-| Mảng đầu vào thay đổi ngoài ý muốn | Store nhầm vào mảng nguồn hoặc dùng chung đầu vào/đầu ra. | Kiểm tra đích `intoArray`; cấp mảng kết quả riêng khi cần. |
-| Hai vector không tương thích | Khác loại lane hoặc species/shape. | Dùng cùng `VectorSpecies<T>` cho các toán hạng của cùng phép toán. |
-| Mảng `int[]` được đưa vào `FloatVector.fromArray` | API kiểu hóa chặt theo primitive element type. | Chọn `IntVector` hoặc chuyển kiểu dữ liệu có chủ đích, không cast thô. |
-| Tràn `int` không phát hiện | `IntVector.add` tuân theo phép cộng `int` với wraparound. | Dùng kiểm tra/range policy hoặc kiểu số phù hợp. |
-| Kết quả `float/double` khác bản tối ưu khác | Làm tròn, thứ tự phép toán, FMA, NaN/signed zero. | Kiểm tra yêu cầu chính xác và các phép toán đã dùng. |
-| Chạy được nhưng chậm hơn scalar | Dữ liệu nhỏ, JIT chưa warm up, vector không được intrinsic hóa, memory-bound hoặc overhead. | Benchmark trên CPU/JDK mục tiêu, so cả scalar đã được JVM tự vector hóa. |
-| Build trên JDK mới lỗi dù source JDK cũ chạy được | Incubator không cam kết API/binary compatibility lâu dài. | Cố định JDK đích, kiểm tra Javadoc JDK đó và test lại khi nâng cấp. |
+| `package jdk.incubator.vector is not visible` | Module not added during compilation. | `javac --add-modules jdk.incubator.vector ...`. |
+| `NoClassDefFoundError` or module unresolved at runtime | Missing module at runtime. | `java --add-modules jdk.incubator.vector ...`, check JDK/runtime image. |
+| `warning: using incubating module(s)` | API is not yet standardized. | Understand it is an intentional warning; do not replace with preview flags. |
+| `IndexOutOfBoundsException` on final pass | Unmasked `fromArray/intoArray` used when array lacks elements. | Use `loopBound` and scalar tail or masked load/store. |
+| End-of-array results wrong / not written | Store mask does not enable all real lanes. | Use `species.indexInRange(i, n)`, do not build an incorrect fixed mask. |
+| Input array mutated unexpectedly | Stored into source array by mistake or shared input/output. | Check `intoArray` target; allocate a separate result array when needed. |
+| Two vectors incompatible | Different lane types or species/shapes. | Use the same `VectorSpecies<T>` for operands of the same operation. |
+| `int[]` passed into `FloatVector.fromArray` | API is strongly typed by primitive element type. | Choose `IntVector` or convert data intentionally, do not raw-cast. |
+| `int` overflow undetected | `IntVector.add` follows `int` addition with wraparound. | Use checks/range policies or an appropriate numeric type. |
+| `float/double` results differ from another optimization | Rounding, operation order, FMA, NaN/signed zero. | Check precision requirements and the operations used. |
+| Runs correctly but slower than scalar | Small data, JIT not warmed up, vector not intrinsified, memory-bound, or overhead. | Benchmark on target CPU/JDK, including scalar already auto-vectorized by JVM. |
+| Fails to build on newer JDK even though older JDK source ran | Incubator makes no long-term API/binary compatibility promise. | Pin target JDK, check that JDK's Javadoc, and retest on upgrade. |
 
-### Tại sao `Math.addExact` khác cộng vector?
+### Why is `Math.addExact` different from vector addition?
 
-`Math.addExact(a, b)` báo lỗi khi `int` tràn. Trong khi đó, `IntVector.add` thực hiện cộng lane-wise theo ngữ nghĩa `int` mặc định. Nếu yêu cầu phát hiện overflow **trên từng lane**, không thể thay `Math.addExact` bằng `IntVector.add` mà không bổ sung logic kiểm tra. Có thể chọn chạy scalar cho đường cần kiểm soát overflow chặt, hoặc xây dựng kiểm tra vector riêng và xác minh thật kỹ.
+`Math.addExact(a, b)` throws an error when `int` overflows. In contrast, `IntVector.add` performs lane-wise addition with default `int` semantics. If overflow detection **on every lane** is required, you cannot replace `Math.addExact` with `IntVector.add` without extra checking logic. You can choose scalar execution for paths needing strict overflow control, or build explicit vector checks and verify them thoroughly.
 
-### Tại sao phép chia floating-point không báo lỗi như số nguyên?
+### Why doesn't floating-point division throw an error like integer division?
 
-`FloatVector.div`/`DoubleVector.div` xử lý các giá trị IEEE 754 tương tự `float`/`double` scalar. Với số bị chia không bằng 0 và số chia `0.0`, kết quả thường là ±Infinity; `0.0/0.0` cho NaN. Nếu ứng dụng cần cấm chia 0, kiểm tra dữ liệu **trước** khi chia thay vì trông đợi `ArithmeticException`.
+`FloatVector.div`/`DoubleVector.div` handle IEEE 754 values just like scalar `float`/`double`. With a non-zero dividend and divisor `0.0`, the result is usually ±Infinity; `0.0/0.0` yields NaN. If your application must forbid division by 0, validate inputs **before** dividing rather than expecting `ArithmeticException`.
 
-## 14. Hiệu năng thực tế và cách thử nghiệm
+## 14. Real-world performance and how to test it
 
-Vector API cho phép mô tả ý định SIMD rõ ràng, nhưng **không thể đảm bảo số lần tăng tốc cố định**:
+The Vector API lets you express SIMD intent clearly, but **cannot guarantee a fixed speedup multiplier**:
 
-- **CPU/JIT:** Vector width và instruction set như AVX, NEON, SVE; một số phép toán không có intrinsic tương ứng có thể dùng scalar fallback.
-- **Độ dài dữ liệu:** Với mảng rất nhỏ, overhead chuẩn bị species/mask và JIT warm-up có thể lớn hơn lợi ích.
-- **Băng thông bộ nhớ:** Nếu phần lớn thời gian dành để đọc/ghi mảng, SIMD không thể vượt giới hạn bandwidth.
-- **GC/boxing:** Vector API làm việc với mảng nguyên thủy; tránh boxing từng giá trị sang `Integer`/`Float`/`Double` trong hot loop.
-- **Tự động vector hóa:** JIT đã có thể vector hóa một số vòng lặp scalar. Benchmark phải so với bản scalar **đã được tối ưu tốt**, không so với vòng lặp cố tình kém.
-- **Khác biệt API incubator:** Có thể thay đổi qua các bản JDK; một tối ưu có lợi trên JDK 24/CPU A không bảo đảm như vậy trên JDK 27/CPU B.
+- **CPU/JIT:** vector width and instruction sets like AVX, NEON, SVE; operations without matching intrinsics may use scalar fallback.
+- **Data length:** for very small arrays, species/mask setup and JIT warmup overhead can outweigh benefits.
+- **Memory bandwidth:** if most time is spent reading/writing arrays, SIMD cannot exceed bandwidth limits.
+- **GC/boxing:** the Vector API works with primitive arrays; avoid boxing individual values into `Integer`/`Float`/`Double` inside hot loops.
+- **Auto-vectorization:** the JIT can already vectorize some scalar loops. Benchmarks must compare against a **well-optimized** scalar version, not an intentionally poor loop.
+- **Incubator API differences:** can vary across JDK releases; an optimization beneficial on JDK 24/CPU A is not guaranteed to behave the same on JDK 27/CPU B.
 
-Để đo tương đối công bằng, dùng công cụ như **JMH**, có warm-up và nhiều iteration, tham số hóa kích thước mảng, tránh benchmark loại bỏ kết quả do dead-code elimination, và ghi rõ JVM flags/CPU. Kiểm tra correctness **trước** khi benchmark. Các bài test chính xác có thể dùng nhiều tổ hợp `n = species.length() ± 1` để bắt lỗi tail.
+To measure fairly, use a tool like **JMH** with warmup and multiple iterations, parameterize array sizes, prevent benchmarks from dropping results via dead-code elimination, and record JVM flags/CPU. Verify correctness **before** benchmarking. Correctness tests can use multiple `n = species.length() ± 1` combinations to catch tail bugs.
 
-**Tích hợp sản phẩm:** Khi code có vòng đời dài và nhiều JDK được hỗ trợ, nên bọc logic Vector API sau một giao diện đơn giản, ví dụ:
+**Production integration:** For long-lived code supporting multiple JDKs, wrap Vector API logic behind a simple interface, for example:
 
 ~~~java
 interface ArrayMath {
@@ -616,34 +616,34 @@ interface ArrayMath {
 }
 ~~~
 
-Có thể có bản scalar thuần Java làm fallback và bản incubator được build/đóng gói có chủ đích cho runtime đã kiểm thử. **Không** load bản incubator trên một runtime không có module mà vẫn mong nó hoạt động bình thường. Thiết kế packaging/module resolution và bộ kiểm thử phải được xem xét ở bước triển khai.
+You can maintain a pure-Java scalar fallback alongside an incubator version built/packaged intentionally for tested runtimes. **Do not** load the incubator version on a runtime without the module and expect it to work normally. Packaging/module resolution design and test suites must be addressed at deployment time.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. **Load/store cơ bản:** Dùng `IntVector.fromArray` đọc một vector từ `int[]` và `intoArray` ghi sang mảng khác. Dự đoán thứ tự lane rồi kiểm tra.
-2. **Phần dư:** Viết `addInts` dùng `loopBound`, sau đó biến thể dùng `indexInRange` cho **mọi** lượt. So sánh kết quả cho độ dài `0`, `1`, `species.length()+1`.
-3. **Masked load/store:** Tạo mảng đích đã điền `-1f`, chỉ ghi vài lane với `VectorMask<Float>`. Kiểm tra những ô không được chọn vẫn bằng `-1f`.
-4. **Nhân mảng float:** Viết bản `FloatVector.mul` với mask và so sánh với bản scalar `a[i] * b[i]` trên dữ liệu âm, bằng 0 và phần dư cuối mảng.
-5. **Biến đổi double:** Dùng `DoubleVector.mul(2.0).add(1.0)`, sau đó thay bằng `lanewise(VectorOperators.MUL, 2.0).lanewise(VectorOperators.ADD, 1.0)`. Xác minh đầu ra.
-6. **Phép chia:** Dùng `DoubleVector.div` và thử đầu vào có `0.0`, `-0.0`, `NaN`, `Infinity`. Mô tả kết quả theo IEEE 754.
-7. **Overflow:** Thử `Integer.MAX_VALUE + 1` trong bản scalar và vector, sau đó giải thích vì sao phải có chính sách overflow nếu đây là dữ liệu nghiệp vụ.
-8. **Đa CPU:** In `SPECIES_PREFERRED.length()` của ba kiểu trên hai máy hoặc môi trường JVM khác nhau (nếu có). Không viết test phụ thuộc một số lane cố định.
-9. **Kiểm chứng tốc độ:** Benchmark bản scalar và vector trên mảng nhỏ/vừa/lớn; giải thích vì sao đôi khi scalar đã tối ưu có thể nhanh tương đương hoặc hơn.
-10. **Nâng cấp:** Viết lệnh compile/run cho JDK 24 và JDK 27; giải thích vì sao **đều dùng `--add-modules`** và chưa thể coi `jdk.incubator.vector` là API chuẩn.
+1. **Basic load/store:** Use `IntVector.fromArray` to read a vector from `int[]` and `intoArray` to write to another array. Predict lane order and verify.
+2. **Remainder:** Write `addInts` using `loopBound`, then a variant using `indexInRange` on **every** iteration. Compare results for lengths `0`, `1`, and `species.length()+1`.
+3. **Masked load/store:** Create a target array pre-filled with `-1f`, write only a few lanes using `VectorMask<Float>`, and verify unselected slots remain `-1f`.
+4. **Float array multiplication:** Write `FloatVector.mul` with a mask and compare against scalar `a[i] * b[i]` on negative values, zeros, and an array tail.
+5. **Double transform:** Use `DoubleVector.mul(2.0).add(1.0)`, then replace with `lanewise(VectorOperators.MUL, 2.0).lanewise(VectorOperators.ADD, 1.0)`. Verify outputs.
+6. **Division:** Use `DoubleVector.div` and test inputs containing `0.0`, `-0.0`, `NaN`, and `Infinity`. Describe results per IEEE 754.
+7. **Overflow:** Test `Integer.MAX_VALUE + 1` in both scalar and vector versions, then explain why an overflow policy is required if this represents business data.
+8. **Multi-CPU:** Print `SPECIES_PREFERRED.length()` for the three types on two different machines or JVM environments (if available). Write no tests depending on a fixed lane count.
+9. **Speed verification:** Benchmark scalar and vector on small/medium/large arrays; explain why an already-optimized scalar loop can sometimes perform comparably or faster.
+10. **Upgrades:** Write compile/run commands for JDK 24 and JDK 27; explain why **both use `--add-modules`** and why `jdk.incubator.vector` cannot yet be considered a standard API.
 
-**Tiêu chí hoàn thành:** Bạn tự viết được pipeline **load → phép toán theo lane → store** cho `IntVector`, `FloatVector` và `DoubleVector`, xử lý đúng phần dư không vượt chỉ số mảng, hiểu sai khác giữa mask trên load/store và mask trên arithmetic, đồng thời nêu được trạng thái **incubator** và giới hạn tăng tốc của API.
+**Completion criteria:** You can independently write a **load → lane-wise operation → store** pipeline for `IntVector`, `FloatVector`, and `DoubleVector`, handle remainders cleanly without out-of-bounds array indexing, understand the difference between load/store masks and arithmetic masks, and state the **incubator** status and acceleration limits of the API.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official references
 
-1. Oracle, [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — xác nhận **JEP 489: Vector API (Ninth Incubator)**.
-2. OpenJDK, [JEP 489: Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) — mục tiêu và lộ trình Vector API ở Java 24.
-3. Oracle, [`jdk.incubator.vector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — SIMD, species, masked load/store, `loopBound`, ví dụ vector/scalar tail và lưu ý hiệu năng.
-4. Oracle, [`IntVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — `fromArray`, `intoArray`, `add` và phép toán trên các lane kiểu `int`.
-5. Oracle, [`FloatVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) — masked load/store, `mul`, phép toán dấu phẩy động.
-6. Oracle, [`DoubleVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html) — phép toán `mul`, `add`, `div`, scalar broadcast.
-7. Oracle, [`VectorSpecies` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — `length`, `loopBound`, `indexInRange` và shape.
+1. Oracle, [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — confirms **JEP 489: Vector API (Ninth Incubator)**.
+2. OpenJDK, [JEP 489: Vector API (Ninth Incubator)](https://openjdk.org/jeps/489) — goals and roadmap for Vector API in Java 24.
+3. Oracle, [`jdk.incubator.vector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) — SIMD, species, masked load/store, `loopBound`, vector/scalar tail examples, and performance notes.
+4. Oracle, [`IntVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — `fromArray`, `intoArray`, `add`, and `int`-lane operations.
+5. Oracle, [`FloatVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) — masked load/store, `mul`, floating-point operations.
+6. Oracle, [`DoubleVector` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html) — `mul`, `add`, `div`, scalar broadcast.
+7. Oracle, [`VectorSpecies` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — `length`, `loopBound`, `indexInRange`, and shape.
 8. Oracle, [JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html) — JEP 508 (Tenth Incubator).
 9. Oracle, [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — JEP 529 (Eleventh Incubator).
-10. Oracle, [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — JEP 537 (Twelfth Incubator), xác nhận Vector API vẫn là incubator.
+10. Oracle, [JDK 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — JEP 537 (Twelfth Incubator), confirming the Vector API remains incubating.
 
-> **Lưu ý bảo trì:** Trong tài liệu API `jdk.incubator.vector` có nhãn **“Incubating Feature. Will be removed in a future release.”** Đây là cảnh báo chuẩn về tính thử nghiệm của incubator, **không có nghĩa API đã biến mất khỏi Java 27**. Luôn đối chiếu phiên bản JDK thực tế trước khi chọn giải pháp phát hành lâu dài.
+> **Maintenance note:** The `jdk.incubator.vector` API docs carry the label **“Incubating Feature. Will be removed in a future release.”** This is a standard warning about the experimental nature of incubators, **not an indication that the API has disappeared from Java 27**. Always verify against your actual JDK version before choosing a long-term release strategy.

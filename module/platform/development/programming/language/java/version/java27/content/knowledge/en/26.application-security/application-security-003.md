@@ -1,55 +1,55 @@
-# MessageDigest, MAC, chữ ký số và mục đích sử dụng
+# MessageDigest, MAC, Digital Signatures, and Their Intended Uses
 
-Trong Java 27, ba nhóm API thường xuất hiện trong bảo mật dữ liệu là **`MessageDigest`**, **`Mac`** và **`Signature`**. Chúng đều xử lý byte và tạo một kết quả có liên quan tới nội dung thông điệp, nhưng giải quyết **ba bài toán khác nhau**:
+In Java 27, three API groups that frequently appear in data security are **`MessageDigest`**, **`Mac`**, and **`Signature`**. All of them process bytes and produce an output related to message contents, yet they solve **three different problems**:
 
-- **Hash (message digest):** tạo dấu vân tay của dữ liệu, không dùng khóa bí mật.
-- **MAC (Message Authentication Code):** dùng **khóa bí mật dùng chung** để kiểm tra tính toàn vẹn và việc người gửi có nắm khóa hay không.
-- **Chữ ký số (digital signature):** bên ký dùng **private key**, bên kiểm tra dùng **public key**; phù hợp khi nhiều bên cần xác minh nội dung mà không được nắm khóa ký.
+- **Hash (message digest):** produces a fingerprint of data without using a secret key.
+- **MAC (Message Authentication Code):** uses a **shared secret key** to verify integrity and confirm that the sender possesses the key.
+- **Digital signature:** the signer uses a **private key** and the verifier uses a **public key**; suited for cases where multiple parties need to verify content without holding the signing key.
 
-Nhầm lẫn giữa chúng có thể làm hệ thống chấp nhận dữ liệu bị sửa, lưu mật khẩu không an toàn hoặc coi chữ ký của một khóa không đáng tin là bằng chứng danh tính. Bài học thuộc chương **Bảo mật ứng dụng Java**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung sử dụng các thuật toán và API còn phù hợp trong Java SE 27, ưu tiên **SHA-256**, **HmacSHA256** và **Ed25519**, tránh chọn thuật toán hash đã không còn phù hợp cho ứng dụng bảo mật mới như MD5 hoặc SHA-1.
+Confusing them can lead a system to accept tampered data, store passwords insecurely, or treat a signature from an untrusted key as proof of identity. This lesson belongs to the **Java Application Security** chapter, module **JAVA_VERSION_JAVA27 — Java 27 and related concepts**. The content uses algorithms and APIs that remain appropriate in Java SE 27, preferring **SHA-256**, **HmacSHA256**, and **Ed25519**, and avoiding hash algorithms no longer suitable for new security applications such as MD5 or SHA-1.
 
-Sau bài học, bạn sẽ biết cách chọn cơ chế theo *threat model*, dùng JCA/JCE đúng cách, tạo và xác minh giá trị mật mã, xử lý byte/khóa an toàn, tránh replay và phân biệt toàn vẹn, xác thực với mã hóa.
+After this lesson, you will know how to choose a mechanism based on the *threat model*, use JCA/JCE properly, generate and verify cryptographic values, handle bytes and keys safely, prevent replay, and distinguish integrity and authentication from encryption.
 
-## 1. Chọn đúng công cụ trước khi viết mã
+## 1. Choose the Right Tool Before Writing Code
 
-| Tình huống | Công cụ phù hợp | Bên kiểm tra cần gì? | Giới hạn chính |
+| Scenario | Appropriate Tool | What Does the Verifier Need? | Key Limitation |
 |---|---|---|---|
-| So sánh tệp với **digest được nhận từ nguồn đáng tin** | `MessageDigest`, ví dụ `SHA-256` | Bản digest đáng tin | Không tự xác thực nguồn cung cấp digest |
-| Xác thực webhook giữa **hai hệ thống cùng giữ bí mật** | `Mac` với `HmacSHA256` | Cùng secret key | Bên nào có secret cũng có thể tạo MAC |
-| Phát hành gói phần mềm cho nhiều bên kiểm tra | `Signature` với `Ed25519` hoặc lựa chọn chữ ký tương thích | Public key **đã được xác thực** | Không tự chứng minh danh tính nếu không có niềm tin vào public key |
-| Bảo vệ nội dung khỏi bị người khác đọc | AEAD encryption như AES-GCM | Khóa giải mã hợp lệ | Hash, MAC, signature **không mã hóa** nội dung |
-| Lưu mật khẩu để đăng nhập | Password hashing chuyên dụng như **Argon2id** | Salt, tham số và verifier | Không dùng SHA-256 trực tiếp hoặc HMAC đơn giản thay password hashing |
+| Comparing a file against a **digest obtained from a trusted source** | `MessageDigest`, e.g., `SHA-256` | Trusted reference digest | Does not itself authenticate the source providing the digest |
+| Authenticating a webhook between **two systems sharing a secret** | `Mac` with `HmacSHA256` | Same secret key | Any party holding the secret can also create a MAC |
+| Distributing software packages for many parties to verify | `Signature` with `Ed25519` or compatible signature option | **Authenticated** public key | Does not prove identity without trust in the public key |
+| Protecting content from being read by others | AEAD encryption such as AES-GCM | Valid decryption key | Hashes, MACs, and signatures **do not encrypt** content |
+| Storing passwords for login | Dedicated password hashing such as **Argon2id** | Salt, parameters, and verifier | Do not use raw SHA-256 or plain HMAC instead of password hashing |
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-    A["Mục đích chính?"] --> B{"Chỉ cần dấu vân tay của dữ liệu?"}
-    B -->|Có| C["MessageDigest: SHA-256"]
-    B -->|Không| D{"Các bên cùng giữ khóa bí mật?"}
-    D -->|Có| E["Mac: HmacSHA256"]
-    D -->|Không| F{"Một bên ký, nhiều bên chỉ xác minh?"}
-    F -->|Có| G["Signature: Ed25519 / RSA-PSS"]
-    F -->|Không| H["Xem lại threat model và giao thức"]
+    A["Primary goal?"] --> B{"Only need a data fingerprint?"}
+    B -->|Yes| C["MessageDigest: SHA-256"]
+    B -->|No| D{"Do parties share a secret key?"}
+    D -->|Yes| E["Mac: HmacSHA256"]
+    D -->|No| F{"One signer, many verifiers?"}
+    F -->|Yes| G["Signature: Ed25519 / RSA-PSS"]
+    F -->|No| H["Re-evaluate threat model and protocol"]
 ```
 
-Một ứng dụng có thể cần **nhiều lớp bảo vệ** cùng lúc: TLS bảo vệ đường truyền, HMAC xác thực một webhook và cơ chế chống replay ngăn gửi lại request hợp lệ. Không có một phép hash nào thay thế toàn bộ hệ thống bảo mật.
+An application may need **multiple protection layers** at once: TLS protects transport, HMAC authenticates a webhook, and anti-replay defenses stop resending valid requests. No single hash operation replaces an entire security architecture.
 
-## 2. Kiến trúc JCA/JCE và tên thuật toán
+## 2. JCA/JCE Architecture and Algorithm Names
 
-Java Cryptography Architecture (JCA) cung cấp các API mức cao để ứng dụng sử dụng một **cryptographic provider**. Java Cryptography Extension (JCE) cung cấp thêm các dịch vụ, bao gồm `javax.crypto.Mac` và `javax.crypto.Cipher`.
+The Java Cryptography Architecture (JCA) provides high-level APIs allowing applications to use a **cryptographic provider**. The Java Cryptography Extension (JCE) supplies additional services, including `javax.crypto.Mac` and `javax.crypto.Cipher`.
 
-| API | Package | Vai trò |
+| API | Package | Role |
 |---|---|---|
-| `MessageDigest` | `java.security` | Hash một chuỗi byte |
-| `Mac` | `javax.crypto` | Tạo và xác minh MAC dựa trên secret |
-| `Signature` | `java.security` | Ký bằng private key, kiểm tra bằng public key |
-| `KeyGenerator` | `javax.crypto` | Tạo secret key cho thuật toán đối xứng/MAC |
-| `KeyPairGenerator` | `java.security` | Tạo cặp private/public key |
-| `SecureRandom` | `java.security` | Sinh giá trị ngẫu nhiên mật mã phù hợp |
-| `KeyStore` | `java.security` | API lưu/truy cập key và certificate theo provider/định dạng |
+| `MessageDigest` | `java.security` | Hash a byte sequence |
+| `Mac` | `javax.crypto` | Generate and verify a MAC based on a secret |
+| `Signature` | `java.security` | Sign with private key, verify with public key |
+| `KeyGenerator` | `javax.crypto` | Generate secret keys for symmetric/MAC algorithms |
+| `KeyPairGenerator` | `java.security` | Generate private/public key pairs |
+| `SecureRandom` | `java.security` | Generate cryptographically appropriate random values |
+| `KeyStore` | `java.security` | API to store/access keys and certificates per provider/format |
 
-Các factory thường có dạng `getInstance("TênThuậtToán")`:
+Factories typically follow `getInstance("AlgorithmName")`:
 
 ```java
 import java.security.MessageDigest;
@@ -61,13 +61,13 @@ Mac mac = Mac.getInstance("HmacSHA256");
 Signature signature = Signature.getInstance("Ed25519");
 ```
 
-Tên thuật toán phải khớp với tên được JDK/provider hỗ trợ. Nếu không có implementation tương ứng, `getInstance(...)` ném `NoSuchAlgorithmException`. Đừng tự xây thuật toán mã hóa/hash bằng phép XOR, nối chuỗi hoặc một công thức tự chế.
+Algorithm names must match those supported by the JDK/provider. If no matching implementation exists, `getInstance(...)` throws `NoSuchAlgorithmException`. Never invent your own encryption or hash algorithm using XOR, string concatenation, or a homemade formula.
 
-Theo hướng dẫn Oracle, ứng dụng thông thường **không cần khóa cứng tên provider** như `"SunJCE"` trong `getInstance`. Cấu hình provider, chính sách bảo mật và mô-đun phần cứng có thể khác nhau giữa môi trường; nên kiểm thử triển khai thực tế trên JDK đích.
+Per Oracle guidance, ordinary applications **do not need to hardcode provider names** such as `"SunJCE"` in `getInstance`. Provider configurations, security policies, and hardware modules can differ across environments; test the actual deployment on the target JDK.
 
-## 3. Hash với `MessageDigest`: dấu vân tay không có bí mật
+## 3. Hashing with `MessageDigest`: A Fingerprint Without a Secret
 
-Một hàm hash mật mã nhận input có độ dài linh hoạt và tạo output có kích thước cố định. SHA-256 tạo digest **256 bit = 32 byte**.
+A cryptographic hash function takes variable-length input and produces fixed-size output. SHA-256 produces a **256-bit = 32-byte** digest.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -78,22 +78,22 @@ byte[] message = "Java 27".getBytes(StandardCharsets.UTF_8);
 byte[] hash = MessageDigest.getInstance("SHA-256").digest(message);
 
 System.out.println(hash.length);                     // 32.
-System.out.println(HexFormat.of().formatHex(hash));   // Chuỗi hex 64 ký tự.
+System.out.println(HexFormat.of().formatHex(hash));   // 64-character hex string.
 ```
 
-Các thuộc tính cần hiểu:
+Properties to understand:
 
-- Cùng **đúng một chuỗi byte** và cùng thuật toán sẽ cho cùng digest.
-- Chỉ sửa một byte thường tạo digest rất khác, nhưng digest **không chứa thông tin danh tính người tạo**.
-- Digest có độ dài hữu hạn, vì vậy **collision tồn tại về mặt toán học**; tính an toàn dựa trên việc rất khó tìm collision cho các thuật toán hiện đại phù hợp.
-- Hash không phải encryption. Không có thao tác “giải mã SHA-256” để lấy lại dữ liệu gốc.
-- Nếu input đến từ một tập nhỏ dễ đoán, kẻ tấn công có thể **thử từng giá trị rồi hash**; tính một chiều không có nghĩa thông tin yếu không thể bị đoán.
+- The **exact same byte sequence** and same algorithm produce the same digest.
+- Changing even a single byte typically produces a very different digest, yet the digest **carries no information about who created it**.
+- Digests have finite length, so **collisions exist mathematically**; security relies on it being computationally infeasible to find collisions for suitable modern algorithms.
+- Hashing is not encryption. There is no “decrypt SHA-256” operation to recover the original data.
+- If the input comes from a small predictable set, an attacker can **hash each candidate and compare**; being one-way does not prevent weak inputs from being guessed.
 
-SHA-256 là lựa chọn phổ biến cho dấu vân tay dữ liệu. SHA-384, SHA-512 hoặc SHA-3 có thể thích hợp tùy yêu cầu tương thích/tiêu chuẩn; không nên chọn MD5 hay SHA-1 cho **tính chống va chạm** của hệ thống bảo mật mới.
+SHA-256 is a common choice for data fingerprints. SHA-384, SHA-512, or SHA-3 may fit specific compatibility/standards needs; do not choose MD5 or SHA-1 for **collision resistance** in new security systems.
 
-### 3.1. `update(...)` rồi `digest()`
+### 3.1. `update(...)` Followed by `digest()`
 
-Không cần giữ toàn bộ nội dung lớn trong bộ nhớ. Có thể cập nhật từng đoạn:
+You do not need to keep large content entirely in memory. You can feed chunks incrementally:
 
 ```java
 MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
@@ -103,40 +103,40 @@ sha256.update("27".getBytes(StandardCharsets.UTF_8));
 byte[] result = sha256.digest();
 ```
 
-Kết quả giống hash của một mảng byte chứa `"Java 27"` vì các đoạn đã được đưa vào **theo cùng thứ tự**.
+The result matches hashing a single byte array containing `"Java 27"` because the chunks were supplied **in the same order**.
 
-Sau `digest()`, đối tượng `MessageDigest` được **reset** về trạng thái ban đầu theo API. Tuy nhiên, không nên dùng chung một instance đang cập nhật dở giữa nhiều thread; các lời gọi của chúng có thể trộn dữ liệu. Dễ nhất là tạo **instance riêng cho mỗi phép tính** hoặc quản lý vòng đời một cách rõ ràng.
+After `digest()`, the `MessageDigest` object is **reset** to its initial state per the API. However, do not share an instance mid-update across multiple threads; their calls can interleave data. The simplest approach is creating a **separate instance per calculation** or managing lifecycle explicitly.
 
-## 4. Khi nào hash đơn thuần là chưa đủ?
+## 4. When Is Plain Hashing Not Enough?
 
-Giả sử một máy chủ công bố tệp cùng `SHA-256(file)`. Nếu kẻ tấn công có thể thay đổi **cả tệp lẫn digest đi kèm**, họ chỉ việc tạo hash mới cho tệp giả. Người nhận vẫn thấy hash khớp nhưng không có bằng chứng nội dung đến từ máy chủ thật.
+Suppose a server publishes a file alongside `SHA-256(file)`. If an attacker can alter **both the file and the accompanying digest**, they simply compute a new hash for the forged file. The recipient still sees matching hashes with no proof that the content came from the real server.
 
 ```text
-Tệp tốt         + SHA-256(tệp tốt)       → khớp
-Tệp bị thay đổi  + SHA-256(tệp bị thay đổi) → vẫn khớp
-                                              nếu cả hai đều do attacker cung cấp
+Good file        + SHA-256(good file)        → matches
+Tampered file    + SHA-256(tampered file)    → still matches
+                                               if both come from the attacker
 ```
 
-Vì vậy:
+Therefore:
 
-- **Digest giúp phát hiện thay đổi** chỉ khi giá trị digest kỳ vọng được lấy qua **kênh đáng tin** hoặc được xác thực bằng phương thức khác.
-- Không dùng `hash(secret + message)` làm MAC tự chế. Cấu trúc naïve có thể mắc các vấn đề thiết kế như *length-extension* với những loại hash phù hợp; hãy dùng HMAC chuẩn.
-- Không dùng `SHA-256(password)` để lưu mật khẩu, kể cả khi kèm một salt tự nối vào chuỗi; cần một password hashing/KDF có tham số chi phí phù hợp.
-- Digest không tạo **confidentiality** và không thay TLS hoặc AEAD encryption.
+- **Digests detect tampering** only when the expected digest value is obtained over a **trusted channel** or authenticated by another mechanism.
+- Do not use `hash(secret + message)` as a homemade MAC. Naïve constructions can suffer from design flaws such as *length-extension* with applicable hash types; use standard HMAC.
+- Do not use `SHA-256(password)` to store passwords, even with a concatenated salt; use a password hashing/KDF function with appropriate cost parameters.
+- Digests do not provide **confidentiality** and do not replace TLS or AEAD encryption.
 
-### 4.1. So sánh digest
+### 4.1. Comparing Digests
 
-Khi cần so sánh hai digest dưới dạng byte, dùng:
+When comparing two digests as bytes, use:
 
 ```java
 boolean matches = MessageDigest.isEqual(expectedDigest, calculatedDigest);
 ```
 
-`MessageDigest.isEqual` có hành vi so sánh tránh phụ thuộc thời gian vào nội dung byte theo ghi chú triển khai của JDK, với những điều kiện về độ dài được tài liệu nêu rõ. Nó phù hợp hơn việc tự viết vòng lặp kết thúc ở byte sai đầu tiên khi kiểm tra MAC/digest. Không suy diễn rằng toàn bộ đường đi xử lý request đều có thời gian cố định chỉ vì đã dùng một hàm so sánh.
+`MessageDigest.isEqual` is implemented to avoid timing dependence on byte content according to JDK implementation notes, under the length conditions documented there. It is more suitable than writing your own loop that exits on the first mismatching byte when checking MACs or digests. Do not infer that the entire request-handling path is constant-time solely from using one comparison function.
 
-## 5. Tạo SHA-256 cho tệp lớn bằng streaming
+## 5. Computing SHA-256 for Large Files via Streaming
 
-Mẫu đọc theo chunk cho tệp lớn:
+Chunk-reading pattern for large files:
 
 ```java
 import java.io.IOException;
@@ -163,30 +163,30 @@ static byte[] sha256File(Path file)
 }
 ```
 
-`try-with-resources` đóng stream ngay cả khi đọc lỗi. Một chunk 8 KiB chỉ là ví dụ, không phải kích thước bắt buộc. Với dữ liệu nhạy cảm, cần quản lý cả vòng đời bản sao của input; việc xóa biến tham chiếu không tự chứng minh vùng nhớ đã được xóa an toàn.
+`try-with-resources` closes the stream even if reading fails. An 8 KiB chunk is just an example, not a mandatory size. For sensitive data, manage the full lifecycle of input copies; clearing a variable reference does not by itself prove memory has been securely wiped.
 
-Nếu một tệp bị chỉnh sửa **đồng thời** trong khi đọc, digest có thể phản ánh nội dung không nhất quán theo mong muốn nghiệp vụ. Với phát hành artifact, cần chốt phiên bản tệp hoặc dùng quy trình lưu trữ/kiểm tra phù hợp trước khi công bố digest hay chữ ký.
+If a file is modified **concurrently** while being read, the digest may reflect inconsistent content relative to business expectations. For releasing artifacts, finalize the file version or use appropriate storage/verification workflows before publishing digests or signatures.
 
-## 6. MAC với `HmacSHA256`: integrity và xác thực người có khóa
+## 6. MAC with `HmacSHA256`: Integrity and Key-Holder Authentication
 
-**MAC** dùng khóa bí mật `K` để tạo tag trên thông điệp `M`:
+A **MAC** uses a secret key `K` to produce a tag over message `M`:
 
 ```text
 tag = HMAC-SHA256(K, M)
 ```
 
-Người nhận có **cùng khóa K** tính lại tag rồi so sánh. Nếu một kẻ tấn công không biết khóa, việc tạo tag hợp lệ cho thông điệp đã sửa được giả định là bất khả thi về mặt tính toán với thuật toán và khóa được sử dụng đúng.
+A recipient holding the **same key K** recomputes the tag and compares. If an attacker does not know the key, forging a valid tag for a modified message is assumed computationally infeasible when the algorithm and key are used properly.
 
-HMAC có tác dụng:
+What HMAC provides:
 
-1. **Integrity:** thay đổi payload đã được MAC sẽ làm kiểm tra thất bại, trừ xác suất giả mạo không đáng kể.
-2. **Authentication theo khóa chia sẻ:** thông điệp được tạo bởi một bên **nắm secret**, không nhất thiết chứng minh chính xác người nào trong các bên cùng nắm khóa.
-3. **Không bảo mật nội dung:** payload vẫn có thể đọc được nếu truyền không mã hóa.
-4. **Không chống replay tự động:** một cặp (payload, tag) hợp lệ có thể được gửi lại.
+1. **Integrity:** modifying the MAC'd payload causes verification to fail, aside from negligible forgery probability.
+2. **Shared-key authentication:** the message was created by a party **holding the secret**, though it does not necessarily prove which specific party among those sharing the key created it.
+3. **No content confidentiality:** the payload remains readable if transmitted unencrypted.
+4. **No automatic replay protection:** a valid `(payload, tag)` pair can be resent.
 
-### 6.1. Sinh khóa HMAC đúng cách
+### 6.1. Generating HMAC Keys Properly
 
-Ưu tiên `KeyGenerator` thay vì tự đặt secret yếu như `"secret123"`:
+Prefer `KeyGenerator` over inventing weak secrets like `"secret123"`:
 
 ```java
 import java.security.SecureRandom;
@@ -198,11 +198,11 @@ generator.init(256, new SecureRandom());
 SecretKey key = generator.generateKey();
 ```
 
-Ở ví dụ, khóa có độ dài 256 bit và được tạo từ nguồn ngẫu nhiên mật mã. **Không in key**, nhúng key vào mã nguồn, commit lên Git, đưa vào log hoặc lưu key cùng payload theo cách ai cũng đọc được.
+In this example, the key is 256 bits long and generated from a cryptographic random source. **Do not print keys**, embed them in source code, commit them to Git, log them, or store them alongside payloads where anyone can read them.
 
-Trong hệ thống thực tế, các bên phải nhận được **cùng một khóa thông qua quy trình quản lý bí mật an toàn**; việc mỗi bên tự gọi `generateKey()` sẽ cho các khóa khác nhau và không thể kiểm tra MAC của nhau.
+In real systems, the parties must receive the **same key through a secure secrets management process**; having each side independently call `generateKey()` yields different keys that cannot verify each other's MACs.
 
-### 6.2. Tạo HMAC và xác minh
+### 6.2. Generating and Verifying HMAC
 
 ```java
 import java.security.MessageDigest;
@@ -226,43 +226,43 @@ static boolean verifyHmac(SecretKey key, byte[] bytes, byte[] receivedTag)
 }
 ```
 
-Mỗi lời gọi tạo `Mac` riêng, không chia sẻ state đang được cập nhật giữa các thread. `Mac.doFinal(...)` xử lý dữ liệu rồi hoàn tất phép tính. Khi dùng streaming, có thể gọi `mac.update(...)` nhiều lần và kết thúc bằng `mac.doFinal()`.
+Each call creates its own `Mac`, never sharing in-progress update state across threads. `Mac.doFinal(...)` processes the data and completes the computation. When streaming, you can call `mac.update(...)` multiple times and finish with `mac.doFinal()`.
 
-Không sử dụng `String.equals` để so sánh Base64 tag khi dữ liệu tag thực chất là byte bảo mật. Hãy decode Base64/hex theo định dạng đã quy định, kiểm tra input/length hợp lệ và so sánh **byte tag**.
+Do not use `String.equals` to compare Base64 tags when the tag data is actually security-sensitive bytes. Decode Base64/hex per the specified format, validate input and length, and compare the **tag bytes**.
 
-## 7. So sánh hash và HMAC trong một cuộc tấn công
+## 7. Comparing Hash and HMAC Under Attack
 
-Giả sử webhook gửi:
+Suppose a webhook sends:
 
 ```text
 order=42&amount=1500
 ```
 
-**Nếu chỉ có hash công khai:** ai cũng có thể đổi `amount=1500` thành `amount=9500` rồi tính hash tương ứng; người nhận không biết nội dung nào do bên gửi đáng tin tạo.
+**With only a public hash:** anyone can change `amount=1500` to `amount=9500` and compute the corresponding hash; the receiver cannot tell which content came from the trusted sender.
 
-**Nếu có HMAC:** kẻ tấn công có thể đổi payload nhưng không có khóa để tạo tag đúng cho payload mới. Phía nhận phải tính HMAC **trên chính các byte đã nhận** và từ chối khi tag không khớp.
+**With HMAC:** an attacker can modify the payload, but lacks the key to compute a valid tag for the new payload. The receiver must compute HMAC **over the exact received bytes** and reject when the tag mismatches.
 
 ```mermaid
 sequenceDiagram
-    participant A as Sender giữ K
-    participant X as Kênh truyền
-    participant B as Receiver giữ K
+    participant A as Sender holding K
+    participant X as Transport channel
+    participant B as Receiver holding K
     A->>X: message + HMAC(K, message)
     X->>B: message + tag
-    B->>B: Tính HMAC(K, message đã nhận)
-    B->>B: So sánh tag an toàn
+    B->>B: Compute HMAC(K, received message)
+    B->>B: Compare tag safely
     B-->>A: Accept / Reject
 ```
 
-Trong mô hình dùng chung secret, cả A và B đều có thể tạo MAC hợp lệ. Vì thế HMAC **không cung cấp tính kiểm chứng công khai** như chữ ký số, và không đủ để chứng minh một bên cụ thể đã ký nếu hai bên cùng có khả năng tạo tag.
+In a shared-secret model, both A and B can produce valid MACs. Therefore, HMAC **does not provide public verifiability** like digital signatures, and cannot prove which specific party signed if multiple parties can generate tags.
 
-## 8. Chữ ký số với `Signature`: private key ký, public key xác minh
+## 8. Digital Signatures with `Signature`: Private Key Signs, Public Key Verifies
 
-Chữ ký số dùng **cặp khóa bất đối xứng**:
+Digital signatures use an **asymmetric key pair**:
 
-- **Private key:** chỉ bên ký được giữ; dùng với `Signature.initSign(...)`.
-- **Public key:** có thể phân phối cho bên xác minh; dùng với `Signature.initVerify(...)`.
-- **Signature bytes:** kết quả của `sign()`, được gửi kèm dữ liệu và metadata giao thức.
+- **Private key:** held only by the signer; used with `Signature.initSign(...)`.
+- **Public key:** can be distributed to verifiers; used with `Signature.initVerify(...)`.
+- **Signature bytes:** output of `sign()`, transmitted with data and protocol metadata.
 
 ```mermaid
 sequenceDiagram
@@ -274,15 +274,15 @@ sequenceDiagram
     V-->>P: true / false
 ```
 
-Người nhận **không cần biết private key** để kiểm tra chữ ký. Một public key có thể được phân phối cho nhiều khách hàng trong mô hình phát hành phần mềm, tài liệu hoặc dữ liệu do một nguồn phát hành xác định ký.
+Receivers **do not need to know the private key** to check the signature. A single public key can be distributed to many customers for software releases, documents, or data signed by an identified publisher.
 
-**Nhưng public key phải đáng tin.** Nếu kẻ tấn công được phép thay thế cả payload, chữ ký và public key đi kèm, họ có thể ký bằng khóa của chính mình và làm phép kiểm tra chữ ký nội tại trả về `true`. Việc ràng buộc public key với danh tính nguồn phát hành cần cấu hình tin cậy (key pinning, certificate/PKI, trust store hoặc một cơ chế xác thực khóa tương đương).
+**However, the public key must be trusted.** If an attacker is allowed to replace the payload, signature, and accompanying public key, they can sign with their own key and make the intrinsic signature check return `true`. Binding a public key to a publisher's identity requires trust configuration (key pinning, certificates/PKI, trust stores, or an equivalent key authentication mechanism).
 
-## 9. Chữ ký Ed25519 trên Java 27
+## 9. Ed25519 Signatures on Java 27
 
-`Ed25519` là thuật toán chữ ký số hiện đại đã được JDK hỗ trợ chính thức từ nhiều phiên bản trước Java 27. Nó có tên thuật toán JCA riêng, được cung cấp trong các provider chuẩn của JDK thông dụng.
+`Ed25519` is a modern digital signature algorithm officially supported by the JDK for several releases prior to Java 27. It has its own JCA algorithm name and is supplied by standard providers in common JDK distributions.
 
-### 9.1. Tạo key pair
+### 9.1. Generating a Key Pair
 
 ```java
 import java.security.KeyPair;
@@ -292,9 +292,9 @@ KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
 KeyPair pair = generator.generateKeyPair();
 ```
 
-`Ed25519` đã xác định bộ tham số/đường cong cụ thể, nên ví dụ không yêu cầu chọn độ dài khóa RSA hoặc tự chỉ định hàm băm. Việc tạo khóa trong mã ở đây nhằm minh họa API; hệ thống production phải có kế hoạch **bảo vệ, lưu, phân phối, thay thế và thu hồi khóa**.
+`Ed25519` fixes its parameters and curve, so the example does not require choosing an RSA key length or specifying a separate hash function. Generating keys inline here is to illustrate the API; production systems must plan for **protecting, storing, distributing, rotating, and revoking keys**.
 
-### 9.2. Ký dữ liệu
+### 9.2. Signing Data
 
 ```java
 import java.security.PrivateKey;
@@ -309,7 +309,7 @@ static byte[] signEd25519(PrivateKey privateKey, byte[] bytes)
 }
 ```
 
-### 9.3. Xác minh chữ ký
+### 9.3. Verifying a Signature
 
 ```java
 import java.security.PublicKey;
@@ -326,13 +326,13 @@ static boolean verifyEd25519(PublicKey publicKey,
 }
 ```
 
-`verify(...)` trả `true` khi chữ ký hợp lệ **cho những byte đã đưa vào `update` và public key đang sử dụng**. Chữ ký hoặc khóa không hợp lệ cũng có thể dẫn tới exception theo hợp đồng provider. Trong endpoint thực tế, cần xem cả `false` lẫn các lỗi dữ liệu/chữ ký không hợp lệ là **xác minh thất bại**, nhưng không được nuốt những lỗi cấu hình hoặc key store quan trọng mà không ghi nhận, cảnh báo.
+`verify(...)` returns `true` when the signature is valid **for the bytes supplied to `update` and the public key used**. Invalid signatures or keys can also throw exceptions per the provider contract. In real endpoints, treat both `false` and invalid data/signature errors as **verification failure**, without silently swallowing critical configuration or key store errors without logging and alerting.
 
-**Không băm SHA-256 bằng tay trước khi ký Ed25519** rồi tưởng kết quả vẫn là một chữ ký Ed25519 trên thông điệp gốc. Nếu đưa digest vào `Signature.update(...)` thì bạn thực tế đang ký **digest đó** theo một giao thức khác; Ed25519 đã có cách xử lý thông điệp được xác định trong thuật toán. Các bên phải đồng thuận chính xác thông điệp/định dạng được ký.
+**Do not manually SHA-256 hash before signing with Ed25519** and assume the result is still an Ed25519 signature over the original message. If you pass a digest into `Signature.update(...)`, you are actually signing **that digest** under a different protocol; Ed25519 defines its own message handling inside the algorithm. Parties must agree precisely on the message/format being signed.
 
-## 10. Ví dụ hoàn chỉnh chạy trên JDK 27
+## 10. Complete Example Running on JDK 27
 
-Tạo tệp `CryptoIntegrityDemo.java` để thực hành. Bài toán: tạo hash cho payload, tạo HMAC bằng secret ngẫu nhiên, tạo chữ ký Ed25519 bằng private key và chứng minh việc sửa nội dung khiến MAC/chữ ký bị từ chối.
+Create `CryptoIntegrityDemo.java` to practice. Goal: compute a hash of a payload, create an HMAC with a random secret, create an Ed25519 signature with a private key, and prove that modifying the content causes the MAC/signature to be rejected.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -412,14 +412,14 @@ public class CryptoIntegrityDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --version
 java CryptoIntegrityDemo.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 SHA-256 length: 32
@@ -429,247 +429,247 @@ Signature valid: true
 Signature tampered: false
 ```
 
-Khóa MAC và cặp khóa ký được **sinh lại mỗi lần chạy**; output chỉ in boolean chứ không in secret/private key. Đây là ví dụ kiểm tra **tính đúng của phép tính**, chưa phải protocol production có key rotation, trust store, replay protection hay logging/metrics.
+The MAC key and signing key pair are **regenerated on every run**; the output prints booleans rather than secret/private keys. This is an example verifying **computational correctness**, not a production protocol with key rotation, trust stores, replay protection, or logging/metrics.
 
-## 11. Ba loại giá trị có cùng kích thước nhưng không cùng ý nghĩa
+## 11. Three Value Types with Similar Sizes but Different Meanings
 
-Đừng dựa vào độ dài hex hoặc Base64 để suy đoán một chuỗi là hash, HMAC hay chữ ký số.
+Do not guess from hex or Base64 length whether a string is a hash, an HMAC, or a digital signature.
 
-| Giá trị | Thành phần tính toán | Bí mật bắt buộc để tạo | Người khác kiểm tra bằng gì? |
+| Value | Inputs to Computation | Secret Required to Create | What Others Verify With |
 |---|---|---|---|
-| `SHA-256(M)` | M | **Không** | Cùng M + thuật toán SHA-256 |
-| `HMAC-SHA256(K, M)` | K + M | **Shared secret K** | Cùng K + M |
-| `Ed25519.sign(privateKey, M)` | Private key + M | **Private key** | Public key tin cậy + M |
+| `SHA-256(M)` | M | **None** | Same M + SHA-256 algorithm |
+| `HMAC-SHA256(K, M)` | K + M | **Shared secret K** | Same K + M |
+| `Ed25519.sign(privateKey, M)` | Private key + M | **Private key** | Trusted public key + M |
 
-**Không suy luận:** một MAC có 32 byte là một digest công khai 32 byte; hay chữ ký số có thể kiểm tra bằng cách “hash lại rồi so sánh hai chuỗi”. Tính hợp lệ phụ thuộc **thuật toán**, **khóa**, **định dạng thông điệp** và **giao thức phân phối khóa**.
+**Do not assume:** that a 32-byte MAC is a 32-byte public digest, or that a digital signature can be verified by “re-hashing and comparing two strings.” Validity depends on the **algorithm**, **key**, **message format**, and **key distribution protocol**.
 
-## 12. Ký chính xác những byte nào?
+## 12. Exactly Which Bytes Are Signed?
 
-Với crypto API, dữ liệu đưa vào `update`/`doFinal` là **byte[]**; một thông điệp “giống nhau về nghĩa” chưa chắc có biểu diễn byte giống nhau.
+In crypto APIs, data passed to `update`/`doFinal` is **`byte[]`**; two messages that are “semantically identical” do not necessarily share the same byte representation.
 
-Các nguồn khác biệt thường gặp:
+Common sources of divergence:
 
-- Charset: UTF-8 so với UTF-16 hoặc charset mặc định của hệ thống.
-- JSON có cùng trường nhưng **thứ tự key, khoảng trắng, escaping** khác nhau.
-- Số thập phân biểu diễn `1`, `1.0` hoặc `1.00`; Unicode có biểu diễn chuẩn hóa khác nhau.
-- HTTP body bị proxy hoặc framework chuyển mã, nén/giải nén trước khi xác minh.
-- Thứ tự ghép các thành phần không rõ ràng: `("ab", "c")` và `("a", "bc")` đều có thể thành `"abc"`.
+- Charset: UTF-8 versus UTF-16 or system default charset.
+- JSON with the same fields but different **key order, whitespace, or escaping**.
+- Decimals formatted as `1`, `1.0`, or `1.00`; Unicode with different normalization forms.
+- HTTP bodies transcoded, compressed, or decompressed by a proxy or framework before verification.
+- Ambiguous component concatenation order: `("ab", "c")` and `("a", "bc")` both yield `"abc"`.
 
-### 12.1. Ưu tiên ký/MAC raw body khi giao thức quy định
+### 12.1. Prefer Signing/MACing the Raw Body When Specified by the Protocol
 
-Ví dụ webhook nhận JSON: nếu nhà cung cấp quy định HMAC trên **raw request body**, phải dùng đúng **các byte body gốc** trước khi parser định dạng lại. Không parse rồi serialize JSON lần nữa và hy vọng HMAC vẫn khớp.
+For example, when receiving JSON webhooks: if the provider defines HMAC over the **raw request body**, you must use the exact **original body bytes** before any parser reformats them. Never parse and re-serialize JSON and hope the HMAC still matches.
 
-Khi ứng dụng **tự thiết kế** giao thức, cần quy định thứ tự trường, byte order, encoding và byte length; dùng một format chuẩn đã được thiết kế kỹ thay vì nối nhiều chuỗi không có ranh giới.
+When an application **designs its own** protocol, specify field order, byte order, encoding, and byte lengths; use a well-designed standard format instead of concatenating strings without boundaries.
 
-### 12.2. Domain separation và metadata có cấu trúc
+### 12.2. Domain Separation and Structured Metadata
 
-Để tránh cùng một tag bị dùng sai ngữ cảnh, hãy MAC hoặc ký cả metadata xác định **mục đích**, **phiên bản giao thức** và **dữ liệu nghiệp vụ liên quan**. Ví dụ một giao thức tự định nghĩa có thể xây thông điệp theo thứ tự:
+To prevent the same tag from being misused across contexts, MAC or sign metadata identifying **purpose**, **protocol version**, and **relevant business context**. For instance, a custom protocol might construct the message in order:
 
 ```text
 ASCII("webhook/v1") + 0x00
-+ timestamp (8 byte, big-endian)
-+ nonceLength (4 byte, big-endian) + nonceBytes
-+ bodyLength (4 byte, big-endian) + bodyBytes
++ timestamp (8 bytes, big-endian)
++ nonceLength (4 bytes, big-endian) + nonceBytes
++ bodyLength (4 bytes, big-endian) + bodyBytes
 ```
 
-Hai bên phải đồng thuận *đúng cùng một định dạng byte*. Không bao gồm secret trong thông điệp công khai; secret chỉ được dùng qua `Mac.init(key)`. `nonce` cần có phạm vi duy nhất phù hợp với chính sách chống replay.
+Both sides must agree on the *exact same byte format*. Do not include the secret inside the public message; the secret is used solely through `Mac.init(key)`. `nonce` needs a uniqueness scope matching the anti-replay policy.
 
-**Lưu ý:** đây là mô hình minh họa cho một giao thức riêng. Trong thực tế, ưu tiên protocol/library đã được đánh giá bảo mật hoặc đặc tả webhook của nhà cung cấp, tránh tự sáng tạo một cấu trúc khác không tương thích.
+**Note:** this is an illustrative model for a custom protocol. In practice, prefer security-reviewed protocols/libraries or the provider's webhook specification, avoiding custom incompatible structures.
 
-## 13. MAC và chữ ký số không tự ngăn replay
+## 13. MACs and Digital Signatures Do Not Prevent Replay by Themselves
 
-Giả sử request `transfer=500` có một HMAC hợp lệ. Kẻ tấn công **không cần sửa byte nào** để gửi lại nguyên request đã quan sát. Phép xác minh MAC vẫn có thể trả về `true` vì nội dung và tag đều không thay đổi.
+Suppose a request `transfer=500` has a valid HMAC. An attacker **does not need to modify a single byte** to resend the observed request verbatim. MAC verification will still return `true` because neither content nor tag changed.
 
-Để chống replay, cần một **protocol-level defense**:
+To prevent replay, you need a **protocol-level defense**:
 
-1. Thêm timestamp hoặc thông tin thời hạn vào **phần được MAC/ký**.
-2. Giới hạn độ lệch thời gian cho phép và tổng thời gian xử lý.
-3. Thêm nonce/request ID được MAC/ký; ghi nhận các ID đã xử lý trong một **store có tính nhất quán phù hợp**.
-4. Từ chối ID đã dùng trong khoảng thời gian cần chống replay, kể cả các lần request đến **đồng thời** trên nhiều server.
-5. Đối với thao tác thay đổi tiền hoặc trạng thái quan trọng, thiết kế **idempotency** hoặc giao dịch để tránh thực hiện hai lần.
+1. Include a timestamp or expiration info inside the **MAC'd/signed portion**.
+2. Bound allowable clock skew and total processing window.
+3. Include a MAC'd/signed nonce or request ID; record processed IDs in a **store with appropriate consistency**.
+4. Reject previously used IDs within the anti-replay window, including **concurrent** requests arriving across multiple servers.
+5. For operations that move money or mutate critical state, design **idempotency** or transactions to avoid double execution.
 
-Không chỉ kiểm tra timestamp nếu hệ thống có thể nhận nhiều request trong cùng một khoảng thời gian. Không tin nonce do client gửi chỉ vì nó trông ngẫu nhiên; server vẫn cần quy tắc **đã dùng/chưa dùng** theo key/sender được xác thực.
+Do not check only timestamps if the system can accept multiple requests within the same time window. Do not trust a client-supplied nonce merely because it looks random; the server still needs a **used/unused** rule scoped to the authenticated key/sender.
 
-Replay protection là trách nhiệm của **giao thức ứng dụng**, không phải một thuộc tính tự sinh ra khi gọi `mac.doFinal(...)` hoặc `signature.verify(...)`.
+Replay protection is an **application protocol** responsibility, not a property automatically conferred by calling `mac.doFinal(...)` or `signature.verify(...)`.
 
-## 14. Quản lý khóa quan trọng không kém thuật toán
+## 14. Key Management Matters Just as Much as the Algorithm
 
-Một thuật toán đúng với một **khóa bị lộ** không còn đáp ứng mục tiêu xác thực. Các nguyên tắc:
+A sound algorithm paired with a **compromised key** no longer fulfills authentication goals. Principles:
 
-| Đối tượng | Yêu cầu vận hành |
+| Asset | Operational Requirement |
 |---|---|
-| **HMAC secret** | Sinh bằng nguồn ngẫu nhiên mật mã, giữ bí mật ở cả bên gửi và nhận, giới hạn người có quyền truy cập |
-| **Signature private key** | Giữ riêng bên ký, ưu tiên KeyStore/HSM/key-management service phù hợp, không log/commit |
-| **Signature public key** | Có thể công khai nhưng phải có cơ chế xác thực **key ownership và trust** |
-| **Key ID (`kid`)** | Gắn với phiên bản key để chọn key đúng khi xác minh, không tự làm cho key trở nên đáng tin |
-| **Key rotation** | Hỗ trợ key hiện tại và key cũ trong thời gian chuyển đổi có kiểm soát; thu hồi khóa bị lộ |
-| **Key backup / recovery** | Theo chính sách bảo mật, tránh sao chép private key ra môi trường kém an toàn |
+| **HMAC secret** | Generated via cryptographic randomness, kept secret on both sender and receiver, access tightly restricted |
+| **Signature private key** | Kept exclusively by signer, prefer KeyStore/HSM/key-management service, never logged or committed |
+| **Signature public key** | Can be public, but requires mechanisms to verify **key ownership and trust** |
+| **Key ID (`kid`)** | Bound to a key version to select the right key on verification; does not itself make the key trustworthy |
+| **Key rotation** | Support current and previous keys during a controlled transition window; revoke compromised keys |
+| **Key backup / recovery** | Follow security policy; avoid copying private keys to less secure environments |
 
-`java.security.KeyStore` giúp quản lý khóa và certificate theo implementation/provider, nhưng không phải cứ đưa private key vào một tệp KeyStore là có khả năng chống tấn công tương đương HSM. Cấp quyền hệ điều hành, secrets manager, quản lý mật khẩu KeyStore, giám sát và quy trình vận hành vẫn quyết định mức bảo vệ.
+`java.security.KeyStore` helps manage keys and certificates per implementation/provider, but placing a private key into a KeyStore file does not by itself provide protection equivalent to an HSM. OS permissions, secrets managers, KeyStore password management, monitoring, and operational procedures still determine the protection level.
 
-Trường thuật toán và key ID trong message phải được **kiểm tra theo allowlist/chính sách**. Không cho client tùy chọn thuật toán yếu, hoặc dùng trường `alg=none` để bỏ qua xác minh; đây là lỗi logic, không phải tính năng của JCA.
+Algorithm and key ID fields in messages must be **checked against an allowlist/policy**. Never let clients pick weak algorithms arbitrarily, or accept `alg=none` to bypass verification; that is a logic flaw, not a JCA feature.
 
-### 14.1. Kiểm tra chữ ký không đủ để xác thực danh tính người ký
+### 14.1. Signature Verification Alone Does Not Authenticate the Signer's Identity
 
-`Signature.verify(publicKey, ...) == true` chứng minh chữ ký hợp lệ **dưới đúng public key đó**, không chứng minh public key thuộc về tổ chức nào. Cần một chuỗi niềm tin phù hợp:
+`Signature.verify(publicKey, ...) == true` proves the signature is valid **under that specific public key**, not which organization owns the public key. You need an appropriate chain of trust:
 
-- Public key được phân phối qua kênh tin cậy hoặc **pinning**.
-- Nếu dùng X.509, phải xác minh certificate chain, thời hạn, mục đích khóa và chính sách thu hồi khi cần.
-- Đối với TLS/HTTPS, dùng cơ chế xác thực peer/hostname của TLS stack đúng tiêu chuẩn; không tắt xác thực certificate chỉ để “chạy được”.
+- Public keys distributed via a trusted channel or **pinning**.
+- If using X.509, verify the certificate chain, validity period, key usage, and revocation policy where required.
+- For TLS/HTTPS, use the TLS stack's standard peer/hostname verification; never disable certificate validation just to “make it work.”
 
-Chữ ký có thể hỗ trợ kiểm toán và quy trách nhiệm, nhưng không nên khẳng định **không thể chối bỏ tuyệt đối về mặt pháp lý** nếu private key có thể bị lộ hoặc quy trình ký không kiểm soát.
+Signatures can support auditing and attribution, but one should not claim **absolute legal non-repudiation** if the private key could be leaked or signing procedures lack controls.
 
-## 15. Chữ ký số không phải mã hóa
+## 15. Digital Signatures Are Not Encryption
 
-So sánh ba mục tiêu thường bị trộn lẫn:
+Comparing three goals that are frequently confused:
 
-| Mục tiêu bảo mật | Công cụ tiêu biểu | Có giấu nội dung không? |
+| Security Goal | Typical Tool | Hides Content? |
 |---|---|---|
-| Phát hiện thay đổi so với giá trị tham chiếu đã tin cậy | SHA-256 digest | Không |
-| Kiểm tra toàn vẹn và người nắm shared secret | HmacSHA256 | Không |
-| Xác minh chữ ký của bên có private key | Ed25519 / RSA-PSS | Không |
-| Bảo mật nội dung trên đường truyền | TLS/HTTPS | Có, theo cấu hình giao thức |
-| Mã hóa dữ liệu ứng dụng kèm kiểm tra tag | AES-GCM hoặc AEAD phù hợp | Có |
+| Detecting changes relative to a trusted reference | SHA-256 digest | No |
+| Verifying integrity and possession of a shared secret | HmacSHA256 | No |
+| Verifying signature from a private-key holder | Ed25519 / RSA-PSS | No |
+| Protecting content in transit | TLS/HTTPS | Yes, per protocol configuration |
+| Encrypting application data with tag verification | AES-GCM or suitable AEAD | Yes |
 
-Một file có chữ ký số hợp lệ **vẫn có thể được mọi người đọc**. Muốn bí mật nội dung, cần mã hóa. Ngược lại, nếu chỉ mã hóa mà không xác thực đúng giao thức, có thể gặp rủi ro sửa ciphertext/giả mạo; vì vậy AEAD hiện đại hoặc TLS được thiết kế để kết hợp bảo mật và xác thực dữ liệu.
+A validly signed file **can still be read by anyone**. If you want content confidentiality, you need encryption. Conversely, encrypting without proper protocol authentication can risk ciphertext tampering/forgery; modern AEAD or TLS is therefore designed to combine confidentiality and data authentication.
 
-Không dùng `Signature` để “mã hóa bằng private key” hoặc tự tạo mô hình RSA encryption bằng cách đảo vai trò khóa; đó là cách hiểu sai giữa ký số và mã hóa.
+Do not use `Signature` to “encrypt with the private key” or invent an RSA encryption model by swapping key roles; that reflects a misunderstanding between digital signing and encryption.
 
-## 16. Thuật toán hiện đại và cách chọn cho Java 27
+## 16. Modern Algorithms and Selection for Java 27
 
-| Nhu cầu | Thuật toán/API thường phù hợp | Tránh trong thiết kế mới |
+| Need | Usually Suitable Algorithm / API | Avoid in New Designs |
 |---|---|---|
-| Hash dữ liệu chung | `SHA-256`, `SHA-384`, `SHA-512` | `MD5`, `SHA-1` nếu cần chống collision |
-| MAC giữa hai bên chia sẻ khóa | `HmacSHA256`; cân nhắc HMAC-SHA-384/512 theo yêu cầu | Tự nối `secret || message` rồi hash |
-| Chữ ký mới, tương thích EdDSA | `Ed25519` | Tự triển khai thuật toán ký; thuật toán chữ ký dựa trên hash yếu |
-| Chữ ký cần tương thích hạ tầng RSA | `RSASSA-PSS` với tham số được cấu hình và thống nhất rõ | RSA modulus quá ngắn, cấu hình PSS mơ hồ |
-| Chữ ký tương thích PKI hiện có | `SHA256withECDSA` với curve mạnh được hỗ trợ | Curve cũ/yếu; dùng sai định dạng chữ ký |
-| Bảo vệ mật khẩu | `Argon2id`, hoặc lựa chọn chuyên dụng được chính sách chấp nhận | `SHA-256(password)`, `MD5(password)`, HMAC đơn thuần |
+| General data hashing | `SHA-256`, `SHA-384`, `SHA-512` | `MD5`, `SHA-1` when collision resistance is needed |
+| MAC between two parties sharing a key | `HmacSHA256`; consider HMAC-SHA-384/512 as required | Concatenating `secret || message` and hashing |
+| New signatures, EdDSA compatible | `Ed25519` | Rolling your own signature algorithm; weak-hash signatures |
+| Signatures needing RSA infrastructure compatibility | `RSASSA-PSS` with explicitly configured, agreed parameters | Short RSA moduli, ambiguous PSS configuration |
+| Signatures compatible with existing PKI | `SHA256withECDSA` with supported strong curves | Legacy/weak curves; wrong signature encoding |
+| Password protection | `Argon2id`, or dedicated option approved by policy | `SHA-256(password)`, `MD5(password)`, plain HMAC |
 
-Với `RSASSA-PSS`, hai bên phải thống nhất **hash**, **MGF1 hash**, **salt length** và các tham số khác, không chỉ một chuỗi tên thuật toán. Với Ed25519, không cần gọi `MessageDigest` riêng trước khi ký.
+With `RSASSA-PSS`, both sides must agree on **hash**, **MGF1 hash**, **salt length**, and other parameters, not just a single algorithm name string. With `Ed25519`, there is no need to invoke a separate `MessageDigest` before signing.
 
-JDK có provider hỗ trợ nhiều thuật toán; **khả dụng tùy provider và chính sách môi trường**. Ngoài độ an toàn mật mã, cần cân nhắc giao thức bên đối tác, khả năng lưu trữ khóa, hỗ trợ phần cứng, yêu cầu tuân thủ và kế hoạch chuyển đổi thuật toán theo thời gian.
+JDK providers support many algorithms; **availability depends on provider and environment policy**. Beyond cryptographic strength, consider partner protocols, key storage capabilities, hardware support, compliance requirements, and algorithm agility plans over time.
 
-## 17. Tại sao không dùng `MessageDigest` để lưu mật khẩu?
+## 17. Why Not Use `MessageDigest` to Store Passwords?
 
-Lưu `SHA-256(password)` là sai mục đích cho một hệ thống đăng nhập mới: SHA-256 cố tình được thiết kế **nhanh**, nên nếu database lộ, đối thủ có thể thử rất nhiều mật khẩu đoán được với chi phí thấp.
+Storing `SHA-256(password)` is the wrong tool for a new login system: SHA-256 is deliberately designed to be **fast**, so if the database leaks, an adversary can test huge numbers of guessable passwords at low cost.
 
-Password hashing đúng cách cần:
+Proper password hashing requires:
 
-- **Salt riêng và ngẫu nhiên** cho mỗi mật khẩu để tránh dùng lại kết quả tính sẵn trên nhiều tài khoản.
-- **Hàm được thiết kế chậm/tốn tài nguyên**, có tham số điều chỉnh theo năng lực máy chủ và chính sách an toàn.
-- **Lưu thuật toán, salt, work factor và verifier** theo định dạng có thể nâng cấp; không lưu mật khẩu gốc.
-- Tái đánh giá tham số định kỳ, giới hạn thử đăng nhập, bảo vệ đường truyền và bổ sung MFA khi cần.
+- A **distinct, random salt** per password to prevent reusing precomputed results across accounts.
+- A **deliberately slow / resource-intensive function** with tunable parameters matched to server capacity and security policy.
+- **Storing algorithm, salt, work factor, and verifier** in an upgradable format; never storing the raw password.
+- Periodic parameter review, login attempt rate limiting, transport protection, and MFA where needed.
 
-Theo OWASP Password Storage Cheat Sheet, **Argon2id** là lựa chọn ưu tiên cho hệ thống mới khi khả dụng qua một thư viện đáng tin cậy. Scrypt hoặc PBKDF2 với HMAC-SHA-256 có thể được cân nhắc tùy yêu cầu triển khai/tuân thủ. Java chuẩn có API `SecretKeyFactory` cho `PBKDF2WithHmacSHA256`, nhưng **không nên coi nó hoặc một `MessageDigest` tự viết là thay thế mặc nhiên cho thư viện quản lý mật khẩu đầy đủ**; tham số chi phí, salt và quy trình kiểm tra phải được thiết kế chuẩn.
+Per the OWASP Password Storage Cheat Sheet, **Argon2id** is the preferred choice for new systems when available via a trusted library. Scrypt or PBKDF2 with HMAC-SHA-256 may be considered depending on implementation/compliance requirements. Standard Java offers `SecretKeyFactory` for `PBKDF2WithHmacSHA256`, but **neither it nor a hand-rolled `MessageDigest` should be treated as an automatic substitute for a complete password management library**; cost parameters, salts, and verification flows must be properly designed.
 
-**Phân biệt salt và key:** salt thường không cần bí mật và được lưu kèm verifier; HMAC key phải được giữ bí mật. Việc gắn một salt công khai vào SHA-256 **không** biến hash thành MAC.
+**Distinguishing salt and key:** salts generally need not be secret and are stored alongside the verifier; HMAC keys must remain secret. Attaching a public salt to SHA-256 **does not** turn a hash into a MAC.
 
-## 18. Kịch bản thực tế: dùng cơ chế nào?
+## 18. Real-World Scenarios: Which Mechanism to Use?
 
-### 18.1. Kiểm tra bản tải xuống
+### 18.1. Verifying a Download
 
-Một nhà phát hành công bố SHA-256 của tệp qua kênh tin cậy. Bên tải tính `sha256File(path)` và so sánh với digest tham chiếu. Nếu digest cũng lấy từ cùng nguồn tải xuống **không được xác thực**, phép so sánh chỉ kiểm tra tính nhất quán của hai dữ liệu do cùng nguồn đó cung cấp, không đủ bảo vệ trước kẻ thay thế cả hai.
+A publisher posts a file's SHA-256 through a trusted channel. The downloader computes `sha256File(path)` and compares it with the reference digest. If the digest is fetched from the same **unauthenticated** download source, the comparison only checks consistency between two artifacts from that same source and does not protect against an attacker replacing both.
 
-Nếu cần xác nhận nguồn phát hành phần mềm, nhà phát hành có thể **ký artifact/manifest** và phân phối public key qua một hệ thống tin cậy.
+To verify software publisher authenticity, the publisher can **sign the artifact/manifest** and distribute the public key through a trusted system.
 
-### 18.2. Xác thực webhook
+### 18.2. Authenticating Webhooks
 
-Nhà cung cấp webhook và service nhận chia sẻ một **HMAC secret**. Bên gửi MAC **body bytes + metadata được đặc tả**, gửi tag, timestamp và request ID. Bên nhận kiểm tra HMAC trước khi xử lý, áp deadline và dedup request ID để giảm replay.
+The webhook provider and receiving service share an **HMAC secret**. The sender MACs **body bytes + specified metadata**, sending the tag, timestamp, and request ID. The receiver verifies the HMAC before processing, enforces a deadline, and deduplicates request IDs to mitigate replay.
 
-Không parse rồi serialize lại JSON trước khi tính HMAC nếu đặc tả yêu cầu byte gốc.
+Never parse and re-serialize JSON before computing HMAC if the specification specifies raw bytes.
 
-### 18.3. Phát hành bản cập nhật tới nhiều thiết bị
+### 18.3. Distributing Updates to Many Devices
 
-Bên phát hành giữ **private signing key** và ký bản cập nhật hoặc manifest. Thiết bị giữ **trusted public key** để xác minh; không cần chia sẻ private key cho từng thiết bị. Hệ thống cần thêm version pinning, anti-rollback, key rotation và chính sách thu hồi.
+The publisher holds the **private signing key** and signs updates or manifests. Devices hold the **trusted public key** to verify; there is no need to share a private key with every device. The system still needs version pinning, anti-rollback, key rotation, and revocation policies.
 
-### 18.4. Bảo vệ nội dung dữ liệu khách hàng
+### 18.4. Protecting Customer Data Confidentiality
 
-Nếu mục tiêu là chống đọc trộm nội dung, hash/MAC/signature không đủ. Chọn **TLS** cho giao tiếp qua mạng hoặc mã hóa dữ liệu bằng một cơ chế có xác thực như AES-GCM, đồng thời quản lý khóa và quyền truy cập.
+If the goal is preventing unauthorized reading, hash/MAC/signature is not enough. Use **TLS** for network communication or encrypt data with an authenticated scheme such as AES-GCM, alongside proper key and access management.
 
-## 19. Lỗi thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Gửi payload và SHA-256 cùng kênh không đáng tin rồi coi là xác thực | Kẻ tấn công thay được cả hai | Dùng MAC hoặc signature và trust anchor |
-| Hash `secret + message` để “tự tạo HMAC” | Rủi ro thiết kế mật mã và protocol | Dùng `Mac.getInstance("HmacSHA256")` |
-| Chọn MD5/SHA-1 để ký hoặc kiểm tra chống collision trong ứng dụng mới | Chống va chạm không còn đáp ứng yêu cầu | SHA-256 trở lên hoặc thuật toán chữ ký hiện đại |
-| Dùng `SHA-256(password)` để lưu mật khẩu | Dễ bị thử mật khẩu offline | Argon2id hoặc password hashing chuyên dụng |
-| Đưa shared secret/private key vào Git, log, URL | Lộ khả năng tạo MAC/chữ ký | Secret manager, KeyStore/HSM, hạn quyền |
-| Gọi `Signature.verify` với public key do attacker gửi kèm và tự coi là đáng tin | Kiểm tra toán học đúng nhưng sai danh tính | Pinning, certificate/PKI, trusted key distribution |
-| Thực hiện HMAC trên JSON đã serialize lại | Byte khác làm tag không khớp hoặc tạo sai hợp đồng | MAC đúng raw bytes/format đã quy định |
-| Xác minh HMAC đúng nhưng bỏ qua timestamp/nonce | Request hợp lệ vẫn bị replay | Anti-replay store, deadline và idempotency |
-| Dùng `Arrays.equals` hoặc tự so sánh dừng ở byte sai | Có thể tạo khác biệt thời gian theo nội dung | `MessageDigest.isEqual` cho byte tag/digest |
-| Chia sẻ instance `Mac`/`Signature` đang update giữa thread | Trộn trạng thái, xác minh sai | Mỗi phép tính dùng instance riêng hoặc quản lý đồng bộ đúng |
-| Tự động chấp nhận thuật toán bất kỳ do request nêu | Nguy cơ downgrade hoặc bypass | Allowlist thuật toán và policy chọn key |
-| Chữ ký hợp lệ được hiểu là “nội dung đã được mã hóa” | Dữ liệu vẫn đọc được | TLS/AEAD khi cần confidentiality |
-| Retry một giao dịch có MAC hợp lệ mà không có idempotency | Thao tác có thể lặp lại | Request ID, dedup/giao dịch an toàn |
+| Sending payload and SHA-256 over the same untrusted channel and treating it as authentication | Attacker can replace both | Use MAC or signature and a trust anchor |
+| Hashing `secret + message` as a “DIY HMAC” | Cryptographic and protocol design risks | Use `Mac.getInstance("HmacSHA256")` |
+| Choosing MD5/SHA-1 for signing or collision checks in new apps | Collision resistance no longer sufficient | SHA-256 or higher, or modern signature algorithms |
+| Using `SHA-256(password)` to store passwords | Vulnerable to offline password cracking | Argon2id or dedicated password hashing |
+| Putting shared secrets/private keys in Git, logs, or URLs | Leaks ability to forge MACs/signatures | Secret manager, KeyStore/HSM, least privilege |
+| Calling `Signature.verify` with an attacker-supplied public key and trusting it | Math passes, identity is wrong | Pinning, certificates/PKI, trusted key distribution |
+| Computing HMAC over re-serialized JSON | Different bytes break tags or violate contract | MAC the exact specified raw bytes/format |
+| Verifying HMAC properly while ignoring timestamp/nonce | Valid requests can still be replayed | Anti-replay store, deadlines, and idempotency |
+| Using `Arrays.equals` or early-exit comparison loops | Can introduce content-dependent timing differences | `MessageDigest.isEqual` for tag/digest bytes |
+| Sharing an in-progress `Mac`/`Signature` instance across threads | Corrupted state, wrong verification | Dedicated instance per operation or proper synchronization |
+| Automatically accepting whatever algorithm a request specifies | Downgrade or bypass risk | Algorithm allowlist and key-selection policy |
+| Interpreting a valid signature as “the content is encrypted” | Data remains readable | TLS/AEAD when confidentiality is needed |
+| Retrying a MAC-authenticated transaction without idempotency | Action may execute twice | Request ID, dedup / safe transaction handling |
 
-## 20. Bài tập và ma trận kiểm thử
+## 20. Exercises and Test Matrix
 
-### Bài tập 1 — Hash có xác thực hay không?
+### Exercise 1 — Does a Hash Authenticate?
 
-Một hệ thống tải cả `invoice.pdf` và `invoice.sha256` từ một server chưa xác minh. Hãy giải thích vì sao hash khớp không chứng minh tệp do đối tác thật phát hành. Đề xuất cách lấy digest qua kênh đã tin cậy hoặc dùng chữ ký số trên manifest.
+A system downloads both `invoice.pdf` and `invoice.sha256` from an unverified server. Explain why a matching hash does not prove the file was issued by the real partner. Propose how to obtain the digest via a trusted channel or use a digital signature over a manifest.
 
-### Bài tập 2 — Thay đổi payload
+### Exercise 2 — Payload Modification
 
-Trong `CryptoIntegrityDemo`, thay `amount=1500` thành `amount=9500` nhưng **giữ nguyên tag và chữ ký**. Xác định kết quả của `verifyHmac` và `verifyEd25519`. Vì sao `sha256(tampered)` vẫn có thể tính được?
+In `CryptoIntegrityDemo`, change `amount=1500` to `amount=9500` while **keeping the tag and signature unchanged**. Determine the results of `verifyHmac` and `verifyEd25519`. Why can `sha256(tampered)` still be computed?
 
-### Bài tập 3 — Shared key và public key
+### Exercise 3 — Shared Key vs. Public Key
 
-Thiết kế API webhook giữa hai service dùng HmacSHA256. Nếu cần cung cấp khả năng kiểm chứng cho **1.000 khách hàng** mà không muốn mỗi khách hàng có quyền tạo tag, hãy thảo luận lợi ích của **digital signature** và thách thức xác thực public key.
+Design a webhook API between two services using `HmacSHA256`. If you need to provide verifiability to **1,000 customers** without giving each customer the ability to forge tags, discuss the benefits of **digital signatures** and the challenges of public key authentication.
 
-### Bài tập 4 — Byte canonicalization
+### Exercise 4 — Byte Canonicalization
 
-Hai JSON `{"a":1,"b":2}` và `{"b":2,"a":1}` có cùng ý nghĩa nghiệp vụ nhưng byte khác. Nếu protocol ký raw body, chữ ký của bản thứ nhất có dùng để xác minh bản thứ hai không? Nếu muốn ký dữ liệu chuẩn hóa, cần đặc tả canonicalization như thế nào?
+Two JSON documents `{"a":1,"b":2}` and `{"b":2,"a":1}` have the same business meaning but different bytes. If the protocol signs the raw body, will the signature of the first verify the second? If you want to sign canonicalized data, how must canonicalization be specified?
 
-### Bài tập 5 — Replay protection
+### Exercise 5 — Replay Protection
 
-Webhook có HMAC hợp lệ, timestamp mới và nonce đã xử lý một lần. Một bản copy gửi lại ngay lập tức vẫn có MAC hợp lệ. Thiết kế nơi lưu nonce (theo sender/key), thời hạn lưu và thao tác kiểm tra–đánh dấu nguyên tử khi nhiều server đồng thời tiếp nhận.
+A webhook arrives with a valid HMAC, fresh timestamp, and a nonce processed once. An immediate replay still carries a valid MAC. Design the nonce storage (scoped per sender/key), retention duration, and atomic check-and-mark operation when multiple servers receive requests concurrently.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Hash cùng byte, cùng thuật toán | Trả cùng digest |
-| Hash khác byte | Thông thường khác digest; không dùng đây làm bằng chứng xác thực |
-| MAC đúng khóa và payload | `verifyHmac == true` |
-| MAC cùng tag nhưng payload bị sửa | `false` |
-| MAC đúng payload nhưng sai key | `false` |
-| MAC tag thiếu hoặc malformed | Bị từ chối an toàn, không ném lỗi không kiểm soát ra ngoài request |
-| Signature đúng public key, đúng payload | `true` |
-| Signature đúng nhưng payload đổi | `false` hoặc bị từ chối an toàn theo lỗi provider |
-| Signature đúng payload nhưng public key khác | Bị từ chối |
-| Public key hợp lệ nhưng chưa đáng tin | Không được coi là xác thực danh tính nguồn phát hành |
-| HMAC/signature hợp lệ nhưng request ID trùng | Từ chối hoặc trả kết quả idempotent theo thiết kế |
-| Chữ ký/HMAC của body lớn | Xử lý theo chunk và giới hạn kích thước, không phải cấp phát vô hạn |
+| Hash of identical bytes, same algorithm | Returns identical digest |
+| Hash of different bytes | Typically different digest; never treat as proof of authenticity |
+| MAC with right key and payload | `verifyHmac == true` |
+| MAC with same tag but altered payload | `false` |
+| MAC with right payload but wrong key | `false` |
+| Missing or malformed MAC tag | Safely rejected without leaking unhandled exceptions to caller |
+| Signature with right public key and payload | `true` |
+| Valid signature but altered payload | `false` or safely rejected on provider error |
+| Signature with right payload but different public key | Rejected |
+| Valid but untrusted public key | Must not be treated as publisher identity authentication |
+| Valid HMAC/signature but duplicate request ID | Rejected or returns idempotent result per design |
+| Signature/HMAC of large body | Processed in chunks with size limits, not unbounded allocation |
 
-## 21. Checklist thiết kế bảo mật với Java 27
+## 21. Security Design Checklist for Java 27
 
-1. Mục tiêu là **dấu vân tay**, **xác thực bằng shared secret**, **chữ ký công khai**, **mã hóa** hay **lưu mật khẩu**?
-2. Đã chọn thuật toán phù hợp: SHA-256, HmacSHA256, Ed25519/RSA-PSS hoặc password KDF đúng mục đích?
-3. Đã xác định chính xác **byte encoding, framing, metadata và version** mà các bên sẽ hash/MAC/ký?
-4. HMAC key/private key có được sinh và quản lý an toàn, không nằm trong source code/log?
-5. Public key được xác thực từ trust anchor nào? Có key rotation và thu hồi?
-6. Người nhận xác minh **trước khi xử lý** tác vụ nghiệp vụ không? Mã hóa/giải mã, parse và xử lý lỗi có giới hạn tài nguyên?
-7. Tag/digest có được so sánh bằng API byte phù hợp như `MessageDigest.isEqual`?
-8. Có **anti-replay** bằng timestamp, nonce/request ID và idempotency khi cần không?
-9. Có tránh cấu hình thuật toán tùy ý hoặc downgrade theo dữ liệu attacker kiểm soát?
-10. Có phân biệt integrity/authenticity với confidentiality và không dùng hash/MAC thay TLS/AEAD?
-11. Có dùng password hashing chuyên dụng, salt riêng và work factor thay vì SHA-256 trực tiếp cho mật khẩu?
-12. Đã kiểm thử payload tamper, key mismatch, signature mismatch, malformed input, timeout/replay và key rotation?
+1. Is the goal a **fingerprint**, **shared-secret authentication**, **publicly verifiable signature**, **encryption**, or **password storage**?
+2. Have you chosen an appropriate algorithm: SHA-256, HmacSHA256, Ed25519/RSA-PSS, or purpose-built password KDF?
+3. Have you specified the exact **byte encoding, framing, metadata, and version** that parties will hash/MAC/sign?
+4. Are HMAC keys and private keys generated and managed securely, never residing in source code or logs?
+5. From what trust anchor are public keys authenticated? Are key rotation and revocation in place?
+6. Does the receiver verify **before executing** business work? Are encoding/decoding, parsing, and error handling resource-bounded?
+7. Are tags and digests compared with an appropriate byte API such as `MessageDigest.isEqual`?
+8. Is there **anti-replay** using timestamps, nonces/request IDs, and idempotency where needed?
+9. Have you avoided arbitrary algorithm configuration or downgrades driven by attacker-controlled data?
+10. Have you distinguished integrity/authenticity from confidentiality and avoided using hashes/MACs in place of TLS/AEAD?
+11. Have you used dedicated password hashing with per-record salts and work factors rather than raw SHA-256 for passwords?
+12. Have you tested payload tampering, key mismatch, signature mismatch, malformed inputs, timeouts/replay, and key rotation?
 
-**Kết luận:** `MessageDigest` cho **digest công khai**, `Mac` cho **xác thực theo khóa bí mật chia sẻ**, `Signature` cho **xác minh bằng khóa công khai của bên ký**. Sự an toàn thực tế phụ thuộc không chỉ vào thuật toán mà còn vào **khóa đáng tin, định dạng byte thống nhất, chống replay và vòng đời vận hành**. Với Java 27, hãy tận dụng API mật mã chuẩn, tránh tự viết thuật toán, và xác định rõ loại bảo vệ trước khi chọn phương án.
+**Conclusion:** `MessageDigest` provides **public digests**, `Mac` provides **shared-secret authentication**, and `Signature` provides **verification using the signer's public key**. Practical security depends not only on the algorithm but also on **trusted keys, consistent byte formats, replay resistance, and operational lifecycle**. With Java 27, leverage standard cryptographic APIs, avoid rolling your own algorithms, and clearly identify the type of protection required before choosing a mechanism.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Java SE 27 — MessageDigest](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/MessageDigest.html): `getInstance`, `update`, `digest`, `isEqual` và semantics reset.
-- [Java SE 27 — Mac](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/Mac.html): HMAC, `init`, `update`, `doFinal` và thuật toán `HmacSHA256`.
-- [Java SE 27 — Signature](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign` và `verify`.
-- [Java SE 27 — KeyGenerator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KeyGenerator.html): sinh secret key mật mã.
-- [Java SE 27 — KeyPairGenerator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyPairGenerator.html): sinh cặp public/private key.
-- [Java SE 27 — SecureRandom](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/SecureRandom.html): ngẫu nhiên mật mã.
-- [Java SE 27 — KeyStore](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyStore.html): quản lý khóa, certificate và các loại entry.
-- [Java SE 27 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): thuật toán Ed25519, HmacSHA256 và provider hỗ trợ.
-- [Java SE 27 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/27/docs/specs/security/standard-names.html): tên thuật toán dùng trong JCA/JCE.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, scrypt, PBKDF2 và nguyên tắc bảo vệ mật khẩu.
+- [Java SE 27 — MessageDigest](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/MessageDigest.html): `getInstance`, `update`, `digest`, `isEqual`, and reset semantics.
+- [Java SE 27 — Mac](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/Mac.html): HMAC, `init`, `update`, `doFinal`, and `HmacSHA256`.
+- [Java SE 27 — Signature](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Signature.html): `initSign`, `initVerify`, `update`, `sign`, and `verify`.
+- [Java SE 27 — KeyGenerator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/KeyGenerator.html): generating cryptographic secret keys.
+- [Java SE 27 — KeyPairGenerator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyPairGenerator.html): generating public/private key pairs.
+- [Java SE 27 — SecureRandom](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/SecureRandom.html): cryptographic randomness.
+- [Java SE 27 — KeyStore](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/KeyStore.html): managing keys, certificates, and entry types.
+- [Java SE 27 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/27/security/oracle-providers.html): Ed25519, HmacSHA256, and provider support.
+- [Java SE 27 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/27/docs/specs/security/standard-names.html): algorithm names used in JCA/JCE.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): Argon2id, scrypt, PBKDF2, and password protection principles.

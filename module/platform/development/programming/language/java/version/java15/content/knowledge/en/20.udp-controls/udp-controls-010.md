@@ -1,76 +1,76 @@
-# Kiểm thử cổng đang dùng, quyền truy cập và địa chỉ không hợp lệ với UDP trong Java 15+
+# Testing port in use, access permissions, and invalid addresses with UDP in Java 15+
 
-## 1. Mục tiêu: biết **vì sao** một UDP socket không thể bind hoặc gửi
+## 1. Objective: knowing **why** a UDP socket cannot bind or send
 
-Khi viết UDP server bằng `DatagramSocket` hoặc `DatagramChannel`, không phải lỗi nào cũng là “cổng đang bị chiếm”. Có ít nhất ba nhóm vấn đề cần tách bạch:
+When writing a UDP server with `DatagramSocket` or `DatagramChannel`, not every failure means "the port is already occupied". At least three categories of issues must be separated:
 
-1. **Cổng hoặc địa chỉ local đã được sử dụng**: một socket khác đang giữ cùng tổ hợp địa chỉ/cổng và các tùy chọn reuse không cho phép thêm socket.
-2. **Quyền truy cập hoặc chính sách vận hành**: hệ điều hành, container, firewall, sandbox, chính sách mạng hay cấu hình tài khoản không cho phép một thao tác. Những nguyên nhân này không có chung một cách phát sinh lỗi trên mọi hệ thống.
-3. **Địa chỉ/cổng không hợp lệ**: cổng nằm ngoài phạm vi; địa chỉ đích chưa được phân giải; địa chỉ local không gắn với interface của host; hoặc không phù hợp address family.
+1. **Local port or address already in use:** another socket holds the same address/port combination and reuse options do not allow an additional socket.
+2. **Access permissions or operational policies:** the OS, container, firewall, sandbox, network policy, or account configuration forbids an operation. These causes do not share a single error pattern across all systems.
+3. **Invalid address/port:** port is out of range; destination address is unresolved; local address is not assigned to a host interface; or address family mismatches.
 
-Bài học trình bày **cách tạo test có thể lặp lại**, đọc đúng ngoại lệ, kiểm tra trạng thái socket và phân biệt kết quả Java API với những hạn chế OS/network. Ví dụ hoàn chỉnh chỉ trao đổi datagram trên **loopback của máy chạy**, không kết nối tới mạng công cộng.
+This lesson explains **how to create repeatable tests**, interpret exceptions accurately, inspect socket state, and separate Java API outcomes from OS/network restrictions. The complete example exchanges datagrams strictly on the **local machine's loopback**, without connecting to public networks.
 
-**Phạm vi phiên bản:** các API chuẩn `java.net.DatagramSocket`, `java.nio.channels.DatagramChannel`, `InetSocketAddress` và ngoại lệ liên quan sử dụng được từ Java 15 và còn được hỗ trợ trong Java hiện hành. Java 15 có JEP 373 thay đổi triển khai UDP trong JDK; **không** có nghĩa mọi loại ngoại lệ hoặc quyền sử dụng cổng là tính năng mới chỉ tồn tại từ Java 15.
+**Version scope:** the standard APIs `java.net.DatagramSocket`, `java.nio.channels.DatagramChannel`, `InetSocketAddress`, and related exceptions work from Java 15 onward and remain supported in modern Java. Java 15 includes JEP 373 changing the JDK's UDP implementation; this does **not** mean port-permission or exception behaviors are new features introduced only in Java 15.
 
-## 2. Nhận diện thao tác nào thất bại: `bind`, `send` hay `receive`
+## 2. Identifying which operation failed: `bind`, `send`, or `receive`
 
-Trước hết phải phân biệt:
+First distinguish:
 
 ~~~text
-DatagramSocket mới (chưa bind)
+New DatagramSocket (unbound)
       │
       ▼
-bind(localAddress, localPort)   ← chọn địa chỉ/cổng TRÊN MÁY NÀY
+bind(localAddress, localPort)   ← picks address/port ON THIS MACHINE
       │
       ▼
-send(packet, remoteAddress)    ← gửi đến IP/cổng ĐÍCH
+send(packet, remoteAddress)     ← sends to DESTINATION IP/port
       │
       ▼
-receive(packet)                ← chờ datagram đến trên socket đã bind
+receive(packet)                 ← waits for incoming datagrams on bound socket
 ~~~
 
-- **`bind`** gắn socket vào địa chỉ/cổng **local**. Bind có thể thất bại nếu cổng đã được giữ, địa chỉ không thuộc máy hoặc quyền OS không cho phép.
-- **`send`** dùng địa chỉ/cổng **remote**. Gửi không thành công không tự chứng minh cổng local đang bận; có thể do địa chỉ đích chưa phân giải, gói quá lớn, lỗi route, policy hoặc lỗi I/O.
-- **`receive`** chờ dữ liệu. Không có gói trong khoảng timeout, firewall chặn gói, hoặc ứng dụng phía kia không gửi là tình huống khác với bind lỗi.
+- **`bind`** attaches the socket to a **local** address/port. Bind can fail if the port is already held, the address does not belong to the host, or OS permissions disallow it.
+- **`send`** uses the **remote** address/port. A failed send does not prove the local port is busy; it can come from an unresolved destination address, oversized packet, routing error, policy, or I/O failure.
+- **`receive`** waits for data. Getting no packet within timeout, a firewall dropping packets, or the peer not sending are distinct from bind failures.
 
-Đặc biệt, UDP **không** tự xác nhận phía nhận đã nhận gói: `send(...)` trả thành công **không** có nghĩa remote port có process đang lắng nghe hoặc firewall đã cho phép gói tới đích.
+In particular, UDP **does not** confirm receipt by the receiver: `send(...)` returning successfully **does not** mean the remote port has a listening process or that firewalls allowed the packet through.
 
-### 2.1. “Cổng 0” là hợp lệ khi bind
+### 2.1. "Port 0" is valid when binding
 
 ~~~java
 InetAddress local = InetAddress.getLoopbackAddress();
 
 try (DatagramSocket socket = new DatagramSocket(null)) {
     socket.bind(new InetSocketAddress(local, 0));
-    System.out.println(socket.getLocalPort() > 0); // true khi bind thành công
+    System.out.println(socket.getLocalPort() > 0); // true when bind succeeds
 }
 ~~~
 
-Đây là đoạn mã minh họa trong ngữ cảnh đã import `java.net.*` hoặc các lớp tương ứng; `new DatagramSocket(null)` tạo socket **chưa bind** và `new InetSocketAddress(local, 0)` yêu cầu OS chọn cổng ephemeral. **Đừng coi số 0 ở đây là cổng 0 sẽ được gửi tới remote**. Sau bind, `getLocalPort()` trả cổng thật (thường là số dương).
+This is an illustrative snippet in a context importing `java.net.*` or corresponding classes; `new DatagramSocket(null)` creates an **unbound** socket and `new InetSocketAddress(local, 0)` asks the OS to pick an ephemeral port. **Do not mistake 0 here for sending to remote port 0**. After binding, `getLocalPort()` returns the actual port (normally positive).
 
-Dùng cổng 0 làm bài test giúp tránh xung đột với service khác, đồng thời không đòi quyền để lấy một cổng cố định.
+Using port 0 in tests avoids colliding with other services and avoids needing elevated privileges for a fixed port.
 
-### 2.2. “Địa chỉ 0.0.0.0” khác “127.0.0.1”
+### 2.2. "Address `0.0.0.0`" differs from "`127.0.0.1`"
 
-- `0.0.0.0` là **wildcard IPv4** khi bind: thường biểu thị tất cả interface IPv4 của host. Nó không phải địa chỉ remote tùy ý để kết nối.
-- `127.0.0.1` là **IPv4 loopback**. `InetAddress.getLoopbackAddress()` cho địa chỉ loopback khả dụng trong môi trường JVM.
-- Bind vào một IP **không được gán cho interface local** có thể bị OS từ chối ngay cả khi cổng chưa ai dùng.
-- Một socket bind wildcard có thể xung đột với socket bind vào một IP cụ thể trên cùng cổng. Kết quả còn phụ thuộc IPv4/IPv6, dual-stack và các option reuse.
+- `0.0.0.0` is the **IPv4 wildcard** when binding: generally representing all IPv4 interfaces on the host. It is not an arbitrary remote address to connect to.
+- `127.0.0.1` is **IPv4 loopback**. `InetAddress.getLoopbackAddress()` returns an available loopback address in the JVM environment.
+- Binding an IP **not assigned to a local interface** may be rejected by the OS even if no one uses the port.
+- A socket bound to wildcard can conflict with a socket bound to a specific IP on the same port. Outcomes also depend on IPv4/IPv6, dual-stack, and reuse options.
 
-Vì vậy, báo “port in use” nên gắn với **address family + local IP + port + reuse policy**, không chỉ một con số port.
+Therefore, a "port in use" report should include **address family + local IP + port + reuse policy**, not just a port number.
 
-## 3. Kiểm thử cổng đang dùng mà không cần đoán PID
+## 3. Testing port-in-use without guessing PIDs
 
-### 3.1. Cách thử có kiểm soát với hai socket
+### 3.1. Controlled two-socket test procedure
 
-Quy trình thực hành:
+Practical steps:
 
-1. Tạo socket A chưa bind bằng `new DatagramSocket(null)`.
-2. Đặt `SO_REUSEADDR=false` trên A **trước bind** để tránh chủ ý chia sẻ cổng.
-3. Bind A vào loopback và **port 0** để OS cấp cổng còn trống.
-4. Giữ A **chưa đóng**, lấy cổng thật bằng `getLocalPort()`.
-5. Tạo socket B cũng đặt `SO_REUSEADDR=false`; thử bind B vào **cùng loopback + cổng** với A.
-6. Ghi nhận `SocketException`, thường là `BindException`, từ B nếu OS từ chối bind trùng.
+1. Create unbound socket A with `new DatagramSocket(null)`.
+2. Set `SO_REUSEADDR=false` on A **before binding** to avoid intentional port sharing.
+3. Bind A to loopback and **port 0** so the OS assigns a free port.
+4. Keep A **open**, reading its actual port via `getLocalPort()`.
+5. Create socket B also with `SO_REUSEADDR=false`; attempt to bind B to the **same loopback + port** as A.
+6. Observe `SocketException`, typically `BindException`, from B if the OS rejects duplicate binding.
 
 ~~~java
 InetAddress loopback = InetAddress.getLoopbackAddress();
@@ -85,32 +85,32 @@ try (DatagramSocket first = new DatagramSocket(null);
 
     try {
         second.bind(new InetSocketAddress(loopback, occupiedPort));
-        System.out.println("Host cho phép bind thứ hai theo chính sách hiện tại");
+        System.out.println("Host allows second bind under current policy");
     } catch (SocketException expected) {
-        System.out.println("Bind thứ hai bị từ chối: " +
+        System.out.println("Second bind rejected: " +
                 expected.getClass().getSimpleName());
     }
 }
 ~~~
 
-Đoạn trên là mã minh họa (cần `import java.net.*;` và đặt trong phương thức có `throws Exception`). Trên JDK 24 và môi trường thử của bài, socket B bị từ chối. **Không bắt buộc phải hiện cùng chuỗi thông báo trên Windows/Linux/macOS**. `BindException` là lớp con của `SocketException`, còn thông điệp lỗi do OS/JDK có thể khác.
+The snippet above is illustrative (requires `import java.net.*;` inside a method with `throws Exception`). On JDK 24 and the lesson's test environment, socket B is rejected. **Identical message strings across Windows/Linux/macOS are not required**. `BindException` is a subclass of `SocketException`, while OS/JDK error messages can vary.
 
-**Không chạy hai tiến trình sử dụng một cổng cố định tùy ý rồi nhận kết quả làm test hoàn toàn quyết định**: cổng có thể đã được sử dụng từ trước, và cấu hình reuse/interface khác nhau có thể thay đổi kết luận. Chiến lược A bind port 0, B thử đúng cổng của A làm bài test sạch hơn.
+**Do not run two processes on an arbitrary hardcoded port and treat the result as a completely deterministic test**: the port might already be occupied beforehand, and differing reuse/interface settings can change the conclusion. The strategy where A binds port 0 and B tests A's exact port makes a cleaner test.
 
-### 3.2. Cũng có lỗi “bind lại cùng một socket”
+### 3.2. There is also the "re-binding the same socket" error
 
 ~~~java
 try (DatagramSocket udp = new DatagramSocket(null)) {
     udp.bind(new InetSocketAddress(
             InetAddress.getLoopbackAddress(), 0));
 
-    // udp.bind(...) lần thứ hai sẽ gây SocketException.
+    // A second udp.bind(...) will cause SocketException.
 }
 ~~~
 
-Đây là **lỗi trạng thái**: socket này đã bind rồi. Không nên giải thích thành “một process lạ đang chiếm cổng”. Trạng thái `udp.isBound()` giúp phân biệt.
+This is a **state error**: this socket is already bound. Do not misdiagnose it as "an unknown process is occupying the port". `udp.isBound()` helps distinguish this.
 
-### 3.3. Với `DatagramChannel`: `AlreadyBoundException` có ý nghĩa riêng
+### 3.3. With `DatagramChannel`: `AlreadyBoundException` has its own meaning
 
 ~~~java
 try (DatagramChannel channel = DatagramChannel.open()) {
@@ -121,36 +121,36 @@ try (DatagramChannel channel = DatagramChannel.open()) {
 }
 ~~~
 
-Đây là mã minh họa có các import tương ứng. `AlreadyBoundException` thuộc `java.nio.channels` và là **unchecked exception** khi bind lại **chính channel đã bind**. Nếu một **channel khác** bị OS từ chối vì cổng đang bị socket khác giữ, thường là lỗi I/O như `BindException`. Hai tình huống nên được ghi nhận khác nhau.
+This is illustrative code with corresponding imports. `AlreadyBoundException` lives in `java.nio.channels` and is an **unchecked exception** thrown when binding **the exact same already-bound channel** again. If a **different channel** is rejected by the OS because another socket holds the port, that is normally an I/O error such as `BindException`. The two conditions should be recorded differently.
 
-## 4. Các ngoại lệ cần biết và cách diễn giải
+## 4. Exceptions to know and how to interpret them
 
-| Lỗi Java | Thao tác có thể gặp | Điều có thể suy ra | Không nên vội kết luận |
+| Java exception | Operation where it may occur | What can be inferred | What not to jump to concluding |
 | --- | --- | --- | --- |
-| `BindException` | `DatagramSocket.bind`, `DatagramChannel.bind` | OS không thực hiện được bind địa chỉ/cổng | Không phải lúc nào cũng chỉ do “cổng bận”; có thể liên quan địa chỉ không hợp lệ/khác |
-| `SocketException` | Datagram socket mở/bind/send/receive | Lỗi socket hoặc bind; bao gồm một số lỗi OS | Không đủ để kết luận chính xác permission hay port conflict |
-| `AlreadyBoundException` | Bind lần nữa trên cùng `DatagramChannel` | Chính channel này đã bind | Không nhất thiết có tiến trình khác giữ cổng |
-| `IllegalArgumentException` | Tạo `InetSocketAddress` với port ngoài `0..65535` | Input port không hợp lệ | Không phải lỗi mạng hay thiếu quyền |
-| `UnknownHostException` | Phân giải hostname hoặc tạo `InetAddress` từ bytes sai độ dài | Không lấy được `InetAddress` hợp lệ | Không đồng nghĩa OS từ chối bind một IP local hợp lệ |
-| `UnresolvedAddressException` | Một số API NIO như `DatagramChannel.send/connect` | `InetSocketAddress` cho đích chưa phân giải | Không phải bằng chứng remote port đóng |
-| `UnsupportedAddressTypeException` | Một số thao tác NIO với `SocketAddress`/family không hỗ trợ | Sai kiểu địa chỉ cho channel | Không phải lỗi thiếu quyền truy cập cổng |
-| `ClosedChannelException` | Dùng channel sau đóng | Channel đã đóng | Không liên quan việc cổng có process khác hay không |
-| `SocketTimeoutException` | `DatagramSocket.receive` khi bật timeout | Không nhận datagram kịp thời | Không chứng minh thiếu quyền bind hay port remote đóng |
-| `PortUnreachableException` | Một số thao tác trên UDP đã “connected” | Có thể nhận thông báo ICMP destination/port unreachable | Java **không bảo đảm** hệ điều hành sẽ báo lỗi này |
+| `BindException` | `DatagramSocket.bind`, `DatagramChannel.bind` | OS failed to bind address/port | Not always solely "port busy"; could involve invalid/other local address |
+| `SocketException` | Opening/binding/sending/receiving a datagram socket | Socket or bind failure; covers several OS errors | Insufficient alone to tell permission vs. port conflict |
+| `AlreadyBoundException` | Calling bind again on the same `DatagramChannel` | This exact channel is already bound | Does not imply another process holds the port |
+| `IllegalArgumentException` | Creating `InetSocketAddress` with port outside `0..65535` | Invalid port input | Not a network error or missing permission |
+| `UnknownHostException` | Resolving hostname or creating `InetAddress` from bad byte length | Could not obtain a valid `InetAddress` | Not the same as OS rejecting a valid local IP bind |
+| `UnresolvedAddressException` | Some NIO APIs like `DatagramChannel.send/connect` | Destination `InetSocketAddress` is unresolved | Not proof the remote port is closed |
+| `UnsupportedAddressTypeException` | Some NIO operations with unsupported `SocketAddress`/family | Wrong address type for the channel | Not a port access-permission error |
+| `ClosedChannelException` | Using channel after close | Channel is closed | Unrelated to whether another process holds the port |
+| `SocketTimeoutException` | `DatagramSocket.receive` with timeout enabled | No datagram arrived in time | Does not prove missing bind permission or closed remote port |
+| `PortUnreachableException` | Some operations on "connected" UDP | May have received ICMP destination/port unreachable | Java **does not guarantee** the OS will report this error |
 
-**Chú ý:** API `DatagramSocket.bind(SocketAddress)` công khai `SocketException` (và `IllegalArgumentException` cho loại SocketAddress không phù hợp); `DatagramChannel.bind` có hợp đồng về `AlreadyBoundException`, `ClosedChannelException` và `IOException`. Chọn `catch` theo đúng API đang gọi, không bê nguyên nhánh exception của NIO sang DatagramSocket.
+**Note:** `DatagramSocket.bind(SocketAddress)` declares `SocketException` (and `IllegalArgumentException` for unsuitable SocketAddress types); `DatagramChannel.bind` specifies `AlreadyBoundException`, `ClosedChannelException`, and `IOException`. Match `catch` blocks to the exact API being called rather than copying NIO exception clauses verbatim onto `DatagramSocket`.
 
-Không xây logic nghiệp vụ bằng cách so sánh nguyên văn `exception.getMessage()` với chuỗi tiếng Anh `"Address already in use"`: thông báo thay đổi theo OS, locale, implementation và kiểu lỗi. Log exception type, địa chỉ/cổng đang thử, action `bind/send/receive`, phiên bản/cấu hình runtime và những thông tin không nhạy cảm để chẩn đoán.
+Do not build business logic by matching `exception.getMessage()` verbatim against English strings like `"Address already in use"`: messages vary by OS, locale, implementation, and error variant. Log exception type, target address/port, action (`bind/send/receive`), runtime version/config, and non-sensitive diagnostic info.
 
-## 5. Địa chỉ và cổng không hợp lệ: tạo test hoàn toàn xác định
+## 5. Invalid addresses and ports: building completely deterministic tests
 
-### 5.1. Cổng hợp lệ là `0..65535` trong `InetSocketAddress`
+### 5.1. Valid ports are `0..65535` in `InetSocketAddress`
 
 ~~~java
 InetAddress loopback = InetAddress.getLoopbackAddress();
 
-new InetSocketAddress(loopback, 0);      // Hợp lệ để bind, auto port
-new InetSocketAddress(loopback, 65535);  // Hợp lệ về mặt phạm vi
+new InetSocketAddress(loopback, 0);      // Valid for bind, auto port
+new InetSocketAddress(loopback, 65535);  // Valid in range
 
 try {
     new InetSocketAddress(loopback, 65536);
@@ -159,11 +159,11 @@ try {
 }
 ~~~
 
-Đoạn này **không thử bind cổng 65535**; chỉ kiểm tra việc tạo địa chỉ. Cổng 1..65535 hợp lệ về mặt kiểu **không** đồng nghĩa ứng dụng có quyền bind cổng đó hoặc port chưa ai dùng.
+This snippet **does not attempt to bind port 65535**; it only tests address construction. Ports `1..65535` being type-valid **does not** mean the app has permission to bind them or that they are unused.
 
-Cổng âm, chẳng hạn `-1`, cũng bị constructor từ chối bằng `IllegalArgumentException`. Nên validate cấu hình đầu vào trước khi tạo socket và báo lỗi cấu hình rõ ràng thay vì thử nhiều lần bind một cổng không thể hợp lệ.
+Negative ports, such as `-1`, are also rejected by the constructor with `IllegalArgumentException`. Validate configuration inputs before creating sockets and report clear config errors instead of repeatedly trying to bind an invalid port.
 
-### 5.2. Một `InetSocketAddress` có thể “unresolved”
+### 5.2. An `InetSocketAddress` can be "unresolved"
 
 ~~~java
 InetSocketAddress target =
@@ -172,9 +172,9 @@ InetSocketAddress target =
 System.out.println(target.isUnresolved()); // true
 ~~~
 
-`createUnresolved(...)` **cố ý không phân giải DNS**. Vì vậy `isUnresolved()` trả `true` độc lập với kết quả mạng. Nó phù hợp để tạo test cho tình huống **chưa có địa chỉ IP**, thay vì cố gọi hostname thật rồi trông đợi DNS thất bại trong mọi môi trường.
+`createUnresolved(...)` **intentionally skips DNS resolution**. Hence `isUnresolved()` returns `true` independently of network conditions. It is well suited for testing **missing IP resolution**, rather than querying a real hostname and hoping DNS fails across every environment.
 
-Với `DatagramChannel.send(ByteBuffer, SocketAddress)`, đưa một `InetSocketAddress` chưa phân giải vào sẽ phát sinh `UnresolvedAddressException`:
+With `DatagramChannel.send(ByteBuffer, SocketAddress)`, passing an unresolved `InetSocketAddress` triggers `UnresolvedAddressException`:
 
 ~~~java
 try (DatagramChannel channel = DatagramChannel.open()) {
@@ -183,99 +183,99 @@ try (DatagramChannel channel = DatagramChannel.open()) {
     try {
         channel.send(ByteBuffer.wrap(new byte[]{1}), unresolved);
     } catch (UnresolvedAddressException expected) {
-        System.out.println("Đích chưa phân giải");
+        System.out.println("Destination unresolved");
     }
 }
 ~~~
 
-Đây là **test API**, không gửi gói ra Internet: địa chỉ đã được tạo ở trạng thái unresolved. Mã sử dụng `ByteBuffer` và `DatagramChannel`/`UnresolvedAddressException` từ NIO.
+This is an **API test**, sending no packets to the Internet: the address was created in an unresolved state. The code uses `ByteBuffer` and `DatagramChannel`/`UnresolvedAddressException` from NIO.
 
-**Đừng dùng `String` hostname chưa phân giải như bằng chứng port đang bận**: đây là lỗi đầu vào địa chỉ đích, không phải `BindException` của cổng local.
+**Do not treat an unresolved hostname `String` as evidence a port is busy**: that is a destination address input error, not a local port `BindException`.
 
-### 5.3. Độ dài bytes IP sai
+### 5.3. Wrong IP byte array length
 
 ~~~java
 try {
     InetAddress.getByAddress(new byte[]{127, 0, 0});
 } catch (UnknownHostException expected) {
-    System.out.println("byte IP không hợp lệ");
+    System.out.println("invalid IP bytes");
 }
 ~~~
 
-Ba byte không tạo được địa chỉ IPv4 4 byte hoặc IPv6 16 byte. `UnknownHostException` ở đây phát sinh **không phải do DNS**. Đây là bài test đơn vị ổn định cho điều kiện dữ liệu địa chỉ không hợp lệ ở mức API.
+Three bytes cannot form a 4-byte IPv4 or 16-byte IPv6 address. `UnknownHostException` here is thrown **without any DNS involvement**. This is a stable unit test for invalid address inputs at the API level.
 
-Lưu ý: chuỗi văn bản sai dạng IP, hostname không tồn tại và một địa chỉ local không được gán cho interface là **ba tình huống khác nhau**. Chúng không nhất thiết phát sinh cùng exception.
+Note: malformed IP strings, nonexistent hostnames, and local addresses not assigned to an interface are **three distinct scenarios**. They do not necessarily produce the same exception.
 
-### 5.4. Địa chỉ local không thuộc host
+### 5.4. Local address not belonging to the host
 
-Giả sử một máy chỉ có loopback, nhưng app cố:
+Suppose a machine only has loopback, yet the app tries:
 
 ~~~java
-// Chỉ minh họa; KHÔNG chạy như một kiểm thử xác định trên mọi host.
+// Illustrative only; DO NOT run as a deterministic test across all hosts.
 InetAddress requested = InetAddress.getByName("203.0.113.77");
 try (DatagramSocket socket = new DatagramSocket(null)) {
     socket.bind(new InetSocketAddress(requested, 12345));
 }
 ~~~
 
-`203.0.113.0/24` là không gian địa chỉ dùng cho tài liệu (TEST-NET-3). Trên máy bình thường không có địa chỉ này, bind thường bị từ chối bằng `SocketException`/`BindException` do OS. **Đây vẫn là điều kiện phụ thuộc cấu hình host**: một host có thể có route/địa chỉ/bind-nonlocal policy đặc biệt, nên không ghi stdout cố định cho tình huống này.
+`203.0.113.0/24` is a documentation address block (TEST-NET-3). On normal machines without this address, binding is typically rejected by the OS with `SocketException`/`BindException`. **This remains host-configuration-dependent**: a host might have special routes/addresses/bind-nonlocal policies, so do not assert fixed stdout for this case.
 
-Trong production, cần so sánh **local bind IP** với địa chỉ thực sự được cấu hình trên interface qua các API `NetworkInterface` hoặc cấu hình triển khai đáng tin, và lưu ý rằng một số môi trường hỗ trợ bind address phi local có chủ đích. Việc **bind** một địa chỉ không tự động kiểm tra khả năng nhận gói từ mạng ngoài.
+In production, compare the **local bind IP** against addresses actually configured on interfaces via `NetworkInterface` APIs or trusted deployment configs, keeping in mind some environments intentionally allow binding non-local addresses. Simply **binding** an address does not automatically verify external network packet reception.
 
-### 5.5. IPv4, IPv6 và address family
+### 5.5. IPv4, IPv6, and address family
 
-`127.0.0.1` là IPv4 loopback; `::1` là IPv6 loopback. Nếu mở `DatagramChannel.open(StandardProtocolFamily.INET)` cho IPv4 nhưng cấu hình địa chỉ IPv6, hoặc dùng loại `SocketAddress` không phù hợp, thao tác có thể thất bại. Cách chính xác và portable:
+`127.0.0.1` is IPv4 loopback; `::1` is IPv6 loopback. If you open `DatagramChannel.open(StandardProtocolFamily.INET)` for IPv4 yet supply an IPv6 address, or pass an incompatible `SocketAddress` type, the operation may fail. Accurate, portable practice:
 
-- Xác định rõ giao thức IPv4/IPv6 cần dùng.
-- Đối với NIO, chọn `StandardProtocolFamily.INET` hoặc `INET6` theo hợp đồng.
-- Kiểm tra địa chỉ local/remote đúng family và khả dụng trong container/host.
-- Thử trên JDK/OS thực tế, không coi hành vi dual-stack của mọi máy là giống nhau.
+- Explicitly decide whether IPv4 or IPv6 is required.
+- For NIO, select `StandardProtocolFamily.INET` or `INET6` per contract.
+- Verify local/remote addresses match the family and are available in the container/host.
+- Test on the actual target JDK/OS, rather than assuming dual-stack behavior is identical everywhere.
 
-Đừng suy luận từ một IPv6 literal hợp lệ rằng interface và kernel đã bật IPv6 hoặc nó có thể bind trên mọi node triển khai.
+Do not conclude from a valid IPv6 literal that interfaces and the kernel have IPv6 enabled or can bind it on every deployment node.
 
-## 6. Quyền truy cập khi bind UDP: test thế nào cho đáng tin?
+## 6. Access permissions when binding UDP: how to test reliably?
 
-**Thiếu quyền** là chủ đề khác với **cổng đang dùng** hoặc **địa chỉ sai**. Quyền bind phụ thuộc:
+**Missing permissions** is a different topic from **port in use** or **bad address**. Bind permissions depend on:
 
-- Hệ điều hành và cấu hình kernel.
-- User/UID, container user và capability.
-- Sandbox, MAC policy như AppArmor/SELinux, network namespace.
-- Chính sách firewall hoặc security group (chủ yếu ảnh hưởng luồng gói, **không nhất thiết chặn bind**).
-- Việc một process khác đang giữ cổng, cũng có thể cho ra thông báo hệ điều hành dễ bị nhầm với lỗi quyền.
+- Operating system and kernel configuration.
+- User/UID, container user, and capabilities.
+- Sandboxes, MAC policies like AppArmor/SELinux, network namespaces.
+- Firewall or security group policies (primarily affecting packet flow, **not necessarily blocking bind**).
+- Another process holding the port, which can sometimes produce OS messages easily mistaken for permission errors.
 
-### 6.1. Port “đặc quyền” là quy tắc của OS, không phải của JCA
+### 6.1. "Privileged" ports are an OS rule, not a JCA rule
 
-Trên nhiều cấu hình Unix/Linux, bind cổng thấp (truyền thống là **dưới 1024**) yêu cầu quyền/capability thích hợp, chẳng hạn `CAP_NET_BIND_SERVICE` trên Linux. Nhưng đây **không phải định luật chung của Java**:
+On many Unix/Linux setups, binding low ports (traditionally **below 1024**) requires appropriate privileges/capabilities, such as `CAP_NET_BIND_SERVICE` on Linux. Yet this is **not a universal Java law**:
 
-- Linux có thể cấu hình ngưỡng cổng không đặc quyền bằng `net.ipv4.ip_unprivileged_port_start`.
-- Container có thể được cấp capability đặc biệt hoặc chạy trong network namespace khác.
-- Windows và các OS khác có quy tắc quyền/cổng khác nhau.
-- Một cổng thấp có thể thất bại do **đang được sử dụng**, không phải do thiếu quyền.
+- Linux can adjust the unprivileged port threshold via `net.ipv4.ip_unprivileged_port_start`.
+- Containers can be granted specific capabilities or run inside separate network namespaces.
+- Windows and other OSes have different port/privilege rules.
+- A low port can fail because it is **already in use**, not due to missing permissions.
 
-Do đó, **không viết test bắt buộc rằng bind cổng 80 phải thất bại trên mọi máy**. Để kiểm tra quyền, phải tạo **môi trường có kiểm soát** (user không đặc quyền, OS policy đã biết, cổng xác định chưa bị chiếm, địa chỉ local hợp lệ), rồi so sánh kết quả trước/sau thay đổi policy hoặc chạy bằng account được cấp phép.
+Consequently, **do not write tests asserting that binding port 80 must fail on every machine**. To test permissions, construct a **controlled environment** (unprivileged user, known OS policy, verified unused target port, valid local address), then compare outcomes before/after policy changes or when running under an authorized account.
 
-### 6.2. Test permission có kiểm soát
+### 6.2. Controlled permission test
 
-Quy trình gợi ý trong một container/VM thử nghiệm:
+Suggested workflow in a test container/VM:
 
-1. Chọn port và IP **local** được phép dùng cho test; xác nhận không có process khác dùng port đó. Không thử trên service production đang chạy.
-2. Ghi nhận user/UID, quyền/capability, network namespace và policy bind hiện tại.
-3. Chạy cùng một chương trình probe với **user hoặc policy không được phép**, ghi lại kết quả `bind` và lỗi OS.
-4. Chạy lại với một policy **được cấp quyền có chủ đích** trong môi trường thử.
-5. Xác minh lý do là **policy permission** qua log/errno/cấu hình OS, không chỉ từ chuỗi `SocketException.getMessage()`.
-6. Sau test, dừng tiến trình, đóng socket và hoàn nguyên thay đổi quyền/capability.
+1. Pick an allowed **local** port and IP for testing; verify no other process uses that port. Do not test on live production services.
+2. Record current user/UID, privileges/capabilities, network namespace, and bind policy.
+3. Run the same probe program under an **unauthorized user or policy**, recording the `bind` outcome and OS error.
+4. Re-run under an **intentionally authorized policy** in the test environment.
+5. Confirm the cause is **permission policy** via OS logs/errno/config, not solely from `SocketException.getMessage()`.
+6. After testing, stop processes, close sockets, and revert temporary privilege/capability changes.
 
-**Quan trọng:** đừng “chữa” lỗi thiếu quyền bằng cách chạy cả ứng dụng với quyền admin/root nếu kiến trúc không yêu cầu. Nên dùng cấu hình cổng không đặc quyền, proxy/reverse proxy, cơ chế cấp capability tối thiểu hoặc chính sách triển khai phù hợp. Với UDP, reverse proxy TCP/HTTP thông thường không tự nhiên chuyển tiếp UDP; cần lớp giao thức/UDP proxy phù hợp.
+**Important:** never "fix" permission errors by running the whole application as admin/root unless required by architecture. Prefer unprivileged ports, proxies/reverse proxies, minimal capabilities, or proper deployment policies. With UDP, typical TCP/HTTP reverse proxies do not natively forward UDP; an appropriate protocol layer or UDP proxy is needed.
 
-### 6.3. Security Manager không phải cách test quyền UDP hiện đại
+### 6.3. Security Manager is not a modern way to test UDP permissions
 
-Một số tài liệu Java cũ mô tả `java.lang.SecurityManager` và `SocketPermission` để cho phép hoặc cấm network operation trong JVM. **Không nên dùng cách này cho bài học hiện đại**: JDK 24 đã **vô hiệu hóa vĩnh viễn Security Manager** (JEP 486), sau quá trình deprecation từ các bản trước. Cách gọi `System.setSecurityManager(...)` **không còn là giải pháp quản trị quyền UDP cho Java hiện hành**.
+Older Java materials describe `java.lang.SecurityManager` and `SocketPermission` to allow or deny network operations inside the JVM. **Do not use this approach for modern lessons**: JDK 24 **permanently disabled the Security Manager** (JEP 486), following deprecation in prior releases. Calling `System.setSecurityManager(...)` **is no longer a UDP permission solution in current Java**.
 
-Thay vào đó, kiểm thử bằng **OS/container network policy**, user/capabilities, firewall và cấu hình ứng dụng. Khi cần quyền ở tầng nghiệp vụ (client được gửi packet nào, dùng endpoint nào), hãy tự triển khai authentication/authorization ở đúng giao thức, **không** coi thành công của `bind` là chứng cứ client đã được phép.
+Instead, test using **OS/container network policies**, users/capabilities, firewalls, and application configuration. When business-level permissions are needed (which client may send which packets, or use which endpoints), implement authentication/authorization in the protocol itself; **never** treat `bind` success as proof a client is authorized.
 
-### 6.4. Firewall và inbound UDP khác lỗi bind
+### 6.4. Firewalls and inbound UDP differ from bind failures
 
-Một UDP server có thể:
+A UDP server can exhibit:
 
 ~~~text
 bind=SUCCESS
@@ -283,15 +283,15 @@ send=SUCCESS
 receive=TIMEOUT
 ~~~
 
-Nguyên nhân có thể là không có ai gửi, firewall chặn inbound, NAT/routing, packet bị mất, ứng dụng gửi nhầm IP/family/port, hoặc lỗi protocol. **Không** suy ra `bind` không đủ quyền nếu thực tế bind đã thành công.
+Causes may be nobody sending, firewall blocking inbound traffic, NAT/routing, packet loss, app sending to the wrong IP/family/port, or protocol errors. **Do not** conclude `bind` lacked permissions when bind already succeeded.
 
-Ngược lại, việc bind vào `0.0.0.0` thành công không bảo đảm host được phép nhận lưu lượng từ bên ngoài. Cần kiểm tra ở tầng network: listener địa chỉ nào, policy inbound, container port mapping, route, source/destination, packet counters và thử gửi có kiểm soát từ máy phù hợp.
+Conversely, successfully binding `0.0.0.0` does not guarantee the host can receive external traffic. Inspect the network layer: which address is listening, inbound policies, container port mappings, routes, source/destination, packet counters, and controlled test sends from an appropriate host.
 
-`PortUnreachableException` đối với datagram đã connected không được JVM bảo đảm luôn phát sinh khi đích không có listener. Vì vậy **không dùng sự vắng mặt của exception này** làm bằng chứng remote port có dịch vụ.
+`PortUnreachableException` on connected datagrams is not guaranteed by the JVM whenever the target lacks a listener. Thus **never use the absence of this exception** as proof a remote port has a running service.
 
-## 7. Mã probe quyền và cổng: không gán nguyên nhân từ một exception
+## 7. Port and permission probe code: do not assign root cause from a single exception
 
-Một probe ngắn (có trong chương trình ở mục 9) nhận **một cổng từ dòng lệnh**, rồi thử bind **loopback**:
+A short probe (included in the Section 9 program) takes **a port from the command line** and tries binding **loopback**:
 
 ~~~java
 static void probeLoopbackPort(String userPort) {
@@ -311,19 +311,19 @@ static void probeLoopbackPort(String userPort) {
 }
 ~~~
 
-Đây là **một method hoàn chỉnh nhưng cần đặt trong class**, với `import java.net.*;`.
+This is **a complete method that needs to be placed inside a class**, with `import java.net.*;`.
 
-- `manualProbe=BOUND`: có thể bind local socket theo cấu hình hiện tại. **Không** chứng minh gói từ bên ngoài đến được host.
-- `manualProbe=INVALID_PORT`: input không parse thành số hợp lệ hoặc nằm ngoài phạm vi `0..65535`.
-- `manualProbe=SOCKET_ERROR`: socket bị OS/JDK từ chối vì một lỗi socket. **Không đủ dữ kiện** để kết luận port busy, permission denied hay local address sai; cần đối chiếu exception/log OS và điều kiện test.
+- `manualProbe=BOUND`: able to bind a local socket under current configuration. **Does not** prove external packets can reach the host.
+- `manualProbe=INVALID_PORT`: input failed to parse as an integer or is outside `0..65535`.
+- `manualProbe=SOCKET_ERROR`: socket rejected by OS/JDK due to a socket error. **Insufficient data alone** to distinguish port busy, permission denied, or invalid local address; correlate with exception/OS logs and test setup.
 
-Probe chỉ bind vào **loopback**. Với trường hợp permission theo một interface cụ thể, phải có test riêng với IP/interface **đã được xác nhận** và policy tương ứng.
+The probe binds only to **loopback**. For interface-specific permissions, run a separate test with the **verified** IP/interface and corresponding policy.
 
-**Không in raw exception message theo yêu cầu kiểm thử cố định**: kết quả `getMessage()` khác nhau giữa nền tảng. Với log vận hành thật, có thể ghi thông điệp đã được lọc thông tin nhạy cảm cùng tên exception và địa chỉ/cổng.
+**Do not assert raw exception messages in fixed test outputs**: `getMessage()` varies across platforms. In real operational logs, record sanitized messages alongside exception class names and target address/port.
 
-## 8. Hai cách đọc trạng thái socket để chẩn đoán
+## 8. Two ways to inspect socket state for diagnostics
 
-### 8.1. Ở Java: `isBound`, `getLocalAddress` và `getLocalPort`
+### 8.1. In Java: `isBound`, `getLocalAddress`, and `getLocalPort`
 
 ~~~java
 try (DatagramSocket socket = new DatagramSocket(null)) {
@@ -337,24 +337,24 @@ try (DatagramSocket socket = new DatagramSocket(null)) {
 }
 ~~~
 
-`isBound()` là thông tin **từng socket**, không phải danh sách tiến trình đang giữ các port trên máy. `getLocalPort()` trả cổng thật sau bind, nhưng sau khi socket đã đóng có thể trả `-1`. Đừng xây health check dựa vào những giá trị sau `close()` mà không hiểu hợp đồng API.
+`isBound()` is **per-socket** state, not a machine-wide list of occupied ports. `getLocalPort()` returns the actual bound port, yet after closing it may return `-1`. Do not build health checks around post-`close()` getters without understanding the API contract.
 
-### 8.2. Ở NIO: `DatagramChannel.getLocalAddress()`
+### 8.2. In NIO: `DatagramChannel.getLocalAddress()`
 
 ~~~java
 try (DatagramChannel channel = DatagramChannel.open()) {
-    System.out.println(channel.getLocalAddress() == null); // true trước bind
+    System.out.println(channel.getLocalAddress() == null); // true before bind
     channel.bind(new InetSocketAddress(
             InetAddress.getLoopbackAddress(), 0));
     System.out.println(channel.getLocalAddress() != null); // true
 }
 ~~~
 
-Đây là trạng thái của channel tương ứng. Với `NetworkChannel.bind(null)`, hệ thống có thể tự gán địa chỉ/cổng. Nếu gọi `bind` **hai lần** trên cùng channel, `AlreadyBoundException` là trường hợp riêng, không phải lỗi DNS hay firewall.
+This reflects the channel's state. With `NetworkChannel.bind(null)`, the system can auto-assign address/port. Calling `bind` **twice** on the same channel produces `AlreadyBoundException`, which is a separate case, not a DNS or firewall error.
 
-### 8.3. Ở hệ điều hành: tra cổng đang được dùng
+### 8.3. In the OS: inspecting ports in use
 
-Các lệnh chẩn đoán dưới đây **chỉ đọc trạng thái**; dùng trong môi trường bạn được phép quản trị. Đối chiếu theo **cùng network namespace/host/container** với chương trình Java.
+The diagnostic commands below are **read-only**; use them in environments you are authorized to administer. Match the **same network namespace/host/container** as the Java process.
 
 **Windows PowerShell:**
 
@@ -362,7 +362,7 @@ Các lệnh chẩn đoán dưới đây **chỉ đọc trạng thái**; dùng tr
 Get-NetUDPEndpoint -LocalPort 12345
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 netstat -ano -p udp
@@ -374,23 +374,23 @@ netstat -ano -p udp
 ss -lunp
 ~~~
 
-Một số lệnh có thể cần quyền phù hợp để hiển thị đầy đủ PID/process. **Không tìm thấy một port trong output** không chắc chắn nghĩa là nó “luôn trống”: process có thể vừa bind/close, chạy trong namespace khác, hoặc output không đủ quyền truy cập. Tránh kill process chỉ vì tên cổng trùng; kiểm tra process/owner theo quy trình vận hành.
+Some commands require elevated privileges to display full PID/process info. **Not seeing a port in the output** does not prove it is "permanently free": a process might have just bound/closed, run in another namespace, or output lacked visibility permissions. Avoid killing processes merely by port number match; verify process/owner per operational procedures.
 
-Đặc biệt, UDP không có trạng thái `LISTEN`/`ESTABLISHED` giống TCP. Công cụ có thể hiển thị dạng `UNCONN` hoặc cột khác; **đừng áp logic TCP port-scan nguyên xi sang UDP**.
+Notably, UDP has no `LISTEN`/`ESTABLISHED` states like TCP. Tools may show `UNCONN` or another column; **do not apply TCP port-scanning logic directly to UDP**.
 
-## 9. Chương trình Java 15+/17+ hoàn chỉnh, test offline
+## 9. Complete Java 15+/17+ program, offline tests
 
-Chương trình **`UdpBindDiagnosticsDemo.java`** thực hiện tất cả kiểm thử ổn định sau:
+The program **`UdpBindDiagnosticsDemo.java`** performs all of the following deterministic checks:
 
-- Từ chối cổng `65536` và `-1` bằng `IllegalArgumentException`.
-- Từ chối mảng IP ba byte bằng `UnknownHostException`.
-- Tạo `InetSocketAddress` chưa phân giải bằng `createUnresolved`, kiểm tra NIO `UnresolvedAddressException`.
-- Giữ một UDP socket trên loopback với **port ephemeral**, thử bind lại cùng socket và thử socket thứ hai bind vào cùng cổng khi reuse bị tắt.
-- Gửi/nhận một datagram UTF-8 **trên loopback**, đặt timeout để test không chờ vô hạn.
-- Bind lại cùng `DatagramChannel` để kiểm tra `AlreadyBoundException`.
-- Có một probe CLI **tùy chọn** nhận cổng nhằm kiểm tra thủ công trong môi trường có kiểm soát.
+- Rejects ports `65536` and `-1` with `IllegalArgumentException`.
+- Rejects a 3-byte IP array with `UnknownHostException`.
+- Creates an unresolved `InetSocketAddress` with `createUnresolved`, verifying NIO `UnresolvedAddressException`.
+- Holds a UDP socket on loopback with an **ephemeral port**, tries re-binding the same socket, and tries binding a second socket to the same port with reuse disabled.
+- Sends/receives a UTF-8 datagram **on loopback**, using a timeout so the test never hangs indefinitely.
+- Re-binds the same `DatagramChannel` to verify `AlreadyBoundException`.
+- Includes an **optional** CLI probe accepting a port for manual testing in controlled environments.
 
-**Không** thử ép lỗi permission trong lần chạy mặc định: quyền OS không thể được mô phỏng một cách di động bằng Java standard API hiện hành. Những bài test permission phải chạy trong một môi trường được cấu hình riêng theo mục 6.
+**Do not** try to force a permission failure in the default run: OS permissions cannot be simulated portably using current standard Java APIs. Permission tests should run in a dedicated configured environment per Section 6.
 
 ~~~java
 import java.net.*;
@@ -523,16 +523,16 @@ public class UdpBindDiagnosticsDemo {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compile and run
 
-Lưu mã trong **`UdpBindDiagnosticsDemo.java`** với encoding UTF-8:
+Save the code in **`UdpBindDiagnosticsDemo.java`** using UTF-8 encoding:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UdpBindDiagnosticsDemo.java
 java UdpBindDiagnosticsDemo
 ~~~
 
-Đã kiểm chứng cả `javac --release 15` và `javac --release 17`, thực thi trên JDK 24. **Stdout chính xác của lần chạy mặc định trên môi trường thử:**
+Verified with both `javac --release 15` and `javac --release 17`, running on JDK 24. **Exact stdout of the default run in the test environment:**
 
 ~~~text
 highPortRejected=true
@@ -548,52 +548,52 @@ channelSecondBindRejected=true
 checks=true
 ~~~
 
-**Giải thích từng kết quả:**
+**Explanation of each result:**
 
-- `highPortRejected/negativePortRejected=true`: giới hạn hợp lệ của constructor `InetSocketAddress` được kiểm tra trước khi có bất kỳ bind.
-- `badAddressBytesRejected=true`: byte IP không đúng độ dài bị từ chối ở API address; không phụ thuộc DNS.
-- `unresolvedFlag=true`: `createUnresolved` cố ý tạo địa chỉ chưa phân giải.
-- `channelUnresolvedRejected=true`: `DatagramChannel.send` từ chối target unresolved, không gửi gói ra mạng ngoài.
-- `receiverBound=true`: socket A đã có local port do OS cấp và còn đang mở.
-- `sameSocketSecondBindRejected=true`: không được bind lại **cùng một `DatagramSocket`**.
-- `usedPortRejected=true`: socket B bị từ chối khi thử chiếm loopback + cổng của A, với reuse tắt trên **OS/JDK được thử**. Trên cấu hình OS đặc biệt, hành vi chia sẻ cổng có thể khác; phải đọc kết quả thực tế.
-- `udpLoopback=true`: gói UTF-8 được gửi/nhận trong cùng máy; nếu không nhận trong 2 giây, `receive` ném `SocketTimeoutException` thay vì treo vô hạn.
-- `channelSecondBindRejected=true`: cùng `DatagramChannel` bind hai lần tạo `AlreadyBoundException`.
-- `checks=true`: tất cả điều kiện xác nhận trong chương trình thành công **trong lần kiểm chứng đã nêu**.
+- `highPortRejected/negativePortRejected=true`: valid range checks on `InetSocketAddress` constructor run before any bind occurs.
+- `badAddressBytesRejected=true`: invalid-length IP byte array is rejected at the address API without depending on DNS.
+- `unresolvedFlag=true`: `createUnresolved` intentionally creates an unresolved address.
+- `channelUnresolvedRejected=true`: `DatagramChannel.send` rejects the unresolved target without sending packets onto external networks.
+- `receiverBound=true`: socket A acquired an OS-assigned local port and remains open.
+- `sameSocketSecondBindRejected=true`: cannot bind **the same `DatagramSocket`** again.
+- `usedPortRejected=true`: socket B is rejected when attempting to claim A's loopback + port with reuse disabled on the **tested OS/JDK**. On specialized OS configurations, port-sharing behavior can differ; inspect actual results.
+- `udpLoopback=true`: UTF-8 packet sent/received locally; if none arrives within 2 seconds, `receive` throws `SocketTimeoutException` instead of hanging forever.
+- `channelSecondBindRejected=true`: binding the same `DatagramChannel` twice produces `AlreadyBoundException`.
+- `checks=true`: all checks in the program succeeded **in the verified run**.
 
-### 9.2. Probe cổng thủ công
+### 9.2. Manual port probe
 
-Chạy với đối số `0` (bind một cổng auto):
+Run with argument `0` (bind an auto-assigned port):
 
 ~~~bash
 java UdpBindDiagnosticsDemo 0
 ~~~
 
-Ngoài 11 dòng mặc định, chương trình in thêm:
+Besides the 11 default lines, the program prints:
 
 ~~~text
 manualProbe=BOUND
 ~~~
 
-Chạy với port không hợp lệ:
+Run with an invalid port:
 
 ~~~bash
 java UdpBindDiagnosticsDemo 70000
 ~~~
 
-Ngoài 11 dòng mặc định, chương trình in thêm:
+Besides the 11 default lines, the program prints:
 
 ~~~text
 manualProbe=INVALID_PORT
 ~~~
 
-Hai lệnh trên cũng đã được kiểm chứng trên JDK 24. Nếu dùng cổng cố định (ví dụ `12345`) thì kết quả **phụ thuộc môi trường**: có thể `BOUND` hoặc `SOCKET_ERROR`. **Không** đưa một giá trị chờ cố định vào unit test cho trường hợp port cụ thể nếu chưa kiểm soát điều kiện OS.
+Both commands above were also verified on JDK 24. When passing a fixed port (e.g., `12345`), the outcome is **environment-dependent**: either `BOUND` or `SOCKET_ERROR`. **Do not** hardcode a fixed expected verdict in unit tests for a specific port unless OS conditions are controlled.
 
-Để kiểm thử **thiếu quyền**, chạy probe trong **container/VM thử nghiệm** với port/policy đã có kế hoạch như mục 6, ghi riêng kết quả OS và account. Không thử chiếm port của ứng dụng đang phục vụ người dùng.
+To test **missing permissions**, run the probe inside a **test container/VM** with a planned port/policy as described in Section 6, recording OS and account details separately. Never attempt to bind ports of live user-facing applications.
 
-## 10. Một số tình huống rất dễ chẩn đoán sai
+## 10. Situations commonly misdiagnosed
 
-### 10.1. Đã bind nhưng không nhận gói
+### 10.1. Bound yet receiving no packets
 
 ~~~text
 isBound() == true
@@ -601,112 +601,112 @@ getLocalPort() > 0
 receive() → SocketTimeoutException
 ~~~
 
-Có thể đơn giản không có datagram đến, packet bị chặn, gửi nhầm địa chỉ/cổng hoặc ứng dụng không gọi send. Không chỉ vì timeout mà kết luận cổng đang bị process khác dùng.
+Simply no datagram may have arrived, packets were blocked, sent to the wrong address/port, or the sender never called send. Do not conclude the port is held by another process solely from a timeout.
 
-**Cách xác minh:** gửi một datagram có kiểm soát từ process khác trên **cùng máy** tới đúng loopback + port, kiểm tra source/destination, packet length, timeout và kết quả decode.
+**How to verify:** send a controlled datagram from another process on the **same machine** to the exact loopback + port, checking source/destination, packet length, timeout, and decode result.
 
-### 10.2. Send thành công nhưng server không chạy
+### 10.2. Send succeeds yet server is not running
 
-UDP không thiết lập connection và không đòi ACK ở tầng giao thức. Một sender có thể gọi `send` thành công dù bên nhận không có ứng dụng lắng nghe. Nếu ứng dụng cần chứng minh dịch vụ hoạt động, phải thiết kế **application-level response/health probe**, xử lý timeout và correlation ID, không dựa vào kết quả `send`.
+UDP establishes no connection and requires no transport-layer ACK. A sender can call `send` successfully even when no application listens at the destination. If the app must verify the service is live, design an **application-level response/health probe** with timeouts and correlation IDs, rather than relying on `send` return status.
 
-### 10.3. Port cao vẫn báo thiếu quyền
+### 10.3. High port still reports permission denied
 
-Quyền có thể đến từ container sandbox, SELinux/AppArmor, chính sách endpoint, OS hoặc cấu hình runtime; **không chỉ low ports**. Đồng thời hãy kiểm tra process nào đang giữ cổng và IP bind. Đừng đoán mọi lỗi cổng cao đều là `BindException` do port busy.
+Permission restrictions can come from container sandboxes, SELinux/AppArmor, endpoint policies, OS rules, or runtime configs — **not only low ports**. Also check which process holds the port and bind IP. Do not guess every high-port error is a `BindException` from a busy port.
 
-### 10.4. Bind vào IP của host khác
+### 10.4. Binding to another host's IP
 
-`bind(localAddress, port)` yêu cầu **địa chỉ local**, không phải địa chỉ remote peer. Địa chỉ peer chỉ xuất hiện khi `send`/`connect` theo đúng API. Dùng IP của server đích trong `bind` là lỗi thiết kế thường tạo “Cannot assign requested address”.
+`bind(localAddress, port)` requires a **local address**, not the remote peer's address. Peer addresses belong in `send`/`connect` per the API. Passing the target server's IP into `bind` is a design error that typically causes "Cannot assign requested address".
 
-### 10.5. Quên `close` và xung đột port ở lần test sau
+### 10.5. Forgetting `close` causing port conflicts in later tests
 
-Nếu test mở socket rồi không đóng, test kế tiếp có thể bị lỗi cổng thật sự đang được giữ. Sử dụng `try-with-resources`, không để socket nằm trong static field toàn cục không quản lý vòng đời và tránh giữ socket lâu ngoài thời gian kiểm thử. Bài demo dùng `try-with-resources` cho mọi socket/channel.
+If a test opens a socket without closing it, subsequent tests may fail because the port really is still held. Use `try-with-resources`, avoid storing sockets in unmanaged global static fields, and avoid keeping sockets open past test lifetime. The demo uses `try-with-resources` for every socket/channel.
 
-### 10.6. `SO_REUSEADDR`/`SO_REUSEPORT` làm kết quả “cổng bận” thay đổi
+### 10.6. `SO_REUSEADDR`/`SO_REUSEPORT` alter "port busy" behavior
 
-Những tùy chọn này có ngữ nghĩa phụ thuộc OS, cách bind và tình huống. `SO_REUSEADDR` và `SO_REUSEPORT` **không đồng nghĩa** với “mọi UDP socket đều có thể bind cùng port và đều nhận cùng gói”. Nếu test cần sự độc quyền, cấu hình reuse có chủ đích **trước khi bind**, và kiểm tra quy tắc thực tế của nền tảng.
+These options have OS-, bind-, and scenario-dependent semantics. `SO_REUSEADDR` and `SO_REUSEPORT` **do not mean** "every UDP socket can bind the same port and every one receives all packets". If a test requires exclusivity, configure reuse intentionally **before binding**, and check the target platform's actual rules.
 
-### 10.7. Lấy thông báo lỗi làm API ổn định
+### 10.7. Treating error messages as a stable API
 
-Không match cố định những câu như `"Permission denied"` hoặc `"Address already in use"` để đưa ra một kết luận chắc chắn. Chúng là chi tiết OS/provider. Nên xây **loại lỗi ứng dụng** như `INVALID_CONFIGURATION`, `BIND_FAILED`, `ADDRESS_UNRESOLVED`, `TIMEOUT` sau khi có đủ điều kiện kiểm chứng; log ngoại lệ gốc để phục vụ điều tra.
+Never match fixed phrases like `"Permission denied"` or `"Address already in use"` to drive definite conclusions. Those are OS/provider implementation details. Define **application error categories** such as `INVALID_CONFIGURATION`, `BIND_FAILED`, `ADDRESS_UNRESOLVED`, and `TIMEOUT` once verified conditions hold; log the underlying exception for investigation.
 
-### 10.8. Xem bài test qua loopback là đã kiểm tra quyền production
+### 10.8. Treating loopback tests as production permission verification
 
-Loopback giúp kiểm tra code và các trạng thái socket mà không có yếu tố network ngoài. Nó **không** mô phỏng inbound firewall, container port mapping, cloud security group, broadcast/multicast hay quyền bind trên NIC vật lý. Phải bổ sung integration test theo topography thật khi triển khai.
+Loopback tests code and socket states without external network factors. It **does not** simulate inbound firewalls, container port mappings, cloud security groups, broadcast/multicast, or physical NIC bind permissions. Add integration tests matching real deployment topology.
 
-## 11. Ma trận kiểm thử đề xuất
+## 11. Recommended test matrix
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi/cách đọc |
+| Test case | Setup | Expected outcome / interpretation |
 | --- | --- | --- |
-| Bind cổng ephemeral hợp lệ | `DatagramSocket(null)` rồi bind loopback:0 | `isBound=true`; `getLocalPort()>0` |
-| Bind lại cùng DatagramSocket | Socket đã bind | `SocketException` |
-| Bind lại cùng DatagramChannel | Channel đã bind | `AlreadyBoundException` |
-| Cổng đang được socket A giữ | Giữ A; B bind cùng loopback + port; reuse tắt | Thường `SocketException`/`BindException`, phụ thuộc OS |
-| Port 65536 hoặc -1 | Tạo `InetSocketAddress` | `IllegalArgumentException` |
-| Bytes IPv4 sai độ dài | `InetAddress.getByAddress` với 3 byte | `UnknownHostException` |
-| Target chưa phân giải | `createUnresolved` + NIO `send` | `UnresolvedAddressException` |
-| Local IP không gán cho host | Chạy trong sandbox với cấu hình đã kiểm soát | OS có thể từ chối bind; không cố định tên exception |
-| Thiếu quyền bind | Dùng user/policy OS bị hạn chế trong VM/container | Ghi nhận lỗi OS, xác định bằng policy; không giả lập bằng Security Manager |
-| Cổng được cho phép | Cùng config dưới account/policy hợp lệ và cổng trống | Bind thành công; không chứng minh UDP từ mạng ngoài đến được |
-| Firewall chặn inbound | Bind hợp lệ, kiểm tra từ nguồn ngoài được kiểm soát | Có thể timeout/mất gói dù bind thành công |
-| Bind IPv4/IPv6 không phù hợp | Chọn address family sai có chủ đích | Phản ứng phụ thuộc JDK/OS; ghi rõ type và cấu hình |
-| UDP loopback roundtrip | Sender/receiver cùng host, đúng cổng | Nhận đúng byte, đúng packet length |
-| Socket đóng | Gọi send/bind sau close | Lỗi socket/IO theo API; không phải port conflict |
+| Bind valid ephemeral port | `DatagramSocket(null)` then bind loopback:0 | `isBound=true`; `getLocalPort()>0` |
+| Re-bind same DatagramSocket | Already-bound socket | `SocketException` |
+| Re-bind same DatagramChannel | Already-bound channel | `AlreadyBoundException` |
+| Port held by socket A | Keep A open; B binds same loopback + port; reuse off | Usually `SocketException`/`BindException`, OS-dependent |
+| Port 65536 or -1 | Construct `InetSocketAddress` | `IllegalArgumentException` |
+| Wrong IPv4 byte length | `InetAddress.getByAddress` with 3 bytes | `UnknownHostException` |
+| Unresolved target | `createUnresolved` + NIO `send` | `UnresolvedAddressException` |
+| Local IP not assigned to host | Run in sandbox with controlled config | OS may reject bind; do not hardcode exception subclass name |
+| Missing bind permission | Restricted OS user/policy in VM/container | Record OS error, verify via policy; do not mock with Security Manager |
+| Permitted port | Same config under authorized account/policy and free port | Bind succeeds; does not prove external UDP can reach it |
+| Firewall blocks inbound | Valid bind, controlled test from external source | May time out/drop despite successful bind |
+| Mismatched IPv4/IPv6 bind | Intentionally wrong address family | Behavior depends on JDK/OS; log types and config |
+| UDP loopback roundtrip | Same-host sender/receiver, matching port | Exact bytes and packet length received |
+| Closed socket | Call send/bind after close | Socket/IO error per API; not a port conflict |
 
-**Phân loại mức kiểm thử:**
+**Test tier classification:**
 
-- **Unit test ổn định**: port ngoài phạm vi, invalid address bytes, tạo unresolved address, bind lần hai cùng đối tượng.
-- **Integration test cục bộ**: hai socket cạnh tranh port, UDP loopback, SO_REUSEADDR.
-- **Environment/security test**: low port/permission, container capabilities, firewall, non-local bind, dual-stack, IPv6.
+- **Deterministic unit tests:** out-of-range ports, invalid address bytes, unresolved address creation, second bind on same object.
+- **Local integration tests:** two sockets contending for a port, UDP loopback, `SO_REUSEADDR`.
+- **Environment/security tests:** low ports/permissions, container capabilities, firewalls, non-local bind, dual-stack, IPv6.
 
-Tránh biến mọi test OS-dependent thành “phải `true` trên bất kỳ runner CI nào”. CI trên Linux, Windows, container hoặc phiên bản kernel khác nhau có thể cho trạng thái khác; nên kiểm tra **đúng hợp đồng và capability** trên môi trường tương ứng.
+Avoid turning OS-dependent checks into "must be `true` on every CI runner". CI runners on Linux, Windows, containers, or different kernel versions can behave differently; verify **the proper contract and capabilities** on the target environment.
 
-## 12. Quy trình xử lý sự cố UDP theo thứ tự
+## 12. Ordered UDP troubleshooting workflow
 
-Khi một service Java báo không thể mở UDP listener:
+When a Java service reports it cannot open a UDP listener:
 
-1. **Ghi nhận operation** thất bại (`new DatagramSocket`, `bind`, `send` hay `receive`), stack trace và exception type.
-2. **Kiểm tra cấu hình**: port có trong `0..65535` không, local IP có đúng là IP của host và đúng family không, có nhầm remote IP vào local bind không.
-3. **Kiểm tra trạng thái chương trình**: socket/channel đã bind/đóng chưa, có code bind lần thứ hai hay không.
-4. **Kiểm tra port occupancy trong đúng network namespace** bằng công cụ OS và đối chiếu process; xem wildcard vs loopback và cấu hình reuse.
-5. **Kiểm tra quyền**: account, capability, policy OS/container; không suy ra quyền từ số port đơn thuần hoặc message lỗi.
-6. **Tái hiện bằng loopback với port 0** để chứng minh code cơ bản hoạt động độc lập với cổng production.
-7. Nếu bind được nhưng không nhận gói, **chuyển sang lớp mạng**: firewall, network policy, source/dest, packet loss, IPv4/IPv6, routing và packet length.
-8. Nếu là DNS/unresolved, kiểm tra cách phân giải hostname trước `send/connect`, không coi đó là lỗi bind local.
-9. **Không tự động thử port mới trong production** để che đi một vấn đề quyền/cấu hình; service phải dùng đúng port hợp đồng.
-10. **Đóng tài nguyên** sau mỗi test và thu hồi những thay đổi OS/policy đã cấp để thử nghiệm.
+1. **Record the failing operation** (`new DatagramSocket`, `bind`, `send`, or `receive`), stack trace, and exception type.
+2. **Verify configuration:** is port within `0..65535`, is local IP truly a host IP of the matching family, and was a remote IP mistakenly passed to local bind?
+3. **Check program state:** is the socket/channel already bound/closed, or is code calling bind a second time?
+4. **Check port occupancy in the right network namespace** using OS tools and inspect owning processes; check wildcard vs. loopback and reuse settings.
+5. **Check permissions:** account, capabilities, OS/container policies; do not infer permissions solely from port numbers or message strings.
+6. **Reproduce on loopback with port 0** to prove core code works independently of production ports.
+7. If bind succeeds yet packets do not arrive, **inspect the network layer:** firewalls, network policies, source/dest, packet loss, IPv4/IPv6, routing, and packet length.
+8. If DNS/unresolved, inspect hostname resolution prior to `send/connect` rather than treating it as a local bind failure.
+9. **Never auto-increment ports in production** to mask a permission/config problem; a service must bind its contracted port.
+10. **Close resources** after every test and revert any temporary OS/policy overrides granted for testing.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Có phải `BindException` luôn nghĩa “một process khác đang dùng port”?  
-**Không.** Nó báo lỗi bind ở OS/JDK; nguyên nhân có thể là địa chỉ/cổng và những ràng buộc hệ thống. Phải đối chiếu địa chỉ local, trạng thái và dữ liệu OS.
+**Question 1.** Does `BindException` always mean "another process is using the port"?  
+**No.** It reports a bind failure from the OS/JDK; causes can include local address/port issues and system constraints. Correlate local address, socket state, and OS data.
 
-**Câu 2.** Vì sao test cổng đang bận dùng `new DatagramSocket(null)` và cổng 0?  
-Vì nó tạo socket chưa bind để cấu hình reuse trước, sau đó OS cấp port thật đang trống; socket thứ hai thử **chính cổng đã được A giữ**.
+**Question 2.** Why does the port-in-use test use `new DatagramSocket(null)` and port 0?  
+Because it creates an unbound socket to configure reuse first, lets the OS assign a free real port, and then has the second socket attempt **the exact port already held by A**.
 
-**Câu 3.** `DatagramChannel.bind` hai lần có ngoại lệ gì?  
-**`AlreadyBoundException`** khi bind lại chính channel đang bind. Đây không phải ngoại lệ kết nối TCP hay hostname.
+**Question 3.** What exception does binding a `DatagramChannel` twice throw?  
+**`AlreadyBoundException`** when re-binding the same already-bound channel. It is not a TCP connection or hostname exception.
 
-**Câu 4.** Port `-1` hoặc `65536` có phải permission denied không?  
-**Không.** Chúng không hợp lệ về phạm vi và `InetSocketAddress` ném `IllegalArgumentException` ngay khi tạo.
+**Question 4.** Are port `-1` or `65536` permission-denied errors?  
+**No.** They are out of range, and `InetSocketAddress` throws `IllegalArgumentException` immediately at construction time.
 
-**Câu 5.** Vì sao không tạo test “bind port 80 phải lỗi” để chứng minh quyền hạn?  
-Quyền cổng thấp **phụ thuộc OS/user/capabilities/kernel configuration**, thậm chí cổng 80 có thể đang bị process khác dùng; không thể gán một kết quả cho mọi máy.
+**Question 5.** Why not write a test asserting "binding port 80 must fail" to prove permissions?  
+Low-port permissions **depend on OS/user/capabilities/kernel configuration**, and port 80 might even already be occupied by another process; no single outcome applies across all machines.
 
-**Câu 6.** Có thể dùng `System.setSecurityManager` để mô phỏng mạng bị chặn trên Java hiện hành không?  
-**Không nên.** Từ JDK 24 Security Manager đã bị vô hiệu hóa vĩnh viễn; dùng OS/container policy và môi trường thử được kiểm soát.
+**Question 6.** Can `System.setSecurityManager` be used to simulate blocked networking in modern Java?  
+**No.** Starting in JDK 24, the Security Manager is permanently disabled; use OS/container policies and controlled test environments instead.
 
-**Câu 7.** `DatagramSocket.send` thành công có chứng minh remote service đã nhận gói?  
-**Không.** UDP không có ACK ở transport; nếu cần thì xác minh ở giao thức ứng dụng.
+**Question 7.** Does a successful `DatagramSocket.send` prove the remote service received the packet?  
+**No.** UDP has no transport-layer ACK; verify via application protocol if needed.
 
-**Câu 8.** Vì sao `InetSocketAddress.createUnresolved(...)` hữu ích cho unit test?  
-Vì nó tạo **đích chưa phân giải một cách xác định**, không phụ thuộc DNS có đang hoạt động hay không.
+**Question 8.** Why is `InetSocketAddress.createUnresolved(...)` useful for unit tests?  
+Because it creates an **unresolved target deterministically**, without depending on whether DNS is working.
 
-## 14. Tài liệu chính thức còn hiệu lực
+## 14. Currently valid official documentation
 
-- Oracle Java SE 25, **`DatagramSocket`**, `bind`, `isBound`, `getLocalPort`, `setReuseAddress` và các ngoại lệ: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
-- Oracle Java SE 25, **`DatagramChannel`**, `bind/send/receive`, `AlreadyBoundException` và `UnresolvedAddressException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
-- Oracle Java SE 25, **`InetSocketAddress`**, cổng `0..65535`, `createUnresolved` và `isUnresolved`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetSocketAddress.html
-- Oracle Java SE 25, **`InetAddress`**, `getByAddress(byte[])` và `getLoopbackAddress()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html
+- Oracle Java SE 25, **`DatagramSocket`**, `bind`, `isBound`, `getLocalPort`, `setReuseAddress`, and exceptions: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html
+- Oracle Java SE 25, **`DatagramChannel`**, `bind/send/receive`, `AlreadyBoundException`, and `UnresolvedAddressException`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html
+- Oracle Java SE 25, **`InetSocketAddress`**, ports `0..65535`, `createUnresolved`, and `isUnresolved`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetSocketAddress.html
+- Oracle Java SE 25, **`InetAddress`**, `getByAddress(byte[])`, and `getLoopbackAddress()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html
 - Oracle Java SE 25, **`BindException` / `SocketException`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/BindException.html
 - Oracle Java SE 25, **`AlreadyBoundException`**: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AlreadyBoundException.html
 - OpenJDK, **JEP 373 — Reimplement the Legacy DatagramSocket API** (Java 15): https://openjdk.org/jeps/373

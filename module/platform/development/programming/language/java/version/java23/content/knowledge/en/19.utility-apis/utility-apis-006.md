@@ -1,38 +1,38 @@
-# `WatchService.maxEventsPerPoll` và giới hạn bộ đệm
+# `WatchService.maxEventsPerPoll` and Buffer Limits
 
-`WatchService` nhận biết thay đổi trong file system và thông báo cho ứng dụng qua `WatchKey` cùng `WatchEvent`. Khi file system phát sinh sự kiện nhanh hơn tốc độ ứng dụng lấy hoặc xử lý, implementation có thể giới hạn số event đang chờ. Nếu implementation phải loại bỏ event, nó thông báo bằng `StandardWatchEventKinds.OVERFLOW` để ứng dụng đối soát lại trạng thái thực tế.
+`WatchService` detects changes in the file system and notifies applications via `WatchKey` and `WatchEvent`. When the file system generates events faster than the application retrieves or processes them, implementations can limit the number of pending events. If an implementation must discard events, it notifies the application via `StandardWatchEventKinds.OVERFLOW` so the application can reconcile against actual state.
 
-Trong JDK 27, tài liệu `WatchService` ghi rõ các implementation của JDK mặc định buffer tối đa **512 pending events cho mỗi registered watchable object**. Có thể thay đổi giới hạn này bằng system property `jdk.nio.file.WatchService.maxEventsPerPoll`, với giá trị là số nguyên dương. Đây là **implementation note của JDK**, không phải một bảo đảm dung lượng chung cho mọi `WatchService` provider.
+In JDK 27, the `WatchService` documentation explicitly notes that JDK implementations buffer up to **512 pending events per registered watchable object** by default. This limit can be changed using the `jdk.nio.file.WatchService.maxEventsPerPoll` system property, set to a positive integer. This is a **JDK implementation note**, not a universal capacity guarantee across all `WatchService` providers.
 
-## 1. Trạng thái API và property
+## 1. API and Property Status
 
-`WatchService`, `WatchKey`, `WatchEvent` và `StandardWatchEventKinds` là API Java SE ổn định từ Java 7. Chúng không phải incubator hay preview feature. System property `jdk.nio.file.WatchService.maxEventsPerPoll` được bổ sung trong JDK 23 theo thay đổi JDK-8330077 và vẫn được JDK 27 tài liệu hóa.
+`WatchService`, `WatchKey`, `WatchEvent`, and `StandardWatchEventKinds` have been stable Java SE APIs since Java 7. They are neither incubator nor preview features. The `jdk.nio.file.WatchService.maxEventsPerPoll` system property was added in JDK 23 via JDK-8330077 and remains documented in JDK 27.
 
-| Thành phần | Trạng thái | Phạm vi cam kết |
+| Component | Status | Scope of Guarantee |
 | --- | --- | --- |
-| `WatchService`, `WatchKey`, `WatchEvent` | API Java SE ổn định | Hợp đồng công khai về đăng ký, nhận key, đọc event, reset và overflow. |
-| `StandardWatchEventKinds.OVERFLOW` | API Java SE ổn định | Báo rằng event có thể đã mất hoặc bị loại bỏ. |
-| Mức mặc định 512 pending events | JDK implementation note | Mô tả các implementation `WatchService` của JDK; không áp dụng bắt buộc cho provider khác. |
-| `jdk.nio.file.WatchService.maxEventsPerPoll` | System property của JDK | Điều chỉnh giới hạn buffer trong implementation JDK hỗ trợ property này; không phải tham số của phương thức `WatchService`. |
-| Native notification hoặc polling fallback | Phụ thuộc platform/provider | Thời điểm phát hiện, thứ tự và khả năng phát hiện event khác nhau giữa các môi trường. |
+| `WatchService`, `WatchKey`, `WatchEvent` | Stable Java SE API | Public contract for registration, retrieving keys, reading events, resetting, and overflow. |
+| `StandardWatchEventKinds.OVERFLOW` | Stable Java SE API | Signals that events may have been lost or discarded. |
+| Default 512 pending events | JDK implementation note | Describes JDK `WatchService` implementations; not mandatory for other providers. |
+| `jdk.nio.file.WatchService.maxEventsPerPoll` | JDK system property | Tunes the buffer limit in JDK implementations supporting this property; not a `WatchService` method parameter. |
+| Native notification or polling fallback | Platform/provider-dependent | Detection timing, ordering, and capability differ across environments. |
 
-Tên `maxEventsPerPoll` dễ gây hiểu nhầm. Property này **không** đặt số lượng event mà một lần gọi `WatchService.poll()` trả về, cũng không giới hạn số `WatchKey` trong hàng đợi. Javadoc JDK 27 mô tả nó là giới hạn pending events cho mỗi watchable object đã đăng ký.
+The name `maxEventsPerPoll` can be misleading. This property does **not** set the number of events returned by a single `WatchService.poll()` call, nor does it limit the number of `WatchKey` instances in the service queue. The JDK 27 Javadoc describes it as the pending events limit per registered watchable object.
 
-## 2. Phân biệt hàng đợi `WatchKey` và buffer `WatchEvent`
+## 2. Distinguishing the `WatchKey` Queue and `WatchEvent` Buffer
 
-`WatchService` không xếp một key mới vào hàng đợi cho mỗi file event. Mỗi đối tượng được đăng ký có một `WatchKey`; khi phát hiện event, key chuyển sang trạng thái signalled và được đưa vào hàng đợi của service nếu nó chưa ở trạng thái đó.
+`WatchService` does not enqueue a new key for every file event. Each registered object has one `WatchKey`; when an event is detected, the key transitions to the signalled state and is added to the service queue if not already there.
 
-Trong khi key vẫn signalled, các event tiếp theo được tích lũy trong key. Chúng không làm key được đưa vào hàng đợi thêm lần nữa. Consumer lấy key bằng `take()` hoặc `poll()`, rồi gọi `key.pollEvents()` để lấy và xóa toàn bộ event đang chờ của key đó.
+While the key remains signalled, subsequent events accumulate on the key. They do not cause the key to be queued again. The consumer retrieves the key via `take()` or `poll()`, then calls `key.pollEvents()` to retrieve and clear all pending events for that key.
 
 ```text
-File system phát event cho thư mục
+File system emits event for directory
               |
               v
-       WatchKey được signal
+       WatchKey is signalled
               |
               v
-   Hàng đợi WatchService chứa key
-       (mỗi key chỉ cần một lần)
+   WatchService queue holds key
+     (only once per key needed)
               |
               v
         watcher.take()
@@ -41,91 +41,92 @@ File system phát event cho thư mục
       key.pollEvents()
               |
               v
-    Xử lý batch WatchEvent
+    Process WatchEvent batch
               |
               v
          key.reset()
           /       \
          /         \
-  còn event chờ   không còn event
-       |                |
-       v                v
-  key được queue    key về READY
-  lại ngay
+  more pending    no pending
+     events         events
+       |              |
+       v              v
+  key re-queued   key returns
+  immediately      to READY
 ```
 
-Do đó cần phân biệt hai loại queue/buffer:
+Therefore, two queues/buffers must be distinguished:
 
-| Thành phần | Chứa gì? | Vai trò |
+| Component | What It Holds | Role |
 | --- | --- | --- |
-| Hàng đợi của `WatchService` | Các `WatchKey` đang signalled | Đánh thức consumer để xử lý một đối tượng được theo dõi. |
-| Pending event list của mỗi key | Các `WatchEvent` đã phát hiện cho đối tượng đó | Giữ chi tiết event cho tới khi `pollEvents()` lấy ra. |
-| Hàng đợi công việc của ứng dụng (nếu có) | Task do ứng dụng tự tạo từ event | Tách việc đọc event nhanh khỏi xử lý I/O hoặc business logic chậm. |
+| `WatchService` queue | Signalled `WatchKey` instances | Wakes the consumer to handle a watched object. |
+| Pending event list per key | `WatchEvent` instances detected for that object | Holds event details until `pollEvents()` drains them. |
+| Application work queue (if any) | Application-created tasks from events | Decouples fast event draining from slow I/O or business logic. |
 
-Giới hạn `maxEventsPerPoll` trong JDK áp dụng cho pending events của từng watchable object, không phải số key mà consumer có thể lấy trong một lần `take()`.
+The `maxEventsPerPoll` limit in the JDK applies to pending events per watchable object, not the number of keys a consumer can retrieve in a single `take()`.
 
-## 3. Mức 512 và cách đặt `maxEventsPerPoll`
+## 3. The 512 Default and Setting `maxEventsPerPoll`
 
-Javadoc JDK 27 ghi rõ implementation của JDK buffer tối đa 512 pending events cho mỗi watchable object đã đăng ký. Khi vượt giới hạn, các pending events bị loại bỏ và một event `OVERFLOW` được đưa vào hàng đợi của key. Property cho phép điều chỉnh giới hạn đó bằng một số nguyên dương.
+The JDK 27 Javadoc explicitly states that JDK implementations buffer up to 512 pending events per registered watchable object. When the limit is exceeded, pending events are discarded and an `OVERFLOW` event is queued on the key. The property allows adjusting that limit with a positive integer.
 
-Đặt property khi khởi động JVM:
+Set the property at JVM startup:
 
 ```bash
 java -Djdk.nio.file.WatchService.maxEventsPerPoll=4096 -jar app.jar
 ```
 
-Trong ví dụ này, `4096` là giới hạn pending events được yêu cầu cho mỗi watchable object trong implementation JDK hỗ trợ property. Có thể cấu hình cùng cách khi chạy main class:
+In this example, `4096` is the requested pending-events limit per watchable object in JDK implementations that support the property. You can configure it the same way when running a main class:
 
 ```bash
 java -Djdk.nio.file.WatchService.maxEventsPerPoll=2048 \
   -cp app.jar com.example.DirectoryWatcher
 ```
 
-Lưu ý khi cấu hình:
+Configuration notes:
 
-- Giá trị phải parse được thành số nguyên dương. Không dùng `0`, số âm hoặc chuỗi không phải số nguyên.
-- Property là cấu hình cấp JVM, không phải tham số cho từng lần `register()` hay từng lần `pollEvents()`.
-- Đặt property trên command line của JVM chạy ứng dụng để implementation nhận được cấu hình từ lúc khởi động. Không thiết kế ứng dụng dựa trên việc thay đổi property sau khi WatchService/provider đã được khởi tạo; thời điểm implementation đọc property không phải hợp đồng API cho ứng dụng.
-- Property chỉ điều chỉnh buffer của implementation JDK mô tả trong Javadoc. Provider bên thứ ba hoặc môi trường khác có thể có giới hạn riêng và không bắt buộc phải tuân theo property này.
+- The value must parse as a positive integer. Do not use `0`, negative numbers, or non-integer strings.
+- The property is a JVM-level setting, not a per-`register()` or per-`pollEvents()` parameter.
+- Set the property on the command line of the JVM running the application so the implementation picks up the setting at startup. Do not design applications around mutating the property after `WatchService`/providers have initialized; when the implementation reads the property is not an API contract for applications.
+- The property only tunes the buffer of the JDK implementation described in the Javadoc. Third-party providers or other environments may have their own limits and are not required to honor this property.
 
-Tăng từ 512 lên 2048 hoặc 4096 có thể giúp hấp thụ burst event lâu hơn trước khi JDK phát `OVERFLOW`. Tuy nhiên, giới hạn lớn hơn cũng có thể làm tăng bộ nhớ dùng cho pending events trên mỗi thư mục được đăng ký. Nếu theo dõi hàng nghìn thư mục, tổng chi phí có thể đáng kể.
+Increasing from 512 to 2048 or 4096 can absorb longer event bursts before the JDK emits `OVERFLOW`. However, a higher limit can also increase memory usage for pending events per registered directory. When watching thousands of directories, the total overhead can become significant.
 
-Tăng buffer không làm consumer xử lý nhanh hơn, không tạo backpressure ngược về ứng dụng ghi file và không bảo đảm tránh mọi overflow. Native file notification facility có thể có giới hạn riêng; property này không cam kết thay đổi queue của kernel hay giới hạn của file system.
+Increasing the buffer does not make the consumer process faster, does not apply backpressure to file-writing applications, and does not guarantee avoiding all overflows. Native file notification facilities may have their own limits; this property does not promise to change kernel queues or file system limits.
 
-## 4. `OVERFLOW` có ý nghĩa gì?
+## 4. What Does `OVERFLOW` Mean?
 
-`StandardWatchEventKinds.OVERFLOW` là event đặc biệt cho biết **event có thể đã bị mất hoặc loại bỏ**. Theo hợp đồng `WatchService`, khi implementation biết rằng nó loại bỏ event thì `pollEvents()` phải trả về một phần tử có kind là `OVERFLOW`.
+`StandardWatchEventKinds.OVERFLOW` is a special event indicating that **events may have been lost or discarded**. By the `WatchService` contract, when an implementation knows it discarded events, `pollEvents()` must return an element whose kind is `OVERFLOW`.
 
-Với implementation JDK được mô tả trong Javadoc, khi giới hạn pending events bị vượt:
+For the JDK implementation described in the Javadoc, when the pending-events limit is exceeded:
 
-1. Các pending events của watchable object bị loại bỏ.
-2. Một event `OVERFLOW` được đưa vào hàng đợi của key.
-3. Consumer dùng event này làm tín hiệu để kiểm tra lại trạng thái hiện tại của đối tượng, ví dụ quét lại toàn bộ thư mục.
+1. Pending events for the watchable object are discarded.
+2. An `OVERFLOW` event is placed into the key's queue.
+3. The consumer uses this event as a signal to re-check the current state of the object, such as rescanning the entire directory.
 
-`OVERFLOW` không phải một `ENTRY_CREATE`, `ENTRY_DELETE` hay `ENTRY_MODIFY` cụ thể. Không thể suy ra chính xác file nào đã thay đổi hoặc thứ tự những thay đổi bị mất từ event này.
+`OVERFLOW` is not a specific `ENTRY_CREATE`, `ENTRY_DELETE`, or `ENTRY_MODIFY`. You cannot deduce exactly which files changed or the order of lost changes from this event.
 
-Không nên kết luận mọi `OVERFLOW` đều do property `maxEventsPerPoll` đạt ngưỡng. Provider hoặc native notification facility có thể có giới hạn riêng; event chỉ cho biết consumer cần đối soát lại vì luồng thông báo có thể không còn đầy đủ.
+Do not conclude that every `OVERFLOW` is caused by hitting the `maxEventsPerPoll` threshold. Providers or native notification facilities may have their own limits; the event simply tells the consumer it must reconcile because the notification stream may no longer be complete.
 
-Một số chi tiết của event:
+Event details:
 
-- `event.kind()` là `StandardWatchEventKinds.OVERFLOW`.
-- `event.context()` phụ thuộc implementation và có thể là `null`; không ép kiểu context của `OVERFLOW` thành `Path`.
-- `event.count()` có thể lớn hơn `1`; không coi giá trị này là số file đã mất chính xác.
-- `OVERFLOW` được đăng ký tự động; không cần truyền nó trong danh sách event của `Path.register(...)`.
+- `event.kind()` is `StandardWatchEventKinds.OVERFLOW`.
+- `event.context()` is implementation-specific and may be `null`; do not cast the context of `OVERFLOW` to `Path`.
+- `event.count()` may be greater than `1`; do not treat this value as the exact number of lost files.
+- `OVERFLOW` is registered automatically; there is no need to pass it in `Path.register(...)`'s event list.
 
-## 5. `WatchEvent.count()` không phải nhật ký thay đổi đầy đủ
+## 5. `WatchEvent.count()` Is Not a Complete Change Log
 
-`WatchEvent` có `kind`, `context` và `count`. `count` cho biết số lần event được quan sát trong một event lặp. Ví dụ `ENTRY_MODIFY` có count từ 1 trở lên; `ENTRY_CREATE` và `ENTRY_DELETE` trong API chuẩn có count luôn bằng 1.
+`WatchEvent` has `kind`, `context`, and `count`. `count` indicates how many times the event was observed in a repeated event. For instance, `ENTRY_MODIFY` has a count of 1 or greater; `ENTRY_CREATE` and `ENTRY_DELETE` in the standard API always have a count of 1.
 
-Event count hữu ích để biết một thay đổi cùng loại đã được gộp nhiều lần, nhưng không phải số lần ghi vật lý mà ứng dụng khác đã thực hiện. Provider có thể gộp hoặc phát nhiều event khác nhau cho một thao tác logic.
+Event count is useful for knowing that a change of the same kind was coalesced multiple times, but it is not the exact number of physical writes performed by other applications. Providers may coalesce or emit varying numbers of events for a single logical operation.
 
-Ví dụ một chương trình ghi file theo nhiều chunk có thể tạo nhiều `ENTRY_MODIFY`; một lần rename có thể được biểu diễn thành create/delete; một số provider có thể gộp các thay đổi. Vì vậy, dùng event như tín hiệu “cần kiểm tra lại file” thay vì coi chúng là message log chính xác.
+For example, a program writing a file in chunks may generate multiple `ENTRY_MODIFY` events; a rename may be represented as create/delete; some providers may coalesce changes. Therefore, treat events as signals meaning "re-check the file" rather than exact message logs.
 
-## 6. Mẫu xử lý key đúng thứ tự
+## 6. Proper Key-Processing Order Pattern
 
-Mẫu cơ bản là lấy key, đọc toàn bộ batch event, xử lý batch rồi gọi `reset()`:
+The basic pattern is to take the key, read the entire batch of events, process the batch, and then call `reset()`:
 
-Ví dụ sau theo dõi một thư mục duy nhất. `reconcileDirectory` là điểm móc để quét lại snapshot; phần tiếp theo cung cấp phần thân minh họa cho hàm này.
+The following example watches a single directory. `reconcileDirectory` is the hook to rescan the snapshot; the next section provides an illustrative body for this method.
 
 ```java
 import java.io.IOException;
@@ -174,32 +175,32 @@ static void watchDirectory(Path directory) throws IOException, InterruptedExcept
 }
 
 static void reconcileDirectory(Path directory) throws IOException {
-    // Đọc trạng thái hiện tại của thư mục và cập nhật snapshot của ứng dụng.
+    // Read current directory state and update the application's snapshot.
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Gọi `pollEvents()` để lấy và xóa tất cả event đang chờ của key.
-- Xử lý `OVERFLOW` trước khi giả định mọi event khác trong batch là đầy đủ.
-- Gọi `reset()` sau khi đã xử lý batch. Nếu trong lúc xử lý có event mới đến, `reset()` sẽ xếp key lại ngay.
-- Kiểm tra giá trị boolean của `reset()`. `false` có nghĩa key không còn hợp lệ, ví dụ thư mục đã bị xóa hoặc WatchService đã đóng.
+- Call `pollEvents()` to retrieve and clear all pending events for the key.
+- Handle `OVERFLOW` before assuming all other events in the batch are complete.
+- Call `reset()` after processing the batch. If new events arrived during processing, `reset()` immediately re-queues the key.
+- Check the boolean return value of `reset()`. `false` means the key is no longer valid, for example because the directory was deleted or `WatchService` was closed.
 
-Nếu có nhiều thread lấy key, cần bảo đảm chỉ một thread xử lý event của cùng key tại một thời điểm. Không gọi `reset()` từ thread khác trước khi batch hiện tại được xử lý xong.
+If multiple threads retrieve keys, ensure only one thread processes events for a given key at a time. Do not call `reset()` from another thread before the current batch finishes processing.
 
-## 7. Khôi phục sau `OVERFLOW` bằng cách đối soát trạng thái
+## 7. Recovering After `OVERFLOW` by Reconciling State
 
-Sau `OVERFLOW`, event list không còn là nguồn sự thật đầy đủ. Cách phục hồi đáng tin cậy là đọc lại trạng thái hiện tại của watchable object và đồng bộ snapshot ứng dụng.
+After `OVERFLOW`, the event list is no longer a complete source of truth. The reliable recovery approach is to re-read the current state of the watchable object and synchronize the application snapshot.
 
-Với một thư mục, có thể thực hiện các bước:
+For a directory, you can perform these steps:
 
-1. Đánh dấu thư mục là `dirty` hoặc `needsRescan`.
-2. Quét lại các entry hiện có bằng `Files.newDirectoryStream(...)`, `Files.list(...)` hoặc API phù hợp.
-3. So sánh snapshot mới với snapshot đã lưu để phát hiện entry hiện có, entry bị xóa và metadata thay đổi.
-4. Cập nhật snapshot theo trạng thái hiện tại.
-5. Nếu event mới đến trong lúc quét, key sẽ được xếp lại sau `reset()`; xử lý batch tiếp theo và quét lại nếu tiếp tục thấy `OVERFLOW`.
+1. Mark the directory as `dirty` or `needsRescan`.
+2. Rescan current entries using `Files.newDirectoryStream(...)`, `Files.list(...)`, or an appropriate API.
+3. Compare the new snapshot against the stored snapshot to detect existing entries, deleted entries, and changed metadata.
+4. Update the snapshot to reflect current state.
+5. If new events arrive during the scan, the key will be re-queued after `reset()`; process the next batch and rescan again if `OVERFLOW` recurs.
 
-Ví dụ hàm rescan:
+Example rescan function:
 
 ```java
 import java.io.IOException;
@@ -210,32 +211,32 @@ import java.nio.file.Path;
 static void reconcileDirectory(Path directory) throws IOException {
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
         for (Path entry : entries) {
-            // Đọc metadata hoặc cập nhật snapshot cho entry hiện tại.
+            // Read metadata or update snapshot for the current entry.
             System.out.println("Current entry: " + entry.getFileName());
         }
     }
 }
 ```
 
-Hàm minh họa chỉ liệt kê trạng thái hiện tại. Ứng dụng thực tế nên lưu snapshot hoặc metadata cần thiết để so sánh, xử lý file biến mất trong lúc scan và tránh giả định rằng thư mục không thay đổi khi đang quét.
+The illustrative function only lists current state. Real applications should store the snapshot or required metadata for comparison, handle files disappearing during the scan, and avoid assuming the directory remains static while scanning.
 
-Không cố tái tạo event đã mất bằng cách đọc `OVERFLOW.count()` hoặc context. `OVERFLOW` chỉ báo cần đối soát; nó không chứa danh sách những event bị bỏ.
+Do not attempt to reconstruct lost events by reading `OVERFLOW.count()` or context. `OVERFLOW` only signals that reconciliation is needed; it does not contain a list of dropped events.
 
-## 8. Backpressure: giữ watcher thread nhẹ
+## 8. Backpressure: Keep the Watcher Thread Lightweight
 
-`WatchService` không có API để yêu cầu tiến trình ghi file chậm lại khi consumer bận. Khi consumer không lấy và xử lý key đủ nhanh, pending event list có thể tăng cho tới khi implementation phát `OVERFLOW`.
+`WatchService` has no API to tell file-writing processes to slow down when the consumer is busy. When the consumer does not retrieve and process keys fast enough, the pending event list can grow until the implementation emits `OVERFLOW`.
 
-Vì vậy, watcher thread nên làm công việc ngắn:
+Therefore, the watcher thread should do minimal work:
 
-- Lấy key và gọi `pollEvents()` sớm.
-- Phân loại event, chuẩn hóa đường dẫn và gộp các thay đổi lặp nếu nghiệp vụ cho phép.
-- Chuyển batch sang worker queue có giới hạn.
-- Gọi `reset()` sau khi batch đã được lấy và bàn giao an toàn.
-- Nếu worker queue của ứng dụng đầy, đánh dấu thư mục cần rescan thay vì âm thầm bỏ batch.
+- Retrieve the key and call `pollEvents()` promptly.
+- Classify events, normalize paths, and coalesce repeated changes if business logic allows.
+- Hand off the batch to a bounded worker queue.
+- Call `reset()` after the batch has been drained and safely handed off.
+- If the application's worker queue is full, mark the directory as needing a rescan rather than silently dropping the batch.
 
-Một queue không giới hạn chỉ chuyển vấn đề từ buffer của WatchService sang heap của ứng dụng. Khi producer nhanh hơn consumer trong thời gian dài, queue không giới hạn có thể làm bộ nhớ tăng liên tục.
+An unbounded queue merely shifts the problem from `WatchService`'s buffer to the application heap. When the producer outpaces the consumer over a sustained period, an unbounded queue can cause unbounded memory growth.
 
-Mẫu điều phối:
+Coordination pattern:
 
 ```text
 WatchService
@@ -254,92 +255,92 @@ Watcher thread: take() + pollEvents()
                                       full rescan
 ```
 
-Nếu ứng dụng bỏ event vì queue riêng đã đầy, cần tự đặt cờ rescan. `WatchService` không biết ứng dụng đã làm mất batch ở tầng business nên sẽ không tự phát `OVERFLOW` cho việc đó.
+If the application drops events because its own queue is full, it must set a rescan flag itself. `WatchService` does not know the application dropped a batch at the business layer and will not emit `OVERFLOW` for that drop.
 
-## 9. Gộp event và debounce
+## 9. Coalescing Events and Debouncing
 
-Một file có thể nhận nhiều `ENTRY_MODIFY` trong một khoảng thời gian ngắn. Nếu tác vụ đích là đọc lại file hoặc cập nhật index, thường không cần xử lý từng event riêng biệt.
+A single file can receive multiple `ENTRY_MODIFY` events within a short period. If the target task is to re-read the file or update an index, processing every single event separately is usually unnecessary.
 
-Một số cách giảm tải:
+Ways to reduce load:
 
-- Gộp theo relative path, giữ một trạng thái “file cần kiểm tra”.
-- Debounce trong worker/scheduler để đợi một khoảng ngắn trước khi đọc file, tránh đọc nhiều lần trong một đợt ghi liên tiếp.
-- Với `ENTRY_CREATE`/`ENTRY_DELETE`, dùng trạng thái hiện tại của filesystem để quyết định entry còn tồn tại hay không; không giả định một event cũ luôn còn đúng khi worker xử lý.
-- Với file được ghi theo nhiều bước, phối hợp với producer bằng atomic rename, marker hoàn tất hoặc giao thức lock phù hợp.
+- Coalesce by relative path, maintaining a "file needs inspection" state.
+- Debounce in a worker/scheduler to wait briefly before reading the file, avoiding multiple reads during a burst of consecutive writes.
+- For `ENTRY_CREATE`/`ENTRY_DELETE`, use current filesystem state to decide whether the entry still exists; do not assume an old event remains accurate when the worker runs.
+- For files written in multiple steps, coordinate with the producer via atomic rename, a completion marker, or an appropriate locking protocol.
 
-Không debounce bằng cách `Thread.sleep(...)` ngay trong watcher thread. Trong thời gian ngủ, thread không drain event; pending buffer có thể đầy nhanh hơn. Đưa việc debounce sang worker hoặc scheduler riêng.
+Do not debounce by calling `Thread.sleep(...)` directly on the watcher thread. While sleeping, the thread does not drain events, so the pending buffer can fill even faster. Move debouncing to a separate worker or scheduler.
 
-## 10. `take()`, `poll()` và polling cadence của provider
+## 10. `take()`, `poll()`, and Provider Polling Cadence
 
-Ba phương thức nhận key có hành vi khác nhau:
+The three key-retrieval methods behave differently:
 
-| Phương thức | Hành vi | Dùng khi |
+| Method | Behavior | When to Use |
 | --- | --- | --- |
-| `take()` | Chờ cho tới khi có key hoặc service bị đóng/thread bị interrupt. | Watch loop chạy liên tục, không cần kiểm tra theo chu kỳ. |
-| `poll()` | Trả key kế tiếp nếu có, nếu không trả `null` ngay. | Khi ứng dụng đã có event loop riêng và muốn kiểm tra không chặn. |
-| `poll(timeout, unit)` | Chờ tối đa thời gian chỉ định để lấy key; trả `null` nếu hết thời gian. | Khi cần kết hợp chờ event với việc kiểm tra shutdown hoặc công việc định kỳ. |
+| `take()` | Waits until a key is available, or the service is closed/thread is interrupted. | Continuous watch loops that do not need periodic checks. |
+| `poll()` | Returns the next key if available, otherwise returns `null` immediately. | When the application already has its own event loop and wants a non-blocking check. |
+| `poll(timeout, unit)` | Waits up to the specified time for a key; returns `null` if the timeout expires. | When combining waiting for events with shutdown checks or periodic tasks. |
 
-Các phương thức này quy định thời gian **consumer chờ key**, không cấu hình chu kỳ provider quét filesystem.
+These methods govern how long the **consumer waits for a key**, not how often the provider scans the filesystem.
 
-Provider có thể dùng native event facility của hệ điều hành hoặc dùng cơ chế polling định kỳ nếu native facility không có. Khi provider dùng polling, thời điểm phát hiện thay đổi phụ thuộc implementation; Javadoc không cam kết một chu kỳ cố định. File được tạo rồi xóa rất nhanh giữa hai lần scan có thể không được phát hiện. Thay đổi trên filesystem từ xa cũng không bắt buộc phải được phát hiện.
+A provider may use the operating system's native event facility or fall back to periodic polling when no native facility exists. When a provider uses polling, detection timing depends on the implementation; the Javadoc does not guarantee a fixed interval. Files created and deleted very quickly between two scans may not be detected. Changes on remote filesystems are also not guaranteed to be detected.
 
-Không dùng vòng lặp `while (watcher.poll() == null) {}` bận CPU. Hãy dùng `take()` hoặc `poll(timeout, unit)`. Nếu nghiệp vụ cần kiểm tra toàn bộ thư mục định kỳ để chống mất sự kiện, hãy chạy lịch rescan riêng; đừng coi `poll(timeout)` là cách điều khiển chu kỳ scan bên dưới.
+Do not write a CPU-spinning `while (watcher.poll() == null) {}` loop. Use `take()` or `poll(timeout, unit)`. If business requirements call for periodic full-directory checks to guard against missed events, run a separate rescan schedule; do not treat `poll(timeout)` as controlling the underlying scan cadence.
 
-## 11. Khác biệt giữa các platform và provider
+## 11. Platform and Provider Differences
 
-Javadoc JDK 27 nói rõ các chi tiết phát hiện event, độ trễ và thứ tự event phụ thuộc implementation. Các tình huống cần dự liệu:
+The JDK 27 Javadoc clearly states that event detection details, latency, and event ordering are implementation-dependent. Scenarios to anticipate:
 
-| Tình huống | Điều có thể xảy ra | Thiết kế an toàn |
+| Scenario | What Can Happen | Safe Design |
 | --- | --- | --- |
-| Một file bị sửa nhiều lần | Một hoặc nhiều `ENTRY_MODIFY`; count có thể lớn hơn 1. | Xem event như tín hiệu cần đọc lại file; gộp thay đổi nếu phù hợp. |
-| Rename | Có thể quan sát thành create/delete hoặc biểu diễn khác tùy provider. | Đối soát trạng thái thư mục khi cần chính xác. |
-| File sống rất ngắn | Provider polling có thể không nhìn thấy file giữa hai lần scan. | Dùng giao thức producer hoặc nguồn sự kiện bền vững nếu không được phép mất thay đổi. |
-| Thư mục bị rename/move | Không bảo đảm key bị cancel; `watchable()` có thể không còn trỏ tới path hợp lệ. | Kiểm tra `reset()`, kiểm tra path và đăng ký lại khi cần. |
-| Filesystem từ xa | Thay đổi từ máy khác không bắt buộc được phát hiện. | Dùng cơ chế đồng bộ/rescan phù hợp filesystem hoặc dịch vụ. |
-| Native queue đầy | Provider có thể có giới hạn riêng; nếu implementation biết đã loại bỏ event thì hợp đồng yêu cầu báo `OVERFLOW`. | Luôn xử lý `OVERFLOW`; tăng JDK property không thay đổi giới hạn native. |
+| File modified multiple times | One or more `ENTRY_MODIFY` events; count may exceed 1. | Treat events as signals to re-read the file; coalesce changes where appropriate. |
+| Rename | May be observed as create/delete or represented differently depending on provider. | Reconcile directory state when accuracy is required. |
+| Very short-lived file | Polling providers may miss the file between two scans. | Use a producer protocol or durable event source if zero missed changes is required. |
+| Directory renamed/moved | Key cancellation is not guaranteed; `watchable()` may no longer point to a valid path. | Check `reset()`, verify paths, and re-register as needed. |
+| Remote filesystem | Changes from other machines are not required to be detected. | Use synchronization/rescan mechanisms suited to the filesystem or service. |
+| Native queue full | Provider may have its own limits; if the implementation knows it discarded events, the contract requires reporting `OVERFLOW`. | Always handle `OVERFLOW`; increasing the JDK property does not change native limits. |
 
-Không suy diễn hành vi giống nhau giữa Windows, Linux, macOS, filesystem ảo, ZIP filesystem hoặc provider do ứng dụng cài đặt. Hãy kiểm thử trên đúng JDK vendor, hệ điều hành, loại filesystem và tải thực tế.
+Do not extrapolate identical behavior across Windows, Linux, macOS, virtual filesystems, ZIP filesystems, or custom application providers. Test on the exact JDK vendor, operating system, filesystem type, and realistic workload.
 
-## 12. Khi nào tăng buffer, khi nào phải đổi kiến trúc?
+## 12. When to Increase the Buffer vs. When to Change Architecture
 
-Tăng `maxEventsPerPoll` có thể phù hợp khi:
+Increasing `maxEventsPerPoll` can be appropriate when:
 
-- Đã xác nhận ứng dụng dùng JDK WatchService implementation có hỗ trợ property.
-- Event đến theo burst ngắn nhưng consumer vẫn xử lý kịp sau burst.
-- `OVERFLOW` xảy ra do buffer JDK nhỏ hơn đỉnh tải tạm thời.
-- Có thể chấp nhận thêm bộ nhớ cho mỗi watchable object.
+- You have confirmed the application uses a JDK `WatchService` implementation supporting the property.
+- Events arrive in short bursts, yet the consumer catches up afterward.
+- `OVERFLOW` occurs because the JDK buffer is smaller than temporary peak load.
+- The additional memory per watchable object is acceptable.
 
-Tăng buffer không giải quyết được khi:
+Increasing the buffer does not solve the problem when:
 
-- Consumer chậm hơn producer trong thời gian dài.
-- Native provider/kernel đã mất event trước khi JDK nhận được.
-- Filesystem từ xa không cung cấp notification đáng tin cậy.
-- Ứng dụng cần một nhật ký event bền vững, không được mất thay đổi.
-- Tác vụ xử lý mỗi event làm watcher thread bị chặn lâu.
+- The consumer is persistently slower than the producer.
+- The native provider/kernel already lost events before the JDK received them.
+- A remote filesystem does not provide reliable notifications.
+- The application requires a durable event journal with zero lost changes.
+- Per-event processing blocks the watcher thread for too long.
 
-Trong các trường hợp này, cần tối ưu backpressure, coalescing, worker queue và reconciliation; hoặc dùng message queue/journal/database/change feed có khả năng lưu sự kiện bền vững thay vì dựa duy nhất vào `WatchService`.
+In those cases, optimize backpressure, coalescing, worker queues, and reconciliation; or use a durable message queue/journal/database/change feed instead of relying solely on `WatchService`.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Xem `maxEventsPerPoll` là JDK-specific property, không phải giới hạn chuẩn của mọi provider.
-- [ ] Nhớ default 512 pending events trên mỗi registered watchable object theo implementation note JDK 27.
-- [ ] Đặt property bằng `-D` khi khởi động JVM và chỉ dùng số nguyên dương.
-- [ ] Không nhầm giới hạn event với số `WatchKey` trong service queue.
-- [ ] Gọi `pollEvents()` để drain batch và chỉ `reset()` sau khi batch đã được xử lý/bàn giao an toàn.
-- [ ] Xử lý `OVERFLOW` bằng full rescan/reconciliation; không dựa vào context hoặc count để tái tạo event đã mất.
-- [ ] Không giả định event count là số lần ghi vật lý chính xác.
-- [ ] Giữ watcher thread nhẹ; dùng queue ứng dụng có giới hạn và cờ rescan khi queue đầy.
-- [ ] Dùng `take()` hoặc timed `poll()` thay cho busy loop.
-- [ ] Không giả định provider polling cadence, event order hoặc remote filesystem behavior.
-- [ ] Kiểm tra `reset()` và đăng ký lại khi key không còn hợp lệ.
-- [ ] Benchmark/tải thử trên đúng platform và filesystem sẽ triển khai.
+- [ ] Treat `maxEventsPerPoll` as a JDK-specific property, not a standard limit across all providers.
+- [ ] Remember the default of 512 pending events per registered watchable object per the JDK 27 implementation note.
+- [ ] Set the property with `-D` at JVM startup and use only positive integers.
+- [ ] Do not confuse the pending-event limit with the number of `WatchKey` instances in the service queue.
+- [ ] Call `pollEvents()` to drain the batch and call `reset()` only after the batch has been safely processed/handed off.
+- [ ] Handle `OVERFLOW` via full rescan/reconciliation; do not rely on context or count to reconstruct lost events.
+- [ ] Do not assume event count equals the exact number of physical writes.
+- [ ] Keep the watcher thread lightweight; use a bounded application queue and a rescan flag when the queue is full.
+- [ ] Use `take()` or timed `poll()` instead of a busy loop.
+- [ ] Do not assume provider polling cadence, event ordering, or remote filesystem behavior.
+- [ ] Check `reset()` and re-register when a key becomes invalid.
+- [ ] Benchmark/load-test on the exact target platform and filesystem.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API – `WatchService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchService.html): hợp đồng overflow, platform dependencies, implementation note 512 và `jdk.nio.file.WatchService.maxEventsPerPoll`.
-- [Java SE 27 API – `Watchable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Watchable.html): đăng ký watch và việc `OVERFLOW` được đăng ký tự động.
-- [Java SE 27 API – `WatchKey`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchKey.html): trạng thái signalled, `pollEvents()`, `reset()` và cách xử lý key.
-- [Java SE 27 API – `WatchEvent`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count` và `context`.
-- [Java SE 27 API – `StandardWatchEventKinds`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardWatchEventKinds.html): `OVERFLOW`, `ENTRY_CREATE`, `ENTRY_DELETE` và `ENTRY_MODIFY`.
-- [Java SE 27 – System Properties](https://docs.oracle.com/en/java/javase/27/docs/api/system-properties.html): property `jdk.nio.file.WatchService.maxEventsPerPoll` được tham chiếu bởi `WatchService`.
-- [Oracle JDK 23 Release Notes – JDK-8330077](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): giới thiệu system property để đặt giới hạn pending event trước khi phát `OVERFLOW`.
+- [Java SE 27 API – `WatchService`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchService.html): overflow contract, platform dependencies, 512 implementation note, and `jdk.nio.file.WatchService.maxEventsPerPoll`.
+- [Java SE 27 API – `Watchable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Watchable.html): watch registration and automatic registration of `OVERFLOW`.
+- [Java SE 27 API – `WatchKey`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchKey.html): signalled state, `pollEvents()`, `reset()`, and key handling.
+- [Java SE 27 API – `WatchEvent`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count`, and `context`.
+- [Java SE 27 API – `StandardWatchEventKinds`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardWatchEventKinds.html): `OVERFLOW`, `ENTRY_CREATE`, `ENTRY_DELETE`, and `ENTRY_MODIFY`.
+- [Java SE 27 – System Properties](https://docs.oracle.com/en/java/javase/27/docs/api/system-properties.html): the `jdk.nio.file.WatchService.maxEventsPerPoll` property referenced by `WatchService`.
+- [Oracle JDK 23 Release Notes – JDK-8330077](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): introduces the system property to configure the pending-event limit before emitting `OVERFLOW`.

@@ -1,56 +1,56 @@
-# Giới hạn suy luận kiểu từ các phép gán xuất hiện về sau
+# Limitations on Type Inference from Subsequent Assignments
 
-## 1. Quy tắc cốt lõi
+## 1. Core Rule
 
-Trong Java 10 trở lên, `var` cho phép bỏ tên kiểu ở **khai báo biến cục bộ có biểu thức khởi tạo**. Compiler suy luận kiểu tại thời điểm phân tích khai báo, **chỉ dựa trên kiểu của biểu thức khởi tạo và ngữ cảnh hợp lệ của chính khai báo đó**. Những phép gán, lời gọi phương thức hoặc nhánh điều kiện viết **sau khai báo** không được dùng để suy luận lại kiểu của biến.
+In Java 10 and above, `var` allows omitting the type name in **local variable declarations that have an initializer expression**. The compiler infers the type when analyzing the declaration, **solely based on the type of the initializer expression and the valid context of that declaration itself**. Assignments, method calls, or conditional branches written **after the declaration** are not used to re-infer the variable's type.
 
 ~~~java
-// Đoạn minh họa bên trong phương thức.
-var amount = 10;     // Kiểu tĩnh: int
-amount = 20;         // Hợp lệ: vẫn là int.
-// amount = "twenty"; // KHÔNG hợp lệ: String không chuyển thành int.
+// Illustrative snippet inside a method.
+var amount = 10;     // Static type: int
+amount = 20;         // Valid: still int.
+// amount = "twenty"; // INVALID: String does not convert to int.
 ~~~
 
-Với `var`, hai dòng đầu tương đương về kiểu tĩnh với:
+With `var`, the first two lines are equivalent in static type to:
 
 ~~~java
 int amount = 10;
 amount = 20;
 ~~~
 
-Điều này có ba hệ quả thực tiễn:
+This has three practical consequences:
 
-1. **Suy luận diễn ra một lần:** thay đổi giá trị không làm thay đổi kiểu biến. Java vẫn là ngôn ngữ có kiểu tĩnh.
-2. **Gán lại vẫn được phép:** nếu biến không `final`, phép gán mới hợp lệ khi biểu thức bên phải có thể chuyển đổi theo quy tắc gán của Java sang **kiểu đã được xác định**.
-3. **Không có suy luận từ tương lai:** compiler không xem toàn bộ phần còn lại của phương thức để chọn một kiểu chung theo các phép gán sẽ xuất hiện.
+1. **Inference happens once:** changing the value does not change the variable's type. Java remains a statically typed language.
+2. **Reassignment is still allowed:** if the variable is not `final`, a new assignment is valid when the right-hand expression can be converted under Java's assignment rules to **the already-determined type**.
+3. **No inference from the future:** the compiler does not inspect the rest of the method to pick a common type based on later assignments.
 
-Phân biệt rõ **kiểu biến** với **giá trị biến**: một biến `String` có thể lần lượt chứa `"Java"` rồi `"JDK"`; đó là hai giá trị khác nhau cùng kiểu, hoàn toàn không phải đổi kiểu.
+Clearly distinguish **variable type** from **variable value**: a `String` variable can hold `"Java"` and then `"JDK"`; those are two different values of the same type, not a type change at all.
 
-Quy tắc này được nêu trực tiếp trong [OpenJDK JEP 286](https://openjdk.org/jeps/286) và [FAQ về suy luận kiểu biến cục bộ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md). Nó vẫn áp dụng trong Java hiện đại; bài không dựa vào API đã bị loại bỏ hay cách dùng legacy.
+This rule is stated directly in [OpenJDK JEP 286](https://openjdk.org/jeps/286) and the [Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md). It still applies in modern Java; this lesson does not rely on removed APIs or legacy usage.
 
-## 2. Vì sao `var` bắt buộc phải có initializer?
+## 2. Why Must `var` Have an Initializer?
 
-Compiler không cho phép trì hoãn quyết định kiểu biến cho đến lần gán đầu tiên trong tương lai:
+The compiler does not allow deferring the variable type decision until the first future assignment:
 
 ~~~java
-// KHÔNG biên dịch: đoạn lỗi minh họa, không đặt vào ví dụ chạy.
+// DOES NOT compile: illustrative error snippet, do not place in runnable examples.
 var message;
 message = "Hello";
 ~~~
 
-Lý do: `var` chỉ có nghĩa khi compiler đã thấy biểu thức khởi tạo ngay trong khai báo. Không có initializer thì compiler không có nguồn thông tin hợp lệ để chọn kiểu cho biến.
+Reason: `var` is only meaningful when the compiler already sees an initializer expression right in the declaration. Without an initializer, the compiler has no valid source of information to choose a type for the variable.
 
-Cách viết đúng, nếu giá trị đã có:
+Proper way to write it if the value is already available:
 
 ~~~java
-var message = "Hello"; // Kiểu String.
-message = "Java";       // Hợp lệ, vẫn là String.
+var message = "Hello"; // Type String.
+message = "Java";       // Valid, still String.
 ~~~
 
-Cách viết đúng, nếu giá trị chỉ được tính trong nhánh điều kiện sau đó:
+Proper way to write it if the value is only computed in a subsequent conditional branch:
 
 ~~~java
-// Đoạn hợp lệ trong phương thức có sẵn biến boolean useShortName.
+// Valid snippet inside a method that already has boolean useShortName.
 String message;
 if (useShortName) {
     message = "JDK";
@@ -60,188 +60,188 @@ if (useShortName) {
 System.out.println(message);
 ~~~
 
-Ở đây `String message;` là **khai báo có kiểu tường minh**. Java vẫn kiểm tra *definite assignment*: trước khi đọc `message`, mọi đường đi đến lệnh đọc phải bảo đảm biến đã được gán một giá trị. Điều này khác hoàn toàn với việc compiler suy luận kiểu qua các nhánh.
+Here `String message;` is an **explicitly typed declaration**. Java still checks *definite assignment*: before reading `message`, every path reaching the read must guarantee the variable has been assigned a value. This is completely different from the compiler inferring a type across branches.
 
-Một biến `var` cũng không được khởi tạo bằng literal `null` không có kiểu:
+A `var` variable also cannot be initialized with an untyped `null` literal:
 
 ~~~java
-// KHÔNG hợp lệ: không thể suy luận kiểu từ null literal đứng riêng.
+// INVALID: cannot infer a type from a standalone null literal.
 var result = null;
 
-// HỢP LỆ: phải thể hiện kiểu ngay từ initializer.
+// VALID: must express the type right in the initializer.
 String result2 = null;
-var result3 = (String) null; // Kiểu String do cast cung cấp.
+var result3 = (String) null; // Type String provided by the cast.
 ~~~
 
-Trong code nghiệp vụ, `String result = null` thường dễ đọc hơn cast chỉ để dùng `var`; cần cân nhắc thiết kế trạng thái null rõ ràng.
+In business code, `String result = null` is usually easier to read than casting just to use `var`; consider designing null states explicitly.
 
-## 3. Những phép gán sau khai báo được kiểm tra theo kiểu đã suy luận
+## 3. Subsequent Assignments Are Checked Against the Inferred Type
 
-### 3.1. Biến kiểu nguyên thủy
+### 3.1. Primitive variables
 
 ~~~java
-// Minh họa hợp lệ và lỗi ở bên trong phương thức.
+// Illustrating valid and erroneous lines inside a method.
 var count = 1;     // int
-count = 2;         // Hợp lệ.
-count = (int) 3L;  // Hợp lệ: cast chuyển long thành int.
-// count = 3L;     // Không hợp lệ: long sang int là narrowing conversion.
-// count = 3.5;    // Không hợp lệ: double sang int.
+count = 2;         // Valid.
+count = (int) 3L;  // Valid: cast converts long to int.
+// count = 3L;     // Invalid: long to int is a narrowing conversion.
+// count = 3.5;    // Invalid: double to int.
 ~~~
 
-Phép cast có thể làm mất dữ liệu; ví dụ trên chỉ cho thấy quy tắc kiểu. Nó không làm `count` trở thành `long`. Nếu cần số thực, hãy chọn kiểu phù hợp **ngay ở initializer**:
+Casts can lose data; the example above only shows the type rule. It does not turn `count` into a `long`. If floating-point numbers are needed, pick an appropriate type **right in the initializer**:
 
 ~~~java
 var rate = 1.0;  // double
-rate = 2.5;      // Hợp lệ.
+rate = 2.5;      // Valid.
 ~~~
 
-Đừng nhầm `+=` với phép gán `=`: phép toán gán kết hợp có quy tắc chuyển kiểu riêng, có thể bao gồm chuyển hẹp. Muốn đánh giá kiểu của biến, hãy xem kiểu được suy luận ở khai báo; đừng suy đoán kiểu từ việc một biểu thức `+=` biên dịch được.
+Do not confuse `+=` with simple assignment `=`: compound assignment operators have their own type conversion rules, which can include narrowing conversions. To determine a variable's type, look at the type inferred at the declaration; do not guess the type from whether a `+=` expression compiles.
 
-### 3.2. Biến tham chiếu
+### 3.2. Reference variables
 
 ~~~java
 var title = "Java"; // String
-title = "JDK";      // Hợp lệ.
-// title = 17;      // Không hợp lệ: Integer/int không gán được cho String.
-title = null;       // Hợp lệ với biến tham chiếu String.
+title = "JDK";      // Valid.
+// title = 17;      // Invalid: Integer/int cannot be assigned to String.
+title = null;       // Valid for a String reference variable.
 ~~~
 
-`title = null` không làm mất thông tin kiểu. Sau phép gán, compiler vẫn coi `title` có kiểu tĩnh `String`; nếu gọi phương thức trên tham chiếu null khi chạy thì có thể ném `NullPointerException`.
+`title = null` does not erase type information. After the assignment, the compiler still treats `title` as having static type `String`; calling a method on a null reference at runtime can throw `NullPointerException`.
 
-Nếu chủ ý cho một biến nhận nhiều kiểu đối tượng, hãy công bố kiểu cha/giao diện thích hợp ngay từ đầu:
+If you intend for a variable to accept multiple object types, state the appropriate supertype/interface from the outset:
 
 ~~~java
 Number value = Integer.valueOf(1);
-value = Double.valueOf(2.5); // Hợp lệ: cả Integer và Double đều là Number.
+value = Double.valueOf(2.5); // Valid: both Integer and Double are Number.
 
 var value2 = (Number) Integer.valueOf(1);
-value2 = Double.valueOf(2.5); // Hợp lệ: initializer đã có kiểu Number.
+value2 = Double.valueOf(2.5); // Valid: the initializer already has type Number.
 ~~~
 
-Trái lại:
+By contrast:
 
 ~~~java
 var value = Integer.valueOf(1); // Integer
-// value = Double.valueOf(2.5); // Không hợp lệ.
+// value = Double.valueOf(2.5); // Invalid.
 ~~~
 
-Compiler không nâng kiểu `Integer` thành `Number` chỉ vì một phép gán xuất hiện sau đó. Nếu cần khả năng gán nhiều subtype, chọn kiểu chung phù hợp từ lúc khai báo.
+The compiler does not widen `Integer` to `Number` just because a later assignment appears. If assigning multiple subtypes is required, choose a suitable common type at declaration time.
 
-## 4. Polymorphism: cùng một interface, nhiều implementation
+## 4. Polymorphism: One Interface, Multiple Implementations
 
-Tình huống thực tế rất thường gặp khi làm việc với collections:
+A very common real-world scenario when working with collections:
 
 ~~~java
-// Đoạn minh họa trong phương thức, với java.util.ArrayList và LinkedList.
-var names = new ArrayList<String>();  // Kiểu tĩnh: ArrayList<String>.
+// Illustrative snippet in a method, with java.util.ArrayList and LinkedList.
+var names = new ArrayList<String>();  // Static type: ArrayList<String>.
 names.add("Java");
-// names = new LinkedList<String>(); // KHÔNG hợp lệ.
+// names = new LinkedList<String>(); // INVALID.
 ~~~
 
-`LinkedList<String>` và `ArrayList<String>` đều triển khai `List<String>`, nhưng `LinkedList` không là subtype của `ArrayList`. Compiler không suy luận ngược rằng biến `names` nên có kiểu `List<String>` để dung hòa hai phép gán.
+`LinkedList<String>` and `ArrayList<String>` both implement `List<String>`, yet `LinkedList` is not a subtype of `ArrayList`. The compiler does not infer backward that `names` ought to have type `List<String>` to reconcile the two assignments.
 
-Nếu **chủ đích là thay implementation**, khai báo kiểu giao diện:
+If **the intent is to swap implementations**, declare the interface type:
 
 ~~~java
-// HỢP LỆ khi import List, ArrayList, LinkedList.
+// VALID when importing List, ArrayList, LinkedList.
 List<String> names = new ArrayList<>();
 names = new LinkedList<>();
 names.add("Java");
 ~~~
 
-Hoặc dùng factory có **kiểu trả về đã được công bố là giao diện**:
+Or use a factory whose **published return type is the interface**:
 
 ~~~java
-// Phương thức thuộc một class; đây là đoạn minh họa.
+// Method belonging to a class; this is an illustrative snippet.
 static List<String> createNames() {
     return new ArrayList<>(List.of("Java"));
 }
 
-// Bên trong phương thức gọi:
-var names = createNames();            // Kiểu List<String>.
-names = new LinkedList<String>();     // Hợp lệ.
+// Inside the calling method:
+var names = createNames();            // Type List<String>.
+names = new LinkedList<String>();     // Valid.
 ~~~
 
-Lý do cách thứ hai hợp lệ là `createNames()` có kiểu trả về `List<String>`. Kiểu của `names` suy luận **từ chữ ký phương thức tại initializer**, không phải từ phép gán `new LinkedList<>()` ở dòng sau.
+The second approach is valid because `createNames()` has return type `List<String>`. The type of `names` is inferred **from the method signature at the initializer**, not from the `new LinkedList<>()` assignment on the next line.
 
-Điều này giúp phân biệt:
+This helps distinguish:
 
-| Khai báo ban đầu | Kiểu tĩnh của biến | Có thể gán `new LinkedList<String>()` sau đó? |
+| Initial declaration | Variable's static type | Can `new LinkedList<String>()` be assigned later? |
 | --- | --- | --- |
-| `var x = new ArrayList<String>();` | `ArrayList<String>` | Không |
-| `ArrayList<String> x = new ArrayList<>();` | `ArrayList<String>` | Không |
-| `List<String> x = new ArrayList<>();` | `List<String>` | Có |
-| `var x = createNames();` với phương thức trả `List<String>` | `List<String>` | Có |
-| `var x = List.of("Java");` | `List<String>` | Có, nếu biến không final |
+| `var x = new ArrayList<String>();` | `ArrayList<String>` | No |
+| `ArrayList<String> x = new ArrayList<>();` | `ArrayList<String>` | No |
+| `List<String> x = new ArrayList<>();` | `List<String>` | Yes |
+| `var x = createNames();` with method returning `List<String>` | `List<String>` | Yes |
+| `var x = List.of("Java");` | `List<String>` | Yes, if the variable is not final |
 
-**Lưu ý:** `List.of(...)` trả một danh sách *unmodifiable*; điều đó không làm biến tham chiếu trở thành `final`. Phép `x = new LinkedList<>()` có thể hợp lệ dù `x.add(...)` trên danh sách `List.of` ban đầu sẽ ném `UnsupportedOperationException`. Khả năng sửa đối tượng và khả năng gán lại biến là hai thuộc tính khác nhau.
+**Note:** `List.of(...)` returns an *unmodifiable* list; that does not make the reference variable `final`. `x = new LinkedList<>()` can still be valid even though calling `x.add(...)` on the initial `List.of` list would throw `UnsupportedOperationException`. Mutability of an object and reassignability of a variable are two separate properties.
 
-## 5. Generics: lời gọi `add` sau đó không quyết định kiểu phần tử
+## 5. Generics: Subsequent `add` Calls Do Not Decide the Element Type
 
-Suy luận `var` không đọc những lệnh thêm phần tử bên dưới để đoán người viết muốn dùng `String`, `Integer` hay một kiểu chung.
+`var` inference does not read element-adding statements below to guess whether the author wanted `String`, `Integer`, or a common type.
 
 ~~~java
-// HỢP LỆ; phần tử không bị ràng buộc là String.
-var items = new ArrayList<>(); // Kiểu: ArrayList<Object>.
+// VALID; elements are not constrained to String.
+var items = new ArrayList<>(); // Type: ArrayList<Object>.
 items.add("Java");
 items.add(10);
 ~~~
 
-Tại thời điểm khai báo, `new ArrayList<>()` không có kiểu đích tường minh cho tham số generic. Trong trường hợp này compiler suy luận `ArrayList<Object>`. Các lần gọi `items.add(...)` về sau **không chuyển** kiểu đó thành `ArrayList<String>` hay loại giao diện chung mới.
+At declaration time, `new ArrayList<>()` has no explicit target type for the generic parameter. In this case the compiler infers `ArrayList<Object>`. Subsequent `items.add(...)` calls **do not turn** that type into `ArrayList<String>` or a new common interface type.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 var items = new ArrayList<>();
 items.add("Java");
-Object first = items.get(0);  // Hợp lệ, kiểu trả về là Object.
-// String text = items.get(0); // Không biên dịch: Object không tự đổi thành String.
-// items.get(0).length();      // Không biên dịch: Object không có length().
+Object first = items.get(0);  // Valid, return type is Object.
+// String text = items.get(0); // Does not compile: Object does not convert to String.
+// items.get(0).length();      // Does not compile: Object has no length().
 ~~~
 
-Một điểm dễ nhầm: `ArrayList<Object>` **không** phải raw type. Đây là kiểu generic với tham số kiểu cụ thể `Object`, vẫn được compiler kiểm tra. Nó khác với khai báo cũ `ArrayList items = new ArrayList();` không khai báo tham số generic.
+A common point of confusion: `ArrayList<Object>` is **not** a raw type. It is a parameterized generic type with concrete type argument `Object`, still checked by the compiler. It differs from the old declaration `ArrayList items = new ArrayList();` which declares no generic parameter.
 
-### Muốn ràng buộc là `String` thì cung cấp thông tin từ initializer
+### To constrain to `String`, provide the information in the initializer
 
 ~~~java
 var items = new ArrayList<String>(); // ArrayList<String>
 items.add("Java");
-// items.add(10);                    // Không biên dịch.
+// items.add(10);                    // Does not compile.
 
-List<String> names = new ArrayList<>(); // Kiểu biến List<String>.
+List<String> names = new ArrayList<>(); // Variable type List<String>.
 names.add("Java");
-// names.add(10);                      // Không biên dịch.
+// names.add(10);                      // Does not compile.
 ~~~
 
-Hoặc sử dụng biểu thức khởi tạo đã có thông tin generic:
+Or use an initializer expression that already carries generic information:
 
 ~~~java
 var items = new ArrayList<>(List.of("Java", "Kotlin"));
-// Kiểu của items: ArrayList<String>.
-items.add("JDK"); // Hợp lệ.
+// Type of items: ArrayList<String>.
+items.add("JDK"); // Valid.
 ~~~
 
-Lưu ý `new ArrayList<>(List.of(...))` được suy luận nhờ kiểu của đối số **ngay trong biểu thức khởi tạo**. Đây là suy luận hợp lệ tại chỗ, không phải dựa vào các phép gán/add về sau.
+Note that `new ArrayList<>(List.of(...))` is inferred thanks to the argument's type **right inside the initializer expression**. This is valid local inference on the spot, not based on later assignments/adds.
 
-### Hai ví dụ đặc biệt dễ lẫn
+### Two particularly confusing examples
 
 ~~~java
-var empty = List.of(); // List<Object> trong trường hợp này.
-empty = List.of("A");  // Có thể biên dịch: vế phải được kiểm tra theo kiểu đích List<Object>.
+var empty = List.of(); // List<Object> in this case.
+empty = List.of("A");  // May compile: RHS is checked against target type List<Object>.
 Object value = empty.get(0);
-// String s = empty.get(0); // Không biên dịch: kiểu phần tử của empty vẫn là Object.
+// String s = empty.get(0); // Does not compile: element type of empty is still Object.
 ~~~
 
-Dòng gán `empty = List.of("A")` không chứng tỏ `empty` được đổi thành `List<String>`. Java có thể dùng **kiểu đích đã xác định** `List<Object>` để phân giải lời gọi generic `List.of(...)` ở vế phải, nhưng việc đó chỉ ảnh hưởng phép gán ấy, không thay đổi kiểu của `empty`.
+The assignment `empty = List.of("A")` does not prove `empty` changed into `List<String>`. Java can use the **already-determined target type** `List<Object>` to resolve the generic call `List.of(...)` on the right-hand side, yet that only affects that assignment and does not change the type of `empty`.
 
-Với lời gọi factory generic khác, loại diễn giải cụ thể có thể thay đổi theo chữ ký và ngữ cảnh; nguyên tắc vững chắc là: **kiểu biến đã suy luận không bị viết lại bởi các phép gán về sau**.
+With other generic factory calls, the specific interpretation may vary by signature and context; the firm principle is: **an already-inferred variable type is never rewritten by later assignments**.
 
-## 6. Điều kiện và nhánh code: xác định kiểu ngay ở điểm khai báo
+## 6. Conditionals and Code Branches: Determine the Type Right at the Declaration
 
-Giả sử một chương trình chọn cấu trúc dữ liệu theo cấu hình:
+Suppose a program selects a data structure based on configuration:
 
 ~~~java
-// KHÔNG hợp lệ: không được khai báo var rồi gán trong từng nhánh.
+// INVALID: cannot declare var and then assign in each branch.
 var cache;
 if (useLinkedList) {
     cache = new LinkedList<String>();
@@ -250,10 +250,10 @@ if (useLinkedList) {
 }
 ~~~
 
-Cách sửa rõ ràng là:
+The clear fix is:
 
 ~~~java
-// HỢP LỆ trong một phương thức đã có boolean useLinkedList.
+// VALID inside a method that already has boolean useLinkedList.
 List<String> cache;
 if (useLinkedList) {
     cache = new LinkedList<>();
@@ -263,7 +263,7 @@ if (useLinkedList) {
 cache.add("Java");
 ~~~
 
-Hoặc chọn giá trị bằng biểu thức điều kiện, với **kiểu đích tường minh**:
+Or choose the value using a conditional expression with an **explicit target type**:
 
 ~~~java
 List<String> cache = useLinkedList
@@ -272,68 +272,68 @@ List<String> cache = useLinkedList
 cache.add("Java");
 ~~~
 
-Trong trường hợp thứ hai, cả hai nhánh được kiểm tra trong ngữ cảnh `List<String>`. Nếu thay `List<String>` bằng `var`, compiler phải xác định kiểu cho cả biểu thức điều kiện; kết quả có thể là kiểu chung phức tạp do các quy tắc ngôn ngữ, không có cam kết rằng đó là đúng giao diện bạn dự định dùng.
+In the second case, both branches are checked in the `List<String>` context. If `List<String>` were replaced with `var`, the compiler would have to determine a type for the entire conditional expression; the result could be a complex common type per language rules, with no guarantee it matches the interface you intended to use.
 
-Với `switch` expression hiện đại, bạn cũng có thể chọn kiểu đích rõ ràng:
+With modern `switch` expressions, you can also pick an explicit target type:
 
 ~~~java
-// Minh họa trong method với boolean preferLinkedList.
+// Illustrative in a method with boolean preferLinkedList.
 List<String> cache = switch (preferLinkedList ? "linked" : "array") {
     case "linked" -> new LinkedList<>();
     default -> new ArrayList<>();
 };
 ~~~
 
-Tất cả nhánh của biểu thức `switch` được kiểm tra theo quy tắc type compatibility/target typing thích hợp. Điều cần nhớ vẫn là: compiler suy luận **từ biểu thức khởi tạo và ngữ cảnh ngay tại đó**, không từ các câu lệnh sửa giá trị về sau.
+All branches of the `switch` expression are checked under appropriate type compatibility/target typing rules. What remains to remember is: the compiler infers **from the initializer expression and the immediate context right there**, not from value-modifying statements afterward.
 
-## 7. Không nhầm suy luận từ initializer với suy luận trong lời gọi phương thức
+## 7. Do Not Confuse Inference from an Initializer with Inference in a Method Call
 
-Java có nhiều cơ chế suy luận kiểu. Suy luận tham số generic của một lời gọi phương thức có thể dựa vào kiểu của các đối số và, khi biểu thức là *poly expression*, cả **ngữ cảnh kiểu đích** ở nơi gọi. Nhưng đây không phải cơ chế quay lại cập nhật kiểu đã cố định của một biến `var`.
+Java has multiple type inference mechanisms. Inferring generic type arguments of a method call can rely on argument types and, when the expression is a *poly expression*, also on the **target type context** at the call site. However, this is not a mechanism that goes back to update the fixed type of a `var` variable.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Khai báo phương thức bên trong class.
+// Method declaration inside a class.
 static <T> List<T> singleton(T value) {
     return List.of(value);
 }
 
-// Trong phương thức gọi:
+// Inside the calling method:
 var words = singleton("Java"); // List<String>.
-words = List.of("JDK");         // Hợp lệ, vẫn là List<String>.
+words = List.of("JDK");         // Valid, still List<String>.
 ~~~
 
-Kiểu `List<String>` được xác định từ **lời gọi `singleton("Java")` tại initializer**. `words = List.of("JDK")` sau đó chỉ được kiểm tra khả năng gán vào `List<String>`.
+The type `List<String>` is determined from **the call `singleton("Java")` at the initializer**. `words = List.of("JDK")` afterward is merely checked for assignability to `List<String>`.
 
-Nếu muốn sử dụng lại biến cho danh sách số nguyên:
+If you wanted to reuse the variable for a list of integers:
 
 ~~~java
 var words = singleton("Java"); // List<String>.
-// words = singleton(42);      // Không hợp lệ: kết quả không là List<String>.
+// words = singleton(42);      // Invalid: result is not List<String>.
 ~~~
 
-`var` không biến một danh sách `List<String>` thành một “biến danh sách tổng quát” mỗi lần gán.
+`var` does not turn a `List<String>` into a "general-purpose list variable" on every assignment.
 
-### Lambda và method reference không tự cung cấp kiểu đích cho `var`
+### Lambdas and method references do not supply a target type for `var` on their own
 
-Một lambda hoặc tham chiếu phương thức đứng riêng cần một functional interface đích:
+A standalone lambda or method reference needs a target functional interface:
 
 ~~~java
-// KHÔNG hợp lệ: lambda thiếu functional interface đích.
+// INVALID: lambda lacks a functional interface target.
 var predicate = text -> text.isBlank();
 
-// HỢP LỆ: kiểu đích được khai báo tường minh.
+// VALID: target type is explicitly declared.
 java.util.function.Predicate<String> predicate =
         text -> text.isBlank();
 ~~~
 
-Bạn không thể khắc phục khai báo `var predicate = ...` ở trên bằng cách dự định gán một `Predicate` khác vào `predicate` ở dòng sau. Kiểu đích cần có **ngay tại biểu thức khởi tạo**. Từ Java 11, `var` có thể xuất hiện trong tham số lambda dưới dạng `(var text) -> ...` nếu đã có functional interface đích; điều đó không thay đổi nguyên tắc này.
+You cannot rescue the `var predicate = ...` declaration above by intending to assign another `Predicate` to `predicate` on a later line. The target type is needed **right at the initializer expression**. Since Java 11, `var` may appear in lambda parameters as `(var text) -> ...` once a target functional interface exists; that does not change this principle.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Chương trình sau minh họa các phép gán hợp lệ, sự giới hạn kiểu cụ thể của `var`, generic diamond và cách chọn kiểu giao diện khi dự kiến thay implementation.
+The following program illustrates valid assignments, concrete type restrictions of `var`, generic diamond, and choosing an interface type when swapping implementations is anticipated.
 
-Lưu đúng tên file **`LaterAssignmentInferenceDemo.java`**:
+Save with the exact filename **`LaterAssignmentInferenceDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -396,14 +396,14 @@ public class LaterAssignmentInferenceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn có hỗ trợ `--release 17`:
+Compile and run on JDK 17 or newer supporting `--release 17`:
 
 ~~~bash
 javac --release 17 LaterAssignmentInferenceDemo.java
 java LaterAssignmentInferenceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 number=20
@@ -418,57 +418,57 @@ chosen=[JDK]
 branchNames=[L]
 ~~~
 
-### Vì sao chương trình cho kết quả đó?
+### Why does the program produce that output?
 
-- `number` được suy luận `int` từ `10`; gán `20` hợp lệ. `message` được suy luận `String` từ `"A"`; gán `"B"` hợp lệ.
-- `concrete` được suy luận `ArrayList<String>` từ constructor. Chương trình chỉ thay đổi **nội dung** bằng `add("Java")`; không có gán sang implementation khác.
-- `flexible` được khai báo `List<String>`; gán sang `LinkedList<>(List.of("Kotlin"))` hợp lệ, nên chỉ in danh sách mới `[Kotlin]`.
-- `fromMethod` được suy luận `List<String>` từ **kiểu trả về đã công bố** của `initialNames()`. Vì vậy, một `LinkedList<String>` khác được gán vào biến này hợp lệ.
-- `broad` được suy luận `ArrayList<Object>`, có thể thêm `"A"` và `Integer` được boxing từ `7`. `broad.get(0)` có kiểu **Object ở compile time**, dù giá trị runtime đầu tiên thực tế là một chuỗi; `println` hiển thị `A`.
-- `typed` được suy luận `ArrayList<String>` do tham số generic tường minh; `typed.get(0)` có thể gán vào `String typedFirst` mà không cần cast.
-- `chosen` có kiểu `List<String>` từ biểu thức điều kiện có hai nhánh trả `List<String>`. Gán tiếp `List.of("JDK")` hợp lệ vì cùng kiểu.
-- `branchNames` được khai báo `List<String>`. Hai nhánh gán những implementation phù hợp và biến đã được gán trước khi gọi `println`. Vì `useLinkedList` là `true`, kết quả cuối là `[L]`.
+- `number` is inferred as `int` from `10`; assigning `20` is valid. `message` is inferred as `String` from `"A"`; assigning `"B"` is valid.
+- `concrete` is inferred as `ArrayList<String>` from the constructor. The program only mutates its **contents** via `add("Java")`; there is no assignment to a different implementation.
+- `flexible` is declared `List<String>`; assigning `LinkedList<>(List.of("Kotlin"))` is valid, so only the new list `[Kotlin]` is printed.
+- `fromMethod` is inferred as `List<String>` from the **published return type** of `initialNames()`. Thus assigning a `LinkedList<String>` to it is valid.
+- `broad` is inferred as `ArrayList<Object>`, allowing `"A"` and an `Integer` boxed from `7` to be added. `broad.get(0)` has **compile-time type `Object`**, even though the first runtime value is actually a string; `println` displays `A`.
+- `typed` is inferred as `ArrayList<String>` due to the explicit generic argument; `typed.get(0)` can be assigned to `String typedFirst` without a cast.
+- `chosen` has type `List<String>` from a conditional expression whose two branches return `List<String>`. Assigning `List.of("JDK")` afterward is valid because it has the same type.
+- `branchNames` is declared `List<String>`. Both branches assign compatible implementations and the variable is definitely assigned before calling `println`. Since `useLinkedList` is `true`, the final result is `[L]`.
 
-### Thử lỗi biên dịch có chủ đích
+### Trying intentional compile errors
 
-Bốn đoạn tiếp theo **chỉ để đọc và thử riêng**, không chèn vào file đang chạy nếu muốn giữ output ở trên:
+The next four snippets **are only for reading and testing separately**—do not insert them into the runnable file if you want to keep the output above:
 
 ~~~java
-// Lỗi 1: không thể khai báo var thiếu initializer.
+// Error 1: cannot declare var without an initializer.
 var later;
 later = 10;
 
-// Lỗi 2: kiểu đã là int, phép gán String không hợp lệ.
+// Error 2: type is already int; assigning String is invalid.
 var size = 1;
 size = "large";
 
-// Lỗi 3: kiểu đã là ArrayList<String>, không gán được LinkedList<String>.
+// Error 3: type is already ArrayList<String>; cannot assign LinkedList<String>.
 var data = new ArrayList<String>();
 data = new LinkedList<String>();
 
-// Lỗi 4: get() trả Object khi var suy luận ArrayList<Object>.
+// Error 4: get() returns Object when var infers ArrayList<Object>.
 var objects = new ArrayList<>();
 objects.add("Java");
 String text = objects.get(0);
 ~~~
 
-Thông báo lỗi cụ thể có thể khác theo phiên bản compiler, nhưng bản chất là thiếu initializer hoặc vi phạm quy tắc gán đối với kiểu tĩnh đã xác định. Một phép gán xuất hiện về sau không khiến compiler chọn lại kiểu biến ban đầu.
+Exact error messages may differ across compiler versions, but the root cause is a missing initializer or violating assignment rules for the already-determined static type. A subsequent assignment does not cause the compiler to re-pick the initial variable type.
 
-## 9. Biến đổi trạng thái object không đồng nghĩa đổi kiểu biến
+## 9. Mutating Object State Does Not Mean Changing the Variable's Type
 
-Đây là phân biệt quan trọng khi học các API collection và mutable object:
+This is an important distinction when learning collection APIs and mutable objects:
 
 ~~~java
-// Đoạn hợp lệ trong phương thức.
+// Valid snippet inside a method.
 var builder = new StringBuilder();
 builder.append("Java");
 builder.append(" 10");
 String text = builder.toString(); // "Java 10"
 ~~~
 
-`builder` luôn có kiểu tĩnh `StringBuilder`. `append(...)` thay đổi **trạng thái của object** mà biến đang tham chiếu; compiler không suy luận lại kiểu biến khi nội dung thay đổi.
+`builder` always has static type `StringBuilder`. `append(...)` modifies **the state of the object** the variable refers to; the compiler does not re-infer the variable's type when contents change.
 
-Tương tự:
+Similarly:
 
 ~~~java
 var values = new ArrayList<String>();
@@ -478,7 +478,7 @@ values.remove("A");
 System.out.println(values); // [B]
 ~~~
 
-Mọi lệnh `add`, `remove` đều là thao tác trên đối tượng. Kiểu `ArrayList<String>` không đổi. Cả khi một phép gán hợp lệ thay thế object:
+All `add` and `remove` calls are operations on the object. The type `ArrayList<String>` does not change. Even when a valid assignment replaces the object:
 
 ~~~java
 var values = new ArrayList<String>();
@@ -486,99 +486,99 @@ values = new ArrayList<>(List.of("C"));
 System.out.println(values); // [C]
 ~~~
 
-Kiểu biến vẫn là `ArrayList<String>`; chỉ đối tượng tham chiếu thay đổi.
+The variable's type remains `ArrayList<String>`; only the referenced object changes.
 
-Với `final var`, Java cấm **gán lại biến**, nhưng vẫn cho thao tác thay đổi trạng thái nếu đối tượng hỗ trợ:
+With `final var`, Java forbids **reassigning the variable**, yet still allows state-mutating operations if the object supports them:
 
 ~~~java
 final var values = new ArrayList<String>();
-values.add("A"); // Hợp lệ.
-// values = new ArrayList<String>(); // Không hợp lệ: biến final.
+values.add("A"); // Valid.
+// values = new ArrayList<String>(); // Invalid: final variable.
 ~~~
 
-`final` và tính bất biến của collection là hai khái niệm khác nhau. Danh sách từ `List.of(...)` không thể sửa nội dung theo hợp đồng, dù biến nhận nó có thể được khai báo không `final`.
+`final` and collection immutability are two different concepts. A list from `List.of(...)` cannot have its contents modified by contract, even though a variable holding it may be declared non-`final`.
 
-## 10. Một ngoại lệ dễ hiểu nhầm: kiểm tra kiểu theo luồng không đổi kiểu `var`
+## 10. A Commonly Misunderstood Exception: Flow-Sensitive Type Checks Do Not Change `var` Type
 
-Java 17 hỗ trợ *pattern matching for instanceof* như sau:
+Java 17 supports *pattern matching for instanceof* as follows:
 
 ~~~java
-// Đoạn hợp lệ bên trong phương thức, Java 17+.
-var item = (Object) "Java"; // Kiểu tĩnh của item: Object.
+// Valid snippet inside a method, Java 17+.
+var item = (Object) "Java"; // Static type of item: Object.
 if (item instanceof String text) {
     System.out.println(text.length()); // 4
 }
-// item.length(); // Không hợp lệ: item vẫn là Object.
+// item.length(); // Invalid: item is still Object.
 ~~~
 
-Bên trong nhánh `if`, compiler biết biến pattern `text` có kiểu `String` nên cho gọi `length()`. Điều đó **không thay đổi kiểu tĩnh của `item`**. Tương tự, compiler không dùng những phép gán ở các nhánh sau để biến `item` thành kiểu `String` mới.
+Inside the `if` branch, the compiler knows pattern variable `text` has type `String` and allows calling `length()`. That **does not change the static type of `item`**. Likewise, the compiler does not use assignments in later branches to turn `item` into a new `String` type.
 
-Điểm này cũng giúp phân biệt `var` với việc phân tích luồng điều khiển: compiler có thể kiểm tra biến đã được gán, thu hẹp cách dùng theo một pattern ở phạm vi nhất định hoặc xác định branch reachability; nhưng suy luận kiểu biến cục bộ `var` đã kết thúc tại khai báo.
+This point also distinguishes `var` from control-flow analysis: the compiler can verify definite assignment, narrow usage via a pattern in a given scope, or determine branch reachability; however, local-variable type inference for `var` finished at the declaration.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Fix Them
 
-| Hiện tượng | Vì sao xảy ra? | Cách khắc phục |
+| Symptom | Why does it happen? | Fix |
 | --- | --- | --- |
-| `var x; x = 1;` không biên dịch | Không có initializer ở khai báo `var`. | Viết `var x = 1;` hoặc `int x; x = 1;` nếu cần gán về sau. |
-| `var x = 1; x = "one";` không biên dịch | Kiểu của `x` là `int`, không suy luận lại. | Chọn kiểu đúng với mục đích hoặc tách biến theo vai trò; không phụ thuộc vào đổi kiểu động. |
-| `var names = new ArrayList<String>(); names = new LinkedList<String>();` không biên dịch | `names` đã có kiểu tĩnh `ArrayList<String>`. | Viết `List<String> names = new ArrayList<>();` từ đầu. |
-| `var items = new ArrayList<>();` rồi `items.add("A")` vẫn cho `get(0)` kiểu `Object` | Diamond suy luận `Object` khi chưa có thông tin generic ở initializer; `add` không thay đổi kiểu phần tử. | Viết `var items = new ArrayList<String>();` hoặc `List<String> items = new ArrayList<>();`. |
-| `var x = null;` không biên dịch | Null literal không cung cấp kiểu để suy luận. | Khai báo kiểu tường minh phù hợp hoặc dùng initializer có kiểu. |
-| Tưởng `var result = factory();` có kiểu của implementation runtime | Compiler dựa vào kiểu trả về **công bố của `factory`**, không đi vào runtime. | Xem chữ ký `factory()`. |
-| Thấy gán `List.of("A")` vào một biến `List<Object>` nên nghĩ biến biến thành `List<String>` | Ngữ cảnh phép gán có thể điều khiển generic inference của RHS; kiểu LHS vẫn là `List<Object>`. | Kiểm tra kiểu biến ban đầu và kiểu của `get(...)`. |
-| Tưởng một lệnh `add`, `append` hoặc `remove` làm đổi kiểu biến | Đây là các lời gọi thay đổi trạng thái object. | Phân biệt thay object, sửa trạng thái object và đổi kiểu; Java không đổi kiểu biến. |
-| Tưởng `instanceof String s` nâng kiểu của biến `Object` thành `String` | Pattern giới thiệu biến mới `s` có kiểu `String` trong phạm vi hợp lệ. | Dùng biến pattern `s`; biến gốc vẫn có kiểu đã khai báo. |
+| `var x; x = 1;` does not compile | Missing initializer in `var` declaration. | Write `var x = 1;` or `int x; x = 1;` if later assignment is needed. |
+| `var x = 1; x = "one";` does not compile | Type of `x` is `int`, never re-inferred. | Choose the right type for the purpose or split variables by role; do not rely on dynamic type switching. |
+| `var names = new ArrayList<String>(); names = new LinkedList<String>();` does not compile | `names` already has static type `ArrayList<String>`. | Write `List<String> names = new ArrayList<>();` from the start. |
+| `var items = new ArrayList<>();` then `items.add("A")` still gives `get(0)` type `Object` | Diamond infers `Object` when generic info is absent in the initializer; `add` does not change element type. | Write `var items = new ArrayList<String>();` or `List<String> items = new ArrayList<>();`. |
+| `var x = null;` does not compile | A null literal provides no type to infer. | Declare an explicit type or use a typed initializer. |
+| Thinking `var result = factory();` has the type of the runtime implementation | Compiler relies on the **published return type of `factory`**, without entering runtime. | Check the signature of `factory()`. |
+| Seeing `List.of("A")` assigned to a `List<Object>` variable and thinking the variable turned into `List<String>` | Assignment context can drive RHS generic inference; the LHS type remains `List<Object>`. | Check the variable's initial type and the type of `get(...)`. |
+| Thinking `add`, `append`, or `remove` changes the variable's type | Those are calls mutating object state. | Distinguish replacing an object, mutating object state, and changing types; Java does not change variable types. |
+| Thinking `instanceof String s` promotes an `Object` variable to `String` | The pattern introduces a new variable `s` of type `String` in the valid scope. | Use pattern variable `s`; the original variable retains its declared type. |
 
-Những lỗi này đều được phát hiện hoặc lý giải bằng các quy tắc kiểu hiện hành. Không nên tìm các cờ compiler hay API nội bộ để “cho phép `var` tự đổi kiểu”: đó là hành vi không thuộc ngôn ngữ Java.
+These errors are all detected or explained by current type rules. Do not search for compiler flags or internal APIs to "let `var` switch types automatically": that behavior is not part of the Java language.
 
-## 12. Checklist thiết kế code thực tế
+## 12. Practical Code Design Checklist
 
-1. **Xác định mục đích biến trước khai báo.** Biến sẽ chỉ giữ các giá trị cùng kiểu cụ thể hay cần nhiều implementation của một interface? Nếu cần nhiều subtype, công bố interface/kiểu cha phù hợp ngay từ đầu.
-2. **Nhìn vào initializer.** Với `var`, kiểm tra kiểu của RHS, chữ ký phương thức trả về và tham số generic có đủ rõ hay không.
-3. **Đặc biệt rà diamond.** `var list = new ArrayList<>()` dễ thành `ArrayList<Object>`. Dùng `new ArrayList<String>()`, cung cấp đối số có kiểu, hoặc ghi `List<String>` bên trái.
-4. **Phân biệt gán với sửa nội dung.** `list = otherList` thay tham chiếu; `list.add(item)` sửa object; không thao tác nào tạo cơ chế suy luận lại kiểu của biến.
-5. **Khi cần giá trị từ nhiều nhánh**, dùng một khai báo có kiểu tường minh và bảo đảm definite assignment, hoặc dùng biểu thức điều kiện/switch với kiểu đích phù hợp.
-6. **Giữ API dễ hiểu.** `var` là cú pháp cho biến cục bộ có initializer, không được dùng làm kiểu field, tham số hay kiểu trả về phương thức. Đừng giấu abstraction chỉ để giảm số ký tự trong code.
-7. **Biên dịch bằng target phù hợp**, ví dụ `javac --release 17` khi dự án phải chạy trên Java 17, và kiểm thử ứng dụng với runtime thực tế. Đừng dùng thông điệp gợi ý của IDE thay cho quy tắc ngôn ngữ.
+1. **Determine the variable's purpose before declaring it.** Will it hold only values of one concrete type, or does it need multiple implementations of an interface? If multiple subtypes are needed, state the appropriate interface/supertype from the start.
+2. **Look at the initializer.** With `var`, check whether the RHS type, method return signature, and generic arguments are sufficiently clear.
+3. **Inspect diamond carefully.** `var list = new ArrayList<>()` easily becomes `ArrayList<Object>`. Use `new ArrayList<String>()`, supply a typed argument, or write `List<String>` on the left.
+4. **Distinguish assignment from content mutation.** `list = otherList` swaps references; `list.add(item)` mutates the object; neither triggers re-inference of the variable's type.
+5. **When a value comes from multiple branches**, use an explicitly typed declaration and ensure definite assignment, or use a conditional/switch expression with an appropriate target type.
+6. **Keep APIs clear.** `var` is syntax for local variables with initializers, never for field types, parameters, or method return types. Do not obscure abstractions merely to reduce character count.
+7. **Compile with the proper target**, e.g. `javac --release 17` when a project must run on Java 17, and test the application on the actual runtime. Do not treat IDE hint messages as substitutes for language rules.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** `var count = 0; count = 1L;` có hợp lệ không?
+**Question 1.** Is `var count = 0; count = 1L;` valid?
 
-Không. `count` có kiểu `int` từ `0`; gán biến `long` vào `int` bằng phép gán thường là không hợp lệ nếu không có chuyển kiểu thích hợp. Compiler không suy luận lại thành `long`.
+No. `count` has type `int` from `0`; assigning a `long` to an `int` with a plain assignment is invalid without an appropriate conversion. The compiler does not re-infer `long`.
 
-**Câu 2.** `var name = "Java"; name = "Kotlin";` có hợp lệ không?
+**Question 2.** Is `var name = "Java"; name = "Kotlin";` valid?
 
-Có. Hai giá trị cùng kiểu `String`; biến được phép gán lại vì không `final`.
+Yes. Both values have type `String`; reassignment is allowed because the variable is not `final`.
 
-**Câu 3.** `var names = new ArrayList<String>(); names = new LinkedList<String>();` có hợp lệ không?
+**Question 3.** Is `var names = new ArrayList<String>(); names = new LinkedList<String>();` valid?
 
-Không. `names` là `ArrayList<String>`. Muốn dùng cả hai implementation, hãy khai báo `List<String> names` lúc đầu.
+No. `names` is `ArrayList<String>`. To use both implementations, declare `List<String> names` at the start.
 
-**Câu 4.** `var names = new ArrayList<>(); names.add("Java");` có khiến `names` trở thành `ArrayList<String>` không?
+**Question 4.** Does `var names = new ArrayList<>(); names.add("Java");` make `names` become `ArrayList<String>`?
 
-Không. Khi không có thông tin kiểu khác, `new ArrayList<>()` suy luận `ArrayList<Object>`. Phép `add` không định nghĩa lại generic parameter.
+No. Without other type info, `new ArrayList<>()` infers `ArrayList<Object>`. Calling `add` does not redefine the generic parameter.
 
-**Câu 5.** `var names = createNames();` với `createNames()` khai báo trả `List<String>` có kiểu nào?
+**Question 5.** What type does `var names = createNames();` have when `createNames()` is declared to return `List<String>`?
 
-`List<String>`, bất kể implementation runtime do `createNames()` trả về là `ArrayList` hay `LinkedList`.
+`List<String>`, regardless of whether the runtime implementation returned by `createNames()` is `ArrayList` or `LinkedList`.
 
-**Câu 6.** `List<String> names; if (flag) names = new ArrayList<>(); else names = new LinkedList<>();` có được không?
+**Question 6.** Does `List<String> names; if (flag) names = new ArrayList<>(); else names = new LinkedList<>();` work?
 
-Có, nếu mọi đường đi đều gán trước khi dùng. Đây là khai báo kiểu **tường minh**, kết hợp kiểm tra definite assignment; không phải `var` suy luận từ các phép gán sau.
+Yes, provided every path assigns it before use. This is an **explicitly** typed declaration combined with definite assignment checking; it is not `var` inferring from later assignments.
 
-**Câu 7.** `final var names = new ArrayList<String>(); names.add("Java");` có hợp lệ không?
+**Question 7.** Is `final var names = new ArrayList<String>(); names.add("Java");` valid?
 
-Có. `final` cấm gán lại tham chiếu `names` nhưng không cấm gọi `add` trên đối tượng `ArrayList` có thể sửa.
+Yes. `final` forbids reassigning the `names` reference, but does not forbid calling `add` on the mutable `ArrayList` object.
 
-## 13. Nguồn chuẩn còn áp dụng
+## 13. Still-Applicable Authoritative Sources
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): định nghĩa suy luận kiểu biến cục bộ từ biểu thức khởi tạo và phạm vi `var` từ Java 10.
-- [OpenJDK FAQ — Local Variable Type Inference, Q6](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md#q6-why-is-an-initializer-required-on-the-left-hand-side-of-a-var-declaration): giải thích vì sao `var` cần initializer và không sử dụng các phép gán ở những dòng sau.
-- [OpenJDK FAQ bản JEP gốc — “How do we infer the type of a variable that has multiple assignments?”](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): nêu trực tiếp rằng kiểu được suy luận *solely* từ initializer.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): cú pháp `var` và các giới hạn trên JDK 17.
-- [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md): cách cân nhắc độ rõ ràng, đặc biệt khi initializer bộc lộ kiểu cụ thể hoặc thông tin generic còn thiếu.
-- [Java SE 17 — Java Language Specification, `14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4): quy tắc ngôn ngữ đối với khai báo biến cục bộ.
-- [Java SE 17 — Java Language Specification, `5.2 Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): kiểm tra kiểu trong các phép gán sau khai báo.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): defines local-variable type inference from initializer expressions and the scope of `var` since Java 10.
+- [OpenJDK FAQ — Local Variable Type Inference, Q6](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md#q6-why-is-an-initializer-required-on-the-left-hand-side-of-a-var-declaration): explains why `var` requires an initializer and does not use assignments on later lines.
+- [Original JEP OpenJDK FAQ — "How do we infer the type of a variable that has multiple assignments?"](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): states directly that the type is inferred *solely* from the initializer.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): `var` syntax and limitations on JDK 17.
+- [OpenJDK — Local Variable Type Inference Style Guidelines](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-style-guide.md): how to weigh clarity, especially when initializers reveal concrete types or lack generic info.
+- [Java SE 17 — Java Language Specification, `14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4): language rules for local variable declarations.
+- [Java SE 17 — Java Language Specification, `5.2 Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se17/html/jls-5.html#jls-5.2): type checking in assignments after declaration.
 
-**Ghi nhớ:** `var` chỉ điền kiểu cho biến **ngay lúc khai báo** bằng thông tin từ initializer. Compiler không quay lại thay đổi kiểu đó khi thấy `=`, `add(...)`, vòng lặp hay nhánh điều kiện ở phía sau. Muốn biến nhận nhiều implementation, hoặc muốn collection có generic type cụ thể, hãy cung cấp abstraction và thông tin kiểu thích hợp ngay khi khai báo.
+**Takeaway:** `var` only fills in a variable's type **at declaration time** using information from the initializer. The compiler does not go back and alter that type when encountering `=`, `add(...)`, loops, or conditional branches later on. When a variable needs to accept multiple implementations, or a collection needs a specific generic type, supply the appropriate abstraction and type information right at the declaration.

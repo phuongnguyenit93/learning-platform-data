@@ -1,48 +1,48 @@
-# Java 11 — HTTP, xử lý dữ liệu và khả năng quan sát ứng dụng
+# Java 11 — HTTP, Data Processing, and Application Observability
 
-**Bối cảnh:** Chủ đề Java 11, nhóm Định hướng. Bài này xây dựng cách tư duy và cách triển khai một luồng thực tế: gọi dịch vụ HTTP → kiểm tra response → giải mã, xác thực và biến đổi dữ liệu → ghi nhận tín hiệu để phát hiện, điều tra lỗi và tối ưu. API mẫu tương thích **JDK 11**; các thực hành về bảo mật và observability được chọn vì vẫn được áp dụng trong hệ thống hiện nay. Java SE không tích hợp sẵn JSON object mapper hoặc SDK tracing phân tán; những phần đó cần dependency được duy trì và tương thích với runtime.
+**Context:** Java 11 topic, Orientation group. This lesson builds the mindset and implementation approach for a realistic pipeline: call an HTTP service → inspect the response → decode, validate, and transform data → emit signals to detect, investigate errors, and optimize. Sample APIs are **JDK 11** compatible; security and observability practices are chosen because they remain standard in modern systems. Java SE does not bundle a JSON object mapper or distributed tracing SDK; those parts require maintained dependencies compatible with your runtime.
 
-## 1. Từ yêu cầu nghiệp vụ đến luồng HTTP có thể vận hành
+## 1. From Business Requirement to an Operable HTTP Flow
 
-Một lời gọi dịch vụ cần đi qua các bước:
+A service call must go through these steps:
 
-1. Xác định **endpoint, HTTP method, headers, body, cơ chế xác thực và deadline**.
-2. Gửi yêu cầu qua `HttpClient` tái sử dụng được; ưu tiên HTTPS và đặt connect/request timeout.
-3. Đọc **status code** và headers trước khi tin vào body. 2xx không đồng nghĩa dữ liệu chắc chắn đúng; 4xx/5xx là phản hồi HTTP, không mặc định là ngoại lệ Java.
-4. **Decode → parse → validate → transform** theo schema, giới hạn kích thước và khả năng thiếu trường; giữ lỗi dữ liệu khác biệt với lỗi vận chuyển.
-5. Gắn ngữ cảnh request/trace, phát logs, metrics và traces; đo thời gian đủ để tìm nơi chậm hoặc lỗi.
+1. Define the **endpoint, HTTP method, headers, body, authentication mechanism, and deadline**.
+2. Send the request via a reusable `HttpClient`; prefer HTTPS and configure connect/request timeouts.
+3. Inspect the **status code** and headers before trusting the body. A `2xx` status does not guarantee valid data; `4xx`/`5xx` are HTTP responses, not Java exceptions by default.
+4. **Decode → parse → validate → transform** according to schema, size limits, and missing-field rules; keep data errors distinct from transport errors.
+5. Attach request/trace context and emit logs, metrics, and traces; measure durations thoroughly enough to locate bottlenecks or failures.
 
-Một timeout không chứng minh server chưa xử lý request. Một HTTP 200 vẫn có thể mang body không hợp lệ. Một log thiếu correlation ID có thể không ghép được với thao tác ở dịch vụ kế tiếp. Vì vậy ba phần của bài cần được thiết kế cùng nhau.
+A timeout does not prove the server never processed the request. An HTTP 200 can still carry an invalid body. A log missing a correlation ID cannot be linked to operations in downstream services. Therefore, all three parts of this lesson must be designed together.
 
-## 2. Nền tảng HTTP cần biết
+## 2. Essential HTTP Foundations
 
-**Request** gồm method, URI (scheme, host, path, query), headers và body khi phù hợp. **Response** gồm status, headers và body. Header `Accept` cho biết định dạng mong muốn; `Content-Type` cho biết cách hiểu payload thực tế. Với text, cần chỉ rõ encoding, thường dùng UTF-8. Không đoán response luôn là JSON hoặc luôn có body (ví dụ 204 không có nội dung).
+A **Request** consists of a method, URI (scheme, host, path, query), headers, and an optional body. A **Response** consists of a status, headers, and body. The `Accept` header indicates the desired format; `Content-Type` indicates how to interpret the actual payload. For text, specify the encoding explicitly, typically UTF-8. Never assume a response is always JSON or always has a body (e.g., 204 has no content).
 
-| Nhóm/mã | Ý nghĩa thực hành |
+| Group / Code | Practical Meaning |
 | --- | --- |
-| 2xx | Thành công ở tầng HTTP; vẫn phải kiểm tra định dạng và dữ liệu. |
-| 3xx | Chuyển hướng; áp dụng chính sách redirect rõ ràng. |
-| 400, 422 | Đầu vào không thỏa yêu cầu/validation; thường cần sửa request. |
-| 401, 403 | Xác thực hoặc quyền truy cập không đáp ứng. |
-| 404, 409 | Không tìm thấy tài nguyên hoặc xung đột trạng thái. |
-| 429 | Bị giới hạn tốc độ; cân nhắc `Retry-After` và ngân sách retry. |
-| 5xx | Server hoặc thành phần trung gian lỗi; chỉ retry khi thích hợp. |
+| 2xx | Success at the HTTP layer; still must validate format and data. |
+| 3xx | Redirection; apply an explicit redirect policy. |
+| 400, 422 | Input failed requirements/validation; usually requires fixing the request. |
+| 401, 403 | Authentication or authorization requirements not met. |
+| 404, 409 | Resource not found or state conflict. |
+| 429 | Rate limited; respect `Retry-After` and retry budgets. |
+| 5xx | Server or intermediary error; retry only when appropriate. |
 
-**Ý nghĩa method và idempotency:** `GET` dùng để đọc; `PUT` và `DELETE` được thiết kế idempotent; `POST` thường không mặc định idempotent. Idempotent nói về **hiệu ứng trên trạng thái server khi lặp yêu cầu**, không bắt buộc mọi response giống nhau. Với POST tạo dữ liệu, cần cơ chế như idempotency key do API hỗ trợ nếu muốn retry an toàn.
+**Method semantics and idempotency:** `GET` is for reading; `PUT` and `DELETE` are designed to be idempotent; `POST` is typically not idempotent by default. Idempotency refers to **the effect on server state when repeating a request**, not requiring every response to be identical. For resource-creating `POST` requests, use an API-supported mechanism such as an idempotency key if safe retries are required.
 
-**HTTPS/TLS:** xác thực endpoint và bảo vệ nội dung khi truyền; giữ kiểm tra chứng chỉ theo mặc định. Không tắt TLS verification để né lỗi môi trường. `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2; thực tế giao thức được thương lượng với server và kết nối. Không giả định HttpClient của JDK 11 tự có các khả năng của những phiên bản Java mới hơn.
+**HTTPS/TLS:** authenticates the endpoint and protects data in transit; keep certificate verification enabled by default. Never disable TLS verification to bypass environment errors. `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2; the actual protocol is negotiated with the server and connection. Do not assume JDK 11's `HttpClient` includes capabilities from newer Java releases.
 
-**URI an toàn:** không cho input chưa kiểm soát quyết định tùy ý host hoặc scheme vì có nguy cơ SSRF. Khi xây dựng giá trị query form-style, có thể dùng `URLEncoder.encode(value, StandardCharsets.UTF_8)` **cho từng query value**; không encode cả URL bằng hàm đó. Không gắn token, mật khẩu, dữ liệu nhạy cảm vào query string hoặc log.
+**Safe URIs:** do not let untrusted input arbitrarily determine the host or scheme, as this introduces SSRF risk. When building form-style query values, use `URLEncoder.encode(value, StandardCharsets.UTF_8)` **for each query value individually**; do not encode the entire URL with it. Never put tokens, passwords, or sensitive data into query strings or logs.
 
 ## 3. Java 11 HTTP Client
 
-JDK 11 cung cấp các lớp chính trong package `java.net.http`:
+JDK 11 provides the core classes in the `java.net.http` package:
 
-- `HttpClient`: cấu hình connect timeout, HTTP version, chính sách chuyển hướng; **tái sử dụng** thay vì tạo một client cho mỗi bản ghi.
-- `HttpRequest`: URI, method, headers, request timeout và `BodyPublisher`.
-- `HttpResponse<T>`: status, headers và body do `BodyHandler` xử lý thành kiểu `T`.
+- `HttpClient`: configures connect timeout, HTTP version, and redirect policy; **reuse** it rather than creating a new client per record.
+- `HttpRequest`: URI, method, headers, request timeout, and `BodyPublisher`.
+- `HttpResponse<T>`: status, headers, and body processed by a `BodyHandler` into type `T`.
 
-Ví dụ xây GET (đoạn minh họa; `uri` là đối tượng `URI` hợp lệ):
+Example GET construction (illustrative snippet; `uri` is a valid `URI` object):
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -61,9 +61,9 @@ HttpResponse<String> response =
     client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ~~~
 
-Cần import `java.net.http.*`, `java.time.Duration` và `java.nio.charset.StandardCharsets`. `send` là lời gọi **đồng bộ**; nó có thể ném `IOException` (lỗi I/O, mạng, timeout) hoặc `InterruptedException`. Phải **tự** kiểm tra `response.statusCode()`: một phản hồi 404 hoặc 503 không tự ném exception chỉ vì là lỗi HTTP. Khi bắt `InterruptedException`, phục hồi cờ ngắt bằng `Thread.currentThread().interrupt()` rồi chuyển lỗi lên tầng gọi.
+Requires importing `java.net.http.*`, `java.time.Duration`, and `java.nio.charset.StandardCharsets`. `send` is a **synchronous** call; it can throw `IOException` (I/O, network, or timeout errors) or `InterruptedException`. You must **explicitly** check `response.statusCode()`: a 404 or 503 response does not automatically throw an exception just for being an HTTP error. When catching `InterruptedException`, restore the interrupt flag via `Thread.currentThread().interrupt()` and propagate the error to the caller.
 
-Gửi JSON (đoạn minh họa; `endpoint` là `URI`, `json` do serializer tạo ra hợp lệ):
+Sending JSON (illustrative snippet; `endpoint` is a `URI`, `json` is valid output from a serializer):
 
 ~~~java
 HttpRequest post = HttpRequest.newBuilder(endpoint)
@@ -74,19 +74,19 @@ HttpRequest post = HttpRequest.newBuilder(endpoint)
     .build();
 ~~~
 
-Các lựa chọn body quan trọng: `BodyPublishers.ofString` gửi text, `ofFile` gửi tệp; `BodyHandlers.ofString` phù hợp body text **đã giới hạn kích thước**, `ofFile` ghi trực tiếp ra tệp, `ofInputStream` cho phép đọc stream. Với response lớn, không gom toàn bộ vào `String`; đặt giới hạn dung lượng, xử lý dòng/stream hợp lý và **đóng** tài nguyên. Kiểm tra Content-Type, dữ liệu và status trước khi parse. Nếu nhận byte/binary, dùng handler kiểu byte hoặc stream thay vì diễn dịch tùy tiện thành text.
+Key body options: `BodyPublishers.ofString` sends text, `ofFile` sends a file; `BodyHandlers.ofString` fits **size-bounded** text bodies, `ofFile` writes directly to a file, and `ofInputStream` reads as a stream. For large responses, do not buffer the entire payload into a `String`; enforce size limits, process line-by-line or as a stream, and **close** resources. Inspect `Content-Type`, payload validity, and status before parsing. When receiving bytes/binary data, use byte or stream handlers rather than arbitrarily interpreting them as text.
 
-### 3.1. Timeout, redirect, retry và hủy
+### 3.1. Timeouts, Redirects, Retries, and Cancellation
 
-- `HttpClient.Builder.connectTimeout(Duration)` đặt giới hạn kết nối mới; `HttpRequest.Builder.timeout(Duration)` đặt giới hạn thời gian cho request. Có thêm **deadline tổng** cho luồng gồm nhiều request và retry.
-- `followRedirects(HttpClient.Redirect.NORMAL)` dùng chính sách chuyển hướng phổ biến, không tự chuyển từ HTTPS về HTTP; với header xác thực phải giới hạn miền được phép chuyển hướng.
-- Retry có điều kiện: lỗi mạng thoáng qua hoặc 429/503 theo chính sách API, số lần tối đa, exponential backoff + jitter, `Retry-After`, idempotency và hạn mức thời gian. Không retry POST tạo dữ liệu mà không có bảo đảm chống xử lý trùng.
-- Khi timeout/mất kết nối, không suy diễn server chắc chắn chưa nhận yêu cầu. Tránh lặp retry dồn dập tạo bão tải; dùng rate limiting/circuit breaker khi hệ thống cần.
-- Hủy `CompletableFuture` không thay thế việc quản lý transaction, timeout hay trạng thái nghiệp vụ. Luôn xử lý đúng ngoại lệ và giải phóng stream/connection liên quan.
+- `HttpClient.Builder.connectTimeout(Duration)` limits new connection establishment; `HttpRequest.Builder.timeout(Duration)` limits a single request's duration. Also enforce an **overall deadline** for workflows spanning multiple requests and retries.
+- `followRedirects(HttpClient.Redirect.NORMAL)` uses the standard redirect policy, which does not downgrade HTTPS to HTTP; when sending auth headers, restrict which domains redirects are allowed to target.
+- Conditional retries: handle transient network errors or 429/503 per API policy, with maximum attempt limits, exponential backoff + jitter, `Retry-After`, idempotency, and time budgets. Do not retry creating `POST` requests without duplicate-processing safeguards.
+- On timeout or connection loss, never assume the server did not receive the request. Avoid aggressive retry loops that cause retry storms; use rate limiting and circuit breakers where needed.
+- Cancelling a `CompletableFuture` does not replace managing transactions, timeouts, or business state. Always handle exceptions properly and release associated streams/connections.
 
-### 3.2. Async với CompletableFuture
+### 3.2. Async with CompletableFuture
 
-`sendAsync` trả về `CompletableFuture<HttpResponse<T>>`, cho phép biến đổi qua `thenApply`, nối công việc qua `thenCompose`, nhận kết quả qua `thenAccept` và xử lý lỗi qua `exceptionally`/`whenComplete`. Đoạn bổ sung dưới đây dùng `client` và `request` đã có, cần import `java.util.concurrent.CompletableFuture`:
+`sendAsync` returns `CompletableFuture<HttpResponse<T>>`, enabling transformations via `thenApply`, chaining via `thenCompose`, consuming results via `thenAccept`, and handling errors via `exceptionally`/`whenComplete`. The snippet below uses the existing `client` and `request`, and requires importing `java.util.concurrent.CompletableFuture`:
 
 ~~~java
 CompletableFuture<HttpResponse<String>> future =
@@ -105,20 +105,20 @@ future.thenAccept(r -> {
 });
 ~~~
 
-Lỗi mạng có thể được bọc trong `CompletionException`. `get()`/`join()` **vẫn chặn** thread đang gọi; gọi chúng ngay sau `sendAsync` bên trong vòng lặp có thể làm mất lợi ích bất đồng bộ. Xây giới hạn concurrency và backpressure; async không mặc định giúp code nhanh hơn nếu bottleneck nằm ở CPU hoặc service bên ngoài. Đoạn này là ví dụ ghép callback, không phải chương trình độc lập (để ứng dụng tồn tại tới khi xử lý hoàn thành, quản lý vòng đời future theo ngữ cảnh thực tế).
+Network errors may be wrapped in `CompletionException`. `get()`/`join()` **still block** the calling thread; calling them immediately after `sendAsync` inside a loop defeats the benefits of async execution. Enforce concurrency limits and backpressure; async does not automatically make code faster if the bottleneck is CPU or an external service. This snippet demonstrates callback composition, not a standalone program (to keep the application alive until completion, manage the future lifecycle according to your runtime context).
 
-## 4. Xử lý dữ liệu trong Java 11
+## 4. Data Processing in Java 11
 
-### 4.1. Dữ liệu văn bản và Stream
+### 4.1. Text Data and Streams
 
-Java 11 có API xử lý String hữu ích:
+Java 11 provides useful String APIs:
 
-- `strip()` bỏ khoảng trắng đầu/cuối theo Unicode; `isBlank()` tìm chuỗi trống hoặc chỉ gồm khoảng trắng.
-- `lines()` tạo stream các dòng mà không giữ ký tự kết thúc dòng.
-- `repeat(n)` lặp chuỗi khi cần; tránh lạm dụng để tạo dữ liệu cực lớn.
-- `Optional.isEmpty()` biểu đạt trường hợp không có giá trị; `orElseGet(...)` tránh thực thi giá trị thay thế khi không cần.
+- `strip()` removes leading/trailing whitespace per Unicode rules; `isBlank()` detects empty or whitespace-only strings.
+- `lines()` produces a stream of lines without line-ending characters.
+- `repeat(n)` repeats a string when needed; avoid misusing it to allocate huge strings.
+- `Optional.isEmpty()` expresses the absence of a value; `orElseGet(...)` avoids evaluating fallback values unnecessarily.
 
-Ví dụ pipeline (giả sử `response` chứa text và đã qua kiểm tra HTTP):
+Pipeline example (assuming `response` contains text and has passed HTTP status checks):
 
 ~~~java
 List<String> items = response.body().lines()
@@ -128,11 +128,11 @@ List<String> items = response.body().lines()
     .collect(Collectors.toList());
 ~~~
 
-Import `java.util.List` và `java.util.stream.Collectors`. Trong stream tuần tự, `distinct()` giữ thứ tự xuất hiện đầu tiên; so sánh text vẫn phân biệt hoa/thường và không tự chuẩn hóa Unicode. `Collectors.toList()` không hứa danh sách kết quả mutable; nếu cần danh sách bất biến dùng `Collectors.toUnmodifiableList()`, có trên Java 11. **Không dùng `Stream.toList()` khi mục tiêu chạy JDK 11**, vì API đó chỉ có trên JDK mới hơn.
+Import `java.util.List` and `java.util.stream.Collectors`. In sequential streams, `distinct()` preserves first-seen order; text comparison remains case-sensitive and does not automatically perform Unicode normalization. `Collectors.toList()` does not guarantee the resulting list is mutable; if you need an unmodifiable list, use `Collectors.toUnmodifiableList()`, available in Java 11. **Do not use `Stream.toList()` when targeting JDK 11**, as that API only exists in newer JDKs.
 
-### 4.2. File I/O, encoding và giới hạn bộ nhớ
+### 4.2. File I/O, Encoding, and Memory Limits
 
-`Files.readString(path, StandardCharsets.UTF_8)` và `Files.writeString(path, content, StandardCharsets.UTF_8)` có trên Java 11, tiện cho file nhỏ/vừa. Với file lớn, dùng `Files.lines` và đóng stream bằng try-with-resources:
+`Files.readString(path, StandardCharsets.UTF_8)` and `Files.writeString(path, content, StandardCharsets.UTF_8)` are available in Java 11 and convenient for small/medium files. For large files, use `Files.lines` and close the stream with `try-with-resources`:
 
 ~~~java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
@@ -141,37 +141,37 @@ try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-Đây là đoạn minh họa với `path` kiểu `Path`; cần import `java.nio.file.Files`, `java.nio.charset.StandardCharsets` và `java.util.stream.Stream`. Stream từ file giữ tài nguyên mở, nên không quên đóng. Stream chỉ được duyệt một lần; terminal operation như `count()` kết thúc phép xử lý. Không dùng `parallelStream` cho I/O hoặc biến đổi dữ liệu có side effects khi chưa có đo đạc và bảo đảm thread safety.
+This is an illustrative snippet with `path` of type `Path`; it requires importing `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, and `java.util.stream.Stream`. A file-backed stream holds an open resource, so make sure to close it. Streams can only be traversed once; a terminal operation like `count()` ends the pipeline. Do not use `parallelStream` for I/O or transformations with side effects without measuring and ensuring thread safety.
 
-Với dữ liệu nghiệp vụ, xây pipeline rõ: **decode theo charset → parse theo Content-Type/schema → validate trường bắt buộc, kiểu, phạm vi, null, độ dài → ánh xạ sang DTO/domain → xử lý hoặc lưu**. Dùng `java.time` cho thời gian, `BigDecimal` cho tiền và độ chính xác thập phân. Với identifier cần chuẩn hóa chữ thường không lệ thuộc locale, cân nhắc `toLowerCase(Locale.ROOT)`; không tự tiện thay đổi tên người hoặc nội dung hiển thị. Phân biệt “trống”, “thiếu trường” và “giá trị không hợp lệ” khi nghiệp vụ cần.
+For business data, build an explicit pipeline: **decode using charset → parse per Content-Type/schema → validate required fields, types, ranges, nulls, lengths → map to DTO/domain → process or persist**. Use `java.time` for dates/times and `BigDecimal` for currency and decimal precision. For identifiers requiring locale-independent lowercasing, consider `toLowerCase(Locale.ROOT)`; do not arbitrarily alter people's names or display content. Distinguish between “empty”, “missing field”, and “invalid value” when business logic requires it.
 
-### 4.3. JSON: nhiệm vụ của parser riêng
+### 4.3. JSON: The Job of a Dedicated Parser
 
-`HttpClient` không tự chuyển JSON thành Java object, và Java SE 11 không có API JSON object mapping tiêu chuẩn sẵn dùng. Với API JSON, dùng thư viện parser/serializer được duy trì và **phiên bản tương thích JDK 11** (chẳng hạn Jackson), quản lý dependency trong Gradle/Maven và kiểm tra schema/DTO. Không dùng regex hoặc `substring` để parse JSON. Nếu payload có thể rất lớn hoặc lồng sâu, dùng streaming parser và giới hạn kích thước/độ sâu để tránh cạn bộ nhớ.
+`HttpClient` does not convert JSON into Java objects automatically, and Java SE 11 has no built-in standard JSON object-mapping API. For JSON APIs, use a maintained parser/serializer library at a **JDK 11-compatible version** (such as Jackson), manage dependencies via Gradle/Maven, and validate schemas/DTOs. Never use regex or `substring` to parse JSON. If payloads can be very large or deeply nested, use a streaming parser and enforce size/depth limits to prevent memory exhaustion.
 
-Ba dạng lỗi cần ghi nhận riêng: **transport** (DNS, TLS, timeout, reset), **HTTP status** (4xx, 5xx), **data/contract** (JSON sai, dữ liệu null, schema không khớp). Mỗi dạng lỗi có cách hiển thị, metrics và retry khác nhau.
+Three error categories should be tracked separately: **transport** (DNS, TLS, timeout, reset), **HTTP status** (4xx, 5xx), and **data/contract** (malformed JSON, null data, schema mismatch). Each category has different reporting, metrics, and retry rules.
 
-## 5. Khả năng quan sát ứng dụng
+## 5. Application Observability
 
-**Observability** giúp biết lỗi xảy ra ở request nào, chỗ nào, mất bao lâu, tác động tới người dùng ra sao. Ba tín hiệu chính là:
+**Observability** reveals which request failed, where it failed, how long it took, and how users were affected. The three core signals are:
 
-| Tín hiệu | Trả lời câu hỏi | Cách triển khai |
+| Signal | Question Answered | How to Implement |
 | --- | --- | --- |
-| **Logs** | Sự kiện cụ thể nào đã diễn ra? | Log có timestamp, level, service, operation, request/trace ID, status, error type, duration. |
-| **Metrics** | Tỷ lệ lỗi, độ trễ, thông lượng, mức sử dụng biến đổi ra sao? | Counter cho số lần/lỗi; histogram cho độ trễ, kích thước, phân vị p95/p99. |
-| **Traces** | Một request đi qua những service/span nào? | Propagate context, span cho HTTP/DB/queue, phân tích duration và dependency. |
+| **Logs** | Which specific events occurred? | Logs with timestamp, level, service, operation, request/trace ID, status, error type, duration. |
+| **Metrics** | How are error rates, latency, throughput, and utilization changing? | Counters for counts/errors; histograms for latency, sizes, p95/p99 percentiles. |
+| **Traces** | Which services/spans did a request traverse? | Propagate context, create spans for HTTP/DB/queues, analyze duration and dependencies. |
 
-**Logging:** `java.util.logging` có sẵn trên JDK 11 để minh họa. Với sản phẩm, chọn logging framework/structured log được tổ chức duy trì; đưa các trường `event`, `service`, `request_id`, `trace_id`, HTTP status, route dạng mẫu, duration, exception type vào log. Dùng mức INFO cho sự kiện chính, WARN cho bất thường có thể phục hồi, ERROR/SEVERE khi xử lý thất bại. Tránh body hoặc header chứa secrets, cookie, token, PII, query có thông tin nhạy cảm; kiểm soát log retention và quyền truy cập. Không để dữ liệu đầu vào tùy ý gây log injection hoặc độ dài log không giới hạn.
+**Logging:** `java.util.logging` is built into JDK 11 for demonstration. In production, choose a logging framework or structured logging setup maintained by your organization; include `event`, `service`, `request_id`, `trace_id`, HTTP status, templated route, duration, and exception type. Use INFO for key events, WARN for recoverable anomalies, and ERROR/SEVERE for processing failures. Avoid logging bodies or headers containing secrets, cookies, tokens, PII, or queries with sensitive data; enforce log retention and access controls. Prevent arbitrary input from causing log injection or unbounded log lines.
 
-**Metrics:** theo dõi tối thiểu số request, số thành công/thất bại theo nhóm status, timeout, throughput, p50/p95/p99 từ histogram và mức bão hòa tài nguyên. Dùng labels **có tập giá trị hữu hạn** như method, service, route mẫu và status class. Đưa request ID, user ID hoặc URL động vào label sẽ tạo high cardinality và chi phí lớn. Micrometer/OpenTelemetry Metrics thường được tích hợp qua framework hay dependency; đó không phải chức năng tự xuất ra từ `HttpClient`.
+**Metrics:** track at minimum request counts, success/failure counts by status group, timeouts, throughput, p50/p95/p99 from histograms, and resource saturation. Use labels with **bounded cardinality**, such as method, service, templated route, and status class. Putting request IDs, user IDs, or dynamic URLs into labels creates high cardinality and high cost. Micrometer/OpenTelemetry Metrics are typically integrated via frameworks or dependencies; `HttpClient` does not emit them automatically.
 
-**Distributed tracing:** OpenTelemetry SDK/instrumentation tương thích với runtime giúp tạo span, propagate context và export tới backend; W3C Trace Context (đặc biệt header `traceparent`) cho phép nối trace qua nhiều service. Request ID giúp đối chiếu log nhưng không thay thế trace/span. Xây sampling phù hợp, tránh thu thập attributes chứa thông tin nhạy cảm, tuân thủ chính sách dữ liệu.
+**Distributed tracing:** a runtime-compatible OpenTelemetry SDK/instrumentation creates spans, propagates context, and exports to a backend; W3C Trace Context (specifically the `traceparent` header) connects traces across services. A Request ID helps correlate logs, but does not replace traces/spans. Configure appropriate sampling, avoid collecting attributes containing sensitive data, and comply with data policies.
 
-**Đo độ trễ:** dùng `System.nanoTime()` để lấy chênh lệch thời gian monotonic trong cùng JVM; không dùng wall-clock để đo duration. Phân tích latency theo operation/status và quantile thay vì chỉ dùng giá trị trung bình; kết hợp throughput/error rate để xem ảnh hưởng thực tế.
+**Measuring latency:** use `System.nanoTime()` for monotonic elapsed time within the same JVM; never use wall-clock time to measure duration. Analyze latency by operation/status and quantiles rather than relying solely on averages; combine with throughput and error rates to understand real impact.
 
-### 5.1. Công cụ JVM có sẵn ở Java 11
+### 5.1. Built-in JVM Tools in Java 11
 
-**Java Flight Recorder (JFR)** ghi lại các sự kiện runtime để điều tra CPU, allocation, GC, thread, locks và nhiều hành vi JVM. Dùng `jcmd` cùng JDK, khi có quyền đối với JVM đích:
+**Java Flight Recorder (JFR)** captures runtime events to investigate CPU, allocations, GC, threads, locks, and JVM behavior. Use `jcmd` from the same JDK when you have permission to inspect the target JVM:
 
 ~~~bash
 jcmd <pid> JFR.start name=app_diag settings=profile duration=60s filename=app.jfr
@@ -179,19 +179,19 @@ jcmd <pid> Thread.print
 jcmd <pid> GC.heap_info
 ~~~
 
-Thay `<pid>` bằng process ID thực. Mở `app.jfr` bằng công cụ phân tích JFR tương thích; cân nhắc thời lượng, chi phí profiling và thông tin thu được. Theo dõi GC qua unified JVM logging:
+Replace `<pid>` with the actual process ID. Open `app.jfr` with a compatible JFR analysis tool; weigh recording duration, profiling overhead, and captured data. Monitor GC using unified JVM logging:
 
 ~~~bash
 java -Xlog:gc*:file=gc.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-JFR, thread dump, GC logs giúp hiểu **JVM**; chúng không thay thế metrics/traces nghiệp vụ ở tầng HTTP. Với dịch vụ chạy trong orchestrator, cung cấp liveness/readiness theo framework dùng thực tế, và thiết kế readiness phản ánh khả năng tiếp nhận traffic. Không để một dependency phụ bất ổn khiến liveness thất bại liên tục và gây restart vòng lặp.
+JFR, thread dumps, and GC logs provide insight into the **JVM**; they do not replace HTTP-level business metrics and traces. For services running in an orchestrator, expose liveness/readiness checks per your framework, and design readiness to reflect traffic-handling capability. Do not let an unstable non-critical dependency repeatedly fail liveness checks and trigger restart loops.
 
-## 6. Ví dụ hoàn chỉnh chạy trên Java 11
+## 6. Complete Runnable Example on Java 11
 
-Chương trình dưới đây có **HTTP server loopback chỉ để làm fixture test**, rồi dùng Java 11 `HttpClient` gọi nó, thêm correlation ID, kiểm tra status, xử lý dòng văn bản và log độ trễ. Ví dụ **không cần Internet, không cần dependency bên thứ ba**. HTTP server demo từ module `jdk.httpserver` không phải đề xuất hạ tầng server production.
+The program below sets up a **loopback HTTP server solely as a test fixture**, then calls it using Java 11 `HttpClient`, attaches a correlation ID, checks the status, processes text lines, and logs the duration. The example **requires no internet access and no third-party dependencies**. The demo HTTP server from the `jdk.httpserver` module is not a recommendation for production server infrastructure.
 
-Lưu thành **`HttpPipelineDemo.java`**:
+Save as **`HttpPipelineDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -292,14 +292,14 @@ public class HttpPipelineDemo {
 }
 ~~~
 
-Chạy bằng JDK 11 (bật tường minh module `jdk.httpserver`):
+Run with JDK 11 (explicitly enabling the `jdk.httpserver` module):
 
 ~~~bash
 javac --add-modules jdk.httpserver -encoding UTF-8 HttpPipelineDemo.java
 java --add-modules jdk.httpserver HttpPipelineDemo
 ~~~
 
-**Stdout chính xác**; log từ `java.util.logging` xuất riêng ra stderr với timestamp/thời lượng biến đổi theo lần chạy:
+**Exact stdout**; logs from `java.util.logging` go separately to stderr with run-dependent timestamps and durations:
 
 ~~~text
 status=200
@@ -308,35 +308,35 @@ items=[apple, pear]
 count=2
 ~~~
 
-Giải thích: server lắng nghe `127.0.0.1` ở cổng tự cấp và trả body UTF-8; client truyền `X-Request-ID`, server echo header này; `send` phục hồi interrupt flag khi bị ngắt; kiểm tra status trước khi xử lý dữ liệu; `lines()`, `strip()`, `isBlank()` và `distinct()` loại dòng rỗng và trùng; `System.nanoTime()` cung cấp duration; `finally` dừng server kể cả khi có lỗi. Trong sản phẩm, dùng HTTPS endpoint thật, parser/DTO, giới hạn body, xác thực, retries có điều kiện, metric/tracing và test nhánh lỗi.
+Explanation: the server listens on `127.0.0.1` on an ephemeral port and returns a UTF-8 body; the client sends `X-Request-ID` and the server echoes it; `send` restores the interrupt flag upon interruption; status is checked before processing data; `lines()`, `strip()`, `isBlank()`, and `distinct()` remove blank and duplicate lines; `System.nanoTime()` provides duration; `finally` stops the server even when errors occur. In production, use a real HTTPS endpoint, parser/DTOs, body size limits, authentication, conditional retries, metrics/tracing, and error-branch tests.
 
-## 7. Xử lý lỗi và an toàn vận hành
+## 7. Error Handling and Operational Safety
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate Action |
 | --- | --- |
-| 2xx và body hợp lệ | Parse, transform, ghi thành công + duration. |
-| 2xx nhưng body sai schema hoặc quá lớn | Báo lỗi dữ liệu/contract, áp dụng giới hạn bộ nhớ; không báo thành công nghiệp vụ. |
-| 400/401/403/404 | Trả thông tin lỗi phù hợp, sửa đầu vào/quyền; thường không tự retry. |
-| 409 | Phân tích xung đột trạng thái, áp dụng xử lý nghiệp vụ đã quy định. |
-| 429/503 | Cân nhắc backoff, `Retry-After`, giới hạn retry và idempotency. |
-| IOException, timeout, ngắt | Log loại lỗi và ngữ cảnh, tôn trọng deadline và interrupt flag, không suy đoán trạng thái server. |
-| JSON/schema lỗi | Dừng xử lý hoặc phân luồng bản ghi lỗi có kiểm soát, bảo vệ dữ liệu nhạy cảm. |
+| 2xx and valid body | Parse, transform, record success + duration. |
+| 2xx but invalid schema or oversized body | Report data/contract error, enforce memory limits; do not report business success. |
+| 400/401/403/404 | Return appropriate error details, fix input/permissions; typically do not auto-retry. |
+| 409 | Analyze state conflict and apply defined business resolution. |
+| 429/503 | Consider backoff, `Retry-After`, retry limits, and idempotency. |
+| IOException, timeout, interruption | Log error type and context, respect deadlines and interrupt flag, do not guess server state. |
+| JSON/schema error | Stop processing or route failed records safely while protecting sensitive data. |
 
-**Lỗi phổ biến cần tránh:**
+**Common mistakes to avoid:**
 
-- Cho rằng 404/500 sẽ tự ném exception; không kiểm tra status hoặc không xác thực body.
-- Tạo client mới cho từng request; không đặt timeout; quên deadline tổng.
-- Retry mọi lỗi và lặp POST gây ghi trùng, bỏ qua `Retry-After`.
-- Gọi `sendAsync` rồi lập tức `join()` trong vòng lặp.
-- Dùng `BodyHandlers.ofString` để đọc payload vô hạn hoặc quên đóng stream.
-- Đưa token, cookie, dữ liệu cá nhân và toàn URL có query nhạy cảm vào log.
-- Dùng request ID/user ID làm label metrics; chỉ quan sát average latency mà bỏ p95/p99.
-- Tưởng JFR/GC log có thể thay thế metrics và trace cho lời gọi HTTP.
+- Assuming 404/500 will throw an exception automatically; skipping status checks or body validation.
+- Creating a new client per request; omitting timeouts; forgetting an overall deadline.
+- Retrying all errors and repeating `POST` calls, causing duplicate writes, or ignoring `Retry-After`.
+- Calling `sendAsync` and immediately calling `join()` in a loop.
+- Using `BodyHandlers.ofString` to read unbounded payloads or forgetting to close streams.
+- Logging tokens, cookies, personal data, or full URLs containing sensitive query parameters.
+- Using request IDs/user IDs as metric labels; monitoring only average latency while ignoring p95/p99.
+- Assuming JFR/GC logs can replace HTTP-level metrics and traces.
 
-## 8. Checklist và tự luyện
+## 8. Checklist and Self-Practice
 
-Khi hoàn thành một tính năng gọi API, kiểm tra: **HTTPS và URI an toàn; HTTP method phù hợp; timeout và deadline; redirect/retry có điều kiện; status và Content-Type; UTF-8; parser + schema validation; giới hạn body; đóng tài nguyên; log có correlation; counter/histogram lỗi và độ trễ; trace context; bảo vệ secrets; test tình huống 4xx, 5xx, timeout và dữ liệu không hợp lệ**.
+When completing an API-calling feature, verify: **HTTPS and safe URIs; appropriate HTTP method; timeouts and overall deadline; conditional redirects/retries; status and Content-Type checks; UTF-8; parser + schema validation; body size limits; resource cleanup; correlated logs; error and latency counters/histograms; trace context; secret protection; tests for 4xx, 5xx, timeouts, and invalid data**.
 
-Tự luyện: (1) đổi fixture từ 200 sang 503 và xác định đường xử lý lỗi; (2) thêm dòng trống/trùng vào body để dự đoán `items`; (3) thay `send` bằng `sendAsync`, thiết kế điểm chờ không khóa luồng xử lý; (4) phác thảo counter và histogram độ trễ, chỉ dùng labels có cardinality nhỏ; (5) mô tả bạn dùng log, metric, trace và JFR thế nào khi p99 HTTP tăng đột ngột.
+Self-practice: (1) change the fixture from 200 to 503 and trace the error-handling path; (2) add blank/duplicate lines to the body and predict `items`; (3) replace `send` with `sendAsync` and design a waiting boundary without blocking worker threads; (4) sketch counters and a latency histogram using only low-cardinality labels; (5) describe how you would use logs, metrics, traces, and JFR when HTTP p99 spikes suddenly.
 
-**Đầu ra học tập:** hiểu đúng Java 11 `java.net.http`, biết cách xử lý dữ liệu có xác thực và giới hạn tài nguyên, đồng thời thiết kế được khả năng quan sát giúp chẩn đoán lỗi, độ trễ và hành vi ứng dụng trong môi trường hiện nay.
+**Learning outcome:** accurately understand Java 11 `java.net.http`, know how to process data with validation and resource limits, and design observability that helps diagnose errors, latency, and application behavior in modern environments.

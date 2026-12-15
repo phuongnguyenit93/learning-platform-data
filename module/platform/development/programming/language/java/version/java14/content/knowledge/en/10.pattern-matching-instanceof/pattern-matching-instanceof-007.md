@@ -1,48 +1,48 @@
-# Giới hạn đối với kiểu generic không kiểm tra được lúc chạy trong mẫu instanceof
+# Limits on Runtime-Uncheckable Generic Types in instanceof Patterns
 
-**`instanceof` với type pattern** cho phép Java vừa kiểm tra kiểu đối tượng vừa khai báo một biến có kiểu tương ứng, ví dụ `if (value instanceof String text)`. Tuy nhiên, khi áp dụng cho **generic** như `List<String>`, ta phải phân biệt **kiểu tĩnh mà trình biên dịch biết** với **thông tin kiểu còn tồn tại khi chạy**. Java sử dụng *type erasure* cho phần lớn thông tin về type arguments của generic; do đó không thể yêu cầu JVM kiểm chứng trực tiếp rằng một đối tượng bất kỳ thực sự là `List<String>` chỉ bằng `instanceof`.
+**`instanceof` with a type pattern** lets Java both check an object's type and declare a variable of that type, such as `if (value instanceof String text)`. However, when applied to **generics** like `List<String>`, you must distinguish the **static type known to the compiler** from the **type information remaining at runtime**. Java uses *type erasure* for most generic type arguments; therefore, you cannot ask the JVM to directly verify that an arbitrary object is truly a `List<String>` using `instanceof` alone.
 
-Trong module Java 14, pattern matching for `instanceof` từng là tính năng thử nghiệm. **Nội dung còn áp dụng hiện nay:** nó đã chính thức từ **Java 16** (JEP 394), nên các ví dụ bên dưới dùng **Java 17+**, không cần cờ preview. Một chi tiết quan trọng của Java 16+ là **không phải mọi kiểu generic không reifiable đều bị cấm tuyệt đối trong `instanceof`**: khi kiểu tĩnh của biểu thức bên trái cho phép một *casting conversion* kiểm tra hợp lệ đến kiểu đích, một số biểu thức vẫn được chấp nhận. Điều này **không tạo ra khả năng kiểm tra type arguments tại runtime**.
+In the Java 14 module, pattern matching for `instanceof` was an experimental feature. **Still applicable today:** it became standard in **Java 16** (JEP 394), so the examples below use **Java 17+** without preview flags. An important detail in Java 16+ is that **not every non-reifiable generic type is unconditionally forbidden in `instanceof`**: when the static type of the left-hand expression permits a valid checked *casting conversion* to the target type, some expressions are accepted. This **does not create the ability to verify type arguments at runtime**.
 
-## 1. Vì sao type erasure giới hạn việc kiểm tra?
+## 1. Why does type erasure limit checking?
 
-Khai báo sau thể hiện các **kiểu tĩnh** khác nhau:
+The following declarations show distinct **static types**:
 
 ~~~java
 List<String> names = List.of("An", "Binh");
 List<Integer> counts = List.of(1, 2);
 ~~~
 
-Đây là đoạn mã minh họa đặt trong phương thức đã `import java.util.List;`. Trình biên dịch dùng type arguments `String` và `Integer` để giới hạn cách gọi `get`, `add` và những phương thức generic. Nhưng ở runtime, thông tin `List<String>` hay `List<Integer>` của **một instance collection cụ thể** không trở thành hai lớp JVM riêng biệt. Việc kiểm tra kiểu của đối tượng tập trung vào lớp/interface runtime, chẳng hạn `ArrayList` hoặc `List`, chứ không thể nhìn vào từng phần tử và chứng minh trực tiếp thông qua `instanceof`.
+This is an illustrative snippet inside a method where `java.util.List` is imported. The compiler uses the type arguments `String` and `Integer` to constrain calls to `get`, `add`, and other generic methods. At runtime, however, the `List<String>` or `List<Integer>` information of **a specific collection instance** does not become two separate JVM classes. Object type checking focuses on the runtime class/interface, such as `ArrayList` or `List`, rather than inspecting each element and proving it directly via `instanceof`.
 
-Ví dụ, hai lời gọi `new ArrayList<String>()` và `new ArrayList<Integer>()` đều tạo các đối tượng thuộc lớp runtime `java.util.ArrayList`. JVM không có hai lớp chuyên biệt `ArrayList<String>` và `ArrayList<Integer>` tương ứng.
+For example, `new ArrayList<String>()` and `new ArrayList<Integer>()` both create objects of runtime class `java.util.ArrayList`. The JVM does not have two specialized classes `ArrayList<String>` and `ArrayList<Integer>`.
 
-**Hệ quả:** `instanceof List<?>` có thể xác định một giá trị không-null có triển khai `List` hay không; nó **không chứng minh** list chứa toàn `String`, toàn `Integer`, hay thậm chí đang chứa phần tử nào.
+**Consequence:** `instanceof List<?>` can determine whether a non-null value implements `List`; it **does not prove** that the list contains all `String`s, all `Integer`s, or even any elements at all.
 
-## 2. Reifiable và non-reifiable
+## 2. Reifiable and non-reifiable
 
-Một kiểu **reifiable** là kiểu có đủ thông tin để xác định tại runtime theo quy tắc ngôn ngữ. Các kiểu generic với type arguments cụ thể thường **không reifiable**, trong khi generic chỉ dùng wildcard không giới hạn thường **reifiable**.
+A **reifiable** type is a type whose full information is available at runtime according to language rules. Generic types with concrete type arguments are generally **non-reifiable**, whereas generics using only unbounded wildcards are generally **reifiable**.
 
-| Kiểu | Reifiable? | Ý nghĩa khi dùng với `instanceof` |
+| Type | Reifiable? | Meaning when used with `instanceof` |
 |---|---|---|
-| `String` | Có | JVM nhận diện kiểu lớp cụ thể |
-| `List` (raw type) | Có | Chỉ nhận diện `List`; không an toàn kiểu generic, nên không ưu tiên raw type |
-| `List<?>` | Có | Có thể kiểm tra một đối tượng có là `List` và gán biến kiểu `List<?>` |
-| `Map<?, ?>` | Có | Kiểm tra một đối tượng có là `Map` mà không bảo đảm kiểu key/value |
-| `List<String>` | Không | Không thể kiểm tra riêng chữ `String` từ runtime class của list |
-| `List<? extends Number>` | Không | Bound `Number` là thông tin generic không thể kiểm tra trực tiếp bằng phép kiểm tra instance từ `Object` |
-| `List<?>[]` | Có | Mảng có kiểu phần tử reifiable |
-| `List<String>[]` | Không | Mảng có kiểu phần tử generic không reifiable |
+| `String` | Yes | The JVM recognizes the concrete class type |
+| `List` (raw type) | Yes | Only recognizes `List`; loses generic type safety, so avoid raw types |
+| `List<?>` | Yes | Can check whether an object is a `List` and bind a `List<?>` variable |
+| `Map<?, ?>` | Yes | Checks whether an object is a `Map` without guaranteeing key/value types |
+| `List<String>` | No | Cannot verify `String` separately from the list's runtime class |
+| `List<? extends Number>` | No | The `Number` bound is generic information that cannot be directly verified by an instance check from `Object` |
+| `List<?>[]` | Yes | Array with a reifiable element type |
+| `List<String>[]` | No | Array with a non-reifiable generic element type |
 
-**Không hiểu “không reifiable” là “không bao giờ viết được trong `instanceof`”.** Trong Java 16+, việc biên dịch còn xét **kiểu tĩnh của toán hạng trái** và khả năng *casting conversion*; ví dụ nâng cao ở mục 5 là một trường hợp hợp lệ. Tuy vậy, không có phép thử runtime nào tự kiểm tra từng type argument cụ thể của một list.
+**Do not interpret “non-reifiable” as “can never be written in `instanceof`”.** In Java 16+, compilation also considers the **static type of the left operand** and *casting conversion* legality; the advanced example in section 5 is a valid case. Still, no runtime check automatically inspects each concrete type argument of a list.
 
-### Tại sao `List<?>` tốt hơn `List`?
+### Why is `List<?>` better than raw `List`?
 
-`List<?>` giữ lại cách làm việc an toàn với generic: có thể lấy phần tử dưới dạng `Object`, duyệt qua list hoặc đọc `size()`, nhưng không thể thêm tùy ý một `String` hoặc `Integer` vào list vì kiểu phần tử thật chưa được biết. Raw `List` làm mất nhiều kiểm tra generic của trình biên dịch và có thể dẫn tới cảnh báo *unchecked*.
+`List<?>` preserves safe generic usage: you can retrieve elements as `Object`, iterate over the list, or read `size()`, while being prevented from arbitrarily adding a `String` or `Integer` because the actual element type is unknown. Raw `List` drops many compiler generic checks and can lead to *unchecked* warnings.
 
-## 3. Mẫu instanceof hợp lệ từ một Object
+## 3. Valid instanceof patterns from an Object
 
-Khi nhận một giá trị có kiểu tĩnh `Object` (ví dụ từ API trả dữ liệu không đồng nhất), cách viết thông thường là:
+When receiving a value of static type `Object` (for instance, from an API returning heterogeneous data), the standard pattern is:
 
 ~~~java
 static String describe(Object input) {
@@ -53,46 +53,46 @@ static String describe(Object input) {
 }
 ~~~
 
-Đây là một phương thức **minh họa**, cần `import java.util.List;` và đặt bên trong một class.
+This is an **illustrative method** requiring `import java.util.List;` and placement inside a class.
 
-- Java kiểm tra rằng `input` không-null và là một đối tượng triển khai `List`.
-- Nếu mẫu khớp, biến mẫu `values` có kiểu tĩnh `List<?>` và được khởi tạo từ `input`.
-- Nếu không khớp, nhánh `if` không chạy.
-- Không có kiểm tra nội dung từng phần tử.
+- Java checks that `input` is non-null and is an object implementing `List`.
+- If the pattern matches, the pattern variable `values` has static type `List<?>` and is initialized from `input`.
+- If it does not match, the `if` branch does not run.
+- No per-element content check is performed.
 
-**Tại sao không viết như sau?**
+**Why not write it like this?**
 
 ~~~java
-// CỐ Ý SAI: không biên dịch nếu input có kiểu tĩnh Object.
+// INTENTIONALLY INVALID: does not compile if input has static type Object.
 static boolean wrong(Object input) {
     return input instanceof List<String> names;
 }
 ~~~
 
-Ở đây, kiểu tĩnh `Object` không cung cấp bằng chứng generic về `String`, còn phép kiểm tra runtime không thể xác nhận type argument cụ thể. Do đó mẫu `List<String> names` không tương thích với biểu thức `Object` trong trường hợp này.
+Here, static type `Object` provides no generic evidence of `String`, and the runtime test cannot confirm a concrete type argument. Therefore, the pattern `List<String> names` is incompatible with an `Object` expression in this case.
 
-Với một đối tượng `Object input`, cả dạng pattern `input instanceof List<String> names` và dạng so sánh kiểu `input instanceof List<String>` đều không phải cách hợp lệ để yêu cầu kiểm chứng type argument `String`.
+For an `Object input`, neither the pattern form `input instanceof List<String> names` nor the type-test form `input instanceof List<String>` is a valid way to demand verification of the `String` type argument.
 
-### Ví dụ không có dấu hỏi nhưng vẫn không đúng
+### An example without a question mark that is still invalid
 
 ~~~java
-// CỐ Ý SAI: không biên dịch.
+// INTENTIONALLY INVALID: does not compile.
 Object input = List.of("a");
 if (input instanceof List<Integer> numbers) {
     System.out.println(numbers.size());
 }
 ~~~
 
-Lỗi không phụ thuộc vào nội dung thực tế của `List.of("a")`: dù compiler biết phần tạo đối tượng phía bên phải chứa chuỗi, biến `input` được khai báo `Object`, và Java không thể dùng runtime `instanceof` để chứng minh kiểu `List<Integer>`.
+The error does not depend on the actual contents of `List.of("a")`: even though the compiler can see the right-hand object creation contains a string, `input` is declared as `Object`, and Java cannot use runtime `instanceof` to prove `List<Integer>`.
 
-## 4. Kiểm tra nội dung nếu thật sự cần List<String>
+## 4. Checking contents when you genuinely need List<String>
 
-Nếu yêu cầu nghiệp vụ là “đầu vào phải là list gồm toàn chuỗi”, hãy **kiểm tra hai tầng**:
+If the business requirement is “the input must be a list consisting entirely of strings”, perform a **two-level check**:
 
-1. `input instanceof List<?> list` để kiểm tra cấu trúc collection.
-2. Duyệt các phần tử, áp dụng `element instanceof String text` cho **từng phần tử**.
+1. `input instanceof List<?> list` to verify the collection structure.
+2. Iterate through the elements, applying `element instanceof String text` to **each element**.
 
-Sau đó, thay vì ép kiểu toàn bộ danh sách bằng unchecked cast, hãy tạo một `List<String>` mới từ những chuỗi đã kiểm tra.
+Then, rather than casting the whole list with an unchecked cast, build a new `List<String>` from the verified strings.
 
 ~~~java
 static List<String> requireStrings(Object input) {
@@ -112,15 +112,15 @@ static List<String> requireStrings(Object input) {
 }
 ~~~
 
-Đây là một **phương thức minh họa** đặt trong class đã import `java.util.List` và `java.util.ArrayList`. Nó không cần ép kiểu unchecked. Nếu có phần tử `null`, mẫu `instanceof String` không khớp nên phương thức cũng từ chối. Với list rỗng, vòng lặp không gặp phần tử sai nên trả một danh sách chuỗi rỗng: kết quả hợp lý khi ta định nghĩa điều kiện là “mọi phần tử, nếu có, đều là chuỗi”.
+This is an **illustrative method** placed inside a class importing `java.util.List` and `java.util.ArrayList`. It requires no unchecked casts. If there is a `null` element, `instanceof String` does not match, so the method rejects it as well. For an empty list, the loop finds no invalid elements and returns an empty string list: a reasonable result when the condition is defined as “every element, if present, is a string”.
 
-**Lưu ý về thời điểm kiểm tra:** Đoạn mã trên tạo danh sách mới sau khi kiểm tra từng phần tử. Nếu nguồn là collection mutable đang bị thay đổi đồng thời, cần xác định cách đồng bộ hoặc lấy bản chụp thích hợp. Một lần duyệt không tự biến collection nguồn thành bất biến hay đảm bảo không có race condition.
+**Timing note on validation:** The code above constructs a new list after checking each element. If the source is a mutable collection being modified concurrently, determine proper synchronization or take an appropriate snapshot. A single iteration does not automatically make the source collection immutable or prevent race conditions.
 
-## 5. Điểm tinh tế từ Java 16+: một số non-reifiable type pattern vẫn hợp lệ
+## 5. Java 16+ subtlety: some non-reifiable type patterns are valid
 
-Không nên dạy quy tắc cũ theo kiểu “`instanceof` chỉ cho phép kiểu reifiable trong mọi trường hợp”. Quy tắc đó **đã được nới trong Java 16**.
+Do not teach the outdated rule that “`instanceof` only allows reifiable types in all cases”. That rule **was relaxed in Java 16**.
 
-Xét:
+Consider:
 
 ~~~java
 List<Integer> numbers = new ArrayList<>(List.of(10, 20));
@@ -130,20 +130,20 @@ if (numbers instanceof ArrayList<Integer> arrayList) {
 }
 ~~~
 
-Đây là đoạn **hợp lệ trên Java 17+** khi đã import `java.util.List` và `java.util.ArrayList`.
+This snippet is **valid on Java 17+** with `java.util.List` and `java.util.ArrayList` imported.
 
-Vì sao được chấp nhận?
+Why is it accepted?
 
-- Biểu thức bên trái có **kiểu tĩnh `List<Integer>`**: phần `Integer` đã được thể hiện trong hợp đồng kiểu của chính biến đầu vào.
-- Mẫu bên phải có kiểu `ArrayList<Integer>`. Java có *casting conversion* hợp lệ từ `List<Integer>` đến `ArrayList<Integer>`.
-- Kiểm tra runtime xác nhận đối tượng là `ArrayList`; kết hợp với thông tin tĩnh sẵn có, compiler cho phép biến mẫu có kiểu `ArrayList<Integer>`.
-- JVM **không duyệt các phần tử để xác nhận chúng là Integer**. Nếu chương trình đã gây *heap pollution* thông qua raw/unchecked operations, thông tin tĩnh có thể không phản ánh nội dung thật và lỗi vẫn có thể xuất hiện ở chỗ đọc phần tử.
+- The left-hand expression has **static type `List<Integer>`**: the `Integer` part is already established in the input variable's type contract.
+- The pattern on the right has type `ArrayList<Integer>`. Java defines a valid *casting conversion* from `List<Integer>` to `ArrayList<Integer>`.
+- The runtime check confirms the object is an `ArrayList`; combined with the existing static information, the compiler allows the pattern variable to have type `ArrayList<Integer>`.
+- The JVM **does not iterate through the elements to verify they are Integers**. If the program already caused *heap pollution* via raw/unchecked operations, static information may not reflect actual contents and errors can still appear when reading elements.
 
-**Trường hợp tương phản, không hợp lệ:**
+**Contrasting, invalid case:**
 
 ~~~java
-// CỐ Ý SAI: List<Integer> không chuyển kiểu hợp lệ
-// sang ArrayList<String> trong phép kiểm tra này.
+// INTENTIONALLY INVALID: List<Integer> does not validly cast
+// to ArrayList<String> in this check.
 List<Integer> numbers = new ArrayList<>(List.of(10, 20));
 
 if (numbers instanceof ArrayList<String> strings) {
@@ -151,21 +151,21 @@ if (numbers instanceof ArrayList<String> strings) {
 }
 ~~~
 
-`Integer` và `String` là hai type arguments không tương thích trong trường hợp này. Java không thể suy ra một phép chuyển kiểu an toàn từ kiểu tĩnh `List<Integer>` sang `ArrayList<String>`.
+`Integer` and `String` are incompatible type arguments in this case. Java cannot derive a safe conversion from static type `List<Integer>` to `ArrayList<String>`.
 
-| Biểu thức (Java 17) | Kiểu tĩnh bên trái | Kết quả biên dịch | Vì sao |
+| Expression (Java 17) | Left static type | Compile result | Why |
 |---|---|---|---|
-| `input instanceof List<?> list` | `Object` | Hợp lệ | `List<?>` reifiable |
-| `input instanceof List<String> list` | `Object` | Lỗi | Không có kiểm tra an toàn type argument `String` |
-| `numbers instanceof ArrayList<Integer> a` | `List<Integer>` | Hợp lệ | Có casting conversion phù hợp từ kiểu tĩnh |
-| `numbers instanceof ArrayList<String> a` | `List<Integer>` | Lỗi | Không có casting conversion tương thích |
-| `input instanceof String text` | `Object` | Hợp lệ | Kiểu `String` nhận diện được tại runtime |
+| `input instanceof List<?> list` | `Object` | Valid | `List<?>` is reifiable |
+| `input instanceof List<String> list` | `Object` | Error | No safe runtime check for type argument `String` |
+| `numbers instanceof ArrayList<Integer> a` | `List<Integer>` | Valid | Valid casting conversion from static type |
+| `numbers instanceof ArrayList<String> a` | `List<Integer>` | Error | No compatible casting conversion |
+| `input instanceof String text` | `Object` | Valid | `String` type is identifiable at runtime |
 
-**Kết luận chính xác:** Việc kiểu ở bên phải non-reifiable **không tự quyết định** hợp lệ hay không trong Java 16+; cần xét cả kiểu tĩnh bên trái và quy tắc *casting conversion*. Nhưng sự cho phép của compiler tuyệt đối **không hàm ý** JVM có khả năng xác thực nội dung type arguments tại runtime.
+**Precise takeaway:** Whether the right-hand type is non-reifiable **does not by itself decide** validity in Java 16+; you must consider both the left-hand static type and *casting conversion* rules. Yet compiler acceptance never **implies** that the JVM can verify generic type arguments at runtime.
 
-## 6. Chương trình Java 17+ đầy đủ, chạy được
+## 6. Complete, runnable Java 17+ program
 
-Tạo file **`GenericInstanceofLimitsDemo.java`**:
+Create the file **`GenericInstanceofLimitsDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -207,7 +207,7 @@ public class GenericInstanceofLimitsDemo {
     }
 
     static String refined(List<Integer> numbers) {
-        // Hợp lệ trong Java 17 vì kiểu tĩnh bên trái là List<Integer>.
+        // Valid in Java 17 because the left-hand static type is List<Integer>.
         if (numbers instanceof ArrayList<Integer> arrayList) {
             int sum = 0;
             for (Integer value : arrayList) {
@@ -239,7 +239,7 @@ public class GenericInstanceofLimitsDemo {
 }
 ~~~
 
-Chạy tại thư mục chứa file với JDK 17 hoặc mới hơn:
+Run in the file's directory with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 GenericInstanceofLimitsDemo.java
@@ -256,21 +256,21 @@ invalid=non-string element
 array-list(sum=5)
 ~~~
 
-### Phân tích từng dòng
+### Line-by-line analysis
 
-1. `describe(mixed)` nhận một `List<?>` có ba phần tử. Trong vòng lặp, hai phần tử `"java"` và `"pattern"` khớp mẫu `String text` và không blank, còn số `7` không khớp.
-2. `describe(notList)` nhận chuỗi, không phải danh sách, nên trả `not-list`.
-3. `requireStrings(List.of("a", "b"))` đi qua hai kiểm tra `String` và xây một danh sách `List<String>` mới; `List.toString()` hiển thị `[a, b]`.
-4. `requireStrings(mixed)` gặp số `7` nên ném `IllegalArgumentException("non-string element")`; lời gọi trong `try/catch` in thông báo lỗi.
-5. `refined(numbers)` nhận tham số kiểu tĩnh `List<Integer>` trỏ tới `ArrayList`. Mẫu `ArrayList<Integer> arrayList` hợp lệ theo quy tắc casting conversion; hai giá trị `2` và `3` được cộng thành `5`.
+1. `describe(mixed)` receives a `List<?>` of three elements. In the loop, `"java"` and `"pattern"` match `String text` and are non-blank, while `7` does not match.
+2. `describe(notList)` receives a string, not a list, and returns `not-list`.
+3. `requireStrings(List.of("a", "b"))` passes two `String` checks and builds a new `List<String>`; `List.toString()` displays `[a, b]`.
+4. `requireStrings(mixed)` encounters `7` and throws `IllegalArgumentException("non-string element")`; the `try/catch` prints the error message.
+5. `refined(numbers)` receives a parameter of static type `List<Integer>` pointing to an `ArrayList`. The pattern `ArrayList<Integer> arrayList` is valid under casting conversion rules; `2` and `3` sum to `5`.
 
-Đoạn chạy thể hiện **hai bài toán riêng**: **(a)** xác định kiểu collection và xác thực phần tử thật sự, **(b)** làm hẹp kiểu triển khai collection trong khi giữ type argument đã được biết tĩnh.
+This run demonstrates **two separate problems**: **(a)** determining a collection's type and actually validating its elements, and **(b)** narrowing a collection's implementation type while preserving a statically known type argument.
 
-## 7. Pattern variable chỉ dùng khi chắc chắn match
+## 7. Pattern variables are only usable when definitely matched
 
-Khi mẫu khớp, biến mới được khởi tạo và có phạm vi theo **flow scoping**.
+When a pattern matches, the new variable is initialized and scoped according to **flow scoping**.
 
-**Ví dụ đúng với toán tử `&&`:**
+**Valid example with `&&`:**
 
 ~~~java
 if (input instanceof List<?> list && !list.isEmpty()) {
@@ -278,9 +278,9 @@ if (input instanceof List<?> list && !list.isEmpty()) {
 }
 ~~~
 
-Đây là đoạn code minh họa trong phạm vi có `Object input`. Do `&&` có short-circuit, vế phải chỉ được đánh giá nếu mẫu khớp; biến `list` khi ấy đã được khởi tạo.
+This snippet is in a scope containing `Object input`. Because `&&` short-circuits, the right-hand side is evaluated only if the pattern matched; `list` is then initialized.
 
-**Ví dụ đúng với guard clause:**
+**Valid example with a guard clause:**
 
 ~~~java
 if (!(input instanceof List<?> list)) {
@@ -289,54 +289,54 @@ if (!(input instanceof List<?> list)) {
 System.out.println(list.size());
 ~~~
 
-Dòng sau `if` chỉ có thể đạt tới khi mẫu khớp, vì nhánh thất bại đã `throw`.
+The line after `if` is reachable only when the pattern matched, because the failing branch throws.
 
-**Ví dụ sai:**
+**Invalid example:**
 
 ~~~java
-// CỐ Ý SAI: vế phải có thể chạy khi mẫu thất bại.
+// INTENTIONALLY INVALID: right-hand side can run when the pattern fails.
 if (input instanceof List<?> list || list.isEmpty()) {
     System.out.println("checked");
 }
 ~~~
 
-Với `||`, vế phải có thể chạy khi vế trái `false`, lúc đó biến mẫu `list` chưa có giá trị được gán; vì vậy code không biên dịch.
+With `||`, the right-hand side can run when the left-hand side is `false`, at which point `list` has no assigned value; therefore, the code does not compile.
 
-Flow scoping là một quy tắc **an toàn biến**, **không phải** cách kiểm tra type arguments của generic. Biến `list` trong những ví dụ đúng có kiểu `List<?>`, vẫn không phải `List<String>`.
+Flow scoping is a **variable safety** rule, **not** a way to inspect generic type arguments. The variable `list` in the valid examples has type `List<?>`, still not `List<String>`.
 
-## 8. Những giới hạn quan trọng khác
+## 8. Other important limitations
 
-### 8.1. Không thể dùng class literal cho kiểu generic có type argument
+### 8.1. Cannot use class literals for parameterized generic types
 
 ~~~java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 Class<?> c = List<String>.class;
 ~~~
 
-`List<String>.class` không tồn tại trong cú pháp Java; `List.class` là class literal hợp lệ. Reflection có thể đọc khai báo kiểu generic ở class, field, parameter thông qua `Type`/`ParameterizedType`, nhưng điều đó **không biến** một đối tượng list runtime thành một instance mang nhãn `List<String>` có thể kiểm tra bằng `instanceof`.
+`List<String>.class` does not exist in Java syntax; `List.class` is the valid class literal. Reflection can read generic type declarations on classes, fields, and parameters via `Type`/`ParameterizedType`, yet that **does not turn** a runtime list object into an instance tagged `List<String>` testable by `instanceof`.
 
-### 8.2. Không dùng unchecked cast để thay một kiểm tra không có thật
+### 8.2. Do not use unchecked casts to fake a non-existent check
 
 ~~~java
-// Ví dụ nguy hiểm: cast tới List<String> có thể đưa ra
-// cảnh báo unchecked và không kiểm tra từng phần tử.
+// Dangerous example: casting to List<String> can trigger
+// an unchecked warning and does not check elements.
 @SuppressWarnings("unchecked")
 static List<String> unsafe(Object input) {
     return (List<String>) input;
 }
 ~~~
 
-Nếu `input` là `List<Integer>`, phép cast trên có thể vượt qua bước kiểm tra class runtime do chỉ còn `List`, nhưng khi đọc phần tử và sử dụng như `String` có thể ném `ClassCastException`. `@SuppressWarnings("unchecked")` chỉ **ẩn cảnh báo**, không bổ sung kiểm tra an toàn.
+If `input` is a `List<Integer>`, the cast above passes the runtime class check because only `List` remains, yet reading an element and using it as a `String` can throw `ClassCastException`. `@SuppressWarnings("unchecked")` merely **hides the warning** without adding safety checks.
 
-**Lựa chọn thích hợp:** `List<?>` + kiểm tra từng phần tử + tạo một list kiểu cụ thể khi ứng dụng thật sự cần `List<String>`.
+**Appropriate choice:** `List<?>` + per-element checks + building a concretely typed list when the application truly needs `List<String>`.
 
-### 8.3. Kiểu generic ở vế trái không bảo vệ khỏi heap pollution
+### 8.3. A generic type on the left does not protect against heap pollution
 
-Java kiểm tra tính tương thích generic ở **compile time**. Nếu có raw type, unchecked conversion hoặc mã không tuân thủ hợp đồng kiểu, một biến khai báo `List<Integer>` vẫn có thể chứa giá trị không phải `Integer`. Mẫu `instanceof ArrayList<Integer> a` trong mục 5 chỉ xác nhận kiểu triển khai ở runtime; nó không tự phát hiện sự vi phạm nội dung này.
+Java verifies generic compatibility at **compile time**. If raw types, unchecked conversions, or contract-violating code are present, a variable declared as `List<Integer>` can still hold a non-`Integer` value. The `instanceof ArrayList<Integer> a` pattern in section 5 only confirms the runtime implementation class; it does not detect such content violations.
 
-Vì vậy, trong code có dữ liệu không tin cậy hoặc bridge từ raw APIs, không thể dựa vào `instanceof ArrayList<Integer>` để chứng minh danh sách chứa toàn số nguyên hợp lệ. Nếu yêu cầu bảo đảm từng phần tử, hãy validate dữ liệu đầu vào.
+Consequently, in code handling untrusted data or bridging raw APIs, do not rely on `instanceof ArrayList<Integer>` to prove the list contains only valid integers. If element guarantees are required, validate the input data.
 
-### 8.4. Đối tượng null luôn không khớp với type pattern instanceof
+### 8.4. null never matches an instanceof type pattern
 
 ~~~java
 Object input = null;
@@ -344,61 +344,61 @@ boolean ok = input instanceof List<?> list;
 System.out.println(ok); // false
 ~~~
 
-Không có biến `list` được khởi tạo ở đường không khớp. Việc thử `input instanceof List<?>` không thay thế một chính sách null/empty input theo nghiệp vụ; quyết định cần từ chối hay chấp nhận `null` và báo lỗi phù hợp.
+No `list` variable is initialized on the non-matching path. Testing `input instanceof List<?>` does not replace a business policy for `null`/empty inputs; decide whether to reject or accept `null` and report errors accordingly.
 
-### 8.5. Không dùng type pattern để bỏ qua giới hạn variance
+### 8.5. Do not use type patterns to bypass variance limits
 
-Dù `List<Integer>` và `List<Number>` đều là list và `Integer extends Number`, các kiểu generic này **không có quan hệ subtype** chỉ nhờ quan hệ giữa type arguments. Nếu cần đọc nhiều loại số, `List<? extends Number>` có thể là một kiểu tham số phù hợp cho API, nhưng từ một `Object` không thể chứng minh trực tiếp mẫu `List<? extends Number>` ở runtime. Kiểm tra từng phần tử vẫn là cách xác thực dữ liệu thực tế.
+Although `List<Integer>` and `List<Number>` are both lists and `Integer extends Number`, these generic types **have no subtype relationship** solely from the relationship between their type arguments. If you need to read various number types, `List<? extends Number>` may fit an API parameter, yet from an `Object` you cannot directly prove `List<? extends Number>` at runtime. Per-element checking remains the practical way to validate data.
 
-## 9. Checklist chọn cách giải quyết
+## 9. Checklist for choosing a solution
 
-| Nhu cầu | Cách phù hợp | Không nên làm |
+| Need | Suitable approach | What to avoid |
 |---|---|---|
-| Chỉ cần biết một `Object` có phải danh sách hay không | `input instanceof List<?> list` | Dùng raw `List` không cần thiết |
-| Cần đọc và xử lý mọi phần tử dưới dạng `Object` | Duyệt `List<?>` | Ép toàn list thành `List<String>` khi chưa kiểm tra |
-| Cần chắc chắn từng phần tử là `String` | `element instanceof String s` trong vòng lặp, dựng `List<String>` mới | Dùng `Object instanceof List<String>` |
-| Muốn làm hẹp `List<Integer>` thành `ArrayList<Integer>` | Mẫu `ArrayList<Integer> a` khi compiler cho phép | Tưởng rằng JVM xác nhận từng `Integer` |
-| Xử lý dữ liệu JSON/ngoại vi chưa có kiểu tin cậy | Validate cấu trúc và nội dung với bộ chuyển đổi phù hợp | Dùng unchecked cast rồi tắt warning |
-| Cần thông tin generic của một khai báo | Dùng API reflection về `Type`, hoặc cơ chế type token của thư viện nếu phù hợp | Nghĩ `List<String>.class` là runtime class hợp lệ |
-| Muốn dùng pattern variable ở biểu thức điều kiện | Đảm bảo control flow đi qua nhánh đã match, thường với `&&` | Dùng biến mẫu ở vế phải `||` khi có thể chưa khởi tạo |
+| Only need to know if an `Object` is a list | `input instanceof List<?> list` | Unnecessarily using raw `List` |
+| Need to read and process every element as `Object` | Iterate over `List<?>` | Casting the whole list to `List<String>` without checking |
+| Must guarantee every element is a `String` | `element instanceof String s` in a loop, building a new `List<String>` | Using `Object instanceof List<String>` |
+| Want to narrow `List<Integer>` to `ArrayList<Integer>` | Pattern `ArrayList<Integer> a` when allowed by compiler | Assuming the JVM checks every `Integer` |
+| Handling JSON/external data without trusted types | Validate structure and contents with an appropriate converter | Using unchecked casts and suppressing warnings |
+| Need generic metadata of a declaration | Use `Type` reflection APIs, or a library type token if appropriate | Thinking `List<String>.class` is a valid runtime class |
+| Want to use a pattern variable in a conditional | Ensure control flow goes through the matched branch, typically with `&&` | Using the pattern variable on the right side of `\|\|` when possibly uninitialized |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** `Object value = List.of("a", "b");`. Vì sao `value instanceof List<String> names` không biên dịch?
+**Question 1.** `Object value = List.of("a", "b");`. Why does `value instanceof List<String> names` fail to compile?
 
-**Đáp án:** Kiểu tĩnh bên trái chỉ là `Object`. Không có casting conversion kiểm tra được type argument `String` ở runtime; `List<String>` là kiểu không reifiable trong ngữ cảnh này. Hãy dùng `List<?> names` và kiểm tra phần tử nếu cần.
+**Answer:** The left-hand static type is only `Object`. There is no casting conversion that can verify the `String` type argument at runtime; `List<String>` is non-reifiable in this context. Use `List<?> names` and check elements if needed.
 
-**Câu 2.** `value instanceof List<?> list` chứng minh các phần tử thuộc kiểu gì?
+**Question 2.** What element types does `value instanceof List<?> list` prove?
 
-**Đáp án:** Không chứng minh kiểu phần tử cụ thể nào. Nó kiểm tra đối tượng là `List` và cho phép thao tác an toàn qua wildcard.
+**Answer:** It proves no concrete element type. It checks that the object is a `List` and enables safe interaction via the wildcard.
 
-**Câu 3.** Vì sao `List<Integer> numbers; numbers instanceof ArrayList<Integer> arrayList` có thể hợp lệ trên Java 17 dù kiểu `ArrayList<Integer>` không reifiable?
+**Question 3.** Why can `List<Integer> numbers; numbers instanceof ArrayList<Integer> arrayList` be valid on Java 17 even though `ArrayList<Integer>` is non-reifiable?
 
-**Đáp án:** Compiler đã biết `Integer` từ kiểu tĩnh `List<Integer>` và có casting conversion hợp lệ tới `ArrayList<Integer>`. Runtime kiểm tra kiểu triển khai `ArrayList`, **không** kiểm tra từng phần tử `Integer`. Đây là thay đổi hợp lệ từ Java 16+, không phải ngoại lệ khiến generic được reify.
+**Answer:** The compiler already knows `Integer` from the static type `List<Integer>` and has a valid casting conversion to `ArrayList<Integer>`. Runtime checks the `ArrayList` implementation class, **not** each `Integer` element. This is a valid Java 16+ rule, not an exception making generics reified.
 
-**Câu 4.** Sau khi kiểm tra `List<?>`, có thể thực hiện `list.add("x")` không?
+**Question 4.** After matching `List<?>`, can you call `list.add("x")`?
 
-**Đáp án:** Không nên và thường không được compiler cho phép vì kiểu phần tử thực tế chưa rõ. Có thể gọi `list.size()` hoặc đọc phần tử dưới dạng `Object`; nếu cần list có thể thêm `String`, tạo một `List<String>` mới đã xác thực.
+**Answer:** You should not, and the compiler forbids it because the actual element type is unknown. You can call `list.size()` or read elements as `Object`; if you need a list where `String` can be added, create a new validated `List<String>`.
 
-**Câu 5.** Nếu `requireStrings` nhận một list rỗng, nó có trả về được `List<String>` không?
+**Question 5.** If `requireStrings` receives an empty list, does it return a `List<String>`?
 
-**Đáp án:** Có. Không có phần tử trái yêu cầu, vòng lặp không lỗi và phương thức tạo một danh sách chuỗi rỗng. Đây là lựa chọn theo hợp đồng kiểm tra “mọi phần tử đều là chuỗi”; các ứng dụng muốn list không rỗng phải thêm điều kiện riêng.
+**Answer:** Yes. No element violates the requirement, the loop finishes without error, and the method creates an empty string list. This follows the contract “every element is a string”; applications wanting a non-empty list must add a separate check.
 
-**Câu 6.** Vì sao `if (value instanceof List<?> list || list.isEmpty())` sai?
+**Question 6.** Why is `if (value instanceof List<?> list || list.isEmpty())` invalid?
 
-**Đáp án:** Khi mẫu ở vế trái không khớp, Java mới đánh giá vế phải của `||`, trong khi `list` chưa được khởi tạo. Thay bằng `&&` cho phép dùng biến khi đã match, hoặc tách bước kiểm tra.
+**Answer:** Java evaluates the right-hand side of `||` only when the left-hand pattern fails to match, leaving `list` uninitialized. Replacing it with `&&` lets you use the variable after a match, or you can separate the checks.
 
-**Câu 7.** Ép `(List<String>) someObject` có kiểm tra từng phần tử để ngăn `ClassCastException` không?
+**Question 7.** Does casting `(List<String>) someObject` check every element to prevent `ClassCastException`?
 
-**Đáp án:** Không. Generic cast từ dữ liệu chưa tin cậy có thể là *unchecked*; phần tử sai kiểu có thể gây `ClassCastException` về sau. Hãy xác thực nội dung khi thật sự cần đảm bảo kiểu.
+**Answer:** No. A generic cast from untrusted data can be *unchecked*; wrongly typed elements can trigger `ClassCastException` later. Validate contents whenever type guarantees are genuinely required.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification 17, `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.6).
-- [Java Language Specification 17, `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.7).
-- [Java Language Specification 17, `15.20.2 — The instanceof Operator](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.20.2): quy tắc tương thích ở compile time, giới hạn runtime và ví dụ `List<Integer> instanceof ArrayList<Integer>` hợp lệ từ Java 16.
-- [Java Language Specification 17, `14.30 — Patterns](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.30): type patterns và phạm vi biến mẫu.
-- [Oracle Java 17 — Pattern Matching for instanceof](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): ví dụ sử dụng và flow scoping.
-- [OpenJDK JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): tính năng chính thức từ Java 16.
+- [Java Language Specification 17, §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.6).
+- [Java Language Specification 17, §4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.7).
+- [Java Language Specification 17, §15.20.2 — The instanceof Operator](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.20.2): compile-time compatibility rules, runtime limits, and the `List<Integer> instanceof ArrayList<Integer>` example valid since Java 16.
+- [Java Language Specification 17, §14.30 — Patterns](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.30): type patterns and pattern variable scope.
+- [Oracle Java 17 — Pattern Matching for instanceof](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof.html): usage examples and flow scoping.
+- [OpenJDK JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394): standard feature since Java 16.
 
-**Ghi nhớ:** **`List<?>` kiểm tra được “đây là list”, không kiểm tra được “đây là list của String”.** Trên Java 16+, một số mẫu với kiểu generic non-reifiable vẫn có thể hợp lệ nhờ thông tin kiểu tĩnh của biểu thức bên trái; điều đó không thay đổi bản chất type erasure. Với dữ liệu runtime cần bảo đảm kiểu phần tử, luôn kiểm tra từng phần tử hoặc áp dụng bộ xác thực dữ liệu phù hợp.
+**Key takeaway:** **`List<?>` verifies “this is a list”, not “this is a list of String”.** On Java 16+, certain patterns with non-reifiable generic types can still be valid thanks to static type information on the left-hand expression; that does not alter the nature of type erasure. For runtime data needing element-type guarantees, always inspect elements individually or apply an appropriate data validator.

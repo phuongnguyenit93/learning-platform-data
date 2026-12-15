@@ -1,18 +1,18 @@
-# Vai trò của named module, unnamed module và `ALL-UNNAMED`
+# Roles of Named Modules, Unnamed Modules, and `ALL-UNNAMED`
 
-Java Platform Module System (JPMS) chia mã Java thành các module để mô tả dependency, giới hạn package được truy cập và kiểm soát quyền reflection. Khi chạy ứng dụng, một class có thể thuộc named module hoặc unnamed module tùy cách class đó được nạp. Khái niệm `ALL-UNNAMED` thường xuất hiện trong các tùy chọn dòng lệnh của JVM để cấp một quyền truy cập cho mọi unnamed module.
+The Java Platform Module System (JPMS) divides Java code into modules to describe dependencies, restrict accessible packages, and control reflection permissions. When running an application, a class can belong to a named module or an unnamed module depending on how it is loaded. The term `ALL-UNNAMED` frequently appears in JVM command-line options to grant an access permission to all unnamed modules.
 
-Ba khái niệm này liên quan chặt chẽ nhưng không đồng nghĩa:
+These three concepts are closely related but not synonymous:
 
-- **Named module** có tên và module descriptor, thường được mô tả trong `module-info.java`.
-- **Unnamed module** chứa các class được nạp từ classpath bởi một class loader; nó không có tên module hay descriptor tường minh.
-- **`ALL-UNNAMED`** là ký hiệu đặc biệt trong một số tùy chọn module của `javac` và `java`, đại diện cho tất cả unnamed module. Đây không phải tên của một module thực.
+- **Named module** has a name and a module descriptor, typically described in `module-info.java`.
+- **Unnamed module** contains classes loaded from the classpath by a class loader; it has no module name or explicit descriptor.
+- **`ALL-UNNAMED`** is a special token in certain module options of `javac` and `java`, representing all unnamed modules. It is not the name of an actual module.
 
-Hiểu đúng ba khái niệm giúp giải quyết lỗi `module does not read`, `package is not visible` hoặc `InaccessibleObjectException` khi ứng dụng và thư viện đang chuyển từ classpath sang module path, đặc biệt sau khi JDK tăng cường đóng gói các API nội bộ.
+Understanding these three concepts properly helps resolve `module does not read`, `package is not visible`, or `InaccessibleObjectException` errors when applications and libraries are migrating from the classpath to the module path, especially after the JDK strengthened encapsulation of internal APIs.
 
-## 1. Named module là gì?
+## 1. What is a named module?
 
-Named module là module có tên xác định và có module descriptor. Với module tường minh, descriptor được khai báo trong file `module-info.java` ở gốc source của module:
+A named module is a module with a defined name and a module descriptor. For an explicit module, the descriptor is declared in a `module-info.java` file at the root of the module's source:
 
 ```java
 module com.example.orders {
@@ -24,37 +24,37 @@ module com.example.orders {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `com.example.orders` là tên module.
-- `requires java.logging` khai báo dependency module.
-- `exports com.example.orders.api` cho phép module khác truy cập các kiểu public trong package API.
-- `opens com.example.orders.model to com.example.json` cho phép module JSON thực hiện deep reflection trên package model ở runtime.
+- `com.example.orders` is the module name.
+- `requires java.logging` declares a module dependency.
+- `exports com.example.orders.api` allows other modules to access public types in the API package.
+- `opens com.example.orders.model to com.example.json` allows the JSON module to perform deep reflection on the model package at runtime.
 
-Một module tường minh có thể khai báo thêm `uses`, `provides ... with ...`, `requires transitive`, `requires static`, qualified exports và qualified opens. Descriptor tạo thành hợp đồng module để compiler và runtime kiểm tra dependency và ranh giới truy cập.
+An explicit module can also declare `uses`, `provides ... with ...`, `requires transitive`, `requires static`, qualified exports, and qualified opens. The descriptor forms a module contract so the compiler and runtime can verify dependencies and access boundaries.
 
-Named module thường được đặt trên **module path** bằng `--module-path` hoặc `-p`, sau đó được khởi chạy bằng tên module:
+Named modules are usually placed on the **module path** using `--module-path` or `-p`, then launched by module name:
 
 ```powershell
 java --module-path mods -m com.example.orders/com.example.orders.Main
 ```
 
-`mods` là thư mục chứa module đã biên dịch hoặc các JAR module. Cú pháp `-m module/class` chỉ định module chính và class main.
+`mods` is a directory containing compiled modules or modular JARs. The `-m module/class` syntax specifies the main module and main class.
 
-Một named module tường minh đọc module `java.base` ngầm định và các module được khai báo bằng `requires` (cùng các cạnh readability được bổ sung hợp lệ). Nó không tự động đọc mọi module trong runtime image. Với `requires transitive`, module khác đọc module hiện tại cũng được đọc dependency được đánh dấu transitive; `requires static` biểu diễn dependency cần khi biên dịch nhưng có thể không cần ở runtime.
+An explicit named module implicitly reads the `java.base` module and the modules declared via `requires` (along with validly added readability edges). It does not automatically read every module in the runtime image. With `requires transitive`, other modules reading the current module also read the dependency marked transitive; `requires static` represents a dependency needed at compile time that may not be needed at runtime.
 
-## 2. Automatic module cũng là named module
+## 2. Automatic modules are also named modules
 
-Một JAR không có `module-info.class` nhưng được đặt trên module path có thể được xem là *automatic module*. Tên module được lấy từ thuộc tính `Automatic-Module-Name` trong manifest nếu có; nếu không, runtime suy ra từ tên JAR.
+A JAR without `module-info.class` placed on the module path can be treated as an *automatic module*. Its module name is taken from the `Automatic-Module-Name` attribute in the manifest if present; otherwise, the runtime derives it from the JAR filename.
 
-Automatic module là cầu nối hỗ trợ chuyển đổi thư viện từ classpath sang module path:
+Automatic modules act as a bridge to help migrate libraries from the classpath to the module path:
 
-- Nó có tên module và tham gia vào module resolution như một named module.
-- Nó đọc các module khác trong configuration theo quy tắc của automatic module.
-- Các package của nó được export để hỗ trợ tương thích với thư viện chưa có descriptor tường minh.
-- Nó chưa thể hiện ranh giới dependency và package chặt chẽ như một module có `module-info.java` được thiết kế rõ ràng.
+- It has a module name and participates in module resolution as a named module.
+- It reads other modules in the configuration according to automatic module rules.
+- Its packages are exported to support compatibility with libraries that do not yet have an explicit descriptor.
+- It does not yet express strict dependency and package boundaries like a well-designed module with `module-info.java`.
 
-Ví dụ một thư viện được đưa vào module path:
+Example of a library placed on the module path:
 
 ```text
 mods/
@@ -62,89 +62,89 @@ mods/
   jackson-databind-2.x.jar
 ```
 
-Nếu JAR thư viện không có descriptor, nó có thể được resolve thành automatic module với tên lấy từ manifest hoặc tên file. Hãy kiểm tra tên module mà thư viện công bố trước khi viết `requires`; không đoán tên module từ tên artifact Maven.
+If a library JAR lacks a descriptor, it may be resolved as an automatic module with a name taken from the manifest or filename. Check the module name published by the library before writing `requires`; do not guess the module name from the Maven artifact name.
 
-Automatic module vẫn là **named module**. Vì vậy, `ALL-UNNAMED` không đại diện cho automatic module, kể cả khi JAR đó vốn được dùng trên classpath ở cấu hình triển khai cũ.
+An automatic module is still a **named module**. Therefore, `ALL-UNNAMED` does not represent automatic modules, even if that JAR was previously used on the classpath in older deployment setups.
 
-## 3. Unnamed module là gì?
+## 3. What is an unnamed module?
 
-Khi chạy ứng dụng bằng classpath (`-cp` hoặc `--class-path`), các class được nạp từ classpath thuộc unnamed module của class loader tương ứng. Unnamed module không có tên và không có `module-info.java`.
+When running an application using the classpath (`-cp` or `--class-path`), classes loaded from the classpath belong to the unnamed module of the corresponding class loader. An unnamed module has no name and no `module-info.java`.
 
-Ví dụ:
+Example:
 
 ```powershell
 java --class-path "app.jar;lib/*" com.example.Main
 ```
 
-Trên Windows, dấu phân cách classpath là `;`; trên Linux và macOS thường là `:`. Lệnh trên đặt `app.jar` và các JAR trong `lib` trên classpath, vì vậy các class đó thuộc unnamed module của class loader nạp chúng.
+On Windows, the classpath separator is `;`; on Linux and macOS it is typically `:`. The command above puts `app.jar` and the JARs in `lib` on the classpath, so those classes belong to the unnamed module of the class loader that loads them.
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Mỗi class loader có unnamed module riêng cho các class không thuộc named module.
-- Unnamed module không có tên để ghi trong `requires`.
-- Unnamed module đọc tất cả named module trong module configuration.
-- Các package của unnamed module được xem là exported và open, giúp mã classpath tương tác với public API của named module và hỗ trợ reflection.
-- Việc một package được export không loại bỏ các quy tắc truy cập thông thường của Java như `public`, `protected`, package-private và `private`.
+- Each class loader has its own unnamed module for classes not belonging to named modules.
+- An unnamed module has no name to write in `requires`.
+- An unnamed module reads all named modules in the module configuration.
+- Packages of an unnamed module are considered exported and open, helping classpath code interact with public APIs of named modules and supporting reflection.
+- A package being exported does not eliminate ordinary Java access rules such as `public`, `protected`, package-private, and `private`.
 
-Điều này giải thích vì sao ứng dụng chạy trên classpath thường có thể dùng public API của nhiều JDK module mà không cần khai báo `requires` trong `module-info.java`. Tuy nhiên, khi chuyển ứng dụng thành named module, các dependency và quyền truy cập phải được khai báo rõ ràng hơn.
+This explains why applications running on the classpath can usually use public APIs of many JDK modules without declaring `requires` in `module-info.java`. However, when converting an application into a named module, dependencies and access permissions must be declared more explicitly.
 
-## 4. `ALL-UNNAMED` là gì?
+## 4. What is `ALL-UNNAMED`?
 
-`ALL-UNNAMED` là một target đặc biệt được hỗ trợ bởi các tùy chọn module như `--add-reads`, `--add-exports` và `--add-opens`. Nó có nghĩa là **mọi unnamed module**, bao gồm unnamed module được tạo sau khi JVM khởi động.
+`ALL-UNNAMED` is a special target supported by module options such as `--add-reads`, `--add-exports`, and `--add-opens`. It means **all unnamed modules**, including unnamed modules created after the JVM starts.
 
-Ví dụ:
+Example:
 
 ```powershell
 java --add-opens java.base/java.lang=ALL-UNNAMED --class-path app.jar com.example.Main
 ```
 
-Lệnh này mở package `java.lang` của module `java.base` cho deep reflection từ tất cả unnamed module trong tiến trình. Nó thường được dùng như một biện pháp tương thích tạm thời khi thư viện cũ chạy trên classpath cần reflection sâu vào JDK hoặc vào một named module.
+This command opens the `java.lang` package of module `java.base` for deep reflection from all unnamed modules in the process. It is commonly used as a temporary compatibility measure when a legacy library running on the classpath needs deep reflection into the JDK or a named module.
 
-`ALL-UNNAMED` không phải:
+`ALL-UNNAMED` is not:
 
-- Một module có thể khai báo trong `module-info.java`.
-- Một giá trị có thể dùng ở vế trái của `--add-reads`.
-- Tên của tất cả named module.
-- Tên module của một JAR automatic module.
-- Cơ chế tự động export mọi package của tất cả named module.
+- A module that can be declared in `module-info.java`.
+- A value that can be used on the left-hand side of `--add-reads`.
+- The name of all named modules.
+- The module name of an automatic module JAR.
+- A mechanism that automatically exports every package of all named modules.
 
-Nó chỉ đại diện cho unnamed modules ở vị trí target mà tùy chọn tương ứng cho phép. Named module và automatic module không thuộc nhóm này.
+It only represents unnamed modules in the target position permitted by the corresponding option. Named modules and automatic modules do not belong to this group.
 
-## 5. Phân biệt readability, exports và opens
+## 5. Distinguishing readability, exports, and opens
 
-Để một class trong module A truy cập một kiểu public thuộc package của module B, thông thường phải thỏa mãn hai điều kiện:
+For a class in module A to access a public type in a package of module B, two conditions must typically be met:
 
-1. Module A **đọc được** module B (readability).
-2. Module B **export** package chứa kiểu đó cho module A (accessibility qua ranh giới module).
+1. Module A **reads** module B (readability).
+2. Module B **exports** the package containing that type to module A (accessibility across module boundaries).
 
-Reflection sâu vào thành viên không public cần thêm quyền `opens` cho package ở runtime.
+Deep reflection into non-public members additionally requires `opens` permission for the package at runtime.
 
-| Cơ chế | Cấp quyền gì? | Không tự cấp quyền gì? |
+| Mechanism | What permission does it grant? | What does it NOT automatically grant? |
 | --- | --- | --- |
-| `requires` / `--add-reads` | Module nguồn đọc được module đích. | Không tự export package hoặc mở deep reflection. |
-| `exports` / `--add-exports` | Cho phép truy cập các kiểu và thành viên public trong package đã export. | Không mở private member cho deep reflection. |
-| `opens` / `--add-opens` | Cho phép deep reflection vào package ở runtime. | Không làm package trở thành API public để code nguồn import tùy ý. |
+| `requires` / `--add-reads` | Source module can read target module. | Does not automatically export packages or open deep reflection. |
+| `exports` / `--add-exports` | Allows accessing public types and members in the exported package. | Does not open private members for deep reflection. |
+| `opens` / `--add-opens` | Allows deep reflection into the package at runtime. | Does not make the package a public API for source code to import arbitrarily. |
 
-Có thể hình dung luồng truy cập như sau:
+The access flow can be pictured as follows:
 
 ```text
-Module A muốn dùng public type trong package của module B
+Module A wants to use a public type in a package of Module B
         |
-        +-- A có readability tới B?
-        |       +-- Không: khai báo requires hoặc bổ sung read edge phù hợp
+        +-- Does A have readability to B?
+        |       +-- No: declare requires or add an appropriate read edge
         |
-        +-- B export package cho A?
-                +-- Không: thiết kế exports hoặc bổ sung export có phạm vi hẹp
+        +-- Does B export the package to A?
+                +-- No: design exports or add a narrowly scoped export
 
-Framework cần truy cập private member bằng reflection?
-        +-- B phải opens package cho module của framework ở runtime
+Does a framework need to access private members via reflection?
+        +-- B must open the package to the framework's module at runtime
 ```
 
-Không nên dùng `--add-opens` để chữa mọi lỗi `module does not read` hoặc lỗi package không visible. Hãy xác định chính xác lớp lỗi thuộc readability, exports hay deep reflection.
+Do not use `--add-opens` to fix every `module does not read` or package-not-visible error. Determine accurately whether the error layer is readability, exports, or deep reflection.
 
-## 6. `exports` và `opens` trong module-info.java
+## 6. `exports` and `opens` in module-info.java
 
-`exports` công bố package như một phần API mà module khác được phép dùng:
+`exports` exposes a package as part of an API that other modules are allowed to use:
 
 ```java
 module com.example.catalog {
@@ -153,9 +153,9 @@ module com.example.catalog {
 }
 ```
 
-Lệnh đầu export package API cho mọi module đọc được `com.example.catalog`. Lệnh thứ hai là *qualified export*: chỉ module `com.example.plugin` được truy cập package SPI.
+The first directive exports the API package to every module that reads `com.example.catalog`. The second is a *qualified export*: only module `com.example.plugin` can access the SPI package.
 
-`opens` cho phép framework dùng reflection sâu vào package:
+`opens` allows frameworks to perform deep reflection into a package:
 
 ```java
 module com.example.catalog {
@@ -166,57 +166,57 @@ module com.example.catalog {
 }
 ```
 
-Ở đây package model không trở thành public API cho code nguồn bên ngoài. Module JSON được phép truy cập reflective vào các thành viên trong package theo cơ chế reflection của Java.
+Here the model package does not become a public API for external source code. The JSON module is allowed reflective access to members in the package under Java reflection mechanisms.
 
-Có thể khai báo `open module` để mở tất cả package cho deep reflection, nhưng phạm vi đó rộng hơn nhiều. `open module` không tự động export các package cho code nguồn truy cập public API; việc export vẫn cần khai báo riêng. Với ứng dụng hiện đại, ưu tiên qualified `opens package to framework.module` để chỉ cấp quyền cho đúng framework cần thiết.
+You can declare an `open module` to open all packages for deep reflection, but its scope is much wider. `open module` does not automatically export packages for source code to access public APIs; exports still need to be declared separately. In modern applications, prefer qualified `opens package to framework.module` to grant permission only to the exact framework needed.
 
-## 7. Vai trò của `--add-reads`
+## 7. Role of `--add-reads`
 
-`--add-reads` bổ sung một cạnh readability trong module graph tại thời điểm chạy (và có tùy chọn tương ứng ở compiler). Ví dụ một named module cần tạm thời đọc các class vẫn đang ở classpath:
+`--add-reads` adds a readability edge in the module graph at runtime (with a corresponding option in the compiler). For example, a named module temporarily needing to read classes still on the classpath:
 
 ```powershell
 java --add-reads com.example.app=ALL-UNNAMED --module-path mods --class-path legacy-lib.jar -m com.example.app/com.example.app.Main
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `com.example.app` là named module nguồn.
-- `ALL-UNNAMED` là target gồm các unnamed module chứa code classpath.
-- Quyền này chỉ bổ sung readability; package và kiểu cần dùng vẫn phải thỏa điều kiện export/accessibility tương ứng.
+- `com.example.app` is the source named module.
+- `ALL-UNNAMED` is the target consisting of unnamed modules containing classpath code.
+- This permission only adds readability; packages and types to be used must still satisfy export/accessibility conditions.
 
-Trong `module-info.java`, không thể viết `requires ALL-UNNAMED`. `ALL-UNNAMED` không phải module name. Nếu dependency đã có module name ổn định, cách lâu dài là đặt thư viện trên module path và khai báo `requires <library.module>`.
+In `module-info.java`, you cannot write `requires ALL-UNNAMED`. `ALL-UNNAMED` is not a module name. Once a dependency has a stable module name, the long-term approach is to place the library on the module path and declare `requires <library.module>`.
 
-`--add-reads` phù hợp làm cầu nối trong migration hoặc tích hợp đặc biệt. Nếu ứng dụng cần quyền này lâu dài, hãy xem lại cách đóng gói dependency và ranh giới module.
+`--add-reads` is suitable as a bridge during migration or special integration. If an application needs this permission long-term, review how dependencies are packaged and module boundaries are structured.
 
-## 8. Vai trò của `--add-exports`
+## 8. Role of `--add-exports`
 
-`--add-exports` export một package của named module tới target module ở ngoài module descriptor. Nó hữu ích trong migration hoặc khi phải tương thích với package chưa được export.
+`--add-exports` exports a package of a named module to a target module outside the module descriptor. It is useful during migration or when compatibility with an unexported package is required.
 
-Ví dụ tổng quát với package nội bộ của một thư viện:
+General example with an internal package of a library:
 
 ```powershell
 java --module-path mods --add-modules com.example.library --add-exports com.example.library/com.example.library.internal=ALL-UNNAMED --class-path app.jar com.example.Main
 ```
 
-Trong ví dụ này, module `com.example.library` nằm trên module path còn ứng dụng `app.jar` nằm trên classpath. Lệnh cho code trong unnamed module truy cập các kiểu public thuộc package `com.example.library.internal` của named module `com.example.library`. Nó không cho phép reflection sâu vào private member của package đó.
+In this example, module `com.example.library` is on the module path while application `app.jar` is on the classpath. The command lets code in unnamed modules access public types in the `com.example.library.internal` package of named module `com.example.library`. It does not permit deep reflection into private members of that package.
 
-Khi dùng JDK internal package, ví dụ `sun.*` hoặc `com.sun.*`, `--add-exports` có thể tạm thời làm code cũ chạy được, nhưng API nội bộ không có cam kết tương thích như Java SE API. Ưu tiên thay bằng API công khai được hỗ trợ; không biến một export nội bộ thành phụ thuộc lâu dài.
+When using JDK internal packages such as `sun.*` or `com.sun.*`, `--add-exports` may temporarily allow legacy code to run, but internal APIs have no compatibility commitment like Java SE APIs. Prefer replacing them with supported public APIs; do not turn an internal export into a long-term dependency.
 
-## 9. Vai trò của `--add-opens` và `ALL-UNNAMED`
+## 9. Role of `--add-opens` and `ALL-UNNAMED`
 
-Framework như serializer, dependency injection hoặc ORM đôi khi cần truy cập field/constructor không public bằng reflection. Nếu ứng dụng hoặc framework ở unnamed module, có thể tạm mở package của named module cho `ALL-UNNAMED`:
+Frameworks such as serializers, dependency injection containers, or ORMs sometimes need to access non-public fields/constructors via reflection. If the application or framework is in an unnamed module, you can temporarily open a package of a named module to `ALL-UNNAMED`:
 
 ```powershell
 java --add-opens com.example.app/com.example.app.model=ALL-UNNAMED --module-path mods -m com.example.app/com.example.app.Main
 ```
 
-Lệnh này mở package `com.example.app.model` của module `com.example.app` cho mọi unnamed module. Nếu framework đã là named module, nên chỉ mở cho đúng module đó:
+This command opens the `com.example.app.model` package of module `com.example.app` to all unnamed modules. If the framework is already a named module, open it only to that specific module:
 
 ```powershell
 java --add-opens com.example.app/com.example.app.model=com.example.json --module-path mods -m com.example.app/com.example.app.Main
 ```
 
-Hoặc khai báo trong module descriptor:
+Or declare it in the module descriptor:
 
 ```java
 module com.example.app {
@@ -225,69 +225,69 @@ module com.example.app {
 }
 ```
 
-Chỉ dùng `ALL-UNNAMED` khi consumer thực sự nằm trên classpath và không thể chuyển sang named module. Vì nó mở package cho mọi unnamed module, phạm vi quyền rộng hơn việc mở cho một module cụ thể.
+Use `ALL-UNNAMED` only when the consumer truly resides on the classpath and cannot be moved to a named module. Because it opens the package to every unnamed module, its scope is broader than opening to one specific module.
 
-`--add-opens` là tùy chọn runtime. Nó không thay thế `exports` để code nguồn import public type khi biên dịch. Nếu lỗi xuất hiện ở compile time, hãy kiểm tra `requires` và `exports` trước.
+`--add-opens` is a runtime option. It does not replace `exports` for source code to import public types at compile time. If errors occur at compile time, check `requires` and `exports` first.
 
-## 10. So sánh ba tùy chọn dòng lệnh
+## 10. Comparing the three command-line options
 
-| Tùy chọn | Ví dụ | Dùng để |
+| Option | Example | Used to |
 | --- | --- | --- |
-| `--add-reads` | `--add-reads com.example.app=ALL-UNNAMED` | Cho named module đọc unnamed module. |
-| `--add-exports` | `--add-exports com.example.lib/com.example.lib.internal=ALL-UNNAMED` | Cho target module truy cập public type trong package chưa export. |
-| `--add-opens` | `--add-opens com.example.app/com.example.app.model=ALL-UNNAMED` | Cho unnamed module deep reflection vào package ở runtime. |
+| `--add-reads` | `--add-reads com.example.app=ALL-UNNAMED` | Allow a named module to read unnamed modules. |
+| `--add-exports` | `--add-exports com.example.lib/com.example.lib.internal=ALL-UNNAMED` | Allow a target module to access public types in an unexported package. |
+| `--add-opens` | `--add-opens com.example.app/com.example.app.model=ALL-UNNAMED` | Allow unnamed modules deep reflection into a package at runtime. |
 
-Định dạng chung của hai tùy chọn export/opens là:
+The general syntax of the two export/opens options is:
 
 ```text
 --add-exports <source-module>/<package>=<target-module>
 --add-opens   <source-module>/<package>=<target-module>
 ```
 
-`ALL-UNNAMED` xuất hiện ở vế target. Với `--add-reads`, named module là vế source và `ALL-UNNAMED` có thể là vế target. Các tùy chọn này không làm thay đổi file `module-info.java`: `--add-reads` và `--add-exports` có thể dùng ở compiler/runtime tương ứng, còn `--add-opens` là quyền mở package ở runtime.
+`ALL-UNNAMED` appears in the target position. For `--add-reads`, the named module is the source and `ALL-UNNAMED` can be the target. These options do not modify `module-info.java`: `--add-reads` and `--add-exports` can be used in the compiler/runtime accordingly, while `--add-opens` is a runtime package-opening permission.
 
-## 11. Cách đọc lỗi module phổ biến
+## 11. How to read common module errors
 
-| Thông báo hoặc triệu chứng | Vấn đề có thể gặp | Hướng xử lý |
+| Message or Symptom | Possible Issue | Resolution |
 | --- | --- | --- |
-| `module X does not read module Y` | Thiếu readability. | Khai báo `requires Y`; chỉ dùng `--add-reads` làm cầu nối có kiểm soát. |
-| `package ... is not visible` | Package chưa export hoặc module chưa được đọc. | Kiểm tra cả `requires` và `exports`. |
-| `IllegalAccessError` | Truy cập bị chặn ở runtime do module access hoặc binary linkage. | Kiểm tra descriptor, exports và cấu hình module lúc chạy. |
-| `InaccessibleObjectException` | Reflection sâu vào package chưa open. | Dùng `opens` có phạm vi hẹp hoặc `--add-opens` tạm thời. |
-| Classpath app chạy được nhưng named module không chạy | Classpath trước đây dùng unnamed module với quyền rộng hơn. | Chuyển dependency sang module path, khai báo module descriptor và mở đúng package cho framework. |
-| Thư viện hoạt động trên classpath nhưng tên module không resolve | JAR trên module path có tên automatic module khác dự kiến hoặc có vấn đề module resolution. | Kiểm tra `Automatic-Module-Name`, module descriptor và tên module thực tế. |
+| `module X does not read module Y` | Missing readability. | Declare `requires Y`; use `--add-reads` only as a controlled bridge. |
+| `package ... is not visible` | Package is not exported or module is not read. | Check both `requires` and `exports`. |
+| `IllegalAccessError` | Access blocked at runtime due to module access or binary linkage. | Check descriptors, exports, and runtime module configuration. |
+| `InaccessibleObjectException` | Deep reflection into an unopened package. | Use narrowly scoped `opens` or temporary `--add-opens`. |
+| Classpath app runs, but named module fails | Classpath previously used unnamed modules with broader permissions. | Move dependencies to module path, declare module descriptors, and open exact packages to frameworks. |
+| Library works on classpath, but module name fails to resolve | JAR on module path has a different automatic module name than expected or module resolution issues. | Check `Automatic-Module-Name`, module descriptor, and actual module name. |
 
-Không xử lý mọi lỗi bằng cách thêm nhiều `--add-opens ...=ALL-UNNAMED`. Một lỗi readability không được giải quyết bằng opens; một lỗi deep reflection cũng không được giải quyết chỉ bằng exports.
+Do not handle every error by adding multiple `--add-opens ...=ALL-UNNAMED` flags. A readability error is not solved by opens; a deep reflection error is also not solved solely by exports.
 
-## 12. Đóng gói JDK và strong encapsulation trong Java hiện đại
+## 12. JDK encapsulation and strong encapsulation in modern Java
 
-JPMS giúp JDK đóng gói các module nền tảng và giới hạn truy cập vào package không được công bố. Java 16 đánh dấu bước chuyển quan trọng khi strong encapsulation của các internal API trong JDK trở thành mặc định (JEP 396). Từ Java 17, JEP 403 tiếp tục tăng cường đóng gói các internal element của JDK.
+JPMS enables the JDK to encapsulate platform modules and restrict access to unexposed packages. Java 16 marked a major shift when strong encapsulation of JDK internal APIs became the default (JEP 396). From Java 17 onward, JEP 403 continued strengthening encapsulation of JDK internal elements.
 
-Điều này ảnh hưởng tới thư viện cũ từng dùng reflection hoặc import trực tiếp các class nội bộ như `sun.*`. Việc code cũ từng chạy trên một JDK trước đó không bảo đảm nó tiếp tục chạy khi nâng JDK.
+This affects legacy libraries that previously used reflection or directly imported internal classes like `sun.*`. The fact that old code ran on an earlier JDK does not guarantee it will keep running when upgrading the JDK.
 
-Tùy chọn `--illegal-access` từng là cơ chế tương thích trong giai đoạn chuyển đổi module ban đầu. Từ Java 17, tùy chọn này không còn mở lại các package nội bộ theo cách cũ; không dùng nó làm giải pháp cho ứng dụng hiện đại. Hãy nâng thư viện và chuyển sang Java SE API được hỗ trợ. Nếu thật sự cần compatibility bridge, dùng một `--add-exports` hoặc `--add-opens` cụ thể, có phạm vi hẹp, có ghi nhận và kế hoạch loại bỏ.
+The `--illegal-access` option used to be a compatibility mechanism during the early module transition phase. Starting in Java 17, this option no longer reopens internal packages as before; do not use it as a solution for modern applications. Upgrade libraries and switch to supported Java SE APIs. If a compatibility bridge is genuinely required, use a specific, narrowly scoped `--add-exports` or `--add-opens` with documentation and a removal plan.
 
-Không nên nhầm việc module có tên với việc package đã được export. JDK có thể chứa một package trong module `java.base` nhưng vẫn không export package đó cho ứng dụng. Tương tự, có một class public không đồng nghĩa mọi module đều được phép truy cập class đó qua ranh giới module.
+Do not confuse a module having a name with its packages being exported. The JDK can contain a package in the `java.base` module while still not exporting that package to applications. Likewise, having a public class does not mean every module is allowed to access that class across module boundaries.
 
-## 13. Quy trình chuyển ứng dụng từ classpath sang named module
+## 13. Workflow for migrating an application from classpath to named module
 
-Một lộ trình thực tế có thể chia thành các bước:
+A practical roadmap can be divided into these steps:
 
-1. **Lập danh sách dependency:** xác định JAR đang chạy trên classpath, phiên bản và chức năng sử dụng.
-2. **Kiểm tra module name:** ưu tiên descriptor chính thức; nếu chưa có, kiểm tra `Automatic-Module-Name` hoặc tên automatic module được suy ra.
-3. **Chuyển dependency có hỗ trợ:** đặt JAR phù hợp trên module path và xác nhận module resolution.
-4. **Tạo `module-info.java`:** khai báo `requires` cho dependency trực tiếp, chỉ `exports` package API và `opens` package cần reflection.
-5. **Xử lý thư viện còn trên classpath:** nếu named module buộc phải đọc chúng trong giai đoạn chuyển tiếp, dùng `--add-reads module=ALL-UNNAMED` có chủ đích.
-6. **Xử lý reflection:** ưu tiên qualified `opens` trong descriptor; chỉ dùng `--add-opens ...=ALL-UNNAMED` nếu framework vẫn ở classpath.
-7. **Loại bỏ internal API:** thay truy cập JDK internals bằng Java SE API hoặc API được nhà cung cấp hỗ trợ.
-8. **Kiểm thử trên JDK mục tiêu:** chạy compile, test, integration test và đóng gói trong đúng cấu hình module path của production.
-9. **Thu hẹp workaround:** khi thư viện được nâng cấp hoặc chuyển thành named module, bỏ các quyền `ALL-UNNAMED` không còn cần thiết.
+1. **Inventory dependencies:** identify JARs running on the classpath, their versions, and the features used.
+2. **Check module names:** prefer official descriptors; if absent, check `Automatic-Module-Name` or derived automatic module names.
+3. **Migrate supported dependencies:** place suitable JARs on the module path and verify module resolution.
+4. **Create `module-info.java`:** declare `requires` for direct dependencies, `exports` only API packages, and `opens` only packages needing reflection.
+5. **Handle libraries remaining on classpath:** if a named module must read them during transition, use `--add-reads module=ALL-UNNAMED` deliberately.
+6. **Handle reflection:** prefer qualified `opens` in the descriptor; use `--add-opens ...=ALL-UNNAMED` only if the framework remains on the classpath.
+7. **Eliminate internal APIs:** replace JDK internals accesses with Java SE APIs or vendor-supported APIs.
+8. **Test on the target JDK:** run compile, unit tests, integration tests, and packaging in the exact production module path setup.
+9. **Narrow workarounds:** once libraries are upgraded or converted to named modules, remove `ALL-UNNAMED` permissions that are no longer needed.
 
-Không cần biến toàn bộ ứng dụng thành named module trong một lần. Có thể chuyển dần dependency, nhưng cần biết rõ JAR nào ở classpath, JAR nào ở module path và module nào đang được cấp quyền bổ sung.
+You do not need to convert the entire application into named modules all at once. Dependencies can be migrated incrementally, but you must know clearly which JARs are on the classpath, which are on the module path, and which modules are granted supplemental permissions.
 
-## 14. Ví dụ cấu hình có cả named module và classpath library
+## 14. Example configuration with both named modules and classpath libraries
 
-Giả sử ứng dụng đã là named module, nhưng một thư viện cũ vẫn nằm trên classpath và cần reflection vào model. Cấu hình tạm thời có thể gồm:
+Suppose the application is already a named module, yet a legacy library still sits on the classpath and needs reflection into the model. A temporary configuration might include:
 
 ```java
 module com.example.app {
@@ -296,33 +296,33 @@ module com.example.app {
 }
 ```
 
-Lệnh chạy:
+Launch command:
 
 ```powershell
 java --add-reads com.example.app=ALL-UNNAMED --add-opens com.example.app/com.example.app.model=ALL-UNNAMED --module-path mods --class-path legacy-json.jar -m com.example.app/com.example.app.Main
 ```
 
-Hai quyền giải quyết hai vấn đề khác nhau:
+Two permissions solve two different problems:
 
-- `--add-reads` cho `com.example.app` đọc các class thuộc unnamed module.
-- `--add-opens` cho code trong unnamed module reflection sâu vào package model của ứng dụng.
+- `--add-reads` lets `com.example.app` read classes belonging to unnamed modules.
+- `--add-opens` lets code in unnamed modules perform deep reflection into the application's model package.
 
-Khi thư viện JSON chuyển sang named module, hãy khai báo `requires com.example.json` và ưu tiên `opens ... to com.example.json` trong `module-info.java`. Khi dependency không còn nằm trên classpath, bỏ `--add-reads ...=ALL-UNNAMED`; nếu còn cần quyền bổ sung ngoài descriptor, target nên là tên module cụ thể.
+When the JSON library moves to a named module, declare `requires com.example.json` and prefer `opens ... to com.example.json` in `module-info.java`. Once the dependency is no longer on the classpath, remove `--add-reads ...=ALL-UNNAMED`; if extra permissions outside the descriptor are still needed, the target should be a specific module name.
 
-## 15. Những điểm cần nhớ
+## 15. Key points to remember
 
-- Named module có tên và descriptor; explicit module khai báo bằng `module-info.java`.
-- Automatic module vẫn là named module, dù JAR chưa có descriptor tường minh.
-- Classpath code thuộc unnamed module của class loader; unnamed module đọc tất cả named module và có các package được export/open.
-- `ALL-UNNAMED` là target đặc biệt đại diện cho mọi unnamed module, không phải module thật và không bao gồm automatic module.
-- `requires`/`--add-reads` điều khiển readability; `exports`/`--add-exports` điều khiển truy cập public type; `opens`/`--add-opens` cho deep reflection ở runtime.
-- `--add-opens` không thay thế `--add-exports` hoặc `--add-reads`.
-- Ưu tiên module descriptor và quyền mở package có phạm vi hẹp; chỉ dùng `ALL-UNNAMED` làm cầu nối khi consumer vẫn ở classpath.
-- Java 16 và các JDK hiện đại tăng cường strong encapsulation; không dựa vào `--illegal-access` hoặc JDK internal API cho thiết kế mới.
+- Named modules have a name and descriptor; explicit modules are declared via `module-info.java`.
+- Automatic modules are still named modules, even though the JAR lacks an explicit descriptor.
+- Classpath code belongs to the class loader's unnamed module; unnamed modules read all named modules and have exported/open packages.
+- `ALL-UNNAMED` is a special target representing all unnamed modules, not a real module, and does not include automatic modules.
+- `requires`/`--add-reads` control readability; `exports`/`--add-exports` control public type access; `opens`/`--add-opens` allow deep reflection at runtime.
+- `--add-opens` does not replace `--add-exports` or `--add-reads`.
+- Prefer module descriptors and narrowly scoped package-opening permissions; use `ALL-UNNAMED` only as a bridge when consumers remain on the classpath.
+- Java 16 and modern JDKs enforce strong encapsulation; do not rely on `--illegal-access` or JDK internal APIs for new designs.
 
-Hãy xem named module là cách khai báo dependency và API rõ ràng, unnamed module là môi trường tương thích cho code classpath, còn `ALL-UNNAMED` là công cụ cấp quyền có phạm vi rộng cho nhóm classpath đó. Khi ứng dụng tiến tới module hóa hoàn chỉnh, hãy thay các quyền `ALL-UNNAMED` bằng dependency và `opens`/`exports` có tên cụ thể để giữ ranh giới module dễ kiểm soát.
+Treat named modules as the explicit way to declare dependencies and APIs, unnamed modules as the compatibility environment for classpath code, and `ALL-UNNAMED` as a broadly scoped permission tool for that classpath group. As an application progresses toward full modularization, replace `ALL-UNNAMED` permissions with specific named dependencies and `opens`/`exports` to keep module boundaries manageable.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 261: Module System](https://openjdk.org/jeps/261)
 - [JEP 396: Strongly Encapsulate JDK Internals by Default](https://openjdk.org/jeps/396)

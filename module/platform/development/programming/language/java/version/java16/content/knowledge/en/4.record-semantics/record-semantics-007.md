@@ -1,16 +1,16 @@
-# Vì sao record vẫn là đối tượng có identity và không mặc nhiên là value-based class
+# Why Records Remain Objects with Identity and Are Not Automatically Value-Based Classes
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record được giới thiệu để biểu diễn dữ liệu theo giá trị: các component có tên xác định trạng thái của đối tượng, còn compiler cung cấp `equals` và `hashCode` mặc định dựa trên component. Vì vậy, hai record khác instance nhưng có cùng lớp và cùng giá trị component có thể bằng nhau theo `equals`.
+Records were introduced to represent data by value: named components define an object's state, while the compiler supplies default `equals` and `hashCode` based on components. Therefore, two distinct record instances of the same class with the same component values can be equal under `equals`.
 
-Tuy nhiên, **record vẫn là một class Java có object identity**. Mỗi instance vẫn có danh tính đối tượng riêng; `==` vẫn kiểm tra hai tham chiếu có cùng trỏ đến một instance hay không. Record cũng không tự động trở thành một *value-based class* theo khái niệm của Java API/JEP 390. Hiểu rõ sự khác biệt này giúp tránh nhầm lẫn khi dùng record với đồng bộ hóa, collection, cache và API phụ thuộc identity.
+However, **a record is still a Java class with object identity**. Each instance retains its own object identity; `==` still checks whether two references point to the same instance. Nor does a record automatically become a *value-based class* in the sense of the Java API/JEP 390. Understanding this distinction prevents confusion when using records with synchronization, collections, caches, and identity-dependent APIs.
 
-## 1. Record mang value semantics nhưng vẫn có object identity
+## 1. Records Carry Value Semantics Yet Retain Object Identity
 
-Xét hai record có cùng component:
+Consider two records with the same components:
 
 ```java
 record Point(int x, int y) {}
@@ -26,14 +26,14 @@ System.out.println(first.equals(alias));  // true
 System.out.println(first == alias);       // true
 ```
 
-`first` và `second` là hai instance khác nhau, nhưng bằng nhau theo giá trị vì chúng cùng lớp record `Point` và có các component tương ứng bằng nhau. `alias` là một tham chiếu khác cùng trỏ đến instance của `first`, nên cả `equals` và `==` đều trả về `true`.
+`first` and `second` are two distinct instances, yet they are equal by value because they share the `Point` record class and have equal corresponding components. `alias` is another reference pointing to `first`'s instance, so both `equals` and `==` return `true`.
 
-Hai câu hỏi này cần được phân biệt:
+These two questions must be kept separate:
 
-- **Value equality:** hai đối tượng có cùng giá trị theo hợp đồng `equals` hay không?
-- **Object identity:** hai tham chiếu có trỏ đến đúng cùng một đối tượng hay không?
+- **Value equality:** do two objects have the same value according to the `equals` contract?
+- **Object identity:** do two references point to the exact same object?
 
-Sơ đồ:
+Diagram:
 
 ```text
 first  ─────┐
@@ -46,19 +46,19 @@ A.equals(B) = true
 A == B       = false
 ```
 
-Record cung cấp cách so sánh theo giá trị tiện lợi; điều đó không làm hai instance riêng biệt trở thành một instance duy nhất.
+Records provide convenient value-based comparison; that does not turn two separate instances into a single unique instance.
 
-## 2. Vì sao record vẫn là object có identity?
+## 2. Why Are Records Still Objects with Identity?
 
-Record là một dạng class đặc biệt:
+A record is a special form of class:
 
-- Record class là class ngầm định `final`, không thể được kế thừa.
-- Record class kế thừa từ `java.lang.Record`.
-- Các trường ứng với record component là `final`.
-- Instance record vẫn là object tham chiếu trong Java, có thể được gán cho biến tham chiếu, truyền vào phương thức và so sánh bằng `==`.
-- Instance record vẫn tham gia các cơ chế identity của object như `System.identityHashCode` và monitor dùng bởi `synchronized`.
+- A record class is implicitly `final` and cannot be subclassed.
+- A record class extends `java.lang.Record`.
+- Fields corresponding to record components are `final`.
+- A record instance is still a reference object in Java, assignable to reference variables, passable to methods, and comparable with `==`.
+- Record instances still participate in object identity mechanisms such as `System.identityHashCode` and monitors used by `synchronized`.
 
-Ví dụ:
+Example:
 
 ```java
 record CustomerKey(String customerId) {}
@@ -72,23 +72,23 @@ System.out.println(System.identityHashCode(key1));
 System.out.println(System.identityHashCode(key2));
 ```
 
-`System.identityHashCode` trả về mã băm identity của object, không gọi implementation `hashCode()` do record cung cấp. Hai instance khác nhau vẫn có thể có cùng identity hash vì va chạm là hợp lệ. Do đó, đây không phải ID duy nhất và cũng không phải cách kiểm tra identity thay cho `==`.
+`System.identityHashCode` returns the object's identity hash code without invoking the `hashCode()` implementation provided by the record. Two distinct instances can still share the same identity hash because collisions are permitted. Hence, it is neither a unique ID nor a substitute for `==` identity checks.
 
-Không nên hiểu identity là địa chỉ bộ nhớ vật lý. JVM có thể di chuyển hoặc tối ưu hóa cách lưu trữ object trong khi vẫn bảo toàn hành vi quan sát được theo đặc tả Java. Ứng dụng chỉ nên dựa vào các phép toán identity mà Java cung cấp, không suy luận địa chỉ từ mã băm hoặc kết quả `==`.
+Do not interpret identity as a physical memory address. The JVM can relocate or optimize object storage while preserving observable behavior per the Java specification. Applications should rely only on the identity operations Java provides, not infer addresses from hash codes or `==` results.
 
-## 3. Value-based class là khái niệm gì?
+## 3. What Is the Value-Based Class Concept?
 
-Java API sử dụng khái niệm *value-based class* cho những lớp mà instance được thiết kế để được xem như giá trị có thể thay thế cho nhau khi bằng nhau. Tài liệu API của các lớp thuộc nhóm này khuyến cáo không dựa vào identity của instance.
+The Java API uses the term *value-based class* for classes whose instances are designed to be treated as values interchangeable whenever equal. API documentation for classes in this category advises against relying on instance identity.
 
-Một số đặc điểm thường gặp:
+Common characteristics include:
 
-- Các instance bằng nhau theo `equals` có thể được dùng thay thế cho nhau trong ứng dụng.
-- Không nên dùng phép so sánh tham chiếu `==` để kiểm tra bằng nhau về mặt nghiệp vụ.
-- Không nên dùng instance làm monitor khóa đồng bộ (`synchronized`).
-- Không nên dựa vào identity hash hoặc các thao tác identity-sensitive khác.
-- API có thể không bảo đảm mỗi lần tạo giá trị bằng nhau sẽ tạo một instance mới, duy nhất.
+- Instances equal under `equals` can be used interchangeably in the application.
+- Reference comparison `==` should not be used to check business equality.
+- Instances should not be used as synchronization lock monitors (`synchronized`).
+- Identity hashes or other identity-sensitive operations should not be relied upon.
+- The API may not guarantee that creating an equal value always allocates a new, unique instance.
 
-Ví dụ quen thuộc về các lớp được tài liệu Java mô tả theo value-based semantics gồm các lớp wrapper nguyên thủy như `Integer`, `Long`, `Double`, `Optional` và nhiều lớp trong `java.time`. Hãy đọc tài liệu của từng API để biết chính xác khuyến cáo áp dụng.
+Familiar examples of classes described in Java documentation with value-based semantics include primitive wrapper classes such as `Integer`, `Long`, `Double`, `Optional`, and many classes in `java.time`. Read each API's documentation for the exact guidance that applies.
 
 ```java
 Integer a = Integer.valueOf(1000);
@@ -96,38 +96,38 @@ Integer b = Integer.valueOf(1000);
 
 System.out.println(a.equals(b)); // true
 
-// Không dùng == để kiểm tra hai giá trị Integer có bằng nhau hay không.
-System.out.println(a == b); // Không phải phép kiểm tra value equality.
+// Do not use == to check whether two Integer values are equal.
+System.out.println(a == b); // Not a value equality check.
 ```
 
-Với value-based class, ứng dụng cần dựa vào hợp đồng giá trị của API, không dựa vào việc hai lần tạo giá trị có cho cùng một tham chiếu hay không.
+With value-based classes, applications should rely on the API's value contract, not on whether two creations yield the same reference.
 
-## 4. Record khác value-based class ở điểm nào?
+## 4. How Do Records Differ from Value-Based Classes?
 
-Record cũng khuyến khích so sánh dữ liệu bằng `equals`, nhưng record class **không mặc nhiên thuộc nhóm value-based class**. Ngữ nghĩa của record vẫn giữ object identity theo mô hình object Java.
+Records also encourage comparing data with `equals`, yet a record class is **not automatically a value-based class**. Record semantics preserves object identity under the Java object model.
 
-| Đặc điểm | Record mặc định | Value-based class |
+| Characteristic | Default Record | Value-Based Class |
 | --- | --- | --- |
-| Mục tiêu thiết kế | Carrier cho dữ liệu với component có tên và value semantics mặc định. | Biểu diễn giá trị, instance bằng nhau có thể thay thế cho nhau. |
-| `equals` | Thường được compiler sinh từ lớp record và component. | Theo hợp đồng giá trị do lớp định nghĩa. |
-| `==` | Kiểm tra cùng instance như object Java thông thường. | Không nên dùng để kiểm tra giá trị; identity-sensitive behavior không được khuyến khích. |
-| Identity của object | Có và có thể quan sát qua các API identity. | Không nên dựa vào identity; API có thể hạn chế hoặc cảnh báo thao tác identity-sensitive. |
-| Dùng làm monitor `synchronized` | Về mặt ngôn ngữ có thể, nhưng thường nên dùng lock riêng. | Không nên đồng bộ hóa trên instance value-based. |
-| `IdentityHashMap` | Có thể dùng khi thuật toán thực sự cần phân biệt instance record. | Không nên dùng như cách lưu trữ giá trị theo hợp đồng value-based. |
+| Design goal | Carrier for data with named components and default value semantics. | Value representation; equal instances are interchangeable. |
+| `equals` | Typically compiler-generated from record class and components. | According to the value contract defined by the class. |
+| `==` | Checks same instance like regular Java objects. | Should not be used to check value; identity-sensitive behavior is discouraged. |
+| Object identity | Present and observable through identity APIs. | Should not be relied upon; API may restrict or warn on identity-sensitive operations. |
+| Use as `synchronized` monitor | Permitted by the language, though a dedicated lock is usually better. | Should not synchronize on value-based instances. |
+| `IdentityHashMap` | Can be used when an algorithm genuinely needs to distinguish record instances. | Should not be used as value storage under the value-based contract. |
 
-Điểm cốt lõi: *value semantics* mô tả cách một kiểu định nghĩa bình đẳng; *value-based class* là một khái niệm API có thêm khuyến cáo về việc không phụ thuộc identity. Hai khái niệm có liên quan nhưng không đồng nghĩa.
+Core point: *value semantics* describes how a type defines equality; *value-based class* is an API concept carrying additional advisories against relying on identity. The two concepts are related but not synonymous.
 
-## 5. Không nhầm record với value object trong thiết kế ứng dụng
+## 5. Do Not Confuse Records with Value Objects in Application Design
 
-Trong thiết kế hướng đối tượng, cụm từ *value object* thường chỉ một đối tượng mô hình hóa một giá trị của miền nghiệp vụ. Record là công cụ phù hợp để triển khai nhiều value object vì:
+In object-oriented design, *value object* commonly refers to an object modeling a domain value. Records are well suited to implementing many value objects because:
 
-- Component có tên và cố định sau khi khởi tạo.
-- `equals` và `hashCode` mặc định dựa trên component.
-- Không cần viết nhiều mã lặp cho các phương thức dữ liệu phổ biến.
+- Components are named and fixed after initialization.
+- Default `equals` and `hashCode` are derived from components.
+- Boilerplate for common data methods is eliminated.
 
-Tuy nhiên, cách gọi *value object* trong kiến trúc ứng dụng không tự thay đổi mô hình identity của Java. Một record được dùng làm value object vẫn là object có identity. Nếu thuật toán cần so sánh theo giá trị, hãy dùng `equals`; nếu cần nhận biết cùng instance, hãy dùng `==` hoặc API identity phù hợp.
+However, calling something a *value object* in application architecture does not change Java's identity model. A record used as a value object is still an object with identity. If an algorithm needs value comparison, use `equals`; if it needs to recognize the same instance, use `==` or the appropriate identity API.
 
-Ví dụ một value object mô tả khoảng ngày:
+Example of a value object modeling a date range:
 
 ```java
 import java.time.LocalDate;
@@ -156,11 +156,11 @@ System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 ```
 
-Hai khoảng ngày bằng nhau theo dữ liệu nghiệp vụ, nhưng là hai instance riêng. Đây là cách dùng record bình thường và không cần loại bỏ identity của Java.
+The two date ranges are equal according to business data, yet are two separate instances. This is normal record usage and does not require eliminating Java identity.
 
-## 6. Identity vẫn ảnh hưởng đến đồng bộ hóa
+## 6. Identity Still Affects Synchronization
 
-Mỗi instance object có monitor riêng. `synchronized` khóa monitor của đúng instance được truyền vào, không khóa theo kết quả `equals`.
+Every object instance has its own monitor. `synchronized` locks the monitor of the exact instance passed in, not according to the result of `equals`.
 
 ```java
 record LockKey(String name) {}
@@ -171,19 +171,19 @@ LockKey second = new LockKey("cache");
 System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 
-// Hai khối sau sử dụng hai monitor khác nhau:
+// The two blocks use two different monitors:
 synchronized (first) {
-    // Đang giữ monitor của instance first.
+    // Holding the monitor of the first instance.
 }
 
 synchronized (second) {
-    // Đang giữ monitor của instance second.
+    // Holding the monitor of the second instance.
 }
 ```
 
-Nếu hai luồng tự tạo hai record có cùng component rồi đồng bộ hóa trên từng instance, chúng không khóa chung một monitor. Vì vậy, không dùng record value được tạo lại theo dữ liệu làm lock dùng chung.
+If two threads independently create two records with the same components and synchronize on their respective instances, they do not lock a shared monitor. Therefore, do not use data-reconstructed record values as shared locks.
 
-Về mặt ngôn ngữ, record không bị cấm làm monitor. Tuy nhiên, thiết kế rõ ràng hơn là dùng lock object có vòng đời và quyền sở hữu cụ thể:
+At the language level, records are not forbidden as monitors. However, a cleaner design uses a lock object with explicit lifecycle and ownership:
 
 ```java
 final class CacheCoordinator {
@@ -191,17 +191,17 @@ final class CacheCoordinator {
 
     void update() {
         synchronized (lock) {
-            // Thực hiện thao tác cần đồng bộ.
+            // Perform operations requiring synchronization.
         }
     }
 }
 ```
 
-Một lock riêng tránh việc mã bên ngoài vô tình đồng bộ trên một record được chia sẻ như dữ liệu.
+A private lock avoids external code accidentally synchronizing on a record shared as data.
 
-## 7. Dùng collection theo đúng semantics cần thiết
+## 7. Use Collections with the Right Semantics
 
-Các collection thông thường dùng equality theo hợp đồng của phần tử/khóa. Với record, `HashSet` và `HashMap` vì thế gộp các instance khác nhau nếu chúng bằng nhau theo `equals`.
+Standard collections use equality according to the element/key contract. With records, `HashSet` and `HashMap` thus merge distinct instances if they are equal under `equals`.
 
 ```java
 import java.util.HashSet;
@@ -219,7 +219,7 @@ keys.add(second);
 System.out.println(keys.size()); // 1
 ```
 
-Nếu thuật toán phải phân biệt từng instance dù các component giống nhau, Java cung cấp `IdentityHashMap`:
+If an algorithm must distinguish individual instances even when components match, Java provides `IdentityHashMap`:
 
 ```java
 import java.util.IdentityHashMap;
@@ -238,11 +238,11 @@ System.out.println(first.equals(second)); // true
 System.out.println(values.size());        // 2
 ```
 
-`IdentityHashMap` so sánh khóa bằng `==` và dùng identity hash. Đây là lựa chọn chuyên biệt cho thuật toán cần theo dõi tham chiếu, chẳng hạn phát hiện object đã thăm khi duyệt đồ thị có chu trình hoặc lưu metadata gắn với từng instance. Không dùng nó thay `HashMap` trong nghiệp vụ thông thường chỉ vì record có identity.
+`IdentityHashMap` compares keys using `==` and uses identity hashing. It is a specialized choice for algorithms that need reference tracking, such as detecting visited objects while traversing cyclic graphs or attaching metadata per instance. Do not use it in place of `HashMap` in ordinary business logic just because records have identity.
 
-## 8. Component mutable không làm mất identity của record
+## 8. Mutable Components Do Not Remove Record Identity
 
-Record có các trường component `final`, nhưng bất biến này chỉ cố định tham chiếu. Nếu component trỏ đến một object mutable, trạng thái bên trong object đó vẫn có thể thay đổi:
+A record's component fields are `final`, but this immutability only fixes the reference. If a component points to a mutable object, the internal state of that object can still change:
 
 ```java
 import java.util.ArrayList;
@@ -257,9 +257,9 @@ tags.add("records");
 System.out.println(criteria.tags()); // [java, records]
 ```
 
-Việc thay đổi danh sách không tạo một instance record mới và cũng không làm record mất identity. Nó có thể làm thay đổi kết quả `equals`/`hashCode` vì các phương thức mặc định dựa vào component hiện tại.
+Mutating the list does not create a new record instance, nor does it strip the record of its identity. It can change `equals`/`hashCode` results because the default methods depend on current components.
 
-Nếu record cần biểu diễn giá trị ổn định, hãy sao chép dữ liệu trong canonical constructor, ví dụ dùng `List.copyOf` khi phần tử cũng bất biến:
+If a record needs to represent a stable value, copy the data in the canonical constructor, for example using `List.copyOf` when elements are also immutable:
 
 ```java
 import java.util.List;
@@ -271,46 +271,46 @@ record SearchCriteria(List<String> tags) {
 }
 ```
 
-`List.copyOf` bảo vệ cấu trúc danh sách khỏi việc sửa thông qua tham chiếu bên ngoài, nhưng không sao chép sâu các phần tử mutable. Thiết kế bất biến cần xét cả đồ thị component.
+`List.copyOf` protects the list structure from modification through external references, but does not deep-copy mutable elements. Immutability design must consider the entire component graph.
 
-## 9. Có thể biến record thành kiểu không có identity bằng cách ghi đè `equals` không?
+## 9. Can You Turn a Record into an Identity-Less Type by Overriding `equals`?
 
-Không. Ghi đè `equals` không xóa object identity khỏi mô hình Java. Record vẫn là instance của class và `==` vẫn kiểm tra tham chiếu.
+No. Overriding `equals` does not remove object identity from Java's model. A record remains a class instance, and `==` still checks references.
 
-Ngoài ra, API `java.lang.Record` khuyến nghị giữ bất biến sao chép: nếu tạo một record mới bằng cách truyền kết quả các accessor của record cũ vào canonical constructor, record mới phải bằng record ban đầu theo `equals`. Một `equals` chỉ so sánh `this == other` sẽ không đáp ứng bất biến này khi hai instance khác nhau.
+Furthermore, the `java.lang.Record` API recommends preserving the copy invariant: if a new record is created by passing the results of the old record's accessors to the canonical constructor, the new record must equal the original record under `equals`. An `equals` that only compares `this == other` fails this invariant for two distinct instances.
 
-Nếu cần identity semantics làm bản chất của thực thể, hãy cân nhắc class thông thường với ID và vòng đời riêng. Nếu chỉ một thuật toán cần phân biệt instance, giữ record với value equality mặc định và dùng `==`/`IdentityHashMap` tại đúng nơi cần thiết.
+If identity semantics is the essence of the entity, consider a regular class with its own ID and lifecycle. If only one algorithm needs to distinguish instances, keep the record with default value equality and use `==`/`IdentityHashMap` right where needed.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Record có `equals` theo giá trị nên không có identity. | **Sai** | Record vẫn là object Java có identity. |
-| Hai record cùng lớp và component bằng nhau có thể có `equals == true` nhưng `== false`. | **Đúng** | Value equality và identity là hai phép kiểm tra khác nhau. |
-| Mọi record đều là value-based class theo khái niệm của Java API. | **Sai** | Record không mặc nhiên được phân loại là value-based class. |
-| Value-based class khuyến khích dùng `==` để so sánh giá trị. | **Sai** | Cần dùng hợp đồng `equals`; tránh dựa vào identity. |
-| Hai record bằng nhau theo `equals` sẽ dùng chung monitor. | **Sai** | Monitor gắn với từng instance. |
-| `System.identityHashCode` luôn khác nhau cho hai instance khác nhau. | **Sai** | Identity hash có thể va chạm. |
-| Có thể dùng `IdentityHashMap` để theo dõi riêng từng instance record. | **Đúng** | Collection này dùng identity thay cho value equality. |
+| Records have value-based `equals`, so they have no identity. | **False** | Records are still Java objects with identity. |
+| Two records of the same class with equal components can have `equals == true` yet `== false`. | **True** | Value equality and identity are two different checks. |
+| Every record is a value-based class in the Java API sense. | **False** | Records are not automatically classified as value-based classes. |
+| Value-based classes encourage using `==` to compare values. | **False** | Use the `equals` contract; avoid relying on identity. |
+| Two records equal under `equals` share the same monitor. | **False** | Monitors belong to individual instances. |
+| `System.identityHashCode` is always different for two distinct instances. | **False** | Identity hashes can collide. |
+| `IdentityHashMap` can be used to track individual record instances separately. | **True** | This collection uses identity instead of value equality. |
 
-## 11. Checklist lựa chọn thiết kế
+## 11. Design Selection Checklist
 
-Trước khi dùng record trong một API hoặc cấu trúc dữ liệu, hãy tự hỏi:
+Before using a record in an API or data structure, ask yourself:
 
-1. Dữ liệu cần được so sánh theo giá trị hay cần phân biệt từng instance?
-2. Có đang nhầm value object theo kiến trúc với value-based class theo khái niệm API Java không?
-3. Có dùng `==`, `identityHashCode` hoặc `synchronized` trên record mà không thật sự cần identity không?
-4. Collection đang dùng `equals`/`hashCode` hay identity?
-5. Component có mutable khiến giá trị equality thay đổi sau khi tạo không?
-6. Nếu cần entity identity, class thông thường với ID riêng có diễn tả rõ hơn không?
+1. Does the data need to be compared by value or do individual instances need to be distinguished?
+2. Are you confusing architectural value objects with the Java API's value-based class concept?
+3. Are you using `==`, `identityHashCode`, or `synchronized` on a record without genuinely needing identity?
+4. Does the collection use `equals`/`hashCode` or identity?
+5. Are components mutable in a way that could change equality after creation?
+6. If entity identity is needed, would a regular class with its own ID express it more clearly?
 
-**Ghi nhớ:** Record cung cấp value semantics mặc định qua `equals` và `hashCode`, nhưng vẫn là object có identity trong Java. Không mặc nhiên xem record là value-based class. Dùng `equals` cho bình đẳng dữ liệu; chỉ dùng identity-sensitive API khi thuật toán thực sự cần phân biệt instance.
+**Key Takeaway:** Records provide default value semantics via `equals` and `hashCode`, while remaining objects with identity in Java. Do not assume records are value-based classes. Use `equals` for data equality; use identity-sensitive APIs only when the algorithm genuinely needs to distinguish instances.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng record và bất biến sao chép](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Record`, record contract and copy invariant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
 - [Java SE 26 API — `java.lang` package, value-based classes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/package-summary.html).
 - [Java SE 26 API — `java.util.IdentityHashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IdentityHashMap.html).
 - [JEP 390 — Warnings for Value-Based Classes](https://openjdk.org/jeps/390).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).
 - [Java Language Specification, Section 8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).

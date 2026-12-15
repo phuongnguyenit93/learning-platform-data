@@ -1,10 +1,10 @@
-# Tác động của `autoFlush` khi ghi mảng byte với `PrintStream` (Java 14+)
+# Effect of `autoFlush` When Writing Byte Arrays with `PrintStream` (Java 14+)
 
-> **Mục tiêu:** hiểu đúng cơ chế `autoFlush` của `java.io.PrintStream` khi ghi `byte[]`: khi `autoFlush=true`, **mỗi thao tác ghi mảng byte được phép gọi `flush()` của luồng đích**, kể cả khi các byte **không** chứa ký tự xuống dòng; khi `autoFlush=false`, thao tác đó không tự kích hoạt flush theo quy tắc của `PrintStream`. Bài phân biệt `writeBytes(byte[])` và hai overload `write(byte[])`, `write(byte[],off,len)` với `write(int)`, giải thích dữ liệu nhị phân so với text encoding, việc đẩy buffer và cách nhận biết lỗi I/O. API `PrintStream.writeBytes(byte[])` và override `PrintStream.write(byte[])` được bổ sung trong **Java 14** và vẫn áp dụng trong Java SE hiện hành; chương trình chạy bằng **JDK 17+**, kiểm chứng trên OpenJDK 24.
+> **Objective:** properly understand the `autoFlush` mechanism of `java.io.PrintStream` when writing `byte[]`: when `autoFlush=true`, **each byte array write operation is permitted to invoke `flush()` on the destination stream**, even when the bytes **do not** contain a newline character; when `autoFlush=false`, that operation does not automatically trigger a flush under `PrintStream`'s rules. This lesson distinguishes `writeBytes(byte[])` and the two overloads `write(byte[])`, `write(byte[],off,len)` from `write(int)`, explains binary data versus text encoding, buffer flushing, and how to detect I/O errors. The `PrintStream.writeBytes(byte[])` API and `PrintStream.write(byte[])` override were added in **Java 14** and remain applicable in current Java SE; the program runs on **JDK 17+**, verified on OpenJDK 24.
 
-## 1. Bối cảnh: `PrintStream` ghi byte và văn bản như thế nào?
+## 1. Context: How Does `PrintStream` Write Bytes and Text?
 
-`PrintStream` là một stream bọc quanh `OutputStream` để cung cấp thêm các thao tác `print`, `println`, `printf`, `format` và ghi dữ liệu. Nó cũng là kiểu của các luồng `System.out` / `System.err`. Một đối tượng `PrintStream` có thể được khởi tạo với cờ `autoFlush` cùng một `Charset` tường minh:
+`PrintStream` is a stream wrapping an `OutputStream` to provide convenient `print`, `println`, `printf`, `format`, and data-writing operations. It is also the type of `System.out` / `System.err`. A `PrintStream` object can be constructed with an `autoFlush` flag alongside an explicit `Charset`:
 
 ```java
 import java.io.PrintStream;
@@ -14,123 +14,123 @@ PrintStream stream = new PrintStream(
     outputStream, true, StandardCharsets.UTF_8);
 ```
 
-Đây là **snippet** trong phương thức có biến `OutputStream outputStream` do ứng dụng sở hữu. `true` là cờ `autoFlush`; `UTF_8` dùng **khi chuyển ký tự thành byte** bởi `print`/`println`, không làm thay đổi giá trị các byte thô được gửi vào `writeBytes`.
+This is a **snippet** inside a method that has an `OutputStream outputStream` variable owned by the application. `true` is the `autoFlush` flag; `UTF_8` is used **when converting characters to bytes** by `print`/`println`, without altering the values of raw bytes sent via `writeBytes`.
 
-Có hai đường ghi khác nhau:
+There are two distinct write paths:
 
-- **Ghi raw bytes:** `writeBytes(byte[])`, `write(byte[])`, `write(byte[],int,int)`, `write(int)`. Những byte bạn đưa vào được gửi **nguyên giá trị**, không được tự chuyển mã theo `Charset`.
-- **Ghi dạng text:** `print(String)`, `println(String)`, `printf(...)`, v.v. Những ký tự được mã hóa thành byte bằng charset của `PrintStream`; thao tác xuống dòng còn có quy tắc riêng theo API.
+- **Writing raw bytes:** `writeBytes(byte[])`, `write(byte[])`, `write(byte[],int,int)`, `write(int)`. The bytes you pass are sent **with their exact values**, without automatic conversion via `Charset`.
+- **Writing as text:** `print(String)`, `println(String)`, `printf(...)`, etc. Characters are encoded into bytes using the `PrintStream`'s charset; newline operations also have API-specific rules.
 
-Bài này tập trung **tác động của autoFlush khi ghi mảng byte**, không đánh đồng nó với hành vi của mọi stream Java hoặc khái niệm kết thúc dòng text.
+This lesson focuses on **the effect of `autoFlush` when writing byte arrays**, without conflating it with the behavior of all Java streams or the concept of text line endings.
 
-## 2. Chính xác khi nào `PrintStream` tự flush?
+## 2. Exactly When Does `PrintStream` Auto-Flush?
 
-JavaDoc Java SE 17/25/26 mô tả: nếu bật automatic flushing, `PrintStream` gọi `flush` ở luồng bên dưới **sau khi ghi một mảng byte**, khi gọi một trong các phương thức `println`, hoặc khi ký tự/byte newline `'\n'` được ghi.
+Java SE 17/25/26 Javadoc states: if automatic flushing is enabled, `PrintStream` invokes `flush` on the underlying stream **after a byte array is written**, when one of the `println` methods is invoked, or when a newline character or byte `'\n'` is written.
 
-| Thao tác trên `PrintStream` | Với `autoFlush=true` | Với `autoFlush=false` |
+| Operation on `PrintStream` | With `autoFlush=true` | With `autoFlush=false` |
 |---|---|---|
-| `writeBytes(byte[])` | **Flush sau thao tác ghi mảng**, dù không chứa `'\n'` | Không tự flush do thao tác mảng |
-| `write(byte[])` | **Flush sau thao tác ghi mảng** | Không tự flush do thao tác mảng |
-| `write(byte[], off, len)` | **Flush sau thao tác ghi mảng** | Không tự flush do thao tác mảng |
-| `write(int b)` với `b == '\n'` | **Flush** vì byte newline | Không tự flush |
-| `write(int b)` với `b != '\n'` | Không tự flush theo quy tắc của `write(int)` | Không tự flush |
-| `println(...)` | **Flush** khi gọi `println` | Không tự flush do `println` |
-| `print(String)` / `printf(...)` | Có thể flush do quy tắc xuống dòng hoặc đường mã hóa nội bộ; xem `println` khi cần ranh giới dòng rõ | Không dùng làm bảo đảm đẩy dữ liệu tới đích |
-| `flush()` gọi tường minh | Flush bất kể `autoFlush` | Flush bất kể `autoFlush` |
-| `close()` | Có thao tác hoàn tất/đóng luồng đích | Có thao tác hoàn tất/đóng luồng đích |
+| `writeBytes(byte[])` | **Flushes after the array write operation**, even without `'\n'` | Does not auto-flush due to the array operation |
+| `write(byte[])` | **Flushes after the array write operation** | Does not auto-flush due to the array operation |
+| `write(byte[], off, len)` | **Flushes after the array write operation** | Does not auto-flush due to the array operation |
+| `write(int b)` with `b == '\n'` | **Flushes** due to the newline byte | Does not auto-flush |
+| `write(int b)` with `b != '\n'` | Does not auto-flush under `write(int)` rules | Does not auto-flush |
+| `println(...)` | **Flushes** when calling `println` | Does not auto-flush due to `println` |
+| `print(String)` / `printf(...)` | May flush due to newline rules or internal encoding paths; see `println` when clear line boundaries are needed | Do not rely on it as a guarantee of pushing data to the destination |
+| Explicit `flush()` call | Flushes regardless of `autoFlush` | Flushes regardless of `autoFlush` |
+| `close()` | Performs completion/closing operations on the destination stream | Performs completion/closing operations on the destination stream |
 
-**Điểm dễ sai nhất:** `autoFlush=true` **không có nghĩa “chỉ flush khi gặp newline”**. Mảng byte `{'A','B'}` không chứa `'\n'` nhưng `print.writeBytes(new byte[]{'A','B'})` vẫn gây flush. Đây là hợp đồng nổi bật của `PrintStream`, khác với trực giác line-buffering từ một số thư viện khác.
+**Most common misconception:** `autoFlush=true` **does not mean "flush only when a newline is encountered"**. The byte array `{'A','B'}` contains no `'\n'`, yet `print.writeBytes(new byte[]{'A','B'})` still triggers a flush. This is a notable contract of `PrintStream`, differing from line-buffering intuition from some other libraries.
 
-**Không nhầm `flush()` với đồng bộ vật lý:** gọi flush ở `OutputStream` đích có nghĩa yêu cầu đẩy các byte đang nằm trong lớp buffer của luồng đích xuống tầng kế tiếp. Điều đó **không tự đảm bảo** dữ liệu đã được fsync xuống disk, đã truyền tới toàn bộ peer mạng, hoặc đã được người dùng nhìn thấy ngay trên terminal.
+**Do not confuse `flush()` with physical synchronization:** calling `flush` on a destination `OutputStream` means requesting that bytes held in the destination stream's buffer layer be pushed down to the next layer. That **does not by itself guarantee** data has been fsynced to disk, transmitted completely to a network peer, or immediately visible to a user on a terminal.
 
-## 3. Vì sao `writeBytes(byte[])` đặc biệt phù hợp từ Java 14?
+## 3. Why Is `writeBytes(byte[])` Especially Suitable Since Java 14?
 
-Từ Java 14, `PrintStream` cung cấp phương thức tiện dụng:
+Starting in Java 14, `PrintStream` provides the convenient method:
 
 ```java
 public void writeBytes(byte[] buf)
 ```
 
-Ý nghĩa: ghi **toàn bộ** các byte trong `buf`, tương đương:
+Meaning: writes **all** bytes in `buf`, equivalent to:
 
 ```java
 stream.write(buf, 0, buf.length);
 ```
 
-Tài liệu cũng định nghĩa `PrintStream.write(byte[])` ghi toàn mảng với cùng hiệu ứng. Sự khác biệt quan trọng với người gọi là **checked exception trong chữ ký**:
+The documentation also defines `PrintStream.write(byte[])` to write the whole array with the same effect. The important difference for callers is **the checked exception in the signature**:
 
-| API | Biên dịch có phải xử lý `IOException` không? | Có flush khi `autoFlush=true`? |
+| API | Must handle `IOException` at compile time? | Flushes when `autoFlush=true`? |
 |---|---|---|
-| `PrintStream.writeBytes(byte[])` | **Không** | Có |
-| `PrintStream.write(byte[],int,int)` | **Không** | Có |
-| `PrintStream.write(byte[])` | **Có**, vì chữ ký khai báo `throws IOException` | Có |
-| `PrintStream.write(int)` | **Không** | Chỉ khi byte newline |
+| `PrintStream.writeBytes(byte[])` | **No** | Yes |
+| `PrintStream.write(byte[],int,int)` | **No** | Yes |
+| `PrintStream.write(byte[])` | **Yes**, because the signature declares `throws IOException` | Yes |
+| `PrintStream.write(int)` | **No** | Only on newline byte |
 
-Ví dụ trong phương thức Java:
+Example inside a Java method:
 
 ```java
 byte[] payload = {65, 66, 67};
 
-stream.writeBytes(payload);             // Java 14+, không checked IOException
-stream.write(payload, 0, payload.length); // Tương đương về dữ liệu
-stream.write(payload);                  // Chữ ký có throws IOException
+stream.writeBytes(payload);             // Java 14+, no checked IOException
+stream.write(payload, 0, payload.length); // Equivalent in data
+stream.write(payload);                  // Signature has throws IOException
 ```
 
-**Vì sao `write(byte[])` lại khai báo `IOException`?** Nó override phương thức `FilterOutputStream.write(byte[])`, phải duy trì chữ ký tương thích. Nhưng JavaDoc của `PrintStream` nói rõ override này **không thực sự ném IOException**; lỗi I/O được ghi vào cờ lỗi nội bộ như các phương thức `PrintStream` khác.
+**Why does `write(byte[])` declare `IOException`?** It overrides `FilterOutputStream.write(byte[])` and must maintain a compatible signature. However, `PrintStream`'s Javadoc explicitly states this override **does not actually throw `IOException`**; I/O errors are recorded in the internal error flag like other `PrintStream` methods.
 
-**Đừng hiểu ba lời gọi trên nên thực hiện nối tiếp để “ghi một lần”**: đoạn snippet chỉ so sánh API. Thực thi cả ba sẽ **ghi payload ba lần**, và nếu `autoFlush=true` thì mỗi lần có thể kích hoạt flush. Trong ứng dụng, chọn **một** phương thức phù hợp.
+**Do not think the three calls above should be run sequentially to "write once"**: the snippet merely compares APIs. Executing all three would **write the payload three times**, and if `autoFlush=true`, each one may trigger a flush. In an application, pick **one** appropriate method.
 
-### `writeBytes` không phải là chuyển String thành bytes
+### `writeBytes` Does Not Convert a `String` to Bytes
 
 ```java
 byte[] utf8 = "Xin chào".getBytes(StandardCharsets.UTF_8);
 stream.writeBytes(utf8);
 ```
 
-Đoạn trên mã hóa `String` **tường minh** thành UTF-8 trước rồi ghi các byte. Nếu đã có bytes từ protocol, file hoặc network, `writeBytes` **không** biến chúng thành text và không tự sinh newline. Ngược lại:
+The snippet above **explicitly** encodes a `String` as UTF-8 first and then writes the bytes. If you already have bytes from a protocol, file, or network, `writeBytes` **does not** turn them into text and does not generate newlines. Conversely:
 
 ```java
 stream.println("Xin chào");
 ```
 
-là thao tác text: charset của `PrintStream` sẽ được sử dụng, rồi thêm line separator theo quy tắc của `println`.
+is a text operation: the `PrintStream`'s charset is used, followed by a line separator according to `println`'s rules.
 
-**Lưu ý `print(byte[])` không có overload riêng** để đẩy raw bytes. Do đó không sử dụng `print(bytes)` với hy vọng ghi từng byte; một `byte[]` đi qua `print(Object)` có thể in dạng biểu diễn của object, không phải payload nhị phân.
+**Note that `print(byte[])` has no dedicated overload** for pushing raw bytes. Therefore, do not use `print(bytes)` expecting to write each byte; a `byte[]` passed through `print(Object)` can print an object representation rather than the binary payload.
 
-## 4. Điểm đối chứng: `write(int)` và một byte newline
+## 4. Control Case: `write(int)` and a Single Newline Byte
 
 ```java
 PrintStream stream = new PrintStream(
     outputStream, true, StandardCharsets.UTF_8);
 
-stream.write('A');   // Không có lý do tự flush vì đây không phải newline.
-stream.write('\n');  // Tự flush khi autoFlush=true.
+stream.write('A');   // No reason to auto-flush because this is not a newline.
+stream.write('\n');  // Auto-flushes when autoFlush=true.
 ```
 
-Đây là snippet có `OutputStream outputStream` tồn tại trước. Mỗi `write(int)` chỉ gửi **8 bit thấp** của số nguyên; không coi nó là phương thức mã hóa một Java `char` Unicode bất kỳ. Với `'\n'` giá trị byte là `10` trong ASCII/UTF-8, nên hành vi newline rõ ràng.
+This is a snippet with a pre-existing `OutputStream outputStream`. Each `write(int)` sends only **the low 8 bits** of the integer; do not treat it as a method that encodes an arbitrary Unicode Java `char`. For `'\n'`, the byte value is `10` in ASCII/UTF-8, so newline behavior is clear.
 
-Cần tách hai câu hỏi:
+Two questions should be separated:
 
-- Nếu truyền một byte `10` **qua `write(int)`**, trường hợp autoFlush bật sẽ trigger flush vì nó chính là newline.
-- Nếu truyền mảng `{65,66}` **qua `writeBytes`**, autoFlush vẫn trigger flush **không cần byte 10**.
+- If passing a byte `10` **via `write(int)`**, when autoFlush is enabled it triggers a flush because it is a newline.
+- If passing the array `{65,66}` **via `writeBytes`**, autoFlush still triggers a flush **without needing byte 10**.
 
-Không nên dùng “mỗi lần gọi `write` đều flush” để mô tả mọi overload. Đúng hơn là **theo loại thao tác**. `write(int)` trên ký tự không newline khác với `write(byte[])` ở điều kiện flush.
+Do not say "every `write` call flushes" to describe all overloads. More accurately, it depends **on the kind of operation**. `write(int)` on a non-newline character differs from `write(byte[])` in its flush condition.
 
-### Trường hợp mảng rỗng
+### The Empty Array Case
 
-Theo implementation requirements, `writeBytes(buf)` tương đương `write(buf,0,buf.length)`. Với `new byte[0]`, không có byte dữ liệu mới, nhưng **lời gọi ghi mảng vẫn diễn ra**; trên OpenJDK 24, với `autoFlush=true`, nó **vẫn gọi flush**.
+Per the implementation requirements, `writeBytes(buf)` is equivalent to `write(buf,0,buf.length)`. With `new byte[0]`, there are no new data bytes, yet **the array write call still takes place**; on OpenJDK 24, with `autoFlush=true`, it **still invokes flush**.
 
-Điều này dễ bị bỏ sót khi ghi nhiều chunk:
+This is easily overlooked when writing multiple chunks:
 
 ```java
-stream.writeBytes(new byte[0]); // Không thêm byte nhưng có thể flush.
+stream.writeBytes(new byte[0]); // Adds no bytes, yet may still flush.
 ```
 
-Không dùng `writeBytes(new byte[0])` làm “lệnh flush” có ý đồ: rõ ràng hơn là gọi `stream.flush()`. Một mảng rỗng không tạo dữ liệu, và chi tiết flush trong thực tế có thể gắn với implementation; ưu tiên lệnh flush tường minh khi đó là mục tiêu của code.
+Do not use `writeBytes(new byte[0])` as an intentional "flush command": calling `stream.flush()` is much clearer. An empty array produces no data, and actual flushing details may depend on implementation specifics; prefer an explicit flush call when that is the code's intent.
 
-## 5. `autoFlush` ảnh hưởng thế nào đến `BufferedOutputStream`?
+## 5. How Does `autoFlush` Affect `BufferedOutputStream`?
 
-`PrintStream` thường bọc quanh một tầng đệm `BufferedOutputStream`:
+`PrintStream` often wraps a `BufferedOutputStream` buffering layer:
 
 ```text
 PrintStream (autoFlush=true / false)
@@ -142,13 +142,13 @@ BufferedOutputStream (buffer capacity)
 FileOutputStream / Socket OutputStream / byte sink
 ```
 
-Giả sử bạn đưa 4 bytes `PING` vào `PrintStream` bằng `writeBytes`, trong khi buffer ở dưới chưa đầy:
+Suppose you pass the 4 bytes `PING` to `PrintStream` via `writeBytes` while the underlying buffer is not yet full:
 
-- Với **autoFlush=false**, dữ liệu có thể chỉ nằm ở `BufferedOutputStream`, chưa chuyển sang output stream cuối. Bạn vẫn có thể nhìn thấy dữ liệu trong các vùng buffer khác nhau, nhưng không được giả định tầng đích đã nhận ngay.
-- Với **autoFlush=true**, sau lần ghi mảng, `PrintStream` yêu cầu flush ở tầng đích; `BufferedOutputStream.flush()` đẩy bytes đang đệm xuống output stream tiếp theo.
-- Với cả hai chế độ, gọi `print.flush()` tường minh sẽ cố flush tầng được bọc và các lớp downstream theo hợp đồng API.
+- With **`autoFlush=false`**, the data may remain inside `BufferedOutputStream`, not yet transferred to the final output stream. You may still observe data in various buffer layers, so do not assume the destination layer received it immediately.
+- With **`autoFlush=true`**, after the array write, `PrintStream` requests a flush on the underlying layer; `BufferedOutputStream.flush()` pushes buffered bytes down to the next output stream.
+- In both modes, calling `print.flush()` explicitly attempts to flush the wrapped layer and downstream layers per the API contract.
 
-**Mô hình quan sát bằng bộ đệm trong Java (không dùng mạng hay đĩa):**
+**Observation model using an in-memory buffer in Java (no network or disk):**
 
 ```java
 ByteArrayOutputStream sink = new ByteArrayOutputStream();
@@ -156,23 +156,23 @@ try (PrintStream print = new PrintStream(
         new BufferedOutputStream(sink, 64),
         false, StandardCharsets.UTF_8)) {
     print.writeBytes("PING".getBytes(StandardCharsets.UTF_8));
-    System.out.println(sink.size()); // 0 trong ví dụ: 4 bytes chưa qua buffer 64 B.
+    System.out.println(sink.size()); // 0 in this example: 4 bytes have not crossed the 64 B buffer.
     print.flush();
-    System.out.println(sink.size()); // 4: đã đẩy xuống ByteArrayOutputStream.
+    System.out.println(sink.size()); // 4: pushed down to ByteArrayOutputStream.
 }
 ```
 
-Snippet đầy đủ này cần các import `java.io` tương ứng và phù hợp để dùng trong một method. Kết quả không mô tả **thời điểm bytes ra mạng**: đích cuối ở đây là một mảng byte trong RAM, còn `ByteArrayOutputStream.flush()` vốn không cần đẩy dữ liệu tới thiết bị nào.
+This complete snippet requires the corresponding `java.io` imports and fits inside a method. The result does not describe **when bytes go out over the network**: the final sink here is an in-memory byte array, and `ByteArrayOutputStream.flush()` does not need to push data to any device.
 
-**Ảnh hưởng hiệu năng:** nếu ghi hàng nghìn mảng rất nhỏ với `autoFlush=true` qua tầng `BufferedOutputStream`, mỗi lần ghi có thể làm giảm lợi ích gộp batch và tăng số lần gọi flush xuống tầng I/O; tuỳ filesystem/socket, có thể làm tăng overhead, giảm throughput hoặc tăng số lần write nhỏ. Bật autoFlush khi cần cập nhật thường xuyên hoặc đáp ứng nhanh, tắt để quản lý ranh giới batch khi ưu tiên throughput — **đo với workload thật** trước khi kết luận tốc độ.
+**Performance impact:** if writing thousands of very small arrays with `autoFlush=true` through a `BufferedOutputStream`, each write can negate batching benefits and increase flush calls down to the I/O layer; depending on the filesystem/socket, this may raise overhead, reduce throughput, or increase small writes. Enable `autoFlush` when frequent updates or low latency are needed, and disable it to manage batch boundaries when throughput is prioritized — **measure with a real workload** before drawing speed conclusions.
 
-## 6. Chương trình Java 17+ hoàn chỉnh, kiểm chứng chính xác
+## 6. Complete, Accurately Verified Java 17+ Program
 
-Tạo tệp **`PrintStreamAutoFlushArrayDemo.java`** sau. Chương trình dùng ba kỹ thuật minh họa:
+Create the file **`PrintStreamAutoFlushArrayDemo.java`** below. The program uses three illustrative techniques:
 
-1. `CountingOutputStream` ghi lại **số lần nhận `flush()`** từ `PrintStream`. Đây là subclass của `ByteArrayOutputStream`; cách đếm tách biệt với việc nội dung bytes đã có trong mảng RAM.
-2. `bufferVisibility` đặt `BufferedOutputStream` ở giữa để xem byte có xuống sink trước lần flush thủ công hay chưa.
-3. `FailingOutputStream` ném `IOException` cố ý để kiểm chứng `PrintStream.checkError()`.
+1. `CountingOutputStream` records **the number of `flush()` calls received** from `PrintStream`. It is a subclass of `ByteArrayOutputStream`; counting flushes is separate from bytes already residing in the in-memory array.
+2. `bufferVisibility` places a `BufferedOutputStream` in between to observe whether bytes reach the sink before a manual flush.
+3. `FailingOutputStream` intentionally throws `IOException` to verify `PrintStream.checkError()`.
 
 ```java
 import java.io.BufferedOutputStream;
@@ -269,14 +269,14 @@ public class PrintStreamAutoFlushArrayDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 PrintStreamAutoFlushArrayDemo.java
 java PrintStreamAutoFlushArrayDemo
 ```
 
-**Stdout đã kiểm chứng khi chạy trên OpenJDK 24 Windows:**
+**Verified stdout when run on OpenJDK 24 Windows:**
 
 ```text
 on.start=0
@@ -304,41 +304,41 @@ bufferOff.afterManual=4
 failed.checkError=true
 ```
 
-### Bảng giải nghĩa các nhóm dòng
+### Breakdown Table of Output Groups
 
-| Nhóm | Quan sát | Ý nghĩa |
+| Group | Observation | Meaning |
 |---|---|---|
-| `on.writeBytes=1` | Ghi `{'A','B'}` làm tăng flush lên 1 | Mảng không newline vẫn flush khi bật autoFlush |
-| `on.writeC=1` | `write('C')` không tăng flush | Byte đơn không newline khác mảng |
-| `on.writeNewline=2` | `write('\n')` tăng flush | Byte newline là điều kiện flush riêng |
-| `on.writeSlice=3` | `write(byte[],off,len)` tăng flush | Chỉ chọn một phần mảng vẫn trigger |
-| `on.writeEmpty=4` | `writeBytes(new byte[0])` tăng flush trên JDK kiểm tra | Không có payload mới nhưng vẫn có lời gọi flush |
-| `on.writeArray=5` | `write(byte[])` cũng tăng flush | Ba dạng ghi mảng có hành vi autoFlush nhất quán |
-| `on.manualFlush=6` | `flush()` tường minh tăng tiếp | Tác động không phụ thuộc trigger tự động |
-| Mọi dòng `off.write...=0` | Tắt autoFlush thì các lần ghi không gọi flush | Chỉ `off.manualFlush=1` tăng |
-| `on.bytes` và `off.bytes` giống nhau | Dãy raw byte cuối cùng giống nhau | Cờ autoFlush **không tự sửa payload** |
-| `bufferOn.beforeManual=4` | Sink bên dưới đã có 4 bytes | AutoFlush đã đẩy tầng buffer trung gian |
-| `bufferOff.beforeManual=0` | Sink chưa có byte trước flush | BufferedOutputStream giữ bytes khi chưa flush |
-| `bufferOff.afterManual=4` | Flush thủ công đẩy 4 bytes | Manual flush có hiệu lực dù autoFlush false |
-| `failed.checkError=true` | PrintStream đánh dấu lỗi I/O | Việc không ném IOException không có nghĩa đã ghi thành công |
+| `on.writeBytes=1` | Writing `{'A','B'}` increments flush to 1 | Array without newline still flushes when autoFlush is enabled |
+| `on.writeC=1` | `write('C')` does not increment flush | Single non-newline byte differs from an array |
+| `on.writeNewline=2` | `write('\n')` increments flush | Newline byte is a separate flush condition |
+| `on.writeSlice=3` | `write(byte[],off,len)` increments flush | Selecting only part of an array still triggers it |
+| `on.writeEmpty=4` | `writeBytes(new byte[0])` increments flush on the tested JDK | No new payload, yet a flush call still occurs |
+| `on.writeArray=5` | `write(byte[])` also increments flush | All three array-write forms have consistent autoFlush behavior |
+| `on.manualFlush=6` | Explicit `flush()` increments again | Effect does not depend on automatic triggers |
+| All `off.write...=0` lines | Disabling autoFlush prevents writes from calling flush | Only `off.manualFlush=1` increments |
+| `on.bytes` and `off.bytes` match | Final raw byte sequence is identical | The `autoFlush` flag **does not alter the payload** |
+| `bufferOn.beforeManual=4` | Underlying sink already has 4 bytes | AutoFlush pushed the intermediate buffer layer |
+| `bufferOff.beforeManual=0` | Sink has no bytes before flush | `BufferedOutputStream` holds bytes until flushed |
+| `bufferOff.afterManual=4` | Manual flush pushes 4 bytes | Manual flush takes effect even when autoFlush is false |
+| `failed.checkError=true` | `PrintStream` marks an I/O error | Not throwing `IOException` does not mean the write succeeded |
 
-**Tại sao không in count sau `try-with-resources`?** `close()` có thể flush/đóng luồng bên dưới nên làm thay đổi số lần flush khi rời block. Ví dụ chụp snapshot **trước khi close**, để đếm đúng những thao tác muốn so sánh.
+**Why not print the count after `try-with-resources`?** `close()` may flush/close the underlying stream and alter the flush count when leaving the block. The example captures snapshots **before closing**, so it counts only the operations being compared.
 
-**Vì sao không dùng `System.out` làm stream đang đo?** Các dòng giải thích được in ra `System.out` để tránh phép đo tự gây tác dụng phụ trên `print`. `System.out` cũng là một `PrintStream`, nhưng số flush thực tế của console phụ thuộc môi trường; ta không nên suy ra cấu hình autoFlush của nó từ ví dụ này.
+**Why not use `System.out` as the measured stream?** Explanatory lines are printed to `System.out` to avoid measurements causing side effects on `print`. `System.out` is also a `PrintStream`, but actual console flush counts depend on the environment; we should not infer its autoFlush configuration from this example.
 
-## 7. Kiểm tra lỗi đúng cách: `checkError()` có side effect flush
+## 7. Proper Error Checking: `checkError()` Has a Flush Side Effect
 
-`PrintStream` có quy ước khác `FileOutputStream`/`BufferedOutputStream`: những lỗi I/O xảy ra trong quá trình ghi/flush **thường không được ném ra dưới dạng checked `IOException`**; chúng khiến stream đặt một **internal error flag**. Có thể hỏi:
+`PrintStream` follows a different convention from `FileOutputStream`/`BufferedOutputStream`: I/O errors occurring during write/flush **are typically not thrown as checked `IOException`s**; they cause the stream to set an **internal error flag**. You can query:
 
 ```java
 boolean hasFailed = stream.checkError();
 ```
 
-**Lưu ý:** theo JavaDoc, `checkError()` cũng **flush stream nếu chưa đóng** trước khi trả trạng thái, nên đây không phải thao tác “đọc cờ” hoàn toàn không có side effect. Khi đo số lần flush, **đừng gọi `checkError()` giữa các lần đo** trừ khi chủ đích ghi nhận cả lời gọi flush của chính nó.
+**Note:** per Javadoc, `checkError()` also **flushes the stream if it is not closed** before returning the status, so this is not a pure side-effect-free "flag read." When measuring flush counts, **do not call `checkError()` between measurements** unless you intentionally want to count its own flush call.
 
-Mã `FailingOutputStream` trong chương trình đầy đủ ném `IOException("simulated failure")` ngay tại `write`. `PrintStream.writeBytes` không chuyển ngoại lệ đó trực tiếp cho caller; `print.checkError()` trả `true`. Điều này lý giải vì sao code cần xử lý `checkError()` nếu tính toàn vẹn của đầu ra rất quan trọng.
+`FailingOutputStream` in the complete program throws `IOException("simulated failure")` directly inside `write`. `PrintStream.writeBytes` does not pass that exception directly to the caller; `print.checkError()` returns `true`. This explains why code must handle `checkError()` when output integrity matters.
 
-Ví dụ ghi xong rồi kiểm tra một lần:
+Example of writing first and then checking once:
 
 ```java
 try (PrintStream print = new PrintStream(
@@ -351,45 +351,45 @@ try (PrintStream print = new PrintStream(
 }
 ```
 
-Đây là **snippet** trong phương thức có `OutputStream target` và `byte[] payload`. Ngoại lệ trong code do **ứng dụng tự tạo** để báo status; nó không tái tạo được cause gốc nếu `PrintStream` không cung cấp lại exception. Với hệ thống cần biết **chính xác IOException/cause**, thường nên dùng `OutputStream`/`BufferedOutputStream` trực tiếp, cho phép propagate IOException, thay vì chọn `PrintStream`.
+This is a **snippet** inside a method with `OutputStream target` and `byte[] payload`. The exception in the code is **created by the application** to report status; it cannot reconstruct the original cause if `PrintStream` does not expose the underlying exception. For systems needing **the exact `IOException`/cause**, it is usually better to use `OutputStream`/`BufferedOutputStream` directly, allowing `IOException` to propagate, rather than choosing `PrintStream`.
 
-**Không hiểu `write(byte[]) throws IOException` là ngoại lệ Java checked sẽ luôn được ném trong runtime:** chữ ký có khai báo nhưng JavaDoc xác định `PrintStream` không ném `IOException` từ override. Đừng dùng `catch(IOException)` làm cơ chế phát hiện lỗi ghi mảng từ `PrintStream`.
+**Do not interpret `write(byte[]) throws IOException` as a checked Java exception that will always be thrown at runtime:** the signature declares it, but Javadoc states `PrintStream` does not throw `IOException` from its override. Do not use `catch(IOException)` as the mechanism for detecting array-write errors from `PrintStream`.
 
-## 8. So sánh `PrintStream`, `PrintWriter` và `BufferedOutputStream`
+## 8. Comparing `PrintStream`, `PrintWriter`, and `BufferedOutputStream`
 
-| Thành phần | Dữ liệu hướng đến | Khi nào autoFlush? | Phù hợp |
+| Component | Target Data | When Does It Auto-Flush? | Best Fit |
 |---|---|---|---|
-| **`PrintStream`** với `autoFlush=true` | Raw bytes và text đã mã hóa | Mảng byte, `println`, newline | Console/output có cả text và byte |
-| **`PrintWriter`** với `autoFlush=true` | **Ký tự/text** | Khi gọi `println`, `printf`, `format`; không chỉ vì `'\n'` xuất hiện trong `write` | Xuất văn bản |
-| **`BufferedOutputStream`** | **Raw bytes** | Không có tham số `autoFlush` kiểu `PrintStream`; flush khi buffer đầy, đóng hoặc gọi `flush` | Ghi byte theo batch, kiểm soát IOException |
-| **`OutputStream`** nói chung | Raw bytes | Phụ thuộc implementation của từng subclass, không thừa hưởng quy tắc của `PrintStream` | API byte stream nền tảng |
+| **`PrintStream`** with `autoFlush=true` | Raw bytes and encoded text | Byte arrays, `println`, newline | Console/output mixing text and bytes |
+| **`PrintWriter`** with `autoFlush=true` | **Characters/text** | When calling `println`, `printf`, `format`; not merely because `'\n'` appears in `write` | Text output |
+| **`BufferedOutputStream`** | **Raw bytes** | No `PrintStream`-style `autoFlush` parameter; flushes when buffer fills, on close, or on `flush` | Batched byte writing, `IOException` control |
+| **`OutputStream`** in general | Raw bytes | Depends on each subclass's implementation; does not inherit `PrintStream` rules | Foundational byte stream API |
 
-**Đặc biệt với `PrintWriter`:** JavaDoc nói autoFlush chỉ tự diễn ra khi gọi `println`/`printf`/`format`, không đơn thuần khi một ký tự newline đi qua `write`. `PrintWriter` không có `writeBytes(byte[])` để ghi raw bytes. Không sao chép cách vận hành autoFlush của `PrintStream` sang `PrintWriter`.
+**Specifically for `PrintWriter`:** Javadoc states autoFlush occurs only when calling `println`/`printf`/`format`, not simply when a newline character passes through `write`. `PrintWriter` does not have `writeBytes(byte[])` for writing raw bytes. Do not copy `PrintStream`'s autoFlush behavior mentally onto `PrintWriter`.
 
-**Lớp buffer bên dưới cũng quan trọng.** `BufferedOutputStream` có thể tự đẩy dữ liệu khi đầy ngay cả khi `PrintStream` autoFlush false. Vì vậy kết luận “autoFlush=false thì bytes không bao giờ ra đích trước manual flush” là **sai**: buffer có thể đầy hoặc một thao tác khác khiến flush xảy ra. Ví dụ của chúng ta cố tình dùng buffer 64 byte với payload 4 byte để loại bỏ trường hợp đầy buffer.
+**The underlying buffer layer also matters.** `BufferedOutputStream` can flush data on its own when full even when `PrintStream`'s `autoFlush` is false. Therefore, concluding "with `autoFlush=false`, bytes never reach the destination before manual flush" is **false**: the buffer may fill up or another operation may cause a flush. Our example intentionally uses a 64-byte buffer with a 4-byte payload to eliminate buffer-full flushes.
 
-## 9. Phân biệt flush, đóng stream và cam kết lưu trữ bền vững
+## 9. Distinguishing Flush, Stream Closing, and Durable Storage Commits
 
-`flush` là yêu cầu đẩy dữ liệu qua lớp đệm của `OutputStream`. Nó không tự đồng nghĩa:
+`flush` is a request to push data through an `OutputStream`'s buffer layer. It is not synonymous with:
 
-- **`FileDescriptor.sync()`/`FileChannel.force(...)`:** yêu cầu đồng bộ dữ liệu tới thiết bị lưu trữ theo hợp đồng API.
-- **Xác nhận giao dịch database:** commit có semantics của hệ quản trị dữ liệu, không thể thay bằng flush của một stream bất kỳ.
-- **ACK từ mạng/peer:** số byte đã được ghi tới socket buffer không đồng nghĩa peer đã xử lý payload.
-- **Ranh giới thông điệp/record:** một lần gọi `writeBytes` không tự thêm delimiter, length prefix, checksum hay tạo transaction atomic.
+- **`FileDescriptor.sync()` / `FileChannel.force(...)`:** requesting data synchronization to a storage device per the API contract.
+- **Database transaction commit:** commit has database management semantics and cannot be replaced by flushing an arbitrary stream.
+- **Network/peer ACK:** bytes written into a socket buffer do not mean the peer has processed the payload.
+- **Message/record boundaries:** a single `writeBytes` call does not automatically add delimiters, length prefixes, checksums, or create an atomic transaction.
 
-Nếu ghi file có yêu cầu độ bền đặc biệt khi mất điện, hãy đánh giá API đồng bộ file và thuộc tính của storage/filesystem. Nếu truyền network protocol, cần ứng dụng định nghĩa framing và acknowledgment. **Bật `autoFlush=true` không thay các cơ chế này.**
+If writing files with strict durability requirements against power loss, evaluate file synchronization APIs and storage/filesystem properties. If transmitting over a network protocol, the application must define framing and acknowledgments. **Enabling `autoFlush=true` does not replace these mechanisms.**
 
-### `close()` và sở hữu stream
+### `close()` and Stream Ownership
 
-`try-with-resources` được dùng khi code **sở hữu** PrintStream và OutputStream bên dưới. Đóng `PrintStream` sẽ đóng luồng bên dưới và thường hoàn tất các thao tác flush còn cần thiết. Nếu ứng dụng đang ghi `System.out` hoặc `System.err` chung, **không đóng chúng** chỉ vì một đoạn code tiện dùng `try-with-resources`: nó có thể ảnh hưởng toàn bộ tiến trình. Nếu cần đóng riêng một wrapper mà không đóng đích chung, phải có thiết kế lifecycle riêng.
+`try-with-resources` is used when code **owns** the `PrintStream` and the underlying `OutputStream`. Closing a `PrintStream` closes the underlying stream and usually completes any remaining required flush operations. If an application is writing to shared `System.out` or `System.err`, **do not close them** just for the convenience of `try-with-resources`: it can affect the entire process. If you need to close a wrapper separately without closing a shared target, you must have an explicit lifecycle design.
 
-Đừng dùng việc `close()` thành công làm bằng chứng không có lỗi ghi, vì `PrintStream` có cơ chế error flag. Khi cần bảo đảm I/O chính xác, kiểm tra kết quả/lỗi ở đúng tầng API.
+Do not treat a successful `close()` as proof that no write errors occurred, because `PrintStream` uses an error-flag mechanism. When exact I/O guarantees are needed, inspect results/errors at the right API layer.
 
-## 10. Các trường hợp sử dụng và tác động hiệu năng
+## 10. Use Cases and Performance Impact
 
-### 10.1. Ghi từng mảng nhỏ để phản hồi tương tác
+### 10.1. Writing Many Small Arrays for Interactive Responsiveness
 
-Ứng dụng muốn từng bản tin xuất đi sớm:
+An application wants each message to go out promptly:
 
 ```java
 PrintStream stream = new PrintStream(
@@ -397,11 +397,11 @@ PrintStream stream = new PrintStream(
 stream.writeBytes("READY\n".getBytes(StandardCharsets.UTF_8));
 ```
 
-Đây là snippet trong method có `OutputStream socketOutput`. Flush sớm có thể giúp giảm thời gian ở buffer Java; **không đảm bảo peer đã đọc và phản hồi**. Vì mảng byte vốn đã trigger flush, việc có thêm `'\n'` chỉ là **dữ liệu protocol**, không phải điều kiện bắt buộc để autoFlush hoạt động.
+This is a snippet in a method with `OutputStream socketOutput`. Early flushing can reduce time spent in Java buffers; **it does not guarantee the peer has read and responded**. Because a byte array already triggers a flush, having `'\n'` is merely **protocol data**, not a requirement for `autoFlush` to activate.
 
-### 10.2. Ghi file/batch lớn và kiểm soát số flush
+### 10.2. Writing Large Files/Batches and Controlling Flush Count
 
-Khi ưu tiên throughput, có thể quản lý flush theo batch:
+When throughput is prioritized, flushes can be managed in batches:
 
 ```java
 try (PrintStream stream = new PrintStream(
@@ -416,52 +416,52 @@ try (PrintStream stream = new PrintStream(
 }
 ```
 
-Snippet trên giả định `OutputStream bufferedTarget`, `Iterable<byte[]> chunks`. Có thể gom nhiều chunk trước một flush thay vì flush sau từng mảng; tuy nhiên độ lớn buffer, deadline truyền tin, nhu cầu xử lý lỗi và số lượng chunk phải do ứng dụng quyết định.
+The snippet above assumes `OutputStream bufferedTarget` and `Iterable<byte[]> chunks`. Multiple chunks can be batched before a single flush instead of flushing after every array; however, buffer size, transmission deadlines, error-handling needs, and chunk counts must be decided by the application.
 
-**Cẩn thận:** `stream.checkError()` cũng flush lại nếu còn mở; trong snippet nó được dùng để kiểm tra lỗi **sau** khi ghi, không phải tuyên bố rằng chỉ có đúng một lần flush. Nếu muốn tránh thêm lần flush do `checkError`, phải chọn API có cách báo lỗi phù hợp hoặc chấp nhận tác động đó.
+**Be careful:** `stream.checkError()` also flushes again if still open; in the snippet it is used to check for errors **after** writing, not as a claim that only one flush occurs. If you want to avoid an extra flush caused by `checkError`, choose an API with an appropriate error-reporting mechanism or accept that effect.
 
-### 10.3. Ghi dữ liệu nhị phân không dùng API văn bản
+### 10.3. Writing Binary Data Without Text APIs
 
-Nếu đang tạo một binary file hoặc protocol mà độ chính xác của bytes quan trọng, sử dụng `OutputStream`, `DataOutputStream` hoặc `FileChannel` có thể hợp lý hơn `PrintStream`, vì chúng đưa rõ `IOException` và hỗ trợ kiểm soát layout/endianness thích hợp. `PrintStream` tiện khi cần thêm thao tác in text nhưng không phải thư viện framing binary protocol hay transactional storage.
+If building a binary file or protocol where exact bytes matter, using `OutputStream`, `DataOutputStream`, or `FileChannel` may make more sense than `PrintStream`, because they surface `IOException` clearly and support proper layout/endianness control. `PrintStream` is convenient when text printing is also needed, but it is not a binary protocol framing library or transactional storage engine.
 
-## 11. Lỗi phổ biến
+## 11. Common Pitfalls
 
-| Nhầm lẫn / triệu chứng | Giải thích | Cách xử lý |
+| Misconception / Symptom | Explanation | How to Handle |
 |---|---|---|
-| “Mảng `byte[]` không chứa `'\n'` thì không autoFlush” | `PrintStream` flush sau **ghi mảng**, không cần newline | Dùng `writeBytes`, nhớ autoFlush trigger theo thao tác |
-| “Bật autoFlush thì mỗi `write(int)` đều flush” | `write(int)` chỉ autoFlush khi byte là newline | Phân biệt single-byte với array overload |
-| “Ghi `byte[]` là ghi text theo charset” | `writeBytes` ghi raw bytes | Mã hóa rõ bằng `String.getBytes(Charset)` khi cần |
-| “`print(bytes)` ghi đúng bytes” | `print` không có overload `byte[]` cho raw data | Dùng `writeBytes(bytes)` |
-| “`write(byte[])` khác dữ liệu của `writeBytes`” | Cùng viết toàn mảng theo implementation requirements | Chọn theo checked-exception signature |
-| “Tắt autoFlush thì không bao giờ flush đến lúc đóng” | Buffer bên dưới có thể đầy, có code tự flush, hoặc `checkError` gây flush | Kiểm soát toàn bộ pipeline |
-| “Mảng rỗng không thể gây flush” | Ghi mảng rỗng có thể được xem là thao tác ghi mảng; JDK đã test vẫn flush | Gọi `flush()` rõ ràng khi chỉ muốn flush |
-| “`flush()` chắc chắn sync tới disk hoặc gửi thành công qua mạng” | Flush Java không cam kết disk persistence hoặc peer acknowledgment | Dùng API/bảo đảm ở đúng tầng |
-| “Không ném `IOException` thì ghi luôn thành công” | `PrintStream` đặt internal error flag | Kiểm tra `checkError()` hoặc dùng API propagate IOException |
-| “`checkError()` là getter thuần” | Nó flush nếu chưa đóng | Tránh gọi khi đang đo flush |
-| “`PrintWriter` autoFlush giống `PrintStream`” | `PrintWriter` chỉ tự flush trên `println`/`printf`/`format` | Chọn đúng API text/raw |
-| “`System.out` luôn có một cấu hình autoFlush cố định ở mọi runtime” | Thiết lập/đích có thể bị thay đổi bởi môi trường | Kiểm tra stream do chính code tạo |
-| “Bật autoFlush luôn nhanh hơn vì đẩy dữ liệu sớm” | Flush thường xuyên có thể phá lợi ích batching | Đo với workload thực |
+| "A `byte[]` without `'\n'` won't auto-flush" | `PrintStream` flushes after **array writes**, no newline needed | Use `writeBytes` knowing autoFlush triggers per operation |
+| "Enabling autoFlush makes every `write(int)` flush" | `write(int)` only auto-flushes when the byte is newline | Distinguish single-byte from array overloads |
+| "Writing `byte[]` writes text according to charset" | `writeBytes` writes raw bytes | Encode explicitly with `String.getBytes(Charset)` when needed |
+| "`print(bytes)` writes the exact bytes" | `print` has no `byte[]` overload for raw data | Use `writeBytes(bytes)` |
+| "`write(byte[])` differs in data from `writeBytes`" | Both write the full array per implementation requirements | Choose based on the checked-exception signature |
+| "Disabling autoFlush means it never flushes until close" | Underlying buffer may fill, code may flush manually, or `checkError` triggers flush | Control the entire pipeline |
+| "An empty array cannot trigger a flush" | Writing an empty array can still count as an array write; tested JDK still flushes | Call `flush()` explicitly when you only want to flush |
+| "`flush()` guarantees disk sync or successful network delivery" | Java flush does not promise disk persistence or peer acknowledgment | Use APIs/guarantees at the proper layer |
+| "Not throwing `IOException` means writes always succeed" | `PrintStream` sets an internal error flag | Check `checkError()` or use an API propagating `IOException` |
+| "`checkError()` is a pure getter" | It flushes if not closed | Avoid calling while measuring flushes |
+| "`PrintWriter` autoFlush works like `PrintStream`" | `PrintWriter` only auto-flushes on `println`/`printf`/`format` | Pick the right text/raw API |
+| "`System.out` always has one fixed autoFlush setting in every runtime" | Settings/target can be altered by the environment | Test streams created by your own code |
+| "Enabling autoFlush is always faster because it pushes data early" | Frequent flushes can destroy batching benefits | Benchmark with realistic workloads |
 
-## 12. Checklist khi sử dụng `PrintStream` để ghi mảng
+## 12. Checklist When Using `PrintStream` to Write Arrays
 
-1. Xác định bạn cần **raw byte** hay xuất văn bản. Nếu raw byte, dùng `writeBytes` hoặc `write` đúng overload.
-2. Chọn `new PrintStream(output, autoFlush, charset)` và charset rõ ràng khi in văn bản.
-3. Ghi nhớ `autoFlush=true` sẽ flush **sau ghi mảng** ngay cả khi không có newline.
-4. Phân biệt `write(int)` (newline-trigger) với `write(byte[])` và `writeBytes(byte[])` (array-trigger).
-5. Khi cần truyền liên tục nhiều mảng nhỏ, quyết định có nên dùng autoFlush hay batch + manual flush dựa trên latency/throughput.
-6. Kiểm tra tầng buffer thực tế, độ đầy buffer và thời điểm dữ liệu xuống sink.
-7. Tránh trộn raw bytes với text có charset khác mà không có protocol rõ ràng.
-8. Nếu I/O lỗi có ý nghĩa nghiệp vụ, dùng `checkError()` với hiểu biết rằng phương thức này tự flush; khi cần cause hãy dùng stream API có checked IOException.
-9. Đừng dùng `flush()` làm bằng chứng fsync/ACK/trạng thái giao dịch.
-10. Đóng wrapper chỉ khi sở hữu luồng đích; không vô ý đóng `System.out`/`System.err` dùng chung.
-11. Kiểm thử các trường hợp mảng có/không có newline, mảng rỗng, nhiều chunk, autoFlush on/off và luồng đích báo lỗi.
-12. Áp dụng API Java 14+ hiện hành, tránh dạy các workaround cũ cho `writeBytes`/`write(byte[])` hoặc quy tắc của `PrintWriter` thay cho `PrintStream`.
+1. Decide whether you need **raw bytes** or text output. If raw bytes, use `writeBytes` or the proper `write` overload.
+2. Choose `new PrintStream(output, autoFlush, charset)` and an explicit charset when printing text.
+3. Remember `autoFlush=true` flushes **after writing an array** even when there is no newline.
+4. Distinguish `write(int)` (newline-triggered) from `write(byte[])` and `writeBytes(byte[])` (array-triggered).
+5. When streaming many small arrays continuously, decide between autoFlush and batch + manual flush based on latency/throughput.
+6. Inspect the actual buffering layers, buffer fullness, and when data reaches the sink.
+7. Avoid mixing raw bytes with text of a different charset without a clear protocol.
+8. If I/O errors have business significance, use `checkError()` knowing it flushes; when you need the cause, use a stream API with checked `IOException`.
+9. Do not treat `flush()` as evidence of fsync/ACK/transaction state.
+10. Close a wrapper only if you own the destination stream; do not accidentally close shared `System.out`/`System.err`.
+11. Test cases for arrays with/without newlines, empty arrays, multiple chunks, autoFlush on/off, and failing destination streams.
+12. Apply current Java 14+ APIs, avoiding teaching old workarounds for `writeBytes`/`write(byte[])` or `PrintWriter` rules in place of `PrintStream`.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- Oracle Java SE 26 API — **PrintStream**: định nghĩa autoFlush, `writeBytes(byte[])`, `write(byte[])`, `write(byte[],off,len)`, `write(int)` và `checkError()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html
-- Oracle Java SE 25 API — **PrintStream** (hành vi vẫn áp dụng trong JDK hiện đại): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html
-- Oracle Java SE 17 API — **PrintStream** (mẫu code Java 17+): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html
-- Oracle Java SE 25 API — **PrintWriter**, quy tắc autoFlush chỉ ở `println`/`printf`/`format`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html
-- Oracle Java SE 25 API — **BufferedOutputStream**, buffer và `flush`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedOutputStream.html
-- Oracle Java SE 25 API — **OutputStream**, `flush` và `close`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html
+- Oracle Java SE 26 API — **PrintStream**: defines autoFlush, `writeBytes(byte[])`, `write(byte[])`, `write(byte[],off,len)`, `write(int)`, and `checkError()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/PrintStream.html
+- Oracle Java SE 25 API — **PrintStream** (behavior still applies in modern JDKs): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintStream.html
+- Oracle Java SE 17 API — **PrintStream** (Java 17+ code samples): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/PrintStream.html
+- Oracle Java SE 25 API — **PrintWriter**, autoFlush rule only on `println`/`printf`/`format`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html
+- Oracle Java SE 25 API — **BufferedOutputStream**, buffering and `flush`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedOutputStream.html
+- Oracle Java SE 25 API — **OutputStream**, `flush` and `close`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html

@@ -1,14 +1,14 @@
-# Capture, effectively final và phạm vi từ vựng trong lambda (Java 11+)
+# Capture, Effectively Final, and Lexical Scope in Lambdas (Java 11+)
 
-**Ngữ cảnh:** Bài này thuộc chủ đề `var trong lambda`. Lambda có từ Java 8; Java 11 bổ sung cú pháp `var` cho *tham số lambda* (JEP 323). Các quy tắc capture, `effectively final` và phạm vi từ vựng vẫn được áp dụng trong Java hiện đại. Mọi ví dụ chạy được dưới đây dùng cú pháp tương thích Java 11.
+**Context:** This lesson belongs to the topic `var in lambdas`. Lambdas were introduced in Java 8; Java 11 added `var` syntax for *lambda parameters* (JEP 323). Capture, `effectively final`, and lexical scope rules continue to apply in modern Java. All runnable examples below use Java 11-compatible syntax.
 
-## 1. Cần phân biệt ba loại biến
+## 1. Three Variable Kinds to Distinguish
 
-- **Tham số lambda**: biến nhận đối số mỗi lần gọi, chẳng hạn `n` trong `(var n) -> n + 1`. Kiểu của `n` được suy ra từ *target type* (thường là functional interface).
-- **Biến cục bộ ở phạm vi bên ngoài được capture**: biến khai báo trong phương thức/khối bao quanh và được thân lambda tham chiếu, chẳng hạn `offset` trong `(var n) -> n + offset`. Biến loại này phải là `final` hoặc `effectively final`.
-- **Field của đối tượng/lớp**: chẳng hạn `this.prefix` hoặc một `static` field. Lambda có thể truy cập field theo quy tắc truy cập thông thường; quy tắc `effectively final` dành cho biến cục bộ được capture không áp lên bản thân field.
+- **Lambda parameter**: a variable receiving an argument on each invocation, such as `n` in `(var n) -> n + 1`. The type of `n` is inferred from the *target type* (typically a functional interface).
+- **Captured outer local variable**: a variable declared in the enclosing method/block and referenced in the lambda body, such as `offset` in `(var n) -> n + offset`. This kind of variable must be `final` or `effectively final`.
+- **Instance/class field**: such as `this.prefix` or a `static` field. Lambdas can access fields according to normal access rules; the `effectively final` rule for captured local variables does not apply to fields themselves.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 int offset = 3;
@@ -16,15 +16,15 @@ java.util.function.IntUnaryOperator add = (var n) -> n + offset;
 System.out.println(add.applyAsInt(7)); // 10
 ```
 
-`n` là **tham số lambda** kiểu `int`; `offset` là **biến cục bộ được capture**. `var` không tạo kiểu dữ liệu động: kiểu vẫn được kiểm tra tại thời điểm biên dịch.
+`n` is a **lambda parameter** of type `int`; `offset` is a **captured local variable**. `var` does not create a dynamic data type: types are still checked at compile time.
 
-## 2. Capture thực chất là gì?
+## 2. What Is Capture Actually?
 
-*Capture* (hay *lexical closure*) xảy ra khi lambda dùng tên một biến nằm ngoài phần khai báo và thân của chính nó. Lambda có thể tiếp tục được gọi sau khi phương thức tạo lambda đã kết thúc, vì vậy Java ràng buộc việc sử dụng các biến cục bộ bên ngoài theo quy tắc xác định và ổn định.
+*Capture* (or *lexical closure*) occurs when a lambda uses the name of a variable located outside its own parameter declaration and body. A lambda may continue to be invoked after the method that created it has finished, so Java constrains the use of outer local variables with deterministic, stable rules.
 
-Đối với biến cục bộ có kiểu nguyên thủy, lambda sử dụng giá trị được capture. Đối với biến cục bộ chứa tham chiếu đối tượng, giá trị tham chiếu được capture: lambda và mã bên ngoài có thể cùng tham chiếu đến **một đối tượng**, chứ Java không tự tạo bản sao sâu đối tượng đó.
+For local variables of primitive types, the lambda uses the captured value. For local variables holding object references, the reference value is captured: the lambda and outer code can refer to **the same object**, rather than Java automatically creating a deep copy of that object.
 
-### Ví dụ hoàn chỉnh: `CaptureDemo.java`
+### Complete Example: `CaptureDemo.java`
 
 ```java
 import java.util.function.BiFunction;
@@ -53,14 +53,14 @@ public class CaptureDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 hoặc mới hơn:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 CaptureDemo.java
 java CaptureDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 10
@@ -69,63 +69,63 @@ Java 11
 A:B
 ```
 
-Giải thích:
+Explanation:
 
-1. `discount` và `prefix` không bị gán lại sau khi khởi tạo nên đều *effectively final* và được capture hợp lệ.
-2. `builder` cũng *effectively final*: biến này vẫn trỏ đến cùng `StringBuilder`. Lệnh `append` **thay đổi trạng thái đối tượng**, không gán lại biến `builder`. Nếu thay bằng `builder = new StringBuilder(...)` thì quy tắc capture sẽ bị vi phạm.
-3. `price`, `id`, `a` và `b` là tham số của lambda, không phải các biến được capture từ phương thức `main`.
-4. `final var a` và `final var b` là cú pháp hợp lệ trên tham số lambda từ Java 11; `final` ngăn gán lại chính những tham số này bên trong lambda.
+1. `discount` and `prefix` are never reassigned after initialization, so both are *effectively final* and legally captured.
+2. `builder` is also *effectively final*: this variable still points to the same `StringBuilder`. Calling `append` **mutates the object's state**, rather than reassigning the `builder` variable. Replacing it with `builder = new StringBuilder(...)` would violate the capture rule.
+3. `price`, `id`, `a`, and `b` are lambda parameters, not variables captured from the `main` method.
+4. `final var a` and `final var b` are valid syntax on lambda parameters since Java 11; `final` prevents reassigning those parameters inside the lambda.
 
-## 3. `final` và `effectively final`
+## 3. `final` and `effectively final`
 
-- **`final` tường minh:** người viết khai báo `final int base = 10;`; biến chỉ có thể được gán một lần theo quy tắc của Java.
-- **`effectively final`:** không viết `final`, nhưng trong mã biến không bị gán lại sau giá trị gán hợp lệ ban đầu và không bị tăng/giảm bằng `++` hoặc `--`. Thêm `final` vào khai báo một biến *effectively final* sẽ không làm chương trình hợp lệ trở thành lỗi.
-- **Definite assignment:** biến còn phải chắc chắn có giá trị trước khi được dùng trong lambda.
+- **Explicit `final`:** the author declares `final int base = 10;`; the variable can be assigned only once under Java's rules.
+- **`effectively final`:** `final` is not written, yet in the code the variable is never reassigned after its initial valid assignment and is never incremented/decremented with `++` or `--`. Adding `final` to the declaration of an *effectively final* variable will not make a valid program invalid.
+- **Definite assignment:** the variable must also be definitely assigned a value before being used inside the lambda.
 
-Ví dụ hợp lệ (đặt trong một phương thức):
+Valid example (placed inside a method):
 
 ```java
 int base;
-base = 10; // Gán lần đầu và duy nhất
+base = 10; // First and only assignment
 java.util.function.IntUnaryOperator addBase = (var n) -> n + base;
 System.out.println(addBase.applyAsInt(5)); // 15
 ```
 
-Không cần đặt `final` một cách máy móc lên từng biến được capture. Tuy vậy, nếu biến mang ý nghĩa hằng số nghiệp vụ, khai báo `final` tường minh giúp người đọc hiểu ý định.
+There is no need to mechanically put `final` on every captured variable. However, if a variable represents a business constant, an explicit `final` declaration helps readers understand the intent.
 
-### Hai lỗi biên dịch thường gặp
+### Two Common Compile Errors
 
-**Lỗi 1 — sửa biến trước hoặc sau khi tạo lambda.** Đoạn sau minh họa lỗi, **không biên dịch được**:
+**Error 1 — modifying the variable before or after creating the lambda.** The following snippet illustrates an error and **does not compile**:
 
 ```java
 int bonus = 5;
 java.util.function.IntUnaryOperator addBonus = (var n) -> n + bonus;
-bonus++; // bonus không còn effectively final
+bonus++; // bonus is no longer effectively final
 ```
 
-Ngay cả khi `bonus++` nằm **sau** dòng tạo lambda, bộ biên dịch vẫn xét toàn bộ phạm vi liên quan để xác định tính *effectively final*. Không có chuyện lambda tự cho phép dùng một phiên bản cũ trong khi biến cục bộ tiếp tục bị gán lại.
+Even when `bonus++` appears **after** the line creating the lambda, the compiler examines the entire relevant scope to determine whether it is *effectively final*. A lambda does not automatically snapshot an old version while the local variable continues to be reassigned.
 
-**Lỗi 2 — gán lại biến trong lambda.** Đoạn sau cũng **không biên dịch được**:
+**Error 2 — reassigning the variable inside the lambda.** The following snippet also **does not compile**:
 
 ```java
 int total = 0;
-Runnable update = () -> total++; // total là biến cục bộ bên ngoài
+Runnable update = () -> total++; // total is an outer local variable
 ```
 
-Cách xử lý nên ưu tiên: truyền giá trị như tham số, trả về kết quả mới, hoặc sử dụng phép tổng hợp như `map`/`reduce` trong xử lý collection. Nếu thật sự cần trạng thái chia sẻ, phải lựa chọn đối tượng giữ trạng thái với quy tắc đồng bộ phù hợp; xem mục 8.
+Preferred approaches: pass values as parameters, return a new result, or use aggregation operations such as `map`/`reduce` when processing collections. If shared mutable state is truly needed, choose a state-holding object with appropriate synchronization rules; see Section 8.
 
-**Lưu ý với `var`:** khai báo biến cục bộ kiểu `var` phải có initializer để suy luận kiểu, nên `var base;` không hợp lệ. Điều này khác với `int base; base = 10;` ở trên.
+**Note regarding `var`:** a `var` local variable declaration must have an initializer for type inference, so `var base;` is invalid. This differs from `int base; base = 10;` above.
 
-## 4. Phạm vi từ vựng (*lexical scope*) của lambda
+## 4. Lexical Scope of Lambdas
 
-Lambda sử dụng phạm vi tên của vị trí nó được viết. Nó **không tạo một `this`/`super` mới** như một lớp ẩn danh có thể làm:
+A lambda uses the name scope of the location where it is written. It **does not create a new `this`/`super`** the way an anonymous class can:
 
-- Trong phương thức instance, `this` bên trong lambda là đối tượng của lớp bao quanh.
-- Lambda nhìn thấy local/parameter/field đang nằm trong phạm vi truy cập hợp lệ tại vị trí khai báo, với điều kiện capture đối với local/parameter bên ngoài.
-- Tham số và biến cục bộ khai báo bên trong lambda chỉ tồn tại trong phạm vi của chúng; không thể dùng tên đó ở ngoài lambda.
-- Lambda không được khai báo lại tên của một biến cục bộ hoặc tham số ở phạm vi phương thức bao quanh khi tên đó còn trong scope. Không có một tầng tên riêng cho phép che khuất local bên ngoài.
+- Inside an instance method, `this` within a lambda refers to the enclosing class's object.
+- A lambda sees locals/parameters/fields within valid access scope at its declaration site, subject to the capture requirement for outer locals/parameters.
+- Parameters and local variables declared inside a lambda exist only within their own scope; those names cannot be used outside the lambda.
+- A lambda cannot redeclare the name of a local variable or parameter from an enclosing method scope while that name is still in scope. There is no separate naming layer that allows shadowing outer locals.
 
-### Ví dụ hoàn chỉnh: `LexicalScopeDemo.java`
+### Complete Example: `LexicalScopeDemo.java`
 
 ```java
 import java.util.function.Function;
@@ -159,21 +159,21 @@ old-7!
 new-7!
 ```
 
-`suffix` là local được capture nên vẫn mang giá trị `"!"`; `this.prefix` là field được đọc khi chạy lambda và có thể thay đổi theo thời gian. `this` ở đây chính là instance `LexicalScopeDemo`. Trong một phương thức `static` không có `this` của instance để sử dụng.
+`suffix` is a captured local, so it keeps the value `"!"`; `this.prefix` is a field read when the lambda runs and can change over time. `this` here is the `LexicalScopeDemo` instance itself. Inside a `static` method, there is no instance `this` to use.
 
-Ví dụ **không biên dịch được** vì trùng tên local:
+Example that **does not compile** due to colliding with an outer local name:
 
 ```java
 int count = 10;
 java.util.function.IntUnaryOperator f = (var count) -> count + 1;
-// Tham số lambda không được khai báo trùng local count bên ngoài
+// Lambda parameter cannot redeclare outer local count
 ```
 
-Ngược lại, nếu lớp có field `count`, một tham số lambda cũng tên `count` có thể che khuất **field** đó; có thể dùng `this.count` để gọi rõ field của instance. Cần phân biệt quy tắc tên của local/parameter với tên field.
+Conversely, if the class has a field named `count`, a lambda parameter also named `count` can shadow that **field**; `this.count` can be used to refer explicitly to the instance field. Distinguish the naming rules for locals/parameters from those for fields.
 
-## 5. `var` trong tham số lambda có tác dụng gì ở Java 11?
+## 5. What Does `var` in Lambda Parameters Do in Java 11?
 
-Java 11 cho phép các dạng sau khi đã biết functional interface đích:
+Java 11 allows the following forms once the target functional interface is known:
 
 ```java
 java.util.function.IntUnaryOperator a = n -> n + 1;
@@ -181,32 +181,32 @@ java.util.function.IntUnaryOperator b = (var n) -> n + 1;
 java.util.function.IntUnaryOperator c = (int n) -> n + 1;
 ```
 
-Cả ba có cùng kiểu tham số `int` và cùng kết quả. `var` ở đây chỉ làm gọn cú pháp khai báo tham số và cho phép bổ sung annotation/modifier; **không thay đổi** luật capture, vòng đời biến, hay kiểu trả về của lambda.
+All three have the same `int` parameter type and the same result. `var` here only adjusts parameter declaration syntax and allows adding annotations/modifiers; it **does not change** capture rules, variable lifetimes, or the lambda's return type.
 
-Quy tắc cú pháp cần nhớ:
+Syntax rules to remember:
 
-| Cú pháp | Kết quả | Vì sao |
+| Syntax | Result | Why |
 | --- | --- | --- |
-| `n -> n + 1` | Hợp lệ | Một tham số suy luận kiểu, có thể bỏ ngoặc |
-| `(var n) -> n + 1` | Hợp lệ | Dùng `var` phải có ngoặc |
-| `(var a, var b) -> a + b` | Hợp lệ khi có target type phù hợp | Cả hai tham số cùng dùng `var` |
-| `(var a, b) -> a + b` | Lỗi | Không trộn `var` với tham số bỏ kiểu |
-| `(var a, int b) -> a + b` | Lỗi | Không trộn `var` với kiểu tường minh |
-| `var n -> n + 1` | Lỗi | Thiếu ngoặc quanh `var n` |
+| `n -> n + 1` | Valid | Single implicitly typed parameter, parentheses optional |
+| `(var n) -> n + 1` | Valid | Using `var` requires parentheses |
+| `(var a, var b) -> a + b` | Valid with matching target type | Both parameters use `var` |
+| `(var a, b) -> a + b` | Error | Do not mix `var` with untyped parameters |
+| `(var a, int b) -> a + b` | Error | Do not mix `var` with explicit types |
+| `var n -> n + 1` | Error | Missing parentheses around `var n` |
 
-Các đoạn trong bảng là **biểu thức** lambda minh họa; để biên dịch, đặt chúng trong ngữ cảnh functional interface tương thích. Chẳng hạn `BiFunction<Integer, Integer, Integer> sum = (var a, var b) -> a + b;` là một khai báo hợp lệ.
+The snippets in the table are illustrative lambda **expressions**; to compile, place them in a compatible functional interface context. For example, `BiFunction<Integer, Integer, Integer> sum = (var a, var b) -> a + b;` is a valid declaration.
 
-`var` **không tự cấp target type** cho lambda. Vì vậy khai báo dưới đây **không hợp lệ**:
+`var` **does not provide a target type on its own** for the lambda. Therefore, the following declaration is **invalid**:
 
 ```java
-var function = (var n) -> n + 1; // Không có target type để suy ra lambda
+var function = (var n) -> n + 1; // No target type to infer the lambda
 ```
 
-Hãy dùng một functional interface, ví dụ `IntUnaryOperator function = (var n) -> n + 1;`. Đây là cùng nguyên tắc kiểm tra kiểu khi dùng method reference và lambda ở Java hiện đại.
+Use a functional interface, such as `IntUnaryOperator function = (var n) -> n + 1;`. This is the same type-checking principle used for method references and lambdas in modern Java.
 
-### Annotation trên tham số `var`
+### Annotations on `var` Parameters
 
-Lợi ích thực tế của JEP 323 là cho phép khai báo annotation hoặc `final` trên tham số lambda mà vẫn suy luận kiểu. Ví dụ độc lập sau tạo một annotation đánh dấu và dùng nó cho hai tham số.
+A practical benefit of JEP 323 is allowing annotations or `final` on lambda parameters while still inferring types. The standalone example below creates a marker annotation and applies it to two parameters.
 
 **`AnnotatedVarDemo.java`**
 
@@ -236,21 +236,21 @@ java AnnotatedVarDemo
 L:R
 ```
 
-`@Marked` trong ví dụ chỉ là metadata/đánh dấu. Java không tự kiểm tra nghiệp vụ hay ràng buộc `null` chỉ vì một annotation được đặt trên tham số; tác dụng cụ thể phụ thuộc annotation và công cụ/framework sử dụng nó.
+`@Marked` in the example is merely metadata/a marker. Java does not automatically run business checks or `null` constraints just because an annotation is placed on a parameter; specific effects depend on the annotation and the tool/framework using it.
 
-## 6. Capture trong vòng lặp
+## 6. Capture Inside Loops
 
-Một biến điều khiển vòng `for` thông thường bị tăng/giảm qua các lần lặp, vì vậy không *effectively final*:
+A standard `for` loop control variable is incremented/decremented across iterations, so it is not *effectively final*:
 
 ```java
 for (int i = 0; i < 3; i++) {
-    // tasks.add(() -> System.out.println(i)); // Lỗi biên dịch
+    // tasks.add(() -> System.out.println(i)); // Compile error
 }
 ```
 
-Cách thông dụng là tạo một bản sao cục bộ cho **từng** lần lặp. Biến trong enhanced `for` cũng được xem là biến riêng ở mỗi lần lặp, nên có thể capture nếu nó không bị gán lại.
+The common approach is creating a local copy for **each** iteration. A variable in an enhanced `for` loop is also treated as a separate variable per iteration, so it can be captured if not reassigned.
 
-### Ví dụ hoàn chỉnh: `LoopCaptureDemo.java`
+### Complete Example: `LoopCaptureDemo.java`
 
 ```java
 import java.util.ArrayList;
@@ -287,11 +287,11 @@ A
 B
 ```
 
-`snapshot` được tạo lại ở mỗi lượt, mỗi lần chỉ gán một giá trị rồi capture. Biến `label` của enhanced `for` cũng là một biến riêng cho từng lượt. `var` ở hai khai báo trên là suy luận kiểu **biến cục bộ** (Java 10+), còn `var` trong danh sách tham số lambda là tính năng Java 11.
+`snapshot` is recreated on each iteration, assigned only one value per turn, and then captured. The `label` variable of the enhanced `for` loop is also a distinct variable per iteration. `var` in those two declarations is **local variable** type inference (Java 10+), whereas `var` in a lambda parameter list is a Java 11 feature.
 
-## 7. Trường hợp tham số lambda bị gán lại
+## 7. When a Lambda Parameter Is Reassigned
 
-Quy tắc capture **không cấm mọi phép gán trong thân lambda**. Ví dụ này hợp lệ vì `input` là tham số của chính lambda và không được một lambda/lớp lồng bên trong capture:
+The capture rule **does not forbid every assignment inside a lambda body**. This example is valid because `input` is the lambda's own parameter and is not captured by a nested lambda/class inside:
 
 ```java
 java.util.function.UnaryOperator<String> trim = (var input) -> {
@@ -301,13 +301,13 @@ java.util.function.UnaryOperator<String> trim = (var input) -> {
 System.out.println(trim.apply("  Java  ")); // Java
 ```
 
-Tuy nhiên, viết thành `(var input) -> input.trim()` thường rõ ràng hơn. Nếu khai báo `(final var input)`, phép gán lại `input` sẽ trở thành lỗi biên dịch. Nếu lambda *con* capture tham số `input`, tham số ấy lại phải `final` hoặc *effectively final*, giống các tham số phương thức được capture từ bên ngoài.
+However, writing `(var input) -> input.trim()` is usually clearer. If declared `(final var input)`, reassigning `input` becomes a compile error. If a *nested* lambda captures parameter `input`, that parameter must in turn be `final` or *effectively final*, just like method parameters captured from outside.
 
-## 8. Capture và dữ liệu thay đổi: chú ý tính an toàn
+## 8. Capture and Mutable Data: Pay Attention to Safety
 
-`effectively final` bảo vệ **ràng buộc của biến cục bộ**; nó không đồng nghĩa với **đối tượng bất biến** hoặc **an toàn khi chạy đa luồng**.
+`effectively final` protects **the local variable binding**; it is not synonymous with **immutable objects** or **multithreaded safety**.
 
-Ví dụ có thể biên dịch:
+Compilable example:
 
 ```java
 int[] counter = {0};
@@ -316,43 +316,43 @@ increment.run();
 System.out.println(counter[0]); // 1
 ```
 
-Ở đây `counter` không bị trỏ sang mảng khác nhưng phần tử `counter[0]` bị sửa. Đừng coi mẹo mảng một phần tử là cách chuẩn để né *effectively final*: nó dễ gây tác dụng phụ khó theo dõi, đặc biệt nếu lambda chạy đồng thời trên nhiều thread.
+Here `counter` is never pointed to another array, yet element `counter[0]` is modified. Do not treat the single-element array trick as a standard way to work around *effectively final*: it easily causes hard-to-track side effects, especially if the lambda runs concurrently across multiple threads.
 
-- Nếu chỉ cần kết quả tính toán, ưu tiên lambda nhận đầu vào và **trả về giá trị** thay vì cập nhật biến ngoài.
-- Nếu thực sự cần bộ đếm chia sẻ giữa thread, có thể dùng `AtomicInteger` cùng thiết kế đồng bộ phù hợp; `AtomicInteger` chỉ bảo đảm các thao tác nguyên tử mà API của nó cung cấp, không tự biến toàn bộ logic phức tạp thành thread-safe.
-- Việc field có thể bị sửa không bảo đảm các thread khác nhìn thấy ngay thay đổi. Quy tắc *happens-before*, `volatile` hoặc cơ chế đồng bộ vẫn có thể cần thiết.
+- If only a computed result is needed, prefer a lambda that accepts inputs and **returns a value** rather than mutating an outer variable.
+- If a counter shared across threads is genuinely needed, `AtomicInteger` can be used alongside proper synchronization design; `AtomicInteger` only guarantees the atomic operations provided by its API, and does not automatically make complex logic thread-safe.
+- Being able to mutate fields does not guarantee other threads see changes immediately. *Happens-before* rules, `volatile`, or synchronization mechanisms may still be required.
 
-## 9. Cách tự kiểm tra nhanh
+## 9. Quick Self-Check Procedure
 
-Khi đọc một lambda, hãy đi theo thứ tự:
+When reading a lambda, go in order:
 
-1. **Xác định target type.** Functional interface nào quyết định kiểu tham số và kiểu trả về? Nếu dùng `var`, mọi tham số cùng khai báo `var` và có ngoặc chưa?
-2. **Phân loại từng tên.** Nó là tham số lambda, local/parameter ở bên ngoài, hay field? Có tên bị khai báo trùng trong phạm vi từ vựng không?
-3. **Kiểm tra local bên ngoài.** Mỗi biến được capture đã *definitely assigned* và `final`/*effectively final* chưa? Có phép gán, `++`, `--` ở bất kỳ nơi nào trong phạm vi liên quan không?
-4. **Kiểm tra trạng thái đối tượng.** Lambda đang đọc giá trị ổn định, thay đổi đối tượng được tham chiếu, hay truy cập field có thể đổi theo thời gian? Nếu nhiều thread cùng sử dụng, đã xử lý an toàn bộ nhớ và đồng bộ chưa?
+1. **Identify the target type.** Which functional interface determines parameter types and the return type? If using `var`, do all parameters declare `var` and have parentheses?
+2. **Classify each name.** Is it a lambda parameter, an outer local/parameter, or a field? Is there a duplicate declaration in lexical scope?
+3. **Check outer locals.** Is each captured variable *definitely assigned* and `final`/*effectively final*? Are there any assignments, `++`, or `--` anywhere in the relevant scope?
+4. **Check object state.** Is the lambda reading a stable value, mutating a referenced object, or accessing a field that can change over time? If multiple threads use it, are memory safety and synchronization handled?
 
-### Tình huống tự luyện
+### Practice Scenarios
 
-**A.** `int x = 4; IntUnaryOperator f = (var n) -> n + x;` rồi thêm `x = 5;` ở dòng sau. Có hợp lệ không?
+**A.** `int x = 4; IntUnaryOperator f = (var n) -> n + x;` then add `x = 5;` on the next line. Is it valid?
 
-**B.** `StringBuilder b = new StringBuilder("a"); Runnable r = () -> b.append("b");`. Có hợp lệ không?
+**B.** `StringBuilder b = new StringBuilder("a"); Runnable r = () -> b.append("b");`. Is it valid?
 
-**C.** `BiFunction<Integer, Integer, Integer> f = (var x, Integer y) -> x + y;`. Có hợp lệ không?
+**C.** `BiFunction<Integer, Integer, Integer> f = (var x, Integer y) -> x + y;`. Is it valid?
 
-**Đáp án:** A **không**: `x` mất tính *effectively final* dù phép gán ở sau lambda. B **có**: `b` không bị gán lại, chỉ trạng thái đối tượng thay đổi (với một thread trong ví dụ). C **không**: Java cấm trộn `var` với kiểu tường minh trong cùng danh sách tham số lambda.
+**Answers:** A **no**: `x` loses *effectively final* status even though the assignment comes after the lambda. B **yes**: `b` is not reassigned, only the object's state mutates (with a single thread in the example). C **no**: Java forbids mixing `var` with explicit types in the same lambda parameter list.
 
-## 10. Ghi nhớ trọng tâm
+## 10. Core Takeaways
 
-- `var` trên **tham số lambda** là cú pháp được hỗ trợ từ Java 11; kiểu tham số do functional interface quyết định, không phải kiểu động.
-- Biến local/parameter **ở ngoài** được lambda capture phải `final` hoặc *effectively final*, đồng thời được gán chắc chắn trước khi sử dụng.
-- `final` của một biến tham chiếu không biến đối tượng mà nó trỏ tới thành bất biến.
-- Lambda tuân theo **lexical scope**, dùng `this` của lớp bao quanh và không được che khuất một local/parameter bao quanh bằng tên tham số cùng tên.
-- Field và đối tượng mutable có thể thay đổi, nhưng hiệu ứng phụ và truy cập đồng thời cần được thiết kế rõ ràng.
-- Cú pháp `var` phải nhất quán trong toàn bộ danh sách tham số; annotation/`final` là các tình huống sử dụng quan trọng của JEP 323.
+- `var` on **lambda parameters** is syntax supported since Java 11; parameter types are determined by the functional interface, not dynamic typing.
+- **Outer** locals/parameters captured by a lambda must be `final` or *effectively final*, and must be definitely assigned before use.
+- `final` on a reference variable does not make the object it points to immutable.
+- Lambdas follow **lexical scope**, use `this` of the enclosing class, and cannot shadow an enclosing local/parameter using a parameter with the same name.
+- Fields and mutable objects can change, so side effects and concurrent access require explicit design.
+- `var` syntax must be consistent across the entire parameter list; annotations/`final` are key use cases of JEP 323.
 
-## Tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323).
-- [Java Language Specification §4.12.4 — `final` và `effectively final`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4).
-- [Java Language Specification §6.4 — Shadowing, và §6.5.6.1 — tên biến được capture](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html).
+- [Java Language Specification §4.12.4 — `final` and `effectively final`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4).
+- [Java Language Specification §6.4 — Shadowing, and §6.5.6.1 — captured variable names](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html).
 - [Java Language Specification §15.27 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27).

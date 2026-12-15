@@ -1,89 +1,89 @@
-# Đóng `RecordingStream` bằng `try-with-resources`
+# Closing `RecordingStream` with `try-with-resources`
 
-## 1. Vấn đề: vì sao cần đóng `RecordingStream`?
+## 1. The Problem: Why Do You Need to Close `RecordingStream`?
 
-`jdk.jfr.consumer.RecordingStream` là API **Java Flight Recorder (JFR)** cho phép ứng dụng nhận sự kiện phát sinh trong **JVM hiện tại**. Một recording stream có thể thu thập và chuyển các sự kiện như sử dụng CPU, garbage collection, các thao tác I/O hoặc sự kiện do ứng dụng tự định nghĩa tới các callback.
+`jdk.jfr.consumer.RecordingStream` is a **Java Flight Recorder (JFR)** API that lets an application receive events emitted in the **current JVM**. A recording stream can collect and deliver events such as CPU usage, garbage collection, I/O operations, or application-defined custom events to callbacks.
 
-Đây là một **tài nguyên có vòng đời**: khi hoạt động, stream có thể gắn với cơ chế ghi và tiêu thụ dữ liệu JFR, có luồng xử lý sự kiện và sử dụng bộ đệm/tài nguyên JVM. Vì vậy, một ứng dụng **phải đóng stream khi không còn cần dùng**.
+It is a **lifecycle-managed resource**: while active, the stream can be tied to JFR recording and data-consumption machinery, an event-processing thread, and JVM buffers/resources. Therefore, an application **must close the stream when it is no longer needed**.
 
-`RecordingStream` triển khai `AutoCloseable` (thông qua cả `EventStream`), nên cách quản lý thông thường là:
+`RecordingStream` implements `AutoCloseable` (also via `EventStream`), so the standard management pattern is:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
-    // Cấu hình stream, đăng ký callback và bắt đầu nhận sự kiện.
+    // Configure the stream, register callbacks, and start receiving events.
 }
-// Ra khỏi khối: Java tự gọi stream.close().
+// Exiting the block: Java automatically calls stream.close().
 ```
 
-Đây là **mẫu mã minh họa**, không phải chương trình chạy độc lập vì chưa khai báo `import` và chưa bắt đầu stream. Ý tưởng cốt lõi: **ngay cả khi một lệnh trong khối `try` ném ngoại lệ, Java vẫn gọi `close()` cho tài nguyên đã được tạo thành công**. Điều đó giúp giảm rủi ro để stream chạy ngoài ý muốn.
+This is an **illustrative code pattern**, not a standalone runnable program since imports are omitted and the stream is not started. The core idea: **even if a statement inside the `try` block throws an exception, Java still calls `close()` on resources that were successfully created**. This reduces the risk of leaving a stream running unintentionally.
 
-**Phạm vi phiên bản:** `RecordingStream` xuất hiện trong Java 14 và tiếp tục được cung cấp trong Java 17, 21 và các JDK mới. `try-with-resources` là cú pháp Java đã ổn định từ lâu; bài này tập trung vào cách dùng còn phù hợp hiện nay, không dựa vào cờ preview hay API đã lỗi thời.
+**Version scope:** `RecordingStream` appeared in Java 14 and continues to be provided in Java 17, 21, and newer JDKs. `try-with-resources` is long-established Java syntax; this lesson focuses on current best practices without relying on preview flags or deprecated APIs.
 
-## 2. `AutoCloseable` và cơ chế đóng tự động
+## 2. `AutoCloseable` and the Automatic Closing Mechanism
 
-`RecordingStream` có chữ ký loại hình như sau (lược bớt chi tiết):
+`RecordingStream` has a type signature like the following (details omitted):
 
 ```java
 public final class RecordingStream implements AutoCloseable, EventStream {
-    // Các phương thức API do JDK cung cấp.
+    // API methods provided by the JDK.
 }
 ```
 
-Đoạn này **chỉ để mô tả API**, không được dùng để tự định nghĩa lớp `RecordingStream` thay cho JDK.
+This snippet is **only to describe the API**, not to define your own `RecordingStream` class replacing the JDK's.
 
-`AutoCloseable` cung cấp giao thức `close()`. Với cú pháp:
+`AutoCloseable` provides the `close()` protocol. With the syntax:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
     stream.startAsync();
-    System.out.println("Stream đã bắt đầu");
+    System.out.println("Stream started");
 }
 ```
 
-Java thực hiện về mặt ngữ nghĩa:
+Java executes the following semantics:
 
-1. Khởi tạo biến tài nguyên `stream`.
-2. Chạy thân khối `try`.
-3. Khi thoát khối, **tự gọi `stream.close()`** trước khi chuyển sang câu lệnh sau khối.
-4. Nếu thân `try` ném ngoại lệ, tài nguyên vẫn được đóng trong quá trình rời khối; ngoại lệ chính tiếp tục được lan truyền nếu không được bắt.
+1. Initialize the resource variable `stream`.
+2. Execute the `try` block body.
+3. Upon exiting the block, **automatically invoke `stream.close()`** before moving to statements after the block.
+4. If the `try` body throws an exception, the resource is still closed while exiting the block; the primary exception continues propagating if uncaught.
 
-Đây là điểm khác với việc chỉ viết:
+This differs from merely writing:
 
 ```java
 RecordingStream stream = new RecordingStream();
 stream.startAsync();
-// Nếu một câu lệnh sau đây ném lỗi và không có finally,
-// stream.close() có thể không được gọi.
+// If a subsequent statement throws an error without finally,
+// stream.close() may never be called.
 ```
 
-Phương án thủ công dùng `try/finally` cũng hợp lệ, nhưng `try-with-resources` thường **ngắn hơn, rõ quyền sở hữu tài nguyên hơn và khó quên đóng hơn**.
+A manual `try/finally` approach is also valid, yet `try-with-resources` is usually **shorter, clarifies resource ownership, and is harder to forget**.
 
-### Cú pháp Java 9+ khi tài nguyên đã được khai báo
+### Java 9+ Syntax When the Resource Is Already Declared
 
-Bạn có thể khai báo biến trước rồi đưa nó vào danh sách tài nguyên, miễn biến đó **final hoặc effectively final**:
+You can declare the variable beforehand and put it in the resource list, provided that variable is **final or effectively final**:
 
 ```java
 RecordingStream stream = new RecordingStream();
 try (stream) {
     stream.startAsync();
 }
-// Từ đây stream đã đóng, dù biến Java vẫn còn trong phạm vi.
+// From here on, stream is closed, even though the Java variable remains in scope.
 ```
 
-Đây là cách dùng sẽ xuất hiện trong **chương trình kiểm chứng** ở phần 5 để minh họa trạng thái sau khi đóng. Với mã ứng dụng thông thường, nên ưu tiên khai báo tài nguyên **ngay trong dấu ngoặc `try (...)`** nếu không cần giữ tên biến bên ngoài.
+This usage appears in the **verification program** in Section 5 to illustrate post-close state. In typical application code, prefer declaring the resource **directly inside the `try (...)` header** if you do not need to keep the variable name outside.
 
-**Không nhầm biến còn trong phạm vi với stream còn sống:** sau khi khối `try` kết thúc, gọi `startAsync()` lại trên stream đã đóng sẽ ném `IllegalStateException`.
+**Do not confuse a variable remaining in scope with the stream remaining alive:** after the `try` block finishes, calling `startAsync()` again on the closed stream throws `IllegalStateException`.
 
-## 3. `start()` và `startAsync()` ảnh hưởng cách dùng `try-with-resources`
+## 3. How `start()` and `startAsync()` Affect `try-with-resources`
 
-`RecordingStream` có hai cách khởi chạy phổ biến, đều được cung cấp trong Java 17+.
+`RecordingStream` has two common startup methods, both available in Java 17+.
 
-| Phương thức | Cách chạy | Ý nghĩa với `try-with-resources` |
+| Method | Execution Mode | Meaning with `try-with-resources` |
 | --- | --- | --- |
-| `start()` | Xử lý callback trên **luồng gọi phương thức** và **chặn** trong khi stream còn chạy | Luồng không rời khối `try` chỉ vì đã gọi `start()`; phải có điều kiện đóng/kết thúc khác |
-| `startAsync()` | Bắt đầu xử lý trên **luồng riêng**, trả quyền điều khiển về luồng gọi | Phù hợp với một phạm vi công việc có điểm bắt đầu và kết thúc rõ ràng; hết phạm vi thì tự đóng |
+| `start()` | Processes callbacks on the **calling thread** and **blocks** while the stream runs | Execution does not leave the `try` block just because `start()` was called; another close/stop condition is needed |
+| `startAsync()` | Starts processing on a **separate thread**, returning control to the calling thread | Fits a work scope with a clear start and end; closes automatically when the scope ends |
 
-Ví dụ theo hướng *bất đồng bộ*:
+*Asynchronous* example:
 
 ```java
 import java.time.Duration;
@@ -93,40 +93,40 @@ try (RecordingStream stream = new RecordingStream()) {
     stream.enable("jdk.CPULoad")
             .withPeriod(Duration.ofSeconds(1));
     stream.onEvent("jdk.CPULoad", event -> {
-        // Xử lý mẫu CPU đã nhận.
+        // Process received CPU sample.
     });
 
     stream.startAsync();
 
-    // Luồng gọi vẫn tiếp tục chạy đến hết khối try.
+    // Calling thread continues running until the end of the try block.
 }
 ```
 
-Đây là **đoạn mã minh họa**, cần đặt bên trong một phương thức thích hợp. `close()` được tự động gọi khi rời khối, kể cả nếu lúc đó chưa nhận được sự kiện CPU nào. **Không có bảo đảm** rằng một khối `try` ngắn sẽ nhận được event định kỳ; việc event được nhận phụ thuộc thời điểm phát sinh, chu kỳ, cấu hình và lịch xử lý.
+This is an **illustrative snippet**, which must be placed inside an appropriate method. `close()` is called automatically upon exiting the block, even if no CPU events were received yet. **There is no guarantee** that a brief `try` block will receive a periodic event; delivery depends on emission timing, period, configuration, and scheduling.
 
-Với `start()`:
+With `start()`:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
     stream.onEvent(System.out::println);
-    stream.start(); // Chặn ở đây cho tới khi stream kết thúc.
+    stream.start(); // Blocks here until the stream ends.
 }
 ```
 
-Mã này cũng **hợp lệ** khi đặt trong phương thức đầy đủ, nhưng không phải mẫu “tự thoát khi đến dấu `}`”. Vì `start()` có thể tiếp tục chặn, việc đóng do `try-with-resources` chỉ diễn ra **sau khi lệnh `start()` trả về hoặc ném ngoại lệ**. Nếu cần dừng chủ động, hãy thiết kế tín hiệu kết thúc, thời hạn hoặc cơ chế gọi `close()` từ nơi khác. Tránh đặt `start()` trực tiếp vào luồng xử lý HTTP request nếu không có cơ chế kết thúc phù hợp.
+This code is also **valid** inside a complete method, but it is not a “reach `}` and auto-exit” pattern. Since `start()` can keep blocking, closing via `try-with-resources` happens **only after `start()` returns or throws an exception**. If active stopping is needed, design a termination signal, deadline, or mechanism to call `close()` from elsewhere. Avoid placing `start()` directly on an HTTP request-handling thread without an appropriate stop mechanism.
 
-## 4. Đăng ký callback và đặt ranh giới sở hữu tài nguyên
+## 4. Registering Callbacks and Setting Resource Ownership Boundaries
 
-Một trình tự rõ ràng thường là:
+A clean sequence is typically:
 
-1. Tạo `RecordingStream` trong danh sách tài nguyên của `try`.
-2. Chọn các loại event bằng `enable(...)` hoặc tắt loại không cần.
-3. Đăng ký callback bằng `onEvent(...)` và handler lỗi bằng `onError(...)` nếu thích hợp.
-4. Gọi `startAsync()`.
-5. Thực hiện công việc cần quan sát khi stream còn sống.
-6. Rời khỏi phạm vi `try` để tự gọi `close()`.
+1. Create `RecordingStream` in the `try` resource header.
+2. Select event types with `enable(...)` or turn off unneeded ones.
+3. Register callbacks with `onEvent(...)` and an error handler with `onError(...)` if appropriate.
+4. Call `startAsync()`.
+5. Perform the work to be observed while the stream is alive.
+6. Exit the `try` scope so `close()` is called automatically.
 
-Ví dụ:
+Example:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
@@ -135,7 +135,7 @@ try (RecordingStream stream = new RecordingStream()) {
 
     stream.onEvent("jdk.CPULoad", event -> {
         double machine = event.getDouble("machineTotal");
-        // Đưa machine vào hệ thống quan sát có kiểm soát.
+        // Forward machine metric to an observability system in a controlled way.
     });
 
     stream.onError(error -> {
@@ -147,21 +147,21 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ```
 
-Đoạn này minh họa **cấu hình và thời gian tồn tại có giới hạn**; nó cần được đặt trong một phương thức `throws InterruptedException` hoặc có cơ chế xử lý ngắt. Số sự kiện CPU nhận được không cố định: **đừng viết kiểm thử yêu cầu chính xác 2 hoặc 3 event** chỉ vì ngủ 2,5 giây.
+This snippet illustrates **configuration and a bounded lifetime**; it must sit inside a method with `throws InterruptedException` or interruption handling. The number of CPU events received is not fixed: **do not write tests requiring exactly 2 or 3 events** simply because it slept for 2.5 seconds.
 
-Phạm vi `try` nên **bao trọn thời gian công việc cần quan sát**. Nếu stream bị đóng ngay sau `startAsync()` mà công việc lại chạy **sau** dấu `}`, bạn sẽ không thu được sự kiện của công việc đó.
+The `try` scope should **encompass the entire duration of the work being observed**. If the stream is closed right after `startAsync()` while the work runs **after** the closing `}`, you will not capture events from that work.
 
-### Đăng ký `onError` không thay thế đóng tài nguyên
+### Registering `onError` Does Not Replace Resource Closing
 
-`onError(Consumer<Throwable>)` nhận lỗi trong quá trình xử lý sự kiện. Khi không đăng ký handler lỗi, JFR có thể in stack trace mặc định ra stderr. Việc thêm `onError` giúp kiểm soát log, nhưng **không phải lệnh đóng stream** và không bảo đảm mọi callback đều thành công. `try-with-resources` vẫn là cách quản lý vòng đời chính.
+`onError(Consumer<Throwable>)` receives errors occurring during event processing. When no error handler is registered, JFR may print a default stack trace to stderr. Adding `onError` helps control logging, yet **it is not a stream-closing command** and does not guarantee every callback succeeds. `try-with-resources` remains the primary lifecycle manager.
 
-### `onClose` là callback về việc đóng
+### `onClose` Is a Callback for Closing
 
-`onClose(Runnable)` cho phép đăng ký một hành động khi stream được đóng. Có thể dùng để cập nhật trạng thái quan sát hoặc giải phóng phụ trợ, nhưng **không nên giả định mọi callback sự kiện đã hoàn thành chỉ vì `close()` đã trả về**. Chỉ báo đóng và bảo đảm đã tiêu thụ tất cả sự kiện là hai vấn đề khác nhau.
+`onClose(Runnable)` lets you register an action when the stream is closed. It can be used to update observation status or free auxiliary state, but **you should not assume all event callbacks finished just because `close()` returned**. Signaling closure and guaranteeing every event was consumed are two separate concerns.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: đóng trong đường đi thường và đường đi lỗi
+## 5. Complete Java 17+ Program: Closing on Normal and Error Paths
 
-Lưu toàn bộ ví dụ dưới đây vào tệp **`RecordingStreamResourceDemo.java`**:
+Save the entire example below into **`RecordingStreamResourceDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -214,14 +214,14 @@ public class RecordingStreamResourceDemo {
 }
 ```
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac --release 17 RecordingStreamResourceDemo.java
 java RecordingStreamResourceDemo
 ```
 
-**Đầu ra đã kiểm chứng trên OpenJDK có hỗ trợ JFR:**
+**Verified output on OpenJDK with JFR support:**
 
 ```text
 started=true
@@ -231,35 +231,35 @@ closedAfterException=true
 finished=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `FlightRecorder.isAvailable()` là kiểm tra khả năng JFR của JVM. Nếu runtime không hỗ trợ JFR, chương trình in `JFR unavailable` rồi thoát; không cố khởi tạo stream.
-- `AtomicInteger samples` minh họa cách callback có thể cập nhật dữ liệu chia sẻ an toàn giữa luồng xử lý JFR và luồng gọi. Ví dụ **không in số lượng event CPU** vì số lần callback là không xác định trong một khoảng thời gian ngắn.
-- `startAsync()` trả quyền điều khiển về `main`. Dòng `started=true` cho biết phương thức đã trả về thành công, **không chứng minh rằng event CPU đã được xử lý**.
-- Khi ra khỏi `try (stream)`, Java gọi `stream.close()`. Mã cố tình thử gọi `startAsync()` lại sau khi đóng, bắt `IllegalStateException` để in `closed=true`. Đây là **kỹ thuật minh họa trạng thái**, **không phải khuyến nghị** thử khởi chạy lại tài nguyên đã đóng trong mã sản xuất.
-- Trong trường hợp `exceptional`, thân `try` cố ý ném `IllegalArgumentException`. Java **vẫn đóng stream** trước khi vào nhánh `catch`; vì vậy đoạn kiểm tra sau đó cho `closedAfterException=true`.
-- Dòng `finished=true` xác nhận chương trình tiếp tục chạy sau khi xử lý ngoại lệ.
+- `FlightRecorder.isAvailable()` checks the JVM's JFR capability. If the runtime does not support JFR, the program prints `JFR unavailable` and exits without attempting to create a stream.
+- `AtomicInteger samples` illustrates how a callback can safely update shared data between the JFR processing thread and the calling thread. The example **does not print the CPU event count** because callback count is non-deterministic over a brief interval.
+- `startAsync()` returns control to `main`. The line `started=true` indicates the method returned successfully, **not that a CPU event was processed**.
+- Upon exiting `try (stream)`, Java calls `stream.close()`. The code deliberately attempts calling `startAsync()` again after closing, catching `IllegalStateException` to print `closed=true`. This is a **state-demonstration technique**, **not a recommendation** to try restarting closed resources in production code.
+- In the `exceptional` case, the `try` body intentionally throws `IllegalArgumentException`. Java **still closes the stream** before entering the `catch` branch; hence the subsequent check prints `closedAfterException=true`.
+- The line `finished=true` confirms the program continues running after handling the exception.
 
-**Tại sao không dùng `close()` trực tiếp ở cuối?** Vì chính mục tiêu của `try-with-resources` là bảo đảm việc đóng kể cả khi có nhánh trả về, ném exception hoặc khối xử lý kết thúc sớm.
+**Why not just call `close()` directly at the end?** Because the very purpose of `try-with-resources` is guaranteeing closure even across early returns, thrown exceptions, or abrupt block exits.
 
-Chương trình đã được biên dịch bằng `javac --release 17` và chạy thành công trên JDK hỗ trợ JFR. Thông báo khi JFR không khả dụng là **một nhánh khác**, không phải đầu ra năm dòng ở trên.
+The program compiled with `javac --release 17` and ran successfully on a JFR-enabled JDK. The message when JFR is unavailable is a **separate branch**, not the five-line output above.
 
-## 6. `close()` không phải cơ chế “chờ xử lý hết mọi event”
+## 6. `close()` Is Not a “Wait for All Events to Finish Processing” Mechanism
 
-Đây là lưu ý rất quan trọng trong API `EventStream.close()`:
+This is a very important note in the `EventStream.close()` API:
 
-> Khi đóng stream đang chạy, quá trình xử lý sẽ được dừng ngay hoặc sau lần flush tiếp theo; **không có bảo đảm rằng mọi hành động callback đã hoàn thành trước khi `close()` trả về**.
+> When closing a running stream, processing stops immediately or after the next flush; **there is no guarantee that all callback actions have completed before `close()` returns**.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- `try-with-resources` bảo đảm **yêu cầu đóng/giải phóng tài nguyên** tại điểm kết thúc phạm vi.
-- Nó **không phải** là lệnh “đợi mọi event đang nằm trong hàng chờ được xử lý xong”.
-- Nếu thoát khối `try` ngay sau khi tạo event, callback có thể không kịp nhận event đó.
-- Không nên phụ thuộc `close()` để xác nhận một phép đếm `AtomicInteger` trong callback đã thấy toàn bộ event.
+- `try-with-resources` guarantees **requesting closure/releasing resources** at the end of the scope.
+- It is **not** a command to “wait until every queued event has finished being processed”.
+- Exiting the `try` block immediately after creating an event may prevent the callback from receiving that event in time.
+- Do not rely on `close()` to ensure an `AtomicInteger` counter inside a callback has observed every event.
 
-### Vậy làm thế nào khi thực sự cần chờ một sự kiện?
+### So What Do You Do When You Really Need to Wait for an Event?
 
-Một chiến lược là đăng ký callback với một `CountDownLatch` và dùng **thời hạn chờ hữu hạn** trong khối `try`. Ví dụ cấu trúc:
+One strategy is registering a callback with a `CountDownLatch` and using a **finite wait timeout** inside the `try` block. Structural example:
 
 ```java
 CountDownLatch seen = new CountDownLatch(1);
@@ -269,7 +269,7 @@ try (RecordingStream stream = new RecordingStream()) {
     stream.onEvent("demo.Operation", event -> seen.countDown());
     stream.startAsync();
 
-    // Thực hiện thao tác làm phát sinh event demo.Operation.
+    // Perform operation that emits the demo.Operation event.
     boolean delivered = seen.await(10, TimeUnit.SECONDS);
     if (!delivered) {
         throw new IllegalStateException("JFR event not observed in time");
@@ -277,27 +277,27 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ```
 
-Đây là **đoạn mã mô tả kỹ thuật đồng bộ**, **không phải chương trình chạy độc lập**: cần import `CountDownLatch`, `TimeUnit`, `Duration`, khai báo một loại event `demo.Operation` phù hợp và thực sự phát sinh event. `await(...)` phải được xử lý `InterruptedException` hoặc khai báo `throws`. Cách này đợi **callback mục tiêu** đã chạy, nhưng không chứng minh **mọi** event khác cũng được xử lý.
+This is a **snippet showing the synchronization technique**, **not a standalone runnable program**: it needs imports for `CountDownLatch`, `TimeUnit`, `Duration`, a matching `demo.Operation` event type declaration, and actual event emission. `await(...)` must handle `InterruptedException` or declare `throws`. This waits for the **target callback** to run, yet does not prove **all** other events were processed too.
 
-Với giám sát lâu dài, có thể dùng `awaitTermination(...)` để đợi luồng tiêu thụ kết thúc **trong một số điều kiện**, nhưng không nên gọi không giới hạn trên stream vẫn đang chạy rồi mong nó tự đóng. Thời hạn, tín hiệu dừng và mô hình ownership phải được thiết kế rõ.
+For long-lived monitoring, `awaitTermination(...)` can wait for the consumption thread to end **under certain conditions**, but do not call it unboundedly on a still-running stream expecting it to close by itself. Deadlines, stop signals, and ownership models must be explicitly designed.
 
-### `stop()` khác `close()` — chú ý phiên bản
+### `stop()` Differs from `close()` — Version Note
 
-Từ **Java 20**, `RecordingStream` có phương thức `stop()` dành cho trường hợp cần **dừng stream và chờ các event trong recording đã được tiêu thụ**. Phương thức này **không có trong API `RecordingStream` của Java 17**.
+Starting in **Java 20**, `RecordingStream` has a `stop()` method for when you need to **stop the stream and wait for recorded events to be consumed**. That method **does not exist in Java 17's `RecordingStream` API**.
 
-- **Java 17+:** `close()` và `try-with-resources` là cách đóng tài nguyên thông dụng; không gọi `stop()` trong chương trình biên dịch với `--release 17`.
-- **Java 20+:** nếu thật sự cần xử lý hết những sự kiện đã ghi trước khi tiếp tục, cân nhắc `stop()` ở luồng điều khiển phù hợp, sau đó vẫn đóng tài nguyên bằng `try-with-resources`.
-- **Không gọi `stop()` ngay trong callback `onEvent(...)`**: theo tài liệu API, điều này có thể làm luồng xử lý chặn vô thời hạn. Khi cần yêu cầu dừng từ callback, xem xét `close()` và cơ chế điều phối phù hợp.
+- **Java 17+:** `close()` and `try-with-resources` are the standard ways to close the resource; do not call `stop()` in programs compiled with `--release 17`.
+- **Java 20+:** if you truly need to finish processing already-recorded events before continuing, consider `stop()` on an appropriate control thread, while still closing the resource with `try-with-resources`.
+- **Do not call `stop()` directly inside an `onEvent(...)` callback**: per API documentation, this can block the processing thread indefinitely. When requesting a stop from a callback, consider `close()` and an appropriate coordination mechanism.
 
-Do đề bài tập trung **đóng bằng `try-with-resources`**, điều quan trọng là phân biệt mục tiêu **giải phóng tài nguyên** với mục tiêu **đảm bảo tất cả event đã được tiêu thụ**.
+Since this lesson focuses on **closing with `try-with-resources`**, it is crucial to separate the goal of **releasing resources** from the goal of **ensuring every event was consumed**.
 
-## 7. Xử lý ngoại lệ, ngắt luồng và tài nguyên liên quan
+## 7. Exception Handling, Thread Interruption, and Related Resources
 
-### 7.1. Thân `try` ném ngoại lệ
+### 7.1. The `try` Body Throws an Exception
 
-`try-with-resources` tuân theo quy tắc Java: khi thân `try` ném ngoại lệ, runtime thực hiện `close()` trên các tài nguyên đã khởi tạo trước khi ngoại lệ được xử lý ở tầng ngoài.
+`try-with-resources` follows standard Java rules: when the `try` body throws an exception, the runtime invokes `close()` on initialized resources before the exception is handled in outer layers.
 
-Trong chương trình phần 5:
+In Section 5's program:
 
 ```java
 RecordingStream exceptional = new RecordingStream();
@@ -308,15 +308,15 @@ try (exceptional) {
 }
 ```
 
-Dòng `close()` không có trong mã nhưng vẫn được gọi. Nếu cả thân `try` và `close()` đều ném ngoại lệ, quy tắc **suppressed exceptions** của Java áp dụng: ngoại lệ từ thân khối thường là ngoại lệ chính; lỗi đóng được gắn vào danh sách suppressed. Với `RecordingStream.close()` bình thường, không có checked exception bắt buộc, nhưng hiểu cơ chế giúp xử lý tài nguyên Java nói chung.
+There is no explicit `close()` line, yet it is still called. If both the `try` body and `close()` throw exceptions, Java's **suppressed exceptions** rules apply: the exception from the block body is normally the primary exception, and closing errors are attached to the suppressed list. With normal `RecordingStream.close()`, no checked exception is declared, yet understanding the rule helps handle Java resources generally.
 
-### 7.2. Khởi tạo tài nguyên thất bại
+### 7.2. Resource Initialization Fails
 
-Nếu `new RecordingStream()` đã ném `IllegalStateException` hoặc ngoại lệ khác trước khi trả về đối tượng hợp lệ, bản thân stream ấy **chưa được tạo thành công**, nên không có đối tượng để `close()`. `FlightRecorder.isAvailable()` giúp kiểm tra điều kiện hỗ trợ, nhưng không đảm bảo việc tạo repository, quyền hoặc môi trường lúc chạy đều luôn thành công.
+If `new RecordingStream()` throws `IllegalStateException` or another exception before returning a valid object, that stream itself **was never successfully constructed**, so there is no object to `close()`. `FlightRecorder.isAvailable()` helps check support conditions, but does not guarantee repository creation, permissions, or runtime environment will always succeed.
 
-### 7.3. Khi có `Thread.sleep` hoặc phép chờ trong khối
+### 7.3. When `Thread.sleep` or Waiting Occurs Inside the Block
 
-Ví dụ giám sát theo thời gian:
+Timed monitoring example:
 
 ```java
 try (RecordingStream stream = new RecordingStream()) {
@@ -325,74 +325,74 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ```
 
-Đoạn mã minh họa cần được đặt trong phương thức xử lý `InterruptedException`. Nếu `sleep` bị ngắt, luồng rời khối và **stream vẫn được đóng tự động**. Khi bắt `InterruptedException` trong mã ứng dụng, thường nên phục hồi cờ ngắt bằng `Thread.currentThread().interrupt()` hoặc cho ngoại lệ lan truyền theo hợp đồng, không im lặng nuốt tín hiệu ngắt.
+This illustrative snippet must sit inside a method handling `InterruptedException`. If `sleep` is interrupted, control exits the block and **the stream is still closed automatically**. When catching `InterruptedException` in application code, you should usually restore the interrupt flag via `Thread.currentThread().interrupt()` or let the exception propagate per contract, never silently swallowing the interrupt signal.
 
-### 7.4. Một tài nguyên, một nơi chịu trách nhiệm đóng
+### 7.4. One Resource, One Owner Responsible for Closing
 
-Nếu ứng dụng chuyển `RecordingStream` tới nhiều component, đừng để mỗi component tự ý gọi `close()` khi component khác vẫn cần stream. **Ownership** nên rõ ràng: ví dụ một service giám sát sở hữu stream, tạo từ lúc service start và đóng ở giai đoạn shutdown.
+If an application passes a `RecordingStream` to multiple components, do not let arbitrary components call `close()` while another component still needs the stream. **Ownership** should be clear: for example, a monitoring service owns the stream, creates it at service startup, and closes it during shutdown.
 
-Với thời gian sống ngắn, `try-with-resources` thể hiện ownership rất rõ. Với một service theo dõi liên tục, có thể giữ stream làm trường của đối tượng quản lý và đóng trong lifecycle shutdown của service. Không giữ stream mãi chỉ vì quên `close()`, nhưng cũng không nhét nó vào một khối `try` ngắn hơn công việc cần theo dõi.
+For short lifetimes, `try-with-resources` expresses ownership clearly. For a continuous monitoring service, you can hold the stream as a field on the managing object and close it in the service shutdown lifecycle. Do not leave a stream open forever because you forgot `close()`, nor wrap it in a `try` block shorter than the work to be monitored.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Mistakes and Fixes
 
-| Sai sót | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo `RecordingStream` rồi quên `close()` | Có thể giữ thread/buffer/tài nguyên JFR không cần thiết | Dùng `try-with-resources` hoặc shutdown lifecycle rõ ràng |
-| Gọi `startAsync()` rồi kết thúc `try` ngay | Stream đóng trước khi kịp nhận event | Đặt **toàn bộ công việc cần theo dõi** trong phạm vi `try` |
-| Gọi `start()` và mong tự đến cuối khối `try` sau vài câu lệnh | `start()` là blocking | Dùng `startAsync()` hoặc thiết kế điểm kết thúc từ luồng khác |
-| Tin rằng `close()` chờ mọi callback hoàn thành | API không bảo đảm | Chờ event cụ thể hoặc dùng `stop()` chỉ với Java 20+ nếu cần drain |
-| Dùng `stream.startAsync()` sau khi đã đóng | `IllegalStateException` | Tạo stream mới khi muốn bắt đầu một session khác |
-| Dùng `stop()` trong project target Java 17 | Lỗi biên dịch: API chưa có | Dùng `close()`; chỉ dùng `stop()` khi target Java 20+ |
-| Gọi `stop()` bên trong callback | Có thể chặn luồng xử lý lâu dài | Điều phối dừng bên ngoài callback, hoặc dùng `close()` phù hợp |
-| In ngay số callback sau `close()` và coi đó là toàn bộ event | Có thể bỏ sót event đang chờ | Đồng bộ mục tiêu với deadline và kiểm tra chiến lược thu thập |
-| Đăng ký `onError` và tưởng đó là lệnh đóng | Lỗi callback vẫn phải được xử lý riêng với ownership | Dùng `try-with-resources` song song handler lỗi |
-| Để `start()` trong thread request không có tín hiệu dừng | Có thể treo request | Dùng `startAsync()` và cấu hình vòng đời có thời hạn |
-| In dữ liệu JFR thô ra log công khai | Có thể lộ thông tin vận hành/nhạy cảm | Giới hạn dữ liệu, kiểm soát logging và quyền truy cập |
-| Thử xử lý event JVM nhưng không đăng ký `enable` hoặc callback phù hợp | Không thấy dữ liệu mong muốn | Chọn event và cấu hình trước `startAsync()` |
+| Creating `RecordingStream` and forgetting `close()` | Can retain threads/buffers/JFR resources unnecessarily | Use `try-with-resources` or explicit shutdown lifecycle |
+| Calling `startAsync()` and exiting `try` immediately | Stream closes before receiving events | Put **all work to be monitored** inside the `try` scope |
+| Calling `start()` expecting to reach the end of `try` after a few lines | `start()` is blocking | Use `startAsync()` or design a stop signal from another thread |
+| Believing `close()` waits for all callbacks to finish | Not guaranteed by API | Wait for specific events or use `stop()` only on Java 20+ if draining is needed |
+| Calling `stream.startAsync()` after already closed | `IllegalStateException` | Create a new stream when starting another session |
+| Using `stop()` in a Java 17 target project | Compilation error: API does not exist yet | Use `close()`; use `stop()` only when targeting Java 20+ |
+| Calling `stop()` inside a callback | Can block the processing thread indefinitely | Coordinate stopping outside the callback, or use `close()` appropriately |
+| Printing callback counts right after `close()` as the complete event count | Can miss pending events | Synchronize on goals with deadlines and verify collection strategy |
+| Registering `onError` and thinking it closes the stream | Callback errors must still be handled separately from ownership | Use `try-with-resources` alongside error handlers |
+| Leaving `start()` on a request thread without a stop signal | Can hang the request | Use `startAsync()` and configure a bounded lifecycle |
+| Printing raw JFR data to public logs | Can expose operational/sensitive details | Limit data, control logging and access permissions |
+| Trying to handle JVM events without matching `enable` or callback | Desired data never appears | Select events and configure before `startAsync()` |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Knowledge
 
-**Câu 1.** Vì sao `RecordingStream` dùng được trong `try-with-resources`?  
-**Đáp án:** Vì lớp triển khai `AutoCloseable`, nên Java tự gọi `close()` khi khối `try` kết thúc.
+**Question 1.** Why does `RecordingStream` work inside `try-with-resources`?  
+**Answer:** Because the class implements `AutoCloseable`, so Java automatically calls `close()` when the `try` block finishes.
 
-**Câu 2.** Nếu thân `try` ném `IllegalArgumentException`, stream đã được tạo có được đóng không?  
-**Đáp án:** Có, `try-with-resources` tự đóng trước khi ngoại lệ tiếp tục được xử lý.
+**Question 2.** If the `try` body throws `IllegalArgumentException`, is the created stream still closed?  
+**Answer:** Yes, `try-with-resources` closes it automatically before the exception continues propagating.
 
-**Câu 3.** `start()` và `startAsync()` khác nhau ra sao?  
-**Đáp án:** `start()` xử lý trong luồng gọi và chặn; `startAsync()` sử dụng luồng khác rồi trả quyền điều khiển cho luồng gọi.
+**Question 3.** How do `start()` and `startAsync()` differ?  
+**Answer:** `start()` processes on the calling thread and blocks; `startAsync()` uses another thread and returns control to the calling thread.
 
-**Câu 4.** Tại sao không nên rời khối `try` ngay sau `startAsync()` nếu muốn theo dõi một công việc?  
-**Đáp án:** Vì khi đó `close()` sẽ được gọi trước công việc, dẫn tới không thu được sự kiện cần theo dõi.
+**Question 4.** Why should you not exit the `try` block immediately after `startAsync()` if you want to monitor a task?  
+**Answer:** Because `close()` will be called before the task runs, failing to capture the events you wanted to monitor.
 
-**Câu 5.** `close()` có bảo đảm mọi callback đã chạy xong khi trả về không?  
-**Đáp án:** Không. Tài liệu `EventStream.close()` nói rõ không bảo đảm tất cả hành động đã hoàn thành.
+**Question 5.** Does `close()` guarantee all callbacks have finished running when it returns?  
+**Answer:** No. `EventStream.close()` documentation explicitly states there is no guarantee all actions have completed.
 
-**Câu 6.** Trong dự án Java 17, có gọi được `RecordingStream.stop()` không?  
-**Đáp án:** Không; phương thức được bổ sung từ Java 20. Với Java 17, đóng bằng `close()` hoặc `try-with-resources`.
+**Question 6.** In a Java 17 project, can you call `RecordingStream.stop()`?  
+**Answer:** No; that method was added in Java 20. In Java 17, close using `close()` or `try-with-resources`.
 
-**Câu 7.** Vì sao dùng `AtomicInteger` trong callback ở ví dụ?  
-**Đáp án:** Callback chạy trên luồng riêng khi dùng `startAsync()`, nên việc chia sẻ bộ đếm cần cơ chế thread-safe; ví dụ không dựa vào số event nhận được để xác định đầu ra.
+**Question 7.** Why is `AtomicInteger` used in the example's callback?  
+**Answer:** Callbacks run on a separate thread when using `startAsync()`, so sharing a counter requires a thread-safe mechanism; the example also avoids relying on received event counts to determine output.
 
-**Câu 8.** Khi tạo stream cho service chạy suốt vòng đời ứng dụng, có nên đóng ngay sau mỗi request không?  
-**Đáp án:** Không, nếu service đó **sở hữu một stream dùng chung** để giám sát liên tục. Cần gắn `close()` vào lifecycle shutdown thích hợp.
+**Question 8.** When creating a stream for a service that runs for the application's lifetime, should you close it immediately after each request?  
+**Answer:** No, if that service **owns a shared stream** for continuous monitoring. Tie `close()` to the appropriate shutdown lifecycle instead.
 
-**Câu 9.** Một `RecordingStream` đã đóng có thể được `startAsync()` lại không?  
-**Đáp án:** Không; `IllegalStateException` là hành vi được API công bố. Tạo đối tượng stream mới để bắt đầu phiên khác.
+**Question 9.** Can an already-closed `RecordingStream` have `startAsync()` called on it again?  
+**Answer:** No; `IllegalStateException` is the API-documented behavior. Create a new stream object to start another session.
 
-## 10. Ghi nhớ và tài liệu chính thức
+## 10. Takeaways and Official Documentation
 
-**Công thức an toàn cho phạm vi ngắn:** tạo `RecordingStream` trong `try (...)`, cấu hình và đăng ký callback **trước khi start**, gọi `startAsync()`, thực hiện công việc cần theo dõi **trong phạm vi `try`**, rồi để Java tự `close()`.
+**Safe formula for short scopes:** create `RecordingStream` in `try (...)`, configure and register callbacks **before starting**, call `startAsync()`, run the work to be observed **inside the `try` scope**, and let Java call `close()`.
 
-- `try-with-resources` xử lý **quyền sở hữu và đóng tài nguyên**, kể cả khi có ngoại lệ.
-- `start()` **blocking**; `startAsync()` **non-blocking** đối với luồng gọi.
-- `close()` **không phải** bảo đảm mọi sự kiện/callback đã được tiêu thụ.
-- Nếu cần đồng bộ event, dùng cơ chế chờ phù hợp; `stop()` là tùy chọn **Java 20+** để chờ drain, không dùng trong mã Java 17.
-- Khi giám sát lâu dài, thiết kế ownership và thời điểm shutdown rõ ràng.
+- `try-with-resources` handles **resource ownership and closing**, even when exceptions occur.
+- `start()` is **blocking**; `startAsync()` is **non-blocking** for the calling thread.
+- `close()` is **not** a guarantee that every event/callback has been consumed.
+- If event synchronization is needed, use an appropriate wait mechanism; `stop()` is a **Java 20+** option for waiting to drain, not for Java 17 code.
+- For long-running monitoring, design ownership and shutdown timing clearly.
 
-**Nguồn tham khảo chính thức:**
+**Official references:**
 
-- [Oracle Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `AutoCloseable`, `start()`, `startAsync()`, `close()` và ví dụ `try-with-resources`.
-- [Oracle Java SE 21 — `EventStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): vòng đời, bảo đảm và giới hạn của `close()`, `onError`, `onClose`.
-- [Oracle Java SE 21 — `RecordingStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): tham số, callback, `stop()` và ghi chú từ Java 20.
-- [Oracle Java SE 17 — `FlightRecorder`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html): kiểm tra JFR khả dụng với `isAvailable()`.
-- [JLS Java SE 17 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): quy tắc đóng resource, đường đi ngoại lệ và suppressed exceptions.
+- [Oracle Java SE 17 — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `AutoCloseable`, `start()`, `startAsync()`, `close()`, and `try-with-resources` examples.
+- [Oracle Java SE 21 — `EventStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): lifecycle, guarantees and limits of `close()`, `onError`, `onClose`.
+- [Oracle Java SE 21 — `RecordingStream`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): parameters, callbacks, `stop()`, and Java 20 notes.
+- [Oracle Java SE 17 — `FlightRecorder`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html): checking JFR availability with `isAvailable()`.
+- [JLS Java SE 17 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource closing rules, exception paths, and suppressed exceptions.

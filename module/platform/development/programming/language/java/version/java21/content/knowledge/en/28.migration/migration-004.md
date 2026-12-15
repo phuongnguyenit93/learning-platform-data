@@ -1,22 +1,22 @@
-# Phân tích dependency bằng jdeps và API có cảnh báo bằng jdeprscan
+# Analyzing Dependencies with jdeps and Flagged APIs with jdeprscan
 
-Khi nâng ứng dụng lên Java 21, cần biết bytecode đang phụ thuộc vào những package, module và API nào của JDK. Hai công cụ có vai trò bổ sung cho nhau:
+When upgrading an application to Java 21, you need to know which JDK packages, modules, and APIs the bytecode depends on. Two tools play complementary roles:
 
-- `jdeps` phân tích dependency ở mức package/class/module và có thể tìm tham chiếu tĩnh tới JDK internal APIs.
-- `jdeprscan` quét class file hoặc JAR để tìm cách sử dụng các Java SE API đã được đánh dấu deprecated, gồm cả API deprecated for removal.
+- `jdeps` analyzes dependencies at the package/class/module level and can locate static references to JDK internal APIs.
+- `jdeprscan` scans class files or JARs for usage of Java SE APIs marked as deprecated, including APIs deprecated for removal.
 
-Cả hai đều là công cụ phân tích tĩnh trên bytecode. Chúng giúp phát hiện rủi ro trước khi chạy ứng dụng, nhưng không thay thế việc nâng cấp thư viện, biên dịch lại, chạy test và kiểm thử trên đúng JDK 21.
+Both are static analysis tools operating on bytecode. They help identify risks before running the application, but they do not replace upgrading libraries, recompiling, running tests, and verifying on the actual JDK 21 runtime.
 
-## 1. Chuẩn bị artifact cần phân tích
+## 1. Preparing the Artifact to Analyze
 
-Hai công cụ làm việc với file `.class`, thư mục chứa class hoặc JAR đã biên dịch. Vì vậy, trước khi chạy:
+Both tools operate on `.class` files, class directories, or compiled JARs. Therefore, before running them:
 
-1. Build ứng dụng và các module bằng cấu hình dành cho Java 21.
-2. Xác định JAR hoặc thư mục class thực sự được deploy.
-3. Thu thập dependency runtime mà ứng dụng sử dụng.
-4. Ghi lại phiên bản JDK, dependency và cấu hình build để có thể so sánh kết quả giữa các lần chạy.
+1. Build the application and modules using the Java 21 configuration.
+2. Identify the JAR or class directory that is actually deployed.
+3. Collect the runtime dependencies used by the application.
+4. Record the JDK version, dependencies, and build configuration so results can be compared across runs.
 
-Ví dụ cấu trúc artifact:
+Example artifact structure:
 
 ~~~text
 build/
@@ -27,308 +27,308 @@ build/
     library-b.jar
 ~~~
 
-Nếu ứng dụng chạy bằng classpath, cung cấp các thư viện cần thiết qua `--class-path`. Nếu ứng dụng dùng Java Platform Module System, cung cấp module qua `--module-path` và chỉ định module cần phân tích khi phù hợp.
+If the application runs on the classpath, supply the required libraries via `--class-path`. If the application uses the Java Platform Module System, supply modules via `--module-path` and specify the module to analyze when appropriate.
 
-Không nên phân tích một JAR cũ trong khi production đang chạy một bản khác. Kết quả chỉ có ý nghĩa khi artifact đầu vào phản ánh đúng thứ sẽ được triển khai.
+Do not analyze an old JAR while production runs a different build. Results are meaningful only when the input artifact reflects what will actually be deployed.
 
-## 2. jdeps cho biết dependency nào?
+## 2. Which Dependencies Does jdeps Report?
 
-`jdeps` đọc dependency được thể hiện trong class file và có thể trình bày ở nhiều mức:
+`jdeps` reads dependencies recorded in class files and can report them at several levels:
 
-- **Package-level:** package nào phụ thuộc package nào.
-- **Class-level:** class nào tham chiếu class nào.
-- **Module-level:** module JDK hoặc module ứng dụng nào cần thiết.
-- **API-level:** dependency xuất hiện trong chữ ký public/protected của API công khai.
-- **JDK internal APIs:** dependency tĩnh tới package hoặc class nội bộ của JDK.
+- **Package-level:** which package depends on which package.
+- **Class-level:** which class references which class.
+- **Module-level:** which JDK or application modules are required.
+- **API-level:** dependencies appearing in public/protected signatures of exported APIs.
+- **JDK internal APIs:** static dependencies on internal JDK packages or classes.
 
-Một báo cáo tổng quan giúp nhìn thấy ứng dụng cần những module JDK nào:
+A summary report shows which JDK modules the application requires:
 
 ~~~bash
 jdeps -summary build/libs/application.jar
 ~~~
 
-Để xem dependency chi tiết ở mức class:
+To view detailed class-level dependencies:
 
 ~~~bash
 jdeps -verbose:class build/libs/application.jar
 ~~~
 
-Nếu muốn duyệt dependency đệ quy qua các thư viện runtime:
+To traverse dependencies recursively across runtime libraries:
 
 ~~~bash
 jdeps --recursive --class-path "build/libs/library-a.jar;build/libs/library-b.jar" build/libs/application.jar
 ~~~
 
-Ví dụ classpath trên dùng dấu chấm phẩy theo quy ước Windows. Trên Linux/macOS, thay dấu phân cách bằng dấu hai chấm. Thay các đường dẫn mẫu bằng đúng runtime classpath của ứng dụng.
+The classpath example above uses semicolons per Windows conventions. On Linux/macOS, replace the separator with a colon. Replace the sample paths with the application's actual runtime classpath.
 
-`--recursive` yêu cầu phân tích tiếp các dependency có thể tìm thấy. Nếu thiếu thư viện, bổ sung đúng classpath hoặc module path trước khi kết luận. Không nên bỏ qua thông báo dependency không tìm thấy vì đồ thị khi đó chưa đầy đủ.
+`--recursive` instructs `jdeps` to follow dependencies it can locate. If libraries are missing, provide the full classpath or module path before drawing conclusions. Do not ignore missing-dependency messages because the resulting graph is incomplete.
 
-## 3. Tìm JDK internal API bằng jdeps
+## 3. Finding JDK Internal APIs with jdeps
 
-Một rủi ro quan trọng khi nâng cấp JDK là ứng dụng hoặc thư viện phụ thuộc vào API nội bộ, thường xuất hiện trong các package như `sun.*` hoặc một số package có tiền tố `com.sun.*`. Không kết luận chỉ dựa vào tên package: một số package `com.sun.*` được export như API JDK công khai. Hãy dựa vào kết quả `jdeps` và tài liệu API của JDK để xác định package có được hỗ trợ hay không.
+A major risk during a JDK upgrade is an application or library depending on internal APIs, often appearing in packages such as `sun.*` or some packages prefixed with `com.sun.*`. Do not judge solely by package name: certain `com.sun.*` packages are exported as public JDK APIs. Rely on `jdeps` output and JDK API documentation to determine whether a package is supported.
 
-Dùng `--jdk-internals` để tìm dependency tĩnh tới JDK internal APIs:
+Use `--jdk-internals` to find static dependencies on JDK internal APIs:
 
 ~~~bash
 jdeps --jdk-internals build/libs/application.jar
 ~~~
 
-Để mở rộng phân tích qua dependency và chỉ rõ runtime classpath:
+To extend analysis across dependencies and specify the runtime classpath:
 
 ~~~bash
 jdeps --jdk-internals --recursive --class-path "build/libs/library-a.jar;build/libs/library-b.jar" build/libs/application.jar
 ~~~
 
-Nếu đầu vào là multi-release JAR, chỉ định phiên bản cần phân tích:
+If the input is a multi-release JAR, specify the version to analyze:
 
 ~~~bash
 jdeps --multi-release 21 --jdk-internals --recursive build/libs/application.jar
 ~~~
 
-`--multi-release 21` yêu cầu `jdeps` chọn phần class phù hợp với Java 21 trong multi-release JAR. Với JAR thông thường, có thể bỏ tùy chọn này.
+`--multi-release 21` tells `jdeps` to select the class entries matching Java 21 inside a multi-release JAR. For standard JARs, omit this option.
 
-Kết quả giúp xác định class nào tham chiếu internal API và API nào cần được thay thế hoặc cô lập. Ví dụ, nếu thư viện sử dụng một class nội bộ để xử lý buffer hoặc reflection, hãy kiểm tra phiên bản thư viện mới hơn và API công khai mà thư viện đó nên dùng.
+The output identifies which classes reference internal APIs and which APIs need to be replaced or isolated. For example, if a library uses an internal class for buffer handling or reflection, check newer versions of the library and the public API it should use instead.
 
-### Vì sao dependency tới internal API là rủi ro?
+### Why are dependencies on internal APIs risky?
 
-Internal API không có cam kết tương thích như Java SE API công khai. Chúng có thể bị đóng gói, thay đổi hoặc loại bỏ giữa các phiên bản JDK.
+Internal APIs carry no compatibility guarantees like public Java SE APIs. They can be encapsulated, modified, or removed between JDK releases.
 
-Từ Java 17, JDK áp dụng strong encapsulation mặc định cho phần lớn internal elements. Khi code cố truy cập reflective vào field hoặc method không được mở của các package `java.*`, ứng dụng có thể nhận `InaccessibleObjectException`.
+Since Java 17, the JDK enforces strong encapsulation by default for most internal elements. When code attempts reflective access to unexported fields or methods of `java.*` packages, the application can throw `InaccessibleObjectException`.
 
-Một số internal API quan trọng vẫn tồn tại vì lý do tương thích, nhưng việc chúng còn có mặt không biến chúng thành API được hỗ trợ cho ứng dụng. Nên ưu tiên thay thế bằng API Java SE hoặc cập nhật thư viện phụ thuộc.
+Some critical internal APIs still exist for compatibility reasons, but their presence does not make them supported APIs for applications. Prefer replacing them with Java SE APIs or updating the dependent library.
 
-## 4. Phân biệt dependency API công khai và dependency nội bộ
+## 4. Distinguishing Public API Dependencies from Internal Dependencies
 
-Không phải mọi dependency được `jdeps` liệt kê đều là vấn đề. Ví dụ, phụ thuộc vào `java.base`, `java.sql` hoặc `java.net.http` có thể hoàn toàn hợp lệ.
+Not every dependency listed by `jdeps` is a problem. For example, dependencies on `java.base`, `java.sql`, or `java.net.http` can be completely valid.
 
-Cần phân loại kết quả:
+Classify the findings:
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
+| Finding | Meaning | Action |
 |---|---|---|
-| Dependency tới Java SE API công khai | Ứng dụng dùng API được hỗ trợ | Kiểm tra API có bị deprecated hoặc thay đổi hành vi không |
-| Dependency tới JDK internal API | Ứng dụng dựa vào chi tiết triển khai của JDK | Tìm API thay thế hoặc nâng cấp thư viện |
-| Dependency tới module JDK không có trong runtime image | Runtime tùy chỉnh có thể thiếu module | Kiểm tra cấu hình module và image |
-| Dependency không tìm thấy | Classpath/module path chưa đầy đủ hoặc artifact thiếu dependency | Bổ sung dependency rồi chạy lại |
-| Dependency trong public/protected signature | API công khai của thư viện làm lộ kiểu phụ thuộc | Kiểm tra ảnh hưởng tới consumer và khả năng đóng gói |
+| Dependency on a public Java SE API | Application uses a supported API | Check whether the API is deprecated or has behavioral changes |
+| Dependency on a JDK internal API | Application relies on JDK implementation details | Find a replacement API or upgrade the library |
+| Dependency on a JDK module absent from the runtime image | Custom runtime may be missing a module | Check module and image configuration |
+| Missing dependency | Incomplete classpath/module path or missing artifact dependency | Add the dependency and rerun |
+| Dependency in public/protected signature | Library's public API exposes the dependent type | Check impact on consumers and packaging |
 
-Nếu muốn chỉ phân tích dependency xuất hiện trong chữ ký API public/protected:
+To analyze only dependencies appearing in public/protected API signatures:
 
 ~~~bash
 jdeps --api-only --verbose:class build/libs/application.jar
 ~~~
 
-Tùy chọn `--api-only` hữu ích khi kiểm tra một thư viện được nhiều ứng dụng khác sử dụng. Một dependency nội bộ có thể được thay đổi dễ hơn dependency xuất hiện trong public API vì consumer bên ngoài có thể đang phụ thuộc vào kiểu đó.
+`--api-only` is useful when inspecting a library used by many other applications. An internal implementation dependency is easier to change than a dependency exposed in a public API because external consumers may depend on that type.
 
-## 5. Phân tích module và dependency của runtime image
+## 5. Analyzing Modules and Runtime Image Dependencies
 
-Nếu ứng dụng dùng module path, `jdeps` có thể giúp xác định module cần thiết và kiểm tra module descriptor.
+If the application uses the module path, `jdeps` can help identify required modules and check module descriptors.
 
-Liệt kê module dependency:
+List module dependencies:
 
 ~~~bash
 jdeps --list-deps --recursive build/libs/application.jar
 ~~~
 
-In danh sách module dependency rút gọn:
+Print a condensed list of module dependencies:
 
 ~~~bash
 jdeps --print-module-deps --recursive build/libs/application.jar
 ~~~
 
-Danh sách do `--print-module-deps` tạo ra có thể dùng làm đầu vào cho `jlink --add-modules` khi tạo runtime image tùy chỉnh. Trước khi tạo image, hãy xác minh rằng phân tích đã bao gồm các dependency runtime cần thiết và không có classpath dependency bị thiếu.
+The list produced by `--print-module-deps` can be passed to `jlink --add-modules` when building a custom runtime image. Before creating the image, verify that the analysis included all required runtime dependencies and has no missing classpath dependencies.
 
-Nếu đang phân tích một ứng dụng module hóa, có thể kiểm tra module cụ thể trên module path:
+If analyzing a modularized application, you can check a specific module on the module path:
 
 ~~~bash
 jdeps --module-path build/mods --check com.example.application
 ~~~
 
-`--check` hiển thị module descriptor, dependency sau phân tích và đồ thị module sau khi loại bỏ các cạnh được suy ra. Kết quả cũng có thể chỉ ra qualified export không còn được sử dụng.
+`--check` displays the module descriptor, analyzed dependencies, and the module graph after removing implied edges. The output can also highlight unused qualified exports.
 
-Các tùy chọn module không thay thế việc kiểm thử runtime image thực tế. Service loading, reflection, resource lookup và cấu hình chạy có thể tạo ra yêu cầu mà phân tích bytecode tĩnh không mô tả đầy đủ.
+Module options do not replace testing the actual runtime image. Service loading, reflection, resource lookup, and runtime configuration can introduce requirements that static bytecode analysis does not fully capture.
 
-## 6. Tìm dependency bị thiếu và xuất đồ thị
+## 6. Finding Missing Dependencies and Exporting Graphs
 
-Khi dependency graph có vẻ chưa đầy đủ, chạy kiểm tra dependency bị thiếu:
+When the dependency graph looks incomplete, run the missing-dependency check:
 
 ~~~bash
 jdeps --missing-deps --class-path "build/libs/library-a.jar;build/libs/library-b.jar" build/libs/application.jar
 ~~~
 
-Nếu cần trực quan hóa dependency giữa các archive, xuất đồ thị DOT:
+To visualize dependencies between archives, export DOT graphs:
 
 ~~~bash
 jdeps --dot-output build/reports/jdeps build/libs/application.jar
 ~~~
 
-Thư mục output chứa file `.dot` cho archive và một file tổng hợp. Có thể mở chúng bằng công cụ hỗ trợ Graphviz để nhìn thấy quan hệ giữa các JAR.
+The output directory contains `.dot` files per archive plus a summary file. These can be opened with Graphviz tools to inspect relationships between JARs.
 
-Đừng dùng `--ignore-missing-deps` như cách che lỗi phân tích trong báo cáo migration. Chỉ bỏ qua dependency thiếu khi đã hiểu rõ nguyên nhân và có một phạm vi kiểm tra riêng.
+Do not use `--ignore-missing-deps` to hide analysis errors in a migration report. Ignore missing dependencies only when the cause is understood and covered by a separate verification scope.
 
-## 7. jdeprscan tìm API deprecated như thế nào?
+## 7. How Does jdeprscan Find Deprecated APIs?
 
-`jdeprscan` quét class file, thư mục class hoặc JAR để phát hiện việc sử dụng các API Java SE được đánh dấu deprecated.
+`jdeprscan` scans class files, class directories, or JARs to detect usage of Java SE APIs marked as deprecated.
 
-Công cụ hữu ích trong các trường hợp:
+The tool is useful when:
 
-- Ứng dụng chưa được biên dịch lại trên từng phiên bản JDK.
-- Warning deprecation khi compile đã bị tắt hoặc bị suppress.
-- Ứng dụng sử dụng thư viện binary mà source code không nằm trong repository.
-- Muốn rà soát API deprecated for removal trước khi nâng cấp JDK.
+- An application has not been recompiled on every JDK version.
+- Deprecation warnings during compilation were disabled or suppressed.
+- An application uses binary libraries whose source code is not in the repository.
+- You want to audit APIs deprecated for removal before upgrading the JDK.
 
-Quét một JAR theo bộ API của Java 21:
+Scan a JAR against the Java 21 API set:
 
 ~~~bash
 jdeprscan --release 21 build/libs/application.jar
 ~~~
 
-Chỉ tập trung vào API đã được đánh dấu deprecated for removal:
+Focus exclusively on APIs marked deprecated for removal:
 
 ~~~bash
 jdeprscan --release 21 --for-removal build/libs/application.jar
 ~~~
 
-Liệt kê các API deprecated for removal của Java 21:
+List Java 21 APIs deprecated for removal:
 
 ~~~bash
 jdeprscan --release 21 --list --for-removal
 ~~~
 
-Khi dùng `--list`, không truyền JAR, thư mục hoặc tên class vì lệnh chỉ in danh sách API, không quét artifact.
+When using `--list`, do not pass a JAR, directory, or class name because the command only prints the API list without scanning an artifact.
 
-`--release 21` chọn bộ API deprecation của Java SE 21 để đối chiếu. Đây là lựa chọn rõ ràng cho một đợt migration hướng tới Java 21, đặc biệt khi công cụ được chạy từ một JDK khác có hỗ trợ release đó.
+`--release 21` selects the Java SE 21 deprecation set for comparison. This is an explicit choice for a migration targeting Java 21, especially when the tool is run from another JDK that supports that release.
 
-## 8. Cung cấp classpath cho jdeprscan
+## 8. Providing a Classpath to jdeprscan
 
-Để phân tích class file chính xác, `jdeprscan` cần phân giải được các class mà artifact phụ thuộc. Nếu thiếu class, công cụ có thể báo dạng:
+To analyze class files accurately, `jdeprscan` needs to resolve the classes that the artifact depends on. If classes are missing, the tool may report messages like:
 
 ~~~text
 error: cannot find class ...
 ~~~
 
-Khi gặp lỗi này, bổ sung các dependency vào `--class-path`:
+When this error occurs, add the dependencies to `--class-path`:
 
 ~~~bash
 jdeprscan --release 21 --class-path "build/classes;build/libs/library-a.jar;build/libs/library-b.jar" build/libs/application.jar
 ~~~
 
-Trên Windows, classpath dùng dấu chấm phẩy (`;`). Trên Linux/macOS, dùng dấu hai chấm (`:`).
+On Windows, classpaths use semicolons (`;`). On Linux/macOS, they use colons (`:`).
 
-Có thể quét cả thư mục class đã biên dịch:
+You can scan an entire compiled classes directory:
 
 ~~~bash
 jdeprscan --release 21 build/classes
 ~~~
 
-Hoặc quét một class cụ thể bằng tên đầy đủ:
+Or scan a specific class by its fully qualified name:
 
 ~~~bash
 jdeprscan --release 21 com.example.application.LegacyAdapter
 ~~~
 
-Nếu scan một class riêng lẻ và class đó phụ thuộc thư viện ngoài, vẫn cần truyền `--class-path` tương ứng. Một lần chạy không có warning chỉ đáng tin khi quá trình phân giải dependency không có lỗi.
+If scanning an individual class that depends on external libraries, you still need to pass the appropriate `--class-path`. A warning-free run is trustworthy only when dependency resolution completes without errors.
 
-## 9. Hiểu kết quả deprecated và deprecated for removal
+## 9. Understanding Deprecated vs. Deprecated for Removal
 
-Java có hai trạng thái cần phân biệt:
+Java distinguishes two statuses:
 
-- **Deprecated:** API không còn được khuyến nghị sử dụng; tài liệu API thường mô tả lý do và hướng thay thế.
-- **Deprecated for removal:** API đã được đánh dấu rõ rằng có ý định loại bỏ trong một phiên bản JDK tương lai. Đây là rủi ro migration cần ưu tiên cao hơn.
+- **Deprecated:** the API is no longer recommended for use; API documentation usually explains the reason and replacement.
+- **Deprecated for removal:** the API is explicitly marked with the intent to be removed in a future JDK release. This is a higher-priority migration risk.
 
-Annotation `@Deprecated` lưu thông tin trong class file. Thuộc tính `since` cho biết phiên bản bắt đầu deprecated; `forRemoval = true` thể hiện ý định loại bỏ.
+The `@Deprecated` annotation stores metadata in the class file. The `since` attribute indicates when deprecation began; `forRemoval = true` indicates intent to remove.
 
-Một API deprecated chưa chắc bị xóa ngay trong Java 21. Ngược lại, nếu API đã bị loại bỏ trước Java 21 thì không thể chỉ dựa vào danh sách deprecated hiện tại để tìm mọi cách sử dụng cũ. Hãy kiểm tra mục Removed APIs trong Java 21 Migration Guide và thử compile/chạy trên JDK 21.
+A deprecated API is not necessarily deleted in Java 21. Conversely, if an API was already removed before Java 21, you cannot rely solely on the current deprecation list to find all legacy usages. Check the Removed APIs section of the Java 21 Migration Guide and compile/run on JDK 21.
 
-Có thể ưu tiên xử lý theo bảng sau:
+Prioritize remediation according to the following table:
 
-| Mức ưu tiên | Kết quả | Hành động |
+| Priority | Finding | Action |
 |---|---|---|
-| Rất cao | API đã bị loại bỏ hoặc dependency internal gây lỗi trên Java 21 | Thay thế hoặc nâng cấp dependency trước khi phát hành |
-| Cao | API deprecated for removal trong Java 21 | Lập kế hoạch thay thế và kiểm thử ngay |
-| Trung bình | API deprecated nhưng chưa for removal | Đánh giá API thay thế và đưa vào backlog migration |
-| Cần điều tra | Thiếu dependency hoặc không phân giải được class | Hoàn thiện classpath rồi quét lại |
+| Very High | Removed API or internal dependency causing failures on Java 21 | Replace or upgrade the dependency before release |
+| High | API deprecated for removal in Java 21 | Plan replacement and test promptly |
+| Medium | Deprecated API not yet marked for removal | Evaluate replacement API and add to migration backlog |
+| Needs investigation | Missing dependency or unresolvable classes | Complete the classpath and rescan |
 
-Không nên tự động thay mọi API deprecated chỉ dựa vào tên. Hãy đọc Javadoc của API để hiểu lý do deprecation, thay đổi ngữ nghĩa và API thay thế được đề xuất.
+Do not automatically replace every deprecated API based solely on its name. Read the API Javadoc to understand the deprecation reason, semantic changes, and recommended replacement.
 
-## 10. jdeprscan không kiểm tra deprecation của thư viện bên thứ ba
+## 10. jdeprscan Does Not Check Third-Party Library Deprecations
 
-`jdeprscan` chỉ nhận diện deprecated API được định nghĩa bởi Java SE. Nó không báo các method hoặc class do thư viện bên thứ ba đánh dấu `@Deprecated`.
+`jdeprscan` detects only deprecated APIs defined by Java SE. It does not report methods or classes marked `@Deprecated` by third-party libraries.
 
-Để kiểm tra dependency ngoài JDK, kết hợp các nguồn sau:
+To check non-JDK dependencies, combine these sources:
 
-- Release notes và migration guide của từng thư viện.
-- Dependency report của Maven hoặc Gradle.
-- Compiler warnings khi biên dịch source.
-- Công cụ phân tích dependency/security của hệ sinh thái đang dùng.
-- Integration test chạy với đúng phiên bản dependency dự kiến triển khai.
+- Release notes and migration guides for each library.
+- Maven or Gradle dependency reports.
+- Compiler warnings when compiling source code.
+- Ecosystem dependency/security analysis tools.
+- Integration tests run against the exact dependency versions planned for deployment.
 
-Ví dụ, nếu một thư viện HTTP client hoặc ORM đánh dấu method deprecated, `jdeprscan` có thể không báo vì API đó không thuộc Java SE. Cần nâng cấp hoặc thay thế dựa trên tài liệu của chính thư viện đó.
+For example, if an HTTP client or ORM library deprecates a method, `jdeprscan` may not report it because that API does not belong to Java SE. Upgrade or replace it based on that library's own documentation.
 
-## 11. Giới hạn của phân tích tĩnh
+## 11. Limitations of Static Analysis
 
-`jdeps` và `jdeprscan` đọc thông tin có trong bytecode. Chúng không thể xác minh mọi đường đi mà ứng dụng có thể thực hiện ở runtime.
+`jdeps` and `jdeprscan` read information present in bytecode. They cannot verify every code path an application may take at runtime.
 
-Một số trường hợp có thể không được phát hiện đầy đủ:
+Some cases may not be fully detected:
 
-- Reflection sử dụng tên class, field hoặc method được tạo từ chuỗi runtime.
-- `Class.forName`, method handle hoặc service loading phụ thuộc cấu hình động.
-- JNI/native code truy cập thành phần ngoài bytecode Java.
-- Class được tải từ plugin, script engine hoặc vị trí không có trong artifact đã scan.
-- Dependency được thêm vào runtime qua container, application server hoặc module layer riêng.
+- Reflection using class, field, or method names constructed from runtime strings.
+- `Class.forName`, method handles, or service loading depending on dynamic configuration.
+- JNI/native code accessing elements outside Java bytecode.
+- Classes loaded from plugins, script engines, or locations absent from the scanned artifact.
+- Dependencies added at runtime via containers, application servers, or separate module layers.
 
-Vì vậy, kết quả `jdeps` sạch không chứng minh ứng dụng không sử dụng internal API qua reflection. Cần chạy test trên Java 21, kiểm tra log lỗi truy cập module và thử các luồng chức năng có dùng framework/plugin.
+Therefore, a clean `jdeps` report does not prove an application makes no reflective use of internal APIs. Run tests on Java 21, inspect module-access error logs, and exercise functional flows involving frameworks or plugins.
 
-## 12. Strong encapsulation và cách xử lý quyền truy cập
+## 12. Strong Encapsulation and Handling Access Permissions
 
-Java 21 áp dụng strong encapsulation cho phần lớn internal elements của JDK. Một số thư viện cũ có thể cố truy cập field hoặc method không public qua reflection và gặp `InaccessibleObjectException`.
+Java 21 enforces strong encapsulation for most JDK internal elements. Older libraries may attempt to access non-public fields or methods via reflection and encounter `InaccessibleObjectException`.
 
-Quy trình xử lý nên theo thứ tự:
+Follow this order of remediation:
 
-1. Xác định class và package gây lỗi từ stack trace.
-2. Kiểm tra phiên bản thư viện và nâng cấp lên bản hỗ trợ Java 21.
-3. Nếu là code của ứng dụng, thay internal API bằng Java SE API công khai.
-4. Nếu chưa thể loại bỏ ngay, chỉ cấp quyền mở/export cho đúng module, package và module đích trong thời gian chuyển tiếp.
-5. Ghi nhận lý do và kế hoạch loại bỏ từng quyền truy cập tạm thời.
+1. Identify the failing class and package from the stack trace.
+2. Check the library version and upgrade to a release supporting Java 21.
+3. If it is application code, replace the internal API with a public Java SE API.
+4. If it cannot be removed immediately, grant open/export access only to the exact source module, package, and target module during the transition.
+5. Record the reason and removal plan for each temporary access permission.
 
-Hai tùy chọn module có mục đích khác nhau:
+The two module options serve different purposes:
 
-- `--add-exports` cho phép truy cập các public type/member của package chưa được module export.
-- `--add-opens` mở package cho deep reflection khi cần truy cập member không public.
+- `--add-exports` allows access to public types/members of a package not exported by its module.
+- `--add-opens` opens a package for deep reflection when access to non-public members is needed.
 
-Không dùng `--illegal-access=permit`, `warn` hoặc `deny` làm giải pháp migration. Tùy chọn `--illegal-access` đã obsolete từ Java 17 và bị bỏ qua trên Java 21; nó không khôi phục cơ chế relaxed encapsulation cũ.
+Do not use `--illegal-access=permit`, `warn`, or `deny` as a migration solution. The `--illegal-access` option has been obsolete since Java 17 and is ignored on Java 21; it does not restore the old relaxed encapsulation behavior.
 
-Một cờ `--add-opens` hoặc `--add-exports` có thể giúp một thư viện cũ tiếp tục chạy trong thời gian ngắn, nhưng không biến internal API thành API ổn định. Cần theo dõi và loại bỏ các cờ này khi dependency đã được cập nhật.
+An `--add-opens` or `--add-exports` flag can keep an older library running in the short term, but it does not turn an internal API into a stable API. Track and remove these flags once dependencies are updated.
 
-## 13. Kết hợp jdeps và jdeprscan trong một quy trình migration
+## 13. Combining jdeps and jdeprscan in a Migration Workflow
 
-Hai công cụ trả lời hai câu hỏi khác nhau:
+The two tools answer different questions:
 
-| Câu hỏi | Công cụ | Lệnh gợi ý |
+| Question | Tool | Recommended Command |
 |---|---|---|
-| Ứng dụng phụ thuộc package/class/module nào? | `jdeps` | `jdeps -summary application.jar` |
-| Có tham chiếu tĩnh tới JDK internal API không? | `jdeps` | `jdeps --jdk-internals application.jar` |
-| Module JDK nào cần cho runtime? | `jdeps` | `jdeps --print-module-deps application.jar` |
-| Có Java SE API deprecated không? | `jdeprscan` | `jdeprscan --release 21 application.jar` |
-| Có API deprecated for removal không? | `jdeprscan` | `jdeprscan --release 21 --for-removal application.jar` |
-| API nào trong Java 21 đã được đánh dấu for removal? | `jdeprscan` | `jdeprscan --release 21 --list --for-removal` |
+| Which packages/classes/modules does the app depend on? | `jdeps` | `jdeps -summary application.jar` |
+| Are there static references to JDK internal APIs? | `jdeps` | `jdeps --jdk-internals application.jar` |
+| Which JDK modules are needed at runtime? | `jdeps` | `jdeps --print-module-deps application.jar` |
+| Are there deprecated Java SE APIs? | `jdeprscan` | `jdeprscan --release 21 application.jar` |
+| Are there APIs deprecated for removal? | `jdeprscan` | `jdeprscan --release 21 --for-removal application.jar` |
+| Which Java 21 APIs are marked for removal? | `jdeprscan` | `jdeprscan --release 21 --list --for-removal` |
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Build artifact và lưu runtime classpath.
-2. Chạy `jdeps -summary` để hiểu dependency tổng thể.
-3. Chạy `jdeps --jdk-internals --recursive` để tìm internal API trong ứng dụng và dependency có thể phân tích.
-4. Sửa hoặc nâng cấp thư viện có internal API; chạy lại `jdeps` để xác minh.
-5. Chạy `jdeprscan --release 21` và `--for-removal` để phân loại API deprecated.
-6. Đối chiếu Removed APIs trong Java 21 Migration Guide.
-7. Cập nhật source và dependency, rồi biên dịch lại.
-8. Chạy test/integration test trên JDK 21 và kiểm tra các đường đi reflection, plugin hoặc native.
-9. Lưu kết quả scan vào pipeline CI để phát hiện dependency rủi ro mới trong các lần build tiếp theo.
+1. Build the artifact and capture the runtime classpath.
+2. Run `jdeps -summary` to understand overall dependencies.
+3. Run `jdeps --jdk-internals --recursive` to locate internal APIs in the application and analyzable dependencies.
+4. Fix or upgrade libraries using internal APIs; rerun `jdeps` to verify.
+5. Run `jdeprscan --release 21` and `--for-removal` to classify deprecated APIs.
+6. Cross-check Removed APIs in the Java 21 Migration Guide.
+7. Update source and dependencies, then recompile.
+8. Run unit/integration tests on JDK 21 and verify reflection, plugin, and native paths.
+9. Archive scan results in the CI pipeline to catch newly introduced risky dependencies in future builds.
 
-Nếu cần tiếp tục hỗ trợ một thư viện chưa thể nâng cấp, hãy ghi rõ package, module, phiên bản thư viện, lý do cần truy cập và cờ module tạm thời. Không chấp nhận một báo cáo migration chỉ ghi "đã thêm add-opens" mà không có nguyên nhân và kế hoạch loại bỏ.
+If you must continue supporting a library that cannot yet be upgraded, document the package, module, library version, reason access is needed, and temporary module flag. Do not accept a migration report that simply states "added add-opens" without a root cause and removal plan.
 
-## 14. Tự động hóa trong CI
+## 14. Automating in CI
 
-Có thể đưa hai công cụ vào pipeline sau bước build artifact. Ví dụ lệnh scan trong script CI:
+Both tools can be integrated into the pipeline after the artifact build step. Example scan commands in a CI script:
 
 ~~~bash
 jdeps --jdk-internals --recursive --class-path "$RUNTIME_CLASSPATH" build/libs/application.jar
@@ -336,42 +336,42 @@ jdeprscan --release 21 --class-path "$RUNTIME_CLASSPATH" build/libs/application.
 jdeprscan --release 21 --for-removal --class-path "$RUNTIME_CLASSPATH" build/libs/application.jar
 ~~~
 
-Thiết kế pipeline theo hướng:
+Design the pipeline to:
 
-- Lưu output để so sánh giữa các lần build.
-- Cảnh báo khi xuất hiện dependency internal mới.
-- Đặt mức ưu tiên cao cho API deprecated for removal.
-- Không coi cảnh báo thiếu classpath là kết quả scan thành công.
-- Giữ allowlist có lý do và người chịu trách nhiệm nếu một dependency chưa thể thay thế.
-- Chạy lại sau khi nâng cấp dependency vì dependency bắc cầu có thể thay đổi.
+- Save outputs for comparison across builds.
+- Warn when a new internal dependency appears.
+- Assign high priority to APIs deprecated for removal.
+- Never treat missing-classpath warnings as a successful scan.
+- Maintain an allowlist with justification and an owner if a dependency cannot yet be replaced.
+- Rerun after dependency upgrades because transitive dependencies may change.
 
-Có thể bổ sung compile warning bằng:
+You can supplement with compiler warnings using:
 
 ~~~bash
 javac -Xlint:deprecation,removal ...
 ~~~
 
-Compiler warnings hữu ích cho source đang được biên dịch. `jdeprscan` bổ sung góc nhìn trên bytecode đã có sẵn, bao gồm JAR binary không có source trong repository.
+Compiler warnings are helpful for source currently being compiled. `jdeprscan` complements them with visibility into existing bytecode, including binary JARs without source in the repository.
 
-## 15. Checklist trước khi hoàn tất migration lên Java 21
+## 15. Checklist Before Completing the Java 21 Migration
 
-- [ ] Artifact đầu vào đúng với bản build sẽ triển khai.
-- [ ] Classpath/module path có đủ dependency runtime.
-- [ ] Đã chạy `jdeps -summary` và xem dependency tổng quan.
-- [ ] Đã chạy `jdeps --jdk-internals` trên ứng dụng và các JAR cần kiểm tra.
-- [ ] Đã kiểm tra dependency đệ quy và multi-release JAR nếu có.
-- [ ] Đã xử lý hoặc ghi nhận mọi dependency tới JDK internal API.
-- [ ] Đã chạy `jdeprscan --release 21`.
-- [ ] Đã chạy thêm `jdeprscan --release 21 --for-removal`.
-- [ ] Đã đối chiếu API đã bị loại bỏ trong Java 21 Migration Guide.
-- [ ] Đã kiểm tra dependency bên thứ ba bằng release notes/compiler warnings.
-- [ ] Đã rà soát các đường truy cập reflection, plugin, JNI và native.
-- [ ] Không dựa vào `--illegal-access` để khôi phục hành vi cũ.
-- [ ] Mọi `--add-exports` hoặc `--add-opens` còn lại đều có phạm vi, lý do và kế hoạch loại bỏ.
-- [ ] Test và integration test chạy trên JDK 21 thành công.
-- [ ] Kết quả scan được lưu trong CI để theo dõi các lần build tiếp theo.
+- [ ] Input artifact matches the build that will be deployed.
+- [ ] Classpath/module path includes all runtime dependencies.
+- [ ] `jdeps -summary` has been run and overall dependencies reviewed.
+- [ ] `jdeps --jdk-internals` has been run on the application and relevant JARs.
+- [ ] Recursive dependencies and multi-release JARs (if any) have been checked.
+- [ ] Every dependency on JDK internal APIs has been resolved or documented.
+- [ ] `jdeprscan --release 21` has been run.
+- [ ] `jdeprscan --release 21 --for-removal` has also been run.
+- [ ] Removed APIs in the Java 21 Migration Guide have been cross-checked.
+- [ ] Third-party dependencies have been checked via release notes/compiler warnings.
+- [ ] Reflection, plugin, JNI, and native access paths have been audited.
+- [ ] `--illegal-access` is not relied upon to restore old behavior.
+- [ ] Any remaining `--add-exports` or `--add-opens` flags have scope, justification, and a removal plan.
+- [ ] Unit and integration tests pass on JDK 21.
+- [ ] Scan results are stored in CI to monitor subsequent builds.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 Tool Specifications — jdeps](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html)
 - [Java SE 21 Tool Specifications — jdeprscan](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeprscan.html)
@@ -381,4 +381,3 @@ Compiler warnings hữu ích cho source đang được biên dịch. `jdeprscan`
 - [Oracle Java 21 — Enhanced Deprecation](https://docs.oracle.com/en/java/javase/21/core/enhanced-deprecation1.html)
 - [Oracle Java 21 — How to Deprecate APIs](https://docs.oracle.com/en/java/javase/21/core/how-deprecate-apis.html)
 - [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403)
-

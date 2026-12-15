@@ -1,29 +1,29 @@
-# Arena.ofConfined, Arena.ofShared, Arena.ofAuto và Arena.global: quyền sở hữu và vòng đời
+# Arena.ofConfined, Arena.ofShared, Arena.ofAuto, and Arena.global: Ownership and Lifetime
 
-## 1. Arena quản lý điều gì?
+## 1. What Does Arena Manage?
 
-Foreign Function and Memory API (FFM API) cho phép Java làm việc với vùng nhớ nằm ngoài heap của JVM thông qua `MemorySegment`. Khi cấp phát native memory, chương trình cần xác định vùng nhớ tồn tại trong bao lâu và thread nào được phép truy cập. `Arena` giải quyết hai vấn đề đó.
+The Foreign Function and Memory API (FFM API) allows Java to work with memory located outside the JVM heap through `MemorySegment`. When allocating native memory, a program must determine how long the memory exists and which threads are permitted to access it. `Arena` solves both problems.
 
-`Arena` thuộc package `java.lang.foreign`, đồng thời triển khai `SegmentAllocator` và `AutoCloseable`. Mỗi arena có một scope; các `MemorySegment` được cấp phát từ arena gắn với scope này. Arena quyết định thời điểm scope còn hiệu lực, quy tắc truy cập theo thread và cách giải phóng vùng nhớ nền.
+`Arena` belongs to the `java.lang.foreign` package and implements both `SegmentAllocator` and `AutoCloseable`. Each arena has a scope; `MemorySegment` instances allocated from that arena are attached to this scope. The arena governs when the scope remains valid, the thread-access rules, and how the underlying memory is released.
 
-JEP 454 hoàn thiện Foreign Function and Memory API trong Java 22. Vì vậy, các ví dụ ở bài này sử dụng API chính thức từ Java 22 trở lên, không cần bật preview. Tài liệu Oracle ở các phiên bản Java hiện hành vẫn sử dụng bốn cách tạo arena dưới đây.
+JEP 454 finalized the Foreign Function and Memory API in Java 22. Therefore, the examples in this article use the official API from Java 22 onward, without needing to enable preview features. Oracle's documentation in current Java versions continues to use the four arena creation methods below.
 
-## 2. So sánh bốn loại arena
+## 2. Comparing the Four Types of Arenas
 
-| Loại arena | Tạo bằng | Quyền truy cập segment | Ai giải phóng vùng nhớ? | Có thể gọi `close()`? |
+| Arena type | Created with | Segment access permission | Who frees the memory? | Can `close()` be called? |
 |---|---|---|---|---|
-| Confined | `Arena.ofConfined()` | Chỉ owner thread | Owner thread chủ động đóng | Có, chỉ owner thread |
-| Shared | `Arena.ofShared()` | Bất kỳ thread nào | Một thread chủ động đóng | Có, bất kỳ thread nào |
-| Automatic | `Arena.ofAuto()` | Bất kỳ thread nào | Garbage Collector, sau khi arena và các segment không còn reachable | Không; ném `UnsupportedOperationException` |
-| Global | `Arena.global()` | Bất kỳ thread nào | Không giải phóng trong vòng đời tiến trình | Không; ném `UnsupportedOperationException` |
+| Confined | `Arena.ofConfined()` | Owner thread only | Owner thread explicitly closes | Yes, owner thread only |
+| Shared | `Arena.ofShared()` | Any thread | A thread explicitly closes | Yes, any thread |
+| Automatic | `Arena.ofAuto()` | Any thread | Garbage Collector, once arena and segments are no longer reachable | No; throws `UnsupportedOperationException` |
+| Global | `Arena.global()` | Any thread | Not freed during process lifetime | No; throws `UnsupportedOperationException` |
 
-Hai lựa chọn `ofConfined()` và `ofShared()` có vòng đời hữu hạn do chương trình quản lý. `ofAuto()` cũng có vòng đời hữu hạn, nhưng thời điểm thu hồi do GC quyết định. `global()` có vòng đời không giới hạn và vùng nhớ được cấp phát từ đó không được thu hồi.
+Both `ofConfined()` and `ofShared()` have finite lifetimes managed by the program. `ofAuto()` also has a finite lifetime, but the reclamation time is decided by the GC. `global()` has an unbounded lifetime and memory allocated from it is never reclaimed.
 
-## 3. Arena.ofConfined(): một thread sở hữu và đóng arena
+## 3. Arena.ofConfined(): One Thread Owns and Closes the Arena
 
-`Arena.ofConfined()` tạo một arena gắn với thread gọi phương thức tạo. Thread này là *owner thread*. Chỉ owner thread được truy cập các segment thuộc arena và chỉ owner thread được đóng arena.
+`Arena.ofConfined()` creates an arena bound to the thread calling the factory method. This thread is the *owner thread*. Only the owner thread may access segments belonging to the arena, and only the owner thread may close the arena.
 
-Đây là lựa chọn phù hợp khi vùng nhớ chỉ được dùng trong một tác vụ đồng bộ trên một thread. Có thể kết hợp với `try-with-resources` để bảo đảm vùng nhớ được giải phóng khi rời khỏi khối:
+This is the right choice when memory is used only within a synchronous task on a single thread. It can be combined with `try-with-resources` to guarantee the memory is released upon leaving the block:
 
 ```java
 import java.lang.foreign.Arena;
@@ -44,20 +44,20 @@ public class ConfinedExample {
             int second = numbers.get(ValueLayout.JAVA_INT, Integer.BYTES);
             System.out.println(first + second); // 30
         }
-        // Arena được đóng ở đây; native memory được giải phóng.
+        // The arena is closed here; the native memory is released.
     }
 }
 ```
 
-Khi `try` kết thúc, `close()` được gọi. Scope của arena hết hiệu lực và tất cả segment gắn với scope đó bị vô hiệu hóa. Nếu vẫn giữ một tham chiếu `MemorySegment` rồi truy cập sau khi arena đã đóng, thao tác truy cập sẽ thất bại với `IllegalStateException`.
+When `try` ends, `close()` is invoked. The arena's scope expires and all segments attached to that scope are invalidated. If a `MemorySegment` reference is retained and accessed after the arena has closed, the access fails with `IllegalStateException`.
 
-Nếu thread khác cố truy cập segment của confined arena hoặc cố đóng arena, Java báo `WrongThreadException`. Vì thế, không truyền segment của confined arena cho một tác vụ chạy trên thread khác.
+If another thread attempts to access a confined arena's segment or attempts to close the arena, Java reports `WrongThreadException`. Therefore, do not pass a confined arena's segment to a task running on another thread.
 
-## 4. Arena.ofShared(): nhiều thread cùng truy cập
+## 4. Arena.ofShared(): Multiple Threads Accessing Together
 
-`Arena.ofShared()` tạo arena không có owner thread. Các segment được cấp phát từ arena có thể được truy cập bởi bất kỳ thread nào. Bất kỳ thread nào cũng có thể gọi `close()`; việc đóng shared arena được bảo đảm an toàn và nguyên tử.
+`Arena.ofShared()` creates an arena with no owner thread. Segments allocated from this arena can be accessed by any thread. Any thread can also call `close()`; closing a shared arena is guaranteed to be safe and atomic.
 
-Ví dụ dưới đây ghi dữ liệu trên thread hiện tại, chuyển segment cho tác vụ bất đồng bộ đọc, rồi chờ tác vụ hoàn tất trước khi đóng arena:
+The example below writes data on the current thread, hands the segment to an asynchronous task to read, and waits for the task to complete before closing the arena:
 
 ```java
 import java.lang.foreign.Arena;
@@ -79,18 +79,18 @@ public class SharedExample {
 
             System.out.println(result.join()); // 42
         }
-        // Tác vụ đã hoàn tất trước khi arena bị đóng.
+        // The task has completed before the arena is closed.
     }
 }
 ```
 
-`ofShared()` giải quyết quyền truy cập xuyên thread và cho phép quản lý vòng đời tường minh. Nó không tự đồng bộ hóa dữ liệu mà các thread cùng đọc hoặc ghi. Nếu nhiều thread có thể cập nhật cùng một vùng nhớ, chương trình vẫn phải thiết kế cơ chế đồng bộ phù hợp để tránh race condition và bảo đảm thứ tự nhìn thấy dữ liệu.
+`ofShared()` addresses cross-thread access and allows explicit lifetime management. It does not automatically synchronize the data that threads read or write concurrently. If multiple threads can update the same memory region, the program must still design an appropriate synchronization mechanism to avoid race conditions and guarantee data visibility ordering.
 
-Chỉ đóng arena sau khi các thao tác sử dụng segment đã hoàn tất. Nếu một segment đang được truy cập đồng thời trong một số thao tác native, `close()` có thể thất bại với `IllegalStateException`; việc segment có thể được truy cập từ nhiều thread không có nghĩa là có thể thu hồi nó trong khi thao tác vẫn đang chạy.
+Only close the arena after all operations using its segments have finished. If a segment is being accessed concurrently during certain native operations, `close()` may fail with `IllegalStateException`; being accessible from multiple threads does not mean it can be reclaimed while an operation is still in progress.
 
-## 5. Arena.ofAuto(): để Garbage Collector quản lý thời điểm thu hồi
+## 5. Arena.ofAuto(): Letting the Garbage Collector Manage Reclamation Timing
 
-`Arena.ofAuto()` tạo một arena có vòng đời do Garbage Collector quản lý. Các segment thuộc arena có thể được truy cập từ bất kỳ thread nào. Vùng nhớ nền được thu hồi tại một thời điểm không xác định sau khi arena và toàn bộ các segment được cấp phát từ arena không còn reachable.
+`Arena.ofAuto()` creates an arena whose lifetime is managed by the Garbage Collector. Segments belonging to the arena can be accessed from any thread. The underlying memory is reclaimed at an unspecified time after the arena and all segments allocated from it are no longer reachable.
 
 ```java
 import java.lang.foreign.Arena;
@@ -106,26 +106,26 @@ public class AutomaticExample {
         data.set(ValueLayout.JAVA_INT, 0, 2026);
         System.out.println(data.get(ValueLayout.JAVA_INT, 0));
 
-        // Khi data và các tham chiếu liên quan không còn reachable,
-        // vùng nhớ có thể được GC thu hồi ở một thời điểm sau đó.
+        // Once data and related references are no longer reachable,
+        // the memory may be reclaimed by GC at a later time.
     }
 }
 ```
 
-Không thể gọi `close()` trên automatic arena; thao tác này ném `UnsupportedOperationException`. Do GC quyết định thời điểm thu hồi, chương trình không kiểm soát được chính xác lúc native memory được trả lại hệ điều hành. Vì vậy, automatic arena phù hợp với dữ liệu có vòng đời gắn với khả năng reachable của đối tượng Java và không yêu cầu giải phóng đúng một thời điểm cụ thể.
+You cannot call `close()` on an automatic arena; doing so throws `UnsupportedOperationException`. Because the GC decides when to reclaim, the program cannot control the exact moment native memory is returned to the operating system. Therefore, automatic arenas fit data whose lifetime aligns with Java object reachability and does not require deallocation at a specific moment.
 
-Không nên chọn `ofAuto()` chỉ vì muốn tránh viết `try-with-resources` cho vùng nhớ native lớn hoặc được cấp phát thường xuyên. Nếu ứng dụng cần giới hạn mức sử dụng native memory hoặc cần giải phóng ngay sau một tác vụ, hãy ưu tiên arena có thể đóng tường minh.
+Do not choose `ofAuto()` merely to avoid writing `try-with-resources` for large or frequently allocated native memory. If the application needs to bound native memory usage or release it immediately after a task, prefer an explicitly closeable arena.
 
-## 6. Arena.global(): vòng đời không giới hạn
+## 6. Arena.global(): Unbounded Lifetime
 
-`Arena.global()` trả về global arena dùng chung. Các segment được cấp phát từ arena này có thể được truy cập bởi bất kỳ thread nào, nhưng vùng nhớ nền không bao giờ được giải phóng trong vòng đời tiến trình. Gọi `close()` sẽ ném `UnsupportedOperationException`.
+`Arena.global()` returns a shared global arena. Segments allocated from this arena can be accessed by any thread, but the underlying memory is never freed during the process lifetime. Calling `close()` throws `UnsupportedOperationException`.
 
 ```java
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 
 public class GlobalExample {
-    // Segment tồn tại trong vòng đời tiến trình.
+    // The segment lives for the lifetime of the process.
     private static final MemorySegment SHARED_BLOCK =
             Arena.global().allocate(256, 8);
 
@@ -135,20 +135,20 @@ public class GlobalExample {
 }
 ```
 
-Global arena có thể dùng cho dữ liệu native nhỏ, thực sự cần tồn tại lâu dài và được chia sẻ xuyên thread. Không dùng nó cho dữ liệu tăng theo request, file lớn, buffer tạm hoặc vùng nhớ cần được giải phóng khi một tác vụ hoàn tất. Những vùng nhớ đó sẽ tích lũy cho đến khi tiến trình kết thúc.
+The global arena can be used for small native data that genuinely needs to persist long-term and be shared across threads. Do not use it for per-request data, large files, temporary buffers, or memory that should be released when a task finishes. Those allocations will accumulate until the process terminates.
 
-## 7. Điều gì xảy ra khi đóng arena?
+## 7. What Happens When Closing an Arena?
 
-Với confined và shared arena, `close()` kết thúc scope. Sau khi đóng thành công:
+For confined and shared arenas, `close()` terminates the scope. After a successful close:
 
-1. Mọi `MemorySegment` gắn với scope đó không còn hợp lệ để truy cập.
-2. Các vùng native memory nền được giải phóng.
-3. Những lần truy cập segment đã bị vô hiệu hóa sẽ thất bại với `IllegalStateException`.
-4. Gọi `close()` lần thứ hai cũng thất bại với `IllegalStateException`; thao tác đóng arena không có tính idempotent.
+1. Every `MemorySegment` attached to that scope is no longer valid to access.
+2. The underlying native memory regions are released.
+3. Subsequent attempts to access invalidated segments fail with `IllegalStateException`.
+4. Calling `close()` a second time also fails with `IllegalStateException`; closing an arena is not idempotent.
 
-Có thể kiểm tra trạng thái scope bằng `arena.scope().isAlive()`, nhưng thông thường nên quản lý vòng đời bằng `try-with-resources` để phạm vi sử dụng segment khớp với phạm vi sống của arena.
+You can check scope status with `arena.scope().isAlive()`, though you should normally manage lifetime with `try-with-resources` so that segment usage scope matches the arena's live scope.
 
-Ví dụ sau minh họa lỗi truy cập sau khi đóng:
+The following example illustrates accessing after closing:
 
 ```java
 import java.lang.foreign.Arena;
@@ -164,40 +164,40 @@ public class ClosedArenaExample {
             data.set(ValueLayout.JAVA_INT, 0, 7);
         }
 
-        // Scope đã đóng; thao tác này ném IllegalStateException.
+        // Scope is closed; this operation throws IllegalStateException.
         System.out.println(data.get(ValueLayout.JAVA_INT, 0));
     }
 }
 ```
 
-Đối với confined arena, `close()` phải chạy trên owner thread. Đối với shared arena, bất kỳ thread nào cũng có thể đóng. Đối với automatic và global arena, không có thao tác đóng tường minh được hỗ trợ.
+For a confined arena, `close()` must run on the owner thread. For a shared arena, any thread can close it. For automatic and global arenas, no explicit close operation is supported.
 
-## 8. Chọn arena theo vòng đời và quyền sở hữu
+## 8. Choosing an Arena by Lifetime and Ownership
 
-| Nhu cầu của ứng dụng | Lựa chọn phù hợp | Lý do |
+| Application need | Suitable choice | Reason |
 |---|---|---|
-| Một tác vụ xử lý native memory trên một thread | `Arena.ofConfined()` | Quyền sở hữu đơn giản, giải phóng xác định bằng `close()`. |
-| Nhiều thread cần truy cập chung một segment | `Arena.ofShared()` | Không giới hạn owner thread, có thể đóng tường minh khi các tác vụ hoàn tất. |
-| Vùng nhớ có vòng đời theo reachability và không cần giải phóng đúng thời điểm | `Arena.ofAuto()` | GC tự quản lý thu hồi, segment truy cập được từ nhiều thread. |
-| Vùng nhớ nhỏ cần tồn tại đến khi tiến trình kết thúc | `Arena.global()` | Vòng đời không giới hạn, truy cập được từ mọi thread. |
+| A native memory processing task on a single thread | `Arena.ofConfined()` | Simple ownership, deterministic release via `close()`. |
+| Multiple threads need shared access to a segment | `Arena.ofShared()` | No owner-thread restriction, can be closed explicitly when tasks finish. |
+| Memory with reachability-based lifetime without needing exact-time release | `Arena.ofAuto()` | GC manages reclamation automatically; segments are accessible from multiple threads. |
+| Small memory region needed until process termination | `Arena.global()` | Unbounded lifetime, accessible from any thread. |
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-- Bắt đầu với `Arena.ofConfined()` nếu segment chỉ dùng trong một tác vụ đồng bộ. Đây là lựa chọn dễ kiểm soát và thường có chi phí quản lý thấp hơn shared arena.
-- Chỉ dùng `Arena.ofShared()` khi cần chia sẻ segment giữa nhiều thread. Hãy chờ các tác vụ kết thúc trước khi đóng arena.
-- Chọn `Arena.ofAuto()` khi chấp nhận việc GC thu hồi ở thời điểm không xác định; đừng dựa vào nó để đáp ứng yêu cầu giải phóng native memory tức thời.
-- Dùng `Arena.global()` rất tiết chế vì không thể thu hồi vùng nhớ đã cấp phát trước khi tiến trình kết thúc.
-- Không truy cập segment sau khi scope đã hết hiệu lực và không để native code giữ địa chỉ bộ nhớ vượt quá vòng đời arena sở hữu vùng nhớ đó.
+- Start with `Arena.ofConfined()` if the segment is used only within a single synchronous task. It is easy to control and generally has lower management overhead than a shared arena.
+- Use `Arena.ofShared()` only when sharing segments across multiple threads is required. Wait for tasks to finish before closing the arena.
+- Choose `Arena.ofAuto()` when non-deterministic GC reclamation timing is acceptable; do not rely on it to satisfy immediate native memory deallocation requirements.
+- Use `Arena.global()` very sparingly because allocated memory cannot be reclaimed before the process ends.
+- Do not access a segment after its scope has expired, and do not allow native code to retain a memory address past the lifetime of the arena owning that memory.
 
-## 9. Phạm vi API áp dụng hiện nay
+## 9. Scope of the Currently Applicable API
 
-Foreign Function and Memory API trở thành API chính thức trong Java 22 thông qua JEP 454. Các phương thức được dùng trong bài là `Arena.ofConfined()`, `Arena.ofShared()`, `Arena.ofAuto()` và `Arena.global()` trong package `java.lang.foreign`.
+The Foreign Function and Memory API became an official API in Java 22 via JEP 454. The methods used in this article are `Arena.ofConfined()`, `Arena.ofShared()`, `Arena.ofAuto()`, and `Arena.global()` in the `java.lang.foreign` package.
 
-Các ví dụ không dùng tên API từ những vòng preview cũ của FFM như `Arena.openConfined()`, `Arena.openShared()` hoặc `ResourceScope`. Khi làm việc với dự án Java hiện đại, hãy theo API `Arena` và `MemorySegment` đã được chuẩn hóa, đồng thời kiểm tra phiên bản JDK mục tiêu của dự án.
+The examples do not use API names from earlier FFM preview rounds such as `Arena.openConfined()`, `Arena.openShared()`, or `ResourceScope`. When working with modern Java projects, follow the standardized `Arena` and `MemorySegment` APIs, and check your project's target JDK version.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — trạng thái và mục tiêu của API được hoàn thiện trong Java 22.
-- [Java SE 22 API: Arena](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html) — đặc tả các phương thức tạo arena, scope và quy tắc đóng.
-- [Java SE 26 API: Arena](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Arena.html) — API hiện hành, gồm quyền truy cập theo thread và vòng đời từng loại arena.
-- [Oracle Java SE 25: Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html) — hướng dẫn thực hành cấp phát, truy cập và giải phóng native memory.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — status and goals of the API finalized in Java 22.
+- [Java SE 22 API: Arena](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/Arena.html) — specification of arena creation methods, scope, and closing rules.
+- [Java SE 26 API: Arena](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/foreign/Arena.html) — current API, including thread access rules and lifetime of each arena type.
+- [Oracle Java SE 25: Memory Segments and Arenas](https://docs.oracle.com/en/java/javase/25/core/memory-segments-and-arenas.html) — practical guide to allocating, accessing, and releasing native memory.

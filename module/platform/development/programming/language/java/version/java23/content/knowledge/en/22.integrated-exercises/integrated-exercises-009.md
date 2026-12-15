@@ -1,35 +1,35 @@
-# Kiểm chứng VarHandle, Arena và giới hạn truy cập bộ nhớ
+# Verifying VarHandle, Arena, and Memory Access Bounds
 
-Bài thực hành này kết hợp `VarHandle` với Foreign Function and Memory API (FFM) để đọc, ghi và cập nhật một vùng nhớ native có kiểm soát. Bạn sẽ tạo một `VarHandle` cho lane `int`, cấp phát `MemorySegment` với alignment phù hợp, so sánh các access mode plain, acquire/release, volatile và atomic, sau đó kiểm tra ranh giới thread, bounds và lifetime do `Arena` quản lý.
+This exercise combines `VarHandle` with the Foreign Function and Memory API (FFM) to read, write, and update a native memory region in a controlled manner. You will create a `VarHandle` for an `int` lane, allocate a `MemorySegment` with proper alignment, compare plain, acquire/release, volatile, and atomic access modes, and verify thread confinement, bounds, and lifetime enforcement managed by `Arena`.
 
-Mục tiêu là quan sát các bảo đảm mà API thực sự cung cấp. `Arena.ofShared()` cho phép nhiều thread truy cập cùng segment, nhưng không tự đồng bộ các lần đọc/ghi. `VarHandle.getAndAdd()` thực hiện cập nhật nguyên tử, trong khi cặp `setRelease()`/`getAcquire()` dùng để công bố dữ liệu theo thứ tự bộ nhớ. Alignment, bounds và lifetime là những điều kiện độc lập; một access chỉ hợp lệ khi thỏa tất cả.
+The goal is to observe the guarantees the API actually provides. `Arena.ofShared()` allows multiple threads to access the same segment, but does not automatically synchronize reads and writes. `VarHandle.getAndAdd()` performs an atomic update, whereas a `setRelease()`/`getAcquire()` pair publishes data with memory-ordering guarantees. Alignment, bounds, and lifetime are independent conditions; an access succeeds only when all are satisfied.
 
-**Phiên bản API:** `VarHandle` là API chính thức từ Java 9. FFM API, gồm `MemorySegment`, `Arena` và `ValueLayout`, trở thành API chính thức từ Java 22 theo JEP 454. Bài thực hành dùng các API ổn định trên JDK 27, không cần `--enable-preview` và không dùng tên API FFM cũ từ các bản incubator.
+**API Versions:** `VarHandle` has been an official API since Java 9. The FFM API, including `MemorySegment`, `Arena`, and `ValueLayout`, became an official API in Java 22 under JEP 454. This exercise uses stable APIs on JDK 27 without `--enable-preview` and without old incubator FFM API names.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Tạo `VarHandle` từ `ValueLayout.JAVA_INT` và truy cập segment bằng tọa độ `(MemorySegment, long)`.
-2. Cấp phát native memory có alignment 4 byte và xác minh access ở các offset hợp lệ.
-3. Phân biệt plain, acquire, release, volatile và atomic read-modify-write.
-4. Chọn `Arena.ofConfined()` cho bộ nhớ chỉ dùng trên owner thread và `Arena.ofShared()` cho bộ nhớ được chia sẻ.
-5. Nhận biết `WrongThreadException`, `IllegalStateException`, `IndexOutOfBoundsException` và `UnsupportedOperationException` trong các tình huống cụ thể.
-6. Tránh data race, truy cập ngoài bounds và sử dụng segment sau khi arena đã đóng.
+1. Create a `VarHandle` from `ValueLayout.JAVA_INT` and access a segment using `(MemorySegment, long)` coordinates.
+2. Allocate 4-byte aligned native memory and verify accesses at valid offsets.
+3. Distinguish plain, acquire, release, volatile, and atomic read-modify-write modes.
+4. Choose `Arena.ofConfined()` for owner-thread-only memory and `Arena.ofShared()` for shared memory.
+5. Recognize `WrongThreadException`, `IllegalStateException`, `IndexOutOfBoundsException`, and `UnsupportedOperationException` in concrete scenarios.
+6. Avoid data races, out-of-bounds accesses, and use-after-close bugs on segments.
 
-## 2. Kiến thức cần dùng
+## 2. Background Concepts
 
-### MemorySegment và ValueLayout
+### MemorySegment and ValueLayout
 
-`MemorySegment` biểu diễn một vùng nhớ liên tục, có thể nằm trong Java heap hoặc ngoài heap. Segment có ba ràng buộc quan trọng:
+`MemorySegment` represents a contiguous region of memory, either on the Java heap or off-heap. A segment enforces three critical constraints:
 
-- **Spatial bounds:** mỗi access phải nằm trọn trong vùng nhớ của segment.
-- **Temporal bounds:** scope của segment phải còn sống; khi arena đóng, segment được cấp phát từ arena đó không còn truy cập được.
-- **Thread confinement:** segment native chỉ được truy cập từ những thread được arena cho phép.
+- **Spatial bounds:** every access must fall completely within the segment's memory range.
+- **Temporal bounds:** the segment's scope must still be alive; once its arena closes, segments allocated from that arena are no longer accessible.
+- **Thread confinement:** a native segment may be accessed only from threads permitted by its arena.
 
-`ValueLayout.JAVA_INT` mô tả một giá trị Java `int`, có kích thước 4 byte và alignment tự nhiên 4 byte. `Arena.allocate(8, 4)` tạo segment native 8 byte với địa chỉ bắt đầu được căn chỉnh theo bội số 4. Vì vậy, các offset `0` và `4` phù hợp với `JAVA_INT`; offset `1` không phù hợp.
+`ValueLayout.JAVA_INT` describes a Java `int` value with a size of 4 bytes and a natural alignment of 4 bytes. `Arena.allocate(8, 4)` allocates an 8-byte native segment whose starting address is aligned to a multiple of 4. Therefore, offsets `0` and `4` are valid for `JAVA_INT`; offset `1` is not.
 
-### Tạo VarHandle cho MemorySegment
+### Creating a VarHandle for MemorySegment
 
 ```java
 import java.lang.foreign.ValueLayout;
@@ -38,44 +38,44 @@ import java.lang.invoke.VarHandle;
 static final VarHandle INT = ValueLayout.JAVA_INT.varHandle();
 ```
 
-VarHandle này có kiểu biến `int` và hai tọa độ `(MemorySegment, long)`. Tọa độ `long` là offset theo byte tính từ đầu segment:
+This VarHandle has variable type `int` and two coordinates `(MemorySegment, long)`. The `long` coordinate is the byte offset from the start of the segment:
 
 ```java
 INT.set(segment, 0L, 42);
 int value = (int) INT.get(segment, 0L);
 ```
 
-VarHandle được tạo từ layout kiểm tra alignment theo layout đó. Đối với `JAVA_INT`, mỗi địa chỉ truy cập phải thỏa alignment 4 byte. Atomic access chỉ được bảo đảm tại địa chỉ đã căn chỉnh.
+A VarHandle created from a layout checks alignment according to that layout. For `JAVA_INT`, every accessed address must satisfy 4-byte alignment. Atomic accesses are only guaranteed at aligned addresses.
 
-### Arena và vòng đời native memory
+### Arena and Native Memory Lifetimes
 
-| Arena | Thread được truy cập segment | Lifetime | Có thể đóng tường minh |
+| Arena | Threads permitted to access segment | Lifetime | Explicitly closeable |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Chỉ owner thread tạo arena | Từ lúc tạo đến khi `close()` | Có, owner thread |
-| `Arena.ofShared()` | Mọi thread | Từ lúc tạo đến khi `close()` | Có, mọi thread |
-| `Arena.ofAuto()` | Mọi thread | Do garbage collector quản lý | Không |
-| `Arena.global()` | Mọi thread | Không giới hạn | Không |
+| `Arena.ofConfined()` | Only the owner thread that created the arena | From creation until `close()` | Yes, by owner thread |
+| `Arena.ofShared()` | Any thread | From creation until `close()` | Yes, by any thread |
+| `Arena.ofAuto()` | Any thread | Managed by garbage collector | No |
+| `Arena.global()` | Any thread | Unbounded | No |
 
-Bài thực hành dùng confined và shared arena để kiểm tra hai trường hợp phổ biến. `ofAuto()` và global arena không phù hợp với các bước cần chủ động kiểm tra thời điểm giải phóng bộ nhớ.
+This exercise uses confined and shared arenas to test two common scenarios. `ofAuto()` and global arenas are unsuitable when you need to explicitly test the moment memory is released.
 
-## 3. So sánh các access mode
+## 3. Comparing Access Modes
 
-VarHandle cung cấp nhiều access mode. Chúng khác nhau ở thứ tự bộ nhớ và tính nguyên tử:
+VarHandle offers multiple access modes differing in memory ordering and atomicity:
 
-| Nhóm | Phương thức | Bảo đảm chính | Dùng khi |
+| Group | Methods | Key guarantee | When to use |
 | --- | --- | --- | --- |
-| Plain | `get()`, `set()` | Không tạo thứ tự quan sát giữa các thread. Với `int`, mỗi lần đọc/ghi plain là bitwise atomic, nhưng không có bảo đảm visibility/happens-before | Truy cập đơn luồng hoặc dữ liệu đã được đồng bộ bằng cơ chế khác |
-| Acquire/Release | `getAcquire()`, `setRelease()` | Release đặt các thao tác trước nó trước lần ghi; acquire đặt các thao tác sau nó sau lần đọc. Cặp tương ứng có thể công bố dữ liệu | Producer ghi dữ liệu rồi công bố trạng thái; consumer đợi trạng thái rồi đọc dữ liệu |
-| Volatile | `getVolatile()`, `setVolatile()` | Có memory semantics như đọc/ghi biến `volatile`; các volatile access có thứ tự toàn phần với nhau | Cần visibility và thứ tự volatile mạnh hơn acquire/release |
-| Atomic update | `compareAndSet()`, `getAndAdd()` | Cập nhật đọc-sửa-ghi là một thao tác nguyên tử; không bị mất cập nhật do các thread xen kẽ | Bộ đếm, cờ trạng thái và cập nhật giá trị dùng chung |
+| Plain | `get()`, `set()` | Establishes no ordering observed across threads. For `int`, a single plain read/write is bitwise atomic, with no visibility/happens-before guarantee | Single-threaded access or data already synchronized by another mechanism |
+| Acquire/Release | `getAcquire()`, `setRelease()` | Release orders prior operations before the write; acquire orders subsequent operations after the read. A matching pair can publish data | Producer writes payload then publishes a flag; consumer waits for flag then reads payload |
+| Volatile | `getVolatile()`, `setVolatile()` | Has memory semantics of reading/writing a `volatile` variable; volatile accesses are totally ordered | When volatile visibility and stronger total ordering than acquire/release are needed |
+| Atomic update | `compareAndSet()`, `getAndAdd()` | Read-modify-write update executes as one atomic operation; no lost updates from interleaved threads | Counters, status flags, and shared value updates |
 
-Plain `get()`/`set()` trên một `int` không làm cho biểu thức `get() + 1` rồi `set()` trở thành nguyên tử. Hai thread có thể cùng đọc một giá trị và ghi đè kết quả của nhau. Dùng `getAndAdd()` hoặc `compareAndSet()` cho thao tác read-modify-write.
+Plain `get()`/`set()` on an `int` does not make `get() + 1` followed by `set()` atomic. Two threads can read the same value and overwrite each other's result. Use `getAndAdd()` or `compareAndSet()` for read-modify-write operations.
 
-`getAcquire()`/`setRelease()` cũng không thay thế atomic update. Chúng thiết lập thứ tự bộ nhớ cho cặp công bố/quan sát; nếu nhiều thread cùng cập nhật một bộ đếm, cần atomic operation hoặc lock.
+`getAcquire()`/`setRelease()` do not replace atomic updates either. They establish memory ordering for a publish/observe pair; if multiple threads update a shared counter concurrently, you need an atomic operation or a lock.
 
-## 4. Tạo project và chạy bài thực hành
+## 4. Creating the Project and Running the Exercise
 
-Tạo file `VarHandleArenaLab.java` với nội dung ở phần tiếp theo. Dùng JDK 27 để biên dịch, nhưng đặt `--release 22` để chứng minh bài chỉ cần API FFM chính thức từ Java 22:
+Create `VarHandleArenaLab.java` with the code in the next section. Compile using JDK 27, targeting `--release 22` to prove the exercise requires only official FFM APIs available since Java 22:
 
 ```shell
 mkdir out
@@ -83,9 +83,9 @@ javac --release 22 -d out VarHandleArenaLab.java
 java -cp out VarHandleArenaLab
 ```
 
-Có thể thay `--release 22` bằng `--release 27` nếu dự án nhắm trực tiếp JDK 27. Không thêm `--enable-preview`: các API được sử dụng trong bài đều đã ổn định.
+You may replace `--release 22` with `--release 27` if the project directly targets JDK 27. Do not add `--enable-preview`: all APIs used in this exercise are stable.
 
-## 5. Chương trình thực hành hoàn chỉnh
+## 5. Complete Practice Program
 
 ```java
 import java.lang.foreign.Arena;
@@ -103,7 +103,7 @@ import java.util.concurrent.TimeUnit;
 
 public class VarHandleArenaLab {
 
-    // JAVA_INT có kích thước 4 byte và alignment 4 byte.
+    // JAVA_INT has a 4-byte size and 4-byte alignment.
     private static final VarHandle INT = ValueLayout.JAVA_INT.varHandle();
 
     public static void main(String[] args) throws Exception {
@@ -126,7 +126,7 @@ public class VarHandleArenaLab {
             check(INT.isAccessModeSupported(VarHandle.AccessMode.GET_AND_ADD),
                     "aligned int handle must support getAndAdd");
 
-            // Hai lane int tại offset 0 và 4.
+            // Two int lanes at offsets 0 and 4.
             INT.set(segment, 0L, 10);
             INT.set(segment, 4L, 20);
 
@@ -134,17 +134,17 @@ public class VarHandleArenaLab {
             check((int) INT.get(segment, 4L) == 20, "second lane mismatch");
             System.out.println("aligned plain access: PASS");
 
-            // JAVA_INT yêu cầu địa chỉ truy cập chia hết cho 4.
+            // JAVA_INT requires access addresses divisible by 4.
             expect(IllegalStateException.class,
                     () -> { INT.get(segment, 1L); },
                     "misaligned offset");
 
-            // Segment dài 8 byte; một int ở offset 8 nằm ngoài bounds.
+            // Segment is 8 bytes long; an int at offset 8 is out of bounds.
             expect(IndexOutOfBoundsException.class,
                     () -> { INT.get(segment, 8L); },
                     "out-of-bounds offset");
 
-            // Layout unaligned chỉ hỗ trợ get/set, không hỗ trợ atomic update.
+            // Unaligned layout supports get/set only, not atomic updates.
             VarHandle unalignedInt = ValueLayout.JAVA_INT_UNALIGNED.varHandle();
             check(!unalignedInt.isAccessModeSupported(
                             VarHandle.AccessMode.GET_AND_ADD),
@@ -156,7 +156,7 @@ public class VarHandleArenaLab {
     }
 
     private static void checkConfinedArena() throws Exception {
-        // Executor được tạo bên ngoài arena để arena vẫn còn sống khi task chạy.
+        // Executor is created outside the arena so the arena stays alive while the task runs.
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment segment = arena.allocate(Integer.BYTES, Integer.BYTES);
@@ -183,7 +183,7 @@ public class VarHandleArenaLab {
     private static void checkClosedSegment() {
         MemorySegment closedSegment = allocateThenClose();
 
-        // Arena đã đóng khi allocateThenClose() trả về.
+        // The arena is already closed when allocateThenClose() returns.
         expect(IllegalStateException.class,
                 () -> { INT.get(closedSegment, 0L); },
                 "closed segment access");
@@ -214,13 +214,13 @@ public class VarHandleArenaLab {
                     Thread.onSpinWait();
                 }
 
-                // Sau acquire đọc thấy ready=1, payload được công bố trước release.
+                // Once acquire sees ready=1, the payload published before release is visible.
                 return (int) INT.get(segment, 0L);
             });
 
             Future<?> writer = executor.submit(() -> {
                 INT.set(segment, 0L, 42);       // plain write payload
-                INT.setRelease(segment, 4L, 1); // công bố payload
+                INT.setRelease(segment, 4L, 1); // publish payload
             });
 
             writer.get(5, TimeUnit.SECONDS);
@@ -228,7 +228,7 @@ public class VarHandleArenaLab {
             check(observed == 42, "acquire reader did not observe payload");
             System.out.println("release/acquire publication: PASS (42)");
 
-            // Volatile access có thứ tự toàn phần với các volatile access khác.
+            // Volatile accesses have a total order relative to other volatile accesses.
             INT.setVolatile(segment, 4L, 2);
             check((int) INT.getVolatile(segment, 4L) == 2,
                     "volatile flag mismatch");
@@ -301,9 +301,9 @@ public class VarHandleArenaLab {
 }
 ```
 
-## 6. Chạy và đối chiếu kết quả
+## 6. Running and Verifying Output
 
-Khi chạy thành công, output có dạng:
+When successful, the output looks like:
 
 ```text
 aligned plain access: PASS
@@ -319,41 +319,41 @@ compareAndSet: PASS
 ALL CHECKS PASSED
 ```
 
-Nếu một assertion thất bại, chương trình kết thúc bằng `AssertionError`. Nếu một exception khác xuất hiện ở vị trí kiểm tra, helper `expect()` sẽ báo sai loại exception thay vì coi đó là kết quả hợp lệ.
+If an assertion fails, the program terminates with `AssertionError`. If a different exception occurs at a checked call, the `expect()` helper reports the wrong exception type rather than accepting it as valid.
 
-### Giải thích từng kết quả
+### Explaining Each Result
 
-| Kiểm tra | Kết quả mong đợi | Điều được xác minh |
+| Check | Expected result | What is verified |
 | --- | --- | --- |
-| Plain access ở offset 0 và 4 | Đọc lại 10 và 20 | Tọa độ VarHandle và byte offset đúng |
-| Offset 1 với `JAVA_INT` | `IllegalStateException` | Địa chỉ truy cập không căn chỉnh theo alignment 4 byte |
-| Offset 8 trong segment 8 byte | `IndexOutOfBoundsException` | Access 4 byte không nằm trọn trong segment |
-| `getAndAdd` qua `JAVA_INT_UNALIGNED` | `UnsupportedOperationException` | Handle unaligned chỉ hỗ trợ plain `get`/`set` |
-| Truy cập confined segment từ executor thread | `WrongThreadException` | Arena giới hạn segment cho owner thread |
-| Truy cập sau `Arena.close()` | `IllegalStateException` | Scope đã hết hiệu lực và native memory đã được giải phóng |
-| Release/acquire | Reader nhận payload `42` | Acquire quan sát flag release và thấy các thao tác trước release |
-| Atomic counter | `40000` | Không mất cập nhật khi nhiều thread dùng `getAndAdd` |
-| Compare-and-set | Giá trị tăng thêm một | Cập nhật chỉ thành công nếu giá trị hiện tại khớp expected value |
+| Plain access at offsets 0 and 4 | Reads back 10 and 20 | VarHandle coordinates and byte offsets are valid |
+| Offset 1 with `JAVA_INT` | `IllegalStateException` | Access address is not aligned to 4-byte alignment |
+| Offset 8 in an 8-byte segment | `IndexOutOfBoundsException` | 4-byte access does not fit within segment bounds |
+| `getAndAdd` via `JAVA_INT_UNALIGNED` | `UnsupportedOperationException` | Unaligned handle supports only plain `get`/`set` |
+| Access confined segment from executor thread | `WrongThreadException` | Arena confines segment access to owner thread |
+| Access after `Arena.close()` | `IllegalStateException` | Scope is no longer alive and native memory was released |
+| Release/acquire | Reader observes payload `42` | Acquire sees release flag and observes operations prior to release |
+| Atomic counter | `40000` | No lost updates when multiple threads call `getAndAdd` |
+| Compare-and-set | Value increments by one | Update succeeds only if current value equals expected value |
 
-## 7. Phân tích alignment và atomic mode
+## 7. Analyzing Alignment and Atomic Modes
 
-Một VarHandle tạo từ memory layout có ba thuộc tính quan trọng:
+A VarHandle derived from a memory layout has three key properties:
 
-- Carrier type `T`: kiểu Java mà handle đọc/ghi, ở đây là `int`.
-- Alignment constraint `A`: `ValueLayout.JAVA_INT.byteAlignment()` bằng 4.
-- Access size `S`: `ValueLayout.JAVA_INT.byteSize()` bằng 4.
+- Carrier type `T`: the Java type read/written by the handle, here `int`.
+- Alignment constraint `A`: `ValueLayout.JAVA_INT.byteAlignment()`, which equals 4.
+- Access size `S`: `ValueLayout.JAVA_INT.byteSize()`, which equals 4.
 
-Handle được xem là aligned khi `A >= S` và địa chỉ vật lý của lần truy cập cũng thỏa alignment. Với `JAVA_INT`, `A = S = 4`; `arena.allocate(8, 4)` bảo đảm base address chia hết cho 4, còn offset hợp lệ phải là bội số 4.
+A handle is considered aligned when `A >= S` and the physical address of the access also satisfies the alignment. For `JAVA_INT`, `A = S = 4`; `arena.allocate(8, 4)` guarantees a base address divisible by 4, while valid offsets must be multiples of 4.
 
-| Layout/địa chỉ | Plain get/set | Acquire/release/volatile | Atomic update |
+| Layout/address | Plain get/set | Acquire/release/volatile | Atomic update |
 | --- | --- | --- | --- |
-| `JAVA_INT`, địa chỉ căn chỉnh 4 byte | Hỗ trợ | Hỗ trợ | Hỗ trợ cho `int` |
-| `JAVA_INT`, offset không căn chỉnh | Access thất bại với `IllegalStateException` | Access thất bại | Access thất bại |
-| `JAVA_INT_UNALIGNED` (alignment 1, size 4) | Hỗ trợ nhưng có thể word tearing | Không hỗ trợ | Không hỗ trợ; ném `UnsupportedOperationException` |
+| `JAVA_INT`, 4-byte aligned address | Supported | Supported | Supported for `int` |
+| `JAVA_INT`, unaligned offset | Access fails with `IllegalStateException` | Access fails | Access fails |
+| `JAVA_INT_UNALIGNED` (alignment 1, size 4) | Supported, but may word-tear | Not supported | Not supported; throws `UnsupportedOperationException` |
 
-Không hạ alignment của layout xuống 1 chỉ để bỏ qua lỗi offset. Unaligned access có thể gây vấn đề hiệu năng/khả chuyển và không cung cấp atomic update. Nếu cấu trúc dữ liệu native yêu cầu `int` căn chỉnh, hãy sửa layout hoặc offset để biểu diễn đúng cấu trúc đó.
+Do not lower a layout's alignment to 1 merely to bypass offset errors. Unaligned accesses can hurt performance/portability and do not provide atomic updates. If a native data structure expects an aligned `int`, fix the layout or offset to represent that structure accurately.
 
-## 8. Plain, acquire/release, volatile và atomic trong tình huống thực tế
+## 8. Plain, Acquire/Release, Volatile, and Atomic in Practice
 
 ### Plain get/set
 
@@ -362,103 +362,103 @@ INT.set(segment, 0L, 5);
 int value = (int) INT.get(segment, 0L);
 ```
 
-Plain mode không thiết lập quan hệ happens-before giữa các thread. Với `int`, một lần `get` hoặc `set` riêng lẻ là bitwise atomic, nhưng điều đó không bảo đảm thread khác nhìn thấy giá trị mới đúng lúc. Một phép tăng gồm `get` rồi `set` vẫn có thể mất cập nhật.
+Plain mode establishes no happens-before relationship across threads. For `int`, an individual `get` or `set` is bitwise atomic, but that does not guarantee another thread sees the new value in time. An increment consisting of `get` followed by `set` can still lose updates.
 
-### Release/acquire để công bố dữ liệu
+### Release/Acquire for Publishing Data
 
-Producer ghi payload trước, sau đó dùng `setRelease()` để công bố flag. Consumer lặp `getAcquire()` cho đến khi thấy flag đã được công bố, rồi đọc payload. Khi acquire đọc giá trị được release ghi, các thao tác trước release được sắp xếp trước những thao tác sau acquire.
+The producer writes the payload first, then uses `setRelease()` to publish the flag. The consumer loops on `getAcquire()` until it observes the published flag, then reads the payload. When acquire reads the value written by release, operations prior to release are ordered before operations following acquire.
 
-Acquire/release phù hợp cho mẫu publish/consume đơn giản. Nếu nhiều producer cùng sửa payload, cần thêm quyền sở hữu, lock hoặc atomic protocol phù hợp. Một cặp release/acquire không tự giải quyết mọi race condition.
+Acquire/release fits simple publish/consume patterns. If multiple producers modify the payload concurrently, you need ownership rules, locks, or an appropriate atomic protocol. A single release/acquire pair does not solve every race condition.
 
 ### Volatile
 
-`setVolatile()` và `getVolatile()` có semantics như thao tác trên biến `volatile`. Các volatile access được sắp thứ tự toàn phần với nhau. Đây là lựa chọn mạnh hơn acquire/release cho một số giao thức, nhưng không biến một chuỗi nhiều thao tác thành transaction nguyên tử.
+`setVolatile()` and `getVolatile()` have semantics like operations on a `volatile` variable. Volatile accesses are totally ordered with respect to one another. This is stronger than acquire/release for certain protocols, though it still does not turn a multi-step sequence into an atomic transaction.
 
-### Atomic update
+### Atomic Updates
 
-`getAndAdd()` thực hiện đọc, cộng và ghi trong một thao tác nguyên tử. `compareAndSet()` chỉ ghi giá trị mới nếu giá trị hiện tại bằng expected value. Các thao tác này giải quyết cập nhật cạnh tranh trên đúng một vị trí; chúng không tự bảo vệ nhiều trường có quan hệ bất biến với nhau.
+`getAndAdd()` performs read, addition, and write as a single atomic operation. `compareAndSet()` writes the new value only if the current value equals the expected value. These operations resolve concurrent updates on a single location; they do not automatically protect invariants spanning multiple fields.
 
-Không trộn plain access với volatile/atomic access trên cùng biến dùng chung nếu không có thiết kế memory-ordering rõ ràng. Tài liệu VarHandle cảnh báo rằng trộn access mode có thể tạo ra kết quả khó suy luận theo Java Memory Model.
+Do not mix plain accesses with volatile/atomic accesses on the same shared location without an explicit memory-ordering design. The VarHandle documentation warns that mixing access modes can produce outcomes difficult to reason about under the Java Memory Model.
 
-## 9. Confined và shared arena: chọn theo quyền sở hữu
+## 9. Confined and Shared Arenas: Choosing by Ownership
 
-### Khi nào dùng confined?
+### When to Use Confined
 
-Chọn `Arena.ofConfined()` khi một thread tạo, sử dụng và đóng segment. Đây là mặc định tốt cho xử lý tuần tự hoặc một thao tác native có vòng đời ngắn:
+Choose `Arena.ofConfined()` when a single thread creates, uses, and closes the segment. This is a good default for sequential processing or short-lived native operations:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment segment = arena.allocate(64, 8);
-    // Chỉ owner thread truy cập segment tại đây.
+    // Only the owner thread accesses the segment here.
 }
 ```
 
-Nếu một thread khác truy cập segment hoặc cố đóng confined arena, API ném `WrongThreadException`. Không chuyển confined segment sang executor hoặc callback chạy trên thread khác.
+If another thread accesses the segment or attempts to close the confined arena, the API throws `WrongThreadException`. Do not pass a confined segment to an executor or callback running on a different thread.
 
-### Khi nào dùng shared?
+### When to Use Shared
 
-Chọn `Arena.ofShared()` khi nhiều thread cần truy cập cùng segment. Shared arena không có owner thread và có thể được đóng bởi bất kỳ thread nào:
+Choose `Arena.ofShared()` when multiple threads must access the same segment. A shared arena has no single owner thread and may be closed by any thread:
 
 ```java
 try (Arena arena = Arena.ofShared()) {
     MemorySegment segment = arena.allocate(64, 8);
-    // Có thể chuyển segment cho các worker thread.
-    // Dùng VarHandle/lock để đồng bộ nội dung nếu các worker truy cập cùng vùng.
+    // Can pass the segment to worker threads.
+    // Use VarHandle/locks to synchronize contents if workers access the same region.
 }
 ```
 
-Shared chỉ bỏ giới hạn thread-confinement. Nó không cấp mutual exclusion, không tạo happens-before cho plain access và không ngăn data race. Khi nhiều worker cùng đọc/ghi một vùng, cần chọn access mode phù hợp hoặc chia segment thành các slice không chồng lấn.
+Shared only removes the thread-confinement restriction. It does not provide mutual exclusion, does not establish happens-before for plain accesses, and does not prevent data races. When multiple workers read/write a region, choose appropriate access modes or partition the segment into non-overlapping slices.
 
-### Đóng arena sau khi worker hoàn tất
+### Closing the Arena After Workers Finish
 
-Arena có lifetime hữu hạn phải được đóng sau khi mọi thao tác dùng segment đã hoàn tất. Trong chương trình mẫu, `ExecutorService` được khai báo sau `Arena` trong try-with-resources, vì vậy executor được đóng trước arena. Các `Future.get()` cũng xác nhận task đã hoàn tất trước khi thoát block.
+A finite-lifetime arena must be closed after all operations using its segments have finished. In the sample program, `ExecutorService` is declared after `Arena` in try-with-resources, so the executor closes before the arena. Calling `Future.get()` also ensures tasks finish before leaving the block.
 
-Không đóng arena trong khi thread khác vẫn đang truy cập segment. Không giữ `MemorySegment` trong cache hoặc object sống lâu hơn arena sở hữu nó. Khi arena đóng, mọi segment thuộc scope đó trở nên không hợp lệ; lần truy cập sau sẽ ném `IllegalStateException`.
+Do not close an arena while another thread is still accessing its segments. Do not retain a `MemorySegment` in caches or objects that outlive its owning arena. Once an arena closes, every segment in that scope becomes invalid; subsequent accesses throw `IllegalStateException`.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Exception | Nguyên nhân trong bài | Cách xử lý |
+| Exception | Cause in this exercise | Resolution |
 | --- | --- | --- |
-| `WrongThreadException` | Thread không phải owner truy cập confined segment hoặc đóng confined arena | Dùng segment trên owner thread hoặc chuyển sang shared arena khi thực sự cần chia sẻ |
-| `IllegalStateException` | Truy cập segment đã đóng; hoặc VarHandle access bị misaligned | Kiểm tra lifetime và `segment.address() + offset` theo alignment của layout |
-| `IndexOutOfBoundsException` | Offset/size của access vượt spatial bounds | Kiểm tra `offset >= 0` và `offset <= segment.byteSize() - layout.byteSize()` |
-| `UnsupportedOperationException` | Access mode không được handle hỗ trợ, ví dụ atomic update trên unaligned handle | Dùng layout aligned và địa chỉ truy cập được căn chỉnh |
-| `IllegalArgumentException` | Layout hoặc tham số allocation không hợp lệ; direct MemorySegment access có alignment không tương thích | Kiểm tra layout, byte alignment và kích thước allocation |
+| `WrongThreadException` | Non-owner thread accesses confined segment or closes confined arena | Use the segment on the owner thread or switch to a shared arena when sharing is truly needed |
+| `IllegalStateException` | Accessing a closed segment; or misaligned VarHandle access | Check lifetime and verify `segment.address() + offset` against layout alignment |
+| `IndexOutOfBoundsException` | Access offset/size exceeds spatial bounds | Verify `offset >= 0` and `offset <= segment.byteSize() - layout.byteSize()` |
+| `UnsupportedOperationException` | Access mode unsupported by handle, e.g., atomic update on unaligned handle | Use an aligned layout and aligned access address |
+| `IllegalArgumentException` | Invalid layout or allocation arguments; direct MemorySegment access with incompatible alignment | Check layout, byte alignment, and allocation size |
 
-Lưu ý rằng `MemorySegment.get(ValueLayout, offset)` và VarHandle memory access là hai cách gọi khác nhau. Direct segment access báo `IllegalArgumentException` khi layout alignment không tương thích; một VarHandle memory access bị misaligned báo `IllegalStateException`. Hãy đọc đúng loại access đang được sử dụng khi chẩn đoán.
+Note that `MemorySegment.get(ValueLayout, offset)` and VarHandle memory access are two distinct call paths. Direct segment access throws `IllegalArgumentException` when layout alignment is incompatible; a misaligned VarHandle memory access throws `IllegalStateException`. Identify which access form is being used when diagnosing errors.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-1. **Thay `int` bằng `long`:** tạo `ValueLayout.JAVA_LONG.varHandle()`, cấp phát 16 byte với alignment 8 và xác minh offset `0`/`8` hợp lệ. Kiểm tra atomic `getAndAdd` được hỗ trợ trên aligned long handle.
-2. **So sánh layout unaligned:** dùng `JAVA_LONG_UNALIGNED` và xác minh `GET_AND_ADD` không được hỗ trợ. Giải thích vì sao `get`/`set` unaligned không đủ để làm bộ đếm thread-safe.
-3. **So sánh acquire/release với volatile:** viết lại ví dụ publication bằng `setVolatile`/`getVolatile`, giữ nguyên payload và flag. Giải thích khác biệt về ordering guarantee.
-4. **Dùng compare-and-set loop:** viết hàm tăng counter bằng `compareAndSet` thay cho `getAndAdd`; đo số lần retry khi có nhiều worker.
-5. **Chia slice:** cấp phát một segment đủ lớn trong shared arena, tạo các slice không chồng lấn cho từng worker và dùng plain access trên từng slice riêng. Giải thích vì sao không có hai worker ghi cùng địa chỉ thì không có write-write race trên các lane đó.
-6. **Kiểm tra close ownership:** thử đóng confined arena từ worker thread và xác nhận `WrongThreadException`; sau đó đóng trên owner thread và xác nhận segment hết hiệu lực.
+1. **Replace `int` with `long`:** create `ValueLayout.JAVA_LONG.varHandle()`, allocate 16 bytes with 8-byte alignment, and verify offsets `0` and `8` work. Verify atomic `getAndAdd` is supported on the aligned long handle.
+2. **Compare unaligned layouts:** use `JAVA_LONG_UNALIGNED` and verify `GET_AND_ADD` is unsupported. Explain why unaligned `get`/`set` is insufficient for a thread-safe counter.
+3. **Compare acquire/release vs. volatile:** rewrite the publication example using `setVolatile`/`getVolatile`, keeping the payload and flag. Explain the difference in ordering guarantees.
+4. **Use a compare-and-set loop:** write a counter increment using `compareAndSet` instead of `getAndAdd`; count retries under multiple workers.
+5. **Partition slices:** allocate a large segment in a shared arena, create non-overlapping slices per worker, and use plain access on each worker's own slice. Explain why having no two workers write to the same address prevents write-write races on those lanes.
+6. **Test close ownership:** try closing a confined arena from a worker thread and confirm `WrongThreadException`; then close it on the owner thread and confirm the segment becomes invalid.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Dùng `ValueLayout.JAVA_INT.varHandle()` với tọa độ `(MemorySegment, long)`.
-- [ ] Cấp phát segment bằng `Arena.allocate(8, 4)` và truy cập tại offset 0/4.
-- [ ] Quan sát lỗi alignment ở offset 1 và lỗi bounds ở offset 8.
-- [ ] Xác minh unaligned handle không hỗ trợ `GET_AND_ADD`.
-- [ ] Dùng plain access trong trường hợp đơn luồng.
-- [ ] Dùng cặp `setRelease()`/`getAcquire()` để công bố payload.
-- [ ] So sánh `setVolatile()`/`getVolatile()`.
-- [ ] Dùng `getAndAdd()` và `compareAndSet()` cho atomic update.
-- [ ] Dùng confined arena và xác nhận cross-thread access ném `WrongThreadException`.
-- [ ] Dùng shared arena cho worker thread và chờ tất cả worker hoàn tất trước khi đóng.
-- [ ] Truy cập segment sau khi arena đóng và xác nhận `IllegalStateException`.
-- [ ] Không có plain data race trên vị trí được nhiều thread truy cập.
+- [ ] Use `ValueLayout.JAVA_INT.varHandle()` with `(MemorySegment, long)` coordinates.
+- [ ] Allocate a segment with `Arena.allocate(8, 4)` and access offsets 0 and 4.
+- [ ] Observe the alignment error at offset 1 and bounds error at offset 8.
+- [ ] Verify the unaligned handle does not support `GET_AND_ADD`.
+- [ ] Use plain access in the single-threaded case.
+- [ ] Use `setRelease()`/`getAcquire()` to publish a payload.
+- [ ] Compare `setVolatile()`/`getVolatile()`.
+- [ ] Use `getAndAdd()` and `compareAndSet()` for atomic updates.
+- [ ] Use a confined arena and confirm cross-thread access throws `WrongThreadException`.
+- [ ] Use a shared arena for worker threads and wait for all workers to complete before closing.
+- [ ] Access the segment after closing the arena and confirm `IllegalStateException`.
+- [ ] Ensure no plain data races occur on locations accessed by multiple threads.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API trở thành tính năng chính thức từ Java 22.
-- [Arena (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html) — allocation, confined/shared arena, thread ownership và close semantics.
-- [MemorySegment (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html) — spatial bounds, temporal bounds, alignment và VarHandle access.
-- [ValueLayout (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/ValueLayout.html) — kích thước, alignment, `JAVA_INT`, `JAVA_INT_UNALIGNED` và `varHandle()`.
-- [MemoryLayout (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemoryLayout.html) — layout path và các access mode được hỗ trợ bởi aligned/unaligned VarHandle.
-- [VarHandle (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — plain, acquire/release, volatile, compare-and-set và atomic update modes; API có từ Java 9.
-- [WrongThreadException (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/WrongThreadException.html) — exception báo thao tác được gọi từ thread không được phép.
-- [Memory Segments and Arenas (Java SE 27 Guide)](https://docs.oracle.com/en/java/javase/27/core/memory-segments-and-arenas.html) — hướng dẫn vòng đời segment, confined/shared arena và truy cập native memory.
-- [Memory Layouts and Structured Access (Java SE 27 Guide)](https://docs.oracle.com/en/java/javase/27/core/memory-layouts-and-structured-access.html) — cách dùng layout và VarHandle cho dữ liệu có cấu trúc.
+- [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API became an official feature in Java 22.
+- [Arena (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html) — allocation, confined/shared arenas, thread ownership, and close semantics.
+- [MemorySegment (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html) — spatial bounds, temporal bounds, alignment, and VarHandle access.
+- [ValueLayout (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/ValueLayout.html) — sizes, alignment, `JAVA_INT`, `JAVA_INT_UNALIGNED`, and `varHandle()`.
+- [MemoryLayout (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemoryLayout.html) — layout paths and access modes supported by aligned/unaligned VarHandles.
+- [VarHandle (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — plain, acquire/release, volatile, compare-and-set, and atomic update modes; API available since Java 9.
+- [WrongThreadException (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/WrongThreadException.html) — exception signaling an operation was called from a disallowed thread.
+- [Memory Segments and Arenas (Java SE 27 Guide)](https://docs.oracle.com/en/java/javase/27/core/memory-segments-and-arenas.html) — guide to segment lifetimes, confined/shared arenas, and native memory access.
+- [Memory Layouts and Structured Access (Java SE 27 Guide)](https://docs.oracle.com/en/java/javase/27/core/memory-layouts-and-structured-access.html) — using layouts and VarHandles for structured data.

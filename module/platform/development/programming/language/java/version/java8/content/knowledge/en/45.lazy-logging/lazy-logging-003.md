@@ -1,70 +1,70 @@
-# Tránh tính thông điệp đắt tiền khi log bị tắt trong Java
+# Avoiding Expensive Message Computation When Logging Is Disabled in Java
 
-## 1. Bài toán: log không xuất ra nhưng ứng dụng vẫn tốn CPU
+## 1. Problem: Logs Are Not Emitted, Yet the Application Still Burns CPU
 
-Logging theo nhu cầu (*lazy logging*) là cách chỉ tạo thông điệp hoặc tính dữ liệu phục vụ log **khi mức log tương ứng thực sự được bật**. Vấn đề thường xuất hiện ở những lời gọi debug/trace có tham số cần tính toán: serialize object lớn, dựng JSON, tạo stack trace, duyệt collection, đọc trạng thái phức tạp, tính checksum hoặc gọi một hàm tốn CPU.
+Lazy logging is a way to construct messages or compute log data **only when the corresponding log level is actually enabled**. The issue typically arises in debug/trace calls with arguments requiring computation: serializing large objects, building JSON, creating stack traces, iterating collections, reading complex state, computing checksums, or calling a CPU-heavy function.
 
-Ví dụ:
+Example:
 
 ```java
 logger.debug("Request snapshot: " + renderLargeRequest(request));
 ```
 
-Dù DEBUG đang tắt, Java vẫn phải đánh giá biểu thức đối số **trước khi gọi** `debug`. Vì vậy `renderLargeRequest(request)` vẫn chạy và chuỗi vẫn được tạo. Logging framework chỉ quyết định bỏ bản ghi sau khi đã nhận lời gọi.
+Even when DEBUG is disabled, Java still evaluates the argument expression **before calling** `debug`. Thus `renderLargeRequest(request)` still runs and the string is still created. The logging framework only decides to discard the record after receiving the call.
 
-Chi phí này có thể đáng kể trong một hot path:
+This cost can be significant on a hot path:
 
-- Tạo nhiều object tạm và tăng áp lực garbage collection.
-- Duyệt collection hoặc chuyển object sang JSON dù không ai đọc kết quả.
-- Tạo chuỗi dài, gọi `String.format` hoặc nối chuỗi qua nhiều tầng.
-- Tính thông tin chẩn đoán như trạng thái cache, query plan, payload summary.
-- Tạo exception chỉ để ghi stack trace, dù log level đang tắt.
-- Gọi code phụ có I/O hoặc side effect chỉ vì muốn đưa kết quả vào log.
+- Creating many temporary objects and increasing garbage collection pressure.
+- Iterating collections or converting objects to JSON even when no one reads the output.
+- Building long strings, calling `String.format`, or concatenating strings across multiple layers.
+- Computing diagnostic information such as cache state, query plans, or payload summaries.
+- Creating an exception solely to capture a stack trace, even when the log level is disabled.
+- Calling helper code with I/O or side effects just to include the result in a log.
 
-**Mục tiêu:** giữ log hữu ích khi được bật, đồng thời không làm công việc đắt tiền khi log bị vô hiệu hóa.
+**Goal:** keep logs useful when enabled while doing no expensive work when logging is disabled.
 
-## 2. Java đánh giá tham số trước khi gọi method
+## 2. Java Evaluates Arguments Before Calling a Method
 
-Đây là quy tắc ngôn ngữ Java, không phải riêng của logging:
+This is a Java language rule, not specific to logging:
 
 ```java
 logger.debug("value = {}", calculateExpensiveValue());
 ```
 
-Thứ tự khái niệm:
+Conceptual order:
 
-1. Java đánh giá receiver `logger`.
-2. Java đánh giá các đối số từ trái sang phải, bao gồm lời gọi `calculateExpensiveValue()`.
-3. Sau khi có đủ đối số, Java mới gọi `debug(...)`.
-4. Logging API/framework kiểm tra level, filter và quyết định có tạo/ghi bản ghi hay không.
+1. Java evaluates the receiver `logger`.
+2. Java evaluates the arguments from left to right, including the call `calculateExpensiveValue()`.
+3. Only after obtaining all arguments does Java call `debug(...)`.
+4. The logging API/framework checks the level and filters, and decides whether to create/write the record.
 
-Vì thế, parameterized logging **không tự làm lazy việc tính đối số**. Nó thường trì hoãn việc format message, nhưng giá trị truyền vào vẫn đã được tính.
+Therefore, parameterized logging **does not automatically make argument evaluation lazy**. It typically defers message formatting, yet the passed values have already been computed.
 
-Đây là điểm phân biệt quan trọng nhất của chủ đề:
+This is the most important distinction in this topic:
 
-| Công việc | Parameterized logging khi level tắt |
+| Work | Parameterized logging when level is disabled |
 | --- | --- |
-| Tạo chuỗi format cuối cùng | Thường được trì hoãn |
-| Gọi hàm tạo đối số | **Vẫn chạy ngay** |
-| Tạo object truyền làm đối số | **Vẫn chạy ngay** |
-| Nối chuỗi trước lời gọi | **Vẫn chạy ngay** |
-| Supplier đúng API lazy | Có thể được bỏ qua |
-| Code nằm trong `if (isDebugEnabled())` | Không chạy khi điều kiện false |
+| Building the final formatted string | Usually deferred |
+| Calling argument-producing functions | **Still runs immediately** |
+| Creating objects passed as arguments | **Still runs immediately** |
+| String concatenation before the call | **Still runs immediately** |
+| Supplier with proper lazy API | Can be skipped |
+| Code inside `if (isDebugEnabled())` | Does not run when condition is false |
 
-Không nên chỉ nhìn cú pháp `{}` rồi kết luận mọi thứ đã lazy. Hãy hỏi rõ **đối số được tính lúc nào** và **message được format lúc nào**.
+Do not just look at `{}` syntax and conclude everything is lazy. Ask explicitly **when arguments are computed** and **when the message is formatted**.
 
-## 3. Nối chuỗi và format trước lời gọi: cách dễ gây lãng phí
+## 3. Concatenation and Formatting Before the Call: Easy Ways to Waste Work
 
-### 3.1. Nối chuỗi luôn tạo kết quả trước khi gọi logger
+### 3.1. String Concatenation Always Builds the Result Before Calling Logger
 
 ```java
 logger.debug("User=" + user.getId()
     + ", profile=" + expensiveProfileSummary(user));
 ```
 
-Chuỗi cuối cùng được tạo trước khi `debug` được gọi. Nếu DEBUG tắt, logger bỏ message nhưng CPU và allocation đã xảy ra.
+The final string is built before `debug` is invoked. If DEBUG is disabled, the logger drops the message, yet CPU and allocation have already occurred.
 
-Tương tự:
+Similarly:
 
 ```java
 logger.debug(String.format(
@@ -73,54 +73,54 @@ logger.debug(String.format(
     expensiveProfileSummary(user)));
 ```
 
-`String.format` phải chạy trước lời gọi logger. Việc logger bỏ bản ghi sau đó không hoàn lại chi phí format.
+`String.format` must execute before the logger call. Having the logger discard the record afterward does not refund the formatting cost.
 
-### 3.2. Không tạo exception chỉ để lấy stack trace cho log tắt
+### 3.2. Do Not Create Exceptions Just for Stack Traces on Disabled Logs
 
 ```java
 logger.trace("Current call site: " + new Exception("trace"));
 ```
 
-Biểu thức `new Exception(...)` được thực thi trước lời gọi logger; việc tạo exception có thể thu thập stack trace và tốn chi phí. Nếu cần stack trace chẩn đoán ở TRACE, chỉ tạo khi TRACE thực sự bật hoặc dùng API phù hợp nhận exception đã tồn tại.
+The `new Exception(...)` expression executes before the logger call; creating an exception can capture a stack trace and incur cost. If a diagnostic stack trace is needed at TRACE, create it only when TRACE is actually enabled or use an appropriate API accepting an existing exception.
 
-### 3.3. Một helper đắt tiền vẫn chạy nếu gọi ở đối số
+### 3.3. An Expensive Helper Still Runs If Called in an Argument
 
 ```java
 logger.debug("Cache state: {}", cache.dumpAllEntries());
 ```
 
-Dù framework có trì hoãn format `{}`, `dumpAllEntries()` vẫn được gọi. Nếu helper duyệt toàn cache hoặc dựng bản sao dữ liệu, đó chính là chi phí cần tránh.
+Even if the framework defers `{}` formatting, `dumpAllEntries()` is still called. If the helper traverses the entire cache or builds a data copy, that is precisely the cost to avoid.
 
-**Quy tắc:** không đặt lời gọi đắt tiền, side effect hoặc tạo object lớn trực tiếp trong đối số logging nếu API không có overload Supplier được tài liệu hóa.
+**Rule:** do not place expensive calls, side effects, or large object allocations directly in logging arguments unless the API has a documented Supplier overload.
 
-## 4. Parameterized logging: tốt cho format, chưa đủ cho tính toán
+## 4. Parameterized Logging: Good for Formatting, Insufficient for Computation
 
-Các thư viện phổ biến hỗ trợ message template:
+Popular libraries support message templates:
 
 ```java
 logger.debug("Order {} changed to {}", orderId, newStatus);
 ```
 
-Cách này thường tốt hơn nối chuỗi vì framework có thể bỏ qua bước format khi level bị tắt, tránh tạo chuỗi cuối cùng. Nó cũng giúp logging API phân tách template với dữ liệu và xử lý placeholder nhất quán.
+This is usually better than concatenation because the framework can skip formatting when the level is disabled, avoiding creating the final string. It also helps the logging API separate templates from data and handle placeholders consistently.
 
-Nhưng nếu viết:
+However, if you write:
 
 ```java
 logger.debug("Order {} snapshot {}", orderId,
     buildExpensiveSnapshot(order));
 ```
 
-thì `buildExpensiveSnapshot(order)` vẫn chạy trước lời gọi. Parameterized logging giúp **lazy formatting**, không nhất thiết giúp **lazy argument computation**.
+then `buildExpensiveSnapshot(order)` still runs before the call. Parameterized logging provides **lazy formatting**, not necessarily **lazy argument computation**.
 
-### 4.1. Khi đối số rẻ, parameterized logging là lựa chọn tốt
+### 4.1. When Arguments Are Cheap, Parameterized Logging Is a Good Choice
 
 ```java
 logger.debug("Loaded {} records for tenant {}", count, tenantId);
 ```
 
-Nếu `count` và `tenantId` đã có sẵn, primitive/String/reference này thường rẻ để truyền. Không cần bọc mọi log bằng `isDebugEnabled()`; guard thừa làm code dài hơn và tăng nhánh kiểm tra mà không mang lợi ích rõ ràng.
+If `count` and `tenantId` are already available, these primitives/Strings/references are usually cheap to pass. There is no need to wrap every log in `isDebugEnabled()`; redundant guards make code longer and add branch checks with no clear benefit.
 
-### 4.2. Khi đối số đắt, cần guard hoặc Supplier
+### 4.2. When Arguments Are Expensive, a Guard or Supplier Is Needed
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -129,19 +129,19 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Guard bảo đảm helper chỉ được gọi khi logger báo DEBUG đang bật tại thời điểm kiểm tra. Nếu helper đắt tiền, đây là mẫu đơn giản và dễ hiểu, đặc biệt với API logging không có Supplier overload.
+The guard ensures the helper is only called when the logger reports DEBUG is enabled at check time. If the helper is expensive, this is a simple and clear pattern, especially with logging APIs that lack a Supplier overload.
 
-**Lưu ý:** trạng thái logger có thể thay đổi giữa lúc kiểm tra và lúc ghi. Guard không phải một khóa cấu hình; nó là quyết định tại thời điểm kiểm tra. Trong thực tế điều này thường chấp nhận được. Nếu log level vừa bị tắt sau khi guard trả true, phép tính có thể vẫn xảy ra.
+**Note:** logger state can change between the check and the write. A guard is not a configuration lock; it is a decision at check time. In practice this is usually acceptable. If the log level is disabled right after the guard returns true, the computation may still happen.
 
-## 5. Guard bằng isDebugEnabled / isTraceEnabled
+## 5. Guards with isDebugEnabled / isTraceEnabled
 
-Nhiều logging facade có phương thức kiểm tra level:
+Many logging facades provide level-checking methods:
 
-- SLF4J: `isTraceEnabled()`, `isDebugEnabled()`, `isInfoEnabled()` và các level tương ứng.
-- Log4j 2: các method `isTraceEnabled()`, `isDebugEnabled()`...
-- Java Util Logging (JUL): `logger.isLoggable(Level.FINE)` hoặc `Level.FINER`/`FINEST`.
+- SLF4J: `isTraceEnabled()`, `isDebugEnabled()`, `isInfoEnabled()`, and corresponding levels.
+- Log4j 2: methods `isTraceEnabled()`, `isDebugEnabled()`, etc.
+- Java Util Logging (JUL): `logger.isLoggable(Level.FINE)` or `Level.FINER`/`FINEST`.
 
-Mẫu:
+Pattern:
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -150,11 +150,11 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Nếu DEBUG tắt, cả `buildDiagnosticSnapshot` lẫn việc tạo chuỗi đều không chạy.
+If DEBUG is disabled, neither `buildDiagnosticSnapshot` nor string construction runs.
 
-### 5.1. Chỉ guard phần thực sự đắt
+### 5.1. Guard Only the Truly Expensive Part
 
-Không cần bọc toàn bộ logging:
+Do not wrap all logging:
 
 ```java
 logger.debug("Request id={}, status={}", requestId, status);
@@ -164,11 +164,11 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Hai đối số đầu đã có sẵn và rẻ; chỉ phần serialize toàn bộ request cần guard. Cách này giữ code dễ đọc, tránh kiểm tra level lặp lại không cần thiết.
+The first two arguments are already available and cheap; only serializing the full request needs a guard. This keeps the code readable and avoids unnecessary repeated level checks.
 
-### 5.2. Guard không thay thế parameterized logging
+### 5.2. Guards Do Not Replace Parameterized Logging
 
-Trong guard, vẫn nên dùng placeholder:
+Inside a guard, still use placeholders:
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -176,23 +176,23 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Không cần nối chuỗi sau khi đã guard. Parameterized logging vẫn đem lại format nhất quán, xử lý Throwable theo quy tắc của framework và tránh format sớm nếu logger/handler bỏ record vì filter khác.
+There is no need to concatenate strings after guarding. Parameterized logging still brings consistent formatting, Throwable handling per framework rules, and avoids eager formatting if a logger/handler drops the record due to another filter.
 
-### 5.3. JUL dùng isLoggable(Level)
+### 5.3. JUL Uses isLoggable(Level)
 
-JUL không đặt tên DEBUG/TRACE giống SLF4J. Các level thường dùng:
+JUL does not name DEBUG/TRACE the same way SLF4J does. Commonly used levels:
 
-| JUL level | Mức độ khái quát |
+| JUL level | General meaning |
 | --- | --- |
-| `SEVERE` | Lỗi nghiêm trọng |
-| `WARNING` | Cảnh báo |
-| `INFO` | Thông tin |
-| `CONFIG` | Cấu hình |
+| `SEVERE` | Severe error |
+| `WARNING` | Warning |
+| `INFO` | Informational |
+| `CONFIG` | Configuration |
 | `FINE` | Debug |
-| `FINER` | Chi tiết hơn |
-| `FINEST` | Trace/chi tiết sâu |
+| `FINER` | More detailed |
+| `FINEST` | Trace / deep detail |
 
-Ví dụ:
+Example:
 
 ```java
 if (logger.isLoggable(Level.FINE)) {
@@ -200,84 +200,84 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ```
 
-Các mức JUL có thứ tự độ nghiêm trọng; level logger/handler quyết định bản ghi có được xử lý hay không. Không giả định `FINE` luôn tương ứng tuyệt đối với DEBUG của mọi framework; mapping cần được cấu hình trong ứng dụng.
+JUL levels have severity ordering; logger/handler levels decide whether a record is processed. Do not assume `FINE` always maps identically to DEBUG across all frameworks; mapping must be configured in the application.
 
-## 6. Supplier API của Java Util Logging từ Java 8
+## 6. Java Util Logging Supplier API Since Java 8
 
-Java 8 bổ sung overload nhận `Supplier<String>` trong `java.util.logging.Logger`, ví dụ:
+Java 8 added overloads accepting `Supplier<String>` in `java.util.logging.Logger`, for example:
 
 - `logger.log(Level level, Supplier<String> msgSupplier)`
 - `logger.fine(Supplier<String> msgSupplier)`
 - `logger.finer(Supplier<String> msgSupplier)`
 - `logger.finest(Supplier<String> msgSupplier)`
 
-Supplier chỉ được gọi khi logger xác định level tương ứng có thể ghi. Nhờ đó, biểu thức tạo message có thể được trì hoãn mà không cần tự viết guard.
+The Supplier is only invoked when the logger determines the corresponding level is loggable. Thus, the message-building expression can be deferred without manually writing a guard.
 
 ```java
 logger.log(Level.FINE, () ->
     "Request snapshot: " + buildExpensiveSnapshot(request));
 ```
 
-Khi FINE bị tắt, logger không cần gọi Supplier nên `buildExpensiveSnapshot` không chạy. Khi FINE bật và record được logger chấp nhận, Supplier được dùng để lấy nội dung message.
+When FINE is disabled, the logger does not need to call the Supplier so `buildExpensiveSnapshot` does not run. When FINE is enabled and the record is accepted by the logger, the Supplier is used to obtain the message content.
 
-### 6.1. Ví dụ Supplier so với String tạo sẵn
+### 6.1. Supplier vs. Pre-Built String Example
 
 ```java
-// Eager: hàm chạy ngay trước khi gọi log.
+// Eager: function runs immediately before calling log.
 logger.fine("snapshot=" + buildSnapshot(state));
 
-// Lazy theo Supplier API của JUL.
+// Lazy via JUL's Supplier API.
 logger.fine(() -> "snapshot=" + buildSnapshot(state));
 ```
 
-Khác biệt nằm ở overload được gọi: dòng thứ hai truyền một lambda tương thích `Supplier<String>`, thay vì truyền một String đã được tạo.
+The difference lies in the overload invoked: the second line passes a lambda compatible with `Supplier<String>`, rather than passing an already created String.
 
-### 6.2. Supplier chỉ trì hoãn phần nằm bên trong nó
+### 6.2. Supplier Only Defers What Is Inside It
 
 ```java
-String header = buildExpensiveHeader(request); // vẫn chạy ngay
+String header = buildExpensiveHeader(request); // still runs immediately
 
 logger.log(Level.FINE, () ->
     header + buildExpensiveBody(request));
 ```
 
-Nếu FINE tắt, `buildExpensiveHeader` vẫn đã chạy. Đưa **toàn bộ công việc đắt tiền** vào Supplier nếu muốn trì hoãn tất cả:
+If FINE is disabled, `buildExpensiveHeader` still ran. Put **all expensive work** inside the Supplier if you want to defer all of it:
 
 ```java
 logger.log(Level.FINE, () ->
     buildExpensiveHeader(request) + buildExpensiveBody(request));
 ```
 
-### 6.3. Supplier không biến log thành tác vụ bất đồng bộ
+### 6.3. Supplier Does Not Make Logging Asynchronous
 
-`Logger.log(Level, Supplier<String>)` là cách trì hoãn việc tạo message đến lúc logger cần nó; bản thân nó không có nghĩa message được tính trên thread nền. Supplier thường được gọi đồng bộ trong quá trình ghi log. Không đưa I/O mạng, truy vấn DB hoặc công việc nghiệp vụ dài vào Supplier.
+`Logger.log(Level, Supplier<String>)` defers message creation until the logger needs it; by itself it does not mean the message is computed on a background thread. The Supplier is usually invoked synchronously during logging. Do not put network I/O, DB queries, or long business work inside a Supplier.
 
-### 6.4. JUL kiểm tra logger level/filter trước Supplier, handler có thể có filter riêng
+### 6.4. JUL Checks Logger Level/Filter Before Supplier; Handler Can Have Its Own Filter
 
-JUL quyết định `isLoggable(level)` ở logger trước khi gọi Supplier. Sau đó record mới được chuyển tới handler. Nếu logger cho phép FINE nhưng mọi handler đều đặt mức INFO, Supplier vẫn có thể đã chạy rồi handler mới loại record. Muốn tiết kiệm đúng như mong đợi, cần cấu hình logger level/filter nhất quán với handler và hiểu đường truyền record.
+JUL decides `isLoggable(level)` on the logger before calling the Supplier. Afterward the record is passed to handlers. If the logger allows FINE but every handler is set to INFO, the Supplier can still run before handlers drop the record. To achieve expected savings, configure logger levels/filters consistently with handlers and understand the record pipeline.
 
-Đây là chi tiết vận hành quan trọng: “không có dòng nào trong file log” không nhất thiết đồng nghĩa “logger đã bỏ qua Supplier”.
+This is an important operational detail: “no line in the log file” does not necessarily mean “the logger skipped the Supplier”.
 
-## 7. SLF4J: parameterized logging và Supplier trong fluent API
+## 7. SLF4J: Parameterized Logging and Supplier in Fluent API
 
-### 7.1. Parameterized logging truyền thống
+### 7.1. Traditional Parameterized Logging
 
-Với SLF4J:
+With SLF4J:
 
 ```java
 logger.debug("User {} changed status to {}", userId, status);
 ```
 
-Đây là cách tốt để tránh tạo chuỗi format khi DEBUG tắt. Tuy nhiên:
+This is a good way to avoid creating formatted strings when DEBUG is disabled. However:
 
 ```java
 logger.debug("Snapshot for user {}: {}", userId,
     buildExpensiveSnapshot(userId));
 ```
 
-`buildExpensiveSnapshot` vẫn được gọi ngay. Đây là quy tắc đánh giá tham số của Java, không phụ thuộc phiên bản SLF4J.
+`buildExpensiveSnapshot` is still called immediately. This is Java's argument evaluation rule, independent of SLF4J version.
 
-Với SLF4J 1.x, cách portable để tránh phép tính đắt tiền là guard:
+With SLF4J 1.x, the portable way to avoid expensive computation is a guard:
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -286,11 +286,11 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Không cần nâng cấp thư viện chỉ để dùng guard; đây là mẫu rõ ràng và được hỗ trợ lâu dài.
+No library upgrade is needed just to use a guard; this is a clear, long-supported pattern.
 
-### 7.2. SLF4J 2.x fluent API nhận Supplier
+### 7.2. SLF4J 2.x Fluent API Accepting Supplier
 
-SLF4J 2.x bổ sung fluent logging API, có thể truyền Supplier cho message/argument:
+SLF4J 2.x adds a fluent logging API that can pass a Supplier for messages/arguments:
 
 ```java
 logger.atDebug()
@@ -298,9 +298,9 @@ logger.atDebug()
     .log("Snapshot for user {}: {}");
 ```
 
-Với level DEBUG tắt, builder không hoạt động theo cách ghi log thông thường và Supplier argument không cần được đánh giá. Khi bật, backend lấy giá trị Supplier để hoàn thiện event.
+When DEBUG is disabled, the builder behaves as a no-op for normal logging and the Supplier argument does not need to be evaluated. When enabled, the backend obtains the Supplier's value to complete the event.
 
-Có thể trì hoãn cả message:
+You can also defer the entire message:
 
 ```java
 logger.atDebug()
@@ -308,17 +308,17 @@ logger.atDebug()
     .log();
 ```
 
-Đây là API của **SLF4J 2.x**; không copy vào project đang dùng SLF4J 1.7.x. Kiểm tra phiên bản `slf4j-api` và backend tương thích. Nếu project cần chạy với nhiều facade/backend hoặc phiên bản chưa thống nhất, guard `isDebugEnabled()` vẫn là lựa chọn dễ chuyển đổi.
+This is an **SLF4J 2.x** API; do not copy it into a project using SLF4J 1.7.x. Verify compatible `slf4j-api` and backend versions. If a project must run across multiple facades/backends or inconsistent versions, an `isDebugEnabled()` guard remains an easily portable choice.
 
-### 7.3. Supplier không tự biến mọi argument thành lazy
+### 7.3. Supplier Does Not Automatically Make Every Argument Lazy
 
 ```java
 logger.atDebug()
-    .addArgument(expensiveValue()) // Eager: tính trước khi addArgument
+    .addArgument(expensiveValue()) // Eager: evaluated before addArgument
     .log("Value {}");
 ```
 
-Dòng này vẫn tính `expensiveValue()` ngay. Cần truyền **lambda/Supplier**:
+This line still evaluates `expensiveValue()` immediately. You must pass a **lambda/Supplier**:
 
 ```java
 logger.atDebug()
@@ -326,62 +326,62 @@ logger.atDebug()
     .log("Value {}");
 ```
 
-Không nhầm overload nhận Object với overload nhận Supplier. Đây là cùng một khác biệt giữa giá trị đã tính và hàm sẽ tính giá trị khi được yêu cầu.
+Do not confuse the overload accepting `Object` with the overload accepting `Supplier`. It is the same distinction between an already-computed value and a function that computes the value when requested.
 
-## 8. Log4j 2: Supplier cho message đắt tiền
+## 8. Log4j 2: Supplier for Expensive Messages
 
-Log4j 2 cung cấp các overload nhận Supplier/MessageSupplier ở logging API hiện hành. Ví dụ ý tưởng:
+Log4j 2 provides overloads accepting `Supplier`/`MessageSupplier` in current logging APIs. Conceptual example:
 
 ```java
 logger.debug(() -> "Request snapshot: "
     + buildExpensiveSnapshot(request));
 ```
 
-Supplier message cho phép framework kiểm tra level trước khi lấy message. Với những overload parameterized, việc truyền giá trị tính sẵn vẫn là eager:
+Supplier messages allow the framework to check the level before retrieving the message. With parameterized overloads, passing pre-computed values is still eager:
 
 ```java
 logger.debug("Snapshot {}", buildExpensiveSnapshot(request));
 ```
 
-Hãy kiểm tra chữ ký chính xác trong phiên bản `log4j-api` của project, nhất là khi dùng `MessageSupplier`, `Supplier<?>` hoặc overload varargs. Không dựa vào một ví dụ dành cho phiên bản khác mà bỏ qua compile test.
+Verify the exact signatures in the project's `log4j-api` version, especially when using `MessageSupplier`, `Supplier<?>`, or varargs overloads. Do not rely on an example for another version without running compilation tests.
 
-### 8.1. Supplier nên chỉ tạo nội dung chẩn đoán
+### 8.1. Supplier Should Only Build Diagnostic Content
 
 ```java
 logger.debug(() -> renderState(state));
 ```
 
-Supplier nên làm công việc đọc/format an toàn. Tránh:
+A Supplier should do safe reading/formatting work. Avoid:
 
 ```java
 logger.debug(() -> {
-    database.updateSomething(); // Sai: side effect trong log
+    database.updateSomething(); // Wrong: side effect in log
     return "updated";
 });
 ```
 
-Nếu DEBUG bị tắt, side effect có thể không chạy; khi DEBUG bật, nó lại chạy. Như vậy **bật/tắt log làm thay đổi hành vi nghiệp vụ**. Supplier phải không có side effect và không được chứa quyết định nghiệp vụ.
+If DEBUG is disabled, the side effect may not run; when DEBUG is enabled, it runs. Thus **toggling logging changes business behavior**. Suppliers must be side-effect-free and must not contain business decisions.
 
-## 9. Chọn cách nào? Bảng quyết định
+## 9. Which Approach to Choose? Decision Table
 
-| Tình huống | Cách phù hợp | Vì sao |
+| Situation | Appropriate approach | Why |
 | --- | --- | --- |
-| Đối số đã có sẵn, rẻ | Parameterized logging | Trì hoãn format, code gọn |
-| Đối số cần gọi helper tốn CPU | `isDebugEnabled()` guard | Chỉ gọi helper khi level bật |
-| JUL Java 8+ và tạo message đắt | `Logger.log(Level, Supplier<String>)` | Supplier được trì hoãn |
-| SLF4J 2.x | Fluent API `addArgument(Supplier)` / `setMessage(Supplier)` | Supplier rõ ràng |
-| Log4j 2 có Supplier overload | Supplier message phù hợp API version | Trì hoãn tạo message |
-| Project có nhiều backend/version | Guard + parameterized logging | Dễ tương thích |
-| Chỉ nối chuỗi ngắn, rẻ | Có thể dùng parameterized logging | Tránh tạo format sớm |
-| Tạo JSON/stack trace/object graph lớn | Guard hoặc Supplier | Tránh CPU/allocation |
-| Có side effect trong helper | Không gọi helper từ log | Logging không được điều khiển nghiệp vụ |
-| Log có dữ liệu nhạy cảm | Redact trước khi log | Lazy không thay thế bảo mật |
+| Arguments already available, cheap | Parameterized logging | Defers formatting, concise code |
+| Argument needs a CPU-heavy helper | `isDebugEnabled()` guard | Calls helper only when level is enabled |
+| JUL Java 8+ and expensive message creation | `Logger.log(Level, Supplier<String>)` | Supplier is deferred |
+| SLF4J 2.x | Fluent API `addArgument(Supplier)` / `setMessage(Supplier)` | Explicit Supplier |
+| Log4j 2 with Supplier overload | Supplier message matching API version | Defers message creation |
+| Project with multiple backends/versions | Guard + parameterized logging | Easy compatibility |
+| Short, cheap string concatenation only | Can use parameterized logging | Avoids eager formatting |
+| Building JSON/stack trace/large object graph | Guard or Supplier | Avoids CPU/allocation |
+| Helper has side effects | Do not call helper from logging | Logging must not drive business logic |
+| Log contains sensitive data | Redact before logging | Lazy does not replace security |
 
-Không có lý do để bọc mọi log bằng guard. Tập trung vào phần tính toán thực sự đắt và đường code được gọi rất thường xuyên.
+There is no reason to wrap every log statement in a guard. Focus on genuinely expensive computations and very frequently executed code paths.
 
-## 10. Guard và Supplier: trade-off
+## 10. Guard vs. Supplier: Trade-Offs
 
-### 10.1. Guard phù hợp khi helper phức tạp hoặc có nhiều đối số đắt
+### 10.1. Guard Fits Complex Helpers or Multiple Expensive Arguments
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -391,21 +391,21 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Guard gom tất cả công việc cần thiết vào một block, dễ đọc và không cần Supplier API. Đây là lựa chọn tốt khi có nhiều bước hoặc nhiều giá trị dùng chung cho cùng một log statement.
+A guard groups all needed work into one block, is easy to read, and does not require a Supplier API. It is a good choice when multiple steps or multiple values are shared by a single log statement.
 
-### 10.2. Supplier phù hợp cho một biểu thức message độc lập
+### 10.2. Supplier Fits an Independent Message Expression
 
 ```java
 logger.log(Level.FINE, () -> describeState(state));
 ```
 
-Cú pháp ngắn, thể hiện trực tiếp “tạo message khi cần”. Với JUL, đây là API chuẩn Java 8; không phải tự viết `if`.
+Concise syntax, directly expressing “build message when needed”. With JUL, this is standard Java 8 API; no need to write `if` manually.
 
-### 10.3. Guard và Supplier đều có chi phí nhỏ
+### 10.3. Both Guard and Supplier Have Small Costs
 
-Một lần kiểm tra level hoặc tạo lambda có chi phí. JVM thường tối ưu lambda không capture; lambda capture có thể tạo object tùy runtime/JIT và ngữ cảnh. Đừng giả định Supplier luôn miễn phí tuyệt đối. Nhưng trong đa số trường hợp, chi phí này nhỏ hơn nhiều so với serialize object lớn hoặc tạo stack trace. Nếu hot path cực nhạy, benchmark bằng JMH trên workload thật.
+A level check or creating a lambda has a cost. The JVM often optimizes non-capturing lambdas; capturing lambdas may allocate objects depending on runtime/JIT and context. Never assume Supplier is strictly free. Still, in most cases this cost is far smaller than serializing a large object or creating a stack trace. For ultra-sensitive hot paths, benchmark with JMH on realistic workloads.
 
-### 10.4. Đừng gọi isDebugEnabled nhiều lần không cần thiết
+### 10.4. Do Not Call isDebugEnabled Repeatedly Without Reason
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -415,27 +415,27 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Một guard có thể bao nhiều biểu thức thuộc cùng một level. Không cần kiểm tra lại ba lần nếu không có lý do. Nhưng cũng không nên kéo một block quá rộng, làm code nghiệp vụ bị lẫn với logging.
+One guard can enclose multiple expressions at the same level. No need to check three times without reason. However, avoid making a guard block too wide, mixing business code with logging.
 
-## 11. Những công việc “đắt tiền” thường ẩn trong log
+## 11. Expensive Operations Often Hidden in Logs
 
-### 11.1. Serialize object thành JSON/XML
+### 11.1. Serializing Objects to JSON/XML
 
 ```java
 logger.debug("payload={}", objectMapper.writeValueAsString(payload));
 ```
 
-Serialization có thể duyệt sâu object graph, xử lý annotation/custom serializer, allocate buffer và format chuỗi. Hãy guard hoặc dùng Supplier API nếu cần.
+Serialization can deeply traverse an object graph, process annotations/custom serializers, allocate buffers, and format strings. Guard or use a Supplier API if needed.
 
-### 11.2. Dựng snapshot của collection
+### 11.2. Building Collection Snapshots
 
 ```java
 logger.trace("cache={}", new HashMap<>(cache));
 ```
 
-Copy một map lớn không miễn phí; nếu cache đang concurrent, copy còn có thể cần chi phí đồng bộ hoặc có semantics snapshot riêng. Chỉ làm khi TRACE được bật.
+Copying a large map is not free; if the cache is concurrent, copying may also incur synchronization overhead or have specific snapshot semantics. Only do this when TRACE is enabled.
 
-### 11.3. Tạo chuỗi từ stream/collector
+### 11.3. Building Strings from Streams/Collectors
 
 ```java
 logger.debug("IDs={}", ids.stream()
@@ -443,25 +443,25 @@ logger.debug("IDs={}", ids.stream()
     .collect(Collectors.joining(",")));
 ```
 
-Toàn bộ pipeline và joining chạy trước khi logger nhận kết quả. Dùng guard hoặc Supplier.
+The entire pipeline and joining run before the logger receives the result. Use a guard or Supplier.
 
-### 11.4. Tính checksum, hash, diff
+### 11.4. Computing Checksums, Hashes, Diffs
 
 ```java
 logger.debug("Payload hash={}", calculateSha256(payload));
 ```
 
-Hash một payload lớn có thể tiêu thụ CPU đáng kể. Nếu hash còn được dùng cho logic thật, tính một lần ở luồng nghiệp vụ rồi tái sử dụng; nếu chỉ phục vụ log, trì hoãn bằng guard/Supplier.
+Hashing a large payload can consume significant CPU. If the hash is also used for real logic, compute it once in the business flow and reuse it; if it is only for logging, defer it with a guard/Supplier.
 
-### 11.5. Gọi toString có chi phí hoặc side effect
+### 11.5. Calling Expensive or Side-Effecting toString
 
-`logger.debug("object={}", object)` có thể khiến framework gọi `toString()` khi format event. Đây thường là điều mong muốn vì format có thể được trì hoãn; nhưng nếu `toString()` tự truy cập database, duyệt object graph lớn hoặc có side effect, hãy thiết kế lại `toString()` và tạo một summary chẩn đoán riêng.
+`logger.debug("object={}", object)` can cause the framework to call `toString()` when formatting the event. This is usually desirable because formatting can be deferred; however, if `toString()` queries a database, traverses a huge object graph, or has side effects, redesign `toString()` and create a separate diagnostic summary.
 
-Không viết `logger.debug("object=" + object)` nếu muốn trì hoãn `toString()`; nối chuỗi sẽ gọi `toString()` trước logger.
+Do not write `logger.debug("object=" + object)` if you want to defer `toString()`; string concatenation invokes `toString()` before the logger.
 
-### 11.6. Tạo exception để log
+### 11.6. Creating Exceptions for Logging
 
-Nếu exception đã được ném ra, truyền exception vào logging API thích hợp để framework ghi stack trace. Đừng tạo exception mới chỉ để lấy stack trace ở log level có thể đang tắt:
+If an exception was already thrown, pass the exception into the appropriate logging API so the framework records the stack trace. Do not create a new exception solely to capture a stack trace at a log level that may be disabled:
 
 ```java
 if (logger.isTraceEnabled()) {
@@ -469,72 +469,72 @@ if (logger.isTraceEnabled()) {
 }
 ```
 
-Stack trace có chi phí; chỉ thu thập khi thật sự cần. Không thay exception nghiệp vụ bằng một exception log-only.
+Stack traces have a cost; collect them only when genuinely needed. Do not replace a business exception with a log-only exception.
 
-## 12. Supplier và lambda: các quy tắc cần nhớ
+## 12. Suppliers and Lambdas: Rules to Remember
 
-### 12.1. Lambda không chạy khi được tạo
+### 12.1. A Lambda Does Not Execute When Created
 
 ```java
 Supplier<String> message = () -> buildMessage(state);
 ```
 
-Dòng này tạo một đối tượng Supplier/lambda (có thể được JVM tối ưu), nhưng **không gọi `buildMessage`**. Phương thức chỉ chạy khi ai đó gọi `message.get()`.
+This line creates a Supplier/lambda object (which may be optimized by the JVM), yet **does not call `buildMessage`**. The method runs only when someone calls `message.get()`.
 
-### 12.2. Gọi .get() trước logger làm mất lazy behavior
+### 12.2. Calling .get() Before the Logger Defeats Lazy Behavior
 
 ```java
 Supplier<String> supplier = () -> buildMessage(state);
-logger.log(Level.FINE, supplier.get()); // Eager: get() chạy trước log
+logger.log(Level.FINE, supplier.get()); // Eager: get() runs before log
 ```
 
-Cần truyền Supplier vào overload nhận Supplier:
+You must pass the Supplier to the overload accepting a Supplier:
 
 ```java
 logger.log(Level.FINE, supplier);
 ```
 
-Không chuyển Supplier thành String trước khi gọi logger.
+Do not convert the Supplier into a String before calling the logger.
 
-### 12.3. Capture biến và giá trị mutable
+### 12.3. Capturing Variables and Mutable Values
 
-Lambda Java chỉ capture biến local `final` hoặc effectively final. Nếu capture một reference tới object mutable, Supplier có thể đọc **trạng thái tại lúc được gọi**, không nhất thiết trạng thái tại lúc tạo lambda.
+Java lambdas only capture `final` or effectively final local variables. If capturing a reference to a mutable object, the Supplier may read **the state at the time it is invoked**, not necessarily the state when the lambda was created.
 
 ```java
 Supplier<String> message = () -> "state=" + state.getStatus();
 logger.log(Level.FINE, message);
 ```
 
-Nếu object thay đổi giữa lúc tạo Supplier và lúc logger đánh giá nó, message có thể phản ánh trạng thái mới. Với logging đồng bộ, khoảng thời gian thường ngắn; với API async hoặc queue appender, thời điểm đánh giá có thể phụ thuộc framework. Nếu cần snapshot tại một thời điểm, hãy capture dữ liệu bất biến/rẻ trước hoặc tạo snapshot trong guard khi level bật.
+If the object changes between creating the Supplier and the logger evaluating it, the message may reflect the new state. With synchronous logging, this window is usually short; with async APIs or queued appenders, evaluation timing can depend on the framework. If you need a point-in-time snapshot, capture immutable/cheap data beforehand or create a snapshot inside a guard when the level is enabled.
 
-### 12.4. Không giữ request lớn trong Supplier lâu hơn cần thiết
+### 12.4. Do Not Retain Large Requests in a Supplier Longer Than Necessary
 
-Một Supplier capture request, response hoặc object graph lớn có thể giữ reference đó sống lâu nếu được đưa vào queue bất đồng bộ. Dùng Supplier không tự giải phóng object; chỉ giải phóng khi event được xử lý/loại bỏ và reference không còn được giữ.
+A Supplier capturing a request, response, or large object graph can keep that reference alive longer if placed into an asynchronous queue. Using a Supplier does not release the object automatically; it is only released once the event is processed/discarded and references are no longer held.
 
-Với async logging, kiểm tra contract của framework về thời điểm Supplier được đánh giá và cách event được copy. Không giả định mọi backend đánh giá Supplier ngay tại call site.
+With async logging, check the framework's contract on when Suppliers are evaluated and how events are copied. Do not assume every backend evaluates the Supplier immediately at the call site.
 
-### 12.5. Supplier không nên ném exception nghiệp vụ
+### 12.5. Suppliers Should Not Throw Business Exceptions
 
 ```java
 logger.debug(() -> loadRemoteConfiguration());
 ```
 
-Nếu helper ném runtime exception, logging call có thể làm luồng nghiệp vụ ném lỗi dù mục tiêu chỉ là log. Không để Supplier gọi service có thể fail. Tạo summary từ dữ liệu sẵn có, xử lý lỗi chẩn đoán bên trong Supplier một cách có chủ đích, hoặc bỏ phần log phụ nếu không thể tạo an toàn.
+If the helper throws a runtime exception, the logging call can cause the business flow to fail even though the intent was only to log. Do not let a Supplier call a service that can fail. Build summaries from already-available data, handle diagnostic errors intentionally inside the Supplier, or omit optional log details if they cannot be built safely.
 
-## 13. Bảo mật và tính đúng đắn của log
+## 13. Security and Correctness of Logs
 
-Lazy logging là tối ưu hiệu năng, không phải biện pháp bảo mật. Những quy tắc sau vẫn cần thiết:
+Lazy logging is a performance optimization, not a security measure. The following rules are still required:
 
-- **Redact dữ liệu nhạy cảm:** password, access token, session cookie, private key, dữ liệu cá nhân và payload bí mật.
-- Không serialize toàn bộ request/response nếu chỉ cần một vài field an toàn.
-- Không đưa raw SQL parameter hoặc Authorization header vào DEBUG theo mặc định.
-- Giới hạn độ dài summary để tránh log injection hoặc log flooding.
-- Không thực hiện side effect trong Supplier.
-- Không để log disabled thay đổi kết quả nghiệp vụ.
-- Không ghi toàn bộ stack trace ở mọi request nếu chỉ cần error code/correlation ID.
-- Với multi-tenant service, bảo đảm summary không lộ dữ liệu của tenant khác.
+- **Redact sensitive data:** passwords, access tokens, session cookies, private keys, personal data, and confidential payloads.
+- Do not serialize entire requests/responses if only a few safe fields are needed.
+- Do not include raw SQL parameters or Authorization headers in DEBUG by default.
+- Limit summary lengths to prevent log injection or log flooding.
+- Do not perform side effects inside a Supplier.
+- Do not let disabled logging change business results.
+- Do not log full stack traces on every request if only an error code/correlation ID is needed.
+- In multi-tenant services, ensure summaries never leak another tenant's data.
 
-Ví dụ helper an toàn hơn:
+Example of a safer helper:
 
 ```java
 if (logger.isDebugEnabled()) {
@@ -543,21 +543,21 @@ if (logger.isDebugEnabled()) {
 }
 ```
 
-Chỉ ghi định danh an toàn và độ dài payload thay vì nội dung payload. Nếu cần chi tiết, tạo một summary đã redacted và giới hạn kích thước.
+Log only safe identifiers and payload length instead of payload content. If details are needed, build a redacted and size-bounded summary.
 
-## 14. Chương trình Java 8 chạy độc lập: đo số lần Supplier/argument được tính
+## 14. Standalone Java 8 Program: Measuring How Many Times Supplier/Argument Is Evaluated
 
-Ví dụ dưới đây dùng **Java Util Logging (JUL)** có sẵn trong JDK, không cần dependency bên ngoài. Một handler nhỏ chỉ đếm record được nhận, tránh timestamp/format phụ thuộc môi trường.
+The example below uses **Java Util Logging (JUL)** built into the JDK, requiring no external dependencies. A small handler simply counts received records, avoiding environment-dependent timestamps/formatting.
 
-Chương trình so sánh:
+The program compares:
 
-1. Nối chuỗi khi FINE tắt.
-2. Parameterized logging với đối số đã tính khi FINE tắt.
-3. Supplier message khi FINE tắt.
-4. Guard `isLoggable` khi FINE tắt.
-5. Cùng các cách đó khi FINE bật.
+1. String concatenation when FINE is disabled.
+2. Parameterized logging with an evaluated argument when FINE is disabled.
+3. Supplier message when FINE is disabled.
+4. `isLoggable` guard when FINE is disabled.
+5. The same four approaches when FINE is enabled.
 
-Tạo file **LazyLoggingDemo.java**:
+Create file **LazyLoggingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -653,16 +653,16 @@ public class LazyLoggingDemo {
 }
 ```
 
-Biên dịch và chạy với JDK có hỗ trợ `--release`:
+Compile and run with a JDK supporting `--release`:
 
 ```bash
 javac --release 8 -encoding UTF-8 LazyLoggingDemo.java
 java LazyLoggingDemo
 ```
 
-Trên JDK 8, bỏ `--release 8` khỏi lệnh `javac`; chương trình dùng Supplier overload có từ Java 8.
+On JDK 8, omit `--release 8` from the `javac` command; the program uses the Supplier overload available since Java 8.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Disabled level expensive computations: 2
@@ -671,19 +671,19 @@ Enabled level expensive computations: 6
 Enabled level emitted records: 4
 ```
 
-### 14.1. Vì sao khi FINE tắt vẫn có hai lần tính?
+### 14.1. Why Were There Still Two Computations When FINE Was Disabled?
 
-Hai lời gọi đầu:
+The first two calls:
 
 ```java
 logger.fine("concat=" + expensiveMessage(calls));
 logger.log(Level.FINE, "parameter={0}", expensiveMessage(calls));
 ```
 
-- Nối chuỗi gọi `expensiveMessage` trước khi logger nhận String.
-- Overload parameterized JUL nhận một Object argument; `expensiveMessage` vẫn được đánh giá trước lời gọi. Logger có thể không format record, nhưng đối số đã tồn tại.
+- String concatenation calls `expensiveMessage` before the logger receives the String.
+- The JUL parameterized overload accepts an Object argument; `expensiveMessage` is still evaluated before the call. The logger may skip formatting the record, yet the argument already exists.
 
-Hai cách tiếp theo:
+The next two approaches:
 
 ```java
 logger.log(Level.FINE,
@@ -694,26 +694,26 @@ if (logger.isLoggable(Level.FINE)) {
 }
 ```
 
-- Supplier được truyền nguyên vẹn; khi level FINE tắt, logger không gọi Supplier.
-- Guard false nên thân block không chạy.
+- The Supplier is passed intact; when level FINE is disabled, the logger does not invoke the Supplier.
+- The guard is false so the block body does not execute.
 
-Vì vậy counter bằng 2, còn handler nhận 0 record.
+Therefore the counter is 2, while the handler receives 0 records.
 
-### 14.2. Khi FINE bật, cả bốn cách đều thực hiện công việc
+### 14.2. When FINE Is Enabled, All Four Approaches Perform the Work
 
-Khi logger level chuyển sang FINE, cả nối chuỗi, parameterized argument, Supplier và guard đều được đánh giá. Counter tăng thêm 4 thành 6, handler nhận 4 record.
+When the logger level changes to FINE, concatenation, parameterized argument, Supplier, and guard are all evaluated. The counter increases by 4 to 6, and the handler receives 4 records.
 
-Bài test kiểm tra **số lần thực thi helper**, không đo thời gian CPU. Nó chứng minh cơ chế lazy/eager theo API, không phải benchmark hiệu năng.
+This test checks **how many times the helper executes**, not CPU time. It demonstrates the lazy/eager mechanism per API, not a performance benchmark.
 
-### 14.3. Handler chỉ đếm message, không in log
+### 14.3. Handler Only Counts Messages, Does Not Print Logs
 
-`CountingHandler` lưu `LogRecord.getMessage()` để minh họa record đã tới handler. Nó không gọi formatter hoặc ghi ra console; do đó stdout cố định trên Windows, Linux và các JDK tương thích. Nếu handler có level cao hơn logger, logger vẫn có thể đánh giá Supplier trước rồi handler mới loại record — xem mục 6.4.
+`CountingHandler` stores `LogRecord.getMessage()` to demonstrate that records reached the handler. It does not invoke a formatter or print to the console; hence stdout is deterministic across Windows, Linux, and compatible JDKs. If a handler has a higher level than the logger, the logger can still evaluate the Supplier first and then the handler drops the record — see Section 6.4.
 
-## 15. Kiểm thử và benchmark trong dự án thật
+## 15. Testing and Benchmarking in Real Projects
 
-### 15.1. Unit test nên kiểm tra helper không được gọi
+### 15.1. Unit Tests Should Verify the Helper Is Not Called
 
-Có thể dùng `AtomicInteger` hoặc mock:
+You can use `AtomicInteger` or a mock:
 
 ```java
 AtomicInteger calls = new AtomicInteger();
@@ -727,139 +727,139 @@ logger.log(Level.FINE, () -> {
 assertEquals(0, calls.get());
 ```
 
-Đây là snippet minh họa test; cấu hình logger/handler phải được cô lập để tránh ảnh hưởng test khác. Không thay đổi level của logger global dùng chung mà không khôi phục cấu hình sau test.
+This is an illustrative test snippet; logger/handler configuration must be isolated to avoid affecting other tests. Do not change the level of a shared global logger without restoring configuration after the test.
 
-### 15.2. Test cả đường bật log
+### 15.2. Test the Enabled Log Path Too
 
-Một test chỉ xác nhận Supplier không chạy khi disabled là chưa đủ. Khi level bật, phải xác nhận Supplier được gọi và nội dung log đúng. Đồng thời kiểm tra filter/handler levels để hiểu đường ghi thực tế.
+A test that only verifies the Supplier does not run when disabled is insufficient. When the level is enabled, verify the Supplier is invoked and the log content is accurate. Also check filter/handler levels to understand the actual write path.
 
-### 15.3. Benchmark phải so sánh cùng kết quả và cùng cấu hình
+### 15.3. Benchmarks Must Compare Equivalent Outcomes and Configurations
 
-Nếu tối ưu một hot path, benchmark các trường hợp:
+If optimizing a hot path, benchmark these cases:
 
-- Nối chuỗi với level disabled.
-- Parameterized logging với argument đã tính.
-- Guard quanh computation.
+- String concatenation with level disabled.
+- Parameterized logging with pre-computed argument.
+- Guard around computation.
 - Supplier API.
-- Level enabled và handler thực sự ghi output.
-- Object summary nhỏ so với serialize payload lớn.
+- Level enabled and handler actually writing output.
+- Small object summary versus serializing a large payload.
 
-Dùng JMH với warmup, measurement và forks phù hợp. Tránh chỉ đo một vòng `System.nanoTime()`; JIT, dead-code elimination, GC và filesystem I/O có thể làm số liệu sai lệch.
+Use JMH with appropriate warmup, measurement, and forks. Avoid measuring a single `System.nanoTime()` loop; JIT, dead-code elimination, GC, and filesystem I/O can skew numbers.
 
-Không bật log ra console trong benchmark nếu mục tiêu là đo chi phí tạo message. Cũng không benchmark logger disabled bằng một fake method không tương đương API thật rồi kết luận cho backend production.
+Do not enable console logging in a benchmark if the goal is measuring message-building cost. Likewise, do not benchmark a disabled logger using a fake method unrelated to the real API and draw conclusions for the production backend.
 
-## 16. Lỗi thường gặp và cách sửa
+## 16. Common Mistakes and Fixes
 
-1. **Nghĩ `{}` làm đối số lazy.** Sai: chỉ format thường được trì hoãn; helper trong argument vẫn chạy. Dùng guard hoặc Supplier.
-2. **Nối chuỗi trước logger.** Sai: chuỗi được tạo ngay. Dùng template hoặc Supplier.
-3. **Gọi `String.format` trước logger.** Sai: format chạy ngay. Dùng parameterized message.
-4. **Tạo JSON trong argument.** Sai: serializer vẫn chạy. Đưa serializer vào guard/Supplier.
-5. **Dùng `supplier.get()` trước khi log.** Sai: tự kích hoạt Supplier. Truyền Supplier cho overload nhận Supplier.
-6. **Truyền giá trị thay vì lambda vào fluent API.** `addArgument(expensive())` là eager; dùng `addArgument(() -> expensive())`.
-7. **Guard mọi câu log.** Thừa khi arguments rẻ và framework đã parameterize. Chỉ guard công việc đắt.
-8. **Đặt side effect trong Supplier.** Bật/tắt log làm đổi hành vi. Supplier chỉ nên tạo dữ liệu chẩn đoán.
-9. **Dùng Supplier để gọi DB/HTTP.** Có thể kéo dài luồng ghi log và gây lỗi phụ. Tính nghiệp vụ ở nơi phù hợp.
-10. **Tạo exception mới khi TRACE tắt.** Stack trace vẫn được thu thập. Guard việc tạo exception.
-11. **Giả định JUL handler level được kiểm tra trước Supplier.** Logger có thể đánh giá Supplier rồi handler mới loại record. Cấu hình level nhất quán.
-12. **Dùng SLF4J 2 fluent API trên SLF4J 1.x.** Không tương thích. Kiểm tra version API/backend hoặc dùng guard.
-13. **Dùng API Supplier không đúng overload.** Compile test với version thư viện thực tế.
-14. **Capture object mutable rồi mong snapshot tại thời điểm tạo lambda.** Supplier có thể đọc trạng thái mới khi được gọi. Capture immutable snapshot nếu cần.
-15. **Giữ request lớn trong async Supplier.** Reference có thể sống lâu. Chỉ capture dữ liệu cần thiết và kiểm tra semantics backend.
-16. **Để Supplier ném exception nghiệp vụ.** Logging phụ có thể làm request fail. Chỉ gọi helper chẩn đoán an toàn.
-17. **Log toàn bộ object bằng toString.** Có thể đắt hoặc lộ dữ liệu. Dùng summary có giới hạn và redact.
-18. **Tin log disabled là không có chi phí nào.** Vẫn có thể có method dispatch, level check, lambda/capture và argument evaluation bên ngoài. Tối ưu đúng phần đắt.
-19. **Không đo trong workload thật.** Dùng JMH và profiling trước khi thêm guard khắp code.
-20. **Dùng logging làm control flow.** Log chỉ quan sát; không đặt nghiệp vụ phụ thuộc level.
+1. **Thinking `{}` makes arguments lazy.** Wrong: usually only formatting is deferred; helpers in arguments still run. Use a guard or Supplier.
+2. **Concatenating strings before the logger.** Wrong: the string is built immediately. Use a template or Supplier.
+3. **Calling `String.format` before the logger.** Wrong: formatting runs immediately. Use a parameterized message.
+4. **Generating JSON in an argument.** Wrong: the serializer still runs. Move the serializer into a guard/Supplier.
+5. **Calling `supplier.get()` before logging.** Wrong: you trigger the Supplier yourself. Pass the Supplier to the Supplier overload.
+6. **Passing a value instead of a lambda to a fluent API.** `addArgument(expensive())` is eager; use `addArgument(() -> expensive())`.
+7. **Guarding every log statement.** Unnecessary when arguments are cheap and the framework already parameterizes. Guard only expensive work.
+8. **Putting side effects in a Supplier.** Toggling logs alters behavior. Suppliers should only produce diagnostic data.
+9. **Using a Supplier to make DB/HTTP calls.** Can stall logging paths and cause secondary failures. Compute business work where appropriate.
+10. **Creating a new exception when TRACE is disabled.** The stack trace is still collected. Guard exception creation.
+11. **Assuming JUL handler level is checked before Supplier.** The logger may evaluate the Supplier and then the handler drops the record. Configure levels consistently.
+12. **Using SLF4J 2 fluent API on SLF4J 1.x.** Incompatible. Check API/backend versions or use a guard.
+13. **Using the wrong Supplier overload.** Run compilation tests against the actual library version.
+14. **Capturing a mutable object and expecting a snapshot from lambda creation time.** The Supplier may read newer state when invoked. Capture an immutable snapshot if needed.
+15. **Holding a large request in an async Supplier.** References can live longer. Capture only needed data and verify backend semantics.
+16. **Letting a Supplier throw business exceptions.** Auxiliary logging can fail the request. Call only safe diagnostic helpers.
+17. **Logging entire objects via toString.** Can be expensive or leak data. Use bounded, redacted summaries.
+18. **Believing disabled logging has zero cost.** Method dispatch, level checks, lambda/capture, and external argument evaluation can still occur. Optimize the truly expensive parts.
+19. **Not measuring under realistic workloads.** Use JMH and profiling before adding guards everywhere.
+20. **Using logging as control flow.** Logs are for observation only; never make business logic depend on log levels.
 
-## 17. Checklist review code logging
+## 17. Logging Code Review Checklist
 
-- [ ] Có phép nối chuỗi hoặc `String.format` nằm trước lời gọi logger?
-- [ ] Có helper tốn CPU/serialize/dump collection trong argument?
-- [ ] Parameterized logging có bị hiểu nhầm là lazy argument?
-- [ ] Có guard `isDebugEnabled`/`isLoggable` cho phần thực sự đắt?
-- [ ] Nếu có Supplier overload, project version có hỗ trợ đúng API?
-- [ ] Supplier có thuần, không side effect và không làm I/O dài?
-- [ ] Lambda capture có giữ object lớn hoặc đọc trạng thái mutable muộn?
-- [ ] Logger level và handler/appender filters có nhất quán?
-- [ ] Có tạo exception/stack trace chỉ để ghi log có thể bị tắt?
-- [ ] Có redact token, password, PII và giới hạn payload?
-- [ ] Có test cả log disabled và enabled?
-- [ ] Unit test có khôi phục cấu hình logger sau khi chạy?
-- [ ] Có benchmark khi chi phí thực sự quan trọng?
-- [ ] Có giữ message format ổn định để log aggregation/search hoạt động?
-- [ ] Logging có thể bị tắt mà không đổi kết quả nghiệp vụ?
+- [ ] Is string concatenation or `String.format` placed before a logger call?
+- [ ] Is there a CPU-heavy/serialization/collection-dump helper in an argument?
+- [ ] Is parameterized logging being mistaken for lazy arguments?
+- [ ] Is there an `isDebugEnabled`/`isLoggable` guard for truly expensive work?
+- [ ] If using a Supplier overload, does the project version support that exact API?
+- [ ] Is the Supplier pure, side-effect-free, and free of long I/O?
+- [ ] Do lambda captures retain large objects or read mutable state late?
+- [ ] Are logger levels and handler/appender filters consistent?
+- [ ] Are exceptions/stack traces being created just to log at a possibly disabled level?
+- [ ] Are tokens, passwords, and PII redacted and payloads bounded?
+- [ ] Are both disabled and enabled log paths tested?
+- [ ] Do unit tests restore logger configuration after running?
+- [ ] Are benchmarks performed when cost truly matters?
+- [ ] Are message formats kept stable so log aggregation/search works?
+- [ ] Can logging be turned off without changing business outcomes?
 
-## 18. Câu hỏi tự luyện và đáp án
+## 18. Self-Study Questions and Answers
 
-**1. Vì sao `logger.debug("x=" + expensive())` vẫn chạy `expensive()` khi DEBUG tắt?**  
-Vì Java đánh giá đối số trước khi gọi method logger.
+**1. Why does `logger.debug("x=" + expensive())` still run `expensive()` when DEBUG is disabled?**  
+Because Java evaluates arguments before calling the logger method.
 
-**2. Parameterized logging `{}` có tác dụng gì?**  
-Thường trì hoãn format chuỗi cuối cùng và giúp template nhất quán; nó không tự trì hoãn việc tính argument.
+**2. What does parameterized logging `{}` do?**  
+Usually defers final string formatting and keeps templates consistent; it does not automatically defer argument computation.
 
-**3. Cách đơn giản để bỏ qua một helper đắt tiền khi DEBUG tắt?**  
-Dùng `if (logger.isDebugEnabled())` rồi gọi helper bên trong block.
+**3. What is a simple way to skip an expensive helper when DEBUG is disabled?**  
+Use `if (logger.isDebugEnabled())` and call the helper inside the block.
 
-**4. JUL dùng method nào để kiểm tra FINE?**  
+**4. Which method does JUL use to check FINE?**  
 `logger.isLoggable(Level.FINE)`.
 
-**5. JUL có Supplier logging từ Java 8 không?**  
-Có, ví dụ `logger.log(Level.FINE, () -> buildMessage())` và `logger.fine(() -> buildMessage())`.
+**5. Does JUL have Supplier logging since Java 8?**  
+Yes, e.g., `logger.log(Level.FINE, () -> buildMessage())` and `logger.fine(() -> buildMessage())`.
 
-**6. Supplier được tạo có đồng nghĩa hàm bên trong chạy ngay không?**  
-Không. Nó chạy khi consumer gọi `get()`; JUL chỉ yêu cầu Supplier khi level được chấp nhận ở logger.
+**6. Does creating a Supplier mean the function inside runs immediately?**  
+No. It runs when the consumer calls `get()`; JUL only queries the Supplier when the level is accepted by the logger.
 
-**7. `logger.log(Level.FINE, supplier.get())` có lazy không?**  
-Không. `get()` chạy trước khi logger được gọi.
+**7. Is `logger.log(Level.FINE, supplier.get())` lazy?**  
+No. `get()` runs before the logger is called.
 
-**8. `logger.log(Level.FINE, () -> expensive())` khác gì `logger.log(Level.FINE, expensive())`?**  
-Vế đầu truyền Supplier; vế sau tính String trước và truyền giá trị đã tạo.
+**8. How does `logger.log(Level.FINE, () -> expensive())` differ from `logger.log(Level.FINE, expensive())`?**  
+The first passes a Supplier; the second computes the String first and passes the generated value.
 
-**9. SLF4J 1.x parameterized logging có lazy argument không?**  
-Không. Dùng guard cho phép tính đắt tiền.
+**9. Does SLF4J 1.x parameterized logging have lazy arguments?**  
+No. Use a guard for expensive computations.
 
-**10. SLF4J 2.x fluent API trì hoãn argument thế nào?**  
-Dùng `addArgument(() -> expensive())`; không dùng `addArgument(expensive())`.
+**10. How does the SLF4J 2.x fluent API defer an argument?**  
+Use `addArgument(() -> expensive())`; do not use `addArgument(expensive())`.
 
-**11. Log4j 2 có thể nhận Supplier message không?**  
-Có các Supplier/MessageSupplier overload trong API hiện hành; kiểm tra chữ ký theo phiên bản `log4j-api`.
+**11. Can Log4j 2 accept Supplier messages?**  
+Current APIs provide Supplier/MessageSupplier overloads; verify signatures for your `log4j-api` version.
 
-**12. Supplier có làm logging thành asynchronous không?**  
-Không. Supplier trì hoãn tạo nội dung; không tự chuyển công việc sang thread nền.
+**12. Does Supplier make logging asynchronous?**  
+No. Supplier defers content creation; it does not automatically move work to a background thread.
 
-**13. Nếu JUL logger level cho phép FINE nhưng handler chỉ cho INFO thì Supplier có thể chạy không?**  
-Có. Logger có thể đánh giá Supplier trước khi handler loại record.
+**13. If a JUL logger level allows FINE but the handler only allows INFO, can the Supplier run?**  
+Yes. The logger can evaluate the Supplier before the handler discards the record.
 
-**14. Có nên guard mọi câu log dù đối số chỉ là hai primitive đã có?**  
-Thường không. Parameterized logging là đủ và giữ code đơn giản.
+**14. Should every log statement be guarded even when arguments are just two available primitives?**  
+Usually no. Parameterized logging suffices and keeps code simple.
 
-**15. Có nên gọi database từ Supplier chỉ để log kết quả?**  
-Không. Logging không nên chứa I/O dài hoặc side effect nghiệp vụ.
+**15. Should a database be queried from a Supplier just to log the result?**  
+No. Logging should not contain long I/O or business side effects.
 
-**16. Nếu object thay đổi sau khi tạo lambda Supplier, message có thể thấy trạng thái nào?**  
-Có thể thấy trạng thái tại lúc Supplier được gọi. Dùng immutable snapshot nếu cần trạng thái tại thời điểm tạo.
+**16. If an object changes after creating a Supplier lambda, which state might the message see?**  
+It may see the state at the moment the Supplier is invoked. Use an immutable snapshot if creation-time state is needed.
 
-**17. Vì sao tạo `new Exception()` chỉ để log TRACE có thể đắt?**  
-Vì tạo exception có thể thu thập stack trace trước khi logger quyết định bỏ message.
+**17. Why can creating `new Exception()` just to log TRACE be expensive?**  
+Because creating an exception can capture a stack trace before the logger decides to discard the message.
 
-**18. Supplier có thể ném runtime exception không?**  
-Có. Exception đó có thể thoát ra khỏi logging call; chỉ dùng computation chẩn đoán an toàn.
+**18. Can a Supplier throw a runtime exception?**  
+Yes. That exception can escape the logging call; use only safe diagnostic computations.
 
-**19. Cách kiểm tra lazy behavior ổn định trong unit test?**  
-Dùng counter/mock để xác nhận helper không được gọi khi level disabled và được gọi khi enabled.
+**19. How do you reliably test lazy behavior in a unit test?**  
+Use a counter/mock to assert the helper is not called when the level is disabled and is called when enabled.
 
-**20. Cách benchmark chi phí logging đúng?**  
-Dùng JMH, cùng cấu hình backend, phân biệt disabled/enabled, tránh console I/O ngoài mục tiêu và kiểm tra kết quả computation.
+**20. How do you benchmark logging cost properly?**  
+Use JMH, identical backend configurations, distinguish disabled vs. enabled, avoid unintended console I/O, and verify computation results.
 
-## 19. Tài liệu API và phiên bản còn áp dụng
+## 19. Applicable API Documentation and Versions
 
-- [Java SE 25 Logger API](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/Logger.html): `isLoggable`, `log(Level, Supplier<String>)`, `fine(Supplier<String>)` và cách logger đánh giá message supplier.
-- [Java 8 Logger API](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html): đối chiếu các Supplier overload đã có từ Java 8.
-- [SLF4J 2.x Manual — Fluent Logging API](https://www.slf4j.org/manual.html#fluent): `LoggingEventBuilder`, `addArgument(Supplier<?>)`, `setMessage(Supplier<String>)` và no-op builder khi level tắt.
-- [SLF4J FAQ — parameterized logging](https://www.slf4j.org/faq.html#logging_performance): lợi ích của parameterized messages và cách tránh format không cần thiết.
-- [Log4j 2 API — Logger](https://logging.apache.org/log4j/2.x/javadoc/log4j-api/org/apache/logging/log4j/Logger.html): Supplier/MessageSupplier overload và kiểm tra level.
-- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): thiết kế benchmark có warmup, measurement và forks.
+- [Java SE 25 Logger API](https://docs.oracle.com/en/java/javase/25/docs/api/java.logging/java/util/logging/Logger.html): `isLoggable`, `log(Level, Supplier<String>)`, `fine(Supplier<String>)`, and how the logger evaluates message suppliers.
+- [Java 8 Logger API](https://docs.oracle.com/javase/8/docs/api/java/util/logging/Logger.html): reference for Supplier overloads available since Java 8.
+- [SLF4J 2.x Manual — Fluent Logging API](https://www.slf4j.org/manual.html#fluent): `LoggingEventBuilder`, `addArgument(Supplier<?>)`, `setMessage(Supplier<String>)`, and no-op builders when level is disabled.
+- [SLF4J FAQ — parameterized logging](https://www.slf4j.org/faq.html#logging_performance): benefits of parameterized messages and avoiding unnecessary formatting.
+- [Log4j 2 API — Logger](https://logging.apache.org/log4j/2.x/javadoc/log4j-api/org/apache/logging/log4j/Logger.html): Supplier/MessageSupplier overloads and level checks.
+- [JMH — OpenJDK Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): designing benchmarks with warmup, measurement, and forks.
 
-Các API Supplier của JUL và ví dụ runnable ở đây tương thích Java 8. SLF4J fluent Supplier là API **2.x**; không áp dụng cho SLF4J 1.x. Với Log4j 2, đối chiếu đúng artifact/version mà ứng dụng triển khai. Không dùng Log4j 1.x hoặc API đã ngừng duy trì làm hướng dẫn mới.
+JUL's Supplier API and the runnable examples here are compatible with Java 8. SLF4J fluent Supplier is a **2.x** API; do not apply it to SLF4J 1.x. With Log4j 2, match the exact artifact/version deployed in your application. Do not use Log4j 1.x or unmaintained APIs as guidance for new code.
 
-**Nguyên tắc cuối:** parameterized logging tránh format sớm; guard hoặc Supplier mới tránh được việc **tính đối số đắt tiền** khi level bị tắt. Hãy giữ Supplier thuần, kiểm tra đúng logging API/version, và chỉ tối ưu những computation thực sự tốn kém.
+**Final rule:** parameterized logging avoids eager formatting; only guards or Suppliers avoid **computing expensive arguments** when a level is disabled. Keep Suppliers pure, verify the exact logging API/version, and optimize only genuinely costly computations.

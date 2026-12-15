@@ -1,27 +1,27 @@
-# Integration test cho HTTP, cơ sở dữ liệu và hệ thống tệp trong Java 27
+# Integration Testing for HTTP, Databases, and Filesystems in Java 27
 
-Một phương thức Java có thể vượt qua unit test nhưng thất bại khi giao tiếp với HTTP server, JDBC driver, database hoặc filesystem thực. **Integration test (kiểm thử tích hợp)** tập trung vào những ranh giới đó: giao thức, serialization, status code, transaction, SQL constraint, charset, đường dẫn, quyền truy cập và vòng đời tài nguyên.
+A Java method can pass unit tests yet fail when communicating with a real HTTP server, JDBC driver, database, or filesystem. **Integration testing** focuses on those boundaries: protocols, serialization, status codes, transactions, SQL constraints, charsets, paths, permissions, and resource lifecycles.
 
-Bài thuộc chương **Kiểm thử và chất lượng**, trong module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Các ví dụ dùng API JDK hiện hành như `java.net.http.HttpClient`, `com.sun.net.httpserver.HttpServer`, JDBC (`java.sql` và `DataSource`), NIO.2 (`java.nio.file`) và **JUnit Jupiter**. Những thư viện ngoài JDK như JUnit, H2 hay Testcontainers được dùng với vai trò rõ ràng; không hướng dẫn kiểu API legacy hay dựa vào hệ thống production để tạo dữ liệu test.
+This lesson belongs to the **Testing and Quality** chapter in the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. The examples use current JDK APIs such as `java.net.http.HttpClient`, `com.sun.net.httpserver.HttpServer`, JDBC (`java.sql` and `DataSource`), NIO.2 (`java.nio.file`), and **JUnit Jupiter**. External libraries such as JUnit, H2, and Testcontainers are used with clear roles; legacy APIs or creating test data against production systems are avoided.
 
-> **Nguyên tắc:** một test chỉ chứng minh hành vi của **ranh giới mà nó thực sự thực thi**. HTTP client gọi server giả lập không chứng minh provider production; H2 không có cùng semantics với mọi PostgreSQL/MySQL; `@TempDir` dùng filesystem thật nhưng không chứng minh tất cả quy tắc của mọi OS.
+> **Principle:** a test only proves the behavior of **the boundary it actually executes**. An HTTP client calling a stub server does not prove a production provider; H2 does not share identical semantics with PostgreSQL/MySQL; `@TempDir` uses a real filesystem but does not prove every rule of every OS.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt unit, component, integration, contract và end-to-end test.
-2. Test `HttpClient` thật với HTTP server loopback trên cổng động, kiểm tra status, body, charset và lỗi.
-3. Test repository qua JDBC với database cô lập cho từng test, kiểm tra commit/rollback, constraint và cập nhật cạnh tranh.
-4. Nhận diện giới hạn của H2 và biết khi nào phải chạy DBMS thật bằng container/CI.
-5. Test thao tác file với `@TempDir`, UTF-8, `CREATE_NEW`, lỗi file đã tồn tại và tên file không hợp lệ.
-6. Quản lý `@BeforeEach`, `@AfterEach`, connection, server, HTTP client và file handles.
-7. Tránh flaky test bằng dữ liệu riêng, port 0, deadline, assertion đúng contract, không đoán thứ tự thread.
-8. Xây kế hoạch test có fault injection, cleanup, bảo mật và khả năng chạy độc lập trên CI.
+1. Distinguish unit, component, integration, contract, and end-to-end tests.
+2. Test a real `HttpClient` against a loopback HTTP server on an ephemeral port, checking status, body, charset, and errors.
+3. Test JDBC repositories with an isolated database per test, checking commit/rollback, constraints, and concurrent updates.
+4. Recognize the limits of H2 and know when to run a real DBMS via containers/CI.
+5. Test file operations with `@TempDir`, UTF-8, `CREATE_NEW`, file-already-exists errors, and invalid filenames.
+6. Manage `@BeforeEach`, `@AfterEach`, connections, servers, HTTP clients, and file handles.
+7. Prevent flaky tests using isolated data, port 0, deadlines, contract-accurate assertions, and avoiding thread-order assumptions.
+8. Build test plans with fault injection, cleanup, security, and standalone CI execution.
 
-## 2. Integration test thực sự kiểm chứng điều gì?
+## 2. What Do Integration Tests Actually Verify?
 
-Ba ranh giới chính:
+Three primary boundaries:
 
 ```text
 Java HTTP client ──(TCP/HTTP)──> HTTP server
@@ -29,35 +29,35 @@ Java repository  ──(JDBC/SQL)──> Database engine
 Java file store  ──(NIO.2)────> Filesystem
 ```
 
-| Loại test | Thành phần thật | Bằng chứng có được | Chưa bảo đảm |
+| Test Type | Real Components | Evidence Obtained | Not Yet Guaranteed |
 |---|---|---|---|
-| Unit | Logic riêng, dependency giả lập | Nhánh, phép tính, validation | Socket, SQL, filesystem |
-| HTTP client integration | `HttpClient` + HTTP server thử nghiệm | Method/path/status/response qua HTTP thực | Provider thật tuân thủ contract |
-| Repository integration | JDBC driver + DB thử nghiệm | SQL, constraint, transaction của DB đó | Mọi đặc tính DBMS khác |
-| Filesystem integration | `Files` + thư mục test | Byte, text, path, lỗi I/O trên môi trường chạy | Mọi filesystem/OS khác |
-| Contract | Schema/quy tắc đã thỏa thuận | Tương thích ở cấp thông điệp | Mọi workflow production |
-| End-to-end | Nhiều service đã chạy | Hành trình thực tế của người dùng | Toàn bộ tình huống và invariant |
+| Unit | Isolated logic, mocked dependencies | Branches, calculations, validation | Sockets, SQL, filesystem |
+| HTTP client integration | `HttpClient` + test HTTP server | Method/path/status/response over real HTTP | Real provider honoring contract |
+| Repository integration | JDBC driver + test DB | SQL, constraints, transactions of that DB | Every feature of other DBMSs |
+| Filesystem integration | `Files` + test directory | Bytes, text, paths, I/O errors on current runtime | Every filesystem/OS |
+| Contract | Agreed schema/rules | Message-level compatibility | Full production workflows |
+| End-to-end | Multiple running services | Realistic user journeys | All edge cases and invariants |
 
-Một test mock `PreparedStatement.executeUpdate()` rồi assert 1 hàng không biết SQL thật có hợp lệ không. Test mock `HttpClient.send` không đi qua HTTP transport. Các test này vẫn hữu ích ở mức **unit**, nhưng không nên được dùng thay integration test.
+A test that mocks `PreparedStatement.executeUpdate()` and asserts 1 row has no idea whether the real SQL is valid. A test mocking `HttpClient.send` never crosses HTTP transport. Those tests remain useful at the **unit** level, but should not substitute for integration tests.
 
-## 3. Đặc tính của một integration test có chất lượng
+## 3. Characteristics of a High-Quality Integration Test
 
-| Tính chất | Hành động cụ thể |
+| Property | Concrete Action |
 |---|---|
-| **Deterministic** | Dữ liệu đầu vào và assertion rõ ràng; không dựa vào ngẫu nhiên về thứ tự thực thi |
-| **Isolated** | Database riêng, thư mục riêng, cổng do OS chọn |
-| **Repeatable** | Có thể chạy từng test hoặc cả suite, nhiều lần liên tiếp |
-| **Time bounded** | Request/await có deadline; không treo CI vô hạn |
-| **Observable** | Kiểm tra trạng thái sau commit/rollback, file thực tế, response thực |
-| **Owned resources** | Đóng HTTP server/client, connection, stream, executor |
-| **Representative** | Chạy đúng SQL/serialization/code path cần chứng minh |
-| **Safe** | Không dùng dữ liệu hay credential production, không xóa file ngoài sandbox |
+| **Deterministic** | Clear inputs and assertions; no reliance on random execution order |
+| **Isolated** | Dedicated database, dedicated directory, OS-assigned port |
+| **Repeatable** | Runnable individually or as a suite, many times in a row |
+| **Time bounded** | Requests/awaits have deadlines; never hangs CI indefinitely |
+| **Observable** | Inspects post-commit/rollback state, real files, real responses |
+| **Owned resources** | Closes HTTP servers/clients, connections, streams, executors |
+| **Representative** | Executes the real SQL/serialization/code paths to be proven |
+| **Safe** | Uses no production data or credentials; never deletes outside its sandbox |
 
-Một test có thể ngắn nhưng vẫn là integration test tốt nếu nó thực thi một ranh giới thật, có fixture độc lập và kiểm tra hậu điều kiện mạnh.
+A test can be short and still be a strong integration test if it exercises a real boundary, uses an isolated fixture, and asserts strong postconditions.
 
-## 4. Thiết kế bộ test mẫu
+## 4. Designing the Sample Test Suite
 
-Ta viết ba lớp production và ba lớp test:
+We will write three production classes and three test classes:
 
 ```text
 integration-example/
@@ -73,30 +73,30 @@ integration-example/
         └── FilesystemIntegrationTest.java
 ```
 
-- **HTTP:** server thử nghiệm chạy thật trên `127.0.0.1`; handler trả kết quả có kiểm soát.
-- **Database:** H2 in-memory chạy các câu SQL và transaction thật; mỗi test tạo một DB riêng.
-- **File:** `@TempDir` cấp thư mục thật; mã production dùng `Files`.
+- **HTTP:** real test server listening on `127.0.0.1`; handler returns controlled responses.
+- **Database:** in-memory H2 executing real SQL and transactions; each test creates its own DB.
+- **File:** `@TempDir` supplies a real directory; production code uses `Files`.
 
-Mọi Java file có dòng `package com.example.integration;` để project có thể được build thống nhất.
+Every Java file has `package com.example.integration;` so the project can be built uniformly.
 
-## 5. Các thư viện và API ổn định
+## 5. Stable Libraries and APIs
 
-| API/thư viện | Vai trò |
+| API/Library | Role |
 |---|---|
-| `java.net.http` | HTTP client chuẩn JDK |
-| `jdk.httpserver` | HTTP server đơn giản cho development/test; không phải framework production |
-| `java.sql`, `javax.sql.DataSource` | JDBC API chuẩn |
-| `java.nio.file` | File, thư mục, stream và open options |
+| `java.net.http` | Standard JDK HTTP client |
+| `jdk.httpserver` | Simple HTTP server for development/testing; not a production framework |
+| `java.sql`, `javax.sql.DataSource` | Standard JDBC API |
+| `java.nio.file` | Files, directories, streams, and open options |
 | JUnit Jupiter | `@Test`, `@BeforeEach`, `@AfterEach`, `@TempDir`, assertions |
-| Maven Surefire | Chạy JUnit tests, xuất báo cáo |
-| H2 | Engine database in-memory để test SQL cơ bản |
-| Testcontainers hoặc DB CI riêng | Chạy PostgreSQL/MySQL thật khi cần kiểm tra dialect/locking |
+| Maven Surefire | Runs JUnit tests and generates reports |
+| H2 | In-memory database engine for basic SQL testing |
+| Testcontainers or dedicated CI DB | Runs real PostgreSQL/MySQL when checking dialects or locking |
 
-Ví dụ Maven dùng **JUnit Jupiter 6.0.0**, **H2 2.3.232** cùng các Maven plugin tương ứng. Đây là **phiên bản minh họa**, không khẳng định mới nhất; chọn bản đã được tổ chức phê duyệt và kiểm tra cập nhật bảo mật trước khi áp dụng production.
+The Maven example uses **JUnit Jupiter 6.0.0**, **H2 2.3.232**, and matching Maven plugins. These are **illustrative versions**, not claims of being the latest; choose versions approved by your organization and check security updates before production adoption.
 
-## 6. Maven POM cho JDK 27
+## 6. Maven POM for JDK 27
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -148,9 +148,9 @@ Tạo `pom.xml`:
 </project>
 ```
 
-Maven cần dùng **JDK 27** thật để compiler hiểu `--release 27`. Module `jdk.httpserver` được bật tại test JVM; trong named module project riêng cần quản lý `requires jdk.httpserver` theo cấu trúc module.
+Maven requires a real **JDK 27** so the compiler recognizes `--release 27`. The `jdk.httpserver` module is enabled on the test JVM; in a named-module project, manage `requires jdk.httpserver` according to your module structure.
 
-Chạy từ thư mục project:
+Run from the project directory:
 
 ```bash
 java -version
@@ -158,23 +158,23 @@ mvn -version
 mvn test
 ```
 
-Không cần Internet trong lúc **thực thi test**; Maven có thể cần mạng lần đầu để lấy dependency nếu chưa có trong repository local.
+No Internet connection is needed during **test execution**; Maven may require network access on the first run to download dependencies not yet cached in the local repository.
 
-## 7. HTTP integration: tại sao cần server thật trên loopback?
+## 7. HTTP Integration: Why Use a Real Loopback Server?
 
-Test client HTTP không nên mock toàn bộ `HttpClient.send` nếu mục tiêu là kiểm chứng request/response qua giao thức. Một server local có thể:
+HTTP client tests should not mock every call to `HttpClient.send` if the goal is verifying request/response behavior over the protocol. A local server can:
 
-- Nhận method và path do client tạo thật.
-- Kiểm tra `Accept`, `Content-Type` và body.
-- Trả 200, 404, 429, 503 hoặc JSON không hợp lệ có chủ đích.
-- Trả UTF-8, kiểm tra round-trip.
-- Bị dừng sau mỗi test, không phụ thuộc Internet/DNS.
+- Receive the real HTTP method and path generated by the client.
+- Inspect `Accept`, `Content-Type`, and request bodies.
+- Return 200, 404, 429, 503, or deliberately malformed JSON.
+- Return UTF-8 payloads and verify round-trip handling.
+- Shut down after each test without relying on Internet or DNS.
 
-**Dùng port 0** để hệ điều hành chọn cổng còn trống. Tránh cố định 8080 vì CI worker hoặc chương trình khác có thể đã sử dụng.
+**Use port 0** so the OS picks a free ephemeral port. Avoid hardcoding 8080, since CI workers or other processes may already bind it.
 
-## 8. Code production: ItemClient.java
+## 8. Production Code: ItemClient.java
 
-Tệp `src/main/java/com/example/integration/ItemClient.java`:
+File `src/main/java/com/example/integration/ItemClient.java`:
 
 ```java
 package com.example.integration;
@@ -232,19 +232,19 @@ public final class ItemClient {
 }
 ```
 
-Thiết kế **inject `HttpClient`** cho phép test và application owner quản lý lifecycle/TLS/proxy mà không phải thay đổi code nghiệp vụ. `ItemClient` chỉ xử lý một protocol đơn giản; nếu có JSON parser thật, nên thêm test parse và validation schema.
+**Injecting `HttpClient`** lets tests and application owners manage lifecycle, TLS, and proxies without altering business code. `ItemClient` handles a simple protocol; with a real JSON parser, add parsing and schema-validation tests as well.
 
-### 8.1. Timeout
+### 8.1. Timeouts
 
-`HttpRequest.timeout` là thời hạn cho request; `HttpClient.Builder.connectTimeout` là timeout kết nối. Không nhầm timeout này với deadline của toàn workflow hoặc việc hủy chắc chắn tác vụ đang chạy tại server.
+`HttpRequest.timeout` bounds the request duration; `HttpClient.Builder.connectTimeout` bounds establishing the connection. Do not confuse these timeouts with an overall workflow deadline or guaranteed cancellation of server-side work.
 
-### 8.2. Đường dẫn an toàn
+### 8.2. Safe Paths
 
-Ví dụ chỉ cho phép ID gồm chữ, số, dấu gạch nối hoặc gạch dưới; vì vậy `../other` bị từ chối trước khi tạo request. Nếu ứng dụng cho phép Unicode/đường dẫn phức tạp, cần URI encoding theo contract thay vì ghép chuỗi không được kiểm soát.
+This example restricts IDs to letters, digits, hyphens, and underscores; therefore `../other` is rejected before constructing a request. If an application allows Unicode or complex paths, apply contract-appropriate URI encoding rather than unchecked string concatenation.
 
-## 9. Test HTTP hoàn chỉnh: HttpIntegrationTest.java
+## 9. Complete HTTP Test: HttpIntegrationTest.java
 
-Tệp `src/test/java/com/example/integration/HttpIntegrationTest.java`:
+File `src/test/java/com/example/integration/HttpIntegrationTest.java`:
 
 ```java
 package com.example.integration;
@@ -358,52 +358,52 @@ class HttpIntegrationTest {
 }
 ```
 
-### 9.1. Boundary được kiểm chứng
+### 9.1. Boundary Verified
 
-Bài test dùng `HttpClient` thật và `HttpServer` thật. Socket/HTTP response, charset, request path đều đi qua stack mạng; không chỉ là gọi trực tiếp một method giả lập.
+The test uses a real `HttpClient` and a real `HttpServer`. Sockets, HTTP responses, charsets, and request paths travel through the networking stack rather than invoking a mocked method directly.
 
-Server handler hiện tại là một **test stub** chứ không phải provider production. Vì vậy test xác minh đúng **consumer-to-HTTP boundary**, chưa chứng minh provider bên ngoài có schema/semantics như stub.
+The server handler here is a **test stub**, not the production provider. Thus the test verifies the **consumer-to-HTTP boundary**, without proving the external provider matches the stub's schema or semantics.
 
-### 9.2. Vì sao @AfterEach?
+### 9.2. Why `@AfterEach`?
 
-Sau mỗi test, đóng `HttpClient` và dừng server. Nếu một assertion fail, lifecycle JUnit vẫn cho cleanup cơ hội chạy. Không dựa vào GC để đóng socket, executor hoặc response stream. Nếu setup fail giữa chừng, cần cấu trúc cleanup riêng phù hợp.
+After each test, the `HttpClient` is closed and the server is stopped. Even if an assertion fails, JUnit's lifecycle still runs cleanup. Never rely on GC to close sockets, executors, or response streams. If setup can fail midway, structure cleanup safely to handle partial initialization.
 
-## 10. HTTP test cases nên có ngoài đường thành công
+## 10. HTTP Test Cases Beyond the Happy Path
 
-| Trường hợp | Assertion cần có |
+| Scenario | Assertion Needed |
 |---|---|
-| 200 + JSON hợp lệ | Trả/parse dữ liệu đúng |
-| 400/404 | Xử lý lỗi đúng contract |
-| 401/403 | Không retry vô hạn bằng credential cũ |
-| 429/503 | Retry/backoff **chỉ nếu** thao tác idempotent/cho phép |
-| 200 + JSON sai schema | Parse/validation thất bại rõ |
-| Body có tiếng Việt | Đọc UTF-8 đúng |
-| Server không trả response | Request có deadline |
-| Connection refused | Lỗi kết nối được phân loại |
-| Nhiều request liên tiếp | Không reuse response/connection sai |
-| TLS test | Kiểm tra trust store/hostname verification thực |
+| 200 + valid JSON | Returns/parses data accurately |
+| 400/404 | Error handling matches contract |
+| 401/403 | Does not retry endlessly with stale credentials |
+| 429/503 | Retries/backs off **only if** operation is idempotent/permitted |
+| 200 + invalid JSON schema | Parsing/validation fails cleanly |
+| Body containing Vietnamese text | Decodes UTF-8 properly |
+| Unresponsive server | Request enforces deadline |
+| Connection refused | Connection error classified properly |
+| Multiple consecutive requests | No broken connection/response reuse |
+| TLS test | Verifies real trust store / hostname verification |
 
-**Không** tắt certificate validation hoặc chấp nhận mọi TLS certificate chỉ để test HTTPS pass. Khi kiểm thử TLS, dùng certificate test và trust store hợp lệ.
+**Never** disable certificate validation or trust every TLS certificate just to make HTTPS tests pass. When testing TLS, use valid test certificates and trust stores.
 
-### 10.1. Không dùng sleep như readiness check
+### 10.1. Do Not Use `sleep` as a Readiness Check
 
-`Thread.sleep(500)` không chứng minh server đã sẵn sàng. Dùng readiness signal, port được cấp sau `start` hoặc polling điều kiện có giới hạn thời gian. Với `HttpServer` của ví dụ, server đã được `start()` trước khi tạo request.
+`Thread.sleep(500)` does not prove a server is ready. Use readiness signals, a port bound after `start`, or bounded condition polling. In the `HttpServer` example, the server is already `start()`ed before any request is issued.
 
-## 11. Cơ sở dữ liệu: mock JDBC chưa đủ
+## 11. Databases: Mocking JDBC Is Not Enough
 
-Đối với repository, integration test nên thực thi thật:
+For repositories, integration tests should execute real operations:
 
-- `INSERT`, `SELECT`, `UPDATE` và tham số `PreparedStatement`.
-- Constraint `PRIMARY KEY`, `CHECK`, `NOT NULL`.
-- Số hàng bị ảnh hưởng của `executeUpdate()`.
-- Transaction `commit` và `rollback`.
-- Điều kiện cập nhật dưới cạnh tranh nếu có concurrency.
+- `INSERT`, `SELECT`, `UPDATE`, and `PreparedStatement` parameters.
+- `PRIMARY KEY`, `CHECK`, and `NOT NULL` constraints.
+- Affected row counts from `executeUpdate()`.
+- Transaction `commit` and `rollback`.
+- Concurrent updates when concurrency is part of the design.
 
-Nếu production dùng PostgreSQL, DB test bằng H2 chỉ xác minh các hành vi SQL chung **trong H2**, không thể dùng làm bằng chứng cho `SELECT FOR UPDATE`, `SERIALIZABLE`, JSONB, stored procedure hay dialect riêng.
+If production runs PostgreSQL, testing against H2 only verifies general SQL behavior **inside H2**, and provides no evidence for `SELECT FOR UPDATE`, `SERIALIZABLE`, JSONB, stored procedures, or vendor-specific dialects.
 
-## 12. Code production: AccountRepository.java
+## 12. Production Code: AccountRepository.java
 
-Tệp `src/main/java/com/example/integration/AccountRepository.java`:
+File `src/main/java/com/example/integration/AccountRepository.java`:
 
 ```java
 package com.example.integration;
@@ -561,17 +561,17 @@ public final class AccountRepository {
 }
 ```
 
-### 12.1. Các invariant trong ví dụ
+### 12.1. Invariants in the Example
 
-- Số dư không âm nhờ `CHECK (balance >= 0)` và điều kiện SQL.
-- `withdraw` là một statement cập nhật với điều kiện, tránh kiểu `SELECT` ở Java rồi ghi literal mới dựa trên snapshot cũ.
-- `transfer` dùng **một connection, một transaction**. Nếu không có người nhận, sender phải được rollback.
+- Non-negative balance enforced by `CHECK (balance >= 0)` and the SQL predicate.
+- `withdraw` is a conditional single-statement update, avoiding an unprotected `SELECT` in Java followed by writing a literal from a stale snapshot.
+- `transfer` uses **one connection, one transaction**. If the receiver is missing, the sender's debit must roll back.
 
-Đây là demo phục vụ test, không phải hệ thống thanh toán đầy đủ: chưa có idempotency key, audit, kiểm soát số học overflow, giới hạn retry/lock ordering hoặc xử lý outcome không xác định sau mất kết nối khi commit.
+This is a demo for testing, not a complete payment system: it omits idempotency keys, auditing, arithmetic overflow checks, retry/lock-ordering limits, and handling ambiguous outcomes after losing connection during commit.
 
-## 13. Fixture database in-memory theo từng test
+## 13. Per-Test In-Memory Database Fixture
 
-`JdbcDataSource` là class thuộc **H2**, được dùng trong test chứ không đưa vào production source.
+`JdbcDataSource` is an **H2** class used in tests, not in production source code.
 
 ```java
 JdbcDataSource ds = new JdbcDataSource();
@@ -582,13 +582,13 @@ ds.setUser("sa");
 Connection anchor = ds.getConnection();
 ```
 
-**Vì sao giữ `anchor`?** H2 database in-memory theo URL mặc định có thể bị đóng khi connection cuối cùng đóng. Repository của ví dụ lấy connection riêng mỗi lời gọi; nếu không giữ một connection mở đến cuối test, schema có thể biến mất giữa các lời gọi.
+**Why keep an `anchor` connection?** By default, an H2 in-memory database named by URL can shut down when its last connection closes. The sample repository opens a separate connection per call; without keeping one connection open until the end of the test, the schema could vanish between calls.
 
-Tránh mặc định thêm `DB_CLOSE_DELAY=-1` cho mọi test: khi đó database có thể tồn tại đến hết JVM, khiến fixture không được giải phóng như kỳ vọng. Mỗi test dùng tên riêng và đóng `anchor` tại teardown.
+Avoid adding `DB_CLOSE_DELAY=-1` everywhere by default: it can keep the database alive until JVM exit, preventing expected fixture cleanup. Each test uses a unique name and closes `anchor` during teardown.
 
-## 14. Test DB hoàn chỉnh: DatabaseIntegrationTest.java
+## 14. Complete DB Test: DatabaseIntegrationTest.java
 
-Tệp `src/test/java/com/example/integration/DatabaseIntegrationTest.java`:
+File `src/test/java/com/example/integration/DatabaseIntegrationTest.java`:
 
 ```java
 package com.example.integration;
@@ -689,43 +689,43 @@ class DatabaseIntegrationTest {
 }
 ```
 
-### 14.1. Bằng chứng từ transaction rollback
+### 14.1. Evidence from Transaction Rollback
 
-`transfer(1,999,30)` giảm số dư người gửi trước khi phát hiện người nhận không có. Test không chỉ assert exception, mà còn assert `balance(1) == 100`. Điều đó xác nhận **tác dụng phụ ở bước đầu đã rollback**.
+`transfer(1,999,30)` debits the sender before discovering the receiver does not exist. The test asserts not only the exception, but also `balance(1) == 100`. That proves **the first step's side effect rolled back**.
 
-Nếu test chỉ kiểm tra exception, một implementation sai có thể ném lỗi sau khi đã commit bước trừ tiền.
+If a test only checked the exception, a buggy implementation could throw after already committing the debit.
 
-### 14.2. Bằng chứng từ cập nhật đồng thời
+### 14.2. Evidence from Concurrent Updates
 
-Hai thread đều muốn rút 80 từ số dư ban đầu 100; chỉ một giao dịch được phép thành công. Thứ tự thread nào thắng **không xác định**, nhưng invariant được kiểm tra là:
+Two threads both try to withdraw 80 from an initial balance of 100; only one transaction may succeed. Which thread wins is **nondeterministic**, while the checked invariant is:
 
-- Đúng một lần rút thành công.
-- Số dư cuối bằng 20.
-- Không có âm số dư hoặc mất cập nhật.
+- Exactly one withdrawal succeeds.
+- Final balance equals 20.
+- No negative balance or lost update occurs.
 
-`CountDownLatch` giúp hai task bắt đầu gần nhau hơn, nhưng không buộc một lịch CPU cụ thể. Kết quả một lần chạy không chứng minh mọi khả năng xen kẽ; kết hợp thêm stress test/reasoning khi invariant đồng thời quan trọng.
+`CountDownLatch` helps the two tasks start close together without forcing a specific CPU schedule. A single green run does not prove all interleavings; combine with stress tests and formal reasoning when concurrency invariants are critical.
 
-### 14.3. Giới hạn timeout và cleanup
+### 14.3. Timeout Bounds and Cleanup
 
-`Future.get(10, TimeUnit.SECONDS)` giới hạn thời gian chờ kết quả ở test caller. Với test có nguy cơ treo thực sự, cần kế hoạch `shutdownNow()`/interruption và bảo vệ thread chờ. `ExecutorService.close()` có thể đợi task hoàn tất; không dùng task vô hạn trong suite CI.
+`Future.get(10, TimeUnit.SECONDS)` bounds how long the test caller waits. For tests that genuinely risk hanging, plan `shutdownNow()`/interruption and protect waiting threads. `ExecutorService.close()` waits for tasks to finish; avoid unbounded tasks in CI suites.
 
-## 15. Test database schema, constraint và negative paths
+## 15. Testing Database Schemas, Constraints, and Negative Paths
 
-Test dữ liệu hợp lệ chưa đủ. Cần ít nhất những trường hợp sau:
+Testing valid data is not enough. Cover at least the following:
 
-| Điều kiện | Assertion |
+| Condition | Assertion |
 |---|---|
-| Insert thành công | `SELECT` trả đúng bản ghi |
-| Trùng primary key | Database trả `SQLException` |
-| Balance âm | `CHECK (balance >= 0)` từ chối |
-| Cột bắt buộc null | `NOT NULL` từ chối |
-| Không đủ số dư | `withdraw` trả false, số dư giữ nguyên |
-| Người nhận không tồn tại | `transfer` rollback người gửi |
-| Cập nhật đồng thời | Invariant tài khoản còn đúng |
-| Kết nối bị lỗi | Không giả vờ transaction đã commit |
-| Deadlock/serialization failure | Phân loại và retry **toàn transaction** khi phù hợp |
+| Successful insert | `SELECT` returns the exact record |
+| Duplicate primary key | Database throws `SQLException` |
+| Negative balance | `CHECK (balance >= 0)` rejects it |
+| Null in required column | `NOT NULL` rejects it |
+| Insufficient balance | `withdraw` returns false, balance unchanged |
+| Missing receiver | `transfer` rolls back sender |
+| Concurrent updates | Account invariants still hold |
+| Broken connection | Does not pretend transaction committed |
+| Deadlock/serialization failure | Classifies and retries the **entire transaction** when appropriate |
 
-Ví dụ assert constraint:
+Example asserting a constraint:
 
 ```java
 @Test
@@ -737,28 +737,28 @@ void refusesNegativeBalance() {
 }
 ```
 
-Đặt test trên trong `DatabaseIntegrationTest`, nó dùng cùng fixture từ `@BeforeEach`. Không cần mock SQL error vì H2 thực thi constraint thật.
+Placed inside `DatabaseIntegrationTest`, this test uses the same fixture from `@BeforeEach`. No need to mock SQL errors because H2 enforces the real constraint.
 
-### 15.1. Cùng tên isolation không có nghĩa cùng semantics
+### 15.1. Same Isolation Name Does Not Mean Identical Semantics
 
-Một test dùng H2 ở isolation mặc định không chứng minh ứng dụng sẽ có đúng hành vi ở PostgreSQL `READ COMMITTED`/`REPEATABLE READ`. DBMS có thể khác về MVCC, predicate locking, deadlock detection, collation, index và SQL dialect.
+Passing a test on H2 under default isolation does not prove the application behaves identically on PostgreSQL `READ COMMITTED`/`REPEATABLE READ`. DBMS engines differ in MVCC, predicate locking, deadlock detection, collations, indexes, and SQL dialects.
 
-### 15.2. Đừng retry mọi SQLException
+### 15.2. Do Not Retry Every SQLException
 
-SQL syntax, password sai hoặc business constraint thường không phải lỗi transient. Với lost connection ngay sau `commit()`, trạng thái commit có thể không chắc chắn; retry nghiệp vụ có side effect phải có idempotency/reconciliation phù hợp.
+SQL syntax errors, bad passwords, or business constraint violations are normally not transient. With a lost connection right after `commit()`, commit outcome can be uncertain; retrying side-effectful business work requires proper idempotency or reconciliation.
 
-## 16. Khi nào dùng PostgreSQL/MySQL thật cho integration test?
+## 16. When to Use Real PostgreSQL/MySQL for Integration Tests?
 
-Khi production sử dụng DBMS cụ thể, các chức năng sau nên được kiểm tra trên chính engine đó:
+When production uses a concrete DBMS, test these features on that actual engine:
 
 - `SELECT ... FOR UPDATE`, `NOWAIT`, `SKIP LOCKED`.
-- Isolation, MVCC, deadlock và serialization failure.
-- JSONB, arrays, `ON CONFLICT`, `RETURNING` hoặc stored procedures.
-- Transaction DDL, triggers, collations và timezone.
-- Schema migrations thật, indexing và constraint riêng.
-- SQLState và hành vi timeout của driver/DBMS.
+- Isolation levels, MVCC, deadlocks, and serialization failures.
+- JSONB, arrays, `ON CONFLICT`, `RETURNING`, or stored procedures.
+- Transactional DDL, triggers, collations, and timezones.
+- Real schema migrations, indexing, and engine-specific constraints.
+- Driver/DBMS SQLState codes and timeout behavior.
 
-Có thể dùng **Testcontainers** hoặc môi trường database tạm do CI quản lý. Quy trình:
+You can use **Testcontainers** or ephemeral CI-managed databases. Workflow:
 
 ```text
 Start disposable DB container
@@ -771,30 +771,30 @@ Start disposable DB container
     -> stop container and clean resources
 ```
 
-Để dùng Testcontainers, phải thêm đúng dependency cho phiên bản được dự án chọn và có Docker/container runtime tương thích. Đoạn trên là **quy trình**, không giả định thư viện Testcontainers nằm trong JDK.
+To use Testcontainers, add the dependency for your project's chosen version and ensure a compatible Docker/container runtime. The flow above is a **process**, not an assumption that Testcontainers lives inside the JDK.
 
-### 16.1. Không đưa H2 schema riêng vào suite PostgreSQL thật
+### 16.1. Do Not Put a Custom H2 Schema in a Real PostgreSQL Suite
 
-Một schema test copy/paste có thể khác migration production một cách tinh vi. Với DBMS thật, **chạy migration của ứng dụng** rồi seed dữ liệu thử nghiệm. Nếu logic production dùng transaction từ framework, cần test chính transaction boundary đó chứ không tạo một transaction giả bao quanh toàn bộ test.
+A copy-pasted test schema can subtly diverge from production migrations. Against a real DBMS, **run the application's actual migrations** and then seed test data. If production logic uses framework-managed transactions, test that exact transaction boundary rather than wrapping the entire test in a synthetic outer transaction.
 
-## 17. Isolation và vòng đời dữ liệu của DB test
+## 17. Isolation and Data Lifecycles in DB Tests
 
-Bốn lựa chọn:
+Four options:
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When Appropriate | Risk |
 |---|---|---|
-| DB mới mỗi test | Test nhỏ, tối đa isolation | Startup có thể chậm |
-| Schema riêng mỗi test | Dùng chung một DB service | Cần cleanup schema |
-| Transaction rollback sau test | Code sử dụng cùng transaction | Code khác connection/thread có thể thoát rollback |
-| Cleanup bảng theo fixture | Suite có DB dùng chung | Va chạm khi chạy song song |
+| Fresh DB per test | Small tests, maximum isolation | Startup can be slow |
+| Dedicated schema per test | Shared single DB service | Requires schema cleanup |
+| Transaction rollback after test | Code uses the same transaction | Code opening another connection/thread escapes rollback |
+| Table cleanup per fixture | Suite with a shared DB | Collisions during parallel runs |
 
-Ví dụ dùng tên DB in-memory riêng nên các test không có dữ liệu chung. `@AfterEach` đóng anchor để database hết vòng đời khi connection cuối đóng.
+The example uses distinct in-memory DB names so tests share no data. `@AfterEach` closes the anchor connection so the database ends its lifecycle when the last connection closes.
 
-**Không coi rollback do test framework tạo là bảo đảm cho các transaction do ứng dụng mở trên connection khác.** Với luồng bất đồng bộ hoặc nhiều service, cần database/schema/namespace riêng đủ mạnh.
+**Do not treat test-framework rollback as a guarantee for transactions opened by the application on separate connections.** For asynchronous flows or multi-service tests, use sufficiently strong database/schema/namespace isolation.
 
-## 18. Kiểm thử filesystem thật với @TempDir
+## 18. Testing Real Filesystems with @TempDir
 
-File integration test không nên ghi vào thư mục hiện tại, `user.home`, `C:\temp` hay một đường dẫn hệ thống cố định. JUnit Jupiter hỗ trợ `@TempDir`:
+File integration tests must not write to the current working directory, `user.home`, `C:\temp`, or a fixed system path. JUnit Jupiter supports `@TempDir`:
 
 ```java
 import org.junit.jupiter.api.io.TempDir;
@@ -806,15 +806,15 @@ class ExampleTest {
 }
 ```
 
-Từ `sandbox`, test tạo và kiểm tra file thật qua NIO. JUnit quản lý lifecycle thư mục tạm; nếu test mở stream/channel, code vẫn phải đóng để JUnit dọn được, đặc biệt trên Windows.
+Inside `sandbox`, tests create and inspect real files via NIO. JUnit manages the temporary directory lifecycle; if a test opens streams or channels, code must still close them so JUnit can clean up, especially on Windows.
 
-### 18.1. Vì sao không chỉ mock Files.writeString?
+### 18.1. Why Not Just Mock Files.writeString?
 
-Mock `Files` có thể test nhánh xử lý lỗi được giả lập, nhưng không kiểm chứng UTF-8, open option, file already exists, permission hoặc dữ liệu thực sự tồn tại trên filesystem.
+Mocking `Files` can test simulated error branches, but does not verify UTF-8 encoding, open options, file-already-exists behavior, permissions, or bytes actually written to disk.
 
-## 19. Code production: ReportStore.java
+## 19. Production Code: ReportStore.java
 
-Tệp `src/main/java/com/example/integration/ReportStore.java`:
+File `src/main/java/com/example/integration/ReportStore.java`:
 
 ```java
 package com.example.integration;
@@ -866,21 +866,21 @@ public final class ReportStore {
 }
 ```
 
-### 19.1. UTF-8 là phần của contract
+### 19.1. UTF-8 Is Part of the Contract
 
-`Files.writeString` và `Files.readString` được gọi với `StandardCharsets.UTF_8` tường minh. Test với chữ tiếng Việt giúp bắt lỗi chuyển đổi charset hoặc thay đổi mặc định theo môi trường.
+`Files.writeString` and `Files.readString` explicitly pass `StandardCharsets.UTF_8`. Testing with accented Vietnamese text catches charset conversion errors or environment-dependent defaults.
 
-### 19.2. CREATE_NEW không phải overwrite
+### 19.2. CREATE_NEW Does Not Overwrite
 
-`StandardOpenOption.CREATE_NEW` yêu cầu tạo mới; nếu đường dẫn đã tồn tại, thao tác thất bại thay vì ghi đè. Điều đó thể hiện contract "tên report duy nhất".
+`StandardOpenOption.CREATE_NEW` requires creating a new file; if the target exists, the operation fails instead of overwriting. This enforces the "unique report name" contract.
 
-### 19.3. Path validation chưa phải sandbox bảo mật hoàn chỉnh
+### 19.3. Path Validation Alone Is Not a Full Security Sandbox
 
-Regex ngăn `../`, absolute path và separator, nhưng khi thư mục gốc do attacker kiểm soát vẫn có thể có symlink/TOCTOU. Với môi trường không đáng tin cậy cần kiểm soát ownership, symbolic links và path resolution sâu hơn, không chỉ `normalize()`.
+The regex blocks `../`, absolute paths, and separators, yet if the root directory is attacker-controlled, symlinks or TOCTOU races can still occur. In untrusted environments, enforce deeper checks on ownership, symbolic links, and path resolution rather than relying solely on `normalize()`.
 
-## 20. Test filesystem hoàn chỉnh: FilesystemIntegrationTest.java
+## 20. Complete Filesystem Test: FilesystemIntegrationTest.java
 
-Tệp `src/test/java/com/example/integration/FilesystemIntegrationTest.java`:
+File `src/test/java/com/example/integration/FilesystemIntegrationTest.java`:
 
 ```java
 package com.example.integration;
@@ -948,17 +948,17 @@ class FilesystemIntegrationTest {
 }
 ```
 
-### 20.1. Vì sao test cả nội dung sau khi lỗi?
+### 20.1. Why Assert Content After Failure?
 
-Nếu ghi lần thứ hai bị từ chối nhưng implementation đã cắt ngắn file trước khi ném exception, chỉ assert exception sẽ không phát hiện lỗi. `assertEquals("first", store.read(...))` kiểm tra hậu điều kiện thực sự.
+If a second write is rejected yet the implementation truncated the existing file before throwing, asserting only the exception would miss the bug. `assertEquals("first", store.read(...))` verifies the real postcondition.
 
-### 20.2. @TempDir không giả lập filesystem
+### 20.2. @TempDir Does Not Fake the Filesystem
 
-`@TempDir` tạo thư mục ở hệ điều hành/file system thật; hành vi `FileAlreadyExistsException`, file handles và byte encoding được kiểm tra thật. Dù vậy, test trên Linux không chứng minh file lock hoặc case-sensitivity trên Windows có cùng behavior.
+`@TempDir` creates a directory on the real OS/filesystem; `FileAlreadyExistsException`, file handles, and byte encodings are exercised for real. Still, passing on Linux does not prove identical file-locking or case-sensitivity behavior on Windows.
 
-## 21. Ghi đè an toàn, atomic move và durability
+## 21. Safe Overwrites, Atomic Moves, and Durability
 
-Nếu hợp đồng là **cập nhật report hiện có**, có thể tạo file tạm cùng thư mục rồi đổi tên:
+If the contract requires **updating an existing report**, you can write to a temp file in the same directory and rename it:
 
 ```java
 Path temporary = Files.createTempFile(
@@ -983,33 +983,33 @@ try {
 }
 ```
 
-Đây là **snippet minh họa**: `directory`, `newContent` và `target` phải được khai báo. `ATOMIC_MOVE` không được bảo đảm trên mọi filesystem, có thể ném `AtomicMoveNotSupportedException`. Nếu fallback sang non-atomic move, phải ghi rõ rằng bảo đảm nguyên tử đã thay đổi.
+This is an **illustrative snippet**: `directory`, `newContent`, and `target` must be declared. `ATOMIC_MOVE` is not guaranteed on all filesystems and may throw `AtomicMoveNotSupportedException`. When falling back to a non-atomic move, document clearly that atomicity guarantees have changed.
 
-### 21.1. Các test cần có
+### 21.1. Tests Needed
 
-- File đích không bị ghi nửa chừng khi quá trình ghi file tạm lỗi.
-- File đích được thay đúng trong trường hợp thành công.
-- File tạm được cleanup khi thất bại.
-- Code xử lý trường hợp atomic move unsupported theo chính sách đã chọn.
+- Destination file is not left half-written if writing the temporary file fails.
+- Destination file is replaced properly on success.
+- Temporary file is cleaned up on failure.
+- Code handles unsupported atomic moves per the chosen policy.
 
-**Atomic replacement không đồng nghĩa dữ liệu đã được flush bền vững ra thiết bị lưu trữ**. Nếu nghiệp vụ yêu cầu crash durability, phải xem xét `FileChannel.force`, filesystem và OS contract.
+**Atomic replacement does not guarantee data has been durably flushed to physical storage.** If business requirements demand crash durability, evaluate `FileChannel.force`, filesystem guarantees, and OS contracts.
 
-## 22. Khác biệt filesystem giữa môi trường CI và production
+## 22. Filesystem Differences Between CI and Production
 
-| Trường hợp | Điều nên kiểm thử |
+| Aspect | What to Test |
 |---|---|
-| Linux vs Windows | File đang mở, cách xử lý rename/delete |
-| Case-sensitive vs insensitive | Tên file viết hoa/thường |
-| Unicode normalization | Tên file/chữ có dấu |
-| Permission | Quyền user thật; root có thể vượt qua một số lỗi dự kiến |
-| Symlink | Đường dẫn có thể thoát khỏi thư mục dù đã normalize |
-| Atomic move | Hệ thống tập tin có hỗ trợ không |
-| File lock | Chỉ có thể xác minh chắc trên môi trường có semantics tương ứng |
-| Disk full | Cần fault injection hoặc sandbox kiểm soát, không làm đầy ổ đĩa CI |
+| Linux vs Windows | Open file handles, rename/delete semantics |
+| Case-sensitive vs insensitive | Uppercase/lowercase filenames |
+| Unicode normalization | Accented filenames and text |
+| Permissions | Real non-root user permissions; root can bypass expected failures |
+| Symlinks | Paths escaping a directory even after normalization |
+| Atomic move | Whether the target filesystem supports it |
+| File locks | Verifiable reliably only on an OS with matching semantics |
+| Disk full | Requires fault injection or a controlled sandbox; never fill CI disks |
 
-Không làm bài test "disk full" bằng cách ghi vô hạn vào ổ chứa source hoặc volume chung; đó là hành vi nguy hiểm cho toàn bộ pipeline.
+Never implement a "disk full" test by writing unbounded data to the source volume or shared volume; that endangers the entire pipeline.
 
-## 23. HTTP + DB + file trong một workflow
+## 23. HTTP + DB + File in One Workflow
 
 ```mermaid
 flowchart LR
@@ -1020,27 +1020,27 @@ flowchart LR
     E --> F["HTTP result"]
 ```
 
-Vấn đề khó nhất ở đây là **partial failure**.
+The hardest problem here is **partial failure**.
 
-- JDBC transaction chỉ quản lý những câu SQL trong transaction.
-- `Files.writeString` thao tác trên filesystem, không thuộc transaction JDBC.
-- Nếu DB commit thành công rồi ghi file lỗi, DB không tự rollback.
-- Nếu file đã tạo nhưng DB rollback, file không tự biến mất.
+- A JDBC transaction only governs SQL statements inside that transaction.
+- `Files.writeString` touches the filesystem outside the JDBC transaction.
+- If the DB commits and then file writing fails, the DB does not automatically roll back.
+- If a file was created and then the DB rolls back, the file does not vanish automatically.
 
-### 23.1. Chọn contract trước khi viết test
+### 23.1. Choose the Contract Before Writing Tests
 
-Một hệ thống có thể:
+A system may:
 
-1. Trả lỗi và rollback trước khi commit (nếu tất cả thay đổi vẫn ở trong transaction).
-2. Ghi trạng thái `PENDING_EXPORT` và worker xử lý file sau commit.
-3. Ghi outbox record trong cùng DB transaction rồi retry file write idempotently.
-4. Áp dụng compensation theo workflow có thể đảo ngược.
+1. Return an error and roll back before committing (if all changes remain inside the transaction).
+2. Persist a `PENDING_EXPORT` state and let a worker write the file after commit.
+3. Write an outbox record in the same DB transaction and retry file writing idempotently.
+4. Apply compensation for reversible workflows.
 
-Không có một đáp án phù hợp mọi nghiệp vụ. Test phải assert **trạng thái cuối theo hợp đồng đã chọn**, không tự giả định file/DB là một transaction phân tán.
+No single answer fits every domain. Tests must assert the **final state defined by the chosen contract**, never assuming files and databases share a distributed transaction.
 
-## 24. Test bất đồng bộ và eventual consistency
+## 24. Testing Async Workflows and Eventual Consistency
 
-Nếu tác vụ xuất file chạy background, assert `Files.exists` ngay sau HTTP 202 có thể fail vì worker chưa chạy. Thay vì `Thread.sleep(3000)` cố định, hãy **chờ điều kiện tới deadline**:
+If report export runs in the background, asserting `Files.exists` immediately after HTTP 202 can fail before the worker finishes. Instead of a fixed `Thread.sleep(3000)`, **wait for the condition up to a deadline**:
 
 ```java
 long deadline = System.nanoTime()
@@ -1063,43 +1063,43 @@ org.junit.jupiter.api.Assertions.assertTrue(
 );
 ```
 
-Đây là **đoạn minh họa**; `expectedReport` là Path do test tạo. Polling phải có giới hạn, xử lý interruption, và tránh đọc trạng thái chưa hoàn tất như một trạng thái thành công.
+This is an **illustrative snippet**; `expectedReport` is a `Path` created by the test. Polling must be bounded, handle interruption, and avoid treating an incomplete file as success.
 
-Trong cùng process, có thể điều phối bằng `CountDownLatch`/`CompletableFuture` thay vì polling file. Với hệ thống nhiều process, phải quan sát điều kiện qua HTTP/DB/file thực tế.
+Within the same process, coordinate via `CountDownLatch`/`CompletableFuture` instead of polling files. Across processes, observe real HTTP/DB/file conditions.
 
-## 25. Fault injection theo ranh giới
+## 25. Fault Injection by Boundary
 
-| Ranh giới | Lỗi cần tạo | Cách có kiểm soát |
+| Boundary | Fault to Induce | Controlled Mechanism |
 |---|---|---|
-| HTTP | 404, 429, 503 | Handler của test server |
-| HTTP | Body sai schema/charset | Response fixture |
-| HTTP | Timeout, broken connection | Server có điều phối và deadline |
-| DB | Duplicate primary key, CHECK violation | Database thử nghiệm |
-| DB | Rollback sau một update | Transaction integration test |
-| DB | Deadlock hoặc lock wait | DBMS thật trong suite chuyên biệt |
-| File | Tên file đã tồn tại | `CREATE_NEW` trong `@TempDir` |
-| File | Path invalid | Input validation |
-| File | Permission denied | Sandbox với quyền được cấu hình |
-| Workflow | File write lỗi sau DB commit | Stub/fault injector tại filesystem boundary và assert trạng thái nghiệp vụ |
+| HTTP | 404, 429, 503 | Test server handler |
+| HTTP | Invalid schema/charset body | Response fixture |
+| HTTP | Timeout, broken connection | Coordinated server + deadline |
+| DB | Duplicate primary key, CHECK violation | Test database |
+| DB | Rollback after an update | Transaction integration test |
+| DB | Deadlock or lock wait | Real DBMS in dedicated suite |
+| File | Existing filename | `CREATE_NEW` inside `@TempDir` |
+| File | Invalid path | Input validation |
+| File | Permission denied | Sandbox with configured permissions |
+| Workflow | File write failure after DB commit | Stub/fault injector at filesystem boundary + verify business state |
 
-Không gọi một test "failure injection" nếu nó chỉ mock một exception rồi bỏ qua mọi hậu điều kiện. Hãy xác minh **điều gì được commit, điều gì được rollback và trạng thái nào phải được khôi phục**.
+Never call a test "failure injection" if it merely mocks an exception and ignores all postconditions. Verify **what committed, what rolled back, and what state must be restored**.
 
-## 26. Determinism: nguồn flaky test phổ biến
+## 26. Determinism: Common Sources of Flaky Tests
 
-Một số lỗi:
+Typical bugs:
 
-- Port cố định 8080 bị service khác chiếm.
-- Database tên `test` dùng chung trong nhiều CI worker.
-- Test phụ thuộc thứ tự test method.
-- Bỏ cleanup server/file handles.
-- Dùng `Thread.sleep` làm đồng bộ chính.
-- So SQL rows không có `ORDER BY`.
-- So JSON dựa vào thứ tự key khi contract không yêu cầu.
-- Dùng `Instant.now()` và timezone mặc định cho assertion chính xác tuyệt đối.
-- Giả định thread A luôn hoàn thành trước thread B.
-- Hardcode path `C:\temp` hoặc `/tmp`.
+- Fixed port 8080 occupied by another service.
+- Shared database named `test` across multiple CI workers.
+- Tests depending on test-method execution order.
+- Unclosed server/file handles.
+- Using `Thread.sleep` as primary synchronization.
+- Comparing SQL rows without `ORDER BY`.
+- Comparing JSON by key order when the contract does not require it.
+- Using `Instant.now()` and default timezones for exact assertions.
+- Assuming thread A always finishes before thread B.
+- Hardcoding paths like `C:\temp` or `/tmp`.
 
-### 26.1. Inject Clock thay vì đoán thời gian
+### 26.1. Inject Clock Instead of Guessing Time
 
 ```java
 import java.time.Clock;
@@ -1118,34 +1118,34 @@ final class ExpiryPolicy {
 }
 ```
 
-Test có thể dùng `Clock.fixed(...)` cho dữ liệu hết hạn, không phụ thuộc thời điểm CI chạy.
+Tests can pass `Clock.fixed(...)` for expiration data without depending on when CI runs.
 
-## 27. Test lifecycle và cleanup
+## 27. Test Lifecycle and Cleanup
 
-Quyền sở hữu tài nguyên cần rõ:
+Resource ownership must be explicit:
 
-| Tài nguyên | Khi tạo | Khi dọn |
+| Resource | Created | Cleaned Up |
 |---|---|---|
-| HTTP server | `@BeforeEach` hoặc test fixture | `@AfterEach`, stop server |
-| HTTP client | Test/app owner | `close()` khi không còn request |
-| JDBC connection | Mỗi thao tác/transaction | `try-with-resources` |
+| HTTP server | `@BeforeEach` or test fixture | `@AfterEach`, stop server |
+| HTTP client | Test/app owner | `close()` when requests are done |
+| JDBC connection | Per operation/transaction | `try-with-resources` |
 | H2 anchor connection | `@BeforeEach` | `@AfterEach` |
-| Temp directory | JUnit `@TempDir` | JUnit extension theo lifecycle |
-| `Files.list` stream | Trong test | `try-with-resources` |
-| Executor | Test owner | Shutdown và wait theo contract |
-| DB container | Test suite/CI fixture | Teardown sau suite |
+| Temp directory | JUnit `@TempDir` | JUnit extension lifecycle |
+| `Files.list` stream | Inside test | `try-with-resources` |
+| Executor | Test owner | Shutdown and await per contract |
+| DB container | Test suite/CI fixture | Teardown after suite |
 
-Không tự động shutdown pool hoặc DataSource được **tiêm từ bên ngoài** khi một method kết thúc, trừ khi component thực sự sở hữu nó.
+Never automatically shut down a pool or `DataSource` **injected from outside** when a single method ends, unless that component genuinely owns it.
 
-## 28. Vận hành bộ test trong CI
+## 28. Running the Test Suite in CI
 
-Chạy suite:
+Run the full suite:
 
 ```bash
 mvn test
 ```
 
-Chạy riêng một lớp:
+Run a single class:
 
 ```bash
 mvn -Dtest=HttpIntegrationTest test
@@ -1153,133 +1153,133 @@ mvn -Dtest=DatabaseIntegrationTest test
 mvn -Dtest=FilesystemIntegrationTest test
 ```
 
-Surefire thường ghi kết quả vào `target/surefire-reports/`.
+Surefire usually writes reports under `target/surefire-reports/`.
 
-Kiểm tra cả:
+Verify as well:
 
-- Chạy độc lập một class.
-- Chạy mọi class nhiều lần.
-- Chạy trên CI dùng JDK 27, cấu hình OS/container thật.
-- Khi bật chạy song song, port/database/file không va chạm.
-- Test thất bại có assertion/stack trace dễ truy nguyên.
-- Không có credential, secret hoặc dữ liệu production trong logs.
+- Running a single class in isolation.
+- Running every class multiple times.
+- Running in CI with JDK 27 and real OS/container configuration.
+- Zero port/database/file collisions under parallel execution.
+- Actionable assertions and stack traces on test failures.
+- No credentials, secrets, or production data in logs.
 
-Với test DB container chậm, có thể dùng Maven Failsafe, profile hoặc tag để chia giai đoạn unit/local integration/DBMS integration; đó là lựa chọn pipeline, không có nghĩa mọi test phải khởi động container.
+For slow DB container tests, use Maven Failsafe, profiles, or tags to separate unit, local integration, and real-DBMS integration stages; that is a pipeline choice and does not mean every test needs a container.
 
-## 29. Bảo mật và môi trường thử nghiệm
+## 29. Security and Test Environments
 
-### 29.1. Không gọi nhầm production
+### 29.1. Never Hit Production by Mistake
 
-Config test phải trỏ tới URL/DB riêng, với account có quyền hạn nhỏ nhất. Không lấy `DATABASE_URL` production từ môi trường CI chung rồi dùng nó để chạy `DROP TABLE`/migration.
+Test configuration must point to isolated URLs/DBs using least-privilege accounts. Never read a shared CI `DATABASE_URL` pointing at production and run `DROP TABLE` or migrations against it.
 
-### 29.2. HTTP server bind loopback
+### 29.2. Bind HTTP Test Servers to Loopback
 
-Với stub không có authentication, bind `127.0.0.1` thay vì `0.0.0.0` để không công khai endpoint test ra mạng.
+For unauthenticated test stubs, bind `127.0.0.1` instead of `0.0.0.0` so test endpoints are not exposed on the network.
 
-### 29.3. Không tắt TLS verification
+### 29.3. Never Disable TLS Verification
 
-HTTPS test dùng test certificate/trust store phù hợp; không thiết lập "trust all" như cách sửa nhanh SSL error.
+HTTPS tests should use proper test certificates/trust stores; never configure "trust all" as a shortcut around SSL errors.
 
-### 29.4. Không xóa file ngoài sandbox
+### 29.4. Never Delete Files Outside the Sandbox
 
-Chỉ cleanup đúng tài nguyên test đã tạo. Không xóa toàn bộ `java.io.tmpdir` hoặc đường dẫn xây từ input chưa kiểm tra.
+Clean up only test-created resources. Never delete all of `java.io.tmpdir` or paths constructed from unvalidated input.
 
-### 29.5. Bảo vệ test artifacts
+### 29.5. Protect Test Artifacts
 
-Báo cáo test, database dumps, HTTP logs và file output có thể chứa dữ liệu nhạy cảm. Áp dụng giới hạn quyền truy cập, retention và cơ chế xóa của CI.
+Test reports, database dumps, HTTP logs, and output files can contain sensitive data. Enforce access controls, retention limits, and CI cleanup policies.
 
-## 30. Những hiểu lầm thường gặp
+## 30. Common Misconceptions
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| Mock mọi dependency là integration test | Chưa đi qua HTTP/DB/file thật |
-| Có HttpClient là tự động test provider thật | Handler test có thể chỉ là stub |
-| H2 có cùng isolation với PostgreSQL | Phải test engine production cho semantics đặc thù |
-| Một test có rollback sẽ rollback mọi connection | Không đúng khi code mở connection mới/thread khác |
-| Cổng 8080 luôn trống | Nên dùng bind port 0 |
-| `Thread.sleep(500)` bảo đảm readiness | Chỉ là một khoảng chờ đoán |
-| Assert không ném exception là đủ | Phải assert response và hậu điều kiện |
-| `@TempDir` là fake filesystem | Là filesystem thật được JUnit quản lý |
-| `CREATE_NEW` ghi đè file cũ | Từ chối khi file tồn tại |
-| `Files.move(ATOMIC_MOVE)` được hỗ trợ mọi nơi | Có thể không được hỗ trợ |
-| File write rollback theo JDBC rollback | Hai resource manager khác nhau |
-| Database test luôn phải chạy production | Tuyệt đối không dùng production dữ liệu thật |
-| Một concurrency test pass là không còn race | Chỉ một số lịch chạy đã được kiểm chứng |
-| Timeout HTTP nghĩa server ngừng xử lý | Không bảo đảm |
-| Test càng nhiều hệ thống ngoài càng tốt | Thường tăng độ chậm/flaky nếu không cô lập |
-| Test chạy cả suite pass là đủ | Cần chạy độc lập, tránh order dependency |
+| Mocking every dependency is an integration test | Never exercises real HTTP/DB/files |
+| Using `HttpClient` automatically tests the real provider | Test handler may only be a stub |
+| H2 has the same isolation as PostgreSQL | Must test production engine for engine-specific semantics |
+| Test rollback rolls back every connection | Fails when code opens new connections or threads |
+| Port 8080 is always free | Bind ephemeral port 0 instead |
+| `Thread.sleep(500)` guarantees readiness | Only a guess at wait time |
+| Asserting no exception is thrown suffices | Must assert responses and postconditions |
+| `@TempDir` is a fake filesystem | It is a real filesystem managed by JUnit |
+| `CREATE_NEW` overwrites existing files | Fails when the file already exists |
+| `Files.move(ATOMIC_MOVE)` works everywhere | May be unsupported on some filesystems |
+| File writes roll back with JDBC transactions | Two separate resource managers |
+| DB tests must run against production | Never run tests against live production data |
+| One passing concurrency test proves zero races | Only proves one observed interleaving |
+| HTTP timeout stops server-side processing | Not guaranteed |
+| Testing as many external systems as possible is always better | Increases slowness and flakiness if unisolated |
+| Passing in the full suite run is enough | Must also pass standalone without order dependencies |
 
-## 31. Checklist review integration test
+## 31. Integration Test Review Checklist
 
-**HTTP:** request method/path, status/headers/body, UTF-8, timeout, port động, lifecycle, có phải stub hay provider thật?
+**HTTP:** request method/path, status/headers/body, UTF-8, timeouts, ephemeral port, lifecycle, stub vs. real provider clarity?
 
-**Database:** SQL qua driver thật, schema/migration phù hợp, transaction/rollback, constraint, data isolation, test concurrent, khác biệt H2/production?
+**Database:** SQL via real driver, matching schema/migrations, transactions/rollback, constraints, data isolation, concurrency tests, H2 vs. production differences?
 
-**Filesystem:** `@TempDir`, UTF-8, open options, duplicate/missing file, path traversal, cleanup streams, hành vi OS-specific?
+**Filesystem:** `@TempDir`, UTF-8, open options, duplicate/missing files, path traversal, stream cleanup, OS-specific behavior?
 
-**Toàn bộ:** chạy lặp lại, không phụ thuộc thứ tự, deadline, không gọi Internet ngoài ý muốn, không rò secrets, failure injection có hậu điều kiện, tài nguyên đều có owner?
+**Overall:** repeatable, order-independent, deadlines enforced, no unintended Internet calls, no leaked secrets, failure injection checks postconditions, every resource has an owner?
 
-## 32. Bài tập thực hành
+## 32. Practice Exercises
 
-### Bài 1. Phân loại cấp kiểm thử
+### Exercise 1. Classifying Test Levels
 
-Cho năm test: mock `HttpClient.send`, dùng `HttpServer` local, H2 in-memory, PostgreSQL container, và một hành trình staging end-to-end. Hãy phân loại và nêu ranh giới từng test kiểm chứng.
+Given five tests—mocking `HttpClient.send`, using a local `HttpServer`, in-memory H2, a PostgreSQL container, and a staging end-to-end journey—classify each and state the exact boundary it verifies.
 
-### Bài 2. Test HTTP header
+### Exercise 2. Testing HTTP Headers
 
-Sửa test server trả 406 nếu request thiếu `Accept: application/json`. Test `ItemClient` gửi đúng header và phân biệt HTTP 406 với lỗi mạng.
+Modify the test server to return 406 if a request lacks `Accept: application/json`. Test that `ItemClient` sends the right header and distinguishes HTTP 406 from network errors.
 
-### Bài 3. UTF-8 qua HTTP
+### Exercise 3. UTF-8 Over HTTP
 
-Cho server trả `{"name":"Cà phê Việt"}` dưới UTF-8; assert client nhận chuỗi đúng. Nếu dùng JSON parser, so giá trị field thay vì thứ tự key.
+Have the server return `{"name":"Cà phê Việt"}` in UTF-8; assert the client receives the exact string. If using a JSON parser, compare field values rather than key ordering.
 
-### Bài 4. HTTP timeout
+### Exercise 4. HTTP Timeouts
 
-Tạo handler chờ một latch có deadline; dùng request timeout và assert lỗi phù hợp. Cleanup server/handler ngay cả khi test thất bại.
+Create a handler waiting on a bounded latch; configure a request timeout and assert the appropriate error. Clean up the server/handler even when the test fails.
 
-### Bài 5. Database constraint
+### Exercise 5. Database Constraints
 
-Ghi `balance < 0` và duplicate `id` vào H2. Assert `SQLException`, xác minh dữ liệu sai không được lưu.
+Attempt to insert `balance < 0` and a duplicate `id` into H2. Assert `SQLException` and verify invalid data was not persisted.
 
-### Bài 6. Rollback
+### Exercise 6. Rollback
 
-Làm `transfer` thất bại ở bước credit; test số dư sender không đổi sau lỗi. Giải thích vì sao chỉ assert exception là chưa đủ.
+Force `transfer` to fail during the credit step; test that the sender's balance remains unchanged after the failure. Explain why asserting only the exception is insufficient.
 
-### Bài 7. Concurrent withdraw
+### Exercise 7. Concurrent Withdrawal
 
-Hai thread cùng rút 80 từ số dư 100. Chỉ một phép rút được thành công. Giải thích vì sao `UPDATE ... WHERE balance >= ?` tốt hơn `SELECT` rồi `UPDATE balance=?` không bảo vệ.
+Have two threads withdraw 80 from an initial balance of 100. Only one withdrawal may succeed. Explain why `UPDATE ... WHERE balance >= ?` is safer than an unprotected `SELECT` followed by `UPDATE balance=?`.
 
-### Bài 8. PostgreSQL thật
+### Exercise 8. Real PostgreSQL
 
-Tạo database/container PostgreSQL, chạy migration production, test `SELECT FOR UPDATE` và SQLState serialization/deadlock. Liệt kê những giả định H2 không kiểm chứng được.
+Spin up a PostgreSQL database/container, run production migrations, and test `SELECT FOR UPDATE` plus serialization/deadlock SQLStates. List assumptions that H2 could not verify.
 
-### Bài 9. Test file UTF-8
+### Exercise 9. Testing UTF-8 Files
 
-Dùng `@TempDir` lưu `Xin chào\n`, đọc lại byte/text, assert đúng nội dung và chiều dài phù hợp.
+Using `@TempDir`, save `Xin chào\n`, read back both bytes and text, and assert exact contents and expected length.
 
-### Bài 10. File duplicate và path traversal
+### Exercise 10. Duplicate Files and Path Traversal
 
-Test `CREATE_NEW` với tên tồn tại, `../other.txt` và tên có dấu phân cách. Giải thích giới hạn regex trước symlink và race.
+Test `CREATE_NEW` on an existing filename, `../other.txt`, and names containing path separators. Explain why regex validation has limits against symlinks and races.
 
-### Bài 11. Eventual consistency
+### Exercise 11. Eventual Consistency
 
-Một job tạo report chạy background; viết test dùng latch/polling có deadline thay cho sleep cố định. Assert trạng thái cuối và xử lý timeout hợp lý.
+A background job writes a report; write a test using a latch or bounded polling instead of a fixed sleep. Assert the final state and handle timeouts cleanly.
 
-### Bài 12. Workflow HTTP + DB + file
+### Exercise 12. HTTP + DB + File Workflow
 
-Thiết kế test cho HTTP request tạo record DB và report file. Kích hoạt file write failure sau DB commit, định nghĩa trạng thái đúng (pending job/compensation/retry), rồi assert không trả "hoàn tất" khi report chưa tồn tại.
+Design a test for an HTTP request that creates a DB record and a report file. Trigger a file-write failure after DB commit, define the expected state (pending job/compensation/retry), and assert the endpoint does not report "completed" while the report file is missing.
 
-## 33. Tóm tắt
+## 33. Summary
 
-**Integration test** chứng minh các thành phần Java giao tiếp đúng qua ranh giới thật, không chỉ chứng minh một method hoạt động khi các dependency đều được giả lập.
+**Integration tests** prove that Java components communicate properly across real boundaries, rather than only proving a method works when all dependencies are mocked.
 
-- Với **HTTP**, dùng `HttpClient` thật cùng server loopback có port động hoặc provider thật tùy mục tiêu. Assert status, body, charset và lỗi, đồng thời nhận diện giới hạn của server stub.
-- Với **cơ sở dữ liệu**, dùng JDBC thật và database test cô lập để kiểm tra SQL/constraint/transaction. H2 phù hợp test cơ bản; hành vi của PostgreSQL/MySQL cần DBMS thật.
-- Với **hệ thống tệp**, dùng `Files` trên `@TempDir` để kiểm tra hành vi lưu/đọc UTF-8, ghi trùng, path validation và cleanup mà không làm hỏng dữ liệu bên ngoài test.
+- For **HTTP**, use a real `HttpClient` with an ephemeral-port loopback server or a real provider depending on the goal. Assert status, body, charset, and errors while recognizing stub limitations.
+- For **databases**, use real JDBC against an isolated test database to verify SQL, constraints, and transactions. H2 fits basic tests; PostgreSQL/MySQL specifics require the real DBMS.
+- For **filesystems**, use `Files` with `@TempDir` to test UTF-8 read/write, duplicate handling, path validation, and cleanup without risking external files.
 
-Một suite đáng tin phải **tự lập, có thời hạn, kiểm tra hậu điều kiện, kiểm soát tài nguyên và chạy lại được trên CI**. Khi tích hợp nhiều hệ thống, xác định phạm vi commit/rollback và xử lý partial failure rõ ràng. Chọn đúng ranh giới cần kiểm thử quan trọng hơn việc mock nhiều hay dựng thật nhiều service không cần thiết.
+A trustworthy suite must be **self-contained, time-bounded, postcondition-checked, resource-managed, and repeatable in CI**. When integrating multiple systems, clearly define commit/rollback scopes and partial-failure handling. Choosing the right boundary to test matters far more than either mocking everything or spinning up unnecessary external services.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — HttpClient](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 27 API — HttpRequest](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.html)

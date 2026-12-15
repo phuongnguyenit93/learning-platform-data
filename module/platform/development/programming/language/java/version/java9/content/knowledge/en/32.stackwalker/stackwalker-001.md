@@ -1,18 +1,18 @@
-# Duyệt ngăn xếp hiện tại theo nhu cầu với StackWalker trong Java
+# Walking the Current Stack on Demand with StackWalker in Java
 
-## Mục tiêu
+## Objectives
 
-Java 9 bổ sung **StackWalker API** để chương trình duyệt các stack frame của luồng hiện tại theo nhu cầu. Thay vì tạo ngay một mảng stack trace đầy đủ, ứng dụng có thể xử lý từng frame, dừng sớm khi đã tìm thấy thông tin cần thiết hoặc chỉ lấy một số frame đầu tiên.
+Java 9 adds the **StackWalker API** so programs can walk the stack frames of the current thread on demand. Instead of eagerly building an entire stack trace array, an application can process frames one by one, stop early when the required information is found, or retrieve only the first few frames.
 
-**StackWalker** phù hợp cho chẩn đoán, ghi log có chọn lọc, xác định caller và các công cụ cần quan sát ngăn xếp. API cho phép kiểm soát loại frame được hiển thị và, khi được cấu hình phù hợp, lấy tham chiếu lớp **Class<?>** của frame.
+**StackWalker** is well suited for diagnostics, selective logging, caller identification, and tools that need to inspect the stack. The API lets you control which types of frames are exposed and, when configured appropriately, obtain the **Class<?>** reference of a frame.
 
-Bài này tập trung vào API hiện hành, cách dùng **walk()**, **forEach()**, **getCallerClass()**, **StackFrame**, các tùy chọn duyệt và những giới hạn cần hiểu khi làm việc với stack.
+This lesson focuses on the current API, how to use **walk()**, **forEach()**, **getCallerClass()**, **StackFrame**, traversal options, and the limitations to understand when working with the stack.
 
-## 1. Stack frame và StackWalker
+## 1. Stack Frames and StackWalker
 
-Một lần gọi phương thức tạo một frame trong call stack của thread. Frame chứa thông tin về phương thức đang thực thi, lớp khai báo, vị trí mã nguồn và một số thông tin liên quan.
+A method call creates a frame on the thread's call stack. A frame contains information about the currently executing method, its declaring class, source location, and related metadata.
 
-Ví dụ, nếu **main()** gọi **service()** rồi **loadData()**, stack có thể được hình dung từ frame hiện tại lên các caller:
+For example, if **main()** calls **service()** and then **loadData()**, the stack can be visualized from the current frame upward toward its callers:
 
 ```text
 loadData()
@@ -22,21 +22,21 @@ service()
 main()
 ```
 
-**StackWalker** cung cấp cách duyệt các frame đó từ frame hiện tại đi ngược về caller. Nó duyệt stack của thread đang gọi API; không phải công cụ để đọc stack của một thread bất kỳ khác.
+**StackWalker** provides a way to walk these frames starting from the current frame back toward callers. It walks the stack of the thread invoking the API; it is not a tool for reading the stack of an arbitrary other thread.
 
-Khác với việc tạo stack trace đầy đủ, StackWalker cho phép xử lý theo nhu cầu. Nếu chỉ cần caller gần nhất, không cần duyệt toàn bộ stack. Nếu chỉ cần vài frame để ghi log, có thể giới hạn số phần tử ngay trong pipeline.
+Unlike creating a full stack trace, StackWalker enables on-demand processing. If only the nearest caller is needed, there is no need to traverse the entire stack. If only a few frames are needed for logging, you can limit the number of elements directly in the pipeline.
 
-Tạo một instance mặc định:
+Creating a default instance:
 
 ```java
 StackWalker walker = StackWalker.getInstance();
 ```
 
-Instance này dùng cấu hình mặc định và có thể được tái sử dụng cho nhiều lần duyệt. Mỗi lần gọi **walk()** hoặc **forEach()** sẽ quan sát stack của thread thực hiện lần gọi đó.
+This instance uses the default configuration and can be reused across multiple traversals. Each call to **walk()** or **forEach()** inspects the stack of the thread making that call.
 
-## 2. Hai cách duyệt: walk() và forEach()
+## 2. Two Ways to Traverse: walk() and forEach()
 
-StackWalker cung cấp hai phương thức chính để duyệt frame:
+StackWalker provides two primary methods for traversing frames:
 
 ```java
 <T> T walk(
@@ -47,9 +47,9 @@ void forEach(Consumer<? super StackFrame> action);
 
 ### walk()
 
-**walk()** cung cấp một **Stream<StackWalker.StackFrame>** cho hàm xử lý. Hàm này có thể lọc, giới hạn, ánh xạ hoặc tìm kiếm frame, rồi trả về một kết quả bất kỳ.
+**walk()** supplies a **Stream<StackWalker.StackFrame>** to the handler function. This function can filter, limit, map, or search frames, and then return any result.
 
-Ví dụ lấy tên một số frame đầu tiên:
+Example retrieving the names of the first few frames:
 
 ```java
 List<String> frames = StackWalker.getInstance().walk(stream ->
@@ -59,13 +59,13 @@ List<String> frames = StackWalker.getInstance().walk(stream ->
                 .toList());
 ```
 
-**limit(5)** giúp dừng khi đã lấy đủ năm frame. Nếu stack ngắn hơn, kết quả chỉ chứa số frame thực tế có sẵn.
+**limit(5)** stops traversal once five frames have been collected. If the stack is shorter, the result only contains the frames actually available.
 
-Một ưu điểm quan trọng của **walk()** là có thể dùng các thao tác short-circuit như **findFirst()**, **anyMatch()** hoặc **limit()**. Khi đã có kết quả, pipeline không cần tiếp tục duyệt các frame còn lại.
+A key advantage of **walk()** is that it supports short-circuiting operations such as **findFirst()**, **anyMatch()**, or **limit()**. Once a result is obtained, the pipeline does not need to keep traversing the remaining frames.
 
 ### forEach()
 
-**forEach()** gọi một Consumer cho từng frame:
+**forEach()** invokes a Consumer for each frame:
 
 ```java
 StackWalker.getInstance().forEach(frame ->
@@ -73,37 +73,37 @@ StackWalker.getInstance().forEach(frame ->
                 + "#" + frame.getMethodName()));
 ```
 
-Cách này đơn giản khi cần xử lý tất cả frame. Tuy nhiên, nếu chỉ cần một frame hoặc một số lượng giới hạn, **walk()** thường phù hợp hơn vì có thể biểu đạt điều kiện dừng ngay trong pipeline.
+This approach is straightforward when all frames need to be processed. However, if only one frame or a limited number of frames is needed, **walk()** is usually a better fit because the stopping condition can be expressed directly in the pipeline.
 
-### Không giữ Stream sau khi walk() kết thúc
+### Do Not Retain the Stream After walk() Finishes
 
-Stream được truyền vào hàm của **walk()** chỉ hợp lệ trong phạm vi lần gọi đó. StackWalker đóng stream khi hàm xử lý trả về.
+The Stream passed into the **walk()** function is only valid within the scope of that invocation. StackWalker closes the stream when the handler function returns.
 
-Không trả chính stream đó ra ngoài hoặc lưu nó để duyệt sau:
+Do not return the stream itself or store it to traverse later:
 
 ```java
-// Không làm như sau:
+// Do not do this:
 Stream<StackWalker.StackFrame> saved =
         StackWalker.getInstance().walk(stream -> stream);
 ```
 
-Thay vào đó, hãy chuyển thông tin cần dùng thành dữ liệu độc lập ngay bên trong hàm, chẳng hạn **String**, **List<String>** hoặc DTO chứa tên lớp, tên phương thức và số dòng.
+Instead, convert the needed information into standalone data inside the function, such as a **String**, **List<String>**, or a DTO containing the class name, method name, and line number.
 
-## 3. Đọc thông tin từ StackFrame
+## 3. Reading Information from StackFrame
 
-Mỗi phần tử khi duyệt là một **StackWalker.StackFrame**. Các phương thức thường dùng:
+Each element during traversal is a **StackWalker.StackFrame**. Common methods include:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| **getClassName()** | Tên lớp chứa phương thức |
-| **getMethodName()** | Tên phương thức |
-| **getFileName()** | Tên tệp nguồn nếu có |
-| **getLineNumber()** | Số dòng nguồn; có thể không xác định |
-| **isNativeMethod()** | Frame có đại diện cho phương thức native không |
-| **toStackTraceElement()** | Chuyển thành **StackTraceElement** |
-| **getDeclaringClass()** | Đối tượng **Class<?>** của lớp khai báo; cần **RETAIN_CLASS_REFERENCE** |
+| **getClassName()** | Name of the class containing the method |
+| **getMethodName()** | Name of the method |
+| **getFileName()** | Name of the source file, if available |
+| **getLineNumber()** | Source line number; may be unavailable |
+| **isNativeMethod()** | Whether the frame represents a native method |
+| **toStackTraceElement()** | Converts to a **StackTraceElement** |
+| **getDeclaringClass()** | **Class<?>** object of the declaring class; requires **RETAIN_CLASS_REFERENCE** |
 
-Ví dụ tạo thông tin log ngắn gọn:
+Example creating concise log output:
 
 ```java
 StackWalker.getInstance().walk(stream ->
@@ -115,46 +115,46 @@ StackWalker.getInstance().walk(stream ->
                                 + ":" + frame.getLineNumber() + ")")));
 ```
 
-Tên tệp hoặc số dòng có thể không có sẵn, ví dụ khi class không chứa thông tin debug tương ứng hoặc frame là native. Không nên giả định **getFileName()** luôn trả về chuỗi có giá trị hay **getLineNumber()** luôn là số dòng dương.
+The file name or line number may be unavailable, for example when the class does not contain corresponding debug information or the frame is native. You should not assume **getFileName()** always returns a meaningful string or that **getLineNumber()** is always a positive line number.
 
-**getDeclaringClass()** khác với **getClassName()**: một phương thức trả về đối tượng Class, phương thức kia trả về tên lớp dạng chuỗi. Muốn dùng **getDeclaringClass()**, phải tạo StackWalker với tùy chọn **RETAIN_CLASS_REFERENCE**; nếu không, phương thức này ném **UnsupportedOperationException**.
+**getDeclaringClass()** differs from **getClassName()**: one returns a Class object, while the other returns the class name as a string. To use **getDeclaringClass()**, you must create the StackWalker with the **RETAIN_CLASS_REFERENCE** option; otherwise, this method throws **UnsupportedOperationException**.
 
-## 4. Cấu hình StackWalker bằng Option
+## 4. Configuring StackWalker with Options
 
-**StackWalker.Option** cho phép kiểm soát những loại frame được giữ lại và cách truy cập thông tin lớp.
+**StackWalker.Option** lets you control which kinds of frames are retained and how class information is accessed.
 
-Các tùy chọn cơ bản:
+Basic options:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| **RETAIN_CLASS_REFERENCE** | Cho phép lấy tham chiếu Class<?> qua getDeclaringClass() và dùng getCallerClass() |
-| **SHOW_REFLECT_FRAMES** | Hiển thị các frame liên quan đến reflection vốn được lọc theo mặc định |
-| **SHOW_HIDDEN_FRAMES** | Hiển thị cả hidden frame; bao gồm các frame reflection |
+| **RETAIN_CLASS_REFERENCE** | Allows obtaining a Class<?> reference via getDeclaringClass() and using getCallerClass() |
+| **SHOW_REFLECT_FRAMES** | Shows reflection-related frames that are filtered out by default |
+| **SHOW_HIDDEN_FRAMES** | Shows hidden frames as well; includes reflection frames |
 
-Mặc định, StackWalker không hiển thị các frame reflection và hidden frame. Điều này giúp kết quả tập trung hơn vào lời gọi ứng dụng thông thường.
+By default, StackWalker hides reflection frames and hidden frames. This keeps results focused on normal application calls.
 
-Tạo walker có quyền truy cập class reference:
+Create a walker with access to class references:
 
 ```java
 StackWalker walker = StackWalker.getInstance(
         StackWalker.Option.RETAIN_CLASS_REFERENCE);
 ```
 
-Muốn hiển thị frame reflection:
+To show reflection frames:
 
 ```java
 StackWalker walker = StackWalker.getInstance(
         StackWalker.Option.SHOW_REFLECT_FRAMES);
 ```
 
-Muốn hiển thị cả hidden frame:
+To show hidden frames as well:
 
 ```java
 StackWalker walker = StackWalker.getInstance(
         StackWalker.Option.SHOW_HIDDEN_FRAMES);
 ```
 
-Có thể kết hợp nhiều option bằng **Set**:
+Multiple options can be combined using a **Set**:
 
 ```java
 StackWalker walker = StackWalker.getInstance(Set.of(
@@ -162,15 +162,15 @@ StackWalker walker = StackWalker.getInstance(Set.of(
         StackWalker.Option.SHOW_REFLECT_FRAMES));
 ```
 
-Chỉ bật những option thật sự cần thiết. Khi bật reflection hoặc hidden frame, stack có thể chứa nhiều frame thuộc cơ chế thực thi của runtime hoặc thư viện, khiến việc đọc và phân tích phức tạp hơn.
+Enable only the options you genuinely need. When reflection or hidden frames are enabled, the stack may include many frames belonging to runtime or library execution mechanics, making reading and analysis more complex.
 
-## 5. Lấy caller bằng getCallerClass()
+## 5. Obtaining the Caller with getCallerClass()
 
-**getCallerClass()** trả về đối tượng **Class<?>** của caller của phương thức đã gọi nó. Đây là cách thuận tiện khi cần xác định lớp gọi một helper hoặc API.
+**getCallerClass()** returns the **Class<?>** object of the caller of the method that invoked it. This is a convenient way to identify the class calling a helper or API.
 
-Phương thức này yêu cầu walker được tạo với **RETAIN_CLASS_REFERENCE**. Nếu không có option đó, lời gọi ném **UnsupportedOperationException**.
+This method requires a walker created with **RETAIN_CLASS_REFERENCE**. Without that option, the call throws **UnsupportedOperationException**.
 
-Ví dụ một helper lấy tên lớp gọi nó:
+Example of a helper obtaining the name of the class that called it:
 
 ```java
 private static final StackWalker WALKER = StackWalker.getInstance(
@@ -181,23 +181,23 @@ static String callerName() {
 }
 ```
 
-Nếu **main()** gọi **callerName()**, kết quả là tên lớp chứa main(), tức lớp gọi helper.
+If **main()** calls **callerName()**, the result is the name of the class containing main(), i.e., the class that called the helper.
 
-Không nên thay **getCallerClass()** bằng cách lấy frame ở vị trí cố định như **skip(2)**. Stack có thể thay đổi khi thêm wrapper, framework, proxy hoặc các cơ chế gọi khác. **getCallerClass()** diễn đạt trực tiếp ý định lấy caller gần nhất theo hợp đồng API.
+Do not replace **getCallerClass()** by picking a frame at a fixed position such as **skip(2)**. The stack can change when wrappers, frameworks, proxies, or other invocation mechanisms are added. **getCallerClass()** directly expresses the intent of getting the nearest caller under the API contract.
 
-### Khi nào nên dùng caller information?
+### When Should Caller Information Be Used?
 
-Một số trường hợp có thể cần caller:
+Some cases where the caller may be needed:
 
-- Tạo thông tin chẩn đoán cho API dùng chung.
-- Xác định lớp gọi trong hệ thống logging hoặc tracing nội bộ.
-- Phát hiện cách một helper được sử dụng trong một số công cụ phát triển.
+- Producing diagnostic information for a shared API.
+- Identifying the calling class in internal logging or tracing systems.
+- Detecting how a helper is used in certain development tools.
 
-Không nên dùng tên caller làm cơ chế phân quyền hoặc xác thực. Stack frame là thông tin thực thi để quan sát; quyền truy cập phải dựa trên cơ chế bảo mật và danh tính đáng tin cậy của ứng dụng.
+Do not use the caller name as an authorization or authentication mechanism. Stack frames are execution data for observation; access control must rely on dedicated security mechanisms and trusted application identity.
 
-## 6. Giới hạn độ sâu và hiệu năng
+## 6. Depth Estimation and Performance
 
-Có thể cung cấp độ sâu ước lượng khi tạo StackWalker:
+You can provide an estimated depth when creating a StackWalker:
 
 ```java
 StackWalker walker = StackWalker.getInstance(
@@ -205,9 +205,9 @@ StackWalker walker = StackWalker.getInstance(
         32);
 ```
 
-Tham số này là **ước lượng độ sâu** để runtime có thể chuẩn bị tài nguyên phù hợp. Nó không phải giới hạn số frame tối đa và không thay thế **limit()** trong pipeline.
+This parameter is an **estimated depth** so the runtime can prepare appropriate resources. It is not a maximum frame limit and does not replace **limit()** in the pipeline.
 
-Nếu muốn chỉ xử lý tối đa 10 frame, vẫn phải viết:
+If you want to process at most 10 frames, you still need to write:
 
 ```java
 List<String> frames = walker.walk(stream ->
@@ -216,36 +216,36 @@ List<String> frames = walker.walk(stream ->
                 .toList());
 ```
 
-Để giữ chi phí thấp:
+To keep overhead low:
 
-- Chỉ tạo thông tin cần dùng thay vì chuyển toàn bộ stack thành chuỗi.
-- Dùng **limit()** hoặc thao tác tìm kiếm để dừng sớm.
-- Tránh gọi StackWalker liên tục trong vòng lặp nóng nếu không cần thiết.
-- Chỉ bật **SHOW_REFLECT_FRAMES** hoặc **SHOW_HIDDEN_FRAMES** khi có mục đích cụ thể.
-- Dùng walker đã cấu hình phù hợp và tái sử dụng khi cần.
+- Extract only the information needed instead of converting the entire stack to strings.
+- Use **limit()** or search operations to stop early.
+- Avoid calling StackWalker repeatedly in hot loops unless necessary.
+- Only enable **SHOW_REFLECT_FRAMES** or **SHOW_HIDDEN_FRAMES** when you have a specific reason.
+- Use an appropriately configured walker and reuse it when needed.
 
-Không có một chi phí cố định cho mọi lần duyệt: độ sâu stack, số frame cần xử lý, JIT và cấu hình runtime đều có thể ảnh hưởng. Nếu hiệu năng là yêu cầu quan trọng, hãy đo trong workload thực tế.
+There is no single fixed cost for every traversal: stack depth, the number of frames processed, JIT compilation, and runtime configuration can all have an impact. If performance is a critical requirement, measure under realistic workloads.
 
-## 7. StackWalker và các cách đọc stack khác
+## 7. StackWalker vs. Other Ways of Reading the Stack
 
-Java có nhiều cách quan sát stack, nhưng mục đích sử dụng khác nhau:
+Java has several ways to inspect the stack, each with different purposes:
 
-| Cách tiếp cận | Đặc điểm | Khi phù hợp |
+| Approach | Characteristics | When Appropriate |
 |---|---|---|
-| **StackWalker.walk()** | Duyệt lazy, hỗ trợ lọc và dừng sớm | Chỉ cần một phần stack hoặc cần truy cập class reference |
-| **StackWalker.forEach()** | Duyệt các frame bằng Consumer | Cần xử lý từng frame |
-| **Thread.currentThread().getStackTrace()** | Trả mảng StackTraceElement | Cần một snapshot đơn giản của stack hiện tại |
-| **new Throwable().getStackTrace()** | Lấy stack trace gắn với Throwable | Chẩn đoán lỗi hoặc ghi lại vị trí tạo Throwable |
+| **StackWalker.walk()** | Lazy traversal, supports filtering and early termination | Only part of the stack is needed or class references are required |
+| **StackWalker.forEach()** | Traverses frames using a Consumer | Each frame needs to be processed |
+| **Thread.currentThread().getStackTrace()** | Returns a StackTraceElement array | A simple snapshot of the current stack is needed |
+| **new Throwable().getStackTrace()** | Gets the stack trace attached to a Throwable | Error diagnostics or recording where a Throwable was created |
 
-StackWalker phù hợp khi muốn kiểm soát quá trình duyệt. Nếu chỉ cần stack trace gắn với exception, không nhất thiết phải thay thế bằng StackWalker.
+StackWalker is appropriate when you want control over the traversal process. If you only need the stack trace attached to an exception, you do not necessarily have to replace it with StackWalker.
 
-Không nên phân tích chuỗi stack trace để điều khiển logic nghiệp vụ. Tên phương thức, thứ tự frame và cấu trúc gọi có thể thay đổi khi refactor, tối ưu hoặc dùng framework.
+Do not parse stack trace strings to drive business logic. Method names, frame order, and call structure can change during refactoring, optimization, or framework usage.
 
-## 8. Ví dụ Java hoàn chỉnh
+## 8. Complete Java Example
 
-Ví dụ sau minh họa hai việc: lấy caller class bằng **getCallerClass()** và lấy tối đa năm frame bằng **walk()**. Mã chuyển frame thành chuỗi ngay trong callback để không giữ stream sau khi **walk()** kết thúc.
+The following example demonstrates two tasks: obtaining the caller class with **getCallerClass()** and collecting up to five frames with **walk()**. The code converts frames to strings inside the callback so it does not retain the stream after **walk()** finishes.
 
-Tạo tệp **StackWalkerDemo.java**:
+Create the file **StackWalkerDemo.java**:
 
 ```java
 import java.util.List;
@@ -278,14 +278,14 @@ public class StackWalkerDemo {
 }
 ```
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ```bash
 javac --release 17 StackWalkerDemo.java
 java StackWalkerDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 caller: StackWalkerDemo
@@ -294,23 +294,23 @@ frames:
   StackWalkerDemo#main
 ```
 
-Kết quả cho thấy helper **CallerLookup.callerName()** nhận diện lớp gọi là StackWalkerDemo. Phương thức **captureFrames()** chỉ giữ hai frame có sẵn trong stack của lần chạy này; **limit(5)** không tạo thêm frame nếu stack ngắn hơn giới hạn.
+The output shows that the helper **CallerLookup.callerName()** identifies the calling class as StackWalkerDemo. The **captureFrames()** method only retains the two frames available on the stack in this run; **limit(5)** does not fabricate extra frames if the stack is shorter than the limit.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Pitfalls and How to Avoid Them
 
-1. **Duyệt toàn bộ stack khi chỉ cần một frame**: dùng **walk()** kết hợp **findFirst()**, **limit()** hoặc thao tác short-circuit.
-2. **Giữ stream sau khi walk() kết thúc**: stream bị đóng khi hàm truyền vào **walk()** trả về. Hãy trích xuất dữ liệu cần dùng ngay bên trong callback.
-3. **Gọi getDeclaringClass() với walker mặc định**: cần cấu hình **RETAIN_CLASS_REFERENCE**; nếu thiếu, phương thức ném **UnsupportedOperationException**.
-4. **Gọi getCallerClass() mà không bật RETAIN_CLASS_REFERENCE**: cấu hình walker với option này trước khi dùng.
-5. **Nhầm estimateDepth với giới hạn frame**: đây chỉ là độ sâu ước lượng. Dùng **limit()** để giới hạn kết quả.
-6. **Giả định mọi frame có file và số dòng**: thông tin nguồn có thể không có sẵn. Xử lý trường hợp **getFileName()** trả null hoặc số dòng không xác định.
-7. **Phân tích stack theo vị trí cố định**: thêm wrapper hoặc framework có thể làm thay đổi thứ tự frame. Dùng **getCallerClass()** khi mục tiêu là lấy caller.
-8. **Bật tất cả frame mà không cần thiết**: reflection và hidden frame làm kết quả phức tạp hơn. Chỉ bật option cần cho mục tiêu chẩn đoán.
-9. **Dùng stack để phân quyền**: caller name không phải danh tính bảo mật đáng tin cậy. Dùng cơ chế xác thực và phân quyền chuyên dụng.
-10. **Giả định StackWalker đọc stack của thread khác**: mỗi lần duyệt quan sát stack của thread thực hiện lời gọi.
+1. **Walking the entire stack when only one frame is needed**: use **walk()** combined with **findFirst()**, **limit()**, or a short-circuiting operation.
+2. **Retaining the stream after walk() finishes**: the stream is closed when the function passed to **walk()** returns. Extract the needed data inside the callback.
+3. **Calling getDeclaringClass() with the default walker**: **RETAIN_CLASS_REFERENCE** must be configured; if missing, the method throws **UnsupportedOperationException**.
+4. **Calling getCallerClass() without enabling RETAIN_CLASS_REFERENCE**: configure the walker with this option before using it.
+5. **Confusing estimateDepth with a frame limit**: it is only an estimated depth. Use **limit()** to cap the results.
+6. **Assuming every frame has a file name and line number**: source information may be unavailable. Handle cases where **getFileName()** returns null or the line number is undefined.
+7. **Analyzing the stack by fixed position**: adding wrappers or frameworks can alter frame ordering. Use **getCallerClass()** when the goal is to retrieve the caller.
+8. **Enabling all frames unnecessarily**: reflection and hidden frames make results noisier. Only enable options required for your diagnostic goal.
+9. **Using the stack for authorization**: a caller name is not a trusted security identity. Use dedicated authentication and authorization mechanisms.
+10. **Assuming StackWalker reads another thread's stack**: each traversal inspects the stack of the thread making the call.
 
-## Kết luận
+## Conclusion
 
-**StackWalker** trong Java 9 cho phép duyệt stack frame của thread hiện tại theo nhu cầu. **walk()** cung cấp Stream để lọc, giới hạn và tìm kiếm; **forEach()** xử lý từng frame; **getCallerClass()** lấy caller class khi walker có **RETAIN_CLASS_REFERENCE**.
+**StackWalker** in Java 9 enables on-demand traversal of the current thread's stack frames. **walk()** provides a Stream for filtering, limiting, and searching; **forEach()** processes each frame; and **getCallerClass()** retrieves the caller class when the walker has **RETAIN_CLASS_REFERENCE**.
 
-Hãy chỉ duyệt số frame cần thiết, xử lý stream bên trong callback của **walk()**, chọn option phù hợp và coi thông tin stack là dữ liệu chẩn đoán. Cách dùng này giúp tránh tạo và xử lý stack trace đầy đủ khi ứng dụng chỉ cần một phần thông tin.
+Traverse only as many frames as needed, process the stream inside the **walk()** callback, choose appropriate options, and treat stack information as diagnostic data. Using it this way avoids creating and processing a full stack trace when an application only needs a subset of the information.

@@ -1,73 +1,73 @@
-# thenCompose và làm phẳng công việc phụ thuộc trong Java
+# thenCompose and Flattening Dependent Tasks in Java
 
-**Chủ đề:** Java 8 → Ghép tác vụ → thenCompose và làm phẳng công việc phụ thuộc.
+**Topic:** Java 8 → Task Composition → thenCompose and flattening dependent tasks.
 
-**CompletableFuture.thenCompose(...)** giúp kết nối **những công việc bất đồng bộ phụ thuộc kết quả của nhau** mà không tạo ra nhiều tầng future. Khi bước đầu trả về một giá trị **T**, và bước kế tiếp nhận **T** để tạo một **CompletionStage<U>**, thenCompose trả một **CompletableFuture<U>** đại diện cho kết quả cuối cùng sau khi cả hai bước hoàn tất.
+**CompletableFuture.thenCompose(...)** lets you connect **asynchronous tasks that depend on each other's results** without creating multiple layers of futures. When the first step returns a value **T**, and the next step takes **T** to produce a **CompletionStage<U>**, thenCompose returns a **CompletableFuture<U>** representing the final result after both steps complete.
 
-Công thức tư duy:
+Mental formula:
 
 ~~~text
-Bước 1:  CompletableFuture<T>
+Step 1:  CompletableFuture<T>
                        │ T
                        ▼
-Bước 2:       T -> CompletionStage<U>
+Step 2:       T -> CompletionStage<U>
                        │
                        ▼
 thenCompose: CompletableFuture<U>
 
-KHÔNG phải: CompletableFuture<CompletableFuture<U>>
+NOT: CompletableFuture<CompletableFuture<U>>
 ~~~
 
-Ví dụ nghiệp vụ: **tải tài khoản → lấy số điểm của tài khoản đó → phát hành ưu đãi**. Công việc sau không thể bắt đầu với dữ liệu đúng nếu bước trước chưa trả kết quả. thenCompose diễn tả mối quan hệ này thành một pipeline, thay vì gọi **join()** hoặc **get()** giữa chừng để chặn luồng.
+Business example: **load account → fetch that account's points → issue a coupon**. The next task cannot start with the right data until the previous step returns its result. thenCompose expresses this relationship as a pipeline instead of calling **join()** or **get()** midway to block the thread.
 
-**thenCompose là API từ Java 8 và vẫn còn áp dụng.** Các chương trình độc lập trong bài biên dịch với **Java 17+**, một số phần dùng **record**, **CompletableFuture.failedFuture** và **exceptionallyCompose** (những API được bổ sung sau Java 8 sẽ có ghi chú). Các nguyên lý tạo dependent stage, flatten, lựa chọn Executor và xử lý lỗi vẫn là cách dùng hiện đại.
+**thenCompose is a Java 8 API and remains applicable today.** The standalone programs in this lesson compile with **Java 17+**, with some parts using **record**, **CompletableFuture.failedFuture**, and **exceptionallyCompose** (APIs added after Java 8 will be noted). The principles of creating dependent stages, flattening, choosing an Executor, and error handling remain modern best practice.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Diễn giải chữ ký và hợp đồng của **thenCompose(Function<T, CompletionStage<U>>)**.
-2. Phân biệt **thenApply** và **thenCompose** khi callback trả về **giá trị thông thường** hoặc **future/stage**.
-3. Nhận diện và loại bỏ **CompletableFuture<CompletableFuture<T>>**.
-4. Ghép các công việc **A → B → C**, trong đó B cần kết quả của A và C cần kết quả của B.
-5. Phân biệt chuỗi phụ thuộc với các công việc độc lập có thể dùng **thenCombine** hoặc **allOf**.
-6. Hiểu khi nào callback được gọi, khi nào future kết quả hoàn tất và thread/executor nào có thể chạy callback.
-7. Dùng **thenComposeAsync** với Executor rõ ràng; tránh giả định mọi callback đều chạy trên thread mới.
-8. Xử lý lỗi từ source stage, callback và stage trả về; lựa chọn **exceptionally**, **handle**, **exceptionallyCompose**.
-9. Hiểu các giới hạn của timeout, cancellation, null, blocking và resource management.
-10. Viết test xác định không cần sleep bằng **completedFuture**, future chưa hoàn tất và **complete/completeExceptionally**.
+1. Interpret the signature and contract of **thenCompose(Function<T, CompletionStage<U>>)**.
+2. Distinguish **thenApply** from **thenCompose** when a callback returns a **plain value** versus a **future/stage**.
+3. Identify and eliminate **CompletableFuture<CompletableFuture<T>>**.
+4. Chain tasks **A → B → C**, where B needs A's result and C needs B's result.
+5. Distinguish a dependent chain from independent tasks that can use **thenCombine** or **allOf**.
+6. Understand when the callback is invoked, when the resulting future completes, and which thread/executor may run the callback.
+7. Use **thenComposeAsync** with an explicit Executor; avoid assuming every callback runs on a new thread.
+8. Handle errors from the source stage, the callback, and the returned stage; choose between **exceptionally**, **handle**, and **exceptionallyCompose**.
+9. Understand the limits of timeout, cancellation, null, blocking, and resource management.
+10. Write deterministic tests without sleep using **completedFuture**, incomplete futures, and **complete/completeExceptionally**.
 
-## 2. CompletableFuture và CompletionStage là gì?
+## 2. What Are CompletableFuture and CompletionStage?
 
-**CompletableFuture<T>** là một future có thể được hoàn tất bình thường bằng một giá trị **T**, hoặc hoàn tất bất thường bằng một exception/cancellation. Nó đồng thời thực thi **CompletionStage<T>**, giao diện cho phép nối các hành động khi một stage hoàn tất.
+**CompletableFuture<T>** is a future that can complete normally with a value **T**, or complete exceptionally with an exception/cancellation. It also implements **CompletionStage<T>**, an interface that allows chaining actions when a stage completes.
 
-Trong mô hình CompletionStage:
+In the CompletionStage model:
 
-- Mỗi stage có thể đang chờ, hoàn tất thành công hoặc hoàn tất bất thường.
-- Các phương thức **thenApply**, **thenCompose**, **thenCombine**, **handle**... tạo **stage phụ thuộc mới**.
-- Một stage được hoàn tất bình thường thì callback bình thường mới có cơ hội chạy.
-- Một lỗi hoặc cancellation có thể khiến stage phụ thuộc hoàn tất bất thường.
-- **CompletableFuture** chứa cả API chờ kết quả (**join/get**) và API ghép tác vụ; ta nên ưu tiên **ghép stage** trong business workflow thay vì chặn thread giữa các bước.
+- Each stage may be pending, completed normally, or completed exceptionally.
+- Methods like **thenApply**, **thenCompose**, **thenCombine**, **handle**, etc. create a **new dependent stage**.
+- Only when a stage completes normally does a normal-completion callback have a chance to run.
+- An error or cancellation may cause a dependent stage to complete exceptionally.
+- **CompletableFuture** contains both waiting APIs (**join/get**) and task-composition APIs; you should prefer **stage composition** in business workflows rather than blocking threads between steps.
 
-Hình dung hai tầng:
+Visualizing the two layers:
 
 ~~~text
 CompletionStage<T>:
-  "Sau khi dữ liệu T sẵn sàng, tiếp tục thực hiện việc liên quan"
+  "Once data T is ready, continue with the related work"
 
 CompletableFuture<T>:
   CompletionStage<T>
   + Future<T> (join/get/cancel...)
-  + khả năng hoàn tất bằng complete/completeExceptionally
+  + ability to complete via complete/completeExceptionally
 ~~~
 
-Một API dịch vụ nên cân nhắc **trả CompletionStage<T>** nếu người gọi chỉ cần composition, không cần quyền hoàn tất future từ bên ngoài. Trả **CompletableFuture<T>** vẫn hợp lý khi phần mềm của bạn cần những chức năng cụ thể của CompletableFuture.
+A service API should consider **returning CompletionStage<T>** if callers only need composition and do not need permission to complete the future externally. Returning **CompletableFuture<T>** is still reasonable when your software needs CompletableFuture-specific capabilities.
 
-**Lưu ý:** CompletionStage là abstraction của chuỗi xử lý, **không bảo đảm bản thân công việc đang chạy bất đồng bộ**; một stage đã hoàn tất và callback nhẹ có thể được thực hiện ngay trên thread hiện tại.
+**Note:** CompletionStage is a processing-chain abstraction; it **does not guarantee that the work itself runs asynchronously**; an already-completed stage with a lightweight callback may execute directly on the current thread.
 
-## 3. Chữ ký của thenCompose
+## 3. Signature of thenCompose
 
-Trên **CompletableFuture<T>**:
+On **CompletableFuture<T>**:
 
 ~~~java
 <U> CompletableFuture<U> thenCompose(
@@ -75,30 +75,30 @@ Trên **CompletableFuture<T>**:
                 ? extends CompletionStage<U>> fn);
 ~~~
 
-Đây là **chữ ký rút gọn để học**, không phải đoạn Java độc lập để biên dịch.
+This is an **abbreviated signature for learning**, not a standalone compilable Java snippet.
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-- **T:** kiểu giá trị của stage hiện tại.
-- **Function<? super T, ...>:** callback nhận kết quả T khi stage hiện tại hoàn tất bình thường.
-- **CompletionStage<U>:** một stage khác biểu diễn công việc phụ thuộc.
-- **U:** kiểu giá trị cuối.
-- **CompletableFuture<U>:** stage được trả ra, chỉ hoàn tất bình thường sau khi stage mà callback trả về hoàn tất bình thường.
+- **T:** the value type of the current stage.
+- **Function<? super T, ...>:** the callback that receives result T when the current stage completes normally.
+- **CompletionStage<U>:** another stage representing the dependent task.
+- **U:** the final value type.
+- **CompletableFuture<U>:** the returned stage, which completes normally only after the stage returned by the callback completes normally.
 
-Đây là điểm quan trọng: callback **không** cần trả ngay một giá trị **U**; nó được phép trả một công việc có thể hoàn thành trong tương lai.
+This is the key point: the callback does **not** need to immediately return a value **U**; it is allowed to return work that may complete in the future.
 
-### 3.1. Trình tự hoạt động
+### 3.1. Execution Sequence
 
 ~~~text
 source: CompletableFuture<T>
            │
            ├── pending
-           │      (callback chưa chạy)
+           │      (callback has not run)
            │
-           └── completed normally với T
+           └── completed normally with T
                          │
                          ▼
-                   gọi fn(T)
+                   call fn(T)
                          │
                          ▼
               CompletionStage<U> inner
@@ -109,35 +109,35 @@ source: CompletableFuture<T>
                     │         │
                     └────┬────┘
                          ▼
-              composed future nhận U
+              composed future receives U
 
-Nếu source lỗi → fn không được gọi → composed future lỗi.
-Nếu fn ném lỗi → composed future lỗi.
-Nếu inner lỗi → composed future lỗi.
+If source fails → fn is not called → composed future fails.
+If fn throws → composed future fails.
+If inner fails → composed future fails.
 ~~~
 
-**thenCompose không "chờ" bằng cách chặn một thread bên trong phép ghép.** Nó đăng ký mối quan hệ hoàn tất. Nhưng callback do bạn truyền vào **vẫn có thể tự viết code chặn**; thenCompose không ngăn điều đó.
+**thenCompose does not "wait" by blocking a thread inside the composition call.** It registers a completion dependency. However, the callback you pass **can still contain blocking code**; thenCompose does not prevent that.
 
-### 3.2. Khi stage thứ hai được tạo?
+### 3.2. When Is the Second Stage Created?
 
-Trong biểu thức:
+In the expression:
 
 ~~~java
 first.thenCompose(value -> fetchSecondAsync(value));
 ~~~
 
-đoạn **fetchSecondAsync(value)** được gọi **sau khi first hoàn tất bình thường**, vì nó cần giá trị của first.
+the call **fetchSecondAsync(value)** is invoked **after first completes normally**, because it needs the value of first.
 
-Nếu code tạo công việc thứ hai **trước** khi nối stage, hai công việc đó có thể đã bắt đầu sớm hơn, và bài toán không còn là dependency thuần. Không chỉ tên phương thức, mà cả **thời điểm gọi hàm** quyết định workflow thực tế.
+If the code creates the second task **before** chaining the stage, those two tasks may have already started earlier, and the problem is no longer a pure dependency. Not only the method name, but also **when the function is called**, determines the actual workflow.
 
-## 4. thenApply và thenCompose khác nhau ở điểm nào?
+## 4. How Do thenApply and thenCompose Differ?
 
-Quy tắc dễ nhớ:
+Rule of thumb:
 
-- **thenApply:** dùng khi callback **biến đổi một giá trị T thành U**.
-- **thenCompose:** dùng khi callback **biến đổi T thành một CompletionStage<U>**, rồi **làm phẳng** về một stage U.
+- **thenApply:** use when the callback **transforms a value T into U**.
+- **thenCompose:** use when the callback **transforms T into a CompletionStage<U>**, then **flattens** it into a single stage of U.
 
-### 4.1. thenApply: chuyển đổi kết quả đồng bộ
+### 4.1. thenApply: Synchronous Result Transformation
 
 ~~~java
 CompletableFuture<Integer> length =
@@ -147,33 +147,33 @@ CompletableFuture<Integer> length =
 // length.join() == 4
 ~~~
 
-Đây là đoạn minh họa; cần import CompletableFuture. **String::length** trả một số nguyên, không trả future, nên thenApply rất phù hợp.
+This is an illustrative snippet; it requires importing CompletableFuture. **String::length** returns an integer, not a future, so thenApply is a natural fit.
 
-### 4.2. thenApply tạo tầng lồng nhau nếu callback trả future
+### 4.2. thenApply Creates Nesting If the Callback Returns a Future
 
-Giả sử:
+Suppose:
 
 ~~~java
 CompletableFuture<String> userId =
         CompletableFuture.completedFuture("u42");
 ~~~
 
-và một phương thức:
+and a method:
 
 ~~~java
 CompletableFuture<String> emailById(String id);
 ~~~
 
-Phương thức emailById là **khai báo minh họa**, giả sử nó trả về future sẽ chứa email.
+The method emailById is an **illustrative declaration**, assumed to return a future that will hold the email.
 
-Nếu viết:
+If you write:
 
 ~~~java
 CompletableFuture<CompletableFuture<String>> nested =
         userId.thenApply(id -> emailById(id));
 ~~~
 
-Kiểu kết quả là **future của future**:
+The resulting type is a **future of a future**:
 
 ~~~text
 CompletableFuture<
@@ -181,45 +181,45 @@ CompletableFuture<
 >
 ~~~
 
-**outer future hoàn tất khi callback trả ra inner future**, không nhất thiết khi inner future đã có email. Người dùng phải xử lý thêm một tầng future, dễ dẫn tới chờ nhầm hoặc truyền sai kiểu vào API.
+**The outer future completes as soon as the callback returns the inner future**, not necessarily when the inner future already has the email. Callers must unwrap an extra layer of future, easily leading to waiting on the wrong stage or passing the wrong type into an API.
 
-### 4.3. thenCompose: làm phẳng một tầng
+### 4.3. thenCompose: Flattening One Layer
 
 ~~~java
 CompletableFuture<String> email =
         userId.thenCompose(id -> emailById(id));
 ~~~
 
-Lúc này kiểu trả về là:
+Now the return type is:
 
 ~~~text
 CompletableFuture<String>
 ~~~
 
-**email** hoàn tất bình thường khi future trả về từ **emailById** hoàn tất bình thường. Không còn kiểu lồng nhau.
+**email** completes normally when the future returned by **emailById** completes normally. There is no longer a nested type.
 
-| Tiêu chí | thenApply | thenCompose |
+| Criterion | thenApply | thenCompose |
 |---|---|---|
-| Callback thường trả | **U** | **CompletionStage<U>** |
-| Kiểu future trả về | **CompletableFuture<U>** | **CompletableFuture<U>** (đã flatten) |
-| Nếu callback thực sự trả Future<U> | **CompletableFuture<Future<U>>** | Chỉ dùng được nếu đó là **CompletionStage<U>** |
-| Dùng cho | Mapping đồng bộ, tính toán, format | Call API/DB bất đồng bộ phụ thuộc kết quả trước |
-| Chờ inner stage tự động? | **Không**, inner chỉ là một giá trị | **Có**, composed stage theo dõi inner |
-| Tương tự ở nhiều ngôn ngữ | map | flatMap / bind |
+| Callback normally returns | **U** | **CompletionStage<U>** |
+| Returned future type | **CompletableFuture<U>** | **CompletableFuture<U>** (flattened) |
+| If callback actually returns Future<U> | **CompletableFuture<Future<U>>** | Only usable if it is a **CompletionStage<U>** |
+| Used for | Synchronous mapping, computation, formatting | Async API/DB call dependent on previous result |
+| Automatically waits for inner stage? | **No**, inner is just a value | **Yes**, composed stage tracks inner |
+| Equivalent in many languages | map | flatMap / bind |
 
-**Đừng chọn thenCompose chỉ vì có chữ "async" trong câu chuyện.** Nếu callback chỉ tính một giá trị số hay chuỗi, dùng thenApply. Nếu callback trả một stage, dùng thenCompose.
+**Do not pick thenCompose just because the scenario mentions "async".** If the callback simply computes a number or string, use thenApply. If the callback returns a stage, use thenCompose.
 
-## 5. Chương trình đầu tiên: so sánh future lồng nhau và future phẳng
+## 5. First Program: Comparing Nested Futures and Flattened Futures
 
-Lưu thành **ThenComposeBasicsDemo.java**:
+Save as **ThenComposeBasicsDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
 
 public class ThenComposeBasicsDemo {
     static CompletableFuture<String> fetchEmailAsync(String userId) {
-        // Giả lập kết quả đã có; trong hệ thống thật có thể
-        // trả stage từ HTTP client hoặc database async.
+        // Simulates an already-available result; in a real system this may
+        // return a stage from an HTTP client or async database.
         return CompletableFuture.completedFuture(
                 userId + "@example.test");
     }
@@ -240,7 +240,7 @@ public class ThenComposeBasicsDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ~~~bash
 javac -encoding UTF-8 ThenComposeBasicsDemo.java
@@ -254,21 +254,21 @@ nested=u42@example.test
 flat=u42@example.test
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **id** có kiểu CompletableFuture<String>.
-2. **fetchEmailAsync** trả CompletableFuture<String>.
-3. **thenApply** giữ nguyên future trả về như **một giá trị** của outer future.
-4. **nested.join().join()** cần hai lớp join trong ví dụ này: outer future rồi inner future.
-5. **thenCompose** theo dõi inner stage nên **flat.join()** chỉ cần một lần tại ranh giới chương trình.
+1. **id** has type CompletableFuture<String>.
+2. **fetchEmailAsync** returns CompletableFuture<String>.
+3. **thenApply** keeps the returned future as **a value** inside the outer future.
+4. **nested.join().join()** requires two levels of join in this example: the outer future and then the inner future.
+5. **thenCompose** tracks the inner stage, so **flat.join()** only needs to be called once at the program boundary.
 
-Ví dụ dùng **completedFuture** để có kết quả xác định và không lệ thuộc network. Nó minh họa **composition**, không giả vờ rằng call I/O đã thực sự chạy song song. Trong ứng dụng thực, hàm fetchEmailAsync phải là API có cơ chế bất đồng bộ thích hợp.
+The example uses **completedFuture** for deterministic output without network dependencies. It illustrates **composition**, without pretending that I/O calls actually ran in parallel. In a real application, fetchEmailAsync must be an API with an appropriate asynchronous mechanism.
 
-**Không copy mẫu nested.join().join() vào trong các callback** để thay thế thenCompose. Nếu inner đang chờ thread khác cùng executor, việc join giữa chừng có thể gây nghẽn hoặc deadlock.
+**Do not copy the nested.join().join() pattern into callbacks** as a substitute for thenCompose. If the inner task is waiting for another thread in the same executor, joining mid-pipeline can cause starvation or deadlock.
 
-## 6. Tại sao gọi là flatten?
+## 6. Why Is It Called Flattening?
 
-Giả sử một thao tác sinh ra công việc khác:
+Suppose one operation produces another task:
 
 ~~~text
 fetchUserAsync("u42")
@@ -277,23 +277,23 @@ fetchUserAsync("u42")
                          └── CompletableFuture<List<Order>>
 ~~~
 
-Dùng **thenApply** sẽ cho ra:
+Using **thenApply** yields:
 
 ~~~text
 CompletableFuture<CompletableFuture<List<Order>>>
 ~~~
 
-Dùng **thenCompose**:
+Using **thenCompose**:
 
 ~~~text
 CompletableFuture<List<Order>>
 ~~~
 
-Có thể hiểu đây là phép **flatMap** trên ngữ cảnh bất đồng bộ. Kết quả đang nằm trong một "hộp tương lai". Callback trả thêm một "hộp tương lai" khác, và thenCompose **nối hai trạng thái hoàn tất thành một stage kết quả**.
+You can think of this as **flatMap** in an asynchronous context. The result is inside a "future box". The callback returns another "future box", and thenCompose **connects the two completion states into one result stage**.
 
-### 6.1. Làm phẳng một nested future đã có
+### 6.1. Flattening an Existing Nested Future
 
-Nếu bạn đã nhận một giá trị lồng:
+If you have already received a nested value:
 
 ~~~java
 CompletableFuture<CompletableFuture<String>> nested =
@@ -301,35 +301,35 @@ CompletableFuture<CompletableFuture<String>> nested =
                 CompletableFuture.completedFuture("done"));
 ~~~
 
-Bạn có thể dùng:
+You can use:
 
 ~~~java
 CompletableFuture<String> flat =
         nested.thenCompose(
                 java.util.function.Function.identity());
 
-// flat.join().equals("done") là true.
+// flat.join().equals("done") is true.
 ~~~
 
-Đây là đoạn minh họa cần import CompletableFuture. **Function.identity()** trả lại chính inner stage, và thenCompose làm phẳng đúng một tầng. Nếu có nhiều tầng lồng nhau, bạn phải compose tương ứng hoặc thiết kế lại pipeline để tránh tạo tầng thừa ngay từ đầu.
+This is an illustrative snippet requiring CompletableFuture to be imported. **Function.identity()** returns the inner stage itself, and thenCompose flattens exactly one layer. If there are multiple nested layers, you must compose accordingly or redesign the pipeline to avoid creating extra layers in the first place.
 
-### 6.2. thenCompose không tạo thêm một tầng lỗi hay kết quả
+### 6.2. thenCompose Does Not Add Another Layer of Error or Result
 
-Composed future cuối cùng có đúng kiểu giá trị U. Khi inner hoàn tất **exceptionally**, composed future cũng hoàn tất bất thường; nó không trả một Future chứa lỗi như một payload bình thường.
+The final composed future has the exact value type U. When the inner stage completes **exceptionally**, the composed future also completes exceptionally; it does not return a Future holding an error as a normal payload.
 
-Việc flatten là **theo trạng thái completion**, không chỉ là phép ép kiểu. Không thể thay thenCompose bằng một cast từ CompletableFuture<CompletableFuture<T>> sang CompletableFuture<T>.
+Flattening operates **on completion state**, not just as a type cast. You cannot replace thenCompose with a cast from CompletableFuture<CompletableFuture<T>> to CompletableFuture<T>.
 
-## 7. Chuỗi công việc phụ thuộc A → B → C
+## 7. Dependent Task Chain A → B → C
 
-Giả sử quy trình:
+Consider the workflow:
 
-1. **loadAccount(id)** trả **CompletableFuture<Account>**.
-2. Có Account rồi mới **loadPoints(account)** trả **CompletableFuture<Integer>**.
-3. Có points rồi mới **issueCoupon(points)** trả **CompletableFuture<String>**.
+1. **loadAccount(id)** returns **CompletableFuture<Account>**.
+2. Once Account is available, **loadPoints(account)** returns **CompletableFuture<Integer>**.
+3. Once points are available, **issueCoupon(points)** returns **CompletableFuture<String>**.
 
-Mỗi bước cần kết quả bước trước, vì vậy dùng thenCompose nối thành một chuỗi.
+Each step needs the result of the previous step, so thenCompose is used to chain them together.
 
-Lưu thành **DependentWorkflowDemo.java**:
+Save as **DependentWorkflowDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -376,26 +376,26 @@ java DependentWorkflowDemo
 coupon=VIP
 ~~~
 
-**Dòng dữ liệu thực tế:**
+**Actual data flow:**
 
 ~~~text
 loadAccount(21)                 -> Account(id=21, tier=GOLD)
     thenCompose(loadPoints)     -> 210
     thenCompose(issueCoupon)    -> VIP
-    join tại main                -> "VIP"
+    join at main                -> "VIP"
 ~~~
 
-**Lưu ý:** Các hàm giả lập trả **completedFuture** để dễ học và có đầu ra cố định. Một API truy vấn database bất đồng bộ thật có thể trả future chưa hoàn tất; logic thenCompose vẫn giữ nguyên.
+**Note:** The mock functions return **completedFuture** for ease of learning and fixed output. A real asynchronous database query API may return an incomplete future; the thenCompose logic remains the same.
 
-Với kiểu hàm như **loadAccount** hoặc **issueCoupon**, hãy thiết kế contract rõ ràng: lỗi "không tìm thấy" nên là exceptional completion, một giá trị Optional, hay một result object? thenCompose không tự lựa chọn chính sách nghiệp vụ ấy.
+For methods like **loadAccount** or **issueCoupon**, design a clear contract: should a "not found" error be an exceptional completion, an Optional value, or a result object? thenCompose does not choose that business policy for you.
 
-## 8. Chỉ gọi bước phụ thuộc sau khi bước trước hoàn tất
+## 8. Calling the Dependent Step Only After the Previous Step Completes
 
-Không nên hiểu thenCompose như việc tất cả các callback đều được chạy ngay khi đăng ký. Nếu source future chưa hoàn tất, mapper phải chờ giá trị của source.
+Do not think of thenCompose as running all callbacks immediately upon registration. If the source future has not completed yet, the mapper must wait for the source's value.
 
-Để chứng minh mà không cần Thread.sleep, ta có thể tạo **CompletableFuture chưa hoàn tất** và tự complete từng bước.
+To prove this without Thread.sleep, we can create **incomplete CompletableFutures** and complete each step manually.
 
-Lưu thành **DependentCompletionDemo.java**:
+Save as **DependentCompletionDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -450,29 +450,29 @@ afterSource=true,false
 afterInner=true,ok-7
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Ban đầu source còn pending nên mapper chưa chạy.
-- **source.complete(7)** kích hoạt mapper (ở ví dụ đơn luồng này) và mapper trả về **inner**.
-- Dù source đã hoàn tất, **composed vẫn pending** vì inner chưa hoàn tất.
-- Khi **inner.complete("ok-7")**, composed hoàn tất với chính giá trị của inner.
+- Initially source is still pending, so the mapper has not run.
+- **source.complete(7)** triggers the mapper (in this single-threaded example) and the mapper returns **inner**.
+- Even though source has completed, **composed remains pending** because inner has not completed.
+- When **inner.complete("ok-7")** is called, composed completes with inner's exact value.
 
-Đây là cách kiểm thử **trạng thái và thứ tự phụ thuộc** rất rõ ràng, không phụ thuộc độ trễ thread pool hoặc network.
+This is a very clear way to test **state and dependency ordering** without depending on thread pool or network latency.
 
-**Không suy ra từ ví dụ rằng callback của thenCompose luôn chạy trên thread gọi complete.** Đó chỉ là hành vi trong môi trường kiểm thử cụ thể này. Phần sau sẽ giải thích chính sách thread của CompletionStage.
+**Do not infer from this example that the thenCompose callback always runs on the thread calling complete.** That is merely the behavior in this specific test setup. The next section explains CompletionStage's threading policy.
 
-## 9. thenCompose không đồng nghĩa "tạo một tác vụ song song"
+## 9. thenCompose Does Not Mean "Create a Parallel Task"
 
-Cả ba đoạn dưới đều hợp lệ về mặt cú pháp, nhưng ý nghĩa thực thi khác nhau.
+All three snippets below are syntactically valid, but their execution semantics differ.
 
 ~~~java
-// Giả sử source là CompletableFuture<Integer>.
+// Suppose source is CompletableFuture<Integer>.
 CompletableFuture<Integer> immediate =
         source.thenCompose(
                 n -> CompletableFuture.completedFuture(n + 1));
 ~~~
 
-Callback trả một future đã hoàn tất. Không có việc I/O hoặc thread mới nào bắt buộc xảy ra.
+The callback returns an already-completed future. No I/O or new thread is forced to happen.
 
 ~~~java
 CompletableFuture<Integer> asynchronous =
@@ -480,20 +480,20 @@ CompletableFuture<Integer> asynchronous =
                 n -> CompletableFuture.supplyAsync(() -> n + 1));
 ~~~
 
-Bước bên trong được **supplyAsync** đưa vào executor mặc định (trên CompletableFuture tiêu chuẩn thường là ForkJoinPool.commonPool), nên có scheduling thực. Nhưng bạn phải cân nhắc nguồn tải, loại tác vụ và chính sách executor.
+The inner step is submitted by **supplyAsync** to the default executor (on standard CompletableFuture, typically ForkJoinPool.commonPool), so real scheduling occurs. However, you must consider load, task type, and executor policy.
 
 ~~~java
 CompletableFuture<Integer> transformed =
         source.thenApply(n -> n + 1);
 ~~~
 
-Nếu chỉ cộng một số, **thenApply** đơn giản hơn và tránh tạo một future mới không cần thiết bên trong callback.
+If you are only adding a number, **thenApply** is simpler and avoids creating an unnecessary new future inside the callback.
 
-**thenCompose là phép ghép**, còn "chạy thực sự bất đồng bộ bằng executor nào" là vấn đề của **API sinh ra stage** và biến thể Async mà bạn dùng.
+**thenCompose is a composition operator**, whereas "which executor actually runs asynchronously" is a matter of **the API producing the stage** and the Async variant you use.
 
-## 10. thenCompose, thenComposeAsync và Executor
+## 10. thenCompose, thenComposeAsync, and Executor
 
-Ba overload chính:
+Three main overloads:
 
 ~~~java
 source.thenCompose(fn);
@@ -503,44 +503,44 @@ source.thenComposeAsync(fn);
 source.thenComposeAsync(fn, executor);
 ~~~
 
-Đây là đoạn minh họa, trong đó **source**, **fn** và **executor** đã được khai báo đúng kiểu.
+This is an illustrative snippet in which **source**, **fn**, and **executor** are already declared with matching types.
 
-| API | Mapper được thực hiện ở đâu? | Khi nào nên dùng? |
+| API | Where is the Mapper executed? | When to use? |
 |---|---|---|
-| **thenCompose(fn)** | Có thể trên thread hoàn tất source hoặc thread gọi completion theo hợp đồng | Mapper nhẹ, chỉ chọn và trả stage tiếp theo |
-| **thenComposeAsync(fn)** | Thông qua default async execution facility của source | Khi cần chạy mapper qua cơ chế async mặc định |
-| **thenComposeAsync(fn, executor)** | Thông qua Executor chỉ định | Khi cần kiểm soát tài nguyên, tách tải/luồng |
-| **supplyAsync(supplier, executor)** | Chạy supplier trong executor | Tạo một stage cho việc có kết quả bằng supplier |
+| **thenCompose(fn)** | May run on the thread completing source or a thread calling a completion method per contract | Lightweight mapper that only selects and returns the next stage |
+| **thenComposeAsync(fn)** | Via source's default async execution facility | When the mapper needs to run through the default async mechanism |
+| **thenComposeAsync(fn, executor)** | Via the specified Executor | When resource control or load/thread isolation is needed |
+| **supplyAsync(supplier, executor)** | Runs supplier in executor | Creating a stage for work that produces a result via a supplier |
 
-**Quan trọng về thenCompose không Async:** Callback có thể chạy **ngay trong thread đang hoàn tất source**, hoặc thread khác có quyền gọi completion method. Không nên dựa vào tên thread cụ thể hay giả định nó luôn là main thread.
+**Important about non-Async thenCompose:** The callback may run **directly on the thread completing source**, or another thread allowed to invoke a completion method. Do not rely on a specific thread name or assume it is always the main thread.
 
-**Quan trọng về thenComposeAsync:** Nó quyết định cách thực thi **mapper**. Mapper vẫn phải **trả về một CompletionStage**. Nó không tự biến một hàm I/O đồng bộ lâu thành một API phi chặn; nếu mapper gọi một HTTP client blocking, thread chạy mapper vẫn bị chặn.
+**Important about thenComposeAsync:** It controls how the **mapper** is executed. The mapper must still **return a CompletionStage**. It does not magically turn a long synchronous I/O call into a non-blocking API; if the mapper calls a blocking HTTP client, the thread running the mapper is still blocked.
 
-### 10.1. Về ForkJoinPool.commonPool
+### 10.1. About ForkJoinPool.commonPool
 
-Trên CompletableFuture tiêu chuẩn, các phương thức Async không nhận Executor thường dùng **ForkJoinPool.commonPool()** (hoặc cơ chế fallback được mô tả trong API khi common pool không đủ parallelism). Các subclass có thể override defaultExecutor, nên câu trả lời chính xác phải xét implementation.
+On standard CompletableFuture, Async methods that do not take an Executor typically use **ForkJoinPool.commonPool()** (or the fallback mechanism described in the API when the common pool has insufficient parallelism). Subclasses can override defaultExecutor, so the exact answer depends on the implementation.
 
-**Không nên vô tình đưa nhiều I/O blocking lâu vào common pool** trong server. Dùng một Executor phù hợp hoặc API I/O phi chặn khi cần. Thread pool có giới hạn, nên khi quá nhiều tác vụ đồng thời, cần kiểm soát hàng đợi và khả năng từ chối công việc.
+**Avoid accidentally putting lots of long-blocking I/O on the common pool** in a server. Use an appropriate Executor or a non-blocking I/O API when needed. Thread pools are bounded, so under high concurrency you must control queues and task rejection.
 
-### 10.2. Khi nào nên dùng thenComposeAsync?
+### 10.2. When Should You Use thenComposeAsync?
 
-Nếu mapper thực sự chỉ thực hiện:
+If the mapper really only performs:
 
 ~~~java
 id -> asyncClient.fetch(id)
 ~~~
 
-thì thường **thenCompose** đủ, vì mapper nhanh chóng trả một stage và API client làm phần nặng bất đồng bộ ở nơi khác.
+then **thenCompose** is usually sufficient, because the mapper quickly returns a stage and the client API does the heavy asynchronous work elsewhere.
 
-Nếu mapper có tính toán đắt, yêu cầu tách thread/context, hoặc cần chính sách thực thi cụ thể, hãy cân nhắc **thenComposeAsync(..., executor)**. Nhưng cũng có thể tách phần tính toán đồng bộ bằng **thenApplyAsync(...)** rồi compose tiếp stage I/O.
+If the mapper performs expensive computation, requires thread/context isolation, or needs a specific execution policy, consider **thenComposeAsync(..., executor)**. You can also separate the synchronous computation using **thenApplyAsync(...)** and then compose the I/O stage afterward.
 
-### 10.3. Executor truyền vào không tự được quản lý vòng đời
+### 10.3. A Passed Executor's Lifecycle Is Not Managed Automatically
 
-Nếu tự tạo ExecutorService, bạn chịu trách nhiệm **shutdown** đúng lúc. Trong ứng dụng thật, nhiều service dùng chung executor được quản lý bởi application lifecycle; không tự tạo pool mới cho mỗi request.
+If you create an ExecutorService yourself, you are responsible for calling **shutdown** at the right time. In real applications, many services share an executor managed by the application lifecycle; do not create a new pool per request.
 
-## 11. Ví dụ thực sự dùng ExecutorService
+## 11. Full Example Actually Using ExecutorService
 
-Lưu thành **ThenComposeExecutorDemo.java**:
+Save as **ThenComposeExecutorDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -584,28 +584,28 @@ java ThenComposeExecutorDemo
 result=ID-42
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. **first** được tạo bằng supplyAsync trên executor có hai worker threads.
-2. **thenComposeAsync** lên lịch mapper qua executor đã chỉ định.
-3. Mapper tạo thêm CompletableFuture qua **supplyAsync** và trả stage này.
-4. thenCompose gộp hai bước: future cuối chỉ có kiểu **String**, không phải future lồng.
-5. **join() chỉ nằm ở main**, là ranh giới chờ kết quả của toàn ví dụ.
-6. **shutdown()** được gọi trong finally để không để ExecutorService tồn tại vô hạn.
+1. **first** is created via supplyAsync on an executor with two worker threads.
+2. **thenComposeAsync** schedules the mapper through the specified executor.
+3. The mapper creates another CompletableFuture via **supplyAsync** and returns that stage.
+4. thenCompose combines the two steps: the final future has type **String**, not a nested future.
+5. **join() is only in main**, serving as the boundary waiting for the result of the entire example.
+6. **shutdown()** is called in finally so the ExecutorService does not stay alive indefinitely.
 
-**Không in thread name hoặc thứ tự log của các worker làm stdout dự đoán được**: scheduling giữa threads có thể thay đổi. Chỉ kiểm tra **giá trị kết quả** là ổn định.
+**Do not print thread names or worker log ordering as predictable stdout**: scheduling across threads can vary. Checking only the **result value** is stable.
 
-**Ví dụ này dùng pool 2 để minh họa, không phải hướng dẫn kích cỡ pool cho production.** Với I/O, CPU, workload và SLA khác nhau, kiến trúc executor cũng khác nhau.
+**This example uses a pool size of 2 for illustration, not as a production pool-sizing guideline.** Across different I/O, CPU, workload, and SLA profiles, executor architectures vary.
 
-## 12. thenCompose so với thenCombine: phụ thuộc và độc lập
+## 12. thenCompose vs. thenCombine: Dependent vs. Independent
 
-Một nguyên tắc về luồng dữ liệu:
+A rule about data flow:
 
-- Nếu **B cần kết quả của A** mới biết phải làm gì, dùng **thenCompose**.
-- Nếu **A và B độc lập**, có thể **khởi động cả hai**, rồi kết hợp kết quả bằng **thenCombine**.
-- Nếu cần gom một tập công việc độc lập, có thể dùng **allOf** hoặc một collector phù hợp.
+- If **B needs A's result** to know what to do, use **thenCompose**.
+- If **A and B are independent**, you can **start both**, then combine their results with **thenCombine**.
+- If you need to gather a collection of independent tasks, you can use **allOf** or an appropriate collector.
 
-### 12.1. Hai công việc phụ thuộc
+### 12.1. Two Dependent Tasks
 
 ~~~text
 loadUser(userId)
@@ -617,7 +617,7 @@ loadOrders(user.id())
 buildSummary(orders)
 ~~~
 
-Có thể viết:
+You can write:
 
 ~~~java
 CompletableFuture<Summary> summary =
@@ -626,11 +626,11 @@ CompletableFuture<Summary> summary =
                 .thenApply(orders -> buildSummary(orders));
 ~~~
 
-Đây là **đoạn minh họa**, giả định các kiểu User, Summary và các phương thức được định nghĩa. **loadOrders** phụ thuộc user.id nên không thể bắt đầu đúng tham số trước khi có User.
+This is an **illustrative snippet**, assuming the User, Summary types and methods are defined. **loadOrders** depends on user.id, so it cannot start with the proper argument before User is available.
 
-### 12.2. Hai công việc độc lập
+### 12.2. Two Independent Tasks
 
-Nếu **loadProduct(sku)** và **loadStock(sku)** đều chỉ cần SKU sẵn có, có thể khởi động cả hai trước:
+If **loadProduct(sku)** and **loadStock(sku)** both only need the available SKU, you can start both first:
 
 ~~~java
 CompletableFuture<Product> productFuture =
@@ -640,7 +640,7 @@ CompletableFuture<Stock> stockFuture =
         loadStock(sku);
 ~~~
 
-Rồi:
+Then:
 
 ~~~java
 CompletableFuture<Quote> quoteFuture =
@@ -649,22 +649,22 @@ CompletableFuture<Quote> quoteFuture =
                 (product, stock) -> buildQuote(product, stock));
 ~~~
 
-**thenCombine** hoàn tất thành công sau khi **cả hai stage đầu vào** hoàn tất bình thường và callback kết hợp trả Quote.
+**thenCombine** completes normally after **both input stages** complete normally and the combining callback returns Quote.
 
-Nếu sau đó **reserveAsync(quote)** phụ thuộc Quote, tiếp tục bằng **thenCompose**:
+If **reserveAsync(quote)** then depends on Quote, continue with **thenCompose**:
 
 ~~~java
 CompletableFuture<Reservation> reservation =
         quoteFuture.thenCompose(this::reserveAsync);
 ~~~
 
-Đây là các đoạn minh họa, không phải class chạy độc lập.
+These are illustrative snippets, not standalone runnable classes.
 
-**Đừng dùng một chuỗi thenCompose để ép hai tác vụ thực sự độc lập chạy tuần tự** nếu mục tiêu là tận dụng concurrency. Nhưng cũng không khởi động song song những thao tác thật sự phụ thuộc nhau hoặc yêu cầu thứ tự giao dịch nghiêm ngặt.
+**Do not use a thenCompose chain to force two truly independent tasks to run sequentially** if the goal is to leverage concurrency. Conversely, do not start operations in parallel when they genuinely depend on each other or require strict transactional ordering.
 
-## 13. Ví dụ đầy đủ: độc lập trước, phụ thuộc sau
+## 13. Full Example: Independent First, Dependent Later
 
-Lưu thành **CombineAndComposeDemo.java**:
+Save as **CombineAndComposeDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -723,17 +723,17 @@ java CombineAndComposeDemo
 reservation=B-17:3:120
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **product** và **stock** không phụ thuộc nhau; trong hệ thống thật các call async có thể chạy đồng thời.
-- **thenCombine** hợp nhất hai giá trị thành Quote.
-- **reserve** phụ thuộc Quote nên dùng **thenCompose**.
-- Future kết quả chỉ mang **String** đại diện cho Reservation trong ví dụ giả lập.
-- Mọi fake client trong demo trả completedFuture để minh họa data flow xác định; không nên từ đó suy ra đang có concurrency thật.
+- **product** and **stock** do not depend on each other; in a real system, async calls can run concurrently.
+- **thenCombine** merges the two values into a Quote.
+- **reserve** depends on Quote, so **thenCompose** is used.
+- The resulting future only carries a **String** representing Reservation in this mock example.
+- All fake clients in the demo return completedFuture to illustrate deterministic data flow; do not infer that real concurrency is occurring here.
 
-### 13.1. Khi thứ hai cần dữ liệu từ thứ nhất
+### 13.1. When the Second Needs Data from the First
 
-Nếu loadStock yêu cầu một thuộc tính chỉ có sau loadProduct, hãy viết:
+If loadStock requires a property only available after loadProduct, write:
 
 ~~~java
 CompletableFuture<Quote> quote =
@@ -745,15 +745,15 @@ CompletableFuture<Quote> quote =
                                 stock.available())));
 ~~~
 
-Đây là **đoạn minh họa** trong phạm vi class có record Product, Stock, Quote và phương thức tương ứng. **thenApply** bên trong phù hợp vì dựng Quote là tính toán đồng bộ; **thenCompose** bên ngoài phù hợp vì loadStock trả CompletableFuture.
+This is an **illustrative snippet** within a class defining the Product, Stock, Quote records and corresponding methods. **thenApply** inside is appropriate because constructing Quote is synchronous computation; **thenCompose** outside is appropriate because loadStock returns CompletableFuture.
 
-**Đây là mẫu kết hợp rất thường gặp:** một bước async trả future, và bên trong dùng thenApply để chuyển kết quả của future ấy thành giá trị cuối.
+**This is a very common combination pattern:** an async step returns a future, and inside it thenApply is used to convert that future's result into the final value.
 
-## 14. allOf không thay thenCompose
+## 14. allOf Does Not Replace thenCompose
 
-**CompletableFuture.allOf(...)** chờ một tập future hoàn tất và trả **CompletableFuture<Void>**. Nó không tự trả List kết quả.
+**CompletableFuture.allOf(...)** waits for a set of futures to complete and returns **CompletableFuture<Void>**. It does not automatically return a List of results.
 
-Ví dụ khi đã tạo ba future độc lập:
+Example when three independent futures have been created:
 
 ~~~java
 CompletableFuture<String> a =
@@ -773,25 +773,25 @@ CompletableFuture<String> combined =
 // combined.join() == "ABC"
 ~~~
 
-Đây là đoạn minh họa, cần import CompletableFuture.
+This is an illustrative snippet requiring CompletableFuture to be imported.
 
-Ở đây **join() bên trong thenApply** chỉ đọc các future đã được **allOf** xác nhận hoàn tất bình thường. Nó **không chờ một công việc chưa hoàn tất** trên đường thành công. Tuy nhiên, nếu bất kỳ future thành phần nào lỗi, **allOf sẽ hoàn tất bất thường** và thenApply không chạy; cần thêm error handling nếu nghiệp vụ yêu cầu partial success.
+Here **join() inside thenApply** only reads futures that **allOf** has already confirmed completed normally. It **does not wait on an incomplete task** on the success path. However, if any component future fails, **allOf will complete exceptionally** and thenApply will not run; additional error handling is needed if the business logic requires partial success.
 
-Nếu mỗi bước **phụ thuộc kết quả của bước trước**, allOf không thay thế thenCompose. Nó phù hợp khi tập công việc đã biết và có thể hoàn tất độc lập.
+If each step **depends on the result of the previous step**, allOf does not replace thenCompose. It is suitable when the set of tasks is known and can complete independently.
 
-### 14.1. Không tự đồng nhất thenCombine với thenCompose
+### 14.1. Do Not Equate thenCombine with thenCompose
 
-**thenCombine** nhận **hai stage có sẵn**, callback nhận **hai giá trị**. **thenCompose** nhận **một stage và một callback sinh ra stage kế tiếp từ giá trị đầu tiên**.
+**thenCombine** takes **two existing stages**, and the callback receives **two values**. **thenCompose** takes **one stage and a callback that produces the next stage from the first value**.
 
-Việc dùng sai phương thức có thể gây serialization không cần thiết, race condition hoặc làm API trả nested future khó xử lý.
+Using the wrong method can cause unnecessary serialization, race conditions, or APIs that return hard-to-handle nested futures.
 
-## 15. Lỗi truyền qua chuỗi thenCompose như thế nào?
+## 15. How Do Errors Propagate Through a thenCompose Chain?
 
-Có ba điểm phát sinh lỗi cơ bản:
+There are three basic failure points:
 
-1. **Source future** hoàn tất bất thường → callback thenCompose **không chạy**, future cuối lỗi.
-2. **Callback** ném exception khi được gọi → future cuối hoàn tất bất thường.
-3. **Inner CompletionStage** mà callback trả ra hoàn tất bất thường → future cuối cũng hoàn tất bất thường.
+1. **Source future** completes exceptionally → the thenCompose callback **does not run**, and the final future fails.
+2. **Callback** throws an exception when called → the final future completes exceptionally.
+3. **Inner CompletionStage** returned by the callback completes exceptionally → the final future also completes exceptionally.
 
 ~~~text
 source fails ─────────────────────────────► composed fails
@@ -800,20 +800,20 @@ source ok ──► mapper returns inner ──fails► composed fails
 source ok ──► mapper returns inner ──ok───► composed succeeds
 ~~~
 
-**thenCompose không tự retry, không nuốt exception và không biến lỗi thành giá trị mặc định**. Hãy xử lý lỗi bằng stage chuyên dụng và xác định rõ chính sách nghiệp vụ.
+**thenCompose does not automatically retry, swallow exceptions, or turn errors into default values.** Handle errors with dedicated stages and define a clear business policy.
 
-### 15.1. Phân biệt join và get
+### 15.1. Distinguishing join and get
 
-- **join()** có thể chặn cho tới khi stage hoàn tất; khi lỗi thường ném **CompletionException** không checked, chứa nguyên nhân.
-- **get()** có thể chặn và thường ném **ExecutionException** checked khi tác vụ thất bại; còn có InterruptedException khi đang chờ.
-- Với cancellation, có thể gặp **CancellationException** tùy cách stage được hủy.
-- Exception có thể có các lớp wrapper. Khi log/định tuyến chính sách, cần xem cause thay vì giả định Throwable đầu tiên luôn chính là lỗi nghiệp vụ.
+- **join()** may block until the stage completes; on error it typically throws unchecked **CompletionException** containing the cause.
+- **get()** may block and typically throws checked **ExecutionException** when the task fails; it can also throw InterruptedException while waiting.
+- For cancellation, you may encounter **CancellationException** depending on how the stage was cancelled.
+- Exceptions may have wrapper layers. When logging or routing policies, inspect the cause rather than assuming the outermost Throwable is always the business error itself.
 
-**Không gọi get/join giữa các bước trong pipeline** chỉ để lấy T rồi khởi động B; dùng thenCompose để đăng ký B mà không chặn.
+**Do not call get/join between pipeline steps** just to extract T and start B; use thenCompose to register B without blocking.
 
-## 16. Ví dụ đầy đủ: lỗi source, lỗi inner và recovery
+## 16. Full Example: Source Error, Inner Error, and Recovery
 
-Lưu thành **ThenComposeFailureDemo.java**:
+Save as **ThenComposeFailureDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -884,15 +884,15 @@ innerCause=IllegalArgumentException:inner
 recovery=fallback
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **sourceFailed** hoàn tất bất thường ngay từ đầu, nên callback bình thường **không chạy**.
-- **innerFailed** biểu diễn lỗi từ bước phụ thuộc thứ hai và lỗi được đưa ra qua composed future.
-- **exceptionallyCompose** cung cấp một **stage khôi phục** khi upstream lỗi.
-- **failedFuture(...) được thêm từ Java 9**, **exceptionallyCompose(...) từ Java 12**. Chương trình dùng Java 17+ nên cả hai còn được hỗ trợ hiện nay.
-- Nếu buộc tương thích mã nguồn Java 8, có thể tạo future chưa hoàn tất rồi **completeExceptionally**; và có thể tự viết recovery thông qua **handle(...).thenCompose(...)** khi không có exceptionallyCompose.
+- **sourceFailed** completes exceptionally from the start, so the normal callback **does not run**.
+- **innerFailed** represents an error from the second dependent step, and the error is surfaced through the composed future.
+- **exceptionallyCompose** provides a **recovery stage** when upstream fails.
+- **failedFuture(...) was added in Java 9**, **exceptionallyCompose(...) in Java 12**. This program uses Java 17+, so both are supported today.
+- If Java 8 source compatibility is required, you can create an incomplete future and call **completeExceptionally**, and write recovery via **handle(...).thenCompose(...)** when exceptionallyCompose is unavailable.
 
-### 16.1. Nếu mapper tự ném lỗi?
+### 16.1. What If the Mapper Itself Throws?
 
 ~~~java
 CompletableFuture<String> failed =
@@ -902,25 +902,25 @@ CompletableFuture<String> failed =
                 });
 ~~~
 
-Đây là đoạn minh họa. Composed future hoàn tất bất thường với lỗi từ mapper. **Không cần try/catch quanh thenCompose để bắt lỗi xảy ra sau này trong callback**; nên gắn stage xử lý lỗi hoặc đón lỗi tại ranh giới join/get.
+This is an illustrative snippet. The composed future completes exceptionally with the error from the mapper. **You do not need a try/catch around thenCompose to catch errors occurring later in the callback**; instead attach an error-handling stage or handle errors at the join/get boundary.
 
-### 16.2. Nếu inner hoàn tất chậm rồi lỗi?
+### 16.2. What If Inner Completes Slowly and Then Fails?
 
-Composed future chưa hoàn tất trong lúc inner pending. Khi inner được hoàn tất bằng **completeExceptionally**, composed future cũng hoàn tất bất thường. Logic phụ thuộc trong thenCompose không tự làm nhiệm vụ retry hoặc timeout.
+The composed future remains incomplete while inner is pending. When inner is completed via **completeExceptionally**, the composed future also completes exceptionally. The dependent logic in thenCompose does not perform retry or timeout by itself.
 
-## 17. exceptionally, handle, whenComplete và exceptionallyCompose
+## 17. exceptionally, handle, whenComplete, and exceptionallyCompose
 
-Những phương thức này có mục đích khác nhau:
+These methods serve different purposes:
 
-| API | Khi nào chạy? | Kết quả thông thường | Dùng cho |
+| API | When does it run? | Typical result | Used for |
 |---|---|---|---|
-| **exceptionally(fn)** | Khi stage hoàn tất bất thường | Một giá trị **T** phục hồi | Fallback đồng bộ |
-| **handle(fn)** | Khi stage hoàn tất bình thường hoặc bất thường | Giá trị **U** do handler trả | Biến đổi cả success/failure |
-| **whenComplete(action)** | Khi stage kết thúc thành công hoặc lỗi | Theo dõi kết quả, không chủ yếu để đổi outcome | Logging/metrics |
-| **exceptionallyCompose(fn)** | Khi stage lỗi | **CompletionStage<T>** phục hồi | Fallback **bất đồng bộ** |
-| **thenCompose(fn)** | Khi stage thành công | **CompletionStage<U>** tiếp theo | Bước async phụ thuộc |
+| **exceptionally(fn)** | When the stage completes exceptionally | A recovery value **T** | Synchronous fallback |
+| **handle(fn)** | When the stage completes normally or exceptionally | Value **U** returned by handler | Transforming both success and failure |
+| **whenComplete(action)** | When the stage finishes with success or error | Observes result, not primarily for changing outcome | Logging/metrics |
+| **exceptionallyCompose(fn)** | When the stage fails | Recovery **CompletionStage<T>** | **Asynchronous** fallback |
+| **thenCompose(fn)** | When the stage succeeds | Next **CompletionStage<U>** | Dependent async step |
 
-### 17.1. Fallback đồng bộ
+### 17.1. Synchronous Fallback
 
 ~~~java
 CompletableFuture<String> result =
@@ -928,9 +928,9 @@ CompletableFuture<String> result =
                 .exceptionally(error -> "not-available");
 ~~~
 
-Đây là đoạn minh họa, giả định loadAsync trả CompletableFuture<String>. **exceptionally** trả giá trị String bình thường, không cần thêm một future.
+This is an illustrative snippet assuming loadAsync returns CompletableFuture<String>. **exceptionally** returns a plain String value without needing another future.
 
-### 17.2. Fallback bất đồng bộ
+### 17.2. Asynchronous Fallback
 
 ~~~java
 CompletableFuture<String> result =
@@ -939,11 +939,11 @@ CompletableFuture<String> result =
                         backupClient(id));
 ~~~
 
-Đây là đoạn minh họa; các client trả CompletionStage<String> hoặc CompletableFuture<String>. Khi primary lỗi, backup mới được gọi và future kết quả theo dõi completion của backup.
+This is an illustrative snippet; the clients return CompletionStage<String> or CompletableFuture<String>. When primary fails, backup is called and the resulting future tracks backup's completion.
 
-**exceptionallyCompose là sự đối xứng có chủ ý với thenCompose cho nhánh lỗi**, phù hợp trên Java 12+. Không ép một future fallback vào **exceptionally** rồi sử dụng join bên trong handler để chờ.
+**exceptionallyCompose is the intentional counterpart to thenCompose for the failure path**, suitable on Java 12+. Do not force a fallback future into **exceptionally** and call join inside the handler to wait.
 
-### 17.3. handle và việc quan sát lỗi
+### 17.3. handle and Observing Errors
 
 ~~~java
 CompletableFuture<String> safe =
@@ -951,9 +951,9 @@ CompletableFuture<String> safe =
                 error == null ? value : "default");
 ~~~
 
-Đây là đoạn minh họa, giả sử source mang String. Handler chạy cho cả success/failure và có thể thay đổi outcome. Nếu chỉ ghi log, dùng **whenComplete**, tránh vô tình nuốt lỗi bằng cách trả một giá trị mặc định ở mọi nơi.
+This is an illustrative snippet assuming source holds a String. The handler runs for both success and failure and can change the outcome. If you only want to log, use **whenComplete** to avoid accidentally swallowing errors by returning a default value everywhere.
 
-### 17.4. Đặt recovery ở đâu trong pipeline?
+### 17.4. Where to Place Recovery in a Pipeline?
 
 ~~~java
 loadUserAsync(id)
@@ -962,27 +962,27 @@ loadUserAsync(id)
         .exceptionally(this::mapError);
 ~~~
 
-Đây là đoạn minh họa trong một class có các phương thức đúng kiểu. Recovery cuối chuỗi xử lý lỗi từ **bất kỳ giai đoạn nào** ở trước nó. Nếu chính sách cần xử lý riêng lỗi loadUser mà không được che lỗi charge, hãy đặt handler ở đoạn tương ứng.
+This is an illustrative snippet within a class containing appropriately typed methods. Recovery at the end of the chain handles errors from **any stage** before it. If policy requires handling loadUser errors separately without masking charge errors, place the handler at the corresponding segment.
 
-**Không viết exceptionally cuối pipeline trả "thành công" trong mọi trường hợp** nếu các thao tác như thanh toán hay đặt hàng có hậu quả ngoài hệ thống. Fallback phải giữ đúng semantics nghiệp vụ.
+**Do not write an exceptionally at the end of a pipeline that always returns "success"** if operations like payment or ordering have external side effects. Fallbacks must preserve business semantics.
 
-## 18. Timeout không tự hủy công việc nguồn
+## 18. Timeout Does Not Automatically Cancel Source Work
 
-Từ **Java 9**, CompletableFuture có:
+Starting in **Java 9**, CompletableFuture provides:
 
 ~~~java
 future.orTimeout(2, TimeUnit.SECONDS);
 future.completeOnTimeout(fallbackValue, 2, TimeUnit.SECONDS);
 ~~~
 
-Đây là đoạn minh họa, cần import TimeUnit và biến future phù hợp.
+This is an illustrative snippet requiring TimeUnit to be imported and appropriate future variables.
 
-- **orTimeout** hoàn tất **chính CompletableFuture nhận lời gọi** bằng TimeoutException nếu chưa hoàn tất trong hạn.
-- **completeOnTimeout** hoàn tất **chính CompletableFuture nhận lời gọi** bằng giá trị fallback nếu quá hạn.
-- Các phương thức này **trả về chính đối tượng future** đã nhận lời gọi, không phải một stage timeout tách biệt.
-- Chúng không đảm bảo **dừng I/O thực tế** hoặc hủy công việc bên ngoài; cần thiết kế timeout/cancellation ở cả HTTP client, DB client hoặc API tương ứng.
+- **orTimeout** completes **the receiving CompletableFuture itself** with TimeoutException if it has not completed within the deadline.
+- **completeOnTimeout** completes **the receiving CompletableFuture itself** with the fallback value if the deadline expires.
+- These methods **return the same future object** they were called on, not a separate timeout stage.
+- They do not guarantee **stopping actual I/O** or cancelling external work; timeouts/cancellations must also be configured in the HTTP client, DB client, or corresponding API.
 
-### 18.1. Bọc timeout ở đúng ranh giới
+### 18.1. Wrapping Timeout at the Right Boundary
 
 ~~~java
 CompletableFuture<Result> composed =
@@ -993,39 +993,39 @@ CompletableFuture<Result> limited =
         composed.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Đây là đoạn minh họa trong class có Result và các phương thức tương ứng.
+This is an illustrative snippet within a class defining Result and the corresponding methods.
 
-**Cẩn thận:** Vì **orTimeout** thao tác trên cùng đối tượng composed, nếu future ấy được dùng chia sẻ với nhiều caller, đặt timeout vào nó có thể ảnh hưởng mọi người đang quan sát future đó.
+**Be careful:** Because **orTimeout** mutates the same composed object, if that future is shared among multiple callers, applying a timeout to it can affect everyone observing that future.
 
-Trên Java 9+, **copy()** có thể tạo dependent future riêng rồi gắn timeout nếu muốn giữ future gốc không bị hoàn tất do timeout:
+On Java 9+, **copy()** can create an independent dependent future and attach a timeout to it if you want to prevent the original future from being completed by the timeout:
 
 ~~~java
 CompletableFuture<Result> localView =
         composed.copy().orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-Đây là đoạn minh họa. **copy không hủy công việc nguồn**; nó chỉ tạo đường quan sát riêng. Tùy hệ thống, chính sách timeout và cancellation có thể cần được quản lý ở tầng cao hơn.
+This is an illustrative snippet. **copy does not cancel source work**; it only creates a separate observation path. Depending on the system, timeout and cancellation policies may need to be managed at a higher layer.
 
-### 18.2. Timeout không phải retry
+### 18.2. Timeout Is Not Retry
 
-Nếu một hệ thống gọi API chậm và timeout, **gọi lại** có thể tạo tác dụng phụ (đặt đơn, trừ tiền) lần thứ hai. thenCompose và orTimeout không tự làm retry an toàn. Với thao tác có side effect, cần idempotency key hoặc hợp đồng nghiệp vụ phù hợp.
+If a system makes a slow API call and times out, **retrying** can trigger side effects (placing an order, charging money) a second time. thenCompose and orTimeout do not make retries safe automatically. For operations with side effects, you need an idempotency key or appropriate business contract.
 
-**Không giả định TimeoutException đồng nghĩa server chưa xử lý yêu cầu**; nó chỉ nói client chưa nhận được kết quả trong khoảng đã quy định.
+**Do not assume TimeoutException means the server did not process the request**; it only says the client did not receive a response within the allotted window.
 
-## 19. Cancellation và thenCompose
+## 19. Cancellation and thenCompose
 
-**CompletableFuture.cancel(...)** làm future hoàn tất bất thường theo dạng cancellation. Trong CompletableFuture, tham số **mayInterruptIfRunning** không có hiệu lực để đảm bảo interrupt computation đang chạy; đây là khác biệt quan trọng so với một số implementation Future khác.
+**CompletableFuture.cancel(...)** causes the future to complete exceptionally via cancellation. In CompletableFuture, the **mayInterruptIfRunning** parameter has no effect in guaranteeing interruption of a running computation; this is an important difference compared to some other Future implementations.
 
-Khi hủy future kết quả của thenCompose:
+When cancelling the future resulting from thenCompose:
 
-- Không có hợp đồng tổng quát rằng tất cả upstream và inner future sẽ được hủy theo chiều ngược.
-- Công việc I/O bên dưới có thể vẫn chạy nếu API không có cơ chế hủy riêng.
-- Hủy future nguồn có thể làm dependent stages hoàn tất bất thường; nhưng đó không phải bằng chứng đã dừng hoàn toàn công việc bên ngoài.
-- Khi cancellation là yêu cầu quan trọng, cần chính sách lan truyền hủy/tài nguyên ở tầng service/client.
+- There is no general contract that all upstream and inner futures will be cancelled in reverse.
+- Underlying I/O work may continue running if the API has no dedicated cancellation mechanism.
+- Cancelling the source future can cause dependent stages to complete exceptionally; however, that is not proof that external work has completely stopped.
+- When cancellation is an important requirement, a cancellation/resource propagation policy is needed at the service/client layer.
 
-### 19.1. Ví dụ xác định: hủy composed future không hủy inner
+### 19.1. Deterministic Example: Cancelling the Composed Future Does Not Cancel Inner
 
-Lưu thành **ThenComposeCancellationDemo.java**:
+Save as **ThenComposeCancellationDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1061,7 +1061,7 @@ javac -encoding UTF-8 ThenComposeCancellationDemo.java
 java ThenComposeCancellationDemo
 ~~~
 
-**Stdout với CompletableFuture chuẩn:**
+**Stdout with standard CompletableFuture:**
 
 ~~~text
 composedCancelled=true
@@ -1069,13 +1069,13 @@ sourceCancelled=false
 innerCancelled=false
 ~~~
 
-**Bài học:** Hủy future đại diện cho kết quả hợp thành **không tự lan hủy tới những future đã được tạo**. Với client có request thực tế, hãy thiết kế cơ chế hủy/abort rõ ràng khi có nhu cầu.
+**Lesson:** Cancelling the future representing the composed result **does not automatically propagate cancellation to already-created futures**. For clients with real requests, design an explicit cancellation/abort mechanism when needed.
 
-**Không dùng kết quả này để suy rộng rằng cancellation ở mọi chiều và mọi CompletionStage implementation có hành vi giống nhau.** Nên dựa trên hợp đồng của implementation đang dùng, đặc biệt nếu tích hợp framework bên thứ ba.
+**Do not use this result to generalize that cancellation behaves identically in every direction and across every CompletionStage implementation.** Rely on the contract of the implementation you use, especially when integrating third-party frameworks.
 
-## 20. null: giá trị null khác với stage null
+## 20. null: A Null Value vs. a Null Stage
 
-Một **CompletableFuture<String>** có thể hoàn tất bình thường với **giá trị null** nếu contract cho phép:
+A **CompletableFuture<String>** can complete normally with a **null value** if the contract allows it:
 
 ~~~java
 CompletableFuture<String> valid =
@@ -1086,9 +1086,9 @@ CompletableFuture<String> valid =
 // valid.join() == null
 ~~~
 
-Đây là đoạn minh họa. Giá trị **null payload** đôi khi được phép trong CompletableFuture, nhưng nhiều API nghiệp vụ nên dùng **Optional**, một result type rõ ràng, hoặc lỗi cụ thể để tránh mơ hồ.
+This is an illustrative snippet. A **null payload** is sometimes allowed in CompletableFuture, though many business APIs should use **Optional**, an explicit result type, or a specific error to avoid ambiguity.
 
-Ngược lại, **mapper của thenCompose phải trả một CompletionStage**, không được trả **null stage**:
+Conversely, **the mapper of thenCompose must return a CompletionStage** and must not return a **null stage**:
 
 ~~~java
 CompletableFuture<String> invalid =
@@ -1096,16 +1096,16 @@ CompletableFuture<String> invalid =
                 .thenCompose(value -> null);
 ~~~
 
-Đoạn minh họa trên tạo stage hoàn tất bất thường với **NullPointerException** khi callback trả null. Đây không phải cách biểu diễn "không có kết quả".
+The snippet above creates a stage that completes exceptionally with **NullPointerException** when the callback returns null. This is not the way to represent "no result".
 
-**Nếu không tìm thấy dữ liệu:** Chọn một contract hợp lý như **CompletionStage<Optional<User>>**, **CompletionStage<Result<User>>** hoặc exceptional completion. Không dùng **null stage** như tín hiệu absence.
+**If data is not found:** Choose a sensible contract such as **CompletionStage<Optional<User>>**, **CompletionStage<Result<User>>**, or exceptional completion. Do not use a **null stage** to signal absence.
 
-## 21. Không chặn luồng trong thenCompose
+## 21. Do Not Block Threads Inside thenCompose
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
-// Đoạn minh họa KHÔNG NÊN DÙNG:
+// Illustrative snippet DO NOT USE:
 CompletableFuture<String> result =
         fetchUserAsync(id)
                 .thenApply(user ->
@@ -1113,14 +1113,14 @@ CompletableFuture<String> result =
                                 .toString());
 ~~~
 
-Vấn đề:
+Problems:
 
-- **join() có thể chặn thread** đang chạy callback.
-- Nếu thread đó cần xử lý việc hoàn tất inner future, nguy cơ **thread starvation/deadlock**.
-- Pipeline trở nên khó thay đổi và khó xử lý timeout/cancellation.
-- Người đọc có thể tưởng thenApply là một phép biến đổi nhẹ, trong khi nó đang chờ I/O.
+- **join() can block the thread** running the callback.
+- If that thread is needed to process completion of the inner future, there is a risk of **thread starvation/deadlock**.
+- The pipeline becomes harder to modify and harder to handle timeouts/cancellations on.
+- Readers may think thenApply is a lightweight transformation while it is actually waiting on I/O.
 
-**Thay bằng:**
+**Replace with:**
 
 ~~~java
 CompletableFuture<String> result =
@@ -1130,97 +1130,97 @@ CompletableFuture<String> result =
                 .thenApply(Object::toString);
 ~~~
 
-Đây là đoạn minh họa với API trả đúng kiểu. **thenCompose** liên kết hai stage mà không cần chặn chờ inner trong callback.
+This is an illustrative snippet with APIs returning matching types. **thenCompose** links the two stages without blocking on the inner future inside the callback.
 
-### 21.1. Có bao giờ join được phép dùng?
+### 21.1. Is join Ever Allowed?
 
-**Có**, nhưng đặt tại ranh giới thích hợp:
+**Yes**, when placed at the appropriate boundary:
 
-- Trong **main** của ví dụ CLI để chờ kết quả trước khi kết thúc.
-- Trong một adapter đồng bộ mà contract cho phép chặn, có timeout/cancellation phù hợp.
-- Sau **allOf** khi đã biết các future đã hoàn tất bình thường, có thể dùng join để lấy payload hoàn tất; không tạo thêm chờ đợi ở đường thành công.
-- Trong unit test để xác nhận giá trị của stage đã hoàn tất.
+- In **main** of a CLI example to wait for the result before exiting.
+- In a synchronous adapter whose contract permits blocking, with proper timeout/cancellation.
+- After **allOf** once the futures are known to have completed normally, join can be used to read completed payloads without waiting further on the success path.
+- In unit tests to assert the value of a completed stage.
 
-Không dùng **join/get giữa các bước phụ thuộc** như cơ chế composition chính.
+Do not use **join/get between dependent steps** as the primary composition mechanism.
 
-### 21.2. Async không phải phi chặn một cách tự động
+### 21.2. Async Is Not Automatically Non-Blocking
 
-Hàm **CompletableFuture.supplyAsync(() -> blockingHttpCall(), executor)** giúp chuyển việc chặn sang executor, nhưng **blockingHttpCall** vẫn chặn **một thread**. Nó không biến I/O thành I/O phi chặn. Khi tải lớn, chọn HTTP client/DB driver và mô hình executor phù hợp để tránh cạn thread.
+Calling **CompletableFuture.supplyAsync(() -> blockingHttpCall(), executor)** moves the blocking work onto the executor, but **blockingHttpCall** still blocks **a thread**. It does not turn blocking I/O into non-blocking I/O. Under heavy load, choose an appropriate HTTP client/DB driver and executor model to avoid exhausting threads.
 
-## 22. Không lẫn lộn đồng thời và phụ thuộc
+## 22. Do Not Confuse Concurrency with Dependency
 
-Xem hai workflow:
+Compare two workflows:
 
 ~~~text
-Workflow A: tuần tự phụ thuộc
+Workflow A: sequential dependency
 
 userFuture
    └─ thenCompose(user -> loadOrders(user.id()))
          └─ thenCompose(orders -> charge(orders))
 
-loadOrders phải biết user; charge phải biết orders.
+loadOrders must know user; charge must know orders.
 
-Workflow B: độc lập rồi hợp nhất
+Workflow B: independent then merged
 
 productFuture ──┐
                 ├─ thenCombine(...) ── thenCompose(reserveAsync)
 stockFuture ────┘
 
-Product và stock có thể được khởi động độc lập.
-Reserve phải đợi Quote đã hợp nhất.
+Product and stock can be started independently.
+Reserve must wait for the merged Quote.
 ~~~
 
-**thenCompose không hứa chạy nhanh hơn một chuỗi đồng bộ**; lợi ích chính là **không cần chặn để lấy kết quả trung gian** và cho phép hoàn tất theo sự kiện. Hiệu năng phụ thuộc I/O client, executor, số lượng công việc, chính sách retry, tắc nghẽn downstream và thời gian xử lý.
+**thenCompose does not promise to run faster than a synchronous chain**; its main benefit is **not needing to block to obtain intermediate results** and allowing event-driven completion. Performance depends on the I/O client, executor, amount of work, retry policy, downstream bottlenecks, and processing time.
 
-Nếu hai bước có quan hệ phụ thuộc thật, cố gắng chạy song song sai thứ tự còn nguy hiểm hơn chậm. Tối ưu concurrency phải bảo toàn đúng luồng dữ liệu.
+If two steps have a real dependency, trying to run them in parallel out of order is more dangerous than being slow. Concurrency optimization must preserve the true data flow.
 
-## 23. Lưu ý về backpressure và tải hệ thống
+## 23. Notes on Backpressure and System Load
 
-Có một đoạn chain không chặn không có nghĩa hệ thống có thể nhận vô hạn tác vụ. Mỗi lượt gọi có thể tạo future, callback, request hoặc một công việc trên executor.
+Having a non-blocking chain does not mean the system can accept unlimited tasks. Each invocation may allocate futures, callbacks, requests, or tasks on an executor.
 
-Các rủi ro:
+Risks:
 
-1. **Tạo quá nhiều future** cùng lúc → tốn bộ nhớ.
-2. **Executor queue không giới hạn** → backlog và độ trễ tăng.
-3. **I/O downstream không có giới hạn đồng thời** → quá tải DB/API.
-4. **Timeout chỉ ở future** mà không abort request → công việc thực tế vẫn chiếm tài nguyên.
-5. **Retry không giới hạn** → khuếch đại lỗi.
-6. **Tác vụ quá dài nằm trong callback non-async** → thread hoàn tất source bị giữ lâu.
+1. **Creating too many futures** at once → memory pressure.
+2. **Unbounded executor queue** → growing backlog and latency.
+3. **Unbounded downstream I/O concurrency** → overloading DBs/APIs.
+4. **Timeout only on the future** without aborting the request → actual work continues consuming resources.
+5. **Unbounded retries** → failure amplification.
+6. **Long-running work inside a non-async callback** → holds the source-completing thread for too long.
 
-Những biện pháp phù hợp tùy hệ thống:
+Appropriate mitigations depend on the system:
 
-- Dùng **bounded executor**, bulkhead, semaphore hoặc giới hạn concurrent requests.
-- Dùng async client hỗ trợ timeout và cancellation thực sự.
-- Dùng metrics cho queue depth, latency, error rate.
-- Dùng deadline thống nhất và idempotency khi retry.
-- Tạo **fan-out có giới hạn**, không gửi hàng triệu request cùng lúc chỉ vì thenCombine/allOf dễ viết.
+- Use a **bounded executor**, bulkhead, semaphore, or concurrent-request limit.
+- Use async clients that support real timeouts and cancellation.
+- Monitor metrics for queue depth, latency, and error rates.
+- Use consistent deadlines and idempotency when retrying.
+- Use **bounded fan-out** rather than launching millions of requests at once just because thenCombine/allOf are easy to write.
 
-**thenCompose không tự cung cấp backpressure.** Đây là trách nhiệm của tầng điều phối workload.
+**thenCompose does not provide backpressure by itself.** That is the responsibility of the workload orchestration layer.
 
-## 24. Đừng làm mất ngữ cảnh request, log và transaction
+## 24. Do Not Lose Request, Logging, and Transaction Context
 
-Vì callback có thể chạy trên thread khác, những thứ gắn với **ThreadLocal**, transaction context, security context hay logging MDC **không mặc nhiên được truyền qua mọi CompletableFuture stage**.
+Because callbacks can run on different threads, state attached to **ThreadLocal**—such as transaction context, security context, or logging MDC—**is not automatically propagated across every CompletableFuture stage**.
 
-Ví dụ:
+For example:
 
 ~~~java
 source.thenCompose(value ->
         asyncClient.fetch(value));
 ~~~
 
-Callback ở thread nào phụ thuộc cách stage hoàn tất và biến thể Async. Không nên giả định thông tin **requestId**, security principal hay transaction vốn nằm trong ThreadLocal ở thread tạo future vẫn có mặt khi callback chạy.
+Which thread runs the callback depends on how the stage completes and which Async variant is used. Do not assume that **requestId**, security principal, or transaction state stored in ThreadLocal on the future-creating thread will still be present when the callback runs.
 
-Giải pháp thường là:
+Typical solutions:
 
-- **Truyền explicit context** hoặc DTO có các trường cần thiết.
-- Sử dụng cơ chế context propagation được framework hỗ trợ và kiểm thử nó.
-- Giữ transaction boundary phù hợp với công việc bất đồng bộ; không trông chờ giao dịch database theo thread tồn tại qua mọi stage.
+- **Pass explicit context** or a DTO holding the required fields.
+- Use framework-supported context propagation mechanisms and test them.
+- Keep transaction boundaries aligned with asynchronous work; do not expect a thread-bound database transaction to span every stage.
 
-**Đừng dựa vào thứ tự ghi log của các task chạy song song** để kết luận thứ tự thời gian. Nên gắn correlation ID và log sự kiện có cấu trúc.
+**Do not rely on the log order of tasks running in parallel** to infer chronological order. Attach a correlation ID and log structured events.
 
-## 25. Thiết kế API trả về CompletionStage
+## 25. Designing APIs That Return CompletionStage
 
-Một service bất đồng bộ có thể khai báo:
+An asynchronous service might declare:
 
 ~~~java
 interface UserClient {
@@ -1232,9 +1232,9 @@ interface OrderClient {
 }
 ~~~
 
-Đây là **đoạn minh họa chữ ký**, cần định nghĩa kiểu User, Orders và import CompletionStage.
+This is an **illustrative signature snippet**, requiring User and Orders types to be defined and CompletionStage imported.
 
-Sau đó một service khác có thể viết:
+Another service can then write:
 
 ~~~java
 CompletionStage<Orders> orders =
@@ -1243,21 +1243,21 @@ CompletionStage<Orders> orders =
                         orderClient.findByUserId(user.id()));
 ~~~
 
-Chữ ký của **CompletionStage.thenCompose** cho phép mapper trả **CompletionStage<U>**, không yêu cầu mọi thư viện phải cung cấp đúng kiểu concrete CompletableFuture<U>.
+The signature of **CompletionStage.thenCompose** allows the mapper to return **CompletionStage<U>**, without requiring every library to expose the concrete CompletableFuture<U> type.
 
-**Lợi ích:** Bên gọi có thể tiếp tục compose mà không phụ thuộc trực tiếp vào cách client hoàn tất future. Nhưng đối tượng trả về vẫn có thể là implementation tùy ý; không suy rằng mọi stage là CompletableFuture hoặc mọi method có phương thức đặc thù của CompletableFuture.
+**Benefit:** Callers can continue composing without coupling directly to how the client completes the future. However, the returned object may be an arbitrary implementation; do not assume every stage is a CompletableFuture or exposes CompletableFuture-specific methods.
 
-### 25.1. Tránh trả future mà người ngoài có thể tự complete nếu không cần
+### 25.1. Avoid Returning a Future That Outsiders Can Complete When Unnecessary
 
-Khi API chỉ cung cấp phép composition, **CompletionStage** là kiểu trả về phù hợp. Với CompletableFuture, có các API như **copy()** và **minimalCompletionStage()** (được bổ sung ở Java 9+) cho những tình huống muốn hạn chế cách caller can thiệp vào completion.
+When an API only provides composition, **CompletionStage** is an appropriate return type. With CompletableFuture, APIs such as **copy()** and **minimalCompletionStage()** (added in Java 9+) exist for cases where you want to restrict how callers interfere with completion.
 
-Không có nhu cầu đặc biệt thì giữ abstraction đơn giản và rõ ràng thay vì thêm adapter không cần thiết.
+If there is no special requirement, keep the abstraction simple and clear rather than adding unnecessary adapters.
 
-## 26. Ghép nhiều bước với dữ liệu gốc cần giữ lại
+## 26. Composing Multiple Steps While Keeping Earlier Data
 
-Một lỗi logic phổ biến: sau thenCompose, giá trị của stage mới chỉ là kết quả của B, nên nếu C còn cần dữ liệu của A, phải **giữ A trong lambda**, dùng record hoặc tạo một context object.
+A common logic mistake: after thenCompose, the new stage's value is only B's result, so if C still needs A's data, you must **keep A in scope via the lambda**, use a record, or create a context object.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletionStage<Receipt> receipt =
@@ -1268,24 +1268,24 @@ CompletionStage<Receipt> receipt =
                                         chargeAsync(user, cart)));
 ~~~
 
-Đây là đoạn minh họa. Trong lambda bên trong, **user** vẫn thuộc scope và được dùng cùng **cart**. Nếu phải truyền quá nhiều biến, có thể gom chúng vào một record immutable:
+This is an illustrative snippet. In the inner lambda, **user** remains in scope and is passed alongside **cart**. If too many variables need to be carried forward, you can group them into an immutable record:
 
 ~~~java
 record CheckoutContext(User user, Cart cart) {}
 ~~~
 
-Với Java 17+, record giúp mô tả các dữ liệu trung gian rõ ràng. Không nên lạm dụng nested lambdas đến mức khó đọc; có thể tách **method reference** và phương thức nhỏ có kiểu trả về CompletionStage rõ ràng.
+With Java 17+, records help represent intermediate data clearly. Do not overuse nested lambdas to the point of unreadability; extract **method references** and small methods with clear CompletionStage return types.
 
-### 26.1. Khi nào phương thức tham chiếu đẹp hơn lambda?
+### 26.1. When Is a Method Reference Cleaner Than a Lambda?
 
-Nếu **loadPoints(Account)** trả CompletableFuture<Integer>:
+If **loadPoints(Account)** returns CompletableFuture<Integer>:
 
 ~~~java
 loadAccount(21)
         .thenCompose(AccountService::loadPoints);
 ~~~
 
-Đây là đoạn minh họa, giả sử phương thức static có đúng chữ ký. Nếu callback cần thêm biến như requestId, headers hoặc business rules, lambda có thể dễ đọc hơn:
+This is an illustrative snippet, assuming the static method has the matching signature. If the callback needs extra variables such as requestId, headers, or business rules, a lambda can be more readable:
 
 ~~~java
 loadAccount(21)
@@ -1293,11 +1293,11 @@ loadAccount(21)
                 loadPointsWithContext(account, requestId));
 ~~~
 
-**Không cố dùng method reference khi làm mất ý nghĩa hoặc khó thấy dependencies**.
+**Do not force a method reference when it obscures intent or hides dependencies.**
 
-## 27. Các anti-pattern phổ biến
+## 27. Common Anti-Patterns
 
-### 27.1. Anti-pattern: thenApply cho một future
+### 27.1. Anti-Pattern: thenApply for a Future
 
 ~~~java
 CompletableFuture<CompletableFuture<Orders>> nested =
@@ -1305,111 +1305,111 @@ CompletableFuture<CompletableFuture<Orders>> nested =
                 fetchOrdersAsync(user.id()));
 ~~~
 
-Nếu caller chỉ cần Orders, dùng **thenCompose**.
+If the caller only needs Orders, use **thenCompose**.
 
-### 27.2. Anti-pattern: join trong mapper
+### 27.2. Anti-Pattern: join Inside the Mapper
 
 ~~~java
 userFuture.thenApply(user ->
         fetchOrdersAsync(user.id()).join());
 ~~~
 
-Chặn thread, tăng nguy cơ nghẽn và giảm lợi ích của composition.
+Blocks the thread, increases starvation risk, and diminishes the benefits of composition.
 
-### 27.3. Anti-pattern: trả null stage
+### 27.3. Anti-Pattern: Returning a Null Stage
 
 ~~~java
 userFuture.thenCompose(user -> null);
 ~~~
 
-Mapper phải trả một CompletionStage. Nếu không có dữ liệu, dùng contract rõ ràng như Optional hoặc exceptional completion.
+The mapper must return a CompletionStage. If there is no data, use a clear contract like Optional or exceptional completion.
 
-### 27.4. Anti-pattern: quên return stage mới
+### 27.4. Anti-Pattern: Forgetting to Return the New Stage
 
 ~~~java
 userFuture.thenCompose(user ->
         fetchOrdersAsync(user.id()));
-// Nếu bỏ qua stage trả về, caller không thể theo dõi pipeline.
+// If the returned stage is ignored, the caller cannot track the pipeline.
 ~~~
 
-**thenCompose không mutate userFuture** thành "future chứa orders". Nó tạo stage mới; hãy trả về hoặc giữ stage mới trong biến.
+**thenCompose does not mutate userFuture** into "a future containing orders". It creates a new stage; return it or store the new stage in a variable.
 
-### 27.5. Anti-pattern: tự khởi động B trước khi A có tham số
+### 27.5. Anti-Pattern: Starting B Before A Produces Its Argument
 
-Nếu B phụ thuộc ID lấy từ A, tạo B ngay từ đầu bằng ID tạm hoặc hard-code có thể gây truy vấn sai. Đặt việc tạo B **trong mapper của thenCompose**.
+If B depends on an ID fetched by A, creating B upfront with a temporary or hard-coded ID can run the wrong query. Place B's creation **inside the thenCompose mapper**.
 
-### 27.6. Anti-pattern: nghĩ thenCompose luôn tạo thread mới
+### 27.6. Anti-Pattern: Thinking thenCompose Always Creates a New Thread
 
-Non-Async mapper có thể chạy inline. Chỉ vì có thenCompose không có nghĩa đang có thêm executor task.
+A non-Async mapper can run inline. Merely having thenCompose does not mean an extra executor task is being scheduled.
 
-### 27.7. Anti-pattern: nhồi blocking I/O vào commonPool
+### 27.7. Anti-Pattern: Pushing Blocking I/O Into commonPool
 
-Số lượng thread hạn chế có thể gây starve nếu nhiều tác vụ blocking. Cần API async thật hoặc executor/tài nguyên được quản lý.
+The limited thread count can cause starvation under many blocking tasks. Use a genuine async API or a managed executor/resource pool.
 
-### 27.8. Anti-pattern: bỏ xử lý lỗi inner
+### 27.8. Anti-Pattern: Omitting Inner Error Handling
 
-**try/catch quanh dòng đăng ký thenCompose** không bắt lỗi async sẽ xảy ra sau khi dòng ấy trả về. Gắn **exceptionally/handle/exceptionallyCompose** hoặc xử lý tại boundary.
+A **try/catch around the line registering thenCompose** does not catch async errors that occur after that line returns. Attach **exceptionally/handle/exceptionallyCompose** or handle errors at the boundary.
 
-### 27.9. Anti-pattern: hủy composed future rồi tin rằng HTTP request đã bị abort
+### 27.9. Anti-Pattern: Cancelling the Composed Future and Assuming the HTTP Request Was Aborted
 
-Hủy completion state không đồng nghĩa dừng I/O thật. Kiểm tra API client và xây cancellation policy riêng.
+Cancelling completion state does not equate to stopping real I/O. Check your client API and build an explicit cancellation policy.
 
-### 27.10. Anti-pattern: lạm dụng orTimeout trên future được chia sẻ
+### 27.10. Anti-Pattern: Misusing orTimeout on a Shared Future
 
-orTimeout hoàn tất **chính future nhận lời gọi**, có thể làm các observer khác nhận timeout không mong muốn. Cân nhắc isolate bằng copy() hoặc thiết kế timeout ở service boundary.
+orTimeout completes **the receiving future itself**, which can cause other observers to receive unexpected timeouts. Consider isolating with copy() or designing timeouts at the service boundary.
 
-### 27.11. Anti-pattern: chạy độc lập thành chuỗi phụ thuộc
+### 27.11. Anti-Pattern: Turning Independent Work Into a Dependent Chain
 
-Hai request không liên quan mà cố đưa request thứ hai vào thenCompose của request thứ nhất tạo serialization không cần thiết. Khởi động riêng rồi dùng thenCombine hoặc allOf nếu hợp lý.
+Forcing two unrelated requests so the second is inside the first's thenCompose causes unnecessary serialization. Start them separately and use thenCombine or allOf when appropriate.
 
-### 27.12. Anti-pattern: giả định thứ tự callback khi có nhiều dependent stages
+### 27.12. Anti-Pattern: Assuming Callback Order Across Multiple Dependent Stages
 
-CompletableFuture không hứa **mọi callback gắn trên cùng một source** chạy theo đúng thứ tự đăng ký. Nếu cần A trước B, biểu diễn quan hệ bằng một stage chain rõ ràng.
+CompletableFuture does not promise that **all callbacks attached to the same source** run in registration order. If A must happen before B, express the relationship as an explicit stage chain.
 
-### 27.13. Anti-pattern: dùng Thread.sleep trong test
+### 27.13. Anti-Pattern: Using Thread.sleep in Tests
 
-Test flaky và chậm. Với logic composition, dùng **new CompletableFuture<>**, **complete(...)**, **completeExceptionally(...)** để điều khiển từng bước một cách xác định.
+Tests become flaky and slow. For composition logic, use **new CompletableFuture<>**, **complete(...)**, and **completeExceptionally(...)** to drive each step deterministically.
 
-### 27.14. Anti-pattern: lấy exception message làm giao thức nghiệp vụ
+### 27.14. Anti-Pattern: Treating Exception Messages as a Business Protocol
 
-Exception text là chi tiết triển khai, có thể thay đổi. Dùng kiểu exception, error code hoặc result type được định nghĩa rõ ràng.
+Exception text is an implementation detail and can change. Use well-defined exception types, error codes, or result types.
 
-### 27.15. Anti-pattern: không quản lý executor lifecycle
+### 27.15. Anti-Pattern: Failing to Manage Executor Lifecycle
 
-Tự tạo ExecutorService trong mỗi request, không shutdown hoặc không giới hạn concurrency có thể làm quá tải hệ thống.
+Creating an ExecutorService per request without shutting it down or bounding concurrency can overload the system.
 
-### 27.16. Anti-pattern: đặt side effect vào callback có thể được đăng ký nhiều lần
+### 27.16. Anti-Pattern: Putting Side Effects in a Callback That May Be Registered Multiple Times
 
-Nếu hai caller tạo hai chuỗi thenCompose riêng từ một source, mapper của mỗi chuỗi có thể được gọi riêng. Những thao tác charge/reserve phải có chiến lược idempotency hoặc deduplication tương ứng, không trông chờ CompletableFuture tự làm một lần cho toàn hệ thống.
+If two callers build two separate thenCompose chains from one source, each chain's mapper may be invoked independently. Operations like charging or reserving must have appropriate idempotency or deduplication strategies rather than expecting CompletableFuture to enforce system-wide once-only execution.
 
-## 28. Kiểm thử thenCompose có tính xác định
+## 28. Deterministic Testing of thenCompose
 
-Unit test cho thenCompose nên xác nhận cả **giá trị** và **thứ tự phụ thuộc**, chứ không chỉ cuối cùng in ra đúng.
+Unit tests for thenCompose should verify both **values** and **dependency ordering**, not just that the final output prints correctly.
 
-Một bộ test nên có:
+A test suite should cover:
 
-1. Source pending → mapper chưa chạy.
-2. Source complete bình thường → mapper được gọi.
-3. Inner pending → composed vẫn pending.
-4. Inner complete bình thường → composed có kết quả U.
-5. Source failed → mapper không chạy, composed failed.
-6. Mapper throws → composed failed.
-7. Inner failed → composed failed.
-8. Recovery theo đúng policy: fallback thành công hoặc fallback lỗi.
-9. Callback trả null stage → composed failed với lỗi phù hợp.
-10. Inner hoàn tất bằng null payload → contract phải xử lý rõ.
-11. thenApply gây nested future, thenCompose flatten.
-12. thenComposeAsync có Executor được kiểm soát trong test.
-13. Cancellation: không giả định tự abort upstream/inner.
-14. Timeout: không làm hỏng source shared ngoài ý muốn.
-15. Những công việc độc lập dùng thenCombine và kết quả chờ đủ cả hai.
-16. Một công việc phụ thuộc chỉ bắt đầu khi dữ liệu trước sẵn sàng.
-17. Không kiểm tra tên thread/thứ tự log không được API đảm bảo.
-18. Không dùng sleep để tạo race; điều khiển trạng thái bằng future cụ thể.
+1. Source pending → mapper has not run yet.
+2. Source completes normally → mapper is invoked.
+3. Inner pending → composed remains pending.
+4. Inner completes normally → composed receives result U.
+5. Source fails → mapper does not run, composed fails.
+6. Mapper throws → composed fails.
+7. Inner fails → composed fails.
+8. Recovery according to policy: fallback succeeds or fallback fails.
+9. Callback returns null stage → composed fails with the appropriate error.
+10. Inner completes with null payload → contract must handle explicitly.
+11. thenApply causes nested future, thenCompose flattens.
+12. thenComposeAsync with a controlled Executor in tests.
+13. Cancellation: do not assume automatic abort of upstream/inner.
+14. Timeout: do not unintentionally break a shared source.
+15. Independent tasks use thenCombine and the result waits for both.
+16. A dependent task only starts once upstream data is ready.
+17. Do not assert thread names or log ordering not guaranteed by the API.
+18. Do not use sleep to create races; control state with concrete futures.
 
-### 28.1. Ví dụ kiểm thử bằng main và AssertionError
+### 28.1. Test Example Using main and AssertionError
 
-Lưu thành **ThenComposeDeterminismTest.java**:
+Save as **ThenComposeDeterminismTest.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1470,17 +1470,17 @@ PASS done
 PASS result
 ~~~
 
-Đây là test **không phụ thuộc vào timing** và không cần thư viện bên ngoài. Nó kiểm tra các hợp đồng hoàn tất thực sự của thenCompose.
+This test **does not depend on timing** and requires no external libraries. It verifies the actual completion contracts of thenCompose.
 
-### 28.2. Với JUnit Jupiter
+### 28.2. With JUnit Jupiter
 
-Một test JUnit 5 cũng có thể tạo **new CompletableFuture<>**, sau đó gọi **complete(...)** hoặc **completeExceptionally(...)** để kiểm soát trạng thái.
+A JUnit 5 test can likewise create **new CompletableFuture<>**, then call **complete(...)** or **completeExceptionally(...)** to control state.
 
-**Không nhất thiết dùng Mockito để mock CompletableFuture** khi một future thật chưa hoàn tất đã cho phép điều khiển kết quả dễ dàng. Test double nên dùng nơi có side effect hoặc I/O thật.
+**You do not necessarily need Mockito to mock CompletableFuture** when a real incomplete future already lets you control results easily. Test doubles should be used where real side effects or I/O occur.
 
-## 29. Khi nào nên tách phương thức và giữ pipeline ngắn?
+## 29. When to Extract Methods and Keep Pipelines Short?
 
-Một pipeline dài có thể trở nên khó đọc:
+A long pipeline can become hard to read:
 
 ~~~java
 start.thenCompose(...)
@@ -1490,44 +1490,44 @@ start.thenCompose(...)
      .exceptionally(...);
 ~~~
 
-Đây là cú pháp minh họa, không phải code hoàn chỉnh.
+This is illustrative syntax, not complete code.
 
-Nên cân nhắc:
+Consider:
 
-- Đặt tên từng bước như **findCustomerAsync**, **loadCartAsync**, **reserveInventoryAsync**, **chargeAsync**.
-- Mỗi phương thức trả một **CompletionStage<T>** rõ ràng.
-- Gói dữ liệu trung gian vào record immutable khi có nhiều thuộc tính cần đi cùng.
-- Đặt handler lỗi ở đúng tầng và báo cáo lỗi có ngữ cảnh.
-- Xác định side effect, idempotency và các thao tác rollback/compensation ở cấp workflow.
+- Naming each step clearly such as **findCustomerAsync**, **loadCartAsync**, **reserveInventoryAsync**, **chargeAsync**.
+- Having each method return a clear **CompletionStage<T>**.
+- Packaging intermediate data into an immutable record when multiple attributes must travel together.
+- Placing error handlers at the right layer and reporting contextual errors.
+- Defining side effects, idempotency, and rollback/compensation actions at the workflow level.
 
-**thenCompose không cung cấp transaction xuyên nhiều dịch vụ.** Một pipeline đặt hàng có nhiều side effect không trở thành atomic chỉ vì nó là một chuỗi CompletableFuture. Với hệ thống phân tán có thể cần saga, outbox, idempotency hoặc giải pháp giao dịch tương ứng.
+**thenCompose does not provide cross-service transactions.** An order-placement pipeline with multiple side effects does not become atomic merely by being a CompletableFuture chain. Distributed systems may require sagas, outbox, idempotency, or appropriate transactional solutions.
 
-## 30. Bảng lựa chọn API khi ghép tác vụ
+## 30. API Selection Table for Task Composition
 
-| Nhu cầu | API thường phù hợp |
+| Need | Typically appropriate API |
 |---|---|
-| T đã có, biến thành U đồng bộ | **thenApply** |
-| T đã có, gọi hàm trả CompletionStage<U> | **thenCompose** |
-| Muốn mapper của bước phụ thuộc qua Executor | **thenComposeAsync(..., executor)** |
-| Hai công việc độc lập cần cả hai kết quả | **thenCombine** |
-| Nhiều future độc lập cần chờ tất cả | **allOf** |
-| Dùng một trong hai kết quả hoàn tất bình thường | **applyToEither** |
-| Chỉ thực hiện hành động khi thành công, không cần trả U | **thenAccept** hoặc **thenRun** |
-| Chuyển lỗi thành một giá trị mặc định | **exceptionally** |
-| Xử lý cả thành công và thất bại | **handle** |
-| Chỉ log/metrics kết quả cuối | **whenComplete** |
-| Khi lỗi cần gọi một future fallback khác | **exceptionallyCompose** (Java 12+) |
-| Timeout một future của ứng dụng | **orTimeout** (Java 9+) với lưu ý mutation |
-| Chuyển nested CompletionStage thành stage phẳng | **thenCompose(Function.identity())** |
-| Lấy kết quả cuối tại boundary đồng bộ | **join** hoặc **get** với chính sách chờ |
+| T is ready, transform synchronously to U | **thenApply** |
+| T is ready, call function returning CompletionStage<U> | **thenCompose** |
+| Run the dependent step's mapper via an Executor | **thenComposeAsync(..., executor)** |
+| Two independent tasks needing both results | **thenCombine** |
+| Many independent futures needing to wait for all | **allOf** |
+| Use whichever of two results completes normally | **applyToEither** |
+| Only perform an action on success, no U returned | **thenAccept** or **thenRun** |
+| Turn an error into a default value | **exceptionally** |
+| Handle both success and failure | **handle** |
+| Only log/record metrics on final result | **whenComplete** |
+| On error, invoke another fallback future | **exceptionallyCompose** (Java 12+) |
+| Time out an application future | **orTimeout** (Java 9+) with mutation caveat |
+| Flatten a nested CompletionStage into a flat stage | **thenCompose(Function.identity())** |
+| Retrieve final result at a synchronous boundary | **join** or **get** with waiting policy |
 
-**Không có phương thức nào phù hợp cho mọi bài toán.** Chọn theo quan hệ phụ thuộc, kiểu trả về của callback và chính sách lỗi/tài nguyên.
+**No single method fits every problem.** Choose based on dependency relationships, the callback's return type, and error/resource policies.
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-### Bài 1 — Từ thenApply sang thenCompose
+### Exercise 1 — From thenApply to thenCompose
 
-Bạn có:
+You have:
 
 ~~~java
 CompletableFuture<String> userId = findUserIdAsync();
@@ -1536,15 +1536,15 @@ CompletableFuture<CompletableFuture<User>> user =
         userId.thenApply(this::fetchUserAsync);
 ~~~
 
-Đây là đoạn minh họa, giả định findUserIdAsync và fetchUserAsync tồn tại.
+This is an illustrative snippet assuming findUserIdAsync and fetchUserAsync exist.
 
-**Yêu cầu:** sửa để **user** có kiểu CompletableFuture<User>, không dùng join/get trong callback.
+**Requirement:** fix it so **user** has type CompletableFuture<User>, without calling join/get inside the callback.
 
-**Gợi ý:** dùng thenCompose thay thenApply.
+**Hint:** use thenCompose instead of thenApply.
 
-### Bài 2 — Ba bước phụ thuộc
+### Exercise 2 — Three Dependent Steps
 
-Các hàm:
+Functions:
 
 ~~~text
 getTokenAsync()                -> CompletionStage<String>
@@ -1552,145 +1552,145 @@ getProfileAsync(token)         -> CompletionStage<Profile>
 getPermissionsAsync(profile)   -> CompletionStage<Permissions>
 ~~~
 
-Hãy ghép thành CompletionStage<Permissions> mà không chặn thread. Hãy chỉ ra vì sao thenCombine không phù hợp khi profile cần token.
+Compose these into a CompletionStage<Permissions> without blocking threads. Explain why thenCombine is inappropriate when profile requires token.
 
-### Bài 3 — Song song rồi phụ thuộc
+### Exercise 3 — Parallel First, Dependent Later
 
-Hai hàm độc lập **loadPriceAsync(sku)** và **loadStockAsync(sku)**; thao tác **placeOrderAsync(price, stock)** cần cả hai.
+Two independent functions **loadPriceAsync(sku)** and **loadStockAsync(sku)**; the operation **placeOrderAsync(price, stock)** needs both.
 
-Hãy dùng **thenCombine** hoặc ghép context, sau đó **thenCompose** bước order. Chỉ ra cách viết nào tránh tuần tự hóa không cần thiết.
+Use **thenCombine** or combine into a context, then **thenCompose** the order step. Show which style avoids unnecessary serialization.
 
-### Bài 4 — Error propagation
+### Exercise 4 — Error Propagation
 
-Source future thất bại. Hãy dự đoán mapper của thenCompose có chạy không và future kết quả có trạng thái gì. Thêm một fallback đồng bộ bằng exceptionally, rồi một fallback async bằng exceptionallyCompose trên Java 17+.
+The source future fails. Predict whether the thenCompose mapper runs and what state the resulting future has. Add a synchronous fallback using exceptionally, then an async fallback using exceptionallyCompose on Java 17+.
 
-### Bài 5 — Kiểm thử completion không ngủ
+### Exercise 5 — Testing Completion Without Sleeping
 
-Tạo source và inner future chưa hoàn tất, nối bằng thenCompose. Test trạng thái pending trước và sau source.complete; cuối cùng complete inner và xác nhận output. Không dùng Thread.sleep.
+Create incomplete source and inner futures, connected via thenCompose. Test pending state before and after source.complete; finally complete inner and verify the output. Do not use Thread.sleep.
 
-### Bài 6 — Cancellation
+### Exercise 6 — Cancellation
 
-Nối source.thenCompose(...). Hủy future kết quả. Test rằng việc này không được mặc định coi là hủy request HTTP thực tế. Thiết kế một interface cho phép abort khi người dùng đóng màn hình.
+Chain source.thenCompose(...). Cancel the resulting future. Test that this must not be assumed to cancel an actual HTTP request. Design an interface allowing abort when the user closes the screen.
 
-### Bài 7 — Timeout
+### Exercise 7 — Timeout
 
-Một pipeline dùng chung source future. Hãy giải thích vì sao gọi **source.orTimeout(...)** trong một nhánh có thể tác động các nhánh khác; xem xét **source.copy().orTimeout(...)** trên Java 9+ nếu cần một đường quan sát riêng.
+A pipeline shares a source future. Explain why calling **source.orTimeout(...)** in one branch can affect other branches; consider **source.copy().orTimeout(...)** on Java 9+ if a separate observation path is needed.
 
-### Bài 8 — Executor
+### Exercise 8 — Executor
 
-Tạo ExecutorService có hai worker threads; dùng supplyAsync để tạo source rồi thenComposeAsync(..., executor). In **giá trị cuối** thay vì thread name, và shutdown executor trong finally.
+Create an ExecutorService with two worker threads; use supplyAsync to create source and then thenComposeAsync(..., executor). Print the **final value** instead of thread names, and shut down the executor in finally.
 
-### Bài 9 — Null
+### Exercise 9 — Null
 
-Phân biệt mapper trả **CompletableFuture.completedFuture(null)** với mapper trả **null**. Dự đoán future kết quả của từng trường hợp.
+Distinguish a mapper returning **CompletableFuture.completedFuture(null)** from a mapper returning **null**. Predict the resulting future in each case.
 
-### Bài 10 — Thiết kế API
+### Exercise 10 — API Design
 
-Một phương thức service chỉ cần cho phép caller ghép các bước phụ thuộc, không muốn caller tự hoàn tất future. Hãy đề xuất kiểu trả về và giải thích.
+A service method only needs to allow callers to compose dependent steps and should not allow callers to complete the future themselves. Propose a return type and explain.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**Câu 1.** Chữ ký thenCompose cần callback trả U hay CompletionStage<U>?
+**Q1.** Does the thenCompose signature require the callback to return U or CompletionStage<U>?
 
-**Câu 2.** Nếu callback trả CompletableFuture<String>, thenApply tạo kiểu kết quả gì?
+**Q2.** If the callback returns CompletableFuture<String>, what result type does thenApply produce?
 
-**Câu 3.** thenCompose với callback trả CompletableFuture<String> tạo kiểu kết quả gì?
+**Q3.** What result type does thenCompose with a callback returning CompletableFuture<String> produce?
 
-**Câu 4.** Khi source chưa hoàn tất, mapper thenCompose đã bắt đầu chưa?
+**Q4.** When source has not completed yet, has the thenCompose mapper started?
 
-**Câu 5.** Source hoàn tất nhưng inner còn pending, future compose đã có U chưa?
+**Q5.** Source completes, but inner is still pending; does the composed future have U yet?
 
-**Câu 6.** Source lỗi, mapper bình thường có được gọi không?
+**Q6.** Source fails; is the normal mapper called?
 
-**Câu 7.** Callback ném exception, composed future xử lý thế nào?
+**Q7.** The callback throws an exception; how does the composed future handle it?
 
-**Câu 8.** Inner future lỗi, lỗi có được phản ánh ở composed future không?
+**Q8.** The inner future fails; is the failure reflected on the composed future?
 
-**Câu 9.** thenCompose và thenComposeAsync có đảm bảo cùng thread không?
+**Q9.** Are thenCompose and thenComposeAsync guaranteed to run on the same thread?
 
-**Câu 10.** thenComposeAsync không nhận Executor thường dùng cơ chế nào trên CompletableFuture chuẩn?
+**Q10.** Which mechanism does thenComposeAsync without an Executor typically use on standard CompletableFuture?
 
-**Câu 11.** Dùng thenCompose cho hai công việc độc lập có luôn là phương án tốt nhất không?
+**Q11.** Is using thenCompose for two independent tasks always the best option?
 
-**Câu 12.** thenCombine khác thenCompose ở đâu?
+**Q12.** How does thenCombine differ from thenCompose?
 
-**Câu 13.** allOf trả CompletableFuture<List<T>> trực tiếp hay CompletableFuture<Void>?
+**Q13.** Does allOf return CompletableFuture<List<T>> directly or CompletableFuture<Void>?
 
-**Câu 14.** Có nên gọi join trong callback để chờ I/O phụ thuộc không?
+**Q14.** Should you call join inside a callback to wait for dependent I/O?
 
-**Câu 15.** exceptionally khác exceptionallyCompose khi muốn gọi một future fallback ở đâu?
+**Q15.** How does exceptionally differ from exceptionallyCompose when you want to invoke a fallback future?
 
-**Câu 16.** exceptionallyCompose xuất hiện từ Java mấy?
+**Q16.** Which Java version introduced exceptionallyCompose?
 
-**Câu 17.** orTimeout trả future mới tách biệt hay chính future đã gọi?
+**Q17.** Does orTimeout return a separate new future or the same future it was called on?
 
-**Câu 18.** Hủy future compose có đảm bảo inner/upstream bị hủy không?
+**Q18.** Does cancelling the composed future guarantee that inner/upstream are cancelled?
 
-**Câu 19.** Mapper thenCompose trả null CompletionStage có hợp lệ không?
+**Q19.** Is it valid for a thenCompose mapper to return a null CompletionStage?
 
-**Câu 20.** Bên trong inner future có kết quả null thì sao?
+**Q20.** What if the inner future completes with a null result?
 
-**Câu 21.** CompletionStage có đảm bảo I/O không chặn mọi thread không?
+**Q21.** Does CompletionStage guarantee that I/O never blocks any thread?
 
-**Câu 22.** Đối với callback non-async, thread thực thi có được đảm bảo luôn là main thread không?
+**Q22.** For a non-async callback, is the execution thread guaranteed to always be the main thread?
 
-**Câu 23.** Muốn đo thời gian toàn pipeline, có cần gọi get/join giữa các bước không?
+**Q23.** To measure the duration of the entire pipeline, do you need to call get/join between steps?
 
-**Câu 24.** CompletableFuture có tự truyền ThreadLocal/MDC qua mọi thread không?
+**Q24.** Does CompletableFuture automatically propagate ThreadLocal/MDC across every thread?
 
-**Câu 25.** Dùng thenCompose có giúp transaction của hai dịch vụ tự atomic không?
+**Q25.** Does using thenCompose automatically make transactions across two services atomic?
 
-### Đáp án
+### Answers
 
-1. Callback phải trả **CompletionStage<U>** (hoặc subtype), không phải U thuần.
+1. The callback must return **CompletionStage<U>** (or a subtype), not a plain U.
 2. **CompletableFuture<CompletableFuture<String>>**.
-3. **CompletableFuture<String>** đã flatten.
-4. **Chưa**; mapper cần T từ source hoàn tất bình thường.
-5. **Chưa**; composed future theo dõi inner.
-6. **Không**; composed thường hoàn tất bất thường.
-7. **Composed future hoàn tất bất thường** với exception từ callback.
-8. **Có**; composed future phản ánh exceptional completion.
-9. **Không**; biến thể Async thay chính sách thực thi mapper.
-10. **Default async executor facility**, thường là ForkJoinPool.commonPool trên CompletableFuture chuẩn.
-11. **Không**; công việc độc lập có thể dùng thenCombine/allOf để không tạo phụ thuộc không cần thiết.
-12. **thenCombine** chờ hai stage sẵn có và kết hợp; **thenCompose** tạo stage thứ hai từ kết quả thứ nhất.
-13. **CompletableFuture<Void>**; muốn List phải thu thập kết quả theo contract.
-14. **Không nên**; có thể chặn thread và gây starvation/deadlock. Dùng thenCompose.
-15. **exceptionally** trả giá trị T; **exceptionallyCompose** trả một stage T để recover async.
+3. A flattened **CompletableFuture<String>**.
+4. **No**; the mapper needs T from a normally completed source.
+5. **No**; the composed future tracks inner.
+6. **No**; composed normally completes exceptionally.
+7. **The composed future completes exceptionally** with the exception from the callback.
+8. **Yes**; the composed future reflects the exceptional completion.
+9. **No**; the Async variant changes the mapper's execution policy.
+10. The **default async executor facility**, typically ForkJoinPool.commonPool on standard CompletableFuture.
+11. **No**; independent work can use thenCombine/allOf to avoid creating unnecessary dependencies.
+12. **thenCombine** waits for two existing stages and combines them; **thenCompose** creates the second stage from the first's result.
+13. **CompletableFuture<Void>**; to get a List, results must be collected according to contract.
+14. **No**; it can block threads and cause starvation/deadlock. Use thenCompose.
+15. **exceptionally** returns a value T; **exceptionallyCompose** returns a stage T for async recovery.
 16. **Java 12**.
-17. **Chính CompletableFuture nhận lời gọi**.
-18. **Không**; phải thiết kế cancellation propagation và abort I/O riêng.
-19. **Không**; stage sẽ hoàn tất bất thường, thường với NullPointerException.
-20. **Có thể hợp lệ nếu payload được phép null**, nhưng cần contract rõ.
-21. **Không**; async abstraction không tự chuyển blocking I/O thành nonblocking I/O.
-22. **Không**; callback có thể chạy trên thread hoàn tất stage hoặc thread khác thực hiện completion.
-23. **Không**; ghép toàn bộ pipeline rồi đo ở boundary với công cụ phù hợp.
-24. **Không**; cần explicit context propagation hoặc cơ chế framework.
-25. **Không**; cần transaction/idempotency/compensation riêng.
+17. **The receiving CompletableFuture itself**.
+18. **No**; cancellation propagation and I/O abort must be designed separately.
+19. **No**; the stage will complete exceptionally, typically with NullPointerException.
+20. **It can be valid if a null payload is allowed**, though a clear contract is needed.
+21. **No**; an async abstraction does not automatically turn blocking I/O into non-blocking I/O.
+22. **No**; the callback may run on the thread completing the stage or another thread executing completion.
+23. **No**; compose the entire pipeline and measure at the boundary with appropriate tooling.
+24. **No**; explicit context propagation or framework support is required.
+25. **No**; dedicated transaction, idempotency, or compensation mechanisms are required.
 
-## 33. Tổng kết
+## 33. Summary
 
-**thenCompose là công cụ chuẩn để ghép những công việc bất đồng bộ có quan hệ phụ thuộc và làm phẳng future lồng nhau.** Nó cho phép biểu diễn dữ liệu chảy từ A sang B sang C mà không phải gọi join/get để chặn thread giữa các bước.
+**thenCompose is the standard tool for composing asynchronous tasks with dependencies and flattening nested futures.** It lets you express data flowing from A to B to C without calling join/get to block threads between steps.
 
-Những quy tắc cần nhớ:
+Rules to remember:
 
-- **thenApply** cho **T → U**, **thenCompose** cho **T → CompletionStage<U>**.
-- thenCompose trả **CompletableFuture<U>**, không phải **CompletableFuture<CompletableFuture<U>>**.
-- Mapper chỉ được gọi khi source hoàn tất **bình thường**, và composed future đợi completion của stage mà mapper trả về.
-- Lỗi từ source, mapper hoặc inner stage đều có thể làm composed future **hoàn tất bất thường**.
-- **thenComposeAsync** chọn cách scheduling mapper; không tự bảo đảm mọi I/O đều phi chặn.
-- **thenCombine/allOf** phù hợp khi nhiều tác vụ độc lập; **thenCompose** phù hợp khi bước sau cần dữ liệu bước trước.
-- **Không dùng join/get bên trong callback để nối I/O phụ thuộc**; dùng join/get tại boundary khi có chủ đích.
-- **exceptionally/handle/whenComplete/exceptionallyCompose** có mục tiêu riêng; không nuốt lỗi vô điều kiện.
-- **orTimeout và cancel không tự dừng mọi công việc bên dưới**; thiết kế timeout/cancellation, retry và idempotency phù hợp.
-- Viết test bằng **CompletableFuture chưa hoàn tất** và **complete/completeExceptionally** để xác minh thứ tự phụ thuộc, không cần sleep.
-- Quản lý Executor, context propagation, concurrency limits và giao dịch ở tầng ứng dụng; CompletableFuture không tự làm các việc này.
+- **thenApply** for **T → U**, **thenCompose** for **T → CompletionStage<U>**.
+- thenCompose returns **CompletableFuture<U>**, not **CompletableFuture<CompletableFuture<U>>**.
+- The mapper is invoked only when source completes **normally**, and the composed future waits for the completion of the stage returned by the mapper.
+- Errors from source, mapper, or inner stage can all cause the composed future to **complete exceptionally**.
+- **thenComposeAsync** chooses how the mapper is scheduled; it does not automatically ensure all I/O is non-blocking.
+- **thenCombine/allOf** fit independent tasks; **thenCompose** fits when the next step needs the previous step's data.
+- **Do not use join/get inside callbacks to chain dependent I/O**; use join/get intentionally at boundaries.
+- **exceptionally/handle/whenComplete/exceptionallyCompose** each have distinct roles; do not swallow errors unconditionally.
+- **orTimeout and cancel do not automatically stop underlying work**; design timeout/cancellation, retry, and idempotency appropriately.
+- Write tests with **incomplete CompletableFutures** and **complete/completeExceptionally** to verify dependency order without sleep.
+- Manage Executors, context propagation, concurrency limits, and transactions at the application layer; CompletableFuture does not handle these automatically.
 
-### Tài liệu chính thức (API hiện đại)
+### Official Documentation (Modern API)
 
-- [CompletableFuture — Oracle Java SE 26: thenCompose, thenComposeAsync, exceptional completion, cancellation, timeout và Executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-- [CompletionStage — Oracle Java SE 26: hợp đồng các phương thức composition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html)
-- [Executor — Oracle Java SE 26: thực thi tác vụ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html)
-- [ExecutorService — Oracle Java SE 26: quản lý tài nguyên thread pool và shutdown](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-- [ForkJoinPool — Oracle Java SE 26: commonPool và xử lý công việc song song](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
-- [CompletionException — Oracle Java SE 26: wrapper của exceptional completion](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html)
+- [CompletableFuture — Oracle Java SE 26: thenCompose, thenComposeAsync, exceptional completion, cancellation, timeout, and Executor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+- [CompletionStage — Oracle Java SE 26: contracts of composition methods](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html)
+- [Executor — Oracle Java SE 26: task execution](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html)
+- [ExecutorService — Oracle Java SE 26: thread pool resource management and shutdown](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+- [ForkJoinPool — Oracle Java SE 26: commonPool and parallel work processing](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
+- [CompletionException — Oracle Java SE 26: wrapper for exceptional completion](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html)

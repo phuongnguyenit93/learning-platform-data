@@ -1,40 +1,40 @@
-# Tham chiếu ngược tới nhóm có tên (named-group backreference) trong Java Regex
+# Named-Group Backreferences in Java Regex
 
-## 1. Khái niệm và mục đích
+## 1. Concept and Purpose
 
-**Nhóm bắt có tên** (named capturing group) lưu một đoạn văn bản đã khớp dưới một tên dễ hiểu. **Tham chiếu ngược tới nhóm có tên** (named backreference) yêu cầu một vị trí về sau trong cùng lần khớp phải xuất hiện lại **đúng nội dung mà nhóm đó vừa bắt được**. Tính năng này có từ Java 7 và tiếp tục được hỗ trợ trong `java.util.regex.Pattern` của các JDK hiện đại.
+A **named capturing group** stores a matched substring under a readable name. A **named backreference** requires a later position in the same match to contain **the exact text that group just captured**. This feature has been available since Java 7 and continues to be supported in `java.util.regex.Pattern` in modern JDKs.
 
-Chẳng hạn, định dạng `AB-123-AB` yêu cầu hai mã chữ ở đầu và cuối giống hệt nhau. Kiểm tra hai đoạn bằng cùng một mẫu `[A-Z]{2}` chỉ đảm bảo *cùng kiểu dữ liệu*, còn `\k<code>` đảm bảo *cùng giá trị thực tế*.
+For example, the format `AB-123-AB` requires the two letter codes at the start and end to be identical. Checking both parts with the same `[A-Z]{2}` pattern only ensures *the same data shape*, whereas `\k<code>` ensures *the same actual value*.
 
-| Cú pháp | Ý nghĩa | Ngữ cảnh sử dụng |
+| Syntax | Meaning | Usage Context |
 | --- | --- | --- |
-| `(?<code>[A-Z]{2})` | Bắt đúng hai chữ cái ASCII viết hoa và lưu tên `code` | Bên trong biểu thức chính quy |
-| `\k<code>` | Khớp lại đúng chuỗi nhóm `code` đã bắt trong lần khớp hiện tại | Bên trong biểu thức chính quy |
-| `matcher.group("code")` | Lấy chuỗi nhóm `code` sau khi `find()` hoặc `matches()` thành công | Java API |
-| `${code}` | Chèn chuỗi nhóm `code` vào văn bản thay thế | Chuỗi replacement của `replaceAll`/`appendReplacement` |
-| `\1` | Tham chiếu ngược theo số thứ tự nhóm bắt thứ nhất | Bên trong biểu thức chính quy |
+| `(?<code>[A-Z]{2})` | Captures exactly two uppercase ASCII letters and names the group `code` | Inside the regular expression |
+| `\k<code>` | Matches the exact string captured by group `code` in the current match | Inside the regular expression |
+| `matcher.group("code")` | Retrieves the string for group `code` after `find()` or `matches()` succeeds | Java API |
+| `${code}` | Inserts the string for group `code` into the replacement text | Replacement string of `replaceAll`/`appendReplacement` |
+| `\1` | Numbered backreference to the first capturing group | Inside the regular expression |
 
-**Lưu ý:** `\k<code>`, `group("code")` và `${code}` giải quyết ba việc khác nhau: kiểm tra sự lặp lại ngay khi *matching*, đọc kết quả sau khi *matching*, và xuất kết quả khi *replacement*.
+**Note:** `\k<code>`, `group("code")`, and `${code}` solve three different tasks: enforcing repetition during *matching*, reading the result after *matching*, and emitting the result during *replacement*.
 
-## 2. Cơ chế khớp từng bước
+## 2. Step-by-Step Matching Mechanism
 
-Xét regex (viết theo cú pháp regex thuần, chưa escape cho chuỗi Java):
+Consider the regex (written in raw regex syntax, not yet escaped for a Java string):
 
 ```regex
 (?<code>[A-Z]{2})-\d{3}-\k<code>
 ```
 
-Với đầu vào `AB-123-AB`, bộ máy regex thực hiện:
+Given the input `AB-123-AB`, the regex engine performs:
 
-1. `(?<code>[A-Z]{2})` khớp `AB` và lưu `code = "AB"`.
-2. `-` khớp dấu nối, `\d{3}` khớp `123`, rồi `-` khớp dấu nối tiếp.
-3. `\k<code>` đòi hỏi chính xác `AB` đã bắt ở bước 1; vì thế đầu vào hợp lệ.
+1. `(?<code>[A-Z]{2})` matches `AB` and stores `code = "AB"`.
+2. `-` matches the hyphen, `\d{3}` matches `123`, and `-` matches the next hyphen.
+3. `\k<code>` requires the exact `AB` captured in step 1; therefore the input is valid.
 
-`AB-123-CD` không hợp lệ: `CD` vẫn là hai chữ cái viết hoa nhưng **khác `AB`**. Tham chiếu ngược không chạy lại `[A-Z]{2}` để nhận một giá trị bất kỳ; nó so với giá trị được lưu. Mỗi lần `Matcher.find()`/`matches()` thực hiện một phép khớp mới, các giá trị nhóm được xác lập cho phép khớp đó.
+`AB-123-CD` is invalid: `CD` is still two uppercase letters, but **differs from `AB`**. A backreference does not re-run `[A-Z]{2}` to accept any arbitrary value; it compares against the stored value. Each time `Matcher.find()`/`matches()` performs a new match, group values are established for that match.
 
-## 3. Ví dụ Java chạy độc lập: xác minh mã lặp
+## 3. Standalone Java Example: Validating Repeated Codes
 
-Tạo file **`NamedGroupBackreferenceDemo.java`**:
+Create the file **`NamedGroupBackreferenceDemo.java`**:
 
 ```java
 import java.util.regex.Matcher;
@@ -67,14 +67,14 @@ public class NamedGroupBackreferenceDemo {
 }
 ```
 
-Chạy trên JDK 17 trở lên (mã cũng chỉ sử dụng API regex đã có từ Java 7):
+Run on JDK 17 or later (the code also uses only regex APIs available since Java 7):
 
 ```bash
 javac -encoding UTF-8 NamedGroupBackreferenceDemo.java
 java NamedGroupBackreferenceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 AB-123-AB -> match, prefix=AB, number=123
@@ -82,24 +82,24 @@ AB-123-CD -> no match
 XY-007-XY -> match, prefix=XY, number=007
 ```
 
-Giải thích: `Matcher.matches()` yêu cầu **toàn bộ chuỗi** khớp regex. Nếu muốn tìm một đoạn phù hợp trong văn bản dài hơn, dùng `Matcher.find()` và chỉ đọc `group("prefix")`/`group("number")` sau khi tìm được match. `Pattern` có thể biên dịch một lần rồi dùng lại; đối tượng `Matcher` chứa trạng thái của từng phép khớp.
+Explanation: `Matcher.matches()` requires the **entire string** to match the regex. If you want to find a matching segment inside longer text, use `Matcher.find()` and only read `group("prefix")`/`group("number")` after a match is found. `Pattern` can be compiled once and reused; each `Matcher` instance holds the state of an individual match attempt.
 
-### Hai tầng escape trong Java
+### Two Layers of Escaping in Java
 
-Regex cần các ký hiệu `\d` và `\k<prefix>`, nhưng dấu `\` cũng là ký tự escape của **Java string literal**. Vì vậy phải viết:
+The regex needs `\d` and `\k<prefix>`, while `\` is also the escape character in a **Java string literal**. Therefore you must write:
 
-- Regex thuần: `(?<prefix>[A-Z]{2})-\d{3}-\k<prefix>`
-- Chuỗi Java: `"(?<prefix>[A-Z]{2})-\\d{3}-\\k<prefix>"`
+- Raw regex: `(?<prefix>[A-Z]{2})-\d{3}-\k<prefix>`
+- Java string: `"(?<prefix>[A-Z]{2})-\\d{3}-\\k<prefix>"`
 
-Viết `"\k<prefix>"` trực tiếp trong Java string gây lỗi escape ở lúc biên dịch Java; quên escape là một lỗi phổ biến khi chuyển regex từ tài liệu sang source code.
+Writing `"\k<prefix>"` directly in a Java string causes a compile-time escape error; forgetting to escape is a common mistake when moving regexes from documentation into source code.
 
-## 4. Áp dụng với tiếng Việt và Unicode
+## 4. Applying with Vietnamese and Unicode
 
-**Tên nhóm** trong `(?<name>...)`/`\k<name>` phải gồm các chữ cái ASCII `A–Z`/`a–z` và chữ số `0–9`, bắt đầu bằng chữ cái; ví dụ `word`, `ma2` hợp lệ, còn `ten_nhom`, `2word`, `từ` không hợp lệ. **Nội dung được bắt** hoàn toàn có thể là Unicode, kể cả tiếng Việt.
+A **group name** in `(?<name>...)`/`\k<name>` must consist of ASCII letters `A–Z`/`a–z` and digits `0–9`, starting with a letter; for example `word` and `ma2` are valid, whereas `ten_nhom`, `2word`, and `từ` are invalid. The **captured content** can certainly be Unicode, including Vietnamese.
 
-Đối với từ có dấu, `[\p{L}\p{M}]+` nhận cả ký tự thuộc loại *Letter* và dấu kết hợp thuộc loại *Mark*, phù hợp hơn `[A-Za-z]+`. Hai cách mã hóa Unicode có thể hiển thị giống nhau nhưng chứa dãy mã khác nhau, chẳng hạn `é` (U+00E9) và `e` + U+0301. Khi yêu cầu so khớp ổn định, hãy chuẩn hóa dữ liệu về cùng dạng (thường là NFC) trước khi áp dụng backreference.
+For accented words, `[\p{L}\p{M}]+` accepts both *Letter* characters and combining *Mark* characters, making it more suitable than `[A-Za-z]+`. Two Unicode encodings can look identical while having different code point sequences, such as `é` (U+00E9) and `e` + U+0301. When consistent matching is required, normalize data to the same form (typically NFC) before applying backreferences.
 
-Tạo file **`UnicodeNamedBackreferenceDemo.java`**:
+Create the file **`UnicodeNamedBackreferenceDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -132,14 +132,14 @@ public class UnicodeNamedBackreferenceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 UnicodeNamedBackreferenceDemo.java
 java UnicodeNamedBackreferenceDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 same=true
@@ -149,11 +149,11 @@ unicodeIgnoreCase=true
 normalized=true
 ```
 
-**Vì sao?** Mặc định so sánh có phân biệt chữ hoa/thường nên `học` và `Học` khác nhau. Với `CASE_INSENSITIVE | UNICODE_CASE`, Java xét quy tắc phân biệt hoa/thường của Unicode khi matching. Hai flag này **không tự chuẩn hóa NFC/NFD**; `Normalizer.normalize` xử lý sự khác biệt biểu diễn Unicode trước khi đối chiếu. Nếu đầu vào dùng khoảng trắng Unicode rộng hơn ASCII, cân nhắc `Pattern.UNICODE_CHARACTER_CLASS` cho cách hiểu các lớp định sẵn như `\s`, `\w`, `\d`.
+**Why?** By default, comparison is case-sensitive, so `học` and `Học` differ. With `CASE_INSENSITIVE | UNICODE_CASE`, Java applies Unicode case-insensitive rules during matching. These two flags **do not automatically normalize NFC/NFD**; `Normalizer.normalize` resolves Unicode representation differences prior to comparison. If the input uses Unicode whitespace beyond ASCII, consider `Pattern.UNICODE_CHARACTER_CLASS` for how predefined classes such as `\s`, `\w`, and `\d` are interpreted.
 
-## 5. Phân biệt backreference với truy xuất nhóm và thay thế
+## 5. Distinguishing Backreferences from Group Access and Replacement
 
-Đoạn sau minh họa lệnh thay thế (đặt trong một phương thức Java, có `import java.util.regex.Pattern;`):
+The following snippet illustrates replacement (placed inside a Java method, with `import java.util.regex.Pattern;`):
 
 ```java
 Pattern p = Pattern.compile("(?<code>[A-Z]{2})-(?<digits>\\d{3})");
@@ -162,25 +162,25 @@ String result = p.matcher("AB-123 XY-007")
 System.out.println(result); // 123/AB 007/XY
 ```
 
-`${digits}` và `${code}` **chỉ xuất lại nội dung đã bắt vào chuỗi thay thế**, không yêu cầu một đoạn của đầu vào phải lặp lại. Ngược lại, `\k<code>` nằm trong regex và tham gia quyết định có match hay không. Khi thay thế bằng nội dung lấy từ người dùng, dùng `Matcher.quoteReplacement(text)` nếu cần giữ nguyên dấu `$` và `\` theo nghĩa literal; nếu không, chúng có thể bị hiểu như cú pháp replacement.
+`${digits}` and `${code}` **only emit already-captured content into the replacement string**; they do not require any part of the input to repeat. Conversely, `\k<code>` lives inside the regex and participates in deciding whether a match succeeds. When replacing with user-supplied text, use `Matcher.quoteReplacement(text)` if `$` and `\` must be preserved literally; otherwise they may be interpreted as replacement syntax.
 
-Nhóm có tên vẫn có **số thứ tự nhóm**, nên có thể đọc bằng `group(1)` hoặc tham chiếu bằng `\1` trong trường hợp tương ứng. Tuy vậy, `\k<name>` bền hơn khi ta thêm/bớt các nhóm bắt trước đó. Dùng `(?:...)` nếu chỉ cần nhóm cấu trúc mà không cần lưu giá trị, giúp tránh thay đổi số thứ tự nhóm không cần thiết.
+Named groups still have **group numbers**, so they can be read with `group(1)` or referenced with `\1` where appropriate. However, `\k<name>` is more resilient when adding or removing earlier capturing groups. Use `(?:...)` when you only need structural grouping without capturing a value, avoiding unnecessary shifts in group numbering.
 
-## 6. Các lỗi phổ biến và giới hạn
+## 6. Common Errors and Limitations
 
-1. **Sai tên nhóm hoặc trùng tên:** `(?<ten_nhom>...)`, `(?<2ten>...)` và khai báo cùng tên hai lần không hợp lệ trong Java regex. Tên được phân biệt chữ hoa/thường; phải dùng chính xác cùng tên trong `\k<name>` và `group("name")`.
-2. **Tham chiếu nhóm không tồn tại:** regex chứa `\k<missing>` không có nhóm được khai báo tương ứng sẽ lỗi khi biên dịch `Pattern` (`PatternSyntaxException`). Gọi `group("missing")` sau một match hợp lệ cũng gây `IllegalArgumentException`.
-3. **Quên escape Java:** biểu thức `\k<name>` cần viết `\\k<name>` trong Java string literal; tương tự `\p{L}` cần `\\p{L}`.
-4. **Nhầm khớp toàn chuỗi và tìm đoạn:** `matches()` kiểm tra toàn bộ đầu vào; `find()` dò từng đoạn. Không gọi `group(...)` nếu chưa có một match thành công (nếu không có thể nhận `IllegalStateException`).
-5. **Nhầm “cùng mẫu” với “cùng chữ”:** dùng hai lần `[A-Z]{2}` chấp nhận `AB-CD`; dùng `(?<x>[A-Z]{2})-\\k<x>` chỉ chấp nhận khi phần sau đúng bằng phần trước (theo chế độ so khớp được chọn).
-6. **Không xử lý chuẩn hóa Unicode:** chuỗi giống nhau khi hiển thị có thể khác dãy code point; chuẩn hóa đầu vào khi nghiệp vụ cần coi chúng tương đương, đồng thời chọn chính sách hoa/thường một cách rõ ràng.
-7. **Dùng regex cho cấu trúc lồng nhau phức tạp:** backreference phù hợp để kiểm tra một đoạn lặp lại, mã định danh/cặp dấu đơn giản; không thay thế parser cho XML, HTML hoặc một ngôn ngữ có cấu trúc đệ quy. Với đầu vào rất lớn hoặc không tin cậy, tránh các pattern có định lượng lồng nhau dễ gây backtracking quá mức.
+1. **Invalid or duplicate group names:** `(?<ten_nhom>...)`, `(?<2ten>...)`, and declaring the same name twice are invalid in Java regex. Names are case-sensitive; you must use the exact same name in `\k<name>` and `group("name")`.
+2. **Referencing a non-existent group:** A regex containing `\k<missing>` with no corresponding declared group fails when compiling `Pattern` (`PatternSyntaxException`). Calling `group("missing")` after a valid match also throws `IllegalArgumentException`.
+3. **Forgetting Java escaping:** The expression `\k<name>` must be written `\\k<name>` in a Java string literal; similarly `\p{L}` requires `\\p{L}`.
+4. **Confusing full-string matching with substring search:** `matches()` checks the entire input; `find()` scans for subsequences. Do not call `group(...)` without a successful match (otherwise you may get `IllegalStateException`).
+5. **Confusing "same pattern" with "same text":** Using `[A-Z]{2}` twice accepts `AB-CD`; using `(?<x>[A-Z]{2})-\\k<x>` accepts input only when the later part equals the earlier part (under the selected matching mode).
+6. **Ignoring Unicode normalization:** Strings that look identical when rendered can have different code point sequences; normalize inputs when business rules treat them as equivalent, and choose your case policy explicitly.
+7. **Using regex for complex nested structures:** Backreferences work well for checking a repeated segment or simple identifier/delimiter pairs; they do not replace a parser for XML, HTML, or recursive languages. For very large or untrusted inputs, avoid patterns with nested quantifiers that can cause excessive backtracking.
 
-## 7. Ghi nhớ và tự kiểm tra
+## 7. Key Takeaways and Self-Check
 
-- `(?<name>...)` **bắt và đặt tên**; `\k<name>` **đòi lặp lại đúng giá trị đã bắt**.
-- Trong Java string cần escape backslash; ví dụ `"(?<id>\\d+)-\\k<id>"` nhận `"123-123"` nhưng từ chối `"123-456"`.
-- Với Unicode, tách biệt **quy tắc nhận ký tự** (`\p{L}`, `\p{M}`), **quy tắc hoa/thường** (`UNICODE_CASE`) và **chuẩn hóa ký tự** (`Normalizer`).
-- Khi đọc kết quả dùng `matcher.group("name")`, khi thay thế dùng `${name}`; hai thao tác đó không tự kiểm tra chuỗi lặp lại.
+- `(?<name>...)` **captures and names**; `\k<name>` **enforces repeating the exact captured value**.
+- In Java strings, backslashes must be escaped; for example, `"(?<id>\\d+)-\\k<id>"` accepts `"123-123"` and rejects `"123-456"`.
+- For Unicode, separate **character matching rules** (`\p{L}`, `\p{M}`), **case rules** (`UNICODE_CASE`), and **character normalization** (`Normalizer`).
+- Use `matcher.group("name")` when reading results and `${name}` when replacing; neither operation checks for repeated text on its own.
 
-**Tài liệu API chính thức:** [Pattern — named capturing groups, backreferences và Unicode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html); [Matcher — group(String), matches/find, replaceAll](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html); [Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html).
+**Official API documentation:** [Pattern — named capturing groups, backreferences, and Unicode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html); [Matcher — group(String), matches/find, replaceAll](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html); [Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html).

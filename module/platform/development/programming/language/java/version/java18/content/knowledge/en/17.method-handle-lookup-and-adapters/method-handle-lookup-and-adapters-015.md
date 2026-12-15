@@ -1,8 +1,8 @@
-# asCollector(): gom tham số vào mảng và kiểm tra số lượng phần tử
+# `asCollector()`: Collecting Parameters Into an Array and Checking Element Count
 
-## 1. Tình huống: method đích nhận mảng nhưng caller có nhiều đối số riêng lẻ
+## 1. Scenario: Target Method Takes an Array, Yet the Caller Has Individual Arguments
 
-Giả sử một thư viện Java cung cấp phương thức nhận nhãn và mảng chuỗi:
+Suppose a Java library provides a method accepting a label and a string array:
 
 ~~~java
 public static String render(String label, String[] items) {
@@ -10,34 +10,34 @@ public static String render(String label, String[] items) {
 }
 ~~~
 
-Phương thức đích nhận đúng **hai tham số**: `String label` và `String[] items`. Nhưng tại một điểm gọi động, ứng dụng có sẵn các giá trị riêng lẻ `"A"`, `"B"`, `"C"`. Làm thế nào để gọi được một `MethodHandle` nhận các giá trị rời đó mà không tự tạo `new String[] {...}` ở mỗi nơi gọi?
+The target method accepts exactly **two parameters**: `String label` and `String[] items`. At a dynamic call site, however, the application holds individual values `"A"`, `"B"`, `"C"`. How can we invoke a `MethodHandle` accepting those separate values without manually creating `new String[] {...}` at every call site?
 
-API `MethodHandle.asCollector(Class<?> arrayType, int arrayLength)` tạo một **handle adapter**. Adapter nhận một số đối số thành phần đã được ấn định, gom chúng thành một mảng, rồi truyền mảng ấy vào vị trí tham số mảng cuối cùng của method handle gốc.
+`MethodHandle.asCollector(Class<?> arrayType, int arrayLength)` creates a **handle adapter**. The adapter accepts a fixed number of element arguments, packs them into an array, and passes that array into the trailing array parameter of the original method handle.
 
 ~~~text
-Method đích:                  render(String, String[])
-Handle ban đầu:               (String,String[])String
+Target method:                 render(String, String[])
+Initial handle:                (String,String[])String
 
 asCollector(String[].class, 3)
                |
                v
-Handle sau khi thích nghi:     (String,String,String,String)String
+Adapted handle:                (String,String,String,String)String
                                  label item[0] item[1] item[2]
                |
                v
-Đóng gói:                     String[] {"A", "B", "C"}
+Packed:                        String[] {"A", "B", "C"}
                |
                v
-Gọi đích:                     render("batch", items)
+Target call:                   render("batch", items)
 ~~~
 
-**Con số `3` trong `asCollector(String[].class, 3)` là số phần tử được gom vào mảng**, không phải tổng số tham số của handle sau chuyển đổi. Handle cuối cùng có bốn tham số vì nó vẫn giữ tham số `label`.
+**The number `3` in `asCollector(String[].class, 3)` is the number of elements collected into the array**, not the total parameter count of the adapted handle. The resulting handle has four parameters because it preserves the `label` parameter.
 
-Bài thuộc chương **Lookup và adapter** của module Java 18. `MethodHandle` và `asCollector` là API công khai vẫn dùng được trên JDK hiện đại; bài tập trung vào hợp đồng kiểu, số lượng đối số và cách xử lý lỗi hiện hành.
+This lesson belongs to the **Lookup and Adapters** chapter of the Java 18 module. `MethodHandle` and `asCollector` are public APIs still usable on modern JDKs; this lesson focuses on type contracts, argument counts, and current error handling.
 
-## 2. Phân biệt kiểu handle trước và sau asCollector
+## 2. Distinguishing Handle Types Before and After `asCollector`
 
-`MethodType` mô tả kiểu trả về và toàn bộ kiểu tham số của một handle theo đúng thứ tự.
+`MethodType` describes the return type and all parameter types of a handle in order.
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -48,7 +48,7 @@ MethodType original = MethodType.methodType(
 System.out.println(original); // (String,String[])String
 ~~~
 
-Khi phương thức `render` được tìm bằng `findStatic`, handle có `type()` giống `original`. Gọi:
+When `render` is looked up with `findStatic`, the handle's `type()` matches `original`. Calling:
 
 ~~~java
 MethodHandle collect3 = originalHandle.asCollector(String[].class, 3);
@@ -56,20 +56,20 @@ System.out.println(collect3.type());
 // (String,String,String,String)String
 ~~~
 
-Ý nghĩa của hai kiểu:
+Meaning of each type:
 
-| Giá trị | Tham số mà caller phải cung cấp | Tham số method đích nhận |
+| Value | Arguments Caller Must Provide | Arguments Target Method Receives |
 | --- | --- | --- |
-| Handle gốc: `(String,String[])String` | Một `String` và một `String[]` | Một `String` và một `String[]` |
-| Collector 0 phần tử: `(String)String` | Một `String` | Một `String` và mảng rỗng `String[0]` |
-| Collector 1 phần tử: `(String,String)String` | Hai `String` | Một `String` và mảng `String[1]` |
-| Collector 3 phần tử: `(String,String,String,String)String` | Bốn `String` | Một `String` và mảng `String[3]` |
+| Original handle: `(String,String[])String` | One `String` and one `String[]` | One `String` and one `String[]` |
+| 0-element collector: `(String)String` | One `String` | One `String` and an empty array `String[0]` |
+| 1-element collector: `(String,String)String` | Two `String`s | One `String` and `String[1]` |
+| 3-element collector: `(String,String,String,String)String` | Four `String`s | One `String` and `String[3]` |
 
-`asCollector` trả về **một MethodHandle mới**. Nó không thay chữ ký của method Java đã được khai báo và không sửa kiểu của `originalHandle`. Có thể giữ nhiều collector khác nhau cùng trỏ đến một handle gốc.
+`asCollector` returns **a new `MethodHandle`**. It neither alters the declared Java method signature nor mutates `originalHandle`'s type. You can keep multiple distinct collectors pointing to the same original handle.
 
-## 3. Hai đối số arrayType và arrayLength
+## 3. The Two Arguments `arrayType` and `arrayLength`
 
-Overload thường dùng là:
+The common overload is:
 
 ~~~java
 MethodHandle adapted = target.asCollector(
@@ -77,29 +77,29 @@ MethodHandle adapted = target.asCollector(
         3);
 ~~~
 
-Hai tham số của `asCollector` có ý nghĩa khác nhau:
+The two parameters of `asCollector` have distinct meanings:
 
-- `arrayType` là **kiểu mảng được tạo để gom phần tử**, ví dụ `String[].class` hoặc `int[].class`. Phải là kiểu mảng hợp lệ, tương thích với tham số mảng tại vị trí cần gom trên handle đích.
-- `arrayLength` là **số lượng đối số thành phần** sẽ thay thế tham số mảng. Số này được xác định ngay khi tạo adapter, phải không âm và phải thỏa giới hạn kiểu phương thức của JVM.
+- `arrayType` is the **array type created to collect the elements**, such as `String[].class` or `int[].class`. It must be a valid array type compatible with the array parameter at the target collection position.
+- `arrayLength` is the **number of element arguments** that will replace the array parameter. This count is fixed when creating the adapter, must be non-negative, and must satisfy JVM method-type limits.
 
-Với overload hai đối số, **vị trí gom là tham số cuối cùng** của handle gốc. Ví dụ với `render(String, String[])`, tham số `label` vẫn đứng đầu; chỉ `String[]` được thay bằng nhiều `String`.
+With the two-argument overload, **the collection position is the final parameter** of the original handle. For example, in `render(String, String[])`, `label` remains first; only `String[]` is expanded into multiple `String`s.
 
-Nếu muốn gom một mảng tại vị trí khác, các JDK hiện đại có overload `asCollector(int collectArgPos, Class<?> arrayType, int arrayLength)`, được trình bày ở phần 7.
+If you need to collect an array at a different position, modern JDKs provide `asCollector(int collectArgPos, Class<?> arrayType, int arrayLength)`, covered in section 7.
 
-### Độ dài bằng 0 là hợp lệ
+### Zero Length Is Valid
 
 ~~~java
 MethodHandle collect0 = originalHandle.asCollector(
         String[].class, 0);
 ~~~
 
-Handle này nhận **không phần tử nào** cho mảng, nhưng vẫn nhận các tham số khác của handle gốc. Khi gọi `render("batch", ...)`, adapter tạo mảng `String[0]`. Kết quả `render` có thể là `"batch: "`.
+This handle accepts **zero elements** for the array, while still accepting all other parameters of the original handle. When calling `render("batch", ...)`, the adapter allocates `String[0]`. The output of `render` can be `"batch: "`.
 
-Vì vậy “gom 0 phần tử” khác với việc “không gọi method đích”: **method đích vẫn được gọi** và nhận mảng rỗng ở vị trí mảng.
+Thus "collecting 0 elements" is different from "not calling the target method": **the target method is still invoked** and receives an empty array in the array position.
 
-## 4. Ví dụ Java đầy đủ: tạo collector và thử 0, 1, 3 phần tử
+## 4. Complete Java Example: Creating Collectors and Testing 0, 1, and 3 Elements
 
-Lưu chương trình dưới tên `AsCollectorDemo.java`:
+Save the program as `AsCollectorDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -141,7 +141,7 @@ public class AsCollectorDemo {
         System.out.println(c);
 
         try {
-            // Thiếu một phần tử: call site có 3 tham số, handle có 4.
+            // Missing one element: call site has 3 args, handle expects 4.
             String wrong = (String) collect3.invokeExact(
                     "batch", "A", "B");
             System.out.println(wrong);
@@ -149,7 +149,7 @@ public class AsCollectorDemo {
             System.out.println("wrong number of arguments");
         }
 
-        // Handle gốc vẫn nhận một mảng hoàn chỉnh.
+        // Original handle still takes a complete array.
         String original = (String) base.invokeExact(
                 "batch", new String[] {"A", "B", "C"});
         System.out.println(original);
@@ -157,14 +157,14 @@ public class AsCollectorDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK hiện đại:
+Compile and run with a modern JDK:
 
 ~~~bash
 javac AsCollectorDemo.java
 java AsCollectorDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 base     = (String,String[])String
@@ -178,23 +178,23 @@ wrong number of arguments
 batch: A, B, C
 ~~~
 
-Dòng `batch:` được in ra với một dấu cách ở cuối do implementation `render` ghép `": "`. Khi quan sát output ở terminal, dấu cách cuối dòng có thể khó nhận ra; đây không ảnh hưởng đến ý nghĩa của mảng rỗng.
+The line `batch:` is printed with a trailing space because `render` concatenates `": "`. In terminal output, trailing whitespace can be subtle; it does not affect the empty-array semantics.
 
-**Hai kết luận từ ví dụ:** `asCollector` không làm biến mất tham số `label`, và collector có `arrayLength = 3` yêu cầu chính xác ba phần tử riêng lẻ để tạo mảng ở mỗi lượt gọi.
+**Two takeaways from the example:** `asCollector` does not make the `label` parameter disappear, and a collector with `arrayLength = 3` requires three separate elements on every invocation.
 
-## 5. Kiểm tra số lượng phần tử ở hai thời điểm khác nhau
+## 5. Element Count Checks Happen at Two Different Times
 
-Cần phân biệt **lỗi khi tạo adapter** với **lỗi khi gọi adapter**.
+Distinguish **adapter-creation errors** from **adapter-invocation errors**.
 
-### Khi tạo adapter
+### At Adapter Creation
 
 ~~~java
 MethodHandle collect2 = base.asCollector(String[].class, 2);
 ~~~
 
-JDK kiểm tra các điều kiện của kiểu mảng, vị trí tham số và độ dài cần gom. Nếu chúng không hợp lệ, việc tạo collector có thể ném `IllegalArgumentException` (hoặc `NullPointerException` khi kiểu mảng truyền vào là `null` theo hợp đồng API).
+The JDK checks the array type, parameter position, and length to collect. If any are invalid, creating the collector can throw `IllegalArgumentException` (or `NullPointerException` when the passed array type is `null` per API contract).
 
-Ví dụ một yêu cầu số phần tử âm không hợp lệ:
+Example of an invalid negative count:
 
 ~~~java
 try {
@@ -205,9 +205,9 @@ try {
 }
 ~~~
 
-### Khi gọi adapter
+### At Adapter Invocation
 
-Sau khi tạo thành công `collect2`, kiểu của nó đã được ấn định là:
+Once `collect2` is created successfully, its type is fixed as:
 
 ~~~text
 (String,String,String)String
@@ -215,7 +215,7 @@ Sau khi tạo thành công `collect2`, kiểu của nó đã được ấn đị
        item0  item1
 ~~~
 
-Với `invokeExact`, **call site phải khớp chính xác kiểu tham số và kiểu trả về** của `collect2`. Nếu chỉ đưa một item:
+With `invokeExact`, **the call site must match `collect2`'s parameter types and return type exactly**. If only one item is passed:
 
 ~~~java
 try {
@@ -226,51 +226,51 @@ try {
 }
 ~~~
 
-Lỗi đến từ kiểu lời gọi `(String,String)String` không khớp `(String,String,String)String`; phương thức `render` chưa nhận được mảng hai phần tử.
+The error stems from the invocation type `(String,String)String` mismatching `(String,String,String)String`; `render` never received a two-element array.
 
-Tương tự, truyền **nhiều hơn** hai item cũng khiến call site `invokeExact` không khớp số tham số của collector:
+Similarly, passing **more than** two items causes the `invokeExact` call site to mismatch the collector's arity:
 
 ~~~java
-// Minh họa lời gọi sai kiểu, không chạy qua target:
+// Illustration of an ill-typed call, never reaches target:
 // String result = (String) collect2.invokeExact(
 //         "batch", "A", "B", "C");
 ~~~
 
-Không có chuyện collector “tự chọn” hai trong ba item rồi bỏ item còn lại. **Số phần tử là một phần của cấu trúc MethodType được tạo khi gọi asCollector.**
+A collector will never "automatically pick" two of the three items and discard the third. **The element count is baked into the `MethodType` created when calling `asCollector`.**
 
-## 6. Hai loại lỗi khác nhau: sai độ dài và sai kiểu phần tử
+## 6. Two Distinct Errors: Wrong Length vs. Wrong Element Type
 
-`arrayLength` quy định số lượng phần tử; `arrayType` quy định kiểu từng phần tử.
+`arrayLength` governs element count; `arrayType` governs each element's type.
 
-Giả sử `collect2` mong chờ:
+Suppose `collect2` expects:
 
 ~~~text
 (String,String,String)String
  label  item0  item1
 ~~~
 
-Mỗi phần tử thu gom phải là `String` tại call site của `invokeExact`. Ví dụ:
+Each collected element must be `String` at the `invokeExact` call site. For example:
 
 ~~~java
 String ok = (String) collect2.invokeExact(
         "batch", "A", "B");
 ~~~
 
-Nhưng:
+However:
 
 ~~~java
-// int khác String, dù số lượng tham số đúng.
+// int is not String, even though argument count is right.
 String wrong = (String) collect2.invokeExact(
         "batch", 123, "B");
 ~~~
 
-Lời gọi thứ hai dẫn tới `WrongMethodTypeException` vì kiểu của đối số thứ hai là `int`, còn handle mong đợi `String`. Vấn đề ở đây là **kiểu phần tử**, không phải độ dài mảng.
+The second call throws `WrongMethodTypeException` because the second argument type is `int`, while the handle expects `String`. The issue here is **element type**, not array length.
 
-Nếu dùng `invoke(...)`, một số phép chuyển đổi/thích nghi kiểu có thể xảy ra theo hợp đồng MethodHandle; lỗi khi thích nghi vẫn có thể xuất hiện. Đừng dựa vào `invoke(...)` để ngầm sửa dữ liệu sai kiểu hoặc bỏ qua số lượng đối số: thiết kế thư viện nên kiểm tra metadata và validation trước khi thực thi.
+With `invoke(...)`, certain conversions/type adaptations may occur under the `MethodHandle` contract; adaptation failures can still happen. Do not rely on `invoke(...)` to silently coerce mistyped data or ignore argument counts: library design should validate metadata and inputs before execution.
 
-### Primitive array cũng hoạt động
+### Primitive Arrays Work Too
 
-`asCollector` không giới hạn ở mảng của reference type. Với phương thức nhận `int[]`:
+`asCollector` is not limited to reference-type arrays. For a method accepting `int[]`:
 
 ~~~java
 import java.util.Arrays;
@@ -280,7 +280,7 @@ public static int sum(int[] numbers) {
 }
 ~~~
 
-Adapter tương ứng:
+Corresponding adapter:
 
 ~~~java
 MethodHandle base = MethodHandles.lookup().findStatic(
@@ -295,11 +295,11 @@ int total = (int) sum3.invokeExact(2, 3, 5);
 System.out.println(total); // 10
 ~~~
 
-Hai đoạn trên là phần mở rộng để thêm vào `AsCollectorDemo`; cần có `sum` là static method trong cùng lớp và import `Arrays`. Với `int[].class`, các đối số thành phần của collector có kiểu `int`, không phải `Integer` theo `invokeExact`.
+Both snippets above are extensions to add to `AsCollectorDemo`; `sum` must be a static method in the same class and `Arrays` must be imported. With `int[].class`, the collector's element parameters have type `int`, not `Integer` under `invokeExact`.
 
-## 7. Gom mảng ở vị trí không phải tham số cuối
+## 7. Collecting an Array at a Non-Trailing Parameter Position
 
-Trên các JDK hiện đại, có thể chỉ rõ vị trí tham số mảng bằng:
+On modern JDKs, you can specify the array parameter's position with:
 
 ~~~java
 MethodHandle adapted = target.asCollector(
@@ -308,7 +308,7 @@ MethodHandle adapted = target.asCollector(
         int arrayLength);
 ~~~
 
-Ví dụ method đích có mảng ở **vị trí 0**, theo sau bởi một số nguyên:
+For example, a target method whose array is at **position 0**, followed by an integer:
 
 ~~~java
 public static String repeat(String[] words, int times) {
@@ -316,13 +316,13 @@ public static String repeat(String[] words, int times) {
 }
 ~~~
 
-Kiểu gốc là:
+Original type:
 
 ~~~text
 (String[],int)String
 ~~~
 
-Tạo collector ở vị trí 0:
+Creating a collector at position 0:
 
 ~~~java
 MethodHandle base = MethodHandles.lookup().findStatic(
@@ -339,20 +339,20 @@ String result = (String) collect2.invokeExact("A", "B", 2);
 System.out.println(result); // A-BA-B
 ~~~
 
-`collectArgPos = 0` chỉ định tham số mảng trong `base.type()`, không phải vị trí item đầu tiên trong một cấu trúc dữ liệu khác. Adapter nhận lần lượt hai `String` để tạo `String[]` tại vị trí 0, rồi giữ tham số `int times` ở phía sau.
+`collectArgPos = 0` identifies the array parameter inside `base.type()`, not the first item's index in some external data structure. The adapter accepts two `String`s in sequence to build `String[]` at position 0, keeping `int times` behind them.
 
-Đoạn mã này cũng là phần mở rộng cho lớp `AsCollectorDemo`, không phải file Java độc lập mới.
+This snippet is also an extension to `AsCollectorDemo`, not a new standalone Java file.
 
-Cần lưu ý:
+Points to remember:
 
-- Vị trí đếm từ **0**, giống nhiều API Java.
-- Vị trí được chỉ định phải là vị trí tham số có thể nhận kiểu mảng phù hợp.
-- `arrayLength` chỉ thay đúng một tham số mảng thành một chuỗi tham số thành phần, không tự thu gom các tham số khác.
-- Overload hai đối số `asCollector(arrayType, arrayLength)` tiện hơn khi mảng ở cuối; overload ba đối số cho phép kiểm soát vị trí rõ ràng.
+- Positions are **zero-based**, like most Java APIs.
+- The specified position must be a parameter position capable of accepting the corresponding array type.
+- `arrayLength` replaces only that single array parameter with a sequence of element parameters; it does not absorb other parameters.
+- The two-argument overload `asCollector(arrayType, arrayLength)` is handier when the array is last; the three-argument overload provides explicit position control.
 
-## 8. Mô hình kiểu tổng quát
+## 8. General Type Model
 
-Giả sử handle gốc có kiểu:
+Suppose the original handle has type:
 
 ~~~text
 (P0, ..., Pk-1, ArrayType, Pk+1, ..., Pn)Return
@@ -360,49 +360,49 @@ Giả sử handle gốc có kiểu:
               collectArgPos = k
 ~~~
 
-Sau `asCollector(k, ArrayType.class, m)`, khi kiểu phần tử mảng là `E`:
+After `asCollector(k, ArrayType.class, m)`, when the array element type is `E`:
 
 ~~~text
-(P0, ..., Pk-1, E, E, ... m lần ..., E, Pk+1, ..., Pn)Return
+(P0, ..., Pk-1, E, E, ... m times ..., E, Pk+1, ..., Pn)Return
 ~~~
 
-Tổng số tham số mới là:
+The new total parameter count is:
 
 \[
 \text{newParameterCount} = \text{originalParameterCount} - 1 + m
 \]
 
-Ví dụ `(String,String[])String` có 2 tham số; khi gom 3 phần tử:
+For example, `(String,String[])String` has 2 parameters; when collecting 3 elements:
 
 \[
 2 - 1 + 3 = 4
 \]
 
-Khi gom 0 phần tử:
+When collecting 0 elements:
 
 \[
 2 - 1 + 0 = 1
 \]
 
-Đây là công thức **số tham số trong MethodType**, không phải tổng số ô (slot) kiểu JVM của tất cả tham số. Kiểu `long` và `double` chiếm hai slot trong descriptor JVM; khi sinh chữ ký lớn, JDK còn phải kiểm tra giới hạn slot cho method type. Vì vậy một số `arrayLength` không âm vẫn có thể bị từ chối nếu làm kiểu phương thức vượt giới hạn được hỗ trợ.
+This formula counts **parameters in `MethodType`**, not total JVM descriptor slots across all parameters. Types `long` and `double` occupy two slots in a JVM descriptor; when constructing large signatures, the JDK must still enforce method-type slot limits. Thus some non-negative `arrayLength` values can still be rejected if they push the method type beyond supported limits.
 
-## 9. Khác nhau giữa asCollector, asSpreader và asVarargsCollector
+## 9. Differences Among `asCollector`, `asSpreader`, and `asVarargsCollector`
 
-Ba API đều liên quan đến array, nhưng không thay thế lẫn nhau:
+All three APIs deal with arrays, yet they are not interchangeable:
 
-| API | Biến đổi ý tưởng | Ví dụ |
+| API | Conceptual Transformation | Example |
 | --- | --- | --- |
-| `asCollector(String[].class, 2)` | Nhiều đối số `String` riêng lẻ → một `String[]` để gọi target | `(String,String[])String` → `(String,String,String)String` |
-| `asSpreader(String[].class, 2)` | Một `String[]` ở call site → hai đối số `String` của target | `(String,String,String)String` → `(String,String[])String` |
-| `asVarargsCollector(String[].class)` | Tạo handle có hành vi thu gom varargs ở các kiểu lời gọi phù hợp | Cho phép cơ chế gọi varargs linh hoạt hơn `asCollector` cố định độ dài |
+| `asCollector(String[].class, 2)` | Multiple individual `String` arguments → one `String[]` to invoke target | `(String,String[])String` → `(String,String,String)String` |
+| `asSpreader(String[].class, 2)` | One `String[]` at call site → two individual `String` arguments for target | `(String,String,String)String` → `(String,String[])String` |
+| `asVarargsCollector(String[].class)` | Creates a handle exhibiting varargs collection across compatible call types | Supports more flexible varargs invocation than fixed-length `asCollector` |
 
-`asCollector` tạo một **hình dạng tham số cố định**. Số phần tử phải được chọn khi tạo adapter. `asVarargsCollector` phù hợp hơn khi API cần hỗ trợ cách gọi nhiều phần tử ở các arity khác nhau theo cơ chế varargs của method handle.
+`asCollector` creates a **fixed parameter shape**. The element count must be chosen when building the adapter. `asVarargsCollector` fits better when an API needs to support varying element counts across arities under method handle varargs rules.
 
-`asSpreader` chuyển theo hướng ngược lại về mặt hình dạng tham số, nhưng cũng có các kiểm tra kiểu và độ dài riêng. Không đồng nhất hai API với việc Java biên dịch bình thường xử lý cú pháp `String...`: đây là những biến đổi động trên `MethodHandle`.
+`asSpreader` transforms in the opposite parameter-shape direction, while imposing its own type and length checks. Never equate these APIs with how normal Java compilation handles `String...` syntax: these are dynamic `MethodHandle` transformations.
 
-### Ví dụ kiểm chứng hai chiều với asSpreader
+### Two-Way Verification Example With `asSpreader`
 
-Giả sử đã có `collect2`:
+Given `collect2`:
 
 ~~~java
 MethodHandle collect2 = base.asCollector(String[].class, 2);
@@ -416,11 +416,11 @@ String value = (String) spreadAgain.invokeExact(
 System.out.println(value); // batch: A, B
 ~~~
 
-Ví dụ này minh họa hai biến đổi kiểu đối xứng về số tham số và giá trị trong trường hợp đơn giản; không nên suy rằng mọi chuỗi adapter đều triệt tiêu toàn bộ hiệu ứng, hiệu năng hoặc hành vi phụ của từng adapter.
+This example illustrates two symmetric type transformations in parameter count and values for a simple case; do not assume every adapter chain cancels all effects, costs, or edge behaviors of individual adapters.
 
-## 10. Nên kiểm tra handle.type() trước khi invoke
+## 10. Always Check `handle.type()` Before Invoking
 
-Trong thư viện tạo method handle từ metadata động, in `type()` là một cách chẩn đoán ngắn gọn. Nó xác nhận cả số lượng và thứ tự kiểu tham số.
+In libraries constructing method handles from dynamic metadata, printing `type()` is a concise diagnostic step. It confirms both parameter count and parameter type order.
 
 ~~~java
 MethodHandle collector = base.asCollector(String[].class, 3);
@@ -434,7 +434,7 @@ System.out.println(t.parameterType(2));      // class java.lang.String
 System.out.println(t.parameterType(3));      // class java.lang.String
 ~~~
 
-Muốn kiểm tra một schema dự kiến:
+To validate against an expected schema:
 
 ~~~java
 MethodType required = MethodType.methodType(
@@ -447,90 +447,89 @@ if (!collector.type().equals(required)) {
 }
 ~~~
 
-Bước này hữu ích khi gọi `invokeExact`: toàn bộ kiểu tham số và kiểu trả về tại call site phải khớp `MethodType`. Không cần cố gọi để “thử từng arity” nếu đã có thông tin loại kiểu từ `handle.type()`.
+This step is useful with `invokeExact`: every parameter type and the return type at the call site must match `MethodType`. There is no need to "probe arities" by trial calls when `handle.type()` already tells you the exact types.
 
-## 11. Khi áp dụng trong dispatcher và API plugin
+## 11. Applying This in Dispatchers and Plugin APIs
 
-Giả sử một hệ thống nhận dữ liệu JSON gồm `label` và danh sách `items`. Tùy cấu hình, nó cần gọi method đích `render(String, String[])` bằng một số phần tử cụ thể.
+Suppose a system receives JSON data containing a `label` and a list of `items`. Depending on configuration, it needs to call target method `render(String, String[])` with a specific number of elements.
 
-Quy trình phù hợp:
+An appropriate workflow:
 
-1. **Xác định method đích và chữ ký:** dùng lookup với `MethodType.methodType(String.class, String.class, String[].class)`, kiểm tra quyền truy cập của member.
-2. **Xác định số phần tử cần thu gom:** ví dụ số item của một lệnh cụ thể là `3`.
-3. **Tạo collector với kích thước đó:** `base.asCollector(String[].class, 3)`.
-4. **Kiểm tra kiểu handle tạo ra:** `collector.type()` phải phù hợp với cách ứng dụng chuẩn bị đối số.
-5. **Gọi với đúng số lượng và kiểu dữ liệu:** chọn `invokeExact` khi đã biết chính xác chữ ký tại call site, hoặc một API gọi thích hợp cho tình huống dữ liệu runtime sau khi đã validation.
+1. **Identify target method and signature:** use lookup with `MethodType.methodType(String.class, String.class, String[].class)`, verifying member access permissions.
+2. **Determine the element count to collect:** for instance, a command's item count is `3`.
+3. **Create the collector for that size:** `base.asCollector(String[].class, 3)`.
+4. **Verify the resulting handle type:** `collector.type()` must align with how the application prepares arguments.
+5. **Invoke with matching count and data types:** pick `invokeExact` when the call-site signature is fixed and known, or an appropriate invocation API for dynamic runtime data after validation.
 
-**Không cần tự động tạo collector mới cho từng request** nếu một request có thể gọi thẳng handle nhận `String[]`. Trong tình huống số phần tử thay đổi rất thường xuyên, giữ handle nhận mảng và truyền mảng có sẵn có thể đơn giản hơn việc tạo nhiều collector cố định. Chọn adapter vì nó giúp thỏa hợp đồng gọi cụ thể, không vì cho rằng nó luôn nhanh hơn.
+**Do not automatically build a new collector per request** if a request can just invoke the `String[]`-accepting handle directly. When item counts vary frequently, keeping the array-accepting handle and passing an already-built array can be simpler than creating many fixed-arity collectors. Choose an adapter because it matches a specific call contract, not on the assumption it is always faster.
 
-Nếu cache collector theo độ dài, hãy cân nhắc giới hạn số kích thước được cache và vòng đời class loader để tránh giữ tài nguyên lâu không cần thiết. Nội dung bài tập trung vào hợp đồng API; đo hiệu năng phải dựa trên workload và JDK mục tiêu.
+If caching collectors by length, consider bounding the cache size and class-loader lifetimes so resources are not retained unnecessarily. This lesson focuses on the API contract; performance measurement must be grounded in your target workload and JDK.
 
-## 12. Bảng lỗi thường gặp và cách phân biệt
+## 12. Common Errors and How to Distinguish Them
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách kiểm chứng |
+| Symptom | Cause to Examine | How to Verify |
 | --- | --- | --- |
-| `IllegalArgumentException` ngay khi gọi `asCollector` | `arrayType` không phải array, không tương thích với tham số tại vị trí thu gom, `arrayLength` không hợp lệ hoặc vượt giới hạn kiểu | In `base.type()`; kiểm tra vị trí mảng, kiểu mảng và độ dài. |
-| `WrongMethodTypeException` ở `invokeExact` khi thiếu item | Call site có ít tham số hơn kiểu collector | In `collector.type()` và kiểm tra đúng số item. |
-| `WrongMethodTypeException` ở `invokeExact` khi thừa item | Call site có nhiều tham số hơn kiểu collector | Kiểm tra số phần tử đã dùng khi tạo collector. |
-| `WrongMethodTypeException` dù đủ số item | Kiểu từng item hoặc kiểu trả về tại call site không khớp | So sánh `collector.type()` với call-site MethodType; chú ý primitive và wrapper. |
-| `NoSuchMethodException` tại `findStatic` | Tên hoặc `MethodType` khai báo không khớp method đích | Kiểm tra return type và thứ tự parameter types. |
-| `IllegalAccessException` tại lookup | Lookup thiếu quyền truy cập method đích | Kiểm tra quyền JPMS, class và member; adapter không cấp thêm quyền. |
-| Method đích ném exception nghiệp vụ | Adapter đã chuyển đối số đến target; target tự ném lỗi | Ghi nhận exception gốc và kiểm tra logic nghiệp vụ riêng. |
-| Không thể gọi `asCollector` trên handle không có tham số mảng phù hợp | Chưa có vị trí nhận array | Xem `base.type()`, thay đổi thiết kế method hoặc chọn adapter khác thích hợp. |
+| `IllegalArgumentException` immediately at `asCollector` | `arrayType` is not an array, incompatible with parameter at collection position, invalid `arrayLength`, or exceeds type limits | Print `base.type()`; verify array position, array type, and length. |
+| `WrongMethodTypeException` at `invokeExact` when missing an item | Call site has fewer parameters than collector type | Print `collector.type()` and verify exact item count. |
+| `WrongMethodTypeException` at `invokeExact` when extra item is passed | Call site has more parameters than collector type | Check the element count used when creating the collector. |
+| `WrongMethodTypeException` even with the right item count | Item type or return type at call site mismatches | Compare `collector.type()` against call-site `MethodType`; watch primitives vs. wrappers. |
+| `NoSuchMethodException` at `findStatic` | Declared name or `MethodType` mismatches target method | Check return type and parameter type order. |
+| `IllegalAccessException` at lookup | Lookup lacks permission to access target method | Check JPMS, class, and member privileges; adapters do not grant access. |
+| Target method throws business exception | Adapter delivered arguments to target; target itself threw error | Record original exception and debug business logic separately. |
+| Cannot call `asCollector` on a handle without a suitable array parameter | No array-accepting slot exists | Check `base.type()`, adjust method design, or pick another suitable adapter. |
 
-Một lỗi `WrongMethodTypeException` không chứng minh method đích đã được thực thi. Lỗi kiểu tại call site có thể xuất hiện trước khi `render` được gọi. Để kiểm chứng hành vi, nên có test xác nhận một đường gọi đúng và các test âm riêng cho thiếu/thừa số lượng phần tử.
+A `WrongMethodTypeException` does not mean the target method executed. Call-site type mismatches occur before `render` is ever invoked. To verify behavior thoroughly, write a test confirming a valid call path alongside separate negative tests for missing and extra element counts.
 
-## 13. Bộ thử nghiệm đối chiếu đáng dùng
+## 13. Useful Verification Test Matrix
 
-Trên cùng một JDK hiện đại, chạy các trường hợp sau với handle `base` nhận `(String,String[])String`:
+On the same modern JDK, run the following cases with handle `base` accepting `(String,String[])String`:
 
-| Test | Tạo adapter | Lời gọi | Kết quả mong đợi |
+| Test | Adapter Created | Invocation | Expected Outcome |
 | --- | --- | --- | --- |
-| Không gom phần tử | `asCollector(String[].class, 0)` | `invokeExact("batch")` với return `String` | Thành công, target nhận mảng rỗng. |
-| Một phần tử | `asCollector(String[].class, 1)` | `invokeExact("batch", "A")` | Thành công, target nhận mảng dài 1. |
-| Hai phần tử | `asCollector(String[].class, 2)` | `invokeExact("batch", "A", "B")` | Thành công, target nhận mảng dài 2. |
-| Thiếu một phần tử | `asCollector(String[].class, 2)` | `invokeExact("batch", "A")` | `WrongMethodTypeException`. |
-| Thừa một phần tử | `asCollector(String[].class, 2)` | `invokeExact("batch", "A", "B", "C")` | `WrongMethodTypeException`. |
-| Số phần tử âm | `asCollector(String[].class, -1)` | Chưa gọi target | Adapter bị từ chối. |
-| Loại mảng không tương thích | `asCollector(int[].class, 2)` | Chưa gọi target | Adapter bị từ chối. |
-| Đúng array nhưng sai kiểu item | `asCollector(String[].class, 2)` | `invokeExact("batch", 10, "B")` | `WrongMethodTypeException`. |
-| Gom ở vị trí 0 | `asCollector(0, String[].class, 2)` trên handle nhận `(String[],int)String` | `invokeExact("A", "B", 2)` | Thành công, target nhận `String[]{"A", "B"}` và `2`. |
+| Collect zero elements | `asCollector(String[].class, 0)` | `invokeExact("batch")` returning `String` | Succeeds; target receives an empty array. |
+| One element | `asCollector(String[].class, 1)` | `invokeExact("batch", "A")` | Succeeds; target receives a 1-element array. |
+| Two elements | `asCollector(String[].class, 2)` | `invokeExact("batch", "A", "B")` | Succeeds; target receives a 2-element array. |
+| Missing one element | `asCollector(String[].class, 2)` | `invokeExact("batch", "A")` | `WrongMethodTypeException`. |
+| Extra element | `asCollector(String[].class, 2)` | `invokeExact("batch", "A", "B", "C")` | `WrongMethodTypeException`. |
+| Negative count | `asCollector(String[].class, -1)` | Target not invoked | Adapter creation rejected. |
+| Incompatible array kind | `asCollector(int[].class, 2)` | Target not invoked | Adapter creation rejected. |
+| Right array, wrong item type | `asCollector(String[].class, 2)` | `invokeExact("batch", 10, "B")` | `WrongMethodTypeException`. |
+| Collect at position 0 | `asCollector(0, String[].class, 2)` on `(String[],int)String` handle | `invokeExact("A", "B", 2)` | Succeeds; target receives `String[]{"A", "B"}` and `2`. |
 
-Trong test thực tế, sử dụng biểu thức nhận kết quả có đúng kiểu trả về. Ví dụ, lời gọi `invokeExact` đến handle trả về `String` cần ngữ cảnh tương ứng:
+In real tests, assign the result in an expression expecting the exact return type. For example, an `invokeExact` call on a `String`-returning handle requires a matching context:
 
 ~~~java
 String text = (String) collector.invokeExact(
         "batch", "A", "B");
 ~~~
 
-Nếu vô tình viết:
+If you accidentally write:
 
 ~~~java
 collector.invokeExact("batch", "A", "B");
 ~~~
 
-trong một câu lệnh không sử dụng kết quả, kiểu trả về mà call site yêu cầu có thể là `void`, dẫn đến `WrongMethodTypeException` dù ba đối số đã đúng. Đây là lỗi **kiểu trả về tại call site**, không phải lỗi gom phần tử.
+as a standalone statement discarding the result, the call site may expect return type `void`, causing `WrongMethodTypeException` even though all three arguments were right. That is a **call-site return type error**, not an element-collection error.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Với handle gốc `(String,int[])long`, `asCollector(int[].class, 4)` tạo ra handle có bao nhiêu tham số? Liệt kê tất cả kiểu theo thứ tự.
-2. Với handle gốc `(String,String[])String`, collector có `arrayLength = 0` có gọi được target không? Target sẽ nhận gì?
-3. Vì sao `asCollector(String[].class, 3)` không có nghĩa collector luôn có ba tham số tổng cộng?
-4. Vì sao một collector cố định `arrayLength = 2` không được âm thầm nhận ba item rồi bỏ item cuối?
-5. Khi `invokeExact` ném `WrongMethodTypeException`, làm thế nào phân biệt sai số item với sai kiểu phần tử hoặc sai return type?
-6. Với phương thức `repeat(String[] words, int times)`, tại sao overload hai đối số của `asCollector` không phù hợp bằng overload có `collectArgPos = 0`?
-7. `asCollector` khác `asSpreader` về chiều biến đổi kiểu như thế nào?
-8. Nếu số phần tử thay đổi theo từng request JSON, khi nào nên giữ handle nhận trực tiếp `String[]` thay vì tạo nhiều collector?
-9. Lookup thành công có nghĩa `asCollector` chắc chắn tạo được adapter với mọi `arrayType` và `arrayLength` không? Vì sao?
-10. Tại sao kiểm tra `handle.type()` trước khi gọi rất hữu ích trong hệ thống xây dựng chữ ký động?
+1. Given original handle `(String,int[])long`, how many parameters does `asCollector(int[].class, 4)` produce? List all types in order.
+2. Given original handle `(String,String[])String`, does a collector with `arrayLength = 0` invoke the target? What does the target receive?
+3. Why does `asCollector(String[].class, 3)` not mean the collector always has three parameters total?
+4. Why must a fixed `arrayLength = 2` collector not silently accept three items and drop the last one?
+5. When `invokeExact` throws `WrongMethodTypeException`, how do you distinguish wrong item count from wrong item type or wrong return type?
+6. For method `repeat(String[] words, int times)`, why is the two-argument overload of `asCollector` less suitable than the overload with `collectArgPos = 0`?
+7. How does `asCollector` differ from `asSpreader` in the direction of type transformation?
+8. If element counts vary per JSON request, when should you keep a handle accepting `String[]` directly instead of creating many collectors?
+9. Does a successful lookup guarantee `asCollector` can build an adapter for any `arrayType` and `arrayLength`? Why or why not?
+10. Why is checking `handle.type()` before invocation so helpful in systems building dynamic signatures?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **`asCollector(arrayType, arrayLength)`** thay một tham số mảng cuối của handle bằng đúng `arrayLength` tham số thành phần rồi gom chúng thành mảng khi gọi target.
-- **`arrayLength = 0` hợp lệ:** target vẫn được gọi với mảng rỗng.
-- **Số lượng là cố định trong kiểu của collector**; thiếu/thừa tham số tại `invokeExact` gây lỗi kiểu lời gọi.
-- **Kiểu phần tử cũng phải đúng:** `String[].class` tạo các tham số `String`, `int[].class` tạo các tham số `int`.
-- **`asCollector(collectArgPos, arrayType, arrayLength)`** cho phép gom ở vị trí tham số mảng cụ thể.
-- **`asCollector`, `asSpreader` và `asVarargsCollector`** phục vụ ba nhu cầu khác nhau; chọn API theo hình dạng tham số mà caller và target cần.
-- **Kiểm chứng bằng `base.type()` và `collector.type()`** giúp xác định rõ số tham số, thứ tự kiểu và nguyên nhân lỗi trước khi tối ưu hóa hệ thống.
-
+- **`asCollector(arrayType, arrayLength)`** replaces a trailing array parameter of a handle with exact `arrayLength` element parameters and packs them into an array when invoking the target.
+- **`arrayLength = 0` is valid:** the target is still invoked with an empty array.
+- **The count is fixed in the collector's type**; missing or extra arguments at `invokeExact` cause an invocation type error.
+- **Element types must also match:** `String[].class` creates `String` parameters, while `int[].class` creates `int` parameters.
+- **`asCollector(collectArgPos, arrayType, arrayLength)`** lets you collect at a specific array parameter position.
+- **`asCollector`, `asSpreader`, and `asVarargsCollector`** serve three distinct needs; pick the API matching the parameter shape required by caller and target.
+- **Verifying with `base.type()` and `collector.type()`** clarifies parameter counts, type ordering, and root causes of errors before optimizing a system.

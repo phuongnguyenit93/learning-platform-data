@@ -1,72 +1,72 @@
-# offer, poll có thời hạn và kiểm soát thời gian chờ
+# Timed offer, poll, and Controlling Wait Time
 
-## 1. Mô hình: chờ một điều kiện, nhưng có giới hạn
+## 1. The model: waiting for a condition, with a bound
 
-`BlockingDeque<E>` là hàng đợi hai đầu hỗ trợ phối hợp giữa các luồng. Luồng sản xuất thêm công việc; luồng tiêu thụ lấy công việc ra. Khi hàng đợi đầy, bên thêm cần chờ chỗ trống; khi hàng đợi rỗng, bên lấy cần chờ phần tử.
+`BlockingDeque<E>` is a double-ended queue supporting coordination between threads. Producer threads add work; consumer threads remove work. When the queue is full, the inserter needs to wait for free space; when the queue is empty, the taker needs to wait for an element.
 
-Trong một dịch vụ, chờ vô hạn thường không phù hợp với thời hạn của yêu cầu. Ví dụ, yêu cầu chỉ còn 200 ms để được tiếp nhận vào hàng đợi. Nếu hàng đợi vẫn đầy khi hết ngân sách, chương trình cần biết để từ chối hoặc chuyển hướng công việc.
+In a service, waiting indefinitely is often incompatible with request deadlines. For instance, a request may only have 200 ms left to be admitted into the queue. If the queue is still full when that budget expires, the program needs to know so it can reject or reroute the work.
 
-Các biến thể có thời hạn của `offer` và `poll` giải quyết đúng việc này: **thử thực hiện thao tác; chỉ chờ điều kiện cần thiết trong khoảng thời gian được cấp**. Chúng không bắt buộc ngủ đủ thời gian và không giới hạn thời gian xử lý công việc sau khi lấy ra.
+The timed variants of `offer` and `poll` solve exactly this: **attempt the operation; wait for the necessary condition only within the granted time**. They do not force sleeping for the full duration and do not bound processing time after the item is removed.
 
-Các API dưới đây có từ Java 6 và vẫn áp dụng trong Java hiện đại. Ví dụ dùng Java 17+, không cần thư viện ngoài. Quan hệ giữa các phương thức được quy định trong [tài liệu BlockingDeque của Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+The APIs below have existed since Java 6 and still apply in modern Java. Examples use Java 17+, requiring no external libraries. Relationships between methods are specified in the [Java SE 25 BlockingDeque documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-## 2. Chọn đúng đầu và đọc đúng kết quả
+## 2. Choosing the right end and reading the result properly
 
-| Thao tác có thời hạn | Điều kiện có thể phải chờ | Khi thành công | Khi hết thời gian mà chưa thực hiện được |
+| Timed operation | Condition that may require waiting | On success | When time expires without completion |
 | --- | --- | --- | --- |
-| `offerFirst(e, timeout, unit)` | Có chỗ trống | Thêm ở đầu, trả `true` | Trả `false` |
-| `offerLast(e, timeout, unit)` | Có chỗ trống | Thêm ở cuối, trả `true` | Trả `false` |
-| `pollFirst(timeout, unit)` | Có phần tử | Lấy và xóa phần tử đầu | Trả `null` |
-| `pollLast(timeout, unit)` | Có phần tử | Lấy và xóa phần tử cuối | Trả `null` |
+| `offerFirst(e, timeout, unit)` | Free space available | Inserts at head, returns `true` | Returns `false` |
+| `offerLast(e, timeout, unit)` | Free space available | Inserts at tail, returns `true` | Returns `false` |
+| `pollFirst(timeout, unit)` | Element available | Retrieves and removes head element | Returns `null` |
+| `pollLast(timeout, unit)` | Element available | Retrieves and removes tail element | Returns `null` |
 
-Hai tên ngắn tuân theo hướng FIFO:
+The two short names follow FIFO direction:
 
-- `offer(e, timeout, unit)` tương đương `offerLast(e, timeout, unit)`.
-- `poll(timeout, unit)` tương đương `pollFirst(timeout, unit)`.
+- `offer(e, timeout, unit)` is equivalent to `offerLast(e, timeout, unit)`.
+- `poll(timeout, unit)` is equivalent to `pollFirst(timeout, unit)`.
 
-Chẳng hạn, `offerLast` kết hợp với `pollFirst` tạo luồng vào cuối, ra đầu. Đổi sang `pollLast` sẽ lấy công việc mới nhất trước; đó là thay đổi thứ tự xử lý, không phải một cách tăng thời gian chờ.
+For example, `offerLast` paired with `pollFirst` creates a tail-in, head-out flow. Switching to `pollLast` takes the newest job first; that changes processing order, not a way to extend wait time.
 
-So sánh ba nhóm thường gặp:
+Comparing the three common groups:
 
-| Ý định | Thêm | Lấy |
+| Intent | Add | Take |
 | --- | --- | --- |
-| Không chờ điều kiện đầy/rỗng thay đổi | `offer(e)` | `poll()` |
-| Chờ điều kiện, không đặt thời hạn | `put(e)` | `take()` |
-| Chờ điều kiện trong thời gian cho phép | `offer(e, timeout, unit)` | `poll(timeout, unit)` |
+| Do not wait for full/empty condition to change | `offer(e)` | `poll()` |
+| Wait for condition, with no time limit | `put(e)` | `take()` |
+| Wait for condition within allowed time | `offer(e, timeout, unit)` | `poll(timeout, unit)` |
 
-`BlockingDeque` không nhận phần tử `null`, nên `null` từ `poll` có thể dùng để nhận biết không lấy được phần tử. Đừng giải tham chiếu kết quả trước khi kiểm tra. Các phương thức có thời hạn còn có thể ném `InterruptedException`; đây là một nhánh khác với `false` hoặc `null`. Xem [hợp đồng các phương thức BlockingDeque trong Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+`BlockingDeque` does not accept `null` elements, so `null` from `poll` reliably indicates no element was obtained. Never dereference the result before checking it. Timed methods can also throw `InterruptedException`; that is a separate branch from `false` or `null`. See the [Java SE 17 BlockingDeque method contracts](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-## 3. Thời hạn áp dụng như thế nào?
+## 3. How is the timeout applied?
 
-### Có điều kiện thì tiếp tục ngay
+### Proceed immediately when the condition holds
 
-Nếu hàng đợi đang có chỗ, `offerLast(x, 5, SECONDS)` có thể thêm ngay. Nếu đã có phần tử, `pollFirst(5, SECONDS)` có thể lấy ngay. Con số 5 giây là ngân sách chờ, không phải độ trễ phải thực hiện.
+If the queue has space, `offerLast(x, 5, SECONDS)` can insert right away. If an element is already present, `pollFirst(5, SECONDS)` can take right away. Five seconds is a waiting budget, not a mandatory delay.
 
-Nếu đang phải chờ, thay đổi từ một luồng khác có thể giúp thao tác hoàn thành sớm. Luồng sản xuất lấy được chỗ trống sau khi bên tiêu thụ lấy phần tử; luồng tiêu thụ lấy được dữ liệu sau khi bên sản xuất thêm phần tử. Không cần tự viết vòng lặp `isEmpty()` rồi `sleep()`.
+If waiting is needed, a change from another thread can let the operation complete early. The producer gets free space after a consumer removes an item; the consumer gets data after a producer adds an item. There is no need to hand-write an `isEmpty()` and `sleep()` loop.
 
-### Đơn vị phải thể hiện rõ ý định
+### Units must express intent clearly
 
-`offerLast(job, 100, TimeUnit.MILLISECONDS)` và `offerLast(job, 100, TimeUnit.SECONDS)` có cùng giá trị số nhưng khác nhau 1.000 lần về thời lượng. Nên đặt tên như `enqueueTimeoutMillis` hoặc chuyển về một đơn vị nội bộ thống nhất.
+`offerLast(job, 100, TimeUnit.MILLISECONDS)` and `offerLast(job, 100, TimeUnit.SECONDS)` have the same numeric literal but differ 1,000-fold in duration. Name variables clearly such as `enqueueTimeoutMillis` or normalize to a consistent internal unit.
 
-Khi đổi từ đơn vị nhỏ sang đơn vị lớn, phần lẻ có thể bị cắt: `TimeUnit.NANOSECONDS.toMillis(500_000)` bằng `0`. Vì thế, khi truyền ngân sách còn lại giữa các thao tác, giữ đơn vị nanosecond thường tránh làm mất phần thời gian nhỏ còn lại. Đơn vị nanosecond không có nghĩa hệ điều hành bảo đảm đánh thức chính xác đến một nanosecond. [TimeUnit quy định cách biểu diễn và chuyển đổi thời lượng](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html).
+When converting from smaller to larger units, fractional parts can be truncated: `TimeUnit.NANOSECONDS.toMillis(500_000)` equals `0`. Therefore, when passing remaining budget across operations, keeping nanosecond units usually avoids losing small remaining slices of time. Nanosecond units do not mean the OS guarantees nanosecond-accurate wakeups. [TimeUnit defines duration representation and conversion](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html).
 
-### Thời hạn không phải bảo đảm thời gian thực
+### A timeout is not a real-time guarantee
 
-Không viết kiểm thử yêu cầu `poll(100, MILLISECONDS)` phải trở về đúng 100 ms hoặc tuyệt đối không quá 100 ms. Luồng cần được hệ điều hành lập lịch lại; tranh chấp đồng bộ và hoạt động của JVM cũng ảnh hưởng thời điểm mã gọi chạy tiếp.
+Do not write tests requiring `poll(100, MILLISECONDS)` to return in exactly 100 ms or strictly never exceed 100 ms. The thread must be rescheduled by the OS; synchronization contention and JVM activity also affect when the caller resumes.
 
-Hãy coi thời hạn là cách kiểm soát việc chờ điều kiện, rồi đo thời gian thực tế để theo dõi vận hành. Nó không tự tạo một cam kết cứng cho toàn bộ yêu cầu.
+Treat timeouts as a way to bound condition waiting, and measure actual durations for operational monitoring. It does not create a hard guarantee for the entire request.
 
-### Trường hợp thời gian bằng hoặc nhỏ hơn 0
+### Cases where timeout is zero or negative
 
-Với `LinkedBlockingDeque`, thời gian bằng hoặc nhỏ hơn 0 không cấp thêm thời gian chờ cho điều kiện đầy/rỗng thay đổi. Thao tác vẫn có thể thành công nếu điều kiện đã thỏa mãn. Ví dụ, `pollFirst(0, MILLISECONDS)` trên deque đang có phần tử vẫn lấy được phần tử.
+With `LinkedBlockingDeque`, a timeout of zero or less grants no extra waiting time for the full/empty condition to change. The operation can still succeed if the condition already holds. For instance, `pollFirst(0, MILLISECONDS)` on a non-empty deque still retrieves the element.
 
-Đây không phải lý do dùng số âm để biểu diễn “chờ vô hạn”. Nếu ứng dụng không chấp nhận cấu hình âm, hãy kiểm tra cấu hình từ đầu. Khi chỉ muốn thử ngay, các biến thể không có thời hạn thường thể hiện ý định rõ hơn.
+This is not a reason to use negative numbers to mean "wait forever." If the application does not accept negative configuration, validate configuration up front. When you only want an immediate try, the untimed variants usually express intent more clearly.
 
-## 4. Ví dụ chạy đầy đủ: thành công, hết hạn và ngắt luồng
+## 4. Complete runnable example: success, timeout, and thread interruption
 
-Dùng deque có sức chứa 1 để tạo chắc chắn cả trạng thái đầy lẫn trạng thái rỗng. Không có luồng phụ thay đổi deque trong ví dụ này, nên kết quả giá trị là xác định; thời gian chạy thực tế không được đưa vào stdout.
+Use a capacity-1 deque to reliably produce both full and empty states. No auxiliary thread modifies the deque in this example, so value outcomes are deterministic; actual elapsed time is not printed to stdout.
 
-Lưu thành `TimedDequeDemo.java`:
+Save as `TimedDequeDemo.java`:
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -80,14 +80,14 @@ public class TimedDequeDemo {
         System.out.println("offer A: "
                 + deque.offerLast("A", 100, TimeUnit.MILLISECONDS));
 
-        // Deque dang day; khong co luong nao lay A ra.
+        // Deque is full; no thread removes A.
         System.out.println("offer B: "
                 + deque.offerLast("B", 20, TimeUnit.MILLISECONDS));
 
         System.out.println("poll: "
                 + deque.pollFirst(100, TimeUnit.MILLISECONDS));
 
-        // Deque dang rong; khong co luong nao them phan tu.
+        // Deque is empty; no thread adds an element.
         System.out.println("empty poll: "
                 + deque.pollFirst(20, TimeUnit.MILLISECONDS));
 
@@ -95,7 +95,7 @@ public class TimedDequeDemo {
         System.out.println("zero-time poll: "
                 + deque.pollFirst(0, TimeUnit.MILLISECONDS));
 
-        // Minh hoa nhanh huy: dat co ngat truoc loi goi co the bi ngat.
+        // Quick cancellation illustration: set interrupt flag before an interruptible call.
         Thread.currentThread().interrupt();
         try {
             deque.pollFirst(1, TimeUnit.SECONDS);
@@ -112,7 +112,7 @@ public class TimedDequeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 TimedDequeDemo.java
@@ -132,42 +132,42 @@ flag in catch: false
 flag restored: true
 ```
 
-Diễn giải:
+Interpretation:
 
-1. A được thêm ngay vì còn chỗ.
-2. B không được thêm vì deque vẫn đầy sau thời gian chờ. A vẫn nằm trong deque; `false` không tự làm mất A hay lưu B ở nơi khác.
-3. `pollFirst` lấy A ra.
-4. Lần lấy tiếp theo hết thời gian trên deque rỗng nên trả `null`.
-5. C được lấy dù thời gian bằng 0, vì C đã tồn tại.
-6. Lời gọi cuối bị ngắt. Khi `InterruptedException` được ném trong tình huống này, cờ ngắt đã được xóa. Ví dụ khôi phục cờ trước khi kết thúc.
+1. `A` is added immediately because space is available.
+2. `B` is not added because the deque remains full after the wait time. `A` stays in the deque; `false` neither drops `A` nor saves `B` elsewhere.
+3. `pollFirst` removes `A`.
+4. The next retrieval times out on the empty deque and returns `null`.
+5. `C` is retrieved despite a zero timeout, because `C` already exists.
+6. The final call is interrupted. When `InterruptedException` is thrown in this situation, the interrupt flag has been cleared. The example restores the flag before exiting.
 
-Không dùng `Thread.interrupted()` để chỉ quan sát cờ ngắt: phương thức đó còn xóa cờ. Trong ví dụ, `isInterrupted()` chỉ đọc trạng thái.
+Do not use `Thread.interrupted()` merely to observe the interrupt flag: that method also clears the flag. In the example, `isInterrupted()` only reads the state.
 
-## 5. Xử lý hết hạn khác với xử lý hủy
+## 5. Handling expiration differs from handling cancellation
 
-Từ góc nhìn ứng dụng, có ba kết quả:
+From the application's perspective, there are three outcomes:
 
-| Kết quả | Ý nghĩa | Quyết định ứng dụng có thể thực hiện |
+| Outcome | Meaning | Decision the application can take |
 | --- | --- | --- |
-| `true` hoặc phần tử khác `null` | Thao tác đã thành công | Tiếp tục bước tiếp theo |
-| `false` hoặc `null` | Chưa thực hiện được trong thời gian cho phép | Từ chối, báo hết thời gian, hoặc thử lại theo chính sách |
-| `InterruptedException` | Luồng nhận tín hiệu ngắt | Dừng công việc hoặc truyền tín hiệu hủy lên tầng gọi |
+| `true` or non-`null` element | Operation succeeded | Proceed to the next step |
+| `false` or `null` | Could not complete within allowed time | Reject, report timeout, or retry by policy |
+| `InterruptedException` | Thread received an interrupt signal | Stop work or propagate cancellation up to caller |
 
-Nếu phương thức của bạn cho phép khai báo `throws InterruptedException`, thường nên truyền ngoại lệ lên để tầng sở hữu vòng đời công việc quyết định. Nếu bắt ngoại lệ ở điểm kết thúc luồng, khôi phục cờ bằng `Thread.currentThread().interrupt()` rồi thoát là mẫu thường dùng.
+If your method allows declaring `throws InterruptedException`, it is usually best to propagate the exception so the layer owning the work lifecycle can decide. If catching the exception at the thread boundary, restoring the flag with `Thread.currentThread().interrupt()` and exiting is the standard pattern.
 
-Không bắt ngắt rồi tiếp tục thử vô hạn. Điều đó có thể khiến dịch vụ không dừng được khi đang tắt. Cũng không đổi mọi trường hợp ngắt thành “hàng đợi hết thời gian”: cách đó làm mất nguyên nhân hủy.
+Do not catch an interrupt and keep retrying indefinitely. That can prevent a service from shutting down. Also do not convert every interrupt into "queue timed out": doing so loses the cancellation cause.
 
-Một lần `offer` trả `true` chỉ chứng minh công việc đã được tiếp nhận vào deque. Nó không chứng minh đã có luồng xử lý, xử lý thành công hay hoàn thành trước thời hạn nghiệp vụ. Nếu cần theo dõi kết quả, phải có cơ chế phản hồi riêng.
+An `offer` returning `true` only proves the job was admitted to the deque. It does not prove a worker processed it, succeeded, or finished before a business deadline. If you need outcome tracking, you need a separate feedback mechanism.
 
-Ngược lại, một lần `poll` trả `null` không chứng minh mọi bên sản xuất đã kết thúc. Dữ liệu có thể đến ngay sau đó. Việc kết thúc luồng tiêu thụ cần dựa trên giao thức dừng của ứng dụng, không chỉ một lần hàng đợi rỗng.
+Conversely, a `poll` returning `null` does not prove all producers have finished. Data could arrive right afterward. Terminating consumer threads must rely on an application shutdown protocol, not a single empty-queue observation.
 
-## 6. Một ngân sách chung cho nhiều thao tác
+## 6. One shared budget across multiple operations
 
-Giả sử một bước cần lấy hai công việc và chỉ được chờ tổng cộng khoảng 200 ms. Nếu gọi hai lần `pollFirst(200, MILLISECONDS)`, mỗi lần được cấp lại 200 ms; thời gian chờ cộng dồn có thể tiến tới 400 ms.
+Suppose a step needs to retrieve two jobs and may wait at most around 200 ms total. Calling `pollFirst(200, MILLISECONDS)` twice grants 200 ms each time; cumulative wait time could approach 400 ms.
 
-Cách phù hợp là ghi nhận thời điểm bắt đầu, đo thời gian đã trôi qua trước mỗi lần chờ, rồi chỉ truyền phần ngân sách còn lại. Dùng `System.nanoTime()` cho thời gian trôi qua. Không dùng `currentTimeMillis()` cho phép đo này vì đồng hồ lịch có thể được điều chỉnh. Nguồn thời gian của `nanoTime()` không phải thời gian lịch; chỉ hiệu giữa các lần đo trong cùng JVM có ý nghĩa ở đây. Xem [System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()).
+The proper approach is to record the start time, measure elapsed time before each wait, and pass only the remaining budget. Use `System.nanoTime()` for elapsed time. Do not use `currentTimeMillis()` for this measurement because wall-clock time can jump due to clock adjustments. `nanoTime()`'s origin is not wall-clock time; only differences between measurements in the same JVM are meaningful here. See [System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()).
 
-Lưu thành `BudgetedPollDemo.java`:
+Save as `BudgetedPollDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -222,7 +222,7 @@ public class BudgetedPollDemo {
         List<String> items =
                 pollUpTo(deque, 2, 30, TimeUnit.MILLISECONDS);
 
-        // Chi A ton tai; ket qua co the rong neu luong bi tre qua ngan sach.
+        // Only A exists; result can be empty if thread was delayed past budget.
         boolean valid = items.isEmpty() || items.equals(List.of("A"));
         System.out.println("valid partial result: " + valid);
         System.out.println("at most two: " + (items.size() <= 2));
@@ -230,7 +230,7 @@ public class BudgetedPollDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 BudgetedPollDemo.java
@@ -244,54 +244,54 @@ valid partial result: true
 at most two: true
 ```
 
-Trong điều kiện chạy thông thường, phương thức lấy A rồi dùng phần thời gian còn lại để chờ phần tử thứ hai. Nếu JVM hoặc hệ điều hành trì hoãn luồng quá ngân sách trước lần lấy đầu, kết quả rỗng cũng hợp lệ. Vì vậy ví dụ xác minh thuộc tính đúng, không khẳng định thời gian đo được hay số phần tử luôn cố định.
+Under normal execution conditions, the method takes `A` and uses the remaining time to wait for a second element. If the JVM or OS delays the thread past the budget before the first retrieval, an empty result is also valid. Therefore, the example verifies correctness properties rather than asserting exact measured time or a fixed item count.
 
-Những quyết định cần hiểu trong mã:
+Decisions to understand in the code:
 
-- `timeout == 0` trả danh sách rỗng vì hợp đồng của phương thức tự viết này chỉ bắt đầu thao tác khi còn ngân sách. Đây là lựa chọn của `pollUpTo`, khác với việc gọi trực tiếp `pollFirst(0, unit)`.
-- Dùng phép trừ `nanoTime() - started` để đo khoảng thời gian. Ngân sách nghiệp vụ nên hữu hạn, thực tế và rất nhỏ so với phạm vi biểu diễn khoảng thời gian của `long`.
-- Kết quả là một phần hoặc toàn bộ số phần tử yêu cầu. Hai lần lấy không phải một giao dịch nguyên tử; lấy được A rồi hết hạn thì A đã rời deque.
-- Nếu bị ngắt sau khi đã lấy một số phần tử, phương thức ném ngoại lệ và không hoàn tác những lần lấy trước. Với nghiệp vụ thật, cần quyết định quyền sở hữu và cách khôi phục phần công việc đã lấy; không mặc định đẩy lại mà bỏ qua nguy cơ thay đổi thứ tự hoặc xử lý trùng.
-- Tín hiệu ngắt được kiểm tra giữa các vòng lặp, nhưng đây vẫn là phối hợp hủy, không phải bảo đảm ngăn mọi thao tác ngay tại thời điểm ngắt.
+- `timeout == 0` returns an empty list because this custom method's contract starts operations only while budget remains. This is a choice of `pollUpTo`, distinct from calling `pollFirst(0, unit)` directly.
+- Elapsed time is measured via subtraction `nanoTime() - started`. Business budgets should be finite, practical, and very small compared to the interval range representable by `long`.
+- The result is a partial or full count of requested items. Two removals are not an atomic transaction; if `A` is taken and the budget expires, `A` has already left the deque.
+- If interrupted after taking some items, the method throws an exception and does not roll back earlier removals. In real business logic, you must decide ownership and recovery for items already taken; do not assume pushing them back is safe without considering reordering or duplicate processing.
+- Interruption is checked between loop iterations, yet this remains cooperative cancellation, not a guarantee of halting every operation at the exact instant of interruption.
 
-Cùng nguyên tắc ngân sách còn lại áp dụng cho nhiều lần `offerLast`. Tuy nhiên, “thêm được một phần rồi hết hạn” cũng cần chính sách nghiệp vụ rõ ràng; các lần thêm thành công không tự được thu hồi.
+The same remaining-budget principle applies to multiple `offerLast` calls. However, "partially added then expired" also requires a clear business policy; successful additions are not automatically retracted.
 
-## 7. Áp dụng vào luồng sản xuất và tiêu thụ
+## 7. Applying this to producer and consumer flows
 
-### Đặt sức chứa có chủ đích
+### Set capacity intentionally
 
-Với `new LinkedBlockingDeque<>(capacity)`, có thể giới hạn số công việc đang chờ. Nếu bên sản xuất nhanh hơn bên tiêu thụ, `offerLast` có thời hạn cho bên sản xuất một cơ hội chờ trước khi báo không tiếp nhận được.
+With `new LinkedBlockingDeque<>(capacity)`, you can bound pending work. If the producer is faster than the consumer, timed `offerLast` gives the producer a window to wait before reporting failure to accept.
 
-Nếu không truyền sức chứa, `LinkedBlockingDeque` dùng giới hạn mặc định `Integer.MAX_VALUE`. Khi đó, thời hạn của `offer` thường không giúp kiểm soát tải như mong muốn: bộ nhớ có thể trở thành vấn đề trước khi chạm giới hạn phần tử. Sức chứa tính theo số phần tử, không theo số byte của đối tượng. Xem [LinkedBlockingDeque và các hàm khởi tạo](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+If no capacity is passed, `LinkedBlockingDeque` defaults to `Integer.MAX_VALUE`. In that case, an `offer` timeout usually fails to throttle load as intended: memory can become a problem before hitting the element limit. Capacity is measured in elements, not object bytes. See [LinkedBlockingDeque and its constructors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-### Quyết định rõ khi không tiếp nhận được
+### Decide clearly when unable to admit
 
-Khi `offerLast` trả `false`, chọn chính sách dựa trên loại công việc: báo bận cho phía gọi, ghi nhận từ chối, hoặc chuyển sang cơ chế lưu bền đã được thiết kế. Không âm thầm bỏ công việc chỉ vì bỏ qua giá trị trả về.
+When `offerLast` returns `false`, choose a policy based on the job type: report busy to the caller, record the rejection, or route to a designed durable store. Do not silently drop work simply by ignoring the return value.
 
-Nếu thử lại, phải giới hạn số lần hoặc dùng ngân sách chung. Vòng lặp thử lại vô hạn với thời hạn 100 ms ở mỗi vòng vẫn có thể chờ vô hạn xét trên toàn bộ yêu cầu.
+If retrying, bound the attempt count or use a shared budget. An unbounded retry loop with a 100 ms timeout per iteration can still wait forever across the whole request.
 
-### Không kiểm tra trước rồi mới thao tác
+### Do not check before operating
 
-Mẫu `if (deque.remainingCapacity() > 0) deque.addLast(job);` có khoảng trống cạnh tranh giữa kiểm tra và thêm: một luồng khác có thể chiếm chỗ. Tương tự, `!deque.isEmpty()` không bảo đảm lần lấy tiếp theo có dữ liệu.
+The pattern `if (deque.remainingCapacity() > 0) deque.addLast(job);` has a race window between checking and adding: another thread can claim the slot. Likewise, `!deque.isEmpty()` does not guarantee the next retrieval has data.
 
-Hãy để một lời gọi `offerLast` hoặc `pollFirst` thực hiện việc kiểm tra điều kiện và thay đổi deque, rồi xử lý trực tiếp kết quả của lời gọi đó.
+Let a single `offerLast` or `pollFirst` call check the condition and mutate the deque, and handle that call's return value directly.
 
-## 8. Lỗi thường gặp và bài tự kiểm tra
+## 8. Common mistakes and self-check
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bỏ qua `false` từ `offer` | Công việc không vào deque nhưng phía gọi tưởng đã nhận | Xử lý nhánh từ chối |
-| Gọi phương thức trên kết quả `poll` chưa kiểm tra | Có thể gặp `NullPointerException` khi hết hạn | Kiểm tra `null` trước |
-| Coi thời hạn là thời gian bắt buộc ngủ | Hiểu sai lần gọi hoàn thành sớm | Nhớ thao tác có thể thành công ngay |
-| Cấp lại nguyên ngân sách trong vòng lặp | Vượt thời hạn tổng của yêu cầu | Đo thời gian trôi qua và truyền phần còn lại |
-| Nuốt `InterruptedException` | Khó dừng luồng, mất tín hiệu hủy | Truyền ngoại lệ hoặc khôi phục cờ rồi thoát |
-| Dùng `poll` hết hạn làm tín hiệu “không còn dữ liệu mãi mãi” | Luồng tiêu thụ kết thúc quá sớm | Có giao thức dừng riêng |
-| Đặt thời hạn cho lấy rồi cho rằng xử lý cũng bị giới hạn | Công việc sau đó vẫn có thể chạy lâu | Quản lý thời hạn xử lý ở tầng sở hữu công việc |
+| Ignoring `false` from `offer` | Job is not in deque while caller assumes it was accepted | Handle the rejection branch |
+| Calling methods on unchecked `poll` result | Possible `NullPointerException` on expiration | Check for `null` first |
+| Treating timeout as mandatory sleep time | Misunderstanding why calls finish early | Remember operations can succeed immediately |
+| Granting full budget on every loop iteration | Exceeds total request deadline | Measure elapsed time and pass remaining budget |
+| Swallowing `InterruptedException` | Hard to stop threads, loses cancel signal | Propagate exception or restore flag and exit |
+| Treating timed-out `poll` as "no more data ever" | Consumer exits prematurely | Use a separate shutdown protocol |
+| Timing the removal and assuming processing is bounded too | Downstream work can still run long | Manage processing timeouts in the work-owning layer |
 
-Tự kiểm tra:
+Self-check:
 
-1. Deque sức chứa 1 đang chứa A. Không có luồng khác can thiệp. `offerLast("B", 10, MILLISECONDS)` trả gì và deque còn gì? **Trả `false`; A vẫn còn.**
-2. Deque đang có A. `pollFirst(1, SECONDS)` có bắt buộc chờ một giây không? **Không; có thể lấy A ngay.**
-3. Hai lần lấy đều được cấp 300 ms có bảo đảm tổng thời gian chờ không vượt 300 ms không? **Không; cần chia sẻ phần ngân sách còn lại.**
-4. `offerLast` trả `true` có nghĩa công việc đã xử lý thành công không? **Không; mới chỉ xác nhận đã thêm vào deque.**
-5. Vì sao phải phân biệt `null` với `InterruptedException`? **Một bên biểu thị không lấy được trong thời gian cho phép; bên kia là tín hiệu ngắt cần xử lý theo vòng đời công việc.**
+1. A capacity-1 deque holds `A`. No other thread interferes. What does `offerLast("B", 10, MILLISECONDS)` return and what remains in the deque? **Returns `false`; `A` remains.**
+2. A deque holds `A`. Must `pollFirst(1, SECONDS)` wait a full second? **No; it can take `A` immediately.**
+3. Do two removals each given 300 ms guarantee total wait time never exceeds 300 ms? **No; you must share the remaining budget.**
+4. Does `offerLast` returning `true` mean the job processed successfully? **No; it only confirms insertion into the deque.**
+5. Why distinguish `null` from `InterruptedException`? **One indicates no item was retrieved within the allowed time; the other is an interrupt signal requiring task-lifecycle handling.**

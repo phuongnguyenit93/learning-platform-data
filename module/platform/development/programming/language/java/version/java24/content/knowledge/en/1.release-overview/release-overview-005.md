@@ -1,55 +1,55 @@
-# Kiến thức Java nền tảng cần có trước khi học thay đổi của Java 24
+# Foundational Java Knowledge Needed Before Learning Java 24 Changes
 
-> **Phạm vi học:** `JAVA_VERSION_JAVA24` — chuẩn bị kiến thức để tìm hiểu Stream Gatherers, Class-File API, những thay đổi đối với virtual threads, AOT và mật mã hậu lượng tử trong JDK 24. Các khái niệm và ví dụ dưới đây ưu tiên API chuẩn, cách làm vẫn phù hợp với các JDK mới hơn; những cơ chế phụ thuộc phiên bản sẽ được ghi rõ.
+> **Learning Scope:** `JAVA_VERSION_JAVA24` — preparing the background needed to understand Stream Gatherers, the Class-File API, virtual-thread changes, AOT, and post-quantum cryptography in JDK 24. The concepts and examples below prioritize standard APIs and remain relevant on newer JDKs; version-dependent mechanisms are noted explicitly.
 
-Java 24 (JDK 24, phát hành ngày 18/03/2025) nằm trong chu kỳ phát hành tính năng sáu tháng của Java và **không phải bản LTS**. Học Java 24 nên bắt đầu từ những phần Java đã ổn định ở các phiên bản trước: ngôn ngữ, thư viện chuẩn, cách JVM chạy bytecode, lập trình đồng thời, bảo mật và công cụ biên dịch. Có nền tảng này mới đánh giá được một thay đổi có giải quyết vấn đề thực tế hay chỉ bổ sung cách viết khác.
+Java 24 (JDK 24, released March 18, 2025) belongs to Java's six-month feature release cadence and is **not an LTS release**. Learning Java 24 should begin with the parts of Java already stabilized in earlier versions: language fundamentals, standard libraries, how the JVM executes bytecode, concurrency, security, and build tools. With this foundation, you can judge whether a change solves a real problem or simply adds an alternative syntax.
 
-Trong môi trường hiện tại, không nên mặc định Java 24 là phiên bản để triển khai mới: lựa chọn phiên bản JDK phải xét chính sách hỗ trợ, lịch vá bảo mật, khả năng tương thích của framework và yêu cầu vận hành. Phần lớn kiến thức cốt lõi bên dưới cũng áp dụng khi học các JDK sau Java 24.
+In today's environment, do not assume Java 24 is the default version for new deployments: selecting a JDK version must account for support policies, security patch schedules, framework compatibility, and operational requirements. Most of the core knowledge below also carries over when learning JDKs after Java 24.
 
-## 1. Bản đồ kiến thức tiên quyết
+## 1. Prerequisite Knowledge Map
 
-| Nền tảng cần nắm | Tối thiểu cần hiểu và tự làm được | Dùng để tìm hiểu trong Java 24 |
+| Foundation Area | Minimum to Understand and Practice | Applied When Learning in Java 24 |
 | --- | --- | --- |
-| Ngôn ngữ Java hiện đại | Class, interface, generics, lambda, `record`, `sealed`, `switch` và xử lý ngoại lệ | Đọc ví dụ API mới, nhận diện tính năng ngôn ngữ đã chuẩn hóa và tính năng preview |
-| Collections và Stream API | `List`/`Map`, `filter`, `map`, `flatMap`, `reduce`, `collect`, thứ tự và trạng thái | Hiểu lý do xuất hiện **Stream Gatherers** (JEP 485) |
-| JVM và bytecode | JDK/JVM, `.java` → `.class`, class loading/linking, class path/module path | Hiểu **Class-File API** (JEP 484) và tác động của AOT |
-| Luồng và đồng bộ | Platform thread, virtual thread, blocking I/O, `synchronized`, lock, chia sẻ trạng thái | Hiểu **Synchronize Virtual Threads without Pinning** (JEP 491) |
-| Hiệu năng Java | JIT, khởi động (startup), làm nóng (warmup), benchmark, class data sharing | Hiểu **Ahead-of-Time Class Loading & Linking** (JEP 483) |
-| Mật mã ứng dụng | Khóa công khai/bí mật, chữ ký số, chia sẻ khóa, JCA/JCE, provider | Phân biệt **ML-KEM** (JEP 496) và **ML-DSA** (JEP 497) |
-| Công cụ và vòng đời phiên bản | `java`, `javac`, `--release`, Maven/Gradle toolchain, test trên JDK mục tiêu | Nâng cấp có kiểm soát và phân biệt API chuẩn/preview/incubator |
+| Modern Java language | Classes, interfaces, generics, lambdas, `record`, `sealed`, `switch`, and exception handling | Reading new API examples, distinguishing finalized language features from preview features |
+| Collections and Stream API | `List`/`Map`, `filter`, `map`, `flatMap`, `reduce`, `collect`, ordering, and statefulness | Understanding why **Stream Gatherers** (JEP 485) were introduced |
+| JVM and bytecode | JDK/JVM, `.java` → `.class`, class loading/linking, class path/module path | Understanding the **Class-File API** (JEP 484) and the impact of AOT |
+| Threads and synchronization | Platform threads, virtual threads, blocking I/O, `synchronized`, locks, shared state | Understanding **Synchronize Virtual Threads without Pinning** (JEP 491) |
+| Java performance | JIT, startup, warmup, benchmarking, class data sharing | Understanding **Ahead-of-Time Class Loading & Linking** (JEP 483) |
+| Applied cryptography | Public/private keys, digital signatures, key agreement, JCA/JCE, providers | Distinguishing **ML-KEM** (JEP 496) and **ML-DSA** (JEP 497) |
+| Tooling and version lifecycle | `java`, `javac`, `--release`, Maven/Gradle toolchains, testing on the target JDK | Controlled upgrades and distinguishing standard/preview/incubator APIs |
 
-**Đầu ra mong đợi:** sau bài này, người học đọc hiểu được ví dụ Java 21–24, giải thích vấn đề mà năm nhóm thay đổi chính của Java 24 nhắm đến, và biết kiểm tra trạng thái tính năng trước khi sử dụng trong một dự án thực tế.
+**Expected outcome:** after this lesson, learners can read and understand Java 21–24 examples, explain the problems addressed by Java 24's five major change areas, and check feature status before adopting a feature in a real project.
 
-## 2. Hiểu đường đi từ mã Java đến chương trình chạy
+## 2. Understanding the Path from Java Code to a Running Program
 
-Một chương trình Java thông thường đi qua các bước:
+A typical Java program goes through these steps:
 
 ```text
-Mã nguồn .java
-     │ javac (kiểm tra cú pháp, kiểu, API)
+.java source code
+     │ javac (checks syntax, types, APIs)
      ▼
-Bytecode .class / thư viện .jar
+.class bytecode / .jar libraries
      │ class loading → verification → linking → initialization
      ▼
-JVM thực thi (interpreter và JIT khi thích hợp)
+JVM execution (interpreter and JIT as appropriate)
      │
      ▼
-Ứng dụng chạy trên hệ điều hành
+Application running on the operating system
 ```
 
-- **JDK** gồm compiler, công cụ chẩn đoán, thư viện và runtime để phát triển/chạy Java. **JVM** thực thi bytecode; ứng dụng cũng có thể được đóng gói thành runtime image tùy chỉnh. Không cần giả định luôn tồn tại một bản JRE cài riêng.
-- **Biên dịch** chuyển mã nguồn thành bytecode cùng thông tin kiểu, method, constant pool, attributes...; JVM phải nạp, xác minh và liên kết lớp trước khi sử dụng. Vì vậy thông tin trong file `.class` có giá trị đối với compiler, framework, agent và công cụ phân tích.
-- **JIT** có thể biên dịch các đoạn mã được chạy nhiều lần thành mã máy trong quá trình thực thi. Nó khác với **AOT class loading/linking**, vốn chuẩn bị một phần công việc nạp và liên kết lớp trước khi ứng dụng chạy; AOT cache không đồng nghĩa với tạo native executable.
-- **Class path** thường dùng cho ứng dụng/thư viện truyền thống; **module path** liên quan Java Platform Module System (JPMS), `module-info.java` và các phụ thuộc module. Chỉ cần hiểu hai cơ chế và biết ứng dụng đang sử dụng cơ chế nào trước khi làm việc với bytecode.
+- **The JDK** includes the compiler, diagnostic tools, libraries, and runtime for developing and running Java. **The JVM** executes bytecode; applications can also be packaged into custom runtime images. You should not assume a standalone JRE installation is always present.
+- **Compilation** turns source code into bytecode along with type metadata, methods, the constant pool, attributes, etc.; the JVM must load, verify, and link classes before using them. That is why `.class` metadata is valuable to compilers, frameworks, agents, and analysis tools.
+- **The JIT** compiles hot code paths executed repeatedly into machine code during runtime. It differs from **AOT class loading/linking**, which prepares part of the class-loading and linking work before the application runs; an AOT cache does not mean producing a native executable.
+- **Class path** is typically used for traditional applications/libraries; **module path** relates to the Java Platform Module System (JPMS), `module-info.java`, and module dependencies. Understanding both mechanisms and knowing which one your application uses is essential before working with bytecode.
 
-Ví dụ file `HelloJava.java` dùng những API đã có trước Java 24:
+Example `HelloJava.java` using APIs available prior to Java 24:
 
 ```java
 import java.util.List;
 
 public class HelloJava {
     public static void main(String[] args) {
-        List<String> names = List.of("An", "Bình");
+        List<String> names = List.of("An", "Binh");
         names.stream()
              .map(String::toUpperCase)
              .forEach(System.out::println);
@@ -65,19 +65,19 @@ java HelloJava
 javap -c HelloJava
 ```
 
-`--release 21` yêu cầu compiler dùng bộ quy tắc ngôn ngữ, định dạng class file và API công khai tương ứng Java 21. Biên dịch được với `--release` **không thay thế** việc chạy kiểm thử thực tế trên JDK đích. `javap -c` giúp quan sát bytecode mà không cần thư viện phân tích ngoài; sau đó mới học cách đọc/biến đổi class file bằng API chuẩn của Java 24.
+`--release 21` instructs the compiler to enforce Java 21's language rules, class-file format, and public APIs. Compiling cleanly with `--release` **does not replace** running actual tests on the target JDK. `javap -c` lets you inspect bytecode without external analysis libraries; afterward, you are ready to learn how to read and transform class files using Java 24's standard API.
 
-## 3. Nắm Java hiện đại trước khi học API mới
+## 3. Mastering Modern Java Before Learning New APIs
 
-### 3.1. OOP, interface và generic
+### 3.1. OOP, Interfaces, and Generics
 
-Hãy phân biệt *kiểu* (`class`, `interface`, `record`) với *đối tượng*, hiểu tính đóng gói và đa hình; có khả năng đọc `List<Order>`, `Optional<Customer>` hoặc `Function<T, R>`. Generic giúp kiểm tra kiểu ở lúc biên dịch nhưng phần lớn thông tin kiểu generic bị xóa (*type erasure*) khi chạy. Điều này quan trọng khi đọc chữ ký của `Stream`, `Gatherer` và thư viện xử lý class file.
+Distinguish *types* (`class`, `interface`, `record`) from *objects*, understand encapsulation and polymorphism, and be comfortable reading `List<Order>`, `Optional<Customer>`, or `Function<T, R>`. Generics provide compile-time type checking, though most generic type information is erased (*type erasure*) at runtime. This matters when reading signatures of `Stream`, `Gatherer`, and class-file processing libraries.
 
-Nên làm chủ `equals`/`hashCode`, tính bất biến của dữ liệu, `null`, ngoại lệ checked/unchecked, `try`-with-resources và vòng đời tài nguyên. `List.of(...)` tạo danh sách không cho phép thêm/xóa phần tử; `Stream.toList()` trả về danh sách không thể sửa cấu trúc. Tuy nhiên, danh sách bất biến không tự làm các đối tượng nằm trong nó trở nên bất biến.
+Master `equals`/`hashCode`, data immutability, `null` handling, checked/unchecked exceptions, `try`-with-resources, and resource lifecycles. `List.of(...)` creates a list that disallows adding or removing elements; `Stream.toList()` returns an unmodifiable list. However, an unmodifiable list does not automatically make the objects stored inside it immutable.
 
-### 3.2. Record, sealed type và pattern matching
+### 3.2. Records, Sealed Types, and Pattern Matching
 
-`record` đã là tính năng chuẩn từ Java 16; `sealed class`/`sealed interface` từ Java 17; record pattern và pattern matching cho `switch` đã chuẩn từ Java 21. Đây là kiến thức nền, **không phải tính năng mới của Java 24**.
+`record` has been standard since Java 16; `sealed class`/`sealed interface` since Java 17; record patterns and pattern matching for `switch` have been standard since Java 21. These are foundational knowledge, **not new Java 24 features**.
 
 ```java
 sealed interface PaymentResult permits Success, Failure {}
@@ -88,8 +88,8 @@ record Failure(String reason) implements PaymentResult {}
 public class PaymentExample {
     static String describe(PaymentResult result) {
         return switch (result) {
-            case Success(var id) -> "Thành công: " + id;
-            case Failure(var reason) -> "Thất bại: " + reason;
+            case Success(var id) -> "Success: " + id;
+            case Failure(var reason) -> "Failure: " + reason;
         };
     }
 
@@ -99,15 +99,15 @@ public class PaymentExample {
 }
 ```
 
-Ví dụ trên minh họa `record` chứa dữ liệu, `sealed interface` giới hạn các kiểu triển khai và `switch` xử lý đầy đủ các trường hợp. Một `record` có *shallow immutability*: field không thể gán lại sau khi khởi tạo, nhưng giá trị field có thể tham chiếu tới đối tượng vẫn sửa được. Khi học thêm các đề xuất Java 24 về pattern hoặc constructor, cần đối chiếu trạng thái cụ thể của đề xuất theo từng phiên bản.
+The example above illustrates a `record` holding data, a `sealed interface` restricting permitted implementations, and an exhaustive `switch`. A `record` provides *shallow immutability*: its fields cannot be reassigned after construction, though a field value can still reference a mutable object. When studying Java 24 proposals around patterns or constructors, check each proposal's exact status per version.
 
-## 4. Collections, Stream API và tư duy xử lý dữ liệu
+## 4. Collections, Stream API, and Data-Processing Mindset
 
-### 4.1. Stream hoạt động thế nào?
+### 4.1. How Does a Stream Work?
 
-`Stream<T>` mô tả một pipeline xử lý các phần tử: **source → thao tác trung gian → thao tác kết thúc**. Các phép như `filter`, `map`, `flatMap`, `sorted` là trung gian; `toList`, `count`, `reduce`, `collect`, `forEach` là kết thúc. Phần lớn thao tác trung gian được đánh giá lười (*lazy*): pipeline chưa chạy cho đến khi có thao tác kết thúc.
+`Stream<T>` describes an element-processing pipeline: **source → intermediate operations → terminal operation**. Operations such as `filter`, `map`, `flatMap`, and `sorted` are intermediate; `toList`, `count`, `reduce`, `collect`, and `forEach` are terminal. Most intermediate operations are evaluated lazily: the pipeline does not execute until a terminal operation is invoked.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -132,16 +132,16 @@ public class StreamBasics {
 }
 ```
 
-Những nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. Một stream thường chỉ được tiêu thụ một lần; muốn chạy lại thì tạo stream mới từ nguồn.
-2. Tránh sửa collection nguồn hoặc biến chia sẻ bên trong các lambda; thao tác có side effect làm pipeline khó kiểm tra và khó song song hóa.
-3. Phân biệt `map` (một phần tử thành một kết quả), `flatMap` (một phần tử thành một stream kết quả), `reduce` (gộp về giá trị) và `collect` (tích lũy vào cấu trúc kết quả).
-4. `parallelStream()` không bảo đảm tăng tốc: còn phụ thuộc kích thước dữ liệu, chi phí thao tác, thứ tự, trạng thái chia sẻ và overhead. Nó cũng không phải cách thay thế tổng quát cho các tác vụ blocking I/O.
+1. A stream can generally be consumed only once; to run it again, create a new stream from the source.
+2. Avoid mutating the source collection or shared state inside lambdas; side-effecting operations make pipelines hard to test and parallelize.
+3. Distinguish `map` (one element to one result), `flatMap` (one element to a stream of results), `reduce` (folding into a single value), and `collect` (accumulating into a result container).
+4. `parallelStream()` does not guarantee a speedup: it depends on data size, per-element cost, ordering, shared state, and overhead. Nor is it a general solution for blocking I/O tasks.
 
-### 4.2. Vì sao Java 24 có Stream Gatherers?
+### 4.2. Why Does Java 24 Introduce Stream Gatherers?
 
-Các thao tác dựng sẵn như `map` và `filter` rất thuận tiện nhưng không trực tiếp mô tả mọi phép biến đổi có trạng thái, ví dụ **gom phần tử thành từng cửa sổ**, **tính tổng lũy tiến** hoặc **biến đổi đồng thời có giới hạn**. JEP 485 đưa `Stream.gather(...)` và `java.util.stream.Gatherers` thành **API chuẩn trong Java 24**.
+Built-in operations such as `map` and `filter` are convenient, yet cannot directly express every stateful transformation, such as **grouping elements into windows**, **computing running totals**, or **bounded concurrent mapping**. JEP 485 makes `Stream.gather(...)` and `java.util.stream.Gatherers` **standard APIs in Java 24**.
 
 ```java
 import java.util.List;
@@ -159,31 +159,31 @@ public class GathererExample {
 }
 ```
 
-Tên class ở ví dụ chỉ mô tả bài minh họa; **`Gatherers` không còn là preview khi dùng JDK 24**. Ví dụ cần JDK 24 trở lên vì API này chưa có trong Java 21. `windowFixed(2)` xuất từng nhóm tối đa hai phần tử; nhóm cuối có thể ngắn hơn. Trước khi tự viết `Gatherer` tùy chỉnh, hãy chắc rằng yêu cầu không giải quyết được bằng một phép `map`, `flatMap`, `reduce` hay collector đơn giản.
+The class name simply describes the illustration; **`Gatherers` is no longer preview when using JDK 24**. This example requires JDK 24 or higher because the API does not exist in Java 21. `windowFixed(2)` emits groups of up to two elements; the final group may be shorter. Before writing a custom `Gatherer`, confirm that the requirement cannot already be solved cleanly with a simple `map`, `flatMap`, `reduce`, or collector.
 
-## 5. Bytecode và phản chiếu: nền tảng của Class-File API
+## 5. Bytecode and Reflection: Foundation for the Class-File API
 
-Java có hai nhóm công cụ phục vụ những mục đích khác nhau:
+Java provides tools serving different purposes:
 
-| Công cụ | Trả lời câu hỏi | Lưu ý |
+| Tool | Question Answered | Notes |
 | --- | --- | --- |
-| **Reflection** (`java.lang.reflect`) | Khi chạy, class này có field, method hay annotation nào? | Chủ yếu tương tác với mô hình class đã được nạp; có ràng buộc truy cập/module |
-| **`javap`** | Bytecode và cấu trúc của class đã biên dịch ra sao? | Hữu ích để quan sát và học tập, không phải API lập trình để tạo class |
-| **Class-File API** (`java.lang.classfile`) | Làm thế nào đọc, sinh hoặc biến đổi cấu trúc `.class`? | API **chuẩn từ JDK 24** theo JEP 484; phù hợp công cụ bytecode, instrumentation, compiler |
+| **Reflection** (`java.lang.reflect`) | At runtime, which fields, methods, or annotations does this class have? | Interacts primarily with already-loaded class models; subject to access and module restrictions |
+| **`javap`** | What do the bytecode and structure of a compiled class look like? | Useful for inspection and learning, not a programming API for generating classes |
+| **Class-File API** (`java.lang.classfile`) | How to read, generate, or transform `.class` structures? | **Standard API since JDK 24** per JEP 484; suited for bytecode tools, instrumentation, compilers |
 
-Ví dụ, `javac` có thể sinh một lời gọi method, một biểu thức lambda có cơ chế `invokedynamic` hoặc các attribute phục vụ record/pattern. Cấu trúc `.class` không trùng hoàn toàn với mã nguồn ban đầu. Vì thế khi phân tích hoặc biến đổi bytecode phải hiểu type descriptor, method, constant pool, version class file và nguyên tắc JVM xác minh tính hợp lệ.
+For example, `javac` may emit method calls, lambda expressions backed by `invokedynamic`, or attributes supporting records and patterns. `.class` structure does not map one-to-one to original source code. Consequently, analyzing or transforming bytecode requires understanding type descriptors, methods, the constant pool, class-file versions, and JVM verification rules.
 
-**Tình huống thực tế:** một công cụ kiểm tra thư viện cần duyệt các class trong JAR để phát hiện tham chiếu API bị cấm; một công cụ build cần tạo/biến đổi class. Reflection không thay cho việc đọc trực tiếp các file `.class` trong những trường hợp này. JDK 24 cung cấp API chuẩn cho tác vụ tương ứng, nhưng việc sửa bytecode vẫn phải được thử nghiệm với class loading, module và hệ thống build mục tiêu.
+**Practical scenario:** a library-auditing tool scans classes in a JAR to detect forbidden API references; a build tool needs to generate or transform classes. Reflection cannot replace reading `.class` files directly in these cases. JDK 24 provides a standard API for these tasks, though bytecode modification still needs testing with class loading, modules, and the target build system.
 
-## 6. Đồng thời: platform thread, virtual thread và khóa
+## 6. Concurrency: Platform Threads, Virtual Threads, and Locks
 
-### 6.1. Khái niệm cần phân biệt
+### 6.1. Concepts to Distinguish
 
-- **Platform thread** gắn với luồng hệ điều hành; tạo rất nhiều luồng như vậy tốn tài nguyên.
-- **Virtual thread** (tính năng chuẩn từ Java 21, JEP 444) do JVM lập lịch và có thể tạm rời (*unmount*) luồng nền tảng (*carrier*) khi gặp một số thao tác chờ, đặc biệt blocking I/O. Nhờ vậy có thể phục vụ rất nhiều yêu cầu đồng thời theo lối viết tuần tự dễ đọc.
-- **Concurrency** là quản lý nhiều công việc chồng lấp; **parallelism** là thực thi nhiều công việc đồng thời trên nhiều đơn vị tính toán. Virtual threads hữu ích nhất khi có nhiều tác vụ chờ I/O; chúng không tự làm tác vụ CPU-bound nhanh hơn.
+- **Platform threads** map to OS threads; creating very large numbers of them consumes significant resources.
+- **Virtual threads** (standard since Java 21, JEP 444) are scheduled by the JVM and can temporarily *unmount* from their underlying *carrier* thread on certain blocking operations, especially blocking I/O. This allows serving high concurrency using readable sequential code.
+- **Concurrency** is managing multiple overlapping tasks; **parallelism** is executing multiple tasks simultaneously across compute units. Virtual threads help most when many tasks wait on I/O; they do not inherently speed up CPU-bound work.
 
-Ví dụ dùng `Executors.newVirtualThreadPerTaskExecutor()` (có từ Java 21):
+Example using `Executors.newVirtualThreadPerTaskExecutor()` (available since Java 21):
 
 ```java
 import java.util.concurrent.Executors;
@@ -193,8 +193,8 @@ public class VirtualThreadBasics {
     public static void main(String[] args) throws Exception {
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<String> task = executor.submit(() -> {
-                Thread.sleep(100); // minh họa tác vụ phải chờ
-                return "Hoàn tất";
+                Thread.sleep(100); // illustrates a waiting task
+                return "Done";
             });
             System.out.println(task.get());
         }
@@ -202,125 +202,125 @@ public class VirtualThreadBasics {
 }
 ```
 
-`Future.get()` đợi kết quả, có thể ném ngoại lệ; khối `try` đóng executor và bảo đảm quản lý vòng đời tác vụ. Trong ứng dụng thực, cần thiết kế timeout, hủy tác vụ, xử lý ngắt luồng (*interruption*) và giới hạn tài nguyên bên ngoài (connection pool, rate limit). Không nên tạo **pool virtual threads** chỉ để giới hạn số lượng; giới hạn hệ thống đích bằng semaphore hoặc cơ chế backpressure khi cần.
+`Future.get()` waits for the result and can throw exceptions; the `try`-with-resources block closes the executor and manages task lifecycle. In production applications, design timeouts, cancellation, interruption handling, and external resource limits (connection pools, rate limits). Do not create a **pool of virtual threads** simply to cap concurrency; limit downstream systems using semaphores or backpressure where needed.
 
-### 6.2. Chia sẻ trạng thái và pinning
+### 6.2. Shared State and Pinning
 
-Mọi luồng đều có rủi ro race condition nếu truy cập dữ liệu chia sẻ mà không đồng bộ. `volatile` giúp việc đọc/ghi biến được quan sát theo quy tắc bộ nhớ Java, nhưng phép tăng `counter++` vẫn không trở thành thao tác nguyên tử; cân nhắc `AtomicInteger`, lock hoặc cấu trúc concurrent phù hợp.
+All threads risk race conditions when accessing shared mutable data without synchronization. `volatile` ensures reads and writes follow Java Memory Model visibility rules, yet `counter++` still does not become atomic; consider `AtomicInteger`, locks, or appropriate concurrent data structures.
 
-Trước JDK 24, một virtual thread có thể bị **pinning** khi bị blocking bên trong `synchronized`, khiến carrier không phục vụ được virtual thread khác trong thời gian đó. **JEP 491 (JDK 24)** thay đổi cách virtual threads đồng bộ với monitor để bỏ phần lớn trường hợp pinning này. Từ JDK 24, không nên lặp lại nguyên xi lời khuyên cũ rằng cứ gặp `synchronized` thì phải đổi sang `ReentrantLock` để tránh pinning: hãy đo đạc và đọc tài liệu đúng JDK. Một số pinning vẫn có thể xảy ra, chẳng hạn khi gọi native/foreign code. `synchronized` vẫn cần dùng đúng quy tắc an toàn dữ liệu; JEP 491 không tự sửa race condition, deadlock hoặc việc giữ khóa quá lâu.
+Prior to JDK 24, a virtual thread could experience **pinning** when blocking inside `synchronized`, preventing its carrier from running other virtual threads in the meantime. **JEP 491 (JDK 24)** changed how virtual threads synchronize on monitors to eliminate most such pinning cases. Starting with JDK 24, do not repeat the outdated rule of thumb that every `synchronized` block must be rewritten to `ReentrantLock` to avoid pinning: measure and consult docs for the exact JDK. Some pinning can still occur, such as across native/foreign calls. `synchronized` must still be used properly for data safety; JEP 491 does not automatically fix race conditions, deadlocks, or holding locks for too long.
 
-## 7. Hiệu năng: startup, warmup và AOT
+## 7. Performance: Startup, Warmup, and AOT
 
-Ba phép đo thường bị nhầm lẫn:
+Three metrics are frequently confused:
 
-| Đại lượng | Ý nghĩa | Ví dụ nên đo |
+| Metric | Meaning | Examples to Measure |
 | --- | --- | --- |
-| **Startup** | Từ lúc khởi động process đến khi sẵn sàng phục vụ | Thời gian ứng dụng mở cổng/đạt readiness |
-| **Warmup** | Giai đoạn hiệu năng chưa ổn định do nạp lớp, JIT, cache... | Độ trễ các request đầu so với sau khi chạy ổn định |
-| **Steady-state throughput/latency** | Khả năng xử lý khi đã chạy ổn định | Request/giây, p95/p99, CPU và bộ nhớ |
+| **Startup** | Time from process launch until ready to serve | Time until the application opens its port / passes readiness |
+| **Warmup** | Phase of suboptimal performance due to class loading, JIT, caches, etc. | Latency of initial requests compared to steady-state execution |
+| **Steady-state throughput/latency** | Processing capacity once stabilized | Requests/sec, p95/p99, CPU, and memory |
 
-**JEP 483** trong JDK 24 giới thiệu **Ahead-of-Time Class Loading & Linking**: thu thập thông tin từ một lần chạy huấn luyện, tạo AOT cache và sử dụng cache ở lần chạy tiếp theo để giảm một phần chi phí startup. Có thể hình dung luồng công việc như sau:
+**JEP 483** in JDK 24 introduced **Ahead-of-Time Class Loading & Linking**: capturing information from a training run, creating an AOT cache, and reusing that cache on subsequent runs to reduce part of startup overhead. The workflow looks like this:
 
 ```text
-Chạy huấn luyện với workload đại diện
+Training run with representative workload
                  ↓
-          Ghi cấu hình AOT
+         Record AOT configuration
                  ↓
-          Xây dựng AOT cache
+          Build AOT cache
                  ↓
-     Chạy ứng dụng với AOT cache
+      Run application with AOT cache
                  ↓
-Đo lại startup, warmup, CPU, bộ nhớ
+Re-measure startup, warmup, CPU, memory
 ```
 
-Cache gắn với **phiên bản JDK, hệ điều hành/kiến trúc và cấu hình ứng dụng**; không thể giả định một cache sử dụng cho mọi nơi triển khai. Quy trình và các cờ JVM được bổ sung hoặc thay đổi ở những JDK sau Java 24, vì vậy trước khi thao tác hãy mở tài liệu `java` của **chính phiên bản JDK đang chạy**. Không áp dụng máy móc hướng dẫn cờ AOT của JDK 24 cho JDK mới hơn. Cũng cần phân biệt với GraalVM Native Image, vốn có mô hình biên dịch/đóng gói và đánh đổi khác.
+The cache is tied to **the JDK version, OS/architecture, and application configuration**; you cannot assume one cache works across every deployment environment. Workflows and JVM flags evolved further in JDKs after Java 24, so before running them, check the `java` documentation for **the exact JDK version being run**. Do not mechanically apply JDK 24 AOT flags to newer JDKs. Also distinguish this from GraalVM Native Image, which uses a different compilation/packaging model and trade-offs.
 
-**Cách đánh giá phù hợp:** đặt một baseline chạy không có AOT cache, chạy cùng workload và tài nguyên với bản có cache, lặp lại nhiều lần, thu thập độ trễ khởi động và mức tiêu thụ tài nguyên. Nếu ứng dụng chạy lâu và startup không quan trọng, lợi ích AOT có thể không lớn bằng các tối ưu thực sự khác.
+**Proper evaluation method:** establish a baseline run without an AOT cache, run the cached version under the same workload and resource limits, repeat across multiple runs, and collect startup latency and resource consumption. For long-running services where startup is secondary, AOT benefits may be smaller than other targeted optimizations.
 
-## 8. Mật mã cơ bản trước khi tìm hiểu hậu lượng tử
+## 8. Cryptography Basics Before Learning Post-Quantum Features
 
-Trong bảo mật ứng dụng, cần phân biệt đúng chức năng:
+In application security, distinguish roles carefully:
 
-| Khái niệm | Công dụng chính | Ví dụ liên quan |
+| Concept | Primary Purpose | Related Example |
 | --- | --- | --- |
-| **Mã hóa đối xứng** | Mã hóa/giải mã dữ liệu bằng khóa bí mật chung | AES-GCM |
-| **Trao đổi/thiết lập khóa** | Hai phía thiết lập vật liệu khóa bí mật qua kênh không an toàn | KEM; trong JDK 24 có ML-KEM |
-| **Chữ ký số** | Chứng minh dữ liệu được ký bằng khóa bí mật tương ứng, phát hiện sửa đổi | Signature; trong JDK 24 có ML-DSA |
-| **Hàm băm/KDF** | Tạo digest hoặc dẫn xuất khóa cho một mục tiêu cụ thể | SHA-256; các cơ chế KDF phù hợp giao thức |
+| **Symmetric encryption** | Encrypt/decrypt data using a shared secret key | AES-GCM |
+| **Key exchange / encapsulation** | Establish shared secret key material over an untrusted channel | KEM; JDK 24 adds ML-KEM |
+| **Digital signature** | Prove data was signed with the matching private key and detect tampering | Signature; JDK 24 adds ML-DSA |
+| **Hash / KDF** | Produce digests or derive keys for a specific purpose | SHA-256; protocol-appropriate KDFs |
 
-Java sử dụng kiến trúc **JCA/JCE** với những API như `KeyPairGenerator`, `KeyFactory`, `Signature`, `Cipher` và `javax.crypto.KEM`; triển khai thuật toán do **security provider** cung cấp. API, thuật toán, provider và giao thức (chẳng hạn TLS) là các tầng khác nhau: việc JDK hỗ trợ một thuật toán không tự động chứng minh giao thức, chứng chỉ và toàn bộ hệ thống đã chuyển đổi an toàn sang hậu lượng tử.
+Java uses the **JCA/JCE** architecture with APIs such as `KeyPairGenerator`, `KeyFactory`, `Signature`, `Cipher`, and `javax.crypto.KEM`; algorithm implementations are supplied by **security providers**. APIs, algorithms, providers, and protocols (such as TLS) are distinct layers: JDK support for an algorithm does not automatically prove protocols, certificates, and the whole system have safely transitioned to post-quantum security.
 
-Từ **JDK 24**, JEP 496 bổ sung triển khai chuẩn **ML-KEM** (FIPS 203) để đóng gói vật liệu khóa; JEP 497 bổ sung **ML-DSA** (FIPS 204) để tạo/xác minh chữ ký số. Hai mục đích này **không thể dùng thay cho nhau**. Khi xây dựng hệ thống thực, cần chọn tham số, vòng đời khóa, provider, khả năng tương tác và chính sách mã hóa theo chuẩn bảo mật đang áp dụng; không tự thiết kế giao thức mật mã từ các primitive riêng lẻ.
+Starting in **JDK 24**, JEP 496 adds standard **ML-KEM** (FIPS 203) support for encapsulating key material; JEP 497 adds **ML-DSA** (FIPS 204) for generating and verifying digital signatures. These two purposes **are not interchangeable**. In real systems, select parameters, key lifecycles, providers, interoperability targets, and cryptographic policies according to applicable security standards; never invent custom cryptographic protocols out of raw primitives.
 
-Đây là kiến thức vẫn còn cần thiết khi JDK bổ sung cơ chế bảo mật hậu lượng tử ở các phiên bản tiếp theo. Đặc biệt, **có ML-KEM/ML-DSA trong provider không đồng nghĩa kết nối TLS đã tự động chuyển sang PQC**; phải kiểm tra chính sách và triển khai TLS theo phiên bản JDK thực tế.
+This background remains essential as later JDKs add further post-quantum security mechanisms. In particular, **having ML-KEM/ML-DSA in a provider does not mean TLS connections automatically switch to PQC**; verify TLS policies and implementations for your actual JDK version.
 
-## 9. Phân biệt tính năng chuẩn, preview, incubator và experimental
+## 9. Distinguishing Final, Preview, Incubator, and Experimental Features
 
-Đừng đánh đồng một JEP được liệt kê trong release notes với một API có thể dùng lâu dài theo cùng một cách. **Trạng thái gắn với phiên bản JDK**, có thể thay đổi ở bản sau.
+Do not equate a JEP listed in release notes with an API usable long-term in the exact same way. **Status is tied to the JDK version** and can change in later releases.
 
-| Trạng thái tại **JDK 24** | Ý nghĩa khi quyết định sử dụng | Ví dụ |
+| Status in **JDK 24** | Meaning When Deciding Adoption | Examples |
 | --- | --- | --- |
-| **Final / Standard** | Đã tích hợp thành tính năng/API chuẩn của release; vẫn phải xét API level và chính sách hỗ trợ | Stream Gatherers (485), Class-File API (484), cải tiến virtual threads (491), AOT class loading/linking (483), ML-KEM (496), ML-DSA (497) |
-| **Preview** | Được đưa ra để thử nghiệm và thu thập phản hồi; có thể sửa giao diện hoặc ngữ nghĩa ở bản sau | Scoped Values (487), Structured Concurrency (499), Key Derivation Function API (478) trong JDK 24 |
-| **Incubator** | API thử nghiệm đặt trong module incubator, yêu cầu cấu hình/module tương ứng; không coi là cam kết API ổn định | Vector API (489) trong JDK 24 |
-| **Experimental** | Cơ chế JVM thử nghiệm, thường cần bật cờ riêng và cần đánh giá rủi ro vận hành | Compact Object Headers (450) tại JDK 24 |
+| **Final / Standard** | Integrated as a standard feature/API of the release; still check API level and support policy | Stream Gatherers (485), Class-File API (484), virtual-thread improvements (491), AOT class loading/linking (483), ML-KEM (496), ML-DSA (497) |
+| **Preview** | Offered for evaluation and feedback; interface or semantics may change in later releases | Scoped Values (487), Structured Concurrency (499), Key Derivation Function API (478) in JDK 24 |
+| **Incubator** | Experimental API placed in an incubator module, requiring module configuration; not a stable API commitment | Vector API (489) in JDK 24 |
+| **Experimental** | Experimental JVM mechanism, usually requiring explicit flags and operational risk assessment | Compact Object Headers (450) in JDK 24 |
 
-**Ví dụ bật preview với đúng JDK 24** (chỉ dành cho mã thực sự sử dụng preview của bản 24):
+**Example of enabling preview strictly on JDK 24** (only for code actually using Java 24 preview features):
 
 ```bash
 javac --enable-preview --release 24 Feature24.java
 java --enable-preview Feature24
 ```
 
-Trong ví dụ, hai lệnh phải dùng **JDK 24**. Khi tính năng đã trở thành chuẩn ở một JDK khác, cú pháp và nhu cầu bật preview có thể thay đổi. Không cần `--enable-preview` cho `Gatherers` hay `java.lang.classfile` trên JDK 24. Với API incubator, thường cần thêm module tương ứng và phải đối chiếu tài liệu đúng phiên bản; không sử dụng `--enable-preview` như một cách bật tất cả API incubator.
+In this example, both commands must run on **JDK 24**. When a feature becomes final in another JDK, syntax and preview-flag requirements can change. `--enable-preview` is not needed for `Gatherers` or `java.lang.classfile` on JDK 24. Incubator APIs generally require adding the corresponding module and consulting version-specific documentation; do not treat `--enable-preview` as a switch to enable incubator APIs.
 
-## 10. Công cụ, cách nâng cấp và thực hành kiểm chứng
+## 10. Tools, Upgrades, and Verification Practices
 
-### 10.1. Những công cụ nên biết
+### 10.1. Tools You Should Know
 
-| Công cụ | Khi nào dùng |
+| Tool | When to Use |
 | --- | --- |
-| `java --version`, `javac --version` | Xác nhận JDK chạy và JDK biên dịch, đặc biệt trong IDE/CI/container |
-| `javac --release <n>` | Chỉ định API và bytecode mục tiêu khi biên dịch bằng một JDK hỗ trợ `n` |
-| `javap -c -p <ClassName>` | Xem bytecode và method của class đã biên dịch |
-| `jdeps` | Xem phụ thuộc ở mức package/module, phát hiện phụ thuộc API JDK nội bộ |
-| `jlink`, `jpackage` | Tạo runtime image hoặc gói ứng dụng khi phù hợp quy trình phân phối |
-| Java Flight Recorder (JFR), `jcmd`, logs của JVM | Chẩn đoán hiệu năng và hành vi runtime bằng dữ liệu đo thực tế |
+| `java --version`, `javac --version` | Verify the runtime JDK and compiler JDK, especially in IDEs, CI, and containers |
+| `javac --release <n>` | Target a specific API level and bytecode format when compiling with a JDK supporting `n` |
+| `javap -c -p <ClassName>` | Inspect bytecode and methods of a compiled class |
+| `jdeps` | Inspect package/module dependencies and detect reliance on internal JDK APIs |
+| `jlink`, `jpackage` | Build custom runtime images or native application packages when appropriate for distribution |
+| Java Flight Recorder (JFR), `jcmd`, JVM logs | Diagnose performance and runtime behavior using real measurements |
 
-Trong Maven hoặc Gradle, cần thống nhất **JDK dùng để chạy công cụ build**, **mức `--release`/toolchain để biên dịch** và **JDK dùng trong runtime/CI**. Kiểm tra phiên bản hỗ trợ của framework, dependency, test runner, plugin build trước khi nâng cấp. Một thư viện biên dịch với Java 24 có thể không chạy trên runtime cũ hơn nếu class file hoặc API không tương thích.
+In Maven or Gradle, align **the JDK running the build tool**, **the `--release`/toolchain target used for compilation**, and **the JDK used in runtime/CI**. Check supported versions of frameworks, dependencies, test runners, and build plugins before upgrading. A library compiled for Java 24 will not run on older runtimes if class-file versions or APIs are incompatible.
 
-### 10.2. Bài thực hành nhỏ
+### 10.2. Short Practice Exercises
 
-1. **Java nền tảng:** tạo `record Order` và pipeline `filter` → `map` → `toList`; giải thích pipeline chạy lúc nào, kết quả có thể sửa được hay không.
-2. **Stream Gatherers:** chạy `Gatherers.windowFixed(2)` với năm phần tử trên JDK 24 trở lên, đối chiếu nhóm cuối; thử giải thích vì sao `map` một-một không trực tiếp biểu diễn thao tác nhóm này.
-3. **Bytecode:** biên dịch ví dụ có `record` và chạy `javap -c -p`; mô tả điểm khác giữa mã nguồn và `.class`; giải thích khi nào cần Class-File API thay vì reflection.
-4. **Virtual threads:** chạy tác vụ `Thread.sleep` bằng virtual-thread executor; so sánh tác vụ I/O-bound và CPU-bound; giải thích vì sao thay đổi về pinning của JDK 24 không làm khóa trở nên không cần thiết.
-5. **AOT và bảo mật:** phác thảo phương pháp đo startup bằng/không bằng AOT cache; phân loại một yêu cầu “thiết lập khóa an toàn hậu lượng tử” và một yêu cầu “ký chứng từ số” tương ứng với ML-KEM hay ML-DSA.
+1. **Core Java:** create `record Order` and a `filter` → `map` → `toList` pipeline; explain when the pipeline executes and whether the resulting list is modifiable.
+2. **Stream Gatherers:** run `Gatherers.windowFixed(2)` with five elements on JDK 24 or newer and examine the final group; explain why a one-to-one `map` cannot directly express this grouping operation.
+3. **Bytecode:** compile an example containing a `record` and run `javap -c -p`; describe differences between source code and `.class` output; explain when the Class-File API is needed instead of reflection.
+4. **Virtual threads:** run `Thread.sleep` tasks on a virtual-thread executor; compare I/O-bound vs. CPU-bound workloads; explain why JDK 24's pinning change does not make locking unnecessary.
+5. **AOT and security:** outline a methodology for measuring startup with and without an AOT cache; classify a "post-quantum key establishment" requirement vs. a "digital document signing" requirement to either ML-KEM or ML-DSA.
 
-### 10.3. Tự kiểm tra trước khi chuyển bài
+### 10.3. Self-Check Before Moving to the Next Lesson
 
-Hãy tự trả lời được các câu hỏi sau mà không dựa vào tên JEP:
+Answer these questions without relying on JEP numbers:
 
-- Java 21 đã có những phần nào trong ví dụ và những API nào bắt đầu từ Java 24?
-- `Stream.gather(...)` bổ sung khả năng nào so với `map` và `filter`?
-- Reflection và Class-File API khác nhau ở đối tượng dữ liệu và mục đích sử dụng ra sao?
-- Tại sao virtual threads giảm chi phí chờ I/O nhưng không tự gia tăng năng lực CPU? Pinning sau JDK 24 còn có thể xuất hiện khi nào?
-- AOT class loading/linking và JIT khác nhau như thế nào; vì sao cache cần gắn với môi trường chạy?
-- ML-KEM dùng để làm gì, ML-DSA dùng để làm gì; tại sao hỗ trợ thuật toán không đảm bảo TLS đã an toàn hậu lượng tử?
-- Khi gặp một blog cũ ghi “preview” hoặc “phải tránh `synchronized`”, cần kiểm tra thông tin theo JDK nào trước khi áp dụng?
+- Which parts in the examples already existed in Java 21, and which APIs started in Java 24?
+- What capability does `Stream.gather(...)` add compared to `map` and `filter`?
+- How do Reflection and the Class-File API differ in target data and intended use?
+- Why do virtual threads reduce I/O waiting overhead without automatically increasing CPU capacity? When can pinning still occur after JDK 24?
+- How do AOT class loading/linking and JIT differ, and why is an AOT cache tied to the execution environment?
+- What are ML-KEM and ML-DSA used for, and why does algorithm support not guarantee that TLS is already post-quantum safe?
+- When encountering an older blog post stating "preview" or "avoid `synchronized`", which JDK version's documentation should you check before applying that advice?
 
-## 11. Tài liệu chính thức để tra cứu và xác minh phiên bản
+## 11. Official References for Version Lookup and Verification
 
-Các nguồn sau mô tả **trạng thái tại JDK 24** và API liên quan; khi triển khai trên một JDK mới hơn, cần mở thêm API documentation, release notes và migration guide của chính JDK đó:
+The sources below describe **status in JDK 24** and related APIs; when deploying on a newer JDK, also consult the API documentation, release notes, and migration guide for that exact JDK:
 
-- [OpenJDK — dự án JDK 24 và danh sách JEP](https://openjdk.org/projects/jdk/24/)
+- [OpenJDK — JDK 24 project and JEP list](https://openjdk.org/projects/jdk/24/)
 - [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html)
 - [Oracle — Preview Features and how to enable them](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html)
-- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485) và [API `Gatherers` của JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html)
+- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485) and [JDK 24 `Gatherers` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html)
 - [JEP 484 — Class-File API](https://openjdk.org/jeps/484)
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444), [JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491)
 - [JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483)
 - [JEP 496 — ML-KEM](https://openjdk.org/jeps/496), [JEP 497 — ML-DSA](https://openjdk.org/jeps/497)
 
-Nắm được những nền tảng này, người học có thể tiếp cận thay đổi của Java 24 theo ba câu hỏi nhất quán: **vấn đề trước đó là gì, cơ chế/API mới giải quyết như thế nào, và ràng buộc phiên bản nào quyết định khả năng áp dụng trong hệ thống hiện tại?**
+With these fundamentals in place, learners can approach Java 24's changes using three consistent questions: **what was the prior limitation, how does the new mechanism/API solve it, and which version constraints govern its adoption in the current system?**

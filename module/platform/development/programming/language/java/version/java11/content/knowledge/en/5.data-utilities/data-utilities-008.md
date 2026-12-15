@@ -1,8 +1,8 @@
-# TimeUnit.convert(Duration) và chuyển đổi đơn vị thời gian (Java 11)
+# TimeUnit.convert(Duration) and Time Unit Conversion (Java 11)
 
-Khi một chương trình Java cần chuyển khoảng thời gian từ giây sang mili giây, micro giây hoặc nano giây, nên dùng API để tránh nhầm hệ số và lỗi tràn số. **Từ Java 11**, `java.util.concurrent.TimeUnit` có thêm phương thức **`convert(Duration)`**, nhận trực tiếp đối tượng `java.time.Duration` rồi trả về lượng thời gian ở đơn vị đích dưới dạng `long`.
+When a Java program needs to convert a time span from seconds to milliseconds, microseconds, or nanoseconds, using the standard API helps avoid factor mistakes and integer overflow bugs. **Since Java 11**, `java.util.concurrent.TimeUnit` provides the **`convert(Duration)`** method, which takes a `java.time.Duration` directly and returns the amount of time in the target unit as a `long`.
 
-Ví dụ:
+Example:
 
 ```java
 Duration timeout = Duration.ofMillis(1500);
@@ -10,120 +10,120 @@ long seconds = TimeUnit.SECONDS.convert(timeout);       // 1
 long micros = TimeUnit.MICROSECONDS.convert(timeout);  // 1500000
 ```
 
-Đây là **đoạn mã minh họa bên trong một phương thức**, có `import java.time.Duration;` và `import java.util.concurrent.TimeUnit;`; phần 4 cung cấp chương trình hoàn chỉnh. Điểm cần nhớ là **phép đổi sang đơn vị thô hơn có thể mất phần lẻ**, còn **phép đổi sang đơn vị mịn hơn có thể tràn phạm vi `long`**.
+This is an **illustrative code snippet inside a method**, with `import java.time.Duration;` and `import java.util.concurrent.TimeUnit;`; section 4 provides a complete program. Key points to remember: **converting to a coarser unit can discard fractional parts**, while **converting to a finer unit can overflow the `long` range**.
 
-Bài học thuộc nhóm **Tiện ích dữ liệu** của Java 11, chỉ sử dụng API còn có giá trị hiện nay. Bạn có thể thực hành trên **JDK LTS còn được nhà cung cấp cập nhật** (chẳng hạn 21 hoặc 25) và dùng `javac --release 11` để kiểm tra tương thích Java 11, miễn là compiler vẫn hỗ trợ mức nguồn đó.
+This lesson belongs to Java 11's **Data Utilities** topic and uses only APIs that remain valuable today. You can practice on a **vendor-supported LTS JDK** (such as 21 or 25) and use `javac --release 11` to verify Java 11 compatibility, provided the compiler still supports that source level.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Duration`, `TimeUnit` và đơn vị thời gian của một tham số `long`.
-2. Biết cách gọi `TimeUnit.MILLISECONDS.convert(Duration)` và so sánh với `convert(long, TimeUnit)`.
-3. Đổi giữa nano giây, micro giây, mili giây, giây, phút, giờ và ngày với hệ số đúng.
-4. Giải thích **cắt bỏ phần lẻ về phía 0** khi chuyển sang đơn vị lớn hơn, kể cả với thời lượng âm.
-5. Nhận diện **saturation**: phép chuyển đổi tràn `long` trả về `Long.MAX_VALUE` hoặc `Long.MIN_VALUE` thay vì ném lỗi tràn số.
-6. Chọn chiến lược chuyển đổi phù hợp cho timeout, kiểm tra dữ liệu đầu vào và tránh nhầm thời lượng cố định với thời gian lịch.
+1. Distinguish `Duration`, `TimeUnit`, and the time unit associated with a `long` parameter.
+2. Call `TimeUnit.MILLISECONDS.convert(Duration)` and compare it with `convert(long, TimeUnit)`.
+3. Convert among nanoseconds, microseconds, milliseconds, seconds, minutes, hours, and days using exact factors.
+4. Explain **truncation toward zero** when converting to a larger unit, including for negative durations.
+5. Recognize **saturation**: conversions overflowing `long` return `Long.MAX_VALUE` or `Long.MIN_VALUE` instead of throwing an overflow exception.
+6. Choose an appropriate conversion strategy for timeouts, validate inputs, and avoid confusing fixed durations with calendar time.
 
-## 2. Hai kiểu biểu diễn thời lượng
+## 2. Two Ways to Represent Time Spans
 
-### `Duration` — giá trị khoảng thời gian
+### `Duration` — A Time-Span Value
 
-`java.time.Duration` là lớp **bất biến** mô tả một thời lượng dựa trên giây và nano giây. Có thể khởi tạo bằng `Duration.ofSeconds(2)`, `Duration.ofMillis(1500)`, `Duration.ofNanos(250)`, `Duration.ofMinutes(3)` hoặc đọc chuỗi ISO-8601 như `Duration.parse("PT2.5S")`. Một đối tượng `Duration` chứa ý nghĩa “dài bao lâu” mà không buộc người gọi nhớ một số nguyên đang mang đơn vị nào.
+`java.time.Duration` is an **immutable** class representing a duration based on seconds and nanoseconds. It can be created with `Duration.ofSeconds(2)`, `Duration.ofMillis(1500)`, `Duration.ofNanos(250)`, `Duration.ofMinutes(3)`, or parsed from an ISO-8601 string like `Duration.parse("PT2.5S")`. A `Duration` object carries the meaning "how long" without forcing callers to remember what unit an integer represents.
 
-Ví dụ `Duration.ofMillis(1500)` biểu diễn 1,5 giây. `Duration` không đại diện một mốc giờ cụ thể như “08:30 ngày mai”; những mốc thời gian thuộc các kiểu như `Instant`, `LocalDateTime` hoặc `ZonedDateTime` theo yêu cầu nghiệp vụ.
+For example, `Duration.ofMillis(1500)` represents 1.5 seconds. `Duration` does not represent a specific point in time such as "08:30 tomorrow"; timestamps belong to types like `Instant`, `LocalDateTime`, or `ZonedDateTime` depending on business needs.
 
-### `TimeUnit` — đơn vị và công cụ chuyển đổi
+### `TimeUnit` — Units and Conversion Utility
 
-`java.util.concurrent.TimeUnit` là một `enum` định nghĩa bảy đơn vị, từ mịn đến thô:
+`java.util.concurrent.TimeUnit` is an `enum` defining seven units, from finest to coarsest:
 
-| Hằng `TimeUnit` | Ý nghĩa | Quy đổi |
+| `TimeUnit` Constant | Meaning | Conversion |
 | --- | --- | --- |
-| `NANOSECONDS` | Nano giây | 1 giây = 1.000.000.000 ns |
-| `MICROSECONDS` | Micro giây | 1 giây = 1.000.000 µs |
-| `MILLISECONDS` | Mili giây | 1 giây = 1.000 ms |
-| `SECONDS` | Giây | 1 phút = 60 giây |
-| `MINUTES` | Phút | 1 giờ = 60 phút |
-| `HOURS` | Giờ | 1 ngày cố định = 24 giờ |
-| `DAYS` | Ngày cố định | 1 ngày = 86.400 giây |
+| `NANOSECONDS` | Nanoseconds | 1 second = 1,000,000,000 ns |
+| `MICROSECONDS` | Microseconds | 1 second = 1,000,000 µs |
+| `MILLISECONDS` | Milliseconds | 1 second = 1,000 ms |
+| `SECONDS` | Seconds | 1 minute = 60 seconds |
+| `MINUTES` | Minutes | 1 hour = 60 minutes |
+| `HOURS` | Hours | 1 fixed day = 24 hours |
+| `DAYS` | Fixed days | 1 day = 86,400 seconds |
 
-`TimeUnit` thường xuất hiện trong API concurrency và timeout, ví dụ `BlockingQueue.poll(long timeout, TimeUnit unit)`, `Lock.tryLock(long time, TimeUnit unit)` hoặc `CompletableFuture.orTimeout(long timeout, TimeUnit unit)`. Ý nghĩa của cặp đối số `(long, TimeUnit)` là “giá trị `long` này đo bằng đơn vị nào”, giúp tránh lỗi đưa số mili giây vào nơi yêu cầu giây.
+`TimeUnit` frequently appears in concurrency and timeout APIs, such as `BlockingQueue.poll(long timeout, TimeUnit unit)`, `Lock.tryLock(long time, TimeUnit unit)`, or `CompletableFuture.orTimeout(long timeout, TimeUnit unit)`. The `(long, TimeUnit)` parameter pair means "this `long` value is measured in this unit", preventing bugs where milliseconds are passed to a parameter expecting seconds.
 
-**Quan trọng:** `TimeUnit.DAYS` luôn là **24 giờ cố định**. Một **ngày theo lịch** trong múi giờ có giờ mùa hè (DST) có thể không tương ứng 24 giờ; tháng và năm còn có độ dài biến đổi. Không dùng `TimeUnit` như công cụ tính ngày tháng lịch. Khi cần thời lượng trôi qua trên trục thời gian, dùng `Duration`; khi cần cộng ngày, tháng, năm theo lịch, sử dụng kiểu thời gian lịch phù hợp, chẳng hạn `LocalDate`/`ZonedDateTime` cùng `Period` hoặc phép toán lịch.
+**Important:** `TimeUnit.DAYS` is always a **fixed 24 hours**. A **calendar day** in a time zone with Daylight Saving Time (DST) may not equal 24 hours; months and years also have variable lengths. Do not use `TimeUnit` as a calendar date calculation tool. When you need elapsed timeline duration, use `Duration`; when adding calendar days, months, or years, use appropriate calendar types such as `LocalDate`/`ZonedDateTime` with `Period` or calendar operations.
 
-## 3. API chính: `TimeUnit.convert(Duration)`
+## 3. Core API: `TimeUnit.convert(Duration)`
 
-Chữ ký:
+Signature:
 
 ```java
 public long convert(Duration duration)
 ```
 
-Phương thức này nằm trên **đơn vị đích**. Cách đọc:
+This method is called on the **target unit**. Reading:
 
 ```java
 long milliseconds = TimeUnit.MILLISECONDS.convert(duration);
 ```
 
-nghĩa là “chuyển `duration` sang **mili giây**”. `duration` là `Duration` nguồn; `TimeUnit.MILLISECONDS` xác định đơn vị của kết quả; kiểu trả về là `long`.
+means "convert `duration` to **milliseconds**". `duration` is the source `Duration`; `TimeUnit.MILLISECONDS` specifies the unit of the result; the return type is `long`.
 
-**Hợp đồng quan trọng của Java 11:**
+**Key Java 11 contract:**
 
-- Phương thức **có từ Java 11** và vẫn tồn tại trong các JDK hiện đại.
-- `TimeUnit.SECONDS.convert(Duration.ofMillis(1500))` cho kết quả `1`, không phải `1.5`, vì kiểu trả về là `long` và phần nhỏ hơn một giây bị bỏ.
-- Nếu kết quả không biểu diễn được bằng `long`, giá trị sẽ **bão hòa về biên**: dương tràn thành `Long.MAX_VALUE`, âm tràn thành `Long.MIN_VALUE`.
-- Nếu tham số `duration` là `null`, phương thức ném `NullPointerException`.
-- Đối số âm được cho phép về mặt chuyển đổi. **Ứng dụng gọi timeout** phải tự quyết định có chấp nhận thời lượng âm hoặc bằng 0 hay không.
+- Introduced in **Java 11** and still present in modern JDKs.
+- `TimeUnit.SECONDS.convert(Duration.ofMillis(1500))` returns `1`, not `1.5`, because the return type is `long` and the sub-second fraction is discarded.
+- If the result cannot be represented as a `long`, it **saturates at the bounds**: positive overflow becomes `Long.MAX_VALUE`, and negative overflow becomes `Long.MIN_VALUE`.
+- If `duration` is `null`, the method throws `NullPointerException`.
+- Negative arguments are permitted for conversion. **Timeout callers** must decide for themselves whether negative or zero durations are acceptable.
 
-Với một đơn vị `unit`, hợp đồng API cũng cho biết:
+For any unit `unit`, the API contract also states:
 
 ```java
 unit.convert(Duration.ofNanos(n))
 ```
 
-tương đương (về kết quả) với:
+is equivalent (in result) to:
 
 ```java
 unit.convert(n, TimeUnit.NANOSECONDS)
 ```
 
-và:
+and:
 
 ```java
 unit.convert(Duration.of(n, unit.toChronoUnit()))
 ```
 
-tương đương `n` khi không xảy ra tràn số. Cả hai quy tắc cho phép kiểm tra logic chuyển đổi mà không tự nhân các hệ số.
+is equivalent to `n` when no overflow occurs. Both rules let you verify conversion logic without manually multiplying conversion factors.
 
-### Overload nhận số nguyên và đơn vị nguồn
+### Overload Accepting an Integer and Source Unit
 
-`TimeUnit` cũng có phương thức:
+`TimeUnit` also has the method:
 
 ```java
 public long convert(long sourceDuration, TimeUnit sourceUnit)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 long millis = TimeUnit.MILLISECONDS.convert(2L, TimeUnit.SECONDS);
 // millis = 2000
 ```
 
-Cả hai overload vẫn hữu ích hiện nay:
+Both overloads remain useful today:
 
-| Dữ liệu đang có | Cách viết | Vì sao |
+| Data on Hand | How to Write It | Why |
 | --- | --- | --- |
-| `Duration.ofSeconds(2)` | `TimeUnit.MILLISECONDS.convert(duration)` | Đã có đối tượng thời lượng, không cần tách giây/nano giây |
-| Số `2L` với đơn vị `SECONDS` | `TimeUnit.MILLISECONDS.convert(2L, TimeUnit.SECONDS)` | API hoặc cấu hình đã có cặp giá trị và đơn vị |
-| `1500L` mili giây | `TimeUnit.SECONDS.convert(1500L, TimeUnit.MILLISECONDS)` | Chuyển đơn vị có nguồn xác định |
-| Một `Duration` cần giữ phần lẻ | Giữ nguyên `Duration` hoặc chọn đơn vị mịn hơn | Kết quả kiểu `long` không giữ được phần lẻ của đơn vị đích |
+| `Duration.ofSeconds(2)` | `TimeUnit.MILLISECONDS.convert(duration)` | Already have a duration object, no need to split seconds/nanos |
+| Value `2L` with unit `SECONDS` | `TimeUnit.MILLISECONDS.convert(2L, TimeUnit.SECONDS)` | API or configuration already provides a value-and-unit pair |
+| `1500L` milliseconds | `TimeUnit.SECONDS.convert(1500L, TimeUnit.MILLISECONDS)` | Convert a unit whose source is already known |
+| A `Duration` needing fractional precision | Keep `Duration` or choose a finer unit | A `long` result cannot retain fractions of the target unit |
 
-Không nên dùng phép nhân thủ công kiểu `seconds * 1000` khi bài toán có thể vượt miền `long`; API chuẩn làm rõ đơn vị và có quy tắc xử lý tràn số xác định.
+Avoid manual multiplication like `seconds * 1000` when values can exceed the `long` range; the standard API clarifies units and enforces well-defined overflow rules.
 
-## 4. Ví dụ hoàn chỉnh: một `Duration` đổi sang nhiều đơn vị
+## 4. Complete Example: Converting One `Duration` to Multiple Units
 
-Tạo tệp **`TimeUnitDemo.java`**:
+Create the file **`TimeUnitDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -154,14 +154,14 @@ public class TimeUnitDemo {
 }
 ```
 
-Trong terminal tại thư mục chứa tệp, dùng JDK còn được cập nhật và có compiler hỗ trợ release 11:
+In a terminal in the file's directory, using a supported JDK whose compiler supports release 11:
 
 ```sh
 javac --release 11 -encoding UTF-8 TimeUnitDemo.java
 java TimeUnitDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Duration: PT2.75S
@@ -174,22 +174,22 @@ From 2 seconds to millis: 2000
 ChronoUnit seconds maps to: SECONDS
 ```
 
-**Đọc kết quả theo hệ số:**
+**Reading the results by factor:**
 
-1. `Duration.ofSeconds(2).plusMillis(750)` biểu diễn chính xác **2,75 giây**, định dạng `Duration.toString()` là `PT2.75S`.
-2. Đổi sang giây: `2` vì phần `0,75` giây không còn sau khi cắt phần lẻ.
-3. Đổi sang mili giây: `2 × 1000 + 750 = 2750`.
-4. Đổi sang micro giây: `2.750.000`; sang nano giây: `2.750.000.000`. Cả hai giá trị còn nằm trong miền `long`.
-5. Đổi sang phút: `0` vì thời lượng nhỏ hơn một phút.
-6. `TimeUnit.of(ChronoUnit.SECONDS)` ánh xạ đơn vị trong `java.time.temporal.ChronoUnit` sang đơn vị tương đương trong `TimeUnit`, ở đây là `SECONDS`. Nếu `ChronoUnit` không có đơn vị tương đương trong bảy hằng của `TimeUnit`, phương thức sẽ báo `IllegalArgumentException`; không dùng nó cho `MONTHS` hoặc `YEARS`.
+1. `Duration.ofSeconds(2).plusMillis(750)` represents exactly **2.75 seconds**; `Duration.toString()` formats it as `PT2.75S`.
+2. Converted to seconds: `2`, because the `0.75` second fraction is discarded after truncation.
+3. Converted to milliseconds: `2 × 1000 + 750 = 2750`.
+4. Converted to microseconds: `2,750,000`; to nanoseconds: `2,750,000,000`. Both fit within `long`.
+5. Converted to minutes: `0`, because the duration is under one minute.
+6. `TimeUnit.of(ChronoUnit.SECONDS)` maps a `java.time.temporal.ChronoUnit` to its corresponding `TimeUnit`, here `SECONDS`. If `ChronoUnit` has no counterpart among the seven `TimeUnit` constants, it throws `IllegalArgumentException`; do not call it for `MONTHS` or `YEARS`.
 
-Bảng này cũng cho thấy **cùng một thời lượng có nhiều biểu diễn số nguyên**, nên nhãn đơn vị của kết quả rất quan trọng. Nếu giao diện hay API cần giữ chính xác `2.75` giây, nên trả `Duration` hoặc đơn vị đủ mịn, không ép kết quả `TimeUnit.SECONDS.convert` thành số thực rồi nghĩ rằng phần lẻ được phục hồi.
+This output also illustrates that **the same duration has multiple integer representations**, making the unit label on a result critical. If a UI or API needs to preserve `2.75` seconds exactly, return `Duration` or a sufficiently fine unit—do not cast the result of `TimeUnit.SECONDS.convert` to a floating-point number and expect the fraction to come back.
 
-## 5. Cắt bỏ phần lẻ: quy tắc với số dương lẫn số âm
+## 5. Truncating Fractions: Rules for Both Positive and Negative Numbers
 
-Đổi từ đơn vị mịn sang đơn vị thô hơn (ví dụ nano giây → micro giây, mili giây → giây) làm mất phần nhỏ hơn một đơn vị đích. `TimeUnit.convert(Duration)` **cắt về phía 0**; nó không tự làm tròn tới số nguyên gần nhất, không tự làm tròn lên và không luôn làm tròn xuống về âm vô cực.
+Converting from a finer unit to a coarser one (e.g., nanoseconds → microseconds, milliseconds → seconds) discards anything smaller than one target unit. `TimeUnit.convert(Duration)` **truncates toward zero**; it does not round to the nearest integer, round up, or always floor toward negative infinity.
 
-Tạo tệp **`TruncationDemo.java`**:
+Create the file **`TruncationDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -217,14 +217,14 @@ public class TruncationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 TruncationDemo.java
 java TruncationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 1500 ms -> s: 1
@@ -236,22 +236,22 @@ java TruncationDemo
 -500 ms convert to seconds: 0
 ```
 
-**Vì sao `-999 ms` đổi sang giây bằng `0`?** Giá trị toán học là `-0,999` giây; khi lấy phần nguyên theo hướng **về 0**, kết quả là `0`. Nếu cố dùng phép chia nguyên với biểu diễn chuẩn hóa của `Duration` mà không hiểu quy tắc, bạn dễ tính sai thời lượng âm.
+**Why does `-999 ms` convert to `0` seconds?** The mathematical value is `-0.999` seconds; taking the integer part **toward zero** yields `0`. Attempting integer division on `Duration`'s normalized fields without understanding this rule easily causes bugs on negative durations.
 
-**Vì sao `getSeconds()` là `-1` nhưng `convert` là `0` với `-500 ms`?** `Duration` lưu thời lượng bằng cặp (`seconds`, `nanos`), trong đó trường nano giây là phần bù không âm. `-500 ms` được lưu tương đương **`-1` giây cộng `500.000.000` nano giây**. `getSeconds()` trả trường lưu trữ `-1`; còn `TimeUnit.SECONDS.convert(duration)` chuyển **toàn bộ thời lượng -0,5 giây** sang giây nguyên và cắt về `0`. Không dùng riêng `getSeconds()` để suy ra kết quả chuyển đổi đơn vị cho mọi thời lượng âm có phần nano giây.
+**Why is `getSeconds()` `-1` while `convert` is `0` for `-500 ms`?** `Duration` stores a duration as a (`seconds`, `nanos`) pair where the nanosecond field is a non-negative offset. `-500 ms` is stored as **`-1` second plus `500,000,000` nanoseconds**. `getSeconds()` returns the stored `-1` field; whereas `TimeUnit.SECONDS.convert(duration)` converts the **entire -0.5 second duration** to whole seconds and truncates toward `0`. Never use `getSeconds()` alone to deduce unit conversions for negative durations with nanosecond parts.
 
-**Mất độ chính xác là thật:** khi `999 ms` đã đổi thành `0` giây, đổi ngược `0` giây thành mili giây vẫn là `0`. Phần `999 ms` không thể tự khôi phục. Giữ `Duration` nguyên gốc khi cần phép tính chính xác.
+**Precision loss is real:** once `999 ms` is converted to `0` seconds, converting `0` seconds back to milliseconds still yields `0`. The `999 ms` fraction cannot be recovered automatically. Keep the original `Duration` whenever exact arithmetic is required.
 
-## 6. Tràn số: `convert(Duration)` bão hòa thay vì ném `ArithmeticException`
+## 6. Overflow: `convert(Duration)` Saturates Instead of Throwing `ArithmeticException`
 
-`long` chỉ chứa các số nguyên trong khoảng `Long.MIN_VALUE` đến `Long.MAX_VALUE`. Khi một thời lượng rất dài đổi sang nano giây, số đơn vị đích có thể vượt giới hạn. `TimeUnit.convert(Duration)` trả về **giá trị biên** theo dấu:
+`long` holds integers only between `Long.MIN_VALUE` and `Long.MAX_VALUE`. When a very long duration is converted to nanoseconds, the target unit count can exceed this limit. `TimeUnit.convert(Duration)` returns the **boundary value** according to sign:
 
-- Dương vượt miền `long` → `Long.MAX_VALUE`.
-- Âm vượt miền `long` → `Long.MIN_VALUE`.
+- Positive beyond `long` range → `Long.MAX_VALUE`.
+- Negative beyond `long` range → `Long.MIN_VALUE`.
 
-Đây là **saturation**, khác với `Duration.toNanos()` (có thể ném `ArithmeticException` khi tràn số). Không nên coi saturation là một kết quả chính xác; đây là quy tắc xử lý giá trị không thể biểu diễn.
+This is **saturation**, unlike `Duration.toNanos()` (which throws `ArithmeticException` on overflow). Saturation should not be mistaken for an exact result; it is a rule for handling unrepresentable magnitudes.
 
-Tạo tệp **`SaturationDemo.java`**:
+Create the file **`SaturationDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -279,14 +279,14 @@ public class SaturationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 SaturationDemo.java
 java SaturationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Nanos positive saturated: true
@@ -295,27 +295,27 @@ Nanos negative saturated: true
 Duration.toNanos() overflow
 ```
 
-Điều cần hiểu: **`Duration` vẫn biểu diễn được khoảng thời gian lớn trong ví dụ**, nhưng **số nano giây hoặc mili giây** không còn vừa một `long`. API chuyển đổi giữ lời hứa không ném `ArithmeticException` cho phép đổi quá lớn, nhưng đổi lại có thể mất giá trị chính xác. `Long.MAX_VALUE` có thể là giá trị hợp lệ thực sự **hoặc** dấu hiệu đã bão hòa, vì vậy ứng dụng yêu cầu độ chính xác tuyệt đối phải kiểm soát phạm vi đầu vào **trước khi đổi** thay vì chỉ dựa trên việc kết quả bằng giá trị biên.
+Key point: **`Duration` can still represent the large time span in this example**, yet **the number of nanoseconds or milliseconds** no longer fits in a `long`. The conversion API keeps its promise not to throw `ArithmeticException` for overly large conversions, at the cost of losing exact magnitude. `Long.MAX_VALUE` can be either a genuine valid value **or** a sign of saturation, so applications requiring strict accuracy must validate input bounds **before converting** rather than relying solely on checking whether the result equals a boundary value.
 
-Cần phân biệt thêm **tràn số khi tạo `Duration`** với **tràn số khi chuyển `Duration`**: bản thân các phép tạo/cộng/trừ thời lượng có thể ném ngoại lệ nếu vượt phạm vi mà `Duration` biểu diễn được. Bảo đảm của `TimeUnit.convert(Duration)` chỉ áp dụng cho bước chuyển đổi một `Duration` đã tạo hợp lệ.
+Also distinguish **overflow when constructing a `Duration`** from **overflow when converting a `Duration`**: creating/adding/subtracting durations can themselves throw an exception if exceeding the range representable by `Duration`. The guarantee of `TimeUnit.convert(Duration)` applies only to converting an already-valid `Duration`.
 
-### Phân biệt với `convert(long, TimeUnit)`
+### Distinguishing from `convert(long, TimeUnit)`
 
-Overload `convert(long, TimeUnit)` cũng sử dụng quy tắc **cắt phần lẻ** và **bão hòa**. Hai API phục vụ hai kiểu dữ liệu đầu vào khác nhau; chúng không đồng nghĩa với việc dùng phép nhân số nguyên trong code ứng dụng hoặc việc gọi `Duration.toNanos()` trong mọi trường hợp.
+The `convert(long, TimeUnit)` overload also uses **truncation** and **saturation** rules. The two APIs serve different input types; neither implies using raw integer multiplication in application code or calling `Duration.toNanos()` everywhere.
 
-## 7. Áp dụng vào timeout: cần quyết định cách làm tròn
+## 7. Applying to Timeouts: Decide on a Rounding Policy
 
-Các API chờ trong Java thường nhận cặp `(long timeout, TimeUnit unit)`. Ví dụ:
+Waiting APIs in Java often take a `(long timeout, TimeUnit unit)` pair. For example:
 
 ```java
 String value = queue.poll(timeoutMillis, TimeUnit.MILLISECONDS);
 ```
 
-Đây là **mã minh họa bên trong phương thức** nơi `queue` đã là `BlockingQueue<String>` và mã gọi xử lý `InterruptedException`; không phải chương trình độc lập. Nhiều API chờ không chờ nếu timeout **nhỏ hơn hoặc bằng 0**. Vì thế, **`TimeUnit.MILLISECONDS.convert(Duration.ofNanos(1))` cho kết quả `0`** và có thể làm thay đổi ý định “chờ một khoảng dương rất nhỏ”.
+This is an **illustrative snippet inside a method** where `queue` is already a `BlockingQueue<String>` and the caller handles `InterruptedException`; it is not a standalone program. Many waiting APIs do not wait if the timeout is **less than or equal to 0**. Thus, **`TimeUnit.MILLISECONDS.convert(Duration.ofNanos(1))` yields `0`** and can alter the intent of "wait for a very small positive duration".
 
-Nếu cần bảo đảm **timeout dương không bị rút xuống 0** hoặc không bị làm tròn xuống, ứng dụng phải xác định chính sách: **làm tròn lên** tới đơn vị đích, giới hạn tối đa, rồi kiểm thử với giá trị biên. Không phải mọi bài toán đều muốn làm tròn lên: đo thời gian đã trôi qua đôi khi cần số nguyên đã cắt phần lẻ để báo cáo.
+If you need to guarantee that **a positive timeout is never truncated down to 0** or rounded down, the application must define a policy: **round up** to the target unit, enforce a maximum bound, and test boundary values. Not every problem wants rounding up: elapsed-time reporting sometimes wants the truncated integer.
 
-Tạo tệp **`TimeoutConfigDemo.java`** minh họa chuyển timeout dương tối đa 30 giây sang mili giây và **làm tròn lên** khi có phần lẻ:
+Create **`TimeoutConfigDemo.java`** illustrating converting a positive timeout of up to 30 seconds to milliseconds and **rounding up** when a fractional part exists:
 
 ```java
 import java.time.Duration;
@@ -356,14 +356,14 @@ public class TimeoutConfigDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 11 -encoding UTF-8 TimeoutConfigDemo.java
 java TimeoutConfigDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 1 ns -> 1 ms
@@ -373,108 +373,108 @@ PT0.25S -> 250 ms
 Zero rejected
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Kiểm tra `null`, `zero`, số âm và giới hạn 30 giây là **hợp đồng ứng dụng**, không phải yêu cầu của `TimeUnit.convert`.
-2. Trong miền tối đa 30 giây, `long millis` an toàn, không thể tràn `long`.
-3. `TimeUnit.MILLISECONDS.convert(timeout)` tính số mili giây **nguyên** theo quy tắc cắt phần lẻ.
-4. `Duration.ofMillis(millis).compareTo(timeout) < 0` nghĩa là số mili giây nguyên vừa tính **ngắn hơn thời lượng yêu cầu**; tăng `millis` thêm 1 để làm tròn lên.
-5. `Duration.parse("PT0.25S")` tạo thời lượng 0,25 giây, tương đương 250 mili giây.
+1. Checking `null`, `zero`, negative values, and the 30-second cap is an **application contract**, not a requirement of `TimeUnit.convert`.
+2. Within the 30-second maximum, `long millis` is safe and cannot overflow `long`.
+3. `TimeUnit.MILLISECONDS.convert(timeout)` computes the **whole** milliseconds using truncation.
+4. `Duration.ofMillis(millis).compareTo(timeout) < 0` means the truncated millisecond count is **shorter than the requested duration**; increment `millis` by 1 to round up.
+5. `Duration.parse("PT0.25S")` creates a 0.25-second duration, equal to 250 milliseconds.
 
-Hàm này phù hợp khi hệ thống đã chọn **mili giây** là đơn vị timeout và yêu cầu “chờ **ít nhất** thời lượng đã cấu hình theo độ phân giải đơn vị”. Một kết quả quy đổi vẫn **không cam kết** thời gian chờ thực tế chính xác tới mili giây vì OS scheduler, sự tranh chấp tài nguyên, độ phân giải đồng hồ và từng API chờ có hành vi khác nhau.
+This helper fits when a system has standardized on **milliseconds** as its timeout unit and requires "wait **at least** the configured duration at the unit's resolution". A converted value still **does not guarantee** millisecond-exact actual wait times because the OS scheduler, resource contention, clock resolution, and individual waiting APIs behave differently.
 
-Với timeout quá lớn hoặc không giới hạn, không ngầm dùng `Long.MAX_VALUE` như giá trị “vô hạn” nếu API chưa quy định. Hãy thiết kế chính sách riêng, ví dụ cho phép từ chối cấu hình quá lớn, giới hạn ở một mức nghiệp vụ hoặc dùng API hỗ trợ `Duration` trực tiếp khi có sẵn trên phiên bản Java mục tiêu.
+For very large or unbounded timeouts, do not implicitly treat `Long.MAX_VALUE` as "infinite" unless the API specifies it. Design an explicit policy—such as rejecting overly large configurations, capping at a business limit, or using an API that accepts `Duration` directly when available on your target Java version.
 
-## 8. Cách chọn API theo ngữ cảnh
+## 8. Choosing the Right API for the Context
 
-| Trường hợp | Cách làm có chủ đích | Giới hạn cần nhớ |
+| Scenario | Intentional Approach | Limitation to Remember |
 | --- | --- | --- |
-| Đổi `Duration` sang đơn vị nguyên | `TimeUnit.MILLISECONDS.convert(duration)` | Cắt phần lẻ và bão hòa khi tràn |
-| Đổi một số `long` có đơn vị nguồn rõ ràng | `TimeUnit.SECONDS.convert(value, TimeUnit.MILLISECONDS)` | Phải truyền **đúng đơn vị nguồn** |
-| Giữ độ chính xác phần nano giây khi tính toán | Giữ `Duration` qua các bước tính | Đừng chuyển sớm sang `long` giây |
-| Cần số nano giây dưới dạng `long` nhưng muốn báo lỗi tràn | `duration.toNanos()` với xử lý `ArithmeticException` | Khác saturation của `TimeUnit.convert` |
-| Cần đơn vị `ChronoUnit` tương đương | `unit.toChronoUnit()` / `TimeUnit.of(chronoUnit)` | Chỉ hỗ trợ những đơn vị có ánh xạ tương đương |
-| Timeout hệ thống nhận `long` và `TimeUnit` | Xác thực thời lượng và chọn đơn vị đủ mịn | Cẩn thận số dương bị cắt về 0 |
-| Cộng 1 ngày theo lịch địa phương | `LocalDate`, `ZonedDateTime` hay phép cộng theo lịch | `TimeUnit.DAYS` = 24 giờ, không phải mọi ngày lịch |
-| Cần trình bày “2,75 giây” cho người dùng | Giữ `Duration` hoặc tính phần thập phân có kiểm soát | `SECONDS.convert` trả `2`, không trả số thực |
+| Convert `Duration` to a whole unit | `TimeUnit.MILLISECONDS.convert(duration)` | Truncates fractions and saturates on overflow |
+| Convert a `long` with a known source unit | `TimeUnit.SECONDS.convert(value, TimeUnit.MILLISECONDS)` | Must pass the **correct source unit** |
+| Preserve nanosecond precision in calculations | Keep `Duration` through intermediate steps | Do not convert prematurely to `long` seconds |
+| Need nanoseconds as `long` and want overflow errors | `duration.toNanos()` with `ArithmeticException` handling | Differs from `TimeUnit.convert` saturation |
+| Need the equivalent `ChronoUnit` | `unit.toChronoUnit()` / `TimeUnit.of(chronoUnit)` | Supports only units with an exact mapping |
+| System timeout takes `long` and `TimeUnit` | Validate duration and pick a sufficiently fine unit | Beware positive values truncating to 0 |
+| Add 1 day on a local calendar | `LocalDate`, `ZonedDateTime`, or calendar arithmetic | `TimeUnit.DAYS` = 24 hours, not every calendar day |
+| Present "2.75 seconds" to users | Keep `Duration` or format fractional parts explicitly | `SECONDS.convert` returns `2`, not a float |
 
-### `TimeUnit` và `ChronoUnit` có giống nhau không?
+### Are `TimeUnit` and `ChronoUnit` the Same?
 
-Không hoàn toàn. `TimeUnit` tập trung vào các đơn vị từ nano giây đến ngày 24 giờ, đặc biệt hữu ích cho concurrency và timeouts. `ChronoUnit` là `enum` của API thời gian rộng hơn, có các đơn vị lịch như `MONTHS` và `YEARS`. Khi cần ánh xạ, `TimeUnit.of(ChronoUnit.SECONDS)` hợp lệ, nhưng `TimeUnit.of(ChronoUnit.MONTHS)` không có tương đương và ném `IllegalArgumentException`.
+Not entirely. `TimeUnit` focuses on units from nanoseconds to 24-hour days, especially suited for concurrency and timeouts. `ChronoUnit` is an `enum` of the broader date-time API, including calendar units such as `MONTHS` and `YEARS`. For mapping, `TimeUnit.of(ChronoUnit.SECONDS)` is valid, while `TimeUnit.of(ChronoUnit.MONTHS)` has no equivalent and throws `IllegalArgumentException`.
 
-`Duration` là một đối tượng thời lượng; `TimeUnit` và `ChronoUnit` là **đơn vị**. Không thay thế ba loại một cách máy móc, vì chúng thể hiện vai trò khác nhau.
+`Duration` is a duration value object; `TimeUnit` and `ChronoUnit` are **units**. Never swap the three mechanically, as they serve distinct roles.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-**Lỗi 1 — Đảo đơn vị nguồn và đơn vị đích.** `TimeUnit.SECONDS.convert(2, TimeUnit.MILLISECONDS)` cho `0`, không phải `2000`. Muốn **2 giây thành 2000 mili giây**, dùng `TimeUnit.MILLISECONDS.convert(2, TimeUnit.SECONDS)`.
+**Mistake 1 — Swapping source and target units.** `TimeUnit.SECONDS.convert(2, TimeUnit.MILLISECONDS)` produces `0`, not `2000`. To convert **2 seconds into 2000 milliseconds**, use `TimeUnit.MILLISECONDS.convert(2, TimeUnit.SECONDS)`.
 
-**Lỗi 2 — Giả định chuyển đổi làm tròn số học.** `SECONDS.convert(Duration.ofMillis(1500))` trả `1`, không trả `2`. Quy tắc là **bỏ phần lẻ về 0**.
+**Mistake 2 — Assuming conversion performs arithmetic rounding.** `SECONDS.convert(Duration.ofMillis(1500))` returns `1`, not `2`. The rule is **truncation toward 0**.
 
-**Lỗi 3 — Quên thời lượng âm.** `SECONDS.convert(Duration.ofMillis(-999))` trả `0`, không phải `-1`. Đừng tự áp phép `Math.floor` cho mọi giá trị.
+**Mistake 3 — Forgetting negative durations.** `SECONDS.convert(Duration.ofMillis(-999))` returns `0`, not `-1`. Do not assume `Math.floor` behavior everywhere.
 
-**Lỗi 4 — Lấy riêng `Duration.getSeconds()` làm toàn bộ thời lượng.** Với `Duration.ofMillis(-500)`, `getSeconds()` là `-1` do cách chuẩn hóa nội bộ, nhưng thời lượng thật là `-0,5` giây và `SECONDS.convert` trả `0`.
+**Mistake 4 — Taking `Duration.getSeconds()` alone as the full duration.** For `Duration.ofMillis(-500)`, `getSeconds()` is `-1` due to internal normalization, yet the actual duration is `-0.5` seconds and `SECONDS.convert` returns `0`.
 
-**Lỗi 5 — Tin rằng `convert(Duration)` luôn trả giá trị chính xác.** Nó có thể bão hòa về `Long.MAX_VALUE`/`Long.MIN_VALUE` khi số đơn vị quá lớn. Với dữ liệu cần tính toán tài chính, lịch, phân tích thời gian hoặc đo lường chính xác, phải xác thực giới hạn và chọn biểu diễn phù hợp.
+**Mistake 5 — Believing `convert(Duration)` always returns an exact value.** It can saturate to `Long.MAX_VALUE`/`Long.MIN_VALUE` when the unit count is too large. For financial, calendar, time-analysis, or high-precision measurements, validate bounds and choose an appropriate representation.
 
-**Lỗi 6 — Tưởng phép chuyển đổi sẽ ném `ArithmeticException` giống `Duration.toNanos()`.** Hai API có hợp đồng khác nhau: `TimeUnit.convert(Duration)` sử dụng **saturation** khi tràn.
+**Mistake 6 — Thinking `convert` throws `ArithmeticException` like `Duration.toNanos()`.** The two APIs have different contracts: `TimeUnit.convert(Duration)` uses **saturation** on overflow.
 
-**Lỗi 7 — Dùng `TimeUnit.DAYS` để biểu diễn lịch.** Một “ngày” của `TimeUnit` là **86.400 giây cố định**. Độ dài ngày thực tế theo lịch địa phương có thể khác do DST; tháng và năm càng không có số giây cố định.
+**Mistake 7 — Using `TimeUnit.DAYS` to represent calendar days.** A `TimeUnit` "day" is a **fixed 86,400 seconds**. Actual local calendar day lengths can differ due to DST; months and years have no fixed second count at all.
 
-**Lỗi 8 — Dùng số mili giây bằng 0 cho timeout dương rất nhỏ.** Ví dụ `1` nano giây đổi sang mili giây bằng `0`. Nếu không muốn hết hạn lập tức, cân nhắc đơn vị mịn hơn hoặc chính sách làm tròn lên theo yêu cầu.
+**Mistake 8 — Passing 0 milliseconds for a tiny positive timeout.** For example, `1` nanosecond converts to `0` milliseconds. If you do not want immediate expiration, consider a finer unit or an explicit round-up policy.
 
-**Lỗi 9 — Trộn API ở các mức Java không tương thích.** `TimeUnit.convert(Duration)` tồn tại từ Java 11. Nếu code phải tương thích Java 11, sử dụng `javac --release 11` trên JDK còn bảo trì và kiểm thử runtime đích, thay vì dựa vào default language level của JDK mới.
+**Mistake 9 — Mixing APIs across incompatible Java levels.** `TimeUnit.convert(Duration)` has existed since Java 11. If code must stay Java 11-compatible, use `javac --release 11` on a maintained JDK and test on the target runtime rather than relying on a newer JDK's default language level.
 
-## 10. Bài tập luyện tập
+## 10. Practice Exercises
 
-### Bài 1 — Đối chiếu các overload
+### Exercise 1 — Comparing Overloads
 
-Cho:
+Given:
 
 ```java
 Duration d = Duration.ofSeconds(3).plusMillis(250);
 ```
 
-Đây là một dòng minh họa đặt **trong một phương thức** và có import `Duration`. Hãy dự đoán:
+This is an illustrative line placed **inside a method** with `Duration` imported. Predict:
 
 - `TimeUnit.MILLISECONDS.convert(d)` → **3250**.
 - `TimeUnit.MICROSECONDS.convert(d)` → **3250000**.
 - `TimeUnit.SECONDS.convert(d)` → **3**.
 - `TimeUnit.SECONDS.convert(3250, TimeUnit.MILLISECONDS)` → **3**.
 
-Sau đó giải thích vì sao đổi ngược từ `3` giây không thể khôi phục `250` mili giây đã mất.
+Then explain why converting `3` seconds back cannot recover the lost `250` milliseconds.
 
-### Bài 2 — Làm chủ thời lượng âm
+### Exercise 2 — Mastering Negative Durations
 
-Tự chạy `TruncationDemo.java` rồi trả lời: vì sao `-999` mili giây đổi sang giây bằng `0`? Vì sao `Duration.ofMillis(-500).getSeconds()` khác kết quả `SECONDS.convert`? Trình bày quy tắc **truncation toward zero** và cấu trúc giây/nano giây của `Duration`.
+Run `TruncationDemo.java` yourself and answer: why does `-999` milliseconds convert to `0` seconds? Why does `Duration.ofMillis(-500).getSeconds()` differ from the `SECONDS.convert` result? Explain **truncation toward zero** and `Duration`'s seconds/nanoseconds structure.
 
-### Bài 3 — Xử lý giá trị cực lớn
+### Exercise 3 — Handling Extreme Values
 
-Chạy `SaturationDemo.java`, xác nhận ba kết quả `true` và thông báo `Duration.toNanos() overflow`. Thử đổi cùng `Duration` sang `DAYS` để xem vì sao kết quả nhỏ hơn vẫn có thể biểu diễn được. Phân biệt **giá trị chính xác** với **giá trị bão hòa**.
+Run `SaturationDemo.java`, verify the three `true` results and the `Duration.toNanos() overflow` message. Try converting the same `Duration` to `DAYS` to see why a smaller unit count is still representable. Distinguish an **exact value** from a **saturated value**.
 
-### Bài 4 — Timeout có chính sách rõ ràng
+### Exercise 4 — Timeout with an Explicit Policy
 
-Tự kiểm tra `TimeoutConfigDemo.java` với `1` ns, `1_500_001` ns, `1250` ms, `Duration.ZERO`, `Duration.ofSeconds(31)`. Giải thích vì sao code chọn **làm tròn lên tới mili giây**, và vì sao ứng dụng vẫn cần giới hạn đầu vào.
+Test `TimeoutConfigDemo.java` with `1` ns, `1_500_001` ns, `1250` ms, `Duration.ZERO`, and `Duration.ofSeconds(31)`. Explain why the code **rounds up to milliseconds**, and why the application still needs input bounds.
 
-### Bài 5 — Chọn đơn vị cho một API
+### Exercise 5 — Choosing a Unit for an API
 
-Một công cụ nhận `Duration timeout` nhưng thư viện chỉ cung cấp `poll(long, TimeUnit)`. Mô tả những bước cần quyết định: miền thời lượng hợp lệ, đơn vị đích, mất độ chính xác, xử lý trường hợp dương nhỏ hơn một đơn vị, tràn số và cách kiểm thử. Không cần viết một cơ chế đếm ngược từ đầu nếu thư viện đã hỗ trợ timeout đúng yêu cầu.
+A utility accepts `Duration timeout`, while the underlying library only offers `poll(long, TimeUnit)`. Describe the decisions you need to make: valid duration domain, target unit, precision loss, handling positive values smaller than one unit, overflow, and how to test it. There is no need to implement a countdown mechanism from scratch if the library already supports timeouts as required.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Phân biệt được `Duration` là **giá trị thời lượng**, còn `TimeUnit` là **đơn vị và công cụ chuyển đổi**.
-- [ ] Biết `TimeUnit.convert(Duration)` ra đời ở Java 11 và còn được sử dụng.
-- [ ] Đổi đúng `2.75` giây thành `2750` ms, `2750000` µs, `2750000000` ns; giải thích vì sao đổi thành phút là `0`.
-- [ ] Nêu được quy tắc cắt phần lẻ về `0` cho thời lượng dương và âm.
-- [ ] Nêu được quy tắc saturation của `TimeUnit.convert(Duration)` và phân biệt với `Duration.toNanos()`.
-- [ ] Có chiến lược an toàn khi chuyển `Duration` thành timeout của API nhận `long`.
-- [ ] Không nhầm ngày cố định 24 giờ với ngày theo lịch; code ví dụ được kiểm tra ở mức `--release 11`.
+- [ ] Can distinguish `Duration` as a **duration value** from `TimeUnit` as a **unit and conversion utility**.
+- [ ] Know that `TimeUnit.convert(Duration)` was introduced in Java 11 and remains in use.
+- [ ] Accurately convert `2.75` seconds to `2750` ms, `2750000` µs, `2750000000` ns; explain why converting to minutes yields `0`.
+- [ ] State the truncation-toward-zero rule for positive and negative durations.
+- [ ] State the saturation rule of `TimeUnit.convert(Duration)` and distinguish it from `Duration.toNanos()`.
+- [ ] Have a safe strategy when converting `Duration` to a timeout for an API taking `long`.
+- [ ] Do not confuse fixed 24-hour days with calendar days; sample code verified at `--release 11`.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-1. [Java SE 11 — TimeUnit](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/TimeUnit.html) — `convert(Duration)` (Since 11), `convert(long, TimeUnit)`, truncation, saturation và `toChronoUnit`/`of`.
-2. [Java SE 25 — TimeUnit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html) — xác nhận API vẫn tiếp tục được hỗ trợ trên JDK LTS hiện đại.
-3. [Java SE 11 — Duration](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/Duration.html) — `ofSeconds`, `ofMillis`, `parse`, `getSeconds`, `toNanos` và điều kiện tràn số.
-4. [Java SE 11 — ChronoUnit](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/temporal/ChronoUnit.html) — đơn vị thời gian thuộc API `java.time`.
-5. [Java SE 11 — BlockingQueue](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/BlockingQueue.html) — ví dụ hợp đồng API chờ có `long timeout` và `TimeUnit`.
+1. [Java SE 11 — TimeUnit](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/TimeUnit.html) — `convert(Duration)` (Since 11), `convert(long, TimeUnit)`, truncation, saturation, and `toChronoUnit`/`of`.
+2. [Java SE 25 — TimeUnit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html) — confirms the API continues to be supported on modern LTS JDKs.
+3. [Java SE 11 — Duration](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/Duration.html) — `ofSeconds`, `ofMillis`, `parse`, `getSeconds`, `toNanos`, and overflow conditions.
+4. [Java SE 11 — ChronoUnit](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/time/temporal/ChronoUnit.html) — time units belonging to the `java.time` API.
+5. [Java SE 11 — BlockingQueue](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/BlockingQueue.html) — example contract of a waiting API taking `long timeout` and `TimeUnit`.
 
-**Nguyên tắc áp dụng:** Khi đã có `Duration`, dùng `TimeUnit.<UNIT>.convert(duration)` để nhận số nguyên theo đơn vị cần thiết. Luôn cân nhắc **phần lẻ bị cắt**, **tràn số được bão hòa**, và **chính sách timeout** của nơi nhận kết quả. Với dữ liệu cần giữ chính xác thời lượng, đừng chuyển quá sớm sang `long` ở đơn vị thô.
+**Practical rule:** When you already have a `Duration`, use `TimeUnit.<UNIT>.convert(duration)` to obtain a whole number in the required unit. Always consider **truncated fractions**, **saturated overflow**, and the **timeout policy** of the receiver. For data needing exact duration precision, avoid converting prematurely to `long` in a coarse unit.

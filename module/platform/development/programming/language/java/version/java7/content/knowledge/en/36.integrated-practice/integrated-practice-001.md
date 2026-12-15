@@ -1,23 +1,23 @@
-# Mô hình cờ bit và điều phối lệnh chuỗi trong Java
+# Bit Flag Model and String Command Dispatch in Java
 
-## 1. Bài toán thực hành tổng hợp
+## 1. Integrated Practice Problem
 
-Một công cụ dòng lệnh cần quản lý nhiều trạng thái bật/tắt và xử lý lệnh người dùng dưới dạng chuỗi. Chẳng hạn, công cụ mô phỏng bốn khả năng độc lập: `READ`, `WRITE`, `EXECUTE` và `ADMIN`. Người dùng gõ các lệnh như `grant read`, `revoke write`, `status` hoặc `deploy`. Chương trình cần:
+A command-line tool needs to manage multiple toggleable states and process user commands as strings. For instance, the tool simulates four independent capabilities: `READ`, `WRITE`, `EXECUTE`, and `ADMIN`. The user types commands such as `grant read`, `revoke write`, `status`, or `deploy`. The program needs to:
 
-1. Lưu trạng thái của nhiều khả năng trong **một số nguyên** bằng các **cờ bit** (*bit flags/bitmask*).
-2. Bật, tắt, kiểm tra cờ mà **không tác động đến những cờ còn lại**.
-3. Nhận chuỗi lệnh, kiểm tra tham số, định tuyến đến hành động thích hợp bằng **`switch(String)`**, cú pháp được bổ sung trong Java 7 và vẫn hỗ trợ trên các JDK hiện hành.
-4. Phân biệt “có **tất cả** cờ bắt buộc” với “có **ít nhất một** cờ trong nhóm”.
-5. Xử lý trường hợp rỗng, sai số tham số, sai tên cờ hoặc tên lệnh; từ chối thao tác không đủ điều kiện.
-6. Kiểm chứng bằng một chương trình Java chạy độc lập, bao gồm cả kết quả đầu ra.
+1. Store the state of multiple capabilities in **a single integer** using **bit flags** (*bit flags/bitmask*).
+2. Set, clear, and check flags **without affecting the remaining flags**.
+3. Receive command strings, validate arguments, and route to the appropriate action using **`switch(String)`**, syntax added in Java 7 and still supported on current JDKs.
+4. Distinguish between "having **all** required flags" and "having **at least one** flag in a group".
+5. Handle empty cases, invalid argument counts, invalid flag names, or invalid command names; reject operations without sufficient conditions.
+6. Verify with a standalone Java program, including output results.
 
-Bài sử dụng **Java 7 language features vẫn hợp lệ hiện nay**: binary literals (`0b...`), phép toán bit và `switch` trên `String`. Để chạy thực tế, dùng JDK đang được hỗ trợ, ví dụ JDK 17 trở lên. Không cần chạy một JDK 7 đã hết vòng đời hỗ trợ.
+This lesson uses **Java 7 language features that remain valid today**: binary literals (`0b...`), bitwise operators, and `switch` on `String`. For practical execution, use a currently supported JDK, such as JDK 17 or later. There is no need to run an end-of-life JDK 7.
 
-> Đây là **mô phỏng nội bộ để học biểu diễn trạng thái**, không phải hệ thống cấp quyền thật. Trong ứng dụng bảo mật, người gọi không được tự ý `grant` quyền cho chính mình; xác thực, phân quyền và audit phải được kiểm soát ở tầng tin cậy.
+> This is an **internal simulation for learning state representation**, not a real authorization system. In a security application, callers must not arbitrarily `grant` permissions to themselves; authentication, authorization, and auditing must be enforced in a trusted layer.
 
-## 2. Biểu diễn nhiều cờ bằng một bitmask
+## 2. Representing Multiple Flags with a Bitmask
 
-Một số nguyên `int` có 32 bit. Với bốn trạng thái độc lập, đặt mỗi cờ tại **một vị trí bit riêng**:
+An `int` integer has 32 bits. With four independent states, place each flag at **a separate bit position**:
 
 ```java
 private static final int READ    = 0b0001; // 1 << 0
@@ -28,9 +28,9 @@ private static final int ADMIN   = 0b1000; // 1 << 3
 private static final int ALL = READ | WRITE | EXECUTE | ADMIN;
 ```
 
-Đây là **đoạn khai báo trong một class**, không phải file Java độc lập.
+This is a **declaration snippet inside a class**, not a standalone Java file.
 
-| Cờ | Bit thứ | Dạng nhị phân 4 bit | Giá trị thập phân |
+| Flag | Bit index | 4-bit binary form | Decimal value |
 | --- | ---: | --- | ---: |
 | `READ` | 0 | `0001` | 1 |
 | `WRITE` | 1 | `0010` | 2 |
@@ -38,9 +38,9 @@ private static final int ALL = READ | WRITE | EXECUTE | ADMIN;
 | `ADMIN` | 3 | `1000` | 8 |
 | `ALL` | 0–3 | `1111` | 15 |
 
-Chọn **lũy thừa của hai** để mỗi cờ chiếm một bit không trùng. Nếu dùng `READ=1` và `WRITE=3`, kiểm tra cờ sẽ bị chồng lấn vì `3` có hai bit bật. Hãy đặt tên hằng mô tả nghiệp vụ, tránh rải số `1`, `2`, `4` khắp code.
+Choose **powers of two** so each flag occupies a non-overlapping bit. If you use `READ=1` and `WRITE=3`, flag checks will overlap because `3` has two bits set. Name constants to describe domain meaning, avoiding scattering numbers `1`, `2`, `4` throughout the code.
 
-Ví dụ `flags = READ | EXECUTE`:
+Example `flags = READ | EXECUTE`:
 
 ```text
 READ     0001
@@ -49,83 +49,83 @@ OR       ----
 flags    0101  = 5
 ```
 
-`flags` không lưu một danh sách chuỗi; nó lưu một **mẫu bit**. Có thể kết hợp nhiều cờ mà không cần thêm một biến `boolean` cho từng cờ, hữu ích cho protocol/wire format, định dạng lưu trữ đã quy ước hoặc API yêu cầu numeric masks.
+`flags` does not store a list of strings; it stores a **bit pattern**. Multiple flags can be combined without adding a separate `boolean` variable for each flag, which is useful for protocol/wire formats, standardized storage formats, or APIs requiring numeric masks.
 
-## 3. Các phép toán bit phải thuộc lòng
+## 3. Bitwise Operations to Know by Heart
 
-Giả sử `flags` là số nguyên trạng thái và `bit` là một cờ hợp lệ:
+Suppose `flags` is the state integer and `bit` is a valid flag:
 
-| Mục tiêu | Biểu thức | Ví dụ |
+| Goal | Expression | Example |
 | --- | --- | --- |
-| **Bật** một hoặc nhiều cờ | `flags |= bit` | `0101 | 0010 = 0111` |
-| **Tắt** một hoặc nhiều cờ | `flags &= ~bit` | `0111 & ~0010 = 0101` trong 4 bit thấp |
-| **Đảo trạng thái** cờ | `flags ^= bit` | `0101 ^ 0001 = 0100` |
-| Có **tất cả** cờ cần thiết? | `(flags & required) == required` | `0111 & 0110 == 0110` → `true` |
-| Có **bất kỳ** cờ trong nhóm? | `(flags & candidates) != 0` | `0101 & 1010 != 0` → `false` |
-| Có một cờ? | `(flags & READ) != 0` | `0101 & 0001` khác `0` |
-| Xóa mọi cờ | `flags = 0` | `0000` |
-| Chặn bit ngoài danh sách | `(flags & ~ALL) != 0` | Phát hiện các bit chưa được định nghĩa |
+| **Set** one or more flags | `flags |= bit` | `0101 \| 0010 = 0111` |
+| **Clear** one or more flags | `flags &= ~bit` | `0111 & ~0010 = 0101` in low 4 bits |
+| **Toggle** a flag | `flags ^= bit` | `0101 ^ 0001 = 0100` |
+| Has **all** required flags? | `(flags & required) == required` | `0111 & 0110 == 0110` → `true` |
+| Has **any** flag in group? | `(flags & candidates) != 0` | `0101 & 1010 != 0` → `false` |
+| Has a single flag? | `(flags & READ) != 0` | `0101 & 0001` is non-zero |
+| Clear all flags | `flags = 0` | `0000` |
+| Reject out-of-list bits | `(flags & ~ALL) != 0` | Detect undefined bits |
 
-Cú pháp `|=` tương đương `flags = flags | bit`. `&= ~` tắt bit vì `~bit` đảo tất cả bit của kiểu `int`, giữ `1` ở mọi vị trí ngoại trừ các vị trí muốn xóa. Phần còn lại được bảo toàn khi AND. Đừng nghĩ `~READ` là một số nguyên dương 4 bit; thực tế `~` tác động toàn bộ **32 bit** của `int`.
+The syntax `|=` is equivalent to `flags = flags | bit`. `&= ~` clears bits because `~bit` flips all bits of `int`, keeping `1` in every position except the positions to be cleared. The remaining bits are preserved under AND. Do not think of `~READ` as a 4-bit positive integer; in fact `~` affects all **32 bits** of `int`.
 
-**Điểm khác biệt quan trọng:** nếu `flags = READ` và `required = WRITE | EXECUTE`:
+**Important distinction:** if `flags = READ` and `required = WRITE | EXECUTE`:
 
 ```java
 boolean all = (flags & required) == required; // false
 boolean any = (flags & required) != 0;        // false
 ```
 
-Nếu `flags = WRITE`:
+If `flags = WRITE`:
 
 ```java
 boolean all = (flags & required) == required; // false
 boolean any = (flags & required) != 0;        // true
 ```
 
-Không kiểm tra nhóm quyền bắt buộc bằng `(flags & required) != 0`: phép đó chỉ yêu cầu **một** trong nhiều cờ. Ngược lại, `(flags & required) == required` khi `required=0` có kết quả toán học là `true`. Với kiểm tra “phải có quyền”, thường nên từ chối mask bằng 0 trước khi thực hiện; chương trình bên dưới chủ động áp dụng chính sách đó.
+Do not check a required permission group with `(flags & required) != 0`: that operation only requires **one** of several flags. Conversely, `(flags & required) == required` when `required=0` evaluates mathematically to `true`. For "must have permission" checks, a mask of 0 should typically be rejected before execution; the program below actively enforces that policy.
 
-### Binary literal và toán tử dịch trái
+### Binary literals and left shift operator
 
-Java hỗ trợ `0b...` từ Java 7. Có thể đặt cờ bằng `1 << index` để sinh lũy thừa hai. `1 << 3` cho giá trị `8`. Nhưng `int` có đúng 32 bit; `1 << 31` đặt bit dấu nên kết quả **âm**, còn `1 << 32` thực tế dịch 0 bit (khoảng dịch được giới hạn bởi 5 bit thấp), nên lại bằng `1`. Đối với `long`, viết `1L << index` và chỉ dùng index hợp lệ từ 0 đến 63; `1L << 63` cũng là bit dấu.
+Java has supported `0b...` since Java 7. Flags can be defined using `1 << index` to generate powers of two. `1 << 3` produces `8`. However, `int` has exactly 32 bits; `1 << 31` sets the sign bit so the result is **negative**, while `1 << 32` actually shifts 0 bits (shift distance is masked to the low 5 bits), so it equals `1` again. For `long`, write `1L << index` and only use valid indices from 0 to 63; `1L << 63` is also the sign bit.
 
-Không tự tạo cờ bằng một `index` chưa được kiểm tra từ người dùng. Với nhiều cờ hơn một số nguyên và không cần tương thích wire format, cân nhắc `EnumSet` thay vì tự quản lý bit-index.
+Do not construct flags from an unchecked user-supplied `index`. When there are more flags than fit in an integer and wire-format compatibility is unnecessary, consider `EnumSet` instead of managing bit-indices manually.
 
-## 4. Điều phối lệnh dựa trên String
+## 4. String-Based Command Dispatch
 
-Từ Java 7, một `switch` statement có thể nhận `String` làm selector:
+Since Java 7, a `switch` statement can accept `String` as its selector:
 
 ```java
 switch (action) {
     case "status":
-        // Hiển thị trạng thái
+        // Display status
         break;
     case "reset":
-        // Xóa trạng thái
+        // Clear state
         break;
     default:
-        // Lệnh không nhận diện được
+        // Unrecognized command
 }
 ```
 
-Đây là **đoạn minh họa trong một phương thức có biến `action`**, chưa phải chương trình đầy đủ.
+This is an **illustrative snippet inside a method with an `action` variable**, not a complete program.
 
-Các `case` chuỗi được so sánh theo **nội dung** của `String`, không dựa trên `==` (so sánh tham chiếu). Các nhãn `case` phải là giá trị hằng phù hợp. `switch` trên `String` phân biệt chữ hoa/thường: `"GRANT"` khác `"grant"` nếu không chuẩn hóa trước.
+String `case` labels are compared by **`String` content**, not by `==` (reference comparison). `case` labels must be suitable constant values. `switch` on `String` is case-sensitive: `"GRANT"` differs from `"grant"` unless normalized beforehand.
 
-Trong parser dòng lệnh, nên tách:
+In a command-line parser, you should separate:
 
-- **Tên hành động**: `grant`, `revoke`, `has`, `status`, `deploy`, `reset`.
-- **Đối số**: như `read`, `write`; có thể đổi về chữ thường theo `Locale.ROOT` cho tên lệnh ASCII, tránh phụ thuộc default locale của máy.
-- **Trạng thái bitmask**: thay đổi chỉ **sau khi** toàn bộ tên lệnh, số đối số và tên cờ được xác minh hợp lệ.
+- **Action name**: `grant`, `revoke`, `has`, `status`, `deploy`, `reset`.
+- **Arguments**: such as `read`, `write`; these can be lowercased with `Locale.ROOT` for ASCII command names, avoiding reliance on the machine's default locale.
+- **Bitmask state**: mutated only **after** the command name, argument count, and flag name have all been verified as valid.
 
-Ví dụ `"  grant   WRITE  "` được làm sạch bằng `trim()` và `split("\\s+")`; command trở thành `grant` và tên cờ trở thành `write` để đối chiếu. `String.trim()`/`\\s` trong ví dụ đủ cho cú pháp lệnh ASCII; một command language có đường dẫn trích dẫn, escaping, tham số nhiều từ hoặc Unicode whitespace cần tokenizer chuyên biệt, không nên cố dùng `split` cho mọi trường hợp.
+For example, `"  grant   WRITE  "` is cleaned with `trim()` and `split("\\s+")`; the command becomes `grant` and the flag name becomes `write` for matching. `String.trim()`/`\\s` in the example is sufficient for ASCII command syntax; a command language with quoted paths, escaping, multi-word arguments, or Unicode whitespace needs a dedicated tokenizer rather than trying to use `split` for every case.
 
-**Tránh `switch(null)`** với cú pháp `switch(String)` truyền thống: selector `null` ném `NullPointerException`. Hãy xử lý `raw == null` trước khi tách và điều phối. Các phiên bản Java mới có cú pháp switch mở rộng, nhưng `switch(String)` kiểu `case ...: break;` vẫn hợp lệ và phù hợp với nội dung bài này.
+**Avoid `switch(null)`** with traditional `switch(String)` syntax: a `null` selector throws `NullPointerException`. Handle `raw == null` before splitting and dispatching. Newer Java versions offer extended switch syntax, but `switch(String)` in the `case ...: break;` style remains valid and fits the scope of this lesson.
 
-## 5. Chương trình tích hợp chạy độc lập
+## 5. Standalone Integrated Program
 
-Để giữ ví dụ ngắn mà đủ chức năng, chương trình quản lý **một bitmask 4 cờ trong bộ nhớ** và duyệt lần lượt một kịch bản lệnh cố định. Các lệnh không đi từ input ngoài và **không phải cơ chế phân quyền production**.
+To keep the example concise yet functional, the program manages **a 4-flag bitmask in memory** and steps sequentially through a fixed command script. Commands do not come from external input and are **not a production authorization mechanism**.
 
-Tạo tệp **`BitFlagCommandDemo.java`** đúng với tên `public class`:
+Create the file **`BitFlagCommandDemo.java`** matching the `public class` name:
 
 ```java
 import java.util.Locale;
@@ -267,21 +267,21 @@ public class BitFlagCommandDemo {
             demo.execute(command);
         }
 
-        // Phép kiểm tra "bất kỳ" trên một ví dụ độc lập với demo.flags.
+        // Check "any" on an example independent of demo.flags.
         System.out.println("ANY write/admin = "
                 + hasAny(WRITE, WRITE | ADMIN));
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 BitFlagCommandDemo.java
 java BitFlagCommandDemo
 ```
 
-Kết quả đã kiểm tra với bộ biên dịch Java hiện hành:
+Verified output with a current Java compiler:
 
 ```text
 STATUS 0b0000 NONE
@@ -303,78 +303,78 @@ ERROR unknown command: dance
 ANY write/admin = true
 ```
 
-Dòng cuối minh họa `hasAny(WRITE, WRITE | ADMIN)` bằng một **biểu thức riêng**, không phải trạng thái của `demo` sau `reset`. Nó trả `true` vì bit `WRITE` có trong nhóm ứng viên `WRITE | ADMIN`.
+The final line demonstrates `hasAny(WRITE, WRITE | ADMIN)` using a **separate expression**, not the state of `demo` after `reset`. It returns `true` because the `WRITE` bit is present in the candidate group `WRITE | ADMIN`.
 
-### Phân tích từng chặng
+### Step-by-step analysis
 
-1. Ban đầu `flags=0000` nên `status` trả `NONE`.
-2. `grant read` dùng `|= 0001` thành `0001`. `grant WRITE` được chuẩn hóa chữ thường để nhận diện và đặt thêm bit `0010`, thành `0011`. Hai flag không xóa lẫn nhau.
-3. `has read` kiểm tra `(0011 & 0001)==0001` → `true`; `has admin` kiểm tra `(0011 & 1000)==1000` → `false`.
-4. `deploy` yêu cầu **đồng thời** `WRITE | EXECUTE = 0110`. Ban đầu `0011 & 0110 = 0010`, không đủ `0110` nên bị từ chối.
-5. `grant execute` cho trạng thái `0111`; khi đó `0111 & 0110 = 0110`, vì vậy `deploy` được cho phép.
-6. `revoke write` áp dụng `&= ~0010`, đưa trạng thái về `0101`. Lần `deploy` tiếp theo lại bị từ chối dù `EXECUTE` vẫn bật.
-7. `grant unknown` không ánh xạ tới bit hợp lệ; `grant` thiếu đối số và `dance` sai tên lệnh. Cả ba chỉ in lỗi, **không cập nhật trạng thái**.
-8. `reset` đặt `flags=0`, bỏ tất cả cờ. Cờ `ADMIN` trong demo là **một bit độc lập**, không tự cho phép `deploy`; muốn có quy tắc “admin sở hữu mọi khả năng” phải định nghĩa nghiệp vụ rõ ràng rồi viết và kiểm thử quy tắc đó.
+1. Initially `flags=0000`, so `status` returns `NONE`.
+2. `grant read` applies `|= 0001`, yielding `0001`. `grant WRITE` is lowercased for recognition and additionally sets bit `0010`, yielding `0011`. The two flags do not overwrite each other.
+3. `has read` checks `(0011 & 0001)==0001` → `true`; `has admin` checks `(0011 & 1000)==1000` → `false`.
+4. `deploy` requires **simultaneously** `WRITE | EXECUTE = 0110`. Initially `0011 & 0110 = 0010`, which is short of `0110`, so it is denied.
+5. `grant execute` produces state `0111`; then `0111 & 0110 = 0110`, so `deploy` is allowed.
+6. `revoke write` applies `&= ~0010`, returning state to `0101`. The next `deploy` is denied again even though `EXECUTE` remains enabled.
+7. `grant unknown` does not map to a valid bit; `grant` is missing an argument, and `dance` is an invalid command name. All three only print an error and **do not update state**.
+8. `reset` sets `flags=0`, clearing all flags. The `ADMIN` flag in the demo is **an independent bit**, not automatically permitting `deploy`; if a rule like "admin possesses all capabilities" is desired, you must define the business rule explicitly, implement it, and test it.
 
-## 6. Tại sao điều phối String và cập nhật bitmask được tách rời?
+## 6. Why Are String Dispatch and Bitmask Updates Separated?
 
-Một bộ xử lý lệnh có ba tầng logic riêng:
+A command processor has three distinct logical layers:
 
 ```text
-Chuỗi đầu vào
+Input string
     |
     v
-Kiểm tra null/rỗng, tách token, chuẩn hóa tên lệnh
+Check null/empty, split tokens, normalize command name
     |
     v
-switch(action) -> kiểm tra số tham số và ánh xạ tên cờ
+switch(action) -> validate argument count and map flag name
     |
     v
-Thực thi phép bit phù hợp trên trạng thái
+Execute the appropriate bitwise operation on state
     |
     v
-Kết quả hoặc lỗi có kiểm soát
+Controlled result or error
 ```
 
-Việc phân tầng giúp phân biệt một **lệnh hợp lệ** với một **tham số hợp lệ**. Ví dụ `grant banana` có action `grant` nhưng cờ không tồn tại; chỉ nhìn vào tên lệnh để cập nhật trạng thái sẽ tạo lỗi khó phát hiện. Trong chương trình, `flagOf` trả `0` làm tín hiệu “không có cờ khớp”, vì các cờ thật đều khác 0. Với API lớn hơn, có thể trả `enum` hoặc `Optional` và giải quyết lỗi theo kiểu rõ ràng hơn.
+Layering separates a **valid command** from a **valid argument**. For example, `grant banana` has action `grant` but a nonexistent flag; updating state just by looking at the command name would introduce hard-to-detect bugs. In the program, `flagOf` returns `0` as a signal for "no matching flag", because all real flags are non-zero. For larger APIs, you can return an `enum` or `Optional` and handle errors more explicitly.
 
-`switch` không tự bảo đảm xác thực input, không giới hạn số lượng token và cũng không chặn tác vụ nguy hiểm. Điều kiện kiểm tra nằm **trước** phép thay đổi trạng thái. Với command không biết, dùng `default` để báo lỗi rõ ràng thay vì im lặng. Với các case dùng dấu hai chấm `:`, phải đặt `break`/`return` đúng chỗ: quên `break` có thể làm lệnh chảy sang case tiếp theo (*fall-through*).
+`switch` does not automatically guarantee input validation, does not bound token counts, and does not block dangerous actions. Validation checks come **before** state mutation. For unknown commands, use `default` to report a clear error rather than failing silently. With colon-style `:` cases, place `break`/`return` properly: forgetting `break` can cause execution to *fall through* into the next case.
 
-Bản demo cố ý ghép ba nhãn `grant`, `revoke` và `has` vào cùng một khối, sau đó chọn phép thao tác dựa trên tên action. Đây là **fall-through có chủ ý chỉ ở các nhãn trống**, kết thúc bằng `break`. Với các nhóm lệnh lớn, nên tách thành handler có trách nhiệm riêng để giảm nhầm lẫn.
+The demo intentionally groups three labels—`grant`, `revoke`, and `has`—into a single block and then selects the operation based on the action name. This is **intentional fall-through only across empty case labels**, ending with `break`. For larger command sets, split into dedicated handlers with single responsibilities to reduce confusion.
 
-## 7. Cờ bit có tính chất gì và nên kiểm thử thế nào?
+## 7. What Properties Do Bit Flags Have and How Should They Be Tested?
 
-Các tính chất đại số quan trọng:
+Important algebraic properties:
 
-- **Bật lại cùng cờ là idempotent:** `(flags | READ) | READ == flags | READ`.
-- **Tắt lại cùng cờ là idempotent:** `(flags & ~READ) & ~READ == flags & ~READ`.
-- **Đảo cờ hai lần trở về trạng thái cũ:** `(flags ^ READ) ^ READ == flags`. Vì vậy `^=` là thao tác **toggle**, không dùng thay cho “bật chắc chắn” hoặc “tắt chắc chắn”.
-- **Giữ các cờ khác:** bật/tắt `WRITE` không được làm thay đổi các bit `READ`/`EXECUTE`/`ADMIN`.
-- **Bộ cờ hợp lệ:** `(flags & ~ALL) == 0`. Dùng kiểm tra này nếu nhận mask từ file, mạng, database hoặc API bên ngoài.
-- **Yêu cầu nhiều cờ:** `hasAll(flags, WRITE | EXECUTE)` phải là `false` nếu chỉ có một trong hai. `hasAny(...)` khi đó lại có thể là `true`.
+- **Setting the same flag again is idempotent:** `(flags | READ) | READ == flags | READ`.
+- **Clearing the same flag again is idempotent:** `(flags & ~READ) & ~READ == flags & ~READ`.
+- **Toggling a flag twice restores the previous state:** `(flags ^ READ) ^ READ == flags`. Therefore `^=` is a **toggle** operation, not a substitute for "ensure set" or "ensure cleared".
+- **Preserves other flags:** setting/clearing `WRITE` must not alter `READ`/`EXECUTE`/`ADMIN` bits.
+- **Valid flag set:** `(flags & ~ALL) == 0`. Use this check when receiving a mask from a file, network, database, or external API.
+- **Requiring multiple flags:** `hasAll(flags, WRITE | EXECUTE)` must be `false` if only one of the two is set. Meanwhile `hasAny(...)` can be `true`.
 
-Bảng kiểm thử tối thiểu:
+Minimum test table:
 
-| Trạng thái ban đầu | Lệnh/kiểm tra | Kết quả mong đợi |
+| Initial state | Command/check | Expected result |
 | --- | --- | --- |
-| `0000` | Bật `READ` | `0001` |
-| `0001` | Bật `READ` lần hai | `0001`, không đổi |
-| `0001` | Bật `WRITE` | `0011` |
-| `0011` | Tắt `READ` | `0010` |
-| `0010` | Kiểm tra `READ | WRITE` bằng `hasAll` | `false` |
-| `0010` | Kiểm tra `READ | WRITE` bằng `hasAny` | `true` |
-| `0110` | Kiểm tra `WRITE | EXECUTE` bằng `hasAll` | `true` |
-| `0110` | Tắt `WRITE` hai lần | `0100` |
-| `0000` | Lệnh trống/sai/sai cờ | Không đổi trạng thái, báo lỗi |
-| `1111` | Nhập mask có bit ngoài `ALL` | Từ chối theo quy ước hệ thống |
+| `0000` | Set `READ` | `0001` |
+| `0001` | Set `READ` a second time | `0001`, unchanged |
+| `0001` | Set `WRITE` | `0011` |
+| `0011` | Clear `READ` | `0010` |
+| `0010` | Check `READ \| WRITE` with `hasAll` | `false` |
+| `0010` | Check `READ \| WRITE` with `hasAny` | `true` |
+| `0110` | Check `WRITE \| EXECUTE` with `hasAll` | `true` |
+| `0110` | Clear `WRITE` twice | `0100` |
+| `0000` | Empty/invalid command/invalid flag | State unchanged, error reported |
+| `1111` | Input mask with bits outside `ALL` | Rejected per system contract |
 
-Bảng này là **test cases cho hành vi**, không phải các lệnh của cùng một phiên chạy nối tiếp. Khi tự viết unit test, nên tạo một instance mới cho mỗi ca và xác nhận mask/đầu ra; tránh phụ thuộc thứ tự test.
+This table lists **behavioral test cases**, not commands of a single sequential run. When writing unit tests yourself, create a fresh instance for each case and assert the mask/output; avoid test-order dependencies.
 
-## 8. Khi nào dùng int/long, khi nào dùng EnumSet?
+## 8. When to Use int/long, When to Use EnumSet?
 
-`int` làm bitmask thuận tiện khi cần **giá trị số cố định** trong protocol/format có quy ước, tương tác API nhận cờ bit hoặc ghi dữ liệu rất gọn. `long` cho thêm vị trí cờ nhưng vẫn bị giới hạn 64 bit và có bit dấu. Hạn chế của bitmask thủ công là khó phát hiện dùng nhầm nhóm cờ và dễ quên kiểm tra bit ngoài miền.
+Using `int` as a bitmask is convenient when you need **fixed numeric values** in standardized protocols/formats, interoperating with APIs that accept bit flags, or very compact storage. `long` provides more flag positions but is still limited to 64 bits and has a sign bit. Limitations of manual bitmasks include difficulty catching mixed-up flag groups and easily forgetting out-of-range bit checks.
 
-Với tập lựa chọn cố định **chỉ dùng trong Java code**, `EnumSet` thường dễ đọc và an toàn kiểu hơn:
+For a fixed set of options **used purely within Java code**, `EnumSet` is usually easier to read and more type-safe:
 
 ```java
 import java.util.EnumSet;
@@ -383,7 +383,7 @@ enum Permission {
     READ, WRITE, EXECUTE, ADMIN
 }
 
-// Đoạn sau đặt trong phương thức:
+// Place the following inside a method:
 EnumSet<Permission> permissions =
         EnumSet.of(Permission.READ, Permission.WRITE);
 
@@ -393,69 +393,69 @@ boolean mayDeploy = permissions.containsAll(
 permissions.remove(Permission.WRITE);
 ```
 
-Đây là **các đoạn minh họa**, không phải một file Java độc lập. `EnumSet` được triển khai gọn và tối ưu cho các giá trị enum; nó tránh việc tự đặt shift index và đặt tên biến `int` cho từng nhóm cờ. Tuy nhiên, `EnumSet` không tự thay thế một numeric mask đã được chuẩn hóa trong giao thức ngoài; nếu cần trao đổi wire format, phải định nghĩa cách mã hóa/giải mã rõ ràng.
+These are **illustrative snippets**, not a standalone Java file. `EnumSet` is compactly implemented and optimized for enum values; it avoids manually picking shift indices and naming `int` variables for each flag group. However, `EnumSet` does not automatically replace a standardized numeric mask in an external protocol; if wire-format exchange is required, explicit encoding/decoding must be defined.
 
-**Không đặt nhiều loại cờ khác nghĩa chung một int** rồi dùng toán tử bit giữa chúng: compiler không nhận biết khác biệt giữa mask “trạng thái tài liệu” và mask “quyền thao tác”. Đặt mỗi nhóm trong một wrapper/class riêng, hoặc dùng enum khi phù hợp.
+**Do not pack multiple unrelated flag meanings into one int** and apply bitwise operators between them: the compiler cannot tell the difference between a "document state" mask and an "operation permission" mask. Place each group in its own wrapper/class, or use enums where appropriate.
 
-## 9. Các điều kiện thực tế cần thiết trước khi mở rộng bài tập
+## 9. Practical Prerequisites Before Extending the Exercise
 
-**Nhập lệnh từ người dùng:** ví dụ cố định dùng `String[] script`. Để đọc lệnh thật từ console, có thể dùng `BufferedReader` cùng `InputStreamReader(System.in, StandardCharsets.UTF_8)` trong try-with-resources; đọc theo dòng, chặn dòng quá dài/đầu vào lạm dụng, và gọi `execute(line)`. Không tự nối chuỗi lệnh rồi đưa vào shell hoặc SQL; `switch(String)` chỉ là điều phối trong code, không phải cơ chế sandbox.
+**User command input:** the fixed example uses `String[] script`. To read real commands from the console, you can use `BufferedReader` with `InputStreamReader(System.in, StandardCharsets.UTF_8)` inside try-with-resources; read line by line, reject overly long lines or abusive input, and call `execute(line)`. Never concatenate command strings and pass them to a shell or SQL; `switch(String)` is only in-code dispatch, not a sandboxing mechanism.
 
-**Chuẩn hóa:** `toLowerCase(Locale.ROOT)` phù hợp với keyword kiểu ASCII đã được công bố (`grant`, `status`...). Nếu tên lệnh/đối số phân biệt chữ hoa/thường theo yêu cầu, **không** ép lowercase; viết quy tắc rõ ràng. Không dùng `==` để so nội dung `String`.
+**Normalization:** `toLowerCase(Locale.ROOT)` fits published ASCII-style keywords (`grant`, `status`...). If command/argument names are required to be case-sensitive, do **not** force lowercase; write the rules explicitly. Never use `==` to compare `String` content.
 
-**Trạng thái dùng chung:** demo dùng `private int flags` trong một instance, chỉ truy cập tuần tự từ một thread. Nếu nhiều thread đồng thời bật/tắt cờ, biểu thức `flags |= bit` là thao tác đọc–sửa–ghi và có thể **mất cập nhật**; chỉ thêm `volatile` không làm phép toán này trở thành atomic. Hãy dùng đồng bộ hoặc `AtomicInteger` với các thao tác update phù hợp ở runtime Java hiện hành, và giữ check/modify nhất quán nếu nghiệp vụ cần.
+**Shared state:** the demo uses `private int flags` in a single instance, accessed sequentially from one thread. If multiple threads concurrently toggle flags, `flags |= bit` is a read–modify–write operation and can **lose updates**; merely adding `volatile` does not make this operation atomic. Use synchronization or `AtomicInteger` with appropriate update operations on a current Java runtime, and keep check/modify consistent if business logic requires it.
 
-**Lưu trữ/trao đổi:** nếu deserialize numeric mask, kiểm tra `(incoming & ~ALL) == 0` trước khi nhận. Định nghĩa phiên bản schema, ý nghĩa bit và cách xử lý unknown bits. Không tái sử dụng cùng bit cho ý nghĩa khác ở phiên bản tiếp theo; điều đó sẽ làm dữ liệu cũ bị hiểu sai.
+**Storage/exchange:** when deserializing a numeric mask, verify `(incoming & ~ALL) == 0` before accepting it. Define schema versioning, bit meanings, and handling of unknown bits. Do not reuse the same bit for a different meaning in a later version; that will cause old data to be misinterpreted.
 
-**Bảo mật:** `grant` trong ví dụ chỉ mô phỏng phép tính, không tự động có giá trị phân quyền thực. Quyết định nhạy cảm phải dựa trên quyền được xác lập từ một nguồn tin cậy, kiểm tra ở backend, và áp dụng nguyên tắc ít đặc quyền. Không coi numeric flag đến từ client hoặc request là bằng chứng quyền hợp lệ.
+**Security:** `grant` in the example only simulates computation and carries no real authorization authority. Sensitive decisions must rely on permissions established from a trusted source, verified on the backend, and following the principle of least privilege. Never treat a numeric flag arriving from a client or request as proof of valid permission.
 
-**Tối ưu hóa:** nếu xử lý một bộ 4–10 flag đơn giản, chi phí giữa `switch`/`Map`/`EnumSet` thường nhỏ so với I/O. Ưu tiên tính đúng, dễ đọc, test được; không tự tối ưu theo suy đoán. Với tập lệnh ngày càng lớn, mỗi lệnh có nhiều đối số/ngữ nghĩa khác nhau, tách parser, router và handler thay vì phình một `switch` duy nhất.
+**Optimization:** when handling a simple set of 4–10 flags, the cost difference between `switch`/`Map`/`EnumSet` is usually negligible compared to I/O. Prioritize correctness, readability, and testability; do not optimize prematurely by guesswork. As the command set grows with varied arguments and semantics, separate parser, router, and handlers instead of bloating a single `switch`.
 
-## 10. Các lỗi phổ biến
+## 10. Common Mistakes
 
-1. **Đặt cờ không là lũy thừa hai:** ví dụ `READ=1`, `WRITE=3` làm hai cờ trùng bit; hãy dùng `1 << n` hoặc literal nhị phân tách biệt.
-2. **Dùng `+` thay `|` để bật:** khi bật cùng cờ lần thứ hai, phép cộng làm thay đổi các bit khác; `OR` là phép đặt bit đúng.
-3. **Dùng `^` để “đảm bảo cờ được bật”:** XOR chỉ đảo bit. Bật bằng `|`, tắt bằng `& ~`.
-4. **Dùng `(flags & required) != 0` cho thao tác đòi mọi quyền:** biểu thức chỉ kiểm tra ít nhất một bit, dẫn đến cho phép quá mức.
-5. **Không kiểm tra mặt nạ `0` hoặc unknown bits:** `hasAll(flags, 0)` bằng `true` theo phép toán đơn thuần; có thể từ chối nếu nghiệp vụ không chấp nhận yêu cầu rỗng.
-6. **Quên `break` trong `switch` kiểu `case:`:** một lệnh có thể chạy thêm nhánh kế tiếp ngoài ý muốn.
-7. **Không xử lý `null`:** `switch(String)` trên null có thể ném `NullPointerException`; kiểm tra trước.
-8. **Tin dữ liệu lệnh đầu vào:** tên cờ, số đối số, độ dài/định dạng và quyền gọi lệnh phải được xác minh.
-9. **Nhầm điều phối lệnh với authorization:** `switch` chuyển điều khiển trong code; nó không chứng minh người gọi được phép thực hiện lệnh.
-10. **Nhầm shift distance:** `1 << 32` không tạo bit thứ 32 của `int` mà quay về bit 0; dùng kiểu/cấu trúc đúng và kiểm tra index.
-11. **Dùng chung trạng thái mutable không đồng bộ:** có thể mất cập nhật khi nhiều thread cùng `|=` hoặc `&=`.
-12. **Cho rằng `String` case-insensitive tự động:** `switch("GRANT")` không khớp `case "grant"` nếu chưa chuẩn hóa.
-13. **Chạy số nguyên bit dấu mà không kiểm soát:** bit cao nhất của `int`/`long` khiến numeric mask có thể âm; điều này không làm bitwise sai nhưng cần hiểu khi lưu trữ, hiển thị và so sánh.
+1. **Defining non-power-of-two flags:** e.g., `READ=1`, `WRITE=3` causes two flags to share bits; use `1 << n` or disjoint binary literals.
+2. **Using `+` instead of `|` to set a flag:** setting the same flag a second time with addition alters other bits; `OR` is the proper bit-setting operation.
+3. **Using `^` to "ensure a flag is on":** XOR only flips the bit. Set with `|`, clear with `& ~`.
+4. **Using `(flags & required) != 0` for operations requiring all permissions:** this expression only checks at least one bit, leading to over-permissive authorization.
+5. **Failing to check for a `0` mask or unknown bits:** `hasAll(flags, 0)` evaluates to `true` by pure arithmetic; reject it if business rules disallow empty requirements.
+6. **Forgetting `break` in a `case:`-style `switch`:** a command can unintentionally execute into the next branch.
+7. **Not handling `null`:** `switch(String)` on null throws `NullPointerException`; check beforehand.
+8. **Trusting input command data:** flag names, argument counts, length/format, and caller permissions must all be verified.
+9. **Confusing command dispatch with authorization:** `switch` transfers control flow in code; it does not prove the caller is allowed to execute the command.
+10. **Misunderstanding shift distance:** `1 << 32` does not create bit 32 of an `int`—it wraps back to bit 0; use the right type/structure and validate indices.
+11. **Sharing unsynchronized mutable state:** updates can be lost when multiple threads execute `|=` or `&=`.
+12. **Assuming `String` matching is automatically case-insensitive:** `switch("GRANT")` does not match `case "grant"` without normalization.
+13. **Using signed integer bits carelessly:** the highest bit of `int`/`long` makes numeric masks negative; this does not break bitwise logic, but must be understood when storing, displaying, and comparing.
 
-## 11. Bài tập tự luyện có đáp án
+## 11. Self-Practice Exercises with Answers
 
-**Bài 1.** Với `flags = 0b0101`, chạy `flags |= WRITE`, sau đó `flags &= ~READ`. Kết quả?
+**Exercise 1.** Given `flags = 0b0101`, execute `flags |= WRITE`, then `flags &= ~READ`. What is the result?
 
-**Đáp án:** `0101 | 0010 = 0111`, rồi `0111 & ~0001 = 0110`. Còn `WRITE` và `EXECUTE`.
+**Answer:** `0101 | 0010 = 0111`, then `0111 & ~0001 = 0110`. `WRITE` and `EXECUTE` remain set.
 
-**Bài 2.** Với `flags = 0b0010` và `required = WRITE | EXECUTE`, hai biểu thức `hasAll(flags, required)` và `hasAny(flags, required)` trả gì?
+**Exercise 2.** Given `flags = 0b0010` and `required = WRITE | EXECUTE`, what do `hasAll(flags, required)` and `hasAny(flags, required)` return?
 
-**Đáp án:** `false` và `true`. `flags` có `WRITE` nhưng thiếu `EXECUTE`.
+**Answer:** `false` and `true`. `flags` has `WRITE` but lacks `EXECUTE`.
 
-**Bài 3.** Tại sao `grant read` hai lần không được làm cờ thành `0b0010`?
+**Exercise 3.** Why must running `grant read` twice never turn the flag into `0b0010`?
 
-**Đáp án:** `flags |= READ` là phép OR, đặt bit 0 về 1 và các bit khác giữ nguyên. Dùng cộng hoặc XOR sẽ tạo kết quả sai khi cờ đã bật.
+**Answer:** `flags |= READ` is a bitwise OR, setting bit 0 to 1 while leaving other bits unchanged. Using addition or XOR would produce wrong results when the flag is already set.
 
-**Bài 4.** Lệnh `" grant    ADMIN "` được chương trình xử lý thế nào?
+**Exercise 4.** How does the program process the command `" grant    ADMIN "`?
 
-**Đáp án:** `trim`/`split("\\s+")` cho hai token, `grant` và `ADMIN`. `flagOf` chuẩn hóa theo `Locale.ROOT`, trả bit `ADMIN`; trạng thái được bật bit đó. Tuy nhiên, `ADMIN` **không tự suy ra** tất cả các bit khác.
+**Answer:** `trim`/`split("\\s+")` produces two tokens, `grant` and `ADMIN`. `flagOf` normalizes using `Locale.ROOT` and returns the `ADMIN` bit; that bit is turned on in state. However, `ADMIN` **does not automatically imply** all other bits.
 
-**Bài 5.** Có nên cho Java client gửi `flags=0b1111` để chứng minh người dùng được phép `deploy`?
+**Exercise 5.** Should a Java client be allowed to send `flags=0b1111` to prove the user is permitted to `deploy`?
 
-**Đáp án:** Không. Numeric mask client cung cấp là dữ liệu có thể giả mạo; backend phải lấy quyền từ nguồn tin cậy và xác thực chúng. Ví dụ chỉ minh họa biểu diễn trạng thái/luồng điều khiển.
+**Answer:** No. A client-supplied numeric mask is spoofable data; the backend must retrieve permissions from a trusted source and verify them. The example only demonstrates state representation and control flow.
 
-**Bài 6.** Khi có hàng trăm trạng thái thuộc enum và không cần numeric mask trong protocol, nên cân nhắc cấu trúc gì?
+**Exercise 6.** When there are hundreds of enum-based states and no numeric mask is needed in a protocol, what structure should be considered?
 
-**Đáp án:** `EnumSet`, vì cung cấp API tập hợp có kiểu rõ ràng, không cần quản lý vị trí bit thủ công.
+**Answer:** `EnumSet`, because it provides a strongly typed set API without manual bit-position management.
 
-### Tài liệu Java chính thức
+### Official Java Documentation
 
-- [Java Language Specification — toán tử bit `&`, `|`, `^` và shift](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html)
+- [Java Language Specification — bitwise `&`, `|`, `^` and shift operators](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html)
 - [Java Language Specification — `switch` statement](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html)
 - [Java SE API — `EnumSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumSet.html)
 - [Java SE API — `Locale.ROOT`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html)

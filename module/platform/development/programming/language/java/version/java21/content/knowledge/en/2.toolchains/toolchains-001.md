@@ -1,35 +1,35 @@
-# Cài đặt bản cập nhật JDK 21 được nhà cung cấp duy trì
+# Installing Vendor-Maintained JDK 21 Updates
 
-Java 21 là một bản phát hành LTS (Long-Term Support). Khi dự án cần tiếp tục chạy trên Java 21, hãy giữ nguyên major version 21 và cập nhật các bản vá trong nhánh 21.0.x từ một nhà cung cấp còn duy trì bản phân phối đó. Bản cập nhật mới thường chứa bản vá bảo mật, sửa lỗi JVM, thư viện chuẩn và dữ liệu múi giờ; cài JDK mới giúp môi trường phát triển nhận được các sửa lỗi này mà không phải chuyển dự án sang major version khác.
+Java 21 is an LTS (Long-Term Support) release. When a project needs to continue running on Java 21, keep major version 21 and apply patch updates in the 21.0.x branch from a vendor that still maintains that distribution. New updates typically include security patches, JVM bug fixes, standard library fixes, and time zone data updates; installing a new JDK lets the development environment receive these fixes without migrating the project to another major version.
 
-Ngày 16/11/2026, nhánh cập nhật mới nhất đang được các nhà cung cấp công bố là JDK 21.0.13. Ví dụ, Eclipse Temurin công bố bản 21.0.13 vào ngày 30/10/2026 và Amazon Corretto cung cấp bản 21.0.13. Hãy kiểm tra trang phát hành của nhà cung cấp ngay trước khi cài đặt vì số hiệu bản vá và thời điểm phát hành có thể khác nhau giữa các bản phân phối.
+As of November 16, 2026, the latest update branch published by vendors is JDK 21.0.13. For example, Eclipse Temurin published version 21.0.13 on October 30, 2026, and Amazon Corretto provides version 21.0.13. Check the vendor's release page right before installing because patch numbers and release dates may vary across distributions.
 
-## Chọn bản phân phối JDK 21 còn được duy trì
+## Choosing a Maintained JDK 21 Distribution
 
-OpenJDK là nền tảng mã nguồn mở chung. Các nhà cung cấp đóng gói, kiểm thử, phát hành và đặt lịch hỗ trợ riêng cho bản phân phối của họ. Vì vậy, nhãn LTS cho biết dòng Java có vòng đời dài hơn, nhưng thời hạn cập nhật và hình thức hỗ trợ vẫn phụ thuộc vào nhà cung cấp.
+OpenJDK is the shared open-source foundation. Vendors package, test, release, and set their own support schedules for their distributions. Therefore, the LTS label indicates a Java release line with a longer lifecycle, while the update window and support model still depend on the vendor.
 
-| Bản phân phối | Tình trạng và thời hạn được công bố | Khi nào nên chọn |
+| Distribution | Published Status and Timeline | When to Choose |
 | --- | --- | --- |
-| **Eclipse Temurin 21** của Eclipse Adoptium | Dòng LTS; Adoptium công bố thời hạn duy trì ít nhất đến tháng 12/2029. Hỗ trợ cộng đồng; Eclipse không trực tiếp cung cấp hợp đồng SLA thương mại. | Phù hợp cho học tập, phát triển và triển khai khi cần bản dựng OpenJDK miễn phí, phổ biến và có quy trình phát hành công khai. |
-| **Amazon Corretto 21** | Dòng LTS; Amazon dự kiến phát hành cập nhật cuối cùng vào tháng 7/2030 và kết thúc hỗ trợ vào tháng 10/2030. Cập nhật theo quý, đồng thời có thể phát hành bản sửa lỗi khẩn cấp ngoài lịch. | Phù hợp khi muốn dùng bản phân phối được AWS duy trì, đặc biệt trong môi trường chạy trên AWS hoặc khi cần lịch hỗ trợ được công bố rõ. |
-| **Oracle JDK 21** | Oracle công bố Premier Support đến tháng 9/2028 và Extended Support đến tháng 9/2031. Từ bản 21.0.13 phát hành sau tháng 9/2026, Oracle JDK 21 chuyển sang Oracle Technology Network License Agreement (OTN). | Chọn khi tổ chức đã xác định rõ quyền sử dụng và nhu cầu hỗ trợ của Oracle. Phải đọc điều khoản OTN hoặc dùng quyền hỗ trợ phù hợp trước khi triển khai. |
+| **Eclipse Temurin 21** by Eclipse Adoptium | LTS line; Adoptium publishes a maintenance window until at least December 2029. Community support; Eclipse does not directly provide commercial SLA contracts. | Suitable for learning, development, and deployment when you need a free, widely used OpenJDK build with an open release process. |
+| **Amazon Corretto 21** | LTS line; Amazon plans to release the final update in July 2030 and end support in October 2030. Quarterly updates, with out-of-band emergency fixes when needed. | Suitable when you want an AWS-maintained distribution, especially in AWS environments or when you need a clearly published support schedule. |
+| **Oracle JDK 21** | Oracle publishes Premier Support through September 2028 and Extended Support through September 2031. Starting with version 21.0.13 released after September 2026, Oracle JDK 21 transitions to the Oracle Technology Network License Agreement (OTN). | Choose when your organization has clearly verified Oracle licensing rights and support requirements. Read the OTN terms or hold appropriate support entitlements before deploying. |
 
-Nguồn vòng đời: [Adoptium Support](https://adoptium.net/support), [Amazon Corretto FAQs](https://aws.amazon.com/corretto/faqs/) và [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html). Adoptium cung cấp hỗ trợ cộng đồng và hướng dẫn tìm đơn vị hỗ trợ thương mại trên trang [Temurin Support](https://adoptium.net/support). Với Oracle JDK 21.0.13 trở lên, không mặc định rằng điều khoản miễn phí của các bản 21 trước đó vẫn áp dụng cho triển khai thương mại; xem [Oracle Java SE Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html).
+Lifecycle sources: [Adoptium Support](https://adoptium.net/support), [Amazon Corretto FAQs](https://aws.amazon.com/corretto/faqs/), and [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html). Adoptium provides community support and guidance for finding commercial support providers on the [Temurin Support](https://adoptium.net/support) page. For Oracle JDK 21.0.13 and later, do not assume the free terms from earlier 21 releases still apply to commercial deployments; see the [Oracle Java SE Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html).
 
-Đối với phần lớn dự án cần một JDK 21 miễn phí, Temurin và Corretto là hai lựa chọn thực tế. Chọn một bản phân phối thống nhất cho máy phát triển, máy build và môi trường chạy để giảm khác biệt giữa các môi trường. Nếu doanh nghiệp yêu cầu SLA, hãy chọn nhà cung cấp có hợp đồng hỗ trợ phù hợp; hỗ trợ cộng đồng không thay thế cam kết phản hồi theo SLA.
+For most projects that need a free JDK 21, Temurin and Corretto are two practical options. Standardize on one distribution across developer machines, build machines, and runtime environments to minimize differences between environments. If an enterprise requires an SLA, choose a vendor with an appropriate support contract; community support does not replace an SLA response commitment.
 
-## Kiểm tra môi trường trước khi cập nhật
+## Checking the Environment Before Updating
 
-Mở terminal hoặc PowerShell và ghi nhận phiên bản hiện đang được sử dụng:
+Open a terminal or PowerShell and note the versions currently in use:
 
 ```bash
 java -version
 javac -version
 ```
 
-`java` hiển thị runtime đang được gọi; `javac` xác nhận trình biên dịch của JDK có sẵn. Nếu `javac` không được nhận diện, máy có thể chưa cài JDK hoặc `PATH` chưa trỏ đến thư mục `bin` của JDK.
+`java` displays the runtime being invoked; `javac` confirms that the JDK compiler is available. If `javac` is not recognized, the machine may not have a JDK installed or `PATH` may not point to the JDK's `bin` directory.
 
-Kiểm tra đường dẫn thực thi để biết hệ điều hành đang ưu tiên bản cài nào:
+Check the executable path to see which installation the operating system prioritizes:
 
 ```powershell
 # Windows PowerShell
@@ -38,70 +38,70 @@ $env:JAVA_HOME
 ```
 
 ```bash
-# macOS hoặc Linux
+# macOS or Linux
 command -v java
 echo "$JAVA_HOME"
 ```
 
-Nếu dự án dùng Maven hoặc Gradle, kiểm tra cả JVM mà công cụ build đang chạy:
+If the project uses Maven or Gradle, also check the JVM that the build tool is running on:
 
 ```bash
 mvn -version
 ./gradlew -version
 ```
 
-IDE, Maven, Gradle và các script khởi chạy có thể chọn JDK riêng. Vì vậy, kết quả `java -version` trong terminal chưa đủ để kết luận toàn bộ dự án đã chuyển sang JDK mới.
+IDEs, Maven, Gradle, and launch scripts may select their own JDK. Therefore, the `java -version` output in the terminal alone is not enough to conclude that the entire project has switched to the new JDK.
 
-Trước khi tải bộ cài, xác định hệ điều hành và kiến trúc CPU. Chọn đúng gói `x64` (Intel/AMD 64-bit) hoặc `aarch64`/`ARM64` (ARM 64-bit), đúng hệ điều hành và đúng major version 21. Khi phát triển Java, chọn gói **JDK** để có cả `java`, `javac` và các công cụ phát triển.
+Before downloading an installer, identify the operating system and CPU architecture. Choose the right `x64` (Intel/AMD 64-bit) or `aarch64`/`ARM64` (ARM 64-bit) package, the right operating system, and major version 21. When developing in Java, select the **JDK** package so you get `java`, `javac`, and the development tools.
 
-## Tải và cài đặt JDK 21
+## Downloading and Installing JDK 21
 
-Chỉ tải bản phát hành ổn định từ trang chính thức của nhà cung cấp hoặc repository chính thức của họ. Không dùng bản nightly, bản early-access hoặc một bản lưu trữ cũ làm môi trường phát triển thường ngày. Trang tải của [Eclipse Temurin 21](https://adoptium.net/temurin/releases/?version=21) cho phép chọn phiên bản, hệ điều hành, kiến trúc và định dạng gói. [Trang tải Amazon Corretto 21](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/downloads-list.html) cung cấp các gói cài đặt cùng checksum SHA-256 và chữ ký cho những định dạng tương ứng.
+Download only stable releases from the vendor's official website or official repository. Do not use nightly builds, early-access builds, or an old archived release as your daily development environment. The [Eclipse Temurin 21](https://adoptium.net/temurin/releases/?version=21) download page lets you choose the version, operating system, architecture, and package format. The [Amazon Corretto 21 download page](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/downloads-list.html) provides installation packages along with SHA-256 checksums and signatures for the corresponding formats.
 
 ### Windows
 
-1. Mở trang tải Temurin 21 hoặc Corretto 21, chọn **JDK**, Windows và kiến trúc CPU của máy. Với Temurin, tải gói `.msi`; với Corretto, tải bộ cài `.msi` dành cho Windows.
-2. Đối chiếu SHA-256 của tệp tải về với giá trị do nhà cung cấp công bố. Trong PowerShell, chạy:
+1. Open the Temurin 21 or Corretto 21 download page, and choose **JDK**, Windows, and your machine's CPU architecture. For Temurin, download the `.msi` package; for Corretto, download the Windows `.msi` installer.
+2. Verify the SHA-256 checksum of the downloaded file against the value published by the vendor. In PowerShell, run:
 
    ```powershell
    Get-FileHash .\ten-goi-cai.msi -Algorithm SHA256
    ```
 
-3. Chạy tệp `.msi` và hoàn tất trình cài đặt. Ghi lại thư mục cài đặt JDK 21 vừa tạo.
-4. Mở **System Properties → Advanced → Environment Variables**. Tạo hoặc cập nhật biến `JAVA_HOME` trỏ đến thư mục gốc của JDK, ví dụ `C:\Program Files\Eclipse Adoptium\<thu-muc-jdk-21>`; thêm `%JAVA_HOME%\bin` vào `Path` và đặt mục này trước các đường dẫn Java cũ.
-5. Mở một cửa sổ terminal mới để kiểm tra biến môi trường đã được nạp.
+3. Run the `.msi` file and complete the installer. Note the JDK 21 installation directory that was created.
+4. Open **System Properties → Advanced → Environment Variables**. Create or update the `JAVA_HOME` variable to point to the JDK root directory, for example `C:\Program Files\Eclipse Adoptium\<jdk-21-directory>`; add `%JAVA_HOME%\bin` to `Path` and place it before any older Java paths.
+5. Open a new terminal window to verify that the environment variables have been loaded.
 
-Nếu cài Amazon Corretto bằng MSI, tài liệu AWS cũng yêu cầu đặt `JAVA_HOME` đến thư mục cài đặt của phiên bản hiện tại và thêm `%JAVA_HOME%\bin` vào `PATH`. Tham khảo [hướng dẫn cài Corretto 21 trên Windows](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/windows-install.html).
+If installing Amazon Corretto via MSI, AWS documentation also requires setting `JAVA_HOME` to the current version's installation directory and adding `%JAVA_HOME%\bin` to `PATH`. Refer to the [Corretto 21 Windows installation guide](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/windows-install.html).
 
 ### macOS
 
-1. Tải gói `.pkg` của Temurin 21 hoặc Corretto 21. Chọn đúng kiến trúc Intel (`x64`) hoặc Apple Silicon (`aarch64`).
-2. Kiểm tra checksum SHA-256 nếu trang tải cung cấp giá trị này. Có thể tính checksum bằng:
+1. Download the `.pkg` package for Temurin 21 or Corretto 21. Select the matching Intel (`x64`) or Apple Silicon (`aarch64`) architecture.
+2. Verify the SHA-256 checksum if the download page provides one. You can compute the checksum with:
 
    ```bash
    shasum -a 256 ten-goi-cai.pkg
    ```
 
-3. Mở tệp `.pkg` và làm theo trình cài đặt. Sau khi cài, liệt kê các JDK mà macOS nhận diện:
+3. Open the `.pkg` file and follow the installer. After installing, list the JDKs recognized by macOS:
 
    ```bash
    /usr/libexec/java_home -V
    ```
 
-4. Chọn JDK 21 cho terminal hiện tại:
+4. Select JDK 21 for the current terminal:
 
    ```bash
    export JAVA_HOME=$(/usr/libexec/java_home -v 21)
    export PATH="$JAVA_HOME/bin:$PATH"
    ```
 
-   Để áp dụng cho các phiên terminal tiếp theo, thêm hai dòng `export` vào file cấu hình shell đang dùng, thường là `~/.zshrc` với zsh hoặc `~/.bash_profile` với bash, rồi mở terminal mới.
+   To apply this to subsequent terminal sessions, add those two `export` lines to your shell configuration file—typically `~/.zshrc` for zsh or `~/.bash_profile` for bash—and open a new terminal.
 
-AWS mô tả vị trí cài Corretto 21 trong `/Library/Java/JavaVirtualMachines/` và cách chọn `JAVA_HOME` trong [hướng dẫn cài Corretto trên macOS](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/macos-install.html). Lệnh `java_home -v 21` giúp chọn JDK 21 mà macOS nhận diện thay vì phải tự ghi một thư mục có số bản vá cụ thể.
+AWS documents the Corretto 21 installation location under `/Library/Java/JavaVirtualMachines/` and how to select `JAVA_HOME` in the [Corretto macOS installation guide](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/macos-install.html). The `java_home -v 21` command selects a JDK 21 recognized by macOS instead of hardcoding a directory containing a specific patch number.
 
-### Debian hoặc Ubuntu Linux
+### Debian or Ubuntu Linux
 
-Ví dụ dưới đây cài Amazon Corretto 21 từ repository chính thức của AWS. Thao tác thêm khóa và repository một lần trên máy:
+The example below installs Amazon Corretto 21 from the official AWS repository. Add the key and repository once on the machine:
 
 ```bash
 wget -O - https://apt.corretto.aws/corretto.key \
@@ -111,112 +111,112 @@ echo "deb [signed-by=/usr/share/keyrings/corretto-keyring.gpg] https://apt.corre
   | sudo tee /etc/apt/sources.list.d/corretto.list
 ```
 
-Cập nhật danh sách gói và cài JDK 21:
+Update the package index and install JDK 21:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y java-21-amazon-corretto-jdk
 ```
 
-Nếu đã cài gói này và chỉ muốn lấy bản vá mới nhất trong nhánh 21, chạy:
+If this package is already installed and you only want the latest patch in the 21 branch, run:
 
 ```bash
 sudo apt-get update
 sudo apt-get install --only-upgrade java-21-amazon-corretto-jdk
 ```
 
-### Linux dùng RPM (Amazon Linux, RHEL hoặc hệ tương thích)
+### RPM-Based Linux (Amazon Linux, RHEL, or Compatible Systems)
 
-Thêm khóa và repository Corretto chính thức:
+Add the official Corretto key and repository:
 
 ```bash
 sudo rpm --import https://yum.corretto.aws/corretto.key
 sudo curl -L -o /etc/yum.repos.d/corretto.repo https://yum.corretto.aws/corretto.repo
 ```
 
-Cài JDK 21:
+Install JDK 21:
 
 ```bash
 sudo yum install -y java-21-amazon-corretto-devel
 ```
 
-Khi cần cập nhật bản vá cho gói đã cài:
+When you need to update the installed package with new patches:
 
 ```bash
 sudo yum update java-21-amazon-corretto-devel
 ```
 
-Trên hệ dùng `dnf`, có thể thay lệnh `yum` tương ứng bằng `dnf`. Tên gói và hướng dẫn theo từng bản phân phối được duy trì trong tài liệu [cài Corretto 21 trên Linux](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/generic-linux-install.html). Nếu chọn Temurin, hãy làm theo hướng dẫn repository chính thức tại [Adoptium Linux installation](https://adoptium.net/installation/linux/) và cài gói `temurin-21-jdk`.
+On systems using `dnf`, you can replace `yum` with `dnf` in the corresponding commands. Package names and distribution-specific instructions are maintained in the [Corretto 21 Linux installation guide](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/generic-linux-install.html). If you choose Temurin, follow the official repository instructions at [Adoptium Linux installation](https://adoptium.net/installation/linux/) and install the `temurin-21-jdk` package.
 
-## Chọn JDK 21 làm phiên bản đang hoạt động
+## Selecting JDK 21 as the Active Version
 
-Có thể cài nhiều major version Java trên cùng một máy. Sau khi cài bản cập nhật, cần bảo đảm `JAVA_HOME` và `PATH` cùng trỏ đến JDK 21 mong muốn.
+Multiple Java major versions can be installed on the same machine. After installing an update, ensure that both `JAVA_HOME` and `PATH` point to the intended JDK 21.
 
-- **Windows:** `JAVA_HOME` phải trỏ đến thư mục gốc của JDK 21; mục `%JAVA_HOME%\bin` nên đứng trước đường dẫn Java cũ trong `Path`. Cập nhật đường dẫn nếu thư mục cài đặt thay đổi sau khi nâng cấp.
-- **macOS:** dùng `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` để chọn một JDK 21 đã cài. Đặt `$JAVA_HOME/bin` ở đầu `PATH`.
-- **Debian/Ubuntu:** nếu nhiều JDK cùng tồn tại, chọn runtime và compiler bằng `sudo update-alternatives --config java` và `sudo update-alternatives --config javac`.
-- **RPM-based Linux:** trên hệ dùng alternatives, chọn lần lượt `java` và `javac` bằng `sudo alternatives --config java` và `sudo alternatives --config javac`.
+- **Windows:** `JAVA_HOME` must point to the JDK 21 root directory; the `%JAVA_HOME%\bin` entry should appear before older Java paths in `Path`. Update the path if the installation directory changes after an upgrade.
+- **macOS:** use `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` to select an installed JDK 21. Place `$JAVA_HOME/bin` at the front of `PATH`.
+- **Debian/Ubuntu:** if multiple JDKs coexist, select the runtime and compiler using `sudo update-alternatives --config java` and `sudo update-alternatives --config javac`.
+- **RPM-based Linux:** on systems using alternatives, select `java` and `javac` respectively with `sudo alternatives --config java` and `sudo alternatives --config javac`.
 
-Không chỉ kiểm tra `java`. Một số dự án gọi trực tiếp `javac`, Maven hoặc Gradle; các công cụ này cũng phải sử dụng cùng JDK 21. Trong IDE, kiểm tra **Project SDK/JDK**, JVM chạy Gradle và JDK của Maven runner nếu có cấu hình riêng.
+Do not check only `java`. Some projects invoke `javac`, Maven, or Gradle directly; these tools must also use the same JDK 21. In your IDE, check the **Project SDK/JDK**, the JVM running Gradle, and the Maven runner JDK if configured separately.
 
-## Xác minh sau khi cài đặt hoặc cập nhật
+## Verifying After Installation or Update
 
-Đóng và mở lại terminal, sau đó chạy:
+Close and reopen the terminal, then run:
 
 ```bash
 java -version
 javac -version
 ```
 
-Kết quả phải cho biết major version `21` và patch version đang được cài, ví dụ `21.0.13`. Chuỗi thông tin cũng nên nhận diện đúng nhà cung cấp mà bạn đã chọn, chẳng hạn `Temurin` hoặc `Corretto`. Nếu `java` hiển thị 21 nhưng `javac` không tồn tại hoặc hiển thị major version khác, hãy kiểm tra lại `JAVA_HOME` và thứ tự `PATH`.
+The output should report major version `21` and the installed patch version, for example `21.0.13`. The version string should also identify the vendor you selected, such as `Temurin` or `Corretto`. If `java` reports 21 but `javac` does not exist or reports a different major version, check `JAVA_HOME` and the order of entries in `PATH`.
 
-Tiếp tục xác minh công cụ build:
+Continue by verifying the build tools:
 
 ```bash
 mvn -version
 ./gradlew -version
 ```
 
-Kiểm tra dòng JVM trong kết quả. Sau đó chạy build và các bài kiểm thử của dự án. Nếu terminal dùng JDK 21 nhưng build vẫn dùng phiên bản khác, kiểm tra cấu hình JDK của IDE, Maven toolchain hoặc Gradle Java toolchain. Khởi động lại terminal, IDE hoặc tiến trình build nền sau khi đổi biến môi trường để chúng nhận cấu hình mới.
+Check the JVM line in the output. Then run the project's build and tests. If the terminal uses JDK 21 but the build still uses another version, check the IDE's JDK settings, Maven toolchains, or Gradle Java toolchains. Restart the terminal, IDE, or background build daemon after changing environment variables so they pick up the new configuration.
 
-Giữ bản JDK cũ trong thời gian xác minh ứng dụng và các dịch vụ phụ thuộc. Chỉ gỡ bản cũ sau khi xác nhận không còn công cụ hoặc ứng dụng nào cần nó.
+Keep the older JDK while verifying the application and dependent services. Remove the old version only after confirming that no tool or application still needs it.
 
-## Duy trì các bản cập nhật JDK 21
+## Maintaining JDK 21 Updates
 
-Các bản cập nhật bảo trì OpenJDK thường được phát hành theo chu kỳ hàng quý, thường rơi vào tháng 1, 4, 7 và 10. Adoptium công bố lịch phát hành theo chu kỳ này; Corretto cũng lên kế hoạch cập nhật hàng quý và có thể phát hành bản sửa lỗi khẩn cấp ngoài lịch. Theo dõi trang phát hành và lịch hỗ trợ của chính nhà cung cấp thay vì chỉ kiểm tra một lần khi cài đặt.
+OpenJDK maintenance updates are typically released on a quarterly cycle, usually in January, April, July, and October. Adoptium publishes its release schedule on this cycle; Corretto also plans quarterly updates and may issue out-of-band emergency fixes. Follow your specific vendor's release page and support schedule rather than checking only once at installation time.
 
-Quy trình cập nhật định kỳ nên gồm các bước sau:
+A periodic update workflow should include the following steps:
 
-1. Kiểm tra trang phát hành hoặc repository chính thức để xác định bản vá JDK 21 mới nhất và tình trạng hỗ trợ của nhà cung cấp.
-2. Cập nhật gói JDK 21 qua repository/package manager đã cấu hình hoặc tải bộ cài mới từ trang chính thức. Giữ major version 21 nếu dự án vẫn yêu cầu Java 21.
-3. Kiểm tra checksum hoặc chữ ký số theo thông tin nhà cung cấp công bố trước khi cài gói tải thủ công.
-4. Cập nhật `JAVA_HOME` nếu đường dẫn cài đặt thay đổi; kiểm tra lại `PATH`, IDE và công cụ build.
-5. Chạy `java -version`, `javac -version`, build và test của dự án. Ghi nhận phiên bản JDK đã xác minh trong tài liệu môi trường hoặc pipeline CI.
-6. Theo dõi thời hạn hỗ trợ của nhà cung cấp và lên kế hoạch chuyển sang một LTS còn được duy trì trước khi dòng JDK 21 kết thúc hỗ trợ.
+1. Check the official release page or repository to identify the latest JDK 21 patch release and the vendor's support status.
+2. Update the JDK 21 package through the configured repository/package manager or download the new installer from the official page. Keep major version 21 if the project still requires Java 21.
+3. Verify the checksum or digital signature published by the vendor before installing a manually downloaded package.
+4. Update `JAVA_HOME` if the installation path changes; re-check `PATH`, the IDE, and build tools.
+5. Run `java -version`, `javac -version`, and the project's build and tests. Record the verified JDK version in environment documentation or the CI pipeline.
+6. Monitor the vendor's end-of-support timeline and plan a migration to a supported LTS release before the JDK 21 line reaches end of support.
 
-Khi cấu hình CI, chỉ định rõ phân phối và major version, ví dụ Temurin 21 hoặc Corretto 21. Nếu yêu cầu build có thể tái lập tuyệt đối, ghi nhận cả số hiệu bản vá/build đã kiểm thử và chủ động cập nhật nó theo lịch. Nếu chỉ khóa major version, cấu hình pipeline làm mới JDK theo lịch cập nhật để tiếp nhận các bản vá bảo mật trong nhánh 21.
+When configuring CI, specify both the distribution and major version, such as Temurin 21 or Corretto 21. If strict build reproducibility is required, pin the exact tested patch/build number and update it proactively on a schedule. If you only lock the major version, configure the pipeline to refresh the JDK on an update schedule to pick up security patches in the 21 branch.
 
-## Xử lý một số lỗi thường gặp
+## Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | How to Check and Fix |
 | --- | --- | --- |
-| `java -version` vẫn hiển thị Java 17 hoặc một phiên bản cũ | `PATH` ưu tiên thư mục Java cũ hoặc terminal chưa nạp biến môi trường mới. | Kiểm tra `where.exe java` trên Windows hoặc `command -v java` trên macOS/Linux; đưa `%JAVA_HOME%\bin` hoặc `$JAVA_HOME/bin` của JDK 21 lên trước. Mở terminal mới. |
-| `java` chạy được nhưng `javac` không tồn tại | Máy chỉ có runtime hoặc `PATH` không chứa thư mục `bin` của JDK. | Cài đúng gói JDK và kiểm tra `JAVA_HOME` trỏ đến thư mục gốc của JDK 21. |
-| `java` và `javac` hiển thị hai phiên bản khác nhau | Hai lệnh được phân giải từ các đường dẫn khác nhau hoặc cấu hình alternatives chưa đồng bộ. | Kiểm tra đường dẫn của cả hai lệnh; chọn lại `java` và `javac` bằng công cụ alternatives trên Linux. |
-| Terminal dùng Java 21 nhưng IDE/build dùng phiên bản khác | IDE, Maven runner, Gradle JVM hoặc toolchain có cấu hình JDK riêng. | Chọn JDK 21 trong cấu hình dự án và công cụ build; chạy lại `mvn -version` hoặc `./gradlew -version`. |
-| Bộ cài không chạy hoặc báo sai kiến trúc | Tải nhầm gói x64 cho máy ARM64 hoặc ngược lại, hoặc chọn sai hệ điều hành. | Kiểm tra kiến trúc máy và tải lại gói tương ứng từ trang nhà cung cấp. |
-| Checksum hoặc chữ ký không khớp | Tệp tải bị hỏng, tải sai nguồn hoặc nội dung không trùng với bản phát hành được công bố. | Không cài tệp đó. Tải lại từ nguồn chính thức và xác minh lại checksum/chữ ký. |
+| `java -version` still shows Java 17 or an older version | `PATH` prioritizes an older Java directory, or the terminal has not loaded the new environment variables. | Check `where.exe java` on Windows or `command -v java` on macOS/Linux; place `%JAVA_HOME%\bin` or `$JAVA_HOME/bin` for JDK 21 first. Open a new terminal. |
+| `java` runs, but `javac` does not exist | Only a runtime is installed, or `PATH` does not include the JDK's `bin` directory. | Install the full JDK package and verify `JAVA_HOME` points to the JDK 21 root directory. |
+| `java` and `javac` show two different versions | The two commands resolve from different paths, or the alternatives configuration is out of sync. | Check the paths of both commands; re-select `java` and `javac` using the alternatives tool on Linux. |
+| Terminal uses Java 21, but IDE/build uses another version | The IDE, Maven runner, Gradle JVM, or toolchain has a separate JDK configuration. | Select JDK 21 in the project and build tool configuration; re-run `mvn -version` or `./gradlew -version`. |
+| Installer fails to run or reports wrong architecture | Wrong package downloaded (x64 for an ARM64 machine or vice versa), or wrong operating system selected. | Check the machine architecture and download the matching package from the vendor's page. |
+| Checksum or signature mismatch | Downloaded file is corrupted, came from the wrong source, or does not match the published release. | Do not install that file. Re-download from the official source and re-verify the checksum/signature. |
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Eclipse Temurin 21 — bản phát hành và bộ cài](https://adoptium.net/temurin/releases/?version=21)
-- [Adoptium — lịch phát hành và thời hạn hỗ trợ](https://adoptium.net/support)
-- [Adoptium — hướng dẫn cài đặt theo hệ điều hành](https://adoptium.net/installation)
-- [Adoptium — cài Temurin trên Linux](https://adoptium.net/installation/linux/)
-- [Amazon Corretto — lịch hỗ trợ](https://aws.amazon.com/corretto/faqs/)
-- [Amazon Corretto 21 — bộ tải, checksum và chữ ký](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/downloads-list.html)
-- [Amazon Corretto 21 — cài đặt trên Windows](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/windows-install.html)
-- [Amazon Corretto 21 — cài đặt trên macOS](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/macos-install.html)
-- [Amazon Corretto 21 — cài đặt trên Linux](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/generic-linux-install.html)
+- [Eclipse Temurin 21 — Releases and Installers](https://adoptium.net/temurin/releases/?version=21)
+- [Adoptium — Release Schedule and Support Timeline](https://adoptium.net/support)
+- [Adoptium — Installation Guides by Operating System](https://adoptium.net/installation)
+- [Adoptium — Installing Temurin on Linux](https://adoptium.net/installation/linux/)
+- [Amazon Corretto — Support Schedule](https://aws.amazon.com/corretto/faqs/)
+- [Amazon Corretto 21 — Downloads, Checksums, and Signatures](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/downloads-list.html)
+- [Amazon Corretto 21 — Windows Installation](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/windows-install.html)
+- [Amazon Corretto 21 — macOS Installation](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/macos-install.html)
+- [Amazon Corretto 21 — Linux Installation](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/generic-linux-install.html)
 - [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
 - [Oracle — Java SE Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html)

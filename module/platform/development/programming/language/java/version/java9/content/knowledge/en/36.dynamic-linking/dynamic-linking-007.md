@@ -1,73 +1,73 @@
-# Phân biệt API liên kết động với một bộ thực thi ngôn ngữ cụ thể
+# Distinguishing Dynamic Linking APIs from a Specific Language Runtime
 
-## Mục tiêu
+## Objectives
 
-Java cung cấp các API cấp thấp trong `java.lang.invoke` để hỗ trợ liên kết và gọi phương thức động trên JVM. Các thành phần chính gồm `MethodHandle`, `MethodType`, `MethodHandles.Lookup`, `CallSite` và cơ chế bytecode `invokedynamic`.
+Java provides low-level APIs in `java.lang.invoke` to support dynamic linking and method invocation on the JVM. The main components include `MethodHandle`, `MethodType`, `MethodHandles.Lookup`, `CallSite`, and the `invokedynamic` bytecode mechanism.
 
-Những API này là **cơ chế nền tảng**, không phải một bộ thực thi ngôn ngữ động hoàn chỉnh. Một language runtime như runtime của Groovy, JRuby hoặc một ngôn ngữ riêng chạy trên JVM phải tự định nghĩa ngữ nghĩa của ngôn ngữ: cách tìm phương thức, truy cập thuộc tính, chuyển kiểu, chọn overload, xử lý toán tử, báo lỗi và cache kết quả phân giải.
+These APIs are **foundational mechanisms**, not a complete dynamic language runtime. A language runtime such as Groovy, JRuby, or a custom language running on the JVM must define the language's semantics itself: how methods are looked up, how properties are accessed, how types are converted, how overloads are selected, how operators are handled, how errors are reported, and how resolution results are cached.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-1. **JVM:** cung cấp instruction, quy tắc liên kết, kiểm tra kiểu của call site và thực thi target.
-2. **Dynamic-linking API:** cung cấp các đối tượng và công cụ để xây dựng target có kiểu, kết hợp method handle và quản lý call site.
-3. **Language implementation/runtime:** quyết định một biểu thức của ngôn ngữ có nghĩa gì và target nào phải được gọi.
+1. **JVM:** provides the instruction, linking rules, call site type checking, and target execution.
+2. **Dynamic-linking API:** provides the objects and tools to build typed targets, compose method handles, and manage call sites.
+3. **Language implementation/runtime:** decides what a language expression means and which target must be invoked.
 
-API liên kết động cho phép xây dựng một runtime; bản thân API không thay thế runtime đó.
+The dynamic linking API enables building a runtime; the API itself does not replace that runtime.
 
-## 1. Dynamic linking trong JVM là gì?
+## 1. What Is Dynamic Linking in the JVM?
 
-Liên kết động là quá trình xác định hành vi của một điểm gọi tại thời điểm chạy. Với bytecode `invokedynamic`, mỗi vị trí instruction có một dynamic call site riêng.
+Dynamic linking is the process of determining the behavior of a call point at runtime. With the `invokedynamic` bytecode instruction, each instruction site has its own dynamic call site.
 
-Khi JVM gặp một `invokedynamic` chưa được liên kết, JVM gọi bootstrap method được khai báo cho instruction đó. Bootstrap method nhận thông tin về bên gọi, tên thao tác và kiểu lời gọi, rồi trả về một `CallSite` chứa target `MethodHandle`.
+When the JVM encounters an unlinked `invokedynamic`, it invokes the bootstrap method declared for that instruction. The bootstrap method receives information about the caller, the operation name, and the call signature, and returns a `CallSite` containing a target `MethodHandle`.
 
-Trình tự khái quát:
+General sequence:
 
 ~~~text
-Bytecode có invokedynamic
+Bytecode with invokedynamic
           |
           v
-Call site chưa được liên kết
+Unlinked call site
           |
           v
-JVM gọi bootstrap method
+JVM invokes bootstrap method
           |
-          +--> MethodHandles.Lookup của caller
-          +--> Tên thao tác
-          +--> MethodType của lời gọi
-          +--> Các static bootstrap arguments (nếu có)
-          |
-          v
-Bootstrap tạo MethodHandle target
+          +--> Caller's MethodHandles.Lookup
+          +--> Operation name
+          +--> Call's MethodType
+          +--> Static bootstrap arguments (if any)
           |
           v
-Bootstrap trả về CallSite
+Bootstrap builds target MethodHandle
           |
           v
-JVM kiểm tra kiểu target và liên kết call site
+Bootstrap returns CallSite
           |
           v
-Các lần gọi sau dùng target của CallSite
+JVM verifies target type and links call site
+          |
+          v
+Subsequent calls use CallSite's target
 ~~~
 
-Một call site có kiểu được xác định bởi descriptor trong bytecode. Kiểu target của CallSite phải khớp chính xác với kiểu lời gọi đó. Nếu bootstrap không trả về CallSite hợp lệ hoặc target sai kiểu, quá trình liên kết thất bại và JVM báo `BootstrapMethodError`.
+A call site has a type determined by the descriptor in bytecode. The `CallSite` target type must match that call signature exactly. If the bootstrap fails to return a valid `CallSite` or the target has the wrong type, linking fails and the JVM throws `BootstrapMethodError`.
 
-JVM cung cấp cơ chế liên kết và thực thi target. JVM không tự suy luận rằng một lời gọi có nghĩa là gọi method theo duck typing, tìm property động hay áp dụng quy tắc overload riêng của một ngôn ngữ.
+The JVM provides the mechanism to link and execute the target. The JVM does not infer on its own that a call means duck-typed method invocation, dynamic property lookup, or applying a language's custom overload rules.
 
-## 2. Các thành phần của API java.lang.invoke
+## 2. Components of the java.lang.invoke API
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `MethodType` | Mô tả kiểu trả về và danh sách kiểu tham số của lời gọi |
-| `MethodHandle` | Tham chiếu có kiểu đến method, constructor, getter, setter hoặc thao tác tương tự; có thể gọi trực tiếp |
-| `MethodHandles.Lookup` | Tạo MethodHandle sau khi kiểm tra quyền truy cập theo ngữ cảnh lookup |
-| `MethodHandles` | Cung cấp factory và combinator để tìm, biến đổi hoặc ghép MethodHandle |
-| `CallSite` | Giữ target MethodHandle gắn với một điểm gọi động |
-| `invokedynamic` | Bytecode instruction dùng bootstrap method để liên kết call site |
-| `SwitchPoint` | Hỗ trợ vô hiệu hóa một nhánh target đã được bảo vệ khi điều kiện cache thay đổi |
+| `MethodType` | Describes the return type and list of parameter types of an invocation |
+| `MethodHandle` | Typed reference to a method, constructor, getter, setter, or similar operation; directly invocable |
+| `MethodHandles.Lookup` | Creates `MethodHandle` instances after checking access rights in the lookup context |
+| `MethodHandles` | Provides factories and combinators to look up, adapt, or compose `MethodHandle`s |
+| `CallSite` | Holds the target `MethodHandle` attached to a dynamic call point |
+| `invokedynamic` | Bytecode instruction that uses a bootstrap method to link a call site |
+| `SwitchPoint` | Supports invalidating a guarded target branch when cache conditions change |
 
 ### MethodType
 
-`MethodType` mô tả chữ ký lời gọi, gồm kiểu trả về và kiểu của từng tham số.
+`MethodType` describes an invocation signature, consisting of a return type and each parameter type.
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -76,15 +76,15 @@ MethodType type = MethodType.methodType(
 );
 ~~~
 
-Kiểu trên biểu diễn một lời gọi nhận `Object` và trả về `String`, tức `(Object)String`.
+The type above represents an invocation taking `Object` and returning `String`, i.e., `(Object)String`.
 
-Descriptor này là hợp đồng kiểu của call site. Runtime có thể chọn target khác nhau theo đối tượng thực tế, nhưng mọi target được gắn vào cùng call site vẫn phải có kiểu phù hợp với descriptor.
+This descriptor is the call site's type contract. The runtime may choose different targets depending on the actual object, but every target attached to the same call site must conform to the descriptor's type.
 
 ### MethodHandle
 
-`MethodHandle` là một tham chiếu có kiểu, có thể thực thi trực tiếp. Nó khác một chuỗi tên method cần tra cứu mỗi lần gọi.
+`MethodHandle` is a typed, directly executable reference. It differs from a method name string that must be looked up on every invocation.
 
-Có thể tìm một static method bằng Lookup:
+A static method can be looked up via `Lookup`:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -96,33 +96,33 @@ MethodHandle handle = lookup.findStatic(
 );
 ~~~
 
-Lookup thực hiện kiểm tra truy cập tại lúc tạo handle. MethodHandle không phải cơ chế bỏ qua visibility, module boundary hoặc các quy tắc truy cập của Java.
+`Lookup` performs access checks when creating the handle. `MethodHandle` is not a mechanism for bypassing visibility, module boundaries, or Java's access rules.
 
-`invokeExact` yêu cầu kiểu lời gọi tại điểm gọi khớp chính xác với MethodHandle. `invoke` cho phép các chuyển đổi kiểu được API hỗ trợ. Khi xây dựng runtime, nên xác định rõ descriptor và chỉ dùng `asType` hoặc các combinator khi thật sự cần chuyển đổi.
+`invokeExact` requires the invocation type at the call point to match the `MethodHandle` exactly. `invoke` allows type conversions supported by the API. When building a runtime, clearly define descriptors and only use `asType` or combinators when conversion is genuinely needed.
 
 ### MethodHandles.Lookup
 
-Lookup đại diện cho quyền truy cập gắn với một lớp/ngữ cảnh cụ thể. Bootstrap method nhận Lookup của caller để runtime có thể thực hiện thao tác phân giải theo quyền truy cập được cấp.
+`Lookup` represents access privileges bound to a specific class/context. A bootstrap method receives the caller's `Lookup` so the runtime can perform resolution under the granted access privileges.
 
-Lookup không phải quyền truy cập toàn cục. Nếu runtime cố tìm một thành viên không được phép truy cập, thao tác tìm handle có thể thất bại. Module encapsulation và access control vẫn có hiệu lực.
+`Lookup` is not global access privilege. If the runtime attempts to look up an inaccessible member, handle lookup can fail. Module encapsulation and access control remain in effect.
 
 ### CallSite
 
-`CallSite` là đối tượng giữ target MethodHandle. Ba implementation tiêu chuẩn thường gặp:
+`CallSite` is the object holding the target `MethodHandle`. Three common standard implementations:
 
-| Loại | Hành vi target | Khi phù hợp |
+| Type | Target behavior | When suitable |
 |---|---|---|
-| `ConstantCallSite` | Target cố định sau khi tạo | Liên kết ổn định, không cần đổi target |
-| `MutableCallSite` | Target có thể thay đổi như một field thông thường | Cần relink hoặc cập nhật chiến lược dispatch |
-| `VolatileCallSite` | Target có semantics của volatile field | Target thay đổi và cần visibility giữa các thread theo volatile semantics |
+| `ConstantCallSite` | Target is fixed after creation | Stable linkage, no need to swap targets |
+| `MutableCallSite` | Target can change like an ordinary field | Relinking or updating dispatch strategy is needed |
+| `VolatileCallSite` | Target has volatile field semantics | Target changes and cross-thread visibility with volatile semantics is required |
 
-Với `MutableCallSite`, thay đổi target bằng `setTarget` không tự bảo đảm mọi thread khác lập tức thấy target mới. Có thể gọi `MutableCallSite.syncAll(...)` khi cần công bố thay đổi cho các thread khác. Nếu cần visibility volatile cho các lần đọc target, xem xét `VolatileCallSite`.
+With `MutableCallSite`, changing the target with `setTarget` does not guarantee all other threads see the new target immediately. `MutableCallSite.syncAll(...)` can be called when changes need to be published to other threads. If volatile visibility is needed for target reads, consider `VolatileCallSite`.
 
-## 3. Bootstrap method làm gì?
+## 3. What Does a Bootstrap Method Do?
 
-Bootstrap method là cầu nối giữa một instruction `invokedynamic` và logic liên kết của runtime.
+A bootstrap method is the bridge between an `invokedynamic` instruction and the runtime's linking logic.
 
-Một bootstrap method thông dụng có dạng:
+A typical bootstrap method has the signature:
 
 ~~~java
 public static CallSite bootstrap(
@@ -140,98 +140,98 @@ public static CallSite bootstrap(
 }
 ~~~
 
-Đây là ví dụ minh họa khi method được tìm thấy có thể truy cập từ Lookup của caller và có đúng kiểu `callSiteType`.
+This is an illustrative example when the located method is accessible via the caller's `Lookup` and has the exact type `callSiteType`.
 
-Khi instruction `invokedynamic` liên kết, JVM truyền vào:
+When an `invokedynamic` instruction links, the JVM passes in:
 
-- Lookup đại diện cho caller class.
-- Tên thao tác được ghi trong call-site specifier.
-- MethodType của lời gọi.
-- Các static bootstrap argument nếu instruction có khai báo.
+- A `Lookup` representing the caller class.
+- The operation name recorded in the call-site specifier.
+- The `MethodType` of the call.
+- Any static bootstrap arguments if declared by the instruction.
 
-Bootstrap phải trả về một CallSite có target phù hợp với MethodType. Tên thao tác và các static argument là dữ liệu để runtime quyết định cách phân giải; JVM không tự hiểu ngữ nghĩa của các tên như `getProperty`, `invokeMethod` hay `plus`.
+The bootstrap must return a `CallSite` whose target conforms to `MethodType`. The operation name and static arguments are data for the runtime to decide how to resolve; the JVM does not inherently understand the semantics of names like `getProperty`, `invokeMethod`, or `plus`.
 
-Gọi một method tên `bootstrap` trực tiếp từ Java chỉ là một method call bình thường. Bootstrap chỉ được JVM sử dụng theo cơ chế trên khi bytecode có instruction `invokedynamic` trỏ đến bootstrap method đó.
+Calling a method named `bootstrap` directly from Java is just a normal method call. A bootstrap is only used by the JVM in the manner above when bytecode contains an `invokedynamic` instruction pointing to that bootstrap method.
 
-## 4. API liên kết động không phải bộ thực thi ngôn ngữ
+## 4. Dynamic Linking APIs Are Not a Language Runtime
 
-Một bộ thực thi ngôn ngữ phải định nghĩa và triển khai các quy tắc riêng của ngôn ngữ. Ví dụ, với biểu thức:
+A language runtime must define and implement the language's own rules. For example, given the expression:
 
 ~~~text
 receiver.value(argument)
 ~~~
 
-Một ngôn ngữ động có thể cần quyết định:
+A dynamic language may need to decide:
 
-1. `receiver` có null hay không và lỗi tương ứng là gì.
-2. Property hoặc method `value` được tra cứu trên class, prototype, meta-object hay extension nào.
-3. Có method overload nào phù hợp với kiểu runtime của argument.
-4. Có cần chuyển kiểu, boxing, unboxing hoặc coercion hay không.
-5. Nếu không tìm thấy method, có gọi hook như `methodMissing` hoặc phát sinh lỗi ngôn ngữ hay không.
-6. Kết quả phân giải có thể cache cho các lần gọi tiếp theo hay không.
-7. Khi class, object shape hoặc meta-class thay đổi, cache cần được vô hiệu hóa thế nào.
+1. Whether `receiver` can be null and what the corresponding error is.
+2. Which class, prototype, meta-object, or extension is searched for property or method `value`.
+3. Which overloaded method matches the runtime type of `argument`.
+4. Whether type conversion, boxing, unboxing, or coercion is needed.
+5. If no method is found, whether to invoke a hook like `methodMissing` or raise a language error.
+6. Whether the resolution result can be cached for subsequent calls.
+7. How the cache should be invalidated when a class, object shape, or meta-class changes.
 
-`java.lang.invoke` không định nghĩa các quy tắc trên. Runtime của ngôn ngữ quyết định semantics, sau đó dùng MethodHandle, MethodType, CallSite và các combinator để hiện thực hóa quyết định đó.
+`java.lang.invoke` does not define the rules above. The language runtime decides the semantics, and then uses `MethodHandle`, `MethodType`, `CallSite`, and combinators to realize those decisions.
 
-| Công việc | JVM / dynamic-linking API | Language runtime |
+| Task | JVM / dynamic-linking API | Language runtime |
 |---|---|---|
-| Biểu diễn chữ ký call site | MethodType | Chọn descriptor phù hợp cho thao tác ngôn ngữ |
-| Tạo tham chiếu có kiểu để gọi | MethodHandle | Chọn method/operation theo quy tắc ngôn ngữ |
-| Kiểm tra quyền truy cập | Lookup và JVM access rules | Áp dụng thêm visibility hoặc object model riêng nếu ngôn ngữ có |
-| Liên kết điểm gọi | invokedynamic và bootstrap protocol | Viết bootstrap method và quyết định target |
-| Thay target | CallSite, MutableCallSite, VolatileCallSite | Quyết định khi nào relink hoặc invalidate cache |
-| Chuyển kiểu và overload | Các chuyển đổi được MethodHandle hỗ trợ | Định nghĩa coercion, overload và dispatch của ngôn ngữ |
-| Lỗi ngôn ngữ | JVM truyền exception từ target | Chuyển lỗi thành exception/diagnostic theo semantics ngôn ngữ |
+| Represent call site signature | `MethodType` | Choose appropriate descriptors for language operations |
+| Create typed reference to invoke | `MethodHandle` | Select method/operation according to language rules |
+| Check access rights | `Lookup` and JVM access rules | Enforce additional visibility or custom object model rules if the language has them |
+| Link call point | `invokedynamic` and bootstrap protocol | Write bootstrap method and determine target |
+| Replace target | `CallSite`, `MutableCallSite`, `VolatileCallSite` | Decide when to relink or invalidate caches |
+| Type conversion and overloads | Conversions supported by `MethodHandle` | Define language coercion, overload selection, and dispatch |
+| Language errors | JVM propagates exceptions from target | Translate errors into exceptions/diagnostics per language semantics |
 
-Một runtime có thể dùng `invokedynamic`, nhưng cũng có thể dùng MethodHandle trực tiếp, reflection, interpreter hoặc một tổ hợp nhiều kỹ thuật. Không có yêu cầu rằng mọi ngôn ngữ chạy trên JVM phải dùng cùng một kiến trúc.
+A runtime can use `invokedynamic`, or it can use `MethodHandle` directly, reflection, an interpreter, or a combination of techniques. There is no requirement that every language running on the JVM use the same architecture.
 
-## 5. Vai trò của compiler/front-end và runtime
+## 5. Roles of Compiler/Front-end and Runtime
 
-Một language implementation thường có nhiều phần:
+A language implementation typically has several parts:
 
-- **Parser/front-end:** đọc source, phân tích cú pháp và xây dựng biểu diễn chương trình.
-- **Compiler hoặc bytecode generator:** chuyển biểu thức/ngữ nghĩa thành bytecode, có thể phát ra instruction `invokedynamic`.
-- **Language runtime:** cung cấp object model, dispatch, conversion, method/property lookup, exception semantics và cache.
-- **JVM:** xác minh và thực thi bytecode, liên kết dynamic call site qua bootstrap protocol, quản lý bộ nhớ và thread theo hợp đồng nền tảng.
+- **Parser/front-end:** reads source, parses syntax, and constructs program representations.
+- **Compiler or bytecode generator:** translates expressions/semantics into bytecode, potentially emitting `invokedynamic` instructions.
+- **Language runtime:** provides the object model, dispatch, conversions, method/property lookup, exception semantics, and caches.
+- **JVM:** verifies and executes bytecode, links dynamic call sites via the bootstrap protocol, and manages memory and threads per the platform contract.
 
-Các phần này có thể nằm trong cùng một dự án hoặc được tách thành thư viện và module khác nhau. Điểm quan trọng là Java dynamic-linking API chỉ là một bộ công cụ cho phần liên kết và gọi; nó không tự cung cấp parser, compiler, type system hoặc object model của ngôn ngữ.
+These parts can reside in the same project or be split across different libraries and modules. The key point is that the Java dynamic-linking API is only a toolkit for linking and invocation; it does not supply a language's parser, compiler, type system, or object model.
 
-## 6. Caching và relinking là trách nhiệm của runtime
+## 6. Caching and Relinking Are the Runtime's Responsibility
 
-Tra cứu method/property theo tên và kiểu runtime ở mỗi lần gọi có thể tốn chi phí. Runtime thường cache kết quả phân giải ở call site.
+Looking up a method/property by name and runtime type on every invocation can be costly. Runtimes commonly cache resolution results at the call site.
 
-Một cách triển khai phổ biến là tạo target có guard:
+A common pattern is creating a guarded target:
 
 ~~~text
-Nếu receiver thuộc class/shape đã biết:
-    gọi MethodHandle đã cache
-Ngược lại:
-    chạy fallback để phân giải lại
+If receiver belongs to known class/shape:
+    invoke cached MethodHandle
+Otherwise:
+    run fallback to re-resolve
 ~~~
 
-Các công cụ có thể dùng:
+Available tools:
 
-- `MethodHandles.guardWithTest` để tạo chuỗi kiểm tra điều kiện và chọn target.
-- `MutableCallSite` để thay target sau khi runtime học được cách dispatch.
-- `VolatileCallSite` khi cần semantics visibility volatile cho target thay đổi.
-- `SwitchPoint` để bảo vệ cache và chuyển sang fallback sau khi metadata hoặc class state liên quan bị invalidated.
+- `MethodHandles.guardWithTest` to build chains of condition checks and target selection.
+- `MutableCallSite` to swap the target once the runtime learns how to dispatch.
+- `VolatileCallSite` when volatile visibility semantics are needed for changing targets.
+- `SwitchPoint` to guard a cache and switch to fallback after relevant metadata or class state is invalidated.
 
-Ví dụ: runtime có thể cache rằng một receiver có class C gọi method `render` bằng handle H. Khi class C hoặc meta-class được mở rộng và quy tắc dispatch thay đổi, runtime vô hiệu hóa cache rồi phân giải lại. Quyết định cache lúc nào, điều kiện guard là gì và khi nào invalidation xảy ra thuộc về runtime, không phải JVM tự đoán.
+For example: a runtime can cache that a receiver of class C invokes method `render` using handle H. When class C or a meta-class is extended and dispatch rules change, the runtime invalidates the cache and re-resolves. Deciding when to cache, what the guard checks, and when invalidation happens belongs to the runtime, not the JVM guessing automatically.
 
-Không nên dùng `MutableCallSite` như thể mọi cập nhật đều tự động có visibility xuyên thread. Cần thiết kế đồng bộ cho cache và target theo Java Memory Model.
+Do not use `MutableCallSite` as though every update automatically has cross-thread visibility. Design synchronization for caches and targets according to the Java Memory Model.
 
-## 7. Ví dụ hoàn chỉnh: xây một runtime nhỏ bằng API liên kết động
+## 7. Complete Example: Building a Small Runtime with the Dynamic Linking API
 
-Ví dụ sau mô phỏng một ngôn ngữ nhỏ có quy tắc dispatch theo kiểu runtime:
+The following example simulates a small language with runtime-type dispatch rules:
 
-- String được xử lý bằng quy tắc chuỗi.
-- Integer được xử lý bằng quy tắc số.
-- Kiểu khác đi vào fallback.
-- Runtime có thể chuyển sang strict mode, chỉ chấp nhận String.
+- `String` is handled using string rules.
+- `Integer` is handled using numeric rules.
+- Other types go to the fallback.
+- The runtime can switch to strict mode, accepting only `String`.
 
-Ví dụ dùng MethodType, MethodHandle, Lookup, `guardWithTest`, MutableCallSite và `dynamicInvoker()`. Đây là cách sử dụng CallSite API trực tiếp từ Java; mã không tự phát sinh instruction bytecode `invokedynamic`.
+The example uses `MethodType`, `MethodHandle`, `Lookup`, `guardWithTest`, `MutableCallSite`, and `dynamicInvoker()`. This shows how to use the `CallSite` API directly from Java; the code does not emit `invokedynamic` bytecode instructions itself.
 
-Tệp `DynamicLinkingApiDemo.java`:
+File `DynamicLinkingApiDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -335,14 +335,14 @@ public class DynamicLinkingApiDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all DynamicLinkingApiDemo.java
 java DynamicLinkingApiDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 string:HELLO
@@ -352,20 +352,20 @@ strict:HELLO
 strict rejects Integer
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `CALL_TYPE` đặt hợp đồng cho call site là nhận Object và trả String.
-2. Lookup tìm các static method và tạo MethodHandle có kiểu tương ứng.
-3. `guardWithTest` ghép các điều kiện kiểm tra kiểu với target chuỗi, số và fallback.
-4. MutableCallSite giữ dispatcher và `dynamicInvoker()` cung cấp handle gọi target hiện tại.
-5. `switchToStrictMode()` thay target bằng quy tắc strict; `syncAll` công bố thay đổi target cho các thread khác.
-6. Runtime nhỏ này tự định nghĩa semantics dispatch. JVM/API chỉ cung cấp cách ghép và gọi các target có kiểu.
+1. `CALL_TYPE` sets the contract for the call site to take `Object` and return `String`.
+2. `Lookup` locates the static methods and creates `MethodHandle`s with matching types.
+3. `guardWithTest` combines type-checking predicates with the string, integer, and fallback targets.
+4. `MutableCallSite` holds the dispatcher, and `dynamicInvoker()` provides a handle that invokes the current target.
+5. `switchToStrictMode()` swaps the target to the strict rule; `syncAll` publishes the target change to other threads.
+6. This small runtime defines its own dispatch semantics. The JVM/API only provides the means to compose and invoke typed targets.
 
-Trong một language runtime thật, các guard có thể kiểm tra class, object shape, meta-class hoặc version của cache. Fallback sẽ thực hiện tra cứu theo quy tắc ngôn ngữ, sau đó cập nhật call site nếu phù hợp.
+In a real language runtime, guards might check classes, object shapes, meta-classes, or cache versions. The fallback performs lookups according to the language's rules and then updates the call site if appropriate.
 
-## 8. Ví dụ bootstrap method cho một invokedynamic call site
+## 8. Bootstrap Method Example for an invokedynamic Call Site
 
-Đây là phần minh họa hợp đồng bootstrap mà bytecode có thể tham chiếu:
+This section illustrates the bootstrap contract that bytecode can reference:
 
 ~~~java
 public static CallSite bootstrap(
@@ -383,52 +383,52 @@ public static CallSite bootstrap(
 }
 ~~~
 
-Đoạn này giả định method có tên `operationName` là static, có thể truy cập qua Lookup của caller và có chữ ký chính xác bằng `callSiteType`.
+This snippet assumes the method named `operationName` is static, accessible through the caller's `Lookup`, and has a signature strictly equal to `callSiteType`.
 
-Nếu bytecode phát ra một instruction có descriptor `(Object)String`, bootstrap phải trả về CallSite có target kiểu `(Object)String`. Một target `(String)String` không thể được gắn trực tiếp vào call site đó nếu chưa có bước adaptation phù hợp và kết quả cuối cùng vẫn phải đúng descriptor của call site.
+If bytecode emits an instruction with descriptor `(Object)String`, the bootstrap must return a `CallSite` whose target has type `(Object)String`. A `(String)String` target cannot be installed directly into that call site without an appropriate adaptation step, and the final result must still match the call site's descriptor.
 
-Để bootstrap được JVM gọi, compiler hoặc bytecode generator phải tạo constant-pool/bootstrap metadata và instruction `invokedynamic` trỏ đến bootstrap method. Chỉ khai báo method Java với tên `bootstrap` không tự động biến các lời gọi Java thông thường thành dynamic call site.
+For the bootstrap to be invoked by the JVM, the compiler or bytecode generator must emit constant-pool/bootstrap metadata and an `invokedynamic` instruction pointing to the bootstrap method. Merely declaring a Java method named `bootstrap` does not automatically turn ordinary Java calls into dynamic call sites.
 
-## 9. Java platform dùng dynamic linking cho những việc nào?
+## 9. What Does the Java Platform Use Dynamic Linking For?
 
-Dynamic-linking API không chỉ dành cho ngôn ngữ động. Nền tảng Java cũng dùng cơ chế này cho một số tính năng:
+The dynamic-linking API is not only for dynamic languages. The Java platform itself uses this mechanism for several features:
 
-- Lambda expression và method reference được triển khai thông qua cơ chế bootstrap liên quan đến `LambdaMetafactory`.
-- Từ Java 9, chiến lược nối chuỗi của javac dùng `invokedynamic` với `StringConcatFactory` cho các biểu thức nối chuỗi phù hợp.
-- Các framework hoặc language runtime có thể dùng MethodHandle và CallSite để xây dựng dispatch linh hoạt.
+- Lambda expressions and method references are implemented via a bootstrap mechanism involving `LambdaMetafactory`.
+- Since Java 9, `javac`'s string concatenation strategy uses `invokedynamic` with `StringConcatFactory` for eligible string concatenation expressions.
+- Frameworks or language runtimes can use `MethodHandle` and `CallSite` to build flexible dispatch.
 
-Các ví dụ này cho thấy `invokedynamic` là cơ chế nền tảng tổng quát. Một bootstrap method của JDK có thể triển khai một tính năng của Java; bootstrap method của một language runtime có thể triển khai semantics của một ngôn ngữ khác. Chúng dùng cùng cơ chế JVM nhưng có mục đích và quy tắc cấp ngôn ngữ khác nhau.
+These examples show that `invokedynamic` is a general-purpose foundational mechanism. A JDK bootstrap method can implement a Java language feature; a language runtime's bootstrap method can implement another language's semantics. Both use the same JVM mechanism while having different language-level purposes and rules.
 
-## 10. Lỗi thường gặp và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-| Hiểu nhầm | Thực tế | Cách xử lý |
+| Misconception | Reality | How to handle |
 |---|---|---|
-| Cho rằng invokedynamic tự tìm method theo tên runtime | JVM gọi bootstrap và dùng CallSite mà bootstrap trả về | Runtime tự triển khai tra cứu và dispatch |
-| Cho rằng MethodHandle là một ngôn ngữ động hoàn chỉnh | MethodHandle chỉ là tham chiếu có kiểu để gọi thao tác | Xây semantics ở compiler/runtime |
-| Cho rằng mọi language runtime đều phải dùng invokedynamic | Runtime có thể dùng interpreter, reflection hoặc cách khác | Chọn kiến trúc theo yêu cầu và đo hiệu năng |
-| Cho rằng descriptor của call site thay đổi tùy object | Descriptor của instruction là hợp đồng kiểu cố định | Chọn target phù hợp hoặc dùng descriptor tổng quát như Object |
-| Trả về CallSite có target sai MethodType | Target không khớp descriptor sẽ làm linkage thất bại | Kiểm tra MethodType trước khi trả CallSite |
-| Cho rằng Lookup bỏ qua module access | Lookup giữ quyền truy cập theo ngữ cảnh và access rules | Xử lý visibility/module đúng thiết kế |
-| Dùng MutableCallSite rồi giả định mọi thread thấy target mới ngay | Target mutable có semantics như field thông thường | Dùng syncAll hoặc VolatileCallSite khi phù hợp |
-| Cache method mà không có invalidation | Metadata hoặc class behavior có thể thay đổi | Dùng guard, version hoặc SwitchPoint |
-| Gọi bootstrap trực tiếp rồi nghĩ đã tạo invokedynamic | Lời gọi Java bình thường không tạo bytecode instruction | Dùng compiler/bytecode generator để phát invokedynamic |
-| Đưa quy tắc coercion vào JVM API | Coercion là semantics của ngôn ngữ | Đặt quy tắc ở language runtime |
+| Assuming `invokedynamic` finds methods by runtime name on its own | The JVM invokes the bootstrap and uses the `CallSite` it returns | The runtime implements lookup and dispatch itself |
+| Assuming `MethodHandle` is a complete dynamic language | `MethodHandle` is only a typed reference to invoke an operation | Build semantics in the compiler/runtime |
+| Assuming every language runtime must use `invokedynamic` | A runtime can use an interpreter, reflection, or other approaches | Choose an architecture based on requirements and measure performance |
+| Assuming a call site's descriptor changes per object | The instruction's descriptor is a fixed type contract | Choose appropriate targets or use a general descriptor like `Object` |
+| Returning a `CallSite` whose target has the wrong `MethodType` | A target mismatching the descriptor causes linking to fail | Verify `MethodType` before returning the `CallSite` |
+| Assuming `Lookup` bypasses module access | `Lookup` enforces access privileges based on context and access rules | Handle visibility/modules properly by design |
+| Using `MutableCallSite` and assuming all threads see the new target immediately | Mutable targets have ordinary field semantics | Use `syncAll` or `VolatileCallSite` when appropriate |
+| Caching methods without invalidation | Metadata or class behavior can change | Use guards, versions, or `SwitchPoint` |
+| Calling `bootstrap` directly and thinking `invokedynamic` was created | Ordinary Java calls do not emit bytecode instructions | Use a compiler/bytecode generator to emit `invokedynamic` |
+| Putting coercion rules into JVM APIs | Coercion belongs to language semantics | Place rules in the language runtime |
 
-## 11. Checklist thiết kế một language runtime trên JVM
+## 11. Checklist for Designing a Language Runtime on the JVM
 
-- Xác định semantics của từng thao tác ngôn ngữ trước khi thiết kế bootstrap.
-- Chọn descriptor MethodType ổn định và đủ tổng quát cho từng loại call site.
-- Dùng Lookup đúng ngữ cảnh, tôn trọng access control và module boundaries.
-- Tạo MethodHandle có kiểu chính xác; chỉ adaptation khi cần.
-- Dùng ConstantCallSite nếu target không cần thay đổi.
-- Dùng MutableCallSite hoặc VolatileCallSite theo yêu cầu cập nhật và visibility.
-- Dùng guard/fallback để cache dispatch khi có lợi.
-- Có chiến lược invalidation khi class, object shape hoặc meta-data thay đổi.
-- Xác định rõ lỗi linkage, lỗi dispatch và lỗi ngôn ngữ.
-- Không nhầm cơ chế liên kết của JVM với parser, compiler hoặc object model của ngôn ngữ.
-- Đo hiệu năng bằng workload thực tế; không giả định invokedynamic luôn nhanh hơn mọi phương pháp khác.
+- Define the semantics of each language operation before designing bootstraps.
+- Choose stable and sufficiently general `MethodType` descriptors for each kind of call site.
+- Use `Lookup` in the proper context, respecting access control and module boundaries.
+- Create `MethodHandle`s with exact types; adapt only when necessary.
+- Use `ConstantCallSite` if the target never needs to change.
+- Use `MutableCallSite` or `VolatileCallSite` based on update and visibility requirements.
+- Use guards/fallbacks to cache dispatch when beneficial.
+- Have an invalidation strategy when classes, object shapes, or metadata change.
+- Clearly separate linking errors, dispatch errors, and language errors.
+- Do not confuse the JVM's linking mechanism with the language's parser, compiler, or object model.
+- Measure performance with realistic workloads; do not assume `invokedynamic` is always faster than every alternative.
 
-## 12. Tài liệu API và đặc tả
+## 12. API Documentation and Specifications
 
 - [java.lang.invoke package — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/package-summary.html)
 - [MethodHandle — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandle.html)
@@ -436,4 +436,4 @@ Các ví dụ này cho thấy `invokedynamic` là cơ chế nền tảng tổng 
 - [MutableCallSite — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MutableCallSite.html)
 - [Java Virtual Machine Specification — invokedynamic](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html#jvms-6.5.invokedynamic)
 
-API liên kết động cung cấp hợp đồng gọi và công cụ liên kết ở cấp JVM. Bộ thực thi ngôn ngữ sử dụng những công cụ đó để triển khai quy tắc của ngôn ngữ như tra cứu, dispatch, chuyển kiểu, cache và xử lý lỗi. Phân biệt rõ hai lớp giúp thiết kế runtime dễ kiểm thử, dễ thay đổi và không gán nhầm trách nhiệm cho JVM.
+The dynamic linking API provides the invocation contract and linking tools at the JVM level. A language runtime uses those tools to implement language rules such as lookup, dispatch, type conversion, caching, and error handling. Clearly separating these two layers keeps runtime design testable, maintainable, and avoids misattributing responsibilities to the JVM.

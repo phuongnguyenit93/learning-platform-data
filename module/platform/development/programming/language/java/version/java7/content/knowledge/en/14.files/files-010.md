@@ -1,114 +1,114 @@
-# Java 7 — Files: Xóa tệp hoặc thư mục với `delete`, `deleteIfExists`
+# Java 7 — Files: Deleting Files and Directories with `delete` and `deleteIfExists`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Java NIO.2, `java.nio.file.Files` cung cấp hai phương thức để **xóa một mục trên hệ thống tệp**, đã có từ Java 7 và vẫn là API hiện hành trên JDK 17+:
+In Java NIO.2, `java.nio.file.Files` provides two methods to **delete an entry on the file system**, available since Java 7 and still current APIs on JDK 17+:
 
-- `Files.delete(Path path)`: yêu cầu **xóa mục được chỉ định**; nếu mục không tồn tại hoặc việc xóa thất bại, phương thức báo lỗi bằng exception. Phương thức trả về `void`.
-- `Files.deleteIfExists(Path path)`: yêu cầu xóa **nếu mục tồn tại**; trả `true` khi phương thức đã xóa mục, `false` khi không thể xóa do mục không tồn tại. Các lỗi I/O **khác vẫn có thể ném exception**.
+- `Files.delete(Path path)`: requests **deleting the specified entry**; if the entry does not exist or deletion fails, the method reports failure via an exception. The method returns `void`.
+- `Files.deleteIfExists(Path path)`: requests deleting **if the entry exists**; returns `true` when it deleted the entry, `false` when it could not delete because the entry did not exist. **Other I/O errors can still throw an exception**.
 
-Cả hai dùng cho regular file, symbolic link và **thư mục rỗng**, nhưng **không tự xóa đệ quy một thư mục đang chứa các mục con**. Một khác biệt tưởng nhỏ — xử lý trường hợp path đã biến mất — ảnh hưởng cách viết cleanup, retry, logic idempotent và xử lý cạnh tranh giữa nhiều tiến trình.
+Both apply to regular files, symbolic links, and **empty directories**, yet **do not recursively delete a directory containing child entries**. One seemingly small difference—handling an already-missing path—shapes how cleanup, retries, idempotent logic, and multi-process contention are written.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng `delete` hay `deleteIfExists` theo hợp đồng nghiệp vụ: *bắt buộc tồn tại* hoặc *có thì xóa*.
-2. Dự đoán exception và giá trị trả về khi xóa file có thật, file đã mất, directory rỗng và directory chưa rỗng.
-3. Phân biệt `NoSuchFileException`, `DirectoryNotEmptyException`, `AccessDeniedException` cùng các `IOException` khác.
-4. Hiểu rằng xóa một symbolic link là xóa **chính link**, không mặc nhiên xóa target.
-5. Không nhầm `deleteIfExists` với một thao tác bất biến, nguyên tử hay miễn nhiễm lỗi trong mọi tình huống.
-6. Tổ chức thứ tự xóa **con trước, cha sau**; biết khi nào dùng `Files.walkFileTree` với `SimpleFileVisitor`.
-7. Nhận diện nguy cơ xóa nhầm dữ liệu do `..`, đường dẫn tuyệt đối, symbolic link, race condition và quyền filesystem.
-8. Kiểm thử bằng temp directory do chính chương trình tạo, dọn dẹp chính xác những đối tượng thuộc phạm vi test.
-9. Thiết kế cleanup không âm thầm che lỗi chính hoặc xóa dữ liệu đã thuộc về người dùng khác.
-10. Phân biệt việc xóa tên file trong filesystem với bảo đảm dữ liệu đã bị tẩy khỏi thiết bị lưu trữ.
+1. Choose properly between `delete` and `deleteIfExists` per business contract: *must exist* vs. *delete if present*.
+2. Predict exceptions and return values when deleting an existing file, an already-missing file, an empty directory, and a non-empty directory.
+3. Distinguish `NoSuchFileException`, `DirectoryNotEmptyException`, `AccessDeniedException`, and other `IOException` types.
+4. Understand that deleting a symbolic link deletes **the link itself**, not automatically its target.
+5. Avoid mistaking `deleteIfExists` for an immutable, atomic, or universally error-free operation.
+6. Organize deletion order **children first, parents last**; know when to use `Files.walkFileTree` with `SimpleFileVisitor`.
+7. Recognize risks of accidental data deletion from `..`, absolute paths, symbolic links, race conditions, and filesystem permissions.
+8. Test using self-created temp directories, cleaning up strictly the objects inside test scope.
+9. Design cleanup that neither silently masks primary errors nor deletes data belonging to other users.
+10. Distinguish deleting a filename from the filesystem from guaranteeing data has been erased from the storage device.
 
-Tất cả ví dụ Java hoàn chỉnh trong bài được biên dịch/chạy với **`javac --release 17` trên OpenJDK hiện đại**. Các đoạn mã chỉ mang tính minh họa được đánh dấu rõ. Bài tập trung vào API **đang được hỗ trợ**, không dùng phương án đã lỗi thời.
+All complete Java examples in this lesson compile/run with **`javac --release 17` on modern OpenJDK**. Snippets purely for illustration are marked clearly. The lesson focuses on **actively supported** APIs without relying on obsolete approaches.
 
-## 1. Bản chất của `Path` và `Files` khi xóa
+## 1. Nature of `Path` and `Files` During Deletion
 
-Một `Path` mô tả một vị trí trên filesystem:
+A `Path` describes a location on the filesystem:
 
 ```java
 Path file = Paths.get("work", "notes.txt");
 ```
 
-Đây là **đoạn mã minh họa** cần import `java.nio.file.Path` và `java.nio.file.Paths`. Nó **không** mở, tạo hoặc xóa `notes.txt`. Hành động I/O chỉ xảy ra khi gọi một API như:
+This is an **illustrative snippet** requiring imports for `java.nio.file.Path` and `java.nio.file.Paths`. It **does not** open, create, or delete `notes.txt`. I/O occurs only when invoking an API such as:
 
 ```java
 Files.delete(file);
 ```
 
-Đoạn này cần import `java.nio.file.Files` và phải được đặt trong ngữ cảnh có xử lý hoặc khai báo `IOException`.
+This snippet requires importing `java.nio.file.Files` and must sit in a context that handles or declares `IOException`.
 
-Đường dẫn có thể là **relative**, được diễn giải theo working directory của tiến trình, hoặc **absolute**, gắn với một root của filesystem. Đừng giả định `Paths.get("work", "notes.txt")` luôn chỉ vào cùng tệp khi chạy trong IDE, terminal, service hoặc container. Đây là điểm quan trọng vì **thao tác xóa có tác dụng phá hủy dữ liệu**.
+A path can be **relative**, resolved against the process working directory, or **absolute**, anchored to a filesystem root. Never assume `Paths.get("work", "notes.txt")` always points to the exact same file across IDEs, terminals, services, or containers. This matters because **deletion is data-destructive**.
 
-### 1.1. Vì sao nên dùng `Files` thay vì `File.delete()`?
+### 1.1. Why Use `Files` Instead of `File.delete()`?
 
-`java.io.File.delete()` vẫn có thể gặp trong code cũ, nhưng nó trả boolean và thường cung cấp ít thông tin lỗi cụ thể hơn. `Files.delete(Path)`, là API NIO.2 vẫn hiện hành, sử dụng `IOException` và các subtype chuyên biệt để caller dễ phân biệt trạng thái.
+`java.io.File.delete()` may still appear in legacy code, yet it returns a boolean and generally provides far less diagnostic error detail. `Files.delete(Path)`, the current NIO.2 API, uses `IOException` and specialized subtypes so callers can distinguish states clearly.
 
-Đây là **khác biệt API**, không phải tuyên bố rằng `java.io.File` đã không còn tồn tại hoặc bị cấm sử dụng. Với code mới cần xử lý đường dẫn, thuộc tính và lỗi filesystem rõ ràng, `Path` và `Files` thường là lựa chọn dễ bảo trì.
+This is an **API difference**, not a claim that `java.io.File` no longer exists or is forbidden. For new code needing clean path, attribute, and filesystem error handling, `Path` and `Files` are usually more maintainable.
 
-### 1.2. Xóa file thực sự khác xóa dữ liệu hoàn toàn khỏi thiết bị
+### 1.2. Deleting a File Differs from Completely Erasing Data from the Device
 
-`Files.delete`/`deleteIfExists` yêu cầu filesystem xóa mục hoặc liên kết directory entry. Chúng **không cung cấp hợp đồng “secure erase”** cho dữ liệu vật lý đã lưu, bản sao backup, snapshot, cache, SSD wear-leveling hay storage từ xa.
+`Files.delete`/`deleteIfExists` ask the filesystem to remove an entry or directory link. They **do not provide a "secure erase" contract** for physical stored bytes, backups, snapshots, caches, SSD wear-leveling, or remote storage.
 
-Nếu yêu cầu nghiệp vụ là “không còn đọc được qua path này”, các API có thể đáp ứng khi I/O thành công. Nếu yêu cầu là “xóa vĩnh viễn mọi bản sao”, cần chính sách lưu trữ, khóa mã hóa, retention, backup và secure deletion riêng; không mô tả hai API Java là chức năng tẩy dữ liệu pháp chứng.
+If the business requirement is "no longer readable at this path", these APIs satisfy it when I/O succeeds. If the requirement is "permanently wipe every copy", dedicated storage policies, encryption keys, retention, backups, and secure deletion are required; do not describe these two Java APIs as forensic wiping functions.
 
-## 2. So sánh nhanh `delete` và `deleteIfExists`
+## 2. Quick Comparison of `delete` and `deleteIfExists`
 
-| Khía cạnh | `Files.delete(path)` | `Files.deleteIfExists(path)` |
+| Aspect | `Files.delete(path)` | `Files.deleteIfExists(path)` |
 | --- | --- | --- |
-| Kiểu trả về | `void` | `boolean` |
-| Path là regular file có thể xóa | Xóa, hoàn tất bình thường | Xóa, trả `true` |
-| Path là directory **rỗng** có thể xóa | Xóa, hoàn tất bình thường | Xóa, trả `true` |
-| Path đã không tồn tại | Ném `IOException`; thường là `NoSuchFileException` | Trả `false` nếu không xóa được vì không tồn tại |
-| Directory không rỗng | Thất bại, thường `DirectoryNotEmptyException` | Vẫn thất bại, thường `DirectoryNotEmptyException` |
-| Thiếu quyền / file đang bị sử dụng | Có thể ném `IOException` | Có thể ném `IOException` |
-| Path là symbolic link | Xóa chính link, không phải target | Xóa chính link, không phải target |
-| Tự xóa toàn bộ cây | Không | Không |
-| Atomic với các hoạt động filesystem khác | **Không được bảo đảm** | **Không được bảo đảm** |
-| Trường hợp thường dùng | Xóa một mục được *kỳ vọng phải tồn tại* | Cleanup “nếu còn thì xóa”, retry/best-effort có kiểm soát |
+| Return type | `void` | `boolean` |
+| Path is deletable regular file | Deletes, completes normally | Deletes, returns `true` |
+| Path is deletable **empty** directory | Deletes, completes normally | Deletes, returns `true` |
+| Path does not exist | Throws `IOException`; typically `NoSuchFileException` | Returns `false` when not deleted because absent |
+| Non-empty directory | Fails, typically `DirectoryNotEmptyException` | Still fails, typically `DirectoryNotEmptyException` |
+| Missing permissions / file in use | May throw `IOException` | May throw `IOException` |
+| Path is symbolic link | Deletes link itself, not target | Deletes link itself, not target |
+| Automatically deletes entire tree | No | No |
+| Atomic with other filesystem operations | **Not guaranteed** | **Not guaranteed** |
+| Common use case | Deleting an entry *expected to exist* | Controlled "delete if still there" cleanup or retry/best-effort |
 
-**Hai điều không được suy diễn:**
+**Two things must never be inferred:**
 
-- `deleteIfExists` không có nghĩa *“xóa thất bại thì trả false”*. `false` tương ứng trường hợp không xóa được **vì mục không tồn tại**; thiếu quyền, directory không rỗng hoặc lỗi I/O vẫn có thể ném exception.
-- `delete` cũng không có nghĩa *“xóa luôn cả thư mục cùng mọi file con”*. Cả hai chỉ thao tác trên **mục được chỉ định**, với yêu cầu directory rỗng.
+- `deleteIfExists` does not mean *"if deletion fails, return false"*. `false` corresponds specifically to not deleting **because the entry does not exist**; missing permissions, non-empty directories, or I/O errors can still throw exceptions.
+- `delete` likewise does not mean *"also delete the directory along with all child files"*. Both act strictly on **the specified entry**, requiring directories to be empty.
 
-### 2.1. Khi nào nên dùng phương thức nào?
+### 2.1. When Should Each Method Be Used?
 
-Nếu code xử lý một chuyển trạng thái nghiêm ngặt “file phải có rồi mới được xóa” và việc file mất là dấu hiệu sai logic, dùng `delete` để **phát hiện missing path** có thể phù hợp.
+If code enforces a strict state transition "the file must exist before being deleted" where a missing file signals a logic bug, using `delete` to **detect missing paths** fits.
 
-Nếu code dọn file tạm trong `finally` và việc file đã được dọn trước đó là trạng thái chấp nhận được, `deleteIfExists` diễn đạt chính sách ấy rõ ràng hơn. Tuy nhiên, nếu cleanup không thể hoàn tất do lỗi permission hoặc I/O, **không nên nuốt lỗi tùy tiện**.
+If code cleans up temp files in `finally` where already having been deleted is acceptable, `deleteIfExists` expresses that policy more cleanly. However, if cleanup cannot complete due to permissions or I/O errors, **do not swallow errors arbitrarily**.
 
-## 3. `Files.delete`: xóa mục phải tồn tại
+## 3. `Files.delete`: Deleting an Entry That Must Exist
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 public static void delete(Path path) throws IOException
 ```
 
-Lời gọi:
+Call:
 
 ```java
 Files.delete(file);
 ```
 
-Đây là đoạn minh họa, cần `file` kiểu `Path` và handling `IOException`. Khi thành công, nó không trả một biến boolean để đọc `true` hay `false`: **không có return value**.
+This is an illustrative snippet requiring `file` of type `Path` and `IOException` handling. On success, it returns no boolean to inspect `true` or `false`: **no return value**.
 
-### 3.1. Xóa lần đầu khác xóa lần hai
+### 3.1. First Deletion vs. Second Deletion
 
-Với một regular file tồn tại và có quyền xóa:
+For an existing regular file with delete permission:
 
-1. Lần thứ nhất `Files.delete(file)` có thể thành công và file biến mất khỏi path.
-2. Lần thứ hai với cùng path không còn mục đó để xóa; trên default filesystem thường nhận `NoSuchFileException`.
-3. Nếu muốn chấp nhận tình trạng mục đã không tồn tại, có thể dùng `Files.deleteIfExists(file)` và kiểm tra boolean.
+1. The first `Files.delete(file)` succeeds and the file disappears from the path.
+2. The second call with the same path has no entry left to delete; on the default filesystem it typically throws `NoSuchFileException`.
+3. To tolerate the entry already being absent, use `Files.deleteIfExists(file)` and inspect the boolean.
 
-Mức chính xác của subtype exception còn phụ thuộc filesystem provider. Hợp đồng `delete` là báo lỗi khi không thể xóa, còn `NoSuchFileException` là một **optional specific exception** theo API Java.
+How specific the exception subtype is depends on the filesystem provider. The `delete` contract is to fail when unable to delete, while `NoSuchFileException` is an **optional specific exception** per the Java API.
 
-## 4. Chương trình A — Xóa file một lần, kiểm tra missing path
+## 4. Program A — Deleting a File Once and Testing Missing Path
 
-Lưu tệp hoàn chỉnh **`DeleteFileDemo.java`**:
+Save complete file **`DeleteFileDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -145,14 +145,14 @@ public final class DeleteFileDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DeleteFileDemo.java
 java DeleteFileDemo
 ```
 
-**Stdout thực tế trên Windows/JDK đã kiểm tra:**
+**Observed stdout on tested Windows/JDK:**
 
 ```text
 before=true
@@ -161,22 +161,22 @@ missing=NoSuchFileException
 ifMissing=false
 ```
 
-### 4.1. Giải thích từng kết quả
+### 4.1. Explaining Each Result
 
-- `Files.createTempDirectory` tạo một thư mục tạm **riêng**, nên ví dụ không xóa một file bất kỳ trong project.
-- `Files.writeString` tạo và ghi file trước khi thao tác delete. Phương thức này được bổ sung từ **Java 11**, vẫn được hỗ trợ trên JDK 17+. Chủ đề `Files.delete` có từ Java 7.
-- `before=true`: trước khi xóa, `Files.isRegularFile(file)` cho biết mục đang là regular file trong điều kiện test.
-- `Files.delete(file)` xóa file.
-- `after=false`: `Files.exists(file)` thấy file không còn tại path trong phép thử.
-- Lần thứ hai `Files.delete(file)` nhận `NoSuchFileException` trên provider thử.
-- `Files.deleteIfExists(file)` trả `false` vì file không còn nữa.
-- `finally` chủ động dọn lại nếu có, rồi xóa root tạm; `deleteIfExists` phù hợp vì file có thể đã bị xóa trong phần xử lý chính.
+- `Files.createTempDirectory` creates an **isolated** temp directory, so the example never deletes any project files.
+- `Files.writeString` creates and writes the file before deletion. This method was added in **Java 11**, still supported on JDK 17+. The `Files.delete` topic exists since Java 7.
+- `before=true`: before deletion, `Files.isRegularFile(file)` reports the entry is a regular file under test conditions.
+- `Files.delete(file)` deletes the file.
+- `after=false`: `Files.exists(file)` observes the file is no longer at that path in the test.
+- The second `Files.delete(file)` receives `NoSuchFileException` on the tested provider.
+- `Files.deleteIfExists(file)` returns `false` because the file is gone.
+- `finally` cleans up proactively if needed, then removes the temp root; `deleteIfExists` fits because the file may already have been deleted in the main block.
 
-### 4.2. Kiểm tra `exists` chỉ để quan sát, không phải bảo đảm
+### 4.2. Checking `exists` Is Only Observation, Not a Guarantee
 
-Trong ví dụ, `Files.exists(file)` giúp bạn hiểu kết quả. Tuy nhiên, trong ứng dụng có concurrency, thời điểm `exists` và thời điểm `delete` là hai thời điểm khác nhau: một thread khác có thể di chuyển, xóa hoặc thay thế mục đó giữa hai thao tác.
+In the example, `Files.exists(file)` helps illustrate the outcome. However, in concurrent applications, the moment of `exists` and the moment of `delete` are distinct: another thread can move, delete, or replace that entry in between.
 
-Không lấy mẫu:
+Do not rely on the pattern:
 
 ```java
 if (Files.exists(file)) {
@@ -184,29 +184,29 @@ if (Files.exists(file)) {
 }
 ```
 
-làm cơ chế tránh exception chắc chắn. Thay vào đó, chọn đúng `delete` hoặc `deleteIfExists` theo contract và **xử lý `IOException`**.
+as a guaranteed exception-avoidance mechanism. Instead, choose `delete` or `deleteIfExists` per contract and **handle `IOException`**.
 
-## 5. `Files.deleteIfExists`: “có thì xóa”, không phải “không bao giờ lỗi”
+## 5. `Files.deleteIfExists`: "Delete If Present", Not "Never Errors"
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 public static boolean deleteIfExists(Path path) throws IOException
 ```
 
-Một quy tắc đọc kết quả:
+Rule for reading the result:
 
-- `true`: phương thức báo đã xóa mục.
-- `false`: phương thức không thể xóa vì mục không tồn tại.
-- `IOException`: có lỗi trong quá trình I/O mà API không giải quyết như trường hợp mục vắng mặt.
+- `true`: the method reports it deleted the entry.
+- `false`: the method could not delete because the entry did not exist.
+- `IOException`: an I/O error occurred that the API does not resolve as an absent entry.
 
-### 5.1. Idempotency trong cleanup nghĩa là gì?
+### 5.1. What Does Idempotency in Cleanup Mean?
 
-“Chạy cleanup lặp mà kết quả cuối là mục không tồn tại” là một mục tiêu thường gặp. `deleteIfExists` hữu ích ở đó: khi file đã mất, lời gọi tiếp theo trả false thay vì ném lỗi riêng cho missing file.
+"Running cleanup repeatedly with the final state being the entry's absence" is a common goal. `deleteIfExists` helps there: once the file is gone, subsequent calls return `false` instead of throwing an error just for being missing.
 
-Nhưng **idempotency về trạng thái mong muốn** không phải lời hứa rằng toàn bộ hệ thống file tĩnh hoặc lệnh không thể thất bại. Directory có thể không rỗng, file có thể bị process khác giữ, quyền có thể thay đổi, hoặc provider có thể gặp lỗi.
+However, **idempotency of desired state** is not a promise that the whole file system is static or that the call cannot fail. A directory may be non-empty, a file may be locked by another process, permissions may change, or the provider may encounter errors.
 
-### 5.2. Chương trình B — `DeleteIfExistsDemo.java`
+### 5.2. Program B — `DeleteIfExistsDemo.java`
 
 ```java
 import java.io.IOException;
@@ -236,14 +236,14 @@ public final class DeleteIfExistsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DeleteIfExistsDemo.java
 java DeleteIfExistsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 initialMissing=false
@@ -253,32 +253,32 @@ noFile=true
 recreate=true
 ```
 
-### 5.3. Từng bước xảy ra gì?
+### 5.3. What Happened Step by Step?
 
-1. `file` chưa tồn tại trong directory tạm vừa tạo, nên `deleteIfExists(file)` trả `false`.
-2. `Files.writeString` ghi nội dung vào file mới.
-3. `deleteIfExists(file)` xóa file và trả `true`.
-4. Gọi lại nhận `false`; việc file vắng mặt không phải lỗi của phép “có thì xóa”.
-5. `Files.notExists(file)` quan sát thấy file không còn trong thời điểm thử.
-6. `Files.createFile(file)` tạo lại một file rỗng với cùng tên; vì path nay trống, thao tác tạo mới thành công.
+1. `file` does not exist yet in the newly created temp directory, so `deleteIfExists(file)` returns `false`.
+2. `Files.writeString` writes content to the new file.
+3. `deleteIfExists(file)` deletes the file and returns `true`.
+4. Calling again returns `false`; absence is not an error in "delete if present".
+5. `Files.notExists(file)` observes the file is gone at that instant.
+6. `Files.createFile(file)` creates a new empty file with the same name; since the path is now free, creation succeeds.
 
-**Quan trọng:** `deleteIfExists` không “ghi nhớ” file đã xóa. Nếu một process khác tạo file mới **cùng tên** sau đó, lời gọi `deleteIfExists` tiếp theo có thể xóa file mới ấy. Vì vậy không dùng thao tác dựa trên path như bảo đảm xóa “đúng object cũ” khi kẻ khác có quyền thay thế entry.
+**Important:** `deleteIfExists` does not "remember" the deleted file. If another process creates a new file **with the same name** afterward, a subsequent `deleteIfExists` call can delete that new file. Therefore, never treat a path-based operation as a guarantee of deleting "only the exact old object" when other actors can swap entries.
 
-## 6. Directory rỗng và directory không rỗng
+## 6. Empty Directories vs. Non-Empty Directories
 
-Trên filesystem, directory là mục có thể chứa các entry khác. `Files.delete(directory)` chỉ xóa directory theo hợp đồng **khi nó rỗng**. Nếu còn file hoặc directory con, phép xóa có thể thất bại với `DirectoryNotEmptyException`.
+On a filesystem, a directory is an entry that can contain other entries. `Files.delete(directory)` deletes a directory per contract **only when it is empty**. If child files or subdirectories remain, deletion can fail with `DirectoryNotEmptyException`.
 
-`Files.deleteIfExists(directory)` **không bỏ qua** quy tắc này. Nó chỉ khác ở cách xử lý mục **không tồn tại**; directory còn nội dung vẫn là một vấn đề phải xử lý.
+`Files.deleteIfExists(directory)` **does not bypass** this rule. It differs only in handling **non-existent** entries; a directory with contents still must be handled.
 
-### 6.1. “Rỗng” không có nghĩa trông rỗng trong một cửa sổ Explorer
+### 6.1. "Empty" Does Not Mean Looking Empty in an Explorer Window
 
-Directory có thể chứa hidden file, metadata/entry được provider quản lý hoặc file vừa được process khác tạo. Danh sách hiển thị trong GUI có thể không phản ánh đầy đủ những entry đang có. Nếu xóa directory thất bại, đừng lập tức coi Java sai — cần xem lỗi thực tế, permission và trạng thái filesystem.
+A directory may contain hidden files, provider-managed metadata entries, or files just created by another process. GUI listings may not show all existing entries. When directory deletion fails, do not immediately blame Java—inspect the actual error, permissions, and filesystem state.
 
-Không nhất thiết tất cả provider sẽ ném cùng subtype khi directory không rỗng. `DirectoryNotEmptyException` là subtype phù hợp, nhưng API mô tả nó như **optional specific exception** trong những trường hợp tương ứng.
+Not every provider throws the exact same subtype when a directory is non-empty. `DirectoryNotEmptyException` is the appropriate subtype, yet the API designates it as an **optional specific exception** in those cases.
 
-## 7. Chương trình C — Hai API cùng từ chối directory chưa rỗng
+## 7. Program C — Both APIs Reject Non-Empty Directories
 
-Lưu thành **`DeleteDirectoryDemo.java`**:
+Save as **`DeleteDirectoryDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -323,14 +323,14 @@ public final class DeleteDirectoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DeleteDirectoryDemo.java
 java DeleteDirectoryDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 nonempty=DirectoryNotEmptyException
@@ -340,56 +340,56 @@ deletedEmptyDir=true
 repeatDelete=false
 ```
 
-### 7.1. Diễn giải
+### 7.1. Interpretation
 
-- `childDir` chứa `report.txt`, nên cả `delete(childDir)` và `deleteIfExists(childDir)` không thể xóa nguyên directory theo hợp đồng trong tình huống test.
-- Trước khi xóa directory, code phải **xóa file con**.
-- Sau `Files.delete(file)`, directory `childDir` rỗng và có thể xóa.
-- Gọi `deleteIfExists(childDir)` khi directory đã không còn trả `false`.
+- `childDir` contains `report.txt`, so neither `delete(childDir)` nor `deleteIfExists(childDir)` can delete the directory itself per contract in the test.
+- Before deleting the directory, the code must **delete the child file**.
+- After `Files.delete(file)`, `childDir` is empty and can be deleted.
+- Calling `deleteIfExists(childDir)` once the directory is already gone returns `false`.
 
-Nếu các tệp con không do ứng dụng sở hữu, việc “xóa cho sạch để xóa directory” có thể gây mất dữ liệu. Cần xác nhận **ownership và scope** trước khi viết thủ tục recursive delete.
+If child files are not owned by the application, "wiping everything clean just to delete the directory" can destroy data. Verify **ownership and scope** before writing a recursive delete routine.
 
-### 7.2. Một directory “không rỗng” không thể sửa bằng cách đổi tên API
+### 7.2. A "Non-Empty" Directory Cannot Be Fixed by Switching APIs
 
-Phản ví dụ:
+Counter-example:
 
 ```java
 try {
     Files.delete(dir);
 } catch (DirectoryNotEmptyException ex) {
-    Files.deleteIfExists(dir); // KHÔNG giải quyết directory còn con.
+    Files.deleteIfExists(dir); // DOES NOT solve a directory with children.
 }
 ```
 
-Đây là **anti-pattern**, không phải một giải pháp. Nếu lỗi do directory chưa rỗng, việc đổi sang `deleteIfExists` không làm mất nội dung con; lời gọi thứ hai có thể ném lỗi như cũ.
+This is an **anti-pattern**, not a solution. If the error was a non-empty directory, switching to `deleteIfExists` does not remove child contents; the second call can throw the exact same error.
 
-Phải **quyết định nghiệp vụ**: chỉ xóa nếu rỗng, từ chối nếu có dữ liệu, hay cho phép xóa đệ quy trên một cây do ứng dụng kiểm soát.
+Make an explicit **business decision**: delete only if empty, fail if data is present, or allow recursive deletion on an application-controlled tree.
 
-## 8. Symbolic link: xóa liên kết, không xóa target
+## 8. Symbolic Links: Deleting the Link, Not the Target
 
-Một symbolic link là một entry chỉ tới file/directory khác. Theo hợp đồng `Files.delete` và `Files.deleteIfExists`: nếu path cần xóa là một **symbolic link**, chính **link** được xóa, **không phải đích cuối** mà nó trỏ tới.
+A symbolic link is an entry pointing to another file/directory. Under the contract of `Files.delete` and `Files.deleteIfExists`: when the path to delete is a **symbolic link**, **the link itself** is deleted, **not the final target** it points to.
 
-Ví dụ có ý nghĩa:
+Meaningful example:
 
 ```text
 workspace/
-  original.txt       # regular file chứa dữ liệu
+  original.txt       # regular file holding data
   shortcut.txt  -> original.txt   # symbolic link
 ```
 
-Nếu gọi:
+If calling:
 
 ```java
 Files.delete(Paths.get("workspace", "shortcut.txt"));
 ```
 
-thì ý định là xóa **entry `shortcut.txt`**, không trực tiếp xóa `original.txt`. Đây là đoạn minh họa; hệ thống cần hỗ trợ symbolic link và tài nguyên thật phải tồn tại đúng như sơ đồ.
+the intent is to delete the **`shortcut.txt` entry**, without directly deleting `original.txt`. This is an illustrative snippet; the system must support symbolic links and the real resources must exist as diagrammed.
 
-### 8.1. Đừng dựa vào `Files.exists` để quyết định xóa dangling link
+### 8.1. Do Not Rely on `Files.exists` to Decide Deleting a Dangling Link
 
-`Files.exists(link)` **theo link theo mặc định** khi quan sát sự tồn tại. Nếu `link` bị đứt (target không còn), phép hỏi có thể trả `false` dù **bản thân symbolic link vẫn tồn tại**.
+`Files.exists(link)` **follows links by default** when checking existence. If `link` is broken (target is gone), the query can return `false` even though **the symbolic link itself still exists**.
 
-Vì vậy, pattern:
+Thus, the pattern:
 
 ```java
 if (Files.exists(link)) {
@@ -397,63 +397,63 @@ if (Files.exists(link)) {
 }
 ```
 
-có thể không xóa một dangling link. `Files.deleteIfExists(link)` được định nghĩa để xóa **chính entry link** nếu nó tồn tại; không cần dùng `exists` như bước bắt buộc.
+may fail to delete a dangling link. `Files.deleteIfExists(link)` is specified to delete **the link entry itself** if it exists; there is no need to use `exists` as a prerequisite step.
 
-Khi muốn hỏi sự tồn tại của **chính entry** mà không theo symbolic link, có thể dùng:
+When you want to ask about the existence of **the entry itself** without following symbolic links, use:
 
 ```java
 Files.exists(link, LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là mảnh minh họa, cần import `Files` và `LinkOption`. Tuy vậy, kiểm tra trước vẫn không loại bỏ race với thao tác xóa tiếp theo.
+This is an illustrative snippet requiring imports for `Files` and `LinkOption`. Even so, checking beforehand still does not eliminate races before the subsequent delete.
 
-### 8.2. Symlink bên trong một cây cần xóa
+### 8.2. Symlinks Inside a Tree to Delete
 
-Nếu một directory chứa symbolic link trỏ **ra ngoài** cây, thuật toán recursive delete phải xác định rõ có **theo link** hay không. `Files.walkFileTree(root, visitor)` khi không yêu cầu `FOLLOW_LINKS` **mặc định không đi vào target của symbolic link**; nó xử lý link như một mục được visit.
+If a directory contains a symbolic link pointing **outside** the tree, a recursive delete algorithm must explicitly determine whether to **follow links** or not. `Files.walkFileTree(root, visitor)` without `FOLLOW_LINKS` **does not traverse into symbolic link targets by default**; it handles the link as a visited entry.
 
-Đối với hoạt động xóa, cấu hình tự động **theo symbolic links** có thể phá hủy mục không thuộc phạm vi được phép. Trong các chương trình thông thường, **không bật `FOLLOW_LINKS` khi thực hiện recursive delete** nếu không có một thiết kế an toàn, phân quyền và kiểm thử rõ ràng.
+For deletion, configuring automatic **following of symbolic links** can destroy entries outside the permitted scope. In typical programs, **do not enable `FOLLOW_LINKS` when performing recursive deletion** without a clear security design, permissions, and thorough testing.
 
-### 8.3. Xóa symlink không làm nhiệm vụ quản lý phiên bản dữ liệu
+### 8.3. Deleting a Symlink Does Not Manage Data Versions
 
-Nếu target còn bản sao, snapshot hoặc hard link khác, xóa một symbolic link không làm dữ liệu biến mất khỏi mọi nơi. Ngược lại, xóa một regular file cũng có thể chỉ làm một directory entry biến mất trong filesystem có hard links.
+If the target has other copies, snapshots, or hard links, deleting a symbolic link does not remove the data everywhere. Conversely, deleting a regular file may also remove only one directory entry in a filesystem with hard links.
 
-Các API trả kết quả thao tác theo **filesystem entry/path**, không diễn đạt chính sách xóa bản sao nghiệp vụ hay “xóa mọi tham chiếu”.
+These APIs report operations on **filesystem entries/paths**, not business policies for deleting all copies or "all references".
 
-## 9. Exception phải được xử lý theo hợp đồng nghiệp vụ
+## 9. Exceptions Must Be Handled Per Business Contract
 
-Các ngoại lệ thường gặp là:
+Common exceptions:
 
-| Loại | Khi nào có thể gặp? | Phản ứng gợi ý |
+| Type | When Can It Occur? | Suggested Reaction |
 | --- | --- | --- |
-| `NoSuchFileException` | Xóa một path không tồn tại bằng `delete` | Nếu missing là lỗi thì báo; nếu được phép thì cân nhắc `deleteIfExists` |
-| `DirectoryNotEmptyException` | Xóa directory còn con | Quyết định xóa con hay từ chối; không cố xóa tiếp bằng `deleteIfExists` |
-| `AccessDeniedException` | Không được phép hoặc provider từ chối thao tác | Báo/ghi log phù hợp; kiểm tra quyền, file in use, cấu hình |
-| `FileSystemException` | Các lỗi filesystem liên quan tên/path/trạng thái | Ghi đủ thông tin chẩn đoán không nhạy cảm; không đoán nguyên nhân chỉ từ tên |
-| `IOException` | Lỗi I/O không thể phân loại ở cấp ứng dụng | Propagate, translate có cause, hoặc xử lý theo policy |
-| `SecurityException` | Một số runtime/provider có cơ chế kiểm tra bảo mật ở cấp Java | Phân biệt unchecked security error với checked I/O; không dựa vào cơ chế legacy này làm security boundary |
+| `NoSuchFileException` | Deleting a non-existent path with `delete` | If missing is an error, report it; if allowed, consider `deleteIfExists` |
+| `DirectoryNotEmptyException` | Deleting a directory with children | Decide whether to delete children or reject; do not retry with `deleteIfExists` |
+| `AccessDeniedException` | Unauthorized or rejected by provider | Report/log appropriately; check permissions, file in use, config |
+| `FileSystemException` | Filesystem errors related to name/path/state | Log sufficient non-sensitive diagnostics; do not guess cause from name alone |
+| `IOException` | Uncategorized application-level I/O error | Propagate, translate with cause, or handle per policy |
+| `SecurityException` | Some runtimes/providers have Java-level security checks | Distinguish unchecked security errors from checked I/O; do not rely on this legacy mechanism as a security boundary |
 
-**Lưu ý:** `NoSuchFileException` và `DirectoryNotEmptyException` là **optional specific exceptions** theo đặc tả API. Những provider khác nhau có thể ném một `IOException` khác thay vì subtype bạn đang thấy trên Windows/Linux. Code cần có đường xử lý fallback hợp lý.
+**Note:** `NoSuchFileException` and `DirectoryNotEmptyException` are **optional specific exceptions** per API specification. Different providers may throw another `IOException` instead of the subtype observed on Windows/Linux. Code must include a sensible fallback path.
 
-### 9.1. Mẫu xử lý lỗi cụ thể
+### 9.1. Specific Error-Handling Pattern
 
 ```java
 try {
     Files.delete(target);
 } catch (NoSuchFileException ex) {
-    // Xử lý thiếu mục như một lỗi logic/nghiệp vụ nếu đó là contract.
+    // Handle missing entry as a logic/business error if that is the contract.
     throw ex;
 } catch (DirectoryNotEmptyException ex) {
-    // Không được tự động xóa toàn bộ cây nếu chưa có quyền.
+    // Must not auto-delete entire tree without authorization.
     throw ex;
 } catch (IOException ex) {
-    // Lỗi permission/I/O/provider khác.
+    // Other permission/I/O/provider error.
     throw ex;
 }
 ```
 
-Đây là **mảnh minh họa** với `target` kiểu `Path`, cần import các lớp exception và xử lý `IOException` ở caller. Các nhánh đang propagate để minh họa phân loại; trong ứng dụng thật có thể chuyển thành lỗi domain có `cause`, ghi log thích hợp và xử lý ở boundary đã được định nghĩa.
+This is an **illustrative snippet** with `Path target`, requiring exception imports and `IOException` handling in the caller. The branches rethrow here to illustrate classification; real applications can wrap in domain errors preserving `cause`, log safely, and handle at a defined boundary.
 
-### 9.2. Không biến mọi IOException thành “file đã không tồn tại”
+### 9.2. Do Not Turn Every `IOException` into "File Already Gone"
 
 Anti-pattern:
 
@@ -461,56 +461,56 @@ Anti-pattern:
 try {
     Files.delete(target);
 } catch (IOException ignored) {
-    // Sai: file có thể còn nguyên do thiếu quyền hoặc đang được dùng.
+    // Wrong: file may still remain due to missing permission or being in use.
 }
 ```
 
-Bắt mọi lỗi rồi bỏ qua khiến caller tin thao tác đã hoàn thành trong khi dữ liệu vẫn còn. Với quy trình cleanup chỉ cho phép bỏ qua missing path, dùng `deleteIfExists` hoặc chỉ bỏ qua đúng lỗi đã được xác định trong contract, chứ không “nuốt” `IOException` tùy tiện.
+Catching all errors and ignoring them leads the caller to believe deletion completed while data remains. For cleanup workflows allowed to skip missing paths, use `deleteIfExists` or skip only the exact contract-defined error—never swallow `IOException` arbitrarily.
 
-### 9.3. `deleteIfExists` vẫn có thể ném lỗi khi tên có vẻ đang vắng mặt
+### 9.3. `deleteIfExists` Can Still Throw Errors When the Name Seems Absent
 
-Trong hệ thống thực có nhiều luồng/process, giữa việc tra cứu và việc xóa có thể có thay đổi. Chính API Java cảnh báo `deleteIfExists` **không nhất thiết atomic với các thao tác filesystem khác**. Vì vậy đừng viết assertion “với 8 thread, đúng 1 true và 7 false, không bao giờ có exception” như một yêu cầu portable.
+In real multi-threaded/multi-process systems, changes can occur between lookup and deletion. The Java API explicitly warns `deleteIfExists` is **not necessarily atomic with respect to other filesystem operations**. Never write an assertion like "with 8 threads, exactly 1 true and 7 false, never an exception" as a portable requirement.
 
-Trong môi trường Windows/JDK được thử, các lời gọi delete đồng thời có thể xuất hiện `AccessDeniedException` hoặc số lần trả `true` không ổn định, tùy timing. Kết quả quan sát này **không thay thế hợp đồng chính thức**; nó là ví dụ lý do không được áp đặt mô hình compare-and-swap atomic lên `deleteIfExists`.
+In tested Windows/JDK environments, concurrent delete calls can yield `AccessDeniedException` or varying counts of `true` depending on timing. This observation **does not replace the official contract**; it illustrates why compare-and-swap atomic semantics must not be imposed onto `deleteIfExists`.
 
-**Sự khác biệt hữu ích:** `Files.createFile` được đặc tả là thao tác check-and-create nguyên tử, nhưng `Files.delete`/`deleteIfExists` **không có bảo đảm tương tự về atomicity**. Đừng suy từ tên “IfExists” rằng nó là CAS.
+**Useful contrast:** `Files.createFile` is specified as an atomic check-and-create operation, whereas `Files.delete`/`deleteIfExists` **lack an equivalent atomicity guarantee**. Do not infer CAS semantics from "IfExists" in the name.
 
-## 10. Xóa file đang được sử dụng: tùy hệ điều hành và provider
+## 10. Deleting a File in Use: Dependent on OS and Provider
 
-Một file có thể đang được mở bởi Java, trình soạn thảo, antivirus, dịch vụ khác hoặc một process trên network filesystem.
+A file may be kept open by Java, an editor, antivirus software, another service, or a process on a network filesystem.
 
-- Trên một số hệ điều hành, việc xóa tên một file đang mở có thể bị từ chối cho đến khi handle được đóng.
-- Ở những filesystem/OS khác, có thể unlink directory entry dù file còn được một process đang mở giữ handle; ngữ nghĩa tài nguyên đang mở lúc ấy khác nhau.
-- Java `Files.delete` và `deleteIfExists` không hứa rằng **mọi open file đều có thể xóa ngay lập tức**.
-- Race, quyền ACL, sharing modes, mount và driver có thể ảnh hưởng kết quả.
+- On some operating systems, deleting the name of an open file is rejected until the handle closes.
+- On other filesystems/OSes, unlinking a directory entry can succeed even while an open process holds a handle; open-resource semantics differ in that case.
+- Java `Files.delete` and `deleteIfExists` do not promise **every open file can be deleted immediately**.
+- Races, ACL permissions, sharing modes, mounts, and drivers can affect results.
 
-Nếu bạn tạo một `InputStream`/`OutputStream`/`FileChannel` cho file, hãy **đóng** resource khi xong, ưu tiên try-with-resources. Nhưng đóng resource của mình cũng không bảo đảm một process khác đã thôi dùng file.
+If you opened an `InputStream`/`OutputStream`/`FileChannel` on the file, **close** the resource when done, preferring try-with-resources. Closing your own resource still does not guarantee another process has finished using the file.
 
-### 10.1. Không retry mù quáng
+### 10.1. Do Not Retry Blindly
 
-Một số lỗi file-in-use có thể tạm thời, nhưng permission denied hoặc path sai có thể không hết dù retry nhiều lần. Nếu có retry:
+Some file-in-use errors are transient, whereas permission denied or bad paths will not clear regardless of retries. If retrying:
 
-1. Phân loại lỗi và xác định lỗi nào thật sự retryable với provider của ứng dụng.
-2. Có giới hạn số lần/thời gian và cơ chế backoff.
-3. Không làm mất dấu lỗi gốc khi retry thất bại.
-4. Đánh giá việc mục đã được tạo lại giữa các lần thử.
-5. Không tự retry việc xóa dữ liệu người dùng hoặc dữ liệu quan trọng khi ownership không chắc chắn.
+1. Classify errors and identify which are genuinely retryable on the application's provider.
+2. Bound retry counts/duration and use backoff.
+3. Preserve the original error if retries fail.
+4. Consider whether the entry was recreated between attempts.
+5. Do not auto-retry deleting user data or critical data when ownership is uncertain.
 
-## 11. Không có “recursive delete” tự động: dùng `walkFileTree` khi thật sự cần
+## 11. No Automatic "Recursive Delete": Use `walkFileTree` When Truly Needed
 
-Khi một directory chứa file, muốn xóa **cả cây** cần duyệt theo thứ tự đúng: xóa file/entry con trước, xóa directory cha **sau khi đã hết con**.
+When a directory contains files, deleting **the entire tree** requires traversing in the right order: delete child files/entries first, and delete parent directories **only after all children are gone**.
 
-Java NIO.2 cung cấp `Files.walkFileTree` và `SimpleFileVisitor<Path>`. Mô hình thường gặp:
+Java NIO.2 provides `Files.walkFileTree` and `SimpleFileVisitor<Path>`. Common pattern:
 
-- `visitFile`: xóa file (và các symlink được visit như file khi không theo link).
-- `postVisitDirectory`: sau khi duyệt con, kiểm tra lỗi và xóa directory.
-- `visitFileFailed`: xử lý/truyền lỗi theo policy, không bỏ qua một mục rồi tuyên bố đã xóa sạch.
+- `visitFile`: delete the file (and symlinks visited as files when not following links).
+- `postVisitDirectory`: after traversing children, check for errors and delete the directory.
+- `visitFileFailed`: handle/propagate errors per policy; never skip an entry and claim clean deletion.
 
-**Bài này chủ yếu về `delete`/`deleteIfExists`**; `walkFileTree` chỉ cho thấy cách phối hợp khi một yêu cầu **thực sự cần** xóa directory nhiều cấp. Không dùng recursive deletion như mặc định mỗi khi `DirectoryNotEmptyException` xuất hiện.
+**This lesson is mainly about `delete`/`deleteIfExists`**; `walkFileTree` merely shows how to coordinate them when a requirement **genuinely needs** multi-level directory deletion. Never use recursive deletion as a knee-jerk reaction whenever `DirectoryNotEmptyException` appears.
 
-### 11.1. Chương trình D — Xóa cây tạm có cấu trúc biết trước
+### 11.1. Program D — Deleting a Temporary Tree of Known Structure
 
-Tệp **`WalkDeleteDemo.java`**:
+File **`WalkDeleteDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -574,14 +574,14 @@ public final class WalkDeleteDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 WalkDeleteDemo.java
 java WalkDeleteDemo
 ```
 
-**Stdout đã xác minh:**
+**Verified stdout:**
 
 ```text
 filesDeleted=3
@@ -590,9 +590,9 @@ jobMissing=true
 rootStillExists=true
 ```
 
-### 11.2. Đọc theo thứ tự xóa
+### 11.2. Reading the Deletion Order
 
-Trong directory root tạm, chương trình tạo:
+Inside the temp root, the program creates:
 
 ```text
 root/
@@ -604,31 +604,31 @@ root/
         output.txt
 ```
 
-`walkFileTree(job, visitor)` duyệt cây `job` nhưng không đụng vào root tạm ngoài `job`. Có ba regular files: `root.txt`, `input.txt`, `output.txt`. Có ba directory thuộc cây được xóa: `job`, `work`, `nested`. Vì vậy counter lần lượt là 3 và 3.
+`walkFileTree(job, visitor)` traverses the `job` tree without touching the temp root outside `job`. There are three regular files: `root.txt`, `input.txt`, `output.txt`. There are three directories in the deleted tree: `job`, `work`, `nested`. Hence the counters are 3 and 3.
 
-- `visitFile` dùng `Files.delete(file)` để xóa từng mục đã được visit.
-- `postVisitDirectory` xóa directory **sau** khi xử lý các mục con.
-- Nếu có `IOException error` trong quá trình duyệt con, ví dụ rethrow thay vì giả vờ xóa xong.
-- Cuối cùng `jobMissing=true` và `rootStillExists=true`: cây cần xóa mất đi, còn root tạm do test sở hữu vẫn có cho tới `finally`.
-- `finally` dọn root tạm sau khi cây đã được xử lý.
+- `visitFile` calls `Files.delete(file)` to remove each visited file entry.
+- `postVisitDirectory` deletes the directory **after** processing its child entries.
+- If `IOException error` occurred while traversing children, the example rethrows instead of pretending deletion succeeded.
+- Finally `jobMissing=true` and `rootStillExists=true`: the targeted tree is gone, while the test-owned temp root remains until `finally`.
+- `finally` cleans up the temp root after the tree is handled.
 
-### 11.3. Vì sao `visitFileFailed` không nên bị bỏ qua?
+### 11.3. Why Should `visitFileFailed` Not Be Ignored?
 
-`SimpleFileVisitor` có mặc định rethrow nhiều lỗi I/O trong callback `visitFileFailed`. Ví dụ dùng mặc định ấy thay vì cố ý bỏ qua file bị từ chối rồi tuyên bố đã dọn xong.
+`SimpleFileVisitor` rethrows many I/O errors by default inside `visitFileFailed`. The example relies on that default instead of intentionally skipping a denied file and claiming cleanup completed.
 
-Nếu bạn xây một công cụ cleanup có chính sách **best-effort**, có thể thu thập lỗi và tiếp tục với những file hợp lệ. Nhưng phải báo chính xác **còn những mục nào chưa xóa**, không âm thầm nuốt lỗi rồi trả “SUCCESS”.
+If building a cleanup tool with a **best-effort** policy, you can collect errors and continue with valid files. However, you must report accurately **which entries remain undeleted**, never swallowing errors and returning `"SUCCESS"`.
 
-### 11.4. Không tự động bật `FOLLOW_LINKS`
+### 11.4. Do Not Enable `FOLLOW_LINKS` Automatically
 
-`Files.walkFileTree(job, visitor)` không truyền `FileVisitOption.FOLLOW_LINKS`; theo mặc định, nó không traversal vào target của symlink. Đây là lựa chọn quan trọng khi dọn temp tree. Nếu bật follow links, cần hiểu nguy cơ vòng lặp và đường dẫn ra ngoài scope.
+`Files.walkFileTree(job, visitor)` does not pass `FileVisitOption.FOLLOW_LINKS`; by default, it does not traverse into symlink targets. This is a critical safeguard when cleaning temp trees. If enabling link following, understand cycle risks and paths escaping scope.
 
-Trong môi trường không tin cậy, ngay cả traversal không follow links cũng cần xét race và quyền filesystem. Một attacker có thể thay đổi directory entries giữa lúc duyệt và xóa; không coi toàn bộ thuật toán trên là sandbox/security boundary tổng quát.
+In untrusted environments, even traversal without following links requires evaluating races and filesystem permissions. An attacker can modify directory entries between traversal and deletion; do not treat the algorithm above as a general-purpose sandbox/security boundary.
 
-## 12. An toàn khi chọn đường dẫn phải xóa
+## 12. Safety When Selecting Paths to Delete
 
-Khác với đọc file, việc xóa nhầm một file có thể làm mất dữ liệu ngay. Nếu path đến từ request người dùng, thường phải giới hạn nó trong một directory được phép quản lý.
+Unlike reading a file, deleting the wrong file causes immediate data loss. If a path comes from a user request, it usually must be constrained inside an application-managed allowed directory.
 
-Một kiểm tra **lexical** cơ bản:
+A basic **lexical** check:
 
 ```java
 Path base = Paths.get("storage").toAbsolutePath().normalize();
@@ -644,25 +644,25 @@ if (!candidate.startsWith(base)) {
 Files.deleteIfExists(candidate);
 ```
 
-Đây là **mảnh minh họa**, chưa phải giải pháp an toàn hoàn chỉnh. Cần import `Path`, `Paths`, `Files` và xử lý `IOException`.
+This is an **illustrative snippet**, not a complete safety solution. Requires imports for `Path`, `Paths`, `Files`, and `IOException` handling.
 
-### 12.1. Vì sao `String.startsWith` không đủ?
+### 12.1. Why Is `String.startsWith` Insufficient?
 
-Chuỗi `"sandbox-evil"` có tiền tố `"sandbox"` nhưng **không phải thư mục con** của `sandbox`. `Path.startsWith` so theo **thành phần path** trong provider, thích hợp hơn cho kiểm tra lexical.
+The string `"sandbox-evil"` has the prefix `"sandbox"`, yet is **not a subdirectory** of `sandbox`. `Path.startsWith` compares by **path components** per provider, making it better suited for lexical checks.
 
-Tuy nhiên, `Path.startsWith` không giải mọi symlink, junction, mount hoặc TOCTOU. Nếu threat model có người có thể sửa file system giữa kiểm tra và delete, hãy dùng giải pháp access control, directory handles hoặc cơ chế confinement thích hợp.
+Nevertheless, `Path.startsWith` does not solve symlinks, junctions, mounts, or TOCTOU. If the threat model includes actors able to modify the filesystem between check and delete, use access controls, directory handles, or appropriate confinement mechanisms.
 
-### 12.2. Tại sao absolute input nguy hiểm?
+### 12.2. Why Is Absolute Input Dangerous?
 
-Với `base.resolve(input)`, nếu `input` là absolute path thì `resolve` trên filesystem mặc định có thể trả **input absolute** thay vì buộc nó nằm dưới base. Xóa mà không kiểm tra có thể tác động ngoài phạm vi dự kiến.
+With `base.resolve(input)`, if `input` is an absolute path, `resolve` on the default filesystem returns **the absolute input** instead of forcing it under `base`. Deleting without checking can affect paths outside the intended scope.
 
-### 12.3. Tại sao `..` nguy hiểm?
+### 12.3. Why Is `..` Dangerous?
 
-`base.resolve(Path.of("..", "outside.txt")).normalize()` có thể trỏ tới file **bên ngoài base**. Dùng `normalize` giúp nhìn ra kiểu traversal thuần từ vựng, nhưng không thay thế bảo vệ filesystem-level.
+`base.resolve(Path.of("..", "outside.txt")).normalize()` can point to a file **outside `base`**. Using `normalize` exposes purely lexical traversals, yet does not replace filesystem-level protection.
 
-## 13. Chương trình E — Kiểm tra lexical scope trước khi xóa một file thử
+## 13. Program E — Checking Lexical Scope Before Deleting a Test File
 
-Tệp hoàn chỉnh **`SafeDeleteDemo.java`**:
+Complete file **`SafeDeleteDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -702,14 +702,14 @@ public final class SafeDeleteDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SafeDeleteDemo.java
 java SafeDeleteDemo
 ```
 
-**Stdout đúng:**
+**Exact stdout:**
 
 ```text
 isRelative=true
@@ -720,302 +720,302 @@ absoluteInput=true
 stringPrefixTrap=true
 ```
 
-### 13.1. Phân tích
+### 13.1. Analysis
 
-- `isRelative=true`: `Path.of("reports","report.txt")` không phải absolute path.
-- `lexicallyInside=true`: target hợp lệ được resolve dưới base.
-- `trustedDeleted=true`: file do chính test tạo đã được xóa.
-- `escapeInside=false`: nếu child là `../outside.txt`, việc normalize làm lộ việc nó vượt base về từ vựng.
-- `absoluteInput=true`: một path bắt đầu từ root của base là absolute; contract chỉ cho relative input cần từ chối dạng này.
-- `stringPrefixTrap=true`: so tiền tố chuỗi có thể chấp nhận sai tên `sandbox-evil`.
+- `isRelative=true`: `Path.of("reports","report.txt")` is not an absolute path.
+- `lexicallyInside=true`: the valid target resolves beneath `base`.
+- `trustedDeleted=true`: the file created by the test itself was deleted.
+- `escapeInside=false`: if child is `../outside.txt`, normalizing reveals it lexically escapes `base`.
+- `absoluteInput=true`: a path starting from `base`'s root is absolute; contracts accepting only relative input must reject this form.
+- `stringPrefixTrap=true`: string prefix matching falsely accepts `sandbox-evil`.
 
-**Giới hạn cần nhớ:** Những boolean này là các kiểm tra ở mức cấu trúc; chúng **không** chứng minh symlink, reparse point hoặc race không thể làm target cuối cùng bị thay thế. Một hệ thống xóa dữ liệu không tin cậy cần thiết kế an toàn vượt ngoài ví dụ này.
+**Limitation to remember:** These booleans are structural checks; they **do not** prove symlinks, reparse points, or races cannot swap the final target. Any system deleting untrusted paths requires safety design beyond this example.
 
-### 13.2. `Path.of` là tiện ích Java 11+, không phải API Java 7
+### 13.2. `Path.of` Is a Java 11+ Utility, Not a Java 7 API
 
-Ví dụ dùng `Path.of(...)` vì chạy trên Java 17+. Nếu codebase cần biên dịch đúng Java 7, dùng `Paths.get(...)` với cùng các thành phần. `Files.delete` và `deleteIfExists` bản thân đã được giới thiệu trong NIO.2 từ Java 7.
+The example uses `Path.of(...)` because it runs on Java 17+. If a codebase must compile specifically on Java 7, use `Paths.get(...)` with the same components. `Files.delete` and `deleteIfExists` themselves were introduced in NIO.2 in Java 7.
 
-## 14. Filesystem security: symlink, hard link, TOCTOU và quyền
+## 14. Filesystem Security: Symlinks, Hard Links, TOCTOU, and Permissions
 
-### 14.1. Path không phải file identity bất biến
+### 14.1. A Path Is Not an Immutable File Identity
 
-Một `Path` là địa chỉ. Giữa hai lệnh Java, một process khác có thể:
+A `Path` is an address. Between two Java statements, another process can:
 
-- Xóa entry đang có.
-- Tạo entry mới cùng tên.
-- Di chuyển file sang nơi khác.
-- Thay directory bằng symbolic link (trong phạm vi được hệ điều hành cho phép).
-- Điều chỉnh permission hoặc ACL.
+- Delete an existing entry.
+- Create a new entry with the same name.
+- Move the file elsewhere.
+- Replace a directory with a symbolic link (where OS permits).
+- Adjust permissions or ACLs.
 
-Vì thế, `Files.isRegularFile(path)` rồi `Files.delete(path)` **không bảo đảm bạn đã xóa chính object mà phép hỏi vừa quan sát**.
+Therefore, `Files.isRegularFile(path)` followed by `Files.delete(path)` **does not guarantee you deleted the exact object the query just observed**.
 
-### 14.2. `toRealPath` có ích nhưng không giải được mọi race
+### 14.2. `toRealPath` Helps, Yet Does Not Solve Every Race
 
-`Path.toRealPath()` có thể xác định vị trí thực của path hiện hữu theo filesystem và xử lý symlink mặc định, nhưng giữa bước lấy real path và bước delete vẫn có thời gian cho directory entries bị thay đổi.
+`Path.toRealPath()` can resolve the real location of an existing path on the filesystem, following symlinks by default, yet between obtaining the real path and calling `delete`, a window remains for directory entries to change.
 
-Không thiết kế xóa file nhạy cảm chỉ với chuỗi “normalize → realPath → startsWith → delete” rồi tuyên bố không còn TOCTOU. Cần cân nhắc directory-relative operations (`SecureDirectoryStream` khi provider hỗ trợ), quản lý quyền trên base và hạn chế khả năng attacker thay thế entry.
+Do not design sensitive file deletion purely around "normalize → realPath → startsWith → delete" and claim TOCTOU is eliminated. Consider directory-relative operations (`SecureDirectoryStream` when supported by the provider), restricting permissions on `base`, and limiting an attacker's ability to replace entries.
 
-### 14.3. Không follow symlink khi không cần
+### 14.3. Do Not Follow Symlinks Unnecessarily
 
-Nếu nhiệm vụ là dọn một temp tree do ứng dụng tạo, thường muốn xóa chính các link và các file trong cây, **không** truy ngược target link ra ngoài. `Files.delete(link)` xóa bản thân link; `walkFileTree` không follow links theo mặc định. Không thay đổi thiết kế này chỉ để “đảm bảo xóa hết”.
+When cleaning an application-created temp tree, you usually want to delete the links and files inside that tree, **not** follow link targets outside. `Files.delete(link)` deletes the link itself; `walkFileTree` does not follow links by default. Never alter this design just to "make sure everything gets deleted".
 
-### 14.4. Quyền file và directory khác nhau
+### 14.4. File Permissions and Directory Permissions Differ
 
-Quyền xóa phụ thuộc provider, quyền trên directory chứa entry và các thuộc tính filesystem, không chỉ giá trị `Files.isWritable(file)`. Trên một số hệ thống, có thể xóa file dù file không có quyền ghi trực tiếp; ở hệ thống khác, một handle mở hoặc chính sách ACL làm xóa thất bại.
+Deletion rights depend on the provider, permissions on the containing directory, and filesystem attributes—not merely `Files.isWritable(file)`. On some systems a file can be deleted even without write permission on the file itself; on others, an open handle or ACL policy causes deletion to fail.
 
-Đừng dùng một phép hỏi quyền đơn lẻ để dự đoán chắc chắn kết quả delete. Hãy thử thao tác trong phạm vi được phép và xử lý exception.
+Do not use a single permission query to predict deletion success with certainty. Attempt the operation within authorized boundaries and handle exceptions.
 
-## 15. Cleanup ở `finally` và try-with-resources
+## 15. Cleanup in `finally` and try-with-resources
 
-Một quy trình thực tế có thể dùng file tạm:
+A real-world workflow might use a temp file:
 
 ```java
 Path temp = Files.createTempFile("export-", ".tmp");
 try {
-    // Ghi, kiểm tra và sử dụng file tạm.
+    // Write, verify, and use the temp file.
 } finally {
     Files.deleteIfExists(temp);
 }
 ```
 
-Đây là **mảnh minh họa**, cần import `Path` và `Files` cùng xử lý `IOException`. Chỉ dọn file mà ứng dụng **thật sự sở hữu**, không dùng một path tùy ý có thể đã bị bên khác thay thế.
+This is an **illustrative snippet** requiring `Path` and `Files` imports plus `IOException` handling. Clean up only files the application **genuinely owns**; never use an arbitrary path that another party could have replaced.
 
-### 15.1. Ngoại lệ lúc cleanup có thể che mất lỗi chính
+### 15.1. Cleanup Exceptions Can Mask the Primary Error
 
-Nếu phần `try` đã ném lỗi nghiệp vụ, rồi `deleteIfExists(temp)` trong `finally` cũng ném `IOException`, cần chú ý thứ tự exception và việc lỗi cleanup có thể **che** lỗi trước đó tùy cách viết.
+If the `try` block already threw a business exception, and then `deleteIfExists(temp)` in `finally` also throws `IOException`, pay attention to exception ordering and how a cleanup error can **mask** the earlier failure depending on structure.
 
-Đối với các resource như stream/channel, try-with-resources giúp đóng tài nguyên và quản lý **suppressed exceptions** theo cơ chế của Java. Nhưng `Files.deleteIfExists` là một thao tác I/O riêng, **không tự động được try-with-resources gọi** trừ khi bạn thiết kế một resource wrapper có contract phù hợp.
+For resources like streams/channels, try-with-resources closes resources and manages **suppressed exceptions** via Java's built-in mechanism. However, `Files.deleteIfExists` is a separate I/O operation and is **not automatically invoked by try-with-resources** unless you design a resource wrapper with an appropriate contract.
 
-Chọn chính sách:
+Choose a policy:
 
-- Với cleanup critical, propagate IOException phù hợp, giữ thông tin lỗi gốc.
-- Với cleanup best-effort, log lỗi cleanup nhưng không tuyên bố file đã mất.
-- Với hệ thống cần cleanup sau crash, cân nhắc quản lý temp directories theo session/job, retention và job quét dọn được kiểm soát.
+- For critical cleanup, propagate `IOException` appropriately while preserving primary error info.
+- For best-effort cleanup, log the cleanup error without claiming the file is gone.
+- For post-crash cleanup, consider managing temp directories per session/job, retention policies, and controlled sweeper jobs.
 
-### 15.2. Không xóa bừa thư mục ngoài phạm vi test
+### 15.2. Never Blindly Delete Directories Outside Test Scope
 
-Trong ví dụ chạy thử, tất cả path đều nằm trong root do `Files.createTempDirectory` cấp, và chương trình chỉ xóa những mục đã tạo. Không thử recursive delete trên `home`, root drive, source repository hoặc nơi chứa tài liệu người dùng.
+In the runnable examples, all paths reside under a root granted by `Files.createTempDirectory`, and the program deletes strictly what it created. Never run recursive deletes on `home`, drive roots, source repositories, or locations holding user documents.
 
-Nếu workflow cần dọn toàn bộ directory được một job sở hữu, hãy tạo một **directory riêng cho job** ngay từ đầu, không chia sẻ cây ấy với các workflow độc lập.
+If a workflow needs to wipe an entire job-owned directory, create a **dedicated directory for that job** from the start and never share that tree with independent workflows.
 
-## 16. Khác biệt giữa xóa, di chuyển vào “thùng rác” và lưu trữ an toàn
+## 16. Difference Between Deleting, Moving to "Trash", and Safe Archival
 
-`Files.delete`/`deleteIfExists` không phải API “move to Recycle Bin/Trash”. Chúng yêu cầu xóa filesystem entry theo hợp đồng và không có giao diện Undo. Nếu người dùng mong có chức năng khôi phục:
+`Files.delete`/`deleteIfExists` are not "move to Recycle Bin/Trash" APIs. They request deleting the filesystem entry per contract and have no Undo interface. If users expect recovery capabilities:
 
-- Thiết kế **soft delete** ở tầng ứng dụng.
-- Move file tới khu vực cách ly/retention trước khi purge.
-- Ghi audit log, thời điểm xóa, actor/permission phù hợp.
-- Hỗ trợ backup, versioning hoặc snapshot theo chính sách dữ liệu.
-- Chỉ purge thực sự khi điều kiện nghiệp vụ thỏa mãn.
+- Design **soft delete** at the application layer.
+- Move files to a quarantine/retention area before purging.
+- Record audit logs, deletion timestamp, and actor/permissions.
+- Support backups, versioning, or snapshots per data policy.
+- Purge physically only when business conditions are met.
 
-Đây là quyết định sản phẩm/architecture, không phải một tùy chọn tự động bật bằng cách đổi `delete` sang `deleteIfExists`.
+This is a product/architecture decision, not an automatic toggle achieved by switching `delete` to `deleteIfExists`.
 
-### 16.1. Khi nào cần atomic move thay vì delete trực tiếp?
+### 16.1. When Is Atomic Move Needed Instead of Direct Delete?
 
-Nếu mục tiêu là thay thế một file hiện hữu mà không để dữ liệu dang dở, có thể viết file tạm rồi `Files.move` theo contract phù hợp thay vì xóa file cũ trước rồi ghi mới vào cùng tên.
+If the goal is replacing an existing file without exposing half-written data, write a temp file and call `Files.move` per an appropriate contract rather than deleting the old file first and writing anew at the same name.
 
-Nhưng atomic move phụ thuộc filesystem/provider và quy định `ATOMIC_MOVE`; không coi nó là tính năng bảo đảm mọi nơi. Đó là bài toán **publish dữ liệu**, khác với bài xóa entry hiện tại. Không phối hợp xóa và ghi như một transaction nếu API không cung cấp transaction ấy.
+Still, atomic move depends on filesystem/provider and `ATOMIC_MOVE` rules; do not assume it works everywhere. That is a **data publishing** problem, distinct from deleting an existing entry. Do not combine delete and write as a transaction when the API provides no such transaction.
 
-## 17. Bảng những lỗi thường gặp và cách sửa
+## 17. Common Errors and Fixes
 
-### 17.1. Gọi `delete` nhiều lần rồi không hiểu lỗi
+### 17.1. Calling `delete` Multiple Times and Misunderstanding the Error
 
-Nếu file đã bị xóa, `delete` sẽ báo missing theo provider. Hãy xác định trạng thái thiếu file có hợp lệ không: nếu hợp lệ, `deleteIfExists` diễn đạt đúng hơn; nếu không, xử lý exception là tín hiệu của lỗi logic.
+If a file was already deleted, `delete` reports missing per the provider. Determine whether absence is valid: if valid, `deleteIfExists` expresses it better; if invalid, treat the exception as a logic error signal.
 
-### 17.2. Nghĩ `deleteIfExists` sẽ trả false khi không có quyền
+### 17.2. Thinking `deleteIfExists` Returns `false` When Lacking Permission
 
-Sai. `deleteIfExists` có thể ném `AccessDeniedException` hoặc `IOException`. `false` không phải kết quả chung cho mọi thất bại.
+False. `deleteIfExists` can throw `AccessDeniedException` or `IOException`. `false` is not a catch-all return value for every failure.
 
-### 17.3. Dùng `deleteIfExists` để xóa directory còn con
+### 17.3. Using `deleteIfExists` to Delete a Directory with Children
 
-Không xóa tự động file con; có thể ném `DirectoryNotEmptyException` như `delete`. Muốn xóa tree, phải được phép và có thuật toán duyệt đúng.
+It does not automatically delete child files; it can throw `DirectoryNotEmptyException` just like `delete`. Deleting a tree requires authorization and proper traversal.
 
-### 17.4. Dùng `exists` trước `delete` để “loại bỏ race”
+### 17.4. Using `exists` Before `delete` to "Eliminate Races"
 
-Check-then-act không nguyên tử. Nếu chấp nhận missing thì dùng `deleteIfExists`, nhưng vẫn xử lý lỗi I/O/concurrency khác.
+Check-then-act is not atomic. If absence is acceptable, use `deleteIfExists`, while still handling other I/O/concurrency errors.
 
-### 17.5. Nghĩ `deleteIfExists` là atomic compare-and-delete
+### 17.5. Thinking `deleteIfExists` Is an Atomic Compare-and-Delete
 
-Không. Java API nói rõ hoạt động xóa có thể cần kiểm tra entry để biết loại, nên không nhất thiết atomic với các hoạt động filesystem khác.
+No. The Java API explicitly states deletion may need to inspect the entry to determine its type, so it is not necessarily atomic with respect to other filesystem operations.
 
-### 17.6. Xóa symbolic link rồi nghĩ target bị xóa
+### 17.6. Deleting a Symbolic Link and Thinking the Target Was Deleted
 
-Không. Xóa link là xóa entry link, không phải file/directory target mà nó trỏ tới.
+No. Deleting a link deletes the link entry, not the target file/directory it points to.
 
-### 17.7. Bỏ qua dangling symbolic link vì `Files.exists` trả false
+### 17.7. Ignoring Dangling Symbolic Links Because `Files.exists` Returns False
 
-Khi `exists` follow link, target không tồn tại có thể làm phép hỏi false dù bản thân link còn đó. Hãy hiểu `NOFOLLOW_LINKS` khi kiểm tra link và dùng API xóa theo contract, không phụ thuộc precheck.
+When `exists` follows links, a missing target makes the query return `false` while the link itself remains. Understand `NOFOLLOW_LINKS` when checking links and use delete APIs per contract without relying on prechecks.
 
-### 17.8. Recursive delete dùng `FOLLOW_LINKS` không kiểm soát
+### 17.8. Uncontrolled Recursive Delete Using `FOLLOW_LINKS`
 
-Có thể xóa hoặc traversal ra ngoài cây intended. Không tự bật follow links trong công cụ dọn dẹp.
+Can delete or traverse outside the intended tree. Never enable link following by default in cleanup tools.
 
-### 17.9. Xóa directory trước khi xóa file con
+### 17.9. Deleting a Directory Before Deleting Child Files
 
-Directory chưa rỗng không được xóa. Khi xóa tree, xử lý file trước, directory sau bằng `postVisitDirectory`.
+Non-empty directories cannot be deleted. When deleting a tree, process files first and directories afterward in `postVisitDirectory`.
 
-### 17.10. Nuốt mọi `IOException` trong finally
+### 17.10. Swallowing All `IOException`s in `finally`
 
-Có thể để lại dữ liệu rác, file nhạy cảm hoặc lock file. Xác định policy cleanup và log/propagate để không mất dấu lỗi.
+Can leave junk files, sensitive files, or lock files behind. Define a cleanup policy and log/propagate so errors are never lost silently.
 
-### 17.11. Tưởng `Files.delete` đảm bảo secure erase
+### 17.11. Assuming `Files.delete` Guarantees Secure Erase
 
-Không. API xóa entry, không bảo đảm xóa bản sao vật lý/backup.
+No. The API deletes an entry; it does not guarantee erasing physical copies/backups.
 
-### 17.12. Truyền absolute path do người dùng nhập vào base.resolve
+### 17.12. Passing User-Supplied Absolute Paths to `base.resolve`
 
-Có thể vượt ra ngoài base. Kiểm tra loại path và confinement thực sự.
+Can escape outside `base`. Validate path type and enforce real confinement.
 
-### 17.13. Dùng `String.startsWith` cho filesystem containment
+### 17.13. Using `String.startsWith` for Filesystem Containment
 
-`"sandbox-evil".startsWith("sandbox")` trả true. Dùng `Path.startsWith` cho kiểm tra lexical, nhưng không quên symlink/race.
+`"sandbox-evil".startsWith("sandbox")` returns `true`. Use `Path.startsWith` for lexical checks, while still accounting for symlinks/races.
 
-### 17.14. Tin rằng một tệp đang mở luôn xóa được
+### 17.14. Believing an Open File Can Always Be Deleted
 
-Tùy OS/provider. Đóng handle của ứng dụng, nhận diện AccessDenied/file-in-use và không khẳng định xóa thành công trước khi API báo.
+Depends on OS/provider. Close application handles, anticipate `AccessDenied`/file-in-use, and never claim deletion succeeded before the API returns.
 
-### 17.15. Xóa “tệp cũ” qua path mà không xét bị thay thế
+### 17.15. Deleting an "Old File" by Path Without Considering Replacement
 
-Path có thể được gắn file khác giữa lúc kiểm tra và lúc xóa. Nếu identity quan trọng, thiết kế filesystem-level synchronization/ownership; một phép hỏi trước không khóa entry.
+A path can be rebound to a different file between check and delete. If identity matters, design filesystem-level synchronization/ownership; a prior query does not lock the entry.
 
-## 18. Ma trận kiểm thử cho hai API
+## 18. Testing Matrix for Both APIs
 
-| Tình huống | `delete` | `deleteIfExists` | Điểm kiểm tra |
+| Scenario | `delete` | `deleteIfExists` | What to Verify |
 | --- | --- | --- | --- |
-| Regular file có thật | Xóa thành công | `true` nếu xóa được | File không còn tại path |
-| File chưa từng tồn tại | Báo lỗi, thường `NoSuchFileException` | `false` | Missing được xử lý khác nhau |
-| File đã xóa ở lần trước | Báo lỗi khi xóa lại | `false` | Cleanup lặp |
-| Empty directory | Xóa được | `true` nếu xóa được | Directory rỗng |
-| Non-empty directory | Lỗi, thường `DirectoryNotEmptyException` | Vẫn lỗi | Không recursive |
-| Symbolic link | Xóa link | Xóa link, thường `true` | Target không bị xóa |
-| Dangling symbolic link | Xóa link nếu được phép | Xóa link nếu được phép | `Files.exists` có thể false khi follow |
-| File đang được process khác mở | Tùy provider | Tùy provider | `IOException` vẫn có thể xuất hiện |
-| Thiếu quyền | Lỗi I/O hoặc security | Lỗi I/O hoặc security | Không trả false chung cho mọi lỗi |
-| Hai thread xóa cùng path | Không có bảo đảm atomic chung | Không có bảo đảm atomic chung | Không assert một true, nhiều false bất biến |
-| Permission thay đổi giữa check và delete | Có thể lỗi | Có thể lỗi | Không dùng precheck như đồng bộ |
-| Path ngoài base do `..` | Có thể xóa nhầm nếu không xác minh | Có thể xóa nhầm | Security/ownership |
-| Tệp nằm sau symbolic link trong cây | Phụ thuộc path thực và traversal | Tương tự | Không nhầm link với target |
+| Existing regular file | Succeeds | `true` if deleted | File no longer exists at path |
+| File never existed | Errors, typically `NoSuchFileException` | `false` | Missing case handled differently |
+| File deleted in prior call | Errors when deleted again | `false` | Idempotent cleanup |
+| Empty directory | Succeeds | `true` if deleted | Empty directory |
+| Non-empty directory | Errors, typically `DirectoryNotEmptyException` | Still errors | Non-recursive |
+| Symbolic link | Deletes link | Deletes link, typically `true` | Target is not deleted |
+| Dangling symbolic link | Deletes link if permitted | Deletes link if permitted | `Files.exists` may return false when following |
+| File open by another process | Provider-dependent | Provider-dependent | `IOException` can still occur |
+| Missing permissions | I/O or security error | I/O or security error | Does not return false universally for all errors |
+| Two threads deleting same path | No general atomicity guarantee | No general atomicity guarantee | Never assert immutable "one true, many false" |
+| Permissions change between check and delete | May error | May error | Do not use precheck for synchronization |
+| Path outside base via `..` | Could delete wrong file if unvalidated | Could delete wrong file | Security/ownership |
+| File behind symlink inside tree | Depends on real path and traversal | Same | Do not confuse link with target |
 
-### 18.1. Chọn test đúng bản chất API
+### 18.1. Choosing Tests Matching the API's Nature
 
-Test nên chứa ít nhất:
+Tests should include at least:
 
-1. File mới, gọi `delete` một lần.
-2. File không còn, gọi `delete` để kiểm tra error path.
-3. File vắng, `deleteIfExists` trả false.
-4. File có thật, `deleteIfExists` trả true.
-5. Directory rỗng, xóa thành công.
-6. Directory chứa file, cả hai API phải từ chối xóa theo contract.
-7. Xóa file con rồi directory cha.
-8. Nếu filesystem hỗ trợ, tạo symbolic link tới target rồi xác nhận chỉ link bị xóa.
-9. Lặp cleanup và bảo đảm không xóa dữ liệu ngoài phạm vi thử.
-10. Test lỗi permission/file-in-use khi môi trường CI cho phép, nhưng không hardcode subtype cho mọi hệ điều hành.
+1. New file, call `delete` once.
+2. File gone, call `delete` to verify error path.
+3. Missing file, `deleteIfExists` returns `false`.
+4. Existing file, `deleteIfExists` returns `true`.
+5. Empty directory, deletes successfully.
+6. Directory containing a file, both APIs reject deletion per contract.
+7. Delete child file, then parent directory.
+8. If filesystem supports it, create a symbolic link to a target and verify only the link is deleted.
+9. Repeated cleanup, ensuring nothing outside test scope is deleted.
+10. Permission/file-in-use tests where CI environment allows, without hardcoding a single subtype across all OSes.
 
-### 18.2. Đừng gán stdout cố định cho concurrency test không được đặc tả
+### 18.2. Do Not Assert Fixed Stdout for Unspecified Concurrency Tests
 
-Khi nhiều thread/process gọi `deleteIfExists` cùng lúc, **đặc tả không bảo đảm atomicity**. Kết quả số lần trả true/false có thể phụ thuộc provider và lịch chạy; một số tình huống có thể ném `IOException`. Nếu viết test cạnh tranh, kiểm tra các invariant thực sự thuộc contract của ứng dụng và chấp nhận các trạng thái lỗi hợp lệ, **không yêu cầu một pattern boolean cố định trên mọi máy**.
+When multiple threads/processes call `deleteIfExists` concurrently, **the specification makes no atomicity guarantee**. Counts of `true`/`false` can depend on provider and scheduling; some runs may throw `IOException`. When writing concurrency tests, assert invariants guaranteed by your application contract and allow valid error outcomes—**never demand a fixed boolean pattern on every machine**.
 
-Trong các ví dụ runnable phía trên, mọi thao tác xóa đều diễn ra có kiểm soát trong temp directory để có stdout xác định.
+In the runnable examples above, all deletions run deterministically in a controlled temp directory to produce reproducible stdout.
 
-## 19. Quy trình triển khai an toàn
+## 19. Safe Implementation Workflow
 
-Khi một tính năng cần “xóa tài liệu đã lưu”, hãy theo quy trình:
+When a feature needs to "delete a stored document", follow this workflow:
 
-1. **Xác định yêu cầu nghiệp vụ:** xóa bắt buộc, xóa nếu còn, move sang thùng rác ứng dụng hay soft-delete.
-2. **Xác định authority:** người dùng/service có quyền xóa mục này không?
-3. **Giới hạn phạm vi:** target phải được chọn từ identifier/đường dẫn đã xác thực, không tự dùng path từ raw input chưa kiểm tra.
-4. **Xác định loại đối tượng:** regular file, empty directory, symbolic link hay directory tree.
-5. **Nếu directory tree:** chỉ xóa đệ quy khi caller được ủy quyền rõ và tree thuộc phạm vi ứng dụng.
-6. **Chọn API:** `delete` khi missing là lỗi; `deleteIfExists` khi missing là chấp nhận được.
-7. **Không precheck để giả làm atomic:** tránh phụ thuộc `exists` rồi mới xóa.
-8. **Xử lý lỗi:** missing, directory-not-empty, permission, file-in-use, provider I/O.
-9. **Tránh TOCTOU/symlink:** bảo đảm confinement/permission bằng thiết kế filesystem phù hợp.
-10. **Ghi audit nếu cần:** actor, resource ID, thời điểm, kết quả, nhưng không log nội dung bí mật.
-11. **Dọn temp riêng:** theo dõi ownership và giới hạn cleanup.
-12. **Kiểm thử trên file tạm và môi trường triển khai thực:** Windows/Linux/provider có thể khác nhau về loại exception và open handles.
-13. **Không đồng nhất API success với secure erasure:** retention, backup và recovery cần thiết kế riêng.
+1. **Determine business requirements:** mandatory delete, delete if present, move to app trash, or soft-delete.
+2. **Determine authority:** does the user/service have permission to delete this item?
+3. **Restrict scope:** target must derive from validated identifiers/paths, never directly from unverified raw input.
+4. **Determine object type:** regular file, empty directory, symbolic link, or directory tree.
+5. **If directory tree:** delete recursively only when explicitly authorized and the tree belongs strictly to the application.
+6. **Choose API:** `delete` when missing is an error; `deleteIfExists` when missing is acceptable.
+7. **Do not precheck to fake atomicity:** avoid relying on `exists` followed by `delete`.
+8. **Handle errors:** missing, directory-not-empty, permission, file-in-use, provider I/O.
+9. **Mitigate TOCTOU/symlinks:** enforce confinement/permissions using suitable filesystem design.
+10. **Audit if required:** log actor, resource ID, timestamp, outcome, without logging confidential content.
+11. **Clean up own temp files:** track ownership and bound cleanup scope.
+12. **Test on temp files and real deployment environments:** Windows/Linux/providers differ in exception subtypes and open-handle behavior.
+13. **Do not equate API success with secure erasure:** retention, backups, and recovery require separate design.
 
-### Checklist code review
+### Code Review Checklist
 
-- [ ] `delete` và `deleteIfExists` được phân biệt theo contract missing path.
-- [ ] Không đợi `Files.delete` trả boolean; nó là `void`.
-- [ ] Không coi `false` của `deleteIfExists` là “lỗi xóa bất kỳ”.
-- [ ] Đã xử lý `IOException`/subtypes theo nghiệp vụ.
-- [ ] Directory không rỗng không bị xóa bừa; recursive deletion có scope rõ.
-- [ ] Đã hiểu symbolic link bị xóa là link, không phải target.
-- [ ] Có chính sách với dangling link và `NOFOLLOW_LINKS` khi kiểm tra.
-- [ ] Không dựa vào atomicity khi nhiều thread/process cùng xóa.
-- [ ] Không dùng `exists`/`isRegularFile` trước delete như phép khóa.
-- [ ] Không để xóa diễn ra bên ngoài base được cấp quyền.
-- [ ] Đã cân nhắc symlink, TOCTOU, path traversal, mount và permission.
-- [ ] Có test empty/non-empty directory và file đã bị xóa từ trước.
-- [ ] Có test cleanup trong root tạm không làm thay đổi file của người dùng.
-- [ ] Không nhầm xóa entry với secure erase hoặc soft delete.
-- [ ] Đã ghi rõ API Java 7 và các tiện ích Java 11+ dùng trong ví dụ.
+- [ ] `delete` and `deleteIfExists` are distinguished according to the missing-path contract.
+- [ ] Not expecting `Files.delete` to return a boolean; it is `void`.
+- [ ] Not treating `false` from `deleteIfExists` as "any deletion error".
+- [ ] Handled `IOException`/subtypes per business rules.
+- [ ] Non-empty directories are not blindly deleted; recursive deletion has clear scope.
+- [ ] Understood that deleting a symbolic link removes the link, not its target.
+- [ ] Defined policy for dangling links and `NOFOLLOW_LINKS` during checks.
+- [ ] Not relying on atomicity when multiple threads/processes delete concurrently.
+- [ ] Not using `exists`/`isRegularFile` before `delete` as a lock.
+- [ ] Deletion cannot occur outside the authorized base.
+- [ ] Considered symlinks, TOCTOU, path traversal, mounts, and permissions.
+- [ ] Tested empty/non-empty directories and pre-deleted files.
+- [ ] Tested cleanup inside a temp root without altering user files.
+- [ ] Did not confuse deleting an entry with secure erase or soft delete.
+- [ ] Documented Java 7 APIs vs. Java 11+ conveniences used in examples.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Nhận diện API.** Một tệp `report.txt` phải tồn tại trước khi chuyển trạng thái từ “published” sang “removed”. Hãy chọn `delete` hay `deleteIfExists` và giải thích tại sao trường hợp file vắng là lỗi hay trạng thái cho phép.
+**Exercise 1 — Identifying the API.** A file `report.txt` must exist before transitioning state from "published" to "removed". Choose `delete` or `deleteIfExists` and explain why absence is an error or an allowed state.
 
-**Bài 2 — Cleanup idempotent.** Tạo file trong temp directory rồi gọi `deleteIfExists` hai lần. Dự đoán hai boolean; kiểm tra kết quả bằng `DeleteIfExistsDemo`.
+**Exercise 2 — Idempotent Cleanup.** Create a file in a temp directory, then call `deleteIfExists` twice. Predict both booleans; verify using `DeleteIfExistsDemo`.
 
-**Bài 3 — Missing file.** Gọi `Files.delete` trên một path chưa tạo. Quan sát exception trên provider bạn đang dùng. Vì sao không nên bắt mọi `IOException` rồi tuyên bố “không tồn tại”?
+**Exercise 3 — Missing File.** Call `Files.delete` on an uncreated path. Observe the exception on your provider. Why shouldn't you catch all `IOException`s and declare "does not exist"?
 
-**Bài 4 — Non-empty directory.** Tạo directory `reports`, thêm file `a.txt`, gọi hai API xóa lên directory. Tại sao cả hai đều có thể ném `DirectoryNotEmptyException`?
+**Exercise 4 — Non-Empty Directory.** Create directory `reports`, add `a.txt`, and call both delete APIs on the directory. Why can both throw `DirectoryNotEmptyException`?
 
-**Bài 5 — Thứ tự xóa.** Có cây `job/a/b/c.txt`. Hãy viết kế hoạch xóa con trước cha sau; sau đó dùng `walkFileTree` trong temp root để kiểm chứng.
+**Exercise 5 — Deletion Order.** Given tree `job/a/b/c.txt`, write a child-first, parent-last deletion plan; then verify using `walkFileTree` inside a temp root.
 
-**Bài 6 — Dangling link.** Trên filesystem có hỗ trợ symlink, tạo symbolic link tới target rồi xóa target. `Files.exists(link)` và `Files.exists(link, NOFOLLOW_LINKS)` có thể khác nhau ra sao? Làm thế nào để xóa chính link?
+**Exercise 6 — Dangling Link.** On a symlink-supporting filesystem, create a symbolic link to a target and then delete the target. How can `Files.exists(link)` and `Files.exists(link, NOFOLLOW_LINKS)` differ? How do you delete the link itself?
 
-**Bài 7 — Permission.** Một process thiếu quyền xóa file. `deleteIfExists` có được phép đơn giản trả false thay vì exception không? Nêu ý nghĩa của `false` trong API.
+**Exercise 7 — Permissions.** A process lacks permission to delete a file. Is `deleteIfExists` allowed to simply return `false` instead of throwing? State the meaning of `false` in the API.
 
-**Bài 8 — Concurrency.** Hai thread cùng gọi `deleteIfExists`. Có thể khẳng định đúng một lời gọi trả true, lời gọi còn lại trả false, không bao giờ ném lỗi không? Tra lại Java API để giải thích.
+**Exercise 8 — Concurrency.** Two threads concurrently call `deleteIfExists`. Can you guarantee one returns `true`, the other returns `false`, and neither throws? Check the Java API to explain.
 
-**Bài 9 — Name reuse.** Một file bị xóa, sau đó file khác cùng tên được tạo. Điều gì có thể xảy ra nếu tác vụ cleanup cũ tiếp tục gọi `deleteIfExists` trên path ấy?
+**Exercise 9 — Name Reuse.** A file is deleted, then a different file with the same name is created. What can happen if an old cleanup task proceeds to call `deleteIfExists` on that path?
 
-**Bài 10 — Path traversal.** Người dùng nhập `../secret.txt` trong API chỉ cho phép xóa file dưới `base`. Viết phép kiểm tra lexical và nêu vì sao nó không đủ cho symlink race.
+**Exercise 10 — Path Traversal.** A user inputs `../secret.txt` in an API restricted to deleting files under `base`. Write a lexical check and explain why it is insufficient against symlink races.
 
-**Bài 11 — String prefix trap.** Tại sao `"sandbox-evil".startsWith("sandbox")` trả true nhưng không chứng minh file thuộc thư mục `sandbox`? Sửa bằng `Path.startsWith` cho kiểm tra lexical.
+**Exercise 11 — String Prefix Trap.** Why does `"sandbox-evil".startsWith("sandbox")` return `true` yet not prove the file belongs inside directory `sandbox`? Fix it with `Path.startsWith` for lexical checks.
 
-**Bài 12 — Xóa file đang mở.** Đang có một `FileChannel` đọc file, process khác xóa nó. Vì sao hành vi phụ thuộc OS/provider? Bạn cần test/exception handling gì?
+**Exercise 12 — Deleting an Open File.** While a `FileChannel` reads a file, another process deletes it. Why does behavior depend on OS/provider? What testing/exception handling is needed?
 
-**Bài 13 — Cleanup exception.** Trong `finally`, thao tác delete lỗi trong khi `try` đã ném một exception khác. Hãy thiết kế cách báo cáo lỗi cleanup mà không vô tình mất dấu lỗi chính.
+**Exercise 13 — Cleanup Exception.** Inside `finally`, delete fails while `try` already threw another exception. Design how to report the cleanup error without accidentally losing the primary error.
 
-**Bài 14 — Soft delete.** Ứng dụng yêu cầu người dùng có thể khôi phục tài liệu trong 30 ngày. Vì sao gọi `Files.delete` ngay không đáp ứng hoàn toàn? Thiết kế mô hình trạng thái/retention phù hợp.
+**Exercise 14 — Soft Delete.** The application requires users to be able to recover documents for 30 days. Why does calling `Files.delete` immediately fall short? Design an appropriate status/retention model.
 
-**Bài 15 — Test portable.** Chuyển bài thử đang xóa `C:\\Users\\Developer\\Desktop\\temp.txt` thành test dùng `Files.createTempDirectory`, và chứng minh cleanup không chạm ra ngoài root tạm.
+**Exercise 15 — Portable Tests.** Convert a test currently deleting `C:\Users\Developer\Desktop\temp.txt` into a test using `Files.createTempDirectory`, proving cleanup never reaches outside the temp root.
 
-**Bài 16 — Hard links và backup.** Sau `Files.delete(path)` thành công, bạn có thể kết luận mọi bản sao dữ liệu đã bị xóa vật lý chưa? Vì sao cần phân biệt delete, unlink, backup và secure erase?
+**Exercise 16 — Hard Links and Backups.** After `Files.delete(path)` succeeds, can you conclude every copy of the data has been physically erased? Why distinguish delete, unlink, backups, and secure erase?
 
-### Gợi ý đáp án ngắn
+### Short Answer Hints
 
-- **Bài 1:** `delete` phát hiện missing path bằng exception, phù hợp khi missing là lỗi nghiệp vụ.
-- **Bài 2:** Với file đã tạo và không có cạnh tranh, lần đầu true, lần sau false.
-- **Bài 3:** Trên nhiều provider là `NoSuchFileException`; không nuốt mọi `IOException`.
-- **Bài 4:** `deleteIfExists` chỉ khác ở trường hợp *không tồn tại*, không có recursive semantics.
-- **Bài 5:** Xóa file trước rồi xóa directory theo thứ tự post-order.
-- **Bài 6:** `exists` có thể false với dangling link nếu follow; xóa bằng `deleteIfExists` hoặc `delete` trên chính link.
-- **Bài 7:** Không; lỗi permission thường được báo dưới dạng `IOException`.
-- **Bài 8:** Không; đặc tả nói phương thức không bảo đảm atomic với filesystem operations khác.
-- **Bài 9:** Cleanup theo path có thể tác động lên object mới nếu tên được tái sử dụng.
-- **Bài 10:** Check relative/normalize/Path.startsWith là lớp lexical; vẫn cần confinement ở cấp filesystem.
-- **Bài 11:** Path prefix xét thành phần path; String prefix chỉ xét text.
-- **Bài 12:** File-in-use có policy khác giữa OS/providers; xử lý lỗi theo contract.
-- **Bài 13:** Cân nhắc suppressed exception, logging hoặc cách propagate giữ cause.
-- **Bài 14:** Cần soft delete/quarantine cùng retention thay vì xóa entry ngay.
-- **Bài 15:** Test root tạm giúp giới hạn ownership và tránh xóa file thật của người dùng.
-- **Bài 16:** Không; API không bảo đảm secure erasure hay xóa mọi bản sao.
+- **Exercise 1:** `delete` detects missing paths via exception, fitting when absence is a business error.
+- **Exercise 2:** For a newly created file without contention, first `true`, second `false`.
+- **Exercise 3:** On many providers it is `NoSuchFileException`; do not swallow every `IOException`.
+- **Exercise 4:** `deleteIfExists` differs only on *non-existence*, lacking recursive semantics.
+- **Exercise 5:** Delete files first, then directories in post-order.
+- **Exercise 6:** `exists` can return `false` for a dangling link when following; delete via `deleteIfExists` or `delete` on the link itself.
+- **Exercise 7:** No; permission failures are generally reported via `IOException`.
+- **Exercise 8:** No; the spec states the method is not guaranteed atomic with other filesystem operations.
+- **Exercise 9:** Path-based cleanup can affect the new object if the name was reused.
+- **Exercise 10:** Checking relative/normalize/`Path.startsWith` is a lexical layer; filesystem-level confinement is still required.
+- **Exercise 11:** Path prefix compares path components; String prefix compares raw text.
+- **Exercise 12:** File-in-use policies vary across OSes/providers; handle errors per contract.
+- **Exercise 13:** Consider suppressed exceptions, logging, or propagating while preserving `cause`.
+- **Exercise 14:** Soft delete/quarantine with retention is needed instead of immediate entry deletion.
+- **Exercise 15:** Isolated temp roots constrain ownership and avoid deleting real user files.
+- **Exercise 16:** No; the API does not guarantee secure erasure or removing all copies.
 
-## 21. Tài liệu chính thức và những điểm cần tra khi dùng
+## 21. Official Documentation and Points to Verify When Using
 
-- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): hợp đồng `delete(Path)` và `deleteIfExists(Path)`, loại mục, symbolical link, directory rỗng, khả năng không atomic và ngoại lệ I/O.
-- [Java SE 17 — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `isAbsolute`, `startsWith` và đường dẫn theo filesystem provider.
-- [Java SE 17 — `java.nio.file.NoSuchFileException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/NoSuchFileException.html): một subtype khi mục không tồn tại.
-- [Java SE 17 — `java.nio.file.DirectoryNotEmptyException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryNotEmptyException.html): subtype cho tình huống directory chưa rỗng.
-- [Java SE 17 — `java.nio.file.AccessDeniedException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/AccessDeniedException.html): thao tác bị từ chối truy cập.
-- [Java SE 17 — `java.nio.file.FileVisitOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` cho thao tác duyệt cây.
-- [Java SE 17 — `java.nio.file.SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): mẫu callback duyệt file/directory, xử lý lỗi trong quá trình traversal.
-- [Java SE 17 — `java.nio.file.LinkOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` khi kiểm tra entry.
-- [Java SE 17 — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): API directory-relative có thể giảm một số race trên provider hỗ trợ.
+- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): contracts for `delete(Path)` and `deleteIfExists(Path)`, entry types, symbolic links, empty directories, potential non-atomicity, and I/O exceptions.
+- [Java SE 17 — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `normalize`, `isAbsolute`, `startsWith`, and filesystem-provider paths.
+- [Java SE 17 — `java.nio.file.NoSuchFileException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/NoSuchFileException.html): a subtype when the entry does not exist.
+- [Java SE 17 — `java.nio.file.DirectoryNotEmptyException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/DirectoryNotEmptyException.html): subtype when a directory is non-empty.
+- [Java SE 17 — `java.nio.file.AccessDeniedException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/AccessDeniedException.html): access denied during operation.
+- [Java SE 17 — `java.nio.file.FileVisitOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` for tree traversal.
+- [Java SE 17 — `java.nio.file.SimpleFileVisitor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): callback pattern for traversing files/directories and handling traversal errors.
+- [Java SE 17 — `java.nio.file.LinkOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` when inspecting entries.
+- [Java SE 17 — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-relative API that can mitigate certain races on supporting providers.
 
-**Kết luận:** `Files.delete` là lời yêu cầu xóa một mục mà việc mục vắng mặt được báo bằng lỗi; `Files.deleteIfExists` chấp nhận tình trạng mục vắng mặt qua boolean. **Cả hai không tự xóa recursive, không đảm bảo atomic với mọi hoạt động filesystem khác, vẫn có thể gặp IOException và xóa symbolic link chứ không xóa target.** Chỉ xóa đúng phạm vi có quyền, xử lý ngoại lệ theo nghiệp vụ, dùng hậu duyệt khi thật sự cần xóa cây, và không đánh đồng xóa path với tẩy hoàn toàn mọi dữ liệu trên storage.
+**Conclusion:** `Files.delete` requests deleting an entry where absence is reported as an error; `Files.deleteIfExists` accommodates absence via a boolean. **Neither deletes recursively, neither guarantees atomicity with other filesystem operations, both can still throw `IOException`, and both delete symbolic links rather than targets.** Delete strictly within authorized scope, handle exceptions per business rules, use post-order traversal when tree deletion is genuinely required, and never equate path deletion with wiping all copies of data on storage.

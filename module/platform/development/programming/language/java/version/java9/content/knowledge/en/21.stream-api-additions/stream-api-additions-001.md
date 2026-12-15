@@ -1,102 +1,102 @@
-# takeWhile và tiền tố thỏa điều kiện
+# takeWhile and Conditional Prefixes
 
-Từ Java 9, Stream API có hai stateful intermediate operation là `takeWhile(Predicate)` và `dropWhile(Predicate)`. Chúng xử lý phần đầu liên tiếp của một stream dựa trên điều kiện. Với stream có encounter order:
+Since Java 9, the Stream API provides two stateful intermediate operations: `takeWhile(Predicate)` and `dropWhile(Predicate)`. They process the contiguous beginning of a stream based on a condition. For a stream with an encounter order:
 
-- `takeWhile` giữ tiền tố dài nhất mà mọi phần tử đều thỏa predicate.
-- `dropWhile` bỏ tiền tố dài nhất mà mọi phần tử đều thỏa predicate, rồi giữ phần tử đầu tiên không thỏa và toàn bộ phần còn lại.
+- `takeWhile` keeps the longest prefix whose elements all satisfy the predicate.
+- `dropWhile` discards the longest prefix whose elements all satisfy the predicate, then keeps the first non-matching element and everything after it.
 
-Hai phương thức này làm việc theo ranh giới đầu tiên không thỏa điều kiện; chúng không tìm mọi phần tử phù hợp ở bất kỳ vị trí nào như `filter`.
+These two methods operate on the first non-matching boundary; they do not search for every matching element at arbitrary positions like `filter`.
 
-## 1. API và kiểu trả về
+## 1. API and Return Types
 
-Trên `Stream<T>`, chữ ký là:
+On `Stream<T>`, the signatures are:
 
 ~~~java
 Stream<T> takeWhile(Predicate<? super T> predicate)
 Stream<T> dropWhile(Predicate<? super T> predicate)
 ~~~
 
-Các primitive stream cũng có phiên bản tương ứng:
+The primitive streams also have corresponding versions:
 
-- `IntStream.takeWhile(IntPredicate)` và `IntStream.dropWhile(IntPredicate)`
-- `LongStream.takeWhile(LongPredicate)` và `LongStream.dropWhile(LongPredicate)`
-- `DoubleStream.takeWhile(DoublePredicate)` và `DoubleStream.dropWhile(DoublePredicate)`
+- `IntStream.takeWhile(IntPredicate)` and `IntStream.dropWhile(IntPredicate)`
+- `LongStream.takeWhile(LongPredicate)` and `LongStream.dropWhile(LongPredicate)`
+- `DoubleStream.takeWhile(DoublePredicate)` and `DoubleStream.dropWhile(DoublePredicate)`
 
-Kết quả vẫn là một stream cùng loại, nên có thể nối với `map`, `filter`, `distinct`, `sorted` hoặc các operation khác, rồi kết thúc bằng terminal operation như `collect`, `count`, `forEach`.
+The result remains a stream of the same type, so it can be chained with `map`, `filter`, `distinct`, `sorted`, or other operations, and finished with a terminal operation such as `collect`, `count`, or `forEach`.
 
-Hai phương thức là intermediate operation và được thực thi lazy: pipeline chỉ bắt đầu xử lý khi có terminal operation.
+Both methods are intermediate operations and execute lazily: the pipeline only begins processing when a terminal operation is invoked.
 
-## 2. takeWhile: giữ tiền tố thỏa điều kiện
+## 2. takeWhile: Keeping the Matching Prefix
 
-Với stream có encounter order, `takeWhile(predicate)` lấy các phần tử liên tiếp từ đầu cho đến ngay trước phần tử đầu tiên khiến predicate trả về `false`.
+For a stream with an encounter order, `takeWhile(predicate)` takes contiguous elements from the start up to immediately before the first element for which the predicate returns `false`.
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~text
 [2, 4, 6, 7, 8, 10]
 ~~~
 
-Với predicate `n -> n % 2 == 0`, kết quả là:
+With the predicate `n -> n % 2 == 0`, the result is:
 
 ~~~text
 [2, 4, 6]
 ~~~
 
-Phần tử `7` là ranh giới đầu tiên không thỏa điều kiện. Các phần tử `8` và `10` dù là số chẵn vẫn bị bỏ khỏi kết quả vì chúng nằm sau ranh giới đó.
+The element `7` is the first non-matching boundary. The elements `8` and `10`, even though they are even numbers, are excluded from the result because they appear after that boundary.
 
-Các trường hợp biên:
+Edge cases:
 
-- Phần tử đầu tiên không thỏa: kết quả rỗng.
-- Mọi phần tử đều thỏa: kết quả chứa toàn bộ stream.
-- Stream rỗng: kết quả rỗng.
+- First element does not match: empty result.
+- Every element matches: result contains the entire stream.
+- Empty stream: empty result.
 
-`takeWhile` là short-circuiting stateful intermediate operation. Trên pipeline tuần tự có thứ tự, nó có thể dừng khi tìm thấy ranh giới. Với pipeline song song, implementation có thể đánh giá phần tử đồng thời; không nên dựa vào số lần hoặc thứ tự gọi predicate.
+`takeWhile` is a short-circuiting stateful intermediate operation. On an ordered sequential pipeline, it can stop once the boundary is found. On a parallel pipeline, the implementation may evaluate elements concurrently; do not rely on the number of times or the order in which the predicate is invoked.
 
-## 3. dropWhile: bỏ tiền tố thỏa điều kiện
+## 3. dropWhile: Discarding the Matching Prefix
 
-Với stream có encounter order, `dropWhile(predicate)` bỏ các phần tử liên tiếp từ đầu cho đến ngay trước phần tử đầu tiên khiến predicate trả về `false`. Phần tử ranh giới đó và mọi phần tử sau nó được giữ lại.
+For a stream with an encounter order, `dropWhile(predicate)` discards contiguous elements from the start up to immediately before the first element for which the predicate returns `false`. That boundary element and every element after it are retained.
 
-Với cùng dữ liệu và predicate số chẵn:
+With the same data and even-number predicate:
 
 ~~~text
 [2, 4, 6, 7, 8, 10]
 ~~~
 
-Kết quả là:
+The result is:
 
 ~~~text
 [7, 8, 10]
 ~~~
 
-Phần tử `7` được giữ lại vì nó là phần tử đầu tiên không thỏa predicate. Các phần tử `8` và `10` cũng được giữ dù chúng thỏa điều kiện.
+The element `7` is kept because it is the first element that does not satisfy the predicate. The elements `8` and `10` are also kept even though they satisfy the condition.
 
-Các trường hợp biên:
+Edge cases:
 
-- Phần tử đầu tiên không thỏa: không có phần tử nào bị bỏ, kết quả là toàn bộ stream.
-- Mọi phần tử đều thỏa: kết quả rỗng.
-- Stream rỗng: kết quả rỗng.
+- First element does not match: no elements are discarded; the result is the entire stream.
+- Every element matches: empty result.
+- Empty stream: empty result.
 
-`dropWhile` phải tìm ranh giới kết thúc tiền tố trước khi phát ra phần còn lại. Vì thế, với stream vô hạn mà mọi phần tử đều thỏa predicate, operation này không thể tìm thấy ranh giới để phát ra phần tử đầu tiên.
+`dropWhile` must find the boundary where the prefix ends before emitting the remainder. Therefore, on an infinite stream where every element satisfies the predicate, this operation cannot find a boundary to emit the first element.
 
-## 4. Phân biệt với filter
+## 4. Distinguishing from filter
 
-| Operation | Ngữ nghĩa trên stream có thứ tự | Kết quả với [2, 4, 6, 7, 8, 10], điều kiện số chẵn |
+| Operation | Semantics on an ordered stream | Result with [2, 4, 6, 7, 8, 10], even-number condition |
 |---|---|---|
-| `takeWhile` | Giữ tiền tố liên tiếp thỏa điều kiện | `[2, 4, 6]` |
-| `dropWhile` | Bỏ tiền tố liên tiếp thỏa điều kiện | `[7, 8, 10]` |
-| `filter` | Giữ mọi phần tử thỏa điều kiện ở mọi vị trí | `[2, 4, 6, 8, 10]` |
+| `takeWhile` | Keeps the contiguous prefix satisfying the condition | `[2, 4, 6]` |
+| `dropWhile` | Discards the contiguous prefix satisfying the condition | `[7, 8, 10]` |
+| `filter` | Keeps every element satisfying the condition at any position | `[2, 4, 6, 8, 10]` |
 
-`filter` tiếp tục kiểm tra các phần tử sau một phần tử không phù hợp và vẫn giữ những phần tử phù hợp phía sau. `takeWhile` và `dropWhile` xác định một ranh giới duy nhất ở lần không phù hợp đầu tiên.
+`filter` continues checking elements after a non-matching element and still keeps matching elements that appear later. `takeWhile` and `dropWhile` establish a single boundary at the first mismatch.
 
-Chọn theo yêu cầu:
+Choose based on the requirement:
 
-- "Lấy tất cả số chẵn trong dữ liệu": dùng `filter`.
-- "Lấy phần đầu cho đến khi gặp giá trị không còn hợp lệ": dùng `takeWhile`.
-- "Bỏ phần đầu không còn cần xử lý và giữ phần còn lại": dùng `dropWhile`.
+- "Get all even numbers in the data": use `filter`.
+- "Take the beginning until an invalid value is encountered": use `takeWhile`.
+- "Skip the beginning that no longer needs processing and keep the rest": use `dropWhile`.
 
-## 5. Ví dụ chạy được với Java 17+
+## 5. Runnable Example with Java 17+
 
-Tạo file **TakeWhileDemo.java**:
+Create the file **TakeWhileDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -125,14 +125,14 @@ public class TakeWhileDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac TakeWhileDemo.java
 java TakeWhileDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 takeWhile: [2, 4, 6]
@@ -140,24 +140,24 @@ dropWhile: [7, 8, 10]
 filter: [2, 4, 6, 8, 10]
 ~~~
 
-Nguồn List có encounter order xác định. `Collectors.toList()` thu kết quả thành List nên thứ tự phần tử trong kết quả giữ theo encounter order của pipeline.
+The List source has a defined encounter order. `Collectors.toList()` collects the results into a List, so the element order in the result preserves the pipeline's encounter order.
 
-## 6. Encounter order và stream không có thứ tự
+## 6. Encounter Order and Unordered Streams
 
-Khái niệm tiền tố chỉ có ý nghĩa khi stream có encounter order. List, mảng và `Stream.of(...)` là những nguồn thường có thứ tự xác định. Với chúng, ranh giới được tính theo thứ tự phần tử.
+The concept of a prefix is only meaningful when a stream has an encounter order. Lists, arrays, and `Stream.of(...)` are sources that typically have a defined order. For them, the boundary is determined according to element order.
 
-Với stream không có encounter order, nếu predicate đúng với mọi phần tử thì `takeWhile` giữ tất cả và `dropWhile` bỏ tất cả. Nếu predicate sai với mọi phần tử thì `takeWhile` trả rỗng và `dropWhile` giữ tất cả. Nếu có cả phần tử đúng lẫn sai, đặc tả cho phép kết quả không xác định theo vị trí:
+For a stream without an encounter order, if the predicate is true for all elements, `takeWhile` keeps all of them and `dropWhile` discards all of them. If the predicate is false for all elements, `takeWhile` returns empty and `dropWhile` keeps all of them. If there are both matching and non-matching elements, the specification allows a positionally non-deterministic result:
 
-- `takeWhile` có thể lấy bất kỳ tập con nào gồm các phần tử thỏa predicate, kể cả tập rỗng.
-- `dropWhile` có thể bỏ bất kỳ tập con nào gồm các phần tử thỏa predicate, kể cả không bỏ phần tử nào.
+- `takeWhile` may take any subset of the elements matching the predicate, including the empty set.
+- `dropWhile` may discard any subset of the elements matching the predicate, including discarding no elements.
 
-Không dựa vào tiền tố cố định khi nguồn không có thứ tự.
+Do not rely on a fixed prefix when the source is unordered.
 
-Gọi `unordered()` loại bỏ ràng buộc encounter order. Điều này có thể giúp một pipeline song song trong một số trường hợp, nhưng cũng thay đổi ngữ nghĩa kết quả. Chỉ dùng khi nghiệp vụ không cần ranh giới theo thứ tự ban đầu.
+Calling `unordered()` removes the encounter-order constraint. This can help a parallel pipeline in some cases, but it also changes result semantics. Only use it when the business logic does not require a boundary based on the original order.
 
-## 7. Dùng với parallel stream
+## 7. Using with Parallel Streams
 
-`parallel()` thay đổi cách thực thi, không tự loại bỏ encounter order. Nếu nguồn có thứ tự, `takeWhile` và `dropWhile` vẫn phải giữ ngữ nghĩa tiền tố theo thứ tự đó. Việc tìm phần tử đầu tiên không thỏa có thể hạn chế khả năng xử lý song song và làm operation tốn chi phí hơn.
+`parallel()` changes the execution mode; it does not automatically remove encounter order. If the source is ordered, `takeWhile` and `dropWhile` must still preserve prefix semantics according to that order. Finding the first non-matching element can limit parallelizability and make the operation more expensive.
 
 ~~~java
 List<Integer> prefix = numbers.parallelStream()
@@ -165,29 +165,29 @@ List<Integer> prefix = numbers.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Kết quả vẫn tương ứng với tiền tố dài nhất theo encounter order của List.
+The result still corresponds to the longest prefix according to the List's encounter order.
 
-Nếu thứ tự không quan trọng và ứng dụng chấp nhận ngữ nghĩa của unordered stream, có thể cân nhắc `unordered().takeWhile(...)` hoặc `unordered().dropWhile(...)`. Không bỏ thứ tự chỉ để tối ưu nếu kết quả cần giữ chính xác tiền tố ban đầu; hãy đo hiệu năng bằng dữ liệu đại diện.
+If order does not matter and the application accepts unordered stream semantics, you can consider `unordered().takeWhile(...)` or `unordered().dropWhile(...)`. Do not drop ordering purely for optimization if the result must preserve the exact original prefix; measure performance with representative data.
 
-## 8. Predicate và lỗi thường gặp
+## 8. Predicates and Common Mistakes
 
-Predicate nên stateless và non-interfering: không cập nhật biến dùng chung, không sửa nguồn dữ liệu đang được stream xử lý và không phụ thuộc số lần được gọi. Stream có thể tối ưu pipeline; parallel stream có thể đánh giá nhiều phần tử đồng thời. Hãy dựa vào kết quả được đặc tả thay vì số lần gọi predicate.
+A predicate should be stateless and non-interfering: do not update shared variables, do not modify the data source being processed by the stream, and do not depend on how many times it is called. A stream may optimize the pipeline; a parallel stream may evaluate multiple elements concurrently. Rely on the specified result rather than the predicate invocation count.
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- **Nhầm `takeWhile` với `filter`:** phần tử phù hợp sau ranh giới đầu tiên không được `takeWhile` giữ lại.
-- **Nhầm phần tử ranh giới của `dropWhile`:** phần tử đầu tiên không thỏa predicate được giữ trong kết quả.
-- **Giả định stream nào cũng có thứ tự:** không dựa vào tiền tố với nguồn không có encounter order.
-- **Cho rằng `parallel()` xóa thứ tự:** muốn bỏ ràng buộc thứ tự phải gọi `unordered()`, và chỉ khi nghiệp vụ cho phép.
-- **Dùng lại stream đã tiêu thụ:** mỗi terminal operation cần một pipeline mới từ nguồn dữ liệu, như ví dụ gọi `numbers.stream()` riêng cho từng kết quả.
+- **Confusing `takeWhile` with `filter`:** matching elements after the first boundary are not retained by `takeWhile`.
+- **Confusing the boundary element of `dropWhile`:** the first element that does not satisfy the predicate is kept in the result.
+- **Assuming every stream is ordered:** do not rely on prefixes with sources that lack an encounter order.
+- **Thinking `parallel()` removes order:** to drop the ordering constraint you must call `unordered()`, and only when business requirements allow it.
+- **Reusing an already-consumed stream:** each terminal operation requires a new pipeline from the data source, as in the example calling `numbers.stream()` separately for each result.
 
-## 9. Checklist lựa chọn
+## 9. Selection Checklist
 
-- Lấy tiền tố liên tiếp thỏa điều kiện: `takeWhile`.
-- Bỏ tiền tố liên tiếp thỏa điều kiện và giữ phần tử ranh giới: `dropWhile`.
-- Lấy mọi phần tử thỏa điều kiện ở bất kỳ vị trí nào: `filter`.
-- Cần kết quả theo vị trí đầu tiên không thỏa: dùng stream có encounter order.
-- Dùng parallel stream: đánh giá chi phí duy trì thứ tự; chỉ dùng `unordered()` khi chấp nhận thay đổi ngữ nghĩa.
-- Viết predicate stateless, non-interfering.
+- Keep the contiguous prefix satisfying a condition: `takeWhile`.
+- Discard the contiguous prefix satisfying a condition and keep the boundary element: `dropWhile`.
+- Keep all elements satisfying a condition at any position: `filter`.
+- Need results based on the first non-matching position: use a stream with an encounter order.
+- Using a parallel stream: evaluate the cost of maintaining order; only use `unordered()` when changing semantics is acceptable.
+- Write stateless, non-interfering predicates.
 
-`takeWhile` và `dropWhile` là các operation hiện hành của Stream API từ Java 9. Chúng phù hợp khi dữ liệu có thứ tự và logic xử lý phụ thuộc vào ranh giới đầu tiên không còn thỏa một điều kiện.
+`takeWhile` and `dropWhile` have been standard Stream API operations since Java 9. They fit well when data is ordered and processing logic depends on the first boundary where a condition ceases to hold.

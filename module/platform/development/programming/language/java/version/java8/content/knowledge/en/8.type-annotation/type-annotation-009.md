@@ -1,48 +1,48 @@
-# AnnotatedType và cấu trúc kiểu có annotation trong Java
+# AnnotatedType and Annotated Type Structures in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java, `java.lang.reflect.AnnotatedType` biểu diễn **một vị trí sử dụng kiểu có thể mang annotation**, chứ không chỉ tên kiểu đơn giản. Từ Java 8, *type annotations* cho phép đặt metadata ở nhiều tầng của một kiểu, chẳng hạn `List<@Tag String>`, `Map<String, List<@Tag Integer>>`, `String @Tag []` hoặc `List<? extends @Tag Number>`. Reflection vì vậy cần một **cây cấu trúc các annotated types**, thay vì chỉ một chuỗi tên kiểu.
+In Java, `java.lang.reflect.AnnotatedType` represents **a use of a type that may carry annotations**, rather than merely a simple type name. Since Java 8, *type annotations* allow placing metadata across multiple levels of a type, such as `List<@Tag String>`, `Map<String, List<@Tag Integer>>`, `String @Tag []`, or `List<? extends @Tag Number>`. Reflection therefore needs a **structural tree of annotated types**, rather than just a string of type names.
 
-Bài này tập trung vào các API đang được Java hiện đại hỗ trợ:
+This lesson focuses on APIs supported by modern Java:
 
-- `AnnotatedType` và mối quan hệ với `Type`, `AnnotatedElement`.
-- `AnnotatedParameterizedType` cho type arguments của generic.
-- `AnnotatedArrayType` cho kiểu mảng và từng cấp component.
-- `AnnotatedWildcardType` cho `? extends` / `? super`.
-- `AnnotatedTypeVariable` và `TypeVariable<?>` cho vị trí sử dụng type variable so với khai báo type parameter.
-- `getAnnotatedOwnerType()` cho owner của kiểu lồng nhau trong những ngữ cảnh phù hợp.
-- `Field`, `Method`, `Constructor`, `Class` và các điểm vào reflection.
-- `@Target(TYPE_USE)`, `@Retention(RUNTIME)`, những giới hạn của type erasure và việc annotation **không tự thi hành validation**.
+- `AnnotatedType` and its relationship to `Type` and `AnnotatedElement`.
+- `AnnotatedParameterizedType` for generic type arguments.
+- `AnnotatedArrayType` for array types and each component level.
+- `AnnotatedWildcardType` for `? extends` / `? super`.
+- `AnnotatedTypeVariable` and `TypeVariable<?>` for type-variable use sites vs. type parameter declarations.
+- `getAnnotatedOwnerType()` for owners of nested types in appropriate contexts.
+- `Field`, `Method`, `Constructor`, `Class`, and reflection entry points.
+- `@Target(TYPE_USE)`, `@Retention(RUNTIME)`, the limits of type erasure, and why annotations **do not enforce validation on their own**.
 
-Kết thúc, bạn sẽ tự viết được code phản chiếu đi qua nhiều tầng của kiểu generic; kiểm chứng các annotation xuất hiện đúng vị trí và chọn API thích hợp, thay vì đọc sai annotation ở declaration.
+By the end, you will be able to write reflection code traversing multiple levels of generic types, verify annotations appear at the right positions, and pick the appropriate API instead of misreading declaration annotations.
 
-## 1. Từ Type đến AnnotatedType
+## 1. From Type to AnnotatedType
 
-Java có API `java.lang.reflect.Type` để biểu diễn một kiểu trong hệ thống generic reflection. Những đại diện thường gặp là:
+Java has the `java.lang.reflect.Type` API to represent a type in the generic reflection system. Common representations include:
 
-| `Type` | Ví dụ cấu trúc |
+| `Type` | Structural example |
 | --- | --- |
 | `Class<?>` | `String`, `String[]`, `int` |
 | `ParameterizedType` | `List<String>`, `Map<String, Integer>` |
-| `TypeVariable<?>` | `T` trong `class Box<T>` |
+| `TypeVariable<?>` | `T` in `class Box<T>` |
 | `WildcardType` | `? extends Number` |
-| `GenericArrayType` | `T[]` trong generic declaration |
+| `GenericArrayType` | `T[]` in generic declarations |
 
-`Type` trả lời câu hỏi: **kiểu ở vị trí này được cấu tạo như thế nào?** Nhưng nếu khai báo:
+`Type` answers the question: **how is the type at this position structured?** Yet if you declare:
 
 ~~~java
 java.util.List<@Mark String> labels;
 ~~~
 
-`List<String>` cho biết cấu trúc generic, còn `@Mark` trên **`String` là metadata của type-use**. Chỉ đọc `field.getGenericType()` không đủ để truy cập annotation đó qua API annotated-type.
+`List<String>` describes the generic structure, while `@Mark` on **`String` is type-use metadata**. Reading only `field.getGenericType()` is insufficient to access that annotation via the annotated-type API.
 
-`AnnotatedType` bổ sung hai việc quan trọng:
+`AnnotatedType` adds two important capabilities:
 
-1. `getType()` trả về đối tượng `Type` biểu diễn **kiểu Java nền tảng** ở vị trí đó.
-2. Các phương thức kế thừa từ `AnnotatedElement` như `getAnnotation(...)`, `getAnnotations()`, `getDeclaredAnnotations()` truy xuất **annotation trên đúng vị trí type-use hiện tại** (nếu metadata được giữ lại phù hợp).
+1. `getType()` returns the `Type` object representing the **underlying Java type** at that position.
+2. Methods inherited from `AnnotatedElement` such as `getAnnotation(...)`, `getAnnotations()`, and `getDeclaredAnnotations()` retrieve **annotations on the current type-use position itself** (if metadata is suitably retained).
 
-Ví dụ cách lấy điểm vào:
+Example of obtaining an entry point:
 
 ~~~java
 java.lang.reflect.Field field =
@@ -55,13 +55,13 @@ java.lang.reflect.AnnotatedType annotatedType =
         field.getAnnotatedType();
 ~~~
 
-Đây là **mã minh họa** giả định class `Example` có field `labels` và có ngữ cảnh xử lý `ReflectiveOperationException`. `genericType` và `annotatedType` là hai góc nhìn liên quan đến **cùng vị trí khai báo**, không phải hai kiểu của hai biến khác nhau.
+This is **illustrative code** assuming class `Example` has field `labels` in a context handling `ReflectiveOperationException`. `genericType` and `annotatedType` are two views of the **same declaration position**, not two types of two different variables.
 
-**Đừng nhầm:** Annotation type-use không mặc nhiên trở thành một loại Java mới. Với hệ thống kiểu chuẩn, `List<@Mark String>` vẫn có cấu trúc generic cơ sở của `List<String>`; ý nghĩa bổ sung của marker cần được công cụ phân tích hoặc ứng dụng biết cách đọc.
+**Do not confuse:** A type-use annotation does not automatically become a new Java type. In the standard type system, `List<@Mark String>` still has the underlying generic structure of `List<String>`; additional meaning of the marker requires analysis tooling or an application that knows how to read it.
 
-## 2. @Target và @Retention: hai điều kiện độc lập
+## 2. @Target and @Retention: Two Independent Conditions
 
-Để annotation xuất hiện trên một vị trí sử dụng kiểu, nó cần có target tương ứng:
+For an annotation to appear at a type-use position, it needs an appropriate target:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -76,19 +76,19 @@ import java.lang.annotation.Target;
 }
 ~~~
 
-- `TYPE_USE` cho phép sử dụng `@Mark` ở những vị trí chú thích kiểu, gồm type arguments, bounds, kiểu field, return type, parameter type, mảng, wildcard và các vị trí khác mà JLS cho phép.
-- `RUNTIME` giữ annotation trong class file và làm nó có thể truy cập từ Java reflection tại những vị trí được API hỗ trợ.
-- `Mark.value()` là element mang một chuỗi giúp ví dụ phân biệt các tầng metadata.
+- `TYPE_USE` allows using `@Mark` at type-annotating positions, including type arguments, bounds, field types, return types, parameter types, arrays, wildcards, and other JLS-permitted locations.
+- `RUNTIME` retains the annotation in the class file and makes it accessible from Java reflection at positions supported by the API.
+- `Mark.value()` is an element carrying a string so the examples can distinguish metadata levels.
 
-Nếu **không** viết `@Retention`, mặc định là `RetentionPolicy.CLASS`. Lúc đó annotation thường vẫn có trong class file nhưng **không** được truy cập qua reflection runtime chuẩn. `RetentionPolicy.SOURCE` không giữ annotation trong class file.
+If `@Retention` is **omitted**, the default is `RetentionPolicy.CLASS`. In that case the annotation usually stays in the class file yet is **not** accessible via standard runtime reflection. `RetentionPolicy.SOURCE` does not keep the annotation in the class file.
 
-Một annotation được target `TYPE_PARAMETER` chỉ tập trung vào **declaration của generic type parameter** như `<@DeclarationMark T>`; nó không thay thế `TYPE_USE` nếu bạn muốn viết `List<@Mark String>`. Lưu ý theo JLS, target `TYPE_USE` còn bao gồm một số ngữ cảnh khai báo type parameter; khi viết bộ phân tích, vẫn cần phân biệt **annotation ở declaration** và **annotation ở một lần sử dụng kiểu**.
+An annotation targeting `TYPE_PARAMETER` focuses strictly on **generic type parameter declarations** such as `<@DeclarationMark T>`; it does not replace `TYPE_USE` if you want to write `List<@Mark String>`. Note that per the JLS, `TYPE_USE` also covers certain type parameter declaration contexts; when writing analyzers, still distinguish **annotations at declarations** from **annotations at a type use**.
 
-**Quan trọng:** Java SE không tự kiểm tra nghiệp vụ chỉ bởi vì marker tên `@NonNull`, `@Positive` hay `@Safe` có mặt. `@Target` bảo đảm tính hợp lệ của vị trí cú pháp; `@Retention` quyết định khả năng lưu/đọc metadata; semantic checker hoặc runtime code mới thực sự áp dụng quy tắc.
+**Important:** Java SE does not enforce business rules automatically merely because markers named `@NonNull`, `@Positive`, or `@Safe` are present. `@Target` ensures syntactic placement validity; `@Retention` governs metadata storage/readability; a semantic checker or runtime code is what actually applies the rule.
 
-## 3. Cây AnnotatedType khác chuỗi tên kiểu
+## 3. The AnnotatedType Tree Differs from Type Name Strings
 
-Xét:
+Consider:
 
 ~~~java
 java.util.Map<
@@ -97,7 +97,7 @@ java.util.Map<
 > counts;
 ~~~
 
-Về mặt cấu trúc có thể hình dung:
+Structurally this can be pictured as:
 
 ~~~text
 AnnotatedParameterizedType: Map<String, List<Integer>>
@@ -108,21 +108,21 @@ AnnotatedParameterizedType: Map<String, List<Integer>>
               └── @Mark("element")
 ~~~
 
-Metadata ở `String` **không tự xuất hiện** khi bạn gọi `getAnnotations()` trên node `Map`. Phải đi tới `getAnnotatedActualTypeArguments()[0]` mới đọc được annotation `"key"`.
+Metadata on `String` **does not appear automatically** when you call `getAnnotations()` on the `Map` node. You must navigate to `getAnnotatedActualTypeArguments()[0]` to read `"key"`.
 
-Tương tự, `@Mark("element")` nằm ở `Integer` bên trong `List`, nên cần:
-1. Lấy annotated type của field `counts`.
-2. Cast node gốc sang `AnnotatedParameterizedType`.
-3. Chọn type argument thứ hai là `List<Integer>`.
-4. Cast node `List` sang `AnnotatedParameterizedType`.
-5. Chọn annotated type argument đầu tiên là `Integer`.
-6. Đọc `getAnnotation(Mark.class)` tại node `Integer`.
+Similarly, `@Mark("element")` resides on `Integer` inside `List`, so you must:
+1. Obtain the annotated type of field `counts`.
+2. Cast the root node to `AnnotatedParameterizedType`.
+3. Select the second type argument, `List<Integer>`.
+4. Cast the `List` node to `AnnotatedParameterizedType`.
+5. Select the first annotated type argument, `Integer`.
+6. Call `getAnnotation(Mark.class)` on the `Integer` node.
 
-**Không nối chuỗi từ `getType().getTypeName()` rồi tìm `@Mark` trong string.** Annotation có vị trí riêng trong cấu trúc phản chiếu; việc parse tên kiểu bằng regex thường làm mất thông tin trên wildcard, array dimension và owner type.
+**Do not format `getType().getTypeName()` into a string and search for `@Mark` inside it.** Annotations occupy dedicated positions in the reflection structure; parsing type names with regex often loses wildcard, array dimension, and owner type information.
 
-## 4. Interface AnnotatedType và những phương thức căn bản
+## 4. The AnnotatedType Interface and Fundamental Methods
 
-`AnnotatedType` nằm trong `java.lang.reflect` và mở rộng `AnnotatedElement`. Các điểm vào thiết yếu:
+`AnnotatedType` resides in `java.lang.reflect` and extends `AnnotatedElement`. Essential entry points:
 
 ~~~java
 AnnotatedType type = field.getAnnotatedType();
@@ -132,36 +132,36 @@ Mark mark = type.getAnnotation(Mark.class);
 Annotation[] annotations = type.getAnnotations();
 ~~~
 
-Các dòng trên là **mã minh họa** có imports cần thiết. Ý nghĩa:
+The lines above are **illustrative code** with required imports. Meaning:
 
-- `getType()`: trả kiểu cơ sở là `Type`; với generic type thường là `ParameterizedType`.
-- `getAnnotation(Mark.class)`: lấy marker **ở node hiện tại** hoặc `null` nếu không có.
-- `getAnnotations()`: liệt kê annotation của node theo hợp đồng `AnnotatedElement`, **không tự duyệt tất cả node con**.
-- `getAnnotatedOwnerType()`: truy vấn annotated owner type khi cấu trúc kiểu có owner thích hợp; cần kiểm tra `null` trước.
+- `getType()`: returns the underlying `Type`; for generic types this is typically a `ParameterizedType`.
+- `getAnnotation(Mark.class)`: retrieves the marker **at the current node**, or `null` if absent.
+- `getAnnotations()`: lists annotations of the node per the `AnnotatedElement` contract, **without automatically traversing child nodes**.
+- `getAnnotatedOwnerType()`: queries the annotated owner type when the type structure has an applicable owner; check for `null` first.
 
-`AnnotatedType` **không** là một instance của `Class<?>`. Một `AnnotatedType` đại diện **một lần sử dụng kiểu được mô tả trong khai báo**, còn `Class<?>` thường đại diện class/interface ở runtime.
+An `AnnotatedType` is **not** an instance of `Class<?>`. An `AnnotatedType` represents **a use of a type described in a declaration**, whereas `Class<?>` typically represents a class/interface at runtime.
 
-Các subtype được chọn dựa vào hình dạng node, thay vì đoán từ annotation:
+Subtypes are chosen based on the node's shape rather than guessed from annotations:
 
-| Interface | Kiểu cấu trúc | API chuyên biệt |
+| Interface | Structural type | Specialized API |
 | --- | --- | --- |
 | `AnnotatedParameterizedType` | `List<String>`, `Map<K,V>` | `getAnnotatedActualTypeArguments()` |
 | `AnnotatedArrayType` | `String[]`, `T[]` | `getAnnotatedGenericComponentType()` |
 | `AnnotatedWildcardType` | `? extends Number`, `? super Integer` | `getAnnotatedUpperBounds()`, `getAnnotatedLowerBounds()` |
-| `AnnotatedTypeVariable` | Sử dụng type variable `T` | `getAnnotatedBounds()` |
-| `AnnotatedType` đơn giản | Kiểu như `String`, `Number`, primitive | `getType()`, đọc annotation hiện tại |
+| `AnnotatedTypeVariable` | Use of type variable `T` | `getAnnotatedBounds()` |
+| Plain `AnnotatedType` | Types like `String`, `Number`, primitives | `getType()`, reading current annotations |
 
-**Không phải mọi `AnnotatedType` là `AnnotatedParameterizedType`.** Ví dụ field `String text` có thể chỉ là node đơn giản, nên ép kiểu mù sẽ ném `ClassCastException`. Trong công cụ dùng chung, dùng `instanceof` kiểm tra trước mỗi cast.
+**Not every `AnnotatedType` is an `AnnotatedParameterizedType`.** For example, a field `String text` may just be a plain node, so blind casting throws `ClassCastException`. In general-purpose tools, use `instanceof` checks before every cast.
 
-## 5. AnnotatedParameterizedType: đi vào type arguments
+## 5. AnnotatedParameterizedType: Stepping into Type Arguments
 
-Giả sử một field khai báo:
+Suppose a field declares:
 
 ~~~java
 java.util.List<@Mark("item") String> words;
 ~~~
 
-Bạn có thể đọc annotation như sau:
+You can read the annotation as follows:
 
 ~~~java
 Field field = Example.class.getDeclaredField("words");
@@ -176,64 +176,64 @@ Mark mark = item.getAnnotation(Mark.class);
 System.out.println(mark.value()); // item
 ~~~
 
-Đây là **đoạn minh họa** dùng class `Example` và các imports phù hợp. `getAnnotatedActualTypeArguments()` trả về mảng theo **thứ tự type arguments** trong khai báo. `List<E>` có một argument; `Map<K,V>` có hai.
+This is an **illustrative snippet** using class `Example` and appropriate imports. `getAnnotatedActualTypeArguments()` returns an array in the **order of type arguments** in the declaration. `List<E>` has one argument; `Map<K,V>` has two.
 
-Nếu annotation nằm ngay trên **kiểu danh sách bên ngoài**:
+If an annotation is also placed on the **outer list type**:
 
 ~~~java
 @Mark("list") java.util.List<@Mark("item") String> words;
 ~~~
 
-thì:
-- `field.getAnnotatedType().getAnnotation(Mark.class)` nhận `"list"`.
-- `listType.getAnnotatedActualTypeArguments()[0].getAnnotation(Mark.class)` nhận `"item"`.
+then:
+- `field.getAnnotatedType().getAnnotation(Mark.class)` gets `"list"`.
+- `listType.getAnnotatedActualTypeArguments()[0].getAnnotation(Mark.class)` gets `"item"`.
 
-Hai vị trí có ý nghĩa độc lập: metadata về **tham chiếu collection** không mặc nhiên giống metadata về **mỗi phần tử**. Khi áp dụng nullability checker, cần phân biệt ràng buộc “list không null” với “các element không null”, theo đúng quy ước của checker được sử dụng.
+The two positions have independent meanings: metadata about the **collection reference** does not automatically match metadata about **each element**. When applying a nullability checker, distinguish the constraint "list is non-null" from "elements are non-null", following the conventions of the checker in use.
 
-### Generic lồng nhiều tầng
+### Multi-level nested generics
 
-Với `Map<String,List<@Mark Integer>>`, type argument thứ hai của `Map` lại là một `AnnotatedParameterizedType`. Duyệt **theo cấu trúc**, không dựa vào số lượng dấu `<` hoặc vị trí tên generic trong text.
+With `Map<String,List<@Mark Integer>>`, the second type argument of `Map` is itself an `AnnotatedParameterizedType`. Traverse **by structure**, not by counting `<` characters or text positions of generic names.
 
-Khi một API có nhiều tầng wrapper như `Optional<List<Map<String,Order>>>`, cách duyệt này cho phép xác định annotation thuộc **toàn bộ wrapper, type argument hay thành phần sâu hơn**. Mỗi tầng phải được đọc riêng.
+When an API has multiple wrapper layers such as `Optional<List<Map<String,Order>>>`, this traversal lets you identify whether an annotation belongs to **the entire wrapper, a type argument, or a deeper component**. Each layer must be read individually.
 
-## 6. AnnotatedArrayType: annotation trên component và dimension
+## 6. AnnotatedArrayType: Annotations on Components and Dimensions
 
-Mảng tạo ra một điểm dễ nhầm: type annotation có thể đặt **trước component type** hoặc **trên dấu ngoặc mảng**.
+Arrays create an easy point of confusion: type annotations can be placed **before the component type** or **on the array brackets**.
 
 ~~~java
 @Mark("component") String @Mark("array") [] labels;
 ~~~
 
-Trong cấu trúc phản chiếu:
+In the reflection structure:
 
-- Node mảng là `AnnotatedArrayType`; `getAnnotation(Mark.class)` trên node mảng có thể trả `"array"`.
-- `getAnnotatedGenericComponentType()` trả node của component `String`; `getAnnotation(Mark.class)` trên component trả `"component"`.
+- The array node is an `AnnotatedArrayType`; `getAnnotation(Mark.class)` on the array node can return `"array"`.
+- `getAnnotatedGenericComponentType()` returns the node for component `String`; `getAnnotation(Mark.class)` on the component returns `"component"`.
 
-Chúng là hai vị trí khác nhau. Nếu mảng nhiều chiều:
+They are two different positions. For a multidimensional array:
 
 ~~~java
 String @Mark("outer") []
        @Mark("inner") [] matrix;
 ~~~
 
-thì mỗi lần gọi `getAnnotatedGenericComponentType()` đi xuống **một cấp component**. Một node mảng nhiều chiều có thể dẫn tới node mảng còn lại, sau đó mới tới kiểu phần tử.
+each call to `getAnnotatedGenericComponentType()` steps down **one component level**. A multidimensional array node can lead to the remaining array node, and then to the element type.
 
-### So sánh với getGenericType()
+### Comparison with getGenericType()
 
 ~~~java
 Type type = field.getGenericType();
 AnnotatedType annotated = field.getAnnotatedType();
 ~~~
 
-`type` vẫn có thể mô tả một `Class<?>` biểu diễn `String[]`; nhưng type-use annotations trên từng cấp không thể được suy ra từ tên class mảng. Dùng `AnnotatedArrayType` để duyệt cấu trúc **kèm annotation**.
+`type` may still describe a `Class<?>` representing `String[]`, yet type-use annotations on each level cannot be inferred from the array class name. Use `AnnotatedArrayType` to traverse the structure **along with annotations**.
 
-### Hạn chế quan trọng
+### Important limitation
 
-Mảng Java có thể có nhiều dimensions, nhưng không có “annotation tự động áp dụng cho mọi phần tử runtime”. Marker trên kiểu mảng hoặc component mô tả metadata của **type-use ở khai báo**, không đi qua từng ô mảng để thực hiện validation. Nếu ứng dụng cần kiểm tra nội dung, hãy thực thi checker phù hợp hoặc kiểm tra tại boundary.
+Java arrays can have multiple dimensions, yet there is no "annotation automatically applied to every runtime element". Markers on an array type or component describe metadata of the **type-use in the declaration**, without iterating over every array slot to validate at runtime. If an application needs to validate contents, run an appropriate checker or check at boundaries.
 
-## 7. AnnotatedWildcardType: ? extends và ? super
+## 7. AnnotatedWildcardType: ? extends and ? super
 
-Wildcard trong generic cung cấp giới hạn kiểu:
+Wildcards in generics provide type bounds:
 
 ~~~java
 java.util.List<
@@ -241,12 +241,12 @@ java.util.List<
 > numbers;
 ~~~
 
-Hai vị trí độc lập:
+Two independent positions:
 
-- `@Mark("wildcard")` nằm ngay ở **wildcard use** `?`.
-- `@Mark("upper")` nằm trên **upper-bound type `Number`**.
+- `@Mark("wildcard")` sits directly on the **wildcard use** `?`.
+- `@Mark("upper")` sits on the **upper-bound type `Number`**.
 
-Để đi vào chúng:
+To step into them:
 
 ~~~java
 AnnotatedParameterizedType listType =
@@ -261,19 +261,19 @@ Mark onBound = wildcard.getAnnotatedUpperBounds()[0]
                        .getAnnotation(Mark.class);
 ~~~
 
-Đối với `? super Integer`, dùng `getAnnotatedLowerBounds()` để tìm lower bound tường minh. Với `? extends Number`, dùng `getAnnotatedUpperBounds()`. Không giả định cả hai mảng đều có phần tử trong mọi cấu trúc. Với wildcard không có bound tường minh, Java vẫn có ngữ nghĩa upper bound mặc định `Object`, nhưng **không nên tự nhận định có annotation do người viết khai báo ở bound đó**.
+For `? super Integer`, use `getAnnotatedLowerBounds()` to inspect the explicit lower bound. For `? extends Number`, use `getAnnotatedUpperBounds()`. Do not assume both arrays are non-empty in every structure. For a wildcard with no explicit bound, Java still has the implicit default upper bound `Object`, yet **you should not assume the author declared an annotation on that bound**.
 
-### Wildcard khác type variable
+### Wildcards differ from type variables
 
-- `? extends Number` là **wildcard**: một type argument với giới hạn.
-- `T extends Number` trong `class Box<T extends Number>` là **type parameter declaration**.
-- `T` được sử dụng làm kiểu field, return type hay type argument là **type-variable use**.
+- `? extends Number` is a **wildcard**: a type argument with a bound.
+- `T extends Number` in `class Box<T extends Number>` is a **type parameter declaration**.
+- `T` used as a field type, return type, or type argument is a **type-variable use**.
 
-Phản chiếu các vị trí này qua các API khác nhau. Đừng ép `AnnotatedWildcardType` thành `AnnotatedTypeVariable` vì hai cấu trúc không đồng nhất.
+Reflect these positions through different APIs. Do not cast `AnnotatedWildcardType` to `AnnotatedTypeVariable` because the two structures are not identical.
 
-## 8. AnnotatedTypeVariable và TypeVariable: dùng và khai báo T
+## 8. AnnotatedTypeVariable and TypeVariable: Using and Declaring T
 
-Ví dụ:
+Example:
 
 ~~~java
 @Target(ElementType.TYPE_PARAMETER)
@@ -296,13 +296,13 @@ class Box<
 }
 ~~~
 
-Ở đây có **ba vị trí**:
+Here there are **three positions**:
 
-1. `@DeclMark("parameter")` đánh dấu **declaration của type parameter `T`**.
-2. `@UseMark("bound")` đánh dấu **kiểu `Number` làm bound của `T`**.
-3. `@UseMark("use-of-T")` đánh dấu **lần dùng type variable `T` làm kiểu field**.
+1. `@DeclMark("parameter")` marks the **declaration of type parameter `T`**.
+2. `@UseMark("bound")` marks the **type `Number` as `T`'s bound**.
+3. `@UseMark("use-of-T")` marks the **use of type variable `T` as a field type**.
 
-Cách phản chiếu phù hợp:
+Appropriate reflection approach:
 
 ~~~java
 TypeVariable<?> tv = Box.class.getTypeParameters()[0];
@@ -316,13 +316,13 @@ AnnotatedType usedType = field.getAnnotatedType();
 UseMark onUse = usedType.getAnnotation(UseMark.class);
 ~~~
 
-`tv` đại diện **type parameter declaration**, còn `usedType` đại diện **type use tại field**. Khi type use là type variable, reflection cung cấp `AnnotatedTypeVariable` để truy cập thông tin các annotated bounds của type variable thông qua `getAnnotatedBounds()`.
+`tv` represents the **type parameter declaration**, while `usedType` represents the **type use at the field**. When a type use is a type variable, reflection provides `AnnotatedTypeVariable` to access annotated bound information of the type variable via `getAnnotatedBounds()`.
 
-**Điểm dễ sai:** Annotation trên declaration `<@DeclMark T>` không tự xuất hiện trên mọi lần dùng `T`. Ngược lại, annotation trên field `@UseMark T current` không tự gắn vào declaration `T`. Người dùng một checker phải hiểu rõ annotation được công bố ở đâu và nó áp dụng cho phạm vi nào.
+**Easy-to-miss detail:** An annotation on declaration `<@DeclMark T>` does not automatically appear on every use of `T`. Conversely, an annotation on field `@UseMark T current` does not automatically attach to the declaration `T`. Tool users must understand clearly where an annotation is published and what scope it applies to.
 
-## 9. getAnnotatedOwnerType(): kiểu thành viên lồng nhau
+## 9. getAnnotatedOwnerType(): Nested Member Types
 
-Một số kiểu có **owner type**, ví dụ inner class có quan hệ với enclosing class:
+Some types have an **owner type**, such as an inner class associated with an enclosing class:
 
 ~~~java
 class Outer<A> {
@@ -331,16 +331,16 @@ class Outer<A> {
 }
 ~~~
 
-Một vị trí sử dụng kiểu như `Outer<String>.Inner<Integer>` chứa cả phần **owner `Outer<String>`** và phần **member `Inner<Integer>`**. Trong Java 9+, `AnnotatedType.getAnnotatedOwnerType()` cho phép truy vấn annotated owner type khi cấu trúc có owner thích hợp.
+A type use such as `Outer<String>.Inner<Integer>` contains both an **owner part `Outer<String>`** and a **member part `Inner<Integer>`**. In Java 9+, `AnnotatedType.getAnnotatedOwnerType()` allows querying the annotated owner type when the structure has an applicable owner.
 
-Điều cần ghi nhớ:
+Things to remember:
 
-- Một node có thể trả `null` nếu không có owner type.
-- Owner type không giống type argument: `getAnnotatedActualTypeArguments()` của `Inner` trả các type arguments của thành phần được phản chiếu, trong khi `getAnnotatedOwnerType()` cho phép truy vết phần owner tương ứng.
-- Với kiểu lồng sâu, owner có thể lại có owner khác. Một trình duyệt kiểu nên xử lý đệ quy và bảo vệ khỏi `null`.
-- Không ép rằng **mọi nested type đều có owner metadata giống nhau** trong mọi ngữ cảnh; static nested class, member class và các dạng local/anonymous type có quy tắc ngôn ngữ khác nhau.
+- A node can return `null` if it has no owner type.
+- An owner type is not the same as a type argument: `getAnnotatedActualTypeArguments()` on `Inner` returns the type arguments of the reflected component, whereas `getAnnotatedOwnerType()` lets you trace the corresponding owner part.
+- With deeply nested types, an owner can itself have another owner. A type walker should handle recursion and guard against `null`.
+- Do not force the assumption that **every nested type has identical owner metadata** in all contexts; static nested classes, member classes, and local/anonymous types have different language rules.
 
-Ví dụ cách truy vấn an toàn:
+Safe query example:
 
 ~~~java
 AnnotatedType member = field.getAnnotatedType();
@@ -351,49 +351,49 @@ if (owner != null) {
 }
 ~~~
 
-Đây là **mã minh họa** giả định `field` mô tả kiểu thành viên hợp lệ. `getAnnotatedOwnerType()` có trong các JDK hiện đại, nhưng **không thuộc mọi API Java 8 ban đầu**: khi phải biên dịch `--release 8`, hãy kiểm tra mức `@since` của phương thức này và chọn giải pháp tương thích.
+This is **illustrative code** assuming `field` describes a valid member type. `getAnnotatedOwnerType()` exists in modern JDKs, yet **was not in all initial Java 8 APIs**: when compiling with `--release 8`, verify the `@since` level of this method and choose a compatible solution.
 
-## 10. Các entry point reflection cần biết
+## 10. Reflection Entry Points to Know
 
-Không phải lúc nào bạn cũng bắt đầu từ `Field`. Một chương trình đọc type annotations có thể cần nhiều điểm vào:
+You do not always start from `Field`. A program reading type annotations may need several entry points:
 
-| Nơi khai báo | Reflection API có annotated type | Truy vấn được |
+| Declaration site | Reflection API returning annotated type | What can be queried |
 | --- | --- | --- |
-| Field | `Field.getAnnotatedType()` | Kiểu field |
-| Method result | `Method.getAnnotatedReturnType()` | Kiểu trả về |
-| Method parameter types | `Method.getAnnotatedParameterTypes()` | Kiểu từng tham số |
-| Method/constructor exceptions | `Executable.getAnnotatedExceptionTypes()` | Kiểu exception được khai báo trong `throws` |
-| Generic type parameter declaration | `Class.getTypeParameters()`, `Method.getTypeParameters()`, `Constructor.getTypeParameters()` | `TypeVariable<?>` của `<T>` |
-| Bound của type variable | `TypeVariable.getAnnotatedBounds()` | Các kiểu bound |
-| Superclass type | `Class.getAnnotatedSuperclass()` | Kiểu superclass có annotation |
-| Superinterfaces | `Class.getAnnotatedInterfaces()` | Các interface type-use trong `implements`/`extends` |
-| Receiver type | `Executable.getAnnotatedReceiverType()` | Kiểu receiver trong trường hợp có receiver phù hợp |
+| Field | `Field.getAnnotatedType()` | Field type |
+| Method result | `Method.getAnnotatedReturnType()` | Return type |
+| Method parameter types | `Method.getAnnotatedParameterTypes()` | Each parameter type |
+| Method/constructor exceptions | `Executable.getAnnotatedExceptionTypes()` | Exception types declared in `throws` |
+| Generic type parameter declaration | `Class.getTypeParameters()`, `Method.getTypeParameters()`, `Constructor.getTypeParameters()` | `TypeVariable<?>` of `<T>` |
+| Bound of type variable | `TypeVariable.getAnnotatedBounds()` | Bound types |
+| Superclass type | `Class.getAnnotatedSuperclass()` | Annotated superclass type |
+| Superinterfaces | `Class.getAnnotatedInterfaces()` | Interface type-uses in `implements`/`extends` |
+| Receiver type | `Executable.getAnnotatedReceiverType()` | Receiver type when an applicable receiver exists |
 
-Với constructor, kiểu parameter/exception được lấy từ `Constructor<?>` do nó kế thừa `Executable`. `Method` cũng là một `Executable`.
+For constructors, parameter/exception types are retrieved from `Constructor<?>` since it extends `Executable`. `Method` is also an `Executable`.
 
-### Phân biệt với declaration annotations
+### Distinguishing from declaration annotations
 
-Các cách lấy sau **không tương đương**:
+The following lookups are **not equivalent**:
 
 ~~~java
 field.getAnnotation(Mark.class);
 field.getAnnotatedType().getAnnotation(Mark.class);
 ~~~
 
-Lời gọi thứ nhất đọc **annotation gắn trên declaration của field**, lời gọi thứ hai đọc **annotation trên kiểu field**. Với `@Target(TYPE_USE)`, cách thứ hai là entry point thích hợp.
+The first call reads the **annotation attached to the field declaration**; the second reads the **annotation on the field type**. For `@Target(TYPE_USE)`, the second is the appropriate entry point.
 
-Tương tự:
+Similarly:
 
 ~~~java
 method.getParameterAnnotations();
 method.getAnnotatedParameterTypes();
 ~~~
 
-`getParameterAnnotations()` trả declaration annotations của **value parameters**; `getAnnotatedParameterTypes()` trả annotated types của chúng. Các reflection API khác nhau không phải vì annotation “khác tên”, mà vì vị trí cú pháp thực sự khác.
+`getParameterAnnotations()` returns declaration annotations of **value parameters**; `getAnnotatedParameterTypes()` returns their annotated types. Different reflection APIs exist not because annotations have "different names", but because their syntactic positions genuinely differ.
 
-## 11. Chương trình Java 17+ độc lập: duyệt parameterized, nested, wildcard, array, bound
+## 11. Standalone Java 17+ Program: Traversing Parameterized, Nested, Wildcard, Array, and Bounds
 
-Lưu toàn bộ chương trình thành **`AnnotatedTypeStructureDemo.java`**.
+Save the entire program as **`AnnotatedTypeStructureDemo.java`**.
 
 ~~~java
 import java.io.IOException;
@@ -515,14 +515,14 @@ public class AnnotatedTypeStructureDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac --release 17 AnnotatedTypeStructureDemo.java
 java AnnotatedTypeStructureDemo
 ~~~
 
-**Stdout được dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 field=field-type
@@ -541,23 +541,23 @@ throws=exception-type
 call=[Java]
 ~~~
 
-### Diễn giải chương trình
+### Program explanation
 
-1. `Sample` có type parameter `T extends Number`; annotation `"number-bound"` nằm trên **bound `Number`**, được lấy qua `TypeVariable.getAnnotatedBounds()[0]`.
-2. `title` nhận `@Tag("field-type")` ở **kiểu `String` của field**, nên `Field.getAnnotatedType()` đọc được.
-3. `names` là `List<String>`, nhưng `"list-element"` nằm ở **type argument String**, không phải trên node `List`. Bởi vậy phải dùng `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]`.
-4. `nested` là `Map<String,List<Integer>>`; type argument thứ hai của `Map` là `List<Integer>`, rồi type argument đầu tiên của `List` là node chứa `"nested-element"`.
-5. `values` tách annotation **array dimension** và **component String** qua `AnnotatedArrayType`.
-6. `numbers` đặt annotation ở chính wildcard `?` và ở upper bound `Number`; `AnnotatedWildcardType` cho phép truy cập riêng.
-7. `labels` trả `List<String>`; annotation trên return type `List` và type argument `String` được truy vấn ở hai tầng khác nhau.
-8. Kiểu tham số giá trị của `labels` được đọc bằng `getAnnotatedParameterTypes()`; kiểu exception trong `throws` được đọc bằng `getAnnotatedExceptionTypes()`.
-9. Lời gọi thực `sample.labels("Java")` trả về `List.of("Java")`; **annotation không biến đổi kết quả**.
+1. `Sample` has type parameter `T extends Number`; annotation `"number-bound"` sits on the **bound `Number`**, retrieved via `TypeVariable.getAnnotatedBounds()[0]`.
+2. `title` receives `@Tag("field-type")` on the **field's `String` type**, so `Field.getAnnotatedType()` reads it.
+3. `names` is `List<String>`, yet `"list-element"` sits on the **String type argument**, not on the `List` node. Hence `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` must be used.
+4. `nested` is `Map<String,List<Integer>>`; the second type argument of `Map` is `List<Integer>`, and the first type argument of `List` is the node containing `"nested-element"`.
+5. `values` separates annotations on the **array dimension** and the **`String` component** via `AnnotatedArrayType`.
+6. `numbers` places annotations on the wildcard `?` itself and on upper bound `Number`; `AnnotatedWildcardType` grants separate access.
+7. `labels` returns `List<String>`; annotations on the `List` return type and on the `String` type argument are queried at two different levels.
+8. The value parameter type of `labels` is read with `getAnnotatedParameterTypes()`; the exception type in `throws` is read with `getAnnotatedExceptionTypes()`.
+9. The actual call `sample.labels("Java")` returns `List.of("Java")`; **annotations do not alter the result**.
 
-Chương trình dùng `List.of` từ **Java 9** và tùy chọn biên dịch `--release 17`. Các interface reflection lõi cho type annotations có từ Java 8; khi cần hỗ trợ Java 8, phải kiểm tra cụ thể API mới nào đã được dùng. Không sử dụng runtime cũ chỉ vì tính năng được giới thiệu từ Java 8.
+The program uses `List.of` from **Java 9** and the `--release 17` compiler option. The core reflection interfaces for type annotations date from Java 8; when Java 8 support is required, check specifically which newer APIs were used. Do not rely on an old runtime solely because the feature was introduced in Java 8.
 
-## 12. Kiểm tra metadata không được nhầm với kiểm tra dữ liệu
+## 12. Metadata Checking Must Not Be Confused with Data Validation
 
-Giả sử một annotation tên `@NonNull`:
+Suppose an annotation named `@NonNull`:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -566,43 +566,43 @@ Giả sử một annotation tên `@NonNull`:
 }
 ~~~
 
-Và một field:
+And a field:
 
 ~~~java
 @NonNull String name;
 ~~~
 
-Javac có thể biên dịch dù `name` chưa được gán và có giá trị mặc định `null` đối với một instance field. **Chỉ có annotation không làm JVM tự cấm null**.
+`javac` can compile even when `name` is unassigned and defaults to `null` for an instance field. **Annotations alone do not make the JVM automatically forbid null**.
 
-Có ít nhất ba việc khác nhau:
+There are at least three distinct concerns:
 
-| Việc | Cơ chế |
+| Concern | Mechanism |
 | --- | --- |
-| Được phép viết `@NonNull` trên kiểu | `@Target(TYPE_USE)` |
-| Metadata còn để reflection đọc khi chạy | `@Retention(RUNTIME)` |
-| Bắt lỗi null theo hợp đồng | Static analysis/checker hoặc validation thực sự hiểu annotation |
+| Being allowed to write `@NonNull` on a type | `@Target(TYPE_USE)` |
+| Metadata retained for reflection to read at runtime | `@Retention(RUNTIME)` |
+| Catching null violations per contract | Static analysis/checker or validation that actually interprets the annotation |
 
-Đừng lẫn trường hợp “reflection tìm thấy marker” với “nghiệp vụ được bảo đảm đúng”. Nếu công cụ không kiểm tra, marker chỉ là dữ liệu mô tả.
+Do not confuse "reflection found the marker" with "business rules are guaranteed". If no tool checks it, the marker is merely descriptive data.
 
-### Nullability của collection là một ví dụ điển hình
+### Collection nullability is a classic example
 
 ~~~java
 @NonNull List<String> listA;
 List<@NonNull String> listB;
 ~~~
 
-Theo quy ước của **một checker có hỗ trợ nullness**, hai khai báo này có thể mang nghĩa khác nhau:
+Under the conventions of **a checker supporting nullness**, these two declarations can have different meanings:
 
-- `listA` chú thích **kiểu tham chiếu của list**.
-- `listB` chú thích **kiểu phần tử của list**.
+- `listA` annotates the **list reference type**.
+- `listB` annotates the **list element type**.
 
-Nhưng Java SE không tự gán nghĩa không-null cho marker do bạn định nghĩa. Chỉ kết luận chính xác sau khi xem **đặc tả annotation/checker đang dùng**.
+However, Java SE does not automatically assign non-null meaning to a marker you define. Draw exact conclusions only after checking the **specification of the annotation/checker in use**.
 
-## 13. Duyệt kiểu bằng instanceof: an toàn hơn cast mù
+## 13. Traversing Types with instanceof: Safer Than Blind Casting
 
-Trong ví dụ `Sample`, tác giả đã biết trước các field cụ thể. Nếu viết một bộ duyệt generic cho nhiều kiểu chưa biết, tránh ép mọi node thành `AnnotatedParameterizedType`.
+In the `Sample` example, the author already knew the specific fields. When writing a generic walker for many unknown types, avoid casting every node to `AnnotatedParameterizedType`.
 
-Khung tư duy:
+Conceptual skeleton:
 
 ~~~java
 static void inspect(AnnotatedType type) {
@@ -633,20 +633,20 @@ static void inspect(AnnotatedType type) {
 }
 ~~~
 
-Đây là **mã minh họa cần import và class bao ngoài**. Để thành một walker tổng quát hoàn chỉnh, bạn còn cần xét:
+This is **illustrative code requiring imports and an enclosing class**. To become a complete general walker, you also need to handle:
 
-- `AnnotatedTypeVariable` và các bounds.
+- `AnnotatedTypeVariable` and its bounds.
 - `getAnnotatedOwnerType()`.
-- Annotation ngay trên **node hiện tại** trước khi duyệt xuống.
-- Tránh lặp vô hạn với các bound tự tham chiếu, như `T extends Comparable<T>`.
-- Cách diễn đạt đường dẫn node khi báo kết quả, ví dụ `Map.value.List.element`.
-- Việc các type-use nodes có thể chứa metadata khác nhau dù `getType()` tương tự.
+- Annotations directly on the **current node** before descending.
+- Avoiding infinite recursion with self-referential bounds, such as `T extends Comparable<T>`.
+- Representing node paths when reporting results, such as `Map.value.List.element`.
+- The fact that type-use nodes can hold different metadata even when `getType()` looks similar.
 
-**Cảnh báo về đệ quy:** Generic bounds có thể tạo đồ thị quay lại type variable, không phải cây hữu hạn theo phép duyệt naive. Nếu bạn duyệt cả bounds của `AnnotatedTypeVariable`, có thể cần cơ chế ghi nhớ node/type-variable đã thăm hoặc giới hạn đường duyệt. Không áp dụng vòng lặp đệ quy vô hạn trong runtime introspection của API lớn.
+**Warning about recursion:** Generic bounds can form a graph looping back to a type variable, rather than a finite tree under naive traversal. If you traverse bounds of `AnnotatedTypeVariable` as well, you may need a mechanism recording visited nodes/type-variables or traversal depth limits. Never run unbounded recursive loops in runtime introspection of large APIs.
 
-## 14. AnnotatedTypeVariable: sự khác nhau giữa use-site và declaration-site
+## 14. AnnotatedTypeVariable: Differences Between Use-Site and Declaration-Site
 
-Xem:
+Consider:
 
 ~~~java
 @Target(ElementType.TYPE_PARAMETER)
@@ -664,19 +664,19 @@ class Store<@Param T extends @Use Number> {
 }
 ~~~
 
-Ba vị trí:
+Three positions:
 
-- `@Param` trên **declaration `T`**: lấy bằng `Store.class.getTypeParameters()[0].getAnnotation(Param.class)`.
-- `@Use` trên **bound `Number`**: lấy bằng `Store.class.getTypeParameters()[0].getAnnotatedBounds()[0].getAnnotation(Use.class)`.
-- `@Use` trên **use-site `T` ở field**: lấy bằng `Store.class.getDeclaredField("value").getAnnotatedType().getAnnotation(Use.class)`.
+- `@Param` on **declaration `T`**: retrieved with `Store.class.getTypeParameters()[0].getAnnotation(Param.class)`.
+- `@Use` on **bound `Number`**: retrieved with `Store.class.getTypeParameters()[0].getAnnotatedBounds()[0].getAnnotation(Use.class)`.
+- `@Use` on **use-site `T` on the field**: retrieved with `Store.class.getDeclaredField("value").getAnnotatedType().getAnnotation(Use.class)`.
 
-Khi reflect annotated type của field `value`, node này đại diện **một lần dùng type variable**, nên có thể xử lý dưới dạng `AnnotatedTypeVariable`.
+When reflecting the annotated type of field `value`, this node represents **a use of a type variable**, so it can be handled as an `AnnotatedTypeVariable`.
 
-Nếu chỉ đọc `field.getGenericType()`, bạn có thể nhận `TypeVariable<?>` mô tả `T`, nhưng mất khả năng trực tiếp truy xuất marker **trên lần dùng `T` cụ thể của field** theo cách của `AnnotatedType`. Đó là lý do hai API cần tồn tại song song.
+If you only read `field.getGenericType()`, you can obtain the `TypeVariable<?>` describing `T`, yet lose the ability to directly retrieve markers **on that specific field's use of `T`** the way `AnnotatedType` does. That is why both APIs exist side by side.
 
-## 15. Owner types và nested generics: tránh kết luận nhầm
+## 15. Owner Types and Nested Generics: Avoiding Wrong Conclusions
 
-Ví dụ cú pháp generic lồng:
+Nested generic syntax example:
 
 ~~~java
 class Outer<A> {
@@ -685,31 +685,31 @@ class Outer<A> {
 }
 ~~~
 
-Ở một field có kiểu `Outer<String>.Inner<Integer>`, node `Inner<Integer>` có thể có annotated owner cho phần `Outer<String>`.
+On a field typed `Outer<String>.Inner<Integer>`, the `Inner<Integer>` node can have an annotated owner for the `Outer<String>` part.
 
-Khi phân tích:
+When analyzing:
 
 ~~~java
 AnnotatedType type = field.getAnnotatedType();
 
 AnnotatedType owner = type.getAnnotatedOwnerType();
 if (owner != null) {
-    // Đọc type annotations/structure trên owner,
-    // rồi xét tiếp phần member type.
+    // Read type annotations/structure on owner,
+    // then inspect the member type part.
 }
 ~~~
 
-**Lưu ý thực tế:**
-- `getAnnotatedOwnerType()` trả về annotated owner **khi thích hợp**, không tạo owner cho những type uses vốn không có.
-- Annotation đặt trên owner và annotation đặt trên member không đồng nghĩa nhau.
-- Với nested parameterized types, đừng nhầm type arguments của owner với type arguments của member.
-- Khi một nested type là static hoặc không phải inner member, mô hình generic của owner cần được đọc theo JLS/Reflection API, không suy luận rằng mọi nested class đều bắt giữ type parameters bên ngoài.
+**Practical notes:**
+- `getAnnotatedOwnerType()` returns the annotated owner **when applicable**; it does not fabricate an owner for type uses that have none.
+- Annotations placed on the owner and annotations placed on the member are not synonymous.
+- With nested parameterized types, do not confuse type arguments of the owner with type arguments of the member.
+- When a nested type is static or not an inner member, the owner generic model must be read per JLS/Reflection API, rather than assuming every nested class captures outer type parameters.
 
-Nếu bạn đang chạy một thư viện phản chiếu cho nhiều phiên bản JDK, phải chú ý `getAnnotatedOwnerType()` là API của JDK hiện đại; có những khác biệt `@since` so với tập API Java 8 gốc. Bài này lấy Java 17+ làm baseline code chính.
+If you run a reflection library across multiple JDK versions, note that `getAnnotatedOwnerType()` is an API of modern JDKs; there are `@since` differences compared to the original Java 8 API set. This lesson uses Java 17+ as the main code baseline.
 
-## 16. Annotation trên return, parameter, receiver và exceptions
+## 16. Annotations on Return, Parameter, Receiver, and Exceptions
 
-Một method có thể chứa type uses ở nhiều điểm:
+A method can contain type uses at many points:
 
 ~~~java
 @Mark("result")
@@ -719,7 +719,7 @@ String convert(@Mark("input") String raw)
 }
 ~~~
 
-Đây là ví dụ trong class có `@Mark` và imports phù hợp; `String.strip()` từ Java 11. Đọc:
+This is an example in a class with `@Mark` and suitable imports; `String.strip()` is from Java 11. Reading:
 
 ~~~java
 Method method =
@@ -730,22 +730,22 @@ AnnotatedType input = method.getAnnotatedParameterTypes()[0];
 AnnotatedType failure = method.getAnnotatedExceptionTypes()[0];
 ~~~
 
-Nếu bạn cần metadata trên **declaration** của parameter như `@SomeParameterAnnotation String raw` với annotation target `PARAMETER`, điểm vào khác:
+If you need metadata on the **declaration** of a parameter such as `@SomeParameterAnnotation String raw` with an annotation targeting `PARAMETER`, the entry point differs:
 
 ~~~java
 java.lang.annotation.Annotation[][] declared =
         method.getParameterAnnotations();
 ~~~
 
-Cả hai nhóm reflection có thể quan trọng cho framework, nhưng **không đồng nhất về ý nghĩa**. Một annotation có nhiều targets có thể được lưu ở vị trí declaration/type khác nhau theo quy tắc JLS; khi thiết kế annotation cho framework, cần chỉ rõ dữ liệu sẽ được đọc qua API nào.
+Both groups of reflection APIs can be important for frameworks, yet **are not identical in meaning**. An annotation with multiple targets can be stored at different declaration/type positions per JLS rules; when designing framework annotations, specify which API reads the data.
 
 ### Receiver type
 
-Java có khái niệm receiver parameter trong một số declaration contexts. Reflection `Executable.getAnnotatedReceiverType()` truy cập annotated receiver type khi hợp lệ. Đây là một góc cạnh hữu ích cho static analyzers nhưng không cần thiết cho phần lớn logic kinh doanh. Không tự viết receiver annotations chỉ để thay thế `this` trong lời gọi phương thức; nên đọc JLS `8.4.1` và các ràng buộc cú pháp trước khi dùng.
+Java has the concept of a receiver parameter in certain declaration contexts. Reflection `Executable.getAnnotatedReceiverType()` accesses the annotated receiver type when valid. This is a niche feature useful for static analyzers, though unnecessary for most business logic. Do not write receiver annotations just to replace `this` in method calls; read JLS `8.4.1` and syntactic constraints before using it.
 
-## 17. Type erasure: annotated type không phải runtime reification
+## 17. Type Erasure: Annotated Types Are Not Runtime Reification
 
-Java generics chủ yếu được triển khai qua **type erasure**. Ở runtime, việc tạo hai đối tượng:
+Java generics are primarily implemented through **type erasure**. At runtime, creating two objects:
 
 ~~~java
 java.util.List<String> strings =
@@ -755,112 +755,112 @@ java.util.List<Integer> integers =
         new java.util.ArrayList<>();
 ~~~
 
-không tạo hai `Class` khác nhau cho `ArrayList<String>` và `ArrayList<Integer>`. Không thể chỉ gọi `strings.getClass()` rồi mong đọc chính xác type argument `String` từ instance.
+does not create two different `Class` objects for `ArrayList<String>` and `ArrayList<Integer>`. You cannot simply call `strings.getClass()` and expect to read the exact `String` type argument from the instance.
 
-Reflection có thể đọc **khai báo**:
+Reflection can read **declarations**:
 
 ~~~java
 List<@Mark("element") String> data;
 ~~~
 
-nếu class file giữ metadata phù hợp và bạn có `Field` tương ứng. Điều đó không có nghĩa type annotation được giữ riêng cho **mỗi object** của cùng runtime class.
+if the class file retains appropriate metadata and you have the corresponding `Field`. That does not mean type annotations are stored per **individual object** of the same runtime class.
 
-Một số giới hạn khác:
+Other limitations:
 
-- Annotation có `RetentionPolicy.CLASS` có thể còn trong class file, nhưng Java reflection runtime chuẩn không phơi bày như `RUNTIME`.
-- Annotation có `RetentionPolicy.SOURCE` phục vụ kiểm tra tại source/compile stages, không còn qua runtime reflection.
-- Annotation chỉ có target declaration có thể không xuất hiện trong `getAnnotatedType()` ở vị trí bạn tưởng.
-- Generic type signature có thể giữ thông tin cho một **declaration**, không tái hiện mọi generic instantiation xảy ra lúc chạy.
-- Các library và bytecode manipulators có thể có cách đọc metadata riêng, nhưng phải kiểm tra sự hỗ trợ của chúng thay vì mặc định chúng giống Java reflection.
+- Annotations with `RetentionPolicy.CLASS` can remain in the class file, yet standard Java runtime reflection does not expose them as `RUNTIME`.
+- Annotations with `RetentionPolicy.SOURCE` serve source/compile-stage checks and do not remain via runtime reflection.
+- Annotations with only declaration targets may not appear in `getAnnotatedType()` at the position you expect.
+- Generic type signatures can retain information for a **declaration**, without reifying every generic instantiation occurring at runtime.
+- Bytecode libraries and manipulators may have their own ways of reading metadata; verify their support rather than assuming they behave identically to Java reflection.
 
-## 18. Khi nào dùng AnnotatedType trong ứng dụng thực tế?
+## 18. When to Use AnnotatedType in Real Applications?
 
-Các tình huống có giá trị:
+Valuable scenarios:
 
-1. **Static analysis/checker**: khám phá annotation đặt tại type argument, array component hoặc bound.
-2. **Framework xử lý schema / serialization**: cần xác định metadata ở tầng generic được khai báo khi xây dựng schema hoặc validation; chỉ thực hiện điều này nếu framework có quy tắc đọc và diễn giải phù hợp.
-3. **Phân tích API công khai**: công cụ tài liệu hóa type-use annotations trên return type/parameters và nested generic.
-4. **Runtime validation được thiết kế rõ**: dùng annotation metadata như đầu vào cho một engine kiểm tra thực sự, không giả định reflection tự validate.
-5. **Kiểm thử công cụ**: xác minh những marker được đặt đúng ở type-use path sau compile/package/refactor.
+1. **Static analysis/checkers**: discovering annotations placed at type arguments, array components, or bounds.
+2. **Schema / serialization frameworks**: needing to determine metadata at declared generic levels when building schemas or validation; only do so if the framework has proper rules to read and interpret them.
+3. **Public API analysis**: tools documenting type-use annotations on return types/parameters and nested generics.
+4. **Explicitly designed runtime validation**: using annotation metadata as input to a real checking engine, without assuming reflection validates on its own.
+5. **Tooling tests**: verifying markers sit at the right type-use paths after compiling/packaging/refactoring.
 
-Tuy nhiên, nếu bạn chỉ cần kiểm tra field có một declaration annotation như `@Deprecated` hay annotation do framework đặt trên field, `Field.getAnnotation(...)` có thể phù hợp hơn. Không nên biến mọi yêu cầu metadata thành một traversal phức tạp bằng `AnnotatedType`.
+However, if you only need to check whether a field has a declaration annotation such as `@Deprecated` or a framework annotation on the field itself, `Field.getAnnotation(...)` can be more suitable. Do not turn every metadata need into a complex `AnnotatedType` traversal.
 
-### Lựa chọn retention đúng nhu cầu
+### Choosing retention matching your needs
 
-Nếu dùng Java reflection trong runtime, thường cần `RUNTIME`. Nếu chỉ xử lý source bằng annotation processor hoặc một checker compile-time, retention và API tiêu thụ khác; có thể không cần đưa marker tới runtime.
+If using Java reflection at runtime, `RUNTIME` is typically required. If processing only source with an annotation processor or compile-time checker, retention and consumption APIs differ; pushing markers to runtime may be unnecessary.
 
-Ngoài ra, cùng một tên annotation như `NonNull` từ các thư viện khác nhau **không bảo đảm cùng semantics**. Kiểm tra package, phiên bản, target, retention và công cụ thực sự xử lý nó.
+Additionally, the same annotation name such as `NonNull` from different libraries **does not guarantee identical semantics**. Verify package, version, target, retention, and the tool actually processing it.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Vì sao sai? | Cách làm đúng |
+| Mistake | Why is it wrong? | Correct approach |
 | --- | --- | --- |
-| `field.getAnnotation(Mark.class)` cho annotation trên kiểu field | Nhầm declaration annotation với type use | `field.getAnnotatedType().getAnnotation(...)` |
-| Chỉ gọi `getAnnotation` tại node `List` | Annotation của `String` ở node con | Lấy `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` |
-| Ép mọi node thành `AnnotatedParameterizedType` | Node có thể là class, mảng, wildcard, type variable | Kiểm tra `instanceof` |
-| Xem `@Mark String[]` và `String @Mark []` như nhau | Component type và dimension khác nhau | Dùng `AnnotatedArrayType` |
-| Đọc annotation trên `T` declaration qua field use | Declaration và use-site khác nhau | Dùng `TypeVariable` hoặc `AnnotatedTypeVariable` đúng ngữ cảnh |
-| Chờ `@Retention(CLASS)` xuất hiện khi runtime reflection | CLASS không bảo đảm reflection | Dùng `RUNTIME` nếu cần reflection |
-| Xem `getType().getTypeName()` như toàn bộ cấu trúc annotation | `Type` không giữ thông tin marker theo từng type-use path | Duyệt các `AnnotatedType` node |
-| Giả định `@NonNull` luôn được javac enforce | Java SE không tự hiểu annotation tự định nghĩa | Dùng checker có hợp đồng rõ |
-| Truy `getAnnotatedOwnerType()` mà không kiểm tra `null` | Không phải type nào có owner | Kiểm tra trước khi duyệt |
-| Duyệt bound generic mà không phát hiện chu kỳ | Bounds có thể tự tham chiếu như `T extends Comparable<T>` | Dùng visited set/giới hạn duyệt |
-| Cho rằng annotation biến `List<String>` thành runtime class riêng | Generics vẫn có type erasure | Tách metadata của declaration khỏi object runtime |
-| Chỉ test field trực tiếp, bỏ generic lồng nhau | Thông tin nằm ở node sâu hơn | Viết test cho từng type-use path |
+| `field.getAnnotation(Mark.class)` for an annotation on the field type | Confuses declaration annotation with type use | `field.getAnnotatedType().getAnnotation(...)` |
+| Calling `getAnnotation` only on the `List` node | `String`'s annotation is on a child node | Use `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()[0]` |
+| Casting every node to `AnnotatedParameterizedType` | Node may be a class, array, wildcard, or type variable | Check with `instanceof` |
+| Treating `@Mark String[]` and `String @Mark []` as the same | Component type and dimension differ | Use `AnnotatedArrayType` |
+| Reading annotations on `T` declaration via field use | Declaration and use-site differ | Use `TypeVariable` or `AnnotatedTypeVariable` as appropriate |
+| Expecting `@Retention(CLASS)` to appear in runtime reflection | `CLASS` does not guarantee reflection visibility | Use `RUNTIME` if reflection is needed |
+| Treating `getType().getTypeName()` as full annotation structure | `Type` does not hold marker info per type-use path | Traverse `AnnotatedType` nodes |
+| Assuming `@NonNull` is always enforced by `javac` | Java SE does not auto-interpret custom annotations | Use a checker with a clear contract |
+| Accessing `getAnnotatedOwnerType()` without checking `null` | Not every type has an owner | Check before traversing |
+| Traversing generic bounds without cycle detection | Bounds can self-reference, such as `T extends Comparable<T>` | Use a visited set / traversal limits |
+| Thinking annotations turn `List<String>` into a separate runtime class | Generics still have type erasure | Separate declaration metadata from runtime objects |
+| Testing only direct fields, skipping nested generics | Info sits in deeper nodes | Write tests for each type-use path |
 
-## 20. Checklist triển khai một bộ đọc annotated type
+## 20. Checklist for Implementing an Annotated-Type Reader
 
-Khi triển khai code reflection cho thư viện hoặc ứng dụng, có thể dùng checklist:
+When implementing reflection code for a library or application, use this checklist:
 
-1. **Xác định vị trí metadata** được mong đợi: field declaration, field type, type argument, method return, generic bound hay receiver.
-2. **Xác nhận annotation target**: `TYPE_USE` cho type-use; `TYPE_PARAMETER` cho type-parameter declaration khi cần.
-3. **Xác nhận retention**: runtime reflection cần `RUNTIME`.
-4. **Lấy đúng entry point**: `getAnnotatedType()`, `getAnnotatedReturnType()`, `getAnnotatedParameterTypes()`, `getAnnotatedExceptionTypes()`, `getTypeParameters()` hoặc phương thức liên quan.
-5. **Duyệt theo node shape**: parameterized, array, wildcard, type variable, owner type.
-6. **Đọc annotation tại từng node**; không mặc định annotation ở cha tự áp dụng cho con.
-7. **Xem trường hợp không có annotation**: `getAnnotation(...)` trả `null` nếu không có.
-8. **Đọc đúng bounds**: upper/lower wildcard, type-variable bounds; chú ý phân biệt declaration vs use.
-9. **Tránh recursion không giới hạn** với self-referential generic bounds.
-10. **Kiểm thử trên phiên bản JDK/`--release` dự án dùng**, đặc biệt khi dùng những method được bổ sung sau Java 8.
-11. **Tách đọc metadata khỏi áp dụng semantic rules**: traversal chỉ thu thập dữ liệu, còn checker/validator quyết định nghĩa của chúng.
-12. **Kiểm tra class file/packaging** khi test runtime annotations; annotation không hiện có thể là retention, target hoặc build/instrumentation issue chứ không phải lỗi generic.
+1. **Identify the expected metadata location**: field declaration, field type, type argument, method return, generic bound, or receiver.
+2. **Verify the annotation target**: `TYPE_USE` for type-uses; `TYPE_PARAMETER` for type-parameter declarations when needed.
+3. **Verify retention**: runtime reflection requires `RUNTIME`.
+4. **Pick the right entry point**: `getAnnotatedType()`, `getAnnotatedReturnType()`, `getAnnotatedParameterTypes()`, `getAnnotatedExceptionTypes()`, `getTypeParameters()`, or related methods.
+5. **Traverse by node shape**: parameterized, array, wildcard, type variable, owner type.
+6. **Read annotations at each node**; do not assume a parent's annotation applies automatically to children.
+7. **Handle absent annotations**: `getAnnotation(...)` returns `null` when missing.
+8. **Read bounds properly**: upper/lower wildcard, type-variable bounds; pay attention to declaration vs. use.
+9. **Avoid unbounded recursion** on self-referential generic bounds.
+10. **Test on the project's JDK/`--release` version**, especially when using methods added after Java 8.
+11. **Separate metadata reading from applying semantic rules**: traversal only collects data, while a checker/validator decides their meaning.
+12. **Inspect class files/packaging** when testing runtime annotations; missing annotations may be a retention, target, or build/instrumentation issue rather than a generic bug.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — Một tầng generic.** Khai báo field `List<@Mark("item") String> values`. Viết code reflection lấy `"item"`, giải thích tại sao gọi annotation ở node `List` không trả kết quả đó.
+**Exercise 1 — One generic level.** Declare field `List<@Mark("item") String> values`. Write reflection code to retrieve `"item"`, and explain why checking annotations on the `List` node does not return it.
 
-**Bài 2 — Hai tầng generic.** Với `Map<String,List<@Mark("number") Integer>> numbers`, chỉ rõ thứ tự truy cập `getAnnotatedActualTypeArguments()` để lấy marker của `Integer`.
+**Exercise 2 — Two generic levels.** Given `Map<String,List<@Mark("number") Integer>> numbers`, state the exact sequence of `getAnnotatedActualTypeArguments()` calls to retrieve the marker on `Integer`.
 
-**Bài 3 — Mảng.** Khai báo `@Mark("component") String @Mark("array") [] values`. Trả lời node nào là `AnnotatedArrayType`; node nào phải lấy từ `getAnnotatedGenericComponentType()`.
+**Exercise 3 — Arrays.** Declare `@Mark("component") String @Mark("array") [] values`. Answer which node is `AnnotatedArrayType` and which node must be obtained via `getAnnotatedGenericComponentType()`.
 
-**Bài 4 — Wildcard.** Với `List<@Mark("wildcard") ? extends @Mark("bound") Number>`, trình bày API đọc marker ở `?` và ở `Number`.
+**Exercise 4 — Wildcards.** With `List<@Mark("wildcard") ? extends @Mark("bound") Number>`, show the APIs reading the markers on `?` and on `Number`.
 
-**Bài 5 — Type variable.** Cho `class Box<@DeclMark T extends @UseMark Number> { @UseMark T field; }`. Đọc marker tại declaration `T`, bound `Number` và use-site `T` bằng API khác nhau.
+**Exercise 5 — Type variables.** Given `class Box<@DeclMark T extends @UseMark Number> { @UseMark T field; }`, read the markers at declaration `T`, bound `Number`, and use-site `T` using distinct APIs.
 
-**Bài 6 — Reflection từ method.** Viết method trả `List<@Mark String>` và nhận `@Mark String`. Dùng `getAnnotatedReturnType()` và `getAnnotatedParameterTypes()` để đọc hai vị trí.
+**Exercise 6 — Reflection from methods.** Write a method returning `List<@Mark String>` and taking `@Mark String`. Use `getAnnotatedReturnType()` and `getAnnotatedParameterTypes()` to read both positions.
 
-**Bài 7 — Retention.** Đổi marker từ `RUNTIME` sang `CLASS`. Dự đoán kết quả `getAnnotation(Mark.class)`. Vì sao vẫn có thể có dữ liệu trong class file nhưng runtime reflection không thấy?
+**Exercise 7 — Retention.** Change the marker from `RUNTIME` to `CLASS`. Predict the result of `getAnnotation(Mark.class)`. Why can data still exist in the class file while runtime reflection misses it?
 
-**Bài 8 — Owner type.** Viết nested inner class `Outer<A>.Inner<B>`. Tra cứu `getAnnotatedOwnerType()` trên field dùng kiểu đó, kiểm tra `null` rồi xem owner `Outer`. Phân biệt type arguments `A` và `B`.
+**Exercise 8 — Owner types.** Write nested inner class `Outer<A>.Inner<B>`. Query `getAnnotatedOwnerType()` on a field using that type, check for `null`, and inspect owner `Outer`. Distinguish type arguments `A` and `B`.
 
-**Bài 9 — Self-referential bounds.** Với `class E<T extends Comparable<T>>`, giải thích nguy cơ của một hàm đệ quy vừa đi qua `AnnotatedTypeVariable` vừa đi qua bounds mà không có cơ chế chống vòng lặp.
+**Exercise 9 — Self-referential bounds.** Given `class E<T extends Comparable<T>>`, explain the risk of a recursive function traversing both `AnnotatedTypeVariable` and bounds without loop protection.
 
-**Bài 10 — Nullness semantics.** Một ứng dụng có `List<@NonNull String>` nhưng cho thêm `null`. Chỉ rõ phần nào là vấn đề của Java SE type checking, phần nào thuộc semantic checker/runtime validation.
+**Exercise 10 — Nullness semantics.** An application has `List<@NonNull String>` yet allows inserting `null`. Identify which part belongs to Java SE type checking and which part belongs to a semantic checker/runtime validation.
 
-## 22. Tổng kết trọng tâm
+## 22. Key Takeaways
 
-- **`AnnotatedType` = cấu trúc một type use + annotation metadata ở chính node ấy.** `getType()` trả về `Type` nền tảng, nhưng không thay thế khả năng truy cập annotation trên từng tầng.
-- **`AnnotatedParameterizedType`** đọc các annotated type arguments; rất cần cho `List<@Mark String>` và generic lồng nhau.
-- **`AnnotatedArrayType`** cho phép phân biệt annotation trên array dimension và component.
-- **`AnnotatedWildcardType`** cung cấp annotated upper/lower bounds; annotation trên wildcard và annotation trên bound là hai vị trí khác nhau.
-- **`AnnotatedTypeVariable` và `TypeVariable`** phục vụ hai góc nhìn liên quan nhưng khác nhau: một type-variable use và khai báo type parameter/bounds.
-- **`getAnnotatedOwnerType()`** dùng cho owner type phù hợp và cần kiểm tra `null`.
-- **Entry point reflection phải khớp vị trí annotation**: declaration annotation khác annotation trên field/return/parameter type.
-- **`@Target(TYPE_USE)` cho phép vị trí cú pháp, `@Retention(RUNTIME)` giúp reflection đọc được**; chúng không tự thực thi nullness hay validation.
-- **Java generics vẫn chịu type erasure**. Reflection đọc metadata của các khai báo chứ không tái hiện mọi type argument của từng object runtime.
-- Các cấu trúc trên vẫn là kiến thức áp dụng cho Java hiện đại; dùng đúng JDK/API baseline và công cụ đọc annotation thực tế.
+- **`AnnotatedType` = the structure of a type use + annotation metadata on that node itself.** `getType()` returns the underlying `Type`, yet cannot replace accessing annotations at each level.
+- **`AnnotatedParameterizedType`** reads annotated type arguments; essential for `List<@Mark String>` and nested generics.
+- **`AnnotatedArrayType`** lets you distinguish annotations on array dimensions from components.
+- **`AnnotatedWildcardType`** provides annotated upper/lower bounds; annotations on the wildcard and annotations on bounds are two separate positions.
+- **`AnnotatedTypeVariable` and `TypeVariable`** serve related yet distinct perspectives: a type-variable use vs. a type parameter declaration/bounds.
+- **`getAnnotatedOwnerType()`** is for applicable owner types and requires `null` checks.
+- **Reflection entry points must match annotation placement**: declaration annotations differ from annotations on field/return/parameter types.
+- **`@Target(TYPE_USE)` permits syntactic placement, `@Retention(RUNTIME)` enables reflection reading**; neither enforces nullness or validation on its own.
+- **Java generics are still subject to type erasure**. Reflection reads metadata of declarations rather than reifying every type argument of each runtime object.
+- These structures remain applicable knowledge in modern Java; use the right JDK/API baseline and actual annotation-reading tools.
 
-## 23. Tài liệu chính thức
+## 23. Official References
 
 - Java SE 17 API, **AnnotatedType**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedType.html
 - Java SE 17 API, **AnnotatedParameterizedType**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/AnnotatedParameterizedType.html
@@ -874,4 +874,4 @@ Khi triển khai code reflection cho thư viện hoặc ứng dụng, có thể 
 - Java Language Specification, **`4.11 Where Types Are Used**: https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.11
 - Java Language Specification, **`9.7 Annotations**: https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html#jls-9.7
 
-Để công cụ reflection hoạt động đáng tin cậy, hãy bắt đầu từ **vị trí type-use cụ thể**, duyệt đúng node trong cấu trúc, đọc retention/target và kiểm thử metadata sau biên dịch. Không giả định có validation, type reification hay annotation propagation nếu hợp đồng của hệ thống Java và checker không xác nhận điều đó.
+For reflection tools to work reliably, start from the **specific type-use position**, traverse the right node in the structure, verify retention/target, and test metadata after compilation. Do not assume validation, type reification, or annotation propagation unless the Java system and checker contract confirm it.

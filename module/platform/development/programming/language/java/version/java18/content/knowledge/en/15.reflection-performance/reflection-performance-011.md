@@ -1,76 +1,76 @@
-# Tách phép đo cold start, steady state, allocation và độ trễ thay vì chỉ ghi một con số
+# Separating Cold Start, Steady State, Allocation, and Latency Measurements Instead of Recording a Single Number
 
-## 1. Vì sao “Reflection mất 80 ns” chưa phải kết luận hiệu năng?
+## 1. Why is "Reflection takes 80 ns" not a performance conclusion?
 
-Khi đánh giá `Method.invoke()`, `Constructor.newInstance()`, `Field.get()` hoặc `MethodHandle.invokeExact()`, một câu như “Reflection mất 80 ns/lần” bỏ sót nhiều câu hỏi quan trọng:
+When evaluating `Method.invoke()`, `Constructor.newInstance()`, `Field.get()`, or `MethodHandle.invokeExact()`, a statement like "Reflection takes 80 ns per call" leaves out critical questions:
 
-- Con số đó tính **lần gọi đầu tiên** hay sau hàng triệu lần JIT tối ưu?
-- Có bao gồm `getMethod()`, `getDeclaredField()`, kiểm tra quyền JPMS và tạo lookup không?
-- Có đo việc JVM khởi động, class loading, class initialization hoặc khởi tạo framework không?
-- Có bao nhiêu **byte được cấp phát trên mỗi operation**, kéo theo áp lực GC thế nào?
-- Có biểu diễn độ trễ **p95/p99** khi nhiều request cạnh tranh CPU/GC không?
-- Kết quả đến từ JDK, GC, kiến trúc CPU, bộ tham số và tải đồng thời nào?
+- Was that measured on the **first invocation** or after millions of JIT-optimized runs?
+- Does it include `getMethod()`, `getDeclaredField()`, JPMS access checks, and lookup creation?
+- Does it measure JVM startup, class loading, class initialization, or framework bootstrap?
+- How many **bytes are allocated per operation**, and what GC pressure follows?
+- Does it capture **p95/p99** latency when concurrent requests compete for CPU and GC?
+- Which JDK, GC, CPU architecture, JVM flags, and concurrency level produced the number?
 
-Một phép đo tốt cần tách ít nhất bốn góc nhìn:
+A sound evaluation separates at least four perspectives:
 
-1. **Cold start / first-use:** chi phí khi tiến trình hoặc code path chưa được làm nóng.
-2. **Steady state:** thông lượng hoặc chi phí trung bình khi JVM đã có cơ hội tối ưu.
-3. **Allocation:** số byte tạo ra và chi phí quản lý bộ nhớ khi thực hiện cùng công việc.
-4. **Latency distribution:** phân bố độ trễ, đặc biệt ở phần đuôi khi có tải.
+1. **Cold start / first-use:** cost when the process or code path has not been warmed up yet.
+2. **Steady state:** throughput or average cost after the JVM has had a chance to optimize.
+3. **Allocation:** bytes created and memory-management cost while performing the same work.
+4. **Latency distribution:** how latency spreads, especially in the tail under load.
 
-Các số liệu trả lời **những câu hỏi khác nhau**, không thể gộp thành một điểm số duy nhất mà vẫn giữ đầy đủ ý nghĩa. Một cách gọi có thể nhanh hơn sau warmup nhưng tăng thời gian khởi tạo; hoặc giảm thời gian trung bình nhưng tạo thêm object khiến p99 xấu đi khi GC.
+These metrics answer **different questions** and cannot be collapsed into a single score without losing meaning. One invocation strategy can run faster after warmup while slowing startup, or improve average time while allocating more objects and hurting p99 via GC.
 
-Bài này thuộc chương **Reflection và hiệu năng** của mô-đun `JAVA_VERSION_JAVA18`. JEP 416 trong Java 18 triển khai core reflection trên method handles; bài tập trung vào cách kiểm chứng trên **JDK hiện đại**, tránh các mẹo dựa trên triển khai Reflection đã bị loại bỏ.
+This lesson belongs to the **Reflection and Performance** chapter of module `JAVA_VERSION_JAVA18`. JEP 416 in Java 18 implemented core reflection on top of method handles; this lesson focuses on verification on **modern JDKs**, avoiding tricks based on removed legacy Reflection implementations.
 
-## 2. Bốn nhóm phép đo và đơn vị phù hợp
+## 2. Four measurement categories and appropriate units
 
-| Góc nhìn | Câu hỏi chính | Phép đo | Đơn vị nên báo |
+| Perspective | Core question | Measurement | Units to report |
 | --- | --- | --- | --- |
-| Cold process startup | Từ lúc tạo tiến trình đến lúc sẵn sàng phục vụ? | External wall clock, nhiều JVM process độc lập | ms hoặc s/startup; p50/p95 |
-| First reflective use | Lần lookup + invoke đầu tiên trên JVM mới tốn bao lâu? | Single-shot, nhiều fork không warmup; tách setup | µs hoặc ms/first use |
-| Steady state | Code path nóng xử lý bao nhiêu operation/giây? | JMH throughput hoặc average time, nhiều warmup/measurement/fork | ops/s hoặc ns/op, µs/op |
-| Allocation | Mỗi operation phân bổ bao nhiêu bộ nhớ? | JMH GC profiler và allocation profiling | B/op, MB/s; GC count/time |
-| Latency distribution | Một lần xử lý thực tế chờ bao lâu, kể cả tail? | JMH sample time cho micro-op; load test cho request end-to-end | p50, p90, p95, p99, max với đơn vị |
-| Tải hệ thống | Khi đồng thời tăng, hệ thống còn đáp ứng SLA không? | Load test, metrics CPU/GC/queue | RPS, số thread, utilization, timeout rate |
+| Cold process startup | From process launch until ready to serve? | External wall clock across multiple independent JVM processes | ms or s/startup; p50/p95 |
+| First reflective use | How long does the first lookup + invoke take in a fresh JVM? | Single-shot across many un-warmed forks; setup isolated | µs or ms/first use |
+| Steady state | How many operations/second can the hot code path sustain? | JMH throughput or average time with multiple warmups/measurements/forks | ops/s or ns/op, µs/op |
+| Allocation | How much memory does each operation allocate? | JMH GC profiler and allocation profiling | B/op, MB/s; GC count/time |
+| Latency distribution | How long does an actual operation wait, including the tail? | JMH sample time for micro-ops; load tests for end-to-end requests | p50, p90, p95, p99, max with units |
+| System load | Under growing concurrency, does the system still meet SLAs? | Load test, CPU/GC/queue metrics | RPS, thread count, utilization, timeout rate |
 
-**Lưu ý:** p99 trong một microbenchmark và p99 của request thực tế **không phải cùng đại lượng**. Microbenchmark có thể loại bỏ network, serialization, lock contention và queueing, còn request thực tế phải tính tất cả.
+**Note:** p99 in a microbenchmark and p99 of a production request **are not the same quantity**. A microbenchmark omits network, serialization, lock contention, and queueing, whereas a real request includes all of them.
 
-Ví dụ, “50 ns/op” chỉ nên được diễn giải là **trung bình mỗi operation theo một workload và chế độ benchmark cụ thể**. Không được suy trực tiếp rằng toàn bộ request web sẽ nhanh hơn đúng 50 ns.
+For example, "50 ns/op" should only be read as **the mean per operation under a specific benchmark workload and mode**. Never infer directly that an entire web request will speed up by 50 ns.
 
-### 2.1. Đặt ranh giới đo trước khi chọn công cụ
+### 2.1. Define measurement boundaries before choosing tools
 
-Với một framework Reflection, có thể vẽ đường đi:
+For a Reflection-based framework, you can trace the execution path:
 
 ```mermaid
 flowchart LR
-    A["Khởi tạo JVM"] --> B["Tải class / khởi tạo framework"]
-    B --> C["Phân giải Method / Lookup"]
-    C --> D["Kiểm tra quyền / xây cache"]
-    D --> E["Gọi Method.invoke / MethodHandle"]
-    E --> F["Xử lý nghiệp vụ"]
+    A["JVM startup"] --> B["Class loading / framework init"]
+    B --> C["Resolve Method / Lookup"]
+    C --> D["Access checks / cache build"]
+    D --> E["Invoke Method.invoke / MethodHandle"]
+    E --> F["Business logic"]
     F --> G["Serialization / IO / network"]
-    G --> H["Hoàn thành request"]
+    G --> H["Request complete"]
 ```
 
-Nếu cần đo **chi phí gọi lặp lại**, benchmark chỉ nên bao vùng E (và phần boxing/adapter thực tế đi kèm). Nếu cần đo **thời gian phản hồi lần đầu**, phải bao các bước B–H có thể xuất hiện. Nếu mục tiêu là **readiness khi khởi động**, thường phải bao cả A–D.
+To measure **repeated call cost**, benchmark only region E (along with realistic boxing/adapters). To measure **first-response time**, include whichever of steps B–H occur. When the goal is **startup readiness**, typically include A–D.
 
-Mỗi câu hỏi dẫn tới một benchmark khác nhau. Hãy ghi rõ điểm bắt đầu, kết thúc và các chi phí được tính.
+Each question leads to a different benchmark. Explicitly record the start point, end point, and included costs.
 
-## 3. Cold start có nhiều nghĩa, không nên nhập làm một
+## 3. "Cold start" has multiple meanings—do not conflate them
 
-Từ “cold” có thể chỉ các hiện tượng khác nhau:
+The term "cold" can refer to distinct phenomena:
 
-| Khái niệm | Bắt đầu tại | Thường bao gồm |
+| Concept | Starts at | Typically includes |
 | --- | --- | --- |
-| JVM process startup | Trước khi OS tạo tiến trình Java | Khởi động launcher/JVM, nạp class cơ bản, chạy `main`, setup cần thiết |
-| Framework cold initialization | Bắt đầu bootstrap framework | Scan classpath/module, đọc annotation, reflection lookup, tạo proxy/cache |
-| First reflective call | Ngay trước lần lookup/invoke đầu tiên | Lookup, resolution, kiểm tra quyền và dispatch lần đầu |
-| First request | Khi request đầu tiên được gửi đến dịch vụ | Queueing, lazy initialization, xử lý request, IO/serialization |
-| Warm request / steady state | Khi JVM và hệ thống đã ổn định | Workload lặp lại cùng các cache/JIT đã hình thành |
+| JVM process startup | Before the OS spawns the Java process | Launcher/JVM boot, core class loading, running `main`, required setup |
+| Framework cold initialization | Beginning of framework bootstrap | Classpath/module scanning, annotation reading, reflection lookups, proxy/cache creation |
+| First reflective call | Right before the first lookup/invoke | Lookup, resolution, access check, and first dispatch |
+| First request | When the first request arrives at the service | Queueing, lazy initialization, request processing, IO/serialization |
+| Warm request / steady state | Once JVM and system have stabilized | Repeated workload with caches and JIT compilations active |
 
-Một phép đo `System.nanoTime()` đặt ở đầu `main` **không tính toàn bộ JVM startup**, vì JVM đã chạy để gọi `main`. Ngược lại, shell đo từ trước khi gọi `java` tới khi tiến trình kết thúc sẽ bao cả startup, thực thi và chi phí process/console.
+A `System.nanoTime()` call placed at the top of `main` **does not capture full JVM startup**, because the JVM is already running to invoke `main`. Conversely, a shell timer wrapping `java` until process exit includes startup, execution, and process/console overhead.
 
-### 3.1. Ví dụ đo first-use bằng đồng hồ trong JVM
+### 3.1. Example measuring first-use with an in-JVM clock
 
 ```java
 import java.lang.reflect.Method;
@@ -100,11 +100,11 @@ public final class FirstReflectionUse {
 }
 ```
 
-Chạy `javac FirstReflectionUse.java` rồi `java FirstReflectionUse` trong một JVM mới cho mỗi lần đo. Code cho thấy cách định nghĩa vùng **lookup + invoke**, nhưng đây chỉ là **probe minh họa**, không phải benchmark đủ chính xác để công bố kết luận nano-giây. Kết quả nhiễu bởi JIT, class loading, scheduling, timer và lần thực hiện; cần nhiều process độc lập và phương pháp thống kê.
+Run `javac FirstReflectionUse.java` and `java FirstReflectionUse` in a fresh JVM for each measurement. This code illustrates how to bracket **lookup + invoke**, yet is only an **illustrative probe**, not a benchmark precise enough for nanosecond claims. Results experience noise from JIT, class loading, scheduling, timer granularity, and run-to-run variation; multiple independent processes and statistical reporting are required.
 
-### 3.2. Đo thời gian tạo tiến trình đến khi chương trình kết thúc
+### 3.2. Measuring process creation through termination
 
-Ví dụ trên PowerShell:
+PowerShell example:
 
 ```powershell
 Measure-Command {
@@ -112,77 +112,77 @@ Measure-Command {
 }
 ```
 
-Thời gian này bao gồm process startup, `main`, output và chi phí shell/pipeline. Nó **không phải** chỉ riêng Reflection, và nếu `main` thực hiện nhiều công việc thì tất cả đều được tính.
+This duration covers process startup, `main`, output, and shell/pipeline overhead. It is **not** solely Reflection, and any substantial work in `main` is included.
 
-Để đo readiness của một server, hãy dùng bộ điều phối ngoài JVM: khởi chạy process, chờ tín hiệu ứng dụng đã sẵn sàng (health endpoint hoặc tín hiệu readiness đáng tin cậy) và ghi wall-clock tới lúc đó. Làm nhiều lượt process mới; nếu muốn thử cold OS cache thật sự, phải kiểm soát thêm filesystem/page cache, không coi mỗi JVM mới tự động là cache lạnh tuyệt đối.
+To measure server readiness, use an external orchestrator: launch the process, wait for a readiness signal (health endpoint or reliable readiness marker), and record wall-clock elapsed time. Repeat across multiple fresh processes; if testing truly cold OS caches, also control filesystem/page caches rather than assuming every fresh JVM starts with completely cold OS caches.
 
-### 3.3. `SingleShotTime` không tự đo JVM boot
+### 3.3. `SingleShotTime` does not measure JVM boot
 
-OpenJDK JMH có `Mode.SingleShotTime` để đo một lần gọi benchmark thay vì lặp liên tục theo thời lượng. Nó phù hợp để ước lượng chi phí first use **bên trong JVM đang chạy harness**.
+OpenJDK JMH offers `Mode.SingleShotTime` to measure a single benchmark invocation instead of iterating continuously over a time window. It suits estimating first-use cost **inside an already-started harness JVM**.
 
-Điều quan trọng:
+Important caveats:
 
-- JMH cần khởi động JVM/harness trước khi gọi benchmark method.
-- Fixture `@Setup`, class loading do harness và các bước chuẩn bị có thể đã diễn ra.
-- `SingleShotTime` **không bằng** thời gian process startup.
-- Muốn đo lạnh thực sự của một code path, phải thiết kế trạng thái để code path đó chưa được gọi khi setup.
-- Nên dùng nhiều fork mới để có nhiều lần độc lập.
+- JMH has already booted the JVM/harness before invoking the benchmark method.
+- `@Setup` fixtures, harness class loading, and preparation steps may already have executed.
+- `SingleShotTime` **does not equal** process startup time.
+- To measure a truly cold code path, design state so that path has not executed during setup.
+- Use multiple fresh forks for independent observations.
 
-## 4. Steady state: điều gì đã được tối ưu?
+## 4. Steady state: what gets optimized?
 
-JVM HotSpot biên dịch JIT dựa trên thông tin thực thi. Sau khi một code path chạy đủ lâu, kết quả steady state có thể khác đáng kể so với lần gọi đầu tiên.
+HotSpot JIT compiles code using runtime execution profiles. After a path runs long enough, steady-state numbers can differ dramatically from the first call.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- Interpreter, tiered compilation và mức tối ưu của JIT.
-- Class loading, resolution, inlining và devirtualization.
-- Escape analysis và scalar replacement.
-- Thông tin type profile của receiver/argument.
-- Khả năng compiler coi `Method` hoặc `MethodHandle` như giá trị ổn định.
-- Class hierarchy, class loader, quyền access và dạng gọi `invoke`.
-- Các nhánh, boxing/unboxing, varargs và xử lý exception.
+- Interpreter, tiered compilation, and JIT optimization level.
+- Class loading, resolution, inlining, and devirtualization.
+- Escape analysis and scalar replacement.
+- Receiver and argument type profiles.
+- Whether the compiler can treat `Method` or `MethodHandle` as a stable value.
+- Class hierarchy, class loaders, access permissions, and `invoke` form.
+- Branching, boxing/unboxing, varargs, and exception handling.
 
-Từ Java 18, **JEP 416** triển khai `java.lang.reflect.Method`, `Field` và `Constructor` dựa trên `java.lang.invoke`. Với một số benchmark, đối tượng reflection được giữ ở `static final` có thể dễ tối ưu hơn trường hợp được lưu trong mutable field hoặc array. Điều đó là động lực để **thử các dạng cache khác nhau**, không phải lời hứa “mọi reflection luôn nhanh”.
+Starting in Java 18, **JEP 416** implements `java.lang.reflect.Method`, `Field`, and `Constructor` on top of `java.lang.invoke`. In some benchmarks, reflection objects stored in `static final` optimize better than those stored in mutable fields or arrays. That motivates **testing different caching patterns**, not assuming "all reflection is always fast."
 
-### 4.1. Đừng so “lookup + invoke” với “invoke đã cache” rồi kết luận về `Method.invoke`
+### 4.1. Never compare "lookup + invoke" against "cached invoke" to judge `Method.invoke`
 
-Hai workload này khác nhau:
+These two workloads are fundamentally different:
 
 ```java
-// Lookup trên mỗi operation.
+// Lookup on every operation.
 Object a = Target.class.getMethod("addOne", int.class)
         .invoke(target, 41);
 
-// Lookup một lần, tái sử dụng Method.
+// Lookup once, reuse Method.
 Method cached = Target.class.getMethod("addOne", int.class);
 Object b = cached.invoke(target, 41);
 ```
 
-Nếu đo workload đầu tiên, chi phí `getMethod` và những tối ưu hóa compiler cũng nằm trong số đo. Nếu mục tiêu là so chi phí invocation, hãy setup metadata trước khi benchmark. Nếu framework thực tế lookup cho mỗi request, vẫn nên đo workload “lookup + invoke” **riêng** vì đó chính là hành vi ứng dụng cần tối ưu.
+Measuring the first includes `getMethod` cost and associated compiler optimizations. When comparing invocation cost, resolve metadata ahead of measurement. If the real framework looks up on every request, measure "lookup + invoke" **separately** because that is the actual application path needing optimization.
 
-### 4.2. So sánh công bằng, nhưng không giả định mọi kiểu gọi có cùng semantics
+### 4.2. Fair comparisons without assuming identical semantics
 
-| Đường gọi | Chi phí thường liên quan |
+| Call path | Typically involved costs |
 | --- | --- |
-| Gọi Java trực tiếp | Dispatch bình thường, compiler có thể inline |
-| `Method.invoke` với `Method` cached | Reflection dispatch, boxing/unboxing, varargs, access policy, các tối ưu của JIT |
-| `MethodHandle.invokeExact` với handle cached | Method type chính xác; tối ưu JIT phụ thuộc độ ổn định của handle/call site |
-| `getMethod` rồi `Method.invoke` | Lookup + Reflection dispatch |
-| Framework dùng annotation/adapter/proxy | Lookup, cache, dispatch, chuyển đổi kiểu và logic framework |
+| Direct Java call | Standard dispatch; compiler may inline |
+| `Method.invoke` with cached `Method` | Reflection dispatch, boxing/unboxing, varargs, access checks, JIT optimizations |
+| `MethodHandle.invokeExact` with cached handle | Exact method type; JIT optimization depends on handle/call-site stability |
+| `getMethod` then `Method.invoke` | Lookup + reflection dispatch |
+| Framework using annotations/adapters/proxies | Lookup, caching, dispatch, type conversions, and framework logic |
 
-Không nói “MethodHandle luôn nhanh hơn Reflection” chỉ dựa trên một tình huống. So cùng công việc, cùng dữ liệu và đúng đường gọi mà hệ thống sản xuất sử dụng.
+Never state "MethodHandle is always faster than Reflection" from one scenario. Compare identical work, identical data, and the exact path production uses.
 
-### 4.3. Từ JDK 22 không còn benchmark bằng cờ fallback Reflection cũ
+### 4.3. From JDK 22 onward, the legacy Reflection fallback flag no longer exists
 
-Triển khai core reflection mới là mặc định từ JDK 18. **JDK 22 đã loại bỏ triển khai cũ**; cờ `-Djdk.reflect.useDirectMethodHandle=false` từng dùng cho giai đoạn chuyển đổi trở thành **no-op**.
+The new core reflection implementation became the default in JDK 18. **JDK 22 removed the legacy implementation**; the transition flag `-Djdk.reflect.useDirectMethodHandle=false` became a **no-op**.
 
-Vì vậy, trên JDK hiện đại không dùng cờ đó để tuyên bố có so sánh “reflection implementation cũ vs mới”. Muốn đánh giá tác động giữa các phiên bản JDK, chạy **cùng workload** trên hai bản phân phối JDK được chỉ định, với cấu hình và máy tương đương, rồi kiểm tra khác biệt như một phép đo xuyên phiên bản.
+Therefore, on modern JDKs do not use that flag to claim a "legacy vs. new reflection implementation" comparison. To evaluate differences across JDK versions, run **the exact same workload** on two specified JDK distributions on equivalent hardware and settings, and interpret differences as a cross-release comparison.
 
-## 5. Dùng JMH thay cho vòng lặp `System.nanoTime()` tự phát
+## 5. Use JMH instead of ad-hoc `System.nanoTime()` loops
 
-**JMH (Java Microbenchmark Harness)** của OpenJDK được thiết kế để xây dựng và chạy các benchmark nhỏ cho JVM, có xử lý warmup, nhiều fork, measurement iteration, kết quả có đơn vị và nhiều kiểu đo.
+OpenJDK's **JMH (Java Microbenchmark Harness)** is designed to build and run small JVM benchmarks with warmup, multiple forks, measurement iterations, unit-tagged outputs, and multiple measurement modes.
 
-Không dùng chương trình sau để kết luận hiệu năng:
+Do not use code like this for performance claims:
 
 ```java
 long start = System.nanoTime();
@@ -193,28 +193,28 @@ long nanos = System.nanoTime() - start;
 System.out.println(nanos / 1_000_000.0);
 ```
 
-Phép tính bỏ qua khả năng loop bị compiler tối ưu mạnh, kết quả không được tiêu thụ, JIT đang warmup, và số đo lẫn chi phí vòng lặp/timer. Một lần chạy không cung cấp độ phân tán hay bằng chứng tái lập.
+This ignores aggressive loop optimizations, unconsumed outputs, JIT warmup, and loop/timer overhead. A single run offers neither variance nor reproducibility evidence.
 
-### 5.1. Tạo dự án JMH độc lập
+### 5.1. Creating a standalone JMH project
 
-OpenJDK JMH khuyên tạo dự án benchmark riêng bằng Maven archetype. Trong thư mục thử nghiệm **bên ngoài mã nguồn bài học**, người học có thể chạy:
+OpenJDK JMH recommends generating a separate benchmark project via its Maven archetype. In an experimental directory **outside lesson sources**, learners can run:
 
 ```bash
 mvn archetype:generate -DinteractiveMode=false -DarchetypeGroupId=org.openjdk.jmh -DarchetypeArtifactId=jmh-java-benchmark-archetype -DgroupId=org.example -DartifactId=reflection-bench -Dversion=1.0
 ```
 
-Sau khi thêm class benchmark vào dự án đã được generate, xây và chạy:
+After adding benchmark classes to the generated project, build and run:
 
 ```bash
 mvn -f reflection-bench/pom.xml clean verify
 java -jar reflection-bench/target/benchmarks.jar
 ```
 
-JMH **không nằm trong Java SE**; cần dependencies và annotation processor do dự án JMH cấu hình. Không thể chỉ copy một class có `@Benchmark` vào `jshell` rồi mong có kết quả chuẩn. Không cần chạy Maven/Gradle trong workflow viết bài này; các lệnh trên là hướng dẫn thực hành riêng cho người học.
+JMH **is not part of Java SE**; it requires dependencies and annotation processors configured by a JMH project. You cannot paste a `@Benchmark` class into `jshell` and expect valid results. Running Maven/Gradle is not required while reading this lesson; the commands above are standalone practice instructions.
 
-## 6. Ví dụ JMH đo steady state của cùng một công việc
+## 6. JMH example measuring steady state for the same task
 
-Tạo class `ReflectionSteadyBenchmark.java` trong source benchmark của dự án JMH:
+Create `ReflectionSteadyBenchmark.java` in your JMH project's benchmark sources:
 
 ```java
 package org.example;
@@ -305,51 +305,51 @@ public class ReflectionSteadyBenchmark {
 }
 ```
 
-### 6.1. Điều benchmark này cố tình tách ra
+### 6.1. What this benchmark deliberately isolates
 
-| Benchmark method | Nội dung được tính thời gian |
+| Benchmark method | What is timed |
 | --- | --- |
-| `direct()` | Gọi method Java trực tiếp với input lấy từ `@Param` |
-| `reflectedCached()` | `Method.invoke` qua một `Method` trong instance state |
-| `reflectedStaticFinal()` | `Method.invoke` qua metadata ở `static final` |
-| `handleCached()` | `MethodHandle.invokeExact` qua instance state |
-| `lookupOnly()` | `Class.getMethod`, không invoke |
-| `lookupAndInvoke()` | Lookup và reflective invocation trong mỗi operation |
+| `direct()` | Direct Java method call with `@Param` input |
+| `reflectedCached()` | `Method.invoke` via a `Method` in instance state |
+| `reflectedStaticFinal()` | `Method.invoke` via metadata in `static final` |
+| `handleCached()` | `MethodHandle.invokeExact` via instance state |
+| `lookupOnly()` | `Class.getMethod`, without invoking |
+| `lookupAndInvoke()` | Lookup plus reflective invocation in every operation |
 
-`@Setup(Level.Trial)` chạy trước các lần đo của benchmark, do đó **không tính** việc tạo `Target` và phân giải `cachedMethod`/`cachedHandle` trong các method invocation benchmarks. Nếu ứng dụng thực tế làm setup mỗi request, cần benchmark end-to-end tương ứng.
+`@Setup(Level.Trial)` runs before measurement iterations, so creating `Target` and resolving `cachedMethod`/`cachedHandle` are **excluded** from the cached invocation benchmarks. If your real application runs setup per request, write a matching end-to-end benchmark.
 
-`@Param` làm input biến đổi giữa trial; method benchmark trả giá trị cho harness sử dụng, giúp tránh một số dạng dead-code elimination. Tuy nhiên, JIT vẫn có thể tối ưu hóa khác nhau giữa các đường gọi. Mục đích là **so sánh có kiểm soát**, không khẳng định các phương pháp có semantics/cost giống hệt.
+`@Param` varies inputs across trials; benchmark methods return values consumed by the harness, helping avoid dead-code elimination. Still, the JIT may optimize each invocation path differently. The goal is **controlled comparison**, not asserting identical semantics or cost across mechanisms.
 
-### 6.2. Chạy một nhóm kết quả steady state
+### 6.2. Running a steady-state suite
 
-Sau khi đóng gói benchmark jar:
+After packaging the benchmark JAR:
 
 ```bash
 java -jar target/benchmarks.jar ReflectionSteadyBenchmark -wi 5 -i 5 -w 1s -r 1s -f 3 -t 1 -prof gc
 ```
 
-Các tham số:
+Flags:
 
 - `-wi 5`: 5 warmup iterations.
 - `-i 5`: 5 measurement iterations.
-- `-w 1s` và `-r 1s`: thời lượng warmup/measurement mỗi iteration.
-- `-f 3`: 3 fork JVM độc lập.
-- `-t 1`: một worker thread để bắt đầu với contention thấp.
-- `-prof gc`: thu thêm các chỉ số allocation/GC mà profiler hỗ trợ.
+- `-w 1s` and `-r 1s`: duration of each warmup/measurement iteration.
+- `-f 3`: 3 independent JVM forks.
+- `-t 1`: 1 worker thread to start with low contention.
+- `-prof gc`: collects supported allocation/GC metrics.
 
-Đây là **cấu hình ví dụ**, không phải lượng warmup lý tưởng cho mọi máy. Cần quan sát kết quả theo từng iteration; nếu vẫn thay đổi đáng kể, kéo dài warmup hoặc kiểm tra hệ thống.
+This is an **example configuration**, not an optimal warmup length for every host. Inspect per-iteration scores; if values keep drifting, extend warmup or check system noise.
 
-### 6.3. Đọc đúng đơn vị `ns/op` và `ops/s`
+### 6.3. Reading `ns/op` and `ops/s` properly
 
-Với `Mode.AverageTime`, kết quả thường là thời gian bình quân trên operation, ví dụ `ns/op`. Với `Mode.Throughput`, kết quả là operation trên đơn vị thời gian, ví dụ `ops/s`.
+In `Mode.AverageTime`, results report mean time per operation, such as `ns/op`. In `Mode.Throughput`, results report operations per unit time, such as `ops/s`.
 
-Không quy đổi máy móc `ns/op` thành p99; **trung bình không chứa phân bố**. Ngoài ra, phép chuyển nghịch đảo giữa average time và throughput có thể bị ảnh hưởng bởi cách tổng hợp qua thread, fork và workload; không coi hai mode là tương đương tuyệt đối.
+Never mechanically convert `ns/op` into p99; **a mean carries no distribution information**. Moreover, taking reciprocals between average time and throughput can be distorted by aggregation across threads, forks, and workloads; do not treat the two modes as unconditionally interchangeable.
 
-Nếu method benchmark thực hiện một batch gồm 100 reflective invocations, `op` trong kết quả JMH mặc định là **một lời gọi benchmark method**, không tự động là một reflective invocation. Muốn báo `ns/invocation`, phải xác định số invocation thực tế và ghi rõ cách chuẩn hóa, có thể dùng `@OperationsPerInvocation` khi thích hợp.
+If a benchmark method runs a batch of 100 reflective calls, one `op` in JMH output defaults to **one call of the benchmark method**, not automatically one reflective invocation. To report `ns/invocation`, account for the exact invocation count explicitly and use `@OperationsPerInvocation` where appropriate.
 
-## 7. Đo first-use bằng `Mode.SingleShotTime`
+## 7. Measuring first-use with `Mode.SingleShotTime`
 
-Một bài benchmark riêng có thể gần với “lần reflective lookup + invoke đầu tiên”:
+A separate benchmark can approximate "first reflective lookup + invoke":
 
 ```java
 package org.example;
@@ -380,93 +380,93 @@ public class ReflectionFirstUseBenchmark {
 }
 ```
 
-Với nhiều fork và không có warmup, mỗi fork cung cấp một lần đo trong một JVM mới. Tuy nhiên:
+With multiple forks and zero warmup, each fork provides one observation in a fresh JVM. However:
 
-- JMH đã khởi động harness và có thể đã tải một số class trước khi chạy method.
-- Một phần runtime/JIT nền đã hoạt động.
-- Việc dùng class literal không cho phép khẳng định mọi resolution đều mới hoàn toàn.
-- Kết quả đo **method benchmark**, không đo thời gian khởi động toàn JVM.
-- Nếu `@Setup` chuẩn bị reflection metadata, chi phí đó sẽ nằm ngoài method benchmark.
+- JMH has already initialized the harness and may have loaded classes before calling the method.
+- Parts of the runtime and background JIT are already active.
+- Class literals mean you cannot assume every class-resolution step is completely uncached.
+- Results measure the **benchmark method**, not full JVM startup time.
+- Anything prepared in `@Setup` lies outside the timed method.
 
-Do đó nên gọi phép đo này là **first-use microbenchmark trong JVM fork mới**, không dán nhãn “JVM cold startup” nếu không có đo từ bên ngoài tiến trình.
+Accordingly, call this a **first-use microbenchmark inside a fresh JVM fork**, not "JVM cold startup," unless measured from outside the process.
 
-### 7.1. Tách lookup với first invocation
+### 7.1. Separating lookup from first invocation
 
-Nếu muốn biết lần đầu tốn bao nhiêu vì lookup và bao nhiêu vì invocation, thiết kế hai thí nghiệm riêng:
+To see how much first-use time comes from lookup versus first invocation, design separate experiments:
 
-1. **Lookup only:** đo `getMethod` khi class đã được chuẩn bị theo điều kiện mô tả.
-2. **Cached first invoke:** tạo `Method` ở setup, đo invocation đầu tiên.
-3. **Lookup + invoke:** đo tổng hai bước khi xảy ra cùng request.
-4. **Whole first request:** đo từ đầu request đến khi hoàn tất đáp ứng.
+1. **Lookup only:** measure `getMethod` once the class is prepared under stated conditions.
+2. **Cached first invoke:** resolve `Method` in setup and measure the very first invocation.
+3. **Lookup + invoke:** measure both together when they happen in the same request.
+4. **Whole first request:** measure from request entry to response completion.
 
-Không lấy hiệu hai số đo từ các trạng thái JIT khác nhau rồi khẳng định chênh lệch chính xác bằng chi phí lookup. Đó là ước lượng chịu ảnh hưởng runtime state và thiết kế thí nghiệm.
+Do not subtract two measurements taken under different JIT states and claim the difference equals exact lookup time. Such estimates depend heavily on runtime state and experimental setup.
 
-## 8. Allocation: byte trên mỗi operation quan trọng thế nào?
+## 8. Allocation: how much do bytes per operation matter?
 
-Reflection có thể tạo object tạm ở các đường đi khác nhau, ví dụ do varargs, boxing, adapter, exception hoặc metadata/lookup. **Không kết luận mỗi lần `Method.invoke` chắc chắn cấp phát một object**, vì JIT/escape analysis có thể loại bỏ một số allocation trong trường hợp cụ thể.
+Reflection can allocate temporary objects along different paths, e.g. via varargs, boxing, adapters, exceptions, or metadata/lookup. **Do not assume every `Method.invoke` inevitably allocates an object**, because JIT escape analysis can eliminate allocations in suitable cases.
 
-Các số liệu hữu ích:
+Useful metrics:
 
-| Số liệu | Đơn vị | Diễn giải |
+| Metric | Unit | Interpretation |
 | --- | --- | --- |
-| `gc.alloc.rate.norm` của JMH GC profiler | B/op | Byte allocation ước lượng, chuẩn hóa theo operation |
-| `gc.alloc.rate` | MB/s | Tốc độ cấp phát khi benchmark chạy |
-| GC count/time | lần, ms/s | Áp lực thu gom bộ nhớ |
-| Heap live set | byte/MB/GB | Bộ nhớ còn sống, khác tổng byte cấp phát |
-| Allocation profile theo stack | event/số mẫu/byte ước tính | Nguồn cấp phát thường gặp; có thể là sampling |
+| JMH GC profiler `gc.alloc.rate.norm` | B/op | Estimated allocated bytes normalized per operation |
+| `gc.alloc.rate` | MB/s | Allocation throughput during the benchmark |
+| GC count/time | count, ms/s | Garbage collection pressure |
+| Live heap set | bytes/MB/GB | Retained live memory, distinct from total allocated bytes |
+| Stack-attributed allocation profile | events/samples/estimated bytes | Common allocation sites; often sampling-based |
 
-Ví dụ chạy lại benchmark cùng phép đo:
+Example re-running with the profiler enabled:
 
 ```bash
 java -jar target/benchmarks.jar ReflectionSteadyBenchmark -wi 5 -i 5 -f 3 -prof gc
 ```
 
-Xem các secondary results như `gc.alloc.rate.norm` và GC count. Hai phương pháp có thể có `ns/op` tương tự nhưng `B/op` khác nhau. Với hệ thống chạy lâu hoặc có tải lớn, chênh lệch allocation có thể ảnh hưởng đến GC pauses và tail latency.
+Inspect secondary results such as `gc.alloc.rate.norm` and GC counts. Two approaches can have similar `ns/op` yet very different `B/op`. In long-running or high-load systems, allocation differences can affect GC pauses and tail latency.
 
-### 8.1. Không nhầm allocation với heap usage
+### 8.1. Do not confuse allocation with heap usage
 
-- **Allocated bytes:** tổng bộ nhớ được cấp phát trong một khoảng thời gian.
-- **Live heap:** bộ nhớ vẫn còn được tham chiếu sau GC.
-- **RSS / process memory:** bộ nhớ tiến trình chiếm ở hệ điều hành, có thể bao gồm vùng không thuộc Java heap.
+- **Allocated bytes:** cumulative memory allocated over a time interval.
+- **Live heap:** memory still reachable after GC.
+- **RSS / process memory:** OS memory held by the process, including non-heap regions.
 
-Một benchmark `0 B/op` không chứng minh không có bất kỳ object nào; nó phản ánh lượng allocation **được đo trong chế độ chạy và khả năng tối ưu của runtime**. Không suy từ `0 B/op` rằng toàn bộ ứng dụng không tạo object hoặc không bị GC.
+A `0 B/op` benchmark result does not prove zero objects exist anywhere; it reflects allocations **observed in that execution mode under runtime optimizations**. Do not conclude from `0 B/op` that the full application allocates nothing or avoids GC.
 
-### 8.2. Đo allocation trong ứng dụng bằng JFR
+### 8.2. Measuring allocations in applications using JFR
 
-Java Flight Recorder (JFR) có thể hỗ trợ quan sát allocation và GC trong workload tích hợp. Ví dụ khởi động một ứng dụng riêng của người học với profile recording:
+Java Flight Recorder (JFR) helps observe allocation and GC in integrated workloads. Example launching a standalone application with profile recording:
 
 ```bash
 java -XX:StartFlightRecording=filename=reflection-profile.jfr,settings=profile,duration=60s -jar app.jar
 ```
 
-Sau khi file được tạo:
+Once the recording finishes:
 
 ```bash
 jfr summary reflection-profile.jfr
 jfr print --events jdk.ObjectAllocationSample reflection-profile.jfr
 ```
 
-Sự hiện diện và tần suất event phụ thuộc cấu hình `.jfc` và JVM. `ObjectAllocationSample` là **sampling**, không thay thế phép đo chính xác tổng B/op của một microbenchmark. JFR hữu ích để tìm vị trí cấp phát/GC trong hệ thống thực; JMH GC profiler hữu ích cho so sánh chuẩn hóa trên workload hẹp.
+Event availability and frequency depend on `.jfc` settings and JVM version. `ObjectAllocationSample` is **sampling-based**, not an exact replacement for normalized `B/op` in microbenchmarks. JFR excels at locating allocation/GC hotspots in real systems; the JMH GC profiler excels at normalized comparisons on narrow workloads.
 
-Nếu dịch vụ đang chạy, có thể dùng `jcmd <pid> JFR.start settings=profile duration=60s filename=reflection-profile.jfr` theo hướng dẫn Java SE 24, khi được phép truy cập process. Chạy profiling trên môi trường cho phép, vì profiling có overhead và cần cân nhắc dữ liệu nhạy cảm trong recording.
+For a running service, you can use `jcmd <pid> JFR.start settings=profile duration=60s filename=reflection-profile.jfr` per Java SE 24 guidance where process access is permitted. Profile only in authorized environments, since profiling adds overhead and recordings may contain sensitive data.
 
-## 9. Độ trễ: average, p50, p95 và p99 nói điều gì?
+## 9. Latency: what do average, p50, p95, and p99 tell you?
 
-Average time là một thước đo trung tâm, nhưng không nói mọi operation có nhanh như vậy không. Với request latency, có thể cần:
+Average time summarizes the center, yet never tells whether every operation stays fast. For request latency, you often need:
 
-- **p50 (median):** khoảng 50% quan sát không lớn hơn giá trị này.
-- **p95:** khoảng 95% quan sát không lớn hơn giá trị này.
-- **p99:** khoảng 99% quan sát không lớn hơn giá trị này.
-- **max:** lớn nhất trong mẫu đã quan sát; nhạy với nhiễu.
-- **Error/timeout rate:** tỉ lệ request không hoàn tất đúng hạn, không được bỏ khỏi báo cáo để làm p99 đẹp hơn.
+- **p50 (median):** roughly 50% of observations are at or below this value.
+- **p95:** roughly 95% of observations are at or below this value.
+- **p99:** roughly 99% of observations are at or below this value.
+- **max:** worst observed sample; sensitive to outliers.
+- **Error/timeout rate:** fraction of requests failing to complete in time—never exclude these to make p99 look cleaner.
 
-Ví dụ **minh họa cách diễn giải, không phải số đo thực tế**: nếu p50 = 2 ms và p99 = 60 ms thì đa số request khá nhanh nhưng 1% chậm nhất có tail cao hơn nhiều. Không được thay cột p99 bằng p50 hoặc average khi đánh giá SLA.
+**Illustrative interpretation example (not empirical data):** if p50 = 2 ms and p99 = 60 ms, most requests are fast while the slowest 1% have a much higher tail. Never substitute p50 or mean values for p99 when evaluating SLAs.
 
-### 9.1. Dùng `Mode.SampleTime` của JMH cho phân bố microbenchmark
+### 9.1. Using JMH `Mode.SampleTime` for microbenchmark distributions
 
-JMH `Mode.SampleTime` lấy mẫu thời gian một số lần thực hiện benchmark method để ước lượng phân bố latency. Nó có thể xuất percentile và confidence information theo cấu hình.
+JMH `Mode.SampleTime` samples execution times of benchmark invocations to estimate a latency distribution, outputting percentiles and confidence bounds per configuration.
 
-Ví dụ class `ReflectionLatencyBenchmark.java` trong dự án JMH:
+Example `ReflectionLatencyBenchmark.java` in a JMH project:
 
 ```java
 package org.example;
@@ -511,135 +511,135 @@ public class ReflectionLatencyBenchmark {
 }
 ```
 
-Lệnh ví dụ:
+Example command:
 
 ```bash
 java -jar target/benchmarks.jar ReflectionLatencyBenchmark -f 3 -wi 5 -i 5 -t 1
 ```
 
-Vì một benchmark operation gồm **32 lần invoke**, sample latency ở đây là thời gian của cả **batch**, không phải percentile của từng lần `Method.invoke`. Không lấy p99 của batch chia 32 rồi gọi đó là p99 mỗi invoke: percentile của tổng thời gian không tuyến tính theo cách đó.
+Because one benchmark operation executes **32 invocations**, sampled latency here is the duration of the entire **batch**, not the percentile of a single `Method.invoke`. Never divide batch p99 by 32 and call it per-invoke p99: percentiles of sums do not scale linearly like that.
 
-Với operation ngắn cỡ nano-giây, timer/sampling overhead và JIT optimization có thể lớn so với workload; gom một batch có ý nghĩa giúp thấy một code path thực tế hơn. Nhưng phải báo đúng “µs/batch” và số invoke/batch.
+For nanosecond-scale operations, timer/sampling overhead and JIT optimization can overshadow the workload; batching makes a code path measurable, provided you report "µs/batch" and invocations per batch honestly.
 
-### 9.2. JMH p99 không phải request p99
+### 9.2. JMH p99 is not production request p99
 
-Một HTTP request có thể bao gồm:
+An HTTP request can span:
 
 ```text
 queueing + network + parse + reflection + business logic + IO + serialization
 ```
 
-JMH chỉ đo đoạn code được đặt trong benchmark method; nó không tự mô phỏng request arrival, server thread pool, IO và queueing. Muốn đánh giá p95/p99 ở sản phẩm:
+JMH measures only the code inside the benchmark method; it does not simulate request arrivals, server thread pools, I/O, or queueing. To evaluate p95/p99 in production:
 
-1. Thiết lập endpoint/hành vi nghiệp vụ thực tế.
-2. Gửi tải có kiểm soát, với concurrency và request rate cụ thể.
-3. Thu end-to-end latency phía client, bao gồm lỗi và timeout.
-4. Quan sát CPU, GC, allocation và queue depth.
-5. So sánh p50/p95/p99 ở cùng mức tải và cấu hình.
-6. Kiểm tra coordinated omission nếu công cụ đo có nguy cơ bỏ sót khoảng chậm khi generator không gửi thêm request.
+1. Stand up realistic endpoints and business behavior.
+2. Apply controlled load with specified concurrency and request rate.
+3. Measure client-side end-to-end latency, including errors and timeouts.
+4. Observe CPU, GC, allocation, and queue depths.
+5. Compare p50/p95/p99 under matching load and settings.
+6. Check for coordinated omission if load generators pause sending during slow responses.
 
-Đừng kết luận một thay đổi `Method.invoke` cải thiện p99 production nếu chỉ có JMH `ns/op` trong một thread không có contention.
+Never conclude a `Method.invoke` change improves production p99 solely from single-threaded, uncontended JMH `ns/op`.
 
-## 10. Nhiễu benchmark và các bẫy cần kiểm soát
+## 10. Benchmark noise and traps to control
 
-### 10.1. JVM/JDK và phần cứng
+### 10.1. JVM/JDK and hardware
 
-Ghi lại:
+Record:
 
-- JDK feature release và patch version, ví dụ Java 24.0.x hoặc JDK đang triển khai.
-- Vendor và JVM implementation.
-- Kiến trúc CPU, số lõi, xung, chính sách tiết kiệm điện và trạng thái nhiệt.
-- OS, container quotas, CPU pinning nếu áp dụng.
-- JVM flags, heap size, GC và mode JIT.
-- Số thread, số fork, số iteration và thời lượng mỗi iteration.
-- Classpath/module path, compiler build và phiên bản JMH.
+- JDK feature release and patch version, e.g. Java 24.0.x or deployed JDK.
+- Vendor and JVM implementation.
+- CPU architecture, core count, clock speed, power-management policy, and thermal state.
+- OS, container quotas, and CPU pinning if applied.
+- JVM flags, heap size, GC, and JIT mode.
+- Thread count, fork count, iteration counts, and duration per iteration.
+- Classpath/module path, build compiler, and JMH version.
 
-Nếu đổi JDK, CPU hoặc JMH config đồng thời, khó xác định vì sao con số thay đổi.
+Changing JDK, CPU, and JMH configs simultaneously makes it impossible to tell why numbers shifted.
 
-### 10.2. Warmup phải đủ và được quan sát
+### 10.2. Warmup must be sufficient and observed
 
-Warmup giúp JIT tối ưu code path và hình thành cache. Nhưng số lần warmup không phải hằng số phổ quát. Nếu score liên tục giảm hoặc tăng qua measurement iterations, benchmark có thể chưa ổn định.
+Warmup lets the JIT optimize paths and stabilize caches, yet no universal warmup count exists. If scores steadily rise or fall across measurement iterations, the benchmark may not have stabilized.
 
-Một quy trình thực dụng:
+A practical workflow:
 
-1. Chạy JMH với nhiều warmup/measurement iterations.
-2. Xem result từng iteration/fork thay vì chỉ điểm tổng hợp.
-3. Tăng warmup khi JIT còn biến động.
-4. Kiểm tra thermal throttling, GC hoặc background processes.
-5. Lặp thí nghiệm ở nhiều fork sau khi cấu hình được cố định.
+1. Run JMH with adequate warmup and measurement iterations.
+2. Inspect per-iteration and per-fork results instead of only summary scores.
+3. Extend warmup if JIT behavior is still shifting.
+4. Check for thermal throttling, GC activity, or background processes.
+5. Repeat across multiple forks once configuration is locked.
 
-### 10.3. Dead-code elimination và constant folding
+### 10.3. Dead-code elimination and constant folding
 
-JIT có thể loại bỏ công việc nếu kết quả không được quan sát, hoặc thay phép tính bằng hằng số nếu mọi đầu vào đã biết.
+The JIT can eliminate work whose outputs go unobserved, or precompute constant expressions when all inputs are known.
 
-Giảm rủi ro bằng cách:
+Reduce risk by:
 
-- Trả kết quả từ method `@Benchmark` hoặc truyền vào `Blackhole.consume(...)`.
-- Dùng `@Param` hoặc state phản ánh dữ liệu biến đổi.
-- Đảm bảo benchmark có đúng công việc cần kiểm tra.
-- Không thêm log, print hoặc synchronized không cần thiết vào vùng đo.
+- Returning results from `@Benchmark` or passing them to `Blackhole.consume(...)`.
+- Using `@Param` or state representing varying data.
+- Ensuring the benchmark performs the intended work.
+- Avoiding unnecessary logging, printing, or synchronization in the timed region.
 
-Ngay cả khi dùng JMH, code benchmark vẫn cần review. JMH giúp tránh nhiều sai sót chứ không thể tự bảo đảm workload đại diện cho sản phẩm.
+Even with JMH, benchmark code requires review. JMH catches many mechanical mistakes, yet cannot ensure a workload represents production.
 
-### 10.4. Hai bên phải có cùng input, nhưng cũng phải tôn trọng semantics
+### 10.4. Identical inputs must also respect semantics
 
-Ví dụ `Method.invoke` trả `Object` và có thể boxing kết quả primitive, còn `invokeExact` yêu cầu method type đúng. Nếu phiên bản production phải trả `Object` cho framework, so với direct int call là so **hai thiết kế khác nhau**, không chỉ phí dispatch.
+For example, `Method.invoke` returns `Object` and boxes primitives, while `invokeExact` enforces exact method types. If production must return `Object` to a framework, comparing against a direct `int` call compares **two different designs**, not purely dispatch cost.
 
-Hãy viết rõ câu hỏi:
+State the exact question clearly:
 
-- “Chi phí dispatch của cơ chế nào?” — giữ đầu vào/đầu ra gần nhất có thể.
-- “Chi phí end-to-end của adapter nào?” — bao tất cả boxing, conversion, validation, cache.
-- “Chi phí dùng framework nào trên mỗi request?” — đo request workflow thực tế.
+- "Which mechanism has lower dispatch cost?" — keep inputs and outputs as close as possible.
+- "Which adapter has lower end-to-end cost?" — include all boxing, conversions, validation, and caching.
+- "What is the framework cost per request?" — measure realistic request workflows.
 
-Ba câu hỏi hợp lệ nhưng không trộn score vào một bảng mà không ghi rõ khác biệt.
+All three questions are valid, yet their scores must never be mixed into one table without noting semantic differences.
 
-### 10.5. Không đo trong môi trường vốn không thể so sánh
+### 10.5. Never measure in incomparable environments
 
-IDE debugger, log console, build daemons, profiler nặng hoặc CPU đang chịu tải nền có thể làm kết quả méo. Nên chạy JMH bằng process fork riêng ở chế độ command-line, đồng thời chạy trên cùng máy/cấu hình trong nhiều lượt.
+IDE debuggers, console logging, build daemons, heavy profilers, or background CPU load distort benchmarks. Run JMH from the command line with separate forked processes on consistent hardware across runs.
 
-JFR hoặc JMH `-prof gc` có chi phí quan sát; khi cần biết overhead profiler, chạy thêm lượt không profiler để đối chiếu.
+JFR and JMH `-prof gc` add observation overhead; to quantify profiler overhead, run a baseline pass without profilers alongside it.
 
-## 11. Tách allocation, steady state và latency trong kế hoạch thực nghiệm
+## 11. Separating allocation, steady state, and latency in an experimental plan
 
-Một kế hoạch tốt có thể chia thành bốn track:
+A clean experimental plan splits into four tracks:
 
-| Track | Cách thực hiện | Kết quả chính | Điều tuyệt đối không khẳng định |
+| Track | Execution method | Primary outputs | Claims strictly forbidden |
 | --- | --- | --- | --- |
-| A — Cold process | Launch JVM mới nhiều lượt, đo tới readiness | ms/startup, p50/p95 | `System.nanoTime` trong `main` tính cả JVM boot |
-| B — First reflective use | JMH SingleShotTime không warmup, nhiều fork; mô tả setup | µs/first-use operation | Là cùng số với process startup |
-| C — Steady state | JMH AverageTime/Throughput, warmup, nhiều fork | ns/op, ops/s | Mean chứng minh p99 production |
-| D — Allocation & tail | JMH GC profiler, JFR, load test | B/op, GC, p95/p99 request | Một profiler mô tả chính xác mọi loại metric |
+| A — Cold process | Launch fresh JVMs repeatedly, measure until readiness | ms/startup, p50/p95 | Claiming `System.nanoTime` inside `main` covers JVM boot |
+| B — First reflective use | JMH `SingleShotTime`, no warmup, multiple forks; document setup | µs/first-use operation | Claiming it equals process startup time |
+| C — Steady state | JMH `AverageTime`/`Throughput`, warmup, multiple forks | ns/op, ops/s | Claiming mean `ns/op` proves production p99 |
+| D — Allocation & tail | JMH GC profiler, JFR, load testing | B/op, GC, request p95/p99 | Claiming one profiler captures all metrics |
 
-Thay đổi Reflection nên được quyết định theo **khối lượng công việc thực tế**. Với CLI chạy một lần, cold start có thể quan trọng hơn 10 ns steady state. Với RPC server xử lý hàng triệu request, steady throughput, GC và p99 quan trọng hơn việc startup tăng vài millisecond. Với batch ETL, B/op và băng thông bộ nhớ có thể chi phối.
+Reflection changes should be guided by **real workload profiles**. For a one-shot CLI, cold start may outweigh 10 ns in steady state. For an RPC server handling millions of requests, steady throughput, GC, and p99 outweigh a few extra milliseconds at startup. For batch ETL, `B/op` and memory bandwidth may dominate.
 
-### 11.1. Cần mẫu baseline và candidate
+### 11.1. Baseline and candidate variants
 
-Một thí nghiệm rõ ràng nên có hai biến thể:
+A clear experiment defines two variants:
 
-- **Baseline:** implementation đang chạy, ví dụ `Method.invoke` với metadata cache.
-- **Candidate:** triển khai đề xuất, ví dụ `MethodHandle` cached hoặc adapter khác.
+- **Baseline:** current implementation, e.g. `Method.invoke` with cached metadata.
+- **Candidate:** proposed implementation, e.g. cached `MethodHandle` or a different adapter.
 
-Giữ nguyên dữ liệu đầu vào và workload. Thay đổi **một yếu tố chính mỗi lần**, bao gồm số lần lookup, chiến lược cache hoặc cách tạo handle. Sau đó chạy mỗi biến thể theo các track phù hợp.
+Hold inputs and workloads constant. Change **one primary variable at a time**, such as lookup frequency, caching strategy, or handle creation style. Run each variant across the relevant tracks.
 
-Không chọn candidate chỉ vì nhanh hơn ở một ô `ns/op` trong một lượt chạy. Cần xem chênh lệch có ổn định qua fork/máy/JDK hay không, và có làm allocation, cold hoặc tail latency xấu đi không.
+Never adopt a candidate merely because one `ns/op` cell looks faster in one run. Verify stability across forks, machines, and JDKs, and check whether allocation, cold start, or tail latency regressed.
 
-## 12. Mẫu báo cáo nên dùng thay cho một con số duy nhất
+## 12. Report template to use instead of a single number
 
-Ví dụ khung báo cáo để điền **dữ liệu đo thực tế**; dấu gạch ngang nghĩa là chưa đo, không phải số 0:
+Example report layout for filling in **real measured data**; dashes indicate not yet measured, not zero:
 
-| Metric | Baseline | Candidate | Cách thu |
+| Metric | Baseline | Candidate | Collection method |
 | --- | --- | --- | --- |
-| Process startup p50/p95 (ms) | — / — | — / — | N process mới, đo tới readiness |
-| First-use cost (µs/op) | — | — | JMH SingleShotTime, không warmup |
-| Steady average (ns/op) | — | — | JMH AverageTime; forks/iterations ghi rõ |
-| Throughput (ops/s) | — | — | JMH Throughput |
+| Process startup p50/p95 (ms) | — / — | — / — | N fresh processes, measured to readiness |
+| First-use cost (µs/op) | — | — | JMH `SingleShotTime`, no warmup |
+| Steady average (ns/op) | — | — | JMH `AverageTime`; forks/iterations recorded |
+| Throughput (ops/s) | — | — | JMH `Throughput` |
 | Allocation (B/op) | — | — | JMH GC profiler |
-| GC count/time | — | — | JFR hoặc runtime metrics |
-| Request p50/p95/p99 (ms) | — / — / — | — / — / — | Load test cùng concurrency/RPS |
+| GC count/time | — | — | JFR or runtime metrics |
+| Request p50/p95/p99 (ms) | — / — / — | — / — / — | Load test at equal concurrency/RPS |
 | Error/timeout rate (%) | — | — | Load test |
-| CPU, heap, GC, JDK/OS | — | — | Metadata và quan sát |
+| CPU, heap, GC, JDK/OS | — | — | Metadata and observations |
 
-Mỗi bảng nên có phần metadata riêng:
+Every table should carry dedicated metadata:
 
 ```text
 Experiment ID: REFLECT-2026-11
@@ -651,119 +651,119 @@ Setup included: <yes/no, what is outside measured method>
 Warmup/Measurement/Forks/Threads: <n, duration>
 Sampling/GC profiler: <mode, settings>
 Failures/Timeouts: <counts>
-Raw results: <path hoặc artifact nội bộ>
-Conclusion: <với điều kiện này, metric nào thay đổi>
+Raw results: <path or internal artifact>
+Conclusion: <under these conditions, which metrics changed>
 ```
 
-Không đưa số liệu của một JDK đời cũ thành quy luật cho JDK mới. Kết quả benchmark phải đi cùng **phiên bản JDK và bối cảnh chạy**; “Java Reflection chậm hơn X lần” không có đủ thông tin để dùng trong quyết định kiến trúc.
+Never turn numbers from an older JDK into a rule for newer JDKs. Benchmark results must always travel with **JDK version and execution context**; "Java Reflection is X times slower" lacks enough detail to inform architectural decisions.
 
-## 13. Kịch bản quyết định trong thực tế
+## 13. Practical decision scenarios
 
-### 13.1. Framework khởi động chậm nhưng khi chạy ổn
+### 13.1. Framework starts slowly yet runs smoothly afterward
 
-Dấu hiệu:
+Symptoms:
 
-- Process startup và first request tăng cao.
-- Steady throughput tốt, ít allocation sau khi cache tạo xong.
+- Elevated process startup and first-request time.
+- Good steady throughput and low allocations once caches are built.
 
-Hướng đo: classpath/module scanning, annotation scanning, lookup, proxy creation và class initialization. Chỉ tối ưu `Method.invoke` nóng nếu nó thật sự nằm trên critical path. Có thể cân nhắc cache metadata, giảm scanning hoặc lazy/eager initialization theo mục tiêu readiness.
+Where to measure: classpath/module scanning, annotation scanning, lookups, proxy creation, and class initialization. Optimize hot `Method.invoke` only if profiling puts it on the critical path. Consider caching metadata, narrowing scans, or choosing lazy vs. eager initialization according to readiness goals.
 
-### 13.2. Microbenchmark nhanh nhưng p99 sản phẩm kém
+### 13.2. Fast microbenchmark yet poor production p99
 
-Dấu hiệu:
+Symptoms:
 
-- `ns/op` thấp trong JMH.
-- p99 tăng khi concurrency lớn, có nhiều timeout.
+- Low `ns/op` in JMH.
+- p99 climbs under high concurrency with timeouts.
 
-Hướng đo: GC pauses, thread pool saturation, queueing, synchronized sections, downstream IO, allocation và payload. Reflection có thể chỉ là phần nhỏ trong request. Không thêm `--add-opens` hoặc thay MethodHandle một cách mù quáng khi chưa tìm bottleneck.
+Where to measure: GC pauses, thread-pool saturation, queueing, synchronized blocks, downstream I/O, allocations, and payload sizes. Reflection may be only a tiny slice of request time. Never blindly add `--add-opens` or switch to `MethodHandle` before finding the real bottleneck.
 
-### 13.3. Throughput không đổi nhưng B/op tăng
+### 13.3. Throughput unchanged while `B/op` rises
 
-Dấu hiệu:
+Symptoms:
 
-- Thông lượng trung bình trong benchmark tương tự.
-- Allocation rate và GC work tăng rõ ở candidate.
+- Similar mean throughput in benchmarks.
+- Allocation rate and GC work increase noticeably in the candidate.
 
-Hướng đo: boxing/varargs, new arrays, lookup objects, metadata cache, adapter wrappers. Ước lượng tác động trên tải dự kiến, ví dụ:
+Where to measure: boxing/varargs, temporary arrays, lookup objects, metadata caches, and adapter wrappers. Estimate impact under expected load, for instance:
 
 ```text
 allocationRate(B/s) ≈ allocationPerOperation(B/op) × throughput(ops/s)
 ```
 
-Đây chỉ là phép nhân chuẩn hóa cho cùng workload, không tự tính mọi allocation của tiến trình. Khi tải cao, thêm vài chục byte/op có thể tạo mức allocation lớn dù `ns/op` chưa khác nhiều.
+This is a normalized scaling estimate for the same workload, not total process allocation. At high throughput, a few dozen extra bytes per op can generate heavy allocation pressure even when `ns/op` barely moves.
 
-### 13.4. Cold giảm nhưng steady tăng
+### 13.4. Cold start improves while steady state regresses
 
-Một implementation tạo metadata sớm có thể giảm first request nhưng tăng startup. Một implementation lazy có thể cải thiện startup nhưng khiến request đầu tiên chậm. Hãy dùng mục tiêu sản phẩm (CLI latency, readiness, SLO p99, throughput) làm căn cứ đánh đổi, thay vì chọn phương án thắng một metric.
+Eager metadata initialization can speed up the first request at the expense of startup. Lazy initialization improves startup while slowing the first request. Use product priorities (CLI latency, readiness, p99 SLO, throughput) to weigh trade-offs rather than optimizing a single metric blindly.
 
-## 14. Checklist trước khi đưa số liệu vào review
+## 14. Pre-review checklist for measurement results
 
-- [ ] Có mô tả vùng thời gian được đo và loại cold start không?
-- [ ] Có tách startup, first-use, steady state và request latency không?
-- [ ] Có ghi rõ `getMethod`/`getDeclaredMethod` được tính trong benchmark không?
-- [ ] Có benchmark method trả kết quả hoặc dùng `Blackhole` để tránh dead-code elimination không?
-- [ ] Có warmup, measurement iterations và nhiều fork không?
-- [ ] Có so sánh cùng workload, cùng JDK/hardware/JVM flags không?
-- [ ] Có kiểm tra dữ liệu đầu vào, overload, boxing và kiểu trả về không?
-- [ ] Có B/op hoặc allocation profile khi GC quan trọng không?
-- [ ] Có p95/p99 và error rate của request thực khi SLA yêu cầu không?
-- [ ] Có raw results, metadata, độ phân tán và số fork không?
-- [ ] Có chỉ ra giới hạn của JMH SingleShotTime đối với JVM startup không?
-- [ ] Có tránh cờ fallback reflection cũ đã không còn tác dụng trên JDK 22+ không?
+- [ ] Described the timed region and clarified which cold-start definition applies?
+- [ ] Separated startup, first-use, steady state, and request latency?
+- [ ] Stated explicitly whether `getMethod`/`getDeclaredMethod` is inside the benchmark?
+- [ ] Returned values from benchmark methods or used `Blackhole` to avoid DCE?
+- [ ] Included warmup, measurement iterations, and multiple forks?
+- [ ] Compared identical workloads on identical JDK/hardware/JVM flags?
+- [ ] Audited input data, overloads, boxing, and return types?
+- [ ] Reported `B/op` or allocation profiles where GC matters?
+- [ ] Measured real request p95/p99 and error rates when SLAs require them?
+- [ ] Included raw results, metadata, variance, and fork counts?
+- [ ] Noted limitations of JMH `SingleShotTime` for JVM startup?
+- [ ] Avoided legacy reflection fallback flags that are no-ops on JDK 22+?
 
-Nếu nhiều câu trả lời là “không”, số liệu có thể dùng để **khơi gợi giả thuyết**, nhưng chưa đủ để khẳng định một phương án tối ưu hơn trong production.
+If many answers are "no," the numbers may **spark hypotheses**, yet are insufficient to prove an implementation performs better in production.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-**Bài 1.** Một benchmark JMH đo `Method.invoke` sau warmup và báo `25 ns/op`. Có thể suy ra lần gọi Reflection đầu tiên khi khởi động CLI cũng mất 25 ns không?
+**Exercise 1.** A JMH benchmark measures `Method.invoke` after warmup and reports `25 ns/op`. Can we conclude the first Reflection call during CLI startup also takes 25 ns?
 
-*Đáp án:* Không. `25 ns/op` là chi phí steady-state của benchmark đã warmup; first-use còn có lookup, class loading, resolution và các bước khác tùy ranh giới đo.
+*Answer:* No. `25 ns/op` is the steady-state cost of a warmed benchmark; first use includes lookup, class loading, resolution, and other steps depending on measurement boundaries.
 
-**Bài 2.** `Mode.SingleShotTime` có đo chính xác thời gian từ khi OS tạo JVM tới lúc chương trình sẵn sàng không?
+**Exercise 2.** Does `Mode.SingleShotTime` accurately measure the time from when the OS spawns the JVM until the program is ready?
 
-*Đáp án:* Không. JMH đã khởi động harness trước khi gọi benchmark method. Muốn đo process startup, dùng phép đo bên ngoài tiến trình tới tín hiệu readiness.
+*Answer:* No. JMH boots the harness before running the benchmark method. To measure process startup, use external timing until the readiness signal.
 
-**Bài 3.** Hai implementation có cùng `ns/op` nhưng A là `8 B/op` và B là `96 B/op`. Nên chọn cái nào?
+**Exercise 3.** Two implementations have identical `ns/op`, with A at `8 B/op` and B at `96 B/op`. Which should you pick?
 
-*Đáp án:* Không thể chọn chỉ dựa vào `ns/op`. Cần xem allocation rate tại tải thực, GC pauses, heap, p99, độ ổn định và các yêu cầu khác; kết quả B/op phải được đo trên workload tương ứng.
+*Answer:* You cannot decide on `ns/op` alone. Evaluate allocation rate at real load, GC pauses, heap, p99, stability, and requirements; `B/op` must be verified on a representative workload.
 
-**Bài 4.** Vì sao không thể lấy p99 của một benchmark method gồm 32 lời gọi `Method.invoke` chia cho 32 để thu được p99 của mỗi invocation?
+**Exercise 4.** Why cannot you divide the p99 of a benchmark method running 32 `Method.invoke` calls by 32 to get per-invocation p99?
 
-*Đáp án:* Percentile của tổng nhiều lần gọi không biến đổi tuyến tính thành percentile của từng phần tử; số đo còn chứa loop, scheduling và hiệu ứng tương quan giữa các lần gọi.
+*Answer:* Percentiles of sums of multiple calls do not scale linearly into single-element percentiles; measurements also include loop overhead, scheduling, and cross-call correlations.
 
-**Bài 5.** Vì sao cần ghi rõ `Method` được lưu ở `static final` hay mutable field?
+**Exercise 5.** Why must you specify whether `Method` is stored in a `static final` field or a mutable field?
 
-*Đáp án:* Khả năng JIT coi metadata là giá trị ổn định có thể ảnh hưởng tối ưu, đặc biệt sau JEP 416. Hai cách lưu có thể cho kết quả khác trong cùng một JDK/workload.
+*Answer:* Whether the JIT can treat metadata as a stable value affects optimization, especially after JEP 416. The two storage choices can yield different results on the same JDK and workload.
 
-**Bài 6.** Trên JDK 24, đặt `-Djdk.reflect.useDirectMethodHandle=false` có phải cách hợp lệ để benchmark core reflection implementation cũ không?
+**Exercise 6.** On JDK 24, is setting `-Djdk.reflect.useDirectMethodHandle=false` a valid way to benchmark the legacy core reflection implementation?
 
-*Đáp án:* Không. JDK 22 đã loại bỏ triển khai cũ; property này trở thành no-op. Cần benchmark theo JDK/workload hiện hành.
+*Answer:* No. JDK 22 removed the legacy implementation; that property is a no-op. Benchmark the current JDK and workload directly.
 
-**Bài 7.** `JMH -prof gc` và JFR `ObjectAllocationSample` có thay thế nhau hoàn toàn không?
+**Exercise 7.** Are `JMH -prof gc` and JFR `ObjectAllocationSample` complete substitutes for each other?
 
-*Đáp án:* Không. JMH GC profiler có metric chuẩn hóa như `B/op` cho microbenchmark; JFR sampling giúp tìm nơi cấp phát/GC trong workload lớn, không tự cung cấp B/op chính xác cho mọi lần gọi.
+*Answer:* No. The JMH GC profiler gives normalized microbenchmark metrics such as `B/op`; JFR sampling helps locate allocation/GC hotspots in larger workloads without providing exact `B/op` for every call.
 
-**Bài 8.** Một nhóm đổi sang MethodHandle và cải thiện throughput 5% trong JMH nhưng p99 HTTP request không đổi. Có thể tuyên bố cải thiện latency production không?
+**Exercise 8.** A team switches to `MethodHandle`, sees a 5% throughput gain in JMH, yet HTTP request p99 does not budge. Can they claim improved production latency?
 
-*Đáp án:* Chưa. Cần xem hệ thống có bottleneck ở phần khác, concurrency, GC và queueing. Chỉ có bằng chứng cải thiện throughput của benchmark trong điều kiện đã đo.
+*Answer:* Not yet. Check whether bottlenecks lie elsewhere, along with concurrency, GC, and queueing. They only have evidence of benchmark throughput improvement under measured conditions.
 
-**Bài 9.** Vì sao các benchmark steady state thường cần nhiều fork?
+**Exercise 9.** Why do steady-state benchmarks typically need multiple forks?
 
-*Đáp án:* Mỗi fork có trạng thái JVM/JIT/GC riêng, giúp quan sát độ biến thiên giữa các tiến trình và giảm rủi ro phụ thuộc một lần chạy đặc biệt.
+*Answer:* Each fork has an independent JVM/JIT/GC state, revealing cross-process variance and reducing reliance on a single unusual run.
 
-**Bài 10.** Một server nhận `10.000 ops/s` và dùng `40 B/op` trong workload được đo. Allocation rate của **riêng phần workload đó** là bao nhiêu?
+**Exercise 10.** A server processes `10,000 ops/s` and allocates `40 B/op` in the measured workload. What is the allocation rate of **just that workload portion**?
 
-*Đáp án:* Khoảng `400.000 B/s` theo phép nhân `10.000 × 40`, chưa tính allocation của phần khác trong tiến trình; đây là bài toán ước lượng có điều kiện.
+*Answer:* Roughly `400,000 B/s` via `10,000 × 40`, excluding allocations elsewhere in the process; this is a conditional estimation.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Không dùng một con số `ns/op` để kết luận toàn bộ hiệu năng Reflection. Cần xác định **cold process startup** khác **first reflective use**, tách **steady-state average/throughput** khỏi **allocation B/op**, và đo **latency p95/p99 end-to-end** khi mục tiêu là SLO của ứng dụng thực.
+Do not use a single `ns/op` figure to summarize all Reflection performance. Separate **cold process startup** from **first reflective use**, separate **steady-state average/throughput** from **allocation `B/op`**, and measure **end-to-end p95/p99 latency** when application SLOs are the goal.
 
-JMH giúp đo các đoạn code JVM nhỏ với warmup, forks và measurement có kiểm soát; `SingleShotTime` thích hợp cho một benchmark operation không lặp, `AverageTime`/`Throughput` cho steady state, `SampleTime` cho phân bố mẫu của benchmark method và `-prof gc` cho allocation. JFR và load test bổ sung bối cảnh runtime và request thực tế.
+JMH enables controlled JVM microbenchmarking with warmup, forks, and measurements; `SingleShotTime` fits unrepeated operations, `AverageTime`/`Throughput` fit steady state, `SampleTime` fits method-level latency distributions, and `-prof gc` tracks allocations. JFR and load tests supply real runtime and request context.
 
-JEP 416 là thay đổi triển khai Reflection từ Java 18, không phải cam kết tăng tốc trong mọi trường hợp. Trên JDK 22+, cơ chế reflection cũ đã bị loại bỏ. **Benchmark tốt là phép đo có câu hỏi rõ, ranh giới rõ, đơn vị rõ, kết quả có thể tái lập và giới hạn diễn giải rõ** — không phải một con số đơn lẻ.
+JEP 416 changed Reflection's internal implementation starting in Java 18, not a promise of speedup across all scenarios. On JDK 22+, the legacy reflection mechanism has been removed. **A good benchmark has a clear question, clear boundaries, clear units, reproducible results, and explicit interpretive limits**—never a single isolated number.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [OpenJDK — JEP 416: Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
 - [Oracle JDK 22 Release Notes — Old Core Reflection Implementation removed](https://www.oracle.com/java/technologies/javase/22all-relnotes.html).

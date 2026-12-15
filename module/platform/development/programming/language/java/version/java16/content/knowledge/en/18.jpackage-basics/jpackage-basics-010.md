@@ -1,25 +1,25 @@
-# Thiết lập --name, --app-version, --vendor và --description
+# Setting --name, --app-version, --vendor, and --description
 
-`jpackage` là công cụ đóng gói ứng dụng Java thành application image hoặc gói cài đặt native. Từ Java 16, công cụ này trở thành tính năng production-ready theo JEP 392. Bốn tùy chọn `--name`, `--app-version`, `--vendor` và `--description` cung cấp thông tin nhận diện ứng dụng trong quá trình đóng gói.
+`jpackage` is a tool for packaging Java applications into an application image or native installation package. Starting in Java 16, this tool became a production-ready feature under JEP 392. The four options `--name`, `--app-version`, `--vendor`, and `--description` supply application identification metadata during packaging.
 
-Các giá trị này giúp người dùng và công cụ quản lý phần mềm nhận biết tên sản phẩm, phiên bản và nhà cung cấp. Chúng không sửa mã nguồn, manifest của JAR hoặc version của dependency. Muốn thông tin phát hành nhất quán, hãy quản lý version trong quy trình build rồi truyền cùng giá trị vào `jpackage`.
+These values help users and software management tools recognize the product name, version, and publisher. They do not modify source code, the JAR manifest, or dependency versions. To keep release information consistent, manage the version in the build process and pass the same value to `jpackage`.
 
-## 1. Metadata ứng dụng trong jpackage
+## 1. Application Metadata in jpackage
 
-`jpackage` nhận ứng dụng Java đã build cùng tài nguyên cần thiết, sau đó tạo application image có runtime đi kèm hoặc gói cài đặt native theo nền tảng. Metadata là thông tin mô tả ứng dụng, ví dụ tên sản phẩm, phiên bản phát hành, đơn vị phát hành và mô tả ngắn.
+`jpackage` takes a built Java application along with required resources, then creates an application image with a bundled runtime or a platform-native installation package. Metadata is descriptive information about the application, such as product name, release version, publisher, and a short description.
 
-| Tùy chọn | Ý nghĩa | Giá trị mặc định |
+| Option | Meaning | Default Value |
 |---|---|---|
-| `--name` hoặc `-n` | Tên ứng dụng và/hoặc package | Tên main JAR hoặc module nếu không chỉ định |
-| `--app-version` | Phiên bản ứng dụng và/hoặc package | `1.0` |
-| `--vendor` | Nhà cung cấp/đơn vị phát hành | Không có |
-| `--description` | Mô tả ứng dụng | Không có |
+| `--name` or `-n` | Name of the application and/or package | Main JAR or module name if omitted |
+| `--app-version` | Version of the application and/or package | `1.0` |
+| `--vendor` | Vendor/publisher | None |
+| `--description` | Application description | None |
 
-Đây là generic options của `jpackage` trong Java 16. Cách chúng được lưu và hiển thị phụ thuộc loại package và nền tảng. Không phải application image nào cũng trình bày metadata giống installer native.
+These are generic options of `jpackage` in Java 16. How they are stored and displayed depends on the package type and platform. Not every application image presents metadata in the same way a native installer does.
 
-## 2. Chuẩn bị đầu vào
+## 2. Preparing Inputs
 
-Ví dụ trong bài dùng ứng dụng không modular:
+The examples in this lesson use a non-modular application:
 
 ```text
 project/
@@ -30,79 +30,79 @@ project/
         database-driver.jar
 ```
 
-Thư mục truyền cho `--input` chứa main JAR và các thư viện cần đóng gói. Giá trị của `--main-jar` là tên file JAR tương đối với thư mục input. Nếu manifest chưa khai báo main class, truyền thêm `--main-class`.
+The directory passed to `--input` contains the main JAR and libraries to be packaged. The `--main-jar` value is the JAR filename relative to the input directory. If the manifest does not declare a main class, also pass `--main-class`.
 
-Kiểm tra công cụ và option của JDK đang dùng:
+Check the active JDK's tool and options:
 
 ```bash
 jpackage --version
 jpackage --help
 ```
 
-Từ Java 16, module của công cụ là `jdk.jpackage`. `jpackage` từng là công cụ incubator trong JDK 14 và 15; từ JDK 16, đây là công cụ production-ready theo JEP 392.
+From Java 16 onward, the tool's module is `jdk.jpackage`. `jpackage` was an incubator tool in JDK 14 and 15; starting in JDK 16, it is a production-ready tool under JEP 392.
 
-## 3. Thiết lập --name
+## 3. Setting --name
 
-`--name` đặt tên ứng dụng và/hoặc package. Tên này thường được dùng cho tên application image, launcher chính và tên package được tạo.
+`--name` sets the name of the application and/or package. This name is typically used for the application image name, primary launcher, and generated package name.
 
 ```bash
 jpackage --type app-image --input build/package-input --name "Inventory Desk" --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/package-output
 ```
 
-Nếu không truyền `--name`, `jpackage` dùng tên main JAR hoặc module làm mặc định. Tên file JAR nội bộ vì thế không nhất thiết phải là tên sản phẩm người dùng nhìn thấy.
+If `--name` is omitted, `jpackage` uses the main JAR or module name as the default. An internal JAR filename does not necessarily match the product name users should see.
 
-Nên chọn tên dễ đọc, nhất quán giữa tài liệu, installer và launcher. Tránh nhúng version vào tên nếu version đã được quản lý bằng `--app-version`.
+Choose a readable name that stays consistent across documentation, installers, and launchers. Avoid embedding the version in the name when the version is already managed via `--app-version`.
 
-Một số nền tảng có option riêng cho tên ở một ngữ cảnh cụ thể. Linux có `--linux-package-name` để đặt tên package khác; macOS có `--mac-package-name` cho tên hiển thị trong menu bar. Các option đó phục vụ mục đích riêng và không thay thế vai trò chung của `--name`.
+Some platforms have separate options for names in specific contexts. Linux has `--linux-package-name` to specify a different package name; macOS has `--mac-package-name` for the name shown in the menu bar. Those options serve specific purposes and do not replace the general role of `--name`.
 
-## 4. Thiết lập --app-version
+## 4. Setting --app-version
 
-`--app-version` xác định phiên bản ứng dụng và/hoặc package:
+`--app-version` specifies the application and/or package version:
 
 ```bash
 jpackage --type app-image --input build/package-input --name "Inventory Desk" --app-version 2.4.1 --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/package-output
 ```
 
-Nếu không truyền option này, version mặc định là `1.0`. Version thường tham gia vào tên package được tạo, ví dụ dạng `Inventory Desk-2.4.1` trước phần mở rộng tùy loại installer.
+If this option is omitted, the default version is `1.0`. The version typically appears in the generated package filename, such as `Inventory Desk-2.4.1` before the extension depending on the installer type.
 
-Nên dùng quy ước version nhất quán, chẳng hạn `2.4.1`, `2.5.0` và `3.0.0`. Đây là quy ước phát hành do nhóm phát triển chọn, không phải cú pháp bắt buộc của `jpackage`. Native package format và công cụ đóng gói phía dưới có thể áp đặt quy tắc riêng cho trường version. Dạng số phân tách bằng dấu chấm thường dễ tương thích; hãy kiểm tra trên nền tảng đích nếu cần hậu tố pre-release hoặc metadata phức tạp.
+Use a consistent versioning convention, such as `2.4.1`, `2.5.0`, and `3.0.0`. This is a release convention chosen by the development team, not a mandatory syntax enforced by `jpackage`. Underlying native package formats and packaging tools may impose their own rules on the version field. Dot-separated numeric formats are usually the most compatible; test on the target platform if you need pre-release suffixes or complex metadata.
 
-### --app-version không cập nhật version trong JAR
+### --app-version Does Not Update Versions Inside the JAR
 
-`--app-version` mô tả version của application/package được tạo. Nó không sửa:
+`--app-version` describes the version of the generated application/package. It does not modify:
 
-- `Implementation-Version` trong `MANIFEST.MF`.
-- Version artifact do Maven hoặc Gradle quản lý.
-- Version thư viện dependency.
-- Hằng số hoặc trang About viết bên trong ứng dụng.
+- `Implementation-Version` in `MANIFEST.MF`.
+- Artifact versions managed by Maven or Gradle.
+- Dependency library versions.
+- Constants or About dialogs written inside the application.
 
-Nếu sản phẩm hiển thị version trong giao diện, hãy cấp cùng một giá trị từ quy trình build cho cả metadata đóng gói và thông tin mà ứng dụng sử dụng. Tránh để installer báo 2.4.1 nhưng màn hình About lại hiển thị 2.3.0.
+If the product displays a version in its UI, feed the same value from the build process to both the packaging metadata and the information used by the application. Avoid situations where the installer says 2.4.1 while the About screen shows 2.3.0.
 
-## 5. Thiết lập --vendor
+## 5. Setting --vendor
 
-`--vendor` ghi tên nhà cung cấp hoặc đơn vị phát hành ứng dụng:
+`--vendor` records the vendor or publisher name of the application:
 
 ```bash
 jpackage --type app-image --input build/package-input --name "Inventory Desk" --app-version 2.4.1 --vendor "Example Software Ltd." --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/package-output
 ```
 
-Không có vendor mặc định. Nếu package cần nhận diện đơn vị phát hành, hãy truyền giá trị rõ ràng.
+There is no default vendor. If the package needs to identify the publisher, pass an explicit value.
 
-Tên vendor nên nhất quán giữa các bản phát hành, dùng tên pháp lý hoặc thương hiệu của đơn vị phát hành và không chứa thông tin nội bộ cần giữ kín.
+The vendor name should stay consistent across releases, use the legal or brand name of the publisher, and avoid exposing confidential internal information.
 
-`--vendor` chỉ là metadata văn bản do nhà phát triển cung cấp. Nó không ký số package, không xác minh doanh nghiệp và không tự tạo trạng thái publisher đáng tin cậy trên hệ điều hành. Nếu cần ký installer hoặc bundle, phải cấu hình quy trình ký riêng theo nền tảng.
+`--vendor` is strictly text metadata supplied by the developer. It does not digitally sign the package, verify the organization, or automatically establish trusted publisher status on the operating system. If installer or bundle signing is required, configure a separate platform-specific signing process.
 
-## 6. Thiết lập --description
+## 6. Setting --description
 
-`--description` đặt mô tả ngắn cho ứng dụng:
+`--description` sets a short description for the application:
 
 ```bash
 jpackage --type app-image --input build/package-input --name "Inventory Desk" --app-version 2.4.1 --vendor "Example Software Ltd." --description "Desktop application for inventory management" --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/package-output
 ```
 
-Không có mô tả mặc định. Giá trị có dấu cách cần được đặt trong dấu nháy để shell truyền thành một tham số duy nhất.
+There is no default description. Values containing spaces must be quoted so the shell passes them as a single argument.
 
-Mô tả tốt nên nêu chức năng chính, ngắn gọn và dễ hiểu với người cài đặt. Ví dụ:
+A good description should state the primary function, be concise, and be clear to the person installing it. Examples:
 
 ```text
 Desktop application for inventory management
@@ -110,98 +110,98 @@ Tool for viewing and exporting operational reports
 Client application for connecting to the company service
 ```
 
-`--description` là metadata package. Nó không tự tạo README, trang giới thiệu, tài liệu trợ giúp hoặc nội dung About bên trong ứng dụng. Các nội dung đó cần được cung cấp như tài nguyên riêng.
+`--description` is package metadata. It does not generate a README, landing page, help docs, or About content inside the application. Those contents must be supplied as separate resources.
 
-## 7. Kết hợp cả bốn tùy chọn
+## 7. Combining All Four Options
 
-Ví dụ đóng gói application image cho ứng dụng không modular:
+Example packaging an application image for a non-modular application:
 
 ```bash
 jpackage --type app-image --input build/package-input --name "Inventory Desk" --app-version 2.4.1 --vendor "Example Software Ltd." --description "Desktop application for inventory management" --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/package-output
 ```
 
-Lệnh này đọc các file trong `build/package-input`, dùng `inventory-desktop.jar` làm main JAR, chạy lớp `vn.example.inventory.Main`, đặt tên ứng dụng, version, vendor và description, rồi ghi application image vào `build/package-output`.
+This command reads the files in `build/package-input`, uses `inventory-desktop.jar` as the main JAR, runs `vn.example.inventory.Main`, sets the application name, version, vendor, and description, and writes the application image into `build/package-output`.
 
-`--type app-image` tạo application image để kiểm tra hoặc phân phối theo cách phù hợp. Nó không tạo installer native như MSI hay DEB.
+`--type app-image` creates an application image for testing or distribution as appropriate. It does not create a native installer such as MSI or DEB.
 
-## 8. Tạo installer native với cùng metadata
+## 8. Creating a Native Installer with the Same Metadata
 
-Sau khi kiểm tra application image, có thể tạo package cài đặt trên nền tảng đích. Ví dụ trên Windows:
+After verifying the application image, you can create an installation package on the target platform. Example on Windows:
 
 ```powershell
 jpackage --type msi --input build/package-input --name "Inventory Desk" --app-version 2.4.1 --vendor "Example Software Ltd." --description "Desktop application for inventory management" --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/packages
 ```
 
-Trên Linux, chọn `deb` hoặc `rpm` theo hệ phân phối. Trên macOS, có thể tạo `dmg` hoặc `pkg` theo mục đích phân phối.
+On Linux, choose `deb` or `rpm` according to the distribution. On macOS, you can create `dmg` or `pkg` depending on distribution goals.
 
-Native package phải được build trên nền tảng tương ứng. `jpackage` không cung cấp cross-package để tạo installer Windows từ macOS hoặc installer Linux từ Windows. Công cụ cũng cần phần mềm phụ trợ theo nền tảng; Java 16 yêu cầu WiX trên Windows để tạo EXE/MSI.
+Native packages must be built on the corresponding platform. `jpackage` does not support cross-packaging to build a Windows installer from macOS or a Linux installer from Windows. The tool also needs platform-specific helper software; Java 16 requires WiX on Windows to create EXE/MSI installers.
 
-Dùng cùng metadata cho các bản build của cùng một phát hành để tên sản phẩm, version và vendor nhất quán. Giao diện hiển thị metadata của Windows Installer, package manager Linux và bundle macOS có thể khác nhau.
+Use identical metadata across builds of the same release so the product name, version, and vendor stay consistent. Metadata display interfaces across Windows Installer, Linux package managers, and macOS bundles may differ.
 
-## 9. Metadata được sử dụng ở đâu?
+## 9. Where Is Metadata Used?
 
-Mục đích chung của bốn option không đồng nghĩa chúng xuất hiện ở cùng một vị trí trên mọi hệ điều hành.
+Sharing a general purpose across the four options does not mean they appear in the exact same place on every operating system.
 
-| Metadata | Vai trò phổ biến |
+| Metadata | Common Role |
 |---|---|
-| Name | Tên application image, launcher và package |
-| App version | Phiên bản ứng dụng/package và thành phần tên package |
-| Vendor | Nhà cung cấp được ghi trong metadata package khi định dạng hỗ trợ |
-| Description | Mô tả package khi định dạng hỗ trợ |
+| Name | Application image, launcher, and package name |
+| App version | Application/package version and part of the package filename |
+| Vendor | Publisher recorded in package metadata when supported by the format |
+| Description | Package description when supported by the format |
 
-Tài liệu đóng gói Java 16 minh họa việc thiết lập name, version, description và vendor trên Windows. Khi chuyển sang Linux hoặc macOS, hãy kiểm tra metadata package tạo ra và cách trình quản lý phần mềm của nền tảng hiển thị nó.
+Java 16 packaging documentation illustrates setting name, version, description, and vendor on Windows. When moving to Linux or macOS, inspect the generated package metadata and how the platform's software manager displays it.
 
-Không suy luận rằng chuỗi truyền thành công trên command line chắc chắn xuất hiện trong mọi màn hình hệ điều hành. Application image và installer native có mục đích khác nhau; package manager cũng có cách biểu diễn metadata riêng.
+Do not assume that a string passed successfully on the command line will certainly appear in every OS screen. Application images and native installers serve different purposes; package managers also have their own ways of representing metadata.
 
-## 10. Phân biệt name với tên riêng theo nền tảng
+## 10. Distinguishing name from Platform-Specific Names
 
-`--name` là tên chung của ứng dụng/package. Một số nền tảng có option bổ sung cho định danh hoặc tên hiển thị riêng:
+`--name` is the general application/package name. Some platforms offer additional options for identifiers or specialized display names:
 
-| Nền tảng | Option | Vai trò |
+| Platform | Option | Role |
 |---|---|---|
-| Linux | `--linux-package-name` | Tên package Linux |
-| macOS | `--mac-package-name` | Tên ứng dụng hiển thị trong menu bar |
-| macOS | `--mac-package-identifier` | Định danh duy nhất của ứng dụng |
+| Linux | `--linux-package-name` | Linux package name |
+| macOS | `--mac-package-name` | Application name displayed in the menu bar |
+| macOS | `--mac-package-identifier` | Unique application identifier |
 
-Ví dụ macOS:
+Example on macOS:
 
 ```bash
 jpackage --type dmg --input build/package-input --name "Inventory Desk" --mac-package-name "Inventory" --mac-package-identifier "com.example.inventory" --app-version 2.4.1 --vendor "Example Software Ltd." --description "Desktop application for inventory management" --main-jar inventory-desktop.jar --main-class vn.example.inventory.Main --dest build/packages
 ```
 
-`--mac-package-name` có giới hạn độ dài và mục đích hiển thị riêng theo tài liệu Java 16. `--mac-package-identifier` có quy tắc ký tự riêng. Không dùng các option nền tảng trên hệ điều hành không hỗ trợ chúng.
+`--mac-package-name` has length constraints and a specific display purpose per Java 16 documentation. `--mac-package-identifier` has its own character rules. Do not use platform-specific options on operating systems that do not support them.
 
-## 11. Quoting và ký tự đặc biệt trong metadata
+## 11. Quoting and Special Characters in Metadata
 
-Các giá trị chứa dấu cách phải được truyền thành một tham số:
+Values containing spaces must be passed as a single argument:
 
 ```bash
 jpackage --name "Inventory Desk" --vendor "Example Software Ltd." --description "Desktop application for inventory management" ...
 ```
 
-Trong PowerShell, dấu nháy kép cũng gom phần có dấu cách thành một đối số. Với mô tả có dấu nháy kép bên trong, escape theo quy tắc shell đang sử dụng.
+In PowerShell, double quotes also group space-separated words into a single argument. For descriptions containing embedded double quotes, escape them according to the active shell's rules.
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 jpackage --description "Inventory manager for North warehouse" ...
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 jpackage --description 'Inventory manager for "North" warehouse' ...
 ```
 
-Nội dung Unicode như tiếng Việt có thể được truyền trong metadata, nhưng cần kiểm tra encoding của terminal, script build và backend package. Nếu package được tạo trên nhiều hệ điều hành, hãy xác minh ký tự tiếng Việt hiển thị đúng trong metadata từng định dạng.
+Unicode content such as Vietnamese can be passed in metadata, but you need to check the encoding of the terminal, build scripts, and package backend. If packages are built on multiple operating systems, verify that Vietnamese characters display properly in each format's metadata.
 
-Không đưa ký tự xuống dòng hoặc nội dung nhiều đoạn vào description nếu chưa kiểm tra cách package backend xử lý. Mô tả ngắn một dòng dễ kiểm soát hơn.
+Do not put newlines or multi-paragraph text into the description without checking how the package backend handles it. A short single-line description is easier to manage.
 
-## 12. Quản lý metadata tập trung trong quy trình build
+## 12. Centralizing Metadata Management in the Build Process
 
-Không nên sao chép name, version, vendor và description tùy tiện vào nhiều lệnh phát hành. Hãy quản lý chúng từ một nguồn cấu hình của dự án hoặc pipeline.
+Do not copy name, version, vendor, and description arbitrarily across multiple release commands. Manage them from a single configuration source in the project or pipeline.
 
-Ví dụ file cấu hình release ở mức khái niệm:
+Conceptual example of a release config file:
 
 ```text
 APP_NAME=Inventory Desk
@@ -210,79 +210,78 @@ APP_VENDOR=Example Software Ltd.
 APP_DESCRIPTION=Desktop application for inventory management
 ```
 
-Pipeline có thể đọc các giá trị này rồi truyền vào `jpackage`. Cách triển khai phụ thuộc build tool và CI đang dùng.
+The pipeline can read these values and pass them into `jpackage`. Implementation details depend on the build tool and CI in use.
 
-Các lợi ích:
+Benefits:
 
-- Build Windows, Linux và macOS dùng cùng một version.
-- Vendor và tên sản phẩm không bị sai khác giữa các installer.
-- Có thể rà soát thay đổi metadata trong lịch sử source control.
-- Quy trình phát hành dễ tái lập.
-- Giảm lỗi nhập tay giữa các lệnh.
+- Windows, Linux, and macOS builds use the exact same version.
+- Vendor and product name do not diverge across installers.
+- Metadata changes can be reviewed in source control history.
+- The release process is easily reproducible.
+- Reduces manual typing errors across commands.
 
-Không lưu secret ký số, mật khẩu hoặc private key trong file metadata. Các option trong bài chỉ dành cho thông tin mô tả package.
+Do not store signing secrets, passwords, or private keys in metadata files. The options in this lesson are strictly for descriptive package information.
 
-## 13. Kiểm tra metadata sau khi đóng gói
+## 13. Verifying Metadata After Packaging
 
-Sau khi chạy `jpackage`, hãy xác minh artifact được tạo và metadata theo định dạng đích.
+After running `jpackage`, verify the generated artifact and its metadata according to the target format.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Xác nhận application image hoặc installer xuất hiện trong thư mục `--dest`.
-2. Kiểm tra tên thư mục, launcher hoặc file package theo `--name` và `--app-version`.
-3. Dùng công cụ của hệ điều hành để xem metadata package nếu định dạng hỗ trợ.
-4. Kiểm tra vendor và description có được ghi đúng hay không.
-5. Cài thử package trên môi trường sạch của nền tảng đích.
-6. Khởi chạy ứng dụng và kiểm tra tên hiển thị, chức năng và runtime đi kèm.
-7. Lưu artifact và lệnh build để có thể tái tạo bản phát hành.
+1. Confirm the application image or installer appears in the `--dest` directory.
+2. Check the directory, launcher, or package filename against `--name` and `--app-version`.
+3. Use OS tools to inspect package metadata if supported by the format.
+4. Check whether vendor and description are recorded accurately.
+5. Test-install the package in a clean environment of the target platform.
+6. Launch the application and verify the displayed name, functionality, and bundled runtime.
+7. Archive the artifact and build command so the release can be reproduced.
 
-Đối với application image, kiểm tra cấu trúc thư mục, launcher, file cấu hình và runtime. Với installer native, kiểm tra metadata bằng công cụ tương ứng của hệ điều hành hoặc package manager.
+For an application image, verify the directory layout, launcher, configuration file, and runtime. For a native installer, inspect metadata using the corresponding OS tool or package manager.
 
-Tên file đầu ra không đủ để chứng minh toàn bộ metadata đã được ghi chính xác. Vendor và description cần được xác minh trong package metadata nếu đó là yêu cầu phát hành.
+The output filename alone is not enough to prove all metadata was recorded accurately. Vendor and description must be verified inside the package metadata if required for release.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-**Bỏ qua `--name` rồi ngạc nhiên khi tên sản phẩm là tên JAR.** Nếu không chỉ định, jpackage dùng tên main JAR hoặc module. Hãy đặt tên sản phẩm rõ ràng.
+**Omitting `--name` and being surprised when the product name is the JAR name.** If omitted, jpackage uses the main JAR or module name. Set the product name explicitly.
 
-**Nhúng version vào `--name`.** Việc này khiến tên launcher và application image thay đổi theo mỗi bản phát hành. Quản lý version bằng `--app-version`.
+**Embedding the version in `--name`.** This causes the launcher and application image names to change with every release. Manage the version with `--app-version`.
 
-**Cho rằng `--app-version` cập nhật manifest của JAR.** Option chỉ đặt version cho application/package được tạo. Cập nhật metadata bên trong JAR cần thực hiện ở bước build ứng dụng.
+**Assuming `--app-version` updates the JAR manifest.** The option only sets the version for the generated application/package. Updating metadata inside the JAR must be done during the application build step.
 
-**Không truyền vendor và description nhưng mong hệ điều hành tự suy ra.** Hai option này không có giá trị mặc định. Hãy cung cấp nếu package cần hiển thị thông tin đó.
+**Omitting vendor and description while expecting the OS to infer them.** These two options have no defaults. Supply them if the package needs to display that information.
 
-**Coi vendor là chữ ký số.** Vendor là metadata văn bản. Muốn xác thực publisher và bảo vệ tính toàn vẹn package, cần quy trình ký số riêng.
+**Treating vendor as a digital signature.** Vendor is plain-text metadata. To authenticate the publisher and protect package integrity, a separate signing process is required.
 
-**Dùng `--name` để thay mọi tên riêng theo nền tảng.** Linux và macOS có option riêng cho package name, menu bar name hoặc application identifier.
+**Using `--name` to replace every platform-specific name.** Linux and macOS have dedicated options for package name, menu bar name, or application identifier.
 
-**Không đặt dấu nháy cho giá trị có dấu cách.** Shell có thể tách một metadata thành nhiều đối số. Bao chuỗi bằng dấu nháy phù hợp.
+**Not quoting values with spaces.** The shell may split a single metadata field into multiple arguments. Wrap strings with appropriate quotes.
 
-**Giả định metadata hiển thị giống nhau trên app-image và installer.** Application image không phải installer native. Kiểm tra artifact và package metadata theo định dạng cụ thể.
+**Assuming metadata displays identically on app-image and installer.** An application image is not a native installer. Verify artifacts and package metadata per specific format.
 
-**Dùng một bộ build để tạo package cho mọi hệ điều hành.** jpackage cần chạy trên nền tảng đích và có thể yêu cầu công cụ đóng gói riêng.
+**Using one build machine to package for all operating systems.** jpackage must run on the target platform and may require platform-specific packaging tools.
 
-**Không kiểm tra version với package backend.** Một version hợp lệ theo quy ước dự án chưa chắc hợp lệ với mọi native package format. Dùng quy ước dễ tương thích và kiểm thử trên nền tảng đích.
+**Not checking the version against the package backend.** A version valid under project conventions may not be valid for every native package format. Use a compatible format and test on the target platform.
 
-## 15. Ghi nhớ
+## 15. Summary
 
-- `jpackage` trở thành công cụ production-ready từ Java 16 theo JEP 392.
-- `--name` đặt tên ứng dụng và/hoặc package; mặc định dựa trên tên main JAR hoặc module.
-- `--app-version` đặt phiên bản ứng dụng/package; mặc định là `1.0`.
-- `--vendor` xác định nhà cung cấp và không có mặc định.
-- `--description` mô tả ứng dụng và không có mặc định.
-- Giá trị có dấu cách phải được quote theo shell.
-- `--app-version` không sửa manifest hoặc version của dependency.
-- `--vendor` không thay thế ký số package hoặc xác minh publisher.
-- Metadata được thể hiện khác nhau tùy application image, installer và hệ điều hành.
-- `--linux-package-name`, `--mac-package-name` và `--mac-package-identifier` có vai trò nền tảng riêng.
-- Native installer phải được tạo trên nền tảng đích và cần công cụ phụ trợ tương ứng.
-- Kiểm tra metadata trong artifact thực tế sau khi đóng gói.
+- `jpackage` became a production-ready tool in Java 16 under JEP 392.
+- `--name` sets the application and/or package name; defaults to the main JAR or module name.
+- `--app-version` sets the application/package version; defaults to `1.0`.
+- `--vendor` identifies the publisher and has no default.
+- `--description` describes the application and has no default.
+- Values containing spaces must be quoted according to the shell.
+- `--app-version` does not modify the manifest or dependency versions.
+- `--vendor` does not replace package signing or publisher verification.
+- Metadata is represented differently depending on application image, installer, and OS.
+- `--linux-package-name`, `--mac-package-name`, and `--mac-package-identifier` have platform-specific roles.
+- Native installers must be built on the target platform and require corresponding helper tools.
+- Inspect metadata in the actual artifact after packaging.
 
-Khi quản lý bốn metadata option nhất quán, nhóm phát triển có thể tạo application image và installer dễ nhận biết, theo dõi version rõ ràng và cung cấp thông tin phát hành đáng tin cậy cho người dùng. Hãy xem các giá trị này là một phần của quy trình release và xác minh chúng trên package native mà người dùng sẽ cài đặt.
+When managing these four metadata options consistently, the development team can produce clearly identifiable application images and installers, track versions cleanly, and provide reliable release information to users. Treat these values as part of the release process and verify them on the native packages that users will install.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 392 – Packaging Tool](https://openjdk.org/jeps/392) — đưa jpackage thành công cụ production-ready trong Java 16.
-- [The jpackage Command – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html) — option name, app-version, vendor, description và cú pháp công cụ.
-- [Packaging Tool User's Guide – Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/) — chuẩn bị ứng dụng, application image và native package.
-- [Basic Packaging – Java SE 24](https://docs.oracle.com/en/java/javase/24/jpackage/basic-packaging.html) — ví dụ metadata và hành vi mặc định trong tài liệu hiện đại.
-
+- [JEP 392 – Packaging Tool](https://openjdk.org/jeps/392) — promoted jpackage to a production-ready tool in Java 16.
+- [The jpackage Command – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html) — name, app-version, vendor, description options and tool syntax.
+- [Packaging Tool User's Guide – Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/) — preparing applications, application images, and native packages.
+- [Basic Packaging – Java SE 24](https://docs.oracle.com/en/java/javase/24/jpackage/basic-packaging.html) — metadata examples and default behavior in modern documentation.

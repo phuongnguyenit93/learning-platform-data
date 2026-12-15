@@ -1,34 +1,34 @@
-# Các tham số kiểu đầu vào, trạng thái và đầu ra của Gatherer
+# Input, State, and Output Type Parameters of Gatherer
 
-## Gatherer tùy biến
+## Custom Gatherers
 
-Trong module `JAVA_VERSION_JAVA22` — học các tính năng được giới thiệu trong Java 22 còn hữu ích ở Java hiện đại — Gatherer là phần mở rộng của Stream API đáng tiếp tục sử dụng. Stream Gatherers xuất hiện dưới dạng preview ở JDK 22, có vòng preview tiếp theo ở JDK 23 và được hoàn thiện thành API chính thức ở JDK 24 theo JEP 485. Vì vậy, các ví dụ trong bài dùng API ổn định từ JDK 24 trở lên; không cần bật preview khi chạy trên các JDK này.
+In the `JAVA_VERSION_JAVA22` module — learning features introduced in Java 22 that remain useful in modern Java — `Gatherer` is an extension to the Stream API worth continuing to use. Stream Gatherers appeared as a preview feature in JDK 22, had a second preview round in JDK 23, and were finalized as an official API in JDK 24 under JEP 485. Therefore, the examples in this article use the stable API from JDK 24 and later; enabling preview features is not required when running on these JDKs.
 
-`Gatherer<T, A, R>` mô tả một phép toán trung gian có thể nhận các phần tử từ stream, giữ trạng thái khi cần, rồi phát ra các phần tử cho bước tiếp theo. Một phần tử đầu vào có thể tạo ra không phần tử đầu ra, một phần tử đầu ra hoặc nhiều phần tử đầu ra. Gatherer cũng có thể giữ dữ liệu lại và chỉ phát kết quả khi đã đọc hết đầu vào.
+`Gatherer<T, A, R>` describes an intermediate operation that can receive elements from a stream, maintain state when needed, and emit elements to the next step. One input element can produce zero output elements, one output element, or multiple output elements. A Gatherer can also hold data and emit results only after reading all input.
 
-Ba tham số kiểu của `Gatherer` xác định ba vai trò riêng:
+The three type parameters of `Gatherer` define three distinct roles:
 
 ```java
 public interface Gatherer<T, A, R> {
-    // T: kiểu phần tử đầu vào
-    // A: kiểu trạng thái trung gian
-    // R: kiểu phần tử đầu ra
+    // T: the type of input elements
+    // A: the type of intermediate state
+    // R: the type of output elements
 }
 ```
 
-| Tham số | Ý nghĩa | Câu hỏi cần trả lời khi thiết kế |
+| Parameter | Meaning | Question to answer during design |
 | --- | --- | --- |
-| `T` | Kiểu của từng phần tử mà Gatherer nhận từ stream nguồn | Mỗi lần xử lý, tôi nhận loại dữ liệu nào? |
-| `A` | Kiểu của trạng thái trung gian mà Gatherer dùng để ghi nhớ thông tin giữa các lần xử lý | Tôi cần lưu lại điều gì để xử lý phần tử tiếp theo? |
-| `R` | Kiểu của từng phần tử mà Gatherer gửi xuống bước tiếp theo | Stream kết quả sẽ chứa loại dữ liệu nào? |
+| `T` | The type of each element that the Gatherer receives from the source stream | What kind of data do I receive on each processing step? |
+| `A` | The type of intermediate state that the Gatherer uses to remember information between processing steps | What do I need to store to process the next element? |
+| `R` | The type of each element that the Gatherer sends to the next step | What kind of data will the resulting stream contain? |
 
-`T` và `R` có thể giống hoặc khác nhau. `A` thường là chi tiết triển khai nội bộ; nó không nhất thiết xuất hiện trong stream kết quả.
+`T` and `R` can be the same or different. `A` is usually an internal implementation detail; it does not necessarily appear in the resulting stream.
 
-## 1. T — kiểu phần tử đầu vào
+## 1. T — input element type
 
-`T` là kiểu phần tử được truyền vào hàm tích hợp (`integrator`). Nếu stream nguồn là `Stream<Employee>`, một Gatherer xử lý trực tiếp các phần tử đó thường có `T` là `Employee`.
+`T` is the element type passed to the integration function (`integrator`). If the source stream is `Stream<Employee>`, a Gatherer that processes those elements directly typically has `T` as `Employee`.
 
-Ví dụ, Gatherer nhận chuỗi và phát ra độ dài của chuỗi có thể được khai báo với `T` là `String` và `R` là `Integer`:
+For example, a Gatherer that receives strings and emits string lengths can be declared with `T` as `String` and `R` as `Integer`:
 
 ```java
 static Gatherer<String, Void, Integer> textLength() {
@@ -44,17 +44,17 @@ List<Integer> lengths = Stream.of("Java", "Gatherer", "Stream")
 // [4, 8, 6]
 ```
 
-Ở đây, `text` có kiểu `String`, còn giá trị được gửi xuống downstream có kiểu `Integer`. Gatherer không cần giữ dữ liệu giữa các phần tử nên tham số trạng thái là `Void`.
+Here, `text` has type `String`, while the value sent downstream has type `Integer`. The Gatherer does not need to hold data between elements, so the state parameter is `Void`.
 
-Khi gọi `Stream.gather`, kiểu đầu vào của Gatherer phải có thể nhận các phần tử của stream. Chữ ký API cho phép Gatherer nhận `T` hoặc một kiểu cha của `T` thông qua `Gatherer<? super T, ?, R>`.
+When calling `Stream.gather`, the input type of the Gatherer must be able to accept the stream's elements. The API signature allows the Gatherer to accept `T` or a supertype of `T` via `Gatherer<? super T, ?, R>`.
 
-## 2. A — kiểu trạng thái trung gian
+## 2. A — intermediate state type
 
-`A` là kiểu của đối tượng trạng thái mà Gatherer dùng để ghi nhớ thông tin giữa các lần gọi `integrator`. Trạng thái có thể chứa bộ đếm, phần tử trước đó, tập hợp đã gặp, bộ đệm hoặc dữ liệu tích lũy.
+`A` is the type of the state object that the Gatherer uses to remember information between calls to `integrator`. The state can hold counters, previous elements, seen sets, buffers, or accumulated data.
 
-Trạng thái được tạo bởi `initializer()`. Mỗi phần tử đầu vào sau đó được xử lý cùng trạng thái hiện tại. Khi Gatherer chạy song song và có combiner phù hợp, mỗi phân vùng đầu vào có thể có trạng thái riêng; các trạng thái đó được kết hợp sau khi xử lý xong phân vùng.
+The state is created by `initializer()`. Each input element is then processed along with the current state. When a Gatherer runs in parallel and has an appropriate combiner, each input partition can have its own state; those states are combined after the partitions finish processing.
 
-Ví dụ sau tạo một Gatherer tính tổng lũy kế. `A` là `long[]`, dùng một phần tử mảng để lưu tổng hiện tại; `R` là `Long`, kiểu giá trị được phát ra sau mỗi lần cộng:
+The following example creates a Gatherer that computes a running total. `A` is `long[]`, using a single array element to store the current sum; `R` is `Long`, the type of value emitted after each addition:
 
 ```java
 static Gatherer<Integer, long[], Long> runningTotal() {
@@ -74,13 +74,13 @@ List<Long> totals = Stream.of(2, 3, 4)
 // [2, 5, 9]
 ```
 
-Mỗi lần tích hợp, `state[0]` được cập nhật rồi giá trị mới được gửi xuống downstream. Thứ tự tích lũy ảnh hưởng đến kết quả, vì vậy ví dụ dùng `ofSequential` và không cung cấp hàm kết hợp.
+On each integration, `state[0]` is updated and the new value is sent downstream. The order of accumulation affects the result, so the example uses `ofSequential` and does not provide a combining function.
 
-### Khi không cần trạng thái
+### When state is not needed
 
-Nếu phép biến đổi không cần ghi nhớ thông tin giữa các phần tử, dùng `Void` cho `A` và overload `Gatherer.of` nhận trực tiếp một integrator. Ví dụ `textLength()` ở trên là một Gatherer không trạng thái.
+If the transformation does not need to remember information between elements, use `Void` for `A` and the `Gatherer.of` overload that accepts an integrator directly. The `textLength()` example above is a stateless Gatherer.
 
-Khi khai báo kiểu trả về của một factory, có thể dùng dấu `?` để ẩn kiểu trạng thái khỏi mã gọi:
+When declaring the return type of a factory, you can use `?` to hide the state type from calling code:
 
 ```java
 static <T, R> Gatherer<T, ?, R> mapGatherer(
@@ -91,17 +91,17 @@ static <T, R> Gatherer<T, ?, R> mapGatherer(
 }
 ```
 
-`Void` diễn tả Gatherer không dùng trạng thái; `?` diễn tả mã gọi không cần biết kiểu trạng thái cụ thể. Hai cách viết phục vụ hai mục đích khác nhau.
+`Void` expresses that the Gatherer does not use state; `?` expresses that calling code does not need to know the concrete state type. The two forms serve different purposes.
 
-## 3. R — kiểu phần tử đầu ra
+## 3. R — output element type
 
-`R` là kiểu phần tử được chuyển đến downstream thông qua `Gatherer.Downstream<? super R>`. Stream trả về từ `gather` có phần tử kiểu `R`.
+`R` is the element type passed downstream via `Gatherer.Downstream<? super R>`. The stream returned from `gather` has elements of type `R`.
 
-Một Gatherer có thể phát ra nhiều giá trị `R` trong một lần tích hợp, không phát giá trị nào trong lần đó, hoặc đợi đến `finisher()` mới phát kết quả. Vì thế, không nên hiểu `R` là kiểu trả về của một phép gọi `integrator`; `integrator` điều khiển việc phát ra không, một hay nhiều phần tử `R`.
+A Gatherer can emit multiple `R` values during a single integration, emit no values during that step, or wait until `finisher()` to emit results. Therefore, `R` should not be understood as the return type of a single `integrator` invocation; `integrator` controls emitting zero, one, or multiple `R` elements.
 
-Ví dụ `textLength()` có `T = String`, `A = Void`, `R = Integer`. Ví dụ `runningTotal()` có `T = Integer`, `A = long[]`, `R = Long`. Hai ví dụ cho thấy kiểu đầu vào, kiểu trạng thái và kiểu đầu ra độc lập với nhau.
+The `textLength()` example has `T = String`, `A = Void`, `R = Integer`. The `runningTotal()` example has `T = Integer`, `A = long[]`, `R = Long`. Both examples show that the input type, state type, and output type are independent of one another.
 
-Một Gatherer dựng sẵn cũng thể hiện rõ vai trò của `R`. `Gatherers.windowFixed(3)` nhận từng phần tử `Integer` và phát ra các cửa sổ kiểu `List<Integer>`:
+A built-in Gatherer also clearly demonstrates the role of `R`. `Gatherers.windowFixed(3)` takes individual `Integer` elements and emits windows of type `List<Integer>`:
 
 ```java
 Gatherer<Integer, ?, List<Integer>> windows = Gatherers.windowFixed(3);
@@ -113,30 +113,30 @@ List<List<Integer>> batches = Stream.of(1, 2, 3, 4, 5)
 // [[1, 2, 3], [4, 5]]
 ```
 
-Kiểu trạng thái nội bộ của Gatherer dựng sẵn được ẩn bằng `?`; kiểu đầu ra vẫn được thể hiện rõ là `List<Integer>`.
+The internal state type of the built-in Gatherer is hidden with `?`; the output type is still explicitly shown as `List<Integer>`.
 
-## 4. Ba tham số kiểu kết nối với bốn hàm của Gatherer
+## 4. How the three type parameters connect to the four Gatherer functions
 
-Gatherer được mô tả bởi bốn hàm. Chúng phối hợp để quản lý trạng thái và luồng dữ liệu:
+A Gatherer is described by four functions. They work together to manage state and data flow:
 
-| Hàm | Kiểu hàm | Vai trò |
+| Function | Function type | Role |
 | --- | --- | --- |
-| `initializer()` | `Supplier<A>` | Tạo trạng thái ban đầu. |
-| `integrator()` | `Integrator<A, T, R>` | Nhận trạng thái `A`, một phần tử `T` và downstream; cập nhật trạng thái hoặc phát các phần tử `R`. |
-| `combiner()` | `BinaryOperator<A>` | Kết hợp hai trạng thái `A` thành một trạng thái `A` khi xử lý song song. |
-| `finisher()` | `BiConsumer<A, Downstream<? super R>>` | Thực hiện hành động cuối cùng, có thể phát thêm phần tử `R` sau khi hết đầu vào. |
+| `initializer()` | `Supplier<A>` | Creates the initial state. |
+| `integrator()` | `Integrator<A, T, R>` | Receives state `A`, an element `T`, and downstream; updates state or emits `R` elements. |
+| `combiner()` | `BinaryOperator<A>` | Combines two `A` states into one `A` state during parallel processing. |
+| `finisher()` | `BiConsumer<A, Downstream<? super R>>` | Performs the final action, optionally emitting additional `R` elements after input ends. |
 
-Luồng xử lý tuần tự có thể hình dung như sau:
+Sequential processing flow can be visualized as follows:
 
-1. `initializer()` tạo một trạng thái `A`.
-2. Với mỗi phần tử `T`, `integrator()` nhận trạng thái và phần tử đó. Nó có thể cập nhật `A`, gửi một hoặc nhiều `R` xuống downstream, hoặc không gửi gì.
-3. Khi upstream kết thúc, `finisher()` có thể sử dụng trạng thái cuối cùng để phát thêm `R`.
+1. `initializer()` creates a state `A`.
+2. For each element `T`, `integrator()` receives the state and that element. It can update `A`, send one or more `R` elements downstream, or send nothing.
+3. When upstream ends, `finisher()` can use the final state to emit additional `R` elements.
 
-`combiner()` được dùng khi Gatherer hỗ trợ xử lý song song. Runtime có thể chia đầu vào thành các phân vùng, tạo trạng thái riêng cho từng phân vùng, tích hợp dữ liệu rồi kết hợp các trạng thái trước khi hoàn tất. Vì vậy, combiner phải thực sự hợp nhất được kết quả trung gian theo đúng ý nghĩa của phép biến đổi. Nếu không thể định nghĩa phép kết hợp đúng, hãy dùng Gatherer tuần tự.
+`combiner()` is used when the Gatherer supports parallel processing. The runtime can split the input into partitions, create separate state for each partition, integrate data, and then combine the states before finishing. Therefore, the combiner must genuinely merge intermediate results according to the semantics of the transformation. If a correct combining operation cannot be defined, use a sequential Gatherer.
 
-### Ví dụ có combiner và finisher
+### Example with combiner and finisher
 
-Gatherer sau tìm giá trị lớn nhất và chỉ phát ra một phần tử khi đã xử lý xong đầu vào. Trạng thái `MaxState` lưu giá trị lớn nhất đã gặp. Combiner hợp nhất hai trạng thái bằng cách lấy giá trị lớn hơn; finisher phát kết quả cuối cùng.
+The following Gatherer finds the maximum value and emits only a single element once all input has been processed. The `MaxState` state stores the largest value seen so far. The combiner merges two states by taking the larger value; the finisher emits the final result.
 
 ```java
 static final class MaxState {
@@ -180,47 +180,47 @@ List<Integer> maximum = Stream.of(3, 8, 2, 7)
 // [8]
 ```
 
-Ở ví dụ này, `T` và `R` đều là `Integer`, nhưng `A` là `MaxState`. Integrator chỉ cập nhật trạng thái, không phát kết quả ngay. Combiner có thể gộp hai trạng thái vì phép lấy giá trị lớn nhất có thể được thực hiện theo nhiều cách chia nhóm mà vẫn cho cùng kết quả. Finisher phát một giá trị sau khi các trạng thái đã được hợp nhất. Nếu chỉ cần tìm giá trị lớn nhất của stream trong ứng dụng thực tế, `Stream.max` thường là lựa chọn đơn giản hơn; ví dụ này nhằm minh họa vai trò của `A`, `combiner()` và `finisher()`.
+In this example, `T` and `R` are both `Integer`, while `A` is `MaxState`. The integrator only updates state and does not emit results immediately. The combiner can merge two states because taking the maximum can be grouped in multiple ways and still yield the same result. The finisher emits one value after the states have been merged. If you only need to find the maximum value of a stream in a real application, `Stream.max` is usually a simpler choice; this example is meant to illustrate the roles of `A`, `combiner()`, and `finisher()`.
 
-## 5. Phân biệt hai giá trị boolean
+## 5. Distinguishing the two boolean values
 
-`Integrator.integrate` và `Downstream.push` đều trả về `boolean`, nhưng chúng trả lời hai câu hỏi khác nhau:
+`Integrator.integrate` and `Downstream.push` both return `boolean`, but they answer two different questions:
 
-- `downstream.push(result)` trả về `true` nếu downstream còn nhận phần tử; trả về `false` nếu downstream không nhận thêm phần tử nào nữa.
-- `integrate(state, element, downstream)` trả về `true` nếu Gatherer muốn tiếp tục nhận phần tử đầu vào; trả về `false` nếu Gatherer muốn dừng tích hợp.
+- `downstream.push(result)` returns `true` if downstream is still accepting elements; it returns `false` if downstream will accept no more elements.
+- `integrate(state, element, downstream)` returns `true` if the Gatherer wants to continue receiving input elements; it returns `false` if the Gatherer wants to stop integrating.
 
-Với Gatherer có thể dừng khi downstream đã đủ dữ liệu, thường nên trả trực tiếp kết quả của `push`, như trong ví dụ chuyển đổi chuỗi hoặc tính tổng lũy kế. Khi integrator trả về `false`, runtime xem như không còn phần tử đầu vào nào cần chuyển cho integrator đó. `Downstream.isRejecting()` cho biết theo cách best-effort rằng bước kế tiếp đã biết là không muốn nhận thêm dữ liệu.
+For a Gatherer that can stop once downstream has enough data, it is usually best to return the result of `push` directly, as in the string transformation or running total examples. When the integrator returns `false`, the runtime treats it as if there are no more input elements to pass to that integrator. `Downstream.isRejecting()` indicates on a best-effort basis that the next step is already known not to want more data.
 
-## 6. Chọn cách tạo Gatherer
+## 6. Choosing how to create a Gatherer
 
-Các factory method giúp thể hiện rõ Gatherer có trạng thái hay không và có hỗ trợ kết hợp song song hay không:
+The factory methods make it clear whether a Gatherer is stateful and whether it supports parallel combining:
 
-| Factory | Trường hợp sử dụng |
+| Factory | Use case |
 | --- | --- |
-| `Gatherer.of(integrator)` | Gatherer không trạng thái, không cần finisher riêng; có thể chạy song song. |
-| `Gatherer.of(integrator, finisher)` | Gatherer không trạng thái nhưng cần hành động cuối; có thể chạy song song. |
-| `Gatherer.of(initializer, integrator, combiner, finisher)` | Gatherer có trạng thái và có thể định nghĩa cách kết hợp trạng thái để hỗ trợ song song. |
-| `Gatherer.ofSequential(initializer, integrator)` | Gatherer có trạng thái, xử lý tuần tự và không cần finisher riêng. |
-| `Gatherer.ofSequential(initializer, integrator, finisher)` | Gatherer có trạng thái, xử lý tuần tự và cần hành động cuối. |
+| `Gatherer.of(integrator)` | Stateless Gatherer, no separate finisher needed; can run in parallel. |
+| `Gatherer.of(integrator, finisher)` | Stateless Gatherer that needs a final action; can run in parallel. |
+| `Gatherer.of(initializer, integrator, combiner, finisher)` | Stateful Gatherer that can define how to combine states to support parallelism. |
+| `Gatherer.ofSequential(initializer, integrator)` | Stateful Gatherer, processed sequentially, no separate finisher needed. |
+| `Gatherer.ofSequential(initializer, integrator, finisher)` | Stateful Gatherer, processed sequentially, needs a final action. |
 
-Các overload không nhận finisher dùng finisher mặc định, tức không thực hiện hành động bổ sung ở cuối luồng. Các overload tuần tự dùng combiner mặc định, biểu thị rằng Gatherer chỉ được đánh giá tuần tự.
+Overloads without a finisher use the default finisher, which performs no additional action at the end of the stream. Sequential overloads use the default combiner, indicating that the Gatherer is evaluated only sequentially.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-- **Dùng `R` làm kiểu trạng thái:** `R` là kiểu phần tử được phát xuống downstream; dữ liệu ghi nhớ giữa các lần tích hợp thuộc `A`.
-- **Cho rằng một `T` luôn tạo đúng một `R`:** integrator có thể phát không, một hoặc nhiều kết quả, và finisher cũng có thể phát kết quả.
-- **Chia sẻ trạng thái giữa các lần chạy:** tạo trạng thái qua `initializer()` thay vì đặt dữ liệu thay đổi trong biến `static` hoặc dùng chung giữa các pipeline. Khi chạy song song, mỗi phân vùng cần trạng thái riêng.
-- **Cung cấp combiner không đúng:** combiner phải hợp nhất được hai trạng thái trung gian mà không làm sai kết quả. Không nên thêm combiner chỉ để bật song song nếu phép biến đổi phụ thuộc thứ tự.
-- **Giữ lại `state` hoặc `downstream`:** không lưu các tham chiếu này để sử dụng ngoài thời gian gọi callback tương ứng. Gatherer không được giữ hoặc chia sẻ chúng sang thread khác.
-- **Nhầm ý nghĩa của `boolean`:** kết quả của `push` nói downstream còn nhận dữ liệu hay không; kết quả của `integrate` nói Gatherer còn muốn nhận đầu vào hay không.
+- **Using `R` as the state type:** `R` is the element type emitted downstream; data remembered between integrations belongs in `A`.
+- **Assuming one `T` always produces exactly one `R`:** an integrator can emit zero, one, or multiple results, and the finisher can also emit results.
+- **Sharing state across runs:** create state via `initializer()` instead of placing mutable data in a `static` variable or sharing it across pipelines. In parallel execution, each partition needs its own state.
+- **Providing an incorrect combiner:** a combiner must merge two intermediate states without corrupting the result. Do not add a combiner just to enable parallelism if the transformation depends on order.
+- **Retaining `state` or `downstream`:** do not store these references for use outside the duration of the corresponding callback invocation. A Gatherer must not retain or share them across threads.
+- **Confusing the meaning of the `boolean` values:** the result of `push` tells whether downstream still accepts data; the result of `integrate` tells whether the Gatherer still wants to receive input.
 
-Khi nối các Gatherer bằng `andThen`, kiểu đầu ra `R` của Gatherer trước trở thành kiểu đầu vào mà Gatherer sau phải nhận. Kiểu trạng thái của mỗi Gatherer vẫn độc lập và có thể được ẩn bằng `?`.
+When chaining Gatherers with `andThen`, the output type `R` of the preceding Gatherer becomes the input type that the following Gatherer must accept. The state type of each Gatherer remains independent and can be hidden with `?`.
 
-## Kết luận
+## Conclusion
 
-Khi đọc `Gatherer<T, A, R>`, hãy lần lượt xác định dữ liệu đi vào (`T`), thông tin cần giữ giữa các lần xử lý (`A`) và dữ liệu đi ra (`R`). Sau đó chọn cách tạo trạng thái, tích hợp phần tử, kết hợp trạng thái và hoàn tất sao cho đúng với thứ tự và khả năng chạy song song của phép biến đổi. Cách phân biệt này giúp thiết kế Gatherer có kiểu rõ ràng và tránh nhầm lẫn giữa trạng thái nội bộ với dữ liệu của stream kết quả.
+When reading `Gatherer<T, A, R>`, identify in turn the incoming data (`T`), the information that must be kept between processing steps (`A`), and the outgoing data (`R`). Then choose how to initialize state, integrate elements, combine states, and finish so that they match the ordering and parallelism capabilities of the transformation. This distinction helps you design Gatherers with clear types and avoid confusing internal state with the resulting stream's data.
 
-## Tài liệu tham khảo
+## References
 
 - [Gatherer — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html)
 - [Gatherer.Integrator — Java SE 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.html)

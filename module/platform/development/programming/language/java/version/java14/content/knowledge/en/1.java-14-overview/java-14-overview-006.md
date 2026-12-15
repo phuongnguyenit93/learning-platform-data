@@ -1,60 +1,60 @@
-# Tra cứu hợp đồng API và phạm vi hỗ trợ theo nền tảng
+# Looking Up API Contracts and Platform Support Scope
 
-> **Phạm vi và tính cập nhật (11/2026):** Bài học nằm trong chủ đề Java 14 nhưng sử dụng phương pháp tra cứu vẫn đúng cho Java hiện nay. Java 14 là bản **non-LTS** cũ, không còn là bản phù hợp để chọn cho dự án triển khai mới. Tính đến tháng 11/2026, Oracle công bố Java 27 là release mới nhất và Java 25 là LTS mới nhất. Tài liệu Java 14 chỉ dùng để đối chiếu một yêu cầu tương thích cũ; với sản phẩm hiện tại hãy chọn JDK được nhà cung cấp còn bảo trì và đọc đặc tả của chính release đó.
+> **Scope and currency (11/2026):** This lesson sits within the Java 14 topic, yet uses lookup methods that remain valid for modern Java. Java 14 is an old **non-LTS** release and is no longer suitable for new deployment projects. As of November 2026, Oracle lists Java 27 as the latest release and Java 25 as the latest LTS. Java 14 documentation is used only to verify legacy compatibility requirements; for current products, choose a vendor-maintained JDK and read the specification of that exact release.
 
-## 1. Cần tìm được những gì?
+## 1. What must you find?
 
-Mỗi lần muốn dùng một API Java, người phát triển cần xác minh được:
+Whenever you want to use a Java API, a developer needs to verify:
 
-1. **Hợp đồng API:** Chữ ký phương thức, tham số, giá trị trả về, điều kiện đầu vào, ngoại lệ, hành vi khi gặp trường hợp biên và cam kết về luồng.
-2. **Phiên bản:** API được thêm từ release nào, có trong bản Java tối thiểu của sản phẩm không, có bị deprecated/removed hoặc đang ở trạng thái preview không?
-3. **Ranh giới nền tảng:** Đây là Java SE chuẩn, API riêng của JDK, Android SDK, Jakarta EE hay thư viện bên thứ ba?
-4. **Môi trường đích:** Runtime có module liên quan không? JDK vendor nào? OS và kiến trúc CPU nào được hỗ trợ? Chức năng có phụ thuộc file system, quyền truy cập hoặc native library không?
-5. **Bằng chứng:** Tài liệu chính thức của release đích, kết quả biên dịch bằng `--release` và kết quả kiểm thử trên runtime thật.
+1. **API contract:** Method signature, parameters, return value, input preconditions, exceptions, edge-case behavior, and thread-safety guarantees.
+2. **Version:** In which release was the API added, is it included in the product's minimum Java version, is it deprecated/removed, or is it in preview?
+3. **Platform boundary:** Is it standard Java SE, a JDK-specific API, Android SDK, Jakarta EE, or a third-party library?
+4. **Target environment:** Does the runtime include the required module? Which JDK vendor? Which OS and CPU architectures are supported? Does the functionality depend on the filesystem, permissions, or native libraries?
+5. **Evidence:** Official documentation for the target release, compilation results with `--release`, and test results on the actual runtime.
 
-**IDE gợi ý được một tên phương thức không phải bằng chứng rằng API đó có trong Java 14 hoặc chạy trên mọi nền tảng.**
+**IDE autocomplete suggesting a method name is not proof that the API exists in Java 14 or runs on every platform.**
 
-## 2. Đọc «hợp đồng» trong Javadoc
+## 2. Reading the "contract" in Javadoc
 
-Hợp đồng API là những hành vi được **đặc tả công khai** và người sử dụng có thể dựa vào. Khi mở trang Javadoc, hãy đọc:
+An API contract is the **publicly specified** behavior that callers can rely on. When opening a Javadoc page, check:
 
-| Mục trong tài liệu | Cần kiểm tra |
+| Documentation section | What to verify |
 | --- | --- |
-| **Module / Package / Class / Method** | Đúng module, class và overload (cùng tên nhưng tham số khác nhau có thể có hợp đồng khác nhau). |
-| **Signature** | Visibility, static/instance, kiểu tham số, generic, kiểu trả về và ngoại lệ được khai báo. |
-| **Description / Parameters / Returns** | Giới hạn đầu vào, xử lý `null`, ý nghĩa kết quả, điều kiện và các đảm bảo cụ thể. |
-| **Throws** | Khi nào xảy ra ngoại lệ, ứng dụng cần bắt hay xử lý trường hợp nào. |
-| **Since** | API lần đầu xuất hiện ở release nào; mốc này không bảo đảm mọi môi trường đều hỗ trợ hoặc API không thay đổi ở release mới. |
-| **Deprecated / forRemoval** | Không nên mặc định sử dụng API cho mã mới; tìm lý do, phiên bản và phương án thay thế hiện hành. |
-| **API Note / Implementation Requirements / Implementation Note** | Phân biệt gợi ý sử dụng, yêu cầu đối với mọi implementation và thông tin về cách triển khai cụ thể. |
-| **Specified by / Overrides** | Hợp đồng ở interface/superclass mà phương thức phải tuân theo. |
+| **Module / Package / Class / Method** | Exact module, class, and overload (same name with different parameters may have different contracts). |
+| **Signature** | Visibility, static/instance, parameter types, generics, return type, and declared exceptions. |
+| **Description / Parameters / Returns** | Input constraints, `null` handling, meaning of the return value, preconditions, and specific guarantees. |
+| **Throws** | When exceptions occur, and which cases the application must catch or handle. |
+| **Since** | In which release the API first appeared; this milestone does not guarantee every environment supports it or that the API remained unchanged in newer releases. |
+| **Deprecated / forRemoval** | Do not default to using it in new code; look up the reason, version, and current replacement. |
+| **API Note / Implementation Requirements / Implementation Note** | Distinguish usage guidance, requirements for all implementations, and details of a specific implementation. |
+| **Specified by / Overrides** | Contract on the interface/superclass that the method must obey. |
 
-Ví dụ, `Path.of("logs", "app.log")` tạo đối tượng `Path` theo file-system provider; nó **không tạo file** và **không bảo đảm** kết quả dạng chuỗi dùng cùng dấu phân cách trên mọi hệ điều hành. `Files.move(..., ATOMIC_MOVE)` có thể ném `AtomicMoveNotSupportedException` nếu file system không hỗ trợ thao tác nguyên tử. Hai chi tiết này là một phần hợp đồng cần đọc trước khi thiết kế chương trình.
+For example, `Path.of("logs", "app.log")` constructs a `Path` object via the filesystem provider; it **does not create a file** and **does not guarantee** that its string representation uses the same separator across all operating systems. `Files.move(..., ATOMIC_MOVE)` may throw `AtomicMoveNotSupportedException` if the filesystem does not support atomic operations. Both details are part of the contract you must read before designing the program.
 
-Với cú pháp và ngữ nghĩa ngôn ngữ, dùng **Java Language Specification (JLS)**; với mô hình máy ảo và bytecode, dùng **Java Virtual Machine Specification (JVMS)**; với hành vi API, dùng **Javadoc API Specification**; với `javac`, `jdeps` hoặc `jlink`, dùng **JDK Tool Specifications**. JEP giải thích sự thay đổi và trạng thái một tính năng nhưng không thay thế tài liệu API của bản phát hành cụ thể.
+For language syntax and semantics, use the **Java Language Specification (JLS)**; for VM model and bytecode, use the **Java Virtual Machine Specification (JVMS)**; for API behavior, use the **Javadoc API Specification**; for `javac`, `jdeps`, or `jlink`, use the **JDK Tool Specifications**. JEPs explain changes and feature status, but do not replace the API documentation of a specific release.
 
-## 3. Phạm vi hỗ trợ có nhiều chiều
+## 3. Support scope has multiple dimensions
 
-| Chiều | Câu hỏi xác minh | Nguồn chính |
+| Dimension | Verification question | Primary source |
 | --- | --- | --- |
-| Ngôn ngữ / bytecode | Cú pháp và class file có phù hợp bản Java tối thiểu không? | JLS/JVMS, `javac --release`. |
-| API Java SE | Class/method có trong Java SE của release đích không? | Javadoc theo release. |
-| API riêng của JDK | API nằm trong module `jdk.*` hay đặc thù implementation? | Nhánh JDK của Javadoc, tài liệu vendor. |
-| Module runtime | Module cần thiết có trong ảnh runtime được đóng gói không? | `java --list-modules`, `java --describe-module`, cấu hình `jlink`. |
-| Vendor và bản cập nhật | JDK binary, security updates và vòng đời hỗ trợ thế nào? | Vendor release notes và support roadmap. |
-| OS / CPU | Đúng phiên bản Linux/Windows/macOS, x64/AArch64 có được chứng nhận không? | Certified System Configurations của **đúng vendor + JDK release**. |
-| Khả năng môi trường | Có quyền file, thiết bị, GUI, TLS, filesystem features, native libs không? | Javadoc, tài liệu OS/provider và test thực tế. |
-| Nền tảng khác | Android/Jakarta EE/dependency có hợp đồng riêng không? | Android API level, Jakarta spec, tài liệu thư viện. |
+| Language / bytecode | Do syntax and class files fit the minimum Java version? | JLS/JVMS, `javac --release`. |
+| Java SE API | Is the class/method in Java SE for the target release? | Release-specific Javadoc. |
+| JDK-specific API | Is the API in a `jdk.*` module or implementation-specific? | JDK branch of Javadoc, vendor docs. |
+| Runtime modules | Are required modules present in the packaged runtime image? | `java --list-modules`, `java --describe-module`, `jlink` config. |
+| Vendor and updates | What are the JDK binary, security updates, and support lifecycle? | Vendor release notes and support roadmap. |
+| OS / CPU | Is the exact Linux/Windows/macOS version, x64/AArch64 certified? | Certified System Configurations for the **exact vendor + JDK release**. |
+| Environment capabilities | Are file permissions, devices, GUI, TLS, filesystem features, native libs available? | Javadoc, OS/provider docs, and actual tests. |
+| Other platforms | Do Android/Jakarta EE/dependencies have separate contracts? | Android API level, Jakarta specs, library documentation. |
 
-Java SE cung cấp các module như `java.base`, `java.net.http`, `java.sql`. Bộ JDK còn có các module như `jdk.jdeps`, `jdk.jlink` và các tiện ích khác; module JDK-specific không mặc nhiên thuộc hợp đồng của mọi Java SE implementation. Không suy luận API chỉ từ tên package; xem **module và nhánh Java SE/JDK** của Javadoc.
+Java SE provides modules such as `java.base`, `java.net.http`, and `java.sql`. The JDK also includes modules like `jdk.jdeps`, `jdk.jlink`, and other utilities; JDK-specific modules are not automatically part of every Java SE implementation's contract. Do not infer an API solely from its package name; check the **module and Java SE/JDK section** of the Javadoc.
 
-Khả năng chạy đa nền tảng của bytecode không biến mọi API thành chức năng luôn sẵn có. OS, CPU, container, file-system provider, quyền và module đã đóng gói đều có thể ảnh hưởng hành vi.
+Cross-platform bytecode portability does not make every API uniformly available everywhere. OS, CPU, container, filesystem provider, permissions, and packaged modules can all affect behavior.
 
-## 4. Quy trình tra cứu thực hành
+## 4. Practical lookup workflow
 
-### Bước 1 — Xác định chính xác đích cần hỗ trợ
+### Step 1 — Identify the exact target to support
 
-Ghi rõ Java release tối thiểu, JDK dùng để build, JDK thực tế dùng để chạy, vendor/update, OS/CPU, container và các thư viện phụ thuộc. Chạy:
+Write down the minimum Java release, JDK used for building, actual JDK used at runtime, vendor/update, OS/CPU, container, and library dependencies. Run:
 
 ```bash
 java --version
@@ -63,63 +63,63 @@ javac --help
 java --list-modules
 ```
 
-`java --version` trong terminal có thể khác Java toolchain của Gradle/Maven và khác runtime production. Kiểm tra riêng các môi trường đó. `javac --help` cho biết compiler hiện tại có hỗ trợ release mục tiêu của `--release` hay không.
+`java --version` in the terminal may differ from Gradle/Maven's Java toolchain and from the production runtime. Check those environments separately. `javac --help` shows whether the current compiler supports the target release of `--release`.
 
-### Bước 2 — Mở đúng tài liệu API của release
+### Step 2 — Open the exact release API documentation
 
-- [Javadoc Java SE 14 / JDK 14](https://docs.oracle.com/en/java/javase/14/docs/api/index.html) — kiểm tra tương thích với Java 14.
-- [Javadoc Java SE 25 / JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — một bản LTS hiện hành.
-- [Javadoc Java SE 27 / JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — release Java SE mới nhất khi biên soạn.
+- [Javadoc Java SE 14 / JDK 14](https://docs.oracle.com/en/java/javase/14/docs/api/index.html) — check Java 14 compatibility.
+- [Javadoc Java SE 25 / JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — a current LTS release.
+- [Javadoc Java SE 27 / JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — the latest Java SE release at the time of writing.
 
-Tìm **tên đầy đủ** gồm package và method, xác nhận đúng overload, rồi đọc `Since`, `Throws`, điều kiện sử dụng và ghi chú provider. Nếu phải tương thích Java 14 thì bắt buộc đối chiếu với **Javadoc 14**; nếu đang viết ứng dụng mới, dùng tài liệu của JDK mà dự án chọn hiện nay.
+Look up the **full name** including package and method, confirm the exact overload, and read `Since`, `Throws`, preconditions, and provider notes. If Java 14 compatibility is required, you must check **Javadoc 14**; if writing a new application, use the documentation of the JDK your project currently selects.
 
-### Bước 3 — Xác định tính ổn định và vòng đời
+### Step 3 — Check stability and lifecycle
 
-Xem danh sách **Deprecated API**, **Preview API**, **New API** (nếu tài liệu release cung cấp), cùng release notes. Không dựa vào API internal/không export, API thử nghiệm ở bản Java cũ, hay biện pháp lách encapsulation để xây mã production. `@since 11` chỉ nói thời điểm xuất hiện; không chứng minh API chưa bị deprecated và cũng không cam kết hỗ trợ mọi hệ điều hành.
+Review the **Deprecated API**, **Preview API**, and **New API** lists (when provided by the release docs), along with release notes. Do not rely on internal/unexported APIs, old experimental APIs, or workarounds bypassing encapsulation for production code. `@since 11` only tells when it appeared; it does not prove the API has not been deprecated, nor does it promise support across every OS.
 
-### Bước 4 — Kiểm tra module
+### Step 4 — Check the module
 
-Ví dụ `java.net.http.HttpClient` thuộc `java.net.http`:
+For example, `java.net.http.HttpClient` belongs to `java.net.http`:
 
 ```bash
 java --describe-module java.net.http
 java --list-modules
 ```
 
-Mã modular dùng `module-info.java` cần khai báo `requires java.net.http;` nếu phụ thuộc module này. Với runtime tạo bằng `jlink`, đối chiếu các module thực tế được đưa vào ảnh chạy; JDK đầy đủ trên máy lập trình có thể có nhiều module hơn ứng dụng đóng gói.
+Modular code using `module-info.java` must declare `requires java.net.http;` if it depends on this module. With a runtime built via `jlink`, verify the actual modules included in the image; the full JDK on a developer machine may contain more modules than the packaged application.
 
-### Bước 5 — Đối chiếu OS, CPU và môi trường
+### Step 5 — Cross-check OS, CPU, and environment
 
-Dùng ma trận **certified/supported system configurations** của nhà cung cấp, chọn đúng bản JDK và OS version; ví dụ [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html). Không áp dụng kết luận hỗ trợ của Oracle JDK cho mọi vendor OpenJDK khác. Trong môi trường container còn phải xem base image, libc, filesystem mounts, quyền, network và yêu cầu headless/GUI.
+Consult the vendor's **certified/supported system configurations** matrix, picking the exact JDK release and OS version; for example, [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html). Do not apply Oracle JDK's support claims to every other OpenJDK vendor. In container environments, also examine the base image, libc, filesystem mounts, permissions, networking, and headless/GUI requirements.
 
-### Bước 6 — Khóa API theo bản Java đích khi biên dịch
+### Step 6 — Lock the API to the target Java release at compile time
 
-Khi compiler hỗ trợ release yêu cầu:
+When the compiler supports the required release:
 
 ```bash
 javac --release 14 PortablePath.java
 ```
 
-`--release` kiểm tra cú pháp, định dạng class file **và tập API công khai của Java release đích**. Ngược lại, `--source 14 --target 14` trên compiler hiện đại không tự hạn chế việc gọi những API chỉ có ở bản Java mới. Nếu `javac` hiện tại không hỗ trợ `--release 14`, dùng toolchain thích hợp để xác minh tương thích, thay vì bỏ qua bước kiểm tra.
+`--release` checks syntax, class file format, **and the public API set of the target Java release**. By contrast, `--source 14 --target 14` on a modern compiler does not automatically prevent calling APIs added only in newer Java releases. If the current `javac` does not support `--release 14`, use an appropriate toolchain to verify compatibility instead of skipping the check.
 
-Có thể hỗ trợ việc audit các phụ thuộc bằng:
+You can assist dependency auditing with:
 
 ```bash
 jdeps --jdk-internals app.jar
 jdeprscan app.jar
 ```
 
-`jdeps` giúp tìm phụ thuộc vào API nội bộ JDK; `jdeprscan` hỗ trợ rà soát API deprecated. Các lệnh này không thay thế việc biên dịch theo release và kiểm thử chức năng trên môi trường đích.
+`jdeps` helps detect dependencies on JDK internal APIs; `jdeprscan` helps scan for deprecated APIs. These commands do not replace compiling against the target release and running functional tests in the target environment.
 
-### Bước 7 — Chạy test trên ma trận cam kết
+### Step 7 — Run tests across the committed matrix
 
-Chạy CI/integration test với các tổ hợp JDK vendor × update × OS × CPU mà sản phẩm dự định hỗ trợ. Kiểm tra đường dẫn, quyền, filesystem case sensitivity, locale/timezone, TLS, native library, giới hạn bộ nhớ và khả năng chạy không GUI. Ghi tài liệu tham chiếu, ngày tra cứu và kết quả kiểm thử; khi nâng JDK hoặc OS, đánh giá lại phần liên quan.
+Run CI/integration tests across the combinations of JDK vendor × update × OS × CPU that the product intends to support. Check file paths, permissions, filesystem case sensitivity, locale/timezone, TLS, native libraries, memory limits, and headless execution. Record the reference docs, lookup date, and test results; when upgrading the JDK or OS, re-evaluate the affected areas.
 
-## 5. Ví dụ 1 — `Path.of`: có trong Java 14 và vẫn hợp lệ
+## 5. Example 1 — `Path.of`: present in Java 14 and still valid
 
-Trang Javadoc Java 14 của `java.nio.file.Path.of(String, String...)` ghi **Since: 11**. API này có trong Java 14 và vẫn hữu ích trong các JDK hiện đại. Nó tạo một đường dẫn trừu tượng từ các thành phần, chưa truy cập hoặc tạo tệp.
+The Java 14 Javadoc page for `java.nio.file.Path.of(String, String...)` lists **Since: 11**. This API exists in Java 14 and remains useful in modern JDKs. It creates an abstract path from components without accessing or creating a file.
 
-Lưu mã trong file `PortablePath.java`:
+Save the code in `PortablePath.java`:
 
 ```java
 import java.nio.file.Path;
@@ -138,20 +138,20 @@ javac --release 14 PortablePath.java
 java PortablePath
 ```
 
-Các lệnh chạy trên JDK compiler hỗ trợ mục tiêu 14. **Stdout chính xác:**
+Run the commands on a JDK compiler supporting target 14. **Exact stdout:**
 
 ```text
 3
 summary.txt
 ```
 
-Có ba thành phần tên; thành phần cuối là `summary.txt`. Nếu in trực tiếp `file`, cách hiển thị dấu phân cách có thể khác giữa provider/OS. Trong Javadoc, đừng bỏ qua `InvalidPathException` và ghi chú cách ghép chuỗi **phụ thuộc provider**. Khi tiếp tục thao tác bằng `Files.*`, kiểm tra thêm ngoại lệ I/O và quyền.
+There are three name elements; the last element is `summary.txt`. If printing `file` directly, how separators appear may vary across providers/OSes. In the Javadoc, do not overlook `InvalidPathException` or the note that joining strings is **provider-dependent**. When proceeding with `Files.*` operations, also check I/O exceptions and permissions.
 
-Tài liệu: https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/nio/file/Path.html
+Documentation: https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/nio/file/Path.html
 
-## 6. Ví dụ 2 — `HexFormat`: ổn định hiện nay, không có trong Java 14
+## 6. Example 2 — `HexFormat`: stable today, absent in Java 14
 
-`java.util.HexFormat` xuất hiện từ **Java 17**, theo Javadoc (Since: 17). Code này chạy trên Java 17+ phù hợp, nhưng không phải một API có sẵn của Java 14.
+`java.util.HexFormat` was introduced in **Java 17**, according to the Javadoc (Since: 17). This code runs on an appropriate Java 17+, but it is not an API available in Java 14.
 
 File `HexApi.java`:
 
@@ -171,19 +171,19 @@ javac --release 17 HexApi.java
 java HexApi
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 0aff
 ```
 
-Nếu compiler hỗ trợ `--release 14`, thử `javac --release 14 HexApi.java` sẽ **báo lỗi** vì không tìm thấy `java.util.HexFormat` trong API Java 14. Đây là cách phát hiện giới hạn tương thích ngay từ lúc biên dịch. Với dự án yêu cầu Java 14, phải dùng giải pháp có sẵn ở bản đích hoặc thay đổi mức phiên bản tối thiểu bằng quyết định kỹ thuật được chấp thuận; không dùng API nội bộ như đường vòng.
+If the compiler supports `--release 14`, running `javac --release 14 HexApi.java` will **report an error** because `java.util.HexFormat` is not found in the Java 14 API. This catches compatibility gaps right at compile time. For a project requiring Java 14, use a solution available in the target release or raise the minimum version via an approved engineering decision; do not use internal APIs as a workaround.
 
-Tài liệu: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html
+Documentation: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html
 
-## 7. Ví dụ 3 — Có API nhưng chức năng tùy filesystem
+## 7. Example 3 — API exists, but capability depends on the filesystem
 
-`FileStore.supportsFileAttributeView("posix")` kiểm tra file store hiện tại có hỗ trợ POSIX file attribute view không; câu trả lời phụ thuộc thực tế triển khai, không thể đoán chắc chỉ từ tên hệ điều hành.
+`FileStore.supportsFileAttributeView("posix")` checks whether the current file store supports the POSIX file attribute view; the answer depends on the actual implementation and cannot be assumed solely from the OS name.
 
 File `CapabilityCheck.java`:
 
@@ -207,68 +207,68 @@ javac --release 17 CapabilityCheck.java
 java CapabilityCheck
 ```
 
-**Stdout có thể là `true` hoặc `false`** tùy file system/provider. Truy vấn file store có thể gặp `IOException`; hỗ trợ attribute view cũng không mặc nhiên cấp quyền thao tác. Không được ghi một giá trị stdout cố định cho ví dụ này.
+**Stdout may be `true` or `false`** depending on the filesystem/provider. Querying the file store can throw `IOException`; attribute view support also does not imply permission to perform operations. Do not assert a fixed stdout value for this example.
 
-Tương tự, nếu dùng `Files.move` với `StandardCopyOption.ATOMIC_MOVE`, phải dự kiến `AtomicMoveNotSupportedException` khi hệ thống tệp không cung cấp bảo đảm nguyên tử. Cách đúng là kiểm tra hợp đồng của từng thao tác và xử lý kết quả/ngoại lệ được đặc tả.
+Similarly, when calling `Files.move` with `StandardCopyOption.ATOMIC_MOVE`, anticipate `AtomicMoveNotSupportedException` if the filesystem does not provide atomic guarantees. The right approach is to inspect each operation's contract and handle documented results and exceptions.
 
-## 8. Tránh nhầm Java SE, Android, Jakarta và native platform
+## 8. Avoid confusing Java SE, Android, Jakarta, and native platforms
 
-**Java SE/JDK:** Tập API Java SE nằm trong các module được đặc tả; công cụ và API trong JDK có phạm vi riêng. Ảnh runtime do `jlink` tạo có thể đã bỏ một số module dù máy build dùng JDK đầy đủ.
+**Java SE/JDK:** The Java SE API set resides in specified modules; JDK tools and APIs have their own scope. A runtime image built with `jlink` may omit certain modules even though the build machine has a full JDK.
 
-**Android:** Phiên bản Java của compiler không đồng nghĩa Android có tất cả class/method thuộc Java SE. Kiểm tra Android API level, `minSdk`, `compileSdk`, core library support và tài liệu từng API: https://developer.android.com/build/jdks.
+**Android:** The compiler's Java version does not mean Android includes every Java SE class/method. Check the Android API level, `minSdk`, `compileSdk`, core library support, and per-API docs: https://developer.android.com/build/jdks.
 
-**Jakarta EE/Spring/dependency khác:** Mỗi framework/thư viện có phiên bản và hợp đồng riêng. Cần xác minh artifact thực tế, phiên bản dependency và runtime container/server phù hợp, thay vì mặc định thư viện đó thuộc JDK.
+**Jakarta EE/Spring/other dependencies:** Each framework/library has its own versions and contracts. Verify actual artifacts, dependency versions, and compatible runtime containers/servers rather than assuming the library comes with the JDK.
 
-**OS/CPU/native:** Bytecode thường portable, nhưng JDK binary, JNI/native libraries, headless environment, filesystem, cổng mạng, chứng chỉ và quyền vẫn khác nhau. Chỉ kết luận «được hỗ trợ» cho tổ hợp đã có tài liệu vendor và kiểm thử tương ứng.
+**OS/CPU/native:** Bytecode is generally portable, yet JDK binaries, JNI/native libraries, headless environments, filesystems, network ports, certificates, and permissions still differ. Conclude "supported" only for combinations backed by vendor documentation and corresponding tests.
 
-## 9. Mẫu ghi quyết định sử dụng API trong review
+## 9. Template for recording an API usage decision in code review
 
-| Thông tin | Ví dụ cho `Path.of` |
+| Field | Example for `Path.of` |
 | --- | --- |
-| Mục đích | Tạo đường dẫn tương đối theo default filesystem. |
-| API và module | `java.nio.file.Path.of(String, String...)` / `java.base`. |
-| Hợp đồng | Kết hợp các thành phần đường dẫn; có thể ném `InvalidPathException`; không tạo tệp. |
-| Release có API | Java 11+; tài liệu Java 14 xác nhận có mặt. |
-| Runtime triển khai | Ghi vendor, bản Java feature/update, OS/CPU thực tế; dùng release còn được bảo trì. |
-| Điều kiện nền tảng | Separator/định dạng đường dẫn theo provider; thao tác file phụ thuộc quyền và filesystem. |
-| Bằng chứng | Javadoc đúng release, kết quả `--release` và test trên nền tảng cam kết. |
+| Purpose | Construct a relative path on the default filesystem. |
+| API and module | `java.nio.file.Path.of(String, String...)` / `java.base`. |
+| Contract | Joins path components; may throw `InvalidPathException`; does not create a file. |
+| Release containing API | Java 11+; Java 14 docs confirm availability. |
+| Deployment runtime | Record vendor, Java feature/update version, actual OS/CPU; use a still-maintained release. |
+| Platform conditions | Separator/path format follows provider; file operations depend on permissions and filesystem. |
+| Evidence | Release-matching Javadoc, `--release` compilation result, and tests on committed platforms. |
 
-## 10. Những lỗi phổ biến
+## 10. Common mistakes
 
-1. **Tra nhầm Javadoc version:** kết quả tìm kiếm có thể dẫn tới Java 8, 14 hoặc 27; phải đọc tiêu đề release.
-2. **Dựa vào `Since` để kết luận chạy được mọi nơi:** mốc giới thiệu API không nói về OS/CPU, quyền hay vendor.
-3. **Chỉ đọc signature:** bỏ sót `Throws`, xử lý `null`, trạng thái deprecated và điều kiện provider.
-4. **Dùng `--source`/`--target` thay cho `--release`:** có thể vô tình gọi API ra đời sau bản Java tối thiểu.
-5. **Thấy code chạy trên máy mình là đủ:** cần thử trên môi trường đích, đặc biệt file system, native code và container.
-6. **Coi preview/incubating cũ là hợp đồng ổn định:** chỉ chọn API công khai, được tài liệu bản triển khai hiện hành bảo đảm.
-7. **Nhầm Android/Jakarta với Java SE:** phải kiểm tra SDK/framework/dependency theo hợp đồng riêng.
-8. **Nhầm «API tồn tại» với «bản Java còn nhận bản vá»:** Java 14 dùng làm mốc tương thích, không phải lựa chọn bảo trì cho dự án mới.
+1. **Checking the wrong Javadoc version:** search results may lead to Java 8, 14, or 27; always check the release header.
+2. **Relying on `Since` to conclude universal support:** when an API was introduced says nothing about OS/CPU, permissions, or vendor.
+3. **Reading only the signature:** missing `Throws`, `null` handling, deprecation status, and provider conditions.
+4. **Using `--source`/`--target` instead of `--release`:** can accidentally call APIs introduced after the minimum Java version.
+5. **Assuming "runs on my machine" is enough:** test on the target environment, especially filesystems, native code, and containers.
+6. **Treating old preview/incubating APIs as stable contracts:** choose only public APIs guaranteed by the deployed release's documentation.
+7. **Confusing Android/Jakarta with Java SE:** verify each SDK/framework/dependency against its own contract.
+8. **Confusing "API exists" with "Java version still gets patches":** Java 14 serves as a compatibility baseline, not a maintenance choice for new projects.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-**Câu 1.** Product phải hỗ trợ API Java 14, một PR thêm `HexFormat.of()`. Có được merge theo yêu cầu hiện tại không?
+**Q1.** A product must support Java 14 APIs, and a PR adds `HexFormat.of()`. Should it be merged under current requirements?
 
-**Đáp án:** Không, vì `HexFormat` chỉ xuất hiện từ 17. Cần xác nhận Javadoc, biên dịch `--release 14` và sửa chiến lược API hoặc cập nhật baseline được duyệt.
+**A:** No, because `HexFormat` only appeared in 17. Verify the Javadoc, compile with `--release 14`, and either adjust the API strategy or update the approved baseline.
 
-**Câu 2.** `Files.move(..., ATOMIC_MOVE)` biên dịch nhưng fail trên filesystem không hỗ trợ atomic move. Có mâu thuẫn Java SE không?
+**Q2.** `Files.move(..., ATOMIC_MOVE)` compiles but fails on a filesystem without atomic move support. Does this contradict Java SE?
 
-**Đáp án:** Không; ngoại lệ `AtomicMoveNotSupportedException` là một phần hợp đồng. Ứng dụng phải xử lý hoặc đề xuất phương án phù hợp.
+**A:** No; `AtomicMoveNotSupportedException` is part of the contract. The application must handle it or propose an appropriate alternative.
 
-**Câu 3.** Ứng dụng chạy với JDK đầy đủ nhưng báo thiếu module trong runtime thu gọn.
+**Q3.** The application runs on a full JDK but reports a missing module on a stripped-down runtime.
 
-**Đáp án:** Kiểm tra `java --list-modules`, `module-info.java`, cấu hình `jlink` và phụ thuộc của ứng dụng. Kiểm tra Javadoc chỉ là một bước, chưa chứng minh module có trong ảnh runtime.
+**A:** Check `java --list-modules`, `module-info.java`, `jlink` configuration, and application dependencies. Checking Javadoc is only one step; it does not prove the module exists in the runtime image.
 
-**Câu 4.** JDK 25 có class bạn cần. Có nghĩa mọi Android device cũng có class ấy không?
+**Q4.** JDK 25 has a class you need. Does that mean every Android device has it too?
 
-**Đáp án:** Không. Android có API level và bộ core libraries riêng; tra tài liệu Android ở mức API/minSdk mục tiêu.
+**A:** No. Android has its own API levels and core libraries; consult Android documentation for your target API level and `minSdk`.
 
-## 12. Nguồn chính thức
+## 12. Official sources
 
 - [Java 14 API Specification](https://docs.oracle.com/en/java/javase/14/docs/api/index.html), [Java 25 API Specification](https://docs.oracle.com/en/java/javase/25/docs/api/index.html), [Java 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/index.html).
 - [Java Language & VM Specifications](https://docs.oracle.com/javase/specs/).
-- [JDK 27 javac command specification](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html), đặc biệt mục `--release`.
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) để xem mốc bảo trì theo vendor.
-- [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html) để đối chiếu OS/CPU cụ thể.
+- [JDK 27 javac command specification](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html), especially the `--release` section.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) for vendor maintenance timelines.
+- [Oracle JDK 27 Certified System Configurations](https://www.oracle.com/java/technologies/javase/products-doc-jdk27certconfig.html) to cross-check specific OS/CPU pairs.
 - [Android: Java versions in Android builds](https://developer.android.com/build/jdks).
 
-**Quy tắc chốt:** Mọi kết luận về hỗ trợ phải kèm **API + hợp đồng + phiên bản Java + nền tảng/vendor + bằng chứng kiểm tra**. Phân biệt rõ khả năng tương thích Java 14 với lựa chọn Java còn được bảo trì ở thời điểm triển khai.
+**Closing rule:** Every support conclusion must include **API + contract + Java version + platform/vendor + test evidence**. Clearly separate Java 14 compatibility from choosing a still-maintained Java version at deployment time.

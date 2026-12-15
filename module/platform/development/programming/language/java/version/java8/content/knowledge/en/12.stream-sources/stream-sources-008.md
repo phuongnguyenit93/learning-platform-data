@@ -1,8 +1,8 @@
-# Random.ints, longs, doubles — tạo nguồn Stream số giả ngẫu nhiên trong Java 8
+# Random.ints, longs, doubles — Creating Pseudo-Random Number Stream Sources in Java 8
 
-## 1. Tổng quan
+## 1. Overview
 
-Trong Java 8, `java.util.Random` cung cấp ba nhóm phương thức **`ints(...)`**, **`longs(...)`** và **`doubles(...)`** để sinh **primitive streams** gồm các giá trị **giả ngẫu nhiên** (*pseudorandom*). Đây là các **nguồn Stream** (*stream sources*), không phải các phương thức trả về danh sách số đã được lưu sẵn.
+In Java 8, `java.util.Random` provides three method groups — **`ints(...)`**, **`longs(...)`**, and **`doubles(...)`** — to generate **primitive streams** of **pseudorandom** values. These are **stream sources**, not methods returning pre-populated lists of numbers.
 
 ```java
 Random random = new Random();
@@ -12,23 +12,23 @@ LongStream b = random.longs(3L, 100L, 200L);
 DoubleStream c = random.doubles(4L, 0.0, 1.0);
 ```
 
-Đây là đoạn minh họa trong một method, với import `java.util.Random` và các kiểu trong `java.util.stream`. Chưa có terminal operation, nên các biến `a`, `b`, `c` là **các pipeline**, không phải `List` hay `array` đã materialize.
+This is an illustrative snippet inside a method, importing `java.util.Random` and types from `java.util.stream`. No terminal operation has run yet, so `a`, `b`, and `c` are **pipelines**, not materialized `List`s or arrays.
 
-**Sau bài học, bạn sẽ:**
+**After this lesson, you will:**
 
-1. Phân biệt `IntStream`, `LongStream`, `DoubleStream` và các dạng overload của Random.
-2. Dùng đúng `streamSize`, `randomNumberOrigin`, `randomNumberBound`; biết **cận dưới bao gồm, cận trên loại trừ**.
-3. Hiểu nguồn hữu hạn so với nguồn **effectively unlimited**, `limit`, `toArray`, `boxed`, `collect`, `sum`, `average`.
-4. Hiểu **lazy evaluation**, **single-use**, trạng thái PRNG và tái lập kết quả bằng seed.
-5. Biết nguyên nhân và cách xử lý các lỗi `IllegalArgumentException`, stream vô hạn, overflow, lặp giá trị, sai số `double`, chia sẻ RNG trong parallel.
-6. Phân biệt `Random` với `ThreadLocalRandom`, `SplittableRandom`, `SecureRandom` và API mới `RandomGenerator`.
-7. Chọn API đúng cho simulation, test, batch processing, sampling và nhu cầu bảo mật.
+1. Distinguish `IntStream`, `LongStream`, `DoubleStream`, and the `Random` overloads.
+2. Properly use `streamSize`, `randomNumberOrigin`, and `randomNumberBound`; know **lower bound inclusive, upper bound exclusive**.
+3. Understand finite vs. **effectively unlimited** sources, `limit`, `toArray`, `boxed`, `collect`, `sum`, and `average`.
+4. Understand **lazy evaluation**, **single-use**, PRNG state, and reproducing results with a seed.
+5. Know the causes and fixes for `IllegalArgumentException`, infinite streams, overflow, duplicate values, `double` precision issues, and sharing an RNG in parallel.
+6. Distinguish `Random` from `ThreadLocalRandom`, `SplittableRandom`, `SecureRandom`, and the newer `RandomGenerator` API.
+7. Choose the right API for simulations, tests, batch processing, sampling, and security needs.
 
-**Special Note của module:** chỉ sử dụng kiến thức còn áp dụng trong Java hiện đại. Các phương thức Java 8 trong bài vẫn được duy trì; những lựa chọn ra đời sau được nêu rõ version chứ không coi các API cũ này là lỗi thời.
+**Module special note:** this covers only knowledge still applicable in modern Java. These Java 8 methods remain supported; newer options are noted by version rather than calling the older APIs obsolete.
 
-## 2. Vì sao Random là một nguồn Stream?
+## 2. Why Is Random a Stream Source?
 
-`Random` là **pseudo-random number generator (PRNG)** có trạng thái; việc sinh các giá trị kế tiếp thay đổi trạng thái của generator. Stream được tạo từ Random mô tả cách các giá trị được cấp cho pipeline khi cần, chứ không sở hữu một collection có thể truy cập bằng index.
+`Random` is a stateful **pseudo-random number generator (PRNG)**; generating successive values mutates the generator's state. A Stream created from `Random` describes how values are fed into the pipeline on demand, rather than owning an indexable collection.
 
 ```text
 Random(seed)
@@ -43,75 +43,75 @@ Random(seed)
                       toArray/sum/collect
                        (terminal operation)
                                │
-                         Giá trị kết quả
+                         Result values
 ```
 
-Ví dụ tạo dãy số và lưu thành mảng:
+Example generating a sequence and storing it in an array:
 
 ```java
 int[] sample = new Random(123L).ints(6L, 0, 10).toArray();
 ```
 
-`sample` là **mảng int[]** lưu sáu phần tử, có thể dùng lại nhiều lần. Stream được `toArray()` tiêu thụ là **single-use**; không thể gọi terminal operation lần thứ hai trên chính instance đó.
+`sample` is an **`int[]` array** storing six elements, which can be reused repeatedly. The Stream consumed by `toArray()` is **single-use**; a second terminal operation cannot be called on that same instance.
 
-**Không nhầm:** `ints(6L)` là stream hữu hạn sáu số; `ints(6, 10)` là stream không giới hạn, mỗi giá trị thuộc [6,10). Chữ ký overload, không phải tên method chung, quyết định ý nghĩa các tham số.
+**Do not confuse:** `ints(6L)` is a finite stream of six numbers; `ints(6, 10)` is an unlimited stream where each value lies in `[6,10)`. The overload signature, not the shared method name, determines parameter meaning.
 
-## 3. Bảng 12 overload của Random
+## 3. Table of the 12 Random Overloads
 
-Ba nhóm có **bốn overload mỗi nhóm**:
+The three groups each have **four overloads**:
 
-| Phương thức | Kiểu trả về | Số lượng phần tử | Khoảng giá trị |
+| Method | Return type | Element count | Value range |
 | --- | --- | --- | --- |
-| `ints()` | `IntStream` | Hiệu dụng không giới hạn | Toàn miền `int` |
-| `ints(long streamSize)` | `IntStream` | `streamSize` | Toàn miền `int` |
-| `ints(int origin, int bound)` | `IntStream` | Hiệu dụng không giới hạn | `origin <= x < bound` |
+| `ints()` | `IntStream` | Effectively unlimited | Entire `int` range |
+| `ints(long streamSize)` | `IntStream` | `streamSize` | Entire `int` range |
+| `ints(int origin, int bound)` | `IntStream` | Effectively unlimited | `origin <= x < bound` |
 | `ints(long streamSize, int origin, int bound)` | `IntStream` | `streamSize` | `origin <= x < bound` |
-| `longs()` | `LongStream` | Hiệu dụng không giới hạn | Toàn miền `long` |
-| `longs(long streamSize)` | `LongStream` | `streamSize` | Toàn miền `long` |
-| `longs(long origin, long bound)` | `LongStream` | Hiệu dụng không giới hạn | `origin <= x < bound` |
+| `longs()` | `LongStream` | Effectively unlimited | Entire `long` range |
+| `longs(long streamSize)` | `LongStream` | `streamSize` | Entire `long` range |
+| `longs(long origin, long bound)` | `LongStream` | Effectively unlimited | `origin <= x < bound` |
 | `longs(long streamSize, long origin, long bound)` | `LongStream` | `streamSize` | `origin <= x < bound` |
-| `doubles()` | `DoubleStream` | Hiệu dụng không giới hạn | `0.0 <= x < 1.0` |
+| `doubles()` | `DoubleStream` | Effectively unlimited | `0.0 <= x < 1.0` |
 | `doubles(long streamSize)` | `DoubleStream` | `streamSize` | `0.0 <= x < 1.0` |
-| `doubles(double origin, double bound)` | `DoubleStream` | Hiệu dụng không giới hạn | `origin <= x < bound` |
+| `doubles(double origin, double bound)` | `DoubleStream` | Effectively unlimited | `origin <= x < bound` |
 | `doubles(long streamSize, double origin, double bound)` | `DoubleStream` | `streamSize` | `origin <= x < bound` |
 
-**Hữu hạn:** với `streamSize` hợp lệ, stream được thiết kế để tạo đúng số phần tử đó **nếu toàn bộ stream được duyệt**. Một pipeline thêm `filter` có thể đưa ra ít phần tử hơn; một terminal short-circuit có thể dừng trước khi hết nguồn.
+**Finite:** with a valid `streamSize`, the stream is designed to emit exactly that many elements **if the whole stream is traversed**. A pipeline adding `filter` may output fewer elements; a short-circuiting terminal may stop before exhausting the source.
 
-**Hiệu dụng không giới hạn:** các overload không có `streamSize` không có điểm kết thúc tự nhiên. Không `collect(toList())` hay `toArray()` trên chúng mà thiếu điều kiện dừng phù hợp.
+**Effectively unlimited:** overloads without `streamSize` have no natural termination point. Never call `collect(toList())` or `toArray()` on them without a suitable stopping condition.
 
-### Cách đọc nhanh các chữ ký dễ nhầm
+### Quick Guide to Easily Confused Signatures
 
 ```java
-rng.ints(10);                 // Mười số int, toàn miền int.
-rng.ints(10, 20);             // Không giới hạn số lượng; mỗi số từ 10 đến 19.
-rng.ints(5L, 10, 20);         // Năm số; mỗi số từ 10 đến 19.
+rng.ints(10);                 // Ten int values across the entire int range.
+rng.ints(10, 20);             // Unlimited count; each number from 10 to 19.
+rng.ints(5L, 10, 20);         // Five numbers; each from 10 to 19.
 
-rng.longs(10L);               // Mười số long, toàn miền long.
-rng.longs(10L, 20L);          // Không giới hạn; long từ 10 đến 19.
-rng.longs(5L, 10L, 20L);      // Năm số long từ 10 đến 19.
+rng.longs(10L);               // Ten long values across the entire long range.
+rng.longs(10L, 20L);          // Unlimited; longs from 10 to 19.
+rng.longs(5L, 10L, 20L);      // Five longs from 10 to 19.
 
-rng.doubles();                // Không giới hạn; double trong [0,1).
-rng.doubles(4L);              // Bốn số double trong [0,1).
-rng.doubles(0.2, 0.8);        // Không giới hạn; double trong [0.2,0.8).
-rng.doubles(4L, 0.2, 0.8);    // Bốn số double trong [0.2,0.8).
+rng.doubles();                // Unlimited; doubles in [0,1).
+rng.doubles(4L);              // Four doubles in [0,1).
+rng.doubles(0.2, 0.8);        // Unlimited; doubles in [0.2,0.8).
+rng.doubles(4L, 0.2, 0.8);    // Four doubles in [0.2,0.8).
 ```
 
-Đây là các snippet trong method với biến `rng` kiểu `Random`. **Không có overload `doubles(double bound)` một cận**: nếu muốn [0,bound), gọi `doubles(0.0, bound)` hoặc overload có size và hai cận.
+These are snippets inside a method with a `rng` variable of type `Random`. **There is no single-bound `doubles(double bound)` overload**: for `[0,bound)`, call `doubles(0.0, bound)` or the overload taking size and both bounds.
 
-## 4. `Random.ints(...)` và các khoảng int
+## 4. `Random.ints(...)` and int Intervals
 
-### 4.1. Không giới hạn so với hữu hạn
+### 4.1. Unlimited vs. Finite
 
 ```java
 int[] fromInfinite = new Random().ints().limit(5).toArray();
 int[] fromFinite = new Random().ints(5L).toArray();
 ```
 
-Cả hai tạo mảng gồm năm số int, nhưng **nguồn và cấu trúc pipeline khác nhau**. `ints()` hiệu dụng không giới hạn, nên phải `limit(5)` nếu muốn mảng có năm phần tử. `ints(5L)` đã hữu hạn.
+Both produce a five-element int array, but **their sources and pipeline structures differ**. `ints()` is effectively unlimited, requiring `limit(5)` to yield a five-element array. `ints(5L)` is already finite.
 
-Hai cách không nhất thiết cho **chuỗi số bằng nhau** khi thay thế trong một pipeline tùy ý: trạng thái RNG, consumption pattern, splitting hoặc các terminal operation khác có thể ảnh hưởng cách giá trị được sinh.
+The two approaches do not necessarily yield **identical number sequences** when substituted into an arbitrary pipeline: RNG state, consumption pattern, splitting, or other terminal operations can affect how values are generated.
 
-### 4.2. Cận dưới inclusive, cận trên exclusive
+### 4.2. Lower Bound Inclusive, Upper Bound Exclusive
 
 ```java
 int[] dice = new Random().ints(6L, 1, 7).toArray();
@@ -119,22 +119,22 @@ int[] grades = new Random().ints(10L, 0, 101).toArray();
 int[] signed = new Random().ints(4L, -3, 4).toArray();
 ```
 
-- `dice`: sáu giá trị trong [1,7), tức **1 tới 6**.
-- `grades`: mười giá trị trong [0,101), tức **0 tới 100**.
-- `signed`: bốn giá trị trong [-3,4), tức **-3 tới 3**.
+- `dice`: six values in `[1,7)`, i.e., **1 to 6**.
+- `grades`: ten values in `[0,101)`, i.e., **0 to 100**.
+- `signed`: four values in `[-3,4)`, i.e., **-3 to 3**.
 
-Một khoảng có đúng một số nguyên hợp lệ vẫn được phép:
+An interval containing only a single valid integer is still allowed:
 
 ```java
 int[] zeros = new Random().ints(3L, 0, 1).toArray();
-// zeros là [0, 0, 0].
+// zeros is [0, 0, 0].
 ```
 
-**Không hứa dữ liệu không trùng:** `Random.ints(6L,1,7)` có thể ra cùng một mặt xúc xắc nhiều lần. Đúng mục tiêu sinh mẫu giả ngẫu nhiên không có nghĩa giá trị duy nhất.
+**Does not promise unique data:** `Random.ints(6L,1,7)` can roll the same die face multiple times. Generating pseudorandom samples does not mean distinct values.
 
-## 5. `Random.longs(...)` và miền số 64 bit
+## 5. `Random.longs(...)` and the 64-Bit Integer Range
 
-Với số nguyên kiểu `long`:
+For `long` integers:
 
 ```java
 Random rng = new Random();
@@ -144,29 +144,29 @@ long[] bounded = rng.longs(4L, 100_000L, 200_000L).toArray();
 long[] firstFour = rng.longs(100L, 200L).limit(4L).toArray();
 ```
 
-- `longs(3L)`: ba giá trị toàn miền `long`.
-- `longs(4L,100_000L,200_000L)`: bốn giá trị trong [100000,200000).
-- `longs(100L,200L)`: **overload origin/bound**, vẫn hiệu dụng không giới hạn; `limit(4L)` giới hạn đầu ra.
+- `longs(3L)`: three values across the entire `long` range.
+- `longs(4L,100_000L,200_000L)`: four values in `[100000,200000)`.
+- `longs(100L,200L)`: **origin/bound overload**, still effectively unlimited; `limit(4L)` bounds the output.
 
-**Không tự tính số trong khoảng bằng modulo một cách thiếu kiểm tra:**
+**Do not compute ranges manually with unchecked modulo:**
 
 ```java
-long r = Math.abs(rng.nextLong()) % (bound - origin); // Cách làm nên tránh.
+long r = Math.abs(rng.nextLong()) % (bound - origin); // Approach to avoid.
 ```
 
-Đây là snippet **cố ý không khuyến nghị**. `bound - origin` có thể overflow, `Math.abs(Long.MIN_VALUE)` vẫn âm, và phép modulo không kiểm soát thích hợp có thể tạo sai lệch phân phối. Dùng overload bounded `longs(..., origin, bound)` của thư viện khi cần miền giá trị đó.
+This snippet is **intentionally discouraged**. `bound - origin` can overflow, `Math.abs(Long.MIN_VALUE)` stays negative, and naive modulo can introduce distribution bias. Use the library's bounded `longs(..., origin, bound)` overload when you need that range.
 
-**Không dùng `longs()` như ID service** nếu cần tính duy nhất được bảo đảm. Random có thể sinh trùng và không bảo đảm tính khó đoán.
+**Do not use `longs()` as an ID service** when uniqueness must be guaranteed. `Random` can produce collisions and does not guarantee unpredictability.
 
-## 6. `Random.doubles(...)` và phạm vi số thực
+## 6. `Random.doubles(...)` and Floating-Point Ranges
 
-Hai overload không có cận trả `double` thuộc **[0.0,1.0)**:
+The two unbounded-range overloads return `double` in **[0.0,1.0)**:
 
 ```java
 double[] rates = new Random().doubles(5L).toArray();
 ```
 
-Overload có cận:
+Bounded overloads:
 
 ```java
 double[] prices = new Random().doubles(6L, 10.5, 25.0).toArray();
@@ -174,40 +174,40 @@ double[] deviations = new Random().doubles(-1.0, 1.0)
         .limit(4L).toArray();
 ```
 
-- `prices`: sáu giá trị trong [10.5,25.0).
-- `deviations`: bốn giá trị trong [-1.0,1.0), vì dùng nguồn không giới hạn với `limit(4L)`.
+- `prices`: six values in `[10.5,25.0)`.
+- `deviations`: four values in `[-1.0,1.0)`, using an unlimited source with `limit(4L)`.
 
-**`double` có độ chính xác hữu hạn**: API sinh các giá trị floating-point giả ngẫu nhiên theo miền được quy định; không tạo mẫu liên tục trên mọi số thực toán học. Giá trị có thể trùng. `double` cũng không phù hợp để biểu diễn tiền tệ cần độ chính xác thập phân tuyệt đối.
+**`double` has finite precision**: the API generates pseudorandom floating-point values within the specified range; it does not sample continuously over all mathematical real numbers. Values can repeat. `double` is also unsuitable for representing currency requiring exact decimal precision.
 
-### Cận cho double phải có thứ tự hợp lệ
+### Double Bounds Must Be Validly Ordered
 
-`origin < bound` là điều kiện quan trọng khi dùng bounded overload; `NaN` không đáp ứng điều kiện này. Khi mô phỏng thông thường, nên dùng **các cận hữu hạn** có ý nghĩa và tránh cực trị vô hạn hoặc khoảng khiến phép tính số dấu phẩy động không phù hợp với mô hình.
+`origin < bound` is a key requirement for bounded overloads; `NaN` fails this condition. In typical simulations, use meaningful **finite bounds** and avoid infinities or intervals where floating-point arithmetic breaks the model.
 
-**Không nhầm với `nextGaussian()`:** `Random.doubles()` sinh theo mô hình phân phối uniform trong [0,1), không phải phân phối chuẩn. Nếu bài toán cần Gaussian hoặc phân phối khác, chọn thuật toán/API tương ứng, đừng đổi tên biến thành `normal` rồi coi `doubles()` tự biến đổi phân phối.
+**Do not confuse with `nextGaussian()`:** `Random.doubles()` generates from a uniform distribution over `[0,1)`, not a normal (Gaussian) distribution. If the problem needs Gaussian or another distribution, pick the matching algorithm/API rather than naming a variable `normal` and assuming `doubles()` changes distributions.
 
-## 7. Kiểm tra tham số và tình huống biên
+## 7. Parameter Validation and Edge Cases
 
-| Lời gọi | Kết quả |
+| Call | Result |
 | --- | --- |
-| `rng.ints(-1L)` | `IllegalArgumentException`: size âm |
-| `rng.longs(-1L)` | `IllegalArgumentException`: size âm |
-| `rng.doubles(-1L)` | `IllegalArgumentException`: size âm |
+| `rng.ints(-1L)` | `IllegalArgumentException`: negative size |
+| `rng.longs(-1L)` | `IllegalArgumentException`: negative size |
+| `rng.doubles(-1L)` | `IllegalArgumentException`: negative size |
 | `rng.ints(5L, 10, 10)` | `IllegalArgumentException`: origin == bound |
 | `rng.longs(5L, 20L, 10L)` | `IllegalArgumentException`: origin > bound |
 | `rng.doubles(5L, 1.0, 1.0)` | `IllegalArgumentException`: origin == bound |
-| `rng.ints(0L)` | Stream rỗng |
-| `rng.longs(0L, 5L, 10L)` | Stream rỗng, vì size = 0 và khoảng hợp lệ |
-| `rng.doubles(0L)` | Stream rỗng |
+| `rng.ints(0L)` | Empty stream |
+| `rng.longs(0L, 5L, 10L)` | Empty stream, since size = 0 and range is valid |
+| `rng.doubles(0L)` | Empty stream |
 
-**Quy tắc chung:** `streamSize >= 0` và (với bounded overload) **`origin < bound`**. Cần validate input trước khi xây pipeline; không chờ `collect` phát hiện lỗi.
+**General rule:** `streamSize >= 0` and (for bounded overloads) **`origin < bound`**. Validate inputs before building pipelines; do not wait for `collect` to uncover bad arguments.
 
-`streamSize` là `long`, nhưng bộ nhớ và kích thước mảng trên JVM vẫn hữu hạn. Tránh làm `rng.ints(Long.MAX_VALUE).toArray()` hoặc dùng `collect` trên nguồn rất lớn mà không có chiến lược giới hạn dữ liệu.
+`streamSize` is a `long`, yet JVM memory and array sizes remain finite. Avoid `rng.ints(Long.MAX_VALUE).toArray()` or calling `collect` on huge sources without a data-bounding strategy.
 
-Đặc biệt, muốn khoảng số nguyên **cận trên inclusive** bằng `max`, công thức `bound=max+1` chỉ đúng **khi không overflow**. Với `Integer.MAX_VALUE` hoặc `Long.MAX_VALUE`, không thể cộng một vào cận bằng cùng kiểu rồi vẫn giữ ý nghĩa ban đầu; cần cách chọn miền giá trị khác theo yêu cầu.
+Specifically, to achieve an **inclusive upper bound** of `max` on integers, `bound=max+1` works **only without overflow**. With `Integer.MAX_VALUE` or `Long.MAX_VALUE`, you cannot add one in the same type while preserving meaning; pick another value-range strategy per requirements.
 
-## 8. Lazy generation, PRNG state và seed
+## 8. Lazy Generation, PRNG State, and Seed
 
-`Random` có state và seed. Dùng một seed cụ thể có ích cho mô phỏng và unit test vì **hai generator mới có cùng seed, được tiêu thụ bằng cùng chuỗi thao tác tuần tự**, có thể cho cùng kết quả:
+`Random` has state and a seed. Using a specific seed is helpful for simulations and unit tests because **two fresh generators with the same seed, consumed by the same sequential sequence of operations**, can yield identical results:
 
 ```java
 int[] left = new Random(42L).ints(5L, 0, 100).toArray();
@@ -215,18 +215,18 @@ int[] right = new Random(42L).ints(5L, 0, 100).toArray();
 boolean same = Arrays.equals(left, right); // true
 ```
 
-Đây là snippet trong method. Không kết luận rằng hai stream khác nhau tạo từ **cùng một instance Random** sẽ có cùng values:
+This is a snippet inside a method. Do not conclude that two different streams created from **the same Random instance** will have identical values:
 
 ```java
 Random rng = new Random(42L);
 int[] first = rng.ints(5L, 0, 100).toArray();
 int[] next = rng.ints(5L, 0, 100).toArray();
-// "first" và "next" là hai lần tiêu thụ state kế tiếp.
+// "first" and "next" consume successive PRNG states.
 ```
 
-**Stream lazy và single-use:** `filter`, `map`, `limit` thiết lập pipeline, còn terminal operation kích hoạt traversal theo nhu cầu. Một instance stream đã được tiêu thụ **không dùng lại** cho terminal thứ hai. Muốn sinh số mới, tạo stream mới từ RNG; muốn tái hiện số cũ, lưu mảng/list hoặc khởi tạo generator mới với seed/cách tiêu thụ đúng.
+**Streams are lazy and single-use:** `filter`, `map`, and `limit` configure the pipeline, while the terminal operation drives traversal on demand. A consumed stream instance **cannot be reused** for a second terminal. To generate new numbers, create a new stream from the RNG; to replay previous numbers, save the array/list or construct a fresh generator with the right seed and consumption sequence.
 
-### Không dựa vào side effect của `peek`
+### Do Not Rely on Side Effects in `peek`
 
 ```java
 long count = new Random(7L).ints(10L)
@@ -234,13 +234,13 @@ long count = new Random(7L).ints(10L)
         .count();
 ```
 
-Đây là **mã minh họa nên tránh nếu mục tiêu là in đủ mười số**. `count()` có thể được Stream implementation tối ưu khi kích thước đã biết, bỏ qua các callback `peek` không ảnh hưởng kết quả. Không được suy ra số lần `peek` chạy luôn bằng count, hay rằng RNG luôn đã tiến trạng thái theo đúng số phần tử được đếm.
+This is **illustrative code to avoid if the goal is printing all ten numbers**. `count()` can be optimized by the Stream implementation when size is known, skipping `peek` callbacks that do not affect the result. Never infer that `peek` always runs `count` times, or that the RNG always advanced its state by the counted element count.
 
-**Khi cần tái lập trạng thái PRNG chính xác**, hãy kiểm soát seed, trình tự tiêu thụ, cách phân chia công việc, và tránh dựa vào các side effects không có bảo đảm. Seed là công cụ phục vụ test/simulation, **không phải secret an toàn**.
+**When exact PRNG state reproducibility is needed**, control the seed, consumption order, and work partitioning, and avoid relying on unguaranteed side effects. Seeds serve tests/simulations, **not security secrets**.
 
-## 9. Dùng primitive streams với terminal operations
+## 9. Using Primitive Streams with Terminal Operations
 
-Vì `ints`, `longs`, `doubles` trả các **primitive specializations**, bạn có thể xử lý số mà không phải boxing mọi phần tử:
+Because `ints`, `longs`, and `doubles` return **primitive specializations**, you can process numbers without boxing every element:
 
 ```java
 int sum = new Random(3L).ints(100L, 1, 7).sum();
@@ -254,9 +254,9 @@ IntSummaryStatistics stats = new Random(5L)
         .summaryStatistics();
 ```
 
-Đây là snippets trong method với import `Random`, `OptionalDouble`, `IntSummaryStatistics`. `average()` trả `OptionalDouble` vì stream rỗng không có trung bình.
+These are snippets inside a method importing `Random`, `OptionalDouble`, and `IntSummaryStatistics`. `average()` returns `OptionalDouble` because an empty stream has no average.
 
-**Lưu ý overflow:** `IntStream.sum()` có kiểu trả về `int`. Với số lượng lớn, tổng có thể vượt miền int. Khi cần `long`, dùng `mapToLong(...).sum()`, chẳng hạn:
+**Overflow note:** `IntStream.sum()` returns `int`. For large counts, the sum can exceed `int`'s range. When `long` is needed, use `mapToLong(...).sum()`, for instance:
 
 ```java
 long sum = new Random(3L).ints(100_000L, 1, 1_000_000)
@@ -264,9 +264,9 @@ long sum = new Random(3L).ints(100_000L, 1, 1_000_000)
         .sum();
 ```
 
-Với `DoubleStream.sum()`, tổng là floating-point, có thể có sai số do làm tròn. Không dùng `DoubleStream` khi bài toán kế toán cần số thập phân chính xác.
+With `DoubleStream.sum()`, the sum is floating-point and subject to rounding inaccuracies. Do not use `DoubleStream` when accounting tasks require exact decimals.
 
-### Muốn `List<Integer>` thì cần `boxed()`
+### Need `List<Integer>`? Use `boxed()`
 
 ```java
 List<Integer> scores = new Random(6L).ints(5L, 0, 101)
@@ -274,15 +274,15 @@ List<Integer> scores = new Random(6L).ints(5L, 0, 101)
         .collect(Collectors.toList());
 ```
 
-`IntStream` không phải `Stream<Integer>`; `boxed()` chuyển primitive values thành wrappers. Với kiểu long/double, `LongStream.boxed()` và `DoubleStream.boxed()` có ý nghĩa tương tự.
+`IntStream` is not a `Stream<Integer>`; `boxed()` converts primitive values into wrappers. For long/double, `LongStream.boxed()` and `DoubleStream.boxed()` behave analogously.
 
-Nếu chỉ cần `int[]`, dùng `toArray()` thường đơn giản hơn. Trong Java 17+, `Stream.toList()` đã có (từ Java 16), nhưng **đoạn code muốn biên dịch với Java 8** vẫn nên dùng `Collectors.toList()`. Đừng giả định `Collectors.toList()` luôn trả một implementation/mutability cụ thể.
+If only `int[]` is needed, `toArray()` is usually simpler. In Java 17+, `Stream.toList()` exists (since Java 16), though **code that must compile on Java 8** should still use `Collectors.toList()`. Never assume `Collectors.toList()` guarantees a specific List implementation or mutability.
 
-## 10. Sampling và phân phối: số ngẫu nhiên không có nghĩa unique
+## 10. Sampling and Distribution: Random Numbers Do Not Mean Unique
 
-Các bounded random methods sinh số theo **mô hình giả ngẫu nhiên gần đều** trong khoảng được hỗ trợ. Với một mẫu nhỏ, không có bảo đảm các giá trị phân bổ chính xác theo tỉ lệ mong muốn; không có bảo đảm không trùng.
+The bounded random methods generate numbers following an **approximately uniform pseudorandom model** over the supported interval. For a small sample, there is no guarantee values distribute in exact desired proportions, nor any guarantee against duplicates.
 
-Ví dụ mô phỏng xúc xắc:
+Dice simulation example:
 
 ```java
 int[] frequencies = new int[6];
@@ -290,21 +290,21 @@ new Random().ints(600L, 1, 7)
         .forEach(face -> frequencies[face - 1]++);
 ```
 
-Đây là snippet cho **stream tuần tự**. Tổng `frequencies[0] + ... + frequencies[5]` bằng 600, nhưng sáu tần suất thường khác nhau. Nếu bạn chuyển pipeline sang **parallel**, cập nhật `int[] frequencies` dùng chung trong `forEach` sẽ gây race; nên dùng collector/reduction thích hợp.
+This snippet is for a **sequential stream**. The sum `frequencies[0] + ... + frequencies[5]` equals 600, though the six frequencies generally differ. If you switch the pipeline to **parallel**, updating a shared `int[] frequencies` inside `forEach` introduces a data race; use an appropriate collector/reduction instead.
 
-Ba khái niệm phải tách riêng:
+Three concepts must remain separate:
 
-- **Randomness:** phân phối giả ngẫu nhiên.
-- **Uniqueness:** không trùng giá trị — **không** được `Random.ints/longs/doubles` bảo đảm.
-- **Cryptographic unpredictability:** kẻ tấn công khó đoán kết quả — `java.util.Random` **không** cung cấp bảo đảm thích hợp.
+- **Randomness:** pseudorandom distribution.
+- **Uniqueness:** no repeated values — **not** guaranteed by `Random.ints/longs/doubles`.
+- **Cryptographic unpredictability:** hard for an attacker to predict — `java.util.Random` **does not** provide adequate guarantees.
 
-Nếu cần lấy một tập giá trị **không hoàn lại** từ một miền hữu hạn, chọn thuật toán sampling/shuffling phù hợp. `distinct().limit(k)` trên nguồn vô hạn có thể rất chậm khi k gần số giá trị phân biệt có thể có, và có thể **không kết thúc** nếu k lớn hơn cardinality miền.
+If you need sampling **without replacement** from a finite domain, choose a suitable sampling/shuffling algorithm. Calling `distinct().limit(k)` on an unlimited source can become very slow as k approaches the domain's cardinality, and will **never terminate** if k exceeds the domain's cardinality.
 
-Tránh tự dùng `Math.abs(rng.nextInt()) % n` hoặc công thức modulo chưa kiểm chứng để tạo khoảng: có thể có bias và lỗi với `Integer.MIN_VALUE`. Dùng bounded overload của thư viện.
+Avoid rolling your own `Math.abs(rng.nextInt()) % n` or unverified modulo formulas to construct ranges: they risk bias and `Integer.MIN_VALUE` bugs. Use the library's bounded overloads.
 
-## 11. Ví dụ Java hoàn chỉnh — `RandomStreamsDemo.java`
+## 11. Complete Java Example — `RandomStreamsDemo.java`
 
-Chương trình sau cho thấy **ba kiểu stream**, kiểm tra cận, seed, stream rỗng, reduction, tham số sai và single-use.
+The following program demonstrates **all three stream types**, bound verification, seeds, empty streams, reduction, invalid arguments, and single-use enforcement.
 
 ```java
 import java.util.Arrays;
@@ -367,14 +367,14 @@ public class RandomStreamsDemo {
 }
 ```
 
-**Biên dịch/chạy với JDK 17+** (code chỉ dùng các API từ Java 8):
+**Compile/run with JDK 17+** (the code uses only Java 8 APIs):
 
 ```bash
 javac RandomStreamsDemo.java
 java RandomStreamsDemo
 ```
 
-**Stdout chính xác của chương trình đã chạy trên OpenJDK 24:**
+**Exact stdout of the program run on OpenJDK 24:**
 
 ```text
 digits=[9, 0, 7, 0, 9, 8, 3]
@@ -393,33 +393,33 @@ consumedCount=2
 reused=rejected
 ```
 
-### Phân tích kết quả
+### Result Analysis
 
-1. **`digits=[9,...]` và `digitsInRange=true`**: bảy số int nằm trong [0,10); kết quả có thể trùng, và bound 10 không được chọn.
-2. **`codes=[690,...]` và `codesInRange=true`**: bốn số long thuộc [100,1000).
-3. **`rateCount=5` và `ratesInRange=true`**: năm số double trong [0,1); chương trình kiểm phạm vi thay vì in nhiều chữ số thập phân ngẫu nhiên.
-4. **`sameSeed=true`**: hai `Random(42L)` độc lập được tiêu thụ cùng cách cho mảng giống nhau.
-5. **`zeros=[0,0,0]`**: khoảng số nguyên [0,1) chỉ chứa số 0, nên mọi phần tử đều bằng 0.
-6. **`emptyCount=0`**: size 0 tạo stream rỗng hợp lệ.
-7. **`evenSum=22`**: `filter` chọn số chẵn trong mười giá trị giả ngẫu nhiên, terminal `sum` tính tổng.
-8. **`invalidBounds=rejected`, `negativeSize=rejected`**: tham số không hợp lệ gây `IllegalArgumentException`.
-9. **`consumedCount=2`, `reused=rejected`**: stream hữu hạn được tiêu thụ một lần; gọi `sum` lần nữa trên cùng `IntStream` bị từ chối.
+1. **`digits=[9,...]` and `digitsInRange=true`**: seven ints in `[0,10)`; duplicates are possible, and bound 10 is excluded.
+2. **`codes=[690,...]` and `codesInRange=true`**: four longs in `[100,1000)`.
+3. **`rateCount=5` and `ratesInRange=true`**: five doubles in `[0,1)`; the program checks range invariants instead of printing arbitrary random decimal digits.
+4. **`sameSeed=true`**: two independent `Random(42L)` instances consumed identically produce equal arrays.
+5. **`zeros=[0,0,0]`**: the integer interval `[0,1)` contains only 0, so every element is 0.
+6. **`emptyCount=0`**: size 0 validly produces an empty stream.
+7. **`evenSum=22`**: `filter` picks even numbers among ten pseudorandom values, and `sum` totals them.
+8. **`invalidBounds=rejected`, `negativeSize=rejected`**: invalid parameters throw `IllegalArgumentException`.
+9. **`consumedCount=2`, `reused=rejected`**: a finite stream is consumed once; calling `sum` again on the same `IntStream` is rejected.
 
-Những giá trị random ở stdout chỉ là kết quả minh họa của seed và trình tự code này; **không dùng seed cố định như dữ liệu bí mật**.
+These random values in stdout are purely illustrative results for this seed and code sequence; **do not use fixed seeds as secret data**.
 
-## 12. Java hiện đại: Random, SplittableRandom, ThreadLocalRandom, RandomGenerator
+## 12. Modern Java: Random, SplittableRandom, ThreadLocalRandom, RandomGenerator
 
-### `java.util.Random` vẫn sử dụng được
+### `java.util.Random` Remains Usable
 
-`Random` không bị loại bỏ. Nó phù hợp với bài tập, mô phỏng đơn giản, unit test cần seed và các tác vụ tuần tự. Với một đối tượng `Random` **dùng chung giữa nhiều thread**, cập nhật state có thể gây contention; thứ tự task tiêu thụ số có thể thay đổi giữa các lần chạy, dù seed ban đầu giống nhau.
+`Random` has not been removed. It fits exercises, simple simulations, seeded unit tests, and sequential tasks. With a single `Random` instance **shared across multiple threads**, state updates can cause contention; task consumption order can vary across runs even with the same initial seed.
 
-### `ThreadLocalRandom` cho các thread độc lập
+### `ThreadLocalRandom` for Independent Threads
 
-`java.util.concurrent.ThreadLocalRandom.current()` hữu ích khi nhiều thread cần sinh số nhưng không muốn tranh chấp một `Random` dùng chung. Nó thường được dùng qua `ThreadLocalRandom.current().nextInt(...)` và những API bounded tương ứng. Không dùng nó để cố tái lập test bằng cách tùy tiện đặt seed thủ công; mục đích của nó khác `new Random(seed)`.
+`java.util.concurrent.ThreadLocalRandom.current()` is useful when multiple threads need random numbers without contending on a shared `Random`. It is typically used via `ThreadLocalRandom.current().nextInt(...)` and matching bounded APIs. Do not try to force reproducible tests with it by manually setting seeds arbitrarily; its purpose differs from `new Random(seed)`.
 
-### `SplittableRandom` (từ Java 8)
+### `SplittableRandom` (Since Java 8)
 
-`java.util.SplittableRandom` cũng có `ints`, `longs`, `doubles`, và `split()` giúp tạo generator độc lập cho các nhánh tính toán:
+`java.util.SplittableRandom` also has `ints`, `longs`, `doubles`, plus `split()` to spawn independent generators for parallel branches:
 
 ```java
 SplittableRandom parent = new SplittableRandom(2026L);
@@ -429,122 +429,122 @@ int[] parentValues = parent.ints(3L, 0, 10).toArray();
 int[] childValues = child.ints(3L, 0, 10).toArray();
 ```
 
-Đây là snippet trong method với import `java.util.SplittableRandom`. **Không chia sẻ cùng một instance SplittableRandom cho nhiều thread** vì class này không thread-safe; tạo các generator con theo contract để chia việc.
+This is a snippet inside a method importing `java.util.SplittableRandom`. **Never share the same SplittableRandom instance across threads** because the class is not thread-safe; spawn child generators per contract to split work.
 
 ### `RandomGenerator` (Java 17+)
 
-Từ Java 17, `java.util.random.RandomGenerator` và các API liên quan giúp chọn các thuật toán generator khác nhau. Đây là lựa chọn hiện đại, nhưng **không biến Random.ints/longs/doubles thành API lỗi thời**.
+Since Java 17, `java.util.random.RandomGenerator` and related APIs let you select different generator algorithms. This is a modern option, **without making Random.ints/longs/doubles obsolete**.
 
 ```java
-// Chỉ dùng khi project target Java 17+.
+// Use only when the project targets Java 17+.
 java.util.random.RandomGenerator generator =
         java.util.random.RandomGenerator.getDefault();
 
 int[] sample = generator.ints(5L, 0, 10).toArray();
 ```
 
-Không dùng snippet này nếu compiler target Java 8, vì package `java.util.random` chưa có trong Java 8.
+Do not use this snippet if the compiler targets Java 8, because the `java.util.random` package did not exist in Java 8.
 
-### `SecureRandom` cho bảo mật
+### `SecureRandom` for Security
 
-`Random`, `ThreadLocalRandom` và `SplittableRandom` **không phải generator có tính bảo mật mật mã**. Nếu tạo OTP, reset tokens, session secrets, nonce hoặc mã khó đoán, dùng **`java.security.SecureRandom`** cùng quy trình security phù hợp. Không thay thế bằng seed cố định hoặc seed thời gian.
+`Random`, `ThreadLocalRandom`, and `SplittableRandom` **are not cryptographically secure generators**. When generating OTPs, reset tokens, session secrets, nonces, or unpredictable codes, use **`java.security.SecureRandom`** with appropriate security practices. Never substitute a fixed seed or timestamp seed.
 
-**Parallel streams không tự bảo đảm tái lập:** xử lý song song có thể thay đổi cách các random values được tiêu thụ. Nếu yêu cầu tái lập cho mô phỏng song song, thiết kế seed/subgenerator **theo từng công việc** và kiểm soát scheduling semantics thay vì chỉ chia sẻ một Random rồi gọi `.parallel()`.
+**Parallel streams do not automatically guarantee reproducibility:** parallel execution can alter how random values are consumed. If reproducibility is required in parallel simulations, assign seeds/subgenerators **per work unit** and control scheduling semantics rather than sharing one `Random` and calling `.parallel()`.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Cách đúng |
+| Mistake | Right approach |
 | --- | --- |
-| `ints(10,20)` bị hiểu là "10 số dưới 20" | Đây là **origin/bound**, nguồn không giới hạn |
-| `ints(3L,1,6)` được hiểu là sinh 1..6 | Bound 6 **không được bao gồm**; giá trị là 1..5 |
-| `doubles(1.0)` được tưởng có overload chỉ bound | Không có `doubles(double bound)`; dùng `doubles(0.0,1.0)` |
-| `ints().toArray()` trên nguồn không giới hạn | Dùng size overload hoặc `limit(n)` |
-| Size âm | Validate `streamSize >= 0` |
+| Interpreting `ints(10,20)` as "10 numbers below 20" | These are **origin/bound**, unlimited source |
+| Interpreting `ints(3L,1,6)` as generating 1..6 | Bound 6 is **excluded**; values are 1..5 |
+| Assuming `doubles(1.0)` exists as a single-bound overload | There is no `doubles(double bound)`; use `doubles(0.0,1.0)` |
+| Calling `ints().toArray()` on an unlimited source | Use a size overload or `limit(n)` |
+| Negative size | Validate `streamSize >= 0` |
 | `origin >= bound` | Validate `origin < bound` |
-| Nghĩ `Random.longs` sinh ID duy nhất | Có thể trùng; tính duy nhất là bài toán khác |
-| Nghĩ cùng seed luôn cho kết quả giống bất kể pipeline | Phải kiểm soát thứ tự gọi, stream consumption và parallel |
-| Dùng `Math.abs(nextLong()) % width` | Dễ overflow/bias; dùng bounded API |
-| Gọi terminal hai lần trên cùng stream | Stream single-use; tạo stream mới |
-| Nghĩ `peek` luôn được gọi khi `count` | Các stage không cần thiết có thể bị tối ưu bỏ |
-| Dùng shared `ArrayList` trong parallel `forEach` | Data race; chọn collector/reduction phù hợp |
-| Dùng `Random` sinh token bảo mật | Dùng `SecureRandom` |
-| Dùng `Stream.toList()` rồi đòi Java 8 compile | `Stream.toList()` có từ Java 16; dùng `Collectors.toList()` |
-| Tưởng `boxed()` không cần khi dùng collector trên `IntStream` | `boxed()` chuyển primitive thành wrapper Stream |
-| Dùng `IntStream.sum()` cho tổng lớn mà không kiểm tra overflow | Chuyển `mapToLong` hoặc chọn numeric type phù hợp |
+| Thinking `Random.longs` produces unique IDs | Collisions can happen; uniqueness is a separate problem |
+| Thinking the same seed always gives identical results regardless of pipeline | Must control call order, stream consumption, and parallelism |
+| Using `Math.abs(nextLong()) % width` | Prone to overflow/bias; use bounded APIs |
+| Calling a terminal twice on the same stream | Stream is single-use; create a fresh stream |
+| Thinking `peek` always runs during `count` | Unnecessary stages can be optimized away |
+| Using shared `ArrayList` in parallel `forEach` | Data race; choose an appropriate collector/reduction |
+| Using `Random` to generate security tokens | Use `SecureRandom` |
+| Using `Stream.toList()` and expecting Java 8 compilation | `Stream.toList()` is Java 16+; use `Collectors.toList()` |
+| Thinking `boxed()` is unneeded for collectors on `IntStream` | `boxed()` converts primitive stream to wrapper Stream |
+| Using `IntStream.sum()` for huge sums without overflow checks | Convert with `mapToLong` or pick an appropriate numeric type |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-**1.** `new Random().ints(5L)` cho bao nhiêu phần tử nếu duyệt hết?  
-**Đáp án:** Năm giá trị int trong toàn miền int.
+**1.** How many elements does `new Random().ints(5L)` produce if fully traversed?  
+**Answer:** Five `int` values across the entire `int` range.
 
-**2.** `new Random().ints(5,10)` là nguồn hữu hạn hay không?  
-**Không giới hạn:** đó là bounded overload với origin=5, bound=10.
+**2.** Is `new Random().ints(5,10)` a finite source or not?  
+**Unlimited:** it is the bounded overload with origin=5, bound=10.
 
-**3.** Viết cách sinh ba số int thuộc [-2,2].  
+**3.** Write a way to generate three `int` numbers in `[-2,2]`.  
 `new Random().ints(3L,-2,3)`.
 
-**4.** Sinh bốn số long thuộc [100,200).  
+**4.** Generate four `long` numbers in `[100,200)`.  
 `new Random().longs(4L,100L,200L)`.
 
-**5.** `doubles(3L)` có sinh 1.0 không?  
-**Không.** Mỗi giá trị thuộc [0.0,1.0).
+**5.** Can `doubles(3L)` generate `1.0`?  
+**No.** Each value is in `[0.0,1.0)`.
 
-**6.** Kích thước bằng 0 có hợp lệ không?  
-**Có**, stream rỗng nếu các tham số còn lại hợp lệ.
+**6.** Is size 0 valid?  
+**Yes**, yielding an empty stream if remaining parameters are valid.
 
-**7.** Origin bằng bound có hợp lệ không?  
-**Không**, bounded overload yêu cầu origin < bound.
+**7.** Is `origin == bound` valid?  
+**No**, bounded overloads require `origin < bound`.
 
-**8.** Tại sao `Random.ints().collect(...)` có thể không kết thúc?  
-Nguồn hiệu dụng không giới hạn và terminal cần duyệt hết mà không có điểm dừng.
+**8.** Why might `Random.ints().collect(...)` never terminate?  
+The source is effectively unlimited and the terminal tries to traverse all elements without a stopping point.
 
-**9.** Làm sao biến `IntStream` thành `List<Integer>`?  
+**9.** How do you turn an `IntStream` into a `List<Integer>`?  
 `boxed().collect(Collectors.toList())`.
 
-**10.** Dùng cùng seed có luôn tái hiện thứ tự số trong `parallel()` không?  
-**Không bảo đảm**, vì consumption order/splitting và scheduling có thể khác.
+**10.** Does using the same seed always reproduce number order in `parallel()`?  
+**Not guaranteed**, because consumption order/splitting and scheduling can vary.
 
-**11.** `Random.longs()` có bảo đảm mọi số không trùng?  
-**Không.**
+**11.** Does `Random.longs()` guarantee all numbers are unique?  
+**No.**
 
-**12.** `Random` có phù hợp tạo OTP hoặc reset token?  
-**Không.** Dùng `SecureRandom` và policy bảo mật thích hợp.
+**12.** Is `Random` suitable for generating OTPs or reset tokens?  
+**No.** Use `SecureRandom` and an appropriate security policy.
 
-**13.** Khi nào nên cân nhắc `SplittableRandom`?  
-Khi muốn **tách generator** thành các nhánh tính toán; instance của nó không được share tùy ý qua nhiều thread.
+**13.** When should you consider `SplittableRandom`?  
+When you want to **split generators** across computation branches; its instances must not be arbitrarily shared across threads.
 
-**14.** Các phương thức Random.ints/longs/doubles có lỗi thời chỉ vì Java 17 có RandomGenerator?  
-**Không.** Các API này vẫn được duy trì.
+**14.** Are `Random.ints/longs/doubles` obsolete just because Java 17 introduced `RandomGenerator`?  
+**No.** These APIs remain maintained.
 
-**15.** `new Random().ints(10L).peek(log).count()` có bảo đảm log mười lần không?  
-**Không.** Stream có thể tối ưu không gọi các callbacks không ảnh hưởng kết quả count.
+**15.** Does `new Random().ints(10L).peek(log).count()` guarantee logging ten times?  
+**No.** Streams may optimize away callbacks that do not affect the count result.
 
-## 15. Checklist trước khi áp dụng
+## 15. Pre-Adoption Checklist
 
-- [ ] Chọn đúng `IntStream`, `LongStream`, `DoubleStream`.
-- [ ] Phân biệt rõ overload **size** với overload **origin/bound**.
-- [ ] Chọn **cận dưới inclusive, cận trên exclusive**; kiểm tra overflow nếu cộng 1.
-- [ ] Kiểm tra `streamSize >= 0`, `origin < bound` và tính hữu hạn/phù hợp của khoảng double.
-- [ ] Không materialize nguồn vô hạn mà thiếu giới hạn.
-- [ ] Dùng terminal operation đúng mục đích: `toArray`, `sum`, `average`, `boxed`/collector.
-- [ ] Nếu cần reproducibility, xác định seed, trình tự tiêu thụ, cách dùng RNG trong parallel.
-- [ ] Không dùng shared mutable state không an toàn trong parallel pipeline.
-- [ ] Không coi random values là unique IDs hoặc cryptographic secrets.
-- [ ] Nếu target Java 8, không dùng APIs chỉ có từ Java 16/17.
-- [ ] Với ứng dụng thực, benchmark generator và Stream pipeline theo workload thay vì giả định parallel luôn nhanh hơn.
+- [ ] Chose the right `IntStream`, `LongStream`, or `DoubleStream`.
+- [ ] Clearly distinguished **size** overloads from **origin/bound** overloads.
+- [ ] Used **inclusive origin, exclusive bound**; checked for overflow when adding 1.
+- [ ] Validated `streamSize >= 0`, `origin < bound`, and finiteness/validity of double bounds.
+- [ ] Did not materialize an unbounded source without a limit.
+- [ ] Used the terminal operation matching intent: `toArray`, `sum`, `average`, `boxed`/collector.
+- [ ] When reproducibility is needed, controlled seed, consumption order, and RNG usage in parallel.
+- [ ] Avoided unsafe shared mutable state in parallel pipelines.
+- [ ] Did not treat random values as unique IDs or cryptographic secrets.
+- [ ] If targeting Java 8, avoided APIs introduced in Java 16/17.
+- [ ] For real applications, benchmarked generators and Stream pipelines under actual workloads instead of assuming parallel is always faster.
 
-## 16. Tổng kết và nguồn chính thức
+## 16. Summary and Official Sources
 
-**`Random.ints()`, `Random.longs()`, `Random.doubles()` là các nguồn primitive streams sinh số giả ngẫu nhiên**. Mỗi nhóm có overload cho nguồn không giới hạn, số lượng hữu hạn, cận giá trị và cả size+cận. Giá trị bounded **bao gồm origin nhưng loại trừ bound**; size phải không âm; stream tiêu thụ một lần và các intermediate operations có tính lazy.
+**`Random.ints()`, `Random.longs()`, and `Random.doubles()` are primitive stream sources generating pseudorandom numbers**. Each group offers overloads for unlimited sources, finite counts, value bounds, and both size+bounds. Bounded values **include origin and exclude bound**; size must be non-negative; streams are consumed once and intermediate operations are lazy.
 
-Chọn `Random` khi cần nguồn PRNG thông thường hoặc kết quả tái lập bằng seed, `SplittableRandom`/generator khác khi tổ chức parallel computations, `ThreadLocalRandom` cho nhiều thread, và **`SecureRandom`** khi có yêu cầu mật mã. Những phương thức Java 8 này vẫn áp dụng trong Java hiện đại.
+Choose `Random` for ordinary PRNG needs or seed-reproducible tests, `SplittableRandom`/other generators when structuring parallel computations, `ThreadLocalRandom` for independent threads, and **`SecureRandom`** when cryptographic properties are required. These Java 8 methods remain fully applicable in modern Java.
 
-**Tài liệu chính thức:**
+**Official documentation:**
 
-- [Oracle Java SE — Random](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Random.html): các overload, cận, kích thước và exception.
-- [Oracle Java SE — java.util.stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): nguồn, laziness, single-use và terminal operations.
+- [Oracle Java SE — Random](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Random.html): overloads, bounds, sizes, and exceptions.
+- [Oracle Java SE — java.util.stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): sources, laziness, single-use, and terminal operations.
 - [Oracle Java SE — IntStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): `boxed`, `sum`, `summaryStatistics`.
-- [Oracle Java SE — SplittableRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/SplittableRandom.html): splitting và parallel computations.
-- [Oracle Java SE — ThreadLocalRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): random cho các threads.
-- [Oracle Java SE — java.util.random package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/random/package-summary.html): RandomGenerator từ Java 17.
-- [Oracle Java SE — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html): generator phù hợp tình huống cryptographic.
+- [Oracle Java SE — SplittableRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/SplittableRandom.html): splitting and parallel computations.
+- [Oracle Java SE — ThreadLocalRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): per-thread randomness.
+- [Oracle Java SE — java.util.random package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/random/package-summary.html): RandomGenerator since Java 17.
+- [Oracle Java SE — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html): generator suited for cryptographic scenarios.

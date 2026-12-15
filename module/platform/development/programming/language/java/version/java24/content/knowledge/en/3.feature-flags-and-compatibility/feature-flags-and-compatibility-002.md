@@ -1,42 +1,42 @@
-# Bật preview khi chạy source-file mode và JShell trên Java 24
+# Enabling Preview in Source-File Mode and JShell on Java 24
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Java 24, bạn có thể chạy trực tiếp một file nguồn bằng `java TenFile.java` hoặc thử biểu thức trong JShell. Hai cách làm này rất tiện khi khảo sát tính năng mới, nhưng nếu ví dụ dùng một **preview feature của Java 24**, cần bật `--enable-preview` cho đúng công cụ và đúng phiên bản JDK. Bài học này thuộc chương **Cờ tính năng và tương thích**, tập trung vào thao tác, điều kiện hoạt động và cách xác minh thay vì chỉ ghi nhớ một tùy chọn lệnh.
+In Java 24, you can run a source file directly with `java FileName.java` or try expressions in JShell. Both approaches are very convenient for exploring new features, but if an example uses a **Java 24 preview feature**, you must enable `--enable-preview` for the right tool and the right JDK version. This lesson belongs to the **Feature Flags and Compatibility** chapter and focuses on operations, operating conditions, and verification methods rather than merely memorizing a command option.
 
-Đọc xong, bạn có thể:
+After reading this, you will be able to:
 
-1. Phân biệt **chạy file nguồn trực tiếp** (source-file mode), **JShell REPL** và **bật preview**.
-2. Chạy một chương trình Java 24 dùng *Simple Source Files and Instance Main Methods* (JEP 495) bằng `java --enable-preview`.
-3. Thử *Module Import Declarations* (JEP 494) trong cả source-file mode và JShell 24.
-4. Xử lý các lỗi liên quan đến vị trí tùy chọn, phiên bản JDK, compile/runtime và sự thay đổi trạng thái preview sau Java 24.
+1. Distinguish between **running a source file directly** (source-file mode), **JShell REPL**, and **enabling preview**.
+2. Run a Java 24 program using *Simple Source Files and Instance Main Methods* (JEP 495) with `java --enable-preview`.
+3. Try *Module Import Declarations* (JEP 494) in both source-file mode and JShell 24.
+4. Troubleshoot errors related to option placement, JDK version, compile/runtime phases, and preview status changes after Java 24.
 
-> **Phạm vi phiên bản:** Những ví dụ gắn nhãn *preview* dưới đây nói về **JDK 24**. Đây là cách làm hợp lệ khi cần thử hoặc duy trì mã có mục tiêu Java 24; không nên giữ nguyên yêu cầu bật preview cho một tính năng đã trở thành chính thức trên JDK mới hơn. Java 24 không phải bản LTS, vì vậy lựa chọn runtime cho sản phẩm cần đối chiếu phiên bản JDK đang được nhà cung cấp hỗ trợ và bản cập nhật bảo mật hiện hành.
+> **Version scope:** The examples labeled *preview* below refer to **JDK 24**. This is valid when you need to test or maintain code targeting Java 24; you should not keep a preview requirement for a feature that has already become official on a newer JDK. Java 24 is not an LTS release, so choosing a runtime for production requires checking which JDK versions are currently vendor-supported and receiving active security updates.
 
-## 1. Ba khái niệm độc lập cần nắm
+## 1. Three Independent Concepts to Understand
 
-| Khái niệm | Nó làm gì? | Có cần `--enable-preview` mặc định không? |
+| Concept | What Does It Do? | Does It Require `--enable-preview` by Default? |
 | --- | --- | --- |
-| **Source-file mode** | `java` biên dịch nguồn để chạy ngay, không cần gọi `javac` thủ công; trên Java 24 còn hỗ trợ chạy chương trình nhiều file nguồn phụ thuộc nhau | **Không**. Chỉ cần bật preview nếu mã nguồn dùng tính năng preview |
-| **JShell** | Môi trường REPL để nhập và đánh giá từng biểu thức, khai báo, lệnh hoặc đoạn mã (snippet) | **Không**. Bật preview khi muốn thử snippet sử dụng preview của JDK đang mở JShell |
-| **Preview feature** | Tính năng ngôn ngữ hoặc API đã có triển khai và đặc tả thử nghiệm nhưng có thể thay đổi trước khi trở thành chính thức | **Có**. Phải bật cho bước biên dịch và chạy liên quan, theo đúng phiên bản |
+| **Source-file mode** | `java` compiles the source to run it immediately without manually invoking `javac`; in Java 24 it also supports running multi-file programs with interdependent source files | **No**. Only enable preview if the source code uses a preview feature |
+| **JShell** | A REPL environment to enter and evaluate individual expressions, declarations, statements, or code snippets | **No**. Enable preview when you want to test snippets using preview features of the JDK running JShell |
+| **Preview feature** | A language feature or API that has an experimental implementation and specification, but may change before becoming official | **Yes**. Must be enabled for the relevant compile and run steps, matching the exact version |
 
-Ví dụ, `java Hello.java` là cách chạy file nguồn ổn định, không phải tính năng preview của Java 24. Tương tự, `jshell` là công cụ chính thức từ nhiều phiên bản trước Java 24. `--enable-preview` mở các khả năng thử nghiệm **của release hiện tại**, không tự nâng cấp cú pháp hay biến API preview thành API lâu dài.
+For example, `java Hello.java` is a stable way to run source files, not a Java 24 preview feature. Similarly, `jshell` has been an official tool for many releases before Java 24. `--enable-preview` unlocks experimental capabilities **of the current release**; it does not automatically upgrade syntax or turn preview APIs into permanent APIs.
 
-Trong **JDK 24**, một số ví dụ thích hợp để thực hành cờ này là:
+In **JDK 24**, suitable examples for practicing this flag include:
 
-- **JEP 494 — Module Import Declarations (Second Preview):** `import module java.base;` đưa các kiểu công khai từ những package được module xuất ra vào phạm vi import.
-- **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview):** viết `void main()` ở cấp file, không cần khai báo lớp tường minh.
-- **JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)** và **JEP 492 — Flexible Constructor Bodies (Third Preview):** những tính năng ngôn ngữ khác cần kiểm tra đúng cú pháp Java 24.
-- **JEP 478 (KDF API), JEP 487 (Scoped Values), JEP 499 (Structured Concurrency):** các API vẫn thuộc nhóm preview ở JDK 24; trạng thái có thể khác ở phiên bản mới hơn.
+- **JEP 494 — Module Import Declarations (Second Preview):** `import module java.base;` brings public types from packages exported by the module into import scope.
+- **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview):** writing `void main()` at file level without an explicit class declaration.
+- **JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)** and **JEP 492 — Flexible Constructor Bodies (Third Preview):** other language features requiring checking the exact Java 24 syntax.
+- **JEP 478 (KDF API), JEP 487 (Scoped Values), JEP 499 (Structured Concurrency):** APIs that remain in the preview group in JDK 24; their status may differ in newer releases.
 
-Ngược lại, **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, cải tiến pinning của virtual threads (JEP 491), AOT class loading/linking (JEP 483), và các thuật toán ML-KEM/ML-DSA (JEP 496/497) là những khả năng chính thức được bổ sung trong JDK 24; không bật `--enable-preview` chỉ vì đang dùng một trong các tính năng ấy. Cũng không nhầm cờ preview với `--add-modules` dùng cho một module incubator, hoặc cờ JVM riêng cho một cơ chế experimental.
+Conversely, **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, virtual thread pinning improvements (JEP 491), AOT class loading/linking (JEP 483), and ML-KEM/ML-DSA algorithms (JEP 496/497) are official capabilities added in JDK 24; do not enable `--enable-preview` merely because you use one of them. Also do not confuse the preview flag with `--add-modules` used for an incubator module, or dedicated JVM flags for an experimental mechanism.
 
-Nguồn đối chiếu: [Oracle — Preview Features cho JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html), [Java 24 Language Changes](https://docs.oracle.com/en/java/javase/24/language/java-language-changes-release.html), [JDK 24 Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html).
+Reference sources: [Oracle — Preview Features for JDK 24](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html), [Java 24 Language Changes](https://docs.oracle.com/en/java/javase/24/language/java-language-changes-release.html), [JDK 24 Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html).
 
-## 2. Khóa đúng JDK 24 trước khi thực hành
+## 2. Lock In JDK 24 Before Practicing
 
-Chạy ba lệnh sau trong cùng terminal dùng cho bài học:
+Run the following three commands in the same terminal used for the lesson:
 
 ```bash
 java --version
@@ -44,85 +44,85 @@ javac --version
 jshell --version
 ```
 
-Ví dụ mong đợi: cả ba công cụ đều báo major version **24**. Nếu lệnh báo 21, 25 hoặc phiên bản khác, hãy chỉnh đường dẫn executable, cấu hình SDK/JDK của IDE hoặc môi trường terminal trước khi thử đoạn mã của Java 24. Máy có thể cài đồng thời nhiều JDK; `java`, `javac` và `jshell` không nhất thiết cùng nguồn cài đặt.
+Expected example: all three tools report major version **24**. If any command reports 21, 25, or another version, fix the executable path, IDE SDK/JDK configuration, or terminal environment before testing Java 24 snippets. A machine can have multiple JDKs installed simultaneously; `java`, `javac`, and `jshell` do not necessarily come from the same installation source.
 
-**Quy tắc quan trọng:** Một JDK mới hơn có thể hỗ trợ `--source 24` hay `--release 24` cho mã Java 24 *chính thức*, nhưng **không có nghĩa** có thể bật lại các tính năng preview của Java 24 trên JDK đó. Preview của mỗi release chỉ dùng với chính JDK tương ứng. Khi chuyển sang JDK khác, phải biên dịch lại với đặc tả/tùy chọn và trạng thái tính năng của bản đích.
+**Important rule:** A newer JDK may support `--source 24` or `--release 24` for *official* Java 24 code, but **that does not mean** you can re-enable Java 24 preview features on that JDK. Each release's previews only work with that corresponding JDK. When moving to another JDK, you must recompile against the specification/options and feature status of the target release.
 
-## 3. Bật preview trong source-file mode
+## 3. Enabling Preview in Source-File Mode
 
-### 3.1. Cấu trúc lệnh
+### 3.1. Command Structure
 
-Với file `.java` thông thường, Java 24 dùng:
-
-```bash
-java [tuy-chon-cho-java] TenFile.java [tham-so-cua-chuong-trinh]
-```
-
-`java` tự biên dịch mã nguồn và chạy lớp đầu vào. Không cần tạo file `.class` ra thư mục dự án trong luồng chạy này. Khi nguồn cần preview của Java 24, có hai cách tương đương trên **JDK 24**:
+For a standard `.java` file, Java 24 uses:
 
 ```bash
-java --enable-preview TenFile.java
-java --enable-preview --source 24 TenFile.java
+java [options-for-java] FileName.java [program-arguments]
 ```
 
-Ở JDK 24, khi có `--enable-preview` mà bỏ `--source`, trình khởi chạy ngầm lấy mức release **24** cho phần biên dịch. Viết `--source 24` làm mục tiêu phiên bản rõ ràng hơn; còn với tên file không có đuôi `.java`, `--source` cũng giúp launcher chọn chế độ nguồn. Mọi tùy chọn cho launcher phải đặt **trước** tên file nguồn; những đối số sau `TenFile.java` được chuyển vào `main(String[] args)` nếu entry point có nhận tham số.
+`java` compiles the source code automatically and runs the entry class. There is no need to emit `.class` files into the project directory in this workflow. When the source requires Java 24 preview features, there are two equivalent forms on **JDK 24**:
 
-> **Đúng:** `java --enable-preview --source 24 TenFile.java alpha beta`  
-> **Sai mục đích:** `java TenFile.java --enable-preview` — chuỗi `--enable-preview` lúc này là **tham số ứng dụng**, không bật preview cho việc biên dịch mã nguồn.
+```bash
+java --enable-preview FileName.java
+java --enable-preview --source 24 FileName.java
+```
 
-### 3.2. Đối chứng: source-file mode không yêu cầu preview
+On JDK 24, when `--enable-preview` is present without `--source`, the launcher implicitly selects release level **24** for compilation. Writing `--source 24` makes the target version explicit; and for filenames without a `.java` extension, `--source` also helps the launcher select source-file mode. All launcher options must appear **before** the source filename; arguments after `FileName.java` are passed to `main(String[] args)` if the entry point accepts parameters.
 
-Tạo file `Hello24.java`:
+> **Correct:** `java --enable-preview --source 24 FileName.java alpha beta`  
+> **Wrong intent:** `java FileName.java --enable-preview` — here the string `--enable-preview` is treated as an **application argument**, not enabling preview for compiling the source file.
+
+### 3.2. Control Case: Source-File Mode Without Preview
+
+Create `Hello24.java`:
 
 ```java
 class Hello24 {
     public static void main(String[] args) {
-        System.out.println("Chay truc tiep file nguon");
+        System.out.println("Running source file directly");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java Hello24.java
 ```
 
-Kết quả:
+Output:
 
 ```text
-Chay truc tiep file nguon
+Running source file directly
 ```
 
-Đây là cấu trúc Java ổn định. Bật `--enable-preview` **không cần thiết** cho chương trình này.
+This is standard Java syntax. Enabling `--enable-preview` is **not necessary** for this program.
 
-### 3.3. Ví dụ preview Java 24: file chỉ có `void main()`
+### 3.3. Java 24 Preview Example: A File with Only `void main()`
 
-Tạo file `SimpleSource24.java` với **toàn bộ nội dung** sau:
+Create `SimpleSource24.java` with the **entire contents** below:
 
 ```java
 void main(String[] args) {
-    System.out.println("Java 24 preview: " + args.length + " tham so");
+    System.out.println("Java 24 preview: " + args.length + " args");
 }
 ```
 
-Không có `class` bao quanh và `main` không phải `static`: đây là *Simple Source Files and Instance Main Methods* của **JEP 495 (Fourth Preview)** trên Java 24. Chạy bằng JDK 24:
+No enclosing `class`, and `main` is not `static`: this is *Simple Source Files and Instance Main Methods* from **JEP 495 (Fourth Preview)** on Java 24. Run with JDK 24:
 
 ```bash
 java --enable-preview --source 24 SimpleSource24.java alpha beta
 ```
 
-Kết quả:
+Output:
 
 ```text
-Java 24 preview: 2 tham so
+Java 24 preview: 2 args
 ```
 
-Nếu bỏ `--enable-preview` khi chạy trên JDK 24, trình biên dịch tích hợp sẽ từ chối phần cú pháp thuộc preview. Ngược lại, nếu dùng **JDK 25 trở lên**, hãy tra cứu lại *Compact Source Files and Instance Main Methods* của bản đích: tính năng này đã thành **chính thức trong Java 25 (JEP 512)**, vì thế ví dụ đơn giản như trên không còn đòi cờ preview chỉ vì có `void main()`.
+If you omit `--enable-preview` when running on JDK 24, the built-in compiler will reject the preview syntax. Conversely, if using **JDK 25 or later**, look up *Compact Source Files and Instance Main Methods* for the target release: this feature became **official in Java 25 (JEP 512)**, so a simple example like the one above no longer requires the preview flag just for having `void main()`.
 
-### 3.4. Ví dụ preview Java 24: `import module java.base`
+### 3.4. Java 24 Preview Example: `import module java.base`
 
-Tạo `ModuleImport24.java`:
+Create `ModuleImport24.java`:
 
 ```java
 import module java.base;
@@ -136,52 +136,52 @@ class ModuleImport24 {
 }
 ```
 
-`LocalDate` thuộc `java.time`, `List` thuộc `java.util`; cả hai được module `java.base` xuất ra. Java 24 chấp nhận khai báo `import module` khi bật JEP 494:
+`LocalDate` is in `java.time` and `List` is in `java.util`; both are exported by the `java.base` module. Java 24 accepts `import module` declarations when JEP 494 is enabled:
 
 ```bash
 java --enable-preview ModuleImport24.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 2026-11-29 / 2
 ```
 
-Thử lại **trên JDK 24** bằng `java ModuleImport24.java`: lỗi xuất hiện vì `import module` còn là cú pháp preview trong release này. Thử với `java --enable-preview --source 24 ModuleImport24.java` cho cùng kết quả thành công. Trên JDK 25, tính năng này đã thành chuẩn qua **JEP 511**; vì vậy không dùng quy tắc preview Java 24 để mô tả Java 25.
+Try again **on JDK 24** with `java ModuleImport24.java`: an error occurs because `import module` is still preview syntax in this release. Running `java --enable-preview --source 24 ModuleImport24.java` produces the same successful output. On JDK 25, this feature became standard via **JEP 511**; therefore do not use Java 24 preview rules to describe Java 25.
 
-### 3.5. So sánh với biên dịch thành class file
+### 3.5. Comparison with Compiling to Class Files
 
-Source-file mode thực hiện bước biên dịch ngầm khi chạy; còn khi build/đóng gói thật, bạn thường gọi `javac` rồi chạy class:
+Source-file mode performs compilation implicitly at launch time; whereas for real builds/packaging, you normally invoke `javac` and then run the class:
 
 ```bash
 javac --enable-preview --release 24 ModuleImport24.java
 java --enable-preview ModuleImport24
 ```
 
-Trong lệnh `javac`, `--enable-preview` cần đi cùng `--release 24` hoặc `-source 24`. Ở bước chạy class đã biên dịch có dùng preview, runtime cũng cần `--enable-preview`. Trong source-file mode, **một** lệnh `java --enable-preview ...java` thực hiện cả khâu biên dịch và chạy với preview.
+In the `javac` command, `--enable-preview` must accompany `--release 24` or `-source 24`. When running compiled classes that use preview features, the runtime also needs `--enable-preview`. In source-file mode, **a single** `java --enable-preview ...java` command handles both compilation and execution with preview enabled.
 
-Lớp được biên dịch dựa trên **preview language feature** của Java 24 có thể mang class-file version **68.65535** (68 là major Java 24, 65535 là dấu hiệu phụ thuộc preview); bạn có thể kiểm tra bằng:
+A class compiled using a Java 24 **preview language feature** may carry class-file version **68.65535** (68 is Java 24 major, 65535 is the preview dependency marker); you can inspect it with:
 
 ```bash
 javap -verbose ModuleImport24.class
 ```
 
-Lớp như vậy chỉ được JVM Java 24 nạp khi preview được bật; JVM thuộc Java 25+ không nạp trực tiếp class file preview của Java 24, ngay cả khi có `--enable-preview`. Hãy **biên dịch lại mã trên JDK đích** và sửa chỗ có thay đổi đặc tả nếu muốn nâng cấp. Tham khảo [JVMS 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) và [Javadoc ClassFileVersion của JDK 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html).
+Such a class can only be loaded by a Java 24 JVM with preview enabled; Java 25+ JVMs will not directly load Java 24 preview class files, even with `--enable-preview`. **Recompile the code on the target JDK** and fix any specification changes if you want to upgrade. See [JVMS 24 §4.1](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html) and [JDK 24 ClassFileVersion Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFileVersion.html).
 
-## 4. Bật preview trong JShell trên JDK 24
+## 4. Enabling Preview in JShell on JDK 24
 
-### 4.1. Khởi động phiên JShell với preview
+### 4.1. Starting a JShell Session with Preview
 
-Trong terminal đã trỏ tới **JDK 24**, dùng:
+In a terminal pointing to **JDK 24**, run:
 
 ```bash
 jshell --enable-preview
 ```
 
-Tùy chọn này cho JShell biên dịch và thực thi các snippet phụ thuộc preview **của Java 24**. Không cần thêm `--source 24` cho lệnh `jshell`; `--source` là tùy chọn của `java` source launcher, còn cú pháp tùy chọn của JShell phải theo chính trang [The jshell Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html).
+This option lets JShell compile and execute snippets depending on **Java 24** preview features. You do not need to add `--source 24` to the `jshell` command; `--source` is an option of the `java` source launcher, while JShell options must follow [The jshell Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html).
 
-Trong REPL, thử lần lượt (những dòng bắt đầu bằng `jshell>` là **prompt**, không phải nội dung phải gõ):
+In the REPL, try sequentially (lines starting with `jshell>` are the **prompt**, not text to type):
 
 ```text
 jshell> import module java.base;
@@ -194,13 +194,13 @@ jshell> /imports
 jshell> /exit
 ```
 
-Lệnh `import module java.base;` là phần preview của **JEP 494** trên Java 24. `LocalDate.of(...)` cho kết quả cố định nên thích hợp để tự kiểm tra. ` /imports` (gõ không có dấu cách đầu dòng) liệt kê các import đang có; danh sách có thể gồm các import từ startup script và những import bạn tự nhập. ID `$1` có thể khác tùy các snippet đã chạy trước đó.
+The `import module java.base;` statement is part of **JEP 494** preview in Java 24. `LocalDate.of(...)` produces a deterministic result suitable for self-verification. `/imports` (typed without a leading space) lists active imports; the list may include imports from the startup script as well as those you entered manually. The ID `$1` may differ depending on previously executed snippets.
 
-**Đối chứng:** Khởi động `jshell` **không có** `--enable-preview` rồi thử `import module java.base;` trên JDK 24 để quan sát lỗi do chưa bật preview. Tuy nhiên, lệnh thông thường như `1 + 2`, `Math.max(3, 7)` và `List.of(1, 2)` vẫn chạy trong JShell không bật preview: đó là cú pháp/API ổn định, không phụ thuộc cờ.
+**Control test:** Start `jshell` **without** `--enable-preview` and try `import module java.base;` on JDK 24 to observe the error caused by preview being disabled. However, ordinary expressions such as `1 + 2`, `Math.max(3, 7)`, and `List.of(1, 2)` still run in JShell without preview enabled: they are stable syntax/APIs that do not depend on the flag.
 
-### 4.2. Thử qua script JShell khi cần tái lập
+### 4.2. Testing via JShell Scripts for Reproducibility
 
-JShell có thể tải script `.jsh` gồm các snippet và lệnh JShell. Ví dụ nội dung file minh họa `preview-demo.jsh`:
+JShell can load `.jsh` scripts containing snippets and JShell commands. Example contents of an illustrative `preview-demo.jsh` file:
 
 ```java
 import module java.base;
@@ -208,68 +208,68 @@ LocalDate.of(2026, 11, 29)
 List.of("Java", "24").size()
 ```
 
-Chạy script với JShell 24 đã bật preview:
+Run the script with preview-enabled JShell 24:
 
 ```bash
 jshell --enable-preview preview-demo.jsh
 ```
 
-Hoặc ở bên trong phiên **đã** khởi động bằng `jshell --enable-preview`, nhập `/open preview-demo.jsh` để tải file. JShell giữ trạng thái giữa các snippet; nếu đang kiểm chứng kết quả độc lập, có thể dùng `/reset` để xóa lịch sử snippet, rồi `/open` lại. Hãy xem [JShell Scripts](https://docs.oracle.com/en/java/javase/24/jshell/scripts.html) để biết cách tải/lưu script.
+Or inside a session **already** started with `jshell --enable-preview`, type `/open preview-demo.jsh` to load the file. JShell preserves state across snippets; if verifying results independently, you can use `/reset` to clear snippet history and `/open` again. See [JShell Scripts](https://docs.oracle.com/en/java/javase/24/jshell/scripts.html) for how to load/save scripts.
 
-### 4.3. Giới hạn cần nhớ trong JShell
+### 4.3. Limitations to Remember in JShell
 
-- **`jshell --enable-preview` là tùy chọn lúc khởi động công cụ.** Các tùy chọn hợp lệ của `/env`, `/reset`, `/reload` trong tài liệu JDK 24 chủ yếu là cấu hình module/class path; đừng giả định gõ `/env --enable-preview` có thể bật cờ này cho phiên vốn khởi chạy không preview. Để chắc chắn, thoát rồi mở lại bằng `jshell --enable-preview`.
-- **`--enable-preview` không thay cho module path/class path.** Nếu đang thử code phụ thuộc JAR hay module riêng, vẫn cần cấu hình `--class-path`, `--module-path` hoặc `--add-modules` cho đúng ngữ cảnh; có thể xem lại bằng `/env`.
-- **JShell không phải bản build sản phẩm.** Một snippet chạy được chưa chứng minh lớp/ứng dụng đã biên dịch với cấu hình Maven/Gradle, module path, runtime và CI tương ứng; tiếp tục chạy kiểm thử ở chế độ build/launch thật.
-- **Theo dõi phiên bản.** Cùng một snippet dùng preview của JDK 24 không mặc nhiên vẫn là preview hoặc giữ nguyên API ở JDK khác. Kiểm tra release-specific Javadoc và JEP trước khi chuyển môi trường.
+- **`jshell --enable-preview` is a tool startup option.** Valid options for `/env`, `/reset`, and `/reload` in JDK 24 documentation are primarily module/class path configurations; do not assume typing `/env --enable-preview` can enable this flag for a session started without preview. To be certain, exit and relaunch with `jshell --enable-preview`.
+- **`--enable-preview` does not replace module path/class path.** If testing code that depends on external JARs or custom modules, you still need `--class-path`, `--module-path`, or `--add-modules` as appropriate; you can inspect the current settings with `/env`.
+- **JShell is not a production build.** A working snippet does not prove the class/application compiles under your Maven/Gradle configuration, module path, runtime, and CI; continue testing in real build/launch modes.
+- **Track versions.** The same snippet using a JDK 24 preview feature is not guaranteed to remain preview or keep the same API on another JDK. Check release-specific Javadoc and JEPs before switching environments.
 
-## 5. Các lỗi thường gặp và cách khắc phục
+## 5. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `import module ...` bị từ chối trên Java 24 | Chưa bật preview lúc biên dịch/chạy nguồn | Dùng `java --enable-preview File.java` hoặc `javac --enable-preview --release 24 ...` và `java --enable-preview ...` |
-| File chỉ có `void main()` chạy lỗi ở Java 24 | `Simple Source Files` là preview của JDK 24 | Khởi chạy bằng `java --enable-preview --source 24 File.java`; kiểm tra file thực sự đang được biên dịch bằng JDK 24 |
-| Đặt `--enable-preview` sau tên file mà lỗi vẫn còn | Launcher hiểu chuỗi đó là đối số cho ứng dụng | Chuyển cờ lên **trước** `File.java` |
-| `jshell> import module java.base;` không chạy | JShell đang chạy không bật preview hoặc không phải JShell 24 | Thoát phiên, kiểm tra `jshell --version`, rồi chạy `jshell --enable-preview` bằng JDK 24 |
-| `javac --enable-preview` báo thiếu tham số phiên bản | `javac` yêu cầu `--release`/`-source` đúng release | Dùng `javac --enable-preview --release 24 File.java` trên JDK 24 |
-| Biên dịch ở JDK 24 nhưng chạy preview class trên JDK 25+ báo lỗi | Class file preview phụ thuộc chính release đã tạo ra nó | Build lại trên JDK đích; kiểm tra cú pháp/API đã final hay tiếp tục preview |
-| `--enable-preview` vẫn không tìm thấy `jdk.incubator.*` | Incubator module cần cách khai báo module riêng | Kiểm tra module có tồn tại ở JDK đích, dùng `--add-modules` phù hợp; không coi incubator là preview |
-| JShell dùng được một API nhưng ứng dụng build không được | Class path/module path, SDK hoặc cấu hình build khác với REPL | Đồng bộ JDK/flags/dependencies, kiểm thử lại qua lệnh build và runtime thực tế |
+| `import module ...` is rejected on Java 24 | Preview not enabled when compiling/running source | Use `java --enable-preview File.java` or `javac --enable-preview --release 24 ...` and `java --enable-preview ...` |
+| File with only `void main()` fails on Java 24 | `Simple Source Files` is a JDK 24 preview | Launch with `java --enable-preview --source 24 File.java`; verify the file is actually being compiled by JDK 24 |
+| Placed `--enable-preview` after the filename and error persists | The launcher treats that string as an application argument | Move the flag **before** `File.java` |
+| `jshell> import module java.base;` fails to run | Running JShell without preview enabled or not using JShell 24 | Exit session, check `jshell --version`, then run `jshell --enable-preview` with JDK 24 |
+| `javac --enable-preview` reports missing version parameter | `javac` requires `--release`/`-source` matching the release | Use `javac --enable-preview --release 24 File.java` on JDK 24 |
+| Compiled on JDK 24, running preview class on JDK 25+ errors | Preview class file is tied to the exact release that produced it | Rebuild on the target JDK; check whether syntax/API became final or stays preview |
+| `--enable-preview` still cannot find `jdk.incubator.*` | Incubator modules require separate module resolution | Check if the module exists in the target JDK and use `--add-modules` appropriately; do not treat incubators as preview |
+| API works in JShell, but application build fails | Class path/module path, SDK, or build config differs from REPL | Align JDK/flags/dependencies and retest via the real build command and runtime |
 
-Lỗi hiển thị cụ thể có thể khác giữa nhà cung cấp JDK, bản vá và loại snippet; nên chẩn đoán từ **lệnh thực tế + phiên bản thực tế** trước khi dựa vào nguyên văn một thông báo lỗi.
+Exact error wording may vary across JDK vendors, patch levels, and snippet types; diagnose from the **actual command + actual version** rather than relying on verbatim error strings.
 
-## 6. Tương thích với phiên bản sau Java 24
+## 6. Compatibility with Releases After Java 24
 
-Preview là đặc điểm của **mỗi lần phát hành**, không phải nhãn cố định cho cả vòng đời tính năng:
+Preview is a property of **each release**, not a permanent label for a feature's entire lifecycle:
 
-| Tính năng | Trên Java 24 | Trên Java 25 | Hàm ý khi nâng cấp |
+| Feature | On Java 24 | On Java 25 | Upgrade Implication |
 | --- | --- | --- | --- |
-| `import module java.base;` (JEP 494 → JEP 511) | Second Preview, cần `--enable-preview` | Đã chính thức | Biên dịch lại bằng JDK 25; riêng cú pháp này không còn đòi preview |
-| File `void main()` không khai báo lớp (JEP 495 → JEP 512) | Fourth Preview, cần `--enable-preview` | Đã chính thức, tên gọi *Compact Source Files and Instance Main Methods* | Dùng tài liệu Java 25 cho cấu trúc mới và kiểm thử lại entry point |
-| Các preview API khác như Structured Concurrency của Java 24 | Preview, chữ ký có thể đổi | Cần tra trạng thái/API của chính bản đích | Không tái sử dụng nhị phân hoặc giả định cùng chữ ký/mức ổn định |
-| `java File.java` và JShell nói chung | Cơ chế ổn định | Cơ chế ổn định | Chỉ bỏ hoặc thêm cờ dựa trên **mã thực sự sử dụng preview nào** |
+| `import module java.base;` (JEP 494 → JEP 511) | Second Preview, requires `--enable-preview` | Official | Recompile with JDK 25; this syntax alone no longer requires preview |
+| `void main()` file without class declaration (JEP 495 → JEP 512) | Fourth Preview, requires `--enable-preview` | Official, named *Compact Source Files and Instance Main Methods* | Consult Java 25 docs for the new structure and retest entry points |
+| Other preview APIs such as Java 24 Structured Concurrency | Preview, signatures may change | Must check status/API of the target release itself | Do not reuse binaries or assume identical signatures/stability |
+| `java File.java` and JShell in general | Stable mechanism | Stable mechanism | Only remove or add flags based on **which preview features the code actually uses** |
 
-Nếu chương trình chỉ dùng Java 24 để **thử tính năng trước khi chuẩn hóa**, nên xem kết quả như thử nghiệm phiên bản. Nếu chương trình chuẩn bị vận hành dài hạn, hãy chọn JDK còn được hỗ trợ và kiểm tra lại tương thích source, binary, behavior trên bản đó. Ví dụ `import module` và `void main` đã chính thức từ Java 25; không tiếp tục quảng bá chúng như preview “mới nhất” trong tài liệu dành cho một bản JDK hiện hành.
+If a program only uses Java 24 to **try out features before standardization**, treat the results as release experiments. If a program is headed for long-term operation, choose a supported JDK and re-verify source, binary, and behavioral compatibility on that release. For instance, `import module` and `void main` became official in Java 25; do not continue promoting them as "latest" previews in documentation for a current JDK.
 
-## 7. Quy trình kiểm tra nhanh trên máy và CI
+## 7. Quick Verification Workflow Locally and in CI
 
-Với mỗi đoạn mã cần dùng preview, ghi lại cả **mã ví dụ**, **JDK** và **lệnh chạy**. Một vòng kiểm chứng ngắn:
+For each code snippet that uses preview, record the **sample code**, **JDK**, and **run command**. A short verification loop:
 
-1. **Khóa JDK:** kiểm tra kết quả `java --version`, `javac --version`, `jshell --version` cùng phiên bản 24 và đúng đường dẫn executable.
-2. **Xác nhận tính năng:** kiểm tra JEP/Javadoc của Java 24 để kết luận ví dụ thật sự dùng preview hay một API đã final; đừng bật cờ chỉ vì tính năng xuất hiện trong danh sách JDK 24.
-3. **Thử source-file mode:** chạy `java --enable-preview --source 24 File.java`, rồi bỏ cờ để quan sát khác biệt trên đúng đoạn mã preview.
-4. **Thử JShell:** chạy `jshell --enable-preview`, nhập snippet, ghi lại kết quả; đối chiếu với phiên `jshell` không bật preview.
-5. **Thử build tường minh:** nếu là mã cần đóng gói, chạy `javac --enable-preview --release 24 File.java` và `java --enable-preview TenLop`, kiểm tra CI có truyền flags cho cả biên dịch lẫn runtime.
-6. **Kiểm thử bản đích mới hơn:** tra JEP/trạng thái API của bản đích, biên dịch lại, kiểm tra lỗi source/binary, regression test và bỏ cờ preview khi **không còn tính năng preview nào cần nó**.
+1. **Pin the JDK:** verify `java --version`, `javac --version`, and `jshell --version` all report version 24 and the expected executable path.
+2. **Confirm the feature:** check Java 24 JEPs/Javadoc to verify whether the example truly uses a preview feature or an already-final API; do not enable the flag merely because a feature appears in the JDK 24 release list.
+3. **Test source-file mode:** run `java --enable-preview --source 24 File.java`, then omit the flag to observe the difference on the preview code.
+4. **Test JShell:** run `jshell --enable-preview`, enter the snippet, record the output; compare against a `jshell` session without preview.
+5. **Test explicit build:** for packaged code, run `javac --enable-preview --release 24 File.java` and `java --enable-preview ClassName`, and verify CI passes flags to both compile and runtime stages.
+6. **Test the newer target release:** look up the target release's JEP/API status, recompile, check for source/binary errors, run regression tests, and remove the preview flag when **no remaining preview feature needs it**.
 
-Không thể suy ra tính ổn định, hỗ trợ bảo mật hoặc tương thích nhị phân chỉ từ việc chạy được một ví dụ trong JShell hay source-file mode. Cần tách rõ việc **thử cú pháp của Java 24** với quyết định **dùng JDK nào trong sản phẩm đang vận hành**.
+Stability, security support, or binary compatibility cannot be inferred merely from running an example in JShell or source-file mode. Keep **trying Java 24 syntax** clearly separated from deciding **which JDK to run in production**.
 
-## Tài liệu chính thức nên dùng
+## Official Documentation to Use
 
-1. [Oracle JDK 24 — The java Command: Using Source-File Mode](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs): các quy tắc chọn source-file mode, `--source`, vị trí options, `--enable-preview`.
-2. [Oracle JDK 24 — The jshell Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html): `--enable-preview`, `/imports`, `/open`, `/env`, `/reset` và `--class-path`.
-3. [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): vòng đời preview, cách bật khi `javac`, `java`, `jshell`.
-4. [Oracle JDK 24 — Module Import Declarations](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) và [JLS Preview JEP 494](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html).
-5. [JLS 24 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://docs.oracle.com/javase/specs/jls/se24/preview/specs/simple-source-files-instance-main-methods-jls.html), tham chiếu JEP 495.
-6. [JDK 24 — Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) và [JVMS 24 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html).
-7. **Đối chiếu sau Java 24:** [Java 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) và [Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
+1. [Oracle JDK 24 — The java Command: Using Source-File Mode](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs): rules for selecting source-file mode, `--source`, option placement, and `--enable-preview`.
+2. [Oracle JDK 24 — The jshell Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jshell.html): `--enable-preview`, `/imports`, `/open`, `/env`, `/reset`, and `--class-path`.
+3. [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): preview lifecycle and how to enable it in `javac`, `java`, and `jshell`.
+4. [Oracle JDK 24 — Module Import Declarations](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) and [JLS Preview JEP 494](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html).
+5. [JLS 24 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://docs.oracle.com/javase/specs/jls/se24/preview/specs/simple-source-files-instance-main-methods-jls.html), referencing JEP 495.
+6. [JDK 24 — Preview API List](https://docs.oracle.com/en/java/javase/24/docs/api/preview-list.html) and [JVMS 24 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se24/html/jvms-4.html).
+7. **Post–Java 24 comparison:** [Java 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) and [Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).

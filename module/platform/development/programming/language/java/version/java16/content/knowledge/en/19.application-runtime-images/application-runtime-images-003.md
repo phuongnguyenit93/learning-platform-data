@@ -1,174 +1,174 @@
-# Dùng jdeps --print-module-deps để lập danh sách module khởi đầu
+# Using jdeps --print-module-deps to Generate an Initial Module List
 
-## 1. Vì sao cần phân tích module trước khi dùng jlink?
+## 1. Why Analyze Modules Before Using jlink?
 
-Khi tạo runtime image bằng jlink, bạn phải chọn các module gốc cần có trong runtime. jlink sẽ giải quyết các quan hệ requires và đưa những module phụ thuộc cần thiết vào image. Nếu chọn thiếu module mà ứng dụng cần, ứng dụng có thể khởi động được nhưng lỗi khi chạy một chức năng cụ thể.
+When creating a runtime image with jlink, you must select the root modules that need to be present in the runtime. jlink resolves requires relationships and includes the necessary dependent modules in the image. If you omit a module that the application needs, the application might start up but fail when running a specific feature.
 
-jdeps là công cụ phân tích phụ thuộc có trong JDK. Tùy chọn --print-module-deps in ra danh sách tên module phân cách bằng dấu phẩy. Danh sách này có thể dùng làm đầu vào ban đầu cho tùy chọn --add-modules của jlink.
+jdeps is a dependency analysis tool included in the JDK. The --print-module-deps option prints a comma-separated list of module names. This list can be used as an initial input for jlink's --add-modules option.
 
-jdeps không tạo runtime image. Nó phân tích bytecode và cho biết các module được tham chiếu qua những phụ thuộc mà công cụ có thể phát hiện. jlink mới là công cụ liên kết các module và tạo runtime image.
+jdeps does not create a runtime image. It analyzes bytecode and reports the modules referenced through dependencies that the tool can detect. jlink is the tool that links modules and builds the runtime image.
 
-## 2. Xem danh sách module mà ứng dụng cần
+## 2. Viewing the List of Modules Needed by an Application
 
-Với ứng dụng đóng gói dưới dạng JAR, có thể chạy:
+For an application packaged as a JAR, you can run:
 
 ~~~powershell
 jdeps --print-module-deps app.jar
 ~~~
 
-Ví dụ đầu ra:
+Example output:
 
 ~~~text
 java.base,java.logging,java.sql
 ~~~
 
-Đây là danh sách module cần xem xét cho runtime. java.base thường xuất hiện vì hầu hết chương trình Java đều phụ thuộc vào các kiểu nền tảng cơ bản. java.logging và java.sql xuất hiện khi bytecode có tham chiếu tới các API thuộc những module đó.
+This is the list of modules to consider for the runtime. java.base usually appears because most Java programs depend on fundamental platform types. java.logging and java.sql appear when bytecode references APIs belonging to those modules.
 
-Để xem thông tin dễ đọc hơn trong lúc phân tích, dùng --list-deps:
+To view more readable information during analysis, use --list-deps:
 
 ~~~powershell
 jdeps --list-deps app.jar
 ~~~
 
---list-deps trình bày module dependencies theo dạng danh sách. --print-module-deps phù hợp hơn khi cần lấy chuỗi tên module để chuyển tiếp cho công cụ build.
+--list-deps presents module dependencies in list format. --print-module-deps is more suitable when you need a module-name string to pass along to build tools.
 
-## 3. Phân tích cả dependency trên classpath
+## 3. Analyzing Dependencies on the Classpath as Well
 
-Ứng dụng thường sử dụng thêm thư viện bên thứ ba nằm trong thư mục lib. Nếu chỉ phân tích JAR chính, jdeps có thể không đi sâu vào các thư viện đó. Hãy chỉ rõ classpath và bật phân tích đệ quy:
+Applications often use third-party libraries located in a lib directory. If you analyze only the main JAR, jdeps may not inspect those libraries deeply. Specify the classpath and enable recursive analysis:
 
 ~~~powershell
 jdeps --print-module-deps --recursive --class-path "lib/*" app.jar
 ~~~
 
-Trong đó:
+Where:
 
-- --class-path "lib/*" cho jdeps biết nơi tìm các thư viện JAR phụ thuộc.
-- --recursive yêu cầu phân tích tiếp các dependency được tìm thấy, thay vì chỉ xem các lớp được chỉ định trực tiếp.
-- --print-module-deps xuất tên module cần thiết thành chuỗi phân cách bằng dấu phẩy.
+- --class-path "lib/*" tells jdeps where to find dependent JAR libraries.
+- --recursive requests continuing analysis across discovered dependencies, rather than examining only the directly specified classes.
+- --print-module-deps outputs the required module names as a comma-separated string.
 
-Trên Windows, danh sách nhiều đường dẫn classpath được phân cách bằng dấu chấm phẩy. Trên Linux và macOS, dấu phân cách thường là dấu hai chấm. Cú pháp wildcard lib/* được Java tools hỗ trợ cho các JAR trong thư mục đó.
+On Windows, multiple classpath entries are separated by semicolons. On Linux and macOS, the separator is usually a colon. The wildcard syntax lib/* is supported by Java tools for JARs inside that directory.
 
-Lưu ý: thư viện bên thứ ba nằm trên classpath không tự biến thành module JDK và không được jlink đóng gói chỉ vì nó xuất hiện trong kết quả phân tích. jdeps giúp xác định các module nền tảng Java mà ứng dụng và dependency tham chiếu; các JAR bên thứ ba vẫn phải được phân phối cùng ứng dụng theo cấu hình classpath/module phù hợp.
+Note: third-party libraries on the classpath do not automatically turn into JDK modules and are not packaged by jlink simply because they appear in the analysis output. jdeps helps identify the Java platform modules referenced by the application and its dependencies; third-party JARs must still be distributed with the application using an appropriate classpath/module configuration.
 
-## 4. Dùng danh sách đầu ra làm module roots cho jlink
+## 4. Using the Output List as Module Roots for jlink
 
-Trên PowerShell, có thể lưu kết quả phân tích vào biến rồi truyền cho jlink:
+In PowerShell, you can store the analysis output in a variable and pass it to jlink:
 
 ~~~powershell
 $modules = jdeps --print-module-deps --recursive --class-path "lib/*" app.jar
 jlink --module-path "$env:JAVA_HOME\jmods" --add-modules $modules --strip-debug --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Ở đây:
+Here:
 
-1. jdeps phân tích JAR chính và các thư viện trong lib.
-2. $modules nhận chuỗi tên module, ví dụ java.base,java.logging,java.sql.
-3. jlink tìm các module trong thư mục jmods của JDK đang dùng.
-4. --add-modules chọn các module gốc; jlink tự giải quyết những module phụ thuộc trong module graph.
-5. --output chỉ định nơi tạo runtime image.
+1. jdeps analyzes the main JAR and the libraries in lib.
+2. $modules receives a module-name string, such as java.base,java.logging,java.sql.
+3. jlink looks up modules in the jmods directory of the JDK in use.
+4. --add-modules selects the root modules; jlink resolves dependent modules in the module graph automatically.
+5. --output specifies where to create the runtime image.
 
-Trước khi chạy jlink, hãy in và xem giá trị của $modules. Nếu đầu ra trống, có cảnh báo hoặc lỗi phân tích, hãy xử lý nguyên nhân trước khi dùng nó làm đầu vào. Không nên âm thầm thay danh sách rỗng bằng một danh sách module đoán trước.
+Before running jlink, print and inspect the value of $modules. If the output is empty or contains analysis warnings or errors, resolve the cause before using it as input. Do not silently replace an empty list with a guessed module list.
 
-Với ứng dụng modular, module ứng dụng cũng phải nằm trên module path và được chọn làm module gốc. Ví dụ, nếu module chính là com.example.app, cần đưa tên module ứng dụng vào tập module roots cùng các module cần thiết do phân tích xác định:
+For a modular application, the application module must also be on the module path and selected as a root module. For example, if the main module is com.example.app, include the application module name in the root modules along with the required modules identified by analysis:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.app,java.logging,java.sql --output build\runtime
 ~~~
 
-Danh sách module trong ví dụ chỉ minh họa. Hãy dùng tên module thực tế từ module descriptor và kết quả phân tích của ứng dụng.
+The module list in the example is illustrative. Use the actual module names from your application's module descriptor and analysis results.
 
-## 5. Phân tích ứng dụng modular và ứng dụng classpath
+## 5. Analyzing Modular Applications and Classpath Applications
 
-Hai kiểu ứng dụng cần được phân tích theo cách phù hợp:
+The two application types need to be analyzed appropriately:
 
-| Ứng dụng | Cách phân tích | Điều cần đưa vào runtime |
+| Application | Analysis approach | What needs to go into the runtime |
 | --- | --- | --- |
-| JAR không có module descriptor | Phân tích JAR và classpath dependency | Các module nền tảng Java được tham chiếu; ứng dụng và thư viện vẫn được phân phối riêng |
-| Ứng dụng có module-info.class | Phân tích module cùng module path dependency | Module ứng dụng và các module phụ thuộc cần thiết |
-| Ứng dụng có plugin/module tải động | Phân tích phần tĩnh, sau đó bổ sung module từ cấu hình triển khai | Cả module được nạp động mà ứng dụng cần |
+| JAR without a module descriptor | Analyze the JAR and classpath dependencies | Referenced Java platform modules; app and libraries are still distributed separately |
+| Application with module-info.class | Analyze the module along with module path dependencies | Application module and required dependent modules |
+| Application with plugins/dynamically loaded modules | Analyze static parts, then add modules from deployment config | Also dynamically loaded modules needed by the application |
 
-Với ứng dụng modular, có thể chỉ rõ module cần phân tích và module path:
+For a modular application, you can specify the module to analyze and the module path:
 
 ~~~powershell
 jdeps --print-module-deps --module-path mods --module com.example.app
 ~~~
 
-Đảm bảo module path chứa các module ứng dụng mà module chính phụ thuộc. Nếu dùng module path cho thư viện bên thứ ba, kiểm tra chúng có tên module phù hợp và được công cụ phân giải.
+Ensure the module path contains the application modules that the main module depends on. If using the module path for third-party libraries, verify they have valid module names and are resolved by the tool.
 
-Với ứng dụng classpath, kết quả jdeps không thay thế việc đóng gói các JAR phụ thuộc. jlink chỉ liên kết module; nó không biến toàn bộ thư viện classpath thành module của runtime image.
+For classpath applications, jdeps results do not replace packaging dependent JARs. jlink only links modules; it does not turn all classpath libraries into runtime image modules.
 
-## 6. Các giới hạn của phân tích tĩnh
+## 6. Limitations of Static Analysis
 
-jdeps phân tích tham chiếu có thể nhận ra từ bytecode. Một số dependency chỉ xuất hiện khi chạy nên có thể không được suy ra đầy đủ:
+jdeps analyzes references recognizable from bytecode. Some dependencies only appear at runtime and therefore may not be fully inferred:
 
-- **Reflection:** lớp hoặc phương thức được nạp bằng tên chuỗi lấy từ file cấu hình.
-- **ServiceLoader:** implementation được phát hiện qua khai báo service và module provider.
-- **Plugin:** module hoặc JAR được chọn từ thư mục plugin khi ứng dụng chạy.
-- **JNI:** thư viện native được nạp theo tên hoặc đường dẫn.
-- **Cấu hình ngoài:** tên driver, provider hoặc adapter được đọc từ file cấu hình hay biến môi trường.
+- **Reflection:** classes or methods loaded using string names read from a configuration file.
+- **ServiceLoader:** implementations discovered through service declarations and provider modules.
+- **Plugins:** modules or JARs selected from a plugin directory when the application runs.
+- **JNI:** native libraries loaded by name or path.
+- **External configuration:** driver, provider, or adapter names read from configuration files or environment variables.
 
-Với các trường hợp đó, cần bổ sung module hoặc dependency dựa trên cấu hình triển khai và kiểm thử chức năng thực tế. Khi dùng service provider trong runtime image, cân nhắc tùy chọn --bind-services của jlink để liên kết các provider phù hợp theo module graph.
+For these cases, add modules or dependencies based on the deployment configuration and test the actual features. When using service providers inside a runtime image, consider jlink's --bind-services option to link matching providers according to the module graph.
 
-Không nên dùng --ignore-missing-deps để che khuất dependency chưa được giải quyết rồi coi danh sách là đầy đủ. Hãy tìm thư viện thiếu, bổ sung đúng classpath/module path hoặc xác định rõ dependency được nạp động.
+Do not use --ignore-missing-deps to hide unresolved dependencies and then treat the list as complete. Locate missing libraries, provide the right classpath/module path, or explicitly account for dynamically loaded dependencies.
 
-## 7. Phân tích API nội bộ và dependency còn thiếu
+## 7. Analyzing Internal APIs and Missing Dependencies
 
-Ngoài việc lập danh sách module, jdeps còn có thể giúp phát hiện các vấn đề ảnh hưởng đến khả năng đóng gói:
+Beyond generating a module list, jdeps can also help detect issues affecting packaging:
 
 ~~~powershell
 jdeps --missing-deps --class-path "lib/*" app.jar
 ~~~
 
-Lệnh trên báo các tham chiếu dependency mà công cụ không tìm thấy trong classpath/module path được cung cấp. Hãy bổ sung dependency còn thiếu trước khi kết luận danh sách module là hoàn chỉnh.
+This command reports dependency references that the tool could not find on the provided classpath/module path. Supply the missing dependencies before concluding the module list is complete.
 
-Để phát hiện tham chiếu tới API nội bộ của JDK:
+To detect references to JDK internal APIs:
 
 ~~~powershell
 jdeps --jdk-internals app.jar
 ~~~
 
-Nếu ứng dụng phụ thuộc vào package nội bộ như sun.* hoặc com.sun.* không được hỗ trợ như API công khai, hãy tìm API chuẩn thay thế. Việc đưa thêm module vào runtime không biến API nội bộ thành API ổn định.
+If the application depends on internal packages such as sun.* or com.sun.* that are not supported as public APIs, find standard replacement APIs. Adding more modules to the runtime does not turn internal APIs into stable APIs.
 
-Kết quả jdeps là dữ liệu phân tích, không phải chứng nhận ứng dụng tương thích với mọi phiên bản JDK. Sau khi thay dependency hoặc API, hãy phân tích và kiểm thử lại.
+jdeps output is analysis data, not a certification that an application is compatible with every JDK version. After replacing dependencies or APIs, re-analyze and re-test.
 
-## 8. Xử lý multi-release JAR
+## 8. Handling Multi-Release JARs
 
-Một multi-release JAR có thể chứa các phiên bản lớp khác nhau trong META-INF/versions. Khi phân tích, cần chọn góc nhìn phiên bản phù hợp với runtime mục tiêu:
+A multi-release JAR can contain different versions of classes under META-INF/versions. When analyzing, select the version perspective matching the target runtime:
 
 ~~~powershell
 jdeps --multi-release 16 --print-module-deps --recursive --class-path "lib/*" app.jar
 ~~~
 
-Tùy chọn --multi-release 16 yêu cầu jdeps phân tích phiên bản lớp phù hợp với release 16 trong JAR nhiều phiên bản. Nếu mục tiêu là runtime mới hơn, chọn release tương ứng hoặc dùng cấu hình phân tích phù hợp với JDK mục tiêu.
+The --multi-release 16 option tells jdeps to analyze the class versions appropriate for release 16 inside the multi-release JAR. If targeting a newer runtime, choose the corresponding release or use an analysis configuration matching the target JDK.
 
-Không nên mặc định phân tích phần lớp base nếu ứng dụng thực tế sẽ chạy các lớp thay thế trong META-INF/versions. Chọn sai góc nhìn có thể làm kết quả phụ thuộc module không phản ánh code được nạp trên runtime dự kiến.
+Do not default to analyzing only the base classes if the application will actually run alternative classes from META-INF/versions. Choosing the wrong perspective can produce module dependency results that do not reflect the code loaded on the intended runtime.
 
-## 9. Từ kết quả jdeps đến kiểm thử runtime image
+## 9. From jdeps Results to Testing the Runtime Image
 
-Danh sách module là điểm khởi đầu cho jlink. Sau khi tạo runtime image, cần kiểm tra:
+The module list is the starting point for jlink. After creating the runtime image, check:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --list-modules
 ~~~
 
-Tiếp theo chạy ứng dụng bằng runtime image đó và kiểm thử các luồng nghiệp vụ quan trọng, đặc biệt là:
+Next, run the application using that runtime image and test key business flows, especially:
 
-- Chức năng sử dụng thư viện bên thứ ba.
-- Chức năng nạp lớp qua reflection hoặc plugin.
-- Service provider được phát hiện qua ServiceLoader.
-- Truy cập database, logging, desktop hoặc các API nền tảng khác mà ứng dụng dùng.
-- Nạp thư viện JNI/native theo nền tảng.
+- Features that use third-party libraries.
+- Features that load classes via reflection or plugins.
+- Service providers discovered through ServiceLoader.
+- Database access, logging, desktop, or other platform APIs used by the application.
+- Platform-specific JNI/native library loading.
 
-Nếu một chức năng lỗi do thiếu module, xác định module thực sự cần thiết rồi bổ sung vào module roots hoặc cấu hình service binding. Sau khi thay đổi, tạo lại runtime image và chạy lại test.
+If a feature fails due to a missing module, determine the module actually required and add it to the root modules or service binding configuration. After making changes, recreate the runtime image and re-run tests.
 
-## 10. Quy trình đề xuất
+## 10. Recommended Workflow
 
-1. Build ứng dụng và xác định JAR, module path, classpath dependency thực tế.
-2. Chạy jdeps --print-module-deps; dùng --recursive khi cần phân tích dependency transitively.
-3. Xem kết quả bằng --list-deps và xử lý missing dependencies.
-4. Kiểm tra các đường nạp động, reflection, service, plugin và JNI để bổ sung module không thể suy ra từ bytecode.
-5. Dùng danh sách module đã rà soát làm đầu vào cho jlink --add-modules.
-6. Kiểm tra runtime image bằng --list-modules.
-7. Chạy ứng dụng và test trên runtime image, sau đó mới đóng gói bằng jpackage.
+1. Build the application and identify the actual JARs, module path, and classpath dependencies.
+2. Run jdeps --print-module-deps; use --recursive when transitive dependencies need to be analyzed.
+3. Inspect the results with --list-deps and resolve missing dependencies.
+4. Review dynamic loading paths, reflection, services, plugins, and JNI to add modules that cannot be inferred from bytecode.
+5. Use the reviewed module list as input to jlink --add-modules.
+6. Verify the runtime image with --list-modules.
+7. Run the application and tests on the runtime image before packaging with jpackage.
 
-**Ghi nhớ:** jdeps --print-module-deps tạo danh sách tên module khởi đầu từ phân tích bytecode; jlink dùng danh sách module roots đó để tạo runtime image và tự giải quyết phụ thuộc module. Kết quả jdeps không bao quát mọi dependency động, không đóng gói JAR bên thứ ba và không thay thế kiểm thử trên runtime thực tế. Hãy rà soát reflection, service, plugin, JNI và dependency còn thiếu trước khi phát hành.
+**Remember:** jdeps --print-module-deps generates an initial list of module names from bytecode analysis; jlink uses that list of root modules to build a runtime image and resolves module dependencies automatically. jdeps results do not cover all dynamic dependencies, do not package third-party JARs, and do not replace testing on the actual runtime. Review reflection, services, plugins, JNI, and missing dependencies before releasing.

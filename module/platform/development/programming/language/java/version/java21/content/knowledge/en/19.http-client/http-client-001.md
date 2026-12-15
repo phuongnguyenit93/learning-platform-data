@@ -1,40 +1,40 @@
-# HttpClient triển khai AutoCloseable trong Java 21
+# HttpClient Implements AutoCloseable in Java 21
 
-Từ Java 21, java.net.http.HttpClient triển khai AutoCloseable và có thể được quản lý bằng try-with-resources. Khi đóng client, JDK khởi tạo quá trình shutdown có trật tự: các request đã gửi được phép hoàn tất, client ngừng nhận request mới và close() chờ các hoạt động nền kết thúc.
+Starting in Java 21, `java.net.http.HttpClient` implements `AutoCloseable` and can be managed with try-with-resources. When closing the client, the JDK initiates an orderly shutdown: already-submitted requests are allowed to complete, the client stops accepting new requests, and `close()` waits for background operations to finish.
 
-Thay đổi này giúp ứng dụng quản lý vòng đời tài nguyên mà HttpClient sử dụng, chẳng hạn connection pool và các hoạt động xử lý request. Để tận dụng đúng API, cần hiểu khi nào nên đóng client, close() chờ điều gì và vì sao response body dạng stream cũng phải được đọc hoặc đóng.
+This change helps applications manage the lifecycle of resources used by `HttpClient`, such as connection pools and request-processing operations. To use the API properly, it is important to understand when to close the client, what `close()` waits for, and why streaming response bodies must also be read or closed.
 
-## 1. Điểm mới của HttpClient trong Java 21
+## 1. What Is New in HttpClient in Java 21
 
-HttpClient được đưa vào Java từ JDK 11. Tuy nhiên, khả năng quản lý vòng đời bằng AutoCloseable là thay đổi của Java 21. Từ phiên bản này, lớp HttpClient triển khai AutoCloseable và bổ sung các phương thức shutdown, shutdownNow, awaitTermination, isTerminated cùng close.
+`HttpClient` was introduced to Java in JDK 11. However, lifecycle management with `AutoCloseable` is a change in Java 21. Starting in this release, the `HttpClient` class implements `AutoCloseable` and adds the `shutdown`, `shutdownNow`, `awaitTermination`, `isTerminated`, and `close` methods.
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| AutoCloseable | Cho phép dùng HttpClient trong try-with-resources |
-| close() | Khởi tạo shutdown có trật tự và chờ các hoạt động đã gửi hoàn tất |
-| shutdown() | Ngừng nhận request mới và cho request đã gửi tiếp tục hoàn tất; không chờ |
-| shutdownNow() | Cố gắng khởi tạo shutdown tức thời, có thể thử ngắt các hoạt động đang chạy |
-| awaitTermination(Duration) | Chờ client kết thúc trong khoảng thời gian chỉ định |
-| isTerminated() | Kiểm tra mọi hoạt động đã hoàn tất sau khi shutdown hay chưa |
+| AutoCloseable | Allows using HttpClient in try-with-resources |
+| close() | Initiates an orderly shutdown and waits for submitted operations to complete |
+| shutdown() | Stops accepting new requests and allows submitted requests to continue to completion; does not wait |
+| shutdownNow() | Attempts to initiate an immediate shutdown, possibly trying to interrupt running operations |
+| awaitTermination(Duration) | Waits for the client to terminate within the specified duration |
+| isTerminated() | Checks whether all operations have completed after shutdown |
 
-Các phương thức quản lý vòng đời này có từ Java 21. Vì vậy, mã nguồn cần biên dịch với JDK 21 trở lên mới có thể gọi chúng. Không thể dùng close() trên HttpClient của JDK 11 đến JDK 20.
+These lifecycle management methods are available from Java 21 onward. Therefore, source code must be compiled with JDK 21 or later to call them. `close()` cannot be used on `HttpClient` in JDK 11 through JDK 20.
 
-## 2. Vì sao cần đóng HttpClient?
+## 2. Why Close HttpClient?
 
-Một HttpClient có thể quản lý connection pool riêng và tái sử dụng kết nối giữa nhiều request. Client đã được cấu hình là immutable và có thể gửi nhiều request. Tạo một client mới cho mỗi thao tác thường làm mất cơ hội tái sử dụng kết nối giữa các lần gọi.
+An `HttpClient` can manage its own connection pool and reuse connections across multiple requests. A configured client is immutable and can send multiple requests. Creating a new client for each operation often loses the opportunity to reuse connections across calls.
 
-Khi ứng dụng không còn cần client, đóng nó giúp thu hồi sớm tài nguyên mà client đang quản lý, thay vì chỉ chờ garbage collector thu hồi đối tượng. Việc đóng client cũng xác định rõ thời điểm ứng dụng ngừng gửi request qua client đó.
+When the application no longer needs the client, closing it helps reclaim the resources managed by the client earlier rather than only waiting for the garbage collector to reclaim the object. Closing the client also clearly marks the point at which the application stops sending requests through that client.
 
-Do đó:
+Therefore:
 
-- Tái sử dụng một HttpClient cho nhiều request có cùng cấu hình và cùng phạm vi vòng đời.
-- Đóng client tại nơi sở hữu vòng đời của nó, chẳng hạn khi một tác vụ ngắn hạn kết thúc hoặc khi ứng dụng dừng.
-- Không tạo rồi đóng một client riêng cho từng request nếu mục tiêu là tái sử dụng connection pool.
-- Không tiếp tục gửi request qua client sau khi bắt đầu shutdown.
+- Reuse a single HttpClient for multiple requests that share the same configuration and lifecycle scope.
+- Close the client in the place that owns its lifecycle, such as when a short-lived task finishes or when the application shuts down.
+- Do not create and close a separate client for each individual request if the goal is to reuse the connection pool.
+- Do not continue sending requests through a client after shutdown has started.
 
-## 3. Dùng try-with-resources để đóng client
+## 3. Using try-with-resources to Close the Client
 
-Ví dụ sau tạo một client, gửi request đồng bộ và tự động đóng client khi ra khỏi block:
+The following example creates a client, sends a synchronous request, and automatically closes the client upon exiting the block:
 
 ~~~java
 import java.io.IOException;
@@ -71,40 +71,40 @@ public class HttpClientLifecycle {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. HttpRequest mô tả URI, timeout, header và HTTP method.
-2. HttpClient.Builder cấu hình connect timeout trước khi tạo client.
-3. send() gửi request đồng bộ và trả về khi response được nhận, với body được xử lý theo BodyHandler đã chọn.
-4. Khi block try kết thúc, Java gọi client.close() tự động.
+1. HttpRequest describes the URI, timeout, headers, and HTTP method.
+2. HttpClient.Builder configures the connect timeout before building the client.
+3. send() sends the request synchronously and returns when the response is received, with the body processed according to the chosen BodyHandler.
+4. When the try block ends, Java calls client.close() automatically.
 
-BodyHandlers.ofString() đọc body thành String trước khi response được trả về. Vì vậy, ví dụ không giữ một InputStream mở sau khi ra khỏi block.
+`BodyHandlers.ofString()` reads the body into a `String` before the response is returned. Therefore, the example does not leave an `InputStream` open after exiting the block.
 
-close() không khai báo ném checked exception. Tuy nhiên, send() có thể ném IOException hoặc InterruptedException, nên phương thức gọi vẫn cần xử lý hoặc khai báo các ngoại lệ đó.
+`close()` does not declare any checked exceptions. However, `send()` can throw `IOException` or `InterruptedException`, so the calling method still needs to handle or declare those exceptions.
 
-## 4. close() thực hiện shutdown có trật tự
+## 4. close() Performs an Orderly Shutdown
 
-Khi gọi close(), client bắt đầu một quá trình orderly shutdown:
+When `close()` is called, the client starts an orderly shutdown process:
 
-- Các request đã được gửi bằng send() hoặc sendAsync() được phép chạy đến khi hoàn tất.
-- Client không nhận request mới sau khi shutdown bắt đầu.
-- close() chờ các hoạt động cần thiết cho những request đã gửi kết thúc.
-- Khi mọi hoạt động đã hoàn tất, client ở trạng thái terminated.
+- Requests already submitted via send() or sendAsync() are allowed to run to completion.
+- The client does not accept new requests after shutdown begins.
+- close() waits for the operations required for submitted requests to finish.
+- Once all operations have completed, the client is in the terminated state.
 
-Vì close() chờ hoàn tất, lời gọi này có thể mất thời gian nếu request còn đang chờ mạng hoặc response body chưa được tiêu thụ hết. Đây là hành vi có chủ đích để tài nguyên được giải phóng sau khi các hoạt động của client hoàn tất.
+Because `close()` waits for completion, this call can take time if a request is still waiting on the network or the response body has not been fully consumed. This is intentional behavior so that resources are released after the client's operations complete.
 
-Không nên gọi close() ngay sau khi gửi một request bất đồng bộ mà chưa hiểu rằng close() sẽ chờ request đó. Nếu cần quản lý shutdown riêng, có thể dùng shutdown() và awaitTermination().
+Do not call `close()` immediately after submitting an asynchronous request without understanding that `close()` will wait for that request. If you need to manage shutdown separately, you can use `shutdown()` and `awaitTermination()`.
 
-## 5. Phân biệt shutdown, shutdownNow, awaitTermination và close
+## 5. Distinguishing shutdown, shutdownNow, awaitTermination, and close
 
-| Phương thức | Có ngừng nhận request mới? | Có chờ request cũ hoàn tất? | Cách dùng |
+| Method | Stops accepting new requests? | Waits for existing requests to complete? | Usage |
 |---|---|---|---|
-| shutdown() | Có | Không | Bắt đầu shutdown có trật tự |
-| awaitTermination(duration) | Không tự khởi tạo shutdown | Có, tối đa duration | Chờ sau khi đã shutdown |
-| shutdownNow() | Có | Không chờ; cố gắng yêu cầu dừng ngay | Trường hợp cần thử dừng khẩn cấp |
-| close() | Có | Có, chờ đến khi client terminated | Đóng client, thường qua try-with-resources |
+| shutdown() | Yes | No | Starts an orderly shutdown |
+| awaitTermination(duration) | Does not initiate shutdown itself | Yes, up to duration | Waits after shutdown has been initiated |
+| shutdownNow() | Yes | Does not wait; attempts to request immediate stop | Cases where an emergency stop attempt is needed |
+| close() | Yes | Yes, waits until the client is terminated | Closes the client, typically via try-with-resources |
 
-Ví dụ điều khiển shutdown có thời hạn:
+Example of controlling shutdown with a timeout:
 
 ~~~java
 import java.time.Duration;
@@ -121,15 +121,15 @@ if (!client.awaitTermination(Duration.ofSeconds(20))) {
 }
 ~~~
 
-Ví dụ này giả định client đã được tạo và các ngoại lệ InterruptedException được xử lý ở tầng gọi. shutdown() chỉ bắt đầu quá trình đóng và trả về ngay; awaitTermination() mới là phương thức chờ. Nếu hết thời gian, shutdownNow() thử khởi tạo shutdown tức thời.
+This example assumes the client has already been created and `InterruptedException` is handled at the calling layer. `shutdown()` only starts the closing process and returns immediately; `awaitTermination()` is the method that waits. If the timeout expires, `shutdownNow()` attempts to initiate an immediate shutdown.
 
-shutdownNow() không bảo đảm mọi request đang chạy sẽ dừng ngay. Hành vi của hoạt động đang chạy khi bị interrupt không được bảo đảm; một số hoạt động có thể tiếp tục hoặc không thông báo hoàn tất theo cách ứng dụng mong đợi. Không dùng phương thức này thay cho shutdown có trật tự trong luồng xử lý bình thường.
+`shutdownNow()` does not guarantee that all running requests will stop immediately. The behavior of running operations when interrupted is not guaranteed; some operations may continue or fail to report completion in the way the application expects. Do not use this method in place of an orderly shutdown in normal processing flows.
 
-isTerminated() chỉ trả về true khi mọi hoạt động đã hoàn tất sau shutdown hoặc shutdownNow. Trước khi một trong hai phương thức shutdown được gọi, isTerminated() không trả về true.
+`isTerminated()` returns `true` only when all operations have completed after `shutdown` or `shutdownNow`. Before one of the two shutdown methods is called, `isTerminated()` does not return `true`.
 
-## 6. Gửi request bất đồng bộ trước khi đóng client
+## 6. Submitting Asynchronous Requests Before Closing the Client
 
-sendAsync() trả về CompletableFuture ngay sau khi khởi tạo việc gửi request. Request vẫn thuộc vòng đời của HttpClient. Khi đóng client, các request đã được submit trước thời điểm shutdown được phép hoàn tất:
+`sendAsync()` returns a `CompletableFuture` immediately after initiating request submission. The request still belongs to the lifecycle of the `HttpClient`. When closing the client, requests submitted before shutdown begins are allowed to complete:
 
 ~~~java
 import java.net.URI;
@@ -162,15 +162,15 @@ public class AsyncHttpClientLifecycle {
 }
 ~~~
 
-Trong ví dụ, join() chờ pipeline CompletableFuture hoàn tất trước khi thoát khỏi block. Khi client.close() được gọi, request đã hoàn tất và client có thể kết thúc shutdown.
+In the example, `join()` waits for the `CompletableFuture` pipeline to complete before exiting the block. When `client.close()` is called, the request has already completed and the client can finish shutting down.
 
-Nếu không chờ future, close() vẫn chờ những request đã gửi hoàn tất theo hợp đồng của client. Tuy nhiên, ứng dụng thường nên giữ và theo dõi CompletableFuture để xử lý kết quả, ngoại lệ hoặc hủy request theo logic nghiệp vụ.
+If you do not wait on the future, `close()` still waits for submitted requests to complete according to the client's contract. However, applications should usually retain and track the `CompletableFuture` to handle results, exceptions, or request cancellation according to business logic.
 
-## 7. Đóng response body dạng stream
+## 7. Closing Streaming Response Bodies
 
-Một request có thể được xem là chưa hoàn tất nếu response body vẫn đang được tiêu thụ. Điều này đặc biệt quan trọng với các BodyHandler trả về stream hoặc publisher.
+A request can be considered incomplete if the response body is still being consumed. This is especially important for `BodyHandler` implementations that return a stream or publisher.
 
-Với BodyHandlers.ofInputStream(), response body là InputStream. Hãy đọc đến hết hoặc đóng stream:
+With `BodyHandlers.ofInputStream()`, the response body is an `InputStream`. Read it to completion or close the stream:
 
 ~~~java
 import java.io.InputStream;
@@ -198,21 +198,21 @@ try (HttpClient client = HttpClient.newHttpClient()) {
 }
 ~~~
 
-Block try bên trong bảo đảm InputStream được đóng ngay cả khi thao tác ghi file gặp lỗi. Sau khi stream được tiêu thụ hoặc đóng, request có thể hoàn tất và client có thể hoàn tất orderly shutdown.
+The inner `try` block ensures the `InputStream` is closed even if the file-writing operation fails. Once the stream is consumed or closed, the request can complete and the client can complete its orderly shutdown.
 
-Các trường hợp khác cũng cần quản lý vòng đời body:
+Other cases also require body lifecycle management:
 
-- BodyHandlers.ofLines() trả về Stream<String>; phải đóng stream sau khi sử dụng.
-- BodyHandlers.ofPublisher() trả về Publisher; subscriber cần yêu cầu dữ liệu hoặc hủy subscription.
-- BodySubscriber tùy chỉnh cần request dữ liệu cho đến khi hoàn tất hoặc hủy subscription khi không cần dữ liệu nữa.
+- BodyHandlers.ofLines() returns a Stream<String>; the stream must be closed after use.
+- BodyHandlers.ofPublisher() returns a Publisher; the subscriber must request data or cancel the subscription.
+- A custom BodySubscriber must request data until completion or cancel the subscription when no more data is needed.
 
-Nếu bỏ quên stream hoặc subscription, client.close() có thể tiếp tục chờ vì request chưa hoàn tất. Đây là một nguyên nhân phổ biến khiến shutdown bị kéo dài.
+If a stream or subscription is forgotten, `client.close()` may continue waiting because the request has not completed. This is a common cause of prolonged shutdowns.
 
-## 8. Dùng một client dùng chung trong ứng dụng dài hạn
+## 8. Using a Shared Client in Long-Running Applications
 
-Không phải mọi HttpClient đều nên nằm trong một block try-with-resources ngắn. Với ứng dụng server hoặc service chạy lâu dài, một client thường được tạo ở lúc khởi động, dùng cho nhiều request và đóng khi thành phần sở hữu nó dừng.
+Not every `HttpClient` should live inside a short try-with-resources block. For server applications or long-running services, a client is typically created at startup, used for many requests, and closed when the component that owns it stops.
 
-Ví dụ mô tả một service sở hữu client:
+Example describing a service that owns a client:
 
 ~~~java
 import java.net.http.HttpClient;
@@ -238,52 +238,52 @@ final class RemoteService implements AutoCloseable {
 }
 ~~~
 
-Trong ứng dụng thực tế, framework hoặc application lifecycle manager có thể gọi close() của RemoteService khi dừng. Các component khác có thể dùng service này thay vì tự tạo một HttpClient cho mỗi request.
+In a real application, the framework or application lifecycle manager can call `RemoteService`'s `close()` during shutdown. Other components can use this service instead of creating a new `HttpClient` for each request.
 
-Quy tắc sở hữu rất quan trọng: component tạo hoặc quản lý client chịu trách nhiệm đóng nó. Một component chỉ mượn client dùng chung không nên tự đóng client sau mỗi lần gọi, vì việc đó có thể làm hỏng các request của component khác.
+The ownership rule is crucial: the component that creates or manages the client is responsible for closing it. A component that merely borrows a shared client should not close it after each call, as doing so can break requests from other components.
 
-## 9. close() khi thread bị interrupt
+## 9. close() When the Thread Is Interrupted
 
-close() không khai báo InterruptedException, nhưng thao tác chờ bên trong có thể bị interrupt. Theo hợp đồng Java 21, nếu thread bị interrupt trong lúc close() chờ:
+`close()` does not declare `InterruptedException`, but the internal wait operation can be interrupted. According to the Java 21 contract, if the thread is interrupted while `close()` is waiting:
 
-1. close() có thể thử dừng các hoạt động bằng shutdownNow().
-2. close() tiếp tục chờ cho đến khi các hoạt động đang thực thi hoàn tất.
-3. Trước khi trả về, close() khôi phục interrupt status của thread.
+1. close() may attempt to stop operations by calling shutdownNow().
+2. close() continues waiting until currently executing operations complete.
+3. Before returning, close() restores the thread's interrupt status.
 
-Vì vậy, không nên giả định close() sẽ trả về ngay khi thread bị interrupt. Nếu ứng dụng cần một quy trình shutdown có deadline hoặc chính sách dừng riêng, hãy dùng shutdown(), awaitTermination(Duration) và shutdownNow() theo trình tự phù hợp.
+Therefore, do not assume `close()` will return immediately when the thread is interrupted. If the application needs a shutdown process with a deadline or custom stopping policy, use `shutdown()`, `awaitTermination(Duration)`, and `shutdownNow()` in an appropriate sequence.
 
-## 10. Lưu ý về implementation
+## 10. Implementation Notes
 
-HttpClient là abstract class. Các instance thông thường tạo bằng HttpClient.newHttpClient() hoặc HttpClient.newBuilder().build() dùng implementation có sẵn của JDK. Implementation này ghi đè close(), shutdown(), shutdownNow(), awaitTermination() và isTerminated() để quản lý vòng đời tài nguyên ở mức tốt nhất có thể.
+`HttpClient` is an abstract class. Ordinary instances created with `HttpClient.newHttpClient()` or `HttpClient.newBuilder().build()` use the built-in JDK implementation. This implementation overrides `close()`, `shutdown()`, `shutdownNow()`, `awaitTermination()`, and `isTerminated()` to manage resource lifecycles on a best-effort basis.
 
-Các default implementation trong lớp cơ sở có thể không thực hiện đầy đủ việc shutdown: ví dụ shutdown() mặc định không làm gì và awaitTermination() mặc định trả về true. Nếu tự xây dựng subclass của HttpClient, cần ghi đè các phương thức quản lý vòng đời để cung cấp hành vi phù hợp. Phần lớn ứng dụng không cần subclass HttpClient; nên dùng builder và implementation mặc định của JDK.
+The default implementations in the base class may not perform a full shutdown: for example, the default `shutdown()` does nothing and the default `awaitTermination()` returns `true`. If you build a custom subclass of `HttpClient`, you must override the lifecycle methods to provide appropriate behavior. Most applications do not need to subclass `HttpClient`; use the builder and the default JDK implementation instead.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Issue | Solution |
 |---|---|---|
-| Tạo một HttpClient mới cho từng request | Khó tái sử dụng connection pool giữa các request | Dùng lại client trong cùng phạm vi cấu hình và vòng đời |
-| Đóng client ngay sau khi submit sendAsync() mà không hiểu shutdown | close() sẽ chờ request đã gửi; lời gọi có thể chặn | Theo dõi future và xác định rõ thời điểm đóng client |
-| Quên đóng InputStream từ ofInputStream() | Request có thể chưa hoàn tất và shutdown bị kéo dài | Đọc hết hoặc dùng try-with-resources cho stream |
-| Dùng shutdown() rồi giả định client đã kết thúc | shutdown() không chờ | Gọi awaitTermination() hoặc close() |
-| Dùng shutdownNow() như một bảo đảm hủy mọi request | Không có bảo đảm mọi hoạt động đang chạy sẽ dừng | Thiết kế timeout, cancellation và xử lý kết quả riêng |
-| Đóng client dùng chung sau từng lần gọi | Các component khác có thể không gửi được request tiếp | Để chủ sở hữu client quản lý việc đóng |
+| Creating a new HttpClient per request | Difficult to reuse the connection pool across requests | Reuse the client within the same configuration and lifecycle scope |
+| Closing the client immediately after submitting sendAsync() without understanding shutdown | close() waits for submitted requests; the call may block | Track the future and determine clearly when to close the client |
+| Forgetting to close InputStream from ofInputStream() | The request may remain incomplete and prolong shutdown | Read completely or use try-with-resources for the stream |
+| Calling shutdown() and assuming the client has terminated | shutdown() does not wait | Call awaitTermination() or close() |
+| Using shutdownNow() as a guarantee to cancel every request | There is no guarantee that all running operations will stop | Design timeouts, cancellation, and result handling separately |
+| Closing a shared client after every call | Other components may become unable to send subsequent requests | Let the client owner manage closing |
 
-## 12. Checklist quản lý vòng đời HttpClient
+## 12. HttpClient Lifecycle Management Checklist
 
-- [ ] Dùng JDK 21 trở lên khi cần AutoCloseable và API shutdown của HttpClient.
-- [ ] Xác định rõ component nào sở hữu và chịu trách nhiệm đóng client.
-- [ ] Tái sử dụng client cho nhiều request có cùng cấu hình và vòng đời.
-- [ ] Dùng try-with-resources cho client có phạm vi ngắn, hoặc đóng client ở giai đoạn ứng dụng dừng.
-- [ ] Hiểu rằng close() chờ các request đã submit hoàn tất và từ chối request mới.
-- [ ] Nếu dùng shutdown(), chờ bằng awaitTermination() khi cần xác nhận kết thúc.
-- [ ] Chỉ dùng shutdownNow() khi chấp nhận hành vi dừng không được bảo đảm đối với hoạt động đang chạy.
-- [ ] Đọc hết hoặc đóng response stream; quản lý subscription của publisher và custom subscriber.
-- [ ] Kiểm tra request bất đồng bộ và CompletableFuture trước khi đóng client.
+- [ ] Use JDK 21 or later when AutoCloseable and HttpClient shutdown APIs are needed.
+- [ ] Clearly identify which component owns and is responsible for closing the client.
+- [ ] Reuse a client for multiple requests with the same configuration and lifecycle.
+- [ ] Use try-with-resources for short-scoped clients, or close the client during application shutdown.
+- [ ] Understand that close() waits for submitted requests to complete and rejects new requests.
+- [ ] If using shutdown(), wait with awaitTermination() when termination confirmation is needed.
+- [ ] Only use shutdownNow() when non-guaranteed stopping behavior for running operations is acceptable.
+- [ ] Read completely or close response streams; manage subscriptions for publishers and custom subscribers.
+- [ ] Check asynchronous requests and CompletableFuture instances before closing the client.
 
-Việc HttpClient triển khai AutoCloseable trong Java 21 giúp quản lý tài nguyên rõ ràng hơn. Dùng try-with-resources cho client ngắn hạn, tái sử dụng client trong service dài hạn và luôn hoàn tất response body là ba nguyên tắc cốt lõi để shutdown diễn ra có trật tự.
+Having `HttpClient` implement `AutoCloseable` in Java 21 makes resource management clearer. Using try-with-resources for short-lived clients, reusing clients in long-running services, and always completing response bodies are the three core principles for an orderly shutdown.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Oracle JDK 21 Release Notes — HttpClient lifecycle methods](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html)

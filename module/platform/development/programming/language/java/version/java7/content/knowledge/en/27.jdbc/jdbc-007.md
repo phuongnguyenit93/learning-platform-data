@@ -1,232 +1,232 @@
-# JDBC Connection.abort(Executor) — hủy kết nối khi cần thu hồi tài nguyên
+# JDBC Connection.abort(Executor) — Terminating a Connection When Resources Must Be Reclaimed
 
-**Chủ đề:** Java 7 — JDBC  
-**Bài học:** Hủy kết nối bằng `abort` khi cần thu hồi  
-**Phạm vi:** Java 17+ và JDBC 4.1 trở lên. `java.sql.Connection.abort(Executor)` xuất hiện từ Java 7 và **vẫn được hỗ trợ trong Java hiện đại**. Nội dung tập trung vào recovery của kết nối JDBC hỏng, không sử dụng phương thức đã lỗi thời. Mã kiểm thử chạy bằng JDK 17+ và mô phỏng hành vi JDBC bằng `java.lang.reflect.Proxy`; chương trình tương tác với database thật cần JDBC driver, cấu hình kết nối và integration test riêng.
+**Topic:** Java 7 — JDBC  
+**Lesson:** Terminating a connection with `abort` when reclamation is needed  
+**Scope:** Java 17+ and JDBC 4.1 or later. `java.sql.Connection.abort(Executor)` was introduced in Java 7 and **remains supported in modern Java**. Content focuses on recovering from broken JDBC connections without using obsolete methods. Test code runs on JDK 17+ and simulates JDBC behavior using `java.lang.reflect.Proxy`; programs interacting with real databases require a JDBC driver, connection configuration, and separate integration tests.
 
-## 1. Tình huống: connection không còn đáng tin cậy hoặc việc giải phóng thông thường bị kẹt
+## 1. Scenario: Connection Is No Longer Reliable or Normal Release Is Stuck
 
-Khi giao tiếp với database, ứng dụng thường thực hiện:
+When communicating with a database, an application normally performs:
 
 ```text
 Acquire Connection → Prepare/Execute SQL → Commit/Rollback → Close/Return to Pool
 ```
 
-Trong luồng xử lý bình thường, `Connection.close()` hoặc `try-with-resources` là cách **giải phóng connection**; với connection pool, `close()` của proxy thường là **trả connection về pool** chứ không nhất thiết đóng socket vật lý.
+In the normal flow, `Connection.close()` or `try-with-resources` is how **connections are released**; with a connection pool, calling `close()` on the proxy typically **returns the connection to the pool** rather than closing the physical socket.
 
-Nhưng có các tình huống bất thường:
+However, abnormal situations occur:
 
-- Network partition khiến một lời gọi JDBC bị kẹt lâu trong thao tác đọc/ghi socket.
-- Driver phát hiện mất kết nối, trạng thái connection trở nên **không đáng tin cậy**.
-- Một tác vụ database đang chạy không thể hoàn tất, cần một coordinator điều phối **thu hồi session**.
-- Hệ thống đang shutdown, pool muốn loại bỏ các physical connections không còn khả năng phục hồi.
-- `Statement.cancel()` không khả dụng/không giải phóng được connection bị lỗi ở mức mạng.
-- Một connection không thể đưa lại vào pool vì có nguy cơ các trạng thái session/transaction không thể làm sạch.
+- A network partition causes a JDBC call to hang for a long time in socket read/write operations.
+- The driver detects lost connectivity, making the connection state **unreliable**.
+- A running database task cannot finish and a coordinator needs to orchestrate **session reclamation**.
+- The system is shutting down and the pool wants to discard unrecoverable physical connections.
+- `Statement.cancel()` is unavailable or fails to free a connection broken at the network layer.
+- A connection cannot be returned to the pool because session/transaction state cannot be safely cleaned up.
 
-Java JDBC cung cấp `Connection.abort(Executor)` cho tình huống này. Đây là một **cơ chế kết thúc kết nối**, không phải một cách tối ưu mặc định cho mọi request và **không** phải một phép “abort transaction” có rollback/commit semantics độc lập.
+Java JDBC provides `Connection.abort(Executor)` for these cases. It is a **connection termination mechanism**, not a default optimization for every request and **not** an independent "transaction abort" with rollback/commit semantics.
 
-### 1.1. Ý tưởng chính
+### 1.1. Core Idea
 
 ```text
-                          Bình thường
-                            |
-    Work done → commit/rollback theo hợp đồng → close()
-                            |
-                       Pool/release
+                           Normal
+                             |
+     Work done → commit/rollback per contract → close()
+                             |
+                        Pool/release
 
-                          Bất thường
-                            |
-         Connection mất tin cậy / stuck I/O / retire
-                            |
-         Connection.abort(managedAbortExecutor)
-                            |
-        Connection được đánh dấu đóng theo hợp đồng
-                            |
-  Tasks giải phóng tài nguyên có thể còn chạy trên Executor
-                            |
-         Không sử dụng/không trả lại connection đó
-                            |
-  Tạo/borrow connection khác sau khi recovery policy cho phép
+                          Abnormal
+                             |
+          Connection untrusted / stuck I/O / retire
+                             |
+          Connection.abort(managedAbortExecutor)
+                             |
+         Connection marked closed per contract
+                             |
+   Resource release tasks may still run on Executor
+                             |
+          Do not use/do not return that connection
+                             |
+   Create/borrow another connection per recovery policy
 ```
 
-Điểm dễ nhầm nhất: **`abort` không giống `close`**, không giống `Statement.cancel` và không đồng nghĩa “transaction đã rollback thành công”. Ta phải hiểu cả API contract lẫn cách driver/pool thực thi.
+The easiest point to confuse: **`abort` is not the same as `close`**, not the same as `Statement.cancel`, and does not mean "the transaction rolled back successfully". Both the API contract and how the driver/pool executes it must be understood.
 
-### 1.2. Khi nào nên học phương thức này?
+### 1.2. When Should You Learn This Method?
 
-Khi phát triển ứng dụng dùng JDBC trực tiếp hoặc khi điều tra pool exhaustion, query stuck, connection leak, database failover hoặc service shutdown. Đây là khả năng hữu ích cho recovery, nhưng **không thay thế cấu hình query timeout, socket/network timeout, pool timeout, transaction boundaries hoặc monitoring**.
+When building applications using JDBC directly or investigating pool exhaustion, stuck queries, connection leaks, database failover, or service shutdown. It is a useful recovery capability, but **does not replace query timeouts, socket/network timeouts, pool timeouts, transaction boundaries, or monitoring**.
 
-## 2. Hợp đồng chính thức của Connection.abort(Executor)
+## 2. Official Contract of Connection.abort(Executor)
 
-Chữ ký trong `java.sql.Connection`:
+Signature in `java.sql.Connection`:
 
 ```java
 void abort(Executor executor) throws SQLException;
 ```
 
-Đây là chữ ký API, không phải một file Java hoàn chỉnh.
+This is an API signature, not a complete Java file.
 
-Theo JavaDoc, khi hủy một **connection đang mở** bằng `abort`:
+Per JavaDoc, when terminating an **open connection** with `abort`:
 
-1. Connection được **đánh dấu là closed**.
-2. Physical connection tới database được đóng trong quá trình hủy.
-3. Resources gắn với connection được giải phóng.
-4. Threads đang truy cập connection sẽ hoặc **tiến tới hoàn tất**, hoặc nhận `SQLException`.
+1. The connection is **marked closed**.
+2. The physical connection to the database is closed during termination.
+3. Resources associated with the connection are released.
+4. Threads currently accessing the connection either **proceed to completion** or receive `SQLException`.
 
-**Quan trọng:** việc giải phóng tài nguyên có thể tốn nhiều thời gian. Khi `abort` **trả về**, connection đã được **đánh dấu closed**, nhưng executor có thể **vẫn đang thực hiện các tasks cleanup**. Vì vậy:
+**Important:** releasing resources can take considerable time. When `abort` **returns**, the connection is already **marked closed**, yet the executor may **still be executing cleanup tasks**. Therefore:
 
-- Không kết luận socket đã biến mất hoàn toàn chỉ vì method vừa trả về.
-- Không sử dụng lại `Connection` sau `abort`.
-- Không shutdown hoặc hủy executor theo cách ngăn các cleanup tasks vừa được submit có thể chạy.
-- Không kết luận những SQL statements đang chạy đã được xử lý nghiệp vụ thành công.
-- Không dùng `abort` làm giao thức xác nhận rollback/commit.
+- Do not assume the socket has vanished completely merely because the method returned.
+- Do not reuse the `Connection` after `abort`.
+- Do not shut down or cancel the executor in a way that prevents newly submitted cleanup tasks from running.
+- Do not assume running SQL statements succeeded at the business level.
+- Do not use `abort` as a protocol to confirm rollback/commit.
 
-### 2.1. Executor tham gia vào đâu?
+### 2.1. Where Does the Executor Come In?
 
-Argument `executor` là một `java.util.concurrent.Executor`. Driver có thể dùng nó để chạy phần việc hủy/đóng resources. Một số driver có những bước cleanup đồng bộ, một số có thể submit tasks; **không phải mọi driver đều làm giống nhau**.
+The `executor` argument is a `java.util.concurrent.Executor`. The driver may use it to run resource termination/closing work. Some drivers have synchronous cleanup steps, while others submit tasks; **not every driver behaves identically**.
 
 ```java
 connection.abort(abortExecutor);
 ```
 
-Đây là snippet, trong đó `abortExecutor` phải do một component sở hữu lifecycle hợp lệ cung cấp. Không nhất thiết nó phải là `ExecutorService`; chữ ký nhận interface `Executor`.
+This is a snippet where `abortExecutor` must be provided by a component with valid lifecycle ownership. It does not have to be an `ExecutorService`; the signature takes the `Executor` interface.
 
-**Không truyền `null`:** trên một connection đang mở, hợp đồng API báo `SQLException` khi `executor` bằng null. Đừng thử `connection.abort(null)` để driver “tự chọn executor”.
+**Do not pass `null`:** on an open connection, the API contract specifies `SQLException` when `executor` is null. Do not try `connection.abort(null)` to let the driver "pick its own executor".
 
-### 2.2. Abort khi connection đã đóng
+### 2.2. Abort When the Connection Is Already Closed
 
-JavaDoc nói **gọi `abort` trên connection đã đóng là no-op**. Vì vậy đây không phải một cách “mở lại” connection hay một lệnh ép cleanup lặp vô hạn. Tuy nhiên, đừng dựa vào idempotence của no-op để thiết kế nhiều controllers cùng tự do hủy một connection pooled; **quyền sở hữu** và race với query/return-to-pool vẫn cần được kiểm soát.
+JavaDoc states that **calling `abort` on an already-closed connection is a no-op**. Thus it is not a way to "reopen" a connection or an instruction forcing endless repeated cleanup. Still, do not rely on no-op idempotence to let multiple controllers freely abort a pooled connection; **ownership** and races with queries/return-to-pool must still be controlled.
 
-### 2.3. Ngoại lệ
+### 2.3. Exceptions
 
-`abort` khai báo `SQLException`, có thể xuất hiện vì lỗi truy cập DB hoặc executor không hợp lệ, và các driver có thể có lỗi implementation riêng theo hợp đồng. Executor bị từ chối tasks có thể phát sinh một runtime exception như `RejectedExecutionException` trong thực tế; chi tiết exception phụ thuộc driver và executor.
+`abort` declares `SQLException`, which can occur due to DB access errors or an invalid executor, and drivers may have implementation-specific errors per contract. An executor rejecting tasks can throw a runtime exception such as `RejectedExecutionException` in practice; exact exception behavior depends on the driver and executor.
 
-**Không viết:**
+**Do not write:**
 
 ```java
 try {
     connection.abort(null);
 } catch (Exception ignored) {
-    // Coi như đã đóng xong.
+    // Assume closed cleanly.
 }
 ```
 
-Đây là **anti-pattern**, không phải mã sử dụng khuyến nghị. Việc bắt rồi bỏ mọi lỗi làm mất dấu tình trạng resource, cản trở điều tra pool exhaustion và có thể che lỗi nghiệp vụ ban đầu.
+This is an **anti-pattern**, not recommended usage. Catching and ignoring all errors loses resource state visibility, hinders investigating pool exhaustion, and can mask the original business error.
 
-## 3. Phân biệt close, abort, cancel, timeout và validation
+## 3. Comparing close, abort, cancel, Timeouts, and Validation
 
-| Công cụ | Đối tượng | Mục tiêu | Tình huống thích hợp |
+| Tool | Target | Goal | Appropriate Situation |
 | --- | --- | --- | --- |
-| `Connection.close()` | Toàn connection handle | Giải phóng trong lifecycle bình thường | Sau khi hoàn tất/rollback một request |
-| `Connection.abort(Executor)` | Toàn connection | Kết thúc connection khi cần hủy/retire | Connection hỏng, recovery khẩn cấp, administrative shutdown |
-| `Statement.cancel()` | Một statement | Yêu cầu hủy SQL statement đang thực thi nếu driver/DBMS hỗ trợ | Query quá lâu nhưng có thể giữ connection |
-| `Statement.setQueryTimeout(seconds)` | Statement | Giới hạn thời gian thực hiện statement | Phòng ngừa query treo thông thường |
-| `Connection.setNetworkTimeout(executor,millis)` | Connection | Giới hạn thời gian đợi phản hồi của một request DB; có thể làm connection bị đóng khi timeout | Network partition/stuck socket read |
-| `Connection.isValid(timeoutSeconds)` | Connection | Kiểm tra connection còn hợp lệ không | Health check/validation theo policy |
-| `DataSource.getConnection()` | Pool / DataSource | Cấp một connection để sử dụng | Bắt đầu unit of work |
-| Pool-specific eviction API | Connection vật lý trong pool | Loại bỏ một connection không an toàn để tái sử dụng | Dùng pool như HikariCP, theo contract của pool |
-| JDBC driver connect/socket timeout | Connection setup/network | Bảo vệ giai đoạn connect/read ở mức driver | Tùy driver; cần cấu hình vendor |
+| `Connection.close()` | Entire connection handle | Release during normal lifecycle | After finishing/rolling back a request |
+| `Connection.abort(Executor)` | Entire connection | Terminate connection when retirement/reclamation is needed | Broken connection, emergency recovery, administrative shutdown |
+| `Statement.cancel()` | One statement | Request cancellation of an executing SQL statement if driver/DBMS supports | Slow query where connection may remain usable |
+| `Statement.setQueryTimeout(seconds)` | Statement | Limit statement execution time | Guarding against ordinary hanging queries |
+| `Connection.setNetworkTimeout(executor, millis)` | Connection | Limit wait time for a DB reply per request; can close connection on timeout | Network partition/stuck socket read |
+| `Connection.isValid(timeoutSeconds)` | Connection | Check if connection is still valid | Health check/validation per policy |
+| `DataSource.getConnection()` | Pool / DataSource | Lease a connection for use | Starting a unit of work |
+| Pool-specific eviction API | Physical connection in pool | Remove an unsafe connection from reuse | Using a pool like HikariCP, per pool contract |
+| JDBC driver connect/socket timeout | Connection setup/network | Protect connect/read phases at driver level | Driver-dependent; requires vendor config |
 
-### 3.1. close là đường bình thường, abort là cơ chế recovery
+### 3.1. close Is the Normal Path, abort Is a Recovery Mechanism
 
-Ví dụ:
+Example:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Thực hiện nghiệp vụ bình thường.
-    // transaction commit/rollback theo hợp đồng ứng dụng.
+    // Perform normal business work.
+    // Transaction commit/rollback per application contract.
 }
 ```
 
-Đây là snippet, cần `DataSource dataSource` và code nghiệp vụ. Nếu dùng pool, `close()` của logical connection thường trả handle lại pool. Không nên thay mọi lời gọi `close` thành `abort`, vì có thể phá lợi ích tái sử dụng physical connections và tạo connection churn.
+This is a snippet requiring `DataSource dataSource` and business code. If using a pool, `close()` on the logical connection normally returns the handle to the pool. Do not replace every `close` call with `abort`, as that destroys physical connection reuse and causes connection churn.
 
-### 3.2. cancel chỉ nhắm vào statement
+### 3.2. cancel Only Targets a Statement
 
-`statement.cancel()` có thể được gọi từ một thread khác để yêu cầu hủy statement khi driver và DBMS hỗ trợ. Nếu cancel hoạt động và trạng thái connection vẫn an toàn, ta có thể **tiếp tục sử dụng connection** theo policy (sau khi làm sạch transaction/session nếu cần).
+`statement.cancel()` can be called from another thread to request canceling a statement when supported by the driver and DBMS. If cancel works and the connection state remains safe, you can **continue using the connection** per policy (after cleaning up transaction/session state if needed).
 
-`Connection.abort` **mạnh hơn**: mục tiêu là kết thúc toàn bộ connection, có thể ảnh hưởng mọi statements đang gắn với connection. Không sử dụng `abort` chỉ vì muốn “bỏ qua một query slow” nếu `setQueryTimeout`/`cancel` đủ và connection vẫn hợp lệ.
+`Connection.abort` is **stronger**: its goal is terminating the entire connection, potentially affecting all statements attached to it. Do not use `abort` merely to "skip a slow query" if `setQueryTimeout`/`cancel` suffices and the connection stays valid.
 
-### 3.3. setQueryTimeout và setNetworkTimeout không giống nhau
+### 3.3. setQueryTimeout and setNetworkTimeout Are Not the Same
 
-`Statement.setQueryTimeout(int seconds)` điều khiển thời hạn thực thi SQL statement; khi vượt thời hạn, driver theo contract sẽ nỗ lực hủy statement và báo timeout. `Connection.setNetworkTimeout(Executor,int milliseconds)` bảo vệ tình huống lời gọi JDBC chờ phản hồi từ database trong điều kiện network fault, và kết nối có thể bị đánh dấu đóng khi network timeout xảy ra.
+`Statement.setQueryTimeout(int seconds)` governs SQL statement execution limits; upon exceeding the limit, the driver attempts per contract to cancel the statement and report a timeout. `Connection.setNetworkTimeout(Executor, int milliseconds)` protects cases where a JDBC call waits on a database reply under network faults, and the connection may be marked closed when network timeout fires.
 
-**Không nhầm đơn vị:** query timeout là **giây**; network timeout là **mili-giây**. `0` thường biểu thị không đặt timeout theo contract liên quan, nên không dùng zero mà tưởng “timeout ngay”.
+**Do not confuse units:** query timeout is in **seconds**; network timeout is in **milliseconds**. `0` generally indicates no timeout set under the respective contract, so do not pass zero thinking "timeout immediately".
 
-Hỗ trợ và độ chính xác timeout phụ thuộc driver/DBMS. `setNetworkTimeout` có thể ném `SQLFeatureNotSupportedException` nếu driver không hỗ trợ. Đọc driver docs và integration test trường hợp mạng lỗi.
+Support and precision depend on the driver/DBMS. `setNetworkTimeout` may throw `SQLFeatureNotSupportedException` if unsupported by the driver. Read driver docs and integration-test network failure cases.
 
-### 3.4. DriverManager login timeout không phải query timeout
+### 3.4. DriverManager Login Timeout Is Not a Query Timeout
 
-`DriverManager.setLoginTimeout` hoặc một cấu hình `loginTimeout` của driver/pool chỉ liên quan **giai đoạn thiết lập kết nối**, không bảo vệ một câu SQL đã chạy từ lâu. Đừng dùng login timeout để mong tự hủy connection stuck trong `executeQuery()`.
+`DriverManager.setLoginTimeout` or a driver/pool `loginTimeout` setting only applies to the **connection establishment phase**, not an already-running SQL query. Do not rely on login timeout expecting it to kill a connection stuck inside `executeQuery()`.
 
-## 4. Quy trình quyết định có abort hay không
+## 4. Decision Flow for Whether to Abort
 
-Một cách đánh giá có thể bảo trì:
+A maintainable evaluation flow:
 
 ```text
-Query hoặc transaction có vấn đề
+Query or transaction has an issue
        |
        v
-Có phải lỗi statement còn có thể recover?
+Is it a statement error still recoverable?
        |
-       +---- Có ---> cancel/query timeout/rollback hoặc close theo policy
+       +---- Yes ---> cancel/query timeout/rollback or close per policy
        |
-       +---- Không / connection không còn tin cậy
+       +---- No / connection no longer trustworthy
                          |
                          v
-             Pool quản lý physical connection?
+             Does a pool manage physical connections?
                          |
               +----------+----------+
               |                     |
               v                     v
-          Có pool              JDBC trực tiếp
+          Pool present          Direct JDBC
               |                     |
               v                     v
       Pool-supported eviction   Connection.abort(executor)
-      /mark broken               khi cần thu hồi
+      /mark broken              when reclamation is needed
               |                     |
               +----------+----------+
                          |
                          v
-              Ngừng mọi hoạt động trên handle
+              Stop all activity on handle
                          |
                          v
-              Kiểm tra transaction outcome
-              và kế hoạch retry/idempotency
+              Check transaction outcome
+              and retry/idempotency plan
 ```
 
-**Không có một dấu hiệu đơn lẻ đủ cho mọi driver.** Một `SQLException` không đồng nghĩa connection đã hỏng. Ví dụ SQL syntax error, constraint violation hoặc deadlock SQL có thể cần rollback/retry tùy loại mà **không yêu cầu abort physical connection**. Ngược lại lỗi network, driver “connection is broken”, server shutdown, I/O stuck có thể cần retire session.
+**No single signal suffices for all drivers.** An `SQLException` does not necessarily mean the connection is broken. For instance, SQL syntax errors, constraint violations, or SQL deadlocks may call for rollback/retry depending on kind without **requiring physical connection abort**. Conversely, network errors, driver "connection is broken" errors, server shutdown, or stuck I/O may require retiring the session.
 
-### 4.1. SQLState và classification
+### 4.1. SQLState and Classification
 
-Nhóm SQLState `08xxx` thường liên quan **connection exception** và là một tín hiệu để xem xét retire connection, nhưng:
+SQLState class `08xxx` generally relates to **connection exceptions** and is a signal to consider retiring the connection, though:
 
-- Không phải mọi driver điền SQLState chính xác giống nhau.
-- SQL exceptions có `getNextException()` và cause chain nên cần xem bối cảnh.
-- Pool có thể có classifier riêng để đánh giá broken connection.
-- Một timeout xảy ra khi query đang xử lý có thể để **transaction outcome chưa rõ**.
-- Không chỉ kiểm tra `message.contains("timeout")` rồi hủy connection một cách mù quáng.
+- Not all drivers populate SQLState identically.
+- SQL exceptions have `getNextException()` and cause chains that provide essential context.
+- Pools may have their own classifiers for evaluating broken connections.
+- A timeout while a query is processing can leave the **transaction outcome unknown**.
+- Do not blindly abort connections based solely on `message.contains("timeout")`.
 
-**Dùng mapping lỗi đã được driver và pool tài liệu hóa**, metrics theo SQLState/cause, và quy định rõ trường hợp normal close/rollback so với fatal abort.
+**Use error mappings documented by the driver and pool**, metrics by SQLState/cause, and clear rules distinguishing normal close/rollback from fatal abort.
 
-### 4.2. Thời điểm escalation
+### 4.2. Escalation Timing
 
-Cân nhắc `abort` khi:
+Consider `abort` when:
 
-1. Cơ chế query timeout/cancel không thể bảo đảm tiến độ hợp lý.
-2. Connection không còn đủ tin cậy để tiếp tục SQL hoặc tái sử dụng trong pool.
-3. Coordinator có quyền quản lý lifecycle của chính connection đó.
-4. Có executor khả dụng để hỗ trợ cleanup.
-5. Service có chính sách retry / unknown transaction outcome / logging và monitoring rõ.
-6. Hệ thống đã kiểm chứng hỗ trợ driver/pool trong tình huống fault tương ứng.
+1. Query timeout/cancel mechanisms cannot guarantee reasonable progress.
+2. The connection is no longer reliable enough to continue SQL or be reused in the pool.
+3. The coordinator owns lifecycle authority over that connection.
+4. An executor is available to support cleanup.
+5. The service has clear retry, unknown-transaction-outcome, logging, and monitoring policies.
+6. The system has verified driver/pool behavior under corresponding fault scenarios.
 
-Nếu connection vẫn tốt, **dùng close/rollback thông thường**. Abort connection có thể làm chi phí tạo lại socket, authentication và session state.
+If the connection is still healthy, **use normal close/rollback**. Aborting a connection incurs the cost of rebuilding sockets, authentication, and session state.
 
-## 5. Code application: connection abort với executor được quản lý
+## 5. Application Code: Connection Abort with a Managed Executor
 
-Đối với JDBC trực tiếp, controller có thể nắm một `Executor` dùng cho hủy/cleanup. Ví dụ **snippet trong một service đã có DataSource hoặc Connection factory**:
+For direct JDBC, a controller may hold an `Executor` for termination/cleanup. Example **snippet in a service that already has a DataSource or Connection factory**:
 
 ```java
 ExecutorService abortExecutor = Executors.newFixedThreadPool(2);
-// abortExecutor thuộc lifecycle của application/pool, không tạo-hủy per query.
+// abortExecutor belongs to application/pool lifecycle, not created/destroyed per query.
 
 void retireBrokenConnection(Connection connection, SQLException rootFailure)
         throws SQLException {
@@ -239,46 +239,46 @@ void retireBrokenConnection(Connection connection, SQLException rootFailure)
 }
 ```
 
-Đây là **snippet thiết kế**, không phải file tự biên dịch. Nó minh họa một executor có lifetime đủ dài và việc giữ nguyên nguyên nhân lỗi ban đầu. Không dùng snippet này như nguyên tắc bắt buộc khi connection được quản lý qua pool proxy; với pool cần contract eviction riêng.
+This is a **design snippet**, not a self-compiling file. It illustrates a sufficiently long-lived executor and preserving the original failure cause. Do not use this snippet as a mandatory rule when connections are managed via pool proxies; with pools, follow the specific eviction contract.
 
-### 5.1. Không tự tạo và shutdown executor trong cùng một lời gọi
+### 5.1. Do Not Create and Shut Down an Executor in the Same Call
 
 Anti-pattern:
 
 ```java
 ExecutorService executor = Executors.newSingleThreadExecutor();
 connection.abort(executor);
-executor.shutdownNow(); // Có thể làm gián đoạn resource cleanup đã submit.
+executor.shutdownNow(); // Can disrupt submitted resource cleanup.
 ```
 
-Đây là snippet minh họa lỗi vận hành. Theo JavaDoc, cleanup tasks có thể còn chạy **sau khi `abort` trả về**. `shutdownNow` cố interrupt cả tasks đang chạy và ngừng tasks chưa chạy, không thích hợp nếu cần cho driver giải phóng resources.
+This snippet illustrates an operational bug. Per JavaDoc, cleanup tasks may still be running **after `abort` returns**. `shutdownNow` attempts to interrupt running tasks and drops pending ones, making it unsuitable when the driver needs to release resources.
 
-**Tốt hơn:** executor được service/pool sở hữu và còn sống trong suốt quá trình recovery. Khi service shutdown, không chấm dứt cleanup executor quá sớm; phối hợp thứ tự stop admissions, retire resources, `shutdown()` và `awaitTermination` với deadline.
+**Better:** the executor is owned by the service/pool and remains alive throughout recovery. During service shutdown, do not terminate the cleanup executor prematurely; coordinate stopping admissions, retiring resources, `shutdown()`, and `awaitTermination` with deadlines.
 
-### 5.2. Không đưa một direct Executor vào mọi tình huống
+### 5.2. Do Not Use a Direct Executor in All Situations
 
-`Executor direct = Runnable::run` chạy task ngay trên **caller thread**. Nó là cách hữu ích trong **mô phỏng/test** để kiểm tra rằng code thực sự gọi `executor.execute`, nhưng trong production nếu mục tiêu là cô lập việc cleanup có thể bị chặn, direct executor có thể khiến thread coordinator bị chiếm.
+`Executor direct = Runnable::run` executes tasks immediately on the **caller thread**. It is useful in **simulations/tests** to verify that code calls `executor.execute`, but in production if the goal is isolating potentially blocking cleanup, a direct executor can tie up the coordinator thread.
 
-Dùng executor có thread độc lập và capacity hợp lý khi driver có thể làm việc tốn thời gian. Thời gian chính xác của `Connection.abort`/cleanup không được “cắt deadline” tự động chỉ vì bạn truyền một executor.
+Use an executor with independent threads and suitable capacity when the driver may perform time-consuming work. The exact duration of `Connection.abort`/cleanup is not automatically "capped by a deadline" simply because you passed an executor.
 
-### 5.3. Giới hạn capacity và rejection
+### 5.3. Bounding Capacity and Rejection
 
-Nếu quá nhiều connections hỏng đồng thời, một executor unbounded queue có thể tích lũy cleanup tasks, còn executor quá nhỏ có thể bị backlog. Nếu đã `shutdown()`, `execute` có thể ném `RejectedExecutionException`. Cần chiến lược:
+If too many connections break simultaneously, an executor with an unbounded queue can accumulate cleanup tasks, while an undersized executor can backlog. If already `shutdown()`, `execute` may throw `RejectedExecutionException`. You need a strategy:
 
-- Dedicated, được quản lý executor cho các thao tác hủy resource.
-- Capacity/bounded queue phù hợp với số physical connections.
-- Phương án handle rejected tasks, log/metrics và driver-specific fallback.
-- Không giữ lock ứng dụng khi gọi abort nếu cleanup cần lock đó.
-- Không cho người dùng bên ngoài gửi tùy ý lệnh hủy connection.
-- Thử nghiệm thảm họa nhiều connections timeout cùng lúc.
+- A dedicated, managed executor for resource termination.
+- Capacity/bounded queue sized appropriately for physical connection counts.
+- Handling plan for rejected tasks, logs/metrics, and driver-specific fallback.
+- Never hold application locks while calling abort if cleanup might need those locks.
+- Never allow external users to arbitrarily trigger connection abort commands.
+- Test catastrophic scenarios where many connections time out together.
 
-**Không mặc định driver luôn sử dụng chính xác một task hoặc luôn submit bất đồng bộ.** `Executor` là một argument có contract; chi tiết triển khai driver cần được đo/kiểm chứng.
+**Do not assume drivers always submit exactly one task or always submit asynchronously.** `Executor` is a contracted argument; driver implementation details must be measured/verified.
 
-## 6. Chương trình 1: mô phỏng hợp đồng abort và no-op khi đã đóng
+## 6. Program 1: Simulating the Abort Contract and No-Op When Closed
 
-**Lưu ý kiểm thử:** vì Java SE không cung cấp một database/JDBC driver chạy sẵn trong JDK 17, các demo độc lập dưới đây dùng dynamic proxy giả lập `Connection`/`Statement`. Chúng kiểm tra **cách code ứng dụng gọi JDBC API, quản lý executor, xử lý lỗi và lifecycle**; **không chứng minh** rằng bất kỳ driver thật nào sẽ giải phóng network socket đúng kiểu mô phỏng.
+**Testing note:** because Java SE does not bundle a universal runnable database/JDBC driver in JDK 17, the standalone demos below use dynamic proxies simulating `Connection`/`Statement`. They test **how application code invokes JDBC APIs, manages executors, handles errors, and tracks lifecycles**; they **do not prove** any real driver releases network sockets exactly as simulated.
 
-Tạo `AbortContractDemo.java`:
+Create `AbortContractDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -319,7 +319,7 @@ javac -encoding UTF-8 -Xlint:all AbortContractDemo.java
 java AbortContractDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 closed=true
@@ -327,21 +327,21 @@ cleanup-calls=1
 second-abort-noop=true
 ```
 
-### 6.1. Giải thích
+### 6.1. Explanation
 
-- Proxy chỉ hỗ trợ những phương thức cần cho test; `Connection` thật có nhiều phương thức khác do JDBC driver quản lý.
-- `AtomicBoolean closed` mô phỏng trạng thái connection.
-- `abort(Runnable::run)` gọi task cleanup trực tiếp, nên ví dụ có thể in số lần cleanup là 1.
-- Lời gọi `abort` thứ hai khi closed mô phỏng no-op.
-- `isClosed` báo true sau khi abort.
+- The Proxy only supports methods needed for testing; real `Connection`s have many more methods managed by the JDBC driver.
+- `AtomicBoolean closed` simulates connection state.
+- `abort(Runnable::run)` invokes the cleanup task directly, so the example deterministically prints a cleanup count of 1.
+- The second `abort` call when closed simulates the no-op.
+- `isClosed` reports true after abort.
 
-**Không suy rằng một driver thật chắc chắn gọi cleanup đúng một lần** hoặc thực thi nó trên caller thread. Đó là lựa chọn của mô phỏng, không phải yêu cầu chính xác về số tasks từ JDBC.
+**Do not infer that a real driver necessarily runs cleanup exactly once** or executes it on the caller thread. That is a choice of the simulation, not a strict task-count requirement from JDBC.
 
-## 7. Chương trình 2: abort trả về trong khi cleanup còn chạy
+## 7. Program 2: abort Returns While Cleanup Still Runs
 
-Hợp đồng JavaDoc cho phép resource cleanup **tiếp tục trên executor** sau khi `abort` trả về. Ta tạo một latch để giữ task cleanup lại, chứng minh **hai dấu mốc không đồng nhất**.
+The JavaDoc contract allows resource cleanup to **continue on the executor** after `abort` returns. We use a latch to hold back the cleanup task, demonstrating **two asynchronous milestones**.
 
-Tạo `AbortAsyncCleanupDemo.java`:
+Create `AbortAsyncCleanupDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -398,7 +398,7 @@ javac -encoding UTF-8 -Xlint:all AbortAsyncCleanupDemo.java
 java AbortAsyncCleanupDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 closed-after-return=true
@@ -406,19 +406,19 @@ cleanup-pending=true
 cleanup-finished=true
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `abort` đánh dấu closed và submit task tới executor.
-2. Task báo started rồi đứng đợi latch do test nắm.
-3. `abort` đã return nhưng `cleanupComplete` vẫn false.
-4. Main cho phép cleanup tiếp tục, gọi `shutdown()` (không phải `shutdownNow`), rồi `awaitTermination`.
-5. Cleanup hoàn thành và executor kết thúc.
+1. `abort` marks closed and submits a task to the executor.
+2. The task signals started and waits on a test-held latch.
+3. `abort` has returned while `cleanupComplete` is still false.
+4. Main lets cleanup proceed, calls `shutdown()` (not `shutdownNow`), then `awaitTermination`.
+5. Cleanup finishes and the executor terminates.
 
-**Đây là mô phỏng**, không phải kết quả đo độ trễ thực tế của driver. Một driver có thể xử lý đồng bộ một phần, dùng nhiều tasks, hoặc có lỗi network khiến cleanup lâu; application phải tránh nhầm return of abort với resource cleanup fully settled.
+**This is a simulation**, not a real driver latency measurement. A driver may handle part synchronously, use multiple tasks, or face network errors making cleanup slow; applications must avoid mistaking abort's return for resource cleanup being fully settled.
 
-## 8. Chương trình 3: executor null và gọi abort lặp trên closed connection
+## 8. Program 3: Null Executor and Repeated abort Calls on Closed Connection
 
-Tạo `AbortArgumentDemo.java`:
+Create `AbortArgumentDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -463,7 +463,7 @@ javac -encoding UTF-8 -Xlint:all AbortArgumentDemo.java
 java AbortArgumentDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 null-rejected=true
@@ -472,19 +472,19 @@ abort-once=true
 closed=true
 ```
 
-### 8.1. Lưu ý về edge case
+### 8.1. Note on Edge Cases
 
-Demo kiểm tra `null` **khi connection còn mở** và gọi lại `abort` bằng executor hợp lệ sau khi closed. Không dùng nó để suy ra thứ tự kiểm tra null/closed của tất cả JDBC drivers trong trường hợp connection đã closed mà lại truyền null; policy an toàn là **luôn truyền một Executor hợp lệ**.
+The demo tests `null` **while the connection is open** and calls `abort` again with a valid executor after closing. Do not use it to deduce the null-vs-closed check order of all JDBC drivers when passing null to an already-closed connection; the safe policy is **always pass a valid Executor**.
 
-Đừng tạo logic retry gọi abort nhiều lần liên tục để “bảo đảm socket đóng hẳn” — API contract không biến lần gọi thứ hai thành completion barrier cho cleanup lần đầu.
+Do not write retry loops calling abort repeatedly to "make sure the socket really closes" — the API contract does not turn a second call into a completion barrier for the first cleanup.
 
-## 9. Chương trình 4: coordinator ngắt truy vấn bị kẹt (mô phỏng)
+## 9. Program 4: Coordinator Interrupting a Stuck Query (Simulated)
 
-Một tình huống khó là một thread đang thực thi `Statement.execute(...)`, thread khác đóng vai controller phải thu hồi connection. Theo tài liệu, `abort` là một phương án administrator thread có thể dùng khi connection còn được truy cập từ bên ngoài và lời gọi I/O khác bị kẹt.
+A difficult situation is when one thread is executing `Statement.execute(...)` and another acting as controller must reclaim the connection. Per the spec, `abort` is an option an administrator thread can use when a connection is still accessed externally and other I/O calls are stuck.
 
-**Quan trọng:** không thử test này với một database thật mà không có timeout/watchdog và môi trường cô lập; một số network faults có thể làm thực thi treo lâu.
+**Important:** never attempt this test on a real database without timeouts/watchdogs and an isolated environment; certain network faults can cause execution to hang indefinitely.
 
-Tạo `AbortWatchdogDemo.java`:
+Create `AbortWatchdogDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -557,7 +557,7 @@ javac -encoding UTF-8 -Xlint:all AbortWatchdogDemo.java
 java AbortWatchdogDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 query-started=true
@@ -565,30 +565,30 @@ worker-sql-error=true
 connection-closed=true
 ```
 
-### 9.1. Cần đọc đúng điều gì từ demo?
+### 9.1. How to Read the Demo Correctly
 
-- Thread query mô phỏng lời gọi SQL đang đợi trên `CountDownLatch`.
-- Main là **coordinator** đợi tín hiệu query đã vào phương thức `execute` rồi gọi `Connection.abort` từ thread khác.
-- Executor thực hiện task giải phóng latch, làm thread query tiếp tục.
-- Thread query thấy closed và báo `SQLNonTransientConnectionException`; main nhận qua `Future.get`.
-- Thread resources có deadline và cleanup trong `finally`.
+- The query thread simulates an SQL call waiting on `CountDownLatch`.
+- Main is the **coordinator**, waiting for the signal that the query entered `execute`, then calling `Connection.abort` from another thread.
+- The executor runs a task releasing the latch, allowing the query thread to proceed.
+- The query thread sees closed and reports `SQLNonTransientConnectionException`; main receives it via `Future.get`.
+- Thread resources have deadlines and cleanup in `finally`.
 
-**Điều này chỉ chứng minh khả năng xây test harness** bằng interfaces JDBC mà không có DB. Nó không chứng minh driver thật có thể hủy một socket I/O đang kẹt trong mọi loại network failure. Muốn kết luận thực tế, cần driver-specific integration test với fault injection (xem phần kiểm thử hệ thống).
+**This only demonstrates building a test harness** with JDBC interfaces without a DB. It does not prove a real driver can unblock stuck socket I/O under every type of network failure. Real conclusions require driver-specific integration tests with fault injection (see testing section).
 
-### 9.2. Không chia sẻ một Connection cho nhiều nghiệp vụ đang chạy
+### 9.2. Do Not Share One Connection Across Concurrent Business Requests
 
-Một connection JDBC không nên bị nhiều request độc lập sử dụng đồng thời mà không có lifecycle/ownership rõ. Trong demo, thread coordinator có quyền hủy connection được worker sử dụng vì đó là **cùng một test job**, không phải một request tùy ý abort connection của người khác.
+A JDBC connection should not be used concurrently by multiple independent requests without clear lifecycle/ownership. In the demo, the coordinator thread has authority to abort the worker's connection because they belong to **the same test job**, not one request arbitrarily aborting someone else's connection.
 
-Khi connection thuộc pool, lời gọi trên proxy và physical session có thể có semantics khác; dùng API do pool cung cấp để retire physical connection nếu có.
+When a connection comes from a pool, calls on the proxy vs physical session can have different semantics; use pool-provided APIs to retire physical connections when available.
 
-## 10. Giữ nguyên nguyên nhân lỗi ban đầu khi abort cũng thất bại
+## 10. Preserving the Original Failure Cause When abort Also Fails
 
-Trong một failure path, có thể có:
+On a failure path, there may be:
 
-1. **Lỗi chính:** truy vấn/commit lỗi do connection lost.
-2. **Lỗi cleanup:** `connection.abort(executor)` cũng ném `SQLException`.
+1. **Primary failure:** query/commit failed due to lost connection.
+2. **Cleanup failure:** `connection.abort(executor)` also throws `SQLException`.
 
-Nếu code thay lỗi chính bằng lỗi cleanup, debugging trở nên khó hơn. `Throwable.addSuppressed` cho phép giữ cả hai:
+If code replaces the primary error with the cleanup error, debugging becomes much harder. `Throwable.addSuppressed` lets you keep both:
 
 ```java
 SQLException primary = originalFailure;
@@ -600,11 +600,11 @@ try {
 throw primary;
 ```
 
-Đây là **snippet**, `originalFailure`/`connection`/`abortExecutor` phải được cung cấp ở scope phù hợp. Nó không có nghĩa bỏ qua cleanup failure; ta **gắn nó vào lỗi chính**.
+This is a **snippet**; `originalFailure`/`connection`/`abortExecutor` must be supplied in scope. It does not mean ignoring cleanup failures; we **attach them to the primary error**.
 
-### 10.1. Chương trình runnable: preserved root cause
+### 10.1. Runnable Program: Preserved Root Cause
 
-Tạo `AbortErrorPreservationDemo.java`:
+Create `AbortErrorPreservationDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -643,7 +643,7 @@ javac -encoding UTF-8 -Xlint:all AbortErrorPreservationDemo.java
 java AbortErrorPreservationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 root-message=connection lost
@@ -652,21 +652,21 @@ suppressed-errors=1
 abort-error-kept=true
 ```
 
-### 10.2. Những lỗi khác ngoài SQLException
+### 10.2. Errors Other Than SQLException
 
-Executor có thể từ chối tasks, hoặc application có thể gặp interruption/cancellation. Không bắt `Throwable` rộng rồi coi mọi lỗi như SQL transient failure. Nếu recovery policy cần bắt `RejectedExecutionException` để xử lý nguồn executor bị đóng, hãy xử lý riêng và giữ root cause thích hợp.
+An executor may reject tasks, or an application may encounter interruption/cancellation. Do not catch broad `Throwable` and treat every error as a transient SQL failure. If recovery policy needs to catch `RejectedExecutionException` to handle a closed executor source, handle it specifically and preserve the appropriate root cause.
 
-Nếu driver/pool đưa thêm `SQLException.getNextException()`, log/correlation cần giữ chain mà không đưa credentials, SQL parameters nhạy cảm hoặc user data ra log.
+If the driver/pool attaches `SQLException.getNextException()`, logs/correlation should preserve the chain without leaking credentials, sensitive SQL parameters, or user data into logs.
 
-## 11. Đừng biến mọi SQL exception thành abort
+## 11. Do Not Turn Every SQL Exception into an Abort
 
-Một lỗi constraint như unique key violation có thể khiến statement không hoàn thành, nhưng physical connection **không nhất thiết hỏng**. Một lỗi network-level của driver khiến connection bị đóng có thể đòi retire thay vì trả pool.
+A constraint violation such as a unique-key error prevents a statement from finishing, yet the physical connection **is not necessarily broken**. A driver network-level error that closes the connection may demand retirement instead of returning to the pool.
 
-Ứng dụng phải có **bộ phân loại lỗi** dựa trên driver/pool documentation và business boundary. Ví dụ policy dưới đây nhận sẵn boolean `unrecoverable`; **nó không tự đoán** mọi `SQLException` đều fatal.
+Applications need an **error classifier** based on driver/pool documentation and business boundaries. The policy example below takes a pre-computed `unrecoverable` boolean; **it does not blindly guess** every `SQLException` is fatal.
 
-### 11.1. Chương trình runnable: close bình thường, abort khi mất tin cậy
+### 11.1. Runnable Program: Normal Close vs Abort When Untrusted
 
-Tạo `AbortReleasePolicyDemo.java`:
+Create `AbortReleasePolicyDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -708,7 +708,7 @@ javac -encoding UTF-8 -Xlint:all AbortReleasePolicyDemo.java
 java AbortReleasePolicyDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 normal-close=1
@@ -717,23 +717,23 @@ broken-abort=1
 broken-close=0
 ```
 
-Mục tiêu chỉ là phân biệt **policy branch**. Mô phỏng không có DB và không thể chứng minh việc close trả proxy về pool hoặc abort đóng socket của driver nào.
+The goal is solely distinguishing the **policy branch**. The simulation has no DB and cannot prove whether `close` returns a proxy to a pool or `abort` closes a driver's socket.
 
-### 11.2. Hạn chế của boolean unrecoverable
+### 11.2. Limitations of the unrecoverable Boolean
 
-Production cần nơi chịu trách nhiệm phân loại trạng thái connection. Ví dụ:
+Production needs a dedicated place responsible for classifying connection state. For example:
 
-- SQLState class 08 hoặc thông tin “broken connection” từ pool.
-- Driver documentation về lỗi kết nối, transaction và reconnect.
-- Test fault injection với socket close/network partition.
-- Pool có chính sách connection validation/eviction riêng.
-- Trạng thái hệ thống đang shutdown hoặc failover.
+- SQLState class 08 or "broken connection" information from the pool.
+- Driver documentation regarding connection errors, transactions, and reconnects.
+- Fault-injection testing with socket close/network partition.
+- Pools with their own connection validation/eviction policies.
+- System shutdown or failover state.
 
-Đừng cho business client bên ngoài quyền gửi `unrecoverable=true` để hủy tùy tiện physical connections. Nó nên là quyết định ở tầng infrastructure có ownership.
+Do not let external business clients pass `unrecoverable=true` to arbitrarily destroy physical connections. That should be a decision at the infrastructure layer with ownership.
 
-## 12. Phối hợp query timeout, network timeout, cancel và abort
+## 12. Coordinating Query Timeout, Network Timeout, Cancel, and Abort
 
-Phòng ngừa vấn đề sớm thường tốt hơn phải abort khi đã kẹt. Các layers timeout có thể kết hợp:
+Preventing problems early is usually better than having to abort once stuck. Timeout layers can be combined:
 
 ```text
 Request deadline at application layer
@@ -749,25 +749,25 @@ Request deadline at application layer
   +-- watchdog / escalation to Connection.abort or pool eviction
 ```
 
-### 12.1. Query timeout
+### 12.1. Query Timeout
 
-`Statement.setQueryTimeout(3)` đặt thời hạn **3 giây** cho execute theo contract; nó không nhất thiết là giới hạn toàn bộ business request gồm queueing, connection acquisition, fetch rows và downstream processing.
+`Statement.setQueryTimeout(3)` sets a **3-second** limit for execution per contract; it is not necessarily a limit on the entire business request including queueing, connection acquisition, row fetching, and downstream processing.
 
-Khi query timeout xảy ra, driver nỗ lực cancel và báo `SQLTimeoutException` theo hành vi được tài liệu hóa. Nếu network failure khiến cancel không thể thực thi, connection có thể cần biện pháp mạnh hơn. Consult driver docs.
+When a query timeout occurs, the driver attempts to cancel and reports `SQLTimeoutException` per documented behavior. If a network failure prevents cancel from executing, the connection may need stronger measures. Consult driver docs.
 
-### 12.2. Network timeout
+### 12.2. Network Timeout
 
-`Connection.setNetworkTimeout(executor,10_000)` đặt **10.000 ms**, tức 10 giây, để chờ đáp ứng của một request. Theo JavaDoc, nếu network timeout hết khi chờ response, driver **đánh dấu connection closed** và các resources liên quan trở nên không dùng được.
+`Connection.setNetworkTimeout(executor, 10_000)` sets **10,000 ms**, i.e., 10 seconds, to wait for a reply to a request. Per JavaDoc, if the network timeout expires while waiting for a response, the driver **marks the connection closed** and associated resources become unusable.
 
-**Đừng coi đây là timer “hủy mọi JDBC method sau đúng 10 giây” trên mọi driver**, và nhớ có thể không hỗ trợ. Nên test với phiên bản driver và cơ sở dữ liệu thật.
+**Do not treat this as a timer that "kills every JDBC method after exactly 10 seconds" across all drivers**, and remember it may be unsupported. Test with the real driver version and database.
 
 ### 12.3. Cancel
 
-`Statement.cancel()` là yêu cầu hủy statement. Nó có thể được gọi từ thread khác, nhưng nếu driver/DBMS không hỗ trợ, có thể ném `SQLFeatureNotSupportedException`. Không coi một lời gọi cancel đã trả về là chứng nhận chắc chắn DB transaction đã rollback; cần kiểm tra trạng thái kết quả và transaction.
+`Statement.cancel()` is a request to cancel a statement. It can be called from another thread, though if unsupported by the driver/DBMS it may throw `SQLFeatureNotSupportedException`. Do not treat a returned cancel call as guaranteed proof that the DB transaction rolled back; inspect the result and transaction state.
 
-### 12.4. Chương trình runnable: phân biệt bốn operations
+### 12.4. Runnable Program: Distinguishing Four Operations
 
-Tạo `AbortTimeoutToolsDemo.java`:
+Create `AbortTimeoutToolsDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -820,7 +820,7 @@ javac -encoding UTF-8 -Xlint:all AbortTimeoutToolsDemo.java
 java AbortTimeoutToolsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 query-timeout-seconds=3
@@ -829,44 +829,44 @@ statement-cancel=1
 connection-abort=1
 ```
 
-**Cách đọc đúng:** proxy ghi lại arguments/method calls; nó **không thực thi SQL**, không tạo network timeout thật, không chứng minh statement đã cancel trên một DBMS. Nó giúp kiểm tra service truyền đúng **đơn vị seconds/milliseconds** và gọi method phù hợp.
+**How to read correctly:** the proxy records arguments/method calls; it **does not execute SQL**, does not create a real network timeout, and does not prove a statement was canceled on a DBMS. It verifies that the service passes the right **seconds/milliseconds units** and invokes the appropriate methods.
 
-### 12.5. Thứ tự áp dụng thời hạn
+### 12.5. Order of Applying Deadlines
 
-Một thiết kế thường có **request deadline tổng** lớn hơn hoặc bằng những thành phần nhỏ bên trong, nhưng không phải lúc nào cũng chọn timeout cao dần máy móc. Tham khảo mục tiêu SLA, retry, transaction timeout, driver socket timeout và network behavior để đặt giới hạn phù hợp.
+A design usually has an **overall request deadline** greater than or equal to internal sub-components, though timeouts are not always chosen mechanically in strictly increasing order. Consult SLA targets, retries, transaction timeouts, driver socket timeouts, and network behavior to set suitable limits.
 
-Nếu `setNetworkTimeout` nhỏ hơn query timeout, connection có thể bị đóng trước khi query timeout được thực thi — một kết quả quan trọng khi điều tra “tại sao statement timeout nhưng cả connection mất”.
+If `setNetworkTimeout` is smaller than query timeout, the connection may be closed before the query timeout executes — an important finding when investigating "why a statement timeout caused the whole connection to drop".
 
-## 13. Connection pool và physical connection: điều gì bị hủy?
+## 13. Connection Pools and Physical Connections: What Gets Terminated?
 
-Với pool phổ biến như HikariCP:
+With a popular pool like HikariCP:
 
-- `DataSource.getConnection()` thường trả **proxy** đại diện một borrowed connection.
-- `close()` trên proxy thường trả connection về pool sau cleanup.
-- Một connection **không còn lành mạnh** cần được **retire/evict**, không để pool đưa nó cho request tiếp theo.
-- Pool có thể cung cấp API riêng hoặc tự nhận diện broken connection theo SQLException/SQLState.
-- Không tự unwrap physical connection rồi gọi `abort` nếu việc đó bỏ qua lifecycle của pool.
-- Không giả định `Connection.abort` trên proxy luôn có semantics giống gọi trên physical connection; cần xem pool/driver version.
+- `DataSource.getConnection()` usually returns a **proxy** representing a borrowed connection.
+- `close()` on the proxy normally returns the connection to the pool after cleanup.
+- An **unhealthy** connection needs to be **retired/evicted**, rather than letting the pool hand it to the next request.
+- Pools may expose dedicated APIs or auto-detect broken connections via SQLException/SQLState.
+- Do not manually unwrap the physical connection and call `abort` if doing so bypasses the pool's lifecycle.
+- Do not assume `Connection.abort` on a proxy always has identical semantics to calling it on the physical connection; check the pool/driver version.
 
-Một API cụ thể hiện hành ở HikariCP là `HikariDataSource.evictConnection(Connection)` để yêu cầu loại một connection của pool. **Đây là API thư viện HikariCP, không thuộc `java.sql.Connection` hay Java SE**. Việc dùng thực tế đòi HikariCP dependency và tuân thủ lifecycle/ownership của pool.
+A specific current HikariCP API is `HikariDataSource.evictConnection(Connection)` to ask the pool to evict a connection. **This is a HikariCP library API, not part of `java.sql.Connection` or Java SE**. Actual usage requires the HikariCP dependency and adherence to pool lifecycle/ownership.
 
-### 13.1. Ví dụ kiến trúc: dùng port riêng để không hard-code pool API
+### 13.1. Architectural Example: Using a Dedicated Port to Avoid Hard-Coding Pool APIs
 
 ```java
 interface PoolEvictor {
     void evict(Connection connection) throws SQLException;
 }
 
-// Khi dùng pool thực, adapter gọi API eviction do vendor hỗ trợ.
-// Khi JDBC trực tiếp, infrastructure có thể lựa chọn connection.abort(executor)
-// theo policy và không dùng pooling proxy.
+// With a real pool, the adapter calls the vendor-supported eviction API.
+// With direct JDBC, infrastructure may choose connection.abort(executor)
+// per policy without using a pooling proxy.
 ```
 
-Đây là **snippet kiến trúc**, thiếu imports và implementation nên **không phải chương trình standalone**. Nó giúp ứng dụng tách logic “connection không an toàn” khỏi cách từng pool thực sự remove physical connection.
+This is an **architectural snippet**, lacking imports and implementations so **not a standalone program**. It helps separate "unsafe connection" logic from how each pool actually removes physical connections.
 
-### 13.2. Chương trình runnable: mô phỏng lựa chọn eviction hoặc close
+### 13.2. Runnable Program: Simulating Choosing Eviction or Close
 
-Tạo `AbortPoolEvictionDemo.java`:
+Create `AbortPoolEvictionDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -903,7 +903,7 @@ javac -encoding UTF-8 -Xlint:all AbortPoolEvictionDemo.java
 java AbortPoolEvictionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 pool-evictions=1
@@ -911,17 +911,17 @@ normal-closes=1
 eviction-contract-is-external=true
 ```
 
-**Lưu ý:** demo chỉ xác minh adapter callback được gọi trong decision branch; nó **không mô phỏng hoàn chỉnh việc loại physical session**. Với production, đọc tài liệu của pool đang dùng và kiểm tra metrics connection count/retired count để xác nhận không còn tái sử dụng session hỏng.
+**Note:** the demo only verifies the adapter callback is called on the decision branch; it **does not fully simulate physical session removal**. For production, read your pool's documentation and inspect connection count/retired count metrics to confirm broken sessions are no longer reused.
 
-### 13.3. Không lặp lại abort trên một proxy đã trả pool
+### 13.3. Do Not Call Abort Again on a Proxy Already Returned to the Pool
 
-Một tình huống nguy hiểm là giữ reference của logical connection, trả nó về pool, rồi một delayed watchdog gọi `abort` trên reference cũ. Vì connection ownership đã hết, bạn không được quyền xem nó còn đại diện physical session riêng của job ban đầu.
+A dangerous situation is keeping a reference to a logical connection, returning it to the pool, and then having a delayed watchdog call `abort` on the stale reference. Because connection ownership has ended, you have no right to treat it as still representing the original job's dedicated physical session.
 
-**Giải pháp:** watchdog/cancellation gắn với một **lease/ownership token** của request/connection; khi close/return pool, vô hiệu hóa token. Chỉ retire khi còn quyền sở hữu, hoặc chuyển việc retire sang chính pool để nó thực hiện atomic lifecycle phù hợp.
+**Solution:** attach watchdogs/cancellations to a **lease/ownership token** of the request/connection; on close/pool return, invalidate the token. Only retire while still holding ownership, or delegate retirement to the pool itself so it performs atomic lifecycle handling.
 
-## 14. Tránh nhiều controllers cùng hủy một connection
+## 14. Preventing Multiple Controllers from Aborting the Same Connection
 
-Khi cùng một request có:
+When a single request has:
 
 - Query timeout.
 - Network watchdog.
@@ -930,9 +930,9 @@ Khi cùng một request có:
 - Circuit breaker.
 - Connection-pool health event.
 
-...nhiều observers có thể đồng thời quyết định “cần abort”. Dù `abort` trên closed connection là no-op, hệ thống vẫn cần **điểm sở hữu duy nhất** để đảm bảo không race với việc returning connection vào pool hoặc vô tình gắn hai retry workflows cho cùng một job.
+...multiple observers may concurrently decide "need to abort". Even though `abort` on a closed connection is a no-op, the system still needs a **single point of ownership** to ensure no race with returning the connection to the pool or accidentally triggering two retry workflows for the same job.
 
-Một cơ chế đơn giản cho **một logical request** là CAS:
+A simple mechanism for **one logical request** is CAS:
 
 ```java
 if (retired.compareAndSet(false, true)) {
@@ -940,11 +940,11 @@ if (retired.compareAndSet(false, true)) {
 }
 ```
 
-Đây là snippet; `retired` là `AtomicBoolean` thuộc request state, `connection` và executor đã được cấp. CAS không giải quyết mọi pool ownership race, nhưng nó chặn nhiều controllers của **cùng request** cố hủy cùng một handle.
+This is a snippet; `retired` is an `AtomicBoolean` in request state, with `connection` and executor provided. CAS does not solve all pool ownership races, but it stops multiple controllers of **the same request** from trying to abort the same handle.
 
-### 14.1. Chương trình runnable: chỉ một coordinator thắng quyền abort
+### 14.1. Runnable Program: Only One Coordinator Wins Abort Rights
 
-Tạo `AbortSingleOwnerDemo.java`:
+Create `AbortSingleOwnerDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -996,7 +996,7 @@ javac -encoding UTF-8 -Xlint:all AbortSingleOwnerDemo.java
 java AbortSingleOwnerDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 selected-owners=1
@@ -1004,19 +1004,19 @@ abort-invocations=1
 is-closed=true
 ```
 
-**Đúng phạm vi:** bốn controllers cùng tranh `compareAndSet`; chỉ một được gọi `abort`. **Không suy** rằng mọi tình huống SQL exception được giải quyết chỉ bằng `AtomicBoolean` — vẫn cần business state machine (RUNNING, CANCELLING, FAILED, COMPLETED), ownership của connection lease, transaction outcome và metrics.
+**Within scope:** four controllers race on `compareAndSet`; only one gets to call `abort`. **Do not assume** every SQL exception scenario is solved by an `AtomicBoolean` alone — you still need a business state machine (RUNNING, CANCELLING, FAILED, COMPLETED), connection lease ownership, transaction outcomes, and metrics.
 
-### 14.2. Race với commit
+### 14.2. Race with Commit
 
-Ngay khi watchdog quyết định abort, một transaction có thể vừa gửi `COMMIT` và server đã áp dụng hoặc chưa áp dụng. CAS chỉ kiểm soát **bao nhiêu controllers gọi abort**, không chứng minh commit thành công hay thất bại. Đây là vấn đề độc lập, cần policy khôi phục như phần 16.
+Just as a watchdog decides to abort, a transaction may have just sent `COMMIT` and the server may or may not have applied it. CAS only controls **how many controllers call abort**, not whether commit succeeded or failed. That is an independent concern requiring a recovery policy as in Section 16.
 
-## 15. Executor bị shutdown và RejectedExecutionException
+## 15. Shut-Down Executor and RejectedExecutionException
 
-Một lỗi trong recovery path: service đã đóng executor, nhưng code vẫn gọi `connection.abort(closedExecutor)`. Driver có thể cố `executor.execute(task)` và bị từ chối.
+A bug in recovery paths: the service already shut down the executor, yet code still calls `connection.abort(closedExecutor)`. The driver may try `executor.execute(task)` and get rejected.
 
-### 15.1. Chương trình runnable: mô phỏng rejection
+### 15.1. Runnable Program: Simulating Rejection
 
-Tạo `AbortExecutorRejectionDemo.java`:
+Create `AbortExecutorRejectionDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -1052,7 +1052,7 @@ javac -encoding UTF-8 -Xlint:all AbortExecutorRejectionDemo.java
 java AbortExecutorRejectionDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 executor-rejected=true
@@ -1060,54 +1060,54 @@ cleanup-not-scheduled=true
 precondition-violation=true
 ```
 
-Đây **không phải** bảo đảm rằng mọi JDBC driver đều ném chính xác `RejectedExecutionException` khi executor tắt. Demo cho thấy việc truyền một executor không thể chạy tasks là **rủi ro thiết kế**. Một driver có thể có behavior khác, báo lỗi khác hoặc làm cleanup một phần; kiểm chứng với driver thực.
+This is **not** a guarantee that every JDBC driver throws `RejectedExecutionException` specifically when the executor is shut down. The demo shows that passing an executor unable to run tasks is a **design risk**. A real driver might behave differently, report another error, or perform partial cleanup; verify with the real driver.
 
-### 15.2. Thiết kế lifecycle tốt hơn
+### 15.2. Better Lifecycle Design
 
-- **Start:** khởi tạo dedicated recovery executor trước khi accept requests.
-- **Normal service:** executor luôn sẵn sàng khi một connection cần retire.
-- **Quiesce:** dừng nhận requests/borrow mới, cho phép current jobs hoàn tất hoặc fail.
-- **Retire:** hủy các broken connections, chờ cleanup theo deadline và metrics.
-- **End:** `shutdown()` và `awaitTermination` executor; chỉ sau đó đóng resource owner.
-- **Forced shutdown:** ghi nhận incomplete cleanup và leak risk, không khẳng định đã xử lý mọi physical connection.
+- **Start:** initialize the dedicated recovery executor before accepting requests.
+- **Normal service:** executor is always ready when a connection needs retirement.
+- **Quiesce:** stop accepting new requests/borrows; allow current jobs to finish or fail.
+- **Retire:** abort broken connections, wait for cleanup within deadline and monitor metrics.
+- **End:** `shutdown()` and `awaitTermination` on the executor; only afterward close the resource owner.
+- **Forced shutdown:** record incomplete cleanup and leak risks; do not claim all physical connections were handled.
 
-Không để caller tùy tiện đóng executor chung trong khi các operations khác vẫn cần nó.
+Do not let callers arbitrarily shut down the shared executor while other operations still need it.
 
-## 16. Transaction outcome sau abort: có thể không xác định
+## 16. Transaction Outcome After Abort: May Be Unknown
 
-**Điểm an toàn nghiệp vụ quan trọng nhất:** `Connection.abort` **không phải** lời gọi `rollback()` thành công và không phải một tín hiệu xác nhận rằng SQL effects đã/không được commit.
+**Most important business safety point:** `Connection.abort` is **not** a successful `rollback()` call and is not a confirmation signal that SQL effects were or were not committed.
 
-Xét hai dòng thời gian:
+Consider two timelines:
 
 ```text
-Tình huống A:
+Scenario A:
 Client ── INSERT ── COMMIT ──X network lost
-Server ── INSERT ── commit success ── response mất
-Client không nhận được ACK; abort connection
-=> Dữ liệu CÓ THỂ đã commit dù client nhận lỗi.
+Server ── INSERT ── commit success ── response lost
+Client receives no ACK; aborts connection
+=> Data MAY have committed even though client got an error.
 
-Tình huống B:
+Scenario B:
 Client ── INSERT ──X network lost before COMMIT arrives
-Server không nhận hoặc chưa hoàn tất COMMIT
-Client abort connection
-=> Transaction CÓ THỂ không commit.
+Server did not receive or finish COMMIT
+Client aborts connection
+=> Transaction MAY NOT have committed.
 
-Cả hai cùng có biểu hiện ở client: "không nhận được xác nhận thành công".
+Both look identical to the client: "did not receive success acknowledgment".
 ```
 
-Nếu client gọi abort rồi **retry một giao dịch không idempotent**, có nguy cơ chạy đôi các side effects. Với payment/order/create-resource, cần:
+If a client calls abort and then **retries a non-idempotent transaction**, there is a risk of executing side effects twice. For payments/orders/resource-creation, you need:
 
-1. **Idempotency key** duy nhất cho logical operation.
-2. Database unique constraint hoặc deduplication ở tầng xử lý.
-3. Một cách truy vấn trạng thái server để xác minh operation outcome.
-4. Transaction boundary rõ ràng.
-5. Retry policy phân loại lỗi, không retry mọi SQLException.
-6. Kiểm soát side effects ở các hệ thống ngoài DB.
-7. Không ghi “rolled back successfully” khi chỉ có Connection.abort().
+1. A unique **idempotency key** for the logical operation.
+2. A database unique constraint or deduplication in the processing layer.
+3. A way to query server state to verify the operation outcome.
+4. Clear transaction boundaries.
+5. An error-classified retry policy rather than retrying every SQLException.
+6. Controls on side effects in systems outside the DB.
+7. Never logging "rolled back successfully" when only `Connection.abort()` occurred.
 
-### 16.1. Chương trình runnable: unknown commit acknowledgment
+### 16.1. Runnable Program: Unknown Commit Acknowledgment
 
-Tạo `AbortUnknownOutcomeDemo.java`:
+Create `AbortUnknownOutcomeDemo.java`:
 
 ```java
 import java.util.*;
@@ -1134,7 +1134,7 @@ javac -encoding UTF-8 -Xlint:all AbortUnknownOutcomeDemo.java
 java AbortUnknownOutcomeDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 lost-ack-status=UNKNOWN
@@ -1143,35 +1143,35 @@ duplicate-id-detected=true
 need-server-verification=true
 ```
 
-**Giới hạn:** `HashSet` là mô phỏng một idempotency store trong **một JVM**, không phải bảo đảm durable transaction hoặc distributed exactly-once. Production cần dữ liệu bền vững, constraints, atomic insert/commit và recovery query tương ứng.
+**Limitation:** `HashSet` simulates an idempotency store within **a single JVM**, not durable transaction guarantees or distributed exactly-once. Production needs persistent storage, constraints, atomic insert/commit, and corresponding recovery queries.
 
-### 16.2. Không gọi rollback trên connection đã abort
+### 16.2. Do Not Call rollback on an Aborted Connection
 
-Sau khi `abort` đánh dấu connection closed, không giả định có thể gọi `rollback()` thành công trên cùng handle. Nếu transaction đang dang dở, DBMS/driver có chính sách rollback khi session mất, nhưng **thời điểm và trạng thái cuối cùng** phải được xác nhận qua database/driver documentation; lệnh rollback từ client sau abort không thể làm bằng chứng bảo đảm.
+After `abort` marks a connection closed, do not assume `rollback()` can be called successfully on the same handle. If a transaction was in flight, the DBMS/driver has its own rollback policy when a session drops, but **exact timing and final state** must be confirmed via database/driver documentation; a client-side rollback call after abort cannot serve as a guarantee.
 
-### 16.3. Điều gì cần log?
+### 16.3. What Should Be Logged?
 
-Một incident nên có:
+An incident log should include:
 
-- Operation ID/idempotency key (không có secret).
-- Connection acquisition/lease ID an toàn để correlates logs.
-- SQLState, vendor error code, class exception (tránh raw PII).
-- Deadline đã đặt, timeout xảy ra ở tầng nào.
-- Driver/pool/database version.
-- Trạng thái transaction last acknowledged.
-- Có gọi `Statement.cancel`/`Connection.abort`/pool eviction không.
-- Kết quả wait cleanup/connection replacement.
-- Tình trạng retry và outcome server verification.
+- Operation ID/idempotency key (without secrets).
+- Safe connection acquisition/lease ID for log correlation.
+- SQLState, vendor error code, exception class (avoid raw PII).
+- Configured deadlines and which layer timed out.
+- Driver/pool/database versions.
+- Last acknowledged transaction state.
+- Whether `Statement.cancel`/`Connection.abort`/pool eviction was invoked.
+- Cleanup wait/connection replacement outcome.
+- Retry status and server verification outcome.
 
-Không ghi mật khẩu database, JDBC URL có credentials, auth tokens hoặc thông số truy vấn nhạy cảm vào logs.
+Never write database passwords, JDBC URLs with credentials, auth tokens, or sensitive query parameters to logs.
 
-## 17. Thiết kế thật với DataSource và pool
+## 17. Real Design with DataSource and Pool
 
-### 17.1. Trường hợp JDBC trực tiếp không qua pool
+### 17.1. Direct JDBC Without a Pool
 
-Một service có thể nhận `Connection` từ `DriverManager` hoặc một `DataSource` không pooling, dùng `try-with-resources` cho đường bình thường và có **dedicated error path** để abort nếu connection bị mất tin cậy.
+A service might obtain a `Connection` from `DriverManager` or a non-pooling `DataSource`, using `try-with-resources` for the normal path and having a **dedicated error path** to abort if the connection loses trustworthiness.
 
-**Pseudocode đời thực:**
+**Real-world pseudocode:**
 
 ```text
 Acquire connection
@@ -1190,206 +1190,206 @@ If SQL error:
    Verify/deduplicate before retry
 ```
 
-Đây là **pseudocode**, không thể dán trực tiếp vào file Java. Nếu bạn dùng connection pool, phần retire nên được điều khiển qua pool adapter như đã nêu, không tùy ý bypass pool.
+This is **pseudocode** and cannot be pasted directly into a Java file. If you use a connection pool, retirement should be driven through a pool adapter as described earlier, without arbitrarily bypassing the pool.
 
-### 17.2. Khi pool đã tự xử lý broken connections
+### 17.2. When the Pool Already Handles Broken Connections
 
-Nhiều pools nhận diện connection fatal khi statement ném exception. Nếu pool đã mark connection broken và tự loại physical session khi logical proxy được đóng, ứng dụng có thể không cần gọi `abort` trực tiếp.
+Many pools detect fatal connection errors when a statement throws an exception. If the pool has already marked the connection broken and automatically removes the physical session when the logical proxy is closed, the application may not need to call `abort` directly.
 
-**Tránh gọi hai cơ chế eviction với giả định luôn lành tính.** Thay vào đó:
+**Avoid invoking two eviction mechanisms assuming it is always benign.** Instead:
 
-1. Đọc pool docs.
-2. Biết connection proxy có delegated behavior gì.
-3. Dựa vào error classifier và pool metrics.
-4. Nếu thực sự cần manual eviction, dùng public API được pool hỗ trợ.
-5. Test connection replacement sau khi inject fault.
+1. Read pool docs.
+2. Know what delegated behavior the connection proxy has.
+3. Rely on error classifiers and pool metrics.
+4. If manual eviction is truly needed, use the public API supported by the pool.
+5. Test connection replacement after fault injection.
 
-### 17.3. Cách hiểu `HikariDataSource.evictConnection`
+### 17.3. Understanding `HikariDataSource.evictConnection`
 
-Đây là API của **thư viện**, không phải Java SE. Nó cho phép ứng dụng báo pool loại một connection cụ thể. Cách pool xử lý immediate/soft eviction phụ thuộc trạng thái borrowed/returned connection theo tài liệu và implementation của phiên bản đang dùng. **Không import HikariCP vào những ví dụ Java SE standalone**; chúng sẽ không biên dịch nếu không có dependency.
+This is a **library API**, not Java SE. It allows an application to tell the pool to evict a specific connection. How the pool handles immediate/soft eviction depends on the borrowed/returned state of the connection per the version's documentation and implementation. **Do not import HikariCP into standalone Java SE examples**; they will not compile without the dependency.
 
-### 17.4. Đừng tạo DataSource mới sau mỗi abort
+### 17.4. Do Not Create a New DataSource After Every Abort
 
-Nếu một physical connection bị hỏng, thường nên để **pool quản lý replacement** theo cấu hình. Việc hủy toàn bộ DataSource/pool rồi tạo lại sau một lỗi đơn lẻ có thể gây connection storm, mất pooling benefits và tăng tải database, trừ khi incident recovery policy thực sự yêu cầu thay cả pool.
+If one physical connection breaks, usually let the **pool manage replacement** per configuration. Destroying an entire DataSource/pool and recreating it after a single failure can cause a connection storm, lose pooling benefits, and overload the database, unless incident recovery policy truly requires replacing the whole pool.
 
-## 18. Testing trên database thật: các kiểm chứng bắt buộc
+## 18. Testing on a Real Database: Mandatory Verifications
 
-Mười một chương trình Java SE của bài đã kiểm thử **API invocation và ứng dụng mô phỏng**. Không chương trình nào khởi tạo một connection thật đến PostgreSQL/MySQL/SQL Server/Oracle. Muốn xác nhận các hiệu ứng vật lý của `abort` cần integration testing.
+The eleven Java SE programs in this article tested **API invocation and simulated applications**. None of them established a real connection to PostgreSQL/MySQL/SQL Server/Oracle. Confirming the physical effects of `abort` requires integration testing.
 
-### 18.1. Test matrix đề xuất
+### 18.1. Suggested Test Matrix
 
-| Test | Cách thiết lập | Quan sát phải thu thập |
+| Test | Setup | Observations to Collect |
 | --- | --- | --- |
-| Normal release | Query thành công rồi `close` | Pool borrowed count giảm/connection reusable |
-| Abort một connection mở | Borrow connection, gọi `abort(executor)` theo driver/pool policy | `isClosed`, session bị retire, resources eventually reclaimed |
-| Abort khi đã closed | `close` trước rồi `abort` với executor hợp lệ | Driver behavior phù hợp no-op contract |
-| Null executor | Trên connection còn mở gọi `abort(null)` | `SQLException`; không che root failure |
-| Query đang chạy lâu | Câu truy vấn delay có thời hạn từ môi trường test | Worker và controller không kẹt ngoài deadline |
-| Network partition | Fault injection tại network proxy | Khả năng giải phóng blocked reads; network timeout vs abort |
-| DB restart/failover | Tắt/khởi động lại DB test | Pool evicts bad sessions và tạo replacement |
-| Driver không hỗ trợ feature | Kiểm tra `setNetworkTimeout`/`Statement.cancel` | `SQLFeatureNotSupportedException` hoặc policy fallback |
-| Pool proxy lifecycle | Borrow → mark broken/evict → borrow lại | Không dùng lại physical session cũ |
-| Abort executor shutdown | Stop executor trước trong sandbox | Error/recovery metrics; không treo test |
-| Nhiều abort đồng thời | N coordinators với ownership token | Một logical request chỉ retire once |
-| Transaction lost ACK | Cắt kết nối quanh COMMIT test transaction | Status có thể UNKNOWN; dedup/reconcile |
-| Shutdown race | Stop admission rồi retire active sessions | Executor cleanup còn sống đủ lâu |
-| Resource leak | Lặp có giới hạn trong sandbox | Active sockets/threads/DB connections eventually giảm |
+| Normal release | Successful query then `close` | Pool borrowed count decreases / connection reusable |
+| Abort an open connection | Borrow connection, call `abort(executor)` per driver/pool policy | `isClosed`, session retired, resources eventually reclaimed |
+| Abort when already closed | `close` first then `abort` with valid executor | Driver behavior matches no-op contract |
+| Null executor | On open connection call `abort(null)` | `SQLException`; does not mask root failure |
+| Long-running query | Bounded delayed query in test environment | Worker and controller do not hang past deadline |
+| Network partition | Fault injection at network proxy | Ability to unblock blocked reads; network timeout vs abort |
+| DB restart/failover | Stop/restart test DB | Pool evicts bad sessions and creates replacements |
+| Driver unsupported feature | Test `setNetworkTimeout`/`Statement.cancel` | `SQLFeatureNotSupportedException` or fallback policy |
+| Pool proxy lifecycle | Borrow → mark broken/evict → borrow again | Old physical session is not reused |
+| Abort executor shut down | Stop executor first in sandbox | Error/recovery metrics; test does not hang |
+| Concurrent aborts | N coordinators with ownership token | One logical request retires only once |
+| Transaction lost ACK | Cut connection around COMMIT of test transaction | Status may be UNKNOWN; dedup/reconcile |
+| Shutdown race | Stop admission then retire active sessions | Cleanup executor stays alive long enough |
+| Resource leak | Bounded loop in sandbox | Active sockets/threads/DB connections eventually drop |
 
-**Không kiểm thử fault injection phá mạng trên database production**. Dùng test container/DB riêng, test credentials hạn chế, max duration và cleanup watchdog. Đừng để bài test chạy vô hạn trong CI.
+**Never run network-breaking fault-injection tests on a production database**. Use isolated test containers/DBs, restricted test credentials, max durations, and cleanup watchdogs. Do not let tests hang indefinitely in CI.
 
-### 18.2. Bằng chứng nào cần thu thập?
+### 18.2. What Evidence Should Be Collected?
 
-- Driver/DBMS/pool version và JDBC URL **đã loại credentials**.
-- Ghi nhận `Connection.isClosed` sau abort.
+- Driver/DBMS/pool versions and JDBC URL **with credentials stripped**.
+- Recorded `Connection.isClosed` after abort.
 - Pool borrowed/idle/total metrics.
-- Server-side session count và session IDs (nếu DB hỗ trợ).
-- Thời gian từ abort request đến worker unblock.
-- Thời gian từ abort return đến resource cleanup/physical session removal.
-- Lỗi do query worker nhận và trạng thái transaction.
-- Số lần retry/idempotency outcomes.
-- Timeout values có đơn vị rõ.
-- Executor threads active/queued/rejected.
+- Server-side session count and session IDs (if DB supports).
+- Time from abort request until worker unblocks.
+- Time from abort return until resource cleanup/physical session removal.
+- Error received by query worker and transaction state.
+- Retry counts/idempotency outcomes.
+- Timeout values with explicit units.
+- Executor active/queued/rejected threads.
 
-### 18.3. Một kết luận thường bị nói quá
+### 18.3. An Often-Overstated Conclusion
 
-Nếu `connection.isClosed()==true` ngay sau abort, điều đó **không tự chứng minh**:
-- physical TCP socket đã được OS dọn xong,
-- server đã rollback/commit theo suy đoán,
-- tất cả locks phía server đã được giải phóng ngay,
-- pool đã tạo connection replacement,
-- mọi client worker đã ngừng hoạt động,
-- mọi side effect bên ngoài database đã được đảo ngược.
+If `connection.isClosed()==true` immediately after abort, that **does not by itself prove**:
+- the physical TCP socket has finished being cleaned up by the OS,
+- the server rolled back or committed as guessed,
+- all server-side locks have already been released,
+- the pool has created a replacement connection,
+- all client workers have stopped running,
+- all external side effects outside the database were reverted.
 
-`isClosed` là tín hiệu JDBC handle state, không phải hệ thống đo toàn bộ health/distributed transaction.
+`isClosed` is a JDBC handle-state signal, not a measurement system for overall health or distributed transactions.
 
-## 19. Các lỗi thiết kế phổ biến
+## 19. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `abort` sau mọi query bình thường | Hủy physical connections không cần thiết | `close`/try-with-resources |
-| Nghĩ `abort` chỉ dừng một statement | Tác động cả connection | `Statement.cancel` hoặc query timeout |
-| Truyền null executor | `SQLException` theo contract | Cung cấp executor hợp lệ |
-| Tạo executor rồi `shutdownNow` ngay | Cleanup tasks bị interrupt/bỏ qua | Executor có lifecycle của service/pool |
-| Dùng direct executor cho cleanup network chậm | Caller bị chặn không mong muốn | Managed executor phù hợp, test driver |
-| Truyền executor đã shutdown | Tasks có thể bị reject | Giữ capacity/lifecycle đúng |
-| Giả định abort không bao giờ block | Có thể có work đồng bộ trước return | Watchdog, deadline và driver test |
-| Giả định abort return = physical cleanup complete | Resource cleanup có thể tiếp tục | Monitor/reconcile completion |
-| Coi abort = rollback | Commit outcome có thể không xác định | Verify, idempotency và transaction policy |
-| Retry non-idempotent transaction sau mất ACK | Có thể duplicate side effect | Idempotency key/unique constraint |
-| Dùng `isClosed` để suy server session/locks đã biến mất | Sai cấp độ đo | Server-side metrics và DB check |
-| Bắt `SQLException` rồi bỏ nguyên nhân chính | Debug và error propagation kém | Suppress cleanup failures |
-| Bắt mọi `Throwable` và im lặng | Có thể che lỗi nghiêm trọng | Bắt ngoại lệ có chủ đích |
-| Gọi `rollback` sau khi abort rồi tin đã thành công | Connection đã unusable | Xử lý transaction state trước/verify server |
-| Gọi abort qua pool proxy không hiểu semantics | Pool lifecycle bị bypass/race | Pool-supported eviction API |
-| Unwrap raw connection rồi bypass pool | Broken pool inventory | Infrastructure adapter/pool contract |
-| Giữ reference sau khi trả connection về pool | Watchdog có thể đụng lease hết hạn | Owner token/cancel handle |
-| Dùng SQLState string comparison duy nhất | Có thể classify sai lỗi | Driver/pool-aware classifier |
-| Nghĩ setQueryTimeout thay thế network timeout | Network faults có thể chặn cancellation | Phối hợp timeout layers |
-| Quên đơn vị timeout seconds vs milliseconds | Timeout sai x1000 | Đặt tên biến có suffix đơn vị |
-| `setNetworkTimeout` không được driver hỗ trợ | Unexpected SQLException | Feature detection/fallback |
-| Thử nghiệm bằng fake Proxy rồi tuyên bố driver thật tốt | Sai bằng chứng | Integration test với DB thực |
-| Không có quota abort tasks | Cleanup queue hoặc threads có thể quá tải | Bounded executor/admission |
-| Cho người dùng ra lệnh abort connection bất kỳ | DoS/hủy transaction người khác | Authorization, ownership và audit |
-| Ghi JDBC password/SQL parameters trong log | Rò dữ liệu | Scrub/redact telemetry |
-| Abort toàn pool vì một connection lỗi | Connection storm | Pool eviction individual theo policy |
+| Using `abort` after every normal query | Destroys physical connections unnecessarily | `close`/try-with-resources |
+| Thinking `abort` only stops one statement | Affects entire connection | `Statement.cancel` or query timeout |
+| Passing null executor | `SQLException` per contract | Supply valid executor |
+| Creating executor then calling `shutdownNow` right away | Cleanup tasks interrupted/dropped | Executor has service/pool lifecycle |
+| Using direct executor for slow network cleanup | Caller unexpectedly blocked | Appropriate managed executor; test driver |
+| Passing an already-shut-down executor | Tasks may be rejected | Maintain proper capacity/lifecycle |
+| Assuming abort can never block | May have synchronous work before return | Watchdogs, deadlines, and driver tests |
+| Assuming abort return = physical cleanup complete | Resource cleanup may continue | Monitor/reconcile completion |
+| Treating abort = rollback | Commit outcome may be unknown | Verify, idempotency, and transaction policy |
+| Retrying non-idempotent transaction after lost ACK | May duplicate side effects | Idempotency key/unique constraint |
+| Using `isClosed` to infer server session/locks are gone | Wrong measurement level | Server-side metrics and DB checks |
+| Catching `SQLException` and dropping primary cause | Poor debugging and error propagation | Suppress cleanup failures |
+| Catching all `Throwable` silently | Can hide critical errors | Catch intentional exceptions |
+| Calling `rollback` after abort and trusting success | Connection already unusable | Handle transaction state before / verify server |
+| Calling abort through pool proxy without understanding semantics | Pool lifecycle bypassed/races | Pool-supported eviction API |
+| Unwrapping raw connection to bypass pool | Broken pool inventory | Infrastructure adapter/pool contract |
+| Keeping reference after returning connection to pool | Watchdog may hit an expired lease | Owner token/cancel handle |
+| Relying solely on SQLState string comparison | May misclassify errors | Driver/pool-aware classifier |
+| Thinking setQueryTimeout replaces network timeout | Network faults can block cancellation | Coordinate timeout layers |
+| Mixing up seconds vs milliseconds timeout units | Timeout off by x1000 | Name variables with unit suffixes |
+| `setNetworkTimeout` unsupported by driver | Unexpected SQLException | Feature detection/fallback |
+| Testing with fake Proxy and claiming real driver works | False evidence | Integration tests with real DB |
+| No quota on abort tasks | Cleanup queue or threads may overload | Bounded executor/admission |
+| Letting users command arbitrary connection aborts | DoS/killing others' transactions | Authorization, ownership, and audit |
+| Logging JDBC password/SQL parameters | Data leak | Scrub/redact telemetry |
+| Aborting entire pool over one broken connection | Connection storm | Individual pool eviction per policy |
 
-## 20. Checklist code review cho Connection.abort
+## 20. Code Review Checklist for Connection.abort
 
-1. Tình huống có thực sự cần **terminate connection**, hay chỉ close/cancel statement?
-2. Có một policy phân biệt normal close và unrecoverable connection không?
-3. Có dùng JDBC `Connection.abort(Executor)` từ API đang được hỗ trợ không?
-4. Có truyền executor non-null và còn khả năng `execute` tasks không?
-5. Executor có lifetime do app/pool quản lý, không shutdown quá sớm không?
-6. Có tránh direct executor nếu cleanup có thể block caller critical thread không?
-7. Có bounded capacity/rejection policy nếu nhiều connections fail cùng lúc không?
-8. Có hiểu `abort` trả về khi marked closed nhưng tasks cleanup có thể còn chạy không?
-9. Có không tiếp tục sử dụng `Connection`/`Statement` sau abort không?
-10. Có giữ connection ownership token đến khi retire hoàn tất theo policy không?
-11. Nếu dùng pool, có tuân theo eviction contract của pool cụ thể không?
-12. Có tránh unwrap physical connection tùy tiện không?
-13. Có không giữ reference để hủy sau khi logical connection đã trả pool không?
-14. Có dùng `Statement.setQueryTimeout` với **seconds** khi thích hợp không?
-15. Có dùng `Connection.setNetworkTimeout` với **milliseconds** khi driver hỗ trợ không?
-16. Có phân biệt `Statement.cancel` với connection-level abort không?
-17. Có test trên driver/DBMS version thật trước khi dựa vào behavior không?
-18. Có điều phối query worker và watchdog để tránh hủy connection của request khác không?
-19. Có không ném bỏ primary SQL exception khi cleanup cũng lỗi không?
-20. Có log SQLState, vendor code và root cause an toàn không?
-21. Có hiểu aborted transaction có thể **UNKNOWN outcome**, không giả định rollback không?
-22. Có idempotency key hoặc DB constraint khi retry không?
-23. Có tránh retry vô hạn với non-idempotent transactions không?
-24. Có theo dõi server session count/pool metrics sau abort không?
-25. Có tránh kết luận socket cleanup done chỉ từ `isClosed` không?
-26. Có integration test network partition, server restart, query stuck và shutdown race không?
-27. Có bảo đảm test fault injection dùng môi trường cô lập và deadline không?
-28. Có giới hạn quyền kích hoạt administrative abort không?
-29. Có không dùng API đã lỗi thời trong implementation mới không?
-30. Có quy trình thu hồi resources trước khi service shutdown executor không?
+1. Does the situation truly require **terminating the connection**, or merely closing/canceling a statement?
+2. Is there a policy distinguishing normal close from unrecoverable connections?
+3. Is JDBC `Connection.abort(Executor)` used from a supported API?
+4. Is a non-null executor capable of `execute`ing tasks passed?
+5. Is the executor lifetime managed by the app/pool, not shut down prematurely?
+6. Is a direct executor avoided when cleanup could block a critical caller thread?
+7. Is there bounded capacity/rejection policy if many connections fail concurrently?
+8. Is it understood that `abort` returns once marked closed while cleanup tasks may still run?
+9. Is all further use of `Connection`/`Statement` avoided after abort?
+10. Is the connection ownership token retained until retirement completes per policy?
+11. If using a pool, is the specific pool's eviction contract followed?
+12. Is arbitrary unwrapping of physical connections avoided?
+13. Are references avoided from being aborted after the logical connection returns to the pool?
+14. Is `Statement.setQueryTimeout` used with **seconds** when appropriate?
+15. Is `Connection.setNetworkTimeout` used with **milliseconds** when supported by the driver?
+16. Is `Statement.cancel` distinguished from connection-level abort?
+17. Was behavior tested on the real driver/DBMS version before relying on it?
+18. Are query workers and watchdogs coordinated to avoid aborting another request's connection?
+19. Are primary SQL exceptions preserved when cleanup also fails?
+20. Are SQLState, vendor code, and root cause logged safely?
+21. Is it understood that an aborted transaction can have an **UNKNOWN outcome**, without assuming rollback?
+22. Is there an idempotency key or DB constraint on retries?
+23. Are infinite retries avoided for non-idempotent transactions?
+24. Are server session counts/pool metrics monitored after abort?
+25. Is concluding socket cleanup completion solely from `isClosed` avoided?
+26. Are there integration tests for network partitions, server restarts, stuck queries, and shutdown races?
+27. Are fault-injection tests guaranteed to use isolated environments and deadlines?
+28. Are permissions to trigger administrative aborts restricted?
+29. Are obsolete APIs avoided in new implementations?
+30. Is there a resource reclamation procedure before the service shuts down the executor?
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-**Bài 1 — Hiểu contract.** Chạy `AbortContractDemo`. Giải thích vì sao second abort không tạo thêm cleanup task trong mô phỏng; so sánh với điều mà JavaDoc thực sự bảo đảm.
+**Exercise 1 — Understanding the contract.** Run `AbortContractDemo`. Explain why the second abort creates no additional cleanup task in the simulation; compare with what JavaDoc actually guarantees.
 
-**Bài 2 — Async cleanup.** Chạy `AbortAsyncCleanupDemo`. Vẽ ba thời điểm: abort returns, task cleanup starts, task cleanup finishes. Vì sao không được shutdownNow ngay?
+**Exercise 2 — Async cleanup.** Run `AbortAsyncCleanupDemo`. Draw three timestamps: abort returns, cleanup task starts, cleanup task finishes. Why must `shutdownNow` not be called immediately?
 
-**Bài 3 — Null executor.** Chạy `AbortArgumentDemo`. Viết một helper validation đảm bảo `executor != null` trước khi gọi `abort`.
+**Exercise 3 — Null executor.** Run `AbortArgumentDemo`. Write a validation helper ensuring `executor != null` before calling `abort`.
 
-**Bài 4 — Watchdog.** Chạy `AbortWatchdogDemo`. Thay delay query bằng một latch và deadline khác; không tạo test có thể treo vô hạn.
+**Exercise 4 — Watchdog.** Run `AbortWatchdogDemo`. Replace the query delay with another latch and deadline; ensure the test cannot hang forever.
 
-**Bài 5 — Exceptions.** Chạy `AbortErrorPreservationDemo`. Bổ sung log SQLState của root và suppressed error nhưng không ghi credentials.
+**Exercise 5 — Exceptions.** Run `AbortErrorPreservationDemo`. Add logging of SQLState for the root and suppressed error without logging credentials.
 
-**Bài 6 — Release policy.** Chạy `AbortReleasePolicyDemo`. Đề xuất classifier dùng SQLState/driver/pool metadata, và chỉ abort khi thật sự unrecoverable.
+**Exercise 6 — Release policy.** Run `AbortReleasePolicyDemo`. Propose a classifier using SQLState/driver/pool metadata, aborting only when truly unrecoverable.
 
-**Bài 7 — Timeout units.** Chạy `AbortTimeoutToolsDemo`. Đổi query timeout thành 5 seconds, network timeout thành 15_000 ms. Vì sao hai đơn vị khác nhau?
+**Exercise 7 — Timeout units.** Run `AbortTimeoutToolsDemo`. Change query timeout to 5 seconds and network timeout to 15_000 ms. Why are the two units different?
 
-**Bài 8 — Pool eviction.** Chạy `AbortPoolEvictionDemo`. Viết adapter tới pool đang sử dụng trong dự án (thêm dependency riêng), test rằng physical connection không quay lại active pool.
+**Exercise 8 — Pool eviction.** Run `AbortPoolEvictionDemo`. Write an adapter for the pool used in your project (adding a separate dependency), and test that the physical connection does not return to the active pool.
 
-**Bài 9 — Ownership race.** Chạy `AbortSingleOwnerDemo` với 20 controllers. Thiết kế CAS gắn với request lease và ngừng watchdog khi connection đã close.
+**Exercise 9 — Ownership race.** Run `AbortSingleOwnerDemo` with 20 controllers. Design a CAS tied to a request lease and cancel the watchdog when the connection closes.
 
-**Bài 10 — Executor rejection.** Chạy `AbortExecutorRejectionDemo`. Thiết kế fallback khi executor không chạy được mà không khẳng định cleanup đã hoàn tất.
+**Exercise 10 — Executor rejection.** Run `AbortExecutorRejectionDemo`. Design a fallback when the executor cannot run without claiming cleanup completed.
 
-**Bài 11 — Unknown outcome.** Chạy `AbortUnknownOutcomeDemo`. Đưa operation ID vào database unique index hoặc idempotency store thực; kiểm tra trường hợp response commit bị mất.
+**Exercise 11 — Unknown outcome.** Run `AbortUnknownOutcomeDemo`. Put operation IDs into a real database unique index or idempotency store; test lost commit response scenarios.
 
-**Bài 12 — Comparison.** Viết một bảng ghi rõ tác động của `close`, `Statement.cancel`, `setQueryTimeout`, `setNetworkTimeout` và `abort` tới connection/statement.
+**Exercise 12 — Comparison.** Create a table clearly stating the effects of `close`, `Statement.cancel`, `setQueryTimeout`, `setNetworkTimeout`, and `abort` on connections/statements.
 
-**Bài 13 — Transaction.** Tạo một test DB thật trong sandbox, thực hiện `INSERT` có idempotency key, simulate mất ACK quanh COMMIT và kiểm tra dữ liệu server trước retry.
+**Exercise 13 — Transaction.** Create a real test DB in a sandbox, perform an `INSERT` with an idempotency key, simulate lost ACK around COMMIT, and check server data before retrying.
 
-**Bài 14 — Pool.** Dùng một connection pool đang hỗ trợ và test `close` trả connection; sau đó simulate broken connection và kiểm tra eviction/borrow mới.
+**Exercise 14 — Pool.** Use a supported connection pool and test `close` returning the connection; then simulate a broken connection and verify eviction/new borrow.
 
-**Bài 15 — DB failover.** Trong sandbox, restart database khi query đang chạy; đo thời gian worker thoát và pool replacement. Có watchdog tối đa, không để CI treo.
+**Exercise 15 — DB failover.** In a sandbox, restart the database while a query is running; measure worker exit time and pool replacement. Use a max watchdog so CI cannot hang.
 
-**Bài 16 — Network partition.** Dùng network proxy fault injection, so `setNetworkTimeout` với controller gọi `abort`. Xác nhận driver support thực tế.
+**Exercise 16 — Network partition.** Using network proxy fault injection, compare `setNetworkTimeout` with a controller calling `abort`. Confirm real driver support.
 
-**Bài 17 — Shutdown.** Thiết kế service shutdown theo thứ tự stop admission → abort broken sessions → await cleanup executor → terminate pool. Test không rò threads.
+**Exercise 17 — Shutdown.** Design service shutdown in the order: stop admission → abort broken sessions → await cleanup executor → terminate pool. Test for zero thread leaks.
 
-**Bài 18 — Metrics.** Đo count abort_requested, abort_failed, cleanup_pending, pool_evicted, active connections và transaction_outcome_unknown.
+**Exercise 18 — Metrics.** Measure counts of `abort_requested`, `abort_failed`, `cleanup_pending`, `pool_evicted`, active connections, and `transaction_outcome_unknown`.
 
-**Bài 19 — Security.** Thiết kế chính sách ai được phép administrative abort, audit log nào được ghi và cách redact JDBC URL/SQL parameters nhạy cảm.
+**Exercise 19 — Security.** Design a policy defining who can trigger administrative aborts, what audit logs are recorded, and how sensitive JDBC URLs/SQL parameters are redacted.
 
-**Bài 20 — Production incident.** Với triệu chứng “connection pool exhausted, một số JDBC calls stuck”, viết runbook gồm kiểm tra pool metrics, network/driver timeouts, root-cause classification, safe eviction, transaction reconciliation và bảo đảm không chạy lại giao dịch gây duplicate.
+**Exercise 20 — Production incident.** Given the symptom "connection pool exhausted, some JDBC calls stuck", write a runbook covering pool metrics inspection, network/driver timeouts, root-cause classification, safe eviction, transaction reconciliation, and ensuring transactions are not rerun in a way that causes duplicates.
 
-## 22. Tổng kết
+## 22. Summary
 
-- `Connection.abort(Executor)` là API JDBC **vẫn hiện hành** dùng để **terminate** connection khi thu hồi tài nguyên khẩn cấp, không phải thay thế `close()` trong mọi đường đi bình thường.
-- Khi `abort` trả về, connection đã được **đánh dấu đóng**, nhưng executor có thể vẫn còn **cleanup tasks** đang hoạt động.
-- **Executor** cần hợp lệ, non-null, có lifecycle đủ dài và capacity phù hợp. Nếu shutdown quá sớm hoặc bị reject tasks, recovery có thể không đầy đủ.
-- `Statement.cancel` và `setQueryTimeout` nhắm tới statement; `setNetworkTimeout` nhằm tình huống network wait; `abort` là hành động ở **toàn connection**.
-- Với pool, phải xem pool-specific semantics/eviction API; không tự unwrap physical connection hoặc hủy handle đã trả pool.
-- Một `SQLException` đơn lẻ không luôn là lý do abort. Hãy phân loại theo driver/pool và tình trạng connection.
-- **Không giả định abort = rollback**. Nếu mất xác nhận COMMIT, transaction outcome có thể **UNKNOWN**; cần server verification và idempotency trước khi retry.
-- Giữ root SQL exception; gắn cleanup failure vào suppressed exceptions hoặc monitoring.
-- Các ví dụ `Proxy` của bài **chỉ là unit test mô phỏng API**: runnable trên JDK 17+ nhưng không thay thế integration testing với DBMS/driver thật.
-- Kiểm thử network faults, pool eviction, cleanup latency, timeout và transaction reconciliation trong sandbox trước khi sử dụng `abort` như recovery mechanism production.
+- `Connection.abort(Executor)` is a **current** JDBC API used to **terminate** a connection for emergency resource reclamation, not a replacement for `close()` on normal paths.
+- When `abort` returns, the connection is already **marked closed**, yet the executor may still have active **cleanup tasks**.
+- The **Executor** must be valid, non-null, sufficiently long-lived, and appropriately sized. If shut down too early or rejecting tasks, recovery may be incomplete.
+- `Statement.cancel` and `setQueryTimeout` target statements; `setNetworkTimeout` targets network waits; `abort` acts on the **entire connection**.
+- With pools, consult pool-specific semantics/eviction APIs; do not manually unwrap physical connections or abort handles already returned to the pool.
+- A single `SQLException` is not always a reason to abort. Classify by driver/pool and connection condition.
+- **Do not assume abort = rollback**. If a COMMIT acknowledgment is lost, the transaction outcome may be **UNKNOWN**; server verification and idempotency are needed before retrying.
+- Preserve the root SQL exception; attach cleanup failures to suppressed exceptions or monitoring.
+- The `Proxy` examples in this article are **only unit tests simulating API behavior**: runnable on JDK 17+, but no substitute for integration testing against a real DBMS/driver.
+- Test network faults, pool eviction, cleanup latency, timeouts, and transaction reconciliation in a sandbox before relying on `abort` as a production recovery mechanism.
 
-## Tài liệu chính thức và nguồn tham khảo
+## Official Documentation and Reference Sources
 
-- [Connection — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html): `abort(Executor)`, `close()`, `setNetworkTimeout`, `isClosed`, `isValid` và transaction lifecycle.
-- [Connection — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): contract tương thích với Java 17.
-- [Statement — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Statement.html): `cancel()`, `setQueryTimeout(int)` và `SQLTimeoutException`.
+- [Connection — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html): `abort(Executor)`, `close()`, `setNetworkTimeout`, `isClosed`, `isValid`, and transaction lifecycle.
+- [Connection — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): Java 17 compatible contract.
+- [Statement — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Statement.html): `cancel()`, `setQueryTimeout(int)`, and `SQLTimeoutException`.
 - [SQLException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor error code, nextException chain.
-- [SQLNonTransientConnectionException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/SQLNonTransientConnectionException.html): phân loại lỗi connection.
-- [Executor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): contract `execute(Runnable)`.
+- [SQLNonTransientConnectionException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/SQLNonTransientConnectionException.html): connection error classification.
+- [Executor — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html): `execute(Runnable)` contract.
 - [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination`.
-- [DataSource — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html): tạo kết nối trong ứng dụng.
-- [pgJDBC — Connection parameters](https://jdbc.postgresql.org/documentation/use/): ví dụ tài liệu driver về query/socket/connect timeout; chỉ áp dụng khi dùng PostgreSQL JDBC.
-- [HikariCP — HikariDataSource source](https://github.com/brettwooldridge/HikariCP/blob/dev/src/main/java/com/zaxxer/hikari/HikariDataSource.java): API `evictConnection` của pool và lifecycle.
+- [DataSource — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html): creating connections in applications.
+- [pgJDBC — Connection parameters](https://jdbc.postgresql.org/documentation/use/): example driver documentation on query/socket/connect timeouts; applies only when using PostgreSQL JDBC.
+- [HikariCP — HikariDataSource source](https://github.com/brettwooldridge/HikariCP/blob/dev/src/main/java/com/zaxxer/hikari/HikariDataSource.java): pool `evictConnection` API and lifecycle.

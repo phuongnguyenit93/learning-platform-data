@@ -1,109 +1,109 @@
-# Java 10: Phân biệt tính năng có nguồn gốc ở Java 10 với những mở rộng ở các phiên bản sau
+# Java 10: Distinguishing Features Originating in Java 10 from Extensions in Later Releases
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể xác định một đoạn mã đang dùng **khả năng được giới thiệu ở Java 10**, **khả năng xuất hiện trước Java 10**, hay **khả năng bổ sung ở các bản Java mới hơn**. Trọng tâm là những kiến thức vẫn có ích khi viết và bảo trì Java hiện đại: suy luận kiểu biến cục bộ, API collection không cho sửa đổi, `Optional` và mối liên hệ của chúng với các cú pháp/API phát triển về sau.
+After this lesson, you will be able to identify whether a piece of code uses **a capability introduced in Java 10**, **a capability that appeared before Java 10**, or **a capability added in newer Java releases**. The focus is on knowledge that remains useful when writing and maintaining modern Java: local variable type inference, unmodifiable collection APIs, `Optional`, and how they relate to syntax and APIs that evolved later.
 
-**Nguyên tắc quan trọng:** Một cú pháp có mặt trong dự án sử dụng JDK 17, 21 hoặc mới hơn không có nghĩa cú pháp đó bắt nguồn từ Java 17/21. Ngược lại, việc Java 10 có `var` **không** có nghĩa Java 10 đã có mọi cách sử dụng `var` được hỗ trợ ngày nay.
+**Key principle:** A syntax appearing in a project using JDK 17, 21, or newer does not mean that syntax originated in Java 17/21. Conversely, Java 10 having `var` does **not** mean Java 10 already supported every usage of `var` available today.
 
-## 1. Cách xác định “nguồn gốc” của một tính năng
+## 1. How to Determine a Feature's “Origin”
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **Xuất hiện ở phiên bản nào:** phiên bản Java đầu tiên cung cấp tính năng/API tương ứng. Ví dụ: suy luận kiểu biến cục bộ bằng `var` là Java 10.
-2. **Được mở rộng ở phiên bản nào:** một phiên bản sau cho phép thêm ngữ cảnh sử dụng hoặc cung cấp API mới giải quyết vấn đề gần giống. Ví dụ: `var` trong tham số lambda là Java 11; `Stream.toList()` là Java 16.
-3. **Được chuẩn hóa ở phiên bản nào:** một tính năng ngôn ngữ từng ở trạng thái preview có thể chỉ trở thành tính năng chính thức trong bản phát hành sau. Ví dụ: `switch` expression chính thức ở Java 14; pattern matching cho `switch` chính thức ở Java 21.
+1. **Introduced in which version:** the first Java version that provided the corresponding feature/API. Example: local variable type inference with `var` is Java 10.
+2. **Extended in which version:** a later release that permitted additional usage contexts or provided a new API addressing a similar problem. Example: `var` in lambda parameters is Java 11; `Stream.toList()` is Java 16.
+3. **Standardized in which version:** a language feature that started in preview may only become a standard feature in a later release. Example: `switch` expressions became standard in Java 14; pattern matching for `switch` became standard in Java 21.
 
-Khi nói về code có thể dùng lâu dài, bài này lấy **mốc tính năng chính thức (không cần `--enable-preview`)** và các API ổn định. Nếu cần kiểm tra một tính năng có dùng được trên mức Java mục tiêu hay không, hãy biên dịch với `javac --release <phiên-bản>`; việc chỉ nhìn phiên bản của IDE hoặc JDK đang chạy chưa đủ.
+When discussing code suitable for long-term use, this lesson uses **standard feature milestones (requiring no `--enable-preview`)** and stable APIs. To verify whether a feature is usable at a target Java level, compile with `javac --release <version>`; merely checking your IDE or running JDK version is not sufficient.
 
-## 2. Bản đồ phiên bản: trước Java 10, Java 10 và các bản mở rộng
+## 2. Version Map: Before Java 10, Java 10, and Later Extensions
 
-| Phiên bản | Những điểm vẫn hữu ích hiện nay | Kết luận về nguồn gốc |
+| Version | Points still useful today | Conclusion on origin |
 |---|---|---|
-| **Java 8** | Lambda, method reference, Stream API, `Optional` | Đã có **trước** Java 10; Java 10 không phát minh ra lambda/Stream/Optional. |
-| **Java 9** | `List.of` / `Set.of` / `Map.of`, Java Platform Module System, `Optional.stream()` | Factory `of(...)` cho collection và hệ thống module không bắt nguồn từ Java 10. |
-| **Java 10** | `var` cho **biến cục bộ có giá trị khởi tạo**; `List.copyOf` / `Set.copyOf` / `Map.copyOf`; `Collectors.toUnmodifiableList/Set/Map`; `Optional.orElseThrow()` không đối số | Đây là các mốc Java 10 cần nhận diện trong code ứng dụng. |
-| **Java 11** | `var` trong khai báo tham số lambda; `String.isBlank()`, `strip()`, `lines()`; `Files.readString()` | Mở rộng cách dùng `var` và bổ sung API; không phải nội dung gốc của Java 10. |
-| **Java 14** | `switch` expression với `case ... ->` và `yield` | Cú pháp `switch` trả về giá trị chỉ chính thức từ Java 14. |
-| **Java 15** | Text block `"""..."""` | Chuỗi nhiều dòng không phải tính năng Java 10. |
-| **Java 16** | `record`, pattern matching cho `instanceof`; `Stream.toList()` | Đây là các tính năng/API mới, không phải sự thay đổi ngầm của Java 10. |
-| **Java 17** | `sealed` class/interface | Giới hạn tập kiểu được phép kế thừa là mốc Java 17. |
-| **Java 21** | Pattern matching cho `switch`; record patterns | Có thể kết hợp `var` với record pattern; tổ hợp này yêu cầu Java 21. |
-| **Java 22** | Unnamed variables và unnamed patterns dùng `_` | Dấu `_` để bỏ qua giá trị là tính năng khác với `var` của Java 10. |
+| **Java 8** | Lambdas, method references, Stream API, `Optional` | Existed **before** Java 10; Java 10 did not invent lambdas/Streams/Optional. |
+| **Java 9** | `List.of` / `Set.of` / `Map.of`, Java Platform Module System, `Optional.stream()` | `of(...)` collection factories and the module system did not originate in Java 10. |
+| **Java 10** | `var` for **local variables with an initializer**; `List.copyOf` / `Set.copyOf` / `Map.copyOf`; `Collectors.toUnmodifiableList/Set/Map`; argumentless `Optional.orElseThrow()` | These are the Java 10 milestones to recognize in application code. |
+| **Java 11** | `var` in lambda parameter declarations; `String.isBlank()`, `strip()`, `lines()`; `Files.readString()` | Extended `var` usage and added APIs; not original Java 10 content. |
+| **Java 14** | `switch` expressions with `case ... ->` and `yield` | Value-returning `switch` syntax only became standard in Java 14. |
+| **Java 15** | Text blocks `"""..."""` | Multi-line string literals are not a Java 10 feature. |
+| **Java 16** | `record`, pattern matching for `instanceof`; `Stream.toList()` | These are new features/APIs, not implicit Java 10 changes. |
+| **Java 17** | `sealed` classes/interfaces | Restricting permitted subtypes is a Java 17 milestone. |
+| **Java 21** | Pattern matching for `switch`; record patterns | `var` can be combined with record patterns; this combination requires Java 21. |
+| **Java 22** | Unnamed variables and unnamed patterns using `_` | Using `_` to ignore values is a distinct feature from Java 10's `var`. |
 
-Bảng chỉ liệt kê các mốc **đã chính thức hóa** có liên quan đến việc đọc Java hiện đại. Nó không có nghĩa Java 10 chỉ có các thay đổi trên: Java 10 còn có các cải tiến JVM, GC, CDS và quy tắc đánh số phiên bản, nhưng chúng thuộc nhóm vận hành/runtime, không phải cú pháp `var`.
+This table lists only **finalized** milestones relevant to reading modern Java. It does not imply Java 10 had only these changes: Java 10 also included JVM, GC, CDS, and versioning improvements, though those belong to operations/runtime rather than `var` syntax.
 
-## 3. Những khả năng thực sự xuất phát từ Java 10
+## 3. Capabilities That Truly Originated in Java 10
 
-### 3.1. `var`: suy luận kiểu biến cục bộ ở thời điểm biên dịch (JEP 286)
+### 3.1. `var`: Compile-Time Local Variable Type Inference (JEP 286)
 
-Java 10 cho phép viết:
+Java 10 lets you write:
 
 ```java
-var count = 3;                 // kiểu suy ra là int
-var title = "Java";            // kiểu suy ra là String
-var names = List.of("Lan");    // kiểu suy ra là List<String>
+var count = 3;                 // inferred type is int
+var title = "Java";            // inferred type is String
+var names = List.of("Lan");    // inferred type is List<String>
 ```
 
-Đây là **đoạn minh họa cần đặt trong một phương thức** và có `import java.util.List;`, không phải một chương trình độc lập.
+This is an **illustrative snippet to be placed inside a method** with `import java.util.List;`, not a standalone program.
 
-Trình biên dịch suy ra **kiểu tĩnh** từ biểu thức khởi tạo. Sau khi biên dịch, `var` không tạo ra một kiểu “động” có thể đổi tùy ý. Chẳng hạn, `count` vẫn là `int`; phép gán chuỗi cho `count` sẽ bị từ chối khi biên dịch.
+The compiler infers a **static type** from the initialization expression. After compilation, `var` does not create a “dynamic” type that can change arbitrarily. For example, `count` remains `int`; assigning a string to `count` is rejected at compile time.
 
-Trong Java 10, `var` có thể dùng cho:
-- Biến cục bộ có initializer trong phương thức/khối lệnh;
-- Biến khai báo trong phần khởi tạo của vòng `for`;
-- Biến duyệt trong enhanced `for`;
-- Biến tài nguyên cục bộ trong `try-with-resources` khi có initializer phù hợp.
+In Java 10, `var` can be used for:
+- Local variables with an initializer inside a method/block;
+- Variables declared in the initializer section of a `for` loop;
+- Iteration variables in an enhanced `for` loop;
+- Local resource variables in `try-with-resources` when given a suitable initializer.
 
-`var` **không phải kiểu dữ liệu để dùng tùy nơi**. Không thể dùng nó làm kiểu của field, kiểu trả về phương thức hoặc kiểu của tham số phương thức thông thường. Khai báo `var` không có initializer, khởi tạo trực tiếp chỉ bằng `null`, hoặc dùng một lambda đứng một mình mà không có target type cũng không hợp lệ.
+`var` is **not a general data type you can use anywhere**. You cannot use it as a field type, a method return type, or a regular method parameter type. Declaring `var` without an initializer, initializing directly with `null` alone, or using a standalone lambda without a target type is also invalid.
 
-Ví dụ về hai giới hạn (cố ý **không biên dịch được**, để nhận biết lỗi):
+Examples of two limits (intentionally **uncompilable**, to recognize errors):
 
 ```java
-var unknown = null;       // Không suy ra được kiểu từ null
+var unknown = null;       // Cannot infer type from null
 var number = 10;
-number = "mười";          // number là int, không thể gán String
+number = "ten";           // number is int, cannot assign String
 ```
 
-**Khi nào nên dùng `var`?** Khi kiểu hiển nhiên từ vế phải và tên biến thể hiện rõ ý nghĩa, chẳng hạn `var users = userRepository.findActiveUsers();` nếu người đọc đã hiểu API. Với biểu thức phức tạp, generic khó nhìn, hoặc khi kiểu mang ý nghĩa thiết kế quan trọng, khai báo tường minh như `List<User> users = ...` thường rõ hơn. `var` chỉ giảm phần chữ lặp lại; không thay thế thiết kế kiểu tốt.
+**When should you use `var`?** When the type is obvious from the right-hand side and the variable name conveys its meaning clearly, such as `var users = userRepository.findActiveUsers();` if readers already understand the API. With complex expressions, hard-to-read generics, or when the type carries important design meaning, an explicit declaration such as `List<User> users = ...` is often clearer. `var` only reduces repetitive syntax; it does not replace good type design.
 
-**Cạm bẫy về suy luận generic:** `var items = new ArrayList<>();` thường cho kiểu `ArrayList<Object>` nếu không có ngữ cảnh đích rõ ràng; nếu mong muốn chứa chuỗi, hãy dùng `var items = new ArrayList<String>();` hoặc `List<String> items = new ArrayList<>();`. Suy luận kiểu vẫn dựa vào biểu thức thực tế, không dựa vào ý định ngầm của lập trình viên.
+**Generic inference pitfall:** `var items = new ArrayList<>();` typically yields `ArrayList<Object>` without a clear target context; if you intend to hold strings, use `var items = new ArrayList<String>();` or `List<String> items = new ArrayList<>();`. Type inference still relies on the actual expression, not the programmer's unspoken intent.
 
-### 3.2. API tạo collection không cho sửa đổi
+### 3.2. APIs for Creating Unmodifiable Collections
 
-Java 9 đã có `List.of(...)`, `Set.of(...)`, `Map.of(...)`. **Java 10 bổ sung các API nhận dữ liệu sẵn có**:
+Java 9 already had `List.of(...)`, `Set.of(...)`, and `Map.of(...)`. **Java 10 added APIs that accept existing data**:
 
-- `List.copyOf(Collection)`: tạo một danh sách không cho sửa đổi từ một collection;
-- `Set.copyOf(Collection)`: tạo một tập không cho sửa đổi từ một collection;
-- `Map.copyOf(Map)`: tạo một map không cho sửa đổi từ một map;
-- `Collectors.toUnmodifiableList()`, `toUnmodifiableSet()`, `toUnmodifiableMap()`: gom phần tử của Stream thành collection không cho sửa đổi.
+- `List.copyOf(Collection)`: creates an unmodifiable list from a collection;
+- `Set.copyOf(Collection)`: creates an unmodifiable set from a collection;
+- `Map.copyOf(Map)`: creates an unmodifiable map from a map;
+- `Collectors.toUnmodifiableList()`, `toUnmodifiableSet()`, `toUnmodifiableMap()`: collect Stream elements into an unmodifiable collection.
 
-Phân biệt hai tình huống:
+Distinguish two scenarios:
 
-- **Tạo từ các phần tử cung cấp trực tiếp:** `List.of("A", "B")` — **Java 9**.
-- **Tạo từ collection đã tồn tại:** `List.copyOf(existingList)` — **Java 10**.
+- **Creating from directly supplied elements:** `List.of("A", "B")` — **Java 9**.
+- **Creating from an existing collection:** `List.copyOf(existingList)` — **Java 10**.
 
-`copyOf` tạo một kết quả không phản ánh các thay đổi về **cấu trúc collection nguồn** sau đó; khi đầu vào đã là collection không cho sửa đổi, implementation có thể tái sử dụng instance. Không nên dựa vào `==` để kiểm tra nó có “sao chép” thành object mới hay không.
+`copyOf` produces a result that does not reflect subsequent **structural changes to the source collection**; when the input is already an unmodifiable collection of the appropriate kind, the implementation may reuse the instance. Do not rely on `==` to check whether it “copied” into a new object.
 
-**Không cho sửa đổi collection không đồng nghĩa bất biến sâu.** Nếu phần tử là đối tượng có trạng thái thay đổi được, thay đổi bên trong phần tử vẫn có thể quan sát được. Các factory này cũng từ chối `null` ở vị trí phần tử/khóa/giá trị tương ứng; với Stream collector `toUnmodifiableMap`, khóa trùng lặp còn cần xử lý theo overload phù hợp.
+**An unmodifiable collection does not mean deep immutability.** If elements are objects with mutable state, changes inside those elements can still be observed. These factories also reject `null` in element/key/value positions; with the `toUnmodifiableMap` Stream collector, duplicate keys also require handling via the appropriate overload.
 
-### 3.3. `Optional.orElseThrow()` không tham số
+### 3.3. Argumentless `Optional.orElseThrow()`
 
-`Optional` xuất hiện từ Java 8. Java 10 bổ sung overload `orElseThrow()` **không truyền supplier**. Khi có giá trị, phương thức trả về giá trị; khi trống, ném `NoSuchElementException`.
+`Optional` appeared in Java 8. Java 10 added the `orElseThrow()` overload **with no supplier argument**. When a value is present, the method returns it; when empty, it throws `NoSuchElementException`.
 
 ```java
 var value = Optional.of("ready").orElseThrow();  // "ready"
 ```
 
-Đoạn minh họa cần `import java.util.Optional;` và đặt trong thân phương thức. Cần phân biệt overload này với `orElseThrow(Supplier<? extends X>)` đã có từ Java 8; cách truyền supplier cho phép ném ngoại lệ tùy chọn.
+This illustrative snippet requires `import java.util.Optional;` and belongs inside a method body. Distinguish this overload from `orElseThrow(Supplier<? extends X>)`, which existed since Java 8; passing a supplier lets you throw a custom exception.
 
-### 3.4. Các mốc JVM/runtime của Java 10
+### 3.4. Java 10 JVM/Runtime Milestones
 
-Java 10 còn có JEP 307 (**Parallel Full GC for G1**), JEP 310 (**Application Class-Data Sharing**), JEP 312 (**Thread-Local Handshakes**) và JEP 322 (**Time-Based Release Versioning**). Chúng giúp giải thích lịch sử tối ưu JVM và cách ghi phiên bản JDK, nhưng không tạo ra cú pháp Java mới. Cách cấu hình GC, CDS và phân tích hiệu năng phải dựa vào tài liệu của **JDK đang triển khai**, vì implementation tiếp tục phát triển qua các bản sau; không áp dụng máy móc tùy chọn vận hành của năm 2018 vào JVM hiện tại.
+Java 10 also included JEP 307 (**Parallel Full GC for G1**), JEP 310 (**Application Class-Data Sharing**), JEP 312 (**Thread-Local Handshakes**), and JEP 322 (**Time-Based Release Versioning**). They help explain JVM optimization history and JDK versioning, but they do not introduce new Java syntax. Configuring GC, CDS, and performance analysis must rely on the documentation of the **currently deployed JDK**, as implementations continued to evolve in later releases; do not blindly apply 2018 operational flags to a modern JVM.
 
-## 4. Ví dụ chạy được: chỉ dùng khả năng có từ Java 10 trở về trước
+## 4. Runnable Example: Using Only Capabilities from Java 10 or Earlier
 
-Lưu thành **`Origin10.java`**. Đoạn mã dùng `var` và `copyOf`/`toUnmodifiableList`/`orElseThrow()` của Java 10, cùng `List.of` vốn có từ Java 9.
+Save as **`Origin10.java`**. The code uses Java 10's `var` and `copyOf`/`toUnmodifiableList`/`orElseThrow()`, along with `List.of` from Java 9.
 
 ```java
 import java.util.ArrayList;
@@ -116,7 +116,7 @@ public class Origin10 {
         var mutableNames = new ArrayList<>(List.of("Lan", "Minh", "An"));
         var snapshot = List.copyOf(mutableNames);
 
-        // Thay đổi danh sách nguồn sau khi tạo snapshot.
+        // Mutate the source list after creating the snapshot.
         mutableNames.add("Hoa");
 
         var upper = snapshot.stream()
@@ -139,14 +139,14 @@ public class Origin10 {
 }
 ```
 
-Biên dịch bằng JDK hiện đại có hỗ trợ target release 10, rồi chạy:
+Compile with a modern JDK supporting target release 10, then run:
 
 ```bash
 javac --release 10 Origin10.java
 java Origin10
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 short=An
@@ -156,15 +156,15 @@ upper=[LAN, MINH, AN]
 selected=Lan
 ```
 
-Giải thích: `mutableNames` đã nhận thêm phần tử `Hoa` nhưng `snapshot` không đổi cấu trúc; `upper` là danh sách không cho sửa đổi; các biến `var` đều mang kiểu tĩnh cụ thể. Không có `record`, `switch` expression hay pattern matching của các Java sau trong ví dụ này.
+Explanation: `mutableNames` gained `"Hoa"` while `snapshot` did not change structure; `upper` is an unmodifiable list; all `var` variables carry concrete static types. There are no `record`s, `switch` expressions, or pattern matching from later Java versions in this example.
 
-## 5. Những thứ có vẻ “cùng nhóm” nhưng chỉ được bổ sung sau Java 10
+## 5. Features That Look “Related” But Were Only Added After Java 10
 
-### 5.1. Java 11: `var` trong tham số lambda (JEP 323)
+### 5.1. Java 11: `var` in Lambda Parameters (JEP 323)
 
-`var` ở Java 10 áp dụng cho biến cục bộ. Đến Java 11, nó mới được cho phép trong danh sách tham số của **lambda có target type**. Cú pháp này đặc biệt hữu ích khi muốn gắn annotation cho tham số lambda và muốn viết đồng nhất kiểu khai báo.
+`var` in Java 10 applied to local variables. Only in Java 11 was it permitted in the parameter list of **lambdas with a target type**. This syntax is especially helpful when attaching annotations to lambda parameters while keeping parameter declarations uniform.
 
-Lưu thành **`LambdaVar11.java`**:
+Save as **`LambdaVar11.java`**:
 
 ```java
 import java.util.function.BiFunction;
@@ -188,21 +188,21 @@ java LambdaVar11
 Java-11
 ```
 
-Kiểu của `left` và `right` vẫn do `BiFunction<String, String, String>` quyết định. Trong cùng danh sách tham số lambda, nếu viết `var` thì **tất cả** tham số phải dùng `var`; không trộn `(var x, y)` hoặc `(var x, String y)`. Mã này **không** hợp lệ với `--release 10`.
+The types of `left` and `right` are still determined by `BiFunction<String, String, String>`. Within a single lambda parameter list, if `var` is used then **all** parameters must use `var`; you cannot mix `(var x, y)` or `(var x, String y)`. This code is **not** valid with `--release 10`.
 
-### 5.2. Java 14–21: các cú pháp biểu thức và pattern matching mới
+### 5.2. Java 14–21: New Expression Syntaxes and Pattern Matching
 
-Những mốc dễ bị nhầm với khả năng “tự suy ra kiểu” của `var`:
+Milestones easily confused with `var`'s “type inference” ability:
 
-- **Java 14:** `switch` expression chính thức, có thể gán trực tiếp kết quả cho biến và dùng `case ... ->`. Việc **gán** kết quả cho một biến `var` là kết hợp hai tính năng có **nguồn gốc khác nhau** (Java 10 + Java 14).
-- **Java 16:** `record` là cách khai báo kiểu dữ liệu ngắn gọn; `instanceof String s` vừa kiểm tra kiểu vừa ràng buộc biến pattern `s`. Đây không phải là mở rộng `var` ban đầu.
-- **Java 17:** `sealed interface/class` giới hạn các lớp được phép triển khai/kế thừa.
-- **Java 21:** pattern matching trong `switch` và record patterns chính thức. Dạng `case Success(var code)` là **record pattern**, không phải cú pháp có thể dùng chỉ vì Java 10 đã hỗ trợ `var`.
-- **Java 22:** `_` để biểu thị biến/pattern không sử dụng là tính năng mới, khác hoàn toàn với `var`.
+- **Java 14:** `switch` expressions became standard, allowing direct assignment to a variable and using `case ... ->`. **Assigning** the result to a `var` variable combines two features with **different origins** (Java 10 + Java 14).
+- **Java 16:** `record` provides a concise data class declaration; `instanceof String s` both tests the type and binds the pattern variable `s`. This is not an extension of the original `var`.
+- **Java 17:** `sealed interface/class` restricts which classes may implement/extend a type.
+- **Java 21:** pattern matching in `switch` and record patterns became standard. Forms like `case Success(var code)` are **record patterns**, not syntax available merely because Java 10 introduced `var`.
+- **Java 22:** `_` to represent an unused variable/pattern is a new feature, completely distinct from `var`.
 
-Ví dụ tổng hợp sau yêu cầu **Java 21+**, tuyệt đối không gắn nhãn “ví dụ Java 10”.
+The following combined example requires **Java 21+** and must never be labeled a “Java 10 example.”
 
-Lưu thành **`Modern21.java`**:
+Save as **`Modern21.java`**:
 
 ```java
 sealed interface Message permits Success, Failure {}
@@ -246,62 +246,62 @@ status=OK
 success=7
 ```
 
-Có thể thấy **cùng một chương trình** dùng các ngôn ngữ tính năng có mốc bắt đầu khác nhau. Mức Java tối thiểu của **toàn chương trình** là mức cao nhất trong các tính năng nó sử dụng; ở đây là Java 21.
+Notice how **a single program** uses language features with different starting milestones. The minimum Java version of the **entire program** is the highest among all features it uses—here, Java 21.
 
-### 5.3. Java 16: `Stream.toList()` không phải API Java 10
+### 5.3. Java 16: `Stream.toList()` Is Not a Java 10 API
 
-Với Stream, Java 10 cung cấp:
+For Streams, Java 10 provides:
 
 ```java
 var result = stream.collect(Collectors.toUnmodifiableList());
 ```
 
-Đoạn minh họa giả định biến `stream` phù hợp và có import `java.util.stream.Collectors`.
+This illustrative snippet assumes an appropriate `stream` variable and `import java.util.stream.Collectors;`.
 
-Từ **Java 16**, có thể dùng:
+Starting in **Java 16**, you can use:
 
 ```java
 var result = stream.toList();
 ```
 
-Hai cách đều có thể tạo danh sách không cho sửa đổi, nhưng **không cùng phiên bản xuất hiện** và không nên mặc nhiên xem các đặc tính hợp đồng API của chúng là giống hệt (đặc biệt khi xử lý `null` hoặc tính chất implementation). Nếu code cần tương thích Java 10, `Stream.toList()` không phải lựa chọn hợp lệ; dùng collector được Java 10 hỗ trợ hoặc một phương án thích hợp khác.
+Both can produce an unmodifiable list, yet they **did not appear in the same release** and their API contract characteristics should not be assumed identical (especially regarding `null` handling or implementation properties). If code must remain compatible with Java 10, `Stream.toList()` is not a valid choice; use the collector supported in Java 10 or another suitable alternative.
 
-### 5.4. Phân biệt “cách viết ngắn” với “tính năng cùng nguồn”
+### 5.4. Distinguishing “Short Syntax” from “Same-Origin Features”
 
-Mẫu tư duy đúng:
+Correct mental model:
 
-| Đoạn mã | Tính năng cấu thành | Java tối thiểu |
+| Code snippet | Constituent features | Minimum Java |
 |---|---|---|
 | `var n = 10;` | Local-variable type inference | **10** |
 | `var xs = List.of("a");` | `var` (10) + `List.of` (9) | **10** |
 | `List.copyOf(existing);` | Copy factory | **10** |
 | `stream.collect(Collectors.toUnmodifiableList())` | Unmodifiable collector | **10** |
-| `(var x, var y) -> x + y` | Lambda parameter syntax kiểu `var` | **11** |
+| `(var x, var y) -> x + y` | `var` lambda parameter syntax | **11** |
 | `var name = switch (code) { case 1 -> "one"; default -> "other"; };` | `var` (10) + `switch` expression (14) | **14** |
-| `obj instanceof String s` | Type pattern cho `instanceof` | **16** |
-| `stream.toList()` | Terminal operation của Stream | **16** |
+| `obj instanceof String s` | Type pattern for `instanceof` | **16** |
+| `stream.toList()` | Stream terminal operation | **16** |
 | `record Point(int x, int y) {}` | Record class | **16** |
-| `sealed interface Shape permits Circle {}` | Sealed types (cần định nghĩa `Circle` hợp lệ) | **17** |
-| `case Success(var code) -> ...` | Record pattern trong pattern switch | **21** |
+| `sealed interface Shape permits Circle {}` | Sealed types (requires valid `Circle` definition) | **17** |
+| `case Success(var code) -> ...` | Record pattern in pattern switch | **21** |
 
-Các ô có `stream`, `existing`, `code` hoặc `obj` là **mảnh cú pháp để phân loại**, cần khai báo ngữ cảnh nếu muốn biên dịch độc lập. Mốc tối thiểu ở bảng phản ánh cú pháp/API được nêu, không bao gồm mã bao quanh.
+Cells containing `stream`, `existing`, `code`, or `obj` are **syntax fragments for classification** and need enclosing declarations to compile standalone. The minimum version in the table reflects the listed syntax/API, excluding surrounding code.
 
-## 6. Những nhầm lẫn thường gặp và cách sửa
+## 6. Common Misconceptions and Corrections
 
-1. **“Java 10 tạo ra tất cả lambda/Stream/Optional.”** Sai: ba nhóm này bắt đầu từ Java 8; Java 10 chỉ bổ sung một số API liên quan như collector không cho sửa đổi và overload của `Optional`.
-2. **“`List.of` là Java 10.”** Sai: `List.of` có từ Java 9; `List.copyOf` mới là Java 10.
-3. **“`var` là kiểu động như trong một số ngôn ngữ scripting.”** Sai: kiểu biến được xác định khi biên dịch và vẫn được Java kiểm tra tĩnh.
-4. **“Có `var` là mọi vị trí bỏ kiểu đều hợp lệ.”** Sai: Java 10 giới hạn ở biến cục bộ phù hợp; cú pháp cho tham số lambda được mở rộng từ Java 11.
-5. **“`var` có thể khởi tạo bằng `null` không cần thông tin bổ sung.”** Sai: thiếu thông tin để suy ra kiểu.
-6. **“Collection tạo qua `copyOf` luôn có object identity mới.”** Sai: kết quả có thể tái sử dụng đối tượng không cho sửa đổi thích hợp; chỉ dựa vào hợp đồng API.
-7. **“Collection không cho sửa đổi thì mọi object bên trong đều bất biến.”** Sai: `copyOf` không thực hiện sao chép sâu.
-8. **“`Collectors.toUnmodifiableList()` và `Stream.toList()` cùng được giới thiệu ở Java 10.”** Sai: tương ứng Java 10 và Java 16.
-9. **“`case Success(var code)` chạy với Java 10 vì có từ `var`.”** Sai: đây là record pattern bên trong pattern matching `switch`, ổn định ở Java 21.
-10. **“Chạy ứng dụng bằng JDK mới thì nguồn gốc tính năng cũng là JDK đó.”** Sai: phân biệt phiên bản xuất hiện của tính năng, phiên bản target khi biên dịch và phiên bản runtime thực tế.
+1. **“Java 10 created all of lambdas/Streams/Optional.”** False: those three groups started in Java 8; Java 10 only added related APIs such as unmodifiable collectors and an `Optional` overload.
+2. **“`List.of` is from Java 10.”** False: `List.of` is from Java 9; `List.copyOf` is from Java 10.
+3. **“`var` is a dynamic type like in some scripting languages.”** False: variable types are determined at compile time and remain statically checked by Java.
+4. **“Having `var` means omitting the type is valid everywhere.”** False: Java 10 restricts it to appropriate local variables; lambda parameter syntax was extended in Java 11.
+5. **“`var` can be initialized with `null` without extra information.”** False: there is not enough information to infer a type.
+6. **“Collections created via `copyOf` always have a new object identity.”** False: the result may reuse a suitable unmodifiable object; rely only on the API contract.
+7. **“If a collection is unmodifiable, all objects inside are immutable.”** False: `copyOf` does not perform a deep copy.
+8. **“`Collectors.toUnmodifiableList()` and `Stream.toList()` were both introduced in Java 10.”** False: Java 10 and Java 16, respectively.
+9. **“`case Success(var code)` works on Java 10 because it uses `var`.”** False: that is a record pattern inside pattern-matching `switch`, finalized in Java 21.
+10. **“Running an application on a new JDK means the features originated in that JDK.”** False: distinguish the release a feature appeared in, the compilation target release, and the actual runtime version.
 
-## 7. Cách tự kiểm chứng khả năng tương thích
+## 7. How to Verify Compatibility Yourself
 
-Dùng một JDK hiện đại hỗ trợ các mức `--release` tương ứng và kiểm tra từng file độc lập:
+Use a modern JDK supporting the corresponding `--release` targets and test each file independently:
 
 ```bash
 javac --release 10 Origin10.java
@@ -314,30 +314,30 @@ javac --release 21 Modern21.java
 java Modern21
 ```
 
-- `--release N` yêu cầu trình biên dịch kiểm tra cú pháp ngôn ngữ và API thư viện chuẩn tương ứng với **Java N**, đồng thời tạo bytecode phù hợp mức đó. Nó giúp phát hiện việc vô tình sử dụng API đến từ bản Java muộn hơn.
-- Cờ này **không** biến một JVM cũ thành JVM mới và cũng không chứng minh mọi thư viện phụ thuộc bên ngoài tương thích. Khi triển khai còn phải kiểm tra runtime, dependency, build tool và bộ kiểm thử thực tế.
-- Thử thay `--release 11` của `LambdaVar11.java` thành `--release 10` sẽ thấy cú pháp `var` trong lambda không được Java 10 chấp nhận. Tương tự, `Modern21.java` yêu cầu tối thiểu Java 21 vì dùng pattern `switch`/record patterns chính thức ở phiên bản đó.
-- Khi xem tài liệu API, trường **Since** là một dấu hiệu đáng tin về mốc xuất hiện. Khi xem cú pháp ngôn ngữ, đối chiếu bảng **Java Language Changes** hoặc JEP và phân biệt rõ **preview** với **standard**.
+- `--release N` instructs the compiler to check language syntax and standard library APIs corresponding to **Java N**, while emitting compatible bytecode. It catches accidental use of APIs from a later Java release.
+- This flag does **not** turn an older JVM into a newer one, nor does it prove all external library dependencies are compatible. Deployment still requires checking your actual runtime, dependencies, build tools, and test suite.
+- Try changing `--release 11` for `LambdaVar11.java` to `--release 10` to observe that `var` in lambda parameters is rejected by Java 10. Likewise, `Modern21.java` requires at least Java 21 because it uses pattern `switch`/record patterns finalized in that release.
+- When reading API docs, the **Since** field is a reliable indicator of when an API appeared. When checking language syntax, consult the **Java Language Changes** table or JEPs and clearly distinguish **preview** from **standard**.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. `var score = 42;` là Java mấy? **Java 10** — biến cục bộ, suy luận kiểu tĩnh `int`.
-2. `var people = List.of("A", "B");` có phải hai tính năng cùng sinh ra ở Java 10 không? **Không** — `List.of` là Java 9, `var` là Java 10; cả biểu thức cần Java 10 trở lên.
-3. Java nào đầu tiên hỗ trợ `(var left, var right) -> left + right` trong lambda có target type phù hợp? **Java 11**.
-4. `Optional.of(value).orElseThrow()` không tham số có từ phiên bản nào? **Java 10**.
-5. `names.stream().toList()` có chạy khi biên dịch với `--release 10` không? **Không** — phương thức này có từ **Java 16**.
-6. `var result = switch (code) { ... };` có thể gắn nhãn “Java 10” không? **Không** — nếu dùng `switch` expression chính thức, tối thiểu **Java 14**.
-7. `case Point(var x, var y) -> ...` trong pattern `switch` có thuộc Java 10? **Không** — record pattern/pattern `switch` chính thức ở **Java 21**.
-8. `List.copyOf(mutable)` có bảo vệ khỏi việc sửa các thuộc tính của đối tượng phần tử không? **Không** — nó không sao chép sâu các phần tử.
+1. What Java version is `var score = 42;`? **Java 10** — local variable, static type inference to `int`.
+2. In `var people = List.of("A", "B");`, did both features originate in Java 10? **No** — `List.of` is Java 9, `var` is Java 10; the whole expression requires Java 10 or later.
+3. Which Java version first supported `(var left, var right) -> left + right` in a lambda with a suitable target type? **Java 11**.
+4. Which version introduced argumentless `Optional.of(value).orElseThrow()`? **Java 10**.
+5. Does `names.stream().toList()` compile with `--release 10`? **No** — this method was introduced in **Java 16**.
+6. Can `var result = switch (code) { ... };` be labeled “Java 10”? **No** — if using a standard `switch` expression, it requires at least **Java 14**.
+7. Does `case Point(var x, var y) -> ...` in a pattern `switch` belong to Java 10? **No** — record patterns and pattern `switch` became standard in **Java 21**.
+8. Does `List.copyOf(mutable)` protect against mutating fields of element objects? **No** — it does not deep-copy elements.
 
-## 9. Tài liệu chính thức để đối chiếu
+## 9. Official Reference Documentation
 
-- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): bảng xuất hiện của `var`, lambda `var`, `switch`, record, pattern và sealed types.
-- [Oracle — JDK 10 Release Notes](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): các bổ sung Java 10 cho `Optional`, collection factory/collector và các cải tiến JVM.
-- [Oracle — `List` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): xem `Since: 9` của `of`, `Since: 10` của `copyOf` và hợp đồng unmodifiable.
-- [Oracle — `Stream` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): xem `Since: 16` của `toList()`.
-- [OpenJDK — JEP 286](https://openjdk.org/jeps/286): suy luận kiểu biến cục bộ ở Java 10.
-- [OpenJDK — JEP 323](https://openjdk.org/jeps/323): mở rộng `var` trong lambda từ Java 11.
-- [Oracle — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html): tổng hợp các mốc ngôn ngữ mới hơn.
+- [Oracle — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): appearance table for `var`, lambda `var`, `switch`, records, patterns, and sealed types.
+- [Oracle — JDK 10 Release Notes](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): Java 10 additions to `Optional`, collection factories/collectors, and JVM improvements.
+- [Oracle — `List` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): shows `Since: 9` for `of`, `Since: 10` for `copyOf`, and the unmodifiable contract.
+- [Oracle — `Stream` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html): shows `Since: 16` for `toList()`.
+- [OpenJDK — JEP 286](https://openjdk.org/jeps/286): local-variable type inference in Java 10.
+- [OpenJDK — JEP 323](https://openjdk.org/jeps/323): extending `var` to lambda parameters in Java 11.
+- [Oracle — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html): summary of newer language milestones.
 
-**Ghi nhớ:** Java 10 cung cấp `var` **cho biến cục bộ**, nhóm `copyOf`, các `toUnmodifiable...` collector và `Optional.orElseThrow()` không đối số. Các khả năng như `var` trong lambda, `switch` expression, `record`, pattern matching và `Stream.toList()` phải gán đúng **mốc phát hành sau Java 10**.
+**Takeaway:** Java 10 provided `var` **for local variables**, the `copyOf` methods, the `toUnmodifiable...` collectors, and argumentless `Optional.orElseThrow()`. Capabilities such as `var` in lambdas, `switch` expressions, `record`s, pattern matching, and `Stream.toList()` must be attributed to their **post-Java 10 release milestones**.

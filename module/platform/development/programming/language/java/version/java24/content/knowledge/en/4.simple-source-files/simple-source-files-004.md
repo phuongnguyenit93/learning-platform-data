@@ -1,24 +1,24 @@
-# Tự động import `java.base` và các phương thức static của `java.io.IO` trong Java 24
+# Automatic Import of `java.base` and Static Methods of `java.io.IO` in Java 24
 
-## 1. Mục tiêu và phạm vi phiên bản
+## 1. Objectives and Version Scope
 
-Bài học thuộc chương **Tệp nguồn đơn giản** (*Simple Source Files*) của học phần `JAVA_VERSION_JAVA24`. Khi khảo sát Java 24 và các khả năng mới như Stream Gatherers, Class-File API, virtual threads, AOT hay mật mã hậu lượng tử, chương trình nhỏ chạy trực tiếp từ mã nguồn là một cách phù hợp để kiểm chứng nhanh hành vi của API. Tuy vậy, **cú pháp import ngầm và lớp `IO` đã thay đổi khi Java 25 chuẩn hóa tính năng này**. Cần phân biệt mã dành riêng cho JDK 24 với cách viết được hỗ trợ trên những JDK còn được bảo trì.
+This lesson belongs to the **Simple Source Files** chapter of module `JAVA_VERSION_JAVA24`. When exploring Java 24 and new capabilities such as Stream Gatherers, the Class-File API, virtual threads, AOT, or post-quantum cryptography, small programs executed directly from source are a convenient way to quickly verify API behavior. However, **implicit imports and the `IO` class changed when Java 25 standardized this feature**. You must distinguish code specific to JDK 24 from idioms supported on maintained JDKs.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu chính xác `java.base` được nhập ngầm như thế nào trong **simple source files của JDK 24**.
-2. Dùng đúng các phương thức `print`, `println`, `readln` của **`java.io.IO` trong JDK 24**.
-3. Biết khi nào import ngầm hoạt động và những gì **không** được tự động import.
-4. Chạy, chẩn đoán lỗi và chuyển ví dụ Java 24 sang **compact source files của JDK 25 trở lên**.
-5. Lựa chọn cách viết ổn định cho ví dụ học tập, kiểm thử và mã ứng dụng cần nâng cấp lâu dài.
+1. Understand precisely how `java.base` is implicitly imported in **JDK 24 simple source files**.
+2. Properly use the `print`, `println`, and `readln` methods of **`java.io.IO` in JDK 24**.
+3. Know when implicit imports apply and what is **not** automatically imported.
+4. Run, diagnose errors in, and migrate Java 24 examples to **compact source files in JDK 25 and later**.
+5. Choose stable idioms for learning examples, testing, and application code requiring long-term upgrades.
 
-> **Lưu ý hiện hành (tháng 11/2026):** Đây là bài giải thích hành vi của **Java 24**, nơi *Simple Source Files and Instance Main Methods* là **preview lần thứ tư** (JEP 495). Từ **Java 25**, tính năng đã được chuẩn hóa với tên *Compact Source Files and Instance Main Methods* (JEP 512). Quy tắc tự nhập các kiểu thuộc `java.base` tiếp tục có giá trị; riêng **tự động import các phương thức `static` của `java.io.IO` là cơ chế cũ, không còn áp dụng từ Java 25**. Bài này luôn ghi rõ phiên bản của ví dụ để tránh sử dụng nhầm cú pháp đã thay đổi.
+> **Current Note (November 2026):** This lesson explains the behavior of **Java 24**, where *Simple Source Files and Instance Main Methods* is in its **fourth preview** (JEP 495). Starting in **Java 25**, the feature was standardized under the name *Compact Source Files and Instance Main Methods* (JEP 512). The rule for automatically importing `java.base` types remains valid; however, **automatically importing the `static` methods of `java.io.IO` is an old mechanism that no longer applies from Java 25 onward**. This lesson always states the version of each example to avoid misusing syntax that has changed.
 
-## 2. Nền tảng: tệp nguồn đơn giản là gì?
+## 2. Background: What Is a Simple Source File?
 
-Trong Java 24, **simple source file** cho phép khai báo phương thức và trường ở mức ngoài cùng của tệp mà không tự viết lớp bao ngoài. Trình biên dịch tạo một **lớp được khai báo ngầm** (*implicitly declared class*) để chứa các thành phần đó.
+In Java 24, a **simple source file** allows declaring methods and fields at the top level of the file without writing an enclosing class. The compiler generates an **implicitly declared class** to hold those members.
 
-Tạo tệp `ChaoBan.java`:
+Create the file `ChaoBan.java`:
 
 ```java
 void main() {
@@ -26,52 +26,52 @@ void main() {
 }
 ```
 
-Chạy bằng **JDK 24**:
+Run with **JDK 24**:
 
 ```bash
 java --enable-preview --source 24 ChaoBan.java
 ```
 
-Kết quả khi có console tương thích:
+Output when a compatible console is available:
 
 ```text
 Xin chào từ Java 24!
 ```
 
-Ba điểm đáng chú ý:
+Three notable points:
 
-- Không có khai báo `class ChaoBan`: đây là tệp nguồn đơn giản, nên có các import ngầm dành riêng cho loại tệp này.
-- `void main()` được dùng làm điểm vào chương trình mà không cần `public static`: trong JDK 24, phần cú pháp này thuộc **preview**.
-- `println(...)` gọi phương thức `static` của **`java.io.IO`** được import ngầm, **không phải** `System.out.println(...)`.
+- No `class ChaoBan` declaration: this is a simple source file, so it receives the implicit imports specific to this file kind.
+- `void main()` serves as the program entry point without `public static`: in JDK 24, this syntax is a **preview** feature.
+- `println(...)` invokes an implicitly imported `static` method of **`java.io.IO`**, **not** `System.out.println(...)`.
 
-Lệnh `java ... ChaoBan.java` là cách chạy **mã nguồn trực tiếp** (*source-file mode*). Chức năng chạy tệp `.java` trực tiếp đã là khả năng ổn định từ Java 11; phần cần `--enable-preview` ở đây là **cú pháp simple source file của Java 24**, không phải bản thân source-file mode.
+The `java ... ChaoBan.java` command uses **source-file mode**. Running `.java` files directly has been a stable capability since Java 11; what requires `--enable-preview` here is **Java 24's simple source file syntax**, not source-file mode itself.
 
-## 3. Tự động import các kiểu công khai từ `java.base`
+## 3. Automatic Import of Public Types from `java.base`
 
-### 3.1. Quy tắc chính xác
+### 3.1. Exact Rule
 
-Trong mỗi simple source file của JDK 24, trình biên dịch hành xử **như thể** đã có khai báo:
+In every JDK 24 simple source file, the compiler behaves **as if** it had the declaration:
 
 ```java
 import module java.base;
 ```
 
-Điều này làm cho **các lớp và interface top-level có quyền truy cập `public`** thuộc **những package được module `java.base` export** có thể được gọi trực tiếp bằng tên ngắn. Đây là **module import on-demand**, không phải chỉ import một package duy nhất.
+This makes **`public` top-level classes and interfaces** from **packages exported by the `java.base` module** usable directly by their simple names. This is an **on-demand module import**, not just importing a single package.
 
-Các ví dụ thường dùng:
+Commonly used examples:
 
-| Kiểu có thể dùng không cần import tường minh | Package thuộc `java.base` | Mục đích |
+| Types usable without explicit import | Package in `java.base` | Purpose |
 | --- | --- | --- |
-| `String`, `Math`, `System` | `java.lang` | Kiểu và tiện ích cơ bản |
+| `String`, `Math`, `System` | `java.lang` | Fundamental types and utilities |
 | `List`, `Map`, `ArrayList`, `TreeMap` | `java.util` | Collections |
-| `Stream`, `Collectors`, `Gatherers` | `java.util.stream` | Xử lý luồng dữ liệu; `Gatherers` chính thức ở Java 24 |
+| `Stream`, `Collectors`, `Gatherers` | `java.util.stream` | Stream processing; `Gatherers` finalized in Java 24 |
 | `Function`, `Predicate` | `java.util.function` | Functional interfaces |
-| `Path`, `Files` | `java.nio.file` | Đường dẫn và tệp |
+| `Path`, `Files` | `java.nio.file` | Paths and files |
 | `IOException`, `BufferedReader` | `java.io` | I/O |
-| `LocalDate`, `Duration` | `java.time` | Ngày giờ |
-| `HttpClient` | *Không thuộc* `java.base` (`java.net.http`) | **Không** được import ngầm bằng quy tắc này |
+| `LocalDate`, `Duration` | `java.time` | Date and time |
+| `HttpClient` | *Not in* `java.base` (`java.net.http`) | **Not** implicitly imported by this rule |
 
-**Ví dụ: tệp đơn giản dùng nhiều package mà không khai báo `import`.** Tạo `ThongKeTen.java`:
+**Example: a simple file using multiple packages without `import` declarations.** Create `ThongKeTen.java`:
 
 ```java
 void main() {
@@ -90,31 +90,31 @@ void main() {
 }
 ```
 
-Chạy bằng **JDK 24**:
+Run with **JDK 24**:
 
 ```bash
 java --enable-preview --source 24 ThongKeTen.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 {An=2, Bình=1, Chi=1}
 ```
 
-Trong ví dụ này, `List`, `Map`, `Collectors`, `Function` và `TreeMap` được nhìn thấy nhờ `java.base`; `println` được nhìn thấy nhờ một **quy tắc import ngầm riêng cho `java.io.IO`** được giải thích ở mục 4.
+In this example, `List`, `Map`, `Collectors`, `Function`, and `TreeMap` are visible thanks to `java.base`; `println` is visible thanks to a **separate implicit import rule for `java.io.IO`** explained in Section 4.
 
-### 3.2. Import ngầm **không** có nghĩa là import toàn bộ JDK
+### 3.2. Implicit Import Does **Not** Mean Importing the Entire JDK
 
-Hãy phân biệt các trường hợp:
+Distinguish these cases:
 
-- **Có:** những kiểu `public` top-level thuộc package được `java.base` export; ví dụ `List`, `Path`, `IOException`.
-- **Không:** các kiểu từ module khác, ví dụ `HttpClient` của `java.net.http`, `JFrame` của `java.desktop` hoặc thư viện bên thứ ba. Chúng vẫn cần import/khai báo module phụ thuộc phù hợp.
-- **Không:** các thành phần nằm trong package nội bộ không được module export; quy tắc này **không** phá vỡ module encapsulation.
-- **Không mặc định:** các phương thức hoặc trường `static` của mọi lớp trong `java.base`. Ví dụ `Math.max(2, 5)` vẫn phải ghi `Math.` hoặc dùng `import static java.lang.Math.max;`.
-- **Không tự động áp dụng:** cho tệp nguồn thông thường có lớp top-level tường minh. Trong kiểu tệp đó, Java tiếp tục có import ngầm cơ bản `java.lang.*`, không tự coi toàn bộ `java.base` là import sẵn.
+- **Yes:** `public` top-level types in packages exported by `java.base`; e.g., `List`, `Path`, `IOException`.
+- **No:** types from other modules, such as `HttpClient` in `java.net.http`, `JFrame` in `java.desktop`, or third-party libraries. These still require explicit imports and module dependencies.
+- **No:** types in internal packages not exported by the module; this rule **does not** break module encapsulation.
+- **Not by default:** `static` methods or fields of classes in `java.base`. For example, `Math.max(2, 5)` still requires `Math.` or `import static java.lang.Math.max;`.
+- **Not automatically applied:** to ordinary source files with an explicit top-level class. In those files, Java continues to implicitly import only `java.lang.*`, not all of `java.base`.
 
-Ví dụ với `HttpClient` trong một simple source file (JDK 24):
+Example with `HttpClient` in a simple source file (JDK 24):
 
 ```java
 import java.net.http.HttpClient;
@@ -126,13 +126,13 @@ void main() {
 }
 ```
 
-Chỉ có `import java.net.http.HttpClient;` là phần import tường minh cần thêm. Module `java.net.http` **không thuộc** `java.base`. Cần dùng bản JDK tương thích với các API gọi trong ví dụ; trên JDK 24, `HttpClient.close()` đã có sẵn.
+Only `import java.net.http.HttpClient;` needs to be imported explicitly. The `java.net.http` module is **not part of** `java.base`. Use a JDK compatible with the APIs called in the example; on JDK 24, `HttpClient.close()` is available.
 
-### 3.3. Phân biệt import ngầm với khai báo `import module` chủ động
+### 3.3. Distinguishing Implicit Import from Explicit `import module`
 
-Ở Java 24, `import module java.base;` là cú pháp của **Module Import Declarations (Second Preview, JEP 494)**. Trong **simple source file**, trình biên dịch áp dụng hiệu ứng này ngầm; bạn không cần viết khai báo đó.
+In Java 24, `import module java.base;` is syntax from **Module Import Declarations (Second Preview, JEP 494)**. In a **simple source file**, the compiler applies this effect implicitly; you do not need to write that declaration.
 
-Nếu muốn nhận hiệu ứng tương tự trong một **lớp được khai báo tường minh**, bạn phải thêm import phù hợp. Ví dụ dành cho **JDK 24 có bật preview**:
+If you want the same effect inside an **explicitly declared class**, you must add the appropriate import. Example for **JDK 24 with preview enabled**:
 
 ```java
 import module java.base;
@@ -149,37 +149,37 @@ public class ThuModuleImport {
 java --enable-preview --source 24 ThuModuleImport.java
 ```
 
-Trong **Java 25 trở lên**, `import module java.base;` đã là cú pháp chuẩn (JEP 511), không cần bật preview. Ngược lại, nếu dùng lớp thông thường và **không** có `import module java.base;` hay `import java.util.List;`, tên `List` sẽ không được tự động tìm thấy.
+In **Java 25 and later**, `import module java.base;` is standard syntax (JEP 511), requiring no preview flag. Conversely, if you use a normal class **without** `import module java.base;` or `import java.util.List;`, the name `List` will not be resolved automatically.
 
-> **Điểm mấu chốt:** import là quy tắc **phân giải tên trong lúc biên dịch**. Nó không tải thư viện Maven, không biến mọi module Java thành phụ thuộc và cũng không bảo đảm các API không được export trở nên truy cập được.
+> **Key takeaway:** An import is a **compile-time name resolution** rule. It does not download Maven libraries, make every Java module a dependency, or grant access to unexported APIs.
 
-## 4. Tự động import `static` từ `java.io.IO` của **JDK 24**
+## 4. Automatic `static` Import from `java.io.IO` in **JDK 24**
 
-### 4.1. Cơ chế và phạm vi
+### 4.1. Mechanism and Scope
 
-Ngoài import `java.base`, mỗi simple source file của JDK 24 còn có hiệu ứng **tương đương**:
+In addition to importing `java.base`, every JDK 24 simple source file has an effect **equivalent to**:
 
 ```java
 import static java.io.IO.*;
 ```
 
-Vì vậy, các phương thức tiện ích của lớp `java.io.IO` có thể được gọi trực tiếp mà không viết `IO.` hay `System.out.`.
+Thus, the utility methods of `java.io.IO` can be called directly without writing `IO.` or `System.out.`.
 
-| Phương thức ở **Java 24** | Chức năng | Ví dụ |
+| Method in **Java 24** | Function | Example |
 | --- | --- | --- |
-| `println(Object)` | In giá trị, xuống dòng và flush console | `println("Chào");` |
-| `println()` | Xuống dòng và flush console | `println();` |
-| `print(Object)` | In giá trị, **không** xuống dòng và flush console | `print("Tên: ");` |
-| `readln(String)` | In thông báo nhắc rồi đọc một dòng | `readln("Nhập tên: ");` |
-| `readln()` | Đọc một dòng không in lời nhắc | `readln();` |
+| `println(Object)` | Prints value, newline, and flushes console | `println("Chào");` |
+| `println()` | Prints newline and flushes console | `println();` |
+| `print(Object)` | Prints value **without** newline and flushes console | `print("Tên: ");` |
+| `readln(String)` | Prints prompt and reads a line | `readln("Nhập tên: ");` |
+| `readln()` | Reads a line without printing a prompt | `readln();` |
 
-Hai phiên bản `println()` và `readln()` **không có tham số** được bổ sung trong Java 24. Đối với đầu vào, `readln` trả về `String` không chứa ký tự kết thúc dòng, hoặc `null` khi đã hết dữ liệu.
+The zero-argument `println()` and `readln()` overloads were added in Java 24. For input, `readln` returns a `String` without line-terminator characters, or `null` at end-of-stream.
 
-**Khác biệt rất quan trọng của JDK 24:** `java.io.IO` là **preview API**, các phương thức dựa trên **`System.console()`**, và có thể ném `IOError` nếu không có console (ví dụ một số terminal nhúng IDE, môi trường CI hoặc khi chuyển hướng input/output). `println(...)` của `java.io.IO` vì vậy **không luôn thay thế an toàn** cho `System.out.println(...)` trong mã dùng cho automation.
+**Very important difference in JDK 24:** `java.io.IO` is a **preview API**, its methods rely on **`System.console()`**, and it can throw `IOError` if no console is present (such as some embedded IDE terminals, CI environments, or when input/output is redirected). Therefore, `java.io.IO`'s `println(...)` is **not always a safe drop-in replacement** for `System.out.println(...)` in automation code.
 
-### 4.2. Ví dụ console có đầu vào
+### 4.2. Console Example with Input
 
-Tạo `HoiTen24.java` (chỉ dành cho **JDK 24 + preview**):
+Create `HoiTen24.java` (for **JDK 24 + preview** only):
 
 ```java
 void main() {
@@ -199,24 +199,24 @@ void main() {
 }
 ```
 
-Chạy trong một terminal tương thích:
+Run in a compatible terminal:
 
 ```bash
 java --enable-preview --source 24 HoiTen24.java
 ```
 
-Phiên làm việc mẫu:
+Sample session:
 
 ```text
 Bạn tên gì? An
 Xin chào, An!
 ```
 
-Chương trình kiểm tra `System.console()` để tránh lỗi do môi trường không có console và kiểm tra `null` khi đọc đến cuối dữ liệu. Đây là yêu cầu thực tế khi đánh giá code dùng `java.io.IO` của Java 24.
+The program checks `System.console()` to avoid errors in console-less environments and checks `null` when reaching end-of-input. This is a practical requirement when evaluating Java 24 code that uses `java.io.IO`.
 
-### 4.3. Tại sao import này chỉ dành cho tệp nguồn đơn giản?
+### 4.3. Why Is This Import Only for Simple Source Files?
 
-Xét đoạn mã với **lớp tường minh**:
+Consider code with an **explicit class**:
 
 ```java
 public class KhongPhaiSimpleSource {
@@ -226,7 +226,7 @@ public class KhongPhaiSimpleSource {
 }
 ```
 
-Trên JDK 24, đoạn mã trên **không biên dịch** do `println` không được tự động import trong ordinary source file. Có thể sửa bằng:
+On JDK 24, the snippet above **does not compile** because `println` is not automatically imported in an ordinary source file. It can be fixed with:
 
 ```java
 import static java.io.IO.println;
@@ -238,7 +238,7 @@ public class CoImportTuongMinh {
 }
 ```
 
-Lớp `java.io.IO` vẫn là **preview API** trong Java 24, nên phải bật preview khi biên dịch/chạy, và các ràng buộc của console vẫn còn. Nếu không cần thử đặc điểm riêng của Java 24, chọn phương thức ổn định:
+`java.io.IO` is still a **preview API** in Java 24, so preview must be enabled when compiling/running, and the console constraints remain. If you do not need to test Java 24-specific behavior, choose the stable method:
 
 ```java
 public class OnDinh {
@@ -248,26 +248,26 @@ public class OnDinh {
 }
 ```
 
-Cách sau tương thích với nhiều phiên bản Java, không phụ thuộc import tự động của simple source file hay API preview.
+The latter is compatible across many Java versions and does not depend on simple source file auto-imports or preview APIs.
 
-## 5. Điều đã thay đổi từ Java 25 và cách nâng cấp
+## 5. What Changed in Java 25 and How to Upgrade
 
-Từ **Java 25**, JEP 512 chính thức hóa dạng tệp nguồn rút gọn với tên **compact source files**. Lớp `IO` được chuyển từ `java.io.IO` sang **`java.lang.IO`**, được chuẩn hóa và dùng `System.in`/`System.out` thay vì `System.console()`. Quy tắc **tự import các phương thức `static` của `IO` đã bị bỏ**. Các thay đổi này tiếp tục áp dụng ở JDK 26.
+Starting in **Java 25**, JEP 512 finalized the concise source file form as **compact source files**. The `IO` class moved from `java.io.IO` to **`java.lang.IO`**, was standardized, and uses `System.in`/`System.out` instead of `System.console()`. The rule **automatically importing `IO`'s `static` methods was removed**. These changes continue to apply in JDK 26.
 
-| Nội dung | JDK 24 — JEP 495 (preview) | JDK 25+ — JEP 512 (chuẩn) |
+| Aspect | JDK 24 — JEP 495 (preview) | JDK 25+ — JEP 512 (standard) |
 | --- | --- | --- |
-| Tên tính năng | Simple source files | Compact source files |
-| `void main()` không khai báo lớp | Có, cần bật preview | Có, không cần cờ preview |
-| Import ngầm kiểu `public` từ các package được `java.base` export | Có | **Tiếp tục có** |
-| Import ngầm `static` cho `println`, `print`, `readln` | **Có** | **Không còn** |
-| Vị trí lớp `IO` | `java.io.IO` (preview) | `java.lang.IO` (chuẩn) |
-| In nhanh trong tệp rút gọn | `println("Chào");` | `IO.println("Chào");` |
-| Nguồn I/O của lớp `IO` | `System.console()` | `System.in` và `System.out` |
-| Chạy ví dụ | `java --enable-preview --source 24 Ten.java` | `java Ten.java` |
+| Feature name | Simple source files | Compact source files |
+| `void main()` without class declaration | Yes, requires enabling preview | Yes, no preview flag needed |
+| Implicit import of `public` types from `java.base` exports | Yes | **Still yes** |
+| Implicit `static` import for `println`, `print`, `readln` | **Yes** | **No longer** |
+| Location of `IO` class | `java.io.IO` (preview) | `java.lang.IO` (standard) |
+| Quick print in compact/simple file | `println("Chào");` | `IO.println("Chào");` |
+| Underlying I/O source of `IO` | `System.console()` | `System.in` and `System.out` |
+| Running an example | `java --enable-preview --source 24 Ten.java` | `java Ten.java` |
 
-### 5.1. Chuyển mã JDK 24 sang JDK 25+
+### 5.1. Migrating JDK 24 Code to JDK 25+
 
-**Mã Java 24** (đặt trong `Chao24.java`):
+**Java 24 code** (in `Chao24.java`):
 
 ```java
 void main() {
@@ -280,7 +280,7 @@ void main() {
 java --enable-preview --source 24 Chao24.java
 ```
 
-**Mã Java 25+ tương đương** (đặt trong `Chao25.java`):
+**Equivalent Java 25+ code** (in `Chao25.java`):
 
 ```java
 void main() {
@@ -293,9 +293,9 @@ void main() {
 java Chao25.java
 ```
 
-`List` vẫn có thể viết trực tiếp nhờ import ngầm `java.base`. Chỉ cách gọi hàm in thay đổi. Nếu giữ nguyên `println(ten)` khi chạy tệp đó trên Java 25+, compiler báo lỗi kiểu **`cannot find symbol: method println(...)`** nếu không có import hay định nghĩa phương thức mang tên đó.
+`List` can still be written directly thanks to the implicit `java.base` import. Only how the print method is called changes. If you keep `println(ten)` and run the file on Java 25+, the compiler reports an error like **`cannot find symbol: method println(...)`** unless a matching method is imported or defined.
 
-Nếu có nhu cầu dùng tên ngắn, import tường minh từ **đúng vị trí mới**:
+If you want to use the short name, explicitly import from the **new location**:
 
 ```java
 import static java.lang.IO.*;
@@ -305,11 +305,11 @@ void main() {
 }
 ```
 
-Tuy nhiên, viết `IO.println(...)` giúp người đọc nhận ra nguồn gốc phương thức và thuận tiện khi nâng cấp.
+However, writing `IO.println(...)` helps readers immediately recognize the method's origin and eases upgrades.
 
-### 5.2. Cách viết ít phụ thuộc phiên bản nhất
+### 5.2. Most Version-Independent Style
 
-Khi muốn cùng một ví dụ về collections hoặc API Java chạy trên **cả JDK 24 và JDK 25+** bằng cú pháp tệp rút gọn, hãy dùng `System.out.println`:
+When you want the same collections or Java API example to run on **both JDK 24 and JDK 25+** using compact/simple file syntax, use `System.out.println`:
 
 ```java
 void main() {
@@ -318,17 +318,17 @@ void main() {
 }
 ```
 
-Lệnh chạy:
+Run commands:
 
 ```bash
-# JDK 24: cần preview vì cú pháp tệp nguồn đơn giản
+# JDK 24: needs preview for simple source file syntax
 java --enable-preview --source 24 ViDu.java
 
-# JDK 25 trở lên: dạng tệp compact đã chính thức
+# JDK 25 and later: compact file form is standard
 java ViDu.java
 ```
 
-Nếu còn cần hỗ trợ cả các JDK **trước khi simple/compact source files được chuẩn hóa**, hãy dùng **lớp tường minh** và import thông thường:
+If you also need to support JDKs **prior to the standardization of simple/compact source files**, use an **explicit class** and normal imports:
 
 ```java
 import java.util.List;
@@ -341,13 +341,13 @@ public class ViDuOnDinh {
 }
 ```
 
-Đây là lựa chọn dễ đưa vào build, test, CI và dự án lớn. Việc dùng bản JDK được hỗ trợ vẫn phụ thuộc các API khác mà chương trình sử dụng.
+This option integrates easily into builds, tests, CI, and larger projects. Using a supported JDK still depends on the other APIs the program calls.
 
-### 5.3. Khác biệt về nhập dữ liệu cần kiểm tra lại
+### 5.3. Input Behavior Differences to Re-verify
 
-Từ Java 25, `java.lang.IO.readln(...)` đọc từ **`System.in`** và `IO.print/println` ghi ra **`System.out`**. Vì vậy kiểu ứng dụng đọc từ **standard input được chuyển hướng** phù hợp hơn với `java.lang.IO` mới.
+Starting in Java 25, `java.lang.IO.readln(...)` reads from **`System.in`** and `IO.print/println` writes to **`System.out`**. Thus, applications reading from **redirected standard input** work better with the new `java.lang.IO`.
 
-Ví dụ Java 25+:
+Java 25+ example:
 
 ```java
 void main() {
@@ -360,28 +360,28 @@ void main() {
 }
 ```
 
-Chạy bằng `java HoiTen25.java` trên JDK 25+. `readln` vẫn có thể trả `null` khi gặp cuối luồng dữ liệu. Theo tài liệu API `java.lang.IO`, sau khi gọi `readln` lần đầu, **không nên trộn cách đọc đó với các kỹ thuật khác trực tiếp trên `System.in`** vì bộ đệm đầu vào có thể làm hành vi không được đặc tả. Với ứng dụng cần kiểm soát charset, binary I/O, test input tinh vi hoặc xử lý dữ liệu lớn, sử dụng `BufferedReader`/`Scanner` hoặc API I/O chuyên dụng phù hợp.
+Run with `java HoiTen25.java` on JDK 25+. `readln` can still return `null` at end-of-stream. According to the `java.lang.IO` API documentation, after calling `readln` once, **do not mix it with other reading techniques directly on `System.in`** because input buffering can cause unspecified behavior. For applications needing charset control, binary I/O, sophisticated input testing, or large data processing, use `BufferedReader`/`Scanner` or dedicated I/O APIs.
 
-## 6. Các quy tắc import qua ví dụ đối chiếu
+## 6. Import Rules Through Comparative Examples
 
-Đặt các tệp ví dụ trong **những tệp riêng biệt** để kiểm tra đúng trường hợp.
+Place the example snippets in **separate files** to test each case accurately.
 
-| Trường hợp | Kiểu tệp và JDK | `List.of(...)` không import | `println("X")` không qualifier | `IO.println("X")` |
+| Case | File type and JDK | `List.of(...)` without import | Unqualified `println("X")` | `IO.println("X")` |
 | --- | --- | --- | --- | --- |
-| A | JDK 24, simple source file, bật preview | ✅ Có | ✅ Có (`java.io.IO`) | ✅ Có (`java.io.IO` từ import kiểu ngầm) |
-| B | JDK 24, lớp tường minh, không import | ❌ Không | ❌ Không | ❌ Không (thiếu import `java.io.IO`) |
-| C | JDK 25+, compact source file | ✅ Có | ❌ Không | ✅ Có (`java.lang.IO`) |
-| D | JDK 25+, lớp tường minh, không import | ❌ Không | ❌ Không | ✅ Có (`java.lang.IO` thuộc `java.lang`) |
+| A | JDK 24, simple source file, preview enabled | ✅ Yes | ✅ Yes (`java.io.IO`) | ✅ Yes (`java.io.IO` via implicit type import) |
+| B | JDK 24, explicit class, no imports | ❌ No | ❌ No | ❌ No (missing import for `java.io.IO`) |
+| C | JDK 25+, compact source file | ✅ Yes | ❌ No | ✅ Yes (`java.lang.IO`) |
+| D | JDK 25+, explicit class, no imports | ❌ No | ❌ No | ✅ Yes (`java.lang.IO` is in `java.lang`) |
 
-`✅` trong bảng là **khả năng phân giải tên**; ứng dụng sử dụng `java.io.IO` trên JDK 24 vẫn chịu điều kiện preview và console như đã nêu.
+`✅` in the table indicates **name resolution**; applications using `java.io.IO` on JDK 24 remain subject to the preview and console conditions noted earlier.
 
-### 6.1. Không nhầm `import module` với `import static`
+### 6.1. Do Not Confuse `import module` with `import static`
 
-Ví dụ (JDK 25+):
+Example (JDK 25+):
 
 ```java
-import module java.base;      // Các kiểu được export bởi java.base
-import static java.lang.Math.max; // Một phương thức static cụ thể
+import module java.base;      // Types exported by java.base
+import static java.lang.Math.max; // A specific static method
 
 public class PhanBietImport {
     public static void main(String[] args) {
@@ -391,88 +391,88 @@ public class PhanBietImport {
 }
 ```
 
-Ở đây:
+Here:
 
-- `List` và `IO` nhìn thấy nhờ `import module java.base;` (riêng `IO` còn nằm trong `java.lang`).
-- `max(...)` nhìn thấy nhờ `import static java.lang.Math.max;`.
-- `println(...)` đứng riêng vẫn **không** được import: phải viết `IO.println(...)` hoặc thêm `import static java.lang.IO.println;`.
+- `List` and `IO` are visible via `import module java.base;` (`IO` is also in `java.lang`).
+- `max(...)` is visible via `import static java.lang.Math.max;`.
+- Standalone `println(...)` is still **not** imported: you must write `IO.println(...)` or add `import static java.lang.IO.println;`.
 
-Trong JDK 24, quy tắc import tự động của tệp đơn giản đã thực hiện **cả hai hiệu ứng**, nhưng điều đó **không** làm hai loại import đồng nghĩa.
+In JDK 24, the simple source file's auto-import rule performed **both effects**, but that **does not** make the two kinds of imports synonymous.
 
-### 6.2. Tên kiểu trùng nhau và độ rõ ràng của mã nguồn
+### 6.2. Colliding Type Names and Source Code Clarity
 
-Việc nhập nhiều package cùng lúc có thể gây **mơ hồ tên kiểu** khi các package export trùng tên. Khi gặp lỗi `reference to ... is ambiguous`, hãy chỉ rõ tên đầy đủ (ví dụ `java.util.List`) hoặc dùng import một kiểu cụ thể phù hợp.
+Importing many packages at once can cause **type-name ambiguity** when exported packages share identical class names. When encountering `reference to ... is ambiguous`, specify the fully qualified name (such as `java.util.List`) or use an appropriate single-type import.
 
-Trong tài liệu, ví dụ học tập và thử nhanh, auto import giúp giảm phần nghi thức. Khi viết API, mã production hoặc dự án phức tạp, import rõ ràng giúp đọc code, quản lý phụ thuộc và kiểm soát khả năng tương thích tốt hơn.
+In documentation, learning examples, and quick experiments, auto-imports reduce ceremony. When writing APIs, production code, or complex projects, explicit imports improve readability, dependency management, and compatibility control.
 
-## 7. Lỗi thường gặp và cách sửa
+## 7. Common Errors and Fixes
 
-### Lỗi `preview features are disabled` trên JDK 24
+### `preview features are disabled` Error on JDK 24
 
-**Nguyên nhân:** chạy/biên dịch simple source file hoặc dùng cú pháp preview nhưng không có các cờ cần thiết.
+**Cause:** running/compiling a simple source file or preview syntax without the required flags.
 
-**Sửa:**
+**Fix:**
 
 ```bash
 java --enable-preview --source 24 TenTep.java
 ```
 
-Nếu muốn biên dịch tường minh bằng JDK 24:
+To compile explicitly with JDK 24:
 
 ```bash
 javac --enable-preview --release 24 TenTep.java
 ```
 
-`--source 24` trong source-file mode và `--release 24` trong lệnh `javac` là hai cách chỉ rõ phiên bản cho từng công cụ. Hãy kiểm tra `java --version` và `javac --version` để chắc chắn đang chạy đúng JDK 24.
+`--source 24` in source-file mode and `--release 24` in `javac` specify the version for each tool. Check `java --version` and `javac --version` to verify you are running JDK 24.
 
-### Lỗi `cannot find symbol: method println(...)` trên JDK 25+
+### `cannot find symbol: method println(...)` Error on JDK 25+
 
-**Nguyên nhân:** vẫn sử dụng import ngầm `java.io.IO.*` theo cơ chế preview của Java 24. Cơ chế này đã bị loại bỏ khi Java 25 chuẩn hóa tính năng.
+**Cause:** still relying on the implicit `java.io.IO.*` import from Java 24 preview. That mechanism was removed when Java 25 standardized the feature.
 
-**Sửa:** dùng `IO.println(...)`, hoặc `import static java.lang.IO.println;`. Nếu không cần API `IO` thì dùng `System.out.println(...)`.
+**Fix:** use `IO.println(...)`, or `import static java.lang.IO.println;`. If you do not need the `IO` API, use `System.out.println(...)`.
 
-### Lỗi `package java.io does not contain IO` trên JDK 25+
+### `package java.io does not contain IO` Error on JDK 25+
 
-**Nguyên nhân:** dùng `import static java.io.IO.*;` cũ. **Lớp mới là `java.lang.IO`.**
+**Cause:** using the old `import static java.io.IO.*;`. **The new class is `java.lang.IO`.**
 
-**Sửa:** cập nhật thành `import static java.lang.IO.*;` hoặc gọi trực tiếp `IO.println(...)`.
+**Fix:** update to `import static java.lang.IO.*;` or call `IO.println(...)` directly.
 
-### Không nhận ra `List` hoặc `Stream` trong một lớp bình thường
+### `List` or `Stream` Not Recognized in a Normal Class
 
-**Nguyên nhân:** import ngầm `java.base` theo kiểu module chỉ tự áp dụng cho tệp rút gọn; lớp tường minh thường không có hiệu ứng này.
+**Cause:** implicit module-style import of `java.base` only applies automatically to compact/simple files; ordinary explicit classes do not get this effect.
 
-**Sửa:** thêm `import java.util.List;`, `import java.util.stream.Stream;` hoặc, trên JDK 25+, chủ động dùng `import module java.base;` nếu thực sự thích hợp.
+**Fix:** add `import java.util.List;`, `import java.util.stream.Stream;`, or on JDK 25+, explicitly use `import module java.base;` if genuinely appropriate.
 
-### `java.io.IO` ném `IOError` trên JDK 24 khi chạy trong IDE/CI
+### `java.io.IO` Throws `IOError` on JDK 24 in IDE/CI
 
-**Nguyên nhân:** `System.console()` có thể trả `null`. Đó là hành vi được mô tả của API preview Java 24, không phải lỗi do thiếu import.
+**Cause:** `System.console()` can return `null`. That is documented behavior of the Java 24 preview API, not a missing-import error.
 
-**Sửa:** kiểm tra `System.console()` trước khi gọi; dùng `System.out` hoặc API I/O ổn định phù hợp nếu mục tiêu là chạy trong automation. Nếu nâng cấp JDK 25+, lưu ý `java.lang.IO` sử dụng standard streams nên hành vi đã khác.
+**Fix:** check `System.console()` before calling; use `System.out` or an appropriate stable I/O API if targeting automation. When upgrading to JDK 25+, note that `java.lang.IO` uses standard streams so its behavior differs.
 
-### Tự động import `java.base` nhưng vẫn báo thiếu `HttpClient`
+### `java.base` Auto-Imported, Yet `HttpClient` Reported Missing
 
-**Nguyên nhân:** `HttpClient` nằm trong module `java.net.http`, ngoài `java.base`.
+**Cause:** `HttpClient` belongs to the `java.net.http` module, outside `java.base`.
 
-**Sửa:** `import java.net.http.HttpClient;` hoặc sử dụng cơ chế import module tương ứng khi được hỗ trợ và phù hợp với dự án.
+**Fix:** `import java.net.http.HttpClient;` or use the corresponding module import mechanism when supported and appropriate for the project.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercises
 
-1. **JDK 24 — quan sát import ngầm:** tạo simple source file không có dòng `import` với `List.of(2, 4, 6)`, `Stream.of(1, 2, 3)` và `println(...)`. Chạy với `--enable-preview --source 24`. Hãy chỉ ra phần nào dựa vào `java.base`, phần nào dựa vào `java.io.IO`.
-2. **JDK 24 — kiểm tra console:** tạo tệp có `void main()`, kiểm tra `System.console() == null` trước khi dùng `readln("Tên: ")`. Thử trong terminal tương tác và trong môi trường IDE để quan sát khác biệt.
-3. **JDK 25+ — nâng cấp:** lấy tệp của bài 1, đổi `println` thành `IO.println` và bỏ các cờ preview. Giữ nguyên tên `List`, `Stream` để xác nhận import `java.base` vẫn có.
-4. **Lớp tường minh:** viết `public class ThuImport` có `public static void main(String[] args)` và `List.of("A", "B")`. Thử không import, thêm `import java.util.List;` và cuối cùng thử `import module java.base;` trên JDK 25+.
-5. **Mức độ tương thích:** viết lại ví dụ của bài 3 bằng `System.out.println`; chỉ ra đoạn nào còn phụ thuộc bản Java 24 preview và đề xuất bản với lớp tường minh nếu cần build trên nhiều JDK.
+1. **JDK 24 — observing implicit imports:** create a simple source file with no `import` lines using `List.of(2, 4, 6)`, `Stream.of(1, 2, 3)`, and `println(...)`. Run with `--enable-preview --source 24`. Identify which parts rely on `java.base` and which rely on `java.io.IO`.
+2. **JDK 24 — checking the console:** create a file with `void main()`, check `System.console() == null` before calling `readln("Tên: ")`. Test in an interactive terminal and inside an IDE to observe the difference.
+3. **JDK 25+ — upgrading:** take the file from Exercise 1, change `println` to `IO.println`, and remove the preview flags. Keep `List` and `Stream` unchanged to confirm the `java.base` import still works.
+4. **Explicit class:** write `public class ThuImport` with `public static void main(String[] args)` and `List.of("A", "B")`. Test without imports, add `import java.util.List;`, and finally try `import module java.base;` on JDK 25+.
+5. **Compatibility levels:** rewrite the Exercise 3 example using `System.out.println`; identify which part still depends on the Java 24 preview and propose an explicit-class version if builds must target multiple JDKs.
 
-**Gợi ý tự kiểm tra:** (1) `List` và `Stream` lấy từ module import ngầm; `println` lấy từ import `static` đặc biệt của `java.io.IO`. (2) `System.console()` có thể là `null` khi không có console tương thích. (3) Java 25+ dùng `IO.println`, không dùng `java.io.IO`. (4) Lớp tường minh cần import kiểu hoặc import module được hỗ trợ. (5) `System.out.println` không lệ thuộc lớp `IO`; cú pháp `void main()` ngoài lớp vẫn là preview riêng ở Java 24.
+**Self-check hints:** (1) `List` and `Stream` come from the implicit module import; `println` comes from the special `static` import of `java.io.IO`. (2) `System.console()` can be `null` without a compatible console. (3) Java 25+ uses `IO.println`, not `java.io.IO`. (4) Explicit classes need type imports or supported module imports. (5) `System.out.println` does not depend on the `IO` class; `void main()` outside a class is still a preview feature in Java 24.
 
-## 9. Tài liệu chính thức để đối chiếu
+## 9. Official Documentation for Cross-Reference
 
-Nguồn theo phiên bản rất quan trọng vì **cùng tên phương thức `println` nhưng cách import và thực thi đã khác nhau**:
+Version-specific sources matter because **the same `println` method name has different import and execution behavior**:
 
-1. [Oracle JDK 24 — Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): cơ chế import ngầm `java.base` và `java.io.IO`, ví dụ chạy source file.
-2. [Java Language Specification, JDK 24 — Fourth Preview (JEP 495)](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html): mô tả chính xác quy tắc tương đương `import module java.base;` và `import static java.io.IO.*;`.
-3. [Oracle API, JDK 24 — `java.io.IO`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/IO.html): chữ ký năm phương thức, hành vi `System.console()` và `IOError`.
-4. [Oracle JDK 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): hình thức chuẩn hóa của tệp rút gọn và import `java.base`.
-5. [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): thông báo chuyển `IO` sang `java.lang`, bỏ import `static` ngầm, chuẩn hóa JEP 512 và JEP 511.
-6. [Oracle API, JDK 25 — `java.lang.IO`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): các API đầu vào/đầu ra chuẩn và lưu ý về trộn các cách đọc `System.in`.
-7. [OpenJDK — JEP 495](https://openjdk.org/jeps/495), [JEP 512](https://openjdk.org/jeps/512), [JEP 494](https://openjdk.org/jeps/494), [JEP 511](https://openjdk.org/jeps/511): lịch sử preview và thay đổi khi chính thức hóa các tính năng.
+1. [Oracle JDK 24 — Simple Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): implicit import mechanism for `java.base` and `java.io.IO`, source-file execution examples.
+2. [Java Language Specification, JDK 24 — Fourth Preview (JEP 495)](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html): exact specification of the rules equivalent to `import module java.base;` and `import static java.io.IO.*;`.
+3. [Oracle API, JDK 24 — `java.io.IO`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/io/IO.html): signatures of the five methods, `System.console()` behavior, and `IOError`.
+4. [Oracle JDK 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): standardized form of compact files and `java.base` imports.
+5. [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): announcement moving `IO` to `java.lang`, removing implicit `static` imports, and finalizing JEP 512 and JEP 511.
+6. [Oracle API, JDK 25 — `java.lang.IO`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): standard input/output APIs and notes on mixing `System.in` readers.
+7. [OpenJDK — JEP 495](https://openjdk.org/jeps/495), [JEP 512](https://openjdk.org/jeps/512), [JEP 494](https://openjdk.org/jeps/494), [JEP 511](https://openjdk.org/jeps/511): preview history and changes upon standardization.

@@ -1,10 +1,10 @@
-# Dùng pattern variable trong equals tường minh của lớp dữ liệu
+# Using pattern variables in explicit equals of data classes
 
-## 1. Vì sao pattern matching hữu ích trong equals?
+## 1. Why is pattern matching useful in equals?
 
-Một lớp dữ liệu thường cần định nghĩa khi nào hai đối tượng được xem là bằng nhau. Trong Java, phương thức dùng cho mục đích này là `equals(Object obj)`, được kế thừa từ `Object`.
+A data class often needs to define when two objects are considered equal. In Java, the method used for this purpose is `equals(Object obj)`, inherited from `Object`.
 
-Trước Java 16, cách viết phổ biến là kiểm tra kiểu rồi ép kiểu thủ công:
+Before Java 16, the common style was to check the type and then cast manually:
 
 ~~~java
 @Override
@@ -21,7 +21,7 @@ public boolean equals(Object obj) {
 }
 ~~~
 
-Từ Java 16, pattern matching for `instanceof` cho phép gộp phép kiểm tra kiểu với việc khai báo biến nhận đối tượng đã khớp:
+Starting in Java 16, pattern matching for `instanceof` allows combining the type check with declaring the variable that receives the matched object:
 
 ~~~java
 @Override
@@ -37,11 +37,11 @@ public boolean equals(Object obj) {
 }
 ~~~
 
-Biến `other` có kiểu tĩnh `AccountKey` và chỉ được sử dụng trên đường đi mà pattern đã khớp. Không cần viết thêm phép ép kiểu `(AccountKey) obj`. Đây là cú pháp chính thức từ Java 16 theo JEP 394, không phải tính năng preview.
+The variable `other` has static type `AccountKey` and is usable only on paths where the pattern matched. There is no need to write an extra `(AccountKey) obj` cast. This is official syntax since Java 16 under JEP 394, not a preview feature.
 
-## 2. Mẫu equals(Object) với pattern variable
+## 2. Pattern for equals(Object) with a pattern variable
 
-Một lớp dữ liệu có thể chứa nhiều trường cần tham gia xác định danh tính:
+A data class can contain multiple fields that participate in defining identity:
 
 ~~~java
 import java.util.Objects;
@@ -76,18 +76,18 @@ public final class AccountKey {
 }
 ~~~
 
-Trong phương thức này:
+In this method:
 
-1. `this == obj` xử lý nhanh trường hợp hai tham chiếu cùng trỏ đến một đối tượng.
-2. `obj instanceof AccountKey other` kiểm tra đối tượng có phải `AccountKey` hay không và khai báo biến `other`.
-3. Nếu pattern không khớp, phương thức trả về `false`.
-4. Nếu pattern khớp, phần còn lại so sánh các trường dùng để xác định giá trị của khóa.
+1. `this == obj` quickly handles the case where two references point to the same object.
+2. `obj instanceof AccountKey other` checks whether the object is an `AccountKey` and declares the variable `other`.
+3. If the pattern does not match, the method returns `false`.
+4. If the pattern matches, the remainder compares the fields used to determine the key's value.
 
-`Objects.equals(tenant, other.tenant)` so sánh an toàn khi một hoặc cả hai giá trị chuỗi là `null`. Với `accountId` là kiểu nguyên thủy `long`, có thể so sánh trực tiếp bằng `==`.
+`Objects.equals(tenant, other.tenant)` compares safely when one or both string values are `null`. For `accountId`, which has primitive type `long`, direct comparison with `==` can be used.
 
-## 3. Vì sao `other` dùng được sau câu lệnh guard?
+## 3. Why is `other` usable after a guard statement?
 
-Phạm vi của pattern variable được xác định theo luồng điều khiển (*flow scoping*). Trong `equals`, câu lệnh:
+The scope of a pattern variable is determined by control flow (*flow scoping*). In `equals`, the statement:
 
 ~~~java
 if (!(obj instanceof AccountKey other)) {
@@ -95,18 +95,18 @@ if (!(obj instanceof AccountKey other)) {
 }
 ~~~
 
-đảm bảo mọi đường đi tiếp tục sau `if` đều đã khớp với `AccountKey`. Nếu `obj` là `null` hoặc có kiểu khác, pattern thất bại, điều kiện phủ định đúng và phương thức kết thúc bằng `return false`.
+ensures that every path continuing past the `if` has matched `AccountKey`. If `obj` is `null` or has another type, the pattern fails, the negated condition is true, and the method terminates via `return false`.
 
-Vì vậy, ở dòng so sánh tiếp theo, `other` chắc chắn đã được ràng buộc và khác `null`:
+Therefore, on the following comparison line, `other` is definitely bound and non-`null`:
 
 ~~~java
 return accountId == other.accountId
         && Objects.equals(tenant, other.tenant);
 ~~~
 
-Không cần kiểm tra `other != null` thêm lần nữa. Phép `instanceof` trả về `false` với nguồn `null`, nên pattern không bao giờ cung cấp một `other` có giá trị `null`.
+There is no need to check `other != null` again. The `instanceof` operator returns `false` on a `null` source, so the pattern never provides an `other` with value `null`.
 
-Có thể viết biểu thức ngắn hơn bằng `&&`:
+A shorter expression can be written using `&&`:
 
 ~~~java
 return obj instanceof AccountKey other
@@ -114,11 +114,11 @@ return obj instanceof AccountKey other
         && Objects.equals(tenant, other.tenant);
 ~~~
 
-Vế phải của `&&` chỉ được đánh giá khi pattern khớp. Tuy nhiên, dạng guard clause thường dễ đọc hơn khi `equals` có nhiều trường hoặc cần xử lý thêm điều kiện.
+The right-hand side of `&&` is evaluated only when the pattern matches. However, the guard-clause form is usually easier to read when `equals` has many fields or needs additional checks.
 
-## 4. Luôn ghi đè đúng `equals(Object)`
+## 4. Always override `equals(Object)` properly
 
-Chữ ký phương thức phải nhận `Object`, không phải chính lớp dữ liệu:
+The method signature must accept `Object`, not the data class itself:
 
 ~~~java
 public boolean equals(Object obj) {
@@ -126,35 +126,35 @@ public boolean equals(Object obj) {
 }
 ~~~
 
-Nếu viết `equals(AccountKey other)`, đó là một overload (nạp chồng), không ghi đè phương thức `equals(Object)` của `Object`. Khi một API hoặc collection gọi `equals(Object)`, phương thức overload có thể không được sử dụng như mong đợi.
+If you write `equals(AccountKey other)`, that is an overload, not an override of `Object`'s `equals(Object)` method. When an API or collection calls `equals(Object)`, the overloaded method may not be called as expected.
 
-Luôn đặt `@Override`:
+Always place `@Override`:
 
 ~~~java
 @Override
 public boolean equals(Object obj) {
-    // So sánh giá trị
+    // Compare values
 }
 ~~~
 
-Trình biên dịch sẽ báo lỗi nếu chữ ký không thực sự ghi đè được phương thức cha.
+The compiler will report an error if the signature does not actually override the superclass method.
 
-## 5. equals phải tuân thủ hợp đồng và đi cùng hashCode
+## 5. equals must obey its contract and go together with hashCode
 
-Khi định nghĩa equality, không chỉ cần so sánh đúng các trường. Phương thức `equals` còn phải tuân thủ hợp đồng của Java:
+When defining equality, it is not enough to just compare the right fields. The `equals` method must also obey Java's contract:
 
-- **Phản xạ:** một đối tượng phải bằng chính nó.
-- **Đối xứng:** nếu `a.equals(b)` là `true`, thì `b.equals(a)` cũng phải là `true`.
-- **Bắc cầu:** nếu `a.equals(b)` và `b.equals(c)` đều là `true`, thì `a.equals(c)` cũng phải là `true`.
-- **Nhất quán:** kết quả không thay đổi khi các dữ liệu dùng để so sánh không thay đổi.
-- **Không null:** với đối tượng khác `null`, `equals(null)` phải trả về `false`.
+- **Reflexive:** an object must equal itself.
+- **Symmetric:** if `a.equals(b)` is `true`, then `b.equals(a)` must also be `true`.
+- **Transitive:** if `a.equals(b)` and `b.equals(c)` are both `true`, then `a.equals(c)` must also be `true`.
+- **Consistent:** the result does not change as long as the data used in comparisons does not change.
+- **Non-null:** for a non-`null` object, `equals(null)` must return `false`.
 
-`hashCode` có hợp đồng liên quan:
+`hashCode` has a related contract:
 
-- Nếu hai đối tượng bằng nhau theo `equals`, chúng phải có cùng `hashCode`.
-- Hai đối tượng không bằng nhau có thể có cùng mã băm; Java không yêu cầu mọi mã băm phải duy nhất.
+- If two objects are equal according to `equals`, they must have the same `hashCode`.
+- Two unequal objects may have the same hash code; Java does not require every hash code to be unique.
 
-Vì vậy, phải dùng cùng tập trường để quyết định `equals` và `hashCode`. Với ví dụ `AccountKey`, cả hai đều sử dụng `tenant` và `accountId`.
+Therefore, the same set of fields must be used to determine `equals` and `hashCode`. In the `AccountKey` example, both use `tenant` and `accountId`.
 
 ~~~java
 @Override
@@ -163,15 +163,15 @@ public int hashCode() {
 }
 ~~~
 
-`Objects.hash` là API chuẩn của Java và phù hợp khi cần kết hợp nhiều trường. Nếu lớp dùng trường mảng, cần chọn các hàm `Arrays.equals` và `Arrays.hashCode` tương ứng thay vì dựa vào so sánh tham chiếu mặc định của mảng.
+`Objects.hash` is a standard Java API and works well when combining multiple fields. If a class uses array fields, you must choose the corresponding `Arrays.equals` and `Arrays.hashCode` methods rather than relying on the array's default reference comparison.
 
-## 6. Chọn `instanceof` hay kiểm tra đúng class bằng `getClass()`?
+## 6. Choosing `instanceof` or exact class checking with `getClass()`?
 
-Đây là một quyết định thiết kế quan trọng đối với lớp dữ liệu có thể được kế thừa.
+This is an important design decision for data classes that can be inherited.
 
-### 6.1. Lớp dữ liệu `final`: thường dùng `instanceof` pattern
+### 6.1. `final` data classes: usually use an `instanceof` pattern
 
-Trong ví dụ `AccountKey`, lớp được khai báo `final`. Không có lớp con nào có thể mở rộng nó, nên kiểm tra:
+In the `AccountKey` example, the class is declared `final`. No subclass can extend it, so checking:
 
 ~~~java
 if (!(obj instanceof AccountKey other)) {
@@ -179,13 +179,13 @@ if (!(obj instanceof AccountKey other)) {
 }
 ~~~
 
-là cách viết ngắn gọn và rõ ràng. Mọi đối tượng khớp đều có đúng kiểu `AccountKey`; không có lớp con thêm trạng thái làm thay đổi ý nghĩa equality.
+is concise and clear. Every matching object has exact type `AccountKey`; there are no subclasses adding state that alters the meaning of equality.
 
-Đối với các lớp giá trị độc lập, bất biến và không cần kế thừa, thiết kế `final` giúp quy tắc bằng nhau dễ duy trì.
+For standalone, immutable value classes that do not need inheritance, a `final` design makes equality rules easy to maintain.
 
-### 6.2. Khi cần phân biệt chính xác lớp runtime
+### 6.2. When exact runtime class distinction is required
 
-Nếu lớp không `final` và equality yêu cầu hai đối tượng phải có cùng lớp runtime, có thể kết hợp pattern với `getClass()`:
+If a class is not `final` and equality requires two objects to have the exact same runtime class, you can combine the pattern with `getClass()`:
 
 ~~~java
 public class Amount {
@@ -214,87 +214,87 @@ public class Amount {
 }
 ~~~
 
-Điều kiện đầu tiên xác nhận `obj` là một `Amount` hoặc subtype của nó. Điều kiện thứ hai yêu cầu lớp runtime của `this` và `other` giống hệt nhau. Nhờ `||` đánh giá ngắn mạch, `other.getClass()` chỉ được gọi sau khi pattern đã khớp.
+The first condition confirms `obj` is an `Amount` or a subtype of it. The second condition requires the runtime classes of `this` and `other` to be identical. Thanks to short-circuit evaluation of `||`, `other.getClass()` is called only after the pattern has matched.
 
-Kiểm tra `getClass()` có ngữ nghĩa chặt hơn `instanceof`: một `Amount` và một lớp con của `Amount` không được xem là bằng nhau, kể cả khi giá trị `cents` trùng nhau.
+Checking `getClass()` has stricter semantics than `instanceof`: an `Amount` and a subclass of `Amount` are not considered equal, even if their `cents` values match.
 
-### 6.3. Vì sao kế thừa làm equals khó hơn?
+### 6.3. Why does inheritance make equals harder?
 
-Giả sử `Amount` có lớp con bổ sung trường `discount`. Nếu `equals` ở lớp cha chỉ so sánh `cents`, hai đối tượng của lớp con có thể bị xem là bằng nhau dù `discount` khác nhau. Nếu lớp con ghi đè `equals` để so sánh thêm `discount`, phép so sánh giữa đối tượng cha và con có thể vi phạm tính đối xứng.
+Suppose `Amount` has a subclass adding a `discount` field. If `equals` in the superclass compares only `cents`, two objects of the subclass could be considered equal even though `discount` differs. If the subclass overrides `equals` to also compare `discount`, comparisons between superclass and subclass objects can violate symmetry.
 
-`getClass()` ngăn equality giữa hai lớp runtime khác nhau, nhưng không tự động so sánh trường mới của lớp con. Nếu lớp con kế thừa nguyên `equals` của lớp cha, hai instance của cùng lớp con vẫn có thể bị so sánh chỉ bằng các trường của lớp cha.
+`getClass()` prevents equality between two different runtime classes, but it does not automatically compare new fields of a subclass. If a subclass inherits the superclass's `equals` unchanged, two instances of the same subclass can still be compared using only the superclass's fields.
 
-Vì thế, với lớp dữ liệu có trạng thái, lựa chọn dễ duy trì nhất thường là:
+Therefore, for stateful data classes, the most maintainable options are usually:
 
-- Dùng lớp `final` nếu equality chỉ dựa trên dữ liệu của chính lớp.
-- Nếu cho phép kế thừa, thiết kế hợp đồng `equals`/`hashCode` cho toàn bộ hệ phân cấp ngay từ đầu và yêu cầu lớp con tham gia đầy đủ.
-- Không thêm lớp con mang trạng thái vào một hệ equality đã được định nghĩa mà không xem xét lại tính đối xứng và bắc cầu.
+- Use a `final` class if equality depends only on the class's own data.
+- If inheritance is allowed, design the `equals`/`hashCode` contract for the entire hierarchy up front and require subclasses to participate fully.
+- Do not add stateful subclasses to an already-defined equality hierarchy without revisiting symmetry and transitivity.
 
-## 7. Những trường hợp cần chú ý khi so sánh trường
+## 7. Cases to watch out for when comparing fields
 
-### 7.1. Trường tham chiếu có thể là `null`
+### 7.1. Nullable reference fields
 
-Sử dụng `Objects.equals` cho trường tham chiếu:
+Use `Objects.equals` for reference fields:
 
 ~~~java
 Objects.equals(left.name, right.name)
 ~~~
 
-Biểu thức trả về `true` nếu cả hai cùng `null`, hoặc nếu hai giá trị không null bằng nhau theo `equals`. Nếu trường bắt buộc không null, có thể kiểm tra ở constructor và dùng trực tiếp `field.equals(other.field)`.
+The expression returns `true` if both are `null`, or if two non-null values are equal according to `equals`. If a field is required to be non-null, you can validate it in the constructor and use `field.equals(other.field)` directly.
 
-### 7.2. Kiểu nguyên thủy
+### 7.2. Primitive types
 
-Các kiểu nguyên thủy có thể so sánh trực tiếp:
+Primitive types can be compared directly:
 
 ~~~java
 return active == other.active
         && score == other.score;
 ~~~
 
-Với `float` và `double`, cần chọn cách so sánh phù hợp với ý nghĩa dữ liệu và hợp đồng mong muốn; không mặc định rằng mọi phép so sánh số thực đều nên dùng `==`.
+For `float` and `double`, choose a comparison approach suited to the data's meaning and desired contract; do not assume every floating-point comparison should use `==`.
 
-### 7.3. Collection
+### 7.3. Collections
 
-Các collection chuẩn như `List` định nghĩa `equals` theo nội dung và thứ tự phần tử. Nếu hai trường `List<String>` được dùng trong equality, có thể so sánh bằng `Objects.equals`:
+Standard collections such as `List` define `equals` by element contents and order. If two `List<String>` fields are used in equality, they can be compared with `Objects.equals`:
 
 ~~~java
 return Objects.equals(tags, other.tags);
 ~~~
 
-Hãy bảo đảm các phần tử bên trong cũng có equality phù hợp. Nếu collection hoặc phần tử có thể thay đổi, equality và hash code của đối tượng chứa cũng có thể thay đổi theo.
+Ensure the elements inside also have appropriate equality. If the collection or its elements are mutable, the equality and hash code of the containing object can change as well.
 
-## 8. Không làm thay đổi trường tham gia equality sau khi đưa vào hash collection
+## 8. Do not mutate fields participating in equality after inserting into a hash collection
 
-Nếu một đối tượng được đưa vào `HashSet` hoặc dùng làm khóa `HashMap`, các trường tham gia `equals` và `hashCode` nên bất biến trong thời gian đối tượng nằm trong collection.
+If an object is placed into a `HashSet` or used as a `HashMap` key, fields participating in `equals` and `hashCode` should remain immutable while the object is in the collection.
 
-Ví dụ, nếu `tenant` hoặc `accountId` thay đổi sau khi thêm `AccountKey` vào `HashSet`, mã băm mới có thể khác mã băm lúc thêm. Khi đó, việc tìm hoặc xóa đối tượng có thể không hoạt động như mong đợi.
+For example, if `tenant` or `accountId` changes after adding an `AccountKey` to a `HashSet`, the new hash code may differ from the hash code at insertion time. Looking up or removing the object may then fail to work as expected.
 
-Đây là một lý do thực tế để dùng các trường `final` cho lớp giá trị:
+This is a practical reason to use `final` fields for value classes:
 
 ~~~java
 private final String tenant;
 private final long accountId;
 ~~~
 
-`final` bảo vệ việc gán lại tham chiếu hoặc giá trị nguyên thủy. Với trường tham chiếu tới một collection có thể thay đổi, chỉ khai báo tham chiếu `final` là chưa đủ; cần sao chép phòng vệ hoặc dùng collection không thể sửa đổi nếu equality phụ thuộc vào nội dung của nó.
+`final` protects against reassigning references or primitive values. For a field referencing a mutable collection, merely declaring the reference `final` is not enough; make a defensive copy or use an unmodifiable collection if equality depends on its contents.
 
-## 9. Khi nào nên tự viết equals, khi nào nên dùng record?
+## 9. When to write equals manually vs. when to use a record?
 
-Từ Java 16, `record` là tính năng chính thức để khai báo lớp dữ liệu. Record tự sinh `equals`, `hashCode` và `toString` dựa trên các component:
+Since Java 16, `record` is an official feature for declaring data classes. A record automatically generates `equals`, `hashCode`, and `toString` based on its components:
 
 ~~~java
 public record AccountKey(String tenant, long accountId) {
 }
 ~~~
 
-Nếu equality mặc định theo các component là đúng với yêu cầu, thường không cần tự viết `equals` cho record. Record cũng là kiểu final, nên không có vấn đề lớp con mở rộng trạng thái như lớp dữ liệu thông thường.
+If the default component-based equality meets your requirements, you usually do not need to write `equals` manually for a record. Records are also `final` types, so there is no issue of subclasses extending state as with ordinary data classes.
 
-Lớp thường vẫn cần `equals` tường minh khi:
+Regular classes still need an explicit `equals` when:
 
-- Đã có một API hoặc mô hình lớp không thể chuyển thành record.
-- Quy tắc equality có chủ đích khác với phép so sánh component mặc định.
-- Cần giữ tương thích với thiết kế lớp hiện tại.
+- An existing API or class model cannot be converted to a record.
+- The equality rule intentionally differs from default component comparison.
+- Compatibility with an existing class design must be preserved.
 
-Trong các trường hợp đó, pattern variable giúp phần kiểm tra kiểu trong `equals(Object)` gọn hơn và loại bỏ phép ép kiểu thủ công.
+In those cases, a pattern variable makes the type-check part of `equals(Object)` cleaner and eliminates manual casting.
 
-**Ghi nhớ:** Trong `equals(Object obj)`, dùng `obj instanceof DataType other` để kiểm tra kiểu và lấy biến đã khớp trong một bước. Sau guard clause, `other` chỉ khả dụng khi pattern thành công. Hãy so sánh cùng tập trường trong `equals` và `hashCode`, đồng thời quyết định rõ lớp dữ liệu có cho phép kế thừa hay không để giữ hợp đồng equality ổn định.
+**Remember:** In `equals(Object obj)`, use `obj instanceof DataType other` to check the type and bind the matched variable in one step. After a guard clause, `other` is available only when the pattern succeeded. Compare the same set of fields in `equals` and `hashCode`, and clearly decide whether the data class allows inheritance to keep the equality contract stable.

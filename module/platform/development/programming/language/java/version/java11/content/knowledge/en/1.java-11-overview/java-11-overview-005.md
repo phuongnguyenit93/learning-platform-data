@@ -1,43 +1,43 @@
-# Thực hành trên JDK được hỗ trợ thay vì phụ thuộc runtime cũ
+# Practicing on a Supported JDK Instead of Relying on Legacy Runtimes
 
-> **Ngữ cảnh Java 11 — định hướng thực hành hiện nay.** Học cú pháp và API đã có từ Java 11 không có nghĩa phải cài và triển khai một bản runtime Java 11 đã ngừng nhận bản vá từ nhà cung cấp. Hãy tách **mức tương thích của mã nguồn** khỏi **phiên bản JDK/JVM đang vận hành**, sau đó chọn bản JDK còn được bảo trì cho môi trường thực tế.
+> **Java 11 context — modern practice orientation.** Learning syntax and APIs introduced in Java 11 does not mean you must install and deploy a Java 11 runtime that no longer receives vendor patches. Separate **source code compatibility level** from the **JDK/JVM version in operation**, then choose a maintained JDK for real-world environments.
 
-## 1. Kết quả cần đạt
+## 1. Target Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt JDK dùng để **biên dịch**, mức Java được **nhắm tới**, và JVM dùng để **chạy**.
-2. Chọn một bản JDK có cập nhật bảo mật và vòng đời hỗ trợ rõ ràng thay vì phụ thuộc bản cài đặt cũ trên máy.
-3. Biên dịch một chương trình sử dụng **API Java 11** bằng một **JDK hiện đại**, chạy và đối chiếu đầu ra.
-4. Hiểu giới hạn của `javac --release 11` và kiểm tra tương thích thực tế trước khi đổi runtime sản xuất.
-5. Đưa các bước kiểm tra phiên bản, phụ thuộc và kiểm thử vào quy trình phát triển/CI.
+1. Distinguish the JDK used to **compile**, the Java level **targeted**, and the JVM used to **run**.
+2. Select a JDK with security updates and a clear support lifecycle rather than relying on an old local installation.
+3. Compile a program using **Java 11 APIs** with a **modern JDK**, run it, and verify the output.
+4. Understand the limits of `javac --release 11` and test actual compatibility before switching a production runtime.
+5. Integrate version, dependency, and testing checks into your development/CI workflow.
 
-## 2. Chọn JDK theo vòng đời hỗ trợ, không chỉ theo số phiên bản
+## 2. Choose a JDK by Support Lifecycle, Not Just Version Number
 
-**Tại thời điểm cập nhật 07/11/2026:**
+**As of update date 07/11/2026:**
 
-| Nhánh Java | Vai trò thực tế |
+| Java Track | Practical Role |
 | --- | --- |
-| **JDK 25 (LTS)** | Lựa chọn mặc định hợp lý cho bài thực hành mới và nhiều ứng dụng cần vòng đời dài; chọn bản cập nhật bảo mật mới nhất của nhà cung cấp. |
-| **JDK 21 (LTS)** | Vẫn là lựa chọn cho hệ thống có chuỗi thư viện/công cụ đã kiểm chứng; xác nhận chính sách cập nhật và giấy phép của bản phân phối cụ thể. |
-| **JDK 27 (non-LTS)** | Nhánh tính năng mới phát hành tháng 9/2026; phù hợp khám phá, thử nghiệm hoặc tổ chức chủ động nâng cấp theo chu kỳ ngắn. |
-| **JDK 11 (LTS)** | Vẫn có các kênh hỗ trợ từ một số nhà cung cấp. Chỉ giữ runtime 11 nếu hợp đồng hỗ trợ, bản vá, ràng buộc sản phẩm hoặc yêu cầu tương thích thực sự cần đến; tránh dùng bản 11 cũ, không được vá, chỉ vì giáo trình đặt tên Java 11. |
+| **JDK 25 (LTS)** | Reasonable default choice for new exercises and many applications needing a long lifecycle; select your vendor's latest security update. |
+| **JDK 21 (LTS)** | Still a solid option for systems with proven library/tool chains; verify the update policy and license of the chosen distribution. |
+| **JDK 27 (non-LTS)** | New feature track released in September 2026; suitable for exploration, experimentation, or organizations adopting short upgrade cycles. |
+| **JDK 11 (LTS)** | Still has support channels from some vendors. Keep a Java 11 runtime only when support contracts, patching requirements, product constraints, or compatibility rules genuinely demand it; avoid running an unpatched legacy JDK 11 solely because a curriculum mentions Java 11. |
 
-**“Được hỗ trợ” phải được đánh giá theo bộ bốn:** phiên bản JDK **+ nhà cung cấp/bản phân phối + hệ điều hành/kiến trúc + ngày kết thúc hỗ trợ**. Chữ “LTS” một mình không bảo đảm bản cài đặt cụ thể vẫn nhận vá lỗi. Các bản phân phối phổ biến gồm Eclipse Temurin, Microsoft Build of OpenJDK, Amazon Corretto và Oracle JDK; xem lịch cập nhật, điều kiện sử dụng và phạm vi hỗ trợ **của chính bản phân phối được chọn**.
+**“Supported” must be evaluated across four dimensions:** JDK version **+ vendor/distribution + OS/architecture + end-of-support date**. The “LTS” label alone does not guarantee a specific installation is still receiving patches. Common distributions include Eclipse Temurin, Microsoft Build of OpenJDK, Amazon Corretto, and Oracle JDK; review the update schedule, license terms, and support scope **for the exact distribution chosen**.
 
-Trong bài này, **giả sử dùng JDK 25 LTS đã cập nhật** để học các tính năng ổn định của Java 11. Nếu dự án đã chuẩn hóa trên JDK 21 LTS và còn nhận cập nhật thì có thể thực hành trên JDK 21 với cùng mã nguồn. Không cần một runtime quá cũ chỉ để minh họa Java 11.
+In this lesson, we **assume an up-to-date JDK 25 LTS** to study stable Java 11 features. If your project standardizes on a still-patched JDK 21 LTS, you can practice with the exact same code on JDK 21. You do not need an outdated runtime just to demonstrate Java 11.
 
-### Ba khái niệm dễ bị nhầm
+### Three Easily Confused Concepts
 
-- **JDK biên dịch:** chương trình `javac` và bộ công cụ phát triển đang được gọi, ví dụ JDK 25.
-- **Mức tương thích mã:** quy tắc ngôn ngữ, tập API Java SE và định dạng bytecode mục tiêu, ví dụ `--release 11`.
-- **JVM chạy:** chương trình `java` thật sự khởi động ứng dụng, ví dụ JVM 25 trên máy phát triển và trong môi trường triển khai.
+- **Compiling JDK:** the `javac` executable and development kit invoked, e.g., JDK 25.
+- **Code compatibility level:** language rules, Java SE API set, and target bytecode format, e.g., `--release 11`.
+- **Execution JVM:** the `java` process actually launching the application, e.g., JVM 25 on developer machines and in deployment environments.
 
-Ví dụ: **JDK 25 biên dịch mã ở mức Java 11 rồi JVM 25 chạy** là quy trình hợp lệ. Trái lại, biên dịch bằng JDK 25 mà không đặt mức tương thích có thể tạo class file không chạy được trên JVM 11. Việc chọn mức biên dịch và việc chọn runtime có mục tiêu khác nhau.
+For example: **JDK 25 compiling code at the Java 11 level and JVM 25 running it** is a valid workflow. Conversely, compiling with JDK 25 without specifying a compatibility level can produce class files that will not run on JVM 11. Compilation target selection and runtime selection serve different purposes.
 
-## 3. Chuẩn bị và xác nhận bộ công cụ
+## 3. Preparing and Verifying Your Toolchain
 
-Cài một **bản JDK được nhà cung cấp duy trì** tương thích với hệ điều hành, cấu hình `JAVA_HOME` đến thư mục JDK và để `PATH` ưu tiên thư mục `bin` của JDK đó. Mở terminal mới rồi chạy:
+Install a **vendor-maintained JDK** compatible with your OS, point `JAVA_HOME` to the JDK directory, and prioritize its `bin` folder in `PATH`. Open a fresh terminal and run:
 
 ```text
 java --version
@@ -45,16 +45,16 @@ javac --version
 javac --help
 ```
 
-- `java --version` xác nhận **runtime** được gọi; `javac --version` xác nhận **compiler**. Nếu chúng trỏ đến các bản khác nhau, kiểm tra `JAVA_HOME`, `PATH` và cấu hình IDE/build tool.
-- Trong `javac --help`, kiểm tra `--release` và các giá trị release mà compiler đang dùng hỗ trợ. **Không giả định** mọi JDK trong tương lai đều giữ mọi mức đích cũ.
-- Trên Windows, `where.exe java` và `where.exe javac` cho biết đường dẫn thực tế. Trên macOS/Linux, dùng `command -v java` và `command -v javac`.
-- Với Maven/Gradle/IDE, xác nhận thêm **JDK mà công cụ build sử dụng**; IDE có thể chạy compiler khác terminal. Cần phiên bản Maven/Gradle/plugin thực sự hỗ trợ JDK đã chọn.
+- `java --version` confirms the **runtime** invoked; `javac --version` confirms the **compiler**. If they point to different versions, inspect `JAVA_HOME`, `PATH`, and IDE/build-tool settings.
+- In `javac --help`, inspect `--release` and which release levels the compiler supports. **Do not assume** every future JDK retains every historical target level indefinitely.
+- On Windows, `where.exe java` and `where.exe javac` reveal the actual executable paths. On macOS/Linux, use `command -v java` and `command -v javac`.
+- With Maven/Gradle/IDEs, also verify the **JDK used by the build tool**; an IDE may invoke a different compiler than your terminal. Ensure your Maven/Gradle/plugin versions support the chosen JDK.
 
-**Mẹo vận hành:** ghi lại **nhà cung cấp, phiên bản đầy đủ (gồm update/build), hệ điều hành và ngày kiểm tra** trong tài liệu dự án hoặc log CI. Hai máy cùng báo “Java 25” vẫn có thể ở các mức vá bảo mật khác nhau.
+**Operational tip:** record the **vendor, full version (including update/build), OS, and verification date** in project docs or CI logs. Two machines both reporting “Java 25” can still be on different security patch levels.
 
-## 4. Bài thực hành hoàn chỉnh: biên dịch ở mức Java 11, chạy trên JDK được hỗ trợ
+## 4. Complete Lab: Compile at Java 11 Level, Run on a Supported JDK
 
-Tạo tệp **`SupportedJdkLab.java`** với nội dung sau. Đây là chương trình độc lập, không cần thư viện bên ngoài hay truy cập mạng.
+Create **`SupportedJdkLab.java`** with the content below. It is a standalone program requiring no external libraries or network access.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -81,7 +81,7 @@ public class SupportedJdkLab {
 }
 ```
 
-Mở terminal ở thư mục chứa tệp, dùng **JDK 25 LTS** (hoặc JDK khác đang được hỗ trợ và chấp nhận mức đích 11):
+Open a terminal in the directory containing the file using **JDK 25 LTS** (or another supported JDK accepting target 11):
 
 ```sh
 mkdir out
@@ -89,7 +89,7 @@ javac --release 11 -d out SupportedJdkLab.java
 java -cp out SupportedJdkLab
 ```
 
-**Kết quả chuẩn** (không phụ thuộc tên tệp tạm vì chương trình không in đường dẫn):
+**Expected output** (independent of the temp file name because the program does not print the path):
 
 ```text
 Blank: true
@@ -97,90 +97,90 @@ Text: Java 11
 Read: Java 11Java 11
 ```
 
-**Giải thích từng điểm quan sát được:**
+**Explanation of each observed point:**
 
-1. `strip()` loại khoảng trắng đầu/cuối theo cách xác định whitespace của Java; `isBlank()` trả về `true` cho chuỗi chỉ chứa khoảng trắng. Hai phương thức này có từ **Java 11**.
-2. `repeat(2)` nhân đôi nội dung chuỗi. Đây cũng là API có từ **Java 11**.
-3. `Files.writeString` và `Files.readString` là API Java 11 dùng để ghi/đọc văn bản gọn gàng; ví dụ chỉ rõ `StandardCharsets.UTF_8` để tránh phụ thuộc charset mặc định của máy.
-4. `Files.createTempFile` tạo tệp tạm; khối `finally` xóa tệp dù thao tác đọc/ghi ném lỗi. Mẫu đơn giản này đủ để kiểm tra API, xử lý I/O và cleanup; ứng dụng thật thường bắt `IOException` phù hợp thay vì khai báo `throws Exception` ở `main`.
-5. `--release 11` yêu cầu compiler áp dụng **quy tắc cú pháp Java 11**, chỉ cho dùng **API được cung cấp cho release 11**, và sinh **class file Java 11**. Vì vậy, chương trình tập trung vào kiến thức Java 11 dù đang chạy trên JVM 25.
+1. `strip()` removes leading/trailing whitespace according to Java's whitespace definition; `isBlank()` returns `true` for whitespace-only strings. Both methods were added in **Java 11**.
+2. `repeat(2)` duplicates the string content. This API is also from **Java 11**.
+3. `Files.writeString` and `Files.readString` are Java 11 APIs for concise text I/O; the example specifies `StandardCharsets.UTF_8` to avoid relying on the machine's default charset.
+4. `Files.createTempFile` creates a temporary file; the `finally` block deletes it even if reading/writing throws an exception. This simple pattern suffices for testing APIs, I/O, and cleanup; real applications usually catch `IOException` appropriately rather than declaring `throws Exception` on `main`.
+5. `--release 11` instructs the compiler to enforce **Java 11 syntax rules**, allow only **APIs provided for release 11**, and emit **Java 11 class files**. Thus, the exercise stays focused on Java 11 knowledge even while executing on JVM 25.
 
-Để quan sát định dạng class file, chạy:
+To inspect the class file version, run:
 
 ```sh
 javap -verbose -classpath out SupportedJdkLab
 ```
 
-Tìm dòng **`major version: 55`** trong đầu ra. Class-file version **55** tương ứng Java 11. `javap` in thêm nhiều thông tin khác nên không cần đối chiếu toàn bộ đầu ra.
+Look for **`major version: 55`** in the output. Class-file version **55** corresponds to Java 11. `javap` prints much more metadata, so you do not need to compare every line.
 
-### Điều gì sẽ xảy ra nếu bỏ `--release 11`?
+### What Happens If You Omit `--release 11`?
 
-Với compiler JDK 25, lệnh `javac -d out SupportedJdkLab.java` mặc định biên dịch theo release hiện tại của compiler. Vì thế class file và các API được phép sử dụng có thể đòi hỏi JVM mới hơn Java 11. Chỉ bỏ `--release` khi **mục tiêu triển khai** và toàn bộ pipeline đã thống nhất hỗ trợ mức Java mới đó.
+With a JDK 25 compiler, `javac -d out SupportedJdkLab.java` defaults to compiling for the compiler's current release. Consequently, the generated class files and permitted APIs may require a JVM newer than Java 11. Omit `--release` only when your **deployment target** and entire pipeline have standardized on that newer Java level.
 
-Nếu phải hỗ trợ **runtime Java 11 thực tế**, hãy giữ `--release 11` **và** chạy bài kiểm thử trên bản Java 11 **được nhà cung cấp còn duy trì**. Biên dịch thành công không tự chứng minh thư viện ngoài, cấu hình TLS, phản chiếu (reflection), native library và hành vi runtime tương thích trên mọi JVM.
+If you must support an **actual Java 11 runtime**, keep `--release 11` **and** run your test suite on a **vendor-maintained** Java 11 runtime. Successful compilation does not prove external libraries, TLS settings, reflection, native libraries, or runtime behaviors work across every JVM.
 
-## 5. Bài học chuyển thành quy trình cho dự án thật
+## 5. Turning Lessons into Real Project Workflows
 
-### Tình huống A — Viết nội dung Java 11 nhưng triển khai mới
+### Scenario A — Practicing Java 11 Content for New Deployments
 
-- Chọn runtime sản xuất là một **JDK LTS được bảo trì**, ưu tiên nhánh đã được tổ chức kiểm chứng và nhận bản vá.
-- Dùng **API Java 11 vẫn hoạt động tốt** để học: `String.isBlank`, `String.strip`, `String.repeat`, `Files.readString`, `Files.writeString`, `java.net.http.HttpClient`, `var` trong phạm vi được Java 11 cho phép.
-- Nếu bài tập phải chứng minh đúng cú pháp/API Java 11, cố định `--release 11` và lưu bằng chứng compile/test. Nếu dự án thật chỉ phục vụ runtime JDK 25, có thể đặt mức release 25 sau khi thống nhất chiến lược sản phẩm.
-- Sử dụng dependencies, plugin build và IDE có bản cập nhật tương thích JDK đang chọn.
+- Choose a **maintained LTS JDK** for production runtime, prioritizing a track vetted by your organization and receiving patches.
+- Practice with **Java 11 APIs that continue to work well**: `String.isBlank`, `String.strip`, `String.repeat`, `Files.readString`, `Files.writeString`, `java.net.http.HttpClient`, and `var` as permitted in Java 11.
+- If an exercise must prove strict Java 11 syntax/API usage, pin `--release 11` and preserve compile/test evidence. If a real project only targets a JDK 25 runtime, you may target release 25 once aligned with product strategy.
+- Use dependencies, build plugins, and IDEs updated to support the selected JDK.
 
-### Tình huống B — Chuyển hệ thống hiện chạy Java 11 sang JDK mới
+### Scenario B — Migrating an Existing Java 11 System to a Newer JDK
 
-1. **Kiểm kê hiện trạng:** ghi JDK vendor/build, OS, JVM flags, thư viện, framework, công cụ build, cấu hình container và môi trường CI.
-2. **Chọn bản đích còn hỗ trợ:** ví dụ JDK 25 LTS, xác nhận release notes, điều kiện sử dụng và chu kỳ vá của nhà cung cấp. Chốt một **phiên bản cập nhật cụ thể** cho mọi môi trường; đừng dùng thẻ container trôi nổi không có quy trình kiểm soát.
-3. **Chạy ứng dụng và bộ test hiện tại trên JDK đích trước khi refactor hàng loạt.** Nhiều mã Java 11 dùng API chuẩn vẫn hoạt động; lấy lỗi thực tế làm đầu vào xử lý.
-4. **Nâng phiên bản dependencies/build plugins** tương thích runtime đích. Khi có lỗi liên quan JDK internals, ưu tiên API công khai hoặc bản thư viện đã sửa.
-5. **Kiểm tra tương thích hành vi:** encoding/Unicode, múi giờ/locale, TLS/chứng chỉ, phản chiếu, serialization, kết nối CSDL, native code, quản lý bộ nhớ, container limits và hiệu năng.
-6. **Kiểm thử ở đúng môi trường triển khai:** CI, staging rồi production với monitoring, rollback và kế hoạch vá JDK định kỳ. Ghi lại bằng chứng thay vì chỉ nhìn thấy dòng “Build successful”.
+1. **Inventory current state:** document JDK vendor/build, OS, JVM flags, libraries, frameworks, build tools, container config, and CI environment.
+2. **Choose a supported target:** e.g., JDK 25 LTS; review release notes, licensing terms, and vendor patch cadence. Pin a **specific update version** across environments; avoid floating container tags without governance.
+3. **Run the existing application and test suite on the target JDK before mass refactoring.** Much Java 11 code using standard APIs already works; use real failures as your action list.
+4. **Upgrade dependencies/build plugins** to versions compatible with the target runtime. When encountering JDK internal access errors, prefer public APIs or updated libraries.
+5. **Test behavioral compatibility:** encoding/Unicode, time zones/locales, TLS/certificates, reflection, serialization, database connectivity, native code, memory management, container limits, and performance.
+6. **Verify in deployment-like environments:** CI, staging, then production with monitoring, rollback readiness, and scheduled JDK patching. Record evidence rather than relying solely on “Build successful”.
 
-Công cụ `jdeps` giúp phát hiện một phần phụ thuộc vào JDK internal APIs trong tệp class/JAR. Với một JAR ứng dụng thực tế:
+`jdeps` helps uncover some dependencies on JDK internal APIs inside class/JAR files. On a real application JAR:
 
 ```sh
 jdeps --jdk-internals app.jar
 ```
 
-Đổi `app.jar` thành đường dẫn JAR thực tế của bạn. Nếu có phụ thuộc nội bộ, xử lý ở mã hoặc thư viện sở hữu phụ thuộc đó. `jdeps` là **phân tích tĩnh** nên có thể không phát hiện mọi truy cập bằng reflection. Nó bổ sung, không thay thế, kiểm thử chạy thật.
+Replace `app.jar` with your actual JAR path. If internal dependencies are reported, address them in the code or library owning that dependency. Because `jdeps` performs **static analysis**, it may miss reflective accesses. It complements, rather than replaces, runtime testing.
 
-**Lỗi đáng kiểm tra khi đổi JDK:**
+**Errors to watch for when changing JDKs:**
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý hiện hành |
+| Symptom | Common Cause | Current Resolution |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Class được biên dịch cho release mới hơn JVM đang chạy. | Xác định JVM thật sự chạy, class-file version và mức `--release`; thống nhất pipeline với runtime được hỗ trợ. |
-| `NoSuchMethodError` hoặc `ClassNotFoundException` | Phiên bản thư viện/runtime classpath lệch nhau hoặc thiếu dependency. | Kiểm tra cây phụ thuộc và runtime classpath/module path; dùng bộ thư viện tương thích. |
-| `InaccessibleObjectException` | Thư viện reflection truy cập thành phần JDK bị đóng gói chặt trên JDK hiện đại. | Nâng thư viện hoặc thay cách truy cập bằng API công khai. Chỉ xem `--add-opens` như biện pháp chuyển tiếp có kiểm soát. |
-| Lỗi ký tự, thời gian, TLS khi đổi JVM | Khác biệt cấu hình charset, locale, timezone, chứng chỉ hoặc thuật toán bảo mật. | Chỉ định UTF-8 khi cần, kiểm tra cấu hình tường minh, chạy kiểm thử hội nhập trên runtime đích. |
-| `javac: command not found` hoặc bản `java`/`javac` không khớp | `PATH`/`JAVA_HOME` trỏ sai hoặc mới có runtime mà chưa có bộ biên dịch. | Cài và chọn đúng JDK, kiểm tra đường dẫn và cấu hình toolchain. |
+| `UnsupportedClassVersionError` | Class compiled for a newer release than the running JVM. | Identify the active JVM, class-file version, and `--release` level; align pipeline with a supported runtime. |
+| `NoSuchMethodError` or `ClassNotFoundException` | Mismatched library/runtime classpath versions or missing dependency. | Inspect dependency trees and runtime classpath/module path; use a compatible library set. |
+| `InaccessibleObjectException` | Reflection library accessing encapsulated JDK internals on modern JDKs. | Upgrade the library or switch to public APIs. Treat `--add-opens` strictly as a controlled transitional measure. |
+| Character, time, or TLS errors after JVM change | Differences in default charset, locale, timezone, truststore, or security algorithms. | Specify UTF-8 where needed, configure settings explicitly, and run integration tests on the target runtime. |
+| `javac: command not found` or `java`/`javac` mismatch | Incorrect `PATH`/`JAVA_HOME` or only a JRE/runtime installed without a compiler. | Install and select a full JDK, verify paths and toolchain settings. |
 
-Không coi các flag mở quyền truy cập nội bộ hay một runtime image tự tạo từ nhiều năm trước là giải pháp bảo trì lâu dài. Nếu đóng gói runtime riêng bằng `jlink`/`jpackage`, hãy **xây lại và phát hành lại từ JDK đã cập nhật** theo quy trình vá lỗi; runtime đã đóng gói không tự nhận bản vá chỉ vì máy build được cập nhật.
+Do not treat internal-access flags or a years-old custom runtime image as a long-term maintenance strategy. If packaging a custom runtime via `jlink`/`jpackage`, **rebuild and re-release from an updated JDK** as part of your patching process; packaged runtimes do not receive patches merely because the build machine was updated.
 
-## 6. Kiểm tra tự thực hành
+## 6. Hands-On Verification Exercises
 
-**Bài tập 1 — Xác minh môi trường.** Ghi kết quả `java --version`, `javac --version`, đường dẫn hai executable và vendor/update build. Đối chiếu với chính sách hỗ trợ của vendor. Trả lời: hai lệnh có đang dùng cùng dòng JDK không?
+**Exercise 1 — Verify the environment.** Record the output of `java --version`, `javac --version`, the paths of both executables, and the vendor/update build. Cross-check against the vendor's support policy. Answer: are both commands using the same JDK installation?
 
-**Bài tập 2 — Giữ phạm vi Java 11.** Biên dịch và chạy `SupportedJdkLab.java` bằng `--release 11`. Đối chiếu ba dòng stdout với phần 4 và xác nhận class file có `major version: 55`. Giải thích tại sao kết quả này không yêu cầu runtime 11.
+**Exercise 2 — Enforce Java 11 scope.** Compile and run `SupportedJdkLab.java` using `--release 11`. Compare the three stdout lines against section 4 and confirm the class file has `major version: 55`. Explain why this does not require a Java 11 runtime.
 
-**Bài tập 3 — Chứng minh ranh giới API.** Thử thêm lời gọi `"x".indent(2)` vào chương trình: đây là phương thức xuất hiện **sau Java 11**, nên khi biên dịch với `--release 11` compiler phải từ chối. Gỡ thay đổi này để khôi phục bài chạy được. Không tắt `--release` chỉ để vượt qua lỗi: chọn mức Java theo yêu cầu tương thích trước.
+**Exercise 3 — Demonstrate the API boundary.** Try adding `"x".indent(2)` to the program: this method was introduced **after Java 11**, so compiling with `--release 11` must reject it. Revert the change to restore a working build. Never remove `--release` just to silence an error: choose your Java level based on compatibility requirements first.
 
-**Bài tập 4 — Lập kế hoạch môi trường.** Nếu sản phẩm bắt buộc chạy trên JVM 11, mô tả bản phân phối JDK 11 còn được vá, cách kiểm thử trên JVM 11 và lịch nâng cấp. Nếu sản phẩm mới chạy JDK 25, mô tả vì sao vẫn có thể học API Java 11 nhưng chọn runtime 25 khi triển khai.
+**Exercise 4 — Plan your environment.** If a product must run on JVM 11, document a still-patched JDK 11 distribution, how to test on JVM 11, and your upgrade timeline. If a new product runs on JDK 25, explain why you can still learn Java 11 APIs while deploying on runtime 25.
 
-### Tiêu chí hoàn thành
+### Completion Checklist
 
-- [ ] Đã xác nhận bản JDK cụ thể còn được cập nhật và đủ quyền sử dụng theo chính sách nhà cung cấp.
-- [ ] `java`, `javac` và công cụ build dùng các JDK đã xác định.
-- [ ] Mã ví dụ biên dịch với `--release 11`, cho đúng stdout và được kiểm tra class-file version.
-- [ ] Đã phân biệt **Java 11 API** với **JVM 11**; không mặc định hai thứ phải cùng phiên bản.
-- [ ] Có kế hoạch kiểm thử dependencies và runtime thật nếu nâng JDK của một hệ thống đang chạy.
+- [ ] Verified a specific JDK build is still receiving updates and licensed appropriately under vendor policy.
+- [ ] Confirmed `java`, `javac`, and build tools use the intended JDKs.
+- [ ] Compiled the example with `--release 11`, verified stdout, and checked the class-file version.
+- [ ] Distinguished **Java 11 APIs** from **JVM 11**; avoided assuming both must share the same version.
+- [ ] Prepared a plan to test dependencies and real runtimes when upgrading a live system's JDK.
 
-## 7. Tài liệu kiểm chứng và theo dõi cập nhật
+## 7. Verification References and Update Tracking
 
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — danh sách nhánh LTS, lịch hỗ trợ theo sản phẩm Oracle và các lưu ý về giấy phép.
-- [Thông báo phát hành JDK 27 (15/09/2026)](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/) — bối cảnh nhánh tính năng hiện tại.
-- [Oracle javac command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — ý nghĩa của `--release` và các lựa chọn biên dịch.
-- [Java SE 11: String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) và [Files API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html) — API dùng trong chương trình.
-- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/index.html) — chuẩn bị chuyển JDK, phân tích phụ thuộc và thay đổi runtime.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — LTS tracks, Oracle product support schedules, and licensing notes.
+- [JDK 27 Release Announcement (15/09/2026)](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/) — context for the current feature release.
+- [Oracle javac command reference](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — meaning of `--release` and compilation options.
+- [Java SE 11: String API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html) and [Files API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html) — APIs used in the sample program.
+- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/index.html) — preparing a JDK migration, dependency analysis, and runtime changes.
 
-**Nguyên tắc áp dụng về lâu dài:** giữ nội dung học Java 11 ở **mức cú pháp/API Java 11** khi mục tiêu bài học yêu cầu; sử dụng **JDK/JVM được cập nhật, kiểm thử và có chính sách hỗ trợ rõ ràng** để phát triển và triển khai. Đánh giá lại số phiên bản và vòng đời khi cập nhật môi trường, thay vì mặc định một release sẽ được hỗ trợ mãi mãi.
+**Long-term guiding principle:** keep learning materials at the **Java 11 syntax/API level** when lesson objectives require it; use **updated, tested, and clearly supported JDKs/JVMs** for development and deployment. Re-evaluate version numbers and lifecycles as environments evolve, rather than assuming any release stays supported indefinitely.

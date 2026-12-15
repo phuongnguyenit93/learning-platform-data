@@ -1,12 +1,12 @@
-# Giới hạn về package, tên lớp và khả năng mở rộng của tệp nguồn gọn
+# Package, Class Name, and Scalability Limitations of Compact Source Files
 
-Tệp nguồn gọn (*compact source file*) giúp viết chương trình nhỏ với ít phần khai báo bao quanh. Khi chương trình cần API dùng chung, nhiều package hoặc vòng đời đối tượng phức tạp, hiểu giới hạn của hình thức này sẽ giúp bạn chọn thời điểm chuyển sang lớp khai báo tường minh.
+A compact source file makes it easy to write small programs with minimal surrounding boilerplate. When a program needs a shared API, multiple packages, or complex object lifecycles, understanding the limits of this form will help you choose when to switch to explicitly declared classes.
 
-Trong phạm vi học các tính năng Java 22 còn hữu ích ở Java hiện đại, cần phân biệt hai mốc: Java 22 cung cấp **Implicitly Declared Classes and Instance Main Methods** dưới dạng preview của JEP 463; Java 25 chuẩn hóa hướng phát triển này với **Compact Source Files and Instance main Methods** của JEP 512. Các ví dụ thực hành bên dưới lấy **JDK 25 trở lên** làm mốc và không cần bật preview cho tính năng này. Xem [bảng thay đổi ngôn ngữ Java của Oracle](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html).
+Within the scope of learning Java 22 features that remain useful in modern Java, two milestones should be distinguished: Java 22 provided **Implicitly Declared Classes and Instance Main Methods** as a preview under JEP 463; Java 25 standardized this direction with **Compact Source Files and Instance main Methods** under JEP 512. The practical examples below use **JDK 25 or later** as the baseline and do not require enabling preview for this feature. See [Oracle's summary of Java language changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html).
 
-## 1. Tệp nguồn gọn vẫn có lớp bao quanh
+## 1. Compact Source Files Still Have an Enclosing Class
 
-Lưu ví dụ sau trong `StudyReport.java`:
+Save the following example in `StudyReport.java`:
 
 ```java
 import java.util.List;
@@ -21,27 +21,27 @@ int totalMinutes(List<Integer> durations) {
 }
 ```
 
-Chạy bằng JDK 25 trở lên:
+Run with JDK 25 or later:
 
 ```shell
 java StudyReport.java
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Tong phut hoc: 75
 ```
 
-`main` và `totalMinutes` là thành viên của một lớp cấp cao nhất được khai báo ngầm định. Dòng `import` vẫn được phép. Các phương thức không trở thành hàm toàn cục có thể gọi trực tiếp từ mọi tệp khác. Đây là cấu trúc của một *compact compilation unit*, theo [JLS §7.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3).
+`main` and `totalMinutes` are members of an implicitly declared top-level class. `import` lines are still allowed. Methods do not become global functions that can be called directly from any other file. This is the structure of a *compact compilation unit*, per [JLS §7.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3).
 
-Bạn có thể tách một phép tính ra khỏi `main` như trên để dễ đọc. Tuy nhiên, việc có thêm phương thức trợ giúp chưa tạo ra một API có kiểu tên rõ ràng để những thành phần khác sử dụng.
+You can extract a calculation out of `main` as shown above for readability. However, having extra helper methods does not create an API with a well-defined type name for other components to use.
 
-## 2. Giới hạn về package
+## 2. Package Limitations
 
-### Không thêm được package khi giữ nguyên hình thức gọn
+### Cannot Add a Package While Keeping the Compact Form
 
-Ví dụ sau **không hợp lệ**:
+The following example is **invalid**:
 
 ```java
 package com.example.learning;
@@ -51,45 +51,45 @@ void main() {
 }
 ```
 
-Cú pháp tệp nguồn gọn không có vị trí cho khai báo `package`. Lớp ngầm định thuộc **unnamed package**, thường được gọi là package mặc định. Muốn dùng `com.example.learning`, bạn cần khai báo lớp bao quanh một cách tường minh.
+Compact source file syntax has no place for a `package` declaration. The implicit class belongs to the **unnamed package**, often called the default package. To use `com.example.learning`, you must explicitly declare an enclosing class.
 
-Chuyển tệp vào thư mục `com/example/learning` cũng không tự tạo khai báo package cho nó. Unnamed package không có package con. Theo mô hình chạy classpath thông thường, đây cũng không phải cách xây dựng package để đưa vào một named module của JPMS. Xem [JLS §7.4.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.4.2).
+Moving the file into a `com/example/learning` directory also does not automatically create a package declaration for it. The unnamed package has no subpackages. Under the standard classpath execution model, this is also not the way to build packages for inclusion in a JPMS named module. See [JLS §7.4.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.4.2).
 
-### Vẫn sử dụng được thư viện có package
+### Libraries with Packages Can Still Be Used
 
-Hướng phụ thuộc cần phân biệt là:
+The dependency direction to distinguish is:
 
 ```text
-Tệp nguồn gọn  ── sử dụng ──>  kiểu public trong package có tên
-Mã có package ── gọi API ──>  lớp có tên và package được khai báo rõ
+Compact source file  ── uses ────────>  public types in named packages
+Packaged code        ── calls API ───>  named classes with explicit packages
 ```
 
-Ví dụ đầu dùng `java.util.List` bình thường. Với thư viện bên ngoài, lớp vẫn phải truy cập được và dependency phải có trong cấu hình chạy/biên dịch phù hợp; lệnh `import` không tự tải thư viện.
+The first example uses `java.util.List` normally. For external libraries, the class must still be accessible and the dependency must be present in the appropriate runtime/compile configuration; an `import` statement does not download libraries automatically.
 
-Ở chiều ngược lại, mã thuộc named package không thể tham chiếu tường minh lớp của unnamed package. Thêm `public` trước một phương thức trong tệp gọn không giải quyết được ranh giới này. Hạn chế đó được giải thích trong [hướng dẫn về lớp khai báo ngầm định của Oracle](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
+In the opposite direction, code in a named package cannot explicitly reference a class in the unnamed package. Adding `public` before a method in a compact file does not bridge this boundary. This restriction is explained in [Oracle's guide on implicitly declared classes](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
 
-**Hệ quả thiết kế:** nếu công thức tính tổng thời gian học phải được cả ứng dụng web và công cụ dòng lệnh gọi, hãy đặt công thức trong một lớp dịch vụ có package. Tệp gọn có thể làm nơi khởi chạy và gọi lớp đó.
+**Design consequence:** if the formula for total study time must be called by both a web application and a command-line tool, place the formula in a service class with a package. The compact file can serve as the launcher that calls that class.
 
-## 3. Giới hạn về tên lớp
+## 3. Class Name Limitations
 
-### Tên tệp phục vụ công cụ khởi chạy
+### The File Name Serves the Launch Tool
 
-Với cách triển khai thông thường của JDK, `StudyReport.java` được biên dịch thành lớp mang tên `StudyReport`. Có thể sử dụng hai bước:
+With typical JDK implementations, `StudyReport.java` is compiled into a class named `StudyReport`. You can use two steps:
 
 ```shell
 javac StudyReport.java
 java StudyReport
 ```
 
-Lệnh thứ hai chọn lớp ban đầu để khởi chạy. Không viết đuôi `.class` trong lệnh này. Quy ước dùng tên tệp bỏ phần mở rộng để chọn lớp ngầm định được mô tả tại [JLS §12.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1).
+The second command selects the initial class to launch. Do not write the `.class` extension in this command. The convention of using the file name without its extension to select the implicit class is described in [JLS §12.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1).
 
-Nên đặt tên tệp theo định danh Java dễ đọc, chẳng hạn `StudyReport.java`. Khi đổi tên tệp, hãy cập nhật lệnh chạy, cấu hình IDE và tài liệu liên quan.
+You should name the file with a readable Java identifier, such as `StudyReport.java`. When renaming the file, update launch commands, IDE configurations, and related documentation.
 
-### Tên đó không trở thành kiểu để tự tham chiếu
+### That Name Does Not Become a Type for Self-Reference
 
-Điểm dễ nhầm là lớp ngầm định vẫn có tên ở mức hệ thống, nhưng khai báo ngầm định của nó có **phạm vi tên rỗng** trong mã nguồn. Không dùng tên tệp như tên kiểu của lớp bao quanh. Quy tắc này nằm tại [JLS §6.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3).
+A common point of confusion is that the implicit class has a name at the system level, but its implicit declaration has an **empty name scope** in source code. Do not use the file name as the type name of the enclosing class. This rule is in [JLS §6.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3).
 
-Ví dụ dưới đây **không hợp lệ** nếu `NameDemo.java` là tệp nguồn gọn và không có kiểu `NameDemo` nào khác:
+The following example is **invalid** if `NameDemo.java` is a compact source file and no other `NameDemo` type exists:
 
 ```java
 void main() {
@@ -97,9 +97,9 @@ void main() {
 }
 ```
 
-Tương tự, không thiết kế mã theo kiểu `StudyReport report`, `StudyReport.class` hay `StudyReport::someStaticMethod` để tham chiếu lớp ngầm định. Tên được launcher nhận diện không tạo ra một khai báo kiểu tường minh trong chương trình.
+Similarly, do not design code such as `StudyReport report`, `StudyReport.class`, or `StudyReport::someStaticMethod` to reference the implicit class. The name recognized by the launcher does not create an explicit type declaration in the program.
 
-Nếu chỉ cần đối tượng đang chạy, vẫn có thể dùng `this` trong phương thức instance. Đây là một ví dụ hợp lệ, cũng lưu riêng trong `NameDemo.java`:
+If you only need the currently running object, you can still use `this` inside an instance method. This is a valid example, also saved separately in `NameDemo.java`:
 
 ```java
 void main() {
@@ -113,38 +113,38 @@ void printMessage() {
 }
 ```
 
-Với JDK và tên tệp nói trên, kết quả mong đợi là:
+With the JDK and file name above, the expected output is:
 
 ```text
 Dang tao bao cao
 NameDemo
 ```
 
-`this::printMessage` gắn với một đối tượng sẵn có. `getClass()` quan sát lớp tại thời điểm chạy; nó không tạo một tên kiểu có thể sử dụng trong khai báo biến. Tài liệu Oracle xác nhận khả năng dùng `this` và method reference tới phương thức instance trong [phần tạo tệp nguồn gọn](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
+`this::printMessage` binds to an existing object. `getClass()` inspects the class at runtime; it does not create a type name usable in variable declarations. Oracle's documentation confirms the ability to use `this` and method references to instance methods in [the section on creating compact source files](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html).
 
-Trong một nhóm phát triển, hãy coi việc cần truyền đối tượng của lớp bao quanh qua API là tín hiệu để chuyển sang lớp có tên. Cách này giúp lời gọi, kiểu tham số và trách nhiệm của đối tượng được thể hiện ngay trong mã.
+In a development team, treat the need to pass the enclosing class's object across an API as a signal to switch to a named class. This makes calls, parameter types, and object responsibilities explicit in the code.
 
-## 4. Giới hạn khi muốn mở rộng lớp bao quanh
+## 4. Limitations When Trying to Extend the Enclosing Class
 
-Các ràng buộc sau áp dụng cho **lớp ngầm định**, theo [JLS §8.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8):
+The following constraints apply to the **implicit class**, per [JLS §8.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8):
 
-| Nhu cầu | Giới hạn của lớp ngầm định |
+| Need | Limitation of the Implicit Class |
 | --- | --- |
-| Cho lớp khác kế thừa | Lớp là `final` |
-| Kế thừa một lớp cha riêng | Lớp cha trực tiếp là `Object` |
-| Cho lớp bao quanh implements interface | Không có superinterface trực tiếp |
-| Công khai lớp như API | Lớp có package access |
-| Tự định nghĩa constructor | Chỉ có constructor mặc định do trình biên dịch tạo |
-| Viết khối `{ ... }` hoặc `static { ... }` trực tiếp ở ngoài phương thức | Không được khai báo instance/static initializer cho lớp ngầm định |
-| Chỉ chứa các hàm tiện ích | Phải khai báo ít nhất một candidate `main` |
+| Allow other classes to subclass it | The class is `final` |
+| Extend a custom superclass | Its direct superclass is `Object` |
+| Have the enclosing class implement an interface | It has no direct superinterfaces |
+| Expose the class as an API | The class has package access |
+| Define custom constructors | Only has the compiler-generated default constructor |
+| Write `{ ... }` or `static { ... }` blocks directly outside methods | Cannot declare instance/static initializers for the implicit class |
+| Contain only utility functions | Must declare at least one `main` candidate |
 
-Field initializer vẫn được phép, ví dụ `int defaultMinutes = 25;`. Đây là phần khởi tạo ngay trong khai báo field, khác với một khối initializer đứng riêng.
+Field initializers are still allowed, for example `int defaultMinutes = 25;`. This is initialization directly inside a field declaration, which differs from a standalone initializer block.
 
-Một phương thức `private void main()` không phải candidate `main`. Dạng `void main()` dùng trong bài đáp ứng yêu cầu; dạng quen thuộc `public static void main(String[] args)` cũng vẫn dùng được. Điều kiện candidate được quy định tại [JLS §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4).
+A `private void main()` method is not a `main` candidate. The `void main()` form used in this lesson meets the requirement; the familiar `public static void main(String[] args)` form can also still be used. Candidate conditions are specified in [JLS §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4).
 
-### Lớp lồng nhau vẫn có khả năng riêng
+### Nested Classes Still Have Their Own Capabilities
 
-Các hạn chế trên không cấm bạn khai báo một lớp thành viên có tên để thực hiện công việc. Ví dụ độc lập sau lưu trong `TaskDemo.java`:
+The restrictions above do not forbid declaring a named member class to perform work. The following standalone example is saved in `TaskDemo.java`:
 
 ```java
 void main() {
@@ -166,34 +166,34 @@ static final class StudyTask implements Runnable {
 }
 ```
 
-Constructor và `implements Runnable` thuộc `StudyTask`, một lớp được khai báo tường minh. Chúng không thay đổi constructor hoặc interface của lớp bao quanh. Xem quy tắc lớp thành viên tại [JLS §8.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.5).
+The constructor and `implements Runnable` belong to `StudyTask`, an explicitly declared class. They do not change the constructor or interfaces of the enclosing class. See member class rules in [JLS §8.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.5).
 
-Ví dụ này phù hợp để gom một tác vụ nội bộ. Nếu `StudyTask` trở thành khái niệm được nhiều thành phần sử dụng, hãy cân nhắc tách nó ra một tệp với package rõ ràng thay vì tiếp tục lồng thêm nhiều trách nhiệm trong điểm khởi chạy.
+This example is suitable for grouping an internal task. If `StudyTask` becomes a concept used by multiple components, consider extracting it into a file with a clear package instead of continuing to nest more responsibilities inside the entry point.
 
-## 5. Khả năng mở rộng không được quyết định bằng số dòng
+## 5. Scalability Is Not Determined by Line Count
 
-Không có một ngưỡng như “quá 100 dòng thì tệp gọn không hợp lệ”. Bạn vẫn có thể thêm field, phương thức và kiểu thành viên; các khai báo kiểu nằm trong tệp gọn là thành viên của lớp ngầm định, không tự trở thành các lớp cấp cao nhất độc lập. Xem [cấu trúc compilation unit](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3).
+There is no threshold such as "over 100 lines makes a compact file invalid." You can still add fields, methods, and member types; type declarations placed in a compact file are members of the implicit class and do not automatically become independent top-level classes. See [compilation unit structure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3).
 
-Về thiết kế, hãy xem **quan hệ giữa các thành phần**:
+In terms of design, look at the **relationships between components**:
 
-| Tình huống | Hướng tổ chức phù hợp |
+| Situation | Appropriate Organization |
 | --- | --- |
-| Bài tập tính toán, chương trình minh họa nhỏ | Giữ tệp gọn, đặt tên rõ cho các hàm trợ giúp |
-| Công cụ cá nhân có vài bước xử lý | Có thể giữ điểm khởi chạy gọn và gọi các lớp hỗ trợ |
-| Công thức được nhiều ứng dụng gọi | Tách lớp dịch vụ có tên và package |
-| Cần tạo nhiều đối tượng với cấu hình khác nhau | Khai báo lớp và constructor tường minh |
-| Cần tổ chức API, package hoặc named module | Chuyển phần liên quan sang cấu trúc lớp/package rõ ràng |
-| Muốn kiểm thử nghiệp vụ độc lập với việc chạy chương trình | Đưa nghiệp vụ vào lớp có thể khởi tạo và gọi trực tiếp |
+| Computation exercises, small illustrative programs | Keep the compact file, give helper functions clear names |
+| Personal tool with a few processing steps | Can keep the entry point compact and call helper classes |
+| Formula called by multiple applications | Extract a named service class with a package |
+| Need to create multiple objects with different configurations | Declare explicit classes and constructors |
+| Need to organize APIs, packages, or named modules | Move relevant parts into explicit class/package structure |
+| Want to unit test business logic independently of running the program | Put business logic into a class that can be instantiated and called directly |
 
-Đây là các tiêu chí lựa chọn kiến trúc, không phải giới hạn hiệu năng hoặc số lượng tệp do tính năng áp đặt. Một chương trình có điểm khởi chạy gọn vẫn có thể gọi nhiều lớp khác. Ngược lại, chỉ bọc hàng trăm dòng vào `class App` cũng chưa giúp phân chia trách nhiệm tốt hơn.
+These are architectural selection criteria, not performance limits or file-count caps imposed by the feature. A program with a compact entry point can still call many other classes. Conversely, simply wrapping hundreds of lines in `class App` does not by itself improve separation of responsibilities.
 
-Trong ví dụ báo cáo học tập, dấu hiệu nên tách lớp là việc tổng thời gian phải được tính cho cả báo cáo CLI và một màn hình khác, hoặc cần truyền dữ liệu/cấu hình qua constructor. Việc thêm một dòng in kết quả thường chưa tạo ra nhu cầu đó.
+In the study report example, the signal to split out classes is when total duration must be calculated for both a CLI report and another screen, or when data/configuration needs to be passed via a constructor. Simply adding another line to print output usually does not create that need.
 
-## 6. Chuyển ví dụ sang lớp có tên và package
+## 6. Converting the Example to Named Classes and a Package
 
-Mục tiêu là đưa phép tính vào một thành phần dùng lại được, đồng thời giữ điểm khởi chạy dễ đọc. Các đoạn mã dưới đây là nội dung minh họa cho hai tệp mới khi người học thực hành.
+The goal is to move the calculation into a reusable component while keeping the entry point easy to read. The code snippets below show the contents of the two new files for learners practicing.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 src/
@@ -204,7 +204,7 @@ src/
             └── StudySummary.java
 ```
 
-Nội dung `src/com/example/learning/StudySummary.java`:
+Contents of `src/com/example/learning/StudySummary.java`:
 
 ```java
 package com.example.learning;
@@ -218,7 +218,7 @@ public final class StudySummary {
 }
 ```
 
-Nội dung `src/com/example/learning/StudyReport.java`:
+Contents of `src/com/example/learning/StudyReport.java`:
 
 ```java
 package com.example.learning;
@@ -234,34 +234,34 @@ public class StudyReport {
 }
 ```
 
-Ví dụ giả định danh sách và phần tử đều khác `null`, các giá trị là số phút nhỏ, không âm. Quy tắc kiểm tra dữ liệu đầu vào có thể được bổ sung trong `StudySummary` tùy yêu cầu thực tế.
+The example assumes the list and its elements are non-`null`, and values are small, non-negative numbers of minutes. Input validation rules can be added inside `StudySummary` depending on real requirements.
 
-Ở thư mục chứa `src`, chạy bằng JDK 25 trở lên:
+In the directory containing `src`, run with JDK 25 or later:
 
 ```shell
 javac -d out src/com/example/learning/StudySummary.java src/com/example/learning/StudyReport.java
 java -cp out com.example.learning.StudyReport
 ```
 
-Kết quả mong đợi vẫn là:
+The expected output remains:
 
 ```text
 Tong phut hoc: 75
 ```
 
-Sau chuyển đổi, chương trình có ba điểm khác biệt về cấu trúc:
+After the conversion, the program has three structural differences:
 
-1. `StudyReport` là lớp được khai báo rõ, thuộc `com.example.learning`.
-2. `StudySummary` có tên kiểu dùng được trong khai báo tham số, biến và lời gọi constructor; mã ở package khác có thể dùng API `public` này khi dependency và quyền truy cập cho phép.
-3. Phép tính có thể được gọi trực tiếp trong kiểm thử hoặc một điểm khởi chạy khác, không cần chạy `main` để lấy kết quả.
+1. `StudyReport` is an explicitly declared class belonging to `com.example.learning`.
+2. `StudySummary` has a type name usable in parameter declarations, variables, and constructor calls; code in other packages can use this `public` API when dependencies and access rights allow.
+3. The calculation can be called directly in tests or from another entry point without having to run `main` to get the result.
 
-`void main()` vẫn hợp lệ trong **lớp có tên** trên JDK 25 trở lên. Instance main không phụ thuộc vào việc có bỏ khai báo lớp hay không; quy tắc khởi chạy được mô tả tại [JLS §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4). Với lớp có tên dùng instance main, cần bảo đảm việc tạo đối tượng lúc khởi chạy đáp ứng quy tắc của launcher; ví dụ trên dùng constructor mặc định.
+`void main()` remains valid inside a **named class** on JDK 25 and later. Instance main does not depend on omitting the class declaration; the launch rules are described in [JLS §12.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4). For a named class using instance main, ensure object creation at launch satisfies the launcher's rules; the example above uses the default constructor.
 
-Ví dụ biên dịch chọn tường minh lớp ban đầu bằng tên đầy đủ trong lệnh `java -cp`. Đây là cách khởi chạy từ classpath được mô tả trong [tài liệu lệnh java](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+The compilation example explicitly selects the initial class by its fully qualified name in the `java -cp` command. This is the classpath launch approach described in [the java command documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 
-### Có thể giữ tệp gọn làm điểm khởi chạy
+### You Can Keep a Compact File as the Entry Point
 
-Nếu chỉ muốn tái sử dụng nghiệp vụ, bạn không bắt buộc chuyển toàn bộ chương trình cùng lúc. Sau khi biên dịch `StudySummary` vào `out`, một `QuickReport.java` riêng vẫn có thể viết:
+If you only want to reuse business logic, you do not have to convert the entire program at once. After compiling `StudySummary` into `out`, a separate `QuickReport.java` can still be written as:
 
 ```java
 import com.example.learning.StudySummary;
@@ -273,26 +273,26 @@ void main() {
 }
 ```
 
-Chạy ở thư mục có `QuickReport.java` và `out`:
+Run in the directory containing `QuickReport.java` and `out`:
 
 ```shell
 java --class-path out QuickReport.java
 ```
 
-Kết quả mong đợi là `75`. Ở chế độ chạy tệp nguồn, classpath cung cấp lớp hỗ trợ đã biên dịch; xem [source-file mode của lệnh java](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+Expected output is `75`. In source-file mode, the classpath provides the compiled helper class; see [source-file mode of the java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 
-Lựa chọn này hữu ích khi nhiều công cụ nhỏ cùng gọi một thư viện chung: mỗi công cụ giữ phần điều phối ngắn, còn nghiệp vụ có nơi định nghĩa và kiểm thử riêng.
+This option is useful when multiple small tools call a shared library: each tool keeps its orchestration short, while business logic has its own place for definition and testing.
 
-## 7. Những nhầm lẫn cần tránh
+## 7. Misconceptions to Avoid
 
-- **“Không viết class thì chương trình không có lớp.”** Các thành viên vẫn thuộc lớp ngầm định; đây không phải mô hình hàm toàn cục.
-- **“Có thể thêm package ở đầu rồi giữ nguyên các hàm.”** Muốn khai báo package, hãy thêm lớp bao quanh và chuyển sang compilation unit thông thường.
-- **“Chạy được java StudyReport thì gọi new StudyReport() được.”** Tên chọn lớp của launcher và phạm vi tên kiểu trong mã nguồn là hai cơ chế khác nhau.
-- **“Thêm public vào main sẽ biến lớp thành API công khai.”** Phạm vi truy cập của phương thức không thay đổi cấu trúc và package của lớp bao quanh.
-- **“Chuyển sang lớp có tên là phải bỏ instance main.”** Trên mốc Java 25, bạn có thể tiếp tục dùng instance main với lớp có tên.
+- **"If you don't write class, the program has no class."** Members still belong to an implicitly declared class; this is not a global function model.
+- **"You can add package at the top and keep the bare functions."** To declare a package, add an enclosing class and switch to an ordinary compilation unit.
+- **"If `java StudyReport` runs, you can call `new StudyReport()`."** The launcher's class selection name and type name scope in source code are two separate mechanisms.
+- **"Adding `public` to `main` turns the class into a public API."** A method's access level does not change the structure and package of the enclosing class.
+- **"Switching to a named class requires removing instance `main`."** On the Java 25 baseline, you can continue using instance `main` with named classes.
 
-## 8. Áp dụng cho báo cáo học tập
+## 8. Applying This to the Study Report
 
-Với một bài tập chỉ nhập danh sách thời lượng rồi in tổng, `StudyReport.java` dạng gọn là đủ. Khi cùng phép tính được dùng ở nhiều nơi, đưa nó vào `StudySummary` có package giúp người gọi biết phải tạo đối tượng nào và gọi phương thức nào. Khi đối tượng cần constructor, interface hoặc quan hệ kế thừa riêng, khai báo lớp tường minh cho thành phần đó.
+For an exercise that simply reads a list of durations and prints a total, the compact `StudyReport.java` is sufficient. When the same calculation is used in multiple places, putting it into a packaged `StudySummary` tells callers which object to instantiate and which method to call. When an object needs its own constructors, interfaces, or inheritance relationships, declare an explicit class for that component.
 
-Cách phát triển này giữ lại lợi ích khởi đầu đơn giản của tính năng được preview trong Java 22, đồng thời sử dụng hình thức đã chuẩn hóa để tiếp tục phát triển trên Java hiện đại.
+This growth path retains the simple starting benefits of the feature previewed in Java 22 while using the standardized form to continue developing on modern Java.

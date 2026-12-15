@@ -1,36 +1,36 @@
-# mapMulti khi số phần tử phát ra nhỏ và logic sinh dữ liệu dạng mệnh lệnh
+# mapMulti When Emitted Elements Are Few and Generation Logic Is Imperative
 
-`Stream.mapMulti` phù hợp khi mỗi phần tử nguồn chỉ cần phát ra một số lượng nhỏ kết quả, có thể là không, một hoặc vài phần tử, và việc tạo kết quả được diễn đạt tự nhiên bằng vòng lặp hoặc các nhánh điều kiện. Thay vì tạo một Stream con cho từng phần tử như `flatMap`, mapper nhận một Consumer rồi gọi `accept` để gửi từng giá trị xuống pipeline.
+`Stream.mapMulti` is well suited when each source element only needs to emit a small number of results—zero, one, or a few elements—and generating the results is naturally expressed with loops or conditional branches. Instead of creating a nested Stream for each element like `flatMap`, the mapper receives a Consumer and calls `accept` to send each value downstream.
 
-Đây là định hướng sử dụng được mô tả trong API Stream từ Java 16 và vẫn áp dụng trong Java hiện đại. "Số lượng nhỏ" không phải một ngưỡng cố định; điều quan trọng là số kết quả trên mỗi phần tử có giới hạn hợp lý và không tăng thành một luồng dữ liệu rất lớn hoặc không giới hạn.
+This is the usage guidance described in the Stream API since Java 16 and still applies in modern Java. A "small number" is not a fixed threshold; what matters is that the number of results per element is reasonably bounded and does not grow into a very large or unbounded data stream.
 
-## 1. Hai tình huống mapMulti phát huy tác dụng
+## 1. Two Scenarios Where mapMulti Shines
 
-Javadoc của `mapMulti` nêu hai tình huống phù hợp:
+The Javadoc for `mapMulti` highlights two suitable scenarios:
 
-- Mỗi phần tử nguồn được thay bằng một số lượng nhỏ phần tử kết quả, có thể bằng không. Cách này tránh phải tạo một đối tượng Stream con cho từng phần tử như cách thường viết với `flatMap`.
-- Logic tạo kết quả dễ diễn đạt bằng cách mệnh lệnh, chẳng hạn vòng lặp và nhiều nhánh điều kiện, hơn là xây dựng một hàm trả về Stream.
+- Each source element is replaced with a small number of result elements, possibly zero. This avoids having to create a nested Stream object for each element as is typically done with `flatMap`.
+- The result-generation logic is easier to express imperatively, such as with loops and multiple conditional branches, than by constructing a function that returns a Stream.
 
-Ví dụ, một bản ghi cảm biến có thể tạo ra tối đa hai cảnh báo: cảnh báo nhiệt độ cao và cảnh báo áp suất cao. Nếu cả hai chỉ số bình thường, bản ghi không tạo cảnh báo nào. Nếu một chỉ số vượt ngưỡng, nó tạo một cảnh báo; nếu cả hai vượt ngưỡng, nó tạo hai cảnh báo.
+For example, a sensor record might produce at most two alerts: a high-temperature alert and a high-pressure alert. If both metrics are normal, the record produces no alerts. If one metric exceeds its threshold, it produces one alert; if both exceed their thresholds, it produces two alerts.
 
-Mô hình này vừa có số lượng kết quả nhỏ, vừa có logic phát kết quả theo điều kiện. Đây là một trường hợp tự nhiên cho `mapMulti`.
+This pattern has both a small number of results and conditional emission logic. It is a natural fit for `mapMulti`.
 
-## 2. Hiểu "số lượng nhỏ" theo nghiệp vụ
+## 2. Understanding "Small Number" in Business Terms
 
-Không có con số chung như hai, năm hay mười phần tử để quyết định có nên dùng `mapMulti`. Hãy xem xét giới hạn của dữ liệu và quy tắc nghiệp vụ:
+There is no universal number like two, five, or ten elements to decide whether to use `mapMulti`. Consider the bounds of the data and the business rules:
 
-- Mỗi phần tử thường tạo ra không hoặc vài kết quả.
-- Số kết quả có giới hạn rõ ràng theo cấu trúc đầu vào hoặc quy tắc xử lý.
-- Mapper có thể phát từng giá trị trực tiếp mà không cần xây dựng một pipeline con phức tạp.
-- Người đọc có thể hiểu số lần phát kết quả bằng cách quan sát một vòng lặp ngắn hoặc vài nhánh điều kiện.
+- Each element typically produces zero or a few results.
+- The number of results has a clear bound based on the input structure or processing rules.
+- The mapper can emit each value directly without building a complex nested pipeline.
+- Readers can understand the emission count by looking at a short loop or a few conditional branches.
 
-Ví dụ một sản phẩm có tối đa hai tên hiển thị thay thế là trường hợp có giới hạn rõ. Một phần tử đại diện cho một trang dữ liệu có thể chứa hàng trăm nghìn bản ghi con thì không còn là trường hợp "số lượng nhỏ" theo ý định thiết kế này.
+For example, a product having at most two alternative display names is a case with a clear bound. An element representing a data page that could contain hundreds of thousands of child records is no longer a "small number" case under this design intent.
 
-Số lượng thực tế còn phụ thuộc ứng dụng. Một vài phần tử có thể là nhỏ với một pipeline xử lý metadata, nhưng đã quá lớn với một thao tác được gọi hàng triệu lần. Hãy xem xét cả số kết quả trên mỗi phần tử và tổng khối lượng dữ liệu.
+What counts as small in practice also depends on the application. A few elements might be small for a metadata pipeline, yet already too large for an operation invoked millions of times. Consider both the number of results per element and the total data volume.
 
-## 3. Ví dụ: phát không, một hoặc hai cảnh báo
+## 3. Example: Emitting Zero, One, or Two Alerts
 
-Mỗi phép đo có nhiệt độ và áp suất. Ta phát cảnh báo tương ứng với chỉ số vượt ngưỡng:
+Each measurement has a temperature and a pressure. We emit alerts corresponding to metrics that exceed their thresholds:
 
 ```java
 import java.util.List;
@@ -65,7 +65,7 @@ List<String> alerts = measurements.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [
@@ -76,13 +76,13 @@ Kết quả:
 ]
 ```
 
-Mỗi phép đo phát tối đa hai cảnh báo. Cả hai điều kiện được kiểm tra độc lập, vì vậy một phép đo có thể phát hai kết quả. Phép đo bình thường không gọi `emit.accept` và không đóng góp phần tử đầu ra.
+Each measurement emits at most two alerts. Both conditions are checked independently, so one measurement can emit two results. Normal measurements do not call `emit.accept` and contribute no output elements.
 
-Đây là logic mệnh lệnh ngắn: đọc một bản ghi, kiểm tra các điều kiện rồi phát giá trị khi cần. Việc tạo một Stream con cho mỗi phép đo không đem lại lợi ích rõ ràng.
+This is short imperative logic: read a record, check conditions, and emit values when needed. Creating a nested Stream for each measurement brings no clear benefit.
 
-## 4. Ví dụ: duyệt một số ít giá trị con
+## 4. Example: Iterating Over a Small Set of Child Values
 
-Một bản ghi cấu hình có thể chứa một số ít alias cần công bố. Ta muốn phát các alias hợp lệ:
+A configuration record may contain a small number of aliases to publish. We want to emit the valid aliases:
 
 ```java
 import java.util.List;
@@ -108,19 +108,19 @@ List<String> publicNames = configs.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [billing, payment, invoice, search, lookup, catalog]
 ```
 
-Mỗi cấu hình phát tên dịch vụ và một số ít alias. Vòng lặp diễn đạt trực tiếp quy tắc phát dữ liệu; không cần chuyển danh sách alias thành Stream chỉ để làm phẳng nó.
+Each configuration emits the service name and a small number of aliases. The loop expresses the data emission rule directly; there is no need to turn the alias list into a Stream just to flatten it.
 
-Trong ví dụ này, số alias cần nhỏ và được giới hạn bởi quy tắc cấu hình. Nếu danh sách alias có thể rất lớn hoặc được nạp từ một nguồn dữ liệu không giới hạn, hãy xem xét cách xử lý phù hợp hơn với khối lượng dữ liệu đó.
+In this example, the number of aliases should be small and bounded by configuration rules. If the alias list could be very large or loaded from an unbounded data source, consider an approach better suited to that data volume.
 
-## 5. Ví dụ: logic phát dữ liệu theo nhiều nhánh
+## 5. Example: Multi-Branch Emission Logic
 
-Một phần tử có thể tạo ra các thông báo khác nhau tùy trạng thái. Có thể phát tối đa một hoặc hai thông báo cho mỗi tác vụ:
+An element can produce different messages depending on its status. At most one or two messages may be emitted per job:
 
 ```java
 import java.util.List;
@@ -159,13 +159,13 @@ List<String> summaries = jobResults.stream()
     .toList();
 ```
 
-Mỗi nhánh nghiệp vụ phát một số thông báo nhỏ. `return` kết thúc lần gọi mapper của tác vụ hiện tại sau khi đã phát các thông báo cần thiết. Nó không dừng toàn bộ Stream.
+Each business branch emits a small number of messages. `return` ends the mapper invocation for the current job after emitting the necessary messages. It does not stop the entire Stream.
 
-Khi logic gồm nhiều nhánh và mỗi nhánh phát một vài giá trị, cách viết này thường rõ ràng hơn việc tạo nhiều Stream con rồi ghép chúng lại.
+When logic involves multiple branches and each branch emits a few values, this style is usually clearer than creating multiple nested Streams and concatenating them.
 
-## 6. So sánh với flatMap trên cùng dữ liệu
+## 6. Comparing with flatMap on the Same Data
 
-Cùng ví dụ cấu hình dịch vụ, ta có thể viết bằng `flatMap`:
+Using the same service configuration example, we can write it with `flatMap`:
 
 ```java
 import java.util.stream.Stream;
@@ -180,7 +180,7 @@ List<String> publicNames = configs.stream()
     .toList();
 ```
 
-Hoặc dùng `mapMulti`:
+Or using `mapMulti`:
 
 ```java
 List<String> publicNames = configs.stream()
@@ -196,9 +196,9 @@ List<String> publicNames = configs.stream()
     .toList();
 ```
 
-Hai cách đều làm phẳng tên dịch vụ và alias thành một Stream. Với logic duyệt một danh sách nhỏ rồi phát giá trị, `mapMulti` diễn đạt trực tiếp hơn: mapper phát từng kết quả qua Consumer mà không cần tạo danh sách trung gian rồi gọi `stream()` trên danh sách đó.
+Both flatten the service name and aliases into a single Stream. For logic that iterates over a small list and emits values, `mapMulti` expresses it more directly: the mapper emits each result via the Consumer without needing to create an intermediate list and call `stream()` on it.
 
-Tuy vậy, nếu dữ liệu con vốn đã được biểu diễn bằng Stream và phép biến đổi được viết tự nhiên bằng các thao tác Stream, `flatMap` có thể dễ đọc hơn:
+However, if the child data is already represented as a Stream and the transformation is naturally written using Stream operations, `flatMap` may be easier to read:
 
 ```java
 List<String> publicNames = configs.stream()
@@ -210,15 +210,15 @@ List<String> publicNames = configs.stream()
     .toList();
 ```
 
-Hãy chọn cách thể hiện rõ nhất ý định xử lý. `mapMulti` là một công cụ bổ sung cho `flatMap`, không phải phương thức cần thay thế `flatMap` trong mọi pipeline.
+Choose the approach that expresses the processing intent most clearly. `mapMulti` is a complementary tool to `flatMap`, not a method meant to replace `flatMap` in every pipeline.
 
-## 7. Khi số lượng đầu ra lớn hoặc không giới hạn
+## 7. When the Output Count Is Large or Unbounded
 
-Javadoc lưu ý `mapMulti` có thể không phù hợp nếu mapper tạo ra một số lượng lớn, thậm chí không giới hạn, phần tử cho mỗi đầu vào.
+The Javadoc notes that `mapMulti` may not be suitable if the mapper produces a large, or even unbounded, number of elements for each input.
 
-Một ví dụ không phù hợp là mỗi phần tử nguồn đại diện cho một khoảng số nguyên có thể rất lớn, rồi mapper phát tất cả số trong khoảng:
+An unsuitable example is when each source element represents a potentially very large integer range, and the mapper emits all numbers in the range:
 
-Ví dụ dưới đây giả định `end` không nhỏ hơn `start`:
+The example below assumes `end` is not less than `start`:
 
 ```java
 import java.util.List;
@@ -230,7 +230,7 @@ List<LongRange> ranges = List.of(
     new LongRange(0, 1_000_000_000L)
 );
 
-// Không nên dùng mapMulti cho một khoảng có thể rất lớn.
+// Do not use mapMulti for a potentially very large range.
 Stream<Long> expanded = ranges.stream()
     .<Long>mapMulti((range, emit) -> {
         for (long value = range.start(); ; value++) {
@@ -242,11 +242,11 @@ Stream<Long> expanded = ranges.stream()
     });
 ```
 
-Vòng lặp có thể chạy rất lâu và phát lượng dữ liệu lớn trong một lần gọi mapper. Consumer không phải một cơ chế demand/backpressure để downstream yêu cầu từng phần tử rồi tạm dừng vòng lặp tùy ý.
+The loop can run for a very long time and emit a huge amount of data within a single mapper invocation. The Consumer is not a demand/backpressure mechanism where downstream requests one element at a time and pauses the loop at will.
 
-Vì vậy, không nên kỳ vọng thêm `limit(10)` ở phía sau sẽ tự ngắt vòng lặp bên trong mapper sau mười lần gọi `accept`. Nếu một phần tử có thể tạo ra rất nhiều kết quả và việc dừng sớm là quan trọng, một Stream con qua `flatMap` thường phù hợp hơn.
+Therefore, do not expect adding `limit(10)` downstream to automatically break out of the loop inside the mapper after ten calls to `accept`. If one element can produce very many results and early termination matters, a nested Stream via `flatMap` is usually more suitable.
 
-Nếu mỗi khoảng có thể chứa nhiều giá trị, hãy cân nhắc `flatMap` với một Stream con biểu diễn khoảng đó. Cách này giữ logic sinh dãy trong một nguồn Stream riêng và phù hợp hơn khi cần mô tả dữ liệu theo dạng Stream.
+If each range can contain many values, consider `flatMap` with a nested Stream representing that range. This keeps the sequence-generation logic in its own Stream source and fits better when data needs to be modeled as a Stream.
 
 ```java
 import java.util.List;
@@ -264,29 +264,29 @@ LongStream values = ranges.stream()
     );
 ```
 
-Ví dụ trên giả định `end` không nhỏ hơn `start` và khoảng giá trị nằm trong phạm vi mà ứng dụng có thể xử lý. Với dữ liệu rất lớn, không nên thu toàn bộ kết quả vào một List; hãy chọn terminal operation hoặc cách xử lý theo từng phần phù hợp với nhu cầu.
+The example above assumes `end` is not less than `start` and the value range falls within what the application can handle. For very large datasets, do not collect all results into a List; choose a terminal operation or chunked processing suited to your needs.
 
-## 8. Đừng chọn mapMulti chỉ vì muốn tránh Stream con
+## 8. Do Not Choose mapMulti Just to Avoid a Nested Stream
 
-Một lý do hợp lý để cân nhắc `mapMulti` là tránh tạo một Stream con cho từng phần tử trong trường hợp fan-out nhỏ. Tuy nhiên, không nên biến điều đó thành quy tắc "mapMulti luôn nhanh hơn flatMap".
+A reasonable motivation to consider `mapMulti` is to avoid creating a nested Stream for each element in low fan-out cases. However, do not turn that into a rule that "mapMulti is always faster than flatMap".
 
-Hiệu năng thực tế phụ thuộc vào:
+Actual performance depends on:
 
-- Số phần tử nguồn và số kết quả trung bình trên mỗi phần tử.
-- Chi phí của logic mapper.
-- Cách tạo dữ liệu con.
-- Phiên bản JDK và cách triển khai Stream.
-- Các thao tác tiếp theo và terminal operation.
+- The number of source elements and the average number of results per element.
+- The cost of the mapper logic.
+- How child data is constructed.
+- The JDK version and the Stream implementation.
+- Subsequent operations and the terminal operation.
 
-Hợp đồng API cho phép triển khai Stream lựa chọn cách thực thi phù hợp. Vì vậy, không nên dựa vào giả định rằng Consumer luôn ghi thẳng kết quả xuống terminal operation hoặc rằng mọi triển khai đều không có vùng đệm trung gian.
+The API contract allows the Stream implementation to choose an appropriate execution strategy. Therefore, do not rely on assumptions that the Consumer always writes results straight to the terminal operation or that every implementation has no intermediate buffering.
 
-Trước hết, hãy chọn phương thức làm mã dễ đọc và đúng mô hình dữ liệu. Khi có yêu cầu hiệu năng cụ thể, hãy đo bằng benchmark đại diện cho workload thực tế trên JDK mà ứng dụng sử dụng.
+First, choose the method that makes the code readable and matches the data model. When there is a specific performance requirement, measure with benchmarks representative of the real workload on the JDK that the application uses.
 
-## 9. Giữ mapper ngắn và giới hạn tác dụng phụ
+## 9. Keep the Mapper Short and Limit Side Effects
 
-`mapMulti` phù hợp với logic mệnh lệnh ngắn, nhưng mapper vẫn nên tập trung vào việc quyết định và phát kết quả. Nếu một mapper có nhiều bước nghiệp vụ, nhiều nhánh lồng nhau hoặc cần truy cập dịch vụ bên ngoài, hãy tách phần xử lý thành phương thức có tên rõ ràng.
+`mapMulti` works well with short imperative logic, but the mapper should still focus on deciding and emitting results. If a mapper has many business steps, deeply nested branches, or needs to call external services, extract the processing into a clearly named method.
 
-Ví dụ tách logic tạo nhãn:
+Example extracting label-generation logic:
 
 ```java
 import java.util.List;
@@ -327,31 +327,30 @@ class DeviceLabels {
 }
 ```
 
-Phương thức `emitDeviceLabels` nêu rõ quy tắc phát nhãn. Lambda trong pipeline chỉ kết nối phần tử nguồn với quy tắc đó.
+The `emitDeviceLabels` method clearly states the label-emitting rules. The lambda in the pipeline simply connects the source element to those rules.
 
-Tránh cập nhật collection mutable dùng chung từ mapper, đặc biệt khi Stream chạy song song. Hãy dùng Consumer để phát kết quả và terminal operation hoặc collector để thu thập chúng. Không lưu Consumer để gọi sau khi mapper kết thúc hoặc chuyển nó sang tác vụ bất đồng bộ.
+Avoid updating shared mutable collections from the mapper, especially when the Stream runs in parallel. Use the Consumer to emit results and a terminal operation or collector to gather them. Do not store the Consumer to call after the mapper finishes or pass it to an asynchronous task.
 
-## 10. Danh sách kiểm tra trước khi chọn mapMulti
+## 10. Checklist Before Choosing mapMulti
 
-Trước khi dùng `mapMulti`, hãy tự kiểm tra:
+Before using `mapMulti`, ask yourself:
 
-1. Mỗi phần tử nguồn chỉ tạo ra không hoặc một số ít kết quả?
-2. Số kết quả có giới hạn hợp lý theo dữ liệu hoặc nghiệp vụ?
-3. Vòng lặp hay các nhánh điều kiện diễn đạt logic rõ hơn một hàm trả về Stream?
-4. Mapper có thể phát kết quả trực tiếp mà không cần tạo collection trung gian?
-5. Mapper không phụ thuộc vào tác dụng phụ trên trạng thái dùng chung?
-6. Nếu số kết quả có thể lớn hoặc không giới hạn, đã cân nhắc một Stream con bằng `flatMap` chưa?
+1. Does each source element produce only zero or a small number of results?
+2. Is the number of results reasonably bounded by the data or business rules?
+3. Do loops or conditional branches express the logic more clearly than a function returning a Stream?
+4. Can the mapper emit results directly without creating an intermediate collection?
+5. Does the mapper avoid relying on side effects on shared state?
+6. If the number of results could be large or unbounded, have you considered a nested Stream with `flatMap`?
 
-Nếu các câu trả lời phù hợp với mô hình phát kết quả nhỏ và mệnh lệnh, `mapMulti` là lựa chọn đáng cân nhắc.
+If the answers fit the model of small, imperative result emission, `mapMulti` is worth considering.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `mapMulti` đặc biệt phù hợp khi mỗi phần tử nguồn phát ra một số lượng nhỏ kết quả, có thể bằng không.
-- Vòng lặp ngắn và nhiều nhánh điều kiện là những dạng logic mệnh lệnh phù hợp với mapper.
-- Không có ngưỡng số lượng cố định cho khái niệm "nhỏ"; hãy xét giới hạn nghiệp vụ và tổng khối lượng dữ liệu.
-- Với số lượng kết quả lớn hoặc không giới hạn, cân nhắc `flatMap` và một Stream con phù hợp.
-- Không giả định `mapMulti` luôn nhanh hơn `flatMap` hoặc luôn tránh mọi vùng đệm trung gian.
-- Giữ mapper tập trung, không dùng Consumer như cơ chế bất đồng bộ hay collection dùng chung.
+- `mapMulti` is especially suitable when each source element emits a small number of results, possibly zero.
+- Short loops and multiple conditional branches are imperative logic patterns that fit the mapper well.
+- There is no fixed numeric threshold for "small"; consider business bounds and total data volume.
+- For large or unbounded result counts, consider `flatMap` and a suitable nested Stream.
+- Do not assume `mapMulti` is always faster than `flatMap` or always avoids all intermediate buffering.
+- Keep the mapper focused, and do not use the Consumer as an asynchronous mechanism or a shared collection.
 
-Khi số kết quả trên mỗi phần tử nhỏ và logic phát dữ liệu tự nhiên theo cách mệnh lệnh, `mapMulti` giúp biểu đạt phép biến đổi một-nhiều trực tiếp và gọn gàng trong Stream pipeline.
-
+When the number of results per element is small and the emission logic is naturally imperative, `mapMulti` expresses one-to-many transformations directly and cleanly in a Stream pipeline.

@@ -1,31 +1,31 @@
-# Kiểm thử độ trễ đuôi, throughput và allocation stall — GC độ trễ thấp
+# Testing Tail Latency, Throughput, and Allocation Stalls — Low-Latency GC
 
-## 1. Mục tiêu, ngữ cảnh Java 11 và kiến thức hiện hành
+## 1. Objectives, Java 11 Context, and Current Knowledge
 
-Một garbage collector được xem là **độ trễ thấp** khi nó giảm ảnh hưởng của GC tới thời gian đáp ứng ứng dụng. Tuy nhiên, **GC pause ngắn không bảo đảm request p99/p99.9 ngắn**. Bên cạnh stop-the-world (STW) còn có queueing, CPU throttling, safepoints, I/O, thread scheduling, và **allocation stall**: Java mutator cần cấp phát nhưng phải chờ bộ nhớ khả dụng.
+A garbage collector is considered **low-latency** when it reduces GC's impact on application response times. However, **short GC pauses do not guarantee low request p99/p99.9**. Beyond stop-the-world (STW) pauses, there are queueing, CPU throttling, safepoints, I/O, thread scheduling, and **allocation stalls**: a Java mutator needs to allocate an object and must wait for available memory.
 
-Bài học này hướng dẫn **kiểm thử và diễn giải bằng chứng**, thay vì tuyên bố một collector luôn nhanh nhất. Các mục tiêu:
+This lesson teaches **testing and interpreting evidence**, rather than claiming any collector is always fastest. Objectives:
 
-1. Định nghĩa **p50/p95/p99/p99.9/max**, thông lượng request, tỉ lệ lỗi và cách tính nearest-rank percentile.
-2. Phân biệt **end-to-end từ planned arrival tới completion** với producer scheduling lag, queue wait, service time và GC STW pause.
-3. Hiểu lỗi đo **coordinated omission** khi load generator đợi request trước hoàn tất rồi mới gửi tiếp.
-4. Xây thử nghiệm **open-loop**, bounded queue, giữ nguyên planned arrivals và ghi rõ rejections/timeouts.
-5. Hiểu **allocation stall**, nhất là đối với collector đồng thời như ZGC: GC pauses rất ngắn nhưng thread có thể chờ allocation nếu heap/GC không theo kịp.
-6. Thu bằng chứng từ **unified GC logging `-Xlog`**, **JFR `jdk.GCPhasePause`/`jdk.ZAllocationStall`**, thread/CPU/heap metrics và `GarbageCollectorMXBean`.
-7. Biên dịch **hai chương trình Java tương thích Java 11**, đo latency/throughput và đọc file JFR, so sánh G1/ZGC ở runtime hỗ trợ.
-8. Thiết kế benchmark có **warm-up, sustained/burst/overload, đủ mẫu cho p99.9, kiểm generator capacity và repetitions**.
-9. Phân biệt GC cycle duration với STW duration; không cộng sai percentiles của nhiều service hoặc tổng thread-stall times với wall-clock downtime.
-10. Biết khi nào nên điều chỉnh heap headroom, giảm allocation rate, xem queue limits hoặc kiểm OS scheduling thay vì đổi GC.
+1. Define **p50/p95/p99/p99.9/max**, request throughput, error rates, and nearest-rank percentile computation.
+2. Distinguish **end-to-end from planned arrival to completion** from producer scheduling lag, queue wait, service time, and GC STW pause.
+3. Understand the **coordinated omission** measurement flaw when a load generator waits for the previous request to finish before sending the next.
+4. Build an **open-loop** test with a bounded queue, preserving planned arrivals and explicitly recording rejections/timeouts.
+5. Understand **allocation stalls**, especially for concurrent collectors like ZGC: GC pauses stay tiny while threads wait to allocate if the heap or GC falls behind.
+6. Gather evidence from **unified GC logging `-Xlog`**, **JFR `jdk.GCPhasePause`/`jdk.ZAllocationStall`**, thread/CPU/heap metrics, and `GarbageCollectorMXBean`.
+7. Compile **two Java 11-compatible Java programs**, measure latency/throughput, read `.jfr` files, and compare G1/ZGC on supporting runtimes.
+8. Design benchmarks with **warm-up, sustained/burst/overload phases, enough samples for p99.9, generator capacity checks, and repetitions**.
+9. Distinguish GC cycle duration from STW duration; avoid invalidly adding percentiles across services or equating total thread-stall time with wall-clock downtime.
+10. Know when to adjust heap headroom, cut allocation rates, review queue limits, or inspect OS scheduling instead of swapping GCs.
 
-**Special Note — chỉ kiến thức còn áp dụng:** `-Xlog`, JFR, G1, ZGC và các chỉ số tail latency vẫn là công cụ hiện hành. Trên **JDK 24 trở lên, ZGC chỉ còn generational mode**; tùy chọn `ZGenerational` đã bị xóa, không đưa flags legacy đó vào lệnh chạy. ZGC ở một số bản JDK 11 là experimental, trong khi trên JDK mới đã production-ready; bài dùng **Java 11 source compatibility** nhưng không đánh đồng mọi phiên bản ZGC. Không hướng dẫn dùng CMS đã lỗi thời.
+**Special Note — current knowledge only:** `-Xlog`, JFR, G1, ZGC, and tail-latency metrics remain current tools. On **JDK 24 and later, ZGC is generational-only**; the `ZGenerational` option has been removed, so never put that legacy flag in commands. ZGC in some JDK 11 builds was experimental, whereas on modern JDKs it is production-ready; this lesson uses **Java 11 source compatibility** without conflating all ZGC versions. Legacy CMS is not taught.
 
-## 2. Đo tail latency và throughput đúng nghĩa
+## 2. Measuring Tail Latency and Throughput Properly
 
-### 2.1. Các percentile
+### 2.1. Percentiles
 
-Cho N độ trễ quan sát được, sắp xếp tăng dần. Với phương pháp **nearest-rank**, percentile p được lấy ở vị trí `ceil(p × N)`, đánh số từ 1. Ví dụ mảng 1, 2, 3, 4, 100 milliseconds:
+Given N observed latencies sorted ascending, under the **nearest-rank** method percentile p is taken at position `ceil(p × N)`, 1-indexed. Example array 1, 2, 3, 4, 100 milliseconds:
 
-| Percentile | Nearest-rank result |
+| Percentile | Nearest-Rank Result |
 | --- | --- |
 | p50 | 3 ms |
 | p90 | 100 ms |
@@ -33,13 +33,13 @@ Cho N độ trễ quan sát được, sắp xếp tăng dần. Với phương ph
 | p99.9 | 100 ms |
 | max | 100 ms |
 
-N chỉ có 5 observations nên p90/p99/p99.9 đều rơi vào max. **Đó là giới hạn sample size, không chứng minh hệ thống có tail thật ở mọi phân vị.** Để đánh giá p99.9 có độ ổn định, cần hàng chục nghìn đến hàng trăm nghìn observations tùy độ tin cậy yêu cầu, nhiều cửa sổ đo và nhiều repetitions. p99.9 tính trên 1.000 mẫu chỉ nằm gần giá trị cao nhất; p99 của 100 samples cũng quá nhạy với vài outliers.
+With N=5 observations, p90/p99/p99.9 all land on the max. **That is a sample-size limitation, not proof of a real tail across every percentile.** Stable p99.9 estimates require tens to hundreds of thousands of observations depending on desired confidence, multiple windows, and repetitions. p99.9 on 1,000 samples sits right next to the maximum; p99 on 100 samples is also overly sensitive to a couple of outliers.
 
-**Không lấy trung bình của các p99 theo phút hay máy rồi gọi đó là p99 tổng thể**. Muốn gộp cần giữ raw samples hoặc merge histogram tương thích, ví dụ HdrHistogram, chứ percentile không cộng được như sum.
+**Never average per-minute or per-host p99s and call it the overall p99.** To aggregate, retain raw samples or merge compatible histograms such as HdrHistogram; percentiles do not combine like sums.
 
-### 2.2. Độ trễ client, queue và service
+### 2.2. Client, Queue, and Service Latency
 
-Dùng đồng hồ đơn điệu `System.nanoTime()` cho durations trong cùng JVM:
+Use monotonic `System.nanoTime()` for durations within the same JVM:
 
 ~~~text
 t_due              t_enqueued              t_start                t_finish
@@ -53,23 +53,23 @@ service_time = max(0, t_finish - t_start)
 E2E          = max(0, t_finish - t_due)
 ~~~
 
-Một phép đo chỉ từ `t_start` đến `t_finish` là **service time**, không gồm backlog. Nếu một request chờ 90 ms trong queue rồi xử lý 3 ms, service time đẹp nhưng latency người dùng tệ.
+Measuring only from `t_start` to `t_finish` captures **service time**, excluding backlog. If a request sits 90 ms in a queue and executes for 3 ms, service time looks great while user latency is poor.
 
-**Không cộng các percentile**: `p99(E2E)` không nhất thiết bằng `p99(queue) + p99(service) + p99(producer lag)`, dù với **một request cụ thể**, các khoảng thời gian có thể cộng để tạo E2E.
+**Do not add percentiles**: `p99(E2E)` does not necessarily equal `p99(queue) + p99(service) + p99(producer lag)`, even though for **one individual request** the durations sum to E2E.
 
-### 2.3. Throughput và rejection
+### 2.3. Throughput and Rejections
 
-| Số liệu | Định nghĩa |
+| Metric | Definition |
 | --- | --- |
-| **Offered** | Tổng số request được lên lịch để đưa tới hệ thống. |
-| **Accepted** | Request được nhận vào worker pool/queue. |
-| **Completed** | Request đã xử lý xong, có completion timestamp. |
-| **Rejected/timeout/failed** | Những request không thành công; phải tính vào SLO lỗi. |
-| **Application throughput** | Completed per wall-second, khác offered rate. |
-| **GC throughput** | Tỉ lệ thời gian hệ thống không làm GC, là khái niệm JVM riêng. |
-| **Drain time** | Thời gian xử lý backlog còn lại sau khi ngừng sinh requests. |
+| **Offered** | Total requests scheduled for submission to the system. |
+| **Accepted** | Requests accepted into the worker pool/queue. |
+| **Completed** | Requests finished, with a completion timestamp. |
+| **Rejected/timeout/failed** | Unsuccessful requests; must count against error SLOs. |
+| **Application throughput** | Completed per wall-second, distinct from offered rate. |
+| **GC throughput** | Fraction of time the system is not running GC, a separate JVM concept. |
+| **Drain time** | Time to clear remaining backlog after stopping new arrivals. |
 
-Công thức minh họa:
+Illustrative formulas:
 
 ~~~text
 rejection_rate = rejected / offered * 100%
@@ -77,21 +77,21 @@ completed_throughput = completed / wall_seconds
 success_fraction = successful / offered
 ~~~
 
-Một p99=5ms nhưng rejection 20% **không tốt hơn** p99=12ms, rejection 0% nếu SLO bao gồm tất cả offered arrivals. Vì accepted-only histogram bỏ qua rejections, **khi overload latency percentiles có thể đẹp lên giả**.
+A 5 ms p99 with 20% rejection **is not better** than a 12 ms p99 with 0% rejection when the SLO covers all offered arrivals. Because an accepted-only histogram omits rejections, **under overload latency percentiles can look artificially better**.
 
-`GarbageCollectorMXBean.getCollectionCount()` không phải request throughput hoặc allocation-stall counter. G1/ZGC có nhiều collector beans với meanings khác nhau; **không so chênh lệch count giữa collectors như số GC pauses tương đương**.
+`GarbageCollectorMXBean.getCollectionCount()` is not request throughput or an allocation-stall counter. G1/ZGC expose collector beans with differing semantics; **never compare raw count differences across collectors as equivalent GC pauses**.
 
-### 2.4. Coordinated omission là gì?
+### 2.4. What Is Coordinated Omission?
 
-Load generator kiểu closed-loop:
+A closed-loop load generator:
 
 ~~~text
 send one request -> wait response -> measure -> send next request
 ~~~
 
-Khi server stall 500 ms, generator cũng đợi 500 ms; những requests **đáng lẽ đến trong 500 ms đó** không được gửi/đo. Histogram thiếu nhiều bad observations, và p99/p99.9 trông tốt hơn thực tế. Đây là **coordinated omission**.
+When the server stalls for 500 ms, the generator also waits 500 ms; requests that **should have arrived during those 500 ms** are never sent or measured. The histogram misses many bad observations, making p99/p99.9 look rosier than reality. That is **coordinated omission**.
 
-Đối với SLO có arrivals độc lập, dùng **open-loop scheduling**:
+For SLOs with independent arrivals, use **open-loop scheduling**:
 
 ~~~text
 rate = 500 request/s   =>  period = 2 ms
@@ -102,72 +102,72 @@ due[3] = T0 + 6 ms
 ...
 ~~~
 
-Generator không đợi completion để định lịch request tiếp theo. Đo từ **planned due** để phản ánh producer tự thức dậy muộn. Nếu generator không phát được traffic do CPU/connection limits, phải ghi **dropped/scheduling lag**; không đẩy lịch qua phải rồi lờ các arrivals bị bỏ qua.
+The generator does not wait for completion to schedule the next request. Measure from **planned due** so producer wake-up delays are included. If the generator cannot emit traffic due to CPU/connection limits, record **dropped/scheduling lag**; never shift the schedule rightward and ignore missed arrivals.
 
-**Giới hạn của ví dụ Java:** load generator và workers chạy cùng JVM nên bản thân producer cũng có thể bị GC pause/scheduler trì hoãn. Đây là **bài tập về phương pháp**, không phải network end-to-end load test. Để đo SLO thực, chạy một **client độc lập** có constant-arrival-rate, đủ CPU/connections, đồng hồ ổn định và báo dropped iterations.
+**Limitation of the Java example:** the load generator and workers share the same JVM, so the producer itself can be delayed by GC pauses or scheduling. This is a **methodology exercise**, not a networked end-to-end load test. For real SLO measurements, run an **independent client** with a constant arrival rate, ample CPU/connections, stable clocks, and dropped-iteration reporting.
 
-## 3. STW pause, concurrent GC và allocation stall
+## 3. STW Pause, Concurrent GC, and Allocation Stalls
 
-### 3.1. GC pause khác GC cycle duration
+### 3.1. GC Pause Differs from GC Cycle Duration
 
-G1 có stop-the-world phases, thậm chí Full GC khi pressure xấu. Với ZGC, phần lớn công việc GC có thể **chạy đồng thời** với Java mutator. Một cycle kéo dài 300 ms không có nghĩa ứng dụng dừng 300 ms; phải kiểm **pause phases** trong GC logs/JFR.
+G1 has stop-the-world phases, and even Full GCs under severe pressure. With ZGC, most GC work can **run concurrently** with Java mutators. A 300 ms cycle does not mean the application froze for 300 ms; inspect **pause phases** in GC logs/JFR.
 
-- **GC cycle duration:** toàn bộ một chu trình, có thể có nhiều công việc concurrent.
-- **STW pause:** JVM dừng Java mutators để thực hiện một phase cụ thể.
-- **Safepoint duration:** có thể bao gồm lý do ngoài GC; cần `-Xlog:safepoint`.
-- **End-to-end request latency:** có thể ảnh hưởng bởi mọi yếu tố trên, nhưng còn queue, CPU, network, locks và application logic.
+- **GC cycle duration:** an entire cycle, potentially containing substantial concurrent work.
+- **STW pause:** JVM halts Java mutators to execute a specific phase.
+- **Safepoint duration:** may include non-GC causes; inspect with `-Xlog:safepoint`.
+- **End-to-end request latency:** influenced by all of the above, plus queues, CPU, network, locks, and application logic.
 
-### 3.2. Allocation stall
+### 3.2. Allocation Stalls
 
-**Allocation stall** là thời gian thread đang cấp phát đối tượng phải **chờ bộ nhớ khả dụng**. Với ZGC, collector làm nhiều công việc concurrently để giảm STW pause, nhưng nó vẫn cần **heap headroom** cho allocations trong lúc GC reclaim. Nếu allocation rate cao, heap quá chật hoặc concurrent GC thiếu CPU, mutator có thể chờ. JFR event **`jdk.ZAllocationStall`** và các unified GC log messages có thể chứng minh tình huống này.
+An **allocation stall** is the time an allocating thread must **wait for available heap memory**. With ZGC, the collector works concurrently to minimize STW pauses, yet it still requires **heap headroom** for allocations while GC reclaims. When allocation rate is high, the heap is tight, or concurrent GC lacks CPU, mutators can wait. JFR's **`jdk.ZAllocationStall`** event and unified GC log messages can expose this condition.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 ZGC STW pause        = 0.15 ms
 Thread A allocation stall = 18 ms
-Request trên Thread A     = 21 ms
+Request on Thread A       = 21 ms
 
-Kết luận đúng: pause ngắn nhưng allocation stall làm request chậm.
-Kết luận sai: GC hoàn toàn không gây latency vì pause <1ms.
+Right conclusion: pauses were short, yet an allocation stall slowed the request.
+Wrong conclusion: GC caused zero latency because pause <1ms.
 ~~~
 
-Đừng nhầm:
-- **Queue wait**: request chờ worker, có thể không liên quan GC trực tiếp.
-- **Java lock contention**: chờ mutex/monitor.
-- **OS scheduling**: không được CPU hoặc bị container throttled.
-- **TLAB refill/slow path**: không tự động đồng nghĩa ZGC allocation stall.
-- **OutOfMemoryError**: trạng thái allocation fail; không phải latency đo bình thường.
-- **GC concurrent cycle duration**: không bằng STW downtime.
+Do not confuse with:
+- **Queue wait**: request waiting for a worker, not necessarily directly GC-related.
+- **Java lock contention**: waiting on a mutex/monitor.
+- **OS scheduling**: lacking CPU or container CPU throttling.
+- **TLAB refill / slow path**: not automatically synonymous with a ZGC allocation stall.
+- **OutOfMemoryError**: allocation failure state, not normal latency measurement.
+- **GC concurrent cycle duration**: not equal to STW downtime.
 
-Một hệ thống có thể nhận **0 `jdk.ZAllocationStall` events** vì chưa gặp pressure, chưa bật event, runtime/collector không phát nó hoặc threshold lọc event; **zero event không chứng minh zero stalls**.
+A system may record **0 `jdk.ZAllocationStall` events** because it faced no pressure, the event was disabled, the runtime/collector does not emit it, or a threshold filtered it; **zero events do not prove zero stalls**.
 
-### 3.3. G1 và ZGC ở JDK hiện hành
+### 3.3. G1 and ZGC in Current JDKs
 
-**G1** cân bằng throughput và pause goals; `-XX:MaxGCPauseMillis` chỉ là mục tiêu **mềm**, không phải hard real-time guarantee. Nếu thấy G1 Full GC/evacuation failure/humongous allocations, xem heap/live set và log trước khi điều chỉnh flags.
+**G1** balances throughput and pause goals; `-XX:MaxGCPauseMillis` is only a **soft** target, not a hard real-time guarantee. If you observe G1 Full GC, evacuation failures, or humongous allocations, examine heap/live set and logs before tweaking flags.
 
-**ZGC** giảm STW bằng concurrent work, có thể đánh đổi CPU, throughput và memory footprint; cần heap đủ cho **live set + allocations khi GC đang hoạt động**. Từ **JDK 24**, ZGC chỉ còn generational mode, không cấu hình `ZGenerational`. Java 11 cho phép test G1 một cách phổ biến; ZGC trên JDK 11 cần kiểm version/vendor/platform, không áp lệnh ZGC production của JDK 24 vào một build Java 11 bất kỳ.
+**ZGC** cuts STW via concurrent work, potentially trading CPU, throughput, and memory footprint; it needs enough heap for **live set + allocations while GC runs**. Starting in **JDK 24**, ZGC is generational-only—do not configure `ZGenerational`. Java 11 supports testing G1 portably; ZGC on JDK 11 requires checking version/vendor/platform, never applying JDK 24 production ZGC commands blindly to an arbitrary Java 11 build.
 
-**Chỉ khi benchmark end-to-end qua nhiều lần chạy** mới so sánh được sự đánh đổi collector ở workload đó.
+**Only multi-run end-to-end benchmarks** reveal collector trade-offs for a given workload.
 
-## 4. Chương trình Java 11: open-loop load, percentile và bounded queue
+## 4. Java 11 Program: Open-Loop Load, Percentiles, and Bounded Queue
 
-### 4.1. Thiết kế
+### 4.1. Design
 
 File `GcTailLatencyLab.java`:
 
-- `selftest` kiểm nearest-rank percentile và phân rã thời gian bằng dữ liệu cố định.
-- Chế độ đo nhận `ratePerSecond seconds workers allocKiB`.
-- Producer phát `rate × seconds` slots theo lịch `System.nanoTime`; không chờ tasks cũ hoàn thành.
-- `ThreadPoolExecutor` có số threads cố định và queue có giới hạn; `AbortPolicy` tạo `RejectedExecutionException` khi đầy.
-- Workers cấp phát byte arrays, giữ tối đa 64 arrays để tạo heap allocation pressure.
-- Lưu riêng E2E, queue wait, service time, scheduling lag cho accepted requests.
-- Sau khi drain, báo throughput, rejection rate, percentiles p50/p99/p99.9/max và GC MXBean activity count.
-- Mọi tham số được giới hạn để tránh benchmark tạo hàng triệu tasks hoặc arrays quá lớn vì nhập sai.
+- `selftest` verifies nearest-rank percentiles and time decomposition against fixed inputs.
+- Measurement mode accepts `ratePerSecond seconds workers allocKiB`.
+- Producer dispatches `rate × seconds` slots on a `System.nanoTime` schedule without waiting for prior tasks to complete.
+- `ThreadPoolExecutor` uses fixed threads and a bounded queue; `AbortPolicy` throws `RejectedExecutionException` when full.
+- Workers allocate byte arrays and keep up to 64 arrays to create heap allocation pressure.
+- Stores E2E, queue wait, service time, and scheduling lag separately for accepted requests.
+- After draining, reports throughput, rejection rate, p50/p99/p99.9/max percentiles, and GC MXBean activity counts.
+- All arguments are bounded to prevent accidental benchmarks creating millions of tasks or huge arrays from typos.
 
-Đây là ví dụ độc lập, **không cần HTTP server** hoặc thư viện ngoài.
+This is a standalone example, requiring **no HTTP server** or external libraries.
 
-### 4.2. File GcTailLatencyLab.java
+### 4.2. File `GcTailLatencyLab.java`
 
 ~~~java
 import java.lang.management.GarbageCollectorMXBean;
@@ -421,14 +421,14 @@ public final class GcTailLatencyLab {
 }
 ~~~
 
-### 4.3. Lệnh biên dịch và selftest
+### 4.3. Compile and Selftest Commands
 
 ~~~bash
 javac --release 11 -encoding UTF-8 GcTailLatencyLab.java
 java GcTailLatencyLab selftest
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 PASS nearest-rank percentile boundaries
@@ -437,9 +437,9 @@ PASS open-loop schedule arithmetic
 ALL LATENCY MATH TESTS PASSED
 ~~~
 
-Kiểm thử xác nhận ví dụ planned due 1.000s, enqueue 1.004s, start 1.012s, finish 1.019s tạo producer lag **4ms**, queue wait **8ms**, service **7ms**, E2E **19ms**. Nắm vững cách phân rã này giúp tránh quy mọi p99 E2E spike cho GC.
+The test verifies that planned due 1.000s, enqueue 1.004s, start 1.012s, and finish 1.019s yield producer lag **4ms**, queue wait **8ms**, service **7ms**, and E2E **19ms**. Mastering this breakdown keeps you from blaming every E2E p99 spike on GC.
 
-### 4.4. Chạy benchmark có GC logs
+### 4.4. Running the Benchmark with GC Logs
 
 ~~~bash
 # G1:
@@ -447,15 +447,15 @@ java -Xms128m -Xmx128m -XX:+UseG1GC \
   -Xlog:gc*,safepoint:file=g1-gc.log:time,uptime,level,tags \
   -cp . GcTailLatencyLab 600 5 4 128
 
-# ZGC trên JDK production-ready, ví dụ JDK 24+:
+# ZGC on a production-ready JDK, e.g. JDK 24+:
 java -Xms128m -Xmx128m -XX:+UseZGC \
   -Xlog:gc*,safepoint:file=zgc-gc.log:time,uptime,level,tags \
   -cp . GcTailLatencyLab 600 5 4 128
 ~~~
 
-Các tham số `600 5 4 128` tương ứng **600 arrivals/giây, 5 giây, 4 workers, 128KiB allocation mỗi accepted task**. `-Xms128m -Xmx128m` chỉ là cấu hình minh họa pressure, **không phải khuyến nghị heap size của production**. Vì công việc trong benchmark rất nhỏ, scheduling lag của producer và JIT/GC cũng có thể đóng góp đáng kể.
+Parameters `600 5 4 128` mean **600 arrivals/second, 5 seconds, 4 workers, 128 KiB allocation per accepted task**. `-Xms128m -Xmx128m` only illustrates memory pressure, **not a production heap recommendation**. Since task work is tiny, producer scheduling lag and JIT/GC can contribute significantly.
 
-Trên **JDK 24**, bản code đã được kiểm với lệnh `javac --release 11` và chạy cả G1 lẫn ZGC ở **600 req/s, 2 giây, 4 workers, 128KiB**. Số liệu ở một lần chạy:
+On **JDK 24**, the code was checked with `javac --release 11` and run on both G1 and ZGC at **600 req/s, 2 seconds, 4 workers, 128 KiB**. Numbers from one run:
 
 ~~~text
 # G1:
@@ -473,26 +473,26 @@ E2E_FROM_PLANNED_ARRIVAL: p50=0.812ms p99=2.193ms p99.9=3.332ms max=4.806ms
 GC_MXBEAN_COLLECTION_DELTA=22 (not an allocation-stall counter)
 ~~~
 
-**Chỉ là số liệu quan sát, không phải expected stdout hay so sánh đáng tin giữa hai collector.** Mỗi lần chạy sẽ thay đổi. Chương trình thực tế còn in percentiles `QUEUE_WAIT`, `SERVICE_TIME` và `PRODUCER_SCHEDULING_LAG` cùng dòng kết thúc:
+**These are purely observed numbers, not expected stdout or a reliable comparison between the two collectors.** Every run will vary. The real program also prints percentiles for `QUEUE_WAIT`, `SERVICE_TIME`, and `PRODUCER_SCHEDULING_LAG`, ending with:
 
 ~~~text
 ALL GC LATENCY WORKLOAD CHECKS PASSED
 ~~~
 
-**MXBean chú ý:** số lần collection của G1, ZGC có thể dùng beans cho **cycles và pauses** với semantics khác nhau; không nói rằng 22 của ZGC là «GC tệ hơn 3 của G1». Muốn so STW, xem GC pause events/durations riêng.
+**MXBean note:** G1 and ZGC collection counts may track **cycles and pauses** with different semantics; never say ZGC's 22 is “worse GC than G1's 3”. To compare STW, inspect GC pause events/durations directly.
 
-## 5. Thu bằng chứng allocation stall qua JFR
+## 5. Capturing Allocation Stall Evidence via JFR
 
-### 5.1. Hai loại event
+### 5.1. Two Event Types
 
-- **`jdk.GCPhasePause`:** một nhóm event chứa thời lượng pause phase, không phải toàn bộ GC cycle duration.
-- **`jdk.ZAllocationStall`:** event đặc thù ZGC khi thread phải chờ memory để cấp phát. Nó không là counter chung cho mọi GC hoặc mọi slow allocation.
+- **`jdk.GCPhasePause`:** an event group reporting pause-phase duration, not the full GC cycle duration.
+- **`jdk.ZAllocationStall`:** a ZGC-specific event emitted when a thread must wait for memory to allocate. It is not a universal counter across all GCs or slow allocations.
 
-Event type có thể xuất hiện trong danh sách metadata ngay cả khi **collector đang chạy không phát event đó**; `available=true` không đồng nghĩa đã có stall. Khi cần nhìn **stalls ngắn**, cấu hình `withThreshold(Duration.ZERO)` để tránh threshold mặc định lọc chúng. JFR và bản thân việc thu thập cũng tốn tài nguyên; khi benchmark so collectors, cần cùng instrumentation và cân nhắc đo cả chạy có/không có JFR.
+An event type may appear in metadata even when the **running collector does not emit it**; `available=true` does not mean a stall occurred. To observe **short stalls**, configure `withThreshold(Duration.ZERO)` so default thresholds do not filter them out. JFR and capture itself consume resources; when benchmarking collectors, match instrumentation and consider measuring with and without JFR.
 
-### 5.2. Chương trình GcJfrCapture.java
+### 5.2. Program `GcJfrCapture.java`
 
-Ví dụ này sử dụng chương trình `GcTailLatencyLab` ở trên, tạo `Recording`, enable những event type có metadata, dump file `.jfr` và **đọc streaming** để hạn chế memory footprint so với `RecordingFile.readAllEvents`:
+This example invokes `GcTailLatencyLab`, creates a `Recording`, enables event types present in metadata, dumps a `.jfr` file, and **reads via streaming** to keep memory footprint smaller than `RecordingFile.readAllEvents`:
 
 ~~~java
 import java.nio.file.Path;
@@ -579,7 +579,7 @@ public final class GcJfrCapture {
 }
 ~~~
 
-### 5.3. Chạy cả workload và JFR
+### 5.3. Running Workload and JFR Together
 
 ~~~bash
 javac --release 11 --add-modules jdk.jfr -encoding UTF-8 \
@@ -592,29 +592,29 @@ java --add-modules jdk.jfr -Xms128m -Xmx128m -XX:+UseZGC \
   -cp . GcJfrCapture zgc-evidence.jfr 600 5 4 128
 ~~~
 
-**Dòng kết thúc ổn định khi JFR test thành công:**
+**Stable closing lines when JFR test succeeds:**
 
 ~~~text
 NOTE: zero events is not proof of zero GC cost or zero stalls; check collector, settings and load
 ALL JFR EVIDENCE CHECKS PASSED
 ~~~
 
-`JFR_GC_PHASE_PAUSE` và `JFR_Z_ALLOCATION_STALL` có **count/sumMs/maxMs thay đổi** theo runtime/load, vì vậy **không có expected exact numbers**. Ngay cả khi `available=true` và `count=0`, vẫn cần kiểm workload, GC hiện hành, threshold và các events thực được ghi. Đừng lấy **tổng thread-stall durations** làm wall-clock downtime: nếu 8 threads cùng stall 10ms, tổng có thể là 80 thread-ms dù wall clock chỉ khoảng 10ms.
+`JFR_GC_PHASE_PAUSE` and `JFR_Z_ALLOCATION_STALL` have **varying count/sumMs/maxMs** depending on runtime and load, so **there are no fixed expected numbers**. Even when `available=true` and `count=0`, still check the workload, active GC, thresholds, and actual captured events. Never treat **summed thread-stall durations** as wall-clock downtime: if 8 threads each stall for 10 ms simultaneously, the sum can be 80 thread-ms while wall clock was only ~10 ms.
 
 ### 5.4. JFR CLI
 
-Có thể kiểm file đã ghi:
+You can inspect the recorded file:
 
 ~~~bash
 jfr summary zgc-evidence.jfr
 jfr print --events jdk.ZAllocationStall,jdk.GCPhasePause zgc-evidence.jfr
 ~~~
 
-Trên JDK hỗ trợ, `jfr view` cho phép các bảng tổng hợp. Chọn lọc events/đầu ra cho file lớn; không in file JFR có dữ liệu nhạy cảm vào log công khai. File JFR có thể chứa stack traces, thread/class names và business metadata; quản lý quyền đọc và retention.
+On supporting JDKs, `jfr view` prints summary tables. Filter events/output for large files; never dump JFR files with sensitive data into public logs. JFR files can contain stack traces, thread/class names, and business metadata; manage read permissions and retention.
 
-## 6. Unified GC logging và timeline
+## 6. Unified GC Logging and Timeline
 
-Dùng các flags được hỗ trợ bởi HotSpot hiện hành:
+Use flags supported by current HotSpot:
 
 ~~~bash
 java -Xlog:help
@@ -630,26 +630,26 @@ java -XX:+UseZGC -Xms128m -Xmx128m \
   -cp . GcTailLatencyLab 600 5 4 128
 ~~~
 
-`gc*` chứa các GC tag combinations; `safepoint` cho thông tin các lần application threads được dừng. `gc+alloc=debug` hữu ích trên những ZGC builds có messages về allocation stalls; **log tags/format có thể khác giữa JDK versions**, cần dùng `-Xlog:help` và tránh parser dựa trên một thông điệp cố định.
+`gc*` covers GC tag combinations; `safepoint` shows intervals where application threads halted. `gc+alloc=debug` helps on ZGC builds emitting allocation-stall messages; **log tags/formats vary across JDK versions**, so check `-Xlog:help` and avoid parsers hardcoded to one fixed message.
 
-| Bằng chứng | Cần đọc |
+| Evidence | What to Read |
 | --- | --- |
-| G1 `Pause Young`, `Pause Full` | Stop-the-world pause duration, cause, Full GC/evacuation failure. |
-| ZGC `Pause ...` | Những phần STW ngắn, không dùng toàn cycle duration thay thế. |
-| ZGC `Concurrent ...` | Công việc đồng thời; không mặc định dừng tất cả requests suốt thời gian đó. |
-| `Allocation Stall` lines / JFR ZAllocationStall | Mutator chờ memory, có thể kéo tail dù pause thấp. |
-| `gc+heap` | Heap used/capacity và headroom. |
-| `gc+cpu` | `User/Sys/Real`, gợi ý CPU/OS scheduling. |
-| `safepoint` | Những lần JVM dừng mutators do GC hoặc công việc khác. |
-| JFR `jdk.ThreadPark` / monitor events (nếu bật) | Queue/lock waits không tự là GC. |
+| G1 `Pause Young`, `Pause Full` | Stop-the-world pause duration, cause, Full GC / evacuation failure. |
+| ZGC `Pause ...` | Brief STW segments; do not substitute full cycle duration. |
+| ZGC `Concurrent ...` | Concurrent work; does not halt all requests for that duration by default. |
+| `Allocation Stall` lines / JFR `ZAllocationStall` | Mutators waiting for memory; can stretch the tail despite low pauses. |
+| `gc+heap` | Heap used/capacity and headroom. |
+| `gc+cpu` | `User/Sys/Real`, hinting at CPU/OS scheduling. |
+| `safepoint` | JVM halts of mutators for GC or other VM operations. |
+| JFR `jdk.ThreadPark` / monitor events (if enabled) | Queue/lock waits not inherently caused by GC. |
 
-**Đối chiếu timestamp mới đủ chứng cứ.** `System.nanoTime` là monotonic clock trong process; GC log thường có uptime/wall-clock decorators và JFR có timestamps riêng. Khi ghép với client trace khác host, cần một time mapping/correlation đúng, không tự xem `nanoTime` là epoch milliseconds.
+**Timestamp correlation is essential for proof.** `System.nanoTime` is an in-process monotonic clock; GC logs carry uptime/wall-clock decorators and JFR carries its own timestamps. When aligning with client traces on another host, use proper time mapping/correlation rather than treating `nanoTime` as epoch milliseconds.
 
-## 7. Quy trình benchmark thực tế
+## 7. Practical Benchmarking Workflow
 
-### 7.1. Đặt SLO trước khi đo
+### 7.1. Set SLOs Before Measuring
 
-Ví dụ **minh họa** cho một API:
+**Illustrative** example for an API:
 
 ~~~text
 Offered sustained load   = 1,500 requests/second
@@ -660,131 +660,131 @@ Rejected/timeout/failed  <= 0.1%
 CPU and memory           <= allocated capacity; no OOM
 ~~~
 
-Đây không phải SLO mặc định cho ứng dụng Java; mỗi hệ thống có yêu cầu riêng. Nếu request timeout hoặc reject, **không bỏ hẳn khỏi báo cáo**; quy định rõ chúng tính vào SLO failure budget và cách đo tail với incomplete requests.
+This is not a universal default SLO for Java apps; every system has its own requirements. If requests time out or are rejected, **never silently omit them from reports**; specify how they count against the error budget and how incomplete requests affect tail metrics.
 
-### 7.2. Kịch bản tối thiểu
+### 7.2. Minimum Scenarios
 
-1. **Baseline:** không có load pressure/hoặc rate thấp hơn capacity; quan sát service time và GC bình thường.
-2. **Sustained:** rate mục tiêu đủ dài để có nhiều GC cycles sau warm-up.
-3. **Burst:** traffic đột ngột cao hơn baseline; xem queue buildup, allocation spikes và tail.
-4. **Overload:** vượt capacity có kiểm soát; phải thấy rejection/timeout, throughput collapse và drain behavior.
-5. **Live-set change:** giữ cache/object graph sống lâu hơn, xem headroom và concurrent collector.
-6. **Memory pressure:** thử heap sizes thích hợp với sản phẩm, tránh chỉ chạy 128MiB demo rồi khẳng định scalability.
-7. **Multi-trial:** ít nhất vài repetitions mỗi cấu hình, thay đổi thứ tự G1/ZGC để hạn chế time-dependent noise.
-8. **Independent load client:** đủ CPU/connection slots, không coordinated omission, log dropped arrivals.
-9. **Same runtime:** JDK vendor/build/OS, CPU quota, GC log/JFR settings, heap, threads và request mix đều được ghi nhận.
-10. **Decision:** chọn theo application SLO + throughput + error rate + headroom, không theo mỗi GC pause.
+1. **Baseline:** no overload pressure / well below capacity; observe normal service time and GC.
+2. **Sustained:** target rate long enough for many GC cycles after warm-up.
+3. **Burst:** sudden traffic spike above baseline; inspect queue buildup, allocation spikes, and tail.
+4. **Overload:** controlled exceedance of capacity; observe rejections/timeouts, throughput collapse, and drain behavior.
+5. **Live-set shift:** retain caches/object graphs longer; observe headroom and concurrent collectors.
+6. **Memory pressure:** test production-realistic heap sizes, rather than running only a 128 MiB demo and claiming scalability.
+7. **Multi-trial:** at least several repetitions per setup, alternating G1/ZGC order to reduce time-dependent noise.
+8. **Independent load client:** ample CPU/connections, free of coordinated omission, logging dropped arrivals.
+9. **Identical runtime:** record JDK vendor/build/OS, CPU quota, GC log/JFR settings, heap, threads, and request mix.
+10. **Decision:** choose based on application SLO + throughput + error rate + headroom, not GC pauses alone.
 
-### 7.3. Đối chiếu CPU và allocation
+### 7.3. Correlating CPU and Allocations
 
-Nếu p99 tăng nhưng GC pause không tăng, kiểm:
-- CPU throttling container, host utilization, run queue;
-- Java monitors/locks và thread pool queue;
-- OS page faults/heap commit/uncommit;
-- Memory headroom và ZGC allocation-stall events;
-- Allocation rate cao khiến GC concurrent không theo kịp;
-- Large objects, humongous G1 allocations hoặc Full GC;
-- JIT warm-up, deoptimization, class loading và noisy neighbors.
+If p99 rises without GC pauses rising, inspect:
+- Container CPU throttling, host utilization, run queue;
+- Java monitors/locks and thread-pool queues;
+- OS page faults and heap commit/uncommit;
+- Memory headroom and ZGC allocation-stall events;
+- High allocation rates causing concurrent GC to fall behind;
+- Large objects, G1 humongous allocations, or Full GC;
+- JIT warm-up, deoptimization, class loading, and noisy neighbors.
 
-Tăng `-Xmx` có thể giúp **nếu đúng là thiếu heap headroom**, nhưng tiêu tốn RAM; `-Xms = -Xmx` và `-XX:+AlwaysPreTouch` có thể giảm các độ trễ do commit/page-in trong một số tình huống và tăng startup/memory footprint. **Không đổ tất cả lỗi cho GC** và không bật nhiều tuning flags khi chưa có log chứng minh.
+Raising `-Xmx` helps **if lack of heap headroom is truly the cause**, at the cost of RAM; `-Xms = -Xmx` and `-XX:+AlwaysPreTouch` can cut commit/page-in delays in some scenarios while raising startup time and footprint. **Never blame everything on GC**, and never flip multiple tuning flags without supporting log evidence.
 
-## 8. Hướng xử lý theo triệu chứng
+## 8. Troubleshooting by Symptom
 
-| Hiện tượng | Giả thuyết cần xác minh |
+| Symptom | Hypothesis to Verify |
 | --- | --- |
-| GC STW thấp, p99.9 cao, ZGC allocation stalls có | Allocation không có sẵn memory; thử tăng headroom, giảm allocation rate, kiểm CPU concurrent GC. |
-| GC STW cao trùng request tail spikes | Có thể liên quan pause; so timestamps, queue wait, GC cause. |
-| Service p99 thấp nhưng E2E p99 cao | Queue hoặc producer/OS scheduling là nguồn trễ lớn. |
-| p99 tốt, rejection rate tăng | Accepted-only histogram che lỗi; SLO có thể fail. |
-| Offered rate tăng, completed throughput đứng yên | Capacity saturation/queue/reject/generator bottleneck. |
-| G1 Full GC/evacuation failure | Heap pressure, humongous allocations, allocation rate và live-set cần điều tra. |
-| JFR type ZAllocationStall available, count=0 | Chưa đủ chứng minh không stall; event type không nhất thiết emitted bởi current collector. |
-| `GC_MXBEAN_COLLECTION_DELTA` ZGC lớn hơn G1 | Không đủ kết luận: beans có thể đại diện cycle/pauses khác nhau. |
-| Application chậm, logs GC bình thường | OS/network/locks/IO/CPU/JIT có thể chi phối. |
+| Low GC STW, high p99.9, ZGC allocation stalls present | Allocators lacked memory; try more headroom, cut allocation rate, check concurrent GC CPU. |
+| High GC STW coinciding with request tail spikes | Likely pause-related; compare timestamps, queue wait, GC cause. |
+| Low service p99 yet high E2E p99 | Queueing or producer/OS scheduling is the major delay source. |
+| Good p99, rising rejection rate | Accepted-only histogram hides errors; SLO may be failing. |
+| Offered rate rises, completed throughput plateaus | Capacity saturation, queue/rejection, or generator bottleneck. |
+| G1 Full GC / evacuation failure | Investigate heap pressure, humongous allocations, allocation rate, and live set. |
+| JFR `ZAllocationStall` available, count=0 | Not enough to prove zero stalls; event may not be emitted by current collector/settings. |
+| `GC_MXBEAN_COLLECTION_DELTA` higher on ZGC than G1 | Inconclusive: beans can represent different cycles/pauses. |
+| Slow application, normal GC logs | OS, network, locks, I/O, CPU, or JIT may dominate. |
 
-Cần chú ý **p99(E2E) không phải tổng p99 các thành phần**. Thay vì cộng các percentiles, trích những request thực sự chậm nhất, tìm timeline của chúng, sau đó xem GC log/JFR trong cùng thời điểm.
+Remember that **p99(E2E) is not the sum of component p99s**. Instead of summing percentiles, isolate the slowest individual requests, examine their timelines, and inspect GC logs/JFR at those exact timestamps.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Chỉ đo GC pause và gọi đó là user latency.** Request có thể chậm do allocation stall hoặc queueing.
-2. **Lấy toàn bộ ZGC cycle duration làm STW pause.** Concurrent work không dừng toàn JVM suốt cycle.
-3. **Bỏ qua coordinated omission** khi generator closed-loop ngừng gửi lúc server bị stall.
-4. **Không báo rejected/timeout** và tuyên bố p99 accepted là p99 mọi request.
-5. **Trung bình p99 của nhiều máy/time windows** thay vì merge histograms/raw samples.
-6. **Đo p99.9 trên quá ít request**, không có khoảng tin cậy hay repetitions.
-7. **Nhầm service time với E2E**, bỏ qua queue và scheduled arrival.
-8. **Dùng `System.currentTimeMillis` để đo microsecond duration** thay vì `System.nanoTime`.
-9. **Bỏ qua producer lag** của load generator chung JVM và coi mọi spike là server.
-10. **Nhầm MXBean collection count với số pause cùng ý nghĩa giữa collectors**.
-11. **Coi 0 JFR ZAllocationStall là 0 allocation stalls** mà không kiểm event settings, collector.
-12. **Cộng thread-stall durations của nhiều threads thành wall-clock downtime**.
-13. **Tuning `-XX:MaxGCPauseMillis` như hard realtime guarantee** dù đây là soft goal.
-14. **Không cố định heap/JDK/CPU quota** khi so G1 với ZGC.
-15. **Đem behavior ZGC experimental JDK11 so trực tiếp với JDK24 generational** như cùng implementation.
-16. **Dùng `ZGenerational` trên JDK24+** dù đã bị xóa.
-17. **Chạy cả hai benchmarks đồng thời trên một host** làm GC/CPU cạnh tranh.
-18. **Không warm-up** và chỉ chạy thử 1–2 giây để quyết định sản phẩm.
-19. **Chạy load generator thiếu CPU**, bỏ mất planned arrivals mà không báo dropped iterations.
-20. **Coi allocation rate cao là memory leak** mà không có retained heap/reachability evidence.
-21. **Đọc toàn bộ JFR file lớn vào RAM** thay vì streaming.
-22. **Không giới hạn logs/tracing** khiến chính công cụ đo tạo ra overhead.
-23. **Log dữ liệu nhạy cảm** trong stack trace/request metadata ra file JFR không kiểm soát quyền.
-24. **Tự thay hàng loạt GC tuning flags trước khi xác định bottleneck**.
-25. **Bỏ qua total successful throughput** khi chấm collector chỉ theo minimum pause.
-26. **Không kiểm allocated heap headroom và concurrent GC CPU** khi có ZGC stalls.
+1. **Measuring only GC pauses and calling it user latency.** Requests can stall on allocations or queues.
+2. **Treating total ZGC cycle duration as STW pause.** Concurrent work does not halt the JVM for the entire cycle.
+3. **Ignoring coordinated omission** when a closed-loop generator pauses while the server stalls.
+4. **Omitting rejected/timed-out requests** and presenting accepted p99 as all-request p99.
+5. **Averaging p99s across hosts or time windows** instead of merging histograms or raw samples.
+6. **Computing p99.9 from too few requests**, without confidence intervals or repetitions.
+7. **Confusing service time with E2E**, ignoring queueing and scheduled arrival.
+8. **Using `System.currentTimeMillis` for microsecond durations** instead of `System.nanoTime`.
+9. **Ignoring producer lag** in an in-JVM load generator and blaming every spike on the server.
+10. **Treating MXBean collection counts as identical pause counts across collectors**.
+11. **Assuming 0 JFR `ZAllocationStall` events proves 0 allocation stalls** without verifying event settings and collector.
+12. **Summing thread-stall durations across threads into wall-clock downtime**.
+13. **Tuning `-XX:MaxGCPauseMillis` as a hard real-time guarantee** even though it is a soft goal.
+14. **Failing to fix heap/JDK/CPU quotas** when comparing G1 against ZGC.
+15. **Directly equating JDK 11 experimental ZGC behavior with JDK 24 generational ZGC** as the same implementation.
+16. **Using `ZGenerational` on JDK 24+** despite its removal.
+17. **Running both benchmarks concurrently on one host**, causing GC/CPU contention.
+18. **Skipping warm-up** and running 1–2 second tests to make production decisions.
+19. **Starving the load generator of CPU**, silently dropping planned arrivals without reporting.
+20. **Calling high allocation rate a memory leak** without retained-heap/reachability proof.
+21. **Loading huge JFR files completely into RAM** instead of streaming.
+22. **Leaving unbounded logging/tracing enabled** so measurement overhead distorts results.
+23. **Logging sensitive data** inside stack traces/request metadata to unsecured JFR files.
+24. **Flipping multiple GC tuning flags before identifying the bottleneck**.
+25. **Ignoring total successful throughput** while scoring collectors solely on minimum pause.
+26. **Failing to inspect heap headroom and concurrent GC CPU** during ZGC stalls.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-**1.** p99.9 là gì? — Percentile 99,9%; không có nghĩa mọi request đều nhỏ hơn giá trị, và cần nhiều observations để ước lượng ổn định.
+**1.** What is p99.9? — The 99.9th percentile; it does not mean every request is below it, and requires large sample sizes for stable estimation.
 
-**2.** p99 E2E có bằng p99(queue) + p99(service) không? — Không. Các percentile của biến khác nhau không cộng được như duration của một request cụ thể.
+**2.** Does p99 E2E equal p99(queue) + p99(service)? — No. Percentiles of distinct variables do not add like the durations of a single request.
 
-**3.** Coordinated omission đến từ đâu? — Generator đợi request trước xong rồi mới gửi tiếp; khi server bị dừng, nhiều intended arrivals không được phát/đo.
+**3.** Where does coordinated omission come from? — The generator waits for each request to finish before sending the next; when the server stalls, intended arrivals are neither sent nor measured.
 
-**4.** Open-loop 500 req/s có planned interval bao nhiêu? — **2 ms** giữa slots.
+**4.** What is the planned interval for 500 req/s open-loop? — **2 ms** between slots.
 
-**5.** Vì sao phải báo rejections cùng latency? — Vì requests bị từ chối không có successful completion latency, nên bỏ qua chúng có thể làm histogram trông đẹp giả.
+**5.** Why report rejections alongside latency? — Rejected requests have no successful completion latency, so omitting them makes histograms look artificially good.
 
-**6.** Allocation stall là gì? — Java thread phải **chờ heap memory** để cấp phát, có thể xảy ra khi STW pauses rất ngắn.
+**6.** What is an allocation stall? — A Java thread waiting for **heap memory** to allocate, which can happen even with tiny STW pauses.
 
-**7.** Event ZGC nào có thể hỗ trợ tìm allocation stalls? — `jdk.ZAllocationStall` nếu event type/collector/runtime hỗ trợ và enabled phù hợp.
+**7.** Which ZGC event helps detect allocation stalls? — `jdk.ZAllocationStall` when supported and properly enabled by the collector/runtime.
 
-**8.** `jdk.GCPhasePause` và `jdk.GarbageCollection` có cùng nghĩa duration không? — Không. Một là pause phase, còn GC collection/cycle có thể chứa concurrent work.
+**8.** Do `jdk.GCPhasePause` and `jdk.GarbageCollection` mean the same duration? — No. One is a pause phase, whereas GC collection/cycle can include concurrent work.
 
-**9.** Từ JDK 24, `-XX:+ZGenerational` còn cần không? — Không; tùy chọn đó đã bị loại bỏ, ZGC hiện chỉ generational.
+**9.** From JDK 24 onward, is `-XX:+ZGenerational` still needed? — No; that option was removed and ZGC is now generational-only.
 
-**10.** Vì sao Java compile `--release 11` chưa đủ để xác nhận ZGC Java11 runtime? — Compile target chỉ kiểm source/API; GC phụ thuộc runtime JDK/vendor/version và platform.
+**10.** Why does compiling with `javac --release 11` not verify JDK 11 ZGC runtime behavior? — The compile target only checks source/API; GC depends on the runtime JDK/vendor/version and platform.
 
-**11.** `GC_MXBEAN_COLLECTION_DELTA` có đo thời gian allocation stall không? — Không; đó chỉ là chênh lệch bộ đếm GC MXBeans với semantics tùy implementation.
+**11.** Does `GC_MXBEAN_COLLECTION_DELTA` measure allocation stall time? — No; it is only the delta of GC MXBean counters whose semantics depend on implementation.
 
-**12.** Một request có producer 4ms, queue 8ms, service 7ms thì E2E bao nhiêu? — **19ms** từ planned arrival đến completion.
+**12.** A request has 4 ms producer lag, 8 ms queue wait, and 7 ms service time—what is E2E? — **19 ms** from planned arrival to completion.
 
-**13.** Khi ZGC pause thấp, p99 cao, cần kiểm gì tiếp? — Allocation stalls, heap headroom, concurrent GC CPU, queue wait, OS scheduling và service time.
+**13.** When ZGC pauses are low yet p99 is high, what should you check next? — Allocation stalls, heap headroom, concurrent GC CPU, queue wait, OS scheduling, and service time.
 
-**14.** Có thể kết luận collector tốt nhất từ benchmark 2 giây không? — Không; cần warm-up, sustained/burst, sample size, repetitions và application SLO.
+**14.** Can you pick the best collector from a 2-second benchmark? — No; you need warm-up, sustained/burst load, adequate sample size, repetitions, and application SLOs.
 
-## 11. Checklist hoàn thành
+## 11. Completion Checklist
 
-- [ ] Đặt tiêu chí `p99, p99.9, completed throughput, rejected/timeout rate` trước khi so GC.
-- [ ] Đo từ planned arrival trong open-loop hoặc dùng load generator độc lập phù hợp thực tế.
-- [ ] Kiểm toán percentile nearest-rank và số samples đủ lớn.
-- [ ] Báo accepted/completed/rejected, không chỉ successful histogram.
-- [ ] Phân rã E2E, queue wait, service time và producer scheduling lag.
-- [ ] Phân biệt ZGC concurrent cycle, STW pause và allocation stall.
-- [ ] Thu `-Xlog:gc*,safepoint`, JFR GCPhasePause và ZAllocationStall nếu có.
-- [ ] Không suy ra «không stall» từ event count bằng 0 khi chưa kiểm configuration.
-- [ ] Không so MXBean counts G1 và ZGC như cùng một đơn vị pauses.
-- [ ] Chạy `javac --release 11` và cả selftest, G1/ZGC runs phù hợp runtime.
-- [ ] Test đủ lâu và lặp lại; tránh kết luận từ 2-second in-process demonstration.
-- [ ] Ghi JDK vendor/version, heap, GC flags, CPU quota, allocation/live set, errors.
-- [ ] Không dùng flags cũ `ZGenerational` trên JDK 24+.
-- [ ] Bảo vệ dữ liệu nhạy cảm trong logs/JFR, quản lý retention và read permissions.
+- [ ] Defined criteria for `p99, p99.9, completed throughput, rejected/timeout rate` before comparing GCs.
+- [ ] Measured from planned arrival in open-loop or used a proper independent load generator.
+- [ ] Verified nearest-rank percentile logic and sufficient sample counts.
+- [ ] Reported accepted/completed/rejected counts, not solely the successful histogram.
+- [ ] Decomposed E2E, queue wait, service time, and producer scheduling lag.
+- [ ] Separated ZGC concurrent cycles, STW pauses, and allocation stalls.
+- [ ] Captured `-Xlog:gc*,safepoint`, JFR `GCPhasePause`, and `ZAllocationStall` when applicable.
+- [ ] Did not infer “no stalls” from zero events without checking configuration.
+- [ ] Did not compare G1 and ZGC MXBean counts as identical units of pauses.
+- [ ] Ran `javac --release 11`, selftest, and runtime-appropriate G1/ZGC runs.
+- [ ] Tested long enough with repetitions; avoided deciding from a 2-second in-process demo.
+- [ ] Recorded JDK vendor/version, heap, GC flags, CPU quota, allocation/live set, and errors.
+- [ ] Avoided obsolete `ZGenerational` flags on JDK 24+.
+- [ ] Safeguarded sensitive data in logs/JFR with proper retention and read permissions.
 
-## 12. Tài liệu hiện hành và chính thức
+## 12. Current and Official References
 
-1. [Java SE 11 HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/11/gctuning/) — throughput và latency.
-2. [Java SE 26 HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/) — collectors và hướng tuning mới.
-3. [Java SE 26 G1 GC Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html) — Full GC, pauses, heap and CPU.
+1. [Java SE 11 HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/11/gctuning/) — throughput and latency.
+2. [Java SE 26 HotSpot VM Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/26/gctuning/) — collectors and modern tuning guidance.
+3. [Java SE 26 G1 GC Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html) — Full GC, pauses, heap, and CPU.
 4. [Java SE 24 Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — concurrent GC, headroom, `ZGenerational` removed.
 5. [OpenJDK JEP 490 — Remove the Non-Generational Mode of ZGC](https://openjdk.org/jeps/490).
 6. [Java SE 11 java tool — Unified logging -Xlog](https://docs.oracle.com/en/java/javase/11/tools/java.html).
@@ -792,6 +792,6 @@ Cần chú ý **p99(E2E) không phải tổng p99 các thành phần**. Thay vì
 8. [Java SE 11 JFR RecordingFile API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
 9. [Java SE 11 GarbageCollectorMXBean API](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html).
 10. [Java SE 25 jfr CLI command reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html).
-11. [Inside Java — How ZGC Allocates Memory for the Java Heap](https://inside.java/2025/04/17/zgc-deep-dive/) — allocation stall khi JVM thiếu bộ nhớ cấp phát.
+11. [Inside Java — How ZGC Allocates Memory for the Java Heap](https://inside.java/2025/04/17/zgc-deep-dive/) — allocation stalls when the JVM runs short on allocatable memory.
 12. [HdrHistogram JavaDoc — coordinated omission correction](https://hdrhistogram.github.io/HdrHistogram/JavaDoc/).
-13. [JFR event catalog JDK versions](https://sap.github.io/jfrevents/) — kiểm metadata event `jdk.ZAllocationStall` theo bản JDK.
+13. [JFR event catalog JDK versions](https://sap.github.io/jfrevents/) — verify `jdk.ZAllocationStall` event metadata per JDK release.

@@ -1,71 +1,71 @@
-# Hành vi trên nguồn rỗng và ngoại lệ ở thao tác kết thúc của Stream (Java 8+)
+# Empty-Source Behavior and Exceptions in Stream Terminal Operations (Java 8+)
 
-## 1. Hiểu đúng “Stream rỗng” và thao tác kết thúc
+## 1. Understanding "Empty Stream" and Terminal Operations
 
-Một `Stream<T>` rỗng là luồng không có phần tử nào để xử lý. Trường hợp này xuất hiện khi nguồn ban đầu rỗng (`Collections.emptyList().stream()`, `Stream.empty()`), hoặc khi các thao tác trung gian như `filter` loại bỏ toàn bộ phần tử. Cả hai tình huống đều dẫn đến **cùng quy tắc kết quả** ở thao tác kết thúc (terminal operation).
+An empty `Stream<T>` is a stream with zero elements to process. This occurs when the initial source is empty (`Collections.emptyList().stream()`, `Stream.empty()`), or when intermediate operations like `filter` eliminate all elements. Both cases lead to the **exact same result rules** at the terminal operation.
 
-Pipeline của Stream có dạng:
+A Stream pipeline has the form:
 
 ```text
-Nguồn (Collection/array/...) → 0 hoặc nhiều intermediate operations → terminal operation
+Source (Collection/array/...) → 0 or more intermediate operations → terminal operation
 ```
 
-- `filter`, `map`, `sorted`... thường là thao tác trung gian, thực thi lười (lazy).
-- `count`, `collect`, `reduce`, `findFirst`, `anyMatch`, `forEach`... là thao tác kết thúc: tạo ra giá trị/kết quả phụ hoặc kích hoạt việc xử lý pipeline.
-- **Stream rỗng tự nó không phải lỗi.** Mỗi terminal operation có hợp đồng riêng: có thao tác trả `0`, có thao tác trả tập hợp rỗng, có thao tác trả `Optional.empty()` và có thao tác trả `true` dù không hề có phần tử.
-- **Một Stream chỉ dành cho một chuỗi xử lý.** Sau khi đã kết thúc, hãy tạo Stream mới từ nguồn nếu muốn tính tiếp. Không tái sử dụng biến Stream đã được tiêu thụ.
+- `filter`, `map`, `sorted`, etc. are intermediate operations, evaluated lazily.
+- `count`, `collect`, `reduce`, `findFirst`, `anyMatch`, `forEach`, etc. are terminal operations: they produce a value/side effect or trigger pipeline execution.
+- **An empty Stream by itself is not an error.** Each terminal operation has its own contract: some return `0`, some return an empty collection, some return `Optional.empty()`, and some return `true` despite zero elements.
+- **A Stream serves only a single processing pass.** Once terminated, create a fresh Stream from the source if further computation is needed. Never reuse a consumed Stream variable.
 
-Khác biệt cần giữ rõ: “không có phần tử”, “một phần tử có giá trị `null`” và “biến nguồn bằng `null`” là ba trạng thái khác nhau; chúng không có chung hành vi ngoại lệ.
+A distinction to keep clear: "no elements", "one element whose value is `null`", and "the source variable itself is `null`" are three separate states; they do not share the same exception behavior.
 
-## 2. Bảng hành vi khi không còn phần tử
+## 2. Behavior Table When Zero Elements Remain
 
-Các kết quả sau áp dụng cho Stream tuần tự hoặc song song khi số phần tử thực sự bằng 0, trừ ghi chú riêng.
+The following results apply to sequential or parallel Streams when the actual element count is 0, unless noted otherwise.
 
-| Terminal operation | Kết quả với Stream rỗng | Ý nghĩa cần nhớ |
+| Terminal operation | Result on empty Stream | Key meaning to remember |
 | --- | --- | --- |
-| `count()` | `0L` | Đếm phần tử; không trả `Optional`. |
-| `toArray()`, `toArray(String[]::new)` | Mảng độ dài 0 | Không chứa phần tử `null` tự sinh. |
-| `collect(Collectors.toList())` | `List` rỗng | Không dựa vào kiểu triển khai hay khả năng sửa được của List. |
-| `collect(Collectors.toSet())` | `Set` rỗng | Không tự giả định thứ tự. |
-| `collect(Collectors.groupingBy(...))` | `Map` rỗng | Không sinh nhóm/khoá giả khi thiếu phần tử. |
-| `collect(Collectors.joining(","))` | Chuỗi rỗng `""` | Với `joining(",", "[", "]")`, kết quả là `"[]"`. |
-| `findFirst()`, `findAny()` | `Optional.empty()` | Không trả `null` hoặc ném lỗi chỉ vì nguồn rỗng. |
-| `min(comparator)`, `max(comparator)` | `Optional.empty()` | Phải xử lý tình huống không có cực trị. |
-| `reduce(BinaryOperator)` | `Optional.empty()` | Không có phần tử thì không có kết quả giảm. |
-| `reduce(identity, accumulator)` | Chính `identity` | Ví dụ identity `7` thì kết quả là `7`. |
-| `anyMatch(predicate)` | `false` | Không tồn tại phần tử thỏa mãn điều kiện. |
-| `allMatch(predicate)` | `true` | Không có phần tử nào vi phạm điều kiện. |
-| `noneMatch(predicate)` | `true` | Không có phần tử nào thỏa mãn điều kiện. |
-| `forEach(action)`, `forEachOrdered(action)` | Không gọi `action` | Trả về `void`, không sinh phần tử hay thông báo mặc định. |
-| `IntStream.empty().sum()` | `0` | Giá trị trung hòa của phép cộng. |
-| `IntStream.empty().count()` | `0L` | Tương tự `Stream.count()`. |
-| `IntStream.empty().min()/max()` | `OptionalInt.empty()` | Không có số nhỏ nhất/lớn nhất. |
-| `IntStream.empty().average()` | `OptionalDouble.empty()` | Không thể suy ra trung bình từ 0 phần tử. |
+| `count()` | `0L` | Counts elements; does not return `Optional`. |
+| `toArray()`, `toArray(String[]::new)` | Array of length 0 | Contains no auto-generated `null` elements. |
+| `collect(Collectors.toList())` | Empty `List` | Do not rely on the List's concrete implementation type or mutability. |
+| `collect(Collectors.toSet())` | Empty `Set` | Do not assume any ordering. |
+| `collect(Collectors.groupingBy(...))` | Empty `Map` | Does not synthesize dummy groups/keys when elements are absent. |
+| `collect(Collectors.joining(","))` | Empty string `""` | With `joining(",", "[", "]")`, the result is `"[]"`. |
+| `findFirst()`, `findAny()` | `Optional.empty()` | Does not return `null` or throw an error merely because the source is empty. |
+| `min(comparator)`, `max(comparator)` | `Optional.empty()` | Must handle the case where no extreme exists. |
+| `reduce(BinaryOperator)` | `Optional.empty()` | With no elements, there is no reduction result. |
+| `reduce(identity, accumulator)` | `identity` itself | For example, identity `7` yields `7`. |
+| `anyMatch(predicate)` | `false` | No element satisfies the condition. |
+| `allMatch(predicate)` | `true` | No element violates the condition. |
+| `noneMatch(predicate)` | `true` | No element satisfies the condition. |
+| `forEach(action)`, `forEachOrdered(action)` | Does not invoke `action` | Returns `void`, produces no elements or default output. |
+| `IntStream.empty().sum()` | `0` | Additive identity value. |
+| `IntStream.empty().count()` | `0L` | Same as `Stream.count()`. |
+| `IntStream.empty().min()/max()` | `OptionalInt.empty()` | No minimum/maximum number exists. |
+| `IntStream.empty().average()` | `OptionalDouble.empty()` | Cannot compute an average from 0 elements. |
 
-Đặc biệt, `IntStream.empty().summaryStatistics()` vẫn tạo đối tượng thống kê với `count = 0`, `sum = 0`, `average = 0.0`, nhưng `min = Integer.MAX_VALUE` và `max = Integer.MIN_VALUE` là các giá trị khởi tạo. Vì vậy **hãy kiểm tra `getCount() > 0` trước khi sử dụng min/max của summary statistics**. Ngược lại, `IntStream.min()` và `max()` trả `OptionalInt`, thể hiện thiếu kết quả rõ hơn.
+Notably, `IntStream.empty().summaryStatistics()` still constructs a statistics object with `count = 0`, `sum = 0`, `average = 0.0`, while `min = Integer.MAX_VALUE` and `max = Integer.MIN_VALUE` are initial sentinel values. Therefore, **always check `getCount() > 0` before using min/max from summary statistics**. In contrast, `IntStream.min()` and `max()` return `OptionalInt`, representing missing results more explicitly.
 
-### Vì sao `allMatch` và `noneMatch` là `true`?
+### Why Are `allMatch` and `noneMatch` `true`?
 
-Các phép kiểm tra này tuân theo logic định lượng:
+These checks follow quantifier logic:
 
-- `anyMatch(P)` hỏi: “Có **ít nhất một** phần tử thỏa P không?”. Tập rỗng: **không** → `false`.
-- `allMatch(P)` hỏi: “Có phần tử **nào không thỏa** P không?”. Không có phản ví dụ → `true` (chân lý đúng một cách rỗng, *vacuous truth*).
-- `noneMatch(P)` hỏi: “Có phần tử nào thỏa P không?”. Không có → `true`.
+- `anyMatch(P)` asks: "Does **at least one** element satisfy P?" Empty set: **no** → `false`.
+- `allMatch(P)` asks: "Does **any** element **fail** P?" No counterexample exists → `true` (*vacuous truth*).
+- `noneMatch(P)` asks: "Does any element satisfy P?" None exists → `true`.
 
-Trên Stream rỗng, cả ba thao tác **không gọi predicate**. Trong nghiệp vụ yêu cầu “phải có ít nhất một mục và mọi mục hợp lệ”, chỉ dùng `allMatch` là chưa đủ:
+On an empty Stream, none of the three operations **invokes the predicate**. When business logic requires "at least one item must exist and every item must be valid", `allMatch` alone is insufficient:
 
 ```java
 List<String> codes = Collections.emptyList();
 boolean valid = !codes.isEmpty()
         && codes.stream().allMatch(code -> code.length() >= 3);
-// valid == false, đúng yêu cầu "có dữ liệu và mọi mục hợp lệ"
+// valid == false, matching "data exists and all items are valid"
 ```
 
-Đây là đoạn mã minh họa đặt trong phương thức có import `java.util.*`; kiểm tra kích thước trên `List` trước khi tạo Stream. Đừng gọi `count()` rồi `allMatch()` trên **cùng một đối tượng Stream**: terminal thứ nhất đã tiêu thụ nó.
+This is an illustrative snippet placed inside a method importing `java.util.*`; check the size on the `List` before creating the Stream. Do not call `count()` and then `allMatch()` on **the same Stream object**: the first terminal operation has already consumed it.
 
-## 3. Ví dụ Java 8 chạy được: tất cả kết quả trên nguồn rỗng
+## 3. Runnable Java 8 Example: All Results on an Empty Source
 
-Lưu thành `EmptyTerminalDemo.java`:
+Save as `EmptyTerminalDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -101,14 +101,14 @@ public class EmptyTerminalDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 8 trở lên):
+Compile and run (JDK 8 or later):
 
 ```bash
 javac -encoding UTF-8 EmptyTerminalDemo.java
 java EmptyTerminalDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 count = 0
@@ -125,31 +125,31 @@ allMatch = true
 noneMatch = true
 ```
 
-Mỗi lần gọi `source.stream()` đều tạo một Stream mới từ cùng `List`; đây là cách hợp lệ để chạy nhiều terminal operation trên dữ liệu ban đầu. `forEach` không in thêm dòng vì không có phần tử.
+Each call to `source.stream()` creates a fresh Stream from the same `List`; this is the valid way to run multiple terminal operations on initial data. `forEach` prints no extra line because there are zero elements.
 
-Với Stream không rỗng nhưng bị lọc hết, kết quả vẫn như vậy. Ví dụ `Stream.of(1, 2, 3).filter(x -> x > 10).findFirst()` cho `Optional.empty()`.
+For a non-empty Stream whose elements are all filtered out, the results are identical. For instance, `Stream.of(1, 2, 3).filter(x -> x > 10).findFirst()` yields `Optional.empty()`.
 
-## 4. Ngoại lệ xảy ra ở đâu?
+## 4. Where Do Exceptions Occur?
 
-Cần phân biệt **kết quả hợp lệ khi rỗng** với **lỗi do cách dùng kết quả, trạng thái Stream, phần tử hoặc lambda**:
+Distinguish **valid empty results** from **errors caused by how results are used, Stream state, elements, or lambdas**:
 
-| Tình huống | Ngoại lệ/hành vi | Giải thích và cách xử lý |
+| Situation | Exception / behavior | Explanation and handling |
 | --- | --- | --- |
-| `Stream.empty().findFirst()` | Không lỗi; `Optional.empty()` | Đây là kết quả terminal hợp lệ. |
-| Gọi `get()` trên `Optional.empty()` | `NoSuchElementException` | Lỗi xảy ra **khi lấy giá trị từ Optional**, không phải ở `findFirst`. Ưu tiên `orElse`, `orElseGet`, `ifPresent` hoặc `orElseThrow(supplier)` theo yêu cầu nghiệp vụ. |
-| Gọi terminal lần hai trên cùng Stream đã tiêu thụ | Sử dụng Stream sai hợp đồng; thường `IllegalStateException` khi được phát hiện | Tạo Stream mới từ nguồn. API không bảo đảm mọi lần tái sử dụng sai đều được phát hiện. |
-| Thao tác trên Stream đã `close()` | `IllegalStateException` | Không dùng tiếp Stream đóng; với Stream từ I/O, quản lý bằng try-with-resources. |
-| `findFirst()/findAny()` chọn phần tử `null` | `NullPointerException` | `Optional` kết quả không biểu diễn một giá trị `null` được chọn. Lọc `null` trước, hoặc ngăn `null` xuất hiện trong nguồn. |
-| `min()/max()` có phần tử `null` được chọn hoặc bộ so sánh không xử lý được phần tử | Có thể `NullPointerException` | Làm sạch phần tử và thiết kế `Comparator` phù hợp. Stream rỗng tự nó vẫn trả Optional rỗng. |
-| `collect(Collectors.toMap(keyMapper, valueMapper))` gặp khóa trùng | `IllegalStateException` | Dùng overload có `mergeFunction` hoặc `groupingBy` khi nhiều giá trị có cùng khóa. |
-| Lambda trong `map`, `filter`, `reduce`, `forEach`... tự ném lỗi | Ngoại lệ tương ứng, ví dụ `ArithmeticException` | Pipeline lazy có thể chỉ phát lộ lỗi khi terminal kích hoạt đoạn xử lý đó. Stream không tự đổi ngoại lệ thành kết quả rỗng. |
-| Truyền tham số bắt buộc không được `null` (như predicate/comparator) | Thường `NullPointerException` | Kiểm tra tham số; đừng suy luận “nguồn rỗng nên callback sai sẽ được bỏ qua”. |
+| `Stream.empty().findFirst()` | No error; `Optional.empty()` | This is a valid terminal result. |
+| Calling `get()` on `Optional.empty()` | `NoSuchElementException` | Error occurs **when extracting from Optional**, not inside `findFirst`. Prefer `orElse`, `orElseGet`, `ifPresent`, or `orElseThrow(supplier)` per business rules. |
+| Calling a second terminal operation on a consumed Stream | Invalid Stream contract usage; usually `IllegalStateException` when detected | Create a fresh Stream from the source. The API does not guarantee all improper reuses are detected. |
+| Operating on a `close()`d Stream | `IllegalStateException` | Do not continue using a closed Stream; manage I/O Streams with try-with-resources. |
+| `findFirst()/findAny()` selects a `null` element | `NullPointerException` | The returned `Optional` cannot represent a selected `null` value. Filter `null` beforehand, or prevent `null` in the source. |
+| `min()/max()` has a `null` selected element or a comparator unable to handle elements | May throw `NullPointerException` | Sanitize elements and design an appropriate `Comparator`. An empty Stream itself still returns an empty Optional. |
+| `collect(Collectors.toMap(keyMapper, valueMapper))` hits duplicate keys | `IllegalStateException` | Use the overload with `mergeFunction`, or `groupingBy` when multiple values share a key. |
+| Lambda in `map`, `filter`, `reduce`, `forEach`, etc. throws an error | Corresponding exception, e.g., `ArithmeticException` | Lazy pipelines may only expose the error when the terminal operation triggers that stage. Streams do not convert exceptions into empty results. |
+| Passing `null` for a mandatory non-null parameter (like predicate/comparator) | Usually `NullPointerException` | Validate arguments; do not assume "the source is empty so a bad callback will be skipped". |
 
-Một nguồn rỗng **không làm cho `Optional.get()` an toàn**. Ngược lại, ngay cả nguồn có phần tử vẫn có thể phát sinh ngoại lệ do khóa trùng, `null` hoặc mã trong lambda.
+An empty source **does not make `Optional.get()` safe**. Conversely, even a populated source can still throw exceptions from duplicate keys, `null` elements, or lambda code.
 
-### Ví dụ Java 8 chạy được: quan sát ngoại lệ mà không phụ thuộc thông báo JDK
+### Runnable Java 8 Example: Observing Exceptions Without Depending on JDK Messages
 
-Lưu thành `TerminalFailureDemo.java`:
+Save as `TerminalFailureDemo.java`:
 
 ```java
 import java.util.NoSuchElementException;
@@ -201,7 +201,7 @@ javac -encoding UTF-8 TerminalFailureDemo.java
 java TerminalFailureDemo
 ```
 
-Kết quả (chỉ in tên ngoại lệ và ý nghĩa do chương trình tự định nghĩa, không in `e.getMessage()` vì thông báo JDK có thể khác nhau):
+Output (prints only exception names and program-defined meanings, omitting `e.getMessage()` since JDK messages may vary):
 
 ```text
 NoSuchElementException: empty Optional
@@ -211,49 +211,49 @@ NullPointerException: selected null
 ArithmeticException: division by zero
 ```
 
-Đọc từng trường hợp:
-1. `findFirst` trả Optional rỗng đúng hợp đồng; chính `get` gây lỗi.
-2. `count` là terminal đầu tiên; `findFirst` sau đó cố sử dụng lại Stream đã tiêu thụ.
-3. `"a"` và `"b"` đều có độ dài `1`, nên `toMap(String::length, ...)` tạo khóa trùng.
-4. `Stream.of((String) null)` có **một phần tử `null`**, không phải Stream rỗng; `findFirst` chọn phần tử đó và không thể đóng gói thành Optional có giá trị.
-5. `map(x -> 10 / x)` được thiết lập trước, nhưng phép chia cho 0 xảy ra trong lúc `sum()` tiêu thụ pipeline.
+Reading each case:
+1. `findFirst` returns an empty Optional per contract; `get` itself causes the error.
+2. `count` is the first terminal operation; `findFirst` then attempts to reuse the consumed Stream.
+3. `"a"` and `"b"` both have length `1`, so `toMap(String::length, ...)` creates duplicate keys.
+4. `Stream.of((String) null)` has **one `null` element**, not an empty Stream; `findFirst` selects that element and cannot wrap it in a present Optional.
+5. `map(x -> 10 / x)` is declared earlier, but division by zero executes when `sum()` consumes the pipeline.
 
-Các ví dụ dùng Stream tuần tự và catch theo từng loại lỗi để đầu ra xác định; **không** nên biến cách catch rộng, bỏ qua lỗi thành giải pháp nghiệp vụ mặc định.
+The examples use sequential Streams and catch specific exception types for deterministic output; you should **not** turn broad catch-and-ignore blocks into a default business pattern.
 
-## 5. Cách xử lý kết quả rỗng đúng mục đích
+## 5. Handling Empty Results Purposefully
 
-### 5.1. Dùng `Optional` để diễn đạt “có thể không có kết quả”
+### 5.1. Using `Optional` to Express "Result May Be Absent"
 
-`findFirst`, `findAny`, `min`, `max`, và `reduce` không có identity trả về `Optional<T>`. Chọn chính sách rõ ràng:
+`findFirst`, `findAny`, `min`, `max`, and identity-less `reduce` return `Optional<T>`. Pick an explicit policy:
 
 ```java
 List<String> names = Collections.emptyList();
 
-// Có giá trị mặc định hợp lệ về nghiệp vụ:
-String display = names.stream().findFirst().orElse("(không có)");
+// Valid business default exists:
+String display = names.stream().findFirst().orElse("(none)");
 
-// Tạo giá trị mặc định khi thật sự cần tính toán:
+// Generate default value only when calculation is truly needed:
 String lazyDefault = names.stream().findFirst()
-        .orElseGet(() -> "(không có)");
+        .orElseGet(() -> "(none)");
 
-// Nếu dữ liệu là bắt buộc, ném lỗi với thông điệp có ý nghĩa:
+// If data is mandatory, throw an error with a meaningful message:
 String required = names.stream().findFirst()
-        .orElseThrow(() -> new IllegalArgumentException("Danh sách tên bắt buộc có phần tử"));
+        .orElseThrow(() -> new IllegalArgumentException("Name list must contain at least one element"));
 ```
 
-Đây là các đoạn minh họa độc lập với ví dụ `main` phía trên; lệnh cuối **cố ý ném ngoại lệ** vì danh sách rỗng. `orElse(value)` đánh giá đối số ngay cả khi Optional có giá trị; `orElseGet(supplier)` chỉ gọi supplier khi rỗng. Không chọn mặc định `0`, chuỗi rỗng hoặc `-1` một cách máy móc nếu chúng có thể che khuất dữ liệu bị thiếu.
+These are standalone illustrative snippets separate from the `main` example above; the final statement **intentionally throws an exception** because the list is empty. `orElse(value)` evaluates its argument even when the Optional has a value; `orElseGet(supplier)` invokes the supplier only when empty. Avoid mechanically defaulting to `0`, empty string, or `-1` if doing so could mask missing data.
 
-### 5.2. Chọn identity cho `reduce` đúng đại số và quy tắc nghiệp vụ
+### 5.2. Choosing `reduce` Identity According to Algebra and Business Rules
 
-`Stream.<Integer>empty().reduce(0, Integer::sum)` trả `0`, vì `0` là phần tử trung hòa của phép cộng. `Stream.<Integer>empty().reduce(1, (a, b) -> a * b)` trả `1`, vì `1` là phần tử trung hòa của phép nhân. Nếu không có identity, bản overload nhận một `BinaryOperator` trả `Optional.empty()` khi không có phần tử.
+`Stream.<Integer>empty().reduce(0, Integer::sum)` returns `0`, because `0` is the additive identity. `Stream.<Integer>empty().reduce(1, (a, b) -> a * b)` returns `1`, because `1` is the multiplicative identity. Without an identity, the overload taking a `BinaryOperator` returns `Optional.empty()` when zero elements exist.
 
-Đối với `parallelStream`, hàm giảm phải tuân theo yêu cầu kết hợp (*associative*) và identity phải trung hòa. Ví dụ trừ hoặc chia số theo thứ tự bất kỳ không là cách giảm song song an toàn. Đừng chọn identity chỉ để ép hết trạng thái rỗng nếu đầu ra cần phân biệt “không có dữ liệu” với một kết quả số thực sự.
+For `parallelStream`, the reduction function must be *associative* and the identity must be neutral. Subtracting or dividing numbers in arbitrary order, for example, is not a safe parallel reduction. Do not pick an identity merely to suppress empty state if downstream needs to distinguish "no data" from a genuine numeric result.
 
-### 5.3. Phân biệt “không có dữ liệu” với “dữ liệu không hợp lệ”
+### 5.3. Distinguishing "No Data" from "Invalid Data"
 
-Khi có yêu cầu tất cả phần tử hợp lệ **và** bắt buộc danh sách không rỗng, ghép `!list.isEmpty()` với `allMatch`. Khi tìm cực trị trên dữ liệu có thể có `null`, lọc `null` và dùng `OptionalInt`/`Optional`.
+When business logic requires all elements to be valid **and** the list to be non-empty, combine `!list.isEmpty()` with `allMatch`. When finding extremes on data that may contain `null`, filter out `null` and use `OptionalInt`/`Optional`.
 
-Lưu thành `SafeTerminalDemo.java`:
+Save as `SafeTerminalDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -304,41 +304,41 @@ nonempty and valid = false
 distinct keys = 1
 ```
 
-`-1` chỉ là giá trị dự phòng **minh họa** cho kết quả đã lọc `x > 0`; trong hệ thống thực tế, nếu cần bảo toàn sự khác biệt giữa thiếu dữ liệu và số âm hợp lệ, hãy giữ `OptionalInt` thay vì chèn sentinel. Overload `toMap` có hàm gộp giải quyết khóa trùng có chủ đích.
+`-1` is merely an **illustrative** fallback for the filtered `x > 0` result; in real systems, if you need to preserve the distinction between missing data and valid negative numbers, keep `OptionalInt` rather than inserting a sentinel. The `toMap` overload with a merge function resolves duplicate keys intentionally.
 
-## 6. Những bẫy quan trọng khi chạy trên Java hiện nay
+## 6. Key Pitfalls When Running on Modern Java
 
-1. **Stream rỗng khác phần tử `null`.** `Stream.<String>empty().count()` là `0`; `Stream.of((String) null).count()` là `1`. Nếu gọi `findFirst()` trên trường hợp thứ hai, có thể nhận `NullPointerException` vì phần tử được chọn là `null`. Nếu chính biến `List` bằng `null`, gọi `list.stream()` gây lỗi **trước khi có Stream**. Dùng nguồn không null và lọc phần tử null khi cần.
-2. **Không dùng side effect trong `map`/`peek` để dự đoán số lần gọi.** Terminal dạng ngắn mạch (`findFirst`, `anyMatch`...) có thể dừng sớm. Ngay cả `count()` trên nguồn có kích thước biết trước cũng có thể tính trực tiếp, bỏ qua việc duyệt và callback trung gian nếu không ảnh hưởng kết quả; tối ưu hóa này được tài liệu Java hiện hành cho phép. Muốn tác động phụ có chủ đích, đánh giá yêu cầu và chọn thao tác thích hợp; không lạm dụng Stream để thay thế vòng lặp.
-3. **`findAny` không bảo đảm phần tử đầu; `forEach` trên Stream song song không bảo đảm thứ tự.** Nếu cần phần tử đầu theo encounter order, dùng `findFirst` với nguồn có thứ tự; nếu cần duy trì thứ tự khi xuất kết quả, cân nhắc `forEachOrdered`, hiểu chi phí thực thi.
-4. **Không tái sử dụng Stream đã kết thúc hoặc đóng.** Với nguồn `List`, gọi `list.stream()` mỗi lần cần pipeline mới. Với nguồn I/O như `Files.lines(path)`, dùng `try (Stream<String> lines = Files.lines(path)) { ... }` để đóng tài nguyên sau terminal; stream đọc file có thể ném ngoại lệ I/O khi tạo/đọc nguồn theo hợp đồng API liên quan.
-5. **Không giả định collector trả collection thay đổi được.** `Collectors.toList()` không cam kết kiểu hay tính sửa được; từ Java 16, `Stream.toList()` trả danh sách không sửa được. Hai API không đồng nghĩa về hợp đồng tính sửa được. Mẫu code chạy Java 8 trong bài dùng `Collectors.toList()`.
-6. **API hiện đại xử lý nullable có điều kiện phiên bản.** Từ Java 9, `Stream.ofNullable(value)` tạo Stream rỗng khi `value == null`. Mã phải tương thích Java 8 có thể dùng `value == null ? Stream.empty() : Stream.of(value)`; không dùng `Stream.of((T) null)` rồi kỳ vọng nó rỗng.
+1. **An empty Stream differs from a `null` element.** `Stream.<String>empty().count()` is `0`; `Stream.of((String) null).count()` is `1`. Calling `findFirst()` on the second case can throw `NullPointerException` because the selected element is `null`. If the `List` variable itself is `null`, calling `list.stream()` fails **before any Stream exists**. Use non-null sources and filter null elements when needed.
+2. **Do not use side effects in `map`/`peek` to predict invocation counts.** Short-circuiting terminals (`findFirst`, `anyMatch`, etc.) can stop early. Even `count()` on a known-sized source can compute directly, skipping element traversal and intermediate callbacks when they do not affect the result; this optimization is permitted by current Java documentation. If intentional side effects are required, evaluate the requirement and choose an appropriate operation; do not abuse Streams as loop replacements.
+3. **`findAny` does not guarantee the first element; `forEach` on parallel Streams does not guarantee order.** If you need the first element in encounter order, use `findFirst` on an ordered source; if output order must be preserved, consider `forEachOrdered`, understanding its execution cost.
+4. **Never reuse a terminated or closed Stream.** With a `List` source, call `list.stream()` each time a new pipeline is needed. With I/O sources such as `Files.lines(path)`, use `try (Stream<String> lines = Files.lines(path)) { ... }` to close the resource after the terminal operation; file-reading streams can throw I/O exceptions when opening/reading the source per their API contract.
+5. **Do not assume a collector returns a mutable collection.** `Collectors.toList()` makes no guarantee on concrete type or mutability; since Java 16, `Stream.toList()` returns an unmodifiable list. The two APIs are not identical in mutability contracts. The Java 8-compatible code samples in this lesson use `Collectors.toList()`.
+6. **Modern APIs for handling nullable values depend on Java version.** Since Java 9, `Stream.ofNullable(value)` creates an empty Stream when `value == null`. Code needing Java 8 compatibility can use `value == null ? Stream.empty() : Stream.of(value)`; never call `Stream.of((T) null)` expecting an empty stream.
 
-## 7. Tự kiểm tra nhanh
+## 7. Quick Self-Check
 
-**Câu 1.** `Stream.of(1, 2).filter(x -> x > 10).allMatch(x -> x > 0)` trả gì?  
-**Đáp án:** `true`, vì `filter` loại hết phần tử; `allMatch` đúng một cách rỗng. Nếu nghiệp vụ cần ít nhất một phần tử, kiểm tra điều kiện tồn tại riêng.
+**Question 1.** What does `Stream.of(1, 2).filter(x -> x > 10).allMatch(x -> x > 0)` return?  
+**Answer:** `true`, because `filter` drops all elements; `allMatch` is vacuously true. If business rules require at least one element, check existence separately.
 
-**Câu 2.** `Stream.<Integer>empty().reduce(5, Integer::sum)` và `Stream.<Integer>empty().reduce(Integer::sum)` khác gì?  
-**Đáp án:** Lần lượt trả `5` và `Optional.empty()`. Overload có identity cho ra identity khi không có phần tử.
+**Question 2.** How do `Stream.<Integer>empty().reduce(5, Integer::sum)` and `Stream.<Integer>empty().reduce(Integer::sum)` differ?  
+**Answer:** They return `5` and `Optional.empty()`, respectively. The identity overload returns the identity when zero elements are present.
 
-**Câu 3.** `Stream.of("x", "y").collect(Collectors.toMap(String::length, Function.identity()))` có thể lỗi không?  
-**Đáp án:** Có, `IllegalStateException` vì hai phần tử cùng tạo khóa `1`. Thêm merge function hoặc đổi cách nhóm dữ liệu.
+**Question 3.** Can `Stream.of("x", "y").collect(Collectors.toMap(String::length, Function.identity()))` fail?  
+**Answer:** Yes, with `IllegalStateException` because both elements produce key `1`. Add a merge function or change how the data is grouped.
 
-**Câu 4.** Một thao tác trung gian tạo phép chia cho 0 nhưng terminal `findFirst()` lấy được phần tử đứng trước lỗi: liệu lần nào cũng có ngoại lệ?  
-**Đáp án:** Không; terminal dạng ngắn mạch có thể không duyệt phần tử sau. Tuy nhiên không nên dựa vào side effect, ngoại lệ hay thứ tự duyệt để làm logic nghiệp vụ; đường đi thực tế phụ thuộc pipeline và chế độ thực thi.
+**Question 4.** An intermediate operation performs division by zero, yet `findFirst()` retrieves an element before the offending one: will an exception always be thrown?  
+**Answer:** No; a short-circuiting terminal operation may avoid traversing later elements. However, you should never rely on side effects, exceptions, or traversal order for business logic; actual execution paths depend on the pipeline and execution mode.
 
-## 8. Ghi nhớ khi thiết kế API dùng Stream
+## 8. Takeaways When Designing Stream-Based APIs
 
-- Dữ liệu rỗng là kết quả bình thường: dùng `Optional`/`OptionalInt` khi không có kết quả là trạng thái cần diễn đạt; chỉ dùng identity/default khi đã định nghĩa ý nghĩa nghiệp vụ.
-- `allMatch() == true` không chứng minh có phần tử.
-- Ngoại lệ thường bắt nguồn từ `Optional.get()`, tái sử dụng Stream, dữ liệu `null`, khóa trùng hoặc callback; xác định đúng nơi phát sinh để sửa nguyên nhân.
-- Chỉ quyết định lỗi hoặc mặc định sau khi biết ứng dụng mong đợi dữ liệu **bắt buộc** hay **tùy chọn**. Không nuốt mọi ngoại lệ và coi đó là Stream rỗng.
+- Empty data is a normal outcome: use `Optional`/`OptionalInt` when absence of a result must be expressed; use an identity/default only when its business meaning is defined.
+- `allMatch() == true` does not prove elements exist.
+- Exceptions typically originate from `Optional.get()`, Stream reuse, `null` data, duplicate keys, or callbacks; pinpoint the origin to fix the root cause.
+- Decide on error vs. default only after knowing whether the application treats the data as **mandatory** or **optional**. Never swallow all exceptions and treat them as an empty Stream.
 
-### Tài liệu API chính thức để đối chiếu hợp đồng hiện hành
+### Official API Documentation for Current Contracts
 
-- [Java Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): terminal operations, empty/match/short-circuit, stream single-use và lưu ý tối ưu hóa `count`.
-- [Java Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `groupingBy`, `joining`, `toMap` và xử lý khóa trùng.
-- [Java Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): xử lý kết quả vắng mặt, `orElse`/`orElseGet`/`orElseThrow`.
+- [Java Stream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): terminal operations, empty/match/short-circuit behavior, single-use streams, and `count` optimization notes.
+- [Java Collectors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `groupingBy`, `joining`, `toMap`, and duplicate-key handling.
+- [Java Optional](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): handling absent results, `orElse`/`orElseGet`/`orElseThrow`.
 - [Java IntStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html): `sum`, `min`, `max`, `average`, `summaryStatistics`.

@@ -1,56 +1,56 @@
-# Locale, FormatStyle và tên ngày, tháng trong Java 8
+# `Locale`, `FormatStyle`, and Day/Month Names in Java 8
 
-Ứng dụng hiển thị cùng một ngày theo nhiều ngôn ngữ thường phải đáp ứng những kỳ vọng rất khác nhau. Ngày **06/11/2026** có thể được trình bày là **“Friday, November 6, 2026”** đối với người dùng Mỹ, **“vendredi 6 novembre 2026”** tại Pháp, hoặc **“Thứ Sáu, 6 tháng 11, 2026”** trong ngữ cảnh tiếng Việt. Không chỉ dịch từ: thứ tự ngày/tháng/năm, dấu phân cách, dạng viết tắt, kiểu đồng hồ 12/24 giờ và cách chia tuần đều có thể phụ thuộc **Locale**.
+Applications displaying the same date across multiple languages often have to meet very different expectations. The date **2026-11-06** might be presented as **"Friday, November 6, 2026"** for US users, **"vendredi 6 novembre 2026"** in France, or **"Thứ Sáu, 6 tháng 11, 2026"** in a Vietnamese context. It is not just translating words: the order of day/month/year, separators, abbreviations, 12/24-hour clock style, and week numbering can all depend on **`Locale`**.
 
-Trong Java 8, **`java.time.format.DateTimeFormatter`**, **`FormatStyle`**, **`TextStyle`** cùng **`java.util.Locale`** cung cấp công cụ định dạng ngày giờ theo ngữ cảnh người dùng. Các API này vẫn đang được sử dụng trên Java hiện đại. Bài học tập trung vào cách chọn Locale, dùng các mức FormatStyle, lấy và hiển thị đúng **tên ngày trong tuần/tên tháng**, xử lý dạng ngữ pháp tháng phụ thuộc ngữ cảnh, parse văn bản có tên tháng, kiểm thử và tránh dùng chuỗi hiển thị làm định dạng dữ liệu máy.
+In Java 8, **`java.time.format.DateTimeFormatter`**, **`FormatStyle`**, **`TextStyle`**, together with **`java.util.Locale`**, provide tools for formatting dates and times according to user context. These APIs remain in use in modern Java. This lesson focuses on choosing a `Locale`, using `FormatStyle` levels, obtaining and displaying **weekday and month names** properly, handling context-dependent grammatical month forms, parsing text containing month names, testing, and avoiding using display strings as machine data formats.
 
-**Ý chính:** giá trị `LocalDate`/`LocalTime`/`LocalDateTime` và cách **trình bày** nó là hai khái niệm khác nhau. Đổi Locale không đổi ngày thực, và cũng **không tự đổi múi giờ**. Cần chọn rõ Locale ở ranh giới hiển thị và chọn định dạng máy ổn định ở ranh giới dữ liệu.
+**Main point:** the value of `LocalDate`/`LocalTime`/`LocalDateTime` and how it is **presented** are two separate concepts. Changing `Locale` does not change the actual date, nor does it **automatically change the time zone**. Explicitly choose `Locale` at the presentation boundary and a stable machine format at the data boundary.
 
-## 1. Locale là gì và nó ảnh hưởng những gì?
+## 1. What is `Locale` and what does it affect?
 
-`Locale` mô tả quy ước ngôn ngữ và khu vực mà ứng dụng muốn dùng, thường có **language tag** như:
+`Locale` describes the linguistic and regional conventions an application intends to use, typically with a **language tag** such as:
 
-| Locale | Language tag | Ngữ cảnh điển hình |
+| `Locale` | Language tag | Typical context |
 | --- | --- | --- |
-| `Locale.US` | `en-US` | Tiếng Anh theo quy ước Mỹ |
-| `Locale.UK` | `en-GB` | Tiếng Anh theo quy ước Anh |
-| `Locale.FRANCE` | `fr-FR` | Tiếng Pháp tại Pháp |
-| `Locale.GERMANY` | `de-DE` | Tiếng Đức tại Đức |
-| `Locale.forLanguageTag("vi-VN")` | `vi-VN` | Tiếng Việt tại Việt Nam |
-| `Locale.forLanguageTag("ru-RU")` | `ru-RU` | Tiếng Nga tại Nga |
-| `Locale.JAPAN` | `ja-JP` | Tiếng Nhật tại Nhật |
+| `Locale.US` | `en-US` | English with US conventions |
+| `Locale.UK` | `en-GB` | English with UK conventions |
+| `Locale.FRANCE` | `fr-FR` | French in France |
+| `Locale.GERMANY` | `de-DE` | German in Germany |
+| `Locale.forLanguageTag("vi-VN")` | `vi-VN` | Vietnamese in Vietnam |
+| `Locale.forLanguageTag("ru-RU")` | `ru-RU` | Russian in Russia |
+| `Locale.JAPAN` | `ja-JP` | Japanese in Japan |
 
-Trong Java 8:
+In Java 8:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Locale vietnamese = Locale.forLanguageTag("vi-VN");
 Locale french = Locale.FRANCE;
 Locale us = Locale.US;
 ```
 
-Ngôn ngữ và khu vực có tác động tới các lựa chọn hiển thị như:
+Language and region affect presentation choices such as:
 
-- Tên đầy đủ hoặc viết tắt của **thứ trong tuần** và **tháng**.
-- Thứ tự **ngày/tháng/năm**, dấu phẩy, dấu chấm hoặc dấu gạch chéo.
-- Biểu diễn 12 giờ với AM/PM hoặc đồng hồ 24 giờ trong các style cục bộ.
-- Cách viết ngày/tháng tùy ngữ pháp, ví dụ tiếng Nga có **tháng trong ngữ cảnh ngày** khác với **tên tháng đứng riêng**.
-- Một số quy ước **ngày đầu tuần, số ngày tối thiểu trong tuần đầu năm**, liên quan `WeekFields`.
+- Full or abbreviated names of **days of the week** and **months**.
+- Order of **day/month/year**, commas, dots, or slashes.
+- 12-hour representation with AM/PM or 24-hour clock in localized styles.
+- Grammatical spelling of dates/months—for example, Russian has a **month form in date context** distinct from the **stand-alone month name**.
+- Certain conventions for **first day of the week and minimal days in the first week of the year**, related to `WeekFields`.
 
-Locale **không phải** timezone: `Locale.FRANCE` không có nghĩa người dùng chắc chắn ở `Europe/Paris`, và `Locale.US` không thể nói event đang thuộc múi giờ New York hay Los Angeles.
+`Locale` **is not** a time zone: `Locale.FRANCE` does not mean the user is definitely in `Europe/Paris`, and `Locale.US` cannot tell whether an event belongs to New York or Los Angeles time.
 
-## 2. Tách domain date/time và chuỗi hiển thị
+## 2. Separating domain date/time from display strings
 
-Giả sử hệ thống lưu ngày hóa đơn:
+Suppose a system stores an invoice date:
 
 ```java
 LocalDate invoiceDate = LocalDate.of(2026, 11, 6);
 ```
 
-Nó là một ngày lịch ISO, chưa chứa chuỗi tiếng Anh hay tiếng Việt. Cùng một đối tượng có thể format theo nhiều Locale:
+It is an ISO calendar date containing neither English nor Vietnamese strings. The same object can be formatted for multiple locales:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 DateTimeFormatter us = DateTimeFormatter
     .ofLocalizedDate(FormatStyle.FULL)
     .withLocale(Locale.US);
@@ -63,30 +63,30 @@ String usText = invoiceDate.format(us);
 String viText = invoiceDate.format(vi);
 ```
 
-**Không thay đổi ngày trong dữ liệu** chỉ để phù hợp định dạng cho một locale. Nếu ở Mỹ người dùng muốn đọc “November 6” còn ở Việt Nam đọc “6 tháng 11”, đó là **presentation**, không phải hai ngày khác nhau.
+**Do not alter the underlying data date** just to fit a locale's format. If US users want to read "November 6" while Vietnamese users read "6 tháng 11," that is **presentation**, not two different dates.
 
-Phân biệt ba tầng:
+Distinguish three layers:
 
-1. **Domain:** `LocalDate`, `LocalTime`, `LocalDateTime` hoặc `ZonedDateTime` theo nghĩa nghiệp vụ.
-2. **Presentation:** `DateTimeFormatter` với Locale/FormatStyle phù hợp người xem.
-3. **Wire/storage:** định dạng máy có hợp đồng rõ, thường là ISO-8601 hoặc kiểu thời gian native của database.
+1. **Domain:** `LocalDate`, `LocalTime`, `LocalDateTime`, or `ZonedDateTime` per business semantics.
+2. **Presentation:** `DateTimeFormatter` with `Locale`/`FormatStyle` suited to the viewer.
+3. **Wire/storage:** a machine format with a clear contract, usually ISO-8601 or the database's native temporal type.
 
-Đừng dùng chuỗi “Thứ Sáu, 6 tháng 11, 2026” làm khóa sắp xếp hay kiểu gốc của ngày hóa đơn. Chuỗi hiển thị có thể thay đổi theo locale data và khó parse chính xác nếu ngôn ngữ không được quy định.
+Do not use `"Thứ Sáu, 6 tháng 11, 2026"` as a sort key or the canonical type of an invoice date. Display strings can vary with locale data and are hard to parse reliably if language is unspecified.
 
-## 3. FormatStyle.FULL, LONG, MEDIUM và SHORT
+## 3. `FormatStyle.FULL`, `LONG`, `MEDIUM`, and `SHORT`
 
-`FormatStyle` là enum của `java.time.format` trong Java 8, với bốn mức biểu diễn:
+`FormatStyle` is an enum in `java.time.format` since Java 8, with four representation levels:
 
-| Style | Mục tiêu | Ví dụ mô tả (không phải format cố định mọi locale) |
+| Style | Goal | Descriptive example (not a fixed format across all locales) |
 | --- | --- | --- |
-| `FULL` | Ngày/giờ với thông tin văn bản đầy đủ | Thứ Sáu, ngày 6 tháng 11... |
-| `LONG` | Dạng dài nhưng có thể ít chi tiết hơn FULL | 6 tháng 11 năm 2026 |
-| `MEDIUM` | Gọn vừa phải, thường có tên tháng rút gọn | Nov 6, 2026 hoặc 6 nov. 2026 |
-| `SHORT` | Ngắn gọn, thường dạng số và năm ngắn | 11/6/26 hoặc 06/11/2026 |
+| `FULL` | Date/time with full textual detail | Friday, November 6, 2026 / Thứ Sáu, ngày 6 tháng 11... |
+| `LONG` | Long form, possibly less detailed than FULL | November 6, 2026 / 6 tháng 11 năm 2026 |
+| `MEDIUM` | Moderately compact, often with abbreviated month | Nov 6, 2026 or 6 nov. 2026 |
+| `SHORT` | Compact, typically numeric with short year | 11/6/26 or 06/11/2026 |
 
-**Không xem bảng này là quy chuẩn cụ thể về số ký tự.** FormatStyle mô tả **mức độ**. Mẫu chi tiết do locale data provider của JDK quyết định. Chẳng hạn SHORT không nhất thiết có cùng thứ tự ngày-tháng tại Mỹ và Pháp, và FULL không nhất thiết có cùng dấu câu giữa các ngôn ngữ.
+**Do not treat this table as a character-exact specification.** `FormatStyle` describes a **level of detail**. The exact pattern is decided by the JDK's locale data provider. For instance, `SHORT` does not necessarily have the same day-month order in the US and France, and `FULL` does not necessarily use the same punctuation across languages.
 
-Những nhà máy tạo formatter cần biết:
+Formatter factories to know:
 
 ```java
 DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL);
@@ -96,19 +96,19 @@ DateTimeFormatter.ofLocalizedDateTime(
     FormatStyle.LONG, FormatStyle.SHORT);
 ```
 
-Chúng tạo formatter dùng các quy tắc định dạng locale. Nên gọi `withLocale(locale)` rõ ràng để áp Locale người dùng/chi nhánh.
+They create formatters using locale formatting rules. You should call `withLocale(locale)` explicitly to apply the user's or branch's `Locale`.
 
-### Chú ý dữ liệu mà style đòi hỏi
+### Pay attention to the data required by a style
 
-Một formatter FULL/LONG cho **time** ở nhiều locale cần thông tin về timezone để hiển thị phần tên vùng. Vì vậy định dạng `LocalTime` không có zone bằng FULL time có thể ném `DateTimeException` do thiếu trường thời gian được formatter yêu cầu.
+A `FULL` or `LONG` **time** formatter in many locales requires time-zone information to display the zone name. Therefore, formatting a zoneless `LocalTime` with `FULL` time can throw `DateTimeException` due to missing temporal fields required by the formatter.
 
-Không mặc định rằng mọi tổ hợp `FormatStyle` với mọi kiểu temporal đều có thể format. Đối với `LocalTime`, các style ngắn như SHORT thường phù hợp; đối với một thời điểm có zone, có thể dùng `ZonedDateTime` và formatter phù hợp.
+Do not assume every combination of `FormatStyle` and temporal type can be formatted. For `LocalTime`, shorter styles like `SHORT` are usually appropriate; for an instant with a zone, use `ZonedDateTime` with an appropriate formatter.
 
-## 4. ofLocalizedDate với Locale: cùng ngày, định dạng khác
+## 4. `ofLocalizedDate` with `Locale`: same date, different formats
 
-Một chương trình độc lập cho thấy sự khác nhau của FULL, MEDIUM, SHORT.
+A standalone program showing the differences among `FULL`, `MEDIUM`, and `SHORT`.
 
-### LocalizedDateStylesDemo.java
+### `LocalizedDateStylesDemo.java`
 
 ```java
 import java.time.*;
@@ -153,21 +153,21 @@ public class LocalizedDateStylesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 LocalizedDateStylesDemo.java
 java LocalizedDateStylesDemo
 ```
 
-Khi dùng JDK mới và muốn xác minh chỉ sử dụng API Java 8:
+When using a newer JDK and verifying only Java 8 APIs are used:
 
 ```bash
 javac --release 8 -encoding UTF-8 LocalizedDateStylesDemo.java
 java LocalizedDateStylesDemo
 ```
 
-**Stdout đã quan sát và kiểm thử trên JDK chạy ví dụ:**
+**Observed and verified stdout on the test JDK:**
 
 ```text
 en-US FULL=Friday, November 6, 2026
@@ -183,74 +183,74 @@ ISO=2026-11-06
 PASS
 ```
 
-**Lưu ý về stdout locale:** tên ngày/tháng, dấu câu, viết hoa và các mẫu local có thể thay đổi theo phiên bản JDK, nhà cung cấp locale data hoặc cấu hình locale provider. Đầu ra trên là **kết quả thật của môi trường thử nghiệm**, không phải lời hứa mọi JDK phải trả đúng từng dấu phẩy. Trong unit test cross-JDK, nên kiểm **đúng semantic và round-trip** cho formatter được cấu hình, hoặc cố định môi trường khi cần snapshot output.
+**Note on locale stdout:** day/month names, punctuation, capitalization, and local patterns can vary by JDK version, locale data provider, or locale provider configuration. The output above is **the actual result of the test environment**, not a guarantee that every JDK returns the exact same comma. In cross-JDK unit tests, check **semantic correctness and round-trips** for the configured formatter, or pin the environment when snapshot outputs are needed.
 
-Đọc ví dụ:
+Reading the example:
 
-- Ngày cố định `2026-11-06` luôn là ngày đó, dù hiển thị ở ba ngôn ngữ.
-- FULL có thể gồm tên thứ; SHORT có thể dùng ngày dạng số.
-- Locale tiếng Việt có “Thứ Sáu”, tên tháng và từ “tháng”.
-- `DateTimeFormatter.ISO_LOCAL_DATE` cho `2026-11-06`, phù hợp làm format trao đổi ngày trong API khi hợp đồng dùng ISO.
-- Ngay trong SHORT, `en-US` dùng tháng trước ngày trong khi `fr-FR` thường dùng ngày trước tháng.
+- The fixed date `2026-11-06` is always the same date, even though displayed in three languages.
+- `FULL` can include the weekday name; `SHORT` can use numeric dates.
+- The Vietnamese locale includes `"Thứ Sáu"`, month name, and the word `"tháng"`.
+- `DateTimeFormatter.ISO_LOCAL_DATE` yields `2026-11-06`, suitable as the API date exchange format when the contract uses ISO.
+- Even in `SHORT`, `en-US` puts month before day whereas `fr-FR` puts day before month.
 
-## 5. Khác biệt giữa FormatStyle và ofPattern
+## 5. Differences between `FormatStyle` and `ofPattern`
 
-Có hai hướng định dạng, đừng nhầm chúng:
+There are two formatting approaches—do not confuse them:
 
-**A. Định dạng theo quy ước locale với FormatStyle**
+**A. Formatting by locale convention with `FormatStyle`**
 
 ```java
-// Để JDK chọn mẫu theo Locale đã chỉ định.
+// Let the JDK pick the pattern for the specified Locale.
 DateTimeFormatter localized = DateTimeFormatter
     .ofLocalizedDate(FormatStyle.LONG)
     .withLocale(Locale.FRANCE);
 ```
 
-Lợi thế: cách trình bày phù hợp quy ước của locale được hỗ trợ. Hạn chế: mẫu cụ thể có thể thay đổi khi locale data thay đổi, không phù hợp nếu API yêu cầu output cố định từng dấu.
+Advantage: presentation matches the conventions of supported locales. Limitation: exact patterns can change when locale data updates, so it is unsuitable if an API requires punctuation-exact fixed output.
 
-**B. Định dạng theo mẫu do bạn viết**
+**B. Formatting with a pattern you write yourself**
 
 ```java
-// Cố định thứ tự trường, nhưng tên tháng vẫn chịu ảnh hưởng Locale.
+// Fixed field order, though month names are still affected by Locale.
 DateTimeFormatter custom = DateTimeFormatter
     .ofPattern("EEEE, d MMMM uuuu",
                Locale.forLanguageTag("vi-VN"));
 ```
 
-Lợi thế: chủ động chọn thứ tự, trường và dấu phân cách. Hạn chế: mẫu tự viết không tự động trở thành cách diễn đạt **tự nhiên trong mọi ngôn ngữ**. Thứ tự và ngữ pháp hợp với tiếng Việt có thể không hợp tiếng Nga, tiếng Nhật hoặc tiếng Pháp.
+Advantage: direct control over field order, fields, and separators. Limitation: a hand-written pattern does not automatically become **natural phrasing in every language**. Order and grammar natural for Vietnamese may not fit Russian, Japanese, or French.
 
-**Nguyên tắc chọn:** FormatStyle khi ưu tiên quy ước địa phương của người đọc; ofPattern khi có yêu cầu biểu diễn rất cụ thể và **đã biết Locale**. Đối với giao tiếp máy, thường dùng formatter ISO chuẩn hơn là pattern giao diện địa phương.
+**Selection principle:** use `FormatStyle` when prioritizing the reader's regional conventions; use `ofPattern` when you have a very specific representation requirement and **already know the `Locale`**. For machine communication, standard ISO formatters are generally better than localized UI patterns.
 
-## 6. Ký hiệu pattern cho tên ngày/tháng
+## 6. Pattern symbols for day/month names
 
-Các ký hiệu cần nhớ trong `DateTimeFormatter.ofPattern`:
+Symbols to remember in `DateTimeFormatter.ofPattern`:
 
-| Ký hiệu | Ý nghĩa | Hướng dùng |
+| Symbol | Meaning | Usage guidance |
 | --- | --- | --- |
-| `E`, `EEE` | Tên thứ trong tuần viết tắt | Fri, ven., Th 6... tùy locale |
-| `EEEE` | Tên thứ đầy đủ | Friday, vendredi, Thứ Sáu... |
-| `EEEEE` | Tên thứ dạng rất ngắn | Có thể một chữ hoặc dạng narrow |
-| `M` hoặc `MM` | Tháng dạng số | 11, 11 |
-| `MMM` | Tên tháng rút gọn trong ngữ cảnh ngày | Nov, nov., thg 11... |
-| `MMMM` | Tên tháng đầy đủ trong ngữ cảnh ngày | November, novembre, ноября... |
-| `L`, `LLL`, `LLLL` | Tháng dạng stand-alone | Tên tháng khi đứng riêng, có thể khác `M` |
-| `d`, `dd` | Ngày trong tháng | 6 hoặc 06 |
-| `u`, `uuuu` | Năm proleptic | 2026 |
-| `H`, `HH` | Giờ 24h | 9 hoặc 09 |
-| `h`, `hh` | Giờ 12h | Dùng với AM/PM `a` khi cần |
-| `a` | AM/PM theo locale | Phụ thuộc ngôn ngữ |
-| `e` / `c` | Day-of-week dạng localized/stand-alone | Mục đích chuyên biệt, cần kiểm pattern count |
+| `E`, `EEE` | Abbreviated weekday name | Fri, ven., Th 6... depending on locale |
+| `EEEE` | Full weekday name | Friday, vendredi, Thứ Sáu... |
+| `EEEEE` | Narrow weekday name | May be a single letter or narrow form |
+| `M` or `MM` | Numeric month | 11, 11 |
+| `MMM` | Short month name in date context | Nov, nov., thg 11... |
+| `MMMM` | Full month name in date context | November, novembre, ноября... |
+| `L`, `LLL`, `LLLL` | Stand-alone month | Month name standing alone; may differ from `M` |
+| `d`, `dd` | Day of month | 6 or 06 |
+| `u`, `uuuu` | Proleptic year | 2026 |
+| `H`, `HH` | 24-hour clock | 9 or 09 |
+| `h`, `hh` | 12-hour clock | Pair with AM/PM `a` when needed |
+| `a` | Localized AM/PM | Language-dependent |
+| `e` / `c` | Localized / stand-alone day-of-week | Specialized use; check pattern letter count |
 
-**Đừng nhầm chữ hoa chữ thường.** Trong `DateTimeFormatter`, `M` là **tháng**, còn `m` là **phút**; `H` là giờ 24 tiếng, `h` là giờ 12 tiếng. Một lỗi mẫu có thể khiến output sai dù code vẫn chạy.
+**Do not confuse letter case.** In `DateTimeFormatter`, `M` is **month**, whereas `m` is **minute**; `H` is 24-hour clock, `h` is 12-hour clock. One pattern typo can produce wrong output even while the code runs without errors.
 
-Để parse ngày ISO nghiêm ngặt, mẫu `uuuu` thường đơn giản hơn `yyyy` trong cách dùng `ResolverStyle.STRICT`: `u` là năm proleptic, còn `y` là year-of-era và có thể cần era để resolve một `LocalDate`. Không thay `uuuu` bằng `yyyy` vô điều kiện khi đang xây formatter nghiêm ngặt.
+For strict ISO date parsing, `uuuu` is usually simpler than `yyyy` when using `ResolverStyle.STRICT`: `u` is proleptic year, while `y` is year-of-era and may need an era to resolve a `LocalDate`. Do not blindly replace `uuuu` with `yyyy` when building a strict formatter.
 
-## 7. DayOfWeek và Month.getDisplayName(TextStyle, Locale)
+## 7. `DayOfWeek` and `Month.getDisplayName(TextStyle, Locale)`
 
-Ngoài `DateTimeFormatter`, Java 8 cho phép lấy tên từng thành phần:
+Beyond `DateTimeFormatter`, Java 8 lets you retrieve individual component names:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 Locale vi = Locale.forLanguageTag("vi-VN");
 String friday = DayOfWeek.FRIDAY
     .getDisplayName(TextStyle.FULL, vi);
@@ -259,34 +259,34 @@ String month = Month.NOVEMBER
     .getDisplayName(TextStyle.FULL, vi);
 ```
 
-`TextStyle` có những dạng:
+`TextStyle` has these forms:
 
-| TextStyle | Ngữ nghĩa |
+| `TextStyle` | Semantics |
 | --- | --- |
-| `FULL` | Tên đầy đủ trong ngữ cảnh thông thường |
-| `SHORT` | Tên ngắn/viết tắt |
-| `NARROW` | Dạng hẹp, thường dùng khi giao diện bị giới hạn |
-| `FULL_STANDALONE` | Tên đầy đủ khi thành phần **đứng riêng** |
-| `SHORT_STANDALONE` | Tên ngắn đứng riêng |
-| `NARROW_STANDALONE` | Dạng hẹp đứng riêng |
+| `FULL` | Full name in normal context |
+| `SHORT` | Short/abbreviated name |
+| `NARROW` | Narrow form, often used when UI space is constrained |
+| `FULL_STANDALONE` | Full name when the component **stands alone** |
+| `SHORT_STANDALONE` | Short stand-alone name |
+| `NARROW_STANDALONE` | Narrow stand-alone form |
 
-Dạng `NARROW` không nhất thiết **duy nhất**: nhiều thứ trong tuần có thể cùng một chữ đầu trong một ngôn ngữ. Không dùng nó làm ID, key hay dữ liệu cần phân biệt chính xác thứ. Dùng `DayOfWeek` enum hay giá trị số đã xác định cho logic, rồi mới format tên cho UI.
+`NARROW` is not guaranteed to be **unique**: multiple weekdays can share the same initial letter in a language. Never use it as an ID, key, or data needing to distinguish weekdays accurately. Use the `DayOfWeek` enum or defined numeric values for logic, then format the name only for UI display.
 
-**Đáng chú ý:** `TextStyle.FULL_STANDALONE` và pattern `LLLL` khác với `TextStyle.FULL`/`MMMM` ở một số ngôn ngữ có biến cách ngữ pháp.
+**Notable:** `TextStyle.FULL_STANDALONE` and pattern `LLLL` differ from `TextStyle.FULL`/`MMMM` in languages with grammatical declension.
 
-## 8. Tên tháng theo ngữ cảnh và đứng riêng: ví dụ tiếng Nga
+## 8. Contextual vs. stand-alone month names: Russian example
 
-Tiếng Nga minh họa rõ sự khác nhau giữa “tên tháng trong một ngày” và “tiêu đề tháng”.
+Russian clearly illustrates the difference between "month name inside a date" and "month heading."
 
-Với ngày **6 tháng 11 năm 2026**:
+For **November 6, 2026**:
 
-- Khi là một phần của câu ngày: **“6 ноября 2026”** (dạng tháng phụ thuộc ngữ pháp).
-- Khi tên tháng đứng riêng như tiêu đề lịch: **“ноябрь”**.
+- When part of a date phrase: **“6 ноября 2026”** (context-dependent inflected month form).
+- When the month name stands alone as a calendar header: **“ноябрь”**.
 
-Java 8 có các pattern:
+Java 8 provides the patterns:
 
 ```java
-// Minh họa, date=LocalDate.of(2026,11,6).
+// Illustrative, date=LocalDate.of(2026,11,6).
 Locale ru = Locale.forLanguageTag("ru-RU");
 
 String inDate = date.format(
@@ -296,13 +296,13 @@ String monthHeading = date.format(
     DateTimeFormatter.ofPattern("LLLL", ru));
 ```
 
-**Không tự thay `MMMM` bằng `LLLL` trong mọi câu**, vì ở ngôn ngữ có biến cách, dạng đứng riêng có thể không phù hợp trong cụm ngày đầy đủ. Ngược lại, `MMMM` có thể không phải tên tháng tự nhiên để làm heading không có số ngày.
+**Do not replace `MMMM` with `LLLL` across every sentence**, because in inflected languages the stand-alone form can be ungrammatical inside a full date phrase. Conversely, `MMMM` may not be the natural month name for a heading without a day number.
 
-Trong vài locale không phân biệt hai dạng hoặc dữ liệu locale có thể fallback, nên hai kết quả có thể giống nhau. Thiết kế cần dựa trên **ngữ cảnh sử dụng** thay vì đòi mọi locale phải cho hai chuỗi khác.
+In some locales the two forms are not distinguished or locale data may fall back, so both outputs can match. Design around **usage context** instead of expecting every locale to produce two distinct strings.
 
-## 9. Chương trình 2: tên thứ, tên tháng và dạng đứng riêng
+## 9. Program 2: weekday names, month names, and stand-alone forms
 
-Tệp **`DayMonthTextDemo.java`** minh họa cả tiếng Nga và tiếng Việt.
+The file **`DayMonthTextDemo.java`** illustrates both Russian and Vietnamese.
 
 ```java
 import java.time.*;
@@ -358,7 +358,7 @@ javac -encoding UTF-8 DayMonthTextDemo.java
 java DayMonthTextDemo
 ```
 
-**Stdout đã quan sát:**
+**Observed stdout:**
 
 ```text
 ruDate=6 ноября 2026
@@ -371,57 +371,57 @@ viFriday=Thứ Sáu
 PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `MMMM` trong câu ngày cho “ноября”; `LLLL` đứng riêng cho “ноябрь”.
-2. `TextStyle.FULL_STANDALONE` cho tên tháng phù hợp khi hiển thị riêng.
-3. Format pattern có dấu phẩy do **bạn** đặt, không nhất thiết trùng định dạng FULL tự nhiên do JDK chọn.
-4. `EEEE` cho tên thứ đầy đủ; `EEE` cho dạng rút gọn theo locale data, ở ví dụ có thể là “Th 6”.
-5. Các chuỗi trên là output thử nghiệm của JDK đang chạy. Một bản JDK khác có thể dùng từ viết tắt, dấu cách hoặc cách viết hoa khác nhưng vẫn đúng theo locale provider của nó.
+1. `MMMM` in a date phrase produces `"ноября"`; stand-alone `LLLL` produces `"ноябрь"`.
+2. `TextStyle.FULL_STANDALONE` gives the month name suitable for standalone display.
+3. A pattern with commas placed by **you** does not necessarily match the natural `FULL` format chosen by the JDK.
+4. `EEEE` gives the full weekday name; `EEE` gives the short form per locale data, which in this example is `"Th 6"`.
+5. The strings above are observed output from the running JDK. Another JDK release might use different abbreviations, spacing, or capitalization and still be valid per its locale provider.
 
-### Khi nào dùng getDisplayName thay vì format cả ngày?
+### When to use `getDisplayName` instead of formatting the whole date?
 
-Dùng `getDisplayName` khi UI cần một **nhãn độc lập** như tiêu đề cột lịch “Thứ Hai” hoặc tên tháng “Tháng Mười Một”. Dùng `DateTimeFormatter` cho **cả ngày**, vì việc ghép tên thứ + số ngày + tên tháng bằng tay dễ sai ngữ pháp hoặc dấu câu giữa các locale.
+Use `getDisplayName` when the UI needs an **independent label** such as a calendar column header `"Thứ Hai"` or month title `"Tháng Mười Một"`. Use `DateTimeFormatter` for **full dates**, because manually concatenating weekday + day number + month name easily gets grammar or punctuation wrong across locales.
 
-## 10. Locale trong parsing: không chỉ dùng cho đầu ra
+## 10. `Locale` in parsing: not just for output
 
-Nếu dữ liệu đầu vào có tên tháng dạng chữ, parser phải biết Locale. Ví dụ “6 novembre 2026” là tiếng Pháp; nếu parser dùng Locale.US, nó không thể được kỳ vọng hiểu đúng chữ `novembre`.
+If input data contains textual month names, the parser must know the `Locale`. For instance, `"6 novembre 2026"` is French; if the parser uses `Locale.US`, it cannot be expected to recognize `novembre`.
 
-Một formatter:
+A formatter:
 
 ```java
-// Minh họa.
+// Illustrative.
 DateTimeFormatter french = DateTimeFormatter
     .ofPattern("d MMMM uuuu", Locale.FRANCE)
     .withResolverStyle(ResolverStyle.STRICT);
 ```
 
-có thể dùng cả:
+can be used for both:
 
 ```java
 String text = date.format(french);
 LocalDate parsed = LocalDate.parse(text, french);
 ```
 
-**ResolverStyle.STRICT** yêu cầu thông tin lịch nhất quán, giúp từ chối ngày sai thay vì âm thầm điều chỉnh. Nếu pattern chứa **tên thứ** đồng thời với ngày/tháng/năm, giá trị thứ không khớp với ngày cũng nên bị phát hiện trong parsing strict.
+**`ResolverStyle.STRICT`** requires consistent calendar information, rejecting invalid dates instead of silently adjusting them. If the pattern includes **weekday name** alongside day/month/year, a weekday mismatch against the date should also be caught during strict parsing.
 
-Một vài ranh giới parsing quan trọng:
+Several important parsing boundaries:
 
-- Locale phải trùng với ngôn ngữ của văn bản đầu vào, không chỉ lấy mặc định của server.
-- Pattern phải phù hợp với cấu trúc văn bản đã nhận, bao gồm dấu chấm/ dấu phẩy/ khoảng trắng.
-- Tên tháng và thứ phụ thuộc locale data provider; nếu nhận input tự do đa ngôn ngữ, cần chính sách ngôn ngữ rõ hoặc parser riêng.
-- Parser mặc định không phải công cụ đoán ngôn ngữ hoặc chuẩn hóa mọi cách viết tắt tùy ý.
-- Parsing không sửa sai timezone: một `LocalDate` parse đúng vẫn chỉ là ngày lịch, chưa có múi giờ.
+- `Locale` must match the language of the input text, not just take the server's default.
+- The pattern must match the received text structure, including periods/commas/spaces.
+- Month and weekday names depend on the locale data provider; if accepting free-form multilingual input, an explicit language policy or separate parser is needed.
+- The default parser is not a language detector or normalizer for arbitrary custom abbreviations.
+- Parsing does not fix missing time zones: a validly parsed `LocalDate` is still just a calendar date with no time zone.
 
-### Có nên parse trực tiếp chuỗi UI của mọi locale bằng một formatter?
+### Should you parse UI strings from all locales directly with one formatter?
 
-Không. Nếu hệ thống có nhiều locale, mỗi request phải mang hoặc suy ra ngôn ngữ đã được xác thực từ ngữ cảnh user. Một formatter tiếng Anh không phải parser đa ngôn ngữ tổng quát.
+No. If a system supports multiple locales, each request must carry or derive a validated language from the user context. An English formatter is not a general-purpose multilingual parser.
 
-Khi bạn kiểm soát cả producer/consumer qua API, nên dùng dữ liệu ngày ở dạng ISO thay vì gửi chuỗi tên tháng theo ngôn ngữ người dùng. Việc parse chữ là nhu cầu **giao diện hoặc nhập liệu**, không phải định dạng máy tối ưu.
+When you control both producer and consumer over an API, exchange dates in ISO format rather than sending localized month names. Parsing text is a **UI or human-entry** requirement, not an optimal machine format.
 
-## 11. Chương trình 3: parse tháng tiếng Pháp và từ chối thứ không khớp
+## 11. Program 3: parsing French months and rejecting mismatched weekdays
 
-Tệp **`LocaleParsingDemo.java`** minh họa round-trip cùng Locale, sai Locale, và kiểm tính nhất quán của ngày trong tuần bằng STRICT.
+The file **`LocaleParsingDemo.java`** demonstrates round-trip with the same `Locale`, wrong `Locale`, and weekday consistency checking with `STRICT`.
 
 ```java
 import java.time.*;
@@ -481,7 +481,7 @@ javac -encoding UTF-8 LocaleParsingDemo.java
 java LocaleParsingDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 frText=6 novembre 2026
@@ -491,22 +491,22 @@ weekdayConflictRejected=true
 PASS
 ```
 
-Chú ý: `2026-11-06` là **Friday**, không phải Thursday. Parser strict phát hiện khi tên thứ mâu thuẫn với ngày lịch trong cùng input.
+Note: `2026-11-06` is **Friday**, not Thursday. The strict parser catches when the weekday name conflicts with the calendar date in the same input.
 
-### Có dùng equals để so ngày sau khi parse không?
+### Should `equals` be used to compare dates after parsing?
 
-Có. `LocalDate.equals` so giá trị ngày, không phải chuỗi trình bày. Đó là cách đúng để kiểm round-trip khi chuỗi format có thể thay đổi theo Locale.
+Yes. `LocalDate.equals` compares date values, not formatted strings. That is the proper way to verify round-trips when formatted strings vary by `Locale`.
 
-### Nếu muốn chấp nhận chữ hoa/chữ thường linh hoạt thì sao?
+### What if flexible upper/lowercase needs to be accepted?
 
-`DateTimeFormatterBuilder.parseCaseInsensitive()` là API Java 8 hiện còn dùng, có thể bổ sung vào formatter **khi chính sách nhập liệu cho phép**. Không tùy tiện chuẩn hóa hay tự dịch tên tháng bằng `String.toLowerCase()` với locale mặc định; các ngôn ngữ có quy tắc case mapping khác nhau. Với input nhạy tính hợp lệ, hãy rõ ràng về mức linh hoạt và test.
+`DateTimeFormatterBuilder.parseCaseInsensitive()` is a current Java 8 API that can be added to a formatter **when the input policy permits**. Do not arbitrarily normalize or translate month names using `String.toLowerCase()` with the default locale; languages have different case-mapping rules. For validity-sensitive inputs, be explicit about flexibility and test it.
 
-## 12. Locale và định dạng giờ theo kiểu 12/24 tiếng
+## 12. `Locale` and 12/24-hour time formatting
 
-Locale cũng ảnh hưởng cách biểu diễn giờ:
+`Locale` also affects how time is represented:
 
 ```java
-// Minh họa có LocalTime time=LocalTime.of(14,5).
+// Illustrative with LocalTime time=LocalTime.of(14,5).
 DateTimeFormatter us = DateTimeFormatter
     .ofLocalizedTime(FormatStyle.SHORT)
     .withLocale(Locale.US);
@@ -516,19 +516,19 @@ DateTimeFormatter fr = DateTimeFormatter
     .withLocale(Locale.FRANCE);
 ```
 
-Trong một JDK dùng CLDR, một giờ 14:05 có thể hiển thị như “2:05 PM” cho US và “14:05” cho France. Đừng hardcode mẫu `hh:mm a` cho mọi locale nếu mong hiển thị tự nhiên. Ngược lại, nếu sản phẩm yêu cầu **24 giờ bất kể locale**, bạn có thể dùng pattern rõ ràng `HH:mm` và nêu chính sách UI.
+On a JDK using CLDR, `14:05` can display as `"2:05 PM"` for US and `"14:05"` for France. Do not hardcode `hh:mm a` for every locale if natural display is desired. Conversely, if a product requires **24-hour time regardless of locale**, you can use an explicit `HH:mm` pattern and document the UI policy.
 
-### Locale không thay thế ZoneId
+### `Locale` does not replace `ZoneId`
 
-`LocalTime.of(14,5)` chỉ là thời gian đồng hồ, không tự biết nó ở Mỹ hay Pháp. `withLocale(Locale.US)` **không biến** 14:05 thành giờ New York. Nếu chuyển thời điểm giữa vùng, dùng `Instant`/`ZonedDateTime` và ZoneId có nghĩa nghiệp vụ trước, sau đó mới format.
+`LocalTime.of(14, 5)` is only a wall-clock time; it does not know whether it is in the US or France. `withLocale(Locale.US)` **does not turn** 14:05 into New York time. If converting an instant across regions, use `Instant`/`ZonedDateTime` and a business-meaningful `ZoneId` first, then format.
 
-### FULL time có thể cần timezone
+### `FULL` time may require a time zone
 
-Một số formatter FULL time có trường tên múi giờ, và `LocalTime` không cung cấp trường đó. Khi format, chương trình có thể ném `DateTimeException`. Đây là lý do phải chọn kiểu temporal phù hợp với độ chi tiết muốn hiển thị. Nếu cần FULL datetime với tên vùng, truyền một `ZonedDateTime` có ZoneId phù hợp.
+Some `FULL` time formatters include a time-zone name field, and `LocalTime` does not provide that field. When formatting, the program may throw `DateTimeException`. This is why you must pick a temporal type matching the desired level of detail. If `FULL` datetime with a zone name is needed, pass a `ZonedDateTime` with the appropriate `ZoneId`.
 
-## 13. Chương trình 4: localized time và FormatStyle.MEDIUM datetime
+## 13. Program 4: localized time and `FormatStyle.MEDIUM` datetime
 
-Tệp **`LocalizedTimeDemo.java`**:
+File **`LocalizedTimeDemo.java`**:
 
 ```java
 import java.time.*;
@@ -581,7 +581,7 @@ javac -encoding UTF-8 LocalizedTimeDemo.java
 java LocalizedTimeDemo
 ```
 
-**Stdout quan sát trong môi trường kiểm thử** (dòng US có thể chứa dấu cách Unicode hẹp trước PM):
+**Stdout observed in the test environment** (the US line may contain a narrow Unicode space before `PM`):
 
 ```text
 usShortTime=2:05 PM
@@ -591,37 +591,37 @@ fullTimeWithoutZoneRejected=true
 PASS
 ```
 
-**Lưu ý khi copy kết quả:** không suy từ vẻ ngoài của khoảng trắng rằng đó luôn là ASCII space; locale data có thể dùng no-break space, narrow no-break space hoặc các ký tự Unicode khác. Đừng so bằng chuỗi mong đợi tự viết một cách tùy tiện khi ứng dụng cần hỗ trợ nhiều JDK/locale provider.
+**Note when copying results:** do not assume from visual appearance that whitespace is always an ASCII space; locale data may use non-breaking space, narrow no-break space, or other Unicode characters. Do not arbitrarily compare against hand-written expected strings when an application must support multiple JDKs/locale providers.
 
-Chương trình minh họa rằng:
+The program demonstrates that:
 
-1. SHORT time có thể khác định dạng 12/24 giờ theo Locale.
-2. MEDIUM datetime ghép cả date và time theo quy ước của locale, không chỉ nối hai format tùy ý.
-3. FULL time từ LocalTime có thể thất bại do thiếu zone; với ngữ cảnh thử nghiệm, hành vi này được assert rõ.
-4. Không có phép đổi múi giờ trong câu lệnh `withLocale`.
+1. `SHORT` time can differ between 12-hour and 24-hour formats depending on `Locale`.
+2. `MEDIUM` datetime combines date and time per the locale's convention, rather than merely concatenating two arbitrary formats.
+3. `FULL` time from `LocalTime` can fail due to missing zone; in the test context, this behavior is explicitly asserted.
+4. No time-zone conversion takes place in the `withLocale` call.
 
-## 14. Tên thứ, quy ước đầu tuần và WeekFields
+## 14. Weekday names, week-start conventions, and `WeekFields`
 
-Ngoài việc **hiển thị tên thứ**, Locale còn có thể ảnh hưởng cách đánh số tuần và xác định “tuần 1”.
+Beyond **displaying weekday names**, `Locale` can also affect week numbering and how "week 1" is determined.
 
-Java 8 có `WeekFields.of(locale)`:
+Java 8 provides `WeekFields.of(locale)`:
 
-- `getFirstDayOfWeek()` trả ngày mở đầu tuần theo quy ước locale.
-- `getMinimalDaysInFirstWeek()` trả số ngày tối thiểu cần có ở tuần đầu tiên.
-- `weekBasedYear()` và `weekOfWeekBasedYear()` cho các trường tuần theo quy ước tương ứng.
+- `getFirstDayOfWeek()` returns the first day of the week per locale convention.
+- `getMinimalDaysInFirstWeek()` returns the minimum number of days required in the first week.
+- `weekBasedYear()` and `weekOfWeekBasedYear()` provide week fields under the corresponding convention.
 
-Ví dụ quy ước phổ biến:
+Common conventions:
 
-- US: tuần thường bắt đầu **Chủ Nhật**, tối thiểu **1 ngày** để tạo tuần 1.
-- France: tuần thường bắt đầu **Thứ Hai**, tối thiểu **4 ngày** để tạo tuần 1.
+- US: weeks typically start on **Sunday**, minimum **1 day** to form week 1.
+- France: weeks typically start on **Monday**, minimum **4 days** to form week 1.
 
-Điều này **không đổi giá trị DayOfWeek của ngày thật**. Ngày 1/1/2021 là Friday trong cả hai locale. Tuy nhiên khi tính **week-based-year**, hai locale có thể cho năm tuần khác nhau.
+This **does not change the actual `DayOfWeek` value of the date**. 2021-01-01 is Friday in both locales. However, when computing **week-based-year**, the two locales can produce different week-years.
 
-**Không nhầm `DayOfWeek.getValue()` với số thứ theo locale.** `DayOfWeek.MONDAY.getValue()` theo ISO là 1; điều đó không nói rằng UI của mọi locale coi thứ Hai là ngày đầu tuần. Nếu cần tuần theo locale, dùng WeekFields.
+**Do not confuse `DayOfWeek.getValue()` with a localized weekday number.** `DayOfWeek.MONDAY.getValue()` is 1 under ISO; that does not mean every locale's UI treats Monday as the first day of the week. When localized weeks are needed, use `WeekFields`.
 
-## 15. Chương trình 5: quy ước tuần của US và France
+## 15. Program 5: US and France week conventions
 
-Tệp **`WeekFieldsLocaleDemo.java`**:
+File **`WeekFieldsLocaleDemo.java`**:
 
 ```java
 import java.time.*;
@@ -672,7 +672,7 @@ javac -encoding UTF-8 WeekFieldsLocaleDemo.java
 java WeekFieldsLocaleDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 usFirst=SUNDAY
@@ -685,23 +685,23 @@ date=2021-01-01
 PASS
 ```
 
-Ứng dụng báo cáo theo tuần có thể cho kết quả khác nhau tại **biên năm** nếu lấy locale của người xem làm nguồn xác định week-based-year. Vì thế phải hỏi: “tuần của báo cáo theo chuẩn nào?” Có thể dùng **quy tắc ISO cố định** hoặc WeekFields của một locale nghiệp vụ; không tùy tiện áp locale của trình duyệt cho số liệu tài chính rồi khiến cùng dữ liệu thuộc hai kỳ báo cáo khác nhau.
+Weekly reporting applications can produce different results at **year boundaries** if they use the viewer's locale to determine the week-based-year. Therefore, ask: "which standard defines the report's week?" You can use **fixed ISO rules** or the `WeekFields` of a business locale; never arbitrarily apply the browser's locale to financial figures and cause the same data to fall into two different reporting periods.
 
-Lựa chọn này liên quan đến Locale và quy ước địa phương, nhưng không phải chuyện “dịch tên thứ”: nó tác động tới **phân nhóm dữ liệu** và cần chính sách nghiệp vụ rõ.
+This choice relates to `Locale` and regional conventions, yet it is not a matter of "translating weekday names": it affects **data grouping** and requires an explicit business policy.
 
-## 16. Locale mặc định: nguy cơ test và môi trường khác nhau
+## 16. Default `Locale`: risk of differing tests and environments
 
-Nếu không ghi rõ Locale:
+If no `Locale` is specified:
 
 ```java
-// Minh họa: ngữ cảnh Locale phụ thuộc môi trường.
+// Illustrative: Locale context depends on environment.
 DateTimeFormatter formatter =
     DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL);
 ```
 
-formatter sử dụng Locale mặc định cho định dạng tại thời điểm được tạo. Locale này có thể khác giữa máy lập trình, CI, server, container hoặc thiết bị của người dùng. Vì vậy code có thể hiển thị tên tháng/tên thứ khác mà không có thay đổi logic ngày giờ.
+the formatter uses the default `Locale` for formatting at creation time. This `Locale` can differ across developer machines, CI, servers, containers, or user devices. Consequently, code can display different month/weekday names without any change in date-time logic.
 
-### Cách viết có ngữ nghĩa rõ
+### Writing with explicit semantics
 
 ```java
 Locale userLocale = Locale.forLanguageTag("vi-VN");
@@ -710,79 +710,79 @@ DateTimeFormatter formatter =
         .withLocale(userLocale);
 ```
 
-Đối với sản phẩm đa ngôn ngữ, Locale nên lấy từ thiết lập người dùng hoặc quy tắc ứng dụng, không phụ thuộc ngẫu nhiên vào máy chủ.
+For multilingual products, `Locale` should come from user settings or application rules rather than depending accidentally on the host server.
 
-**Không sử dụng `Locale.setDefault(...)` như cách chuyển ngôn ngữ riêng cho từng request web.** Đó là thay đổi trạng thái mặc định của tiến trình và có thể ảnh hưởng các request/luồng khác. Giữ Locale của người dùng trong dữ liệu request và truyền tường minh khi format.
+**Do not use `Locale.setDefault(...)` as a per-request language switch in web apps.** That mutates process-wide state and can affect other requests/threads. Keep the user's `Locale` in request data and pass it explicitly when formatting.
 
-Với thiết lập mặc định của JDK, có thể phân biệt `Locale.getDefault(Locale.Category.FORMAT)` và `Locale.getDefault(Locale.Category.DISPLAY)`. Khi tự chọn Locale cụ thể bằng `withLocale`, bạn giảm phụ thuộc vào các mặc định đó.
+With JDK defaults, one can distinguish `Locale.getDefault(Locale.Category.FORMAT)` and `Locale.getDefault(Locale.Category.DISPLAY)`. Choosing a specific `Locale` via `withLocale` reduces dependence on those defaults.
 
-## 17. DateTimeFormatter là immutable và thread-safe
+## 17. `DateTimeFormatter` is immutable and thread-safe
 
-`DateTimeFormatter` được thiết kế **bất biến và an toàn khi dùng chung giữa các luồng**. Vì vậy có thể tái sử dụng một formatter cho cùng một locale/style:
+`DateTimeFormatter` is designed to be **immutable and safe for sharing across threads**. Therefore, one formatter can be reused for the same locale/style:
 
 ```java
-// Mã minh họa trong một class ứng dụng.
+// Illustrative code inside an application class.
 private static final DateTimeFormatter DATE_FR =
     DateTimeFormatter
         .ofLocalizedDate(FormatStyle.MEDIUM)
         .withLocale(Locale.FRANCE);
 ```
 
-Không cần tạo formatter lại trong mọi vòng lặp khi locale/style cố định. Với nhiều locale, có thể có cache các formatter theo locale và style, nhưng phải có chính sách bộ nhớ/phạm vi phù hợp; đừng xây một cache không giới hạn chỉ vì tất cả language tags từ client đều hợp lệ.
+There is no need to recreate the formatter in every loop iteration when locale/style are fixed. With many locales, formatters can be cached by locale and style, provided there is a proper memory/scope policy; do not build an unbounded cache simply because all client language tags are valid.
 
-`withLocale(locale)` trả **formatter mới**, không thay đổi formatter gốc. Tương tự, `LocalDate.format(formatter)` chỉ tạo chuỗi biểu diễn, không mutate LocalDate.
+`withLocale(locale)` returns **a new formatter** without changing the original formatter. Similarly, `LocalDate.format(formatter)` only produces a string representation without mutating `LocalDate`.
 
-### Khi nào tạo formatter mới?
+### When to create a new formatter?
 
-- Khi locale thay đổi theo người dùng.
-- Khi style thay đổi giữa màn hình đầy đủ và danh sách gọn.
-- Khi business cần pattern khác.
-- Khi muốn resolver style khác cho parsing hoặc phải gắn zone vào formatter.
+- When the locale changes per user.
+- When style changes between a full screen and a compact list.
+- When business logic needs a different pattern.
+- When you want a different resolver style for parsing or need to attach a zone to the formatter.
 
-Không tự đồng bộ formatter vốn đã bất biến như một đối tượng mutable; điều quan trọng là **không trộn state request** vào đối tượng chia sẻ.
+Do not synchronize an already-immutable formatter as if it were mutable; what matters is **not mixing request state** into a shared object.
 
-## 18. FormatStyle thay đổi theo JDK locale data
+## 18. `FormatStyle` varies with JDK locale data
 
-Tên tháng/ngày, dấu câu, khoảng trắng, viết tắt và một số quy ước có thể đến từ dữ liệu **CLDR** hoặc locale provider được JDK dùng. Vì vậy:
+Month/day names, punctuation, spaces, abbreviations, and some conventions can come from **CLDR** data or the locale provider used by the JDK. Consequently:
 
-- Một JDK có thể hiển thị `“Thứ Sáu”`, bản khác có thể đổi một cách viết tắt.
-- Khoảng trắng giữa giờ và AM/PM có thể là Unicode đặc biệt.
-- Một tháng viết tắt có thể có hoặc không có dấu chấm theo locale.
-- Phần thứ tự ngày/tháng/năm và dấu câu nên được coi là **định dạng của locale provider**, không phải chuỗi chuẩn bất biến của ứng dụng.
-- Những locale hiếm có thể có dữ liệu giới hạn hoặc fallback.
+- One JDK might display `"Thứ Sáu"`, while another changes an abbreviation.
+- Whitespace between time and AM/PM can be a special Unicode character.
+- An abbreviated month may or may not have a trailing period depending on locale.
+- Day/month/year ordering and punctuation should be treated as **locale provider formatting**, not an invariant canonical application string.
+- Rare locales may have limited data or fall back.
 
-**Đừng tự dựng snapshot test cố định từng ký tự cho mọi JDK rồi xem mọi khác biệt là lỗi logic.** Nếu sản phẩm yêu cầu cách trình bày luôn y hệt, cần kiểm soát phiên bản dữ liệu locale hoặc dùng pattern/nguồn bản địa hóa mà sản phẩm quản lý. Đổi lại, pattern tùy chỉnh phải được kiểm ngữ pháp từng ngôn ngữ.
+**Do not build character-by-character snapshot tests across every JDK and treat every difference as a logic bug.** If a product requires identical presentation everywhere, control the locale data version or use product-managed patterns/localization resources. Conversely, custom patterns must be checked grammatically per language.
 
-Các ví dụ trong bài in ra output đã chạy thực tế. Output là bằng chứng của một môi trường, không phải một chuẩn byte-for-byte bất biến.
+The examples in this article print actually observed outputs. Output is evidence of one environment, not a byte-for-byte invariant standard.
 
-## 19. Giao diện đa ngôn ngữ: FormatStyle hay tài nguyên dịch riêng?
+## 19. Multilingual UI: `FormatStyle` or separate translation resources?
 
-FormatStyle giải quyết **ngày giờ theo quy ước địa phương**, nhưng không phải toàn bộ i18n của sản phẩm.
+`FormatStyle` solves **date-times by local convention**, not the product's entire i18n.
 
-Ví dụ:
+For example:
 
-- “Created on {date}” là **câu thông báo**, cần hệ thống localization/resource message phù hợp.
-- Giá trị `{date}` có thể được tạo bằng formatter theo Locale.
-- Nút “Today”, “Tomorrow”, “Yesterday” là **nhãn tương đối**; không có yêu cầu rằng FormatStyle tự dịch chúng thành cách diễn đạt sản phẩm mong muốn.
-- Màn hình lịch có tiêu đề tháng dùng `Month.getDisplayName(TextStyle.FULL_STANDALONE, locale)`, trong khi ngày đầy đủ dùng formatter context.
-- Một báo cáo máy hoặc API nên có ngày theo định dạng kỹ thuật rõ, thay vì dùng ngôn ngữ của người đăng nhập để thay đổi schema.
+- `"Created on {date}"` is a **message template**, requiring an appropriate localization/resource message system.
+- The `{date}` value can be produced by a `Locale`-aware formatter.
+- `"Today"`, `"Tomorrow"`, `"Yesterday"` buttons are **relative labels**; `FormatStyle` is not expected to translate them into the product's desired phrasing.
+- A calendar screen with month titles uses `Month.getDisplayName(TextStyle.FULL_STANDALONE, locale)`, while full dates use a contextual formatter.
+- A machine report or API should use a clear technical date format rather than letting the logged-in user's language alter the schema.
 
-Một hướng tổ chức:
+One way to structure this:
 
-1. Domain lưu LocalDate hoặc Instant đúng nghĩa.
-2. Presentation nhận Locale của người xem.
-3. Các nhãn/câu dịch dùng resource bundle/localization tool.
-4. Các thành phần ngày giờ dùng DateTimeFormatter với Locale và style phù hợp.
-5. API/storage dùng các kiểu hoặc chuỗi ISO theo hợp đồng, không lấy text UI làm nguồn dữ liệu.
+1. Domain stores `LocalDate` or `Instant` with true semantics.
+2. Presentation receives the viewer's `Locale`.
+3. Labels/translated sentences use resource bundles/localization tools.
+4. Date-time components use `DateTimeFormatter` with the appropriate `Locale` and style.
+5. API/storage use types or ISO strings per contract, never taking UI text as the data source.
 
-## 20. DateTimeFormatter không tự giải quyết timezone và DST
+## 20. `DateTimeFormatter` does not automatically handle time zones and DST
 
-Nếu có `LocalDateTime.of(2026,11,6,9,30)`, chọn Locale.FRANCE không khiến ngày giờ trở thành thời điểm ở Pháp. Locale chỉ ảnh hưởng **định dạng**.
+If you have `LocalDateTime.of(2026, 11, 6, 9, 30)`, choosing `Locale.FRANCE` does not make that date-time an instant in France. `Locale` only affects **formatting**.
 
-Nếu cần trình bày một sự kiện thực tại một địa điểm:
+When needing to present a real event at a location:
 
 ```java
-// Mã minh họa có Instant event.
+// Illustrative code with Instant event.
 ZoneId eventZone = ZoneId.of("Europe/Paris");
 ZonedDateTime localizedMoment = event.atZone(eventZone);
 
@@ -792,174 +792,174 @@ String text = localizedMoment.format(
         .withLocale(Locale.FRANCE));
 ```
 
-**ZoneId** xác định giờ địa phương và quy tắc DST, còn **Locale** xác định ngôn ngữ/cách trình bày. Hai thông tin này có thể khác nhau: người dùng dùng giao diện tiếng Anh nhưng đang xem event ở Paris, hoặc dùng giao diện tiếng Việt nhưng xem lịch tại Berlin.
+**`ZoneId`** determines local time and DST rules, whereas **`Locale`** determines language/presentation. The two can differ: an English-UI user viewing an event in Paris, or a Vietnamese-UI user checking a schedule in Berlin.
 
-Đừng lấy Locale để tự đoán ZoneId: một quốc gia có thể có nhiều múi giờ, người dùng đi du lịch, và ngôn ngữ có thể được sử dụng ngoài quốc gia gốc.
+Do not use `Locale` to guess `ZoneId`: a country can span multiple time zones, users travel, and a language can be spoken outside its country of origin.
 
-## 21. Khi nào dùng ISO thay vì localized format?
+## 21. When to use ISO instead of localized formats?
 
-| Ngữ cảnh | Lựa chọn thường phù hợp | Lý do |
+| Context | Typically suitable choice | Reason |
 | --- | --- | --- |
-| Hiển thị ngày trong UI địa phương | `ofLocalizedDate(FormatStyle...)` + Locale | Dễ đọc theo quy ước người dùng |
-| Hiển thị tên thứ đầy đủ | `DayOfWeek.getDisplayName` hoặc pattern EEEE | Có tên theo ngôn ngữ |
-| Tiêu đề tháng của lịch | `Month.getDisplayName(FULL_STANDALONE,locale)` | Ngữ cảnh tháng đứng riêng |
-| Nhập ngày có tên tháng | Formatter có Locale và resolver rõ | Parser hiểu tên tháng |
-| API chỉ truyền ngày lịch | `DateTimeFormatter.ISO_LOCAL_DATE` | Chuỗi ISO ổn định, dễ xác định |
-| API truyền Instant | Chuỗi ISO UTC với `Z` | Không mơ hồ timezone |
-| Lưu LocalDate trong domain | Kiểu `LocalDate` | Không mất ngữ nghĩa vì String |
-| Truy vấn/sort ngày | So giá trị LocalDate/Instant | Không so tên tháng hoặc format UI |
-| Báo cáo tuần chính thức | `WeekFields` theo quy tắc đã chọn | Tránh phân kỳ khác nhau tùy Locale UI |
+| Display date in regional UI | `ofLocalizedDate(FormatStyle...)` + `Locale` | Readable per user conventions |
+| Display full weekday name | `DayOfWeek.getDisplayName` or pattern `EEEE` | Language-specific name |
+| Calendar month header | `Month.getDisplayName(FULL_STANDALONE, locale)` | Stand-alone month context |
+| Input date with month name | Formatter with explicit `Locale` and resolver | Parser understands month names |
+| API passing calendar dates only | `DateTimeFormatter.ISO_LOCAL_DATE` | Stable, well-defined ISO string |
+| API passing `Instant` | ISO UTC string with `Z` | No time-zone ambiguity |
+| Store `LocalDate` in domain | `LocalDate` type | No semantics lost to `String` |
+| Query/sort dates | Compare `LocalDate`/`Instant` values | Never compare month names or UI strings |
+| Official weekly reports | `WeekFields` per chosen rules | Avoid period divergence by UI `Locale` |
 
-Nếu truyền ISO ngày `2026-11-06` rồi người dùng muốn UI tiếng Pháp, phía UI có thể parse thành LocalDate và format theo Locale.FRANCE. Dữ liệu máy không cần đổi mỗi khi người dùng đổi ngôn ngữ.
+If an API transfers the ISO date `2026-11-06` and the user wants a French UI, the UI layer can parse it into `LocalDate` and format it with `Locale.FRANCE`. Machine data need not change every time the user switches languages.
 
-## 22. Lỗi phổ biến và cách sửa
+## 22. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix direction |
 | --- | --- | --- |
-| Nghĩ Locale là timezone | Hiển thị giờ sai vùng | Tách `ZoneId` và `Locale` |
-| Không truyền Locale | Kết quả phụ thuộc server/JVM | `withLocale(userLocale)` |
-| Dùng `Locale.setDefault` cho request | State toàn tiến trình, có thể ảnh hưởng luồng khác | Truyền Locale tường minh |
-| So String `dd/MM/yyyy` để sắp ngày | Thứ tự chữ không phải thứ tự lịch | Parse LocalDate rồi so |
-| Dùng FormatStyle làm format API | Chuỗi khác theo locale/provider | Dùng ISO/hợp đồng rõ |
-| Nghĩ FULL/MEDIUM/SHORT luôn có mẫu cố định | Dấu câu/chữ/spacing thay đổi | Coi chúng là mức độ định dạng |
-| Dùng `MMMM` như tên tháng đứng riêng ở mọi ngôn ngữ | Sai biến cách ngữ pháp | Dùng `LLLL`/FULL_STANDALONE khi phù hợp |
-| Dùng `LLLL` trong câu ngày mọi ngôn ngữ | Có thể sai ngữ pháp ngữ cảnh | Dùng `MMMM`/FormatStyle |
-| Dùng `NARROW` làm định danh thứ | Nhiều thứ có cùng ký tự hẹp | Dùng DayOfWeek enum |
-| Parse tên tháng với Locale sai | DateTimeParseException | Chọn Locale của input |
-| Dùng `yyyy` vô điều kiện với STRICT | Year-of-era có thể thiếu era | Dùng `uuuu` khi thích hợp |
-| Định dạng FULL time từ LocalTime thiếu zone | Có thể thiếu trường formatter cần | Chọn kiểu có zone hoặc style phù hợp |
-| Test so literal output locale trên mọi JDK | Test dễ hỏng vì CLDR/spacing | Test semantic, quản lý provider khi cần |
-| Nghĩ US và France có cùng ngày đầu tuần | Kỳ tuần/biên năm có thể khác | `WeekFields.of(locale)` hoặc ISO cố định |
-| Không kiểm timezone ở report local | Giờ hiển thị đúng ngôn ngữ nhưng sai thời điểm | Resolve Instant với ZoneId trước khi format |
-| Dùng pattern `mm` để biểu diễn tháng | `m` là phút, không phải tháng | Dùng `MM` |
-| Dùng pattern `hh` nhưng quên AM/PM | Dễ mơ hồ 12h | Dùng `h:mm a` hoặc 24h `HH:mm` |
-| Dựng câu ngày bằng nối tên thứ và tháng | Dấu câu/ngữ pháp sai tùy locale | Ưu tiên localized formatter cho cả ngày |
-| Tưởng java.time formatter không dùng chung được | Tạo mới không cần thiết/đồng bộ thừa | DateTimeFormatter bất biến, thread-safe |
+| Thinking `Locale` is a time zone | Displays wrong regional time | Separate `ZoneId` and `Locale` |
+| Omitting `Locale` | Output depends on server/JVM | `withLocale(userLocale)` |
+| Calling `Locale.setDefault` per request | Process-wide state; affects other threads | Pass `Locale` explicitly |
+| Comparing `dd/MM/yyyy` strings to sort dates | Lexicographical order is not calendar order | Parse `LocalDate` then compare |
+| Using `FormatStyle` as an API format | Strings vary by locale/provider | Use ISO / explicit contract |
+| Thinking `FULL`/`MEDIUM`/`SHORT` always have fixed patterns | Punctuation/text/spacing vary | Treat them as formatting detail levels |
+| Using `MMMM` for stand-alone month names in every language | Wrong grammatical inflection | Use `LLLL`/`FULL_STANDALONE` when appropriate |
+| Using `LLLL` inside full date phrases in every language | May be ungrammatical in context | Use `MMMM`/`FormatStyle` |
+| Using `NARROW` as weekday identifier | Multiple weekdays share the narrow letter | Use `DayOfWeek` enum |
+| Parsing month names with the wrong `Locale` | `DateTimeParseException` | Match input's `Locale` |
+| Using `yyyy` unconditionally with STRICT | Year-of-era may lack era | Use `uuuu` when appropriate |
+| Formatting `FULL` time from zoneless `LocalTime` | May lack fields required by formatter | Pick a zoned type or suitable style |
+| Testing exact localized output literals across all JDKs | Brittle tests due to CLDR/spacing | Test semantics; pin provider if needed |
+| Assuming US and France have the same week start | Week periods/year boundaries differ | `WeekFields.of(locale)` or fixed ISO |
+| Not checking time zone in local reports | Right language, wrong instant | Resolve `Instant` with `ZoneId` before formatting |
+| Using pattern `mm` to represent month | `m` is minute, not month | Use `MM` |
+| Using pattern `hh` while forgetting AM/PM | 12-hour ambiguity | Use `h:mm a` or 24-hour `HH:mm` |
+| Building date strings by joining weekday and month names | Wrong punctuation/grammar by locale | Prefer localized formatter for the whole date |
+| Thinking `java.time` formatters cannot be shared | Unnecessary allocations/synchronization | `DateTimeFormatter` is immutable, thread-safe |
 
-## 23. Ma trận kiểm thử định dạng địa phương
+## 23. Localized formatting test matrix
 
-Một bộ test tốt cần bao phủ cả **ngữ nghĩa ngày** và **các định dạng locale**.
+A good test suite should cover both **date semantics** and **locale formats**.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| LocalDate cố định, en-US FULL | Có tên thứ/tháng theo locale provider |
-| Cùng LocalDate, fr-FR FULL | Ngữ nghĩa ngày không thay đổi |
-| Cùng LocalDate, vi-VN FULL | Hiển thị tiếng Việt có dấu phù hợp môi trường |
-| FULL/MEDIUM/SHORT | Mức chi tiết thay đổi theo locale |
-| Pattern `EEEE` và `EEE` | Tên thứ đầy đủ và ngắn theo locale |
-| Pattern `MMMM` và `LLLL` | Ngữ cảnh so với đứng riêng |
-| TextStyle.FULL/NARROW | Không dùng narrow như ID |
-| Input tiếng Pháp có tên tháng | Parse với Locale.FRANCE thành cùng LocalDate |
-| Input tiếng Pháp parse với Locale.US | Từ chối hoặc báo lỗi theo hợp đồng |
-| Day-of-week sai với ngày | STRICT parser phát hiện mâu thuẫn |
-| LocalTime 14:05 en-US | Hiển thị 12 giờ theo quy ước provider |
-| LocalTime 14:05 fr-FR | Hiển thị 24 giờ theo quy ước provider |
-| FULL time thiếu zone | Kiểm DateTimeException khi formatter cần zone |
-| ISO_LOCAL_DATE | Chuỗi `2026-11-06` độc lập locale UI |
-| WeekFields US/France | Đầu tuần, minimal days, week-based-year khác |
-| Vào ngày đầu/cuối năm | Week-based-year có thể không trùng calendar year |
-| Locale mặc định server khác | Logic không đổi nếu truyền Locale rõ |
-| Thay đổi phiên bản JDK locale data | Không làm hỏng quy tắc nghiệp vụ vì dấu câu |
-| Múi giờ khác nhưng cùng Locale | ZoneId xử lý thời điểm, Locale xử lý presentation |
-| Unicode spacing trước AM/PM | Không assume mọi dấu cách là ASCII |
-| Round-trip storage/API | Không dùng text localized làm dữ liệu chuẩn |
+| Fixed `LocalDate`, `en-US` `FULL` | Contains weekday/month names per locale provider |
+| Same `LocalDate`, `fr-FR` `FULL` | Date semantics unchanged |
+| Same `LocalDate`, `vi-VN` `FULL` | Diacritic Vietnamese display suits environment |
+| `FULL`/`MEDIUM`/`SHORT` | Detail level varies by locale |
+| Patterns `EEEE` and `EEE` | Full and short weekday names per locale |
+| Patterns `MMMM` and `LLLL` | Contextual vs. stand-alone |
+| `TextStyle.FULL`/`NARROW` | Do not use narrow as ID |
+| French input with month name | Parses with `Locale.FRANCE` to same `LocalDate` |
+| French input parsed with `Locale.US` | Rejects or reports error per contract |
+| Weekday mismatching date | STRICT parser detects conflict |
+| `LocalTime` `14:05` `en-US` | Displays 12-hour per provider convention |
+| `LocalTime` `14:05` `fr-FR` | Displays 24-hour per provider convention |
+| `FULL` time missing zone | Verify `DateTimeException` when formatter needs zone |
+| `ISO_LOCAL_DATE` | String `2026-11-06` independent of UI locale |
+| `WeekFields` US/France | Different week start, minimal days, week-based-year |
+| Year start/end dates | Week-based-year may differ from calendar year |
+| Different server default `Locale` | Logic unchanged when `Locale` passed explicitly |
+| JDK locale data version changes | Business rules do not break over punctuation |
+| Different time zone, same `Locale` | `ZoneId` handles instant, `Locale` handles presentation |
+| Unicode spacing before AM/PM | Do not assume all spaces are ASCII |
+| Storage/API round-trip | Do not use localized text as canonical data |
 
-Phân loại test:
+Test classification:
 
-- **Unit test về kiểu và logic**: so LocalDate, parse round-trip, enum DayOfWeek/Month, WeekFields đã chọn.
-- **Integration/snapshot test về presentation**: kiểm các chuỗi khi môi trường JDK/CLDR được quản lý cố định.
-- **Cross-runtime test**: không coi khác dấu câu hoặc tên viết tắt giữa locale provider là bug nếu ngữ nghĩa vẫn đúng và sản phẩm không có ràng buộc chuỗi tuyệt đối.
+- **Unit tests on types and logic**: compare `LocalDate`, parse round-trips, `DayOfWeek`/`Month` enums, selected `WeekFields`.
+- **Integration/snapshot tests on presentation**: assert exact strings when the JDK/CLDR environment is pinned.
+- **Cross-runtime tests**: do not treat punctuation or abbreviation differences across locale providers as bugs if semantics hold and the product has no absolute string constraint.
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-**Bài 1 — cùng một ngày, ba ngôn ngữ.**  
-Yêu cầu hiển thị 06/11/2026 với US, France và Việt Nam theo FULL. Có nên tạo ba đối tượng ngày khác nhau?
+**Exercise 1 — same date, three languages.**  
+Need to display 2026-11-06 for US, France, and Vietnam in `FULL`. Should you create three different date objects?
 
-**Đáp án:** không. Tạo một `LocalDate.of(2026,11,6)` rồi format ba lần với formatter cùng `FormatStyle.FULL` nhưng khác Locale. Dữ liệu gốc không đổi.
+**Answer:** No. Create one `LocalDate.of(2026, 11, 6)` and format it three times with `FormatStyle.FULL` formatters for each `Locale`. The underlying data does not change.
 
-**Bài 2 — tiêu đề lịch tiếng Nga.**  
-Cần in tên tháng “November” đứng riêng bằng tiếng Nga. Dùng `MMMM` hay `LLLL`?
+**Exercise 2 — Russian calendar heading.**  
+Need to print the month name "November" standing alone in Russian. Use `MMMM` or `LLLL`?
 
-**Đáp án:** với ngữ cảnh tiêu đề tháng, cân nhắc `LLLL` hoặc `Month.NOVEMBER.getDisplayName(TextStyle.FULL_STANDALONE,ru)`. Trong câu ngày “6 tháng 11”, `MMMM` có thể cho hình thái khác.
+**Answer:** For a month heading context, consider `LLLL` or `Month.NOVEMBER.getDisplayName(TextStyle.FULL_STANDALONE, ru)`. Inside a date phrase like "November 6," `MMMM` can produce a different grammatical form.
 
-**Bài 3 — parse “6 novembre 2026”.**  
-Một API nhập văn bản tiếng Pháp; dùng formatter nào?
+**Exercise 3 — parsing `"6 novembre 2026"`.**  
+An API receives French text input; which formatter should be used?
 
-**Đáp án:** dùng `DateTimeFormatter.ofPattern("d MMMM uuuu",Locale.FRANCE)` với resolver policy rõ, rồi `LocalDate.parse`. Không lấy locale mặc định của server nếu input đã biết là tiếng Pháp.
+**Answer:** Use `DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.FRANCE)` with an explicit resolver policy, then `LocalDate.parse`. Do not use the server's default locale when the input is known to be French.
 
-**Bài 4 — muốn ngày máy đọc được.**  
-Một endpoint trả chuỗi ngày cho nhiều client. Có nên trả “Thứ Sáu, 6 tháng 11, 2026” theo ngôn ngữ người đang gọi?
+**Exercise 4 — machine-readable date.**  
+An endpoint returns a date string to multiple clients. Should it return `"Thứ Sáu, 6 tháng 11, 2026"` according to the caller's language?
 
-**Đáp án:** thường không nếu đó là dữ liệu máy. Dùng kiểu hoặc chuỗi ISO `2026-11-06` theo hợp đồng; client tự format cho presentation.
+**Answer:** Usually no if it is machine data. Use a typed date or ISO string `2026-11-06` per contract; clients format for presentation themselves.
 
-**Bài 5 — cùng giao diện tiếng Việt, hai khu vực.**  
-Hai event xảy ra tại Tokyo và Berlin; UI đều dùng Locale tiếng Việt. Có đủ để hiển thị thời điểm local chính xác không?
+**Exercise 5 — same Vietnamese UI, two regions.**  
+Two events happen in Tokyo and Berlin; the UI uses Vietnamese `Locale` for both. Is `Locale` enough to display the exact local time?
 
-**Đáp án:** không. Cần ZoneId của từng event để đổi Instant sang giờ địa phương, sau đó mới dùng Locale tiếng Việt để format.
+**Answer:** No. You need each event's `ZoneId` to convert the `Instant` to local time, and then use the Vietnamese `Locale` to format.
 
-**Bài 6 — AM/PM.**  
-Một màn hình luôn muốn giờ 24h bất kể Locale. Có nên chỉ dùng FormatStyle.SHORT?
+**Exercise 6 — AM/PM.**  
+A screen always wants 24-hour time regardless of `Locale`. Should you just use `FormatStyle.SHORT`?
 
-**Đáp án:** không chắc vì SHORT theo locale có thể dùng 12h. Dùng pattern `HH:mm` hoặc cấu hình formatter do sản phẩm kiểm soát, và test.
+**Answer:** Not reliably, because `SHORT` in some locales uses 12-hour time. Use pattern `HH:mm` or a product-controlled formatter configuration, and test it.
 
-**Bài 7 — đầu tuần.**  
-Báo cáo tuần phải tuân theo chuẩn ISO, nhưng người dùng có Locale.US. Có nên lấy `WeekFields.of(Locale.US)` để phân kỳ báo cáo không?
+**Exercise 7 — start of week.**  
+A weekly report must follow the ISO standard, yet the user has `Locale.US`. Should you take `WeekFields.of(Locale.US)` to bucket reporting periods?
 
-**Đáp án:** không nếu hợp đồng báo cáo là ISO. Dùng `WeekFields.ISO` hoặc chính sách tuần đã thống nhất; Locale giao diện không được làm đổi số liệu.
+**Answer:** No if the reporting contract is ISO. Use `WeekFields.ISO` or the agreed week policy; UI `Locale` must not alter business figures.
 
-**Bài 8 — test output trước PM.**  
-Unit test so `"2:05 PM"` nhưng output JDK dùng một loại no-break space. Điều gì nên thay đổi?
+**Exercise 8 — testing output before `PM`.**  
+A unit test compares against `"2:05 PM"`, while the JDK outputs a kind of non-breaking space. What should change?
 
-**Đáp án:** nếu chỉ kiểm logic formatting, tránh so chuỗi không kiểm soát provider; nếu cần output chính xác, phải chuẩn hóa/kiểm soát nguồn locale data hoặc đặt format riêng theo sản phẩm. Không kết luận rằng date/time object sai.
+**Answer:** If testing only formatting logic, avoid exact string matching without pinning the provider; if exact output is required, standardize/pin the locale data source or define a product-specific pattern. Do not conclude the date/time object is wrong.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**1. Locale có tự thay đổi ngày của LocalDate không?**  
-Không. Locale quyết định presentation và một số quy ước liên quan; LocalDate vẫn cùng giá trị.
+**1. Does `Locale` automatically change the date of a `LocalDate`?**  
+No. `Locale` determines presentation and related conventions; `LocalDate` keeps the same value.
 
-**2. Locale.FRANCE có tự chọn Europe/Paris không?**  
-Không. Locale và ZoneId là hai thông tin khác nhau.
+**2. Does `Locale.FRANCE` automatically select `Europe/Paris`?**  
+No. `Locale` and `ZoneId` are two distinct pieces of information.
 
-**3. FormatStyle.FULL có là một pattern chuỗi cố định giữa mọi locale không?**  
-Không. Nó mô tả mức độ; pattern thực do dữ liệu locale quyết định.
+**3. Is `FormatStyle.FULL` a fixed string pattern across all locales?**  
+No. It describes a level of detail; the actual pattern is decided by locale data.
 
-**4. Vì sao nên gọi withLocale?**  
-Để đầu ra không phụ thuộc locale mặc định của server/JVM và đúng ngữ cảnh người xem.
+**4. Why should you call `withLocale`?**  
+So output does not depend on the server/JVM default locale and matches the viewer's context.
 
-**5. Dùng EEEE khác EEE ra sao?**  
-EEEE dùng tên thứ đầy đủ, EEE dùng dạng rút gọn theo locale.
+**5. How does `EEEE` differ from `EEE`?**  
+`EEEE` uses the full weekday name; `EEE` uses the locale's abbreviated form.
 
-**6. Vì sao MMMM và LLLL có thể khác nhau?**  
-Một bên là dạng tháng trong ngữ cảnh ngày, bên kia là dạng đứng riêng; vài ngôn ngữ có biến cách ngữ pháp.
+**6. Why can `MMMM` and `LLLL` differ?**  
+One is the month form in a date context, the other is the stand-alone form; some languages have grammatical declension.
 
-**7. NARROW có dùng làm key định danh thứ được không?**  
-Không nên, vì các nhãn hẹp có thể không duy nhất.
+**7. Can `NARROW` be used as a weekday identifier key?**  
+No, because narrow labels may not be unique.
 
-**8. Parse một tên tháng tiếng Pháp cần gì?**  
-Locale.FRANCE hoặc Locale phù hợp với ngôn ngữ input và pattern/resolver tương ứng.
+**8. What is needed to parse a French month name?**  
+`Locale.FRANCE` or a `Locale` matching the input language, along with an appropriate pattern and resolver.
 
-**9. Ngày trong tuần sai với ngày/tháng/năm có thể bị phát hiện không?**  
-Có, khi parser dùng các trường phù hợp và resolver strict.
+**9. Can a weekday mismatching the day/month/year be detected?**  
+Yes, when the parser includes the relevant fields and uses a strict resolver.
 
-**10. Tại sao WeekFields phụ thuộc locale lại ảnh hưởng số liệu?**  
-Vì quy tắc đầu tuần và tuần 1 khác nhau, có thể làm đổi week-based-year ở biên năm.
+**10. Why does a locale-dependent `WeekFields` affect numerical reports?**  
+Because week-start and week-1 rules differ, which can shift the week-based-year at year boundaries.
 
-**11. Định dạng nào nên dùng cho API chỉ truyền ngày?**  
-Thường là ISO_LOCAL_DATE, ví dụ 2026-11-06, nếu hợp đồng API dùng ISO.
+**11. Which format should be used for an API passing dates only?**  
+Typically `ISO_LOCAL_DATE`, e.g. `2026-11-06`, if the API contract uses ISO.
 
-**12. DateTimeFormatter có an toàn để tái sử dụng giữa các thread không?**  
-Có. Nó immutable và thread-safe theo API Java 8.
+**12. Is `DateTimeFormatter` safe to reuse across threads?**  
+Yes. It is immutable and thread-safe per the Java 8 API.
 
-## Tài liệu chính thức của Java
+## Official Java Documentation
 
-- [Java SE 8 — DateTimeFormatter](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatter.html): các factory localized, ofPattern, withLocale và pattern letters.
-- [Java SE 8 — FormatStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/FormatStyle.html): FULL, LONG, MEDIUM, SHORT.
-- [Java SE 8 — TextStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/TextStyle.html): FULL/SHORT/NARROW và biến thể STANDALONE.
-- [Java SE 8 — DateTimeFormatterBuilder](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatterBuilder.html): parseCaseInsensitive, xây formatter chuyên biệt.
-- [Java SE 8 — Locale](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html): Locale, language tag, FORMAT/DISPLAY default.
-- [Java SE 8 — LocalDate](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDate.html), [LocalTime](https://docs.oracle.com/javase/8/docs/api/java/time/LocalTime.html), [LocalDateTime](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDateTime.html): dữ liệu ngày giờ độc lập với định dạng.
-- [Java SE 8 — DayOfWeek](https://docs.oracle.com/javase/8/docs/api/java/time/DayOfWeek.html), [Month](https://docs.oracle.com/javase/8/docs/api/java/time/Month.html): lấy tên bản địa hóa.
-- [Java SE 8 — WeekFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/WeekFields.html): các trường tuần theo quy ước locale.
-- [Java SE 8 — ResolverStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/ResolverStyle.html): STRICT/SMART/LENIENT khi resolve các trường parse.
+- [Java SE 8 — DateTimeFormatter](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatter.html): localized factories, `ofPattern`, `withLocale`, and pattern letters.
+- [Java SE 8 — FormatStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/FormatStyle.html): `FULL`, `LONG`, `MEDIUM`, `SHORT`.
+- [Java SE 8 — TextStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/TextStyle.html): `FULL`/`SHORT`/`NARROW` and `STANDALONE` variants.
+- [Java SE 8 — DateTimeFormatterBuilder](https://docs.oracle.com/javase/8/docs/api/java/time/format/DateTimeFormatterBuilder.html): `parseCaseInsensitive`, building specialized formatters.
+- [Java SE 8 — Locale](https://docs.oracle.com/javase/8/docs/api/java/util/Locale.html): `Locale`, language tag, `FORMAT`/`DISPLAY` defaults.
+- [Java SE 8 — LocalDate](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDate.html), [LocalTime](https://docs.oracle.com/javase/8/docs/api/java/time/LocalTime.html), [LocalDateTime](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDateTime.html): format-independent date-time data.
+- [Java SE 8 — DayOfWeek](https://docs.oracle.com/javase/8/docs/api/java/time/DayOfWeek.html), [Month](https://docs.oracle.com/javase/8/docs/api/java/time/Month.html): retrieving localized names.
+- [Java SE 8 — WeekFields](https://docs.oracle.com/javase/8/docs/api/java/time/temporal/WeekFields.html): week fields by locale convention.
+- [Java SE 8 — ResolverStyle](https://docs.oracle.com/javase/8/docs/api/java/time/format/ResolverStyle.html): `STRICT`/`SMART`/`LENIENT` when resolving parsed fields.
 
-**Ghi nhớ:** hãy dùng `Locale` để quyết định **ngôn ngữ và quy ước trình bày**, `FormatStyle` để chọn **mức độ chi tiết bản địa hóa**, `TextStyle`/`MMMM`/`LLLL` để hiển thị **tên thứ và tháng đúng ngữ cảnh**, và `DateTimeFormatter` cho formatting/parsing bất biến, an toàn đa luồng. Giữ kiểu thời gian theo domain, chỉ format ở biên UI; dùng ISO rõ ràng cho giao tiếp máy; không nhầm Locale với ZoneId, không dựa vào chuỗi localized làm key/sort, và kiểm soát ảnh hưởng locale provider/JDK trong các snapshot test.
+**Remember:** use `Locale` to determine **language and presentation conventions**, `FormatStyle` to choose **localized detail level**, `TextStyle`/`MMMM`/`LLLL` to display **context-appropriate weekday and month names**, and `DateTimeFormatter` for immutable, thread-safe formatting/parsing. Keep temporal types in the domain and format only at the UI boundary; use explicit ISO for machine communication; never confuse `Locale` with `ZoneId`, never rely on localized strings as keys/sort values, and control locale provider/JDK effects in snapshot tests.

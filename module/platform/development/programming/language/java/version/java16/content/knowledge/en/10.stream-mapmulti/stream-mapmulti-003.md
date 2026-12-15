@@ -1,12 +1,12 @@
-# Phát dữ liệu bằng consumer.accept và loại phần tử bằng cách không phát
+# Emitting Data with consumer.accept and Dropping Elements by Not Emitting
 
-Trong `Stream.mapMulti`, mapper gửi dữ liệu đầu ra bằng cách gọi `consumer.accept(value)` trên Consumer được truyền vào. Mỗi lần gọi `accept` tạo một phần tử cho Stream kết quả. Nếu mapper không gọi `accept`, phần tử nguồn hiện tại không tạo ra phần tử đầu ra.
+In `Stream.mapMulti`, the mapper sends output data by calling `consumer.accept(value)` on the Consumer passed into it. Each call to `accept` produces one element for the resulting Stream. If the mapper does not call `accept`, the current source element produces no output elements.
 
-Cơ chế này cho phép một phần tử nguồn tạo ra không, một hoặc nhiều kết quả. Nó đặc biệt phù hợp khi cần duyệt dữ liệu con, kiểm tra nhiều điều kiện hoặc phát kết quả theo nhiều nhánh. Bài học này tập trung vào cách phát và loại phần tử đúng cách, đồng thời phân biệt trường hợp nên dùng `mapMulti` với `filter` hoặc `flatMap`.
+This mechanism allows a single source element to produce zero, one, or many results. It is especially well suited when iterating over nested data, checking multiple conditions, or emitting results across multiple branches. This lesson focuses on how to emit and drop elements properly, while distinguishing when to use `mapMulti` versus `filter` or `flatMap`.
 
-## 1. accept là thao tác phát một phần tử
+## 1. accept Is the Operation That Emits One Element
 
-Trong mapper của `mapMulti`, tham số thứ hai là một Consumer. Ta có thể đặt tên tham số này là `consumer`, `emit`, `output` hoặc một tên mô tả rõ ý nghĩa:
+In the mapper of `mapMulti`, the second parameter is a Consumer. You can name this parameter `consumer`, `emit`, `output`, or a clearly descriptive name:
 
 ```java
 import java.util.List;
@@ -20,9 +20,9 @@ List<Integer> result = numbers.stream()
     .toList();
 ```
 
-Lệnh `consumer.accept(number)` gửi giá trị `number` xuống pipeline. Mapper không cần tạo danh sách kết quả và cũng không cần trả về giá trị. Stream nhận từng giá trị được phát và chuyển nó đến thao tác tiếp theo.
+The statement `consumer.accept(number)` sends the value `number` downstream. The mapper does not need to create a result list and does not need to return a value. The Stream receives each emitted value and passes it to the next operation.
 
-Mỗi lần gọi `accept` tương ứng với một phần tử đầu ra:
+Each call to `accept` corresponds to one output element:
 
 ```java
 import java.util.List;
@@ -37,13 +37,13 @@ List<Integer> result = numbers.stream()
     .toList();
 ```
 
-Nếu nguồn là `[1, 2]`, kết quả là `[1, 10, 2, 20]`. Mapper đã gọi `accept` hai lần cho mỗi phần tử nguồn, nên mỗi phần tử đóng góp hai kết quả.
+If the source is `[1, 2]`, the result is `[1, 10, 2, 20]`. The mapper called `accept` twice for each source element, so each element contributes two results.
 
-## 2. Không gọi accept để loại phần tử
+## 2. Not Calling accept to Drop an Element
 
-Nếu mapper kết thúc mà không gọi Consumer, phần tử nguồn hiện tại không tạo ra phần tử đầu ra. Đây là cách loại phần tử trong `mapMulti`.
+If the mapper finishes without calling the Consumer, the current source element produces no output element. This is how elements are dropped in `mapMulti`.
 
-Ví dụ, chỉ phát các số dương:
+For example, emitting only positive numbers:
 
 ```java
 import java.util.List;
@@ -59,15 +59,15 @@ List<Integer> positives = numbers.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [4, 8]
 ```
 
-Với `-3`, `0` và `-1`, điều kiện không đúng nên mapper không gọi `accept`. Những phần tử này không xuất hiện trong Stream kết quả.
+For `-3`, `0`, and `-1`, the condition is false so the mapper does not call `accept`. These elements do not appear in the resulting Stream.
 
-Tuy nhiên, nếu yêu cầu chỉ là giữ các phần tử thỏa điều kiện mà không chuyển đổi hay phát thêm dữ liệu, `filter` thường thể hiện ý định rõ hơn:
+However, if the requirement is simply to keep elements that satisfy a condition without transforming or emitting additional data, `filter` usually expresses the intent more clearly:
 
 ```java
 List<Integer> positives = numbers.stream()
@@ -75,11 +75,11 @@ List<Integer> positives = numbers.stream()
     .toList();
 ```
 
-Hãy dùng ví dụ `mapMulti` để hiểu cơ chế không phát kết quả; trong mã ứng dụng, ưu tiên `filter` cho thao tác lọc đơn giản.
+Use the `mapMulti` example to understand the mechanism of emitting nothing; in application code, prefer `filter` for simple filtering operations.
 
-## 3. Dùng return để kết thúc lần xử lý hiện tại
+## 3. Using return to End the Current Processing
 
-Trong lambda mapper, có thể dùng `return` để kết thúc sớm việc xử lý phần tử nguồn hiện tại. Vì mapper có kiểu trả về `void`, `return` không mang theo giá trị:
+Inside the mapper lambda, you can use `return` to exit early from processing the current source element. Because the mapper has a `void` return type, `return` carries no value:
 
 ```java
 import java.util.List;
@@ -108,15 +108,15 @@ List<String> availableSkus = products.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [BOOK-01, NOTE-04]
 ```
 
-Hai lệnh `return` chỉ kết thúc lần gọi mapper của sản phẩm hiện tại. Chúng không dừng toàn bộ Stream. Các sản phẩm tiếp theo vẫn được xử lý khi pipeline tiêu thụ dữ liệu.
+The two `return` statements only end the mapper invocation for the current product. They do not stop the entire Stream. Subsequent products are still processed when the pipeline consumes data.
 
-Có thể viết cùng quy tắc bằng một điều kiện kết hợp:
+The same rule can be written with a combined condition:
 
 ```java
 List<String> availableSkus = products.stream()
@@ -128,13 +128,13 @@ List<String> availableSkus = products.stream()
     .toList();
 ```
 
-Cả hai cách đều hợp lệ. Dùng `return` sớm khi nó giúp giảm độ lồng nhau và làm phần xử lý chính dễ đọc hơn.
+Both approaches are valid. Use early `return` when it reduces nesting and makes the main processing section easier to read.
 
-## 4. Một phần tử nguồn có thể phát nhiều kết quả
+## 4. A Single Source Element Can Emit Multiple Results
 
-Một phần tử nguồn có thể chứa nhiều giá trị con. Mapper duyệt các giá trị đó và gọi `accept` cho từng giá trị thỏa điều kiện.
+A source element can contain multiple child values. The mapper iterates over those values and calls `accept` for each value that meets the condition.
 
-Ví dụ, mỗi bài viết có nhiều thẻ. Ta muốn lấy các thẻ không rỗng từ tất cả bài viết:
+For example, each article has multiple tags. We want to collect the non-blank tags from all articles:
 
 ```java
 import java.util.List;
@@ -158,19 +158,19 @@ List<String> tags = articles.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [java, streams, backend, java, language]
 ```
 
-Bài viết đầu tiên phát ba phần tử, bài viết thứ hai phát hai phần tử và bài viết cuối cùng không phát phần tử nào. Thẻ rỗng cũng bị bỏ qua vì mapper không gọi `accept` cho thẻ đó.
+The first article emits three elements, the second article emits two elements, and the last article emits zero elements. Blank tags are also skipped because the mapper does not call `accept` for them.
 
-Ví dụ này thể hiện rõ lợi ích của `mapMulti`: việc duyệt danh sách con và phát từng giá trị được thực hiện trực tiếp trong mapper, không cần tạo một Stream mới cho mỗi bài viết.
+This example clearly shows the benefit of `mapMulti`: iterating over the nested list and emitting each value is done directly inside the mapper, without needing to create a new Stream for each article.
 
-## 5. Có thể phát kết quả theo nhiều nhánh điều kiện
+## 5. Emitting Results Across Multiple Conditional Branches
 
-Một phần tử nguồn có thể tạo ra các loại kết quả khác nhau tùy theo điều kiện. Mỗi nhánh gọi `accept` khi cần phát giá trị:
+A source element can produce different kinds of results depending on conditions. Each branch calls `accept` when it needs to emit a value:
 
 ```java
 import java.util.List;
@@ -200,7 +200,7 @@ List<String> notices = payments.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [
@@ -211,22 +211,22 @@ Kết quả:
 ]
 ```
 
-Thanh toán đã hoàn tiền phát một thông báo rồi kết thúc lần xử lý hiện tại. Thanh toán giá trị cao phát hai thông báo. Thanh toán thông thường phát một thông báo.
+A refunded payment emits one notice and then ends the current processing. A high-value payment emits two notices. A normal payment emits one notice.
 
-Khi một nhánh cần phát nhiều giá trị, chỉ cần gọi `accept` nhiều lần. Không cần gộp các giá trị thành một collection trước khi gửi xuống pipeline.
+When a branch needs to emit multiple values, simply call `accept` multiple times. There is no need to bundle the values into a collection before sending them downstream.
 
-## 6. Không phát và phát null là hai việc khác nhau
+## 6. Not Emitting and Emitting null Are Two Different Things
 
-Không gọi `accept` nghĩa là không có phần tử đầu ra từ nhánh đó. Gọi `accept(null)` lại là gửi một giá trị null xuống pipeline:
+Not calling `accept` means no output element is produced from that branch. Calling `accept(null)`, on the other hand, sends a null value downstream:
 
 ```java
-consumer.accept(null); // Có phát một phần tử, giá trị của nó là null.
-return;                // Không phát thêm phần tử nào trong lần mapper này.
+consumer.accept(null); // Emits one element whose value is null.
+return;                // Emits no more elements in this mapper invocation.
 ```
 
-Không nên dùng `null` như tín hiệu thay thế cho việc không phát dữ liệu. Nếu một giá trị không hợp lệ hoặc không có kết quả, hãy bỏ qua lời gọi `accept`. Giá trị null có thể khiến các thao tác phía sau như gọi phương thức trên phần tử hoặc sắp xếp theo comparator không xử lý null bị lỗi.
+Do not use `null` as a signal in place of emitting no data. If a value is invalid or has no result, skip calling `accept`. A null value can cause downstream operations—such as calling a method on elements or sorting with a comparator that does not handle null—to fail.
 
-Ví dụ kiểm tra trước khi phát:
+Example checking before emitting:
 
 ```java
 import java.util.Arrays;
@@ -243,13 +243,13 @@ List<String> names = sourceNames.stream()
     .toList();
 ```
 
-Chỉ tên hợp lệ mới được phát. Các giá trị null hoặc chuỗi trống không tạo phần tử trong kết quả.
+Only valid names are emitted. Null values or blank strings produce no elements in the result.
 
-## 7. Thứ tự và phần tử trùng lặp
+## 7. Ordering and Duplicate Elements
 
-Trong Stream có encounter order, các lần gọi `accept` trong một mapper phát kết quả theo đúng thứ tự được gọi. Thứ tự xử lý phần tử nguồn cũng được pipeline có thứ tự duy trì ở các thao tác đầu ra có bảo toàn encounter order.
+In a Stream with an encounter order, calls to `accept` within a mapper emit results in the exact order they are invoked. The processing order of source elements is also maintained by an ordered pipeline in output operations that preserve encounter order.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -262,13 +262,13 @@ List<String> result = List.of("A", "B").stream()
     .toList();
 ```
 
-Kết quả là:
+The result is:
 
 ```text
 [A1, A2, B1, B2]
 ```
 
-`mapMulti` không tự loại bỏ phần tử trùng lặp. Nếu nhiều lần gọi `accept` gửi cùng một giá trị, các lần phát đó vẫn tạo ra các phần tử riêng:
+`mapMulti` does not automatically remove duplicate elements. If multiple calls to `accept` send the same value, those emissions still produce separate elements:
 
 ```java
 import java.util.List;
@@ -281,7 +281,7 @@ List<String> values = List.of("java", "java").stream()
     .toList();
 ```
 
-Kết quả là `[java, java, java, java]`. Nếu muốn loại trùng, hãy thêm `distinct()` vào pipeline:
+The result is `[java, java, java, java]`. If you want to deduplicate, add `distinct()` to the pipeline:
 
 ```java
 import java.util.List;
@@ -295,9 +295,9 @@ List<String> uniqueValues = List.of("java", "java").stream()
     .toList();
 ```
 
-## 8. Kết hợp việc phát dữ liệu với các thao tác tiếp theo
+## 8. Combining Data Emission with Downstream Operations
 
-Các phần tử được phát qua `accept` tiếp tục đi qua pipeline như những phần tử Stream bình thường. Có thể lọc, chuyển đổi, loại trùng hoặc thu thập chúng ở các bước tiếp theo:
+Elements emitted via `accept` continue through the pipeline like normal Stream elements. You can filter, transform, deduplicate, or collect them in subsequent steps:
 
 ```java
 List<String> normalizedTags = articles.stream()
@@ -314,28 +314,28 @@ List<String> normalizedTags = articles.stream()
     .toList();
 ```
 
-Các bước có trách nhiệm riêng:
+The steps have distinct responsibilities:
 
-1. `mapMulti` duyệt thẻ và phát thẻ hợp lệ.
-2. `map` chuẩn hóa chữ thường.
-3. `distinct` loại các giá trị trùng.
-4. `sorted` sắp xếp kết quả.
-5. `toList` tiêu thụ pipeline và tạo danh sách.
+1. `mapMulti` iterates over tags and emits valid tags.
+2. `map` normalizes to lowercase.
+3. `distinct` removes duplicates.
+4. `sorted` sorts the results.
+5. `toList` consumes the pipeline and creates the list.
 
-Cách chia thành các thao tác nhỏ giúp quy tắc phát dữ liệu không bị trộn lẫn với quy tắc chuẩn hóa, loại trùng hoặc sắp xếp.
+Breaking processing into small operations keeps emission rules separate from normalization, deduplication, or sorting rules.
 
-## 9. So sánh không phát với filter và flatMap
+## 9. Comparing Not Emitting with filter and flatMap
 
-Các thao tác sau có thể cho kết quả tương tự trong một số trường hợp, nhưng cách diễn đạt khác nhau:
+The following operations can produce similar results in certain cases, but their expressions differ:
 
-| Nhu cầu | Thao tác phù hợp |
+| Need | Suitable operation |
 |---|---|
-| Chỉ giữ hoặc loại phần tử hiện tại | `filter` |
-| Chuyển mỗi phần tử thành đúng một giá trị | `map` |
-| Phát không, một hoặc nhiều giá trị qua Consumer | `mapMulti` |
-| Chuyển mỗi phần tử thành một Stream rồi làm phẳng | `flatMap` |
+| Only keep or discard the current element | `filter` |
+| Transform each element into exactly one value | `map` |
+| Emit zero, one, or many values via a Consumer | `mapMulti` |
+| Transform each element into a Stream and then flatten | `flatMap` |
 
-Ví dụ lọc số dương:
+Example filtering positive numbers:
 
 ```java
 import java.util.List;
@@ -346,7 +346,7 @@ numbers.stream()
     .filter(number -> number > 0);
 ```
 
-Ví dụ dùng `mapMulti` để phát các số dương:
+Example using `mapMulti` to emit positive numbers:
 
 ```java
 import java.util.List;
@@ -361,9 +361,9 @@ numbers.stream()
     });
 ```
 
-Hai pipeline cho kết quả tương đương, nhưng `filter` ngắn và mô tả đúng ý định lọc hơn. `mapMulti` có giá trị khi mỗi phần tử nguồn cần thực hiện một logic phát kết quả phức tạp hơn, chẳng hạn duyệt danh sách con hoặc có nhiều nhánh phát.
+Both pipelines produce equivalent results, but `filter` is shorter and expresses the filtering intent better. `mapMulti` adds value when each source element requires more complex emission logic, such as iterating over a nested list or having multiple emission branches.
 
-Với dữ liệu con đã có dưới dạng Stream, `flatMap` có thể diễn đạt tự nhiên:
+When child data is naturally represented as a Stream, `flatMap` can express it cleanly:
 
 ```java
 List<String> allTags = articles.stream()
@@ -371,38 +371,37 @@ List<String> allTags = articles.stream()
     .toList();
 ```
 
-Nếu cần lọc thẻ null hoặc rỗng trong quá trình duyệt, có thể dùng `mapMulti` để kiểm tra và phát trực tiếp. Hãy chọn cách viết dễ đọc nhất cho cấu trúc dữ liệu và quy tắc nghiệp vụ cụ thể.
+If you need to filter out null or blank tags during traversal, `mapMulti` can be used to check and emit directly. Choose the style that is easiest to read for the specific data structure and business rules.
 
-## 10. Đặc tính lazy và xử lý song song
+## 10. Lazy Evaluation and Parallel Processing
 
-`mapMulti` là thao tác trung gian. Mapper chỉ chạy khi terminal operation tiêu thụ pipeline, ví dụ `toList()`, `count()` hoặc `findFirst()`. Nếu terminal operation có thể dừng sớm, pipeline có thể không xử lý mọi phần tử nguồn.
+`mapMulti` is an intermediate operation. The mapper runs only when a terminal operation consumes the pipeline, such as `toList()`, `count()`, or `findFirst()`. If the terminal operation can short-circuit, the pipeline may not process every source element.
 
-Trong parallel Stream, mapper của các phần tử nguồn khác nhau có thể chạy đồng thời. Vì vậy, không nên dùng một collection mutable dùng chung để lưu kết quả từ mapper. Hãy phát kết quả qua Consumer và để pipeline thực hiện các bước xử lý, thu thập phù hợp.
+In a parallel Stream, mappers for different source elements may run concurrently. Therefore, do not use a shared mutable collection to store results from the mapper. Emit results through the Consumer and let the pipeline perform the appropriate processing and collection steps.
 
-Không giữ Consumer để gọi sau khi mapper kết thúc hoặc chuyển nó sang tác vụ bất đồng bộ. Hãy gọi `accept` ngay trong lần thực thi mapper tương ứng.
+Do not hold onto the Consumer to call after the mapper finishes or pass it to an asynchronous task. Call `accept` immediately within the corresponding mapper execution.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Nghĩ rằng không gọi accept là lỗi.** Không gọi Consumer là cách hợp lệ để một phần tử nguồn tạo ra không phần tử đầu ra.
+**Thinking not calling accept is an error.** Not calling the Consumer is the valid way for a source element to produce zero output elements.
 
-**Gọi accept với null để biểu thị không có kết quả.** Đây vẫn là một lần phát phần tử. Nếu muốn loại dữ liệu, hãy bỏ qua lời gọi `accept`.
+**Calling accept with null to mean no result.** This is still an element emission. If you want to omit data, skip calling `accept`.
 
-**Dùng return với ý nghĩa dừng toàn bộ Stream.** `return` trong mapper chỉ kết thúc lần xử lý phần tử nguồn hiện tại. Pipeline vẫn tiếp tục với dữ liệu còn lại nếu terminal operation cần.
+**Using return expecting it to stop the entire Stream.** `return` inside the mapper only ends processing for the current source element. The pipeline still continues with the remaining data if the terminal operation requires it.
 
-**Quên rằng mỗi lần accept tạo một phần tử.** Nếu gọi `accept` trong vòng lặp, số phần tử đầu ra phụ thuộc số lần vòng lặp chạy và điều kiện bên trong.
+**Forgetting that each accept call produces one element.** If `accept` is called inside a loop, the number of output elements depends on how many times the loop runs and the conditions inside it.
 
-**Dùng mapMulti cho thao tác lọc đơn giản.** Khi chỉ cần giữ hoặc bỏ phần tử hiện tại, `filter` dễ đọc và thể hiện ý định tốt hơn.
+**Using mapMulti for a simple filter.** When you only need to keep or drop the current element, `filter` is easier to read and expresses intent better.
 
-**Tự thêm kết quả vào collection bên ngoài.** Hãy dùng Consumer để phát kết quả và các collector hoặc terminal operation để thu thập dữ liệu.
+**Manually adding results to an external collection.** Use the Consumer to emit results and collectors or terminal operations to gather the data.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Gọi `consumer.accept(value)` để phát một phần tử đầu ra.
-- Gọi `accept` nhiều lần để phát nhiều phần tử.
-- Không gọi `accept` để phần tử nguồn không tạo kết quả.
-- Dùng `return` để kết thúc sớm lần gọi mapper hiện tại khi cần.
-- Không dùng `accept(null)` thay cho việc không phát dữ liệu.
-- Ưu tiên `filter` khi chỉ cần lọc; chọn `mapMulti` khi cần phát không, một hoặc nhiều giá trị bằng logic xử lý trực tiếp.
+- Call `consumer.accept(value)` to emit an output element.
+- Call `accept` multiple times to emit multiple elements.
+- Do not call `accept` when a source element should produce no results.
+- Use `return` to end the current mapper invocation early when needed.
+- Do not use `accept(null)` in place of emitting no data.
+- Prefer `filter` when only filtering is needed; choose `mapMulti` when emitting zero, one, or many values with direct processing logic.
 
-Khi nắm rõ mối quan hệ giữa số lần gọi `accept` và số phần tử đầu ra, ta có thể kiểm soát chính xác dữ liệu được đưa vào các bước tiếp theo của Stream pipeline.
-
+Once you understand the relationship between the number of `accept` calls and the number of output elements, you can precisely control the data fed into subsequent steps of the Stream pipeline.

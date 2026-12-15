@@ -1,23 +1,23 @@
-# Factory `of`, `parse` và `now` trong mô hình ngày giờ Java 8+
+# `of`, `parse`, and `now` Factories in the Java 8+ Date-Time Model
 
-> **Ngữ cảnh:** `Mô hình ngày giờ` — API `java.time` được đưa vào Java 8 và vẫn là lựa chọn tiêu chuẩn trên JDK hiện đại. Bài này phân biệt ba nhóm static factory quan trọng: **`of(...)` tạo giá trị từ thành phần đã biết**, **`parse(...)` chuyển văn bản thành giá trị ngày giờ**, và **`now(...)` lấy giá trị theo đồng hồ**. Trọng tâm là chọn đúng kiểu dữ liệu, xác định múi giờ, tránh lỗi ngày không hợp lệ và viết mã có thể kiểm thử bằng `Clock`. Ví dụ hoàn chỉnh tương thích Java 8, chạy trên JDK 17+.
+> **Context:** `Date-Time Model` — The `java.time` API was introduced in Java 8 and remains the standard choice on modern JDKs. This lesson distinguishes three important static factory groups: **`of(...)` to construct values from known components**, **`parse(...)` to convert text into date-time values**, and **`now(...)` to read values from a clock**. The focus is on choosing the right data type, specifying time zones, avoiding invalid date bugs, and writing testable code with `Clock`. Complete examples are Java 8 compatible and run on JDK 17+.
 
-## 1. Ba câu hỏi dẫn đến ba factory
+## 1. Three Questions Leading to Three Factories
 
-Khi tạo giá trị thời gian, hãy xác định dữ liệu đến từ đâu:
+When creating a time value, identify where the data comes from:
 
-| Đầu vào / yêu cầu | Factory thích hợp | Ví dụ |
+| Input / requirement | Appropriate factory | Example |
 | --- | --- | --- |
-| Có sẵn năm, tháng, ngày | `of(...)` | `LocalDate.of(2024, 2, 29)` |
-| Có sẵn giờ, phút, giây | `of(...)` | `LocalTime.of(9, 45, 30)` |
-| Có văn bản ISO hoặc định dạng quy định | `parse(...)` | `LocalDate.parse("2024-02-29")` |
-| Muốn ngày hiện tại theo một múi giờ | `now(ZoneId)` hoặc `now(Clock)` | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` |
-| Muốn thời điểm hiện tại trên timeline | `Instant.now(Clock)` / `Instant.now()` | `Instant.now()` |
-| Muốn kết quả **cố định để test** | `now(Clock.fixed(...))` | `LocalDateTime.now(fixedClock)` |
+| Known year, month, day | `of(...)` | `LocalDate.of(2024, 2, 29)` |
+| Known hour, minute, second | `of(...)` | `LocalTime.of(9, 45, 30)` |
+| ISO text or specified format | `parse(...)` | `LocalDate.parse("2024-02-29")` |
+| Current date in a time zone | `now(ZoneId)` or `now(Clock)` | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` |
+| Current instant on the timeline | `Instant.now(Clock)` / `Instant.now()` | `Instant.now()` |
+| **Fixed** result for testing | `now(Clock.fixed(...))` | `LocalDateTime.now(fixedClock)` |
 
-Ba họ method đều **tạo một giá trị mới**; chúng không tự thay đổi ngày giờ đã tồn tại. Đa số các kiểu giá trị `java.time` phổ biến là **immutable**, nên các phương thức như `plusDays` hoặc `withMonth` cũng trả giá trị mới.
+All three method families **create a new value**; they do not mutate an existing date-time. Most common `java.time` value types are **immutable**, so methods like `plusDays` or `withMonth` likewise return a new value.
 
-Một ví dụ tóm tắt:
+A brief example:
 
 ```java
 LocalDate configured = LocalDate.of(2024, 2, 29);
@@ -25,48 +25,48 @@ LocalDate fromText = LocalDate.parse("2024-02-29");
 LocalDate observed = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-- `configured` phụ thuộc các tham số số nguyên.
-- `fromText` phụ thuộc chuỗi cần phân tích và cú pháp ISO.
-- `observed` phụ thuộc **thời điểm chạy**, đồng hồ máy và múi giờ được chọn. Không ghi một ngày cụ thể làm “stdout chắc chắn” cho lời gọi `now` dùng đồng hồ thật.
+- `configured` depends on integer arguments.
+- `fromText` depends on the input string and ISO syntax.
+- `observed` depends on **execution time**, the machine clock, and the chosen time zone. Never document a specific date as "guaranteed stdout" for a `now` call using a real clock.
 
-## 2. Chọn đúng kiểu trước khi chọn factory
+## 2. Choose the Right Type Before Choosing the Factory
 
-Java 8 bổ sung nhiều kiểu thời gian có ý nghĩa khác nhau. Không nên chỉ chọn kiểu nào “có đủ field” rồi tự đoán offset.
+Java 8 added multiple time types with distinct meanings. Do not pick whichever type "has enough fields" and then guess an offset.
 
-| Kiểu | Biểu diễn | Có múi giờ/offset không? | Factory tiêu biểu |
+| Type | Represents | Has time zone/offset? | Typical factories |
 | --- | --- | --- | --- |
-| `LocalDate` | Ngày trên lịch | Không | `of`, `parse`, `now` |
-| `LocalTime` | Giờ trong ngày | Không | `of`, `parse`, `now` |
-| `LocalDateTime` | Ngày + giờ địa phương | Không | `of`, `parse`, `now` |
-| `Instant` | Một thời điểm trên UTC timeline | Không lưu ZoneId, nhưng là thời điểm tuyệt đối | `ofEpochSecond`, `ofEpochMilli`, `parse`, `now` |
-| `OffsetDateTime` | LocalDateTime + UTC offset cố định của bản ghi | Có `ZoneOffset` | `of`, `parse`, `now` |
-| `ZonedDateTime` | Ngày giờ với region time zone và quy tắc vùng | Có `ZoneId` và offset hiện hành | `of`, `parse`, `now` |
-| `YearMonth` / `MonthDay` | Một phần ngày trên lịch | Không | `of`, `parse` |
-| `Duration` / `Period` | Khoảng thời gian theo duration hoặc lượng lịch | Không phải mốc thời gian | `ofMinutes` / `ofDays` v.v. |
+| `LocalDate` | Calendar date | No | `of`, `parse`, `now` |
+| `LocalTime` | Time of day | No | `of`, `parse`, `now` |
+| `LocalDateTime` | Local date + time | No | `of`, `parse`, `now` |
+| `Instant` | A point on the UTC timeline | Does not store `ZoneId`, but is an absolute instant | `ofEpochSecond`, `ofEpochMilli`, `parse`, `now` |
+| `OffsetDateTime` | `LocalDateTime` + fixed UTC offset of the record | Has `ZoneOffset` | `of`, `parse`, `now` |
+| `ZonedDateTime` | Date-time with region time zone and zone rules | Has `ZoneId` and active offset | `of`, `parse`, `now` |
+| `YearMonth` / `MonthDay` | Partial calendar date | No | `of`, `parse` |
+| `Duration` / `Period` | Time interval by duration or calendar amount | Not a point in time | `ofMinutes` / `ofDays`, etc. |
 
-**Hai khái niệm dễ lẫn:**
+**Two easily confused concepts:**
 
-- `LocalDateTime` như `2024-02-29T09:45:30` **không biết** đó là giờ tại Hà Nội, Tokyo hay London. Không thể suy ra một `Instant` duy nhất nếu thiếu offset hoặc zone.
-- `Instant` như `2024-02-29T02:45:30Z` biểu diễn một **thời điểm duy nhất**. Cùng Instant đó có thể hiển thị là `09:45:30` tại Việt Nam, với offset `+07:00`.
+- A `LocalDateTime` like `2024-02-29T09:45:30` **does not know** whether it is in Hanoi, Tokyo, or London. No unique `Instant` can be derived without an offset or zone.
+- An `Instant` like `2024-02-29T02:45:30Z` represents a **unique point in time**. That same `Instant` can be displayed as `09:45:30` in Vietnam, with offset `+07:00`.
 
-Giữ phân tách này từ đầu sẽ giúp tránh các lỗi do giả định giờ địa phương là UTC.
+Maintaining this separation from the start prevents bugs caused by assuming local time is UTC.
 
-### 2.1. `ZoneId` khác `ZoneOffset`
+### 2.1. `ZoneId` Differs From `ZoneOffset`
 
-`ZoneOffset.ofHours(7)` mang ý nghĩa **UTC+07:00 cố định**. `ZoneId.of("Asia/Ho_Chi_Minh")` là **mã vùng thời gian**, nơi hệ thống tra quy tắc offset của vùng theo ngày giờ. Với các vùng có daylight-saving time, offset có thể thay đổi theo mùa hoặc lịch sử.
+`ZoneOffset.ofHours(7)` means **fixed UTC+07:00**. `ZoneId.of("Asia/Ho_Chi_Minh")` is a **time zone region identifier**, from which the system looks up the region's offset rules for a given date-time. For regions observing daylight saving time, offsets can change seasonally or historically.
 
-Ví dụ:
+Example:
 
 ```java
 ZoneId region = ZoneId.of("Asia/Ho_Chi_Minh");
 ZoneOffset fixedOffset = ZoneOffset.ofHours(7);
 ```
 
-Đối với một thời điểm tại Việt Nam trong ví dụ, hai cách có thể cho cùng offset nhưng **không đồng nghĩa về hợp đồng**. Nếu ứng dụng cần quy tắc múi giờ theo địa danh, ưu tiên `ZoneId` IANA; nếu dữ liệu chỉ cung cấp offset cụ thể, biểu diễn bằng `OffsetDateTime`.
+For a given point in time in Vietnam in this example, both may yield the same offset, yet they are **not equivalent in contract**. If the application needs location-based time zone rules, prefer an IANA `ZoneId`; if the data provides only a concrete offset, represent it with `OffsetDateTime`.
 
-## 3. Factory `of(...)`: tạo từ các thành phần đã biết
+## 3. The `of(...)` Factory: Constructing from Known Components
 
-Các factory `of` phục vụ dữ liệu **đã được tách thành trường** và phải kiểm tra tính hợp lệ của tổ hợp. Chúng không phải hàm phân tích text.
+`of` factories serve data **already split into fields** and must validate the combination. They are not text-parsing methods.
 
 ### 3.1. `LocalDate.of`
 
@@ -76,16 +76,16 @@ LocalDate christmas = LocalDate.of(2024, 12, 25);
 LocalDate firstOfMonth = LocalDate.of(2024, Month.FEBRUARY, 1);
 ```
 
-Kết quả `leapDay.toString()` là `2024-02-29`; năm 2024 nhuận nên ngày 29/2 hợp lệ. Nếu thử:
+`leapDay.toString()` produces `2024-02-29`; 2024 is a leap year so Feb 29 is valid. If you try:
 
 ```java
-// Không hợp lệ: 2023 không phải năm nhuận.
+// Invalid: 2023 is not a leap year.
 // LocalDate invalid = LocalDate.of(2023, 2, 29);
 ```
 
-Lời gọi thực tế sẽ ném `DateTimeException` do tổ hợp ngày-tháng-năm không hợp lệ. Không có cơ chế “âm thầm chuyển 29/2 thành 1/3” trong `LocalDate.of`.
+The actual call throws `DateTimeException` because the day-month-year combination is invalid. There is no "silently roll Feb 29 into Mar 1" mechanism in `LocalDate.of`.
 
-Tháng có thể truyền số `1..12` hoặc enum `Month`. Các tham số là **năm, tháng, ngày**, không phải tháng zero-based. Không cộng/trừ 1 như một số API cũ.
+Months can be passed as `1..12` or via the `Month` enum. Arguments are **year, month, day**, not zero-based months. Do not add or subtract 1 as with certain legacy APIs.
 
 ### 3.2. `LocalTime.of`
 
@@ -95,7 +95,7 @@ LocalTime meeting = LocalTime.of(9, 45, 30);
 LocalTime precise = LocalTime.of(9, 45, 30, 123_000_000);
 ```
 
-Phần nano-of-second có phạm vi `0..999_999_999`; giây và phút là `0..59`, giờ là `0..23`. `LocalTime.of(24, 0)` là không hợp lệ theo mô hình một giờ trong ngày (dù một số biểu diễn text ISO có quy tắc khác khi xử lý đặc biệt). Hãy dùng `plusDays` trên ngày tương ứng nếu cần “ngày hôm sau lúc 00:00”.
+The nano-of-second field ranges `0..999_999_999`; seconds and minutes are `0..59`, hours are `0..23`. `LocalTime.of(24, 0)` is invalid under the time-of-day model (even though some ISO text representations have special-case rules). Use `plusDays` on the corresponding date if you need "00:00 the next day".
 
 ### 3.3. `LocalDateTime.of`
 
@@ -105,12 +105,12 @@ LocalTime time = LocalTime.of(9, 45, 30);
 
 LocalDateTime combined = LocalDateTime.of(date, time);
 LocalDateTime direct = LocalDateTime.of(2024, 2, 29, 9, 45, 30);
-// Hai giá trị là cùng một LocalDateTime.
+// Both values represent the same LocalDateTime.
 ```
 
-Không thêm hậu tố `Z` cho `LocalDateTime` trong suy luận của chương trình: chữ `Z` là dấu UTC offset zero ở những định dạng có offset. Để xác định một mốc thực trên timeline, phải kết hợp với zone/offset thích hợp.
+Do not mentally append a `Z` suffix to `LocalDateTime`: `Z` denotes zero UTC offset in offset-bearing formats. To identify a real point on the timeline, combine it with an appropriate zone/offset.
 
-### 3.4. `ZonedDateTime.of` và `OffsetDateTime.of`
+### 3.4. `ZonedDateTime.of` and `OffsetDateTime.of`
 
 ```java
 ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -121,12 +121,12 @@ OffsetDateTime offset = OffsetDateTime.of(local, ZoneOffset.ofHours(7));
 
 Instant a = zoned.toInstant();
 Instant b = offset.toInstant();
-// Cả a và b bằng 2024-02-29T02:45:30Z trong ví dụ.
+// Both a and b equal 2024-02-29T02:45:30Z in this example.
 ```
 
-Trong các vùng có daylight-saving time, `ZonedDateTime.of(local, zone)` có thể phải **giải quyết giờ không tồn tại** hoặc **giờ xuất hiện hai lần**; không luôn giữ nguyên các thành phần local được truyền vào. Xem phần DST bên dưới.
+In regions with daylight saving time, `ZonedDateTime.of(local, zone)` may have to **resolve nonexistent times** or **times occurring twice**; it does not always keep the passed local components unchanged. See the DST section below.
 
-### 3.5. `Instant.ofEpochSecond` và `Instant.ofEpochMilli`
+### 3.5. `Instant.ofEpochSecond` and `Instant.ofEpochMilli`
 
 ```java
 Instant epoch = Instant.ofEpochSecond(0);
@@ -137,19 +137,19 @@ Instant oneThousandMillis = Instant.ofEpochMilli(1000);
 // oneSecond.equals(oneThousandMillis) == true.
 ```
 
-Cần đọc rõ đơn vị của dữ liệu: **seconds** và **milliseconds** khác nhau 1000 lần. Đừng dùng `ofEpochSecond` cho số nhận từ API quy định epoch milliseconds. Một số hệ thống còn gửi microseconds/nanoseconds, cần chuyển đổi có kiểm tra.
+Verify the unit of your data carefully: **seconds** and **milliseconds** differ by a factor of 1000. Do not pass epoch milliseconds from an API to `ofEpochSecond`. Some systems even send microseconds or nanoseconds, requiring checked conversion.
 
-### 3.6. Các factory `of` cùng họ
+### 3.6. Related `of` Factories
 
-`YearMonth.of(2024, 2)` tạo năm/tháng, có `atEndOfMonth()` trả `2024-02-29`. `MonthDay.of(2, 29)` biểu diễn tháng/ngày không có năm. `Period.ofDays(7)` mô tả **7 ngày theo lịch**, trong khi `Duration.ofHours(24)` mô tả **24 giờ thời gian vật lý**; quanh thời điểm chuyển DST hai khái niệm có thể khác nhau khi cộng vào thời điểm có zone.
+`YearMonth.of(2024, 2)` creates a year/month, whose `atEndOfMonth()` returns `2024-02-29`. `MonthDay.of(2, 29)` represents a month/day without a year. `Period.ofDays(7)` describes **7 calendar days**, whereas `Duration.ofHours(24)` describes **24 hours of physical time**; around DST transitions the two concepts can differ when added to a zoned point in time.
 
-**Lựa chọn phụ thuộc nghĩa dữ liệu:** ngày sinh dùng `LocalDate`; lịch hẹn địa phương cùng region zone dùng `ZonedDateTime` hoặc cặp local + zone được xác nhận; timestamp event dùng `Instant`.
+**The choice depends on data semantics:** birth dates use `LocalDate`; local appointments with a regional zone use `ZonedDateTime` or a confirmed `(local, zone)` pair; event timestamps use `Instant`.
 
-## 4. Factory `parse(...)`: chuyển từ văn bản sang kiểu thời gian
+## 4. The `parse(...)` Factory: Converting Text to Time Types
 
-`parse` không tự đọc đồng hồ. Nó dựa vào **nội dung chuỗi đầu vào** và format/parser đang dùng.
+`parse` never reads the clock. It relies solely on the **input string content** and the format/parser in use.
 
-### 4.1. ISO-8601 mặc định
+### 4.1. Default ISO-8601
 
 ```java
 LocalDate d = LocalDate.parse("2024-02-29");
@@ -161,34 +161,34 @@ ZonedDateTime zdt = ZonedDateTime.parse(
         "2024-02-29T09:45:30+07:00[Asia/Ho_Chi_Minh]");
 ```
 
-Đây là **snippet** dùng các loại được import từ `java.time`; trong chương trình hoàn chỉnh phía dưới có ví dụ đầy đủ.
+This is a **snippet** using types imported from `java.time`; a full example appears in the complete program below.
 
-Các ký hiệu quan trọng:
+Key notations:
 
-- `2024-02-29` là ngày, không chỉ ra giờ.
-- `09:45:30` là giờ địa phương trong ngày, không có ngày.
-- Chữ `T` phân cách ngày và giờ trong dạng ISO local date-time.
-- Chữ `Z` trên `Instant` nghĩa là offset UTC+00:00.
-- `+07:00` là **offset**, không phải tên region time zone.
-- Dấu ngoặc vuông `[Asia/Ho_Chi_Minh]` trong dạng ZonedDateTime nêu ZoneId của vùng.
+- `2024-02-29` is a date, specifying no time.
+- `09:45:30` is a local time of day, with no date.
+- The letter `T` separates date and time in ISO local date-time form.
+- The letter `Z` on `Instant` means UTC+00:00 offset.
+- `+07:00` is an **offset**, not a region time zone name.
+- The brackets `[Asia/Ho_Chi_Minh]` in `ZonedDateTime` format specify the region's `ZoneId`.
 
-Không chỉ vì chuỗi chứa ngày và giờ mà có thể parse nó sang bất kỳ kiểu nào: `LocalDate.parse("2024-02-29T09:45:30")` không nhận chuỗi đầy đủ này theo formatter mặc định. Chọn **loại kết quả** và **formatter** tương ứng với cấu trúc đầu vào.
+Just because a string contains a date and time does not mean it can be parsed into any arbitrary type: `LocalDate.parse("2024-02-29T09:45:30")` will not accept this full string with its default formatter. Match the **result type** and **formatter** to the input structure.
 
-### 4.2. Parse không tự đoán múi giờ
+### 4.2. Parsing Does Not Guess Time Zones
 
 ```java
 LocalDateTime local =
         LocalDateTime.parse("2024-02-29T09:45:30");
 
-// Thiếu thông tin để xác định một Instant duy nhất.
-// Cần biết thời gian này thuộc múi giờ hoặc offset nào.
+// Lacks information to identify a unique Instant.
+// Must know which time zone or offset this time belongs to.
 Instant result = local.atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
         .toInstant();
 ```
 
-Việc gắn một `ZoneId` cho LocalDateTime là **quyết định ứng dụng**: nguồn dữ liệu phải quy định vùng đó. Nếu text thực chất mô tả một timestamp có offset, tốt hơn parse trực tiếp bằng `OffsetDateTime.parse` rồi chuyển sang `Instant` khi cần.
+Attaching a `ZoneId` to a `LocalDateTime` is an **application-level decision**: the data source must define that region. If the text actually describes a timestamp with an offset, it is better to parse directly with `OffsetDateTime.parse` and convert to `Instant` as needed.
 
-### 4.3. Dùng `DateTimeFormatter` cho định dạng riêng
+### 4.3. Using `DateTimeFormatter` for Custom Formats
 
 ```java
 DateTimeFormatter f =
@@ -199,25 +199,25 @@ LocalDate d = LocalDate.parse("29/02/2024", f);
 // d == 2024-02-29.
 ```
 
-Các thành phần:
+Components:
 
-- `dd`: ngày hai chữ số.
-- `MM`: tháng hai chữ số.
-- `uuuu`: proleptic year (năm theo ISO), phù hợp cho parsing strict.
-- `Locale.ROOT`: dùng locale trung tính khi pattern chỉ chứa chữ số/ký hiệu (cũng có thể chỉ định locale cụ thể khi có tên tháng).
-- `ResolverStyle.STRICT`: yêu cầu tổ hợp field tạo ngày hợp lệ, không tự chỉnh ngày sai theo chính sách lenient hoặc SMART.
+- `dd`: two-digit day.
+- `MM`: two-digit month.
+- `uuuu`: proleptic year (ISO year), suitable for strict parsing.
+- `Locale.ROOT`: neutral locale when the pattern contains only digits/symbols (or specify a concrete locale when month names are present).
+- `ResolverStyle.STRICT`: requires the field combination to form a valid date, without silently adjusting bad dates under lenient or `SMART` policies.
 
-### 4.4. Vì sao `uuuu` được ưu tiên khi parse strict?
+### 4.4. Why Is `uuuu` Preferred for Strict Parsing?
 
-Pattern `yyyy` là **year-of-era**, còn `uuuu` là **proleptic year**. Khi dùng `ResolverStyle.STRICT`, pattern `dd/MM/yyyy` có thể cần thêm thông tin era để tạo `LocalDate`, trong khi `dd/MM/uuuu` biểu diễn trực tiếp một năm của hệ thống ISO.
+Pattern `yyyy` is **year-of-era**, whereas `uuuu` is **proleptic year**. When using `ResolverStyle.STRICT`, the pattern `dd/MM/yyyy` may require additional era information to construct a `LocalDate`, whereas `dd/MM/uuuu` directly represents a year in the ISO system.
 
-**Lưu ý khác:** `YYYY` viết hoa là **week-based year**, không phải năm lịch theo nghĩa thông thường. Gần ranh giới năm, nó có thể cho kết quả khác `uuuu`. Đừng dùng `YYYY-MM-dd` cho ngày lịch chỉ vì nhìn nó giống `yyyy-MM-dd`.
+**Another note:** uppercase `YYYY` is **week-based year**, not the ordinary calendar year. Near year boundaries, it can differ from `uuuu`. Do not use `YYYY-MM-dd` for calendar dates merely because it resembles `yyyy-MM-dd`.
 
-### 4.5. Default formatter không đồng nghĩa luôn strict
+### 4.5. The Default Formatter Is Not Always Strict
 
-`DateTimeFormatter.ofPattern(...)` mặc định dùng **ResolverStyle.SMART**, không phải STRICT. Một số tổ hợp ngày sai có thể được chuẩn hóa theo quy tắc của SMART. Nếu bài toán yêu cầu dữ liệu đầu vào phải hợp lệ **đúng như khai báo**, đặt `withResolverStyle(ResolverStyle.STRICT)` và test tình huống biên (ngày 29/2 năm không nhuận, 31/4, tháng 13).
+`DateTimeFormatter.ofPattern(...)` defaults to **`ResolverStyle.SMART`**, not `STRICT`. Certain invalid date combinations can be normalized under `SMART` rules. If the domain requires inputs to be valid **exactly as specified**, apply `withResolverStyle(ResolverStyle.STRICT)` and test edge cases (Feb 29 in a non-leap year, Apr 31, month 13).
 
-Ví dụ:
+Example:
 
 ```java
 DateTimeFormatter strict =
@@ -228,13 +228,13 @@ try {
     LocalDate.parse("29/02/2023", strict);
     throw new AssertionError("Must reject invalid date");
 } catch (DateTimeParseException expected) {
-    // Đầu vào không hợp lệ, đúng kỳ vọng.
+    // Invalid input, as expected.
 }
 ```
 
-Đừng viết ứng dụng bắt tất cả `RuntimeException` rồi âm thầm thay ngày bằng hôm nay; việc đó có thể làm sai tính toàn vẹn dữ liệu.
+Do not catch all `RuntimeException`s and silently replace invalid dates with today's date; doing so can corrupt data integrity.
 
-### 4.6. Formatter có locale khi chứa chữ
+### 4.6. Locale-Aware Formatters When Words Are Present
 
 ```java
 DateTimeFormatter english =
@@ -244,19 +244,19 @@ LocalDate date = LocalDate.parse("29 Feb 2024", english);
 // 2024-02-29.
 ```
 
-Tên tháng, thứ, AM/PM phụ thuộc locale. Khi làm việc với dữ liệu machine-to-machine, ưu tiên **ISO-8601 ổn định**; chỉ dùng định dạng địa phương khi input/output thực sự quy định như vậy.
+Month names, weekdays, and AM/PM markers depend on locale. For machine-to-machine data, prefer **stable ISO-8601**; use localized formats only when input/output contracts explicitly mandate them.
 
-### 4.7. Parse exception
+### 4.7. Parse Exceptions
 
-`LocalDate.parse` và các hàm parse cụ thể ném `DateTimeParseException` khi chuỗi không khớp định dạng hoặc giá trị không thể giải thành kiểu yêu cầu. `DateTimeParseException` là một subtype của `DateTimeException`. Khi nhận input từ người dùng hoặc API:
+`LocalDate.parse` and typed parse methods throw `DateTimeParseException` when the string does not match the format or cannot resolve to the requested type. `DateTimeParseException` is a subtype of `DateTimeException`. When handling user or API input:
 
-1. Xác định định dạng được chấp nhận.
-2. Parse bằng formatter đúng (ưu tiên strict nếu cần validation).
-3. Bắt `DateTimeParseException` ở ranh giới nhập liệu.
-4. Trả thông báo có ý nghĩa hoặc ghi nhận lỗi dữ liệu, không thay đổi âm thầm.
-5. Không dùng exception như cách chọn giữa hàng chục định dạng thiếu thiết kế; tốt hơn có hợp đồng rõ.
+1. Define the accepted format.
+2. Parse with the right formatter (prefer strict when validation is required).
+3. Catch `DateTimeParseException` at the input boundary.
+4. Return a meaningful error message or record a data error, without silent mutation.
+5. Do not use exceptions as control flow to guess among dozens of poorly designed formats; prefer an explicit contract.
 
-Ví dụ xử lý ở boundary:
+Boundary handling example:
 
 ```java
 static LocalDate parseBusinessDate(String raw, DateTimeFormatter f) {
@@ -264,18 +264,18 @@ static LocalDate parseBusinessDate(String raw, DateTimeFormatter f) {
         return LocalDate.parse(raw, f);
     } catch (DateTimeParseException ex) {
         throw new IllegalArgumentException(
-                "Ngày phải có định dạng dd/MM/uuuu và hợp lệ", ex);
+                "Date must follow dd/MM/uuuu and be valid", ex);
     }
 }
 ```
 
-*Đây là snippet cho một method nằm trong class, chưa phải chương trình Java độc lập.*
+*This is a snippet for a method inside a class, not a standalone Java program.*
 
-## 5. Factory `now(...)`: lấy thời điểm từ đồng hồ
+## 5. The `now(...)` Factory: Reading Time from a Clock
 
-Khác với `of` và `parse`, `now` tham chiếu **một đồng hồ** (clock), do đó giá trị phụ thuộc thời gian thực thi.
+Unlike `of` and `parse`, `now` queries **a clock**, so its value depends on execution time.
 
-### 5.1. `now()` — dùng system clock và mặc định của loại
+### 5.1. `now()` — Using the System Clock and Type Defaults
 
 ```java
 LocalDate today = LocalDate.now();
@@ -285,13 +285,13 @@ Instant instantNow = Instant.now();
 ZonedDateTime zonedNow = ZonedDateTime.now();
 ```
 
-- `LocalDate.now()` và `LocalDateTime.now()` dùng system clock tại **system default zone**.
-- `Instant.now()` là thời điểm tuyệt đối; đối tượng `Instant` không giữ timezone hiển thị.
-- `ZonedDateTime.now()` chứa region zone tương ứng system default zone và offset áp dụng tại thời điểm đó.
+- `LocalDate.now()` and `LocalDateTime.now()` use the system clock in the **system default zone**.
+- `Instant.now()` is an absolute point in time; an `Instant` object carries no display time zone.
+- `ZonedDateTime.now()` contains the region zone corresponding to the system default zone and the offset active at that time.
 
-**Không hardcode stdout cho `now()` trong tài liệu:** kết quả thực tế khác nhau theo lúc chạy, múi giờ hệ điều hành và cấu hình clock. Dùng `now()` trong logic chính của ứng dụng khi cần thời điểm hệ thống thật và yêu cầu đã rõ; trong test nên dùng Clock được tiêm vào.
+**Do not hardcode stdout for `now()` in documentation:** actual output varies by run time, OS time zone, and clock configuration. Use `now()` in main application logic when real system time is needed and requirements are clear; in tests, inject a `Clock`.
 
-### 5.2. `now(ZoneId)` — chỉ định vùng
+### 5.2. `now(ZoneId)` — Specifying a Region
 
 ```java
 ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -300,13 +300,13 @@ LocalDateTime vietnamLocalNow = LocalDateTime.now(vietnam);
 ZonedDateTime vietnamZonedNow = ZonedDateTime.now(vietnam);
 ```
 
-Chọn `now(zone)` khi **ngày địa phương** là dữ liệu nghiệp vụ: ngày chốt đơn theo chi nhánh, lịch làm việc của văn phòng, ngày giao hàng theo khu vực. Tránh phụ thuộc `ZoneId.systemDefault()` vô tình khác nhau giữa laptop dev, container, CI và production.
+Choose `now(zone)` when **local date** is part of business logic: branch closing date, office work schedule, regional delivery date. Avoid depending on `ZoneId.systemDefault()`, which can silently differ across dev laptops, containers, CI, and production.
 
-`now(zone)` không truyền một clock giả lập; nó sử dụng system clock với vùng được chỉ định. Nếu code cần test ổn định, hãy dùng overload `now(Clock)` thay vì cố mock static method.
+`now(zone)` does not inject a simulated clock; it uses the system clock with the specified region. If code requires deterministic tests, use the `now(Clock)` overload instead of trying to mock static methods.
 
-### 5.3. `now(Clock)` — lựa chọn quan trọng nhất cho test
+### 5.3. `now(Clock)` — The Most Important Choice for Testing
 
-Các kiểu `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime` và `Instant` có overload dùng `Clock` phù hợp.
+`LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime`, and `Instant` all provide appropriate `Clock` overloads.
 
 ```java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -320,7 +320,7 @@ Instant instant = Instant.now(fixed);
 ZonedDateTime zoned = ZonedDateTime.now(fixed);
 ```
 
-Ở đây dữ liệu cố định để kiểm thử:
+Here the data is fixed for testing:
 
 ```text
 LocalDate      2024-02-29
@@ -330,9 +330,9 @@ Instant        2024-02-29T02:45:30Z
 ZonedDateTime  2024-02-29T09:45:30+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Các dòng này không phụ thuộc thời gian thật; chúng xuất phát từ cùng một `Clock.fixed` và cùng ZoneId.
+These values do not depend on real time; they come from the same `Clock.fixed` and the same `ZoneId`.
 
-### 5.4. Đưa Clock vào service thay vì gọi `now()` rải rác
+### 5.4. Injecting `Clock` Into Services Instead of Scattering `now()`
 
 ```java
 final class ExpiryPolicy {
@@ -348,20 +348,20 @@ final class ExpiryPolicy {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Test điều kiện trước/đúng/sau hạn bằng `Clock.fixed` mà không đợi thực tế.
-- Một quy trình dùng cùng chính sách clock, dễ kiểm soát timezone.
-- Giảm phụ thuộc toàn cục vào máy đang chạy.
-- Không cần thay đổi toàn bộ chương trình chỉ để mock static `now()`.
+- Test before, at, and after expiration conditions using `Clock.fixed` without real-world waiting.
+- A single workflow shares one clock policy, making time zone control straightforward.
+- Reduces global dependency on the host machine.
+- No need to rework the entire program just to mock static `now()`.
 
-Ở composition root, có thể cấp `Clock.systemUTC()` hoặc `Clock.system(ZoneId.of(...))`. Trong test, cấp `Clock.fixed(instant, zone)`. `Clock` là abstraction của **wall clock** để lấy mốc thời gian; không phải công cụ tốt nhất để đo khoảng chạy benchmark. Để đo elapsed time nội bộ ngắn trên JVM, cân nhắc `System.nanoTime()` vì mục đích monotonic measurement (nó không đại diện cho timestamp lịch).
+At the composition root, supply `Clock.systemUTC()` or `Clock.system(ZoneId.of(...))`. In tests, supply `Clock.fixed(instant, zone)`. `Clock` is a **wall-clock** abstraction for obtaining timestamps; it is not the best tool for measuring benchmark durations. For short internal elapsed time inside a JVM, consider `System.nanoTime()` for monotonic measurement (it does not represent a calendar timestamp).
 
-## 6. Chương trình đầy đủ: `of`, `parse`, `now(Clock)`
+## 6. Complete Program: `of`, `parse`, `now(Clock)`
 
-Bài demo tạo các giá trị ngày giờ từ thành phần, phân tích ISO, phân tích text theo formatter strict, cố tình kiểm tra ngày không hợp lệ, lấy `now` với clock cố định và kiểm tra DST gap. Mọi kết quả cần so sánh đều **có thể lặp lại**.
+The demo constructs date-time values from components, parses ISO strings, parses text with a strict formatter, intentionally tests an invalid date, reads `now` with a fixed clock, and inspects a DST gap. All asserted outcomes are **reproducible**.
 
-Tạo tệp **`TimeFactoriesDemo.java`**:
+Create the file **`TimeFactoriesDemo.java`**:
 
 ```java
 import java.time.Clock;
@@ -452,14 +452,14 @@ public class TimeFactoriesDemo {
 }
 ```
 
-Biên dịch bằng JDK 17+ với chế độ tương thích Java 8:
+Compile with JDK 17+ in Java 8 compatibility mode:
 
 ```bash
 javac --release 8 TimeFactoriesDemo.java
 java TimeFactoriesDemo
 ```
 
-**Stdout đã đối chiếu trên OpenJDK 24:**
+**Stdout verified on OpenJDK 24:**
 
 ```text
 of date: 2024-02-29
@@ -481,66 +481,66 @@ Paris gap resolved: 2024-03-31T03:30+02:00[Europe/Paris]
 Checks passed.
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- `of date` cho ngày nhuận hợp lệ.
-- `of local` không có offset; nhưng `of offset` và `of zoned` thể hiện cách gắn thời gian địa phương với `+07:00` / vùng Việt Nam.
-- `parse instant` và `offset.toInstant()`/`zoned.toInstant()` bằng nhau vì đều chỉ **một thời điểm**.
-- `parse ISO` và `parse custom` tạo đúng kiểu LocalDate/LocalDateTime sau khi kiểm tra input.
-- `invalid rejected: true` xác nhận resolver strict không cho phép ngày 29/2/2023.
-- Các dòng `fixed now` xuất phát từ `Clock.fixed`, nên **cố định và có thể test**. Không cần truy cập giờ thật.
-- Ví dụ `Europe/Paris` rơi vào khoảng DST gap: 02:30 không tồn tại trong ngày chuyển giờ này, nên mặc định `atZone` điều chỉnh tới 03:30 với offset `+02:00`.
+- `of date` produces a valid leap date.
+- `of local` carries no offset; `of offset` and `of zoned` show how local time is paired with `+07:00` / Vietnam's region.
+- `parse instant` and `offset.toInstant()`/`zoned.toInstant()` are equal because all refer to **one instant**.
+- `parse ISO` and `parse custom` construct properly typed `LocalDate`/`LocalDateTime` values after validating inputs.
+- `invalid rejected: true` confirms the strict resolver disallows `29/02/2023`.
+- The `fixed now` lines originate from `Clock.fixed`, so they are **constant and testable**. No access to real wall time is required.
+- The `Europe/Paris` example lands in a DST gap: `02:30` does not exist on that transition day, so `atZone` adjusts by default to `03:30` with offset `+02:00`.
 
-**Lưu ý về ví dụ DST:** Quy tắc vùng dựa trên timezone database có trong JDK. Khi triển khai thực, vùng thời gian và lịch sử luật có thể được cập nhật theo bản vá tzdata, nên cần cập nhật runtime đúng cách và xác định tiêu chí nghiệp vụ đối với giờ mơ hồ.
+**Note on the DST example:** Region rules rely on the timezone database bundled in the JDK. In real deployments, time zones and historical rules may update via tzdata patches, so maintain runtime updates properly and define business criteria for ambiguous times.
 
-## 7. Đối chiếu ba nhóm factory với cùng một dữ liệu
+## 7. Comparing All Three Factory Groups with the Same Data
 
-Cùng một cuộc họp tại Việt Nam lúc `09:45:30` ngày `29/02/2024` có thể được xác định bằng ba con đường:
+The same meeting in Vietnam at `09:45:30` on `29/02/2024` can be constructed in three ways:
 
 ```java
 ZoneId vietnam = ZoneId.of("Asia/Ho_Chi_Minh");
 
-// 1) Thành phần đã biết:
+// 1) Known components:
 LocalDateTime fromFields = LocalDateTime.of(2024, 2, 29, 9, 45, 30);
 
-// 2) Chuỗi được truyền từ API:
+// 2) String passed from an API:
 LocalDateTime fromString =
         LocalDateTime.parse("2024-02-29T09:45:30");
 
-// 3) Đồng hồ đã được đặt đúng instant và zone cho demo/test:
+// 3) Clock fixed to the exact instant and zone for demo/testing:
 Clock fixed = Clock.fixed(
         Instant.parse("2024-02-29T02:45:30Z"),
         vietnam);
 LocalDateTime fromClock = LocalDateTime.now(fixed);
 ```
 
-Cả ba tạo cùng **LocalDateTime** trong điều kiện đã cố định. Tuy nhiên, trên production với `LocalDateTime.now()` mặc định, không thể mong kết quả luôn là ngày 29/02/2024.
+All three produce the same **`LocalDateTime`** under controlled conditions. However, in production with default `LocalDateTime.now()`, you cannot expect the result to always be `29/02/2024`.
 
-### 7.1. Chọn factory theo dữ liệu, không dùng `now` làm fallback bừa bãi
+### 7.1. Choose Factories by Data Source, Never Use `now` as an Arbitrary Fallback
 
-Ví dụ **không nên**:
+**Anti-pattern:**
 
 ```java
-// Lỗi parse nhưng tự thay ngày bằng today:
+// Parse failed, yet silently replaces the date with today:
 // try { return LocalDate.parse(raw); }
 // catch (DateTimeParseException ex) { return LocalDate.now(); }
 ```
 
-Nếu người dùng nhập sai ngày thanh toán, thay bằng hôm nay có thể làm sai hạch toán. Một ứng dụng tốt thường báo lỗi có cấu trúc, giữ lại input cần sửa hoặc yêu cầu rõ quy tắc fallback.
+If a user enters an invalid payment date, replacing it with today's date can corrupt accounting. A sound application returns a structured error, preserves the input needing correction, or requires an explicit fallback policy.
 
-### 7.2. `of` và `parse` là lựa chọn tốt cho dữ liệu có tính tái lập
+### 7.2. `of` and `parse` Are Good Choices for Reproducible Data
 
-Với một tập tham số hoặc một chuỗi hợp lệ, kết quả thường deterministic và không phụ thuộc giờ hiện tại. Tuy nhiên, `ZonedDateTime.of` gắn với **quy tắc vùng thời gian** có thể thay đổi khi timezone database được cập nhật; vì thế khi cần lưu dấu lịch sử giao dịch, ghi lại `Instant` và các metadata timezone/offset theo yêu cầu hệ thống.
+Given a fixed set of arguments or a valid string, results are generally deterministic and independent of current wall time. However, `ZonedDateTime.of` relies on **time zone region rules** that may change when the timezone database updates; therefore, when recording historical transaction timestamps, store `Instant` along with timezone/offset metadata per system requirements.
 
-## 8. DST: vì sao `ZonedDateTime.of` có thể thay đổi giờ bạn nhập?
+## 8. DST: Why Can `ZonedDateTime.of` Alter the Time You Entered?
 
-Không phải mọi ngày-giờ địa phương đều tương ứng đúng một Instant.
+Not every local date-time maps to exactly one `Instant`.
 
-- **Normal:** một local date-time có một offset hợp lệ.
-- **Gap:** khi đồng hồ nhảy tới, có một khoảng local time **không tồn tại**; ví dụ Paris 02:30 trong đêm chuyển DST đầu xuân.
-- **Overlap:** khi đồng hồ lùi, một khoảng local time xảy ra **hai lần** với hai offset khác nhau.
+- **Normal:** a local date-time has one valid offset.
+- **Gap:** when clocks spring forward, a stretch of local time **does not exist**; e.g., Paris `02:30` on the spring DST transition night.
+- **Overlap:** when clocks fall back, a stretch of local time occurs **twice** with two different offsets.
 
-### 8.1. Gap được giải quyết thế nào?
+### 8.1. How Is a Gap Resolved?
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -550,63 +550,63 @@ ZonedDateTime resolved = nonexistent.atZone(paris);
 // 2024-03-31T03:30+02:00[Europe/Paris]
 ```
 
-`atZone` / `ZonedDateTime.of` với local date-time cố gắng giải quyết một Instant hợp lệ theo quy tắc zone. Trong gap, mặc định local time được đẩy tiếp theo độ dài gap. **Nếu ứng dụng không chấp nhận tự điều chỉnh giờ**, cần validation trước.
+`atZone` / `ZonedDateTime.of` with a local date-time attempts to resolve a valid `Instant` using zone rules. In a gap, by default the local time is pushed forward by the gap length. **If the application does not permit automatic time shifting**, validate beforehand.
 
-### 8.2. Overlap chọn offset nào?
+### 8.2. Which Offset Does an Overlap Choose?
 
-Với một local date-time rơi vào overlap, `ZonedDateTime.of(local, zone)` thường chọn **offset sớm hơn** (thường tương ứng giờ mùa hè). Để có chính sách chính xác trong nghiệp vụ, bạn có thể:
+For a local date-time falling in an overlap, `ZonedDateTime.of(local, zone)` typically selects the **earlier offset** (usually corresponding to summer time). To enforce a precise business policy, you can:
 
-- Lấy `ZoneRules.getValidOffsets(local)` để kiểm tra số offset hợp lệ.
-- Xác nhận offset mong muốn với người dùng hoặc nguồn dữ liệu.
-- Dùng `ZonedDateTime.ofStrict(local, selectedOffset, zone)` khi cần **không tự giải quyết** giờ không hợp lệ hoặc offset không đúng.
-- Dùng `ZonedDateTime.ofInstant(instant, zone)` khi đã có **Instant chính xác**, tránh mơ hồ của local date-time.
+- Query `ZoneRules.getValidOffsets(local)` to inspect the valid offset count.
+- Confirm the intended offset with the user or data source.
+- Use `ZonedDateTime.ofStrict(local, selectedOffset, zone)` when you must **avoid automatic resolution** of invalid times or wrong offsets.
+- Use `ZonedDateTime.ofInstant(instant, zone)` when you already have the **exact `Instant`**, avoiding local date-time ambiguity.
 
-Ví dụ chỉ để hiểu:
+Illustrative example:
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
 LocalDateTime ambiguous = LocalDateTime.of(2024, 10, 27, 2, 30);
 
-// Đếm số offset hợp lệ (có thể là 2 trong overlap).
+// Count valid offsets (can be 2 during an overlap).
 int options = paris.getRules().getValidOffsets(ambiguous).size();
 
-// Khi đã biết offset cụ thể, giải quyết rõ ràng:
+// Once a specific offset is known, resolve explicitly:
 ZonedDateTime selected = ZonedDateTime.ofStrict(
         ambiguous, ZoneOffset.ofHours(1), paris);
 ```
 
-Đây là snippet phù hợp cho Java 8. Một giờ local với hai offset hợp lệ có thể đại diện **hai Instant khác nhau**. Không lưu mỗi `LocalDateTime` rồi mặc định mọi người sẽ hiểu cùng một mốc lịch sử.
+This snippet is valid for Java 8. A local time with two valid offsets can represent **two distinct `Instant`s**. Never store only `LocalDateTime` and assume everyone interprets it as the same historical moment.
 
-## 9. Giữ đúng kiểu khi truyền qua API và lưu trữ
+## 9. Preserving the Right Type Across APIs and Storage
 
-### 9.1. Khi dữ liệu là timestamp của sự kiện
+### 9.1. When Data Is an Event Timestamp
 
-Ví dụ một sự kiện “được ghi lúc nào” nên dùng `Instant` để xác định mốc thực:
+For example, "when an event was recorded" should use `Instant` to pin the real point in time:
 
 ```java
 Instant createdAt = Instant.now(clock);
 ```
 
-Trong database/API có thể dùng dạng ISO-8601 chuẩn như `2024-02-29T02:45:30Z`, hoặc epoch với **đơn vị được định nghĩa rõ**. Để hiển thị cho người dùng ở Việt Nam:
+In databases/APIs, you can use standard ISO-8601 such as `2024-02-29T02:45:30Z`, or an epoch with a **clearly defined unit**. To display to a user in Vietnam:
 
 ```java
 ZonedDateTime displayed = createdAt.atZone(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Đừng lưu “09:45” như một UTC timestamp nếu chưa có ngày, zone và quy tắc chuyển đổi.
+Do not store `"09:45"` as a UTC timestamp without a date, zone, and conversion rules.
 
-### 9.2. Khi dữ liệu là lịch dân sự
+### 9.2. When Data Is a Civil Calendar Value
 
-Ngày sinh, ngày nghỉ và “ngày đóng sổ tại chi nhánh” thường dùng `LocalDate`. Đây không phải một Instant; không nên lưu nó như `1970-...Z` bằng cách gắn UTC một cách tùy tiện. Ngày có thể khác nhau giữa hai zone tại cùng một thời điểm.
+Birth dates, holidays, and "branch closing date" normally use `LocalDate`. These are not `Instant`s; do not persist them as `1970-...Z` by arbitrarily attaching UTC. The calendar date can differ between two zones at the same point in time.
 
-### 9.3. Khi dữ liệu là lịch hẹn theo vùng
+### 9.3. When Data Is a Regional Appointment
 
-Một lịch hẹn “09:30 sáng thứ Hai tại Paris” cần lưu ít nhất local date-time và region ZoneId, cùng chính sách xử lý DST nếu dùng cho tương lai. Đối với deadline đã được xác định tuyệt đối, `Instant` thường dễ so sánh hơn.
+An appointment "Monday 09:30 AM in Paris" needs at least the local date-time and region `ZoneId`, plus a DST handling policy if scheduled in the future. For deadlines defined as absolute points in time, `Instant` is usually easier to compare.
 
-### 9.4. Phân biệt chuyển Zone với thay nhãn Zone
+### 9.4. Distinguishing Zone Conversion from Zone Relabeling
 
-`withZoneSameInstant(newZone)` trên `ZonedDateTime` giữ nguyên **Instant**, thay cách hiển thị giờ địa phương. `withZoneSameLocal(newZone)` cố giữ **local date-time** và có thể đổi Instant. Hai lựa chọn không thể thay thế nhau.
+`withZoneSameInstant(newZone)` on `ZonedDateTime` preserves the **`Instant`**, updating the local time representation. `withZoneSameLocal(newZone)` attempts to preserve the **local date-time** and can change the `Instant`. These two choices are not interchangeable.
 
 ```java
 ZonedDateTime hcm = Instant.parse("2024-02-29T02:45:30Z")
@@ -614,60 +614,60 @@ ZonedDateTime hcm = Instant.parse("2024-02-29T02:45:30Z")
 
 ZonedDateTime london = hcm.withZoneSameInstant(
         ZoneId.of("Europe/London"));
-// Cùng Instant, nhưng giờ địa phương khác nhau.
+// Same Instant, different local time.
 ```
 
-Phân biệt này rất quan trọng khi chuyển vùng hiển thị cho một timestamp sự kiện.
+This distinction is critical when converting the display zone of an event timestamp.
 
-## 10. Một số bẫy cú pháp và ngữ nghĩa cần tránh
+## 10. Syntactic and Semantic Traps to Avoid
 
-| Bẫy | Vì sao dễ sai? | Cách làm phù hợp |
+| Trap | Why it fails easily | Proper approach |
 | --- | --- | --- |
-| `LocalDate.of(2023, 2, 29)` | Ngày không hợp lệ, sẽ ném exception | Validate hoặc xử lý `DateTimeException` |
-| `LocalTime.of(24,0)` | Giờ không thuộc phạm vi 0..23 | Dùng ngày hôm sau lúc 00:00 |
-| `LocalDateTime.parse(text có +07:00)` | LocalDateTime không mang offset; format mặc định không nhận offset phía sau | Dùng `OffsetDateTime.parse` nếu nguồn có offset |
-| Coi `LocalDateTime` là UTC | Kiểu không có timezone/offset | Gắn zone đúng theo hợp đồng dữ liệu hoặc dùng `Instant` |
-| Gọi `now()` và viết test mong ngày cố định | Phụ thuộc thời điểm chạy và máy | Inject `Clock.fixed` |
-| Dùng `ZoneId.systemDefault()` không chủ đích | Mỗi môi trường có thể cấu hình khác | Xác định `ZoneId` nghiệp vụ |
-| Dùng `yyyy` với STRICT mà không xét era | Year-of-era khác proleptic-year | Dùng `uuuu` cho ISO date strict phù hợp |
-| Dùng `YYYY` tưởng là năm lịch | `YYYY` là week-based year | Dùng `uuuu`/`yyyy` có hiểu rõ |
-| Dùng `ofPattern` mặc định rồi nghĩ luôn strict | Default là SMART | Dùng `withResolverStyle(STRICT)` nếu cần |
-| Parse tháng dạng chữ mà bỏ locale | Tên tháng và AM/PM phụ thuộc locale | Chỉ định `Locale` cụ thể |
-| Lẫn epoch seconds với milliseconds | Sai timestamp theo hệ số 1000 | Dùng đúng `ofEpochSecond`/`ofEpochMilli` |
-| Gắn offset +07:00 cho mọi region | Nhiều vùng thay đổi offset theo DST | Lưu `ZoneId` nếu cần quy tắc vùng |
-| Giả định local time nào cũng có đúng một Instant | DST gap/overlap | Dùng `ZoneRules` và chính sách xác nhận |
-| Dùng `Instant.now()` cho thời gian benchmark | System wall clock có thể bị điều chỉnh | Dùng `System.nanoTime()` khi đo elapsed |
-| Dùng lớp `Date`/`Calendar` cho API ngày giờ mới | API khó biểu đạt ý định ngày giờ, dễ sai timezone | Ưu tiên `java.time` cho mã mới |
-| Dùng format hiển thị làm dạng lưu hệ thống | Locale có thể làm đổi text | Dùng ISO-8601 có hợp đồng rõ |
+| `LocalDate.of(2023, 2, 29)` | Invalid date; throws exception | Validate or handle `DateTimeException` |
+| `LocalTime.of(24,0)` | Hour outside 0..23 range | Use `00:00` of the next day |
+| `LocalDateTime.parse(text with +07:00)` | `LocalDateTime` carries no offset; default format rejects trailing offset | Use `OffsetDateTime.parse` when source has offset |
+| Treating `LocalDateTime` as UTC | Type has no time zone/offset | Attach zone per data contract or use `Instant` |
+| Calling `now()` and asserting a fixed date in tests | Depends on run time and host machine | Inject `Clock.fixed` |
+| Unintentionally using `ZoneId.systemDefault()` | Each environment can be configured differently | Specify business `ZoneId` |
+| Using `yyyy` with `STRICT` without considering era | Year-of-era differs from proleptic year | Use `uuuu` for strict ISO dates |
+| Using `YYYY` thinking it is calendar year | `YYYY` is week-based year | Use `uuuu`/`yyyy` deliberately |
+| Using default `ofPattern` assuming it is strict | Default is `SMART` | Use `withResolverStyle(STRICT)` when required |
+| Parsing textual months without locale | Month names and AM/PM depend on locale | Specify an explicit `Locale` |
+| Confusing epoch seconds with milliseconds | Shifts timestamp by factor of 1000 | Use `ofEpochSecond`/`ofEpochMilli` accurately |
+| Attaching `+07:00` for every region | Many regions shift offsets for DST | Store `ZoneId` when region rules are needed |
+| Assuming every local time has exactly one `Instant` | DST gap/overlap | Use `ZoneRules` and a confirmation policy |
+| Using `Instant.now()` for benchmark timing | System wall clock can be adjusted | Use `System.nanoTime()` for elapsed duration |
+| Using `Date`/`Calendar` for new date-time APIs | Poor expressiveness, error-prone time zones | Prefer `java.time` in new code |
+| Using display formats for system persistence | Locale can alter text | Use ISO-8601 with an explicit contract |
 
-**Về API cũ:** `java.util.Date` và `java.util.Calendar` vẫn tồn tại cho tương thích với hệ thống hiện hữu, nhưng **không phải lựa chọn được khuyên dùng khi thiết kế mới** nếu `java.time` đáp ứng bài toán. Đừng cố áp đặt `SimpleDateFormat` mutable vào mã đa luồng khi đã có `DateTimeFormatter` immutable và thread-safe.
+**On legacy APIs:** `java.util.Date` and `java.util.Calendar` still exist for compatibility with legacy systems, yet they are **not recommended for new designs** when `java.time` fits the problem. Never force mutable `SimpleDateFormat` into multi-threaded code when immutable, thread-safe `DateTimeFormatter` is available.
 
-## 11. Kiểm thử đúng với `of`, `parse`, `now`
+## 11. Proper Testing with `of`, `parse`, and `now`
 
-### 11.1. Factory `of`
+### 11.1. The `of` Factory
 
-Kiểm tra:
+Test:
 
-- Ngày bình thường: `LocalDate.of(2024, 1, 15)`.
-- Ngày nhuận: `LocalDate.of(2024, 2, 29)`.
-- Ngày không tồn tại: `LocalDate.of(2023, 2, 29)` phải ném `DateTimeException`.
-- Giờ biên: `LocalTime.of(0,0)` hợp lệ, `LocalTime.of(23,59,59)` hợp lệ, `LocalTime.of(24,0)` không hợp lệ.
-- Với zone DST: kiểm tra gap/overlap theo **quy tắc vùng và chính sách nghiệp vụ**, không chỉ theo phần ngày giờ local.
+- Normal date: `LocalDate.of(2024, 1, 15)`.
+- Leap day: `LocalDate.of(2024, 2, 29)`.
+- Nonexistent date: `LocalDate.of(2023, 2, 29)` must throw `DateTimeException`.
+- Boundary times: `LocalTime.of(0,0)` valid, `LocalTime.of(23,59,59)` valid, `LocalTime.of(24,0)` invalid.
+- With DST zones: test gaps/overlaps against **regional rules and business policy**, not merely local date-time fields.
 
-### 11.2. Factory `parse`
+### 11.2. The `parse` Factory
 
-Kiểm tra:
+Test:
 
-- ISO hợp lệ, ví dụ `2024-02-29`.
-- Thiếu số 0 đầu: format có yêu cầu bao nhiêu chữ số?
-- Sai thứ tự ngày/tháng hoặc dùng dấu phân cách khác.
-- Ngày tháng vượt giới hạn, `null`, chuỗi rỗng, khoảng trắng đầu/cuối nếu dữ liệu cho phép.
-- Pattern có chữ năm `uuuu` hay `YYYY`? Có chuyển đổi bất thường gần năm mới?
-- Thử nội dung gây `DateTimeParseException` và xác nhận thông báo có ích.
+- Valid ISO, e.g., `2024-02-29`.
+- Missing leading zeros: how many digits does the format require?
+- Swapped day/month order or wrong separators.
+- Out-of-range dates/months, `null`, empty strings, leading/trailing whitespace if permitted.
+- Does the pattern use `uuuu` or `YYYY`? Any anomalies near New Year?
+- Inputs triggering `DateTimeParseException` and verify useful error messages.
 
-### 11.3. Factory `now`
+### 11.3. The `now` Factory
 
-Tạo một Clock cố định:
+Create a fixed `Clock`:
 
 ```java
 Clock clock = Clock.fixed(
@@ -678,11 +678,11 @@ assert LocalDate.now(clock).equals(LocalDate.of(2024, 2, 29));
 assert LocalTime.now(clock).equals(LocalTime.of(9, 45, 30));
 ```
 
-Trong Java, `assert` chỉ có hiệu lực khi bật `-ea`, nên dự án thường dùng JUnit `assertEquals`. Chạy test dưới cả zone Việt Nam và zone UTC nếu sản phẩm có nhiều thị trường. Không cho test phụ thuộc đồng hồ thật rồi “sleep” vài giây để đoán ngày.
+In Java, `assert` only executes when `-ea` is enabled, so projects typically use JUnit `assertEquals`. Run tests under both Vietnam and UTC zones if a product serves multiple markets. Never make tests rely on the real clock and "sleep" for seconds to guess a date.
 
-### 11.4. Test mốc qua ngày mới
+### 11.4. Testing Day Rollover Boundaries
 
-Một mốc gần nửa đêm UTC có thể thuộc **ngày khác** ở Việt Nam:
+A moment near UTC midnight can belong to a **different date** in Vietnam:
 
 ```java
 Instant moment = Instant.parse("2024-02-29T20:30:00Z");
@@ -695,11 +695,11 @@ LocalDate vnDate = moment.atZone(
 // vnDate = 2024-03-01.
 ```
 
-Nếu có nhiều chi nhánh, tính toán ngày bán hàng/tổng hợp theo **zone nghiệp vụ** sẽ chính xác hơn việc lấy ngày UTC rồi gán cho mọi nơi.
+When serving multiple branches, calculating daily sales/aggregations by **business zone** is far more accurate than taking the UTC date everywhere.
 
-## 12. Bài tập có đáp án
+## 12. Exercises with Answers
 
-**Bài 1 — `of`:** Tạo một ngày hợp lệ 31/12/2024 và giờ 23:59 bằng `java.time`.
+**Exercise 1 — `of`:** Construct a valid date 31/12/2024 and time 23:59 using `java.time`.
 
 ```java
 LocalDate d = LocalDate.of(2024, 12, 31);
@@ -707,7 +707,7 @@ LocalTime t = LocalTime.of(23, 59);
 LocalDateTime dt = LocalDateTime.of(d, t);
 ```
 
-**Bài 2 — `parse`:** Chuỗi `"31/12/2024"`, yêu cầu parse chính xác ngày. Dùng gì?
+**Exercise 2 — `parse`:** Given `"31/12/2024"`, parse the exact date. What should you use?
 
 ```java
 DateTimeFormatter strict = DateTimeFormatter
@@ -717,7 +717,7 @@ DateTimeFormatter strict = DateTimeFormatter
 LocalDate d = LocalDate.parse("31/12/2024", strict);
 ```
 
-**Bài 3 — `now`:** Bạn cần test service hoạt động vào đúng nửa đêm ở Việt Nam mà không phụ thuộc system clock. Dùng gì?
+**Exercise 3 — `now`:** You need to test a service running exactly at midnight in Vietnam without depending on the system clock. What should you use?
 
 ```java
 Clock testClock = Clock.fixed(
@@ -728,7 +728,7 @@ LocalDate testDate = LocalDate.now(testClock);
 // 2025-01-01.
 ```
 
-**Bài 4 — mốc UTC:** `"2024-02-29T09:45:30+07:00"` là một timestamp có offset. Nên parse sang kiểu nào để chuyển sang Instant?
+**Exercise 4 — UTC instant:** `"2024-02-29T09:45:30+07:00"` is a timestamp with an offset. Which type should you parse it into to convert to `Instant`?
 
 ```java
 Instant when = OffsetDateTime
@@ -737,22 +737,22 @@ Instant when = OffsetDateTime
 // 2024-02-29T02:45:30Z.
 ```
 
-**Bài 5 — mơ hồ:** Vì sao `LocalDateTime.parse("2024-10-27T02:30")` chưa đủ để biết một Instant chính xác tại Paris? Vì vùng này có thể có **DST overlap** với hai offset khác nhau; cần zone, quy tắc xử lý và có thể cả offset được lựa chọn.
+**Exercise 5 — Ambiguity:** Why is `LocalDateTime.parse("2024-10-27T02:30")` insufficient to know an exact `Instant` in Paris? Because that region can have a **DST overlap** with two different offsets; you need the zone, resolution rules, and potentially the selected offset.
 
-**Bài 6 — strict:** Vì sao `"29/02/2023"` phải bị từ chối nếu yêu cầu ngày lịch hợp lệ? Vì năm 2023 không nhuận, không có ngày 29/2. Dùng `ResolverStyle.STRICT` với pattern phù hợp.
+**Exercise 6 — Strict:** Why must `"29/02/2023"` be rejected when valid calendar dates are required? Because 2023 is not a leap year and has no Feb 29. Use `ResolverStyle.STRICT` with an appropriate pattern.
 
-**Bài 7 — epoch:** `Instant.ofEpochSecond(1)` có giống `Instant.ofEpochMilli(1000)` không? **Có**, đều cách Unix epoch đúng một giây.
+**Exercise 7 — Epoch:** Is `Instant.ofEpochSecond(1)` identical to `Instant.ofEpochMilli(1000)`? **Yes**, both are exactly one second after the Unix epoch.
 
-**Bài 8 — locale:** Vì sao `LocalDate.parse("29 Feb 2024", formatter)` cần locale phù hợp? Vì `Feb` là tên tháng dạng chữ, cách viết khác nhau giữa các locale.
+**Exercise 8 — Locale:** Why does `LocalDate.parse("29 Feb 2024", formatter)` require an appropriate locale? Because `Feb` is a textual month name whose spelling varies across locales.
 
-## 13. Tài liệu Java hiện hành
+## 13. Current Java Documentation
 
-- [Oracle Java SE 26 — LocalDate](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): các factory `of`, `parse` và `now`, giá trị calendar date.
-- [Oracle Java SE 26 — LocalTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalTime.html) và [LocalDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): ngày giờ local, không có offset.
-- [Oracle Java SE 26 — Instant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): UTC timeline, epoch seconds/millis và `now`.
-- [Oracle Java SE 26 — OffsetDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/OffsetDateTime.html) và [ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): offset so với region zone, DST gap/overlap.
-- [Oracle Java SE 26 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): ISO formatters, pattern letters, resolver style và locale.
-- [Oracle Java SE 26 — Clock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): `Clock.fixed`, `Clock.systemUTC`, inject Clock để test.
-- [Oracle Java SE 8 — Package java.time](https://docs.oracle.com/javase/8/docs/api/java/time/package-summary.html): đối chiếu các API nền tảng có từ Java 8.
+- [Oracle Java SE 26 — LocalDate](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): `of`, `parse`, and `now` factories, calendar date values.
+- [Oracle Java SE 26 — LocalTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalTime.html) and [LocalDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): local date and time, without offset.
+- [Oracle Java SE 26 — Instant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html): UTC timeline, epoch seconds/millis, and `now`.
+- [Oracle Java SE 26 — OffsetDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/OffsetDateTime.html) and [ZonedDateTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html): offset vs region zone, DST gap/overlap.
+- [Oracle Java SE 26 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): ISO formatters, pattern letters, resolver styles, and locales.
+- [Oracle Java SE 26 — Clock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): `Clock.fixed`, `Clock.systemUTC`, injecting `Clock` for testing.
+- [Oracle Java SE 8 — Package java.time](https://docs.oracle.com/javase/8/docs/api/java/time/package-summary.html): reference for foundational APIs introduced in Java 8.
 
-**Kết luận:** Dùng `of` khi đã có **trường số hợp lệ**, `parse` khi đầu vào là **văn bản theo định dạng xác định**, và `now` khi cần **thời gian từ đồng hồ**. Chọn đúng kiểu `LocalDate` / `LocalDateTime` / `Instant` / `ZonedDateTime` trước khi gọi factory; dùng `Clock.fixed` cho test và không nhầm LocalDateTime với UTC timestamp.
+**Conclusion:** Use `of` when you already have **valid numeric fields**, `parse` when the input is **text in a defined format**, and `now` when you need **time from a clock**. Choose the right type—`LocalDate` / `LocalDateTime` / `Instant` / `ZonedDateTime`—before calling a factory; use `Clock.fixed` in tests and never confuse `LocalDateTime` with a UTC timestamp.

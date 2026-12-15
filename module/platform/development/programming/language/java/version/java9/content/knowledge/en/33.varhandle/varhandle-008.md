@@ -1,62 +1,62 @@
-# getAndSet, getAndAdd và các phép cập nhật bit với VarHandle
+# getAndSet, getAndAdd, and Bitwise Updates with VarHandle
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng các access mode \`getAndSet\`, \`getAndAdd\` và \`getAndBitwiseOr/And/Xor\` để cập nhật một biến nguyên tử.
-- Hiểu rằng các method này trả về giá trị trước khi cập nhật.
-- Chọn phép OR, AND hoặc XOR để đặt, xóa và đảo bit trong một cờ trạng thái.
-- Phân biệt một thao tác read-modify-write nguyên tử với chuỗi đọc rồi ghi thông thường.
-- Chọn memory ordering mặc định, Acquire hoặc Release theo giao thức đồng bộ hóa.
-- Tạo VarHandle đúng kiểu và xử lý access mode không được hỗ trợ.
+- Use the `getAndSet`, `getAndAdd`, and `getAndBitwiseOr/And/Xor` access modes to atomically update a variable.
+- Understand that these methods return the value before the update.
+- Choose OR, AND, or XOR to set, clear, and toggle bits in a status flag.
+- Distinguish an atomic read-modify-write operation from a normal read-then-write sequence.
+- Choose default, Acquire, or Release memory ordering according to the synchronization protocol.
+- Create properly typed VarHandles and handle unsupported access modes.
 
-## 1. VarHandle và atomic read-modify-write
+## 1. VarHandle and atomic read-modify-write
 
-\`VarHandle\` là một tham chiếu có kiểu mạnh đến một biến hoặc một nhóm biến. Nó có thể đại diện cho field instance, static field, phần tử array và một số dạng vùng nhớ được API hỗ trợ.
+`VarHandle` is a strongly typed reference to a variable or a family of variables. It can represent an instance field, static field, array element, and certain memory regions supported by the API.
 
-Java 9 đưa VarHandle vào JDK để cung cấp các thao tác đọc, ghi và cập nhật nguyên tử với nhiều mức memory ordering. Trong bài này, ta tập trung vào các thao tác đọc-sửa-ghi:
+Java 9 introduced VarHandle into the JDK to provide read, write, and atomic update operations with multiple levels of memory ordering. In this lesson, we focus on read-modify-write operations:
 
-- Đọc giá trị hiện tại.
-- Tính giá trị mới từ giá trị hiện tại và một tham số.
-- Ghi giá trị mới như một thao tác nguyên tử.
-- Trả về giá trị cũ đã được đọc trong chính thao tác đó.
+- Read the current value.
+- Compute a new value from the current value and an argument.
+- Write the new value as a single atomic operation.
+- Return the old value read within that same operation.
 
-Đây là một thao tác read-modify-write (RMW). Hai thread cùng gọi RMW trên một biến sẽ không ghi đè lẫn nhau như cách làm riêng rẽ \`get()\` rồi \`set()\`.
+This is a read-modify-write (RMW) operation. Two threads calling RMW concurrently on the same variable will not overwrite each other's updates like separate `get()` and `set()` calls would.
 
-Ví dụ không an toàn khi có nhiều thread:
+Unsafe example under multiple threads:
 
 ~~~java
 int old = (int) COUNT.getVolatile(state);
 COUNT.setVolatile(state, old + 1);
 ~~~
 
-Hai thread có thể cùng đọc một giá trị rồi cùng ghi kết quả giống nhau, làm mất một lần tăng. Dùng \`getAndAdd\` để gộp việc đọc, cộng và ghi thành một thao tác nguyên tử:
+Two threads may read the same value and write back identical results, losing an increment. Use `getAndAdd` to combine the read, addition, and write into one atomic operation:
 
 ~~~java
 int old = (int) COUNT.getAndAdd(state, 1);
 ~~~
 
-Mỗi lần gọi cập nhật biến đúng một lần. Giá trị trả về là giá trị trước khi cập nhật, không phải giá trị mới.
+Each call updates the variable exactly once. The returned value is the value prior to the update, not the new value.
 
-## 2. getAndSet: thay thế giá trị và nhận lại giá trị cũ
+## 2. getAndSet: replacing a value and receiving the old value
 
-\`getAndSet\` đặt biến thành giá trị mới và trả về giá trị cũ:
+`getAndSet` sets the variable to a new value and returns the old value:
 
 ~~~java
 String previous = (String) STATUS.getAndSet(state, "READY");
 ~~~
 
-Nếu \`STATUS\` đang giữ \`"NEW"\`, sau lời gọi:
+If `STATUS` currently holds `"NEW"`, after the call:
 
-- Giá trị trả về là \`"NEW"\`.
-- Giá trị hiện tại của field là \`"READY"\`.
+- The returned value is `"NEW"`.
+- The current value of the field is `"READY"`.
 
-Method hữu ích cho các thao tác chuyển trạng thái, thay thế tham chiếu hoặc lấy giá trị trước khi cài đặt giá trị mới.
+This method is useful for state transitions, replacing references, or retrieving the previous value while installing a new one.
 
-Với field tham chiếu, thao tác chỉ thay thế tham chiếu một cách nguyên tử. Nó không làm cho object được tham chiếu trở nên thread-safe và không đồng bộ các field bên trong object đó.
+For reference fields, the operation only replaces the reference atomically. It does not make the referenced object thread-safe and does not synchronize the fields inside that object.
 
-Ví dụ dùng \`getAndSet\` để nhận quyền xử lý một cờ boolean:
+Example using `getAndSet` to claim ownership of a boolean flag:
 
 ~~~java
 boolean wasRunning = (boolean) RUNNING.getAndSet(state, true);
@@ -65,115 +65,115 @@ if (!wasRunning) {
 }
 ~~~
 
-Việc cập nhật cờ là nguyên tử. Tuy nhiên, nếu nhiều thread cùng cần phối hợp cả việc đổi cờ và khởi chạy một tài nguyên khác, hãy thiết kế rõ ai chịu trách nhiệm khởi chạy và xử lý lỗi sau khi giành được quyền.
+Updating the flag is atomic. However, if multiple threads need to coordinate both toggling the flag and launching another resource, design clearly who is responsible for starting and handling errors after claiming ownership.
 
-## 3. getAndAdd: cộng nguyên tử
+## 3. getAndAdd: atomic addition
 
-\`getAndAdd\` cộng một giá trị vào biến và trả về giá trị trước khi cộng:
+`getAndAdd` adds a value to the variable and returns the value before addition:
 
 ~~~java
 int previous = (int) COUNT.getAndAdd(state, 5);
 ~~~
 
-Nếu \`COUNT\` ban đầu bằng 10, sau lời gọi:
+If `COUNT` starts at `10`, after the call:
 
-- \`previous\` bằng 10.
-- \`COUNT\` bằng 15.
+- `previous` equals `10`.
+- `COUNT` equals `15`.
 
-Access mode này phù hợp cho counter, sequence number, số lượng công việc hoặc bộ tích lũy cần cập nhật từ nhiều thread.
+This access mode is suitable for counters, sequence numbers, work counts, or accumulators updated by multiple threads.
 
-VarHandle hỗ trợ numeric atomic update cho các kiểu số nguyên thủy và dấu phẩy động mà handle cho phép, gồm \`byte\`, \`short\`, \`char\`, \`int\`, \`long\`, \`float\` và \`double\`. Không áp dụng \`getAndAdd\` cho field tham chiếu hoặc \`boolean\`.
+VarHandle supports numeric atomic updates for primitive integral and floating-point types permitted by the handle, including `byte`, `short`, `char`, `int`, `long`, `float`, and `double`. Do not apply `getAndAdd` to reference fields or `boolean`.
 
-Với kiểu có miền giá trị hữu hạn, hãy cân nhắc overflow. Ví dụ, phép cộng trên \`int\` không tự ném exception khi vượt \`Integer.MAX_VALUE\`; kết quả tuân theo phép toán số nguyên của Java và có thể quay vòng.
+For types with a finite range, consider overflow. For example, addition on `int` does not automatically throw an exception when exceeding `Integer.MAX_VALUE`; the result follows Java integer arithmetic and can wrap around.
 
-Với \`float\` và \`double\`, cập nhật vẫn là nguyên tử, nhưng kết quả số học vẫn chịu quy tắc độ chính xác dấu phẩy động. Không giả định phép cộng dấu phẩy động có tính kết hợp như số nguyên.
+For `float` and `double`, the update remains atomic, though arithmetic results remain subject to floating-point precision rules. Do not assume floating-point addition is associative like integers.
 
-## 4. getAndBitwiseOr, getAndBitwiseAnd và getAndBitwiseXor
+## 4. getAndBitwiseOr, getAndBitwiseAnd, and getAndBitwiseXor
 
-Ba access mode bitwise cập nhật giá trị hiện tại bằng một mask. Mỗi method trả về giá trị trước khi cập nhật.
+Three bitwise access modes update the current value using a mask. Each method returns the value prior to the update.
 
-| Method | Công thức | Cách dùng thường gặp |
+| Method | Formula | Common usage |
 |---|---|---|
-| \`getAndBitwiseOr(mask)\` | \`old | mask\` | Đặt các bit |
-| \`getAndBitwiseAnd(mask)\` | \`old & mask\` | Giữ một tập bit, xóa các bit còn lại |
-| \`getAndBitwiseXor(mask)\` | \`old ^ mask\` | Đảo các bit được chọn |
+| `getAndBitwiseOr(mask)` | `old \| mask` | Set bits |
+| `getAndBitwiseAnd(mask)` | `old & mask` | Keep a set of bits, clear remaining bits |
+| `getAndBitwiseXor(mask)` | `old ^ mask` | Toggle selected bits |
 
-Giả sử một field \`flags\` lưu quyền đọc và ghi:
+Suppose a `flags` field stores read and write permissions:
 
 ~~~java
 static final int READ = 1;   // 0001
 static final int WRITE = 2;  // 0010
 ~~~
 
-### 4.1. OR để bật bit
+### 4.1. OR to turn bits on
 
 ~~~java
 int previous = (int) FLAGS.getAndBitwiseOr(state, READ | WRITE);
 ~~~
 
-OR với mask đặt các bit tương ứng thành 1 và giữ nguyên những bit khác. Nếu cờ ban đầu bằng 0, giá trị mới là 3.
+ORing with a mask sets the corresponding bits to 1 and leaves other bits unchanged. If the flags start at 0, the new value is 3.
 
-### 4.2. AND để xóa bit
+### 4.2. AND to clear bits
 
-Để xóa riêng bit READ, dùng mask đảo của READ:
+To clear only the `READ` bit, use the bitwise complement mask of `READ`:
 
 ~~~java
 int previous = (int) FLAGS.getAndBitwiseAnd(state, ~READ);
 ~~~
 
-AND với \`~READ\` làm bit READ thành 0 và giữ nguyên các bit khác. Nếu cờ đang là \`READ | WRITE\`, kết quả mới chỉ còn WRITE.
+ANDing with `~READ` sets the `READ` bit to 0 while preserving all other bits. If the flags were `READ | WRITE`, the new result retains only `WRITE`.
 
-Cần phân biệt cách này với \`getAndBitwiseAnd(state, READ)\`: mask READ chỉ giữ bit READ và xóa mọi bit khác.
+Distinguish this from `getAndBitwiseAnd(state, READ)`: the `READ` mask keeps only the `READ` bit and clears every other bit.
 
-### 4.3. XOR để đảo bit
+### 4.3. XOR to toggle bits
 
 ~~~java
 int previous = (int) FLAGS.getAndBitwiseXor(state, WRITE);
 ~~~
 
-XOR với mask đảo trạng thái các bit có giá trị 1 trong mask. Bit đang là 0 thành 1; bit đang là 1 thành 0. Dùng XOR khi thao tác thực sự có ý nghĩa toggle, không dùng để đặt một bit về trạng thái cố định.
+XORing with a mask flips the state of bits that are 1 in the mask. A bit that was 0 becomes 1; a bit that was 1 becomes 0. Use XOR when the operation genuinely means toggle, not to force a bit to a fixed state.
 
-Các phép bitwise này cũng có dạng access mode cho field \`boolean\`. Khi variable type là \`boolean\`, OR, AND và XOR được thực hiện như phép logic tương ứng.
+These bitwise operations also have access mode forms for `boolean` fields. When the variable type is `boolean`, OR, AND, and XOR operate as their corresponding logical operations.
 
-## 5. Giá trị trả về luôn là giá trị trước cập nhật
+## 5. The return value is always the pre-update value
 
-Các method có tên \`getAnd...\` trả về giá trị cũ:
+Methods named `getAnd...` return the old value:
 
 ~~~java
 int old = (int) COUNT.getAndAdd(state, 2);
 ~~~
 
-Nếu giá trị ban đầu là 7, \`old\` bằng 7 và giá trị mới bằng 9.
+If the initial value is `7`, `old` is `7` and the new value is `9`.
 
-Nếu cần tính giá trị mới của chính lần cập nhật đó, với phép cộng có thể suy ra \`old + delta\`, và với phép bitwise có thể suy ra \`old | mask\`, \`old & mask\` hoặc \`old ^ mask\`. Nhưng một thread khác vẫn có thể cập nhật biến ngay sau thao tác của bạn. Vì vậy, một lần đọc riêng sau đó có thể thấy giá trị mới hơn nữa.
+If you need the new value produced by that specific update, for addition you can compute `old + delta`, and for bitwise operations you can compute `old | mask`, `old & mask`, or `old ^ mask`. However, another thread could still update the variable right after your operation. Therefore, a separate subsequent read might observe an even newer value.
 
-Không viết:
+Do not write:
 
 ~~~java
 COUNT.getAndAdd(state, 1);
 int newValue = (int) COUNT.getVolatile(state);
 ~~~
 
-rồi cho rằng \`newValue\` chắc chắn là kết quả riêng của lần gọi vừa rồi. Nó là giá trị hiện tại tại thời điểm lần đọc thứ hai diễn ra.
+and assume `newValue` is guaranteed to be the exact result of the call you just made. It is the current value at the time the second read executes.
 
-Nếu cần một quyết định nguyên tử dựa trên điều kiện của giá trị hiện tại, hãy cân nhắc \`compareAndSet\` hoặc \`compareAndExchange\` với vòng lặp CAS được thiết kế đúng. Các thao tác \`getAnd...\` phù hợp khi phép cập nhật đã được xác định trực tiếp bởi toán hạng.
+If you need an atomic decision conditioned on the current value, consider `compareAndSet` or `compareAndExchange` with a properly designed CAS loop. `getAnd...` operations fit when the update is determined directly by the operand.
 
-## 6. Tạo VarHandle cho đúng biến
+## 6. Creating a VarHandle for the right variable
 
-Với field instance, dùng \`MethodHandles.Lookup.findVarHandle\`:
+For an instance field, use `MethodHandles.Lookup.findVarHandle`:
 
 ~~~java
 VarHandle countHandle = MethodHandles.lookup().findVarHandle(
         State.class, "count", int.class);
 ~~~
 
-Khi gọi access mode, truyền object chứa field trước các tham số cập nhật:
+When calling an access mode, pass the object owning the field before the update arguments:
 
 ~~~java
 int old = (int) countHandle.getAndAdd(state, 1);
 ~~~
 
-Với static field, dùng \`findStaticVarHandle\`; không truyền receiver object:
+For a static field, use `findStaticVarHandle`; do not pass a receiver object:
 
 ~~~java
 VarHandle totalHandle = MethodHandles.lookup().findStaticVarHandle(
@@ -182,7 +182,7 @@ VarHandle totalHandle = MethodHandles.lookup().findStaticVarHandle(
 long oldTotal = (long) totalHandle.getAndAdd(1L);
 ~~~
 
-Với phần tử array, dùng factory method:
+For array elements, use the factory method:
 
 ~~~java
 VarHandle elements =
@@ -192,39 +192,39 @@ int[] values = new int[4];
 int oldElement = (int) elements.getAndAdd(values, 2, 10);
 ~~~
 
-VarHandle có kiểu biến và kiểu tọa độ. Số lượng, thứ tự và kiểu tham số phải khớp với handle. Vì các access mode method là signature-polymorphic, hãy dùng đúng kiểu đối số và kiểu ép kết quả:
+A VarHandle has a variable type and coordinate types. The count, order, and types of arguments must match the handle. Because access mode methods are signature-polymorphic, use exact argument types and result casts:
 
 ~~~java
 int old = (int) countHandle.getAndAdd(state, 1);
 String previous = (String) statusHandle.getAndSet(state, "READY");
 ~~~
 
-## 7. Memory ordering: mặc định, Acquire và Release
+## 7. Memory ordering: default, Acquire, and Release
 
-Các access mode cập nhật nguyên tử có nhiều biến thể memory ordering.
+Atomic update access modes come in several memory ordering variants.
 
-| Nhóm | Ví dụ | Ý nghĩa chính |
+| Group | Examples | Primary meaning |
 |---|---|---|
-| Mặc định | \`getAndSet\`, \`getAndAdd\`, \`getAndBitwiseOr\` | Memory effects kiểu volatile cho phần đọc và ghi |
-| Acquire | \`getAndSetAcquire\`, \`getAndAddAcquire\` | Phần đọc có acquire; phần ghi có plain semantics |
-| Release | \`getAndSetRelease\`, \`getAndAddRelease\` | Phần đọc có plain semantics; phần ghi có release |
+| Default | `getAndSet`, `getAndAdd`, `getAndBitwiseOr` | Volatile-like memory effects for both read and write |
+| Acquire | `getAndSetAcquire`, `getAndAddAcquire` | Read has acquire; write has plain semantics |
+| Release | `getAndSetRelease`, `getAndAddRelease` | Read has plain semantics; write has release |
 
-Các biến thể \`Acquire\` và \`Release\` cũng có cho các phép cập nhật bit.
+`Acquire` and `Release` variants also exist for bitwise update operations.
 
-Dùng dạng mặc định trước nếu bạn cần hành vi volatile và chưa có một giao thức memory ordering cụ thể. Dạng mặc định vừa thực hiện cập nhật nguyên tử vừa có memory effects kiểu volatile.
+Use the default form first if you need volatile behavior and do not yet have a specific memory ordering protocol. The default form performs an atomic update with volatile-style memory effects.
 
-Acquire và Release cho phép xây dựng giao thức đồng bộ hóa nhẹ hơn:
+Acquire and Release allow building lighter-weight synchronization protocols:
 
-- Acquire đảm bảo các thao tác đọc/ghi sau đó không bị sắp xếp trước thao tác acquire và có thể quan sát dữ liệu được công bố bởi release tương ứng.
-- Release đảm bảo các thao tác đọc/ghi trước đó không bị sắp xếp sau thao tác release.
+- Acquire ensures subsequent reads/writes are not reordered before the acquire operation and can observe data published by a corresponding release.
+- Release ensures prior reads/writes are not reordered after the release operation.
 
-Các biến thể này vẫn thực hiện update nguyên tử. Khác biệt nằm ở quan hệ ordering và visibility giữa các thao tác trên nhiều biến. Chỉ dùng chúng khi bạn hiểu quan hệ happens-before mà chương trình cần; không đổi sang Acquire/Release chỉ vì nghĩ rằng chúng luôn nhanh hơn.
+These variants still perform atomic updates. The difference lies in cross-variable ordering and visibility relationships. Use them only when you understand the happens-before relationships your program needs; do not switch to Acquire/Release merely assuming they are always faster.
 
-Một điểm dễ nhầm: memory ordering được chọn bởi access mode của VarHandle. Modifier \`volatile\` trên khai báo field không thay đổi semantics của access mode đang gọi. Trộn \`get\` plain với \`getVolatile\`, hoặc trộn các access mode có ordering khác nhau trên cùng biến, cần được thiết kế cẩn thận.
+A common point of confusion: memory ordering is determined by the VarHandle access mode. The `volatile` modifier on the field declaration does not change the semantics of the invoked access mode. Mixing plain `get` with `getVolatile`, or mixing access modes with different orderings on the same variable, must be carefully designed.
 
-## 8. Ví dụ hoàn chỉnh: cập nhật trạng thái, counter và bit flags
+## 8. Complete example: updating status, counter, and bit flags
 
-Tạo file **VarHandleAtomicUpdatesDemo.java**:
+Create the file **VarHandleAtomicUpdatesDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -321,14 +321,14 @@ public class VarHandleAtomicUpdatesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out VarHandleAtomicUpdatesDemo.java
 java -cp out VarHandleAtomicUpdatesDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 status previous = NEW
@@ -344,15 +344,15 @@ flags after AND = 0
 count after concurrent adds = 4005
 ~~~
 
-Bốn worker cùng thực hiện 1.000 lần cộng vào một field. Counter bắt đầu ở 5 và kết thúc ở 4.005. Mỗi lần cộng dùng một \`getAndAdd\` nguyên tử, nên các lần tăng không bị mất do hai thread cùng đọc rồi ghi đè kết quả.
+Four workers each perform 1,000 additions on one field. The counter starts at 5 and ends at 4,005. Each addition uses an atomic `getAndAdd`, so no increments are lost from two threads reading and overwriting each other's results.
 
-Ví dụ cũng cho thấy \`getAndSet\` thay trạng thái, OR bật hai bit, XOR đảo bit WRITE và AND với \`~READ\` xóa bit READ.
+The example also demonstrates `getAndSet` replacing the status, OR setting two bits, XOR flipping the `WRITE` bit, and AND with `~READ` clearing the `READ` bit.
 
-## 9. Kiểm tra access mode và xử lý lỗi
+## 9. Checking access modes and handling errors
 
-Không phải mọi VarHandle đều hỗ trợ mọi access mode. Ví dụ, handle trỏ đến field chỉ đọc như \`final\` không hỗ trợ các thao tác ghi hoặc cập nhật nguyên tử.
+Not every VarHandle supports every access mode. For instance, a handle pointing to a read-only field such as `final` does not support write or atomic update operations.
 
-Có thể kiểm tra trước:
+You can check beforehand:
 
 ~~~java
 if (!COUNT.isAccessModeSupported(VarHandle.AccessMode.GET_AND_ADD)) {
@@ -360,82 +360,81 @@ if (!COUNT.isAccessModeSupported(VarHandle.AccessMode.GET_AND_ADD)) {
 }
 ~~~
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân thường gặp |
+| Error | Common cause |
 |---|---|
-| \`UnsupportedOperationException\` | Handle không hỗ trợ access mode, chẳng hạn biến chỉ đọc |
-| \`WrongMethodTypeException\` | Kiểu hoặc số lượng đối số tại call site không khớp kiểu của handle |
-| \`ClassCastException\` | Giá trị tham chiếu không tương thích với kiểu biến |
-| \`NullPointerException\` | Receiver hoặc đối số tọa độ cần thiết là null |
-| \`NoSuchFieldException\` | Tên field hoặc kiểu field khi lookup không đúng |
-| \`IllegalAccessException\` | Lookup không có quyền truy cập field |
+| `UnsupportedOperationException` | Handle does not support the access mode, e.g., read-only variable |
+| `WrongMethodTypeException` | Types or count of arguments at the call site do not match the handle's type |
+| `ClassCastException` | Reference value is incompatible with the variable type |
+| `NullPointerException` | Required receiver or coordinate argument is null |
+| `NoSuchFieldException` | Field name or field type at lookup is incorrect |
+| `IllegalAccessException` | Lookup lacks permission to access the field |
 
-Nếu tạo handle cho field private, quyền truy cập được kiểm tra lúc tạo VarHandle. Handle sau đó là một capability để truy cập biến đó; không chia sẻ handle nhạy cảm cho code không tin cậy.
+When creating a handle for a private field, access permissions are checked at VarHandle creation time. The handle then acts as a capability to access that variable; do not share sensitive handles with untrusted code.
 
-## 10. Giới hạn của thao tác nguyên tử
+## 10. Limitations of atomic operations
 
-Atomicity áp dụng cho một biến được VarHandle trỏ tới và một access mode invocation. Nó không tự tạo transaction trên nhiều field.
+Atomicity applies to a single variable referenced by the VarHandle and a single access mode invocation. It does not automatically create a transaction across multiple fields.
 
-Ví dụ, nếu cần cập nhật đồng thời \`balance\` và \`version\` sao cho một invariant luôn đúng, hai lời gọi \`getAndAdd\` riêng rẽ không làm toàn bộ cặp thay đổi trở thành nguyên tử. Hãy dùng lock, một trạng thái bất biến được thay thế bằng CAS, hoặc một giao thức đồng bộ hóa phù hợp.
+For example, if you need to simultaneously update `balance` and `version` so an invariant always holds, two separate `getAndAdd` calls do not make the pair of changes atomic as a whole. Use a lock, an immutable state replaced via CAS, or an appropriate synchronization protocol.
 
-Ngoài ra:
+Additionally:
 
-- \`getAndSet\` không bảo vệ nội dung mutable của object được gán.
-- \`getAndAdd\` không ngăn overflow của kiểu số.
-- \`getAndBitwiseXor\` là thao tác toggle; hai lần toggle cùng mask sẽ đưa bit về trạng thái ban đầu.
-- Giá trị trả về là snapshot cũ của chính thao tác, không phải giá trị hiện tại được đảm bảo sau khi method trả về nếu thread khác tiếp tục cập nhật.
-- Không dùng một lần đọc plain để quan sát dữ liệu được công bố qua một giao thức volatile/acquire-release khác.
+- `getAndSet` does not protect mutable contents of the assigned object.
+- `getAndAdd` does not prevent numeric type overflow.
+- `getAndBitwiseXor` is a toggle operation; toggling twice with the same mask returns bits to their initial state.
+- The returned value is the old snapshot of that operation itself, not a value guaranteed to still be current after the method returns if other threads continue updating.
+- Do not use a plain read to observe data published via another volatile/acquire-release protocol.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-### Tách get và set khi cần một phép cập nhật nguyên tử
+### Splitting get and set when an atomic update is needed
 
-Một cặp đọc/ghi riêng lẻ có thể làm mất cập nhật khi nhiều thread cạnh tranh. Dùng đúng access mode \`getAnd...\`.
+A separate read/write pair can lose updates under multi-thread contention. Use the right `getAnd...` access mode.
 
-### Nghĩ method trả về giá trị mới
+### Thinking the method returns the new value
 
-Các method \`getAndSet\`, \`getAndAdd\` và \`getAndBitwise...\` trả về giá trị trước cập nhật. Nếu cần giá trị mới, hãy tính từ giá trị cũ hoặc thiết kế API phù hợp.
+`getAndSet`, `getAndAdd`, and `getAndBitwise...` return the pre-update value. If you need the new value, compute it from the old value or design an appropriate API.
 
-### Dùng AND với mask sai để xóa bit
+### Using AND with the wrong mask to clear a bit
 
-Muốn xóa một bit, dùng mask có bit đó bằng 0, thường là \`~FLAG\`. AND trực tiếp với FLAG sẽ xóa tất cả bit không nằm trong FLAG.
+To clear a bit, use a mask with that bit set to 0, typically `~FLAG`. ANDing directly with `FLAG` clears all bits not in `FLAG`.
 
-### Dùng XOR để đặt bit cố định
+### Using XOR to set a fixed bit
 
-XOR đảo bit. Nếu bit có thể đang là 1, thao tác XOR sẽ tắt nó. Dùng OR để bảo đảm bật bit; dùng AND với mask phù hợp để xóa.
+XOR flips the bit. If the bit might already be 1, XOR will turn it off. Use OR to guarantee setting a bit; use AND with the appropriate mask to clear it.
 
-### Nhầm thao tác nguyên tử trên một field với transaction
+### Confusing an atomic operation on one field with a transaction
 
-Nhiều access mode không tự đồng bộ một nhóm field. Dùng lock hoặc CAS protocol nếu invariant trải qua nhiều biến.
+Multiple access modes do not automatically synchronize a group of fields. Use a lock or a CAS protocol if an invariant spans multiple variables.
 
-### Chọn Acquire/Release mà không xác định happens-before
+### Choosing Acquire/Release without establishing happens-before
 
-Acquire/Release có ordering khác dạng volatile mặc định. Chỉ chọn chúng khi giao thức công bố và tiêu thụ dữ liệu đã được xác định rõ.
+Acquire/Release has different ordering from the default volatile form. Choose them only when the data publication and consumption protocol is well defined.
 
-### Cho rằng modifier volatile quyết định semantics của mọi lần truy cập VarHandle
+### Assuming the volatile modifier governs all VarHandle accesses
 
-Access mode được gọi quyết định memory effects. Trộn các access mode khác nhau trên cùng biến cần phân tích theo Java Memory Model.
+The invoked access mode determines memory effects. Mixing different access modes on the same variable requires analysis under the Java Memory Model.
 
-### Truyền sai kiểu đối số
+### Passing wrong argument types
 
-VarHandle access mode có kiểu call-site cụ thể. Dùng đúng primitive, receiver và kiểu trả về; kiểm tra \`accessModeType\` nếu cần chẩn đoán.
+VarHandle access modes have specific call-site types. Use exact primitives, receiver, and return types; inspect `accessModeType` when diagnosing.
 
 ## 12. Checklist
 
-- [ ] Đã chọn đúng field hoặc array element và tạo VarHandle đúng kiểu.
-- [ ] Đã dùng \`getAndSet\` khi cần thay thế giá trị và nhận giá trị cũ.
-- [ ] Đã dùng \`getAndAdd\` cho phép cộng nguyên tử.
-- [ ] Đã dùng OR để bật bit, AND với mask phù hợp để xóa bit và XOR để đảo bit.
-- [ ] Đã nhớ các method \`getAnd...\` trả về giá trị trước cập nhật.
-- [ ] Đã tính đến overflow và độ chính xác số học.
-- [ ] Đã chọn memory ordering phù hợp; mặc định volatile khi chưa có lý do dùng Acquire/Release.
-- [ ] Đã kiểm tra access mode có được hỗ trợ khi cần tính tương thích.
-- [ ] Đã không dựa vào một thao tác nguyên tử để bảo vệ invariant trên nhiều field.
-- [ ] Đã biên dịch và chạy ví dụ bằng Java 9+.
+- [ ] Selected the right field or array element and created a properly typed VarHandle.
+- [ ] Used `getAndSet` when replacing a value and retrieving the old value.
+- [ ] Used `getAndAdd` for atomic addition.
+- [ ] Used OR to set bits, AND with the right mask to clear bits, and XOR to flip bits.
+- [ ] Remembered that `getAnd...` methods return the pre-update value.
+- [ ] Accounted for overflow and arithmetic precision.
+- [ ] Selected appropriate memory ordering; defaulted to volatile when there is no reason to use Acquire/Release.
+- [ ] Checked whether the access mode is supported when compatibility is required.
+- [ ] Avoided relying on a single atomic operation to protect invariants spanning multiple fields.
+- [ ] Compiled and ran the example on Java 9+.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Java SE 17 API: VarHandle](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/VarHandle.html)
 - [Java SE 17 API: MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
-

@@ -1,98 +1,98 @@
-# Chẩn đoán class loading, bytecode và truy cập lookup trong Java
+# Diagnosing Class Loading, Bytecode, and Lookup Access in Java
 
-Khi Java gặp lỗi như **`ClassNotFoundException`, `NoClassDefFoundError`, `UnsupportedClassVersionError`, `VerifyError`, `IllegalAccessError` hoặc `IllegalAccessException` khi gọi `MethodHandles.Lookup`**, nguyên nhân **không nhất thiết là thiếu một file JAR**. Một tên lớp có thể được tìm thấy nhưng **không thể khởi tạo**, bytecode có thể bị từ chối khi **link/verify**, hai phiên bản thư viện có thể không tương thích, hoặc lớp nằm trong module/package mà lookup **không đủ quyền** để truy cập.
+When Java throws errors such as **`ClassNotFoundException`, `NoClassDefFoundError`, `UnsupportedClassVersionError`, `VerifyError`, `IllegalAccessError`, or `IllegalAccessException` when calling `MethodHandles.Lookup`**, the cause is **not necessarily a missing JAR file**. A class name may be found yet **fail initialization**, bytecode may be rejected during **linking/verification**, two library versions may be binary-incompatible, or the class may reside in a module/package that the lookup **lacks permission** to access.
 
-Bài này thuộc nhóm **Chẩn đoán lỗi**, module **Java 15**. Nó tập trung vào những cơ chế **vẫn được hỗ trợ trong Java hiện đại**: class loaders và class identity; các giai đoạn loading, linking, initialization; class-file version; công cụ `javap`/`jdeps`/`-Xlog`; quyền của `MethodHandles.Lookup`, nestmates và JPMS module boundaries; cùng **hidden classes** được thêm ở Java 15 theo **JEP 371**.
+This lesson belongs to the **Error Diagnostics** section of the **Java 15** module. It focuses on mechanisms **still supported in modern Java**: class loaders and class identity; loading, linking, and initialization phases; class-file versions; `javap`/`jdeps`/`-Xlog` tools; `MethodHandles.Lookup` privileges, nestmates, and JPMS module boundaries; as well as **hidden classes** added in Java 15 by **JEP 371**.
 
-**Nguyên tắc quan trọng nhất:** phải biết lỗi phát sinh ở **giai đoạn nào** và bởi **thành phần nào** — compiler, class loader, JVM verifier/linker, static initializer hay access checker của Lookup. Hai exception có tên nghe giống nhau có thể cần **hai hướng khắc phục hoàn toàn khác nhau**.
+**Most important principle:** identify **which phase** and **which component** produced the failure—the compiler, class loader, JVM verifier/linker, static initializer, or `Lookup` access checker. Two exceptions with similar-sounding names can require **completely different fixes**.
 
-## 1. Bản đồ một lớp đi từ file .class đến khi chạy
+## 1. Map of a Class from `.class` File to Execution
 
-Lộ trình khái niệm:
+Conceptual pipeline:
 
 ```text
-Mã nguồn .java
+Source code .java
       |
       v
-javac --release 17 ...      [biên dịch + kiểm tra ngôn ngữ]
+javac --release 17 ...      [compile + language checks]
       |
       v
 Bytecode .class / JAR       [header, constant pool, methods, attributes]
       |
       v
-ClassLoader / ModuleLayer   [tìm lớp, chọn loader và module]
+ClassLoader / ModuleLayer   [locate class, choose loader and module]
       |
       v
-LOADING                     [đọc bytes, JVM tạo Class]
+LOADING                     [read bytes, JVM creates Class]
       |
       v
 LINKING
-    |-- Verification          [bytecode có hợp lệ/type-safe?]
-    |-- Preparation           [chuẩn bị static fields]
-    |-- Resolution            [liên kết tham chiếu symbolic, có thể lazy]
+    |-- Verification          [is bytecode valid/type-safe?]
+    |-- Preparation           [allocate static fields]
+    |-- Resolution            [resolve symbolic references, possibly lazy]
       |
       v
-INITIALIZATION              [chạy <clinit> khi cần]
+INITIALIZATION              [run <clinit> when needed]
       |
       v
-Thực thi và resolve member [field/method call, reflection, MethodHandle]
+Execution & member resolve  [field/method call, reflection, MethodHandle]
       |
       v
 Access checks               [visibility, nest, module, lookup modes]
 ```
 
-Sơ đồ không có nghĩa tất cả resolution **luôn** xảy ra trước khi init hoặc mọi class được eager-load ngay khi JVM khởi động. JVM có thể **lazy load/lazy resolve** tùy thời điểm code cần sử dụng kiểu/method. Nhưng việc tách **loading / linking / initialization** là thiết yếu khi phân tích stack trace.
+This diagram does not imply all resolution **always** happens before initialization or that every class is eagerly loaded at JVM startup. The JVM can **lazy-load and lazy-resolve** depending on when code first uses a type or method. However, separating **loading / linking / initialization** is essential when analyzing stack traces.
 
-| Giai đoạn | Các dạng triệu chứng | Hướng kiểm tra đầu tiên |
+| Phase | Symptom Types | First Check |
 | --- | --- | --- |
-| Tìm định nghĩa lớp | `ClassNotFoundException`, `NoClassDefFoundError` | Classpath, module path, JAR contents, tên binary, loader |
-| Đọc định dạng class-file | `ClassFormatError`, `UnsupportedClassVersionError` | Bytes gốc, JDK build, major/minor, JAR bị hỏng |
+| Locating class definition | `ClassNotFoundException`, `NoClassDefFoundError` | Classpath, module path, JAR contents, binary name, loader |
+| Reading class-file format | `ClassFormatError`, `UnsupportedClassVersionError` | Raw bytes, JDK build, major/minor version, corrupted JAR |
 | Bytecode verification | `VerifyError` | Bytecode, stack map frames, generator/transformer, Java target |
 | Resolution/linking | `NoSuchMethodError`, `NoSuchFieldError`, `IncompatibleClassChangeError`, `IllegalAccessError` | API binary compatibility, runtime dependency version, member visibility |
-| Static initialization | `ExceptionInInitializerError`, sau đó có thể `NoClassDefFoundError` | Root cause trong static initializer, cấu hình/side effects |
+| Static initialization | `ExceptionInInitializerError`, followed potentially by `NoClassDefFoundError` | Root cause in static initializer, config/side effects |
 | Reflection / method handle access | `IllegalAccessException`, `InaccessibleObjectException`, `NoSuchMethodException` | Lookup class/modes, JPMS `exports`/`opens`, signature |
-| Truyền/cast giữa các lớp | `ClassCastException` với tên tưởng như giống nhau | **Định danh class = binary name + defining loader** |
+| Passing/casting between classes | `ClassCastException` with seemingly identical names | **Class identity = binary name + defining loader** |
 
-**Không bắt toàn bộ `LinkageError` rồi bỏ qua để ứng dụng “chạy tiếp”**. Các lỗi này thường cho thấy môi trường runtime, dependency graph hoặc generated bytecode có vấn đề. Ở tầng framework có thể catch có chủ đích để báo chẩn đoán, nhưng không coi đó là một lỗi nghiệp vụ bình thường.
+**Never catch all `LinkageError` instances and ignore them to keep the app "running".** These errors indicate problems in the runtime environment, dependency graph, or generated bytecode. A framework layer may intentionally catch them for diagnostic reporting, but never treat them as normal business errors.
 
-## 2. ClassNotFoundException và NoClassDefFoundError khác nhau thế nào?
+## 2. How Do `ClassNotFoundException` and `NoClassDefFoundError` Differ?
 
-### ClassNotFoundException: yêu cầu tìm lớp theo tên nhưng không có định nghĩa
+### `ClassNotFoundException`: Requested a Class by Name, Definition Not Found
 
-Ví dụ:
+Example:
 
 ```java
 Class.forName("com.example.MissingPlugin");
 ```
 
-`Class.forName(...)` có thể ném **checked exception `ClassNotFoundException`** nếu loader không tìm được class definition cho tên đã yêu cầu. Các phương thức `ClassLoader.loadClass(...)` cũng báo lỗi này khi không tìm được lớp.
+`Class.forName(...)` can throw the **checked exception `ClassNotFoundException`** if the loader cannot locate a class definition for the requested name. `ClassLoader.loadClass(...)` methods also report this error when a class cannot be found.
 
-Nên kiểm tra:
+What to check:
 
-- **Tên binary chính xác** (`com.example.Foo`, không phải path `com/example/Foo.class`); inner class có dấu `$` trong binary name.
-- File `.class` có thực sự nằm trong JAR hoặc output directory đang chạy?
-- `-cp`/`--class-path` và `--module-path` có trỏ đúng nơi không?
-- Runtime đang dùng **loader nào**, loader đó có nhìn thấy JAR/module của dependency không?
-- Ứng dụng có yêu cầu một **class ẩn/hidden class** bằng tên thường không? Hidden classes không tìm được theo kiểu tên binary.
-- Dependency chỉ có mặt ở **compile time** nhưng bị thiếu ở runtime, hoặc có scope `provided` sai?
+- **Exact binary name** (`com.example.Foo`, not path `com/example/Foo.class`); inner classes use `$` in their binary name.
+- Is the `.class` file actually inside the running JAR or output directory?
+- Do `-cp`/`--class-path` and `--module-path` point to the right locations?
+- Which **loader** is the runtime using, and can that loader see the dependency's JAR/module?
+- Is the application trying to look up a **hidden class** by ordinary name? Hidden classes cannot be found via binary-name lookup.
+- Was the dependency present only at **compile time** and omitted at runtime, or misconfigured as `provided`?
 
-### NoClassDefFoundError: JVM/linkage không còn có định nghĩa dùng được
+### `NoClassDefFoundError`: JVM/Linkage Has No Usable Definition
 
-`NoClassDefFoundError` là **`Error` thuộc nhánh `LinkageError`**, thường phát sinh khi code đã compile có tham chiếu tới một lớp nhưng JVM **không thể tải định nghĩa lớp đó khi cần**. Ví dụ bỏ sót dependency trên runtime classpath.
+`NoClassDefFoundError` is an **`Error` under `LinkageError`**, typically thrown when compiled code references a class but the JVM **cannot obtain a usable definition of that class when needed**—for example, a missing dependency on the runtime classpath.
 
-Tuy nhiên, **đây còn là dấu hiệu điển hình sau một static initializer đã thất bại**: lần dùng đầu có thể nhận `ExceptionInInitializerError`; những lần dùng sau class đã ở trạng thái **erroneous** và có thể nhận `NoClassDefFoundError: Could not initialize class ...`.
+However, **it is also the classic symptom after a static initializer has already failed**: the first access may throw `ExceptionInInitializerError`; subsequent uses find the class marked **erroneous** and throw `NoClassDefFoundError: Could not initialize class ...`.
 
-**Vì vậy không suy ra “thiếu JAR” chỉ từ tên `NoClassDefFoundError`.** Hãy kiểm tra toàn bộ exception chain, đặc biệt lỗi **sớm nhất** trong log và thông báo `Could not initialize class`.
+**Therefore, do not assume "missing JAR" solely from `NoClassDefFoundError`.** Inspect the entire exception chain, especially the **earliest** failure in logs and any `Could not initialize class` message.
 
-| Tiêu chí | `ClassNotFoundException` | `NoClassDefFoundError` |
+| Criterion | `ClassNotFoundException` | `NoClassDefFoundError` |
 | --- | --- | --- |
-| Loại | Checked `Exception` | `LinkageError` |
-| Tình huống hay gặp | Dùng API tìm lớp theo tên chuỗi, loader không tìm thấy | JVM cần một lớp đã được tham chiếu nhưng không có definition dùng được |
-| Có thể liên quan initialization? | API `forName` cũng có thể trigger init với overload phù hợp, nhưng exception này nói về việc **không tìm thấy** | **Có**: sau khi class initialization thất bại |
-| Debug ưu tiên | Tên/loader/classpath/module path | Lỗi đầu tiên, cause, dependency runtime, init failure |
-| Cách khắc phục | Đưa đúng lớp vào phạm vi loader hoặc sửa tên/cấu hình | Tìm root cause chính xác; không tự thêm JAR nếu lớp lỗi do initializer |
+| Kind | Checked `Exception` | `LinkageError` |
+| Typical scenario | Name-based lookup API fails to find the class | JVM needs a referenced class but has no usable definition |
+| Can involve initialization? | `forName` overloads can trigger init, but this exception specifically means **not found** | **Yes**: after class initialization fails |
+| Debug priority | Name/loader/classpath/module path | First error, cause, runtime dependencies, init failure |
+| Remediation | Bring class into loader scope or fix name/config | Find exact root cause; do not blindly add JARs if init failed |
 
-### Một static initializer chỉ thất bại một lần đầu
+### A Static Initializer Fails Only on the First Attempt
 
 ```java
 static final class FailingInit {
@@ -104,32 +104,32 @@ static final class FailingInit {
 }
 ```
 
-Đây là **đoạn minh họa nằm trong một lớp bao ngoài**. Biến `VALUE` không phải compile-time constant vì nó được khởi tạo bằng lời gọi method. Lần đầu truy cập có thể nhận `ExceptionInInitializerError`; lần tiếp theo cùng defining loader có thể nhận `NoClassDefFoundError` do class không còn khởi tạo được. Chương trình đầy đủ ở mục 8 minh họa điều đó bằng output đã kiểm chứng.
+This is an **illustrative snippet inside an enclosing class**. `VALUE` is not a compile-time constant because it is initialized by a method call. The first access can throw `ExceptionInInitializerError`; a subsequent attempt under the same defining loader can throw `NoClassDefFoundError` because the class can no longer be initialized. The complete program in Section 8 demonstrates this with verified output.
 
-**Không thử khởi tạo lại liên tục một class ở trạng thái erroneous**; cần sửa nguyên nhân trong static initializer và khởi động/lifecycle triển khai lại đúng cách.
+**Do not repeatedly attempt to reinitialize an erroneous class**; fix the root cause in the static initializer and restart/redeploy cleanly.
 
-## 3. Class identity: cùng tên nhưng khác ClassLoader
+## 3. Class Identity: Same Name, Different `ClassLoader`
 
-Trong JVM, **cùng binary name chưa đủ để xác định cùng runtime class**. Class identity xét **binary name và defining class loader**. Hai loaders khác nhau có thể định nghĩa hai `Class` khác nhau với cùng tên. Một loader có thể ủy quyền tải lớp tới parent; vì vậy phải phân biệt **initiating loader** và **defining loader** khi đọc log chuyên sâu.
+In the JVM, **the same binary name is not enough to establish the same runtime class**. Class identity comprises **binary name plus defining class loader**. Two different loaders can define two distinct `Class` objects with the same name. A loader may delegate class loading to a parent; therefore, distinguish **initiating loader** from **defining loader** when reading deep logs.
 
-Các hệ thống dễ gặp vấn đề này:
+Systems prone to this issue:
 
 - Application servers, plugin containers, modular runtimes.
-- Hot-reload hoặc class redefinition trong development.
-- Multi-classloader frameworks và custom class loaders.
-- Shaded/duplicated dependencies.
-- Hệ thống nạp các version thư viện khác nhau vào những loader scopes.
+- Hot-reload or class redefinition during development.
+- Multi-classloader frameworks and custom class loaders.
+- Shaded or duplicated dependencies.
+- Systems loading different library versions into separate loader scopes.
 
-Dấu hiệu điển hình:
+Classic symptom:
 
 ```text
 ClassCastException: class com.example.Order cannot be cast to class com.example.Order
 (... loaded by distinct class loaders ...)
 ```
 
-Dù tên kiểu giống nhau, **hai Class objects có thể khác nhau**. Không sửa bằng cách ép cast nhiều lần. Cần kiểm tra **loader origin và dependency boundary**.
+Even though the type names match, **the two `Class` objects are distinct**. Never fix this by adding extra casts. Inspect **loader origins and dependency boundaries**.
 
-### Log các thông tin hữu ích
+### Logging Useful Diagnostic Details
 
 ```java
 Class<?> type = obj.getClass();
@@ -141,21 +141,21 @@ System.out.println("codeSource=" + (
         : type.getProtectionDomain().getCodeSource()));
 ```
 
-Đây là **snippet minh họa** (giả định có `obj`); code source **có thể null**, nhất là với một số class do JVM/protocol đặc biệt tạo. Đừng dựa vào `CodeSource` như một nguồn đáng tin tuyệt đối về provenance, và đừng log những đường dẫn chứa bí mật hoặc token.
+This is an **illustrative snippet** (assuming `obj` exists); code source **can be null**, especially for certain JVM-generated or special-protocol classes. Do not treat `CodeSource` as an absolute guarantee of provenance, and never log paths containing secrets or tokens.
 
-Dùng `==` để kiểm tra hai Class objects có thực sự cùng định danh:
+Use `==` to test whether two `Class` objects truly share identity:
 
 ```java
 System.out.println(typeA == typeB);
 ```
 
-Đó là kiểm tra identity, khác `typeA.getName().equals(typeB.getName())`.
+That checks identity, unlike `typeA.getName().equals(typeB.getName())`.
 
-## 4. Classpath, module path và JAR contents
+## 4. Classpath, Module Path, and JAR Contents
 
-Trước khi sửa mã Java, kiểm tra **artifact thực tế đang chạy**, không chỉ IDE hoặc thư mục build.
+Before editing Java code, inspect the **actual artifact being executed**, not just your IDE or build directory.
 
-### Các lệnh hữu ích
+### Useful Commands
 
 ```bash
 java -version
@@ -169,45 +169,45 @@ javap -v -p -classpath out com.example.MyClass
 javap -c -p -classpath out com.example.MyClass
 ```
 
-**Đây là những lệnh chẩn đoán minh họa**: `app.jar`, `lib.jar`, `out` và `com.example.MyClass` phải được thay bằng giá trị thực tế; `jdeps` có thể cần thêm `--class-path`/`--module-path` nếu dependency không nằm trong phạm vi mặc định.
+**These are illustrative diagnostic commands**: replace `app.jar`, `lib.jar`, `out`, and `com.example.MyClass` with your real values; `jdeps` may need `--class-path`/`--module-path` if dependencies lie outside the default scope.
 
-Chúng giúp trả lời:
+They help answer:
 
-- `jar --list`: JAR có chứa `com/example/MyClass.class` thật không?
-- `jar --describe-module`: file có module descriptor hay được nhận diện thành automatic module?
-- `jdeps`: class/JAR tham chiếu những package/module nào, có dependency bị thiếu?
-- `javap -v -p`: class-file major/minor, constant pool, flags, methods/fields, `NestHost`/`NestMembers`, `Module` attributes nếu hiện diện.
-- `javap -c`: xem mã bytecode của method; hữu ích khi gặp `VerifyError`, `NoSuchMethodError`, `IllegalAccessError`.
+- `jar --list`: does the JAR actually contain `com/example/MyClass.class`?
+- `jar --describe-module`: does the file have a module descriptor or resolve as an automatic module?
+- `jdeps`: which packages/modules does a class/JAR reference, and are any dependencies missing?
+- `javap -v -p`: class-file major/minor version, constant pool, flags, methods/fields, `NestHost`/`NestMembers`, and `Module` attributes if present.
+- `javap -c`: view method bytecode; invaluable for `VerifyError`, `NoSuchMethodError`, and `IllegalAccessError`.
 
-### Classpath khác module path
+### Classpath vs. Module Path
 
-| Khía cạnh | Classpath | Module path |
+| Aspect | Classpath | Module Path |
 | --- | --- | --- |
-| Không gian tên | Thường vào **unnamed module** | Named modules (explicit hoặc automatic) |
-| Kiểm soát visibility | Chủ yếu Java access rules và class loader | Thêm JPMS `requires`, `exports`, `opens` và resolution graph |
-| Chẩn đoán | `-cp`, JAR contents, class loader | `--module-path`, `--show-module-resolution`, `module-info.class`, `ModuleLayer` |
-| Deep reflection / private lookup | Có thể hoạt động giữa lớp cùng unnamed module khi có quyền phù hợp | Phụ thuộc package có **opens** tới module caller và quan hệ reads |
+| Namespace | Typically placed into the **unnamed module** | Named modules (explicit or automatic) |
+| Visibility control | Primarily Java access rules and class loaders | Adds JPMS `requires`, `exports`, `opens`, and resolution graph |
+| Diagnostics | `-cp`, JAR contents, class loaders | `--module-path`, `--show-module-resolution`, `module-info.class`, `ModuleLayer` |
+| Deep reflection / private lookup | Can work among classes in unnamed modules with proper privileges | Requires target package to be **open** to caller module plus readability |
 
-**Không giả định đặt JAR lên module path nghĩa là mọi package của nó đều accessible**. Với explicit named module, chỉ các package được export/open phù hợp mới dùng được từ ngoài. **Không tự thêm `--add-opens` cho mọi package của JDK** để “chữa” tất cả lỗi.
+**Do not assume placing a JAR on the module path makes all its packages accessible.** For an explicit named module, only appropriately exported/opened packages are accessible externally. **Do not blindly add `--add-opens` for every JDK package** to "fix" all errors.
 
-### Multi-release JAR
+### Multi-Release JARs
 
-Một JAR có thể chứa `META-INF/versions/<version>/...` cùng manifest `Multi-Release: true`; runtime mới có thể chọn class bytes theo version phù hợp. Khi nghi ngờ **chạy khác version JDK cho kết quả khác**, kiểm tra những class entries đó và manifest:
+A JAR can contain `META-INF/versions/<version>/...` alongside manifest entry `Multi-Release: true`; newer runtimes can select versioned class bytes accordingly. When suspecting **different JDK versions behave differently**, inspect those entries and the manifest:
 
 ```bash
 jar --list --file library.jar
 javap --multi-release 17 -v -classpath library.jar com.example.Feature
 ```
 
-Với tooling/multi-release mode, đảm bảo lệnh và JDK đang chạy hỗ trợ tùy chọn được dùng. Không kết luận “đã kiểm tra đúng bytecode runtime” nếu chỉ đọc file base entry mà JVM thực tế chọn một entry trong `META-INF/versions`.
+With multi-release tooling flags, confirm your command and running JDK support the option used. Never conclude "I verified the runtime bytecode" after reading only the base entry if the JVM actually loads an entry under `META-INF/versions`.
 
-## 5. Java class-file format, magic và major version
+## 5. Java Class-File Format, Magic, and Major Version
 
-Một file `.class` hợp lệ bắt đầu bằng **magic number `CA FE BA BE`**. Sau đó là **minor** và **major version** của class-file format. Nếu JVM không hỗ trợ major/minor, có thể ném **`UnsupportedClassVersionError`**.
+A valid `.class` file starts with the **magic number `CA FE BA BE`**, followed by the **minor** and **major version** of the class-file format. If the JVM does not support that major/minor version, it can throw **`UnsupportedClassVersionError`**.
 
-Các mốc vẫn hữu ích khi chẩn đoán:
+Useful milestones when diagnosing:
 
-| Java release | Major version của class file |
+| Java Release | Class-File Major Version |
 | --- | ---: |
 | Java 11 | 55 |
 | **Java 15** | **59** |
@@ -217,39 +217,39 @@ Các mốc vẫn hữu ích khi chẩn đoán:
 | Java 25 | 69 |
 | Java 26 | 70 |
 
-Bảng trên theo **Java Virtual Machine Specification, Java SE 26**. Vì vậy nếu một library được compile thành major **65** (Java 21), runtime Java 17 (hỗ trợ tối đa major 61) **không thể load** class đó. Nếu dự án cần chạy trên Java 17, hãy **compile cho target phù hợp**, ví dụ:
+The table follows the **Java Virtual Machine Specification, Java SE 26**. Thus if a library is compiled to major **65** (Java 21), a Java 17 runtime (supporting at most major 61) **cannot load** that class. If your project must run on Java 17, **compile for the appropriate target**, e.g.:
 
 ```bash
 javac --release 17 Example.java
 ```
 
-`--release` yêu cầu compiler tạo class files và giới hạn API tới platform target đã chọn (khi compiler hỗ trợ release đó). **Đừng chỉ thay 2 byte major version trong class file production**; class có thể còn sử dụng bytecode semantics và API không tồn tại trên runtime cũ.
+`--release` tells the compiler to generate class files and restrict APIs to the selected target platform (when supported by that compiler). **Never simply patch the 2 major-version bytes in a production class file**; the class may still rely on bytecode semantics and APIs absent in older runtimes.
 
-### Minor version 65535 và preview feature
+### Minor Version 65535 and Preview Features
 
-Với các release Java mới, class file có minor version **65535** có thể chỉ ra sự phụ thuộc vào **preview feature** của release tương ứng. Những class files đó có giới hạn runtime nghiêm ngặt: việc bật `--enable-preview` không phải cách chạy tùy ý preview classfile từ **release khác**.
+In newer Java releases, a class file with minor version **65535** can indicate dependency on **preview features** of that release. Such class files have strict runtime constraints: enabling `--enable-preview` does not allow arbitrarily running preview class files from a **different release**.
 
-Khi gặp lỗi version, hãy kiểm tra **cả major và minor**, `java -version`, compiler build flags và runtime thực tế của container. Java 26 hiện hỗ trợ major tới **70**, nhưng runtime cũ có giới hạn thấp hơn.
+When facing version errors, check **both major and minor versions**, `java -version`, compiler build flags, and the container's actual runtime. Java 26 supports up to major **70**, whereas older runtimes have lower caps.
 
-### ClassFormatError và VerifyError không giống nhau
+### `ClassFormatError` and `VerifyError` Are Not the Same
 
-- **`ClassFormatError`:** class bytes sai cấu trúc/không thể giải thích là class-file hợp lệ (ví dụ thiếu magic/truncated).
-- **`UnsupportedClassVersionError`:** subtype của `ClassFormatError` khi version không được JVM hỗ trợ.
-- **`VerifyError`:** classfile đã được đọc nhưng JVM verifier phát hiện bytecode thiếu nhất quán hoặc vi phạm điều kiện cần thiết cho type safety (ví dụ stack/stack map frames không đúng).
-- **`NoSuchMethodError`/`NoSuchFieldError`:** tham chiếu symbolic trong bytecode không còn resolve được với phiên bản class đang được load.
-- **`IncompatibleClassChangeError`:** có thay đổi binary không tương thích, ví dụ kỳ vọng static nhưng implementation trở thành instance hoặc ngược lại theo tình huống.
+- **`ClassFormatError`:** class bytes are structurally malformed or cannot be parsed as a valid class file (e.g., missing magic or truncated).
+- **`UnsupportedClassVersionError`:** subtype of `ClassFormatError` when the version is unsupported by the JVM.
+- **`VerifyError`:** the class file was parsed, yet the JVM verifier found inconsistent bytecode or a violation of type-safety requirements (e.g., invalid stack or stack map frames).
+- **`NoSuchMethodError`/`NoSuchFieldError`:** a symbolic reference in bytecode no longer resolves against the loaded class version.
+- **`IncompatibleClassChangeError`:** an incompatible binary change occurred, such as expecting a static member where the implementation became an instance member or vice versa.
 
-**Đừng dùng `-noverify`, cờ vô hiệu hóa verification hoặc sửa JAR bytecode trực tiếp để che VerifyError.** Hướng đúng là xác định thư viện sinh bytecode/transformer, công cụ build và version compatibility rồi xây lại artifact đúng.
+**Never use `-noverify`, flags disabling verification, or hand-edited JAR bytecode to hide a `VerifyError`.** The right fix is identifying the bytecode generator/transformer, build tool, and version compatibility, then rebuilding the artifact cleanly.
 
-## 6. Dùng -Xlog để biết class thực sự đến từ đâu
+## 6. Using `-Xlog` to See Where Classes Actually Come From
 
-Với **HotSpot JVM hiện đại**, có thể bật Unified Logging:
+On a **modern HotSpot JVM**, enable Unified Logging:
 
 ```bash
 java -Xlog:class+load=info,class+init=info -cp out com.example.Main
 ```
 
-Lệnh giả định bạn có classpath `out` và main class tương ứng. Log thường gồm nhiều lớp JDK/framework, nên có thể redirect file và lọc:
+The command assumes classpath `out` and a corresponding main class. Logs typically contain many JDK/framework classes, so redirect to a file and filter:
 
 ```bash
 java -Xlog:class+load=info:file=classes.log:uptime,level,tags \
@@ -258,83 +258,83 @@ java -Xlog:class+load=info:file=classes.log:uptime,level,tags \
 grep 'com.example.MyClass' classes.log
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 java "-Xlog:class+load=info:file=classes.log:uptime,level,tags" -cp out com.example.Main
 Select-String -Path classes.log -Pattern 'com.example.MyClass'
 ```
 
-`class+load=info` cho biết **class được load** và thường có nguồn tải như `source: file:/...`, `jrt:/...` hoặc nguồn khác tùy JDK. `class+init=info` giúp tìm thời điểm JVM bắt đầu **khởi tạo** class. Các tag log hỗ trợ phụ thuộc JVM vendor/implementation, đây là **HotSpot Unified Logging**, không phải ngôn ngữ Java quy định cho mọi VM.
+`class+load=info` shows **when a class is loaded** and usually its source such as `source: file:/...`, `jrt:/...`, or another JDK-specific location. `class+init=info` shows when the JVM begins **initializing** a class. Supported log tags depend on the JVM vendor/implementation; this is **HotSpot Unified Logging**, not a Java language requirement across all VMs.
 
-Khi cần thêm chi tiết và chấp nhận overhead:
+When more detail is needed and overhead is acceptable:
 
 ```bash
 java -Xlog:class+load=debug,class+resolve=debug \
      -cp out com.example.Main
 ```
 
-Các log này có thể rất lớn hoặc tiết lộ đường dẫn/tên package; bật có thời hạn trong môi trường kiểm soát, dùng log rotation nếu chạy dài. Đừng kết luận “không thấy log” nghĩa là class không tồn tại khi logging level không bao phủ pha cần xem hoặc log đã bị xoay.
+These logs can grow very large or reveal file paths and package names; enable them temporarily in controlled environments, using log rotation for longer runs. Never conclude "not in the log means the class wasn't loaded" if the logging level excludes that phase or log files rotated.
 
-**Không dùng các cờ tracing VM cũ như `-XX:+TraceClassLoading` trong hướng dẫn hiện đại.** HotSpot có unified logging `-Xlog:class+load=...`, là cách áp dụng hiện nay.
+**Do not use legacy VM tracing flags such as `-XX:+TraceClassLoading` in modern guides.** HotSpot provides Unified Logging `-Xlog:class+load=...`, which is the current mechanism.
 
-## 7. Phân biệt lỗi runtime binary compatibility
+## 7. Distinguishing Runtime Binary Compatibility Errors
 
-Khi một thư viện được biên dịch chống lại **API version A**, nhưng runtime tải **API version B**, JVM có thể ném LinkageError ngay cả khi **JAR vẫn tồn tại**.
+When a library is compiled against **API version A** yet runtime loads **API version B**, the JVM can throw `LinkageError` even though **a JAR is present**.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 Compile:
-  api.jar v2:  Service.newMethod() tồn tại
+  api.jar v2:  Service.newMethod() exists
   client.jar:  invokevirtual Service.newMethod()
 
 Runtime:
-  api.jar v1:  Service.newMethod() không tồn tại
-  client.jar:  gọi tới phương thức đã biên dịch
+  api.jar v1:  Service.newMethod() does not exist
+  client.jar:  calls the compiled method
 
-=> Có thể NoSuchMethodError
+=> Can throw NoSuchMethodError
 ```
 
-Bảng đối chiếu:
+Comparison table:
 
-| Lỗi | Kiểm tra gì trước |
+| Error | What to Check First |
 | --- | --- |
-| `NoSuchMethodError` | Binary descriptor (params + return type), phiên bản JAR compile/runtime, method được đổi/xóa |
-| `NoSuchFieldError` | Field name/type, version runtime, trường bị đổi/xóa |
-| `IllegalAccessError` | Member/class visibility thay đổi, module exports, class version mới không tương thích |
-| `AbstractMethodError` | Interface/abstract contract thay đổi, implementation cũ vẫn được dùng |
-| `IncompatibleClassChangeError` | Static/instance/class/interface và các thay đổi binary không tương thích |
-| `BootstrapMethodError` | Bootstrap method của `invokedynamic`/dynamic constant không resolve/khởi tạo được; kiểm tra generated bytecode và causes |
+| `NoSuchMethodError` | Binary descriptor (params + return type), compile/runtime JAR versions, renamed/removed method |
+| `NoSuchFieldError` | Field name/type, runtime version, renamed/removed field |
+| `IllegalAccessError` | Changed member/class visibility, module exports, incompatible newer class version |
+| `AbstractMethodError` | Changed interface/abstract contract, stale implementation still loaded |
+| `IncompatibleClassChangeError` | Static/instance/class/interface mismatches and incompatible binary changes |
+| `BootstrapMethodError` | `invokedynamic`/dynamic constant bootstrap method failed to resolve/initialize; check generated bytecode and causes |
 
-**`IllegalAccessError` khác `IllegalAccessException`:** loại đầu là **`LinkageError` liên quan truy cập tại runtime** (thường là binary change); loại sau là **checked exception** do reflection hoặc MethodHandles.Lookup từ chối thao tác theo quyền của caller.
+**`IllegalAccessError` differs from `IllegalAccessException`:** the first is a **`LinkageError` for runtime access violations** (typically a binary change); the second is a **checked exception** thrown by reflection or `MethodHandles.Lookup` when denying access based on caller privileges.
 
-Kế hoạch chẩn đoán:
+Diagnostic plan:
 
-1. Xem full stack trace, **dòng lỗi đầu tiên** và `Caused by`.
-2. Xác định lớp/method cụ thể, **runtime ClassLoader** nào load nó.
-3. Đối chiếu JAR và API versions thực tế, không dùng dependency tree “trên giấy” làm bằng chứng duy nhất.
-4. Dùng `javap -v -p` / `-s` / `-c` xem binary signatures và call sites.
-5. Kiểm tra shading, fat JAR packaging, `META-INF/versions`, module path.
-6. Clean build và chạy lại trên **đúng JDK/runtime image**, không chỉ trên IDE.
+1. Inspect the full stack trace, **first error line**, and `Caused by`.
+2. Identify the exact class/method and **which runtime `ClassLoader`** loaded it.
+3. Compare actual JARs and API versions rather than relying solely on a dependency tree "on paper".
+4. Use `javap -v -p` / `-s` / `-c` to inspect binary signatures and call sites.
+5. Check shading, fat-JAR packaging, `META-INF/versions`, and the module path.
+6. Run a clean build and retest on the **exact target JDK/runtime image**, not just inside the IDE.
 
-**Không xóa tùy tiện một JAR trong production** để “ép classloader chọn JAR khác” mà chưa kiểm soát dependency graph và khả năng rollback.
+**Never arbitrarily delete a JAR in production** to "force the classloader to pick the other JAR" without understanding the dependency graph and rollback plan.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: tái hiện và phân loại lỗi
+## 8. Complete Java 17+ Program: Reproducing and Classifying Errors
 
-Chương trình sau là một **bài lab tự chứa**. Nó minh họa:
+The following program is a **self-contained lab**. It demonstrates:
 
-1. `Class.forName` với tên không tồn tại → `ClassNotFoundException`.
-2. Static init thất bại lần đầu → `ExceptionInInitializerError`; lần sau → `NoClassDefFoundError`.
-3. `MethodHandles.lookup()` có quyền đầy đủ cho caller/nestmates; `publicLookup` không có.
-4. `dropLookupMode(PRIVATE)` làm quyền lookup bị thu hẹp, không còn truy cập private member.
-5. `privateLookupIn` với nestmate trong cùng unnamed module thành công; với `java.lang.String` trong module `java.base` thất bại nếu không mở package.
-6. Tạo hidden class bằng `defineHiddenClass(..., NESTMATE)`; `Class.isHidden()==true` nhưng không tìm lại bằng `Class.forName(hidden.getName())`.
-7. Đọc bytes của chính `.class` để kiểm tra magic và major; thử **class bytes hỏng trong memory** → `ClassFormatError`; patch major **trên byte array clone trong memory** → `UnsupportedClassVersionError`.
+1. `Class.forName` with a missing name → `ClassNotFoundException`.
+2. Static init failing on first access → `ExceptionInInitializerError`; subsequent access → `NoClassDefFoundError`.
+3. `MethodHandles.lookup()` holding full privilege for caller/nestmates; `publicLookup()` lacking it.
+4. `dropLookupMode(PRIVATE)` narrowing lookup privileges so private members are no longer accessible.
+5. `privateLookupIn` succeeding for a nestmate in the same unnamed module; failing for `java.lang.String` in module `java.base` when the package is not open.
+6. Defining a hidden class via `defineHiddenClass(..., NESTMATE)`; `Class.isHidden() == true` yet unreachable via `Class.forName(hidden.getName())`.
+7. Reading the `.class` bytes of the class itself to verify magic and major version; feeding **malformed bytes in memory** → `ClassFormatError`; patching major version **on a cloned byte array in memory** → `UnsupportedClassVersionError`.
 
-**Giới hạn an toàn:** demo **không sửa JAR/file nào của project**; `BytesLoader` chỉ tạo class từ dữ liệu trong memory để quan sát exception. Các lỗi được **catch có chủ đích trong lab**, không phải lời khuyên catch mọi `Error` rồi bỏ qua ở ứng dụng thật. Mã cần **JDK 17+**, được biên dịch bằng `--release 17` để major version in ra là **61**, kể cả khi compiler chạy trên JDK mới hơn.
+**Safety bounds:** the demo **does not modify any project JAR or file**; `BytesLoader` defines classes strictly from in-memory byte arrays to observe the exceptions. Errors are **deliberately caught in the lab**—this is not advice to catch and ignore `Error` in real applications. The code requires **JDK 17+** and is compiled with `--release 17` so the printed major version is **61**, even when compiled on a newer JDK.
 
-Lưu file **`LoadingLookupDiagnosticsDemo.java`** ở UTF-8:
+Save **`LoadingLookupDiagnosticsDemo.java`** as UTF-8:
 
 ```java
 import java.io.InputStream;
@@ -495,17 +495,17 @@ public final class LoadingLookupDiagnosticsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 LoadingLookupDiagnosticsDemo.java
 java LoadingLookupDiagnosticsDemo
 
-# Đọc major version của class được compiler tạo.
+# Inspect the compiler-generated class major version.
 javap -v LoadingLookupDiagnosticsDemo
 ```
 
-**Stdout chính xác của chương trình đã biên dịch và chạy trên JDK 24**, classpath/unnamed module, không dùng cờ `--add-opens`:
+**Exact stdout of the program compiled and run on JDK 24**, classpath/unnamed module, without `--add-opens`:
 
 ```text
 namedModule=false
@@ -528,64 +528,64 @@ malformed=ClassFormatError
 futureVersion=UnsupportedClassVersionError
 ```
 
-`javap -v LoadingLookupDiagnosticsDemo` in nhiều metadata; trong output đã kiểm thử có dòng:
+`javap -v LoadingLookupDiagnosticsDemo` prints extensive metadata; the verified output includes:
 
 ```text
 major version: 61
 ```
 
-Chương trình chạy với **cách bố trí classpath thông thường**. Nếu chuyển vào một named module có `module-info.java`, thay `--add-opens`, hoặc chạy trên JVM với chính sách mở package khác, một số giá trị về quyền module có thể thay đổi; **không xem stdout này là cam kết cho mọi runtime**.
+The program runs with a **standard classpath layout**. Moving it into a named module with `module-info.java`, adding `--add-opens`, or running on a JVM with a different package-opening policy can change some module access results; **do not treat this stdout as a guarantee for all runtimes**.
 
-### Tại sao các phép thử là bằng chứng hợp lệ?
+### Why Are These Checks Valid Evidence?
 
-- **Tên không có:** `Class.forName("missing.example.Component", false, loader)` yêu cầu tìm class theo tên, và không tìm được.
-- **Static init:** `FailingInit.VALUE` không phải compile-time constant, nên lần đầu truy cập kích hoạt `<clinit>`. Thất bại khiến class ở trạng thái erroneous; lần sau có `NoClassDefFoundError`.
-- **Nestmate:** `Vault` là nested class trong cùng Java nest với outer class; lookup gốc có thể truy cập member private của nestmate theo JVM access rules.
-- **Lookup bị thu hẹp:** `publicLookup()` và lookup sau `dropLookupMode(PRIVATE)` không có private capability để truy cập `Vault.greet`.
-- **Private lookup:** `privateLookupIn(Vault.class, owner)` được phép ở cùng unnamed module với caller full privilege; nhưng không được quyền sâu vào `java.lang` của `java.base` khi package không opens đến caller.
-- **Hidden class:** được JVM định nghĩa bằng class bytes qua `Lookup.defineHiddenClass`; class là hidden và không có binary name tra cứu theo `Class.forName`.
-- **Class format:** magic `0xCAFEBABE` và major byte positions được đọc trực tiếp từ `.class`.
-- **Unsupported major:** patch version trên `ownBytes.clone()` thành một major giả định chưa được hỗ trợ; chỉ loader tạm trong lab đọc clone đó.
+- **Missing name:** `Class.forName("missing.example.Component", false, loader)` asks the loader for a class by name and cannot find it.
+- **Static init:** `FailingInit.VALUE` is not a compile-time constant, so first access triggers `<clinit>`. Failure puts the class in an erroneous state; the next access throws `NoClassDefFoundError`.
+- **Nestmate:** `Vault` is a nested class in the same Java nest as the outer class; the original lookup can access the nestmate's private members under JVM access rules.
+- **Narrowed lookup:** `publicLookup()` and the lookup after `dropLookupMode(PRIVATE)` lack private capability to access `Vault.greet`.
+- **Private lookup:** `privateLookupIn(Vault.class, owner)` is permitted in the same unnamed module for a caller with full privilege; however, deep access into `java.lang` of `java.base` is denied when the package is not open to the caller.
+- **Hidden class:** defined by the JVM from class bytes via `Lookup.defineHiddenClass`; the class is hidden and has no binary name resolvable via `Class.forName`.
+- **Class format:** magic `0xCAFEBABE` and the major-version byte offsets are read directly from `.class`.
+- **Unsupported major:** patching the version in `ownBytes.clone()` to a hypothetical unsupported major version; only the temporary lab loader reads that clone.
 
-Đặc biệt, chương trình **không tạo `VerifyError`** vì để làm vậy phải chế tác bytecode vi phạm verification rules một cách cố ý; việc đó không cần thiết để học nhận diện lỗi. Với một `VerifyError` thực tế, nên xem bytecode bằng `javap -v -c`, stack map frames và thư viện sinh/transform class.
+Notably, the program **does not generate a `VerifyError`** because doing so requires crafting bytecode that deliberately violates verification rules, which is unnecessary to learn error recognition. For a real `VerifyError`, inspect bytecode with `javap -v -c`, stack map frames, and the bytecode generator/transformer library.
 
-## 9. MethodHandles.Lookup là một capability, không phải “chìa khóa toàn cục”
+## 9. `MethodHandles.Lookup` Is a Capability, Not a "Master Key"
 
-`java.lang.invoke.MethodHandles.Lookup` là **đối tượng đại diện cho quyền truy cập của một lookup class**. Nó được dùng khi tạo `MethodHandle`, truy cập constructor/field/method có điều kiện, hoặc định nghĩa class/hidden class trong những điều kiện nhất định.
+`java.lang.invoke.MethodHandles.Lookup` is an **object representing the access privileges of a lookup class**. It is used to create `MethodHandle` instances, conditionally access constructors/fields/methods, or define classes/hidden classes under specific conditions.
 
-Các API quan trọng:
+Key APIs:
 
-| API | Công dụng | Giới hạn phải nhớ |
+| API | Purpose | Limits to Remember |
 | --- | --- | --- |
-| `MethodHandles.lookup()` | Lookup gốc có quyền của **caller** | Caller-sensitive; không truyền cho code không đáng tin |
-| `MethodHandles.publicLookup()` | Lookup ít đặc quyền, truy cập public members công khai phù hợp | Không có quyền private; không tương đương deep reflection |
-| `lookup.lookupClass()` | Trả lookup class | Cần xem cả modes và previous lookup class, không chỉ tên |
-| `lookup.lookupModes()` | Bitmask các lookup modes | Các bit quyết định phạm vi access checks |
-| `lookup.hasFullPrivilegeAccess()` | Có private **và** module access | Không có nghĩa bypass mọi module/bytecode rules |
-| `lookup.dropLookupMode(PRIVATE)` | Giảm quyền của lookup | Không thể dùng để nâng quyền ngược lại |
-| `lookup.in(Target.class)` | Chuyển lookup context có thể **làm mất modes** | Không phải API “đổi lớp để lấy private quyền bất kỳ” |
-| `MethodHandles.privateLookupIn(Target.class, caller)` | Tạo lookup deep-access sau kiểm tra | Caller cần full privilege; cross-module cần reads/opens |
-| `lookup.findVirtual/findStatic(...)` | Tạo handle đúng method name/signature | Có thể `NoSuchMethodException` hoặc `IllegalAccessException` |
-| `lookup.defineClass(byte[])` | Định nghĩa class ở runtime package của lookup class | Cần `PACKAGE` access, bytecode hợp lệ |
-| `lookup.defineHiddenClass(...)` | Định nghĩa hidden class (Java 15+) | Cần full privilege và package/module ràng buộc |
+| `MethodHandles.lookup()` | Root lookup with the **caller's** privileges | Caller-sensitive; never pass to untrusted code |
+| `MethodHandles.publicLookup()` | Minimally privileged lookup for appropriate public members | No private access; not equivalent to deep reflection |
+| `lookup.lookupClass()` | Returns the lookup class | Also inspect modes and previous lookup class, not just the name |
+| `lookup.lookupModes()` | Bitmask of lookup modes | These bits govern the scope of access checks |
+| `lookup.hasFullPrivilegeAccess()` | Has both private **and** module access | Does not bypass all module/bytecode rules |
+| `lookup.dropLookupMode(PRIVATE)` | Reduces lookup privileges | Cannot be used to escalate privileges back up |
+| `lookup.in(Target.class)` | Switches lookup context, potentially **dropping modes** | Not an API to "switch classes and gain arbitrary private access" |
+| `MethodHandles.privateLookupIn(Target.class, caller)` | Creates a deep-access lookup after checks | Caller needs full privilege; cross-module requires reads/opens |
+| `lookup.findVirtual/findStatic(...)` | Creates a handle matching name/signature | May throw `NoSuchMethodException` or `IllegalAccessException` |
+| `lookup.defineClass(byte[])` | Defines a class in the lookup class's runtime package | Requires `PACKAGE` access and valid bytecode |
+| `lookup.defineHiddenClass(...)` | Defines a hidden class (Java 15+) | Requires full privilege and package/module constraints |
 
-### Access modes cần nhìn khi debug
+### Access Modes to Check When Debugging
 
-| Mode | Ý nghĩa chung |
+| Mode | General Meaning |
 | --- | --- |
-| `PUBLIC` | Cho phép các member/class public phù hợp quyền của lookup |
-| `PRIVATE` | Cho phép private access của lookup class và nestmates khi hợp lệ |
-| `PROTECTED` | Phạm vi protected theo JVM lookup rules |
-| `PACKAGE` | Phạm vi package của lookup class |
-| `MODULE` | Phạm vi module; kết hợp `PRIVATE` tạo full privilege |
-| `UNCONDITIONAL` | Public lookup dạng unconditional, với các exported-public access rules |
-| `ORIGINAL` | Lookup thực sự được tạo từ caller gốc; quyền đặc biệt với một số caller-sensitive operations |
+| `PUBLIC` | Grants access to public members/classes permitted by the lookup |
+| `PRIVATE` | Grants private access within the lookup class and valid nestmates |
+| `PROTECTED` | Protected scope per JVM lookup rules |
+| `PACKAGE` | Package scope of the lookup class |
+| `MODULE` | Module scope; combined with `PRIVATE` grants full privilege |
+| `UNCONDITIONAL` | Unconditional public lookup following exported-public access rules |
+| `ORIGINAL` | Lookup actually created by the original caller; special privilege for certain caller-sensitive operations |
 
-Không nên suy nghĩa từ **một bit đơn lẻ** mà bỏ qua **lookup class, previous lookup class, module context và Java access rules**. Ví dụ lookup vẫn có `PUBLIC` không thể truy cập một private method của class khác.
+Never reason from **a single bit alone** while ignoring **lookup class, previous lookup class, module context, and Java access rules**. For instance, a lookup with `PUBLIC` still cannot access a private method on another class.
 
-### Hai lỗi thường gặp
+### Two Common Errors
 
-**Lỗi A — Method không tồn tại/signature sai:**
+**Error A — Method does not exist / wrong signature:**
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -593,9 +593,9 @@ MethodType wrong = MethodType.methodType(String.class, int.class);
 lookup.findVirtual(SomeClass.class, "someMethod", wrong);
 ```
 
-Đây là **snippet minh họa** (cần `SomeClass` và imports); nếu method name/type descriptor không khớp, lookup có thể ném **`NoSuchMethodException`**.
+This is an **illustrative snippet** (requiring `SomeClass` and imports); if the method name or type descriptor mismatches, lookup throws **`NoSuchMethodException`**.
 
-**Lỗi B — Method tồn tại nhưng không đủ quyền:**
+**Error B — Method exists, insufficient privilege:**
 
 ```java
 MethodHandles.publicLookup()
@@ -603,19 +603,19 @@ MethodHandles.publicLookup()
         MethodType.methodType(String.class, String.class));
 ```
 
-Đoạn này tham chiếu tới `Vault` trong chương trình mục 8 và sẽ bị từ chối vì private access không có. **Không “sửa” bằng việc tự tạo lookup đặc quyền rồi chia sẻ nó cho plugin không tin cậy**.
+This refers to `Vault` from Section 8 and is rejected because private access is absent. **Never "fix" this by creating a privileged lookup and handing it to an untrusted plugin**.
 
-### Full-privilege lookup là dữ liệu nhạy cảm
+### A Full-Privilege Lookup Is Sensitive Capability Data
 
-Theo Javadoc, `MethodHandles.lookup()` trả về **capability có quyền của caller**. Nếu một framework hoặc application phát lookup này cho module/plugin không đáng tin, bên nhận có thể tìm/call private members mà người tạo lookup được phép truy cập hoặc định nghĩa class trong một số điều kiện.
+Per Javadoc, `MethodHandles.lookup()` returns a **capability carrying the caller's privileges**. If a framework or application leaks this lookup to an untrusted module or plugin, the recipient can find/invoke private members accessible to the lookup's creator or define classes under certain conditions.
 
-**Nguyên tắc least privilege:** chỉ cung cấp API hoặc `MethodHandle` đã chọn sẵn cho thao tác cần thiết; nếu thật sự cần Lookup thì ưu tiên giới hạn quyền (ví dụ `publicLookup()` hoặc `dropLookupMode`) và kiểm tra kỹ khi chuyển qua boundary.
+**Principle of least privilege:** expose only an API or pre-selected `MethodHandle` for the exact operation needed; if a `Lookup` must be passed, restrict its modes (e.g., `publicLookup()` or `dropLookupMode`) and audit boundary crossings carefully.
 
-## 10. JPMS exports và opens: nguyên nhân phổ biến của lookup failure
+## 10. JPMS `exports` and `opens`: Common Causes of Lookup Failures
 
-Trong Java Platform Module System (**JPMS**), visibility không chỉ phụ thuộc `public/private`. Một lớp public thuộc một **named module** có thể không public-accessible từ module khác nếu package chưa được **export**, và thao tác deep reflection/private lookup có thể cần package được **open**.
+In the Java Platform Module System (**JPMS**), visibility does not depend solely on `public`/`private`. A public class in a **named module** can be inaccessible for ordinary public use from another module unless its package is **exported**, and deep reflection/private lookup may require the package to be **opened**.
 
-Ví dụ:
+Example:
 
 ```java
 module orders.core {
@@ -624,188 +624,188 @@ module orders.core {
 }
 ```
 
-Đây là **module descriptor minh họa**. Trong source thật, bạn viết nó vào file `module-info.java`, cần các modules/dependencies tương ứng.
+This is an **illustrative module descriptor**. In real source, place it in `module-info.java` with the corresponding modules and dependencies.
 
-- **`exports`:** công bố public API của package cho compile/runtime ordinary access (có thể qualified export).
-- **`opens`:** cho phép deep reflection vào package cho module được chỉ định (có thể qualified open).
-- **`requires`:** module readability edge; trong nhiều tình huống caller cần đọc target module để thực hiện lookup liên module.
+- **`exports`:** exposes a package's public API for compile/runtime ordinary access (can be qualified exports).
+- **`opens`:** permits deep reflection into a package for specified modules (can be qualified opens).
+- **`requires`:** module readability edge; callers often need to read the target module to perform cross-module lookups.
 
-Với `privateLookupIn(Target.class, callerLookup)`, Javadoc hiện hành yêu cầu:
+For `privateLookupIn(Target.class, callerLookup)`, current Javadoc requires:
 
-1. Caller lookup có **full privilege**: `PRIVATE` và `MODULE`.
-2. Target không phải primitive/array.
-3. Nếu hai module khác nhau, **module caller reads module target**.
-4. **Target module opens package target tới module caller**.
-5. Lookup trả về khi đi qua module boundary có thể giữ `PRIVATE` nhưng **mất `MODULE`**, không có nghĩa trao quyền cross-module vô hạn.
+1. Caller lookup has **full privilege**: `PRIVATE` and `MODULE`.
+2. Target is not primitive or an array.
+3. If the two modules differ, **the caller module reads the target module**.
+4. **The target module opens the target package to the caller module**.
+5. The returned lookup across module boundaries may retain `PRIVATE` while **dropping `MODULE`**, preventing unbounded cross-module escalation.
 
-Nếu những điều kiện này không thỏa, method ném **`IllegalAccessException`**. Kể cả `Target` public và package được export, điều đó **không tự cho quyền truy cập private members**.
+If any of these conditions fail, the method throws **`IllegalAccessException`**. Even when `Target` is public and its package is exported, that **does not automatically grant private member access**.
 
-### Reflection khác MethodHandles Lookup
+### Reflection vs. `MethodHandles` Lookup
 
-Khi gọi reflection:
+When using reflection:
 
 ```java
 Field field = SomeType.class.getDeclaredField("secret");
 field.setAccessible(true);
 ```
 
-một module chưa `opens` package có thể gây **`InaccessibleObjectException`** (unchecked) tại `setAccessible(true)`. Mặt khác, `MethodHandles.privateLookupIn` báo **`IllegalAccessException`** theo hợp đồng. Hai API khác nhau nên loại exception có thể khác.
+a module that has not `opens`-ed the package can throw **`InaccessibleObjectException`** (unchecked) on `setAccessible(true)`. By contrast, `MethodHandles.privateLookupIn` reports **`IllegalAccessException`** per contract. Different APIs throw different exception types.
 
-**Không phụ thuộc cờ `--illegal-access=permit` như một giải pháp hiện hành**: strong encapsulation của JDK internals đã được tăng cường từ Java 17 và cơ chế nới lỏng rộng cũ không còn đáng tin/còn hiệu lực như ngày trước. Trong trường hợp migration đặc biệt, `--add-opens target.module/package=caller.module` có thể là **biện pháp tạm thời, có phạm vi**, nhưng cần audit và ưu tiên `opens` có chủ đích trong module của ứng dụng.
+**Do not rely on `--illegal-access=permit` as a current solution**: strong encapsulation of JDK internals has been enforced since Java 17 and older broad relaxation options no longer work reliably as before. During special migrations, `--add-opens target.module/package=caller.module` can serve as a **temporary, scoped workaround**, but audit it and prefer explicit `opens` in your application's own modules.
 
-Ví dụ ghi chú cú pháp trên classpath:
+Syntax note example on the classpath:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -cp out com.example.Main
 ```
 
-**Đây chỉ là ví dụ về option** và có thể thay đổi kết quả access check, **không phải lệnh khuyến nghị bật trong production**. Mở `java.lang` cho tất cả unnamed modules là mở rộng quyền lớn, không cần thiết cho chương trình demo.
+**This is only an example of the option** that alters access check outcomes, **not a command recommended for production**. Opening `java.lang` to all unnamed modules grants sweeping access unnecessary for the demo program.
 
-## 11. Hidden classes trong Java 15: “class có tồn tại nhưng không có tên để tìm”
+## 11. Hidden Classes in Java 15: "A Class Exists Yet Has No Name to Look Up"
 
-**JEP 371 — Hidden Classes** là tính năng chính thức của **Java 15**, giúp framework hoặc runtime sinh class mà **không cần** gán cho nó một binary name thông thường có thể được link bởi code khác. `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` trả về một `Lookup` liên quan hidden class mới.
+**JEP 371 — Hidden Classes** became standard in **Java 15**, enabling frameworks and runtimes to dynamically generate implementation classes **without** assigning an ordinary binary name linkable by other code. `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` returns a `Lookup` associated with the newly defined hidden class.
 
-Hệ quả quan trọng cho chẩn đoán:
+Key diagnostic consequences:
 
-- `hiddenClass.isHidden()` trả **`true`.
-- Tên trả về bởi `hiddenClass.getName()` **không phải binary name** thông thường, nên không thể load lại bằng `Class.forName(hiddenName)`.
-- `Class.getNestMembers()` không nhất thiết liệt kê hidden nestmates được thêm động qua `defineHiddenClass(NESTMATE)`; đừng chỉ dựa vào danh sách đó để kết luận hidden class không tồn tại.
-- `NESTMATE` cho phép hidden class tham gia nest phù hợp, bao gồm private access theo nest rules.
-- `STRONG` thay đổi quan hệ vòng đời của hidden class với defining loader; không tự dùng STRONG nếu không cần vì ảnh hưởng khả năng unloading.
-- Nếu generator sinh bytes sai, `defineHiddenClass` vẫn có thể ném **`ClassFormatError`, `VerifyError`, `IllegalAccessException` hoặc LinkageError phù hợp**.
-- Hidden class vẫn có **Class object**, loader/module/package và access rules; “hidden” **không** có nghĩa bỏ qua bytecode verification hay là security sandbox.
+- `hiddenClass.isHidden()` returns **`true`**.
+- The name returned by `hiddenClass.getName()` **is not a normal binary name**, so it cannot be looked up again via `Class.forName(hiddenName)`.
+- `Class.getNestMembers()` does not necessarily list hidden nestmates dynamically added via `defineHiddenClass(NESTMATE)`; do not conclude from that list alone that a hidden class does not exist.
+- `NESTMATE` lets a hidden class join an appropriate nest, including private access per nest rules.
+- `STRONG` tightly couples the hidden class's lifecycle to its defining loader; avoid using `STRONG` unnecessarily because it affects class unloading.
+- If a generator produces invalid bytes, `defineHiddenClass` can still throw **`ClassFormatError`, `VerifyError`, `IllegalAccessException`, or an appropriate `LinkageError`**.
+- Hidden classes still have a **`Class` object**, loader/module/package, and access rules; "hidden" **does not** mean bypassing bytecode verification or acting as a security sandbox.
 
-Đối với một stack trace từ lambda/adapter/framework sinh mã, hãy kiểm tra **JDK version, code generation library, generated bytes, Lookup origin/modes và module access**. Đừng kết luận lỗi chỉ vì `Class.forName` không tìm được tên hiển thị của một hidden class.
+For a stack trace originating from a lambda, adapter, or framework code generator, check the **JDK version, code generation library, generated bytes, Lookup origin/modes, and module access**. Do not misdiagnose an issue simply because `Class.forName` cannot find the display name of a hidden class.
 
-### Tại sao hidden class có thể khó debug?
+### Why Can Hidden Classes Be Hard to Debug?
 
-Framework có thể sinh class động, không có file `.class` nằm trên đĩa để `javap` trực tiếp theo tên. Trong trường hợp ấy:
+Frameworks often generate classes dynamically with no `.class` file on disk to inspect directly by name with `javap`. In those cases:
 
-- Dùng **logging/sự kiện class loading của JVM** và khả năng dump generated bytes từ **framework được tin cậy** nếu nó có hỗ trợ.
-- Ghi lại **lookup class, module, class loader, class-file major, exception class và cause**.
-- Nếu có bytes gốc từ generator, dùng công cụ phân tích bytecode trên bản sao trong môi trường test.
-- Không sửa trực tiếp bytes của process đang chạy để “bắt verifier bỏ qua lỗi”.
+- Use **JVM class-loading logs/events** and any debug dumping support offered by a **trusted framework**.
+- Record the **lookup class, module, class loader, class-file major version, exception class, and cause**.
+- If raw generated bytes are available from the generator, run bytecode analysis tools on a copy in a test environment.
+- Never patch bytes directly inside a running process to "make the verifier skip errors".
 
-**Class loader bình thường không tự tạo “tên để tra lại” cho hidden class**. Đó là một phần mục đích thiết kế, không phải thất bại của ClassLoader.
+**Normal class loaders do not invent a "retrievable name" for hidden classes.** That is an intentional part of the design, not a `ClassLoader` failure.
 
-## 12. Nên tìm thông tin nào trước khi quyết định cách sửa?
+## 12. What Information Should You Gather Before Choosing a Fix?
 
-Một quy trình điều tra có thể làm theo thứ tự:
+A structured investigation order:
 
-**1. Giữ nguyên lỗi đầu tiên.** Thu full stack trace, các `Caused by` và thời điểm bắt đầu incident. Nếu process đã restart nhiều lần, tìm **exception xảy ra sớm nhất**, không chỉ `NoClassDefFoundError` lặp lại sau đó.
+**1. Preserve the first failure.** Collect the full stack trace, all `Caused by` entries, and when the incident started. If the process restarted repeatedly, locate the **earliest exception**, not just repeated `NoClassDefFoundError` entries afterward.
 
-**2. Xác định runtime thực sự.** Ghi `java -version`, `java.home`, JDK vendor, launcher JVM flags, app image/container, OS và module classpath setup. Đảm bảo build/IDE và runtime không dùng **hai JDK khác nhau**.
+**2. Identify the actual runtime.** Record `java -version`, `java.home`, JDK vendor, launcher JVM flags, app image/container, OS, and module/classpath setup. Verify that the build/IDE and runtime are not using **two different JDKs**.
 
-**3. Ghi class identity.** In tên class, `ClassLoader`, `Module`, source location nếu có, classfile version. Classpath đã include JAR vẫn chưa đủ nếu loader thực đang dùng không thấy JAR đó.
+**3. Record class identity.** Print class name, `ClassLoader`, `Module`, code source if available, and class-file version. Having a JAR on the classpath is insufficient if the active loader cannot see it.
 
-**4. Kiểm tra packaging.** `jar --list`, dependency tree, nested/fat JAR, `META-INF/versions`. Đọc log `-Xlog:class+load` để xác nhận JAR nào đã thật sự định nghĩa class.
+**4. Inspect packaging.** Check `jar --list`, dependency tree, nested/fat JARs, and `META-INF/versions`. Read `-Xlog:class+load` output to confirm which JAR actually defined the class.
 
-**5. Dò binary contract.** Với `NoSuchMethodError`, `IllegalAccessError`, `VerifyError`, dùng `javap -v -c -p` trên runtime class và phía caller. So sánh binary method descriptors, field types, modifiers, NestHost/NestMembers và module metadata.
+**5. Check the binary contract.** For `NoSuchMethodError`, `IllegalAccessError`, and `VerifyError`, run `javap -v -c -p` on both the runtime class and the caller. Compare binary method descriptors, field types, modifiers, `NestHost`/`NestMembers`, and module metadata.
 
-**6. Với lookup failure:** ghi `lookup.lookupClass()`, `lookup.lookupModes()`, `lookup.hasFullPrivilegeAccess()`, target class/module/package. Không log privileged lookup objects cùng dữ liệu nhạy cảm nếu có thể tạo lộ quyền.
+**6. For lookup failures:** log `lookup.lookupClass()`, `lookup.lookupModes()`, `lookup.hasFullPrivilegeAccess()`, and target class/module/package. Avoid logging privileged lookup objects alongside sensitive data if doing so risks privilege leakage.
 
-**7. Phân biệt not found và not allowed.** `ClassNotFoundException` khác `IllegalAccessException`; `VerifyError` khác `UnsupportedClassVersionError`. Đừng áp cùng một mẹo “add JAR”/“add opens” cho mọi lỗi.
+**7. Separate "not found" from "not allowed".** `ClassNotFoundException` differs from `IllegalAccessException`; `VerifyError` differs from `UnsupportedClassVersionError`. Avoid applying the same "add JAR" or "add opens" reflex to every error.
 
-**8. Chạy lại một test nhỏ trên cùng runtime.** Dùng `javac --release ...`, một class loader xác định, classpath/minimal module setup và test cụ thể. So sánh kết quả trên JDK/runtime image thật.
+**8. Reproduce in a minimal test on the same runtime.** Use `javac --release ...`, an explicit class loader, minimal classpath/module setup, and targeted assertions. Compare behavior on the actual JDK/runtime image.
 
-**9. Sửa nguyên nhân, không che hiện tượng.** Rebuild với `--release` phù hợp, đồng bộ dependency versions, sửa generator bytes hoặc module descriptor, hạn chế quyền Lookup, giải quyết static initializer.
+**9. Fix the root cause instead of masking symptoms.** Rebuild with the right `--release`, align dependency versions, fix the bytecode generator or module descriptor, restrict Lookup privileges, or fix the failing static initializer.
 
-**10. Regression test.** Kiểm tra lại ở runtime deployment, bật class-loading log ngắn hạn và lưu test vectors cho bytecode/library API. Khi cần JPMS `opens`, ưu tiên qualified opens đúng module thay vì mở rộng toàn bộ.
+**10. Add regression tests.** Re-verify on the deployment runtime, enable short-lived class-loading logs if needed, and keep test vectors for bytecode/library APIs. When JPMS `opens` is necessary, prefer qualified opens to the exact module rather than opening globally.
 
-## 13. Bộ tình huống thường gặp và cách chọn hướng xử lý
+## 13. Common Scenarios and Choosing the Right Response
 
-| Thông báo/hiện tượng | Bước điều tra ưu tiên | Tránh làm gì |
+| Message / Symptom | First Investigation Step | What to Avoid |
 | --- | --- | --- |
-| `ClassNotFoundException: com.acme.Plugin` | Name, jar contents, classpath/module visibility, loader | Đổi sang catch Error |
-| `NoClassDefFoundError: com/acme/Api` | Dependency runtime thực tế, loader/log nguồn class | Chỉ sửa tên trong source mà không xem JAR |
-| `NoClassDefFoundError: Could not initialize class...` | Tìm `ExceptionInInitializerError` đầu tiên và cause | Bổ sung JAR vô căn cứ |
-| `UnsupportedClassVersionError: class file version 65` | JDK runtime bao nhiêu? target 21 có phù hợp không? | Patch major bytes trên JAR thật |
-| `ClassFormatError` | JAR corrupt, generated bytes, transformer | Tắt verification |
-| `VerifyError` | `javap -v -c`, stack map frames, bytecode generator, agent | Bỏ qua lỗi và tiếp tục gọi code |
-| `NoSuchMethodError` | Runtime dependency, binary descriptor, duplicate classes | Chỉ tin Maven/Gradle compile report |
-| `IllegalAccessError` | Visibility/binary incompatibility, module export, access class | Nhầm với reflective checked exception |
-| `IllegalAccessException` từ Lookup | Lookup modes, caller/target class, module opens/reads | Chia sẻ Lookup đặc quyền cho plugin |
-| `InaccessibleObjectException` từ reflection | Target package có opens tới caller không | Bật `--add-opens` vô hạn |
-| `ClassCastException: X cannot be cast to X` | Hai defining loaders khác nhau hay không? | Ép cast liên tục |
-| `Class.forName(hiddenName)` không thấy | Hidden class không có binary name | Coi như generator không hề tạo class |
-| `BootstrapMethodError` | `invokedynamic`/condy bootstrap, linkage cause và bytecode | Bỏ qua Throwable cause |
-| `ClassCircularityError` | Superclass hierarchy/bytecode loader tạo vòng | Chỉ tăng heap |
+| `ClassNotFoundException: com.acme.Plugin` | Name, JAR contents, classpath/module visibility, loader | Catching and swallowing `Error` |
+| `NoClassDefFoundError: com/acme/Api` | Actual runtime dependency, loader/class-source logs | Editing source names without checking the JAR |
+| `NoClassDefFoundError: Could not initialize class...` | Find the initial `ExceptionInInitializerError` and cause | Adding JARs without cause |
+| `UnsupportedClassVersionError: class file version 65` | Which JDK runtime? Is target 21 appropriate? | Patching major bytes in real JARs |
+| `ClassFormatError` | Corrupt JAR, generated bytes, transformer | Disabling verification |
+| `VerifyError` | `javap -v -c`, stack map frames, bytecode generator, agent | Ignoring error and continuing calls |
+| `NoSuchMethodError` | Runtime dependency, binary descriptor, duplicate classes | Trusting only Maven/Gradle compile reports |
+| `IllegalAccessError` | Visibility/binary incompatibility, module export, accessing class | Confusing with reflective checked exception |
+| `IllegalAccessException` from Lookup | Lookup modes, caller/target class, module opens/reads | Handing privileged Lookup to plugins |
+| `InaccessibleObjectException` from reflection | Does target package open to caller? | Adding unbounded `--add-opens` |
+| `ClassCastException: X cannot be cast to X` | Are two different defining loaders involved? | Casting repeatedly |
+| `Class.forName(hiddenName)` fails | Hidden classes lack binary names | Assuming the generator failed to create the class |
+| `BootstrapMethodError` | `invokedynamic`/condy bootstrap, linkage cause, bytecode | Ignoring `Throwable` cause |
+| `ClassCircularityError` | Circular superclass hierarchy/bytecode loader | Simply increasing heap |
 
-**Dùng đúng bộ công cụ cho đúng giai đoạn** giúp tránh những “fix” có tác dụng phụ bảo mật. Ví dụ `--add-opens` chỉ thay access policy theo phạm vi, **không** sửa classfile corrupt; thêm JAR **không** sửa một `Class` đã khởi tạo lỗi do DB URL sai trong static initializer.
+**Using the right tool for the right phase** avoids "fixes" with security side effects. For example, `--add-opens` adjusts scoped access policy and **never** repairs a corrupt class file; adding a JAR **never** fixes a `Class` whose static initializer failed because of a bad DB URL.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Kết luận đúng |
+| Misconception | Correct Conclusion |
 | --- | --- |
-| `NoClassDefFoundError` luôn do không có JAR | Có thể là **class initialization thất bại trước đó** |
-| `ClassNotFoundException` và `NoClassDefFoundError` hoàn toàn giống nhau | Một là checked exception thường do name-based loading; một là `LinkageError` |
-| Class name bằng nhau nghĩa là cùng runtime class | Phải xét **defining class loader** |
-| `Class.forName(name,false,loader)` chắc chắn khởi tạo class | Tham số `false` là **không initialize** |
-| Build thành công nghĩa là runtime load mọi dependency | Runtime classpath/module path có thể khác lúc build |
-| `--release 17` và `-target 17` hoàn toàn tương đương | `--release` còn ràng buộc API target platform |
-| `UnsupportedClassVersionError` chữa bằng sửa major bytes | Không; bytecode/API cũng phải tương thích |
-| `VerifyError` là lỗi compiler Java thông thường | Thường liên quan bytecode verification/generated/transformed code |
-| `IllegalAccessError` giống `IllegalAccessException` | Loại đầu là Error linkage, loại sau là checked exception access |
-| `exports` cho phép lấy tất cả private members | Deep reflection/private lookup cần `opens` và access checks |
-| `publicLookup()` có private capability | Chỉ những public accesses phù hợp |
-| `lookup.in(...)` là cách nâng quyền | Chỉ đổi lookup context với modes có thể **giảm** |
-| `privateLookupIn` bỏ qua JPMS | Cần `PRIVATE` + `MODULE`, reads/opens liên module |
-| Hidden class có `getName()` nên `Class.forName` tìm được | Hidden class **không có binary name bình thường** |
-| Hidden class không cần verifier | Vẫn phải thỏa JVM class-file/verification rules |
-| Cứ bật `--add-opens java.base/...=ALL-UNNAMED` là giải pháp production | Mở rộng quyền; chỉ sử dụng có kiểm soát và lý do rõ |
-| Classloader là security sandbox cho bytecode không tin cậy | Loader chủ yếu là namespace/loading mechanism; không thay OS/process isolation |
+| `NoClassDefFoundError` always means a missing JAR | It can result from an **earlier class initialization failure** |
+| `ClassNotFoundException` and `NoClassDefFoundError` are identical | One is a checked exception usually from name-based loading; the other is a `LinkageError` |
+| Equal class names mean the same runtime class | Identity includes the **defining class loader** |
+| `Class.forName(name, false, loader)` always initializes the class | Passing `false` means **do not initialize** |
+| A successful build means runtime loads every dependency | Runtime classpath/module path may differ from build time |
+| `--release 17` and `-target 17` are equivalent | `--release` also constrains APIs to the target platform |
+| `UnsupportedClassVersionError` is fixed by editing major bytes | No; bytecode semantics and APIs must also match |
+| `VerifyError` is an ordinary Java compiler error | Usually stems from bytecode verification on generated/transformed code |
+| `IllegalAccessError` is the same as `IllegalAccessException` | The first is a linkage `Error`; the second is a checked access exception |
+| `exports` grants access to all private members | Deep reflection/private lookup requires `opens` and access checks |
+| `publicLookup()` has private capability | Grants only appropriate public accesses |
+| `lookup.in(...)` escalates privileges | Switches lookup context and can **drop** modes |
+| `privateLookupIn` bypasses JPMS | Requires `PRIVATE` + `MODULE` and cross-module reads/opens |
+| Hidden classes have `getName()`, so `Class.forName` finds them | Hidden classes **have no ordinary binary name** |
+| Hidden classes skip the verifier | They must still satisfy JVM class-file/verification rules |
+| `--add-opens java.base/...=ALL-UNNAMED` is a standard production fix | Broadens privileges; use only with strict scope and justification |
+| A `ClassLoader` is a security sandbox for untrusted bytecode | Loaders primarily isolate namespaces/loading; they do not replace OS/process isolation |
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-**Câu 1.** Code dùng `Class.forName("com.example.OptionalFeature")` và gặp `ClassNotFoundException`. Bạn nên kiểm tra những gì trước khi sửa application logic?
+**Q1.** Code calls `Class.forName("com.example.OptionalFeature")` and throws `ClassNotFoundException`. What should you check before changing application logic?
 
-**Câu 2.** Lần đầu gọi `ConfigHolder.VALUE` gặp `ExceptionInInitializerError`; lần tiếp theo gặp `NoClassDefFoundError`. Có chắc JAR bị mất không?
+**Q2.** The first access to `ConfigHolder.VALUE` throws `ExceptionInInitializerError`; the next access throws `NoClassDefFoundError`. Is a missing JAR guaranteed?
 
-**Câu 3.** Java 17 runtime báo `UnsupportedClassVersionError: class file version 65`. Tập tin ấy được biên dịch hướng tới Java nào? Cách khắc phục bền vững?
+**Q3.** A Java 17 runtime reports `UnsupportedClassVersionError: class file version 65`. Which Java release was that file compiled for, and what is the sustainable fix?
 
-**Câu 4.** Cùng tên `com.acme.User`, nhưng hai ClassLoaders khác nhau định nghĩa nó. Vì sao `getName()` giống nhưng ép kiểu có thể thất bại?
+**Q4.** Both types are named `com.acme.User`, yet two different `ClassLoader` instances defined them. Why does `getName()` match while casting fails?
 
-**Câu 5.** Một framework dùng `MethodHandles.publicLookup()` để gọi private method của một lớp. Vì sao gặp `IllegalAccessException`?
+**Q5.** A framework uses `MethodHandles.publicLookup()` to invoke a class's private method. Why does it throw `IllegalAccessException`?
 
-**Câu 6.** Module A `requires` module B, và B `exports com.example.internal`, nhưng `privateLookupIn(Internal.class, lookupFromA)` vẫn lỗi. Thiếu điều kiện nào?
+**Q6.** Module A `requires` module B, and B `exports com.example.internal`, yet `privateLookupIn(Internal.class, lookupFromA)` still fails. Which requirement is missing?
 
-**Câu 7.** Một hidden class được tạo thành công từ `defineHiddenClass`, nhưng tìm lại bằng `Class.forName(hidden.getName())` lại không thấy. Có phải class bị JVM unload ngay lập tức không?
+**Q7.** A hidden class is created successfully via `defineHiddenClass`, yet `Class.forName(hidden.getName())` cannot find it. Did the JVM immediately unload the class?
 
-**Câu 8.** Người lập trình thay byte major của một `.class` từ 65 xuống 61 để chạy trên Java 17. Việc ấy có đáng tin không?
+**Q8.** A developer edits the major version bytes of a `.class` file from 65 down to 61 to run on Java 17. Is this reliable?
 
-**Câu 9.** Khi log có `NoSuchMethodError` ở runtime nhưng compiler pass, nên tập trung vào thành phần nào?
+**Q9.** When logs show `NoSuchMethodError` at runtime even though compilation succeeded, where should you focus?
 
-**Câu 10.** Bạn đang chẩn đoán một `VerifyError` từ thư viện tạo bytecode; tại sao việc dùng `javap -v -c` hoặc dump generated bytes ở môi trường test hữu ích hơn việc tắt verifier?
+**Q10.** When diagnosing a `VerifyError` from a bytecode-generation library, why is inspecting with `javap -v -c` or dumping generated bytes in a test environment better than disabling the verifier?
 
-**Câu 11.** Cách nào có thể cho biết runtime thực sự đã load một class từ JAR nào thay vì chỉ dựa trên dependency tree?
+**Q11.** How can you determine which JAR the runtime actually loaded a class from, rather than relying only on a dependency tree?
 
-**Câu 12.** Đoạn demo in `classMajor=61` khi build bằng `javac --release 17` trên JDK 24. Điều đó có nghĩa gì về classfile, và có đồng nghĩa JVM 17 hỗ trợ mọi thư viện JDK 24 không?
+**Q12.** The demo prints `classMajor=61` when compiled with `javac --release 17` on JDK 24. What does that say about the class file, and does it mean JVM 17 supports all JDK 24 libraries?
 
-**Đáp án:**
+**Answers:**
 
-1. Kiểm tra binary class name, JAR contents, runtime classpath/module path, class loader đang dùng và dependency scope. Không tự bắt `Error` để che vấn đề.
-2. Không. Trường hợp này điển hình của **static initializer thất bại**; cần tìm root cause trong initializer và trạng thái config/môi trường ở lỗi đầu tiên.
-3. Major 65 tương ứng **Java 21**. Nâng runtime cho phù hợp hoặc **biên dịch/phát hành lại** cho Java 17 bằng `--release 17` với các API/tính năng tương thích.
-4. Vì class identity xét cả **binary name + defining loader**; JVM xem chúng là hai runtime classes khác nhau.
-5. `publicLookup` không có `PRIVATE` access; phương thức tồn tại nhưng quyền truy cập không đủ.
-6. Package của module B cần **`opens` tới module A** (và caller lookup phải có `PRIVATE` + `MODULE`). Export public API không đồng nghĩa deep reflection.
-7. Không. Hidden class **không có binary name** để `Class.forName` tìm; cần giữ `Class`/`Lookup` hoặc reference phù hợp. Việc unload là câu chuyện vòng đời riêng.
-8. Không. Header major chỉ là một phần. Bytecode semantics, constant pool và API vẫn có thể đòi Java 21; phải build lại bằng compiler target phù hợp.
-9. Runtime dependency version, class loader nào load API, method name/descriptor thực tế, các JAR trùng nhau và binary compatibility.
-10. Vì verifier bảo vệ type safety; phải tìm bytecode/stack map lỗi ở generator/transformer và sửa nguyên nhân. Tắt verifier gây rủi ro và không phải hướng hiện hành.
-11. HotSpot `-Xlog:class+load=info`, thông tin class loader và code source nếu có, `jar --list` hoặc `javap` trên JAR thực tế.
-12. Classfile dùng **major 61**, phù hợp Java 17. Điều đó **không** bảo đảm mọi JDK 24 API/feature đều có trên Java 17; `--release 17` giúp kiểm soát API dùng khi biên dịch source phù hợp.
+1. Check binary class name, JAR contents, runtime classpath/module path, active class loader, and dependency scope. Do not catch `Error` to mask the problem.
+2. No. This is a classic pattern of a **failed static initializer**; investigate the root cause inside the initializer and config/environment state on the initial failure.
+3. Major 65 corresponds to **Java 21**. Upgrade the runtime appropriately or **recompile/re-release** for Java 17 using `--release 17` with compatible APIs/features.
+4. Because class identity requires **binary name + defining loader**; the JVM treats them as two distinct runtime classes.
+5. `publicLookup` lacks `PRIVATE` access; the method exists, but access privileges are insufficient.
+6. Module B's package must be **`opens` to module A** (and caller lookup must hold `PRIVATE` + `MODULE`). Exporting public API does not permit deep reflection.
+7. No. A hidden class **has no binary name** for `Class.forName` to look up; keep the `Class`/`Lookup` reference instead. Unloading is a separate lifecycle concern.
+8. No. The major header is only one field. Bytecode semantics, constant pool entries, and APIs may still require Java 21; rebuild with the appropriate compiler target.
+9. Runtime dependency versions, which class loader loaded the API, actual method name/descriptor, duplicate JARs, and binary compatibility.
+10. Because the verifier enforces type safety; locate the invalid bytecode/stack map produced by the generator/transformer and fix the root cause. Disabling verification creates risk and is not current practice.
+11. HotSpot `-Xlog:class+load=info`, class loader and code-source logging when available, `jar --list`, or `javap` on the actual JAR.
+12. The class file uses **major 61**, compatible with Java 17. That **does not** guarantee every JDK 24 API/feature exists on Java 17; `--release 17` enforces compatible API usage during source compilation.
 
-## Tài liệu chính thức và hiện hành
+## Official and Current Documentation
 
 - [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `forName`, `getClassLoader`, `getModule`, `isHidden`, nested classes/nests.
 - [Oracle Java SE 26 — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): delegation, `loadClass`, `defineClass`, defining loader behavior.
-- [Oracle Java SE 26 — ClassNotFoundException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassNotFoundException.html) và [NoClassDefFoundError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NoClassDefFoundError.html): phân biệt lỗi tìm class và lỗi linkage.
-- [Oracle Java SE 26 — LinkageError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LinkageError.html), [VerifyError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/VerifyError.html), [ClassFormatError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassFormatError.html), [UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): nhóm lỗi bytecode/linker.
-- [Oracle Java SE 26 — MethodHandles](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html) và [Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): caller privileges, lookup modes, `privateLookupIn`, `defineClass`, `defineHiddenClass`.
-- [OpenJDK — JEP 371: Hidden Classes](https://openjdk.org/jeps/371): hidden classes được bổ sung ở **Java 15**.
-- [Java Virtual Machine Specification SE 26 — Chapter 4](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-4.html): class-file header, constant pool, version 45..70, verification metadata.
-- [Java Virtual Machine Specification SE 26 — Chapter 5](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-5.html): loading, linking, initialization, class identity và access control.
+- [Oracle Java SE 26 — ClassNotFoundException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassNotFoundException.html) and [NoClassDefFoundError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NoClassDefFoundError.html): distinguishing class lookup failures from linkage failures.
+- [Oracle Java SE 26 — LinkageError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LinkageError.html), [VerifyError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/VerifyError.html), [ClassFormatError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassFormatError.html), [UnsupportedClassVersionError](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): bytecode/linker error categories.
+- [Oracle Java SE 26 — MethodHandles](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html) and [Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): caller privileges, lookup modes, `privateLookupIn`, `defineClass`, `defineHiddenClass`.
+- [OpenJDK — JEP 371: Hidden Classes](https://openjdk.org/jeps/371): hidden classes added in **Java 15**.
+- [Java Virtual Machine Specification SE 26 — Chapter 4](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-4.html): class-file header, constant pool, versions 45..70, verification metadata.
+- [Java Virtual Machine Specification SE 26 — Chapter 5](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-5.html): loading, linking, initialization, class identity, and access control.
 - [Oracle Java SE 25 — java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): Unified Logging `-Xlog:class+load`, `--add-opens`, module path.
-- [Oracle Java SE 25 — javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html), [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html) và [jar](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): điều tra bytecode, dependencies và JAR packaging.
-- [OpenJDK — JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): giải thích vì sao những cách nới lỏng truy cập reflective của JDK cũ không còn là nền tảng cấu hình hiện đại.
+- [Oracle Java SE 25 — javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html), [jdeps](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html), and [jar](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): inspecting bytecode, dependencies, and JAR packaging.
+- [OpenJDK — JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): explains why older broad reflective relaxation options are no longer standard configuration.

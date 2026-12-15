@@ -1,35 +1,35 @@
-# `var` với các bước trung gian của Stream trong Java 10+
+# `var` with Intermediate Steps of a Stream in Java 10+
 
-*Chủ đề cha: `var` và generics. Bài học trình bày cách suy luận kiểu tĩnh khi dùng `var` để giữ từng bước của Stream pipeline, cùng những quy tắc Stream còn áp dụng trong Java hiện đại. Tất cả chương trình hoàn chỉnh sử dụng JDK 17 trở lên.*
+*Parent topic: `var` and generics. This lesson presents how static types are inferred when using `var` to hold intermediate stages of a Stream pipeline, along with Stream rules that continue to apply in modern Java. All complete programs use JDK 17 or later.*
 
-## 1. Sau bài học, bạn làm được gì?
+## 1. What Will You Be Able to Do After This Lesson?
 
-Bạn sẽ biết cách:
+You will know how to:
 
-1. Phân biệt **nguồn Stream**, **thao tác trung gian** (intermediate operation) và **thao tác kết thúc** (terminal operation).
-2. Đọc kiểu tĩnh mà `var` suy luận ở mỗi bước, kể cả `Stream<T>`, `IntStream`, `Optional<T>` và `List<T>`.
-3. Theo dõi cách tham số kiểu generic `T` biến đổi qua `filter`, `map`, `flatMap`, `sorted`, `distinct`.
-4. Hiểu vì sao việc gán một bước trung gian vào `var` **không thực thi pipeline ngay**, và vì sao Stream chỉ dành cho một chuỗi xử lý.
-5. Tránh suy luận sai `Object` khi initializer là generic factory thiếu ngữ cảnh; tránh nhầm stream trung gian với collection và các kết quả terminal.
-6. Chọn lúc nên chia pipeline thành nhiều biến `var` để debug, lúc nên giữ chuỗi fluent và lúc nên ghi kiểu tường minh.
+1. Distinguish a **Stream source**, an **intermediate operation**, and a **terminal operation**.
+2. Read the static type inferred by `var` at each step, including `Stream<T>`, `IntStream`, `Optional<T>`, and `List<T>`.
+3. Track how the generic type parameter `T` transforms across `filter`, `map`, `flatMap`, `sorted`, and `distinct`.
+4. Understand why assigning an intermediate step to `var` **does not execute the pipeline immediately**, and why a Stream is meant for only a single processing sequence.
+5. Avoid wrongly inferring `Object` when the initializer is an under-constrained generic factory; avoid confusing intermediate streams with collections and terminal results.
+6. Choose when to split a pipeline into multiple `var` variables for debugging, when to keep a fluent chain, and when to write explicit types.
 
-`var` được giới thiệu trong Java 10 cho **biến cục bộ có initializer**. Java vẫn là ngôn ngữ **kiểu tĩnh**: trình biên dịch xác định một kiểu cho biến; `var` không phải `dynamic`, không làm kiểu thay đổi theo phần tử đang chạy qua Stream và không thay đổi chữ ký API.
+`var` was introduced in Java 10 for **local variables with an initializer**. Java remains a **statically typed** language: the compiler determines a single type for the variable; `var` is not `dynamic`, does not change type per element flowing through the Stream, and does not alter API signatures.
 
-## 2. Stream pipeline và nơi `var` tham gia
+## 2. Stream Pipelines and Where `var` Fits In
 
-Một pipeline thường có cấu trúc:
+A pipeline typically has the structure:
 
 ```text
-Collection hoặc nguồn khác
+Collection or other source
     .stream()              -> Stream<T>
     .filter(predicate)     -> Stream<T>
     .map(function)         -> Stream<R>
     .flatMap(function)     -> Stream<R>
     .distinct() / .sorted() -> Stream<R>
-    .toList() / .count() / .collect(...) -> Kết quả terminal
+    .toList() / .count() / .collect(...) -> Terminal result
 ```
 
-Ví dụ:
+Example:
 
 ```java
 var words = java.util.List.of("java", "stream", "api"); // List<String>
@@ -39,31 +39,31 @@ var lengths = filtered.map(String::length);            // Stream<Integer>
 var output = lengths.toList();                         // List<Integer>
 ```
 
-Mỗi biến có **kiểu tĩnh riêng** được suy ra từ giá trị trả về của phương thức ở bên phải. Dù đều dùng từ `var`, `source` và `output` **khác loại**: một bên là đối tượng Stream mô tả việc xử lý; một bên là List chứa kết quả đã được tạo ra bởi terminal operation.
+Each variable has its **own static type** inferred from the return value of the method on the right-hand side. Even though all use `var`, `source` and `output` are **different kinds of values**: one is a Stream object describing the processing; the other is a List holding the result produced by the terminal operation.
 
-Nhìn vào chữ ký quan trọng:
+Look at the key signatures:
 
-| API | Kiểu đầu vào, kiểu trả về | `var` nhận kiểu gì? |
+| API | Input / Return Type | What Type Does `var` Receive? |
 | --- | --- | --- |
 | `Collection<T>.stream()` | `Stream<T>` | `Stream<T>` |
-| `Stream<T>.filter(Predicate<? super T>)` | `Stream<T>` | Vẫn `Stream<T>` |
-| `Stream<T>.map(Function<? super T, ? extends R>)` | `Stream<R>` | Kiểu phần tử mới `R` |
-| `Stream<T>.flatMap(Function<? super T, ? extends Stream<? extends R>>)` | `Stream<R>` | Stream đã làm phẳng |
-| `Stream<T>.distinct()` | `Stream<T>` | Không đổi kiểu phần tử |
-| `Stream<T>.sorted()` | `Stream<T>` | Không đổi kiểu phần tử |
-| `Stream<T>.mapToInt(ToIntFunction<? super T>)` | `IntStream` | `IntStream`, không phải `Stream<Integer>` |
-| `IntStream.boxed()` | `Stream<Integer>` | Quay lại Stream đối tượng |
-| `Stream<T>.toList()` | `List<T>` | Danh sách kết quả |
-| `Stream<T>.count()` | `long` | Kiểu primitive `long` |
-| `Stream<T>.findFirst()` | `Optional<T>` | Một giá trị có thể vắng mặt |
+| `Stream<T>.filter(Predicate<? super T>)` | `Stream<T>` | Still `Stream<T>` |
+| `Stream<T>.map(Function<? super T, ? extends R>)` | `Stream<R>` | New element type `R` |
+| `Stream<T>.flatMap(Function<? super T, ? extends Stream<? extends R>>)` | `Stream<R>` | Flattened Stream |
+| `Stream<T>.distinct()` | `Stream<T>` | Element type unchanged |
+| `Stream<T>.sorted()` | `Stream<T>` | Element type unchanged |
+| `Stream<T>.mapToInt(ToIntFunction<? super T>)` | `IntStream` | `IntStream`, not `Stream<Integer>` |
+| `IntStream.boxed()` | `Stream<Integer>` | Back to an object Stream |
+| `Stream<T>.toList()` | `List<T>` | Result list |
+| `Stream<T>.count()` | `long` | Primitive `long` type |
+| `Stream<T>.findFirst()` | `Optional<T>` | Possibly absent value |
 
-Ở bảng trên, `T` là kiểu phần tử trước biến đổi; `R` là kiểu phần tử sau biến đổi. Dấu `? super` và `? extends` trong tham số generic thể hiện khả năng truyền các function/predicate tương thích; điều này được `javac` kiểm tra, không phải `var` tự quyết định.
+In the table above, `T` is the element type before transformation; `R` is the element type after transformation. The `? super` and `? extends` bounds in generic parameters express the ability to pass compatible functions/predicates; this is checked by `javac`, not decided by `var`.
 
-**Quy tắc đọc kiểu:** nhìn **kiểu trả về của phương thức tại bước cuối biểu thức khởi tạo**, rồi đi ngược lại để xác định `T` hoặc `R`. Đừng chỉ nhìn tên biến hay giá trị in ra.
+**Type-reading rule:** look at **the return type of the method at the final step of the initializer expression**, then trace backward to determine `T` or `R`. Do not rely only on variable names or printed values.
 
-## 3. Chương trình hoàn chỉnh: giữ từng bước trung gian bằng `var`
+## 3. Complete Program: Holding Each Intermediate Step with `var`
 
-Tạo tệp **`StreamStageDemo.java`**:
+Create a file **`StreamStageDemo.java`**:
 
 ```java
 import java.util.List;
@@ -88,14 +88,14 @@ public class StreamStageDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac --release 17 StreamStageDemo.java
 java StreamStageDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 [An, Binh, Chi]
@@ -103,31 +103,31 @@ Stdout chính xác:
 9
 ```
 
-### 3.1. Đọc từng kiểu đã được suy luận
+### 3.1. Reading each inferred type
 
-| Biến | Kiểu tại thời điểm biên dịch | Lý do |
+| Variable | Compile-Time Type | Reason |
 | --- | --- | --- |
-| `names` | `List<String>` | `List.of(...)` có các phần tử `String` |
-| `source` | `Stream<String>` | `stream()` lấy phần tử `String` của List |
-| `trimmed` | `Stream<String>` | `String::trim` trả `String` |
-| `nonBlank` | `Stream<String>` | `filter` chỉ chọn phần tử, không đổi kiểu |
-| `unique` | `Stream<String>` | `distinct` chỉ bỏ trùng theo `equals` |
-| `sorted` | `Stream<String>` | `sorted` chỉ sắp xếp, không đổi kiểu |
-| `result` | `List<String>` | `Stream.toList()` là terminal operation |
-| `lengths` | `IntStream` | `mapToInt` chuyển sang primitive stream |
+| `names` | `List<String>` | `List.of(...)` has `String` elements |
+| `source` | `Stream<String>` | `stream()` takes `List`'s `String` elements |
+| `trimmed` | `Stream<String>` | `String::trim` returns `String` |
+| `nonBlank` | `Stream<String>` | `filter` only selects elements, does not change type |
+| `unique` | `Stream<String>` | `distinct` only deduplicates by `equals` |
+| `sorted` | `Stream<String>` | `sorted` only sorts, does not change type |
+| `result` | `List<String>` | `Stream.toList()` is a terminal operation |
+| `lengths` | `IntStream` | `mapToInt` switches to a primitive stream |
 
-Khi `result` được tạo, tên sau khi trim được lọc, bỏ trùng rồi sắp xếp thành `[An, Binh, Chi]`. Danh sách `names` ban đầu vẫn có **6 phần tử**; các thao tác Stream không tự sửa collection nguồn.
+When `result` is produced, the trimmed names are filtered, deduplicated, and sorted into `[An, Binh, Chi]`. The original `names` list still has **6 elements**; Stream operations do not mutate the source collection.
 
-Ở phần sau, `mapToInt(String::length)` tạo `IntStream` chứa các độ dài `2`, `4`, `3`. `sum()` trả primitive `int` có giá trị `9`.
+Afterward, `mapToInt(String::length)` produces an `IntStream` containing the lengths `2`, `4`, `3`. `sum()` returns a primitive `int` with value `9`.
 
-### 3.2. Tại sao tách các bước bằng `var` vẫn đúng?
+### 3.2. Why does splitting stages with `var` still work?
 
-Hai cách viết sau mô tả cùng pipeline, nếu nguồn và các function giống nhau.
+Both ways of writing describe the same pipeline, given the same source and functions.
 
-**Gộp thành fluent chain:**
+**Combined into a fluent chain:**
 
 ```java
-// Đoạn minh họa bên trong một phương thức có biến names:
+// Illustrative snippet inside a method that has variable names:
 var result = names.stream()
         .map(String::trim)
         .filter(s -> !s.isBlank())
@@ -136,7 +136,7 @@ var result = names.stream()
         .toList();
 ```
 
-**Đặt tên cho các bước** như trong chương trình hoàn chỉnh:
+**Naming the steps** as in the complete program:
 
 ```java
 var source = names.stream();
@@ -147,21 +147,21 @@ var sorted = unique.sorted();
 var result = sorted.toList();
 ```
 
-Tách bước hữu ích khi:
+Splitting steps is useful when:
 
-- Muốn **kiểm tra kiểu** tại ranh giới `map`/`flatMap`/`mapToInt`.
-- Đặt tên để làm rõ ý nghĩa dữ liệu, chẳng hạn `nonBlank`, `unique`.
-- Một lỗi generic xuất hiện ở bước nào đó và cần thu hẹp vị trí.
-- Muốn giải thích pipeline trong tài liệu hoặc khi học.
+- You want to **inspect types** at `map`/`flatMap`/`mapToInt` boundaries.
+- Naming clarifies data meaning, such as `nonBlank`, `unique`.
+- A generic error appears at some step and you need to narrow down its location.
+- You want to explain the pipeline in documentation or while learning.
 
-Pipeline ngắn, rõ nghĩa có thể giữ dạng chain để tránh quá nhiều biến cục bộ. Dù viết kiểu nào, **mỗi Stream đã tham gia một pipeline không được đem đi sử dụng lại để tạo pipeline thứ hai**. Chi tiết này đặc biệt dễ bị bỏ qua khi bạn giữ nhiều biến `var` trỏ đến các stage.
+Short, clear pipelines can stay in chained form to avoid too many local variables. Regardless of style, **each Stream that has participated in a pipeline cannot be reused to build a second pipeline**. This detail is especially easy to overlook when holding multiple `var` variables pointing to stages.
 
-## 4. Phân biệt các thao tác trung gian theo ảnh hưởng tới kiểu
+## 4. Distinguishing Intermediate Operations by Type Impact
 
-### 4.1. `filter`, `distinct`, `sorted` và `limit` giữ nguyên `T`
+### 4.1. `filter`, `distinct`, `sorted`, and `limit` preserve `T`
 
 ```java
-// Các đoạn trong method:
+// Snippets inside a method:
 var source = List.of(5, 2, 5, 8, 1).stream(); // Stream<Integer>
 var filtered = source.filter(n -> n > 2);     // Stream<Integer>
 var unique = filtered.distinct();            // Stream<Integer>
@@ -170,11 +170,11 @@ var limited = sorted.limit(2);               // Stream<Integer>
 var result = limited.toList();               // List<Integer>
 ```
 
-`filter` chỉ quyết định giữ hay bỏ phần tử. `distinct` so sánh trùng theo `equals`. `sorted` giữ kiểu `Integer` (kiểu phải có quy tắc so sánh hợp lệ); `limit` chỉ giới hạn số phần tử. Không có bước nào tạo một kiểu phần tử `R` mới.
+`filter` only decides whether to keep or drop elements. `distinct` checks duplicates using `equals`. `sorted` preserves `Integer` (the type must have valid comparison rules); `limit` only caps element count. None of these steps introduces a new element type `R`.
 
-Với `skip`, `takeWhile`, `dropWhile` cũng không đổi kiểu phần tử; thứ tự và điều kiện dừng ảnh hưởng tới kết quả, không ảnh hưởng đến kiểu trả về chung `Stream<T>`.
+`skip`, `takeWhile`, and `dropWhile` do not change the element type either; ordering and stop conditions affect results, not the overall return type `Stream<T>`.
 
-### 4.2. `map` thay `T` thành `R`
+### 4.2. `map` transforms `T` into `R`
 
 ```java
 var texts = List.of("one", "two").stream();  // Stream<String>
@@ -182,22 +182,22 @@ var lengths = texts.map(String::length);    // Stream<Integer>
 var values = lengths.toList();              // List<Integer>
 ```
 
-`String::length` có kết quả `int`, nhưng `Stream.map` là generic object Stream, nên kết quả `int` được boxing thành `Integer`. Vì vậy `lengths` là `Stream<Integer>`, còn `values` là `List<Integer>`.
+`String::length` yields `int`, yet `Stream.map` is a generic object Stream, so the `int` result is boxed into `Integer`. Therefore `lengths` is `Stream<Integer>`, and `values` is `List<Integer>`.
 
-`map` không bắt buộc kiểu thay đổi. Ví dụ `.map(String::toUpperCase)` vẫn cho `Stream<String>`. Kiểu `R` phụ thuộc kiểu trả về của lambda/method reference.
+`map` does not force the type to change. For instance, `.map(String::toUpperCase)` still yields `Stream<String>`. Type `R` depends on the return type of the lambda or method reference.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 var labels = List.of("a", "bbb").stream()
         .map(s -> s.length() > 1); // Stream<Boolean>
 ```
 
-Boolean primitive từ biểu thức so sánh được boxing thành `Boolean` trong object Stream.
+The primitive boolean from the comparison expression is boxed into `Boolean` in the object Stream.
 
-### 4.3. `mapToInt`, `mapToLong`, `mapToDouble` tạo primitive stream
+### 4.3. `mapToInt`, `mapToLong`, `mapToDouble` create primitive streams
 
-Thay vì `Stream<Integer>`, bạn có thể dùng primitive Stream:
+Instead of `Stream<Integer>`, you can use a primitive Stream:
 
 ```java
 var lengths = List.of("a", "bbb").stream()
@@ -205,9 +205,9 @@ var lengths = List.of("a", "bbb").stream()
 var total = lengths.sum();             // int
 ```
 
-`IntStream` hỗ trợ `sum`, `average`, `summaryStatistics`, `min`, `max` theo dữ liệu primitive mà không yêu cầu boxing mỗi phần tử như `Stream<Integer>`. `average()` trả `OptionalDouble` để biểu diễn trường hợp stream rỗng.
+`IntStream` supports `sum`, `average`, `summaryStatistics`, `min`, and `max` on primitive data without requiring boxing per element like `Stream<Integer>`. `average()` returns `OptionalDouble` to represent the empty-stream case.
 
-Chuyển đổi giữa primitive và object stream:
+Converting between primitive and object streams:
 
 ```java
 var numbers = java.util.stream.IntStream.rangeClosed(1, 3); // IntStream
@@ -215,11 +215,11 @@ var boxed = numbers.boxed();                                // Stream<Integer>
 var list = boxed.toList();                                  // List<Integer>
 ```
 
-**Không có `IntStream.toList()`** theo API Java 17: nếu cần `List<Integer>`, dùng `boxed().toList()` hoặc collector thích hợp; nếu cần mảng primitive, `IntStream.toArray()` trả `int[]`. Đừng suy ra kiểu theo tên `numbers` hay `list`, hãy đọc chính xác kiểu trả về của terminal operation.
+**There is no `IntStream.toList()`** in the Java 17 API: if `List<Integer>` is needed, use `boxed().toList()` or an appropriate collector; if a primitive array is needed, `IntStream.toArray()` returns `int[]`. Do not guess types from variable names like `numbers` or `list`; read the exact return type of the terminal operation.
 
-### 4.4. `flatMap` thay đổi kiểu và làm phẳng cấu trúc
+### 4.4. `flatMap` changes the type and flattens the structure
 
-Xét `List<List<String>>`:
+Consider `List<List<String>>`:
 
 ```java
 var groups = List.of(
@@ -233,21 +233,21 @@ var unique = flat.distinct();              // Stream<String>
 var result = unique.sorted().toList();     // List<String>
 ```
 
-`flatMap` nhận mỗi `List<String>` rồi tạo một `Stream<String>`; nó nối các stream con thành một pipeline phẳng. Nếu dùng `map(List::stream)` thay thế, kết quả sẽ là `Stream<Stream<String>>`, **chưa được làm phẳng**.
+`flatMap` takes each `List<String>` and produces a `Stream<String>`; it concatenates the sub-streams into one flat pipeline. If `map(List::stream)` were used instead, the result would be `Stream<Stream<String>>`, **unflattened**.
 
-Khi kết hợp `var` với `flatMap`, cần đọc đúng lambda trả về **Stream của loại phần tử nào**; đây là nguồn lỗi generic thường gặp. IDE hover trên biến `flat` giúp xác định có vô tình giữ kiểu lồng nhau không.
+When combining `var` with `flatMap`, read carefully **which element type's Stream** the lambda returns; this is a common source of generic errors. Hovering over `flat` in an IDE helps check whether a nested type was accidentally kept.
 
-### 4.5. Một số thao tác đổi kiểu gián tiếp
+### 4.5. Operations that change types indirectly
 
-- `mapMulti` (có trong Java hiện đại từ Java 16) có thể tạo 0, 1 hoặc nhiều phần tử đầu ra từ mỗi phần tử đầu vào. Chữ ký mang tham số kết quả `R` nên cần chú ý type inference, đặc biệt khi method chain thiếu ngữ cảnh; viết kiểu đích tường minh hoặc gợi ý tham số generic nếu cần.
-- `Stream.ofNullable(value)` tạo Stream gồm 0 hoặc 1 phần tử. Nếu chỉ truyền literal `null` mà không có ngữ cảnh kiểu, `var s = Stream.ofNullable(null);` thường suy ra `Stream<Object>`; muốn `Stream<String>`, viết `Stream.<String>ofNullable(null)` hoặc khai báo đích tường minh.
-- `Stream.empty()` với `var` và không có kiểu đích thường là `Stream<Object>`. Khi cần phần tử `String`, dùng `Stream.<String>empty()` hoặc `Stream<String> s = Stream.empty();`.
+- `mapMulti` (available in modern Java since Java 16) can emit 0, 1, or more output elements per input element. Its signature carries the result parameter `R`, so watch out for type inference, especially when a method chain lacks context; write an explicit target type or generic parameter hint if needed.
+- `Stream.ofNullable(value)` creates a Stream of 0 or 1 element. If only the `null` literal is passed with no type context, `var s = Stream.ofNullable(null);` usually infers `Stream<Object>`; if `Stream<String>` is desired, write `Stream.<String>ofNullable(null)` or an explicit target declaration.
+- `Stream.empty()` with `var` and no target type is normally `Stream<Object>`. When `String` elements are needed, use `Stream.<String>empty()` or `Stream<String> s = Stream.empty();`.
 
-## 5. Tính lazy: gán stage vào `var` chưa duyệt phần tử
+## 5. Laziness: Assigning a Stage to `var` Does Not Traverse Elements Yet
 
-Các thao tác trung gian như `filter`, `map`, `flatMap`, `sorted` chủ yếu **xây dựng pipeline**. Việc xử lý phần tử được kích hoạt khi terminal operation yêu cầu kết quả, chẳng hạn `toList`, `sum`, `count`, `findFirst`.
+Intermediate operations such as `filter`, `map`, `flatMap`, and `sorted` mainly **construct the pipeline**. Element processing is triggered when a terminal operation requests a result, such as `toList`, `sum`, `count`, or `findFirst`.
 
-Tạo tệp **`LazyPipelineDemo.java`**:
+Create a file **`LazyPipelineDemo.java`**:
 
 ```java
 import java.util.List;
@@ -274,14 +274,14 @@ public class LazyPipelineDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 LazyPipelineDemo.java
 java LazyPipelineDemo
 ```
 
-Stdout chính xác của chương trình tuần tự này:
+Exact stdout of this sequential program:
 
 ```text
 before=0
@@ -289,37 +289,37 @@ result=[20, 40]
 after=5
 ```
 
-Ở thời điểm gán `pipeline`, filter chưa được duyệt nên bộ đếm là `0`. Sau `toList()`, các phần tử đã được thử qua `filter` và kết quả là `[20, 40]`. Ví dụ dùng `AtomicInteger` **chỉ để minh họa thời điểm xử lý**; code nghiệp vụ nên ưu tiên lambda không có tác dụng phụ và lấy dữ liệu qua terminal operation.
+At the time `pipeline` is assigned, `filter` has not run yet, so the counter is `0`. After `toList()`, the elements have been tested through `filter`, and the result is `[20, 40]`. The example uses `AtomicInteger` **solely to illustrate processing timing**; production code should prefer side-effect-free lambdas and retrieve data through terminal operations.
 
-**Không lấy ví dụ này làm lý do thiết kế pipeline dựa trên side effect.** Stream có thể tối ưu một số thao tác, rút ngắn quá trình đánh giá hoặc thực thi song song. Đặc biệt, một số terminal operation như `count()` có thể suy ra số phần tử từ kích thước nguồn và bỏ qua bước `peek` hoặc `map` không cần thiết. Side effect trong `peek`/`map`/`filter` không phải cơ chế theo dõi công việc đáng tin cậy cho mọi pipeline.
+**Do not take this example as a reason to design pipelines around side effects.** Streams can optimize certain operations, short-circuit evaluation, or run in parallel. In particular, some terminal operations like `count()` can deduce element counts from the source size and skip unnecessary `peek` or `map` steps. Side effects in `peek`/`map`/`filter` are not a reliable work-tracking mechanism for every pipeline.
 
-### 5.1. Short-circuit
+### 5.1. Short-circuiting
 
-`findFirst`, `anyMatch`, `allMatch`, `noneMatch` và `limit` có thể giúp pipeline ngừng sớm tùy nguồn, thứ tự và điều kiện. Ví dụ:
+`findFirst`, `anyMatch`, `allMatch`, `noneMatch`, and `limit` can stop a pipeline early depending on the source, ordering, and condition. For example:
 
 ```java
 var firstEven = List.of(1, 3, 4, 6).stream()
         .filter(n -> n % 2 == 0)
-        .findFirst(); // Optional<Integer> chứa 4
+        .findFirst(); // Optional<Integer> containing 4
 ```
 
-Hệ thống không bắt buộc xử lý toàn bộ phần tử để tìm thấy `4`. Vì vậy không thiết kế logic kiểu “mỗi phần tử nhất định sẽ đi qua `map`” nếu terminal operation có thể dừng sớm.
+The runtime is not required to process every element in order to find `4`. Therefore, do not design logic assuming "every element will definitely pass through `map`" when a terminal operation can short-circuit.
 
-### 5.2. Stream chỉ dùng cho một pipeline
+### 5.2. A Stream can be used for only one pipeline
 
-Ví dụ **cố ý sai**:
+**Intentionally invalid** example:
 
 ```java
 var source = List.of("a", "b").stream();
 var upper = source.map(String::toUpperCase);
 var output = upper.toList();      // [A, B]
-// source.count();                // Không hợp lệ: source đã tham gia pipeline
-// upper.findFirst();             // Không hợp lệ: pipeline đã kết thúc
+// source.count();                // Invalid: source has already participated in a pipeline
+// upper.findFirst();             // Invalid: pipeline has already terminated
 ```
 
-Theo hợp đồng Stream, một stream không được vận hành lại sau khi đã có thao tác trung gian/terminal trước đó; nhiều JVM sẽ báo `IllegalStateException` nếu cố dùng lại. Không nên phụ thuộc việc implementation nào phát hiện được mọi kiểu tái sử dụng.
+Under the Stream contract, a stream cannot be operated on again after an intermediate/terminal operation has already acted on it; many JVMs throw `IllegalStateException` if reuse is attempted. You should not rely on which implementation detects every kind of reuse.
 
-Muốn tạo kết quả khác, gọi `.stream()` **lần nữa trên nguồn dữ liệu**:
+To produce another result, call `.stream()` **again on the data source**:
 
 ```java
 var values = List.of("a", "b");
@@ -327,11 +327,11 @@ var uppercase = values.stream().map(String::toUpperCase).toList();
 var count = values.stream().count(); // 2L
 ```
 
-`uppercase` là `List<String>`; `count` là primitive `long`. Hai Stream là hai pipeline độc lập dù cùng dùng một collection.
+`uppercase` is `List<String>`; `count` is primitive `long`. The two Streams are independent pipelines even though they share the same collection.
 
-## 6. Ví dụ generics và `flatMap` với dữ liệu có cấu trúc
+## 6. Example of Generics and `flatMap` with Structured Data
 
-Tạo tệp **`FlatMapStageDemo.java`**:
+Create a file **`FlatMapStageDemo.java`**:
 
 ```java
 import java.util.List;
@@ -366,7 +366,7 @@ public class FlatMapStageDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 FlatMapStageDemo.java
@@ -381,35 +381,35 @@ Stdout:
 4
 ```
 
-Ở đây:
+Here:
 
-1. `projects` có kiểu `List<Project>` (record `Project` được hỗ trợ chính thức từ Java 16).
-2. `projects.stream()` có kiểu `Stream<Project>`.
-3. `p.labels()` trả `List<String>`; `p.labels().stream()` là `Stream<String>`.
-4. `flatMap(...)` vì vậy trả `Stream<String>`, nên `tags` không còn là `Stream<Project>`.
-5. `selected` là `List<String>`, gồm 3 nhãn duy nhất sau `distinct()`/`sorted()`.
-6. `projectNames` là `List<String>` vì `Project::name` trả `String`.
-7. `labelCount` là `long` và có giá trị `4` vì đếm **tổng số nhãn trước khi loại trùng**.
+1. `projects` has type `List<Project>` (the `Project` record is officially supported since Java 16).
+2. `projects.stream()` has type `Stream<Project>`.
+3. `p.labels()` returns `List<String>`; `p.labels().stream()` is `Stream<String>`.
+4. `flatMap(...)` therefore returns `Stream<String>`, so `tags` is no longer `Stream<Project>`.
+5. `selected` is `List<String>`, consisting of 3 unique labels after `distinct()`/`sorted()`.
+6. `projectNames` is `List<String>` because `Project::name` returns `String`.
+7. `labelCount` is `long` and equals `4` because it counts **the total number of labels before deduplication**.
 
-Có thể nhận ra `var` giúp tránh phải viết tay các kiểu trung gian phức tạp, nhưng cũng dễ khiến người đọc bỏ qua một bước đổi kiểu. Khi khó theo dõi, hãy dùng hover trong IDE để xem chữ ký generic và ghi chú kiểu ở nơi thực sự cần.
+You can see that `var` avoids manually writing complex intermediate types, yet it can also make readers overlook a type-changing step. When hard to follow, use IDE hover to view generic signatures and add explicit type annotations where truly helpful.
 
-## 7. Bẫy suy luận kiểu: `var` không cung cấp ngữ cảnh đích
+## 7. Type Inference Trap: `var` Supplies No Target Context
 
-### 7.1. Generic factory với kiểu phần tử không rõ
+### 7.1. Generic factories with unknown element type
 
-`var` yêu cầu kiểu được suy ra từ **initializer**, còn kiểu tường minh ở bên trái có thể cung cấp ngữ cảnh cho generic method/constructor.
+`var` requires the type to be inferred from the **initializer**, whereas an explicit type on the left can supply context for a generic method/constructor.
 
 ```java
-// Các đoạn minh họa trong phương thức:
+// Illustrative snippets inside a method:
 var loose = java.util.stream.Stream.empty();       // Stream<Object>
 var typed = java.util.stream.Stream.<String>empty(); // Stream<String>
 java.util.stream.Stream<String> declared =
         java.util.stream.Stream.empty();            // Stream<String>
 ```
 
-Không có phần tử nào, nên `Stream.empty()` khi dùng với `var` không có ràng buộc hẹp hơn và suy ra `Object`. Đây là **vấn đề generic inference**, không có nghĩa `var` tự động chọn kiểu `Object` cho mọi biểu thức. `var text = "x";` vẫn là `String` và `var one = List.of("x");` vẫn là `List<String>`.
+With no elements, `Stream.empty()` used with `var` has no narrower constraint and infers `Object`. This is a **generic inference issue**, not that `var` automatically chooses `Object` for every expression. `var text = "x";` is still `String` and `var one = List.of("x");` is still `List<String>`.
 
-Một bẫy tương tự:
+A similar trap:
 
 ```java
 var rawLooking = new java.util.ArrayList<>();        // ArrayList<Object>
@@ -417,24 +417,24 @@ var typedList = new java.util.ArrayList<String>(); // ArrayList<String>
 java.util.List<String> asList = new java.util.ArrayList<>();
 ```
 
-`rawLooking` không phải raw type `ArrayList`; nó vẫn là **`ArrayList<Object>`**. Nhưng kiểu phần tử rộng có thể khiến việc gán vào `String` lỗi biên dịch về sau.
+`rawLooking` is not the raw `ArrayList` type; it is still **`ArrayList<Object>`**. However, the broad element type can cause assigning to `String` to fail compilation later.
 
-### 7.2. Kiểu suy luận của kết quả terminal không phải của Stream
+### 7.2. Inferred types of terminal results are not Stream types
 
-| Biểu thức initializer | Kiểu của `var` | Ghi chú |
+| Initializer Expression | Type of `var` | Notes |
 | --- | --- | --- |
-| `List.of("a").stream()` | `Stream<String>` | Nguồn stream |
-| `List.of("a").stream().map(String::length)` | `Stream<Integer>` | Bước trung gian object map |
-| `List.of("a").stream().mapToInt(String::length)` | `IntStream` | Bước trung gian primitive |
-| `List.of("a").stream().map(String::length).toList()` | `List<Integer>` | Kết quả terminal không sửa được |
-| `List.of("a").stream().count()` | `long` | Đếm phần tử |
-| `List.of("a").stream().findFirst()` | `Optional<String>` | Có thể có/không có giá trị |
-| `List.of("a").stream().mapToInt(String::length).sum()` | `int` | Kết quả tổng primitive |
-| `List.of("a").stream().mapToInt(String::length).average()` | `OptionalDouble` | Vắng mặt khi IntStream rỗng |
+| `List.of("a").stream()` | `Stream<String>` | Stream source |
+| `List.of("a").stream().map(String::length)` | `Stream<Integer>` | Intermediate object map step |
+| `List.of("a").stream().mapToInt(String::length)` | `IntStream` | Intermediate primitive step |
+| `List.of("a").stream().map(String::length).toList()` | `List<Integer>` | Unmodifiable terminal result |
+| `List.of("a").stream().count()` | `long` | Element count |
+| `List.of("a").stream().findFirst()` | `Optional<String>` | May or may not have a value |
+| `List.of("a").stream().mapToInt(String::length).sum()` | `int` | Primitive sum result |
+| `List.of("a").stream().mapToInt(String::length).average()` | `OptionalDouble` | Absent when `IntStream` is empty |
 
-Nếu IDE hiện `var` nhưng code gọi phương thức như `.sum()` không được, hãy xem biến thực ra là `Stream<Integer>` hay `IntStream`. Hai kiểu có API khác nhau, dù cùng liên quan đến số nguyên.
+If the IDE shows `var` yet calling a method like `.sum()` fails, check whether the variable is actually `Stream<Integer>` or `IntStream`. The two types have different APIs, even though both deal with integers.
 
-### 7.3. `map` và `flatMap`: nhìn generic trước khi đoán kết quả
+### 7.3. `map` and `flatMap`: inspect generics before guessing the result
 
 ```java
 var teams = List.of(List.of("A", "B"), List.of("C"));
@@ -446,85 +446,85 @@ var flat = teams.stream().flatMap(List::stream);
 // flat: Stream<String>
 ```
 
-Không thể lấy trực tiếp `List<String>` từ `nested.toList()`, vì kết quả đó là `List<Stream<String>>`. Nếu muốn một danh sách tên phẳng, dùng `flatMap` trước `toList`. Đây là ví dụ điển hình để đặt một biến `var` ở ranh giới nghi ngờ và hover kiểm tra type.
+You cannot directly obtain `List<String>` from `nested.toList()`, because that result is `List<Stream<String>>`. If a flat list of names is wanted, use `flatMap` before `toList`. This is a classic case for placing a `var` variable at a suspect boundary and hovering to verify its type.
 
-## 8. `toList`, `collect` và khả năng sửa kết quả
+## 8. `toList`, `collect`, and Mutability of the Result
 
-Từ Java 16, `Stream.toList()` trả một **List không thể sửa** qua `add`, `remove` hoặc `set`; gọi các thao tác sửa sẽ ném `UnsupportedOperationException`. Điều này **không** đồng nghĩa mọi đối tượng phần tử trong danh sách đều bất biến.
+Since Java 16, `Stream.toList()` returns a **List that cannot be modified** via `add`, `remove`, or `set`; calling mutating operations throws `UnsupportedOperationException`. This **does not** mean every element object inside the list is immutable.
 
 ```java
 var immutableResult = List.of("a", "b").stream()
         .map(String::toUpperCase)
-        .toList();  // List<String> không cho sửa
+        .toList();  // Unmodifiable List<String>
 
 var mutableResult = List.of("a", "b").stream()
         .map(String::toUpperCase)
         .collect(java.util.stream.Collectors.toCollection(
-                java.util.ArrayList::new)); // ArrayList<String> có thể sửa
+                java.util.ArrayList::new)); // Mutable ArrayList<String>
 
-mutableResult.add("C"); // Hợp lệ
+mutableResult.add("C"); // Valid
 ```
 
-Nếu dùng `collect(Collectors.toList())`, hợp đồng API không đảm bảo cụ thể danh sách trả về luôn mutable hay thuộc lớp nào. Muốn mutable thì chọn `toCollection(ArrayList::new)`. Với `Stream.toList()`, biết chắc không sửa được thông qua API List.
+If using `collect(Collectors.toList())`, the API contract does not specifically guarantee whether the returned list is always mutable or which class it belongs to. If mutability is required, choose `toCollection(ArrayList::new)`. With `Stream.toList()`, you know for certain it cannot be modified via the `List` API.
 
-Một chi tiết dễ nhầm: `Stream.toList()` có thể chứa phần tử `null` nếu pipeline tạo ra chúng, trong khi `List.of(...)` không chấp nhận phần tử `null`. Đây là quy tắc của API tạo collection, không phải của `var`.
+One detail that is easy to confuse: `Stream.toList()` can contain `null` elements if the pipeline produces them, whereas `List.of(...)` rejects `null` elements. That is a rule of the collection-creating APIs, not of `var`.
 
-## 9. Cách gỡ lỗi khi pipeline có nhiều kiểu trung gian
+## 9. How to Debug When a Pipeline Has Many Intermediate Types
 
-Giả sử code có lỗi biên dịch:
+Suppose code has a compile error:
 
 ```java
-// Ví dụ cố ý sai nếu bỏ chú thích:
+// Intentionally erroneous example if uncommented:
 var lengths = List.of("a", "bb").stream()
         .map(String::length); // Stream<Integer>
-// int total = lengths.sum(); // Sai: Stream<Integer> không có sum()
+// int total = lengths.sum(); // Error: Stream<Integer> does not have sum()
 ```
 
-Có hai cách sửa theo ý định:
+There are two ways to fix this according to intent:
 
 ```java
-// Cách 1: dùng primitive IntStream ngay từ đầu
+// Option 1: use primitive IntStream from the start
 var ints = List.of("a", "bb").stream()
         .mapToInt(String::length);
 int total1 = ints.sum(); // 3
 
-// Cách 2: nếu đã là Stream<Integer>, chuyển sang IntStream mới
+// Option 2: if already Stream<Integer>, convert to a new IntStream
 var boxedLengths = List.of("a", "bb").stream()
         .map(String::length);
 int total2 = boxedLengths.mapToInt(Integer::intValue).sum(); // 3
 ```
 
-Khi lỗi liên quan Stream và `var`, làm theo thứ tự:
+When errors involve Streams and `var`, proceed in order:
 
-1. **Hover từng biến** và xem kiểu IDE suy ra, đặc biệt trước/sau `map`, `flatMap`, `mapToInt` và terminal operation.
-2. **Đọc chữ ký phương thức:** với `map`, lambda trả `R` nào; với `flatMap`, lambda tạo `Stream<R>` nào; với primitive stream, API trả kiểu gì?
-3. **Đánh giá initializer có ngữ cảnh generic hay không.** `Stream.empty()`, `new ArrayList<>()` không có phần tử/kiểu đích có thể suy ra `Object`.
-4. **Biên dịch lại đúng language level** của dự án; dùng `javac --release 17 File.java` cho các ví dụ và `-Xdiags:verbose` khi cần đọc lỗi generic rõ hơn.
-5. **Không cố tái sử dụng Stream** sau khi một bước khác đã vận hành trên nó; tạo Stream mới từ nguồn nếu cần xử lý lần hai.
-6. **Kiểm tra terminal operation.** `toList` trả `List<T>`, `count` trả `long`, `findFirst` trả `Optional<T>`; chúng không giữ kiểu `Stream<T>`.
-7. **Chọn cách diễn đạt tốt nhất:** chain để giữ mạch dễ đọc; tách `var` khi có bước nghiệp vụ cần tên hoặc cần xác định kiểu; khai báo kiểu tường minh khi cần nhấn mạnh API contract.
+1. **Hover each variable** and inspect the type inferred by the IDE, especially before/after `map`, `flatMap`, `mapToInt`, and terminal operations.
+2. **Read method signatures:** for `map`, what `R` does the lambda return; for `flatMap`, what `Stream<R>` does the lambda produce; for primitive streams, what type does the API return?
+3. **Evaluate whether the initializer has generic context.** `Stream.empty()` and `new ArrayList<>()` without elements/target type can infer `Object`.
+4. **Recompile at the project's exact language level**; use `javac --release 17 File.java` for examples and `-Xdiags:verbose` when clearer generic error diagnostics are needed.
+5. **Do not try to reuse a Stream** after another step has operated on it; create a new Stream from the source if a second pass is needed.
+6. **Check the terminal operation.** `toList` returns `List<T>`, `count` returns `long`, `findFirst` returns `Optional<T>`; they do not preserve `Stream<T>`.
+7. **Choose the clearest expression:** chain to keep flow readable; split `var` when a domain step needs a name or type inspection; declare explicit types when emphasizing an API contract.
 
-Không cần đổi toàn bộ `var` thành các khai báo dài mới xử lý được lỗi. Vấn đề thực tế thường nằm ở kiểu phần tử đầu vào, chữ ký generic, sai loại Stream hoặc tái sử dụng pipeline.
+You do not need to convert every `var` into long declarations to fix errors. Real issues usually lie in input element types, generic signatures, wrong Stream kinds, or pipeline reuse.
 
-## 10. Một số lưu ý về hiệu năng, xử lý song song và tài nguyên
+## 10. Notes on Performance, Parallel Processing, and Resources
 
-### 10.1. `var` không tối ưu Stream thay bạn
+### 10.1. `var` does not optimize Streams for you
 
-`var` là cú pháp giúp trình biên dịch suy luận kiểu cục bộ. Nó **không** thay đổi bản chất lazy của Stream, số lần boxing hay cơ chế xử lý song song.
+`var` is syntax that lets the compiler infer local types. It **does not** alter Stream laziness, boxing counts, or parallel execution mechanics.
 
-- `Stream<Integer>` và `IntStream` khác nhau: nếu xử lý số nhiều lần, primitive stream có thể giảm boxing và cung cấp phép tổng hợp phù hợp. Hãy đo thực tế trước khi khẳng định nhanh hơn.
-- `parallel()` tạo đường thực thi song song; không mặc nhiên tăng hiệu năng và có chi phí chia/ghép công việc. Với dữ liệu nhỏ, công việc nhẹ hoặc phép biến đổi có side effect, kết quả có thể chậm hơn hoặc sai do race condition.
-- Dùng `forEachOrdered` nếu thực sự cần thứ tự quan sát trên pipeline có encounter order; `forEach` của parallel stream không đảm bảo thứ tự đó.
-- Đừng thay phép tổng hợp bằng biến ngoài kiểu `int[] sum = {0};` rồi sửa trong lambda. Với parallel stream, đây là nguy cơ race và phá ý định khai báo của Stream; dùng `sum`, `reduce` hoặc collector thích hợp.
-- Một số thao tác trung gian `stateful`, như `sorted` và `distinct`, có thể cần lưu/điều phối thêm dữ liệu; `limit`, `skip` ảnh hưởng đến lượng công việc. Không tối ưu chỉ dựa vào số biến `var`.
+- `Stream<Integer>` and `IntStream` differ: when processing numbers repeatedly, primitive streams can reduce boxing and provide suitable aggregations. Measure in practice before claiming something is faster.
+- `parallel()` creates a parallel execution path; it does not automatically improve performance and incurs splitting/merging overhead. With small datasets, lightweight work, or transformations with side effects, results can be slower or wrong due to race conditions.
+- Use `forEachOrdered` if observation order on a pipeline with encounter order is genuinely needed; a parallel stream's `forEach` does not guarantee that order.
+- Do not replace aggregations with an external variable like `int[] sum = {0};` mutated inside a lambda. With parallel streams, this risks data races and breaks the declarative intent of Streams; use `sum`, `reduce`, or an appropriate collector.
+- Some `stateful` intermediate operations, such as `sorted` and `distinct`, may need to buffer/coordinate extra data; `limit` and `skip` affect the amount of work. Do not optimize based solely on the number of `var` variables.
 
-### 10.2. Stream gắn với tài nguyên phải được đóng
+### 10.2. Resource-backed Streams must be closed
 
-Stream từ `List.stream()` không sở hữu I/O cần đóng trong ví dụ trên. Ngược lại, Stream từ `Files.lines(path)` có tài nguyên file liên quan; nên dùng try-with-resources:
+Streams from `List.stream()` do not own I/O resources needing closure in the examples above. Conversely, a Stream from `Files.lines(path)` holds an associated file resource; use try-with-resources:
 
 ```java
-// Đoạn minh họa trong method khai báo IOException;
- // path là biến java.nio.file.Path có sẵn:
+// Illustrative snippet in a method declaring IOException;
+ // path is an existing java.nio.file.Path variable:
 try (var lines = java.nio.file.Files.lines(path)) {
     var cleaned = lines.map(String::strip)
             .filter(s -> !s.isBlank())
@@ -533,26 +533,26 @@ try (var lines = java.nio.file.Files.lines(path)) {
 }
 ```
 
-Ở đây `lines` được suy luận là `Stream<String>` và được đóng khi ra khỏi khối try. `cleaned` là `List<String>` đã được materialize trước lúc Stream đóng. Đây là đoạn minh họa có phụ thuộc `path`; không phải chương trình tự chạy độc lập.
+Here `lines` is inferred as `Stream<String>` and is closed upon exiting the try block. `cleaned` is a `List<String>` already materialized before the Stream closes. This is an illustrative snippet depending on `path`; it is not a standalone runnable program.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`var stream = list.stream().filter(...)` đã lọc toàn bộ list.” | `filter` là trung gian, thường lazy; terminal mới yêu cầu duyệt dữ liệu. |
-| “Sau `filter`, biến tự đổi sang kiểu phần tử cụ thể hơn.” | `filter` trả `Stream<T>`, không đổi kiểu generic chỉ vì predicate kiểm tra giá trị. |
-| “`map(String::length)` cho `IntStream`.” | `map` cho `Stream<Integer>`; muốn primitive dùng `mapToInt`. |
-| “`map(List::stream)` làm phẳng danh sách lồng nhau.” | `map` tạo `Stream<Stream<T>>`; dùng `flatMap` để làm phẳng. |
-| “Có thể dùng lại `source` sau khi tạo `mapped = source.map(...)`.” | Một Stream chỉ thuộc một pipeline; tạo Stream mới từ nguồn nếu cần nhánh khác. |
-| “`var` là dynamic nên mỗi bước có thể đổi kiểu tùy phần tử.” | Mỗi biến `var` có đúng một kiểu tĩnh được biên dịch xác định. |
-| “`Stream.empty()` với `var` sẽ suy luận kiểu mình mong muốn.” | Thiếu ngữ cảnh generic, có thể suy ra `Object`; ghi kiểu đích/generic rõ ràng. |
-| “`toList()` trả Stream hoặc List mutable.” | `toList()` trả List không cho sửa theo hợp đồng hiện đại. |
-| “`parallelStream()` luôn nhanh và an toàn.” | Cần kiểm tra phép toán, shared state, thứ tự và đo hiệu năng. |
-| “`peek` luôn chạy đúng một lần trên mọi phần tử.” | Không nên dựa vào side effect ở `peek`; pipeline có thể tối ưu hoặc dừng sớm. |
+| "`var stream = list.stream().filter(...)` has already filtered the entire list." | `filter` is intermediate, typically lazy; a terminal operation triggers element traversal. |
+| "After `filter`, the variable automatically narrows to a more specific element type." | `filter` returns `Stream<T>`, and does not change the generic type merely because a predicate checks values. |
+| "`map(String::length)` produces `IntStream`." | `map` yields `Stream<Integer>`; for primitive streams use `mapToInt`. |
+| "`map(List::stream)` flattens nested lists." | `map` produces `Stream<Stream<T>>`; use `flatMap` to flatten. |
+| "You can reuse `source` after creating `mapped = source.map(...)`." | One Stream belongs to one pipeline; obtain a fresh Stream from the source for another branch. |
+| "`var` is dynamic so each step can change type per element." | Every `var` variable has exactly one static type determined at compile time. |
+| "`Stream.empty()` with `var` will infer the type I want." | Without generic context, it may infer `Object`; specify target/generic type explicitly. |
+| "`toList()` returns a Stream or a mutable List." | `toList()` returns an unmodifiable List under the modern contract. |
+| "`parallelStream()` is always fast and safe." | Check operations, shared state, ordering, and benchmark performance. |
+| "`peek` always runs exactly once for every element." | Do not rely on side effects in `peek`; pipelines can optimize or short-circuit. |
 
-## 12. Bài tập có đáp án
+## 12. Exercises with Answers
 
-**Bài 1 — Đọc kiểu từng bước.** Xem code:
+**Exercise 1 — Reading types step by step.** Examine the code:
 
 ```java
 var a = List.of("a", "abcd").stream();
@@ -561,11 +561,11 @@ var c = b.map(String::length);
 var d = c.toList();
 ```
 
-Hãy xác định kiểu của từng biến.
+Determine the type of each variable.
 
-**Đáp án:** `a` là `Stream<String>`, `b` là `Stream<String>`, `c` là `Stream<Integer>`, `d` là `List<Integer>` và có giá trị `[4]`. `filter` không đổi kiểu; `map` đổi kiểu phần tử; `toList` kết thúc pipeline.
+**Answer:** `a` is `Stream<String>`, `b` is `Stream<String>`, `c` is `Stream<Integer>`, and `d` is `List<Integer>` with value `[4]`. `filter` does not change type; `map` changes element type; `toList` terminates the pipeline.
 
-**Bài 2 — Tổng độ dài.** Vì sao mã này không biên dịch ở dòng `sum`?
+**Exercise 2 — Sum of lengths.** Why does this code fail to compile on the `sum` line?
 
 ```java
 var lengths = List.of("abc", "de").stream()
@@ -573,9 +573,9 @@ var lengths = List.of("abc", "de").stream()
 // var total = lengths.sum();
 ```
 
-**Đáp án:** `lengths` là `Stream<Integer>` nên không có `sum()`. Viết `mapToInt(String::length).sum()` trên Stream mới để nhận primitive `int` có giá trị `5`, hoặc chuyển `lengths.mapToInt(Integer::intValue).sum()` trong cùng pipeline.
+**Answer:** `lengths` is `Stream<Integer>`, so it has no `sum()`. Write `mapToInt(String::length).sum()` on a new Stream to obtain a primitive `int` equal to `5`, or convert with `lengths.mapToInt(Integer::intValue).sum()` within the same pipeline.
 
-**Bài 3 — Đếm có loại trùng.** Với:
+**Exercise 3 — Counting with deduplication.** Given:
 
 ```java
 var result = List.of("b", "a", "b").stream()
@@ -584,11 +584,11 @@ var result = List.of("b", "a", "b").stream()
         .toList();
 ```
 
-Kết quả và kiểu là gì?
+What are the result and type?
 
-**Đáp án:** `result` là `List<String>` với giá trị `[a, b]`. `distinct` không thay generic `String`; `sorted` sắp xếp; `toList` tạo danh sách kết quả không cho sửa.
+**Answer:** `result` is `List<String>` with value `[a, b]`. `distinct` does not change generic `String`; `sorted` sorts; `toList` creates an unmodifiable result list.
 
-**Bài 4 — Stream có dùng hai lần được không?**
+**Exercise 4 — Can a Stream be used twice?**
 
 ```java
 var stream = List.of(1, 2, 3).stream();
@@ -597,9 +597,9 @@ var first = mapped.findFirst();
 // var count = mapped.count();
 ```
 
-**Đáp án:** Dòng `mapped.count()` là sai cách sử dụng: `mapped` đã được terminal `findFirst()` tiêu thụ. Nếu muốn đếm, tạo Stream mới từ `List`. `first` là `Optional<Integer>` chứa `2`.
+**Answer:** The line `mapped.count()` is invalid usage: `mapped` was already consumed by the terminal `findFirst()`. If you want to count, create a new Stream from the `List`. `first` is `Optional<Integer>` containing `2`.
 
-**Bài 5 — Xác định đầu ra `flatMap`.**
+**Exercise 5 — Determining `flatMap` output.**
 
 ```java
 var nested = List.of(List.of(1, 2), List.of(3));
@@ -607,21 +607,21 @@ var flatten = nested.stream().flatMap(List::stream);
 var sum = flatten.mapToInt(Integer::intValue).sum();
 ```
 
-**Đáp án:** `flatten` có kiểu `Stream<Integer>`; `sum` là `int` bằng `6`. `flatMap` làm phẳng từ `Stream<List<Integer>>` về `Stream<Integer>`.
+**Answer:** `flatten` has type `Stream<Integer>`; `sum` is `int` equal to `6`. `flatMap` flattens from `Stream<List<Integer>>` to `Stream<Integer>`.
 
-**Bài 6 — Nhận diện suy luận `Object`.** Vì sao `var items = Stream.empty();` không nhất thiết là `Stream<String>`?
+**Exercise 6 — Recognizing `Object` inference.** Why is `var items = Stream.empty();` not necessarily `Stream<String>`?
 
-**Đáp án:** không có phần tử và không có kiểu đích `String` trong ngữ cảnh `var`, nên `T` được suy luận là `Object`. Nếu cần `String`, dùng `var items = Stream.<String>empty();` hoặc `Stream<String> items = Stream.empty();`.
+**Answer:** There are no elements and no `String` target type in the `var` context, so `T` is inferred as `Object`. If `String` is needed, use `var items = Stream.<String>empty();` or `Stream<String> items = Stream.empty();`.
 
-## 13. Tổng kết cách tư duy
+## 13. Summary of the Mental Model
 
-Khi đọc `var` trong pipeline Stream, hãy theo dõi **kiểu dữ liệu chảy qua từng bước**, không chỉ kết quả cuối:
+When reading `var` in a Stream pipeline, trace **the data types flowing through each step**, not just the final result:
 
-- Bắt đầu từ nguồn: `Collection<T>.stream()` tạo `Stream<T>`.
-- Một số bước chỉ chọn/sắp xếp mà giữ `T`: `filter`, `distinct`, `sorted`, `limit`.
-- Một số bước thay kiểu: `map` và `flatMap` chuyển thành `Stream<R>`; `mapToInt` chuyển sang `IntStream`.
-- Bước terminal chuyển từ mô tả xử lý thành kết quả: `toList`, `count`, `sum`, `findFirst` hoặc `collect`.
-- Tất cả kiểu nói trên đều được xác định **lúc biên dịch**, dù thao tác trên phần tử thường chỉ được đánh giá khi terminal chạy.
-- Mỗi Stream thuộc một pipeline; muốn dùng lại dữ liệu, lấy Stream mới từ nguồn và cân nhắc cách xử lý tài nguyên.
+- Start from the source: `Collection<T>.stream()` creates `Stream<T>`.
+- Some steps only filter/order while preserving `T`: `filter`, `distinct`, `sorted`, `limit`.
+- Some steps transform types: `map` and `flatMap` yield `Stream<R>`; `mapToInt` switches to `IntStream`.
+- Terminal steps convert the processing description into a result: `toList`, `count`, `sum`, `findFirst`, or `collect`.
+- All of the above types are determined **at compile time**, even though element operations are normally evaluated only when the terminal operation runs.
+- Each Stream belongs to one pipeline; to reuse data, obtain a fresh Stream from the source and consider resource handling.
 
-Với các nguyên tắc đó, `var` giúp code Stream ngắn gọn và vẫn rõ kiểu. Khi pipeline phức tạp, đặt tên trung gian có ý nghĩa, đọc chữ ký API và xác nhận bằng IDE/`javac` sẽ giúp giữ trọn tính an toàn kiểu của Java.
+With those principles, `var` keeps Stream code concise while remaining type-clear. When pipelines grow complex, meaningful intermediate names, reading API signatures, and checking via IDE/`javac` preserve Java's full type safety.

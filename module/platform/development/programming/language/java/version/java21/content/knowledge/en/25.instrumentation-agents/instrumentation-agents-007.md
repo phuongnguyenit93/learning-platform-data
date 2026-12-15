@@ -1,72 +1,72 @@
-# Kiểm tra tính tương thích của mocking, coverage, profiler và APM
+# Checking Compatibility of Mocking, Coverage, Profilers, and APM
 
-Trên Java 21, các công cụ mocking, đo coverage, profiler và APM có thể cùng can thiệp vào quá trình nạp lớp hoặc hoạt động bên trong JVM. Một công cụ có thể dùng Java agent lúc startup, công cụ khác tự attach agent khi test bắt đầu, còn profiler có thể dùng JVM TI native agent hoặc JFR tích hợp trong JDK. Vì vậy, kiểm tra tương thích không chỉ là xác nhận công cụ chạy được trên Java 21; cần xác định **cách nạp agent, phiên bản hỗ trợ bytecode, khả năng retransformation, class loader, module access và tương tác giữa nhiều công cụ**.
+On Java 21, mocking, coverage, profiler, and APM tools may simultaneously interact with class loading or internal JVM operations. One tool might use a startup Java agent, another might self-attach an agent when tests begin, while a profiler might use a JVM TI native agent or JFR built into the JDK. Therefore, checking compatibility is not just confirming that a tool runs on Java 21; you must verify **agent loading mechanism, bytecode version support, retransformation capability, class loaders, module access, and interactions among multiple tools**.
 
-JEP 451 trong JDK 21 phát cảnh báo khi agent được nạp động vào JVM đang chạy. Dynamic loading vẫn được cho phép mặc định trong JDK 21, nhưng công cụ tự attach có thể phát warning và phụ thuộc vào chính sách sẽ chặt hơn ở các JDK mới. Khi công cụ hỗ trợ startup agent, hãy cấu hình rõ trong JVM chạy ứng dụng hoặc test để giảm phụ thuộc vào dynamic attach.
+JEP 451 in JDK 21 emits a warning when an agent is loaded dynamically into a running JVM. Dynamic loading remains permitted by default in JDK 21, but self-attaching tools can trigger warnings and depend on policies that will tighten in newer JDKs. When a tool supports a startup agent, configure it explicitly in the application or test JVM to reduce dependence on dynamic attach.
 
-## 1. Các lớp tương thích cần kiểm tra
+## 1. Compatibility layers to verify
 
-Một bộ công cụ instrumentation có thể tương thích ở một khía cạnh nhưng thất bại ở khía cạnh khác. Hãy kiểm tra tối thiểu các lớp sau:
+An instrumentation toolchain may be compatible in one aspect while failing in another. Check at least the following layers:
 
-| Lớp tương thích | Câu hỏi cần trả lời | Dấu hiệu lỗi thường gặp |
+| Compatibility layer | Question to answer | Common failure symptoms |
 |---|---|---|
-| JDK/runtime | Công cụ hỗ trợ đúng JDK 21 và bản update đang chạy không? | `UnsupportedClassVersionError`, lỗi khởi tạo agent |
-| Class file/bytecode | Bytecode Java 21 (major version 65) và các cấu trúc mới có được parser hỗ trợ không? | `IllegalArgumentException`, lỗi ASM/Byte Buddy, `VerifyError` |
-| Cơ chế nạp | Công cụ dùng startup agent, dynamic attach, JVM TI hay JFR? | Warning JEP 451, attach bị từ chối |
-| Instrumentation capability | Có cần retransformation/redefinition hoặc bootstrap instrumentation không? | Transformer không chạy với lớp đã nạp, API báo không hỗ trợ |
-| Class loader/module | Agent nhìn thấy đúng lớp và có quyền truy cập cần thiết không? | `ClassNotFoundException`, `IllegalAccessError`, `InaccessibleObjectException` |
-| Tương tác agent | Các transformer có làm thay đổi bytecode của nhau không? | Test lỗi verifier, coverage thiếu, profiler/APM không thấy method |
-| Nền tảng native | Profiler/JVM TI library có đúng OS, kiến trúc CPU và runtime không? | Không load được `.so`, `.dylib`, `.dll`, lỗi native crash |
-| Vận hành | Agent có được truyền vào đúng JVM process không? | Chạy local được nhưng CI hoặc production thiếu instrumentation |
+| JDK/runtime | Does the tool support the exact JDK 21 and update release running? | `UnsupportedClassVersionError`, agent initialization failure |
+| Class file/bytecode | Are Java 21 bytecode (major version 65) and new constructs supported by the parser? | `IllegalArgumentException`, ASM/Byte Buddy errors, `VerifyError` |
+| Loading mechanism | Does the tool use a startup agent, dynamic attach, JVM TI, or JFR? | JEP 451 warning, attach rejected |
+| Instrumentation capability | Does it require retransformation/redefinition or bootstrap instrumentation? | Transformer does not run on already-loaded classes, API reports unsupported |
+| Class loader/module | Can the agent see the right classes and does it have necessary access? | `ClassNotFoundException`, `IllegalAccessError`, `InaccessibleObjectException` |
+| Agent interaction | Do transformers alter each other's bytecode? | Verifier errors in tests, missing coverage, profiler/APM misses methods |
+| Native platform | Does the profiler/JVM TI library match OS, CPU architecture, and runtime? | Failure to load `.so`, `.dylib`, `.dll`, native crashes |
+| Operations | Is the agent passed to the right JVM process? | Works locally, but CI or production lacks instrumentation |
 
-Không nên đánh giá bằng một smoke test đơn lẻ. Hãy xác nhận từng công cụ riêng, sau đó chạy các tổ hợp thực tế trong cùng một JVM.
+Do not judge solely by a single smoke test. Verify each tool individually first, then run realistic combinations in the same JVM.
 
-Java 21 tiếp tục áp dụng strong encapsulation cho các module của JDK. Nếu agent gặp `InaccessibleObjectException` hoặc `IllegalAccessError`, trước hết kiểm tra phiên bản agent và cách nó truy cập API nội bộ. Chỉ thêm `--add-opens` cho đúng package khi tài liệu của công cụ yêu cầu và đã đánh giá phạm vi; không mở hàng loạt package của JDK như một cách sửa chung.
+Java 21 continues enforcing strong encapsulation for JDK modules. If an agent encounters `InaccessibleObjectException` or `IllegalAccessError`, first check the agent version and how it accesses internal APIs. Only add `--add-opens` for the exact package when the tool's documentation requires it and its scope has been reviewed; do not open broad sets of JDK packages as a blanket fix.
 
-Khi agent cần retransformation hoặc redefinition, kiểm tra capability mà JVM thực sự cung cấp. Agent JAR có thể khai báo `Can-Retransform-Classes: true` hoặc `Can-Redefine-Classes: true`; code agent nên kiểm tra `Instrumentation.isRetransformClassesSupported()` hoặc `isRedefineClassesSupported()` trước khi dựa vào tính năng đó. Một lớp cụ thể cũng có thể không sửa được; dùng `Instrumentation.isModifiableClass(...)` để kiểm tra thay vì giả định mọi class đều instrument được.
+When an agent requires retransformation or redefinition, check the capabilities the JVM actually provides. An agent JAR may declare `Can-Retransform-Classes: true` or `Can-Redefine-Classes: true`; agent code should check `Instrumentation.isRetransformClassesSupported()` or `isRedefineClassesSupported()` before relying on that feature. A specific class may also be unmodifiable; use `Instrumentation.isModifiableClass(...)` to check rather than assuming every class can be instrumented.
 
-Ví dụ kiểm tra trước khi đăng ký transformer có hỗ trợ retransformation:
+Example check before registering a retransformation-capable transformer:
 
 ```java
 if (!instrumentation.isRetransformClassesSupported()) {
-    throw new IllegalStateException("JVM không hỗ trợ retransformation");
+    throw new IllegalStateException("JVM does not support retransformation");
 }
 
 instrumentation.addTransformer(transformer, true);
 ```
 
-Không phải mọi công cụ đều cần retransformation. Nếu agent chỉ instrument class khi class được nạp lần đầu, không nên bật capability này một cách không cần thiết.
+Not every tool needs retransformation. If an agent only instruments classes on initial load, do not enable this capability unnecessarily.
 
-## 2. Những điểm cần lưu ý riêng trên Java 21
+## 2. Specific considerations on Java 21
 
 ### Class file version 65
 
-Java 21 tạo class file với major version 65. Các thư viện phân tích hoặc biến đổi bytecode như Byte Buddy và ASM phải hỗ trợ class file version mà compiler tạo ra. Nếu framework mocking hoặc agent kéo theo một parser bytecode cũ, lỗi có thể xuất hiện khi instrument một lớp mới dù ứng dụng vẫn chạy bình thường khi không bật agent.
+Java 21 produces class files with major version 65. Bytecode parsing or transformation libraries such as Byte Buddy and ASM must support the class file version produced by the compiler. If a mocking framework or agent pulls in an older bytecode parser, errors can occur when instrumenting a new class even though the application runs normally without the agent.
 
-Kiểm tra phiên bản của cả công cụ chính lẫn dependency bytecode mà nó sử dụng. Không chỉ nâng plugin build; hãy xác nhận dependency runtime của agent cũng được cập nhật và không bị dependency management ép về phiên bản cũ.
+Check the versions of both the main tool and the bytecode dependencies it uses. Do not upgrade only the build plugin; confirm the agent's runtime dependencies are also updated and not pinned to older versions by dependency management.
 
-### JEP 451 và dynamic agent loading
+### JEP 451 and dynamic agent loading
 
-JDK 21 phát warning khi Java agent hoặc JVM TI agent được nạp vào JVM đang chạy. Trường hợp thường gặp là mocking framework tự attach Byte Buddy agent khi cần inline mock maker. Startup agent dùng `-javaagent` hoặc native agent dùng `-agentlib`/`-agentpath` không tạo warning JEP 451 theo cơ chế này.
+JDK 21 emits a warning when a Java agent or JVM TI agent is loaded into a running JVM. A common case is a mocking framework self-attaching the Byte Buddy agent when an inline mock maker is needed. Startup agents using `-javaagent` or native agents using `-agentlib`/`-agentpath` do not trigger this JEP 451 warning mechanism.
 
-Trên HotSpot JDK 21:
+On HotSpot JDK 21:
 
-- Mặc định dynamic loading vẫn được cho phép nhưng warning được phát khi agent nạp động.
-- `-XX:+EnableDynamicAgentLoading` thể hiện opt-in tường minh và suppress warning.
-- `-XX:-EnableDynamicAgentLoading` từ chối nạp agent động, hữu ích để phát hiện phụ thuộc vào self-attach.
-- `-Djdk.instrument.traceUsage` giúp truy tìm nơi sử dụng Java Instrumentation API.
+- By default, dynamic loading is still permitted, though a warning is emitted when an agent loads dynamically.
+- `-XX:+EnableDynamicAgentLoading` represents an explicit opt-in and suppresses the warning.
+- `-XX:-EnableDynamicAgentLoading` rejects dynamic agent loading, useful for detecting dependencies on self-attach.
+- `-Djdk.instrument.traceUsage` helps trace where the Java Instrumentation API is used.
 
-Không dùng `-XX:+EnableDynamicAgentLoading` như cách sửa mặc định cho mọi warning. Trước tiên hãy xác định công cụ nào đang attach và xem công cụ đó có hỗ trợ cấu hình startup agent hay không.
+Do not use `-XX:+EnableDynamicAgentLoading` as the default fix for every warning. First determine which tool is attaching and whether that tool supports startup agent configuration.
 
-## 3. Kiểm tra mocking framework, đặc biệt là inline mocking
+## 3. Checking mocking frameworks, especially inline mocking
 
-Mocking framework có thể tạo mock bằng subclass hoặc bằng cách instrument trực tiếp lớp cần mock. Inline mocking hữu ích khi cần mock final class, final method, static method hoặc constructor tùy khả năng framework. Cơ chế này thường cần Instrumentation API và có thể cần agent.
+Mocking frameworks can create mocks via subclassing or by directly instrumenting the class to be mocked. Inline mocking is useful when mocking final classes, final methods, static methods, or constructors, depending on framework capabilities. This mechanism usually requires the Instrumentation API and may require an agent.
 
-Với Mockito 5, inline mock maker là mock maker mặc định. Trên JDK 21, cơ chế tự attach agent của thư viện có thể phát warning JEP 451. Tài liệu Mockito hướng dẫn cấu hình Mockito làm startup Java agent để instrumentation có sẵn từ đầu test JVM.
+With Mockito 5, the inline mock maker is the default mock maker. On JDK 21, the library's self-attach agent mechanism can emit a JEP 451 warning. Mockito documentation instructs configuring Mockito as a startup Java agent so instrumentation is available from the start of the test JVM.
 
-### Cấu hình Mockito làm startup agent trong Gradle Kotlin DSL
+### Configuring Mockito as a startup agent in Gradle Kotlin DSL
 
-Ví dụ sau giả định dự án đã dùng Mockito trong test và muốn cung cấp cùng artifact `mockito-core` cho test runtime lẫn startup agent:
+The following example assumes the project already uses Mockito in tests and wants to supply the same `mockito-core` artifact for both test runtime and startup agent:
 
 ```kotlin
 val mockitoAgent = configurations.create("mockitoAgent")
@@ -83,26 +83,26 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Thay `<version>` bằng cùng một phiên bản Mockito đã được dự án quản lý. `-javaagent` phải được truyền cho JVM thực thi test. Thêm flag vào Gradle daemon nhưng không vào forked test JVM sẽ không giải quyết được vấn đề.
+Replace `<version>` with the exact Mockito version managed by the project. `-javaagent` must be passed to the JVM executing tests. Adding the flag to the Gradle daemon rather than the forked test JVM will not solve the issue.
 
-Nếu dùng Maven Surefire hoặc Failsafe, cấu hình agent trong JVM test tương ứng. Khi JaCoCo cũng quản lý `argLine`, hãy ghép các JVM arguments theo cách plugin hỗ trợ và giữ lại giá trị `argLine` mà JaCoCo tạo ra; ghi đè toàn bộ `argLine` có thể vô tình làm mất JaCoCo agent.
+If using Maven Surefire or Failsafe, configure the agent in the corresponding test JVM. When JaCoCo also manages `argLine`, merge the JVM arguments in the way the plugin supports and preserve the `argLine` value generated by JaCoCo; overwriting the entire `argLine` can accidentally drop the JaCoCo agent.
 
-### Chọn đúng mock maker
+### Choosing the right mock maker
 
-- Nếu chỉ mock interface hoặc có thể mock bằng subclass, mock maker không cần inline instrumentation có thể giảm phụ thuộc vào agent.
-- Nếu cần mock final/static/constructor, kiểm tra chính xác yêu cầu của framework và mock maker đang dùng.
-- Không đổi mock maker chỉ để làm mất warning nếu test đang dựa vào hành vi inline mocking.
-- Nâng Mockito và Byte Buddy lên phiên bản hỗ trợ JDK 21; kiểm tra release notes thay vì chỉ thay riêng một dependency bắc cầu.
+- If you only mock interfaces or can mock via subclasses, a mock maker that does not require inline instrumentation can reduce dependence on agents.
+- If mocking final/static/constructors is required, check the exact requirements of the framework and mock maker in use.
+- Do not switch mock makers just to silence warnings if tests rely on inline mocking behavior.
+- Upgrade Mockito and Byte Buddy to versions supporting JDK 21; check release notes rather than swapping a single transitive dependency alone.
 
-Một test suite chạy thành công nhưng vẫn in warning không có nghĩa instrumentation đã được cấu hình tối ưu. Hãy kiểm tra warning, thử startup agent và thử `-XX:-EnableDynamicAgentLoading` để biết test còn dựa vào self-attach hay không.
+A test suite that passes while still printing warnings does not mean instrumentation is optimally configured. Inspect warnings, test startup agents, and test `-XX:-EnableDynamicAgentLoading` to determine whether tests still rely on self-attach.
 
-## 4. Kiểm tra code coverage với JaCoCo
+## 4. Checking code coverage with JaCoCo
 
-JaCoCo đo coverage bằng cách instrument bytecode. Agent thường được nạp vào test JVM qua `-javaagent`; plugin Maven/Gradle có thể tự cấu hình bước này. JaCoCo đã hỗ trợ chính thức class file Java 21 từ phiên bản 0.8.11; với dự án hiện tại nên dùng một bản phát hành còn được duy trì và hỗ trợ Java 21, thay vì cố định vào bản tối thiểu nếu đã có bản sửa lỗi mới hơn.
+JaCoCo measures coverage by instrumenting bytecode. The agent is usually loaded into the test JVM via `-javaagent`; Maven/Gradle plugins can configure this step automatically. JaCoCo officially supports Java 21 class files starting from version 0.8.11; for current projects, use a maintained release supporting Java 21 rather than pinning to the minimum version if newer bug-fix releases exist.
 
 ### Maven
 
-JaCoCo Maven Plugin thường dùng goal `prepare-agent` để thêm `-javaagent` vào JVM chạy test và thu file execution data:
+The JaCoCo Maven Plugin commonly uses the `prepare-agent` goal to add `-javaagent` to the test JVM and collect execution data files:
 
 ```xml
 <plugin>
@@ -126,60 +126,60 @@ JaCoCo Maven Plugin thường dùng goal `prepare-agent` để thêm `-javaagent
 </plugin>
 ```
 
-`${jacoco.version}` nên được quản lý tập trung trong Maven properties hoặc version catalog của dự án. Nếu test plugin tự khai báo `argLine`, phải giữ tham số agent JaCoCo được inject bởi `prepare-agent`; cấu hình `argLine` ghi đè có thể làm mất coverage.
+`${jacoco.version}` should be managed centrally in Maven properties or the project's version catalog. If the test plugin declares `argLine` itself, preserve the JaCoCo agent argument injected by `prepare-agent`; an overwriting `argLine` configuration can cause coverage loss.
 
 ### Gradle
 
-Với Gradle, dùng plugin JaCoCo tương thích với Gradle/JDK của dự án và chạy task test trước task report. Plugin quản lý agent và execution data theo task. Không thêm thủ công một JaCoCo `-javaagent` thứ hai nếu plugin đã cấu hình agent cho test JVM.
+With Gradle, use a JaCoCo plugin compatible with the project's Gradle/JDK versions and run the test task before the report task. The plugin manages the agent and execution data per task. Do not manually add a second JaCoCo `-javaagent` if the plugin already configures the agent for the test JVM.
 
-### Các điểm xác minh
+### Verification points
 
-- Agent có được truyền vào đúng forked test JVM không?
-- File execution data có được tạo sau khi test chạy không?
-- Report có phân tích được class file Java 21 không?
-- Các lớp được instrument có phải cùng phiên bản bytecode với class file dùng để tạo report không?
-- Có class bị exclude hoặc loader không được agent instrument theo cấu hình không?
-- Khi chạy cùng Mockito/APM agent, coverage có thay đổi bất thường không?
+- Is the agent passed to the exact forked test JVM?
+- Is the execution data file generated after tests run?
+- Can the report parse Java 21 class files?
+- Are the instrumented classes the exact same bytecode version as the class files used to generate the report?
+- Are classes excluded or loaders skipped by the agent according to configuration?
+- When running alongside Mockito/APM agents, does coverage change unexpectedly?
 
-Coverage thấp bất thường có thể do test không thực thi code, do class bị exclude, do agent không được nạp vào đúng process hoặc do xung đột instrumentation. Không vội kết luận là lỗi của JaCoCo chỉ từ một báo cáo thiếu dữ liệu.
+Unusually low coverage can occur because tests do not execute the code, classes are excluded, the agent is not loaded into the right process, or instrumentation conflicts arise. Do not jump to blaming JaCoCo based solely on a report with missing data.
 
-## 5. Kiểm tra profiler: JFR và native profiler
+## 5. Checking profilers: JFR and native profilers
 
-Profiler không nhất thiết phải là Java agent. Phân biệt cơ chế nạp sẽ giúp tránh áp dụng nhầm chính sách dynamic agent loading.
+A profiler does not necessarily have to be a Java agent. Distinguishing loading mechanisms avoids misapplying dynamic agent loading policies.
 
 ### Java Flight Recorder (JFR)
 
-JFR được tích hợp trong JDK, có thể bắt đầu ghi khi khởi động:
+JFR is built into the JDK and can start recording at launch:
 
 ```shell
 java -XX:StartFlightRecording=filename=profile.jfr,dumponexit=true -jar app.jar
 ```
 
-Hoặc điều khiển recording của tiến trình đang chạy bằng `jcmd` nếu môi trường và quyền vận hành cho phép:
+Or control recording on a running process with `jcmd` if environment and operational permissions allow:
 
 ```shell
 jcmd <PID> JFR.start name=profile settings=profile duration=60s filename=profile.jfr
 ```
 
-JFR không cần tự attach một Java agent chỉ để ghi recording thông thường. Vì vậy, JEP 451 không nên bị hiểu là cấm mọi hình thức profiling động; hãy phân biệt JFR với profiler dựa trên agent.
+JFR does not need to self-attach a Java agent merely to record standard recordings. Therefore, JEP 451 should not be misunderstood as banning all forms of dynamic profiling; distinguish JFR from agent-based profilers.
 
-### async-profiler và JVM TI/native agent
+### async-profiler and JVM TI/native agents
 
-Một số profiler như async-profiler có thể khởi động native agent ngay từ đầu bằng `-agentpath`, hoặc dùng công cụ attach để gắn vào JVM đang chạy. Cách attach động có thể chịu cảnh báo/chính sách của JEP 451 vì đây là JVM TI agent được nạp vào tiến trình đã chạy.
+Some profilers such as async-profiler can start a native agent upfront via `-agentpath`, or use an attach tool to attach to a running JVM. Dynamic attach may be subject to JEP 451 warnings/policies because it is a JVM TI agent loaded into an already-running process.
 
-Khi kiểm tra profiler, xác minh:
+When checking a profiler, verify:
 
-- Binary/native library phù hợp OS, CPU architecture và JDK.
-- Quyền truy cập perf events, kernel interfaces và container capabilities nếu profiler yêu cầu.
-- Cách khởi chạy là startup (`-agentpath`) hay dynamic attach.
-- Profiler có hỗ trợ virtual threads và loại sự kiện cần đo trong phiên bản đang dùng không.
-- Overhead khi profiling có chấp nhận được với workload đại diện không.
+- The binary/native library matches OS, CPU architecture, and JDK.
+- Permissions for perf events, kernel interfaces, and container capabilities if required by the profiler.
+- Whether launch is startup (`-agentpath`) or dynamic attach.
+- Whether the profiler supports virtual threads and the event types to be measured in the version used.
+- Whether profiling overhead is acceptable for representative workloads.
 
-Không dùng số liệu từ một lần profiling có instrumentation nặng để đại diện trực tiếp cho latency production. So sánh với baseline không bật profiler và ghi rõ cấu hình thu thập.
+Do not use numbers from a heavy-instrumentation profiling run directly to represent production latency. Compare against a baseline without the profiler enabled and document the collection configuration.
 
-## 6. Kiểm tra APM agent
+## 6. Checking APM agents
 
-APM agent thường dùng Java agent để instrument framework và thư viện phổ biến, ví dụ HTTP server/client, JDBC, messaging và logging. Cách triển khai thông dụng là thêm `-javaagent` vào JVM command line:
+APM agents commonly use Java agents to instrument popular frameworks and libraries, such as HTTP servers/clients, JDBC, messaging, and logging. The usual deployment approach adds `-javaagent` to the JVM command line:
 
 ```shell
 java -javaagent:/opt/agents/opentelemetry-javaagent.jar \
@@ -187,133 +187,133 @@ java -javaagent:/opt/agents/opentelemetry-javaagent.jar \
      -jar app.jar
 ```
 
-Với OpenTelemetry Java agent hoặc agent của nhà cung cấp APM khác, cần kiểm tra ma trận hỗ trợ JDK, framework, thư viện client/server, servlet container và database driver. Một agent có thể hỗ trợ Java 21 nhưng chưa instrument một phiên bản framework hoặc thư viện cụ thể.
+For the OpenTelemetry Java agent or other APM vendor agents, check the support matrix for JDK, frameworks, client/server libraries, servlet containers, and database drivers. An agent may support Java 21 while not yet instrumenting a specific framework or library version.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Agent startup có được truyền vào đúng process/container không?
-- Agent có log lỗi khi transform một class hoặc không tìm thấy instrumentation module không?
-- Các span inbound/outbound, database và messaging có xuất hiện đúng không?
-- Context propagation có được giữ qua executor, CompletableFuture và virtual threads theo cách agent hỗ trợ không?
-- Có duplicate span hoặc double instrumentation khi dùng đồng thời agent và manual instrumentation không?
-- Agent có làm thay đổi latency, allocation rate hoặc startup time vượt ngân sách không?
+- Is the startup agent passed to the right process/container?
+- Does the agent log errors when transforming a class or fail to find instrumentation modules?
+- Do inbound/outbound, database, and messaging spans appear accurately?
+- Is context propagation preserved across executors, CompletableFuture, and virtual threads as supported by the agent?
+- Are there duplicate spans or double instrumentation when using both an agent and manual instrumentation?
+- Does the agent increase latency, allocation rate, or startup time beyond budget?
 
-Không kết luận APM hoạt động chỉ vì ứng dụng khởi động được. Hãy tạo request đại diện và kiểm tra trace/metric/log thực sự đến backend quan sát, với service name và resource attributes đúng.
+Do not conclude APM is working merely because the application starts. Generate representative requests and verify traces/metrics/logs actually reach the observability backend, with the correct service name and resource attributes.
 
-## 7. Kiểm tra nhiều agent trong cùng một JVM
+## 7. Testing multiple agents in the same JVM
 
-Mocking, coverage và APM có thể cùng instrument một lớp. JVM gọi transformer theo các nhóm capability (retransformation-incapable/capable và Java/native), rồi theo thứ tự đăng ký trong từng nhóm; kết quả bytecode được chuyển tiếp qua chuỗi transformer. Vì vậy, agent có thể hoạt động riêng nhưng xung đột khi chạy chung.
+Mocking, coverage, and APM tools can instrument the same class. The JVM invokes transformers grouped by capability (retransformation-incapable/capable and Java/native), and then in registration order within each group; the resulting bytecode flows through the transformer chain. Consequently, agents may work individually yet conflict when run together.
 
-Các dạng xung đột có thể gặp:
+Possible forms of conflict:
 
-- Một transformer thay đổi cấu trúc method hoặc class theo cách transformer sau không xử lý được.
-- Agent không khai báo hoặc không hỗ trợ retransformation nhưng công cụ khác yêu cầu retransformation.
-- Agent bỏ qua lớp do class loader, package hoặc include/exclude filter.
-- Một công cụ instrument class trước, công cụ khác chỉ nhận bytecode đã được biến đổi.
-- Nhiều agent tạo overhead CPU/allocation hoặc thay đổi timing làm test nhạy với thời gian bị flaky.
+- One transformer alters method or class structure in a way a subsequent transformer cannot handle.
+- An agent does not declare or support retransformation while another tool requires retransformation.
+- An agent skips classes due to class loader, package, or include/exclude filters.
+- One tool instruments a class first, and another tool only receives already-transformed bytecode.
+- Multiple agents introduce CPU/allocation overhead or alter timing, making timing-sensitive tests flaky.
 
-Hãy thử theo từng bước:
+Test step by step:
 
-1. Chạy test không agent để có baseline.
-2. Chạy chỉ mocking agent.
-3. Chạy chỉ coverage agent.
-4. Chạy chỉ APM/profiler nếu phù hợp với môi trường test.
-5. Chạy các tổ hợp cần có trong pipeline thật.
-6. Nếu tổ hợp lỗi, đổi thứ tự startup agent có chủ đích và kiểm tra tài liệu của từng công cụ; không giả định đổi thứ tự luôn sửa được xung đột.
+1. Run tests with no agents to establish a baseline.
+2. Run with only the mocking agent.
+3. Run with only the coverage agent.
+4. Run with only the APM/profiler if appropriate for the test environment.
+5. Run the combinations required in the real pipeline.
+6. If a combination fails, intentionally adjust startup agent ordering and check each tool's documentation; do not assume changing order always resolves conflicts.
 
-Nhiều `-javaagent` có thể xuất hiện trên cùng command line. Thứ tự cấu hình có thể ảnh hưởng thứ tự transformer và hành vi instrumentation, nên phải giữ ổn định giữa local, CI và production nếu cần so sánh kết quả.
+Multiple `-javaagent` options can appear on the same command line. Configuration order can affect transformer order and instrumentation behavior, so keep it consistent across local, CI, and production when results need to be compared.
 
-## 8. Kiểm tra đúng JVM chạy test hoặc ứng dụng
+## 8. Checking the exact JVM running tests or applications
 
-Một dự án có thể có nhiều JVM process: Gradle daemon, Maven process, forked test worker, application process và profiler controller. Cấu hình agent vào sai process là nguyên nhân phổ biến khiến công cụ không hoạt động hoặc warning vẫn xuất hiện.
+A project can involve multiple JVM processes: Gradle daemon, Maven process, forked test worker, application process, and profiler controller. Configuring the agent on the wrong process is a common reason tools fail to work or warnings persist.
 
-Kiểm tra runtime:
+Verify runtime:
 
 ```shell
 java -version
 ```
 
-Kiểm tra command line của JVM đích bằng `jcmd`:
+Check the target JVM's command line using `jcmd`:
 
 ```shell
 jcmd <PID> VM.command_line
 jcmd <PID> VM.flags
 ```
 
-Với Gradle, xem log thực thi task test và cấu hình `Test.jvmArgs`; với Maven, kiểm tra cấu hình Surefire/Failsafe và `argLine`. Không dựa vào `JAVA_HOME` một mình nếu build tool hoặc CI image có thể dùng một Java executable khác.
+For Gradle, check test task execution logs and `Test.jvmArgs` configuration; for Maven, inspect Surefire/Failsafe configuration and `argLine`. Do not rely on `JAVA_HOME` alone if the build tool or CI image might invoke a different Java executable.
 
-Đối với test forked, `-javaagent` phải có trong command line của test worker. Đối với APM/profiler production, agent phải được gắn vào JVM service thực tế, không chỉ vào shell hoặc tiến trình launcher.
+For forked tests, `-javaagent` must be present on the test worker's command line. For production APM/profilers, the agent must be attached to the actual service JVM, not merely to a shell or launcher process.
 
-## 9. Ma trận kiểm thử tương thích đề xuất
+## 9. Recommended compatibility testing matrix
 
-Nên ghi kết quả theo từng tổ hợp công cụ và chế độ nạp, ví dụ:
+Record results for each tool combination and loading mode, for example:
 
-| Kịch bản | Mocking | Coverage | Profiler/APM | Mục đích |
+| Scenario | Mocking | Coverage | Profiler/APM | Purpose |
 |---|---|---|---|---|
-| Baseline | Không | Không | Không | Xác nhận ứng dụng/test chạy thuần trên JDK 21 |
-| Mocking | Inline hoặc mock maker đang dùng | Không | Không | Kiểm tra agent, Byte Buddy và final/static mocking nếu cần |
-| Coverage | Không | JaCoCo | Không | Kiểm tra class file 65, execution data và report |
-| Observability | Không | Không | APM startup agent hoặc JFR | Kiểm tra telemetry và overhead |
-| Combined test | Có | Có | Theo pipeline | Phát hiện xung đột transformer và agent order |
-| Dynamic attach disabled | Công cụ như pipeline | Theo pipeline | Theo pipeline | Chạy với `-XX:-EnableDynamicAgentLoading` để tìm self-attach |
+| Baseline | None | None | None | Confirm application/tests run cleanly on JDK 21 |
+| Mocking | Inline or active mock maker | None | None | Verify agent, Byte Buddy, and final/static mocking if needed |
+| Coverage | None | JaCoCo | None | Verify class file 65, execution data, and report |
+| Observability | None | None | APM startup agent or JFR | Verify telemetry and overhead |
+| Combined test | Yes | Yes | Per pipeline | Detect transformer conflicts and agent ordering issues |
+| Dynamic attach disabled | Tools per pipeline | Per pipeline | Per pipeline | Run with `-XX:-EnableDynamicAgentLoading` to find self-attach |
 
-Mỗi lần chạy nên ghi lại:
+For each run, record:
 
-- JDK vendor, version/update và OS/architecture.
-- Phiên bản mocking framework, Byte Buddy/ASM, JaCoCo, profiler và APM agent.
-- Command line thực tế của JVM chạy test/application.
-- Warning JEP 451, lỗi agent, lỗi transform hoặc verifier.
-- Test pass/fail, coverage, trace/metric nhận được và thời gian thực thi.
-- CPU, memory và latency khi bật/tắt từng agent nếu cần đánh giá overhead.
+- JDK vendor, version/update, and OS/architecture.
+- Versions of mocking framework, Byte Buddy/ASM, JaCoCo, profiler, and APM agent.
+- Actual command line of the JVM running tests/application.
+- JEP 451 warnings, agent errors, transform errors, or verifier errors.
+- Test pass/fail, coverage, received traces/metrics, and execution time.
+- CPU, memory, and latency with each agent enabled/disabled if evaluating overhead.
 
-## 10. Quy trình xử lý warning hoặc lỗi instrumentation
+## 10. Workflow for resolving warnings or instrumentation errors
 
-Khi test hoặc ứng dụng xuất hiện warning JEP 451, `VerifyError`, coverage thiếu hoặc APM không có trace, đi theo trình tự:
+When tests or the application exhibit JEP 451 warnings, `VerifyError`, missing coverage, or missing APM traces, follow this sequence:
 
-1. **Xác định process:** tìm JVM nào phát warning và kiểm tra command line thực tế.
-2. **Xác định agent:** đọc path trong warning/log và truy ra thư viện hoặc plugin khởi tạo attach.
-3. **Kiểm tra phiên bản:** xác minh công cụ hỗ trợ JDK 21, class file version 65 và framework đang dùng.
-4. **Chuyển sang startup agent nếu có:** thêm `-javaagent` hoặc `-agentpath` vào đúng JVM process.
-5. **Thử tắt dynamic loading:** chạy test/staging với `-XX:-EnableDynamicAgentLoading` để tìm phụ thuộc còn sót.
-6. **Cô lập agent:** chạy từng công cụ riêng, sau đó thêm dần các agent còn lại.
-7. **Kiểm tra transform/module/class loader:** đọc log của agent, xác định class bị bỏ qua hoặc lỗi truy cập.
-8. **Đo lại:** xác nhận chức năng mocking, coverage, profiling và telemetry; đo overhead khi các agent cùng hoạt động.
+1. **Identify the process:** locate which JVM emits the warning and check its actual command line.
+2. **Identify the agent:** read the path in warnings/logs and trace it back to the library or plugin initiating attach.
+3. **Check versions:** verify tools support JDK 21, class file version 65, and the frameworks in use.
+4. **Switch to startup agent if available:** add `-javaagent` or `-agentpath` to the exact JVM process.
+5. **Try disabling dynamic loading:** run tests/staging with `-XX:-EnableDynamicAgentLoading` to locate remaining dependencies.
+6. **Isolate agents:** run each tool separately, then add the remaining agents incrementally.
+7. **Check transforms/modules/class loaders:** read agent logs to identify skipped classes or access errors.
+8. **Re-measure:** confirm mocking, coverage, profiling, and telemetry functionality; measure overhead when agents operate together.
 
-Chỉ bật `-XX:+EnableDynamicAgentLoading` trên HotSpot khi dynamic attach là yêu cầu vận hành có chủ đích và công cụ chưa thể chuyển sang startup mode. Flag này phải nằm trên command line của JVM đích; thêm nó vào JVM chạy công cụ attach không thay đổi chính sách của process được attach.
+Only enable `-XX:+EnableDynamicAgentLoading` on HotSpot when dynamic attach is an intentional operational requirement and the tool cannot yet move to startup mode. This flag must be on the target JVM's command line; adding it to the JVM running the attach tool does not change the policy of the target process.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Warning “A Java agent has been loaded dynamically” khi chạy test | Mocking framework hoặc dependency tự attach agent | Cập nhật framework và cấu hình agent startup nếu được hỗ trợ |
-| Mockito inline mock không khởi tạo trên JDK mới | Agent/Byte Buddy attach hoặc phiên bản không tương thích | Cấu hình Mockito startup agent và cập nhật dependency đồng bộ |
-| `UnsupportedClassVersionError` hoặc lỗi parse class | Công cụ không hiểu class file Java 21 | Nâng công cụ bytecode/agent lên bản hỗ trợ class file 65 |
-| JaCoCo không tạo execution data | Agent không vào test JVM, task không chạy hoặc cấu hình `argLine` bị ghi đè | Kiểm tra test process, plugin execution và command line |
-| JaCoCo report báo class không khớp | Execution data và class file report không cùng build hoặc bytecode đã thay đổi | Dùng class file đúng build, clean/rebuild và kiểm tra transformer khác |
-| Profiler không attach được | Dynamic loading bị tắt, thiếu quyền OS hoặc native library không tương thích | Kiểm tra JDK flag, quyền và binary đúng nền tảng; cân nhắc startup agent/JFR |
-| APM agent chạy nhưng không có trace | Instrumentation module không hỗ trợ framework hoặc export cấu hình sai | Kiểm tra agent log, supported libraries, endpoint và resource attributes |
-| Một agent chạy riêng nhưng lỗi khi kết hợp | Transformer order, retransformation hoặc class loader xung đột | Thử từng tổ hợp và theo dõi lỗi transform/verifier |
-| `-XX:-EnableDynamicAgentLoading` làm test fail | Có công cụ đang phụ thuộc self-attach | Chuyển sang startup agent hoặc thay cách mock/instrument phù hợp |
-| Thêm `-javaagent` nhưng warning vẫn còn | Flag vào sai JVM hoặc vẫn còn agent khác tự attach | Kiểm tra PID, command line và stack trace từ `jdk.instrument.traceUsage` |
+| Warning "A Java agent has been loaded dynamically" when running tests | Mocking framework or dependency self-attaches an agent | Update framework and configure startup agent if supported |
+| Mockito inline mocks fail to initialize on newer JDK | Incompatible agent/Byte Buddy attach or version | Configure Mockito startup agent and update dependencies together |
+| `UnsupportedClassVersionError` or class parse error | Tool does not understand Java 21 class files | Upgrade bytecode/agent tool to a version supporting class file 65 |
+| JaCoCo produces no execution data | Agent missing from test JVM, task did not run, or `argLine` overwritten | Check test process, plugin execution, and command line |
+| JaCoCo report reports mismatched classes | Execution data and report class files come from different builds or bytecode changed | Use class files from the exact build, clean/rebuild, and check other transformers |
+| Profiler fails to attach | Dynamic loading disabled, missing OS privileges, or incompatible native library | Check JDK flags, permissions, and platform binary; consider startup agent/JFR |
+| APM agent runs but produces no traces | Instrumentation module does not support framework or export misconfigured | Check agent logs, supported libraries, endpoint, and resource attributes |
+| Agents work individually but fail when combined | Transformer ordering, retransformation, or class loader conflict | Test combinations incrementally and monitor transform/verifier errors |
+| `-XX:-EnableDynamicAgentLoading` causes tests to fail | A tool relies on self-attach | Switch to startup agent or adjust mocking/instrumentation approach |
+| Added `-javaagent` but warning persists | Flag went to wrong JVM or another agent still self-attaches | Check PID, command line, and stack trace via `jdk.instrument.traceUsage` |
 
-## 12. Checklist triển khai Java 21
+## 12. Java 21 deployment checklist
 
-- Xác nhận JDK 21 thực tế của application process và test worker.
-- Dùng các phiên bản mocking/coverage/profiler/APM có hỗ trợ Java 21 và class file version 65.
-- Xác định công cụ nào dùng startup Java agent, JVM TI agent, dynamic attach hoặc JFR.
-- Cấu hình startup agent cho Mockito inline mocking khi framework yêu cầu instrumentation.
-- Để plugin JaCoCo quản lý agent và giữ lại JVM arguments mà plugin inject.
-- Ưu tiên JFR hoặc startup native agent cho profiling theo cách phù hợp với công cụ.
-- Cấu hình APM Java agent trong command line của service và xác minh telemetry end-to-end.
-- Chạy từng agent riêng rồi chạy tổ hợp để phát hiện xung đột transformer.
-- Kiểm tra class loader, module access, retransformation và native OS/architecture support.
-- Thử `-XX:-EnableDynamicAgentLoading` trong CI/staging để phát hiện phụ thuộc self-attach.
-- Chỉ opt-in dynamic loading khi có nhu cầu serviceability rõ ràng và được quản lý.
-- Đo overhead, latency, startup time và độ ổn định khi bật đầy đủ agent.
+- Confirm the actual JDK 21 runtime of the application process and test worker.
+- Use mocking/coverage/profiler/APM versions that support Java 21 and class file version 65.
+- Identify which tools use startup Java agents, JVM TI agents, dynamic attach, or JFR.
+- Configure a startup agent for Mockito inline mocking when the framework requires instrumentation.
+- Let the JaCoCo plugin manage its agent and preserve JVM arguments injected by the plugin.
+- Prefer JFR or a startup native agent for profiling as appropriate for the tool.
+- Configure the APM Java agent in the service's command line and verify telemetry end-to-end.
+- Run each agent individually first and then in combination to detect transformer conflicts.
+- Verify class loaders, module access, retransformation, and native OS/architecture support.
+- Try `-XX:-EnableDynamicAgentLoading` in CI/staging to detect self-attach dependencies.
+- Only opt in to dynamic loading when there is a clear, managed serviceability need.
+- Measure overhead, latency, startup time, and stability with all agents enabled.
 
-Tính tương thích của mocking, coverage, profiler và APM trên Java 21 phụ thuộc cả phiên bản công cụ lẫn cách agent được nạp vào đúng JVM. Hãy xác nhận hỗ trợ class file 65, kiểm tra dynamic attach theo JEP 451, cấu hình startup agent khi có thể và chạy thử từng công cụ trước khi kết hợp. Quy trình này giúp phát hiện sớm lỗi bytecode, warning, xung đột transformer và thiếu telemetry trong CI hoặc production.
+Compatibility of mocking, coverage, profilers, and APMs on Java 21 depends on both tool versions and how agents are loaded into the right JVM. Confirm class file 65 support, check dynamic attach under JEP 451, configure startup agents when possible, and test tools individually before combining them. This workflow catches bytecode errors, warnings, transformer conflicts, and missing telemetry early in CI or production.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 451 — Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451)
 - [Oracle JDK 21 Release Notes — Dynamic Agent Loading](https://www.oracle.com/java/technologies/javase/21-relnote-issues.html)

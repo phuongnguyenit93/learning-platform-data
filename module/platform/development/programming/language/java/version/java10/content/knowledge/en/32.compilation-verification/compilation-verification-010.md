@@ -1,8 +1,8 @@
-# Kiểm thử dương và kiểm thử lỗi biên dịch cho các trường hợp `var`
+# Positive and Compile-Negative Testing for `var` Cases
 
-## 1. Bài học: kiểm chứng quy tắc Java, không chỉ nhìn ví dụ chạy được
+## 1. Lesson Focus: Verifying Java Rules, Not Only Looking at Passing Examples
 
-Từ **Java 10**, **JEP 286 — Local-Variable Type Inference** cho phép viết:
+Since **Java 10**, **JEP 286 — Local-Variable Type Inference** allows writing:
 
 ~~~java
 var count = 10;
@@ -10,43 +10,43 @@ var title = "Java";
 var numbers = java.util.List.of(1, 2, 3);
 ~~~
 
-Ở đây `var` không có nghĩa biến mang kiểu động. **`javac` xác định kiểu tĩnh của local variable từ initializer**, và mọi phép sử dụng/gán về sau vẫn được kiểm tra như khi viết kiểu tường minh.
+Here `var` does not mean the variable is dynamically typed. **`javac` infers the local variable's static type from its initializer**, and every subsequent use or assignment is still checked just as when writing explicit types.
 
-Ví dụ:
+Example:
 
 ~~~java
-var value = 10;  // kiểu int
-value = 20;      // Hợp lệ
-value = "ten";   // Lỗi biên dịch: String không thể gán cho int
+var value = 10;  // type int
+value = 20;      // Valid
+value = "ten";   // Compile error: String cannot be assigned to int
 ~~~
 
-Trong chủ đề **“Biên dịch và kiểm chứng”**, đề mục **“Kiểm thử dương và kiểm thử lỗi biên dịch cho các trường hợp var”** đòi hỏi phân biệt rõ:
+Under **"Compilation and Verification"**, the topic **"Positive and Compile-Negative Testing for `var` Cases"** requires distinguishing clearly:
 
-- **Positive compile test:** một chương trình/đoạn Java **hợp lệ** phải được compiler **chấp nhận**. Khi có `main`, có thể kiểm tra thêm stdout và hành vi runtime.
-- **Negative compile test:** một đoạn Java **cố ý vi phạm JLS** phải bị compiler **từ chối** và sinh diagnostic **ERROR**. Bị từ chối như mong đợi là **PASS của ca âm**.
-- **Compiler/tooling failure:** lệnh compile không chạy được, sai classpath, không hỗ trợ `--release` hay thiếu quyền tạo output là lỗi **hạ tầng kiểm thử**, không tự động chứng minh mã Java sai theo rule.
-- **Runtime test:** chỉ áp dụng cho những source đã biên dịch; không thể “chạy” một fixture đang được thiết kế để compile fail.
+- **Positive compile test:** a **valid** Java program/snippet must be **accepted** by the compiler. When it has `main`, you can also verify stdout and runtime behavior.
+- **Negative compile test:** a Java snippet **intentionally violating the JLS** must be **rejected** by the compiler and emit an **ERROR** diagnostic. Being rejected as expected counts as a **PASS for the negative case**.
+- **Compiler/tooling failure:** failing to launch `javac`, wrong classpath, unsupported `--release`, or lacking permission to write output are **test infrastructure failures**, not proof that the Java code violated a language rule.
+- **Runtime test:** applies only to compiled sources; you cannot "run" a fixture designed to fail compilation.
 
-Bài ưu tiên kiến thức **hiện còn hiệu lực ở Java 17/21/25/26**, và nêu rõ phần nào là Java 10, phần nào được bổ sung ở Java 11. Toàn bộ ví dụ có thể dùng trên JDK hiện đại; bộ lab đã được thử bằng **OpenJDK 24.0.2**.
+This lesson prioritizes knowledge **still valid in Java 17/21/25/26**, clearly stating what belongs to Java 10 and what was added in Java 11. All examples work on modern JDKs; the lab suite was tested on **OpenJDK 24.0.2**.
 
-### Mục tiêu cần đạt
+### Target Outcomes
 
-1. Giải thích được `var` là **restricted type name**, không phải dynamic typing và cũng không cấm mọi identifier tên `var`.
-2. Liệt kê chính xác vị trí cho phép local `var`: block, basic `for`, enhanced `for` và try-with-resources.
-3. Viết positive tests cho primitives, String, List, generics, array, `final var` và các vòng lặp.
-4. Viết negative tests cho `null` không có kiểu, không có initializer, nhiều declarators, array initializer rời, bracket pairs và self-reference.
-5. Chứng minh `var` **không** là kiểu của field, return type, ordinary method parameter hoặc catch parameter.
-6. Phân biệt lambda `var` được thêm ở **Java 11 (JEP 323)** với local `var` của **Java 10 (JEP 286)**.
-7. Hiểu target type của lambda và method reference, tránh `var f = () -> ...`.
-8. Xác minh kiểu generic khi viết `var list = new ArrayList<>()`.
-9. Dùng `javac --release` để kiểm tra chính xác ranh giới version.
-10. Chạy harness Java 17+ dùng **`javax.tools.JavaCompiler`** và `DiagnosticCollector` cho **18 ca dương, 18 ca âm**.
-11. Dùng kết quả compiler và diagnostics thay vì hard-code thông báo lỗi tiếng Anh theo một JDK.
-12. Tách fixture compile-fail khỏi source set chính trong CI.
+1. Explain that `var` is a **restricted type name**, not dynamic typing, and does not forbid all identifiers named `var`.
+2. List the exact permitted locations for local `var`: blocks, basic `for`, enhanced `for`, and try-with-resources.
+3. Write positive tests for primitives, `String`, `List`, generics, arrays, `final var`, and loops.
+4. Write negative tests for untyped `null`, missing initializers, multiple declarators, bare array initializers, bracket pairs, and self-references.
+5. Prove `var` is **not** valid as a field type, return type, ordinary method parameter, or catch parameter.
+6. Distinguish lambda `var` added in **Java 11 (JEP 323)** from local `var` in **Java 10 (JEP 286)**.
+7. Understand target typing for lambdas and method references, avoiding `var f = () -> ...`.
+8. Verify the generic type inferred for `var list = new ArrayList<>()`.
+9. Use `javac --release` to test exact version boundaries.
+10. Run a Java 17+ harness using **`javax.tools.JavaCompiler`** and `DiagnosticCollector` across **18 positive and 18 negative cases**.
+11. Assert compiler outcomes and diagnostics rather than hardcoding English error strings from a single JDK.
+12. Isolate compile-fail fixtures from the main source set in CI.
 
-## 2. `var` được xác định kiểu vào lúc nào?
+## 2. When Is `var` Typed?
 
-Trong:
+In:
 
 ~~~java
 var number = 42;
@@ -54,7 +54,7 @@ var name = "Java";
 var labels = java.util.List.of("A", "B");
 ~~~
 
-kiểu static lần lượt là `int`, `String` và `List<String>`. Compiler chỉ dựa vào **kiểu của initializer**, không phân tích các câu lệnh gán về sau để chọn một kiểu rộng hơn.
+the static types are `int`, `String`, and `List<String>`, respectively. The compiler inspects only the **initializer's type**, without analyzing subsequent assignments to pick a wider type.
 
 ~~~java
 var amount = 1;      // int
@@ -62,29 +62,29 @@ amount = 2;          // OK
 amount = 3.14;       // ERROR
 ~~~
 
-Muốn biến có thể chứa những giá trị kiểu `Number` khác nhau thì định nghĩa type phù hợp:
+If a variable must hold different `Number` values, declare the appropriate type:
 
 ~~~java
 Number amount = 1;
 amount = 3.14;       // OK
 ~~~
 
-**`var` không thể dùng thay cho `Object` mọi nơi.** Kiểu của initializer có thể là một generic type, intersection type, anonymous class type hoặc loại suy ra khác theo JLS; vẫn có các ràng buộc type-safe rõ ràng.
+**`var` cannot replace `Object` everywhere.** An initializer's type may be a generic type, intersection type, anonymous class type, or other inferred type per the JLS; strict type-safety constraints still apply.
 
-### 2.1. `var` là restricted type name
+### 2.1. `var` Is a Restricted Type Name
 
-`var` là **restricted type name** trong Java, không phải keyword thông thường cấm sử dụng ở mọi nơi. Điều này có nghĩa hai câu lệnh sau có thể hợp lệ ở vị trí local variable:
+`var` is a **restricted type name** in Java, not an ordinary keyword forbidden everywhere. That means both statements below are valid in local-variable positions:
 
 ~~~java
 int var = 5;
 var var = 10;
 ~~~
 
-Ở dòng thứ hai, chữ `var` thứ nhất yêu cầu type inference, chữ thứ hai là identifier của biến. Đây là cú pháp **hợp lệ nhưng không nên ưu tiên** về readability. Vì vậy một negative test “tên biến là `var` nên compile fail” sẽ sai về Java hiện đại.
+On the second line, the first `var` requests type inference and the second is the variable's identifier. This syntax is **valid, though discouraged** for readability. Therefore, a negative test claiming "naming a variable `var` fails compilation" is wrong about modern Java.
 
-Tuy nhiên, khai báo một class/interface có tên restricted type name `var` lại bị hạn chế theo quy tắc tên kiểu. Phân biệt chính xác **vị trí cú pháp** thay vì kết luận từ chuỗi chữ cái.
+However, declaring a class or interface named with the restricted type name `var` is prohibited under type-naming rules. Always check the exact **syntactic position** rather than judging by the character sequence alone.
 
-### 2.2. Local type inference không phải keyword dùng trong mọi vị trí
+### 2.2. Local Type Inference Is Not a Keyword Permitted Everywhere
 
 ~~~java
 class Example {
@@ -94,7 +94,7 @@ class Example {
 }
 ~~~
 
-Khi viết APIs, phải dùng kiểu rõ ràng cho fields/parameters/returns:
+When designing APIs, write explicit types for fields, parameters, and return types:
 
 ~~~java
 class Example {
@@ -110,44 +110,44 @@ class Example {
 }
 ~~~
 
-Java 11 cho phép `var` ở **lambda parameters** là một trường hợp **khác** với ordinary method parameters; không mở rộng suy luận lambda sang phương thức bình thường.
+Java 11's allowance of `var` in **lambda parameters** is a **distinct** rule from ordinary method parameters; do not generalize lambda parameter inference to regular methods.
 
-## 3. Ma trận các ca dương
+## 3. Matrix of Positive Cases
 
-| Ca | Vị trí / ý nghĩa | Source hợp lệ | Chứng cứ cần xem |
+| Case | Position / Meaning | Valid Source | Evidence to Check |
 | --- | --- | --- | --- |
-| P01 | Local kiểu số nguyên | `var x = 42;` | Compiler nhận kiểu `int`. |
-| P02 | Local kiểu chuỗi | `var text = "Java";` | Compiler nhận `String`. |
-| P03 | List generic | `var xs = List.of("A", "B");` | `xs.get(0)` dùng như `String`. |
-| P04 | Classic `for` | `for (var i = 0; i < 3; i++)` | Local kiểu `int`. |
-| P05 | Enhanced `for` | `for (var s : List.of("A"))` | Kiểu phần tử `String`. |
-| P06 | Try-with-resources | `try (var r = new StringReader("x"))` | `r` là resource `AutoCloseable`. |
-| P07 | `final var` | `final var n = 5;` | Suy `int` và không gán lại. |
-| P08 | Tạo array có kiểu | `var arr = new int[]{1,2};` | Suy kiểu `int[]`. |
-| P09 | Lambda có `var` + target | `Function<String,Integer> f=(var s)->s.length();` | Hợp lệ từ Java 11. |
-| P10 | Nhiều lambda `var` | `BiFunction<...> f=(var a,var b)->a+b;` | Không pha trộn kiểu. |
-| P11 | `var` làm tên biến | `var var = 10;` | Hợp lệ cú pháp. |
-| P12 | Generic tường minh | `var xs=new ArrayList<String>();` | `ArrayList<String>`. |
-| P13 | Diamond không có generic target | `var xs=new ArrayList<>();` | `ArrayList<Object>` trong ca này; `get` trả Object. |
-| P14 | Cast `null` rõ kiểu | `var s=(String)null;` | Suy kiểu `String`, giá trị có thể null. |
-| P15 | Method reference có target | `Function<String,Integer> f=String::length;` | Hợp lệ. |
-| P16 | Cast method reference | `var f=(Function<String,Integer>)String::length;` | Hợp lệ. |
-| P17 | `--release 10` | `var x=1;` | Local `var` từ Java 10. |
-| P18 | `--release 9` control | `int x=1;` | Source hợp lệ ngay cả trước Java 10. |
+| P01 | Integer local | `var x = 42;` | Compiler infers `int`. |
+| P02 | String local | `var text = "Java";` | Compiler infers `String`. |
+| P03 | Generic `List` | `var xs = List.of("A", "B");` | `xs.get(0)` used as `String`. |
+| P04 | Classic `for` | `for (var i = 0; i < 3; i++)` | Local inferred as `int`. |
+| P05 | Enhanced `for` | `for (var s : List.of("A"))` | Element type `String`. |
+| P06 | Try-with-resources | `try (var r = new StringReader("x"))` | `r` is an `AutoCloseable` resource. |
+| P07 | `final var` | `final var n = 5;` | Infers `int` and forbids reassignment. |
+| P08 | Typed array creation | `var arr = new int[]{1,2};` | Infers `int[]`. |
+| P09 | Lambda `var` with target | `Function<String,Integer> f=(var s)->s.length();` | Valid since Java 11. |
+| P10 | Multiple lambda `var`s | `BiFunction<...> f=(var a,var b)->a+b;` | No mixing parameter styles. |
+| P11 | `var` as variable name | `var var = 10;` | Syntactically valid. |
+| P12 | Explicit generic | `var xs=new ArrayList<String>();` | `ArrayList<String>`. |
+| P13 | Diamond without generic target | `var xs=new ArrayList<>();` | `ArrayList<Object>` here; `get` returns `Object`. |
+| P14 | Typed `null` cast | `var s=(String)null;` | Infers `String`; value may be `null`. |
+| P15 | Targeted method reference | `Function<String,Integer> f=String::length;` | Valid. |
+| P16 | Casted method reference | `var f=(Function<String,Integer>)String::length;` | Valid. |
+| P17 | `--release 10` | `var x=1;` | Local `var` from Java 10. |
+| P18 | `--release 9` control | `int x=1;` | Source valid even before Java 10. |
 
-Không bắt một positive case chỉ “không báo lỗi cú pháp”; khi cần chứng minh **kiểu**, hãy thêm một phép gán có type checking:
+Do not accept a positive case merely because it "reported no syntax error"; when proving **the inferred type**, add a type-checked assignment:
 
 ~~~java
 var strings = java.util.List.of("A", "B");
-String first = strings.get(0); // kiểm tra type được suy ra
+String first = strings.get(0); // verifies inferred type
 
 var numbers = java.util.List.of(1, 2);
 Integer firstNumber = numbers.get(0);
 ~~~
 
-Hai phép gán này buộc compiler kiểm tra kiểu generic; có ý nghĩa hơn việc chỉ thấy `var strings = ...` compile.
+These two assignments force the compiler to verify the generic types, proving far more than simply compiling `var strings = ...`.
 
-### 3.1. Basic `for` và enhanced `for` có quy tắc khác nhau
+### 3.1. Basic `for` and Enhanced `for` Follow Different Rules
 
 ~~~java
 for (var i = 0; i < 3; i++) {
@@ -159,11 +159,11 @@ for (var s : java.util.List.of("A", "B")) {
 }
 ~~~
 
-Trong classic `for`, `var i = 0` là local declaration với initializer. Trong enhanced `for`, biến vòng lặp được cung cấp phần tử từ array hoặc `Iterable` mỗi lần lặp, nên không tự viết `= ...` vào `var s`. JLS có quy tắc riêng cho inferred type trong enhanced for.
+In basic `for`, `var i = 0` is a local declaration with an initializer. In enhanced `for`, the loop variable receives elements from an array or `Iterable` on each pass, so you do not write `= ...` after `var s`. The JLS defines dedicated inference rules for enhanced `for`.
 
-**Không** lấy hạn chế “local var thiếu initializer thì lỗi” rồi kết luận sai rằng `for (var x : values)` không hợp lệ.
+**Do not** take the rule "a local `var` without an initializer fails" and falsely conclude `for (var x : values)` is invalid.
 
-### 3.2. Try-with-resources
+### 3.2. Try-With-Resources
 
 ~~~java
 try (var reader = new java.io.StringReader("x")) {
@@ -171,9 +171,9 @@ try (var reader = new java.io.StringReader("x")) {
 }
 ~~~
 
-Kiểu suy ra là `StringReader`, hỗ trợ `AutoCloseable`. Java đóng resource theo try-with-resources.
+The inferred type is `StringReader`, which implements `AutoCloseable`. Java closes the resource per try-with-resources.
 
-Trường hợp sau lại phải bị từ chối:
+By contrast, the following must be rejected:
 
 ~~~java
 try (var count = 42) {
@@ -181,83 +181,83 @@ try (var count = 42) {
 }
 ~~~
 
-`int` không phải `AutoCloseable`. Điều này minh họa **initializer có kiểu hợp lệ vẫn chưa đủ** để resource declaration được chấp nhận; cần thêm điều kiện vị trí resource.
+`int` is not `AutoCloseable`. This shows **a validly typed initializer is not enough** for a resource declaration; the resource position constraint must also hold.
 
 ### 3.3. `final var`
 
 ~~~java
 final var list = new java.util.ArrayList<String>();
-list.add("A"); // OK: mutate object
+list.add("A"); // OK: mutating object
 // list = new java.util.ArrayList<>(); // ERROR: final variable
 ~~~
 
-`final` cấm gán lại reference, không khiến chính đối tượng `ArrayList` trở thành immutable.
+`final` forbids reassigning the reference, not mutating the `ArrayList` instance.
 
-## 4. Ma trận các ca âm bắt buộc
+## 4. Matrix of Mandatory Negative Cases
 
-Mỗi mảnh dưới đây **cố ý không hợp lệ**. Trong bài lab ở phần 8, từng trường hợp được biên dịch **riêng** và expected outcome là `REJECTED`.
+Each snippet below is **intentionally invalid**. In the lab in section 8, each case is compiled **separately** with expected outcome `REJECTED`.
 
-| Ca | Mã nguồn sai | Quy tắc bị vi phạm |
+| Case | Invalid Source | Violated Rule |
 | --- | --- | --- |
-| N01 | `var x;` | Local `var` thiếu initializer. |
-| N02 | `var x = null;` | `null` không có type thích hợp để suy luận. |
-| N03 | `var a=1,b=2;` | Nhiều variable declarators với `var`. |
-| N04 | `var a={1,2};` | Array initializer rời, không có array type rõ. |
-| N05 | `var a[]=new int[2];` | Brackets tại tên biến bị cấm với `var`. |
-| N06 | `var a=a;` | Tự tham chiếu biến trong initializer. |
-| N07 | `static var x=1;` | Không dùng `var` làm field type. |
-| N08 | `static var make(){return 1;}` | Không dùng `var` làm return type. |
-| N09 | `void f(var x){}` | Không dùng `var` cho ordinary method parameter. |
-| N10 | `var f=()->1;` | Lambda cần target functional interface type. |
-| N11 | `var f=String::length;` | Method reference cần target type. |
-| N12 | `(var a, String b)->a+b` | Không trộn `var` với kiểu tường minh trong cùng lambda parameter list. |
-| N13 | `var xs=new ArrayList<>(); String x=xs.get(0);` | Diamond suy `Object`, không gán cho `String`. |
-| N14 | `catch(var e){}` | `var` không hợp lệ cho catch parameter. |
-| N15 | `var x=1; x="text";` | `x` suy kiểu `int`, không dynamic. |
-| N16 | `Function<String,Integer> f=var s->s.length();` | Lambda `var` phải có cặp ngoặc `(var s)`. |
-| N17 | `var x=1;` với `--release 9` | Java 9 chưa có local-variable inference. |
-| N18 | `Function<String,Integer> f=(var s)->s.length();` với `--release 10` | Lambda var chỉ có từ Java 11. |
+| N01 | `var x;` | Local `var` missing initializer. |
+| N02 | `var x = null;` | `null` lacks a suitable type for inference. |
+| N03 | `var a=1,b=2;` | Multiple variable declarators with `var`. |
+| N04 | `var a={1,2};` | Bare array initializer without explicit array type. |
+| N05 | `var a[]=new int[2];` | Brackets on variable name forbidden with `var`. |
+| N06 | `var a=a;` | Self-reference to variable inside its initializer. |
+| N07 | `static var x=1;` | Cannot use `var` as a field type. |
+| N08 | `static var make(){return 1;}` | Cannot use `var` as a return type. |
+| N09 | `void f(var x){}` | Cannot use `var` for ordinary method parameters. |
+| N10 | `var f=()->1;` | Lambda requires a target functional interface type. |
+| N11 | `var f=String::length;` | Method reference requires a target type. |
+| N12 | `(var a, String b)->a+b` | Cannot mix `var` with explicit types in one lambda parameter list. |
+| N13 | `var xs=new ArrayList<>(); String x=xs.get(0);` | Diamond infers `Object`, cannot assign to `String`. |
+| N14 | `catch(var e){}` | `var` is invalid for catch parameters. |
+| N15 | `var x=1; x="text";` | `x` infers `int`, not dynamic. |
+| N16 | `Function<String,Integer> f=var s->s.length();` | Lambda `var` requires parentheses `(var s)`. |
+| N17 | `var x=1;` with `--release 9` | Java 9 lacks local-variable inference. |
+| N18 | `Function<String,Integer> f=(var s)->s.length();` with `--release 10` | Lambda `var` appeared in Java 11. |
 
-### 4.1. Những giới hạn trong JLS 14.4
+### 4.1. Constraints in JLS 14.4
 
-Với một local declaration dùng `var`, JLS hiện hành yêu cầu:
+For a local declaration using `var`, the current JLS requires:
 
-- Một **variable declarator**.
-- Có initializer, trừ những vị trí quy định riêng như enhanced `for`.
-- Không có `[]` bổ sung tại declarator ID.
-- Không dùng array initializer trực tiếp dạng `{...}`.
-- Không tự tham chiếu tới chính biến vừa khai báo trong initializer.
-- Kiểu initializer không phải **null type**, và không phải một poly expression thiếu target type như lambda/method reference.
+- A single **variable declarator**.
+- An initializer, except in specially specified positions such as enhanced `for`.
+- No additional `[]` brackets on the declarator ID.
+- No direct array initializer `{...}`.
+- No self-reference to the variable being declared inside its initializer.
+- The initializer's type must not be the **null type**, nor a poly expression lacking a target type such as an untyped lambda or method reference.
 
-Ví dụ sửa lỗi:
+Corrected examples:
 
 ~~~java
-// Sai: var a = 1, b = 2;
+// Wrong: var a = 1, b = 2;
 var a = 1;
 var b = 2;
 
-// Sai: var arr = {1,2};
+// Wrong: var arr = {1,2};
 var arr = new int[] { 1, 2 };
 
-// Sai: var x = null;
+// Wrong: var x = null;
 String x = null;
-var y = (String) null; // compile được, nhưng vẫn có thể NPE khi dùng
+var y = (String) null; // compiles, though still risky for NPE on use
 ~~~
 
-**Cẩn thận:** `var y=(String)null` là positive compile test, nhưng `y.length()` có thể gây `NullPointerException` lúc chạy. Kiểm tra compile-time type không thay thế runtime safety tests.
+**Caution:** `var y=(String)null` is a positive compile test, yet `y.length()` throws `NullPointerException` at runtime. Compile-time type checks do not replace runtime safety tests.
 
-### 4.2. Không ghép dấu mảng vào `var`
+### 4.2. Do Not Attach Array Brackets to `var`
 
 ~~~java
 var[] a = new int[2];   // ERROR
 var a[] = new int[2];   // ERROR
-var a = new int[2];     // OK, suy int[]
-var a = new int[]{1,2}; // OK, suy int[]
+var a = new int[2];     // OK, infers int[]
+var a = new int[]{1,2}; // OK, infers int[]
 ~~~
 
-`var` đại diện cho **cả kiểu** được suy ra, không phải một loại “element type” có thể thêm `[]` bằng tay.
+`var` stands for the **entire inferred type**, not an "element type" to which `[]` can be appended manually.
 
-### 4.3. Lambda/method reference cần target type
+### 4.3. Lambdas and Method References Need a Target Type
 
 ~~~java
 var f = () -> 42;                // ERROR
@@ -273,21 +273,21 @@ var g3 =
         String::length;         // OK
 ~~~
 
-JavaCompiler không thể suy ra một functional interface duy nhất chỉ từ lambda/method reference ở vị trí initializer của local `var`, vì có nhiều interface khác nhau có thể tương thích. Khi có target type, compiler mới áp những quy tắc kiểm tra chữ ký phù hợp.
+`JavaCompiler` cannot infer a unique functional interface solely from a lambda or method reference initializing a local `var`, because many interfaces could match. Once a target type is supplied, the compiler checks the signature properly.
 
-### 4.4. Kiểu generic không tự thay đổi từ các phép dùng về sau
+### 4.4. Generic Types Do Not Change Retroactively from Later Usage
 
 ~~~java
 var xs = new java.util.ArrayList<>();
 xs.add("hello");
 
 Object a = xs.get(0); // OK
-String b = xs.get(0); // ERROR trong ca này
+String b = xs.get(0); // ERROR in this case
 ~~~
 
-Ở đây `var xs = new ArrayList<>()` không có target generic type `String`. Compiler suy `ArrayList<Object>`, nên `get` trả `Object`. Việc gọi `add("hello")` về sau **không sửa ngược** kiểu generic đã suy.
+Here `var xs = new ArrayList<>()` lacks a `String` generic target type. The compiler infers `ArrayList<Object>`, so `get` returns `Object`. Calling `add("hello")` afterward **does not retroactively revise** the inferred generic type.
 
-Hai cách làm rõ:
+Two clear fixes:
 
 ~~~java
 var xs1 = new java.util.ArrayList<String>();
@@ -297,15 +297,15 @@ java.util.List<String> xs2 = new java.util.ArrayList<>();
 String b = xs2.get(0);
 ~~~
 
-Hai dòng `get(0)` có thể ném IndexOutOfBoundsException nếu chạy khi list rỗng, nhưng **compile được**. Phân biệt **compile-time type contract** với logic runtime.
+Both `get(0)` lines would throw `IndexOutOfBoundsException` if run on an empty list, yet they **compile cleanly**. Distinguish **compile-time type contracts** from runtime logic.
 
-## 5. Phân biệt Java 10 và Java 11 bằng negative/positive tests
+## 5. Distinguishing Java 10 and Java 11 with Negative/Positive Tests
 
 **Java 10 — JEP 286:** local `var`.
 
-**Java 11 — JEP 323:** cho phép `var` làm **lambda formal parameter type** khi có target functional interface; mọi parameters của cùng lambda phải dùng hình thức phù hợp, không pha trộn `var` với kiểu tường minh hoặc kiểu ngầm.
+**Java 11 — JEP 323:** allows `var` as **lambda formal parameter types** when a target functional interface exists; every parameter of the same lambda must use consistent syntax without mixing `var` with explicit or implicit parameters.
 
-Hợp lệ Java 11+:
+Valid in Java 11+:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
@@ -315,7 +315,7 @@ java.util.function.BiFunction<String, String, String> join =
         (var left, var right) -> left + right;
 ~~~
 
-Không hợp lệ:
+Invalid:
 
 ~~~java
 java.util.function.BiFunction<String, String, String> bad1 =
@@ -328,17 +328,17 @@ java.util.function.Function<String, Integer> bad3 =
         var text -> text.length();
 ~~~
 
-Điểm hay bị nhầm:
+Common pitfall:
 
 ~~~java
-var f = (var text) -> text.length(); // vẫn ERROR
+var f = (var text) -> text.length(); // still ERROR
 ~~~
 
-`var` trong lambda parameter **không thay thế** việc cần target type cho **toàn bộ lambda expression**.
+`var` on lambda parameters **does not eliminate** the need for a target type on the **overall lambda expression**.
 
-### 5.1. `--release` giúp chứng minh ranh giới phiên bản
+### 5.1. `--release` Proves Version Boundaries
 
-Trong JDK có `javac` hỗ trợ cả các release tương ứng:
+On a JDK whose `javac` supports all corresponding releases:
 
 ~~~bash
 javac --release 9 Example.java
@@ -346,17 +346,17 @@ javac --release 10 Example.java
 javac --release 17 Example.java
 ~~~
 
-Nếu `Example.java` có local `var`, source9 phải bị từ chối; source10 và source17 chấp nhận khi mã còn lại tương thích.
+If `Example.java` uses local `var`, release 9 must reject it; release 10 and release 17 accept it when the rest of the code is compatible.
 
-Nếu source có `(var s)->...`, source10 bị từ chối trong khi source17 chấp nhận.
+If source uses `(var s)->...`, release 10 rejects it while release 17 accepts it.
 
-**Không kết luận compiler bị lỗi vì “Java 24 có hỗ trợ var nên source Java 9 cũng phải có”.** `--release` là hợp đồng language/API compatibility theo release được yêu cầu; chạy compiler mới không tự nâng source rules của dự án.
+**Do not conclude the compiler is buggy because "Java 24 supports `var` so Java 9 source must allow it too."** `--release` enforces the language/API compatibility contract of the requested release; running a newer compiler does not raise the project's source rules.
 
-Với những JDK mới có tập `--release` được hỗ trợ khác nhau, xem `javac --help`. Bộ lab dưới đây đã kiểm chứng cụ thể **9, 10 và 17 trên JDK 24.0.2**.
+For newer JDKs with different supported `--release` sets, check `javac --help`. The lab below was verified specifically for **9, 10, and 17 on JDK 24.0.2**.
 
-## 6. Chương trình dương độc lập: `VarPositive.java`
+## 6. Standalone Positive Program: `VarPositive.java`
 
-Tạo file:
+Create the file:
 
 ~~~java
 import java.io.StringReader;
@@ -403,14 +403,14 @@ public class VarPositive {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 VarPositive.java
 java VarPositive
 ~~~
 
-**Stdout đã kiểm chứng bằng JDK 24.0.2 với source release 17:**
+**Stdout verified on JDK 24.0.2 with source release 17:**
 
 ~~~text
 reader=Z
@@ -421,20 +421,20 @@ add=9
 typeSafety=true
 ~~~
 
-Vì sao đúng?
+Why does it work?
 
-- `reader=Z`: `StringReader.read()` trả code point của `Z` phù hợp chuyển về `char`.
-- `phrase=Java-10`: nối `"Java"` với số nguyên 10.
-- `sum=7`: vòng enhanced `for` cộng `1+2+3=6`, vòng classic cộng `0+1=1`.
-- `length=3`: lambda có target `Function<String,Integer>`, `"abc".length()` bằng 3.
-- `add=9`: biến `var` có giá trị 4, `array[1]` là 5.
-- `typeSafety=true`: phần tử đầu tiên của `List.of(1,2,3)` là `Integer`, đúng kết quả runtime cụ thể; không dùng `instanceof` thay compiler type tests.
+- `reader=Z`: `StringReader.read()` returns the code point of `Z`, cast to `char`.
+- `phrase=Java-10`: concatenates `"Java"` with integer `10`.
+- `sum=7`: enhanced `for` sums `1+2+3=6`, basic `for` adds `0+1=1`.
+- `length=3`: lambda targets `Function<String,Integer>`, `"abc".length()` equals 3.
+- `add=9`: variable `var` holds `4`, `array[1]` holds `5`.
+- `typeSafety=true`: first element of `List.of(1,2,3)` is an `Integer` at runtime; do not substitute `instanceof` for compiler type tests.
 
-**Lưu ý:** Source này dùng `var` trong lambda parameter, cần source level **11+**; vì vậy chọn `--release 17` thay vì `--release 10`. Nếu cần Java 10, dùng lambda `text -> text.length()` với target type đã khai báo.
+**Note:** This source uses `var` in lambda parameters, requiring source level **11+**; therefore it uses `--release 17` instead of `--release 10`. For Java 10, write `text -> text.length()` with an explicit target type.
 
-## 7. Ca âm thủ công: xác minh exit code và diagnostics
+## 7. Manual Negative Case: Verifying Exit Code and Diagnostics
 
-Tạo **`BadNull.java`**:
+Create **`BadNull.java`**:
 
 ~~~java
 public class BadNull {
@@ -444,41 +444,41 @@ public class BadNull {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 BadNull.java
 ~~~
 
-Kết quả mong đợi: compiler từ chối source vì `var` không suy được kiểu từ `null` và trả **exit code khác 0**. Không chạy `java BadNull` như một runtime test; source vốn được thiết kế không compile.
+Expected outcome: the compiler rejects the source because `var` cannot infer a type from `null` and returns a **non-zero exit code**. Do not run `java BadNull` as a runtime test; the source is designed not to compile.
 
-**Không assert nguyên văn một thông báo stderr** kiểu `cannot infer type for local variable` ở mọi JDK. Câu chữ và vị trí lỗi có thể thay theo compiler version, locale, vendor hoặc diagnostic formatting.
+**Do not assert a verbatim stderr string** like `cannot infer type for local variable` across all JDKs. Wording and error locations vary by compiler version, locale, vendor, and diagnostic formatting.
 
-Với lệnh shell trong CI, điều cần xác minh là:
+For shell commands in CI, verify that:
 
-- Process `javac` thực sự chạy.
-- `--release` đúng.
-- Exit code **non-zero** khi source cố ý sai.
-- Có ít nhất một diagnostic kind **ERROR**.
-- Lỗi thực sự liên quan fixture, không phải không tìm thấy file hoặc lỗi classpath.
+- The `javac` process actually ran.
+- `--release` is right.
+- Exit code is **non-zero** for intentionally invalid source.
+- At least one diagnostic of kind **ERROR** was reported.
+- The failure actually pertains to the fixture, not a missing file or broken classpath.
 
-Một negative fixture bị từ chối vì **file không tồn tại** không chứng minh gì về quy tắc `var`.
+A negative fixture rejected because **the file was not found** proves nothing about `var` rules.
 
-## 8. Bộ kiểm thử biên dịch tự động 36 ca bằng JavaCompiler
+## 8. Automated 36-Case Compilation Test Suite Using `JavaCompiler`
 
-**Đây là chương trình Java 17+ độc lập, đã compile/run bằng JDK 24.0.2.**
+**This is a standalone Java 17+ program compiled and run on JDK 24.0.2.**
 
-Điểm thiết kế:
+Design highlights:
 
-- Từng ca tạo một source class riêng, không dùng file `.java` đang có trong project.
-- `SimpleJavaFileObject` cung cấp source từ String.
-- `JavaCompiler.getTask` biên dịch một source với `--release` riêng.
-- `DiagnosticCollector` kiểm tra có diagnostic `ERROR` khi compile bị từ chối.
-- Dương phải compile được; âm phải bị reject. Cả hai mới được tính PASS.
-- Các file `.class` tạo ra được đặt trong thư mục hệ thống tạm và dọn sau khi chạy.
-- Không phụ thuộc vào lời văn thông báo lỗi cụ thể của một build `javac`.
+- Each case generates its own separate class source rather than touching existing `.java` files in the project.
+- `SimpleJavaFileObject` supplies source from a `String`.
+- `JavaCompiler.getTask` compiles one source with its specific `--release`.
+- `DiagnosticCollector` confirms an `ERROR` diagnostic is present whenever compilation fails.
+- Positive cases must compile; negative cases must be rejected. Only then does a case PASS.
+- Generated `.class` files go into a temporary system directory and are cleaned up afterward.
+- Does not rely on exact wording of any single `javac` build's error message.
 
-Tạo **`VarCompileContractLab.java`**:
+Create **`VarCompileContractLab.java`**:
 
 ~~~java
 import java.net.URI;
@@ -647,14 +647,14 @@ public class VarCompileContractLab {
 }
 ~~~
 
-### 8.1. Compile và run harness
+### 8.1. Compile and Run the Harness
 
 ~~~bash
 javac -encoding UTF-8 --release 17 VarCompileContractLab.java
 java VarCompileContractLab
 ~~~
 
-**Kết quả đã kiểm chứng trên JDK 24.0.2:**
+**Verified output on JDK 24.0.2:**
 
 ~~~text
 PASS P01_local_int (release=17, actual=COMPILED)
@@ -696,77 +696,77 @@ PASS P18_release9_explicit (release=9, actual=COMPILED)
 summary=36/36 expectations matched
 ~~~
 
-**Đọc đúng kết quả:** `PASS N02_null_type (actual=REJECTED)` nghĩa là compiler đã từ chối `var x=null;` như mong đợi, vì vậy **bài test PASS**. Không phải JVM “compile được ca âm”.
+**Read the output accurately:** `PASS N02_null_type (actual=REJECTED)` means the compiler rejected `var x=null;` as expected, so **the test PASSED**. It does not mean the JVM "compiled the negative case."
 
-### 8.2. Vì sao dùng `DiagnosticCollector`?
+### 8.2. Why Use `DiagnosticCollector`?
 
-Chỉ nhìn `compiler.getTask(...).call() == false` là bước đầu. Bộ harness còn kiểm tra rằng compilation bị từ chối có **`Diagnostic.Kind.ERROR`**. Điều đó giảm nguy cơ đếm nhầm một lỗi runtime của test runner là “compiler đã từ chối source”.
+Merely checking `compiler.getTask(...).call() == false` is only a first step. The harness also verifies that a rejected compilation produced **`Diagnostic.Kind.ERROR`**. That lowers the risk of miscounting a test-runner runtime error as "the compiler rejected the source."
 
-Đối với hệ thống CI nghiêm ngặt hơn:
+For stricter CI pipelines:
 
-- Đảm bảo thư mục tạm tạo được và compiler có trên JDK.
-- Kiểm tra đúng JDK vendor/build và `--release`.
-- Ghi diagnostic codes/line numbers để chẩn đoán khi một fixture bị từ chối vì **nguyên nhân khác với rule `var`** đang test.
-- Nếu pin một javac build cụ thể, có thể assert diagnostic code của compiler đó; không coi nó là Java SE API ổn định giữa mọi vendor.
-- Duy trì positive control để không nhầm “mọi source đều compile fail” với “negative tests đều đúng”.
-- Tách fixture compiler tests khỏi mã sản phẩm.
+- Verify temporary directories can be created and the compiler is present in the JDK.
+- Verify the exact JDK vendor/build and `--release`.
+- Log diagnostic codes and line numbers so you can tell when a fixture failed for **a reason other than the `var` rule** under test.
+- If pinning a specific `javac` build, you may assert that compiler's diagnostic code; do not treat it as a stable Java SE API across vendors.
+- Maintain positive controls so you never mistake "every source fails to compile" for "the negative tests passed."
+- Separate compiler-test fixtures from production code.
 
-### 8.3. Vì sao harness dùng in-memory source?
+### 8.3. Why Does the Harness Use In-Memory Sources?
 
-`SimpleJavaFileObject` có thể cung cấp source như một chuỗi `CharSequence`. Các test fragments được đặt vào những class `Fixture1`, `Fixture2`,... khác nhau:
+`SimpleJavaFileObject` supplies source as a `CharSequence`. Each test fragment is wrapped in its own class `Fixture1`, `Fixture2`, ...:
 
 ~~~java
 var code = "class " + className + " { " + c.members() + " }";
 ~~~
 
-Mỗi đoạn được compile độc lập và không cần tạo 36 file `.java` trên đĩa. Lợi ích:
+Each snippet compiles independently without writing 36 `.java` files to disk. Benefits:
 
-- Một lỗi cú pháp của ca âm không làm hỏng việc chạy các ca khác.
-- Không đưa invalid Java source vào `src/main/java`.
-- Không phụ thuộc các package tự tạo hoặc classpath phụ, vì fixtures chỉ dùng APIs sẵn trong JDK.
-- Tránh xung đột class names nhờ tên Fixture khác nhau.
-- Kết quả test phản ánh compiler outcome cụ thể.
+- A syntax error in a negative case never breaks running the remaining cases.
+- No invalid Java source pollutes `src/main/java`.
+- No custom packages or extra classpath needed, since fixtures use only JDK built-in APIs.
+- Distinct `Fixture` names prevent class-name collisions.
+- Test outcomes reflect the exact compiler result.
 
-**Điều kiện:** Phải chạy **JDK có system Java compiler**; nếu `ToolProvider.getSystemJavaCompiler()` trả `null`, test suite nên báo lỗi môi trường, không coi đó là một negative compilation PASS.
+**Requirement:** Must run on a **JDK with a system Java compiler**; if `ToolProvider.getSystemJavaCompiler()` returns `null`, the test suite should fail as an environment error, not count it as a negative compilation PASS.
 
-## 9. Đối chiếu kiểu suy ra với lỗi runtime
+## 9. Contrasting Inferred Types with Runtime Errors
 
-Một compiler test xác minh **kiểu và source legality**, không tự chứng minh hành vi runtime không có ngoại lệ.
+A compiler test verifies **types and source legality**, not exception-free runtime behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
-var s = (String) null; // Compile được
+var s = (String) null; // Compiles
 // s.length();        // Runtime NullPointerException
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 var xs = new java.util.ArrayList<String>();
-String first = xs.get(0); // Compile được, nhưng runtime có thể IndexOutOfBoundsException
+String first = xs.get(0); // Compiles, yet runtime may throw IndexOutOfBoundsException
 ~~~
 
-Vì thế một test suite thực tế nên tách:
+Therefore, a practical test suite separates:
 
-1. **Compile positive** — mã được chấp nhận.
-2. **Compile negative** — mã bị từ chối vì sai rule.
-3. **Runtime unit tests** — logic đúng khi chạy trong các điều kiện cụ thể.
-4. **Static analysis/style review** — `var` có giúp code đọc hiểu không?
-5. **Cross-release compiler tests** — code phù hợp Java runtime/release mục tiêu.
+1. **Compile positive** — code is accepted.
+2. **Compile negative** — code is rejected for violating a rule.
+3. **Runtime unit tests** — logic behaves properly under concrete conditions.
+4. **Static analysis / style review** — does `var` improve readability?
+5. **Cross-release compiler tests** — code matches the target Java runtime/release.
 
-### 9.1. Numeric inference
+### 9.1. Numeric Inference
 
 ~~~java
-var ratioInt = 1 / 2;      // int và giá trị 0
-var ratioDouble = 1.0 / 2; // double và giá trị 0.5
+var ratioInt = 1 / 2;      // int with value 0
+var ratioDouble = 1.0 / 2; // double with value 0.5
 ~~~
 
-`var` không đổi semantics của phép chia nguyên. Muốn kiểm thử inference cho numeric expressions, phải xem **kiểu của expression và phép toán**, không suy từ mong đợi của người viết.
+`var` does not alter integer division semantics. When testing inference on numeric expressions, inspect the **expression type and operators**, not what the author hoped for.
 
-### 9.2. Anonymous class type và non-denotable types
+### 9.2. Anonymous Class Types and Non-Denotable Types
 
-JLS cho phép suy luận một số kiểu không dễ khai báo tường minh, ví dụ:
+The JLS allows inferring certain types that are awkward to write explicitly, such as:
 
 ~~~java
 var helper = new Object() {
@@ -775,56 +775,56 @@ var helper = new Object() {
 String s = helper.hello();
 ~~~
 
-`var` có thể giữ kiểu anonymous class suy ra. Đây là tình huống nâng cao; trong code nghiệp vụ, dùng API rõ ràng và tránh nhét quá nhiều logic vào anonymous class chỉ vì compiler cho phép.
+`var` can retain the inferred anonymous class type. This is an advanced scenario; in business code, expose clean APIs and avoid stuffing heavy logic into anonymous classes just because the compiler allows it.
 
-### 9.3. Ranh giới của style guidelines
+### 9.3. Boundary of Style Guidelines
 
 ~~~java
 var customer = service.findCustomerById(id);
 ~~~
 
-Câu lệnh có thể compile được, nhưng không nhất thiết dễ đọc nếu method name không cho biết kiểu. Trong code review, có thể chọn explicit type cho những nơi quan trọng.
+This statement compiles, yet may lack clarity if the method name does not make the type obvious. In code reviews, explicit types can be preferred where clarity matters.
 
-**Không phân loại mọi code thiếu dễ đọc là compile-negative test**. Đó là **style/maintainability rule**, khác với JLS legality.
+**Never classify merely unreadable code as a compile-negative test.** That is a **style/maintainability rule**, distinct from JLS legality.
 
-## 10. Ma trận theo source release
+## 10. Matrix by Source Release
 
-| Snippet | Java 9 | Java 10 | Java 17 | Ý nghĩa |
+| Snippet | Java 9 | Java 10 | Java 17 | Meaning |
 | --- | --- | --- | --- | --- |
-| `int x=1;` | Chấp nhận | Chấp nhận | Chấp nhận | Control. |
-| `var x=1;` | Từ chối | Chấp nhận | Chấp nhận | JEP 286 từ Java 10. |
-| `Function<String,Integer> f=s->s.length();` | Chấp nhận | Chấp nhận | Chấp nhận | Lambda implicit parameters có từ Java 8. |
-| `Function<String,Integer> f=(var s)->s.length();` | Từ chối | Từ chối | Chấp nhận | JEP 323 từ Java 11. |
-| `var f=()->1;` | Từ chối | Từ chối | Từ chối | Thiếu target type. |
-| `var x=null;` | Từ chối | Từ chối | Từ chối | Với Java 9 còn chưa có `var`; với Java 10+ là null type. |
+| `int x=1;` | Accepted | Accepted | Accepted | Control. |
+| `var x=1;` | Rejected | Accepted | Accepted | JEP 286 from Java 10. |
+| `Function<String,Integer> f=s->s.length();` | Accepted | Accepted | Accepted | Implicit lambda parameters from Java 8. |
+| `Function<String,Integer> f=(var s)->s.length();` | Rejected | Rejected | Accepted | JEP 323 from Java 11. |
+| `var f=()->1;` | Rejected | Rejected | Rejected | Missing target type. |
+| `var x=null;` | Rejected | Rejected | Rejected | In Java 9 `var` didn't exist; in Java 10+ null type is disallowed. |
 
-Cột “từ chối” không có nghĩa **cùng diagnostic** cho tất cả releases. Java 9 có thể không nhận `var` làm type inference, trong khi Java 17 hiểu `var` nhưng từ chối initializer `null`. Khi muốn assert lỗi chính xác, cần xác định scope của rule và chọn đúng compiler configuration.
+The "Rejected" column does not mean the **same diagnostic** across all releases. Java 9 does not recognize `var` as type inference, whereas Java 17 recognizes `var` yet rejects the `null` initializer. When asserting exact errors, specify the rule scope and compiler configuration.
 
-## 11. Vận hành trong CI/CD và build tools
+## 11. Operating in CI/CD and Build Tools
 
-### 11.1. Maven và Gradle
+### 11.1. Maven and Gradle
 
-Ở dự án thực:
+In real projects:
 
-- **Mã hợp lệ** đưa vào source set production/test bình thường, đặt compiler `release` chính xác.
-- **Mã cố ý sai** giữ trong fixtures riêng hoặc in-memory source tests để không làm job `compileJava` / `maven-compiler-plugin` báo lỗi ngay từ đầu.
-- Dùng test task chạy harness và trả **non-zero** khi có kỳ vọng bị vi phạm.
-- Pin JDK toolchain trong CI để kiểm soát source compatibility và diagnostic behavior.
-- Chạy cả compile-negative và runtime-positive tests trước khi merge khi tính năng type inference quan trọng.
+- Place **valid code** in standard production/test source sets with the exact compiler `release`.
+- Keep **intentionally invalid code** in isolated fixtures or in-memory source tests so `compileJava` / `maven-compiler-plugin` does not fail up front.
+- Run the harness via a test task that exits **non-zero** if any expectation fails.
+- Pin the JDK toolchain in CI to control source compatibility and diagnostic behavior.
+- Run both compile-negative and runtime-positive tests before merging when type-inference rules are critical.
 
-Không cần cấu hình framework phức tạp chỉ để thử vài quy tắc. Bộ harness Java SE ở phần 8 đã thể hiện đầy đủ logic kiểm chứng.
+No complex framework is needed to test a handful of rules. The pure Java SE harness in section 8 already captures the full verification logic.
 
-### 11.2. Không hard-code thông điệp lỗi
+### 11.2. Do Not Hardcode Error Messages
 
-Nếu test âm chỉ so nguyên văn:
+If a negative test asserts verbatim:
 
 ~~~text
 error: cannot infer type for local variable x
 ~~~
 
-thì có thể fail trên một JDK vẫn thực thi đúng quy tắc nhưng dùng thông điệp khác, thêm đường dẫn/dòng/cột hoặc locale khác.
+it may break on another JDK that enforces the rule properly yet uses different phrasing, adds paths/lines/columns, or uses another locale.
 
-Cách kiểm tra tốt hơn cho bài học là:
+A better check for this lesson is:
 
 ~~~text
 Expected: REJECTED
@@ -833,73 +833,73 @@ Diagnostic.Kind.ERROR exists: true
 Result: PASS
 ~~~
 
-Nếu cần kiểm thử một diagnostic code, pin chính xác javac version/vendor và ghi điều kiện test. Đây là **kiểm thử compiler implementation**, không phải hợp đồng ngôn ngữ chung.
+If you need to test a specific diagnostic code, pin the exact `javac` version/vendor and document the test condition. That tests **compiler implementation**, not a general language contract.
 
-### 11.3. Một negative fixture nên kiểm tra một quy tắc
+### 11.3. One Negative Fixture Should Test One Rule
 
-Tránh source có **5 lỗi** và chỉ xem “compile fail”. Compiler có thể báo một lỗi chưa liên quan tới điều bạn định học.
+Avoid packing **5 errors** into one source and merely checking "compilation failed." The compiler might fail on an unrelated error instead of the rule you meant to test.
 
-Ví dụ muốn thử `var x=null`, không nên đồng thời dùng package chưa tồn tại, method chưa khai báo hoặc type chưa import. Harness trong bài dùng snippets tự chứa, phân biệt rõ từng rule.
+For instance, to test `var x=null`, do not also reference a nonexistent package, undeclared method, or unimported type. The lesson harness uses self-contained snippets isolating each rule cleanly.
 
-### 11.4. Positive control không được bỏ
+### 11.4. Never Omit Positive Controls
 
-Nếu compiler bất ngờ không hỗ trợ `--release 9`, hai ca release9 có thể đều fail vì option. Ca `P18_release9_explicit` **phải compile** sẽ giúp phát hiện lỗi môi trường đó thay vì kết luận nhầm `N17` đã chứng minh quy tắc Java 9.
+If a compiler unexpectedly stops supporting `--release 9`, both release-9 cases would fail because of the option. Having `P18_release9_explicit` **compile cleanly** catches that environment error rather than letting `N17` falsely claim it proved a Java 9 rule.
 
-Tương tự `P17_java10_var` chứng minh compiler chấp nhận `var` trên source10, bổ trợ cho `N18_java10_no_var_lambda`.
+Similarly, `P17_java10_var` proves the compiler accepts `var` at source 10, complementing `N18_java10_no_var_lambda`.
 
-## 12. Các lỗi hiểu sai phổ biến
+## 12. Common Misunderstandings
 
-| Ngộ nhận | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| `var` làm Java thành dynamic typing. | Kiểu suy ra tĩnh từ initializer. | Test gán lại sai kiểu. |
-| `var x;` được phép như `int x;`. | `var` cần suy ra kiểu. | Có initializer hoặc explicit type. |
-| `var x=null` là `Object`. | Null type không đủ suy luận. | `String x=null` hoặc cast typed. |
-| `var x={1,2}` tạo `int[]`. | Array initializer rời không hợp lệ. | `new int[]{1,2}`. |
-| `var x[]=...` hợp lệ. | Bracket pairs bị cấm tại declarator. | `var x=new int[2]`. |
-| `var a=1,b=2` hợp lệ. | Multiple declarators bị cấm. | Tách khai báo. |
-| `var a=a` suy ra kiểu qua self-reference. | JLS cấm tự tham chiếu trong initializer. | Khởi tạo độc lập. |
-| `var` dùng được cho fields và return types. | Không thuộc phạm vi local inference. | Type tường minh. |
-| `var` dùng được trong ordinary method params. | Chỉ lambda formal params được thêm Java 11. | Method parameter type tường minh. |
-| Java 10 cho `(var s)->...`. | JEP 323 xuất hiện Java 11. | Xác định source release. |
-| `var f=()->...` có target type tự động. | Lambda cần target functional interface. | `Function<T,R> f=...`. |
-| Có thể trộn `var a, String b` trong lambda. | Không được trộn parameter forms. | Dùng tất cả var hoặc tất cả types. |
-| `ArrayList<>` với `var` tự dựa vào `add("x")` để suy String. | Inference không xét assignments/usages về sau. | `new ArrayList<String>()` hoặc explicit target. |
-| `var var=10` bị lỗi vì “var là keyword”. | Nó là restricted type name, không cấm identifier này. | Test chính xác; khuyên đặt tên rõ. |
-| Mọi compile fail là negative PASS. | Có thể do toolchain/classpath/IO. | Diagnostic + controls. |
-| Negative tests có thể chạy như Java program. | Source không hợp lệ không thể chạy. | Test bằng javac hoặc JavaCompiler. |
-| Runtime stdout đúng chứng minh ca âm khác bị reject. | Hai loại test độc lập. | Kiểm tra cả hai. |
-| Mọi JDK phát đúng một thông điệp lỗi. | Diagnostic text/version/locale thay đổi. | Assert status/kind, pin compiler nếu cần mã lỗi. |
-| JDK24 compiler tự cho phép Java24 features khi dùng `--release 9`. | `--release` ép source/API level mục tiêu. | Dùng đúng target. |
-| `var` luôn làm code đẹp hơn. | Có thể che kiểu quan trọng. | Review readability. |
+| `var` turns Java into dynamic typing. | Type is inferred statically from initializer. | Test incompatible reassignment. |
+| `var x;` is allowed like `int x;`. | `var` needs an initializer to infer a type. | Supply initializer or explicit type. |
+| `var x=null` infers `Object`. | Null type is insufficient for inference. | `String x=null` or typed cast. |
+| `var x={1,2}` creates `int[]`. | Bare array initializers are invalid here. | `new int[]{1,2}`. |
+| `var x[]=...` is valid. | Bracket pairs are forbidden on declarator. | `var x=new int[2]`. |
+| `var a=1,b=2` is valid. | Multiple declarators are forbidden. | Split declarations. |
+| `var a=a` infers via self-reference. | JLS forbids self-reference in initializer. | Initialize independently. |
+| `var` works for fields and return types. | Outside local inference scope. | Use explicit types. |
+| `var` works in ordinary method params. | Only lambda formal params added in Java 11. | Explicit method parameter types. |
+| Java 10 permits `(var s)->...`. | JEP 323 arrived in Java 11. | Check source release. |
+| `var f=()->...` infers a default target type. | Lambdas require a functional interface target. | `Function<T,R> f=...`. |
+| You can mix `var a, String b` in a lambda. | Mixing parameter forms is forbidden. | Use all `var` or all explicit types. |
+| `ArrayList<>` with `var` uses later `add("x")` to infer `String`. | Inference ignores later assignments/usages. | `new ArrayList<String>()` or explicit target. |
+| `var var=10` fails because "`var` is a keyword". | It is a restricted type name, allowing this identifier. | Test accurately; prefer clear names. |
+| Any compile failure counts as negative PASS. | May be toolchain/classpath/I/O error. | Check diagnostics + positive controls. |
+| Negative tests can run as Java programs. | Invalid source cannot execute. | Test with `javac` or `JavaCompiler`. |
+| Passing runtime stdout proves another negative case rejected. | The two test types are independent. | Test both separately. |
+| Every JDK emits the exact same error text. | Diagnostic text/version/locale varies. | Assert status/kind; pin compiler if testing codes. |
+| JDK 24 compiler allows Java 24 features under `--release 9`. | `--release` enforces target source/API level. | Use exact target. |
+| `var` always makes code cleaner. | Can obscure important types. | Review readability. |
 
-## 13. Bài tập và đáp án
+## 13. Exercises and Answers
 
-### Bài 1 — Initializer thiếu
+### Exercise 1 — Missing Initializer
 
 ~~~java
 var x;
 ~~~
 
-**Đáp án:** Negative; phải có initializer cho local `var` thông thường.
+**Answer:** Negative; local `var` normally requires an initializer.
 
-### Bài 2 — Null trực tiếp và null có cast
+### Exercise 2 — Bare `null` vs. Casted `null`
 
 ~~~java
 var a = null;
 var b = (String) null;
 ~~~
 
-**Đáp án:** Dòng đầu không compile; dòng sau compile và `b` suy `String`, nhưng vẫn có thể `NullPointerException` nếu dereference.
+**Answer:** The first line fails to compile; the second compiles and `b` infers `String`, though dereferencing it still throws `NullPointerException`.
 
-### Bài 3 — Mảng
+### Exercise 3 — Arrays
 
 ~~~java
 var values = {1, 2, 3};
 ~~~
 
-**Đáp án:** Negative; sửa thành `var values = new int[]{1,2,3};`.
+**Answer:** Negative; fix to `var values = new int[]{1,2,3};`.
 
-### Bài 4 — Enhanced `for`
+### Exercise 4 — Enhanced `for`
 
 ~~~java
 for (var n : java.util.List.of(1,2)) {
@@ -907,154 +907,154 @@ for (var n : java.util.List.of(1,2)) {
 }
 ~~~
 
-**Đáp án:** Positive Java 10+, kiểu suy ra từ phần tử Iterable.
+**Answer:** Positive Java 10+, inferred from the `Iterable` element type.
 
-### Bài 5 — Field
+### Exercise 5 — Field
 
 ~~~java
 class X { var value = 5; }
 ~~~
 
-**Đáp án:** Negative, vì field phải khai báo type tường minh.
+**Answer:** Negative, because fields require explicit type declarations.
 
-### Bài 6 — Lambda parameters
+### Exercise 6 — Lambda Parameters
 
 ~~~java
 java.util.function.Function<String,Integer> f =
         (var s) -> s.length();
 ~~~
 
-**Đáp án:** Positive Java 11+, negative ở `--release 10`.
+**Answer:** Positive in Java 11+, negative under `--release 10`.
 
-### Bài 7 — Lambda thiếu target
+### Exercise 7 — Lambda Without Target
 
 ~~~java
 var add = (a, b) -> a + b;
 ~~~
 
-**Đáp án:** Negative; cần target functional interface type, ví dụ `BiFunction<Integer,Integer,Integer>`.
+**Answer:** Negative; requires a target functional interface type, such as `BiFunction<Integer,Integer,Integer>`.
 
-### Bài 8 — Diamond
+### Exercise 8 — Diamond
 
 ~~~java
 var xs = new java.util.ArrayList<>();
 String first = xs.get(0);
 ~~~
 
-**Đáp án:** Negative, vì `get` trong ca này trả `Object`.
+**Answer:** Negative, because `get` returns `Object` in this case.
 
-### Bài 9 — Thay đổi kiểu khi gán lại
+### Exercise 9 — Changing Type on Reassignment
 
 ~~~java
 var number = 10;
 number = "ten";
 ~~~
 
-**Đáp án:** Negative, `number` là `int`.
+**Answer:** Negative; `number` is `int`.
 
-### Bài 10 — Release9
+### Exercise 10 — Release 9
 
-Tại sao `javac --release 9` từ chối `var x=1;` khi javac là JDK24?
+Why does `javac --release 9` reject `var x=1;` when `javac` is JDK 24?
 
-**Đáp án:** Source language level được ép xuống Java 9; LVTI xuất hiện Java 10.
+**Answer:** Source language level is constrained to Java 9; LVTI appeared in Java 10.
 
-### Bài 11 — Identifier `var`
+### Exercise 11 — Identifier `var`
 
 ~~~java
 var var = 10;
 ~~~
 
-**Đáp án:** Positive Java 10+ ở vị trí local. Không khuyến nghị tên biến thiếu ý nghĩa.
+**Answer:** Positive in Java 10+ in a local position. Unclear variable names are not recommended.
 
-### Bài 12 — Catch
+### Exercise 12 — Catch
 
 ~~~java
 try { throw new Exception(); }
 catch (var e) { }
 ~~~
 
-**Đáp án:** Negative; `var` không hợp lệ cho catch parameter.
+**Answer:** Negative; `var` is invalid for catch parameters.
 
-### Bài 13 — Method reference
+### Exercise 13 — Method Reference
 
 ~~~java
 var f = String::length;
 ~~~
 
-**Đáp án:** Negative; cần target type `Function<String,Integer>`.
+**Answer:** Negative; requires target type `Function<String,Integer>`.
 
-### Bài 14 — `final var`
+### Exercise 14 — `final var`
 
 ~~~java
 final var n = 1;
 n = 2;
 ~~~
 
-**Đáp án:** Negative do vi phạm `final`, không phải vì `final var` sai.
+**Answer:** Negative due to violating `final`, not because `final var` is invalid.
 
-### Bài 15 — Compiler tool failure
+### Exercise 15 — Compiler Tool Failure
 
-Một negative fixture bị từ chối do `--release` không được compiler hỗ trợ. Có tính PASS không?
+A negative fixture fails because `--release` is unsupported by the compiler. Does it count as PASS?
 
-**Đáp án:** Không. Đây là lỗi toolchain. Cần positive control cùng release và JDK phù hợp.
+**Answer:** No. That is a toolchain failure. Use a positive control on the same release and a compatible JDK.
 
-### Bài 16 — Warnings
+### Exercise 16 — Warnings
 
-Compiler in warning nhưng trả compile success. Có nghĩa negative test đạt không?
+The compiler prints a warning yet returns compilation success. Did the negative test pass?
 
-**Đáp án:** Không. Warning không phải diagnostic ERROR và source có thể đã compile thành công. Phải kiểm tra compilation status và diagnostic kind.
+**Answer:** No. Warnings are not `ERROR` diagnostics, and the source compiled cleanly. Check compilation status and diagnostic kinds.
 
-### Bài 17 — Resource type
+### Exercise 17 — Resource Type
 
 ~~~java
 try (var n = 1) { }
 ~~~
 
-**Đáp án:** Negative, vì `int` không thực hiện `AutoCloseable`.
+**Answer:** Negative, because `int` does not implement `AutoCloseable`.
 
-### Bài 18 — CI
+### Exercise 18 — CI
 
-Làm sao đưa ca `var x=null` vào CI mà không chặn normal Java compile?
+How do you include `var x=null` in CI without breaking normal Java compilation?
 
-**Đáp án:** Đặt fixture ngoài source roots, dùng JavaCompiler/test task riêng và assert compilation bị REJECTED; đừng đưa source invalid vào `src/main/java`.
+**Answer:** Keep the fixture outside source roots, run a separate `JavaCompiler`/test task, and assert compilation is `REJECTED`; never place invalid source in `src/main/java`.
 
-## 14. Checklist QA
+## 14. QA Checklist
 
-- [ ] Tôi đã đọc đúng Java source level của module.
-- [ ] Tôi phân biệt Java 10 JEP 286 với Java 11 JEP 323.
-- [ ] Tôi có positive tests cho local `var`, basic/enhanced for, array, generics, final var.
-- [ ] Tôi có positive test cho lambda `var` khi source level 11+.
-- [ ] Tôi có negative tests cho missing initializer, null type, multiple declarators.
-- [ ] Tôi có negative tests cho array initializer, declarator brackets, self-reference.
-- [ ] Tôi có negative tests cho field, method return, ordinary method parameter, catch parameter.
-- [ ] Tôi có negative tests cho lambda no-target, method reference no-target và mixed parameter types.
-- [ ] Tôi kiểm chứng diamond inference và reassignment type mismatch.
-- [ ] Tôi có version boundary tests source9/source10/source17.
-- [ ] Tôi có positive control cho từng release nhạy cảm.
-- [ ] Tôi kiểm tra compiler actual result bằng `JavaCompiler`/`javac`.
-- [ ] Tôi xác nhận negative cases bị reject với ít nhất một diagnostic ERROR.
-- [ ] Tôi không dựa vào nguyên văn thông điệp lỗi có thể khác locale/vendor.
-- [ ] Tôi không cho negative fixtures vào production compile roots.
-- [ ] Tôi dùng stdout/runtime assertions cho positive examples chạy được.
-- [ ] Tôi biết `var` không làm Java type system trở thành dynamic.
-- [ ] Tôi không đồng nhất compile pass với runtime null safety.
-- [ ] Tôi phân biệt vấn đề compiler tooling, source syntax và type inference.
-- [ ] Tôi dùng thông tin JDK version hiện tại, không làm theo ví dụ Java cũ đã thay đổi.
-- [ ] Tôi giữ tính dễ đọc khi dùng `var`, không coi mọi nơi đều thích hợp.
+- [ ] Verified the module's exact Java source level.
+- [ ] Distinguished Java 10 JEP 286 from Java 11 JEP 323.
+- [ ] Included positive tests for local `var`, basic/enhanced `for`, arrays, generics, and `final var`.
+- [ ] Included positive tests for lambda `var` at source level 11+.
+- [ ] Included negative tests for missing initializer, null type, and multiple declarators.
+- [ ] Included negative tests for array initializer, declarator brackets, and self-reference.
+- [ ] Included negative tests for field, method return, ordinary method parameter, and catch parameter.
+- [ ] Included negative tests for untargeted lambda, untargeted method reference, and mixed parameter types.
+- [ ] Verified diamond inference and reassignment type mismatch.
+- [ ] Included version-boundary tests for source 9 / source 10 / source 17.
+- [ ] Included positive controls for each sensitive release.
+- [ ] Checked actual compiler result with `JavaCompiler`/`javac`.
+- [ ] Confirmed negative cases fail with at least one `ERROR` diagnostic.
+- [ ] Did not rely on verbatim error text that varies across locales/vendors.
+- [ ] Kept negative fixtures out of production compile roots.
+- [ ] Used stdout/runtime assertions for runnable positive examples.
+- [ ] Remembered `var` does not make Java's type system dynamic.
+- [ ] Did not equate compilation pass with runtime null safety.
+- [ ] Separated compiler tooling issues, source syntax, and type inference.
+- [ ] Used current JDK version knowledge rather than outdated Java examples.
+- [ ] Maintained readability when using `var` rather than forcing it everywhere.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Still-Applicable Official Documentation
 
-1. [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): cơ chế `var` từ Java 10.
-2. [Oracle Java SE 25 — JLS 14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): single declarator, initializer, array initializer, self-reference, null type và compiler inference.
-3. [Oracle Java SE 25 — JLS 14.14 For Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14): basic `for` và enhanced `for`.
-4. [Oracle Java SE 25 — JLS 14.20.3 try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): resource declaration và AutoCloseable.
-5. [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): lambda `var` từ Java 11.
-6. [Oracle Java SE 25 — JLS 15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27): functional-interface target typing và parameter syntax.
-7. [Oracle Java SE 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): hướng dẫn về `var` còn áp dụng và restricted type name.
-8. [Oracle Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compilation tasks trong Java.
-9. [Oracle Java SE 25 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): nhận diagnostics của compiler.
-10. [Oracle Java SE 25 — SimpleJavaFileObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): source Java in-memory.
-11. [Oracle Java SE 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` và compiler options.
-12. [OpenJDK JEP 286 FAQ](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): suy kiểu từ initializer, không từ các assignments về sau.
+1. [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` mechanism from Java 10.
+2. [Oracle Java SE 25 — JLS 14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): single declarator, initializer, array initializer, self-reference, null type, and compiler inference.
+3. [Oracle Java SE 25 — JLS 14.14 For Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14): basic `for` and enhanced `for`.
+4. [Oracle Java SE 25 — JLS 14.20.3 try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3): resource declarations and `AutoCloseable`.
+5. [OpenJDK JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): lambda `var` from Java 11.
+6. [Oracle Java SE 25 — JLS 15.27 Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27): functional-interface target typing and parameter syntax.
+7. [Oracle Java SE 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): current guidance on `var` and restricted type names.
+8. [Oracle Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compilation tasks in Java.
+9. [Oracle Java SE 25 — DiagnosticCollector](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html): collecting compiler diagnostics.
+10. [Oracle Java SE 25 — SimpleJavaFileObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/SimpleJavaFileObject.html): in-memory Java sources.
+11. [Oracle Java SE 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release` and compiler options.
+12. [OpenJDK JEP 286 FAQ](https://cr.openjdk.org/~briangoetz/jep-286/lvti-faq.html): type inference from initializers rather than subsequent assignments.
 
-**Kết luận:** Để **kiểm thử dương và kiểm thử lỗi biên dịch cho `var`**, phải xác minh **cả ACCEPTED và REJECTED** theo những quy tắc JLS phù hợp với **source release**. `var` là suy luận kiểu tĩnh của local variables từ Java 10, không phải dynamic typing; `var` trong lambda parameters chỉ được bổ sung ở Java 11. Bộ chương trình Java 17+ trong bài đã được kiểm chứng với **36/36 expectations** bằng OpenJDK 24.0.2, đồng thời có runtime positive example với stdout xác định. Trong CI, dùng compiler result và diagnostics có ý nghĩa, không chỉ grep văn bản lỗi hoặc chờ runtime lỗi, và luôn tách mã cố ý không hợp lệ khỏi source set chính.
+**Conclusion:** To perform **positive and compile-negative testing for `var`**, you must verify **both ACCEPTED and REJECTED** cases under JLS rules matching the **source release**. `var` is compile-time static type inference for local variables introduced in Java 10, not dynamic typing; `var` in lambda parameters was added only in Java 11. The Java 17+ suite in this lesson was verified with **36/36 expectations** on OpenJDK 24.0.2 alongside a deterministic runtime positive example. In CI, assert meaningful compiler outcomes and diagnostics rather than grepping error strings or waiting for runtime failures, and always keep intentionally invalid code out of the main source set.

@@ -1,18 +1,18 @@
-# Identity, associativity và thứ tự cập nhật không xác định trong tích lũy Java 8+
+# Identity, Associativity, and Non-Deterministic Update Ordering in Java 8+ Accumulation
 
-Một phép tích lũy (accumulation) kết hợp nhiều phần tử thành một kết quả: tính tổng, đếm, tìm min/max, gộp danh sách, xây bản đồ tần suất, nối chuỗi hoặc gom đối tượng theo nhóm. Khi chuyển từ một vòng lặp tuần tự sang `Stream.reduce`, `Stream.collect` hoặc `parallelStream()`, ba khái niệm là nền tảng của tính đúng đắn:
+An accumulation combines multiple elements into a single result: computing a sum, counting, finding min/max, merging lists, building a frequency map, concatenating strings, or grouping objects. When moving from a sequential loop to `Stream.reduce`, `Stream.collect`, or `parallelStream()`, three concepts form the foundation of correctness:
 
-1. **Identity (phần tử đơn vị):** giá trị bắt đầu phải không làm thay đổi kết quả của phép gộp, kể cả khi được áp dụng cho từng nhánh song song.
-2. **Associativity (tính kết hợp):** thay đổi cách đặt ngoặc/gộp kết quả từng phần không được đổi kết quả hợp lệ.
-3. **Thứ tự cập nhật (update/execution order):** một stream có thứ tự gặp phần tử (**encounter order**) không có nghĩa callback sẽ thực thi hoặc cập nhật trạng thái theo đúng thứ tự đó, đặc biệt trong pipeline song song.
+1. **Identity:** a starting value that must not alter the result of the combination operation, even when applied to individual parallel branches.
+2. **Associativity:** changing parenthesization / how partial results are combined must not change the valid result.
+3. **Update/execution order:** a stream having an **encounter order** does not mean callbacks will execute or update state in that order, especially in a parallel pipeline.
 
-Trong Java 8, các thao tác `reduce` và `collect` thiết kế để có thể chia nguồn thành nhiều phân đoạn, tính kết quả cục bộ rồi gộp lại; tính đúng đắn phụ thuộc vào **hợp đồng toán học và trạng thái** của hàm do người lập trình cung cấp. Điều này vẫn đúng trên JDK hiện đại. Hầu hết API minh họa có từ Java 8; chương trình đầy đủ ở cuối bài biên dịch được với JDK 17+ bằng `javac --release 17`.
+In Java 8, `reduce` and `collect` are designed so the source can be split into segments, partial results computed locally, and then combined; correctness depends on the **mathematical and stateful contracts** of the functions supplied by the programmer. This remains true in modern JDKs. Most illustrated APIs date from Java 8; the complete program at the end compiles with JDK 17+ using `javac --release 17`.
 
-**Hợp đồng nghiệp vụ trước tốc độ:** nếu cần trả đúng tổng, tập kết quả, thứ tự hiển thị, hay bản ghi mới nhất thì phải nói rõ kiểu kết quả và yêu cầu về thứ tự. `parallel()` không phải nút tự động tăng tốc cho một phép tính đang dựa vào biến tích lũy dùng chung.
+**Business contract before speed:** if you need an exact sum, result set, display order, or latest record, you must specify the result type and ordering requirements clearly. `parallel()` is not an automatic speed-up button for a computation relying on a shared mutable accumulation variable.
 
-## 1. Tích lũy tuần tự và song song khác ở đâu?
+## 1. Where do sequential and parallel accumulation differ?
 
-Một vòng lặp tuần tự có thứ tự cập nhật hiển nhiên:
+A sequential loop has an obvious update order:
 
 ~~~java
 int sum = 0;
@@ -22,7 +22,7 @@ for (int number : Arrays.asList(1, 2, 3, 4)) {
 // sum = 10.
 ~~~
 
-Đổi sang `Stream.reduce`:
+Converting to `Stream.reduce`:
 
 ~~~java
 int sum = Arrays.asList(1, 2, 3, 4).stream()
@@ -30,59 +30,59 @@ int sum = Arrays.asList(1, 2, 3, 4).stream()
 // 10.
 ~~~
 
-Nếu chạy song song:
+Running in parallel:
 
 ~~~java
 int sum = Arrays.asList(1, 2, 3, 4).parallelStream()
     .reduce(0, Integer::sum);
-// Vẫn là 10 khi phép toán đáp ứng đúng hợp đồng.
+// Still 10 when the operation satisfies the contract.
 ~~~
 
-**Mô hình suy nghĩ** với dữ liệu `[1, 2, 3, 4]`:
+**Mental model** for data `[1, 2, 3, 4]`:
 
 ~~~text
-Tuần tự:  (((0 + 1) + 2) + 3) + 4 = 10
+Sequential: (((0 + 1) + 2) + 3) + 4 = 10
 
-Một cách chia hợp lệ:
-  nhóm A = 0 + 1 + 2 = 3
-  nhóm B = 0 + 3 + 4 = 7
-  kết quả = 3 + 7 = 10
+One valid split:
+  group A = 0 + 1 + 2 = 3
+  group B = 0 + 3 + 4 = 7
+  result  = 3 + 7 = 10
 
-Một cách chia khác:
-  nhóm A = 0 + 1 = 1
-  nhóm B = 0 + 2 + 3 = 5
-  nhóm C = 0 + 4 = 4
-  kết quả = (1 + 5) + 4 = 10
+Another valid split:
+  group A = 0 + 1 = 1
+  group B = 0 + 2 + 3 = 5
+  group C = 0 + 4 = 4
+  result  = (1 + 5) + 4 = 10
 ~~~
 
-Đây là *mô hình minh họa phép chia*, không phải lời hứa JVM sẽ tạo đúng các nhánh như trên. Việc tách, lên lịch và gộp là chi tiết được phép thay đổi. Identity đúng và phép gộp có tính kết hợp giúp **kết quả cuối cùng không phụ thuộc hình dạng cây gộp**.
+This is an *illustrative splitting model*, not a promise that the JVM will create those exact branches. Splitting, scheduling, and combining are implementation details free to vary. A valid identity and an associative combining operation ensure **the final result does not depend on the shape of the reduction tree**.
 
-## 2. Identity: giá trị khởi tạo phải là phần tử đơn vị
+## 2. Identity: the initial value must be the unit element
 
-Với toán tử gộp nhị phân `op`, identity `e` phải thỏa điều kiện trên các giá trị hợp lệ:
+For a binary combining operator `op`, the identity `e` must satisfy the condition over valid values:
 
 ~~~text
 op(e, x) = x
 op(x, e) = x
 ~~~
 
-Để nói một phép toán có **phần tử đơn vị hai phía**, cả hai vế đều cần đúng. Với `Stream.reduce(identity, accumulator)`, Javadoc đặc biệt yêu cầu identity thỏa `accumulator.apply(identity, t).equals(t)`; khi tách và gộp song song, điều quan trọng là identity tương thích với toàn bộ phép toán và mỗi nhánh.
+For an operation to have a **two-sided identity**, both equations must hold. For `Stream.reduce(identity, accumulator)`, the Javadoc specifically requires `identity` to satisfy `accumulator.apply(identity, t).equals(t)`; when splitting and combining in parallel, it is crucial that the identity is compatible with the entire operation and every branch.
 
-| Phép toán | Identity đúng | Vì sao |
+| Operation | Valid identity | Why |
 | --- | --- | --- |
-| Cộng các số nguyên | `0` | `0 + x = x + 0 = x` |
-| Nhân các số | `1` | `1 × x = x × 1 = x` |
-| Nối chuỗi | `""` | `"" + s = s + "" = s` |
-| Ghép danh sách theo concat | Danh sách trống mới | Ghép rỗng không thêm phần tử |
-| Hợp tập hợp | Tập rỗng | Hợp với rỗng không đổi tập |
-| Toán tử OR boolean | `false` | `false || x = x` |
-| Toán tử AND boolean | `true` | `true && x = x` |
-| Lấy min | Cận trên phù hợp domain, hoặc không dùng identity | Identity phải không thay kết quả |
-| Lấy max | Cận dưới phù hợp domain, hoặc không dùng identity | Identity phải không thay kết quả |
+| Integer addition | `0` | `0 + x = x + 0 = x` |
+| Number multiplication | `1` | `1 × x = x × 1 = x` |
+| String concatenation | `""` | `"" + s = s + "" = s` |
+| List concatenation | Fresh empty list | Appending empty adds no elements |
+| Set union | Empty set | Union with empty does not change set |
+| Boolean OR | `false` | `false || x = x` |
+| Boolean AND | `true` | `true && x = x` |
+| Taking min | Domain-appropriate upper bound, or no identity | Identity must not alter result |
+| Taking max | Domain-appropriate lower bound, or no identity | Identity must not alter result |
 
-**Min/max cần cẩn trọng:** với miền `int` đầy đủ, `Integer.MAX_VALUE` có thể là identity của `Math::min` và `Integer.MIN_VALUE` có thể là identity của `Math::max`. Nhưng nếu cần phân biệt stream trống với stream có giá trị đúng tại cận đó, dùng `min(Comparator)`, `max(Comparator)` hoặc `reduce(BinaryOperator)` trả `Optional` thay vì một giá trị sentinel giả.
+**Min/max require caution:** over the full `int` domain, `Integer.MAX_VALUE` can serve as identity for `Math::min` and `Integer.MIN_VALUE` for `Math::max`. However, if you need to distinguish an empty stream from a stream containing a value right at that bound, use `min(Comparator)`, `max(Comparator)`, or `reduce(BinaryOperator)` returning `Optional` instead of a fake sentinel value.
 
-Các stream rỗng làm lộ đặc tính của identity:
+Empty streams expose identity behavior:
 
 ~~~java
 int zero = Stream.<Integer>empty().reduce(0, Integer::sum);
@@ -92,108 +92,108 @@ Optional<Integer> none = Stream.<Integer>empty().reduce(Integer::sum);
 // none.isPresent() = false.
 ~~~
 
-`reduce(identity, op)` luôn có một giá trị kiểu `T` (dù đầu vào rỗng); `reduce(op)` không có identity explicit và trả `Optional<T>` để thể hiện không có phần tử. Đừng nhận `0` từ stream rỗng rồi luôn suy ra dữ liệu thật đã chứa số 0.
+`reduce(identity, op)` always yields a value of type `T` (even on empty input); `reduce(op)` has no explicit identity and returns `Optional<T>` to indicate absence of elements. Do not receive `0` from an empty stream and assume the real data contained `0`.
 
-### Phản ví dụ: dùng identity 100 cho phép cộng
+### Counterexample: using identity 100 for addition
 
 ~~~java
 int wrongSequential = Stream.of(1, 2, 3)
     .reduce(100, Integer::sum);
-// 106 theo cách gộp tuần tự đơn giản.
+// 106 under simple sequential folding.
 ~~~
 
-Nhưng identity `100` không phải đơn vị của phép cộng. Nếu input được chia thành hai phần `[1]` và `[2,3]` rồi mỗi phần khởi đầu ở 100:
+However, `100` is not the identity for addition. If input is split into two parts `[1]` and `[2,3]` and each starts at 100:
 
 ~~~text
-Nhóm A = 100 + 1 = 101
-Nhóm B = 100 + 2 + 3 = 105
-Gộp    = 101 + 105 = 206
-Tuần tự = 100 + 1 + 2 + 3 = 106
+Group A    = 100 + 1 = 101
+Group B    = 100 + 2 + 3 = 105
+Combined   = 101 + 105 = 206
+Sequential = 100 + 1 + 2 + 3 = 106
 ~~~
 
-**Kết quả thực của một lần `parallelStream().reduce(100,Integer::sum)` không được bảo đảm là 206**; bài này chỉ chứng minh identity sai khiến những cách phân hoạch khác nhau có thể trả khác nhau. Đừng giải thích rằng mỗi stream song song “chắc chắn cộng 100 hai lần”: số phân đoạn và cây gộp tùy triển khai.
+**The actual result of a `parallelStream().reduce(100,Integer::sum)` call is not guaranteed to be 206**; this simply demonstrates that a wrong identity causes different partitionings to yield different results. Do not explain that every parallel stream "always adds 100 twice": the number of segments and merge tree are implementation-dependent.
 
-## 3. Associativity: có thể đổi cách nhóm mà không đổi đáp án
+## 3. Associativity: regrouping without changing the answer
 
-Một toán tử `op` có tính kết hợp khi:
+An operator `op` is associative when:
 
 ~~~text
 op(op(a, b), c) = op(a, op(b, c))
 ~~~
 
-Ví dụ cộng số nguyên trong miền **không tràn**:
+For example, integer addition in a **non-overflowing** range:
 
 ~~~text
 (10 + 3) + 2 = 10 + (3 + 2) = 15
 ~~~
 
-Nhân số, min/max và nối chuỗi đều là những phép toán kết hợp theo semantics phù hợp. **Tính kết hợp không đồng nghĩa với giao hoán**.
+Multiplication, min/max, and string concatenation are all associative operations under appropriate semantics. **Associativity does not mean commutativity.**
 
-### Phản ví dụ: phép trừ
+### Counterexample: subtraction
 
 ~~~java
 int leftGrouping = (10 - 3) - 2; // 5.
 int rightGrouping = 10 - (3 - 2); // 9.
 ~~~
 
-Vì `5 != 9`, phép trừ **không có tính kết hợp**. Dùng:
+Because `5 != 9`, subtraction **is not associative**. Writing:
 
 ~~~java
 int result = Stream.of(10, 3, 2)
     .parallel()
-    .reduce(0, (a, b) -> a - b); // SAI HỢP ĐỒNG reduce.
+    .reduce(0, (a, b) -> a - b); // VIOLATES reduce CONTRACT.
 ~~~
 
-không có nghĩa Java hứa một kết quả chính xác. Nếu nghiệp vụ là “trừ tất cả số thứ hai trở đi khỏi số thứ nhất”, có thể xử lý tuần tự hoặc chuyển thành mô hình tổng có dấu rõ ràng (ví dụ lấy phần tử đầu, rồi trừ tổng phần còn lại) sau khi định nghĩa cả trường hợp stream trống.
+does not mean Java promises a correct result. If the requirement is "subtract all elements from the second onward from the first", you can process sequentially or convert it into an explicit signed-sum model (for instance taking the first element and subtracting the sum of the rest) after also defining the empty-stream case.
 
-### Tính kết hợp khác giao hoán
+### Associative is different from commutative
 
-Nối chuỗi:
+String concatenation:
 
 ~~~text
 ("a" + "b") + "c" = "a" + ("b" + "c") = "abc"
 "a" + "b" != "b" + "a"
 ~~~
 
-Nối chuỗi **kết hợp** nhưng **không giao hoán**. Nếu stream **có encounter order**, reduction hợp lệ có thể vẫn trả theo thứ tự phần tử đó dù phần việc được tính song song. Ví dụ:
+String concatenation is **associative** but **not commutative**. If the stream **has an encounter order**, a valid reduction can still return elements in that order even when work is computed in parallel. For example:
 
 ~~~java
 String s = Stream.of("a", "b", "c")
         .parallel()
         .reduce("", String::concat);
-// "abc" với nguồn có encounter order.
+// "abc" for a source with encounter order.
 ~~~
 
-Không cần giả định phép gộp phải giao hoán cho mọi phép reduce song song; điều kiện về encounter order và `UNORDERED` quyết định có thể đảo thứ tự phần tử hay không.
+You do not need to assume the combining function must be commutative for every parallel reduction; encounter order and `UNORDERED` determine whether element order may be reordered.
 
-## 4. Associativity toán học và số thực dấu phẩy động
+## 4. Mathematical associativity and floating-point numbers
 
-Phép cộng các số `double` có thể **không kết hợp tuyệt đối** ở mức bit, vì mỗi lần cộng có làm tròn nhị phân:
+Addition of `double` numbers can be **not strictly associative** at the bit level because every addition performs binary rounding:
 
 ~~~java
 double left = (1e16 + -1e16) + 1.0;   // 1.0.
 double right = 1e16 + (-1e16 + 1.0);  // 0.0.
 ~~~
 
-Trong phép tính thứ hai, `-1e16 + 1.0` bị làm tròn còn gần `-1e16`, nên khi cộng tiếp `1e16` cho 0. Đây là khác biệt có thể tồn tại khi tổng nhiều số được nhóm theo thứ tự khác, kể cả không có data race.
+In the second expression, `-1e16 + 1.0` rounds back to approximately `-1e16`, so adding `1e16` yields 0. This discrepancy can occur when summing many numbers grouped in different orders, even without a data race.
 
-Nếu báo cáo yêu cầu **đúng tuyệt đối theo số thập phân**, cân nhắc `BigDecimal` với cách tạo giá trị và scale rõ. `BigDecimal.add` **không truyền `MathContext` để làm tròn trung gian** thực hiện cộng thập phân chính xác; khi dùng context có làm tròn ở từng phép toán, tính kết hợp thực tế vẫn có thể bị ảnh hưởng bởi precision/rounding. Nếu tổng có thể vượt `int`/`long`, dùng kiểu/chiến lược kiểm tra tràn phù hợp.
+If reports require **exact decimal accuracy**, consider `BigDecimal` with explicit value construction and scale. `BigDecimal.add` **without passing a `MathContext` for intermediate rounding** performs exact decimal addition; when using a context that rounds at each operation, practical associativity can still be affected by precision/rounding. If totals can exceed `int`/`long`, use appropriate types and overflow-checking strategies.
 
-Đừng coi “parallel cho tổng double lệch vài ulp” là lỗi JVM mà tự thay đổi thứ tự callback để đạt một kết quả quan sát ngẫu nhiên. Hãy xác định tolerance, phương pháp tổng và yêu cầu độ chính xác theo domain.
+Do not treat "parallel `double` sum differs by a few ulps" as a JVM bug and try to force callback order to match one accidental observation. Define tolerance, summation method, and accuracy requirements according to the domain.
 
-## 5. Ba dạng `Stream.reduce` cần phân biệt
+## 5. Three forms of `Stream.reduce` to distinguish
 
-`Stream<T>` cung cấp ba nhóm overload liên quan:
+`Stream<T>` provides three related overloads:
 
-| Dạng | Kiểu trả về | Điều kiện chủ chốt |
+| Form | Return type | Key requirements |
 | --- | --- | --- |
-| `reduce(BinaryOperator<T>)` | `Optional<T>` | Accumulator kết hợp, không can thiệp nguồn |
-| `reduce(T identity, BinaryOperator<T>)` | `T` | Identity đúng; accumulator kết hợp, stateless |
-| `reduce(U identity, BiFunction<U,T,U>, BinaryOperator<U>)` | `U` | Identity của combiner; combiner kết hợp và tương thích accumulator |
+| `reduce(BinaryOperator<T>)` | `Optional<T>` | Associative accumulator, non-interfering with source |
+| `reduce(T identity, BinaryOperator<T>)` | `T` | Valid identity; associative, stateless accumulator |
+| `reduce(U identity, BiFunction<U,T,U>, BinaryOperator<U>)` | `U` | Identity for combiner; associative combiner compatible with accumulator |
 
-Tất cả đều là **terminal operation**, tiêu thụ stream; không thể tái sử dụng cùng stream instance sau terminal.
+All three are **terminal operations**, consuming the stream; the same stream instance cannot be reused after a terminal operation.
 
-### 5.1. Dạng một: không có identity explicit
+### 5.1. Form one: no explicit identity
 
 ~~~java
 Optional<Integer> result = Stream.of(4, 8, 2)
@@ -205,9 +205,9 @@ Optional<Integer> empty = Stream.<Integer>empty()
 // Optional.empty.
 ~~~
 
-Đây là lựa chọn tốt khi kết quả của tập rỗng có ý nghĩa là **không tồn tại** chứ không phải giá trị 0.
+This is a good choice when the result of an empty collection means **non-existent** rather than `0`.
 
-### 5.2. Dạng hai: cùng kiểu dữ liệu
+### 5.2. Form two: same data type
 
 ~~~java
 int total = Stream.of(4, 8, 2)
@@ -219,9 +219,9 @@ int product = Stream.of(4, 8, 2)
 // 64.
 ~~~
 
-Tổng hay tích có tính kết hợp trong phạm vi arithmetic được mô hình hóa. Không dùng `reduce(new ArrayList<>(), ...)` với phép sửa list trong lambda để xây một danh sách vì `reduce` này dùng identity kiểu value và có thể chia/gộp.
+Sums or products are associative within the modeled arithmetic range. Do not use `reduce(new ArrayList<>(), ...)` mutating a list inside the lambda to build a list, because this `reduce` expects a value-type identity and may split/combine.
 
-### 5.3. Dạng ba: accumulator khác kiểu phần tử
+### 5.3. Form three: accumulator with different element type
 
 ~~~java
 List<String> words = Arrays.asList("java", "stream", "api");
@@ -233,9 +233,9 @@ int totalCharacters = words.parallelStream().reduce(
 // 13.
 ~~~
 
-Đây là `Stream<String>` nhưng kết quả `U` là `Integer`. Accumulator đưa một phần tử mới vào tổng; combiner gộp hai tổng từng phần. Điều kiện tương thích của API (giải thích ở mục tiếp theo) bảo đảm chia nguồn không làm sai kết quả.
+Here it is a `Stream<String>` while the result `U` is `Integer`. The accumulator folds a new element into the sum; the combiner merges two partial sums. The API's compatibility requirement (explained next) guarantees splitting the source does not corrupt the result.
 
-Ở tình huống đơn giản này, cách đọc dễ hơn thường là:
+In this simple case, a more readable form is usually:
 
 ~~~java
 int totalCharacters = words.parallelStream()
@@ -244,11 +244,11 @@ int totalCharacters = words.parallelStream()
 // 13.
 ~~~
 
-Dùng ba đối số khi việc gộp mapping và reduction có lợi ích cụ thể hoặc logic domain thật sự yêu cầu; không mặc định nó “luôn nhanh hơn”.
+Use the three-argument form when fusing mapping and reduction offers a concrete benefit or domain logic genuinely calls for it; do not assume it is "always faster".
 
-## 6. Ba đối số `reduce(identity, accumulator, combiner)`: hợp đồng tương thích
+## 6. Three-argument `reduce(identity, accumulator, combiner)`: compatibility contract
 
-Với kiểu kết quả `U`, phần tử nguồn `T`, Java yêu cầu:
+With result type `U` and source element `T`, Java requires:
 
 ~~~text
 combiner(identity, u) = u
@@ -260,9 +260,9 @@ combiner(u, accumulator(identity, t))
     = accumulator(u, t)
 ~~~
 
-Điều cuối là **tương thích giữa combiner và accumulator**. Nếu các nhánh dùng accumulator để tính tổng cục bộ rồi combiner dùng phép toán khác, kết quả có thể sai ngay cả khi từng hàm riêng lẻ trông có vẻ hợp lý.
+The final equation is **compatibility between combiner and accumulator**. If branches use the accumulator to compute partial sums and then the combiner uses a different operation, the result can be wrong even if each function individually looks reasonable.
 
-Ví dụ đúng với bài toán tổng độ dài chuỗi:
+Valid example for total string length:
 
 ~~~java
 int totalLength = words.parallelStream().reduce(
@@ -271,45 +271,45 @@ int totalLength = words.parallelStream().reduce(
     Integer::sum);
 ~~~
 
-Kiểm tra giả sử `u = 7`, `t = "java"`:
+Check assuming `u = 7`, `t = "java"`:
 
 ~~~text
 accumulator(identity=0, "java") = 4
 combiner(7, 4) = 11
 
 accumulator(7, "java") = 11
-=> Hai vế tương thích.
+=> Both sides are compatible.
 ~~~
 
-**Sai lầm thường gặp:** nhánh accumulator tăng `subtotal + word.length()`, nhưng combiner lại nhân hai kết quả. Dù phép nhân có tính kết hợp và identity 1, nó **không tương thích** với accumulator được thiết kế để cộng độ dài; kết quả khi song song tách nhánh khác kết quả tuần tự.
+**Common mistake:** the accumulator adds `subtotal + word.length()`, while the combiner multiplies the two results. Even though multiplication is associative with identity 1, it is **incompatible** with an accumulator designed to sum lengths; parallel splitting produces a different answer from sequential execution.
 
-Phần tử identity còn cần có ngữ nghĩa đúng với việc tích lũy một phần tử đầu tiên:
+The identity element must also carry the right semantics when accumulating a first element:
 
 ~~~java
-// ĐÚNG: identity = 0, combiner = cộng.
+// CORRECT: identity = 0, combiner = addition.
 int chars = words.parallelStream().reduce(
     0, (sum, w) -> sum + w.length(), Integer::sum);
 
-// SAI: identity = 1, combiner = cộng, vì 1 không là identity.
+// WRONG: identity = 1, combiner = addition, because 1 is not an identity.
 int wrong = words.parallelStream().reduce(
     1, (sum, w) -> sum + w.length(), Integer::sum);
 ~~~
 
-Biến `wrong` là **phản ví dụ**, không sử dụng làm kết quả nghiệp vụ; JVM không cam kết nó có giá trị nào giống kết quả tuần tự vì đã vi phạm hợp đồng.
+The variable `wrong` is a **counterexample**; never use it as a business result; the JVM makes no promise that its value matches sequential execution because the contract was violated.
 
-### Accumulator phải không can thiệp nguồn và không giữ state biến thiên
+### Accumulators must be non-interfering and stateless
 
-Ngoài công thức toán học, các hàm dùng cho Stream phải **non-interfering** (không sửa source dữ liệu đang được duyệt, trừ khi nguồn được thiết kế đặc biệt cho concurrent modification) và **stateless** (không dựa vào trạng thái biến thiên từ bên ngoài). Ví dụ:
+Beyond mathematical formulas, functions passed to Streams must be **non-interfering** (do not modify the data source being traversed unless the source is specifically designed for concurrent modification) and **stateless** (do not rely on external mutable state). For example:
 
 ~~~java
 int sum = numbers.parallelStream()
     .reduce(0, Integer::sum);
 ~~~
 
-thỏa mục tiêu hơn:
+meets the goal better than:
 
 ~~~java
-// KHÔNG DÙNG: accumulator có side effect trên shared state.
+// DO NOT USE: accumulator has a side effect on shared state.
 AtomicInteger counter = new AtomicInteger();
 int sum = numbers.parallelStream()
     .reduce(0, (partial, x) -> {
@@ -318,13 +318,13 @@ int sum = numbers.parallelStream()
     }, Integer::sum);
 ~~~
 
-Ngay cả khi `AtomicInteger` tránh lost-update cho biến đếm, code vẫn phụ thuộc side effect không thuộc hợp đồng kết quả reduction; một số pipeline có thể tối ưu bỏ callback, và thứ tự/luồng thực thi không được bảo đảm. Nếu cần kết quả phép tính, hãy **trả qua reduction**; nếu cần metric độc lập, thiết kế observability đúng scope và concurrency.
+Even if `AtomicInteger` avoids lost updates on the counter variable, the code still relies on a side effect outside the reduction result contract; some pipelines can optimize away callbacks, and execution order/threads are not guaranteed. If you need a computed value, **return it via the reduction**; if you need an independent metric, design observability with proper scope and concurrency.
 
-## 7. Mutable reduction: `collect` khác `reduce`
+## 7. Mutable reduction: `collect` differs from `reduce`
 
-`reduce` là phép gộp **theo giá trị**: mỗi bước sinh một giá trị `U` mới hoặc bất biến về mặt ngữ nghĩa. `collect` dành cho **tích lũy mutable**: sử dụng một container như `ArrayList`, `HashMap`, thống kê mutable riêng; đưa phần tử vào container rồi gộp các container cục bộ.
+`reduce` is **value-based** folding: each step produces a semantically new or immutable value `U`. `collect` is designed for **mutable accumulation**: using a container such as `ArrayList`, `HashMap`, or a dedicated mutable statistics object, inserting elements into containers, and merging local containers.
 
-Ba đối số của `Stream.collect`:
+Three arguments of `Stream.collect`:
 
 ~~~java
 <R> R collect(
@@ -333,15 +333,15 @@ Ba đối số của `Stream.collect`:
     BiConsumer<R, R> combiner)
 ~~~
 
-Đây là chữ ký khái niệm; trong khai báo generic chính xác của `Stream`, `R` cũng nằm trong kiểu trả về method.
+This is a conceptual signature; in `Stream`'s exact generic declaration, `R` is also the method's type parameter.
 
-Ba vai trò:
+Three roles:
 
-- **`supplier`:** tạo một container trống **mới** cho từng nhóm kết quả khi cần.
-- **`accumulator`:** thêm một phần tử `T` vào container `R`.
-- **`combiner`:** gộp phần tử từ container thứ hai vào container thứ nhất.
+- **`supplier`:** creates a **fresh** empty container for each result group when needed.
+- **`accumulator`:** adds an element `T` into container `R`.
+- **`combiner`:** merges elements from the second container into the first container.
 
-Ví dụ đúng:
+Valid example:
 
 ~~~java
 List<String> values = Arrays.asList("java", "stream", "api");
@@ -350,14 +350,14 @@ List<String> result = values.parallelStream().collect(
     ArrayList::new,
     ArrayList::add,
     ArrayList::addAll);
-// [java, stream, api] với nguồn List có encounter order.
+// [java, stream, api] for a List source with encounter order.
 ~~~
 
-`collect` có thể phân chia source, cung cấp các `ArrayList` cục bộ, thêm phần tử rồi gộp mà **không cần nhiều thread cùng sửa một list chung**. Đây là lý do `ArrayList` không thread-safe vẫn có thể là container hợp lệ của collector **không concurrent**, miễn implementation giữ thread confinement theo hợp đồng Collector.
+`collect` can split the source, supply local `ArrayList`s, add elements, and merge **without multiple threads mutating the same shared list**. That is why a non-thread-safe `ArrayList` can still be a valid container for a **non-concurrent** collector, provided the implementation maintains thread confinement per the `Collector` contract.
 
-### Vì sao không dùng mutable identity với `reduce`?
+### Why not use a mutable identity with `reduce`?
 
-**Phản ví dụ cần tránh:**
+**Counterexample to avoid:**
 
 ~~~java
 List<String> identity = new ArrayList<>();
@@ -374,38 +374,38 @@ List<String> wrong = values.parallelStream().reduce(
     });
 ~~~
 
-Đoạn này có thể biên dịch nhưng **sai hợp đồng reduction**: identity là một instance mutable **dùng chung làm giá trị đầu vào** cho các phép tích lũy; lambda thay đổi object đó. Trong parallel reduction, việc chia/gộp có thể dẫn đến cùng danh sách bị sửa từ nhiều nhánh, phần tử bị nhân bản hoặc kết quả không ổn định. Không chạy mẫu này để lấy stdout như một “hành vi được bảo đảm”.
+This snippet may compile, yet **violates the reduction contract**: `identity` is a mutable instance **shared as the starting input** across accumulations, and the lambda mutates that object. In parallel reduction, splitting/combining can cause the same list to be mutated from multiple branches, duplicating elements or producing unstable results. Never run this sample expecting stdout as a "guaranteed behavior".
 
-Dùng `collect` hoặc một `Collector` chuẩn thay thế:
+Use `collect` or a standard `Collector` instead:
 
 ~~~java
 List<String> safe = values.parallelStream()
         .collect(Collectors.toList());
-// Giữ encounter order khi stream có thứ tự.
+// Preserves encounter order when the stream is ordered.
 ~~~
 
-**Lưu ý về `Collectors.toList()`:** tài liệu không hứa kiểu List cụ thể, khả năng chỉnh sửa hoặc tính thread-safe của **kết quả**. Nếu cần container xác định là `ArrayList`, dùng `Collectors.toCollection(ArrayList::new)`. `Stream.toList()` có từ Java 16, trả List unmodifiable, không nên nhầm với `Collectors.toList()` khi bài học dùng API Java 8.
+**Note on `Collectors.toList()`:** the documentation makes no guarantee on the exact `List` implementation type, mutability, or thread safety of the **returned result**. If you specifically need an `ArrayList`, use `Collectors.toCollection(ArrayList::new)`. `Stream.toList()` was added in Java 16 and returns an unmodifiable `List`; do not confuse it with `Collectors.toList()` when targeting Java 8 APIs.
 
-## 8. Hợp đồng identity và associativity của `Collector`
+## 8. Identity and associativity contracts of `Collector`
 
-Một `Collector<T, A, R>` mô tả bốn chức năng:
+A `Collector<T, A, R>` describes four functions:
 
 ~~~text
-supplier:    () -> A          tạo accumulator container
-accumulator: (A, T) -> void   đưa phần tử vào container
-combiner:    (A, A) -> A      hợp hai container
-finisher:    A -> R           kết quả cuối (có thể identity)
+supplier:    () -> A          creates accumulator container
+accumulator: (A, T) -> void   adds element to container
+combiner:    (A, A) -> A      merges two containers
+finisher:    A -> R           final result (may be identity)
 ~~~
 
-Ngoài ra có `Characteristics` như `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH`. Các **luật** quan trọng:
+There are also `Characteristics` such as `CONCURRENT`, `UNORDERED`, and `IDENTITY_FINISH`. The key **laws**:
 
-**Luật identity:** với accumulator từng phần `a`, gộp với một container **trống mới** phải cho kết quả **tương đương**:
+**Identity law:** for a partial accumulator `a`, combining with a **fresh empty** container must yield an **equivalent** result:
 
 ~~~text
 a ≡ combiner(a, supplier())
 ~~~
 
-**Luật associativity:** kết quả khi xử lý tuần tự toàn bộ phần tử và kết quả khi chia thành các nhánh, tích lũy rồi gộp các container phải tương đương:
+**Associativity law:** processing all elements sequentially versus splitting into branches, accumulating, and combining containers must yield equivalent results:
 
 ~~~text
 a1 = supplier()
@@ -424,9 +424,9 @@ r2 = finish(combine(a2, a3))
 => r1 ≡ r2
 ~~~
 
-Tương đương thường dựa theo `equals`; với `UNORDERED` collector, phép tương đương có thể **bỏ qua thứ tự** nếu thứ tự không thuộc hợp đồng kết quả.
+Equivalence is generally defined via `equals`; for an `UNORDERED` collector, equivalence can **disregard order** when order is not part of the result contract.
 
-### Custom Collector hợp lệ
+### Valid custom Collector
 
 ~~~java
 Collector<String, ?, List<String>> listCollector =
@@ -441,63 +441,63 @@ Collector<String, ?, List<String>> listCollector =
 List<String> list = values.parallelStream().collect(listCollector);
 ~~~
 
-Đây là ví dụ sử dụng `java.util.stream.*` và `java.util.*`. `supplier` tạo list mới; `accumulator` thêm từng phần tử; `combiner` nối từ trái sang phải. Hàm combiner trả `left` sau khi merge; đoạn code không cố dùng `right` sau khi kết quả đã bị chuyển vào `left`.
+This example uses `java.util.stream.*` and `java.util.*`. `supplier` creates a fresh list; `accumulator` appends each element; `combiner` joins left to right. The combiner returns `left` after merging; the code does not attempt to reuse `right` after its contents have been moved into `left`.
 
-**Không khai báo collector này là `CONCURRENT`**, vì `ArrayList` không an toàn khi nhiều thread đồng thời gọi accumulator trên **cùng container**. Việc một collector dùng được cho parallel stream **không có nghĩa nó là concurrent collector**.
+**Do not declare this collector `CONCURRENT`**, because `ArrayList` is not safe when multiple threads concurrently call the accumulator on the **same container**. A collector being usable with parallel streams **does not mean it is a concurrent collector**.
 
-### Sai lầm về combiner
+### Combiner mistakes
 
 ~~~java
-// SAI: làm mất phần bên phải trong quá trình merge.
+// WRONG: discards the right part during merge.
 (left, right) -> left
 
-// SAI nếu kết quả cần thứ tự left -> right:
-// kết quả bị đổi thứ tự các phân đoạn.
+// WRONG if the result requires left -> right order:
+// reverses the order of partitions.
 (left, right) -> {
     right.addAll(left);
     return right;
 }
 ~~~
 
-Với một phép gộp để tạo List có thứ tự, combiner phải ghép các phần kết quả theo đúng encounter order. Nếu nhận hai phần `[a,b]` và `[c,d]`, kết quả hợp lệ là `[a,b,c,d]`; đảo thành `[c,d,a,b]` là sai với một collector muốn bảo toàn thứ tự.
+When merging to build an ordered `List`, the combiner must concatenate partial results following encounter order. Given two partitions `[a,b]` and `[c,d]`, the valid result is `[a,b,c,d]`; reversing to `[c,d,a,b]` is wrong for an order-preserving collector.
 
-### Fresh supplier quan trọng như thế nào?
+### How important is a fresh supplier?
 
 ~~~java
-// SAI: mỗi lần supplier lại đưa đúng một list dùng chung.
+// WRONG: every supplier invocation returns the exact same shared list.
 List<String> shared = new ArrayList<>();
 Supplier<List<String>> wrongSupplier = () -> shared;
 ~~~
 
-Đối với collector không concurrent, mỗi container được cung cấp cần riêng và đủ độc lập để implementation quản lý các phân đoạn. Một supplier đưa cùng shared state khiến sự cô lập biến mất. Dùng `ArrayList::new` hoặc `() -> new ArrayList<>()`.
+For a non-concurrent collector, each supplied container must be fresh and isolated so the implementation can manage partitions. A supplier returning the same shared state destroys isolation. Use `ArrayList::new` or `() -> new ArrayList<>()`.
 
-## 9. `Collector.Characteristics` không thay các luật toán học
+## 9. `Collector.Characteristics` do not override mathematical laws
 
-| Đặc tính | Ý nghĩa đúng | Không có nghĩa |
+| Characteristic | True meaning | Does NOT mean |
 | --- | --- | --- |
-| `CONCURRENT` | Accumulator có thể được gọi đồng thời trên cùng result container | Mọi collector chạy parallel tự động đồng thời cập nhật cùng container |
-| `UNORDERED` | Kết quả không cam kết giữ encounter order | Có thể tùy tiện làm sai tập phần tử/tổng |
-| `IDENTITY_FINISH` | Finisher là phép identity và có thể được bỏ qua | Có thể mutate/share input tùy ý |
+| `CONCURRENT` | Accumulator can be called concurrently on the same result container | Every parallel collector automatically updates one shared container concurrently |
+| `UNORDERED` | Result does not promise to preserve encounter order | Can arbitrarily corrupt the element set or sum |
+| `IDENTITY_FINISH` | Finisher is the identity function and may be elided | Can arbitrarily mutate or share inputs |
 
-Theo hướng dẫn Stream, một phép **concurrent reduction** có thể dùng khi:
+According to the Stream documentation, a **concurrent reduction** can be used when:
 
-1. Stream chạy song song.
-2. Collector có `CONCURRENT`.
-3. **Stream unordered hoặc collector có `UNORDERED`**.
+1. The stream runs in parallel.
+2. The collector has `CONCURRENT`.
+3. **The stream is unordered OR the collector has `UNORDERED`**.
 
-Vì vậy `CONCURRENT` một mình không có nghĩa sẽ concurrent reduction cho mọi ordered stream. Với ordered stream và collector concurrent nhưng **không unordered**, implementation vẫn có thể dùng chiến lược partition rồi combine để bảo toàn ràng buộc order.
+Therefore, `CONCURRENT` alone does not mean a concurrent reduction will run for every ordered stream. For an ordered stream with a `CONCURRENT` collector that is **not `UNORDERED`**, the implementation may still use partition-and-combine to preserve order constraints.
 
-Không gắn `IDENTITY_FINISH` khi finisher thực sự đổi accumulator từ kiểu `A` sang kiểu `R` (ví dụ gói thành một object summary khác), vì một cast/bỏ qua finisher có thể sai kiểu. Không gắn `UNORDERED` cho collector cần List theo thứ tự gặp phần tử.
+Do not attach `IDENTITY_FINISH` if the finisher actually transforms the accumulator from type `A` to type `R` (e.g., wrapping into a different summary object), because casting/eliding the finisher can fail with type errors. Do not attach `UNORDERED` to a collector expected to produce a `List` in encounter order.
 
-## 10. Thứ tự encounter khác thứ tự chạy callback
+## 10. Encounter order vs. callback execution order
 
-Đối với Stream, có ít nhất ba ý niệm khác nhau:
+For Streams, there are at least three distinct notions of order:
 
-- **Encounter order:** thứ tự logic mà nguồn và các operation quy định. `List`/array có thứ tự gặp phần tử; `HashSet` không hứa encounter order. `sorted` áp thứ tự, `unordered()` gỡ ràng buộc thứ tự.
-- **Execution order:** thứ tự thật trong đó `map`/`filter`/`forEach` và các nhánh accumulator được **gọi** theo thời gian. Parallel pipeline có thể xen kẽ trên nhiều thread.
-- **Result order:** thứ tự được cam kết của **kết quả terminal operation**. Một collector ordered có thể dựng lại kết quả đúng encounter order ngay cả khi các bước xử lý từng phần tử chạy ngoài thứ tự.
+- **Encounter order:** the logical order defined by the source and operations. `List`/arrays have an encounter order; `HashSet` does not promise encounter order. `sorted` imposes an order; `unordered()` removes the ordering constraint.
+- **Execution order:** the actual chronological order in which `map`/`filter`/`forEach` and accumulator branches are **invoked**. A parallel pipeline can interleave across multiple threads.
+- **Result order:** the guaranteed order of the **terminal operation's result**. An ordered collector can reconstruct the result in encounter order even when per-element steps execute out of order.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> source = Arrays.asList(1, 2, 3, 4, 5, 6);
@@ -508,34 +508,34 @@ List<Integer> orderedResult = source.parallelStream()
 // [2, 4, 6, 8, 10, 12].
 ~~~
 
-**Không suy từ list kết quả đúng thứ tự rằng các lần gọi `map` thực hiện đúng 1 rồi 2 rồi 3 ...**. Implementation có thể tính `map(5)` trước `map(2)` nhưng cuối cùng vẫn tạo List theo encounter order.
+**Do not infer from an ordered result list that `map` was called strictly on 1, then 2, then 3 ...**. The implementation may compute `map(5)` before `map(2)` and still assemble the final `List` in encounter order.
 
-### `forEach` và `forEachOrdered`
+### `forEach` and `forEachOrdered`
 
 ~~~java
 source.parallelStream().forEach(System.out::println);
 ~~~
 
-`forEach` **không cam kết thứ tự cập nhật**; nội dung in ra có thể thay đổi qua mỗi lần chạy, và callback có thể chạy trên nhiều thread. Không viết expected stdout tuyến tính 1→6 cho pipeline trên.
+`forEach` **does not guarantee update order**; printed output can vary across runs, and callbacks can execute on multiple threads. Never expect deterministic linear `1→6` stdout for that pipeline.
 
 ~~~java
 source.parallelStream().forEachOrdered(System.out::println);
 ~~~
 
-`forEachOrdered` áp thứ tự **encounter order** khi stream có thứ tự; với nguồn List ở trên, stdout của các giá trị sẽ theo 1→6. Tuy nhiên, nó **không hứa dùng cùng một thread**, và việc ép thứ tự side effect có thể giảm lợi ích song song.
+`forEachOrdered` enforces **encounter order** when the stream is ordered; with the `List` source above, printed values follow `1→6`. However, it **does not promise to use the same thread**, and forcing side-effect ordering can reduce parallel speedup.
 
-Ngay cả khi mục tiêu là một List có thứ tự, cách tốt hơn thường là:
+Even when the goal is an ordered `List`, the better approach is usually:
 
 ~~~java
 List<Integer> values = source.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-thay vì `forEachOrdered(result::add)` vào một biến bên ngoài. `collect` nêu rõ quyền sở hữu container và luật gộp; các side effect ngoài pipeline làm thiết kế khó kiểm thử hơn.
+rather than `forEachOrdered(result::add)` into an external variable. `collect` makes container ownership and merging rules explicit; external side effects make designs harder to test.
 
-## 11. `peek` và `map` có side effect: đừng tin số lần cập nhật
+## 11. `peek` and `map` with side effects: do not trust update counts
 
-Javadoc Stream khuyến nghị các behavioral parameters **stateless, non-interfering**. Trong một số pipeline, implementation có thể bỏ qua toàn bộ operation trung gian nếu không ảnh hưởng kết quả terminal. Vì vậy:
+The Stream Javadoc advises that behavioral parameters be **stateless and non-interfering**. In some pipelines, the implementation can elide intermediate operations entirely if they do not affect the terminal result. Thus:
 
 ~~~java
 AtomicInteger observed = new AtomicInteger();
@@ -545,22 +545,22 @@ long count = Stream.of("a", "b", "c")
         .count();
 ~~~
 
-Không được dùng `observed.get()` làm số lượng phần tử nghiệp vụ đã xử lý. Với một nguồn đã biết kích thước và terminal `count()`, JVM có thể tính count trực tiếp mà không chạy từng `peek`. `AtomicInteger` làm phép tăng thread-safe, **không biến callback side effect thành điều bắt buộc**.
+Never use `observed.get()` as the business count of processed elements. Given a sized source and terminal `count()`, the JVM can compute the count directly without executing every `peek`. `AtomicInteger` makes increments thread-safe, **not mandatory for side-effect callbacks**.
 
-Dùng:
+Use:
 
 ~~~java
 long count = Stream.of("a", "b", "c").count();
 // 3.
 ~~~
 
-Nếu cần log debug, `peek` có thể hữu ích nhưng phải hiểu rằng hành vi quan sát phụ thuộc cách pipeline được tối ưu và các stage khác. Với các operation terminal `forEach` và `forEachOrdered`, hành động là mục đích trực tiếp của operation, nhưng vẫn cần xử lý thứ tự/concurrency theo hợp đồng.
+If debug logging is needed, `peek` can be useful, provided you understand that observed behavior depends on pipeline optimizations and other stages. For terminal operations `forEach` and `forEachOrdered`, the action itself is the direct purpose of the operation, though ordering and concurrency must still match the contract.
 
-Dùng `LongAdder` hoặc `AtomicInteger` cho **bộ đếm độc lập** trong hệ thống có nhu cầu thực, không lạm dụng chúng để thay thế result reduction.
+Use `LongAdder` or `AtomicInteger` for **independent counters** where systems genuinely require them, not as a substitute for result reduction.
 
-## 12. Biến tích lũy dùng chung: thread safety không đồng nghĩa correctness
+## 12. Shared accumulation variables: thread safety does not mean correctness
 
-Một biến cục bộ trong vòng lặp tuần tự là nơi tích lũy hợp lệ:
+A local variable in a sequential loop is a valid accumulator:
 
 ~~~java
 int total = 0;
@@ -569,36 +569,36 @@ for (int value : numbers) {
 }
 ~~~
 
-Nhưng khi chuyển sang parallel stream:
+When switching to a parallel stream:
 
 ~~~java
-// SAI: không được dùng shared int làm accumulator của parallel forEach.
+// WRONG: never use a shared int as an accumulator in parallel forEach.
 int[] total = {0};
 numbers.parallelStream().forEach(x -> total[0] += x);
 ~~~
 
-`total[0] += x` là một thao tác read-modify-write, **không atomic**: nhiều thread có thể cùng đọc một giá trị cũ, ghi đè kết quả của nhau và gây lost update. Kể cả chạy test nhỏ một lần ra đáp án đúng, code vẫn có data race. Một array một phần tử chỉ vượt hạn chế lambda capture final/effectively-final, **không tạo an toàn thread**.
+`total[0] += x` is a read-modify-write operation and **is not atomic**: multiple threads can read the same stale value, overwrite each other's updates, and lose updates. Even if a small test passes once, the code still contains a data race. A single-element array merely bypasses the `final`/effectively-final lambda capture rule; **it creates zero thread safety**.
 
-### 12.1. `volatile` không làm phép tăng trở thành atomic
+### 12.1. `volatile` does not make an increment atomic
 
 ~~~java
-// Ví dụ phản ánh lỗi tư duy trong class có field:
+// Example illustrating a conceptual bug in a class with a field:
 volatile int count;
 
-// count++ không phải một thao tác atomic.
+// count++ is not an atomic operation.
 ~~~
 
-`volatile` có thuộc tính visibility/happens-before theo Java Memory Model, nhưng `++` gồm đọc, cộng và ghi nhiều bước. Để biến đếm được cập nhật atomically, có thể dùng `AtomicInteger.incrementAndGet()`, `AtomicLong.addAndGet(...)` hoặc `LongAdder.add(...)` theo yêu cầu thực tế.
+`volatile` provides visibility/happens-before properties under the Java Memory Model, whereas `++` involves separate read, add, and write steps. To update a counter atomically, use `AtomicInteger.incrementAndGet()`, `AtomicLong.addAndGet(...)`, or `LongAdder.add(...)` as appropriate.
 
-### 12.2. Khi nào `AtomicLong`/`LongAdder` có ích?
+### 12.2. When are `AtomicLong`/`LongAdder` useful?
 
-- **`AtomicLong`:** các phép thêm/lấy giá trị atomic, phù hợp đếm bên ngoài stream khi thật sự cần trạng thái chia sẻ; có thể dùng `getAndAdd`/`addAndGet`. Tuy nhiên, nếu mục tiêu là tính tổng của một stream cố định, `mapToLong(...).sum()` hoặc `reduce` vẫn dễ hiểu hơn.
-- **`LongAdder`:** tối ưu giảm contention cho các bộ đếm hot, nhiều thread cập nhật. `sum()` không phải một **atomic snapshot** khi có cập nhật đồng thời, nên không dùng cho bài toán cần nhìn tức thời một tổng đã commit nhất quán dưới tải.
-- **`ConcurrentHashMap`:** cập nhật theo khóa với `compute`/`merge` có thể an toàn nếu dùng đúng hợp đồng; không đồng nghĩa các giá trị đọc ra có thứ tự và không biến một phép toán không kết hợp thành hợp lệ.
+- **`AtomicLong`:** atomic add/fetch operations, suitable for counting outside a stream when shared state is genuinely needed; `getAndAdd`/`addAndGet` can be used. However, if the goal is summing a fixed stream, `mapToLong(...).sum()` or `reduce` is clearer.
+- **`LongAdder`:** optimized to reduce contention on hot counters updated by many threads. `sum()` is not an **atomic snapshot** during concurrent updates, so do not use it where an instantaneous consistent committed sum is required under load.
+- **`ConcurrentHashMap`:** per-key updates with `compute`/`merge` can be safe if used per contract; this does not imply values read out are ordered, nor does it make a non-associative operation valid.
 
-Đừng sử dụng một counter thread-safe chỉ để làm cho những mutation từ `map`/`peek` “đủ an toàn”; tính đúng đắn còn phụ thuộc việc callback **có chạy hay không**, **chạy bao nhiêu lần**, và liệu thứ tự có ảnh hưởng đến kết quả.
+Do not add a thread-safe counter merely to make mutations inside `map`/`peek` "safe enough"; correctness also depends on **whether** the callback runs, **how many times** it runs, and whether order affects the result.
 
-### 12.3. Tích lũy vào `synchronizedList` không bảo toàn order
+### 12.3. Accumulating into `synchronizedList` does not preserve order
 
 ~~~java
 List<Integer> output = Collections.synchronizedList(new ArrayList<>());
@@ -606,20 +606,20 @@ List<Integer> output = Collections.synchronizedList(new ArrayList<>());
 numbers.parallelStream().forEach(output::add);
 ~~~
 
-Các lần thêm vào list được đồng bộ, tránh race trên cấu trúc nội bộ, nhưng **thứ tự phần tử được thêm vẫn không cam kết là encounter order**. Lúc này output có thể là một hoán vị của input dù không bị mất phần tử.
+List insertions are synchronized, preventing races on internal structure, yet **insertion order is still not guaranteed to match encounter order**. The output can be a permutation of the input without losing elements.
 
-Để nhận một List theo thứ tự nguồn, nên dùng:
+To obtain a `List` in source order, use:
 
 ~~~java
 List<Integer> output = numbers.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-Nếu không quan tâm thứ tự, dùng collector/tập hợp có semantics phù hợp và so bằng cách không phụ thuộc thứ tự; đừng dựa vào một lần chạy để “chứng minh” thứ tự.
+If order does not matter, use a collector/collection with matching semantics and compare in an order-independent manner; never rely on a single run to "prove" ordering.
 
-## 13. `groupingByConcurrent`, `CONCURRENT` và thứ tự quan sát
+## 13. `groupingByConcurrent`, `CONCURRENT`, and observed order
 
-Java có các collector chuẩn cho grouped reduction:
+Java includes standard collectors for grouped reduction:
 
 ~~~java
 List<String> colors =
@@ -630,7 +630,7 @@ ConcurrentMap<String, Long> counts = colors.parallelStream()
         Function.identity(), Collectors.counting()));
 ~~~
 
-Với dữ liệu này, ý nghĩa bảng tần suất là:
+For this data, the frequency table means:
 
 ~~~text
 blue  -> 2
@@ -638,43 +638,43 @@ green -> 1
 red   -> 3
 ~~~
 
-**Không in trực tiếp `counts.toString()` rồi đòi đúng thứ tự key cố định**: `ConcurrentHashMap` không cam kết thứ tự duyệt giống sorted map. Nếu muốn output ổn định để test hoặc UI:
+**Do not print `counts.toString()` directly and expect a fixed key order**: `ConcurrentHashMap` does not promise sorted iteration order. If stable output is needed for tests or UI:
 
 ~~~java
 System.out.println(new TreeMap<>(counts));
 // {blue=2, green=1, red=3}
 ~~~
 
-`groupingByConcurrent` là collector concurrent, unordered; kết quả kiểu `ConcurrentMap`. Nhưng **không tự suy mọi List được gom theo từng khóa đều có thứ tự giống nguồn**. Nếu value order quan trọng, cân nhắc `groupingBy` với ordered source, hoặc thu gom và sắp xếp theo một trường rõ nghĩa.
+`groupingByConcurrent` is a concurrent, unordered collector returning `ConcurrentMap`. However, **do not assume every `List` grouped per key preserves source order**. If value order matters, consider `groupingBy` with an ordered source, or collect and sort by a well-defined field.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-1. Concurrent collector có thể cho phép nhiều thread cập nhật **cùng result container**, không cần mỗi nhánh có map riêng.
-2. Một collector concurrent không hứa mọi cấu trúc phụ chứa trong map đều có thể được client đồng thời sửa **sau khi collect kết thúc**; xét hợp đồng cụ thể của kết quả.
-3. `groupingByConcurrent(..., counting())` thích hợp khi chỉ cần tần suất theo khóa không cần thứ tự kết quả.
-4. `groupingBy(...)` trả `Map` và merge các map riêng có thể tốn chi phí trong parallel; không mặc định `groupingByConcurrent` luôn nhanh hơn, cần đo trên dữ liệu thực.
-5. Kết quả có thể **tương đương theo key và count** dù thứ tự cập nhật từng key không xác định.
+1. A concurrent collector allows multiple threads to update **the same result container**, avoiding separate maps per branch.
+2. A concurrent collector does not promise that nested structures inside the map can be concurrently modified by clients **after `collect` finishes**; check the result's contract.
+3. `groupingByConcurrent(..., counting())` fits well when only per-key frequencies are needed without key ordering.
+4. `groupingBy(...)` returns `Map` and merges per-branch maps, which can incur merge cost in parallel; do not assume `groupingByConcurrent` is always faster without measuring on real data.
+5. Results can be **equivalent by key and count** even when update order per key is non-deterministic.
 
-### Mỗi lần update xảy ra ở đâu?
+### Where does each update happen?
 
-Với collector không concurrent, stream framework có thể giữ container ở từng partition rồi gộp. Với concurrent collector được phép chạy concurrent reduction, framework có thể cùng đưa phần tử vào một map chung. Đây là **hai cơ chế khác nhau**; người viết collector phải công bố đúng characteristic để framework dùng đúng, không gắn nhãn `CONCURRENT` nhằm “ép performance” khi container thực tế không thread-safe.
+With a non-concurrent collector, the stream framework can maintain per-partition containers and merge them. With a concurrent collector eligible for concurrent reduction, the framework can insert elements directly into a shared map. These are **two distinct mechanisms**; collector authors must declare accurate characteristics so the framework acts properly, never slapping `CONCURRENT` on a non-thread-safe container to "force performance".
 
-## 14. Bảo toàn kết quả theo order: kết hợp được không có nghĩa muốn đảo tùy ý
+## 14. Order-preserving results: associative does not mean freely reversible
 
-Một List được tạo bằng concat có thể **kết hợp**:
+Concatenating `List`s is **associative**:
 
 ~~~text
 ([a] + [b]) + [c] = [a] + ([b] + [c]) = [a,b,c]
 ~~~
 
-Nhưng concat không giao hoán:
+Yet concatenation is not commutative:
 
 ~~~text
 [a] + [b] = [a,b]
 [b] + [a] = [b,a]
 ~~~
 
-Vì thế với List có encounter order, **combiner phải giữ quan hệ trái–phải**. Trong collector:
+Therefore, for an encounter-ordered `List`, **the combiner must preserve left-to-right order**. In a collector:
 
 ~~~java
 (left, right) -> {
@@ -683,74 +683,74 @@ Vì thế với List có encounter order, **combiner phải giữ quan hệ trá
 }
 ~~~
 
-cách gộp theo thứ tự phân đoạn khác với đảo `right.addAll(left)`. Nếu dùng `unordered()` để tối ưu, chỉ làm khi **nghiệp vụ thực sự không cần thứ tự**. `unordered()` không phải một cách sửa một collector vốn đang có race condition.
+merging in partition order differs from reversing with `right.addAll(left)`. If using `unordered()` for optimization, do so only when **business logic genuinely does not need order**. `unordered()` is not a fix for a collector with a race condition.
 
-### Cần một phần tử “cuối cùng” nghĩa là gì?
+### What does needing a "latest" element mean?
 
-Nếu `latest` nghĩa là phần tử có timestamp lớn nhất, **đừng dùng “phần tử nào được cập nhật cuối trong parallel forEach”** để suy latest. Thread nào xong cuối là lịch thực thi, không phản ánh timestamp hay encounter order.
+If `latest` means the element with the largest timestamp, **do not use "whichever element was updated last in a parallel `forEach`"** to infer latest. Which thread finishes last reflects execution scheduling, not timestamps or encounter order.
 
 ~~~java
 Optional<Event> latest = events.stream()
         .max(Comparator.comparing(Event::getOccurredAt));
 ~~~
 
-Đây là snippet minh họa cho class `Event` do ứng dụng định nghĩa, method `getOccurredAt()` trả kiểu thời gian có thứ tự (ví dụ `Instant`). Nếu có timestamp trùng nhau, thêm tie-breaker theo ID/sequence nếu muốn kết quả duy nhất, ổn định.
+This snippet illustrates an application-defined `Event` class whose `getOccurredAt()` method returns an ordered time type (such as `Instant`). If timestamps can tie, add a tie-breaker on ID/sequence for a unique, deterministic result.
 
-Nếu cần phần tử **cuối encounter order** của một ordered stream, phải giữ encounter order và chọn thuật toán có hợp đồng rõ. Không áp `unordered()` rồi mong terminal operation tự khôi phục thứ tự đã bỏ.
+If you need the **last element in encounter order** of an ordered stream, preserve encounter order and pick an algorithm with a clear contract. Do not apply `unordered()` and expect a terminal operation to recover discarded order.
 
-## 15. Thiết kế accumulator tùy biến: kiểm tra từng luật
+## 15. Designing custom accumulators: verify every law
 
-Trước khi đưa một collector tự viết lên dữ liệu thật, hãy xác minh các tính chất bằng một bộ kiểm thử nhỏ:
+Before deploying a custom collector on real data, verify its properties with a small test suite:
 
-**Identity với container trống**
+**Identity with empty container**
 
 ~~~text
 accumulate([a,b]) = [a,b]
 combine([a,b], emptyList) = [a,b]
-=> hợp lệ.
+=> valid.
 ~~~
 
 **Associativity / split equivalence**
 
 ~~~text
-Một lượt: add(a), add(b), add(c) => [a,b,c]
+Single pass: add(a), add(b), add(c) => [a,b,c]
 
-Chia nhánh:
+Split:
   left: add(a), add(b) => [a,b]
   right: add(c)       => [c]
   combine(left,right) => [a,b,c]
 
-=> equivalent với một lượt.
+=> equivalent to single pass.
 ~~~
 
-**Không chia sẻ supplier**
+**Non-shared supplier**
 
 ~~~java
-// ĐÚNG:
+// CORRECT:
 Supplier<List<String>> supplier = ArrayList::new;
 
-// SAI: cả các lời gọi trả một object chung.
+// WRONG: all calls return one shared object.
 List<String> shared = new ArrayList<>();
 Supplier<List<String>> wrong = () -> shared;
 ~~~
 
-**Đúng characteristic**
+**Accurate characteristics**
 
 ~~~text
-ArrayList mutable accumulator:
-    sử dụng bình thường trong collect song song
-    nhưng KHÔNG có đặc tính CONCURRENT.
+Mutable ArrayList accumulator:
+    works normally in parallel collect
+    but MUST NOT carry the CONCURRENT characteristic.
 
-ConcurrentHashMap accumulator được thiết kế an toàn:
-    có thể cân nhắc CONCURRENT nếu toàn bộ hợp đồng cũng đúng.
-    nếu kết quả không cần encounter order, cân nhắc UNORDERED.
+Safely designed ConcurrentHashMap accumulator:
+    can consider CONCURRENT if the full contract also holds.
+    if result needs no encounter order, consider UNORDERED.
 ~~~
 
 **Finisher**
 
-Nếu finisher chỉ trả cùng accumulator khi kết thúc, có thể dùng `IDENTITY_FINISH`. Nếu finisher chuyển một mutable container thành summary immutable, hãy để finisher chạy và **không** khai báo `IDENTITY_FINISH`.
+If the finisher simply returns the accumulator itself at completion, `IDENTITY_FINISH` can be used. If the finisher converts a mutable container into an immutable summary, let the finisher run and **do not** declare `IDENTITY_FINISH`.
 
-### Một phép thử thủ công cho combiner
+### A manual sanity check for the combiner
 
 ~~~java
 List<String> left = new ArrayList<>(Arrays.asList("a", "b"));
@@ -761,43 +761,43 @@ System.out.println(left);
 // [a, b, c].
 ~~~
 
-Đây là phép thử đơn giản, nhưng không đủ để chứng minh mọi case. Test thêm nguồn rỗng, nguồn một phần tử, cùng dữ liệu chia theo nhiều partition, dữ liệu có phần tử trùng, và các trường hợp đặc biệt của domain.
+This is a basic check, not sufficient for every case. Also test empty sources, single-element sources, the same data split across many partitions, duplicate elements, and domain edge cases.
 
-## 16. Độ đúng của số nguyên khi overflow
+## 16. Integer correctness under overflow
 
-`Integer::sum` có tính kết hợp theo **số nguyên `int` 32-bit với phép cộng wrap**. Nhưng nếu hệ thống đang tính tổng tiền theo nghĩa toán học, overflow khiến số bị sai dù kết quả vẫn có thể nhất quán theo luật bit-level. Ví dụ `Integer.MAX_VALUE + 1` không thể biểu diễn bằng `int` dương.
+`Integer::sum` is associative over **32-bit `int` integers with wrap-around addition**. However, if a system computes a mathematical sum of money, overflow produces wrong numbers even if results remain bit-level consistent. For instance, `Integer.MAX_VALUE + 1` cannot be represented as a positive `int`.
 
-Giải pháp:
+Solutions:
 
-- Nếu biết miền tổng an toàn trong `long`, dùng `mapToLong(...).sum()` hoặc `reduce(0L, Long::sum)`.
-- Nếu không chấp nhận overflow, có thể dùng `Math.addExact` với kiểm tra và xử lý `ArithmeticException`, hoặc dùng `BigInteger` khi miền quá lớn.
-- Với tiền, chọn biểu diễn số thập phân/đơn vị tiền chính xác (`BigDecimal` hoặc số nguyên đơn vị nhỏ) theo chính sách scale/rounding; không dùng `double` nếu cần cân đối tuyệt đối.
-- Dù chọn kiểu nào, xác minh identity và combiner tương thích. Một kiểu số lớn hơn **không khắc phục** một accumulator có side effect hoặc một combiner không kết hợp.
+- If the sum fits safely in `long`, use `mapToLong(...).sum()` or `reduce(0L, Long::sum)`.
+- If overflow is unacceptable, use `Math.addExact` and handle `ArithmeticException`, or use `BigInteger` when the range is very large.
+- For money, pick an exact decimal or small-unit integer representation (`BigDecimal` or smallest-unit integers) with explicit scale/rounding policies; never use `double` when exact reconciliation is needed.
+- Regardless of type, verify identity and combiner compatibility. A wider numeric type **does not fix** a side-effecting accumulator or non-associative combiner.
 
-## 17. Performance và khả năng quan sát
+## 17. Performance and observability
 
-Một parallel stream có thể nhanh hơn, chậm hơn hoặc tương đương sequential tùy khối lượng dữ liệu, chi phí phép tính, overhead chia/gộp, khả năng phân đoạn của `Spliterator`, số core và contention. Không có bảo đảm rằng `parallel()` tự động tăng tốc.
+A parallel stream can be faster, slower, or comparable to sequential execution depending on data size, per-element work cost, split/merge overhead, `Spliterator` divisibility, core count, and contention. There is no guarantee that `parallel()` automatically speeds things up.
 
-Các nguyên tắc tốt:
+Good practices:
 
-- Đo bằng benchmark có warmup và dữ liệu đại diện; nếu benchmark Java nghiêm túc, sử dụng công cụ chuyên dụng như JMH.
-- Tránh log hay truy cập IO nặng bên trong `map`, `filter`, `reduce`, `combiner` làm sai mục tiêu song song.
-- Không dùng thứ tự log để khẳng định thứ tự encounter.
-- Không gắn `CONCURRENT` cho collector chỉ vì muốn bớt merge; container phải thực sự hỗ trợ concurrent accumulator.
-- Với `forEachOrdered`, nếu mục tiêu chỉ là tạo List kết quả, `collect` thường vừa rõ hợp đồng vừa dễ tối ưu.
-- Kiểm thử với `parallelStream()` **không bảo đảm** mọi lỗi race condition sẽ lộ trong một lần chạy. Phải kiểm tra đúng luật và các giả định thread safety trước.
+- Measure with warmed-up benchmarks and representative data; for serious Java benchmarking, use a dedicated tool such as JMH.
+- Avoid heavy logging or I/O inside `map`, `filter`, `reduce`, or `combiner` that defeats parallelism.
+- Do not infer encounter order from log order.
+- Do not mark a collector `CONCURRENT` merely to skip merging; the container must genuinely support concurrent accumulation.
+- Over `forEachOrdered`, when the goal is simply producing a result `List`, `collect` usually has a clearer contract and optimizes better.
+- Testing with `parallelStream()` **does not guarantee** every race condition will surface in a single run. Verify laws and thread-safety assumptions upfront.
 
-## 18. Chương trình Java đầy đủ: kiểm chứng các luật tích lũy
+## 18. Complete Java program: verifying accumulation laws
 
-Tạo file **`AccumulatorLawsDemo.java`**. Mã độc lập, chỉ dùng các API có từ Java 8, biên dịch/chạy bằng JDK 17+ và không cần thư viện ngoài.
+Create the file **`AccumulatorLawsDemo.java`**. The code is standalone, uses only APIs available since Java 8, compiles/runs on JDK 17+, and needs no external libraries.
 
-Điểm thiết kế của ví dụ:
+Design notes for the example:
 
-- Các đầu ra được in từ `reduce`/`collect` hợp lệ và dữ liệu cố định.
-- Những phép toán identity sai, trừ không kết hợp được tính theo **hai cách nhóm minh họa tường minh**, không phụ thuộc lịch chạy ngẫu nhiên của parallel stream.
-- `forEach` không in thứ tự thread-scheduling; nó gom đủ phần tử vào `ConcurrentLinkedQueue` rồi **sort trước khi in**, nên stdout ổn định. `forEachOrdered` minh họa encounter order được bảo toàn khi nguồn có thứ tự.
-- Map tần suất concurrent được chuyển qua `TreeMap` **chỉ để hiển thị** với thứ tự khóa ổn định.
-- Có các phép `check(...)` để phản hồi `AssertionError` nếu vi phạm kỳ vọng; stdout cuối `all checks passed` chỉ xuất hiện khi mọi kiểm tra đều đạt.
+- Printed outputs come from valid `reduce`/`collect` operations and fixed data.
+- Wrong-identity and non-associative subtraction cases are computed via **two explicit illustrative groupings**, independent of non-deterministic parallel stream scheduling.
+- `forEach` does not print thread-scheduling order; it collects all elements into a `ConcurrentLinkedQueue` and **sorts before printing**, yielding stable stdout. `forEachOrdered` demonstrates preserved encounter order on an ordered source.
+- The concurrent frequency map is copied into a `TreeMap` **solely for display** with deterministic key order.
+- `check(...)` assertions throw `AssertionError` if expectations fail; the final `all checks passed` line prints only when every check passes.
 
 ~~~java
 import java.util.*;
@@ -902,14 +902,14 @@ public final class AccumulatorLawsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AccumulatorLawsDemo.java
 java AccumulatorLawsDemo
 ~~~
 
-**Kết quả stdout chính xác đã kiểm thử:**
+**Verified exact stdout output:**
 
 ~~~text
 sum sequential: 21
@@ -935,85 +935,85 @@ floating right group: 0.0
 all checks passed
 ~~~
 
-### Phân tích những kết quả quan trọng
+### Analysis of key outputs
 
-1. **Hai tổng bằng 21:** `0` là identity của phép cộng; phép cộng `int` cho miền 1–6 không tràn, nên reduction hợp lệ cho cả tuần tự và song song.
-2. **Tích bằng 720:** `1` là identity của phép nhân; phép nhân nguyên trong miền này không tràn.
-3. **Stream rỗng:** overload không identity trả `Optional.empty`; overload có identity 0 trả 0, nhưng chúng có ý nghĩa nghiệp vụ khác nhau.
-4. **Identity sai 100:** cùng ba phần tử, tính một lượt được 106 còn mô hình chia hai phần được 206. Không khẳng định JVM phải chia nhánh giống mô hình.
-5. **Phép trừ:** hai cách đặt ngoặc trả 5 và 9, chứng minh không kết hợp.
-6. **Ba đối số `reduce`:** tổng độ dài `4 + 6 + 3 = 13`; `mapToInt(...).sum()` cho cùng kết quả, thường đọc dễ hơn.
-7. **Nối chuỗi:** `"abc"` giữ encounter order của nguồn ordered, dù phép toán nối chuỗi không giao hoán.
-8. **Ba cách `collect`:** container tươi và combiner nối đúng chiều tạo `[java, stream, api]`.
-9. **Map concurrent:** tần suất đúng, `TreeMap` tạo thứ tự key khi in. Không suy thứ tự update từ thứ tự key đã sort.
-10. **`forEach`:** kết quả được **sort trước khi in**, không khẳng định action ban đầu đã chạy theo thứ tự tăng dần.
-11. **`forEachOrdered`:** bảo toàn encounter order cho nguồn List này; không hứa cùng thread.
-12. **Số thực:** hai cách nhóm cho 1.0 và 0.0 vì rounding, dù phép cộng toán học có tính kết hợp. Không dùng so bitwise equality của tổng `double` làm điều kiện duy nhất cho mọi parallel reduction.
-13. **`all checks passed`:** chương trình chỉ in sau khi 11 phép kiểm tra về kết quả, identity, tần suất, thứ tự kết quả và hiệu ứng floating point đều thành công.
+1. **Both sums equal 21:** `0` is the additive identity; `int` addition for `1–6` does not overflow, so reduction is valid both sequentially and in parallel.
+2. **Product equals 720:** `1` is the multiplicative identity; integer multiplication in this range does not overflow.
+3. **Empty stream:** the no-identity overload returns `Optional.empty`; the overload with identity `0` returns `0`, carrying different business meanings.
+4. **Wrong identity 100:** with the same three elements, a single pass gives 106 while a two-partition model gives 206. Do not assert the JVM must split identically to the model.
+5. **Subtraction:** two parenthesizations return 5 and 9, proving non-associativity.
+6. **Three-argument `reduce`:** total length `4 + 6 + 3 = 13`; `mapToInt(...).sum()` yields the same result and is usually easier to read.
+7. **String concatenation:** `"abc"` preserves the ordered source's encounter order even though string concatenation is non-commutative.
+8. **Three ways to `collect`:** fresh containers and a left-to-right combiner produce `[java, stream, api]`.
+9. **Concurrent map:** frequencies are right, and `TreeMap` orders keys for printing. Do not infer update order from sorted key order.
+10. **`forEach`:** results are **sorted before printing**; never claim the underlying actions executed in ascending order.
+11. **`forEachOrdered`:** preserves encounter order for this `List` source; does not promise the same thread.
+12. **Floating point:** two groupings give `1.0` and `0.0` due to rounding, even though mathematical addition is associative. Do not use bitwise equality of `double` sums as the sole test condition for all parallel reductions.
+13. **`all checks passed`:** printed only after all 11 checks on results, identities, frequencies, result ordering, and floating-point effects succeed.
 
-Các case lỗi identity/mutable accumulator trong phần giải thích được trình bày như **phản ví dụ**, không chạy như một pipeline production; điều đó tránh tạo expected stdout cố định cho hành vi vốn không được đặc tả.
+The wrong-identity and mutable-accumulator failure cases in earlier explanations are presented as **counterexamples**, not executed as production pipelines; that avoids claiming fixed expected stdout for unspecified behavior.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-| Sai lầm | Vì sao sai hoặc không ổn định | Cách làm đúng |
+| Mistake | Why wrong or unstable | Right approach |
 | --- | --- | --- |
-| Dùng `100` làm identity để cộng | Identity bị cộng cho mỗi phân đoạn; không là phần tử đơn vị | Dùng `0` |
-| Dùng `0` làm identity để nhân | Mọi tích bị về 0 | Dùng `1` |
-| Dùng phép trừ trong parallel reduce | Phép trừ không kết hợp | Đổi bài toán thành phép kết hợp hợp lệ hoặc xử lý tuần tự |
-| Giả định assoc và commutative là một | Nối chuỗi assoc nhưng không commutative | Giữ encounter order với collector/reduce phù hợp |
-| Dùng mutable `ArrayList` làm identity của `reduce` | State dùng chung, có thể bị mutate nhiều nhánh | Dùng `collect` và supplier tạo container mới |
-| Supplier trả cùng một object global | Không còn isolation giữa các nhánh | `ArrayList::new` hoặc factory tạo mới |
-| Combiner chỉ trả `left` mà không gộp `right` | Mất dữ liệu ở các partition khác | Gộp đủ mọi phần tử |
-| Combiner đảo `right.addAll(left)` cho List ordered | Mất encounter order của kết quả | Giữ thứ tự left rồi right |
-| Khai báo `CONCURRENT` cho collector dùng `ArrayList` | Cùng container có thể bị sửa nhiều thread | Để collector non-concurrent hoặc dùng cấu trúc an toàn thật |
-| Dùng `UNORDERED` khi thứ tự có ý nghĩa | Kết quả có thể bị đảo dù đủ phần tử | Giữ ordered semantics |
-| Đoán `CONCURRENT` tự động luôn chạy đồng thời | Còn phụ thuộc unordered source/collector và implementation | Hiểu các điều kiện concurrent reduction |
-| In `ConcurrentHashMap` rồi so chuỗi theo key order | Map không có thứ tự duyệt đảm bảo | Chuyển `TreeMap` khi cần sorted output |
-| Dùng `parallelStream().forEach(list::add)` trên `ArrayList` | Race, lost-update, corrupt list | `collect(Collectors.toList())` |
-| Thay `ArrayList` bằng `synchronizedList` rồi nghĩ có order | Thread-safe add không cố định thứ tự thread gọi | Dùng ordered collector/`forEachOrdered` khi thực sự cần |
-| Nghĩ `forEachOrdered` buộc mọi callback trên một thread | Chỉ cam kết encounter order/happens-before, không thread identity | Không phụ thuộc thread |
-| Dùng `volatile int` rồi `count++` | `volatile` không biến read-modify-write thành atomic | `AtomicInteger`/`LongAdder` nếu cần shared counter |
-| Dùng `AtomicInteger` trong `peek` rồi lấy count làm kết quả | Side effect có thể bị tối ưu bỏ trong một số pipeline | Terminal `count()` để đếm |
-| Quan sát thứ tự log rồi suy thứ tự kết quả | Parallel scheduling không đồng nghĩa encounter order | Dùng dữ liệu kết quả và contract terminal |
-| Dùng `Integer::sum` khi tổng vượt int | Kết quả toán học overflow | `long`/`BigInteger`/checked arithmetic |
-| Giả định phép cộng `double` kết hợp tuyệt đối | Floating rounding phụ thuộc grouping | Xác định accuracy/tolerance hoặc số thập phân chính xác |
-| `reduce` trên stream rỗng trả 0 trong mọi overload | Overload không identity trả Optional.empty | Chọn overload theo domain |
-| Stream đã terminal rồi dùng lại | Stream chỉ duyệt một lần | Tạo stream mới từ source |
-| Coi kết quả đúng một lần là chứng minh parallel-safe | Race và thứ tự có thể thay đổi theo scheduler | Kiểm luật, kiểm thread safety và chạy test theo cấu hình |
-| Cứ thêm `parallel()` để nhanh | Overhead split/combine có thể lớn hơn lợi ích | Benchmark dữ liệu thực |
-| Dùng collector sai finisher characteristic | Có thể trả sai kiểu hoặc bỏ chuyển đổi cần thiết | Khai báo `IDENTITY_FINISH` chỉ khi đúng hợp đồng |
+| Using `100` as additive identity | Identity gets added per partition; not a unit element | Use `0` |
+| Using `0` as multiplicative identity | Every product collapses to `0` | Use `1` |
+| Using subtraction in parallel `reduce` | Subtraction is non-associative | Reformulate as a valid associative operation or process sequentially |
+| Assuming associative and commutative are identical | Concatenation is associative but not commutative | Preserve encounter order with an appropriate collector/`reduce` |
+| Using a mutable `ArrayList` as `reduce` identity | Shared state mutated across branches | Use `collect` with a fresh-container supplier |
+| Supplier returning one global shared object | Removes isolation between branches | `ArrayList::new` or a fresh factory |
+| Combiner returning `left` without merging `right` | Drops data from other partitions | Merge all elements |
+| Combiner reversing `right.addAll(left)` for ordered `List` | Breaks encounter order of result | Maintain left-then-right order |
+| Declaring `CONCURRENT` on an `ArrayList` collector | Same container can be mutated by multiple threads | Leave non-concurrent or use a genuinely thread-safe structure |
+| Using `UNORDERED` when order is meaningful | Results may be permuted despite having all elements | Preserve ordered semantics |
+| Assuming `CONCURRENT` always runs concurrently | Still depends on unordered source/collector and implementation | Understand concurrent reduction requirements |
+| Printing `ConcurrentHashMap` and comparing string by key order | Map does not guarantee iteration order | Copy to `TreeMap` when sorted output is needed |
+| Using `parallelStream().forEach(list::add)` on `ArrayList` | Races, lost updates, corrupted list | `collect(Collectors.toList())` |
+| Replacing `ArrayList` with `synchronizedList` expecting order | Thread-safe `add` does not fix thread call order | Use ordered collector / `forEachOrdered` when truly needed |
+| Thinking `forEachOrdered` forces all callbacks onto one thread | Only promises encounter order/happens-before, not thread identity | Do not depend on thread identity |
+| Using `volatile int` with `count++` | `volatile` does not make read-modify-write atomic | `AtomicInteger`/`LongAdder` when a shared counter is needed |
+| Using `AtomicInteger` inside `peek` and treating count as result | Side effects may be optimized away in some pipelines | Terminal `count()` to count |
+| Observing log order to infer encounter order | Parallel scheduling does not equal encounter order | Rely on result data and terminal contract |
+| Using `Integer::sum` when sums exceed `int` | Mathematical result overflows | `long`/`BigInteger`/checked arithmetic |
+| Assuming `double` addition is strictly associative | Floating rounding depends on grouping | Define accuracy/tolerance or exact decimals |
+| Assuming `reduce` on empty stream returns `0` in all overloads | No-identity overload returns `Optional.empty` | Pick the overload matching your domain |
+| Reusing a stream after a terminal operation | Streams can be traversed only once | Create a new stream from the source |
+| Treating one passing run as proof of parallel safety | Races and ordering can vary with scheduler | Verify laws, thread safety, and test under varied configs |
+| Adding `parallel()` expecting automatic speedup | Split/combine overhead can outweigh gains | Benchmark with realistic data |
+| Declaring wrong finisher characteristics on collector | May return wrong type or skip needed conversion | Declare `IDENTITY_FINISH` only when contract holds |
 
-## 20. Bài tập tự luyện có đáp án
+## 20. Self-practice exercises with answers
 
-### Bài 1 — Chọn identity cho phép cộng
+### Exercise 1 — Choosing an additive identity
 
-Một stream chứa `[4, 5, 6]`, bạn muốn tổng bằng 15 cả khi tuần tự lẫn song song. Identity và accumulator là gì?
+A stream contains `[4, 5, 6]` and you want a sum of 15 both sequentially and in parallel. What are the identity and accumulator?
 
-**Đáp án:** `0` và `Integer::sum`. Vì `0 + x = x`, và cộng trong miền này kết hợp; có thể dùng `stream.reduce(0,Integer::sum)`.
+**Answer:** `0` and `Integer::sum`. Because `0 + x = x`, and addition in this range is associative, you can write `stream.reduce(0,Integer::sum)`.
 
-### Bài 2 — Vì sao `100` không hợp lệ?
+### Exercise 2 — Why is `100` invalid?
 
-Dùng `reduce(100,Integer::sum)` trên `[1,2,3]`. Mô hình tuần tự và mô hình hai partition trả gì?
+Suppose you run `reduce(100,Integer::sum)` on `[1,2,3]`. What do the sequential model and two-partition model return?
 
-**Đáp án:** Một lượt đơn giản là 106; nếu nhóm `[1]` và `[2,3]` mỗi nhóm khởi tạo 100 rồi gộp bằng cộng, kết quả 206. Các cách chia khác có thể cho số khác nữa. 100 không phải identity nên giảm song song không có kết quả tương đương được bảo đảm.
+**Answer:** A simple sequential pass yields 106; if partitioned as `[1]` and `[2,3]` with each starting at 100 and combined by addition, the result is 206. Other splits can give other values. `100` is not an identity, so parallel reduction has no guaranteed equivalent result.
 
-### Bài 3 — Kiểm tính kết hợp
+### Exercise 3 — Checking associativity
 
-Là phép toán `a - b` kết hợp không? Kiểm tra với 10, 3, 2.
+Is `a - b` associative? Test with 10, 3, and 2.
 
-**Đáp án:** Không: `(10-3)-2=5` và `10-(3-2)=9`. Tránh dùng nó làm accumulator của parallel reduce với ý định “trừ theo thứ tự”.
+**Answer:** No: `(10-3)-2=5` and `10-(3-2)=9`. Avoid using it as the accumulator in a parallel `reduce` intending "sequential subtraction".
 
-### Bài 4 — Nối chuỗi song song
+### Exercise 4 — Parallel string concatenation
 
-Nối `"a"`, `"b"`, `"c"` có kết hợp không, có giao hoán không? Nếu nguồn ordered, có thể dùng `reduce("",String::concat)` không?
+Is concatenating `"a"`, `"b"`, `"c"` associative? Is it commutative? If the source is ordered, can `reduce("",String::concat)` be used?
 
-**Đáp án:** Có tính kết hợp, không giao hoán. Với source ordered và reduction tuân hợp đồng, kết quả là `"abc"`, không cần yêu cầu các phép concat phải thực thi trên một thread hay theo thứ tự thời gian.
+**Answer:** Associative, not commutative. With an ordered source and a contract-compliant reduction, the result is `"abc"`, without requiring concatenations to execute on a single thread or in chronological order.
 
-### Bài 5 — Kết quả kiểu khác phần tử
+### Exercise 5 — Result type different from element type
 
-Có `Stream<String>` gồm `"java"` và `"api"`. Viết `reduce` ba đối số ra tổng độ dài.
+Given a `Stream<String>` containing `"java"` and `"api"`, write a three-argument `reduce` returning total length.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 int length = Stream.of("java", "api")
@@ -1021,95 +1021,95 @@ int length = Stream.of("java", "api")
 // 7.
 ~~~
 
-Ở đây identity `0`, combiner cộng và accumulator cộng độ dài; các luật tương thích được thỏa. Có thể viết gọn `mapToInt(String::length).sum()`.
+Here identity is `0`, combiner adds, and accumulator adds lengths; compatibility laws are satisfied. It can be written more concisely as `mapToInt(String::length).sum()`.
 
-### Bài 6 — Mutable list trong reduce
+### Exercise 6 — Mutable list in reduce
 
-Vì sao không nên viết `reduce(new ArrayList<>(), (list,x)->{list.add(x);return list;}, ...)` để tích lũy danh sách?
+Why should you not write `reduce(new ArrayList<>(), (list,x)->{list.add(x);return list;}, ...)` to accumulate a list?
 
-**Đáp án:** Biến identity mutable có thể được dùng chung giữa các phân đoạn; callback mutate state, vi phạm semantics value reduction và có thể tạo duplicate/race. Dùng `collect(ArrayList::new,ArrayList::add,ArrayList::addAll)` hoặc `Collectors.toList()`.
+**Answer:** The mutable identity instance can be shared across partitions; the callback mutates state, violating value-reduction semantics and risking duplicates or races. Use `collect(ArrayList::new,ArrayList::add,ArrayList::addAll)` or `Collectors.toList()`.
 
-### Bài 7 — Combiner trong Collector
+### Exercise 7 — Combiner in a Collector
 
-Hai container là `[a,b]` và `[c,d]`. Nếu target là List ordered, combiner đúng nên trả gì?
+Two containers hold `[a,b]` and `[c,d]`. If the target is an ordered `List`, what should a valid combiner return?
 
-**Đáp án:** `[a,b,c,d]` theo thứ tự left–right. Trả `left` mà không thêm right làm mất dữ liệu; đảo right–left làm hỏng encounter order.
+**Answer:** `[a,b,c,d]` in left-to-right order. Returning `left` without adding `right` drops data; reversing right-then-left breaks encounter order.
 
-### Bài 8 — `forEach` và `forEachOrdered`
+### Exercise 8 — `forEach` and `forEachOrdered`
 
-Với source List `[1,2,3,4]`, xử lý `parallelStream().forEach(print)` có bắt buộc in 1→4 không? `forEachOrdered` thì sao?
+With source `List` `[1,2,3,4]`, must `parallelStream().forEach(print)` print `1→4`? What about `forEachOrdered`?
 
-**Đáp án:** `forEach` không cam kết thứ tự; `forEachOrdered` duy trì encounter order của ordered stream. `forEachOrdered` không hứa callback được thực thi cùng thread.
+**Answer:** `forEach` does not guarantee order; `forEachOrdered` preserves the encounter order of an ordered stream. `forEachOrdered` does not promise callbacks run on the same thread.
 
-### Bài 9 — `volatile` có sửa race không?
+### Exercise 9 — Does `volatile` fix a race?
 
-Một field `volatile int sum` được nhiều thread chạy `sum += value`. Có an toàn atomic không?
+A `volatile int sum` field is updated across threads with `sum += value`. Is it atomically safe?
 
-**Đáp án:** Không. `volatile` không bảo đảm atomic read-modify-write. Nhưng ngay cả khi thay bằng `AtomicInteger`, cách tích lũy kết quả stream được khuyến nghị vẫn là `reduce` hoặc `collect`; atomic counter không bảo đảm thứ tự hay số lần callback trung gian.
+**Answer:** No. `volatile` does not guarantee atomic read-modify-write. Even if replaced with `AtomicInteger`, the recommended way to accumulate stream results remains `reduce` or `collect`; an atomic counter does not guarantee ordering or intermediate callback invocation counts.
 
-### Bài 10 — Collector concurrent
+### Exercise 10 — Concurrent collector
 
-Một collector có `CONCURRENT` nhưng không `UNORDERED`, stream song song có encounter order và chưa gọi `unordered()`. Có thể khẳng định nó luôn cập nhật cùng một container từ nhiều thread không?
+A collector has `CONCURRENT` but not `UNORDERED`, and a parallel stream has encounter order without `unordered()` called. Can you assert it always updates the same single container from multiple threads?
 
-**Đáp án:** Không. Theo điều kiện concurrent reduction, stream phải unordered hoặc collector phải `UNORDERED` bên cạnh `CONCURRENT`. Implementation còn được phép chọn chiến lược reduction phù hợp; không hứa thread scheduling cụ thể.
+**Answer:** No. Under concurrent reduction conditions, either the stream must be unordered or the collector must be `UNORDERED` in addition to `CONCURRENT`. Implementations are also free to choose a suitable reduction strategy without guaranteeing specific thread scheduling.
 
-### Bài 11 — Ghi log từ `peek`
+### Exercise 11 — Logging from `peek`
 
-`stream.peek(x -> counter.incrementAndGet()).count()` có bảo đảm counter bằng count không?
+Does `stream.peek(x -> counter.incrementAndGet()).count()` guarantee `counter` equals the count?
 
-**Đáp án:** Không. Với một số nguồn/pipeline, terminal `count()` có thể lấy kích thước mà không gọi hết các stage trung gian. `counter` không phải kết quả đáng tin. Đếm bằng `count()` và chỉ dùng `peek` cho tác vụ debug khi hiểu giới hạn.
+**Answer:** No. For some sources/pipelines, terminal `count()` can compute size without invoking intermediate stages. `counter` is unreliable. Count with `count()`, and use `peek` only for debugging while understanding its limitations.
 
-### Bài 12 — Double sum khác nhau
+### Exercise 12 — Differing double sums
 
-Vì sao `(1e16 + -1e16) + 1.0` và `1e16 + (-1e16 + 1.0)` khác?
+Why do `(1e16 + -1e16) + 1.0` and `1e16 + (-1e16 + 1.0)` differ?
 
-**Đáp án:** Làm tròn floating point có thể làm mất số 1 khi cộng với giá trị rất lớn. Khi phép cộng được nhóm khác, kết quả có thể khác; quy định tolerance hoặc dùng số thập phân chính xác cho domain cần exact.
+**Answer:** Floating-point rounding can lose the `1` when added to a huge value. When additions are grouped differently, results can differ; specify tolerance or use exact decimals when exactness is required.
 
-### Bài 13 — Tần suất và thứ tự key
+### Exercise 13 — Frequencies and key order
 
-Một `groupingByConcurrent(..., counting())` trả Map tần suất đúng nhưng khi in ra thứ tự key có thể khác. Có phải sai luật collector?
+`groupingByConcurrent(..., counting())` returns a map with exact frequencies, yet printing it yields different key orders. Does this violate collector laws?
 
-**Đáp án:** Không nếu domain không yêu cầu key order. Để hiển thị ổn định, dùng `new TreeMap<>(map)`. Nếu cần giữ thứ tự phần tử **bên trong mỗi nhóm**, không dựa vào một collector concurrent unordered.
+**Answer:** No, if the domain does not require key ordering. For stable display, use `new TreeMap<>(map)`. If you need to preserve element order **within each group**, do not rely on an unordered concurrent collector.
 
-### Bài 14 — Lấy record mới nhất
+### Exercise 14 — Getting the latest record
 
-Nhóm parallel `forEach` và biến `lastSeen` được cập nhật sau cùng có chắc là phần tử timestamp lớn nhất không?
+In a parallel `forEach`, is a `lastSeen` variable updated last guaranteed to be the element with the largest timestamp?
 
-**Đáp án:** Không. Lịch chạy thread không phản ánh thời điểm event hoặc encounter order. Dùng `max(Comparator.comparing(...))` và một tie-breaker domain xác định khi timestamp trùng.
+**Answer:** No. Thread scheduling does not reflect event timestamps or encounter order. Use `max(Comparator.comparing(...))` plus a deterministic domain tie-breaker for equal timestamps.
 
-## 21. Checklist cho review và kiểm thử
+## 21. Review and testing checklist
 
-- [ ] Identity là phần tử đơn vị thật sự cho phép gộp? Đã test cả trái và phải?
-- [ ] Với `reduce` ba đối số, combiner identity, associativity và compatibility với accumulator đều được kiểm tra?
-- [ ] Operation có associativity theo **semantics thực của kiểu** (`double` có rounding, `int` có overflow)?
-- [ ] Không nhầm tính kết hợp với giao hoán?
-- [ ] Không dùng mutable shared identity với `reduce`?
-- [ ] Với `collect`, mỗi lần supplier có tạo container độc lập?
-- [ ] Accumulator có đưa phần tử vào đúng container được cung cấp?
-- [ ] Combiner có gộp đủ dữ liệu, theo đúng chiều encounter order khi cần?
-- [ ] Collector có tuân identity/split-equivalence khi test theo nhiều partitions?
-- [ ] Đặc tính `CONCURRENT`/`UNORDERED`/`IDENTITY_FINISH` có đúng implementation?
-- [ ] Side effect callback có thật sự stateless/non-interfering?
-- [ ] Không dùng shared `ArrayList`, shared primitive array hay `volatile++` để tích lũy song song?
-- [ ] Khi dùng `AtomicLong`/`LongAdder`, có phân biệt thread safety và yêu cầu snapshot?
-- [ ] Thứ tự encounter, thứ tự chạy callback và thứ tự kết quả đã được phân biệt?
-- [ ] Có chọn `forEachOrdered` chỉ khi side effect thật sự cần thứ tự?
-- [ ] Không dùng `peek` counter làm dữ liệu nghiệp vụ?
-- [ ] Với Map/Set unordered, test theo key/value/set equality thay vì `toString` order?
-- [ ] Với ordered List, test bằng encounter order, không bằng log thread?
-- [ ] Đã test rỗng, một phần tử, phần tử lặp, input lớn, số âm, overflow, floating rounding?
-- [ ] Khi domain cần bản ghi “mới nhất”, có comparator rõ theo timestamp/sequence?
-- [ ] Đã đo performance thay vì giả định parallel stream luôn nhanh hơn?
-- [ ] Không tái sử dụng stream sau terminal operation?
-- [ ] Mã ví dụ và stdout được biên dịch/chạy kiểm thử thực tế?
+- [ ] Is the identity truly a unit element for the merge operation? Tested on both left and right?
+- [ ] For three-argument `reduce`, are combiner identity, associativity, and compatibility with the accumulator verified?
+- [ ] Is the operation associative under **actual type semantics** (`double` rounding, `int` overflow)?
+- [ ] Not confusing associativity with commutativity?
+- [ ] Avoiding mutable shared identity with `reduce`?
+- [ ] For `collect`, does each `supplier` call return an independent container?
+- [ ] Does the accumulator insert elements into the exact container provided?
+- [ ] Does the combiner merge all data, in encounter order when required?
+- [ ] Does the collector obey identity/split-equivalence when tested across multiple partitions?
+- [ ] Do `CONCURRENT`/`UNORDERED`/`IDENTITY_FINISH` characteristics match the implementation?
+- [ ] Are side-effect callbacks truly stateless and non-interfering?
+- [ ] Avoiding shared `ArrayList`, shared primitive arrays, or `volatile++` for parallel accumulation?
+- [ ] When using `AtomicLong`/`LongAdder`, distinguishing thread safety from snapshot requirements?
+- [ ] Distinguishing encounter order, callback execution order, and result order?
+- [ ] Choosing `forEachOrdered` only when side effects genuinely require order?
+- [ ] Not using `peek` counters as business data?
+- [ ] For unordered `Map`/`Set`, testing by key/value/set equality rather than `toString` order?
+- [ ] For ordered `List`, testing by encounter order rather than thread logs?
+- [ ] Tested empty, single-element, duplicate, large inputs, negative numbers, overflow, and floating-point rounding?
+- [ ] When domain needs the "latest" record, is there an explicit comparator on timestamp/sequence?
+- [ ] Measured performance rather than assuming parallel streams are always faster?
+- [ ] Not reusing a stream after a terminal operation?
+- [ ] Sample code and stdout actually compiled and verified?
 
-**Kết luận:** Một phép tích lũy đúng trong Java Stream không chỉ là “cộng biến trong vòng lặp”. `Identity` phải trung hòa phép gộp; `associativity` cho phép nhóm lại từng partition mà vẫn tương đương; `accumulator/combiner` phải tương thích; mutable reduction cần các container do `supplier` cung cấp và đặc tính concurrent đúng sự thật. Cuối cùng, **thứ tự callback được thực thi không phải encounter order**, dù kết quả thu thập theo ordered stream vẫn có thể đúng thứ tự. Hãy thiết kế theo hợp đồng kết quả, không theo lịch chạy ngẫu nhiên của thread.
+**Conclusion:** Proper accumulation in Java Streams is more than "adding to a variable in a loop". `Identity` must be neutral to combination; `associativity` allows regrouping partitions equivalently; `accumulator`/`combiner` must be compatible; mutable reductions need fresh containers from `supplier` and truthful concurrency characteristics. Finally, **callback execution order is not encounter order**, even when the collected result of an ordered stream stays properly ordered. Design against the result contract, not accidental thread scheduling.
 
-### Tài liệu chính thức (Java SE 26, API còn được hỗ trợ)
+### Official documentation (Java SE 26, supported APIs)
 
-- [`java.util.stream` package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html): reduction, identity, associativity, parallel ordering, side effects, stateless/non-interfering và concurrent reduction.
-- [`Stream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): ba dạng `reduce`, `collect`, `forEach`/`forEachOrdered`, `peek` và `unordered`.
-- [`Collector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): identity constraint, associativity constraint, supplier/accumulator/combiner/finisher và thread confinement.
+- [`java.util.stream` package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html): reduction, identity, associativity, parallel ordering, side effects, stateless/non-interfering behavior, and concurrent reduction.
+- [`Stream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): three forms of `reduce`, `collect`, `forEach`/`forEachOrdered`, `peek`, and `unordered`.
+- [`Collector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): identity constraint, associativity constraint, supplier/accumulator/combiner/finisher, and thread confinement.
 - [`Collector.Characteristics`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html): `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH`.
-- [`Collectors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `toCollection`, `groupingBy` và `groupingByConcurrent`.
-- [`LongAdder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): cập nhật counter dưới contention và giới hạn atomic snapshot của `sum()`.
+- [`Collectors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): `toList`, `toCollection`, `groupingBy`, and `groupingByConcurrent`.
+- [`LongAdder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): updating counters under contention and `sum()` atomic snapshot limitations.

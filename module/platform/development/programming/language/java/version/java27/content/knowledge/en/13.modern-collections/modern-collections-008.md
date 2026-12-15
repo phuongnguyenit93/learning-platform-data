@@ -1,24 +1,24 @@
-# Iterator, Spliterator và sửa đổi collection khi duyệt trong Java 27
+# Iterator, Spliterator, and Modifying Collections During Traversal in Java 27
 
-Trong Java 27, Java Collections Framework cung cấp nhiều cách truy cập phần tử của một collection. `Iterator<E>` giúp duyệt tuần tự và, nếu được hỗ trợ, xóa phần tử hiện tại một cách hợp lệ. `ListIterator<E>` mở rộng khả năng duyệt và chỉnh sửa danh sách. `Spliterator<T>` hỗ trợ duyệt và **chia** nguồn dữ liệu, là một cơ chế nền tảng cho Stream API.
+In Java 27, the Java Collections Framework provides several ways to access a collection's elements. `Iterator<E>` supports sequential traversal and, where supported, valid removal of the current element. `ListIterator<E>` extends traversal and editing capabilities for lists. `Spliterator<T>` supports traversing and **splitting** a data source, serving as a foundational mechanism for the Stream API.
 
-Điểm quan trọng không chỉ là cú pháp: **được phép thay đổi collection vào thời điểm nào, bằng phương thức nào, và thay đổi có được phản ánh trong quá trình duyệt hay không**. Một số iterator phát hiện thay đổi cấu trúc theo kiểu *fail-fast*, một số duyệt ảnh chụp (*snapshot*), còn một số được thiết kế để chịu thay đổi đồng thời (*weakly consistent*). Hiểu sự khác biệt này giúp tránh lỗi `ConcurrentModificationException` và các lỗi logic khó tái hiện.
+What matters is not merely syntax: **when a collection may be modified, through which methods, and whether those changes are observed during traversal**. Some iterators detect structural changes on a *fail-fast* basis, some traverse a *snapshot*, and others are designed to tolerate concurrent modifications (*weakly consistent*). Understanding these differences prevents `ConcurrentModificationException` and subtle, hard-to-reproduce logic bugs.
 
-Bài viết tập trung vào các cơ chế hiện hành của **Java SE 27** và cách lựa chọn phù hợp khi viết mã mới.
+This article focuses on current **Java SE 27** mechanisms and how to choose appropriately when writing new code.
 
-## 1. Phân biệt Iterable, Iterator, Spliterator và Stream
+## 1. Distinguishing Iterable, Iterator, Spliterator, and Stream
 
-Các giao diện này có vai trò liên quan nhưng không giống nhau.
+These interfaces play related yet distinct roles.
 
-| API | Mục đích chính | Thao tác tiêu biểu |
+| API | Primary Purpose | Typical Operations |
 |---|---|---|
-| `Iterable<T>` | Cung cấp cách lấy iterator để duyệt phần tử | `iterator()`, `forEach(...)`, `spliterator()` |
-| `Iterator<E>` | Duyệt từng phần tử theo một chiều; có thể hỗ trợ xóa phần tử vừa lấy | `hasNext()`, `next()`, `remove()` |
-| `ListIterator<E>` | Duyệt danh sách theo hai chiều; có thể hỗ trợ thêm, sửa, xóa tại vị trí iterator | `previous()`, `add(...)`, `set(...)` |
-| `Spliterator<T>` | Duyệt từng phần tử hoặc chia phần nguồn để xử lý | `tryAdvance(...)`, `trySplit()` |
-| `Stream<T>` | Khai báo chuỗi phép xử lý dữ liệu và thực thi ở terminal operation | `filter(...)`, `map(...)`, `collect(...)`, `toList()` |
+| `Iterable<T>` | Provides a way to obtain an iterator to traverse elements | `iterator()`, `forEach(...)`, `spliterator()` |
+| `Iterator<E>` | Unidirectional element-by-element traversal; may support removing the last retrieved element | `hasNext()`, `next()`, `remove()` |
+| `ListIterator<E>` | Bidirectional list traversal; may support inserting, replacing, or removing at the iterator position | `previous()`, `add(...)`, `set(...)` |
+| `Spliterator<T>` | Traversing elements or splitting a source for processing | `tryAdvance(...)`, `trySplit()` |
+| `Stream<T>` | Declaring a data-processing pipeline executed at the terminal operation | `filter(...)`, `map(...)`, `collect(...)`, `toList()` |
 
-Ví dụ với một `ArrayList`:
+Example with an `ArrayList`:
 
 ~~~java
 import java.util.ArrayList;
@@ -29,24 +29,24 @@ import java.util.Spliterator;
 public class TraversalWays {
     public static void main(String[] args) {
         List<String> names =
-                new ArrayList<>(List.of("An", "Bình", "Chi"));
+                new ArrayList<>(List.of("An", "Binh", "Chi"));
 
-        // 1. Enhanced for: đọc tuần tự.
+        // 1. Enhanced for: sequential reading.
         for (String name : names) {
             System.out.println(name);
         }
 
-        // 2. Iterator: điều khiển từng bước.
+        // 2. Iterator: step-by-step control.
         Iterator<String> iterator = names.iterator();
         while (iterator.hasNext()) {
             System.out.println(iterator.next());
         }
 
-        // 3. Spliterator: duyệt qua Consumer.
+        // 3. Spliterator: traversing via Consumer.
         Spliterator<String> spliterator = names.spliterator();
         spliterator.forEachRemaining(System.out::println);
 
-        // 4. Stream: biến đổi và thu thập dữ liệu.
+        // 4. Stream: transforming and collecting data.
         List<String> upperNames = names.stream()
                 .map(String::toUpperCase)
                 .toList();
@@ -56,20 +56,20 @@ public class TraversalWays {
 }
 ~~~
 
-Với `Iterable`, vòng lặp enhanced `for` sử dụng cơ chế iterator để duyệt, nhưng nó **không cho bạn giữ tham chiếu đến iterator** để gọi `remove()`. Đối với mảng, enhanced `for` sử dụng cơ chế duyệt mảng, không cần tạo `Iterator`.
+With `Iterable`, the enhanced `for` loop uses an iterator under the hood, yet **does not give you a reference to the iterator** to call `remove()`. For arrays, enhanced `for` uses array indexing without creating an `Iterator`.
 
-`Iterator` và `Spliterator` có trạng thái tiến trình duyệt. Sau khi đã duyệt hết, không thể giả định chúng tự trở lại đầu. Nếu cần lượt duyệt mới, hãy lấy đối tượng iterator/spliterator mới từ nguồn.
+`Iterator` and `Spliterator` maintain traversal progress state. Once exhausted, they cannot be assumed to reset to the beginning. If a fresh pass is needed, obtain a new iterator/spliterator from the source.
 
-## 2. Iterator: mô hình duyệt từng phần tử
+## 2. Iterator: element-by-element traversal model
 
-`Iterator<E>` có các phương thức cơ bản:
+`Iterator<E>` has the core methods:
 
-- `hasNext()`: trả về `true` khi còn phần tử tiếp theo.
-- `next()`: trả về phần tử tiếp theo và đưa iterator tiến lên.
-- `remove()`: xóa phần tử cuối cùng được trả về từ `next()`, **nếu iterator hỗ trợ**.
-- `forEachRemaining(action)`: đưa lần lượt các phần tử còn lại vào một `Consumer`.
+- `hasNext()`: returns `true` when another element remains.
+- `next()`: returns the next element and advances the iterator.
+- `remove()`: removes the last element returned by `next()`, **if supported by the iterator**.
+- `forEachRemaining(action)`: passes remaining elements sequentially to a `Consumer`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Iterator;
@@ -85,7 +85,7 @@ while (iterator.hasNext()) {
 }
 ~~~
 
-Nếu gọi `next()` khi không còn phần tử, iterator ném `NoSuchElementException`:
+If `next()` is called when no elements remain, the iterator throws `NoSuchElementException`:
 
 ~~~java
 Iterator<Integer> iterator = List.of(10).iterator();
@@ -96,39 +96,39 @@ System.out.println(iterator.hasNext()); // false
 // iterator.next(); // NoSuchElementException
 ~~~
 
-Không nên gọi `next()` hai lần trong một lượt xử lý chỉ để vừa kiểm tra vừa lấy phần tử, vì mỗi lần gọi sẽ làm iterator tiến đến phần tử tiếp theo.
+Do not call `next()` twice in a single iteration step just to inspect and retrieve an element, because each call advances the iterator to the next element.
 
-### 2.1. Thứ tự duyệt tùy collection
+### 2.1. Traversal order depends on the collection
 
-`Iterator` không tự quy định mọi collection phải có một thứ tự chung.
+`Iterator` itself does not mandate a single universal order for all collections.
 
-- `ArrayList` duyệt theo thứ tự chỉ số của danh sách.
-- `LinkedHashSet` duyệt theo thứ tự chèn phần tử, theo hợp đồng của kiểu đó.
-- `TreeSet` duyệt theo thứ tự sắp xếp của tập hợp.
-- `HashSet` không cam kết thứ tự duyệt ổn định.
+- `ArrayList` traverses in list index order.
+- `LinkedHashSet` traverses in insertion order, per that type's contract.
+- `TreeSet` traverses in the set's sorted order.
+- `HashSet` guarantees no stable traversal order.
 
-Nếu kết quả cần thứ tự xác định, hãy sử dụng collection có hợp đồng thứ tự phù hợp hoặc sắp xếp dữ liệu có chủ đích. Đừng dựa vào thứ tự tình cờ quan sát được khi in một `HashSet`.
+If output requires a deterministic order, use a collection with an appropriate ordering contract or sort the data explicitly. Never rely on the incidental order observed when printing a `HashSet`.
 
-### 2.2. forEachRemaining không phải cơ chế xóa phần tử
+### 2.2. forEachRemaining is not an element-removal mechanism
 
 ~~~java
 Iterator<String> iterator =
-        List.of("An", "Bình", "Chi").iterator();
+        List.of("An", "Binh", "Chi").iterator();
 
-iterator.next(); // Đã tiêu thụ "An"
+iterator.next(); // Already consumed "An"
 
 iterator.forEachRemaining(System.out::println);
-// Bình
+// Binh
 // Chi
 ~~~
 
-`forEachRemaining` xử lý các phần tử **còn lại**, không bắt đầu lại từ đầu. Theo hợp đồng của `Iterator`, nếu callback tự thay đổi nguồn đang được duyệt, hành vi không được bảo đảm, trừ khi implementation công bố chính sách sửa đổi đồng thời riêng.
+`forEachRemaining` processes **remaining** elements, not starting over from the beginning. Under the `Iterator` contract, if the callback modifies the source being traversed, behavior is undefined unless the implementation publishes a specific concurrent-modification policy.
 
-Vì thế, không viết:
+Therefore, do not write:
 
 ~~~java
-// Không an toàn với ArrayList thông thường.
-List<String> names = new ArrayList<>(List.of("An", "Bình"));
+// Unsafe with a regular ArrayList.
+List<String> names = new ArrayList<>(List.of("An", "Binh"));
 
 names.iterator().forEachRemaining(name -> {
     if (name.equals("An")) {
@@ -137,28 +137,28 @@ names.iterator().forEachRemaining(name -> {
 });
 ~~~
 
-Muốn lọc/xóa, hãy dùng `removeIf` hoặc vòng `while` với `Iterator.remove`.
+To filter or remove, use `removeIf` or a `while` loop with `Iterator.remove`.
 
-## 3. Sửa collection khi duyệt: thế nào là thay đổi cấu trúc?
+## 3. Modifying collections during traversal: what is a structural modification?
 
-**Thay đổi cấu trúc (structural modification)** là thay đổi cấu trúc phần tử của collection, thường như thêm hoặc xóa phần tử.
+A **structural modification** is a change to the collection's element structure, typically adding or removing elements.
 
-Ví dụ với `ArrayList`:
+Example with `ArrayList`:
 
 ~~~java
 List<String> names =
-        new ArrayList<>(List.of("An", "Bình", "Chi"));
+        new ArrayList<>(List.of("An", "Binh", "Chi"));
 
-names.add("Dung");      // Thêm phần tử: thay đổi cấu trúc.
-names.remove("Bình");   // Xóa phần tử: thay đổi cấu trúc.
-names.set(0, "Anh");    // Thay phần tử ở một vị trí hiện có.
+names.add("Dung");      // Adding an element: structural modification.
+names.remove("Binh");   // Removing an element: structural modification.
+names.set(0, "Anh");    // Replacing an element at an existing position.
 ~~~
 
-Với `ArrayList`, thay giá trị tại chỉ số có sẵn bằng `set(index, value)` không phải thay đổi cấu trúc theo nghĩa thêm/xóa phần tử. Tuy nhiên, điều đó **không có nghĩa** có thể tùy ý sửa mọi collection đang được duyệt. Hãy đọc hợp đồng của từng implementation.
+For `ArrayList`, replacing a value at an existing index via `set(index, value)` is not a structural modification in the add/remove sense. However, that **does not mean** you can arbitrarily mutate any collection while iterating over it. Read each implementation's contract.
 
-Với `HashMap`, chèn một khóa mới hoặc xóa mapping là thay đổi cấu trúc. Thay giá trị của khóa đã có không có cùng tính chất cấu trúc như thêm khóa mới, nhưng vẫn phải cân nhắc đồng bộ hóa nếu nhiều luồng truy cập.
+For `HashMap`, inserting a new key or removing a mapping is a structural modification. Updating the value of an existing key does not carry the same structural effect as adding a new key, yet synchronization must still be considered under multithreaded access.
 
-### 3.1. Trường hợp thường gây ConcurrentModificationException
+### 3.1. Common case causing ConcurrentModificationException
 
 ~~~java
 import java.util.ArrayList;
@@ -169,31 +169,31 @@ List<Integer> numbers =
 
 for (Integer number : numbers) {
     if (number == 20) {
-        numbers.remove(Integer.valueOf(20)); // Sai cách khi đang duyệt.
+        numbers.remove(Integer.valueOf(20)); // Wrong way during traversal.
     }
 }
 ~~~
 
-Đối với `ArrayList`, đoạn mã này có thể ném `ConcurrentModificationException` vì collection bị thay đổi cấu trúc trực tiếp trong khi iterator do enhanced `for` sử dụng vẫn đang hoạt động.
+With `ArrayList`, this snippet can throw `ConcurrentModificationException` because the collection is structurally modified directly while the iterator used by the enhanced `for` loop is active.
 
-Điểm cần nhớ: **tên ngoại lệ có chữ "Concurrent" không có nghĩa phải tồn tại nhiều thread**. Một thread duy nhất cũng có thể làm phát sinh lỗi này khi tự sửa collection trong lúc duyệt.
+Key point to remember: **the word "Concurrent" in the exception name does not require multiple threads**. A single thread can trigger this exception by mutating a collection directly while iterating over it.
 
-### 3.2. Fail-fast là cơ chế phát hiện lỗi theo best effort
+### 3.2. Fail-fast is a best-effort bug-detection mechanism
 
-Iterator của một số collection không hỗ trợ sửa đổi đồng thời trực tiếp, trong đó có `ArrayList` và `HashMap`, thường phát hiện thay đổi cấu trúc và ném `ConcurrentModificationException` theo kiểu **fail-fast**.
+Iterators of collections that do not support direct concurrent modification—including `ArrayList` and `HashMap`—typically detect structural modifications and throw `ConcurrentModificationException` on a **fail-fast** basis.
 
-Tuy nhiên, fail-fast không phải bảo đảm tuyệt đối:
+However, fail-fast is not an absolute guarantee:
 
-- Lỗi có thể được phát hiện ở lần gọi `next()` hoặc một thao tác duyệt khác.
-- Không phải mọi thay đổi sẽ được phát hiện trong mọi thời điểm.
-- Hành vi khi sửa nguồn trái hợp đồng có thể không xác định.
-- Không được dùng ngoại lệ này để điều khiển logic nghiệp vụ hoặc làm cơ chế đồng bộ giữa các thread.
+- The error may be detected on the next `next()` call or another traversal operation.
+- Not every modification will be caught at every instant.
+- Behavior when mutating the source contrary to contract can be undefined.
+- Never use this exception to drive business logic or as a cross-thread synchronization mechanism.
 
-Do đó, đừng viết thuật toán theo giả định rằng chương trình **chắc chắn** ném `ConcurrentModificationException` khi sửa sai. Cách đúng là thiết kế thao tác sửa phù hợp với hợp đồng collection và iterator ngay từ đầu.
+Hence, never write algorithms assuming a program is **guaranteed** to throw `ConcurrentModificationException` on improper modification. The right approach is designing mutations that conform to the collection and iterator contracts from the start.
 
-## 4. Xóa phần tử an toàn bằng Iterator.remove()
+## 4. Safe element removal via Iterator.remove()
 
-Nếu iterator hỗ trợ `remove()`, bạn có thể xóa **chính phần tử vừa được `next()` trả về**, bằng iterator đang dùng để duyệt.
+If an iterator supports `remove()`, you can remove **the exact element most recently returned by `next()`** using the iterator currently traversing the collection.
 
 ~~~java
 import java.util.ArrayList;
@@ -220,19 +220,19 @@ public class IteratorRemoveExample {
 }
 ~~~
 
-Đây là cách xóa đúng trong vòng duyệt của `ArrayList`. Iterator giữ vị trí và trạng thái thay đổi phù hợp nên không gây ra sai lệch như khi trực tiếp gọi `numbers.remove(...)`.
+This is the proper way to remove elements during an `ArrayList` traversal. The iterator keeps its position and modification state consistent, avoiding the drift caused by calling `numbers.remove(...)` directly.
 
-### 4.1. Hợp đồng của Iterator.remove()
+### 4.1. The Iterator.remove() contract
 
-`remove()` có các ràng buộc quan trọng:
+`remove()` has important constraints:
 
-1. Không thể gọi trước `next()`.
-2. Chỉ được gọi **một lần cho mỗi lần `next()`**.
-3. Thao tác là **tùy chọn**: không phải iterator nào cũng hỗ trợ.
-4. Nếu phương thức này không được hỗ trợ, có thể nhận `UnsupportedOperationException`.
-5. Nếu gọi không đúng trạng thái, có thể nhận `IllegalStateException`.
+1. Cannot be called before `next()`.
+2. Can be called **at most once per call to `next()`**.
+3. The operation is **optional**: not every iterator supports it.
+4. If unsupported, it may throw `UnsupportedOperationException`.
+5. If called in an invalid state, it may throw `IllegalStateException`.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~java
 import java.util.ArrayList;
@@ -240,37 +240,37 @@ import java.util.Iterator;
 import java.util.List;
 
 Iterator<String> iterator =
-        new ArrayList<>(List.of("An", "Bình")).iterator();
+        new ArrayList<>(List.of("An", "Binh")).iterator();
 
-// iterator.remove(); // IllegalStateException: chưa gọi next().
+// iterator.remove(); // IllegalStateException: next() has not been called yet.
 
 iterator.next();
 iterator.remove();
 
-// iterator.remove(); // IllegalStateException: gọi lần thứ hai
-// mà chưa có next() mới.
+// iterator.remove(); // IllegalStateException: called a second time
+// without a new next().
 ~~~
 
-Với một collection không cho sửa đổi:
+With an unmodifiable collection:
 
 ~~~java
 Iterator<String> iterator =
-        List.of("An", "Bình").iterator();
+        List.of("An", "Binh").iterator();
 
 iterator.next();
 
 // iterator.remove(); // UnsupportedOperationException
 ~~~
 
-`List.of(...)` trả về danh sách không cho phép thay đổi cấu trúc. Việc có phương thức `remove()` trên giao diện không có nghĩa thao tác ấy hợp lệ với mọi instance.
+`List.of(...)` returns a list that forbids structural changes. Having `remove()` on the interface does not mean the operation is valid on every instance.
 
-### 4.2. Không dùng Iterator.remove sau forEachRemaining nếu không có bảo đảm riêng
+### 4.2. Do not call Iterator.remove after forEachRemaining without a specific guarantee
 
-Hợp đồng chung của `Iterator` không bảo đảm hành vi khi gọi `remove()` sau `forEachRemaining(...)`. Nếu cần xóa có điều kiện, dùng vòng `while (iterator.hasNext())` và gọi `remove()` ngay sau `next()` tương ứng.
+The general `Iterator` contract does not guarantee behavior when calling `remove()` after `forEachRemaining(...)`. If conditional removal is needed, use a `while (iterator.hasNext())` loop and call `remove()` right after the corresponding `next()`.
 
-## 5. removeIf: cách ngắn gọn để xóa theo điều kiện
+## 5. removeIf: concise conditional removal
 
-Với collection có hỗ trợ thay đổi, `Collection.removeIf(Predicate)` thường là cách diễn đạt ý định rõ ràng nhất:
+For collections supporting modification, `Collection.removeIf(Predicate)` is usually the clearest expression of intent:
 
 ~~~java
 import java.util.ArrayList;
@@ -285,43 +285,43 @@ System.out.println(changed); // true
 System.out.println(numbers); // [1, 3, 5]
 ~~~
 
-`removeIf` trả `true` nếu collection đã thay đổi. Trong hợp đồng mặc định của `Collection`, thao tác này duyệt bằng iterator và gọi `Iterator.remove()` cho phần tử thỏa predicate. Một implementation có thể cung cấp tối ưu hóa riêng.
+`removeIf` returns `true` if the collection changed. Under `Collection`'s default contract, this operation iterates with an iterator and calls `Iterator.remove()` for elements matching the predicate. Specific implementations may provide dedicated optimizations.
 
-Những điều cần lưu ý:
+Points to keep in mind:
 
-- Chỉ dùng khi collection cho phép xóa.
-- Predicate nên chỉ **kiểm tra điều kiện**, không tự sửa chính collection đang được xử lý.
-- Nếu collection không hỗ trợ xóa một phần tử phù hợp, thao tác có thể ném `UnsupportedOperationException`.
-- Nếu predicate ném ngoại lệ, ngoại lệ được chuyển tiếp cho bên gọi.
+- Use only when the collection allows removal.
+- The predicate should only **test the condition**, never modify the collection being processed.
+- If the collection does not support removing a matching element, the call may throw `UnsupportedOperationException`.
+- If the predicate throws an exception, it is propagated to the caller.
 
-Ví dụ với dữ liệu nghiệp vụ:
+Business data example:
 
 ~~~java
 record Task(String name, boolean completed) {}
 
 List<Task> tasks = new ArrayList<>(List.of(
-        new Task("Thiết kế", true),
-        new Task("Kiểm thử", false),
-        new Task("Triển khai", true)
+        new Task("Design", true),
+        new Task("Test", false),
+        new Task("Implement", true)
 ));
 
 tasks.removeIf(Task::completed);
 
 System.out.println(tasks);
-// [Task[name=Kiểm thử, completed=false]]
+// [Task[name=Test, completed=false]]
 ~~~
 
-### 5.1. Khi nào dùng removeIf, Iterator.remove hoặc lọc tạo danh sách mới?
+### 5.1. When to use removeIf, Iterator.remove, or filter into a new list?
 
-| Yêu cầu | Cách thường phù hợp |
+| Requirement | Usually Appropriate Approach |
 |---|---|
-| Xóa tất cả phần tử đáp ứng một predicate khỏi collection mutable | `removeIf` |
-| Cần xử lý từng phần tử rồi quyết định xóa chính phần tử đó | `Iterator.remove` |
-| Không muốn sửa collection gốc | `stream().filter(...).toList()` |
-| Muốn sửa giá trị/tại vị trí cụ thể khi duyệt danh sách | `ListIterator.set` hoặc API `List` phù hợp |
-| Có nhiều thread đồng thời đọc và ghi | Chọn collection concurrent và chính sách nhất quán phù hợp |
+| Remove all elements matching a predicate from a mutable collection | `removeIf` |
+| Process each element and then decide whether to remove that element | `Iterator.remove` |
+| Avoid modifying the original collection | `stream().filter(...).toList()` |
+| Modify values or at specific positions while traversing a list | `ListIterator.set` or appropriate `List` APIs |
+| Multiple threads reading and writing concurrently | Choose an appropriate concurrent collection and consistency policy |
 
-Ví dụ tạo danh sách mới, không sửa dữ liệu nguồn:
+Example creating a new list without mutating source data:
 
 ~~~java
 List<Integer> source = List.of(1, 2, 3, 4, 5, 6);
@@ -334,22 +334,22 @@ System.out.println(source);     // [1, 2, 3, 4, 5, 6]
 System.out.println(oddNumbers); // [1, 3, 5]
 ~~~
 
-`Stream.toList()` trả danh sách không cho sửa đổi. Nếu cần kết quả mutable, có thể thu thập vào `ArrayList` bằng `Collectors.toCollection(ArrayList::new)`.
+`Stream.toList()` returns an unmodifiable list. If a mutable result is needed, collect into an `ArrayList` via `Collectors.toCollection(ArrayList::new)`.
 
-## 6. ListIterator: duyệt hai chiều và chỉnh sửa danh sách
+## 6. ListIterator: bidirectional traversal and list editing
 
-`ListIterator<E>` là một iterator dành cho `List`, hỗ trợ duyệt tiến, lùi và một số thao tác chỉnh sửa tại vị trí của iterator.
+`ListIterator<E>` is a specialized iterator for `List`, supporting forward traversal, backward traversal, and certain edits at the iterator's position.
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `hasNext()`, `next()` | Kiểm tra và lấy phần tử tiếp theo |
-| `hasPrevious()`, `previous()` | Kiểm tra và lấy phần tử phía trước |
-| `nextIndex()`, `previousIndex()` | Lấy chỉ số phần tử tương ứng |
-| `remove()` | Xóa phần tử vừa được `next()` hoặc `previous()` trả về |
-| `set(value)` | Thay phần tử vừa được trả về, nếu được hỗ trợ |
-| `add(value)` | Chèn phần tử vào vị trí của iterator, nếu được hỗ trợ |
+| `hasNext()`, `next()` | Check and retrieve the next element |
+| `hasPrevious()`, `previous()` | Check and retrieve the previous element |
+| `nextIndex()`, `previousIndex()` | Obtain the corresponding element index |
+| `remove()` | Remove the element last returned by `next()` or `previous()` |
+| `set(value)` | Replace the last returned element, if supported |
+| `add(value)` | Insert an element at the iterator's position, if supported |
 
-Ví dụ với `ArrayList`:
+Example with `ArrayList`:
 
 ~~~java
 import java.util.ArrayList;
@@ -359,7 +359,7 @@ import java.util.ListIterator;
 public class ListIteratorExample {
     public static void main(String[] args) {
         List<String> names =
-                new ArrayList<>(List.of("An", "Bình"));
+                new ArrayList<>(List.of("An", "Binh"));
 
         ListIterator<String> iterator = names.listIterator();
 
@@ -367,52 +367,52 @@ public class ListIteratorExample {
             String name = iterator.next();
 
             if (name.equals("An")) {
-                iterator.set("Anh"); // Thay phần tử vừa duyệt.
+                iterator.set("Anh"); // Replaces the element just traversed.
             }
 
-            if (name.equals("Bình")) {
-                iterator.add("Chi"); // Chèn tại vị trí iterator.
+            if (name.equals("Binh")) {
+                iterator.add("Chi"); // Inserts at the iterator position.
             }
         }
 
-        System.out.println(names); // [Anh, Bình, Chi]
+        System.out.println(names); // [Anh, Binh, Chi]
 
         while (iterator.hasPrevious()) {
             System.out.println(iterator.previous());
         }
-        // Chi, Bình, Anh
+        // Chi, Binh, Anh
     }
 }
 ~~~
 
-`ListIterator` giữ một **vị trí con trỏ giữa các phần tử**. Gọi `next()` di chuyển con trỏ sang phải; gọi `previous()` di chuyển sang trái. Phương thức `add` chèn vào vị trí con trỏ và có ảnh hưởng đến kết quả của các lời gọi tiếp theo theo hợp đồng của `ListIterator`.
+`ListIterator` maintains a **cursor position between elements**. Calling `next()` moves the cursor right; calling `previous()` moves it left. `add` inserts at the cursor position and affects subsequent calls according to the `ListIterator` contract.
 
-`set` và `remove` phụ thuộc vào lần gọi `next` hoặc `previous` gần nhất, và có những ràng buộc trạng thái sau `add` hoặc `remove`. Vì vậy, không được giả định có thể gọi `set` hoặc `remove` tùy ý ở mọi thời điểm.
+`set` and `remove` depend on the most recent `next` or `previous` call and have state constraints after `add` or `remove`. Therefore, never assume `set` or `remove` can be called arbitrarily at any moment.
 
-### 6.1. Chỉ hỗ trợ nếu implementation cho phép
+### 6.1. Supported only if permitted by the implementation
 
-`ListIterator` của danh sách từ `List.of(...)` không cho thêm, xóa hoặc thay phần tử. `ListIterator` của `CopyOnWriteArrayList` cũng không cho chỉnh sửa thông qua iterator, dù chính danh sách đó có các phương thức cập nhật.
+A `ListIterator` from `List.of(...)` forbids adding, removing, or replacing elements. Likewise, `CopyOnWriteArrayList`'s `ListIterator` forbids modifications through the iterator, even though the list itself has update methods.
 
-### 6.2. SequencedCollection và thứ tự đảo
+### 6.2. SequencedCollection and reversed order
 
-Java hiện đại có `SequencedCollection` và các API như `reversed()` để truy cập theo thứ tự ngược đối với collection có thứ tự gặp phần tử. Với `List`, bạn có thể:
+Modern Java provides `SequencedCollection` and APIs such as `reversed()` to access encounter-ordered collections in reverse. For `List`, you can write:
 
 ~~~java
 List<String> names =
-        new ArrayList<>(List.of("An", "Bình", "Chi"));
+        new ArrayList<>(List.of("An", "Binh", "Chi"));
 
 for (String name : names.reversed()) {
     System.out.println(name);
 }
 ~~~
 
-`reversed()` tạo **view đảo thứ tự**, không phải bản sao tách rời. Nếu việc chỉnh sửa thông qua view được hỗ trợ, thay đổi có thể tác động đến collection gốc. Đừng nhầm view này với snapshot an toàn để sửa nguồn tùy ý trong lúc duyệt.
+`reversed()` creates a **reverse-ordered view**, not a detached copy. If editing through the view is supported, changes can affect the original collection. Do not confuse this view with a snapshot safe for arbitrary source modification during traversal.
 
-## 7. Với Map: duyệt entrySet và xóa mapping
+## 7. For Map: iterating entrySet and removing mappings
 
-`Map` không trực tiếp là một `Iterable`. Thông thường, bạn duyệt thông qua `entrySet()`, `keySet()` hoặc `values()`.
+`Map` is not directly an `Iterable`. Typically, you iterate via `entrySet()`, `keySet()`, or `values()`.
 
-Nếu cần loại bỏ mapping của `HashMap` trong khi duyệt, hãy dùng iterator của một view hỗ trợ xóa:
+If you need to remove mappings from a `HashMap` during traversal, use the iterator of a removal-supporting view:
 
 ~~~java
 import java.util.HashMap;
@@ -422,7 +422,7 @@ import java.util.Map;
 public class MapRemovalExample {
     public static void main(String[] args) {
         Map<String, Integer> scores = new HashMap<>(
-                Map.of("An", 0, "Bình", 9, "Chi", 0)
+                Map.of("An", 0, "Binh", 9, "Chi", 0)
         );
 
         Iterator<Map.Entry<String, Integer>> iterator =
@@ -436,42 +436,42 @@ public class MapRemovalExample {
             }
         }
 
-        System.out.println(scores); // {Bình=9}
+        System.out.println(scores); // {Binh=9}
     }
 }
 ~~~
 
-`iterator.remove()` xóa mapping của entry vừa lấy. Còn nếu vừa duyệt `entrySet` vừa gọi `scores.remove(key)` trên cùng `HashMap`, iterator có thể bị invalidated do thay đổi cấu trúc.
+`iterator.remove()` removes the mapping for the entry just retrieved. Conversely, calling `scores.remove(key)` directly on the same `HashMap` while iterating `entrySet` can invalidate the iterator due to structural modification.
 
-Để thay toàn bộ các giá trị mà không xóa entry, có thể dùng `Map.replaceAll` ngoài vòng duyệt:
+To replace all values without removing entries, you can use `Map.replaceAll` outside the traversal loop:
 
 ~~~java
 scores.replaceAll((name, score) -> score + 1);
 ~~~
 
-Nếu yêu cầu là xóa theo điều kiện tại một thời điểm riêng biệt, cũng có thể dùng view hỗ trợ xóa:
+If conditional removal is needed as a separate step, you can also use a removal-supporting view:
 
 ~~~java
 scores.entrySet().removeIf(entry -> entry.getValue() < 0);
 ~~~
 
-Lưu ý `HashMap` không bảo đảm thứ tự phần tử khi in ra; ví dụ trên chỉ có một entry còn lại nên kết quả hiển thị không bị ảnh hưởng bởi thứ tự.
+Note that `HashMap` guarantees no element order when printed; the example above has only one remaining entry, so display output is unaffected by ordering.
 
-## 8. Không phải iterator nào cũng fail-fast
+## 8. Not all iterators are fail-fast
 
-Hành vi khi nguồn dữ liệu thay đổi tùy collection và đặc tả của iterator. Có ba nhóm cơ chế cần phân biệt:
+Behavior when the underlying data changes depends on the collection and iterator specification. Three mechanism groups should be distinguished:
 
-| Cơ chế | Ý tưởng | Ví dụ thường gặp |
+| Mechanism | Idea | Common Examples |
 |---|---|---|
-| **Fail-fast (best effort)** | Có thể phát hiện thay đổi cấu trúc trái hợp đồng và ném `ConcurrentModificationException` | Iterator của `ArrayList`, `HashMap` |
-| **Snapshot** | Duyệt dữ liệu theo trạng thái đã chụp khi tạo iterator; không thấy thay đổi cấu trúc sau đó | Iterator của `CopyOnWriteArrayList` |
-| **Weakly consistent** | Có thể tiếp tục duyệt dù collection đang thay đổi; không cam kết ảnh chụp cố định của mọi phần tử | Iterator của `ConcurrentHashMap` |
+| **Fail-fast (best effort)** | May detect improper structural changes and throw `ConcurrentModificationException` | Iterators of `ArrayList`, `HashMap` |
+| **Snapshot** | Traverses data according to a snapshot captured at iterator creation; ignores later structural edits | Iterator of `CopyOnWriteArrayList` |
+| **Weakly consistent** | Can continue traversing while collection changes; does not promise a fixed snapshot of all elements | Iterator of `ConcurrentHashMap` |
 
-Các tên này mô tả **chính sách quan sát dữ liệu**; không có một giao diện Java tên là "FailSafeIterator". Thuật ngữ "fail-safe" đôi khi xuất hiện trong tài liệu phổ thông, nhưng không nên xem đó là một hợp đồng chuẩn chung.
+These names describe **data observation policies**; there is no standard Java interface called "FailSafeIterator". The term "fail-safe" sometimes appears in informal writing, but should not be treated as a single standard contract.
 
-### 8.1. CopyOnWriteArrayList: iterator theo snapshot
+### 8.1. CopyOnWriteArrayList: snapshot iterator
 
-`CopyOnWriteArrayList` là một danh sách thread-safe, phù hợp khi số lần đọc/duyệt nhiều hơn đáng kể so với số lần sửa.
+`CopyOnWriteArrayList` is a thread-safe list suitable when reads/traversals vastly outnumber modifications.
 
 ~~~java
 import java.util.Iterator;
@@ -481,7 +481,7 @@ CopyOnWriteArrayList<String> names =
         new CopyOnWriteArrayList<>();
 
 names.add("An");
-names.add("Bình");
+names.add("Binh");
 
 Iterator<String> iterator = names.iterator();
 
@@ -491,24 +491,24 @@ while (iterator.hasNext()) {
     System.out.println(iterator.next());
 }
 // An
-// Bình
+// Binh
 
 System.out.println(names);
-// [An, Bình, Chi]
+// [An, Binh, Chi]
 ~~~
 
-Iterator đã tạo trước khi thêm "Chi" nên chỉ nhìn thấy trạng thái ở thời điểm tạo iterator. Các thao tác cập nhật trên danh sách tạo bản sao mảng lưu trữ, khiến ghi dữ liệu thường đắt hơn so với `ArrayList`.
+The iterator was created before adding `"Chi"`, so it sees only the state at iterator creation time. Update operations on the list copy the backing array, making writes generally more expensive than on `ArrayList`.
 
-Điều quan trọng:
+Important points:
 
-- Iterator snapshot **không ném `ConcurrentModificationException` do chỉnh sửa danh sách sau khi tạo iterator**.
-- Iterator không nhìn thấy phần tử mới thêm/xóa sau thời điểm snapshot.
-- Iterator không hỗ trợ `remove`, `set` hoặc `add`; các thao tác tương ứng sẽ ném `UnsupportedOperationException`.
-- Snapshot của iterator là snapshot của **các tham chiếu phần tử**, không tự sao chép sâu trạng thái bên trong các đối tượng mutable.
+- Snapshot iterators **do not throw `ConcurrentModificationException` due to list modifications after iterator creation**.
+- The iterator does not observe elements added or removed after the snapshot time.
+- The iterator does not support `remove`, `set`, or `add`; those calls throw `UnsupportedOperationException`.
+- An iterator snapshot is a snapshot of **element references**, not a deep copy of internal mutable object state.
 
-### 8.2. ConcurrentHashMap: iterator weakly consistent
+### 8.2. ConcurrentHashMap: weakly consistent iterator
 
-`ConcurrentHashMap` cho phép truy cập và cập nhật map đồng thời với mức độ concurrency cao. Iterator của các view không ném `ConcurrentModificationException` do thay đổi đồng thời của map.
+`ConcurrentHashMap` allows concurrent map access and updates with high concurrency. Iterators of its views do not throw `ConcurrentModificationException` on concurrent map modifications.
 
 ~~~java
 import java.util.Iterator;
@@ -518,7 +518,7 @@ ConcurrentHashMap<String, Integer> scores =
         new ConcurrentHashMap<>();
 
 scores.put("An", 5);
-scores.put("Bình", 8);
+scores.put("Binh", 8);
 
 Iterator<String> keys = scores.keySet().iterator();
 
@@ -529,13 +529,13 @@ while (keys.hasNext()) {
 }
 ~~~
 
-Không có kết quả in chính xác nào được cam kết về việc iterator tạo trước `put("Chi", 10)` có nhìn thấy "Chi" hay không. Nó có thể quan sát các cập nhật đã xảy ra từ lúc iterator được tạo, theo hợp đồng của collection.
+No exact output is guaranteed regarding whether an iterator created before `put("Chi", 10)` will observe `"Chi"`. It may observe updates occurring after iterator creation, per the collection's contract.
 
-**Weakly consistent không đồng nghĩa snapshot.** Nếu nghiệp vụ đòi hỏi một ảnh nhất quán tại một thời điểm, phải thiết kế phương án đồng bộ, snapshot hoặc transaction phù hợp; chỉ chuyển sang `ConcurrentHashMap` không tự giải quyết yêu cầu đó.
+**Weakly consistent does not mean snapshot.** If business logic requires a consistent point-in-time snapshot, design an appropriate synchronization, snapshot, or transaction strategy; simply switching to `ConcurrentHashMap` does not provide that by itself.
 
-### 8.3. Collections.synchronizedList và vòng duyệt
+### 8.3. Collections.synchronizedList and traversal loops
 
-`Collections.synchronizedList(...)` cung cấp một view đồng bộ cho các thao tác truy cập, nhưng iterator nhận được **không được tự động đồng bộ hóa trong toàn bộ quá trình duyệt**.
+`Collections.synchronizedList(...)` provides a synchronized view for individual access operations, yet the returned iterator **is not automatically synchronized across the entire traversal**.
 
 ~~~java
 import java.util.ArrayList;
@@ -547,7 +547,7 @@ List<String> shared =
         Collections.synchronizedList(new ArrayList<>());
 
 shared.add("An");
-shared.add("Bình");
+shared.add("Binh");
 
 synchronized (shared) {
     Iterator<String> iterator = shared.iterator();
@@ -558,25 +558,25 @@ synchronized (shared) {
 }
 ~~~
 
-Mọi luồng truy cập vào `shared` phải tuân thủ cùng một quy ước khóa để tránh sửa nguồn trong lúc vòng duyệt giữ lock. Nếu không, hành vi vẫn có thể không an toàn.
+All threads accessing `shared` must follow the same locking discipline to prevent modifying the source while a traversal loop holds the lock. Otherwise, behavior can still be unsafe.
 
-## 9. Spliterator là gì?
+## 9. What is Spliterator?
 
-`Spliterator<T>` là giao diện phục vụ **duyệt** và **phân chia** phần tử của một nguồn. Tên gọi kết hợp ý tưởng *splitting* và *iterator*.
+`Spliterator<T>` is an interface for **traversing** and **partitioning** elements of a source. Its name combines *splitting* and *iterator*.
 
-Nguồn có thể là một collection, mảng hoặc nguồn do chương trình tự cung cấp. Các phương thức chính:
+The source can be a collection, array, or custom programmatic source. Primary methods:
 
-- `tryAdvance(Consumer)`: xử lý một phần tử tiếp theo và trả `true` nếu có phần tử.
-- `forEachRemaining(Consumer)`: xử lý toàn bộ phần tử còn lại.
-- `trySplit()`: cố gắng chia một phần tử nguồn thành một spliterator mới.
-- `estimateSize()`: ước lượng số phần tử còn lại.
-- `getExactSizeIfKnown()`: trả số lượng chính xác khi có thể xác định, nếu không trả `-1`.
-- `characteristics()` và `hasCharacteristics(flags)`: công bố đặc tính của nguồn.
-- `getComparator()`: áp dụng khi spliterator có đặc tính `SORTED`.
+- `tryAdvance(Consumer)`: processes the next element and returns `true` if one existed.
+- `forEachRemaining(Consumer)`: processes all remaining elements.
+- `trySplit()`: attempts to split off a portion of the source into a new spliterator.
+- `estimateSize()`: estimates the number of remaining elements.
+- `getExactSizeIfKnown()`: returns the exact count if determinable, otherwise `-1`.
+- `characteristics()` and `hasCharacteristics(flags)`: reports source characteristics.
+- `getComparator()`: applies when the spliterator has the `SORTED` characteristic.
 
-Khác với `Iterator`, giao diện `Spliterator` **không có `remove()`**. Nó tập trung vào quá trình tiêu thụ phần tử và phân chia công việc, không phải vào thao tác sửa nguồn khi duyệt.
+Unlike `Iterator`, `Spliterator` **has no `remove()`**. It focuses on element consumption and work partitioning, not mutating the source during traversal.
 
-### 9.1. Duyệt từng phần tử bằng tryAdvance
+### 9.1. Traversing element by element with tryAdvance
 
 ~~~java
 import java.util.List;
@@ -584,17 +584,17 @@ import java.util.Spliterator;
 
 public class SpliteratorAdvance {
     public static void main(String[] args) {
-        List<String> names = List.of("An", "Bình", "Chi");
+        List<String> names = List.of("An", "Binh", "Chi");
         Spliterator<String> spliterator = names.spliterator();
 
         boolean first = spliterator.tryAdvance(
-                name -> System.out.println("Đầu tiên: " + name)
+                name -> System.out.println("First: " + name)
         );
 
         System.out.println(first); // true
 
         spliterator.forEachRemaining(System.out::println);
-        // Bình
+        // Binh
         // Chi
 
         System.out.println(
@@ -604,11 +604,11 @@ public class SpliteratorAdvance {
 }
 ~~~
 
-`tryAdvance` nhận một `Consumer`; có thể dùng lambda hoặc method reference. Nó làm tiến trình duyệt tiến lên một phần tử khi có dữ liệu.
+`tryAdvance` takes a `Consumer`; lambdas or method references work. It advances traversal by one element when data is available.
 
-`forEachRemaining` tiếp tục từ vị trí hiện tại. Sau khi tiêu thụ hết, spliterator không tự khởi động lại.
+`forEachRemaining` continues from the current position. Once exhausted, the spliterator does not automatically restart.
 
-### 9.2. Phân chia dữ liệu với trySplit
+### 9.2. Partitioning data with trySplit
 
 ~~~java
 import java.util.List;
@@ -626,24 +626,24 @@ public class SpliteratorSplit {
                 remainder.trySplit();
 
         if (prefix != null) {
-            System.out.println("Phần tách:");
+            System.out.println("Split part:");
             prefix.forEachRemaining(System.out::println);
         }
 
-        System.out.println("Phần còn lại:");
+        System.out.println("Remainder:");
         remainder.forEachRemaining(System.out::println);
     }
 }
 ~~~
 
-`trySplit()` trả về một spliterator mới nếu có thể tách, hoặc `null` nếu không thể/không nên tách. Sau phép chia, hai spliterator bao phủ các phần dữ liệu còn lại không trùng nhau theo hợp đồng tách.
+`trySplit()` returns a new spliterator if splitting is possible, or `null` if it cannot or should not split. After splitting, the two spliterators cover non-overlapping portions of the remaining data per the splitting contract.
 
-Với spliterator có `ORDERED`, phần được trả về biểu diễn một **tiền tố** của các phần tử còn lại theo thứ tự gặp. Vì thế, duyệt tiền tố rồi đến phần còn lại có thể tái tạo thứ tự ban đầu. Tuy nhiên, **không được giả định luôn chia chính xác một nửa**, và một spliterator không bắt buộc phải tách được.
+For a spliterator with `ORDERED`, the returned part represents a **prefix** of the remaining elements in encounter order. Thus traversing the prefix followed by the remainder reproduces the original order. However, **never assume it always splits exactly in half**, and a spliterator is not required to be splittable.
 
-### 9.3. Hình dung quy trình chia
+### 9.3. Visualizing the split flow
 
 ~~~text
-Nguồn: [1, 2, 3, 4, 5, 6, 7, 8]
+Source: [1, 2, 3, 4, 5, 6, 7, 8]
                       |
                       v
                  Spliterator
@@ -653,29 +653,29 @@ Nguồn: [1, 2, 3, 4, 5, 6, 7, 8]
                 v            v
             prefix        remainder
              [1..4]          [5..8]
-             (minh họa, không bảo đảm tỷ lệ chia)
+             (illustrative; split ratio not guaranteed)
 ~~~
 
-Một thuật toán xử lý song song có thể tiếp tục chia từng phần, giao mỗi spliterator con cho một luồng phù hợp rồi tổng hợp kết quả.
+A parallel-processing algorithm can recursively split parts, assign each child spliterator to an appropriate thread, and combine results.
 
-Bản thân `Spliterator` không tự tạo thread. Việc phân phối công việc và đồng bộ kết quả thuộc về chương trình hoặc framework, ví dụ Stream API.
+`Spliterator` itself creates no threads. Work distribution and result coordination belong to the program or framework, such as the Stream API.
 
-## 10. Đặc tính của Spliterator
+## 10. Spliterator characteristics
 
-`Spliterator` cung cấp các hằng số đặc tính dưới dạng bit flag. Chúng giúp thư viện xử lý nguồn dữ liệu chính xác và tối ưu hơn.
+`Spliterator` defines characteristic constants as bit flags. They help libraries process data sources accurately and efficiently.
 
-| Characteristic | Ý nghĩa |
+| Characteristic | Meaning |
 |---|---|
-| `ORDERED` | Có **encounter order** được xác định |
-| `DISTINCT` | Không có hai phần tử khác vị trí được xem là bằng nhau theo `equals` |
-| `SORTED` | Các phần tử có thứ tự sắp xếp theo comparator/natural order tương ứng |
-| `SIZED` | Ước lượng kích thước là chính xác nếu không có thay đổi cấu trúc nguồn |
-| `SUBSIZED` | Các spliterator tạo ra khi chia tiếp cũng thỏa `SIZED` và `SUBSIZED` theo hợp đồng |
-| `NONNULL` | Nguồn bảo đảm không trả về phần tử `null` |
-| `IMMUTABLE` | Nguồn không thể bị thay đổi cấu trúc trong quá trình duyệt |
-| `CONCURRENT` | Nguồn hỗ trợ thay đổi đồng thời theo chính sách mà implementation công bố |
+| `ORDERED` | Has a defined **encounter order** |
+| `DISTINCT` | No two elements at different positions are equal under `equals` |
+| `SORTED` | Elements follow a comparator/natural sorted order |
+| `SIZED` | Size estimate is exact assuming no structural source changes |
+| `SUBSIZED` | Child spliterators produced by further splits also satisfy `SIZED` and `SUBSIZED` per contract |
+| `NONNULL` | Source guarantees no `null` elements are returned |
+| `IMMUTABLE` | Source cannot be structurally modified during traversal |
+| `CONCURRENT` | Source supports concurrent modification per the policy published by the implementation |
 
-Ví dụ kiểm tra đặc tính:
+Example checking characteristics:
 
 ~~~java
 import java.util.ArrayList;
@@ -683,7 +683,7 @@ import java.util.List;
 import java.util.Spliterator;
 
 List<String> names =
-        new ArrayList<>(List.of("An", "Bình", "Chi"));
+        new ArrayList<>(List.of("An", "Binh", "Chi"));
 
 Spliterator<String> spliterator = names.spliterator();
 
@@ -698,37 +698,37 @@ System.out.println(
 System.out.println(spliterator.estimateSize()); // 3
 ~~~
 
-Khi kiểm tra nhiều flag, `hasCharacteristics(mask)` yêu cầu spliterator có **tất cả** các flag trong mask.
+When checking multiple flags, `hasCharacteristics(mask)` requires the spliterator to possess **all** flags in the mask.
 
-### 10.1. ORDERED không đồng nghĩa SORTED
+### 10.1. ORDERED does not mean SORTED
 
-Một `ArrayList` có thứ tự gặp theo chỉ số, nên spliterator của nó thường báo `ORDERED`. Nhưng các phần tử có thể ở bất kỳ thứ tự giá trị nào, nên không có nghĩa chúng đã được sắp xếp.
+An `ArrayList` has an index-based encounter order, so its spliterator normally reports `ORDERED`. However, its elements can hold values in any order, so they are not necessarily sorted.
 
-Một `TreeSet` có thứ tự phần tử theo comparator/natural order, nên spliterator của nó có thể báo cả `ORDERED` và `SORTED`.
+A `TreeSet` orders elements by comparator/natural ordering, so its spliterator can report both `ORDERED` and `SORTED`.
 
-Với spliterator có `SORTED`, `getComparator()` trả về comparator khi dùng comparator tường minh, hoặc `null` nếu thứ tự tự nhiên được áp dụng. Nếu không có `SORTED`, lời gọi `getComparator()` ném `IllegalStateException`.
+For a `SORTED` spliterator, `getComparator()` returns the explicit comparator, or `null` if natural ordering applies. Without `SORTED`, calling `getComparator()` throws `IllegalStateException`.
 
-### 10.2. SIZED và SUBSIZED
+### 10.2. SIZED and SUBSIZED
 
-`estimateSize()` là một ước lượng và có thể trả `Long.MAX_VALUE` nếu không biết kích thước hữu hạn. `getExactSizeIfKnown()` chỉ trả độ dài chính xác khi đặc tính tương ứng cho phép; nếu không, trả `-1`.
+`estimateSize()` is an estimate and may return `Long.MAX_VALUE` if the finite size is unknown. `getExactSizeIfKnown()` returns the exact length only when supported by the characteristics; otherwise it returns `-1`.
 
-Không nên gán `SIZED` cho một spliterator tùy biến nếu số phần tử có thể phát ra thực tế không khớp với con số báo cáo trong điều kiện mà đặc tính yêu cầu.
+Do not report `SIZED` on a custom spliterator unless the actual emitted element count matches the reported number under the conditions required by the characteristic.
 
-`SUBSIZED` quan trọng cho chia dữ liệu: nó bảo đảm các phần con được chia tiếp cũng có thể báo kích thước chính xác theo hợp đồng.
+`SUBSIZED` matters for splitting: it ensures sub-splits can also report exact sizes per the contract.
 
-### 10.3. IMMUTABLE và CONCURRENT khác nhau
+### 10.3. IMMUTABLE and CONCURRENT differ
 
-`IMMUTABLE`: cấu trúc nguồn không thể bị sửa trong lúc spliterator duyệt. `CONCURRENT`: cấu trúc nguồn **có thể** bị sửa đồng thời một cách an toàn theo chính sách đã công bố.
+`IMMUTABLE`: the source structure cannot be modified while the spliterator traverses. `CONCURRENT`: the source structure **can** safely be modified concurrently according to its published policy.
 
-Một top-level spliterator không nên báo đồng thời `IMMUTABLE` và `CONCURRENT` vì hai ý nghĩa này mâu thuẫn. Tương tự, spliterator top-level dạng `CONCURRENT` không nên báo `SIZED` vì số phần tử có thể thay đổi trong khi duyệt.
+A top-level spliterator should not report both `IMMUTABLE` and `CONCURRENT` because those meanings conflict. Similarly, a top-level `CONCURRENT` spliterator should not report `SIZED` because element count can change during traversal.
 
-Đừng đánh đồng **unmodifiable view** với `IMMUTABLE`: `Collections.unmodifiableList(backing)` có thể không cho sửa qua view, nhưng collection gốc `backing` vẫn có thể được thay đổi qua tham chiếu khác.
+Do not equate an **unmodifiable view** with `IMMUTABLE`: `Collections.unmodifiableList(backing)` may disallow edits through the view, yet the underlying `backing` collection can still be changed via another reference.
 
-## 11. Late-binding, fail-fast và tương tác với sửa đổi nguồn
+## 11. Late-binding, fail-fast, and interaction with source modification
 
-Một số spliterator là **late-binding**: chỉ gắn với nguồn một cách đủ cụ thể vào lúc bắt đầu duyệt, chia hoặc kiểm tra kích thước.
+Some spliterators are **late-binding**: they bind concretely to the source only when traversal, splitting, or size checking begins.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -736,29 +736,29 @@ import java.util.List;
 import java.util.Spliterator;
 
 List<String> names =
-        new ArrayList<>(List.of("An", "Bình"));
+        new ArrayList<>(List.of("An", "Binh"));
 
 Spliterator<String> spliterator = names.spliterator();
 
-// Sửa trước khi spliterator bắt đầu bind.
+// Modify before the spliterator binds.
 names.add("Chi");
 
 spliterator.forEachRemaining(System.out::println);
-// Với spliterator late-binding của ArrayList:
-// An, Bình, Chi
+// With ArrayList's late-binding spliterator:
+// An, Binh, Chi
 ~~~
 
-Sau khi spliterator đã bind và bắt đầu duyệt, sửa cấu trúc của một collection fail-fast có thể dẫn đến `ConcurrentModificationException`. Dù vậy, như với `Iterator`, cơ chế này là **best effort**, không phải biện pháp đồng bộ hóa.
+Once a spliterator has bound and begun traversing, structurally modifying a fail-fast collection may cause `ConcurrentModificationException`. Even so, as with `Iterator`, this mechanism is **best effort**, not synchronization.
 
-Đặc biệt, `forEachRemaining` của một spliterator có thể kiểm tra thay đổi cấu trúc **sau khi** xử lý một nhóm phần tử, thay vì ngay sau mỗi phần tử. Vì vậy, không được dùng kết quả ném ngoại lệ để suy luận chắc chắn phần tử nào đã được xử lý.
+Specifically, a spliterator's `forEachRemaining` may check for structural changes **after** processing a batch of elements rather than after each element. Therefore, never infer from a thrown exception exactly which elements were processed.
 
-### 11.1. Một spliterator không được nhiều thread cùng điều khiển
+### 11.1. One spliterator must not be driven by multiple threads simultaneously
 
-Theo hợp đồng chung, `Spliterator` không được kỳ vọng tự thread-safe. Khi một thread gọi `trySplit()` rồi chuyển spliterator con cho một thread khác, mỗi spliterator phải được một luồng sử dụng tại một thời điểm theo cơ chế quản lý phù hợp.
+Under the general contract, `Spliterator` is not expected to be thread-safe. When one thread calls `trySplit()` and hands the child spliterator to another thread, each spliterator must be used by only one thread at a time under proper coordination.
 
-Không gọi đồng thời `tryAdvance` hoặc `trySplit` trên cùng một spliterator mà không có hợp đồng riêng cho phép.
+Do not invoke `tryAdvance` or `trySplit` concurrently on the same spliterator without a contract explicitly permitting it.
 
-### 11.2. Không can thiệp vào nguồn trong callback
+### 11.2. Do not interfere with the source inside callbacks
 
 ~~~java
 List<Integer> numbers =
@@ -766,7 +766,7 @@ List<Integer> numbers =
 
 Spliterator<Integer> spliterator = numbers.spliterator();
 
-// Sai nguyên tắc với ArrayList thường:
+// Violates rules for a regular ArrayList:
 spliterator.forEachRemaining(n -> {
     if (n % 2 == 0) {
         numbers.remove(n);
@@ -774,7 +774,7 @@ spliterator.forEachRemaining(n -> {
 });
 ~~~
 
-Đoạn mã này cố ý minh họa cách làm không an toàn. Khi cần lọc để tạo kết quả mới, hãy xử lý bên ngoài:
+This snippet intentionally illustrates unsafe usage. When filtering to build a new result, handle it externally:
 
 ~~~java
 List<Integer> odds = numbers.stream()
@@ -782,11 +782,11 @@ List<Integer> odds = numbers.stream()
         .toList();
 ~~~
 
-Khi cần sửa nguồn, dùng `removeIf` trực tiếp trên collection mutable **trước hoặc sau** quá trình duyệt, không sửa nguồn đang được một spliterator thông thường sử dụng.
+When the source must be modified, call `removeIf` directly on the mutable collection **before or after** traversal, never mutate the source while a standard spliterator is actively using it.
 
-## 12. Spliterator và Stream API
+## 12. Spliterator and the Stream API
 
-Các phương thức `Collection.stream()` và `parallelStream()` sử dụng cơ chế spliterator của nguồn để hỗ trợ việc duyệt, phân chia và xử lý.
+`Collection.stream()` and `parallelStream()` use the source's spliterator to drive traversal, splitting, and processing.
 
 ~~~java
 List<Integer> numbers = List.of(1, 2, 3, 4, 5, 6);
@@ -799,9 +799,9 @@ int sum = numbers.stream()
 System.out.println(sum); // 12
 ~~~
 
-Với collection thông thường, hãy **ưu tiên `collection.stream()`** thay vì tự tạo stream từ spliterator. Chỉ cần `StreamSupport` khi bạn có một nguồn tùy biến hoặc cần xây dựng stream ở mức thấp.
+For standard collections, **prefer `collection.stream()`** over manually building streams from spliterators. You only need `StreamSupport` when you have a custom source or need low-level stream construction.
 
-Ví dụ chuyển một iterator thành spliterator:
+Example wrapping an iterator into a spliterator:
 
 ~~~java
 import java.util.Iterator;
@@ -831,9 +831,9 @@ public class StreamSupportExample {
 }
 ~~~
 
-`spliteratorUnknownSize` thích hợp khi chưa biết số phần tử. Chỉ khai báo những characteristic mà nguồn thực sự bảo đảm; báo sai đặc tính có thể khiến các thuật toán tiêu thụ nguồn hoạt động không đúng.
+`spliteratorUnknownSize` fits when the element count is unknown. Declare only the characteristics that the source genuinely guarantees; reporting inaccurate characteristics can cause consuming algorithms to misbehave.
 
-### 12.1. Parallel stream không mặc định nhanh hơn
+### 12.1. Parallel streams are not faster by default
 
 ~~~java
 long total = List.of(1, 2, 3, 4, 5, 6)
@@ -844,25 +844,25 @@ long total = List.of(1, 2, 3, 4, 5, 6)
 System.out.println(total); // 21
 ~~~
 
-`parallelStream` có thể chia nguồn và thực hiện các phần công việc trên nhiều thread. Tuy nhiên:
+`parallelStream` can split the source and run work chunks across multiple threads. However:
 
-- Tách, lập lịch và gộp kết quả có chi phí.
-- Với dữ liệu nhỏ, song song có thể chậm hơn tuần tự.
-- Nguồn và thao tác trung gian cần phù hợp cho xử lý song song.
-- Các hàm xử lý phải không can thiệp vào nguồn (*non-interfering*); nếu có trạng thái chia sẻ, cần bảo đảm tính an toàn.
-- Không được giả định `forEach` trên parallel stream giữ đúng encounter order.
+- Splitting, scheduling, and merging results incur overhead.
+- For small datasets, parallel execution can be slower than sequential execution.
+- Both the source and intermediate operations must suit parallel execution.
+- Processing functions must be **non-interfering** with the source; any shared state must be thread-safe.
+- Never assume `forEach` on a parallel stream preserves encounter order.
 
-Nếu cần giữ encounter order khi thực hiện hành động có thứ tự, cân nhắc `forEachOrdered`, đồng thời hiểu rằng việc bảo đảm thứ tự có thể làm giảm lợi ích song song.
+If preserving encounter order during ordered actions is required, consider `forEachOrdered`, recognizing that enforcing order can reduce parallel speedup.
 
-### 12.2. Primitive Spliterator
+### 12.2. Primitive Spliterators
 
-Java có các giao diện chuyên biệt:
+Java provides specialized interfaces:
 
 - `Spliterator.OfInt`
 - `Spliterator.OfLong`
 - `Spliterator.OfDouble`
 
-Chúng cho phép duyệt dữ liệu nguyên thủy và tránh một phần chi phí boxing/unboxing không cần thiết trong các trường hợp phù hợp.
+They allow traversing primitive values and avoid unnecessary boxing/unboxing overhead where applicable.
 
 ~~~java
 import java.util.Spliterator;
@@ -880,24 +880,24 @@ ints.forEachRemaining((int n) ->
 // 16
 ~~~
 
-## 13. Các chiến lược an toàn khi cần sửa trong quá trình xử lý
+## 13. Safe strategies when modification is needed during processing
 
-Không có một quy tắc áp dụng cho mọi collection. Có thể chọn theo mục tiêu thực tế.
+There is no single rule for every collection. Choose according to the actual goal.
 
-### 13.1. Một thread, cần xóa trực tiếp
+### 13.1. Single thread, direct removal needed
 
 ~~~java
 List<String> names =
-        new ArrayList<>(List.of("", "An", "", "Bình"));
+        new ArrayList<>(List.of("", "An", "", "Binh"));
 
 names.removeIf(String::isEmpty);
 
-System.out.println(names); // [An, Bình]
+System.out.println(names); // [An, Binh]
 ~~~
 
-`removeIf` ngắn gọn và thể hiện rõ điều kiện lọc.
+`removeIf` is concise and expresses the filtering condition clearly.
 
-### 13.2. Một thread, cần kết hợp xử lý và xóa
+### 13.2. Single thread, combining processing and removal
 
 ~~~java
 List<Integer> numbers =
@@ -911,40 +911,40 @@ while (iterator.hasNext()) {
     if (n > 10) {
         iterator.remove();
     } else {
-        System.out.println("Giữ: " + n);
+        System.out.println("Keep: " + n);
     }
 }
 ~~~
 
-Trong vòng lặp, chỉ dùng **iterator hiện tại** để xóa phần tử vừa lấy.
+Inside the loop, use only **the current iterator** to remove the element just retrieved.
 
-### 13.3. Không sửa nguồn, tạo kết quả mới
+### 13.3. Keep source unchanged, produce a new result
 
 ~~~java
-List<String> names = List.of("An", "Bình", "Chi");
+List<String> names = List.of("An", "Binh", "Chi");
 
 List<String> selected = names.stream()
         .filter(name -> name.length() >= 3)
         .toList();
 ~~~
 
-Cách này giảm khả năng làm ảnh hưởng những nơi khác đang giữ tham chiếu đến collection gốc.
+This avoids affecting other code holding references to the original collection.
 
-### 13.4. Nhiều luồng đọc, thỉnh thoảng ghi
+### 13.4. Many reader threads, occasional writes
 
-Nếu một danh sách được đọc rất nhiều nhưng hiếm khi sửa, `CopyOnWriteArrayList` có thể phù hợp. Mỗi lần chỉnh sửa thường sao chép mảng lưu trữ, nên cần cân nhắc kích thước danh sách và tần suất ghi.
+If a list is read frequently yet rarely modified, `CopyOnWriteArrayList` may fit. Each modification typically copies the backing array, so list size and write frequency must be weighed.
 
-### 13.5. Nhiều luồng cần cập nhật map
+### 13.5. Multiple threads updating a map
 
-Nếu đọc và ghi map đồng thời là yêu cầu thường xuyên, cân nhắc `ConcurrentHashMap`. Tuy nhiên, việc lặp qua map khi có cập nhật có thể quan sát các trạng thái thay đổi; nếu cần snapshot nhất quán, phải có cơ chế riêng.
+If concurrent reads and writes on a map are frequent, consider `ConcurrentHashMap`. However, iterating over the map during updates may observe changing state; if a consistent snapshot is needed, a separate mechanism is required.
 
-### 13.6. Cần duyệt trong khi dữ liệu khác đang cập nhật nhưng vẫn có kết quả ổn định
+### 13.6. Iterating stably while other code updates data
 
-Có thể tạo bản sao trước, sau đó duyệt bản sao:
+Create a copy first, then traverse the copy:
 
 ~~~java
 List<String> source =
-        new ArrayList<>(List.of("An", "Bình"));
+        new ArrayList<>(List.of("An", "Binh"));
 
 List<String> snapshot = List.copyOf(source);
 
@@ -954,31 +954,31 @@ for (String name : snapshot) {
     System.out.println(name);
 }
 // An
-// Bình
+// Binh
 ~~~
 
-`List.copyOf` tạo danh sách kết quả không cho sửa đổi, tách khỏi những thay đổi cấu trúc tiếp theo của danh sách nguồn. Nhưng đây là **bản sao nông**: đối tượng phần tử mutable vẫn có thể bị sửa thông qua tham chiếu khác.
+`List.copyOf` produces an unmodifiable list isolated from later structural changes to the source list. Remember it is a **shallow copy**: mutable element objects can still be modified via other references.
 
-Ngoài ra, nếu nhiều luồng **đang sửa nguồn đúng lúc tạo bản sao**, việc sao chép cần được phối hợp theo hợp đồng thread-safety của nguồn. `List.copyOf` không tự biến mọi collection không thread-safe thành nguồn snapshot đồng bộ.
+Furthermore, if multiple threads **are modifying the source at the exact time the copy is made**, copying must be coordinated per the source's thread-safety contract. `List.copyOf` does not magically turn an un-synchronized collection into a thread-safe snapshot source.
 
-## 14. Bảng chọn cơ chế theo yêu cầu
+## 14. Mechanism selection table by requirement
 
-| Tình huống | Lựa chọn | Điều cần nhớ |
+| Scenario | Choice | What to Remember |
 |---|---|---|
-| Chỉ duyệt đọc | Enhanced `for` hoặc `forEach` | Không sửa cấu trúc nguồn trong callback |
-| Duyệt và xóa phần tử hiện tại | `Iterator.remove` | Phải được implementation hỗ trợ |
-| Xóa hàng loạt theo điều kiện | `Collection.removeIf` | Predicate không nên sửa nguồn |
-| Duyệt list hai chiều, chèn hoặc thay ở vị trí iterator | `ListIterator` | Theo dõi hợp đồng `next/previous/add/set/remove` |
-| Lọc mà giữ nguyên nguồn | Stream + `filter` + `toList` | Danh sách kết quả không cho sửa đổi |
-| Xử lý dữ liệu có thể phân chia | `Spliterator` hoặc Stream API | Không tự giả định chia đều hoặc song song luôn hiệu quả |
-| Nhiều lượt đọc và ít lượt ghi đồng thời | `CopyOnWriteArrayList` | Iterator snapshot, sửa tốn sao chép |
-| Map được cập nhật đồng thời | `ConcurrentHashMap` | Iterator weakly consistent |
-| Cần một thứ tự ổn định | Collection có hợp đồng thứ tự hoặc sắp xếp | `HashSet` và `HashMap` không cam kết thứ tự |
-| Cần snapshot nhất quán nhiều bước | Cơ chế đồng bộ/snapshot theo nghiệp vụ | Concurrent collection không tự là transaction |
+| Read-only traversal | Enhanced `for` or `forEach` | Do not structurally modify source in callbacks |
+| Traverse and remove current element | `Iterator.remove` | Must be supported by the implementation |
+| Bulk conditional removal | `Collection.removeIf` | Predicate should not modify source |
+| Bidirectional list traversal, insert or replace at iterator position | `ListIterator` | Follow `next/previous/add/set/remove` contract |
+| Filter while leaving source intact | Stream + `filter` + `toList` | Resulting list is unmodifiable |
+| Process splittable data | `Spliterator` or Stream API | Do not assume even splits or that parallel is always faster |
+| Many concurrent reads and rare writes | `CopyOnWriteArrayList` | Snapshot iterator; writes incur copy cost |
+| Concurrently updated map | `ConcurrentHashMap` | Weakly consistent iterator |
+| Need a stable order | Ordered or sorted collection | `HashSet` and `HashMap` promise no order |
+| Need a multi-step consistent snapshot | Business-level synchronization/snapshot mechanism | Concurrent collections are not transactions |
 
-## 15. Ví dụ tổng hợp: dọn danh sách công việc và thống kê
+## 15. Comprehensive example: cleaning a job list and gathering statistics
 
-Ví dụ sau kết hợp `removeIf`, `Iterator`, `Spliterator` và Stream, đồng thời tránh sửa nguồn trong lúc một traversal khác đang chạy.
+The following example combines `removeIf`, `Iterator`, `Spliterator`, and Stream while avoiding source mutations while another traversal is running.
 
 ~~~java
 import java.util.ArrayList;
@@ -997,17 +997,17 @@ public class CollectionTraversalDemo {
                 new Job("J-104", 9, false)
         ));
 
-        // 1. Xóa toàn bộ job đã hoàn tất khi chưa bắt đầu duyệt.
+        // 1. Remove all completed jobs before beginning traversal.
         jobs.removeIf(Job::completed);
 
-        // 2. Duyệt để hiển thị phần tử còn lại.
+        // 2. Traverse to display remaining elements.
         Iterator<Job> iterator = jobs.iterator();
         while (iterator.hasNext()) {
             Job job = iterator.next();
             System.out.println(job.id());
         }
 
-        // 3. Tạo danh sách mới chỉ gồm job ưu tiên cao.
+        // 3. Create a new list of high-priority jobs only.
         List<String> urgentIds = jobs.stream()
                 .filter(job -> job.priority() >= 8)
                 .map(Job::id)
@@ -1015,7 +1015,7 @@ public class CollectionTraversalDemo {
 
         System.out.println(urgentIds); // [J-102, J-104]
 
-        // 4. Lấy Spliterator mới để duyệt phần tử đang có.
+        // 4. Obtain a new Spliterator to traverse current elements.
         Spliterator<Job> spliterator = jobs.spliterator();
         spliterator.forEachRemaining(job ->
                 System.out.println(job.id() + ": " + job.priority())
@@ -1024,47 +1024,47 @@ public class CollectionTraversalDemo {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `jobs.removeIf(Job::completed)` xóa phần tử trước khi tạo iterator.
-2. Iterator sau đó chỉ quan sát các job còn lại và không bị sửa cấu trúc trong vòng duyệt.
-3. Stream tạo kết quả mới, không thay đổi `jobs`.
-4. Spliterator lấy sau các thay đổi, duyệt đúng trạng thái hiện tại của danh sách.
-5. Không dùng `ConcurrentModificationException` để điều khiển logic và không giả định rằng spliterator tự thực thi song song.
+1. `jobs.removeIf(Job::completed)` removes elements before creating an iterator.
+2. The subsequent iterator sees only remaining jobs and undergoes no structural modification during traversal.
+3. The Stream produces a new result without altering `jobs`.
+4. The Spliterator is acquired after the edits and traverses the list's current state.
+5. `ConcurrentModificationException` is not used for control flow, and the spliterator is not assumed to execute in parallel on its own.
 
-## 16. Lỗi phổ biến và cách kiểm tra
+## 16. Common mistakes and checks
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| `ConcurrentModificationException` trong enhanced `for` | Gọi `remove/add` trực tiếp trên collection khi iterator đang duyệt | Dùng `removeIf` hoặc `Iterator.remove` |
-| `IllegalStateException` khi gọi `Iterator.remove` | Chưa `next` hoặc gọi `remove` quá một lần | Mỗi lần `next` tối đa một lần `remove` |
-| `UnsupportedOperationException` khi xóa | Iterator hoặc collection không cho sửa | Đọc hợp đồng collection; dùng bản mutable nếu cần |
-| `NoSuchElementException` | Gọi `next` khi đã hết phần tử | Kiểm tra `hasNext` |
-| Lọc xong nhưng nguồn không thay đổi | `stream().filter(...).toList()` tạo kết quả mới | Gán kết quả mới hoặc dùng `removeIf` nếu thực sự muốn sửa |
-| Iterator không thấy phần tử vừa thêm | Snapshot iterator của `CopyOnWriteArrayList` | Hiểu chính sách snapshot; tạo iterator mới khi cần |
-| Iterator đôi khi thấy thay đổi, đôi khi không | Iterator weakly consistent | Không dùng nó cho báo cáo snapshot nhất quán |
-| Spliterator không chia dữ liệu | `trySplit()` trả `null` | Không giả định mọi nguồn đều phân chia hiệu quả |
-| Parallel stream cho kết quả sai | Callback có trạng thái chia sẻ hoặc sửa nguồn | Dùng thao tác non-interfering, cấu trúc kết quả phù hợp |
-| Thứ tự `parallelStream().forEach` thay đổi | Xử lý song song không bảo đảm thứ tự hành động | Dùng `forEachOrdered` nếu thực sự cần thứ tự |
-| Duyệt synchronized collection vẫn bị lỗi | Không giữ lock trong toàn bộ quá trình duyệt | Đồng bộ theo đúng hợp đồng của wrapper |
-| Xóa một số phần tử rồi bỏ sót phần còn lại | Vừa duyệt bằng chỉ số tăng vừa xóa khiến chỉ số dịch chuyển | Dùng `removeIf`, iterator hoặc chiến lược chỉ số phù hợp |
+| `ConcurrentModificationException` in enhanced `for` | Calling `remove/add` directly on collection while iterator is traversing | Use `removeIf` or `Iterator.remove` |
+| `IllegalStateException` calling `Iterator.remove` | Called before `next` or called `remove` more than once | At most one `remove` per `next` |
+| `UnsupportedOperationException` on removal | Iterator or collection forbids editing | Read collection contract; use a mutable instance if needed |
+| `NoSuchElementException` | Calling `next` when no elements remain | Check `hasNext` |
+| Filtered yet source did not change | `stream().filter(...).toList()` creates a new result | Assign the new result or use `removeIf` if mutation was intended |
+| Iterator misses newly added element | Snapshot iterator of `CopyOnWriteArrayList` | Understand snapshot policy; get a new iterator when needed |
+| Iterator sometimes sees edits, sometimes not | Weakly consistent iterator | Do not use it for consistent snapshot reports |
+| Spliterator does not split data | `trySplit()` returns `null` | Never assume every source splits effectively |
+| Parallel stream yields wrong results | Callback has shared state or mutates source | Use non-interfering operations and appropriate result structures |
+| `parallelStream().forEach` order varies | Parallel execution does not preserve action order | Use `forEachOrdered` if order is actually needed |
+| Iterating synchronized collection still fails | Failed to hold lock throughout traversal | Synchronize per the wrapper's contract |
+| Removing elements skips subsequent ones | Iterating by ascending index while deleting shifts indices | Use `removeIf`, an iterator, or an appropriate index strategy |
 
-## 17. Checklist khi viết mã Java 27
+## 17. Checklist when writing Java 27 code
 
-- Collection đang dùng có bảo đảm thứ tự duyệt hay không?
-- Đoạn mã chỉ đọc, cần sửa phần tử, hay cần thêm/xóa cấu trúc?
-- Nếu xóa phần tử trong lượt duyệt, có thể dùng `removeIf` hoặc `Iterator.remove` không?
-- Iterator của implementation có hỗ trợ `remove`/`set`/`add` không?
-- Có dùng callback của `forEach`, `forEachRemaining` hay Stream mà vô tình thay đổi nguồn không?
-- Fail-fast có đang bị nhầm thành cơ chế đồng bộ hoặc một ngoại lệ chắc chắn xảy ra không?
-- Với nhiều thread, collection là snapshot, weakly consistent hay cần khóa riêng?
-- Có cần kết quả nhất quán tại một thời điểm hay có thể chấp nhận thay đổi được quan sát dần?
-- Spliterator có đúng các characteristic mà thuật toán đang dựa vào không?
-- Spliterator được chia rồi trao cho mỗi thread với quyền sở hữu rõ ràng chưa?
-- Đang sử dụng stream tuần tự hay song song, và các hàm xử lý có non-interfering không?
-- Nếu cần một bản sao, có phân biệt sao chép cấu trúc và sao chép sâu các đối tượng phần tử không?
+- Does the collection being used guarantee traversal order?
+- Is the code read-only, modifying elements, or structurally adding/removing?
+- When removing during traversal, can `removeIf` or `Iterator.remove` be used?
+- Does the implementation's iterator support `remove`/`set`/`add`?
+- Do `forEach`, `forEachRemaining`, or Stream callbacks accidentally mutate the source?
+- Is fail-fast being mistaken for synchronization or a guaranteed exception?
+- Across multiple threads, is the collection snapshot, weakly consistent, or in need of explicit locking?
+- Is a point-in-time consistent result needed, or are incremental updates acceptable?
+- Does the Spliterator report the exact characteristics the algorithm relies on?
+- After splitting, is each Spliterator handed to a single thread with clear ownership?
+- Are sequential or parallel streams being used, and are processing functions non-interfering?
+- When copying is required, are structural copies distinguished from deep copies of element objects?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Iterator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Iterator.html)
 - [Iterable — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Iterable.html)

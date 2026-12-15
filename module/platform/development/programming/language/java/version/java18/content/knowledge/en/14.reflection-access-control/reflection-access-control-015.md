@@ -1,8 +1,8 @@
-# Thiết kế thư viện dùng API công khai trước, thông báo rõ member và module gây lỗi truy cập
+# Designing Libraries to Prefer Public APIs First and Clearly Report Access-Denying Members and Modules
 
-## 1. Vấn đề: reflection hoạt động trong IDE nhưng lỗi khi chạy theo module
+## 1. The Problem: Reflection Works in the IDE Yet Fails When Modularized
 
-Một thư viện ánh xạ dữ liệu có thể cần đọc thuộc tính `id` của một đối tượng do ứng dụng cung cấp. Cách dễ nghĩ đến là tìm field `private` rồi bật quyền truy cập:
+A data-mapping library may need to read an `id` property of an application-supplied object. The obvious approach that comes to mind is finding the `private` field and enabling access:
 
 ~~~java
 Field field = object.getClass().getDeclaredField("id");
@@ -10,13 +10,13 @@ field.setAccessible(true);
 Object id = field.get(object);
 ~~~
 
-Kỹ thuật này tạo ra nhiều phụ thuộc không cần thiết: tên field là chi tiết cài đặt; package có thể bị đóng trong Java Platform Module System (JPMS); và một API truy cập được để đọc chưa chắc có quyền ghi. Một dự án chạy được trên class path có thể báo `InaccessibleObjectException` khi chuyển sang named module, dù phần xử lý dữ liệu không đổi.
+This technique creates many unnecessary dependencies: field names are implementation details; packages may be closed in the Java Platform Module System (JPMS); and an API accessible for reading is not guaranteed to be writable. A project that runs on the class path can report `InaccessibleObjectException` when switched to named modules, even though the data-processing logic has not changed.
 
-Trong chương **Quyền reflection** của module Java 18, mục tiêu là xây dựng một thư viện sử dụng được trên các JDK hiện hành: **ưu tiên hợp đồng công khai do đối tượng cung cấp**, sau đó mới cân nhắc reflection cho trường hợp tích hợp thực sự cần; nếu quyền truy cập bị từ chối, lỗi phải nêu **member cụ thể, declaring class, package, module sở hữu và module gọi** để người sử dụng sửa đúng chỗ.
+In the **Reflection Access Control** chapter of the Java 18 module, the goal is to build a library usable on current JDKs: **prefer public contracts provided by the object**, and only consider reflection for integration cases that genuinely need it; if access is denied, the error must name **the specific member, declaring class, package, owning module, and calling module** so users can fix the exact spot.
 
-### Tình huống mẫu
+### Sample Scenario
 
-Giả sử ứng dụng có lớp:
+Suppose the application has a class:
 
 ~~~java
 package com.example.model.api;
@@ -34,20 +34,20 @@ public final class Order {
 }
 ~~~
 
-Thư viện có thể đọc `id` bằng `order.id()`, hoặc nhận một hàm `Order::id` từ phía ứng dụng. Không cần lấy field `private` tên `id`. Nếu lớp đổi cách lưu trữ nội bộ nhưng vẫn giữ phương thức `id()`, lời gọi qua hợp đồng công khai tiếp tục hoạt động.
+The library can read `id` via `order.id()`, or accept an `Order::id` function from the application. There is no need to grab the `private` field named `id`. If the class changes its internal storage while preserving the `id()` method, calls through the public contract continue to work.
 
-## 2. Thứ tự lựa chọn khi thiết kế API thư viện
+## 2. Priority Order When Designing a Library API
 
-| Lựa chọn | Khi nào phù hợp | Phụ thuộc vào quyền truy cập |
+| Option | When Appropriate | Access Permission Dependency |
 | --- | --- | --- |
-| Interface, getter, constructor hoặc factory **công khai** | Có thể định nghĩa hoặc yêu cầu hợp đồng dữ liệu từ phía ứng dụng | Quy tắc truy cập Java thông thường và `exports` phù hợp khi dùng named module. |
-| Callback / accessor do người dùng truyền (`Function`, method reference) | Thư viện không thể biết trước kiểu dữ liệu; ứng dụng biết cách trích xuất thuộc tính | Ứng dụng tự quyết định cách đọc dữ liệu, thư viện không cần mở private member. |
-| Record component accessor | Đọc dữ liệu của record theo API chuẩn | Dùng accessor công khai của record và phạm vi truy cập đến record. |
-| Reflection tới **public method** | Plugin/mapper nhận kiểu ở runtime và không có giao diện chung | Class, member và module phải truy cập được tại nơi gọi. |
-| Deep reflection tới `private` / package-private member | Tương thích có chủ đích với định dạng hoặc thư viện cũ, không có API thay thế | Có thể cần `opens`, vẫn chịu giới hạn của JDK và hợp đồng member. |
-| API nội bộ hoặc cơ chế bỏ kiểm tra truy cập | Không nên dùng làm chiến lược thiết kế thư viện | Không tạo hợp đồng ổn định trên JDK hiện đại. |
+| **Public** interface, getter, constructor, or factory | Can define or require a data contract from the application | Normal Java access rules and appropriate `exports` when using named modules. |
+| User-supplied callback / accessor (`Function`, method reference) | Library cannot know the data type in advance; application knows how to extract properties | Application decides how to read data; library does not need private members opened. |
+| Record component accessor | Reading record data via standard API | Uses the record's public accessor and access scope to the record. |
+| Reflection on a **public method** | Plugin/mapper receives types at runtime with no common interface | Class, member, and module must be accessible at the call site. |
+| Deep reflection on `private` / package-private members | Intentional compatibility with legacy formats or libraries without alternative APIs | May require `opens`, still subject to JDK and member contract limits. |
+| Internal APIs or mechanisms bypassing access checks | Should not be used as a library design strategy | Does not form a stable contract on modern JDKs. |
 
-Nếu thư viện chỉ cần dữ liệu, một callback thường giúp giảm coupling:
+If the library only needs data, a callback often reduces coupling:
 
 ~~~java
 import java.util.function.Function;
@@ -59,27 +59,27 @@ public final class IdReader {
     }
 }
 
-// Tại phía ứng dụng:
+// On the application side:
 String id = IdReader.readId(order, Order::id);
 ~~~
 
-Cách này tránh việc thư viện phải biết lớp `Order` cất `id` vào field nào, hoặc module của ứng dụng có mở package nội bộ hay không. Ngoài ra, thư viện có thể cung cấp overload nhận một interface như `HasId` nếu cần hợp đồng dùng chung.
+This avoids the library needing to know which field `Order` stores `id` in, or whether the application's module opens internal packages. In addition, the library can offer an overload accepting an interface such as `HasId` if a shared contract is desired.
 
-**Nguyên tắc tương thích:** Một thay đổi cài đặt nội bộ của class không nên làm hỏng thư viện nếu API công khai vẫn giữ nguyên. Việc phụ thuộc trực tiếp vào tên field `private` khiến thư viện dễ bị phá vỡ bởi refactor.
+**Compatibility principle:** An internal implementation change in a class should not break the library if its public API remains intact. Depending directly on `private` field names makes libraries fragile under refactoring.
 
-## 3. Hai lớp kiểm soát: truy cập member và ranh giới module
+## 3. Two Layers of Control: Member Access and Module Boundaries
 
-Trên Java hiện đại, một member được khai báo `public` chưa đủ để mã ở module khác gọi nó. Trước tiên cần xét **class khai báo member có truy cập được hay không**, sau đó xét thành viên và phạm vi module.
+In modern Java, a member declared `public` is not enough for code in another module to invoke it. First evaluate **whether the member's declaring class is accessible**, then evaluate the member and module scope.
 
-| Trường hợp | Mã Java / reflection từ module khác |
+| Case | Java Code / Reflection from Another Module |
 | --- | --- |
-| `public` class, `public` method trong package được `exports` cho module gọi | Có thể truy cập qua API công khai, nếu những điều kiện Java khác được đáp ứng. |
-| `public` class và `public` method nhưng package của named module **không được export** cho module gọi | Lời gọi phản chiếu có thể tìm ra `Method` nhưng không được phép invoke theo quyền thông thường. |
-| `private` field trong package được `exports` nhưng **không opens** cho module gọi | `exports` không tự cấp quyền deep reflection vào `private` field. |
-| Package được `opens` cho module thư viện | `trySetAccessible()` có thể cho phép bỏ qua kiểm tra truy cập, tùy kiểu member và các điều kiện khác. |
-| Hai lớp ở cùng một module | Các điều kiện mở package giữa module không còn là rào cản tương tự; các quy tắc truy cập Java và quyền ghi của member vẫn tồn tại. |
+| `public` class, `public` method in a package `exports`ed to the caller module | Accessible via public API, provided other Java conditions are met. |
+| `public` class and `public` method yet named module's package is **not exported** to caller module | Reflective lookup can locate `Method` yet is not permitted to invoke under normal permissions. |
+| `private` field in a package `exports`ed yet **not opens**ed to caller module | `exports` does not automatically grant deep reflection into `private` fields. |
+| Package `opens`ed to library module | `trySetAccessible()` may allow suppressing access checks, depending on member kind and other conditions. |
+| Both classes in the same module | Cross-module package-opening conditions are no longer the same barrier; Java access rules and member write rules still exist. |
 
-Với named module, có thể khai báo:
+With a named module, you can declare:
 
 ~~~java
 module com.example.model {
@@ -87,9 +87,9 @@ module com.example.model {
 }
 ~~~
 
-Package `com.example.model.api` cung cấp API công khai cho module khác. Thư viện thông thường chỉ cần dùng các API trong package này; không cần yêu cầu người dùng mở `com.example.model.internal`.
+Package `com.example.model.api` provides public APIs to other modules. Typical libraries only need APIs in this package; there is no need to require users to open `com.example.model.internal`.
 
-Khi **thật sự** phải hỗ trợ deep reflection trong một package riêng, chủ sở hữu module có thể chủ động cấp quyền có giới hạn:
+When deep reflection **genuinely** must be supported in a separate package, the module owner can proactively grant bounded permission:
 
 ~~~java
 module com.example.model {
@@ -98,38 +98,38 @@ module com.example.model {
 }
 ~~~
 
-`opens ... to ...` cho phép reflection sâu từ module `com.example.mapper` tới package được chỉ định. Đó là quyết định của chủ sở hữu module, không nên trở thành yêu cầu mặc định chỉ vì thư viện được cài đặt.
+`opens ... to ...` permits deep reflection from module `com.example.mapper` to the specified package. That is the module owner's decision and should not become a default requirement merely because a library is installed.
 
-Cũng phải phân biệt:
+Also distinguish:
 
-- `exports` phục vụ quyền truy cập API thông thường (và phản chiếu vào các public member hợp lệ).
-- `opens` phục vụ truy cập reflection sâu theo phạm vi được cấp.
-- `requires` thể hiện phụ thuộc module khi biên dịch/chạy; nó **không tự mở** private member của module được yêu cầu.
-- `--add-opens` có thể hữu ích trong tình huống vận hành/tương thích đã được quyết định, nhưng không thay thế việc thiết kế public API.
-- `canAccess(...)` và `trySetAccessible()` giải đáp các câu hỏi khác nhau: kiểm tra khả năng truy cập hiện tại và thử bỏ qua kiểm tra truy cập. `trySetAccessible() == true` không hứa hẹn thao tác ghi vào mọi field `final` sẽ được phép.
+- `exports` serves normal API access (and reflection on eligible public members).
+- `opens` serves deep reflection access within the granted scope.
+- `requires` expresses compile/runtime module dependency; it **does not automatically open** private members of the required module.
+- `--add-opens` can be useful in explicitly decided operational/compatibility situations, yet does not replace public API design.
+- `canAccess(...)` and `trySetAccessible()` answer different questions: checking current accessibility vs. attempting to bypass access checks. `trySetAccessible() == true` does not promise writes to every `final` field will be allowed.
 
-Vì vậy thư viện cần báo lỗi có căn cứ, thay vì in một câu chung như “Reflection failed, please add --add-opens”.
+Therefore, libraries must report grounded errors rather than printing a generic message like "Reflection failed, please add --add-opens".
 
-## 4. Đừng nhầm tìm thấy member với có quyền sử dụng member
+## 4. Do Not Confuse Finding a Member with Having Permission to Use It
 
-Hai dòng sau có chức năng khác nhau:
+These two lines serve different functions:
 
 ~~~java
-Method method = type.getMethod("id");          // Tìm public method.
-Object value = method.invoke(target);          // Gọi qua kiểm tra truy cập.
+Method method = type.getMethod("id");          // Find public method.
+Object value = method.invoke(target);          // Invoke through access checks.
 ~~~
 
-`getMethod("id")` tìm phương thức `public` có tên đó, không có tham số, trên class và những supertype phù hợp. `getDeclaredMethod("id")` chỉ tìm phương thức khai báo trực tiếp trong lớp; nó có thể trả về member không public, nhưng kết quả trả về **không cấp quyền gọi**.
+`getMethod("id")` finds a `public` method with that name and no parameters on the class and eligible supertypes. `getDeclaredMethod("id")` only looks up methods declared directly in the class; it can return non-public members, yet the returned object **does not grant invocation permission**.
 
-Sau khi có `Method`, `invoke` vẫn có thể ném `IllegalAccessException` nếu quyền truy cập không đủ. Nếu phương thức thực sự được gọi nhưng bản thân nó ném exception, `invoke` bọc nguyên nhân trong `InvocationTargetException`. Hai tình huống này phải được báo khác nhau: một lỗi là *cấu hình truy cập*, lỗi kia là *lỗi trong logic ứng dụng*.
+After obtaining `Method`, `invoke` can still throw `IllegalAccessException` if access rights are insufficient. If the method actually runs yet itself throws an exception, `invoke` wraps the cause in `InvocationTargetException`. These two situations must be reported differently: one is an *access configuration* error, the other is an *error in application logic*.
 
-Đối với field, `getDeclaredField` cũng chỉ trả về mô tả member; `get` và `set` còn chịu các kiểm tra riêng. Ví dụ một `static final` field có thể đọc được khi có quyền phù hợp, nhưng việc mở quyền truy cập không khiến nó trở thành field có thể ghi.
+For fields, `getDeclaredField` likewise only returns a member descriptor; `get` and `set` remain subject to separate checks. For example, a `static final` field can be read with proper permissions, yet opening access does not make it a writable field.
 
-## 5. Mẫu Java: đọc qua public accessor và chẩn đoán lỗi đúng module
+## 5. Java Pattern: Reading via a Public Accessor and Diagnosing Exact Module Errors
 
-Ví dụ sau chạy độc lập trên JDK hiện đại. Nó ưu tiên một `public` accessor có tên `id()`, chỉ dùng reflection để tìm method khi kiểu của đối tượng được biết tại runtime. Khi lỗi truy cập xảy ra, thông điệp chỉ ra chữ ký member, declaring class, package và module của hai phía.
+The following example runs standalone on modern JDKs. It prefers a `public` accessor named `id()`, using reflection only to find the method when the object's type is known at runtime. When an access error occurs, the message reports the member signature, declaring class, package, and both modules.
 
-Tệp `PublicAccessorReader.java`:
+File `PublicAccessorReader.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -184,8 +184,8 @@ public final class PublicAccessorReader {
     }
 
     private static String accessDiagnostic(Method method) {
-        // Declaring class có thể là superclass hoặc interface, không
-        // nhất thiết trùng với target.getClass().
+        // Declaring class may be a superclass or interface, not
+        // necessarily identical to target.getClass().
         Class<?> owner = method.getDeclaringClass();
         Module ownerModule = owner.getModule();
         Module libraryModule = PublicAccessorReader.class.getModule();
@@ -219,20 +219,20 @@ public final class PublicAccessorReader {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac PublicAccessorReader.java
 java PublicAccessorReader
 ~~~
 
-Khi `Order` là lớp nested `public` trong cùng môi trường như ví dụ, kết quả là:
+When `Order` is a `public` nested class in the same environment as the example, the result is:
 
 ~~~text
 ORD-42
 ~~~
 
-Khi đóng gói thành hai named module, một phương thức `public` có thể vẫn không gọi được nếu package chứa declaring class không được export cho module thư viện. Khi đó, thông báo có thể cho thấy:
+When packaged into two named modules, a `public` method can still be uncallable if the package containing the declaring class is not exported to the library module. In that case, the message can show:
 
 ~~~text
 Cannot invoke member public java.lang.String com.example.model.internal.Order.id();
@@ -247,41 +247,41 @@ exportedToCaller=false;
 openedToCaller=false
 ~~~
 
-Khối trên là **ví dụ minh họa cấu trúc thông tin lỗi**, không phải output nguyên văn đã chạy của chương trình. Nếu đóng gói và tên module khác, các giá trị sẽ khác. Khi ứng dụng thực tế cần truyền `Order` qua ranh giới module, việc phát hiện và truyền đối tượng cũng phải tuân thủ các quy tắc riêng của ứng dụng.
+The block above is **an illustrative example of error message structure**, not literal program output from a run. With different packaging and module names, the values will differ. When a real application needs to pass `Order` across module boundaries, discovering and passing the object must also obey the application's own rules.
 
-### Vì sao lấy module từ declaring class?
+### Why Obtain the Module from the Declaring Class?
 
-`method.getDeclaringClass()` là lớp/interface **khai báo member**. Nếu đối tượng có kiểu `CustomerOrder` kế thừa phương thức từ `BaseOrder`, package và module chứa `BaseOrder` mới là dữ kiện quan trọng đối với quyền truy cập phương thức đó. Chỉ in `target.getClass().getModule()` có thể chỉ sai vị trí cần sửa.
+`method.getDeclaringClass()` is the class/interface **declaring the member**. If an object has type `CustomerOrder` inheriting a method from `BaseOrder`, the package and module containing `BaseOrder` are the key facts for access to that method. Printing only `target.getClass().getModule()` can point to the wrong place to fix.
 
-Với lỗi `NoSuchMethodException`, lúc đó chưa có một `Method` để hỏi declaring class; báo tên kiểu đã được yêu cầu, tên method và chữ ký dự kiến. Với `IllegalAccessException`, đã có member thực nên báo cả `declaringClass` và module chứa nó.
+For `NoSuchMethodException`, there is no `Method` yet to query for declaring class; report the queried type name, method name, and expected signature. For `IllegalAccessException`, the actual member exists, so report both `declaringClass` and its containing module.
 
-### Ý nghĩa của các cờ chẩn đoán
+### Meaning of the Diagnostic Flags
 
-`isExported(packageName, callerModule)` và `isOpen(packageName, callerModule)` giúp giải thích cấu hình module hiện tại; chúng **không phải** một công thức hoàn chỉnh để kết luận mọi member đều gọi được. Ví dụ, class khai báo không public, member không public, hoặc mã gọi ở cùng module đều ảnh hưởng đến khả năng truy cập. Vì thế thông điệp còn kèm `sameModule`, `ownerClassPublic` và `memberPublic`.
+`isExported(packageName, callerModule)` and `isOpen(packageName, callerModule)` help explain the current module configuration; they are **not** a complete formula for concluding every member is callable. For example, a non-public declaring class, non-public member, or calling code in the same module all affect accessibility. Hence the message also includes `sameModule`, `ownerClassPublic`, and `memberPublic`.
 
-Thư viện cũng có thể kiểm tra `method.canAccess(target)` khi cần quan sát quyền truy cập tại thời điểm đó. Tham số truyền vào phải phù hợp: đối với instance method là receiver hợp lệ; đối với static method dùng `null`. `canAccess` kiểm tra quyền truy cập hiện tại, không phải một phép cấp quyền mới.
+The library can also check `method.canAccess(target)` when it needs to observe accessibility at that moment. The argument passed must match: for an instance method, a valid receiver; for a static method, `null`. `canAccess` checks current accessibility, not a new grant of permission.
 
-## 6. Phân loại lỗi đúng để có hướng xử lý hữu ích
+## 6. Classifying Errors Properly for Actionable Guidance
 
-Một thư viện nên biến lỗi thành thông điệp đủ cụ thể, nhưng phải giữ nguyên nguyên nhân và phân biệt các loại sự cố.
+A library should turn errors into sufficiently specific messages while preserving root causes and distinguishing incident types.
 
-| Tín hiệu | Điều thực sự xảy ra | Thông điệp / hướng xử lý |
+| Signal | What Actually Happened | Message / Resolution |
 | --- | --- | --- |
-| `NoSuchMethodException` | Không tìm thấy public method với tên và tham số đã yêu cầu | Báo kiểu, tên method, chữ ký mong đợi; kiểm tra API/phiên bản thay vì mở module. |
-| `NoSuchFieldException` | Field không được khai báo ở class được hỏi bằng `getDeclaredField` | Báo tên field và class được kiểm tra; cân nhắc accessor thay vì field nội bộ. |
-| `IllegalAccessException` khi `Method.invoke` | Tìm thấy method nhưng không đủ quyền gọi | Báo exact member, declaring module, caller module, package, trạng thái `exports`. |
-| `InaccessibleObjectException` khi `setAccessible(true)` | Không thể mở truy cập sâu qua ranh giới module hoặc điều kiện truy cập | Báo member, module, package; nếu deep reflection thật sự cần, chủ module cân nhắc `opens ... to ...`. |
-| `trySetAccessible() == false` | Không thể bỏ qua access checks theo quyền hiện tại | Báo member/module tương tự; không lặp thử trên mọi request. |
-| `InvocationTargetException` | Member đã được gọi nhưng code bên trong ném exception | Giữ lại `getCause()`; không đưa ra lời khuyên `--add-opens`. |
-| `IllegalArgumentException` khi invoke / set | Receiver, tham số hoặc kiểu giá trị không phù hợp | In chữ ký API mong đợi và loại giá trị/receiver; tránh in dữ liệu nhạy cảm. |
+| `NoSuchMethodException` | No public method found with the requested name and parameters | Report type, method name, expected signature; check API/version rather than opening modules. |
+| `NoSuchFieldException` | Field is not declared on the queried class via `getDeclaredField` | Report field name and inspected class; consider an accessor instead of internal fields. |
+| `IllegalAccessException` during `Method.invoke` | Found the method yet lacked permission to call it | Report exact member, declaring module, caller module, package, `exports` status. |
+| `InaccessibleObjectException` during `setAccessible(true)` | Cannot open deep access across module boundary or access rules | Report member, module, package; if deep reflection is genuinely needed, module owner considers `opens ... to ...`. |
+| `trySetAccessible() == false` | Cannot suppress access checks under current permissions | Report member/module similarly; do not retry repeatedly on every request. |
+| `InvocationTargetException` | Member was invoked yet internal code threw an exception | Preserve `getCause()`; do not advise `--add-opens`. |
+| `IllegalArgumentException` during invoke / set | Incompatible receiver, parameters, or value type | Print expected API signature and value/receiver types; avoid printing sensitive data. |
 
-Một lỗi `ClassCastException` sau khi invoke có thể là do kết quả thực tế không khớp hợp đồng kiểu mà thư viện kỳ vọng. Trường hợp ấy cần sửa hợp đồng mapper hoặc cách kiểm tra kiểu, không phải cấp quyền reflection rộng hơn.
+A `ClassCastException` after invocation may result from the actual return value not matching the type contract expected by the library. That case requires fixing the mapper contract or type checks, not granting broader reflection permissions.
 
-**Không gộp mọi `ReflectiveOperationException` thành “Access denied”.** `NoSuchMethodException` và `InvocationTargetException` không có cùng nguyên nhân với `IllegalAccessException`.
+**Do not collapse every `ReflectiveOperationException` into "Access denied".** `NoSuchMethodException` and `InvocationTargetException` do not share the same cause as `IllegalAccessException`.
 
-## 7. Mẫu thông báo lỗi dành cho người sử dụng thư viện
+## 7. Error Message Template for Library Consumers
 
-Thông báo tốt chứa đủ ngữ cảnh để tìm chỗ cấu hình:
+A good message contains enough context to locate where configuration belongs:
 
 ~~~text
 Cannot access member:
@@ -301,29 +301,29 @@ Suggested action:
   can open the specific package to the specific library module.
 ~~~
 
-Các thành phần nên có:
+Essential components:
 
-1. **Thao tác thất bại:** tra cứu, invoke, read, write hay try-open. Một message chỉ ghi “reflection error” chưa đủ.
-2. **Member chính xác:** declaring class, tên member, kiểu tham số/kết quả nếu cần. Có thể dùng `Method.toGenericString()` hoặc `Field.toGenericString()`.
-3. **Module hai phía:** module sở hữu declaring class và module chứa code đang thực hiện reflection. Module không có tên nên hiển thị rõ là `<unnamed module>`.
-4. **Package và quyền liên quan:** member có public không, package được `exports` hay `opens` cho module gọi không.
-5. **Nguyên nhân gốc:** exception class, cause chain; không nuốt `InvocationTargetException.getCause()`.
-6. **Một hướng sửa đúng trường hợp:** API công khai nếu có; chỉ đề xuất `opens` khi thật sự dùng deep reflection và chủ module chấp thuận.
+1. **Failed operation:** lookup, invoke, read, write, or try-open. A message stating only "reflection error" is insufficient.
+2. **Exact member:** declaring class, member name, parameter/return types if needed. `Method.toGenericString()` or `Field.toGenericString()` can be used.
+3. **Both modules:** the module owning the declaring class and the module containing the code performing reflection. Unnamed modules should clearly display as `<unnamed module>`.
+4. **Relevant package and permissions:** whether the member is public, and whether the package is `exports`ed or `opens`ed to the calling module.
+5. **Root cause:** exception class, cause chain; do not swallow `InvocationTargetException.getCause()`.
+6. **An appropriate fix for the case:** public API if available; only suggest `opens` when deep reflection is genuinely used and the module owner approves.
 
-Không cần ghi giá trị field, nội dung token, mật khẩu, thông tin cá nhân hoặc toàn bộ object vào log. Lỗi truy cập thường có thể được chẩn đoán chỉ bằng **metadata về kiểu và module**.
+There is no need to log field values, token contents, passwords, personal data, or entire objects. Access errors can usually be diagnosed purely from **type and module metadata**.
 
-## 8. Dùng getMethod, getDeclaredMethod và trySetAccessible đúng mục đích
+## 8. Using getMethod, getDeclaredMethod, and trySetAccessible for Their Intended Purposes
 
-Giả sử `Account` có `public String id()` và field `private String id`. Thư viện muốn đọc ID.
+Suppose `Account` has `public String id()` and field `private String id`. The library wants to read the ID.
 
-Cách phù hợp:
+Appropriate approach:
 
 ~~~java
 Method accessor = account.getClass().getMethod("id");
 String id = (String) accessor.invoke(account);
 ~~~
 
-Cách cần thận trọng:
+Approach requiring caution:
 
 ~~~java
 Field field = account.getClass().getDeclaredField("id");
@@ -336,15 +336,15 @@ if (!field.trySetAccessible()) {
 String id = (String) field.get(account);
 ~~~
 
-Ví dụ thứ hai minh họa việc kiểm tra thất bại một cách minh bạch; **không phải gợi ý dùng nó mặc định**. Cần kiểm tra cả member, module gọi và package để thông báo chính xác; `getName()` của unnamed module có thể là `null`, nên thư viện sản phẩm nên format tên module rõ ràng.
+The second example illustrates failing transparently when checks fail; **it is not a recommendation to use this by default**. Inspect the member, calling module, and package to report accurately; `getName()` on an unnamed module can be `null`, so production libraries should format module names cleanly.
 
-`getDeclaredField("id")` không tìm field được thừa kế. `getDeclaredMethod(...)` cũng chỉ tìm member được khai báo trực tiếp, trong khi `getMethod(...)` làm việc theo public method lookup. Đừng dùng `getDeclaredMethod` chỉ vì muốn gọi một public accessor; thay đổi này dễ làm hỏng hỗ trợ kế thừa.
+`getDeclaredField("id")` does not find inherited fields. `getDeclaredMethod(...)` likewise only finds directly declared members, whereas `getMethod(...)` performs public method lookup. Do not use `getDeclaredMethod` merely to call a public accessor; that change easily breaks inheritance support.
 
-Nếu cần deep reflection theo một hợp đồng tương thích cũ, nên đưa nó vào một tính năng **opt-in** riêng, có thông báo nêu các yêu cầu module cụ thể và không hoạt động âm thầm. Mọi lần không mở được truy cập cần báo nguyên nhân, thay vì cố thử các kỹ thuật bỏ qua giới hạn của JDK.
+If deep reflection is needed under a legacy compatibility contract, put it behind a dedicated **opt-in** feature with messages stating the specific module requirements, rather than operating silently. Any failure to open access should report the reason instead of attempting tricks to bypass JDK limits.
 
-## 9. Ví dụ hai module và đường sửa đúng
+## 9. Two-Module Example and the Right Fix Path
 
-Ứng dụng có module dữ liệu:
+The application has a data module:
 
 ~~~java
 // com.example.model/module-info.java
@@ -353,7 +353,7 @@ module com.example.model {
 }
 ~~~
 
-Thư viện tích hợp có module:
+The integration library has a module:
 
 ~~~java
 // com.example.mapper/module-info.java
@@ -362,15 +362,15 @@ module com.example.mapper {
 }
 ~~~
 
-Thư viện có thể sử dụng class `public` và method `public` ở `com.example.model.api` theo hợp đồng được export. Nó không nên mặc định cố đọc `private` field trong `com.example.model.internal`.
+The library can use `public` classes and `public` methods in `com.example.model.api` under the exported contract. It should not try by default to read `private` fields in `com.example.model.internal`.
 
-Nếu cần đưa một property của internal class ra cho mapper, có hai lựa chọn phù hợp:
+If an internal class's property needs to be exposed to the mapper, there are two suitable options:
 
-**Lựa chọn A — Điều chỉnh API của ứng dụng:** chuyển hợp đồng cần thiết sang một interface, public DTO/record hoặc accessor trong package được export. Đây thường là giải pháp bền vững nhất khi người dùng kiểm soát mã nguồn hai phía.
+**Option A — Adjust the application's API:** move the required contract to an interface, public DTO/record, or accessor in an exported package. This is usually the most sustainable solution when the user controls both sides' source code.
 
-**Lựa chọn B — Cho phép adapter ở phía ứng dụng:** phía ứng dụng truyền một callback/method reference, hoặc tạo adapter đọc các member mà chính ứng dụng có quyền truy cập. Thư viện nhận kết quả qua public contract và không cần quyền xem private field.
+**Option B — Allow an application-side adapter:** the application passes a callback/method reference, or creates an adapter reading members that the application itself has access to. The library receives results through a public contract without needing permission to view private fields.
 
-Nếu không thể áp dụng A/B và cần tính năng tương thích dựa trên reflection sâu, chủ module có thể cấp quyền:
+If neither A nor B can be applied and a compatibility feature based on deep reflection is required, the module owner can grant permission:
 
 ~~~java
 module com.example.model {
@@ -379,84 +379,83 @@ module com.example.model {
 }
 ~~~
 
-Lúc đó thư viện vẫn phải kiểm tra `trySetAccessible()` và lỗi thao tác tương ứng. `opens` không cho phép ghi `static final` hoặc field `final` của record. Không nên khuyên mở toàn bộ module hay mở mọi package khi chỉ một package cần được truy cập.
+Even then, the library must check `trySetAccessible()` and handle corresponding operation errors. `opens` does not allow writing `static final` fields or `final` fields of records. Do not advise opening an entire module or opening all packages when only one package needs access.
 
-### Cần phân biệt nguồn gốc lỗi
+### Distinguish the Origin of the Error
 
-Nếu API public nằm trong package chưa export, người duy trì module cần quyết định liệu package ấy có được thiết kế thành API không. Tự động đề nghị `opens` cho mọi lỗi invoke sẽ khiến người dùng vô tình mở các chi tiết nội bộ. Nếu ý định chỉ là gọi public API, **`exports` đúng phạm vi** mới phản ánh hợp đồng thư viện.
+If a public API sits in an unexported package, the module maintainer must decide whether that package is designed to be an API. Automatically recommending `opens` for every invocation error leads users to accidentally expose internal details. If the intent is only to call a public API, **a properly scoped `exports`** reflects the library contract.
 
-## 10. Vai trò của MethodHandle và các lựa chọn runtime khác
+## 10. Role of MethodHandle and Other Runtime Choices
 
-Khi mã tích hợp cần gọi một phương thức nhiều lần, `MethodHandle` có thể là công cụ phù hợp sau khi đã xác định một member có thể truy cập. Tuy nhiên, `MethodHandles.publicLookup()` hoặc `MethodHandles.lookup()` vẫn chịu hợp đồng kiểm tra quyền, module và lookup modes tương ứng; chúng không phải cách tự động vượt qua việc package chưa export.
+When integration code needs to invoke a method repeatedly, `MethodHandle` can be a suitable tool once an accessible member has been identified. However, `MethodHandles.publicLookup()` or `MethodHandles.lookup()` still abide by corresponding access checks, modules, and lookup modes; they are not automatic ways around unexported packages.
 
-`MethodHandles.privateLookupIn(...)` có điều kiện truy cập riêng, bao gồm việc package/module cho phép private lookup khi đi qua ranh giới module. Thay `Method.invoke` bằng `MethodHandle` không tự làm một private member trở thành public API.
+`MethodHandles.privateLookupIn(...)` has its own access conditions, including the package/module permitting private lookup across module boundaries. Replacing `Method.invoke` with `MethodHandle` does not turn a private member into a public API.
 
-Đối với thư viện hiệu năng cao, có thể cache kết quả tìm kiếm method theo class và chữ ký thay vì mỗi request đều tra cứu lại. Cần thiết kế cache tránh giữ class loader của plugin quá lâu, và không cache một kết quả thiếu quyền như thể quyền truy cập không bao giờ thay đổi trong mọi ngữ cảnh. Việc cache phải dựa trên use case và mô hình class loading thực tế, không nên làm phức tạp ví dụ cơ bản.
+For high-performance libraries, method lookup results can be cached by class and signature rather than re-looking them up on every request. Design caches to avoid retaining plugin class loaders too long, and do not cache a permission-denied result as if access rights can never change in any context. Caching should be based on actual use cases and class-loading models rather than complicating basic examples.
 
-Khi đã có typed interface/callback và các lời gọi có thể được biên dịch trực tiếp, ưu tiên chúng vì đơn giản, dễ kiểm thử và tránh nhiều lỗi runtime.
+When typed interfaces/callbacks exist and calls can be compiled directly, prefer them because they are simple, easy to test, and avoid many runtime errors.
 
-## 11. Kiểm chứng trên JDK hiện hành
+## 11. Verification on Current JDKs
 
-Một bộ kiểm thử hữu ích nên mô tả **hợp đồng truy cập** mà thư viện hứa hẹn:
+A useful test suite should describe the **access contract** promised by the library:
 
-| Trường hợp | Bố trí | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| Public accessor hợp lệ | Public class, public method, package được export | Đọc dữ liệu thành công. |
-| Method không tồn tại | Cấu hình tên `id()` nhưng kiểu không có method tương ứng | `NoSuchMethodException` được chuyển thành lỗi cấu hình rõ tên kiểu và method. |
-| Public member nhưng package không export | Named module của model chứa public method trong package không export cho caller | Báo member, declaring module, caller module và trạng thái export; không khuyên `opens` vô điều kiện. |
-| Private member chưa mở | Deep reflection opt-in vào private field trong named module không mở package | `trySetAccessible()` thất bại hoặc `setAccessible(true)` ném `InaccessibleObjectException` theo đường API được dùng; báo package/module. |
-| Private member đã được mở có chủ đích | Model `opens package to module` phù hợp | Deep reflection có thể truy cập nếu mọi điều kiện khác thỏa mãn. |
-| Getter ném exception | Public accessor chủ động ném `IllegalStateException` | Thư viện giữ cause từ `InvocationTargetException`, không đánh nhãn lỗi JPMS. |
-| Mutable / final field | Đọc và ghi field với các modifier khác nhau | Không suy diễn quyền ghi chỉ từ kết quả `trySetAccessible()`. |
+| Valid public accessor | Public class, public method, exported package | Reads data successfully. |
+| Method does not exist | Configured name `id()` yet type lacks matching method | `NoSuchMethodException` is converted into a configuration error clearly naming type and method. |
+| Public member yet unexported package | Model named module contains public method in package not exported to caller | Reports member, declaring module, caller module, and export state; does not recommend unconditional `opens`. |
+| Unopened private member | Opt-in deep reflection into private field in named module without opening package | `trySetAccessible()` fails or `setAccessible(true)` throws `InaccessibleObjectException` depending on API path; reports package/module. |
+| Purposefully opened private member | Model appropriately `opens package to module` | Deep reflection can access if all other conditions are met. |
+| Getter throws exception | Public accessor intentionally throws `IllegalStateException` | Library preserves cause from `InvocationTargetException`, does not label it a JPMS error. |
+| Mutable / final field | Reading and writing fields with different modifiers | Does not infer write permission solely from `trySetAccessible()` result. |
 
-Để đánh giá việc chuyển từ class path sang module path, hãy chạy ít nhất hai cấu hình độc lập và ghi lại:
+To evaluate migrating from class path to module path, run at least two independent configurations and record:
 
-- Phiên bản JDK thực tế (`java -version`).
-- Module name của declaring class và của thư viện.
-- Trạng thái `exports`/`opens` đối với package cần truy cập.
-- Chữ ký member và loại thao tác thất bại.
-- Exception type và nguyên nhân gốc.
+- Actual JDK version (`java -version`).
+- Module names of the declaring class and the library.
+- `exports`/`opens` status for the package requiring access.
+- Member signature and failed operation kind.
+- Exception type and root cause.
 
-Không cần chạy lại quá nhiều phép thử giống nhau sau khi điều kiện đã được xác nhận. Điều quan trọng là có một test dương cho public API và test âm cho cấu hình quyền chưa đủ; các test đó giúp phát hiện regression khi đổi JPMS configuration hoặc nâng JDK.
+There is no need to repeat too many identical tests once conditions are verified. What matters is having a positive test for the public API and negative tests for insufficient permission configs; those tests catch regressions when changing JPMS configuration or upgrading JDKs.
 
-## 12. Những phản mẫu cần tránh
+## 12. Anti-Patterns to Avoid
 
-**Tự động gọi `setAccessible(true)` trên mọi member.** Thư viện dễ ném `InaccessibleObjectException` trên named module và phát sinh yêu cầu mở private package không cần thiết. Chỉ mở khi có hợp đồng tương thích cụ thể.
+**Automatically calling `setAccessible(true)` on every member.** The library easily throws `InaccessibleObjectException` on named modules and forces unnecessary opening of private packages. Only open when a specific compatibility contract exists.
 
-**Bắt mọi exception rồi đề nghị `--add-opens`.** `NoSuchMethodException` có thể do phiên bản API, `InvocationTargetException` có thể do logic người dùng; không phải vấn đề module.
+**Catching every exception and recommending `--add-opens`.** `NoSuchMethodException` can come from API versioning, `InvocationTargetException` from user logic; neither is a module issue.
 
-**Chỉ ghi “class X inaccessible”.** Khi method kế thừa từ một supertype, cần báo `method.getDeclaringClass()`; nếu không, người sử dụng sẽ sửa nhầm module hoặc package.
+**Logging only "class X inaccessible".** When a method is inherited from a supertype, report `method.getDeclaringClass()`; otherwise users will fix the wrong module or package.
 
-**Dùng tên field private làm giao diện thư viện.** Refactor một field nội bộ có thể phá vỡ thư viện ngay cả khi accessor public vẫn giữ nguyên.
+**Using private field names as the library interface.** Refactoring an internal field can break the library even when the public accessor remains intact.
 
-**Bỏ qua quyền truy cập khi đã thấy Modifier.PUBLIC.** Module export, declaring class và ngữ cảnh caller có thể tiếp tục ngăn gọi member.
+**Skipping access checks after seeing `Modifier.PUBLIC`.** Module exports, declaring class, and caller context can still block invoking the member.
 
-**Giải quyết lỗi bằng API nội bộ hoặc bỏ giới hạn Java.** Cách này tạo phụ thuộc vào hành vi không ổn định và làm khó việc nâng JDK.
+**Fixing errors with internal APIs or bypassing Java restrictions.** This creates dependencies on unstable behavior and complicates JDK upgrades.
 
-## 13. Checklist review thư viện
+## 13. Library Review Checklist
 
-- [ ] Có interface, accessor, constructor, factory, adapter hoặc callback công khai trước khi chọn deep reflection.
-- [ ] Các trường hợp dùng reflection được ghi rõ: cần public lookup hay deep reflection, thao tác đọc hay ghi.
-- [ ] Module của dữ liệu `exports` đúng package API công khai mà thư viện cần.
-- [ ] Nếu cần deep reflection, package được mở có chủ đích tới module cụ thể, có đường xử lý khi không mở được.
-- [ ] Thông báo lỗi nêu member + declaring class + package + owner module + caller module + operation.
-- [ ] Lỗi member không tồn tại, lỗi quyền truy cập và lỗi trong getter được xử lý theo ba hướng riêng.
-- [ ] Log chỉ ghi metadata cần cho chẩn đoán, không xuất giá trị nhạy cảm của field/đối tượng.
-- [ ] Không giả định `trySetAccessible() == true` đồng nghĩa mọi thao tác `set` đều hợp lệ.
-- [ ] Đã thử chạy với named module và JDK mục tiêu, không chỉ class path trong IDE.
+- [ ] Public interface, accessor, constructor, factory, adapter, or callback considered before choosing deep reflection.
+- [ ] Uses of reflection explicitly documented: public lookup vs. deep reflection, read vs. write operation.
+- [ ] Data module `exports` the exact public API packages the library needs.
+- [ ] If deep reflection is needed, the package is purposefully opened to the specific module, with a handling path when unopened.
+- [ ] Error messages state member + declaring class + package + owner module + caller module + operation.
+- [ ] Missing member errors, access errors, and getter-body errors are handled along three separate paths.
+- [ ] Logs record only metadata needed for diagnostics, without outputting sensitive field/object values.
+- [ ] Does not assume `trySetAccessible() == true` means every `set` operation is valid.
+- [ ] Tested running with named modules and the target JDK, not just the class path in an IDE.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Một thư viện chỉ cần đọc ID của đối tượng. Vì sao callback `Order::id` giúp giảm phụ thuộc hơn `getDeclaredField("id")`?
-2. `public` method trong class `public` có thể bị từ chối khi invoke từ named module khác trong tình huống nào?
-3. Sự khác biệt giữa `exports` và `opens` là gì? Vì sao không nên đề nghị `opens` cho mọi lỗi?
-4. Vì sao cần sử dụng `method.getDeclaringClass()` khi báo lỗi truy cập thay vì chỉ `target.getClass()`?
-5. Trong trường hợp nào `InvocationTargetException` xuất hiện, và nó có nói lên lỗi module hay không?
-6. `trySetAccessible()` trả về `true` có bảo đảm ghi được `static final` hoặc field `final` của record không?
-7. Khi cần thông báo nguyên nhân lỗi, những metadata nào là đủ mà không cần log giá trị dữ liệu của đối tượng?
-8. Vì sao thay `Method.invoke` bằng `MethodHandle` không thể tự chữa vấn đề thiếu quyền truy cập?
+1. A library only needs to read an object's ID. Why does the `Order::id` callback reduce coupling compared to `getDeclaredField("id")`?
+2. Under what scenario can a `public` method in a `public` class be denied when invoked from another named module?
+3. What is the difference between `exports` and `opens`? Why should `opens` not be recommended for every error?
+4. Why is `method.getDeclaringClass()` needed when reporting access errors instead of only `target.getClass()`?
+5. When does `InvocationTargetException` appear, and does it indicate a module error?
+6. Does `trySetAccessible()` returning `true` guarantee a `static final` field or a record's `final` field can be written?
+7. When reporting the cause of an error, what metadata is sufficient without logging object data values?
+8. Why does replacing `Method.invoke` with `MethodHandle` not automatically solve missing access permissions?
 
-## 15. Ghi nhớ
+## 15. Remember
 
-Thiết kế thư viện Java bền vững bắt đầu từ **hợp đồng công khai**, nhận dữ liệu qua accessor, interface hoặc callback do ứng dụng cung cấp. Chỉ dùng reflection khi có yêu cầu thực tế và xác định rõ cần **public lookup** hay **deep reflection**. Khi gặp lỗi, hãy báo chính xác **member nào**, **declaring class và package nào**, **module nào sở hữu**, **module nào gọi** và thao tác nào bị từ chối. Cách làm này giúp người sử dụng sửa đúng API hoặc quyền JPMS, đồng thời giữ thư viện phù hợp với giới hạn reflection đang được thực thi trên JDK hiện đại.
-
+Sustainable Java library design begins with **public contracts**, receiving data via accessors, interfaces, or callbacks supplied by the application. Use reflection only when genuinely required and clearly identify whether **public lookup** or **deep reflection** is needed. When errors occur, report accurately **which member**, **which declaring class and package**, **which owning module**, **which calling module**, and which operation was denied. This approach helps users fix the right API or JPMS permission while keeping the library aligned with the reflection limits enforced on modern JDKs.

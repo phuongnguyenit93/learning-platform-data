@@ -1,21 +1,21 @@
-# Default method so với abstract class trong Java
+# Default Methods vs. Abstract Classes in Java
 
-**Interface default method** và **abstract class** đều giúp Java chia sẻ hành vi giữa nhiều kiểu đối tượng, nhưng giải quyết **hai bài toán thiết kế khác nhau**:
+**Interface default methods** and **abstract classes** both help Java share behavior across multiple object types, yet they solve **two different design problems**:
 
-- **Default method trong interface** cung cấp một cách triển khai mặc định cho **một khả năng/hợp đồng** mà nhiều lớp có thể cùng thực hiện. Một lớp có thể triển khai nhiều interface, vì vậy nó có thể sử dụng nhiều nhóm hành vi mặc định.
-- **Abstract class** là **lớp cơ sở** của một họ đối tượng có thể chia sẻ cả **trạng thái instance, constructor, bất biến nghiệp vụ, phương thức triển khai sẵn và những phương thức bắt buộc lớp con hoàn thiện**. Một lớp chỉ `extends` trực tiếp **một** lớp cha.
+- **Default methods in interfaces** supply a default implementation for **a capability/contract** that many classes can implement together. A class can implement multiple interfaces, allowing it to combine multiple groups of default behaviors.
+- **Abstract classes** serve as the **base class** for a family of objects that can share **instance state, constructors, business invariants, implemented methods, and methods subclasses must complete**. A class directly `extends` only **one** superclass.
 
-Cả hai đều hỗ trợ tính đa hình, override và tái sử dụng code. Chúng **không hoán đổi cho nhau**: thêm `default` vào interface không biến nó thành lớp có constructor và instance fields; viết abstract class không giúp Java đa kế thừa nhiều lớp.
+Both support polymorphism, overriding, and code reuse. They are **not interchangeable**: adding `default` to an interface does not turn it into a class with constructors and instance fields; writing an abstract class does not give Java multiple inheritance of classes.
 
-Các cơ chế cốt lõi có từ Java 8 và **vẫn áp dụng trong Java hiện đại**. Ví dụ thực thi đầy đủ dùng JDK 17+; phần có API mới hơn Java 8 được đánh dấu phiên bản rõ ràng.
+The core mechanisms date back to Java 8 and **still apply in modern Java**. The complete executable example uses JDK 17+; portions using post–Java 8 APIs have their versions explicitly noted.
 
-## 1. Nhận diện nhanh hai khái niệm
+## 1. Quick Identification of Both Concepts
 
-### Interface có default method
+### Interface with a Default Method
 
 ~~~java
 interface Identified {
-    String id(); // Hợp đồng trừu tượng
+    String id(); // Abstract contract
 
     default String summary() {
         return "interface:" + id();
@@ -23,11 +23,11 @@ interface Identified {
 }
 ~~~
 
-Đây là **khai báo kiểu**, chưa phải chương trình độc lập. `summary()` đã có implementation, gọi `id()` để lấy dữ liệu từ từng đối tượng triển khai. Lớp triển khai không nhất thiết phải override `summary()`; chỉ cần cung cấp một `id()` hợp lệ.
+This is a **type declaration**, not a standalone program. `summary()` already has an implementation, calling `id()` to obtain data from each implementing object. An implementing class does not necessarily need to override `summary()`; it only needs to provide a valid `id()`.
 
-Từ khóa `default` trong interface nghĩa là **phương thức instance có thân được kế thừa theo quy tắc của interface**. Đây **không phải** “quyền truy cập default/package-private” của Java. Phương thức default trong interface là **public**.
+The `default` keyword in an interface means **an instance method with a body inherited under interface rules**. It is **not** Java's "default/package-private access." Default methods in interfaces are **public**.
 
-### Abstract class có trạng thái và hợp đồng chưa hoàn thiện
+### Abstract Class with State and Incomplete Contract
 
 ~~~java
 abstract class BaseEntity {
@@ -49,40 +49,40 @@ abstract class BaseEntity {
 }
 ~~~
 
-Lớp cơ sở trên có:
+The base class above has:
 
-- **Instance field** `id`, mỗi object có một giá trị riêng.
-- **Constructor** khởi tạo và kiểm tra dữ liệu.
-- Phương thức concrete `id()` được đánh dấu `final`: lớp con không được override.
-- Phương thức trừu tượng `kind()`: lớp con concrete phải cài đặt.
-- Phương thức concrete `summary()` có thể gọi abstract method để tùy biến một phần quy trình.
+- **Instance field** `id`, giving each object its own value.
+- **Constructor** initializing and validating data.
+- Concrete method `id()` marked `final`: subclasses cannot override it.
+- Abstract method `kind()`: concrete subclasses must implement it.
+- Concrete method `summary()` that can invoke abstract methods to customize part of a workflow.
 
-Không thể gọi `new BaseEntity(...)` vì lớp được khai báo `abstract`. Nhưng **constructor của `BaseEntity` vẫn chạy khi tạo lớp con**, thông qua `super(...)`.
+You cannot call `new BaseEntity(...)` because the class is declared `abstract`. However, **`BaseEntity`'s constructor still runs when creating a subclass**, via `super(...)`.
 
-### Bảng so sánh trọng tâm
+### Core Comparison Table
 
-| Tiêu chí | Interface default method | Abstract class |
+| Criterion | Interface default method | Abstract class |
 | --- | --- | --- |
-| Bản chất | Phương thức có thân trong một interface | Một lớp chưa cho phép khởi tạo trực tiếp |
-| Ký hiệu | `default ReturnType method(...) { ... }` | `abstract class Name { ... }` |
-| Hợp đồng bắt buộc | Abstract methods của interface | Abstract methods trong lớp cơ sở và inherited contracts |
-| Hành vi dùng chung | Default methods | Concrete instance methods |
-| Trạng thái instance do chính kiểu khai báo | **Không** có instance field trong interface | **Có** instance fields, initializers và constructors |
-| Constructor để khởi tạo lớp triển khai | Không có constructor trong interface | Có constructor của abstract class |
-| Kế thừa nhiều nguồn | Interface có thể `extends` nhiều interface; lớp có thể `implements` nhiều interface | Mỗi lớp chỉ `extends` một lớp cha trực tiếp |
-| Modifier và khả năng truy cập method | Default method là public instance method; không `final`/`protected` | Concrete methods có thể `public`, `protected`, package-private hoặc `private` tùy ngữ cảnh; có thể `final` |
-| Override | Lớp triển khai có thể override default phù hợp | Lớp con override concrete method nếu không `final` và triển khai abstract methods |
-| Gọi implementation cha | `InterfaceName.super.method()` trong ngữ cảnh hợp lệ | `super.method()` từ lớp con |
-| Bài toán hợp lý | Bổ sung hành vi mặc định cho **capability** rộng | Dùng chung **identity, invariant, state, lifecycle** của một họ đối tượng |
-| Quan hệ với lambda | Default methods không làm tăng số SAM nếu interface là functional interface | Abstract class **không** thể làm target type của lambda |
+| Nature | Method with a body inside an interface | A class not permitted to be instantiated directly |
+| Syntax | `default ReturnType method(...) { ... }` | `abstract class Name { ... }` |
+| Required contract | Abstract methods of the interface | Abstract methods in the base class and inherited contracts |
+| Shared behavior | Default methods | Concrete instance methods |
+| Instance state owned by the declaring type | **No** instance fields in interfaces | **Has** instance fields, initializers, and constructors |
+| Constructor to initialize implementing classes | No constructors in interfaces | Has constructors on the abstract class |
+| Multiple-source inheritance | Interfaces can `extends` multiple interfaces; classes can `implements` multiple interfaces | Each class directly `extends` only one superclass |
+| Modifiers and method visibility | Default methods are public instance methods; cannot be `final`/`protected` | Concrete methods can be `public`, `protected`, package-private, or `private` as needed; can be `final` |
+| Overriding | Implementing classes can override eligible defaults | Subclasses override non-`final` concrete methods and implement abstract methods |
+| Calling parent implementation | `InterfaceName.super.method()` in valid contexts | `super.method()` from subclasses |
+| Appropriate problem | Adding default behavior for a broad **capability** | Sharing **identity, invariants, state, and lifecycle** of an object family |
+| Relationship with lambdas | Default methods do not increase SAM count if the interface is functional | Abstract classes **cannot** serve as lambda target types |
 
-**Đọc đúng “abstract”**: interface có các abstract methods và có thể đồng thời có default methods. Ngược lại, abstract class có thể **không khai báo abstract method nào** nhưng vẫn không thể khởi tạo trực tiếp. Hai khái niệm là hai trục khác nhau: **kiểu giao diện** đối lập **kiểu lớp**, và **có implementation** đối lập **chưa có implementation**.
+**Reading "abstract" accurately**: interfaces have abstract methods and may simultaneously have default methods. Conversely, an abstract class might **declare zero abstract methods** yet still cannot be instantiated directly. These concepts lie on two different axes: **interface type** vs. **class type**, and **implemented** vs. **unimplemented**.
 
-## 2. Default method tồn tại để giải quyết vấn đề gì?
+## 2. What Problem Do Default Methods Solve?
 
-Trước khi có default methods, thêm một abstract method vào interface công khai có thể khiến những lớp triển khai cũ phải thêm implementation. Default method cho phép tác giả API cung cấp một cách xử lý mặc định bằng phương thức instance có thân trong interface.
+Before default methods, adding an abstract method to a public interface could force existing implementing classes to add implementations. Default methods let API authors provide a default behavior via an instance method with a body inside the interface.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Printable {
@@ -94,17 +94,17 @@ interface Printable {
 }
 ~~~
 
-Lớp triển khai chỉ cung cấp `text()`. Khi gọi `print()`, default method sử dụng implementation `text()` của object đó. Đó là sự kết hợp **hợp đồng trừu tượng** với **hành vi tái sử dụng**.
+An implementing class only supplies `text()`. When `print()` is called, the default method uses that object's `text()` implementation. That combines an **abstract contract** with **reusable behavior**.
 
-Một số API Java tiêu chuẩn sử dụng default methods vẫn còn được dùng:
+Several standard Java APIs using default methods remain in active use:
 
-- `Iterable.forEach(Consumer<? super T>)`: duyệt và áp dụng hành động.
-- `Collection.removeIf(Predicate<? super E>)`: mặc định có cách loại bỏ các phần tử thỏa điều kiện dựa trên iterator; implementation có thể override để tối ưu hoặc quy định hành vi.
-- `List.replaceAll(UnaryOperator<E>)`: thay giá trị mỗi phần tử theo toán tử.
-- `Map.getOrDefault(Object key, V defaultValue)`: trả giá trị tương ứng với key hoặc fallback theo hợp đồng của `Map`.
-- `Map.forEach(BiConsumer<? super K,? super V>)`: xử lý từng cặp key/value.
+- `Iterable.forEach(Consumer<? super T>)`: iterates and applies an action.
+- `Collection.removeIf(Predicate<? super E>)`: defaults to removing matching elements using an iterator; implementations can override to optimize or define behavior.
+- `List.replaceAll(UnaryOperator<E>)`: replaces each element's value via an operator.
+- `Map.getOrDefault(Object key, V defaultValue)`: returns the value mapped to the key or the fallback under `Map`'s contract.
+- `Map.forEach(BiConsumer<? super K,? super V>)`: processes each key/value pair.
 
-Ví dụ đặt trong một phương thức:
+Example placed inside a method:
 
 ~~~java
 List<String> labels = new ArrayList<>(List.of("ok", "", "ready"));
@@ -113,15 +113,15 @@ labels.replaceAll(String::toUpperCase);
 // labels: ["OK", "READY"]
 ~~~
 
-Cần import `java.util.*`. `List.of` được thêm ở Java 9, nhưng `removeIf` và `replaceAll` đã có từ Java 8. Ở đây ta tạo `ArrayList` sửa được từ danh sách nguồn, nên các thao tác cập nhật có ý nghĩa. Đừng làm `List.of(...).removeIf(...)` và mong cập nhật được: danh sách từ `List.of` là không sửa được.
+Requires `import java.util.*`. `List.of` was added in Java 9, while `removeIf` and `replaceAll` have existed since Java 8. Here a mutable `ArrayList` is constructed from the source list, so mutation operations make sense. Do not run `List.of(...).removeIf(...)` expecting mutation to succeed: lists from `List.of` are unmodifiable.
 
-### Default method không có nghĩa là API evolution luôn “không phá vỡ”
+### Default Methods Do Not Mean API Evolution Is Always "Non-Breaking"
 
-Thêm một default method thường **giảm yêu cầu** phải bổ sung method vào từng implementation, nhưng vẫn có khả năng tạo **xung đột tên/chữ ký** với những interface khác hoặc ảnh hưởng overload resolution và hành vi kế thừa trong một số hierarchy. Khi phát triển thư viện công khai, luôn kiểm thử những kiểu triển khai kết hợp nhiều interface và đánh giá tương thích nguồn, binary và behavior. Không dùng khẩu hiệu “thêm default method luôn an toàn tuyệt đối”.
+Adding a default method usually **reduces the requirement** to add a method to every implementation, yet it can still create **name/signature conflicts** with other interfaces or affect overload resolution and inheritance behavior in certain hierarchies. When evolving a public library, always test implementation types combining multiple interfaces and assess source, binary, and behavioral compatibility. Avoid the slogan "adding a default method is always unconditionally safe."
 
-## 3. Default method không có instance state riêng
+## 3. Default Methods Have No Instance State of Their Own
 
-Một interface có thể khai báo field, nhưng theo quy tắc Java những field ấy đều là **`public static final`**, không phải field instance gắn riêng với từng object.
+An interface can declare fields, though under Java rules those fields are all **`public static final`**, not instance fields attached separately to each object.
 
 ~~~java
 interface Thresholds {
@@ -129,18 +129,18 @@ interface Thresholds {
 }
 ~~~
 
-`LIMIT` là hằng thuộc interface. **Không** thể viết:
+`LIMIT` is an interface constant. You **cannot** write:
 
 ~~~java
-// SAI – interface không cho phép instance field:
+// ERROR – interfaces do not allow instance fields:
 interface Invalid {
     private int count;
 }
 ~~~
 
-Từ Java 9, interface có thể có **private helper methods** để tái sử dụng code giữa default/static methods, nhưng điều đó **không thêm constructor hoặc instance field**. Private interface methods cũng không được lớp triển khai kế thừa như một API callable.
+Since Java 9, interfaces can have **private helper methods** to reuse code among default/static methods, though that **adds neither constructors nor instance fields**. Private interface methods are also not inherited by implementing classes as a callable API.
 
-Tuy nhiên, default method **có thể quan sát và thay đổi trạng thái của đối tượng triển khai** thông qua những phương thức mà interface công khai. Ví dụ:
+However, a default method **can observe and mutate the implementing object's state** through methods exposed by the interface. Example:
 
 ~~~java
 interface Adjustable {
@@ -153,13 +153,13 @@ interface Adjustable {
 }
 ~~~
 
-`increment()` không sở hữu field `value`; nó gọi hai abstract methods để nhờ implementation lưu trạng thái. Nếu implementation dùng mutable state, hành vi vẫn có side effect. Vì vậy, “interface không có instance fields” **không đồng nghĩa** “default method luôn là pure function” hoặc “tự động thread-safe”.
+`increment()` does not own a `value` field; it calls two abstract methods to ask the implementation to store state. If the implementation uses mutable state, the behavior still produces side effects. Thus, "interfaces have no instance fields" **does not mean** "default methods are always pure functions" or "automatically thread-safe."
 
-Ngược lại, abstract class có thể giữ `private final String id` và buộc mọi lớp con đi qua constructor để áp dụng invariant chung. Đây là một điểm mạnh khi các lớp có chung mô hình trạng thái thực sự.
+Conversely, an abstract class can hold `private final String id` and force every subclass through a constructor to enforce shared invariants. This is a strong advantage when classes share a genuine state model.
 
-## 4. Abstract class: chia sẻ state, quy trình và bất biến
+## 4. Abstract Classes: Sharing State, Workflows, and Invariants
 
-Một abstract class phù hợp khi nhiều biến thể thực sự là **cùng một họ đối tượng**, có phần dữ liệu chung và các quy tắc phải được thực thi nhất quán.
+An abstract class fits when variants genuinely belong to **the same family of objects**, sharing data and rules that must be enforced consistently.
 
 ~~~java
 abstract class AbstractAccount {
@@ -187,21 +187,21 @@ abstract class AbstractAccount {
 }
 ~~~
 
-Đây là **khai báo lớp minh họa**, không có `main`. Lưu ý `Math.addExact` kiểm tra overflow, nhưng đoạn ví dụ chưa đủ để làm hệ thống kế toán thực tế, chưa có kiểm soát đồng thời, tính nhất quán giao dịch hay truy cập dữ liệu. Mục tiêu là mô tả **khả năng giữ trạng thái và tập trung invariant**.
+This is an **illustrative class declaration** with no `main`. Note that `Math.addExact` checks overflow, yet the snippet is not complete enough for a real accounting system—it lacks concurrency control, transactional consistency, and data access. Its goal is to illustrate **holding state and centralizing invariants**.
 
-Abstract class có thể:
-- Khởi tạo trạng thái qua constructor và kiểm tra điều kiện trước khi object dùng được.
-- Giữ field `private`, cung cấp getter hoặc hành vi `protected` có kiểm soát.
-- Dùng `final` cho phương thức không muốn lớp con phá invariant.
-- Có nhiều concrete methods bên cạnh abstract methods.
-- Có abstract methods `protected` nếu đó không phải phương thức phải thỏa hợp đồng `public` của interface.
-- Triển khai một hoặc nhiều interface để tham gia các capability chung.
+An abstract class can:
+- Initialize state through constructors and validate conditions before the object becomes usable.
+- Keep fields `private`, exposing getters or controlled `protected` operations.
+- Use `final` on methods subclasses must not break invariants on.
+- Have multiple concrete methods alongside abstract methods.
+- Have `protected` abstract methods when they do not need to satisfy a `public` interface contract.
+- Implement one or more interfaces to participate in shared capabilities.
 
-**Không nên chọn abstract class chỉ vì có hai dòng code giống nhau.** Nếu các kiểu không cùng vòng đời và invariant, cân nhắc utility, helper, composition hoặc default method thích hợp. Abstract class còn tạo **ràng buộc kế thừa**: một lớp đã `extends` lớp khác không thể `extends` thêm abstract base class nữa.
+**Do not choose an abstract class merely because two lines of code look alike.** If types do not share a lifecycle and invariants, consider utilities, helpers, composition, or an appropriate default method. Abstract classes also impose an **inheritance constraint**: a class that already `extends` another class cannot `extends` another abstract base class.
 
-## 5. Kết hợp cả hai: một lớp có state và nhiều capability
+## 5. Combining Both: One Class with State and Multiple Capabilities
 
-Java cho phép một class **extends một abstract/concrete class** đồng thời **implements nhiều interface**:
+Java allows a class to **extend an abstract/concrete class** while **implementing multiple interfaces**:
 
 ~~~java
 interface Identified {
@@ -238,26 +238,26 @@ final class Order extends BaseEntity implements Priced {
 }
 ~~~
 
-Đây là **các khai báo minh họa** (có thể đặt trong một tệp với chỉ một top-level `public` class thích hợp). Với `Order`:
+These are **illustrative declarations** (which can reside in one file with a single appropriate top-level `public` class). For `Order`:
 
-- `BaseEntity` chịu trách nhiệm **ID, constructor và việc lưu identity**.
-- `Identified` nêu **contract `id()`** và cung cấp default `hasId()`.
-- `Priced` nêu **contract `amount()`** và cung cấp default `receipt()`.
-- `Order` triển khai hành vi cụ thể `kind()` và `amount()`.
+- `BaseEntity` is responsible for **the ID, constructor, and storing identity**.
+- `Identified` defines the **`id()` contract** and supplies default `hasId()`.
+- `Priced` defines the **`amount()` contract** and supplies default `receipt()`.
+- `Order` implements concrete behaviors `kind()` and `amount()`.
 
-Lớp không bị buộc phải chọn “default method **hoặc** abstract class”; trong nhiều thiết kế tốt, chúng **bổ sung** cho nhau.
+Classes are not forced to pick "default method **or** abstract class"; in many good designs, they **complement** each other.
 
-Mô hình hợp lý là: **interface mô tả *can do what***, abstract class mô tả *what kind of object / which shared state and invariants*. Ví dụ một số đối tượng khác nhau hoàn toàn vẫn có thể `Priced` mà không phải cùng kế thừa `BaseEntity`.
+A sound mental model is: **interfaces describe *what it can do***, while abstract classes describe *what kind of object it is / which shared state and invariants it holds*. For instance, completely unrelated objects can still be `Priced` without sharing `BaseEntity`.
 
-### Tại sao cần tránh abstract class quá lớn?
+### Why Avoid Overly Large Abstract Classes?
 
-Nếu `BaseEntity` tích lũy mọi capability như audit, pricing, notification, serialization và validation, nhiều lớp con sẽ thừa hưởng những hành vi không cần thiết. Dùng các interface nhỏ, có tên theo khả năng và cung cấp default methods đủ hẹp thường giúp mô hình tốt hơn. Khi implementation cần tài nguyên hoặc trạng thái phức tạp, đặt logic vào **service/composition** thay vì nhồi tất cả vào default method.
+If `BaseEntity` accumulates every capability such as auditing, pricing, notifications, serialization, and validation, many subclasses inherit behaviors they do not need. Using small, capability-named interfaces with narrowly scoped default methods usually produces a cleaner model. When an implementation requires heavy resources or complex state, place logic in **services/composition** rather than cramming everything into default methods.
 
-## 6. Quy tắc ưu tiên: phương thức của class và interface
+## 6. Priority Rules: Class Methods vs. Interface Methods
 
-Đây là phần dễ nhầm nhất khi so sánh default method với abstract class.
+This is the easiest area to misunderstand when comparing default methods with abstract classes.
 
-### 6.1. Concrete instance method trong superclass được ưu tiên
+### 6.1. Concrete Instance Methods in a Superclass Take Priority
 
 ~~~java
 interface Greeting {
@@ -272,11 +272,11 @@ class ChildGreeting extends BaseGreeting implements Greeting {
 }
 ~~~
 
-`new ChildGreeting().greet()` trả `"class"`. Implementation `greet()` của class được kế thừa ưu tiên hơn default method cùng chữ ký trong interface. Có thể gọi nguyên tắc dễ nhớ là **“class wins”**, nhưng cần hiểu nó nói đến **concrete class method hợp lệ** và những quy tắc kế thừa/override cụ thể, không phải mọi method có nguồn từ class đều tự động thắng mọi default.
+`new ChildGreeting().greet()` returns `"class"`. The inherited class implementation `greet()` takes priority over the interface default method with the same signature. A helpful shorthand is **"class wins"**, though understand it refers to **valid concrete class methods** and specific inheritance/override rules, not that every class-originated method automatically beats every default.
 
-Trong chương trình chạy hoàn chỉnh ở phần 9, điều này được chứng minh bằng `classWins=class`.
+In the complete runnable program in Section 9, this is demonstrated by `classWins=class`.
 
-### 6.2. Abstract method của superclass không biến thành implementation mặc định
+### 6.2. An Abstract Method in a Superclass Does Not Become a Default Implementation
 
 ~~~java
 interface AutoCheck {
@@ -287,17 +287,17 @@ abstract class NeedsCheck {
     public abstract String check();
 }
 
-// Concrete subclass phải cung cấp implementation:
+// Concrete subclass must supply an implementation:
 class ExplicitCheck extends NeedsCheck implements AutoCheck {
     @Override public String check() { return "explicit-check"; }
 }
 ~~~
 
-Một lớp concrete phải thỏa abstract method mà nó kế thừa từ class. **Không được suy luận rằng default `AutoCheck.check()` sẽ tự động lấp vào abstract `NeedsCheck.check()`.** Nếu bỏ override ở `ExplicitCheck`, compiler báo rằng lớp concrete còn abstract method chưa cài đặt. Trường hợp này cũng nằm trong demo Java 17 ở phần sau.
+A concrete class must satisfy abstract methods it inherits from its class hierarchy. **Do not assume that default `AutoCheck.check()` will automatically fill in abstract `NeedsCheck.check()`.** Removing the override in `ExplicitCheck` causes the compiler to report that the concrete class still has an unimplemented abstract method. This case is also included in the Java 17 demo later.
 
-Đây là khác biệt thiết kế quan trọng: abstract class có thể cố ý **buộc từng nhánh lớp con đưa ra quyết định**, không chấp nhận việc một default method không liên quan tình cờ trở thành implementation.
+This is an important design distinction: an abstract class can intentionally **force every subclass branch to make a decision**, rejecting an unrelated interface default method from accidentally serving as the implementation.
 
-### 6.3. Cùng một interface có default method, class override tường minh
+### 6.3. Same Interface with a Default Method, Explicit Class Override
 
 ~~~java
 interface Described {
@@ -312,13 +312,13 @@ class Detailed implements Described {
 }
 ~~~
 
-Phương thức override của class phải có visibility tương thích với hợp đồng interface **public**. Không thể cài `description()` bằng `protected` hoặc package-private để làm giảm khả năng truy cập.
+The class's overriding method must have visibility compatible with the **public** interface contract. You cannot implement `description()` as `protected` or package-private to narrow access.
 
-Trong abstract class, concrete method cũng có thể override default interface để thống nhất hành vi cho mọi lớp con. Nếu người thiết kế đánh dấu implementation đó `final`, lớp con không được thay đổi nó; interface default method tự nó không thể được khai báo `final`.
+In an abstract class, a concrete method can also override an interface default to unify behavior across all subclasses. If the designer marks that implementation `final`, subclasses cannot alter it; an interface default method itself cannot be declared `final`.
 
-## 7. Xung đột giữa nhiều default methods: phải giải quyết rõ ràng
+## 7. Conflicts Between Multiple Default Methods: Must Be Resolved Explicitly
 
-Một lớp có thể implement nhiều interface. Nếu cả hai đưa ra default method **cùng chữ ký nhưng implementation khác nhau**, Java **không chọn tùy tiện** interface xuất hiện trước hay sau trong `implements`.
+A class can implement multiple interfaces. If both supply default methods **with the same signature and different implementations**, Java **does not arbitrarily pick** the interface appearing earlier or later in `implements`.
 
 ~~~java
 interface Alpha {
@@ -329,12 +329,12 @@ interface Beta {
     default String label() { return "B"; }
 }
 
-// SAI: không thể kế thừa nguyên trạng hai default cùng chữ ký.
+// ERROR: cannot inherit two same-signature defaults as-is.
 class Ambiguous implements Alpha, Beta {
 }
 ~~~
 
-Đây là mã **cố ý không biên dịch**, chỉ dùng để giải thích conflict. Cách giải quyết:
+This code **intentionally fails to compile** and serves only to explain conflicts. How to resolve it:
 
 ~~~java
 final class Resolved implements Alpha, Beta {
@@ -345,11 +345,11 @@ final class Resolved implements Alpha, Beta {
 }
 ~~~
 
-`Resolved.label()` chọn **chủ động** cách kết hợp hành vi của hai interface, trả `"A+B"`. Cú pháp `Alpha.super.label()` truy cập implementation mặc định của một **direct superinterface thích hợp** từ lớp triển khai; khác với `super.label()` dùng cho superclass.
+`Resolved.label()` **explicitly** chooses how to combine both interfaces' behaviors, returning `"A+B"`. The syntax `Alpha.super.label()` accesses the default implementation of an **eligible direct superinterface** from the implementing class; this differs from `super.label()`, which targets the superclass.
 
-Bạn cũng có thể override và viết implementation hoàn toàn mới nếu không muốn kết hợp. Điều quan trọng là **lập trình viên phải xác định hợp đồng nào đúng**, không phó mặc cho thứ tự liệt kê interface.
+You can also override and write a completely new implementation if you do not wish to combine them. What matters is that **the programmer decides which contract is right**, rather than leaving it to interface listing order.
 
-### Khi chính interface con `extends` nhiều interface
+### When a Subinterface Itself `extends` Multiple Interfaces
 
 ~~~java
 interface Left {
@@ -360,11 +360,11 @@ interface Right {
     default String name() { return "R"; }
 }
 
-// SAI: kế thừa hai default override-equivalent mà không xử lý.
+// ERROR: inherits two override-equivalent defaults without handling them.
 interface Broken extends Left, Right {
 }
 
-// ĐÚNG:
+// CORRECT:
 interface Combined extends Left, Right {
     @Override
     default String name() {
@@ -373,58 +373,58 @@ interface Combined extends Left, Right {
 }
 ~~~
 
-Một interface con cũng phải giải quyết conflict bằng override, thay vì đợi đến lúc có class triển khai.
+A subinterface must also resolve the conflict by overriding rather than waiting for an implementing class.
 
-**Một default method và một abstract method có cùng chữ ký** kế thừa từ hai interface không có quan hệ ưu tiên thích hợp cũng có thể gây compile-time conflict. Không được tự dùng “default thắng abstract”; interface con nên override tường minh để chốt cách xử lý.
+**One default method and one abstract method with the same signature** inherited from two interfaces without an appropriate priority relationship can also cause a compile-time conflict. Do not rely on "default beats abstract"; the subinterface should explicitly override to lock down behavior.
 
-### Mức độ cụ thể của interface hierarchy cũng quan trọng
+### Specificity of the Interface Hierarchy Also Matters
 
-Nếu một subinterface override default method của superinterface, implementation từ **subinterface cụ thể hơn** được nhìn thấy theo quy tắc kế thừa; không có “hai default độc lập” để giải quyết chỉ vì chúng xuất hiện qua hai nhánh khác nhau. Tuy nhiên, đừng giản lược toàn bộ các tình huống về khẩu quyết “interface nào gần hơn cũng thắng”: cần xem **chữ ký, quan hệ subinterface và override** theo JLS.
+If a subinterface overrides a superinterface's default method, the implementation from **the more specific subinterface** is seen under inheritance rules; there are no "two independent defaults" to resolve merely because they appear along two paths. However, do not simplify every scenario to "the closer interface always wins": check **signatures, subinterface relationships, and overrides** per the JLS.
 
-## 8. Thứ gì không được biến thành default method?
+## 8. What Cannot Be Turned into a Default Method?
 
-Một số hạn chế của default method giúp phân biệt với concrete methods của abstract class.
+Several restrictions on default methods distinguish them from concrete methods of abstract classes.
 
-### 8.1. Không khai báo default cho phương thức của `Object`
+### 8.1. Do Not Declare Defaults for `Object` Methods
 
 ~~~java
 interface InvalidObjectDefault {
-    // SAI: default method không được override-equivalent với
-    // public non-private method của java.lang.Object.
+    // ERROR: a default method cannot be override-equivalent to a
+    // public non-private method of java.lang.Object.
     default String toString() { return "value"; }
 }
 ~~~
 
-Mã này **cố ý không biên dịch**. Java cấm interface định nghĩa default implementation tương đương với các instance methods `public` không private của `Object`, như `toString()`, `equals(Object)` và `hashCode()`. Lý do là bất kỳ class triển khai cũng đã có quan hệ kế thừa với `Object`.
+This code **intentionally fails to compile**. Java forbids interfaces from defining default implementations override-equivalent to `public` non-private instance methods of `Object`, such as `toString()`, `equals(Object)`, and `hashCode()`. The reason is that every implementing class already inherits from `Object`.
 
-Class (kể cả abstract class) hoàn toàn có thể cung cấp `public String toString()` concrete override khi phù hợp. Nếu muốn giao diện quy định cách trình bày, hãy định nghĩa một method tên riêng như `displayText()`, rồi để class quyết định có gọi nó từ `toString()` hay không.
+Classes (including abstract classes) can freely provide concrete `public String toString()` overrides when appropriate. If an interface needs to prescribe formatting, define a differently named method like `displayText()` and let classes decide whether to call it from `toString()`.
 
-### 8.2. Không có constructor hay instance field trong interface
+### 8.2. No Constructors or Instance Fields in Interfaces
 
-Default method có code nhưng không làm interface khởi tạo được bằng `new Interface()`. Interface chỉ có thể được triển khai bởi object của class, lớp vô danh hoặc theo cơ chế tương ứng của lambda khi nó là functional interface. Object thực tế vẫn là **instance của một class**, với vòng đời và state do class nắm giữ.
+Default methods contain code, yet do not allow interfaces to be instantiated with `new Interface()`. An interface can only be implemented by objects of classes, anonymous classes, or via lambdas when it is a functional interface. The actual object remains an **instance of a class**, with lifecycle and state owned by that class.
 
-### 8.3. Không dùng `final`, `protected`, `private default` theo nghĩa modifier default
+### 8.3. No `final`, `protected`, or `private default` Modifiers
 
-Default method là **public instance method** của interface, cho phép override. Nếu chỉ cần helper không lộ ra hợp đồng, từ **Java 9** có thể dùng `private` method trong interface (không khai báo là `default`), hoặc tách helper phù hợp. Abstract class có thể dùng phương thức `private`, `protected` và `final` cho từng vai trò.
+Default methods are **public instance methods** of an interface and permit overriding. If you only need helpers hidden from the contract, since **Java 9** you can use `private` methods in an interface (declared without `default`), or extract appropriate helpers. Abstract classes can use `private`, `protected`, and `final` methods for each role.
 
-### 8.4. Default method không là “miễn phí” về side effect hoặc concurrency
+### 8.4. Default Methods Are Not "Free" Regarding Side Effects or Concurrency
 
-Một default method có thể gọi `setValue`, duyệt collection, kích hoạt callback, ném exception hay chạy I/O. Không có đảm bảo tự động về atomicity, transaction, retry, idempotency hoặc thread safety. Những quy tắc của implementation cụ thể vẫn áp dụng.
+A default method can invoke `setValue`, traverse collections, trigger callbacks, throw exceptions, or run I/O. There are no automatic guarantees of atomicity, transactions, retries, idempotency, or thread safety. All rules of the concrete implementation still apply.
 
-### 8.5. Phân biệt static, private và default methods của interface
+### 8.5. Distinguishing `static`, `private`, and `default` Interface Methods
 
-| Loại method của interface | Được tính là abstract contract? | Được kế thừa như instance method? | Tình huống |
+| Interface method kind | Counted as abstract contract? | Inherited as instance method? | Use case |
 | --- | --- | --- | --- |
-| `void run();` (abstract) | Có, sau quy tắc kế thừa | Có | Lớp concrete phải triển khai |
-| `default void run() { ... }` | Không | Có, trừ khi override/conflict | Hành vi instance mặc định |
-| `static Helper create() { ... }` | Không | **Không** theo cách gọi instance | Gọi qua tên interface khai báo |
-| `private void helper() { ... }` (Java 9+) | Không | Không | Helper dùng nội bộ interface |
+| `void run();` (abstract) | Yes, after inheritance rules | Yes | Concrete classes must implement |
+| `default void run() { ... }` | No | Yes, unless overridden/conflicting | Default instance behavior |
+| `static Helper create() { ... }` | No | **No** via instance call syntax | Invoked via declaring interface name |
+| `private void helper() { ... }` (Java 9+) | No | No | Helper used internally inside the interface |
 
-Thêm default method vào **functional interface** không làm tăng số abstract methods, nên nếu interface vẫn có đúng một phương thức hàm theo JLS, lambda vẫn sử dụng được. Nhưng một **abstract class dù có đúng một abstract method** cũng **không** tự biến thành functional interface và không nhận lambda trực tiếp như một target type.
+Adding default methods to a **functional interface** does not increase the abstract method count, so if the interface still has one functional method per the JLS, lambdas still work. By contrast, an **abstract class—even with only one abstract method—does not** become a functional interface and cannot take a lambda directly as a target type.
 
-## 9. Chương trình hoàn chỉnh: kế thừa, state, conflict và ưu tiên
+## 9. Complete Program: Inheritance, State, Conflicts, and Priority
 
-Ví dụ sau tự chứa, dùng **JDK 17+** và trình bày các trường hợp còn áp dụng hiện nay. Lưu mã thành **DefaultVsAbstractDemo.java**:
+The following example is self-contained, uses **JDK 17+**, and demonstrates cases still applicable today. Save the code as **DefaultVsAbstractDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -513,14 +513,14 @@ public class DefaultVsAbstractDemo {
 }
 ~~~
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 DefaultVsAbstractDemo.java
 java DefaultVsAbstractDemo
 ~~~
 
-Stdout **đã kiểm chứng bằng biên dịch và thực thi**:
+Stdout **verified by compilation and execution**:
 
 ~~~text
 summary=base:O-7
@@ -532,40 +532,40 @@ classWins=class
 abstractRequires=explicit-check
 ~~~
 
-### Giải thích từng dòng
+### Line-by-Line Explanation
 
-1. `Identified record = new Order(...)`: biến được khai báo dưới kiểu interface, nhưng object là `Order`, có superclass `BaseEntity`. Đây là đa hình thông thường.
-2. `record.summary()` cho `base:O-7`, **không phải** `interface:O-7`, vì `BaseEntity` đã override default `Identified.summary()` bằng phương thức concrete.
-3. `record.hasId()` dùng default method từ interface và gọi `id()` do `BaseEntity` cài đặt; chuỗi `"O-7"` không blank nên trả `true`. `String.isBlank` được thêm ở **Java 11**.
-4. `order.kind()` do lớp concrete triển khai abstract method từ base; `detail()` là concrete method từ abstract class, gọi `kind()` đa hình rồi ghép `#` với độ dài ID bằng 3.
-5. `order.receipt()` dùng default method từ interface `Priced`, trả `receipt:120`. Nhờ vậy `Order` kết hợp được state từ base và capability pricing mà không cần thừa kế thêm một superclass.
-6. `Resolved.label()` giải quyết xung đột default methods bằng `Alpha.super.label()` và `Beta.super.label()`, cho `A+B`.
-7. `ChildGreeting` kế thừa concrete `greet()` từ class `BaseGreeting`; method này thắng default cùng chữ ký của interface `Greeting`, nên `classWins=class`.
-8. `NeedsCheck.check()` là abstract method của superclass. `AutoCheck` có default cùng chữ ký nhưng không tự cung cấp implementation cho concrete `ExplicitCheck`; lớp con override và trả `explicit-check`.
+1. `Identified record = new Order(...)`: the variable is declared with the interface type, while the object is an `Order` with superclass `BaseEntity`. This is standard polymorphism.
+2. `record.summary()` produces `base:O-7`, **not** `interface:O-7`, because `BaseEntity` overrode default `Identified.summary()` with a concrete method.
+3. `record.hasId()` uses the interface default method and calls `id()` implemented by `BaseEntity`; the string `"O-7"` is non-blank, returning `true`. `String.isBlank` was added in **Java 11**.
+4. `order.kind()` is implemented by the concrete class from the base's abstract method; `detail()` is a concrete method from the abstract class that calls `kind()` polymorphically and appends `#` with the ID length of 3.
+5. `order.receipt()` uses the default method from the `Priced` interface, returning `receipt:120`. Thus `Order` combines state from the base class and pricing capability without inheriting an extra superclass.
+6. `Resolved.label()` resolves the default method conflict using `Alpha.super.label()` and `Beta.super.label()`, producing `A+B`.
+7. `ChildGreeting` inherits concrete `greet()` from class `BaseGreeting`; this method beats the same-signature default of interface `Greeting`, so `classWins=class`.
+8. `NeedsCheck.check()` is an abstract superclass method. `AutoCheck` has a matching default, yet does not automatically supply the implementation for concrete `ExplicitCheck`; the subclass overrides and returns `explicit-check`.
 
-Các ví dụ cố ý sai ở phần 7–8 **không được ghép vào tệp chạy**, vì sẽ gây lỗi biên dịch theo chủ đích.
+The intentionally invalid snippets in Sections 7–8 **are not placed in the runnable file**, as they would cause deliberate compile errors.
 
-## 10. Lựa chọn thiết kế trong các tình huống thực tế
+## 10. Design Choices in Real-World Scenarios
 
-### Trường hợp A: nhiều đối tượng không cùng họ nhưng cùng một khả năng
+### Case A: Unrelated Objects Sharing One Capability
 
-Ví dụ hóa đơn, bản ghi tồn kho và phí dịch vụ đều có thể “có giá trị tiền” nhưng không nhất thiết chia sẻ identity hay vòng đời. Dùng interface `Priced` với `amount()` và `receipt()` có thể hợp lý hơn ép tất cả kế thừa `AbstractPricedObject`. Các lớp vẫn tự do kế thừa một class khác nếu có nhu cầu.
+For example, invoices, inventory records, and service fees may all "have a monetary amount" without sharing identity or lifecycle. Using a `Priced` interface with `amount()` and `receipt()` can make more sense than forcing all of them to extend `AbstractPricedObject`. Classes remain free to extend another class if needed.
 
-**Tiêu chí:** các lớp chia sẻ **hợp đồng khả năng** nhưng không chia sẻ cấu trúc state/cách khởi tạo.
+**Criterion:** classes share a **capability contract** without sharing state structure or initialization rules.
 
-### Trường hợp B: cả họ đối tượng phải có cùng state và invariant
+### Case B: A Whole Family of Objects Must Share State and Invariants
 
-Ví dụ nhiều loại tài khoản đều phải có account ID bất biến, số dư hợp lệ, kiểm soát cập nhật cùng quy trình khởi tạo. Abstract class có constructor và protected/final methods giúp tập trung ràng buộc hơn việc copy-paste cùng code vào từng implementation.
+For example, multiple account types must all have an immutable account ID, valid balance, controlled updates, and a shared initialization flow. An abstract class with a constructor and `protected`/`final` methods centralizes constraints better than copy-pasting code into every implementation.
 
-**Tiêu chí:** chung **identity, lifecycle, invariants và phần implementation đáng kể**.
+**Criterion:** shared **identity, lifecycle, invariants, and substantial implementation**.
 
-### Trường hợp C: cần cả một base class lẫn nhiều capability
+### Case C: Needing Both a Base Class and Multiple Capabilities
 
-Mô hình `Order extends BaseEntity implements Priced` là lựa chọn phổ biến: base giữ dữ liệu, interface diễn đạt behavior. Nếu capability cần nhiều state hoặc dependency riêng, cân nhắc **composition**: object giữ một service thành viên và default method chỉ điều phối qua hợp đồng công khai khi thực sự cần.
+The `Order extends BaseEntity implements Priced` pattern is a common choice: the base holds data, interfaces express behavior. If a capability requires extensive state or its own dependencies, consider **composition**: the object holds a member service and default methods coordinate only through public contracts when genuinely needed.
 
-### Trường hợp D: API công khai muốn bổ sung một operation
+### Case D: Public API Wishing to Add an Operation
 
-Có thể cân nhắc thêm default method với implementation hợp lý dựa trên các abstract methods hiện có:
+You can consider adding a default method with a sensible implementation built on existing abstract methods:
 
 ~~~java
 interface HasCode {
@@ -578,11 +578,11 @@ interface HasCode {
 }
 ~~~
 
-`hasCode()` cung cấp giá trị chung mà lớp triển khai không cần lặp lại. **Nhưng** nếu implementation default không hợp lý với mọi đối tượng, đừng thêm chỉ để tránh nâng phiên bản API; một method mới có hợp đồng rõ ràng hoặc interface mới có thể an toàn hơn.
+`hasCode()` provides a common check without making implementing classes repeat it. **However**, if the default implementation does not make sense for all objects, do not add it merely to avoid bumping the API version; a new method with a clear contract or a new interface may be safer.
 
-### Trường hợp E: có logic framework theo từng giai đoạn
+### Case E: Staged Framework Logic
 
-Nếu framework muốn giữ cấu trúc một quy trình, chỉ cho phép lớp con tùy biến một vài “hook” thì **Template Method pattern** trong abstract class thường phù hợp:
+If a framework wants to preserve a workflow's structure while letting subclasses customize a few "hooks," the **Template Method pattern** in an abstract class is usually a good fit:
 
 ~~~java
 abstract class TaskPipeline {
@@ -592,105 +592,105 @@ abstract class TaskPipeline {
     }
 
     protected void validate() {
-        // Có thể override nếu hợp đồng cho phép.
+        // Can be overridden if the contract permits.
     }
 
     protected abstract void process();
 }
 ~~~
 
-Đây là **khai báo lớp minh họa**, không phải chương trình độc lập. `execute()` là `final` để khóa trình tự, `process()` bắt lớp con thực hiện, và `validate()` có implementation mặc định. Interface default method có thể tạo hành vi chung, nhưng không có cùng khả năng **giữ state và final instance template method** trong chính interface.
+This is an **illustrative class declaration**, not a standalone program. `execute()` is `final` to lock the sequence, `process()` requires subclasses to implement it, and `validate()` has a default implementation. Interface default methods can create shared behavior, yet lack the same ability to **hold state and `final` instance template methods** directly in the interface.
 
-## 11. Một số quyết định API dễ gây hiểu nhầm
+## 11. Frequently Misunderstood API Decisions
 
-### Default method có làm interface “giống abstract class” không?
+### Do Default Methods Make Interfaces "Like Abstract Classes"?
 
-Chúng giống ở khả năng **có một số method được triển khai sẵn**, nhưng khác ở:
-- khả năng sở hữu instance fields;
-- constructor/invariants;
-- số lượng superclass cho phép;
-- visibility/finality của các instance methods;
-- conflict/override rules.
+They are similar in **having some pre-implemented methods**, yet differ in:
+- ability to own instance fields;
+- constructors/invariants;
+- number of superclasses allowed;
+- visibility/finality of instance methods;
+- conflict/overriding rules.
 
-Nên nói **“default method giúp interface cung cấp behavior”**, không nói “interface đã trở thành abstract class”.
+Say **"default methods let interfaces provide behavior,"** not "interfaces have become abstract classes."
 
-### Có thể dùng abstract class nhưng không có abstract method không?
+### Can You Have an Abstract Class Without Any Abstract Methods?
 
-Có. `abstract class Holder { ... }` hợp lệ ngay cả khi mọi method đều concrete. `abstract` khi ấy ngăn tạo trực tiếp instance lớp đó. Việc có nên làm như vậy là quyết định thiết kế; thường dùng khi định nghĩa lớp cơ sở chưa hoàn chỉnh về mặt ý nghĩa dù code có implementation.
+Yes. `abstract class Holder { ... }` is valid even when every method is concrete. `abstract` then prevents direct instantiation of that class. Whether to do so is a design choice; it is commonly used to define a base class that is conceptually incomplete even though its code has implementations.
 
-### Có thể dùng interface chỉ có default methods không?
+### Can You Have an Interface with Only Default Methods?
 
-Có. Một interface có thể có các default methods và không có abstract method riêng (ngoài những quy tắc inherited members). Nó vẫn là một interface bình thường và **không nhất thiết** là functional interface. Đừng dùng lambda để cài một interface không có hợp đồng SAM.
+Yes. An interface can have default methods and no dedicated abstract methods of its own (aside from inherited member rules). It remains a normal interface and is **not necessarily** a functional interface. Do not try to use a lambda to implement an interface without a SAM contract.
 
-### Có thể dùng `InterfaceName.super.method()` từ mọi nơi không?
+### Can `InterfaceName.super.method()` Be Used Anywhere?
 
-Không. Đây là cú pháp có **ràng buộc ngữ cảnh và quan hệ superinterface** theo JLS. Không thể coi như lời gọi static hoặc gọi từ một class không có quan hệ triển khai thích hợp. Với method của superclass, dùng `super.method()` theo quy tắc lớp. Nếu cần reuse default behavior ở nhiều hierarchy phức tạp, nên kiểm tra compiler với đúng JDK mục tiêu.
+No. This syntax has **context and superinterface relationship constraints** under the JLS. It cannot be treated as a static call or invoked from an unrelated class. For superclass methods, use `super.method()` per class rules. If reusing default behavior across complex hierarchies, verify with the compiler for your target JDK.
 
-### Một class đã kế thừa implementation của Object thì interface default có thắng không?
+### When a Class Inherits an `Object` Implementation, Does an Interface Default Win?
 
-Không thể khai báo interface default tương đương với các public non-private methods của `Object` như `toString()`. Class có thể tự override `toString()`, hoặc expose một interface method `displayText()` rồi class quyết định cách sử dụng. Không dùng interface default để thay thế hợp đồng nền tảng của Object.
+You cannot declare an interface default override-equivalent to public non-private methods of `Object` such as `toString()`. Classes can override `toString()` themselves, or expose an interface method `displayText()` and let the class decide how to use it. Do not use interface defaults to replace `Object`'s core contract.
 
-### Default method có thể trả `void` và có side effect không?
+### Can a Default Method Return `void` and Have Side Effects?
 
-Có. `Iterable.forEach` là default method sử dụng `Consumer` và không trả giá trị. Kiểu trả về `void` không nói lên an toàn hay đồng thời; side effect cần được thiết kế cụ thể.
+Yes. `Iterable.forEach` is a default method taking a `Consumer` and returning nothing. Returning `void` says nothing about safety or concurrency; side effects must be designed explicitly.
 
-## 12. Checklist trước khi chọn default method hay abstract class
+## 12. Checklist Before Choosing Default Method vs. Abstract Class
 
-1. **Đối tượng có chung một mô hình state/invariant không?** Nếu có, abstract class có thể là công cụ phù hợp; nếu chỉ cùng một khả năng, ưu tiên interface.
-2. **Một lớp có cần kết hợp nhiều khả năng độc lập không?** Java cho phép `implements` nhiều interface nhưng chỉ một superclass.
-3. **Tôi có cần constructor, field `private`, hoặc `final` method ở base không?** Chỉ abstract/concrete class đáp ứng đầy đủ nhu cầu đó.
-4. **Default implementation có đúng cho mọi implementation hợp lệ không?** Nếu không, đừng tự động nhét behavior vào interface.
-5. **Đã có default method cùng chữ ký ở interface khác chưa?** Kiểm tra xung đột và override.
-6. **Superclass có concrete hoặc abstract method cùng chữ ký chưa?** Concrete class method được ưu tiên; abstract class method có thể buộc class concrete override.
-7. **Mở rộng public API có phá source/binary/behavior compatibility không?** Kiểm thử với các implementation đa kế thừa.
-8. **State và side effect có ảnh hưởng concurrency không?** Từ khóa `default` không tạo thread safety, và abstract class cũng không tự bảo đảm.
-9. **Có nguy cơ ép những lớp không cùng “is-a” relationship vào chung base không?** Cân nhắc interface và composition.
-10. **Có thể diễn đạt rõ hơn bằng helper/service thay vì inheritance không?** Không nên lạm dụng cả default method lẫn abstract class chỉ để tái sử dụng vài dòng.
+1. **Do objects share a state/invariant model?** If so, an abstract class may be the right tool; if only a capability, prefer an interface.
+2. **Does a class need to combine multiple independent capabilities?** Java allows `implements` of many interfaces, but only one superclass.
+3. **Do I need constructors, `private` fields, or `final` methods in the base?** Only abstract/concrete classes satisfy all of those.
+4. **Is the default implementation valid for every legitimate implementation?** If not, do not force behavior into the interface.
+5. **Is there already a same-signature default method in another interface?** Check conflicts and overrides.
+6. **Does a superclass have a concrete or abstract method with the same signature?** Concrete class methods take priority; abstract class methods can force concrete subclasses to override.
+7. **Does extending a public API break source/binary/behavioral compatibility?** Test with multiple-inheritance implementations.
+8. **Do state and side effects impact concurrency?** The `default` keyword does not grant thread safety, nor does an abstract class automatically guarantee it.
+9. **Is there a risk of forcing classes without a true "is-a" relationship into a shared base?** Consider interfaces and composition.
+10. **Can it be expressed more clearly with a helper/service instead of inheritance?** Do not abuse either default methods or abstract classes merely to reuse a few lines.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-| Hiểu nhầm / mã có vấn đề | Giải thích | Cách đúng |
+| Misconception / problematic code | Explanation | Correct approach |
 | --- | --- | --- |
-| “Có default method thì interface giữ instance field được” | Interface field là `public static final`, không phải field riêng từng object | Lưu state trong class hoặc component; interface gọi contract |
-| “Default method được truy cập package-private” | Nhầm từ khóa `default` với *default access* | Default method trong interface là public |
-| “Abstract class bắt buộc có abstract method” | Có thể abstract vì ý định không cho tạo trực tiếp | Không đồng nhất keyword với số method |
-| “Có default method thì luôn không cần cài đặt bất kỳ method nào” | Interface vẫn có abstract contracts | Concrete class phải đáp ứng contract còn lại |
-| “Java có đa kế thừa class vì có nhiều default methods” | Chỉ đa kế thừa hợp đồng/behavior interface, không đa kế thừa class state và constructors | `extends` một class, `implements` nhiều interfaces |
-| “Hai default methods trùng chữ ký tự chọn interface đầu tiên” | Java báo conflict trong nhiều trường hợp | Override tường minh và gọi `Interface.super` nếu cần |
-| “Default method luôn thắng abstract method của superclass” | Abstract method từ class có quy tắc ưu tiên khác | Concrete subclass cài đặt method |
-| “Class và interface có method trùng chữ ký thì interface thắng vì mới hơn” | Concrete class implementation ưu tiên | Kiểm tra phương thức class inherited/overridden |
-| “Default method có thể là `final`” | Interface default không có modifier final | Nếu cần khóa hành vi, cân nhắc final method trong class |
-| “Default `toString()` trong interface hợp lệ” | JLS cấm default method tương đương public Object instance method | Dùng interface method tên riêng hoặc override trong class |
-| “Tạo `new AbstractBase()` được vì class có constructor” | Abstract class không thể instantiate trực tiếp | Tạo concrete subclass, constructor base chạy qua `super` |
-| “Default method luôn pure và thread-safe” | Có thể mutate state gián tiếp và gọi I/O | Thiết kế concurrency/side effect rõ ràng |
-| “Thêm default vào public interface không bao giờ phá tương thích” | Có thể tạo conflict hoặc đổi nghĩa kế thừa | Kiểm thử đa interface và upgrade API |
-| “Abstract class là functional interface nếu có một abstract method” | Functional interface phải là interface theo JLS | Dùng interface `@FunctionalInterface` cho lambda |
-| “`List.of` có thể sửa giống `ArrayList`” | List của `List.of` không sửa được | Dùng `new ArrayList<>(List.of(...))` khi cần mutate |
-| “Dùng default method để chia sẻ field `private` giữa các lớp” | Interface không sở hữu per-instance field | Dùng abstract base hoặc composition |
+| "Default methods let interfaces hold instance fields" | Interface fields are `public static final`, not per-object fields | Store state in classes or components; interfaces invoke contracts |
+| "Default methods have package-private access" | Confusing the `default` keyword with *default access* | Interface default methods are public |
+| "Abstract classes must have abstract methods" | Can be abstract to prohibit direct instantiation | Do not equate the keyword with method count |
+| "Having default methods means never implementing any methods" | Interfaces still have abstract contracts | Concrete classes must fulfill remaining contracts |
+| "Java has multiple class inheritance because of multiple default methods" | Only multiple inheritance of interface contracts/behavior, not class state and constructors | `extends` one class, `implements` many interfaces |
+| "Two same-signature default methods automatically pick the first interface" | Java reports a conflict in many cases | Override explicitly and call `Interface.super` if needed |
+| "Default methods always beat superclass abstract methods" | Abstract methods from classes follow different priority rules | Concrete subclasses implement the method |
+| "When class and interface share a signature, interface wins because it is newer" | Concrete class implementations take precedence | Check inherited/overridden class methods |
+| "Default methods can be `final`" | Interface defaults cannot have the `final` modifier | To lock down behavior, consider a `final` method in a class |
+| "`default toString()` in an interface is valid" | JLS forbids default methods override-equivalent to public `Object` instance methods | Use a differently named interface method or override in the class |
+| "You can call `new AbstractBase()` because the class has a constructor" | Abstract classes cannot be instantiated directly | Create a concrete subclass; base constructors run via `super` |
+| "Default methods are always pure and thread-safe" | Can mutate state indirectly and perform I/O | Design concurrency and side effects explicitly |
+| "Adding a default to a public interface never breaks compatibility" | Can introduce conflicts or change inheritance semantics | Test multi-interface combinations and API upgrades |
+| "An abstract class is a functional interface if it has one abstract method" | Functional interfaces must be interfaces per the JLS | Use an `@FunctionalInterface` interface for lambdas |
+| "`List.of` is mutable like `ArrayList`" | Lists from `List.of` are unmodifiable | Use `new ArrayList<>(List.of(...))` when mutation is needed |
+| "Use default methods to share `private` fields across classes" | Interfaces do not own per-instance fields | Use an abstract base or composition |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Questions
 
-1. Phân biệt `default String name()` trong interface với `String name()` concrete trong abstract class. Chúng có cùng mức truy cập mặc định không?
-2. Vì sao `interface Priced { int amount(); default String receipt() {...} }` không cần biết cách `Order` lưu `amount`?
-3. Một abstract class có constructor nhận `id` và field `private final id` mang lại lợi ích gì so với interface có default `id()`?
-4. Viết một class `Order extends BaseEntity implements Priced`. Xác định phương thức nào đến từ base class, interface và chính class con.
-5. Nếu class extends `BaseGreeting` có concrete `greet()`, đồng thời implements interface có default `greet()`, phương thức nào chạy?
-6. Nếu superclass khai báo `abstract String check()`, một interface độc lập có `default String check()`, concrete subclass có thể bỏ qua override không? Vì sao?
-7. Hai interface cùng có `default String label()`; hãy giải quyết conflict bằng cách override trong class và kết hợp cả hai chuỗi.
-8. Có thể viết default method `toString()` trong interface không? Nếu cần hỗ trợ format, nên dùng tên API nào?
-9. Giải thích vì sao thêm `default void log()` vào interface công khai có thể gặp rủi ro dù không ép mọi implementation viết thêm method.
-10. Một interface có default `increment()` gọi `setValue(value()+1)`. Nó có state riêng không, và cần chú ý điều gì nếu nhiều thread cùng gọi?
-11. Đề xuất cách chia trách nhiệm giữa interface, abstract class và service cho các đối tượng cùng có phí dịch vụ nhưng khác quy trình lưu trữ.
-12. Vì sao `@FunctionalInterface` có thể chứa default methods, còn abstract class với một abstract method không thể làm target type cho lambda?
+1. Distinguish `default String name()` in an interface from concrete `String name()` in an abstract class. Do they have the same default access level?
+2. Why does `interface Priced { int amount(); default String receipt() {...} }` not need to know how `Order` stores `amount`?
+3. What benefits does an abstract class with a constructor taking `id` and a `private final id` field provide compared to an interface with default `id()`?
+4. Write a class `Order extends BaseEntity implements Priced`. Identify which methods come from the base class, the interfaces, and the subclass itself.
+5. If a class extends `BaseGreeting` having concrete `greet()`, and simultaneously implements an interface with default `greet()`, which method executes?
+6. If a superclass declares `abstract String check()`, and an independent interface has `default String check()`, can a concrete subclass skip overriding? Why?
+7. Two interfaces both have `default String label()`; resolve the conflict by overriding in the class and combining both strings.
+8. Can you write a `default` `toString()` method in an interface? If formatting support is needed, what API naming should you use?
+9. Explain why adding `default void log()` to a public interface can carry risk even if it does not force every implementation to add the method.
+10. An interface has default `increment()` calling `setValue(value()+1)`. Does it have its own state, and what must be watched if multiple threads invoke it concurrently?
+11. Propose how to divide responsibilities among interfaces, abstract classes, and services for objects that share service fees yet differ in persistence workflows.
+12. Why can `@FunctionalInterface` contain default methods, whereas an abstract class with a single abstract method cannot serve as a target type for a lambda?
 
-## Tài liệu chuẩn còn áp dụng
+## Standard References Still Applicable
 
-- [Java Language Specification — Interfaces, `9.4 và `9.4.1](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4)
-- [Java Language Specification — Inheriting Methods with Override-Equivalent Signatures, `8.4.8.4](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.8.4)
-- [Java Language Specification — Abstract Classes, `8.1.1.1](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.1.1)
+- [Java Language Specification — Interfaces, `9.4` and `9.4.1`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4)
+- [Java Language Specification — Inheriting Methods with Override-Equivalent Signatures, `8.4.8.4`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.8.4)
+- [Java Language Specification — Abstract Classes, `8.1.1.1`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.1.1.1)
 - [Java SE 17 — Iterable.forEach](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Iterable.html#forEach(java.util.function.Consumer))
 - [Java SE 17 — Collection.removeIf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate))
 - [Java SE 17 — List.replaceAll](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#replaceAll(java.util.function.UnaryOperator))
 - [Java SE 17 — Map.getOrDefault](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#getOrDefault(java.lang.Object,java.lang.Object))
 
-**Kết luận:** Chọn **interface default method** khi cần cung cấp hành vi chung cho **một hợp đồng khả năng** có thể áp dụng ở nhiều class hierarchy. Chọn **abstract class** khi nhiều lớp thực sự chia sẻ **identity, constructor, instance state, invariant và quy trình nền tảng**. Có thể kết hợp cả hai, nhưng phải hiểu quy tắc **class method ưu tiên, abstract method vẫn có thể bắt buộc override, và default conflicts cần giải quyết tường minh**. Mục đích thiết kế quan trọng hơn việc tối đa hóa tái sử dụng code bằng inheritance.
+**Conclusion:** Choose an **interface default method** when you need to provide shared behavior for **a capability contract** applicable across multiple class hierarchies. Choose an **abstract class** when multiple classes genuinely share **identity, constructors, instance state, invariants, and core workflows**. Both can be combined, provided you understand the rules: **class methods take priority, abstract class methods can still force overrides, and default conflicts must be resolved explicitly**. Design intent matters more than maximizing code reuse through inheritance.
